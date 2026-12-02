@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/gen2brain/beeep"
 
@@ -26,6 +27,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -55,6 +57,8 @@ type Api struct {
 	windowFocused       atomic.Bool
 	groupRepairInFlight atomic.Bool
 	appStateResync      atomic.Bool
+	historyMu           sync.Mutex
+	historyRequests     map[string]chan struct{}
 }
 
 // repairGroupNames heals whats4linux_groups rows that are missing or were
@@ -161,7 +165,7 @@ func (a *Api) notifyIncoming(v *events.Message, parsedHTML string) {
 
 // NewApi creates a new Api application struct
 func New() *Api {
-	return &Api{}
+	return &Api{historyRequests: make(map[string]chan struct{})}
 }
 
 func (a *Api) startBackground(task func()) bool {
@@ -643,6 +647,7 @@ func (a *Api) processHistorySync(v *events.HistorySync) {
 		return
 	}
 	stored := 0
+	onDemand := v.Data.GetSyncType() == waHistorySync.HistorySync_ON_DEMAND
 	for _, conv := range conversations {
 		chatJID, err := types.ParseJID(conv.GetID())
 		if err != nil {
@@ -668,7 +673,67 @@ func (a *Api) processHistorySync(v *events.HistorySync) {
 				stored++
 			}
 		}
+		if onDemand {
+			a.signalHistorySync(canonicalUserJID(a.ctx, a.waClient, chatJID).String())
+		}
 	}
-	log.Printf("History sync: stored %d messages from %d conversations", stored, len(conversations))
-	runtime.EventsEmit(a.ctx, "wa:chat_list_refresh")
+	if stored > 0 {
+		runtime.EventsEmit(a.ctx, "wa:chat_list_refresh")
+	}
+}
+
+func (a *Api) signalHistorySync(chatJID string) {
+	a.historyMu.Lock()
+	defer a.historyMu.Unlock()
+	if waiter := a.historyRequests[chatJID]; waiter != nil {
+		delete(a.historyRequests, chatJID)
+		close(waiter)
+	}
+}
+
+// requestHistory asks the primary device for messages immediately preceding
+// anchorID and waits briefly for the resulting HistorySync event. A timeout is
+// not an error: phones may be offline or may have no older history.
+func (a *Api) requestHistory(chatJID, anchorID string, count int) error {
+	anchor, err := a.messageStore.GetMessageInfo(chatJID, anchorID)
+	if err != nil {
+		return fmt.Errorf("load history anchor: %w", err)
+	}
+	waiterKey := canonicalUserJID(a.ctx, a.waClient, anchor.Chat).String()
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	defer cancel()
+
+	a.historyMu.Lock()
+	waiter := a.historyRequests[waiterKey]
+	send := waiter == nil
+	if send {
+		waiter = make(chan struct{})
+		a.historyRequests[waiterKey] = waiter
+	}
+	a.historyMu.Unlock()
+
+	// Only one peer request per chat can be in flight. The response identifies
+	// the conversation and does not include the requested cursor.
+	if send {
+		defer func() {
+			a.historyMu.Lock()
+			defer a.historyMu.Unlock()
+			if a.historyRequests[waiterKey] == waiter {
+				delete(a.historyRequests, waiterKey)
+				close(waiter)
+			}
+		}()
+		const maxHistoryBatch = 50 // Recommended request size in whatsmeow.
+		request := a.waClient.BuildHistorySyncRequest(anchor, min(count, maxHistoryBatch))
+		if _, err := a.waClient.SendPeerMessage(ctx, request); err != nil && ctx.Err() == nil {
+			return fmt.Errorf("request history from primary device: %w", err)
+		}
+	}
+
+	select {
+	case <-waiter:
+		return nil
+	case <-ctx.Done():
+		return a.ctx.Err()
+	}
 }

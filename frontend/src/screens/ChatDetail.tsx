@@ -260,7 +260,11 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
         }
         setMessages(chatId, merged)
         preloadImages(visibleImageIDs(merged))
-        const more = loadedMsgs.length >= PAGE_SIZE
+        // A short initial local page doesn't mean the phone has no older
+        // history. Keep pagination enabled as long as we have an anchor; the
+        // backend will issue an on-demand history-sync request when SQLite is
+        // exhausted.
+        const more = loadedMsgs.length > 0
         hasMoreRef.current = more
         setHasMore(more)
 
@@ -304,7 +308,9 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
           setFirstItemIndex(prev => prev - msgs.length)
           prependMessages(chatId, msgs)
         }
-        const more = msgs.length >= PAGE_SIZE
+        // A phone backfill may be shorter than one local page. Keep paging
+        // while the cursor is still moving to older messages.
+        const more = msgs.length > 0
         hasMoreRef.current = more
         setHasMore(more)
         return msgs
