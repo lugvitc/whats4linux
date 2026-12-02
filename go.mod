@@ -10,7 +10,7 @@ require (
 	github.com/nyaruka/phonenumbers v1.8.1
 	github.com/purpshell/meowcaller v0.0.0
 	github.com/urfave/cli v1.22.17
-	github.com/wailsapp/wails/v2 v2.15.0
+	github.com/wailsapp/wails/v2 v2.16.0
 	go.mau.fi/util v0.11.1
 	go.mau.fi/whatsmeow v0.0.0-20261127144454-3fe87b230cba
 	golang.org/x/image v0.48.0
