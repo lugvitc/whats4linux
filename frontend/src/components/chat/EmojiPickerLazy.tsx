@@ -29,8 +29,7 @@ export default function EmojiPickerLazy({ onEmojiClick, reactions = false }: Emo
     return (
       <Picker.Root
         appearance="default"
-        emojiStyle={Picker.EmojiStyle.GOOGLE}
-        lazyLoadEmojis
+        emojiStyle={Picker.EmojiStyle.NATIVE}
         className="wa-emoji-picker wa-reaction-picker"
         reactions={WHATSAPP_REACTIONS}
         reactionsDefaultOpen
@@ -48,8 +47,7 @@ export default function EmojiPickerLazy({ onEmojiClick, reactions = false }: Emo
   return (
     <Picker.Root
       appearance="default"
-      emojiStyle={Picker.EmojiStyle.GOOGLE}
-      lazyLoadEmojis
+      emojiStyle={Picker.EmojiStyle.NATIVE}
       className="wa-emoji-picker wa-composer-picker"
       onEmojiClick={onEmojiClick}
       searchPlaceholder="Search emoji"
