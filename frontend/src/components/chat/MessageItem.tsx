@@ -241,7 +241,7 @@ export function MessageItem({
     <span
       className={clsx(
         "inline-flex items-center gap-1 text-[11px] leading-none opacity-60 select-none whitespace-nowrap",
-        floated && "float-right ml-2 mt-2",
+        floated && "float-right ml-2 mt-2 -mr-5",
       )}
     >
       {message.edited && <span>Edited</span>}
@@ -436,6 +436,7 @@ export function MessageItem({
         <div
           className={clsx(
             "max-w-[85%] lg:max-w-[65%] rounded-xl px-2 pt-1 pb-1.5 relative min-w-0",
+            isTextContent && "pr-7",
             !isFromMe && isGroup ? "ml-2 mr-5" : "mx-5",
             {
               "w-min": hasMedia,
