@@ -27,6 +27,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -57,7 +58,7 @@ type Api struct {
 	groupRepairInFlight atomic.Bool
 	appStateResync      atomic.Bool
 	historyMu           sync.Mutex
-	historyWaiters      map[string][]chan struct{}
+	historyRequests     map[string]chan struct{}
 }
 
 // repairGroupNames heals whats4linux_groups rows that are missing or were
@@ -164,7 +165,7 @@ func (a *Api) notifyIncoming(v *events.Message, parsedHTML string) {
 
 // NewApi creates a new Api application struct
 func New() *Api {
-	return &Api{historyWaiters: make(map[string][]chan struct{})}
+	return &Api{historyRequests: make(map[string]chan struct{})}
 }
 
 func (a *Api) startBackground(task func()) bool {
@@ -643,16 +644,13 @@ func (a *Api) mainEventHandler(evt any) {
 func (a *Api) processHistorySync(v *events.HistorySync) {
 	conversations := v.Data.GetConversations()
 	if len(conversations) == 0 {
-		log.Printf("History sync: received %s chunk %d (%d%%) with no conversations", v.Data.GetSyncType(), v.Data.GetChunkOrder(), v.Data.GetProgress())
 		return
 	}
 	stored := 0
-	failed := 0
+	onDemand := v.Data.GetSyncType() == waHistorySync.HistorySync_ON_DEMAND
 	for _, conv := range conversations {
 		chatJID, err := types.ParseJID(conv.GetID())
 		if err != nil {
-			failed++
-			log.Printf("History sync: invalid conversation JID %q: %v", conv.GetID(), err)
 			continue
 		}
 		for _, histMsg := range conv.GetMessages() {
@@ -661,13 +659,7 @@ func (a *Api) processHistorySync(v *events.HistorySync) {
 				continue
 			}
 			parsedMsg, err := a.waClient.ParseWebMessage(chatJID, webMsg)
-			if err != nil {
-				failed++
-				log.Printf("History sync: failed to parse message %q in %s: %v", webMsg.GetKey().GetID(), chatJID, err)
-				continue
-			}
-			if parsedMsg.Message == nil {
-				failed++
+			if err != nil || parsedMsg.Message == nil {
 				continue
 			}
 			// ParseWebMessage doesn't unwrap containers (ephemeral/view-once)
@@ -679,22 +671,22 @@ func (a *Api) processHistorySync(v *events.HistorySync) {
 			parsedHTML := a.processMessageText(parsedMsg.Message)
 			if a.messageStore.ProcessMessageEvent(a.ctx, a.waClient.Store.LIDs, parsedMsg, parsedHTML) != "" {
 				stored++
-			} else {
-				failed++
 			}
 		}
-		a.signalHistorySync(canonicalUserJID(a.ctx, a.waClient, chatJID).String())
+		if onDemand {
+			a.signalHistorySync(canonicalUserJID(a.ctx, a.waClient, chatJID).String())
+		}
 	}
-	log.Printf("History sync: type=%s chunk=%d progress=%d stored=%d skipped_or_failed=%d conversations=%d", v.Data.GetSyncType(), v.Data.GetChunkOrder(), v.Data.GetProgress(), stored, failed, len(conversations))
-	runtime.EventsEmit(a.ctx, "wa:chat_list_refresh")
+	if stored > 0 {
+		runtime.EventsEmit(a.ctx, "wa:chat_list_refresh")
+	}
 }
 
 func (a *Api) signalHistorySync(chatJID string) {
 	a.historyMu.Lock()
-	waiters := a.historyWaiters[chatJID]
-	delete(a.historyWaiters, chatJID)
-	a.historyMu.Unlock()
-	for _, waiter := range waiters {
+	defer a.historyMu.Unlock()
+	if waiter := a.historyRequests[chatJID]; waiter != nil {
+		delete(a.historyRequests, chatJID)
 		close(waiter)
 	}
 }
@@ -708,39 +700,40 @@ func (a *Api) requestHistory(chatJID, anchorID string, count int) error {
 		return fmt.Errorf("load history anchor: %w", err)
 	}
 	waiterKey := canonicalUserJID(a.ctx, a.waClient, anchor.Chat).String()
-	waiter := make(chan struct{})
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	defer cancel()
+
 	a.historyMu.Lock()
-	a.historyWaiters[waiterKey] = append(a.historyWaiters[waiterKey], waiter)
+	waiter := a.historyRequests[waiterKey]
+	send := waiter == nil
+	if send {
+		waiter = make(chan struct{})
+		a.historyRequests[waiterKey] = waiter
+	}
 	a.historyMu.Unlock()
 
-	removeWaiter := func() {
-		a.historyMu.Lock()
-		waiters := a.historyWaiters[waiterKey]
-		for i, candidate := range waiters {
-			if candidate == waiter {
-				a.historyWaiters[waiterKey] = append(waiters[:i], waiters[i+1:]...)
-				break
+	// Only one peer request per chat can be in flight. The response identifies
+	// the conversation and does not include the requested cursor.
+	if send {
+		defer func() {
+			a.historyMu.Lock()
+			defer a.historyMu.Unlock()
+			if a.historyRequests[waiterKey] == waiter {
+				delete(a.historyRequests, waiterKey)
+				close(waiter)
 			}
+		}()
+		const maxHistoryBatch = 50 // Recommended request size in whatsmeow.
+		request := a.waClient.BuildHistorySyncRequest(anchor, min(count, maxHistoryBatch))
+		if _, err := a.waClient.SendPeerMessage(ctx, request); err != nil && ctx.Err() == nil {
+			return fmt.Errorf("request history from primary device: %w", err)
 		}
-		if len(a.historyWaiters[waiterKey]) == 0 {
-			delete(a.historyWaiters, waiterKey)
-		}
-		a.historyMu.Unlock()
-	}
-
-	if _, err = a.waClient.SendPeerMessage(a.ctx, a.waClient.BuildHistorySyncRequest(anchor, count)); err != nil {
-		removeWaiter()
-		return fmt.Errorf("request history from primary device: %w", err)
 	}
 
 	select {
 	case <-waiter:
 		return nil
-	case <-time.After(15 * time.Second):
-		removeWaiter()
-		return nil
-	case <-a.ctx.Done():
-		removeWaiter()
+	case <-ctx.Done():
 		return a.ctx.Err()
 	}
 }

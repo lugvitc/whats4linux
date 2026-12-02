@@ -600,6 +600,11 @@ func (ms *MessageStore) ProcessMessageEvent(ctx context.Context, sd store.LIDSto
 	}
 
 	chat := msg.Info.Chat.User
+	err := ms.InsertMessage(&msg.Info, msg.Message, parsedHTML)
+	if err != nil {
+		log.Println("Failed to insert message:", err)
+		return ""
+	}
 
 	// Update chatListMap with the new latest message
 	var messageText string
@@ -629,12 +634,6 @@ func (ms *MessageStore) ProcessMessageEvent(ctx context.Context, sd store.LIDSto
 	// preview that is already cached.
 	if current, ok := ms.chatListMap.Get(chat); !ok || chatMsg.MessageTime >= current.MessageTime {
 		ms.chatListMap.Set(chat, chatMsg)
-	}
-
-	err := ms.InsertMessage(&msg.Info, msg.Message, parsedHTML)
-	if err != nil {
-		log.Println("Failed to insert message:", err)
-		return ""
 	}
 	return msg.Info.ID
 }
@@ -1127,7 +1126,7 @@ func (ms *MessageStore) chatListFromQuery(q string) []ChatMessage {
 		}
 
 		// Check per-chat cache first
-		if cachedChat, ok := ms.chatListMap.Get(jid.User); ok {
+		if cachedChat, ok := ms.chatListMap.Get(jid.User); ok && cachedChat.MessageTime == timestamp {
 			chatList = append(chatList, cachedChat)
 			continue
 		}

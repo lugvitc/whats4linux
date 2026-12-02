@@ -308,7 +308,9 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
           setFirstItemIndex(prev => prev - msgs.length)
           prependMessages(chatId, msgs)
         }
-        const more = msgs.length >= PAGE_SIZE
+        // A phone backfill may be shorter than one local page. Keep paging
+        // while the cursor is still moving to older messages.
+        const more = msgs.length > 0
         hasMoreRef.current = more
         setHasMore(more)
         return msgs

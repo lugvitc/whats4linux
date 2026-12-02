@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -101,7 +102,9 @@ func (a *Api) FetchMessagesPaged(jid string, limit int, beforeTimestamp int64, b
 			anchorID = messages[0].Info.ID
 		}
 		if requestErr := a.requestHistory(jid, anchorID, limit-len(messages)); requestErr != nil {
-			log.Printf("On-demand history sync failed for %s: %v", jid, requestErr)
+			if !errors.Is(requestErr, context.Canceled) {
+				log.Println("On-demand history sync failed")
+			}
 		} else {
 			messages, err = a.messageStore.GetDecodedMessagesPaged(jid, beforeTimestamp, beforeMessageID, limit)
 			if err != nil {
