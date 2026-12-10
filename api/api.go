@@ -400,7 +400,7 @@ func (a *Api) Login() error {
 		// Already logged in, connect before announcing readiness.
 
 		// Only call Connect when there no existing connection active
-		if !client.IsConnected(){
+		if !client.IsConnected() {
 			err := client.Connect()
 			if err != nil {
 				return err
