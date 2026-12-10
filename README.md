@@ -53,7 +53,7 @@ flowchart LR
 ### Messaging
 - One-to-one chats
 - Group chats
-- Full chat history sync (TODO)
+- Initial history sync on pairing. When scrolling past locally stored messages, the app requests older history from the linked phone if available.
 
 ### Media & Storage
 - Linux-native media cache
