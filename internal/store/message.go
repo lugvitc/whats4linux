@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"log"
 	"regexp"
 	"strings"
@@ -386,6 +387,9 @@ func UnwrapMessage(m *waE2E.Message) *waE2E.Message {
 
 // ExtractMessageText extracts a text representation from a WhatsApp message
 func ExtractMessageText(msg *waE2E.Message) string {
+	if msg == nil {
+		return ""
+	}
 	if msg.GetConversation() != "" {
 		return msg.GetConversation()
 	} else if msg.GetExtendedTextMessage() != nil {
@@ -393,15 +397,15 @@ func ExtractMessageText(msg *waE2E.Message) string {
 	} else {
 		switch {
 		case msg.GetImageMessage() != nil:
-			return "image"
+			return chatListMediaPreview(mtypes.MediaTypeImage, "", false, msg.GetImageMessage().GetCaption())
 		case msg.GetVideoMessage() != nil:
-			return "video"
+			return chatListMediaPreview(mtypes.MediaTypeVideo, "", msg.GetVideoMessage().GetGifPlayback(), msg.GetVideoMessage().GetCaption())
 		case msg.GetAudioMessage() != nil:
-			return "audio"
+			return chatListMediaPreview(mtypes.MediaTypeAudio, "", false, "")
 		case msg.GetDocumentMessage() != nil:
-			return "document"
+			return chatListMediaPreview(mtypes.MediaTypeDocument, msg.GetDocumentMessage().GetFileName(), false, msg.GetDocumentMessage().GetCaption())
 		case msg.GetStickerMessage() != nil:
-			return "sticker"
+			return chatListMediaPreview(mtypes.MediaTypeSticker, "", false, "")
 		default:
 			if preview, ok := SpecialPreview(msg); ok {
 				return preview
@@ -606,13 +610,7 @@ func (ms *MessageStore) ProcessMessageEvent(ctx context.Context, sd store.LIDSto
 		return ""
 	}
 
-	// Update chatListMap with the new latest message
-	var messageText string
-	if parsedHTML != "" {
-		messageText = ChatListPreview(parsedHTML)
-	} else {
-		messageText = ExtractMessageText(msg.Message)
-	}
+	messageText := ChatListMessagePreview(parsedHTML, msg.Message)
 	sender := msg.Info.PushName
 	if sender == "" && msg.Info.Sender.User != "" {
 		sender = msg.Info.Sender.User
@@ -1054,17 +1052,88 @@ func (ms *MessageStore) GetMessageWithMediaByID(messageID string) (*ExtendedMess
 	}, nil
 }
 
-// ChatListPreview shortens the stored HTML text for the chat list subtitle.
+// ChatListPreview returns a plain, single-line latest-message snippet.
 var pollPreviewRE = regexp.MustCompile(`<b>([^<]*)</b>`)
+var previewLineBreakRE = regexp.MustCompile(`(?i)<br[^>]*>|</p>|</blockquote>|</li>`)
+var previewTagRE = regexp.MustCompile(`<[^>]*>`)
 
 func ChatListPreview(text string) string {
-	if !strings.HasPrefix(text, `<div class="msg-card msg-poll">`) {
-		return text
+	if strings.HasPrefix(text, `<div class="msg-card msg-poll">`) {
+		if m := pollPreviewRE.FindStringSubmatch(text); m != nil {
+			question := previewTagRE.ReplaceAllString(m[1], "")
+			return "📊 " + strings.TrimSpace(html.UnescapeString(question))
+		}
+		return "📊 Poll"
 	}
-	if m := pollPreviewRE.FindStringSubmatch(text); m != nil {
-		return "📊 " + m[1]
+	// Keep links and markdown as plain text in the chat list. Flatten block
+	// boundaries so even multiline messages remain a one-line preview.
+	plain := previewLineBreakRE.ReplaceAllString(text, " ")
+	plain = previewTagRE.ReplaceAllString(plain, "")
+	return strings.Join(strings.Fields(html.UnescapeString(plain)), " ")
+}
+
+func chatListMediaPreview(mediaType mtypes.MediaType, fileName string, gifPlayback bool, caption string) string {
+	var label string
+	switch mediaType {
+	case mtypes.MediaTypeImage:
+		label = "📷 Photo"
+	case mtypes.MediaTypeVideo:
+		if gifPlayback {
+			label = "🎞 GIF"
+		} else {
+			label = "🎥 Video"
+		}
+	case mtypes.MediaTypeAudio:
+		label = "🎵 Audio"
+	case mtypes.MediaTypeDocument:
+		label = "📄 Document"
+		if fileName != "" {
+			label = "📄 " + fileName
+		}
+	case mtypes.MediaTypeSticker:
+		label = "Sticker"
+	default:
+		return strings.Join(strings.Fields(caption), " ")
 	}
-	return "📊 Poll"
+
+	caption = strings.Join(strings.Fields(caption), " ")
+	if caption == "" {
+		return label
+	}
+	if mediaType == mtypes.MediaTypeDocument && fileName != "" {
+		return label + " · " + caption
+	}
+	return label + ": " + caption
+}
+
+// ChatListMessagePreview adds a type label to media without a caption and
+// strips rich text markup before returning a plain, one-line chat-list snippet.
+func ChatListMessagePreview(parsedHTML string, msg *waE2E.Message) string {
+	body := ChatListPreview(parsedHTML)
+	if msg == nil {
+		return body
+	}
+	if msg.GetPtvMessage() != nil {
+		return "🎥 Video note"
+	}
+	_, fileName, _, _, _, mediaType, _, _ := extractMessageContent(msg)
+	if mediaType != mtypes.MediaTypeNone {
+		return chatListMediaPreview(mediaType, fileName, msg.GetVideoMessage().GetGifPlayback(), body)
+	}
+	if body != "" {
+		return body
+	}
+	if preview, ok := SpecialPreview(msg); ok {
+		plain := previewTagRE.ReplaceAllString(preview, "")
+		return strings.Join(strings.Fields(html.UnescapeString(plain)), " ")
+	}
+	return ChatListTextPreview(ExtractMessageText(msg))
+}
+
+// ChatListTextPreview normalizes raw message text for the chat list while
+// leaving link and markdown syntax as plain text.
+func ChatListTextPreview(text string) string {
+	return strings.Join(strings.Fields(text), " ")
 }
 
 // GetChatList returns the chat list from messages.db
@@ -1099,6 +1168,7 @@ func (ms *MessageStore) chatListFromQuery(q string) []ChatMessage {
 			text      sql.NullString
 			replyTo   sql.NullString
 			fileName  sql.NullString
+			gif       sql.NullBool
 			edited    bool
 			forwarded bool
 		)
@@ -1115,6 +1185,7 @@ func (ms *MessageStore) chatListFromQuery(q string) []ChatMessage {
 			&forwarded,
 			&msgType,
 			&fileName,
+			&gif,
 		); err != nil {
 			log.Println("Failed to scan chat list row:", err)
 			continue
@@ -1134,6 +1205,9 @@ func (ms *MessageStore) chatListFromQuery(q string) []ChatMessage {
 		var messageText string
 		if text.Valid {
 			messageText = ChatListPreview(text.String)
+		}
+		if msgType.Valid {
+			messageText = chatListMediaPreview(mtypes.MediaType(msgType.Int32), fileName.String, gif.Bool, messageText)
 		}
 
 		chatMsg := ChatMessage{

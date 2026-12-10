@@ -529,31 +529,6 @@ func (a *Api) SendMessage(chatJID string, content MessageContent) (string, error
 	parsedHTML := a.processMessageText(msgContent)
 	messageID := a.messageStore.ProcessMessageEvent(a.ctx, a.waClient.Store.LIDs, msgEvent, parsedHTML)
 
-	// Extract message text for chat list update
-	var messageText string
-	if msgContent.GetConversation() != "" {
-		messageText = msgContent.GetConversation()
-	} else if msgContent.GetExtendedTextMessage() != nil {
-		messageText = msgContent.GetExtendedTextMessage().GetText()
-	} else {
-		switch {
-		case msgContent.GetImageMessage() != nil:
-			messageText = "image"
-		case msgContent.GetVideoMessage() != nil:
-			messageText = "video"
-		case msgContent.GetAudioMessage() != nil:
-			messageText = "audio"
-		case msgContent.GetDocumentMessage() != nil:
-			messageText = "document"
-		case msgContent.GetStickerMessage() != nil:
-			messageText = "sticker"
-		case msgContent.GetPollCreationMessage() != nil:
-			messageText = "📊 " + msgContent.GetPollCreationMessage().GetName()
-		default:
-			messageText = "message"
-		}
-	}
-
 	var msg any
 	if messageID != "" {
 		decodedMsg, err := a.messageStore.GetDecodedMessage(parsedJID.String(), messageID)
@@ -576,7 +551,7 @@ func (a *Api) SendMessage(chatJID string, content MessageContent) (string, error
 		"chatId":       parsedJID.String(),
 		"message":      msg,
 		"clientTempId": content.ClientTempID,
-		"messageText":  messageText,
+		"messageText":  store.ChatListMessagePreview(parsedHTML, msgContent),
 		"parsedHTML":   parsedHTML,
 		"timestamp":    resp.Timestamp.Unix(),
 		"sender":       "You",
@@ -584,6 +559,7 @@ func (a *Api) SendMessage(chatJID string, content MessageContent) (string, error
 
 	return resp.ID, nil
 }
+
 func (a *Api) MarkRead(chatJID string, messageIDs []string, Type string) error {
 	parsedChatJID, err := types.ParseJID(chatJID)
 	if err != nil {

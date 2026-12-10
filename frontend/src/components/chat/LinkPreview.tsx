@@ -83,25 +83,39 @@ export function LinkPreview({
 
   return (
     <div
+      role="button"
+      tabIndex={preview.url ? 0 : -1}
       onClick={() => preview.url && BrowserOpenURL(preview.url)}
-      className="mt-1 max-w-72 overflow-hidden rounded-lg bg-black/10 dark:bg-black/25 cursor-pointer"
+      onKeyDown={event => {
+        if (preview.url && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault()
+          BrowserOpenURL(preview.url)
+        }
+      }}
+      aria-label={preview.title ? `Open link preview: ${preview.title}` : `Open ${domain}`}
+      aria-disabled={!preview.url}
+      className="link-preview-card mt-2 block w-full min-w-0 overflow-hidden rounded-xl border border-black/10 bg-black/[0.045] text-left transition-colors hover:bg-black/[0.075] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00a884] dark:border-white/10 dark:bg-black/20 dark:hover:bg-black/30"
     >
       {/* Fixed height: an unconstrained image resizes the card (and the row)
           when it decodes, which shakes the virtualized list. */}
       {hasImageArea && (
-        <div ref={posterAreaRef} className="w-full h-40 bg-black/20">
+        <div ref={posterAreaRef} className="h-40 w-full bg-black/10 dark:bg-black/20">
           {image && <img src={image} alt="" className="w-full h-full object-cover" />}
         </div>
       )}
-      <div className="p-2">
+      <div className="px-3 py-2.5">
         {preview.title && (
-          <div className="text-sm font-medium line-clamp-2 leading-snug">{preview.title}</div>
+          <div className="text-sm font-semibold line-clamp-2 leading-snug">{preview.title}</div>
         )}
         {preview.description && (
-          <div className="mt-0.5 text-xs opacity-70 line-clamp-2">{preview.description}</div>
+          <div className="mt-1 text-xs leading-relaxed opacity-75 line-clamp-2">
+            {preview.description}
+          </div>
         )}
         {domain && (
-          <div className="mt-1 text-[10px] uppercase tracking-wide opacity-50">{domain}</div>
+          <div className="mt-1.5 truncate text-[10px] font-medium uppercase tracking-wide opacity-50">
+            {domain}
+          </div>
         )}
       </div>
     </div>

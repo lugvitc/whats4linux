@@ -31,6 +31,7 @@ interface MessageItemProps {
   message: store.DecodedMessage
   chatId: string
   firstInGroup?: boolean
+  lastInGroup?: boolean
   pinnedIds?: Set<string>
   sentMediaCache: React.MutableRefObject<Map<string, string>>
   onReply?: (message: store.DecodedMessage) => void
@@ -114,6 +115,7 @@ export function MessageItem({
   message,
   chatId,
   firstInGroup = true,
+  lastInGroup = true,
   pinnedIds,
   sentMediaCache,
   onReply,
@@ -298,13 +300,22 @@ export function MessageItem({
       const long = !emojiOnly && !isPoll && isLongText(htmlContent)
       return (
         <>
+          {htmlContent.includes('class="msg-link"') && (
+            <LinkPreview messageId={message.Info.ID} preview={message.link_preview ?? null} />
+          )}
           <div className={clsx("flow-root", emojiOnly && "text-[32px] leading-10")}>
             {long && !textExpanded ? (
               <div className="line-clamp-6">
-                <span dangerouslySetInnerHTML={{ __html: htmlContent }} />
+                <div
+                  className="message-text-content"
+                  dangerouslySetInnerHTML={{ __html: htmlContent }}
+                />
               </div>
             ) : (
-              <span dangerouslySetInnerHTML={{ __html: htmlContent }} />
+              <div
+                className="message-text-content"
+                dangerouslySetInnerHTML={{ __html: htmlContent }}
+              />
             )}
             {long && !textExpanded ? (
               <div className="mt-2 flex items-center justify-between gap-2">
@@ -330,9 +341,6 @@ export function MessageItem({
               </>
             )}
           </div>
-          {htmlContent.includes('class="msg-link"') && (
-            <LinkPreview messageId={message.Info.ID} preview={message.link_preview ?? null} />
-          )}
         </>
       )
     } else if (content.imageMessage)
@@ -473,6 +481,8 @@ export function MessageItem({
               // bubble of a run.
               "rounded-tl-sm": firstInGroup && !isFromMe && !isSticker,
               "rounded-tr-sm": firstInGroup && isFromMe && !isSticker,
+              "rounded-bl-sm": lastInGroup && !isFromMe && !isSticker,
+              "rounded-br-sm": lastInGroup && isFromMe && !isSticker,
 
               // SENT
               "bg-sent-bubble-bg dark:bg-sent-bubble-dark-bg text-(--color-sent-bubble-text) dark:text-(--color-sent-bubble-dark-text)":

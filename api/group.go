@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/markdown"
 	"github.com/lugvitc/whats4linux/internal/wa"
 	"go.mau.fi/whatsmeow/types"
 )
@@ -13,6 +14,7 @@ import (
 type Group struct {
 	GroupName        string             `json:"group_name"`
 	GroupTopic       string             `json:"group_topic,omitempty"`
+	GroupTopicHTML   string             `json:"group_topic_html,omitempty"`
 	IsGroupLock      bool               `json:"is_group_lock"`     // whether the group info can only be edited by admins
 	IsGroupAnnounce  bool               `json:"is_group_announce"` // whether only admins can send messages in the group
 	GroupOwner       Contact            `json:"group_owner"`
@@ -93,6 +95,7 @@ func (a *Api) GetGroupInfo(jidStr string) (Group, error) {
 	return Group{
 		GroupName:        GroupInfo.GroupName.Name,
 		GroupTopic:       GroupInfo.GroupTopic.Topic,
+		GroupTopicHTML:   markdown.MarkdownLinesToHTML(GroupInfo.GroupTopic.Topic),
 		IsGroupLock:      GroupInfo.GroupLocked.IsLocked,
 		IsGroupAnnounce:  GroupInfo.GroupAnnounce.IsAnnounce,
 		GroupOwner:       *owner,

@@ -144,19 +144,20 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
         if (isSep(row)) return <DateSeparator label={row.label} />
 
         const msg = row as store.DecodedMessage
-        // Find the previous *message* skipping separators.
-        let prev: store.DecodedMessage | undefined
-        for (let p = idx - 1; p >= 0; p--) {
-          const c = rows[p]
-          if (!isSep(c)) {
-            prev = c as store.DecodedMessage
-            break
-          }
-        }
+        // A date divider starts a fresh visual group even when the same sender
+        // has messages on both sides of midnight.
+        const prevRow = idx > 0 ? rows[idx - 1] : undefined
+        const nextRow = idx + 1 < rows.length ? rows[idx + 1] : undefined
+        const prev = prevRow && !isSep(prevRow) ? prevRow : undefined
+        const next = nextRow && !isSep(nextRow) ? nextRow : undefined
         const firstInGroup =
           !prev ||
           prev.Info?.IsFromMe !== msg.Info?.IsFromMe ||
           prev.Info?.Sender !== msg.Info?.Sender
+        const lastInGroup =
+          !next ||
+          next.Info?.IsFromMe !== msg.Info?.IsFromMe ||
+          next.Info?.Sender !== msg.Info?.Sender
 
         return (
           <div data-message-id={msg.Info?.ID} className={firstInGroup ? "pt-2 pb-px" : "py-px"}>
@@ -164,6 +165,7 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
               message={msg}
               chatId={chatId}
               firstInGroup={firstInGroup}
+              lastInGroup={lastInGroup}
               pinnedIds={pinnedIds}
               sentMediaCache={sentMediaCache}
               onReply={onReply}

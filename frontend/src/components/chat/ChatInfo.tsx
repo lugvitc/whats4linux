@@ -186,9 +186,12 @@ export function ChatInfo({
             {chatType === "group" && groupInfo?.group_topic && (
               <div className="mx-3 border-y border-gray-200 dark:border-dark-tertiary">
                 <div className="p-4">
-                  <p className="text-gray-900 dark:text-dark-text text-md break-words whitespace-pre-wrap">
-                    {groupInfo.group_topic}
-                  </p>
+                  <div
+                    className="text-gray-900 dark:text-dark-text text-md break-words whitespace-pre-wrap message-text-content"
+                    dangerouslySetInnerHTML={{
+                      __html: groupInfo.group_topic_html || groupInfo.group_topic,
+                    }}
+                  />
                   <p className="text-xs text-gray-500 dark:text-dark-muted mt-2">
                     Group created by{" "}
                     {groupInfo.group_owner.full_name ||

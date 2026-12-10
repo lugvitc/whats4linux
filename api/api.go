@@ -519,7 +519,7 @@ func (a *Api) mainEventHandler(evt any) {
 				runtime.EventsEmit(a.ctx, "wa:new_message", map[string]any{
 					"chatId":      v.Info.Chat.String(),
 					"message":     updatedMsg,
-					"messageText": parsedHTML, // Text field contains HTML now, but better than nothing or we can use updatedMsg.Text
+					"messageText": store.ChatListMessagePreview(parsedHTML, v.Message),
 					"timestamp":   v.Info.Timestamp.Unix(),
 					"sender":      v.Info.PushName,
 					"isFromMe":    v.Info.IsFromMe,
