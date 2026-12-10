@@ -254,6 +254,27 @@ func (a *Api) SendMessage(chatJID string, content MessageContent) (string, error
 		return "", err
 	}
 
+	if a.cw != nil && parsedJID.Server == types.GroupServer {
+		if cached, err := a.cw.FetchGroup(parsedJID.String()); err == nil && cached.IsDefaultSub {
+			group, err := a.waClient.GetGroupInfo(a.ctx, parsedJID)
+			if err != nil {
+				return "", fmt.Errorf("cannot check announcement permissions: %w", err)
+			}
+			if group.GroupAnnounce.IsAnnounce {
+				self := a.waClient.Store.GetJID().ToNonAD()
+				allowed := false
+				for _, p := range group.Participants {
+					if a.isSelfGroupParticipant(p.JID, self) && p.IsAdmin {
+						allowed = true
+						break
+					}
+				}
+				if !allowed {
+					return "", fmt.Errorf("only community admins can send messages in announcements")
+				}
+			}
+		}
+	}
 	var msgContent *waE2E.Message
 	contextInfo, err := a.buildQuotedContext(parsedJID, content.QuotedMessageID)
 	if err != nil {

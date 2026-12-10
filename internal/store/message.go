@@ -384,6 +384,10 @@ func UnwrapMessage(m *waE2E.Message) *waE2E.Message {
 			m = m.GetDeviceSentMessage().GetMessage()
 		case m.GetDocumentWithCaptionMessage().GetMessage() != nil:
 			m = m.GetDocumentWithCaptionMessage().GetMessage()
+		case m.GetGroupMentionedMessage().GetMessage() != nil:
+			m = m.GetGroupMentionedMessage().GetMessage()
+		case m.GetAssociatedChildMessage().GetMessage() != nil:
+			m = m.GetAssociatedChildMessage().GetMessage()
 		default:
 			return m
 		}

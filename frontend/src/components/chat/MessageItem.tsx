@@ -29,6 +29,9 @@ import { LRUCache } from "../../lib/lruCache"
 const EmojiPicker = lazy(() => import("./EmojiPickerLazy"))
 
 interface MessageItemProps {
+  announcement?: boolean
+  canReply?: boolean
+  canReact?: boolean
   message: store.DecodedMessage
   chatId: string
   firstInGroup?: boolean
@@ -115,6 +118,9 @@ function ReadMoreText({ html, className }: { html: string; className?: string })
 export function MessageItem({
   message,
   chatId,
+  announcement = false,
+  canReply = true,
+  canReact = true,
   firstInGroup = true,
   lastInGroup = true,
   pinnedIds,
@@ -163,7 +169,9 @@ export function MessageItem({
     } catch (e) {}
   }
 
-  const handleReply = () => onReply?.(message)
+  const handleReply = () => {
+    if (canReply) onReply?.(message)
+  }
 
   const handleCopy = () => {
     const textToCopy = content?.conversation || content?.extendedTextMessage?.text || ""
@@ -174,7 +182,9 @@ export function MessageItem({
     }
   }
 
-  const handleReact = () => setShowReactionPicker(v => !v)
+  const handleReact = () => {
+    if (canReact) setShowReactionPicker(v => !v)
+  }
 
   const myReaction = (reactions as any[]).find(r => isMe(r.sender_id))?.emoji as string | undefined
 
@@ -184,8 +194,10 @@ export function MessageItem({
     // For our own messages the reaction key's sender is us (empty -> backend
     // fills in own JID); for received messages it's the original sender.
     const senderJID = isFromMe ? "" : message.Info.Sender
-    SendReaction(chatId, senderJID, message.Info.ID, finalEmoji).catch(() => {})
-    addReactionToMessage(chatId, message.Info.ID, finalEmoji, "me")
+    if (!canReact) return
+    SendReaction(chatId, senderJID, message.Info.ID, finalEmoji)
+      .then(() => addReactionToMessage(chatId, message.Info.ID, finalEmoji, "me"))
+      .catch(err => console.error("Reaction failed:", err))
     setShowReactionPicker(false)
   }
 
@@ -474,8 +486,8 @@ export function MessageItem({
     <>
       <div
         className={clsx(
-          "flex group",
-          isFromMe ? "justify-end" : "justify-start",
+          "flex group w-full",
+          announcement ? "justify-center" : isFromMe ? "justify-end" : "justify-start",
           // Reserve room for the reaction pill overhanging the bubble bottom.
           reactions.length > 0 && "mb-3",
           {
@@ -487,7 +499,7 @@ export function MessageItem({
         )}
       >
         {/* Click zone left of the sent message */}
-        {isFromMe && (
+        {isFromMe && !announcement && (
           <div
             className="flex-1 w-12 shrink-0 cursor-default"
             onDoubleClick={e => {
@@ -498,7 +510,8 @@ export function MessageItem({
         )}
         {/* Sender avatar column (group chats, received): avatar on the first
             message of a run, an equally wide spacer on the rest. */}
-        {!isFromMe &&
+        {!announcement &&
+          !isFromMe &&
           isGroup &&
           (firstInGroup ? (
             <SenderAvatar jid={message.Info.Sender} />
@@ -506,10 +519,15 @@ export function MessageItem({
             <div className="w-7 ml-3 shrink-0" />
           ))}
         <div
+          style={announcement ? { marginInline: "auto" } : undefined}
           className={clsx(
             "max-w-[85%] lg:max-w-[65%] rounded-xl px-2 pt-1 pb-1.5 relative min-w-0",
             isTextContent && !message.business && "pr-7",
-            !isFromMe && isGroup ? "ml-2 mr-5" : "mx-5",
+            announcement
+              ? "mx-auto w-fit max-w-[85%] lg:max-w-[65%]"
+              : !isFromMe && isGroup
+                ? "ml-2 mr-5"
+                : "mx-5",
             {
               "w-min": hasMedia,
               "bg-transparent shadow-none": isSticker,
@@ -531,16 +549,18 @@ export function MessageItem({
           )}
         >
           {/* Hover reaction trigger just outside the bubble (WhatsApp-style). */}
-          <button
-            onClick={() => setShowReactionPicker(v => !v)}
-            title="React"
-            className={clsx(
-              "absolute bottom-1 z-20 rounded-full bg-white p-1 text-sm leading-none opacity-0 shadow transition-opacity group-hover:opacity-100 dark:bg-dark-tertiary",
-              isFromMe ? "-left-9" : "-right-9",
-            )}
-          >
-            🙂
-          </button>
+          {canReact && (
+            <button
+              onClick={handleReact}
+              title="React"
+              className={clsx(
+                "absolute bottom-1 z-20 rounded-full bg-white p-1 text-sm leading-none opacity-0 shadow transition-opacity group-hover:opacity-100 dark:bg-dark-tertiary",
+                isFromMe ? "-left-9" : "-right-9",
+              )}
+            >
+              🙂
+            </button>
+          )}
 
           {showReactionPicker && (
             <div
@@ -564,12 +584,23 @@ export function MessageItem({
             isFromMe={isFromMe}
             isPinned={isPinned}
             onPin={handlePin}
-            onReply={handleReply}
+            onReply={canReply ? handleReply : undefined}
             onCopy={handleCopy}
-            onReact={handleReact}
+            onReact={canReact ? handleReact : undefined}
           />
 
-          {!isFromMe && chatId.endsWith("@g.us") && firstInGroup && (
+          {announcement && !isFromMe && (
+            <div className="flex items-center gap-2 border-b border-black/5 dark:border-white/10 pb-2 mb-2">
+              <SenderAvatar jid={message.Info.Sender} />
+              <div className="min-w-0">
+                <div className="truncate text-xs font-semibold" style={{ color: senderColor }}>
+                  {senderName}
+                </div>
+                <div className="text-xs opacity-60">Community admin</div>
+              </div>
+            </div>
+          )}
+          {!announcement && !isFromMe && chatId.endsWith("@g.us") && firstInGroup && (
             <div className="flex items-baseline justify-between gap-4 mb-0.5 pt-0.5">
               <span className="text-[11px] font-semibold truncate" style={{ color: senderColor }}>
                 {senderName}
@@ -625,7 +656,7 @@ export function MessageItem({
         </div>
 
         {/* Click zone on right for received message */}
-        {!isFromMe && (
+        {!isFromMe && !announcement && (
           <div
             className="flex-1 w-12 shrink-0 cursor-default"
             onDoubleClick={e => {

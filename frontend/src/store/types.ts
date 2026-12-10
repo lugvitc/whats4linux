@@ -17,6 +17,7 @@ export interface ChatItem {
   communityAvatar?: string
   isCommunityGroup?: boolean
   isCommunityParent?: boolean
+  isDefaultSubGroup?: boolean
 }
 
 export interface Message {

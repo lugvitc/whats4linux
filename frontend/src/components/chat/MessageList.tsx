@@ -13,6 +13,9 @@ function isSep(r: RowItem): r is DateSeparatorEntry {
 }
 
 interface MessageListProps {
+  announcement?: boolean
+  canReply?: boolean
+  canReact?: boolean
   chatId: string
   messages: store.DecodedMessage[]
   firstItemIndex: number
@@ -79,6 +82,9 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
     isLoading,
     hasMore,
     highlightedMessageId,
+    announcement,
+    canReply,
+    canReact,
   },
   ref,
 ) {
@@ -122,7 +128,7 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
   return (
     <Virtuoso
       ref={virtuosoRef}
-      className="h-full virtuoso-scroller"
+      className="h-full w-full virtuoso-scroller"
       data={rows}
       firstItemIndex={firstItemIndex}
       initialTopMostItemIndex={Math.max(0, rows.length - 1)}
@@ -160,7 +166,10 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
           next.Info?.Sender !== msg.Info?.Sender
 
         return (
-          <div data-message-id={msg.Info?.ID} className={firstInGroup ? "pt-2 pb-px" : "py-px"}>
+          <div
+            data-message-id={msg.Info?.ID}
+            className={firstInGroup ? "w-full pt-2 pb-px" : "w-full py-px"}
+          >
             <MemoizedMessageItem
               message={msg}
               chatId={chatId}
@@ -169,6 +178,9 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
               pinnedIds={pinnedIds}
               sentMediaCache={sentMediaCache}
               onReply={onReply}
+              announcement={announcement}
+              canReply={canReply}
+              canReact={canReact}
               onQuotedClick={onQuotedClick}
               highlightedMessageId={highlightedMessageId}
             />

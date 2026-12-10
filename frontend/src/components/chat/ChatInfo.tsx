@@ -1,3 +1,4 @@
+import { CommunityInfo } from "./CommunityInfo"
 import { useEffect, useState, useCallback } from "react"
 import { UserAvatar } from "../../assets/svgs/chat_icons"
 import {
@@ -20,6 +21,10 @@ interface ChatInfoProps {
   chatName: string
   chatType: "group" | "contact"
   chatAvatar?: string
+  communityJid?: string
+  communityName?: string
+  communityAvatar?: string
+  isCommunityInfoDirect?: boolean
   isOpen: boolean
   onClose: () => void
 }
@@ -29,6 +34,10 @@ export function ChatInfo({
   chatName,
   chatType,
   chatAvatar,
+  communityJid,
+  communityName,
+  communityAvatar,
+  isCommunityInfoDirect = false,
   isOpen,
   onClose,
 }: ChatInfoProps) {
@@ -38,10 +47,12 @@ export function ChatInfo({
   const [showAllParticipants, setShowAllParticipants] = useState(false)
   const [muted, setMutedState] = useState(false)
   const [muteBusy, setMuteBusy] = useState(false)
+  const [showCommunity, setShowCommunity] = useState(false)
   const MAX_VISIBLE = 10
 
   useEffect(() => {
     if (isOpen) {
+      setShowCommunity(false)
       setShowAllParticipants(false)
     }
   }, [isOpen, chatId])
@@ -133,6 +144,20 @@ export function ChatInfo({
   const hasMore = (groupInfo?.participant_count ?? sortedParticipants.length) > MAX_VISIBLE
 
   if (!isOpen) return null
+  if (communityJid && (isCommunityInfoDirect || showCommunity))
+    return (
+      <div className="w-full md:w-[46%] md:min-w-[400px] md:max-w-[560px] h-full border-l border-gray-300 dark:border-dark-tertiary">
+        <CommunityInfo
+          communityJid={communityJid}
+          fallbackName={communityName || chatName}
+          fallbackAvatar={communityAvatar || chatAvatar}
+          initialTab={
+            isCommunityInfoDirect && communityJid !== chatId ? "announcements" : "community"
+          }
+          onBack={isCommunityInfoDirect ? onClose : () => setShowCommunity(false)}
+        />
+      </div>
+    )
 
   return (
     <div className="w-full md:w-[400px] h-full bg-white dark:bg-dark-secondary border-l border-gray-300 dark:border-dark-tertiary flex flex-col overflow-hidden">
@@ -181,6 +206,32 @@ export function ChatInfo({
                 </p>
               )}
             </div>
+
+            {chatType === "group" && communityJid && communityJid !== chatId && (
+              <button
+                type="button"
+                onClick={() => setShowCommunity(true)}
+                className="mx-3 my-2 flex w-[calc(100%-1.5rem)] items-center gap-3 rounded-lg border-b border-gray-200 p-4 text-left hover:bg-gray-100 dark:border-dark-tertiary dark:hover:bg-dark-tertiary"
+                aria-label={`View groups in ${communityName || "community"}`}
+              >
+                <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-emerald-700 text-white flex items-center justify-center">
+                  {communityAvatar ? (
+                    <img src={communityAvatar} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <span aria-hidden="true">{(communityName || "C").slice(0, 1)}</span>
+                  )}
+                </div>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{communityName || "Community"}</span>
+                  <span className="block text-xs text-gray-500 dark:text-gray-400">
+                    Community · View groups
+                  </span>
+                </span>
+                <span aria-hidden="true" className="text-gray-400">
+                  ›
+                </span>
+              </button>
+            )}
 
             {/* Group Description */}
             {chatType === "group" && groupInfo?.group_topic && (
