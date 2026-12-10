@@ -49,7 +49,7 @@ func (a *Api) GetProfile(jidStr string) (Contact, error) {
 		avatarURL = pic.URL
 	}
 
-	pushName := contact.PushName
+	pushName := contactPushName(contact)
 	// If it's self, try to get pushname from store if contact pushname is empty
 	if jidStr == "" && a.waClient.Store.PushName != "" {
 		pushName = a.waClient.Store.PushName

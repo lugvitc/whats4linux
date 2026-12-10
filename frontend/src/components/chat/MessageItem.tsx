@@ -10,6 +10,7 @@ import { MediaContent } from "./MediaContent"
 import { QuotedMessage } from "./QuotedMessage"
 import { ReactionBubble, ReactionDetails } from "./Reactions"
 import { LinkPreview } from "./LinkPreview"
+import { BusinessCard } from "./BusinessCard"
 import { PollCard } from "./PollCard"
 import clsx from "clsx"
 import { MessageMenu } from "./MessageMenu"
@@ -271,6 +272,41 @@ export function MessageItem({
   )
 
   const renderContent = () => {
+    if (message.business)
+      return (
+        <div>
+          {content?.imageMessage && (
+            <MediaContent
+              message={message}
+              type="image"
+              chatId={chatId}
+              sentMediaCache={sentMediaCache}
+              onDownload={handleImageDownload}
+            />
+          )}
+          {content?.videoMessage && (
+            <MediaContent
+              message={message}
+              type="video"
+              chatId={chatId}
+              sentMediaCache={sentMediaCache}
+            />
+          )}
+          {content?.documentMessage && (
+            <button type="button" onClick={handleImageDownload} className="underline py-2">
+              Download {content.documentMessage.fileName || "document"}
+            </button>
+          )}
+          <BusinessCard
+            card={message.business}
+            chatId={chatId}
+            messageId={message.Info.ID}
+            fromMe={message.Info.IsFromMe}
+          />
+          <div className="mt-2 flex justify-end">{timeMeta(false)}</div>
+        </div>
+      )
+
     if (!content) return <span className="italic opacity-50">Empty Message</span>
     else if (content.conversation || content.extendedTextMessage?.text) {
       // Structured poll data supersedes the static HTML card so polls can be
@@ -472,7 +508,7 @@ export function MessageItem({
         <div
           className={clsx(
             "max-w-[85%] lg:max-w-[65%] rounded-xl px-2 pt-1 pb-1.5 relative min-w-0",
-            isTextContent && "pr-7",
+            isTextContent && !message.business && "pr-7",
             !isFromMe && isGroup ? "ml-2 mr-5" : "mx-5",
             {
               "w-min": hasMedia,
@@ -557,7 +593,9 @@ export function MessageItem({
             <QuotedMessage contextInfo={contextInfo} onQuotedClick={onQuotedClick} />
           )}
           <div className="text-sm wrap-break-words whitespace-pre-wrap">{renderContent()}</div>
-          {!isTextContent && <div className="mt-1 flex justify-end">{timeMeta(false)}</div>}
+          {!isTextContent && !message.business && (
+            <div className="mt-1 flex justify-end">{timeMeta(false)}</div>
+          )}
 
           {/* Reactions */}
           {reactions.length > 0 && (

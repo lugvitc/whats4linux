@@ -117,7 +117,7 @@ func (a *Api) GetChatList() ([]ChatElement, error) {
 					JID:        cm.JID.String(),
 					Short:      contact.FirstName,
 					FullName:   contact.FullName,
-					PushName:   contact.PushName,
+					PushName:   contactPushName(contact),
 					IsBusiness: contact.BusinessName != "",
 				}
 			}

@@ -27,6 +27,7 @@ import (
 )
 
 type MessageContent struct {
+	BusinessAction  int      `json:"businessAction,omitempty"`
 	Type            string   `json:"type"`
 	Text            string   `json:"text,omitempty"`
 	Base64Data      string   `json:"base64Data,omitempty"`
@@ -42,6 +43,10 @@ type MessageContent struct {
 func (a *Api) processMessageText(msg *waE2E.Message) string {
 	if msg == nil {
 		return ""
+	}
+	msg = store.UnwrapMessage(msg)
+	if business := store.DecodeBusinessMessage(msg); business != nil {
+		return markdown.MarkdownLinesToHTML(business.Title) + business.Body + markdown.MarkdownLinesToHTML(business.Footer)
 	}
 	var text string
 	var mentionedJIDs []string
@@ -257,6 +262,12 @@ func (a *Api) SendMessage(chatJID string, content MessageContent) (string, error
 	}
 
 	switch content.Type {
+	case "business_reply":
+		msgContent, err = a.messageStore.BuildBusinessReply(parsedJID.String(), content.QuotedMessageID, content.BusinessAction)
+		if err != nil {
+			return "", err
+		}
+
 	case "text":
 
 		mentionedJIDs := content.Mentions

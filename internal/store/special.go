@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/markdown"
+
 	"go.mau.fi/whatsmeow/proto/waE2E"
 )
 
@@ -139,25 +141,25 @@ func DescribeSpecialMessage(msg *waE2E.Message) (string, bool) {
 		return out + `</div>`, true
 
 	case msg.GetButtonsMessage() != nil && msg.GetButtonsMessage().GetContentText() != "":
-		return esc(msg.GetButtonsMessage().GetContentText()), true
+		return markdown.MarkdownLinesToHTML(msg.GetButtonsMessage().GetContentText()), true
 
 	case msg.GetListMessage() != nil:
 		lst := msg.GetListMessage()
-		out := esc(lst.GetTitle())
+		out := lst.GetTitle()
 		if lst.GetDescription() != "" {
 			if out != "" {
-				out += "<br>"
+				out += "\n"
 			}
-			out += esc(lst.GetDescription())
+			out += lst.GetDescription()
 		}
 		if out == "" {
 			return "", false
 		}
-		return out, true
+		return markdown.MarkdownLinesToHTML(out), true
 
 	case msg.GetTemplateMessage() != nil:
 		if t := msg.GetTemplateMessage().GetHydratedTemplate(); t != nil && t.GetHydratedContentText() != "" {
-			return esc(t.GetHydratedContentText()), true
+			return markdown.MarkdownLinesToHTML(t.GetHydratedContentText()), true
 		}
 		return "", false
 	}
