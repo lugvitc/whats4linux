@@ -375,3 +375,45 @@ func TestMessageNotFound(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestEntitiesOnRuneBoundaries(t *testing.T) {
+	s := newTestStore(t)
+	text := "héllo 👍 x" // é is 2 bytes at 1..3, 👍 is 4 bytes at 7..11
+	ok := msg("c", "ok", 1, text)
+	ok.Entities = []model.Entity{{Type: 1, Offset: 1, Length: 2}, {Type: 2, Offset: 7, Length: 4}}
+	mustSave(t, s, ok)
+
+	bad := []model.Entity{
+		{Type: 1, Offset: 2, Length: 1}, // starts inside é
+		{Type: 1, Offset: 0, Length: 2}, // ends inside é
+		{Type: 1, Offset: 8, Length: 3}, // starts inside 👍
+		{Type: 1, Offset: 7, Length: 2}, // ends inside 👍
+	}
+	for i, e := range bad {
+		m := msg("c", "bad", 2, text)
+		m.Entities = []model.Entity{e}
+		err := s.SaveMessage(m)
+		if !errors.Is(err, ErrInvalidEntity) {
+			t.Fatalf("SaveMessage bad[%d] err = %v, want ErrInvalidEntity", i, err)
+		}
+		if _, err := s.Message("c", "bad"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("rejected message stored: %v", err)
+		}
+		if err := s.EditMessage("c", "ok", text, []model.Entity{e}); !errors.Is(err, ErrInvalidEntity) {
+			t.Fatalf("EditMessage bad[%d] err = %v, want ErrInvalidEntity", i, err)
+		}
+	}
+	got, _ := s.Message("c", "ok")
+	if got.Edited || len(got.Entities) != 2 {
+		t.Fatalf("rejected edit changed the message: %+v", got)
+	}
+	// A deleted message ignores its entities, so no validation error.
+	del := msg("c", "del", 3, text)
+	del.Deleted = true
+	del.Entities = []model.Entity{bad[0]}
+	mustSave(t, s, del)
+	// Out-of-range entities are still dropped silently (not rejected).
+	oor := msg("c", "oor", 4, text)
+	oor.Entities = []model.Entity{{Type: 1, Offset: 100, Length: 1}}
+	mustSave(t, s, oor)
+}

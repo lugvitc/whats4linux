@@ -106,9 +106,6 @@ func TestMergeChatDuplicateIDs(t *testing.T) {
 		!c.Archived || !c.LastAt.Equal(time.Unix(200, 0)) || c.LastMessage != "only lid" {
 		t.Fatalf("merged chat: %+v", c)
 	}
-	if err := s.db.QueryRow(`PRAGMA foreign_key_check`).Err(); err != nil {
-		t.Fatal(err)
-	}
 	if n := count(t, s, `SELECT COUNT(*) FROM pragma_foreign_key_check`); n != 0 {
 		t.Fatalf("foreign key violations: %d", n)
 	}

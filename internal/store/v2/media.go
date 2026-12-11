@@ -1,0 +1,128 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// Media is the downloadable attachment of a message (message_media row).
+// Type is the backend's media type code, stored verbatim. Thumbnail is the
+// small preview JPEG shipped with the message (or cached later), never
+// base64.
+type Media struct {
+	Type          int
+	URL           string
+	Mimetype      string
+	DirectPath    string
+	MediaKey      []byte
+	FileSHA256    []byte
+	FileEncSHA256 []byte
+	Width, Height int
+	FileName      string
+	GifPlayback   bool
+	Thumbnail     []byte
+}
+
+// SaveMedia inserts or replaces the media row of message (chatJID, id). A nil
+// Thumbnail keeps the one already stored. ErrMessageNotFound if the message
+// is not stored.
+func (s *Store) SaveMedia(chatJID, id string, m Media) error {
+	if err := validKey(chatJID, id); err != nil {
+		return err
+	}
+	return s.write(func(tx *sql.Tx) error {
+		if err := requireMessage(tx, chatJID, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO message_media (chat_jid, message_id, type, url, mimetype,
+			direct_path, media_key, file_sha256, file_enc_sha256, width, height, file_name,
+			gif_playback, thumbnail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (chat_jid, message_id) DO UPDATE SET
+			  type = excluded.type, url = excluded.url, mimetype = excluded.mimetype,
+			  direct_path = excluded.direct_path, media_key = excluded.media_key,
+			  file_sha256 = excluded.file_sha256, file_enc_sha256 = excluded.file_enc_sha256,
+			  width = excluded.width, height = excluded.height, file_name = excluded.file_name,
+			  gif_playback = excluded.gif_playback,
+			  thumbnail = COALESCE(excluded.thumbnail, message_media.thumbnail)`,
+			chatJID, id, m.Type, nullString(m.URL), nullString(m.Mimetype), nullString(m.DirectPath),
+			nullBytes(m.MediaKey), nullBytes(m.FileSHA256), nullBytes(m.FileEncSHA256),
+			m.Width, m.Height, nullString(m.FileName), boolInt(m.GifPlayback), nullBytes(m.Thumbnail))
+		return err
+	})
+}
+
+// Media returns the media row of message (chatJID, id), or ErrNotFound.
+func (s *Store) Media(chatJID, id string) (Media, error) {
+	var m Media
+	var gif int
+	err := s.db.QueryRow(`SELECT type, COALESCE(url, ''), COALESCE(mimetype, ''),
+		COALESCE(direct_path, ''), media_key, file_sha256, file_enc_sha256,
+		COALESCE(width, 0), COALESCE(height, 0), COALESCE(file_name, ''),
+		COALESCE(gif_playback, 0), thumbnail
+		FROM message_media WHERE chat_jid = ? AND message_id = ?`, chatJID, id).
+		Scan(&m.Type, &m.URL, &m.Mimetype, &m.DirectPath, &m.MediaKey, &m.FileSHA256,
+			&m.FileEncSHA256, &m.Width, &m.Height, &m.FileName, &gif, &m.Thumbnail)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Media{}, ErrNotFound
+	}
+	if err != nil {
+		return Media{}, err
+	}
+	m.GifPlayback = gif != 0
+	return m, nil
+}
+
+// MessageWithMedia returns a message and its media (nil for messages without
+// a media row). ErrNotFound if the message is missing.
+func (s *Store) MessageWithMedia(chatJID, id string) (model.Message, *Media, error) {
+	msg, err := s.Message(chatJID, id)
+	if err != nil {
+		return model.Message{}, nil, err
+	}
+	m, err := s.Media(chatJID, id)
+	if errors.Is(err, ErrNotFound) {
+		return msg, nil, nil
+	}
+	if err != nil {
+		return model.Message{}, nil, err
+	}
+	return msg, &m, nil
+}
+
+// Thumbnail returns the stored preview bytes of a message's media (nil when
+// none is stored), or ErrNotFound when the message has no media row.
+func (s *Store) Thumbnail(chatJID, id string) ([]byte, error) {
+	var thumb []byte
+	err := s.db.QueryRow(`SELECT thumbnail FROM message_media WHERE chat_jid = ? AND message_id = ?`,
+		chatJID, id).Scan(&thumb)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return thumb, err
+}
+
+// CacheThumbnail stores preview bytes on a message's media row (nil clears
+// it). ErrMessageNotFound if the message is missing, ErrNotFound if it has
+// no media row.
+func (s *Store) CacheThumbnail(chatJID, id string, data []byte) error {
+	if err := validKey(chatJID, id); err != nil {
+		return err
+	}
+	return s.write(func(tx *sql.Tx) error {
+		if err := requireMessage(tx, chatJID, id); err != nil {
+			return err
+		}
+		res, err := tx.Exec(`UPDATE message_media SET thumbnail = ? WHERE chat_jid = ? AND message_id = ?`,
+			nullBytes(data), chatJID, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("store: media of %s/%s: %w", chatJID, id, ErrNotFound)
+		}
+		return nil
+	})
+}
