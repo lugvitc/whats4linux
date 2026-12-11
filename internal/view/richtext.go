@@ -306,8 +306,127 @@ func PreviewRich(c model.Chat) (string, []AttrSpan) {
 // kinds the first phLen bytes are the placeholder line ("📷 Photo"), which
 // the UI renders muted; the caption (if any) follows after a newline.
 func BubbleRich(m model.Message) (text string, spans []AttrSpan, phLen int) {
+	return BubbleRichWithNames(m, nil)
+}
+
+// NameFunc resolves a JID to a display name; ok is false when no name is
+// known.
+type NameFunc func(jid string) (name string, ok bool)
+
+// maxMentionName bounds a substituted mention name (bytes).
+const maxMentionName = 256
+
+// mentionRepl swaps text[a:b) for a string of length n.
+type mentionRepl struct{ a, b, n int }
+
+// RichTextWithNames is RichText with each mention shown as "@Name" when name
+// knows its JID, else as "@<number>" (the JID's user part). Entities after or
+// around a mention move with the new text; an entity boundary inside a
+// replaced mention snaps to its edge. A nil name leaves the text as sent.
+func RichTextWithNames(text string, ents []model.Entity, name NameFunc) (string, []AttrSpan) {
+	if name == nil {
+		return RichText(text, ents)
+	}
+	ents = validEntities(text, ents)
+	var mentions []model.Entity
+	for _, e := range ents {
+		if e.Type == textfmt.Mention && e.Data != "" {
+			mentions = append(mentions, e)
+		}
+	}
+	if len(mentions) == 0 {
+		return RichText(text, ents)
+	}
+	sort.SliceStable(mentions, func(i, j int) bool { return mentions[i].Offset < mentions[j].Offset })
+
+	var b strings.Builder
+	b.Grow(len(text))
+	var reps []mentionRepl
+	pos := 0
+	for _, m := range mentions {
+		if m.Offset < pos {
+			continue // overlaps the previous mention
+		}
+		shown := mentionShown(m.Data, name)
+		if shown == "" {
+			continue
+		}
+		b.WriteString(text[pos:m.Offset])
+		b.WriteString(shown)
+		reps = append(reps, mentionRepl{a: m.Offset, b: m.Offset + m.Length, n: len(shown)})
+		pos = m.Offset + m.Length
+	}
+	b.WriteString(text[pos:])
+	out := b.String()
+
+	moved := make([]model.Entity, 0, len(ents))
+	for _, e := range ents {
+		s, en := mapMentionOffset(reps, e.Offset, false), mapMentionOffset(reps, e.Offset+e.Length, true)
+		if en > s {
+			moved = append(moved, model.Entity{Type: e.Type, Offset: s, Length: en - s, Data: e.Data})
+		}
+	}
+	return RichText(out, moved)
+}
+
+// mentionShown is the shown text of a mention of jid: "@Name" or "@<user>";
+// "" keeps the original text (a JID without a user part).
+func mentionShown(jid string, name NameFunc) string {
+	if n, ok := name(jid); ok {
+		n = strings.TrimSpace(strings.ToValidUTF8(n, "�"))
+		n = strings.NewReplacer("\n", " ", "\r", " ").Replace(n)
+		if len(n) > maxMentionName {
+			n = cutNameUTF8(n, maxMentionName) + "…"
+		}
+		if n != "" {
+			return "@" + n
+		}
+	}
+	user, _, _ := strings.Cut(jid, "@")
+	user, _, _ = strings.Cut(user, ":")
+	if user == "" {
+		return ""
+	}
+	return "@" + user
+}
+
+// cutNameUTF8 cuts s to at most n bytes on a rune boundary.
+func cutNameUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// mapMentionOffset moves an offset of the original text through the replacements
+// (sorted, non-overlapping). An offset strictly inside a replaced range maps
+// to the range's new start (start offsets) or new end (end offsets).
+func mapMentionOffset(reps []mentionRepl, x int, isEnd bool) int {
+	delta := 0
+	for _, r := range reps {
+		switch {
+		case x <= r.a:
+			return x + delta
+		case x >= r.b:
+			delta += r.n - (r.b - r.a)
+		default:
+			if isEnd {
+				return r.a + delta + r.n
+			}
+			return r.a + delta
+		}
+	}
+	return x + delta
+}
+
+// BubbleRichWithNames is BubbleRich with mentions resolved through name (see
+// RichTextWithNames).
+func BubbleRichWithNames(m model.Message, name NameFunc) (text string, spans []AttrSpan, phLen int) {
 	m = asDisplayed(m)
-	body, spans := RichText(m.Text, m.Entities)
+	body, spans := RichTextWithNames(m.Text, m.Entities, name)
 	if m.Kind == model.KindText {
 		return body, spans, 0
 	}

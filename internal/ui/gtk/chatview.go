@@ -1,6 +1,10 @@
 package gtkui
 
 import (
+	"fmt"
+	"strings"
+	"time"
+
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -20,6 +24,9 @@ const (
 	// pinFrames: frames spent re-pinning to the bottom after a jump, while
 	// the list view replaces estimated row heights with measured ones.
 	pinFrames = 8
+	// historyStale hides the history-sync row when no progress arrived for
+	// this long (a sync may stop short of 100%).
+	historyStale = 60 * time.Second
 )
 
 // ChatView shows the open conversation: header, message history and
@@ -34,6 +41,15 @@ type ChatView struct {
 	name     *gtk.Label
 	subtitle *gtk.Label
 	phone    *gtk.DrawingArea
+
+	history      *gtk.Revealer // history-sync progress row
+	historyLabel *gtk.Label
+	historyBar   *gtk.ProgressBar
+	historyStop  func()
+
+	focusWin activeWindow // window whose is-active is watched
+	focusSig coreglib.SignalHandle
+	focused  func() bool // window focus; tests replace it
 
 	list    *gtk.ListView
 	keys    *gtk.StringList
@@ -64,11 +80,17 @@ func NewChatView(c *Context) *ChatView {
 		drafts: map[string]string{},
 	}
 	v.ctl = newChatController(c, v)
+	v.focused = v.windowFocused
 
 	root := gtk.NewBox(gtk.OrientationVertical, 0)
 	root.AddCSSClass("chat-view")
 	root.Append(v.buildHeader())
+	root.Append(v.buildHistorySync())
 	root.Append(v.buildHistory())
+	root.ConnectMap(v.watchFocus)
+	// Unrealize, not destroy: Go keeps a reference to the root, so it is not
+	// disposed with its window; unrealize always runs when the window goes.
+	root.ConnectUnrealize(v.unwatchFocus)
 
 	v.input = newComposer(c)
 	v.input.onSend = v.ctl.send
@@ -113,6 +135,56 @@ func (v *ChatView) buildHeader() gtk.Widgetter {
 	return h
 }
 
+// buildHistorySync is the slim "Syncing chat history" row under the header,
+// shown while a history sync reports progress below 100%.
+func (v *ChatView) buildHistorySync() gtk.Widgetter {
+	v.historyLabel = gtk.NewLabel("")
+	v.historyLabel.AddCSSClass("history-sync-label")
+	v.historyLabel.SetXAlign(0)
+	v.historyBar = gtk.NewProgressBar()
+	v.historyBar.AddCSSClass("history-sync-bar")
+	box := gtk.NewBox(gtk.OrientationVertical, 4)
+	box.AddCSSClass("history-sync")
+	box.Append(v.historyLabel)
+	box.Append(v.historyBar)
+	v.history = gtk.NewRevealer()
+	v.history.SetTransitionType(gtk.RevealerTransitionTypeSlideDown)
+	v.history.SetChild(box)
+	v.history.SetRevealChild(false)
+	return v.history
+}
+
+// historySyncText is the history-sync row text, or "" to hide the row.
+func historySyncText(progress int) string {
+	if progress <= 0 || progress >= 100 {
+		return ""
+	}
+	return fmt.Sprintf("Syncing chat history… %d%%", progress)
+}
+
+// SetHistoryProgress shows EventHistorySync progress (0..100); the row
+// hides at 100 or when progress stalls for historyStale.
+func (v *ChatView) SetHistoryProgress(progress int) {
+	if v.historyStop != nil {
+		v.historyStop()
+		v.historyStop = nil
+	}
+	text := historySyncText(progress)
+	v.history.SetRevealChild(text != "")
+	if text == "" {
+		return
+	}
+	v.historyLabel.SetText(text)
+	v.historyBar.SetFraction(float64(progress) / 100)
+	v.historyStop = v.ctl.schedule(historyStale, func() {
+		v.historyStop = nil
+		v.history.SetRevealChild(false)
+	})
+}
+
+// HistoryVisible reports whether the history-sync row is shown.
+func (v *ChatView) HistoryVisible() bool { return v.history.RevealChild() }
+
 // buildHistory: the static wallpaper (color + tile at low opacity, like the
 // web UI's .chat-wallpaper::after) under the scrolling message list.
 func (v *ChatView) buildHistory() gtk.Widgetter {
@@ -136,8 +208,8 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	v.scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	v.scroll.SetChild(v.list)
 	v.adj = v.scroll.VAdjustment()
-	v.adj.ConnectValueChanged(v.maybeLoadOlder)
-	v.adj.ConnectChanged(v.maybeLoadOlder)
+	v.adj.ConnectValueChanged(v.scrolled)
+	v.adj.ConnectChanged(v.scrolled)
 
 	v.spinner = gtk.NewSpinner()
 	v.spinner.SetSizeRequest(32, 32)
@@ -168,6 +240,7 @@ func (v *ChatView) setupItem(obj *coreglib.Object) {
 	li.SetFocusable(false)
 	li.SetSelectable(false)
 	w := newTimelineRow(v.c)
+	w.names = v.ctl.nameOf
 	li.SetChild(w.root)
 	v.items[obj.Native()] = w
 }
@@ -214,8 +287,8 @@ func (v *ChatView) Open(chat model.Chat) {
 	v.isGroup = chat.Kind == model.ChatGroup
 	// The web UI shows no subtitle for direct chats, and for groups a
 	// participant list the backend cannot supply yet (rulings R8/R9), so the
-	// line stays hidden and the name centers vertically.
-	v.setSubtitle("")
+	// line only shows who is typing (WhatsApp Web behaviour; React gap,
+	// ruling R7) and otherwise the name centers vertically.
 	v.phone.SetVisible(!v.isGroup)
 	v.avatar.Update(chat.ID, chat.Name)
 
@@ -235,6 +308,14 @@ func (v *ChatView) setSubtitle(text string) {
 	v.subtitle.SetVisible(text != "")
 }
 
+// Subtitle is the header's second line ("" when hidden).
+func (v *ChatView) Subtitle() string {
+	if !v.subtitle.IsVisible() {
+		return ""
+	}
+	return v.subtitle.Text()
+}
+
 // restyle rebinds the rows on screen, e.g. after a theme change (link and
 // mention colors are Pango attributes computed for the current theme).
 func (v *ChatView) restyle() {
@@ -245,8 +326,13 @@ func (v *ChatView) restyle() {
 	}
 }
 
-// Apply handles NewMessage and MessageStatus events for the open chat.
+// Apply handles the open chat's message, status, edit, delete and typing
+// events.
 func (v *ChatView) Apply(ev model.Event) { v.ctl.apply(ev) }
+
+// Refresh refetches the open chat's newest messages (EventChatListRefresh:
+// events may have been dropped, or a history batch landed).
+func (v *ChatView) Refresh() { v.ctl.refresh() }
 
 // ChatID is the open chat's ID, or "".
 func (v *ChatView) ChatID() string { return v.ctl.chatID() }
@@ -291,6 +377,75 @@ func (v *ChatView) setLoading(loading bool) {
 
 func (v *ChatView) restoreDraft(text string) { v.input.restore(text) }
 
+func (v *ChatView) setTyping(text string) {
+	setClass(&v.subtitle.Widget, "typing", text != "")
+	v.setSubtitle(text)
+}
+
+func (v *ChatView) namesChanged() { v.restyle() }
+
+// --- read receipts ---
+
+// activeWindow is the part of a GtkWindow the view watches.
+type activeWindow interface {
+	IsActive() bool
+	NotifyProperty(name string, f func()) coreglib.SignalHandle
+	HandlerDisconnect(h coreglib.SignalHandle)
+}
+
+// windowFocused reports whether the window holding the view is active.
+func (v *ChatView) windowFocused() bool {
+	return v.focusWin != nil && v.focusWin.IsActive()
+}
+
+// watchFocus follows the window's is-active (on map): gaining focus may
+// make unread messages on screen read.
+func (v *ChatView) watchFocus() {
+	root := gtk.BaseWidget(v.Root).Root()
+	if root == nil {
+		return
+	}
+	w, ok := root.Cast().(activeWindow)
+	if !ok || w == v.focusWin {
+		return
+	}
+	v.unwatchFocus()
+	v.focusWin = w
+	v.focusSig = w.NotifyProperty("is-active", v.reportVisible)
+}
+
+// unwatchFocus disconnects the is-active watcher (re-map, window gone).
+func (v *ChatView) unwatchFocus() {
+	if v.focusWin != nil {
+		v.focusWin.HandlerDisconnect(v.focusSig)
+		v.focusWin, v.focusSig = nil, 0
+	}
+}
+
+// reportVisible passes the messages on screen to the controller, which
+// sends read receipts for unread incoming ones while the window is focused.
+func (v *ChatView) reportVisible() {
+	if len(v.ctl.unread) == 0 || !v.focused() || !v.scroll.Mapped() {
+		return
+	}
+	height := float32(v.scroll.Height())
+	var ids []string
+	for key, w := range v.bound {
+		id, ok := strings.CutPrefix(key, "m_")
+		if !ok || !w.root.Mapped() {
+			continue
+		}
+		b, ok := w.root.ComputeBounds(v.scroll)
+		if !ok || b.Height() <= 0 {
+			continue
+		}
+		if y := b.Y(); y+b.Height() > 0 && y < height {
+			ids = append(ids, id)
+		}
+	}
+	v.ctl.markVisible(ids, true)
+}
+
 // --- scrolling ---
 
 func (v *ChatView) atBottom() bool {
@@ -316,6 +471,7 @@ func (v *ChatView) pinToBottom() {
 		if v.ctl.loaded {
 			v.settled = true
 			v.maybeLoadOlder()
+			v.reportVisible()
 		}
 		return false
 	})
@@ -328,6 +484,12 @@ func (v *ChatView) scrollEnd() {
 	if upper, page := v.adj.Upper(), v.adj.PageSize(); upper > page {
 		v.adj.SetValue(upper - page)
 	}
+}
+
+// scrolled runs when the viewport moves or the content size changes.
+func (v *ChatView) scrolled() {
+	v.maybeLoadOlder()
+	v.reportVisible()
 }
 
 // maybeLoadOlder pages in history when the viewport nears the top.

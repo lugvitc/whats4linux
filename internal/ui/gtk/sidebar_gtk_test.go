@@ -163,6 +163,9 @@ func TestSidebarWidget(t *testing.T) {
 	if len(opened) != 1 || opened[0].ID != "b@s.whatsapp.net" || opened[0].Unread != 0 {
 		t.Fatalf("opened = %+v", opened)
 	}
+	if s.selectedUnread == 0 {
+		t.Fatal("unread count before selection not kept for the chat view")
+	}
 	select {
 	case id := <-b.markedCh:
 		if id != "b@s.whatsapp.net" {

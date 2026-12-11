@@ -141,7 +141,7 @@ func TestChatViewGTK(t *testing.T) {
 	spin(50 * time.Millisecond)
 	before := v.adj.Value()
 	in := model.Message{ID: "in-test", ChatID: fake.AliceChatID, SenderID: fake.AliceChatID,
-		At: time.Now().Add(time.Hour), Kind: model.KindText, Text: "incoming"}
+		At: time.Now().Add(-time.Minute), Kind: model.KindText, Text: "incoming"} // after the fixture, before the send below
 	v.Apply(model.Event{Type: model.EventNewMessage, ChatID: in.ChatID, Message: &in})
 	spin(100 * time.Millisecond)
 	if v.atBottom() || v.adj.Value() < before-1 || v.adj.Value() > before+1 {
@@ -222,6 +222,7 @@ func TestChatViewGTK(t *testing.T) {
 	if groupRows == 0 {
 		t.Fatal("no received group rows bound")
 	}
+	checkLiveGroup(t, v, spin)
 	v.Open(model.Chat{ID: fake.AliceChatID, Name: "Alice Johnson"})
 	if v.input.text() != "draft for alice" {
 		t.Fatalf("draft = %q", v.input.text())

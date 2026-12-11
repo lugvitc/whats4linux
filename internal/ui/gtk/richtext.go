@@ -3,8 +3,11 @@ package gtkui
 import (
 	"context"
 	"log"
+	"unicode/utf8"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
+	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -190,7 +193,7 @@ func linkLabel(label *gtk.Label, spans func() []view.AttrSpan) {
 		if link == "" || linkUnder(label, spans(), x, y) != link {
 			return
 		}
-		openLink(link)
+		openLinkFn(link)
 	})
 	label.AddController(click)
 
@@ -215,6 +218,145 @@ func linkLabel(label *gtk.Label, spans func() []view.AttrSpan) {
 		}
 	})
 	label.AddController(motion)
+}
+
+// openLinkFn opens a link; tests replace it.
+var openLinkFn = openLink
+
+// Keyboard access to links. A bubble's text label is focusable (it is
+// selectable): Enter opens the link under the cursor, or the only link of
+// the message; its context menu (Menu key, Shift+F10, right click) lists
+// "Open link" entries for every link.
+const (
+	linkActionGroup = "bubble"
+	linkAction      = "open-link"
+	maxMenuLinks    = 5  // context menu entries per message
+	menuLinkChars   = 48 // shown characters of a link in the menu
+)
+
+// linkKeys installs the open-link action and the Enter key on label. spans
+// returns the label's current spans.
+func linkKeys(label *gtk.Label, spans func() []view.AttrSpan) {
+	act := gio.NewSimpleAction(linkAction, glib.NewVariantType("s"))
+	act.ConnectActivate(func(p *glib.Variant) {
+		if p != nil {
+			openLinkFn(p.String())
+		}
+	})
+	group := gio.NewSimpleActionGroup()
+	group.AddAction(act)
+	label.InsertActionGroup(linkActionGroup, group)
+
+	keys := gtk.NewEventControllerKey()
+	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
+		if keyval != gdk.KEY_Return && keyval != gdk.KEY_KP_Enter {
+			return false
+		}
+		if state&(gdk.ControlMask|gdk.AltMask|gdk.ShiftMask) != 0 {
+			return false
+		}
+		start, _, _ := label.SelectionBounds()
+		link := keyLink(label.Text(), spans(), start)
+		if link == "" {
+			return false
+		}
+		openLinkFn(link)
+		return true
+	})
+	label.AddController(keys)
+}
+
+// keyLink is the link Enter opens: the one under the cursor (a character
+// offset into text), else the message's only link, else "".
+func keyLink(text string, spans []view.AttrSpan, cursorChars int) string {
+	if link := linkAt(spans, charToByte(text, cursorChars)); link != "" {
+		return link
+	}
+	links := uniqueLinks(spans)
+	if len(links) == 1 {
+		return links[0]
+	}
+	return ""
+}
+
+// charToByte converts a character offset into a byte offset of s (clamped).
+func charToByte(s string, chars int) int {
+	if chars <= 0 {
+		return 0
+	}
+	n := 0
+	for i := range s {
+		if n == chars {
+			return i
+		}
+		n++
+	}
+	return len(s)
+}
+
+// uniqueLinks lists the distinct links of spans in order.
+func uniqueLinks(spans []view.AttrSpan) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, sp := range spans {
+		if sp.Link != "" && !seen[sp.Link] {
+			seen[sp.Link] = true
+			out = append(out, sp.Link)
+		}
+	}
+	return out
+}
+
+// linkMenuItem is one "Open link" context-menu entry.
+type linkMenuItem struct{ label, link string }
+
+// linkMenuItems are the context-menu entries for spans: "Open link" for a
+// single link, "Open <link>" (shortened) for each of several, at most
+// maxMenuLinks.
+func linkMenuItems(spans []view.AttrSpan) []linkMenuItem {
+	links := uniqueLinks(spans)
+	if len(links) == 1 {
+		return []linkMenuItem{{"Open link", links[0]}}
+	}
+	var out []linkMenuItem
+	for _, l := range links {
+		if len(out) == maxMenuLinks {
+			break
+		}
+		out = append(out, linkMenuItem{"Open " + shortLink(l), l})
+	}
+	return out
+}
+
+// shortLink drops the scheme and cuts a link to menuLinkChars characters.
+func shortLink(link string) string {
+	for _, p := range []string{"https://", "http://"} {
+		if len(link) > len(p) && link[:len(p)] == p {
+			link = link[len(p):]
+			break
+		}
+	}
+	if utf8.RuneCountInString(link) <= menuLinkChars {
+		return link
+	}
+	return link[:charToByte(link, menuLinkChars-1)] + "…"
+}
+
+// setLinkMenu puts the "Open link" entries of spans into label's context
+// menu (none when the text has no links).
+func setLinkMenu(label *gtk.Label, spans []view.AttrSpan) {
+	items := linkMenuItems(spans)
+	if len(items) == 0 {
+		label.SetExtraMenu(nil)
+		return
+	}
+	menu := gio.NewMenu()
+	for _, it := range items {
+		mi := gio.NewMenuItem(it.label, "")
+		mi.SetActionAndTargetValue(linkActionGroup+"."+linkAction, glib.NewVariantString(it.link))
+		menu.AppendItem(mi)
+	}
+	label.SetExtraMenu(menu)
 }
 
 // openLink hands an http(s) URL to the desktop (GtkUriLauncher, GTK 4.10).

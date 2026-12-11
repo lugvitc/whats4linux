@@ -48,6 +48,53 @@
   color: #d1d5db;
 }
 
+/* typing line in the header subtitle (WhatsApp Web; React shows none) */
+.chat-subtitle.typing {
+  color: #1fa855;
+}
+
+.dark .chat-subtitle.typing {
+  color: @accent;
+}
+
+/* ---------- history-sync progress row (under the header) ---------- */
+
+.history-sync {
+  padding: 8px 16px 10px 16px;
+  background-color: #ffffff;
+  border-bottom: 1px solid #d1d5db;
+}
+
+.dark .history-sync {
+  background-color: @dark_secondary;
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+}
+
+.history-sync-label {
+  font-size: 13px;
+  color: #6b7280;
+}
+
+.dark .history-sync-label {
+  color: @muted;
+}
+
+.history-sync-bar trough {
+  min-height: 4px;
+  border-radius: 2px;
+  background-color: rgba(0, 0, 0, 0.08);
+}
+
+.dark .history-sync-bar trough {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.history-sync-bar progress {
+  min-height: 4px;
+  border-radius: 2px;
+  background-color: @accent;
+}
+
 /* ---------- wallpaper (style.css .chat-wallpaper + ::after) ---------- */
 
 .chat-wallpaper {
