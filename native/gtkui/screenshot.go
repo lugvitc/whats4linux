@@ -20,7 +20,10 @@ const (
 func (u *ui) ready() bool {
 	switch u.opts.Page {
 	case PageLogin:
-		// Login page renders immediately.
+		// The QR code must be on screen (or the chat list loaded) first.
+		if !u.chatsLoaded && !u.gotQR {
+			return false
+		}
 	case PageMain:
 		if !u.chatsLoaded {
 			return false
