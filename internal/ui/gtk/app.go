@@ -544,6 +544,10 @@ func (u *ui) handle(ev model.Event) {
 	case model.EventChatListRefresh:
 		u.sidebar.Apply(ev)
 		u.loadChats()
+	case model.EventChatUpdate:
+		u.sidebar.Apply(ev)
+	case model.EventPictureUpdate:
+		u.sidebar.RefreshAvatar(ev.JID)
 	case model.EventLoggedOut:
 		u.login.SetStatus(model.LoginLoggedOut)
 		u.banner.SetStatus(model.LoginLoggedOut)

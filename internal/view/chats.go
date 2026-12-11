@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -96,9 +97,153 @@ func ApplyStatus(chats []model.Chat, chatID string, st model.MessageStatus) []mo
 	})
 }
 
-// ApplyMuted sets the muted flag of a chat.
+// ApplyMuted sets the muted flag of a chat (EventChatMuted). Unmuting also
+// clears a timed mute end.
 func ApplyMuted(chats []model.Chat, chatID string, muted bool) []model.Chat {
-	return updateChat(chats, chatID, func(c *model.Chat) { c.Muted = muted })
+	return updateChat(chats, chatID, func(c *model.Chat) {
+		c.Muted = muted
+		if !muted {
+			c.MutedUntil = time.Time{}
+		}
+	})
+}
+
+// ApplyMuteUntil mutes a chat until the given time (zero = forever) or
+// unmutes it (until is then ignored and cleared).
+func ApplyMuteUntil(chats []model.Chat, chatID string, muted bool, until time.Time) []model.Chat {
+	if !muted {
+		until = time.Time{}
+	}
+	return updateChat(chats, chatID, func(c *model.Chat) { c.Muted, c.MutedUntil = muted, until })
+}
+
+// IsMuted reports whether c is muted at now: forever (zero MutedUntil) or
+// until a time still in the future.
+func IsMuted(c model.Chat, now time.Time) bool {
+	return c.Muted && (c.MutedUntil.IsZero() || c.MutedUntil.After(now))
+}
+
+// ApplyPinned pins (PinnedAt = at) or unpins a chat and re-sorts the list.
+func ApplyPinned(chats []model.Chat, chatID string, pinned bool, at time.Time) []model.Chat {
+	if !pinned {
+		at = time.Time{}
+	}
+	return SortChats(updateChat(chats, chatID, func(c *model.Chat) { c.Pinned, c.PinnedAt = pinned, at }))
+}
+
+// ApplyArchived sets the archived flag of a chat.
+func ApplyArchived(chats []model.Chat, chatID string, archived bool) []model.Chat {
+	return updateChat(chats, chatID, func(c *model.Chat) { c.Archived = archived })
+}
+
+// ApplyChatUpdate replaces the chat with c's ID by c (EventChatUpdate carries
+// the whole stored chat), adds it when unknown, drops duplicate entries of
+// that ID and returns the sorted list. A chat without ID is ignored.
+func ApplyChatUpdate(chats []model.Chat, c model.Chat) []model.Chat {
+	if c.ID == "" {
+		return SortChats(chats)
+	}
+	out := make([]model.Chat, 0, len(chats)+1)
+	found := false
+	for _, old := range chats {
+		if old.ID != c.ID {
+			out = append(out, old)
+			continue
+		}
+		if !found {
+			out = append(out, c)
+			found = true
+		}
+	}
+	if !found {
+		out = append(out, c)
+	}
+	return SortChats(out)
+}
+
+// MainChats keeps the chats of the main list (not archived), in SortChats
+// order (React useFilteredChatIds(false)). The result is never nil.
+func MainChats(chats []model.Chat) []model.Chat { return byArchived(chats, false) }
+
+// ArchivedChats keeps the archived chats in SortChats order (React
+// useFilteredChatIds(true)). The result is never nil.
+func ArchivedChats(chats []model.Chat) []model.Chat { return byArchived(chats, true) }
+
+func byArchived(chats []model.Chat, archived bool) []model.Chat {
+	out := make([]model.Chat, 0, len(chats))
+	for _, c := range SortChats(chats) {
+		if c.Archived == archived {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// ArchivedCount is the number of archived chats (React useArchivedCount).
+func ArchivedCount(chats []model.Chat) int {
+	n := 0
+	for _, c := range chats {
+		if c.Archived {
+			n++
+		}
+	}
+	return n
+}
+
+// MuteOption is a choice of the chat menu's "Mute notifications" submenu
+// (WhatsApp offers 8 hours, 1 week and Always).
+type MuteOption int
+
+const (
+	Mute8Hours MuteOption = iota
+	MuteWeek
+	MuteAlways
+)
+
+var muteOptions = [...]struct {
+	label, action string
+	d             time.Duration
+}{
+	Mute8Hours: {"8 hours", "mute-8h", 8 * time.Hour},
+	MuteWeek:   {"1 week", "mute-1w", 7 * 24 * time.Hour},
+	MuteAlways: {"Always", "mute-always", 0},
+}
+
+// MuteOptions lists the mute choices in menu order.
+func MuteOptions() []MuteOption { return []MuteOption{Mute8Hours, MuteWeek, MuteAlways} }
+
+func (o MuteOption) valid() bool { return o >= 0 && int(o) < len(muteOptions) }
+
+// Label is the menu text ("" for an unknown option).
+func (o MuteOption) Label() string {
+	if !o.valid() {
+		return ""
+	}
+	return muteOptions[o].label
+}
+
+// Action is the menu action name ("" for an unknown option).
+func (o MuteOption) Action() string {
+	if !o.valid() {
+		return ""
+	}
+	return muteOptions[o].action
+}
+
+// Duration is how long the mute lasts; 0 means forever.
+func (o MuteOption) Duration() time.Duration {
+	if !o.valid() {
+		return 0
+	}
+	return muteOptions[o].d
+}
+
+// Until is the mute end when muting at now; zero means forever.
+func (o MuteOption) Until(now time.Time) time.Time {
+	if d := o.Duration(); d > 0 {
+		return now.Add(d)
+	}
+	return time.Time{}
 }
 
 // ClearUnread zeroes the unread counter of a chat.

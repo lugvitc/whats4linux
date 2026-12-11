@@ -226,3 +226,132 @@ listview.chat-list > row:focus-visible {
   font-size: 12px;
   font-weight: 600;
 }
+
+/* ---------- archived entry / header (ChatScreen.tsx) ---------- */
+
+/* flex w-full items-center gap-4 px-4 py-3 hover:bg-gray-100 */
+button.archived-entry {
+  min-height: 0;
+  padding: 12px 16px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  outline-offset: -2px;
+}
+
+button.archived-entry:hover {
+  background-color: #f3f4f6;
+}
+
+.dark button.archived-entry:hover {
+  background-color: #1a1a1a;
+}
+
+/* w-12 centered, text-[#1b9a58] / dark #21c063 */
+.archived-icon {
+  color: #1b9a58;
+}
+
+.dark .archived-icon {
+  color: @accent;
+}
+
+/* font-medium */
+.archived-title {
+  font-size: 16px;
+  font-weight: 500;
+  color: #000000;
+}
+
+.dark .archived-title {
+  color: @dark_text;
+}
+
+/* text-xs text-gray-500 / dark #8696a0 */
+.archived-count {
+  font-size: 12px;
+  color: #6a7282;
+}
+
+.dark .archived-count {
+  color: @muted;
+}
+
+/* flex items-center gap-4 border-b px-4 py-3 */
+.archived-header {
+  padding: 12px 16px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.dark .archived-header {
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+}
+
+/* GoBackIcon: text-gray-600 / dark gray-300, hover gray-700 / gray-200 */
+button.archived-back {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  background: none;
+  box-shadow: none;
+  color: #4a5565;
+}
+
+button.archived-back:hover {
+  color: #364153;
+}
+
+.dark button.archived-back {
+  color: #d1d5dc;
+}
+
+.dark button.archived-back:hover {
+  color: #e5e7eb;
+}
+
+/* ---------- chat context menu ----------
+ * min-w-36 rounded-lg border bg-white py-1 shadow-lg; items px-4 py-2
+ * text-sm text-gray-800 hover:bg-gray-100 (dark #242626, gray-100 text,
+ * hover white/5). */
+
+popover.chat-menu > contents {
+  min-width: 144px;
+  padding: 4px 0;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background-color: #ffffff;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+}
+
+.dark popover.chat-menu > contents {
+  border-color: rgba(255, 255, 255, 0.1);
+  background-color: #242626;
+}
+
+popover.chat-menu modelbutton {
+  min-height: 0;
+  padding: 8px 16px;
+  border-radius: 0;
+  font-size: 14px;
+  color: #1e2939;
+}
+
+popover.chat-menu modelbutton:hover,
+popover.chat-menu modelbutton:focus-visible,
+popover.chat-menu modelbutton:selected {
+  background-color: #f3f4f6;
+}
+
+.dark popover.chat-menu modelbutton {
+  color: #f3f4f6;
+}
+
+.dark popover.chat-menu modelbutton:hover,
+.dark popover.chat-menu modelbutton:focus-visible,
+.dark popover.chat-menu modelbutton:selected {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+

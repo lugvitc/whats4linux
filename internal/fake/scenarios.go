@@ -42,6 +42,7 @@ type spec struct {
 	unread   int
 	pinned   bool
 	muted    bool
+	archived bool
 	avatar   bool
 	fromMe   bool
 	status   model.MessageStatus
@@ -95,11 +96,11 @@ func defaultSpecs() []spec {
 		{id: direct(13), name: "Carlos Gómez", lang: "es", kind: T, text: "¡Qué golazo anoche! ⚽️", age: 9 * day},
 		{id: group(14), name: "Book Club \U0001F4DA", senders: []string{"Ines", "Priyanka", "Walter"}, kind: T, text: "Next pick: The Overstory. Meeting on the 14th?", age: 12 * day},
 		{id: direct(15), name: "Ольга Петрова", lang: "ru", kind: T, text: "Спасибо за помощь!", age: 16 * day, fromMe: false},
-		{id: direct(16), name: "Pizza Palace \U0001F355", kind: T, text: "Your order #4821 has been delivered. Enjoy!", age: 21 * day},
+		{id: direct(16), name: "Pizza Palace \U0001F355", kind: T, text: "Your order #4821 has been delivered. Enjoy!", age: 21 * day, archived: true},
 		{id: direct(17), name: "田中 由紀", lang: "ja", kind: T, text: "今度の週末、よろしくね！", age: 33 * day, fromMe: true, status: model.StatusRead},
-		{id: direct(18), name: "Landlord - Mr. Desai", kind: T, text: "Rent received, thank you.", age: 48 * day},
+		{id: direct(18), name: "Landlord - Mr. Desai", kind: T, text: "Rent received, thank you.", age: 48 * day, archived: true},
 		{id: direct(19), name: "Gym Buddy Tom \U0001F4AA", kind: T, text: "Leg day tomorrow? No excuses this time", age: 75 * day, fromMe: true, status: model.StatusSent},
-		{id: direct(20), name: "Dr. Patel's Clinic", kind: T, text: "Your appointment is confirmed for 10:30 AM.", age: 140 * day},
+		{id: direct(20), name: "Dr. Patel's Clinic", kind: T, text: "Your appointment is confirmed for 10:30 AM.", age: 140 * day, archived: true},
 		{id: direct(21), name: "Zoe Martin", kind: T, text: "happy birthday!! \U0001F382\U0001F389", age: 230 * day},
 	}
 }
@@ -135,7 +136,7 @@ func addChat(sc *scenario, s spec, idx int, seed int64, now time.Time) {
 	rng := rand.New(rand.NewPCG(uint64(seed), uint64(idx)+0x9E3779B97F4A7C15))
 	msgs := genMessages(s, idx, rng, now)
 	sc.msgs[s.id] = msgs
-	c := model.Chat{ID: s.id, Name: s.name, Unread: s.unread, Pinned: s.pinned, Muted: s.muted}
+	c := model.Chat{ID: s.id, Name: s.name, Unread: s.unread, Pinned: s.pinned, Muted: s.muted, Archived: s.archived}
 	if s.isGroup() {
 		c.Kind = model.ChatGroup
 		sc.members[s.id] = groupMembers(s, idx)

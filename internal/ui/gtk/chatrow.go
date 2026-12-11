@@ -31,6 +31,7 @@ type chatRow struct {
 	pin     *gtk.DrawingArea
 	muted   *gtk.DrawingArea
 
+	id                   string // chat bound to the row
 	avatarID, avatarName string // what the avatar currently shows
 }
 
@@ -98,6 +99,7 @@ func newRowLabel(class string) *gtk.Label {
 
 // bind shows chat in the row.
 func (r *chatRow) bind(chat model.Chat, selected bool, now time.Time) {
+	r.id = chat.ID
 	if r.avatarID != chat.ID || r.avatarName != chat.Name {
 		r.avatarID, r.avatarName = chat.ID, chat.Name
 		r.avatar.Update(chat.ID, chat.Name)
@@ -108,7 +110,7 @@ func (r *chatRow) bind(chat model.Chat, selected bool, now time.Time) {
 	setClass(&r.time.Widget, "unread", chat.Unread > 0)
 	text, spans := view.PreviewRich(chat)
 	setRichText(r.preview, text, spans, textStyle{})
-	r.muted.SetVisible(chat.Muted)
+	r.muted.SetVisible(view.IsMuted(chat, now))
 	r.pin.SetVisible(chat.Pinned)
 	r.badge.SetVisible(chat.Unread > 0)
 	if chat.Unread > 0 {
