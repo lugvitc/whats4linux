@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"io/fs"
 
 	apiPkg "github.com/lugvitc/whats4linux/api"
@@ -20,6 +21,15 @@ func run(assets fs.FS) cli.ActionFunc {
 
 	// Create application with options
 	return func(ctx *cli.Context) error {
+		cfg, err := gtkConfigFrom(ctx)
+		if err != nil {
+			return cli.NewExitError(fmt.Sprintf("%s: %v", APP_NAME, err), exitUsage)
+		}
+		if cfg.scenario != "" {
+			return exitErr(runFake(cfg))
+		}
+
+		// Real backend: still the Wails UI until the GTK UI is wired to it.
 		// Load settings inside the action so the file handle stays open for
 		// the whole app lifetime. Doing this in run() itself closed the file
 		// (via the deferred CloseSettings) before wails.Run even started,
