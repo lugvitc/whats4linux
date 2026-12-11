@@ -1,1 +1,108 @@
-/* Login screen styles — owned by Task 7. */
+/* Login screen styles (LoginScreen.tsx). */
+
+.login {
+  background-color: @light_secondary;
+  padding: 16px;
+}
+
+.dark .login {
+  background-color: @dark_bg;
+}
+
+.login-card {
+  background-color: #ffffff;
+  border: 1px solid #f3f4f6;
+  border-radius: 8px;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+}
+
+.dark .login-card {
+  background-color: #111827;
+  border-color: #1f2937;
+}
+
+.login-left {
+  padding: 48px;
+}
+
+.login-right {
+  padding: 16px 48px;
+  border-left: 1px solid #f3f4f6;
+}
+
+.dark .login-right {
+  border-left-color: #1f2937;
+}
+
+.login-head {
+  margin-bottom: 32px;
+}
+
+.login-logo {
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 20px;
+  background-color: @accent;
+  color: #ffffff;
+}
+
+.login-title {
+  font-size: 24px;
+  font-weight: 300;
+  color: #374151;
+}
+
+.dark .login-title {
+  color: #e5e7eb;
+}
+
+.login-step {
+  font-size: 18px;
+  color: #4b5563;
+}
+
+.dark .login-step {
+  color: #9ca3af;
+}
+
+.login-step b {
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.dark .login-step b {
+  color: #e5e7eb;
+}
+
+/* QR stays white with a quiet zone in both themes. */
+.login-qr {
+  background-color: #ffffff;
+  padding: 8px;
+  border-radius: 8px;
+  margin-bottom: 24px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.login-qr image {
+  background-color: #ffffff;
+}
+
+.login-loading {
+  color: #6b7280;
+}
+
+.login-caption {
+  color: #6b7280;
+  margin-bottom: 16px;
+}
+
+.dark .login-caption {
+  color: #9ca3af;
+}
+
+.login-status {
+  font-size: 14px;
+  font-weight: 500;
+  color: @accent;
+  letter-spacing: 0.5px;
+}
