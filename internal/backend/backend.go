@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/gen2brain/beeep"
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -97,9 +98,12 @@ type Backend struct {
 	startSystray  func() error               // test override of misc.StartSystray
 
 	avatarMu       sync.Mutex
-	avatarFetching map[string]bool // queued or being fetched
-	avatarRetry    map[string]bool // failed while offline: retried after Connected
-	avatarNone     map[string]bool // checked: no avatar (until a picture change)
+	avatarFetching map[string]bool      // queued or being fetched
+	avatarRetry    map[string]bool      // failed while offline: retried after Connected
+	avatarNone     map[string]bool      // checked: no avatar (until a picture change)
+	avatarFailed   map[string]time.Time // last failure while online (backoff)
+	now            func() time.Time     // clock (tests override)
+	connected      func() bool          // test override of client.IsConnected
 	avatarQueue    chan string
 	avatarOnce     sync.Once
 	avatarWG       sync.WaitGroup
@@ -119,6 +123,7 @@ func newBare(p paths, log waLog.Logger) *Backend {
 		historyRequests: map[string]chan struct{}{},
 		lidChats:        map[string]bool{}, kindKnown: map[string]bool{}, parents: map[string]bool{},
 		avatarFetching: map[string]bool{}, avatarRetry: map[string]bool{}, avatarNone: map[string]bool{},
+		avatarFailed: map[string]time.Time{}, now: time.Now,
 		avatarQueue: make(chan string, avatarQueueSize),
 		notify:      func(title, body string) error { return beeep.Notify(title, body, "") },
 	}

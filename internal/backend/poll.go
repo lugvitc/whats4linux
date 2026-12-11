@@ -87,6 +87,7 @@ func (b *Backend) pollVoteSelfJID(sender types.JID) string {
 }
 
 // Poll returns a stored poll with its votes.
+// Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) Poll(chatID, pollID string) (store.Poll, error) {
 	return b.store.Poll(chatID, pollID)
 }

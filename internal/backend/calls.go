@@ -72,6 +72,7 @@ func (b *Backend) PlaceCall(ctx context.Context, target string) error {
 }
 
 // AnswerCall accepts the ringing incoming call.
+// Performs network and audio I/O; never call it on the GTK main thread.
 func (b *Backend) AnswerCall() error {
 	if b.voip == nil {
 		return ErrNotReady
@@ -80,6 +81,7 @@ func (b *Backend) AnswerCall() error {
 }
 
 // RejectCall declines the ringing incoming call.
+// Performs network I/O; never call it on the GTK main thread.
 func (b *Backend) RejectCall() error {
 	if b.voip == nil {
 		return ErrNotReady
@@ -88,6 +90,7 @@ func (b *Backend) RejectCall() error {
 }
 
 // HangUp ends the current call (no-op without one).
+// Performs network and audio I/O; never call it on the GTK main thread.
 func (b *Backend) HangUp() error {
 	if b.voip == nil {
 		return nil
@@ -128,6 +131,7 @@ func (b *Backend) SetAudioOutput(id string) error {
 }
 
 // CallHistory returns recorded calls, newest first ("" = all chats).
+// Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) CallHistory(chatID string, limit int) ([]store.Call, error) {
 	return b.store.Calls(chatID, limit)
 }

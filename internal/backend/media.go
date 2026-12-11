@@ -47,7 +47,10 @@ type LinkPreview struct {
 // queued for a background fetch (4 workers, deduplicated) and announced
 // with EventPictureUpdate. JIDs found to have no avatar are not asked
 // again this session (until their picture changes); fetches that failed
-// for lack of a connection are retried after the next Connected.
+// for lack of a connection are retried after the next Connected, other
+// failures not before 10 minutes have passed.
+// Performs disk I/O (a cache lookup; never network); never call it on the
+// GTK main thread.
 func (b *Backend) AvatarPath(ctx context.Context, jid string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -60,9 +63,9 @@ func (b *Backend) AvatarPath(ctx context.Context, jid string) (string, error) {
 		return "", err
 	}
 	b.avatarMu.Lock()
-	none := b.avatarNone[jid]
+	skip := b.avatarSkip(jid)
 	b.avatarMu.Unlock()
-	if !none {
+	if !skip {
 		b.queueAvatar(jid)
 	}
 	return "", nil
@@ -131,7 +134,9 @@ func (b *Backend) fetchAvatarNow(jid string) {
 	switch {
 	case err != nil && b.offline(err):
 		b.avatarRetry[jid] = true
-	case err == nil && path == "":
+	case err != nil:
+		b.avatarFailed[jid] = b.now()
+	case path == "":
 		b.avatarNone[jid] = true
 	}
 	b.avatarMu.Unlock()
@@ -146,8 +151,33 @@ func (b *Backend) fetchAvatarNow(jid string) {
 
 // offline reports an error caused by not being logged in or connected.
 func (b *Backend) offline(err error) bool {
-	return errors.Is(err, ErrNotReady) || errors.Is(err, whatsmeow.ErrNotConnected) ||
-		errors.Is(err, whatsmeow.ErrNotLoggedIn) || b.client == nil || !b.client.IsConnected()
+	if errors.Is(err, ErrNotReady) || errors.Is(err, whatsmeow.ErrNotConnected) || errors.Is(err, whatsmeow.ErrNotLoggedIn) {
+		return true
+	}
+	if b.connected != nil {
+		return !b.connected()
+	}
+	return b.client == nil || !b.client.IsConnected()
+}
+
+// avatarBackoff is how long a JID whose fetch failed while online is not
+// fetched again (offline failures are retried after Connected instead).
+const avatarBackoff = 10 * time.Minute
+
+// avatarSkip reports whether jid must not be fetched now: it has no avatar
+// this session, or failed while online less than avatarBackoff ago. The
+// caller holds avatarMu.
+func (b *Backend) avatarSkip(jid string) bool {
+	if b.avatarNone[jid] {
+		return true
+	}
+	if at, ok := b.avatarFailed[jid]; ok {
+		if b.now().Sub(at) < avatarBackoff {
+			return true
+		}
+		delete(b.avatarFailed, jid)
+	}
+	return false
 }
 
 // requeueAvatars retries the fetches that failed while offline.
@@ -172,6 +202,7 @@ func (b *Backend) refreshAvatar(jid string, removed bool) {
 	}
 	b.avatarMu.Lock()
 	delete(b.avatarNone, jid)
+	delete(b.avatarFailed, jid)
 	b.avatarMu.Unlock()
 	if !removed {
 		b.queueAvatar(jid)
@@ -265,7 +296,8 @@ func sniffImageMime(header string, data []byte) string {
 	return defaultImageMIME
 }
 
-// SelfAvatarPath returns our own cached avatar ("" when none).
+// SelfAvatarPath returns our own cached avatar ("" when none); see AvatarPath.
+// Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) SelfAvatarPath(ctx context.Context) (string, error) {
 	own := b.ownJID()
 	if own == "" {
@@ -286,6 +318,7 @@ func isImageMedia(m *store.Media) bool {
 
 // CachedImagePath returns the cached file of an image or sticker message,
 // or "" when it has not been downloaded (local only).
+// Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) CachedImagePath(messageID string) string {
 	img, err := b.store.Image(messageID)
 	if err != nil || !isImageMime(img.Mime) {
@@ -371,6 +404,7 @@ func (b *Backend) ThumbnailPath(chatID, messageID string) (string, error) {
 }
 
 // LinkPreview returns a message's link preview, or store.ErrNotFound.
+// Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) LinkPreview(chatID, messageID string) (LinkPreview, error) {
 	lp, err := b.store.LinkPreview(chatID, messageID)
 	if err != nil {

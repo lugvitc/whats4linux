@@ -116,6 +116,7 @@ func (b *Backend) ListChats(ctx context.Context) ([]model.Chat, error) {
 }
 
 // Chat returns one chat with resolved names, or store.ErrNotFound.
+// Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) Chat(ctx context.Context, chatID string) (model.Chat, error) {
 	if err := ctx.Err(); err != nil {
 		return model.Chat{}, err
