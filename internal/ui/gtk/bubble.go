@@ -2,7 +2,6 @@ package gtkui
 
 import (
 	"github.com/diamondburned/gotk4/pkg/cairo"
-	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -33,19 +32,20 @@ type timelineRow struct {
 	sepLabel *gtk.Label
 
 	// message
-	row          *gtk.Box // custom row layout (65% cap)
-	content      *gtk.Box // [avatar column] bubble
-	avatarSlot   *gtk.Box
-	avatar       *senderAvatar
-	bubble       *gtk.Box
-	sender       *gtk.Label
-	forwarded    *gtk.Box
-	text         *gtk.Label
-	edited       *gtk.Label
-	time         *gtk.Label
-	ticks        *gtk.DrawingArea
-	status       model.MessageStatus
-	senderMarkup string
+	row         *gtk.Box // custom row layout (65% cap)
+	content     *gtk.Box // [avatar column] bubble
+	avatarSlot  *gtk.Box
+	avatar      *senderAvatar
+	bubble      *gtk.Box
+	sender      *gtk.Label
+	forwarded   *gtk.Box
+	text        *gtk.Label
+	edited      *gtk.Label
+	time        *gtk.Label
+	ticks       *gtk.DrawingArea
+	status      model.MessageStatus
+	senderShown string // "name\x00id" the sender label shows
+	spans       []view.AttrSpan
 }
 
 func newTimelineRow(c *Context) *timelineRow {
@@ -76,11 +76,7 @@ func newTimelineRow(c *Context) *timelineRow {
 	w.text.SetWrapMode(pango.WrapWordChar)
 	w.text.SetSelectable(true)
 	w.text.SetHAlign(gtk.AlignFill)
-	// Breaking inside long words (URLs) must not add hyphens, like the web
-	// UI's break-words.
-	attrs := pango.NewAttrList()
-	attrs.Insert(pango.NewAttrInsertHyphens(false))
-	w.text.SetAttributes(attrs)
+	linkLabel(w.text, func() []view.AttrSpan { return w.spans })
 
 	w.edited = gtk.NewLabel("Edited")
 	w.edited.AddCSSClass("bubble-meta")
@@ -177,32 +173,47 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	showSender := groupIn && r.FirstInGroup
 	w.sender.SetVisible(showSender)
 	if showSender {
-		markup := senderMarkup(m.SenderName, m.SenderID)
-		if markup != w.senderMarkup {
-			w.senderMarkup = markup
-			w.sender.SetMarkup(markup)
+		name := senderName(m.SenderName)
+		if key := name + "\x00" + m.SenderID; key != w.senderShown {
+			w.senderShown = key
+			w.sender.SetText(name)
+			w.sender.SetAttributes(senderAttrs(m.SenderID))
 		}
 	}
 
 	w.forwarded.SetVisible(m.Forwarded)
 
-	if ph := view.Placeholder(m.Kind, m.FileName); ph != "" {
-		w.text.SetMarkup(placeholderMarkup(ph, m.Text))
-	} else {
-		w.text.SetText(m.Text)
-	}
+	text, spans, phLen := view.BubbleRich(*m)
+	w.spans = spans
+	// Breaking inside long words (URLs) must not add hyphens, like the web
+	// UI's break-words.
+	setRichText(w.text, text, spans, textStyle{dark: w.dark(), phLen: phLen, noHyphens: true})
 
 	w.edited.SetVisible(m.Edited)
 	w.time.SetText(view.MessageTime(m.At))
 	w.ticks.SetVisible(m.FromMe)
 	if m.FromMe {
-		setClass(&w.ticks.Widget, "read", m.Status == model.StatusRead)
-		if w.status != m.Status {
-			w.status = m.Status
-			w.ticks.QueueDraw()
-		}
+		w.setStatus(m.Status)
 	}
 }
+
+// setStatus shows the delivery state: blue ticks once read or played, a red
+// mark with a tooltip when sending failed.
+func (w *timelineRow) setStatus(st model.MessageStatus) {
+	setClass(&w.ticks.Widget, "read", st == model.StatusRead || st == model.StatusPlayed)
+	setClass(&w.ticks.Widget, "failed", st == model.StatusFailed)
+	if st == model.StatusFailed {
+		w.ticks.SetTooltipText("Not sent")
+	} else {
+		w.ticks.SetTooltipText("")
+	}
+	if w.status != st {
+		w.status = st
+		w.ticks.QueueDraw()
+	}
+}
+
+func (w *timelineRow) dark() bool { return w.c != nil && w.c.Dark != nil && w.c.Dark() }
 
 func (w *timelineRow) showSenderAvatar(first bool, id string) {
 	if !first {
@@ -219,21 +230,18 @@ func (w *timelineRow) showSenderAvatar(first bool, id string) {
 	w.avatar.root.SetVisible(true)
 }
 
-// senderMarkup is the group sender line: the name in the sender's profile
-// color (view.SenderColor, the web UI's GetProfileColor), same in both themes.
-func senderMarkup(name, id string) string {
+// senderName is the group sender line text.
+func senderName(name string) string {
 	if name == "" {
-		name = "~ Unknown"
+		return "~ Unknown"
 	}
-	return `<span foreground="` + view.SenderColor(id) + `">` + glib.MarkupEscapeText(name) + `</span>`
+	return name
 }
 
-// placeholderMarkup renders a non-text kind as an italic, muted first line,
-// followed by the caption (if any) in normal style.
-func placeholderMarkup(ph, caption string) string {
-	s := `<span style="italic" alpha="60%">` + glib.MarkupEscapeText(ph) + `</span>`
-	if caption != "" {
-		s += "\n" + glib.MarkupEscapeText(caption)
-	}
-	return s
+// senderAttrs colors the sender line with the sender's profile color
+// (view.SenderColor, the web UI's GetProfileColor), same in both themes.
+func senderAttrs(id string) *pango.AttrList {
+	list := pango.NewAttrList()
+	list.Insert(pango.NewAttrForeground(rgb16(view.SenderColor(id))))
+	return list
 }

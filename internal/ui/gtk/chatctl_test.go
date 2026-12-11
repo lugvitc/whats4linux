@@ -115,6 +115,9 @@ type harness struct {
 	post chan func()
 	now  time.Time
 	ctx  context.Context
+
+	toastMu sync.Mutex
+	toasts  []string
 }
 
 func newHarness(t *testing.T, b model.Backend) *harness {
@@ -130,6 +133,11 @@ func newHarness(t *testing.T, b model.Backend) *harness {
 		Now:     func() time.Time { return h.now },
 		Dark:    func() bool { return false },
 		Post:    func(f func()) { h.post <- f },
+		Toast: func(text string) {
+			h.toastMu.Lock()
+			h.toasts = append(h.toasts, text)
+			h.toastMu.Unlock()
+		},
 	}
 	h.k = newChatController(c, h.s)
 	return h
@@ -572,8 +580,8 @@ func TestControllerSend(t *testing.T) {
 		t.Fatal("send refused")
 	}
 	h.pump(1)
-	if len(b.sends) != 1 || b.sends[0] != "hello\nworld" {
-		t.Fatalf("sent %q, want trimmed text", b.sends)
+	if len(b.sends) != 1 || b.sends[0] != "  hello\nworld \n" {
+		t.Fatalf("sent %q, want the text as typed", b.sends)
 	}
 	c := h.s.last(t)
 	if c.upd != updSent {
@@ -623,6 +631,99 @@ func TestControllerSendErrorRestoresDraft(t *testing.T) {
 	if len(h.s.rows) != calls {
 		t.Fatal("failed send published rows")
 	}
+	if len(h.toasts) != 1 {
+		t.Fatalf("toasts = %v", h.toasts)
+	}
+}
+
+// A send the backend stored and then failed to deliver stays in the
+// timeline marked failed; the draft is not restored (no duplicate resend).
+func TestControllerSendStoredFailure(t *testing.T) {
+	b := &stubBackend{fetch: pagedFetch(nil), send: func(chatID, text string) (model.Message, error) {
+		return model.Message{ID: "f1", ChatID: chatID, FromMe: true, Text: text, Status: model.StatusFailed}, errors.New("backend: send: timeout")
+	}}
+	h := newHarness(t, b)
+	h.k.open(chatA)
+	h.pump(1)
+	// The backend's pending echo arrives first.
+	h.k.apply(model.Event{Type: model.EventNewMessage, Message: &model.Message{ID: "f1", ChatID: chatA.ID, FromMe: true, Text: "x", Status: model.StatusPending}})
+	if c := h.s.last(t); c.upd != updSent {
+		t.Fatalf("pending echo upd = %v, want updSent", c.upd)
+	}
+	h.k.send("x")
+	h.pump(1)
+	if len(h.s.drafts) != 0 {
+		t.Fatalf("draft restored for a stored failed message: %v", h.s.drafts)
+	}
+	rows := h.s.last(t).rows
+	if n := len(rows); rows[n-1].Msg.ID != "f1" || rows[n-1].Msg.Status != model.StatusFailed || n != 2 {
+		t.Fatalf("rows = %d, last = %+v", n, rows[n-1].Msg)
+	}
+	if len(h.toasts) != 1 || h.toasts[0] != "Message not sent" {
+		t.Fatalf("toasts = %v", h.toasts)
+	}
+}
+
+// The real backend echoes a send as EventNewMessage(pending) before SendText
+// returns; the two (and any receipt) collapse into one row whose status
+// never goes backwards.
+func TestControllerPendingEchoDeduped(t *testing.T) {
+	release := make(chan struct{})
+	b := &stubBackend{fetch: pagedFetch(nil), send: func(chatID, text string) (model.Message, error) {
+		<-release
+		return model.Message{ID: "s1", ChatID: chatID, FromMe: true, Text: text, Status: model.StatusSent}, nil
+	}}
+	h := newHarness(t, b)
+	h.k.open(chatA)
+	h.pump(1)
+	h.k.send("hi")
+	echo := model.Message{ID: "s1", ChatID: chatA.ID, FromMe: true, Text: "hi", Status: model.StatusPending}
+	h.k.apply(model.Event{Type: model.EventNewMessage, Message: &echo})
+	h.k.apply(model.Event{Type: model.EventMessageStatus, ChatID: chatA.ID, MessageIDs: []string{"s1"}, NewStatus: model.StatusDelivered})
+	close(release)
+	h.pump(1)
+	h.k.apply(model.Event{Type: model.EventNewMessage, Message: &echo}) // a late duplicate echo
+	rows := h.s.last(t).rows
+	n := 0
+	for _, r := range rows {
+		if r.Msg != nil {
+			n++
+			if r.Msg.Status != model.StatusDelivered {
+				t.Fatalf("status = %v, want delivered", r.Msg.Status)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d message rows, want 1", n)
+	}
+	// Someone else's message never forces a scroll.
+	h.k.apply(model.Event{Type: model.EventNewMessage, Message: &model.Message{ID: "in", ChatID: chatA.ID, Text: "yo", Status: model.StatusPending}})
+	if c := h.s.last(t); c.upd != updNew {
+		t.Fatalf("incoming upd = %v", c.upd)
+	}
+}
+
+// activeBackend records SetActiveChat calls.
+type activeBackend struct {
+	stubBackend
+	active chan string
+}
+
+func (b *activeBackend) SetActiveChat(chatID string) { b.active <- chatID }
+
+func TestControllerSetsActiveChat(t *testing.T) {
+	b := &activeBackend{stubBackend: stubBackend{fetch: pagedFetch(nil)}, active: make(chan string, 4)}
+	h := newHarness(t, b)
+	h.k.open(chatA)
+	select {
+	case got := <-b.active:
+		if got != chatA.ID {
+			t.Fatalf("active = %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SetActiveChat not called")
+	}
+	h.pump(1)
 }
 
 func TestControllerSendAfterSwitch(t *testing.T) {

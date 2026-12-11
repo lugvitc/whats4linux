@@ -1,0 +1,120 @@
+package cmd
+
+// real.go: the default run path — the GTK UI on the real WhatsApp backend.
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	waLog "go.mau.fi/whatsmeow/util/log"
+
+	"github.com/lugvitc/whats4linux/internal/backend"
+	"github.com/lugvitc/whats4linux/internal/misc"
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/settings"
+	gtkui "github.com/lugvitc/whats4linux/internal/ui/gtk"
+)
+
+// dataDirs are the config and cache directories of the real backend.
+type dataDirs struct{ config, cache string }
+
+// defaultDataDirs: $XDG_CONFIG_HOME/whats4linux (misc.ConfigDir, shared with
+// the settings files) and $XDG_CACHE_HOME/whats4linux.
+func defaultDataDirs() (dataDirs, error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return dataDirs{}, fmt.Errorf("locate cache dir: %w", err)
+	}
+	return dataDirs{config: misc.ConfigDir, cache: filepath.Join(cache, misc.APP_NAME)}, nil
+}
+
+// Seams for tests: the GTK runner and the backend constructor.
+var (
+	runGTK          = gtkui.RunOpen
+	newBackend      = func(opts backend.Options) (model.Backend, error) { return backend.New(opts) }
+	loadAppSettings = settings.LoadSettings
+)
+
+// runReal runs the GTK UI on the real backend and returns the exit code.
+// The backend is opened only by the primary instance (a second launch just
+// presents the running window), after the one-time legacy data cleanup.
+func runReal(cfg gtkConfig, dirs dataDirs, log waLog.Logger) int {
+	cfg.opts.Unique = true
+	var b model.Backend
+	code := runGTK(func() (model.Backend, error) {
+		var err error
+		b, err = openReal(dirs, log)
+		return b, err
+	}, cfg.opts)
+	if b != nil {
+		if err := b.Close(); err != nil {
+			log.Warnf("close backend: %v", err)
+		}
+	}
+	return code
+}
+
+// openReal loads app_settings.json, deletes the Wails app's data once
+// (before the new databases are opened) and opens the backend.
+func openReal(dirs dataDirs, log waLog.Logger) (model.Backend, error) {
+	loadAppSettings()
+	removed, err := backend.RemoveLegacyData(dirs.config, dirs.cache)
+	for _, p := range removed {
+		log.Infof("removed legacy data: %s", p)
+	}
+	if err != nil {
+		log.Warnf("legacy data cleanup: %v", err)
+	}
+	b, err := newBackend(backend.Options{ConfigDir: dirs.config, CacheDir: dirs.cache, Log: log})
+	if err != nil {
+		return nil, fmt.Errorf("open backend: %w", err)
+	}
+	return b, nil
+}
+
+// Log levels of settings.GetLogLevel, lowest first.
+var logLevels = map[string]int{"DEBUG": 0, "INFO": 1, "WARN": 2, "ERROR": 3}
+
+// textLogger is a waLog.Logger writing "15:04:05.000 [Module LEVEL] msg"
+// lines (whatsmeow's Stdout format, without color) to w, usually stderr.
+type textLogger struct {
+	mu     *sync.Mutex
+	w      io.Writer
+	module string
+	min    int
+	now    func() time.Time
+}
+
+// newTextLogger logs at level ("DEBUG", "INFO", "WARN", "ERROR"; anything
+// else means INFO) and above.
+func newTextLogger(w io.Writer, module, level string) waLog.Logger {
+	min, ok := logLevels[strings.ToUpper(level)]
+	if !ok {
+		min = logLevels["INFO"]
+	}
+	return &textLogger{mu: &sync.Mutex{}, w: w, module: module, min: min, now: time.Now}
+}
+
+func (l *textLogger) outputf(level, msg string, args ...any) {
+	if logLevels[level] < l.min {
+		return
+	}
+	line := fmt.Sprintf("%s [%s %s] %s\n", l.now().Format("15:04:05.000"), l.module, level, fmt.Sprintf(msg, args...))
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, _ = io.WriteString(l.w, line)
+}
+
+func (l *textLogger) Errorf(msg string, args ...any) { l.outputf("ERROR", msg, args...) }
+func (l *textLogger) Warnf(msg string, args ...any)  { l.outputf("WARN", msg, args...) }
+func (l *textLogger) Infof(msg string, args ...any)  { l.outputf("INFO", msg, args...) }
+func (l *textLogger) Debugf(msg string, args ...any) { l.outputf("DEBUG", msg, args...) }
+
+func (l *textLogger) Sub(module string) waLog.Logger {
+	return &textLogger{mu: l.mu, w: l.w, module: l.module + "/" + module, min: l.min, now: l.now}
+}

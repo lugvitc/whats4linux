@@ -316,10 +316,26 @@ func TestNotifications(t *testing.T) {
 	if reply, _ := b.trayCommandHandler(trayCmdGetNotifState); reply != trayNotifStateOn {
 		t.Fatalf("tray state %q", reply)
 	}
+	// Without a UI handler the window commands are accepted and dropped.
 	for _, c := range []string{trayCmdShow, trayCmdHide, trayCmdQuit} {
 		if _, ok := b.trayCommandHandler(c); !ok {
 			t.Errorf("%s rejected", c)
 		}
+	}
+	var got []model.WindowCommand
+	b.SetWindowHandler(func(c model.WindowCommand) { got = append(got, c) })
+	for _, c := range []string{trayCmdShow, trayCmdHide, trayCmdQuit} {
+		if reply, ok := b.trayCommandHandler(c); !ok || reply != "" {
+			t.Errorf("%s: %q %v", c, reply, ok)
+		}
+	}
+	if want := []model.WindowCommand{model.WindowShow, model.WindowHide, model.WindowQuit}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("window commands = %v, want %v", got, want)
+	}
+	b.SetWindowHandler(nil)
+	b.trayCommandHandler(trayCmdShow)
+	if len(got) != 3 {
+		t.Fatal("removed handler still called")
 	}
 	if _, ok := b.trayCommandHandler("bogus"); ok {
 		t.Error("unknown command accepted")

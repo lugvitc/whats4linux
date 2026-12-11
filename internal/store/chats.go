@@ -202,5 +202,44 @@ func (s *Store) queryChats(where string, args ...any) ([]model.Chat, error) {
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if err := s.loadLastEntities(where, args, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// loadLastEntities fills LastEntities of chats (the rows queryChats returned
+// for the same where clause) in one query.
+func (s *Store) loadLastEntities(where string, args []any, chats []model.Chat) error {
+	if len(chats) == 0 {
+		return nil
+	}
+	pos := make(map[string]int, len(chats))
+	for i, c := range chats {
+		pos[c.ID] = i
+	}
+	rows, err := s.db.Query(`SELECT e.chat_jid, e.type, e.offset, e.length, COALESCE(e.data, '')
+		FROM chats c
+		JOIN message_entities e ON e.chat_jid = c.jid AND e.message_id = c.last_message_id
+		`+where+`
+		ORDER BY e.chat_jid, e.idx`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var jid string
+		var e model.Entity
+		if err := rows.Scan(&jid, &e.Type, &e.Offset, &e.Length, &e.Data); err != nil {
+			return err
+		}
+		if i, ok := pos[jid]; ok {
+			chats[i].LastEntities = append(chats[i].LastEntities, e)
+		}
+	}
+	return rows.Err()
 }

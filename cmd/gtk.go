@@ -1,7 +1,7 @@
 package cmd
 
-// gtk.go: the flags of the GTK4 UI and the action that runs it. Until the
-// real backend is wired, the GTK UI runs only with --fake <scenario>:
+// gtk.go: the flags of the GTK4 UI and the action that runs it. Without
+// --fake the UI runs on the real WhatsApp backend (real.go); with it:
 //
 //	whats4linux --fake default --theme dark
 //	whats4linux --fake default --screenshot out.png --size 1280x800 --select alice@s.whatsapp.net

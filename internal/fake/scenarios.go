@@ -146,6 +146,7 @@ func addChat(sc *scenario, s spec, idx int, seed int64, now time.Time) {
 // applyLast updates the chat summary fields from its newest message.
 func applyLast(c *model.Chat, m model.Message) {
 	c.LastMessage = m.Text
+	c.LastEntities = m.Entities
 	c.LastKind = m.Kind
 	c.LastFromMe = m.FromMe
 	c.LastStatus = m.Status

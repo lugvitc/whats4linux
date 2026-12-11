@@ -213,8 +213,8 @@ func TestChatViewGTK(t *testing.T) {
 		if w.sender.Visible() != first || (w.avatar != nil && w.avatar.root.Visible() != first) {
 			t.Fatalf("row %s: sender %v avatar visible mismatch (first %v)", key, w.sender.Visible(), first)
 		}
-		if first && w.senderMarkup != senderMarkup(r.Msg.SenderName, r.Msg.SenderID) {
-			t.Fatalf("row %s: markup %q", key, w.senderMarkup)
+		if first && (w.sender.Text() != senderName(r.Msg.SenderName) || w.senderShown != senderName(r.Msg.SenderName)+"\x00"+r.Msg.SenderID) {
+			t.Fatalf("row %s: sender %q (%q)", key, w.sender.Text(), w.senderShown)
 		}
 	}
 	if groupRows == 0 {

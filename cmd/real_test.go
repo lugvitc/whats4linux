@@ -1,0 +1,176 @@
+package cmd
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lugvitc/whats4linux/internal/backend"
+	"github.com/lugvitc/whats4linux/internal/misc"
+	"github.com/lugvitc/whats4linux/internal/model"
+	gtkui "github.com/lugvitc/whats4linux/internal/ui/gtk"
+)
+
+// stubSeams replaces the GTK runner and settings loading for one test. The
+// runner calls open like the primary instance does, then returns code.
+func stubSeams(t *testing.T, code int) *[]gtkui.Options {
+	t.Helper()
+	var runs []gtkui.Options
+	prevRun, prevLoad, prevNew := runGTK, loadAppSettings, newBackend
+	t.Cleanup(func() { runGTK, loadAppSettings, newBackend = prevRun, prevLoad, prevNew })
+	loadAppSettings = func() {}
+	runGTK = func(open func() (model.Backend, error), opts gtkui.Options) int {
+		runs = append(runs, opts)
+		if _, err := open(); err != nil {
+			return 1
+		}
+		return code
+	}
+	return &runs
+}
+
+func writeTestFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestRunRealCleansThenOpens: legacy files go before the backend opens its
+// databases in the same dirs; settings files stay; the run is unique.
+func TestRunRealCleansThenOpens(t *testing.T) {
+	runs := stubSeams(t, 0)
+	root := t.TempDir()
+	dirs := dataDirs{config: filepath.Join(root, "config"), cache: filepath.Join(root, "cache")}
+	for _, n := range []string{"messages.db", "session.wa", "app.db", "app.db-wal"} {
+		writeTestFile(t, filepath.Join(dirs.config, n))
+	}
+	writeTestFile(t, filepath.Join(dirs.config, "app_settings.json"))
+	writeTestFile(t, filepath.Join(dirs.cache, "idxdb"))
+
+	var logs strings.Builder
+	log := newTextLogger(&logs, "Main", "INFO")
+	if code := runReal(gtkConfig{}, dirs, log); code != 0 {
+		t.Fatalf("code = %d\n%s", code, logs.String())
+	}
+	if len(*runs) != 1 || !(*runs)[0].Unique {
+		t.Fatalf("runs = %+v, want one unique run", *runs)
+	}
+	for _, n := range []string{"messages.db", "session.wa", "app.db", "app.db-wal"} {
+		if _, err := os.Lstat(filepath.Join(dirs.config, n)); err == nil {
+			t.Errorf("%s not removed", n)
+		}
+	}
+	for _, p := range []string{filepath.Join(dirs.config, "app_settings.json"), filepath.Join(dirs.config, "data.db"), filepath.Join(dirs.config, "session.db")} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s missing: %v", p, err)
+		}
+	}
+	if !strings.Contains(logs.String(), "removed legacy data: "+filepath.Join(dirs.config, "messages.db")) {
+		t.Fatalf("removals not logged:\n%s", logs.String())
+	}
+	// Second start: nothing left to remove, nothing logged about it.
+	logs.Reset()
+	if code := runReal(gtkConfig{}, dirs, log); code != 0 || strings.Contains(logs.String(), "removed legacy") {
+		t.Fatalf("second run: %d\n%s", code, logs.String())
+	}
+}
+
+func TestRunRealOpenError(t *testing.T) {
+	stubSeams(t, 0)
+	newBackend = func(backend.Options) (model.Backend, error) { return nil, errors.New("boom") }
+	var logs strings.Builder
+	root := t.TempDir()
+	// A symlinked legacy name is reported as a warning, not fatal.
+	if err := os.MkdirAll(filepath.Join(root, "c"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "elsewhere"), filepath.Join(root, "c", "messages.db")); err != nil {
+		t.Fatal(err)
+	}
+	code := runReal(gtkConfig{}, dataDirs{config: filepath.Join(root, "c"), cache: filepath.Join(root, "k")}, newTextLogger(&logs, "Main", "DEBUG"))
+	if code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(logs.String(), "legacy data cleanup") {
+		t.Fatalf("symlink refusal not logged:\n%s", logs.String())
+	}
+	if _, err := openReal(dataDirs{config: filepath.Join(root, "c"), cache: filepath.Join(root, "k")}, newTextLogger(&logs, "Main", "INFO")); err == nil || !strings.Contains(err.Error(), "open backend: boom") {
+		t.Fatalf("openReal error = %v", err)
+	}
+}
+
+// closeErrBackend fails Close.
+type closeErrBackend struct{ model.Backend }
+
+func (closeErrBackend) Close() error { return errors.New("close failed") }
+
+func TestRunRealCloseErrorLogged(t *testing.T) {
+	stubSeams(t, 3)
+	newBackend = func(backend.Options) (model.Backend, error) { return closeErrBackend{}, nil }
+	var logs strings.Builder
+	root := t.TempDir()
+	code := runReal(gtkConfig{}, dataDirs{config: filepath.Join(root, "c"), cache: filepath.Join(root, "k")}, newTextLogger(&logs, "Main", "INFO"))
+	if code != 3 || !strings.Contains(logs.String(), "close backend: close failed") {
+		t.Fatalf("code=%d logs:\n%s", code, logs.String())
+	}
+}
+
+func TestDefaultDataDirs(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", "/tmp/x-cache")
+	d, err := defaultDataDirs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.cache != filepath.Join("/tmp/x-cache", "whats4linux") || d.config != misc.ConfigDir {
+		t.Fatalf("dirs = %+v", d)
+	}
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("HOME", "")
+	if _, err := defaultDataDirs(); err == nil {
+		t.Fatal("no cache dir: want error")
+	}
+}
+
+func TestStartRealWithoutDirs(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("HOME", "")
+	stubSeams(t, 0)
+	if code := startReal(gtkConfig{}); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestTextLogger(t *testing.T) {
+	var b strings.Builder
+	l := newTextLogger(&b, "Main", "warn").(*textLogger)
+	l.now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 6e6, time.UTC) }
+	l.Debugf("d")
+	l.Infof("i")
+	l.Warnf("w %d", 1)
+	sub := l.Sub("Client")
+	sub.Errorf("e %s", "x")
+	want := "03:04:05.006 [Main WARN] w 1\n03:04:05.006 [Main/Client ERROR] e x\n"
+	if b.String() != want {
+		t.Fatalf("got %q, want %q", b.String(), want)
+	}
+	b.Reset()
+	all := newTextLogger(&b, "M", "bogus") // unknown level → INFO
+	all.Debugf("hidden")
+	all.Infof("shown")
+	if !strings.HasSuffix(b.String(), "[M INFO] shown\n") || strings.Contains(b.String(), "hidden") {
+		t.Fatalf("got %q", b.String())
+	}
+	b.Reset()
+	dbg := newTextLogger(&b, "M", "DEBUG")
+	dbg.Debugf("x")
+	if !strings.Contains(b.String(), "[M DEBUG] x") {
+		t.Fatalf("got %q", b.String())
+	}
+}

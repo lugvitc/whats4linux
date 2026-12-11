@@ -140,18 +140,26 @@ func runRoot(t *testing.T, args ...string) error {
 	return app.Run(append([]string{"t"}, args...))
 }
 
-func TestRootWithoutFakeIsNotWired(t *testing.T) {
-	err := runRoot(t)
+func TestRootWithoutFakeRunsReal(t *testing.T) {
+	var got []gtkConfig
+	prev := startReal
+	startReal = func(cfg gtkConfig) int { got = append(got, cfg); return 0 }
+	t.Cleanup(func() { startReal = prev })
+
+	if err := runRoot(t); err != nil {
+		t.Fatalf("root without --fake = %v", err)
+	}
+	if err := runRoot(t, "--theme", "dark", "--size", "900x600"); err != nil {
+		t.Fatalf("root with flags = %v", err)
+	}
+	if len(got) != 2 || got[1].opts.Theme != "dark" || got[1].opts.Width != 900 || got[1].scenario != "" {
+		t.Fatalf("real runs = %+v", got)
+	}
+	// A failing real run becomes the process exit code.
+	startReal = func(gtkConfig) int { return 1 }
 	var ec cli.ExitCoder
-	if !errors.As(err, &ec) || ec.ExitCode() != exitNotWired {
-		t.Fatalf("root without --fake = %v, want exit %d", err, exitNotWired)
-	}
-	if !strings.Contains(err.Error(), errNotWired) || !strings.HasPrefix(err.Error(), APP_NAME+": ") {
-		t.Fatalf("message %q, want %q prefixed with the app name", err.Error(), errNotWired)
-	}
-	// Valid non-fake flags still end at the not-wired exit.
-	if err := runRoot(t, "--theme", "dark", "--size", "900x600"); !errors.As(err, &ec) || ec.ExitCode() != exitNotWired {
-		t.Fatalf("root with flags = %v, want exit %d", err, exitNotWired)
+	if err := runRoot(t); !errors.As(err, &ec) || ec.ExitCode() != 1 {
+		t.Fatalf("failing real run = %v", err)
 	}
 }
 
@@ -264,19 +272,6 @@ func TestScreenshotSmoke(t *testing.T) {
 		}
 		if !strings.Contains(string(out), "invalid --theme") {
 			t.Fatalf("missing error message:\n%s", out)
-		}
-	})
-	t.Run("real-backend-not-wired", func(t *testing.T) {
-		cmd := exec.Command(bin)
-		var stdout, stderr strings.Builder
-		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		err := cmd.Run()
-		var ee *exec.ExitError
-		if !errors.As(err, &ee) || ee.ExitCode() != exitNotWired {
-			t.Fatalf("want exit %d, got %v\nstdout:%s\nstderr:%s", exitNotWired, err, stdout.String(), stderr.String())
-		}
-		if !strings.Contains(stderr.String(), errNotWired) {
-			t.Fatalf("stderr lacks %q:\n%s", errNotWired, stderr.String())
 		}
 	})
 	t.Run("unknown-scenario", func(t *testing.T) {

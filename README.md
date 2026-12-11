@@ -109,17 +109,40 @@ Whats4Linux is built specifically for Linux:
 
 ---
 
-## 📦 Building
+## 📦 Building and running
 
 > ⚠️ Project is under active development
+
+Needs Go and the GTK 4 development files (`gtk4`, `pkg-config`); the first build
+compiles the gotk4 bindings and takes several minutes.
 
 ```bash
 git clone https://github.com/lugvitc/whats4linux
 cd whats4linux
-wails build
+go build -o whats4linux .
+./whats4linux
 ```
 
-This will produce a binary in the `build/bin/` directory.
+The app starts on the QR page; scan the code from WhatsApp on your phone
+(Linked devices → Link a device). It runs as a single instance: starting it
+again brings the open window to the front. Logs go to stderr; set
+`LOG_LEVEL=DEBUG` (or `"debug": true` in `settings.json`) for more detail.
+
+Data lives in `$XDG_CONFIG_HOME/whats4linux/` (`session.db`, `data.db`,
+`app_settings.json`, `settings.json`, `custom.css`) and the cache in
+`$XDG_CACHE_HOME/whats4linux/`. On its first start this version deletes the
+old app's `messages.db`, `session.wa` and `app.db` (and their `-wal`/`-shm`
+files), its image index and WebKit caches; your settings files are kept.
+
+Useful flags:
+
+```bash
+./whats4linux --theme dark                 # system | light | dark
+./whats4linux --fake default               # demo data, no account needed
+./whats4linux --fake default --screenshot out.png --size 1280x800 \
+    --select alice@s.whatsapp.net          # render one frame to a PNG
+./whats4linux --help
+```
 
 ## 🧪 Development Notes
 

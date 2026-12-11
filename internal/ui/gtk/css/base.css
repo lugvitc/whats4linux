@@ -111,3 +111,19 @@ window.main-window.dark {
 .dark .avatar {
   color: @badge_text;
 }
+
+/* ---------- toast (in-app notices) ---------- */
+
+.toast {
+  margin-bottom: 24px;
+  padding: 10px 18px;
+  border-radius: 8px;
+  background-color: #3b4a54;
+  color: #ffffff;
+  font-size: 14px;
+}
+
+.dark .toast {
+  background-color: @dark_tertiary;
+  color: @dark_text;
+}

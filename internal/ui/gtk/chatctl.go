@@ -87,6 +87,7 @@ func (k *chatController) open(chat model.Chat) {
 	k.s.setLoading(true)
 
 	gen, c, id := k.gen, k.c, chat.ID
+	c.setActiveChat(id)
 	go func() {
 		msgs, err := c.Backend.FetchMessages(c.Ctx, id, chatPageSize, nil)
 		c.Post(func() { k.firstPage(gen, msgs, err) })
@@ -167,8 +168,13 @@ func (k *chatController) apply(ev model.Event) {
 		if ev.Message == nil || ev.Message.ChatID != k.chat.ID {
 			return
 		}
-		k.msgs = view.AppendNew(k.msgs, k.withEarly([]model.Message{*ev.Message})[0])
-		k.publishIfLoaded(updNew)
+		m := *ev.Message
+		k.msgs = view.AppendNew(k.msgs, k.withEarly([]model.Message{m})[0])
+		upd := updNew
+		if m.FromMe && m.Status == model.StatusPending {
+			upd = updSent // the backend's echo of our own send
+		}
+		k.publishIfLoaded(upd)
 	case model.EventMessageStatus:
 		if ev.ChatID != k.chat.ID || len(ev.MessageIDs) == 0 {
 			return
@@ -179,11 +185,12 @@ func (k *chatController) apply(ev model.Event) {
 	}
 }
 
-// send starts sending text; it reports whether the text was accepted (the
-// caller then clears the composer). Failures restore the draft.
+// send starts sending text as typed (surrounding whitespace only decides
+// emptiness); it reports whether the text was accepted (the caller then
+// clears the composer). A send the backend rejected restores the draft; one
+// it stored and failed to deliver stays in the timeline marked failed.
 func (k *chatController) send(text string) bool {
-	text = strings.TrimSpace(text)
-	if !k.isOpen || text == "" {
+	if !k.isOpen || strings.TrimSpace(text) == "" {
 		return false
 	}
 	gen, c, id := k.gen, k.c, k.chat.ID
@@ -196,13 +203,18 @@ func (k *chatController) send(text string) bool {
 
 func (k *chatController) sent(gen int, chatID, text string, m model.Message, err error) {
 	if err != nil {
-		if k.c.Ctx.Err() == nil {
-			log.Printf("chat %s: send: %v", chatID, err)
+		if k.c.Ctx.Err() != nil {
+			return
 		}
-		if gen == k.gen {
-			k.s.restoreDraft(text)
+		log.Printf("chat %s: send: %v", chatID, err)
+		k.c.toast("Message not sent")
+		if m.ID == "" {
+			if gen == k.gen {
+				k.s.restoreDraft(text)
+			}
+			return
 		}
-		return
+		// Stored as failed: shown with the failure mark below.
 	}
 	if gen != k.gen || m.ChatID != k.chat.ID {
 		return // the message is in its chat's history; not shown here

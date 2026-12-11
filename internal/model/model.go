@@ -75,6 +75,7 @@ type Chat struct {
 	IsDefaultSub bool      // the community's announcement sub-group
 	PinnedAt     time.Time // zero when not pinned; orders pinned chats
 	MutedUntil   time.Time // zero = not muted or muted forever (see Muted)
+	LastEntities []Entity  // formatting of LastMessage; nil for plain text
 }
 
 // Message is a single chat message.
@@ -183,3 +184,13 @@ type Call struct {
 	InputID   string // selected audio input device
 	OutputID  string // selected audio output device
 }
+
+// WindowCommand is a request from outside the UI (the system tray) to show,
+// hide or quit the application window. Append only.
+type WindowCommand int
+
+const (
+	WindowShow WindowCommand = iota
+	WindowHide
+	WindowQuit
+)

@@ -64,6 +64,25 @@ func drawStatusIcon(cr *cairo.Context, st model.MessageStatus, w, h int, rgba [4
 		cr.Stroke()
 	case model.StatusSent:
 		paintIcon(cr, singleTickOps, 16, w, h, rgba)
+	case model.StatusFailed:
+		// Circled exclamation mark (Material "error_outline" proportions).
+		const box = 16.0
+		s := math.Min(float64(w), float64(h)) / box
+		cr.Save()
+		defer cr.Restore()
+		cr.Translate((float64(w)-box*s)/2, (float64(h)-box*s)/2)
+		cr.Scale(s, s)
+		cr.SetSourceRGBA(rgba[0], rgba[1], rgba[2], rgba[3])
+		cr.SetLineWidth(1.5)
+		cr.Arc(8, 8, 7, 0, 2*math.Pi)
+		cr.Stroke()
+		cr.SetLineCap(cairo.LineCapRound)
+		cr.SetLineWidth(1.8)
+		cr.MoveTo(8, 4.2)
+		cr.LineTo(8, 9)
+		cr.Stroke()
+		cr.Arc(8, 11.6, 1.05, 0, 2*math.Pi)
+		cr.Fill()
 	default:
 		paintIcon(cr, doubleTickOps, 16, w, h, rgba)
 	}

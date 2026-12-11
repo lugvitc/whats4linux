@@ -106,7 +106,9 @@ func newTestSidebar(t *testing.T, b model.Backend) (*Sidebar, postQueue) {
 		Dark:    func() bool { return false },
 		Post:    q.post,
 	}
-	return NewSidebar(c), q
+	s := NewSidebar(c)
+	s.loadSelf()
+	return s, q
 }
 
 func TestSidebarWidget(t *testing.T) {
@@ -364,7 +366,8 @@ func TestSidebarNilCtx(t *testing.T) {
 	b := newSidebarBackend()
 	q := make(postQueue, 8)
 	s := NewSidebar(&Context{Backend: b, Post: q.post}) // Ctx unset
-	q.runOne(t)                                         // Self answered without panicking
+	s.loadSelf()
+	q.runOne(t) // Self answered without panicking
 	s.SetChats(testChats())
 	s.Select("b@s.whatsapp.net")
 	select {

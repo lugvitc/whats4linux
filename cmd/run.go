@@ -2,16 +2,22 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/urfave/cli"
+
+	"github.com/lugvitc/whats4linux/internal/settings"
 )
 
-// exitNotWired is the exit code used when the real backend is requested;
-// it is not wired to the GTK UI yet (milestone 1, task 7).
-const exitNotWired = 2
-
-// errNotWired is printed to stderr when the binary runs without --fake.
-const errNotWired = "real backend not wired yet"
+// Seam for tests: the real run path (it touches the user's data dirs).
+var startReal = func(cfg gtkConfig) int {
+	dirs, err := defaultDataDirs()
+	if err != nil {
+		fmt.Fprintf(cli.ErrWriter, "%s: %v\n", APP_NAME, err)
+		return 1
+	}
+	return runReal(cfg, dirs, newTextLogger(os.Stderr, "Main", settings.GetLogLevel()))
+}
 
 func run() cli.ActionFunc {
 	return func(ctx *cli.Context) error {
@@ -22,7 +28,6 @@ func run() cli.ActionFunc {
 		if cfg.scenario != "" {
 			return exitErr(runFake(cfg))
 		}
-		// TODO(task7): run the GTK UI against the real whatsmeow backend.
-		return cli.NewExitError(fmt.Sprintf("%s: %s", APP_NAME, errNotWired), exitNotWired)
+		return exitErr(startReal(cfg))
 	}
 }

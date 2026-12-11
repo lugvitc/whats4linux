@@ -1,8 +1,6 @@
 package view
 
 import (
-	"strings"
-
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -36,21 +34,9 @@ func Placeholder(kind model.MessageKind, fileName string) string {
 	return ""
 }
 
-var newlines = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
-
 // PreviewText is the single-line chat-list preview for a chat's last message.
 func PreviewText(c model.Chat) string {
-	text := c.LastMessage
-	if ph := Placeholder(c.LastKind, ""); ph != "" {
-		text = ph
-		if c.LastMessage != "" {
-			text += ": " + c.LastMessage
-		}
-	}
-	text = newlines.Replace(text)
-	if c.Kind == model.ChatGroup && !c.LastFromMe && c.LastSender != "" {
-		text = c.LastSender + ": " + text
-	}
+	text, _ := PreviewRich(c)
 	return text
 }
 

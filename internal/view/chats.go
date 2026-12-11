@@ -1,6 +1,7 @@
 package view
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -63,6 +64,7 @@ func ApplyNewMessage(chats []model.Chat, m model.Message, openChatID, chatName s
 	}
 	c := &out[idx]
 	c.LastMessage = m.Text
+	c.LastEntities = m.Entities
 	c.LastKind = m.Kind
 	c.LastSender = m.SenderName
 	c.LastFromMe = m.FromMe
@@ -101,4 +103,16 @@ func ApplyMuted(chats []model.Chat, chatID string, muted bool) []model.Chat {
 // ClearUnread zeroes the unread counter of a chat.
 func ClearUnread(chats []model.Chat, chatID string) []model.Chat {
 	return updateChat(chats, chatID, func(c *model.Chat) { c.Unread = 0 })
+}
+
+// SameChat reports whether two chat values are equal field by field
+// (model.Chat holds a slice, so it is not comparable with ==).
+func SameChat(a, b model.Chat) bool {
+	return a.ID == b.ID && a.Name == b.Name && a.Kind == b.Kind &&
+		a.LastMessage == b.LastMessage && a.LastKind == b.LastKind && a.LastSender == b.LastSender &&
+		a.LastFromMe == b.LastFromMe && a.LastStatus == b.LastStatus && a.LastAt.Equal(b.LastAt) &&
+		a.Unread == b.Unread && a.Pinned == b.Pinned && a.Muted == b.Muted && a.Archived == b.Archived &&
+		a.ParentJID == b.ParentJID && a.IsParent == b.IsParent && a.IsDefaultSub == b.IsDefaultSub &&
+		a.PinnedAt.Equal(b.PinnedAt) && a.MutedUntil.Equal(b.MutedUntil) &&
+		slices.Equal(a.LastEntities, b.LastEntities)
 }
