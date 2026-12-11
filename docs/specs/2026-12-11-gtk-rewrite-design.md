@@ -161,6 +161,7 @@ CREATE TABLE messages (
   PRIMARY KEY (chat_jid, id)
 ) WITHOUT ROWID;
 CREATE INDEX messages_cursor ON messages(chat_jid, ts DESC, id DESC);
+CREATE INDEX messages_sender ON messages(sender_jid);   -- user-approved 2026-12-12 (LID→PN sender rewrite)
 
 CREATE TABLE message_entities (
   chat_jid TEXT NOT NULL, message_id TEXT NOT NULL, idx INTEGER NOT NULL,
