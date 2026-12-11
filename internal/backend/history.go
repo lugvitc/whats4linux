@@ -13,10 +13,12 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 )
 
-const (
-	historyTimeout  = 15 * time.Second
-	maxHistoryBatch = 50 // whatsmeow's recommended on-demand request size
-)
+// maxHistoryBatch is whatsmeow's recommended on-demand request size.
+const maxHistoryBatch = 50
+
+// historyTimeout bounds the wait for an on-demand history response (a
+// variable so tests can shorten it).
+var historyTimeout = 15 * time.Second
 
 // handleHistorySync stores the messages of a history sync batch (pairing:
 // bootstrap/recent/full; on demand: older pages of one chat). Messages that

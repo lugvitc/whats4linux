@@ -131,6 +131,9 @@ func newFakeBackend(scenario string, seed int64, incoming time.Duration) (model.
 	return b, nil
 }
 
+// runFakeUI runs the GTK UI on a backend (a seam for tests).
+var runFakeUI = gtkui.Run
+
 // runFake runs the GTK UI against the fake backend and returns the exit code.
 func runFake(cfg gtkConfig) int {
 	b, err := newFakeBackend(cfg.scenario, cfg.seed, cfg.incoming)
@@ -139,7 +142,7 @@ func runFake(cfg gtkConfig) int {
 		return exitUsage
 	}
 	defer b.Close()
-	return gtkui.Run(b, cfg.opts)
+	return runFakeUI(b, cfg.opts)
 }
 
 // exitErr turns a non-zero exit code into a cli.ExitCoder.
