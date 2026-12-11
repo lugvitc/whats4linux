@@ -65,73 +65,73 @@ func (b *Backend) emitCall(info voip.Info) {
 // PlaceCall starts a voice call to target (a user JID).
 // Performs network and audio I/O; never call it on the GTK main thread.
 func (b *Backend) PlaceCall(ctx context.Context, target string) error {
-	if b.voip == nil {
+	if b.vp() == nil {
 		return ErrNotReady
 	}
-	return b.voip.Place(ctx, target)
+	return b.vp().Place(ctx, target)
 }
 
 // AnswerCall accepts the ringing incoming call.
 // Performs network and audio I/O; never call it on the GTK main thread.
 func (b *Backend) AnswerCall() error {
-	if b.voip == nil {
+	if b.vp() == nil {
 		return ErrNotReady
 	}
-	return b.voip.Answer()
+	return b.vp().Answer()
 }
 
 // RejectCall declines the ringing incoming call.
 // Performs network I/O; never call it on the GTK main thread.
 func (b *Backend) RejectCall() error {
-	if b.voip == nil {
+	if b.vp() == nil {
 		return ErrNotReady
 	}
-	return b.voip.Reject()
+	return b.vp().Reject()
 }
 
 // HangUp ends the current call (no-op without one).
 // Performs network and audio I/O; never call it on the GTK main thread.
 func (b *Backend) HangUp() error {
-	if b.voip == nil {
+	if b.vp() == nil {
 		return nil
 	}
-	return b.voip.Hangup()
+	return b.vp().Hangup()
 }
 
 // CurrentCall returns the current call state (State "idle" without one).
 func (b *Backend) CurrentCall() model.Call {
-	if b.voip == nil {
+	if b.vp() == nil {
 		return model.Call{State: "idle"}
 	}
-	return b.callFrom(b.voip.Info())
+	return b.callFrom(b.vp().Info())
 }
 
 // AudioDevices lists the capture and playback devices.
 func (b *Backend) AudioDevices() (voip.AudioDevices, error) {
-	if b.voip == nil {
+	if b.vp() == nil {
 		return voip.ListAudioDevices()
 	}
-	return b.voip.Devices()
+	return b.vp().Devices()
 }
 
 // SetAudioInput selects the microphone for calls.
 func (b *Backend) SetAudioInput(id string) error {
-	if b.voip == nil {
+	if b.vp() == nil {
 		return ErrNotReady
 	}
-	return b.voip.SetInput(id)
+	return b.vp().SetInput(id)
 }
 
 // SetAudioOutput selects the speaker for calls.
 func (b *Backend) SetAudioOutput(id string) error {
-	if b.voip == nil {
+	if b.vp() == nil {
 		return ErrNotReady
 	}
-	return b.voip.SetOutput(id)
+	return b.vp().SetOutput(id)
 }
 
 // CallHistory returns recorded calls, newest first ("" = all chats).
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) CallHistory(chatID string, limit int) ([]store.Call, error) {
-	return b.store.Calls(chatID, limit)
+	return b.st().Calls(chatID, limit)
 }

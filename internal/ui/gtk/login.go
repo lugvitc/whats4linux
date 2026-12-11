@@ -25,7 +25,16 @@ const (
 const (
 	qrPageSpinner = "spinner"
 	qrPagePicture = "picture"
-	qrPageError   = "error"
+	qrPageRetry   = "retry" // a terminal state: message below, Try again here
+)
+
+// Login view texts (the React screen showed the raw status string).
+const (
+	loginWaitingScan = "Waiting for scan"
+	loginExpired     = "QR code expired"
+	loginFailed      = "Couldn't connect to WhatsApp. Check your internet connection."
+	loginQRFailed    = "Couldn't load QR code"
+	loginRetryLabel  = "Try again"
 )
 
 // loginInstructions mirrors the numbered list in LoginScreen.tsx (Pango markup).
@@ -40,10 +49,16 @@ var loginInstructions = []string{
 type LoginView struct {
 	Root gtk.Widgetter
 
+	// OnRetry starts a new login attempt after a timeout or error (the
+	// app calls Backend.Login off the main thread). Main thread.
+	OnRetry func()
+
 	c       *Context
 	stack   *gtk.Stack
 	picture *gtk.Image
 	status  *gtk.Label
+	spinner *gtk.Spinner
+	retry   *gtk.Button
 
 	shown    bool // a QR code has been displayed
 	loggedIn bool
@@ -144,9 +159,12 @@ func (l *LoginView) buildRight() gtk.Widgetter {
 	l.picture.SetPixelSize(qrDisplaySize)
 	l.picture.SetSizeRequest(qrDisplaySize, qrDisplaySize)
 
+	// The spinner only runs while waiting for a code: an idle spinning
+	// spinner in a terminal state cost ~4% CPU (M1 review).
 	spinner := gtk.NewSpinner()
 	spinner.Start()
 	spinner.SetSizeRequest(32, 32)
+	l.spinner = spinner
 	loading := gtk.NewLabel("Loading QR…")
 	loading.AddCSSClass("login-loading")
 	spinBox := gtk.NewBox(gtk.OrientationVertical, 12)
@@ -164,9 +182,12 @@ func (l *LoginView) buildRight() gtk.Widgetter {
 	l.stack.SetHAlign(gtk.AlignStart)
 	l.stack.AddNamed(spinBox, qrPageSpinner)
 	l.stack.AddNamed(l.picture, qrPagePicture)
-	errLabel := gtk.NewLabel("QR code unavailable")
-	errLabel.AddCSSClass("login-loading")
-	l.stack.AddNamed(errLabel, qrPageError)
+	l.retry = gtk.NewButtonWithLabel(loginRetryLabel)
+	l.retry.AddCSSClass("login-retry")
+	l.retry.SetHAlign(gtk.AlignCenter)
+	l.retry.SetVAlign(gtk.AlignCenter)
+	l.retry.ConnectClicked(l.onRetry)
+	l.stack.AddNamed(l.retry, qrPageRetry)
 	l.stack.SetVisibleChildName(qrPageSpinner)
 
 	qrBox := gtk.NewBox(gtk.OrientationVertical, 0)
@@ -186,6 +207,9 @@ func (l *LoginView) buildRight() gtk.Widgetter {
 	l.status = gtk.NewLabel("")
 	l.status.AddCSSClass("login-status")
 	l.status.SetVAlign(gtk.AlignStart)
+	l.status.SetJustify(gtk.JustifyCenter)
+	l.status.SetWrap(true)
+	l.status.SetMaxWidthChars(36)
 	right.Append(l.status)
 	return outer
 }
@@ -206,9 +230,10 @@ func (l *LoginView) SetQR(code string) {
 	}
 	l.picture.SetFromPaintable(tex)
 	l.stack.SetVisibleChildName(qrPagePicture)
+	l.spinner.Stop()
 	l.shown = true
 	if !l.loggedIn {
-		l.status.SetText("Waiting for scan")
+		l.setStatusText(loginWaitingScan, false)
 	}
 }
 
@@ -217,21 +242,61 @@ func (l *LoginView) qrFailed() {
 	if l.shown || l.loggedIn {
 		return
 	}
-	l.stack.SetVisibleChildName(qrPageError)
-	l.status.SetText("Couldn't load QR code")
+	l.showRetry(loginQRFailed)
 }
 
-// SetStatus reflects the login state.
+// SetStatus reflects a login state. Connection states of a paired device
+// (connecting/connected/disconnected) belong to the main page's banner and
+// leave the login view alone. Main thread.
 func (l *LoginView) SetStatus(s model.LoginStatus) {
-	l.loggedIn = s == model.LoginLoggedIn
 	switch s {
 	case model.LoginLoggedIn:
-		l.status.SetText("Logged in")
+		l.loggedIn = true
+		l.spinner.Stop()
+		l.setStatusText("Logged in", false)
 	case model.LoginTimeout:
-		l.status.SetText("QR code expired")
+		l.loggedIn = false
+		l.showRetry(loginExpired)
+	case model.LoginError:
+		l.loggedIn = false
+		l.showRetry(loginFailed)
 	case model.LoginLoggedOut:
-		l.status.SetText("Logged out")
-	default:
-		l.status.SetText("Waiting for scan")
+		// A fresh QR flow follows: wait for its first code.
+		l.loggedIn = false
+		l.showWaiting()
+	case model.LoginQR:
+		if !l.loggedIn {
+			l.setStatusText(loginWaitingScan, false)
+		}
+	}
+}
+
+// showWaiting shows the spinner until a code arrives.
+func (l *LoginView) showWaiting() {
+	l.shown = false
+	l.picture.SetFromPaintable(nil)
+	l.stack.SetVisibleChildName(qrPageSpinner)
+	l.spinner.Start()
+	l.setStatusText("", false)
+}
+
+// showRetry ends the flow on screen: msg below the QR area, Try again in it.
+func (l *LoginView) showRetry(msg string) {
+	l.shown = false
+	l.stack.SetVisibleChildName(qrPageRetry)
+	l.spinner.Stop()
+	l.setStatusText(msg, true)
+}
+
+func (l *LoginView) setStatusText(text string, failed bool) {
+	l.status.SetText(text)
+	setClass(&l.status.Widget, "failed", failed)
+}
+
+// onRetry starts a new attempt: back to the spinner, then OnRetry.
+func (l *LoginView) onRetry() {
+	l.showWaiting()
+	if l.OnRetry != nil {
+		l.OnRetry()
 	}
 }

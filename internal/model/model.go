@@ -123,7 +123,21 @@ const (
 	LoginLoggedIn  LoginStatus = "logged_in"
 	LoginLoggedOut LoginStatus = "logged_out"
 	LoginTimeout   LoginStatus = "timeout"
+	// LoginError ends a login attempt (no network, QR flow failure); the
+	// UI offers a retry that calls Login again.
+	LoginError LoginStatus = "error"
+	// Connection states of a paired device. They follow LoginLoggedIn and
+	// never move the UI off the main page.
+	LoginConnecting   LoginStatus = "connecting"   // dialling WhatsApp
+	LoginConnected    LoginStatus = "connected"    // online
+	LoginDisconnected LoginStatus = "disconnected" // offline, a retry is scheduled
 )
+
+// IsConnection reports whether s is a connection state of a paired device
+// (Connecting, Connected, Disconnected) rather than a login-flow state.
+func (s LoginStatus) IsConnection() bool {
+	return s == LoginConnecting || s == LoginConnected || s == LoginDisconnected
+}
 
 // EventType discriminates Event payloads. Append only.
 type EventType int

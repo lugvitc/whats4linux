@@ -63,7 +63,7 @@ func waitEvent(t *testing.T, b *Backend, d time.Duration) model.Event {
 
 func TestScenarios(t *testing.T) {
 	got := Scenarios()
-	want := []string{"default", "empty", "huge", "login"}
+	want := []string{"default", "empty", "huge", "login", "login-timeout", "offline"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Scenarios() = %v, want %v", got, want)
 	}
@@ -995,5 +995,78 @@ func TestMentionMemberAvoidsSender(t *testing.T) {
 		if len(m.Entities) != 2 || m.Entities[0].Type != textfmt.Mention || m.Entities[0].Data != want {
 			t.Errorf("who=%d: entities %+v, want mention of %s", who, m.Entities, want)
 		}
+	}
+}
+
+func TestLoginTimeoutScenario(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{Scenario: "login-timeout", LoginDelay: 20 * time.Millisecond})
+	if err := b.Login(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ev := waitEvent(t, b, time.Second); ev.Type != model.EventQR || ev.QR != qrCode(1) {
+		t.Fatalf("first event %+v", ev)
+	}
+	if ev := waitEvent(t, b, time.Second); ev.Type != model.EventStatus || ev.Status != model.LoginTimeout {
+		t.Fatalf("expected timeout, got %+v", ev)
+	}
+	// Try again: a normal flow that logs in.
+	if err := b.Login(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ev := waitEvent(t, b, time.Second); ev.Type != model.EventQR {
+		t.Fatalf("retry event %+v", ev)
+	}
+	for {
+		ev := waitEvent(t, b, time.Second)
+		if ev.Type == model.EventStatus {
+			if ev.Status != model.LoginLoggedIn {
+				t.Fatalf("retry ended %+v", ev)
+			}
+			break
+		}
+	}
+	if chats, err := b.ListChats(ctx); err != nil || len(chats) == 0 {
+		t.Fatalf("login-timeout scenario chats %d %v", len(chats), err)
+	}
+}
+
+func TestOfflineScenario(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{Scenario: "offline", LoginDelay: 20 * time.Millisecond})
+	if err := b.Login(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []model.LoginStatus{model.LoginLoggedIn, model.LoginConnecting, model.LoginDisconnected} {
+		if ev := waitEvent(t, b, time.Second); ev.Type != model.EventStatus || ev.Status != want {
+			t.Fatalf("want %q, got %+v", want, ev)
+		}
+	}
+	// A repeated Login announces logged_in again without a second attempt.
+	if err := b.Login(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ev := waitEvent(t, b, time.Second); ev.Status != model.LoginLoggedIn {
+		t.Fatalf("repeat %+v", ev)
+	}
+	select {
+	case ev := <-b.Events():
+		t.Fatalf("unexpected %+v", ev)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if chats, err := b.ListChats(ctx); err != nil || len(chats) == 0 {
+		t.Fatalf("offline scenario chats %d %v", len(chats), err)
+	}
+	// Close while still connecting stops the timer.
+	c := newTB(t, Options{Scenario: "offline", LoginDelay: time.Hour})
+	if err := c.Login(ctx); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = c.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close hung with the offline timer")
 	}
 }

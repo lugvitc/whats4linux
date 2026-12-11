@@ -86,7 +86,7 @@ func (d *CommunityDetails) add(g CommunityGroup) {
 // WhatsApp when it is still empty).
 // Performs disk (and possibly network) I/O; never call it on the GTK main thread.
 func (b *Backend) Communities(ctx context.Context) ([]CommunitySummary, error) {
-	chats, err := b.store.Chats()
+	chats, err := b.st().Chats()
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +100,7 @@ func (b *Backend) Communities(ctx context.Context) ([]CommunitySummary, error) {
 	if err := b.syncGroups(ctx); err != nil {
 		return nil, err
 	}
-	if chats, err = b.store.Chats(); err != nil {
+	if chats, err = b.st().Chats(); err != nil {
 		return nil, err
 	}
 	return summarizeCommunities(chats), nil
@@ -115,7 +115,7 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 		return CommunityDetails{}, fmt.Errorf("backend: %q is not a community JID", communityJID)
 	}
 	d := CommunityDetails{JID: jid.String(), Name: defaultCommunityName}
-	if c, err := b.store.Chat(d.JID); err == nil && c.Name != "" {
+	if c, err := b.st().Chat(d.JID); err == nil && c.Name != "" {
 		d.Name = c.Name
 	}
 	client, cerr := b.loggedIn()
@@ -140,7 +140,7 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 			return d, nil
 		}
 	}
-	chats, err := b.store.Chats()
+	chats, err := b.st().Chats()
 	if err != nil {
 		return d, err
 	}

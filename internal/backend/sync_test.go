@@ -21,7 +21,7 @@ func TestLIDChatMergedWhenPNArrives(t *testing.T) {
 	unknown := newFakeLIDs() // mapping not known yet
 	b.lids = unknown
 	b.handleEvent(msgEvent("111@lid", "111@lid", "a", false, t0, text("from lid")))
-	if _, err := b.store.Chat("111@lid"); err != nil {
+	if _, err := b.st().Chat("111@lid"); err != nil {
 		t.Fatalf("LID chat not stored under the LID: %v", err)
 	}
 	drain(b)
@@ -32,7 +32,7 @@ func TestLIDChatMergedWhenPNArrives(t *testing.T) {
 	if len(ofType(evs, model.EventChatListRefresh)) != 1 || len(ofType(evs, model.EventNewMessage)) != 1 {
 		t.Fatalf("events %+v", evs)
 	}
-	if _, err := b.store.Chat("111@lid"); err == nil {
+	if _, err := b.st().Chat("111@lid"); err == nil {
 		t.Fatal("LID chat still present")
 	}
 	if c := mustChat(t, b, "999@s.whatsapp.net"); c.Unread != 2 || c.LastMessage != "from pn" {
@@ -63,7 +63,7 @@ func TestLIDPassOnConnected(t *testing.T) {
 	b.lids = newFakeLIDs("111", "999")
 	b.handleEvent(&events.Connected{})
 	waitTasks(b)
-	if _, err := b.store.Chat("111@lid"); err == nil {
+	if _, err := b.st().Chat("111@lid"); err == nil {
 		t.Fatal("LID chat not merged")
 	}
 	if m := mustMsg(t, b, group, "g1"); m.SenderID != "999@s.whatsapp.net" {
@@ -152,7 +152,7 @@ func TestListChatsNames(t *testing.T) {
 	b.handleEvent(msgEvent(group, "444@s.whatsapp.net", "3", false, t0, text("c")))
 	b.handleEvent(msgEvent("888@lid", "888@lid", "4", false, t0, text("d")))
 	pinned := t0
-	if err := b.store.UpsertChat(store.ChatPatch{JID: "e@s.whatsapp.net", PinnedAt: &pinned}); err != nil {
+	if err := b.st().UpsertChat(store.ChatPatch{JID: "e@s.whatsapp.net", PinnedAt: &pinned}); err != nil {
 		t.Fatal(err)
 	}
 	chats, err := b.ListChats(context.Background())
@@ -206,7 +206,7 @@ func TestHistorySyncStoresOnlyNewMessages(t *testing.T) {
 	b, _ := newTestBackend(t)
 	// Live: m1 arrives and is edited.
 	b.handleEvent(msgEvent(dm, dm, "m1", false, t0, text("v1")))
-	if err := b.store.EditMessage(dm, "m1", "v2", nil); err != nil {
+	if err := b.st().EditMessage(dm, "m1", "v2", nil); err != nil {
 		t.Fatal(err)
 	}
 	drain(b)

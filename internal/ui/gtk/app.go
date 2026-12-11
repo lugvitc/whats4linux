@@ -77,7 +77,9 @@ func pageAfterStatus(forced, current string, s model.LoginStatus) string {
 	switch s {
 	case model.LoginLoggedIn:
 		return PageMain
-	case model.LoginLoggedOut, model.LoginQR:
+	case model.LoginLoggedOut, model.LoginQR, model.LoginError:
+		// LoginError on the main page means the session could not be
+		// reopened (Logout reset failure): the login page offers a retry.
 		return PageLogin
 	}
 	return current
@@ -198,6 +200,7 @@ type ui struct {
 	sidebar  *Sidebar
 	chatView *ChatView
 	login    *LoginView
+	banner   *ConnBanner
 
 	toastLabel *gtk.Label
 	toastBox   *gtk.Revealer
@@ -243,6 +246,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	u.build()
 	u.theme.onChange = u.chatView.restyle // link colors follow the theme
 	u.installShortcuts()
+	u.installActions(app)
 	u.trackFocus()
 
 	if opts.Screenshot != "" {
@@ -339,6 +343,8 @@ const toastSeconds = 4
 
 func (u *ui) build() {
 	u.login = NewLoginView(u.c)
+	u.login.OnRetry = u.startLogin
+	u.banner = NewConnBanner()
 	u.sidebar = NewSidebar(u.c)
 	u.chatView = NewChatView(u.c)
 	u.sidebar.OnSelect = func(chat model.Chat) {
@@ -366,7 +372,11 @@ func (u *ui) build() {
 
 	u.pages = gtk.NewStack()
 	u.pages.AddNamed(u.login.Root, PageLogin)
-	u.pages.AddNamed(paned, PageMain)
+	paned.SetVExpand(true)
+	mainPage := gtk.NewBox(gtk.OrientationVertical, 0)
+	mainPage.Append(u.banner.Root)
+	mainPage.Append(paned)
+	u.pages.AddNamed(mainPage, PageMain)
 	start := u.opts.Page
 	if start == "" {
 		start = PageLogin
@@ -472,10 +482,35 @@ func (u *ui) startEvents() {
 			}
 		}
 	}()
+	u.startLogin()
+}
+
+// startLogin calls Backend.Login off the main thread. A failure the backend
+// did not report as an event (ErrNotReady) still ends in the error state
+// with a retry, never in a dead "Logged out" screen.
+func (u *ui) startLogin() {
 	go func() {
 		if err := u.b.Login(u.ctx); err != nil && u.ctx.Err() == nil {
 			log.Printf("login: %v", err)
-			u.poster.post(func() { u.login.SetStatus(model.LoginLoggedOut) })
+			u.poster.post(func() { u.login.SetStatus(model.LoginError) })
+		}
+	}()
+}
+
+// installActions registers app.logout for menus (the sidebar menu).
+func (u *ui) installActions(app *gtk.Application) {
+	logout := gio.NewSimpleAction("logout", nil)
+	logout.ConnectActivate(func(*glib.Variant) { u.logout() })
+	app.AddAction(logout)
+}
+
+// logout unlinks the account off the main thread (the backend wipes its
+// data and publishes EventLoggedOut, which shows a fresh QR).
+func (u *ui) logout() {
+	go func() {
+		if err := u.b.Logout(u.ctx); err != nil && u.ctx.Err() == nil {
+			log.Printf("logout: %v", err)
+			u.poster.post(func() { u.toast("Couldn't log out") })
 		}
 	}()
 }
@@ -488,7 +523,14 @@ func (u *ui) handle(ev model.Event) {
 		u.login.SetQR(ev.QR)
 		u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), model.LoginQR))
 	case model.EventStatus:
+		if ev.Status.IsConnection() {
+			u.banner.SetStatus(ev.Status)
+			return
+		}
 		u.login.SetStatus(ev.Status)
+		if ev.Status != model.LoginLoggedIn {
+			u.banner.SetStatus(ev.Status) // hides it
+		}
 		u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), ev.Status))
 		if ev.Status == model.LoginLoggedIn {
 			u.sidebar.loadSelf()
@@ -504,8 +546,14 @@ func (u *ui) handle(ev model.Event) {
 		u.loadChats()
 	case model.EventLoggedOut:
 		u.login.SetStatus(model.LoginLoggedOut)
+		u.banner.SetStatus(model.LoginLoggedOut)
 		u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), model.LoginLoggedOut))
 		u.c.setActiveChat("")
+		// Nothing of the old account stays on screen.
+		u.loadSeq++ // drop a chat list load still in flight
+		u.sidebar.SetChats(nil)
+		u.content.SetVisibleChildName(contentEmpty)
+		u.startLogin() // a fresh QR flow
 	}
 }
 

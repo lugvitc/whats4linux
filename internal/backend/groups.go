@@ -113,7 +113,7 @@ func (b *Backend) storeGroup(jid, name string, parent types.JID, isParent, isDef
 	if name = validUTF8(name); name != "" {
 		p.Name = &name
 	}
-	if err := b.store.UpsertChat(p); err != nil {
+	if err := b.st().UpsertChat(p); err != nil {
 		b.log.Warnf("store group %s: %v", jid, err)
 		return
 	}
@@ -138,7 +138,7 @@ func (b *Backend) repairGroupNames() {
 	if err != nil {
 		return
 	}
-	chats, err := b.store.Chats()
+	chats, err := b.st().Chats()
 	if err != nil {
 		return
 	}

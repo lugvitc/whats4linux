@@ -55,7 +55,7 @@ func (b *Backend) AvatarPath(ctx context.Context, jid string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	path, _, err := b.store.Avatar(jid)
+	path, _, err := b.st().Avatar(jid)
 	if err == nil {
 		return path, nil
 	}
@@ -122,8 +122,17 @@ func (b *Backend) avatarWorker() {
 	}
 }
 
-// fetchAvatarNow runs one fetch and records its outcome.
+// fetchAvatarNow runs one fetch and records its outcome. A request queued
+// for a session that ended (Logout) is dropped.
 func (b *Backend) fetchAvatarNow(jid string) {
+	b.sessGate.RLock()
+	defer b.sessGate.RUnlock()
+	b.avatarMu.Lock()
+	queued := b.avatarFetching[jid]
+	b.avatarMu.Unlock()
+	if !queued {
+		return
+	}
 	fetch := b.fetchAvatar
 	if fetch == nil {
 		fetch = b.RefreshAvatar
@@ -154,7 +163,7 @@ func (b *Backend) offline(err error) bool {
 	if errors.Is(err, ErrNotReady) || errors.Is(err, whatsmeow.ErrNotConnected) || errors.Is(err, whatsmeow.ErrNotLoggedIn) {
 		return true
 	}
-	return b.wa == nil || !b.wa.IsConnected()
+	return b.client() == nil || !b.client().IsConnected()
 }
 
 // avatarBackoff is how long a JID whose fetch failed while online is not
@@ -205,7 +214,7 @@ func (b *Backend) refreshAvatar(jid string, removed bool) {
 		b.queueAvatar(jid)
 		return
 	}
-	if err := b.store.DeleteAvatar(jid); err != nil {
+	if err := b.st().DeleteAvatar(jid); err != nil {
 		b.log.Warnf("delete avatar %s: %v", jid, err)
 	}
 	b.publish(model.Event{Type: model.EventPictureUpdate, JID: jid})
@@ -230,7 +239,7 @@ func (b *Backend) RefreshAvatar(ctx context.Context, jidStr string) (string, err
 	}
 	if err != nil || pic == nil {
 		if errors.Is(err, whatsmeow.ErrProfilePictureNotSet) || errors.Is(err, whatsmeow.ErrProfilePictureUnauthorized) || pic == nil && err == nil {
-			_ = b.store.DeleteAvatar(jidStr)
+			_ = b.st().DeleteAvatar(jidStr)
 			return "", nil
 		}
 		return "", err
@@ -239,7 +248,7 @@ func (b *Backend) RefreshAvatar(ctx context.Context, jidStr string) (string, err
 	if err != nil {
 		return "", err
 	}
-	return b.store.SaveAvatar(jidStr, data, mime)
+	return b.st().SaveAvatar(jidStr, data, mime)
 }
 
 // fetchURL downloads at most limit bytes over HTTP(S).
@@ -317,7 +326,7 @@ func isImageMedia(m *store.Media) bool {
 // or "" when it has not been downloaded (local only).
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) CachedImagePath(messageID string) string {
-	img, err := b.store.Image(messageID)
+	img, err := b.st().Image(messageID)
 	if err != nil || !isImageMime(img.Mime) {
 		return ""
 	}
@@ -329,7 +338,7 @@ func (b *Backend) CachedImagePath(messageID string) string {
 // store's size-capped image cache, other media to <cache>/media.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) DownloadMedia(ctx context.Context, chatID, messageID string) (MediaFile, error) {
-	m, media, err := b.store.MessageWithMedia(chatID, messageID)
+	m, media, err := b.st().MessageWithMedia(chatID, messageID)
 	if err != nil {
 		return MediaFile{}, err
 	}
@@ -338,7 +347,7 @@ func (b *Backend) DownloadMedia(ctx context.Context, chatID, messageID string) (
 	}
 	mime := media.Mimetype
 	if isImageMedia(media) {
-		if img, err := b.store.Image(messageID); err == nil {
+		if img, err := b.st().Image(messageID); err == nil {
 			return MediaFile{Path: img.Path, Mime: img.Mime, Width: img.Width, Height: img.Height}, nil
 		}
 		if mime == "" {
@@ -355,7 +364,7 @@ func (b *Backend) DownloadMedia(ctx context.Context, chatID, messageID string) (
 	}
 	out := MediaFile{Mime: mime, Width: media.Width, Height: media.Height}
 	if isImageMedia(media) && isImageMime(mime) {
-		out.Path, err = b.store.SaveImage(messageID, data, mime, media.Width, media.Height)
+		out.Path, err = b.st().SaveImage(messageID, data, mime, media.Width, media.Height)
 	} else {
 		out.Path, err = writeCacheFile(b.paths.media, data, mediaExtension(mime))
 	}
@@ -370,7 +379,7 @@ func (b *Backend) DownloadMedia(ctx context.Context, chatID, messageID string) (
 // image. "" when none is available (local only, no download).
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) ThumbnailPath(chatID, messageID string) (string, error) {
-	thumb, err := b.store.Thumbnail(chatID, messageID)
+	thumb, err := b.st().Thumbnail(chatID, messageID)
 	if err != nil {
 		return "", err
 	}
@@ -378,7 +387,7 @@ func (b *Backend) ThumbnailPath(chatID, messageID string) (string, error) {
 		return "", nil
 	}
 	if len(thumb) == 0 {
-		img, err := b.store.Image(messageID)
+		img, err := b.st().Image(messageID)
 		if err != nil {
 			return "", nil //nolint:nilerr // not downloaded yet
 		}
@@ -390,7 +399,7 @@ func (b *Backend) ThumbnailPath(chatID, messageID string) (string, error) {
 		if len(thumb) == 0 {
 			thumb = thumbnailUnavailable
 		}
-		if err := b.store.CacheThumbnail(chatID, messageID, thumb); err != nil {
+		if err := b.st().CacheThumbnail(chatID, messageID, thumb); err != nil {
 			b.log.Warnf("cache thumbnail %s: %v", messageID, err)
 		}
 		if isUnavailableThumbnail(thumb) {
@@ -403,7 +412,7 @@ func (b *Backend) ThumbnailPath(chatID, messageID string) (string, error) {
 // LinkPreview returns a message's link preview, or store.ErrNotFound.
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) LinkPreview(chatID, messageID string) (LinkPreview, error) {
-	lp, err := b.store.LinkPreview(chatID, messageID)
+	lp, err := b.st().LinkPreview(chatID, messageID)
 	if err != nil {
 		return LinkPreview{}, err
 	}
@@ -421,7 +430,7 @@ func (b *Backend) LinkPreview(chatID, messageID string) (LinkPreview, error) {
 // there is nothing to fetch.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) LinkPreviewImagePath(ctx context.Context, chatID, messageID string) (string, error) {
-	lp, err := b.store.LinkPreview(chatID, messageID)
+	lp, err := b.st().LinkPreview(chatID, messageID)
 	if err != nil {
 		return "", err
 	}
@@ -438,7 +447,7 @@ func (b *Backend) LinkPreviewImagePath(ctx context.Context, chatID, messageID st
 		if err != nil || len(data) == 0 {
 			return "", err
 		}
-		if err := b.store.CacheLinkPreviewThumbnail(chatID, messageID, data); err != nil {
+		if err := b.st().CacheLinkPreviewThumbnail(chatID, messageID, data); err != nil {
 			b.log.Warnf("cache link preview %s: %v", messageID, err)
 		}
 		lp.Thumbnail = data
@@ -472,7 +481,7 @@ func (b *Backend) SaveImageTo(ctx context.Context, chatID, messageID, destPath s
 // extension for mime.
 func (b *Backend) SuggestedFileName(chatID, messageID, mime string) string {
 	stored := ""
-	if m, err := b.store.Message(chatID, messageID); err == nil {
+	if m, err := b.st().Message(chatID, messageID); err == nil {
 		stored = m.FileName
 	}
 	return safeDownloadName(messageID, mime, stored)

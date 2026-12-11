@@ -22,7 +22,7 @@ import (
 // breakStore closes the data store so every later store call fails.
 func breakStore(t *testing.T, b *Backend) {
 	t.Helper()
-	if err := b.store.Close(); err != nil {
+	if err := b.st().Close(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -41,12 +41,12 @@ func TestNewBackendWithClientRegistersAndRemovesHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fk.handlerCount() != 1 || b.voip != nil || b.container != nil {
-		t.Fatalf("handlers %d voip %v container %v", fk.handlerCount(), b.voip, b.container)
+	if fk.handlerCount() != 1 || b.vp() != nil || b.cur().container != nil {
+		t.Fatalf("handlers %d voip %v container %v", fk.handlerCount(), b.vp(), b.cur().container)
 	}
 	// Events reach the backend through the registered handler.
 	fk.emit(msgEvent(dm, dm, "h1", false, t0, text("via handler")))
-	if _, err := b.store.Message(dm, "h1"); err != nil {
+	if _, err := b.st().Message(dm, "h1"); err != nil {
 		t.Fatalf("handler not registered: %v", err)
 	}
 	if err := b.Close(); err != nil {
@@ -118,20 +118,20 @@ func TestNewBareDefaultsLogger(t *testing.T) {
 }
 
 func TestLoginWithFakeClient(t *testing.T) {
-	// Paired: connect then logged_in.
+	// Paired: logged_in at once, then the supervisor dials in the background.
 	b, fk := newPairedFake(t)
 	fk.setConnected(false)
 	if err := b.Login(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if fk.count("ConnectContext") != 1 || len(ofType(drain(b), model.EventStatus)) != 1 {
-		t.Fatal("paired login did not connect and announce")
+	waitFor(t, func() bool { return fk.count("ConnectContext") == 1 })
+	if evs := ofType(drain(b), model.EventStatus); len(evs) < 2 || evs[0].Status != model.LoginLoggedIn || evs[1].Status != model.LoginConnecting {
+		t.Fatalf("paired login events %+v", evs)
 	}
-	// Close arriving while connecting: ErrClosed, nothing announced.
-	fk.setConnected(false)
-	fk.connect = func(context.Context) error { markClosing(b); return nil }
+	// Closing: ErrClosed, nothing announced.
+	markClosing(b)
 	if err := b.Login(context.Background()); !errors.Is(err, ErrClosed) {
-		t.Fatalf("Login closed mid-connect: %v", err)
+		t.Fatalf("Login while closing: %v", err)
 	}
 	if evs := drain(b); len(evs) != 0 {
 		t.Fatalf("announced after close: %+v", evs)
@@ -150,22 +150,31 @@ func TestLoginWithFakeClient(t *testing.T) {
 	if running {
 		t.Fatal("QR flow left marked running")
 	}
+	if evs := drain(bq); len(evs) != 0 {
+		t.Fatalf("closing QR login announced %+v", evs)
+	}
 }
 
 func TestLogout(t *testing.T) {
 	b, fk := newPairedFake(t)
+	b.newSession = func() (*session, error) { return b.openTestSession(newFakeWA()) }
 	if err := b.Logout(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	if fk.count("Logout") != 1 {
+		t.Fatal("device not unlinked")
 	}
 	if evs := ofType(drain(b), model.EventLoggedOut); len(evs) != 1 || evs[0].Status != model.LoginLoggedOut {
 		t.Fatalf("logout events %+v", evs)
 	}
-	fk.logout = func(context.Context) error { return errors.New("server said no") }
-	if err := b.Logout(context.Background()); err == nil {
-		t.Fatal("logout error swallowed")
+	// Logged out now: a second Logout has nothing to do.
+	if err := b.Logout(context.Background()); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("second logout: %v", err)
 	}
-	if evs := drain(b); len(evs) != 0 {
-		t.Fatalf("failed logout announced %+v", evs)
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := b.Logout(cctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("logout with a cancelled ctx: %v", err)
 	}
 	nb, _ := newFakeBackend(t, newFakeWA())
 	if err := nb.Logout(context.Background()); !errors.Is(err, ErrNotReady) {
@@ -593,7 +602,7 @@ func TestHistorySyncSkipsVotesAndSideData(t *testing.T) {
 			webMsg("s1", dm, false, t0.Unix(), side),
 		}}},
 	}})
-	if ok, _ := b.store.HasMessage(dm, "v1"); ok {
+	if ok, _ := b.st().HasMessage(dm, "v1"); ok {
 		t.Fatal("history vote stored as a message")
 	}
 	if evs := ofType(drain(b), model.EventChatListRefresh); len(evs) != 0 {
@@ -601,7 +610,7 @@ func TestHistorySyncSkipsVotesAndSideData(t *testing.T) {
 	}
 	// Without a client only group names are taken from history.
 	nb := newBare(b.paths, nil)
-	nb.store = b.store
+	nb.sess.Store(&session{store: b.st()})
 	defer nb.cancel()
 	if n := nb.storeConversation(jid(group), &waHistorySync.Conversation{ID: proto.String(group), Name: proto.String("G"),
 		Messages: []*waHistorySync.HistorySyncMsg{webMsg("x", group, false, t0.Unix(), text("x"))}}); n != 0 {

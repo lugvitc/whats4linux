@@ -102,7 +102,7 @@ func (b *Backend) ListChats(ctx context.Context) ([]model.Chat, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	all, err := b.store.Chats()
+	all, err := b.st().Chats()
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +122,7 @@ func (b *Backend) Chat(ctx context.Context, chatID string) (model.Chat, error) {
 	if err := ctx.Err(); err != nil {
 		return model.Chat{}, err
 	}
-	c, err := b.store.Chat(chatID)
+	c, err := b.st().Chat(chatID)
 	if err != nil {
 		return model.Chat{}, err
 	}
@@ -133,7 +133,7 @@ func (b *Backend) Chat(ctx context.Context, chatID string) (model.Chat, error) {
 // that are unknown locally from WhatsApp.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) ListChannels(ctx context.Context) ([]model.Chat, error) {
-	all, err := b.store.Chats()
+	all, err := b.st().Chats()
 	if err != nil {
 		return nil, err
 	}
@@ -142,11 +142,11 @@ func (b *Backend) ListChannels(ctx context.Context) ([]model.Chat, error) {
 		if c.Kind != model.ChatNewsletter {
 			continue
 		}
-		if c.Name == "" && b.wa != nil && b.wa.IsConnected() {
+		if c.Name == "" && b.client() != nil && b.client().IsConnected() {
 			if j, err := types.ParseJID(c.ID); err == nil {
-				if info, err := b.wa.GetNewsletterInfo(ctx, j); err == nil && info != nil && info.ThreadMeta.Name.Text != "" {
+				if info, err := b.client().GetNewsletterInfo(ctx, j); err == nil && info != nil && info.ThreadMeta.Name.Text != "" {
 					name := validUTF8(info.ThreadMeta.Name.Text)
-					if err := b.store.UpsertChat(store.ChatPatch{JID: c.ID, Name: &name}); err != nil {
+					if err := b.st().UpsertChat(store.ChatPatch{JID: c.ID, Name: &name}); err != nil {
 						b.log.Warnf("store channel name %s: %v", c.ID, err)
 					}
 					c.Name = name
@@ -166,7 +166,7 @@ func (b *Backend) MarkRead(ctx context.Context, chatID string, messageIDs []stri
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := b.store.ClearUnread(chatID); err != nil {
+	if err := b.st().ClearUnread(chatID); err != nil {
 		return err
 	}
 	if len(messageIDs) == 0 {
@@ -183,7 +183,7 @@ func (b *Backend) MarkRead(ctx context.Context, chatID string, messageIDs []stri
 	bySender := map[string][]types.MessageID{}
 	var order []string
 	for _, id := range messageIDs {
-		m, err := b.store.Message(chatID, id)
+		m, err := b.st().Message(chatID, id)
 		if err != nil || m.FromMe {
 			continue
 		}

@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -117,20 +118,31 @@ func TestPublisherMinimumBuffer(t *testing.T) {
 }
 
 func TestQREvent(t *testing.T) {
+	errStatus := model.Event{Type: model.EventStatus, Status: model.LoginError}
 	cases := []struct {
 		in   whatsmeow.QRChannelItem
 		want model.Event
+		ok   bool
 	}{
-		{whatsmeow.QRChannelItem{Event: "code", Code: "2@abc"}, model.Event{Type: model.EventQR, QR: "2@abc"}},
-		{whatsmeow.QRChannelSuccess, model.Event{Type: model.EventStatus, Status: model.LoginLoggedIn}},
-		{whatsmeow.QRChannelTimeout, model.Event{Type: model.EventStatus, Status: model.LoginTimeout}},
-		{whatsmeow.QRChannelItem{Event: "err-client-outdated"}, model.Event{Type: model.EventStatus, Status: "err-client-outdated"}},
-		{whatsmeow.QRChannelItem{Event: ""}, model.Event{Type: model.EventStatus, Status: "error"}},
+		{whatsmeow.QRChannelItem{Event: "code", Code: "2@abc"}, model.Event{Type: model.EventQR, QR: "2@abc"}, true},
+		{whatsmeow.QRChannelSuccess, model.Event{Type: model.EventStatus, Status: model.LoginLoggedIn}, true},
+		{whatsmeow.QRChannelTimeout, model.Event{Type: model.EventStatus, Status: model.LoginTimeout}, true},
+		// Every failure is one terminal "error" status (M1 review: err-*
+		// statuses used to fall through to "Waiting for scan").
+		{whatsmeow.QRChannelClientOutdated, errStatus, true},
+		{whatsmeow.QRChannelErrUnexpectedEvent, errStatus, true},
+		{whatsmeow.QRChannelItem{Event: whatsmeow.QRChannelEventError, Error: errors.New("x")}, errStatus, true},
+		{whatsmeow.QRChannelItem{Event: ""}, errStatus, true},
+		{whatsmeow.QRChannelItem{Event: "something-new"}, errStatus, true},
+		// Not terminal and nothing to show: the flow goes on.
+		{whatsmeow.QRChannelScannedWithoutMultidevice, model.Event{}, false},
+		{whatsmeow.QRChannelItem{Event: whatsmeow.QRChannelEventPasskeyRequest}, model.Event{}, false},
+		{whatsmeow.QRChannelItem{Event: whatsmeow.QRChannelEventPasskeyResponse}, model.Event{}, false},
 	}
 	for _, c := range cases {
-		got := qrEvent(c.in)
-		if got.Type != c.want.Type || got.QR != c.want.QR || got.Status != c.want.Status {
-			t.Errorf("qrEvent(%+v) = %+v, want %+v", c.in, got, c.want)
+		got, ok := qrEvent(c.in)
+		if ok != c.ok || got.Type != c.want.Type || got.QR != c.want.QR || got.Status != c.want.Status {
+			t.Errorf("qrEvent(%+v) = %+v %v, want %+v %v", c.in, got, ok, c.want, c.ok)
 		}
 	}
 }

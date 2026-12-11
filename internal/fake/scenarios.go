@@ -23,7 +23,7 @@ const (
 	selfName = "You"
 )
 
-var scenarioNames = []string{"default", "empty", "huge", "login"}
+var scenarioNames = []string{"default", "empty", "huge", "login", "login-timeout", "offline"}
 
 // Scenarios lists the valid scenario names.
 func Scenarios() []string { return append([]string(nil), scenarioNames...) }
@@ -119,7 +119,7 @@ func buildScenario(name string, seed int64, now time.Time) (scenario, error) {
 		s := spec{id: HugeChatID, name: "Everything Archive \U0001F5C4️", senders: []string{"Ravi", "Maya", "Joel"}, kind: model.KindText, text: "That's all for now.", age: 5 * mins, count: 5000, spanDays: 400}
 		addChat(&sc, s, 0, seed, now)
 		return sc, nil
-	case "default", "login", "":
+	case "default", "login", "login-timeout", "offline", "":
 		for i, s := range defaultSpecs() {
 			addChat(&sc, s, i, seed, now)
 		}

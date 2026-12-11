@@ -34,11 +34,11 @@ func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, b
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	msgs, err := b.store.Messages(chatID, limit, before)
+	msgs, err := b.st().Messages(chatID, limit, before)
 	if err != nil {
 		return nil, err
 	}
-	if before != nil && before.ID != "" && len(msgs) < limit && b.wa != nil && b.wa.IsConnected() {
+	if before != nil && before.ID != "" && len(msgs) < limit && b.client() != nil && b.client().IsConnected() {
 		anchor := before.ID
 		if len(msgs) > 0 {
 			anchor = msgs[0].ID
@@ -48,7 +48,7 @@ func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, b
 				return nil, err
 			}
 			b.log.Warnf("on-demand history %s: %v", chatID, err)
-		} else if msgs, err = b.store.Messages(chatID, limit, before); err != nil {
+		} else if msgs, err = b.st().Messages(chatID, limit, before); err != nil {
 			return nil, err
 		}
 	}
@@ -158,7 +158,7 @@ func mergeMentions(explicit, derived []string) []string {
 
 // sendMessage sends through the WhatsApp client.
 func (b *Backend) sendMessage(ctx context.Context, chat types.JID, msg *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
-	return b.wa.SendMessage(ctx, chat, msg, extra)
+	return b.client().SendMessage(ctx, chat, msg, extra)
 }
 
 // sendAndStore stores msg as a pending own message under a fresh ID,
@@ -177,7 +177,7 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 	stored := c.op == opSave && b.saveNew(c, false)
 	if stored {
 		if img := msg.GetImageMessage(); img != nil && len(data) > 0 {
-			if _, err := b.store.SaveImage(id, data, mime, int(img.GetWidth()), int(img.GetHeight())); err != nil {
+			if _, err := b.st().SaveImage(id, data, mime, int(img.GetWidth()), int(img.GetHeight())); err != nil {
 				b.log.Warnf("cache sent image %s: %v", id, err)
 			}
 		}
@@ -192,7 +192,7 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 	m.Status = st
 	if stored {
 		b.advanceStatus(m.ChatID, []string{id}, st)
-		if cur, err := b.store.Message(m.ChatID, id); err == nil {
+		if cur, err := b.st().Message(m.ChatID, id); err == nil {
 			m.Status = cur.Status
 		}
 	}
@@ -329,7 +329,7 @@ func (b *Backend) quotedContext(chatID, quotedID string) (*waE2E.ContextInfo, er
 	if quotedID == "" {
 		return nil, nil
 	}
-	m, media, err := b.store.MessageWithMedia(chatID, quotedID)
+	m, media, err := b.st().MessageWithMedia(chatID, quotedID)
 	if err != nil {
 		return nil, fmt.Errorf("backend: quoted message: %w", err)
 	}
@@ -399,7 +399,7 @@ func (b *Backend) SendReaction(ctx context.Context, chatID, senderJID, messageID
 	if _, err := b.sendMessage(ctx, chat, client.BuildReaction(chat, sender, messageID, emoji), whatsmeow.SendRequestExtra{}); err != nil {
 		return err
 	}
-	if err := b.store.AddReaction(chatID, messageID, b.ownJID(), emoji); err != nil && !errors.Is(err, store.ErrNotFound) {
+	if err := b.st().AddReaction(chatID, messageID, b.ownJID(), emoji); err != nil && !errors.Is(err, store.ErrNotFound) {
 		b.log.Warnf("store own reaction: %v", err)
 	}
 	return nil
@@ -408,13 +408,13 @@ func (b *Backend) SendReaction(ctx context.Context, chatID, senderJID, messageID
 // Reactions returns the reactions of the given messages of a chat.
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) Reactions(chatID string, messageIDs []string) (map[string][]store.Reaction, error) {
-	return b.store.ReactionsFor(chatID, messageIDs)
+	return b.st().ReactionsFor(chatID, messageIDs)
 }
 
 // PinnedMessages returns a chat's unexpired pinned messages, oldest first.
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) PinnedMessages(chatID string) ([]store.PinnedMessage, error) {
-	return b.store.PinnedMessages(chatID)
+	return b.st().PinnedMessages(chatID)
 }
 
 // SetMessagePinned pins or unpins a message for everyone in the chat and
@@ -446,7 +446,7 @@ func (b *Backend) SetMessagePinned(ctx context.Context, chatID, senderJID, messa
 	if err != nil {
 		return err
 	}
-	if err := b.store.ApplyMessagePin(chatID, messageID, b.ownJID(), pin, resp.Timestamp, PinDuration); err != nil {
+	if err := b.st().ApplyMessagePin(chatID, messageID, b.ownJID(), pin, resp.Timestamp, PinDuration); err != nil {
 		b.log.Warnf("store pin: %v", err)
 	}
 	b.publish(model.Event{Type: model.EventPinsChanged, ChatID: chatID})

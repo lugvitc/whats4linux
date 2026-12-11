@@ -126,18 +126,22 @@ func (p *publisher) close() {
 	})
 }
 
-// qrEvent maps a whatsmeow QR channel item to the login event the UI shows.
-func qrEvent(item whatsmeow.QRChannelItem) model.Event {
+// qrEvent maps a whatsmeow QR channel item to the login event the UI
+// shows. ok is false for items that need no UI (a scan by a phone without
+// multi-device, passkey steps): the flow goes on. Every other item ends
+// the flow; failures of any kind are LoginError.
+func qrEvent(item whatsmeow.QRChannelItem) (ev model.Event, ok bool) {
 	switch item.Event {
 	case whatsmeow.QRChannelEventCode:
-		return model.Event{Type: model.EventQR, QR: item.Code}
+		return model.Event{Type: model.EventQR, QR: item.Code}, true
 	case whatsmeow.QRChannelSuccess.Event:
-		return model.Event{Type: model.EventStatus, Status: model.LoginLoggedIn}
+		return model.Event{Type: model.EventStatus, Status: model.LoginLoggedIn}, true
 	case whatsmeow.QRChannelTimeout.Event:
-		return model.Event{Type: model.EventStatus, Status: model.LoginTimeout}
-	case "":
-		return model.Event{Type: model.EventStatus, Status: "error"}
-	default:
-		return model.Event{Type: model.EventStatus, Status: model.LoginStatus(item.Event)}
+		return model.Event{Type: model.EventStatus, Status: model.LoginTimeout}, true
+	case whatsmeow.QRChannelScannedWithoutMultidevice.Event,
+		whatsmeow.QRChannelEventPasskeyRequest, whatsmeow.QRChannelEventPasskeyResponse:
+		return model.Event{}, false
+	default: // "error", err-unexpected-state, err-client-outdated, unknown
+		return model.Event{Type: model.EventStatus, Status: model.LoginError}, true
 	}
 }

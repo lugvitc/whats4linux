@@ -121,7 +121,7 @@ func TestRepairGroupNames(t *testing.T) {
 		{JID: "123@s.whatsapp.net", Kind: &kd},
 		{JID: "777@lid", Kind: &kg}, // a "group" that is not on g.us
 	} {
-		if err := b.store.UpsertChat(p); err != nil {
+		if err := b.st().UpsertChat(p); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -273,7 +273,7 @@ func TestListChannelsFetchesNames(t *testing.T) {
 		{JID: "2@newsletter", Kind: &kn},
 		{JID: "3@newsletter", Kind: &kn, Name: &named},
 	} {
-		if err := b.store.UpsertChat(p); err != nil {
+		if err := b.st().UpsertChat(p); err != nil {
 			t.Fatal(err)
 		}
 	}

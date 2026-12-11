@@ -32,12 +32,16 @@ var ErrClosed = errors.New("fake: backend closed")
 
 // Options configures a Backend. The zero value is a usable default scenario.
 type Options struct {
-	Scenario      string           // "default" | "empty" | "huge" | "login"
+	// Scenario selects the fixtures and login behaviour: "default",
+	// "empty", "huge"; "login" (QR flow, then logged in); "login-timeout"
+	// (the first QR expires at once, a retry logs in); "offline" (logged
+	// in, never connects: connecting, then disconnected).
+	Scenario      string
 	Seed          int64            // fixture and simulation seed
 	Now           func() time.Time // default time.Now
 	IncomingEvery time.Duration    // 0 = no simulated incoming messages
 	StatusStep    time.Duration    // delay between sent->delivered->read; default 700ms
-	LoginDelay    time.Duration    // "login" scenario: time until logged_in; default 6s
+	LoginDelay    time.Duration    // QR scenarios: time until logged_in; "offline": time until disconnected; default 6s
 	AvatarDir     string           // generated avatar PNGs; default <user cache dir>/whats4linux/fake/<scenario>/avatars
 }
 
@@ -49,7 +53,8 @@ type Backend struct {
 	mu        sync.Mutex
 	closed    bool
 	started   bool          // login flow running
-	needQR    bool          // Login must go through the QR flow ("login" scenario or after Logout)
+	needQR    bool          // Login must go through the QR flow (QR scenarios or after Logout)
+	expireQR  bool          // the next QR flow times out at once ("login-timeout")
 	loginStop chan struct{} // closed to stop the running login flow
 	chats     map[string]*model.Chat
 	order     []string
@@ -104,15 +109,16 @@ func New(opts Options) (*Backend, error) {
 		}
 	}
 	b := &Backend{
-		opts:    opts,
-		qrEvery: defaultQREvery,
-		chats:   map[string]*model.Chat{},
-		msgs:    sc.msgs,
-		avatars: map[string]string{},
-		rng:     rand.New(rand.NewPCG(uint64(opts.Seed), 0xFA4E)),
-		events:  make(chan model.Event, eventBuffer),
-		done:    make(chan struct{}),
-		needQR:  opts.Scenario == "login",
+		opts:     opts,
+		qrEvery:  defaultQREvery,
+		chats:    map[string]*model.Chat{},
+		msgs:     sc.msgs,
+		avatars:  map[string]string{},
+		rng:      rand.New(rand.NewPCG(uint64(opts.Seed), 0xFA4E)),
+		events:   make(chan model.Event, eventBuffer),
+		done:     make(chan struct{}),
+		needQR:   opts.Scenario == "login" || opts.Scenario == "login-timeout",
+		expireQR: opts.Scenario == "login-timeout",
 	}
 	for i := range sc.chats {
 		c := sc.chats[i]
@@ -179,9 +185,22 @@ func (b *Backend) Login(ctx context.Context) error {
 	}
 	if !b.needQR {
 		b.emitLocked(model.Event{Type: model.EventStatus, Status: model.LoginLoggedIn})
+		if b.opts.Scenario == "offline" && !b.started {
+			b.started = true
+			b.emitLocked(model.Event{Type: model.EventStatus, Status: model.LoginConnecting})
+			b.wg.Add(1)
+			go b.offlineLoop()
+		}
 		return nil
 	}
 	if b.started {
+		return nil
+	}
+	if b.expireQR {
+		// One code, then the flow ends like whatsmeow's after its last code.
+		b.expireQR = false
+		b.emitLocked(model.Event{Type: model.EventQR, QR: qrCode(1)})
+		b.emitLocked(model.Event{Type: model.EventStatus, Status: model.LoginTimeout})
 		return nil
 	}
 	b.started = true
@@ -213,6 +232,21 @@ func (b *Backend) Logout(ctx context.Context) error {
 }
 
 func qrCode(n int) string { return fmt.Sprintf("2@fake-qr-%d", n) }
+
+// offlineLoop ends the "offline" scenario's connection attempt: after
+// LoginDelay the link reports disconnected (and stays so).
+func (b *Backend) offlineLoop() {
+	defer b.wg.Done()
+	t := time.NewTimer(b.opts.LoginDelay)
+	defer t.Stop()
+	select {
+	case <-b.done:
+	case <-t.C:
+		b.mu.Lock()
+		b.emitLocked(model.Event{Type: model.EventStatus, Status: model.LoginDisconnected})
+		b.mu.Unlock()
+	}
+}
 
 // loginLoop rotates QR codes until the simulated scan, Logout (stop) or Close.
 func (b *Backend) loginLoop(stop chan struct{}) {
