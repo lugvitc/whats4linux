@@ -1,0 +1,41 @@
+package model
+
+import (
+	"testing"
+	"time"
+)
+
+func TestCursorOf(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	c := CursorOf(Message{ID: "m1", At: at})
+	if !c.At.Equal(at) || c.ID != "m1" {
+		t.Fatalf("got %+v", c)
+	}
+}
+
+func TestCursorBefore(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	t1 := t0.Add(time.Second)
+	cases := []struct {
+		name string
+		a, b Cursor
+		want bool
+	}{
+		{"earlier time", Cursor{t0, "z"}, Cursor{t1, "a"}, true},
+		{"equal time smaller id", Cursor{t0, "a"}, Cursor{t0, "b"}, true},
+		{"equal both", Cursor{t0, "a"}, Cursor{t0, "a"}, false},
+		{"equal time larger id", Cursor{t0, "b"}, Cursor{t0, "a"}, false},
+		{"later", Cursor{t1, "a"}, Cursor{t0, "z"}, false},
+	}
+	for _, c := range cases {
+		if got := c.a.Before(c.b); got != c.want {
+			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestMessageStatusOrder(t *testing.T) {
+	if !(StatusPending < StatusSent && StatusSent < StatusDelivered && StatusDelivered < StatusRead) {
+		t.Fatal("status order wrong")
+	}
+}
