@@ -14,6 +14,8 @@ require (
 	go.mau.fi/util v0.11.1
 	go.mau.fi/whatsmeow v0.0.0-20261127144454-3fe87b230cba
 	golang.org/x/image v0.48.0
+	golang.org/x/net v0.63.0
+	golang.org/x/text v0.44.0
 	google.golang.org/protobuf v1.36.12
 )
 
@@ -68,10 +70,8 @@ require (
 	go.mau.fi/libsignal v0.2.3 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/exp v0.0.0-20261124000051-d6646c509b6d // indirect
-	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
 )
 
 // replace github.com/wailsapp/wails/v2 v2.11.0 => /home/celestix/go/pkg/mod

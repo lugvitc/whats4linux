@@ -1579,13 +1579,12 @@ func (ms *MessageStore) GetDecodedMessagesPaged(chatJID string, beforeTimestamp 
 	var rows *sql.Rows
 	var err error
 
-	if beforeTimestamp == 0 {
+	if beforeTimestamp == 0 && beforeMessageID == "" {
 		rows, err = ms.db.Query(query.SelectLatestMessagesByChat, chatJID, limit)
 	} else {
 		rows, err = ms.db.Query(
 			query.SelectMessagesByChatBeforeCursor,
 			chatJID,
-			beforeTimestamp,
 			beforeTimestamp,
 			beforeMessageID,
 			limit,
@@ -1595,6 +1594,10 @@ func (ms *MessageStore) GetDecodedMessagesPaged(chatJID string, beforeTimestamp 
 	if err != nil {
 		return nil, err
 	}
+	return ms.decodeMessagePage(chatJID, rows, limit)
+}
+
+func (ms *MessageStore) decodeMessagePage(chatJID string, rows *sql.Rows, limit int) ([]DecodedMessage, error) {
 	defer rows.Close()
 
 	page := make([]decodedPageRow, 0, limit)

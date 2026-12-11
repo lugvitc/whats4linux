@@ -31,6 +31,7 @@ import {
   MenuIcon,
   EmptyStateIcon,
   MutedBellIcon,
+  CloseIcon,
 } from "../assets/svgs/chat_icons"
 import { SearchIcon } from "../assets/svgs/settings_icons"
 import { GoBackIcon } from "../assets/svgs/header_icons"
@@ -107,10 +108,21 @@ const SearchBar = ({
       <input
         type="text"
         placeholder={placeholder}
-        className="bg-transparent border-none outline-none text-sm w-full text-light-text dark:text-dark-text placeholder-gray-500"
+        className="bg-transparent border-none outline-none text-sm min-w-0 flex-1 text-light-text dark:text-dark-text placeholder-gray-500"
         value={value}
         onChange={e => onChange(e.target.value)}
       />
+      {value && (
+        <button
+          type="button"
+          onClick={() => onChange("")}
+          aria-label="Clear search"
+          title="Clear search"
+          className="ml-2 shrink-0 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+        >
+          <CloseIcon />
+        </button>
+      )}
     </div>
   </div>
 )
