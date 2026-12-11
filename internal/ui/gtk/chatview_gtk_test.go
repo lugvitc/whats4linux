@@ -1,3 +1,7 @@
+// Excluded from -race builds; see sidebar_gtk_test.go for why.
+
+//go:build !race
+
 package gtkui
 
 import (
