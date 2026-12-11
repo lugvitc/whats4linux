@@ -135,6 +135,9 @@ func (s *settings) writeLocked(data map[string]any) error {
 		return err
 	}
 	dir := filepath.Dir(s.path)
+	if err := misc.EnsurePrivateDir(dir); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(dir, ".app_settings-*.tmp")
 	if err != nil {
 		return err

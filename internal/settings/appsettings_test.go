@@ -178,3 +178,40 @@ func TestFailedWritesChangeNothing(t *testing.T) {
 		t.Fatalf("temp file left after a failed rename: %v", entries)
 	}
 }
+
+// I3: the first settings write creates a missing config dir private (0700),
+// and a custom.css write does too.
+func TestSettingsWriteCreatesPrivateConfigDir(t *testing.T) {
+	withConfigDir(t)
+	cfg := filepath.Join(misc.ConfigDir, "fresh")
+	misc.ConfigDir = cfg
+	LoadSettings()
+	if err := SetNotificationsEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(cfg)
+	if err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("config dir %v %v", fi, err)
+	}
+	css := filepath.Join(t.TempDir(), "css-cfg")
+	misc.ConfigDir = css
+	if err := SetCustomCSS("a{}"); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(css); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("css config dir %v %v", fi, err)
+	}
+	// A file where the dir should be fails cleanly.
+	blocked := filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	misc.ConfigDir = filepath.Join(blocked, "sub")
+	if err := SetCustomCSS("a{}"); err == nil {
+		t.Fatal("custom.css written under a file")
+	}
+	settingsInstance.path = filepath.Join(blocked, "sub", "app_settings.json")
+	if err := SetNotificationsEnabled(true); err == nil {
+		t.Fatal("settings written under a file")
+	}
+}

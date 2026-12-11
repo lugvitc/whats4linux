@@ -52,6 +52,9 @@ func GetCustomCSS() string {
 }
 
 func SetCustomCSS(css string) error {
+	if err := misc.EnsurePrivateDir(misc.ConfigDir); err != nil {
+		return err
+	}
 	return os.WriteFile(
 		filepath.Join(misc.ConfigDir, "custom.css"),
 		[]byte(css),
