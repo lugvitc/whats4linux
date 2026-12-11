@@ -215,10 +215,20 @@ func (s *Store) MarkDeleted(chatJID, id string) error {
 // and StatusFailed only replaces StatusPending (see view.StatusAdvances).
 // Unknown IDs are ignored.
 func (s *Store) SetStatus(chatJID string, ids []string, st model.MessageStatus) error {
+	_, err := s.AdvanceStatus(chatJID, ids, st)
+	return err
+}
+
+// AdvanceStatus is SetStatus that also returns the IDs whose status
+// actually changed (in no particular order), so callers only announce real
+// progress.
+func (s *Store) AdvanceStatus(chatJID string, ids []string, st model.MessageStatus) ([]string, error) {
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
-	return s.write(func(tx *sql.Tx) error {
+	var changed []string
+	err := s.write(func(tx *sql.Tx) error {
+		changed = changed[:0]
 		for start := 0; start < len(ids); start += statusChunk {
 			chunk := ids[start:min(start+statusChunk, len(ids))]
 			args := make([]any, 0, len(chunk)+2)
@@ -227,13 +237,29 @@ func (s *Store) SetStatus(chatJID string, ids []string, st model.MessageStatus) 
 				args = append(args, id)
 			}
 			q := `UPDATE messages SET status = ?1 WHERE chat_jid = ?2 AND id IN (` +
-				placeholders(len(chunk)) + `) AND ` + statusAdvances("status")
-			if _, err := tx.Exec(q, args...); err != nil {
+				placeholders(len(chunk)) + `) AND ` + statusAdvances("status") + ` RETURNING id`
+			rows, err := tx.Query(q, args...)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					rows.Close()
+					return err
+				}
+				changed = append(changed, id)
+			}
+			if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return changed, nil
 }
 
 func placeholders(n int) string {

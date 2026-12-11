@@ -93,6 +93,7 @@ func (b *Backend) Poll(chatID, pollID string) (store.Poll, error) {
 
 // SendPollVote votes on a poll (selected option names; none = retract).
 // The vote is stored after the server accepted it, at the server timestamp.
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) SendPollVote(ctx context.Context, chatID, pollID string, selected []string) error {
 	client, err := b.loggedIn()
 	if err != nil {
@@ -118,7 +119,7 @@ func (b *Backend) SendPollVote(ctx context.Context, chatID, pollID string, selec
 	if err != nil {
 		return fmt.Errorf("backend: build poll vote: %w", err)
 	}
-	resp, err := client.SendMessage(ctx, chat, &waE2E.Message{PollUpdateMessage: vote})
+	resp, err := b.sendMessage(ctx, chat, &waE2E.Message{PollUpdateMessage: vote}, whatsmeow.SendRequestExtra{})
 	if err != nil {
 		return fmt.Errorf("backend: send poll vote: %w", err)
 	}

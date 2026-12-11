@@ -63,6 +63,7 @@ func (b *Backend) emitCall(info voip.Info) {
 }
 
 // PlaceCall starts a voice call to target (a user JID).
+// Performs network and audio I/O; never call it on the GTK main thread.
 func (b *Backend) PlaceCall(ctx context.Context, target string) error {
 	if b.voip == nil {
 		return ErrNotReady

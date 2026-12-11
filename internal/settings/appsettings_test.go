@@ -106,3 +106,28 @@ func TestCustomCSSAndLogLevel(t *testing.T) {
 		t.Error("explicit level")
 	}
 }
+
+func TestFailedWritesChangeNothing(t *testing.T) {
+	withConfigDir(t)
+	LoadSettings()
+	if err := SaveSettings(map[string]any{"theme": "light"}); err != nil {
+		t.Fatal(err)
+	}
+	// Make the next write fail: close the file behind the store's back.
+	if err := settingsInstance.f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetNotificationsEnabled(false); err == nil {
+		t.Fatal("write to a closed file succeeded")
+	}
+	if !GetNotificationsEnabled() || GetSettings()[notificationsKey] != nil {
+		t.Fatal("failed SetNotificationsEnabled changed state")
+	}
+	if err := SaveSettings(map[string]any{"theme": "dark", notificationsKey: false}); err == nil {
+		t.Fatal("write to a closed file succeeded")
+	}
+	if GetSettings()["theme"] != "light" || !GetNotificationsEnabled() {
+		t.Fatalf("failed SaveSettings changed state: %+v", GetSettings())
+	}
+	settingsInstance.f = nil
+}

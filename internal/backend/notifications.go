@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/lugvitc/whats4linux/internal/misc"
@@ -28,25 +29,48 @@ func notificationsStateMessage(enabled bool) string {
 	return trayNotifStateOff
 }
 
-// StartTray opens the systray socket and launches the tray helper.
+// traySocket is the systray IPC endpoint (*socket.UnixSocket).
+type traySocket interface {
+	SetCommandHandler(handler socket.CommandHandler)
+	ListenAndServe() error
+	SendCommand(cmd string) error
+	Close() error
+}
+
+// ErrTrayStarted is returned by a second StartTray.
+var ErrTrayStarted = errors.New("backend: tray already started")
+
+// StartTray opens the systray socket and launches the tray helper process.
+// It can be called once; Close shuts the tray down.
+// Performs process and socket I/O; never call it on the GTK main thread.
 func (b *Backend) StartTray() error {
+	b.lifecycleMu.Lock()
+	defer b.lifecycleMu.Unlock()
 	if b.isClosing() {
 		return ErrClosed
 	}
-	us, err := socket.NewUnixSocket()
+	if b.tray != nil {
+		return ErrTrayStarted
+	}
+	newSocket, startHelper := b.newTraySocket, b.startSystray
+	if newSocket == nil {
+		newSocket = func() (traySocket, error) { return socket.NewUnixSocket() }
+	}
+	if startHelper == nil {
+		startHelper = misc.StartSystray
+	}
+	us, err := newSocket()
 	if err != nil {
 		return fmt.Errorf("backend: tray socket: %w", err)
 	}
 	us.SetCommandHandler(b.trayCommandHandler)
-	b.lifecycleMu.Lock()
 	b.tray = us
-	b.lifecycleMu.Unlock()
 	go func() {
 		if err := us.ListenAndServe(); err != nil {
 			b.log.Warnf("tray socket: %v", err)
 		}
 	}()
-	if err := misc.StartSystray(); err != nil {
+	if err := startHelper(); err != nil {
 		b.log.Warnf("start systray: %v", err)
 	}
 	return nil
@@ -80,6 +104,7 @@ func (b *Backend) NotificationsEnabled() bool { return settings.GetNotifications
 // SetNotificationsEnabled flips the global notification switch, persists
 // it (app_settings.json), publishes EventNotificationsToggled and keeps the
 // systray checkbox in sync.
+// Performs disk and socket I/O; never call it on the GTK main thread.
 func (b *Backend) SetNotificationsEnabled(enabled bool) error {
 	if err := settings.SetNotificationsEnabled(enabled); err != nil {
 		return err

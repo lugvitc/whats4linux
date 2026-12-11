@@ -61,6 +61,7 @@ func (b *Backend) onConnected() {
 			b.refreshAvatar(b.ownJID(), false)
 		}
 	})
+	b.requeueAvatars()
 	b.startBackground(b.runLIDPass)
 }
 
@@ -163,11 +164,13 @@ func (b *Backend) repairGroupNames() {
 	}
 }
 
-// RefreshGroups re-syncs group metadata from WhatsApp (network).
+// RefreshGroups re-syncs group metadata from WhatsApp.
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) RefreshGroups(ctx context.Context) error { return b.syncGroups(ctx) }
 
 // Groups lists the joined groups live from WhatsApp (network) and refreshes
 // the stored metadata.
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) Groups(ctx context.Context) ([]GroupSummary, error) {
 	client, err := b.loggedIn()
 	if err != nil {
@@ -191,7 +194,8 @@ func (b *Backend) Groups(ctx context.Context) ([]GroupSummary, error) {
 	return out, nil
 }
 
-// GroupInfo returns a group's details and members (network).
+// GroupInfo returns a group's details and members.
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) GroupInfo(ctx context.Context, groupJID string) (Group, error) {
 	client, err := b.loggedIn()
 	if err != nil {

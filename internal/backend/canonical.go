@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"fmt"
+	"github.com/lugvitc/whats4linux/internal/model"
 
 	"go.mau.fi/whatsmeow/types"
 )
@@ -87,4 +88,17 @@ func parseJID(s string) (types.JID, error) {
 		return types.JID{}, fmt.Errorf("backend: invalid JID %q", s)
 	}
 	return j, nil
+}
+
+// sameAuthor reports whether by (an edit or revoke) comes from the author
+// of orig: our own devices for our messages, otherwise the same canonical
+// sender JID (a stored LID sender matches its now-known PN).
+func sameAuthor(orig, by model.Message, canon func(types.JID) types.JID) bool {
+	if orig.FromMe || by.FromMe {
+		return orig.FromMe && by.FromMe
+	}
+	if orig.SenderID == "" || by.SenderID == "" {
+		return false
+	}
+	return canonJIDString(canon, orig.SenderID) == canonJIDString(canon, by.SenderID)
 }

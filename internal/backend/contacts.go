@@ -82,15 +82,19 @@ func (b *Backend) Contact(ctx context.Context, jidStr string) (Contact, error) {
 }
 
 // Contacts lists every known contact with a phone number, sorted by name.
+// Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) Contacts(ctx context.Context) ([]Contact, error) {
-	client, err := b.loggedIn()
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if client.Store.Contacts == nil {
+	if _, err := b.loggedIn(); err != nil {
+		return nil, err
+	}
+	cs := b.contactStore()
+	if cs == nil {
 		return nil, ErrNotReady
 	}
-	all, err := client.Store.Contacts.GetAllContacts(ctx)
+	all, err := cs.GetAllContacts(ctx)
 	if err != nil {
 		return nil, err
 	}

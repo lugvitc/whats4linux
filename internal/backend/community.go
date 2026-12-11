@@ -84,6 +84,7 @@ func (d *CommunityDetails) add(g CommunityGroup) {
 // Communities lists the communities the user belongs to, from the local
 // store (filled by the group sync after connecting; refreshed once from
 // WhatsApp when it is still empty).
+// Performs disk (and possibly network) I/O; never call it on the GTK main thread.
 func (b *Backend) Communities(ctx context.Context) ([]CommunitySummary, error) {
 	chats, err := b.store.Chats()
 	if err != nil {
@@ -106,7 +107,8 @@ func (b *Backend) Communities(ctx context.Context) ([]CommunitySummary, error) {
 }
 
 // CommunityDetails returns a community's info and linked groups, live from
-// WhatsApp with the stored links as fallback (network).
+// WhatsApp with the stored links as fallback.
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (CommunityDetails, error) {
 	jid, err := parseJID(communityJID)
 	if err != nil || jid.Server != types.GroupServer {

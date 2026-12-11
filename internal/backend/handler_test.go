@@ -4,6 +4,7 @@ import (
 	"context"
 	"image"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -370,9 +371,17 @@ func TestReceipts(t *testing.T) {
 	if len(evs) != 1 || evs[0].Type != model.EventChatUpdate || evs[0].Chat == nil || evs[0].Chat.Unread != 0 || evs[0].Chat.Name != "Five" {
 		t.Fatalf("read-self events %+v", evs)
 	}
+	// Receipts for unknown messages, or that do not advance, publish nothing.
+	b.handleEvent(rcpt(types.ReceiptTypeDelivered, false, dm, "zz"))
+	b.handleEvent(rcpt(types.ReceiptTypeDelivered, false, dm, "o1")) // already read
+	if evs := drain(b); len(evs) != 0 {
+		t.Fatalf("no-op receipts published %+v", evs)
+	}
 	// LID chats are canonicalised.
-	b.handleEvent(rcpt(types.ReceiptTypeDelivered, false, "111@lid", "zz"))
-	if evs := drain(b); len(evs) != 1 || evs[0].ChatID != "999@s.whatsapp.net" {
+	b.handleEvent(msgEvent("999@s.whatsapp.net", "777@s.whatsapp.net", "o2", true, t0, text("to nine")))
+	drain(b)
+	b.handleEvent(rcpt(types.ReceiptTypeDelivered, false, "111@lid", "o2", "zz"))
+	if evs := drain(b); len(evs) != 1 || evs[0].ChatID != "999@s.whatsapp.net" || !reflect.DeepEqual(evs[0].MessageIDs, []string{"o2"}) {
 		t.Fatalf("LID receipt %+v", evs)
 	}
 }
