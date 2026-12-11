@@ -146,7 +146,7 @@ func captureWithPopover(u *ui, pop *gtk.Popover, path string) error {
 	if err := saveWidgetPNG(u.pages, shotW, shotH, base); err != nil {
 		return err
 	}
-	img, err := readPNG(base)
+	img, err := readShotPNG(base)
 	if err != nil {
 		return err
 	}
@@ -158,7 +158,7 @@ func captureWithPopover(u *ui, pop *gtk.Popover, path string) error {
 		if err := saveWidgetPNG(pop, pop.Width(), pop.Height(), popPath); err != nil {
 			return err
 		}
-		pimg, err := readPNG(popPath)
+		pimg, err := readShotPNG(popPath)
 		if err != nil {
 			return err
 		}
@@ -179,7 +179,7 @@ func captureWithPopover(u *ui, pop *gtk.Popover, path string) error {
 	return f.Close()
 }
 
-func readPNG(path string) (image.Image, error) {
+func readShotPNG(path string) (image.Image, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
