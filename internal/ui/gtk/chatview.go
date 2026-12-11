@@ -70,7 +70,7 @@ func NewChatView(c *Context) *ChatView {
 	root.Append(v.buildHeader())
 	root.Append(v.buildHistory())
 
-	v.input = newComposer()
+	v.input = newComposer(c)
 	v.input.onSend = v.ctl.send
 	root.Append(v.input.root)
 
@@ -219,6 +219,7 @@ func (v *ChatView) Open(chat model.Chat) {
 	v.phone.SetVisible(!v.isGroup)
 	v.avatar.Update(chat.ID, chat.Name)
 
+	v.input.setChat(chat)
 	if chat.ID != v.ctl.chatID() {
 		v.input.clear()
 		v.input.restore(v.drafts[chat.ID])

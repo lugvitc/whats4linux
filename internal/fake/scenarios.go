@@ -21,6 +21,8 @@ const (
 const (
 	selfJID  = "919876543210@s.whatsapp.net"
 	selfName = "You"
+	// selfProfileName is the account's own push name (Self, group member).
+	selfProfileName = "Aarav Mehta"
 )
 
 var scenarioNames = []string{"default", "empty", "huge", "login", "login-timeout", "offline"}
@@ -104,14 +106,15 @@ func defaultSpecs() []spec {
 
 // scenario is the generated initial state of a backend.
 type scenario struct {
-	chats  []model.Chat
-	msgs   map[string][]model.Message
-	avatar map[string]int // chat ID -> avatar variant
+	chats   []model.Chat
+	msgs    map[string][]model.Message
+	avatar  map[string]int            // chat ID -> avatar variant
+	members map[string][]model.Member // group JID -> participants
 }
 
 func buildScenario(name string, seed int64, now time.Time) (scenario, error) {
 	now = now.Truncate(time.Second)
-	sc := scenario{msgs: map[string][]model.Message{}, avatar: map[string]int{}}
+	sc := scenario{msgs: map[string][]model.Message{}, avatar: map[string]int{}, members: map[string][]model.Member{}}
 	switch name {
 	case "empty":
 		return sc, nil
@@ -135,6 +138,7 @@ func addChat(sc *scenario, s spec, idx int, seed int64, now time.Time) {
 	c := model.Chat{ID: s.id, Name: s.name, Unread: s.unread, Pinned: s.pinned, Muted: s.muted}
 	if s.isGroup() {
 		c.Kind = model.ChatGroup
+		sc.members[s.id] = groupMembers(s, idx)
 	}
 	applyLast(&c, msgs[len(msgs)-1])
 	sc.chats = append(sc.chats, c)

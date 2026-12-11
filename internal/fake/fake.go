@@ -60,6 +60,8 @@ type Backend struct {
 	order     []string
 	msgs      map[string][]model.Message // sorted by (At, ID)
 	avatars   map[string]string
+	members   map[string][]model.Member // group JID -> participants
+	presences []ChatPresence            // SetTyping calls
 	nextID    int
 	nextIn    int
 	rng       *rand.Rand
@@ -113,6 +115,7 @@ func New(opts Options) (*Backend, error) {
 		qrEvery:  defaultQREvery,
 		chats:    map[string]*model.Chat{},
 		msgs:     sc.msgs,
+		members:  sc.members,
 		avatars:  map[string]string{},
 		rng:      rand.New(rand.NewPCG(uint64(opts.Seed), 0xFA4E)),
 		events:   make(chan model.Event, eventBuffer),
@@ -296,7 +299,7 @@ func (b *Backend) Self(ctx context.Context) (model.Profile, error) {
 	if err := ctx.Err(); err != nil {
 		return model.Profile{}, err
 	}
-	return model.Profile{JID: selfJID, Name: "Aarav Mehta"}, nil
+	return model.Profile{JID: selfJID, Name: selfProfileName}, nil
 }
 
 // ListChats returns a copy of the chat list: pinned first, then newest first.
@@ -355,7 +358,7 @@ func (b *Backend) SendText(ctx context.Context, chatID, markup string) (model.Me
 	if len(markup) > maxTextBytes {
 		return model.Message{}, fmt.Errorf("fake: message too long (%d bytes, max %d)", len(markup), maxTextBytes)
 	}
-	text, ents := textfmt.Parse(markup, nil)
+	text, ents := textfmt.Parse(markup, mentionJIDs(markup))
 	if strings.TrimSpace(text) == "" {
 		return model.Message{}, errors.New("fake: empty message")
 	}
