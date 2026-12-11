@@ -11,12 +11,26 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 )
 
-// handleEvent is the whatsmeow event handler. It runs on whatsmeow's
-// goroutine: everything here is local I/O; network work is backgrounded.
-func (b *Backend) handleEvent(evt any) {
+// handleEvent handles one whatsmeow event for the current session (tests
+// call it directly; the registered handler is handleSessionEvent).
+func (b *Backend) handleEvent(evt any) { b.handleSessionEvent(nil, evt) }
+
+// handleSessionEvent is the event handler registered for sess. It runs on
+// whatsmeow's goroutine: everything here is local I/O; network work is
+// backgrounded. Events of a session that ended or was replaced are dropped
+// (checked under eventMu, which Logout drains after ending the session),
+// so a late Connected from the old client cannot restart its supervisor
+// and nothing it reports reaches the next account. sess nil = current.
+func (b *Backend) handleSessionEvent(sess *session, evt any) {
 	b.eventMu.RLock()
 	defer b.eventMu.RUnlock()
 	if b.isClosing() {
+		return
+	}
+	if sess == nil {
+		sess = b.cur()
+	}
+	if sess.isClosed() || b.cur() != sess {
 		return
 	}
 	switch v := evt.(type) {

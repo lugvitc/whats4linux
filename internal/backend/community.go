@@ -86,6 +86,11 @@ func (d *CommunityDetails) add(g CommunityGroup) {
 // WhatsApp when it is still empty).
 // Performs disk (and possibly network) I/O; never call it on the GTK main thread.
 func (b *Backend) Communities(ctx context.Context) ([]CommunitySummary, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return nil, opErr
+	}
+	defer done()
 	chats, err := b.st().Chats()
 	if err != nil {
 		return nil, err
@@ -110,6 +115,11 @@ func (b *Backend) Communities(ctx context.Context) ([]CommunitySummary, error) {
 // WhatsApp with the stored links as fallback.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (CommunityDetails, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return CommunityDetails{}, opErr
+	}
+	defer done()
 	jid, err := parseJID(communityJID)
 	if err != nil || jid.Server != types.GroupServer {
 		return CommunityDetails{}, fmt.Errorf("backend: %q is not a community JID", communityJID)

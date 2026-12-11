@@ -202,6 +202,9 @@ type ui struct {
 	login    *LoginView
 	banner   *ConnBanner
 
+	logoutAction *gio.SimpleAction
+	loggingOut   logoutGuard
+
 	toastLabel *gtk.Label
 	toastBox   *gtk.Revealer
 	toastTimer coreglib.SourceHandle
@@ -499,19 +502,33 @@ func (u *ui) startLogin() {
 
 // installActions registers app.logout for menus (the sidebar menu).
 func (u *ui) installActions(app *gtk.Application) {
-	logout := gio.NewSimpleAction("logout", nil)
-	logout.ConnectActivate(func(*glib.Variant) { u.logout() })
-	app.AddAction(logout)
+	u.logoutAction = gio.NewSimpleAction("logout", nil)
+	u.logoutAction.ConnectActivate(func(*glib.Variant) { u.logout() })
+	app.AddAction(u.logoutAction)
 }
 
 // logout unlinks the account off the main thread (the backend wipes its
 // data and publishes EventLoggedOut, which shows a fresh QR).
+// The unlink can take a few seconds: the action is disabled and the banner
+// says "Logging out…" meanwhile; a second activation is ignored. Main
+// thread.
 func (u *ui) logout() {
+	if !u.loggingOut.begin() {
+		return
+	}
+	u.logoutAction.SetEnabled(false)
+	u.banner.Show(bannerLoggingOut)
 	go func() {
-		if err := u.b.Logout(u.ctx); err != nil && u.ctx.Err() == nil {
-			log.Printf("logout: %v", err)
-			u.poster.post(func() { u.toast("Couldn't log out") })
-		}
+		err := u.b.Logout(u.ctx)
+		u.poster.post(func() {
+			u.loggingOut.end()
+			u.logoutAction.SetEnabled(true)
+			if err != nil && u.ctx.Err() == nil {
+				log.Printf("logout: %v", err)
+				u.banner.Show("")
+				u.toast("Couldn't log out")
+			}
+		})
 	}()
 }
 
@@ -524,11 +541,17 @@ func (u *ui) handle(ev model.Event) {
 		u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), model.LoginQR))
 	case model.EventStatus:
 		if ev.Status.IsConnection() {
-			u.banner.SetStatus(ev.Status)
+			if !u.loggingOut.busy { // "Logging out…" stays until the outcome
+				u.banner.SetStatus(ev.Status)
+			}
 			return
 		}
-		u.login.SetStatus(ev.Status)
-		if ev.Status != model.LoginLoggedIn {
+		if ev.Status == model.LoginError && ev.Error != "" {
+			u.login.SetError(ev.Error)
+		} else {
+			u.login.SetStatus(ev.Status)
+		}
+		if ev.Status != model.LoginLoggedIn && !u.loggingOut.busy {
 			u.banner.SetStatus(ev.Status) // hides it
 		}
 		u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), ev.Status))

@@ -112,47 +112,6 @@ type Backend struct {
 
 var _ model.Backend = (*Backend)(nil)
 
-// session is one account: its data store, whatsmeow session database,
-// client and calls. Logout closes it and opens a fresh one.
-type session struct {
-	store     *store.Store
-	container *sqlstore.Container // nil with a test client
-	wa        waClient            // nil until the client exists
-	voip      *voip.Manager       // nil with a test client
-}
-
-// noSession stands in before the first session is opened.
-var noSession = &session{}
-
-// cur is the current session (never nil).
-func (b *Backend) cur() *session {
-	if s := b.sess.Load(); s != nil {
-		return s
-	}
-	return noSession
-}
-
-// st is the current data store (nil before New opened it).
-func (b *Backend) st() *store.Store { return b.cur().store }
-
-// client is the current WhatsApp client (nil before New created it).
-func (b *Backend) client() waClient { return b.cur().wa }
-
-// vp is the current call manager (nil with a test client).
-func (b *Backend) vp() *voip.Manager { return b.cur().voip }
-
-// close releases the session's databases.
-func (s *session) close() error {
-	var err error
-	if s.store != nil {
-		err = errors.Join(err, s.store.Close())
-	}
-	if s.container != nil {
-		err = errors.Join(err, s.container.Close())
-	}
-	return err
-}
-
 // newBare builds a Backend without stores or client (New fills them; tests
 // use it directly).
 func newBare(p paths, log waLog.Logger) *Backend {
@@ -257,10 +216,13 @@ func (b *Backend) openStore() (*store.Store, error) {
 // attach installs sess as the current session: it primes the chat caches
 // and registers the event handler on its client.
 func (b *Backend) attach(sess *session) {
+	if sess.ctx == nil {
+		sess.ctx, sess.cancel = context.WithCancel(b.ctx)
+	}
 	b.sess.Store(sess)
 	b.loadChatCaches()
 	b.lifecycleMu.Lock()
-	b.handlerID = sess.wa.AddEventHandler(b.handleEvent)
+	b.handlerID = sess.wa.AddEventHandler(func(evt any) { b.handleSessionEvent(sess, evt) })
 	b.hasClient = true
 	b.lifecycleMu.Unlock()
 }
@@ -432,10 +394,11 @@ func (b *Backend) loggedIn() (waClient, error) {
 	if b.isClosing() {
 		return nil, ErrClosed
 	}
-	if b.client() == nil || b.client().DeviceStore() == nil || b.client().DeviceStore().ID == nil {
+	c := b.client()
+	if c == nil || c.DeviceStore() == nil || c.DeviceStore().ID == nil {
 		return nil, ErrNotReady
 	}
-	return b.client(), nil
+	return c, nil
 }
 
 // lidMap is the LID store: whatsmeow only creates it once the device is
@@ -444,8 +407,8 @@ func (b *Backend) lidMap() lidMapper {
 	if b.lids != nil {
 		return b.lids
 	}
-	if b.client() != nil && b.client().DeviceStore() != nil && b.client().DeviceStore().LIDs != nil {
-		return b.client().DeviceStore().LIDs
+	if c := b.client(); c != nil && c.DeviceStore() != nil && c.DeviceStore().LIDs != nil {
+		return c.DeviceStore().LIDs
 	}
 	return nil
 }
@@ -455,8 +418,8 @@ func (b *Backend) contactStore() contactSource {
 	if b.contacts != nil {
 		return b.contacts
 	}
-	if b.client() != nil && b.client().DeviceStore() != nil && b.client().DeviceStore().Contacts != nil {
-		return b.client().DeviceStore().Contacts
+	if c := b.client(); c != nil && c.DeviceStore() != nil && c.DeviceStore().Contacts != nil {
+		return c.DeviceStore().Contacts
 	}
 	return nil
 }

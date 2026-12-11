@@ -43,6 +43,7 @@ type connState struct {
 	cancel context.CancelFunc // stops the running supervisor (nil = none)
 	done   chan struct{}      // closed when the running supervisor returns
 	drops  chan struct{}      // a lost connection to redial (capacity 1)
+	halted bool               // WhatsApp refused the link (ban, outdated): no redial until Login
 	bo     backoff
 }
 
@@ -83,21 +84,26 @@ func (b *Backend) nextDelay() time.Duration {
 	return b.conn.bo.delay()
 }
 
-// startSupervisor keeps c connected in the background until the session
-// ends (Logout) or the backend closes. dial makes it connect at once;
-// otherwise (c just connected) it waits for the first drop. It is a no-op
-// while one runs.
-func (b *Backend) startSupervisor(c waClient, dial bool) {
+// startSupervisor keeps sess's client connected in the background until
+// the session ends (Logout) or the backend closes. dial makes it connect
+// at once; otherwise (it just connected) it waits for the first drop. It
+// is a no-op while one runs or once sess has ended; it reports whether it
+// started one.
+func (b *Backend) startSupervisor(sess *session, dial bool) bool {
 	b.taskMu.Lock()
 	defer b.taskMu.Unlock()
-	if b.closing {
-		return
+	if b.closing || sess.wa == nil {
+		return false
 	}
 	b.conn.mu.Lock()
 	defer b.conn.mu.Unlock()
-	if b.conn.cancel != nil {
-		return
+	// Checked under conn.mu: Logout ends the session before it stops the
+	// supervisor (under conn.mu), so a late start is either refused here
+	// or stopped there.
+	if b.conn.cancel != nil || sess.isClosed() {
+		return false
 	}
+	c := sess.wa
 	ctx, cancel := context.WithCancel(b.ctx)
 	drops, done := make(chan struct{}, 1), make(chan struct{})
 	b.conn.cancel, b.conn.drops, b.conn.done = cancel, drops, done
@@ -107,6 +113,7 @@ func (b *Backend) startSupervisor(c waClient, dial bool) {
 		defer close(done)
 		b.supervise(ctx, c, drops, dial)
 	}()
+	return true
 }
 
 // stopSupervisor stops the running supervisor and waits for it, then
@@ -115,7 +122,7 @@ func (b *Backend) stopSupervisor() {
 	b.conn.mu.Lock()
 	cancel, done := b.conn.cancel, b.conn.done
 	b.conn.cancel, b.conn.done, b.conn.drops = nil, nil, nil
-	b.conn.status, b.conn.bo = "", backoff{}
+	b.conn.status, b.conn.bo, b.conn.halted = "", backoff{}, false
 	b.conn.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -186,9 +193,7 @@ func (b *Backend) handleConnEvent(evt any) bool {
 		b.setConn(model.LoginConnected)
 		// After pairing the client is connected by whatsmeow itself: the
 		// supervisor takes over from here.
-		if c := b.client(); c != nil {
-			b.startSupervisor(c, false)
-		}
+		b.startSupervisor(b.cur(), false)
 		b.onConnected()
 	case *events.Disconnected:
 		b.log.Infof("disconnected")
@@ -207,6 +212,10 @@ func (b *Backend) handleConnEvent(evt any) bool {
 		}
 	case *events.KeepAliveRestored:
 		b.setConn(model.LoginConnected)
+	case *events.TemporaryBan:
+		b.connRefused(v.String() + ".")
+	case *events.ClientOutdated:
+		b.connRefused("WhatsApp no longer accepts this version of WhatsApp for Linux. Update the app to log in.")
 	case *events.StreamReplaced:
 		// Another client took over this session; redialling would steal it
 		// back and forth.
@@ -216,4 +225,28 @@ func (b *Backend) handleConnEvent(evt any) bool {
 		return false
 	}
 	return true
+}
+
+// connRefused reports that WhatsApp refused the link for a reason a redial
+// cannot fix (ban, outdated client): the UI shows msg with a retry instead
+// of an endless "Connecting…". The supervisor stays idle until Login.
+func (b *Backend) connRefused(msg string) {
+	b.log.Warnf("connection refused: %s", msg)
+	b.conn.mu.Lock()
+	defer b.conn.mu.Unlock()
+	b.conn.halted = true
+	b.conn.status = "" // the next connection state is published again
+	b.publish(model.Event{Type: model.EventStatus, Status: model.LoginError, Error: msg})
+}
+
+// resumeAfterRefusal redials at once when a refusal halted the supervisor
+// (the user's Try again).
+func (b *Backend) resumeAfterRefusal() {
+	b.conn.mu.Lock()
+	halted := b.conn.halted
+	b.conn.halted = false
+	b.conn.mu.Unlock()
+	if halted {
+		b.connectionLost()
+	}
 }

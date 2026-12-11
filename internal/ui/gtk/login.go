@@ -59,6 +59,8 @@ type LoginView struct {
 	status  *gtk.Label
 	spinner *gtk.Spinner
 	retry   *gtk.Button
+	qrBox   *gtk.Box
+	caption *gtk.Label
 
 	shown    bool // a QR code has been displayed
 	loggedIn bool
@@ -191,6 +193,7 @@ func (l *LoginView) buildRight() gtk.Widgetter {
 	l.stack.SetVisibleChildName(qrPageSpinner)
 
 	qrBox := gtk.NewBox(gtk.OrientationVertical, 0)
+	l.qrBox = qrBox
 	qrBox.AddCSSClass("login-qr")
 	qrBox.SetHAlign(gtk.AlignCenter)
 	qrBox.SetVAlign(gtk.AlignStart)
@@ -199,6 +202,7 @@ func (l *LoginView) buildRight() gtk.Widgetter {
 	right.Append(qrBox)
 
 	caption := gtk.NewLabel("Scan this QR code with the WhatsApp app")
+	l.caption = caption
 	caption.AddCSSClass("login-caption")
 	caption.SetJustify(gtk.JustifyCenter)
 	caption.SetVAlign(gtk.AlignStart)
@@ -231,6 +235,7 @@ func (l *LoginView) SetQR(code string) {
 	l.picture.SetFromPaintable(tex)
 	l.stack.SetVisibleChildName(qrPagePicture)
 	l.spinner.Stop()
+	l.showQRArea(true)
 	l.shown = true
 	if !l.loggedIn {
 		l.setStatusText(loginWaitingScan, false)
@@ -259,6 +264,9 @@ func (l *LoginView) SetStatus(s model.LoginStatus) {
 		l.showRetry(loginExpired)
 	case model.LoginError:
 		l.loggedIn = false
+		if l.stack.VisibleChildName() == qrPageRetry && l.status.Text() != "" {
+			return // keep a specific reason (SetError) already shown
+		}
 		l.showRetry(loginFailed)
 	case model.LoginLoggedOut:
 		// A fresh QR flow follows: wait for its first code.
@@ -271,21 +279,37 @@ func (l *LoginView) SetStatus(s model.LoginStatus) {
 	}
 }
 
+// SetError shows a login failure with its reason and a retry. Main thread.
+func (l *LoginView) SetError(msg string) {
+	l.loggedIn = false
+	l.showRetry(msg)
+}
+
 // showWaiting shows the spinner until a code arrives.
 func (l *LoginView) showWaiting() {
 	l.shown = false
 	l.picture.SetFromPaintable(nil)
 	l.stack.SetVisibleChildName(qrPageSpinner)
 	l.spinner.Start()
+	l.showQRArea(true)
 	l.setStatusText("", false)
 }
 
 // showRetry ends the flow on screen: msg below the QR area, Try again in it.
+// The QR panel and its "Scan this QR code" caption go away with the code.
 func (l *LoginView) showRetry(msg string) {
 	l.shown = false
 	l.stack.SetVisibleChildName(qrPageRetry)
 	l.spinner.Stop()
+	l.showQRArea(false)
 	l.setStatusText(msg, true)
+}
+
+// showQRArea switches between the white QR panel with its caption (a code
+// is shown or expected) and a bare retry button.
+func (l *LoginView) showQRArea(on bool) {
+	l.caption.SetVisible(on)
+	setClass(&l.qrBox.Widget, "retry", !on)
 }
 
 func (l *LoginView) setStatusText(text string, failed bool) {

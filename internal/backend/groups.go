@@ -172,6 +172,11 @@ func (b *Backend) RefreshGroups(ctx context.Context) error { return b.syncGroups
 // the stored metadata.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) Groups(ctx context.Context) ([]GroupSummary, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return nil, opErr
+	}
+	defer done()
 	client, err := b.loggedIn()
 	if err != nil {
 		return nil, err
@@ -197,6 +202,11 @@ func (b *Backend) Groups(ctx context.Context) ([]GroupSummary, error) {
 // GroupInfo returns a group's details and members.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) GroupInfo(ctx context.Context, groupJID string) (Group, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return Group{}, opErr
+	}
+	defer done()
 	client, err := b.loggedIn()
 	if err != nil {
 		return Group{}, err

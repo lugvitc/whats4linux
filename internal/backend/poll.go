@@ -26,7 +26,8 @@ import (
 // timestamp (the single clock used for every vote, ours included, so a
 // later vote always wins regardless of local clock skew).
 func (b *Backend) handlePollVote(v *events.Message, c converted) {
-	if b.client() == nil {
+	wc := b.client()
+	if wc == nil {
 		return
 	}
 	chat, pollID := c.msg.ChatID, c.target
@@ -39,7 +40,7 @@ func (b *Backend) handlePollVote(v *events.Message, c converted) {
 		b.log.Debugf("vote for unknown poll %s/%s: %v", chat, pollID, err)
 		return
 	}
-	vote, err := b.client().DecryptPollVote(b.ctx, v)
+	vote, err := wc.DecryptPollVote(b.ctx, v)
 	if err != nil {
 		b.log.Warnf("decrypt poll vote %s: %v", pollID, err)
 		return
@@ -89,6 +90,11 @@ func (b *Backend) pollVoteSelfJID(sender types.JID) string {
 // Poll returns a stored poll with its votes.
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) Poll(chatID, pollID string) (store.Poll, error) {
+	done, opErr := b.op0()
+	if opErr != nil {
+		return store.Poll{}, opErr
+	}
+	defer done()
 	return b.st().Poll(chatID, pollID)
 }
 
@@ -96,6 +102,11 @@ func (b *Backend) Poll(chatID, pollID string) (store.Poll, error) {
 // The vote is stored after the server accepted it, at the server timestamp.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) SendPollVote(ctx context.Context, chatID, pollID string, selected []string) error {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
 	client, err := b.loggedIn()
 	if err != nil {
 		return err

@@ -31,6 +31,11 @@ const (
 // bounded wait, up to 15 s) and reads again.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, before *model.Cursor) ([]model.Message, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return nil, opErr
+	}
+	defer done()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -38,7 +43,7 @@ func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, b
 	if err != nil {
 		return nil, err
 	}
-	if before != nil && before.ID != "" && len(msgs) < limit && b.client() != nil && b.client().IsConnected() {
+	if before != nil && before.ID != "" && len(msgs) < limit && connected(b.client()) {
 		anchor := before.ID
 		if len(msgs) > 0 {
 			anchor = msgs[0].ID
@@ -97,6 +102,11 @@ type Outgoing struct {
 // become mentions). See Send.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) SendText(ctx context.Context, chatID, markup string) (model.Message, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return model.Message{}, opErr
+	}
+	defer done()
 	return b.Send(ctx, chatID, Outgoing{Kind: OutText, Text: markup})
 }
 
@@ -113,6 +123,11 @@ func (b *Backend) SendText(ctx context.Context, chatID, markup string) (model.Me
 // Performs network and disk I/O (uploads, send, store); never call it on
 // the GTK main thread.
 func (b *Backend) Send(ctx context.Context, chatID string, out Outgoing) (model.Message, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return model.Message{}, opErr
+	}
+	defer done()
 	client, err := b.loggedIn()
 	if err != nil {
 		return model.Message{}, err
@@ -158,7 +173,11 @@ func mergeMentions(explicit, derived []string) []string {
 
 // sendMessage sends through the WhatsApp client.
 func (b *Backend) sendMessage(ctx context.Context, chat types.JID, msg *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
-	return b.client().SendMessage(ctx, chat, msg, extra)
+	c := b.client()
+	if c == nil {
+		return whatsmeow.SendResponse{}, ErrNotReady
+	}
+	return c.SendMessage(ctx, chat, msg, extra)
 }
 
 // sendAndStore stores msg as a pending own message under a fresh ID,
@@ -382,6 +401,11 @@ func quotedMessage(m model.Message, media *store.Media) *waE2E.Message {
 // senderJID is the reacted message's sender ("" = ourselves).
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) SendReaction(ctx context.Context, chatID, senderJID, messageID, emoji string) error {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
 	client, err := b.loggedIn()
 	if err != nil {
 		return err
@@ -408,12 +432,22 @@ func (b *Backend) SendReaction(ctx context.Context, chatID, senderJID, messageID
 // Reactions returns the reactions of the given messages of a chat.
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) Reactions(chatID string, messageIDs []string) (map[string][]store.Reaction, error) {
+	done, opErr := b.op0()
+	if opErr != nil {
+		return nil, opErr
+	}
+	defer done()
 	return b.st().ReactionsFor(chatID, messageIDs)
 }
 
 // PinnedMessages returns a chat's unexpired pinned messages, oldest first.
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) PinnedMessages(chatID string) ([]store.PinnedMessage, error) {
+	done, opErr := b.op0()
+	if opErr != nil {
+		return nil, opErr
+	}
+	defer done()
 	return b.st().PinnedMessages(chatID)
 }
 
@@ -421,6 +455,11 @@ func (b *Backend) PinnedMessages(chatID string) ([]store.PinnedMessage, error) {
 // records it locally (EventPinsChanged follows).
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) SetMessagePinned(ctx context.Context, chatID, senderJID, messageID string, fromMe, pin bool) error {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
 	if _, err := b.loggedIn(); err != nil {
 		return err
 	}
@@ -456,6 +495,11 @@ func (b *Backend) SetMessagePinned(ctx context.Context, chatID, senderJID, messa
 // SendContact shares a contact card (pending first, like Send).
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) SendContact(ctx context.Context, chatID, displayName, phone string) (model.Message, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return model.Message{}, opErr
+	}
+	defer done()
 	client, err := b.loggedIn()
 	if err != nil {
 		return model.Message{}, err

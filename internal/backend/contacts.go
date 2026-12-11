@@ -60,6 +60,11 @@ func (b *Backend) contactFor(jid types.JID) Contact {
 
 // Contact returns one contact from the local store ("" JID = ourselves).
 func (b *Backend) Contact(ctx context.Context, jidStr string) (Contact, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return Contact{}, opErr
+	}
+	defer done()
 	if err := ctx.Err(); err != nil {
 		return Contact{}, err
 	}
@@ -84,6 +89,11 @@ func (b *Backend) Contact(ctx context.Context, jidStr string) (Contact, error) {
 // Contacts lists every known contact with a phone number, sorted by name.
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) Contacts(ctx context.Context) ([]Contact, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return nil, opErr
+	}
+	defer done()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

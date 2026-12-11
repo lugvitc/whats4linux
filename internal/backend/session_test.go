@@ -5,13 +5,20 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	waLog "go.mau.fi/whatsmeow/util/log"
+	"google.golang.org/protobuf/proto"
 )
 
 // waitFor polls cond for up to 5 s.
@@ -324,7 +331,7 @@ func TestSupervisorEdges(t *testing.T) {
 	b3.conn.mu.Lock()
 	b3.conn.cancel = nil // as if none had run
 	b3.conn.mu.Unlock()
-	b3.startSupervisor(fk3, true)
+	b3.startSupervisor(b3.cur(), true)
 	b3.conn.mu.Lock()
 	started := b3.conn.cancel != nil
 	b3.conn.mu.Unlock()
@@ -803,5 +810,424 @@ func TestResetEdges(t *testing.T) {
 	b2.setConn(model.LoginConnecting)
 	if got := statuses(b2); !slices.Equal(got, []model.LoginStatus{model.LoginConnecting}) {
 		t.Fatalf("repeated status %v", got)
+	}
+}
+
+// eventsAfterLogout returns the events published after EventLoggedOut.
+func eventsAfterLogout(t *testing.T, evs []model.Event) []model.Event {
+	t.Helper()
+	for i, ev := range evs {
+		if ev.Type == model.EventLoggedOut {
+			return evs[i+1:]
+		}
+	}
+	t.Fatalf("no EventLoggedOut in %+v", evs)
+	return nil
+}
+
+// Review fix 1: operations in flight when Logout starts are cancelled and
+// finish on the old session before it is wiped; nothing of theirs reaches
+// the fresh session.
+func TestOperationsStraddlingLogout(t *testing.T) {
+	b, fk := newPairedFake(t)
+	ctx := context.Background()
+	img := filepath.Join(t.TempDir(), "photo.png")
+	if err := os.WriteFile(img, testPNG(t, 4, 3), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A media send blocked in its upload, a download blocked in the
+	// network, an avatar refresh blocked on the server.
+	stored := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Mimetype: proto.String("image/png"), DirectPath: proto.String("/x"), MediaKey: []byte{1}}}
+	b.handleEvent(msgEvent(dm, dm, "in1", false, t0, stored))
+	blocked := make(chan string, 3)
+	// Each answers late, after Logout cancelled it, and the transfers
+	// even succeed: what they store must not reach the next session.
+	late := func(ctx context.Context) {
+		<-ctx.Done()
+		time.Sleep(20 * time.Millisecond)
+	}
+	fk.upload = func(ctx context.Context, data []byte, _ whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+		blocked <- "upload"
+		late(ctx)
+		return whatsmeow.UploadResponse{URL: "https://mmg.example/u", DirectPath: "/u", MediaKey: []byte{9},
+			FileEncSHA256: []byte{8}, FileSHA256: []byte{7}, FileLength: uint64(len(data))}, nil
+	}
+	png := testPNG(t, 2, 2)
+	fk.download = func(ctx context.Context, _ whatsmeow.DownloadableMessage) ([]byte, error) {
+		blocked <- "download"
+		late(ctx)
+		return png, nil
+	}
+	fk.downloadPath = func(ctx context.Context, _ string) ([]byte, error) {
+		blocked <- "download"
+		late(ctx)
+		return png, nil
+	}
+	fk.picture = func(ctx context.Context, _ types.JID, _ *whatsmeow.GetProfilePictureParams) (*types.ProfilePictureInfo, error) {
+		blocked <- "avatar"
+		late(ctx)
+		return nil, ctx.Err()
+	}
+	type result struct {
+		op  string
+		err error
+	}
+	errs := make(chan result, 3)
+	go func() {
+		_, err := b.Send(ctx, dm, Outgoing{Kind: OutImage, Path: img, Mime: "image/png"})
+		errs <- result{"send", err}
+	}()
+	go func() { _, err := b.DownloadMedia(ctx, dm, "in1"); errs <- result{"download", err} }()
+	go func() { _, err := b.RefreshAvatar(ctx, dm); errs <- result{"avatar", err} }()
+	for range 3 {
+		select {
+		case <-blocked:
+		case <-time.After(5 * time.Second):
+			t.Fatal("operations never reached the network")
+		}
+	}
+	next := newFakeWA()
+	b.newSession = func() (*session, error) { return b.openTestSession(next) }
+	if err := b.Logout(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		select {
+		case r := <-errs:
+			// Late successes land in the old session, wiped below.
+			t.Logf("%s: %v", r.op, r.err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("operation still running after Logout")
+		}
+	}
+	if chats, _ := b.ListChats(ctx); len(chats) != 0 {
+		t.Fatalf("old chats in the new session: %+v", chats)
+	}
+	if msgs, _ := b.FetchMessages(ctx, dm, 10, nil); len(msgs) != 0 {
+		t.Fatalf("old messages in the new session: %+v", msgs)
+	}
+	for _, d := range accountCacheDirs {
+		if files, _ := os.ReadDir(filepath.Join(b.paths.cache, d)); len(files) != 0 {
+			t.Fatalf("cache/%s has old files: %v", d, files)
+		}
+	}
+	for _, ev := range eventsAfterLogout(t, drain(b)) {
+		if ev.Type != model.EventStatus || ev.Status.IsConnection() {
+			t.Fatalf("old account's event after logout: %+v", ev)
+		}
+	}
+	// The old client was not used after the reset; the new one not at all.
+	if next.count("Upload")+next.count("Download")+next.count("GetProfilePictureInfo") != 0 {
+		t.Fatal("a stale operation used the new client")
+	}
+}
+
+func TestOperationsRefusedOnEndedSession(t *testing.T) {
+	b, _ := newPairedFake(t)
+	ctx := context.Background()
+	b.cur().end()
+	if _, err := b.ListChats(ctx); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("ListChats on an ended session: %v", err)
+	}
+	if p := b.CachedImagePath("x"); p != "" {
+		t.Fatalf("CachedImagePath on an ended session: %q", p)
+	}
+	if err := b.AnswerCall(); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("AnswerCall on an ended session: %v", err)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := b.ListChats(cctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled ctx: %v", err)
+	}
+	markClosing(b)
+	if _, err := b.ListChats(ctx); !errors.Is(err, ErrClosed) {
+		t.Fatalf("closing: %v", err)
+	}
+	// A failed reset leaves an ended session: operations refuse, nothing panics.
+	b2, _ := newPairedFake(t)
+	b2.newSession = func() (*session, error) { return nil, errors.New("disk full") }
+	_ = b2.Logout(ctx)
+	if _, err := b2.ListChats(ctx); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("ListChats after a failed reset: %v", err)
+	}
+	// Nested operations register again.
+	b3, _ := newPairedFake(t)
+	_, done1, err1 := b3.op(ctx)
+	_, done2, err2 := b3.op(ctx)
+	if err1 != nil || err2 != nil {
+		t.Fatal(err1, err2)
+	}
+	done2()
+	done1()
+}
+
+func TestDrainWarnsOnSlowOperations(t *testing.T) {
+	old := drainWarnAfter
+	drainWarnAfter = time.Millisecond
+	t.Cleanup(func() { drainWarnAfter = old })
+	s := &session{}
+	s.ops.Add(1)
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		s.ops.Done()
+	}()
+	s.drain(waLog.Noop)
+}
+
+// Review fix 2: a Connected from the old client while Logout runs cannot
+// leave a supervisor on it; the new session's own Connected starts one.
+func TestNoStraySupervisorAcrossLogout(t *testing.T) {
+	b, fk := newPairedFake(t)
+	fk.emit(&events.Connected{})
+	waitTasks(b)
+	// The old client reports Connected inside the reset's window (after
+	// the session ended, before its handler is removed) and once more
+	// after.
+	setClient(b, raceWA{fakeWA: fk, before: func() { fk.emit(&events.Connected{}) }})
+	next := newFakeWA().pair()
+	b.newSession = func() (*session, error) { return b.openTestSession(next) }
+	if err := b.Logout(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	fk.emit(&events.Connected{})
+	b.conn.mu.Lock()
+	stray := b.conn.cancel != nil
+	b.conn.mu.Unlock()
+	if stray || b.connStatus() != "" {
+		t.Fatalf("supervisor after logout: running %v status %q", stray, b.connStatus())
+	}
+	// A supervisor cannot start for the ended session directly either.
+	if b.startSupervisor(&session{wa: fk, closed: true}, true) {
+		t.Fatal("supervisor started for an ended session")
+	}
+	// The new session's own Connected starts its supervisor.
+	next.setConnected(true)
+	next.emit(&events.Connected{})
+	b.conn.mu.Lock()
+	running := b.conn.cancel != nil
+	b.conn.mu.Unlock()
+	if !running || b.connStatus() != model.LoginConnected {
+		t.Fatalf("new session supervisor running %v status %q", running, b.connStatus())
+	}
+}
+
+// raceWA runs before just ahead of RemoveEventHandler.
+type raceWA struct {
+	*fakeWA
+	before func()
+}
+
+func (r raceWA) RemoveEventHandler(id uint32) bool {
+	if r.before != nil {
+		r.before()
+	}
+	return r.fakeWA.RemoveEventHandler(id)
+}
+
+// Review fix 4: the QR flow is over before the UI hears of it, so an
+// immediate Try again starts a new flow instead of being a no-op.
+func TestTerminalQRStatusEndsFlowFirst(t *testing.T) {
+	for _, item := range []whatsmeow.QRChannelItem{whatsmeow.QRChannelTimeout, whatsmeow.QRChannelClientOutdated} {
+		fk := newFakeWA()
+		b, _ := newFakeBackend(t, fk)
+		fk.qr = func(context.Context) (<-chan whatsmeow.QRChannelItem, error) {
+			ch := make(chan whatsmeow.QRChannelItem, 1)
+			ch <- item
+			return ch, nil // stays open: only the terminal item ends the flow
+		}
+		if err := b.Login(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		waitStatus(t, b, qrEventStatus(item))
+		if err := b.Login(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if n := fk.count("GetQRChannel"); n != 2 {
+			t.Fatalf("%s: Try again right after the status started %d flows", item.Event, n)
+		}
+	}
+}
+
+func qrEventStatus(item whatsmeow.QRChannelItem) model.LoginStatus {
+	ev, _ := qrEvent(item)
+	return ev.Status
+}
+
+// Review fix 5: a ban or an outdated client is a login error with a reason,
+// not an endless "Connecting…"; Try again redials.
+func TestConnectionRefused(t *testing.T) {
+	b, fk := newPairedFake(t)
+	sl := newStepSleep(b)
+	fk.emit(&events.Connected{})
+	waitStatus(t, b, model.LoginConnected)
+	for _, c := range []struct {
+		evt  any
+		want string
+	}{
+		{&events.TemporaryBan{Code: events.TempBanSentToTooManyPeople, Expire: time.Hour}, "temporarily banned"},
+		{&events.ClientOutdated{}, "Update the app"},
+	} {
+		fk.setConnected(false)
+		fk.emit(c.evt)
+		evs := ofType(drain(b), model.EventStatus)
+		if len(evs) != 1 || evs[0].Status != model.LoginError || !strings.Contains(evs[0].Error, c.want) {
+			t.Fatalf("%T: %+v", c.evt, evs)
+		}
+		select {
+		case d := <-sl.waits:
+			t.Fatalf("%T redialled after %v", c.evt, d)
+		case <-time.After(20 * time.Millisecond):
+		}
+		// Try again: Login redials through the backoff.
+		if err := b.Login(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		sl.next(t)
+		sl.release <- struct{}{}
+		waitFor(t, fk.IsConnected)
+		fk.emit(&events.Connected{})
+		waitStatus(t, b, model.LoginConnected)
+	}
+}
+
+// Review fix 6: a reset that cannot open the next session still clears the
+// old account from the UI and says a restart is needed; Login repeats it.
+func TestResetFailureClearsAndExplains(t *testing.T) {
+	b, _ := newPairedFake(t)
+	b.newSession = func() (*session, error) { return nil, errors.New("disk full") }
+	if err := b.Logout(context.Background()); err == nil {
+		t.Fatal("failed reset reported success")
+	}
+	evs := drain(b)
+	if len(evs) != 2 || evs[0].Type != model.EventLoggedOut || evs[1].Status != model.LoginError || evs[1].Error != errRestartNeeded {
+		t.Fatalf("events %+v", evs)
+	}
+	if err := b.Login(context.Background()); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("Login: %v", err)
+	}
+	if evs := drain(b); len(evs) != 1 || evs[0].Error != errRestartNeeded {
+		t.Fatalf("Login events %+v", evs)
+	}
+}
+
+// Review fix 9: every cache subdirectory the store or the backend writes
+// account data into is on the Logout wipe list.
+func TestAccountCacheDirsCoverEveryWriter(t *testing.T) {
+	wiped := map[string]bool{}
+	for _, d := range accountCacheDirs {
+		wiped[d] = true
+	}
+	// Backend-owned: every paths field under the cache directory.
+	p, err := resolvePaths(Options{ConfigDir: "/c", CacheDir: "/k"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := reflect.ValueOf(p)
+	for i := range v.NumField() {
+		path := v.Field(i).String()
+		if filepath.Dir(path) == p.cache && !wiped[filepath.Base(path)] {
+			t.Errorf("paths.%s (%s) is not wiped by Logout", v.Type().Field(i).Name, path)
+		}
+	}
+	// Backend cache writes go through those fields only.
+	re := regexp.MustCompile(`writeCacheFile\(([^,]+),`)
+	files, _ := filepath.Glob("*.go")
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range re.FindAllStringSubmatch(string(src), -1) {
+			if arg := m[1]; arg != "b.paths.media" && arg != "b.paths.thumbs" && arg != "dir string" {
+				t.Errorf("%s: cache write into %s: add its directory to accountCacheDirs", f, arg)
+			}
+		}
+	}
+	// Store-owned: every cacheSubdir("name").
+	sub := regexp.MustCompile(`cacheSubdir\("([^"]+)"\)`)
+	storeFiles, _ := filepath.Glob("../store/*.go")
+	found := 0
+	for _, f := range storeFiles {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range sub.FindAllStringSubmatch(string(src), -1) {
+			found++
+			if !wiped[m[1]] {
+				t.Errorf("%s: store cache dir %q is not wiped by Logout", f, m[1])
+			}
+		}
+	}
+	if found == 0 {
+		t.Fatal("no store cache directories found: the scan is broken")
+	}
+}
+
+// Every public operation refuses an ended session (no nil store or client
+// dereference, no write anywhere).
+func TestEveryOperationRefusesEndedSession(t *testing.T) {
+	b, _ := newPairedFake(t)
+	b.cur().end()
+	ctx := context.Background()
+	errOf := func(_ any, err error) error { return err }
+	ops := map[string]error{
+		"GroupMembers":         errOf(b.GroupMembers(ctx, dm)),
+		"SetTyping":            b.SetTyping(ctx, dm, true),
+		"PlaceCall":            b.PlaceCall(ctx, dm),
+		"AnswerCall":           b.AnswerCall(),
+		"RejectCall":           b.RejectCall(),
+		"AudioDevices":         errOf(b.AudioDevices()),
+		"SetAudioInput":        b.SetAudioInput("x"),
+		"SetAudioOutput":       b.SetAudioOutput("x"),
+		"CallHistory":          errOf(b.CallHistory(dm, 1)),
+		"ListChats":            errOf(b.ListChats(ctx)),
+		"Chat":                 errOf(b.Chat(ctx, dm)),
+		"ListChannels":         errOf(b.ListChannels(ctx)),
+		"MarkRead":             b.MarkRead(ctx, dm, []string{"x"}),
+		"ToggleChatPin":        b.ToggleChatPin(ctx, dm, true),
+		"ToggleChatArchive":    b.ToggleChatArchive(ctx, dm, true),
+		"ToggleChatMute":       b.ToggleChatMute(ctx, dm, true),
+		"SendChatPresence":     b.SendChatPresence(ctx, dm, types.ChatPresenceComposing, ""),
+		"Communities":          errOf(b.Communities(ctx)),
+		"CommunityDetails":     errOf(b.CommunityDetails(ctx, group)),
+		"Self":                 errOf(b.Self(ctx)),
+		"Contact":              errOf(b.Contact(ctx, dm)),
+		"Contacts":             errOf(b.Contacts(ctx)),
+		"Groups":               errOf(b.Groups(ctx)),
+		"GroupInfo":            errOf(b.GroupInfo(ctx, group)),
+		"Poll":                 errOf(b.Poll(dm, "p")),
+		"SendPollVote":         b.SendPollVote(ctx, dm, "p", []string{"a"}),
+		"FetchMessages":        errOf(b.FetchMessages(ctx, dm, 10, nil)),
+		"SendText":             errOf(b.SendText(ctx, dm, "hi")),
+		"Send":                 errOf(b.Send(ctx, dm, Outgoing{Kind: OutText, Text: "hi"})),
+		"SendReaction":         b.SendReaction(ctx, dm, dm, "m", "👍"),
+		"Reactions":            errOf(b.Reactions(dm, []string{"m"})),
+		"PinnedMessages":       errOf(b.PinnedMessages(dm)),
+		"SetMessagePinned":     b.SetMessagePinned(ctx, dm, dm, "m", false, true),
+		"SendContact":          errOf(b.SendContact(ctx, dm, "A", "+1")),
+		"AvatarPath":           errOf(b.AvatarPath(ctx, dm)),
+		"RefreshAvatar":        errOf(b.RefreshAvatar(ctx, dm)),
+		"SelfAvatarPath":       errOf(b.SelfAvatarPath(ctx)),
+		"DownloadMedia":        errOf(b.DownloadMedia(ctx, dm, "m")),
+		"ThumbnailPath":        errOf(b.ThumbnailPath(dm, "m")),
+		"LinkPreview":          errOf(b.LinkPreview(dm, "m")),
+		"LinkPreviewImagePath": errOf(b.LinkPreviewImagePath(ctx, dm, "m")),
+		"SaveImageTo":          b.SaveImageTo(ctx, dm, "m", filepath.Join(t.TempDir(), "x.png")),
+	}
+	for name, err := range ops {
+		if !errors.Is(err, ErrNotReady) {
+			t.Errorf("%s on an ended session: %v", name, err)
+		}
+	}
+	if b.CachedImagePath("m") != "" || b.SuggestedFileName(dm, "m", "image/png") != "" || b.CurrentCall() != (model.Call{State: "idle"}) {
+		t.Error("string/struct operations answered on an ended session")
 	}
 }

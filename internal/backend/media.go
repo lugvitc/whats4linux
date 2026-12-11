@@ -52,6 +52,11 @@ type LinkPreview struct {
 // Performs disk I/O (a cache lookup; never network); never call it on the
 // GTK main thread.
 func (b *Backend) AvatarPath(ctx context.Context, jid string) (string, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return "", opErr
+	}
+	defer done()
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -163,7 +168,8 @@ func (b *Backend) offline(err error) bool {
 	if errors.Is(err, ErrNotReady) || errors.Is(err, whatsmeow.ErrNotConnected) || errors.Is(err, whatsmeow.ErrNotLoggedIn) {
 		return true
 	}
-	return b.client() == nil || !b.client().IsConnected()
+	c := b.client()
+	return c == nil || !c.IsConnected()
 }
 
 // avatarBackoff is how long a JID whose fetch failed while online is not
@@ -224,6 +230,11 @@ func (b *Backend) refreshAvatar(jid string, removed bool) {
 // path ("" when the user has none, which also drops the cache).
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) RefreshAvatar(ctx context.Context, jidStr string) (string, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return "", opErr
+	}
+	defer done()
 	client, err := b.loggedIn()
 	if err != nil {
 		return "", err
@@ -305,6 +316,11 @@ func sniffImageMime(header string, data []byte) string {
 // SelfAvatarPath returns our own cached avatar ("" when none); see AvatarPath.
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) SelfAvatarPath(ctx context.Context) (string, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return "", opErr
+	}
+	defer done()
 	own := b.ownJID()
 	if own == "" {
 		return "", ErrNotReady
@@ -326,6 +342,11 @@ func isImageMedia(m *store.Media) bool {
 // or "" when it has not been downloaded (local only).
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) CachedImagePath(messageID string) string {
+	done, opErr := b.op0()
+	if opErr != nil {
+		return ""
+	}
+	defer done()
 	img, err := b.st().Image(messageID)
 	if err != nil || !isImageMime(img.Mime) {
 		return ""
@@ -338,6 +359,11 @@ func (b *Backend) CachedImagePath(messageID string) string {
 // store's size-capped image cache, other media to <cache>/media.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) DownloadMedia(ctx context.Context, chatID, messageID string) (MediaFile, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return MediaFile{}, opErr
+	}
+	defer done()
 	m, media, err := b.st().MessageWithMedia(chatID, messageID)
 	if err != nil {
 		return MediaFile{}, err
@@ -379,6 +405,11 @@ func (b *Backend) DownloadMedia(ctx context.Context, chatID, messageID string) (
 // image. "" when none is available (local only, no download).
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) ThumbnailPath(chatID, messageID string) (string, error) {
+	done, opErr := b.op0()
+	if opErr != nil {
+		return "", opErr
+	}
+	defer done()
 	thumb, err := b.st().Thumbnail(chatID, messageID)
 	if err != nil {
 		return "", err
@@ -412,6 +443,11 @@ func (b *Backend) ThumbnailPath(chatID, messageID string) (string, error) {
 // LinkPreview returns a message's link preview, or store.ErrNotFound.
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) LinkPreview(chatID, messageID string) (LinkPreview, error) {
+	done, opErr := b.op0()
+	if opErr != nil {
+		return LinkPreview{}, opErr
+	}
+	defer done()
 	lp, err := b.st().LinkPreview(chatID, messageID)
 	if err != nil {
 		return LinkPreview{}, err
@@ -430,6 +466,11 @@ func (b *Backend) LinkPreview(chatID, messageID string) (LinkPreview, error) {
 // there is nothing to fetch.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) LinkPreviewImagePath(ctx context.Context, chatID, messageID string) (string, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return "", opErr
+	}
+	defer done()
 	lp, err := b.st().LinkPreview(chatID, messageID)
 	if err != nil {
 		return "", err
@@ -459,6 +500,11 @@ func (b *Backend) LinkPreviewImagePath(ctx context.Context, chatID, messageID st
 // destPath, chosen by the UI's save dialog.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) SaveImageTo(ctx context.Context, chatID, messageID, destPath string) error {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
 	if strings.TrimSpace(destPath) == "" {
 		return errors.New("backend: empty destination path")
 	}
@@ -480,6 +526,11 @@ func (b *Backend) SaveImageTo(ctx context.Context, chatID, messageID, destPath s
 // message's file: its stored file name, else the message ID plus an
 // extension for mime.
 func (b *Backend) SuggestedFileName(chatID, messageID, mime string) string {
+	done, opErr := b.op0()
+	if opErr != nil {
+		return ""
+	}
+	defer done()
 	stored := ""
 	if m, err := b.st().Message(chatID, messageID); err == nil {
 		stored = m.FileName

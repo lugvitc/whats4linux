@@ -185,6 +185,9 @@ type Event struct {
 	Emoji      string
 	Call       *Call
 	Enabled    bool
+	// Error explains an EventStatus LoginError for the user ("" = a
+	// generic connection failure).
+	Error string
 }
 
 // Call is the state of the current (or last) voice call.
