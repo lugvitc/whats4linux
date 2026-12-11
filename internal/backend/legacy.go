@@ -34,6 +34,8 @@ const imagesDirName = "images"
 
 // ErrSymlinkRefused is joined into RemoveLegacyData's error for every
 // legacy-named entry that is a symlink: it is neither followed nor removed.
+// It recurs on every start while the symlink exists, so callers should log
+// it at info level, not as a warning.
 var ErrSymlinkRefused = errors.New("backend: legacy path is a symlink; left alone")
 
 // isLegacyName reports whether name is one of bases or a SQLite sidecar of

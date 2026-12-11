@@ -78,7 +78,9 @@ type Store struct {
 	cacheDir   string           // "" disables images and avatars
 	imageLimit int64
 	fileMu     sync.Mutex // serialises cache file writes, removals and eviction
-	lastEvict  time.Time  // guarded by fileMu
+	// chatsReadHook runs inside queryChats between its two SELECTs (tests).
+	chatsReadHook func()
+	lastEvict     time.Time // guarded by fileMu
 }
 
 // Open opens (creating if needed) the database at path, applies the

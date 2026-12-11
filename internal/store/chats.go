@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"time"
@@ -157,8 +158,47 @@ func (s *Store) Chat(jid string) (model.Chat, error) {
 	return cs[0], nil
 }
 
-func (s *Store) queryChats(where string, args ...any) ([]model.Chat, error) {
-	rows, err := s.db.Query(`SELECT c.jid, c.kind, COALESCE(c.name, ''), COALESCE(c.parent_jid, ''),
+// queryer is what queryChats reads through (*sql.DB, *sql.Conn).
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// queryChats reads the chat rows and their last messages' entities in one
+// deferred read transaction on one connection, so both SELECTs see the same
+// WAL snapshot: a message stored between them cannot pair one message's text
+// with another's entities. (db.Begin is not used: the DSN's
+// _txlock=immediate would make it take the write lock.)
+func (s *Store) queryChats(where string, args ...any) (out []model.Chat, err error) {
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN DEFERRED`); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if _, rerr := conn.ExecContext(ctx, `ROLLBACK`); rerr != nil && err == nil {
+			out, err = nil, rerr
+		}
+	}()
+	out, err = scanChats(ctx, conn, where, args)
+	if err != nil {
+		return nil, err
+	}
+	if s.chatsReadHook != nil {
+		s.chatsReadHook()
+	}
+	if err := loadLastEntities(ctx, conn, where, args, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// scanChats runs the chat-row SELECT of queryChats.
+func scanChats(ctx context.Context, q queryer, where string, args []any) ([]model.Chat, error) {
+	rows, err := q.QueryContext(ctx, `SELECT c.jid, c.kind, COALESCE(c.name, ''), COALESCE(c.parent_jid, ''),
 		c.is_parent, c.is_default_sub, COALESCE(c.pinned_at, 0), c.archived, c.muted_until,
 		c.unread_count, c.last_activity,
 		COALESCE(m.text, ''), COALESCE(m.kind, 0), COALESCE(m.sender_jid, ''), COALESCE(m.from_me, 0),
@@ -202,19 +242,12 @@ func (s *Store) queryChats(where string, args ...any) ([]model.Chat, error) {
 		}
 		out = append(out, c)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
-	if err := s.loadLastEntities(where, args, out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // loadLastEntities fills LastEntities of chats (the rows queryChats returned
 // for the same where clause) in one query.
-func (s *Store) loadLastEntities(where string, args []any, chats []model.Chat) error {
+func loadLastEntities(ctx context.Context, q queryer, where string, args []any, chats []model.Chat) error {
 	if len(chats) == 0 {
 		return nil
 	}
@@ -222,7 +255,7 @@ func (s *Store) loadLastEntities(where string, args []any, chats []model.Chat) e
 	for i, c := range chats {
 		pos[c.ID] = i
 	}
-	rows, err := s.db.Query(`SELECT e.chat_jid, e.type, e.offset, e.length, COALESCE(e.data, '')
+	rows, err := q.QueryContext(ctx, `SELECT e.chat_jid, e.type, e.offset, e.length, COALESCE(e.data, '')
 		FROM chats c
 		JOIN message_entities e ON e.chat_jid = c.jid AND e.message_id = c.last_message_id
 		`+where+`

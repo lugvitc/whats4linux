@@ -207,9 +207,17 @@ func TestRichText(t *testing.T) {
 			want: []AttrSpan{{Start: 0, End: 3, Mono: true}}},
 		{name: "inline block untouched", in: "a ```b``` c", text: "a b c",
 			want: []AttrSpan{{Start: 2, End: 3, Mono: true}}},
-		{name: "newline-only block vanishes", in: "x```\n```y", text: "xy"},
-		{name: "multi-byte inside block", in: "```\né😀\n``` _i_", text: "é😀 i",
+		{name: "mid-line newline-only block kept", in: "x```\n```y", text: "x\ny",
+			want: []AttrSpan{{Start: 1, End: 2, Mono: true}}},
+		{name: "newline-only block alone vanishes", in: "```\n```", text: ""},
+		{name: "multi-byte inside block", in: "```\né😀\n```\n_i_", text: "é😀\ni",
 			want: []AttrSpan{{Start: 0, End: 6, Mono: true}, {Start: 7, End: 8, Italic: true}}},
+		{name: "block mid-line keeps its separating newlines", in: "foo ```\ncode\nmore\n``` bar", text: "foo \ncode\nmore\n bar",
+			want: []AttrSpan{{Start: 4, End: 15, Mono: true}}},
+		{name: "block after a line keeps the trailing newline before text", in: "foo\n```\ncode\n``` bar", text: "foo\ncode\n bar",
+			want: []AttrSpan{{Start: 4, End: 9, Mono: true}}},
+		{name: "block before a newline drops both", in: "a ```x``` b\n```\ny\n```\nz", text: "a x b\ny\nz",
+			want: []AttrSpan{{Start: 2, End: 3, Mono: true}, {Start: 6, End: 7, Mono: true}}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -226,9 +234,14 @@ func TestRichText(t *testing.T) {
 	if text != "ab" || len(spans) != 1 || spans[0] != (AttrSpan{Start: 0, End: 2, Mono: true}) {
 		t.Fatalf("got %q %+v", text, spans)
 	}
-	// A one-byte block of "\n" is dropped once, not twice.
+	// A one-byte block of "\n" mid-line is kept; at the start of a line
+	// before more text it is dropped once, not twice.
 	text, spans = RichText("a\nb", []model.Entity{ent(textfmt.Pre, 1, 1)})
-	if text != "ab" || len(spans) != 0 {
+	if text != "a\nb" || len(spans) != 1 || spans[0] != (AttrSpan{Start: 1, End: 2, Mono: true}) {
+		t.Fatalf("got %q %+v", text, spans)
+	}
+	text, spans = RichText("a\n\nb", []model.Entity{ent(textfmt.Pre, 2, 1)})
+	if text != "a\nb" || len(spans) != 0 {
 		t.Fatalf("got %q %+v", text, spans)
 	}
 }

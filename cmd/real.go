@@ -3,6 +3,7 @@ package cmd
 // real.go: the default run path — the GTK UI on the real WhatsApp backend.
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -67,14 +68,32 @@ func openReal(dirs dataDirs, log waLog.Logger) (model.Backend, error) {
 	for _, p := range removed {
 		log.Infof("removed legacy data: %s", p)
 	}
-	if err != nil {
-		log.Warnf("legacy data cleanup: %v", err)
-	}
+	logCleanupErrors(log, err)
 	b, err := newBackend(backend.Options{ConfigDir: dirs.config, CacheDir: dirs.cache, Log: log})
 	if err != nil {
 		return nil, fmt.Errorf("open backend: %w", err)
 	}
 	return b, nil
+}
+
+// logCleanupErrors logs RemoveLegacyData's errors one by one: a refused
+// symlink is reported on every start while it exists, so it is only INFO;
+// anything else is a WARN.
+func logCleanupErrors(log waLog.Logger, err error) {
+	if err == nil {
+		return
+	}
+	errs := []error{err}
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		errs = j.Unwrap()
+	}
+	for _, e := range errs {
+		if errors.Is(e, backend.ErrSymlinkRefused) {
+			log.Infof("legacy data cleanup: %v", e)
+		} else {
+			log.Warnf("legacy data cleanup: %v", e)
+		}
+	}
 }
 
 // Log levels of settings.GetLogLevel, lowest first.

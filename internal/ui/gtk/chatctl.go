@@ -223,7 +223,9 @@ func (k *chatController) sent(gen int, chatID, text string, m model.Message, err
 	k.publishIfLoaded(updSent)
 }
 
-// rememberEarly records statuses for IDs not in the timeline yet.
+// rememberEarly records statuses for IDs not in the timeline yet; a later
+// status replaces a remembered one only if it advances it (view.StatusAdvances:
+// Failed only replaces Pending).
 func (k *chatController) rememberEarly(ids []string, st model.MessageStatus) {
 	have := make(map[string]struct{}, len(k.msgs))
 	for _, m := range k.msgs {
@@ -234,7 +236,7 @@ func (k *chatController) rememberEarly(ids []string, st model.MessageStatus) {
 			continue
 		}
 		if prev, ok := k.early[mid]; ok {
-			if st > prev {
+			if view.StatusAdvances(prev, st) {
 				k.early[mid] = st
 			}
 			continue
@@ -249,8 +251,8 @@ func (k *chatController) rememberEarly(ids []string, st model.MessageStatus) {
 	}
 }
 
-// withEarly returns msgs with remembered statuses applied (never
-// downgrading) and forgets them.
+// withEarly returns msgs with remembered statuses applied where they advance
+// the message's status (view.StatusAdvances) and forgets them.
 func (k *chatController) withEarly(msgs []model.Message) []model.Message {
 	if len(k.early) == 0 {
 		return msgs
@@ -258,7 +260,7 @@ func (k *chatController) withEarly(msgs []model.Message) []model.Message {
 	out := append([]model.Message(nil), msgs...)
 	for i := range out {
 		if st, ok := k.early[out[i].ID]; ok {
-			if st > out[i].Status {
+			if view.StatusAdvances(out[i].Status, st) {
 				out[i].Status = st
 			}
 			delete(k.early, out[i].ID)

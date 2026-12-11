@@ -1048,3 +1048,33 @@ func TestTimelineRowEqual(t *testing.T) {
 		t.Fatal("separator not equal to itself")
 	}
 }
+
+// Early statuses follow view.StatusAdvances: Failed only replaces Pending,
+// both when remembered and when applied to an arriving message.
+func TestControllerEarlyStatusFailedOnlyReplacesPending(t *testing.T) {
+	h := newHarness(t, &stubBackend{fetch: pagedFetch(nil)})
+	h.k.open(chatA)
+	h.pump(1)
+	st := func(id string, s model.MessageStatus) {
+		h.k.apply(model.Event{Type: model.EventMessageStatus, ChatID: chatA.ID, MessageIDs: []string{id}, NewStatus: s})
+	}
+	st("d", model.StatusDelivered)
+	st("d", model.StatusFailed) // a delivered message cannot fail afterwards
+	st("p", model.StatusPending)
+	st("p", model.StatusFailed) // a pending one can
+	st("f", model.StatusFailed)
+	st("f", model.StatusSent) // Sent does not advance Failed
+	if h.k.early["d"] != model.StatusDelivered || h.k.early["p"] != model.StatusFailed || h.k.early["f"] != model.StatusFailed {
+		t.Fatalf("early = %v", h.k.early)
+	}
+	// Applying: a remembered Failed must not override a Sent message, but
+	// does replace a Pending one.
+	h.k.early = map[string]model.MessageStatus{"s": model.StatusFailed, "q": model.StatusFailed}
+	got := h.k.withEarly([]model.Message{{ID: "s", Status: model.StatusSent}, {ID: "q", Status: model.StatusPending}})
+	if got[0].Status != model.StatusSent || got[1].Status != model.StatusFailed {
+		t.Fatalf("withEarly = %+v", got)
+	}
+	if len(h.k.early) != 0 {
+		t.Fatalf("early not consumed: %v", h.k.early)
+	}
+}
