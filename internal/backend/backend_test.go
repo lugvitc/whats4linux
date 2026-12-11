@@ -41,17 +41,20 @@ func (f fakeContacts) GetContact(_ context.Context, j types.JID) (types.ContactI
 	return types.ContactInfo{}, errors.New("unknown contact")
 }
 
-// notifyRecorder captures desktop notifications.
+// notifyRecorder captures EventNotify deliveries as (title, body).
 type notifyRecorder struct {
-	mu    sync.Mutex
-	calls [][2]string
+	mu     sync.Mutex
+	calls  [][2]string
+	events []model.Event
 }
 
-func (n *notifyRecorder) notify(title, body string) error {
+func (n *notifyRecorder) notify(ev model.Event) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.calls = append(n.calls, [2]string{title, body})
-	return nil
+	n.events = append(n.events, ev)
+	if ev.Notification != nil {
+		n.calls = append(n.calls, [2]string{ev.Notification.Title, ev.Notification.Body})
+	}
 }
 
 func (n *notifyRecorder) count() int {

@@ -25,6 +25,9 @@ func run() cli.ActionFunc {
 		if err != nil {
 			return cli.NewExitError(fmt.Sprintf("%s: %v", APP_NAME, err), exitUsage)
 		}
+		if err := applyDefaultRenderer(lookupEnv, setEnv); err != nil {
+			fmt.Fprintf(cli.ErrWriter, "%s: renderer: %v\n", APP_NAME, err)
+		}
 		if cfg.scenario != "" {
 			return exitErr(runFake(cfg))
 		}

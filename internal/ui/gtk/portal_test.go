@@ -2,6 +2,8 @@ package gtkui
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -316,5 +318,121 @@ func TestThemeFollowsPortalScheme(t *testing.T) {
 	th.stop()
 	if stopped != 1 {
 		t.Fatalf("stopPortal called %d times", stopped)
+	}
+}
+
+func TestSessionBusAddress(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	has := func(p string) func(string) bool { return func(q string) bool { return q == p } }
+	for _, c := range []struct {
+		name string
+		env  map[string]string
+		file string
+		want string
+		ok   bool
+	}{
+		{"explicit address", map[string]string{"DBUS_SESSION_BUS_ADDRESS": "unix:path=/x"}, "", "unix:path=/x", true},
+		{"autolaunch refused", map[string]string{"DBUS_SESSION_BUS_ADDRESS": "autolaunch:"}, "", "", false},
+		{"autolaunch with scope refused", map[string]string{"DBUS_SESSION_BUS_ADDRESS": "autolaunch:scope=*user"}, "", "", false},
+		{"runtime dir bus", map[string]string{"XDG_RUNTIME_DIR": "/run/user/7"}, "/run/user/7/bus", "unix:path=/run/user/7/bus", true},
+		{"runtime dir with spaces escaped", map[string]string{"XDG_RUNTIME_DIR": "/r u"}, "/r u/bus", "unix:path=/r%20u/bus", true},
+		{"runtime dir without bus", map[string]string{"XDG_RUNTIME_DIR": "/run/user/7"}, "", "", false},
+		{"relative runtime dir", map[string]string{"XDG_RUNTIME_DIR": "run"}, "run/bus", "", false},
+		{"nothing", nil, "", "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := sessionBusAddress(env(c.env), has(c.file))
+			if (err == nil) != c.ok || got != c.want {
+				t.Fatalf("got %q, %v; want %q ok=%v", got, err, c.want, c.ok)
+			}
+			if !c.ok && !errors.Is(err, errNoSessionBus) {
+				t.Fatalf("error %v", err)
+			}
+		})
+	}
+}
+
+// Without a session bus the portal fails fast and never runs dbus-launch
+// (which would leave a stray bus daemon behind).
+func TestPortalNoSessionBusNoAutolaunch(t *testing.T) {
+	bin := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "launched")
+	script := "#!/bin/sh\ntouch '" + marker + "'\necho DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent\n"
+	if err := os.WriteFile(filepath.Join(bin, "dbus-launch"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	for _, addr := range []string{"", "autolaunch:"} {
+		t.Setenv("DBUS_SESSION_BUS_ADDRESS", addr)
+		if src, err := dialPortal(); err == nil {
+			_ = src.close()
+			t.Fatalf("%q: connected without a session bus", addr)
+		}
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatalf("%q: dbus-launch was run", addr)
+		}
+	}
+	// The whole follow path stays quiet too: the fallback is kept.
+	q := make(mainQueue, 4)
+	stop := followPortal(dialPortal, q.post, func(int) { t.Error("scheme set without a portal") })
+	defer stop()
+	time.Sleep(50 * time.Millisecond)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("dbus-launch was run by followPortal")
+	}
+	// A bus address that does not answer fails too.
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+filepath.Join(t.TempDir(), "none"))
+	if _, err := dialPortal(); err == nil {
+		t.Fatal("dialled a missing bus")
+	}
+}
+
+// Only the portal's owner may change the scheme; the owner is tracked across
+// portal restarts and NameOwnerChanged is trusted only from the bus daemon.
+func TestPortalFilterSender(t *testing.T) {
+	const member = portalSettings + ".SettingChanged"
+	change := func(sender string, v uint32) *dbus.Signal {
+		return &dbus.Signal{Sender: sender, Name: member,
+			Body: []any{portalNamespace, portalKey, dbus.MakeVariant(v)}}
+	}
+	owner := func(sender, name, newOwner string) *dbus.Signal {
+		return &dbus.Signal{Sender: sender, Name: dbusDaemon + ".NameOwnerChanged",
+			Body: []any{name, "", newOwner}}
+	}
+	f := &portalFilter{owner: ":1.10"}
+	if v, ok := f.accept(change(":1.10", 1)); !ok || v != 1 {
+		t.Fatalf("owner change = %d %v", v, ok)
+	}
+	for _, sig := range []*dbus.Signal{nil, change(":1.66", 1), change("", 1)} {
+		if _, ok := f.accept(sig); ok {
+			t.Fatalf("spoofed signal accepted: %+v", sig)
+		}
+	}
+	// Spoofed NameOwnerChanged from a client, wrong name, short body: ignored.
+	for _, sig := range []*dbus.Signal{
+		owner(":1.66", portalBus, ":1.66"),
+		owner(dbusDaemon, "org.example.Other", ":1.66"),
+		{Sender: dbusDaemon, Name: dbusDaemon + ".NameOwnerChanged", Body: []any{portalBus}},
+	} {
+		if _, ok := f.accept(sig); ok || f.owner != ":1.10" {
+			t.Fatalf("owner changed to %q by %+v", f.owner, sig)
+		}
+	}
+	// The portal restarts: the new owner is followed, the old one dropped.
+	if _, ok := f.accept(owner(dbusDaemon, portalBus, ":1.20")); ok {
+		t.Fatal("NameOwnerChanged passed as a scheme")
+	}
+	if _, ok := f.accept(change(":1.10", 2)); ok {
+		t.Fatal("old owner still accepted")
+	}
+	if v, ok := f.accept(change(":1.20", 2)); !ok || v != 2 {
+		t.Fatalf("new owner change = %d %v", v, ok)
+	}
+	// The portal exits: nothing is accepted until a new owner appears.
+	f.accept(owner(dbusDaemon, portalBus, ""))
+	if _, ok := f.accept(change("", 1)); ok {
+		t.Fatal("ownerless signal accepted")
 	}
 }

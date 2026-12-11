@@ -457,6 +457,9 @@ func TestIncoming(t *testing.T) {
 	}
 	for i := 0; i < 5; i++ {
 		ev := waitEvent(t, b, 2*time.Second)
+		for ev.Type == model.EventNotify {
+			ev = waitEvent(t, b, 2*time.Second)
+		}
 		if ev.Type != model.EventNewMessage || ev.Message == nil {
 			t.Fatalf("event %+v", ev)
 		}
@@ -477,6 +480,62 @@ func TestIncoming(t *testing.T) {
 	}
 	if delta < 1 {
 		t.Error("incoming should raise unread")
+	}
+}
+
+// Simulated incoming messages notify like the real backend: never for the
+// open chat of a focused window, archived or muted chats.
+func TestIncomingNotify(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{})
+	chats, _ := b.ListChats(ctx)
+	byID := map[string]model.Chat{}
+	for _, c := range chats {
+		byID[c.ID] = c
+	}
+	b.SetActiveChat(AliceChatID)
+	check := func(focused bool) (notified, quiet int) {
+		b.SetWindowFocused(focused)
+		for range 200 {
+			b.incoming()
+			ev := waitEvent(t, b, time.Second)
+			if ev.Type != model.EventNewMessage {
+				t.Fatalf("event %+v", ev)
+			}
+			c := byID[ev.ChatID]
+			now := time.Now()
+			want := !c.Archived && !(c.Muted && (c.MutedUntil.IsZero() || c.MutedUntil.After(now))) &&
+				!(focused && c.ID == AliceChatID)
+			var got *model.Event
+			select {
+			case n := <-b.Events():
+				got = &n
+			default:
+			}
+			if want != (got != nil) {
+				t.Fatalf("chat %s (focused=%v): notify=%v, want %v", c.ID, focused, got != nil, want)
+			}
+			if got == nil {
+				quiet++
+				continue
+			}
+			notified++
+			n := got.Notification
+			if got.Type != model.EventNotify || n == nil || n.ChatID != c.ID || n.MessageID != ev.Message.ID ||
+				n.Title != c.Name || n.Body == "" {
+				t.Fatalf("notify %+v %+v", got, n)
+			}
+			if c.Kind == model.ChatGroup && n.Body != ev.Message.SenderName+": "+ev.Message.Text {
+				t.Fatalf("group body %q", n.Body)
+			}
+		}
+		return notified, quiet
+	}
+	if n, q := check(true); n == 0 || q == 0 {
+		t.Fatalf("focused: %d notified, %d quiet", n, q)
+	}
+	if n, _ := check(false); n == 0 {
+		t.Fatal("background: nothing notified")
 	}
 }
 

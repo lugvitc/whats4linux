@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 )
 
+// StartSystray launches the whats4linux_tray helper next to the executable
+// (or under $APPDIR/usr/bin in an AppImage) and reaps it when it exits.
 func StartSystray() error {
 	var baseDir string
 
@@ -25,5 +27,10 @@ func StartSystray() error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// Reap the helper when it exits (no zombie for the app's lifetime).
+	go func() { _ = cmd.Wait() }()
+	return nil
 }

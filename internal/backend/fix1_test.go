@@ -562,7 +562,8 @@ type fakeTray struct {
 }
 
 func (f *fakeTray) SetCommandHandler(socket.CommandHandler) {}
-func (f *fakeTray) ListenAndServe() error                   { return errors.New("stopped") }
+func (f *fakeTray) Listen() error                           { return nil }
+func (f *fakeTray) Serve() error                            { return errors.New("stopped") }
 func (f *fakeTray) SendCommand(cmd string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
