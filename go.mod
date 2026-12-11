@@ -6,6 +6,7 @@ require (
 	github.com/diamondburned/gotk4/pkg v0.3.1
 	github.com/gen2brain/beeep v0.12.0
 	github.com/gen2brain/malgo v0.11.28
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/joho/godotenv v1.5.1
 	github.com/mattn/go-sqlite3 v1.14.53
 	github.com/nyaruka/phonenumbers v1.8.1
@@ -29,7 +30,6 @@ require (
 	github.com/elliotchance/orderedmap/v3 v3.2.0 // indirect
 	github.com/esiqveland/notify v0.14.0 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
-	github.com/godbus/dbus/v5 v5.2.4 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/hajimehoshi/go-mp3 v0.3.4 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
