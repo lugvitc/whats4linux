@@ -71,7 +71,9 @@ export function BusinessCard({
               type="button"
               className="w-full rounded py-2 px-3 text-center text-emerald-700 dark:text-emerald-300 hover:bg-black/5 disabled:opacity-50 disabled:cursor-default"
               disabled={
-                pending || action.kind === "unsupported" || (action.kind === "reply" && (fromMe || !canReply || !action.label))
+                pending ||
+                action.kind === "unsupported" ||
+                (action.kind === "reply" && (fromMe || !canReply || !action.label))
               }
               onClick={() => void activate(action, i)}
             >

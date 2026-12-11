@@ -81,15 +81,22 @@ export function CommunityInfo({
       hasData = true
       setLoading(false)
       setError(false)
-      setDetails(api.CommunityDetails.createFrom({
-        ...value,
-        avatar_url: avatarURLs.get(communityJid) || value.avatar_url,
-        announcement: value.announcement ? {
-          ...value.announcement,
-          avatar_url: avatarURLs.get(value.announcement.jid) || value.announcement.avatar_url,
-        } : undefined,
-        groups: value.groups.map(g => ({ ...g, avatar_url: avatarURLs.get(g.jid) || g.avatar_url })),
-      }))
+      setDetails(
+        api.CommunityDetails.createFrom({
+          ...value,
+          avatar_url: avatarURLs.get(communityJid) || value.avatar_url,
+          announcement: value.announcement
+            ? {
+                ...value.announcement,
+                avatar_url: avatarURLs.get(value.announcement.jid) || value.announcement.avatar_url,
+              }
+            : undefined,
+          groups: value.groups.map(g => ({
+            ...g,
+            avatar_url: avatarURLs.get(g.jid) || g.avatar_url,
+          })),
+        }),
+      )
       const targets = [
         communityJid,
         value.announcement?.jid,
@@ -103,7 +110,7 @@ export function CommunityInfo({
           try {
             const url = await GetCachedAvatar(jid, false)
             if (!url || cancelled) continue
-			avatarURLs.set(jid, url)
+            avatarURLs.set(jid, url)
             setDetails(current =>
               current
                 ? api.CommunityDetails.createFrom({

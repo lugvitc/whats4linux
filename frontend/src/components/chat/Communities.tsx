@@ -243,15 +243,19 @@ export function CommunityHome({
       if (cancelled || (!isNetwork && networkDone)) return
       if (isNetwork) networkDone = true
       hasData = true
-      setDetails(api.CommunityDetails.createFrom({
-        ...d,
-        avatar_url: avatarURLs.get(communityJid) || d.avatar_url,
-        announcement: d.announcement ? {
-          ...d.announcement,
-          avatar_url: avatarURLs.get(d.announcement.jid) || d.announcement.avatar_url,
-        } : undefined,
-        groups: d.groups.map(g => ({ ...g, avatar_url: avatarURLs.get(g.jid) || g.avatar_url })),
-      }))
+      setDetails(
+        api.CommunityDetails.createFrom({
+          ...d,
+          avatar_url: avatarURLs.get(communityJid) || d.avatar_url,
+          announcement: d.announcement
+            ? {
+                ...d.announcement,
+                avatar_url: avatarURLs.get(d.announcement.jid) || d.announcement.avatar_url,
+              }
+            : undefined,
+          groups: d.groups.map(g => ({ ...g, avatar_url: avatarURLs.get(g.jid) || g.avatar_url })),
+        }),
+      )
       setLoading(false)
       setError(null)
       const targets = [communityJid, d.announcement?.jid, ...d.groups.map(g => g.jid)].filter(
@@ -265,7 +269,7 @@ export function CommunityHome({
           try {
             const url = await GetCachedAvatar(jid, false)
             if (!url || cancelled) continue
-			avatarURLs.set(jid, url)
+            avatarURLs.set(jid, url)
             setDetails(current =>
               current
                 ? api.CommunityDetails.createFrom({

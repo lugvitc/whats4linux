@@ -109,7 +109,8 @@ export function ChatDetail({
   const easeShowRef = useRef(getEase("DropDown", "open"))
   const easeHideRef = useRef(getEase("DropDown", "close"))
 
-  const currentChat = chatsById.get(chatId) || (selectedChat?.id === chatId ? selectedChat : undefined)
+  const currentChat =
+    chatsById.get(chatId) || (selectedChat?.id === chatId ? selectedChat : undefined)
   const chatType = currentChat?.type || (chatId.endsWith("@g.us") ? "group" : "contact")
   const [chatSubtitle, setChatSubtitle] = useState("")
   const [announcement, setAnnouncement] = useState(

@@ -168,14 +168,18 @@ export function MessageItem({
   const handleImageDownload = async () => {
     try {
       await DownloadImageToFile(message.Info.ID)
-    } catch (e) { setDownloadError(String(e)) }
+    } catch (e) {
+      setDownloadError(String(e))
+    }
   }
 
   const handleMediaDownload = async () => {
     try {
       setDownloadError("")
       await DownloadMediaToFile(message.Info.ID)
-    } catch (e) { setDownloadError(String(e)) }
+    } catch (e) {
+      setDownloadError(String(e))
+    }
   }
 
   const handleReply = () => {
@@ -318,7 +322,11 @@ export function MessageItem({
               Download {content.documentMessage.fileName || "document"}
             </button>
           )}
-          {downloadError && <div role="alert" className="text-xs text-red-500">{downloadError}</div>}
+          {downloadError && (
+            <div role="alert" className="text-xs text-red-500">
+              {downloadError}
+            </div>
+          )}
           <BusinessCard
             card={message.business}
             chatId={chatId}
