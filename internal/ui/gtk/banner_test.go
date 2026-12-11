@@ -22,3 +22,17 @@ func TestBannerText(t *testing.T) {
 		}
 	}
 }
+
+func TestLogoutGuard(t *testing.T) {
+	var g logoutGuard
+	if !g.begin() || !g.busy {
+		t.Fatal("first logout refused")
+	}
+	if g.begin() {
+		t.Fatal("second activation while logging out accepted")
+	}
+	g.end()
+	if !g.begin() {
+		t.Fatal("logout refused after the previous one finished")
+	}
+}

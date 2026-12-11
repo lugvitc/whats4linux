@@ -33,6 +33,9 @@ func (b *Backend) Login(ctx context.Context) error {
 	}
 	lc := b.client()
 	if lc == nil {
+		if b.sess.Load() != nil { // a Logout could not reopen the session
+			b.publish(model.Event{Type: model.EventStatus, Status: model.LoginError, Error: errRestartNeeded})
+		}
 		return ErrNotReady
 	}
 	if lc.DeviceStore().ID == nil {
@@ -53,7 +56,9 @@ func (b *Backend) Login(ctx context.Context) error {
 		// A repeated Login: tell the (re)starting UI where the link stands.
 		b.publish(model.Event{Type: model.EventStatus, Status: s})
 	}
-	b.startSupervisor(lc, true)
+	if !b.startSupervisor(b.cur(), true) {
+		b.resumeAfterRefusal()
+	}
 	return nil
 }
 
@@ -115,8 +120,14 @@ func (b *Backend) consumeQR(ctx context.Context, cancel context.CancelFunc, ch <
 			if item.Error != nil {
 				b.log.Warnf("QR flow %s: %v", item.Event, item.Error)
 			}
+			terminal := ev.Type == model.EventStatus
+			if terminal {
+				// Before the UI sees the outcome: its "Try again" must
+				// start a new flow, not hit a still-running one.
+				b.endQR()
+			}
 			b.publish(ev)
-			if ev.Status == model.LoginError {
+			if terminal {
 				return
 			}
 		}
@@ -185,7 +196,9 @@ func (b *Backend) remoteLogout(sess *session) {
 // with the old account's data afterwards.
 func (b *Backend) resetSession() error {
 	old := b.cur()
-	b.stopSupervisor()
+	// 1. End the session: new operations, its events and a supervisor
+	//    start are refused from here on; blocked operations are cancelled.
+	old.end()
 	b.lifecycleMu.Lock()
 	loginCancel := b.loginCancel
 	b.loginCancel = nil
@@ -194,6 +207,11 @@ func (b *Backend) resetSession() error {
 		b.hasClient = false
 	}
 	b.lifecycleMu.Unlock()
+	// 2. In-flight events finish; any later one sees the session ended.
+	b.eventMu.Lock()
+	b.eventMu.Unlock() //nolint:staticcheck // barrier
+	// 3. Nothing can restart the supervisor now: stop it.
+	b.stopSupervisor()
 	if loginCancel != nil {
 		loginCancel()
 	}
@@ -203,14 +221,15 @@ func (b *Backend) resetSession() error {
 	if old.wa != nil {
 		old.wa.Disconnect()
 	}
-	b.eventMu.Lock()
-	b.eventMu.Unlock() //nolint:staticcheck // barrier: in-flight events done
+	// 4. Operations finish (on the old session), then background tasks
+	//    and avatar fetches.
+	old.drain(b.log)
 	b.sessGate.Lock()
 	defer b.sessGate.Unlock()
 	b.forgetSession()
 	err := old.close()
 	if b.isClosing() {
-		b.sess.Store(&session{})
+		b.sess.Store(endedSession())
 		return errors.Join(ErrClosed, err)
 	}
 	err = errors.Join(err, b.paths.wipeAccountData())
@@ -225,16 +244,21 @@ func (b *Backend) resetSession() error {
 		if sess != nil {
 			err = errors.Join(err, sess.close())
 		}
-		// Without a session nothing works until a restart: Login reports
-		// ErrNotReady and the UI offers a retry.
-		b.sess.Store(&session{})
-		b.publish(model.Event{Type: model.EventStatus, Status: model.LoginError})
+		// Without a session nothing works until a restart. The UI clears
+		// the old account's rows (logged out) and explains.
+		b.sess.Store(endedSession())
+		b.publish(model.Event{Type: model.EventLoggedOut, Status: model.LoginLoggedOut})
+		b.publish(model.Event{Type: model.EventStatus, Status: model.LoginError, Error: errRestartNeeded})
 		return fmt.Errorf("backend: reset session: %w", err)
 	}
 	b.attach(sess)
 	b.publish(model.Event{Type: model.EventLoggedOut, Status: model.LoginLoggedOut})
 	return nil
 }
+
+// errRestartNeeded is the LoginError text when Logout could not reopen a
+// session.
+const errRestartNeeded = "Logging out could not finish. Restart WhatsApp for Linux to log in again."
 
 // forgetSession clears the in-memory state derived from the old account.
 // The caller holds sessGate (no task or avatar fetch runs).
@@ -264,6 +288,11 @@ func (b *Backend) forgetSession() {
 // Self returns the logged-in account (canonical phone-number JID).
 // Performs disk I/O (LID lookup); never call it on the GTK main thread.
 func (b *Backend) Self(ctx context.Context) (model.Profile, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return model.Profile{}, opErr
+	}
+	defer done()
 	if err := ctx.Err(); err != nil {
 		return model.Profile{}, err
 	}
@@ -276,8 +305,9 @@ func (b *Backend) Self(ctx context.Context) (model.Profile, error) {
 
 // ownJID is our canonical phone-number JID ("" when not logged in).
 func (b *Backend) ownJID() string {
-	if b.client() == nil || b.client().DeviceStore() == nil || b.client().DeviceStore().ID == nil {
+	c := b.client()
+	if c == nil || c.DeviceStore() == nil || c.DeviceStore().ID == nil {
 		return ""
 	}
-	return b.canon(b.client().DeviceStore().GetJID()).String()
+	return b.canon(c.DeviceStore().GetJID()).String()
 }

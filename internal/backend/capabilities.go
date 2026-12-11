@@ -16,6 +16,11 @@ var (
 // GroupMembers returns a group's participants as model members (GroupInfo).
 // Performs network I/O; never call it on the GTK main thread.
 func (b *Backend) GroupMembers(ctx context.Context, chatID string) ([]model.Member, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return nil, opErr
+	}
+	defer done()
 	g, err := b.GroupInfo(ctx, chatID)
 	if err != nil {
 		return nil, err
@@ -41,6 +46,11 @@ func modelMembers(ps []GroupParticipant) []model.Member {
 // SetTyping sends "composing" (typing) or "paused" text presence for a chat.
 // Performs network I/O; never call it on the GTK main thread.
 func (b *Backend) SetTyping(ctx context.Context, chatID string, typing bool) error {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
 	state := types.ChatPresencePaused
 	if typing {
 		state = types.ChatPresenceComposing

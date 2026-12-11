@@ -12,6 +12,7 @@ import (
 const (
 	bannerConnecting   = "Connecting…"
 	bannerDisconnected = "Waiting for network…"
+	bannerLoggingOut   = "Logging out…"
 )
 
 // bannerText is the banner text for s ("" = hidden).
@@ -52,8 +53,10 @@ func NewConnBanner() *ConnBanner {
 
 // SetStatus shows the banner for Connecting/Disconnected and hides it for
 // any other status. Main thread.
-func (b *ConnBanner) SetStatus(s model.LoginStatus) {
-	text := bannerText(s)
+func (b *ConnBanner) SetStatus(s model.LoginStatus) { b.Show(bannerText(s)) }
+
+// Show shows text in the banner ("" hides it). Main thread.
+func (b *ConnBanner) Show(text string) {
 	if text != "" {
 		b.label.SetText(text)
 	}
@@ -65,3 +68,19 @@ func (b *ConnBanner) Visible() bool { return b.Root.RevealChild() }
 
 // Text is the banner's current text.
 func (b *ConnBanner) Text() string { return b.label.Text() }
+
+// logoutGuard lets one Logout run at a time (a second activation of
+// app.logout while one runs is ignored).
+type logoutGuard struct{ busy bool }
+
+// begin reports whether a Logout may start now, and marks it running.
+func (g *logoutGuard) begin() bool {
+	if g.busy {
+		return false
+	}
+	g.busy = true
+	return true
+}
+
+// end marks the running Logout finished.
+func (g *logoutGuard) end() { g.busy = false }

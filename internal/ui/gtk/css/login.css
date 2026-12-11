@@ -130,3 +130,9 @@ button.login-retry {
 button.login-retry:hover {
   background-color: #1da851;
 }
+
+/* Terminal state: no code, so no white QR panel around the button. */
+.login-qr.retry {
+  background-color: transparent;
+  box-shadow: none;
+}

@@ -65,73 +65,121 @@ func (b *Backend) emitCall(info voip.Info) {
 // PlaceCall starts a voice call to target (a user JID).
 // Performs network and audio I/O; never call it on the GTK main thread.
 func (b *Backend) PlaceCall(ctx context.Context, target string) error {
-	if b.vp() == nil {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	v := b.vp()
+	if v == nil {
 		return ErrNotReady
 	}
-	return b.vp().Place(ctx, target)
+	return v.Place(ctx, target)
 }
 
 // AnswerCall accepts the ringing incoming call.
 // Performs network and audio I/O; never call it on the GTK main thread.
 func (b *Backend) AnswerCall() error {
-	if b.vp() == nil {
+	done, opErr := b.op0()
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	v := b.vp()
+	if v == nil {
 		return ErrNotReady
 	}
-	return b.vp().Answer()
+	return v.Answer()
 }
 
 // RejectCall declines the ringing incoming call.
 // Performs network I/O; never call it on the GTK main thread.
 func (b *Backend) RejectCall() error {
-	if b.vp() == nil {
+	done, opErr := b.op0()
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	v := b.vp()
+	if v == nil {
 		return ErrNotReady
 	}
-	return b.vp().Reject()
+	return v.Reject()
 }
 
 // HangUp ends the current call (no-op without one).
 // Performs network and audio I/O; never call it on the GTK main thread.
 func (b *Backend) HangUp() error {
-	if b.vp() == nil {
+	v := b.vp()
+	if v == nil {
 		return nil
 	}
-	return b.vp().Hangup()
+	return v.Hangup()
 }
 
 // CurrentCall returns the current call state (State "idle" without one).
 func (b *Backend) CurrentCall() model.Call {
-	if b.vp() == nil {
+	done, opErr := b.op0()
+	if opErr != nil {
 		return model.Call{State: "idle"}
 	}
-	return b.callFrom(b.vp().Info())
+	defer done()
+	v := b.vp()
+	if v == nil {
+		return model.Call{State: "idle"}
+	}
+	return b.callFrom(v.Info())
 }
 
 // AudioDevices lists the capture and playback devices.
 func (b *Backend) AudioDevices() (voip.AudioDevices, error) {
-	if b.vp() == nil {
+	done, opErr := b.op0()
+	if opErr != nil {
+		return voip.AudioDevices{}, opErr
+	}
+	defer done()
+	v := b.vp()
+	if v == nil {
 		return voip.ListAudioDevices()
 	}
-	return b.vp().Devices()
+	return v.Devices()
 }
 
 // SetAudioInput selects the microphone for calls.
 func (b *Backend) SetAudioInput(id string) error {
-	if b.vp() == nil {
+	done, opErr := b.op0()
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	v := b.vp()
+	if v == nil {
 		return ErrNotReady
 	}
-	return b.vp().SetInput(id)
+	return v.SetInput(id)
 }
 
 // SetAudioOutput selects the speaker for calls.
 func (b *Backend) SetAudioOutput(id string) error {
-	if b.vp() == nil {
+	done, opErr := b.op0()
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	v := b.vp()
+	if v == nil {
 		return ErrNotReady
 	}
-	return b.vp().SetOutput(id)
+	return v.SetOutput(id)
 }
 
 // CallHistory returns recorded calls, newest first ("" = all chats).
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) CallHistory(chatID string, limit int) ([]store.Call, error) {
+	done, opErr := b.op0()
+	if opErr != nil {
+		return nil, opErr
+	}
+	defer done()
 	return b.st().Calls(chatID, limit)
 }

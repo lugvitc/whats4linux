@@ -16,7 +16,11 @@ func TestLoginViewStates(t *testing.T) {
 	retries := 0
 	l.OnRetry = func() { retries++ }
 
+	qrArea := func() bool { return l.caption.IsVisible() && !l.qrBox.HasCSSClass("retry") }
 	// Waiting for the first code: the spinner runs.
+	if !qrArea() {
+		t.Fatal("QR panel hidden while waiting")
+	}
 	if l.stack.VisibleChildName() != qrPageSpinner || !l.spinner.Spinning() {
 		t.Fatal("initial state is not waiting")
 	}
@@ -32,7 +36,7 @@ func TestLoginViewStates(t *testing.T) {
 	}{{model.LoginTimeout, loginExpired}, {model.LoginError, loginFailed}} {
 		l.SetStatus(c.s)
 		if l.stack.VisibleChildName() != qrPageRetry || l.spinner.Spinning() || l.status.Text() != c.msg ||
-			!l.status.HasCSSClass("failed") || l.retry.Label() != loginRetryLabel {
+			!l.status.HasCSSClass("failed") || l.retry.Label() != loginRetryLabel || qrArea() {
 			t.Fatalf("%s: page %q spinning %v status %q", c.s, l.stack.VisibleChildName(), l.spinner.Spinning(), l.status.Text())
 		}
 		// Connection states never touch the login view.
@@ -45,13 +49,25 @@ func TestLoginViewStates(t *testing.T) {
 		before := retries
 		l.retry.Emit("clicked")
 		if retries != before+1 || l.stack.VisibleChildName() != qrPageSpinner || !l.spinner.Spinning() || l.status.Text() != "" ||
-			l.status.HasCSSClass("failed") {
+			l.status.HasCSSClass("failed") || !qrArea() {
 			t.Fatalf("%s retry: retries %d page %q spinning %v", c.s, retries, l.stack.VisibleChildName(), l.spinner.Spinning())
 		}
 		l.SetStatus(model.LoginQR)
 		if l.status.Text() != loginWaitingScan {
 			t.Fatalf("qr status %q", l.status.Text())
 		}
+	}
+
+	// A specific reason (ban, outdated, restart needed) is shown and a
+	// generic error after it does not replace it.
+	l.SetError("banned for a while.")
+	l.SetStatus(model.LoginError)
+	if l.status.Text() != "banned for a while." || l.stack.VisibleChildName() != qrPageRetry || qrArea() {
+		t.Fatalf("specific error %q page %q", l.status.Text(), l.stack.VisibleChildName())
+	}
+	l.SetQR("2@after-error")
+	if !qrArea() || l.status.Text() != loginWaitingScan {
+		t.Fatal("QR panel not back with a new code")
 	}
 
 	// Logged in: the spinner stops; a late QR status keeps "Logged in".
@@ -100,5 +116,13 @@ func TestConnBanner(t *testing.T) {
 	b.SetStatus(model.LoginConnected)
 	if b.Visible() {
 		t.Fatal("banner kept once connected")
+	}
+	b.Show(bannerLoggingOut)
+	if !b.Visible() || b.Text() != bannerLoggingOut {
+		t.Fatal("logging out not shown")
+	}
+	b.Show("")
+	if b.Visible() {
+		t.Fatal("banner kept after Show(\"\")")
 	}
 }

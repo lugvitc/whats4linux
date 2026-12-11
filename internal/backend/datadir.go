@@ -83,6 +83,10 @@ func sessionDSN(path string) string {
 // store-owned images/ and avatars/, backend-owned thumbs/ and media/.
 // Others in the cache directory (the UI's assets/, a fake backend's fake/)
 // are app files and stay.
+//
+// Logout deletes only these: a new cache directory with account data MUST
+// be added here, or it survives a logout into the next account.
+// TestAccountCacheDirsCoverEveryWriter fails when one is missing.
 var accountCacheDirs = []string{"images", "avatars", thumbsDir, mediaDir}
 
 // accountDBPrefixes match the databases and their SQLite companions

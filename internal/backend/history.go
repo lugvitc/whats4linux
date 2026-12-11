@@ -55,7 +55,8 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 			b.log.Warnf("history: chat name %s: %v", chatJID, err)
 		}
 	}
-	if b.client() == nil {
+	wc := b.client()
+	if wc == nil {
 		return 0
 	}
 	// Two passes: a batch is not ordered, and an edit, revoke, reaction or
@@ -68,7 +69,7 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 		if web == nil {
 			continue
 		}
-		evt, err := b.client().ParseWebMessage(chatJID, web)
+		evt, err := wc.ParseWebMessage(chatJID, web)
 		if err != nil || evt.Message == nil {
 			continue
 		}
