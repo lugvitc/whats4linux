@@ -114,10 +114,12 @@ func TestChatViewGTK(t *testing.T) {
 		if r.Kind != view.RowMessage {
 			continue
 		}
-		if w.edited.Visible() != r.Msg.Edited || w.forwarded.Visible() != r.Msg.Forwarded ||
+		// A deleted message shows neither mark.
+		edited, fwd := r.Msg.Edited && !r.Msg.Deleted, r.Msg.Forwarded && !r.Msg.Deleted
+		if w.edited.Visible() != edited || w.forwarded.Visible() != fwd ||
 			w.ticks.Visible() != r.Msg.FromMe || w.sender.Visible() {
 			t.Fatalf("row %s: edited %v/%v forwarded %v/%v ticks %v/%v sender %v", key,
-				w.edited.Visible(), r.Msg.Edited, w.forwarded.Visible(), r.Msg.Forwarded,
+				w.edited.Visible(), edited, w.forwarded.Visible(), fwd,
 				w.ticks.Visible(), r.Msg.FromMe, w.sender.Visible())
 		}
 	}

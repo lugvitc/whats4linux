@@ -42,7 +42,7 @@ func PreviewText(c model.Chat) string {
 
 // BubbleText is the text shown inside a message bubble.
 func BubbleText(m model.Message) string {
-	if m.Kind == model.KindText {
+	if m = asDisplayed(m); m.Kind == model.KindText {
 		return m.Text
 	}
 	ph := Placeholder(m.Kind, m.FileName)
@@ -50,4 +50,14 @@ func BubbleText(m model.Message) string {
 		return ph + "\n" + m.Text
 	}
 	return ph
+}
+
+// asDisplayed returns m as it renders: a revoked message (Deleted, or
+// KindDeleted) is KindDeleted with no text, file name or entities, so the
+// two flags are one representation for the UI.
+func asDisplayed(m model.Message) model.Message {
+	if m.Deleted || m.Kind == model.KindDeleted {
+		m.Kind, m.Deleted, m.Text, m.FileName, m.Entities = model.KindDeleted, true, "", "", nil
+	}
+	return m
 }

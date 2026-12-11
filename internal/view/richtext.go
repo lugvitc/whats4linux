@@ -306,6 +306,7 @@ func PreviewRich(c model.Chat) (string, []AttrSpan) {
 // kinds the first phLen bytes are the placeholder line ("📷 Photo"), which
 // the UI renders muted; the caption (if any) follows after a newline.
 func BubbleRich(m model.Message) (text string, spans []AttrSpan, phLen int) {
+	m = asDisplayed(m)
 	body, spans := RichText(m.Text, m.Entities)
 	if m.Kind == model.KindText {
 		return body, spans, 0
