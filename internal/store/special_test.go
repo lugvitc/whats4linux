@@ -124,3 +124,27 @@ func TestShouldSkipMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestBusinessMessageFormatting(t *testing.T) {
+	body := "*Offer*\nhttps://example.com/deal?a=1&b=2\n<script>alert(1)</script>"
+	for name, msg := range map[string]*waE2E.Message{
+		"buttons":  {ButtonsMessage: &waE2E.ButtonsMessage{ContentText: proto.String(body)}},
+		"list":     {ListMessage: &waE2E.ListMessage{Title: proto.String("Offers"), Description: proto.String(body)}},
+		"template": {TemplateMessage: &waE2E.TemplateMessage{HydratedTemplate: &waE2E.TemplateMessage_HydratedFourRowTemplate{HydratedContentText: proto.String(body)}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, ok := DescribeSpecialMessage(msg)
+			if !ok {
+				t.Fatal("business message not recognized")
+			}
+			for _, want := range []string{"<b>Offer</b>", `href="https://example.com/deal?a=1&amp;b=2"`, "&lt;script&gt;"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("missing %q in %s", want, out)
+				}
+			}
+			if strings.Contains(out, "<script>") {
+				t.Fatal("message HTML was not escaped")
+			}
+		})
+	}
+}

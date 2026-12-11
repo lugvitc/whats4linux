@@ -47,6 +47,24 @@ interface HeaderProps {
   avatar?: string
 }
 
+const StickerPreviewIcon = () => (
+  <svg
+    viewBox="0 0 24 24"
+    height="20"
+    width="16"
+    preserveAspectRatio="xMidYMid meet"
+    fill="currentColor"
+    aria-hidden="true"
+  >
+    <path
+      fill="currentColor"
+      fillRule="evenodd"
+      d="M12 22a6.97 6.97 0 0 0 4.82-2.02l3.03-3A7.27 7.27 0 0 0 22 11.8V9.27A7.27 7.27 0 0 0 14.73 2H9.27A7.27 7.27 0 0 0 2 9.27v5.46A7.27 7.27 0 0 0 9.27 22H12ZM9.27 4h5.46A5.27 5.27 0 0 1 20 9.08h-.01v2.04c0 .5-.4.91-.9.91h-2.27A4.81 4.81 0 0 0 12 16.85l.02 2.26a.9.9 0 0 1-.68.88H9.27A5.27 5.27 0 0 1 4 14.73V9.27A5.27 5.27 0 0 1 9.27 4Zm4.7 15.55c.03-.14.04-.29.04-.44l-.02-2.26a2.8 2.8 0 0 1 2.82-2.83l2.26.01c.16 0 .3-.01.46-.03-.26.57-.63 1.1-1.09 1.56l-3.03 3c-.42.42-.9.75-1.44 1Z"
+      clipRule="evenodd"
+    />
+  </svg>
+)
+
 const Header = ({ onOpenSettings, avatar }: HeaderProps) => (
   <div className="h-16 bg-light-secondary dark:bg-dark-bg flex items-center justify-between px-4 border-b border-gray-200 dark:border-white/5">
     <h1 className="text-xl font-bold text-light-text dark:text-white">WhatsApp</h1>
@@ -311,14 +329,20 @@ const ChatListItemContent = memo(
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <div className="flex-1 text-sm text-gray-500 dark:text-[#8696a0] truncate [&_p]:inline [&_p]:m-0 ">
+            <div className="flex-1 min-w-0 text-sm text-gray-500 dark:text-[#8696a0] truncate">
               {chat.sender && chat.type === "group" && (
                 <span className="mr-1">{chat.sender}: </span>
               )}
-              <span
-                className="[&_br]:hidden no-formatting"
-                dangerouslySetInnerHTML={{ __html: chat.subtitle }}
-              />
+              <span className="no-formatting">
+                {chat.subtitle === "Sticker" ? (
+                  <span className="inline-flex items-center gap-1">
+                    <StickerPreviewIcon />
+                    Sticker
+                  </span>
+                ) : (
+                  chat.subtitle
+                )}
+              </span>
             </div>
             {chat.pinned && <PinIcon className="shrink-0 text-gray-400 dark:text-[#8696a0]" />}
             {chat.unreadCount ? (
@@ -458,7 +482,7 @@ export function ChatListScreen({ onOpenSettings }: ChatListScreenProps) {
   )
 
   const handleOpenGroupFromCommunity = useCallback(
-    (jid: string, name: string, avatar?: string) => {
+    (jid: string, name: string, avatar?: string, isAnnouncement = false) => {
       if (selectedCommunity) {
         setCommunityReturn(selectedCommunity)
       }
@@ -469,6 +493,10 @@ export function ChatListScreen({ onOpenSettings }: ChatListScreenProps) {
         subtitle: "",
         type: "group",
         avatar,
+        isDefaultSubGroup: isAnnouncement,
+        communityJid: selectedCommunity?.jid,
+        communityName: selectedCommunity?.name,
+        isCommunityGroup: Boolean(selectedCommunity),
       }
       selectChat(chat)
       clearUnreadCount(jid)
@@ -507,6 +535,7 @@ export function ChatListScreen({ onOpenSettings }: ChatListScreenProps) {
             communityName: c.parent_name || undefined,
             isCommunityGroup: Boolean(c.is_community_group && c.parent_jid),
             isCommunityParent: Boolean(c.is_community_parent),
+            isDefaultSubGroup: Boolean(c.is_default_sub_group),
           }
         }),
       )
@@ -925,6 +954,9 @@ export function ChatListScreen({ onOpenSettings }: ChatListScreenProps) {
               chatId={selectedChatId}
               chatName={selectedChatName}
               chatAvatar={selectedChatAvatar}
+              initialAnnouncement={Boolean(
+                useChatStore.getState().chatsById.get(selectedChatId)?.isDefaultSubGroup,
+              )}
               onBack={handleBack}
             />
           ) : selectedCommunity ? (

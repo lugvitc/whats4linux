@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from "rea
 import { store } from "../../../wailsjs/go/models"
 import {
   DownloadImageToFile,
+  DownloadMediaToFile,
   GetCachedAvatar,
   SendReaction,
   SetMessagePinned,
@@ -10,6 +11,7 @@ import { MediaContent } from "./MediaContent"
 import { QuotedMessage } from "./QuotedMessage"
 import { ReactionBubble, ReactionDetails } from "./Reactions"
 import { LinkPreview } from "./LinkPreview"
+import { BusinessCard } from "./BusinessCard"
 import { PollCard } from "./PollCard"
 import clsx from "clsx"
 import { MessageMenu } from "./MessageMenu"
@@ -28,9 +30,13 @@ import { LRUCache } from "../../lib/lruCache"
 const EmojiPicker = lazy(() => import("./EmojiPickerLazy"))
 
 interface MessageItemProps {
+  announcement?: boolean
+  canReply?: boolean
+  canReact?: boolean
   message: store.DecodedMessage
   chatId: string
   firstInGroup?: boolean
+  lastInGroup?: boolean
   pinnedIds?: Set<string>
   sentMediaCache: React.MutableRefObject<Map<string, string>>
   onReply?: (message: store.DecodedMessage) => void
@@ -113,7 +119,11 @@ function ReadMoreText({ html, className }: { html: string; className?: string })
 export function MessageItem({
   message,
   chatId,
+  announcement = false,
+  canReply = true,
+  canReact = true,
   firstInGroup = true,
+  lastInGroup = true,
   pinnedIds,
   sentMediaCache,
   onReply,
@@ -142,6 +152,7 @@ export function MessageItem({
   const [showReactionPicker, setShowReactionPicker] = useState(false)
   const [showReactionDetails, setShowReactionDetails] = useState(false)
   const [textExpanded, setTextExpanded] = useState(false)
+  const [downloadError, setDownloadError] = useState("")
   const reactionPillRef = useRef<HTMLDivElement>(null)
   const reactionPickerRef = useRef<HTMLDivElement>(null)
   // Derived directly from the message; no state/effect needed (a state+effect
@@ -157,10 +168,23 @@ export function MessageItem({
   const handleImageDownload = async () => {
     try {
       await DownloadImageToFile(message.Info.ID)
-    } catch (e) {}
+    } catch (e) {
+      setDownloadError(String(e))
+    }
   }
 
-  const handleReply = () => onReply?.(message)
+  const handleMediaDownload = async () => {
+    try {
+      setDownloadError("")
+      await DownloadMediaToFile(message.Info.ID)
+    } catch (e) {
+      setDownloadError(String(e))
+    }
+  }
+
+  const handleReply = () => {
+    if (canReply) onReply?.(message)
+  }
 
   const handleCopy = () => {
     const textToCopy = content?.conversation || content?.extendedTextMessage?.text || ""
@@ -171,7 +195,9 @@ export function MessageItem({
     }
   }
 
-  const handleReact = () => setShowReactionPicker(v => !v)
+  const handleReact = () => {
+    if (canReact) setShowReactionPicker(v => !v)
+  }
 
   const myReaction = (reactions as any[]).find(r => isMe(r.sender_id))?.emoji as string | undefined
 
@@ -181,8 +207,10 @@ export function MessageItem({
     // For our own messages the reaction key's sender is us (empty -> backend
     // fills in own JID); for received messages it's the original sender.
     const senderJID = isFromMe ? "" : message.Info.Sender
-    SendReaction(chatId, senderJID, message.Info.ID, finalEmoji).catch(() => {})
-    addReactionToMessage(chatId, message.Info.ID, finalEmoji, "me")
+    if (!canReact) return
+    SendReaction(chatId, senderJID, message.Info.ID, finalEmoji)
+      .then(() => addReactionToMessage(chatId, message.Info.ID, finalEmoji, "me"))
+      .catch(err => console.error("Reaction failed:", err))
     setShowReactionPicker(false)
   }
 
@@ -269,6 +297,47 @@ export function MessageItem({
   )
 
   const renderContent = () => {
+    if (message.business)
+      return (
+        <div>
+          {content?.imageMessage && (
+            <MediaContent
+              message={message}
+              type="image"
+              chatId={chatId}
+              sentMediaCache={sentMediaCache}
+              onDownload={handleImageDownload}
+            />
+          )}
+          {content?.videoMessage && (
+            <MediaContent
+              message={message}
+              type="video"
+              chatId={chatId}
+              sentMediaCache={sentMediaCache}
+            />
+          )}
+          {content?.documentMessage && (
+            <button type="button" onClick={handleMediaDownload} className="underline py-2">
+              Download {content.documentMessage.fileName || "document"}
+            </button>
+          )}
+          {downloadError && (
+            <div role="alert" className="text-xs text-red-500">
+              {downloadError}
+            </div>
+          )}
+          <BusinessCard
+            card={message.business}
+            chatId={chatId}
+            messageId={message.Info.ID}
+            fromMe={message.Info.IsFromMe}
+            canReply={Boolean(canReply)}
+          />
+          <div className="mt-2 flex justify-end">{timeMeta(false)}</div>
+        </div>
+      )
+
     if (!content) return <span className="italic opacity-50">Empty Message</span>
     else if (content.conversation || content.extendedTextMessage?.text) {
       // Structured poll data supersedes the static HTML card so polls can be
@@ -298,13 +367,22 @@ export function MessageItem({
       const long = !emojiOnly && !isPoll && isLongText(htmlContent)
       return (
         <>
+          {htmlContent.includes('class="msg-link"') && (
+            <LinkPreview messageId={message.Info.ID} preview={message.link_preview ?? null} />
+          )}
           <div className={clsx("flow-root", emojiOnly && "text-[32px] leading-10")}>
             {long && !textExpanded ? (
               <div className="line-clamp-6">
-                <span dangerouslySetInnerHTML={{ __html: htmlContent }} />
+                <div
+                  className="message-text-content"
+                  dangerouslySetInnerHTML={{ __html: htmlContent }}
+                />
               </div>
             ) : (
-              <span dangerouslySetInnerHTML={{ __html: htmlContent }} />
+              <div
+                className="message-text-content"
+                dangerouslySetInnerHTML={{ __html: htmlContent }}
+              />
             )}
             {long && !textExpanded ? (
               <div className="mt-2 flex items-center justify-between gap-2">
@@ -330,9 +408,6 @@ export function MessageItem({
               </>
             )}
           </div>
-          {htmlContent.includes('class="msg-link"') && (
-            <LinkPreview messageId={message.Info.ID} preview={message.link_preview ?? null} />
-          )}
         </>
       )
     } else if (content.imageMessage)
@@ -430,8 +505,8 @@ export function MessageItem({
     <>
       <div
         className={clsx(
-          "flex group",
-          isFromMe ? "justify-end" : "justify-start",
+          "flex group w-full",
+          announcement ? "justify-center" : isFromMe ? "justify-end" : "justify-start",
           // Reserve room for the reaction pill overhanging the bubble bottom.
           reactions.length > 0 && "mb-3",
           {
@@ -443,7 +518,7 @@ export function MessageItem({
         )}
       >
         {/* Click zone left of the sent message */}
-        {isFromMe && (
+        {isFromMe && !announcement && (
           <div
             className="flex-1 w-12 shrink-0 cursor-default"
             onDoubleClick={e => {
@@ -454,7 +529,8 @@ export function MessageItem({
         )}
         {/* Sender avatar column (group chats, received): avatar on the first
             message of a run, an equally wide spacer on the rest. */}
-        {!isFromMe &&
+        {!announcement &&
+          !isFromMe &&
           isGroup &&
           (firstInGroup ? (
             <SenderAvatar jid={message.Info.Sender} />
@@ -462,10 +538,15 @@ export function MessageItem({
             <div className="w-7 ml-3 shrink-0" />
           ))}
         <div
+          style={announcement ? { marginInline: "auto" } : undefined}
           className={clsx(
             "max-w-[85%] lg:max-w-[65%] rounded-xl px-2 pt-1 pb-1.5 relative min-w-0",
-            isTextContent && "pr-7",
-            !isFromMe && isGroup ? "ml-2 mr-5" : "mx-5",
+            isTextContent && !message.business && "pr-7",
+            announcement
+              ? "mx-auto w-fit max-w-[85%] lg:max-w-[65%]"
+              : !isFromMe && isGroup
+                ? "ml-2 mr-5"
+                : "mx-5",
             {
               "w-min": hasMedia,
               "bg-transparent shadow-none": isSticker,
@@ -473,6 +554,8 @@ export function MessageItem({
               // bubble of a run.
               "rounded-tl-sm": firstInGroup && !isFromMe && !isSticker,
               "rounded-tr-sm": firstInGroup && isFromMe && !isSticker,
+              "rounded-bl-sm": lastInGroup && !isFromMe && !isSticker,
+              "rounded-br-sm": lastInGroup && isFromMe && !isSticker,
 
               // SENT
               "bg-sent-bubble-bg dark:bg-sent-bubble-dark-bg text-(--color-sent-bubble-text) dark:text-(--color-sent-bubble-dark-text)":
@@ -485,16 +568,18 @@ export function MessageItem({
           )}
         >
           {/* Hover reaction trigger just outside the bubble (WhatsApp-style). */}
-          <button
-            onClick={() => setShowReactionPicker(v => !v)}
-            title="React"
-            className={clsx(
-              "absolute bottom-1 z-20 rounded-full bg-white p-1 text-sm leading-none opacity-0 shadow transition-opacity group-hover:opacity-100 dark:bg-dark-tertiary",
-              isFromMe ? "-left-9" : "-right-9",
-            )}
-          >
-            🙂
-          </button>
+          {canReact && (
+            <button
+              onClick={handleReact}
+              title="React"
+              className={clsx(
+                "absolute bottom-1 z-20 rounded-full bg-white p-1 text-sm leading-none opacity-0 shadow transition-opacity group-hover:opacity-100 dark:bg-dark-tertiary",
+                isFromMe ? "-left-9" : "-right-9",
+              )}
+            >
+              🙂
+            </button>
+          )}
 
           {showReactionPicker && (
             <div
@@ -518,12 +603,22 @@ export function MessageItem({
             isFromMe={isFromMe}
             isPinned={isPinned}
             onPin={handlePin}
-            onReply={handleReply}
+            onReply={canReply ? handleReply : undefined}
             onCopy={handleCopy}
-            onReact={handleReact}
+            onReact={canReact ? handleReact : undefined}
           />
 
-          {!isFromMe && chatId.endsWith("@g.us") && firstInGroup && (
+          {announcement && !isFromMe && (
+            <div className="flex items-center gap-2 border-b border-black/5 dark:border-white/10 pb-2 mb-2">
+              <SenderAvatar jid={message.Info.Sender} />
+              <div className="min-w-0">
+                <div className="truncate text-xs font-semibold" style={{ color: senderColor }}>
+                  {senderName}
+                </div>
+              </div>
+            </div>
+          )}
+          {!announcement && !isFromMe && chatId.endsWith("@g.us") && firstInGroup && (
             <div className="flex items-baseline justify-between gap-4 mb-0.5 pt-0.5">
               <span className="text-[11px] font-semibold truncate" style={{ color: senderColor }}>
                 {senderName}
@@ -547,7 +642,9 @@ export function MessageItem({
             <QuotedMessage contextInfo={contextInfo} onQuotedClick={onQuotedClick} />
           )}
           <div className="text-sm wrap-break-words whitespace-pre-wrap">{renderContent()}</div>
-          {!isTextContent && <div className="mt-1 flex justify-end">{timeMeta(false)}</div>}
+          {!isTextContent && !message.business && (
+            <div className="mt-1 flex justify-end">{timeMeta(false)}</div>
+          )}
 
           {/* Reactions */}
           {reactions.length > 0 && (
@@ -577,7 +674,7 @@ export function MessageItem({
         </div>
 
         {/* Click zone on right for received message */}
-        {!isFromMe && (
+        {!isFromMe && !announcement && (
           <div
             className="flex-1 w-12 shrink-0 cursor-default"
             onDoubleClick={e => {

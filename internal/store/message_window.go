@@ -31,7 +31,7 @@ func (ms *MessageStore) GetMessageWindow(chatJID, messageID string, radius int) 
 	if err != nil {
 		return nil, err
 	}
-	older, err := ms.decodeMessagePage(olderRows, radius+1)
+	older, err := ms.decodeMessagePage(chatJID, olderRows, radius+1)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func (ms *MessageStore) GetDecodedMessagesAfter(chatJID string, afterTimestamp i
 	if err != nil {
 		return nil, false, err
 	}
-	messages, err := ms.decodeMessagePage(rows, limit+1)
+	messages, err := ms.decodeMessagePage(chatJID, rows, limit+1)
 	if err != nil {
 		return nil, false, err
 	}

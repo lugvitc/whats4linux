@@ -13,6 +13,9 @@ function isSep(r: RowItem): r is DateSeparatorEntry {
 }
 
 interface MessageListProps {
+  announcement?: boolean
+  canReply?: boolean
+  canReact?: boolean
   chatId: string
   messages: store.DecodedMessage[]
   firstItemIndex: number
@@ -89,6 +92,9 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
     initialMessageId,
     historyWindow,
     highlightedMessageId,
+    announcement,
+    canReply,
+    canReact,
   },
   ref,
 ) {
@@ -240,29 +246,38 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
         if (isSep(row)) return <DateSeparator label={row.label} />
 
         const msg = row as store.DecodedMessage
-        // Find the previous *message* skipping separators.
-        let prev: store.DecodedMessage | undefined
-        for (let p = idx - 1; p >= 0; p--) {
-          const c = rows[p]
-          if (!isSep(c)) {
-            prev = c as store.DecodedMessage
-            break
-          }
-        }
+        const rowIndex = idx - firstItemIndex
+        // A date divider starts a fresh visual group even when the same sender
+        // has messages on both sides of midnight.
+        const prevRow = rowIndex > 0 ? rows[rowIndex - 1] : undefined
+        const nextRow = rowIndex + 1 < rows.length ? rows[rowIndex + 1] : undefined
+        const prev = prevRow && !isSep(prevRow) ? prevRow : undefined
+        const next = nextRow && !isSep(nextRow) ? nextRow : undefined
         const firstInGroup =
           !prev ||
           prev.Info?.IsFromMe !== msg.Info?.IsFromMe ||
           prev.Info?.Sender !== msg.Info?.Sender
+        const lastInGroup =
+          !next ||
+          next.Info?.IsFromMe !== msg.Info?.IsFromMe ||
+          next.Info?.Sender !== msg.Info?.Sender
 
         return (
-          <div data-message-id={msg.Info?.ID} className={firstInGroup ? "pt-2 pb-px" : "py-px"}>
+          <div
+            data-message-id={msg.Info?.ID}
+            className={firstInGroup ? "w-full pt-2 pb-px" : "w-full py-px"}
+          >
             <MemoizedMessageItem
               message={msg}
               chatId={chatId}
               firstInGroup={firstInGroup}
+              lastInGroup={lastInGroup}
               pinnedIds={pinnedIds}
               sentMediaCache={sentMediaCache}
               onReply={onReply}
+              announcement={announcement}
+              canReply={canReply}
+              canReact={canReact}
               onQuotedClick={onQuotedClick}
               highlightedMessageId={highlightedMessageId}
             />

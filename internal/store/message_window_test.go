@@ -1,12 +1,8 @@
 package store
 
 import (
-	"database/sql"
 	"fmt"
 	"testing"
-
-	"github.com/lugvitc/whats4linux/internal/misc"
-	"github.com/lugvitc/whats4linux/internal/query"
 )
 
 func TestMessagesAfterUsesTimestampAndIDCursor(t *testing.T) {
@@ -38,38 +34,11 @@ func TestMessagesAfterUsesTimestampAndIDCursor(t *testing.T) {
 }
 
 func TestMessageWindowLoadsTargetWithoutPagingFromLatest(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	for _, statement := range []string{
-		query.CreateMessagesTable,
-		query.CreateMessageMediaTable,
-		query.CreateLinkPreviewsTable,
-		query.CreateReactionsTable,
-		query.CreatePollsTable,
-		query.CreatePollVotesTable,
-	} {
-		if _, err := db.Exec(statement); err != nil {
-			t.Fatal(err)
-		}
-	}
+	ms := newTestMessageStore(t)
 	for i := 0; i < 200; i++ {
 		id := fmt.Sprintf("id-%03d", i)
-		if _, err := db.Exec(`INSERT INTO messages (message_id, chat_jid, sender_jid, timestamp, is_from_me, text) VALUES (?, 'chat', 'sender', 100, 0, ?)`, id, id); err != nil {
-			t.Fatal(err)
-		}
+		insertTestMessage(t, ms, id, "chat", 100, "")
 	}
-	ms := &MessageStore{
-		db:            db,
-		writeCh:       make(chan writeRequest, 1),
-		writerDone:    make(chan struct{}),
-		reactionCache: misc.NewNMap[string, string, []string](),
-	}
-	go ms.runWriter()
-	defer ms.Close()
-
 	window, err := ms.GetMessageWindow("chat", "id-100", 25)
 	if err != nil {
 		t.Fatal(err)

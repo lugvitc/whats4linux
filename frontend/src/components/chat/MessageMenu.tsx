@@ -136,13 +136,15 @@ export function MessageMenu({
               animation: isClosing ? "menuFadeOut 0.15s ease-in" : "menuFadeIn 0.15s ease-out",
             }}
           >
-            <button
-              onClick={() => handleMenuItemClick(onReply)}
-              className="rounded-xl w-full px-4 py-2.5 text-left flex items-center gap-3 hover:bg-gray-100 dark:hover:bg-dark-tertiary transition-colors text-gray-800 dark:text-gray-200 text-sm"
-            >
-              <ReplyIcon />
-              <span>Reply</span>
-            </button>
+            {onReply && (
+              <button
+                onClick={() => handleMenuItemClick(onReply)}
+                className="rounded-xl w-full px-4 py-2.5 text-left flex items-center gap-3 hover:bg-gray-100 dark:hover:bg-dark-tertiary transition-colors text-gray-800 dark:text-gray-200 text-sm"
+              >
+                <ReplyIcon />
+                <span>Reply</span>
+              </button>
+            )}
 
             <button
               onClick={() => handleMenuItemClick(onCopy)}
@@ -152,13 +154,15 @@ export function MessageMenu({
               <span>Copy</span>
             </button>
 
-            <button
-              onClick={() => handleMenuItemClick(onReact)}
-              className="rounded-xl w-full px-4 py-2.5 text-left flex items-center gap-3 hover:bg-gray-100 dark:hover:bg-dark-tertiary transition-colors text-gray-800 dark:text-gray-200 text-sm"
-            >
-              <ReactIcon />
-              <span>React</span>
-            </button>
+            {onReact && (
+              <button
+                onClick={() => handleMenuItemClick(onReact)}
+                className="rounded-xl w-full px-4 py-2.5 text-left flex items-center gap-3 hover:bg-gray-100 dark:hover:bg-dark-tertiary transition-colors text-gray-800 dark:text-gray-200 text-sm"
+              >
+                <ReactIcon />
+                <span>React</span>
+              </button>
+            )}
 
             {onPin && (
               <button

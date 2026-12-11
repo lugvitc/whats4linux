@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"log"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/markdown"
 	"github.com/lugvitc/whats4linux/internal/misc"
 	"github.com/lugvitc/whats4linux/internal/query"
 	mtypes "github.com/lugvitc/whats4linux/internal/types"
@@ -20,6 +22,7 @@ import (
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
 )
 
 type Reaction struct {
@@ -49,6 +52,7 @@ type ChatMessage struct {
 
 // DecodedMessage represents a message from messages.db with decoded fields
 type DecodedMessage struct {
+	Business         *BusinessMessage    `json:"business,omitempty"`
 	Type             mtypes.MediaType    `json:"type"`
 	ReplyToMessageID string              `json:"reply_to_message_id"`
 	Edited           bool                `json:"edited"`
@@ -180,6 +184,9 @@ func NewMessageStore() (*MessageStore, error) {
 		}
 		_, err = tx.Exec(query.CreateMessageMediaTable)
 		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS business_messages (message_id TEXT PRIMARY KEY REFERENCES messages(message_id) ON DELETE CASCADE, chat_jid TEXT NOT NULL, payload BLOB NOT NULL)`); err != nil {
 			return err
 		}
 		// Migrate pre-existing tables: add gif_playback / thumbnail if missing.
@@ -377,6 +384,10 @@ func UnwrapMessage(m *waE2E.Message) *waE2E.Message {
 			m = m.GetDeviceSentMessage().GetMessage()
 		case m.GetDocumentWithCaptionMessage().GetMessage() != nil:
 			m = m.GetDocumentWithCaptionMessage().GetMessage()
+		case m.GetGroupMentionedMessage().GetMessage() != nil:
+			m = m.GetGroupMentionedMessage().GetMessage()
+		case m.GetAssociatedChildMessage().GetMessage() != nil:
+			m = m.GetAssociatedChildMessage().GetMessage()
 		default:
 			return m
 		}
@@ -386,6 +397,9 @@ func UnwrapMessage(m *waE2E.Message) *waE2E.Message {
 
 // ExtractMessageText extracts a text representation from a WhatsApp message
 func ExtractMessageText(msg *waE2E.Message) string {
+	if msg == nil {
+		return ""
+	}
 	if msg.GetConversation() != "" {
 		return msg.GetConversation()
 	} else if msg.GetExtendedTextMessage() != nil {
@@ -393,15 +407,15 @@ func ExtractMessageText(msg *waE2E.Message) string {
 	} else {
 		switch {
 		case msg.GetImageMessage() != nil:
-			return "image"
+			return chatListMediaPreview(mtypes.MediaTypeImage, "", false, msg.GetImageMessage().GetCaption())
 		case msg.GetVideoMessage() != nil:
-			return "video"
+			return chatListMediaPreview(mtypes.MediaTypeVideo, "", msg.GetVideoMessage().GetGifPlayback(), msg.GetVideoMessage().GetCaption())
 		case msg.GetAudioMessage() != nil:
-			return "audio"
+			return chatListMediaPreview(mtypes.MediaTypeAudio, "", false, "")
 		case msg.GetDocumentMessage() != nil:
-			return "document"
+			return chatListMediaPreview(mtypes.MediaTypeDocument, msg.GetDocumentMessage().GetFileName(), false, msg.GetDocumentMessage().GetCaption())
 		case msg.GetStickerMessage() != nil:
-			return "sticker"
+			return chatListMediaPreview(mtypes.MediaTypeSticker, "", false, "")
 		default:
 			if preview, ok := SpecialPreview(msg); ok {
 				return preview
@@ -568,7 +582,7 @@ func (ms *MessageStore) ProcessMessageEvent(ctx context.Context, sd store.LIDSto
 			return ""
 		}
 
-		err := ms.UpdateMessageContent(targetID, newContent, parsedHTML)
+		err := ms.UpdateMessageContent(targetID, msg.Info.Chat.String(), msg.Info.Sender.String(), newContent, parsedHTML)
 		if err != nil {
 			log.Println("Failed to update edited message:", err)
 			return ""
@@ -606,13 +620,7 @@ func (ms *MessageStore) ProcessMessageEvent(ctx context.Context, sd store.LIDSto
 		return ""
 	}
 
-	// Update chatListMap with the new latest message
-	var messageText string
-	if parsedHTML != "" {
-		messageText = ChatListPreview(parsedHTML)
-	} else {
-		messageText = ExtractMessageText(msg.Message)
-	}
+	messageText := ChatListMessagePreview(parsedHTML, msg.Message)
 	sender := msg.Info.PushName
 	if sender == "" && msg.Info.Sender.User != "" {
 		sender = msg.Info.Sender.User
@@ -714,16 +722,20 @@ func (ms *MessageStore) InsertMessage(info *types.MessageInfo, msg *waE2E.Messag
 
 	// gifPlayback marks a video that should loop like a GIF. GetVideoMessage is
 	// nil-safe and returns false for non-video messages.
-	gifPlayback := msg.GetVideoMessage().GetGifPlayback()
+	mediaMessage := msg
+	if media := businessMedia(msg); media != nil {
+		mediaMessage = media
+	}
+	gifPlayback := mediaMessage.GetVideoMessage().GetGifPlayback()
 
 	// Embedded preview thumbnail (WhatsApp ships a small JPEG in the message) so
 	// videos show a preview + play button in the list without downloading them.
 	var thumbnail []byte
-	if v := msg.GetVideoMessage(); v != nil {
+	if v := mediaMessage.GetVideoMessage(); v != nil {
 		thumbnail = v.GetJPEGThumbnail()
 	} else if p := msg.GetPtvMessage(); p != nil {
 		thumbnail = p.GetJPEGThumbnail()
-	} else if i := msg.GetImageMessage(); i != nil {
+	} else if i := mediaMessage.GetImageMessage(); i != nil {
 		thumbnail = i.GetJPEGThumbnail()
 	}
 
@@ -748,6 +760,21 @@ func (ms *MessageStore) InsertMessage(info *types.MessageInfo, msg *waE2E.Messag
 		text = parsedHTML
 	}
 
+	business := DecodeBusinessMessage(msg)
+	if business != nil {
+		text = businessHTML(business)
+	}
+	if response := businessResponseText(msg); response != "" {
+		text = markdown.MarkdownLinesToHTML(response)
+	}
+	var businessRaw []byte
+	if business != nil {
+		var err error
+		businessRaw, err = proto.Marshal(msg)
+		if err != nil {
+			return err
+		}
+	}
 	// Message types with no plain-text body (polls, locations, contacts,
 	// invites, events…) render as prebuilt HTML cards.
 	if text == "" && emc == nil {
@@ -789,6 +816,11 @@ func (ms *MessageStore) InsertMessage(info *types.MessageInfo, msg *waE2E.Messag
 		if err != nil {
 			return err
 		}
+		if len(businessRaw) > 0 {
+			if _, err := tx.Exec("INSERT OR REPLACE INTO business_messages(message_id,chat_jid,payload) VALUES(?,?,?)", info.ID, info.Chat.String(), businessRaw); err != nil {
+				return err
+			}
+		}
 		if hasPreview {
 			if _, perr := tx.Exec(query.InsertLinkPreview, info.ID, lpURL, lpTitle, lpDesc, lpThumb,
 				lpDirectPath, lpMediaKey, lpFileSHA, lpFileEncSHA); perr != nil {
@@ -824,7 +856,7 @@ func (ms *MessageStore) InsertMessage(info *types.MessageInfo, msg *waE2E.Messag
 }
 
 // UpdateMessageContent updates an existing message's content
-func (ms *MessageStore) UpdateMessageContent(messageID string, content *waE2E.Message, parsedHTML string) error {
+func (ms *MessageStore) UpdateMessageContent(messageID, chatJID, senderJID string, content *waE2E.Message, parsedHTML string) error {
 
 	var (
 		text, fileName string
@@ -833,7 +865,17 @@ func (ms *MessageStore) UpdateMessageContent(messageID string, content *waE2E.Me
 		width, height  int
 	)
 
+	content = UnwrapMessage(content)
 	text, fileName, _, _, emc, mediaType, width, height = extractMessageContent(content)
+	var raw []byte
+	if business := DecodeBusinessMessage(content); business != nil {
+		text = businessHTML(business)
+		var err error
+		raw, err = proto.Marshal(content)
+		if err != nil {
+			return err
+		}
+	}
 
 	if text == "" {
 		return nil
@@ -844,11 +886,23 @@ func (ms *MessageStore) UpdateMessageContent(messageID string, content *waE2E.Me
 	}
 
 	return ms.runSync(func(tx *sql.Tx) error {
-		_, err := tx.Stmt(ms.stmtUpdateMessage).Exec(
+		result, err := tx.Stmt(ms.stmtUpdateMessage).Exec(
 			text,
 			messageID,
+			chatJID,
+			senderJID,
 		)
 		if err != nil {
+			return err
+		}
+		if affected, err := result.RowsAffected(); err != nil || affected == 0 {
+			return sql.ErrNoRows
+		}
+		if len(raw) > 0 {
+			if _, err := tx.Exec("UPDATE business_messages SET payload=? WHERE message_id=? AND chat_jid=?", raw, messageID, chatJID); err != nil {
+				return err
+			}
+		} else if _, err := tx.Exec("DELETE FROM business_messages WHERE message_id=? AND chat_jid=?", messageID, chatJID); err != nil {
 			return err
 		}
 		// no media to process
@@ -1054,17 +1108,95 @@ func (ms *MessageStore) GetMessageWithMediaByID(messageID string) (*ExtendedMess
 	}, nil
 }
 
-// ChatListPreview shortens the stored HTML text for the chat list subtitle.
+// ChatListPreview returns a plain, single-line latest-message snippet.
 var pollPreviewRE = regexp.MustCompile(`<b>([^<]*)</b>`)
+var previewLineBreakRE = regexp.MustCompile(`(?i)<br[^>]*>|</p>|</blockquote>|</li>`)
+var previewTagRE = regexp.MustCompile(`<[^>]*>`)
 
 func ChatListPreview(text string) string {
-	if !strings.HasPrefix(text, `<div class="msg-card msg-poll">`) {
-		return text
+	if strings.HasPrefix(text, `<div class="msg-card msg-poll">`) {
+		if m := pollPreviewRE.FindStringSubmatch(text); m != nil {
+			question := previewTagRE.ReplaceAllString(m[1], "")
+			return "📊 " + strings.TrimSpace(html.UnescapeString(question))
+		}
+		return "📊 Poll"
 	}
-	if m := pollPreviewRE.FindStringSubmatch(text); m != nil {
-		return "📊 " + m[1]
+	// Keep links and markdown as plain text in the chat list. Flatten block
+	// boundaries so even multiline messages remain a one-line preview.
+	plain := previewLineBreakRE.ReplaceAllString(text, " ")
+	plain = previewTagRE.ReplaceAllString(plain, "")
+	return strings.Join(strings.Fields(html.UnescapeString(plain)), " ")
+}
+
+func chatListMediaPreview(mediaType mtypes.MediaType, fileName string, gifPlayback bool, caption string) string {
+	var label string
+	switch mediaType {
+	case mtypes.MediaTypeImage:
+		label = "📷 Photo"
+	case mtypes.MediaTypeVideo:
+		if gifPlayback {
+			label = "🎞 GIF"
+		} else {
+			label = "🎥 Video"
+		}
+	case mtypes.MediaTypeAudio:
+		label = "🎵 Audio"
+	case mtypes.MediaTypeDocument:
+		label = "📄 Document"
+		if fileName != "" {
+			label = "📄 " + fileName
+		}
+	case mtypes.MediaTypeSticker:
+		label = "Sticker"
+	default:
+		return strings.Join(strings.Fields(caption), " ")
 	}
-	return "📊 Poll"
+
+	caption = strings.Join(strings.Fields(caption), " ")
+	if caption == "" {
+		return label
+	}
+	if mediaType == mtypes.MediaTypeDocument && fileName != "" {
+		return label + " · " + caption
+	}
+	return label + ": " + caption
+}
+
+// ChatListMessagePreview adds a type label to media without a caption and
+// strips rich text markup before returning a plain, one-line chat-list snippet.
+func ChatListMessagePreview(parsedHTML string, msg *waE2E.Message) string {
+	msg = UnwrapMessage(msg)
+	if b := DecodeBusinessMessage(msg); b != nil {
+		return ChatListPreview(businessHTML(b))
+	}
+	if response := businessResponseText(msg); response != "" {
+		return ChatListTextPreview(response)
+	}
+	body := ChatListPreview(parsedHTML)
+	if msg == nil {
+		return body
+	}
+	if msg.GetPtvMessage() != nil {
+		return "🎥 Video note"
+	}
+	_, fileName, _, _, _, mediaType, _, _ := extractMessageContent(msg)
+	if mediaType != mtypes.MediaTypeNone {
+		return chatListMediaPreview(mediaType, fileName, msg.GetVideoMessage().GetGifPlayback(), body)
+	}
+	if body != "" {
+		return body
+	}
+	if preview, ok := SpecialPreview(msg); ok {
+		plain := previewTagRE.ReplaceAllString(preview, "")
+		return strings.Join(strings.Fields(html.UnescapeString(plain)), " ")
+	}
+	return ChatListTextPreview(ExtractMessageText(msg))
+}
+
+// ChatListTextPreview normalizes raw message text for the chat list while
+// leaving link and markdown syntax as plain text.
+func ChatListTextPreview(text string) string {
+	return strings.Join(strings.Fields(text), " ")
 }
 
 // GetChatList returns the chat list from messages.db
@@ -1099,6 +1231,7 @@ func (ms *MessageStore) chatListFromQuery(q string) []ChatMessage {
 			text      sql.NullString
 			replyTo   sql.NullString
 			fileName  sql.NullString
+			gif       sql.NullBool
 			edited    bool
 			forwarded bool
 		)
@@ -1115,6 +1248,7 @@ func (ms *MessageStore) chatListFromQuery(q string) []ChatMessage {
 			&forwarded,
 			&msgType,
 			&fileName,
+			&gif,
 		); err != nil {
 			log.Println("Failed to scan chat list row:", err)
 			continue
@@ -1134,6 +1268,9 @@ func (ms *MessageStore) chatListFromQuery(q string) []ChatMessage {
 		var messageText string
 		if text.Valid {
 			messageText = ChatListPreview(text.String)
+		}
+		if msgType.Valid {
+			messageText = chatListMediaPreview(mtypes.MediaType(msgType.Int32), fileName.String, gif.Bool, messageText)
 		}
 
 		chatMsg := ChatMessage{
@@ -1335,6 +1472,16 @@ func (ms *MessageStore) AddReactionToMessage(targetID, reaction, senderJID strin
 
 // extractMessageContent extracts text, reply info, and media from a WhatsApp message
 func extractMessageContent(msg *waE2E.Message) (text, fileName, replyToMessageID string, forwarded bool, emc wa.ExtendedMediaContent, mediaType mtypes.MediaType, width, height int) {
+	if media := businessMedia(msg); media != nil {
+		text, fileName, replyToMessageID, forwarded, emc, mediaType, width, height = extractMessageContent(media)
+	}
+	if ctx := businessContext(msg); ctx != nil {
+		replyToMessageID = ctx.GetStanzaID()
+		forwarded = ctx.GetIsForwarded()
+	}
+	if response := businessResponseText(msg); response != "" {
+		text = response
+	}
 	switch {
 	case msg.GetConversation() != "":
 		text = msg.GetConversation()
@@ -1447,10 +1594,10 @@ func (ms *MessageStore) GetDecodedMessagesPaged(chatJID string, beforeTimestamp 
 	if err != nil {
 		return nil, err
 	}
-	return ms.decodeMessagePage(rows, limit)
+	return ms.decodeMessagePage(chatJID, rows, limit)
 }
 
-func (ms *MessageStore) decodeMessagePage(rows *sql.Rows, limit int) ([]DecodedMessage, error) {
+func (ms *MessageStore) decodeMessagePage(chatJID string, rows *sql.Rows, limit int) ([]DecodedMessage, error) {
 	defer rows.Close()
 
 	page := make([]decodedPageRow, 0, limit)
@@ -1555,9 +1702,14 @@ func (ms *MessageStore) decodeMessagePage(rows *sql.Rows, limit int) ([]DecodedM
 		return nil, err
 	}
 
+	businesses, err := ms.loadBusinessMessages(chatJID, messageIDs)
+	if err != nil {
+		return nil, err
+	}
 	messages := make([]DecodedMessage, 0, len(page))
 	for i := range page {
 		item := &page[i]
+		item.message.Business = businesses[item.message.Info.ID]
 		item.message.Reactions = reactions[item.message.Info.ID]
 		item.message.LinkPreview = item.linkPreview
 		if poll, ok := polls[item.message.Info.ID]; ok {
@@ -2008,6 +2160,11 @@ func (ms *MessageStore) GetDecodedMessage(chatJID string, messageID string) (*De
 		contextInfo,
 	)
 
+	businesses, err := ms.loadBusinessMessages(chatJID, []string{messageID})
+	if err != nil {
+		return nil, err
+	}
+	msg.Business = businesses[messageID]
 	return &msg, nil
 }
 
@@ -2186,8 +2343,11 @@ func (ms *MessageStore) IsChatArchived(chatJID string) bool {
 // MarkMessageDeleted replaces a revoked message's content with a deleted
 // marker, mirroring WhatsApp's "This message was deleted".
 func (ms *MessageStore) MarkMessageDeleted(messageID string) error {
-	_, err := ms.db.Exec(
-		`UPDATE messages SET text = ?, has_media = 0 WHERE message_id = ?`,
-		`<i>🚫 This message was deleted</i>`, messageID)
-	return err
+	return ms.runSync(func(tx *sql.Tx) error {
+		if _, err := tx.Exec("DELETE FROM business_messages WHERE message_id=?", messageID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE messages SET text = ?, has_media = 0 WHERE message_id = ?`, `<i>🚫 This message was deleted</i>`, messageID)
+		return err
+	})
 }
