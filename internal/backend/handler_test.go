@@ -21,7 +21,7 @@ import (
 
 func mustMsg(t *testing.T, b *Backend, chat, id string) model.Message {
 	t.Helper()
-	m, err := b.store.Message(chat, id)
+	m, err := b.st().Message(chat, id)
 	if err != nil {
 		t.Fatalf("Message(%s, %s): %v", chat, id, err)
 	}
@@ -30,7 +30,7 @@ func mustMsg(t *testing.T, b *Backend, chat, id string) model.Message {
 
 func mustChat(t *testing.T, b *Backend, chat string) model.Chat {
 	t.Helper()
-	c, err := b.store.Chat(chat)
+	c, err := b.st().Chat(chat)
 	if err != nil {
 		t.Fatalf("Chat(%s): %v", chat, err)
 	}
@@ -161,7 +161,7 @@ func TestOperationsOnUnstoredMessagesAreSkipped(t *testing.T) {
 	if evs := drain(b); len(evs) != 0 {
 		t.Fatalf("events for unstored targets: %+v", evs)
 	}
-	if ok, _ := b.store.HasMessage(dm, "op"); ok {
+	if ok, _ := b.st().HasMessage(dm, "op"); ok {
 		t.Fatal("protocol message stored as a row")
 	}
 }
@@ -218,7 +218,7 @@ func TestAuxRowsAndThumbnails(t *testing.T) {
 	if p, err := b.ThumbnailPath(dm, "s1"); err != nil || p != "" {
 		t.Fatalf("thumbnail before download: %q %v", p, err)
 	}
-	if _, err := b.store.SaveImage("s1", testPNG(t, 64, 32), "image/png", 64, 32); err != nil {
+	if _, err := b.st().SaveImage("s1", testPNG(t, 64, 32), "image/png", 64, 32); err != nil {
 		t.Fatal(err)
 	}
 	if b.CachedImagePath("s1") == "" {
@@ -244,7 +244,7 @@ func TestAuxRowsAndThumbnails(t *testing.T) {
 	// An undecodable cached image is remembered as "no thumbnail".
 	vid := &waE2E.Message{StickerMessage: &waE2E.StickerMessage{Mimetype: proto.String("image/png")}}
 	b.handleEvent(msgEvent(dm, dm, "s2", false, t0.Add(4*time.Second), vid))
-	if _, err := b.store.SaveImage("s2", []byte("not an image"), "image/png", 1, 1); err != nil {
+	if _, err := b.st().SaveImage("s2", []byte("not an image"), "image/png", 1, 1); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -263,11 +263,11 @@ func TestNotifications(t *testing.T) {
 		t.Fatalf("notifications %+v", rec.calls)
 	}
 	// Muted, archived, own, poll and channel messages stay quiet.
-	if err := b.store.UpsertChat(store.ChatPatch{JID: group, MutedUntil: &store.MuteForever}); err != nil {
+	if err := b.st().UpsertChat(store.ChatPatch{JID: group, MutedUntil: &store.MuteForever}); err != nil {
 		t.Fatal(err)
 	}
 	archived := true
-	if err := b.store.UpsertChat(store.ChatPatch{JID: "556@s.whatsapp.net", Archived: &archived}); err != nil {
+	if err := b.st().UpsertChat(store.ChatPatch{JID: "556@s.whatsapp.net", Archived: &archived}); err != nil {
 		t.Fatal(err)
 	}
 	b.handleEvent(msgEvent(group, dm, "n2", false, t0, text("muted")))
@@ -445,8 +445,9 @@ func TestChatStateEvents(t *testing.T) {
 
 	b.handleEvent(&events.ChatPresence{MessageSource: types.MessageSource{Chat: jid(group), Sender: jid("111:2@lid")},
 		State: types.ChatPresenceComposing})
-	b.handleEvent(&events.LoggedOut{})
-	b.handleEvent(&events.Disconnected{})
+	b.handleEvent(&events.Disconnected{}) // no supervisor running: nothing to redial
+	b.handleEvent(&events.LoggedOut{})    // the reset runs apart from the handler
+	b.connWG.Wait()
 	evs = drain(b)
 	if len(evs) < 2 || evs[len(evs)-2].Type != model.EventTyping || !evs[len(evs)-2].Typing ||
 		evs[len(evs)-2].SenderID != "999@s.whatsapp.net" || evs[len(evs)-1].Type != model.EventLoggedOut {
@@ -471,7 +472,7 @@ func TestMutedUntil(t *testing.T) {
 
 func TestPictureEventRemovesAvatar(t *testing.T) {
 	b, _ := newTestBackend(t)
-	if _, err := b.store.SaveAvatar(dm, testPNG(t, 4, 4), "image/png"); err != nil {
+	if _, err := b.st().SaveAvatar(dm, testPNG(t, 4, 4), "image/png"); err != nil {
 		t.Fatal(err)
 	}
 	if p, err := b.AvatarPath(context.Background(), dm); err != nil || p == "" {

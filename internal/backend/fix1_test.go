@@ -232,7 +232,7 @@ func TestUnsupportedIsQuiet(t *testing.T) {
 	if rec.count() != 0 {
 		t.Fatalf("unsupported message notified: %+v", rec.calls)
 	}
-	if ok, _ := b.store.HasMessage(dm, "n0"); ok {
+	if ok, _ := b.st().HasMessage(dm, "n0"); ok {
 		t.Fatal("noise stored")
 	}
 }
@@ -286,8 +286,8 @@ func (f *fakeLogin) Disconnect()       { f.mu.Lock(); defer f.mu.Unlock(); f.con
 // B1: a second Login while the QR flow runs is a no-op.
 func TestLoginSingleQRFlow(t *testing.T) {
 	b, _ := newTestBackend(t)
-	fl := &fakeLogin{waClient: b.wa}
-	b.wa = fl
+	fl := &fakeLogin{waClient: b.client()}
+	setClient(b, fl)
 	ctx := context.Background()
 	if err := b.Login(ctx); err != nil {
 		t.Fatal(err)
@@ -328,24 +328,24 @@ func TestLoginSingleQRFlow(t *testing.T) {
 
 func TestLoginPairedUsesConnect(t *testing.T) {
 	b := newPairedOffline(t)
-	fl := &fakeLogin{waClient: b.wa}
-	b.wa = fl
+	fl := &fakeLogin{waClient: b.client()}
+	setClient(b, fl)
+	b.sleep = func(context.Context, time.Duration) bool { return true }
 	if err := b.Login(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !fl.connected || fl.qrCalls != 0 {
+	waitFor(t, func() bool { return fl.IsConnected() })
+	if fl.qrCalls != 0 {
 		t.Fatalf("paired login %+v", fl)
 	}
-	if evs := drain(b); len(evs) != 1 || evs[0].Status != model.LoginLoggedIn {
+	if evs := drain(b); len(evs) == 0 || evs[0].Status != model.LoginLoggedIn {
 		t.Fatalf("events %+v", evs)
 	}
-	if err := b.Login(context.Background()); err != nil { // already connected
+	if err := b.Login(context.Background()); err != nil { // supervisor already running
 		t.Fatal(err)
 	}
-	fl.Disconnect()
-	fl.connErr = errors.New("down")
-	if err := b.Login(context.Background()); err == nil {
-		t.Fatal("connect error swallowed")
+	if evs := drain(b); len(evs) != 2 || evs[0].Status != model.LoginLoggedIn || evs[1].Status != model.LoginConnecting {
+		t.Fatalf("repeated login events %+v", evs)
 	}
 }
 
@@ -360,7 +360,7 @@ func TestAvatarRetryAndPool(t *testing.T) {
 		if fail.Load() {
 			return "", ErrNotReady
 		}
-		return b.store.SaveAvatar(jid, png, "image/png")
+		return b.st().SaveAvatar(jid, png, "image/png")
 	}
 	if p, _ := b.AvatarPath(ctx, dm); p != "" {
 		t.Fatal("not cached yet")
@@ -449,7 +449,7 @@ func TestSendPendingThenSent(t *testing.T) {
 	var sentID types.MessageID
 	fk.send = func(_ context.Context, _ types.JID, m *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
 		sent, sentID = m, extra.ID
-		if got, err := b.store.Message(dm, extra.ID); err != nil || got.Status != model.StatusPending {
+		if got, err := b.st().Message(dm, extra.ID); err != nil || got.Status != model.StatusPending {
 			t.Errorf("not stored pending before sending: %+v %v", got, err)
 		}
 		return whatsmeow.SendResponse{ID: extra.ID, Timestamp: time.Now()}, nil
@@ -619,7 +619,7 @@ func TestTogglesCanonicalise(t *testing.T) {
 	if !c.Pinned || !c.Archived {
 		t.Fatalf("chat %+v", c)
 	}
-	if _, err := b.store.Chat("111@lid"); err == nil {
+	if _, err := b.st().Chat("111@lid"); err == nil {
 		t.Fatal("LID chat row created")
 	}
 }

@@ -25,12 +25,12 @@ func newPairedOffline(t *testing.T) *Backend {
 	t.Helper()
 	b, _ := newTestBackend(t)
 	id := types.JID{User: "777", Device: 3, Server: types.DefaultUserServer}
-	b.wa.DeviceStore().ID = &id
-	b.wa.DeviceStore().LID = types.JID{User: "778", Device: 3, Server: types.HiddenUserServer}
-	b.wa.DeviceStore().PushName = "Me"
-	b.wa.DeviceStore().Account = &waAdv.ADVSignedDeviceIdentity{Details: []byte{1}, AccountSignature: make([]byte, 64), AccountSignatureKey: make([]byte, 32), DeviceSignature: make([]byte, 64)}
+	b.client().DeviceStore().ID = &id
+	b.client().DeviceStore().LID = types.JID{User: "778", Device: 3, Server: types.HiddenUserServer}
+	b.client().DeviceStore().PushName = "Me"
+	b.client().DeviceStore().Account = &waAdv.ADVSignedDeviceIdentity{Details: []byte{1}, AccountSignature: make([]byte, 64), AccountSignatureKey: make([]byte, 32), DeviceSignature: make([]byte, 64)}
 	// Saving creates the per-device stores (contacts, LID map, secrets).
-	if err := b.wa.DeviceStore().Save(context.Background()); err != nil {
+	if err := b.client().DeviceStore().Save(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	return b
@@ -59,23 +59,23 @@ func TestPairedOfflineIdentity(t *testing.T) {
 		t.Fatalf("Contacts with a cancelled ctx: %v", err)
 	}
 	// After pairing the client's own stores are used (no test override).
-	real := &Backend{wa: b.wa}
+	real := backendWithClient(b.client())
 	if real.lidMap() == nil || real.contactStore() == nil {
 		t.Fatal("stores of a saved device not used")
 	}
 	// whatsmeow creates them only when the device is saved after pairing:
 	// before that they are nil and must not be cached at New.
 	fresh, _ := newTestBackend(t)
-	unsaved := &Backend{wa: fresh.wa}
+	unsaved := backendWithClient(fresh.client())
 	if unsaved.lidMap() != nil || unsaved.contactStore() != nil {
 		t.Fatal("stores of an unsaved device must be nil")
 	}
-	fresh.wa.DeviceStore().ID = b.wa.DeviceStore().ID
+	fresh.client().DeviceStore().ID = b.client().DeviceStore().ID
 	fresh.contacts = nil
 	if _, err := fresh.Contacts(ctx); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("Contacts before the stores exist: %v", err)
 	}
-	fresh.wa.DeviceStore().ID = nil
+	fresh.client().DeviceStore().ID = nil
 	if p, err := b.SelfAvatarPath(ctx); err != nil || p != "" {
 		t.Fatalf("SelfAvatarPath %q %v", p, err)
 	}
@@ -186,9 +186,6 @@ func TestPairedOfflineSendsFailCleanly(t *testing.T) {
 	if err := b.MarkRead(ctx, "@@", []string{"q1"}); err == nil {
 		t.Error("MarkRead of a bad chat accepted")
 	}
-	if err := b.Logout(ctx); err == nil {
-		t.Error("Logout offline succeeded")
-	}
 	if _, err := b.RefreshAvatar(ctx, dm); err == nil {
 		t.Error("RefreshAvatar offline succeeded")
 	}
@@ -212,6 +209,20 @@ func TestPairedOfflineSendsFailCleanly(t *testing.T) {
 	if c := mustChat(t, b, dm); !c.Archived {
 		t.Fatal("archive not kept locally")
 	}
+	// Logout offline: the unlink fails (no socket) but the real session is
+	// wiped and reopened empty.
+	if err := b.Logout(ctx); err != nil {
+		t.Fatalf("Logout offline: %v", err)
+	}
+	if b.client().DeviceStore().ID != nil {
+		t.Fatal("still paired after logout")
+	}
+	if chats, err := b.ListChats(ctx); err != nil || len(chats) != 0 {
+		t.Fatalf("chats after logout %v %v", chats, err)
+	}
+	if b.vp() == nil || b.cur().container == nil {
+		t.Fatal("real session not reopened with calls and session db")
+	}
 }
 
 func TestPairedOfflineGroupsAndMedia(t *testing.T) {
@@ -231,11 +242,11 @@ func TestPairedOfflineGroupsAndMedia(t *testing.T) {
 	}
 	b.storeGroup("p@g.us", "", types.EmptyJID, true, false)
 	b.storeGroup("s@g.us", "Sub", jid("p@g.us"), false, false)
-	if err := b.store.UpsertChat(store.ChatPatch{JID: group}); err != nil {
+	if err := b.st().UpsertChat(store.ChatPatch{JID: group}); err != nil {
 		t.Fatal(err)
 	}
 	k := model.ChatGroup
-	if err := b.store.UpsertChat(store.ChatPatch{JID: group, Kind: &k}); err != nil {
+	if err := b.st().UpsertChat(store.ChatPatch{JID: group, Kind: &k}); err != nil {
 		t.Fatal(err)
 	}
 	b.repairGroupNames() // offline: nothing repaired, nothing published
@@ -278,7 +289,7 @@ func TestPairedOfflineGroupsAndMedia(t *testing.T) {
 		t.Error("preview of a message without one")
 	}
 	// A deleted message has no media any more.
-	if err := b.store.MarkDeleted(dm, "img"); err != nil {
+	if err := b.st().MarkDeleted(dm, "img"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := b.DownloadMedia(ctx, dm, "img"); err == nil {
@@ -304,7 +315,7 @@ func TestPollVoteForStoredPollFailsDecryptQuietly(t *testing.T) {
 	if evs := drain(b); len(evs) != 0 {
 		t.Fatalf("undecryptable vote published %+v", evs)
 	}
-	if votes, _ := b.store.PollVotes(group, "P1"); len(votes) != 0 {
+	if votes, _ := b.st().PollVotes(group, "P1"); len(votes) != 0 {
 		t.Fatalf("undecryptable vote stored %+v", votes)
 	}
 	nb := &Backend{}

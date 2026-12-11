@@ -259,6 +259,10 @@ func TestPageForEvent(t *testing.T) {
 		{"", "main", "logged_out", "login"},
 		{"", "main", "timeout", "main"},
 		{"", "login", "qr", "login"},
+		{"", "main", "error", "login"},
+		{"", "main", "connecting", "main"},
+		{"", "main", "disconnected", "main"},
+		{"", "login", "connected", "login"},
 		{"login", "login", "logged_in", "login"},
 		{"main", "main", "logged_out", "main"},
 	}

@@ -243,7 +243,7 @@ func TestLinkPreviewImageLive(t *testing.T) {
 	// Caching the poster may fail: it is still served.
 	fk.downloadPath = func(context.Context, string) ([]byte, error) { return poster, nil }
 	b.handleEvent(msgEvent(dm, dm, "lp3", false, t0, lp))
-	if _, err := b.store.LinkPreview(dm, "lp3"); err != nil {
+	if _, err := b.st().LinkPreview(dm, "lp3"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -252,7 +252,7 @@ func TestThumbnailPathCacheFailures(t *testing.T) {
 	b, _ := newPairedFake(t)
 	img := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Mimetype: proto.String("image/png"), DirectPath: proto.String("/x"), MediaKey: []byte{1}}}
 	b.handleEvent(msgEvent(dm, dm, "i1", false, t0, img))
-	path, err := b.store.SaveImage("i1", testPNG(t, 8, 8), "image/png", 8, 8)
+	path, err := b.st().SaveImage("i1", testPNG(t, 8, 8), "image/png", 8, 8)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +384,7 @@ func (b *Backend) handleVote(v *events.Message) {
 
 func TestCallsGlueWithManager(t *testing.T) {
 	b, _ := newTestBackend(t) // New attaches a real (idle) call manager
-	if b.voip == nil {
+	if b.vp() == nil {
 		t.Fatal("no call manager")
 	}
 	if err := b.SetAudioInput("mic-1"); err != nil {

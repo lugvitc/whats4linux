@@ -146,7 +146,7 @@ func TestCallsOffline(t *testing.T) {
 		t.Fatal("PlaceCall offline")
 	}
 
-	h := callHistory{s: b.store, log: b.log}
+	h := callHistory{s: b.st(), log: b.log}
 	h.CallStarted("c1", dm, dm, "incoming", "ringing", t0.Unix())
 	h.CallEnded("c1", "ended", "hangup", t0.Add(time.Minute).Unix())
 	h.CallEnded("unknown", "ended", "", t0.Unix()) // logged

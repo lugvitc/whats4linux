@@ -84,7 +84,7 @@ func TestAvatarBackoffAfterOnlineFailure(t *testing.T) {
 		t.Fatalf("offline failure: backoff %v retry %v", backedOff, retry)
 	}
 	b.fetchAvatar = func(_ context.Context, jid string) (string, error) {
-		return b.store.SaveAvatar(jid, testPNG(t, 2, 2), "image/png")
+		return b.st().SaveAvatar(jid, testPNG(t, 2, 2), "image/png")
 	}
 	b.handleEvent(&events.Connected{})
 	waitTasks(b)

@@ -38,12 +38,13 @@ func (b *Backend) handleEvent(evt any) {
 		b.applyArchive(b.canon(v.JID).String(), v.Action.GetArchived())
 	case *events.Pin:
 		b.applyChatPin(b.canon(v.JID).String(), v.Action.GetPinned(), v.Timestamp)
-	case *events.Connected:
-		b.onConnected()
-	case *events.Disconnected:
-		b.log.Infof("disconnected")
 	case *events.LoggedOut:
-		b.publish(model.Event{Type: model.EventLoggedOut, Status: model.LoginLoggedOut})
+		// Unlinked from the phone or by WhatsApp: wipe and show a fresh QR.
+		// The reset waits for this handler to return, so it runs apart.
+		b.log.Infof("logged out remotely: %v", v.Reason)
+		b.remoteLogout(b.sess.Load())
+	default:
+		b.handleConnEvent(evt)
 	}
 }
 
@@ -66,7 +67,7 @@ func (b *Backend) apply(c converted, live bool) bool {
 	var err error
 	var ev model.Event
 	if c.op == opEdit || c.op == opRevoke {
-		orig, gerr := b.store.Message(m.ChatID, c.target)
+		orig, gerr := b.st().Message(m.ChatID, c.target)
 		if gerr == nil && !sameAuthor(orig, m, b.canon) {
 			// Only a message's own sender may edit or delete it for everyone.
 			// TODO(M5): accept revokes from group admins once admin status
@@ -81,22 +82,22 @@ func (b *Backend) apply(c converted, live bool) bool {
 	case c.op == opSave:
 		return b.saveNew(c, live)
 	case c.op == opEdit:
-		err = b.store.EditMessage(m.ChatID, c.target, m.Text, m.Entities)
+		err = b.st().EditMessage(m.ChatID, c.target, m.Text, m.Entities)
 		ev = model.Event{Type: model.EventMessageUpdate, ChatID: m.ChatID, MessageIDs: []string{c.target}}
 		if err == nil {
-			if stored, gerr := b.store.Message(m.ChatID, c.target); gerr == nil {
+			if stored, gerr := b.st().Message(m.ChatID, c.target); gerr == nil {
 				ev.Message = &stored
 			}
 		}
 	case c.op == opRevoke:
-		err = b.store.MarkDeleted(m.ChatID, c.target)
+		err = b.st().MarkDeleted(m.ChatID, c.target)
 		ev = model.Event{Type: model.EventMessageDeleted, ChatID: m.ChatID, MessageIDs: []string{c.target}}
 	case c.op == opReaction:
-		err = b.store.AddReaction(m.ChatID, c.target, m.SenderID, c.emoji)
+		err = b.st().AddReaction(m.ChatID, c.target, m.SenderID, c.emoji)
 		ev = model.Event{Type: model.EventReaction, ChatID: m.ChatID, MessageIDs: []string{c.target},
 			SenderID: m.SenderID, Emoji: c.emoji}
 	case c.op == opPin:
-		err = b.store.ApplyMessagePin(m.ChatID, c.target, m.SenderID, c.pin, m.At, c.expiry)
+		err = b.st().ApplyMessagePin(m.ChatID, c.target, m.SenderID, c.pin, m.At, c.expiry)
 		ev = model.Event{Type: model.EventPinsChanged, ChatID: m.ChatID}
 	default:
 		return false
@@ -121,7 +122,7 @@ func (b *Backend) apply(c converted, live bool) bool {
 // and deletions applied since (store.SaveMessage overwrites text).
 func (b *Backend) saveNew(c converted, live bool) bool {
 	m := c.msg
-	exists, err := b.store.HasMessage(m.ChatID, m.ID)
+	exists, err := b.st().HasMessage(m.ChatID, m.ID)
 	if err != nil {
 		b.log.Warnf("check message %s/%s: %v", m.ChatID, m.ID, err)
 		return false
@@ -130,23 +131,23 @@ func (b *Backend) saveNew(c converted, live bool) bool {
 		return false
 	}
 	b.prepareChat(m.ChatID)
-	if err := b.store.SaveMessage(m); err != nil {
+	if err := b.st().SaveMessage(m); err != nil {
 		b.log.Warnf("save message %s/%s: %v", m.ChatID, m.ID, err)
 		return false
 	}
 	if c.media != nil {
-		b.warnIf(b.store.SaveMedia(m.ChatID, m.ID, *c.media), "save media", m)
+		b.warnIf(b.st().SaveMedia(m.ChatID, m.ID, *c.media), "save media", m)
 	}
 	if c.preview != nil {
-		b.warnIf(b.store.SaveLinkPreview(m.ChatID, m.ID, *c.preview), "save link preview", m)
+		b.warnIf(b.st().SaveLinkPreview(m.ChatID, m.ID, *c.preview), "save link preview", m)
 	}
 	if c.poll != nil {
-		b.warnIf(b.store.SavePoll(m.ChatID, m.ID, *c.poll), "save poll", m)
+		b.warnIf(b.st().SavePoll(m.ChatID, m.ID, *c.poll), "save poll", m)
 	}
 	// Unsupported payloads are kept (the chat shows "unsupported message")
 	// but never count as unread or notify.
 	unread := live && !m.FromMe && m.Kind != model.KindUnsupported && !b.isActiveChat(m.ChatID)
-	b.warnIf(b.store.TouchChat(m.ChatID, m.ID, m.At, unread), "touch chat", m)
+	b.warnIf(b.st().TouchChat(m.ChatID, m.ID, m.At, unread), "touch chat", m)
 	if live {
 		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &m})
 		b.maybeNotify(m)
@@ -174,7 +175,7 @@ func (b *Backend) maybeNotify(m model.Message) {
 	if k := chatKindFor(j); k == model.ChatNewsletter || k == model.ChatBroadcast {
 		return
 	}
-	if chat, err := b.store.Chat(m.ChatID); err == nil && (chat.Muted || chat.Archived) {
+	if chat, err := b.st().Chat(m.ChatID); err == nil && (chat.Muted || chat.Archived) {
 		return
 	}
 	title := m.SenderName
@@ -195,7 +196,7 @@ func (b *Backend) handleReceipt(v *events.Receipt) {
 	chat := b.canon(v.Chat).String()
 	if v.Type == types.ReceiptTypeReadSelf {
 		// Read on another of our devices: the chat is no longer unread here.
-		if err := b.store.ClearUnread(chat); err != nil {
+		if err := b.st().ClearUnread(chat); err != nil {
 			b.log.Warnf("clear unread %s: %v", chat, err)
 			return
 		}
@@ -215,7 +216,7 @@ func (b *Backend) handleReceipt(v *events.Receipt) {
 // advanceStatus stores a delivery status and publishes EventMessageStatus
 // for the messages whose status actually advanced.
 func (b *Backend) advanceStatus(chatID string, ids []string, st model.MessageStatus) {
-	changed, err := b.store.AdvanceStatus(chatID, ids, st)
+	changed, err := b.st().AdvanceStatus(chatID, ids, st)
 	if err != nil {
 		b.log.Warnf("set status %s: %v", chatID, err)
 		return
@@ -227,7 +228,7 @@ func (b *Backend) advanceStatus(chatID string, ids []string, st model.MessageSta
 
 // publishChatUpdate re-reads one chat and publishes it as EventChatUpdate.
 func (b *Backend) publishChatUpdate(chatID string) {
-	c, err := b.store.Chat(chatID)
+	c, err := b.st().Chat(chatID)
 	if err != nil {
 		b.log.Debugf("chat update %s: %v", chatID, err)
 		return
@@ -240,7 +241,7 @@ func (b *Backend) publishChatUpdate(chatID string) {
 // (unix ms, or <= 0 for forever).
 func (b *Backend) applyMute(chatID string, muted bool, muteEnd int64) {
 	until := mutedUntil(muted, muteEnd)
-	if err := b.store.UpsertChat(store.ChatPatch{JID: chatID, MutedUntil: &until}); err != nil {
+	if err := b.st().UpsertChat(store.ChatPatch{JID: chatID, MutedUntil: &until}); err != nil {
 		b.log.Warnf("persist mute %s: %v", chatID, err)
 		return
 	}
@@ -265,7 +266,7 @@ func mutedUntil(muted bool, end int64) time.Time {
 }
 
 func (b *Backend) applyArchive(chatID string, archived bool) {
-	if err := b.store.UpsertChat(store.ChatPatch{JID: chatID, Archived: &archived}); err != nil {
+	if err := b.st().UpsertChat(store.ChatPatch{JID: chatID, Archived: &archived}); err != nil {
 		b.log.Warnf("persist archive %s: %v", chatID, err)
 		return
 	}
@@ -280,7 +281,7 @@ func (b *Backend) applyChatPin(chatID string, pinned bool, at time.Time) {
 			pinnedAt = time.Now()
 		}
 	}
-	if err := b.store.UpsertChat(store.ChatPatch{JID: chatID, PinnedAt: &pinnedAt}); err != nil {
+	if err := b.st().UpsertChat(store.ChatPatch{JID: chatID, PinnedAt: &pinnedAt}); err != nil {
 		b.log.Warnf("persist pin %s: %v", chatID, err)
 		return
 	}

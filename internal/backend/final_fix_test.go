@@ -51,7 +51,7 @@ func TestHistoryEditOfUnstoredTargetIsStored(t *testing.T) {
 		t.Fatalf("second edit lost: %+v", m)
 	}
 	for _, id := range []string{"e1", "e2", "e3", "e4"} {
-		if ok, _ := b.store.HasMessage(dm, id); ok {
+		if ok, _ := b.st().HasMessage(dm, id); ok {
 			t.Fatalf("edit envelope %s stored as a row", id)
 		}
 	}
@@ -83,7 +83,7 @@ func TestNewCreatesPrivateFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Write something so the data database has a WAL.
-	if err := b.store.SaveMessage(model.Message{ChatID: dm, ID: "m", SenderID: dm, At: t0}); err != nil {
+	if err := b.st().SaveMessage(model.Message{ChatID: dm, ID: "m", SenderID: dm, At: t0}); err != nil {
 		t.Fatal(err)
 	}
 	for _, d := range []string{cfg, cache} {
@@ -192,8 +192,8 @@ func TestCloseCancelsConnect(t *testing.T) {
 		} else {
 			b, _ = newTestBackend(t)
 		}
-		fl := &fakeLogin{waClient: b.wa, block: true, dialing: make(chan struct{})}
-		b.wa = fl
+		fl := &fakeLogin{waClient: b.client(), block: true, dialing: make(chan struct{})}
+		setClient(b, fl)
 		loginErr := make(chan error, 1)
 		go func() { loginErr <- b.Login(context.Background()) }()
 		<-fl.dialing
@@ -209,8 +209,10 @@ func TestCloseCancelsConnect(t *testing.T) {
 		}
 		select {
 		case err := <-loginErr:
-			if err == nil {
-				t.Fatalf("paired=%v: Login succeeded after Close", paired)
+			// Paired, Login returns at once and the background dial is
+			// what Close cancels; unpaired, Login itself was dialling.
+			if (err == nil) != paired {
+				t.Fatalf("paired=%v: Login after Close: %v", paired, err)
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatalf("paired=%v: Login never returned", paired)

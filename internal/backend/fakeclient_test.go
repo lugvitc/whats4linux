@@ -404,3 +404,18 @@ func newPairedFake(t *testing.T) (*Backend, *fakeWA) {
 	b, _ := newFakeBackend(t, fk)
 	return b, fk
 }
+
+// setClient swaps the current session's client (the handler stays
+// registered on the old one, like a field swap would leave it).
+func setClient(b *Backend, c waClient) {
+	s := *b.cur()
+	s.wa = c
+	b.sess.Store(&s)
+}
+
+// backendWithClient is a bare Backend whose session holds only client c.
+func backendWithClient(c waClient) *Backend {
+	b := &Backend{}
+	b.sess.Store(&session{wa: c})
+	return b
+}

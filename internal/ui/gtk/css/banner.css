@@ -1,0 +1,23 @@
+/* Connection banner (WhatsApp Web's "Connecting…" strip; no React original). */
+
+.conn-banner {
+  background-color: #fef3c7;
+  border-bottom: 1px solid #fde68a;
+  padding: 4px 16px;
+  min-height: 20px;
+}
+
+.conn-banner-text {
+  font-size: 13px;
+  font-weight: 500;
+  color: #92400e;
+}
+
+.dark .conn-banner {
+  background-color: #3a2e0f;
+  border-bottom-color: #4d3d14;
+}
+
+.dark .conn-banner-text {
+  color: #fcd34d;
+}

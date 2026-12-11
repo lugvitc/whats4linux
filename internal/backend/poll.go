@@ -26,7 +26,7 @@ import (
 // timestamp (the single clock used for every vote, ours included, so a
 // later vote always wins regardless of local clock skew).
 func (b *Backend) handlePollVote(v *events.Message, c converted) {
-	if b.wa == nil {
+	if b.client() == nil {
 		return
 	}
 	chat, pollID := c.msg.ChatID, c.target
@@ -34,18 +34,18 @@ func (b *Backend) handlePollVote(v *events.Message, c converted) {
 	if own := b.pollVoteSelfJID(v.Info.Sender); own != "" {
 		voter = own
 	}
-	poll, err := b.store.Poll(chat, pollID)
+	poll, err := b.st().Poll(chat, pollID)
 	if err != nil {
 		b.log.Debugf("vote for unknown poll %s/%s: %v", chat, pollID, err)
 		return
 	}
-	vote, err := b.wa.DecryptPollVote(b.ctx, v)
+	vote, err := b.client().DecryptPollVote(b.ctx, v)
 	if err != nil {
 		b.log.Warnf("decrypt poll vote %s: %v", pollID, err)
 		return
 	}
 	selected := selectedOptions(poll.Options, vote.GetSelectedOptions())
-	if err := b.store.UpsertPollVote(chat, pollID, voter, selected, v.Info.Timestamp); err != nil {
+	if err := b.st().UpsertPollVote(chat, pollID, voter, selected, v.Info.Timestamp); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			b.log.Debugf("vote for unstored poll %s/%s", chat, pollID)
 			return
@@ -80,7 +80,7 @@ func (b *Backend) pollVoteSelfJID(sender types.JID) string {
 	if b.canon(sender).String() == own {
 		return own
 	}
-	if ownLID := b.wa.DeviceStore().GetLID(); isLID(sender) && ownLID.User != "" && ownLID.User == sender.User {
+	if ownLID := b.client().DeviceStore().GetLID(); isLID(sender) && ownLID.User != "" && ownLID.User == sender.User {
 		return own
 	}
 	return ""
@@ -89,7 +89,7 @@ func (b *Backend) pollVoteSelfJID(sender types.JID) string {
 // Poll returns a stored poll with its votes.
 // Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) Poll(chatID, pollID string) (store.Poll, error) {
-	return b.store.Poll(chatID, pollID)
+	return b.st().Poll(chatID, pollID)
 }
 
 // SendPollVote votes on a poll (selected option names; none = retract).
@@ -100,7 +100,7 @@ func (b *Backend) SendPollVote(ctx context.Context, chatID, pollID string, selec
 	if err != nil {
 		return err
 	}
-	pm, err := b.store.Message(chatID, pollID)
+	pm, err := b.st().Message(chatID, pollID)
 	if err != nil {
 		return fmt.Errorf("backend: poll message: %w", err)
 	}
@@ -124,7 +124,7 @@ func (b *Backend) SendPollVote(ctx context.Context, chatID, pollID string, selec
 	if err != nil {
 		return fmt.Errorf("backend: send poll vote: %w", err)
 	}
-	if err := b.store.UpsertPollVote(chatID, pollID, b.ownJID(), selected, resp.Timestamp); err != nil {
+	if err := b.st().UpsertPollVote(chatID, pollID, b.ownJID(), selected, resp.Timestamp); err != nil {
 		return fmt.Errorf("backend: store poll vote: %w", err)
 	}
 	b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{pollID}})

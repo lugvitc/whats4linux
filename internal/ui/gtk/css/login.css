@@ -106,3 +106,27 @@
   color: @accent;
   letter-spacing: 0.5px;
 }
+
+.login-status.failed {
+  color: #ea0038;
+}
+
+.dark .login-status.failed {
+  color: #f15c6d;
+}
+
+/* Try again after a timeout or error, centred in the QR area. */
+button.login-retry {
+  background-image: none;
+  background-color: @accent;
+  color: #ffffff;
+  border: none;
+  border-radius: 20px;
+  padding: 8px 24px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+button.login-retry:hover {
+  background-color: #1da851;
+}

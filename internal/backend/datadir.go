@@ -3,8 +3,11 @@ package backend
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/lugvitc/whats4linux/internal/misc"
 )
@@ -74,4 +77,54 @@ func sessionDSN(path string) string {
 	q.Set("_journal_mode", "WAL")
 	q.Set("_busy_timeout", "5000")
 	return "file:" + url.PathEscape(path) + "?" + q.Encode()
+}
+
+// accountCacheDirs are the cache subdirectories holding account data:
+// store-owned images/ and avatars/, backend-owned thumbs/ and media/.
+// Others in the cache directory (the UI's assets/, a fake backend's fake/)
+// are app files and stay.
+var accountCacheDirs = []string{"images", "avatars", thumbsDir, mediaDir}
+
+// accountDBPrefixes match the databases and their SQLite companions
+// (-wal, -shm, -journal) in the config directory.
+var accountDBPrefixes = []string{sessionDBName, dataDBName}
+
+// wipeAccountData deletes every file of the logged-in account: session.db*
+// and data.db* in the config directory and the account cache
+// subdirectories. Symlinks are removed, never followed; directories named
+// like a database and every other file (settings, custom.css, the UI's
+// assets) are left alone. The databases must be closed. Missing files are
+// fine; the first failure is returned after trying the rest.
+func (p paths) wipeAccountData() error {
+	var errs []error
+	entries, err := os.ReadDir(p.config)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, fmt.Errorf("backend: list %s: %w", p.config, err))
+	}
+	for _, e := range entries {
+		if e.IsDir() || !hasAnyPrefix(e.Name(), accountDBPrefixes) {
+			continue // ReadDir does not follow symlinks: a link to a dir is not IsDir
+		}
+		path := filepath.Join(p.config, e.Name())
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("backend: remove %s: %w", path, err))
+		}
+	}
+	for _, d := range accountCacheDirs {
+		// RemoveAll unlinks a symlink itself and never descends through one.
+		path := filepath.Join(p.cache, d)
+		if err := os.RemoveAll(path); err != nil {
+			errs = append(errs, fmt.Errorf("backend: remove %s: %w", path, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func hasAnyPrefix(s string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
 }

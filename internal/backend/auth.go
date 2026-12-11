@@ -2,19 +2,26 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
 )
 
-// Login connects. Without a paired device it starts the QR flow and
-// returns: codes arrive as EventQR, the outcome as EventStatus
-// (logged_in / timeout / error). While a QR flow is running, Login is a
-// no-op. With a paired device it connects and publishes EventStatus
-// logged_in.
+// Login starts the session. Without a paired device it starts the QR
+// flow and returns: codes arrive as EventQR, the outcome as EventStatus
+// (logged_in / timeout / error; after timeout or error a new Login starts
+// a fresh flow). While a QR flow is running, Login is a no-op.
 //
-// Performs network I/O (connect); never call it on the GTK main thread.
+// With a paired device it publishes EventStatus logged_in at once, so the
+// UI shows the local chats, and keeps the client connected in the
+// background: connecting / connected / disconnected follow, with retries
+// after 1 s, 2 s, 4 s … up to 60 s.
+//
+// May perform network I/O (QR flow connect); never call it on the GTK main
+// thread.
 func (b *Backend) Login(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -24,28 +31,29 @@ func (b *Backend) Login(ctx context.Context) error {
 	if b.isClosing() {
 		return ErrClosed
 	}
-	if b.wa == nil {
+	lc := b.client()
+	if lc == nil {
 		return ErrNotReady
 	}
-	lc := b.wa
-	if b.wa.DeviceStore().ID == nil {
+	if lc.DeviceStore().ID == nil {
 		b.lifecycleMu.Lock()
 		running := b.qrRunning
 		b.lifecycleMu.Unlock()
 		if running {
 			return nil
 		}
-		return b.startQRLogin(lc)
-	}
-	if !lc.IsConnected() {
-		if err := lc.ConnectContext(b.ctx); err != nil {
-			return fmt.Errorf("backend: connect: %w", err)
+		err := b.startQRLogin(lc)
+		if err != nil && !errors.Is(err, ErrClosed) {
+			b.publish(model.Event{Type: model.EventStatus, Status: model.LoginError})
 		}
-	}
-	if b.isClosing() {
-		return ErrClosed
+		return err
 	}
 	b.publish(model.Event{Type: model.EventStatus, Status: model.LoginLoggedIn})
+	if s := b.connStatus(); s != "" {
+		// A repeated Login: tell the (re)starting UI where the link stands.
+		b.publish(model.Event{Type: model.EventStatus, Status: s})
+	}
+	b.startSupervisor(lc, true)
 	return nil
 }
 
@@ -63,6 +71,9 @@ func (b *Backend) startQRLogin(lc waClient) error {
 	}
 	if err := lc.ConnectContext(b.ctx); err != nil {
 		cancel()
+		if b.isClosing() {
+			return ErrClosed
+		}
 		return fmt.Errorf("backend: connect: %w", err)
 	}
 	b.lifecycleMu.Lock()
@@ -82,7 +93,9 @@ func (b *Backend) endQR() {
 	b.lifecycleMu.Unlock()
 }
 
-// consumeQR forwards QR channel items as events until the flow ends.
+// consumeQR forwards QR channel items as events until the flow ends. An
+// error ends the flow (cancelling it drops the socket), so the UI's retry
+// can start a new one.
 func (b *Backend) consumeQR(ctx context.Context, cancel context.CancelFunc, ch <-chan whatsmeow.QRChannelItem) {
 	defer cancel()
 	defer b.endQR()
@@ -94,24 +107,158 @@ func (b *Backend) consumeQR(ctx context.Context, cancel context.CancelFunc, ch <
 			if !ok {
 				return
 			}
-			b.publish(qrEvent(item))
+			ev, ok := qrEvent(item)
+			if !ok {
+				b.log.Infof("QR flow: %s (ignored)", item.Event)
+				continue
+			}
+			if item.Error != nil {
+				b.log.Warnf("QR flow %s: %v", item.Event, item.Error)
+			}
+			b.publish(ev)
+			if ev.Status == model.LoginError {
+				return
+			}
 		}
 	}
 }
 
-// Logout unlinks this device from the account and publishes EventLoggedOut.
-// Performs network I/O; never call it on the GTK main thread.
-// TODO(M2): wipe local data and recreate the client so Login shows a new QR.
+// unlinkTimeout bounds the unlink request of Logout (a dead socket would
+// otherwise hold it for whatsmeow's IQ timeout).
+const unlinkTimeout = 10 * time.Second
+
+// Logout unlinks this device from the account (best effort: offline, the
+// phone drops it later), wipes every local trace of the account — the
+// session and data databases and the cached images, media, thumbnails and
+// avatars — and opens a fresh, empty session. EventLoggedOut follows; the
+// next Login shows a new QR code.
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) Logout(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	b.loginMu.Lock()
+	defer b.loginMu.Unlock()
 	client, err := b.loggedIn()
 	if err != nil {
 		return err
 	}
-	if err := client.Logout(ctx); err != nil {
-		return fmt.Errorf("backend: logout: %w", err)
+	uctx, cancel := context.WithTimeout(ctx, unlinkTimeout)
+	err = client.Logout(uctx)
+	cancel()
+	if err != nil {
+		b.log.Warnf("logout: unlink failed, wiping local data anyway: %v", err)
 	}
+	return b.resetSession()
+}
+
+// remoteLogout resets the session after whatsmeow reported it logged out
+// (events.LoggedOut). It runs on its own goroutine: the reset waits for
+// event handling, which the caller is part of.
+func (b *Backend) remoteLogout(sess *session) {
+	b.taskMu.Lock()
+	defer b.taskMu.Unlock()
+	if b.closing {
+		return
+	}
+	b.connWG.Add(1)
+	go func() {
+		defer b.connWG.Done()
+		b.loginMu.Lock()
+		defer b.loginMu.Unlock()
+		if b.isClosing() || b.sess.Load() != sess {
+			return // closing, or a Logout got there first
+		}
+		if err := b.resetSession(); err != nil {
+			b.log.Errorf("reset after remote logout: %v", err)
+		}
+	}()
+}
+
+// resetSession replaces the current session with a fresh one over wiped
+// files and publishes EventLoggedOut. The caller holds loginMu.
+//
+// Order matters: everything that may still touch the old session (the
+// connection supervisor, a QR flow, event handling, background tasks and
+// avatar fetches) is stopped or drained before its stores close and the
+// files are removed, and nothing can reach the new session's empty stores
+// with the old account's data afterwards.
+func (b *Backend) resetSession() error {
+	old := b.cur()
+	b.stopSupervisor()
+	b.lifecycleMu.Lock()
+	loginCancel := b.loginCancel
+	b.loginCancel = nil
+	if b.hasClient {
+		old.wa.RemoveEventHandler(b.handlerID)
+		b.hasClient = false
+	}
+	b.lifecycleMu.Unlock()
+	if loginCancel != nil {
+		loginCancel()
+	}
+	if old.voip != nil {
+		_ = old.voip.Hangup()
+	}
+	if old.wa != nil {
+		old.wa.Disconnect()
+	}
+	b.eventMu.Lock()
+	b.eventMu.Unlock() //nolint:staticcheck // barrier: in-flight events done
+	b.sessGate.Lock()
+	defer b.sessGate.Unlock()
+	b.forgetSession()
+	err := old.close()
+	if b.isClosing() {
+		b.sess.Store(&session{})
+		return errors.Join(ErrClosed, err)
+	}
+	err = errors.Join(err, b.paths.wipeAccountData())
+	if err == nil {
+		err = b.paths.ensureDirs()
+	}
+	var sess *session
+	if err == nil {
+		sess, err = b.newSession()
+	}
+	if err != nil {
+		if sess != nil {
+			err = errors.Join(err, sess.close())
+		}
+		// Without a session nothing works until a restart: Login reports
+		// ErrNotReady and the UI offers a retry.
+		b.sess.Store(&session{})
+		b.publish(model.Event{Type: model.EventStatus, Status: model.LoginError})
+		return fmt.Errorf("backend: reset session: %w", err)
+	}
+	b.attach(sess)
 	b.publish(model.Event{Type: model.EventLoggedOut, Status: model.LoginLoggedOut})
 	return nil
+}
+
+// forgetSession clears the in-memory state derived from the old account.
+// The caller holds sessGate (no task or avatar fetch runs).
+func (b *Backend) forgetSession() {
+	b.endQR()
+	b.SetActiveChat("")
+	b.chatMu.Lock()
+	clear(b.lidChats)
+	clear(b.kindKnown)
+	clear(b.parents)
+	b.chatMu.Unlock()
+	b.avatarMu.Lock()
+	clear(b.avatarFetching)
+	clear(b.avatarRetry)
+	clear(b.avatarNone)
+	clear(b.avatarFailed)
+	for drained := false; !drained; {
+		select {
+		case <-b.avatarQueue:
+		default:
+			drained = true
+		}
+	}
+	b.avatarMu.Unlock()
 }
 
 // Self returns the logged-in account (canonical phone-number JID).
@@ -129,8 +276,8 @@ func (b *Backend) Self(ctx context.Context) (model.Profile, error) {
 
 // ownJID is our canonical phone-number JID ("" when not logged in).
 func (b *Backend) ownJID() string {
-	if b.wa == nil || b.wa.DeviceStore() == nil || b.wa.DeviceStore().ID == nil {
+	if b.client() == nil || b.client().DeviceStore() == nil || b.client().DeviceStore().ID == nil {
 		return ""
 	}
-	return b.canon(b.wa.DeviceStore().GetJID()).String()
+	return b.canon(b.client().DeviceStore().GetJID()).String()
 }

@@ -31,7 +31,7 @@ func (b *Backend) prepareChat(chatID string) {
 			kind = model.ChatCommunity
 		}
 		if kind != model.ChatDirect {
-			if err := b.store.UpsertChat(store.ChatPatch{JID: chatID, Kind: &kind}); err != nil {
+			if err := b.st().UpsertChat(store.ChatPatch{JID: chatID, Kind: &kind}); err != nil {
 				b.log.Warnf("set chat kind %s: %v", chatID, err)
 			}
 		}
@@ -51,7 +51,7 @@ func (b *Backend) mergeLIDChat(lid, pn string) bool {
 	if !tracked {
 		return false
 	}
-	if err := b.store.MergeChat(lid, pn); err != nil {
+	if err := b.st().MergeChat(lid, pn); err != nil {
 		b.log.Warnf("merge LID chat %s into %s: %v", lid, pn, err)
 		return false
 	}
@@ -72,7 +72,7 @@ func (b *Backend) runLIDPass() {
 		return
 	}
 	defer b.lidPassRunning.Store(false)
-	chats, err := b.store.Chats()
+	chats, err := b.st().Chats()
 	if err != nil {
 		b.log.Warnf("LID pass: list chats: %v", err)
 		return
@@ -89,14 +89,14 @@ func (b *Backend) runLIDPass() {
 		b.chatMu.Unlock()
 		changed = b.mergeLIDChat(m.From, m.To) || changed
 	}
-	parts, err := b.store.LIDParticipants()
+	parts, err := b.st().LIDParticipants()
 	if err != nil {
 		b.log.Warnf("LID pass: list participants: %v", err)
 		return
 	}
 	_, rewrites := planLIDMerges(b.ctx, b.lidMap(), nil, parts)
 	for _, r := range rewrites {
-		if err := b.store.RewriteSender(r.From, r.To); err != nil {
+		if err := b.st().RewriteSender(r.From, r.To); err != nil {
 			b.log.Warnf("LID pass: rewrite %s: %v", r.From, err)
 			continue
 		}

@@ -91,3 +91,16 @@ func TestBackendComposition(t *testing.T) {
 	var _ Messages = b
 	var _ Media = b
 }
+
+func TestLoginStatusIsConnection(t *testing.T) {
+	for _, s := range []LoginStatus{LoginConnecting, LoginConnected, LoginDisconnected} {
+		if !s.IsConnection() {
+			t.Errorf("%q is a connection state", s)
+		}
+	}
+	for _, s := range []LoginStatus{LoginQR, LoginLoggedIn, LoginLoggedOut, LoginTimeout, LoginError, ""} {
+		if s.IsConnection() {
+			t.Errorf("%q is not a connection state", s)
+		}
+	}
+}

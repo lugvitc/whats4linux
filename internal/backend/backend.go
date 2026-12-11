@@ -52,15 +52,16 @@ type Backend struct {
 	ctx    context.Context // cancelled by Close
 	cancel context.CancelFunc
 
-	store     *store.Store
-	container *sqlstore.Container
-	wa        waClient      // the WhatsApp client (nil until opened)
-	lids      lidMapper     // test override of the client's LID store
-	contacts  contactSource // test override of the client's contact store
-	voip      *voip.Manager
-	tray      traySocket
-	window    atomic.Pointer[func(model.WindowCommand)] // tray show/hide/quit handler (SetWindowHandler)
-	notify    func(title, body string) error
+	// sess is the account's client and data; Logout swaps it whole, so
+	// it is read through cur/st/client/vp and never cached across calls.
+	sess       atomic.Pointer[session]
+	newSession func() (*session, error) // opens the next session (tests override)
+	sessGate   sync.RWMutex             // read: a background task or avatar fetch runs; write: Logout swaps the session
+	lids       lidMapper                // test override of the client's LID store
+	contacts   contactSource            // test override of the client's contact store
+	tray       traySocket
+	window     atomic.Pointer[func(model.WindowCommand)] // tray show/hide/quit handler (SetWindowHandler)
+	notify     func(title, body string) error
 
 	handlerID uint32
 	hasClient bool
@@ -68,8 +69,11 @@ type Backend struct {
 	lifecycleMu sync.Mutex // client handler registration, loginCancel, tray
 	loginMu     sync.Mutex // one Login at a time
 	loginCancel context.CancelFunc
-	qrRunning   bool         // a QR flow is consuming its channel (lifecycleMu)
-	eventMu     sync.RWMutex // held (read) while an event is handled; Close takes it to drain
+	qrRunning   bool      // a QR flow is consuming its channel (lifecycleMu)
+	conn        connState // connection supervisor of a paired device
+	connWG      sync.WaitGroup
+	sleep       func(ctx context.Context, d time.Duration) bool // reconnect backoff wait (tests override)
+	eventMu     sync.RWMutex                                    // held (read) while an event is handled; Close takes it to drain
 	taskMu      sync.Mutex
 	tasks       sync.WaitGroup
 	closing     bool
@@ -108,6 +112,47 @@ type Backend struct {
 
 var _ model.Backend = (*Backend)(nil)
 
+// session is one account: its data store, whatsmeow session database,
+// client and calls. Logout closes it and opens a fresh one.
+type session struct {
+	store     *store.Store
+	container *sqlstore.Container // nil with a test client
+	wa        waClient            // nil until the client exists
+	voip      *voip.Manager       // nil with a test client
+}
+
+// noSession stands in before the first session is opened.
+var noSession = &session{}
+
+// cur is the current session (never nil).
+func (b *Backend) cur() *session {
+	if s := b.sess.Load(); s != nil {
+		return s
+	}
+	return noSession
+}
+
+// st is the current data store (nil before New opened it).
+func (b *Backend) st() *store.Store { return b.cur().store }
+
+// client is the current WhatsApp client (nil before New created it).
+func (b *Backend) client() waClient { return b.cur().wa }
+
+// vp is the current call manager (nil with a test client).
+func (b *Backend) vp() *voip.Manager { return b.cur().voip }
+
+// close releases the session's databases.
+func (s *session) close() error {
+	var err error
+	if s.store != nil {
+		err = errors.Join(err, s.store.Close())
+	}
+	if s.container != nil {
+		err = errors.Join(err, s.container.Close())
+	}
+	return err
+}
+
 // newBare builds a Backend without stores or client (New fills them; tests
 // use it directly).
 func newBare(p paths, log waLog.Logger) *Backend {
@@ -122,7 +167,9 @@ func newBare(p paths, log waLog.Logger) *Backend {
 		avatarFailed: map[string]time.Time{}, now: time.Now,
 		avatarQueue: make(chan string, avatarQueueSize),
 		notify:      func(title, body string) error { return beeep.Notify(title, body, "") },
+		sleep:       sleepCtx,
 	}
+	b.newSession = b.openSession
 	b.ctx, b.cancel = context.WithCancel(context.Background())
 	b.windowFocused.Store(true)
 	return b
@@ -153,50 +200,67 @@ func New(opts Options) (*Backend, error) {
 }
 
 func (b *Backend) open() error {
-	if err := b.openStore(); err != nil {
-		return err
+	sess, err := b.newSession()
+	if err != nil {
+		return errors.Join(err, sess.close())
+	}
+	b.attach(sess)
+	return nil
+}
+
+// openSession opens data.db, the whatsmeow session database and the client
+// with its call manager. On error the returned session holds whatever was
+// opened, for the caller to close.
+func (b *Backend) openSession() (*session, error) {
+	sess := &session{}
+	var err error
+	if sess.store, err = b.openStore(); err != nil {
+		return sess, err
 	}
 	db, err := sql.Open("sqlite3", sessionDSN(b.paths.session))
 	if err != nil {
-		return fmt.Errorf("backend: open session database: %w", err)
+		return sess, fmt.Errorf("backend: open session database: %w", err)
 	}
-	b.container = sqlstore.NewWithDB(db, "sqlite3", b.log.Sub("Database"))
-	if err := b.container.Upgrade(b.ctx); err != nil {
-		return fmt.Errorf("backend: upgrade session database: %w", err)
+	sess.container = sqlstore.NewWithDB(db, "sqlite3", b.log.Sub("Database"))
+	if err := sess.container.Upgrade(b.ctx); err != nil {
+		return sess, fmt.Errorf("backend: upgrade session database: %w", err)
 	}
-	client, err := wa.NewClient(b.ctx, b.container, b.log.Sub("Client"))
+	client, err := wa.NewClient(b.ctx, sess.container, b.log.Sub("Client"))
 	if err != nil {
-		return fmt.Errorf("backend: create client: %w", err)
+		return sess, fmt.Errorf("backend: create client: %w", err)
 	}
-	b.voip = voip.Attach(client)
-	b.voip.SetOnChange(b.emitCall)
-	b.voip.SetHistory(callHistory{s: b.store, log: b.log})
+	// The connection supervisor reconnects with capped exponential backoff
+	// and reports each state; whatsmeow's own loop (linear, uncapped,
+	// silent) would race it.
+	client.EnableAutoReconnect = false
+	sess.voip = voip.Attach(client)
+	sess.voip.SetOnChange(b.emitCall)
+	sess.voip.SetHistory(callHistory{s: sess.store, log: b.log})
 	// Both databases are open in WAL mode now: tighten any -wal/-shm left
 	// with a broader mode by an earlier run.
 	if err := b.paths.securePrivateFiles(); err != nil {
-		return err
+		return sess, err
 	}
-	b.attach(waAdapter{client})
-	return nil
+	sess.wa = waAdapter{client}
+	return sess, nil
 }
 
 // openStore opens the data store (data.db and the cache directory).
-func (b *Backend) openStore() error {
-	var err error
-	b.store, err = store.Open(b.paths.data, store.WithCacheDir(b.paths.cache))
+func (b *Backend) openStore() (*store.Store, error) {
+	st, err := store.Open(b.paths.data, store.WithCacheDir(b.paths.cache))
 	if err != nil {
-		return fmt.Errorf("backend: open data store: %w", err)
+		return nil, fmt.Errorf("backend: open data store: %w", err)
 	}
-	return nil
+	return st, nil
 }
 
-// attach installs the WhatsApp client: it primes the chat caches and
-// registers the event handler.
-func (b *Backend) attach(c waClient) {
-	b.wa = c
+// attach installs sess as the current session: it primes the chat caches
+// and registers the event handler on its client.
+func (b *Backend) attach(sess *session) {
+	b.sess.Store(sess)
 	b.loadChatCaches()
 	b.lifecycleMu.Lock()
-	b.handlerID = c.AddEventHandler(b.handleEvent)
+	b.handlerID = sess.wa.AddEventHandler(b.handleEvent)
 	b.hasClient = true
 	b.lifecycleMu.Unlock()
 }
@@ -213,18 +277,25 @@ func newBackendWithClient(opts Options, c waClient) (*Backend, error) {
 		return nil, err
 	}
 	b := newBare(p, opts.Log)
-	if err := b.openStore(); err != nil {
+	b.newSession = func() (*session, error) { return b.openTestSession(c) }
+	if err := b.open(); err != nil {
 		b.cancel()
 		b.pub.close()
 		return nil, errors.Join(err, b.closeResources())
 	}
-	b.attach(c)
 	return b, nil
+}
+
+// openTestSession is a session of data.db and client c only (no session
+// database, no calls).
+func (b *Backend) openTestSession(c waClient) (*session, error) {
+	st, err := b.openStore()
+	return &session{store: st, wa: c}, err
 }
 
 // loadChatCaches primes the in-memory chat sets from the store.
 func (b *Backend) loadChatCaches() {
-	chats, err := b.store.Chats()
+	chats, err := b.st().Chats()
 	if err != nil {
 		b.log.Warnf("load chats: %v", err)
 		return
@@ -254,9 +325,15 @@ func (b *Backend) startBackground(task func()) bool {
 	if b.closing {
 		return false
 	}
+	sess := b.sess.Load()
 	b.tasks.Add(1)
 	go func() {
 		defer b.tasks.Done()
+		b.sessGate.RLock()
+		defer b.sessGate.RUnlock()
+		if b.sess.Load() != sess {
+			return // the session ended (Logout) before the task ran
+		}
 		task()
 	}()
 	return true
@@ -279,27 +356,31 @@ func (b *Backend) Close() error {
 		b.taskMu.Unlock()
 
 		b.lifecycleMu.Lock()
-		client, loginCancel := b.wa, b.loginCancel
-		if b.voip != nil {
-			_ = b.voip.Hangup()
+		loginCancel := b.loginCancel
+		b.lifecycleMu.Unlock()
+		if v := b.vp(); v != nil {
+			_ = v.Hangup()
 		}
+		if loginCancel != nil {
+			loginCancel()
+		}
+		b.cancel() // also stops the connection supervisor
+		if c := b.client(); c != nil {
+			c.Disconnect()
+		}
+		// A Login or Logout racing with Close may still be inside Connect or
+		// swapping the session: wait for it, then detach whatever session is
+		// current.
+		b.loginMu.Lock()
+		b.loginMu.Unlock() //nolint:staticcheck // barrier
+		b.connWG.Wait()
+		b.lifecycleMu.Lock()
+		client := b.client()
 		if b.hasClient {
 			client.RemoveEventHandler(b.handlerID)
 			b.hasClient = false
 		}
 		b.lifecycleMu.Unlock()
-
-		if loginCancel != nil {
-			loginCancel()
-		}
-		b.cancel()
-		if client != nil {
-			client.Disconnect()
-		}
-		// A Login racing with Close may still be inside Connect: wait for it,
-		// then disconnect again.
-		b.loginMu.Lock()
-		b.loginMu.Unlock() //nolint:staticcheck // barrier
 		if client != nil {
 			client.Disconnect()
 		}
@@ -325,13 +406,7 @@ func (b *Backend) closeResources() error {
 		_ = tray.SendCommand("shutdown")
 		err = errors.Join(err, tray.Close())
 	}
-	if b.store != nil {
-		err = errors.Join(err, b.store.Close())
-	}
-	if b.container != nil {
-		err = errors.Join(err, b.container.Close())
-	}
-	return err
+	return errors.Join(err, b.cur().close())
 }
 
 // SetWindowFocused tells the backend whether the main window has focus;
@@ -357,10 +432,10 @@ func (b *Backend) loggedIn() (waClient, error) {
 	if b.isClosing() {
 		return nil, ErrClosed
 	}
-	if b.wa == nil || b.wa.DeviceStore() == nil || b.wa.DeviceStore().ID == nil {
+	if b.client() == nil || b.client().DeviceStore() == nil || b.client().DeviceStore().ID == nil {
 		return nil, ErrNotReady
 	}
-	return b.wa, nil
+	return b.client(), nil
 }
 
 // lidMap is the LID store: whatsmeow only creates it once the device is
@@ -369,8 +444,8 @@ func (b *Backend) lidMap() lidMapper {
 	if b.lids != nil {
 		return b.lids
 	}
-	if b.wa != nil && b.wa.DeviceStore() != nil && b.wa.DeviceStore().LIDs != nil {
-		return b.wa.DeviceStore().LIDs
+	if b.client() != nil && b.client().DeviceStore() != nil && b.client().DeviceStore().LIDs != nil {
+		return b.client().DeviceStore().LIDs
 	}
 	return nil
 }
@@ -380,8 +455,8 @@ func (b *Backend) contactStore() contactSource {
 	if b.contacts != nil {
 		return b.contacts
 	}
-	if b.wa != nil && b.wa.DeviceStore() != nil && b.wa.DeviceStore().Contacts != nil {
-		return b.wa.DeviceStore().Contacts
+	if b.client() != nil && b.client().DeviceStore() != nil && b.client().DeviceStore().Contacts != nil {
+		return b.client().DeviceStore().Contacts
 	}
 	return nil
 }

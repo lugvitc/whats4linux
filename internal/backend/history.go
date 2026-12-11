@@ -51,11 +51,11 @@ func (b *Backend) handleHistorySync(v *events.HistorySync) {
 func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conversation) int {
 	if name := validUTF8(conv.GetName()); name != "" && chatJID.Server == types.GroupServer {
 		kind := model.ChatGroup
-		if err := b.store.UpsertChat(store.ChatPatch{JID: chatJID.String(), Name: &name, Kind: &kind}); err != nil {
+		if err := b.st().UpsertChat(store.ChatPatch{JID: chatJID.String(), Name: &name, Kind: &kind}); err != nil {
 			b.log.Warnf("history: chat name %s: %v", chatJID, err)
 		}
 	}
-	if b.wa == nil {
+	if b.client() == nil {
 		return 0
 	}
 	// Two passes: a batch is not ordered, and an edit, revoke, reaction or
@@ -68,7 +68,7 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 		if web == nil {
 			continue
 		}
-		evt, err := b.wa.ParseWebMessage(chatJID, web)
+		evt, err := b.client().ParseWebMessage(chatJID, web)
 		if err != nil || evt.Message == nil {
 			continue
 		}
@@ -107,7 +107,7 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 // edited — as whatsmeow's ParseWebMessage presents it. It reports whether it
 // stored anything; false means the target exists and the edit applies.
 func (b *Backend) saveOrphanEdit(c converted) bool {
-	exists, err := b.store.HasMessage(c.msg.ChatID, c.target)
+	exists, err := b.st().HasMessage(c.msg.ChatID, c.target)
 	if err != nil || exists {
 		return false
 	}
@@ -133,7 +133,7 @@ func (b *Backend) requestHistory(ctx context.Context, chatJID, anchorID string, 
 	if err != nil {
 		return err
 	}
-	anchor, err := b.store.Message(chatJID, anchorID)
+	anchor, err := b.st().Message(chatJID, anchorID)
 	if err != nil {
 		return fmt.Errorf("history anchor: %w", err)
 	}
