@@ -122,14 +122,14 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 	if cerr == nil {
 		if info, err := client.GetGroupInfo(ctx, jid); err == nil && info != nil {
 			if info.Name != "" {
-				d.Name = info.Name
+				d.Name = validUTF8(info.Name)
 			}
-			d.Topic, d.MemberCount, d.CreatedAt = info.Topic, info.ParticipantCount, info.GroupCreated
+			d.Topic, d.MemberCount, d.CreatedAt = validUTF8(info.Topic), info.ParticipantCount, info.GroupCreated
 		}
 		if subs, err := client.GetSubGroups(ctx, jid); err == nil {
 			for _, sg := range subs {
 				if sg != nil {
-					d.add(communityGroup(sg.JID.String(), sg.Name, d.Name, sg.IsDefaultSubGroup))
+					d.add(communityGroup(sg.JID.String(), validUTF8(sg.Name), d.Name, sg.IsDefaultSubGroup))
 				}
 			}
 			if d.MemberCount == 0 {

@@ -142,7 +142,7 @@ func (b *Backend) Self(ctx context.Context) (model.Profile, error) {
 	if err != nil {
 		return model.Profile{}, err
 	}
-	return model.Profile{JID: b.canon(client.Store.GetJID()).String(), Name: client.Store.PushName}, nil
+	return model.Profile{JID: b.canon(client.Store.GetJID()).String(), Name: validUTF8(client.Store.PushName)}, nil
 }
 
 // ownJID is our canonical phone-number JID ("" when not logged in).

@@ -47,7 +47,7 @@ func (b *Backend) handleHistorySync(v *events.HistorySync) {
 // storeConversation stores one history conversation and returns how many
 // new messages it added.
 func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conversation) int {
-	if name := conv.GetName(); name != "" && chatJID.Server == types.GroupServer {
+	if name := validUTF8(conv.GetName()); name != "" && chatJID.Server == types.GroupServer {
 		kind := model.ChatGroup
 		if err := b.store.UpsertChat(store.ChatPatch{JID: chatJID.String(), Name: &name, Kind: &kind}); err != nil {
 			b.log.Warnf("history: chat name %s: %v", chatJID, err)

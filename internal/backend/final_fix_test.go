@@ -4,12 +4,15 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
@@ -213,4 +216,71 @@ func TestCloseCancelsConnect(t *testing.T) {
 			t.Fatalf("paired=%v: Login never returned", paired)
 		}
 	}
+}
+
+const bad = "Al\xffice\xc3" // invalid UTF-8 from a remote peer
+
+func isClean(t *testing.T, what, s string) {
+	t.Helper()
+	if !utf8.ValidString(s) {
+		t.Errorf("%s not valid UTF-8: %q", what, s)
+	}
+	if !strings.Contains(s, "�") {
+		t.Errorf("%s lost the replacement character: %q", what, s)
+	}
+}
+
+// M3: remote strings are valid UTF-8 once inside the backend.
+func TestRemoteStringsSanitized(t *testing.T) {
+	in := info(dm, dm, false)
+	in.PushName = bad
+	c := convert(in, &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{FileName: proto.String(bad + ".pdf")}}, nil)
+	isClean(t, "sender name", c.msg.SenderName)
+	isClean(t, "file name", c.msg.FileName)
+	isClean(t, "media file name", c.media.FileName)
+
+	c = convert(info(dm, dm, false), &waE2E.Message{PollCreationMessage: &waE2E.PollCreationMessage{
+		Name: proto.String(bad), Options: []*waE2E.PollCreationMessage_Option{{OptionName: proto.String(bad)}}}}, nil)
+	isClean(t, "poll text", c.msg.Text)
+	isClean(t, "poll name", c.poll.Name)
+	isClean(t, "poll option", c.poll.Options[0])
+
+	c = convert(info(dm, dm, false), &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text: proto.String("see https://x.example"), MatchedText: proto.String("https://x.example"),
+		Title: proto.String(bad), Description: proto.String(bad)}}, nil)
+	if c.preview == nil {
+		t.Fatal("no preview")
+	}
+	isClean(t, "preview title", c.preview.Title)
+	isClean(t, "preview description", c.preview.Description)
+
+	for _, ci := range []types.ContactInfo{{FullName: bad}, {FirstName: bad}, {PushName: bad}, {BusinessName: bad}} {
+		isClean(t, "contact name", contactName(ci))
+	}
+
+	b, _ := newTestBackend(t)
+	b.contacts = fakeContacts{"777@s.whatsapp.net": {FullName: bad, FirstName: bad, PushName: bad}}
+	ct := b.contactFor(jid("777@s.whatsapp.net"))
+	isClean(t, "contact full name", ct.FullName)
+	isClean(t, "contact first name", ct.FirstName)
+	isClean(t, "contact push name", ct.PushName)
+
+	// Group names from group info and from history sync.
+	b.storeGroup("1-2@g.us", bad, types.EmptyJID, false, false)
+	isClean(t, "group name", mustChat(t, b, "1-2@g.us").Name)
+	b.handleEvent(&events.HistorySync{Data: &waHistorySync.HistorySync{
+		SyncType:      waHistorySync.HistorySync_RECENT.Enum(),
+		Conversations: []*waHistorySync.Conversation{{ID: proto.String(group), Name: proto.String(bad)}},
+	}})
+	isClean(t, "history group name", mustChat(t, b, group).Name)
+
+	// A live message: the stored row and the event carry valid text.
+	in = info(dm, dm, false)
+	in.ID, in.PushName = "u1", bad
+	b.handleEvent(&events.Message{Info: in, Message: text("hi")})
+	evs := ofType(drain(b), model.EventNewMessage)
+	if len(evs) != 1 {
+		t.Fatalf("events %+v", evs)
+	}
+	isClean(t, "event sender name", evs[0].Message.SenderName)
 }

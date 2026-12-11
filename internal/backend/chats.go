@@ -11,17 +11,18 @@ import (
 	"go.mau.fi/whatsmeow/types"
 )
 
-// contactName picks the best display name of a contact ("" when none).
+// contactName picks the best display name of a contact ("" when none),
+// as valid UTF-8.
 func contactName(info types.ContactInfo) string {
 	switch {
 	case info.FullName != "":
-		return info.FullName
+		return validUTF8(info.FullName)
 	case info.FirstName != "":
-		return info.FirstName
+		return validUTF8(info.FirstName)
 	case info.PushName != "":
-		return info.PushName
+		return validUTF8(info.PushName)
 	default:
-		return info.BusinessName
+		return validUTF8(info.BusinessName)
 	}
 }
 
@@ -144,7 +145,7 @@ func (b *Backend) ListChannels(ctx context.Context) ([]model.Chat, error) {
 		if c.Name == "" && b.client != nil && b.client.IsConnected() {
 			if j, err := types.ParseJID(c.ID); err == nil {
 				if info, err := b.client.GetNewsletterInfo(ctx, j); err == nil && info != nil && info.ThreadMeta.Name.Text != "" {
-					name := info.ThreadMeta.Name.Text
+					name := validUTF8(info.ThreadMeta.Name.Text)
 					if err := b.store.UpsertChat(store.ChatPatch{JID: c.ID, Name: &name}); err != nil {
 						b.log.Warnf("store channel name %s: %v", c.ID, err)
 					}

@@ -110,7 +110,7 @@ func (b *Backend) storeGroup(jid, name string, parent types.JID, isParent, isDef
 		parentJID = parent.String()
 	}
 	p := store.ChatPatch{JID: jid, Kind: &kind, ParentJID: &parentJID, IsParent: &isParent, IsDefaultSub: &isDefaultSub}
-	if name != "" {
+	if name = validUTF8(name); name != "" {
 		p.Name = &name
 	}
 	if err := b.store.UpsertChat(p); err != nil {
@@ -183,7 +183,7 @@ func (b *Backend) Groups(ctx context.Context) ([]GroupSummary, error) {
 	out := make([]GroupSummary, 0, len(groups))
 	for _, g := range groups {
 		b.storeGroup(g.JID.String(), g.Name, g.LinkedParentJID, g.IsParent, g.IsDefaultSubGroup)
-		s := GroupSummary{JID: g.JID.String(), Name: g.Name, Topic: g.Topic, OwnerJID: b.canon(g.OwnerJID).String(),
+		s := GroupSummary{JID: g.JID.String(), Name: validUTF8(g.Name), Topic: validUTF8(g.Topic), OwnerJID: b.canon(g.OwnerJID).String(),
 			ParticipantCount: len(g.Participants), IsParent: g.IsParent, IsDefaultSub: g.IsDefaultSubGroup}
 		if !g.LinkedParentJID.IsEmpty() {
 			s.ParentJID = g.LinkedParentJID.String()
@@ -210,7 +210,7 @@ func (b *Backend) GroupInfo(ctx context.Context, groupJID string) (Group, error)
 		return Group{}, err
 	}
 	g := Group{
-		JID: jid.String(), Name: gi.Name, Topic: gi.Topic, Locked: gi.IsLocked, Announce: gi.IsAnnounce,
+		JID: jid.String(), Name: validUTF8(gi.Name), Topic: validUTF8(gi.Topic), Locked: gi.IsLocked, Announce: gi.IsAnnounce,
 		Owner: b.contactFor(gi.OwnerJID), CreatedAt: gi.GroupCreated, ParticipantCount: gi.ParticipantCount,
 	}
 	for _, p := range gi.Participants {

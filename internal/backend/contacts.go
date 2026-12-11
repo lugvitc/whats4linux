@@ -51,7 +51,7 @@ func (b *Backend) contactFor(jid types.JID) Contact {
 	c := Contact{JID: j.String(), Phone: formatPhone(j)}
 	if cs := b.contactStore(); cs != nil && !j.IsEmpty() {
 		if info, err := cs.GetContact(b.ctx, j); err == nil {
-			c.FullName, c.FirstName, c.PushName = info.FullName, info.FirstName, info.PushName
+			c.FullName, c.FirstName, c.PushName = validUTF8(info.FullName), validUTF8(info.FirstName), validUTF8(info.PushName)
 			c.IsBusiness = info.BusinessName != ""
 		}
 	}
@@ -70,7 +70,7 @@ func (b *Backend) Contact(ctx context.Context, jidStr string) (Contact, error) {
 		}
 		c := b.contactFor(client.Store.GetJID())
 		if c.PushName == "" {
-			c.PushName = client.Store.PushName
+			c.PushName = validUTF8(client.Store.PushName)
 		}
 		return c, nil
 	}
@@ -103,8 +103,8 @@ func (b *Backend) Contacts(ctx context.Context) ([]Contact, error) {
 		if j.Server != types.DefaultUserServer {
 			continue
 		}
-		out = append(out, Contact{JID: j.ToNonAD().String(), Phone: formatPhone(j), FullName: info.FullName,
-			FirstName: info.FirstName, PushName: info.PushName, IsBusiness: info.BusinessName != ""})
+		out = append(out, Contact{JID: j.ToNonAD().String(), Phone: formatPhone(j), FullName: validUTF8(info.FullName),
+			FirstName: validUTF8(info.FirstName), PushName: validUTF8(info.PushName), IsBusiness: info.BusinessName != ""})
 	}
 	sort.Slice(out, func(i, k int) bool {
 		return strings.ToLower(out[i].DisplayName()) < strings.ToLower(out[k].DisplayName())
