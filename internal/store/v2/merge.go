@@ -1,0 +1,113 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+)
+
+type chatRow struct {
+	name         sql.NullString
+	pinnedAt     sql.NullInt64
+	archived     int64
+	mutedUntil   int64
+	unread       int64
+	lastID       sql.NullString
+	lastActivity int64
+}
+
+// readChat loads the mergeable fields of a chat row; ok is false if missing.
+func readChat(tx *sql.Tx, jid string) (r chatRow, ok bool, err error) {
+	err = tx.QueryRow(`SELECT name, pinned_at, archived, muted_until, unread_count,
+		last_message_id, last_activity FROM chats WHERE jid = ?`, jid).
+		Scan(&r.name, &r.pinnedAt, &r.archived, &r.mutedUntil, &r.unread, &r.lastID, &r.lastActivity)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, false, nil
+	}
+	return r, err == nil, err
+}
+
+// mergeRows combines a LID chat row into its PN row (spec rules): sum
+// unread, newest activity (and its preview), keep pin/mute/archive if either
+// has it (latest pin, longest mute, forever wins), prefer the PN name when
+// non-empty. Kind and community fields stay those of the PN row.
+func mergeRows(from, to chatRow) chatRow {
+	out := to
+	if !to.name.Valid || to.name.String == "" {
+		out.name = from.name
+	}
+	if from.pinnedAt.Valid && (!to.pinnedAt.Valid || from.pinnedAt.Int64 > to.pinnedAt.Int64) {
+		out.pinnedAt = from.pinnedAt
+	}
+	out.archived = max(from.archived, to.archived)
+	switch {
+	case from.mutedUntil == mutedForever || to.mutedUntil == mutedForever:
+		out.mutedUntil = mutedForever
+	default:
+		out.mutedUntil = max(from.mutedUntil, to.mutedUntil)
+	}
+	out.unread = from.unread + to.unread
+	if from.lastActivity > to.lastActivity {
+		out.lastID, out.lastActivity = from.lastID, from.lastActivity
+	}
+	return out
+}
+
+// MergeChat merges chat fromJID (a LID chat) into toJID (its phone-number
+// chat) in one write transaction: messages move with their child rows (a
+// message whose ID already exists in toJID is dropped together with its
+// children, keeping the toJID copy), fromJID as sender is rewritten to
+// toJID in the merged chat, and the chat rows are combined (see mergeRows;
+// the toJID row is created from the fromJID row if missing).
+func (s *Store) MergeChat(fromJID, toJID string) error {
+	if fromJID == "" || toJID == "" {
+		return errors.New("store: empty chat JID")
+	}
+	if fromJID == toJID {
+		return nil
+	}
+	return s.write(func(tx *sql.Tx) error {
+		// message_entities has no ON UPDATE CASCADE (spec DDL), so its rows
+		// are moved by hand; defer FK checks to commit for that window.
+		stmts := []struct {
+			q    string
+			args []any
+		}{
+			{`PRAGMA defer_foreign_keys = ON`, nil},
+			{`DELETE FROM messages WHERE chat_jid = ?1
+				AND id IN (SELECT id FROM messages WHERE chat_jid = ?2)`, []any{fromJID, toJID}},
+			{`UPDATE messages SET chat_jid = ?2 WHERE chat_jid = ?1`, []any{fromJID, toJID}},
+			{`UPDATE message_entities SET chat_jid = ?2 WHERE chat_jid = ?1`, []any{fromJID, toJID}},
+			{`UPDATE messages SET sender_jid = ?2 WHERE chat_jid = ?2 AND sender_jid = ?1`, []any{fromJID, toJID}},
+			{`UPDATE messages SET reply_to_sender = ?2 WHERE chat_jid = ?2 AND reply_to_sender = ?1`, []any{fromJID, toJID}},
+		}
+		for _, st := range stmts {
+			if _, err := tx.Exec(st.q, st.args...); err != nil {
+				return err
+			}
+		}
+		return mergeChatRows(tx, fromJID, toJID)
+	})
+}
+
+func mergeChatRows(tx *sql.Tx, fromJID, toJID string) error {
+	from, ok, err := readChat(tx, fromJID)
+	if err != nil || !ok {
+		return err
+	}
+	to, ok, err := readChat(tx, toJID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		_, err := tx.Exec(`UPDATE chats SET jid = ? WHERE jid = ?`, toJID, fromJID)
+		return err
+	}
+	m := mergeRows(from, to)
+	if _, err := tx.Exec(`UPDATE chats SET name = ?, pinned_at = ?, archived = ?, muted_until = ?,
+		unread_count = ?, last_message_id = ?, last_activity = ? WHERE jid = ?`,
+		m.name, m.pinnedAt, m.archived, m.mutedUntil, m.unread, m.lastID, m.lastActivity, toJID); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`DELETE FROM chats WHERE jid = ?`, fromJID)
+	return err
+}
