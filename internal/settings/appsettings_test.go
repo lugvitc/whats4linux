@@ -55,6 +55,9 @@ func TestAppSettingsRoundTrip(t *testing.T) {
 	if err := CloseSettings(); err != nil {
 		t.Fatal("second close")
 	}
+	if err := SetNotificationsEnabled(true); err == nil {
+		t.Fatal("write after close succeeded")
+	}
 	// Reload picks the persisted switch up.
 	notificationsEnabled.Store(true)
 	LoadSettings()
@@ -108,26 +111,70 @@ func TestCustomCSSAndLogLevel(t *testing.T) {
 }
 
 func TestFailedWritesChangeNothing(t *testing.T) {
-	withConfigDir(t)
+	dir := withConfigDir(t)
 	LoadSettings()
 	if err := SaveSettings(map[string]any{"theme": "light"}); err != nil {
 		t.Fatal(err)
 	}
-	// Make the next write fail: close the file behind the store's back.
-	if err := settingsInstance.f.Close(); err != nil {
+	path := filepath.Join(dir, "app_settings.json")
+	before, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
+	// An unencodable value fails before anything touches the disk.
+	if err := SaveSettings(map[string]any{"theme": "dark", "bad": make(chan int)}); err == nil {
+		t.Fatal("unencodable settings saved")
+	}
+	after, _ := os.ReadFile(path)
+	if string(after) != string(before) || GetSettings()["theme"] != "light" {
+		t.Fatalf("failed encode changed state: %s %+v", after, GetSettings())
+	}
+	// A write that cannot create its temp file leaves file and state as they were.
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if os.Geteuid() != 0 {
+		if err := SetNotificationsEnabled(false); err == nil {
+			t.Fatal("write into a read-only dir succeeded")
+		}
+		if !GetNotificationsEnabled() || GetSettings()[notificationsKey] != nil {
+			t.Fatal("failed SetNotificationsEnabled changed state")
+		}
+		if after, _ := os.ReadFile(path); string(after) != string(before) {
+			t.Fatalf("old file changed: %s", after)
+		}
+	}
+	_ = os.Chmod(dir, 0o700)
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Fatalf("temp files left behind: %v", entries)
+	}
+	// The rename target being a directory fails after the temp file is written.
+	if err := CloseSettings(); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveSettings(map[string]any{"x": 1}); err == nil {
+		t.Fatal("write after CloseSettings succeeded")
+	}
+	other := filepath.Join(t.TempDir(), "cfg")
+	if err := os.MkdirAll(filepath.Join(other, "app_settings.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	misc.ConfigDir = other
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("unreadable app_settings.json did not panic")
+			}
+		}()
+		LoadSettings()
+	}()
+	settingsInstance.path = filepath.Join(other, "app_settings.json")
 	if err := SetNotificationsEnabled(false); err == nil {
-		t.Fatal("write to a closed file succeeded")
+		t.Fatal("rename onto a directory succeeded")
 	}
-	if !GetNotificationsEnabled() || GetSettings()[notificationsKey] != nil {
-		t.Fatal("failed SetNotificationsEnabled changed state")
+	if entries, _ := os.ReadDir(other); len(entries) != 1 {
+		t.Fatalf("temp file left after a failed rename: %v", entries)
 	}
-	if err := SaveSettings(map[string]any{"theme": "dark", notificationsKey: false}); err == nil {
-		t.Fatal("write to a closed file succeeded")
-	}
-	if GetSettings()["theme"] != "light" || !GetNotificationsEnabled() {
-		t.Fatalf("failed SaveSettings changed state: %+v", GetSettings())
-	}
-	settingsInstance.f = nil
 }

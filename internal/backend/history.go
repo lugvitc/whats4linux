@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -57,6 +58,7 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 	}
 	// Two passes: a batch is not ordered, and an edit, revoke, reaction or
 	// pin listed before its target would otherwise find nothing to change.
+	// The second pass runs in message-time order.
 	var ops []converted
 	stored := 0
 	for _, hm := range conv.GetMessages() {
@@ -86,6 +88,8 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 			ops = append(ops, c)
 		}
 	}
+	// Oldest first, so with two edits of one message the newest text wins.
+	sort.SliceStable(ops, func(i, j int) bool { return ops[i].msg.At.Before(ops[j].msg.At) })
 	for _, c := range ops {
 		b.apply(c, false)
 	}

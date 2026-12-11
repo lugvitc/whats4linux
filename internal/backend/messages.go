@@ -95,6 +95,7 @@ type Outgoing struct {
 
 // SendText sends WhatsApp markup as a text message ("@<number>" tokens
 // become mentions). See Send.
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) SendText(ctx context.Context, chatID, markup string) (model.Message, error) {
 	return b.Send(ctx, chatID, Outgoing{Kind: OutText, Text: markup})
 }
@@ -408,11 +409,13 @@ func (b *Backend) SendReaction(ctx context.Context, chatID, senderJID, messageID
 }
 
 // Reactions returns the reactions of the given messages of a chat.
+// Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) Reactions(chatID string, messageIDs []string) (map[string][]store.Reaction, error) {
 	return b.store.ReactionsFor(chatID, messageIDs)
 }
 
 // PinnedMessages returns a chat's unexpired pinned messages, oldest first.
+// Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) PinnedMessages(chatID string) ([]store.PinnedMessage, error) {
 	return b.store.PinnedMessages(chatID)
 }

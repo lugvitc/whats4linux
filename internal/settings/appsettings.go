@@ -27,7 +27,7 @@ func init() {
 
 type settings struct {
 	mu   sync.Mutex
-	f    *os.File
+	path string // app_settings.json; "" until LoadSettings
 	data map[string]any
 }
 
@@ -35,16 +35,21 @@ var settingsInstance = &settings{
 	data: make(map[string]any),
 }
 
+// LoadSettings reads app_settings.json from the config dir (a missing or
+// unparsable file means defaults). It panics when the file exists but
+// cannot be read, as before.
 func LoadSettings() {
-	var err error
-	settingsInstance.f, err = os.OpenFile(filepath.Join(misc.ConfigDir, "app_settings.json"), os.O_RDWR|os.O_CREATE, 0644)
-	if err != nil {
+	settingsInstance.mu.Lock()
+	defer settingsInstance.mu.Unlock()
+	path := filepath.Join(misc.ConfigDir, "app_settings.json")
+	raw, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		panic(err)
 	}
-
-	decoder := json.NewDecoder(settingsInstance.f)
-	_ = decoder.Decode(&settingsInstance.data)
-	notificationsEnabled.Store(notificationsEnabledFrom(settingsInstance.data))
+	data := map[string]any{}
+	_ = json.Unmarshal(raw, &data) // fail silently: defaults
+	settingsInstance.path, settingsInstance.data = path, data
+	notificationsEnabled.Store(notificationsEnabledFrom(data))
 }
 
 func GetSettings() map[string]any {
@@ -117,37 +122,51 @@ func notificationsEnabledFrom(data map[string]any) bool {
 	return true
 }
 
-// writeLocked persists data to disk. The caller must hold settingsInstance.mu.
+// writeLocked persists data to disk atomically: it encodes first, writes a
+// temp file in the same directory, fsyncs it and renames it over
+// app_settings.json, so a failure at any step leaves the old file intact.
+// The caller must hold settingsInstance.mu.
 func (s *settings) writeLocked(data map[string]any) error {
-	if s.f == nil {
+	if s.path == "" {
 		return errors.New("settings store is not initialised")
 	}
-
-	// Truncate the file before writing
-	err := s.f.Truncate(0)
+	raw, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
-
-	// Reset the file offset to the beginning
-	_, err = s.f.Seek(0, 0)
+	dir := filepath.Dir(s.path)
+	tmp, err := os.CreateTemp(dir, ".app_settings-*.tmp")
 	if err != nil {
 		return err
 	}
-
-	encoder := json.NewEncoder(s.f)
-	return encoder.Encode(data)
+	name := tmp.Name()
+	_, werr := tmp.Write(append(raw, '\n'))
+	serr := tmp.Sync()
+	cerr := tmp.Close()
+	if err := errors.Join(werr, serr, cerr); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Chmod(name, 0o644); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, s.path); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if d, err := os.Open(dir); err == nil { // persist the rename (best effort)
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
 }
 
+// CloseSettings detaches the settings file; later writes fail until the
+// next LoadSettings.
 func CloseSettings() error {
 	settingsInstance.mu.Lock()
 	defer settingsInstance.mu.Unlock()
-
-	if settingsInstance.f == nil {
-		return nil
-	}
-
-	err := settingsInstance.f.Close()
-	settingsInstance.f = nil
-	return err
+	settingsInstance.path = ""
+	return nil
 }
