@@ -1,0 +1,136 @@
+package backend
+
+import (
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+	"go.mau.fi/whatsmeow"
+)
+
+// maxPublishLatency bounds how long a publish may take when it cannot
+// deliver (Review Focus #5: never block the whatsmeow handler).
+const maxPublishLatency = 10 * time.Millisecond
+
+func ev(id string) model.Event {
+	return model.Event{Type: model.EventNewMessage, ChatID: id}
+}
+
+func TestPublishDelivers(t *testing.T) {
+	p := newPublisher(4, nil)
+	if !p.publish(ev("a")) || !p.publish(ev("b")) {
+		t.Fatal("publish into an empty buffer failed")
+	}
+	got := []string{(<-p.events()).ChatID, (<-p.events()).ChatID}
+	if got[0] != "a" || got[1] != "b" {
+		t.Fatalf("events out of order: %v", got)
+	}
+	if p.dropped() != 0 {
+		t.Fatalf("dropped = %d", p.dropped())
+	}
+}
+
+func TestPublishAfterCloseAndFull(t *testing.T) {
+	p := newPublisher(2, nil)
+	for i := range 2 {
+		if !p.publish(ev(fmt.Sprint(i))) {
+			t.Fatalf("publish %d failed with free buffer", i)
+		}
+	}
+
+	// Full buffer: the event is dropped without blocking.
+	start := time.Now()
+	for range 50 {
+		if p.publish(ev("full")) {
+			t.Fatal("publish into a full buffer reported delivery")
+		}
+	}
+	if d := time.Since(start); d > maxPublishLatency {
+		t.Fatalf("publishing into a full buffer took %v", d)
+	}
+	if p.dropped() != 50 {
+		t.Fatalf("dropped = %d, want 50", p.dropped())
+	}
+
+	// Close is idempotent; publishing afterwards neither panics nor blocks.
+	p.close()
+	p.close()
+	start = time.Now()
+	if p.publish(ev("late")) {
+		t.Fatal("publish after close reported delivery")
+	}
+	if d := time.Since(start); d > maxPublishLatency {
+		t.Fatalf("publishing after close took %v", d)
+	}
+
+	// Buffered events are still readable, then the channel is closed.
+	n := 0
+	for range p.events() {
+		n++
+	}
+	if n != 2 {
+		t.Fatalf("drained %d events, want 2", n)
+	}
+}
+
+func TestPublishAfterCloseOnEmptyBuffer(t *testing.T) {
+	p := newPublisher(1, nil)
+	p.close()
+	if p.publish(ev("x")) {
+		t.Fatal("publish after close reported delivery")
+	}
+	if _, ok := <-p.events(); ok {
+		t.Fatal("events channel still open after close")
+	}
+}
+
+func TestPublishConcurrentWithClose(t *testing.T) {
+	for range 20 {
+		p := newPublisher(8, nil)
+		var wg sync.WaitGroup
+		for g := range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range 200 {
+					p.publish(ev(fmt.Sprint(g, i)))
+				}
+			}()
+		}
+		go func() {
+			for range p.events() {
+			}
+		}()
+		time.Sleep(time.Millisecond)
+		p.close()
+		wg.Wait()
+	}
+}
+
+func TestPublisherMinimumBuffer(t *testing.T) {
+	p := newPublisher(0, nil)
+	if !p.publish(ev("a")) {
+		t.Fatal("a zero buffer size must still hold one event")
+	}
+}
+
+func TestQREvent(t *testing.T) {
+	cases := []struct {
+		in   whatsmeow.QRChannelItem
+		want model.Event
+	}{
+		{whatsmeow.QRChannelItem{Event: "code", Code: "2@abc"}, model.Event{Type: model.EventQR, QR: "2@abc"}},
+		{whatsmeow.QRChannelSuccess, model.Event{Type: model.EventStatus, Status: model.LoginLoggedIn}},
+		{whatsmeow.QRChannelTimeout, model.Event{Type: model.EventStatus, Status: model.LoginTimeout}},
+		{whatsmeow.QRChannelItem{Event: "err-client-outdated"}, model.Event{Type: model.EventStatus, Status: "err-client-outdated"}},
+		{whatsmeow.QRChannelItem{Event: ""}, model.Event{Type: model.EventStatus, Status: "error"}},
+	}
+	for _, c := range cases {
+		got := qrEvent(c.in)
+		if got.Type != c.want.Type || got.QR != c.want.QR || got.Status != c.want.Status {
+			t.Errorf("qrEvent(%+v) = %+v, want %+v", c.in, got, c.want)
+		}
+	}
+}

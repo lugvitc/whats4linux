@@ -1,0 +1,527 @@
+package backend
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/store"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
+	mtypes "github.com/lugvitc/whats4linux/internal/types"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waWeb"
+	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
+)
+
+// opKind is what a converted protobuf message does to the store.
+type opKind uint8
+
+const (
+	opSkip     opKind = iota // protocol noise: nothing to store or show
+	opSave                   // a new visible message (msg + optional aux rows)
+	opEdit                   // replace target's text and entities (msg.Text/Entities)
+	opRevoke                 // mark target deleted for everyone
+	opReaction               // msg.SenderID reacts to target with emoji ("" removes)
+	opPollVote               // msg.SenderID voted on poll target (decrypted by the caller)
+	opPin                    // pin (pin=true, for expiry; 0 = no end) or unpin target
+)
+
+// converted is the store operation derived from one WhatsApp message.
+// msg always carries the header (canonical chat, sender, time) of the
+// incoming message; for opEdit, msg.ID is the edited message.
+type converted struct {
+	op      opKind
+	msg     model.Message
+	target  string
+	emoji   string
+	pin     bool
+	expiry  time.Duration
+	media   *store.Media
+	preview *store.LinkPreview
+	poll    *store.Poll
+}
+
+// unwrapMessage peels container messages (ephemeral, view-once, device-sent,
+// document-with-caption, edited) off to reach the content. whatsmeow does this for
+// live messages, but not for history sync (ParseWebMessage).
+func unwrapMessage(m *waE2E.Message) *waE2E.Message {
+	for m != nil {
+		switch {
+		case m.GetEphemeralMessage().GetMessage() != nil:
+			m = m.GetEphemeralMessage().GetMessage()
+		case m.GetViewOnceMessage().GetMessage() != nil:
+			m = m.GetViewOnceMessage().GetMessage()
+		case m.GetViewOnceMessageV2().GetMessage() != nil:
+			m = m.GetViewOnceMessageV2().GetMessage()
+		case m.GetViewOnceMessageV2Extension().GetMessage() != nil:
+			m = m.GetViewOnceMessageV2Extension().GetMessage()
+		case m.GetDeviceSentMessage().GetMessage() != nil:
+			m = m.GetDeviceSentMessage().GetMessage()
+		case m.GetDocumentWithCaptionMessage().GetMessage() != nil:
+			m = m.GetDocumentWithCaptionMessage().GetMessage()
+		case m.GetEditedMessage().GetMessage() != nil:
+			m = m.GetEditedMessage().GetMessage()
+		default:
+			return m
+		}
+	}
+	return m
+}
+
+// pollFromMessage returns the poll creation payload of any version.
+func pollFromMessage(msg *waE2E.Message) *waE2E.PollCreationMessage {
+	if poll := msg.GetPollCreationMessage(); poll != nil {
+		return poll
+	}
+	if poll := msg.GetPollCreationMessageV2(); poll != nil {
+		return poll
+	}
+	return msg.GetPollCreationMessageV3()
+}
+
+// isEmptyContent reports a message that only carries key material or
+// context (sender key distribution, message secret): nothing to show.
+func isEmptyContent(msg *waE2E.Message) bool {
+	c := proto.Clone(msg).(*waE2E.Message)
+	c.SenderKeyDistributionMessage = nil
+	c.MessageContextInfo = nil
+	return proto.Size(c) == 0
+}
+
+func nonAD(j types.JID) types.JID {
+	if j.IsEmpty() {
+		return j
+	}
+	return j.ToNonAD()
+}
+
+// convert turns one WhatsApp message into a store operation. canon maps
+// chat, sender, mention and quoted-participant JIDs to their stored form
+// (LID→PN); nil only strips device parts. Pure: no I/O.
+func convert(info types.MessageInfo, raw *waE2E.Message, canon func(types.JID) types.JID) converted {
+	if canon == nil {
+		canon = nonAD
+	}
+	msg := unwrapMessage(raw)
+	if msg == nil {
+		return converted{}
+	}
+	head := model.Message{
+		ID: info.ID, ChatID: canon(info.Chat).String(), SenderID: canon(info.Sender).String(),
+		SenderName: info.PushName, FromMe: info.IsFromMe, At: info.Timestamp,
+		Kind: model.KindText, Status: model.StatusSent,
+	}
+	switch {
+	case msg.GetProtocolMessage() != nil:
+		return convertProtocol(head, msg.GetProtocolMessage(), canon)
+	case msg.GetReactionMessage() != nil:
+		r := msg.GetReactionMessage()
+		return targeted(head, opReaction, r.GetKey().GetID(), func(c *converted) { c.emoji = r.GetText() })
+	case msg.GetPollUpdateMessage() != nil:
+		return targeted(head, opPollVote, msg.GetPollUpdateMessage().GetPollCreationMessageKey().GetID(), nil)
+	case msg.GetPinInChatMessage() != nil:
+		return convertPin(head, msg)
+	case msg.GetKeepInChatMessage() != nil, isEmptyContent(msg):
+		return converted{}
+	}
+	c := converted{op: opSave, msg: head}
+	fillContent(&c, msg, canon)
+	return c
+}
+
+// isEditMessage reports whether raw (a history-sync payload) is an edit.
+// whatsmeow's ParseWebMessage turns edits into the edited content under the
+// target's ID, which convert would see as a new message.
+func isEditMessage(raw *waE2E.Message) bool {
+	return unwrapMessage(raw).GetProtocolMessage().GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT
+}
+
+// asEdit turns a converted message that is really an edit of the message
+// with the same ID into an edit operation.
+func asEdit(c converted) converted {
+	if c.op != opSave {
+		return c
+	}
+	return converted{op: opEdit, target: c.msg.ID, msg: editedCopy(c.msg)}
+}
+
+func editedCopy(m model.Message) model.Message {
+	m.Edited = true
+	return m
+}
+
+// targeted builds an operation on another message; a missing target skips.
+func targeted(head model.Message, op opKind, target string, f func(*converted)) converted {
+	if target == "" {
+		return converted{}
+	}
+	c := converted{op: op, msg: head, target: target}
+	if f != nil {
+		f(&c)
+	}
+	return c
+}
+
+func convertProtocol(head model.Message, p *waE2E.ProtocolMessage, canon func(types.JID) types.JID) converted {
+	switch p.GetType() {
+	case waE2E.ProtocolMessage_MESSAGE_EDIT:
+		edited := unwrapMessage(p.GetEditedMessage())
+		if edited == nil {
+			return converted{}
+		}
+		return targeted(head, opEdit, p.GetKey().GetID(), func(c *converted) {
+			var body converted
+			fillContent(&body, edited, canon)
+			c.msg.ID, c.msg.Edited = c.target, true
+			c.msg.Kind, c.msg.Text, c.msg.Entities = body.msg.Kind, body.msg.Text, body.msg.Entities
+		})
+	case waE2E.ProtocolMessage_REVOKE:
+		return targeted(head, opRevoke, p.GetKey().GetID(), nil)
+	}
+	return converted{}
+}
+
+func convertPin(head model.Message, msg *waE2E.Message) converted {
+	p := msg.GetPinInChatMessage()
+	var pin bool
+	switch p.GetType() {
+	case waE2E.PinInChatMessage_PIN_FOR_ALL:
+		pin = true
+	case waE2E.PinInChatMessage_UNPIN_FOR_ALL:
+	default:
+		return converted{}
+	}
+	return targeted(head, opPin, p.GetKey().GetID(), func(c *converted) {
+		c.pin = pin
+		if pin {
+			c.expiry = time.Duration(msg.GetMessageContextInfo().GetMessageAddOnDurationInSecs()) * time.Second
+		}
+	})
+}
+
+// mediaSource is the download reference every WhatsApp media message has.
+type mediaSource interface {
+	GetURL() string
+	GetMimetype() string
+	GetDirectPath() string
+	GetMediaKey() []byte
+	GetFileSHA256() []byte
+	GetFileEncSHA256() []byte
+}
+
+func mediaOf(t mtypes.MediaType, src mediaSource) *store.Media {
+	return &store.Media{
+		Type: int(t), URL: src.GetURL(), Mimetype: src.GetMimetype(), DirectPath: src.GetDirectPath(),
+		MediaKey: src.GetMediaKey(), FileSHA256: src.GetFileSHA256(), FileEncSHA256: src.GetFileEncSHA256(),
+	}
+}
+
+// fillContent sets kind, text, entities, reply/forward info and aux rows of
+// a visible message from its (unwrapped) content.
+func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.JID) {
+	var ci *waE2E.ContextInfo
+	markup := ""
+	m := &c.msg
+	switch {
+	case msg.GetConversation() != "":
+		markup = msg.GetConversation()
+	case msg.GetExtendedTextMessage() != nil:
+		etm := msg.GetExtendedTextMessage()
+		markup, ci = etm.GetText(), etm.GetContextInfo()
+		c.preview = linkPreviewOf(etm)
+	case msg.GetImageMessage() != nil:
+		img := msg.GetImageMessage()
+		m.Kind, markup, ci = model.KindImage, img.GetCaption(), img.GetContextInfo()
+		c.media = mediaOf(mtypes.MediaTypeImage, img)
+		c.media.Width, c.media.Height, c.media.Thumbnail = int(img.GetWidth()), int(img.GetHeight()), img.GetJPEGThumbnail()
+	case msg.GetVideoMessage() != nil || msg.GetPtvMessage() != nil:
+		vid := msg.GetVideoMessage()
+		if vid == nil {
+			vid = msg.GetPtvMessage()
+		}
+		m.Kind, markup, ci = model.KindVideo, vid.GetCaption(), vid.GetContextInfo()
+		c.media = mediaOf(mtypes.MediaTypeVideo, vid)
+		c.media.Width, c.media.Height, c.media.Thumbnail = int(vid.GetWidth()), int(vid.GetHeight()), vid.GetJPEGThumbnail()
+		c.media.GifPlayback = vid.GetGifPlayback()
+	case msg.GetAudioMessage() != nil:
+		aud := msg.GetAudioMessage()
+		m.Kind, ci = model.KindAudio, aud.GetContextInfo()
+		c.media = mediaOf(mtypes.MediaTypeAudio, aud)
+	case msg.GetDocumentMessage() != nil:
+		doc := msg.GetDocumentMessage()
+		m.Kind, markup, ci, m.FileName = model.KindDocument, doc.GetCaption(), doc.GetContextInfo(), doc.GetFileName()
+		c.media = mediaOf(mtypes.MediaTypeDocument, doc)
+		c.media.FileName = doc.GetFileName()
+	case msg.GetStickerMessage() != nil:
+		st := msg.GetStickerMessage()
+		m.Kind, ci = model.KindSticker, st.GetContextInfo()
+		c.media = mediaOf(mtypes.MediaTypeSticker, st)
+		c.media.Width, c.media.Height = int(st.GetWidth()), int(st.GetHeight())
+	case pollFromMessage(msg) != nil:
+		poll := pollFromMessage(msg)
+		m.Kind, ci = model.KindPoll, poll.GetContextInfo()
+		m.Text = strings.ToValidUTF8(poll.GetName(), "�")
+		opts := make([]string, 0, len(poll.GetOptions()))
+		for _, o := range poll.GetOptions() {
+			opts = append(opts, o.GetOptionName())
+		}
+		c.poll = &store.Poll{Name: poll.GetName(), Options: opts, SelectableCount: int(poll.GetSelectableOptionsCount())}
+	default:
+		var ok bool
+		if markup, ok = specialMarkup(msg); !ok {
+			if !specialText(c, msg) {
+				m.Kind = model.KindUnsupported
+			}
+			return
+		}
+	}
+	if markup != "" {
+		m.Text, m.Entities = textfmt.Parse(markup, ci.GetMentionedJID())
+		for i, e := range m.Entities {
+			if e.Type == textfmt.Mention {
+				m.Entities[i].Data = canonJIDString(canon, e.Data)
+			}
+		}
+	}
+	m.ReplyToID = ci.GetStanzaID()
+	m.ReplyToSender = canonJIDString(canon, ci.GetParticipant())
+	m.Forwarded = ci.GetIsForwarded()
+}
+
+func canonJIDString(canon func(types.JID) types.JID, s string) string {
+	if s == "" {
+		return ""
+	}
+	j, err := types.ParseJID(s)
+	if err != nil || j.IsEmpty() {
+		return s
+	}
+	return canon(j).String()
+}
+
+// linkPreviewOf extracts the link preview card of a text message, if any.
+func linkPreviewOf(etm *waE2E.ExtendedTextMessage) *store.LinkPreview {
+	if etm.GetTitle() == "" && len(etm.GetJPEGThumbnail()) == 0 && etm.GetThumbnailDirectPath() == "" {
+		return nil
+	}
+	return &store.LinkPreview{
+		URL: etm.GetMatchedText(), Title: etm.GetTitle(), Description: etm.GetDescription(),
+		Thumbnail: etm.GetJPEGThumbnail(), DirectPath: etm.GetThumbnailDirectPath(),
+		MediaKey: etm.GetMediaKey(), FileSHA256: etm.GetThumbnailSHA256(), FileEncSHA256: etm.GetThumbnailEncSHA256(),
+	}
+}
+
+// specialMarkup returns the WhatsApp-markup body of business message types.
+func specialMarkup(msg *waE2E.Message) (string, bool) {
+	switch {
+	case msg.GetButtonsMessage().GetContentText() != "":
+		return msg.GetButtonsMessage().GetContentText(), true
+	case msg.GetListMessage().GetTitle() != "" || msg.GetListMessage().GetDescription() != "":
+		lst := msg.GetListMessage()
+		return strings.TrimSpace(lst.GetTitle() + "\n" + lst.GetDescription()), true
+	case msg.GetTemplateMessage().GetHydratedTemplate().GetHydratedContentText() != "":
+		return msg.GetTemplateMessage().GetHydratedTemplate().GetHydratedContentText(), true
+	}
+	return "", false
+}
+
+// textBuilder assembles plain text for structured messages, recording URL
+// entities. User-provided pieces are made valid UTF-8 and never parsed as
+// markup.
+type textBuilder struct {
+	b    strings.Builder
+	ents []model.Entity
+}
+
+func (t *textBuilder) line(s string) {
+	if t.b.Len() > 0 {
+		t.b.WriteByte('\n')
+	}
+	t.b.WriteString(strings.ToValidUTF8(s, "�"))
+}
+
+func (t *textBuilder) url(u string) {
+	t.line("")
+	t.ents = append(t.ents, model.Entity{Type: textfmt.URL, Offset: t.b.Len(), Length: len(u), Data: u})
+	t.b.WriteString(u)
+}
+
+var vcardTelRE = regexp.MustCompile(`(?m)^TEL[^:]*:(.+)$`)
+
+func mapsURL(lat, lng float64) string {
+	return fmt.Sprintf("https://www.google.com/maps?q=%f,%f", lat, lng)
+}
+
+func contactLines(t *textBuilder, c *waE2E.ContactMessage) {
+	t.line(c.GetDisplayName())
+	if m := vcardTelRE.FindStringSubmatch(c.GetVcard()); m != nil {
+		t.line(strings.TrimSpace(m[1]))
+	}
+}
+
+// specialText renders locations, contacts, invites and events as plain text
+// (+ URL entities). It reports false for unknown content.
+func specialText(c *converted, msg *waE2E.Message) bool {
+	var t textBuilder
+	m := &c.msg
+	switch {
+	case msg.GetLocationMessage() != nil:
+		loc := msg.GetLocationMessage()
+		label := loc.GetName()
+		if label == "" {
+			label = loc.GetAddress()
+		}
+		if label == "" {
+			label = "Location"
+		}
+		t.line("📍 " + label)
+		if a := loc.GetAddress(); a != "" && a != label {
+			t.line(a)
+		}
+		t.url(mapsURL(loc.GetDegreesLatitude(), loc.GetDegreesLongitude()))
+		m.Kind = model.KindLocation
+	case msg.GetLiveLocationMessage() != nil:
+		live := msg.GetLiveLocationMessage()
+		t.line("📍 Live location")
+		if live.GetCaption() != "" {
+			t.line(live.GetCaption())
+		}
+		t.url(mapsURL(live.GetDegreesLatitude(), live.GetDegreesLongitude()))
+		m.Kind = model.KindLocation
+	case msg.GetContactMessage() != nil:
+		contactLines(&t, msg.GetContactMessage())
+		m.Kind = model.KindContact
+	case msg.GetContactsArrayMessage() != nil:
+		arr := msg.GetContactsArrayMessage()
+		for _, ct := range arr.GetContacts() {
+			contactLines(&t, ct)
+		}
+		if t.b.Len() == 0 {
+			t.line(arr.GetDisplayName())
+		}
+		m.Kind = model.KindContact
+	case msg.GetGroupInviteMessage() != nil:
+		inv := msg.GetGroupInviteMessage()
+		t.line("👥 Group invite: " + inv.GetGroupName())
+		if inv.GetInviteCode() != "" {
+			t.url("https://chat.whatsapp.com/" + inv.GetInviteCode())
+		}
+		if inv.GetCaption() != "" {
+			t.line(inv.GetCaption())
+		}
+	case msg.GetEventMessage() != nil:
+		ev := msg.GetEventMessage()
+		head := "📅 " + ev.GetName()
+		if ev.GetIsCanceled() {
+			head += " (canceled)"
+		}
+		t.line(head)
+		if ev.GetStartTime() > 0 {
+			t.line(time.Unix(ev.GetStartTime(), 0).Format("Mon, Jan 2 · 3:04 PM"))
+		}
+		if name := ev.GetLocation().GetName(); name != "" {
+			t.line("📍 " + name)
+		}
+		if ev.GetDescription() != "" {
+			t.line(ev.GetDescription())
+		}
+	default:
+		return false
+	}
+	m.Text, m.Entities = t.b.String(), t.ents
+	return true
+}
+
+// statusFromWeb maps a history-sync message status to the stored status.
+func statusFromWeb(st waWeb.WebMessageInfo_Status) model.MessageStatus {
+	switch st {
+	case waWeb.WebMessageInfo_ERROR:
+		return model.StatusFailed
+	case waWeb.WebMessageInfo_PENDING:
+		return model.StatusPending
+	case waWeb.WebMessageInfo_DELIVERY_ACK:
+		return model.StatusDelivered
+	case waWeb.WebMessageInfo_READ:
+		return model.StatusRead
+	case waWeb.WebMessageInfo_PLAYED:
+		return model.StatusPlayed
+	default:
+		return model.StatusSent
+	}
+}
+
+// receiptStatus maps a receipt for our own messages to a delivery status;
+// ok is false for receipt types that do not change it.
+func receiptStatus(t types.ReceiptType) (model.MessageStatus, bool) {
+	switch t {
+	case types.ReceiptTypeDelivered:
+		return model.StatusDelivered, true
+	case types.ReceiptTypeRead:
+		return model.StatusRead, true
+	case types.ReceiptTypePlayed:
+		return model.StatusPlayed, true
+	case types.ReceiptTypeServerError:
+		return model.StatusFailed, true
+	}
+	return 0, false
+}
+
+// chatKindFor derives a chat's kind from its JID (community parents are
+// refined from group metadata).
+func chatKindFor(j types.JID) model.ChatKind {
+	switch j.Server {
+	case types.GroupServer:
+		return model.ChatGroup
+	case types.NewsletterServer:
+		return model.ChatNewsletter
+	case types.BroadcastServer:
+		return model.ChatBroadcast
+	}
+	return model.ChatDirect
+}
+
+const previewRunes = 120
+
+// previewText is the one-line summary of a message for notifications.
+func previewText(m model.Message) string {
+	if m.Deleted || m.Kind == model.KindDeleted {
+		return "This message was deleted"
+	}
+	first := strings.TrimSpace(m.Text)
+	if i := strings.IndexByte(first, '\n'); i >= 0 {
+		first = strings.TrimSpace(first[:i])
+	}
+	or := func(s, def string) string {
+		if s == "" {
+			return def
+		}
+		return s
+	}
+	var out string
+	switch m.Kind {
+	case model.KindImage:
+		out = "📷 " + or(first, "Photo")
+	case model.KindVideo:
+		out = "🎥 " + or(first, "Video")
+	case model.KindAudio:
+		out = "🎤 Audio"
+	case model.KindDocument:
+		out = "📄 " + or(m.FileName, "Document")
+	case model.KindSticker:
+		out = "Sticker"
+	case model.KindPoll:
+		out = "📊 " + first
+	case model.KindContact:
+		out = "👤 " + first
+	default:
+		out = or(first, "Message")
+	}
+	if utf8.RuneCountInString(out) > previewRunes {
+		out = string([]rune(out)[:previewRunes]) + "…"
+	}
+	return out
+}

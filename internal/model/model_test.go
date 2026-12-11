@@ -62,7 +62,8 @@ func TestKindsAppendOnly(t *testing.T) {
 	}
 	events := []EventType{EventQR, EventStatus, EventNewMessage, EventChatListRefresh, EventMessageStatus,
 		EventChatMuted, EventChatUpdate, EventTyping, EventHistorySync, EventLoggedOut,
-		EventMessageDeleted, EventPictureUpdate}
+		EventMessageDeleted, EventPictureUpdate, EventReaction, EventMessageUpdate, EventPinsChanged,
+		EventCall, EventNotificationsToggled}
 	for i, e := range events {
 		if int(e) != i {
 			t.Errorf("event type %d has value %d", i, e)

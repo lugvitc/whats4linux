@@ -1,0 +1,112 @@
+package backend
+
+import (
+	"context"
+	"sort"
+	"strings"
+
+	"github.com/lugvitc/whats4linux/internal/misc"
+	"github.com/nyaruka/phonenumbers"
+	"go.mau.fi/whatsmeow/types"
+)
+
+// Contact is a WhatsApp user as shown in contact lists and group members.
+type Contact struct {
+	JID        string // canonical JID
+	Phone      string // international format; "" when not a phone-number JID
+	FullName   string // address book name
+	FirstName  string
+	PushName   string // name the user set
+	IsBusiness bool
+}
+
+// DisplayName is the best name to show for c.
+func (c Contact) DisplayName() string {
+	n := contactName(types.ContactInfo{FullName: c.FullName, FirstName: c.FirstName, PushName: c.PushName})
+	if n != "" {
+		return n
+	}
+	if c.Phone != "" {
+		return c.Phone
+	}
+	return c.JID
+}
+
+// formatPhone renders the user part of a phone-number JID internationally
+// ("" for LIDs, groups and unparsable numbers).
+func formatPhone(j types.JID) string {
+	if j.Server != types.DefaultUserServer || j.User == "" {
+		return ""
+	}
+	num, err := phonenumbers.Parse("+"+j.User, "")
+	if err != nil {
+		return "+" + j.User
+	}
+	return phonenumbers.Format(num, phonenumbers.INTERNATIONAL)
+}
+
+// contactFor builds a Contact for jid from the local contact store.
+func (b *Backend) contactFor(jid types.JID) Contact {
+	j := b.canon(jid)
+	c := Contact{JID: j.String(), Phone: formatPhone(j)}
+	if cs := b.contactStore(); cs != nil && !j.IsEmpty() {
+		if info, err := cs.GetContact(b.ctx, j); err == nil {
+			c.FullName, c.FirstName, c.PushName = info.FullName, info.FirstName, info.PushName
+			c.IsBusiness = info.BusinessName != ""
+		}
+	}
+	return c
+}
+
+// Contact returns one contact from the local store ("" JID = ourselves).
+func (b *Backend) Contact(ctx context.Context, jidStr string) (Contact, error) {
+	if err := ctx.Err(); err != nil {
+		return Contact{}, err
+	}
+	if jidStr == "" {
+		client, err := b.loggedIn()
+		if err != nil {
+			return Contact{}, err
+		}
+		c := b.contactFor(client.Store.GetJID())
+		if c.PushName == "" {
+			c.PushName = client.Store.PushName
+		}
+		return c, nil
+	}
+	j, err := parseJID(jidStr)
+	if err != nil {
+		return Contact{}, err
+	}
+	return b.contactFor(j), nil
+}
+
+// Contacts lists every known contact with a phone number, sorted by name.
+func (b *Backend) Contacts(ctx context.Context) ([]Contact, error) {
+	client, err := b.loggedIn()
+	if err != nil {
+		return nil, err
+	}
+	if client.Store.Contacts == nil {
+		return nil, ErrNotReady
+	}
+	all, err := client.Store.Contacts.GetAllContacts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Contact, 0, len(all))
+	for j, info := range all {
+		if j.Server != types.DefaultUserServer {
+			continue
+		}
+		out = append(out, Contact{JID: j.ToNonAD().String(), Phone: formatPhone(j), FullName: info.FullName,
+			FirstName: info.FirstName, PushName: info.PushName, IsBusiness: info.BusinessName != ""})
+	}
+	sort.Slice(out, func(i, k int) bool {
+		return strings.ToLower(out[i].DisplayName()) < strings.ToLower(out[k].DisplayName())
+	})
+	return out, nil
+}
+
+// ProfileColor is the stable accent colour for a JID's initials avatar.
+func (b *Backend) ProfileColor(jid string) string { return misc.GetProfileColor(jid) }

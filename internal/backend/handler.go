@@ -1,0 +1,264 @@
+package backend
+
+import (
+	"errors"
+	"time"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/settings"
+	"github.com/lugvitc/whats4linux/internal/store"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+)
+
+// handleEvent is the whatsmeow event handler. It runs on whatsmeow's
+// goroutine: everything here is local I/O; network work is backgrounded.
+func (b *Backend) handleEvent(evt any) {
+	b.eventMu.RLock()
+	defer b.eventMu.RUnlock()
+	if b.isClosing() {
+		return
+	}
+	switch v := evt.(type) {
+	case *events.Message:
+		b.handleMessage(v)
+	case *events.Receipt:
+		b.handleReceipt(v)
+	case *events.HistorySync:
+		b.handleHistorySync(v)
+	case *events.ChatPresence:
+		b.publish(model.Event{Type: model.EventTyping, ChatID: b.canon(v.Chat).String(),
+			SenderID: b.canon(v.Sender).String(), Typing: v.State == types.ChatPresenceComposing})
+	case *events.Picture:
+		jid := b.canon(v.JID).String()
+		b.startBackground(func() { b.refreshAvatar(jid, v.Remove) })
+	case *events.Mute:
+		// Mutes set on other devices, including during app-state full sync.
+		b.applyMute(b.canon(v.JID).String(), v.Action.GetMuted(), v.Action.GetMuteEndTimestamp())
+	case *events.Archive:
+		b.applyArchive(b.canon(v.JID).String(), v.Action.GetArchived())
+	case *events.Pin:
+		b.applyChatPin(b.canon(v.JID).String(), v.Action.GetPinned(), v.Timestamp)
+	case *events.Connected:
+		b.onConnected()
+	case *events.Disconnected:
+		b.log.Infof("disconnected")
+	case *events.LoggedOut:
+		b.publish(model.Event{Type: model.EventLoggedOut, Status: model.LoginLoggedOut})
+	}
+}
+
+// handleMessage stores a live message (or applies the operation it carries)
+// and publishes the matching event.
+func (b *Backend) handleMessage(v *events.Message) {
+	c := convert(v.Info, v.Message, b.canon)
+	if c.op == opPollVote {
+		b.handlePollVote(v, c)
+		return
+	}
+	b.apply(c, true)
+}
+
+// apply performs one converted operation on the store. live selects
+// publishing events (and notifications) — history sync applies quietly.
+// It reports whether anything was stored.
+func (b *Backend) apply(c converted, live bool) bool {
+	m := c.msg
+	var err error
+	var ev model.Event
+	switch c.op {
+	case opSave:
+		return b.saveNew(c, live)
+	case opEdit:
+		err = b.store.EditMessage(m.ChatID, c.target, m.Text, m.Entities)
+		ev = model.Event{Type: model.EventMessageUpdate, ChatID: m.ChatID, MessageIDs: []string{c.target}}
+		if err == nil {
+			if stored, gerr := b.store.Message(m.ChatID, c.target); gerr == nil {
+				ev.Message = &stored
+			}
+		}
+	case opRevoke:
+		err = b.store.MarkDeleted(m.ChatID, c.target)
+		ev = model.Event{Type: model.EventMessageDeleted, ChatID: m.ChatID, MessageIDs: []string{c.target}}
+	case opReaction:
+		err = b.store.AddReaction(m.ChatID, c.target, m.SenderID, c.emoji)
+		ev = model.Event{Type: model.EventReaction, ChatID: m.ChatID, MessageIDs: []string{c.target},
+			SenderID: m.SenderID, Emoji: c.emoji}
+	case opPin:
+		err = b.store.ApplyMessagePin(m.ChatID, c.target, m.SenderID, c.pin, m.At, c.expiry)
+		ev = model.Event{Type: model.EventPinsChanged, ChatID: m.ChatID}
+	default:
+		return false
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		// The target was never stored (older than our history): nothing to show.
+		b.log.Debugf("op %d on unstored message %s/%s skipped", c.op, m.ChatID, c.target)
+		return false
+	}
+	if err != nil {
+		b.log.Warnf("op %d on %s/%s: %v", c.op, m.ChatID, c.target, err)
+		return false
+	}
+	if live {
+		b.publish(ev)
+	}
+	return true
+}
+
+// saveNew inserts a new message with its aux rows and bumps its chat. A
+// message that is already stored is left alone: re-saving would undo edits
+// and deletions applied since (store.SaveMessage overwrites text).
+func (b *Backend) saveNew(c converted, live bool) bool {
+	m := c.msg
+	exists, err := b.store.HasMessage(m.ChatID, m.ID)
+	if err != nil {
+		b.log.Warnf("check message %s/%s: %v", m.ChatID, m.ID, err)
+		return false
+	}
+	if exists {
+		return false
+	}
+	b.prepareChat(m.ChatID)
+	if err := b.store.SaveMessage(m); err != nil {
+		b.log.Warnf("save message %s/%s: %v", m.ChatID, m.ID, err)
+		return false
+	}
+	if c.media != nil {
+		b.warnIf(b.store.SaveMedia(m.ChatID, m.ID, *c.media), "save media", m)
+	}
+	if c.preview != nil {
+		b.warnIf(b.store.SaveLinkPreview(m.ChatID, m.ID, *c.preview), "save link preview", m)
+	}
+	if c.poll != nil {
+		b.warnIf(b.store.SavePoll(m.ChatID, m.ID, *c.poll), "save poll", m)
+	}
+	unread := live && !m.FromMe && !b.isActiveChat(m.ChatID)
+	b.warnIf(b.store.TouchChat(m.ChatID, m.ID, m.At, unread), "touch chat", m)
+	if live {
+		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &m})
+		b.maybeNotify(m)
+	}
+	return true
+}
+
+func (b *Backend) warnIf(err error, what string, m model.Message) {
+	if err != nil {
+		b.log.Warnf("%s %s/%s: %v", what, m.ChatID, m.ID, err)
+	}
+}
+
+// maybeNotify raises a desktop notification for a genuine incoming message
+// while the window is in the background, honouring the global switch and
+// per-chat mute and archive state (including state synced from the phone).
+func (b *Backend) maybeNotify(m model.Message) {
+	if m.FromMe || m.Kind == model.KindPoll || b.windowFocused.Load() || !settings.GetNotificationsEnabled() {
+		return
+	}
+	j, err := types.ParseJID(m.ChatID)
+	if err != nil {
+		return
+	}
+	if k := chatKindFor(j); k == model.ChatNewsletter || k == model.ChatBroadcast {
+		return
+	}
+	if chat, err := b.store.Chat(m.ChatID); err == nil && (chat.Muted || chat.Archived) {
+		return
+	}
+	title := m.SenderName
+	if title == "" {
+		title = "New message"
+	}
+	body := previewText(m)
+	b.startBackground(func() {
+		if err := b.notify(title, body); err != nil {
+			b.log.Warnf("notify: %v", err)
+		}
+	})
+}
+
+// handleReceipt persists delivery/read receipts for our messages and
+// read-on-another-device for incoming ones.
+func (b *Backend) handleReceipt(v *events.Receipt) {
+	chat := b.canon(v.Chat).String()
+	if v.Type == types.ReceiptTypeReadSelf {
+		// Read on another of our devices: the chat is no longer unread here.
+		if err := b.store.ClearUnread(chat); err != nil {
+			b.log.Warnf("clear unread %s: %v", chat, err)
+			return
+		}
+		b.publishChatUpdate(chat)
+		return
+	}
+	st, ok := receiptStatus(v.Type)
+	if !ok || v.IsFromMe || len(v.MessageIDs) == 0 {
+		return
+	}
+	if err := b.store.SetStatus(chat, v.MessageIDs, st); err != nil {
+		b.log.Warnf("set status %s: %v", chat, err)
+		return
+	}
+	b.publish(model.Event{Type: model.EventMessageStatus, ChatID: chat,
+		MessageIDs: append([]string(nil), v.MessageIDs...), NewStatus: st})
+}
+
+// publishChatUpdate re-reads one chat and publishes it as EventChatUpdate.
+func (b *Backend) publishChatUpdate(chatID string) {
+	c, err := b.store.Chat(chatID)
+	if err != nil {
+		b.log.Debugf("chat update %s: %v", chatID, err)
+		return
+	}
+	c = b.resolveChat(c, map[string]string{})
+	b.publish(model.Event{Type: model.EventChatUpdate, ChatID: chatID, Chat: &c})
+}
+
+// applyMute persists a mute change: muteEnd is whatsmeow's mute end
+// (unix ms, or <= 0 for forever).
+func (b *Backend) applyMute(chatID string, muted bool, muteEnd int64) {
+	until := mutedUntil(muted, muteEnd)
+	if err := b.store.UpsertChat(store.ChatPatch{JID: chatID, MutedUntil: &until}); err != nil {
+		b.log.Warnf("persist mute %s: %v", chatID, err)
+		return
+	}
+	b.publish(model.Event{Type: model.EventChatMuted, ChatID: chatID,
+		Muted: until.Equal(store.MuteForever) || until.After(time.Now())})
+}
+
+// mutedUntil converts a whatsmeow mute end timestamp into the stored mute:
+// zero = not muted, store.MuteForever, or the end time. App-state mute ends
+// are unix milliseconds; second-based values are accepted too.
+func mutedUntil(muted bool, end int64) time.Time {
+	switch {
+	case !muted:
+		return time.Time{}
+	case end <= 0:
+		return store.MuteForever
+	case end > 1e11:
+		return time.UnixMilli(end)
+	default:
+		return time.Unix(end, 0)
+	}
+}
+
+func (b *Backend) applyArchive(chatID string, archived bool) {
+	if err := b.store.UpsertChat(store.ChatPatch{JID: chatID, Archived: &archived}); err != nil {
+		b.log.Warnf("persist archive %s: %v", chatID, err)
+		return
+	}
+	b.publishChatUpdate(chatID)
+}
+
+func (b *Backend) applyChatPin(chatID string, pinned bool, at time.Time) {
+	var pinnedAt time.Time
+	if pinned {
+		pinnedAt = at
+		if pinnedAt.IsZero() {
+			pinnedAt = time.Now()
+		}
+	}
+	if err := b.store.UpsertChat(store.ChatPatch{JID: chatID, PinnedAt: &pinnedAt}); err != nil {
+		b.log.Warnf("persist pin %s: %v", chatID, err)
+		return
+	}
+	b.publishChatUpdate(chatID)
+}

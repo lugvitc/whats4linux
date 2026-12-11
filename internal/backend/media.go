@@ -1,0 +1,341 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/store"
+	mtypes "github.com/lugvitc/whats4linux/internal/types"
+	"github.com/lugvitc/whats4linux/internal/wa"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/types"
+)
+
+const (
+	maxAvatarBytes   = 10 << 20
+	avatarTimeout    = 30 * time.Second
+	thumbnailExt     = ".jpg"
+	defaultImageMIME = "image/jpeg"
+)
+
+// MediaFile is a downloaded media file in the cache.
+type MediaFile struct {
+	Path          string
+	Mime          string
+	Width, Height int
+}
+
+// LinkPreview is a message's link preview card. ThumbnailPath is "" until
+// the poster is available locally (see LinkPreviewImagePath).
+type LinkPreview struct {
+	URL, Title, Description string
+	ThumbnailPath           string
+}
+
+// AvatarPath returns the cached avatar file of jid, or "" (draw initials).
+// It never touches the network: a missing avatar is fetched in the
+// background once per session and announced with EventPictureUpdate.
+func (b *Backend) AvatarPath(ctx context.Context, jid string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	path, _, err := b.store.Avatar(jid)
+	if err == nil {
+		return path, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return "", err
+	}
+	b.avatarMu.Lock()
+	start := !b.avatarFetching[jid]
+	b.avatarFetching[jid] = true
+	b.avatarMu.Unlock()
+	if start {
+		b.startBackground(func() { b.refreshAvatar(jid, false) })
+	}
+	return "", nil
+}
+
+// refreshAvatar downloads jid's avatar (removed=true drops it) and
+// publishes EventPictureUpdate when the cached file changed.
+func (b *Backend) refreshAvatar(jid string, removed bool) {
+	if jid == "" {
+		return
+	}
+	if removed {
+		if err := b.store.DeleteAvatar(jid); err != nil {
+			b.log.Warnf("delete avatar %s: %v", jid, err)
+		}
+		b.publish(model.Event{Type: model.EventPictureUpdate, JID: jid})
+		return
+	}
+	path, err := b.RefreshAvatar(b.ctx, jid)
+	if err != nil {
+		b.log.Debugf("avatar %s: %v", jid, err)
+		return
+	}
+	if path != "" {
+		b.publish(model.Event{Type: model.EventPictureUpdate, JID: jid})
+	}
+}
+
+// RefreshAvatar downloads and caches jid's current avatar (network) and
+// returns its path ("" when the user has none, which also drops the cache).
+func (b *Backend) RefreshAvatar(ctx context.Context, jidStr string) (string, error) {
+	client, err := b.loggedIn()
+	if err != nil {
+		return "", err
+	}
+	jid, err := parseJID(jidStr)
+	if err != nil || jid.IsEmpty() {
+		return "", fmt.Errorf("backend: invalid JID %q", jidStr)
+	}
+	pic, err := client.GetProfilePictureInfo(ctx, jid, &whatsmeow.GetProfilePictureParams{})
+	if (err != nil || pic == nil) && jid.Server == types.GroupServer {
+		// Community parent groups need IsCommunity.
+		pic, err = client.GetProfilePictureInfo(ctx, jid, &whatsmeow.GetProfilePictureParams{IsCommunity: true})
+	}
+	if err != nil || pic == nil {
+		if errors.Is(err, whatsmeow.ErrProfilePictureNotSet) || errors.Is(err, whatsmeow.ErrProfilePictureUnauthorized) || pic == nil && err == nil {
+			_ = b.store.DeleteAvatar(jidStr)
+			return "", nil
+		}
+		return "", err
+	}
+	data, mime, err := fetchURL(ctx, pic.URL, maxAvatarBytes)
+	if err != nil {
+		return "", err
+	}
+	return b.store.SaveAvatar(jidStr, data, mime)
+}
+
+// fetchURL downloads at most limit bytes over HTTP(S).
+func fetchURL(ctx context.Context, url string, limit int64) ([]byte, string, error) {
+	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
+		return nil, "", fmt.Errorf("backend: refusing URL %q", url)
+	}
+	ctx, cancel := context.WithTimeout(ctx, avatarTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("backend: download: status %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if int64(len(data)) > limit {
+		return nil, "", fmt.Errorf("backend: download larger than %d bytes", limit)
+	}
+	return data, sniffImageMime(resp.Header.Get("Content-Type"), data), nil
+}
+
+// sniffImageMime trusts an image Content-Type, otherwise sniffs PNG, GIF
+// and WebP signatures and defaults to JPEG.
+func sniffImageMime(header string, data []byte) string {
+	if isImageMime(header) {
+		return strings.TrimSpace(strings.SplitN(header, ";", 2)[0])
+	}
+	switch {
+	case len(data) >= 4 && string(data[:4]) == "\x89PNG":
+		return "image/png"
+	case len(data) >= 3 && string(data[:3]) == "GIF":
+		return "image/gif"
+	case len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
+		return "image/webp"
+	}
+	return defaultImageMIME
+}
+
+// SelfAvatarPath returns our own cached avatar ("" when none).
+func (b *Backend) SelfAvatarPath(ctx context.Context) (string, error) {
+	own := b.ownJID()
+	if own == "" {
+		return "", ErrNotReady
+	}
+	return b.AvatarPath(ctx, own)
+}
+
+func waMedia(m *store.Media, fileName string) *wa.Media {
+	return wa.NewMedia(m.DirectPath, m.MediaKey, m.FileSHA256, m.FileEncSHA256, m.URL, m.Mimetype,
+		m.Width, m.Height, mtypes.MediaType(m.Type), fileName)
+}
+
+func isImageMedia(m *store.Media) bool {
+	t := mtypes.MediaType(m.Type)
+	return t == mtypes.MediaTypeImage || t == mtypes.MediaTypeSticker
+}
+
+// CachedImagePath returns the cached file of an image or sticker message,
+// or "" when it has not been downloaded (local only).
+func (b *Backend) CachedImagePath(messageID string) string {
+	img, err := b.store.Image(messageID)
+	if err != nil || !isImageMime(img.Mime) {
+		return ""
+	}
+	return img.Path
+}
+
+// DownloadMedia returns the message's media as a cache file, downloading
+// and decrypting it when needed (network). Images and stickers go to the
+// store's size-capped image cache, other media to <cache>/media.
+func (b *Backend) DownloadMedia(ctx context.Context, chatID, messageID string) (MediaFile, error) {
+	m, media, err := b.store.MessageWithMedia(chatID, messageID)
+	if err != nil {
+		return MediaFile{}, err
+	}
+	if media == nil || m.Deleted {
+		return MediaFile{}, fmt.Errorf("backend: message %s has no media", messageID)
+	}
+	mime := media.Mimetype
+	if isImageMedia(media) {
+		if img, err := b.store.Image(messageID); err == nil {
+			return MediaFile{Path: img.Path, Mime: img.Mime, Width: img.Width, Height: img.Height}, nil
+		}
+		if mime == "" {
+			mime = defaultImageMIME
+		}
+	}
+	client, err := b.loggedIn()
+	if err != nil {
+		return MediaFile{}, err
+	}
+	data, err := client.Download(ctx, waMedia(media, m.FileName))
+	if err != nil {
+		return MediaFile{}, fmt.Errorf("backend: download media: %w", err)
+	}
+	out := MediaFile{Mime: mime, Width: media.Width, Height: media.Height}
+	if isImageMedia(media) && isImageMime(mime) {
+		out.Path, err = b.store.SaveImage(messageID, data, mime, media.Width, media.Height)
+	} else {
+		out.Path, err = writeCacheFile(b.paths.media, data, mediaExtension(mime))
+	}
+	if err != nil {
+		return MediaFile{}, fmt.Errorf("backend: cache media: %w", err)
+	}
+	return out, nil
+}
+
+// ThumbnailPath returns a JPEG preview file for an image or video message:
+// the thumbnail embedded in the message, or one generated from the cached
+// image. "" when none is available (local only, no download).
+func (b *Backend) ThumbnailPath(chatID, messageID string) (string, error) {
+	thumb, err := b.store.Thumbnail(chatID, messageID)
+	if err != nil {
+		return "", err
+	}
+	if isUnavailableThumbnail(thumb) {
+		return "", nil
+	}
+	if len(thumb) == 0 {
+		img, err := b.store.Image(messageID)
+		if err != nil {
+			return "", nil //nolint:nilerr // not downloaded yet
+		}
+		data, err := os.ReadFile(img.Path)
+		if err != nil {
+			return "", nil //nolint:nilerr // evicted meanwhile
+		}
+		thumb = generateThumbnail(data, img.Mime)
+		if len(thumb) == 0 {
+			thumb = thumbnailUnavailable
+		}
+		if err := b.store.CacheThumbnail(chatID, messageID, thumb); err != nil {
+			b.log.Warnf("cache thumbnail %s: %v", messageID, err)
+		}
+		if isUnavailableThumbnail(thumb) {
+			return "", nil
+		}
+	}
+	return writeCacheFile(b.paths.thumbs, thumb, thumbnailExt)
+}
+
+// LinkPreview returns a message's link preview, or store.ErrNotFound.
+func (b *Backend) LinkPreview(chatID, messageID string) (LinkPreview, error) {
+	lp, err := b.store.LinkPreview(chatID, messageID)
+	if err != nil {
+		return LinkPreview{}, err
+	}
+	out := LinkPreview{URL: lp.URL, Title: lp.Title, Description: lp.Description}
+	if len(lp.Thumbnail) > 0 {
+		if p, err := writeCacheFile(b.paths.thumbs, lp.Thumbnail, thumbnailExt); err == nil {
+			out.ThumbnailPath = p
+		}
+	}
+	return out, nil
+}
+
+// LinkPreviewImagePath returns the preview poster file, downloading it on
+// first use (WhatsApp often ships only an encrypted reference). "" when
+// there is nothing to fetch.
+func (b *Backend) LinkPreviewImagePath(ctx context.Context, chatID, messageID string) (string, error) {
+	lp, err := b.store.LinkPreview(chatID, messageID)
+	if err != nil {
+		return "", err
+	}
+	if len(lp.Thumbnail) == 0 {
+		if lp.DirectPath == "" || len(lp.MediaKey) == 0 {
+			return "", nil
+		}
+		client, err := b.loggedIn()
+		if err != nil {
+			return "", err
+		}
+		data, err := client.DownloadMediaWithPath(ctx, lp.DirectPath, lp.FileEncSHA256, lp.FileSHA256, lp.MediaKey,
+			whatsmeow.MediaLinkThumbnail, "thumbnail-link", true)
+		if err != nil || len(data) == 0 {
+			return "", err
+		}
+		if err := b.store.CacheLinkPreviewThumbnail(chatID, messageID, data); err != nil {
+			b.log.Warnf("cache link preview %s: %v", messageID, err)
+		}
+		lp.Thumbnail = data
+	}
+	return writeCacheFile(b.paths.thumbs, lp.Thumbnail, thumbnailExt)
+}
+
+// SaveImageTo copies a message's image (downloading it if needed) to
+// destPath, chosen by the UI's save dialog.
+func (b *Backend) SaveImageTo(ctx context.Context, chatID, messageID, destPath string) error {
+	if strings.TrimSpace(destPath) == "" {
+		return errors.New("backend: empty destination path")
+	}
+	f, err := b.DownloadMedia(ctx, chatID, messageID)
+	if err != nil {
+		return err
+	}
+	if !isImageMime(f.Mime) {
+		return fmt.Errorf("backend: message %s is not an image", messageID)
+	}
+	data, err := os.ReadFile(f.Path)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(destPath, data, 0o644)
+}
+
+// SuggestedFileName is a filesystem-safe default name for saving a
+// message's file: its stored file name, else the message ID plus an
+// extension for mime.
+func (b *Backend) SuggestedFileName(chatID, messageID, mime string) string {
+	stored := ""
+	if m, err := b.store.Message(chatID, messageID); err == nil {
+		stored = m.FileName
+	}
+	return safeDownloadName(messageID, mime, stored)
+}

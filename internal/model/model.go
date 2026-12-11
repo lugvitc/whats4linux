@@ -140,6 +140,16 @@ const (
 	EventLoggedOut      // the session ended (Status = LoginLoggedOut)
 	EventMessageDeleted // ChatID, MessageIDs revoked
 	EventPictureUpdate  // JID whose avatar changed
+	// EventReaction: ChatID, MessageIDs[0] = reacted-to message, SenderID,
+	// Emoji ("" = the sender removed their reaction).
+	EventReaction
+	// EventMessageUpdate: a stored message changed in place. Message is set
+	// for edits; poll votes and other aux data carry ChatID + MessageIDs only
+	// (the UI re-reads them).
+	EventMessageUpdate
+	EventPinsChanged          // ChatID: its pinned messages changed
+	EventCall                 // Call: voice call state changed
+	EventNotificationsToggled // Enabled: the global notification switch
 )
 
 // Event is an asynchronous notification from the backend.
@@ -157,4 +167,19 @@ type Event struct {
 	Typing     bool
 	Progress   int
 	JID        string
+	Emoji      string
+	Call       *Call
+	Enabled    bool
+}
+
+// Call is the state of the current (or last) voice call.
+type Call struct {
+	ID        string
+	PeerJID   string
+	ChatJID   string // canonical chat of the peer
+	Name      string // peer display name; "" when unknown
+	Direction string // "incoming" | "outgoing"
+	State     string // voip state name ("idle", "ringing", "active", ...)
+	InputID   string // selected audio input device
+	OutputID  string // selected audio output device
 }
