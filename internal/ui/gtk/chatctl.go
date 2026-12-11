@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -331,5 +332,7 @@ func timelineRowEqual(a, b view.Row) bool {
 	return x.ID == y.ID && x.ChatID == y.ChatID && x.SenderID == y.SenderID &&
 		x.SenderName == y.SenderName && x.FromMe == y.FromMe && x.At.Equal(y.At) &&
 		x.Kind == y.Kind && x.Text == y.Text && x.FileName == y.FileName &&
-		x.Status == y.Status && x.Edited == y.Edited && x.Forwarded == y.Forwarded
+		x.Status == y.Status && x.Edited == y.Edited && x.Forwarded == y.Forwarded &&
+		x.Deleted == y.Deleted && x.ReplyToID == y.ReplyToID && x.ReplyToSender == y.ReplyToSender &&
+		slices.Equal(x.Entities, y.Entities)
 }

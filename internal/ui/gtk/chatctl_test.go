@@ -12,6 +12,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/fake"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
@@ -1056,6 +1057,11 @@ func TestTimelineRowEqual(t *testing.T) {
 		func(x *model.Message) { x.Status = model.StatusRead },
 		func(x *model.Message) { x.Edited = true },
 		func(x *model.Message) { x.Forwarded = true },
+		// M4: entities, deletion and reply target also change the bubble.
+		func(x *model.Message) { x.Deleted = true },
+		func(x *model.Message) { x.ReplyToID = "0" },
+		func(x *model.Message) { x.ReplyToSender = "q" },
+		func(x *model.Message) { x.Entities = []model.Entity{{Type: textfmt.Bold, Offset: 0, Length: 1}} },
 	}
 	for i, f := range mut {
 		x := m
@@ -1080,6 +1086,26 @@ func TestTimelineRowEqual(t *testing.T) {
 	sep := view.Row{Kind: view.RowSeparator, Key: "d", Label: "Today"}
 	if !timelineRowEqual(sep, sep) {
 		t.Fatal("separator not equal to itself")
+	}
+	// Same entities in separate slices are equal.
+	e1, e2 := m, m
+	e1.Entities = []model.Entity{{Type: textfmt.Italic, Offset: 0, Length: 1}}
+	e2.Entities = []model.Entity{{Type: textfmt.Italic, Offset: 0, Length: 1}}
+	if !timelineRowEqual(view.Row{Kind: view.RowMessage, Key: "m_1", Msg: &e1}, view.Row{Kind: view.RowMessage, Key: "m_1", Msg: &e2}) {
+		t.Fatal("equal entities reported different")
+	}
+}
+
+// M4: an edit that only changes formatting (same plain text) rebinds the row.
+func TestDiffTimelineEntityOnlyEditRebinds(t *testing.T) {
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
+	msgs := mkMsgs(chatA.ID, 3, now, "a")
+	edited := append([]model.Message(nil), msgs...)
+	edited[1].Edited = false // only the entities differ
+	edited[1].Entities = []model.Entity{{Type: textfmt.Bold, Offset: 0, Length: 2}}
+	d := diffTimeline(view.BuildRows(msgs, now), view.BuildRows(edited, now))
+	if d.removed != 0 || len(d.added) != 0 || len(d.changed) != 1 || d.changed[0] != "m_"+edited[1].ID {
+		t.Fatalf("diff = %+v", d)
 	}
 }
 
