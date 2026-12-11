@@ -237,6 +237,8 @@ type fakeLogin struct {
 	connErr   error
 	qrErr     error
 	disc      int
+	block     bool          // ConnectContext blocks until its context ends
+	dialing   chan struct{} // closed when a blocking ConnectContext starts
 }
 
 func (f *fakeLogin) GetQRChannel(context.Context) (<-chan whatsmeow.QRChannelItem, error) {
@@ -252,7 +254,14 @@ func (f *fakeLogin) GetQRChannel(context.Context) (<-chan whatsmeow.QRChannelIte
 	f.ch = make(chan whatsmeow.QRChannelItem, 4)
 	return f.ch, nil
 }
-func (f *fakeLogin) Connect() error {
+func (f *fakeLogin) ConnectContext(ctx context.Context) error {
+	if f.block {
+		if f.dialing != nil {
+			close(f.dialing)
+		}
+		<-ctx.Done() // a dial that only ends when cancelled
+		return ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.connErr != nil {

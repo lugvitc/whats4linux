@@ -1,9 +1,11 @@
 package backend
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -175,5 +177,40 @@ func TestNewFailsWhenDatabaseCannotBeCreated(t *testing.T) {
 	}
 	if _, err := New(Options{ConfigDir: cfg, CacheDir: filepath.Join(dir, "cache"), Log: waLog.Noop}); err == nil {
 		t.Fatal("New succeeded with a directory as data.db")
+	}
+}
+
+// M1: Close does not wait for a dial in progress: it cancels it.
+func TestCloseCancelsConnect(t *testing.T) {
+	for _, paired := range []bool{true, false} {
+		var b *Backend
+		if paired {
+			b = newPairedOffline(t)
+		} else {
+			b, _ = newTestBackend(t)
+		}
+		fl := &fakeLogin{block: true, dialing: make(chan struct{})}
+		b.loginOverride = fl
+		loginErr := make(chan error, 1)
+		go func() { loginErr <- b.Login(context.Background()) }()
+		<-fl.dialing
+		closed := make(chan error, 1)
+		go func() { closed <- b.Close() }()
+		select {
+		case err := <-closed:
+			if err != nil {
+				t.Fatalf("paired=%v: Close: %v", paired, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("paired=%v: Close hung behind Connect", paired)
+		}
+		select {
+		case err := <-loginErr:
+			if err == nil {
+				t.Fatalf("paired=%v: Login succeeded after Close", paired)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("paired=%v: Login never returned", paired)
+		}
 	}
 }
