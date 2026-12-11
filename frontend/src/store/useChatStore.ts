@@ -13,6 +13,7 @@ interface ChatStore {
   selectedChatName: string
   selectedChatAvatar?: string
   selectedChatSender?: string
+  selectedChat?: ChatItem
   searchTerm: string
   // Actions
   setChats: (chats: ChatItem[]) => void
@@ -38,6 +39,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   selectedChatName: "",
   selectedChatAvatar: undefined,
   selectedChatSender: undefined,
+  selectedChat: undefined,
   searchTerm: "",
 
   setChats: chats =>
@@ -64,6 +66,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       selectedChatName: chat?.name || "",
       selectedChatAvatar: chat?.avatar,
       selectedChatSender: chat?.sender,
+      selectedChat: chat || undefined,
     }),
 
   setSearchTerm: term => set({ searchTerm: term }),

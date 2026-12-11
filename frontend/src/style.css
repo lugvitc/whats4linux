@@ -258,6 +258,15 @@ blockquote {
   font-weight: 700;
 }
 
+.message-text-content p {
+  display: block;
+  margin: 0;
+}
+
+.message-text-content p + p {
+  margin-top: 0.15rem;
+}
+
 ul {
   list-style-type: disc;
   padding-left: 1.5rem;
@@ -330,6 +339,12 @@ a {
   text-decoration: underline;
   cursor: pointer;
   word-break: break-all;
+}
+
+/* Let message text determine the bubble's intrinsic width. The preview then
+   fills that width without contributing its own intrinsic width. */
+.link-preview-card {
+  contain: inline-size;
 }
 
 /* WebKitGTK's native <video> fullscreen button opens a broken black view, and

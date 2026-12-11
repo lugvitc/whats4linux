@@ -1,6 +1,12 @@
+import { CommunityInfo } from "./CommunityInfo"
 import { useCallback, useEffect, useRef, useState } from "react"
 import clsx from "clsx"
-import { GetCommunityList, GetCommunityDetails, GetCachedAvatar } from "../../../wailsjs/go/api/Api"
+import {
+  GetCommunityList,
+  GetCommunityDetails,
+  GetCachedCommunityDetails,
+  GetCachedAvatar,
+} from "../../../wailsjs/go/api/Api"
 import { api } from "../../../wailsjs/go/models"
 import { GoBackIcon } from "../../assets/svgs/header_icons"
 import { getAvatarColor, AVATAR_ICON_COLOR } from "../../lib/utils"
@@ -200,7 +206,7 @@ interface CommunityHomeProps {
   communityName: string
   communityAvatar?: string
   onBack: () => void
-  onOpenGroup: (jid: string, name: string, avatar?: string) => void
+  onOpenGroup: (jid: string, name: string, avatar?: string, isAnnouncement?: boolean) => void
 }
 
 /** Community home: header, announcements, and linked groups. */
@@ -213,66 +219,90 @@ export function CommunityHome({
 }: CommunityHomeProps) {
   const theme = useAppSettingsStore(s => s.theme)
   const dark = theme === "dark"
+  const [infoOpen, setInfoOpen] = useState(false)
   const [details, setDetails] = useState<api.CommunityDetails | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
+    let hasData = false
     setLoading(true)
     setError(null)
     setDetails(null)
-    ;(async () => {
-      try {
-        const d = await GetCommunityDetails(communityJid)
-        if (!cancelled) {
-          setDetails(d)
-          setLoading(false)
-
-          const targets = [
-            { kind: "community" as const, jid: communityJid },
-            ...(d.announcement ? [{ kind: "announcement" as const, jid: d.announcement.jid }] : []),
-            ...(d.groups || []).map(group => ({ kind: "group" as const, jid: group.jid })),
-          ]
-          let next = 0
-          const worker = async () => {
-            while (next < targets.length && !cancelled) {
-              const target = targets[next++]
-              try {
-                const url = await GetCachedAvatar(target.jid, false)
-                if (!url || cancelled) continue
-                setDetails(current => {
-                  if (!current) return current
-                  if (target.kind === "community") return { ...current, avatar_url: url }
-                  if (target.kind === "announcement") {
-                    return current.announcement?.jid === target.jid
-                      ? { ...current, announcement: { ...current.announcement, avatar_url: url } }
-                      : current
-                  }
-                  return {
+    const timeout = window.setTimeout(() => {
+      if (!cancelled && !hasData) {
+        setLoading(false)
+        setError("Could not load community details")
+      }
+    }, 5000)
+    let networkDone = false
+    const requestedAvatars = new Set<string>()
+    const avatarURLs = new Map<string, string>()
+    const accept = (d: api.CommunityDetails, isNetwork = false) => {
+      if (cancelled || (!isNetwork && networkDone)) return
+      if (isNetwork) networkDone = true
+      hasData = true
+      setDetails(api.CommunityDetails.createFrom({
+        ...d,
+        avatar_url: avatarURLs.get(communityJid) || d.avatar_url,
+        announcement: d.announcement ? {
+          ...d.announcement,
+          avatar_url: avatarURLs.get(d.announcement.jid) || d.announcement.avatar_url,
+        } : undefined,
+        groups: d.groups.map(g => ({ ...g, avatar_url: avatarURLs.get(g.jid) || g.avatar_url })),
+      }))
+      setLoading(false)
+      setError(null)
+      const targets = [communityJid, d.announcement?.jid, ...d.groups.map(g => g.jid)].filter(
+        (jid): jid is string => !!jid && !requestedAvatars.has(jid),
+      )
+      targets.forEach(jid => requestedAvatars.add(jid))
+      let next = 0
+      const worker = async () => {
+        while (next < targets.length && !cancelled) {
+          const jid = targets[next++]
+          try {
+            const url = await GetCachedAvatar(jid, false)
+            if (!url || cancelled) continue
+			avatarURLs.set(jid, url)
+            setDetails(current =>
+              current
+                ? api.CommunityDetails.createFrom({
                     ...current,
-                    groups: current.groups.map(group =>
-                      group.jid === target.jid ? { ...group, avatar_url: url } : group,
+                    avatar_url: jid === communityJid ? url : current.avatar_url,
+                    announcement:
+                      current.announcement?.jid === jid
+                        ? { ...current.announcement, avatar_url: url }
+                        : current.announcement,
+                    groups: current.groups.map(g =>
+                      g.jid === jid ? { ...g, avatar_url: url } : g,
                     ),
-                  }
-                })
-              } catch {
-                /* ignore missing avatars */
-              }
-            }
+                  })
+                : current,
+            )
+          } catch {
+            /* avatar may be unavailable */
           }
-          void Promise.all(Array.from({ length: Math.min(4, targets.length) }, () => worker()))
-        }
-      } catch (err) {
-        console.error("Failed to load community:", err)
-        if (!cancelled) {
-          setError("Could not load community details")
-          setLoading(false)
         }
       }
-    })()
+      void Promise.all(Array.from({ length: Math.min(4, targets.length) }, () => worker()))
+    }
+    void GetCachedCommunityDetails(communityJid)
+      .then(value => accept(value))
+      .catch(() => {})
+    void GetCommunityDetails(communityJid)
+      .then(value => accept(value, true))
+      .catch(err => {
+        console.error("Failed to load community:", err)
+        if (!cancelled && !hasData) {
+          setLoading(false)
+          setError("Could not load community details")
+        }
+      })
     return () => {
       cancelled = true
+      window.clearTimeout(timeout)
     }
   }, [communityJid])
 
@@ -282,6 +312,17 @@ export function CommunityHome({
   const memberCount = details?.member_count ?? 0
   const announcement = details?.announcement
   const groups = details?.groups ?? []
+
+  if (infoOpen)
+    return (
+      <CommunityInfo
+        communityJid={communityJid}
+        fallbackName={name}
+        fallbackAvatar={avatar}
+        onBack={() => setInfoOpen(false)}
+        onOpenGroup={onOpenGroup}
+      />
+    )
 
   return (
     <div className="flex flex-col h-full bg-light-secondary dark:bg-dark-bg">
@@ -295,15 +336,21 @@ export function CommunityHome({
         >
           <GoBackIcon />
         </button>
-        <CommunityAvatar avatar={avatar} name={name} jid={communityJid} size="sm" />
-        <div className="min-w-0 flex-1">
+        <button type="button" onClick={() => setInfoOpen(true)} aria-label="Community info">
+          <CommunityAvatar avatar={avatar} name={name} jid={communityJid} size="sm" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setInfoOpen(true)}
+          className="min-w-0 flex-1 text-left"
+        >
           <h2 className="font-medium text-light-text dark:text-dark-text truncate">{name}</h2>
           {memberCount > 0 && (
             <p className="text-xs text-gray-500 dark:text-[#8696a0]">
               {memberCount.toLocaleString()} member{memberCount === 1 ? "" : "s"}
             </p>
           )}
-        </div>
+        </button>
       </div>
 
       <div className="flex-1 overflow-y-auto">
@@ -345,6 +392,7 @@ export function CommunityHome({
                       announcement.jid,
                       announcement.name || "Announcements",
                       announcement.avatar_url,
+                      true,
                     )
                   }
                   className="flex w-full items-center px-4 py-3 hover:bg-gray-100 dark:hover:bg-[#202121] text-left"
@@ -385,10 +433,6 @@ export function CommunityHome({
 
             {/* Groups in community */}
             <section className="mt-2 bg-white dark:bg-dark-secondary pb-4">
-              <div className="px-4 py-2 text-xs font-medium uppercase tracking-wide text-[#008069] dark:text-[#21c063]">
-                Groups{groups.length > 0 ? ` · ${groups.length}` : ""}
-              </div>
-
               {groups.length === 0 && !announcement ? (
                 <p className="px-4 py-6 text-sm text-gray-500 dark:text-[#8696a0] text-center">
                   No groups in this community yet.
@@ -398,41 +442,64 @@ export function CommunityHome({
                   No other groups linked.
                 </p>
               ) : (
-                groups.map(g => (
-                  <button
-                    key={g.jid}
-                    type="button"
-                    onClick={() => onOpenGroup(g.jid, g.name, g.avatar_url)}
-                    className="flex w-full items-center px-4 py-3 hover:bg-gray-100 dark:hover:bg-[#202121] text-left"
-                  >
-                    <div
-                      className="w-12 h-12 rounded-full overflow-hidden flex items-center justify-center shrink-0"
-                      style={
-                        g.avatar_url ? undefined : { backgroundColor: getAvatarColor(g.jid, dark) }
-                      }
-                    >
-                      {g.avatar_url ? (
-                        <img src={g.avatar_url} alt="" className="w-full h-full object-cover" />
-                      ) : (
-                        <svg
-                          viewBox="0 0 24 24"
-                          width="26"
-                          height="26"
-                          fill={AVATAR_ICON_COLOR}
-                          aria-hidden
+                ([true, false] as const).map(joined => {
+                  const sectionGroups = groups.filter(g => g.is_joined === joined)
+                  if (!sectionGroups.length) return null
+                  return (
+                    <div key={String(joined)}>
+                      <div className="px-4 py-2 text-xs font-medium uppercase tracking-wide text-[#008069] dark:text-[#21c063]">
+                        {joined ? "Groups you're in" : "Groups you can join"} ·{" "}
+                        {sectionGroups.length}
+                      </div>
+                      {sectionGroups.map(g => (
+                        <button
+                          key={g.jid}
+                          type="button"
+                          onClick={() => {
+                            if (g.is_joined) onOpenGroup(g.jid, g.name, g.avatar_url)
+                          }}
+                          disabled={!g.is_joined}
+                          className="flex w-full items-center px-4 py-3 hover:bg-gray-100 dark:hover:bg-[#202121] text-left disabled:cursor-default disabled:opacity-75"
                         >
-                          <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z" />
-                        </svg>
-                      )}
+                          <div
+                            className="w-12 h-12 rounded-full overflow-hidden flex items-center justify-center shrink-0"
+                            style={
+                              g.avatar_url
+                                ? undefined
+                                : { backgroundColor: getAvatarColor(g.jid, dark) }
+                            }
+                          >
+                            {g.avatar_url ? (
+                              <img
+                                src={g.avatar_url}
+                                alt=""
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <svg
+                                viewBox="0 0 24 24"
+                                width="26"
+                                height="26"
+                                fill={AVATAR_ICON_COLOR}
+                                aria-hidden
+                              >
+                                <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z" />
+                              </svg>
+                            )}
+                          </div>
+                          <div className="ml-4 min-w-0 flex-1">
+                            <h3 className="font-medium text-light-text dark:text-dark-text truncate">
+                              {g.name || "Group"}
+                            </h3>
+                            <p className="text-sm text-gray-500 dark:text-[#8696a0] truncate">
+                              {g.is_joined ? "Joined group" : "Not joined"}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
                     </div>
-                    <div className="ml-4 min-w-0 flex-1">
-                      <h3 className="font-medium text-light-text dark:text-dark-text truncate">
-                        {g.name || "Group"}
-                      </h3>
-                      <p className="text-sm text-gray-500 dark:text-[#8696a0] truncate">Group</p>
-                    </div>
-                  </button>
-                ))
+                  )
+                })
               )}
             </section>
           </>

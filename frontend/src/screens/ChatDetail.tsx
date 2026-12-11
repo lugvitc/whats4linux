@@ -29,6 +29,7 @@ interface ChatDetailProps {
   chatName: string
   chatAvatar?: string
   onBack?: () => void
+  initialAnnouncement?: boolean
 }
 
 const PAGE_SIZE = 50
@@ -45,7 +46,13 @@ function blobToDataURL(blob: Blob): Promise<string> {
   })
 }
 
-export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailProps) {
+export function ChatDetail({
+  chatId,
+  chatName,
+  chatAvatar,
+  onBack,
+  initialAnnouncement = false,
+}: ChatDetailProps) {
   const {
     messages,
     setMessages,
@@ -64,7 +71,7 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
     pollResultsFor,
     setPollResultsFor,
   } = useUIStore()
-  const { chatsById } = useChatStore()
+  const { chatsById, selectedChat } = useChatStore()
 
   const chatMessages = messages[chatId] || []
   const [inputText, setInputText] = useState("")
@@ -102,9 +109,13 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
   const easeShowRef = useRef(getEase("DropDown", "open"))
   const easeHideRef = useRef(getEase("DropDown", "close"))
 
-  const currentChat = chatsById.get(chatId)
-  const chatType = currentChat?.type || "contact"
+  const currentChat = chatsById.get(chatId) || (selectedChat?.id === chatId ? selectedChat : undefined)
+  const chatType = currentChat?.type || (chatId.endsWith("@g.us") ? "group" : "contact")
   const [chatSubtitle, setChatSubtitle] = useState("")
+  const [announcement, setAnnouncement] = useState(
+    initialAnnouncement || currentChat?.isDefaultSubGroup || false,
+  )
+  const [canSend, setCanSend] = useState(!initialAnnouncement)
   const [pinnedMessages, setPinnedMessages] = useState<store.PinnedMessage[]>([])
   // Which pinned message the banner jumps to next (cycles like WhatsApp).
   const pinnedCycleRef = useRef(0)
@@ -132,10 +143,15 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
 
   useEffect(() => {
     setChatSubtitle("")
+    setAnnouncement(initialAnnouncement || currentChat?.isDefaultSubGroup || false)
+    setCanSend(!(initialAnnouncement || currentChat?.isDefaultSubGroup))
     const loadMentionableContacts = async () => {
       if (chatType === "group") {
         try {
           const groupInfo = await GetGroupInfo(chatId)
+          setAnnouncement(groupInfo.is_community_announcement)
+          setCanSend(groupInfo.can_send)
+          if (groupInfo.is_community_announcement) setChatSubtitle("Announcements")
 
           // WhatsApp-style participants line under the group name:
           // "You, Alice, ~ Bob, +91 98765 43210, …"
@@ -149,23 +165,28 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
             const others = groupInfo.group_participants
               .map((p: any) => p.contact)
               .filter((c: any) => c && c.phno !== self.phno && c.jid !== self.jid)
-            setChatSubtitle(["You", ...others.map(participantLabel).filter(Boolean)].join(", "))
+            if (!groupInfo.is_community_announcement)
+              setChatSubtitle(["You", ...others.map(participantLabel).filter(Boolean)].join(", "))
             setMentionableContacts(others)
           } catch (err) {
             const contacts = groupInfo.group_participants.map((p: any) => p.contact)
-            setChatSubtitle(contacts.map(participantLabel).filter(Boolean).join(", "))
+            if (!groupInfo.is_community_announcement)
+              setChatSubtitle(contacts.map(participantLabel).filter(Boolean).join(", "))
             setMentionableContacts(contacts)
           }
         } catch (error) {
           console.error("Failed to fetch group info:", error)
+          if (initialAnnouncement || currentChat?.isDefaultSubGroup) setCanSend(false)
           setMentionableContacts([])
         }
       } else {
+        setAnnouncement(false)
+        setCanSend(true)
         setMentionableContacts([])
       }
     }
     loadMentionableContacts()
-  }, [chatId, chatType])
+  }, [chatId, chatType, initialAnnouncement])
 
   const scrollToBottom = useCallback((instant = false) => {
     requestAnimationFrame(() => {
@@ -775,7 +796,12 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
             </svg>
           </button>
 
-          <div className={clsx("relative z-10 h-full", (!isReady || initialLoad) && "invisible")}>
+          <div
+            className={clsx(
+              "relative z-10 h-full w-full",
+              (!isReady || initialLoad) && "invisible",
+            )}
+          >
             <MessageList
               key={`${chatId}:${isReady ? "ready" : "loading"}`}
               ref={messageListRef}
@@ -783,7 +809,10 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
               messages={chatMessages}
               firstItemIndex={firstItemIndex}
               sentMediaCache={sentMediaCache}
-              onReply={setReplyingTo}
+              onReply={canSend ? setReplyingTo : undefined}
+              announcement={announcement}
+              canReply={canSend}
+              canReact={true}
               onQuotedClick={handleQuotedClick}
               onLoadMore={() => void loadMoreMessages()}
               onAtBottomChange={handleAtBottomChange}
@@ -794,81 +823,87 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
             />
           </div>
         </div>
-        <ChatInput
-          chatId={chatId}
-          inputText={inputText}
-          pastedImage={pastedImage}
-          selectedFile={selectedFile}
-          selectedFileType={selectedFileType}
-          showEmojiPicker={showEmojiPicker}
-          textareaRef={textareaRef}
-          fileInputRef={fileInputRef}
-          emojiPickerRef={emojiPickerRef}
-          emojiButtonRef={emojiButtonRef}
-          replyingTo={replyingTo}
-          mentionableContacts={mentionableContacts}
-          onInputChange={handleInputChange}
-          onKeyDown={e =>
-            e.key === "Enter" && !e.shiftKey && (e.preventDefault(), handleSendMessage())
-          }
-          onPaste={async e => {
-            // Chromium exposes pasted images synchronously via DataTransfer.
-            const items = e.clipboardData?.items
-            for (const item of items || []) {
-              if (item.type.indexOf("image") !== -1) {
-                const file = item.getAsFile()
-                if (file) {
-                  e.preventDefault()
-                  setPastedImage(await blobToDataURL(file))
-                  return
+        {!canSend ? (
+          <div className="py-4 text-center text-sm text-gray-500 dark:text-gray-400 bg-light-secondary dark:bg-dark-bg">
+            Only community admins can send messages
+          </div>
+        ) : (
+          <ChatInput
+            chatId={chatId}
+            inputText={inputText}
+            pastedImage={pastedImage}
+            selectedFile={selectedFile}
+            selectedFileType={selectedFileType}
+            showEmojiPicker={showEmojiPicker}
+            textareaRef={textareaRef}
+            fileInputRef={fileInputRef}
+            emojiPickerRef={emojiPickerRef}
+            emojiButtonRef={emojiButtonRef}
+            replyingTo={replyingTo}
+            mentionableContacts={mentionableContacts}
+            onInputChange={handleInputChange}
+            onKeyDown={e =>
+              e.key === "Enter" && !e.shiftKey && (e.preventDefault(), handleSendMessage())
+            }
+            onPaste={async e => {
+              // Chromium exposes pasted images synchronously via DataTransfer.
+              const items = e.clipboardData?.items
+              for (const item of items || []) {
+                if (item.type.indexOf("image") !== -1) {
+                  const file = item.getAsFile()
+                  if (file) {
+                    e.preventDefault()
+                    setPastedImage(await blobToDataURL(file))
+                    return
+                  }
                 }
               }
-            }
 
-            // WebKitGTK (Wails on Linux) does not put system-clipboard images
-            // into DataTransfer, so fall back to the async Clipboard API.
-            if (!navigator.clipboard?.read) return
-            try {
-              const clipboardItems = await navigator.clipboard.read()
-              for (const clipboardItem of clipboardItems) {
-                const imageType = clipboardItem.types.find(t => t.startsWith("image/"))
-                if (imageType) {
-                  const blob = await clipboardItem.getType(imageType)
-                  setPastedImage(await blobToDataURL(blob))
-                  return
+              // WebKitGTK (Wails on Linux) does not put system-clipboard images
+              // into DataTransfer, so fall back to the async Clipboard API.
+              if (!navigator.clipboard?.read) return
+              try {
+                const clipboardItems = await navigator.clipboard.read()
+                for (const clipboardItem of clipboardItems) {
+                  const imageType = clipboardItem.types.find(t => t.startsWith("image/"))
+                  if (imageType) {
+                    const blob = await clipboardItem.getType(imageType)
+                    setPastedImage(await blobToDataURL(blob))
+                    return
+                  }
                 }
+              } catch (err) {
+                console.error("Clipboard image read failed:", err)
               }
-            } catch (err) {
-              console.error("Clipboard image read failed:", err)
-            }
-          }}
-          onSendMessage={handleSendMessage}
-          onFileSelect={e => {
-            const file = e.target.files?.[0]
-            if (file) {
-              setSelectedFile(file)
-              const generalType = file.type.split("/")[0]
-              setSelectedFileType(
-                generalType === "image" || generalType === "video" || generalType === "audio"
-                  ? generalType
-                  : "document",
-              )
-            }
-          }}
-          onRemoveFile={() => {
-            setSelectedFile(null)
-            setPastedImage(null)
-          }}
-          onFileTypeChange={setSelectedFileType}
-          onEmojiClick={emoji => {
-            setInputText(prev => prev + emoji)
-            setShowEmojiPicker(false)
-          }}
-          onToggleEmojiPicker={() => setShowEmojiPicker(!showEmojiPicker)}
-          onCancelReply={() => setReplyingTo(null)}
-          onMentionAdd={contact => setSelectedMentions(prev => [...prev, contact])}
-          selectedMentions={selectedMentions}
-        />
+            }}
+            onSendMessage={handleSendMessage}
+            onFileSelect={e => {
+              const file = e.target.files?.[0]
+              if (file) {
+                setSelectedFile(file)
+                const generalType = file.type.split("/")[0]
+                setSelectedFileType(
+                  generalType === "image" || generalType === "video" || generalType === "audio"
+                    ? generalType
+                    : "document",
+                )
+              }
+            }}
+            onRemoveFile={() => {
+              setSelectedFile(null)
+              setPastedImage(null)
+            }}
+            onFileTypeChange={setSelectedFileType}
+            onEmojiClick={emoji => {
+              setInputText(prev => prev + emoji)
+              setShowEmojiPicker(false)
+            }}
+            onToggleEmojiPicker={() => setShowEmojiPicker(!showEmojiPicker)}
+            onCancelReply={() => setReplyingTo(null)}
+            onMentionAdd={contact => setSelectedMentions(prev => [...prev, contact])}
+            selectedMentions={selectedMentions}
+          />
+        )}
       </div>
 
       <ChatInfo
@@ -876,6 +911,10 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
         chatName={chatName}
         chatType={chatType}
         chatAvatar={chatAvatar}
+        communityName={currentChat?.communityName}
+        communityAvatar={currentChat?.communityAvatar}
+        communityJid={currentChat?.isCommunityParent ? chatId : currentChat?.communityJid}
+        isCommunityInfoDirect={Boolean(currentChat?.isCommunityParent || announcement)}
         isOpen={chatInfoOpen}
         onClose={() => setChatInfoOpen(false)}
       />

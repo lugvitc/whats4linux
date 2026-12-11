@@ -19,6 +19,15 @@ type Contact struct {
 	AvatarURL  string `json:"avatar_url"`
 }
 
+// contactPushName includes the verified business name when no push name is
+// available, so every contact view can display business-only contact records.
+func contactPushName(contact types.ContactInfo) string {
+	if contact.PushName != "" {
+		return contact.PushName
+	}
+	return contact.BusinessName
+}
+
 func canonicalUserJID(ctx context.Context, client *whatsmeow.Client, jid types.JID) types.JID {
 	if jid.ActualAgent() == types.LIDDomain {
 		if pn, err := client.Store.LIDs.GetPNForLID(ctx, jid); err == nil {
@@ -46,7 +55,7 @@ func (a *Api) GetContact(jid types.JID) (*Contact, error) {
 		JID:        jid.String(),
 		FullName:   contact.FullName,
 		Short:      contact.FirstName,
-		PushName:   contact.PushName,
+		PushName:   contactPushName(contact),
 		IsBusiness: contact.BusinessName != "",
 	}, nil
 }
@@ -70,7 +79,7 @@ func (a *Api) FetchContacts() ([]Contact, error) {
 			JID:        jid.String(),
 			FullName:   c.FullName,
 			Short:      c.FirstName,
-			PushName:   c.PushName,
+			PushName:   contactPushName(c),
 			IsBusiness: c.BusinessName != "",
 		})
 	}

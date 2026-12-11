@@ -53,8 +53,8 @@ func replaceMentions(text string, mentionedJIDs []string, a *Api) string {
 		parsedJID = canonicalUserJID(a.ctx, a.waClient, parsedJID)
 		contact, _ := a.waClient.Store.Contacts.GetContact(a.ctx, parsedJID)
 		displayName := contact.FullName
-		if displayName == "" {
-			displayName = "~ " + contact.PushName
+		if name := contactPushName(contact); displayName == "" && name != "" {
+			displayName = "~ " + name
 		}
 		if displayName == "" {
 			displayName = parsedJID.User

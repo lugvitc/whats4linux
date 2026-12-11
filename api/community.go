@@ -23,6 +23,7 @@ type CommunityGroup struct {
 	JID               string `json:"jid"`
 	Name              string `json:"name"`
 	IsAnnouncement    bool   `json:"is_announcement"`
+	IsJoined          bool   `json:"is_joined"`
 	IsDefaultSubGroup bool   `json:"is_default_sub_group"`
 	AvatarURL         string `json:"avatar_url,omitempty"`
 }
@@ -195,6 +196,22 @@ func (a *Api) GetCommunityDetails(jidStr string) (CommunityDetails, error) {
 		return a.communityDetailsFromJoined(details, jid)
 	}
 
+	joined := make(map[string]bool)
+	if a.cw != nil {
+		if cached, cacheErr := a.cw.FetchGroups(); cacheErr == nil {
+			for _, g := range cached {
+				joined[g.JID] = true
+			}
+		}
+	}
+	if len(joined) == 0 {
+		if joinedGroups, err := a.waClient.GetJoinedGroups(a.ctx); err == nil {
+			for _, g := range joinedGroups {
+				joined[g.JID.String()] = true
+			}
+		}
+	}
+
 	for _, sg := range subGroups {
 		if sg == nil {
 			continue
@@ -204,6 +221,7 @@ func (a *Api) GetCommunityDetails(jidStr string) (CommunityDetails, error) {
 			Name:              sg.Name,
 			IsDefaultSubGroup: sg.IsDefaultSubGroup,
 			IsAnnouncement:    sg.IsDefaultSubGroup,
+			IsJoined:          joined[sg.JID.String()],
 		}
 		if cg.IsAnnouncement && (cg.Name == "" || cg.Name == details.Name) {
 			cg.Name = "Announcements"
@@ -238,6 +256,7 @@ func (a *Api) communityDetailsFromJoined(details CommunityDetails, parent types.
 					Name:              g.Name,
 					IsDefaultSubGroup: g.IsDefaultSub,
 					IsAnnouncement:    g.IsDefaultSub,
+					IsJoined:          true,
 				}
 				if cg.IsAnnouncement && (cg.Name == "" || cg.Name == details.Name) {
 					cg.Name = "Announcements"
@@ -268,6 +287,7 @@ func (a *Api) communityDetailsFromJoined(details CommunityDetails, parent types.
 			Name:              g.Name,
 			IsDefaultSubGroup: g.IsDefaultSubGroup,
 			IsAnnouncement:    g.IsDefaultSubGroup,
+			IsJoined:          true,
 		}
 		if cg.IsAnnouncement && (cg.Name == "" || cg.Name == details.Name) {
 			cg.Name = "Announcements"
@@ -277,6 +297,44 @@ func (a *Api) communityDetailsFromJoined(details CommunityDetails, parent types.
 		} else {
 			details.Groups = append(details.Groups, cg)
 		}
+	}
+	return details, nil
+}
+
+// GetCachedCommunityDetails returns the saved community and joined subgroup
+// information without waiting for WhatsApp network requests.
+func (a *Api) GetCachedCommunityDetails(jidStr string) (CommunityDetails, error) {
+	if !strings.HasSuffix(jidStr, "@g.us") {
+		return CommunityDetails{}, fmt.Errorf("JID is not a community JID")
+	}
+	if a.cw == nil {
+		return CommunityDetails{}, fmt.Errorf("community cache unavailable")
+	}
+	parent, err := a.cw.FetchGroup(jidStr)
+	if err != nil {
+		return CommunityDetails{}, err
+	}
+	details := CommunityDetails{JID: jidStr, Name: parent.Name, Topic: parent.Topic, Groups: []CommunityGroup{}}
+	groups, err := a.cw.FetchGroups()
+	if err != nil {
+		return CommunityDetails{}, err
+	}
+	for _, g := range groups {
+		if g.ParentJID != jidStr {
+			continue
+		}
+		item := CommunityGroup{JID: g.JID, Name: g.Name, IsJoined: true, IsDefaultSubGroup: g.IsDefaultSub, IsAnnouncement: g.IsDefaultSub}
+		if item.IsAnnouncement {
+			if item.Name == "" || item.Name == details.Name {
+				item.Name = "Announcements"
+			}
+			details.Announcement = &item
+		} else {
+			details.Groups = append(details.Groups, item)
+		}
+	}
+	if details.Name == "" {
+		details.Name = "Community"
 	}
 	return details, nil
 }
