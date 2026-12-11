@@ -134,3 +134,47 @@ func TestQREvent(t *testing.T) {
 		}
 	}
 }
+
+// M5: dropping any event (not only a refresh) leaves a coalesced refresh
+// behind so the UI reloads what it missed: delivered before the next event,
+// or by the retry timer when nothing else is published.
+func TestDroppedEventSchedulesRefresh(t *testing.T) {
+	p := newPublisher(2, nil)
+	p.retryEvery = time.Millisecond
+	p.publish(ev("a"))
+	p.publish(ev("b"))
+	for range 3 { // three drops of different kinds coalesce into one refresh
+		if p.publish(model.Event{Type: model.EventMessageStatus, ChatID: "x"}) {
+			t.Fatal("delivered into a full buffer")
+		}
+	}
+	<-p.events()
+	<-p.events()
+	// Nothing else is published: the retry timer delivers the refresh.
+	select {
+	case got := <-p.events():
+		if got.Type != model.EventChatListRefresh {
+			t.Fatalf("after drops got %+v, want a refresh", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no refresh after dropped events")
+	}
+	select {
+	case got := <-p.events():
+		t.Fatalf("refresh not coalesced: extra %+v", got)
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	// With the timer slow, the next publish delivers the refresh first.
+	p2 := newPublisher(1, nil)
+	p2.retryEvery = time.Hour
+	p2.publish(ev("a"))
+	p2.publish(ev("dropped"))
+	<-p2.events()
+	if p2.publish(ev("next")) { // the pending refresh takes the only slot
+		t.Fatal("next event delivered ahead of the pending refresh")
+	}
+	if got := <-p2.events(); got.Type != model.EventChatListRefresh {
+		t.Fatalf("first after drop = %+v", got)
+	}
+}

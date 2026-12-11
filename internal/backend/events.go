@@ -12,7 +12,7 @@ import (
 
 // eventBuffer is the capacity of the Events channel. The UI drains it on the
 // GTK main loop; bursts larger than this (history sync) are dropped and the
-// UI recovers through the next EventChatListRefresh.
+// UI recovers through the EventChatListRefresh every drop schedules.
 const eventBuffer = 1024
 
 // dropLogEvery throttles the "event dropped" warning.
@@ -26,9 +26,10 @@ const refreshRetry = 50 * time.Millisecond
 // blocks (a full buffer drops the event) and is safe after close, so the
 // whatsmeow event handler can call it from any goroutine at any time.
 //
-// EventChatListRefresh is never lost: when it finds the buffer full it is
-// remembered (coalesced into one) and delivered before the next event, or
-// by a retry timer when nothing else is published.
+// EventChatListRefresh is never lost, and any dropped event leaves one
+// behind: when the buffer is full a refresh is remembered (coalesced into
+// one) and delivered before the next event, or by a retry timer when
+// nothing else is published, so the UI reloads what it missed.
 type publisher struct {
 	mu             sync.RWMutex
 	ch             chan model.Event
@@ -67,10 +68,10 @@ func (p *publisher) publish(ev model.Event) bool {
 	case p.ch <- ev:
 		return true
 	default:
-		if ev.Type == model.EventChatListRefresh {
-			p.refreshPending.Store(true)
-			p.scheduleRetry()
-		}
+		// Whatever was dropped (a message, a status, a refresh), the UI's
+		// state is now stale: a coalesced refresh makes it reload.
+		p.refreshPending.Store(true)
+		p.scheduleRetry()
 		if n := p.drops.Add(1); n%dropLogEvery == 1 {
 			p.log.Warnf("event buffer full, dropped event type %d (%d dropped so far)", ev.Type, n)
 		}
