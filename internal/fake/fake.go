@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 )
 
 const (
@@ -47,7 +48,9 @@ type Backend struct {
 
 	mu        sync.Mutex
 	closed    bool
-	started   bool // login flow started
+	started   bool          // login flow running
+	needQR    bool          // Login must go through the QR flow ("login" scenario or after Logout)
+	loginStop chan struct{} // closed to stop the running login flow
 	chats     map[string]*model.Chat
 	order     []string
 	msgs      map[string][]model.Message // sorted by (At, ID)
@@ -59,7 +62,6 @@ type Backend struct {
 	done      chan struct{}
 	wg        sync.WaitGroup
 	closeOnce sync.Once
-	loginSim  bool
 }
 
 var _ model.Backend = (*Backend)(nil)
@@ -83,15 +85,15 @@ func New(opts Options) (*Backend, error) {
 		return nil, err
 	}
 	b := &Backend{
-		opts:     opts,
-		qrEvery:  defaultQREvery,
-		chats:    map[string]*model.Chat{},
-		msgs:     sc.msgs,
-		avatars:  map[string]string{},
-		rng:      rand.New(rand.NewPCG(uint64(opts.Seed), 0xFA4E)),
-		events:   make(chan model.Event, eventBuffer),
-		done:     make(chan struct{}),
-		loginSim: opts.Scenario == "login",
+		opts:    opts,
+		qrEvery: defaultQREvery,
+		chats:   map[string]*model.Chat{},
+		msgs:    sc.msgs,
+		avatars: map[string]string{},
+		rng:     rand.New(rand.NewPCG(uint64(opts.Seed), 0xFA4E)),
+		events:  make(chan model.Event, eventBuffer),
+		done:    make(chan struct{}),
+		needQR:  opts.Scenario == "login",
 	}
 	for i := range sc.chats {
 		c := sc.chats[i]
@@ -156,7 +158,7 @@ func (b *Backend) Login(ctx context.Context) error {
 	if b.closed {
 		return ErrClosed
 	}
-	if !b.loginSim {
+	if !b.needQR {
 		b.emitLocked(model.Event{Type: model.EventStatus, Status: model.LoginLoggedIn})
 		return nil
 	}
@@ -164,15 +166,37 @@ func (b *Backend) Login(ctx context.Context) error {
 		return nil
 	}
 	b.started = true
+	b.loginStop = make(chan struct{})
 	b.emitLocked(model.Event{Type: model.EventQR, QR: qrCode(1)})
 	b.wg.Add(1)
-	go b.loginLoop()
+	go b.loginLoop(b.loginStop)
+	return nil
+}
+
+// Logout ends the (simulated) session: a running login flow stops, the next
+// Login goes through the QR flow again, and EventLoggedOut is emitted.
+func (b *Backend) Logout(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return ErrClosed
+	}
+	if b.started {
+		close(b.loginStop)
+		b.started = false
+	}
+	b.needQR = true
+	b.emitLocked(model.Event{Type: model.EventLoggedOut, Status: model.LoginLoggedOut})
 	return nil
 }
 
 func qrCode(n int) string { return fmt.Sprintf("2@fake-qr-%d", n) }
 
-func (b *Backend) loginLoop() {
+// loginLoop rotates QR codes until the simulated scan, Logout (stop) or Close.
+func (b *Backend) loginLoop(stop chan struct{}) {
 	defer b.wg.Done()
 	tick := time.NewTicker(b.qrEvery)
 	defer tick.Stop()
@@ -183,17 +207,34 @@ func (b *Backend) loginLoop() {
 		select {
 		case <-b.done:
 			return
+		case <-stop:
+			return
 		case <-tick.C:
 			n++
 			b.mu.Lock()
-			b.emitLocked(model.Event{Type: model.EventQR, QR: qrCode(n)})
+			if !stopped(stop) {
+				b.emitLocked(model.Event{Type: model.EventQR, QR: qrCode(n)})
+			}
 			b.mu.Unlock()
 		case <-login.C:
 			b.mu.Lock()
-			b.emitLocked(model.Event{Type: model.EventStatus, Status: model.LoginLoggedIn})
+			if !stopped(stop) {
+				b.started, b.needQR = false, false
+				b.emitLocked(model.Event{Type: model.EventStatus, Status: model.LoginLoggedIn})
+			}
 			b.mu.Unlock()
 			return
 		}
+	}
+}
+
+// stopped reports whether a Logout closed stop while the caller waited for b.mu.
+func stopped(stop chan struct{}) bool {
+	select {
+	case <-stop:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -248,17 +289,22 @@ func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, b
 	return append([]model.Message(nil), msgs[start:end]...), nil
 }
 
-// SendText appends a pending message and simulates delivery progress.
-func (b *Backend) SendText(ctx context.Context, chatID, text string) (model.Message, error) {
+// SendText parses markup, appends a pending message and simulates delivery
+// progress.
+func (b *Backend) SendText(ctx context.Context, chatID, markup string) (model.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return model.Message{}, err
 	}
-	text = strings.TrimSpace(text)
-	if text == "" {
+	markup = strings.TrimSpace(markup)
+	if markup == "" {
 		return model.Message{}, errors.New("fake: empty message")
 	}
-	if len(text) > maxTextBytes {
-		return model.Message{}, fmt.Errorf("fake: message too long (%d bytes, max %d)", len(text), maxTextBytes)
+	if len(markup) > maxTextBytes {
+		return model.Message{}, fmt.Errorf("fake: message too long (%d bytes, max %d)", len(markup), maxTextBytes)
+	}
+	text, ents := textfmt.Parse(markup, nil)
+	if strings.TrimSpace(text) == "" {
+		return model.Message{}, errors.New("fake: empty message")
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -273,7 +319,7 @@ func (b *Backend) SendText(ctx context.Context, chatID, text string) (model.Mess
 	m := model.Message{
 		ID: fmt.Sprintf("fake-%d", b.nextID), ChatID: chatID,
 		SenderID: selfJID, SenderName: selfName, FromMe: true,
-		At: b.stampLocked(chatID), Kind: model.KindText, Text: text,
+		At: b.stampLocked(chatID), Kind: model.KindText, Text: text, Entities: ents,
 		Status: model.StatusPending,
 	}
 	b.appendLocked(chat, m)
@@ -382,8 +428,8 @@ func (b *Backend) incoming() {
 	m := model.Message{
 		ID: fmt.Sprintf("in-%d", b.nextIn), ChatID: chat.ID, At: b.stampLocked(chat.ID),
 		Kind: model.KindText, Status: model.StatusRead,
-		Text: englishTexts[b.rng.IntN(len(englishTexts))],
 	}
+	m.Text, m.Entities = textfmt.Parse(englishTexts[b.rng.IntN(len(englishTexts))], nil)
 	m.SenderID, m.SenderName = chat.ID, chat.Name
 	if chat.Kind == model.ChatGroup {
 		m.SenderName = groupSenderNames[b.rng.IntN(len(groupSenderNames))]

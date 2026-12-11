@@ -30,7 +30,8 @@ func newSidebarBackend() *sidebarBackend {
 	return &sidebarBackend{markedCh: make(chan string, 16)}
 }
 
-func (b *sidebarBackend) Login(context.Context) error { return nil }
+func (b *sidebarBackend) Login(context.Context) error  { return nil }
+func (b *sidebarBackend) Logout(context.Context) error { return nil }
 func (b *sidebarBackend) Self(context.Context) (model.Profile, error) {
 	return model.Profile{JID: "me@s.whatsapp.net", Name: "Aarav Mehta"}, b.selfErr
 }

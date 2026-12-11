@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 )
 
 // Fixture chat IDs the UI tasks open directly.
@@ -32,7 +33,8 @@ type spec struct {
 	senders  []string // group senders (excluding me)
 	lang     string
 	kind     model.MessageKind
-	text     string
+	text     string // markup of the last message
+	mention  bool   // group: second-to-last message @mentions another member
 	file     string
 	age      time.Duration // age of the last message
 	unread   int
@@ -73,7 +75,7 @@ func defaultSpecs() []spec {
 	T, I, V, A, D := model.KindText, model.KindImage, model.KindVideo, model.KindAudio, model.KindDocument
 	return []spec{
 		{id: AliceChatID, name: "Alice Johnson", kind: T, text: "Perfect, see you at 7. I'll bring the board games!", age: 2 * mins, pinned: true, avatar: true, fromMe: true, status: model.StatusPending, tailMine: 3, count: 300, spanDays: 6},
-		{id: GroupChatID, name: "Family \U0001F46A\U0001F3E1", senders: []string{"Dad", "Meera Aunty", "Rohit Bhaiya", "Sneha", "Dadi \U0001F64F"}, kind: T, text: "Don't forget Sunday lunch at 1, everyone!", age: 14 * mins, pinned: true, avatar: true, count: 90},
+		{id: GroupChatID, name: "Family \U0001F46A\U0001F3E1", senders: []string{"Dad", "Meera Aunty", "Rohit Bhaiya", "Sneha", "Dadi \U0001F64F"}, kind: T, text: "Don't forget *Sunday lunch* at 1, everyone!", age: 14 * mins, pinned: true, avatar: true, count: 90, mention: true},
 		{id: direct(1), name: "Mom ❤️", lang: "en", kind: A, age: 55 * mins, unread: 4, pinned: true},
 		{id: group(2), name: "Dev Team \U0001F680", senders: []string{"Kiran", "Lena Fischer", "Tomasz", "Ayesha"}, kind: I, text: "Staging dashboard after the deploy, p95 is way down", age: 2*hour + 10*mins, unread: 128, avatar: true, count: 60},
 		{id: direct(3), name: "Priya Sharma", kind: V, text: "Look at this view from the hotel!", age: 5 * hour, unread: 2, avatar: true},
@@ -244,14 +246,18 @@ func genMessages(s spec, idx int, rng *rand.Rand, now time.Time) []model.Message
 			}
 		}
 		if i == last {
-			m.Kind, m.Text, m.FileName = s.kind, s.text, s.file
+			m.Kind, m.FileName = s.kind, s.file
+			m.Text, m.Entities = textfmt.Parse(s.text, nil)
 			if s.kind == model.KindDeleted {
-				m.Text = ""
+				m.Text, m.Entities, m.Deleted = "", nil, true
 			}
 		} else {
 			fillBody(&m, rng, pool, &lastText)
 		}
 		msgs[i] = m
+	}
+	if s.mention && n >= 2 {
+		mentionMember(&msgs[last-1], who[last-1], idx)
 	}
 	// My trailing messages: the newest has the spec status, earlier ones are
 	// further along (a real queue drains oldest first).
@@ -261,6 +267,19 @@ func genMessages(s spec, idx int, rng *rand.Rand, now time.Time) []model.Message
 		}
 	}
 	return msgs
+}
+
+// mentionMember turns m into a text that @mentions a group member other than
+// its sender (speaker index who, -1 = me).
+func mentionMember(m *model.Message, who, idx int) {
+	target := 0
+	if who == 0 {
+		target = 1
+	}
+	jid := direct(100000 + idx*100 + target)
+	user := strings.TrimSuffix(jid, "@s.whatsapp.net")
+	m.Kind, m.FileName, m.Deleted, m.Edited, m.Forwarded = model.KindText, "", false, false, false
+	m.Text, m.Entities = textfmt.Parse("@"+user+" can you bring the *dessert* this time? \U0001F370", []string{jid})
 }
 
 func fillBody(m *model.Message, rng *rand.Rand, pool []string, lastText *string) {
@@ -282,7 +301,7 @@ func fillBody(m *model.Message, rng *rand.Rand, pool []string, lastText *string)
 		case 5:
 			m.Kind = model.KindLocation
 		default:
-			m.Kind = model.KindDeleted
+			m.Kind, m.Deleted = model.KindDeleted, true
 		}
 		return
 	}
@@ -291,7 +310,7 @@ func fillBody(m *model.Message, rng *rand.Rand, pool []string, lastText *string)
 		t := pool[rng.IntN(len(pool))]
 		if t != *lastText {
 			*lastText = t
-			m.Text = t
+			m.Text, m.Entities = textfmt.Parse(t, nil)
 			break
 		}
 	}

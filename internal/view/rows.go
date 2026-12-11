@@ -85,7 +85,17 @@ func AppendNew(cur []model.Message, m model.Message) []model.Message {
 	return append(out, m)
 }
 
-// UpdateStatus raises the status of the listed messages; it never downgrades.
+// StatusAdvances reports whether a message in status cur should move to next:
+// statuses only move forward, and StatusFailed (terminal) only replaces
+// StatusPending — a message the server acknowledged cannot fail afterwards.
+func StatusAdvances(cur, next model.MessageStatus) bool {
+	if next == model.StatusFailed {
+		return cur == model.StatusPending
+	}
+	return next > cur
+}
+
+// UpdateStatus advances the status of the listed messages (see StatusAdvances).
 func UpdateStatus(cur []model.Message, ids []string, st model.MessageStatus) []model.Message {
 	set := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
@@ -94,7 +104,7 @@ func UpdateStatus(cur []model.Message, ids []string, st model.MessageStatus) []m
 	out := make([]model.Message, len(cur))
 	copy(out, cur)
 	for i := range out {
-		if _, ok := set[out[i].ID]; ok && st > out[i].Status {
+		if _, ok := set[out[i].ID]; ok && StatusAdvances(out[i].Status, st) {
 			out[i].Status = st
 		}
 	}

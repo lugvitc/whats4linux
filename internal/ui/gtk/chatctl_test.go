@@ -33,6 +33,7 @@ type stubBackend struct {
 }
 
 func (b *stubBackend) Login(context.Context) error                 { return nil }
+func (b *stubBackend) Logout(context.Context) error                { return nil }
 func (b *stubBackend) Self(context.Context) (model.Profile, error) { return model.Profile{}, nil }
 func (b *stubBackend) ListChats(context.Context) ([]model.Chat, error) {
 	return nil, nil

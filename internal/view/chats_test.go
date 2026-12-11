@@ -154,3 +154,19 @@ func TestApplyStatusMutedClearUnread(t *testing.T) {
 		t.Error("nil input should give non-nil")
 	}
 }
+
+func TestApplyStatusFailed(t *testing.T) {
+	chats := []model.Chat{
+		{ID: "p", LastFromMe: true, LastStatus: model.StatusPending},
+		{ID: "r", LastFromMe: true, LastStatus: model.StatusRead},
+	}
+	if g := ApplyStatus(chats, "p", model.StatusFailed); g[0].LastStatus != model.StatusFailed {
+		t.Error("pending should fail")
+	}
+	if g := ApplyStatus(chats, "r", model.StatusFailed); g[1].LastStatus != model.StatusRead {
+		t.Error("read must not become failed")
+	}
+	if g := ApplyStatus(chats, "r", model.StatusPlayed); g[1].LastStatus != model.StatusPlayed {
+		t.Error("played upgrades read")
+	}
+}

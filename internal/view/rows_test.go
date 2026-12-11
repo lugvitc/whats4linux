@@ -186,3 +186,51 @@ func TestBuildRowsBerlinDST(t *testing.T) {
 		t.Errorf("labels %q %q", rows[2].Label, rows[5].Label)
 	}
 }
+
+func TestUpdateStatusFailed(t *testing.T) {
+	cur := []model.Message{
+		{ID: "p", Status: model.StatusPending},
+		{ID: "s", Status: model.StatusSent},
+		{ID: "d", Status: model.StatusDelivered},
+		{ID: "r", Status: model.StatusRead},
+		{ID: "pl", Status: model.StatusPlayed},
+		{ID: "f", Status: model.StatusFailed},
+	}
+	all := []string{"p", "s", "d", "r", "pl", "f"}
+	got := UpdateStatus(cur, all, model.StatusFailed)
+	want := []model.MessageStatus{model.StatusFailed, model.StatusSent, model.StatusDelivered,
+		model.StatusRead, model.StatusPlayed, model.StatusFailed}
+	for i, w := range want {
+		if got[i].Status != w {
+			t.Errorf("%s: Failed gave %v, want %v", cur[i].ID, got[i].Status, w)
+		}
+	}
+	// Failed is terminal: nothing replaces it.
+	for _, st := range []model.MessageStatus{model.StatusPending, model.StatusSent, model.StatusDelivered, model.StatusRead, model.StatusPlayed} {
+		if g := UpdateStatus(cur, []string{"f"}, st); g[5].Status != model.StatusFailed {
+			t.Errorf("Failed replaced by %v", st)
+		}
+	}
+	// Played upgrades Read and Delivered; Read does not downgrade Played.
+	if g := UpdateStatus(cur, []string{"r", "d"}, model.StatusPlayed); g[3].Status != model.StatusPlayed || g[2].Status != model.StatusPlayed {
+		t.Error("played should upgrade read/delivered")
+	}
+	if g := UpdateStatus(cur, []string{"pl"}, model.StatusRead); g[4].Status != model.StatusPlayed {
+		t.Error("read downgraded played")
+	}
+}
+
+func TestStatusAdvances(t *testing.T) {
+	S := []model.MessageStatus{model.StatusPending, model.StatusSent, model.StatusDelivered, model.StatusRead, model.StatusPlayed, model.StatusFailed}
+	for _, cur := range S {
+		for _, next := range S {
+			want := next > cur && next != model.StatusFailed
+			if next == model.StatusFailed {
+				want = cur == model.StatusPending
+			}
+			if got := StatusAdvances(cur, next); got != want {
+				t.Errorf("StatusAdvances(%v, %v) = %v, want %v", cur, next, got, want)
+			}
+		}
+	}
+}
