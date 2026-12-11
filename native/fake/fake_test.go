@@ -1,0 +1,690 @@
+package fake
+
+import (
+	"context"
+	"image/png"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/lugvitc/whats4linux/native/model"
+)
+
+var fixedNow = time.Date(2026, 12, 11, 15, 30, 0, 0, time.UTC)
+
+func newTB(t *testing.T, o Options) *Backend {
+	t.Helper()
+	if o.Now == nil {
+		o.Now = func() time.Time { return fixedNow }
+	}
+	if o.AvatarDir == "" {
+		o.AvatarDir = t.TempDir()
+	}
+	b, err := New(o)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	return b
+}
+
+func chatByID(t *testing.T, chats []model.Chat, id string) model.Chat {
+	t.Helper()
+	for _, c := range chats {
+		if c.ID == id {
+			return c
+		}
+	}
+	t.Fatalf("chat %s not found", id)
+	return model.Chat{}
+}
+
+func waitEvent(t *testing.T, b *Backend, d time.Duration) model.Event {
+	t.Helper()
+	select {
+	case ev, ok := <-b.Events():
+		if !ok {
+			t.Fatal("events channel closed")
+		}
+		return ev
+	case <-time.After(d):
+		t.Fatal("timed out waiting for event")
+	}
+	return model.Event{}
+}
+
+func TestScenarios(t *testing.T) {
+	got := Scenarios()
+	want := []string{"default", "empty", "huge", "login"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Scenarios() = %v, want %v", got, want)
+	}
+	got[0] = "mutated"
+	if Scenarios()[0] != "default" {
+		t.Fatal("Scenarios must return a copy")
+	}
+	_, err := New(Options{Scenario: "nope", AvatarDir: t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "default") {
+		t.Fatalf("unknown scenario error = %v, want mention of default", err)
+	}
+	b, err := New(Options{AvatarDir: t.TempDir()}) // empty scenario name = default
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	chats, _ := b.ListChats(context.Background())
+	if len(chats) != 25 {
+		t.Fatalf("default chats = %d", len(chats))
+	}
+}
+
+func TestDefaultFixtureShape(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{Seed: 7})
+	chats, err := b.ListChats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chats) != 25 {
+		t.Fatalf("chats = %d, want 25", len(chats))
+	}
+	var groups, pinned, muted, unread, with128 int
+	kinds := map[model.MessageKind]bool{}
+	has60, hasDeva, hasTr, hasEmoji, hasURL := false, false, false, false, false
+	ids := map[string]bool{}
+	for _, c := range chats {
+		if ids[c.ID] {
+			t.Fatalf("duplicate chat id %s", c.ID)
+		}
+		ids[c.ID] = true
+		if c.Kind == model.ChatGroup {
+			groups++
+			if !strings.HasSuffix(c.ID, "@g.us") {
+				t.Errorf("group id %s", c.ID)
+			}
+		} else if !strings.HasSuffix(c.ID, "@s.whatsapp.net") {
+			t.Errorf("direct id %s", c.ID)
+		}
+		if c.Pinned {
+			pinned++
+		}
+		if c.Muted {
+			muted++
+		}
+		if c.Unread > 0 {
+			unread++
+		}
+		if c.Unread == 128 {
+			with128++
+		}
+		kinds[c.LastKind] = true
+		if utf8.RuneCountInString(c.Name) == 60 {
+			has60 = true
+		}
+		for _, r := range c.Name {
+			switch {
+			case r >= 0x0900 && r <= 0x097F:
+				hasDeva = true
+			case r == 'ı' || r == 'ş' || r == 'ğ' || r == 'İ':
+				hasTr = true
+			case r >= 0x1F300:
+				hasEmoji = true
+			}
+		}
+		if len(c.LastMessage) == 500 && strings.HasPrefix(c.LastMessage, "https://") && !strings.ContainsAny(c.LastMessage, " \n") {
+			hasURL = true
+		}
+	}
+	if groups < 6 || pinned != 3 || muted != 2 || unread != 5 || with128 != 1 {
+		t.Errorf("groups=%d pinned=%d muted=%d unread=%d with128=%d", groups, pinned, muted, unread, with128)
+	}
+	for k := model.KindText; k <= model.KindUnsupported; k++ {
+		if !kinds[k] {
+			t.Errorf("no chat with last kind %d", k)
+		}
+	}
+	if !has60 || !hasDeva || !hasTr || !hasEmoji || !hasURL {
+		t.Errorf("60=%v deva=%v tr=%v emoji=%v url=%v", has60, hasDeva, hasTr, hasEmoji, hasURL)
+	}
+	if c := chatByID(t, chats, LongURLChatID); len(c.LastMessage) != 500 {
+		t.Errorf("LongURLChatID last message len %d", len(c.LastMessage))
+	}
+	_ = chatByID(t, chats, GroupChatID)
+	if chats[0].Pinned == false {
+		t.Error("pinned chats should sort first")
+	}
+
+	// alice: ~300 msgs over 6 days, runs of senders, multi-line, all statuses.
+	var all []model.Message
+	var cur *model.Cursor
+	for {
+		page, err := b.FetchMessages(ctx, AliceChatID, 200, cur)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page) == 0 {
+			break
+		}
+		all = append(page, all...)
+		c := model.CursorOf(page[0])
+		cur = &c
+	}
+	if len(all) < 280 || len(all) > 320 {
+		t.Fatalf("alice messages = %d", len(all))
+	}
+	span := all[len(all)-1].At.Sub(all[0].At)
+	if span < 5*24*time.Hour || span > 6*24*time.Hour+time.Hour {
+		t.Errorf("alice span = %v", span)
+	}
+	status := map[model.MessageStatus]bool{}
+	multi, run := false, false
+	for i, m := range all {
+		if m.FromMe {
+			status[m.Status] = true
+		}
+		if strings.Contains(m.Text, "\n") {
+			multi = true
+		}
+		if i > 0 {
+			if all[i-1].SenderID == m.SenderID {
+				run = true
+			}
+			if !model.CursorOf(all[i-1]).Before(model.CursorOf(m)) {
+				t.Fatalf("messages not strictly ordered at %d", i)
+			}
+		}
+	}
+	for s := model.StatusPending; s <= model.StatusRead; s++ {
+		if !status[s] {
+			t.Errorf("alice missing status %d", s)
+		}
+	}
+	if !multi || !run {
+		t.Errorf("multi=%v run=%v", multi, run)
+	}
+
+	// family group has exactly 5 named senders besides me.
+	senders := map[string]bool{}
+	var cursor *model.Cursor
+	for {
+		page, _ := b.FetchMessages(ctx, GroupChatID, 200, cursor)
+		if len(page) == 0 {
+			break
+		}
+		for _, m := range page {
+			if !m.FromMe {
+				if m.SenderName == "" {
+					t.Fatal("unnamed group sender")
+				}
+				senders[m.SenderName] = true
+			}
+		}
+		c := model.CursorOf(page[0])
+		cursor = &c
+	}
+	if len(senders) != 5 {
+		t.Errorf("group senders = %v", senders)
+	}
+
+	// deterministic
+	b2 := newTB(t, Options{Seed: 7})
+	chats2, _ := b2.ListChats(ctx)
+	if !reflect.DeepEqual(chats, chats2) {
+		t.Error("same seed must give identical ListChats")
+	}
+	m1, _ := b.FetchMessages(ctx, AliceChatID, 200, nil)
+	m2, _ := b2.FetchMessages(ctx, AliceChatID, 200, nil)
+	if !reflect.DeepEqual(m1, m2) {
+		t.Error("same seed must give identical messages")
+	}
+	b3 := newTB(t, Options{Seed: 8})
+	m3, _ := b3.FetchMessages(ctx, AliceChatID, 200, nil)
+	if reflect.DeepEqual(m1, m3) {
+		t.Error("different seed should differ")
+	}
+
+	// relative timestamps: a Today chat and an older-than-a-week chat exist.
+	var today, old bool
+	for _, c := range chats {
+		if fixedNow.Sub(c.LastAt) < 3*time.Hour {
+			today = true
+		}
+		if fixedNow.Sub(c.LastAt) > 8*24*time.Hour {
+			old = true
+		}
+	}
+	if !today || !old {
+		t.Errorf("today=%v old=%v", today, old)
+	}
+	// ListChats returns a copy.
+	chats[0].Name = "zzz"
+	again, _ := b.ListChats(ctx)
+	if again[0].Name == "zzz" {
+		t.Error("ListChats must return a copy")
+	}
+}
+
+func TestEmptyAndSelf(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{Scenario: "empty"})
+	chats, err := b.ListChats(ctx)
+	if err != nil || len(chats) != 0 {
+		t.Fatalf("chats=%v err=%v", chats, err)
+	}
+	p, err := b.Self(ctx)
+	if err != nil || p.JID == "" || p.Name == "" {
+		t.Fatalf("self=%+v err=%v", p, err)
+	}
+	if _, err := b.FetchMessages(ctx, "nobody@s.whatsapp.net", 10, nil); err == nil {
+		t.Error("unknown chat should error")
+	}
+	if _, err := b.SendText(ctx, "nobody@s.whatsapp.net", "hi"); err == nil {
+		t.Error("unknown chat send should error")
+	}
+	if err := b.MarkRead(ctx, "nobody@s.whatsapp.net", nil); err == nil {
+		t.Error("unknown chat mark read should error")
+	}
+}
+
+func TestFetchMessagesPaging(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{Scenario: "huge"})
+	chats, _ := b.ListChats(ctx)
+	if len(chats) != 1 || chats[0].ID != HugeChatID {
+		t.Fatalf("huge chats = %+v", chats)
+	}
+	first, err := b.FetchMessages(ctx, HugeChatID, 50, nil)
+	if err != nil || len(first) != 50 {
+		t.Fatalf("first page %d err=%v", len(first), err)
+	}
+	cur := model.CursorOf(first[0])
+	second, err := b.FetchMessages(ctx, HugeChatID, 50, &cur)
+	if err != nil || len(second) != 50 {
+		t.Fatalf("second page %d err=%v", len(second), err)
+	}
+	if !model.CursorOf(second[49]).Before(cur) {
+		t.Fatal("second page must be strictly older than cursor")
+	}
+	seen := map[string]bool{}
+	for _, m := range append(append([]model.Message{}, second...), first...) {
+		if seen[m.ID] {
+			t.Fatalf("overlap %s", m.ID)
+		}
+		seen[m.ID] = true
+	}
+	for i := 1; i < len(second); i++ {
+		if !model.CursorOf(second[i-1]).Before(model.CursorOf(second[i])) {
+			t.Fatal("not oldest->newest")
+		}
+	}
+	total := len(first) + len(second)
+	cur = model.CursorOf(second[0])
+	for {
+		p, err := b.FetchMessages(ctx, HugeChatID, 200, &cur)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p) == 0 {
+			break
+		}
+		total += len(p)
+		cur = model.CursorOf(p[0])
+	}
+	if total != 5000 {
+		t.Fatalf("total = %d, want 5000", total)
+	}
+	one, _ := b.FetchMessages(ctx, HugeChatID, 0, nil)
+	if len(one) != 1 {
+		t.Errorf("limit 0 -> %d", len(one))
+	}
+	neg, _ := b.FetchMessages(ctx, HugeChatID, -5, nil)
+	if len(neg) != 1 {
+		t.Errorf("limit -5 -> %d", len(neg))
+	}
+	capped, _ := b.FetchMessages(ctx, HugeChatID, 10_000, nil)
+	if len(capped) != 200 {
+		t.Errorf("limit 10000 -> %d", len(capped))
+	}
+	// cursor before everything
+	old := model.Cursor{At: time.Unix(0, 0), ID: ""}
+	none, _ := b.FetchMessages(ctx, HugeChatID, 10, &old)
+	if len(none) != 0 {
+		t.Errorf("cursor before all -> %d", len(none))
+	}
+}
+
+func TestSendTextLifecycle(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{StatusStep: time.Millisecond})
+	m, err := b.SendText(ctx, AliceChatID, "  hello there \n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Status != model.StatusPending || !strings.HasPrefix(m.ID, "fake-") || m.Text != "hello there" || !m.FromMe || m.ChatID != AliceChatID {
+		t.Fatalf("bad message %+v", m)
+	}
+	want := []model.MessageStatus{model.StatusSent, model.StatusDelivered, model.StatusRead}
+	for _, w := range want {
+		ev := waitEvent(t, b, 2*time.Second)
+		if ev.Type != model.EventMessageStatus || ev.ChatID != AliceChatID || ev.NewStatus != w || len(ev.MessageIDs) != 1 || ev.MessageIDs[0] != m.ID {
+			t.Fatalf("event %+v, want status %d", ev, w)
+		}
+	}
+	page, _ := b.FetchMessages(ctx, AliceChatID, 1, nil)
+	if len(page) != 1 || page[0].ID != m.ID || page[0].Status != model.StatusRead {
+		t.Fatalf("latest = %+v", page)
+	}
+	chats, _ := b.ListChats(ctx)
+	c := chatByID(t, chats, AliceChatID)
+	if c.LastMessage != "hello there" || !c.LastFromMe || c.LastStatus != model.StatusRead {
+		t.Errorf("chat summary %+v", c)
+	}
+	m2, _ := b.SendText(ctx, AliceChatID, "again")
+	if m2.ID == m.ID {
+		t.Error("ids must be unique")
+	}
+	for _, bad := range []string{"", "   \n\t "} {
+		if _, err := b.SendText(ctx, AliceChatID, bad); err == nil {
+			t.Errorf("%q should be rejected", bad)
+		}
+	}
+	if _, err := b.SendText(ctx, AliceChatID, strings.Repeat("a", 65537)); err == nil {
+		t.Error("65537 bytes should be rejected")
+	}
+	if _, err := b.SendText(ctx, AliceChatID, strings.Repeat("a", 65536)); err != nil {
+		t.Errorf("65536 bytes should be accepted: %v", err)
+	}
+}
+
+func TestSendTextDefaultStepAndClose(t *testing.T) {
+	b := newTB(t, Options{})
+	if b.opts.StatusStep != 700*time.Millisecond || b.opts.LoginDelay != 6*time.Second {
+		t.Fatalf("defaults: %+v", b.opts)
+	}
+	if _, err := b.SendText(context.Background(), AliceChatID, "x"); err != nil {
+		t.Fatal(err)
+	}
+	// Close while status goroutine is pending must not hang or panic.
+	done := make(chan struct{})
+	go func() { _ = b.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close hung")
+	}
+	if _, err := b.SendText(context.Background(), AliceChatID, "y"); err == nil {
+		t.Error("send after close should error")
+	}
+}
+
+func TestIncoming(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{IncomingEvery: time.Millisecond})
+	chats, _ := b.ListChats(ctx)
+	ids := map[string]model.Chat{}
+	for _, c := range chats {
+		ids[c.ID] = c
+	}
+	for i := 0; i < 5; i++ {
+		ev := waitEvent(t, b, 2*time.Second)
+		if ev.Type != model.EventNewMessage || ev.Message == nil {
+			t.Fatalf("event %+v", ev)
+		}
+		if _, ok := ids[ev.Message.ChatID]; !ok {
+			t.Fatalf("unknown chat %s", ev.Message.ChatID)
+		}
+		if ev.Message.FromMe || ev.Message.Text == "" {
+			t.Fatalf("bad incoming %+v", ev.Message)
+		}
+		if ids[ev.Message.ChatID].Kind == model.ChatGroup && ev.Message.SenderName == "" {
+			t.Fatal("group incoming needs sender name")
+		}
+	}
+	after, _ := b.ListChats(ctx)
+	var delta int
+	for _, c := range after {
+		delta += c.Unread - ids[c.ID].Unread
+	}
+	if delta < 1 {
+		t.Error("incoming should raise unread")
+	}
+}
+
+func TestIncomingOnEmptyScenario(t *testing.T) {
+	b := newTB(t, Options{Scenario: "empty", IncomingEvery: time.Millisecond})
+	select {
+	case ev := <-b.Events():
+		t.Fatalf("unexpected event %+v", ev)
+	case <-time.After(30 * time.Millisecond):
+	}
+}
+
+func TestEventsFullDoesNotBlock(t *testing.T) {
+	b := newTB(t, Options{IncomingEvery: 100 * time.Microsecond})
+	time.Sleep(150 * time.Millisecond) // overflow 256-slot buffer; must not deadlock
+	done := make(chan struct{})
+	go func() { _ = b.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close blocked on full channel")
+	}
+}
+
+func TestLoginScenario(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{Scenario: "login", LoginDelay: 40 * time.Millisecond})
+	b.qrEvery = 10 * time.Millisecond
+	if err := b.Login(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Login(ctx); err != nil { // idempotent
+		t.Fatal(err)
+	}
+	ev := waitEvent(t, b, time.Second)
+	if ev.Type != model.EventQR || ev.QR != "2@fake-qr-1" {
+		t.Fatalf("first event %+v", ev)
+	}
+	sawRotation := false
+	for {
+		ev = waitEvent(t, b, time.Second)
+		if ev.Type == model.EventQR {
+			if ev.QR == "2@fake-qr-1" {
+				t.Fatal("QR must change")
+			}
+			sawRotation = true
+			continue
+		}
+		break
+	}
+	if ev.Type != model.EventStatus || ev.Status != model.LoginLoggedIn {
+		t.Fatalf("final event %+v", ev)
+	}
+	if !sawRotation {
+		t.Error("expected QR rotation before login")
+	}
+	chats, _ := b.ListChats(ctx)
+	if len(chats) != 25 {
+		t.Errorf("login scenario chats = %d", len(chats))
+	}
+}
+
+func TestLoginImmediateAndErrors(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{})
+	if err := b.Login(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ev := waitEvent(t, b, time.Second)
+	if ev.Type != model.EventStatus || ev.Status != model.LoginLoggedIn {
+		t.Fatalf("event %+v", ev)
+	}
+	_ = b.Close()
+	if err := b.Login(ctx); err == nil {
+		t.Error("login after close should error")
+	}
+	l := newTB(t, Options{Scenario: "login"})
+	_ = l.Close()
+	if err := l.Login(ctx); err == nil {
+		t.Error("login after close should error")
+	}
+}
+
+func TestLoginStopsOnClose(t *testing.T) {
+	b := newTB(t, Options{Scenario: "login", LoginDelay: time.Hour})
+	b.qrEvery = time.Millisecond
+	_ = b.Login(context.Background())
+	time.Sleep(10 * time.Millisecond)
+	done := make(chan struct{})
+	go func() { _ = b.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close hung with login goroutine")
+	}
+}
+
+func TestCtxCancelled(t *testing.T) {
+	b := newTB(t, Options{Scenario: "login"})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	checks := map[string]func() error{
+		"Login": func() error { return b.Login(ctx) },
+		"Self":  func() error { _, e := b.Self(ctx); return e },
+		"ListChats": func() error {
+			_, e := b.ListChats(ctx)
+			return e
+		},
+		"FetchMessages": func() error { _, e := b.FetchMessages(ctx, AliceChatID, 10, nil); return e },
+		"SendText":      func() error { _, e := b.SendText(ctx, AliceChatID, "x"); return e },
+		"MarkRead":      func() error { return b.MarkRead(ctx, AliceChatID, nil) },
+		"AvatarPath":    func() error { _, e := b.AvatarPath(ctx, AliceChatID); return e },
+	}
+	for name, f := range checks {
+		if err := f(); err != context.Canceled {
+			t.Errorf("%s: err = %v, want context.Canceled", name, err)
+		}
+	}
+}
+
+func TestCloseIdempotent(t *testing.T) {
+	b := newTB(t, Options{IncomingEvery: time.Millisecond})
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case _, ok := <-b.Events():
+			if !ok {
+				return
+			}
+		case <-deadline:
+			t.Fatal("events channel not closed")
+		}
+	}
+}
+
+func TestAvatarPath(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "nested", "avatars")
+	b := newTB(t, Options{AvatarDir: dir})
+	chats, _ := b.ListChats(ctx)
+	n := 0
+	for _, c := range chats {
+		p, err := b.AvatarPath(ctx, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p == "" {
+			continue
+		}
+		n++
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatalf("open %s: %v", p, err)
+		}
+		img, err := png.Decode(f)
+		f.Close()
+		if err != nil {
+			t.Fatalf("decode %s: %v", p, err)
+		}
+		if bd := img.Bounds(); bd.Dx() != 96 || bd.Dy() != 96 {
+			t.Errorf("size %v", bd)
+		}
+	}
+	if n != 4 {
+		t.Fatalf("avatars = %d, want 4", n)
+	}
+	if p, err := b.AvatarPath(ctx, "stranger@s.whatsapp.net"); p != "" || err != nil {
+		t.Errorf("unknown jid -> %q %v", p, err)
+	}
+}
+
+func TestAvatarDirErrors(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(Options{AvatarDir: filepath.Join(f, "sub")}); err == nil {
+		t.Error("expected error when avatar dir cannot be created")
+	}
+	// default dir (os.TempDir based)
+	b, err := New(Options{Scenario: "empty"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+	// write failure: dir path occupied by a directory named like the avatar file
+	if _, err := writeAvatar(t.TempDir(), "x@s.whatsapp.net", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeAvatar(filepath.Join(f, "sub"), "x", 0); err == nil {
+		t.Error("expected write error")
+	}
+}
+
+func TestMarkRead(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{})
+	chats, _ := b.ListChats(ctx)
+	var target model.Chat
+	for _, c := range chats {
+		if c.Unread == 128 {
+			target = c
+		}
+	}
+	if target.ID == "" {
+		t.Fatal("no 128-unread chat")
+	}
+	if err := b.MarkRead(ctx, target.ID, []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	chats, _ = b.ListChats(ctx)
+	if got := chatByID(t, chats, target.ID).Unread; got != 0 {
+		t.Errorf("unread = %d", got)
+	}
+}
+
+func TestSendKeepsMessagesOrderedWithEqualTimestamps(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{StatusStep: time.Hour})
+	for i := 0; i < 3; i++ {
+		if _, err := b.SendText(ctx, AliceChatID, "same instant"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, _ := b.FetchMessages(ctx, AliceChatID, 3, nil)
+	for i := 1; i < len(page); i++ {
+		if !model.CursorOf(page[i-1]).Before(model.CursorOf(page[i])) {
+			t.Fatalf("unordered: %+v", page)
+		}
+	}
+}
