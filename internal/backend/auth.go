@@ -12,7 +12,9 @@ import (
 // (*whatsmeow.Client; replaced in tests).
 type loginClient interface {
 	GetQRChannel(ctx context.Context) (<-chan whatsmeow.QRChannelItem, error)
-	Connect() error
+	// ConnectContext dials with the backend's lifetime context, so Close
+	// cancels a dial in progress instead of waiting for it.
+	ConnectContext(ctx context.Context) error
 	IsConnected() bool
 	Disconnect()
 }
@@ -54,7 +56,7 @@ func (b *Backend) Login(ctx context.Context) error {
 		return b.startQRLogin(lc)
 	}
 	if !lc.IsConnected() {
-		if err := lc.Connect(); err != nil {
+		if err := lc.ConnectContext(b.ctx); err != nil {
 			return fmt.Errorf("backend: connect: %w", err)
 		}
 	}
@@ -77,7 +79,7 @@ func (b *Backend) startQRLogin(lc loginClient) error {
 		cancel()
 		return fmt.Errorf("backend: QR login channel: %w", err)
 	}
-	if err := lc.Connect(); err != nil {
+	if err := lc.ConnectContext(b.ctx); err != nil {
 		cancel()
 		return fmt.Errorf("backend: connect: %w", err)
 	}
