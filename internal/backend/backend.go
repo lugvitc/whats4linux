@@ -14,9 +14,9 @@ import (
 	"github.com/lugvitc/whats4linux/internal/store"
 	"github.com/lugvitc/whats4linux/internal/voip"
 	"github.com/lugvitc/whats4linux/internal/wa"
-	"github.com/lugvitc/whats4linux/shared/socket"
 	_ "github.com/mattn/go-sqlite3" // sqlite driver for the whatsmeow session store
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	waLog "go.mau.fi/whatsmeow/util/log"
@@ -39,6 +39,7 @@ var ErrClosed = errors.New("backend: closed")
 // contactSource is the part of whatsmeow's contact store used for names.
 type contactSource interface {
 	GetContact(ctx context.Context, jid types.JID) (types.ContactInfo, error)
+	GetAllContacts(ctx context.Context) (map[types.JID]types.ContactInfo, error)
 }
 
 // Backend is the whatsmeow-based model.Backend. It is safe for concurrent
@@ -58,21 +59,24 @@ type Backend struct {
 	lids      lidMapper     // test override of the client's LID store
 	contacts  contactSource // test override of the client's contact store
 	voip      *voip.Manager
-	tray      *socket.UnixSocket
+	tray      traySocket
 	notify    func(title, body string) error
 
 	handlerID uint32
 	hasClient bool
 
-	lifecycleMu sync.Mutex // client handler registration, loginCancel, tray
-	loginMu     sync.Mutex // one Login at a time
-	loginCancel context.CancelFunc
-	eventMu     sync.RWMutex // held (read) while an event is handled; Close takes it to drain
-	taskMu      sync.Mutex
-	tasks       sync.WaitGroup
-	closing     bool
-	closeOnce   sync.Once
-	closeErr    error
+	lifecycleMu   sync.Mutex // client handler registration, loginCancel, tray
+	loginMu       sync.Mutex // one Login at a time
+	loginCancel   context.CancelFunc
+	qrRunning     bool                                                                                                         // a QR flow is consuming its channel (lifecycleMu)
+	loginOverride loginClient                                                                                                  // test override of the client for Login
+	sendOverride  func(context.Context, types.JID, *waE2E.Message, whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) // test override of SendMessage
+	eventMu       sync.RWMutex                                                                                                 // held (read) while an event is handled; Close takes it to drain
+	taskMu        sync.Mutex
+	tasks         sync.WaitGroup
+	closing       bool
+	closeOnce     sync.Once
+	closeErr      error
 
 	windowFocused  atomic.Bool
 	activeMu       sync.RWMutex
@@ -89,8 +93,17 @@ type Backend struct {
 	kindKnown map[string]bool // chats whose kind was written this session
 	parents   map[string]bool // community parent groups
 
+	newTraySocket func() (traySocket, error) // test override of socket.NewUnixSocket
+	startSystray  func() error               // test override of misc.StartSystray
+
 	avatarMu       sync.Mutex
-	avatarFetching map[string]bool
+	avatarFetching map[string]bool // queued or being fetched
+	avatarRetry    map[string]bool // failed while offline: retried after Connected
+	avatarNone     map[string]bool // checked: no avatar (until a picture change)
+	avatarQueue    chan string
+	avatarOnce     sync.Once
+	avatarWG       sync.WaitGroup
+	fetchAvatar    func(ctx context.Context, jid string) (string, error) // test override of RefreshAvatar
 }
 
 var _ model.Backend = (*Backend)(nil)
@@ -105,8 +118,9 @@ func newBare(p paths, log waLog.Logger) *Backend {
 		paths: p, log: log, pub: newPublisher(eventBuffer, log.Sub("Events")),
 		historyRequests: map[string]chan struct{}{},
 		lidChats:        map[string]bool{}, kindKnown: map[string]bool{}, parents: map[string]bool{},
-		avatarFetching: map[string]bool{},
-		notify:         func(title, body string) error { return beeep.Notify(title, body, "") },
+		avatarFetching: map[string]bool{}, avatarRetry: map[string]bool{}, avatarNone: map[string]bool{},
+		avatarQueue: make(chan string, avatarQueueSize),
+		notify:      func(title, body string) error { return beeep.Notify(title, body, "") },
 	}
 	b.ctx, b.cancel = context.WithCancel(context.Background())
 	b.windowFocused.Store(true)
@@ -115,6 +129,7 @@ func newBare(p paths, log waLog.Logger) *Backend {
 
 // New opens the data and session databases under opts.ConfigDir and creates
 // the WhatsApp client. It does not connect: call Login.
+// Performs disk I/O; never call it on the GTK main thread.
 func New(opts Options) (*Backend, error) {
 	p, err := resolvePaths(opts)
 	if err != nil {
@@ -213,7 +228,8 @@ func (b *Backend) isClosing() bool {
 
 // Close disconnects, waits for event handling and background work, closes
 // the databases and the tray socket, then closes the Events channel. It is
-// idempotent.
+// idempotent. Blocks until background work ends; never call it on the GTK
+// main thread.
 func (b *Backend) Close() error {
 	b.closeOnce.Do(func() {
 		b.taskMu.Lock()
@@ -250,6 +266,7 @@ func (b *Backend) Close() error {
 		b.eventMu.Lock()
 		b.eventMu.Unlock() //nolint:staticcheck // barrier
 		b.tasks.Wait()
+		b.avatarWG.Wait()
 		b.closeErr = b.closeResources()
 		b.pub.close()
 	})

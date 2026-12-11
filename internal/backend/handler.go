@@ -30,8 +30,7 @@ func (b *Backend) handleEvent(evt any) {
 		b.publish(model.Event{Type: model.EventTyping, ChatID: b.canon(v.Chat).String(),
 			SenderID: b.canon(v.Sender).String(), Typing: v.State == types.ChatPresenceComposing})
 	case *events.Picture:
-		jid := b.canon(v.JID).String()
-		b.startBackground(func() { b.refreshAvatar(jid, v.Remove) })
+		b.refreshAvatar(b.canon(v.JID).String(), v.Remove)
 	case *events.Mute:
 		// Mutes set on other devices, including during app-state full sync.
 		b.applyMute(b.canon(v.JID).String(), v.Action.GetMuted(), v.Action.GetMuteEndTimestamp())
@@ -66,10 +65,22 @@ func (b *Backend) apply(c converted, live bool) bool {
 	m := c.msg
 	var err error
 	var ev model.Event
-	switch c.op {
-	case opSave:
+	if c.op == opEdit || c.op == opRevoke {
+		orig, gerr := b.store.Message(m.ChatID, c.target)
+		if gerr == nil && !sameAuthor(orig, m, b.canon) {
+			// Only a message's own sender may edit or delete it for everyone.
+			// TODO(M5): accept revokes from group admins once admin status
+			// is cached locally.
+			b.log.Warnf("op %d on %s/%s by %s ignored: not the sender", c.op, m.ChatID, c.target, m.SenderID)
+			return false
+		}
+		err = gerr
+	}
+	switch {
+	case err != nil:
+	case c.op == opSave:
 		return b.saveNew(c, live)
-	case opEdit:
+	case c.op == opEdit:
 		err = b.store.EditMessage(m.ChatID, c.target, m.Text, m.Entities)
 		ev = model.Event{Type: model.EventMessageUpdate, ChatID: m.ChatID, MessageIDs: []string{c.target}}
 		if err == nil {
@@ -77,14 +88,14 @@ func (b *Backend) apply(c converted, live bool) bool {
 				ev.Message = &stored
 			}
 		}
-	case opRevoke:
+	case c.op == opRevoke:
 		err = b.store.MarkDeleted(m.ChatID, c.target)
 		ev = model.Event{Type: model.EventMessageDeleted, ChatID: m.ChatID, MessageIDs: []string{c.target}}
-	case opReaction:
+	case c.op == opReaction:
 		err = b.store.AddReaction(m.ChatID, c.target, m.SenderID, c.emoji)
 		ev = model.Event{Type: model.EventReaction, ChatID: m.ChatID, MessageIDs: []string{c.target},
 			SenderID: m.SenderID, Emoji: c.emoji}
-	case opPin:
+	case c.op == opPin:
 		err = b.store.ApplyMessagePin(m.ChatID, c.target, m.SenderID, c.pin, m.At, c.expiry)
 		ev = model.Event{Type: model.EventPinsChanged, ChatID: m.ChatID}
 	default:
@@ -132,7 +143,9 @@ func (b *Backend) saveNew(c converted, live bool) bool {
 	if c.poll != nil {
 		b.warnIf(b.store.SavePoll(m.ChatID, m.ID, *c.poll), "save poll", m)
 	}
-	unread := live && !m.FromMe && !b.isActiveChat(m.ChatID)
+	// Unsupported payloads are kept (the chat shows "unsupported message")
+	// but never count as unread or notify.
+	unread := live && !m.FromMe && m.Kind != model.KindUnsupported && !b.isActiveChat(m.ChatID)
 	b.warnIf(b.store.TouchChat(m.ChatID, m.ID, m.At, unread), "touch chat", m)
 	if live {
 		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &m})
@@ -151,7 +164,7 @@ func (b *Backend) warnIf(err error, what string, m model.Message) {
 // while the window is in the background, honouring the global switch and
 // per-chat mute and archive state (including state synced from the phone).
 func (b *Backend) maybeNotify(m model.Message) {
-	if m.FromMe || m.Kind == model.KindPoll || b.windowFocused.Load() || !settings.GetNotificationsEnabled() {
+	if m.FromMe || m.Kind == model.KindPoll || m.Kind == model.KindUnsupported || b.windowFocused.Load() || !settings.GetNotificationsEnabled() {
 		return
 	}
 	j, err := types.ParseJID(m.ChatID)
@@ -193,12 +206,23 @@ func (b *Backend) handleReceipt(v *events.Receipt) {
 	if !ok || v.IsFromMe || len(v.MessageIDs) == 0 {
 		return
 	}
-	if err := b.store.SetStatus(chat, v.MessageIDs, st); err != nil {
-		b.log.Warnf("set status %s: %v", chat, err)
+	// TODO(M3): per-recipient receipts. Until then one member's read or
+	// played receipt in a group only proves delivery.
+	st = receiptStatusIn(chatKindFor(b.canon(v.Chat)), st)
+	b.advanceStatus(chat, v.MessageIDs, st)
+}
+
+// advanceStatus stores a delivery status and publishes EventMessageStatus
+// for the messages whose status actually advanced.
+func (b *Backend) advanceStatus(chatID string, ids []string, st model.MessageStatus) {
+	changed, err := b.store.AdvanceStatus(chatID, ids, st)
+	if err != nil {
+		b.log.Warnf("set status %s: %v", chatID, err)
 		return
 	}
-	b.publish(model.Event{Type: model.EventMessageStatus, ChatID: chat,
-		MessageIDs: append([]string(nil), v.MessageIDs...), NewStatus: st})
+	if len(changed) > 0 {
+		b.publish(model.Event{Type: model.EventMessageStatus, ChatID: chatID, MessageIDs: changed, NewStatus: st})
+	}
 }
 
 // publishChatUpdate re-reads one chat and publishes it as EventChatUpdate.

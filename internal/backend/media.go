@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"strings"
 	"time"
@@ -19,6 +20,8 @@ import (
 )
 
 const (
+	avatarWorkers    = 4
+	avatarQueueSize  = 512
 	maxAvatarBytes   = 10 << 20
 	avatarTimeout    = 30 * time.Second
 	thumbnailExt     = ".jpg"
@@ -40,8 +43,11 @@ type LinkPreview struct {
 }
 
 // AvatarPath returns the cached avatar file of jid, or "" (draw initials).
-// It never touches the network: a missing avatar is fetched in the
-// background once per session and announced with EventPictureUpdate.
+// It only reads the local cache (a little disk I/O): a missing avatar is
+// queued for a background fetch (4 workers, deduplicated) and announced
+// with EventPictureUpdate. JIDs found to have no avatar are not asked
+// again this session (until their picture changes); fetches that failed
+// for lack of a connection are retried after the next Connected.
 func (b *Backend) AvatarPath(ctx context.Context, jid string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -54,29 +60,81 @@ func (b *Backend) AvatarPath(ctx context.Context, jid string) (string, error) {
 		return "", err
 	}
 	b.avatarMu.Lock()
-	start := !b.avatarFetching[jid]
-	b.avatarFetching[jid] = true
+	none := b.avatarNone[jid]
 	b.avatarMu.Unlock()
-	if start {
-		b.startBackground(func() { b.refreshAvatar(jid, false) })
+	if !none {
+		b.queueAvatar(jid)
 	}
 	return "", nil
 }
 
-// refreshAvatar downloads jid's avatar (removed=true drops it) and
-// publishes EventPictureUpdate when the cached file changed.
-func (b *Backend) refreshAvatar(jid string, removed bool) {
+// queueAvatar schedules one background fetch of jid's avatar unless one is
+// already queued or running. A full queue drops the request; the next
+// AvatarPath call asks again.
+func (b *Backend) queueAvatar(jid string) {
 	if jid == "" {
 		return
 	}
-	if removed {
-		if err := b.store.DeleteAvatar(jid); err != nil {
-			b.log.Warnf("delete avatar %s: %v", jid, err)
-		}
-		b.publish(model.Event{Type: model.EventPictureUpdate, JID: jid})
+	b.avatarMu.Lock()
+	if b.avatarFetching[jid] {
+		b.avatarMu.Unlock()
 		return
 	}
-	path, err := b.RefreshAvatar(b.ctx, jid)
+	b.avatarFetching[jid] = true
+	b.avatarMu.Unlock()
+	b.avatarOnce.Do(b.startAvatarWorkers)
+	select {
+	case b.avatarQueue <- jid:
+	default:
+		b.avatarMu.Lock()
+		delete(b.avatarFetching, jid)
+		b.avatarMu.Unlock()
+	}
+}
+
+// startAvatarWorkers starts the fetch pool unless the backend is closing.
+// The workers live until Close (tracked by avatarWG, not tasks, so waiting
+// for one-shot background work does not wait for them).
+func (b *Backend) startAvatarWorkers() {
+	b.taskMu.Lock()
+	defer b.taskMu.Unlock()
+	if b.closing {
+		return
+	}
+	for range avatarWorkers {
+		b.avatarWG.Add(1)
+		go b.avatarWorker()
+	}
+}
+
+func (b *Backend) avatarWorker() {
+	defer b.avatarWG.Done()
+	for {
+		select {
+		case <-b.ctx.Done():
+			return
+		case jid := <-b.avatarQueue:
+			b.fetchAvatarNow(jid)
+		}
+	}
+}
+
+// fetchAvatarNow runs one fetch and records its outcome.
+func (b *Backend) fetchAvatarNow(jid string) {
+	fetch := b.fetchAvatar
+	if fetch == nil {
+		fetch = b.RefreshAvatar
+	}
+	path, err := fetch(b.ctx, jid)
+	b.avatarMu.Lock()
+	delete(b.avatarFetching, jid)
+	switch {
+	case err != nil && b.offline(err):
+		b.avatarRetry[jid] = true
+	case err == nil && path == "":
+		b.avatarNone[jid] = true
+	}
+	b.avatarMu.Unlock()
 	if err != nil {
 		b.log.Debugf("avatar %s: %v", jid, err)
 		return
@@ -86,8 +144,48 @@ func (b *Backend) refreshAvatar(jid string, removed bool) {
 	}
 }
 
-// RefreshAvatar downloads and caches jid's current avatar (network) and
-// returns its path ("" when the user has none, which also drops the cache).
+// offline reports an error caused by not being logged in or connected.
+func (b *Backend) offline(err error) bool {
+	return errors.Is(err, ErrNotReady) || errors.Is(err, whatsmeow.ErrNotConnected) ||
+		errors.Is(err, whatsmeow.ErrNotLoggedIn) || b.client == nil || !b.client.IsConnected()
+}
+
+// requeueAvatars retries the fetches that failed while offline.
+func (b *Backend) requeueAvatars() {
+	b.avatarMu.Lock()
+	retry := make([]string, 0, len(b.avatarRetry))
+	for jid := range b.avatarRetry {
+		retry = append(retry, jid)
+	}
+	clear(b.avatarRetry)
+	b.avatarMu.Unlock()
+	for _, jid := range retry {
+		b.queueAvatar(jid)
+	}
+}
+
+// refreshAvatar handles a picture change of jid: removed drops the cached
+// file (EventPictureUpdate), otherwise a fresh fetch is queued.
+func (b *Backend) refreshAvatar(jid string, removed bool) {
+	if jid == "" {
+		return
+	}
+	b.avatarMu.Lock()
+	delete(b.avatarNone, jid)
+	b.avatarMu.Unlock()
+	if !removed {
+		b.queueAvatar(jid)
+		return
+	}
+	if err := b.store.DeleteAvatar(jid); err != nil {
+		b.log.Warnf("delete avatar %s: %v", jid, err)
+	}
+	b.publish(model.Event{Type: model.EventPictureUpdate, JID: jid})
+}
+
+// RefreshAvatar downloads and caches jid's current avatar and returns its
+// path ("" when the user has none, which also drops the cache).
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) RefreshAvatar(ctx context.Context, jidStr string) (string, error) {
 	client, err := b.loggedIn()
 	if err != nil {
@@ -118,18 +216,23 @@ func (b *Backend) RefreshAvatar(ctx context.Context, jidStr string) (string, err
 
 // fetchURL downloads at most limit bytes over HTTP(S).
 func fetchURL(ctx context.Context, url string, limit int64) ([]byte, string, error) {
+	// Errors never include the URL: CDN URLs carry access tokens.
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
-		return nil, "", fmt.Errorf("backend: refusing URL %q", url)
+		return nil, "", errors.New("backend: refusing a non-HTTP download URL")
 	}
 	ctx, cancel := context.WithTimeout(ctx, avatarTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, "", err
+		return nil, "", errors.New("backend: invalid download URL")
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, "", err
+		var ue *neturl.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return nil, "", fmt.Errorf("backend: download: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -194,6 +297,7 @@ func (b *Backend) CachedImagePath(messageID string) string {
 // DownloadMedia returns the message's media as a cache file, downloading
 // and decrypting it when needed (network). Images and stickers go to the
 // store's size-capped image cache, other media to <cache>/media.
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) DownloadMedia(ctx context.Context, chatID, messageID string) (MediaFile, error) {
 	m, media, err := b.store.MessageWithMedia(chatID, messageID)
 	if err != nil {
@@ -234,6 +338,7 @@ func (b *Backend) DownloadMedia(ctx context.Context, chatID, messageID string) (
 // ThumbnailPath returns a JPEG preview file for an image or video message:
 // the thumbnail embedded in the message, or one generated from the cached
 // image. "" when none is available (local only, no download).
+// Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) ThumbnailPath(chatID, messageID string) (string, error) {
 	thumb, err := b.store.Thumbnail(chatID, messageID)
 	if err != nil {
@@ -283,6 +388,7 @@ func (b *Backend) LinkPreview(chatID, messageID string) (LinkPreview, error) {
 // LinkPreviewImagePath returns the preview poster file, downloading it on
 // first use (WhatsApp often ships only an encrypted reference). "" when
 // there is nothing to fetch.
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) LinkPreviewImagePath(ctx context.Context, chatID, messageID string) (string, error) {
 	lp, err := b.store.LinkPreview(chatID, messageID)
 	if err != nil {
@@ -311,6 +417,7 @@ func (b *Backend) LinkPreviewImagePath(ctx context.Context, chatID, messageID st
 
 // SaveImageTo copies a message's image (downloading it if needed) to
 // destPath, chosen by the UI's save dialog.
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) SaveImageTo(ctx context.Context, chatID, messageID, destPath string) error {
 	if strings.TrimSpace(destPath) == "" {
 		return errors.New("backend: empty destination path")

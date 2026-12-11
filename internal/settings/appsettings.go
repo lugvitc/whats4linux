@@ -51,24 +51,31 @@ func GetSettings() map[string]any {
 	return settingsInstance.data
 }
 
+// SaveSettings replaces the UI settings snapshot and persists it. Nothing
+// changes in memory when the write fails.
 func SaveSettings(data map[string]any) error {
 	settingsInstance.mu.Lock()
 	defer settingsInstance.mu.Unlock()
 
-	// The frontend saves its own settings snapshot, which doesn't include
+	// The UI saves its own settings snapshot, which doesn't include
 	// backend-owned keys — carry them over so a generic save can't clobber
 	// them (that reset the notification switch back to its default).
-	if _, ok := data[notificationsKey]; !ok {
+	newData := make(map[string]any, len(data)+1)
+	for k, v := range data {
+		newData[k] = v
+	}
+	if _, ok := newData[notificationsKey]; !ok {
 		if cur, ok := settingsInstance.data[notificationsKey]; ok {
-			data[notificationsKey] = cur
+			newData[notificationsKey] = cur
 		}
 	}
-	settingsInstance.data = data
-	// Keep the cached switch in sync in case the whole settings map was
-	// replaced by the frontend.
-	notificationsEnabled.Store(notificationsEnabledFrom(data))
-
-	return settingsInstance.writeLocked()
+	if err := settingsInstance.writeLocked(newData); err != nil {
+		return err
+	}
+	settingsInstance.data = newData
+	// Keep the cached switch in sync with the replaced map.
+	notificationsEnabled.Store(notificationsEnabledFrom(newData))
+	return nil
 }
 
 // GetNotificationsEnabled reports the global notification switch. Safe for
@@ -78,15 +85,11 @@ func GetNotificationsEnabled() bool {
 }
 
 // SetNotificationsEnabled persists the global notification switch to
-// app_settings.json and updates the cached value.
+// app_settings.json, then updates the cached value. Nothing changes in
+// memory when the write fails.
 func SetNotificationsEnabled(enabled bool) error {
 	settingsInstance.mu.Lock()
 	defer settingsInstance.mu.Unlock()
-	if settingsInstance.f == nil {
-		// Nothing changes when the switch cannot be persisted.
-		return errors.New("settings store is not initialised")
-	}
-	notificationsEnabled.Store(enabled)
 
 	// Copy-on-write so concurrent GetSettings readers never observe a map
 	// mutation mid-flight.
@@ -95,9 +98,12 @@ func SetNotificationsEnabled(enabled bool) error {
 		newData[k] = v
 	}
 	newData[notificationsKey] = enabled
+	if err := settingsInstance.writeLocked(newData); err != nil {
+		return err
+	}
 	settingsInstance.data = newData
-
-	return settingsInstance.writeLocked()
+	notificationsEnabled.Store(enabled)
+	return nil
 }
 
 // notificationsEnabledFrom extracts the switch from a settings map, defaulting
@@ -111,9 +117,8 @@ func notificationsEnabledFrom(data map[string]any) bool {
 	return true
 }
 
-// writeLocked persists the current settings map to disk. The caller must hold
-// settingsInstance.mu.
-func (s *settings) writeLocked() error {
+// writeLocked persists data to disk. The caller must hold settingsInstance.mu.
+func (s *settings) writeLocked(data map[string]any) error {
 	if s.f == nil {
 		return errors.New("settings store is not initialised")
 	}
@@ -131,7 +136,7 @@ func (s *settings) writeLocked() error {
 	}
 
 	encoder := json.NewEncoder(s.f)
-	return encoder.Encode(s.data)
+	return encoder.Encode(data)
 }
 
 func CloseSettings() error {

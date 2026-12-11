@@ -50,8 +50,13 @@ func TestPairedOfflineIdentity(t *testing.T) {
 	if err != nil || c.JID != "777@s.whatsapp.net" || c.PushName != "Me" {
 		t.Fatalf("self contact %+v %v", c, err)
 	}
-	if list, err := b.Contacts(ctx); err != nil || len(list) != 0 {
+	if list, err := b.Contacts(ctx); err != nil || len(list) != 2 || list[0].PushName != "Five" || list[1].FullName != "Nine Nine" {
 		t.Fatalf("Contacts %+v %v", list, err)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := b.Contacts(cctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Contacts with a cancelled ctx: %v", err)
 	}
 	// After pairing the client's own stores are used (no test override).
 	real := &Backend{client: b.client}
@@ -66,6 +71,7 @@ func TestPairedOfflineIdentity(t *testing.T) {
 		t.Fatal("stores of an unsaved device must be nil")
 	}
 	fresh.client.Store.ID = b.client.Store.ID
+	fresh.contacts = nil
 	if _, err := fresh.Contacts(ctx); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("Contacts before the stores exist: %v", err)
 	}

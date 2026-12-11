@@ -28,7 +28,8 @@ const (
 // FetchMessages returns up to limit messages of a chat strictly older than
 // before (nil = newest), oldest first. When paging back past the local
 // history it asks the phone for the missing part (on-demand history sync,
-// bounded wait) and reads again.
+// bounded wait, up to 15 s) and reads again.
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, before *model.Cursor) ([]model.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -92,14 +93,24 @@ type Outgoing struct {
 	SelectableCount int      // OutPoll: 1 = single choice, 0 = any number
 }
 
-// SendText sends WhatsApp markup as a text message.
+// SendText sends WhatsApp markup as a text message ("@<number>" tokens
+// become mentions). See Send.
 func (b *Backend) SendText(ctx context.Context, chatID, markup string) (model.Message, error) {
 	return b.Send(ctx, chatID, Outgoing{Kind: OutText, Text: markup})
 }
 
-// Send sends a message, stores it and returns it (status Sent, text and
-// entities parsed from the markup). No EventNewMessage is published for it:
-// the caller already has the message.
+// Send sends a message and returns it with its final status.
+//
+// The message is stored first as StatusPending and announced with
+// EventNewMessage; after the server acknowledges it the status becomes
+// Sent (or Failed when sending fails, returned with the error), announced
+// with EventMessageStatus. Receipts that race the acknowledgement find the
+// stored row, and a status never moves backwards. "@<number>" tokens in
+// the markup are sent as mentions (merged with out.Mentions), so the
+// returned entities include Mention entities.
+//
+// Performs network and disk I/O (uploads, send, store); never call it on
+// the GTK main thread.
 func (b *Backend) Send(ctx context.Context, chatID string, out Outgoing) (model.Message, error) {
 	client, err := b.loggedIn()
 	if err != nil {
@@ -116,11 +127,11 @@ func (b *Backend) Send(ctx context.Context, chatID string, out Outgoing) (model.
 	if err != nil {
 		return model.Message{}, err
 	}
-	if len(out.Mentions) > 0 {
+	if mentions := mergeMentions(out.Mentions, mentionJIDs(out.Text)); len(mentions) > 0 && out.Kind != OutPoll {
 		if ci == nil {
 			ci = &waE2E.ContextInfo{}
 		}
-		ci.MentionedJID = out.Mentions
+		ci.MentionedJID = mentions
 	}
 	msg, data, err := b.buildOutgoing(ctx, client, out, ci)
 	if err != nil {
@@ -129,29 +140,68 @@ func (b *Backend) Send(ctx context.Context, chatID string, out Outgoing) (model.
 	return b.sendAndStore(ctx, client, chat, msg, data, out.Mime)
 }
 
-// sendAndStore sends msg, stores it as our own message and caches an
-// uploaded image so the UI shows it without downloading it again.
-func (b *Backend) sendAndStore(ctx context.Context, client *whatsmeow.Client, chat types.JID, msg *waE2E.Message, data []byte, mime string) (model.Message, error) {
-	resp, err := client.SendMessage(ctx, chat, msg)
-	if err != nil {
-		return model.Message{}, fmt.Errorf("backend: send: %w", err)
-	}
-	info := types.MessageInfo{
-		MessageSource: types.MessageSource{Chat: chat, Sender: client.Store.GetJID(), IsFromMe: true,
-			IsGroup: chat.Server == types.GroupServer},
-		ID: resp.ID, Timestamp: resp.Timestamp, PushName: client.Store.PushName,
-	}
-	c := convert(info, msg, b.canon)
-	c.msg.Status = model.StatusSent
-	if c.op == opSave {
-		b.saveNew(c, false)
-		if img := msg.GetImageMessage(); img != nil && len(data) > 0 {
-			if _, err := b.store.SaveImage(resp.ID, data, mime, int(img.GetWidth()), int(img.GetHeight())); err != nil {
-				b.log.Warnf("cache sent image %s: %v", resp.ID, err)
+// mergeMentions joins explicit and derived mention JIDs without duplicates.
+func mergeMentions(explicit, derived []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, list := range [][]string{explicit, derived} {
+		for _, j := range list {
+			if j != "" && !seen[j] {
+				seen[j] = true
+				out = append(out, j)
 			}
 		}
 	}
-	return c.msg, nil
+	return out
+}
+
+// sendMessage sends through whatsmeow (or the test override).
+func (b *Backend) sendMessage(ctx context.Context, chat types.JID, msg *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+	if b.sendOverride != nil {
+		return b.sendOverride(ctx, chat, msg, extra)
+	}
+	return b.client.SendMessage(ctx, chat, msg, extra)
+}
+
+// sendAndStore stores msg as a pending own message under a fresh ID,
+// publishes it, sends it with that ID and records the outcome. An uploaded
+// image is cached so the UI shows it without downloading it again.
+func (b *Backend) sendAndStore(ctx context.Context, client *whatsmeow.Client, chat types.JID, msg *waE2E.Message, data []byte, mime string) (model.Message, error) {
+	id := client.GenerateMessageID()
+	info := types.MessageInfo{
+		MessageSource: types.MessageSource{Chat: chat, Sender: client.Store.GetJID(), IsFromMe: true,
+			IsGroup: chat.Server == types.GroupServer},
+		ID: id, Timestamp: time.Now(), PushName: client.Store.PushName,
+	}
+	c := convert(info, msg, b.canon)
+	c.msg.Status = model.StatusPending
+	m := c.msg
+	stored := c.op == opSave && b.saveNew(c, false)
+	if stored {
+		if img := msg.GetImageMessage(); img != nil && len(data) > 0 {
+			if _, err := b.store.SaveImage(id, data, mime, int(img.GetWidth()), int(img.GetHeight())); err != nil {
+				b.log.Warnf("cache sent image %s: %v", id, err)
+			}
+		}
+		pending := m
+		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &pending})
+	}
+	_, sendErr := b.sendMessage(ctx, chat, msg, whatsmeow.SendRequestExtra{ID: id})
+	st := model.StatusSent
+	if sendErr != nil {
+		st = model.StatusFailed
+	}
+	m.Status = st
+	if stored {
+		b.advanceStatus(m.ChatID, []string{id}, st)
+		if cur, err := b.store.Message(m.ChatID, id); err == nil {
+			m.Status = cur.Status
+		}
+	}
+	if sendErr != nil {
+		return m, fmt.Errorf("backend: send: %w", sendErr)
+	}
+	return m, nil
 }
 
 // buildOutgoing turns an Outgoing into a protobuf message, uploading media.
@@ -159,8 +209,9 @@ func (b *Backend) sendAndStore(ctx context.Context, client *whatsmeow.Client, ch
 func (b *Backend) buildOutgoing(ctx context.Context, client *whatsmeow.Client, out Outgoing, ci *waE2E.ContextInfo) (*waE2E.Message, []byte, error) {
 	switch out.Kind {
 	case OutText:
-		text := strings.TrimSpace(out.Text)
-		if text == "" {
+		// Sent as typed: leading/trailing space only decides emptiness.
+		text := out.Text
+		if strings.TrimSpace(text) == "" {
 			return nil, nil, errors.New("backend: empty message")
 		}
 		if ci == nil {
@@ -233,7 +284,7 @@ func (b *Backend) buildMedia(ctx context.Context, client *whatsmeow.Client, out 
 	if err != nil {
 		return nil, nil, fmt.Errorf("backend: upload: %w", err)
 	}
-	caption := proto.String(strings.TrimSpace(out.Text))
+	caption := proto.String(out.Text)
 	ref := func() (*string, *string, []byte, []byte, []byte, *uint64) {
 		return proto.String(up.URL), proto.String(up.DirectPath), up.MediaKey, up.FileEncSHA256, up.FileSHA256, proto.Uint64(up.FileLength)
 	}
@@ -331,6 +382,7 @@ func quotedMessage(m model.Message, media *store.Media) *waE2E.Message {
 
 // SendReaction reacts to a message (emoji "" removes our reaction).
 // senderJID is the reacted message's sender ("" = ourselves).
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) SendReaction(ctx context.Context, chatID, senderJID, messageID, emoji string) error {
 	client, err := b.loggedIn()
 	if err != nil {
@@ -346,7 +398,7 @@ func (b *Backend) SendReaction(ctx context.Context, chatID, senderJID, messageID
 			sender = s
 		}
 	}
-	if _, err := client.SendMessage(ctx, chat, client.BuildReaction(chat, sender, messageID, emoji)); err != nil {
+	if _, err := b.sendMessage(ctx, chat, client.BuildReaction(chat, sender, messageID, emoji), whatsmeow.SendRequestExtra{}); err != nil {
 		return err
 	}
 	if err := b.store.AddReaction(chatID, messageID, b.ownJID(), emoji); err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -367,9 +419,9 @@ func (b *Backend) PinnedMessages(chatID string) ([]store.PinnedMessage, error) {
 
 // SetMessagePinned pins or unpins a message for everyone in the chat and
 // records it locally (EventPinsChanged follows).
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) SetMessagePinned(ctx context.Context, chatID, senderJID, messageID string, fromMe, pin bool) error {
-	client, err := b.loggedIn()
-	if err != nil {
+	if _, err := b.loggedIn(); err != nil {
 		return err
 	}
 	chat, err := parseJID(chatID)
@@ -390,7 +442,7 @@ func (b *Backend) SetMessagePinned(ctx context.Context, chatID, senderJID, messa
 			MessageAddOnDurationInSecs: proto.Uint32(uint32(PinDuration / time.Second)),
 		},
 	}
-	resp, err := client.SendMessage(ctx, chat, msg)
+	resp, err := b.sendMessage(ctx, chat, msg, whatsmeow.SendRequestExtra{})
 	if err != nil {
 		return err
 	}
@@ -401,7 +453,8 @@ func (b *Backend) SetMessagePinned(ctx context.Context, chatID, senderJID, messa
 	return nil
 }
 
-// SendContact shares a contact card.
+// SendContact shares a contact card (pending first, like Send).
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) SendContact(ctx context.Context, chatID, displayName, phone string) (model.Message, error) {
 	client, err := b.loggedIn()
 	if err != nil {

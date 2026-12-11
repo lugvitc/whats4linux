@@ -55,6 +55,9 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 	if b.client == nil {
 		return 0
 	}
+	// Two passes: a batch is not ordered, and an edit, revoke, reaction or
+	// pin listed before its target would otherwise find nothing to change.
+	var ops []converted
 	stored := 0
 	for _, hm := range conv.GetMessages() {
 		web := hm.GetMessage()
@@ -78,9 +81,13 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 		case opPollVote:
 			// Votes in history arrive encrypted without the live context;
 			// the phone re-sends current tallies live.
+		case opSkip:
 		default:
-			b.apply(c, false)
+			ops = append(ops, c)
 		}
+	}
+	for _, c := range ops {
+		b.apply(c, false)
 	}
 	return stored
 }

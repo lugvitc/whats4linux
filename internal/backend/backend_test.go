@@ -22,6 +22,18 @@ import (
 // fakeContacts is an in-memory contact store.
 type fakeContacts map[string]types.ContactInfo
 
+func (f fakeContacts) GetAllContacts(context.Context) (map[types.JID]types.ContactInfo, error) {
+	out := map[types.JID]types.ContactInfo{}
+	for k, v := range f {
+		j, err := types.ParseJID(k)
+		if err != nil {
+			return nil, err
+		}
+		out[j] = v
+	}
+	return out, nil
+}
+
 func (f fakeContacts) GetContact(_ context.Context, j types.JID) (types.ContactInfo, error) {
 	if c, ok := f[j.String()]; ok {
 		return c, nil
@@ -94,7 +106,21 @@ func ofType(evs []model.Event, t model.EventType) []model.Event {
 	return out
 }
 
-func waitTasks(b *Backend) { b.tasks.Wait() }
+// waitTasks waits for one-shot background work and for the avatar queue
+// to drain.
+func waitTasks(b *Backend) {
+	for {
+		b.tasks.Wait()
+		b.avatarMu.Lock()
+		idle := len(b.avatarFetching) == 0
+		b.avatarMu.Unlock()
+		if idle {
+			b.tasks.Wait()
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
 
 var t0 = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 

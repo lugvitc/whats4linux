@@ -96,6 +96,7 @@ func listed(c model.Chat) bool {
 
 // ListChats returns the chat list from the local store only (no network):
 // pinned first, then by last activity, archived last.
+// Performs disk I/O; never call it on the GTK main thread.
 func (b *Backend) ListChats(ctx context.Context) ([]model.Chat, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -127,7 +128,8 @@ func (b *Backend) Chat(ctx context.Context, chatID string) (model.Chat, error) {
 }
 
 // ListChannels returns followed channels (newsletters), refreshing names
-// that are unknown locally from WhatsApp (network; call off the UI thread).
+// that are unknown locally from WhatsApp.
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) ListChannels(ctx context.Context) ([]model.Chat, error) {
 	all, err := b.store.Chats()
 	if err != nil {
@@ -157,6 +159,7 @@ func (b *Backend) ListChannels(ctx context.Context) ([]model.Chat, error) {
 // MarkRead clears the chat's unread count and sends read receipts for the
 // given incoming messages (grouped by sender, as WhatsApp requires in
 // groups). Receipts need a connection; the local clear does not.
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) MarkRead(ctx context.Context, chatID string, messageIDs []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -199,38 +202,45 @@ func (b *Backend) MarkRead(ctx context.Context, chatID string, messageIDs []stri
 
 // ToggleChatPin pins or unpins a chat: stored locally first, then synced to
 // the other devices through app state (best effort; a broken app-state hash
-// chain is repaired by a full resync).
+// chain is repaired by a full resync). The chat ID is canonicalised.
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) ToggleChatPin(ctx context.Context, chatID string, pinned bool) error {
 	jid, err := parseJID(chatID)
 	if err != nil {
 		return err
 	}
-	b.applyChatPin(chatID, pinned, time.Now())
+	jid = b.canon(jid)
+	b.applyChatPin(jid.String(), pinned, time.Now())
 	b.sendAppState(ctx, "pin", appstate.BuildPin(jid, pinned))
 	return nil
 }
 
-// ToggleChatArchive archives or unarchives a chat (local first, then app state).
+// ToggleChatArchive archives or unarchives a chat (local first, then app
+// state; the chat ID is canonicalised).
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) ToggleChatArchive(ctx context.Context, chatID string, archived bool) error {
 	jid, err := parseJID(chatID)
 	if err != nil {
 		return err
 	}
-	b.applyArchive(chatID, archived)
+	jid = b.canon(jid)
+	b.applyArchive(jid.String(), archived)
 	b.sendAppState(ctx, "archive", appstate.BuildArchive(jid, archived, time.Time{}, nil))
 	return nil
 }
 
-// ToggleChatMute mutes (forever) or unmutes a chat (local first, then app state).
+// ToggleChatMute mutes (forever) or unmutes a chat (local first, then app
+// state; the chat ID is canonicalised).
+// Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) ToggleChatMute(ctx context.Context, chatID string, muted bool) error {
 	jid, err := parseJID(chatID)
 	if err != nil {
 		return err
 	}
-	chatID = b.canon(jid).String()
-	b.applyMute(chatID, muted, 0)
+	jid = b.canon(jid)
+	b.applyMute(jid.String(), muted, 0)
 	// Duration 0 with muted=true means "muted forever" (appstate.BuildMute).
-	b.sendAppState(ctx, "mute", appstate.BuildMute(b.canon(jid), muted, 0))
+	b.sendAppState(ctx, "mute", appstate.BuildMute(jid, muted, 0))
 	return nil
 }
 
@@ -246,6 +256,7 @@ func (b *Backend) sendAppState(ctx context.Context, what string, patch appstate.
 }
 
 // SendChatPresence sends typing/recording state for a chat.
+// Performs network I/O; never call it on the GTK main thread.
 func (b *Backend) SendChatPresence(ctx context.Context, chatID string, state types.ChatPresence, media types.ChatPresenceMedia) error {
 	client, err := b.loggedIn()
 	if err != nil {

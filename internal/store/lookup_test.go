@@ -2,7 +2,9 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
+	"sort"
 	"testing"
 	"time"
 
@@ -117,5 +119,42 @@ func TestLIDParticipants(t *testing.T) {
 	mustExec(t, s, `DROP TABLE call_history`)
 	if _, err := s.LIDParticipants(); err == nil {
 		t.Fatal("query error not reported")
+	}
+}
+
+func TestAdvanceStatusReportsChanges(t *testing.T) {
+	s := newTestStore(t)
+	for _, id := range []string{"a", "b", "c"} {
+		mustSave(t, s, msg("x@s.whatsapp.net", id, 1, id))
+	}
+	if err := s.SetStatus("x@s.whatsapp.net", []string{"b"}, model.StatusRead); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.AdvanceStatus("x@s.whatsapp.net", []string{"a", "b", "c", "missing"}, model.StatusDelivered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(got)
+	if !reflect.DeepEqual(got, []string{"a", "c"}) {
+		t.Fatalf("changed = %v (b is already read, missing is unknown)", got)
+	}
+	if got, err := s.AdvanceStatus("x@s.whatsapp.net", []string{"a"}, model.StatusDelivered); err != nil || len(got) != 0 {
+		t.Fatalf("repeat: %v %v", got, err)
+	}
+	if got, err := s.AdvanceStatus("x@s.whatsapp.net", nil, model.StatusRead); err != nil || got != nil {
+		t.Fatalf("empty: %v %v", got, err)
+	}
+	many := make([]string, 1200)
+	for i := range many {
+		many[i] = fmt.Sprint("m", i)
+		mustSave(t, s, msg("y@s.whatsapp.net", many[i], 1, "x"))
+	}
+	if got, err := s.AdvanceStatus("y@s.whatsapp.net", many, model.StatusSent); err != nil || len(got) != 1200 {
+		t.Fatalf("chunked: %d %v", len(got), err)
+	}
+	mustExec(t, s, `DROP TABLE message_entities`)
+	mustExec(t, s, `DROP TABLE messages`)
+	if _, err := s.AdvanceStatus("x@s.whatsapp.net", []string{"a"}, model.StatusRead); err == nil {
+		t.Fatal("error not reported")
 	}
 }

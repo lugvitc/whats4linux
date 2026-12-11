@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -83,6 +84,18 @@ func pollFromMessage(msg *waE2E.Message) *waE2E.PollCreationMessage {
 	return msg.GetPollCreationMessageV3()
 }
 
+// isNoise reports payloads that are protocol or encrypted side data rather
+// than something to show: encrypted reactions/comments/event responses,
+// call logs, placeholders, secret-encrypted wrappers, history
+// bundles and status notifications.
+func isNoise(msg *waE2E.Message) bool {
+	return msg.GetEncReactionMessage() != nil || msg.GetEncCommentMessage() != nil ||
+		msg.GetEncEventResponseMessage() != nil || msg.GetCallLogMesssage() != nil ||
+		msg.GetPlaceholderMessage() != nil || msg.GetSecretEncryptedMessage() != nil ||
+		msg.GetMessageHistoryBundle() != nil ||
+		msg.GetStatusNotificationMessage() != nil
+}
+
 // isEmptyContent reports a message that only carries key material or
 // context (sender key distribution, message secret): nothing to show.
 func isEmptyContent(msg *waE2E.Message) bool {
@@ -125,7 +138,7 @@ func convert(info types.MessageInfo, raw *waE2E.Message, canon func(types.JID) t
 		return targeted(head, opPollVote, msg.GetPollUpdateMessage().GetPollCreationMessageKey().GetID(), nil)
 	case msg.GetPinInChatMessage() != nil:
 		return convertPin(head, msg)
-	case msg.GetKeepInChatMessage() != nil, isEmptyContent(msg):
+	case msg.GetKeepInChatMessage() != nil, isNoise(msg), isEmptyContent(msg):
 		return converted{}
 	}
 	c := converted{op: opSave, msg: head}
@@ -470,6 +483,15 @@ func receiptStatus(t types.ReceiptType) (model.MessageStatus, bool) {
 	return 0, false
 }
 
+// receiptStatusIn caps a receipt's status by chat kind: in groups a single
+// member's read/played receipt advances our message only to Delivered.
+func receiptStatusIn(kind model.ChatKind, st model.MessageStatus) model.MessageStatus {
+	if kind != model.ChatDirect && (st == model.StatusRead || st == model.StatusPlayed) {
+		return model.StatusDelivered
+	}
+	return st
+}
+
 // chatKindFor derives a chat's kind from its JID (community parents are
 // refined from group metadata).
 func chatKindFor(j types.JID) model.ChatKind {
@@ -522,6 +544,43 @@ func previewText(m model.Message) string {
 	}
 	if utf8.RuneCountInString(out) > previewRunes {
 		out = string([]rune(out)[:previewRunes]) + "…"
+	}
+	return out
+}
+
+// mentionJIDs returns the phone-number JIDs ("<digits>@s.whatsapp.net") of
+// the "@<digits>" tokens in markup, using textfmt's mention rule: the "@"
+// does not follow a letter or digit and the digits do not run on into a
+// word. Duplicates are dropped; order is kept.
+func mentionJIDs(markup string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for i := 0; i < len(markup); i++ {
+		if markup[i] != '@' {
+			continue
+		}
+		if i > 0 {
+			if prev, _ := utf8.DecodeLastRuneInString(markup[:i]); unicode.IsLetter(prev) || unicode.IsDigit(prev) {
+				continue
+			}
+		}
+		j := i + 1
+		for j < len(markup) && markup[j] >= '0' && markup[j] <= '9' {
+			j++
+		}
+		if j == i+1 {
+			continue
+		}
+		if j < len(markup) {
+			if next, _ := utf8.DecodeRuneInString(markup[j:]); unicode.IsLetter(next) || unicode.IsDigit(next) {
+				continue
+			}
+		}
+		if jid := markup[i+1:j] + "@" + types.DefaultUserServer; !seen[jid] {
+			seen[jid] = true
+			out = append(out, jid)
+		}
+		i = j - 1
 	}
 	return out
 }
