@@ -1,1 +1,303 @@
-/* Chat view styles — owned by Task 6. */
+/* Chat view styles — owned by Task 6.
+ * Sources: ChatHeader.tsx, ChatDetail.tsx, MessageList.tsx, MessageItem.tsx,
+ * ChatInput.tsx and style.css (.chat-wallpaper). */
+
+/* ---------- header (ChatHeader.tsx: p-3, 40px avatar, gap-3) ---------- */
+
+.chat-header {
+  min-height: 40px;
+  padding: 12px 16px 12px 12px;
+  background-color: @light_secondary;
+  border-bottom: 1px solid #d1d5db;
+}
+
+.dark .chat-header {
+  background-color: @dark_bg;
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+}
+
+.chat-title {
+  font-size: 16px;
+  font-weight: 500;
+  color: #1f2937;
+}
+
+.dark .chat-title {
+  color: #f3f4f6;
+}
+
+.chat-subtitle {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.dark .chat-subtitle {
+  color: @muted;
+}
+
+.header-icon {
+  color: #4b5563;
+  margin: 0 8px;
+}
+
+.header-icon.info {
+  margin: 0 4px;
+}
+
+.dark .header-icon {
+  color: #d1d5db;
+}
+
+/* ---------- wallpaper (style.css .chat-wallpaper + ::after) ---------- */
+
+.chat-wallpaper {
+  background-color: @wallpaper;
+}
+
+.dark .chat-wallpaper {
+  background-color: @wallpaper_dark;
+}
+
+/* GTK CSS cannot fade a background image alone, so the tile lives on its
+ * own widget under the list with the web UI's opacity. The tile widget also
+ * paints the wallpaper color: without a background color GTK 4.24 (Vulkan
+ * renderer) skipped the opacity for an image-only background. Color under
+ * the same color at any opacity is unchanged, so the result is identical. */
+.chat-wallpaper-tile {
+  background-color: @wallpaper;
+  background-image: url("@ASSETS@/bg-chat-tile.png");
+  background-size: 550px 999px;
+  background-repeat: repeat;
+  opacity: 0.075;
+}
+
+.dark .chat-wallpaper-tile {
+  background-color: @wallpaper_dark;
+  background-image: url("@ASSETS@/bg-chat-tile-dark.png");
+  opacity: 0.09;
+}
+
+/* ---------- message list ---------- */
+
+.chat-scroll,
+.chat-scroll > viewport,
+listview.message-list,
+listview.message-list > row {
+  background: none;
+  box-shadow: none;
+  border: none;
+}
+
+listview.message-list {
+  padding-bottom: 8px; /* MessageList Footer h-2 */
+}
+
+listview.message-list > row {
+  padding: 0;
+  margin: 0;
+  outline: none;
+}
+
+listview.message-list > row:hover,
+listview.message-list > row:selected {
+  background: none;
+}
+
+/* Row spacing: 8px above the first bubble of a run, 2px otherwise. */
+.message-row {
+  padding-top: 2px;
+}
+
+.message-row.first-in-group {
+  padding-top: 8px;
+}
+
+/* ---------- date separator ---------- */
+
+.date-separator {
+  padding: 8px 0;
+}
+
+.date-pill {
+  background-color: rgba(255, 255, 255, 0.8);
+  color: #6b7280;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 12px;
+  border-radius: 9999px;
+  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px -1px rgba(0, 0, 0, 0.1);
+}
+
+.dark .date-pill {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: #9ca3af;
+}
+
+/* ---------- bubbles (MessageItem.tsx) ---------- */
+
+.bubble {
+  border-radius: 12px;
+  padding: 4px 8px 6px 8px;
+  font-size: 14px;
+  color: #101828;
+}
+
+.dark .bubble {
+  color: #ffffff;
+}
+
+.bubble.out {
+  background-color: @sent_bg;
+}
+
+.dark .bubble.out {
+  background-color: @sent_bg_dark;
+}
+
+.bubble.in {
+  background-color: @recv_bg;
+}
+
+.dark .bubble.in {
+  background-color: @recv_bg_dark;
+}
+
+/* The corner facing the sender is sharp on the first bubble of a run. */
+.bubble.in.first {
+  border-top-left-radius: 4px;
+}
+
+.bubble.out.first {
+  border-top-right-radius: 4px;
+}
+
+.bubble-sender {
+  font-size: 11px;
+  font-weight: 600;
+  padding-top: 2px;
+  margin-bottom: 2px;
+}
+
+/* MessageItem.tsx SenderAvatar: white silhouette on gray-300 / gray-600. */
+.sender-avatar {
+  border-radius: 9999px;
+  background-color: #d1d5db;
+  min-width: 28px;
+  min-height: 28px;
+}
+
+.dark .sender-avatar {
+  background-color: #4b5563;
+}
+
+.sender-avatar-icon {
+  color: #ffffff;
+}
+
+.bubble-text {
+  font-size: 14px;
+  line-height: 20px; /* text-sm: 14px / 20px */
+}
+
+.bubble-forwarded {
+  font-size: 10px;
+  font-style: italic;
+  opacity: 0.6;
+  margin-bottom: 4px;
+}
+
+.bubble-text selection {
+  background-color: rgba(33, 192, 99, 0.35);
+}
+
+.bubble-meta {
+  font-size: 11px;
+  opacity: 0.6;
+}
+
+/* Delivery ticks: gray for sent/delivered, blue once read. */
+.msg-ticks {
+  color: #667781;
+}
+
+.dark .msg-ticks {
+  color: @muted;
+}
+
+.msg-ticks.read {
+  color: #53bdeb;
+}
+
+/* ---------- composer (ChatInput.tsx) ---------- */
+
+.composer {
+  margin: 6px 12px 12px 12px;
+}
+
+.composer-pill {
+  background-color: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 9999px;
+  padding: 0 6px;
+}
+
+.dark .composer-pill {
+  background-color: @recv_bg_dark;
+  border-color: transparent;
+}
+
+.composer-icon {
+  color: #4b5563;
+  margin: 8px;
+}
+
+.dark .composer-icon {
+  color: #9ca3af;
+}
+
+.composer-pill scrolledwindow,
+textview.composer-input,
+textview.composer-input > text {
+  background: none;
+}
+
+textview.composer-input {
+  font-size: 14px;
+  color: #101828;
+  caret-color: #1b9a58;
+}
+
+.dark textview.composer-input {
+  color: #ffffff;
+}
+
+.composer-placeholder {
+  font-size: 14px;
+  color: #6b7280;
+}
+
+button.send-button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  margin-bottom: 2px;
+  border: none;
+  border-radius: 9999px;
+  box-shadow: none;
+  background-image: none;
+  background-color: #1b9a58;
+  color: #ffffff;
+}
+
+button.send-button:hover {
+  background-color: rgba(27, 154, 88, 0.8);
+}
+
+button.send-button:disabled {
+  background-color: rgba(27, 154, 88, 0.5);
+  color: #ffffff;
+}
+
+button.send-button:disabled > * {
+  opacity: 1;
+}

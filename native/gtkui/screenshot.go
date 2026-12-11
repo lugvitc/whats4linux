@@ -33,7 +33,7 @@ func (u *ui) ready() bool {
 			return false
 		}
 	}
-	return u.opts.SelectChat == "" || u.chatView.ChatID() == u.opts.SelectChat
+	return u.opts.SelectChat == "" || (u.chatView.ChatID() == u.opts.SelectChat && u.chatView.Loaded())
 }
 
 // startScreenshot waits for readiness, then 3 frame-clock ticks, then 250 ms,
