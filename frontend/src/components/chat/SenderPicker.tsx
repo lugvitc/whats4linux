@@ -34,7 +34,7 @@ function SenderRow({
         {avatar ? (
           <img src={avatar} alt="" className="h-full w-full object-cover" />
         ) : (
-          option.label.slice(0, 1).toUpperCase()
+          (Array.from(option.label)[0] || "?").toUpperCase()
         )}
       </span>
       <span className="min-w-0 flex-1 truncate text-sm">{option.label}</span>
@@ -85,7 +85,10 @@ export function SenderPicker({ senders, selected, onSelect, onClose }: SenderPic
           value={query}
           onChange={event => setQuery(event.target.value)}
           onKeyDown={event => {
-            if (event.key === "Escape") onClose()
+            if (event.key === "Escape") {
+              event.stopPropagation()
+              onClose()
+            }
           }}
           placeholder="Search people"
           aria-label="Search people"

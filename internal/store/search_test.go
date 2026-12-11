@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"strings"
 	"testing"
 )
 
@@ -67,5 +68,21 @@ func TestSearchMessagesFiltersVisibleTextChatAndDate(t *testing.T) {
 	senders, err := messageStore.ListMessageSenders("chat-a")
 	if err != nil || len(senders) != 3 || senders[0] != "alice" || senders[1] != "me" || senders[2] != "bob" {
 		t.Fatalf("senders: %v err=%v", senders, err)
+	}
+}
+
+func TestSearchSnippetUsesUnicodeCharacterOffsets(t *testing.T) {
+	for _, prefix := range []string{"Ⱥ", "K", "İ"} {
+		plain := strings.Repeat(prefix, 300) + " needle"
+		snippet := searchSnippet(plain, "needle")
+		if !strings.Contains(snippet, "needle") {
+			t.Fatalf("snippet lost match after %q: %q", prefix, snippet)
+		}
+	}
+}
+
+func TestVisibleMessageTextSeparatesListItems(t *testing.T) {
+	if got := visibleMessageText("<ul><li>apple</li><li>banana</li></ul>"); got != "apple banana" {
+		t.Fatalf("list items joined: %q", got)
 	}
 }

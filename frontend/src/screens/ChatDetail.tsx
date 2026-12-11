@@ -106,6 +106,9 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
   const [listVersion, setListVersion] = useState(0)
   const [isJumping, setIsJumping] = useState(false)
   const [firstItemIndex, setFirstItemIndex] = useState(START_INDEX)
+  const sendingRef = useRef(false)
+  const activeJumpRef = useRef<number | null>(null)
+  const handleSearchSelectRef = useRef<(messageId: string) => Promise<void>>(async () => {})
 
   const messageListRef = useRef<MessageListHandle>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -214,6 +217,10 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return
+      if (searchOpen) {
+        setSearchOpen(false)
+        return
+      }
       if (chatInfoOpen) {
         setChatInfoOpen(false)
         return
@@ -247,6 +254,7 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
     setShowEmojiPicker,
     pollResultsFor,
     setPollResultsFor,
+    searchOpen,
   ])
 
   const activePoll =
@@ -310,6 +318,8 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
 
   const returnToLatest = useCallback(async () => {
     const generation = ++requestGenerationRef.current
+    activeJumpRef.current = null
+    setIsJumping(false)
     loadingMoreRef.current = false
     loadMorePromiseRef.current = null
     loadingNewerRef.current = false
@@ -404,6 +414,10 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
       if (additions.length) setMessages(chatId, [...existing, ...additions])
       hasNewerRef.current = page.has_newer
       setHasNewer(page.has_newer)
+      if (!page.has_newer) {
+        historyWindowRef.current = false
+        setHistoryWindow(false)
+      }
     } catch (err) {
       if (requestGenerationRef.current === generation) console.error("Load newer failed:", err)
     } finally {
@@ -422,6 +436,10 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
       let found = useMessageStore
         .getState()
         .messages[chatId]?.some(message => message.Info?.ID === messageId)
+      if (!found && historyWindowRef.current) {
+        await handleSearchSelectRef.current(messageId)
+        return
+      }
 
       // Pins and replies can point beyond the initial page. Load contiguous
       // older pages until the target is present or history is exhausted.
@@ -451,6 +469,7 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
   const handleSearchSelect = useCallback(
     async (messageId: string) => {
       const generation = ++requestGenerationRef.current
+      activeJumpRef.current = generation
       loadingMoreRef.current = false
       loadMorePromiseRef.current = null
       loadingNewerRef.current = false
@@ -461,12 +480,12 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
         if (!window.messages?.some(message => message.Info?.ID === messageId)) {
           throw new Error("Selected message is no longer available")
         }
-        historyWindowRef.current = true
+        historyWindowRef.current = window.has_newer
         hasMoreRef.current = window.has_older
         hasNewerRef.current = window.has_newer
         setHasMore(window.has_older)
         setHasNewer(window.has_newer)
-        setHistoryWindow(true)
+        setHistoryWindow(window.has_newer)
         setIsLoadingMore(false)
         setIsLoadingNewer(false)
         setIsAtBottom(false)
@@ -489,12 +508,24 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
           setHighlightedMessageId(null)
           highlightTimerRef.current = null
         }, 1800)
+      } catch (err) {
+        if (requestGenerationRef.current === generation) {
+          setIsLoadingMore(false)
+          setIsLoadingNewer(false)
+          setInitialLoad(false)
+          setIsReady(true)
+        }
+        throw err
       } finally {
-        if (requestGenerationRef.current === generation) setIsJumping(false)
+        if (activeJumpRef.current === generation) {
+          activeJumpRef.current = null
+          setIsJumping(false)
+        }
       }
     },
     [chatId, setMessages],
   )
+  handleSearchSelectRef.current = handleSearchSelect
 
   useEffect(() => {
     if (isAtBottom && !historyWindow) {
@@ -542,14 +573,35 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
   }
 
   const handleSendMessage = async () => {
-    if (!inputText.trim() && !pastedImage && !selectedFile) return
-    if (historyWindowRef.current) await returnToLatest()
+    if (
+      sendingRef.current ||
+      activeJumpRef.current !== null ||
+      (!inputText.trim() && !pastedImage && !selectedFile)
+    )
+      return
+    sendingRef.current = true
 
     const textToSend = inputText
     const imageToSend = pastedImage
     const fileToSend = selectedFile
     const fileTypeToSend = selectedFileType
     const quotedMessageId = replyingTo?.Info.ID
+    const mentions = selectedMentions
+    setInputText("")
+    setPastedImage(null)
+    setSelectedFile(null)
+    setReplyingTo(null)
+    setSelectedMentions([])
+    if (historyWindowRef.current) {
+      try {
+        await returnToLatest()
+      } catch (err) {
+        console.error("Failed to return to latest messages:", err)
+        setInputText(current => current || textToSend)
+        sendingRef.current = false
+        return
+      }
+    }
 
     // Generate a temporary ID for optimistic update
     const tempId = `temp-${Date.now()}-${Math.random()}`
@@ -655,21 +707,14 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
     // Add pending message to store immediately
     addPendingMessage(chatId, pendingMessage)
 
-    // Clear input
-    setInputText("")
-    setPastedImage(null)
-    setSelectedFile(null)
-    setReplyingTo(null)
-    setSelectedMentions([])
-
     // Virtuoso follows appended messages when already at the bottom. When the
     // sender is reading older history, explicitly take them to their new post.
     if (!isAtBottom) scrollToBottom(false)
 
     let processedText = textToSend
     const mentionsToSend: string[] = []
-    if (selectedMentions.length > 0) {
-      const sortedMentions = [...selectedMentions].sort((a, b) => {
+    if (mentions.length > 0) {
+      const sortedMentions = [...mentions].sort((a, b) => {
         let nameA = a.full_name
         if (!nameA) nameA = a.push_name ? `~ ${a.push_name}` : a.short || a.phno
 
@@ -739,6 +784,8 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
     } catch (err) {
       console.error("Failed to send:", err)
       // Optionally, mark message as failed or remove it
+    } finally {
+      sendingRef.current = false
     }
   }
 
@@ -955,81 +1002,83 @@ export function ChatDetail({ chatId, chatName, chatAvatar, onBack }: ChatDetailP
             />
           </div>
         </div>
-        <ChatInput
-          chatId={chatId}
-          inputText={inputText}
-          pastedImage={pastedImage}
-          selectedFile={selectedFile}
-          selectedFileType={selectedFileType}
-          showEmojiPicker={showEmojiPicker}
-          textareaRef={textareaRef}
-          fileInputRef={fileInputRef}
-          emojiPickerRef={emojiPickerRef}
-          emojiButtonRef={emojiButtonRef}
-          replyingTo={replyingTo}
-          mentionableContacts={mentionableContacts}
-          onInputChange={handleInputChange}
-          onKeyDown={e =>
-            e.key === "Enter" && !e.shiftKey && (e.preventDefault(), handleSendMessage())
-          }
-          onPaste={async e => {
-            // Chromium exposes pasted images synchronously via DataTransfer.
-            const items = e.clipboardData?.items
-            for (const item of items || []) {
-              if (item.type.indexOf("image") !== -1) {
-                const file = item.getAsFile()
-                if (file) {
-                  e.preventDefault()
-                  setPastedImage(await blobToDataURL(file))
-                  return
+        <div className={isJumping ? "pointer-events-none opacity-60" : ""} aria-busy={isJumping}>
+          <ChatInput
+            chatId={chatId}
+            inputText={inputText}
+            pastedImage={pastedImage}
+            selectedFile={selectedFile}
+            selectedFileType={selectedFileType}
+            showEmojiPicker={showEmojiPicker}
+            textareaRef={textareaRef}
+            fileInputRef={fileInputRef}
+            emojiPickerRef={emojiPickerRef}
+            emojiButtonRef={emojiButtonRef}
+            replyingTo={replyingTo}
+            mentionableContacts={mentionableContacts}
+            onInputChange={handleInputChange}
+            onKeyDown={e =>
+              e.key === "Enter" && !e.shiftKey && (e.preventDefault(), handleSendMessage())
+            }
+            onPaste={async e => {
+              // Chromium exposes pasted images synchronously via DataTransfer.
+              const items = e.clipboardData?.items
+              for (const item of items || []) {
+                if (item.type.indexOf("image") !== -1) {
+                  const file = item.getAsFile()
+                  if (file) {
+                    e.preventDefault()
+                    setPastedImage(await blobToDataURL(file))
+                    return
+                  }
                 }
               }
-            }
 
-            // WebKitGTK (Wails on Linux) does not put system-clipboard images
-            // into DataTransfer, so fall back to the async Clipboard API.
-            if (!navigator.clipboard?.read) return
-            try {
-              const clipboardItems = await navigator.clipboard.read()
-              for (const clipboardItem of clipboardItems) {
-                const imageType = clipboardItem.types.find(t => t.startsWith("image/"))
-                if (imageType) {
-                  const blob = await clipboardItem.getType(imageType)
-                  setPastedImage(await blobToDataURL(blob))
-                  return
+              // WebKitGTK (Wails on Linux) does not put system-clipboard images
+              // into DataTransfer, so fall back to the async Clipboard API.
+              if (!navigator.clipboard?.read) return
+              try {
+                const clipboardItems = await navigator.clipboard.read()
+                for (const clipboardItem of clipboardItems) {
+                  const imageType = clipboardItem.types.find(t => t.startsWith("image/"))
+                  if (imageType) {
+                    const blob = await clipboardItem.getType(imageType)
+                    setPastedImage(await blobToDataURL(blob))
+                    return
+                  }
                 }
+              } catch (err) {
+                console.error("Clipboard image read failed:", err)
               }
-            } catch (err) {
-              console.error("Clipboard image read failed:", err)
-            }
-          }}
-          onSendMessage={handleSendMessage}
-          onFileSelect={e => {
-            const file = e.target.files?.[0]
-            if (file) {
-              setSelectedFile(file)
-              const generalType = file.type.split("/")[0]
-              setSelectedFileType(
-                generalType === "image" || generalType === "video" || generalType === "audio"
-                  ? generalType
-                  : "document",
-              )
-            }
-          }}
-          onRemoveFile={() => {
-            setSelectedFile(null)
-            setPastedImage(null)
-          }}
-          onFileTypeChange={setSelectedFileType}
-          onEmojiClick={emoji => {
-            setInputText(prev => prev + emoji)
-            setShowEmojiPicker(false)
-          }}
-          onToggleEmojiPicker={() => setShowEmojiPicker(!showEmojiPicker)}
-          onCancelReply={() => setReplyingTo(null)}
-          onMentionAdd={contact => setSelectedMentions(prev => [...prev, contact])}
-          selectedMentions={selectedMentions}
-        />
+            }}
+            onSendMessage={handleSendMessage}
+            onFileSelect={e => {
+              const file = e.target.files?.[0]
+              if (file) {
+                setSelectedFile(file)
+                const generalType = file.type.split("/")[0]
+                setSelectedFileType(
+                  generalType === "image" || generalType === "video" || generalType === "audio"
+                    ? generalType
+                    : "document",
+                )
+              }
+            }}
+            onRemoveFile={() => {
+              setSelectedFile(null)
+              setPastedImage(null)
+            }}
+            onFileTypeChange={setSelectedFileType}
+            onEmojiClick={emoji => {
+              setInputText(prev => prev + emoji)
+              setShowEmojiPicker(false)
+            }}
+            onToggleEmojiPicker={() => setShowEmojiPicker(!showEmojiPicker)}
+            onCancelReply={() => setReplyingTo(null)}
+            onMentionAdd={contact => setSelectedMentions(prev => [...prev, contact])}
+            selectedMentions={selectedMentions}
+          />
+        </div>
       </div>
 
       {searchOpen && (

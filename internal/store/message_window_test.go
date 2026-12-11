@@ -9,16 +9,8 @@ import (
 	"github.com/lugvitc/whats4linux/internal/query"
 )
 
-func TestMessageIDsAfterUsesTimestampAndIDCursor(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`CREATE TABLE messages (message_id TEXT, chat_jid TEXT, timestamp INTEGER)`); err != nil {
-		t.Fatal(err)
-	}
+func TestMessagesAfterUsesTimestampAndIDCursor(t *testing.T) {
+	ms := newTestMessageStore(t)
 	for _, row := range []struct {
 		id, chat string
 		ts       int64
@@ -26,25 +18,22 @@ func TestMessageIDsAfterUsesTimestampAndIDCursor(t *testing.T) {
 		{"a", "chat", 100}, {"b", "chat", 100}, {"c", "chat", 100},
 		{"d", "chat", 101}, {"other", "other-chat", 101},
 	} {
-		if _, err := db.Exec(`INSERT INTO messages VALUES (?, ?, ?)`, row.id, row.chat, row.ts); err != nil {
-			t.Fatal(err)
-		}
+		insertTestMessage(t, ms, row.id, row.chat, row.ts, "")
 	}
 
-	ms := &MessageStore{db: db}
-	ids, more, err := ms.getMessageIDsAfter("chat", 100, "a", 2)
+	page, more, err := ms.GetDecodedMessagesAfter("chat", 100, "a", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ids) != 2 || ids[0] != "b" || ids[1] != "c" || !more {
-		t.Fatalf("first page: ids=%v more=%v", ids, more)
+	if len(page) != 2 || page[0].Info.ID != "b" || page[1].Info.ID != "c" || !more {
+		t.Fatalf("first page: messages=%v more=%v", messageIDs(page), more)
 	}
-	ids, more, err = ms.getMessageIDsAfter("chat", 100, "c", 2)
+	page, more, err = ms.GetDecodedMessagesAfter("chat", 100, "c", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ids) != 1 || ids[0] != "d" || more {
-		t.Fatalf("second page: ids=%v more=%v", ids, more)
+	if len(page) != 1 || page[0].Info.ID != "d" || more {
+		t.Fatalf("second page: messages=%v more=%v", messageIDs(page), more)
 	}
 }
 
@@ -93,5 +82,25 @@ func TestMessageWindowLoadsTargetWithoutPagingFromLatest(t *testing.T) {
 	}
 	if !window.HasOlder || !window.HasNewer {
 		t.Fatalf("expected older and newer pages: %+v", window)
+	}
+}
+
+func TestMessageWindowAtZeroTimestampKeepsOlderPaging(t *testing.T) {
+	ms := newTestMessageStore(t)
+	insertTestMessage(t, ms, "oldest", "chat", 0, "")
+	insertTestMessage(t, ms, "newer", "chat", 1, "")
+	window, err := ms.GetMessageWindow("chat", "oldest", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(window.Messages) != 2 || window.Messages[0].Info.ID != "oldest" || window.Messages[1].Info.ID != "newer" || !window.HasOlder {
+		t.Fatalf("unexpected zero-timestamp window: %+v", window)
+	}
+	older, err := ms.GetDecodedMessagesPaged("chat", 0, "oldest", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(older) != 0 {
+		t.Fatalf("zero-timestamp cursor returned duplicate messages: %v", messageIDs(older))
 	}
 }

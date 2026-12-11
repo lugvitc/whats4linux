@@ -1,11 +1,13 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"io"
 	"strings"
 
 	xhtml "golang.org/x/net/html"
+	"golang.org/x/text/cases"
 )
 
 // MessageSearchResult is a text match in one chat's locally stored history.
@@ -18,9 +20,13 @@ type MessageSearchResult struct {
 // SearchMessages searches stored message text and media captions, newest first.
 // The stored text contains markup, so matching is done against visible text.
 // A nonzero time range limits results to [fromTimestamp, beforeTimestamp).
-func (ms *MessageStore) SearchMessages(chatJID, term, sender string, fromTimestamp, beforeTimestamp int64, limit int) ([]MessageSearchResult, error) {
+func (ms *MessageStore) SearchMessages(chatJID, term, sender string, fromTimestamp, beforeTimestamp int64, limit int, senderAliases ...string) ([]MessageSearchResult, error) {
+	return ms.SearchMessagesContext(context.Background(), chatJID, term, sender, fromTimestamp, beforeTimestamp, limit, senderAliases...)
+}
+
+func (ms *MessageStore) SearchMessagesContext(ctx context.Context, chatJID, term, sender string, fromTimestamp, beforeTimestamp int64, limit int, senderAliases ...string) ([]MessageSearchResult, error) {
 	results := make([]MessageSearchResult, 0)
-	term = strings.ToLower(strings.TrimSpace(term))
+	term = cases.Fold().String(strings.TrimSpace(term))
 	if chatJID == "" || (term == "" && sender == "" && fromTimestamp == 0 && beforeTimestamp == 0) {
 		return results, nil
 	}
@@ -41,8 +47,13 @@ func (ms *MessageStore) SearchMessages(chatJID, term, sender string, fromTimesta
 	if sender == "me" {
 		statement += " AND is_from_me = 1"
 	} else if sender != "" {
-		statement += " AND is_from_me = 0 AND sender_jid = ?"
-		args = append(args, sender)
+		aliases := append([]string{sender}, senderAliases...)
+		marks := make([]string, len(aliases))
+		for i, alias := range aliases {
+			marks[i] = "?"
+			args = append(args, alias)
+		}
+		statement += " AND is_from_me = 0 AND sender_jid IN (" + strings.Join(marks, ",") + ")"
 	}
 	if fromTimestamp != 0 {
 		statement += " AND timestamp >= ?"
@@ -53,20 +64,23 @@ func (ms *MessageStore) SearchMessages(chatJID, term, sender string, fromTimesta
 		args = append(args, beforeTimestamp)
 	}
 	statement += " ORDER BY timestamp DESC, message_id DESC"
-	rows, err := ms.db.Query(statement, args...)
+	rows, err := ms.db.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
 	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var result MessageSearchResult
 		var storedText sql.NullString
 		if err := rows.Scan(&result.MessageID, &result.Timestamp, &storedText); err != nil {
 			return nil, err
 		}
 		plain := visibleMessageText(storedText.String)
-		if term != "" && !strings.Contains(strings.ToLower(plain), term) {
+		if term != "" && !strings.Contains(cases.Fold().String(plain), term) {
 			continue
 		}
 		if plain == "" {
@@ -122,7 +136,8 @@ func visibleMessageText(storedText string) string {
 			builder.Write(tokenizer.Text())
 		case xhtml.StartTagToken, xhtml.EndTagToken, xhtml.SelfClosingTagToken:
 			name, _ := tokenizer.TagName()
-			if string(name) == "br" || string(name) == "div" || string(name) == "p" {
+			switch string(name) {
+			case "br", "div", "p", "li", "ul", "blockquote", "pre", "code":
 				builder.WriteByte(' ')
 			}
 		}
@@ -134,11 +149,20 @@ func searchSnippet(plain, term string) string {
 	if len(runes) <= 240 {
 		return plain
 	}
-	match := strings.Index(strings.ToLower(plain), term)
-	if match < 0 {
-		match = 0
+	folded := cases.Fold().String(plain)
+	matchByte := strings.Index(folded, term)
+	match := 0
+	if matchByte > 0 {
+		foldedIndex := len([]rune(folded[:matchByte]))
+		for _, r := range runes {
+			foldedIndex -= len([]rune(cases.Fold().String(string(r))))
+			if foldedIndex < 0 {
+				break
+			}
+			match++
+		}
 	}
-	start := len([]rune(plain[:match])) - 60
+	start := match - 60
 	if start < 0 {
 		start = 0
 	}

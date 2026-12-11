@@ -3,6 +3,8 @@ package store
 import (
 	"fmt"
 	"time"
+
+	"github.com/lugvitc/whats4linux/internal/query"
 )
 
 type MessageWindow struct {
@@ -25,9 +27,17 @@ func (ms *MessageStore) GetMessageWindow(chatJID, messageID string, radius int) 
 	if err != nil {
 		return nil, err
 	}
-	older, err := ms.GetDecodedMessagesPaged(chatJID, timestamp.Unix(), messageID, radius)
+	olderRows, err := ms.db.Query(query.SelectMessagesByChatBeforeCursor, chatJID, timestamp.Unix(), messageID, radius+1)
 	if err != nil {
 		return nil, err
+	}
+	older, err := ms.decodeMessagePage(olderRows, radius+1)
+	if err != nil {
+		return nil, err
+	}
+	hasOlder := len(older) > radius || len(older) == 0
+	if len(older) > radius {
+		older = older[1:]
 	}
 	newer, hasNewer, err := ms.GetDecodedMessagesAfter(chatJID, timestamp.Unix(), messageID, radius)
 	if err != nil {
@@ -39,7 +49,7 @@ func (ms *MessageStore) GetMessageWindow(chatJID, messageID string, radius int) 
 	messages = append(messages, newer...)
 	return &MessageWindow{
 		Messages: messages,
-		HasOlder: len(older) > 0,
+		HasOlder: hasOlder,
 		HasNewer: hasNewer,
 	}, nil
 }
@@ -49,47 +59,17 @@ func (ms *MessageStore) GetDecodedMessagesAfter(chatJID string, afterTimestamp i
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	ids, hasNewer, err := ms.getMessageIDsAfter(chatJID, afterTimestamp, afterID, limit)
+	rows, err := ms.db.Query(query.SelectMessagesByChatAfterCursor, chatJID, afterTimestamp, afterID, limit+1)
 	if err != nil {
 		return nil, false, err
 	}
-	messages := make([]DecodedMessage, 0, len(ids))
-	for _, id := range ids {
-		msg, err := ms.GetDecodedMessage(chatJID, id)
-		if err != nil {
-			return nil, false, err
-		}
-		messages = append(messages, *msg)
+	messages, err := ms.decodeMessagePage(rows, limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	hasNewer := len(messages) > limit
+	if hasNewer {
+		messages = messages[:limit]
 	}
 	return messages, hasNewer, nil
-}
-
-func (ms *MessageStore) getMessageIDsAfter(chatJID string, afterTimestamp int64, afterID string, limit int) ([]string, bool, error) {
-	rows, err := ms.db.Query(`
-		SELECT message_id FROM messages
-		WHERE chat_jid = ? AND (timestamp > ? OR (timestamp = ? AND message_id > ?))
-		ORDER BY timestamp ASC, message_id ASC
-		LIMIT ?`, chatJID, afterTimestamp, afterTimestamp, afterID, limit+1)
-	if err != nil {
-		return nil, false, err
-	}
-	ids := make([]string, 0, limit+1)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, false, err
-		}
-		ids = append(ids, id)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, false, err
-	}
-	hasNewer := len(ids) > limit
-	if hasNewer {
-		ids = ids[:limit]
-	}
-	return ids, hasNewer, nil
 }

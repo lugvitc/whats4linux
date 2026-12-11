@@ -74,7 +74,10 @@ export function ChatSearch({ chatId, onClose, onSelect }: ChatSearchProps) {
             label:
               value === "me"
                 ? "You"
-                : contacts.get(value) || formatPhone(phoneFromJID(value)) || value,
+                : contacts.get(value) ||
+                  (value.endsWith("@lid")
+                    ? "Unknown contact"
+                    : formatPhone(phoneFromJID(value)) || value),
           })),
         )
       },
@@ -189,7 +192,10 @@ export function ChatSearch({ chatId, onClose, onSelect }: ChatSearchProps) {
               value={term}
               onChange={event => setTerm(event.target.value)}
               onKeyDown={event => {
-                if (event.key === "Escape") onClose()
+                if (event.key === "Escape") {
+                  event.stopPropagation()
+                  onClose()
+                }
               }}
               placeholder="Search"
               aria-label="Search in chat"
@@ -304,8 +310,7 @@ export function ChatSearch({ chatId, onClose, onSelect }: ChatSearchProps) {
           results.length === 0 && (
             <p className="px-4 py-3 text-sm text-gray-500">No messages found</p>
           )}
-        {!loading &&
-          !error &&
+        {!error &&
           results.map(result => (
             <button
               key={result.message_id}
@@ -323,6 +328,11 @@ export function ChatSearch({ chatId, onClose, onSelect }: ChatSearchProps) {
               <span className="mt-1 block break-words text-sm line-clamp-3">{result.snippet}</span>
             </button>
           ))}
+        {!error && results.length === 100 && (
+          <p className="px-4 py-3 text-xs text-gray-500">
+            Showing the first 100 results. Narrow your search to find more.
+          </p>
+        )}
       </div>
     </aside>
   )

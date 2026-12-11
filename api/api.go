@@ -59,6 +59,9 @@ type Api struct {
 	appStateResync      atomic.Bool
 	historyMu           sync.Mutex
 	historyRequests     map[string]chan struct{}
+	searchMu            sync.Mutex
+	searchCancel        context.CancelFunc
+	searchGeneration    uint64
 }
 
 // repairGroupNames heals whats4linux_groups rows that are missing or were
