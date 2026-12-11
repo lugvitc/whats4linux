@@ -4,7 +4,6 @@ import (
 	"log"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/types"
 )
@@ -39,7 +38,7 @@ func (a *Api) ToggleChatPin(jidStr string, pinned bool) error {
 	if err := a.messageStore.SetChatPinned(jidStr, pinned, time.Now().Unix()); err != nil {
 		return err
 	}
-	runtime.EventsEmit(a.ctx, "wa:chat_list_refresh")
+	a.emit("wa:chat_list_refresh", nil)
 	if err := a.waClient.SendAppState(a.ctx, appstate.BuildPin(jid, pinned)); err != nil {
 		log.Println("ToggleChatPin: app state sync failed (kept local):", err)
 		a.startBackground(a.resyncAppState)
@@ -58,7 +57,7 @@ func (a *Api) ToggleChatArchive(jidStr string, archived bool) error {
 	if err := a.messageStore.SetChatArchived(jidStr, archived, time.Now().Unix()); err != nil {
 		return err
 	}
-	runtime.EventsEmit(a.ctx, "wa:chat_list_refresh")
+	a.emit("wa:chat_list_refresh", nil)
 	if err := a.waClient.SendAppState(a.ctx, appstate.BuildArchive(jid, archived, time.Time{}, nil)); err != nil {
 		log.Println("ToggleChatArchive: app state sync failed (kept local):", err)
 		a.startBackground(a.resyncAppState)

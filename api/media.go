@@ -2,20 +2,18 @@ package api
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"unicode"
 
-	"github.com/gen2brain/beeep"
 	"github.com/lugvitc/whats4linux/internal/store"
 	mtypes "github.com/lugvitc/whats4linux/internal/types"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
 )
@@ -463,49 +461,35 @@ func getFileExtension(mime string) string {
 	}
 }
 
-// DownloadImageToFile writes a cached (or freshly downloaded) image to ~/Downloads.
-func (a *Api) DownloadImageToFile(messageID string) error {
-	data, mime, err := a.fetchImageBytes(messageID)
+// DownloadImageToFile writes a cached (or freshly downloaded) image to
+// destPath. The caller (the UI's save dialog) chooses the destination;
+// SuggestedImageFileName offers a safe default name for it.
+func (a *Api) DownloadImageToFile(messageID, destPath string) error {
+	if strings.TrimSpace(destPath) == "" {
+		return errors.New("download image: empty destination path")
+	}
+	data, _, err := a.fetchImageBytes(messageID)
 	if err != nil {
 		return fmt.Errorf("image not available: %w", err)
 	}
 	if len(data) == 0 {
 		return fmt.Errorf("image not available")
 	}
+	if err := os.WriteFile(destPath, data, 0o644); err != nil {
+		return fmt.Errorf("download image: %w", err)
+	}
+	return nil
+}
 
+// SuggestedImageFileName returns a filesystem-safe default file name for
+// saving messageID's image: the stored file name when the message has one,
+// otherwise the message ID with an extension derived from mime.
+func (a *Api) SuggestedImageFileName(messageID, mime string) string {
 	storedName := ""
 	if a.messageStore != nil {
-		if msg, msgErr := a.messageStore.GetMessageWithMediaByID(messageID); msgErr == nil && msg != nil && msg.Media != nil {
+		if msg, err := a.messageStore.GetMessageWithMediaByID(messageID); err == nil && msg != nil && msg.Media != nil {
 			storedName = msg.Media.GetFileName()
 		}
 	}
-
-	homeDir, _ := os.UserHomeDir()
-	downloadsDir := filepath.Join(homeDir, "Downloads")
-	fileName := safeDownloadName(messageID, mime, storedName)
-	filePath := filepath.Join(downloadsDir, fileName)
-
-	// Check if file exists and prompt for new path
-	if _, err := os.Stat(filePath); err == nil {
-		if filePath, err = runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-			DefaultDirectory: downloadsDir,
-			DefaultFilename:  fileName,
-			Title:            "File already exists. Save as...",
-			Filters:          []runtime.FileFilter{{DisplayName: "Image Files", Pattern: "*" + getFileExtension(mime)}},
-		}); err != nil || filePath == "" {
-			return err
-		}
-	}
-
-	if err := os.WriteFile(filePath, data, 0644); err != nil {
-		return err
-	}
-
-	beeep.Notify("whats4linux", "Downloaded: "+filePath, "")
-	go func() {
-		if _, err := exec.LookPath("mpg123"); err == nil {
-			exec.Command("mpg123", "./beep.mp3").Run()
-		}
-	}()
-	return nil
+	return safeDownloadName(messageID, mime, storedName)
 }

@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"io/fs"
 	"runtime"
 
 	"github.com/lugvitc/whats4linux/cmd/common"
@@ -29,7 +28,7 @@ var currentBuildArgs BuildArgs
 
 var versionCmdStr string
 
-func GetApp(assets fs.FS, bArgs BuildArgs) *cli.App {
+func GetApp(bArgs BuildArgs) *cli.App {
 	// Build the base commands
 	commands := []cli.Command{
 		{
@@ -59,19 +58,19 @@ func GetApp(assets fs.FS, bArgs BuildArgs) *cli.App {
 		OnUsageError:           common.UsageErrorCallback,
 		Commands:               commands,
 		Flags:                  gtkFlags(),
-		Action:                 run(assets),
+		Action:                 run(),
 		UseShortOptionHandling: true,
 		HideHelp:               true,
 		HideVersion:            true,
 	}
 }
 
-func Execute(args []string, assets fs.FS, bArgs BuildArgs) error {
+func Execute(args []string, bArgs BuildArgs) error {
 	// Store build args for use by daemon and other commands
 	currentBuildArgs = bArgs
 
 	// Get the configured CLI application
-	app := GetApp(assets, bArgs)
+	app := GetApp(bArgs)
 
 	// Set the version command string for global use
 	common.VersionCmdStr = fmt.Sprintf("%s %s (%s_%s)\n",

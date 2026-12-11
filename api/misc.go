@@ -22,14 +22,6 @@ func (a *Api) SetCustomCSS(css string) error {
 	return settings.SetCustomCSS(css)
 }
 
-func (a *Api) GetCustomJS() string {
-	return settings.GetCustomJS()
-}
-
-func (a *Api) SetCustomJS(js string) error {
-	return settings.SetCustomJS(js)
-}
-
 func (a *Api) Reinitialize() error {
 	return a.cw.Initialise(a.waClient)
 }

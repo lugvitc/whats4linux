@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -104,5 +106,46 @@ func TestGetCachedImageRejectsNonImageCacheEntry(t *testing.T) {
 	}
 	if _, err := a.GetCachedImage("doc-1"); err == nil {
 		t.Fatal("GetCachedImage accepted a cached PDF")
+	}
+}
+
+func TestDownloadImageToFile(t *testing.T) {
+	a := newMediaTestAPI(t)
+	png := []byte("\x89PNG\r\n\x1a\nfake")
+	if _, err := a.imageCache.SaveImage("img-1", png, "image/png", 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "out.png")
+	if err := a.DownloadImageToFile("img-1", dest); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil || string(got) != string(png) {
+		t.Fatalf("written %q, %v", got, err)
+	}
+
+	for _, bad := range []string{"", "   "} {
+		if err := a.DownloadImageToFile("img-1", bad); err == nil {
+			t.Errorf("dest %q accepted", bad)
+		}
+	}
+	if err := a.DownloadImageToFile("img-1", filepath.Join(t.TempDir(), "missing-dir", "x.png")); err == nil {
+		t.Error("write into a missing directory succeeded")
+	}
+	if err := a.DownloadImageToFile("text-only", dest); err == nil {
+		t.Error("message without an image accepted")
+	}
+	if err := (&Api{}).DownloadImageToFile("img-1", dest); err == nil {
+		t.Error("uninitialised API accepted")
+	}
+}
+
+func TestSuggestedImageFileName(t *testing.T) {
+	a := newMediaTestAPI(t)
+	if got := a.SuggestedImageFileName("text-only", "image/png"); got != "text-only.png" {
+		t.Fatalf("got %q", got)
+	}
+	if got := (&Api{}).SuggestedImageFileName("../x", "image/jpeg"); strings.Contains(got, "..") || strings.Contains(got, "/") {
+		t.Fatalf("unsafe name %q", got)
 	}
 }

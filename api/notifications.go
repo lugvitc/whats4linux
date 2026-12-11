@@ -5,13 +5,15 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/store"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/types"
 )
 
 // Systray socket protocol for the notifications toggle.
 const (
+	trayCmdShow                = "show"
+	trayCmdHide                = "hide"
+	trayCmdQuit                = "quit"
 	trayCmdToggleNotifications = "toggle_notifications"
 	trayCmdGetNotifState       = "get_notifications_state"
 	trayNotifStateOn           = "notifications_state:on"
@@ -30,6 +32,12 @@ func notificationsStateMessage(enabled bool) string {
 // over the unix socket. Replies keep the tray checkbox in sync.
 func (a *Api) trayCommandHandler(cmd string) (string, bool) {
 	switch cmd {
+	case trayCmdShow, trayCmdHide, trayCmdQuit:
+		// TODO(task7): window show/hide/quit are UI concerns now; the GTK UI
+		// installs the handling (formerly Wails runtime.WindowUnminimise+Show,
+		// runtime.Hide and runtime.Quit). Accepted so they are not logged as
+		// unknown commands meanwhile.
+		return "", true
 	case trayCmdToggleNotifications:
 		// SetNotificationsEnabled pushes the new state to the tray itself,
 		// so no extra reply is needed here.
@@ -53,11 +61,11 @@ func (a *Api) SetNotificationsEnabled(enabled bool) error {
 	if err := store.SetNotificationsEnabled(enabled); err != nil {
 		return err
 	}
-	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "wa:notifications_toggled", enabled)
+	a.emit("wa:notifications_toggled", enabled)
+	// Best-effort push; the tray may not be running or connected.
+	if a.us != nil {
+		_ = a.us.SendCommand(notificationsStateMessage(enabled))
 	}
-	// Best-effort push; the tray may not be connected.
-	_ = a.us.SendCommand(notificationsStateMessage(enabled))
 	return nil
 }
 
@@ -80,7 +88,7 @@ func (a *Api) ToggleChatMute(chatJID string, muted bool) error {
 	if err := a.messageStore.SetChatMuted(jid.String(), mutedUntil); err != nil {
 		return err
 	}
-	runtime.EventsEmit(a.ctx, "wa:chat_mute_update", map[string]any{
+	a.emit("wa:chat_mute_update", map[string]any{
 		"chatId": jid.String(),
 		"muted":  muted,
 	})
@@ -132,7 +140,7 @@ func (a *Api) handleMuteEvent(jid types.JID, muted bool, muteEnd int64) {
 		log.Println("Failed to persist chat mute state:", err)
 		return
 	}
-	runtime.EventsEmit(a.ctx, "wa:chat_mute_update", map[string]any{
+	a.emit("wa:chat_mute_update", map[string]any{
 		"chatId": chatID,
 		"muted":  mutedUntil == -1 || mutedUntil > time.Now().Unix(),
 	})

@@ -2,36 +2,31 @@ package socket
 
 import (
 	"bufio"
-	"context"
 	"fmt"
 	"log"
 	"net"
 	"os"
 	"sync"
-
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 var UDSPath = os.TempDir() + "/whats4linux.sock"
 
-// CommandHandler is invoked for socket commands that aren't handled by the
-// built-in window commands (show/hide/quit). It returns the reply to send back
-// on the connection ("" for none) and whether the command was recognised.
+// CommandHandler is invoked for every command received from the systray,
+// including the window commands (show/hide/quit). It returns the reply to
+// send back on the connection ("" for none) and whether the command was
+// recognised.
 type CommandHandler func(cmd string) (reply string, handled bool)
 
 type UnixSocket struct {
 	mu       sync.Mutex
-	ctx      context.Context
 	conn     net.Conn
 	listener net.Listener
 	handler  CommandHandler
 	closed   bool
 }
 
-func NewUnixSocket(ctx context.Context) (*UnixSocket, error) {
-	return &UnixSocket{
-		ctx: ctx,
-	}, nil
+func NewUnixSocket() (*UnixSocket, error) {
+	return &UnixSocket{}, nil
 }
 
 // SetCommandHandler registers a handler for app-specific commands (e.g. the
@@ -108,28 +103,17 @@ func (s *UnixSocket) handleConn(conn net.Conn) {
 			continue
 		}
 
-		switch msg {
-		case "show":
-			runtime.WindowUnminimise(s.ctx)
-			runtime.Show(s.ctx)
-		case "hide":
-			runtime.Hide(s.ctx)
-		case "quit":
-			log.Println("Quit signal received from systray")
-			runtime.Quit(s.ctx)
-		default:
-			if handler != nil {
-				if reply, handled := handler(msg); handled {
-					if reply != "" {
-						if err := s.SendCommand(reply); err != nil {
-							log.Println("socket reply error:", err)
-						}
+		if handler != nil {
+			if reply, handled := handler(msg); handled {
+				if reply != "" {
+					if err := s.SendCommand(reply); err != nil {
+						log.Println("socket reply error:", err)
 					}
-					continue
 				}
+				continue
 			}
-			fmt.Println("unknown command:", msg)
 		}
+		log.Println("unknown socket command:", msg)
 	}
 	if err := scanner.Err(); err != nil {
 		log.Println("read error:", err)

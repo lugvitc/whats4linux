@@ -1,16 +1,11 @@
 package main
 
 import (
-	"embed"
 	"fmt"
-
 	"os"
 
 	"github.com/lugvitc/whats4linux/cmd"
 )
-
-//go:embed all:frontend/dist
-var assets embed.FS
 
 // these variable are set at build time
 var (
@@ -25,7 +20,7 @@ func main() {
 }
 
 func run(args []string) error {
-	return cmd.Execute(args, assets, cmd.BuildArgs{
+	return cmd.Execute(args, cmd.BuildArgs{
 		Version:   version,
 		Commit:    commit,
 		Date:      date,

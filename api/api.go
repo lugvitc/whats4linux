@@ -22,8 +22,6 @@ import (
 	"github.com/lugvitc/whats4linux/internal/voip"
 	"github.com/lugvitc/whats4linux/internal/wa"
 	"github.com/lugvitc/whats4linux/shared/socket"
-	"github.com/wailsapp/wails/v2/pkg/options"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -59,6 +57,8 @@ type Api struct {
 	appStateResync      atomic.Bool
 	historyMu           sync.Mutex
 	historyRequests     map[string]chan struct{}
+	sinkMu              sync.RWMutex
+	sink                eventSink
 }
 
 // repairGroupNames heals whats4linux_groups rows that are missing or were
@@ -107,7 +107,7 @@ func (a *Api) repairGroupNames() {
 
 	if repaired > 0 {
 		log.Printf("repairGroupNames: repaired %d group name(s)", repaired)
-		runtime.EventsEmit(a.ctx, "wa:chat_list_refresh")
+		a.emit("wa:chat_list_refresh", nil)
 	}
 }
 
@@ -134,7 +134,7 @@ func (a *Api) resyncAppState() {
 		}
 		log.Println("App state fully synced:", name)
 	}
-	runtime.EventsEmit(a.ctx, "wa:chat_list_refresh")
+	a.emit("wa:chat_list_refresh", nil)
 }
 
 // htmlTagRE strips HTML tags from message previews so desktop notifications
@@ -186,11 +186,6 @@ func (a *Api) isShuttingDown() bool {
 	a.taskMu.Lock()
 	defer a.taskMu.Unlock()
 	return a.shuttingDown
-}
-
-func (a *Api) OnSecondInstanceLaunch(secondInstanceData options.SecondInstanceData) {
-	runtime.WindowUnminimise(a.ctx)
-	runtime.Show(a.ctx)
 }
 
 func (a *Api) Shutdown(ctx context.Context) {
@@ -278,10 +273,10 @@ func (a *Api) Startup(ctx context.Context) {
 	// sync via SetWindowFocused so we don't notify while the user is looking.
 	a.windowFocused.Store(true)
 	// Set the context before anything that may call back into the Api (the
-	// systray command handler needs it for EventsEmit).
+	// systray command handler uses it).
 	a.ctx = ctx
 	var err error
-	a.us, err = socket.NewUnixSocket(ctx)
+	a.us, err = socket.NewUnixSocket()
 	if err != nil {
 		a.failStartup(fmt.Errorf("create tray socket: %w", err))
 		return
@@ -390,9 +385,9 @@ func (a *Api) Login() error {
 					return nil
 				}
 				if evt.Event == "code" {
-					runtime.EventsEmit(a.ctx, "wa:qr", evt.Code)
+					a.emit("wa:qr", evt.Code)
 				} else {
-					runtime.EventsEmit(a.ctx, "wa:status", evt.Event)
+					a.emit("wa:status", evt.Event)
 				}
 			}
 		}
@@ -409,7 +404,7 @@ func (a *Api) Login() error {
 		if a.isShuttingDown() {
 			return context.Canceled
 		}
-		runtime.EventsEmit(a.ctx, "wa:status", "logged_in")
+		a.emit("wa:status", "logged_in")
 	}
 	return nil
 }
@@ -516,7 +511,7 @@ func (a *Api) mainEventHandler(evt any) {
 		if messageID != "" {
 			updatedMsg, err := a.messageStore.GetDecodedMessage(v.Info.Chat.String(), messageID)
 			if err == nil {
-				runtime.EventsEmit(a.ctx, "wa:new_message", map[string]any{
+				a.emit("wa:new_message", map[string]any{
 					"chatId":      v.Info.Chat.String(),
 					"message":     updatedMsg,
 					"messageText": parsedHTML, // Text field contains HTML now, but better than nothing or we can use updatedMsg.Text
@@ -560,7 +555,7 @@ func (a *Api) mainEventHandler(evt any) {
 					senderName = "You"
 				}
 
-				runtime.EventsEmit(a.ctx, "wa:new_message", map[string]any{
+				a.emit("wa:new_message", map[string]any{
 					"chatId":      v.Info.Chat.String(),
 					"message":     nil,
 					"messageText": targetText,
@@ -574,7 +569,7 @@ func (a *Api) mainEventHandler(evt any) {
 	case *events.Picture:
 		a.startBackground(func() { _, _ = a.GetCachedAvatar(v.JID.String(), true) })
 
-		runtime.EventsEmit(a.ctx, "wa:picture_update", v.JID.String())
+		a.emit("wa:picture_update", v.JID.String())
 
 	case *events.Mute:
 		// Emitted for mutes set on other devices (e.g. the phone), including
@@ -608,7 +603,7 @@ func (a *Api) mainEventHandler(evt any) {
 			log.Println("Messages DB migration failed:", err)
 		} else {
 			log.Println("Messages DB migration completed successfully")
-			runtime.EventsEmit(a.ctx, "wa:chat_list_refresh")
+			a.emit("wa:chat_list_refresh", nil)
 		}
 	case *events.HistorySync:
 		// whatsmeow delivers past conversations here after linking. Reuse the
@@ -619,17 +614,17 @@ func (a *Api) mainEventHandler(evt any) {
 		if err := a.messageStore.SetChatArchived(v.JID.String(), v.Action.GetArchived(), v.Timestamp.Unix()); err != nil {
 			log.Println("Failed to store chat archive state:", err)
 		}
-		runtime.EventsEmit(a.ctx, "wa:chat_list_refresh")
+		a.emit("wa:chat_list_refresh", nil)
 	case *events.Pin:
 		// Chat pinned/unpinned from another device (or during app state sync).
 		if err := a.messageStore.SetChatPinned(v.JID.String(), v.Action.GetPinned(), v.Timestamp.Unix()); err != nil {
 			log.Println("Failed to store chat pin:", err)
 		}
-		runtime.EventsEmit(a.ctx, "wa:chat_list_refresh")
+		a.emit("wa:chat_list_refresh", nil)
 	case *events.Disconnected:
 		a.waClient.SendPresence(a.ctx, types.PresenceUnavailable)
 	case *events.Receipt:
-		runtime.EventsEmit(a.ctx, "wa:message_receipt", map[string]any{
+		a.emit("wa:message_receipt", map[string]any{
 			"chatId": v.Chat.String(),
 			"status": v.Type.GoString(),
 		})
@@ -682,7 +677,7 @@ func (a *Api) processHistorySync(v *events.HistorySync) {
 		}
 	}
 	if stored > 0 {
-		runtime.EventsEmit(a.ctx, "wa:chat_list_refresh")
+		a.emit("wa:chat_list_refresh", nil)
 	}
 }
 
