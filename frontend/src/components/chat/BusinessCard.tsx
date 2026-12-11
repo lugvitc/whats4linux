@@ -8,11 +8,13 @@ export function BusinessCard({
   chatId,
   messageId,
   fromMe,
+  canReply,
 }: {
   card: store.BusinessMessage
   chatId: string
   messageId: string
   fromMe: boolean
+  canReply: boolean
 }) {
   const [pending, setPending] = useState(false)
   const busy = useRef(false)
@@ -42,6 +44,7 @@ export function BusinessCard({
             type: "business_reply",
             quotedMessageId: messageId,
             businessAction: index,
+            businessActionId: action.id,
           }),
         )
         setStatus(`Sent: ${action.label}`)
@@ -68,7 +71,7 @@ export function BusinessCard({
               type="button"
               className="w-full rounded py-2 px-3 text-center text-emerald-700 dark:text-emerald-300 hover:bg-black/5 disabled:opacity-50 disabled:cursor-default"
               disabled={
-                pending || action.kind === "unsupported" || (fromMe && action.kind === "reply")
+                pending || action.kind === "unsupported" || (action.kind === "reply" && (fromMe || !canReply || !action.label))
               }
               onClick={() => void activate(action, i)}
             >

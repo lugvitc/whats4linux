@@ -150,10 +150,11 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
         if (isSep(row)) return <DateSeparator label={row.label} />
 
         const msg = row as store.DecodedMessage
+		const rowIndex = idx - firstItemIndex
         // A date divider starts a fresh visual group even when the same sender
         // has messages on both sides of midnight.
-        const prevRow = idx > 0 ? rows[idx - 1] : undefined
-        const nextRow = idx + 1 < rows.length ? rows[idx + 1] : undefined
+        const prevRow = rowIndex > 0 ? rows[rowIndex - 1] : undefined
+        const nextRow = rowIndex + 1 < rows.length ? rows[rowIndex + 1] : undefined
         const prev = prevRow && !isSep(prevRow) ? prevRow : undefined
         const next = nextRow && !isSep(nextRow) ? nextRow : undefined
         const firstInGroup =

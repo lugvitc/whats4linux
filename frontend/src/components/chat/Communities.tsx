@@ -236,15 +236,28 @@ export function CommunityHome({
         setError("Could not load community details")
       }
     }, 5000)
-    const accept = (d: api.CommunityDetails) => {
-      if (cancelled) return
+    let networkDone = false
+    const requestedAvatars = new Set<string>()
+    const avatarURLs = new Map<string, string>()
+    const accept = (d: api.CommunityDetails, isNetwork = false) => {
+      if (cancelled || (!isNetwork && networkDone)) return
+      if (isNetwork) networkDone = true
       hasData = true
-      setDetails(d)
+      setDetails(api.CommunityDetails.createFrom({
+        ...d,
+        avatar_url: avatarURLs.get(communityJid) || d.avatar_url,
+        announcement: d.announcement ? {
+          ...d.announcement,
+          avatar_url: avatarURLs.get(d.announcement.jid) || d.announcement.avatar_url,
+        } : undefined,
+        groups: d.groups.map(g => ({ ...g, avatar_url: avatarURLs.get(g.jid) || g.avatar_url })),
+      }))
       setLoading(false)
       setError(null)
       const targets = [communityJid, d.announcement?.jid, ...d.groups.map(g => g.jid)].filter(
-        (jid): jid is string => !!jid,
+        (jid): jid is string => !!jid && !requestedAvatars.has(jid),
       )
+      targets.forEach(jid => requestedAvatars.add(jid))
       let next = 0
       const worker = async () => {
         while (next < targets.length && !cancelled) {
@@ -252,9 +265,10 @@ export function CommunityHome({
           try {
             const url = await GetCachedAvatar(jid, false)
             if (!url || cancelled) continue
+			avatarURLs.set(jid, url)
             setDetails(current =>
               current
-                ? {
+                ? api.CommunityDetails.createFrom({
                     ...current,
                     avatar_url: jid === communityJid ? url : current.avatar_url,
                     announcement:
@@ -264,7 +278,7 @@ export function CommunityHome({
                     groups: current.groups.map(g =>
                       g.jid === jid ? { ...g, avatar_url: url } : g,
                     ),
-                  }
+                  })
                 : current,
             )
           } catch {
@@ -275,10 +289,10 @@ export function CommunityHome({
       void Promise.all(Array.from({ length: Math.min(4, targets.length) }, () => worker()))
     }
     void GetCachedCommunityDetails(communityJid)
-      .then(accept)
+      .then(value => accept(value))
       .catch(() => {})
     void GetCommunityDetails(communityJid)
-      .then(accept)
+      .then(value => accept(value, true))
       .catch(err => {
         console.error("Failed to load community:", err)
         if (!cancelled && !hasData) {

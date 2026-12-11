@@ -8,6 +8,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/markdown"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -43,9 +44,16 @@ func DecodeBusinessMessage(msg *waE2E.Message) *BusinessMessage {
 		b.Body = m.GetContentText()
 		b.Footer = m.GetFooterText()
 		for _, a := range m.GetButtons() {
-			b.Actions = append(b.Actions, BusinessAction{Kind: "reply", ID: a.GetButtonID(), Label: a.GetButtonText().GetDisplayText()})
+			kind := "unsupported"
+			if a.GetType() == waE2E.ButtonsMessage_Button_RESPONSE {
+				kind = "reply"
+			}
+			b.Actions = append(b.Actions, BusinessAction{Kind: kind, ID: a.GetButtonID(), Label: a.GetButtonText().GetDisplayText()})
 		}
 	case msg.GetTemplateMessage() != nil:
+		if interactive := msg.GetTemplateMessage().GetInteractiveMessageTemplate(); interactive != nil {
+			return DecodeBusinessMessage(&waE2E.Message{InteractiveMessage: interactive})
+		}
 		m := msg.GetTemplateMessage().GetHydratedTemplate()
 		if m == nil {
 			m = msg.GetTemplateMessage().GetHydratedFourRowTemplate()
@@ -160,7 +168,9 @@ func DecodeBusinessMessage(msg *waE2E.Message) *BusinessMessage {
 			a.Kind = "unsupported"
 		}
 	}
-	b.Body = markdown.MarkdownLinesToHTML(b.Body)
+	if b.Body != "" {
+		b.Body = markdown.MarkdownLinesToHTML(b.Body)
+	}
 	return b
 }
 
@@ -204,7 +214,7 @@ func (ms *MessageStore) loadBusinessMessages(chat string, ids []string) (map[str
 	return result, rows.Err()
 }
 
-func (ms *MessageStore) BuildBusinessReply(chat, id string, actionIndex int) (*waE2E.Message, error) {
+func (ms *MessageStore) BuildBusinessReply(chat, id string, actionIndex int, actionID string) (*waE2E.Message, error) {
 	var raw []byte
 	var sender string
 	var fromMe bool
@@ -224,17 +234,25 @@ func (ms *MessageStore) BuildBusinessReply(chat, id string, actionIndex int) (*w
 		return nil, fmt.Errorf("invalid business action")
 	}
 	a := b.Actions[actionIndex]
-	if a.Kind != "reply" {
+	if a.Kind != "reply" || a.ID != actionID || a.Label == "" {
 		return nil, fmt.Errorf("action is not a reply")
 	}
-	ctx := &waE2E.ContextInfo{StanzaID: proto.String(id), Participant: proto.String(sender), QuotedMessage: &original}
+	quoted := proto.Clone(&original).(*waE2E.Message)
+	quoted.MessageContextInfo = nil
+	if inner := businessContext(quoted); inner != nil {
+		*inner = waE2E.ContextInfo{}
+	}
+	ctx := &waE2E.ContextInfo{StanzaID: proto.String(id), QuotedMessage: quoted}
+	if jid, err := types.ParseJID(sender); err == nil && jid.User != "" {
+		ctx.Participant = proto.String(jid.ToNonAD().String())
+	}
 	switch b.Kind {
 	case "buttons":
 		return &waE2E.Message{ButtonsResponseMessage: &waE2E.ButtonsResponseMessage{SelectedButtonID: proto.String(a.ID), Response: &waE2E.ButtonsResponseMessage_SelectedDisplayText{SelectedDisplayText: a.Label}, Type: waE2E.ButtonsResponseMessage_DISPLAY_TEXT.Enum(), ContextInfo: ctx}}, nil
 	case "template":
 		return &waE2E.Message{TemplateButtonReplyMessage: &waE2E.TemplateButtonReplyMessage{SelectedID: proto.String(a.ID), SelectedDisplayText: proto.String(a.Label), SelectedIndex: proto.Uint32(a.Index), ContextInfo: ctx}}, nil
 	case "list":
-		return &waE2E.Message{ListResponseMessage: &waE2E.ListResponseMessage{Title: proto.String(a.Label), ListType: waE2E.ListResponseMessage_SINGLE_SELECT.Enum(), SingleSelectReply: &waE2E.ListResponseMessage_SingleSelectReply{SelectedRowID: proto.String(a.ID)}, ContextInfo: ctx}}, nil
+		return &waE2E.Message{ListResponseMessage: &waE2E.ListResponseMessage{Title: proto.String(a.Label), ListType: waE2E.ListResponseMessage_SINGLE_SELECT.Enum(), SingleSelectReply: &waE2E.ListResponseMessage_SingleSelectReply{SelectedRowID: proto.String(a.ID)}, Description: proto.String(a.Description), ContextInfo: ctx}}, nil
 	case "interactive":
 		name := "quick_reply"
 		values := map[string]string{"id": a.ID, "display_text": a.Label}
@@ -243,13 +261,23 @@ func (ms *MessageStore) BuildBusinessReply(chat, id string, actionIndex int) (*w
 			values = map[string]string{"id": a.ID, "title": a.Label, "description": a.Description}
 		}
 		params, _ := json.Marshal(values)
-		return &waE2E.Message{InteractiveResponseMessage: &waE2E.InteractiveResponseMessage{Body: &waE2E.InteractiveResponseMessage_Body{Text: proto.String(a.Label)}, InteractiveResponseMessage: &waE2E.InteractiveResponseMessage_NativeFlowResponseMessage_{NativeFlowResponseMessage: &waE2E.InteractiveResponseMessage_NativeFlowResponseMessage{Name: proto.String(name), ParamsJSON: proto.String(string(params)), Version: proto.Int32(3)}}, ContextInfo: ctx}}, nil
+		return &waE2E.Message{InteractiveResponseMessage: &waE2E.InteractiveResponseMessage{Body: &waE2E.InteractiveResponseMessage_Body{Text: proto.String(a.Label), Format: waE2E.InteractiveResponseMessage_Body_EXTENSIONS_1.Enum()}, InteractiveResponseMessage: &waE2E.InteractiveResponseMessage_NativeFlowResponseMessage_{NativeFlowResponseMessage: &waE2E.InteractiveResponseMessage_NativeFlowResponseMessage{Name: proto.String(name), ParamsJSON: proto.String(string(params)), Version: proto.Int32(3)}}, ContextInfo: ctx}}, nil
 	}
 	return nil, fmt.Errorf("unsupported business reply")
 }
 
 func businessHTML(b *BusinessMessage) string {
-	return markdown.MarkdownLinesToHTML(strings.TrimSpace(b.Title)) + b.Body + markdown.MarkdownLinesToHTML(b.Footer)
+	var parts []string
+	if title := strings.TrimSpace(b.Title); title != "" {
+		parts = append(parts, markdown.MarkdownLinesToHTML(title))
+	}
+	if b.Body != "" {
+		parts = append(parts, b.Body)
+	}
+	if footer := strings.TrimSpace(b.Footer); footer != "" {
+		parts = append(parts, markdown.MarkdownLinesToHTML(footer))
+	}
+	return strings.Join(parts, "")
 }
 
 // businessMedia exposes media headers to the existing download/cache pipeline.
@@ -258,6 +286,9 @@ func businessMedia(msg *waE2E.Message) *waE2E.Message {
 		return &waE2E.Message{ImageMessage: m.GetImageMessage(), VideoMessage: m.GetVideoMessage(), DocumentMessage: m.GetDocumentMessage()}
 	}
 	if t := msg.GetTemplateMessage(); t != nil {
+		if interactive := t.GetInteractiveMessageTemplate(); interactive != nil {
+			return businessMedia(&waE2E.Message{InteractiveMessage: interactive})
+		}
 		m := t.GetHydratedTemplate()
 		if m == nil {
 			m = t.GetHydratedFourRowTemplate()

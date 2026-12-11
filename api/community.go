@@ -197,14 +197,17 @@ func (a *Api) GetCommunityDetails(jidStr string) (CommunityDetails, error) {
 	}
 
 	joined := make(map[string]bool)
-	if joinedGroups, err := a.waClient.GetJoinedGroups(a.ctx); err == nil {
-		for _, g := range joinedGroups {
-			joined[g.JID.String()] = true
-		}
-	} else if a.cw != nil {
+	if a.cw != nil {
 		if cached, cacheErr := a.cw.FetchGroups(); cacheErr == nil {
 			for _, g := range cached {
 				joined[g.JID] = true
+			}
+		}
+	}
+	if len(joined) == 0 {
+		if joinedGroups, err := a.waClient.GetJoinedGroups(a.ctx); err == nil {
+			for _, g := range joinedGroups {
+				joined[g.JID.String()] = true
 			}
 		}
 	}

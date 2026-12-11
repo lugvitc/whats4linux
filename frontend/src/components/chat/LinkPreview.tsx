@@ -75,8 +75,13 @@ export function LinkPreview({
   const hasImageArea = !!(preview.thumbnail || preview.has_poster)
 
   let domain = ""
+  let safeURL = ""
   try {
-    domain = new URL(preview.url).hostname.replace(/^www\./, "")
+    const url = new URL(preview.url)
+    if ((url.protocol === "http:" || url.protocol === "https:") && url.hostname) {
+      safeURL = url.href
+      domain = url.hostname.replace(/^www\./, "")
+    }
   } catch {
     /* ignore malformed URL */
   }
@@ -84,16 +89,16 @@ export function LinkPreview({
   return (
     <div
       role="button"
-      tabIndex={preview.url ? 0 : -1}
-      onClick={() => preview.url && BrowserOpenURL(preview.url)}
+      tabIndex={safeURL ? 0 : -1}
+      onClick={() => safeURL && BrowserOpenURL(safeURL)}
       onKeyDown={event => {
-        if (preview.url && (event.key === "Enter" || event.key === " ")) {
+        if (safeURL && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault()
-          BrowserOpenURL(preview.url)
+          BrowserOpenURL(safeURL)
         }
       }}
       aria-label={preview.title ? `Open link preview: ${preview.title}` : `Open ${domain}`}
-      aria-disabled={!preview.url}
+      aria-disabled={!safeURL}
       className="link-preview-card mt-2 block w-full min-w-0 overflow-hidden rounded-xl border border-black/10 bg-black/[0.045] text-left transition-colors hover:bg-black/[0.075] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00a884] dark:border-white/10 dark:bg-black/20 dark:hover:bg-black/30"
     >
       {/* Fixed height: an unconstrained image resizes the card (and the row)

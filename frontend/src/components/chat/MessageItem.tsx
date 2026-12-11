@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from "rea
 import { store } from "../../../wailsjs/go/models"
 import {
   DownloadImageToFile,
+  DownloadMediaToFile,
   GetCachedAvatar,
   SendReaction,
   SetMessagePinned,
@@ -151,6 +152,7 @@ export function MessageItem({
   const [showReactionPicker, setShowReactionPicker] = useState(false)
   const [showReactionDetails, setShowReactionDetails] = useState(false)
   const [textExpanded, setTextExpanded] = useState(false)
+  const [downloadError, setDownloadError] = useState("")
   const reactionPillRef = useRef<HTMLDivElement>(null)
   const reactionPickerRef = useRef<HTMLDivElement>(null)
   // Derived directly from the message; no state/effect needed (a state+effect
@@ -166,7 +168,14 @@ export function MessageItem({
   const handleImageDownload = async () => {
     try {
       await DownloadImageToFile(message.Info.ID)
-    } catch (e) {}
+    } catch (e) { setDownloadError(String(e)) }
+  }
+
+  const handleMediaDownload = async () => {
+    try {
+      setDownloadError("")
+      await DownloadMediaToFile(message.Info.ID)
+    } catch (e) { setDownloadError(String(e)) }
   }
 
   const handleReply = () => {
@@ -305,15 +314,17 @@ export function MessageItem({
             />
           )}
           {content?.documentMessage && (
-            <button type="button" onClick={handleImageDownload} className="underline py-2">
+            <button type="button" onClick={handleMediaDownload} className="underline py-2">
               Download {content.documentMessage.fileName || "document"}
             </button>
           )}
+          {downloadError && <div role="alert" className="text-xs text-red-500">{downloadError}</div>}
           <BusinessCard
             card={message.business}
             chatId={chatId}
             messageId={message.Info.ID}
             fromMe={message.Info.IsFromMe}
+            canReply={Boolean(canReply)}
           />
           <div className="mt-2 flex justify-end">{timeMeta(false)}</div>
         </div>
@@ -596,7 +607,6 @@ export function MessageItem({
                 <div className="truncate text-xs font-semibold" style={{ color: senderColor }}>
                   {senderName}
                 </div>
-                <div className="text-xs opacity-60">Community admin</div>
               </div>
             </div>
           )}

@@ -240,7 +240,7 @@ export function ChatInfo({
                   <div
                     className="text-gray-900 dark:text-dark-text text-md break-words whitespace-pre-wrap message-text-content"
                     dangerouslySetInnerHTML={{
-                      __html: groupInfo.group_topic_html || groupInfo.group_topic,
+                      __html: groupInfo.group_topic_html || "",
                     }}
                   />
                   <p className="text-xs text-gray-500 dark:text-dark-muted mt-2">

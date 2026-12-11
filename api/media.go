@@ -463,6 +463,47 @@ func getFileExtension(mime string) string {
 	}
 }
 
+// DownloadMediaToFile saves a message's media, including business-card documents.
+func (a *Api) DownloadMediaToFile(messageID string) error {
+	if a.messageStore == nil || a.waClient == nil {
+		return fmt.Errorf("media is not ready")
+	}
+	msg, err := a.messageStore.GetMessageWithMediaByID(messageID)
+	if err != nil || msg == nil || msg.Media == nil {
+		return fmt.Errorf("message has no downloadable media")
+	}
+	data, err := a.waClient.Download(a.ctx, msg.Media)
+	if err != nil {
+		return fmt.Errorf("failed to download media: %w", err)
+	}
+	mime := msg.Media.GetMimetype()
+	if mime == "" {
+		mime = "application/octet-stream"
+	}
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	downloadsDir := filepath.Join(homeDir, "Downloads")
+	fileName := safeDownloadName(messageID, mime, msg.Media.GetFileName())
+	filePath := filepath.Join(downloadsDir, fileName)
+	if _, err := os.Stat(filePath); err == nil {
+		filePath, err = runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+			DefaultDirectory: downloadsDir,
+			DefaultFilename:  fileName,
+			Title:            "File already exists. Save as...",
+		})
+		if err != nil || filePath == "" {
+			return err
+		}
+	}
+	if err := os.WriteFile(filePath, data, 0644); err != nil {
+		return err
+	}
+	beeep.Notify("whats4linux", "Downloaded: "+filePath, "")
+	return nil
+}
+
 // DownloadImageToFile writes a cached (or freshly downloaded) image to ~/Downloads.
 func (a *Api) DownloadImageToFile(messageID string) error {
 	data, mime, err := a.fetchImageBytes(messageID)

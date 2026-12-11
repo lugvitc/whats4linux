@@ -81,13 +81,20 @@ func (a *Api) GetGroupInfo(jidStr string) (Group, error) {
 	var participants []GroupParticipant
 	canSend := !GroupInfo.GroupAnnounce.IsAnnounce
 	self := a.waClient.Store.GetJID().ToNonAD()
+	selfLID := a.waClient.Store.GetLID().ToNonAD()
 	for _, p := range GroupInfo.Participants {
-		if a.isSelfGroupParticipant(p.JID, self) && p.IsAdmin {
+		if (p.JID.ToNonAD() == self || p.JID.ToNonAD() == selfLID || p.PhoneNumber.ToNonAD() == self || p.LID.ToNonAD() == selfLID) && p.IsAdmin {
 			canSend = true
 		}
-		contact, err := a.GetContact(p.JID)
+		lookupJID := p.JID
+		if !p.PhoneNumber.IsEmpty() {
+			lookupJID = p.PhoneNumber
+		}
+		contact, err := a.GetContact(lookupJID)
 		if err != nil {
-			contact = &Contact{JID: p.JID.String(), PushName: p.JID.User}
+			contact = &Contact{JID: p.JID.String(), PushName: p.DisplayName}
+		} else if contact.PushName == "" {
+			contact.PushName = p.DisplayName
 		}
 
 		participants = append(participants, GroupParticipant{
@@ -95,9 +102,13 @@ func (a *Api) GetGroupInfo(jidStr string) (Group, error) {
 			IsAdmin: p.IsAdmin,
 		})
 	}
-	owner, err := a.GetContact(GroupInfo.OwnerJID)
-	if err != nil {
-		owner = &Contact{JID: GroupInfo.OwnerJID.String(), PushName: GroupInfo.OwnerJID.User}
+	owner := &Contact{}
+	if !GroupInfo.OwnerJID.IsEmpty() {
+		if found, err := a.GetContact(GroupInfo.OwnerJID); err == nil {
+			owner = found
+		} else {
+			owner.JID = GroupInfo.OwnerJID.String()
+		}
 	}
 	return Group{
 		GroupName:               GroupInfo.GroupName.Name,
@@ -105,7 +116,7 @@ func (a *Api) GetGroupInfo(jidStr string) (Group, error) {
 		GroupTopicHTML:          markdown.MarkdownLinesToHTML(GroupInfo.GroupTopic.Topic),
 		IsGroupLock:             GroupInfo.GroupLocked.IsLocked,
 		IsGroupAnnounce:         GroupInfo.GroupAnnounce.IsAnnounce,
-		IsCommunityAnnouncement: GroupInfo.IsDefaultSubGroup,
+		IsCommunityAnnouncement: GroupInfo.IsDefaultSubGroup && GroupInfo.GroupAnnounce.IsAnnounce,
 		CanSend:                 canSend,
 		GroupOwner:              *owner,
 		GroupCreatedAt:          GroupInfo.GroupCreated,

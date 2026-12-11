@@ -71,7 +71,7 @@ export function ChatDetail({
     pollResultsFor,
     setPollResultsFor,
   } = useUIStore()
-  const { chatsById } = useChatStore()
+  const { chatsById, selectedChat } = useChatStore()
 
   const chatMessages = messages[chatId] || []
   const [inputText, setInputText] = useState("")
@@ -109,13 +109,13 @@ export function ChatDetail({
   const easeShowRef = useRef(getEase("DropDown", "open"))
   const easeHideRef = useRef(getEase("DropDown", "close"))
 
-  const currentChat = chatsById.get(chatId)
-  const chatType = currentChat?.type || "contact"
+  const currentChat = chatsById.get(chatId) || (selectedChat?.id === chatId ? selectedChat : undefined)
+  const chatType = currentChat?.type || (chatId.endsWith("@g.us") ? "group" : "contact")
   const [chatSubtitle, setChatSubtitle] = useState("")
   const [announcement, setAnnouncement] = useState(
     initialAnnouncement || currentChat?.isDefaultSubGroup || false,
   )
-  const [canSend, setCanSend] = useState(true)
+  const [canSend, setCanSend] = useState(!initialAnnouncement)
   const [pinnedMessages, setPinnedMessages] = useState<store.PinnedMessage[]>([])
   // Which pinned message the banner jumps to next (cycles like WhatsApp).
   const pinnedCycleRef = useRef(0)
@@ -144,7 +144,7 @@ export function ChatDetail({
   useEffect(() => {
     setChatSubtitle("")
     setAnnouncement(initialAnnouncement || currentChat?.isDefaultSubGroup || false)
-    setCanSend(true)
+    setCanSend(!(initialAnnouncement || currentChat?.isDefaultSubGroup))
     const loadMentionableContacts = async () => {
       if (chatType === "group") {
         try {
@@ -176,6 +176,7 @@ export function ChatDetail({
           }
         } catch (error) {
           console.error("Failed to fetch group info:", error)
+          if (initialAnnouncement || currentChat?.isDefaultSubGroup) setCanSend(false)
           setMentionableContacts([])
         }
       } else {
@@ -822,7 +823,7 @@ export function ChatDetail({
             />
           </div>
         </div>
-        {announcement && !canSend ? (
+        {!canSend ? (
           <div className="py-4 text-center text-sm text-gray-500 dark:text-gray-400 bg-light-secondary dark:bg-dark-bg">
             Only community admins can send messages
           </div>

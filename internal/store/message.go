@@ -582,7 +582,7 @@ func (ms *MessageStore) ProcessMessageEvent(ctx context.Context, sd store.LIDSto
 			return ""
 		}
 
-		err := ms.UpdateMessageContent(targetID, newContent, parsedHTML)
+		err := ms.UpdateMessageContent(targetID, msg.Info.Chat.String(), msg.Info.Sender.String(), newContent, parsedHTML)
 		if err != nil {
 			log.Println("Failed to update edited message:", err)
 			return ""
@@ -856,7 +856,7 @@ func (ms *MessageStore) InsertMessage(info *types.MessageInfo, msg *waE2E.Messag
 }
 
 // UpdateMessageContent updates an existing message's content
-func (ms *MessageStore) UpdateMessageContent(messageID string, content *waE2E.Message, parsedHTML string) error {
+func (ms *MessageStore) UpdateMessageContent(messageID, chatJID, senderJID string, content *waE2E.Message, parsedHTML string) error {
 
 	var (
 		text, fileName string
@@ -886,21 +886,24 @@ func (ms *MessageStore) UpdateMessageContent(messageID string, content *waE2E.Me
 	}
 
 	return ms.runSync(func(tx *sql.Tx) error {
-		_, err := tx.Stmt(ms.stmtUpdateMessage).Exec(
+		result, err := tx.Stmt(ms.stmtUpdateMessage).Exec(
 			text,
 			messageID,
+			chatJID,
+			senderJID,
 		)
 		if err != nil {
 			return err
 		}
-		// An edit replacing a business card must not leave its old actions visible.
-		if _, err := tx.Exec("DELETE FROM business_messages WHERE message_id=?", messageID); err != nil {
-			return err
+		if affected, err := result.RowsAffected(); err != nil || affected == 0 {
+			return sql.ErrNoRows
 		}
 		if len(raw) > 0 {
-			if _, err := tx.Exec("INSERT INTO business_messages(message_id,chat_jid,payload) SELECT message_id,chat_jid,? FROM messages WHERE message_id=?", raw, messageID); err != nil {
+			if _, err := tx.Exec("UPDATE business_messages SET payload=? WHERE message_id=? AND chat_jid=?", raw, messageID, chatJID); err != nil {
 				return err
 			}
+		} else if _, err := tx.Exec("DELETE FROM business_messages WHERE message_id=? AND chat_jid=?", messageID, chatJID); err != nil {
+			return err
 		}
 		// no media to process
 		if emc == nil {

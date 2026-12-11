@@ -72,17 +72,30 @@ export function CommunityInfo({
         setError(true)
       }
     }, 5000)
-    const accept = (value: api.CommunityDetails) => {
-      if (cancelled) return
+    let networkDone = false
+    const requestedAvatars = new Set<string>()
+    const avatarURLs = new Map<string, string>()
+    const accept = (value: api.CommunityDetails, isNetwork = false) => {
+      if (cancelled || (!isNetwork && networkDone)) return
+      if (isNetwork) networkDone = true
       hasData = true
       setLoading(false)
       setError(false)
-      setDetails(value)
+      setDetails(api.CommunityDetails.createFrom({
+        ...value,
+        avatar_url: avatarURLs.get(communityJid) || value.avatar_url,
+        announcement: value.announcement ? {
+          ...value.announcement,
+          avatar_url: avatarURLs.get(value.announcement.jid) || value.announcement.avatar_url,
+        } : undefined,
+        groups: value.groups.map(g => ({ ...g, avatar_url: avatarURLs.get(g.jid) || g.avatar_url })),
+      }))
       const targets = [
         communityJid,
         value.announcement?.jid,
         ...value.groups.map(g => g.jid),
-      ].filter((jid): jid is string => !!jid)
+      ].filter((jid): jid is string => !!jid && !requestedAvatars.has(jid))
+      targets.forEach(jid => requestedAvatars.add(jid))
       let next = 0
       const load = async () => {
         while (next < targets.length && !cancelled) {
@@ -90,9 +103,10 @@ export function CommunityInfo({
           try {
             const url = await GetCachedAvatar(jid, false)
             if (!url || cancelled) continue
+			avatarURLs.set(jid, url)
             setDetails(current =>
               current
-                ? {
+                ? api.CommunityDetails.createFrom({
                     ...current,
                     avatar_url: jid === communityJid ? url : current.avatar_url,
                     announcement:
@@ -102,7 +116,7 @@ export function CommunityInfo({
                     groups: current.groups.map(g =>
                       g.jid === jid ? { ...g, avatar_url: url } : g,
                     ),
-                  }
+                  })
                 : current,
             )
           } catch {
@@ -113,10 +127,10 @@ export function CommunityInfo({
       void Promise.all(Array.from({ length: Math.min(4, targets.length) }, () => load()))
     }
     void GetCachedCommunityDetails(communityJid)
-      .then(accept)
+      .then(value => accept(value))
       .catch(() => {})
     void GetCommunityDetails(communityJid)
-      .then(accept)
+      .then(value => accept(value, true))
       .catch(() => {
         if (!cancelled && !hasData) {
           setLoading(false)

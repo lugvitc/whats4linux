@@ -32,17 +32,17 @@ func TestBusinessPersistenceReplyAndRevoke(t *testing.T) {
 	if len(page) != 1 || page[0].Business == nil {
 		t.Fatal("card lost during pagination")
 	}
-	reply, err := ms.BuildBusinessReply(chat.String(), info.ID, 0)
+	reply, err := ms.BuildBusinessReply(chat.String(), info.ID, 0, "plan-42")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if reply.GetListResponseMessage().GetSingleSelectReply().GetSelectedRowID() != "plan-42" || reply.GetListResponseMessage().GetContextInfo().GetStanzaID() != info.ID {
 		t.Fatal("reply lost original option ID or context")
 	}
-	if _, err := ms.BuildBusinessReply("other@s.whatsapp.net", info.ID, 0); err == nil {
+	if _, err := ms.BuildBusinessReply("other@s.whatsapp.net", info.ID, 0, "plan-42"); err == nil {
 		t.Fatal("accepted wrong chat")
 	}
-	if _, err := ms.BuildBusinessReply(chat.String(), info.ID, 7); err == nil {
+	if _, err := ms.BuildBusinessReply(chat.String(), info.ID, 7, "plan-42"); err == nil {
 		t.Fatal("accepted missing option")
 	}
 	if err := ms.MarkMessageDeleted(info.ID); err != nil {
@@ -55,7 +55,7 @@ func TestBusinessPersistenceReplyAndRevoke(t *testing.T) {
 	if got.Business != nil {
 		t.Fatal("revoked card remains visible")
 	}
-	if _, err := ms.BuildBusinessReply(chat.String(), info.ID, 0); err == nil {
+	if _, err := ms.BuildBusinessReply(chat.String(), info.ID, 0, "plan-42"); err == nil {
 		t.Fatal("replied to revoked card")
 	}
 }
@@ -97,7 +97,7 @@ func TestBusinessMediaAndNativeReply(t *testing.T) {
 	if got.Content.ImageMessage == nil || got.Content.ImageMessage.Width != 640 {
 		t.Fatal("business image header lost")
 	}
-	reply, err := ms.BuildBusinessReply(chat.String(), info.ID, 0)
+	reply, err := ms.BuildBusinessReply(chat.String(), info.ID, 0, "annual")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestBusinessMediaAndNativeReply(t *testing.T) {
 	if flow.GetName() != "single_select" || !strings.Contains(flow.GetParamsJSON(), `"id":"annual"`) {
 		t.Fatalf("wrong native response: %v", flow)
 	}
-	if err := ms.UpdateMessageContent(info.ID, &waE2E.Message{Conversation: proto.String("Updated")}, "<p>Updated</p>"); err != nil {
+	if err := ms.UpdateMessageContent(info.ID, chat.String(), chat.String(), &waE2E.Message{Conversation: proto.String("Updated")}, "<p>Updated</p>"); err != nil {
 		t.Fatal(err)
 	}
 	got, err = ms.GetDecodedMessage(chat.String(), info.ID)
@@ -114,5 +114,31 @@ func TestBusinessMediaAndNativeReply(t *testing.T) {
 	}
 	if got.Business != nil {
 		t.Fatal("edit retained obsolete actions")
+	}
+}
+
+func TestBusinessEditRequiresOriginalChatAndSender(t *testing.T) {
+	ms := newTestMessageStore(t)
+	chat := types.NewJID("12345", types.DefaultUserServer)
+	sender := types.NewJID("67890", types.DefaultUserServer)
+	info := &types.MessageInfo{ID: "victim-msg", Timestamp: time.Now(), MessageSource: types.MessageSource{Chat: chat, Sender: sender}}
+	if err := ms.InsertMessage(info, &waE2E.Message{Conversation: proto.String("Original")}, ""); err != nil {
+		t.Fatal(err)
+	}
+	card := &waE2E.Message{ButtonsMessage: &waE2E.ButtonsMessage{ContentText: proto.String("Confirm"), Buttons: []*waE2E.ButtonsMessage_Button{{ButtonID: proto.String("confirm"), Type: waE2E.ButtonsMessage_Button_RESPONSE.Enum(), ButtonText: &waE2E.ButtonsMessage_Button_ButtonText{DisplayText: proto.String("Confirm")}}}}}
+	for _, identity := range [][2]string{{"other@g.us", sender.String()}, {chat.String(), "attacker@s.whatsapp.net"}} {
+		if err := ms.UpdateMessageContent(info.ID, identity[0], identity[1], card, ""); err == nil {
+			t.Fatalf("edit accepted from %v", identity)
+		}
+	}
+	if err := ms.UpdateMessageContent(info.ID, chat.String(), sender.String(), card, ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ms.GetDecodedMessage(chat.String(), info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Business != nil {
+		t.Fatal("edit attached business actions to a plain message")
 	}
 }

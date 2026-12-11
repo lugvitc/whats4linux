@@ -27,17 +27,18 @@ import (
 )
 
 type MessageContent struct {
-	BusinessAction  int      `json:"businessAction,omitempty"`
-	Type            string   `json:"type"`
-	Text            string   `json:"text,omitempty"`
-	Base64Data      string   `json:"base64Data,omitempty"`
-	Mimetype        string   `json:"mimetype,omitempty"`
-	FileName        string   `json:"fileName,omitempty"`
-	QuotedMessageID string   `json:"quotedMessageId,omitempty"`
-	Mentions        []string `json:"mentions,omitempty"`
-	ClientTempID    string   `json:"clientTempId,omitempty"`
-	PollOptions     []string `json:"pollOptions,omitempty"`
-	SelectableCount int      `json:"selectableCount,omitempty"`
+	BusinessAction   int      `json:"businessAction,omitempty"`
+	BusinessActionID string   `json:"businessActionId,omitempty"`
+	Type             string   `json:"type"`
+	Text             string   `json:"text,omitempty"`
+	Base64Data       string   `json:"base64Data,omitempty"`
+	Mimetype         string   `json:"mimetype,omitempty"`
+	FileName         string   `json:"fileName,omitempty"`
+	QuotedMessageID  string   `json:"quotedMessageId,omitempty"`
+	Mentions         []string `json:"mentions,omitempty"`
+	ClientTempID     string   `json:"clientTempId,omitempty"`
+	PollOptions      []string `json:"pollOptions,omitempty"`
+	SelectableCount  int      `json:"selectableCount,omitempty"`
 }
 
 func (a *Api) processMessageText(msg *waE2E.Message) string {
@@ -46,7 +47,17 @@ func (a *Api) processMessageText(msg *waE2E.Message) string {
 	}
 	msg = store.UnwrapMessage(msg)
 	if business := store.DecodeBusinessMessage(msg); business != nil {
-		return markdown.MarkdownLinesToHTML(business.Title) + business.Body + markdown.MarkdownLinesToHTML(business.Footer)
+		var parts []string
+		if business.Title != "" {
+			parts = append(parts, markdown.MarkdownLinesToHTML(business.Title))
+		}
+		if business.Body != "" {
+			parts = append(parts, business.Body)
+		}
+		if business.Footer != "" {
+			parts = append(parts, markdown.MarkdownLinesToHTML(business.Footer))
+		}
+		return strings.Join(parts, "")
 	}
 	var text string
 	var mentionedJIDs []string
@@ -236,7 +247,7 @@ func (a *Api) SendReaction(chatJID, senderJID, messageID, emoji string) error {
 		}
 	}
 	reactionMsg := a.waClient.BuildReaction(chat, sender, messageID, emoji)
-	if _, err := a.waClient.SendMessage(a.ctx, chat, reactionMsg); err != nil {
+	if _, err := a.waClient.SendMessage(a.ctx, chat, reactionMsg, whatsmeow.SendRequestExtra{CheckPermissions: true}); err != nil {
 		return err
 	}
 	// Persist our own reaction locally so it survives a reload.
@@ -254,37 +265,19 @@ func (a *Api) SendMessage(chatJID string, content MessageContent) (string, error
 		return "", err
 	}
 
-	if a.cw != nil && parsedJID.Server == types.GroupServer {
-		if cached, err := a.cw.FetchGroup(parsedJID.String()); err == nil && cached.IsDefaultSub {
-			group, err := a.waClient.GetGroupInfo(a.ctx, parsedJID)
-			if err != nil {
-				return "", fmt.Errorf("cannot check announcement permissions: %w", err)
-			}
-			if group.GroupAnnounce.IsAnnounce {
-				self := a.waClient.Store.GetJID().ToNonAD()
-				allowed := false
-				for _, p := range group.Participants {
-					if a.isSelfGroupParticipant(p.JID, self) && p.IsAdmin {
-						allowed = true
-						break
-					}
-				}
-				if !allowed {
-					return "", fmt.Errorf("only community admins can send messages in announcements")
-				}
-			}
-		}
-	}
 	var msgContent *waE2E.Message
-	contextInfo, err := a.buildQuotedContext(parsedJID, content.QuotedMessageID)
-	if err != nil {
-		log.Println("Failed to build quoted context:", err)
-		return "", err
+	var contextInfo *waE2E.ContextInfo
+	if content.Type != "business_reply" {
+		contextInfo, err = a.buildQuotedContext(parsedJID, content.QuotedMessageID)
+		if err != nil {
+			log.Println("Failed to build quoted context:", err)
+			return "", err
+		}
 	}
 
 	switch content.Type {
 	case "business_reply":
-		msgContent, err = a.messageStore.BuildBusinessReply(parsedJID.String(), content.QuotedMessageID, content.BusinessAction)
+		msgContent, err = a.messageStore.BuildBusinessReply(parsedJID.String(), content.QuotedMessageID, content.BusinessAction, content.BusinessActionID)
 		if err != nil {
 			return "", err
 		}
@@ -539,7 +532,7 @@ func (a *Api) SendMessage(chatJID string, content MessageContent) (string, error
 
 	log.Printf("SendMessage Content: %+v\n", msgContent)
 
-	resp, err := a.waClient.SendMessage(a.ctx, parsedJID, msgContent)
+	resp, err := a.waClient.SendMessage(a.ctx, parsedJID, msgContent, whatsmeow.SendRequestExtra{CheckPermissions: true})
 	if err != nil {
 		log.Println("SendMessage error:", err)
 		return "", err
@@ -658,7 +651,7 @@ func (a *Api) SetMessagePinned(chatJID, senderJID, messageID string, fromMe, pin
 			MessageAddOnDurationInSecs: proto.Uint32(uint32(PinExpirySeconds)),
 		},
 	}
-	if _, err := a.waClient.SendMessage(a.ctx, chat, msg); err != nil {
+	if _, err := a.waClient.SendMessage(a.ctx, chat, msg, whatsmeow.SendRequestExtra{CheckPermissions: true}); err != nil {
 		return err
 	}
 
@@ -673,7 +666,7 @@ func (a *Api) SetMessagePinned(chatJID, senderJID, messageID string, fromMe, pin
 // sendAndStoreLocal sends a prebuilt message and records it locally so the
 // UI shows it immediately, mirroring SendMessage's echo path.
 func (a *Api) sendAndStoreLocal(chat types.JID, msgContent *waE2E.Message, preview string) (string, error) {
-	resp, err := a.waClient.SendMessage(a.ctx, chat, msgContent)
+	resp, err := a.waClient.SendMessage(a.ctx, chat, msgContent, whatsmeow.SendRequestExtra{CheckPermissions: true})
 	if err != nil {
 		return "", err
 	}
@@ -746,7 +739,7 @@ func (a *Api) SendPollVote(pollMessageID string, selectedOptions []string) error
 		return fmt.Errorf("failed to store vote locally: %w", err)
 	}
 	a.emitMessageUpdate(chat.String(), pollMessageID)
-	if _, err := a.waClient.SendMessage(a.ctx, chat, &waE2E.Message{PollUpdateMessage: voteMsg}); err != nil {
+	if _, err := a.waClient.SendMessage(a.ctx, chat, &waE2E.Message{PollUpdateMessage: voteMsg}, whatsmeow.SendRequestExtra{CheckPermissions: true}); err != nil {
 		a.messageStore.DeletePollVote(pollMessageID, ownJID)
 		a.emitMessageUpdate(chat.String(), pollMessageID)
 		return fmt.Errorf("failed to send poll vote: %w", err)

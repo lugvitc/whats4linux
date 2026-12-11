@@ -32,7 +32,7 @@ const (
 	UpdateMessage = `
 	UPDATE messages
 	SET text = ?, edited = TRUE
-	WHERE message_id = ?
+	WHERE message_id = ? AND chat_jid = ? AND sender_jid = ?
 	`
 
 	SelectMessageByID = `
@@ -49,7 +49,7 @@ const (
 	                      (COALESCE(lp.direct_path, '') <> '' AND length(COALESCE(lp.media_key, x'')) > 0)
 	            THEN 1 ELSE 0 END
 	FROM messages AS m
-	LEFT JOIN message_media AS mm ON mm.message_id = m.message_id
+	LEFT JOIN message_media AS mm ON mm.message_id = m.message_id AND m.has_media
 	LEFT JOIN link_previews AS lp ON lp.message_id = m.message_id
 	WHERE m.chat_jid = ? AND m.message_id = ?
 	LIMIT 1
@@ -76,14 +76,14 @@ const (
 	                      (COALESCE(lp.direct_path, '') <> '' AND length(COALESCE(lp.media_key, x'')) > 0)
 	            THEN 1 ELSE 0 END
 	FROM (
-		SELECT message_id, chat_jid, sender_jid, timestamp, is_from_me, text, reply_to_message_id, edited, forwarded
+		SELECT message_id, chat_jid, sender_jid, timestamp, is_from_me, text, has_media, reply_to_message_id, edited, forwarded
 		FROM messages
 		WHERE chat_jid = ?
 		  AND (timestamp < ? OR (timestamp = ? AND message_id < ?))
 		ORDER BY timestamp DESC, message_id DESC
 		LIMIT ?
 	) AS m 
-	LEFT JOIN message_media AS mm ON mm.message_id = m.message_id
+	LEFT JOIN message_media AS mm ON mm.message_id = m.message_id AND m.has_media
 	LEFT JOIN link_previews AS lp ON lp.message_id = m.message_id
 	ORDER BY m.timestamp ASC, m.message_id ASC
 	`
@@ -96,13 +96,13 @@ const (
 	                      (COALESCE(lp.direct_path, '') <> '' AND length(COALESCE(lp.media_key, x'')) > 0)
 	            THEN 1 ELSE 0 END
 	FROM (
-		SELECT message_id, chat_jid, sender_jid, timestamp, is_from_me, text, reply_to_message_id, edited, forwarded
+		SELECT message_id, chat_jid, sender_jid, timestamp, is_from_me, text, has_media, reply_to_message_id, edited, forwarded
 		FROM messages
 		WHERE chat_jid = ?
 		ORDER BY timestamp DESC, message_id DESC
 		LIMIT ?
 	) AS m
-	LEFT JOIN message_media AS mm ON mm.message_id = m.message_id
+	LEFT JOIN message_media AS mm ON mm.message_id = m.message_id AND m.has_media
 	LEFT JOIN link_previews AS lp ON lp.message_id = m.message_id
 	ORDER BY m.timestamp ASC, m.message_id ASC
 	`
@@ -113,7 +113,7 @@ const (
 	SELECT m.message_id, m.sender_jid, m.text, mm.type, mm.file_name,
 	       mm.width, mm.height, mm.gif_playback
 	FROM messages AS m
-	LEFT JOIN message_media AS mm ON mm.message_id = m.message_id
+	LEFT JOIN message_media AS mm ON mm.message_id = m.message_id AND m.has_media
 	WHERE m.message_id IN (
 	`
 
@@ -129,14 +129,14 @@ const (
 	SELECT m.message_id, m.chat_jid, m.sender_jid, m.timestamp, m.is_from_me, m.text, m.reply_to_message_id, m.edited, m.forwarded, mm.type, mm.file_name, mm.gif_playback
 	FROM (
 		SELECT 
-			message_id, chat_jid, sender_jid, timestamp, is_from_me, text, reply_to_message_id, edited, forwarded,
+			message_id, chat_jid, sender_jid, timestamp, is_from_me, text, has_media, reply_to_message_id, edited, forwarded,
 			ROW_NUMBER() OVER (
 				PARTITION BY chat_jid
 				ORDER BY timestamp DESC
 			) AS rn
 		FROM messages
 	) AS m
-	LEFT JOIN message_media AS mm ON mm.message_id = m.message_id
+	LEFT JOIN message_media AS mm ON mm.message_id = m.message_id AND m.has_media
 	WHERE rn = 1
 	  AND m.chat_jid NOT LIKE '%@newsletter'
 	  AND m.chat_jid NOT LIKE '%@broadcast'
@@ -148,14 +148,14 @@ const (
 	SELECT m.message_id, m.chat_jid, m.sender_jid, m.timestamp, m.is_from_me, m.text, m.reply_to_message_id, m.edited, m.forwarded, mm.type, mm.file_name, mm.gif_playback
 	FROM (
 		SELECT
-			message_id, chat_jid, sender_jid, timestamp, is_from_me, text, reply_to_message_id, edited, forwarded,
+			message_id, chat_jid, sender_jid, timestamp, is_from_me, text, has_media, reply_to_message_id, edited, forwarded,
 			ROW_NUMBER() OVER (
 				PARTITION BY chat_jid
 				ORDER BY timestamp DESC
 			) AS rn
 		FROM messages
 	) AS m
-	LEFT JOIN message_media AS mm ON mm.message_id = m.message_id
+	LEFT JOIN message_media AS mm ON mm.message_id = m.message_id AND m.has_media
 	WHERE rn = 1
 	  AND m.chat_jid LIKE '%@newsletter'
 	ORDER BY m.timestamp DESC;
