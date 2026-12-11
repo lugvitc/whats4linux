@@ -195,7 +195,7 @@ export function ChatInfo({
                       groupInfo.group_owner.push_name ||
                       groupInfo.group_owner.phno}
                     , on {new Date(groupInfo.group_created_at).toLocaleDateString()} at{" "}
-                    {new Date(groupInfo.group_created_at).toLocaleString("en-US", {
+                    {new Date(groupInfo.group_created_at).toLocaleTimeString(undefined, {
                       hour: "2-digit",
                       minute: "2-digit",
                     })}

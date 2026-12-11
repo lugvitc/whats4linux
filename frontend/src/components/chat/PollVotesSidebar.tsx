@@ -178,11 +178,13 @@ function formatVoteTime(ts: number): string {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const yesterday = new Date(today.getTime() - 86400000)
   const msgDay = new Date(d.getFullYear(), d.getMonth(), d.getDate())
-  const time24 = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
-  if (msgDay.getTime() === today.getTime()) return "Today at " + time24
-  if (msgDay.getTime() === yesterday.getTime()) return "Yesterday at " + time24
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+  if (msgDay.getTime() === today.getTime()) return "Today at " + time
+  if (msgDay.getTime() === yesterday.getTime()) return "Yesterday at " + time
   return (
-    d.toLocaleDateString([], { day: "numeric", month: "numeric", year: "numeric" }) + " " + time24
+    d.toLocaleDateString(undefined, { day: "numeric", month: "numeric", year: "numeric" }) +
+    " " +
+    time
   )
 }
 

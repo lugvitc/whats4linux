@@ -1,5 +1,6 @@
 import { GoBackIcon } from "../../assets/svgs/header_icons"
 import { InfoIcon } from "../../assets/svgs/chat_info_icons"
+import { SearchIcon } from "../../assets/svgs/chat_icons"
 
 interface ChatHeaderProps {
   chatName: string
@@ -8,6 +9,7 @@ interface ChatHeaderProps {
   onBack?: () => void
   onInfoClick?: () => void
   onCallClick?: () => void
+  onSearchClick?: () => void
 }
 
 const PhoneIcon = () => (
@@ -23,6 +25,7 @@ export function ChatHeader({
   onBack,
   onInfoClick,
   onCallClick,
+  onSearchClick,
 }: ChatHeaderProps) {
   return (
     <div className="flex items-center justify-between p-3 bg-light-secondary dark:bg-dark-bg border-b border-gray-300 dark:border-white/5">
@@ -54,6 +57,16 @@ export function ChatHeader({
       </div>
 
       <div className="flex items-center shrink-0">
+        {onSearchClick && (
+          <button
+            onClick={onSearchClick}
+            className="p-2 hover:bg-gray-200 dark:hover:bg-dark-tertiary rounded-full transition-colors text-gray-600 dark:text-gray-300"
+            aria-label="Search messages"
+            title="Search messages"
+          >
+            <SearchIcon />
+          </button>
+        )}
         {onCallClick && (
           <button
             onClick={onCallClick}
