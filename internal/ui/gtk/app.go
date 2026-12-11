@@ -238,7 +238,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 		cancel()
 		return nil, fmt.Errorf("css: %w", err)
 	}
-	u.theme = newTheme(opts.Theme, u.window)
+	u.theme = newTheme(opts.Theme, u.window, u.poster.post)
 
 	u.build()
 	u.theme.onChange = u.chatView.restyle // link colors follow the theme
@@ -542,5 +542,8 @@ func (u *ui) shutdown() {
 		u.toastTimer = 0
 	}
 	u.poster.shutdown()
+	if u.theme != nil {
+		u.theme.stop()
+	}
 	u.cancel()
 }

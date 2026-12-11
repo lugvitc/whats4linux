@@ -44,21 +44,35 @@ func resolveDark(mode string, scheme int) bool {
 	return scheme == schemeDark
 }
 
+// classTarget is the widget the dark class goes on (the window).
+type classTarget interface {
+	AddCSSClass(string)
+	RemoveCSSClass(string)
+}
+
 // theme tracks light/dark state for a window. Main-thread only.
 type theme struct {
 	mode     string // "system" | "light" | "dark"
 	dark     bool
-	window   *gtk.ApplicationWindow
+	window   classTarget
 	settings *gtk.Settings
-	// fallbackScheme is used when GTK lacks gtk-interface-color-scheme.
+	// fallbackScheme is used when GTK lacks gtk-interface-color-scheme:
+	// the settings portal's color-scheme, or gtk-application-prefer-dark-theme
+	// as read at startup when the portal is unavailable.
 	fallbackScheme int
 	hasScheme      bool // GTK >= 4.20 exposes gtk-interface-color-scheme
 	// onChange runs after the light/dark state flipped (not on the first
 	// apply): colors computed in Go (link spans) must be redone.
 	onChange func()
+	// stopPortal ends following the settings portal (GTK < 4.20 only).
+	stopPortal func()
 }
 
-func newTheme(mode string, window *gtk.ApplicationWindow) *theme {
+// newTheme applies mode to window. On GTK < 4.20, which does not follow the
+// desktop's dark-style preference itself, the XDG settings portal is read
+// and followed off the main thread; post must run its callback on the main
+// thread (nil: no portal, as in tests).
+func newTheme(mode string, window classTarget, post func(func())) *theme {
 	if mode == "" {
 		mode = "system"
 	}
@@ -79,7 +93,30 @@ func newTheme(mode string, window *gtk.ApplicationWindow) *theme {
 		})
 	}
 	t.apply()
+	if t.settings != nil && !t.hasScheme && post != nil {
+		t.stopPortal = followPortal(openColorSchemeSource, post, t.setSystemScheme)
+	}
 	return t
+}
+
+// setSystemScheme records the desktop's scheme from the settings portal
+// (GTK < 4.20) and re-applies when following the system.
+func (t *theme) setSystemScheme(scheme int) {
+	if t.hasScheme || scheme == t.fallbackScheme {
+		return
+	}
+	t.fallbackScheme = scheme
+	if t.mode == "system" {
+		t.apply()
+	}
+}
+
+// stop ends following the settings portal.
+func (t *theme) stop() {
+	if t.stopPortal != nil {
+		t.stopPortal()
+		t.stopPortal = nil
+	}
 }
 
 func (t *theme) hasProperty(name string) bool {
