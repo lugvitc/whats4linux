@@ -154,10 +154,7 @@ func (b *Backend) offline(err error) bool {
 	if errors.Is(err, ErrNotReady) || errors.Is(err, whatsmeow.ErrNotConnected) || errors.Is(err, whatsmeow.ErrNotLoggedIn) {
 		return true
 	}
-	if b.connected != nil {
-		return !b.connected()
-	}
-	return b.client == nil || !b.client.IsConnected()
+	return b.wa == nil || !b.wa.IsConnected()
 }
 
 // avatarBackoff is how long a JID whose fetch failed while online is not

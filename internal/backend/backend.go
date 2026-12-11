@@ -16,8 +16,6 @@ import (
 	"github.com/lugvitc/whats4linux/internal/voip"
 	"github.com/lugvitc/whats4linux/internal/wa"
 	_ "github.com/mattn/go-sqlite3" // sqlite driver for the whatsmeow session store
-	"go.mau.fi/whatsmeow"
-	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	waLog "go.mau.fi/whatsmeow/util/log"
@@ -56,7 +54,7 @@ type Backend struct {
 
 	store     *store.Store
 	container *sqlstore.Container
-	client    *whatsmeow.Client
+	wa        waClient      // the WhatsApp client (nil until opened)
 	lids      lidMapper     // test override of the client's LID store
 	contacts  contactSource // test override of the client's contact store
 	voip      *voip.Manager
@@ -67,18 +65,16 @@ type Backend struct {
 	handlerID uint32
 	hasClient bool
 
-	lifecycleMu   sync.Mutex // client handler registration, loginCancel, tray
-	loginMu       sync.Mutex // one Login at a time
-	loginCancel   context.CancelFunc
-	qrRunning     bool                                                                                                         // a QR flow is consuming its channel (lifecycleMu)
-	loginOverride loginClient                                                                                                  // test override of the client for Login
-	sendOverride  func(context.Context, types.JID, *waE2E.Message, whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) // test override of SendMessage
-	eventMu       sync.RWMutex                                                                                                 // held (read) while an event is handled; Close takes it to drain
-	taskMu        sync.Mutex
-	tasks         sync.WaitGroup
-	closing       bool
-	closeOnce     sync.Once
-	closeErr      error
+	lifecycleMu sync.Mutex // client handler registration, loginCancel, tray
+	loginMu     sync.Mutex // one Login at a time
+	loginCancel context.CancelFunc
+	qrRunning   bool         // a QR flow is consuming its channel (lifecycleMu)
+	eventMu     sync.RWMutex // held (read) while an event is handled; Close takes it to drain
+	taskMu      sync.Mutex
+	tasks       sync.WaitGroup
+	closing     bool
+	closeOnce   sync.Once
+	closeErr    error
 
 	windowFocused  atomic.Bool
 	activeMu       sync.RWMutex
@@ -104,7 +100,6 @@ type Backend struct {
 	avatarNone     map[string]bool      // checked: no avatar (until a picture change)
 	avatarFailed   map[string]time.Time // last failure while online (backoff)
 	now            func() time.Time     // clock (tests override)
-	connected      func() bool          // test override of client.IsConnected
 	avatarQueue    chan string
 	avatarOnce     sync.Once
 	avatarWG       sync.WaitGroup
@@ -158,10 +153,8 @@ func New(opts Options) (*Backend, error) {
 }
 
 func (b *Backend) open() error {
-	var err error
-	b.store, err = store.Open(b.paths.data, store.WithCacheDir(b.paths.cache))
-	if err != nil {
-		return fmt.Errorf("backend: open data store: %w", err)
+	if err := b.openStore(); err != nil {
+		return err
 	}
 	db, err := sql.Open("sqlite3", sessionDSN(b.paths.session))
 	if err != nil {
@@ -171,11 +164,11 @@ func (b *Backend) open() error {
 	if err := b.container.Upgrade(b.ctx); err != nil {
 		return fmt.Errorf("backend: upgrade session database: %w", err)
 	}
-	b.client, err = wa.NewClient(b.ctx, b.container, b.log.Sub("Client"))
+	client, err := wa.NewClient(b.ctx, b.container, b.log.Sub("Client"))
 	if err != nil {
 		return fmt.Errorf("backend: create client: %w", err)
 	}
-	b.voip = voip.Attach(b.client)
+	b.voip = voip.Attach(client)
 	b.voip.SetOnChange(b.emitCall)
 	b.voip.SetHistory(callHistory{s: b.store, log: b.log})
 	// Both databases are open in WAL mode now: tighten any -wal/-shm left
@@ -183,12 +176,50 @@ func (b *Backend) open() error {
 	if err := b.paths.securePrivateFiles(); err != nil {
 		return err
 	}
+	b.attach(waAdapter{client})
+	return nil
+}
+
+// openStore opens the data store (data.db and the cache directory).
+func (b *Backend) openStore() error {
+	var err error
+	b.store, err = store.Open(b.paths.data, store.WithCacheDir(b.paths.cache))
+	if err != nil {
+		return fmt.Errorf("backend: open data store: %w", err)
+	}
+	return nil
+}
+
+// attach installs the WhatsApp client: it primes the chat caches and
+// registers the event handler.
+func (b *Backend) attach(c waClient) {
+	b.wa = c
 	b.loadChatCaches()
 	b.lifecycleMu.Lock()
-	b.handlerID = b.client.AddEventHandler(b.handleEvent)
+	b.handlerID = c.AddEventHandler(b.handleEvent)
 	b.hasClient = true
 	b.lifecycleMu.Unlock()
-	return nil
+}
+
+// newBackendWithClient builds a Backend like New around a given client
+// (tests pass a fake). Only data.db is opened: the session database and
+// calls belong to the real client, so voip stays nil.
+func newBackendWithClient(opts Options, c waClient) (*Backend, error) {
+	p, err := resolvePaths(opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.ensureDirs(); err != nil {
+		return nil, err
+	}
+	b := newBare(p, opts.Log)
+	if err := b.openStore(); err != nil {
+		b.cancel()
+		b.pub.close()
+		return nil, errors.Join(err, b.closeResources())
+	}
+	b.attach(c)
+	return b, nil
 }
 
 // loadChatCaches primes the in-memory chat sets from the store.
@@ -248,7 +279,7 @@ func (b *Backend) Close() error {
 		b.taskMu.Unlock()
 
 		b.lifecycleMu.Lock()
-		client, loginCancel := b.client, b.loginCancel
+		client, loginCancel := b.wa, b.loginCancel
 		if b.voip != nil {
 			_ = b.voip.Hangup()
 		}
@@ -322,14 +353,14 @@ func (b *Backend) isActiveChat(chatID string) bool {
 }
 
 // loggedIn returns the client when it has a paired device.
-func (b *Backend) loggedIn() (*whatsmeow.Client, error) {
+func (b *Backend) loggedIn() (waClient, error) {
 	if b.isClosing() {
 		return nil, ErrClosed
 	}
-	if b.client == nil || b.client.Store == nil || b.client.Store.ID == nil {
+	if b.wa == nil || b.wa.DeviceStore() == nil || b.wa.DeviceStore().ID == nil {
 		return nil, ErrNotReady
 	}
-	return b.client, nil
+	return b.wa, nil
 }
 
 // lidMap is the LID store: whatsmeow only creates it once the device is
@@ -338,8 +369,8 @@ func (b *Backend) lidMap() lidMapper {
 	if b.lids != nil {
 		return b.lids
 	}
-	if b.client != nil && b.client.Store != nil && b.client.Store.LIDs != nil {
-		return b.client.Store.LIDs
+	if b.wa != nil && b.wa.DeviceStore() != nil && b.wa.DeviceStore().LIDs != nil {
+		return b.wa.DeviceStore().LIDs
 	}
 	return nil
 }
@@ -349,8 +380,8 @@ func (b *Backend) contactStore() contactSource {
 	if b.contacts != nil {
 		return b.contacts
 	}
-	if b.client != nil && b.client.Store != nil && b.client.Store.Contacts != nil {
-		return b.client.Store.Contacts
+	if b.wa != nil && b.wa.DeviceStore() != nil && b.wa.DeviceStore().Contacts != nil {
+		return b.wa.DeviceStore().Contacts
 	}
 	return nil
 }

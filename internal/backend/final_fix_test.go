@@ -192,8 +192,8 @@ func TestCloseCancelsConnect(t *testing.T) {
 		} else {
 			b, _ = newTestBackend(t)
 		}
-		fl := &fakeLogin{block: true, dialing: make(chan struct{})}
-		b.loginOverride = fl
+		fl := &fakeLogin{waClient: b.wa, block: true, dialing: make(chan struct{})}
+		b.wa = fl
 		loginErr := make(chan error, 1)
 		go func() { loginErr <- b.Login(context.Background()) }()
 		<-fl.dialing

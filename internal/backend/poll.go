@@ -26,7 +26,7 @@ import (
 // timestamp (the single clock used for every vote, ours included, so a
 // later vote always wins regardless of local clock skew).
 func (b *Backend) handlePollVote(v *events.Message, c converted) {
-	if b.client == nil {
+	if b.wa == nil {
 		return
 	}
 	chat, pollID := c.msg.ChatID, c.target
@@ -39,7 +39,7 @@ func (b *Backend) handlePollVote(v *events.Message, c converted) {
 		b.log.Debugf("vote for unknown poll %s/%s: %v", chat, pollID, err)
 		return
 	}
-	vote, err := b.client.DecryptPollVote(b.ctx, v)
+	vote, err := b.wa.DecryptPollVote(b.ctx, v)
 	if err != nil {
 		b.log.Warnf("decrypt poll vote %s: %v", pollID, err)
 		return
@@ -80,7 +80,7 @@ func (b *Backend) pollVoteSelfJID(sender types.JID) string {
 	if b.canon(sender).String() == own {
 		return own
 	}
-	if ownLID := b.client.Store.GetLID(); isLID(sender) && ownLID.User != "" && ownLID.User == sender.User {
+	if ownLID := b.wa.DeviceStore().GetLID(); isLID(sender) && ownLID.User != "" && ownLID.User == sender.User {
 		return own
 	}
 	return ""
@@ -135,16 +135,16 @@ func (b *Backend) SendPollVote(ctx context.Context, chatID, pollID string, selec
 // PN) as the modification sender. whatsmeow's BuildPollVote uses the PN for
 // non-LID poll creators, which LID-migrated devices fail to decrypt;
 // reactions (which work across devices) always use the LID.
-func (b *Backend) buildPollVoteLID(ctx context.Context, client *whatsmeow.Client, info *types.MessageInfo, optionNames []string) (*waE2E.PollUpdateMessage, error) {
+func (b *Backend) buildPollVoteLID(ctx context.Context, client waClient, info *types.MessageInfo, optionNames []string) (*waE2E.PollUpdateMessage, error) {
 	plaintext, err := proto.Marshal(&waE2E.PollVoteMessage{SelectedOptions: hashPollOptions(optionNames)})
 	if err != nil {
 		return nil, fmt.Errorf("marshal poll vote: %w", err)
 	}
-	ownID := client.Store.GetLID()
+	ownID := client.DeviceStore().GetLID()
 	if ownID.IsEmpty() {
-		ownID = client.Store.GetJID()
+		ownID = client.DeviceStore().GetJID()
 	}
-	baseEncKey, origSender, err := client.Store.MsgSecrets.GetMessageSecret(ctx, info.Chat, info.Sender, info.ID)
+	baseEncKey, origSender, err := client.DeviceStore().MsgSecrets.GetMessageSecret(ctx, info.Chat, info.Sender, info.ID)
 	if err != nil {
 		return nil, fmt.Errorf("poll message secret: %w", err)
 	}

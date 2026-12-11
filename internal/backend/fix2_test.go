@@ -38,11 +38,12 @@ func TestHistoryEditsAppliedOldestFirst(t *testing.T) {
 // A fetch that fails while online is not retried for avatarBackoff; an
 // offline failure keeps the retry after Connected.
 func TestAvatarBackoffAfterOnlineFailure(t *testing.T) {
-	b, _ := newTestBackend(t)
+	fk := newFakeWA()
+	fk.setConnected(true)
+	b, _ := newFakeBackend(t, fk)
 	ctx := context.Background()
 	now := t0
 	b.now = func() time.Time { return now }
-	b.connected = func() bool { return true }
 	var calls atomic.Int32
 	b.fetchAvatar = func(context.Context, string) (string, error) { calls.Add(1); return "", errors.New("cdn 500") }
 	for range 3 {
@@ -71,7 +72,7 @@ func TestAvatarBackoffAfterOnlineFailure(t *testing.T) {
 		t.Fatalf("picture change did not refetch: %d", calls.Load())
 	}
 	// Offline failures are not backed off but retried after Connected.
-	b.connected = func() bool { return false }
+	fk.setConnected(false)
 	b.fetchAvatar = func(context.Context, string) (string, error) { calls.Add(1); return "", errors.New("timeout") }
 	_, _ = b.AvatarPath(ctx, "off@s.whatsapp.net")
 	waitTasks(b)
