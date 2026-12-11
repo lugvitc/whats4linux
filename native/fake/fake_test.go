@@ -2,11 +2,13 @@ package fake
 
 import (
 	"context"
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -321,18 +323,40 @@ func TestFetchMessagesPaging(t *testing.T) {
 			t.Fatal("not oldest->newest")
 		}
 	}
-	total := len(first) + len(second)
-	cur = model.CursorOf(second[0])
+	// Page through the entire chat and verify contiguity and ordering.
+	var pages [][]model.Message
+	var cursor *model.Cursor
 	for {
-		p, err := b.FetchMessages(ctx, HugeChatID, 200, &cur)
+		p, err := b.FetchMessages(ctx, HugeChatID, 200, cursor)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(p) == 0 {
 			break
 		}
-		total += len(p)
-		cur = model.CursorOf(p[0])
+		for i := 1; i < len(p); i++ {
+			if !model.CursorOf(p[i-1]).Before(model.CursorOf(p[i])) {
+				t.Fatal("page not strictly oldest->newest")
+			}
+		}
+		if len(pages) > 0 && !model.CursorOf(p[len(p)-1]).Before(model.CursorOf(pages[len(pages)-1][0])) {
+			t.Fatal("pages overlap or are out of order")
+		}
+		pages = append(pages, p)
+		c := model.CursorOf(p[0])
+		cursor = &c
+	}
+	idSet := map[string]bool{}
+	for _, p := range pages {
+		for _, m := range p {
+			idSet[m.ID] = true
+		}
+	}
+	total := len(idSet)
+	for i := 0; i < 5000; i++ {
+		if id := fmt.Sprintf("huge-%05d", i); !idSet[id] {
+			t.Fatalf("missing %s (ids not contiguous)", id)
+		}
 	}
 	if total != 5000 {
 		t.Fatalf("total = %d, want 5000", total)
@@ -687,4 +711,28 @@ func TestSendKeepsMessagesOrderedWithEqualTimestamps(t *testing.T) {
 			t.Fatalf("unordered: %+v", page)
 		}
 	}
+}
+
+func TestConcurrentCloseStrict(t *testing.T) {
+	b := newTB(t, Options{IncomingEvery: time.Millisecond})
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = b.Close()
+			for {
+				select {
+				case _, ok := <-b.Events():
+					if !ok {
+						return
+					}
+				default:
+					t.Error("Close returned before Events channel was closed")
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

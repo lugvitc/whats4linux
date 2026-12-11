@@ -45,20 +45,21 @@ type Backend struct {
 	opts    Options
 	qrEvery time.Duration
 
-	mu       sync.Mutex
-	closed   bool
-	started  bool // login flow started
-	chats    map[string]*model.Chat
-	order    []string
-	msgs     map[string][]model.Message // sorted by (At, ID)
-	avatars  map[string]string
-	nextID   int
-	nextIn   int
-	rng      *rand.Rand
-	events   chan model.Event
-	done     chan struct{}
-	wg       sync.WaitGroup
-	loginSim bool
+	mu        sync.Mutex
+	closed    bool
+	started   bool // login flow started
+	chats     map[string]*model.Chat
+	order     []string
+	msgs      map[string][]model.Message // sorted by (At, ID)
+	avatars   map[string]string
+	nextID    int
+	nextIn    int
+	rng       *rand.Rand
+	events    chan model.Event
+	done      chan struct{}
+	wg        sync.WaitGroup
+	closeOnce sync.Once
+	loginSim  bool
 }
 
 var _ model.Backend = (*Backend)(nil)
@@ -116,7 +117,7 @@ func New(opts Options) (*Backend, error) {
 	return b, nil
 }
 
-// emitLocked sends ev without blocking; it drops the event if the buffer is
+// emitLocked never blocks: events are dropped when the buffer is full. It also drops the event if the buffer is
 // full or the backend is closed. Caller holds b.mu.
 func (b *Backend) emitLocked(ev model.Event) {
 	if b.closed {
@@ -131,18 +132,17 @@ func (b *Backend) emitLocked(ev model.Event) {
 // Events returns the asynchronous event stream; it is closed by Close.
 func (b *Backend) Events() <-chan model.Event { return b.events }
 
-// Close stops all goroutines and closes the Events channel. Idempotent.
+// Close stops all goroutines and closes the Events channel. Idempotent and
+// safe to call concurrently: every call returns only after the channel is closed.
 func (b *Backend) Close() error {
-	b.mu.Lock()
-	if b.closed {
+	b.closeOnce.Do(func() {
+		b.mu.Lock()
+		b.closed = true
+		close(b.done)
 		b.mu.Unlock()
-		return nil
-	}
-	b.closed = true
-	close(b.done)
-	b.mu.Unlock()
-	b.wg.Wait()
-	close(b.events)
+		b.wg.Wait()
+		close(b.events)
+	})
 	return nil
 }
 
