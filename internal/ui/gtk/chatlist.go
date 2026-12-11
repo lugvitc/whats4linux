@@ -1,7 +1,9 @@
 package gtkui
 
 import (
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
@@ -17,6 +19,10 @@ type chatList struct {
 	byID     map[string]model.Chat
 	query    string
 	selected string
+	archived bool // showing the archived list instead of the main one
+
+	ops   map[chatOp]*opChain // pending optimistic changes per chat and field
+	opSeq int
 
 	shown     []string              // IDs in the GTK model, in order
 	shownChat map[string]model.Chat // chat value each shown row was bound with
@@ -32,7 +38,7 @@ type listSplice struct {
 func (s listSplice) empty() bool { return s.removed == 0 && len(s.added) == 0 }
 
 func newChatList() *chatList {
-	return &chatList{byID: map[string]model.Chat{}, shownChat: map[string]model.Chat{}}
+	return &chatList{byID: map[string]model.Chat{}, shownChat: map[string]model.Chat{}, ops: map[chatOp]*opChain{}}
 }
 
 // set replaces all chats. The open (selected) chat keeps Unread at 0 even
@@ -75,6 +81,21 @@ func (l *chatList) apply(ev model.Event) bool {
 		l.replace(view.ApplyStatus(l.chats, ev.ChatID, ev.NewStatus))
 	case model.EventChatMuted:
 		l.replace(view.ApplyMuted(l.chats, ev.ChatID, ev.Muted))
+	case model.EventChatUpdate:
+		if ev.Chat == nil {
+			return false
+		}
+		c := *ev.Chat
+		if c.ID == "" {
+			c.ID = ev.ChatID
+		}
+		if c.ID == "" {
+			return false
+		}
+		if c.ID == l.selected {
+			c.Unread = 0 // the user is looking at it
+		}
+		l.replace(view.ApplyChatUpdate(l.chats, c))
 	default:
 		return false
 	}
@@ -105,14 +126,114 @@ func (l *chatList) selectChat(id string) (model.Chat, bool) {
 	return l.byID[id], true
 }
 
-// visible returns the IDs the list should show, in order. Archived chats
-// are hidden like in the React main list (useChatStore.ts useFilteredChatIds).
+// setArchivedView switches between the main and the archived list.
+func (l *chatList) setArchivedView(on bool) { l.archived = on }
+
+// archivedCount is the number of archived chats (the "Archived" entry).
+func (l *chatList) archivedCount() int { return view.ArchivedCount(l.chats) }
+
+// setPinned, setArchived and setMute apply an optimistic chat-menu change.
+func (l *chatList) setPinned(id string, pinned bool, at time.Time) {
+	l.replace(view.ApplyPinned(l.chats, id, pinned, at))
+}
+
+func (l *chatList) setArchived(id string, archived bool) {
+	l.replace(view.ApplyArchived(l.chats, id, archived))
+}
+
+func (l *chatList) setMute(id string, muted bool, until time.Time) {
+	l.replace(view.ApplyMuteUntil(l.chats, id, muted, until))
+}
+
+// chatField names the chat field an optimistic change touches.
+type chatField int
+
+const (
+	fieldPin chatField = iota
+	fieldArchive
+	fieldMute
+)
+
+type chatOp struct {
+	id    string
+	field chatField
+}
+
+// pendingOp is one optimistic change waiting for its backend call.
+type pendingOp struct {
+	seq    int
+	apply  func() // re-applies the change
+	failed bool
+	done   bool
+}
+
+// opChain is the run of overlapping changes of one chat field: restore
+// brings back the value from before the first of them.
+type opChain struct {
+	restore func()
+	ops     []*pendingOp
+}
+
+// beginOp applies an optimistic change of id's field (apply) and records
+// it; restore must bring back the current value. It returns the sequence
+// number for endOp.
+func (l *chatList) beginOp(id string, f chatField, apply, restore func()) int {
+	k := chatOp{id, f}
+	ch := l.ops[k]
+	if ch == nil {
+		ch = &opChain{restore: restore}
+		l.ops[k] = ch
+	}
+	l.opSeq++
+	ch.ops = append(ch.ops, &pendingOp{seq: l.opSeq, apply: apply})
+	apply()
+	return l.opSeq
+}
+
+// endOp records the outcome of change seq. After a failure the field shows
+// the newest change that has not failed, or the value from before the
+// chain when all failed. It reports whether the list changed.
+func (l *chatList) endOp(id string, f chatField, seq int, failed bool) bool {
+	k := chatOp{id, f}
+	ch := l.ops[k]
+	if ch == nil {
+		return false
+	}
+	idx := slices.IndexFunc(ch.ops, func(o *pendingOp) bool { return o.seq == seq })
+	if idx < 0 || ch.ops[idx].done {
+		return false
+	}
+	ch.ops[idx].done, ch.ops[idx].failed = true, failed
+	changed := false
+	if failed {
+		j := len(ch.ops) - 1
+		for j >= 0 && ch.ops[j].failed {
+			j--
+		}
+		switch {
+		case j < 0:
+			ch.restore()
+			changed = true
+		case j < len(ch.ops)-1:
+			ch.ops[j].apply()
+			changed = true
+		}
+	}
+	if !slices.ContainsFunc(ch.ops, func(o *pendingOp) bool { return !o.done }) {
+		delete(l.ops, k)
+	}
+	return changed
+}
+
+// visible returns the IDs the list should show, in order: the main list
+// hides archived chats, the archived view shows only them (React
+// useChatStore.ts useFilteredChatIds(showArchived)).
 func (l *chatList) visible() []string {
 	filtered := view.FilterChats(l.chats, l.query)
 	ids := make([]string, 0, len(filtered))
 	seen := make(map[string]struct{}, len(filtered))
 	for _, c := range filtered {
-		if c.Archived {
+		if c.Archived != l.archived {
 			continue
 		}
 		if _, dup := seen[c.ID]; dup {

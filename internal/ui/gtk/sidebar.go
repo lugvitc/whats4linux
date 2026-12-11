@@ -3,9 +3,11 @@ package gtkui
 import (
 	"context"
 	"log"
+	"strconv"
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -16,6 +18,16 @@ const (
 	headerAvatarSize = 32
 	headerIconSize   = 24
 	searchIconSize   = 20
+	archiveIconSize  = 20 // ChatScreen.tsx archived entry svg
+	backIconSize     = 24 // header_icons.tsx GoBackIcon
+)
+
+// Icons of the archived entry and header (copied from the React frontend).
+var (
+	// ChatScreen.tsx archived entry button.
+	iconArchive = iconDef{24, "M20.54 5.23 19.15 3.55A1.5 1.5 0 0 0 18 3H6a1.5 1.5 0 0 0-1.16.55L3.46 5.23A2 2 0 0 0 3 6.5V19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.5a2 2 0 0 0-.46-1.27ZM6.24 5h11.52l.81.97H5.44ZM5 19V8h14v11Zm8-5.5V11h-2v2.5H8.5L12 17l3.5-3.5Z"}
+	// header_icons.tsx GoBackIcon.
+	iconGoBack = iconDef{24, "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"}
 )
 
 // Placeholder copy for the search field and empty states.
@@ -23,6 +35,8 @@ const (
 	searchPlaceholder = "Search or start new chat" // ChatScreen.tsx SearchBar
 	emptyNoChats      = "No chats available. Start a conversation!"
 	emptyNoMatches    = "No chats match your search."
+	archivedTitle     = "Archived"
+	archivedBack      = "Back to chats"
 )
 
 // Sidebar is the chat list (ChatScreen.tsx: Header, SearchBar, ChatListItem).
@@ -41,6 +55,13 @@ type Sidebar struct {
 	empty  *gtk.Label
 	search *gtk.Text
 	self   *Avatar
+	menu   *chatMenu
+
+	selfJID, selfName string
+
+	archivedEntry  *gtk.Button // main list: opens the archived list
+	archivedCount  *gtk.Label
+	archivedHeader *gtk.Box // archived list: back button + title
 }
 
 // Body stack pages.
@@ -67,6 +88,7 @@ func NewSidebar(c *Context) *Sidebar {
 			s.Select(id)
 		}
 	})
+	s.view.AddController(newShortcuts("<Shift>F10|Menu", s.openMenuForFocused))
 
 	scroll := gtk.NewScrolledWindow()
 	scroll.AddCSSClass("chat-list-scroll")
@@ -90,9 +112,115 @@ func NewSidebar(c *Context) *Sidebar {
 	box.AddCSSClass("sidebar")
 	box.Append(s.newHeader())
 	box.Append(s.newSearchBar())
+	box.Append(s.newArchivedEntry())
+	box.Append(s.newArchivedHeader())
 	box.Append(s.body)
+	// Escape leaves the archived list (React ChatScreen.tsx); it only
+	// reaches the sidebar while focus is inside it.
+	box.AddController(newShortcuts("Escape", s.escape))
 	s.Root = box
+	s.menu = newChatMenu(s, box)
+	s.updateArchived()
 	return s
+}
+
+// newShortcuts is a bubble-phase shortcut controller running f for trigger
+// (gtk_shortcut_trigger_parse_string syntax); f reports whether it handled
+// the key.
+func newShortcuts(trigger string, f func() bool) *gtk.ShortcutController {
+	ctrl := gtk.NewShortcutController()
+	ctrl.AddShortcut(gtk.NewShortcut(
+		gtk.NewShortcutTriggerParseString(trigger),
+		gtk.NewCallbackAction(func(gtk.Widgetter, *glib.Variant) bool { return f() }),
+	))
+	return ctrl
+}
+
+// newArchivedEntry copies the ChatScreen.tsx "Archived" button shown above
+// the main list while archived chats exist.
+func (s *Sidebar) newArchivedEntry() gtk.Widgetter {
+	icon := newIcon(iconArchive, archiveIconSize, "archived-icon")
+	icon.SetSizeRequest(rowAvatarSize, -1)
+
+	title := gtk.NewLabel(archivedTitle)
+	title.AddCSSClass("archived-title")
+	title.SetXAlign(0)
+	title.SetHExpand(true)
+
+	s.archivedCount = gtk.NewLabel("")
+	s.archivedCount.AddCSSClass("archived-count")
+
+	row := gtk.NewBox(gtk.OrientationHorizontal, 16)
+	row.Append(icon)
+	row.Append(title)
+	row.Append(s.archivedCount)
+
+	s.archivedEntry = gtk.NewButton()
+	s.archivedEntry.AddCSSClass("archived-entry")
+	s.archivedEntry.SetChild(row)
+	s.archivedEntry.ConnectClicked(func() { s.ShowArchived(true) })
+	return s.archivedEntry
+}
+
+// newArchivedHeader copies the ChatScreen.tsx archived-view header: a back
+// button and the "Archived" title.
+func (s *Sidebar) newArchivedHeader() gtk.Widgetter {
+	back := gtk.NewButton()
+	back.AddCSSClass("archived-back")
+	back.SetTooltipText(archivedBack)
+	back.SetChild(newIcon(iconGoBack, backIconSize, ""))
+	back.ConnectClicked(func() { s.ShowArchived(false) })
+
+	title := gtk.NewLabel(archivedTitle)
+	title.AddCSSClass("archived-title")
+	title.SetXAlign(0)
+
+	s.archivedHeader = gtk.NewBox(gtk.OrientationHorizontal, 16)
+	s.archivedHeader.AddCSSClass("archived-header")
+	s.archivedHeader.Append(back)
+	s.archivedHeader.Append(title)
+	return s.archivedHeader
+}
+
+// escape leaves the archived list; it reports whether it did.
+func (s *Sidebar) escape() bool {
+	if !s.list.archived {
+		return false
+	}
+	s.ShowArchived(false)
+	return true
+}
+
+// ShowArchived switches between the main and the archived chat list.
+// Opening an empty archive is ignored.
+func (s *Sidebar) ShowArchived(on bool) {
+	if on && s.list.archivedCount() == 0 {
+		return
+	}
+	if s.list.archived == on {
+		return
+	}
+	s.menu.popover.Popdown()
+	s.list.setArchivedView(on)
+	s.refresh()
+	if len(s.list.shown) > 0 {
+		s.view.ScrollTo(0, gtk.ListScrollNone, nil)
+	}
+}
+
+// Archived reports whether the archived list is shown.
+func (s *Sidebar) Archived() bool { return s.list.archived }
+
+// updateArchived syncs the archived entry/header with the list state. The
+// archived list closes itself once its last chat is unarchived (React).
+func (s *Sidebar) updateArchived() {
+	n := s.list.archivedCount()
+	if s.list.archived && n == 0 {
+		s.list.setArchivedView(false)
+	}
+	s.archivedCount.SetText(strconv.Itoa(n))
+	s.archivedEntry.SetVisible(!s.list.archived && n > 0)
+	s.archivedHeader.SetVisible(s.list.archived)
 }
 
 // newHeader copies ChatScreen.tsx Header: title, new-chat and menu buttons,
@@ -174,6 +302,7 @@ func (s *Sidebar) loadSelf() {
 			return
 		}
 		c.Post(func() {
+			s.selfJID, s.selfName = p.JID, p.Name
 			s.self.Update(p.JID, p.Name)
 			w := gtk.BaseWidget(s.self.Root)
 			w.SetTooltipText(p.Name)
@@ -215,6 +344,14 @@ func (s *Sidebar) setupRow(obj *coreglib.Object) {
 	r := newChatRow(s.c)
 	item.SetChild(r.root)
 	s.rows[obj.Native()] = r
+	click := gtk.NewGestureClick()
+	click.SetButton(3) // right click opens the chat menu
+	click.ConnectPressed(func(_ int, x, y float64) {
+		if s.openMenuAt(r, x, y) {
+			click.SetState(gtk.EventSequenceClaimed)
+		}
+	})
+	r.root.AddController(click)
 }
 
 func (s *Sidebar) bindRow(obj *coreglib.Object) {
@@ -248,6 +385,7 @@ func (s *Sidebar) now() time.Time {
 
 // refresh pushes chatList changes into the GTK model.
 func (s *Sidebar) refresh() {
+	s.updateArchived()
 	sp := s.list.diff()
 	if !sp.empty() {
 		s.ids.Splice(uint(sp.pos), uint(sp.removed), sp.added)
@@ -256,7 +394,7 @@ func (s *Sidebar) refresh() {
 		s.body.SetVisibleChildName(sidebarList)
 		return
 	}
-	if s.list.query != "" && len(s.list.chats) > 0 {
+	if s.list.query != "" && (len(s.list.chats) > 0 || s.list.archived) {
 		s.empty.SetText(emptyNoMatches)
 	} else {
 		s.empty.SetText(emptyNoChats)
@@ -270,11 +408,28 @@ func (s *Sidebar) SetChats(chats []model.Chat) {
 	s.refresh()
 }
 
-// Apply updates the list for NewMessage, MessageStatus and ChatMuted events.
-// ChatListRefresh needs no work here: the shell reloads and calls SetChats.
+// Apply updates the list for NewMessage, MessageStatus, ChatMuted and
+// ChatUpdate events. ChatListRefresh needs no work here: the shell reloads
+// and calls SetChats.
 func (s *Sidebar) Apply(ev model.Event) {
 	if s.list.apply(ev) {
 		s.refresh()
+	}
+}
+
+// RefreshAvatar reloads every avatar showing jid (EventPictureUpdate): the
+// bound rows and the header's self avatar.
+func (s *Sidebar) RefreshAvatar(jid string) {
+	if jid == "" {
+		return
+	}
+	for _, r := range s.rows {
+		if r.avatarID == jid {
+			r.avatar.Update(jid, r.avatarName)
+		}
+	}
+	if jid == s.selfJID {
+		s.self.Update(jid, s.selfName)
 	}
 }
 
