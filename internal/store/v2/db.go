@@ -11,16 +11,54 @@ import (
 	"fmt"
 	"net/url"
 	"sync"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3" // registers the "sqlite3" driver
 )
 
 var (
-	// ErrNotFound reports a missing message.
+	// ErrNotFound reports a missing row (message, media, poll, call, ...).
 	ErrNotFound = errors.New("store: not found")
+	// ErrMessageNotFound reports a write to a message-scoped table for a
+	// message that is not stored (the foreign key would reject it). It wraps
+	// ErrNotFound; the backend may skip such events.
+	ErrMessageNotFound = fmt.Errorf("%w: message", ErrNotFound)
 	// ErrClosed reports a write attempted after Close.
 	ErrClosed = errors.New("store: closed")
+	// ErrNoCacheDir reports an image or avatar operation on a store opened
+	// without WithCacheDir.
+	ErrNoCacheDir = errors.New("store: no cache directory configured")
 )
+
+// DefaultImageCacheLimit is the image cache size cap used unless
+// WithImageCacheLimit overrides it (same as the old image cache).
+const DefaultImageCacheLimit int64 = 512 << 20
+
+// Option configures Open.
+type Option func(*Store) error
+
+// WithCacheDir sets the cache directory holding the images/ and avatars/
+// subdirectories (created on first use).
+func WithCacheDir(dir string) Option {
+	return func(s *Store) error {
+		if dir == "" {
+			return errors.New("store: empty cache directory")
+		}
+		s.cacheDir = dir
+		return nil
+	}
+}
+
+// WithImageCacheLimit sets the size cap SaveImage enforces periodically.
+func WithImageCacheLimit(maxBytes int64) Option {
+	return func(s *Store) error {
+		if maxBytes < 0 {
+			return fmt.Errorf("store: negative image cache limit %d", maxBytes)
+		}
+		s.imageLimit = maxBytes
+		return nil
+	}
+}
 
 type job struct {
 	fn  func(*sql.Tx) error
@@ -35,14 +73,26 @@ type Store struct {
 
 	mu     sync.RWMutex // guards closed; held for reading while queueing a job
 	closed bool
+
+	now        func() time.Time // clock; replaced in tests
+	cacheDir   string           // "" disables images and avatars
+	imageLimit int64
+	fileMu     sync.Mutex // serialises cache file writes, removals and eviction
+	lastEvict  time.Time  // guarded by fileMu
 }
 
 // Open opens (creating if needed) the database at path, applies the
 // connection pragmas (WAL, foreign_keys=ON, busy_timeout=5000) and creates
 // the schema.
-func Open(path string) (*Store, error) {
+func Open(path string, opts ...Option) (*Store, error) {
 	if path == "" {
 		return nil, errors.New("store: empty database path")
+	}
+	s := &Store{now: time.Now, imageLimit: DefaultImageCacheLimit}
+	for _, o := range opts {
+		if err := o(s); err != nil {
+			return nil, err
+		}
 	}
 	q := url.Values{}
 	q.Set("_journal_mode", "WAL")
@@ -58,7 +108,7 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("store: init %s: %w", path, err)
 	}
-	s := &Store{db: db, jobs: make(chan job), done: make(chan struct{})}
+	s.db, s.jobs, s.done = db, make(chan job), make(chan struct{})
 	go s.runWriter()
 	return s, nil
 }

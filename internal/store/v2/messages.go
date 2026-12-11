@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -31,6 +32,28 @@ func validKey(chatJID, id string) error {
 		return fmt.Errorf("store: empty chat JID or message ID (%q, %q)", chatJID, id)
 	}
 	return nil
+}
+
+// ErrInvalidEntity reports an entity whose Offset or Offset+Length falls
+// inside a multi-byte UTF-8 sequence of the text.
+var ErrInvalidEntity = errors.New("store: entity not on UTF-8 rune boundaries")
+
+// checkEntities rejects in-range entities that split a UTF-8 sequence.
+// Out-of-range entities are left for validEntities to drop.
+func checkEntities(text string, ents []model.Entity) error {
+	for i, e := range validEntities(text, ents) {
+		end := e.Offset + e.Length
+		if !runeStart(text, e.Offset) || !runeStart(text, end) {
+			return fmt.Errorf("%w: entity %d [%d,%d)", ErrInvalidEntity, i, e.Offset, end)
+		}
+	}
+	return nil
+}
+
+// runeStart reports whether byte offset i of s (0 <= i <= len(s)) begins a
+// rune or is the end of s.
+func runeStart(s string, i int) bool {
+	return i == len(s) || utf8.RuneStart(s[i])
 }
 
 // validEntities drops entities that do not lie inside text. Order is kept.
@@ -81,7 +104,12 @@ func replaceEntities(tx *sql.Tx, chatJID, id, text string, ents []model.Entity) 
 // SaveMessage inserts or replaces message m (keyed by chat and ID) and its
 // entities. Re-saving never downgrades the delivery status, and a message
 // already marked deleted stays deleted (its text and entities are not
-// restored). Entities outside the text are dropped.
+// restored). Entities outside the text are dropped; an entity that splits a
+// UTF-8 sequence fails the save with ErrInvalidEntity.
+//
+// A re-save overwrites text, entities and the edited flag with m's: the
+// backend must not re-save an already stored message from history sync, or
+// an edit received earlier is undone (use EditMessage for edits).
 func (s *Store) SaveMessage(m model.Message) error {
 	if err := validKey(m.ChatID, m.ID); err != nil {
 		return err
@@ -89,6 +117,9 @@ func (s *Store) SaveMessage(m model.Message) error {
 	text, ents := m.Text, m.Entities
 	if m.Deleted {
 		text, ents = "", nil
+	}
+	if err := checkEntities(text, ents); err != nil {
+		return err
 	}
 	var replyID, replySender any
 	if m.ReplyToID != "" {
@@ -132,9 +163,13 @@ func exists(tx *sql.Tx, chatJID, id string) (bool, error) {
 }
 
 // EditMessage replaces the text and entities of a message and marks it
-// edited. Edits of a deleted message are ignored. ErrNotFound if missing.
+// edited. Edits of a deleted message are ignored. ErrNotFound if missing,
+// ErrInvalidEntity if an entity splits a UTF-8 sequence.
 func (s *Store) EditMessage(chatJID, id, text string, ents []model.Entity) error {
 	if err := validKey(chatJID, id); err != nil {
+		return err
+	}
+	if err := checkEntities(text, ents); err != nil {
 		return err
 	}
 	return s.write(func(tx *sql.Tx) error {

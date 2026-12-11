@@ -1,0 +1,87 @@
+package store
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestCallHistory(t *testing.T) {
+	s := newTestStore(t)
+	t0 := time.Unix(1000, 0)
+	start := func(id, peer, chat string, at time.Time) {
+		t.Helper()
+		if err := s.CallStarted(id, peer, chat, "incoming", "ringing", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start("c1", "a@s", "a@s", t0)
+	start("c2", "b@s", "g@g.us", t0.Add(time.Minute))
+	start("c3", "a@s", "a@s", t0.Add(2*time.Minute))
+	if err := s.CallEnded("c1", "ended", "hangup", t0.Add(30*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := s.Calls("", 10)
+	if err != nil || len(all) != 3 || all[0].ID != "c3" || all[2].ID != "c1" {
+		t.Fatalf("Calls = %+v, %v", all, err)
+	}
+	want := Call{ID: "c1", PeerJID: "a@s", ChatJID: "a@s", Direction: "incoming", State: "ended",
+		Reason: "hangup", StartedAt: t0, EndedAt: t0.Add(30 * time.Second)}
+	if !reflect.DeepEqual(all[2], want) {
+		t.Fatalf("c1 = %+v\nwant %+v", all[2], want)
+	}
+	if !all[0].EndedAt.IsZero() || all[0].Reason != "" {
+		t.Fatalf("ongoing call = %+v", all[0])
+	}
+	chat, err := s.Calls("a@s", 10)
+	if err != nil || len(chat) != 2 || chat[0].ID != "c3" {
+		t.Fatalf("chat calls = %+v, %v", chat, err)
+	}
+	// Restarting a call ID resets it (old INSERT OR REPLACE semantics).
+	start("c1", "a@s", "a@s", t0.Add(time.Hour))
+	got, _ := s.Calls("", 1)
+	if len(got) != 1 || got[0].ID != "c1" || got[0].State != "ringing" || !got[0].EndedAt.IsZero() {
+		t.Fatalf("restarted = %+v", got)
+	}
+}
+
+func TestCallsLimit(t *testing.T) {
+	s := newTestStore(t)
+	for i := range maxPage + 5 {
+		if err := s.CallStarted(fmt.Sprint(i), "p", "c", "outgoing", "calling", time.Unix(int64(i), 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ limit, want int }{{0, 1}, {-5, 1}, {3, 3}, {10_000, maxPage}} {
+		got, err := s.Calls("", tc.limit)
+		if err != nil || len(got) != tc.want {
+			t.Fatalf("limit %d: %d, %v", tc.limit, len(got), err)
+		}
+	}
+}
+
+func TestCallErrors(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.CallEnded("nope", "ended", "", time.Now()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("CallEnded unknown: %v", err)
+	}
+	if err := s.CallStarted("", "p", "c", "in", "s", time.Now()); err == nil {
+		t.Fatal("empty id must fail")
+	}
+	if err := s.CallEnded("", "s", "", time.Now()); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("CallEnded empty id: %v", err)
+	}
+	mustExec(t, s, `DROP TABLE call_history`)
+	if err := s.CallStarted("x", "p", "c", "in", "s", time.Now()); err == nil {
+		t.Fatal("CallStarted must fail")
+	}
+	if err := s.CallEnded("x", "s", "", time.Now()); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("CallEnded: %v", err)
+	}
+	if _, err := s.Calls("", 1); err == nil {
+		t.Fatal("Calls must fail")
+	}
+}

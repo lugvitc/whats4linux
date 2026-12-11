@@ -1,0 +1,146 @@
+package store
+
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestRewriteSender(t *testing.T) {
+	s := newTestStore(t)
+	const (
+		g1    = "g1@g.us"
+		g2    = "g2@g.us"
+		other = "other@lid"
+	)
+	at := time.UnixMilli(1000)
+	save := func(chat, id, sender, replySender string) {
+		t.Helper()
+		m := msg(chat, id, 1, "x")
+		m.SenderID, m.ReplyToSender = sender, replySender
+		if replySender != "" {
+			m.ReplyToID = "q"
+		}
+		mustSave(t, s, m)
+	}
+	save(g1, "1", lid, "")
+	save(g1, "2", pn, lid)
+	save(g2, "3", lid, other)
+	save(g2, "4", other, "")
+
+	react := func(chat, id, sender, emoji string) {
+		t.Helper()
+		if err := s.AddReaction(chat, id, sender, emoji); err != nil {
+			t.Fatal(err)
+		}
+	}
+	react(g1, "1", lid, "👍") // only the LID reacted: rewritten
+	react(g1, "2", lid, "😂") // both reacted: PN row kept, LID row dropped
+	react(g1, "2", pn, "❤️")
+	react(g2, "3", other, "🔥") // untouched
+
+	vote := func(chat, id, sender, opt string) {
+		t.Helper()
+		if err := s.UpsertPollVote(chat, id, sender, []string{opt}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vote(g1, "1", lid, "lid-only")
+	vote(g1, "2", lid, "lid-dup")
+	vote(g1, "2", pn, "pn-dup")
+	vote(g2, "3", other, "other")
+
+	if err := s.ApplyMessagePin(g1, "1", lid, true, at, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplyMessagePin(g2, "4", other, true, at, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CallStarted("call1", lid, lid, "incoming", "ringing", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CallStarted("call2", other, g2, "incoming", "ringing", at); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.RewriteSender(lid, pn); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct{ chat, id, sender, reply string }{
+		{g1, "1", pn, ""}, {g1, "2", pn, pn}, {g2, "3", pn, other}, {g2, "4", other, ""},
+	} {
+		m, err := s.Message(tc.chat, tc.id)
+		if err != nil || m.SenderID != tc.sender || m.ReplyToSender != tc.reply {
+			t.Fatalf("message %s/%s = sender %q reply %q (%v); want %q %q", tc.chat, tc.id, m.SenderID, m.ReplyToSender, err, tc.sender, tc.reply)
+		}
+	}
+	if r, _ := s.Reactions(g1, "1"); !reflect.DeepEqual(r, []Reaction{{MessageID: "1", SenderJID: pn, Emoji: "👍"}}) {
+		t.Fatalf("reactions g1/1 = %+v", r)
+	}
+	if r, _ := s.Reactions(g1, "2"); !reflect.DeepEqual(r, []Reaction{{MessageID: "2", SenderJID: pn, Emoji: "❤️"}}) {
+		t.Fatalf("reactions g1/2 = %+v", r)
+	}
+	if r, _ := s.Reactions(g2, "3"); len(r) != 1 || r[0].SenderJID != other {
+		t.Fatalf("reactions g2/3 = %+v", r)
+	}
+	if v, _ := s.PollVotes(g1, "1"); len(v) != 1 || v[0].SenderJID != pn || v[0].Options[0] != "lid-only" {
+		t.Fatalf("votes g1/1 = %+v", v)
+	}
+	if v, _ := s.PollVotes(g1, "2"); len(v) != 1 || v[0].SenderJID != pn || v[0].Options[0] != "pn-dup" {
+		t.Fatalf("votes g1/2 (conflict keeps PN) = %+v", v)
+	}
+	if v, _ := s.PollVotes(g2, "3"); len(v) != 1 || v[0].SenderJID != other {
+		t.Fatalf("votes g2/3 = %+v", v)
+	}
+	if p, _ := s.PinnedMessages(g1); len(p) != 1 || p[0].SenderJID != pn {
+		t.Fatalf("pins g1 = %+v", p)
+	}
+	if p, _ := s.PinnedMessages(g2); len(p) != 1 || p[0].SenderJID != other {
+		t.Fatalf("pins g2 = %+v", p)
+	}
+	calls, _ := s.Calls("", 10)
+	for _, c := range calls {
+		switch c.ID {
+		case "call1":
+			if c.PeerJID != pn || c.ChatJID != pn {
+				t.Fatalf("call1 = %+v", c)
+			}
+		case "call2":
+			if c.PeerJID != other || c.ChatJID != g2 {
+				t.Fatalf("call2 = %+v", c)
+			}
+		}
+	}
+	if n := count(t, s, `SELECT COUNT(*) FROM pragma_foreign_key_check`); n != 0 {
+		t.Fatalf("foreign key violations: %d", n)
+	}
+	// Idempotent; same JID is a no-op.
+	if err := s.RewriteSender(lid, pn); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RewriteSender(pn, pn); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRewriteSenderValidationAndAtomicity(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.RewriteSender("", pn); err == nil {
+		t.Fatal("empty lid must fail")
+	}
+	if err := s.RewriteSender(lid, ""); err == nil {
+		t.Fatal("empty pn must fail")
+	}
+	m := msg("g@g.us", "1", 1, "x")
+	m.SenderID = lid
+	mustSave(t, s, m)
+	// A late statement fails: the earlier messages rewrite must roll back.
+	mustExec(t, s, `DROP TABLE call_history`)
+	if err := s.RewriteSender(lid, pn); err == nil {
+		t.Fatal("must fail")
+	}
+	if got, _ := s.Message("g@g.us", "1"); got.SenderID != lid {
+		t.Fatalf("not rolled back: sender = %s", got.SenderID)
+	}
+}
