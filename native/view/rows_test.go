@@ -115,6 +115,10 @@ func TestMergeOlder(t *testing.T) {
 	if older[0].Text != "" {
 		t.Error("aliasing")
 	}
+	rep := MergeOlder(cur, []model.Message{{ID: "1", Text: "first"}, {ID: "2"}, {ID: "1", Text: "second"}})
+	if !reflect.DeepEqual(ids(rep), []string{"1", "2", "3", "4"}) || rep[0].Text != "first" {
+		t.Errorf("repeat inside older: %v", rep)
+	}
 	if g := MergeOlder(nil, nil); g == nil || len(g) != 0 {
 		t.Errorf("nil,nil -> %v", g)
 	}
@@ -157,5 +161,28 @@ func TestAppendNewAndUpdateStatus(t *testing.T) {
 	}
 	if !reflect.DeepEqual(cur, orig) {
 		t.Fatal("UpdateStatus mutated input")
+	}
+}
+
+func TestBuildRowsBerlinDST(t *testing.T) {
+	berlin := mustLoc(t, "Europe/Berlin")
+	now := time.Date(2026, 3, 30, 12, 0, 0, 0, berlin)
+	msgs := []model.Message{
+		msg("1", "a", false, time.Date(2026, 3, 28, 23, 30, 0, 0, berlin)),
+		msg("2", "a", false, time.Date(2026, 3, 29, 0, 30, 0, 0, berlin)),
+		msg("3", "a", false, time.Date(2026, 3, 29, 23, 30, 0, 0, berlin)),
+		msg("4", "a", false, time.Date(2026, 3, 30, 0, 10, 0, 0, berlin)),
+	}
+	rows := BuildRows(msgs, now)
+	var keys []string
+	for _, r := range rows {
+		keys = append(keys, r.Key)
+	}
+	want := []string{"d_2026-03-28", "m_1", "d_2026-03-29", "m_2", "m_3", "d_2026-03-30", "m_4"}
+	if !reflect.DeepEqual(keys, want) {
+		t.Fatalf("got %v want %v", keys, want)
+	}
+	if rows[2].Label != "Yesterday" || rows[5].Label != "Today" {
+		t.Errorf("labels %q %q", rows[2].Label, rows[5].Label)
 	}
 }

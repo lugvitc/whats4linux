@@ -64,6 +64,7 @@ func MergeOlder(cur, older []model.Message) []model.Message {
 	out := make([]model.Message, 0, len(cur)+len(older))
 	for _, m := range older {
 		if _, dup := have[m.ID]; !dup {
+			have[m.ID] = struct{}{} // also dedupes repeats inside older (first wins)
 			out = append(out, m)
 		}
 	}

@@ -91,3 +91,31 @@ func TestSameDay(t *testing.T) {
 		t.Error("zone-normalised same day expected")
 	}
 }
+
+func TestSameDayBerlinDST(t *testing.T) {
+	berlin := mustLoc(t, "Europe/Berlin")
+	start := time.Date(2026, 3, 29, 0, 0, 0, 0, berlin) // 23-hour day
+	if !SameDay(start, time.Date(2026, 3, 29, 23, 59, 0, 0, berlin)) {
+		t.Error("end of 23h day should be same day")
+	}
+	if SameDay(start, time.Date(2026, 3, 30, 0, 0, 0, 0, berlin)) {
+		t.Error("next midnight is a different day")
+	}
+	if SameDay(start, start.Add(-time.Minute)) {
+		t.Error("previous day")
+	}
+	if SameDay(start, start.Add(23*time.Hour)) {
+		t.Error("start+23h is already Mar 30")
+	}
+}
+
+func TestDaySeparatorLabelStraddlesDST(t *testing.T) {
+	berlin := mustLoc(t, "Europe/Berlin")
+	now := time.Date(2026, 3, 31, 10, 0, 0, 0, berlin) // Tuesday
+	if got := DaySeparatorLabel(time.Date(2026, 3, 25, 12, 0, 0, 0, berlin), now); got != "Wednesday" {
+		t.Errorf("6 days ago across DST: %q", got)
+	}
+	if got := DaySeparatorLabel(time.Date(2026, 3, 24, 12, 0, 0, 0, berlin), now); got != "24/3/2026" {
+		t.Errorf("7 days ago across DST: %q", got)
+	}
+}

@@ -26,9 +26,19 @@ func TestAvatarColor(t *testing.T) {
 	if AvatarColor("", false) != "#E5CDB0" || AvatarColor("", true) != "#C4A882" {
 		t.Error("empty id -> index 0")
 	}
-	// Non-ASCII ids must not panic and must be deterministic.
-	if AvatarColor("çelik😀", false) != AvatarColor("çelik😀", false) {
-		t.Error("nondeterministic")
+	// Non-ASCII goldens from the TS implementation (charCodeAt & 0xff over UTF-16 units),
+	// including a surrogate pair (emoji).
+	for _, c := range []struct{ id, light, dark string }{
+		{"😀group@g.us", "#C9B8E8", "#9A88C4"},
+		{"şeyma@s.whatsapp.net", "#A8E0B8", "#6FB88A"},
+		{"Ünal Çelik@s.whatsapp.net", "#B8D4A8", "#88B078"},
+	} {
+		if got := AvatarColor(c.id, false); got != c.light {
+			t.Errorf("%s light: got %s want %s", c.id, got, c.light)
+		}
+		if got := AvatarColor(c.id, true); got != c.dark {
+			t.Errorf("%s dark: got %s want %s", c.id, got, c.dark)
+		}
 	}
 }
 
