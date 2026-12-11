@@ -14,12 +14,6 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.head_ref }}
 
-      - name: Run Prettier
-        uses: creyD/prettier_action@v4.6
-        with:
-          prettier_options: --write "frontend/src/**/*.{js,ts,jsx,tsx,vue,css,scss}"
-          commit_message: "chore: format frontend with prettier"
-
       - name: Setup Go
         uses: actions/setup-go@v5
         with:

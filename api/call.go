@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/lugvitc/whats4linux/internal/voip"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -109,7 +108,7 @@ func (a *Api) emitCall(info voip.Info) {
 	if a.ctx == nil {
 		return
 	}
-	runtime.EventsEmit(a.ctx, "wa:call", a.callInfoFrom(info))
+	a.emit("wa:call", a.callInfoFrom(info))
 }
 
 func (a *Api) PlaceCall(target string) error {

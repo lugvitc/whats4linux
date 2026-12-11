@@ -118,7 +118,7 @@ func TestParseFlags(t *testing.T) {
 }
 
 func TestRootAppHasGTKFlags(t *testing.T) {
-	app := GetApp(nil, BuildArgs{Version: "1", BuildType: "test"})
+	app := GetApp(BuildArgs{Version: "1", BuildType: "test"})
 	names := map[string]bool{}
 	for _, f := range app.Flags {
 		names[f.GetName()] = true
@@ -126,6 +126,41 @@ func TestRootAppHasGTKFlags(t *testing.T) {
 	for _, want := range []string{flagFake, flagTheme, flagCSSDev, flagScreenshot, flagSize, flagSelect, flagPage, flagIncoming, flagSeed} {
 		if !names[want] {
 			t.Errorf("root app lacks --%s", want)
+		}
+	}
+}
+
+// runRoot runs the root app in-process without letting urfave/cli exit the
+// test binary, and returns the action's error.
+func runRoot(t *testing.T, args ...string) error {
+	t.Helper()
+	app := GetApp(BuildArgs{Version: "1", BuildType: "test"})
+	app.Writer, app.ErrWriter = io.Discard, io.Discard
+	app.ExitErrHandler = func(*cli.Context, error) {}
+	return app.Run(append([]string{"t"}, args...))
+}
+
+func TestRootWithoutFakeIsNotWired(t *testing.T) {
+	err := runRoot(t)
+	var ec cli.ExitCoder
+	if !errors.As(err, &ec) || ec.ExitCode() != exitNotWired {
+		t.Fatalf("root without --fake = %v, want exit %d", err, exitNotWired)
+	}
+	if !strings.Contains(err.Error(), errNotWired) || !strings.HasPrefix(err.Error(), APP_NAME+": ") {
+		t.Fatalf("message %q, want %q prefixed with the app name", err.Error(), errNotWired)
+	}
+	// Valid non-fake flags still end at the not-wired exit.
+	if err := runRoot(t, "--theme", "dark", "--size", "900x600"); !errors.As(err, &ec) || ec.ExitCode() != exitNotWired {
+		t.Fatalf("root with flags = %v, want exit %d", err, exitNotWired)
+	}
+}
+
+func TestRootBadFlagIsUsageError(t *testing.T) {
+	for _, args := range [][]string{{"--theme", "blue"}, {"--size", "0x0"}, {"stray"}} {
+		err := runRoot(t, args...)
+		var ec cli.ExitCoder
+		if !errors.As(err, &ec) || ec.ExitCode() != exitUsage {
+			t.Errorf("root %v = %v, want exit %d", args, err, exitUsage)
 		}
 	}
 }
@@ -194,9 +229,6 @@ func TestScreenshotSmoke(t *testing.T) {
 	if testing.Short() {
 		t.Skip("short mode")
 	}
-	if _, err := os.Stat(filepath.Join("..", "frontend", "dist")); err != nil {
-		t.Skip("frontend/dist missing (needed by the root package's embed until Wails is removed)")
-	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "w4l")
 	build := exec.Command("go", "build", "-o", bin, "..")
@@ -232,6 +264,19 @@ func TestScreenshotSmoke(t *testing.T) {
 		}
 		if !strings.Contains(string(out), "invalid --theme") {
 			t.Fatalf("missing error message:\n%s", out)
+		}
+	})
+	t.Run("real-backend-not-wired", func(t *testing.T) {
+		cmd := exec.Command(bin)
+		var stdout, stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) || ee.ExitCode() != exitNotWired {
+			t.Fatalf("want exit %d, got %v\nstdout:%s\nstderr:%s", exitNotWired, err, stdout.String(), stderr.String())
+		}
+		if !strings.Contains(stderr.String(), errNotWired) {
+			t.Fatalf("stderr lacks %q:\n%s", errNotWired, stderr.String())
 		}
 	})
 	t.Run("unknown-scenario", func(t *testing.T) {
