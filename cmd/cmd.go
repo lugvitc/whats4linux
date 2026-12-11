@@ -58,6 +58,7 @@ func GetApp(assets fs.FS, bArgs BuildArgs) *cli.App {
 		CustomAppHelpTemplate:  HELP_TEMPL,
 		OnUsageError:           common.UsageErrorCallback,
 		Commands:               commands,
+		Flags:                  gtkFlags(),
 		Action:                 run(assets),
 		UseShortOptionHandling: true,
 		HideHelp:               true,
