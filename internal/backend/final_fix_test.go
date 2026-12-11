@@ -1,12 +1,15 @@
 package backend
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types/events"
+	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -53,5 +56,124 @@ func TestHistoryEditOfUnstoredTargetIsStored(t *testing.T) {
 	}
 	if c := mustChat(t, b, dm); c.Unread != 0 {
 		t.Fatalf("history edit counted unread: %d", c.Unread)
+	}
+}
+
+func modeOf(t *testing.T, p string) os.FileMode {
+	t.Helper()
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi.Mode().Perm()
+}
+
+// I3: a fresh install creates private dirs (0700) and databases (0600),
+// including the WAL companions SQLite creates next to them.
+func TestNewCreatesPrivateFiles(t *testing.T) {
+	dir := t.TempDir()
+	cfg, cache := filepath.Join(dir, "config"), filepath.Join(dir, "cache")
+	b, err := New(Options{ConfigDir: cfg, CacheDir: cache, Log: waLog.Noop})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Write something so the data database has a WAL.
+	if err := b.store.SaveMessage(model.Message{ChatID: dm, ID: "m", SenderID: dm, At: t0}); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{cfg, cache} {
+		if m := modeOf(t, d); m != 0o700 {
+			t.Errorf("%s mode %o, want 700", d, m)
+		}
+	}
+	checkDBs := func() {
+		t.Helper()
+		for _, db := range []string{"session.db", "data.db"} {
+			for _, suffix := range []string{"", "-wal", "-shm"} {
+				p := filepath.Join(cfg, db+suffix)
+				if _, err := os.Stat(p); err != nil {
+					if suffix == "" {
+						t.Errorf("%s missing", p)
+					}
+					continue
+				}
+				if m := modeOf(t, p); m != 0o600 {
+					t.Errorf("%s mode %o, want 600", p, m)
+				}
+			}
+		}
+	}
+	checkDBs()
+	if _, err := os.Stat(filepath.Join(cfg, "data.db-wal")); err != nil {
+		t.Errorf("data.db-wal not created: %v", err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	checkDBs()
+}
+
+// I3: broader modes left by an older version are tightened on open.
+func TestNewTightensExistingPermissions(t *testing.T) {
+	dir := t.TempDir()
+	cfg, cache := filepath.Join(dir, "config"), filepath.Join(dir, "cache")
+	for _, d := range []string{cfg, cache} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A previous run's databases, world-readable.
+	b, err := New(Options{ConfigDir: cfg, CacheDir: cache, Log: waLog.Noop})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"session.db", "data.db"} {
+		if err := os.Chmod(filepath.Join(cfg, f), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "data.db-shm"), nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(cfg, "data.db-shm"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{cfg, cache} {
+		if err := os.Chmod(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err = New(Options{ConfigDir: cfg, CacheDir: cache, Log: waLog.Noop})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	for _, d := range []string{cfg, cache} {
+		if m := modeOf(t, d); m != 0o700 {
+			t.Errorf("%s mode %o, want 700", d, m)
+		}
+	}
+	for _, f := range []string{"session.db", "data.db", "data.db-shm"} {
+		if m := modeOf(t, filepath.Join(cfg, f)); m != 0o600 {
+			t.Errorf("%s mode %o, want 600", f, m)
+		}
+	}
+}
+
+// I3: a config path that cannot be secured fails New.
+func TestNewFailsWhenDatabaseCannotBeCreated(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config")
+	if err := os.MkdirAll(filepath.Join(cfg, "data.db"), 0o700); err != nil { // a directory in the way
+		t.Fatal(err)
+	}
+	if _, err := New(Options{ConfigDir: cfg, CacheDir: filepath.Join(dir, "cache"), Log: waLog.Noop}); err == nil {
+		t.Fatal("New succeeded with a directory as data.db")
 	}
 }

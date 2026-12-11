@@ -4,8 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
+
+	"github.com/lugvitc/whats4linux/internal/misc"
 )
 
 // Files inside Options.ConfigDir owned by the backend.
@@ -42,11 +43,24 @@ func resolvePaths(opts Options) (paths, error) {
 	}, nil
 }
 
-// ensureDirs creates the config and cache directories (0700).
+// ensureDirs creates the config and cache directories (0700, tightened if
+// broader) and the two databases (0600; their -wal/-shm files are tightened
+// too, and SQLite creates new ones with the database's mode).
 func (p paths) ensureDirs() error {
 	for _, d := range []string{p.config, p.cache} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
+		if err := misc.EnsurePrivateDir(d); err != nil {
 			return fmt.Errorf("backend: create %s: %w", d, err)
+		}
+	}
+	return p.securePrivateFiles()
+}
+
+// securePrivateFiles creates or tightens session.db and data.db with their
+// SQLite companions to 0600.
+func (p paths) securePrivateFiles() error {
+	for _, f := range []string{p.session, p.data} {
+		if err := misc.EnsurePrivateFile(f); err != nil {
+			return fmt.Errorf("backend: secure %s: %w", f, err)
 		}
 	}
 	return nil

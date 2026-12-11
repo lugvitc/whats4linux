@@ -178,6 +178,11 @@ func (b *Backend) open() error {
 	b.voip = voip.Attach(b.client)
 	b.voip.SetOnChange(b.emitCall)
 	b.voip.SetHistory(callHistory{s: b.store, log: b.log})
+	// Both databases are open in WAL mode now: tighten any -wal/-shm left
+	// with a broader mode by an earlier run.
+	if err := b.paths.securePrivateFiles(); err != nil {
+		return err
+	}
 	b.loadChatCaches()
 	b.lifecycleMu.Lock()
 	b.handlerID = b.client.AddEventHandler(b.handleEvent)
