@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,8 +99,8 @@ func TestRunRealOpenError(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("code = %d", code)
 	}
-	if !strings.Contains(logs.String(), "legacy data cleanup") {
-		t.Fatalf("symlink refusal not logged:\n%s", logs.String())
+	if !strings.Contains(logs.String(), "[Main INFO] legacy data cleanup: backend: legacy path is a symlink") || strings.Contains(logs.String(), "WARN") {
+		t.Fatalf("symlink refusal not logged at INFO:\n%s", logs.String())
 	}
 	if _, err := openReal(dataDirs{config: filepath.Join(root, "c"), cache: filepath.Join(root, "k")}, newTextLogger(&logs, "Main", "INFO")); err == nil || !strings.Contains(err.Error(), "open backend: boom") {
 		t.Fatalf("openReal error = %v", err)
@@ -172,5 +173,33 @@ func TestTextLogger(t *testing.T) {
 	dbg.Debugf("x")
 	if !strings.Contains(b.String(), "[M DEBUG] x") {
 		t.Fatalf("got %q", b.String())
+	}
+}
+
+func TestLogCleanupErrors(t *testing.T) {
+	var b strings.Builder
+	log := newTextLogger(&b, "M", "INFO")
+	logCleanupErrors(log, nil)
+	if b.Len() != 0 {
+		t.Fatalf("nil error logged: %q", b.String())
+	}
+	sym := fmt.Errorf("%w: /x/app.db", backend.ErrSymlinkRefused)
+	logCleanupErrors(log, errors.Join(sym, errors.New("permission denied")))
+	logCleanupErrors(log, errors.New("single"))
+	want := []string{
+		"[M INFO] legacy data cleanup: backend: legacy path is a symlink; left alone: /x/app.db",
+		"[M WARN] legacy data cleanup: permission denied",
+		"[M WARN] legacy data cleanup: single",
+	}
+	for _, w := range want {
+		if !strings.Contains(b.String(), w) {
+			t.Errorf("missing %q in\n%s", w, b.String())
+		}
+	}
+	// A WARN-level logger hides the symlink notice.
+	b.Reset()
+	logCleanupErrors(newTextLogger(&b, "M", "WARN"), sym)
+	if b.Len() != 0 {
+		t.Fatalf("symlink notice shown at WARN level: %q", b.String())
 	}
 }

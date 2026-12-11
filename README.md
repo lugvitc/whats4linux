@@ -132,7 +132,9 @@ Data lives in `$XDG_CONFIG_HOME/whats4linux/` (`session.db`, `data.db`,
 `app_settings.json`, `settings.json`, `custom.css`) and the cache in
 `$XDG_CACHE_HOME/whats4linux/`. On its first start this version deletes the
 old app's `messages.db`, `session.wa` and `app.db` (and their `-wal`/`-shm`
-files), its image index and WebKit caches; your settings files are kept.
+files), its image index (`idxdb`), its WebKit caches and the cached images
+that the new database does not reference; your settings files are kept.
+Symlinks are never followed or removed.
 
 Useful flags:
 

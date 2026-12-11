@@ -169,9 +169,12 @@ func applyEntity(sp *AttrSpan, e model.Entity, text string) {
 }
 
 // RichText prepares a message text for display: a ``` block keeps the
-// newlines next to its fences in the plain text, so one leading and one
-// trailing newline inside each Pre entity are dropped (entities are shifted
-// to match), then PangoAttrs styles the result.
+// newlines next to its fences in the plain text. Inside each Pre entity one
+// leading newline is dropped when the block starts the text or a line, and
+// one trailing newline when the block ends the text or is followed by a
+// newline: those only repeat a line break that is already there. A newline
+// that separates the block from text on the same line ("foo ```\ncode```")
+// is kept. Entities are shifted to match, then PangoAttrs styles the result.
 func RichText(text string, ents []model.Entity) (string, []AttrSpan) {
 	ents = validEntities(text, ents)
 	drop := map[int]bool{}
@@ -180,10 +183,12 @@ func RichText(text string, ents []model.Entity) (string, []AttrSpan) {
 			continue
 		}
 		end := e.Offset + e.Length
-		if text[e.Offset] == '\n' {
+		lineStart := e.Offset == 0 || text[e.Offset-1] == '\n'
+		lineEnd := end == len(text) || text[end] == '\n'
+		if text[e.Offset] == '\n' && lineStart {
 			drop[e.Offset] = true
 		}
-		if end-1 > e.Offset && text[end-1] == '\n' {
+		if end-1 > e.Offset && text[end-1] == '\n' && lineEnd {
 			drop[end-1] = true
 		}
 	}

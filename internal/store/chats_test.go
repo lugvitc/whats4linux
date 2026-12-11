@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -270,10 +271,56 @@ func TestChatsLastEntities(t *testing.T) {
 	}
 	// Query errors surface.
 	s.db.Close()
-	if err := s.loadLastEntities(``, nil, []model.Chat{{ID: "a@s.whatsapp.net"}}); err == nil {
+	ctx := context.Background()
+	if err := loadLastEntities(ctx, s.db, ``, nil, []model.Chat{{ID: "a@s.whatsapp.net"}}); err == nil {
 		t.Fatal("closed db: no error")
 	}
-	if err := s.loadLastEntities(``, nil, nil); err != nil {
+	if err := loadLastEntities(ctx, s.db, ``, nil, nil); err != nil {
 		t.Fatalf("no chats: %v", err)
+	}
+	if _, err := s.Chats(); err == nil {
+		t.Fatal("closed db: Chats returned no error")
+	}
+}
+
+// TestChatsSnapshot: a message stored between the chat SELECT and the
+// entity SELECT must not mix the old last text with the new entities.
+func TestChatsSnapshot(t *testing.T) {
+	s := newTestStore(t)
+	old := msg("a@s.whatsapp.net", "A1", 10, "old bold")
+	old.Entities = []model.Entity{{Type: textfmt.Bold, Offset: 4, Length: 4}}
+	mustSave(t, s, old)
+	if err := s.TouchChat("a@s.whatsapp.net", "A1", time.Unix(10, 0), false); err != nil {
+		t.Fatal(err)
+	}
+	hooked := false
+	s.chatsReadHook = func() {
+		if hooked {
+			return
+		}
+		hooked = true
+		nw := msg("a@s.whatsapp.net", "A2", 20, "new italic text")
+		nw.Entities = []model.Entity{{Type: textfmt.Italic, Offset: 0, Length: 3}, {Type: textfmt.Strike, Offset: 4, Length: 6}}
+		mustSave(t, s, nw)
+		if err := s.TouchChat("a@s.whatsapp.net", "A2", time.Unix(20, 0), false); err != nil {
+			t.Error(err)
+		}
+	}
+	chats, err := s.Chats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hooked || len(chats) != 1 {
+		t.Fatalf("hooked=%v chats=%d", hooked, len(chats))
+	}
+	c := chats[0]
+	if c.LastMessage != "old bold" || len(c.LastEntities) != 1 || c.LastEntities[0] != old.Entities[0] {
+		t.Fatalf("inconsistent snapshot: %q %+v", c.LastMessage, c.LastEntities)
+	}
+	// The next read sees the new message with its own entities.
+	s.chatsReadHook = nil
+	c = chatByID(t, s, "a@s.whatsapp.net")
+	if c.LastMessage != "new italic text" || len(c.LastEntities) != 2 {
+		t.Fatalf("after write: %q %+v", c.LastMessage, c.LastEntities)
 	}
 }
