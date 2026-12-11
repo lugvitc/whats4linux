@@ -15,16 +15,20 @@ type _settings struct {
 
 var s _settings
 
-func init() {
+func init() { s.load(misc.ConfigDir) }
+
+// load reads <dir>/settings.json (a missing or invalid file is ignored),
+// then applies environment overrides.
+func (s *_settings) load(dir string) {
 	defer s.setupEnvVars()
 	b, err := os.ReadFile(
-		filepath.Join(misc.ConfigDir, "settings.json"),
+		filepath.Join(dir, "settings.json"),
 	)
 	if err != nil {
 		return
 	}
 	// fail silently
-	_ = json.Unmarshal(b, &s)
+	_ = json.Unmarshal(b, s)
 }
 
 func (s *_settings) GetDebug() bool {

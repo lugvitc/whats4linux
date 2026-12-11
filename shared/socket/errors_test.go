@@ -1,0 +1,205 @@
+package socket
+
+import (
+	"bufio"
+	"io"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// quietLog discards the package's log output for one test.
+func quietLog(t *testing.T) {
+	t.Helper()
+	prev := log.Writer()
+	log.SetOutput(io.Discard)
+	t.Cleanup(func() { log.SetOutput(prev) })
+}
+
+// listening starts ListenAndServe and waits for the socket file.
+func listening(t *testing.T, s *UnixSocket) chan error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- s.ListenAndServe() }()
+	deadline := time.Now().Add(time.Second)
+	for {
+		s.mu.Lock()
+		up := s.listener != nil
+		s.mu.Unlock()
+		if up {
+			return done
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("socket listener did not start")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestListenErrors(t *testing.T) {
+	original := UDSPath
+	t.Cleanup(func() { UDSPath = original })
+	// A socket path longer than sun_path cannot be bound.
+	UDSPath = filepath.Join(t.TempDir(), strings.Repeat("x", 120)+".sock")
+	s, _ := NewUnixSocket()
+	if err := s.ListenAndServe(); err == nil {
+		t.Fatal("over-long socket path bound")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	// A stale socket that cannot be removed.
+	dir := filepath.Join(t.TempDir(), "ro")
+	if err := os.MkdirAll(filepath.Join(dir, sockName, "child"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(dir, sockName), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, sockName), 0o700) })
+	UDSPath = filepath.Join(dir, sockName)
+	if err := s.ListenAndServe(); err == nil {
+		t.Fatal("unremovable stale socket ignored")
+	}
+}
+
+func TestCloseTwiceAndRemoveError(t *testing.T) {
+	useTestSocketPath(t)
+	s, _ := NewUnixSocket()
+	done := listening(t, s)
+	if os.Geteuid() != 0 {
+		dir := filepath.Dir(UDSPath)
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		if err := s.Close(); err == nil {
+			t.Fatal("socket file removal error swallowed")
+		}
+		_ = os.Chmod(dir, 0o700)
+	} else if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+}
+
+// Accept failing while the socket is not closed is logged and retried; the
+// loop ends once Close has been requested.
+func TestAcceptErrorIsRetried(t *testing.T) {
+	quietLog(t)
+	useTestSocketPath(t)
+	s, _ := NewUnixSocket()
+	done := listening(t, s)
+	s.mu.Lock()
+	l := s.listener
+	s.mu.Unlock()
+	_ = l.Close() // Accept now fails without Close having been called
+	time.Sleep(5 * time.Millisecond)
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("accept loop did not stop")
+	}
+	s.mu.Lock()
+	left := s.listener
+	s.mu.Unlock()
+	if left != nil {
+		t.Fatal("listener not cleared on return")
+	}
+}
+
+func TestClientDisconnectClearsConnection(t *testing.T) {
+	useTestSocketPath(t)
+	s, _ := NewUnixSocket()
+	got := make(chan string, 1)
+	s.SetCommandHandler(func(cmd string) (string, bool) { got <- cmd; return "", true })
+	done := listening(t, s)
+	c, err := net.Dial("unix", UDSPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Write([]byte("show\n")); err != nil {
+		t.Fatal(err)
+	}
+	<-got
+	_ = c.Close()
+	deadline := time.Now().Add(time.Second)
+	for {
+		s.mu.Lock()
+		conn := s.conn
+		s.mu.Unlock()
+		if conn == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("connection kept after the client left")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := s.SendCommand("x"); err == nil {
+		t.Fatal("send without a client succeeded")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+}
+
+func TestReplyAfterCloseIsLogged(t *testing.T) {
+	quietLog(t)
+	useTestSocketPath(t)
+	s, _ := NewUnixSocket()
+	handled := make(chan struct{})
+	s.SetCommandHandler(func(string) (string, bool) {
+		_ = s.Close() // the reply finds no connection
+		close(handled)
+		return "pong", true
+	})
+	done := listening(t, s)
+	c, err := net.Dial("unix", UDSPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Write([]byte("ping\n")); err != nil {
+		t.Fatal(err)
+	}
+	<-handled
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(time.Second))
+	if line, err := bufio.NewReader(c).ReadString('\n'); err == nil {
+		t.Fatalf("reply %q sent after close", line)
+	}
+}
+
+func TestSendCommandWriteError(t *testing.T) {
+	a, b := net.Pipe()
+	_ = b.Close()
+	s := &UnixSocket{conn: a}
+	if err := s.SendCommand("x"); err == nil {
+		t.Fatal("write to a closed peer succeeded")
+	}
+	s.mu.Lock()
+	conn := s.conn
+	s.mu.Unlock()
+	if conn != nil {
+		t.Fatal("broken connection kept")
+	}
+}

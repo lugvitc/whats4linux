@@ -12,7 +12,13 @@ import (
 
 func (c *_settings) setupEnvVars() {
 	_ = godotenv.Load()
-	val := reflect.ValueOf(c).Elem()
+	applyEnv(c)
+}
+
+// applyEnv sets the int, string and bool fields of the struct ptr points to
+// from environment variables named after them in UPPER_SNAKE_CASE.
+func applyEnv(ptr any) {
+	val := reflect.ValueOf(ptr).Elem()
 	for i := 0; i < val.NumField(); i++ {
 		name := toUpperSnakeCase(val.Type().Field(i).Name)
 
