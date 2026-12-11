@@ -65,6 +65,8 @@ type Backend struct {
 	presences []ChatPresence            // SetTyping calls
 	nextID    int
 	nextIn    int
+	unfocused bool   // the window lost focus (SetWindowFocused)
+	active    string // the open chat (SetActiveChat)
 	rng       *rand.Rand
 	events    chan model.Event
 	done      chan struct{}
@@ -502,6 +504,36 @@ func (b *Backend) incoming() {
 	chat.Unread++
 	cp := m
 	b.emitLocked(model.Event{Type: model.EventNewMessage, ChatID: chat.ID, Message: &cp})
+	if b.notifyLocked(chat) {
+		n := model.Notification{ChatID: chat.ID, MessageID: m.ID, Title: chat.Name, Body: m.Text}
+		if chat.Kind == model.ChatGroup {
+			n.Body = m.SenderName + ": " + m.Text
+		}
+		b.emitLocked(model.Event{Type: model.EventNotify, ChatID: chat.ID, Notification: &n})
+	}
+}
+
+// notifyLocked mirrors the real backend's rules for a simulated incoming
+// message: not archived, not muted, not on screen (focused window with the
+// chat open). Caller holds b.mu.
+func (b *Backend) notifyLocked(chat *model.Chat) bool {
+	muted := chat.Muted && (chat.MutedUntil.IsZero() || chat.MutedUntil.After(b.opts.Now()))
+	onScreen := !b.unfocused && b.active == chat.ID
+	return !chat.Archived && !muted && !onScreen
+}
+
+// SetWindowFocused records window focus for notification gating.
+func (b *Backend) SetWindowFocused(focused bool) {
+	b.mu.Lock()
+	b.unfocused = !focused
+	b.mu.Unlock()
+}
+
+// SetActiveChat records the open chat ("" = none) for notification gating.
+func (b *Backend) SetActiveChat(chatID string) {
+	b.mu.Lock()
+	b.active = chatID
+	b.mu.Unlock()
 }
 
 var groupSenderNames = []string{"Kiran", "Lena Fischer", "Sneha", "Arjun", "Zoya"}

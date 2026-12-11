@@ -2,6 +2,7 @@ package socket
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -92,28 +93,48 @@ func TestCloseTwiceAndRemoveError(t *testing.T) {
 	}
 }
 
-// Accept failing while the socket is not closed is logged and retried; the
-// loop ends once Close has been requested.
+// scriptedListener fails Accept with the queued errors, then net.ErrClosed.
+type scriptedListener struct {
+	net.Listener
+	errs   []error
+	before func(i int)
+	n      int
+}
+
+func (l *scriptedListener) Accept() (net.Conn, error) {
+	i := l.n
+	l.n++
+	if l.before != nil {
+		l.before(i)
+	}
+	if i < len(l.errs) {
+		return nil, l.errs[i]
+	}
+	return nil, net.ErrClosed
+}
+
+func (l *scriptedListener) Close() error { return nil }
+
+// A transient Accept error is logged and retried; the loop ends once Close
+// has been requested.
 func TestAcceptErrorIsRetried(t *testing.T) {
 	quietLog(t)
 	useTestSocketPath(t)
 	s, _ := NewUnixSocket()
-	done := listening(t, s)
-	s.mu.Lock()
-	l := s.listener
-	s.mu.Unlock()
-	_ = l.Close() // Accept now fails without Close having been called
-	time.Sleep(5 * time.Millisecond)
-	s.mu.Lock()
-	s.closed = true
-	s.mu.Unlock()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
+	l := &scriptedListener{errs: []error{errors.New("transient"), errors.New("closing")}}
+	l.before = func(i int) {
+		if i == 1 {
+			s.mu.Lock()
+			s.closed = true
+			s.mu.Unlock()
 		}
-	case <-time.After(time.Second):
-		t.Fatal("accept loop did not stop")
+	}
+	s.listener = l
+	if err := s.Serve(); err != nil {
+		t.Fatal(err)
+	}
+	if l.n != 2 {
+		t.Fatalf("accept called %d times", l.n)
 	}
 	s.mu.Lock()
 	left := s.listener

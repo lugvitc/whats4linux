@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gen2brain/beeep"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
 	"github.com/lugvitc/whats4linux/internal/store"
@@ -61,7 +60,7 @@ type Backend struct {
 	contacts   contactSource            // test override of the client's contact store
 	tray       traySocket
 	window     atomic.Pointer[func(model.WindowCommand)] // tray show/hide/quit handler (SetWindowHandler)
-	notify     func(title, body string) error
+	notify     func(model.Event)                         // delivers EventNotify (publish; tests record)
 
 	handlerID uint32
 	hasClient bool
@@ -129,9 +128,9 @@ func newBare(p paths, log waLog.Logger) *Backend {
 		avatarFetching: map[string]bool{}, avatarRetry: map[string]bool{}, avatarNone: map[string]bool{},
 		avatarFailed: map[string]time.Time{}, now: time.Now,
 		avatarQueue: make(chan string, avatarQueueSize),
-		notify:      func(title, body string) error { return beeep.Notify(title, body, "") },
 		sleep:       sleepCtx,
 	}
+	b.notify = func(ev model.Event) { b.publish(ev) }
 	b.newSession = b.openSession
 	b.ctx, b.cancel = context.WithCancel(context.Background())
 	b.windowFocused.Store(true)
@@ -376,7 +375,7 @@ func (b *Backend) closeResources() error {
 }
 
 // SetWindowFocused tells the backend whether the main window has focus;
-// desktop notifications are only raised while it does not.
+// messages in the open chat of a focused window do not notify.
 func (b *Backend) SetWindowFocused(focused bool) { b.windowFocused.Store(focused) }
 
 // SetActiveChat tells the backend which chat is open ("" = none). Incoming

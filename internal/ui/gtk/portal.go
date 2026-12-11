@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -136,8 +139,52 @@ type dbusPortal struct {
 	once sync.Once
 }
 
+// errNoSessionBus: no session bus is running (and none is started).
+var errNoSessionBus = errors.New("portal: no session bus")
+
+// sessionBusAddress finds the running session bus: $DBUS_SESSION_BUS_ADDRESS,
+// else $XDG_RUNTIME_DIR/bus. Unlike godbus's discovery it never falls back
+// to autolaunching one (dbus-launch would leave a stray bus daemon behind
+// on a system without a session bus), and refuses "autolaunch:" addresses.
+func sessionBusAddress(getenv func(string) string, exists func(string) bool) (string, error) {
+	if a := getenv("DBUS_SESSION_BUS_ADDRESS"); a != "" {
+		if strings.HasPrefix(a, "autolaunch:") {
+			return "", errNoSessionBus
+		}
+		return a, nil
+	}
+	if d := getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(d) {
+		if bus := filepath.Join(d, "bus"); exists(bus) {
+			return "unix:path=" + dbus.EscapeBusAddressValue(bus), nil
+		}
+	}
+	return "", errNoSessionBus
+}
+
+// dialSessionBus opens a private, authenticated connection to the running
+// session bus; it never starts one.
+func dialSessionBus() (*dbus.Conn, error) {
+	addr, err := sessionBusAddress(os.Getenv, fileExists)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := dbus.Dial(addr)
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.Auth(nil); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	if err := conn.Hello(); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
 func dialPortal() (colorSchemeSource, error) {
-	conn, err := dbus.ConnectSessionBus()
+	conn, err := dialSessionBus()
 	if err != nil {
 		return nil, err
 	}
@@ -160,22 +207,64 @@ func (p *dbusPortal) read() (uint32, error) {
 	return portalValue(v)
 }
 
+// nameOwner returns the unique bus name owning portalBus ("" if none).
+func (p *dbusPortal) nameOwner() string {
+	ctx, cancel := context.WithTimeout(context.Background(), portalTimeout)
+	defer cancel()
+	var owner string
+	if err := p.conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, portalBus).Store(&owner); err != nil {
+		return ""
+	}
+	return owner
+}
+
 func (p *dbusPortal) watch(fn func(uint32)) error {
-	if err := p.conn.AddMatchSignal(dbus.WithMatchObjectPath(portalPath),
+	if err := p.conn.AddMatchSignal(dbus.WithMatchSender(portalBus), dbus.WithMatchObjectPath(portalPath),
 		dbus.WithMatchInterface(portalSettings), dbus.WithMatchMember("SettingChanged")); err != nil {
+		return err
+	}
+	if err := p.conn.AddMatchSignal(dbus.WithMatchSender(dbusDaemon), dbus.WithMatchInterface(dbusDaemon),
+		dbus.WithMatchMember("NameOwnerChanged"), dbus.WithMatchArg(0, portalBus)); err != nil {
 		return err
 	}
 	ch := make(chan *dbus.Signal, 8)
 	p.conn.Signal(ch)
+	f := &portalFilter{owner: p.nameOwner()}
 	go func() {
 		// The channel is closed when the connection closes.
 		for sig := range ch {
-			if v, ok := settingChanged(sig); ok {
+			if v, ok := f.accept(sig); ok {
 				fn(v)
 			}
 		}
 	}()
 	return nil
+}
+
+// dbusDaemon is the bus daemon's name and interface.
+const dbusDaemon = "org.freedesktop.DBus"
+
+// portalFilter accepts SettingChanged only from the process that owns
+// portalBus, tracking the owner across portal restarts: any other client
+// on the bus can emit a signal with the same path and interface.
+type portalFilter struct{ owner string }
+
+func (f *portalFilter) accept(sig *dbus.Signal) (uint32, bool) {
+	if sig == nil {
+		return 0, false
+	}
+	if sig.Name == dbusDaemon+".NameOwnerChanged" {
+		if sig.Sender == dbusDaemon && len(sig.Body) == 3 {
+			if name, _ := sig.Body[0].(string); name == portalBus {
+				f.owner, _ = sig.Body[2].(string)
+			}
+		}
+		return 0, false
+	}
+	if f.owner == "" || sig.Sender != f.owner {
+		return 0, false
+	}
+	return settingChanged(sig)
 }
 
 // settingChanged extracts a color-scheme change from a SettingChanged

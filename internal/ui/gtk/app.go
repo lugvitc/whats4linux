@@ -123,6 +123,7 @@ func RunOpen(open func() (model.Backend, error), opts Options) int {
 		return 2
 	}
 
+	setupNotificationBackend()
 	app := gtk.NewApplication(AppID, appFlags(opts))
 	args := []string{os.Args[0]}
 	if appFlags(opts) != gio.ApplicationNonUnique {
@@ -208,7 +209,8 @@ type ui struct {
 	toastLabel *gtk.Label
 	toastBox   *gtk.Revealer
 	toastTimer coreglib.SourceHandle
-	focus      latest // SetWindowFocused calls
+	focus      latest          // SetWindowFocused calls
+	notified   map[string]bool // GNotification IDs this process sent
 
 	loadSeq     int  // ListChats generation; stale results are dropped
 	chatsLoaded bool // first ListChats finished (ok or error)
@@ -250,6 +252,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	u.theme.onChange = u.chatView.restyle // link colors follow the theme
 	u.installShortcuts()
 	u.installActions(app)
+	u.installNotificationActions(app)
 	u.trackFocus()
 
 	if opts.Screenshot != "" {
@@ -352,6 +355,7 @@ func (u *ui) build() {
 	u.chatView = NewChatView(u.c)
 	u.sidebar.OnSelect = func(chat model.Chat) {
 		chat.Unread = u.sidebar.selectedUnread // the chat view acknowledges these
+		u.withdrawNotification(chat.ID)
 		u.chatView.Open(chat)
 		u.content.SetVisibleChildName(contentChat)
 	}
@@ -579,6 +583,8 @@ func (u *ui) handle(ev model.Event) {
 		u.sidebar.Apply(ev)
 	case model.EventPictureUpdate:
 		u.sidebar.RefreshAvatar(ev.JID)
+	case model.EventNotify:
+		u.notify(ev.Notification)
 	case model.EventLoggedOut:
 		u.login.SetStatus(model.LoginLoggedOut)
 		u.banner.SetStatus(model.LoginLoggedOut)
@@ -624,6 +630,7 @@ func (u *ui) shutdown() {
 		coreglib.SourceRemove(u.toastTimer)
 		u.toastTimer = 0
 	}
+	u.withdrawAllNotifications()
 	u.poster.shutdown()
 	if u.theme != nil {
 		u.theme.stop()

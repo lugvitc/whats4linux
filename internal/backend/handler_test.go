@@ -52,8 +52,8 @@ func TestIncomingMessageStoredAndPublished(t *testing.T) {
 		t.Fatalf("chat %+v", c)
 	}
 	waitTasks(b)
-	if rec.count() != 0 {
-		t.Fatal("notified while the window is focused")
+	if rec.count() != 1 {
+		t.Fatal("focused window without this chat open did not notify")
 	}
 
 	// Duplicate delivery is ignored: no event, no second unread.
@@ -259,7 +259,7 @@ func TestNotifications(t *testing.T) {
 	b.SetWindowFocused(false)
 	b.handleEvent(msgEvent(dm, dm, "n1", false, t0, text("ping")))
 	waitTasks(b)
-	if rec.count() != 1 || rec.calls[0] != [2]string{"Pusher", "ping"} {
+	if rec.count() != 1 || rec.calls[0] != [2]string{"Five", "ping"} {
 		t.Fatalf("notifications %+v", rec.calls)
 	}
 	// Muted, archived, own, poll and channel messages stay quiet.
@@ -279,17 +279,14 @@ func TestNotifications(t *testing.T) {
 	if rec.count() != 1 {
 		t.Fatalf("unexpected notifications %+v", rec.calls)
 	}
-	// Notifier failures are logged, not fatal; an empty push name gets a title.
-	b.notify = func(title, body string) error {
-		if title != "New message" {
-			t.Errorf("title %q", title)
-		}
-		return os.ErrPermission
+	// The default sink publishes EventNotify with chat and message IDs.
+	b.notify = func(ev model.Event) { b.publish(ev) }
+	drain(b)
+	b.handleEvent(msgEvent(dm, dm, "n7", false, t0, text("x")))
+	if evs := ofType(drain(b), model.EventNotify); len(evs) != 1 || evs[0].ChatID != dm ||
+		evs[0].Notification == nil || evs[0].Notification.MessageID != "n7" || evs[0].Notification.ChatID != dm {
+		t.Fatalf("notify events %+v", evs)
 	}
-	e := msgEvent(dm, dm, "n7", false, t0, text("x"))
-	e.Info.PushName = ""
-	b.handleEvent(e)
-	waitTasks(b)
 
 	withSettings(t)
 	if err := b.SetNotificationsEnabled(false); err != nil {

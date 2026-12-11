@@ -165,6 +165,9 @@ const (
 	EventPinsChanged          // ChatID: its pinned messages changed
 	EventCall                 // Call: voice call state changed
 	EventNotificationsToggled // Enabled: the global notification switch
+	// EventNotify: ChatID, Notification. A message passed the notification
+	// rules; the UI shows it as a desktop notification.
+	EventNotify
 )
 
 // Event is an asynchronous notification from the backend.
@@ -188,6 +191,14 @@ type Event struct {
 	// Error explains an EventStatus LoginError for the user ("" = a
 	// generic connection failure).
 	Error string
+	// Notification is the desktop notification of EventNotify.
+	Notification *Notification
+}
+
+// Notification is a desktop notification for an incoming message.
+type Notification struct {
+	ChatID, MessageID string
+	Title, Body       string
 }
 
 // Call is the state of the current (or last) voice call.

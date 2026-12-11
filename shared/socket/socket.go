@@ -2,12 +2,14 @@ package socket
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"log"
 	"net"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // UDSPath is the systray socket, shared by the app and the tray helper:
@@ -55,11 +57,34 @@ func (s *UnixSocket) SetCommandHandler(handler CommandHandler) {
 	s.handler = handler
 }
 
-func (s *UnixSocket) ListenAndServe() error {
+// ErrInUse is returned by Listen when another live process (a second app
+// instance) is already serving the socket.
+var ErrInUse = errors.New("socket: another instance is serving " + sockName)
+
+// ErrNotListening is returned by Serve before a successful Listen.
+var ErrNotListening = errors.New("socket: not listening")
+
+// probeTimeout bounds the liveness probe of an existing socket file.
+const probeTimeout = 500 * time.Millisecond
+
+// Listen binds the socket. When it returns nil a client (the tray helper)
+// can connect at once, before Serve runs. A stale socket file is replaced;
+// one a live process still serves is left alone (ErrInUse).
+func (s *UnixSocket) Listen() error {
+	s.mu.Lock()
+	if s.listener != nil {
+		s.mu.Unlock()
+		return errors.New("socket: already listening")
+	}
+	s.mu.Unlock()
 	// The runtime dir exists already (its mode is left alone); the cache
 	// fallback is created private.
 	if err := os.MkdirAll(filepath.Dir(UDSPath), 0o700); err != nil {
 		return err
+	}
+	if c, err := net.DialTimeout("unix", UDSPath, probeTimeout); err == nil {
+		_ = c.Close()
+		return ErrInUse
 	}
 	if err := os.RemoveAll(UDSPath); err != nil {
 		return err
@@ -73,14 +98,28 @@ func (s *UnixSocket) ListenAndServe() error {
 		return err
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.closed {
-		s.mu.Unlock()
 		_ = listener.Close()
 		_ = os.Remove(UDSPath)
 		return nil
 	}
 	s.listener = listener
+	return nil
+}
+
+// Serve accepts tray connections on the listener bound by Listen until
+// Close (then it returns nil).
+func (s *UnixSocket) Serve() error {
+	s.mu.Lock()
+	listener, closed := s.listener, s.closed
 	s.mu.Unlock()
+	if listener == nil {
+		if closed {
+			return nil
+		}
+		return ErrNotListening
+	}
 	defer func() {
 		_ = listener.Close()
 		s.mu.Lock()
@@ -98,11 +137,22 @@ func (s *UnixSocket) ListenAndServe() error {
 			if closed {
 				return nil
 			}
+			if errors.Is(err, net.ErrClosed) {
+				return err
+			}
 			log.Println("accept error:", err)
 			continue
 		}
 		s.handleConn(conn)
 	}
+}
+
+// ListenAndServe is Listen followed by Serve.
+func (s *UnixSocket) ListenAndServe() error {
+	if err := s.Listen(); err != nil {
+		return err
+	}
+	return s.Serve()
 }
 
 // handleConn serves a single client (the systray) over a persistent

@@ -184,33 +184,32 @@ func (b *Backend) warnIf(err error, what string, m model.Message) {
 	}
 }
 
-// maybeNotify raises a desktop notification for a genuine incoming message
-// while the window is in the background, honouring the global switch and
+// maybeNotify publishes EventNotify for a live message that passes
+// notifyRule, honouring the global switch, window focus, the open chat and
 // per-chat mute and archive state (including state synced from the phone).
 func (b *Backend) maybeNotify(m model.Message) {
-	if m.FromMe || m.Kind == model.KindPoll || m.Kind == model.KindUnsupported || b.windowFocused.Load() || !settings.GetNotificationsEnabled() {
-		return
-	}
 	j, err := types.ParseJID(m.ChatID)
 	if err != nil {
 		return
 	}
-	if k := chatKindFor(j); k == model.ChatNewsletter || k == model.ChatBroadcast {
+	chat, err := b.st().Chat(m.ChatID)
+	if err != nil {
+		chat = model.Chat{ID: m.ChatID}
+	}
+	chat.Kind = chatKindFor(j)
+	b.activeMu.RLock()
+	active := b.activeChat
+	b.activeMu.RUnlock()
+	st := notifyState{
+		Enabled: settings.GetNotificationsEnabled(), Live: true,
+		Focused: b.windowFocused.Load(), ActiveChat: active, Now: b.now(),
+	}
+	if !notifyRule(m, chat, st) {
 		return
 	}
-	if chat, err := b.st().Chat(m.ChatID); err == nil && (chat.Muted || chat.Archived) {
-		return
-	}
-	title := m.SenderName
-	if title == "" {
-		title = "New message"
-	}
-	body := previewText(m)
-	b.startBackground(func() {
-		if err := b.notify(title, body); err != nil {
-			b.log.Warnf("notify: %v", err)
-		}
-	})
+	chat = b.resolveChat(chat, map[string]string{})
+	n := notificationFor(m, chat)
+	b.notify(model.Event{Type: model.EventNotify, ChatID: m.ChatID, Notification: &n})
 }
 
 // handleReceipt persists delivery/read receipts for our messages and

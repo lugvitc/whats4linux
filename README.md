@@ -146,6 +146,37 @@ Useful flags:
 ./whats4linux --help
 ```
 
+### Notifications
+
+New messages raise a desktop notification (GNotification) unless the chat is
+muted or archived, the message is your own (sent from another device), it is
+history being synced, the window is focused on that very chat, or
+notifications are switched off (tray menu). Clicking it opens the chat.
+Notifications appear without an installed `.desktop` file: when
+`net.lugvitc.whats4linux.desktop` is not installed, the app talks to
+`org.freedesktop.Notifications` directly (GLib's `freedesktop` backend), which
+every notification daemon serves. Set `GNOTIFICATION_BACKEND` (`gtk`,
+`portal`, `freedesktop`) to override.
+
+### Rendering and memory
+
+When `GSK_RENDERER` is unset the app uses GTK's Cairo (software) renderer: it
+draws this UI identically and needs less than half the memory of the GPU
+renderers. Idle resident memory of the app with a chat open (fake mode,
+1280x800, 30 s idle, GTK 4.24, Wayland, NVIDIA; two runs):
+
+| `GSK_RENDERER` | RSS | PSS |
+|---|---|---|
+| unset (GTK's choice: vulkan) | 323 / 325 MB | 203 / 206 MB |
+| `vulkan` | 324 / 320 MB | 204 / 201 MB |
+| `gl` | 363 / 359 MB | 194 / 190 MB |
+| `ngl` (alias of `gl` since GTK 4.18) | 428 / 368 MB | 259 / 198 MB |
+| `cairo` (default) | **148 / 146 MB** | **113 / 111 MB** |
+
+Cairo costs more CPU while redrawing (a burst of 100 incoming messages in
+25 s: about 4 s of CPU against 2 s with Vulkan; idle it is zero). To trade
+memory for that, run with `GSK_RENDERER=vulkan` (or `gl`).
+
 ## 🧪 Development Notes
 
 - The backend exposes strongly-typed APIs to the frontend via Wails bindings.

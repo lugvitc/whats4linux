@@ -3,12 +3,66 @@ package backend
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/misc"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
 	"github.com/lugvitc/whats4linux/shared/socket"
 )
+
+// notifyState is what notifyRule needs besides the message and its chat.
+type notifyState struct {
+	Enabled    bool      // the global notification switch
+	Live       bool      // a live message (history sync never notifies)
+	Focused    bool      // the main window has focus
+	ActiveChat string    // the chat open in the window ("" = none)
+	Now        time.Time // for timed mutes
+}
+
+// notifyRule decides whether an incoming message raises a desktop
+// notification: the switch is on, the message is live, not our own (sent
+// from another device), a kind worth announcing, in a chat that is not a
+// channel or broadcast, not archived and not muted, and not already on
+// screen (window focused with that chat open). Pure.
+func notifyRule(m model.Message, c model.Chat, s notifyState) bool {
+	switch {
+	case !s.Enabled, !s.Live, m.FromMe:
+		return false
+	case m.Kind == model.KindPoll, m.Kind == model.KindUnsupported, m.Kind == model.KindDeleted, m.Deleted:
+		return false
+	case c.Kind == model.ChatNewsletter, c.Kind == model.ChatBroadcast:
+		return false
+	case c.Archived, chatMuted(c, s.Now):
+		return false
+	case s.Focused && s.ActiveChat != "" && s.ActiveChat == m.ChatID:
+		return false
+	}
+	return true
+}
+
+// chatMuted reports whether c is muted at now: forever (zero MutedUntil)
+// or until a time still in the future.
+func chatMuted(c model.Chat, now time.Time) bool {
+	return c.Muted && (c.MutedUntil.IsZero() || c.MutedUntil.After(now))
+}
+
+// notificationFor builds the notification of message m in chat c: the
+// chat's name as title; in groups the body names the sender.
+func notificationFor(m model.Message, c model.Chat) model.Notification {
+	title := c.Name
+	if title == "" {
+		title = m.SenderName
+	}
+	if title == "" {
+		title = "New message"
+	}
+	body := previewText(m)
+	if c.Kind != model.ChatDirect && m.SenderName != "" && m.SenderName != title {
+		body = m.SenderName + ": " + body
+	}
+	return model.Notification{ChatID: m.ChatID, MessageID: m.ID, Title: title, Body: body}
+}
 
 // Systray socket protocol for the notifications toggle.
 const (
@@ -32,7 +86,8 @@ func notificationsStateMessage(enabled bool) string {
 // traySocket is the systray IPC endpoint (*socket.UnixSocket).
 type traySocket interface {
 	SetCommandHandler(handler socket.CommandHandler)
-	ListenAndServe() error
+	Listen() error
+	Serve() error
 	SendCommand(cmd string) error
 	Close() error
 }
@@ -41,7 +96,10 @@ type traySocket interface {
 var ErrTrayStarted = errors.New("backend: tray already started")
 
 // StartTray opens the systray socket and launches the tray helper process.
-// It can be called once; Close shuts the tray down.
+// The socket is listening before the helper starts, so the helper's first
+// connect cannot race it; a socket another running instance serves is an
+// error and starts no helper. It can be called once; Close shuts the tray
+// down.
 // Performs process and socket I/O; never call it on the GTK main thread.
 func (b *Backend) StartTray() error {
 	b.lifecycleMu.Lock()
@@ -64,9 +122,13 @@ func (b *Backend) StartTray() error {
 		return fmt.Errorf("backend: tray socket: %w", err)
 	}
 	us.SetCommandHandler(b.trayCommandHandler)
+	if err := us.Listen(); err != nil {
+		_ = us.Close()
+		return fmt.Errorf("backend: tray socket: %w", err)
+	}
 	b.tray = us
 	go func() {
-		if err := us.ListenAndServe(); err != nil {
+		if err := us.Serve(); err != nil {
 			b.log.Warnf("tray socket: %v", err)
 		}
 	}()
