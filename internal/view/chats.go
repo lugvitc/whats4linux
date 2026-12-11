@@ -84,10 +84,10 @@ func updateChat(chats []model.Chat, chatID string, f func(*model.Chat)) []model.
 	return out
 }
 
-// ApplyStatus raises LastStatus when the chat's last message is ours; never downgrades.
+// ApplyStatus advances LastStatus when the chat's last message is ours (see StatusAdvances).
 func ApplyStatus(chats []model.Chat, chatID string, st model.MessageStatus) []model.Chat {
 	return updateChat(chats, chatID, func(c *model.Chat) {
-		if c.LastFromMe && st > c.LastStatus {
+		if c.LastFromMe && StatusAdvances(c.LastStatus, st) {
 			c.LastStatus = st
 		}
 	})

@@ -1,17 +1,33 @@
 // Package model defines the UI-facing domain types and backend contract.
 package model
 
-import "time"
+import (
+	"time"
 
-// ChatKind distinguishes direct chats from groups.
+	"github.com/lugvitc/whats4linux/internal/textfmt"
+)
+
+// EntityType is the kind of a formatted text range (see textfmt).
+type EntityType = textfmt.EntityType
+
+// Entity is a formatted range of a message's plain text (see textfmt).
+type Entity = textfmt.Entity
+
+// ChatKind distinguishes direct chats, groups and other conversation types.
+// Values are shared with storage and the UI: append only.
 type ChatKind int
 
 const (
 	ChatDirect ChatKind = iota
 	ChatGroup
+	ChatCommunity  // community parent group (announcements live in its default sub-group)
+	ChatNewsletter // channel
+	ChatBroadcast  // broadcast list or status
 )
 
 // MessageStatus is the delivery state of a message; ordered by progress.
+// StatusFailed is terminal and only ever replaces StatusPending (see
+// view.StatusAdvances). Append only.
 type MessageStatus int
 
 const (
@@ -19,9 +35,11 @@ const (
 	StatusSent
 	StatusDelivered
 	StatusRead
+	StatusPlayed // voice/video message played; upgrades Read
+	StatusFailed
 )
 
-// MessageKind is the content type of a message.
+// MessageKind is the content type of a message. Append only.
 type MessageKind int
 
 const (
@@ -40,18 +58,23 @@ const (
 
 // Chat is a conversation list entry.
 type Chat struct {
-	ID, Name    string
-	Kind        ChatKind
-	LastMessage string // plain text; caption or "" for media
-	LastKind    MessageKind
-	LastSender  string // display name of group sender; "" for direct chats
-	LastFromMe  bool
-	LastStatus  MessageStatus
-	LastAt      time.Time
-	Unread      int
-	Pinned      bool
-	Muted       bool
-	Archived    bool
+	ID, Name     string
+	Kind         ChatKind
+	LastMessage  string // plain text; caption or "" for media
+	LastKind     MessageKind
+	LastSender   string // display name of group sender; "" for direct chats
+	LastFromMe   bool
+	LastStatus   MessageStatus
+	LastAt       time.Time
+	Unread       int
+	Pinned       bool
+	Muted        bool
+	Archived     bool
+	ParentJID    string    // community parent of a sub-group; "" otherwise
+	IsParent     bool      // community parent group
+	IsDefaultSub bool      // the community's announcement sub-group
+	PinnedAt     time.Time // zero when not pinned; orders pinned chats
+	MutedUntil   time.Time // zero = not muted or muted forever (see Muted)
 }
 
 // Message is a single chat message.
@@ -65,6 +88,10 @@ type Message struct {
 	FileName             string
 	Status               MessageStatus
 	Edited, Forwarded    bool
+	Entities             []Entity // formatting of Text; nil for plain text
+	ReplyToID            string   // quoted message ID; "" when not a reply
+	ReplyToSender        string   // JID of the quoted message's sender
+	Deleted              bool     // revoked ("deleted for everyone")
 }
 
 // Cursor is a pagination position ordered by time, then ID.
@@ -97,7 +124,7 @@ const (
 	LoginTimeout   LoginStatus = "timeout"
 )
 
-// EventType discriminates Event payloads.
+// EventType discriminates Event payloads. Append only.
 type EventType int
 
 const (
@@ -107,6 +134,12 @@ const (
 	EventChatListRefresh
 	EventMessageStatus
 	EventChatMuted
+	EventChatUpdate     // Chat: summary/metadata of one chat changed
+	EventTyping         // ChatID, SenderID, Typing
+	EventHistorySync    // Progress: 0..100
+	EventLoggedOut      // the session ended (Status = LoginLoggedOut)
+	EventMessageDeleted // ChatID, MessageIDs revoked
+	EventPictureUpdate  // JID whose avatar changed
 )
 
 // Event is an asynchronous notification from the backend.
@@ -119,4 +152,9 @@ type Event struct {
 	MessageIDs []string
 	NewStatus  MessageStatus
 	Muted      bool
+	Chat       *Chat
+	SenderID   string
+	Typing     bool
+	Progress   int
+	JID        string
 }

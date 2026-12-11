@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 )
 
 var fixedNow = time.Date(2026, 12, 11, 15, 30, 0, 0, time.UTC)
@@ -735,4 +736,243 @@ func TestConcurrentCloseStrict(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func allMessages(t *testing.T, b *Backend, chatID string) []model.Message {
+	t.Helper()
+	var all []model.Message
+	var cur *model.Cursor
+	for {
+		page, err := b.FetchMessages(context.Background(), chatID, 200, cur)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page) == 0 {
+			return all
+		}
+		all = append(page, all...)
+		c := model.CursorOf(page[0])
+		cur = &c
+	}
+}
+
+func checkEntities(t *testing.T, m model.Message) {
+	t.Helper()
+	for _, e := range m.Entities {
+		if e.Offset < 0 || e.Length <= 0 || e.Offset+e.Length > len(m.Text) ||
+			!utf8.ValidString(m.Text[e.Offset:e.Offset+e.Length]) {
+			t.Fatalf("message %s: bad entity %+v for %q", m.ID, e, m.Text)
+		}
+	}
+}
+
+func TestFixtureEntities(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{Seed: 7})
+	chats, _ := b.ListChats(ctx)
+	seen := map[model.EntityType]bool{}
+	var mention model.Entity
+	var mentionMsg model.Message
+	for _, c := range chats {
+		for _, m := range allMessages(t, b, c.ID) {
+			checkEntities(t, m)
+			if strings.ContainsAny(m.Text, "*") {
+				t.Errorf("message %s still has markup: %q", m.ID, m.Text)
+			}
+			if m.Kind == model.KindDeleted != m.Deleted {
+				t.Errorf("message %s: kind %d deleted %v", m.ID, m.Kind, m.Deleted)
+			}
+			for _, e := range m.Entities {
+				seen[e.Type] = true
+				if e.Type == textfmt.Mention {
+					mention, mentionMsg = e, m
+				}
+			}
+		}
+	}
+	for _, typ := range []model.EntityType{textfmt.Bold, textfmt.URL, textfmt.Mention} {
+		if !seen[typ] {
+			t.Errorf("no fixture message with entity type %d", typ)
+		}
+	}
+	if mentionMsg.ChatID != GroupChatID {
+		t.Fatalf("mention in chat %q, want family group", mentionMsg.ChatID)
+	}
+	if mentionMsg.Text[mention.Offset:mention.Offset+mention.Length] != "@"+strings.TrimSuffix(mention.Data, "@s.whatsapp.net") {
+		t.Errorf("mention covers %q, data %q", mentionMsg.Text[mention.Offset:mention.Offset+mention.Length], mention.Data)
+	}
+	members := map[string]bool{}
+	for _, m := range allMessages(t, b, GroupChatID) {
+		if !m.FromMe {
+			members[m.SenderID] = true
+		}
+	}
+	if !members[mention.Data] || mention.Data == mentionMsg.SenderID {
+		t.Errorf("mention %q is not another group member (%v)", mention.Data, members)
+	}
+	if c := chatByID(t, chats, GroupChatID); c.LastMessage != "Don't forget Sunday lunch at 1, everyone!" {
+		t.Errorf("group last message %q must be plain text", c.LastMessage)
+	}
+}
+
+func TestSendTextMarkup(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{StatusStep: time.Hour})
+	m, err := b.SendText(ctx, AliceChatID, " *hi* see https://example.com ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Text != "hi see https://example.com" || len(m.Entities) != 2 ||
+		m.Entities[0].Type != textfmt.Bold || m.Entities[1].Type != textfmt.URL {
+		t.Fatalf("got %q %+v", m.Text, m.Entities)
+	}
+	page, _ := b.FetchMessages(ctx, AliceChatID, 1, nil)
+	if !reflect.DeepEqual(page[0], m) {
+		t.Errorf("stored %+v, want %+v", page[0], m)
+	}
+	chats, _ := b.ListChats(ctx)
+	if c := chatByID(t, chats, AliceChatID); c.LastMessage != "hi see https://example.com" {
+		t.Errorf("last message %q", c.LastMessage)
+	}
+	// Plain text has no entities.
+	if m, _ := b.SendText(ctx, AliceChatID, "plain"); m.Entities != nil {
+		t.Errorf("plain entities %+v", m.Entities)
+	}
+	// Markup that leaves no visible text is rejected.
+	if _, err := b.SendText(ctx, AliceChatID, "``` ```"); err == nil {
+		t.Error("expected error for blank parsed text")
+	}
+}
+
+func TestLogoutReturnsToQR(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{LoginDelay: 20 * time.Millisecond})
+	b.qrEvery = time.Hour
+	if err := b.Login(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ev := waitEvent(t, b, time.Second); ev.Type != model.EventStatus || ev.Status != model.LoginLoggedIn {
+		t.Fatalf("event %+v", ev)
+	}
+	if err := b.Logout(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ev := waitEvent(t, b, time.Second); ev.Type != model.EventLoggedOut || ev.Status != model.LoginLoggedOut {
+		t.Fatalf("logout event %+v", ev)
+	}
+	if err := b.Login(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ev := waitEvent(t, b, time.Second); ev.Type != model.EventQR || ev.QR != "2@fake-qr-1" {
+		t.Fatalf("after logout login should show QR, got %+v", ev)
+	}
+	if ev := waitEvent(t, b, time.Second); ev.Type != model.EventStatus || ev.Status != model.LoginLoggedIn {
+		t.Fatalf("event %+v", ev)
+	}
+}
+
+func TestLogoutDuringLoginStopsFlow(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{Scenario: "login", LoginDelay: time.Hour})
+	b.qrEvery = time.Hour
+	if err := b.Login(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ev := waitEvent(t, b, time.Second); ev.Type != model.EventQR {
+		t.Fatalf("event %+v", ev)
+	}
+	if err := b.Logout(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ev := waitEvent(t, b, time.Second); ev.Type != model.EventLoggedOut {
+		t.Fatalf("event %+v", ev)
+	}
+	if err := b.Logout(ctx); err != nil { // logging out twice is harmless
+		t.Fatal(err)
+	}
+	if ev := waitEvent(t, b, time.Second); ev.Type != model.EventLoggedOut {
+		t.Fatalf("event %+v", ev)
+	}
+	// A new login restarts the QR sequence from the first code.
+	if err := b.Login(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ev := waitEvent(t, b, time.Second); ev.Type != model.EventQR || ev.QR != "2@fake-qr-1" {
+		t.Fatalf("event %+v", ev)
+	}
+	done := make(chan struct{})
+	go func() { _ = b.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close hung")
+	}
+}
+
+func TestLogoutErrors(t *testing.T) {
+	b := newTB(t, Options{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := b.Logout(ctx); err != context.Canceled {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	_ = b.Close()
+	if err := b.Logout(context.Background()); err != ErrClosed {
+		t.Errorf("err = %v, want ErrClosed", err)
+	}
+}
+
+// A Logout that wins the lock race against a firing QR tick or login timer
+// must suppress the stale event.
+func TestLoginLoopRespectsLogoutRace(t *testing.T) {
+	ctx := context.Background()
+	b := newTB(t, Options{Scenario: "login", LoginDelay: 5 * time.Millisecond})
+	b.qrEvery = time.Millisecond
+	if err := b.Login(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	time.Sleep(30 * time.Millisecond) // both timers fire; the loop blocks on b.mu
+	close(b.loginStop)
+	b.started = false
+	b.mu.Unlock()
+	time.Sleep(30 * time.Millisecond)
+	for {
+		select {
+		case ev := <-b.Events():
+			if ev.Type == model.EventStatus {
+				t.Fatalf("stale login event after logout: %+v", ev)
+			}
+			continue
+		default:
+		}
+		break
+	}
+	if !b.needQR {
+		t.Error("needQR must survive a cancelled login")
+	}
+}
+
+func TestStopped(t *testing.T) {
+	c := make(chan struct{})
+	if stopped(c) {
+		t.Error("open channel reported stopped")
+	}
+	close(c)
+	if !stopped(c) {
+		t.Error("closed channel not reported stopped")
+	}
+}
+
+func TestMentionMemberAvoidsSender(t *testing.T) {
+	for who, want := range map[int]string{-1: direct(100100), 0: direct(100101), 3: direct(100100)} {
+		m := model.Message{Kind: model.KindImage, FileName: "x.jpg", Deleted: true, Edited: true, Forwarded: true}
+		mentionMember(&m, who, 1)
+		if m.Kind != model.KindText || m.FileName != "" || m.Deleted || m.Edited || m.Forwarded {
+			t.Errorf("who=%d: not reset %+v", who, m)
+		}
+		if len(m.Entities) != 2 || m.Entities[0].Type != textfmt.Mention || m.Entities[0].Data != want {
+			t.Errorf("who=%d: entities %+v, want mention of %s", who, m.Entities, want)
+		}
+	}
 }

@@ -3,6 +3,8 @@ package model
 import (
 	"testing"
 	"time"
+
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 )
 
 func TestCursorOf(t *testing.T) {
@@ -35,7 +37,56 @@ func TestCursorBefore(t *testing.T) {
 }
 
 func TestMessageStatusOrder(t *testing.T) {
-	if !(StatusPending < StatusSent && StatusSent < StatusDelivered && StatusDelivered < StatusRead) {
-		t.Fatal("status order wrong")
+	order := []MessageStatus{StatusPending, StatusSent, StatusDelivered, StatusRead, StatusPlayed, StatusFailed}
+	for i, s := range order {
+		if int(s) != i {
+			t.Errorf("status %d has value %d", i, s)
+		}
 	}
+}
+
+// Constant values are persisted and shared with the UI: append only.
+func TestKindsAppendOnly(t *testing.T) {
+	chatKinds := []ChatKind{ChatDirect, ChatGroup, ChatCommunity, ChatNewsletter, ChatBroadcast}
+	for i, k := range chatKinds {
+		if int(k) != i {
+			t.Errorf("chat kind %d has value %d", i, k)
+		}
+	}
+	msgKinds := []MessageKind{KindText, KindImage, KindVideo, KindAudio, KindDocument, KindSticker,
+		KindPoll, KindLocation, KindContact, KindDeleted, KindUnsupported}
+	for i, k := range msgKinds {
+		if int(k) != i {
+			t.Errorf("message kind %d has value %d", i, k)
+		}
+	}
+	events := []EventType{EventQR, EventStatus, EventNewMessage, EventChatListRefresh, EventMessageStatus,
+		EventChatMuted, EventChatUpdate, EventTyping, EventHistorySync, EventLoggedOut,
+		EventMessageDeleted, EventPictureUpdate}
+	for i, e := range events {
+		if int(e) != i {
+			t.Errorf("event type %d has value %d", i, e)
+		}
+	}
+}
+
+func TestEntityAliases(t *testing.T) {
+	var e Entity = textfmt.Entity{Type: textfmt.Bold, Offset: 1, Length: 2}
+	var typ EntityType = e.Type
+	if typ != textfmt.Bold {
+		t.Fatalf("got %v", typ)
+	}
+	text, ents := textfmt.Parse("hi *there*", nil)
+	m := Message{Text: text, Entities: ents}
+	if m.Text != "hi there" || len(m.Entities) != 1 || m.Entities[0] != (Entity{Type: textfmt.Bold, Offset: 3, Length: 5}) {
+		t.Fatalf("got %+v", m)
+	}
+}
+
+func TestBackendComposition(t *testing.T) {
+	var b Backend
+	var _ Auth = b
+	var _ Chats = b
+	var _ Messages = b
+	var _ Media = b
 }
