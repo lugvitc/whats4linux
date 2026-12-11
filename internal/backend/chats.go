@@ -142,9 +142,9 @@ func (b *Backend) ListChannels(ctx context.Context) ([]model.Chat, error) {
 		if c.Kind != model.ChatNewsletter {
 			continue
 		}
-		if c.Name == "" && b.client != nil && b.client.IsConnected() {
+		if c.Name == "" && b.wa != nil && b.wa.IsConnected() {
 			if j, err := types.ParseJID(c.ID); err == nil {
-				if info, err := b.client.GetNewsletterInfo(ctx, j); err == nil && info != nil && info.ThreadMeta.Name.Text != "" {
+				if info, err := b.wa.GetNewsletterInfo(ctx, j); err == nil && info != nil && info.ThreadMeta.Name.Text != "" {
 					name := validUTF8(info.ThreadMeta.Name.Text)
 					if err := b.store.UpsertChat(store.ChatPatch{JID: c.ID, Name: &name}); err != nil {
 						b.log.Warnf("store channel name %s: %v", c.ID, err)

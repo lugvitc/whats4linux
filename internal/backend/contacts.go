@@ -68,9 +68,9 @@ func (b *Backend) Contact(ctx context.Context, jidStr string) (Contact, error) {
 		if err != nil {
 			return Contact{}, err
 		}
-		c := b.contactFor(client.Store.GetJID())
+		c := b.contactFor(client.DeviceStore().GetJID())
 		if c.PushName == "" {
-			c.PushName = validUTF8(client.Store.PushName)
+			c.PushName = validUTF8(client.DeviceStore().PushName)
 		}
 		return c, nil
 	}

@@ -186,7 +186,16 @@ func TestRefreshNeverDropped(t *testing.T) {
 	q.publish(ev("fill"))
 	q.publish(model.Event{Type: model.EventChatListRefresh})
 	time.Sleep(10 * time.Millisecond) // several retries find no room
-	if !q.refreshPending.Load() {
+	// A retry briefly clears the flag while it tries to send, so the flag
+	// itself is not observed; the refresh must still arrive once there is
+	// room again, which only a re-armed retry can deliver.
+	<-q.events()
+	select {
+	case got := <-q.events():
+		if got.Type != model.EventChatListRefresh {
+			t.Fatalf("got %+v", got)
+		}
+	case <-time.After(time.Second):
 		t.Fatal("pending refresh forgotten while the buffer is full")
 	}
 	q.close()
@@ -230,6 +239,7 @@ func TestUnsupportedIsQuiet(t *testing.T) {
 
 // fakeLogin counts QR flows.
 type fakeLogin struct {
+	waClient  // everything but the login methods
 	mu        sync.Mutex
 	connected bool
 	qrCalls   int
@@ -276,8 +286,8 @@ func (f *fakeLogin) Disconnect()       { f.mu.Lock(); defer f.mu.Unlock(); f.con
 // B1: a second Login while the QR flow runs is a no-op.
 func TestLoginSingleQRFlow(t *testing.T) {
 	b, _ := newTestBackend(t)
-	fl := &fakeLogin{}
-	b.loginOverride = fl
+	fl := &fakeLogin{waClient: b.wa}
+	b.wa = fl
 	ctx := context.Background()
 	if err := b.Login(ctx); err != nil {
 		t.Fatal(err)
@@ -318,8 +328,8 @@ func TestLoginSingleQRFlow(t *testing.T) {
 
 func TestLoginPairedUsesConnect(t *testing.T) {
 	b := newPairedOffline(t)
-	fl := &fakeLogin{}
-	b.loginOverride = fl
+	fl := &fakeLogin{waClient: b.wa}
+	b.wa = fl
 	if err := b.Login(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -434,10 +444,10 @@ func TestAvatarQueueFullDropsRequest(t *testing.T) {
 
 // B3/B4/B-trim: sending stores a pending message first.
 func TestSendPendingThenSent(t *testing.T) {
-	b := newPairedOffline(t)
+	b, fk := newPairedFake(t)
 	var sent *waE2E.Message
 	var sentID types.MessageID
-	b.sendOverride = func(_ context.Context, _ types.JID, m *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+	fk.send = func(_ context.Context, _ types.JID, m *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
 		sent, sentID = m, extra.ID
 		if got, err := b.store.Message(dm, extra.ID); err != nil || got.Status != model.StatusPending {
 			t.Errorf("not stored pending before sending: %+v %v", got, err)
@@ -475,8 +485,8 @@ func TestSendPendingThenSent(t *testing.T) {
 }
 
 func TestSendFailureMarksFailed(t *testing.T) {
-	b := newPairedOffline(t)
-	b.sendOverride = func(context.Context, types.JID, *waE2E.Message, whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+	b, fk := newPairedFake(t)
+	fk.send = func(context.Context, types.JID, *waE2E.Message, whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
 		return whatsmeow.SendResponse{}, errors.New("socket closed")
 	}
 	m, err := b.SendText(context.Background(), dm, "x")
@@ -493,8 +503,8 @@ func TestSendFailureMarksFailed(t *testing.T) {
 }
 
 func TestSendEarlyReceiptNotLost(t *testing.T) {
-	b := newPairedOffline(t)
-	b.sendOverride = func(_ context.Context, chat types.JID, _ *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+	b, fk := newPairedFake(t)
+	fk.send = func(_ context.Context, chat types.JID, _ *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
 		// The delivery receipt overtakes the send acknowledgement.
 		b.handleEvent(&events.Receipt{MessageSource: types.MessageSource{Chat: chat}, MessageIDs: []string{extra.ID},
 			Type: types.ReceiptTypeDelivered})

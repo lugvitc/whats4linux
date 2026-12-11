@@ -25,12 +25,12 @@ func newPairedOffline(t *testing.T) *Backend {
 	t.Helper()
 	b, _ := newTestBackend(t)
 	id := types.JID{User: "777", Device: 3, Server: types.DefaultUserServer}
-	b.client.Store.ID = &id
-	b.client.Store.LID = types.JID{User: "778", Device: 3, Server: types.HiddenUserServer}
-	b.client.Store.PushName = "Me"
-	b.client.Store.Account = &waAdv.ADVSignedDeviceIdentity{Details: []byte{1}, AccountSignature: make([]byte, 64), AccountSignatureKey: make([]byte, 32), DeviceSignature: make([]byte, 64)}
+	b.wa.DeviceStore().ID = &id
+	b.wa.DeviceStore().LID = types.JID{User: "778", Device: 3, Server: types.HiddenUserServer}
+	b.wa.DeviceStore().PushName = "Me"
+	b.wa.DeviceStore().Account = &waAdv.ADVSignedDeviceIdentity{Details: []byte{1}, AccountSignature: make([]byte, 64), AccountSignatureKey: make([]byte, 32), DeviceSignature: make([]byte, 64)}
 	// Saving creates the per-device stores (contacts, LID map, secrets).
-	if err := b.client.Store.Save(context.Background()); err != nil {
+	if err := b.wa.DeviceStore().Save(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	return b
@@ -59,23 +59,23 @@ func TestPairedOfflineIdentity(t *testing.T) {
 		t.Fatalf("Contacts with a cancelled ctx: %v", err)
 	}
 	// After pairing the client's own stores are used (no test override).
-	real := &Backend{client: b.client}
+	real := &Backend{wa: b.wa}
 	if real.lidMap() == nil || real.contactStore() == nil {
 		t.Fatal("stores of a saved device not used")
 	}
 	// whatsmeow creates them only when the device is saved after pairing:
 	// before that they are nil and must not be cached at New.
 	fresh, _ := newTestBackend(t)
-	unsaved := &Backend{client: fresh.client}
+	unsaved := &Backend{wa: fresh.wa}
 	if unsaved.lidMap() != nil || unsaved.contactStore() != nil {
 		t.Fatal("stores of an unsaved device must be nil")
 	}
-	fresh.client.Store.ID = b.client.Store.ID
+	fresh.wa.DeviceStore().ID = b.wa.DeviceStore().ID
 	fresh.contacts = nil
 	if _, err := fresh.Contacts(ctx); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("Contacts before the stores exist: %v", err)
 	}
-	fresh.client.Store.ID = nil
+	fresh.wa.DeviceStore().ID = nil
 	if p, err := b.SelfAvatarPath(ctx); err != nil || p != "" {
 		t.Fatalf("SelfAvatarPath %q %v", p, err)
 	}

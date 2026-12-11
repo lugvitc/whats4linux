@@ -38,7 +38,7 @@ func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, b
 	if err != nil {
 		return nil, err
 	}
-	if before != nil && before.ID != "" && len(msgs) < limit && b.client != nil && b.client.IsConnected() {
+	if before != nil && before.ID != "" && len(msgs) < limit && b.wa != nil && b.wa.IsConnected() {
 		anchor := before.ID
 		if len(msgs) > 0 {
 			anchor = msgs[0].ID
@@ -156,23 +156,20 @@ func mergeMentions(explicit, derived []string) []string {
 	return out
 }
 
-// sendMessage sends through whatsmeow (or the test override).
+// sendMessage sends through the WhatsApp client.
 func (b *Backend) sendMessage(ctx context.Context, chat types.JID, msg *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
-	if b.sendOverride != nil {
-		return b.sendOverride(ctx, chat, msg, extra)
-	}
-	return b.client.SendMessage(ctx, chat, msg, extra)
+	return b.wa.SendMessage(ctx, chat, msg, extra)
 }
 
 // sendAndStore stores msg as a pending own message under a fresh ID,
 // publishes it, sends it with that ID and records the outcome. An uploaded
 // image is cached so the UI shows it without downloading it again.
-func (b *Backend) sendAndStore(ctx context.Context, client *whatsmeow.Client, chat types.JID, msg *waE2E.Message, data []byte, mime string) (model.Message, error) {
+func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.JID, msg *waE2E.Message, data []byte, mime string) (model.Message, error) {
 	id := client.GenerateMessageID()
 	info := types.MessageInfo{
-		MessageSource: types.MessageSource{Chat: chat, Sender: client.Store.GetJID(), IsFromMe: true,
+		MessageSource: types.MessageSource{Chat: chat, Sender: client.DeviceStore().GetJID(), IsFromMe: true,
 			IsGroup: chat.Server == types.GroupServer},
-		ID: id, Timestamp: time.Now(), PushName: client.Store.PushName,
+		ID: id, Timestamp: time.Now(), PushName: client.DeviceStore().PushName,
 	}
 	c := convert(info, msg, b.canon)
 	c.msg.Status = model.StatusPending
@@ -207,7 +204,7 @@ func (b *Backend) sendAndStore(ctx context.Context, client *whatsmeow.Client, ch
 
 // buildOutgoing turns an Outgoing into a protobuf message, uploading media.
 // It returns the uploaded bytes (nil for text and polls).
-func (b *Backend) buildOutgoing(ctx context.Context, client *whatsmeow.Client, out Outgoing, ci *waE2E.ContextInfo) (*waE2E.Message, []byte, error) {
+func (b *Backend) buildOutgoing(ctx context.Context, client waClient, out Outgoing, ci *waE2E.ContextInfo) (*waE2E.Message, []byte, error) {
 	switch out.Kind {
 	case OutText:
 		// Sent as typed: leading/trailing space only decides emptiness.
@@ -268,7 +265,7 @@ func defaultMime(k OutgoingKind) string {
 	return "application/octet-stream"
 }
 
-func (b *Backend) buildMedia(ctx context.Context, client *whatsmeow.Client, out Outgoing, ci *waE2E.ContextInfo) (*waE2E.Message, []byte, error) {
+func (b *Backend) buildMedia(ctx context.Context, client waClient, out Outgoing, ci *waE2E.ContextInfo) (*waE2E.Message, []byte, error) {
 	data, err := readUpload(out.Path)
 	if err != nil {
 		return nil, nil, err
@@ -393,7 +390,7 @@ func (b *Backend) SendReaction(ctx context.Context, chatID, senderJID, messageID
 	if err != nil {
 		return err
 	}
-	sender := client.Store.GetJID()
+	sender := client.DeviceStore().GetJID()
 	if senderJID != "" {
 		if s, perr := types.ParseJID(senderJID); perr == nil && !s.IsEmpty() {
 			sender = s

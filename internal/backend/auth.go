@@ -8,24 +8,6 @@ import (
 	"go.mau.fi/whatsmeow"
 )
 
-// loginClient is the part of the whatsmeow client that Login drives
-// (*whatsmeow.Client; replaced in tests).
-type loginClient interface {
-	GetQRChannel(ctx context.Context) (<-chan whatsmeow.QRChannelItem, error)
-	// ConnectContext dials with the backend's lifetime context, so Close
-	// cancels a dial in progress instead of waiting for it.
-	ConnectContext(ctx context.Context) error
-	IsConnected() bool
-	Disconnect()
-}
-
-func (b *Backend) loginClientFor() loginClient {
-	if b.loginOverride != nil {
-		return b.loginOverride
-	}
-	return b.client
-}
-
 // Login connects. Without a paired device it starts the QR flow and
 // returns: codes arrive as EventQR, the outcome as EventStatus
 // (logged_in / timeout / error). While a QR flow is running, Login is a
@@ -42,11 +24,11 @@ func (b *Backend) Login(ctx context.Context) error {
 	if b.isClosing() {
 		return ErrClosed
 	}
-	if b.client == nil {
+	if b.wa == nil {
 		return ErrNotReady
 	}
-	lc := b.loginClientFor()
-	if b.client.Store.ID == nil {
+	lc := b.wa
+	if b.wa.DeviceStore().ID == nil {
 		b.lifecycleMu.Lock()
 		running := b.qrRunning
 		b.lifecycleMu.Unlock()
@@ -67,7 +49,7 @@ func (b *Backend) Login(ctx context.Context) error {
 	return nil
 }
 
-func (b *Backend) startQRLogin(lc loginClient) error {
+func (b *Backend) startQRLogin(lc waClient) error {
 	// A socket left over from an ended flow (timeout, error) makes
 	// GetQRChannel fail with ErrQRAlreadyConnected: drop it first.
 	if lc.IsConnected() {
@@ -142,13 +124,13 @@ func (b *Backend) Self(ctx context.Context) (model.Profile, error) {
 	if err != nil {
 		return model.Profile{}, err
 	}
-	return model.Profile{JID: b.canon(client.Store.GetJID()).String(), Name: validUTF8(client.Store.PushName)}, nil
+	return model.Profile{JID: b.canon(client.DeviceStore().GetJID()).String(), Name: validUTF8(client.DeviceStore().PushName)}, nil
 }
 
 // ownJID is our canonical phone-number JID ("" when not logged in).
 func (b *Backend) ownJID() string {
-	if b.client == nil || b.client.Store == nil || b.client.Store.ID == nil {
+	if b.wa == nil || b.wa.DeviceStore() == nil || b.wa.DeviceStore().ID == nil {
 		return ""
 	}
-	return b.canon(b.client.Store.GetJID()).String()
+	return b.canon(b.wa.DeviceStore().GetJID()).String()
 }
