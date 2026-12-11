@@ -1,0 +1,136 @@
+// Package store persists chats, messages and their auxiliary rows in data.db.
+//
+// Writes are serialised through a single writer goroutine, each in its own
+// transaction; reads go directly to the connection pool (WAL mode lets them
+// run concurrently with the writer).
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"sync"
+
+	_ "github.com/mattn/go-sqlite3" // registers the "sqlite3" driver
+)
+
+var (
+	// ErrNotFound reports a missing message.
+	ErrNotFound = errors.New("store: not found")
+	// ErrClosed reports a write attempted after Close.
+	ErrClosed = errors.New("store: closed")
+)
+
+type job struct {
+	fn  func(*sql.Tx) error
+	res chan error
+}
+
+// Store is the data.db handle. It is safe for concurrent use.
+type Store struct {
+	db   *sql.DB
+	jobs chan job
+	done chan struct{}
+
+	mu     sync.RWMutex // guards closed; held for reading while queueing a job
+	closed bool
+}
+
+// Open opens (creating if needed) the database at path, applies the
+// connection pragmas (WAL, foreign_keys=ON, busy_timeout=5000) and creates
+// the schema.
+func Open(path string) (*Store, error) {
+	if path == "" {
+		return nil, errors.New("store: empty database path")
+	}
+	q := url.Values{}
+	q.Set("_journal_mode", "WAL")
+	q.Set("_foreign_keys", "1")
+	q.Set("_busy_timeout", "5000")
+	q.Set("_txlock", "immediate")
+	dsn := "file:" + url.PathEscape(path) + "?" + q.Encode()
+	db, err := sql.Open("sqlite3", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("store: open %s: %w", path, err)
+	}
+	if err := initSchema(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("store: init %s: %w", path, err)
+	}
+	s := &Store{db: db, jobs: make(chan job), done: make(chan struct{})}
+	go s.runWriter()
+	return s, nil
+}
+
+func initSchema(db *sql.DB) error {
+	var v int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return err
+	}
+	if v > schemaVersion {
+		return fmt.Errorf("schema version %d is newer than supported %d", v, schemaVersion)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	if _, err := tx.Exec(schemaSQL); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Close stops the writer after it finishes queued writes and closes the
+// database. Subsequent writes return ErrClosed. Close is idempotent.
+func (s *Store) Close() error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.closed = true
+	close(s.jobs)
+	s.mu.Unlock()
+	<-s.done
+	return s.db.Close()
+}
+
+func (s *Store) runWriter() {
+	defer close(s.done)
+	for j := range s.jobs {
+		j.res <- s.runTx(j.fn)
+	}
+}
+
+func (s *Store) runTx(fn func(*sql.Tx) error) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("store: begin: %w", err)
+	}
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit: %w", err)
+	}
+	return nil
+}
+
+// write runs fn in a transaction on the writer goroutine and waits for it.
+func (s *Store) write(fn func(*sql.Tx) error) error {
+	res := make(chan error, 1)
+	s.mu.RLock()
+	if s.closed {
+		s.mu.RUnlock()
+		return ErrClosed
+	}
+	s.jobs <- job{fn: fn, res: res}
+	s.mu.RUnlock()
+	return <-res
+}
