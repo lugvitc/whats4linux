@@ -181,7 +181,7 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 		}
 	}
 
-	w.forwarded.SetVisible(m.Forwarded)
+	w.forwarded.SetVisible(m.Forwarded && !m.Deleted)
 
 	text, spans, phLen := view.BubbleRich(*m)
 	w.spans = spans
@@ -189,7 +189,7 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	// UI's break-words.
 	setRichText(w.text, text, spans, textStyle{dark: w.dark(), phLen: phLen, noHyphens: true})
 
-	w.edited.SetVisible(m.Edited)
+	w.edited.SetVisible(m.Edited && !m.Deleted)
 	w.time.SetText(view.MessageTime(m.At))
 	w.ticks.SetVisible(m.FromMe)
 	if m.FromMe {

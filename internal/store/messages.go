@@ -276,6 +276,10 @@ func scanMessage(r rowScanner) (model.Message, error) {
 		&m.ReplyToID, &m.ReplyToSender, &edited, &forwarded, &deleted, &m.Status, &m.FileName)
 	m.At = time.Unix(ts, 0)
 	m.FromMe, m.Edited, m.Forwarded, m.Deleted = fromMe != 0, edited != 0, forwarded != 0, deleted != 0
+	if m.Deleted {
+		// One representation of a revoked message everywhere above the store.
+		m.Kind, m.Text, m.FileName = model.KindDeleted, "", ""
+	}
 	return m, err
 }
 

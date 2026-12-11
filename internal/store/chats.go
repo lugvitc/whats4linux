@@ -202,7 +202,7 @@ func scanChats(ctx context.Context, q queryer, where string, args []any) ([]mode
 		c.is_parent, c.is_default_sub, COALESCE(c.pinned_at, 0), c.archived, c.muted_until,
 		c.unread_count, c.last_activity,
 		COALESCE(m.text, ''), COALESCE(m.kind, 0), COALESCE(m.sender_jid, ''), COALESCE(m.from_me, 0),
-		COALESCE(m.status, 0)
+		COALESCE(m.status, 0), COALESCE(m.deleted, 0)
 		FROM chats c
 		LEFT JOIN messages m ON m.chat_jid = c.jid AND m.id = c.last_message_id
 		`+where+`
@@ -215,13 +215,16 @@ func scanChats(ctx context.Context, q queryer, where string, args []any) ([]mode
 	var out []model.Chat
 	for rows.Next() {
 		var c model.Chat
-		var isParent, isDefaultSub, archived, fromMe int
+		var isParent, isDefaultSub, archived, fromMe, deleted int
 		var pinnedAt, mutedUntil, lastActivity int64
 		var sender string
 		if err := rows.Scan(&c.ID, &c.Kind, &c.Name, &c.ParentJID, &isParent, &isDefaultSub,
 			&pinnedAt, &archived, &mutedUntil, &c.Unread, &lastActivity,
-			&c.LastMessage, &c.LastKind, &sender, &fromMe, &c.LastStatus); err != nil {
+			&c.LastMessage, &c.LastKind, &sender, &fromMe, &c.LastStatus, &deleted); err != nil {
 			return nil, err
+		}
+		if deleted != 0 {
+			c.LastKind, c.LastMessage = model.KindDeleted, ""
 		}
 		c.IsParent, c.IsDefaultSub, c.Archived, c.LastFromMe = isParent != 0, isDefaultSub != 0, archived != 0, fromMe != 0
 		if pinnedAt != 0 {

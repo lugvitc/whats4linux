@@ -63,9 +63,10 @@ func ApplyNewMessage(chats []model.Chat, m model.Message, openChatID, chatName s
 		idx = len(out) - 1
 	}
 	c := &out[idx]
-	c.LastMessage = m.Text
-	c.LastEntities = m.Entities
-	c.LastKind = m.Kind
+	d := asDisplayed(m)
+	c.LastMessage = d.Text
+	c.LastEntities = d.Entities
+	c.LastKind = d.Kind
 	c.LastSender = m.SenderName
 	c.LastFromMe = m.FromMe
 	c.LastStatus = m.Status
