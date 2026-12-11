@@ -105,6 +105,11 @@ func isEmptyContent(msg *waE2E.Message) bool {
 	return proto.Size(c) == 0
 }
 
+// validUTF8 replaces invalid UTF-8 in a remote string (names, file names,
+// titles) with U+FFFD: everything above the backend may assume valid text
+// (GTK labels and Pango reject invalid UTF-8).
+func validUTF8(s string) string { return strings.ToValidUTF8(s, "\uFFFD") }
+
 func nonAD(j types.JID) types.JID {
 	if j.IsEmpty() {
 		return j
@@ -125,7 +130,7 @@ func convert(info types.MessageInfo, raw *waE2E.Message, canon func(types.JID) t
 	}
 	head := model.Message{
 		ID: info.ID, ChatID: canon(info.Chat).String(), SenderID: canon(info.Sender).String(),
-		SenderName: info.PushName, FromMe: info.IsFromMe, At: info.Timestamp,
+		SenderName: validUTF8(info.PushName), FromMe: info.IsFromMe, At: info.Timestamp,
 		Kind: model.KindText, Status: model.StatusSent,
 	}
 	switch {
@@ -266,9 +271,9 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 		c.media = mediaOf(mtypes.MediaTypeAudio, aud)
 	case msg.GetDocumentMessage() != nil:
 		doc := msg.GetDocumentMessage()
-		m.Kind, markup, ci, m.FileName = model.KindDocument, doc.GetCaption(), doc.GetContextInfo(), doc.GetFileName()
+		m.Kind, markup, ci, m.FileName = model.KindDocument, doc.GetCaption(), doc.GetContextInfo(), validUTF8(doc.GetFileName())
 		c.media = mediaOf(mtypes.MediaTypeDocument, doc)
-		c.media.FileName = doc.GetFileName()
+		c.media.FileName = m.FileName
 	case msg.GetStickerMessage() != nil:
 		st := msg.GetStickerMessage()
 		m.Kind, ci = model.KindSticker, st.GetContextInfo()
@@ -277,12 +282,12 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 	case pollFromMessage(msg) != nil:
 		poll := pollFromMessage(msg)
 		m.Kind, ci = model.KindPoll, poll.GetContextInfo()
-		m.Text = strings.ToValidUTF8(poll.GetName(), "�")
+		m.Text = validUTF8(poll.GetName())
 		opts := make([]string, 0, len(poll.GetOptions()))
 		for _, o := range poll.GetOptions() {
-			opts = append(opts, o.GetOptionName())
+			opts = append(opts, validUTF8(o.GetOptionName()))
 		}
-		c.poll = &store.Poll{Name: poll.GetName(), Options: opts, SelectableCount: int(poll.GetSelectableOptionsCount())}
+		c.poll = &store.Poll{Name: m.Text, Options: opts, SelectableCount: int(poll.GetSelectableOptionsCount())}
 	default:
 		var ok bool
 		if markup, ok = specialMarkup(msg); !ok {
@@ -322,7 +327,7 @@ func linkPreviewOf(etm *waE2E.ExtendedTextMessage) *store.LinkPreview {
 		return nil
 	}
 	return &store.LinkPreview{
-		URL: etm.GetMatchedText(), Title: etm.GetTitle(), Description: etm.GetDescription(),
+		URL: validUTF8(etm.GetMatchedText()), Title: validUTF8(etm.GetTitle()), Description: validUTF8(etm.GetDescription()),
 		Thumbnail: etm.GetJPEGThumbnail(), DirectPath: etm.GetThumbnailDirectPath(),
 		MediaKey: etm.GetMediaKey(), FileSHA256: etm.GetThumbnailSHA256(), FileEncSHA256: etm.GetThumbnailEncSHA256(),
 	}
@@ -354,7 +359,7 @@ func (t *textBuilder) line(s string) {
 	if t.b.Len() > 0 {
 		t.b.WriteByte('\n')
 	}
-	t.b.WriteString(strings.ToValidUTF8(s, "�"))
+	t.b.WriteString(validUTF8(s))
 }
 
 func (t *textBuilder) url(u string) {
