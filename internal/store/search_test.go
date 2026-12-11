@@ -86,3 +86,28 @@ func TestVisibleMessageTextSeparatesListItems(t *testing.T) {
 		t.Fatalf("list items joined: %q", got)
 	}
 }
+
+func TestSearchMessagesIncludesSenderAliases(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE TABLE messages (message_id TEXT, chat_jid TEXT, sender_jid TEXT, is_from_me INTEGER, timestamp INTEGER, text TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	for i, sender := range []string{"12345@s.whatsapp.net", "12345:7@s.whatsapp.net", "98765@lid"} {
+		if _, err := db.Exec(`INSERT INTO messages VALUES (?, 'chat', ?, 0, ?, 'hello')`, string(rune('a'+i)), sender, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ms := &MessageStore{db: db}
+	results, err := ms.SearchMessages("chat", "hello", "12345@s.whatsapp.net", 0, 0, 100, "12345:7@s.whatsapp.net", "98765@lid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 3 {
+		t.Fatalf("expected all aliases, got %+v", results)
+	}
+}
