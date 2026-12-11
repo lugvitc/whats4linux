@@ -1,0 +1,133 @@
+package gtkui
+
+import (
+	"strconv"
+	"time"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
+
+	"github.com/lugvitc/whats4linux/native/model"
+	"github.com/lugvitc/whats4linux/native/view"
+)
+
+// Chat-row geometry copied from ChatScreen.tsx ChatListItemContent.
+const (
+	rowAvatarSize = 48
+	rowIconSize   = 14
+)
+
+// chatRow is one recycled chat-list row (ChatScreen.tsx ChatListItemContent):
+//
+//	[avatar]  name ............ [muted] time
+//	          preview ......... [pin] [badge]
+type chatRow struct {
+	root    *gtk.Box
+	avatar  *Avatar
+	name    *gtk.Label
+	time    *gtk.Label
+	preview *gtk.Label
+	badge   *gtk.Label
+	pin     *gtk.DrawingArea
+	muted   *gtk.DrawingArea
+
+	avatarID, avatarName string // what the avatar currently shows
+}
+
+func newChatRow(c *Context) *chatRow {
+	r := &chatRow{}
+	r.avatar = NewAvatar(c, "", "", rowAvatarSize)
+	av := gtk.BaseWidget(r.avatar.Root)
+	av.SetVAlign(gtk.AlignCenter)
+	av.SetVisible(false) // shown on first bind
+
+	r.name = newRowLabel("chat-name")
+	r.name.SetHExpand(true)
+	r.name.SetVAlign(gtk.AlignBaseline)
+
+	r.muted = newIcon(iconMutedBell, rowIconSize, "chat-muted")
+	r.time = newRowLabel("chat-time")
+	r.time.SetEllipsize(pango.EllipsizeNone)
+	r.time.SetVAlign(gtk.AlignBaseline)
+
+	top := gtk.NewBox(gtk.OrientationHorizontal, 4)
+	top.AddCSSClass("chat-row-top")
+	top.Append(r.name)
+	top.Append(r.muted)
+	top.Append(r.time)
+
+	r.preview = newRowLabel("chat-preview")
+	r.preview.SetHExpand(true)
+
+	r.pin = newIcon(iconPin, rowIconSize, "chat-pin")
+	r.badge = gtk.NewLabel("")
+	r.badge.AddCSSClass("chat-badge")
+	r.badge.SetVAlign(gtk.AlignCenter)
+	r.badge.SetJustify(gtk.JustifyCenter)
+
+	bottom := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	bottom.AddCSSClass("chat-row-bottom")
+	bottom.Append(r.preview)
+	bottom.Append(r.pin)
+	bottom.Append(r.badge)
+
+	text := gtk.NewBox(gtk.OrientationVertical, 0)
+	text.AddCSSClass("chat-row-text")
+	text.SetHExpand(true)
+	text.SetVAlign(gtk.AlignCenter)
+	text.Append(top)
+	text.Append(bottom)
+
+	r.root = gtk.NewBox(gtk.OrientationHorizontal, 16)
+	r.root.AddCSSClass("chat-row")
+	r.root.Append(r.avatar.Root)
+	r.root.Append(text)
+	return r
+}
+
+// newRowLabel is a left-aligned, single-line label that ellipsizes at the end.
+func newRowLabel(class string) *gtk.Label {
+	l := gtk.NewLabel("")
+	l.AddCSSClass(class)
+	l.SetXAlign(0)
+	l.SetSingleLineMode(true)
+	l.SetEllipsize(pango.EllipsizeEnd)
+	l.SetWidthChars(1) // let the label shrink below its text width
+	return l
+}
+
+// bind shows chat in the row.
+func (r *chatRow) bind(chat model.Chat, selected bool, now time.Time) {
+	if r.avatarID != chat.ID || r.avatarName != chat.Name {
+		r.avatarID, r.avatarName = chat.ID, chat.Name
+		r.avatar.Update(chat.ID, chat.Name)
+		gtk.BaseWidget(r.avatar.Root).SetVisible(true)
+	}
+	r.name.SetText(chat.Name)
+	r.time.SetText(view.ChatTimeLabel(chat.LastAt, now))
+	setClass(&r.time.Widget, "unread", chat.Unread > 0)
+	r.preview.SetText(view.PreviewText(chat))
+	r.muted.SetVisible(chat.Muted)
+	r.pin.SetVisible(chat.Pinned)
+	r.badge.SetVisible(chat.Unread > 0)
+	if chat.Unread > 0 {
+		r.badge.SetText(badgeText(chat.Unread))
+	}
+	setClass(&r.root.Widget, "selected", selected)
+}
+
+// badgeText copies ChatScreen.tsx: counts above 99 show "99+".
+func badgeText(n int) string {
+	if n > 99 {
+		return "99+"
+	}
+	return strconv.Itoa(n)
+}
+
+func setClass(w *gtk.Widget, class string, on bool) {
+	if on {
+		w.AddCSSClass(class)
+	} else {
+		w.RemoveCSSClass(class)
+	}
+}
