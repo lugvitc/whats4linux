@@ -91,9 +91,27 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 	// Oldest first, so with two edits of one message the newest text wins.
 	sort.SliceStable(ops, func(i, j int) bool { return ops[i].msg.At.Before(ops[j].msg.At) })
 	for _, c := range ops {
+		if c.op == opEdit && b.saveOrphanEdit(c) {
+			stored++
+			continue
+		}
 		b.apply(c, false)
 	}
 	return stored
+}
+
+// saveOrphanEdit stores a history edit whose target is not stored (older
+// than our history) as the message itself, under the target's ID and marked
+// edited — as whatsmeow's ParseWebMessage presents it. It reports whether it
+// stored anything; false means the target exists and the edit applies.
+func (b *Backend) saveOrphanEdit(c converted) bool {
+	exists, err := b.store.HasMessage(c.msg.ChatID, c.target)
+	if err != nil || exists {
+		return false
+	}
+	m := c.msg
+	m.ID, m.Edited = c.target, true
+	return b.saveNew(converted{op: opSave, msg: m}, false)
 }
 
 func (b *Backend) signalHistorySync(chatJID string) {
