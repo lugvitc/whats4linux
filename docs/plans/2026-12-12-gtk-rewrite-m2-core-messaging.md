@@ -66,13 +66,13 @@
 
 ### Task 3: Chat list — live updates, actions, archived view, unread seeding
 
-**Files:** `internal/ui/gtk/sidebar.go`, `chatrow.go`, `chatlist.go`, `css/sidebar.css`; new `internal/ui/gtk/chatmenu.go`; `internal/view/chats.go` (pure helpers); backend `history.go` (unread seeding only — coordinate: this task owns that one function).
+**Files:** `internal/ui/gtk/sidebar.go`, `chatrow.go`, `chatlist.go`, `css/sidebar.css`; new `internal/ui/gtk/chatmenu.go`; `internal/view/chats.go` (pure helpers). (Unread seeding from history sync is backend work → Task 7, to avoid colliding with Task 1.)
 
 **Interfaces:** Consumes `EventChatUpdate` (Chat with new pin/archive/mute/name/unread), `EventPictureUpdate` (JID → re-request avatar), backend `ToggleChatPin/ToggleChatArchive/ToggleChatMute(ctx, chatID, bool)`; produces `view.ApplyChatUpdate(chats []model.Chat, c model.Chat) []model.Chat`.
 
-- [ ] **Step 1: Failing tests:** `TestApplyChatUpdate` (pin moves to top, archive hides from main list and shows in archived list, mute flag, name change, unread), `TestArchivedListSort`; backend `TestHistorySeedsUnread` (Conversation.UnreadCount → chats.unread_count, own/archived rules).
+- [ ] **Step 1: Failing tests:** `TestApplyChatUpdate` (pin moves to top, archive hides from main list and shows in archived list, mute flag, name change, unread), `TestArchivedListSort`.
 - [ ] **Step 2:** Implement: row context menu (right-click and keyboard Menu key / Shift+F10): Pin/Unpin, Archive/Unarchive, Mute (8 hours, 1 week, Always)/Unmute — all backend calls off-thread, optimistic UI with rollback on error; "Archived" entry at the top of the list (React: `ChatScreen.tsx` archived button) opening the archived chat list with back navigation; avatar refresh on `EventPictureUpdate`.
-- [ ] **Step 3:** `go test -race ./internal/view/... ./internal/backend/...`, non-race `go test ./internal/ui/gtk/`; screenshots `m2-chatmenu-light.png`, `m2-archived-dark.png`.
+- [ ] **Step 3:** `go test -race ./internal/view/...`, non-race `go test ./internal/ui/gtk/`; screenshots `m2-chatmenu-light.png`, `m2-archived-dark.png`.
 - [ ] **Step 4: Commit** `feat(ui): live chat list with pin, archive, mute and archived view`
 
 ### Task 4: Chat view — edits, deletes, typing, read receipts, history progress, mentions, links
@@ -115,6 +115,7 @@
 - [ ] **Step 1:** Sent messages use the server timestamp from the send response (update the stored ts after ack).
 - [ ] **Step 2 (only if the user approves millisecond timestamps — ask the controller):** store `messages.ts` in milliseconds end-to-end (store, cursor, backend conversion from whatsmeow times, fake); DDL unchanged; tests for same-second ordering.
 - [ ] **Step 3:** M1 leftovers: orphan history edit must not bump chat preview/order when older than the chat's last activity; `sameAuthor` accepts edits from the peer in direct chats when the stored sender is PN and the edit arrives as an unmapped LID; refresh-storm guard (pending refresh coalesced with a minimum 500 ms interval); socket last-resort path not predictable (`/tmp/whats4linux-<uid>-<random>` created exclusively, or refuse); `app_settings.json`/`custom.css` written 0600.
+- [ ] **Step 3b:** History-sync unread seeding: `Conversation.UnreadCount` → `chats.unread_count` (only when the chat isn't archived/muted-forever per WhatsApp semantics: archived chats keep their count but are not shown in the main list); test `TestHistorySeedsUnread`.
 - [ ] **Step 4:** Tests per item; `go test -race ./...`; commit `fix(backend): server timestamps and M1 leftovers`.
 
 ### Task 8: Integration, checkpoint and user verification guide
