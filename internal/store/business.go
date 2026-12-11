@@ -239,8 +239,20 @@ func (ms *MessageStore) BuildBusinessReply(chat, id string, actionIndex int, act
 	}
 	quoted := proto.Clone(&original).(*waE2E.Message)
 	quoted.MessageContextInfo = nil
-	if inner := businessContext(quoted); inner != nil {
-		*inner = waE2E.ContextInfo{}
+	if buttons := quoted.GetButtonsMessage(); buttons != nil {
+		buttons.ContextInfo = nil
+	}
+	if template := quoted.GetTemplateMessage(); template != nil {
+		template.ContextInfo = nil
+		if interactive := template.GetInteractiveMessageTemplate(); interactive != nil {
+			interactive.ContextInfo = nil
+		}
+	}
+	if list := quoted.GetListMessage(); list != nil {
+		list.ContextInfo = nil
+	}
+	if interactive := quoted.GetInteractiveMessage(); interactive != nil {
+		interactive.ContextInfo = nil
 	}
 	ctx := &waE2E.ContextInfo{StanzaID: proto.String(id), QuotedMessage: quoted}
 	if jid, err := types.ParseJID(sender); err == nil && jid.User != "" {

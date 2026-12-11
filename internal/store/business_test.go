@@ -83,9 +83,11 @@ func TestBusinessMediaAndNativeReply(t *testing.T) {
 	chat := types.NewJID("12345", types.DefaultUserServer)
 	original := &waE2E.Message{InteractiveMessage: &waE2E.InteractiveMessage{
 		Body:               &waE2E.InteractiveMessage_Body{Text: proto.String("Choose a plan")},
+		ContextInfo:        &waE2E.ContextInfo{StanzaID: proto.String("prior-quote")},
 		Header:             &waE2E.InteractiveMessage_Header{Media: &waE2E.InteractiveMessage_Header_ImageMessage{ImageMessage: &waE2E.ImageMessage{URL: proto.String("https://example.com/image"), Width: proto.Uint32(640), Height: proto.Uint32(480)}}},
 		InteractiveMessage: &waE2E.InteractiveMessage_NativeFlowMessage_{NativeFlowMessage: &waE2E.InteractiveMessage_NativeFlowMessage{Buttons: []*waE2E.InteractiveMessage_NativeFlowMessage_NativeFlowButton{{Name: proto.String("single_select"), ButtonParamsJSON: proto.String(`{"sections":[{"title":"Plans","rows":[{"id":"annual","title":"Annual"}]}]}`)}}}},
 	}}
+	original.MessageContextInfo = &waE2E.MessageContextInfo{}
 	info := &types.MessageInfo{ID: "native-test", Timestamp: time.Now(), MessageSource: types.MessageSource{Chat: chat, Sender: chat}}
 	if err := ms.InsertMessage(info, original, ""); err != nil {
 		t.Fatal(err)
@@ -104,6 +106,10 @@ func TestBusinessMediaAndNativeReply(t *testing.T) {
 	flow := reply.GetInteractiveResponseMessage().GetNativeFlowResponseMessage()
 	if flow.GetName() != "single_select" || !strings.Contains(flow.GetParamsJSON(), `"id":"annual"`) {
 		t.Fatalf("wrong native response: %v", flow)
+	}
+	quote := reply.GetInteractiveResponseMessage().GetContextInfo().GetQuotedMessage()
+	if quote.GetMessageContextInfo() != nil || quote.GetInteractiveMessage().GetContextInfo() != nil {
+		t.Fatal("business reply leaked the original message context")
 	}
 	if err := ms.UpdateMessageContent(info.ID, chat.String(), chat.String(), &waE2E.Message{Conversation: proto.String("Updated")}, "<p>Updated</p>"); err != nil {
 		t.Fatal(err)

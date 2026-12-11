@@ -92,9 +92,21 @@ func (a *Api) GetGroupInfo(jidStr string) (Group, error) {
 		}
 		contact, err := a.GetContact(lookupJID)
 		if err != nil {
-			contact = &Contact{JID: p.JID.String(), PushName: p.DisplayName}
-		} else if contact.PushName == "" {
-			contact.PushName = p.DisplayName
+			contact = &Contact{JID: p.JID.String()}
+		}
+		if contact.PushName == "" {
+			lid := p.LID
+			if lid.IsEmpty() && p.JID.ActualAgent() == types.LIDDomain {
+				lid = p.JID
+			}
+			if !lid.IsEmpty() {
+				if known, err := a.waClient.Store.Contacts.GetContact(a.ctx, lid.ToNonAD()); err == nil {
+					contact.PushName = contactPushName(known)
+				}
+			}
+			if contact.PushName == "" {
+				contact.PushName = p.DisplayName
+			}
 		}
 
 		participants = append(participants, GroupParticipant{
