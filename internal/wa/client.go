@@ -2,6 +2,7 @@ package wa
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/lugvitc/whats4linux/internal/settings"
 	_ "github.com/mattn/go-sqlite3"
@@ -31,17 +32,22 @@ func configureHistorySync() {
 	config.CompleteOnDemandReady = proto.Bool(true)
 }
 
-func NewClient(ctx context.Context, container *sqlstore.Container) *whatsmeow.Client {
+// NewClient creates the whatsmeow client for the first device in container
+// (a new, unpaired device when there is none). log may be nil (stdout at the
+// configured level).
+func NewClient(ctx context.Context, container *sqlstore.Container, log waLog.Logger) (*whatsmeow.Client, error) {
 	configureHistorySync()
 	deviceStore, err := container.GetFirstDevice(ctx)
 	if err != nil {
-		panic(err)
+		return nil, fmt.Errorf("load device: %w", err)
 	}
-	clientLog := waLog.Stdout("Client", settings.GetLogLevel(), true)
-	cli := whatsmeow.NewClient(deviceStore, clientLog)
+	if log == nil {
+		log = waLog.Stdout("Client", settings.GetLogLevel(), true)
+	}
+	cli := whatsmeow.NewClient(deviceStore, log)
 	// Without this, a full app state sync applies patches but dispatches NO
 	// events (whatsmeow drops them unless the flag is set), so archive/pin/
 	// mute state synced from the phone would never reach our handlers.
 	cli.EmitAppStateEventsOnFullSync = true
-	return cli
+	return cli, nil
 }

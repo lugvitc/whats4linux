@@ -1,0 +1,440 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/store"
+	mtypes "github.com/lugvitc/whats4linux/internal/types"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waCommon"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
+)
+
+const (
+	maxTextBytes   = 65536
+	maxUploadBytes = 100 << 20
+	// PinDuration is WhatsApp's default message pin duration.
+	PinDuration = 7 * 24 * time.Hour
+)
+
+// FetchMessages returns up to limit messages of a chat strictly older than
+// before (nil = newest), oldest first. When paging back past the local
+// history it asks the phone for the missing part (on-demand history sync,
+// bounded wait) and reads again.
+func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, before *model.Cursor) ([]model.Message, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	msgs, err := b.store.Messages(chatID, limit, before)
+	if err != nil {
+		return nil, err
+	}
+	if before != nil && before.ID != "" && len(msgs) < limit && b.client != nil && b.client.IsConnected() {
+		anchor := before.ID
+		if len(msgs) > 0 {
+			anchor = msgs[0].ID
+		}
+		if err := b.requestHistory(ctx, chatID, anchor, limit-len(msgs)); err != nil {
+			if errors.Is(err, ErrClosed) || ctx.Err() != nil {
+				return nil, err
+			}
+			b.log.Warnf("on-demand history %s: %v", chatID, err)
+		} else if msgs, err = b.store.Messages(chatID, limit, before); err != nil {
+			return nil, err
+		}
+	}
+	b.fillSenderNames(msgs)
+	return msgs, nil
+}
+
+// fillSenderNames sets SenderName of incoming messages (not stored).
+func (b *Backend) fillSenderNames(msgs []model.Message) {
+	names := map[string]string{}
+	for i := range msgs {
+		if !msgs[i].FromMe && msgs[i].SenderName == "" {
+			msgs[i].SenderName = b.displayName(msgs[i].SenderID, names)
+		}
+	}
+}
+
+// OutgoingKind selects what Send sends.
+type OutgoingKind int
+
+const (
+	OutText OutgoingKind = iota
+	OutImage
+	OutVideo
+	OutAudio
+	OutDocument
+	OutSticker
+	OutPoll
+)
+
+// Outgoing is a message to send. Text is WhatsApp markup (body, caption or
+// poll question). Media is read from Path.
+type Outgoing struct {
+	Kind            OutgoingKind
+	Text            string
+	Path            string   // media file to upload
+	Mime            string   // "" = a default for Kind
+	FileName        string   // documents; "" = base name of Path
+	QuotedID        string   // message being replied to ("" = none)
+	Mentions        []string // mentioned JIDs ("@<number>" in Text)
+	PollOptions     []string // OutPoll
+	SelectableCount int      // OutPoll: 1 = single choice, 0 = any number
+}
+
+// SendText sends WhatsApp markup as a text message.
+func (b *Backend) SendText(ctx context.Context, chatID, markup string) (model.Message, error) {
+	return b.Send(ctx, chatID, Outgoing{Kind: OutText, Text: markup})
+}
+
+// Send sends a message, stores it and returns it (status Sent, text and
+// entities parsed from the markup). No EventNewMessage is published for it:
+// the caller already has the message.
+func (b *Backend) Send(ctx context.Context, chatID string, out Outgoing) (model.Message, error) {
+	client, err := b.loggedIn()
+	if err != nil {
+		return model.Message{}, err
+	}
+	chat, err := parseJID(chatID)
+	if err != nil {
+		return model.Message{}, err
+	}
+	if len(out.Text) > maxTextBytes {
+		return model.Message{}, fmt.Errorf("backend: message too long (%d bytes, max %d)", len(out.Text), maxTextBytes)
+	}
+	ci, err := b.quotedContext(chatID, out.QuotedID)
+	if err != nil {
+		return model.Message{}, err
+	}
+	if len(out.Mentions) > 0 {
+		if ci == nil {
+			ci = &waE2E.ContextInfo{}
+		}
+		ci.MentionedJID = out.Mentions
+	}
+	msg, data, err := b.buildOutgoing(ctx, client, out, ci)
+	if err != nil {
+		return model.Message{}, err
+	}
+	return b.sendAndStore(ctx, client, chat, msg, data, out.Mime)
+}
+
+// sendAndStore sends msg, stores it as our own message and caches an
+// uploaded image so the UI shows it without downloading it again.
+func (b *Backend) sendAndStore(ctx context.Context, client *whatsmeow.Client, chat types.JID, msg *waE2E.Message, data []byte, mime string) (model.Message, error) {
+	resp, err := client.SendMessage(ctx, chat, msg)
+	if err != nil {
+		return model.Message{}, fmt.Errorf("backend: send: %w", err)
+	}
+	info := types.MessageInfo{
+		MessageSource: types.MessageSource{Chat: chat, Sender: client.Store.GetJID(), IsFromMe: true,
+			IsGroup: chat.Server == types.GroupServer},
+		ID: resp.ID, Timestamp: resp.Timestamp, PushName: client.Store.PushName,
+	}
+	c := convert(info, msg, b.canon)
+	c.msg.Status = model.StatusSent
+	if c.op == opSave {
+		b.saveNew(c, false)
+		if img := msg.GetImageMessage(); img != nil && len(data) > 0 {
+			if _, err := b.store.SaveImage(resp.ID, data, mime, int(img.GetWidth()), int(img.GetHeight())); err != nil {
+				b.log.Warnf("cache sent image %s: %v", resp.ID, err)
+			}
+		}
+	}
+	return c.msg, nil
+}
+
+// buildOutgoing turns an Outgoing into a protobuf message, uploading media.
+// It returns the uploaded bytes (nil for text and polls).
+func (b *Backend) buildOutgoing(ctx context.Context, client *whatsmeow.Client, out Outgoing, ci *waE2E.ContextInfo) (*waE2E.Message, []byte, error) {
+	switch out.Kind {
+	case OutText:
+		text := strings.TrimSpace(out.Text)
+		if text == "" {
+			return nil, nil, errors.New("backend: empty message")
+		}
+		if ci == nil {
+			return &waE2E.Message{Conversation: proto.String(text)}, nil, nil
+		}
+		return &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(text), ContextInfo: ci}}, nil, nil
+	case OutPoll:
+		name := strings.TrimSpace(out.Text)
+		var opts []string
+		for _, o := range out.PollOptions {
+			if o = strings.TrimSpace(o); o != "" {
+				opts = append(opts, o)
+			}
+		}
+		if name == "" || len(opts) < 2 {
+			return nil, nil, errors.New("backend: a poll needs a question and at least two options")
+		}
+		return client.BuildPollCreation(name, opts, out.SelectableCount), nil, nil
+	case OutImage, OutVideo, OutAudio, OutDocument, OutSticker:
+		return b.buildMedia(ctx, client, out, ci)
+	}
+	return nil, nil, fmt.Errorf("backend: unsupported outgoing kind %d", out.Kind)
+}
+
+func readUpload(path string) ([]byte, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, errors.New("backend: no file to send")
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("backend: %w", err)
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("backend: %s is not a regular file", path)
+	}
+	if st.Size() == 0 || st.Size() > maxUploadBytes {
+		return nil, fmt.Errorf("backend: %s has size %d (1..%d bytes allowed)", path, st.Size(), maxUploadBytes)
+	}
+	return os.ReadFile(path)
+}
+
+func defaultMime(k OutgoingKind) string {
+	switch k {
+	case OutImage:
+		return "image/jpeg"
+	case OutVideo:
+		return "video/mp4"
+	case OutAudio:
+		return "audio/ogg; codecs=opus"
+	case OutSticker:
+		return "image/webp"
+	}
+	return "application/octet-stream"
+}
+
+func (b *Backend) buildMedia(ctx context.Context, client *whatsmeow.Client, out Outgoing, ci *waE2E.ContextInfo) (*waE2E.Message, []byte, error) {
+	data, err := readUpload(out.Path)
+	if err != nil {
+		return nil, nil, err
+	}
+	mime := out.Mime
+	if mime == "" {
+		mime = defaultMime(out.Kind)
+	}
+	waType := map[OutgoingKind]whatsmeow.MediaType{
+		OutImage: whatsmeow.MediaImage, OutVideo: whatsmeow.MediaVideo, OutAudio: whatsmeow.MediaAudio,
+		OutDocument: whatsmeow.MediaDocument, OutSticker: whatsmeow.MediaImage,
+	}[out.Kind]
+	up, err := client.Upload(ctx, data, waType)
+	if err != nil {
+		return nil, nil, fmt.Errorf("backend: upload: %w", err)
+	}
+	caption := proto.String(strings.TrimSpace(out.Text))
+	ref := func() (*string, *string, []byte, []byte, []byte, *uint64) {
+		return proto.String(up.URL), proto.String(up.DirectPath), up.MediaKey, up.FileEncSHA256, up.FileSHA256, proto.Uint64(up.FileLength)
+	}
+	msg := &waE2E.Message{}
+	switch out.Kind {
+	case OutImage:
+		m := &waE2E.ImageMessage{Mimetype: proto.String(mime), Caption: caption, ContextInfo: ci}
+		m.URL, m.DirectPath, m.MediaKey, m.FileEncSHA256, m.FileSHA256, m.FileLength = ref()
+		msg.ImageMessage = m
+	case OutVideo:
+		m := &waE2E.VideoMessage{Mimetype: proto.String(mime), Caption: caption, ContextInfo: ci}
+		m.URL, m.DirectPath, m.MediaKey, m.FileEncSHA256, m.FileSHA256, m.FileLength = ref()
+		msg.VideoMessage = m
+	case OutAudio:
+		m := &waE2E.AudioMessage{Mimetype: proto.String(mime), ContextInfo: ci}
+		m.URL, m.DirectPath, m.MediaKey, m.FileEncSHA256, m.FileSHA256, m.FileLength = ref()
+		msg.AudioMessage = m
+	case OutDocument:
+		name := strings.TrimSpace(out.FileName)
+		if name == "" {
+			name = safeDownloadName("document", "", fileBase(out.Path))
+		}
+		m := &waE2E.DocumentMessage{Mimetype: proto.String(mime), FileName: proto.String(name), Caption: caption, ContextInfo: ci}
+		m.URL, m.DirectPath, m.MediaKey, m.FileEncSHA256, m.FileSHA256, m.FileLength = ref()
+		msg.DocumentMessage = m
+	case OutSticker:
+		m := &waE2E.StickerMessage{Mimetype: proto.String(mime), ContextInfo: ci}
+		m.URL, m.DirectPath, m.MediaKey, m.FileEncSHA256, m.FileSHA256, m.FileLength = ref()
+		msg.StickerMessage = m
+	}
+	return msg, data, nil
+}
+
+func fileBase(p string) string {
+	p = strings.TrimRight(p, "/")
+	if i := strings.LastIndexByte(p, '/'); i >= 0 {
+		return p[i+1:]
+	}
+	return p
+}
+
+// quotedContext builds the reply context for quotedID ("" = no reply).
+func (b *Backend) quotedContext(chatID, quotedID string) (*waE2E.ContextInfo, error) {
+	if quotedID == "" {
+		return nil, nil
+	}
+	m, media, err := b.store.MessageWithMedia(chatID, quotedID)
+	if err != nil {
+		return nil, fmt.Errorf("backend: quoted message: %w", err)
+	}
+	ci := &waE2E.ContextInfo{StanzaID: proto.String(quotedID), QuotedMessage: quotedMessage(m, media)}
+	if m.SenderID != "" {
+		ci.Participant = proto.String(m.SenderID)
+	}
+	return ci, nil
+}
+
+// quotedMessage rebuilds the minimal protobuf of a stored message for a
+// reply's QuotedMessage (text plus media reference).
+func quotedMessage(m model.Message, media *store.Media) *waE2E.Message {
+	q := &waE2E.Message{}
+	if media == nil {
+		q.Conversation = proto.String(m.Text)
+		return q
+	}
+	ref := func() (*string, *string, []byte, []byte, *string) {
+		return proto.String(media.URL), proto.String(media.Mimetype), media.FileSHA256, media.FileEncSHA256, proto.String(media.DirectPath)
+	}
+	switch mtypes.MediaType(media.Type) {
+	case mtypes.MediaTypeImage:
+		x := &waE2E.ImageMessage{Caption: proto.String(m.Text), Width: proto.Uint32(uint32(max(media.Width, 0))), Height: proto.Uint32(uint32(max(media.Height, 0)))}
+		x.URL, x.Mimetype, x.FileSHA256, x.FileEncSHA256, x.DirectPath = ref()
+		q.ImageMessage = x
+	case mtypes.MediaTypeVideo:
+		x := &waE2E.VideoMessage{Caption: proto.String(m.Text)}
+		x.URL, x.Mimetype, x.FileSHA256, x.FileEncSHA256, x.DirectPath = ref()
+		q.VideoMessage = x
+	case mtypes.MediaTypeAudio:
+		x := &waE2E.AudioMessage{}
+		x.URL, x.Mimetype, x.FileSHA256, x.FileEncSHA256, x.DirectPath = ref()
+		q.AudioMessage = x
+	case mtypes.MediaTypeDocument:
+		x := &waE2E.DocumentMessage{Caption: proto.String(m.Text), FileName: proto.String(media.FileName)}
+		x.URL, x.Mimetype, x.FileSHA256, x.FileEncSHA256, x.DirectPath = ref()
+		q.DocumentMessage = x
+	case mtypes.MediaTypeSticker:
+		x := &waE2E.StickerMessage{}
+		x.URL, x.Mimetype, x.FileSHA256, x.FileEncSHA256, x.DirectPath = ref()
+		q.StickerMessage = x
+	default:
+		q.Conversation = proto.String(m.Text)
+	}
+	return q
+}
+
+// SendReaction reacts to a message (emoji "" removes our reaction).
+// senderJID is the reacted message's sender ("" = ourselves).
+func (b *Backend) SendReaction(ctx context.Context, chatID, senderJID, messageID, emoji string) error {
+	client, err := b.loggedIn()
+	if err != nil {
+		return err
+	}
+	chat, err := parseJID(chatID)
+	if err != nil {
+		return err
+	}
+	sender := client.Store.GetJID()
+	if senderJID != "" {
+		if s, perr := types.ParseJID(senderJID); perr == nil && !s.IsEmpty() {
+			sender = s
+		}
+	}
+	if _, err := client.SendMessage(ctx, chat, client.BuildReaction(chat, sender, messageID, emoji)); err != nil {
+		return err
+	}
+	if err := b.store.AddReaction(chatID, messageID, b.ownJID(), emoji); err != nil && !errors.Is(err, store.ErrNotFound) {
+		b.log.Warnf("store own reaction: %v", err)
+	}
+	return nil
+}
+
+// Reactions returns the reactions of the given messages of a chat.
+func (b *Backend) Reactions(chatID string, messageIDs []string) (map[string][]store.Reaction, error) {
+	return b.store.ReactionsFor(chatID, messageIDs)
+}
+
+// PinnedMessages returns a chat's unexpired pinned messages, oldest first.
+func (b *Backend) PinnedMessages(chatID string) ([]store.PinnedMessage, error) {
+	return b.store.PinnedMessages(chatID)
+}
+
+// SetMessagePinned pins or unpins a message for everyone in the chat and
+// records it locally (EventPinsChanged follows).
+func (b *Backend) SetMessagePinned(ctx context.Context, chatID, senderJID, messageID string, fromMe, pin bool) error {
+	client, err := b.loggedIn()
+	if err != nil {
+		return err
+	}
+	chat, err := parseJID(chatID)
+	if err != nil {
+		return err
+	}
+	key := &waCommon.MessageKey{RemoteJID: proto.String(chatID), FromMe: proto.Bool(fromMe), ID: proto.String(messageID)}
+	if chat.Server == types.GroupServer && !fromMe && senderJID != "" {
+		key.Participant = proto.String(senderJID)
+	}
+	pinType := waE2E.PinInChatMessage_PIN_FOR_ALL
+	if !pin {
+		pinType = waE2E.PinInChatMessage_UNPIN_FOR_ALL
+	}
+	msg := &waE2E.Message{
+		PinInChatMessage: &waE2E.PinInChatMessage{Key: key, Type: &pinType, SenderTimestampMS: proto.Int64(time.Now().UnixMilli())},
+		MessageContextInfo: &waE2E.MessageContextInfo{
+			MessageAddOnDurationInSecs: proto.Uint32(uint32(PinDuration / time.Second)),
+		},
+	}
+	resp, err := client.SendMessage(ctx, chat, msg)
+	if err != nil {
+		return err
+	}
+	if err := b.store.ApplyMessagePin(chatID, messageID, b.ownJID(), pin, resp.Timestamp, PinDuration); err != nil {
+		b.log.Warnf("store pin: %v", err)
+	}
+	b.publish(model.Event{Type: model.EventPinsChanged, ChatID: chatID})
+	return nil
+}
+
+// SendContact shares a contact card.
+func (b *Backend) SendContact(ctx context.Context, chatID, displayName, phone string) (model.Message, error) {
+	client, err := b.loggedIn()
+	if err != nil {
+		return model.Message{}, err
+	}
+	chat, err := parseJID(chatID)
+	if err != nil {
+		return model.Message{}, err
+	}
+	msg, err := contactCardMessage(displayName, phone)
+	if err != nil {
+		return model.Message{}, err
+	}
+	return b.sendAndStore(ctx, client, chat, msg, nil, "")
+}
+
+// contactCardMessage builds a vCard contact message; the phone keeps digits only.
+func contactCardMessage(displayName, phone string) (*waE2E.Message, error) {
+	displayName = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' {
+			return ' '
+		}
+		return r
+	}, strings.TrimSpace(displayName))
+	digits := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, phone)
+	if displayName == "" || digits == "" {
+		return nil, errors.New("backend: a contact needs a name and a phone number")
+	}
+	vcard := fmt.Sprintf("BEGIN:VCARD\nVERSION:3.0\nFN:%s\nTEL;type=CELL;waid=%s:+%s\nEND:VCARD", displayName, digits, digits)
+	return &waE2E.Message{ContactMessage: &waE2E.ContactMessage{DisplayName: proto.String(displayName), Vcard: proto.String(vcard)}}, nil
+}

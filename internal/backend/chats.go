@@ -1,0 +1,281 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/store"
+	"go.mau.fi/whatsmeow/appstate"
+	"go.mau.fi/whatsmeow/types"
+)
+
+// contactName picks the best display name of a contact ("" when none).
+func contactName(info types.ContactInfo) string {
+	switch {
+	case info.FullName != "":
+		return info.FullName
+	case info.FirstName != "":
+		return info.FirstName
+	case info.PushName != "":
+		return info.PushName
+	default:
+		return info.BusinessName
+	}
+}
+
+// fallbackName is shown when nothing better is known: "+<number>" for
+// phone-number JIDs, the user part otherwise.
+func fallbackName(j types.JID) string {
+	if j.Server == types.DefaultUserServer && j.User != "" {
+		return "+" + j.User
+	}
+	if j.User != "" {
+		return j.User
+	}
+	return j.String()
+}
+
+// displayName resolves a user JID to a display name from the contact store.
+// names caches lookups within one call (nil disables caching).
+func (b *Backend) displayName(jidStr string, names map[string]string) string {
+	if jidStr == "" {
+		return ""
+	}
+	if n, ok := names[jidStr]; ok {
+		return n
+	}
+	j, err := types.ParseJID(jidStr)
+	if err != nil || j.IsEmpty() {
+		return jidStr
+	}
+	name := ""
+	if cs := b.contactStore(); cs != nil {
+		if info, err := cs.GetContact(b.ctx, j.ToNonAD()); err == nil {
+			name = contactName(info)
+		}
+	}
+	if name == "" {
+		name = fallbackName(j)
+	}
+	if names != nil {
+		names[jidStr] = name
+	}
+	return name
+}
+
+// resolveChat fills the UI-facing names of a stored chat: the contact name
+// of direct chats without one, a fallback for unnamed groups, and the
+// last sender's display name instead of its JID.
+func (b *Backend) resolveChat(c model.Chat, names map[string]string) model.Chat {
+	if c.Name == "" {
+		if c.Kind == model.ChatDirect {
+			c.Name = b.displayName(c.ID, names)
+		} else if j, err := types.ParseJID(c.ID); err == nil && j.User != "" {
+			c.Name = j.User
+		} else {
+			c.Name = c.ID
+		}
+	}
+	if c.LastSender != "" {
+		c.LastSender = b.displayName(c.LastSender, names)
+	}
+	return c
+}
+
+// listed reports whether a chat belongs in the main chat list: channels and
+// broadcasts have their own views; chats without any message (e.g. joined
+// groups from metadata sync, community parents) are hidden unless pinned.
+func listed(c model.Chat) bool {
+	if c.Kind == model.ChatNewsletter || c.Kind == model.ChatBroadcast {
+		return false
+	}
+	return !c.LastAt.IsZero() || c.Pinned
+}
+
+// ListChats returns the chat list from the local store only (no network):
+// pinned first, then by last activity, archived last.
+func (b *Backend) ListChats(ctx context.Context) ([]model.Chat, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	all, err := b.store.Chats()
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]string{}
+	out := make([]model.Chat, 0, len(all))
+	for _, c := range all {
+		if listed(c) {
+			out = append(out, b.resolveChat(c, names))
+		}
+	}
+	return out, nil
+}
+
+// Chat returns one chat with resolved names, or store.ErrNotFound.
+func (b *Backend) Chat(ctx context.Context, chatID string) (model.Chat, error) {
+	if err := ctx.Err(); err != nil {
+		return model.Chat{}, err
+	}
+	c, err := b.store.Chat(chatID)
+	if err != nil {
+		return model.Chat{}, err
+	}
+	return b.resolveChat(c, map[string]string{}), nil
+}
+
+// ListChannels returns followed channels (newsletters), refreshing names
+// that are unknown locally from WhatsApp (network; call off the UI thread).
+func (b *Backend) ListChannels(ctx context.Context) ([]model.Chat, error) {
+	all, err := b.store.Chats()
+	if err != nil {
+		return nil, err
+	}
+	var out []model.Chat
+	for _, c := range all {
+		if c.Kind != model.ChatNewsletter {
+			continue
+		}
+		if c.Name == "" && b.client != nil && b.client.IsConnected() {
+			if j, err := types.ParseJID(c.ID); err == nil {
+				if info, err := b.client.GetNewsletterInfo(ctx, j); err == nil && info != nil && info.ThreadMeta.Name.Text != "" {
+					name := info.ThreadMeta.Name.Text
+					if err := b.store.UpsertChat(store.ChatPatch{JID: c.ID, Name: &name}); err != nil {
+						b.log.Warnf("store channel name %s: %v", c.ID, err)
+					}
+					c.Name = name
+				}
+			}
+		}
+		out = append(out, b.resolveChat(c, nil))
+	}
+	return out, nil
+}
+
+// MarkRead clears the chat's unread count and sends read receipts for the
+// given incoming messages (grouped by sender, as WhatsApp requires in
+// groups). Receipts need a connection; the local clear does not.
+func (b *Backend) MarkRead(ctx context.Context, chatID string, messageIDs []string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := b.store.ClearUnread(chatID); err != nil {
+		return err
+	}
+	if len(messageIDs) == 0 {
+		return nil
+	}
+	client, err := b.loggedIn()
+	if err != nil {
+		return nil //nolint:nilerr // receipts are best-effort; the local state is cleared
+	}
+	chat, err := parseJID(chatID)
+	if err != nil {
+		return err
+	}
+	bySender := map[string][]types.MessageID{}
+	var order []string
+	for _, id := range messageIDs {
+		m, err := b.store.Message(chatID, id)
+		if err != nil || m.FromMe {
+			continue
+		}
+		if _, ok := bySender[m.SenderID]; !ok {
+			order = append(order, m.SenderID)
+		}
+		bySender[m.SenderID] = append(bySender[m.SenderID], id)
+	}
+	var errs []error
+	for _, s := range order {
+		sender, _ := types.ParseJID(s)
+		if err := client.MarkRead(ctx, bySender[s], time.Now(), chat, sender); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// ToggleChatPin pins or unpins a chat: stored locally first, then synced to
+// the other devices through app state (best effort; a broken app-state hash
+// chain is repaired by a full resync).
+func (b *Backend) ToggleChatPin(ctx context.Context, chatID string, pinned bool) error {
+	jid, err := parseJID(chatID)
+	if err != nil {
+		return err
+	}
+	b.applyChatPin(chatID, pinned, time.Now())
+	b.sendAppState(ctx, "pin", appstate.BuildPin(jid, pinned))
+	return nil
+}
+
+// ToggleChatArchive archives or unarchives a chat (local first, then app state).
+func (b *Backend) ToggleChatArchive(ctx context.Context, chatID string, archived bool) error {
+	jid, err := parseJID(chatID)
+	if err != nil {
+		return err
+	}
+	b.applyArchive(chatID, archived)
+	b.sendAppState(ctx, "archive", appstate.BuildArchive(jid, archived, time.Time{}, nil))
+	return nil
+}
+
+// ToggleChatMute mutes (forever) or unmutes a chat (local first, then app state).
+func (b *Backend) ToggleChatMute(ctx context.Context, chatID string, muted bool) error {
+	jid, err := parseJID(chatID)
+	if err != nil {
+		return err
+	}
+	chatID = b.canon(jid).String()
+	b.applyMute(chatID, muted, 0)
+	// Duration 0 with muted=true means "muted forever" (appstate.BuildMute).
+	b.sendAppState(ctx, "mute", appstate.BuildMute(b.canon(jid), muted, 0))
+	return nil
+}
+
+func (b *Backend) sendAppState(ctx context.Context, what string, patch appstate.PatchInfo) {
+	client, err := b.loggedIn()
+	if err != nil {
+		return
+	}
+	if err := client.SendAppState(ctx, patch); err != nil {
+		b.log.Warnf("%s: app state sync failed (kept local): %v", what, err)
+		b.startBackground(b.resyncAppState)
+	}
+}
+
+// SendChatPresence sends typing/recording state for a chat.
+func (b *Backend) SendChatPresence(ctx context.Context, chatID string, state types.ChatPresence, media types.ChatPresenceMedia) error {
+	client, err := b.loggedIn()
+	if err != nil {
+		return err
+	}
+	jid, err := parseJID(chatID)
+	if err != nil {
+		return err
+	}
+	return client.SendChatPresence(ctx, jid, state, media)
+}
+
+// resyncAppState fully re-syncs the archive/pin (regular_low) and mute
+// (regular_high) collections. With EmitAppStateEventsOnFullSync every
+// mutation is dispatched to handleEvent, which stores it. This recovers a
+// corrupted local hash chain ("mismatching LTHash").
+func (b *Backend) resyncAppState() {
+	if !b.appStateSync.CompareAndSwap(false, true) {
+		return
+	}
+	defer b.appStateSync.Store(false)
+	client, err := b.loggedIn()
+	if err != nil {
+		return
+	}
+	for _, name := range []appstate.WAPatchName{appstate.WAPatchRegularLow, appstate.WAPatchRegularHigh} {
+		if err := client.FetchAppState(b.ctx, name, true, false); err != nil {
+			b.log.Warnf("app state full sync %s: %v", name, err)
+			continue
+		}
+	}
+	b.publish(model.Event{Type: model.EventChatListRefresh})
+}

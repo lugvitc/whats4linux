@@ -1,0 +1,206 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"time"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// mutedForever is the stored muted_until of a chat muted with no end
+// (same convention as the previous muted_chats table).
+const mutedForever = -1
+
+// MuteForever, passed as ChatPatch.MutedUntil, mutes a chat with no end.
+// A zero time unmutes.
+var MuteForever = time.Unix(mutedForever, 0)
+
+// ChatPatch updates a chat row; nil fields are left unchanged. Missing rows
+// are created (Kind defaults to model.ChatDirect). A zero PinnedAt unpins,
+// a zero MutedUntil unmutes, MuteForever mutes with no end.
+type ChatPatch struct {
+	JID                              string
+	Kind                             *model.ChatKind
+	Name                             *string
+	ParentJID                        *string
+	IsParent, IsDefaultSub, Archived *bool
+	PinnedAt, MutedUntil             *time.Time
+}
+
+func pinnedValue(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t.Unix()
+}
+
+func mutedValue(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.Unix()
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func ensureChat(tx *sql.Tx, jid string, kind model.ChatKind) error {
+	_, err := tx.Exec(`INSERT INTO chats (jid, kind) VALUES (?, ?) ON CONFLICT (jid) DO NOTHING`, jid, int(kind))
+	return err
+}
+
+// UpsertChat creates or updates a chat row with the non-nil fields of p.
+func (s *Store) UpsertChat(p ChatPatch) error {
+	if p.JID == "" {
+		return errors.New("store: empty chat JID")
+	}
+	type set struct {
+		col string
+		val any
+	}
+	var sets []set
+	if p.Kind != nil {
+		sets = append(sets, set{"kind", int(*p.Kind)})
+	}
+	if p.Name != nil {
+		sets = append(sets, set{"name", nullIfEmpty(*p.Name)})
+	}
+	if p.ParentJID != nil {
+		sets = append(sets, set{"parent_jid", nullIfEmpty(*p.ParentJID)})
+	}
+	if p.IsParent != nil {
+		sets = append(sets, set{"is_parent", boolInt(*p.IsParent)})
+	}
+	if p.IsDefaultSub != nil {
+		sets = append(sets, set{"is_default_sub", boolInt(*p.IsDefaultSub)})
+	}
+	if p.Archived != nil {
+		sets = append(sets, set{"archived", boolInt(*p.Archived)})
+	}
+	if p.PinnedAt != nil {
+		sets = append(sets, set{"pinned_at", pinnedValue(*p.PinnedAt)})
+	}
+	if p.MutedUntil != nil {
+		sets = append(sets, set{"muted_until", mutedValue(*p.MutedUntil)})
+	}
+	return s.write(func(tx *sql.Tx) error {
+		if err := ensureChat(tx, p.JID, model.ChatDirect); err != nil {
+			return err
+		}
+		if len(sets) == 0 {
+			return nil
+		}
+		q := `UPDATE chats SET `
+		args := make([]any, 0, len(sets)+1)
+		for i, st := range sets {
+			if i > 0 {
+				q += `, `
+			}
+			q += st.col + ` = ?` // column names are constants above
+			args = append(args, st.val)
+		}
+		_, err := tx.Exec(q+` WHERE jid = ?`, append(args, p.JID)...)
+		return err
+	})
+}
+
+// TouchChat records a new message in a chat, creating the row if needed.
+// The preview (last_message_id) and activity only move forward in time; an
+// equal timestamp replaces the preview. incUnread adds one unread message.
+func (s *Store) TouchChat(chatJID, lastMessageID string, at time.Time, incUnread bool) error {
+	if chatJID == "" {
+		return errors.New("store: empty chat JID")
+	}
+	return s.write(func(tx *sql.Tx) error {
+		if err := ensureChat(tx, chatJID, model.ChatDirect); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE chats SET
+			last_message_id = CASE WHEN ?1 >= last_activity THEN ?2 ELSE last_message_id END,
+			last_activity = MAX(last_activity, ?1),
+			unread_count = unread_count + ?3
+			WHERE jid = ?4`, at.Unix(), nullIfEmpty(lastMessageID), boolInt(incUnread), chatJID)
+		return err
+	})
+}
+
+// ClearUnread resets the unread count of a chat. Unknown chats are ignored.
+func (s *Store) ClearUnread(chatJID string) error {
+	return s.write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE chats SET unread_count = 0 WHERE jid = ?`, chatJID)
+		return err
+	})
+}
+
+// Chats returns every chat (archived included), pinned first (newest pin
+// first), then by last activity; archived chats sort last. Last* fields come
+// from the message named by last_message_id; LastSender is the sender JID
+// for incoming messages in non-direct chats (the caller resolves names).
+func (s *Store) Chats() ([]model.Chat, error) {
+	return s.queryChats(``)
+}
+
+// Chat returns one chat row (same derivation as Chats) or ErrNotFound.
+func (s *Store) Chat(jid string) (model.Chat, error) {
+	cs, err := s.queryChats(`WHERE c.jid = ?`, jid)
+	if err != nil {
+		return model.Chat{}, err
+	}
+	if len(cs) == 0 {
+		return model.Chat{}, ErrNotFound
+	}
+	return cs[0], nil
+}
+
+func (s *Store) queryChats(where string, args ...any) ([]model.Chat, error) {
+	rows, err := s.db.Query(`SELECT c.jid, c.kind, COALESCE(c.name, ''), COALESCE(c.parent_jid, ''),
+		c.is_parent, c.is_default_sub, COALESCE(c.pinned_at, 0), c.archived, c.muted_until,
+		c.unread_count, c.last_activity,
+		COALESCE(m.text, ''), COALESCE(m.kind, 0), COALESCE(m.sender_jid, ''), COALESCE(m.from_me, 0),
+		COALESCE(m.status, 0)
+		FROM chats c
+		LEFT JOIN messages m ON m.chat_jid = c.jid AND m.id = c.last_message_id
+		`+where+`
+		ORDER BY c.archived ASC, c.pinned_at DESC, c.last_activity DESC, c.jid ASC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	now := time.Now().Unix()
+	var out []model.Chat
+	for rows.Next() {
+		var c model.Chat
+		var isParent, isDefaultSub, archived, fromMe int
+		var pinnedAt, mutedUntil, lastActivity int64
+		var sender string
+		if err := rows.Scan(&c.ID, &c.Kind, &c.Name, &c.ParentJID, &isParent, &isDefaultSub,
+			&pinnedAt, &archived, &mutedUntil, &c.Unread, &lastActivity,
+			&c.LastMessage, &c.LastKind, &sender, &fromMe, &c.LastStatus); err != nil {
+			return nil, err
+		}
+		c.IsParent, c.IsDefaultSub, c.Archived, c.LastFromMe = isParent != 0, isDefaultSub != 0, archived != 0, fromMe != 0
+		if pinnedAt != 0 {
+			c.Pinned, c.PinnedAt = true, time.Unix(pinnedAt, 0)
+		}
+		switch {
+		case mutedUntil == mutedForever:
+			c.Muted = true
+		case mutedUntil != 0:
+			c.MutedUntil = time.Unix(mutedUntil, 0)
+			c.Muted = mutedUntil > now
+		}
+		if lastActivity != 0 {
+			c.LastAt = time.Unix(lastActivity, 0)
+		}
+		if c.Kind != model.ChatDirect && !c.LastFromMe {
+			c.LastSender = sender
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}

@@ -1,0 +1,479 @@
+package backend
+
+import (
+	"context"
+	"image"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/lugvitc/whats4linux/internal/misc"
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/settings"
+	"github.com/lugvitc/whats4linux/internal/store"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waSyncAction"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
+)
+
+func mustMsg(t *testing.T, b *Backend, chat, id string) model.Message {
+	t.Helper()
+	m, err := b.store.Message(chat, id)
+	if err != nil {
+		t.Fatalf("Message(%s, %s): %v", chat, id, err)
+	}
+	return m
+}
+
+func mustChat(t *testing.T, b *Backend, chat string) model.Chat {
+	t.Helper()
+	c, err := b.store.Chat(chat)
+	if err != nil {
+		t.Fatalf("Chat(%s): %v", chat, err)
+	}
+	return c
+}
+
+func TestIncomingMessageStoredAndPublished(t *testing.T) {
+	b, rec := newTestBackend(t)
+	b.handleEvent(msgEvent(dm, dm, "m1", false, t0, text("hi *there*")))
+	evs := ofType(drain(b), model.EventNewMessage)
+	if len(evs) != 1 || evs[0].ChatID != dm || evs[0].Message.Text != "hi there" || len(evs[0].Message.Entities) != 1 {
+		t.Fatalf("events %+v", evs)
+	}
+	if got := mustMsg(t, b, dm, "m1"); got.Text != "hi there" || got.Entities[0].Type != 1 {
+		t.Fatalf("stored %+v", got)
+	}
+	c := mustChat(t, b, dm)
+	if c.Unread != 1 || c.LastMessage != "hi there" || c.Kind != model.ChatDirect {
+		t.Fatalf("chat %+v", c)
+	}
+	waitTasks(b)
+	if rec.count() != 0 {
+		t.Fatal("notified while the window is focused")
+	}
+
+	// Duplicate delivery is ignored: no event, no second unread.
+	b.handleEvent(msgEvent(dm, dm, "m1", false, t0, text("hi *there*")))
+	if evs := drain(b); len(evs) != 0 {
+		t.Fatalf("duplicate published %+v", evs)
+	}
+	if c := mustChat(t, b, dm); c.Unread != 1 {
+		t.Fatalf("duplicate counted: %d", c.Unread)
+	}
+}
+
+func TestUnreadRules(t *testing.T) {
+	b, _ := newTestBackend(t)
+	b.SetActiveChat(dm)
+	b.handleEvent(msgEvent(dm, dm, "a", false, t0, text("open chat")))
+	b.handleEvent(msgEvent(dm, "777@s.whatsapp.net", "b", true, t0.Add(time.Second), text("mine")))
+	if c := mustChat(t, b, dm); c.Unread != 0 || !c.LastFromMe {
+		t.Fatalf("open chat / own message counted: %+v", c)
+	}
+	b.SetActiveChat("")
+	b.handleEvent(msgEvent(dm, dm, "c", false, t0.Add(2*time.Second), text("closed")))
+	if c := mustChat(t, b, dm); c.Unread != 1 {
+		t.Fatalf("unread = %d", c.Unread)
+	}
+	if err := b.MarkRead(context.Background(), dm, []string{"c"}); err != nil {
+		t.Fatal(err)
+	}
+	if c := mustChat(t, b, dm); c.Unread != 0 {
+		t.Fatalf("MarkRead left %d", c.Unread)
+	}
+}
+
+func TestEditRevokeReactionPin(t *testing.T) {
+	b, _ := newTestBackend(t)
+	b.handleEvent(msgEvent(group, dm, "m1", false, t0, text("original")))
+	drain(b)
+
+	edit := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+		Type: waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(), Key: mkey("m1"),
+		EditedMessage: &waE2E.Message{Conversation: proto.String("_edited_")},
+	}}
+	b.handleEvent(msgEvent(group, dm, "e1", false, t0.Add(time.Second), edit))
+	evs := drain(b)
+	if len(evs) != 1 || evs[0].Type != model.EventMessageUpdate || evs[0].Message == nil || evs[0].Message.Text != "edited" || !evs[0].Message.Edited {
+		t.Fatalf("edit events %+v", evs)
+	}
+	// History re-delivery of the original must not undo the edit.
+	b.handleEvent(msgEvent(group, dm, "m1", false, t0, text("original")))
+	if m := mustMsg(t, b, group, "m1"); m.Text != "edited" || !m.Edited {
+		t.Fatalf("edit undone: %+v", m)
+	}
+	drain(b)
+
+	react := &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Key: mkey("m1"), Text: proto.String("👍")}}
+	b.handleEvent(msgEvent(group, "111@lid", "r1", false, t0, react))
+	evs = drain(b)
+	if len(evs) != 1 || evs[0].Type != model.EventReaction || evs[0].Emoji != "👍" || evs[0].SenderID != "999@s.whatsapp.net" {
+		t.Fatalf("reaction events %+v", evs)
+	}
+	rs, _ := b.Reactions(group, []string{"m1"})
+	if len(rs["m1"]) != 1 || rs["m1"][0].SenderJID != "999@s.whatsapp.net" {
+		t.Fatalf("stored reactions %+v", rs)
+	}
+
+	week := uint32(604800)
+	pin := &waE2E.Message{
+		PinInChatMessage:   &waE2E.PinInChatMessage{Key: mkey("m1"), Type: waE2E.PinInChatMessage_PIN_FOR_ALL.Enum()},
+		MessageContextInfo: &waE2E.MessageContextInfo{MessageAddOnDurationInSecs: &week},
+	}
+	b.handleEvent(msgEvent(group, dm, "p1", false, time.Now(), pin))
+	if evs := drain(b); len(evs) != 1 || evs[0].Type != model.EventPinsChanged || evs[0].ChatID != group {
+		t.Fatalf("pin events %+v", evs)
+	}
+	if pins, _ := b.PinnedMessages(group); len(pins) != 1 || pins[0].MessageID != "m1" {
+		t.Fatalf("pins %+v", pins)
+	}
+
+	revoke := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_REVOKE.Enum(), Key: mkey("m1")}}
+	b.handleEvent(msgEvent(group, dm, "d1", false, t0, revoke))
+	if evs := drain(b); len(evs) != 1 || evs[0].Type != model.EventMessageDeleted || evs[0].MessageIDs[0] != "m1" {
+		t.Fatalf("revoke events %+v", evs)
+	}
+	if m := mustMsg(t, b, group, "m1"); !m.Deleted || m.Text != "" {
+		t.Fatalf("not deleted: %+v", m)
+	}
+	if c := mustChat(t, b, group); c.Kind != model.ChatGroup {
+		t.Fatalf("group kind %v", c.Kind)
+	}
+}
+
+func TestOperationsOnUnstoredMessagesAreSkipped(t *testing.T) {
+	b, _ := newTestBackend(t)
+	for _, m := range []*waE2E.Message{
+		{ReactionMessage: &waE2E.ReactionMessage{Key: mkey("nope"), Text: proto.String("x")}},
+		{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_REVOKE.Enum(), Key: mkey("nope")}},
+		{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(), Key: mkey("nope"),
+			EditedMessage: text("x")}},
+		{PinInChatMessage: &waE2E.PinInChatMessage{Key: mkey("nope"), Type: waE2E.PinInChatMessage_PIN_FOR_ALL.Enum()}},
+		{PollUpdateMessage: &waE2E.PollUpdateMessage{PollCreationMessageKey: mkey("nope")}},
+		{KeepInChatMessage: &waE2E.KeepInChatMessage{}},
+	} {
+		b.handleEvent(msgEvent(dm, dm, "op", false, t0, m))
+	}
+	if evs := drain(b); len(evs) != 0 {
+		t.Fatalf("events for unstored targets: %+v", evs)
+	}
+	if ok, _ := b.store.HasMessage(dm, "op"); ok {
+		t.Fatal("protocol message stored as a row")
+	}
+}
+
+func TestAuxRowsAndThumbnails(t *testing.T) {
+	b, _ := newTestBackend(t)
+	img := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
+		Caption: proto.String("pic"), Mimetype: proto.String("image/jpeg"), JPEGThumbnail: []byte{0xFF, 0xD8, 1},
+		Width: proto.Uint32(10), Height: proto.Uint32(20),
+	}}
+	b.handleEvent(msgEvent(dm, dm, "i1", false, t0, img))
+	poll := &waE2E.Message{PollCreationMessageV3: &waE2E.PollCreationMessage{Name: proto.String("Q?"),
+		Options: []*waE2E.PollCreationMessage_Option{{OptionName: proto.String("a")}, {OptionName: proto.String("b")}}}}
+	b.handleEvent(msgEvent(dm, dm, "p1", false, t0.Add(time.Second), poll))
+	lp := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String("https://go.dev"),
+		MatchedText: proto.String("https://go.dev"), Title: proto.String("Go"), JPEGThumbnail: []byte{7, 7}}}
+	b.handleEvent(msgEvent(dm, dm, "l1", false, t0.Add(2*time.Second), lp))
+
+	p, err := b.ThumbnailPath(dm, "i1")
+	if err != nil || p == "" {
+		t.Fatalf("ThumbnailPath: %q %v", p, err)
+	}
+	if data, _ := os.ReadFile(p); string(data) != "\xFF\xD8\x01" {
+		t.Fatalf("thumbnail content %q", data)
+	}
+	if q, _ := b.Poll(dm, "p1"); q.Name != "Q?" || len(q.Options) != 2 {
+		t.Fatalf("poll %+v", q)
+	}
+	card, err := b.LinkPreview(dm, "l1")
+	if err != nil || card.Title != "Go" || card.ThumbnailPath == "" {
+		t.Fatalf("link preview %+v %v", card, err)
+	}
+	if p, err := b.LinkPreviewImagePath(context.Background(), dm, "l1"); err != nil || p != card.ThumbnailPath {
+		t.Fatalf("LinkPreviewImagePath %q %v", p, err)
+	}
+	if _, err := b.LinkPreview(dm, "i1"); err == nil {
+		t.Fatal("image has no link preview")
+	}
+	if name := b.SuggestedFileName(dm, "i1", "image/png"); name != "i1.png" {
+		t.Fatalf("SuggestedFileName = %q", name)
+	}
+	if _, err := b.DownloadMedia(context.Background(), dm, "l1"); err == nil {
+		t.Fatal("text message has no media")
+	}
+	if _, err := b.DownloadMedia(context.Background(), dm, "i1"); err == nil {
+		t.Fatal("download without login succeeded")
+	}
+	if b.CachedImagePath("i1") != "" {
+		t.Fatal("image not downloaded yet")
+	}
+	// Generated thumbnail from a cached image when none was embedded.
+	sticker := &waE2E.Message{StickerMessage: &waE2E.StickerMessage{Mimetype: proto.String("image/png")}}
+	b.handleEvent(msgEvent(dm, dm, "s1", false, t0.Add(3*time.Second), sticker))
+	if p, err := b.ThumbnailPath(dm, "s1"); err != nil || p != "" {
+		t.Fatalf("thumbnail before download: %q %v", p, err)
+	}
+	if _, err := b.store.SaveImage("s1", testPNG(t, 64, 32), "image/png", 64, 32); err != nil {
+		t.Fatal(err)
+	}
+	if b.CachedImagePath("s1") == "" {
+		t.Fatal("cached image path missing")
+	}
+	f, err := b.DownloadMedia(context.Background(), dm, "s1")
+	if err != nil || f.Path != b.CachedImagePath("s1") || f.Mime != "image/png" {
+		t.Fatalf("cached download %+v %v", f, err)
+	}
+	if p, err := b.ThumbnailPath(dm, "s1"); err != nil || p == "" {
+		t.Fatalf("generated thumbnail: %q %v", p, err)
+	}
+	dest := t.TempDir() + "/out.png"
+	if err := b.SaveImageTo(context.Background(), dm, "s1", dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SaveImageTo(context.Background(), dm, "s1", " "); err == nil {
+		t.Fatal("blank destination accepted")
+	}
+	if _, err := b.ThumbnailPath(dm, "missing"); err == nil {
+		t.Fatal("thumbnail of a missing message")
+	}
+	// An undecodable cached image is remembered as "no thumbnail".
+	vid := &waE2E.Message{StickerMessage: &waE2E.StickerMessage{Mimetype: proto.String("image/png")}}
+	b.handleEvent(msgEvent(dm, dm, "s2", false, t0.Add(4*time.Second), vid))
+	if _, err := b.store.SaveImage("s2", []byte("not an image"), "image/png", 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if p, err := b.ThumbnailPath(dm, "s2"); err != nil || p != "" {
+			t.Fatalf("broken image thumbnail: %q %v", p, err)
+		}
+	}
+}
+
+func TestNotifications(t *testing.T) {
+	b, rec := newTestBackend(t)
+	b.SetWindowFocused(false)
+	b.handleEvent(msgEvent(dm, dm, "n1", false, t0, text("ping")))
+	waitTasks(b)
+	if rec.count() != 1 || rec.calls[0] != [2]string{"Pusher", "ping"} {
+		t.Fatalf("notifications %+v", rec.calls)
+	}
+	// Muted, archived, own, poll and channel messages stay quiet.
+	if err := b.store.UpsertChat(store.ChatPatch{JID: group, MutedUntil: &store.MuteForever}); err != nil {
+		t.Fatal(err)
+	}
+	archived := true
+	if err := b.store.UpsertChat(store.ChatPatch{JID: "556@s.whatsapp.net", Archived: &archived}); err != nil {
+		t.Fatal(err)
+	}
+	b.handleEvent(msgEvent(group, dm, "n2", false, t0, text("muted")))
+	b.handleEvent(msgEvent("556@s.whatsapp.net", "556@s.whatsapp.net", "n3", false, t0, text("archived")))
+	b.handleEvent(msgEvent(dm, "777@s.whatsapp.net", "n4", true, t0, text("mine")))
+	b.handleEvent(msgEvent("1@newsletter", "1@newsletter", "n5", false, t0, text("channel")))
+	b.handleEvent(msgEvent(dm, dm, "n6", false, t0, &waE2E.Message{PollCreationMessage: &waE2E.PollCreationMessage{Name: proto.String("q")}}))
+	waitTasks(b)
+	if rec.count() != 1 {
+		t.Fatalf("unexpected notifications %+v", rec.calls)
+	}
+	// Notifier failures are logged, not fatal; an empty push name gets a title.
+	b.notify = func(title, body string) error {
+		if title != "New message" {
+			t.Errorf("title %q", title)
+		}
+		return os.ErrPermission
+	}
+	e := msgEvent(dm, dm, "n7", false, t0, text("x"))
+	e.Info.PushName = ""
+	b.handleEvent(e)
+	waitTasks(b)
+
+	withSettings(t)
+	if err := b.SetNotificationsEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if evs := ofType(drain(b), model.EventNotificationsToggled); len(evs) != 1 || evs[0].Enabled {
+		t.Fatalf("toggle events %+v", evs)
+	}
+	if b.NotificationsEnabled() {
+		t.Fatal("switch not persisted")
+	}
+	b.notify = rec.notify
+	b.handleEvent(msgEvent(dm, dm, "n8", false, t0, text("quiet")))
+	waitTasks(b)
+	if rec.count() != 1 {
+		t.Fatal("notified while disabled")
+	}
+	if reply, ok := b.trayCommandHandler(trayCmdGetNotifState); !ok || reply != trayNotifStateOff {
+		t.Fatalf("tray state %q %v", reply, ok)
+	}
+	if _, ok := b.trayCommandHandler(trayCmdToggleNotifications); !ok || !b.NotificationsEnabled() {
+		t.Fatal("tray toggle failed")
+	}
+	if reply, _ := b.trayCommandHandler(trayCmdGetNotifState); reply != trayNotifStateOn {
+		t.Fatalf("tray state %q", reply)
+	}
+	for _, c := range []string{trayCmdShow, trayCmdHide, trayCmdQuit} {
+		if _, ok := b.trayCommandHandler(c); !ok {
+			t.Errorf("%s rejected", c)
+		}
+	}
+	if _, ok := b.trayCommandHandler("bogus"); ok {
+		t.Error("unknown command accepted")
+	}
+}
+
+// withSettings points app_settings.json at a temp dir for the test.
+func withSettings(t *testing.T) {
+	t.Helper()
+	orig := misc.ConfigDir
+	misc.ConfigDir = t.TempDir()
+	settings.LoadSettings()
+	t.Cleanup(func() {
+		_ = settings.SetNotificationsEnabled(true)
+		_ = settings.CloseSettings()
+		misc.ConfigDir = orig
+	})
+}
+
+func TestReceipts(t *testing.T) {
+	b, _ := newTestBackend(t)
+	b.handleEvent(msgEvent(dm, "777@s.whatsapp.net", "o1", true, t0, text("mine")))
+	b.handleEvent(msgEvent(dm, dm, "i1", false, t0.Add(time.Second), text("theirs")))
+	drain(b)
+	rcpt := func(typ types.ReceiptType, fromMe bool, chat string, ids ...string) *events.Receipt {
+		return &events.Receipt{MessageSource: types.MessageSource{Chat: jid(chat), IsFromMe: fromMe}, MessageIDs: ids, Type: typ}
+	}
+	b.handleEvent(rcpt(types.ReceiptTypeRead, false, dm, "o1"))
+	evs := drain(b)
+	if len(evs) != 1 || evs[0].Type != model.EventMessageStatus || evs[0].NewStatus != model.StatusRead || evs[0].MessageIDs[0] != "o1" {
+		t.Fatalf("receipt events %+v", evs)
+	}
+	if m := mustMsg(t, b, dm, "o1"); m.Status != model.StatusRead {
+		t.Fatalf("status %v", m.Status)
+	}
+	// Ignored: our own devices' receipts, unknown types, empty ID lists.
+	b.handleEvent(rcpt(types.ReceiptTypeRead, true, dm, "o1"))
+	b.handleEvent(rcpt(types.ReceiptTypeRetry, false, dm, "o1"))
+	b.handleEvent(rcpt(types.ReceiptTypeDelivered, false, dm))
+	if evs := drain(b); len(evs) != 0 {
+		t.Fatalf("ignored receipts published %+v", evs)
+	}
+	// Read on another device clears the unread count.
+	if c := mustChat(t, b, dm); c.Unread != 1 {
+		t.Fatalf("unread %d", c.Unread)
+	}
+	b.handleEvent(rcpt(types.ReceiptTypeReadSelf, true, dm, "i1"))
+	evs = drain(b)
+	if len(evs) != 1 || evs[0].Type != model.EventChatUpdate || evs[0].Chat == nil || evs[0].Chat.Unread != 0 || evs[0].Chat.Name != "Five" {
+		t.Fatalf("read-self events %+v", evs)
+	}
+	// LID chats are canonicalised.
+	b.handleEvent(rcpt(types.ReceiptTypeDelivered, false, "111@lid", "zz"))
+	if evs := drain(b); len(evs) != 1 || evs[0].ChatID != "999@s.whatsapp.net" {
+		t.Fatalf("LID receipt %+v", evs)
+	}
+}
+
+func TestChatStateEvents(t *testing.T) {
+	b, _ := newTestBackend(t)
+	now := time.Now()
+	b.handleEvent(&events.Mute{JID: jid("111@lid"), Timestamp: now,
+		Action: &waSyncAction.MuteAction{Muted: proto.Bool(true), MuteEndTimestamp: proto.Int64(now.Add(time.Hour).UnixMilli())}})
+	evs := drain(b)
+	if len(evs) != 1 || evs[0].Type != model.EventChatMuted || evs[0].ChatID != "999@s.whatsapp.net" || !evs[0].Muted {
+		t.Fatalf("mute events %+v", evs)
+	}
+	b.handleEvent(&events.Archive{JID: jid(dm), Timestamp: now, Action: &waSyncAction.ArchiveChatAction{Archived: proto.Bool(true)}})
+	b.handleEvent(&events.Pin{JID: jid(group), Timestamp: now, Action: &waSyncAction.PinAction{Pinned: proto.Bool(true)}})
+	evs = drain(b)
+	if len(evs) != 2 || evs[0].Type != model.EventChatUpdate || !evs[0].Chat.Archived || !evs[1].Chat.Pinned {
+		t.Fatalf("archive/pin events %+v", evs)
+	}
+	ctx := context.Background()
+	if err := b.ToggleChatPin(ctx, group, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ToggleChatArchive(ctx, dm, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ToggleChatMute(ctx, "111@lid", false); err != nil {
+		t.Fatal(err)
+	}
+	if c := mustChat(t, b, group); c.Pinned {
+		t.Fatal("unpin not stored")
+	}
+	if c := mustChat(t, b, dm); c.Archived {
+		t.Fatal("unarchive not stored")
+	}
+	if c := mustChat(t, b, "999@s.whatsapp.net"); c.Muted {
+		t.Fatal("unmute not stored")
+	}
+	if c, err := b.Chat(ctx, dm); err != nil || c.Name != "Five" {
+		t.Fatalf("Chat %+v %v", c, err)
+	}
+	if _, err := b.Chat(ctx, "nope@s.whatsapp.net"); err == nil {
+		t.Fatal("missing chat found")
+	}
+
+	b.handleEvent(&events.ChatPresence{MessageSource: types.MessageSource{Chat: jid(group), Sender: jid("111:2@lid")},
+		State: types.ChatPresenceComposing})
+	b.handleEvent(&events.LoggedOut{})
+	b.handleEvent(&events.Disconnected{})
+	evs = drain(b)
+	if len(evs) < 2 || evs[len(evs)-2].Type != model.EventTyping || !evs[len(evs)-2].Typing ||
+		evs[len(evs)-2].SenderID != "999@s.whatsapp.net" || evs[len(evs)-1].Type != model.EventLoggedOut {
+		t.Fatalf("presence/logout events %+v", evs)
+	}
+}
+
+func TestMutedUntil(t *testing.T) {
+	if !mutedUntil(false, 123).IsZero() {
+		t.Error("unmuted must be zero")
+	}
+	if !mutedUntil(true, 0).Equal(store.MuteForever) || !mutedUntil(true, -1).Equal(store.MuteForever) {
+		t.Error("forever")
+	}
+	if got := mutedUntil(true, 1_700_000_000_000); !got.Equal(time.UnixMilli(1_700_000_000_000)) {
+		t.Errorf("ms: %v", got)
+	}
+	if got := mutedUntil(true, 1_700_000_000); !got.Equal(time.Unix(1_700_000_000, 0)) {
+		t.Errorf("s: %v", got)
+	}
+}
+
+func TestPictureEventRemovesAvatar(t *testing.T) {
+	b, _ := newTestBackend(t)
+	if _, err := b.store.SaveAvatar(dm, testPNG(t, 4, 4), "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := b.AvatarPath(context.Background(), dm); err != nil || p == "" {
+		t.Fatalf("cached avatar %q %v", p, err)
+	}
+	b.handleEvent(&events.Picture{JID: jid(dm), Remove: true})
+	waitTasks(b)
+	if evs := drain(b); len(evs) != 1 || evs[0].Type != model.EventPictureUpdate || evs[0].JID != dm {
+		t.Fatalf("picture events %+v", evs)
+	}
+	// Not cached any more: "" now, a background fetch is attempted once
+	// (offline it fails quietly).
+	for range 2 {
+		if p, err := b.AvatarPath(context.Background(), dm); err != nil || p != "" {
+			t.Fatalf("removed avatar %q %v", p, err)
+		}
+	}
+	waitTasks(b)
+	b.refreshAvatar("", false)
+	b.handleEvent(&events.Picture{JID: jid(dm)})
+	waitTasks(b)
+	if evs := drain(b); len(evs) != 0 {
+		t.Fatalf("offline refresh published %+v", evs)
+	}
+}
+
+func testPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	return encodePNG(t, image.NewRGBA(image.Rect(0, 0, w, h)))
+}
