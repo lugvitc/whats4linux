@@ -1,10 +1,18 @@
 package gtkui
 
 import (
+	"context"
+	"log"
 	"strings"
+	"sync"
+	"time"
 
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // Composer geometry (ChatInput.tsx): textarea "p-2", up to 6 lines.
@@ -13,23 +21,49 @@ const (
 	composerMaxLines = 6
 )
 
+// Typing presence and group member loading.
+const (
+	// typingIdle: "paused" follows this long after the last keystroke.
+	typingIdle = 3 * time.Second
+	// typingRefresh re-sends "composing" during long typing so the other
+	// side's indicator does not expire; keystrokes in between send nothing.
+	typingRefresh = 10 * time.Second
+	// presenceTimeout bounds one SetTyping call.
+	presenceTimeout = 10 * time.Second
+	// membersTimeout bounds one GroupMembers + Self lookup.
+	membersTimeout = 20 * time.Second
+	// membersRetry is the pause after a failed member lookup before the next
+	// "@" tries again.
+	membersRetry = 10 * time.Second
+)
+
 // composer is the message input row: a rounded pill (emoji icon, text,
-// attach icon) and a round send button. Main-thread only.
+// attach icon) and a round send button, plus @mention suggestions and typing
+// presence for the open chat (optional model.GroupMembers and
+// model.TypingSender capabilities). Main-thread only.
 type composer struct {
+	c           *Context
 	root        *gtk.Box
 	view        *gtk.TextView
 	buf         *gtk.TextBuffer
 	scroll      *gtk.ScrolledWindow
 	placeholder *gtk.Label
 	send        *gtk.Button
+	popup       *mentionPopup
 	preedit     bool
+	quiet       int // > 0 while the composer itself rewrites the buffer
+
+	chat      model.Chat
+	members   memberCache
+	dismissed int // "@" offset whose suggestions Escape closed; -1 = none
+	typing    *typingNotifier
 
 	// onSend receives the text; returning true clears the input.
 	onSend func(text string) bool
 }
 
-func newComposer() *composer {
-	k := &composer{}
+func newComposer(c *Context) *composer {
+	k := &composer{c: c, dismissed: -1}
 
 	k.view = gtk.NewTextView()
 	k.view.AddCSSClass("composer-input")
@@ -92,22 +126,85 @@ func newComposer() *composer {
 	k.root.Append(pill)
 	k.root.Append(k.send)
 
-	k.buf.ConnectChanged(k.sync)
+	k.popup = newMentionPopup(c, k.view)
+	k.popup.onPick = k.insertMention
+	k.typing = newTypingNotifier(k.presenceFunc(), afterMain)
+
+	k.buf.ConnectChanged(k.edited)
+	k.buf.NotifyProperty("cursor-position", k.updateMentions)
 	k.view.ConnectPreeditChanged(func(s string) { k.preedit = s != "" })
 
 	keys := gtk.NewEventControllerKey()
 	keys.SetPropagationPhase(gtk.PhaseCapture)
 	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
-		if !isEnterKey(keyval) || !sendsOnEnter(state, k.preedit) {
-			return false
-		}
-		k.submit()
-		return true
+		return k.key(keyval, state)
 	})
 	k.view.AddController(keys)
+	// Clicking elsewhere closes the suggestions (the popover does not
+	// autohide so that typing continues in the text view).
+	focus := gtk.NewEventControllerFocus()
+	focus.ConnectLeave(k.popup.hide)
+	k.view.AddController(focus)
 
 	k.sync()
 	return k
+}
+
+// key handles a key press in the text view; true consumes it.
+func (k *composer) key(keyval uint, state gdk.ModifierType) bool {
+	if k.popup.visible() {
+		switch mentionKeyAction(keyval, state) {
+		case mentionUp:
+			k.popup.move(-1)
+			return true
+		case mentionDown:
+			k.popup.move(1)
+			return true
+		case mentionPick:
+			return k.popup.pickSelected()
+		case mentionDismiss:
+			k.dismissMentions()
+			return true
+		}
+	}
+	if !isEnterKey(keyval) || !sendsOnEnter(state, k.preedit) {
+		return false
+	}
+	k.submit()
+	return true
+}
+
+type mentionKey int
+
+const (
+	mentionNone mentionKey = iota
+	mentionUp
+	mentionDown
+	mentionPick
+	mentionDismiss
+)
+
+// mentionKeyAction maps a key to what it does while suggestions are shown:
+// Up/Down move, Enter/Tab pick, Escape closes; anything else (including
+// Shift+Enter, which inserts a newline) goes to the text.
+func mentionKeyAction(keyval uint, state gdk.ModifierType) mentionKey {
+	mods := state & (gdk.ShiftMask | gdk.ControlMask | gdk.AltMask | gdk.SuperMask)
+	switch keyval {
+	case gdk.KEY_Up, gdk.KEY_KP_Up:
+		return mentionUp
+	case gdk.KEY_Down, gdk.KEY_KP_Down:
+		return mentionDown
+	case gdk.KEY_Escape:
+		return mentionDismiss
+	case gdk.KEY_Tab, gdk.KEY_KP_Tab:
+		if mods == 0 {
+			return mentionPick
+		}
+	}
+	if isEnterKey(keyval) && mods == 0 {
+		return mentionPick
+	}
+	return mentionNone
 }
 
 func isEnterKey(keyval uint) bool {
@@ -125,11 +222,36 @@ func (k *composer) text() string {
 	return k.buf.Text(start, end, false)
 }
 
+// cursor is the caret's character offset.
+func (k *composer) cursor() int { return k.buf.IterAtMark(k.buf.GetInsert()).Offset() }
+
+// setText replaces the buffer without counting as typing.
+func (k *composer) setText(text string) {
+	k.quiet++
+	k.buf.SetText(text)
+	k.quiet--
+	k.popup.hide()
+}
+
 // sync updates the placeholder and send button after an edit.
 func (k *composer) sync() {
 	t := k.text()
 	k.placeholder.SetVisible(t == "")
 	k.send.SetSensitive(strings.TrimSpace(t) != "")
+}
+
+// edited runs after every buffer change: user edits drive typing presence.
+func (k *composer) edited() {
+	k.sync()
+	if k.quiet > 0 {
+		return
+	}
+	if strings.TrimSpace(k.text()) == "" {
+		k.typing.stop()
+	} else {
+		k.typing.keystroke(k.presenceChat())
+	}
+	k.updateMentions()
 }
 
 func (k *composer) submit() {
@@ -138,18 +260,313 @@ func (k *composer) submit() {
 		return
 	}
 	if k.onSend(t) {
-		k.buf.SetText("")
+		k.typing.stop()
+		k.setText("")
 	}
 }
 
 // clear empties the input (on chat switch).
-func (k *composer) clear() { k.buf.SetText("") }
+func (k *composer) clear() { k.setText("") }
 
 // restore puts back an unsent draft unless the user already typed again.
 func (k *composer) restore(text string) {
 	if k.text() == "" {
-		k.buf.SetText(text)
+		k.setText(text)
 	}
 }
 
 func (k *composer) focus() { k.view.GrabFocus() }
+
+// setChat switches the composer to chat: the previous chat gets "paused" if
+// we were typing there, and its member list is dropped.
+func (k *composer) setChat(chat model.Chat) {
+	if chat.ID == k.chat.ID {
+		k.chat = chat
+		return
+	}
+	k.typing.stop()
+	k.popup.hide()
+	k.chat = chat
+	k.members.reset(chat.ID)
+	k.dismissed = -1
+}
+
+// presenceChat is the chat that gets typing presence ("" = none).
+func (k *composer) presenceChat() string {
+	switch k.chat.Kind {
+	case model.ChatDirect, model.ChatGroup:
+		if !k.chat.IsParent {
+			return k.chat.ID
+		}
+	}
+	return ""
+}
+
+// presenceFunc returns the typing notifier's sender: calls go off the main
+// thread, in order, through one queue.
+func (k *composer) presenceFunc() func(chatID string, composing bool) {
+	var q serialQueue
+	return func(chatID string, composing bool) {
+		c := k.c
+		if c == nil || c.Backend == nil {
+			return
+		}
+		ts, ok := c.Backend.(model.TypingSender)
+		if !ok {
+			return
+		}
+		q.push(func() {
+			ctx, cancel := context.WithTimeout(c.Ctx, presenceTimeout)
+			defer cancel()
+			if err := ts.SetTyping(ctx, chatID, composing); err != nil && c.Ctx.Err() == nil {
+				log.Printf("chat %s: set typing %v: %v", chatID, composing, err)
+			}
+		})
+	}
+}
+
+// --- @mentions ---
+
+// updateMentions shows or hides the suggestions for the "@query" at the caret.
+func (k *composer) updateMentions() {
+	if k.quiet > 0 {
+		return
+	}
+	q, start, ok := view.MentionQuery(k.text(), k.cursor())
+	if !ok || k.chat.Kind != model.ChatGroup {
+		k.dismissed = -1
+		k.popup.hide()
+		return
+	}
+	if start == k.dismissed {
+		k.popup.hide()
+		return
+	}
+	members, ready := k.members.get(k)
+	if !ready {
+		k.popup.hide() // shown when the members arrive
+		return
+	}
+	cands := view.MentionCandidates(members, q, view.MaxMentionCandidates)
+	if len(cands) == 0 {
+		k.popup.hide()
+		return
+	}
+	k.popup.show(cands, k.caretRect(start))
+}
+
+// caretRect is the location of the character at offset in text-view widget
+// coordinates (the popup points at the "@", so it stays put while typing).
+func (k *composer) caretRect(offset int) gdk.Rectangle {
+	loc := k.view.IterLocation(k.buf.IterAtOffset(offset))
+	x, y := k.view.BufferToWindowCoords(gtk.TextWindowWidget, loc.X(), loc.Y())
+	return gdk.NewRectangle(x, y, max(loc.Width(), 1), max(loc.Height(), 1))
+}
+
+func (k *composer) dismissMentions() {
+	if _, start, ok := view.MentionQuery(k.text(), k.cursor()); ok {
+		k.dismissed = start
+	}
+	k.popup.hide()
+}
+
+// insertMention replaces the "@query" at the caret with "@<digits> ".
+func (k *composer) insertMention(m view.Member) {
+	text, cur := view.InsertMention(k.text(), k.cursor(), m)
+	k.quiet++ // the caret right after "@<digits>" must not reopen the list
+	k.buf.SetText(text)
+	k.buf.PlaceCursor(k.buf.IterAtOffset(cur))
+	k.quiet--
+	k.sync()
+	k.typing.keystroke(k.presenceChat())
+	k.view.GrabFocus()
+}
+
+// memberCache holds the open group's mentionable members, loaded once per
+// open chat (lazily, on the first "@") off the main thread.
+type memberCache struct {
+	chatID   string
+	gen      int
+	members  []view.Member
+	loaded   bool
+	loading  bool
+	failedAt time.Time
+}
+
+func (m *memberCache) reset(chatID string) {
+	*m = memberCache{chatID: chatID, gen: m.gen + 1}
+}
+
+// get returns the members once loaded; otherwise it starts a lookup (unless
+// one is running or the last failed moments ago) and reports false.
+func (m *memberCache) get(k *composer) ([]view.Member, bool) {
+	if m.loaded {
+		return m.members, true
+	}
+	c := k.c
+	if c == nil || m.loading || m.chatID == "" {
+		return nil, false
+	}
+	gm, ok := c.Backend.(model.GroupMembers)
+	if !ok {
+		return nil, false
+	}
+	now := time.Now()
+	if c.Now != nil {
+		now = c.Now()
+	}
+	if !m.failedAt.IsZero() && now.Sub(m.failedAt) < membersRetry {
+		return nil, false
+	}
+	m.loading = true
+	gen, id := m.gen, m.chatID
+	go func() {
+		ctx, cancel := context.WithTimeout(c.Ctx, membersTimeout)
+		defer cancel()
+		ms, err := gm.GroupMembers(ctx, id)
+		var self model.Profile
+		if err == nil {
+			self, _ = c.Backend.Self(ctx) // without it, self is simply not excluded
+		}
+		c.Post(func() { m.arrived(k, gen, mentionMembers(ms, self.JID), err, now) })
+	}()
+	return nil, false
+}
+
+func (m *memberCache) arrived(k *composer, gen int, members []view.Member, err error, at time.Time) {
+	if gen != m.gen {
+		return // chat switched meanwhile
+	}
+	m.loading = false
+	if err != nil {
+		if k.c.Ctx.Err() == nil {
+			log.Printf("chat %s: group members: %v", m.chatID, err)
+		}
+		m.failedAt = at
+		return
+	}
+	m.members, m.loaded = members, true
+	k.updateMentions()
+}
+
+// mentionMembers converts group members into mention members; selfJID
+// marks our own entry (compared by number, ignoring the device).
+func mentionMembers(ms []model.Member, selfJID string) []view.Member {
+	self := view.JIDUser(selfJID)
+	out := make([]view.Member, 0, len(ms))
+	for _, m := range ms {
+		user := view.JIDUser(m.JID)
+		out = append(out, view.Member{JID: m.JID, Name: m.Name, Phone: m.Phone, Self: self != "" && user == self})
+	}
+	return out
+}
+
+// --- typing presence ---
+
+// typingNotifier turns keystrokes into throttled chat presence: "composing"
+// on the first keystroke (and again every typingRefresh while typing),
+// "paused" after typingIdle without keystrokes or on stop (send, emptied
+// input, chat switch). Main-thread only.
+type typingNotifier struct {
+	send  func(chatID string, composing bool)
+	after func(d time.Duration, f func()) (cancel func())
+	now   func() time.Time
+
+	chat      string
+	composing bool
+	sentAt    time.Time
+	cancel    func()
+}
+
+func newTypingNotifier(send func(string, bool), after func(time.Duration, func()) func()) *typingNotifier {
+	return &typingNotifier{send: send, after: after, now: time.Now}
+}
+
+// keystroke records typing in chatID ("" = a chat without presence).
+func (t *typingNotifier) keystroke(chatID string) {
+	if chatID != t.chat {
+		t.stop()
+		t.chat = chatID
+	}
+	if chatID == "" {
+		return
+	}
+	now := t.now()
+	if !t.composing || now.Sub(t.sentAt) >= typingRefresh {
+		t.composing, t.sentAt = true, now
+		t.send(chatID, true)
+	}
+	if t.cancel != nil {
+		t.cancel()
+	}
+	t.cancel = t.after(typingIdle, t.stop)
+}
+
+// stop sends "paused" if we were composing.
+func (t *typingNotifier) stop() {
+	if t.cancel != nil {
+		t.cancel()
+		t.cancel = nil
+	}
+	if t.composing {
+		t.composing = false
+		t.send(t.chat, false)
+	}
+}
+
+// afterMain runs f on the GTK main loop after d; cancel is safe to call
+// after f ran.
+func afterMain(d time.Duration, f func()) func() {
+	var src coreglib.SourceHandle
+	done := false
+	src = coreglib.TimeoutAdd(uint(d.Milliseconds()), func() {
+		done = true
+		f()
+	})
+	return func() {
+		if !done {
+			done = true
+			coreglib.SourceRemove(src)
+		}
+	}
+}
+
+// serialQueue runs functions one at a time, in order, on a goroutine that
+// exists only while there is work. A long stall drops the oldest entries.
+type serialQueue struct {
+	mu      sync.Mutex
+	q       []func()
+	running bool
+}
+
+const maxQueued = 32
+
+func (s *serialQueue) push(f func()) {
+	s.mu.Lock()
+	if len(s.q) == maxQueued {
+		s.q = append(s.q[:0], s.q[1:]...)
+	}
+	s.q = append(s.q, f)
+	if s.running {
+		s.mu.Unlock()
+		return
+	}
+	s.running = true
+	s.mu.Unlock()
+	go s.drain()
+}
+
+func (s *serialQueue) drain() {
+	for {
+		s.mu.Lock()
+		if len(s.q) == 0 {
+			s.running = false
+			s.mu.Unlock()
+			return
+		}
+		f := s.q[0]
+		s.q = s.q[1:]
+		s.mu.Unlock()
+		f()
+	}
+}
