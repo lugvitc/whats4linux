@@ -107,7 +107,9 @@ func (k *chatController) firstPage(gen int, msgs []model.Message, err error) {
 		k.publish(updReset)
 		return
 	}
-	k.hasMore = len(msgs) >= chatPageSize
+	// Like the React UI, keep paging while the last page was non-empty: a
+	// short local history is where the backend asks the phone for more.
+	k.hasMore = len(msgs) > 0
 	// Live messages that arrived while the page was in flight are newer than
 	// the page; AppendNew also replaces any the page already contains.
 	merged := append([]model.Message(nil), msgs...)
@@ -150,7 +152,7 @@ func (k *chatController) olderPage(gen int, older []model.Message, err error) {
 		return
 	}
 	k.olderBlocked = time.Time{}
-	k.hasMore = len(older) >= chatPageSize
+	k.hasMore = len(older) > 0 // only an empty page ends the history
 	if len(older) == 0 {
 		return
 	}

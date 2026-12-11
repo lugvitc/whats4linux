@@ -246,16 +246,43 @@ func TestControllerOpenLoadsLatestPage(t *testing.T) {
 	}
 }
 
-func TestControllerShortHistoryHasNoMore(t *testing.T) {
-	b := &stubBackend{fetch: pagedFetch(mkMsgs(chatA.ID, 3, time.Now(), "a"))}
+// I4: a short local history still pages: the cursor request is where the
+// backend fetches on-demand history from the phone. Only an empty page stops.
+func TestControllerShortHistoryRequestsMore(t *testing.T) {
+	local := mkMsgs(chatA.ID, 10, time.Now(), "a")
+	// The phone has nothing older: the cursor request comes back empty.
+	b := &stubBackend{fetch: pagedFetch(local)}
 	h := newHarness(t, b)
 	h.k.open(chatA)
 	h.pump(1)
-	if h.k.hasMore {
-		t.Fatal("hasMore with 3 messages")
+	if !h.k.hasMore {
+		t.Fatal("a short non-empty first page must keep paging")
+	}
+	calls := len(h.s.rows)
+	if !h.k.loadOlder() {
+		t.Fatal("scrolling up did not request older history")
+	}
+	h.pump(1)
+	f := b.lastFetch(t)
+	if f.before == nil || f.before.ID != "a0000" || !f.before.At.Equal(local[0].At) || f.limit != chatPageSize {
+		t.Fatalf("older fetch = %+v, want cursor at a0000", f)
+	}
+	if h.k.hasMore || h.k.loadingOlder {
+		t.Fatalf("empty page: hasMore=%v loadingOlder=%v", h.k.hasMore, h.k.loadingOlder)
+	}
+	if len(h.s.rows) != calls {
+		t.Fatal("empty older page must not republish")
 	}
 	if h.k.loadOlder() {
-		t.Fatal("loadOlder must not start without more history")
+		t.Fatal("loadOlder after an empty page")
+	}
+	// An empty first page (new chat) does not page either.
+	b2 := &stubBackend{fetch: pagedFetch(nil)}
+	h2 := newHarness(t, b2)
+	h2.k.open(chatA)
+	h2.pump(1)
+	if h2.k.hasMore {
+		t.Fatal("hasMore after an empty first page")
 	}
 }
 
@@ -293,8 +320,15 @@ func TestControllerLoadOlderPagesUntilExhausted(t *testing.T) {
 	if ids := msgIDs(h.s.last(t).rows); len(ids) != 120 || ids[0] != "a0000" {
 		t.Fatalf("after page 3: %d ids from %s", len(ids), ids[0])
 	}
+	if !h.k.hasMore {
+		t.Fatal("a short non-empty page must keep paging")
+	}
+	if !h.k.loadOlder() {
+		t.Fatal("loadOlder after a short page")
+	}
+	h.pump(1)
 	if h.k.hasMore {
-		t.Fatal("hasMore after a short page")
+		t.Fatal("hasMore after an empty page")
 	}
 	if h.k.loadOlder() {
 		t.Fatal("loadOlder after history exhausted")
