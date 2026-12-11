@@ -15,5 +15,7 @@ result
 .pkg-config-wrapped
 .wails-wrapped
 *.AppImage
-docs/
+docs/*
+!docs/specs/
+!docs/plans/
 .agent/
