@@ -1,6 +1,8 @@
 package gtkui
 
 import (
+	"strings"
+
 	"github.com/diamondburned/gotk4/pkg/cairo"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
@@ -46,6 +48,8 @@ type timelineRow struct {
 	status      model.MessageStatus
 	senderShown string // "name\x00id" the sender label shows
 	spans       []view.AttrSpan
+	menuLinks   string        // links in the text's context menu, "\x00"-joined
+	names       view.NameFunc // mention names; nil shows mentions as sent
 }
 
 func newTimelineRow(c *Context) *timelineRow {
@@ -77,6 +81,7 @@ func newTimelineRow(c *Context) *timelineRow {
 	w.text.SetSelectable(true)
 	w.text.SetHAlign(gtk.AlignFill)
 	linkLabel(w.text, func() []view.AttrSpan { return w.spans })
+	linkKeys(w.text, func() []view.AttrSpan { return w.spans })
 
 	w.edited = gtk.NewLabel("Edited")
 	w.edited.AddCSSClass("bubble-meta")
@@ -183,8 +188,12 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 
 	w.forwarded.SetVisible(m.Forwarded && !m.Deleted)
 
-	text, spans, phLen := view.BubbleRich(*m)
+	text, spans, phLen := view.BubbleRichWithNames(*m, w.names)
 	w.spans = spans
+	if key := strings.Join(uniqueLinks(spans), "\x00"); key != w.menuLinks {
+		w.menuLinks = key
+		setLinkMenu(w.text, spans)
+	}
 	// Breaking inside long words (URLs) must not add hyphens, like the web
 	// UI's break-words.
 	setRichText(w.text, text, spans, textStyle{dark: w.dark(), phLen: phLen, noHyphens: true})

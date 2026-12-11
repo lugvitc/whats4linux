@@ -35,7 +35,8 @@ type Options struct {
 	// Scenario selects the fixtures and login behaviour: "default",
 	// "empty", "huge"; "login" (QR flow, then logged in); "login-timeout"
 	// (the first QR expires at once, a retry logs in); "offline" (logged
-	// in, never connects: connecting, then disconnected).
+	// in, never connects: connecting, then disconnected); "live" (default
+	// fixtures plus scripted typing/edit/delete/history events, see live.go).
 	Scenario      string
 	Seed          int64            // fixture and simulation seed
 	Now           func() time.Time // default time.Now
@@ -69,6 +70,8 @@ type Backend struct {
 	done      chan struct{}
 	wg        sync.WaitGroup
 	closeOnce sync.Once
+
+	liveStarted map[string]bool // "live" scenario: chats whose script runs
 }
 
 var _ model.Backend = (*Backend)(nil)
@@ -342,7 +345,11 @@ func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, b
 		})
 	}
 	start := max(end-limit, 0)
-	return append([]model.Message(nil), msgs[start:end]...), nil
+	out := append([]model.Message(nil), msgs[start:end]...)
+	if before == nil {
+		b.liveOnOpenLocked(chatID)
+	}
+	return out, nil
 }
 
 // SendText parses markup, appends a pending message and simulates delivery

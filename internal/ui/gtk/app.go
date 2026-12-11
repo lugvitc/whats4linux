@@ -351,6 +351,7 @@ func (u *ui) build() {
 	u.sidebar = NewSidebar(u.c)
 	u.chatView = NewChatView(u.c)
 	u.sidebar.OnSelect = func(chat model.Chat) {
+		chat.Unread = u.sidebar.selectedUnread // the chat view acknowledges these
 		u.chatView.Open(chat)
 		u.content.SetVisibleChildName(contentChat)
 	}
@@ -564,9 +565,16 @@ func (u *ui) handle(ev model.Event) {
 		if id := eventChatID(ev); id != "" && id == u.chatView.ChatID() {
 			u.chatView.Apply(ev)
 		}
+	case model.EventMessageUpdate, model.EventMessageDeleted, model.EventTyping:
+		if id := eventChatID(ev); id != "" && id == u.chatView.ChatID() {
+			u.chatView.Apply(ev)
+		}
+	case model.EventHistorySync:
+		u.chatView.SetHistoryProgress(ev.Progress)
 	case model.EventChatListRefresh:
 		u.sidebar.Apply(ev)
 		u.loadChats()
+		u.chatView.Refresh()
 	case model.EventChatUpdate:
 		u.sidebar.Apply(ev)
 	case model.EventPictureUpdate:

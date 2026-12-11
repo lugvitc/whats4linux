@@ -62,6 +62,8 @@ type Sidebar struct {
 	archivedEntry  *gtk.Button // main list: opens the archived list
 	archivedCount  *gtk.Label
 	archivedHeader *gtk.Box // archived list: back button + title
+
+	selectedUnread int // unread count of the last selected chat before it was cleared (chat view receipts)
 }
 
 // Body stack pages.
@@ -449,6 +451,7 @@ func (s *Sidebar) Select(chatID string) {
 	if prev.Unread > 0 {
 		s.markRead(chatID)
 	}
+	s.selectedUnread = prev.Unread
 	if s.OnSelect != nil {
 		s.OnSelect(chat)
 	}

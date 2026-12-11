@@ -1,6 +1,8 @@
 package view
 
 import (
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -71,23 +73,110 @@ func MergeOlder(cur, older []model.Message) []model.Message {
 	return append(out, cur...)
 }
 
-// AppendNew appends m unless its ID exists, in which case it replaces that
-// entry in the returned copy; the status only changes when m's advances it
-// (see StatusAdvances), because the backend's pending echo of a send, the
-// send's own result and receipts can arrive in any order.
+// AppendNew inserts m at its place in the timeline order (At, then ID: the
+// store's paging order), so messages arriving out of order still list like
+// a fresh fetch. If m's ID exists, that entry is replaced (and re-placed if
+// its time changed); the status only changes when m's advances it (see
+// StatusAdvances), because the backend's pending echo of a send, the send's
+// own result and receipts can arrive in any order. It returns a new slice
+// and never modifies cur.
 func AppendNew(cur []model.Message, m model.Message) []model.Message {
-	out := make([]model.Message, len(cur), len(cur)+1)
-	copy(out, cur)
-	for i := range out {
-		if out[i].ID == m.ID {
-			if !StatusAdvances(out[i].Status, m.Status) {
-				m.Status = out[i].Status
-			}
-			out[i] = m
-			return out
+	out := make([]model.Message, 0, len(cur)+1)
+	for _, x := range cur {
+		if x.ID == m.ID {
+			m = mergeUpdate(x, m)
+			continue
+		}
+		out = append(out, x)
+	}
+	key := model.CursorOf(m)
+	i := len(out)
+	for i > 0 && key.Before(model.CursorOf(out[i-1])) {
+		i--
+	}
+	return slices.Insert(out, i, m)
+}
+
+// ReplaceMessage swaps in m (an edited copy from the backend) for the entry
+// with its ID, keeping the more advanced status; it reports false (and
+// returns cur) when the ID is not in cur.
+func ReplaceMessage(cur []model.Message, m model.Message) ([]model.Message, bool) {
+	for i := range cur {
+		if cur[i].ID == m.ID {
+			out := slices.Clone(cur)
+			out[i] = mergeUpdate(cur[i], m)
+			return out, true
 		}
 	}
-	return append(out, m)
+	return cur, false
+}
+
+// mergeUpdate is the newer copy m of message old: the status only advances
+// (StatusAdvances), and display fields the backend fills only when paging
+// (SenderName; store.Message leaves it empty) are kept from old when m
+// lacks them.
+func mergeUpdate(old, m model.Message) model.Message {
+	if !StatusAdvances(old.Status, m.Status) {
+		m.Status = old.Status
+	}
+	if m.SenderName == "" {
+		m.SenderName = old.SenderName
+	}
+	if m.SenderID == "" {
+		m.SenderID = old.SenderID
+	}
+	return m
+}
+
+// MergeMessages merges page into cur in one pass: page entries replace the
+// cur entries with their IDs (see mergeUpdate), new ones are added, and the
+// result is in timeline order (At, then ID). Inputs are not modified.
+func MergeMessages(cur, page []model.Message) []model.Message {
+	idx := make(map[string]int, len(cur))
+	out := slices.Clone(cur)
+	for i, m := range out {
+		idx[m.ID] = i
+	}
+	for _, m := range page {
+		if i, ok := idx[m.ID]; ok {
+			out[i] = mergeUpdate(out[i], m)
+			continue
+		}
+		idx[m.ID] = len(out)
+		out = append(out, m)
+	}
+	// The order of model.Cursor.Before: time, then ID.
+	slices.SortStableFunc(out, func(a, b model.Message) int {
+		if c := a.At.Compare(b.At); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out
+}
+
+// MarkDeleted flags the listed messages as revoked ("deleted for everyone")
+// and reports whether any was in cur. It returns a new slice when it changes
+// anything.
+func MarkDeleted(cur []model.Message, ids []string) ([]model.Message, bool) {
+	set := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		set[id] = struct{}{}
+	}
+	var out []model.Message
+	for i := range cur {
+		if _, ok := set[cur[i].ID]; !ok || cur[i].Deleted {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(cur)
+		}
+		out[i].Deleted = true
+	}
+	if out == nil {
+		return cur, false
+	}
+	return out, true
 }
 
 // StatusAdvances reports whether a message in status cur should move to next:

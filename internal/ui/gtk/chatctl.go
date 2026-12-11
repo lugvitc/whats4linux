@@ -4,6 +4,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -19,6 +20,13 @@ const (
 	// maxEarlyStatus bounds status updates remembered for messages that are
 	// not (yet) in the timeline, e.g. a receipt that beats SendText's reply.
 	maxEarlyStatus = 256
+	// readDelay batches read receipts: messages seen within this window go
+	// out in one MarkRead call.
+	readDelay = 500 * time.Millisecond
+	// readRetry is when a failed read-receipt batch is sent once more.
+	readRetry = 5 * time.Second
+	// maxNames bounds the remembered display names (cleared when full).
+	maxNames = 4096
 )
 
 // rowUpdate tells the surface why the rows changed, which decides scrolling.
@@ -38,7 +46,12 @@ type chatSurface interface {
 	setRows(rows []view.Row, upd rowUpdate)
 	setLoading(loading bool)
 	restoreDraft(text string)
+	setTyping(text string) // header subtitle; "" hides it
+	namesChanged()         // a display name arrived: rebind visible rows
 }
+
+// afterFunc runs f on the main thread after d unless stop is called first.
+type afterFunc func(d time.Duration, f func()) (stop func())
 
 // chatController owns the open chat's messages and talks to the backend.
 // It contains no widget code; all methods run on the GTK main thread and
@@ -57,10 +70,60 @@ type chatController struct {
 	hasMore      bool
 	olderBlocked time.Time
 	early        map[string]model.MessageStatus
+
+	// after schedules main-thread timers (nil = time.AfterFunc + Post).
+	after afterFunc
+
+	typing     view.TypingState
+	typingStop func()
+
+	// Display names: contact lookups (address book/push name) win over
+	// sender names seen in messages. Kept across chats.
+	contactNames map[string]string
+	senderNames  map[string]string
+	looked       map[string]bool // contact lookups started
+
+	// Read receipts: incoming messages not yet acknowledged, those seen and
+	// waiting for the batch, those already sent, and the batch and retry
+	// timers. seeded: the unread count of the opened chat was applied.
+	unread      map[string]struct{}
+	pendingRead map[string]struct{}
+	acked       map[string]struct{}
+	readStop    func()
+	retryStop   func()
+	seeded      bool
+
+	// Our own JID (typing presence from our other devices is ignored),
+	// fetched once off the main thread; atomics so no callback is posted.
+	selfJID   atomic.Pointer[string]
+	selfAsked atomic.Bool
+
+	refreshing   bool // a newest-page refetch is in flight
+	refreshAgain bool // another refresh was asked for meanwhile
+	window       int  // bumps when a refresh restarts the timeline
 }
 
 func newChatController(c *Context, s chatSurface) *chatController {
 	return &chatController{c: c, s: s}
+}
+
+// schedule runs f on the main thread after d; the returned stop cancels it.
+func (k *chatController) schedule(d time.Duration, f func()) func() {
+	if k.after != nil {
+		return k.after(d, f)
+	}
+	var stopped atomic.Bool
+	t := time.AfterFunc(d, func() {
+		k.c.Post(func() {
+			if !stopped.Load() {
+				f()
+			}
+		})
+	})
+	return func() {
+		stopped.Store(true)
+		t.Stop()
+	}
 }
 
 func (k *chatController) now() time.Time {
@@ -79,11 +142,17 @@ func (k *chatController) chatID() string {
 
 // open resets the timeline for chat and fetches its latest page.
 func (k *chatController) open(chat model.Chat) {
+	k.flushRead() // receipts seen in the previous chat still go out
 	k.gen++
 	k.chat, k.isOpen = chat, true
 	k.msgs, k.early = nil, nil
 	k.loaded, k.loadingOlder, k.hasMore = false, false, false
 	k.olderBlocked = time.Time{}
+	k.refreshing, k.refreshAgain = false, false
+	k.resetRead()
+	k.typing.Reset(chat.Kind == model.ChatGroup)
+	k.typingChanged()
+	k.loadSelf()
 	k.s.setRows(nil, updReset)
 	k.s.setLoading(true)
 
@@ -113,12 +182,16 @@ func (k *chatController) firstPage(gen int, msgs []model.Message, err error) {
 	k.hasMore = len(msgs) > 0
 	// Live messages that arrived while the page was in flight are newer than
 	// the page; AppendNew also replaces any the page already contains.
-	merged := append([]model.Message(nil), msgs...)
-	for _, m := range k.msgs {
-		merged = view.AppendNew(merged, m)
+	k.msgs = k.withEarly(view.MergeMessages(msgs, k.msgs))
+	if len(msgs) > 0 {
+		k.seedUnread(msgs, k.chat.Unread)
 	}
-	k.msgs = k.withEarly(merged)
+	k.learnNames(k.msgs)
 	k.publish(updReset)
+	if k.refreshAgain {
+		k.refreshAgain = false
+		k.refresh()
+	}
 }
 
 // loadOlder fetches the page before the oldest loaded message. It reports
@@ -131,17 +204,21 @@ func (k *chatController) loadOlder() bool {
 		return false
 	}
 	k.loadingOlder = true
-	gen, c, id := k.gen, k.c, k.chat.ID
+	gen, win, c, id := k.gen, k.window, k.c, k.chat.ID
 	cur := model.CursorOf(k.msgs[0])
 	go func() {
 		older, err := c.Backend.FetchMessages(c.Ctx, id, chatPageSize, &cur)
-		c.Post(func() { k.olderPage(gen, older, err) })
+		c.Post(func() { k.olderPage(gen, win, older, err) })
 	}()
 	return true
 }
 
-func (k *chatController) olderPage(gen int, older []model.Message, err error) {
+func (k *chatController) olderPage(gen, win int, older []model.Message, err error) {
 	if gen != k.gen {
+		return
+	}
+	if win != k.window {
+		k.loadingOlder = false // the timeline restarted meanwhile (mergeNewest)
 		return
 	}
 	k.loadingOlder = false
@@ -158,10 +235,12 @@ func (k *chatController) olderPage(gen int, older []model.Message, err error) {
 		return
 	}
 	k.msgs = view.MergeOlder(k.msgs, k.withEarly(older))
+	k.learnNames(older)
 	k.publish(updOlder)
 }
 
-// apply handles NewMessage and MessageStatus events for the open chat.
+// apply handles the open chat's live events: new messages, status changes,
+// edits, deletions and typing.
 func (k *chatController) apply(ev model.Event) {
 	if !k.isOpen {
 		return
@@ -172,7 +251,20 @@ func (k *chatController) apply(ev model.Event) {
 			return
 		}
 		m := *ev.Message
+		if k.loaded && k.hasMore && len(k.msgs) > 0 && model.CursorOf(m).Before(model.CursorOf(k.msgs[0])) {
+			return // older than the loaded window: paging brings it in order
+		}
+		known := k.has(m.ID)
 		k.msgs = view.AppendNew(k.msgs, k.withEarly([]model.Message{m})[0])
+		k.learnNames([]model.Message{m})
+		if !m.FromMe {
+			if !known {
+				k.markUnread(m.ID) // a repeated event is not a new unread message
+			}
+			if k.typing.Stop(m.SenderID) {
+				k.typingChanged()
+			}
+		}
 		upd := updNew
 		if m.FromMe && m.Status == model.StatusPending {
 			upd = updSent // the backend's echo of our own send
@@ -185,7 +277,396 @@ func (k *chatController) apply(ev model.Event) {
 		k.rememberEarly(ev.MessageIDs, ev.NewStatus)
 		k.msgs = view.UpdateStatus(k.msgs, ev.MessageIDs, ev.NewStatus)
 		k.publishIfLoaded(updInPlace)
+	case model.EventMessageUpdate:
+		// Edits carry the stored message; poll tallies (no Message) are
+		// not shown before polls are.
+		if ev.Message == nil || ev.Message.ChatID != k.chat.ID {
+			return
+		}
+		if msgs, ok := view.ReplaceMessage(k.msgs, *ev.Message); ok {
+			k.msgs = msgs
+			k.publishIfLoaded(updInPlace)
+		}
+	case model.EventMessageDeleted:
+		if ev.ChatID != k.chat.ID {
+			return
+		}
+		if msgs, ok := view.MarkDeleted(k.msgs, ev.MessageIDs); ok {
+			k.msgs = msgs
+			k.publishIfLoaded(updInPlace)
+		}
+	case model.EventTyping:
+		if ev.ChatID != k.chat.ID || k.isSelf(ev.SenderID) {
+			return // our own other devices typing is not shown
+		}
+		k.typing.Apply(ev, k.now())
+		k.typingChanged()
 	}
+}
+
+// --- typing ---
+
+// typingChanged shows the current typing line and re-arms the single expiry
+// timer for the earliest entry.
+func (k *chatController) typingChanged() {
+	if k.typingStop != nil {
+		k.typingStop()
+		k.typingStop = nil
+	}
+	now := k.now()
+	k.s.setTyping(k.typing.Text(k.typerName, now))
+	at, ok := k.typing.NextExpiry(now)
+	if !ok {
+		return
+	}
+	gen := k.gen
+	k.typingStop = k.schedule(at.Sub(now), func() {
+		if gen != k.gen {
+			return
+		}
+		k.typingStop = nil
+		k.typingChanged()
+	})
+}
+
+// --- names ---
+
+// learnNames remembers the sender names of msgs (other people only; a
+// number-only fallback name is not a name).
+func (k *chatController) learnNames(msgs []model.Message) {
+	for _, m := range msgs {
+		if m.FromMe || m.SenderID == "" || !isRealName(m.SenderName) {
+			continue
+		}
+		if k.senderNames == nil || len(k.senderNames) >= maxNames {
+			k.senderNames = make(map[string]string)
+		}
+		k.senderNames[m.SenderID] = m.SenderName
+	}
+}
+
+// isRealName reports whether name is more than a formatted phone number
+// (the backend's fallback for unknown senders).
+func isRealName(name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	return strings.Trim(name, "+0123456789 -()") != ""
+}
+
+// nameOf resolves jid for mentions and the typing line: a contact name, a
+// sender name seen in messages, or the direct chat's name. Unknown JIDs are
+// looked up once in the background; namesChanged follows a hit.
+func (k *chatController) nameOf(jid string) (string, bool) {
+	if jid == "" {
+		return "", false
+	}
+	if n := k.contactNames[jid]; n != "" {
+		return n, true
+	}
+	k.lookup(jid)
+	if n := k.senderNames[jid]; n != "" {
+		return n, true
+	}
+	if k.isOpen && jid == k.chat.ID && isRealName(k.chat.Name) {
+		return k.chat.Name, true
+	}
+	return "", false
+}
+
+func (k *chatController) typerName(jid string) string {
+	n, _ := k.nameOf(jid)
+	return n
+}
+
+// lookup starts one background contact lookup per JID.
+func (k *chatController) lookup(jid string) {
+	cn, ok := k.c.Backend.(model.ContactNamer)
+	if !ok || k.looked[jid] {
+		return
+	}
+	if k.looked == nil || len(k.looked) >= maxNames {
+		k.looked = make(map[string]bool)
+	}
+	k.looked[jid] = true
+	c := k.c
+	go func() {
+		name, err := cn.ContactName(c.Ctx, jid)
+		if err != nil || !isRealName(name) {
+			return
+		}
+		c.Post(func() { k.gotName(jid, strings.TrimSpace(name)) })
+	}()
+}
+
+func (k *chatController) gotName(jid, name string) {
+	if k.contactNames[jid] == name {
+		return
+	}
+	if k.contactNames == nil || len(k.contactNames) >= maxNames {
+		k.contactNames = make(map[string]string)
+	}
+	k.contactNames[jid] = name
+	k.s.namesChanged()
+	k.typingChanged()
+}
+
+// --- read receipts ---
+
+func (k *chatController) resetRead() {
+	for _, stop := range []*func(){&k.readStop, &k.retryStop} {
+		if *stop != nil {
+			(*stop)()
+			*stop = nil
+		}
+	}
+	k.unread, k.pendingRead, k.acked = nil, nil, nil
+	k.seeded = false
+}
+
+// has reports whether the timeline holds message id.
+func (k *chatController) has(id string) bool {
+	for i := len(k.msgs) - 1; i >= 0; i-- {
+		if k.msgs[i].ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// seedUnread marks the newest n incoming messages of page as unread (the
+// chat's unread count when it was opened).
+func (k *chatController) seedUnread(page []model.Message, n int) {
+	k.seeded = true
+	for i := len(page) - 1; i >= 0 && n > 0; i-- {
+		if !page[i].FromMe {
+			k.markUnread(page[i].ID)
+			n--
+		}
+	}
+}
+
+// markUnread records an incoming message that still needs a receipt;
+// messages already acknowledged are not queued again.
+func (k *chatController) markUnread(id string) {
+	if _, done := k.acked[id]; done {
+		return
+	}
+	if k.unread == nil {
+		k.unread = make(map[string]struct{})
+	}
+	k.unread[id] = struct{}{}
+}
+
+// markVisible acknowledges the unread incoming messages among ids (those on
+// screen) while the window is focused: they go out in one MarkRead call
+// readDelay after the first of them was seen.
+func (k *chatController) markVisible(ids []string, focused bool) {
+	if !k.isOpen || !focused || len(k.unread) == 0 {
+		return
+	}
+	for _, id := range ids {
+		if _, ok := k.unread[id]; !ok {
+			continue
+		}
+		delete(k.unread, id)
+		if k.pendingRead == nil {
+			k.pendingRead = make(map[string]struct{})
+		}
+		k.pendingRead[id] = struct{}{}
+	}
+	if len(k.pendingRead) == 0 || k.readStop != nil {
+		return
+	}
+	gen := k.gen
+	k.readStop = k.schedule(readDelay, func() {
+		if gen == k.gen {
+			k.readStop = nil
+			k.flushRead()
+		}
+	})
+}
+
+// flushRead sends the pending read receipts now (timeline order).
+func (k *chatController) flushRead() {
+	if k.readStop != nil {
+		k.readStop()
+		k.readStop = nil
+	}
+	if len(k.pendingRead) == 0 || !k.isOpen {
+		k.pendingRead = nil
+		return
+	}
+	var ids []string
+	for _, m := range k.msgs {
+		if _, ok := k.pendingRead[m.ID]; ok {
+			ids = append(ids, m.ID)
+		}
+	}
+	k.pendingRead = nil
+	k.sendRead(ids, true)
+}
+
+// sendRead acknowledges ids off the main thread. A failed batch is sent
+// once more after readRetry (retry); if that fails too the IDs are unread
+// again and go out when next seen.
+func (k *chatController) sendRead(ids []string, retry bool) {
+	if len(ids) == 0 {
+		return
+	}
+	if k.acked == nil || len(k.acked) >= maxNames {
+		k.acked = make(map[string]struct{})
+	}
+	for _, id := range ids {
+		k.acked[id] = struct{}{}
+	}
+	gen, c, chatID := k.gen, k.c, k.chat.ID
+	go func() {
+		err := c.Backend.MarkRead(c.Ctx, chatID, ids)
+		if err == nil || c.Ctx.Err() != nil {
+			return
+		}
+		log.Printf("chat %s: mark read: %v", chatID, err)
+		c.Post(func() {
+			if gen == k.gen {
+				k.readFailed(ids, retry)
+			}
+		})
+	}()
+}
+
+func (k *chatController) readFailed(ids []string, retry bool) {
+	if !retry {
+		for _, id := range ids {
+			delete(k.acked, id)
+			k.markUnread(id)
+		}
+		return
+	}
+	// Still acked meanwhile, so scrolling does not queue them twice.
+	gen := k.gen
+	k.retryStop = k.schedule(readRetry, func() {
+		if gen != k.gen {
+			return
+		}
+		k.retryStop = nil
+		for _, id := range ids {
+			delete(k.acked, id)
+		}
+		k.sendRead(ids, false)
+	})
+}
+
+// loadSelf fetches our own JID once, off the main thread (retried on the
+// next open after an error, e.g. while logged out).
+func (k *chatController) loadSelf() {
+	if !k.selfAsked.CompareAndSwap(false, true) {
+		return
+	}
+	c := k.c
+	go func() {
+		p, err := c.Backend.Self(c.Ctx)
+		if err != nil || p.JID == "" {
+			k.selfAsked.Store(false)
+			return
+		}
+		k.selfJID.Store(&p.JID)
+	}()
+}
+
+// isSelf reports whether jid is our own account.
+func (k *chatController) isSelf(jid string) bool {
+	self := k.selfJID.Load()
+	return self != nil && sameUser(jid, *self)
+}
+
+// sameUser compares two JIDs ignoring device suffixes ("123:4@server").
+func sameUser(a, b string) bool {
+	strip := func(j string) string {
+		user, server, _ := strings.Cut(j, "@")
+		user, _, _ = strings.Cut(user, ":")
+		return user + "@" + server
+	}
+	return a != "" && strip(a) == strip(b)
+}
+
+// --- refresh ---
+
+// refresh refetches the newest page of the open chat and merges it (events
+// dropped under load, or a history batch, are picked up). Concurrent asks
+// coalesce into one follow-up fetch.
+func (k *chatController) refresh() {
+	if !k.isOpen {
+		return
+	}
+	if !k.loaded || k.refreshing {
+		k.refreshAgain = true // after the first page / the running refresh
+		return
+	}
+	k.refreshing = true
+	gen, c, id := k.gen, k.c, k.chat.ID
+	go func() {
+		msgs, err := c.Backend.FetchMessages(c.Ctx, id, chatPageSize, nil)
+		c.Post(func() { k.refreshed(gen, msgs, err) })
+	}()
+}
+
+func (k *chatController) refreshed(gen int, page []model.Message, err error) {
+	if gen != k.gen {
+		return
+	}
+	k.refreshing = false
+	switch {
+	case err != nil:
+		if k.c.Ctx.Err() == nil {
+			log.Printf("chat %s: refresh messages: %v", k.chat.ID, err)
+		}
+	case len(page) > 0:
+		k.mergeNewest(page)
+	}
+	if k.refreshAgain {
+		k.refreshAgain = false
+		k.refresh()
+	}
+}
+
+// mergeNewest merges a refetched newest page into the timeline. Messages
+// the timeline lacks become unread (incoming) and stored versions replace
+// loaded ones (statuses only advance). A full page that starts after the
+// newest loaded message leaves a gap: the timeline restarts from the page.
+func (k *chatController) mergeNewest(page []model.Message) {
+	k.learnNames(page)
+	page = k.withEarly(page)
+	n := len(k.msgs)
+	if n == 0 {
+		// The first page failed or was empty: the opened chat's unread
+		// count says which of these are unread.
+		k.msgs = page
+		k.hasMore = true
+		if !k.seeded {
+			k.seedUnread(page, k.chat.Unread)
+		}
+		k.publish(updReset)
+		return
+	}
+	// Incoming messages newer than what was loaded are unread; older ones
+	// that were missing (a history batch) are not.
+	readPoint := model.CursorOf(k.msgs[n-1])
+	for _, m := range page {
+		if !m.FromMe && readPoint.Before(model.CursorOf(m)) {
+			k.markUnread(m.ID) // newer than the newest loaded: not in the timeline
+		}
+	}
+	if len(page) >= chatPageSize && readPoint.Before(model.CursorOf(page[0])) {
+		k.msgs = page
+		k.hasMore = true
+		k.window++ // an older page in flight belongs to the old timeline
+		k.publish(updReset)
+		return
+	}
+	k.msgs = view.MergeMessages(k.msgs, page)
+	k.publish(updNew)
 }
 
 // send starts sending text as typed (surrounding whitespace only decides
