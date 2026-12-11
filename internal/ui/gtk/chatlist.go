@@ -130,7 +130,7 @@ func (l *chatList) visible() []string {
 func (l *chatList) diff() listSplice {
 	next := l.visible()
 	dirty := func(id string) bool {
-		return l.shownChat[id] != l.byID[id] || (id == l.selected) != (id == l.shownSel)
+		return !view.SameChat(l.shownChat[id], l.byID[id]) || (id == l.selected) != (id == l.shownSel)
 	}
 	old := l.shown
 	pre := 0

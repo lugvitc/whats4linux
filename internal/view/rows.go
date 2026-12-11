@@ -72,12 +72,17 @@ func MergeOlder(cur, older []model.Message) []model.Message {
 }
 
 // AppendNew appends m unless its ID exists, in which case it replaces that
-// entry in the returned copy.
+// entry in the returned copy; the status only changes when m's advances it
+// (see StatusAdvances), because the backend's pending echo of a send, the
+// send's own result and receipts can arrive in any order.
 func AppendNew(cur []model.Message, m model.Message) []model.Message {
 	out := make([]model.Message, len(cur), len(cur)+1)
 	copy(out, cur)
 	for i := range out {
 		if out[i].ID == m.ID {
+			if !StatusAdvances(out[i].Status, m.Status) {
+				m.Status = out[i].Status
+			}
 			out[i] = m
 			return out
 		}

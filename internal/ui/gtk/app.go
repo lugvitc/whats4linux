@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/cairo"
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
@@ -17,8 +18,8 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-// AppID is the GApplication identifier.
-const AppID = "net.lugvitc.whats4linux.native"
+// AppID is the GApplication identifier (single instance per session).
+const AppID = "net.lugvitc.whats4linux"
 
 // Page names of the top-level stack and the content stack.
 const (
@@ -44,6 +45,9 @@ type Options struct {
 	Width, Height int    // default 1280x800
 	SelectChat    string // open this chat ID after chats load
 	Page          string // "" (auto) | "login" | "main"
+	// Unique makes the app single-instance: a second launch presents the
+	// running window and exits. Screenshot runs are never unique.
+	Unique bool
 }
 
 // ValidPage reports whether s is an accepted Options.Page value.
@@ -90,6 +94,19 @@ func eventChatID(ev model.Event) string {
 // Run shows the UI for b until the window closes (or, in screenshot mode, the
 // PNG is written) and returns the process exit code.
 func Run(b model.Backend, opts Options) int {
+	if b == nil {
+		log.Printf("gtkui: nil backend")
+		return 2
+	}
+	return RunOpen(func() (model.Backend, error) { return b, nil }, opts)
+}
+
+// RunOpen is Run with the backend opened by open, which is called only in
+// the primary instance: with Options.Unique, a second launch hands over to
+// the running window without opening anything (open's caller-owned data,
+// such as databases, stays untouched). open runs before the main loop
+// starts, so its I/O does not stall a visible window.
+func RunOpen(open func() (model.Backend, error), opts Options) int {
 	opts = opts.withDefaults()
 	if !ValidTheme(opts.Theme) {
 		log.Printf("gtkui: invalid theme %q", opts.Theme)
@@ -99,16 +116,39 @@ func Run(b model.Backend, opts Options) int {
 		log.Printf("gtkui: invalid page %q", opts.Page)
 		return 2
 	}
+	if open == nil {
+		log.Printf("gtkui: nil backend")
+		return 2
+	}
+
+	app := gtk.NewApplication(AppID, appFlags(opts))
+	args := []string{os.Args[0]}
+	if appFlags(opts) != gio.ApplicationNonUnique {
+		if err := app.Register(context.Background()); err != nil {
+			log.Printf("gtkui: register application: %v", err)
+			return 1
+		}
+		if app.IsRemote() {
+			// Another instance owns the window: Run forwards "activate"
+			// (which presents it there) and returns.
+			log.Printf("gtkui: already running; presenting the existing window")
+			return app.Run(args)
+		}
+	}
+	b, err := open()
+	if err != nil {
+		log.Printf("gtkui: %v", err)
+		return 1
+	}
 	if b == nil {
 		log.Printf("gtkui: nil backend")
 		return 2
 	}
 
-	app := gtk.NewApplication(AppID, gio.ApplicationNonUnique)
 	exit := 0
 	var u *ui
 	app.ConnectActivate(func() {
-		if u != nil { // re-activation: just raise the window
+		if u != nil { // re-activation (second launch): raise the window
 			u.window.Present()
 			return
 		}
@@ -125,10 +165,18 @@ func Run(b model.Backend, opts Options) int {
 			u.shutdown()
 		}
 	})
-	if status := app.Run([]string{os.Args[0]}); status != 0 {
+	if status := app.Run(args); status != 0 {
 		return status
 	}
 	return exit
+}
+
+// appFlags: unique unless asked otherwise or taking a screenshot.
+func appFlags(opts Options) gio.ApplicationFlags {
+	if opts.Unique && opts.Screenshot == "" {
+		return gio.ApplicationDefaultFlags
+	}
+	return gio.ApplicationNonUnique
 }
 
 // ui is the application window and its routing state. Main-thread only.
@@ -151,6 +199,11 @@ type ui struct {
 	chatView *ChatView
 	login    *LoginView
 
+	toastLabel *gtk.Label
+	toastBox   *gtk.Revealer
+	toastTimer coreglib.SourceHandle
+	focus      latest // SetWindowFocused calls
+
 	loadSeq     int  // ListChats generation; stale results are dropped
 	chatsLoaded bool // first ListChats finished (ok or error)
 	gotQR       bool
@@ -166,6 +219,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 		Now:     time.Now,
 		Dark:    func() bool { return u.theme != nil && u.theme.isDark() },
 		Post:    u.poster.post,
+		Toast:   func(text string) { u.toast(text) },
 	}
 
 	assets, err := prepareAssets()
@@ -187,7 +241,9 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	u.theme = newTheme(opts.Theme, u.window)
 
 	u.build()
+	u.theme.onChange = u.chatView.restyle // link colors follow the theme
 	u.installShortcuts()
+	u.trackFocus()
 
 	if opts.Screenshot != "" {
 		// A fixed-size, undecorated window: tiling compositors float it and
@@ -199,9 +255,87 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	}
 
 	u.startEvents()
+	if opts.Screenshot == "" {
+		u.startTray()
+	}
 	u.window.Present()
 	return u, nil
 }
+
+// windowHost is the optional backend side of the system tray
+// (*backend.Backend implements it).
+type windowHost interface {
+	SetWindowHandler(func(model.WindowCommand))
+	StartTray() error
+}
+
+// startTray routes the tray's show/hide/quit to the window and starts the
+// tray helper off the main thread.
+func (u *ui) startTray() {
+	h, ok := u.b.(windowHost)
+	if !ok {
+		return
+	}
+	h.SetWindowHandler(func(cmd model.WindowCommand) {
+		u.poster.post(func() { u.windowCommand(cmd) })
+	})
+	go func() {
+		if err := h.StartTray(); err != nil && u.ctx.Err() == nil {
+			log.Printf("tray: %v", err)
+		}
+	}()
+}
+
+// windowCommand applies a tray command. Main thread.
+func (u *ui) windowCommand(cmd model.WindowCommand) {
+	switch cmd {
+	case model.WindowShow:
+		u.window.SetVisible(true)
+		u.window.Present()
+	case model.WindowHide:
+		// The hidden window stays registered, so the application keeps
+		// running (in the tray) until Quit.
+		u.window.SetVisible(false)
+	case model.WindowQuit:
+		u.app.Quit()
+	}
+}
+
+// focusReporter is the optional backend hook for notification gating.
+type focusReporter interface{ SetWindowFocused(bool) }
+
+// trackFocus reports window focus changes to the backend, off the main
+// thread (newest wins).
+func (u *ui) trackFocus() {
+	f, ok := u.b.(focusReporter)
+	if !ok {
+		return
+	}
+	u.window.NotifyProperty("is-active", func() {
+		active := u.window.IsActive()
+		u.focus.run(func() { f.SetWindowFocused(active) })
+	})
+}
+
+// toast shows text in a small overlay at the bottom of the window for a few
+// seconds (a newer toast replaces it). Main thread.
+func (u *ui) toast(text string) {
+	if u.toastLabel == nil {
+		return
+	}
+	u.toastLabel.SetText(text)
+	u.toastBox.SetRevealChild(true)
+	if u.toastTimer != 0 {
+		coreglib.SourceRemove(u.toastTimer)
+	}
+	u.toastTimer = coreglib.TimeoutSecondsAdd(toastSeconds, func() {
+		u.toastTimer = 0
+		u.toastBox.SetRevealChild(false)
+	})
+}
+
+// toastSeconds is how long a toast stays up.
+const toastSeconds = 4
 
 func (u *ui) build() {
 	u.login = NewLoginView(u.c)
@@ -238,7 +372,20 @@ func (u *ui) build() {
 		start = PageLogin
 	}
 	u.pages.SetVisibleChildName(start)
-	u.window.SetChild(u.pages)
+
+	u.toastLabel = gtk.NewLabel("")
+	u.toastLabel.AddCSSClass("toast")
+	u.toastLabel.SetWrap(true)
+	u.toastBox = gtk.NewRevealer()
+	u.toastBox.SetTransitionType(gtk.RevealerTransitionTypeCrossfade)
+	u.toastBox.SetHAlign(gtk.AlignCenter)
+	u.toastBox.SetVAlign(gtk.AlignEnd)
+	u.toastBox.SetCanTarget(false)
+	u.toastBox.SetChild(u.toastLabel)
+	ov := gtk.NewOverlay()
+	ov.SetChild(u.pages)
+	ov.AddOverlay(u.toastBox)
+	u.window.SetChild(ov)
 }
 
 // newWelcome copies ChatScreen.tsx WelcomeScreen.
@@ -344,6 +491,7 @@ func (u *ui) handle(ev model.Event) {
 		u.login.SetStatus(ev.Status)
 		u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), ev.Status))
 		if ev.Status == model.LoginLoggedIn {
+			u.sidebar.loadSelf()
 			u.loadChats()
 		}
 	case model.EventNewMessage, model.EventMessageStatus, model.EventChatMuted:
@@ -354,6 +502,10 @@ func (u *ui) handle(ev model.Event) {
 	case model.EventChatListRefresh:
 		u.sidebar.Apply(ev)
 		u.loadChats()
+	case model.EventLoggedOut:
+		u.login.SetStatus(model.LoginLoggedOut)
+		u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), model.LoginLoggedOut))
+		u.c.setActiveChat("")
 	}
 }
 
@@ -382,6 +534,13 @@ func (u *ui) loadChats() {
 }
 
 func (u *ui) shutdown() {
+	if h, ok := u.b.(windowHost); ok {
+		h.SetWindowHandler(nil)
+	}
+	if u.toastTimer != 0 {
+		coreglib.SourceRemove(u.toastTimer)
+		u.toastTimer = 0
+	}
 	u.poster.shutdown()
 	u.cancel()
 }

@@ -92,8 +92,6 @@ func NewSidebar(c *Context) *Sidebar {
 	box.Append(s.newSearchBar())
 	box.Append(s.body)
 	s.Root = box
-
-	s.loadSelf()
 	return s
 }
 
@@ -159,7 +157,8 @@ func (s *Sidebar) newSearchBar() gtk.Widgetter {
 	return bar
 }
 
-// loadSelf fetches the account profile for the header avatar.
+// loadSelf fetches the account profile for the header avatar. The shell
+// calls it once logged in (before pairing there is no profile).
 func (s *Sidebar) loadSelf() {
 	c := s.c
 	if c == nil || c.Backend == nil || c.Post == nil {

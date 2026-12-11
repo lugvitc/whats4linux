@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 )
 
 func chatByID(t *testing.T, s *Store, jid string) model.Chat {
@@ -225,5 +226,54 @@ func TestTouchChatUnread(t *testing.T) {
 	}
 	if c := chatByID(t, s, "c"); c.Name != "Cee" || c.Kind != model.ChatGroup || c.Unread != 1 {
 		t.Fatalf("metadata after touch: %+v", c)
+	}
+}
+
+func TestChatsLastEntities(t *testing.T) {
+	s := newTestStore(t)
+	// Older message with entities, then a newer last message with its own.
+	old := msg("a@s.whatsapp.net", "A1", 10, "old bold")
+	old.Entities = []model.Entity{{Type: textfmt.Bold, Offset: 4, Length: 4}}
+	mustSave(t, s, old)
+	last := msg("a@s.whatsapp.net", "A2", 20, "hi https://x.io")
+	last.Entities = []model.Entity{
+		{Type: textfmt.Italic, Offset: 0, Length: 2},
+		{Type: textfmt.URL, Offset: 3, Length: 12, Data: "https://x.io"},
+	}
+	mustSave(t, s, last)
+	if err := s.TouchChat("a@s.whatsapp.net", "A2", time.Unix(20, 0), false); err != nil {
+		t.Fatal(err)
+	}
+	// A plain last message has no entities; a chat without messages neither.
+	mustSave(t, s, msg("b@s.whatsapp.net", "B1", 30, "plain"))
+	if err := s.TouchChat("b@s.whatsapp.net", "B1", time.Unix(30, 0), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertChat(ChatPatch{JID: "c@s.whatsapp.net"}); err != nil {
+		t.Fatal(err)
+	}
+
+	a := chatByID(t, s, "a@s.whatsapp.net")
+	if len(a.LastEntities) != 2 || a.LastEntities[0] != last.Entities[0] || a.LastEntities[1] != last.Entities[1] {
+		t.Fatalf("last entities = %+v", a.LastEntities)
+	}
+	if b := chatByID(t, s, "b@s.whatsapp.net"); b.LastEntities != nil {
+		t.Fatalf("plain chat entities = %+v", b.LastEntities)
+	}
+	if c := chatByID(t, s, "c@s.whatsapp.net"); c.LastEntities != nil {
+		t.Fatalf("empty chat entities = %+v", c.LastEntities)
+	}
+	// Chat (single) loads them too.
+	one, err := s.Chat("a@s.whatsapp.net")
+	if err != nil || len(one.LastEntities) != 2 {
+		t.Fatalf("Chat = %+v, %v", one.LastEntities, err)
+	}
+	// Query errors surface.
+	s.db.Close()
+	if err := s.loadLastEntities(``, nil, []model.Chat{{ID: "a@s.whatsapp.net"}}); err == nil {
+		t.Fatal("closed db: no error")
+	}
+	if err := s.loadLastEntities(``, nil, nil); err != nil {
+		t.Fatalf("no chats: %v", err)
 	}
 }

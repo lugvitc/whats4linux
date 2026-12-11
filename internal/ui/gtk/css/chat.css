@@ -228,6 +228,11 @@ listview.message-list > row:selected {
   color: #53bdeb;
 }
 
+/* A message that could not be sent. */
+.msg-ticks.failed {
+  color: #ea0038;
+}
+
 /* ---------- composer (ChatInput.tsx) ---------- */
 
 .composer {

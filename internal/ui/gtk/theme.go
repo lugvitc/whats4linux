@@ -53,6 +53,9 @@ type theme struct {
 	// fallbackScheme is used when GTK lacks gtk-interface-color-scheme.
 	fallbackScheme int
 	hasScheme      bool // GTK >= 4.20 exposes gtk-interface-color-scheme
+	// onChange runs after the light/dark state flipped (not on the first
+	// apply): colors computed in Go (link spans) must be redone.
+	onChange func()
 }
 
 func newTheme(mode string, window *gtk.ApplicationWindow) *theme {
@@ -116,7 +119,11 @@ func (t *theme) toggle() {
 }
 
 func (t *theme) apply() {
+	was := t.dark
 	t.dark = resolveDark(t.mode, t.systemScheme())
+	if t.dark != was && t.onChange != nil {
+		defer t.onChange()
+	}
 	if t.dark {
 		t.window.AddCSSClass(darkClass)
 	} else {

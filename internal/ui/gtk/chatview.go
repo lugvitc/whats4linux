@@ -234,6 +234,16 @@ func (v *ChatView) setSubtitle(text string) {
 	v.subtitle.SetVisible(text != "")
 }
 
+// restyle rebinds the rows on screen, e.g. after a theme change (link and
+// mention colors are Pango attributes computed for the current theme).
+func (v *ChatView) restyle() {
+	for key, w := range v.bound {
+		if r, ok := v.byKey[key]; ok {
+			w.bind(r, v.isGroup)
+		}
+	}
+}
+
 // Apply handles NewMessage and MessageStatus events for the open chat.
 func (v *ChatView) Apply(ev model.Event) { v.ctl.apply(ev) }
 

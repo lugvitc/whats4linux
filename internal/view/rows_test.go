@@ -144,6 +144,17 @@ func TestAppendNewAndUpdateStatus(t *testing.T) {
 	if !reflect.DeepEqual(cur, orig) {
 		t.Fatal("AppendNew mutated input")
 	}
+	// A replacement never moves the status backwards; it may move it on.
+	if g := AppendNew(cur, model.Message{ID: "1", Status: model.StatusSent, Text: "new"}); g[0].Status != model.StatusRead || g[0].Text != "new" {
+		t.Fatalf("status regressed: %+v", g[0])
+	}
+	pending := []model.Message{{ID: "p", Status: model.StatusPending}}
+	if g := AppendNew(pending, model.Message{ID: "p", Status: model.StatusFailed}); g[0].Status != model.StatusFailed {
+		t.Fatalf("pending → failed: %+v", g[0])
+	}
+	if g := AppendNew([]model.Message{{ID: "p", Status: model.StatusDelivered}}, model.Message{ID: "p", Status: model.StatusFailed}); g[0].Status != model.StatusDelivered {
+		t.Fatalf("delivered → failed: %+v", g[0])
+	}
 	if g := AppendNew(nil, model.Message{ID: "x"}); len(g) != 1 {
 		t.Fatal("nil cur")
 	}

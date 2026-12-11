@@ -7,6 +7,9 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
+
+	"github.com/diamondburned/gotk4/pkg/gio/v2"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -206,7 +209,7 @@ func TestAssetsDirUsesXDGCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(tmp, "whats4linux-native", "assets"); got != want {
+	if want := filepath.Join(tmp, "whats4linux", "assets"); got != want {
 		t.Fatalf("got %q want %q", got, want)
 	}
 }
@@ -320,5 +323,59 @@ func TestDirURI(t *testing.T) {
 		if got := dirURI(in); got != want {
 			t.Errorf("dirURI(%q)=%q want %q", in, got, want)
 		}
+	}
+}
+
+func TestLatestRunsNewest(t *testing.T) {
+	var l latest
+	var mu sync.Mutex
+	var ran []int
+	block := make(chan struct{})
+	started := make(chan struct{})
+	l.run(func() { close(started); <-block; mu.Lock(); ran = append(ran, 1); mu.Unlock() })
+	<-started
+	// While 1 runs, 2 and 3 are submitted: 2 is superseded and skipped.
+	done := make(chan struct{})
+	l.run(func() { mu.Lock(); ran = append(ran, 2); mu.Unlock() })
+	l.run(func() { mu.Lock(); ran = append(ran, 3); mu.Unlock(); close(done) })
+	close(block)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("newest call never ran")
+	}
+	time.Sleep(20 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(ran) != 2 || ran[0] != 1 || ran[1] != 3 {
+		t.Fatalf("ran %v, want [1 3]", ran)
+	}
+}
+
+func TestContextOptionalHooks(t *testing.T) {
+	var nilCtx *Context
+	nilCtx.setActiveChat("x") // no panic
+	nilCtx.toast("x")
+	(&Context{}).toast("x")
+	(&Context{Backend: &stubBackend{}}).setActiveChat("x") // backend without the hook
+	var got []string
+	(&Context{Toast: func(s string) { got = append(got, s) }}).toast("hi")
+	if len(got) != 1 || got[0] != "hi" {
+		t.Fatalf("toast = %v", got)
+	}
+}
+
+func TestAppFlags(t *testing.T) {
+	if appFlags(Options{}) != gio.ApplicationNonUnique {
+		t.Fatal("default run must not be unique (fake mode, tests)")
+	}
+	if appFlags(Options{Unique: true}) != gio.ApplicationDefaultFlags {
+		t.Fatal("Unique run must register as the single instance")
+	}
+	if appFlags(Options{Unique: true, Screenshot: "x.png"}) != gio.ApplicationNonUnique {
+		t.Fatal("screenshot runs must never hand over to a running instance")
+	}
+	if AppID != "net.lugvitc.whats4linux" {
+		t.Fatalf("AppID = %q", AppID)
 	}
 }

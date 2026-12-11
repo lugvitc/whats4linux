@@ -831,8 +831,8 @@ func TestSendTextMarkup(t *testing.T) {
 		t.Errorf("stored %+v, want %+v", page[0], m)
 	}
 	chats, _ := b.ListChats(ctx)
-	if c := chatByID(t, chats, AliceChatID); c.LastMessage != "hi see https://example.com" {
-		t.Errorf("last message %q", c.LastMessage)
+	if c := chatByID(t, chats, AliceChatID); c.LastMessage != "hi see https://example.com" || !reflect.DeepEqual(c.LastEntities, m.Entities) {
+		t.Errorf("last message %q %+v", c.LastMessage, c.LastEntities)
 	}
 	// Plain text has no entities.
 	if m, _ := b.SendText(ctx, AliceChatID, "plain"); m.Entities != nil {

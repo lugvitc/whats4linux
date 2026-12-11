@@ -80,11 +80,14 @@ func (b *Backend) StartTray() error {
 // replies keep the tray checkbox in sync.
 func (b *Backend) trayCommandHandler(cmd string) (string, bool) {
 	switch cmd {
-	case trayCmdShow, trayCmdHide, trayCmdQuit:
-		// TODO(task7): window show/hide/quit are UI concerns now; the GTK UI
-		// installs the handling (formerly Wails runtime.WindowUnminimise+Show,
-		// runtime.Hide and runtime.Quit). Accepted so they are not logged as
-		// unknown commands meanwhile.
+	case trayCmdShow:
+		b.windowCommand(model.WindowShow)
+		return "", true
+	case trayCmdHide:
+		b.windowCommand(model.WindowHide)
+		return "", true
+	case trayCmdQuit:
+		b.windowCommand(model.WindowQuit)
 		return "", true
 	case trayCmdToggleNotifications:
 		// SetNotificationsEnabled pushes the new state to the tray itself.
@@ -96,6 +99,27 @@ func (b *Backend) trayCommandHandler(cmd string) (string, bool) {
 		return notificationsStateMessage(settings.GetNotificationsEnabled()), true
 	}
 	return "", false
+}
+
+// SetWindowHandler installs the handler for the tray's show, hide and quit
+// commands (nil removes it). The handler runs on the tray socket goroutine:
+// it must marshal any GTK work onto the main loop. Cheap; safe anywhere.
+func (b *Backend) SetWindowHandler(h func(model.WindowCommand)) {
+	if h == nil {
+		b.window.Store(nil)
+		return
+	}
+	b.window.Store(&h)
+}
+
+// windowCommand forwards a tray command to the UI; without a handler it is
+// logged and dropped.
+func (b *Backend) windowCommand(c model.WindowCommand) {
+	if h := b.window.Load(); h != nil {
+		(*h)(c)
+		return
+	}
+	b.log.Debugf("tray window command %d: no UI handler", c)
 }
 
 // NotificationsEnabled reports the global desktop notification switch.

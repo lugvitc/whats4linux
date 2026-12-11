@@ -7,6 +7,7 @@ package gtkui
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/core/glib"
@@ -21,6 +22,52 @@ type Context struct {
 	Now     func() time.Time
 	Dark    func() bool
 	Post    func(f func()) // run f on GTK main loop; no-op after shutdown
+	Toast   func(text string)
+
+	active latest // SetActiveChat calls
+}
+
+// activeChatSetter is the optional backend hook for the open chat (unread
+// and notification suppression). *backend.Backend implements it.
+type activeChatSetter interface{ SetActiveChat(chatID string) }
+
+// setActiveChat tells the backend which chat is open ("" = none), off the
+// main thread; when calls overlap, the newest wins.
+func (c *Context) setActiveChat(chatID string) {
+	if c == nil {
+		return
+	}
+	a, ok := c.Backend.(activeChatSetter)
+	if !ok {
+		return
+	}
+	c.active.run(func() { a.SetActiveChat(chatID) })
+}
+
+// toast shows a short in-app notice (no-op without a toast surface).
+func (c *Context) toast(text string) {
+	if c != nil && c.Toast != nil {
+		c.Toast(text)
+	}
+}
+
+// latest runs submitted functions on goroutines, one at a time, skipping
+// any that a newer submission has superseded: the final effect is always
+// the newest call's. Submitting never blocks.
+type latest struct {
+	seq  atomic.Uint64
+	exec sync.Mutex
+}
+
+func (l *latest) run(f func()) {
+	s := l.seq.Add(1)
+	go func() {
+		l.exec.Lock()
+		defer l.exec.Unlock()
+		if l.seq.Load() == s {
+			f()
+		}
+	}()
 }
 
 // poster schedules functions on the main loop and drops them once the UI has

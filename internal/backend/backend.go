@@ -61,6 +61,7 @@ type Backend struct {
 	contacts  contactSource // test override of the client's contact store
 	voip      *voip.Manager
 	tray      traySocket
+	window    atomic.Pointer[func(model.WindowCommand)] // tray show/hide/quit handler (SetWindowHandler)
 	notify    func(title, body string) error
 
 	handlerID uint32
