@@ -48,16 +48,23 @@ func writeAvatar(dir, id string, variant int) (string, error) {
 		return '_'
 	}, id)
 	path := filepath.Join(dir, fmt.Sprintf("%s-%d.png", name, variant))
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	f, err := os.CreateTemp(dir, ".avatar-*.tmp")
 	if err != nil {
 		return "", fmt.Errorf("fake: create avatar: %w", err)
 	}
+	tmp := f.Name()
 	if err := png.Encode(f, img); err != nil {
 		f.Close()
+		os.Remove(tmp)
 		return "", fmt.Errorf("fake: encode avatar: %w", err)
 	}
 	if err := f.Close(); err != nil {
+		os.Remove(tmp)
 		return "", fmt.Errorf("fake: close avatar: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return "", fmt.Errorf("fake: rename avatar: %w", err)
 	}
 	return path, nil
 }
