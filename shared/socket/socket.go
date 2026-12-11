@@ -6,10 +6,28 @@ import (
 	"log"
 	"net"
 	"os"
+	"path/filepath"
 	"sync"
 )
 
-var UDSPath = os.TempDir() + "/whats4linux.sock"
+// UDSPath is the systray socket, shared by the app and the tray helper:
+// $XDG_RUNTIME_DIR/whats4linux.sock (a per-user 0700 directory), else
+// <user cache dir>/whats4linux/whats4linux.sock (the directory is created
+// 0700 by ListenAndServe). Never the world-writable temp dir.
+var UDSPath = defaultUDSPath(os.Getenv, os.UserCacheDir)
+
+const sockName = "whats4linux.sock"
+
+func defaultUDSPath(getenv func(string) string, cacheDir func() (string, error)) string {
+	if d := getenv("XDG_RUNTIME_DIR"); d != "" && filepath.IsAbs(d) {
+		return filepath.Join(d, sockName)
+	}
+	if c, err := cacheDir(); err == nil && filepath.IsAbs(c) {
+		return filepath.Join(c, "whats4linux", sockName)
+	}
+	// No runtime or cache dir (no $HOME): a per-user name in the temp dir.
+	return filepath.Join(os.TempDir(), fmt.Sprintf("whats4linux-%d.sock", os.Getuid()))
+}
 
 // CommandHandler is invoked for every command received from the systray,
 // including the window commands (show/hide/quit). It returns the reply to
@@ -38,11 +56,20 @@ func (s *UnixSocket) SetCommandHandler(handler CommandHandler) {
 }
 
 func (s *UnixSocket) ListenAndServe() error {
+	// The runtime dir exists already (its mode is left alone); the cache
+	// fallback is created private.
+	if err := os.MkdirAll(filepath.Dir(UDSPath), 0o700); err != nil {
+		return err
+	}
 	if err := os.RemoveAll(UDSPath); err != nil {
 		return err
 	}
 	listener, err := net.Listen("unix", UDSPath)
 	if err != nil {
+		return err
+	}
+	if err := os.Chmod(UDSPath, 0o600); err != nil {
+		_ = listener.Close()
 		return err
 	}
 	s.mu.Lock()

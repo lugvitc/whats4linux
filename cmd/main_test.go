@@ -193,6 +193,8 @@ func TestRunFakeUnknownScenario(t *testing.T) {
 }
 
 func TestNewFakeBackend(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache) // fake avatars go under the cache dir
 	b, err := newFakeBackend("default", 1, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -217,6 +219,10 @@ func TestNewFakeBackend(t *testing.T) {
 	msgs, err := b.FetchMessages(ctx, fake.AliceChatID, 50, nil)
 	if err != nil || len(msgs) == 0 {
 		t.Fatalf("FetchMessages: %v %d", err, len(msgs))
+	}
+	if p, err := b.AvatarPath(ctx, fake.AliceChatID); err != nil ||
+		!strings.HasPrefix(p, filepath.Join(cache, "whats4linux", "fake", "default")) {
+		t.Fatalf("fake avatar %q %v not under the cache dir", p, err)
 	}
 	empty, err := newFakeBackend("empty", 1, 0)
 	if err != nil {

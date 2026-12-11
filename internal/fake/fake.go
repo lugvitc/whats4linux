@@ -38,7 +38,7 @@ type Options struct {
 	IncomingEvery time.Duration    // 0 = no simulated incoming messages
 	StatusStep    time.Duration    // delay between sent->delivered->read; default 700ms
 	LoginDelay    time.Duration    // "login" scenario: time until logged_in; default 6s
-	AvatarDir     string           // generated avatar PNGs; default os.TempDir()/whats4linux-native-avatars
+	AvatarDir     string           // generated avatar PNGs; default <user cache dir>/whats4linux/fake/<scenario>/avatars
 }
 
 // Backend is a fake model.Backend. It is safe for concurrent use.
@@ -66,6 +66,23 @@ type Backend struct {
 
 var _ model.Backend = (*Backend)(nil)
 
+// userCacheDir locates the user cache dir; tests replace it.
+var userCacheDir = os.UserCacheDir
+
+// defaultAvatarDir is the scenario's avatar directory under the user cache
+// dir (per user, unlike the shared temp dir): <cache>/whats4linux/fake/
+// <scenario>/avatars.
+func defaultAvatarDir(scenario string, cacheDir func() (string, error)) (string, error) {
+	if scenario == "" {
+		scenario = "default"
+	}
+	cache, err := cacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(cache, "whats4linux", "fake", scenario, "avatars"), nil
+}
+
 // New builds a Backend for the selected scenario.
 func New(opts Options) (*Backend, error) {
 	if opts.Now == nil {
@@ -77,12 +94,14 @@ func New(opts Options) (*Backend, error) {
 	if opts.LoginDelay <= 0 {
 		opts.LoginDelay = defaultLogin
 	}
-	if opts.AvatarDir == "" {
-		opts.AvatarDir = filepath.Join(os.TempDir(), "whats4linux-native-avatars")
-	}
 	sc, err := buildScenario(opts.Scenario, opts.Seed, opts.Now())
 	if err != nil {
 		return nil, err
+	}
+	if opts.AvatarDir == "" {
+		if opts.AvatarDir, err = defaultAvatarDir(opts.Scenario, userCacheDir); err != nil {
+			return nil, fmt.Errorf("fake: avatar dir: %w", err)
+		}
 	}
 	b := &Backend{
 		opts:    opts,
