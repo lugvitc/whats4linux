@@ -2,6 +2,7 @@ package fake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image/png"
 	"os"
@@ -661,12 +662,32 @@ func TestAvatarDirErrors(t *testing.T) {
 	if _, err := New(Options{AvatarDir: filepath.Join(f, "sub")}); err == nil {
 		t.Error("expected error when avatar dir cannot be created")
 	}
-	// default dir (os.TempDir based)
-	b, err := New(Options{Scenario: "empty"})
+	// Default dir: under the user cache dir, per scenario (M2).
+	cache := t.TempDir()
+	orig := userCacheDir
+	t.Cleanup(func() { userCacheDir = orig })
+	userCacheDir = func() (string, error) { return cache, nil }
+	b, err := New(Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	ctx := context.Background()
+	p, err := b.AvatarPath(ctx, AliceChatID)
 	b.Close()
+	want := filepath.Join(cache, "whats4linux", "fake", "default", "avatars")
+	if err != nil || filepath.Dir(p) != want {
+		t.Fatalf("default avatar %q %v, want under %s", p, err, want)
+	}
+	if fi, err := os.Stat(want); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("avatar dir %v %v", fi, err)
+	}
+	if d, _ := defaultAvatarDir("huge", userCacheDir); d != filepath.Join(cache, "whats4linux", "fake", "huge", "avatars") {
+		t.Fatalf("huge avatar dir %q", d)
+	}
+	userCacheDir = func() (string, error) { return "", errors.New("no home") }
+	if _, err := New(Options{Scenario: "empty"}); err == nil {
+		t.Fatal("no cache dir accepted")
+	}
 	// write failure: dir path occupied by a directory named like the avatar file
 	if _, err := writeAvatar(t.TempDir(), "x@s.whatsapp.net", 0); err != nil {
 		t.Fatal(err)
