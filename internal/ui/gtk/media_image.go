@@ -118,16 +118,7 @@ func newMediaPart(h *Host, kind model.MessageKind, fit fitMode, anim bool) *medi
 		}
 	})
 	p.pic.AddController(click)
-	// Keyboard: the activator button is focusable; Enter or Space clicks it.
-	keys := gtk.NewEventControllerKey()
-	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
-		if !activationKey(keyval, state) {
-			return false
-		}
-		p.activate()
-		return true
-	})
-	p.pic.AddController(keys)
+	// Keyboard and AT: the activator button (newMediaActivator).
 	p.root.ConnectMap(p.mapped)
 	p.root.ConnectUnmap(p.unmapped)
 	return p
@@ -162,6 +153,7 @@ func (p *mediaPart) Bind(b BubbleBinding) bool {
 	if p.corner != nil {
 		p.corner.SetVisible(mediaSaver != nil && md.State != model.MediaExpired)
 	}
+	p.act.SetSensitive(md.State != model.MediaExpired) // nothing to activate
 	trackPart(p.h, p, true)
 	mediaDownloadsFor(p.h).Hold(p.chat.ID, p.msg.ID)
 	p.load()

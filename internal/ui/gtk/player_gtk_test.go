@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	glibv2 "github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -827,27 +826,28 @@ func TestVideoKeyboardActivation(t *testing.T) {
 	if !v.act.Focusable() || v.pic.Focusable() {
 		t.Fatal("the video activator button (not the picture) must hold the focus")
 	}
-	if v.onKey(gdk.KEY_Return, 0) {
-		t.Fatal("unbound part handled a key")
-	}
 	prev := mediaViewer
 	defer func() { mediaViewer = prev }()
 	opened := 0
 	mediaViewer = func(*Host, model.Chat, model.Message) { opened++ }
-	v.Bind(BubbleBinding{Host: h, Msg: videoMsg("v", sampleWebM(t), false, model.MediaReady)})
-	for _, k := range []uint{gdk.KEY_Return, gdk.KEY_KP_Enter, gdk.KEY_space} {
-		if !v.onKey(k, 0) {
-			t.Fatalf("key %d not handled", k)
-		}
+	v.act.Emit("clicked")
+	if opened != 0 {
+		t.Fatal("unbound part activated")
 	}
-	if v.onKey(gdk.KEY_Return, gdk.ControlMask) || v.onKey(gdk.KEY_a, 0) || opened != 3 {
+	v.Bind(BubbleBinding{Host: h, Msg: videoMsg("v", sampleWebM(t), false, model.MediaReady)})
+	v.act.Emit("clicked")
+	if opened != 1 {
 		t.Fatalf("opened %d", opened)
 	}
-	// A rested GIF: Enter replays it.
+	// A rested GIF: activating replays it.
 	v.Bind(BubbleBinding{Host: h, Msg: videoMsg("g", "/g.webm", true, model.MediaReady)})
 	v.rest()
-	if v.pb.stream != nil || !v.onKey(gdk.KEY_space, 0) || v.pb.stream == nil || v.pb.done {
-		t.Fatal("Space did not replay the rested GIF")
+	if v.pb.stream != nil {
+		t.Fatal("GIF not rested")
+	}
+	v.act.Emit("clicked")
+	if v.pb.stream == nil || v.pb.done {
+		t.Fatal("activation did not replay the rested GIF")
 	}
 	v.Unbind()
 	pumpFor(20 * time.Millisecond)

@@ -55,7 +55,7 @@ development: **all existing local data is discarded** (old `messages.db`, `sessi
   behind runtime checks with fallbacks (e.g. `gtk-interface-color-scheme` is 4.20+: on older
   GTK, system dark mode comes from the XDG settings portal `org.freedesktop.appearance
   color-scheme` over D-Bus).
-  > **Update 2026-12-13:** the user lifted this pin for the gotk4 v0.4.1 memory fix. The floor is now **GTK 4.22** (Arch, Fedora 43+, Ubuntu 26.04+); Ubuntu 24.04 and Debian 13 are no longer supported. The 4.14 reasoning below is historical.
+  > **Update 2026-12-13:** the user lifted this pin for the gotk4 v0.4.1 memory fix. The floor is now **GTK 4.22** (Arch, Fedora 44+, Ubuntu 26.04+); Ubuntu 24.04 and Debian 13 are no longer supported. The 4.14 reasoning below is historical.
 - The mock UI (written against v0.4.1) is ported to v0.3.1 in M1.
 - User rules: pure-Go code ≥95% unit-test coverage with edge cases; GTK widgets covered by
   display smoke/screenshot tests (exempt from the 95% rule — recorded exception); conventional

@@ -376,8 +376,16 @@ func (s *Sidebar) loadSelf() {
 			if gen != s.selfGen {
 				return // logged out meanwhile
 			}
+			same := p.JID == s.selfJID && s.selfJID != ""
 			s.selfJID, s.selfName = p.JID, p.Name
-			s.self.Update(p.JID, p.Name)
+			if same {
+				// Same account (the push name or picture arrived): keep
+				// the shown picture while the new one loads.
+				s.self.UpdateName(p.Name)
+				s.self.Reload()
+			} else {
+				s.self.Update(p.JID, p.Name)
+			}
 			w := gtk.BaseWidget(s.self.Root)
 			w.SetTooltipText(p.Name)
 			w.SetVisible(true)
@@ -590,7 +598,6 @@ func (s *Sidebar) RefreshAvatar(jid string) {
 	if jid == s.selfJID {
 		// Our own picture event also marks the push name arriving, so
 		// refetch the profile (name + picture), not just the picture.
-		s.self.Reload()
 		s.loadSelf()
 	}
 }

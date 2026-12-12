@@ -145,22 +145,10 @@ func newVideoPart(h *Host) BubblePart {
 		}
 	})
 	v.pic.AddController(click)
-	// Keyboard: the activator button is focusable; Enter or Space clicks it.
-	keys := gtk.NewEventControllerKey()
-	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool { return v.onKey(keyval, state) })
-	v.pic.AddController(keys)
+	// Keyboard and AT: the activator button (newMediaActivator).
 	v.root.ConnectMap(v.mapped)
 	v.root.ConnectUnmap(v.unmapped)
 	return v
-}
-
-// onKey acts like a click on Enter or Space (true: handled).
-func (v *videoPart) onKey(keyval uint, state gdk.ModifierType) bool {
-	if !activationKey(keyval, state) || !v.bound {
-		return false
-	}
-	v.activate()
-	return true
 }
 
 // Root is the part's widget.
@@ -282,6 +270,7 @@ func (v *videoPart) refresh() {
 		ov = view.OverlayNone
 	}
 	v.ov.Set(ov, progress)
+	v.act.SetSensitive(md.State != model.MediaExpired) // nothing to activate
 	v.open.SetVisible(failed)
 	v.play.SetVisible(!v.gif && !failed && (md.State == model.MediaReady || md.State == model.MediaRemote))
 }
