@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	glibv2 "github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
@@ -109,6 +108,28 @@ func mediaTempDir(t *testing.T) string {
 	dir := t.TempDir()
 	t.Cleanup(func() { waitRetired(t) }) // runs before the removal
 	return dir
+}
+
+// requireStreamsReleased fails t if it leaves media streams unreleased:
+// after its other cleanups (testUI registers this first) the number of
+// live streams must be back where it started. Streams dropped without
+// Release are collected and released from the main loop meanwhile.
+func requireStreamsReleased(t *testing.T) {
+	t.Helper()
+	start := liveStreams.Load()
+	t.Cleanup(func() {
+		mc := glibv2.MainContextDefault()
+		for deadline := time.Now().Add(5 * time.Second); liveStreams.Load() > start; {
+			if time.Now().After(deadline) {
+				t.Errorf("%d media streams not released", liveStreams.Load()-start)
+				return
+			}
+			runtime.GC()
+			for mc.Iteration(false) {
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	})
 }
 
 // tail is the last n lines of s.
@@ -296,35 +317,42 @@ func TestMediaTeardownLookup(t *testing.T) {
 	s.Release()
 }
 
-// TestDroppedStreamNeverDisposedUnguarded: GTK must not dispose the media
-// file of a stream dropped without Release (its dispose closes the GstPlay
-// unguarded; without finalizeStream it did, in a full-package run). With
-// the finalizer the stream is either released (guarded) first or, while
-// gotk4's signal closures keep a cycle through it, never collected (a
-// leak, no close at all).
-func TestDroppedStreamNeverDisposedUnguarded(t *testing.T) {
+// TestDroppedStreamReleased: a playing stream dropped without Release is
+// released by its cleanup once it is collected: the media file stops, is
+// closed through the guard (not disposed by GTK) and the stream no longer
+// counts as live.
+func TestDroppedStreamReleased(t *testing.T) {
 	testUI(t)
-	wav := writeWAV(t, mediaTempDir(t), "d.wav", time.Second)
+	wav := writeWAV(t, mediaTempDir(t), "d.wav", 3*time.Second)
 	requireMediaBackend(t, wav)
-	before := streamsReleasedByFinalizer.Load()
-	disposed, releasedFirst := false, false
+	released, guarded, live := streamsReleasedByCleanup.Load(), gstPlayGuarded(), liveStreams.Load()
+	var mf *gtk.MediaFile // the file alone does not keep the stream alive
 	func() {
 		s := newMediaStream(wav, true, false)
-		pumpWithin(t, "prepared", 10*time.Second, s.Prepared)
-		coreglib.WeakRefObject(s.mf, func() {
-			disposed = true
-			releasedFirst = streamsReleasedByFinalizer.Load() > before
-		})
+		s.Play()
+		pumpWithin(t, "playing", 10*time.Second, func() bool { return s.Prepared() && s.Playing() })
+		mf = s.mf
 	}()
+	if liveStreams.Load() != live+1 {
+		t.Fatalf("live streams %d, want %d", liveStreams.Load(), live+1)
+	}
 	mc := glibv2.MainContextDefault()
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline) && !disposed; {
+	for deadline := time.Now().Add(10 * time.Second); streamsReleasedByCleanup.Load() == released; {
+		if time.Now().After(deadline) {
+			t.Fatal("the dropped stream was never released (pinned?)")
+		}
 		runtime.GC()
 		for mc.Iteration(false) {
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
-	if disposed && !releasedFirst {
-		t.Fatal("the media file was disposed without its stream being released")
+	if mf.Playing() || mf.File() != nil {
+		t.Fatalf("dropped stream's file still playing %v / open %v", mf.Playing(), mf.File() != nil)
 	}
-	t.Logf("released by the finalizer: %v, disposed: %v", streamsReleasedByFinalizer.Load() > before, disposed)
+	if gstPlayGuarded() != guarded+1 {
+		t.Fatal("the dropped stream's file was not closed through the guard")
+	}
+	if liveStreams.Load() != live {
+		t.Fatalf("live streams %d, want %d", liveStreams.Load(), live)
+	}
 }

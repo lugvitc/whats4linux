@@ -66,6 +66,7 @@ static GSource *(*w4l_gst_bus_create_watch)(gpointer bus);
 static int (*w4l_gst_element_get_state)(gpointer element, int *state, int *pending, guint64 timeout);
 
 static int w4l_lookup_mode = W4L_LOOKUP_NORMAL;
+static void *w4l_play_lib, *w4l_gst_lib; /* open handles (W4L_GST_LIBRARIES) */
 static int w4l_lookup_path = W4L_GST_UNRESOLVED;
 static int w4l_layout_skew; /* tests: added to the expected instance size */
 static gboolean w4l_unguarded_logged;
@@ -103,6 +104,8 @@ static gboolean w4l_gst_resolved(void) {
 	void *gst_lib = dlopen("libgstreamer-1.0.so.0", RTLD_NOLOAD | RTLD_LAZY);
 	if (play_lib && gst_lib && w4l_gst_resolve_with(play_lib, gst_lib)) {
 		w4l_lookup_path = W4L_GST_LIBRARIES; /* the handles stay open */
+		w4l_play_lib = play_lib;
+		w4l_gst_lib = gst_lib;
 		return TRUE;
 	}
 	if (play_lib) dlclose(play_lib);
@@ -149,6 +152,7 @@ static gpointer w4l_media_file_play(GtkMediaFile *mf) {
 static int w4l_play_drains;         /* guarded GstPlays not cleaned up yet */
 static int w4l_play_offthread_gone; /* finalized outside the main context */
 static int w4l_play_abandoned;      /* never stopped: left alone */
+static int w4l_play_guarded;        /* guarded closes, ever */
 static GList *w4l_drain_list;       /* pending drains (main thread) */
 
 typedef struct {
@@ -243,6 +247,7 @@ int w4l_media_file_clear(uintptr_t mf_ptr) {
 		g_source_attach(d->watch, NULL);
 	}
 	g_atomic_int_inc(&w4l_play_drains);
+	g_atomic_int_inc(&w4l_play_guarded);
 	w4l_drain_list = g_list_prepend(w4l_drain_list, d);
 	g_object_weak_ref(G_OBJECT(play), w4l_play_gone, d);
 	g_timeout_add(W4L_PLAY_POLL_MS, w4l_play_poll, d);
@@ -252,6 +257,7 @@ int w4l_media_file_clear(uintptr_t mf_ptr) {
 int w4l_play_drains_pending(void) { return g_atomic_int_get(&w4l_play_drains); }
 int w4l_play_offthread_disposals(void) { return g_atomic_int_get(&w4l_play_offthread_gone); }
 int w4l_play_abandoned_count(void) { return g_atomic_int_get(&w4l_play_abandoned); }
+int w4l_play_guarded_count(void) { return g_atomic_int_get(&w4l_play_guarded); }
 
 /* Pending drains: settling (released, or stopping for less than
  * stuck_polls), stuck (still stopping) and stuck but quiet (a bug: the
@@ -273,6 +279,9 @@ void w4l_play_drain_states(guint stuck_polls, int *settling, int *stuck, int *qu
  * the gst functions are looked up, layout_skew offsets the expected
  * GtkGstMediaFile instance size. */
 void w4l_gst_lookup_reset(int mode, int layout_skew) {
+	if (w4l_play_lib) dlclose(w4l_play_lib);
+	if (w4l_gst_lib) dlclose(w4l_gst_lib);
+	w4l_play_lib = w4l_gst_lib = NULL;
 	w4l_lookup_mode = mode;
 	w4l_lookup_path = W4L_GST_UNRESOLVED;
 	w4l_layout_skew = layout_skew;

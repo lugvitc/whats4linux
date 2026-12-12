@@ -13,6 +13,8 @@ package gtkui
 // #include <gtk/gtk.h>
 // #include "media_teardown.h"
 //
+// static gpointer w4l_object_ref(uintptr_t p) { return g_object_ref((gpointer)p); }
+//
 // static char *w4l_media_stream_error(uintptr_t stream_ptr) {
 // 	const GError *err = gtk_media_stream_get_error(GTK_MEDIA_STREAM((gpointer)stream_ptr));
 // 	if (err == NULL) return NULL;
@@ -27,8 +29,27 @@ import (
 	"unsafe"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
+
+// refMediaFile takes a C reference to mf and returns its pointer (for
+// mediaStream: see there).
+func refMediaFile(mf *gtk.MediaFile) unsafe.Pointer {
+	p := C.w4l_object_ref(C.uintptr_t(coreglib.InternObject(mf).Native()))
+	runtime.KeepAlive(mf)
+	return unsafe.Pointer(p)
+}
+
+// unrefMediaFile drops a reference taken by refMediaFile (main thread).
+func unrefMediaFile(p unsafe.Pointer) { C.g_object_unref(C.gpointer(p)) }
+
+// mediaFileFromNative wraps a media file still referenced by C (gotk4 then
+// holds its own reference, as for any wrapper).
+func mediaFileFromNative(p unsafe.Pointer) *gtk.MediaFile {
+	obj := coreglib.Take(p)
+	return &gtk.MediaFile{MediaStream: gtk.MediaStream{Object: obj, Paintable: gdk.Paintable{Object: obj}}}
+}
 
 // mediaStreamError is the stream's error, nil while it is fine.
 func mediaStreamError(mf *gtk.MediaFile) error {
@@ -68,6 +89,9 @@ func mediaFileGuardable(mf *gtk.MediaFile) bool {
 func gstPlayDrains() (pending, offThread, abandoned int) {
 	return int(C.w4l_play_drains_pending()), int(C.w4l_play_offthread_disposals()), int(C.w4l_play_abandoned_count())
 }
+
+// gstPlayGuarded is the number of guarded closes so far (tests).
+func gstPlayGuarded() int { return int(C.w4l_play_guarded_count()) }
 
 // gstPlayDrainStates splits the pending guarded GstPlays: settling (still
 // stopping for less than stuckAfter, or released and being finalized),

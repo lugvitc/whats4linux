@@ -1,11 +1,15 @@
 package gtkui
 
 import (
+	"log"
 	"math"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
+	"weak"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
@@ -35,9 +39,21 @@ const (
 // Error() non-nil (no GTK media backend, missing codec, unreadable file)
 // switches the owner to its "Open externally" fallback (GtkFileLauncher).
 // Main thread only.
+//
+// A stream dropped without Release is still released: the stream holds a
+// C reference to its media file, and a cleanup registered on the stream
+// (runtime.AddCleanup) releases the file from the main loop once the
+// stream is unreachable. Its notify handlers reach it only through a weak
+// pointer, so gotk4's closure registry (kept by the media file) does not
+// keep the stream alive, and the C reference keeps GTK from disposing the
+// file (which would close its GstPlay unguarded, media_teardown.c) before
+// the cleanup retires it.
 type mediaStream struct {
 	mf       *gtk.MediaFile
 	sigs     []coreglib.SignalHandle
+	cleanup  runtime.Cleanup // owned: releases a dropped stream's file
+	owned    bool            // file holds our C reference, cleanup armed
+	file     unsafe.Pointer  // mf's GObject (C memory)
 	onChange func()
 	queued   bool // an idle callback is pending
 	released bool
@@ -59,28 +75,77 @@ func newMediaStream(path string, muted, loop bool) *mediaStream {
 	s := &mediaStream{path: path, mf: gtk.NewMediaFileForFilename(path)}
 	s.mf.SetMuted(muted)
 	s.mf.SetLoop(loop)
-	for _, prop := range []string{"timestamp", "duration", "playing", "ended", "prepared", "error", "seeking"} {
-		s.sigs = append(s.sigs, s.mf.NotifyProperty(prop, s.changed))
+	ws := weak.Make(s)
+	changed := func() {
+		if s := ws.Value(); s != nil {
+			s.changed()
+		}
 	}
-	runtime.SetFinalizer(s, finalizeStream)
+	for _, prop := range []string{"timestamp", "duration", "playing", "ended", "prepared", "error", "seeking"} {
+		s.sigs = append(s.sigs, s.mf.NotifyProperty(prop, changed))
+	}
+	s.file = refMediaFile(s.mf)
+	arg := droppedStream{file: s.file, sigs: slices.Clone(s.sigs)}
+	s.cleanup = runtime.AddCleanup(s, releaseDroppedStream, arg)
+	s.owned = true
+	liveStreams.Add(1)
 	return s
 }
 
-// streamsReleasedByFinalizer counts streams dropped without Release
-// (tests).
-var streamsReleasedByFinalizer atomic.Int32
+// liveStreams counts streams with an open media file (created by
+// newMediaStream, not released yet); streamsReleasedByCleanup those
+// released after being dropped without Release.
+var liveStreams, streamsReleasedByCleanup atomic.Int32
 
-// finalizeStream releases a stream dropped without Release, from the main
-// loop. Without it the media file's wrapper could be collected and GTK
-// would dispose it, closing its GstPlay unguarded (media_teardown.c); the
-// idle callback keeps s (and so the file) alive until it is released.
-func finalizeStream(s *mediaStream) {
-	coreglib.IdleAdd(func() { // s.released is main-thread state
-		if !s.released {
-			streamsReleasedByFinalizer.Add(1)
-			s.Release()
+// droppedStream is what releaseDroppedStream needs; it must not reference
+// the stream (runtime.AddCleanup).
+type droppedStream struct {
+	file unsafe.Pointer // the media file (C memory), with our C reference
+	sigs []coreglib.SignalHandle
+}
+
+// releaseDroppedStream releases the media file of a stream that became
+// unreachable without Release (cleanup goroutine): from the main loop,
+// its handlers are disconnected, it is paused and retired, then our C
+// reference is dropped.
+func releaseDroppedStream(d droppedStream) {
+	coreglib.IdleAdd(func() {
+		mf := mediaFileFromNative(d.file)
+		for _, h := range d.sigs {
+			mf.HandlerDisconnect(h)
 		}
+		mf.Pause()
+		retireMediaFile(mf)
+		unrefMediaFile(d.file)
+		liveStreams.Add(-1)
+		streamsReleasedByCleanup.Add(1)
 	})
+}
+
+// shutdownMedia releases the streams of h's bound players and the stream
+// that claimed playback (process-wide state that would outlive the UI),
+// then logs the streams still open (UI shutdown; h may be nil).
+func shutdownMedia(h *Host) {
+	if h != nil {
+		pp := playerPartsFor(h)
+		for a := range pp.audio {
+			if s := a.stream; s != nil {
+				a.stream = nil
+				s.Release()
+			}
+			a.keep.flush()
+		}
+		for v := range pp.video {
+			v.stopAuto()
+			v.stopGIF()
+		}
+	}
+	if activeStream != nil {
+		activeStream.Release()
+	}
+	if n := liveStreams.Load(); n > 0 {
+		log.Printf("media: %d media streams still open at shutdown", n)
+	}
 }
 
 // changed coalesces property notifications to one idle callback.
@@ -222,6 +287,12 @@ func (s *mediaStream) Release() {
 		}
 		s.mf.Pause()
 		retireMediaFile(s.mf)
+		if s.owned {
+			s.owned = false
+			s.cleanup.Stop()
+			unrefMediaFile(s.file)
+			liveStreams.Add(-1)
+		}
 		s.mf = nil
 	}
 	s.sigs = nil
