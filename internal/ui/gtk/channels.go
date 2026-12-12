@@ -126,7 +126,10 @@ func (t *channelsTab) build() {
 	t.list.SetSelectionMode(gtk.SelectionNone)
 	t.list.ConnectRowActivated(func(row *gtk.ListBoxRow) {
 		if i := row.Index(); i >= 0 && i < len(t.shownCs) {
+			// Escape from the channel returns to this tab (React stays on it).
+			id := t.shownCs[i].ID
 			t.h.SelectChatWith(t.shownCs[i])
+			t.h.RegisterChatBack(id, func(h *Host) bool { h.ShowTab(channelsTabID); return true })
 		}
 	})
 	scroll := gtk.NewScrolledWindow()

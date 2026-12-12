@@ -629,6 +629,12 @@ func (u *ui) installShortcuts() {
 		gtk.NewCallbackAction(func(gtk.Widgetter, *glib.Variant) bool { return u.escape() }),
 	))
 	addExtensionShortcuts(ctrl, extensions, u.c.host())
+	// Last of all: Escape leaves a chat opened from a community home or
+	// the Channels tab back to it (Host.RegisterChatBack, chatback.go).
+	ctrl.AddShortcut(gtk.NewShortcut(
+		gtk.NewShortcutTriggerParseString("Escape"),
+		gtk.NewCallbackAction(func(gtk.Widgetter, *glib.Variant) bool { return u.c.host().runChatBack() }),
+	))
 	u.window.AddController(ctrl)
 }
 
