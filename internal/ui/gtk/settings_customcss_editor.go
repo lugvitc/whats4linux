@@ -112,7 +112,7 @@ func newCustomCSSEditor(sc *settingsCtx) *customCSSEditor {
 	e.root.Append(btns)
 
 	e.buf.ConnectChanged(e.changed)
-	e.buf.ConnectInsertText(func(_ *gtk.TextIter, text string, _ int) { e.inserting(text) })
+	e.buf.ConnectInsertText(func(at *gtk.TextIter, text string, _ int) { e.inserting(at, text) })
 	keys := gtk.NewEventControllerKey()
 	keys.ConnectKeyPressed(func(keyval, _ uint, _ gdk.ModifierType) bool {
 		return keyval == gdk.KEY_Escape && e.escape()
@@ -168,16 +168,39 @@ func (e *customCSSEditor) Reset() {
 	e.view.GrabFocus()
 }
 
-// inserting refuses a paste that would make the text too large to edit
-// (insert-text, before the default handler).
-func (e *customCSSEditor) inserting(text string) {
+// inserting refuses an insertion that would make the text too large to
+// edit (insert-text, before the default handler): over
+// model.MaxCustomCSS, or a line over customCSSMaxEditLine once joined
+// with the text around the caret. Bytes, like customCSSEditable.
+func (e *customCSSEditor) inserting(at *gtk.TextIter, text string) {
 	if e.quiet || e.closed {
 		return
 	}
-	if e.buf.CharCount()+len(text) > model.MaxCustomCSS || customCSSLongestLine(text) > customCSSMaxEditLine {
+	before, after := e.lineAround(at)
+	if !customCSSPasteFits(e.sizeFor(len(text)), before, text, after) {
 		e.buf.StopEmission("insert-text")
 		e.setStatus(i18n.T(customCSSPasteTooLarge), true)
 	}
+}
+
+// sizeFor is the buffer's size in bytes for an insertion of n bytes:
+// while even 4 bytes per character leave room, the character count
+// stands in (no copy of the text on every keystroke).
+func (e *customCSSEditor) sizeFor(n int) int {
+	if chars := e.buf.CharCount(); 4*chars+n <= model.MaxCustomCSS {
+		return chars
+	}
+	return len(e.Text())
+}
+
+// lineAround is the text of at's line before and after at.
+func (e *customCSSEditor) lineAround(at *gtk.TextIter) (before, after string) {
+	start, end := at.Copy(), at.Copy()
+	start.SetLineOffset(0)
+	if !end.EndsLine() {
+		end.ForwardToLineEnd()
+	}
+	return e.buf.Text(start, at, true), e.buf.Text(at, end, true)
 }
 
 // load fills the editor from custom.css (React GetCustomCSS on mount).

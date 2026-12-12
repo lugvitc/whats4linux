@@ -3,6 +3,7 @@ package gtkui
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,11 @@ func TestCustomCSSCheck(t *testing.T) {
 		"a {\r\n color: red;\r\n}\f\r",
 		".a\\\n{}", // backslash-newline is not an escape
 		"héllo { color: red; }",
+		// A number or "-" continued across backslash+newline into "url(":
+		// GTK reads no url() here ("Not a valid image", nothing loaded —
+		// pinned against GtkCssProvider in TestCustomCSSCheckMatchesGTK).
+		"a { background-image: 1\\\nurl(file:///dev/zero); }",
+		"a { background-image: -\\\nurl(file:///dev/zero); }",
 	}
 	for _, css := range ok {
 		if err := customCSSCheck(css); err != nil {
@@ -154,7 +160,12 @@ func TestCustomCSSCheck(t *testing.T) {
 		"x \\\nurl(x)":        false,
 		"@imp\\\nort":         false,
 		"u\\\nrl(x)":          false,
-		"\\\\\\\n\nurl(x)":    false, // cascading drops
+		"\\\\\\\n\nurl(x)":    false, // "\\\\" + continuation, then a real newline
+		"x\\\\\nurl(x)":       false, // even run: an escaped backslash, then a real newline
+		"x\\\\\nurl(data:,x)": true,
+		"x\\\\\\\nurl(x)":     false, // odd run: "x\\" continued into url( (fails closed)
+		"1\\\nurl(x)":         true,  // GTK: "1" then a bad dimension, nothing loaded
+		"-\\\nurl(x)":         true,  // GTK: ident "-url(", nothing loaded
 		"url(\"\"data:x)":     false, // one quote only
 		"da\\\nta":            true,
 		"\\61url(x)":          true, // ident "aurl"
@@ -455,20 +466,132 @@ func TestCustomCSSSizeText(t *testing.T) {
 	}
 }
 
-func TestCustomCSSLayerOrder(t *testing.T) {
-	for _, c := range []struct{ in, want []string }{
-		{[]string{"font-scale", "custom", "theme-colors"}, []string{"font-scale", "theme-colors", "custom"}},
-		{[]string{"custom", "theme-colors-draft", "theme-colors", "x"}, []string{"x", "theme-colors", "theme-colors-draft", "custom"}},
-		{[]string{"font-scale", "theme-colors", "custom"}, []string{"font-scale", "theme-colors", "custom"}},
-		{nil, nil},
-		{[]string{"a"}, []string{"a"}},
-	} {
-		got, moved := customCSSOrdered(c.in)
-		if fmt.Sprint(got) != fmt.Sprint(c.want) {
-			t.Errorf("%v → %v, want %v", c.in, got, c.want)
+func TestCustomCSSLayerRanks(t *testing.T) {
+	// font scale lowest, then unranked layers, theme colours, their draft,
+	// custom CSS on top.
+	want := []string{fontScaleLayer, "other", themeSelLayer, themeSelDraftLayer, customCSSLayer}
+	for i := 1; i < len(want); i++ {
+		if customCSSRank(want[i-1]) >= customCSSRank(want[i]) {
+			t.Errorf("rank %s (%d) not below %s (%d)", want[i-1], customCSSRank(want[i-1]), want[i], customCSSRank(want[i]))
 		}
-		if moved != (fmt.Sprint(c.in) != fmt.Sprint(c.want)) {
-			t.Errorf("%v: moved %v", c.in, moved)
+	}
+	if customCSSRank("other") != 0 {
+		t.Fatal("unranked layer")
+	}
+	// Whatever order they are set in, the ranks give the same stack.
+	for _, set := range [][]string{
+		{customCSSLayer, themeSelDraftLayer, "other", themeSelLayer, fontScaleLayer},
+		{"other", fontScaleLayer, customCSSLayer, themeSelLayer, themeSelDraftLayer},
+		want,
+	} {
+		var order []string
+		ranks := map[string]int{}
+		for _, n := range set {
+			order, _ = cssLayerPlace(order, ranks, n, customCSSRank(n))
+			ranks[n] = customCSSRank(n)
+		}
+		if !slices.Equal(order, want) {
+			t.Errorf("set %v → %v, want %v", set, order, want)
+		}
+	}
+}
+
+func TestCSSLayerPlace(t *testing.T) {
+	ranks := map[string]int{"f": -100, "a": 0, "b": 0, "t": 100, "c": 102}
+	for _, c := range []struct {
+		order    []string
+		name     string
+		rank     int
+		want     []string
+		wantFrom int
+	}{
+		{nil, "a", 0, []string{"a"}, 0},
+		{[]string{"a", "b"}, "x", 0, []string{"a", "b", "x"}, 2},                // new, ties: first set first
+		{[]string{"a", "c"}, "x", 0, []string{"a", "x", "c"}, 1},                // new, below a higher rank
+		{[]string{"a", "c"}, "f", -100, []string{"f", "a", "c"}, 0},             // new, lowest
+		{[]string{"f", "a", "b", "c"}, "a", 0, []string{"f", "a", "b", "c"}, 1}, // replaced in place
+		{[]string{"f", "a", "b", "c"}, "c", 102, []string{"f", "a", "b", "c"}, 3},
+		{[]string{"f", "a", "b", "c"}, "a", 101, []string{"f", "b", "a", "c"}, 1},  // rank raised
+		{[]string{"f", "a", "b", "c"}, "c", -200, []string{"c", "f", "a", "b"}, 0}, // rank lowered
+		{[]string{"f", "a", "t"}, "b", 0, []string{"f", "a", "b", "t"}, 2},
+	} {
+		in := slices.Clone(c.order)
+		got, from := cssLayerPlace(c.order, ranks, c.name, c.rank)
+		if !slices.Equal(got, c.want) || from != c.wantFrom {
+			t.Errorf("place %s@%d in %v = %v from %d, want %v from %d", c.name, c.rank, c.order, got, from, c.want, c.wantFrom)
+		}
+		if !slices.Equal(c.order, in) {
+			t.Errorf("input mutated: %v", c.order)
+		}
+		// Everything before from is unchanged (those providers stay put).
+		if !slices.Equal(got[:from], c.order[:min(from, len(c.order))]) {
+			t.Errorf("prefix changed: %v vs %v from %d", got, c.order, from)
+		}
+	}
+}
+
+func TestCustomCSSDropContinuations(t *testing.T) {
+	// B is a backslash, N a newline.
+	bn := strings.NewReplacer("B", "\\", "N", "\n").Replace
+	for in, want := range map[string]string{
+		"":        "",
+		"abc":     "abc",
+		"aBNb":    "ab", // B+N continues the name
+		"BN":      "",
+		"aBBNb":   "aBBNb", // even run: an escaped backslash, a real newline
+		"aBBBNb":  "aBBb",  // odd run: the last backslash continues
+		"BBBNN":   "BBN",   // the drop leaves an even run: the next newline stays
+		"BNBN":    "",
+		"aBbN":    "aBbN",
+		"BBBBN":   "BBBBN",
+		"BBBBBN":  "BBBB",
+		"aBNBBN":  "aBBN",
+		"BaBNBBN": "BaBBN",
+	} {
+		kept, src := customCSSDropContinuations([]rune(bn(in)))
+		if string(kept) != bn(want) {
+			t.Errorf("drop(%s) = %q, want %s", in, string(kept), want)
+		}
+		rs := []rune(bn(in))
+		if len(src) != len(kept) {
+			t.Fatalf("src %v for %q", src, kept)
+		}
+		for i, k := range kept {
+			if rs[src[i]] != k {
+				t.Errorf("drop(%s): src[%d] = %d, kept %q", in, i, src[i], k)
+			}
+		}
+	}
+}
+
+func TestCustomCSSPasteFits(t *testing.T) {
+	line := customCSSMaxEditLine
+	for _, c := range []struct {
+		name                string
+		total               int
+		before, text, after string
+		want                bool
+	}{
+		{"empty", 0, "", "", "", true},
+		{"short", 10, "ab", "cd", "ef", true},
+		{"line exactly at the limit across the caret", 0, strings.Repeat("a", line-3), "bc", "d", true},
+		{"line one over across the caret", 0, strings.Repeat("a", line-3), "bc", "de", false},
+		{"before alone fills the line", 0, strings.Repeat("a", line), "b", "", false},
+		{"after alone fills the line", 0, "", "b", strings.Repeat("a", line), false},
+		{"newline in the text splits the line", 0, strings.Repeat("a", line-1), "b\nc", strings.Repeat("d", line-1), true},
+		{"cr splits too", 0, strings.Repeat("a", line-1), "b\rc", strings.Repeat("d", line-1), true},
+		{"ff splits too (as the load check)", 0, strings.Repeat("a", line-1), "b\fc", strings.Repeat("d", line-1), true},
+		{"long middle line of the text", 0, "", "a\n" + strings.Repeat("b", line+1) + "\nc", "", false},
+		{"ff already in the line before", 0, strings.Repeat("a", line) + "\f", "b", "", true},
+		{"ff already in the line after", 0, "", "b", "\f" + strings.Repeat("a", line), true},
+		{"bytes, not characters", 0, strings.Repeat("é", line/2), "a", "", false},
+		{"total exactly at the limit", model.MaxCustomCSS - 2, "", "ab", "", true},
+		{"total one over", model.MaxCustomCSS - 1, "", "ab", "", false},
+		{"total counts bytes", model.MaxCustomCSS - 2, "", "é", "", true},
+		{"total counts bytes, over", model.MaxCustomCSS - 1, "", "é", "", false},
+	} {
+		if got := customCSSPasteFits(c.total, c.before, c.text, c.after); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
 }

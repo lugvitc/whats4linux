@@ -337,7 +337,8 @@ func (h *Host) OnPrefsChanged(f func(model.Settings)) (stop func()) {
 
 // SetCSSLayer installs css as the named user layer above the app CSS
 // ("" removes it). A stylesheet with parse errors is rejected and the old
-// layer kept.
+// layer kept. An installed layer keeps its rank (SetCSSLayerAt); a new
+// one gets rank 0.
 func (h *Host) SetCSSLayer(name, css string) error {
 	if strings.TrimSpace(name) == "" {
 		return errors.New("css layer: empty name")
@@ -346,4 +347,17 @@ func (h *Host) SetCSSLayer(name, css string) error {
 		return nil
 	}
 	return h.u.css.setLayer(name, css)
+}
+
+// SetCSSLayerAt is SetCSSLayer at an explicit rank: user layers are
+// ordered by rank, lowest first (a higher rank wins), and within a rank in
+// the order they were first set.
+func (h *Host) SetCSSLayerAt(name, css string, rank int) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("css layer: empty name")
+	}
+	if h == nil || h.u == nil || h.u.css == nil {
+		return nil
+	}
+	return h.u.css.setLayerAt(name, css, rank)
 }

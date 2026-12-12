@@ -7,6 +7,7 @@ package gtkui
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -99,7 +100,7 @@ func advTestIsolate(t *testing.T, env string) map[string]string {
 	layers := map[string]string{}
 	prevSet := customCSSSetLayer
 	customCSSSetLayer = func(h *Host, name, css string) error {
-		err := h.SetCSSLayer(name, css)
+		err := h.SetCSSLayerAt(name, css, customCSSRank(name))
 		if err == nil {
 			layers[name] = css
 		}
@@ -262,6 +263,41 @@ func TestThemeSelectorDraftLive(t *testing.T) {
 			_, ok := s.rows["sent bubble dark bg"]
 			return ok && len(s.rows) == 4 && themeSelIsDark(u.c.host())
 		}},
+		uiStep{"a scheme flip without a prefs change refreshes the rows", func(u *ui) bool {
+			// A desktop flip in "system" mode or Ctrl+Shift+D under a
+			// forced --theme flips the window's theme without touching
+			// the preferences.
+			if settingsPrefsOf(u.c.host()).Busy() {
+				return false // the previous step's save is still running
+			}
+			saves := b.saveCount()
+			if !s.SetDraft("sent bubble dark bg", "#123456") {
+				failf("no dark row")
+			}
+			u.theme.setMode("light")
+			if themeSelIsDark(u.c.host()) || !slices.Equal(slices.Sorted(maps.Keys(s.rows)), themeSelLabels("Chat Bubble", false)) {
+				failf("light flip: rows %v", slices.Sorted(maps.Keys(s.rows)))
+			}
+			u.theme.setMode("dark")
+			if !slices.Equal(slices.Sorted(maps.Keys(s.rows)), themeSelLabels("Chat Bubble", true)) {
+				failf("dark flip: rows %v", slices.Sorted(maps.Keys(s.rows)))
+			}
+			// The draft (both themes) survives the rebuilds.
+			if s.rows["sent bubble dark bg"].entry.Text() != "#123456" {
+				failf("draft lost: %q", s.rows["sent bubble dark bg"].entry.Text())
+			}
+			// Other class changes on the window do not rebuild.
+			r := s.rows["sent bubble dark bg"]
+			u.window.AddCSSClass("w4l-test-class")
+			u.window.RemoveCSSClass("w4l-test-class")
+			if s.rows["sent bubble dark bg"] != r {
+				failf("rebuilt on an unrelated class change")
+			}
+			if b.saveCount() != saves {
+				failf("saved: %d → %d", saves, b.saveCount())
+			}
+			return true
+		}},
 		uiStep{"leaving drops the draft", func(u *ui) bool {
 			setTestPage(u).Select("general")
 			if _, ok := layers[themeSelDraftLayer]; ok && layers[themeSelDraftLayer] != "" {
@@ -372,6 +408,52 @@ func TestCustomCSSEditor(t *testing.T) {
 			if e.Text() != start || e.status.Text() != customCSSPasteTooLarge {
 				failf("long line pasted: %d bytes", len(e.Text()))
 			}
+			// The line is the caret's whole line: the text before and
+			// after the caret counts too, in bytes (as when loading).
+			at := func(line, off int) {
+				it, ok := e.buf.IterAtLineOffset(line, off)
+				if !ok {
+					failf("no iter %d:%d", line, off)
+				}
+				e.buf.PlaceCursor(it)
+			}
+			long := strings.Repeat("b", customCSSMaxEditLine-5)
+			e.buf.SetText("a {}\n" + long + "\nc {}")
+			e.setStatus("", false)
+			at(1, 3)
+			e.buf.InsertAtCursor("123456") // 16 KiB + 1 across the caret
+			if e.Text() != "a {}\n"+long+"\nc {}" || e.status.Text() != customCSSPasteTooLarge {
+				failf("line around the caret ignored: %d bytes, %q", len(e.Text()), e.status.Text())
+			}
+			e.setStatus("", false)
+			e.buf.InsertAtCursor("12345") // exactly 16 KiB
+			e.buf.InsertAtCursor("\nx")   // splits the line
+			if e.Text() != "a {}\nbbb12345\nx"+long[3:]+"\nc {}" || e.status.Text() != "" {
+				failf("fitting inserts refused: %q", e.status.Text())
+			}
+			wide := strings.Repeat("é", customCSSMaxEditLine/2) // 8 Ki characters, 16 KiB
+			e.buf.SetText(wide)
+			at(0, customCSSMaxEditLine/2)
+			e.buf.InsertAtCursor("a")
+			if e.Text() != wide || e.status.Text() != customCSSPasteTooLarge {
+				failf("line counted in characters: %d bytes", len(e.Text()))
+			}
+			// The total counts bytes too: ~512 Ki characters, 1 MiB - 1.
+			wline := strings.Repeat("é", 1000) + "\n"
+			full := strings.Repeat(wline, model.MaxCustomCSS/len(wline))
+			full += strings.Repeat("a", model.MaxCustomCSS-1-len(full))
+			e.buf.SetText(full)
+			e.setStatus("", false)
+			e.buf.InsertAtCursor("ab")
+			if len(e.Text()) != len(full) || e.status.Text() != customCSSPasteTooLarge {
+				failf("total counted in characters: %d bytes", len(e.Text()))
+			}
+			e.setStatus("", false)
+			e.buf.InsertAtCursor("a")
+			if len(e.Text()) != model.MaxCustomCSS || e.status.Text() != "" {
+				failf("insert up to the limit refused: %d bytes", len(e.Text()))
+			}
+			e.buf.SetText(start)
 			// Near the limit the size counter shows.
 			e.buf.SetText(strings.Repeat(line, model.MaxCustomCSS*95/100/len(line)))
 			e.preview()
