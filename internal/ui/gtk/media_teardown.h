@@ -19,6 +19,7 @@ int w4l_media_file_guardable(uintptr_t mf_ptr);
 int w4l_play_drains_pending(void);
 int w4l_play_offthread_disposals(void);
 int w4l_play_abandoned_count(void);
+int w4l_play_guarded_count(void);
 void w4l_play_drain_states(guint stuck_polls, int *settling, int *stuck, int *quiet);
 
 /* Tests. */

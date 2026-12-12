@@ -879,4 +879,9 @@ func (u *ui) shutdown() {
 	if u.window != nil {
 		u.window.Destroy()
 	}
+	var h *Host
+	if u.c != nil {
+		h = u.c.host()
+	}
+	shutdownMedia(h)
 }

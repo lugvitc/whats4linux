@@ -86,6 +86,7 @@ func testUI(t *testing.T) {
 	if !gtk.InitCheck() {
 		t.Skip("gtk init failed")
 	}
+	requireStreamsReleased(t)
 }
 
 // postQueue collects Context.Post callbacks so the test runs them on its thread.
