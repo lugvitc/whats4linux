@@ -41,3 +41,28 @@ func TestNamesGenerationBumps(t *testing.T) {
 		t.Fatal("names generation without a chat")
 	}
 }
+
+func TestSendLockReason(t *testing.T) {
+	for _, c := range []struct {
+		info model.GroupInfo
+		want sendLockReason
+	}{
+		{model.GroupInfo{SelfIsMember: true}, lockNone},
+		{model.GroupInfo{SelfIsMember: true, Announce: true, SelfIsAdmin: true}, lockNone},
+		{model.GroupInfo{SelfIsMember: true, Announce: true}, lockAdminsOnly},
+		{model.GroupInfo{}, lockLeft},
+		{model.GroupInfo{Announce: true, SelfIsAdmin: true}, lockLeft},
+	} {
+		if got := groupLockReason(c.info); got != c.want {
+			t.Errorf("%+v: %v, want %v", c.info, got, c.want)
+		}
+	}
+	if sendLockText(lockNone) != "" {
+		t.Fatal("text without a lock")
+	}
+	for _, r := range []sendLockReason{lockBlocked, lockLeft, lockAdminsOnly} {
+		if sendLockText(r) == "" {
+			t.Errorf("no text for %v", r)
+		}
+	}
+}

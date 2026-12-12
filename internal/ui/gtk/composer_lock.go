@@ -1,0 +1,184 @@
+package gtkui
+
+import (
+	"context"
+	"log"
+	"time"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// Send lock (M3 integration; WhatsApp parity): while the open chat cannot
+// take messages the composer's input row is disabled and a line above it
+// says why — a contact we blocked, a group we are no longer in, or an
+// announcement group where only admins send. The state comes from
+// model.Blocker.IsBlocked (direct chats) and model.GroupService
+// .GroupDetails (groups), read off the main thread when a chat opens, and
+// follows EventBlockChanged and EventGroupUpdate. A failed or missing
+// lookup leaves the composer enabled (the server still refuses).
+
+const (
+	sendLockID      = "send-lock"
+	sendLockExtKey  = "m3.sendlock"
+	sendLockTimeout = 15 * time.Second
+)
+
+// sendLockReason is why the open chat cannot take messages.
+type sendLockReason int
+
+const (
+	lockNone       sendLockReason = iota
+	lockBlocked                   // a direct chat with a contact we blocked
+	lockLeft                      // a group we are no longer a member of
+	lockAdminsOnly                // an announcement group and we are not an admin
+)
+
+// groupLockReason is the send lock of a group with metadata info.
+func groupLockReason(info model.GroupInfo) sendLockReason {
+	switch {
+	case !info.SelfIsMember:
+		return lockLeft
+	case info.Announce && !info.SelfIsAdmin:
+		return lockAdminsOnly
+	}
+	return lockNone
+}
+
+// sendLockText is the explanation shown above the disabled composer.
+func sendLockText(r sendLockReason) string {
+	switch r {
+	case lockBlocked:
+		return i18n.T("You blocked this contact. Unblock them to send a message.")
+	case lockLeft:
+		return i18n.T("You can't send messages to this group because you're no longer a member.")
+	case lockAdminsOnly:
+		return i18n.T("Only admins can send messages.")
+	}
+	return ""
+}
+
+func init() { registerSendLock() }
+
+func registerSendLock() {
+	registerComposerAccessory(ComposerAccessorySpec{ID: sendLockID, Slot: ComposerAbove, Order: -100, New: newSendLock})
+	registerEventHandler(model.EventBlockChanged, sendLockID, func(h *Host, ev model.Event) {
+		if l := sendLockOf(h); l != nil && ev.JID != "" && ev.JID == l.chat.ID && l.chat.Kind != model.ChatGroup {
+			l.seq++ // a lookup still running is older than this
+			r := lockNone
+			if ev.Enabled {
+				r = lockBlocked
+			}
+			l.apply(r)
+		}
+	})
+	registerEventHandler(model.EventGroupUpdate, sendLockID, func(h *Host, ev model.Event) {
+		l := sendLockOf(h)
+		if l == nil || ev.ChatID == "" || ev.ChatID != l.chat.ID {
+			return
+		}
+		if ev.Group != nil {
+			l.seq++
+			l.apply(groupLockReason(*ev.Group))
+			return
+		}
+		l.check() // membership changed without metadata: ask again
+	})
+}
+
+// sendLock is the accessory: the explanation line above the input row.
+type sendLock struct {
+	h     *Host
+	label *gtk.Label
+	chat  model.Chat
+	shown sendLockReason
+	seq   int // lookups started; a result applies only if still the newest
+}
+
+func newSendLock(h *Host) ComposerAccessory {
+	l := &sendLock{h: h, label: gtk.NewLabel("")}
+	l.label.AddCSSClass("send-lock")
+	l.label.SetWrap(true)
+	l.label.SetJustify(gtk.JustifyCenter)
+	l.label.SetHAlign(gtk.AlignFill)
+	l.label.SetVisible(false)
+	h.Ext(sendLockExtKey, func() any { return l })
+	return l
+}
+
+// sendLockOf is the Host's send lock (nil without a chat view).
+func sendLockOf(h *Host) *sendLock {
+	l, _ := h.Ext(sendLockExtKey, nil).(*sendLock)
+	return l
+}
+
+func (l *sendLock) Root() gtk.Widgetter { return l.label }
+
+// SetChat resets the lock for the newly opened chat and starts its lookup.
+func (l *sendLock) SetChat(chat model.Chat) {
+	l.chat = chat
+	l.seq++
+	l.apply(lockNone)
+	if chat.ID != "" {
+		l.check()
+	}
+}
+
+// apply shows reason (lockNone: the composer works again).
+func (l *sendLock) apply(r sendLockReason) {
+	l.shown = r
+	text := sendLockText(r)
+	l.label.SetText(text)
+	l.label.SetVisible(text != "")
+	l.h.setComposerLocked(r != lockNone)
+}
+
+// check reads the open chat's state off the main thread.
+func (l *sendLock) check() {
+	chat := l.chat
+	var lookup func(ctx context.Context) (sendLockReason, error)
+	switch chat.Kind {
+	case model.ChatGroup:
+		gs, ok := l.h.Backend().(model.GroupService)
+		if !ok || chat.IsParent {
+			return // a community's parent group is never written to directly
+		}
+		lookup = func(ctx context.Context) (sendLockReason, error) {
+			info, err := gs.GroupDetails(ctx, chat.ID)
+			return groupLockReason(info), err
+		}
+	case model.ChatDirect:
+		bl, ok := l.h.Backend().(model.Blocker)
+		if !ok {
+			return
+		}
+		lookup = func(ctx context.Context) (sendLockReason, error) {
+			blocked, err := bl.IsBlocked(ctx, chat.ID)
+			if blocked {
+				return lockBlocked, err
+			}
+			return lockNone, err
+		}
+	default:
+		return
+	}
+	l.seq++
+	seq, post, parent := l.seq, hostPost(l.h), ctxOf(l.h.Context())
+	go func() {
+		ctx, cancel := context.WithTimeout(parent, sendLockTimeout)
+		defer cancel()
+		r, err := lookup(ctx)
+		post(func() {
+			if seq != l.seq || chat.ID != l.chat.ID {
+				return // another chat opened, or a newer state arrived
+			}
+			if err != nil {
+				log.Printf("send lock of %s: %v", chat.ID, err)
+				return
+			}
+			l.apply(r)
+		})
+	}()
+}
