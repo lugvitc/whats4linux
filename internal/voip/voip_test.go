@@ -2,6 +2,7 @@ package voip
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"sync"
@@ -272,5 +273,144 @@ func TestIdleClearsMedia(t *testing.T) {
 	m.call = nil
 	if err := m.ensureIdle(); err != nil || m.media != nil {
 		t.Fatalf("media %v err %v", m.media, err)
+	}
+}
+
+// voipTestAnswered is a Manager whose incoming call was answered and whose
+// first microphone and speaker are open.
+func voipTestAnswered(t *testing.T, s *voipTestSeams) (*Manager, *meowcaller.Call) {
+	t.Helper()
+	m, call, _ := voipTestRinging(t)
+	if err := m.Answer(); err != nil {
+		t.Fatal(err)
+	}
+	voipTestWait(t, "audio", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.mic != nil && m.speaker != nil
+	})
+	return m, call
+}
+
+// open lists the devices not closed yet.
+func (s *voipTestSeams) open(mics bool) []*voipTestDev {
+	s.mu.Lock()
+	devs := slices.Clone(s.speakers)
+	if mics {
+		devs = slices.Clone(s.mics)
+	}
+	s.mu.Unlock()
+	var out []*voipTestDev
+	for _, d := range devs {
+		if !d.isClosed() {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func TestPicksBeforeAnswerOpenOnce(t *testing.T) {
+	s := voipTestInstall(t)
+	m, _, _ := voipTestRinging(t)
+	// The UI sends the picks made while ringing just before Answer.
+	_ = m.SetInput("mic-a")
+	_ = m.SetOutput("spk-a")
+	_ = m.SetInput("mic-b") // changed mind
+	if err := m.Answer(); err != nil {
+		t.Fatal(err)
+	}
+	voipTestWait(t, "audio", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.mic != nil && m.speaker != nil
+	})
+	time.Sleep(50 * time.Millisecond) // a late second open would show now
+	mics, spk := s.opened()
+	if !slices.Equal(mics, []string{"mic-b"}) || !slices.Equal(spk, []string{"spk-a"}) {
+		t.Fatalf("opened mics %v speakers %v, want exactly [mic-b] [spk-a]", mics, spk)
+	}
+	if s.answers != 1 {
+		t.Fatalf("answers %d", s.answers)
+	}
+}
+
+// TestConcurrentRewiresLeakNothing: picks racing after Answer leave exactly
+// one open microphone and one open speaker, the last picked ones.
+func TestConcurrentRewiresLeakNothing(t *testing.T) {
+	s := voipTestInstall(t)
+	slow := func(open func(string) (*voipTestDev, error)) func(string) (*voipTestDev, error) {
+		return func(id string) (*voipTestDev, error) {
+			d, err := open(id)
+			time.Sleep(time.Millisecond) // widen the race window
+			return d, err
+		}
+	}
+	mkOpen := func(mics bool) func(string) (*voipTestDev, error) {
+		return func(id string) (*voipTestDev, error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			d := &voipTestDev{id: id}
+			if mics {
+				s.mics = append(s.mics, d)
+			} else {
+				s.speakers = append(s.speakers, d)
+			}
+			return d, nil
+		}
+	}
+	openM, openS := slow(mkOpen(true)), slow(mkOpen(false))
+	openMicFn = func(id string) (meowcaller.AudioSource, error) { return openM(id) }
+	openSpeakerFn = func(id string) (meowcaller.AudioSink, error) { return openS(id) }
+	m, _ := voipTestAnswered(t, s)
+	const n = 24
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(2)
+		go func() { defer wg.Done(); _ = m.SetInput(fmt.Sprintf("mic-%d", i)) }()
+		go func() { defer wg.Done(); _ = m.SetOutput(fmt.Sprintf("spk-%d", i)) }()
+	}
+	wg.Wait()
+	voipTestWait(t, "all rewires", func() bool {
+		mics, spk := s.opened()
+		return len(mics) == n+1 && len(spk) == n+1
+	})
+	for _, kind := range []bool{true, false} {
+		voipTestWait(t, "one device left open", func() bool { return len(s.open(kind)) == 1 })
+	}
+	time.Sleep(20 * time.Millisecond)
+	m.mu.Lock()
+	mic, spk, in, out := m.mic, m.speaker, m.inputID, m.outputID
+	m.mu.Unlock()
+	om, os := s.open(true), s.open(false)
+	if len(om) != 1 || len(os) != 1 || mic != om[0] || spk != os[0] {
+		t.Fatalf("open mics %d speakers %d; current mic %v speaker %v", len(om), len(os), mic, spk)
+	}
+	if om[0].id != in || os[0].id != out {
+		t.Fatalf("open %q %q, selected %q %q", om[0].id, os[0].id, in, out)
+	}
+}
+
+// TestEndDuringRewireClosesEverything: a call ending while a rewire opens a
+// device leaves nothing open.
+func TestEndDuringRewireClosesEverything(t *testing.T) {
+	s := voipTestInstall(t)
+	m, call := voipTestAnswered(t, s)
+	gate := make(chan struct{})
+	entered := make(chan struct{})
+	prev := openMicFn
+	openMicFn = func(id string) (meowcaller.AudioSource, error) {
+		close(entered)
+		<-gate
+		return prev(id)
+	}
+	_ = m.SetInput("mic-late")
+	<-entered
+	m.endCall(call) // the call ends while the microphone opens
+	close(gate)
+	voipTestWait(t, "nothing open", func() bool { return len(s.open(true)) == 0 && len(s.open(false)) == 0 })
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.mic != nil || m.speaker != nil || m.player != nil || m.media != nil {
+		t.Fatal("devices kept after the call ended")
 	}
 }

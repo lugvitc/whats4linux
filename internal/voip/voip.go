@@ -44,6 +44,9 @@ type Manager struct {
 	// The microphone and speaker are opened only for it: a device picked
 	// while a call still rings is stored and used when it is answered.
 	media *meowcaller.Call
+	// micMu and speakerMu serialise the rewires of each device: two picks
+	// racing would otherwise both install a device and leak one of them.
+	micMu, speakerMu sync.Mutex
 }
 
 // Seams (tests replace them): opening the audio devices and answering.
@@ -265,38 +268,45 @@ func (m *Manager) watch(call *meowcaller.Call) {
 	})
 	call.OnEnd(func(reason string) {
 		log.Printf("voip: call %s ended: %s", call.ID(), reason)
-		m.mu.Lock()
-		hist := m.history
-		var oldMic meowcaller.AudioSource
-		var oldSpeaker meowcaller.AudioSink
-		var oldPlayer *meowcaller.Player
-		if m.call == call {
-			oldPlayer = m.player
-			oldMic = m.mic
-			oldSpeaker = m.speaker
-			m.call = nil
-			m.media = nil
-			m.player = nil
-			m.mic = nil
-			m.speaker = nil
-			m.direction = ""
-			m.chatJID = ""
-		}
-		m.mu.Unlock()
-		if oldPlayer != nil {
-			oldPlayer.Stop()
-		}
-		if oldMic != nil {
-			_ = oldMic.Close()
-		}
-		if oldSpeaker != nil {
-			_ = oldSpeaker.Close()
-		}
+		hist := m.endCall(call)
 		if hist != nil {
 			hist.CallEnded(call.ID(), "ended", reason, time.Now().Unix())
 		}
 		m.notify()
 	})
+}
+
+// endCall forgets call when it is the current one and closes its audio;
+// it returns the history to record the end in.
+func (m *Manager) endCall(call *meowcaller.Call) History {
+	m.mu.Lock()
+	hist := m.history
+	var oldMic meowcaller.AudioSource
+	var oldSpeaker meowcaller.AudioSink
+	var oldPlayer *meowcaller.Player
+	if m.call == call {
+		oldPlayer = m.player
+		oldMic = m.mic
+		oldSpeaker = m.speaker
+		m.call = nil
+		m.media = nil
+		m.player = nil
+		m.mic = nil
+		m.speaker = nil
+		m.direction = ""
+		m.chatJID = ""
+	}
+	m.mu.Unlock()
+	if oldPlayer != nil {
+		oldPlayer.Stop()
+	}
+	if oldMic != nil {
+		_ = oldMic.Close()
+	}
+	if oldSpeaker != nil {
+		_ = oldSpeaker.Close()
+	}
+	return hist
 }
 
 func (m *Manager) notify() {
@@ -394,6 +404,8 @@ func (m *Manager) stillCurrent(call *meowcaller.Call) bool {
 }
 
 func (m *Manager) rewireMic(call *meowcaller.Call) error {
+	m.micMu.Lock()
+	defer m.micMu.Unlock()
 	if !m.stillCurrent(call) {
 		return nil // never open the microphone before the call is answered
 	}
@@ -405,14 +417,16 @@ func (m *Manager) rewireMic(call *meowcaller.Call) error {
 	if err != nil {
 		return fmt.Errorf("open microphone: %w", err)
 	}
-	if !m.stillCurrent(call) {
+	// Take the old microphone over under the lock: the call ending
+	// meanwhile (endCall) closes either the old one or nothing.
+	m.mu.Lock()
+	if m.call != call || m.media != call {
+		m.mu.Unlock()
 		_ = mic.Close()
 		return nil
 	}
-
-	m.mu.Lock()
-	oldMic := m.mic
-	oldPlayer := m.player
+	oldMic, oldPlayer := m.mic, m.player
+	m.mic, m.player = nil, nil
 	m.mu.Unlock()
 	if oldPlayer != nil {
 		oldPlayer.Stop()
@@ -428,14 +442,15 @@ func (m *Manager) rewireMic(call *meowcaller.Call) error {
 		_ = mic.Close()
 		return nil
 	}
-	m.mic = mic
-	m.player = player
+	m.mic, m.player = mic, player
 	m.mu.Unlock()
 	m.notify()
 	return nil
 }
 
 func (m *Manager) rewireSpeaker(call *meowcaller.Call) error {
+	m.speakerMu.Lock()
+	defer m.speakerMu.Unlock()
 	if !m.stillCurrent(call) {
 		return nil // never open the speaker before the call is answered
 	}
@@ -447,23 +462,25 @@ func (m *Manager) rewireSpeaker(call *meowcaller.Call) error {
 	if err != nil {
 		return fmt.Errorf("open speaker: %w", err)
 	}
-	if !m.stillCurrent(call) {
-		_ = speaker.Close()
-		return nil
-	}
-
-	call.Receive(speaker)
 	m.mu.Lock()
-	old := m.speaker
 	if m.call != call || m.media != call {
 		m.mu.Unlock()
 		_ = speaker.Close()
 		return nil
 	}
+	old := m.speaker
 	m.speaker = speaker
 	m.mu.Unlock()
+	call.Receive(speaker)
 	if old != nil {
 		_ = old.Close()
+	}
+	m.mu.Lock()
+	ended := m.speaker != speaker // the call ended meanwhile (endCall took it)
+	m.mu.Unlock()
+	if ended {
+		call.Receive(nil)
+		return nil
 	}
 	m.notify()
 	return nil
