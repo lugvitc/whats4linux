@@ -182,7 +182,8 @@ func TestMessageInfoDirect(t *testing.T) {
 	}
 }
 
-// Broadcast lists: the recipients that have receipts.
+// Broadcast lists: the receipts hook stores none (empty in practice); rows
+// that exist are listed.
 func TestMessageInfoBroadcast(t *testing.T) {
 	b, _ := newTestBackend(t)
 	const bc = "1234@broadcast"

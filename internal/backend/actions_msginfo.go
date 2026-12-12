@@ -25,8 +25,10 @@ import (
 // with its receipt (none → StatusSent), plus recipients that have receipts
 // but left the group. Direct chats: exactly one entry, the peer (D3); a
 // message whose ticks predate per-recipient receipts shows its own status
-// without times. Other chats (broadcast lists): the recipients with
-// receipts. Recipients are sorted by status (most advanced first), then
+// without times. Broadcast lists: their receipts are not stored (the
+// receipts hook leaves them to the built-in path), so Recipients is empty.
+// Receipt rows stored under a member's LID before the mapping was known
+// are folded into the member (the roster's participant list). Recipients are sorted by status (most advanced first), then
 // newest receipt time, then name, then JID. Network I/O (roster); never
 // call it on the GTK main thread.
 func (b *Backend) MessageInfoOf(ctx context.Context, chatID, messageID string) (model.MessageInfo, error) {
@@ -69,21 +71,20 @@ func (b *Backend) MessageInfoOf(ctx context.Context, chatID, messageID string) (
 		info.Recipients = []model.RecipientStatus{b.peerStatus(chat, m, rs, names)}
 	case model.ChatGroup:
 		if hasSnapshot(rs, b.selfJIDs()) {
-			if r, ok := b.cachedRoster(chat); ok {
-				for _, mb := range r.Members {
-					if mb.Name != "" {
-						names[mb.JID] = mb.Name
-					}
+			r, _ := b.cachedRoster(chat)
+			for _, mb := range r.Members {
+				if mb.Name != "" {
+					names[mb.JID] = mb.Name
 				}
 			}
-			info.Recipients = b.groupRecipients(nil, rs, names)
+			info.Recipients = b.groupRecipients(nil, foldRows(rs, lidToPN(r)), names)
 			break
 		}
-		members, err := b.infoMembers(ctx, chat)
+		r, err := b.infoRoster(ctx, chat)
 		if err != nil {
 			return model.MessageInfo{}, err
 		}
-		info.Recipients = b.groupRecipients(members, rs, names)
+		info.Recipients = b.groupRecipients(r.Members, foldRows(rs, lidToPN(r)), names)
 	default:
 		info.Recipients = b.groupRecipients(nil, rs, names)
 	}
@@ -91,22 +92,20 @@ func (b *Backend) MessageInfoOf(ctx context.Context, chatID, messageID string) (
 	return info, nil
 }
 
-// infoMembers returns group chat's members for message info: a roster at
-// most rosterMaxAge old, else (fetch failed) the cached one, else nil.
+// infoRoster returns group chat's roster for message info: one at most
+// rosterMaxAge old, else (fetch failed) the cached one, else none (zero).
 // Only ctx ending is an error.
-func (b *Backend) infoMembers(ctx context.Context, chat string) ([]model.Member, error) {
+func (b *Backend) infoRoster(ctx context.Context, chat string) (groupRoster, error) {
 	r, err := b.roster(ctx, chat, rosterMaxAge)
 	if err == nil {
-		return r.Members, nil
+		return r, nil
 	}
 	if cerr := ctx.Err(); cerr != nil {
-		return nil, cerr
+		return groupRoster{}, cerr
 	}
 	b.log.Debugf("message info roster %s: %v", chat, err)
-	if r, ok := b.cachedRoster(chat); ok {
-		return r.Members, nil
-	}
-	return nil, nil
+	r, _ = b.cachedRoster(chat)
+	return r, nil
 }
 
 // withReceipt sets out's times from receipt r and its status from them.

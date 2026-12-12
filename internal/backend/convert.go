@@ -522,8 +522,12 @@ func receiptStatus(t types.ReceiptType) (model.MessageStatus, bool) {
 	return 0, false
 }
 
-// receiptStatusIn caps a receipt's status by chat kind: in groups a single
-// member's read/played receipt advances our message only to Delivered.
+// receiptStatusIn caps a receipt's status by chat kind for the built-in
+// fallback path (handleReceipt): outside direct chats a single read/played
+// receipt proves only delivery. Since M3 the receipts hook
+// (actions_receipts.go) owns delivered/read/played receipts of direct chats
+// and groups, so this path only sees server errors (StatusFailed, passed
+// through), broadcast-list receipts and group receipts without a sender.
 func receiptStatusIn(kind model.ChatKind, st model.MessageStatus) model.MessageStatus {
 	if kind != model.ChatDirect && (st == model.StatusRead || st == model.StatusPlayed) {
 		return model.StatusDelivered
