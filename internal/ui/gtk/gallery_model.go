@@ -127,16 +127,17 @@ type galleryGridRow struct {
 // key identifies the row's content (list rebinding keeps unchanged
 // rows); rev counts in-place changes of a message. Keys go through a
 // GtkStringList (C strings), so the separators are control characters
-// other than NUL.
+// other than NUL, and IDs and labels are escaped (galleryKeyEscape) so no
+// two different rows share a key.
 func (r galleryGridRow) key(rev map[string]int) string {
 	if r.Header != "" {
-		return "h\x1f" + strings.ReplaceAll(r.Header, "\x00", "")
+		return "h\x1f" + galleryKeyEscape(r.Header)
 	}
 	var b strings.Builder
 	b.WriteString("r")
 	for _, m := range r.Items {
 		b.WriteByte(0x1f)
-		b.WriteString(strings.ReplaceAll(m.ID, "\x00", ""))
+		b.WriteString(galleryKeyEscape(m.ID))
 		if n := rev[m.ID]; n > 0 {
 			b.WriteByte(0x1e)
 			b.WriteString(strconv.Itoa(n))
@@ -144,6 +145,14 @@ func (r galleryGridRow) key(rev map[string]int) string {
 	}
 	return b.String()
 }
+
+// galleryKeyEscaper makes a key field free of the separators and NUL. It
+// replaces in one pass and escapes the escape character too, so the
+// encoding is injective.
+var galleryKeyEscaper = strings.NewReplacer(`\`, `\\`, "\x00", `\0`, "\x1e", `\r`, "\x1f", `\u`)
+
+// galleryKeyEscape escapes one key field.
+func galleryKeyEscape(s string) string { return galleryKeyEscaper.Replace(s) }
 
 // galleryDiff is the splice turning the shown keys old into next: equal
 // keys at both ends are kept, everything between is replaced.

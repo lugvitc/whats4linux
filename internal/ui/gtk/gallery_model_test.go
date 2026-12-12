@@ -117,6 +117,38 @@ func TestGalleryRowKeyAndDiff(t *testing.T) {
 	if h.key(map[string]int{"a": 1}) != h.key(nil) || h.key(nil) == (galleryGridRow{Header: "June"}).key(nil) {
 		t.Fatal("header keys")
 	}
+	// IDs holding separators, NUL or the escape character never alias
+	// another row's key.
+	rowOf := func(ids ...string) galleryGridRow {
+		var ms []model.Message
+		for _, id := range ids {
+			ms = append(ms, model.Message{ID: id})
+		}
+		return galleryGridRow{Items: ms}
+	}
+	pairs := []struct {
+		a, b galleryGridRow
+		ra   map[string]int
+	}{
+		{rowOf("a\x1fb"), rowOf("a", "b"), nil},
+		{rowOf("x\x1e1"), rowOf("x"), map[string]int{"x": 1}},
+		{rowOf("\\u"), rowOf("\x1f"), nil},
+		{rowOf("a\x00"), rowOf("a"), nil},
+		{rowOf("\\0"), rowOf("\x00"), nil},
+		{galleryGridRow{Header: "May\x1fr"}, galleryGridRow{Header: "May"}, nil},
+	}
+	for i, pr := range pairs {
+		ka, kb := pr.a.key(pr.ra), pr.b.key(pr.ra)
+		if pr.ra != nil {
+			ka = pr.a.key(nil)
+		}
+		if ka == kb {
+			t.Errorf("pair %d: keys alias: %q", i, ka)
+		}
+	}
+	if galleryKeyEscape("a\\b\x00c\x1ed\x1fe") != `a\\b\0c\rd\ue` {
+		t.Errorf("escape %q", galleryKeyEscape("a\\b\x00c\x1ed\x1fe"))
+	}
 	// Keys survive C strings (GtkStringList): no NUL bytes.
 	for _, k := range []string{r.key(map[string]int{"a": 2}), h.key(nil), galleryGridRow{Items: []model.Message{{ID: "x\x00y"}}}.key(nil)} {
 		if strings.ContainsRune(k, 0) {

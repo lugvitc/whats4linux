@@ -352,13 +352,15 @@ type galleryTabView struct {
 	scroll  *gtk.ScrolledWindow
 	list    *gtk.ListView
 	store   *gtk.StringList
-	keys    []string                  // the store's keys
-	byKey   map[string]galleryGridRow // row of each key
-	rev     map[string]int            // in-place changes per message
-	month   int                       // galleryMonthKey of the layout
-	cells   map[uintptr]*galleryCell  // set-up list items
-	created int                       // cells built (tests: virtualisation)
-	rowFor  map[string]*galleryRow    // bound link/document rows by message ID
+	keys    []string                            // the store's keys
+	byKey   map[string]galleryGridRow           // row of each key
+	rev     map[string]int                      // in-place changes per message
+	month   int                                 // galleryMonthKey of the layout
+	cells   map[uintptr]*galleryCell            // set-up list items
+	created int                                 // cells built (tests: virtualisation)
+	missing int                                 // binds without a row (tests)
+	geom    func() (value, upper, size float64) // nil: the adjustment (tests replace it)
+	rowFor  map[string]*galleryRow              // bound link/document rows by message ID
 
 	footer      *gtk.Box
 	moreSpinner *gtk.Spinner
@@ -470,14 +472,24 @@ func (v *galleryTabView) maybeMore() {
 	if v.p.closed || !v.shown || !v.pager.started || v.pager.done || v.pager.loading || v.moreError.Visible() {
 		return
 	}
-	adj := v.scroll.VAdjustment()
-	upper, size := adj.Upper(), adj.PageSize()
+	value, upper, size := v.viewport()
 	if upper <= 0 || size <= 0 {
-		return
+		return // not laid out yet: the adjustment's "changed" calls back
 	}
-	if adj.Value()+size >= galleryScrollThreshold*upper {
+	if value+size >= galleryScrollThreshold*upper {
 		v.load()
 	}
+}
+
+// viewport is the list's scroll position, content height and view
+// height (geom stands in for the layout in tests: the list view owns its
+// adjustment and resets it while it has no allocation).
+func (v *galleryTabView) viewport() (value, upper, size float64) {
+	if v.geom != nil {
+		return v.geom()
+	}
+	adj := v.scroll.VAdjustment()
+	return adj.Value(), adj.Upper(), adj.PageSize()
 }
 
 // load requests the next page off the main thread.
@@ -633,6 +645,12 @@ func (v *galleryTabView) bindCell(obj *coreglib.Object) {
 	}
 	r, ok := v.byKey[so.String()]
 	if !ok {
+		// The model and the rows disagree (cannot happen while relayout
+		// owns both): hide the cell instead of showing stale content.
+		log.Printf("gallery %s tab %d: no row for list key %q", v.p.chat.ID, v.kind, so.String())
+		c.unbindItems()
+		c.root.SetVisible(false)
+		v.missing++
 		return
 	}
 	c.bind(r)
@@ -648,6 +666,7 @@ func (v *galleryTabView) unbindCell(obj *coreglib.Object) {
 func (c *galleryCell) bind(r galleryGridRow) {
 	v := c.v
 	h, chatID := v.p.h, v.p.chat.ID
+	c.root.SetVisible(true)
 	c.header.SetVisible(r.Header != "")
 	c.line.SetVisible(r.Header == "")
 	if r.Header != "" {
