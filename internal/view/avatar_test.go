@@ -44,16 +44,28 @@ func TestAvatarColor(t *testing.T) {
 
 func TestInitials(t *testing.T) {
 	cases := map[string]string{
-		"Alice Bob":       "AB",
-		"alice":           "A",
-		"  ":              "?",
-		"":                "?",
-		"😀 Party":         "😀P",
-		"Ünal Çelik":      "ÜÇ",
-		"Ⱥlpha":           "Ⱥ",
-		"ünal  çelik xyz": "ÜÇ",
-		"  bob   ":        "B",
-		"a\tb":            "AB",
+		"Alice Bob":                "AB",
+		"alice":                    "A",
+		"  ":                       "?",
+		"":                         "?",
+		"😀 Party":                  "P",
+		"Ravi (Driver)":            "RD",
+		"(Ravi)":                   "R",
+		"Rahul (Accountant) Kumar": "RA",
+		"123 Main St":              "MS",
+		"+91 98450 12345":          "9",
+		"😀":                        "😀",
+		"😀 🎉":                      "😀",
+		"((( )))":                  "?",
+		"- -":                      "?",
+		"\xff\xfe":                 "?",
+		"日本 語":                     "日語",
+		"o'Neil":                   "O",
+		"Ünal Çelik":               "ÜÇ",
+		"Ⱥlpha":                    "Ⱥ",
+		"ünal  çelik xyz":          "ÜÇ",
+		"  bob   ":                 "B",
+		"a\tb":                     "AB",
 	}
 	for in, want := range cases {
 		if got := Initials(in); got != want {

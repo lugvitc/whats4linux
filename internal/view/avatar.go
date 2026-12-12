@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // Palettes copied verbatim from frontend/src/lib/utils.ts.
@@ -43,19 +44,35 @@ func AvatarColor(id string, dark bool) string {
 	return avatarLight[colorIndex(id, len(avatarLight))]
 }
 
-// Initials returns the upper-cased first rune of the first two words of name,
-// or "?" when name has no words.
+// Initials returns the upper-cased first letter of the first two words of
+// name that contain a letter; punctuation, digits and symbols are skipped
+// ("Ravi (Driver)" → "RD"). A name without letters falls back to its first
+// digit or symbol (an emoji-only name keeps its emoji, a phone number its
+// first digit), else "?". Invalid UTF-8 never yields an initial.
 func Initials(name string) string {
 	var sb strings.Builder
-	for i, w := range strings.Fields(name) {
-		if i == 2 {
+	n := 0
+	fallback := rune(-1)
+	for _, w := range strings.Fields(name) {
+		if n == 2 {
 			break
 		}
-		r := []rune(w)[0]
-		sb.WriteRune(unicode.ToUpper(r))
+		for _, r := range w {
+			if unicode.IsLetter(r) {
+				sb.WriteRune(unicode.ToUpper(r))
+				n++
+				break
+			}
+			if fallback < 0 && r != utf8.RuneError && (unicode.IsDigit(r) || unicode.Is(unicode.So, r)) {
+				fallback = r
+			}
+		}
 	}
-	if sb.Len() == 0 {
-		return "?"
+	switch {
+	case n > 0:
+		return sb.String()
+	case fallback >= 0:
+		return string(fallback)
 	}
-	return sb.String()
+	return "?"
 }

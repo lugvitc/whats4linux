@@ -9,6 +9,7 @@ package gtkui
 // #cgo pkg-config: gtk4
 // #include <gtk/gtk.h>
 // #include <stdint.h>
+// #include <stdlib.h>
 //
 // static void w4l_poll_a11y_label(uintptr_t w, const char *label) {
 // 	gtk_accessible_update_property(GTK_ACCESSIBLE((gpointer)w), GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
