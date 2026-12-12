@@ -34,8 +34,11 @@ func stepSettle(name string, d time.Duration) uiStep {
 }
 
 // stepIdleCPU measures main-thread CPU over window while the UI idles
-// (the step runner's 20 ms poll included) and fails above limit.
-func stepIdleCPU(name string, window, limit time.Duration, got *time.Duration) uiStep {
+// (the step runner's 20 ms poll included) and fails when it exceeds the
+// baseline *base (measured the same way before; nil = 0) by more than
+// limit: earlier display tests of the same process may leave their own
+// windows' work running, which is not this test's.
+func stepIdleCPU(name string, window, limit time.Duration, base, got *time.Duration) uiStep {
 	var start time.Time
 	var cpu0 time.Duration
 	return uiStep{"idle " + name, func(*ui) bool {
@@ -47,8 +50,12 @@ func stepIdleCPU(name string, window, limit time.Duration, got *time.Duration) u
 			return false
 		}
 		*got = threadCPU() - cpu0
-		if *got > limit {
-			failf("idle CPU %s: %v over %v (limit %v)", name, *got, window, limit)
+		b := time.Duration(0)
+		if base != nil {
+			b = *base
+		}
+		if *got-b > limit {
+			failf("idle CPU %s: %v over %v (baseline %v, limit %v above it)", name, *got, window, b, limit)
 		}
 		return true
 	}}
@@ -65,22 +72,25 @@ func TestM5IdleCPU(t *testing.T) {
 	fb := newM5(t)
 	const window = 3 * time.Second
 	const limit = 3 * 300 * time.Millisecond / 5
-	var open, closed, status time.Duration
+	var base, open, closed, status time.Duration
 	runUISteps(t, fb, Options{}, steps(
 		patient(stepLoaded, 3),
+		stepSettle("loaded", 1500*time.Millisecond),
+		stepIdleCPU("baseline", window, time.Hour, nil, &base),
 		stepInfo(fake.M5GroupID),
 		stepSettle("panel", 1500*time.Millisecond),
-		stepIdleCPU("info panel open", window, limit, &open),
+		stepIdleCPU("info panel open", window, limit, &base, &open),
 		uiStep{"close panel", func(u *ui) bool { u.c.Host().CloseSidePanel(""); return u.c.Host().SidePanelID() == "" }},
 		stepSettle("closed", time.Second),
-		stepIdleCPU("info panel closed", window, limit, &closed),
+		stepIdleCPU("info panel closed", window, limit, &base, &closed),
 		uiStep{"status tab", func(u *ui) bool {
 			u.sidebar.ShowTab(statusTabID)
 			tab := statusTabIn(u)
 			return tab != nil && tab.loaded && !tab.loading
 		}},
 		stepSettle("status", 1500*time.Millisecond),
-		stepIdleCPU("status tab", window, limit, &status),
+		stepIdleCPU("status tab", window, limit, &base, &status),
 	)...)
-	t.Logf("main-thread CPU over %v: info open %v, closed %v, status tab %v (limit %v)", window, open, closed, status, limit)
+	t.Logf("main-thread CPU over %v: baseline %v, info open %v, closed %v, status tab %v (limit %v above the baseline)",
+		window, base, open, closed, status, limit)
 }
