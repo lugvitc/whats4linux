@@ -77,6 +77,13 @@ func (a *Avatar) Update(id, name string) {
 	a.load(a.gen, false)
 }
 
+// UpdateName changes the name behind the initials without touching the
+// picture shown or loading.
+func (a *Avatar) UpdateName(name string) {
+	a.name = name
+	a.initials.QueueDraw()
+}
+
 // Reload fetches the picture of the same contact again (it changed): the
 // current image stays until the new one is decoded, so there is no flash
 // of initials; a removed picture falls back to the initials.

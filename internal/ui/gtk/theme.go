@@ -72,16 +72,10 @@ type theme struct {
 	// notify follows gtk-interface-color-scheme on the process-wide
 	// GtkSettings (GTK >= 4.20); 0 when not connected.
 	notify glib.SignalHandle
-	// desktop is the desktop's own scheme while an explicit Light/Dark
-	// choice overrides gtk-interface-color-scheme (overridden): reading the
-	// property then would return our own value, so "System" could not
-	// resume following the desktop. written is the value we put there: GTK
-	// may deliver the notification of our own write after the write
-	// returned, so the notify handler ignores a property equal to it (a
-	// desktop change to exactly that value needs no reaction either).
-	desktop    int
+	// overridden: an explicit Light/Dark choice wrote the property, which GTK
+	// marks as an application setting: the desktop's changes are ignored
+	// until ResetProperty hands it back (System).
 	overridden bool
-	written    int
 }
 
 // newTheme applies mode to window. On GTK < 4.20, which does not follow the
@@ -103,12 +97,7 @@ func newTheme(mode string, window classTarget, post func(func())) *theme {
 	}
 	if t.hasScheme {
 		t.notify = t.settings.NotifyProperty(propColorScheme, func() {
-			if t.overridden { // the desktop may have changed under our override
-				if v := t.readScheme(); v != t.written {
-					t.desktop = v
-					t.apply() // re-assert the choice
-				}
-			} else if t.mode == "system" {
+			if t.mode == "system" && !t.overridden {
 				t.apply()
 			}
 		})
@@ -153,9 +142,6 @@ func (t *theme) systemScheme() int {
 	if !t.hasScheme {
 		return t.fallbackScheme
 	}
-	if t.overridden {
-		return t.desktop
-	}
 	return t.readScheme()
 }
 
@@ -195,6 +181,12 @@ func (t *theme) toggle() {
 }
 
 func (t *theme) apply() {
+	if t.settings != nil && t.hasScheme && t.mode == "system" && t.overridden {
+		// Back to System: let the property follow the session value again,
+		// then read what it is now.
+		t.overridden = false
+		t.settings.ResetProperty(propColorScheme)
+	}
 	was := t.dark
 	t.dark = resolveDark(t.mode, t.systemScheme())
 	if t.dark != was && t.onChange != nil {
@@ -216,23 +208,12 @@ func (t *theme) apply() {
 		t.override(schemeDark)
 	case t.mode == "light":
 		t.override(schemeLight)
-	case t.overridden: // back to System: restore the desktop's value
-		t.overridden = false
-		t.writeScheme(t.desktop)
 	}
 }
 
-// override writes an explicit scheme, remembering the desktop's first.
+// override writes an explicit scheme (an application-level setting).
 func (t *theme) override(scheme int) {
-	if !t.overridden {
-		t.desktop = t.readScheme()
-		t.overridden = true
-	}
-	t.writeScheme(scheme)
-}
-
-func (t *theme) writeScheme(scheme int) {
-	t.written = scheme
+	t.overridden = true
 	setEnumProperty(t.settings, propColorScheme, scheme)
 }
 

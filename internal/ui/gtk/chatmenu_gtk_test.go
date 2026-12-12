@@ -440,11 +440,11 @@ func TestSidebarRefreshAvatar(t *testing.T) {
 		t.Fatal("row avatar not reloaded (or the wrong one)")
 	}
 	s.RefreshAvatar("me@s.whatsapp.net")
+	q.runOne(t) // the self profile fetch posts back and reloads the picture
+	q.runOne(t)
 	if s.self.gen == selfGen || s.self.name != "Aarav Mehta" {
 		t.Fatal("self avatar not reloaded")
 	}
-	q.runOne(t) // the self profile fetch (and the avatar reload) post back
-	q.runOne(t)
 	gen = r.avatar.gen
 	s.RefreshAvatar("")
 	s.RefreshAvatar("nobody@s.whatsapp.net")

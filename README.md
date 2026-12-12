@@ -88,7 +88,7 @@ Prerequisites:
 - Go and `pkg-config`;
 - the GTK 4 development files, **GTK 4.22 or newer** (`gtk4`; Debian/Ubuntu
   `libgtk-4-dev`, Fedora `gtk4-devel`, Arch `gtk4`) for the app. Distributions
-  that ship GTK 4.22: Arch, Fedora 43+, Ubuntu 26.04+. Ubuntu 24.04 and
+  that ship GTK 4.22: Arch, Fedora 44+, Ubuntu 26.04+. Ubuntu 24.04 and
   Debian 13 are no longer supported (their GTK is too old);
 - the GTK 3 and Ayatana AppIndicator development files for the tray helper
   (`whats4linux_tray`): Debian/Ubuntu `libgtk-3-dev libayatana-appindicator3-dev`,

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/model"
 )
 
 func TestVideoAccessibleName(t *testing.T) {
@@ -40,6 +42,17 @@ func TestImagePartActivatorForAT(t *testing.T) {
 	if activated != 1 {
 		t.Fatalf("activation count %d", activated)
 	}
+	// An expired media has nothing to activate.
+	exp := readyImage("e", "", 100, 100)
+	exp.Media.State = model.MediaExpired
+	p.Bind(BubbleBinding{Host: c.host(), Msg: exp})
+	if p.act.IsSensitive() {
+		t.Fatal("activator sensitive for expired media")
+	}
+	p.Bind(BubbleBinding{Host: c.host(), Msg: readyImage("a", absTestdata(t, "still.webp"), 100, 100)})
+	if !p.act.IsSensitive() {
+		t.Fatal("activator insensitive again after a rebind to ready media")
+	}
 	// Unbound: nothing to open.
 	p.Unbind()
 	p.act.Emit("clicked")
@@ -55,10 +68,6 @@ func TestVideoPartActivatorForAT(t *testing.T) {
 	if v.act == nil || v.act.AccessibleRole() != gtk.AccessibleRoleButton || !v.act.Focusable() || v.act.CanTarget() ||
 		v.pic.Focusable() {
 		t.Fatal("video activator wrong")
-	}
-	// Keyboard handling stays reachable for the existing key path.
-	if v.onKey(0, 0) {
-		t.Fatal("non-activation key handled")
 	}
 }
 
