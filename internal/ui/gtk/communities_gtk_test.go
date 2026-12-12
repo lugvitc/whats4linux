@@ -323,7 +323,7 @@ func TestCommunityHome(t *testing.T) {
 			home := homeOpened
 			expectLabels("home", home.root, "Green Valley Residents", "3 members",
 				"Official community of Green Valley Apartments, Phase 2.",
-				"ANNOUNCEMENTS", "Only admins can send messages", "GROUPS · 3",
+				"Announcements", "Only admins can send messages", "Groups · 3",
 				"Green Valley · Parents", "Green Valley · Gardening 🌱", "Green Valley · Marketplace")
 			if hasLabel(home.root, "Loading groups…") || home.ann == nil || len(home.groups) != 3 || home.emptyText != nil {
 				failf("home rows: ann=%v groups=%d", home.ann != nil, len(home.groups))
@@ -402,6 +402,7 @@ func TestCommunityHomeStates(t *testing.T) {
 		"c2@g.us": {JID: "c2@g.us"},
 	}}
 	var home *communityHome
+	var infos int
 	open := func(i int) uiStep {
 		return uiStep{fmt.Sprint("open ", i), func(u *ui) bool {
 			tab := commTab(u)
@@ -423,12 +424,20 @@ func TestCommunityHomeStates(t *testing.T) {
 		}},
 		open(0), loaded,
 		uiStep{"only announcement", func(u *ui) bool {
-			expectLabels("ann", home.root, "Only Ann", "1 member", "ANNOUNCEMENTS", "Announcements", "GROUPS", "No other groups linked.")
+			expectLabels("ann", home.root, "Only Ann", "1 member", "Announcements", "Groups", "No other groups linked.")
+			if !commTab(u).order[0].box.HasCSSClass("selected") {
+				failf("first community not highlighted")
+			}
 			return true
 		}},
 		open(1), loaded,
 		uiStep{"nothing", func(u *ui) bool {
-			expectLabels("nothing", home.root, "Community", "Community · Groups", "GROUPS", "No groups in this community yet.")
+			expectLabels("nothing", home.root, "Community", "Community · Groups", "Groups", "No groups in this community yet.")
+			// Opening a second community while one is open moves the highlight.
+			tab := commTab(u)
+			if tab.selected != "c2@g.us" || !tab.order[1].box.HasCSSClass("selected") || tab.order[0].box.HasCSSClass("selected") {
+				failf("highlight after opening a second community: %q", tab.selected)
+			}
 			if home.topMembers.Visible() || home.ann != nil {
 				failf("members shown")
 			}
@@ -436,8 +445,22 @@ func TestCommunityHomeStates(t *testing.T) {
 		}},
 		open(2), loaded,
 		uiStep{"error", func(u *ui) bool {
-			if !home.failed || !hasLabel(home.root, "Could not load community details") || home.sections.Visible() {
-				failf("no error")
+			if !home.failed || !hasLabel(home.root, "Could not load community details") || home.sections.Visible() || !home.retry.Visible() {
+				failf("no error with Retry")
+			}
+			infos = p.get(func(p *commProbe) int { return p.infoCalls })
+			home.retry.Emit("clicked")
+			if home.retry.Visible() || !home.loading {
+				failf("Retry did not reload")
+			}
+			return true
+		}},
+		uiStep{"retried", func(u *ui) bool {
+			return !home.loading && p.get(func(p *commProbe) int { return p.infoCalls }) == infos+1
+		}},
+		uiStep{"retry failed", func(u *ui) bool {
+			if !home.failed || !home.retry.Visible() {
+				failf("Retry failure not shown")
 			}
 			// A live update of a failed home retries and fails again.
 			home.load(true)
@@ -712,6 +735,39 @@ func TestCommunityAvatarsBounded(t *testing.T) {
 				failf("hidden tab loaded avatars")
 			}
 			return true
+		}},
+	)...)
+}
+
+func TestCommunityPicturesReloadOnShow(t *testing.T) {
+	setupCommunities(t)
+	cs := []model.Community{{JID: "c1@g.us", Name: "One"}, {JID: "c2@g.us", Name: "Two"}}
+	p := &commProbe{Backend: newM5(t), results: []commResult{{cs: cs}}, avOnly: map[string]bool{"c1@g.us": true, "c2@g.us": true}}
+	calls := func() int { return p.get(func(p *commProbe) int { return p.avCalls }) }
+	runUISteps(t, p, Options{}, steps(
+		patient(stepLoaded, 3),
+		stepTab(communitiesTabID),
+		stepCommState(tabStateList),
+		uiStep{"first load", func(u *ui) bool { return calls() == 2 }},
+		stepTab(tabChats),
+		uiStep{"picture changes while hidden", func(u *ui) bool {
+			img := writePNG(t, 4, 4, func(x, y int) color.Color { return color.RGBA{200, 0, 0, 255} })
+			p.mu.Lock()
+			p.avPath = img
+			p.mu.Unlock()
+			// The tab is hidden: the event is not acted on.
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventPictureUpdate, JID: "c1@g.us"})
+			return true
+		}},
+		stepTab(communitiesTabID),
+		stepCommState(tabStateList),
+		uiStep{"reloaded", func(u *ui) bool {
+			for _, r := range commTab(u).order {
+				if !r.avatar.hasPicture() {
+					return false
+				}
+			}
+			return calls() == 4
 		}},
 	)...)
 }

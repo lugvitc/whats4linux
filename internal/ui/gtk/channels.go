@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // The Channels sidebar tab (React ChatScreen.tsx with view "channels":
@@ -35,6 +37,16 @@ func registerChannels() {
 	registerEventHandler(model.EventNewMessage, "channels", func(h *Host, ev model.Event) {
 		if t := channelTabs[h]; t != nil && ev.Message != nil {
 			t.newMessage(*ev.Message)
+		}
+	})
+	registerEventHandler(model.EventPictureUpdate, "channels", func(h *Host, ev model.Event) {
+		if t := channelTabs[h]; t != nil {
+			t.pictureUpdated(ev.JID)
+		}
+	})
+	registerEventHandler(model.EventChatMuted, "channels", func(h *Host, ev model.Event) {
+		if t := channelTabs[h]; t != nil {
+			t.muted(ev.ChatID, ev.Muted)
 		}
 	})
 	registerEventHandler(model.EventChatListRefresh, "channels", func(h *Host, _ model.Event) {
@@ -74,7 +86,8 @@ type channelsTab struct {
 	list    *gtk.ListBox
 	empty   *gtk.Label
 	refresh *gtk.Button
-	avatars *Context // ≤ maxAvatarWorkers avatar loads
+	avatars *Context           // ≤ maxAvatarWorkers avatar loads, while shown
+	avStop  context.CancelFunc // ends avatars' loads (Hidden)
 
 	all     []model.Chat
 	shownCs []model.Chat // rows in order
@@ -92,7 +105,6 @@ type channelsTab struct {
 
 func newChannelsTab(h *Host) SidebarTab {
 	t := &channelsTab{h: h}
-	t.avatars = limitedAvatarContext(h.Context(), ctxOf(h.Context()))
 	t.build()
 	channelTabs[h] = t
 	return t
@@ -131,17 +143,35 @@ func (t *channelsTab) build() {
 
 func (t *channelsTab) Root() gtk.Widgetter { return t.root }
 
-// Shown reloads the list (React fetches GetChannelList on every switch).
+// Shown reloads the list (React fetches GetChannelList on every switch);
+// the rows' avatars load in a context that lives until Hidden.
 func (t *channelsTab) Shown() {
 	t.shown = true
+	ctx, stop := context.WithCancel(ctxOf(t.h.Context()))
+	t.avatars, t.avStop = limitedAvatarContext(t.h.Context(), ctx), stop
 	t.load()
 }
 
-// Hidden cancels a load and a pending reload.
+// Hidden cancels a load, a pending reload and the avatar loads, and drops
+// the rows (they are rebuilt with the next Shown's avatar context).
 func (t *channelsTab) Hidden() {
 	t.shown = false
 	t.stopLoad()
 	t.stopTimer()
+	if t.avStop != nil {
+		t.avStop()
+		t.avStop = nil
+	}
+	t.dropRows()
+}
+
+// dropRows removes every row and its avatar job.
+func (t *channelsTab) dropRows() {
+	for _, r := range t.rows {
+		r.jobs.remove(r.jobID)
+	}
+	t.rows = nil
+	t.list.RemoveAll()
 }
 
 // Filter filters the list live.
@@ -226,9 +256,10 @@ func (t *channelsTab) scheduleReload() {
 	})
 }
 
-// render binds the rows to the channels matching the query.
+// render binds the rows to the channels matching the query (a hidden
+// tab only keeps the data; Shown renders it).
 func (t *channelsTab) render() {
-	if !t.loaded {
+	if !t.loaded || !t.shown {
 		return
 	}
 	t.shownCs = channelRows(t.all, t.query)
@@ -258,16 +289,22 @@ func (t *channelsTab) render() {
 	now := nowOf(t.h.Context())
 	for i, r := range t.rows {
 		if i >= len(t.shownCs) {
+			r.jobs.remove(r.jobID) // hidden by the search: no avatar load
+			r.jobID = ""
 			r.row.SetVisible(false)
 			continue
 		}
 		c := t.shownCs[i]
+		rejoin := r.jobID == "" && r.chat.avatarID == c.ID // a load may have been skipped meanwhile
 		if r.jobID != c.ID {
 			r.jobs.remove(r.jobID)
 			r.jobs.add(c.ID)
 			r.jobID = c.ID
 		}
 		r.chat.bind(c, c.ID == open, now)
+		if rejoin {
+			r.chat.avatar.Reload()
+		}
 		r.row.SetVisible(true)
 	}
 }
@@ -303,16 +340,35 @@ func (t *channelsTab) newMessage(m model.Message) {
 	t.render()
 }
 
+// pictureUpdated reloads the avatar of channel jid (its picture arrived
+// or changed; a cold AvatarPath returns "" and the picture follows as
+// EventPictureUpdate).
+func (t *channelsTab) pictureUpdated(jid string) {
+	if jid == "" {
+		return
+	}
+	for _, r := range t.rows {
+		if r.jobID == jid {
+			r.chat.avatar.Reload()
+		}
+	}
+}
+
+// muted applies a channel's mute switch (the row's bell).
+func (t *channelsTab) muted(chatID string, on bool) {
+	if !t.loaded || !slices.ContainsFunc(t.all, func(c model.Chat) bool { return c.ID == chatID }) {
+		return
+	}
+	t.all = view.ApplyMuted(t.all, chatID, on)
+	t.render()
+}
+
 // reset forgets the account's channels (logout).
 func (t *channelsTab) reset() {
 	t.stopLoad()
 	t.stopTimer()
 	t.all, t.shownCs, t.loaded = nil, nil, false
-	for _, r := range t.rows {
-		r.jobs.remove(r.jobID)
-		r.jobID = ""
-		r.row.SetVisible(false)
-	}
+	t.dropRows()
 	t.setState(tabStateLoading)
 }
 

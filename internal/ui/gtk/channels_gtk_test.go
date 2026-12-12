@@ -7,6 +7,7 @@ package gtkui
 import (
 	"context"
 	"errors"
+	"image/color"
 	"slices"
 	"sync"
 	"testing"
@@ -168,7 +169,7 @@ func TestChannelsTab(t *testing.T) {
 				failf("open channel not highlighted")
 			}
 			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventLoggedOut})
-			if tab.loaded || tab.state != tabStateLoading || tab.rows[0].row.Visible() {
+			if tab.loaded || tab.state != tabStateLoading || len(tab.rows) != 0 {
 				failf("logout kept the channels")
 			}
 			tab.Filter("x") // nothing loaded: no render
@@ -253,6 +254,141 @@ func TestChannelsUnavailable(t *testing.T) {
 				failf("nowOf")
 			}
 			return true
+		}},
+	)...)
+}
+
+// chanAvatars serves channel pictures: "" (a cold cache) until path is
+// set; other JIDs have none.
+type chanAvatars struct {
+	model.Backend
+	mu    sync.Mutex
+	path  string
+	calls map[string]int
+}
+
+func (b *chanAvatars) AvatarPath(_ context.Context, jid string) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !isChannelID(jid) {
+		return "", nil
+	}
+	b.calls[jid]++
+	return b.path, nil
+}
+
+func (b *chanAvatars) ListChannels(ctx context.Context) ([]model.Chat, error) {
+	return b.Backend.(model.ChannelLister).ListChannels(ctx)
+}
+
+func (b *chanAvatars) n(jid string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.calls[jid]
+}
+
+// channelRowOf is the shown row of channel id (nil = none).
+func channelRowOf(t *channelsTab, id string) *channelRowW {
+	for i, r := range t.rows {
+		if i < len(t.shownCs) && t.shownCs[i].ID == id {
+			return r
+		}
+	}
+	return nil
+}
+
+func TestChannelsPicturesAndMute(t *testing.T) {
+	setupCommunities(t)
+	b := &chanAvatars{Backend: newM5(t), calls: map[string]int{}}
+	id := fake.M5ChannelIDs[0]
+	var oldAvatars *Context
+	runUISteps(t, b, Options{}, steps(
+		patient(stepLoaded, 3),
+		stepTab(channelsTabID),
+		patient(stepChanState(tabStateList), 3),
+		uiStep{"cold avatar", func(u *ui) bool { return b.n(id) == 1 }},
+		uiStep{"picture arrives", func(u *ui) bool {
+			if r := channelRowOf(chanTab(u), id); r == nil || r.chat.avatar.image != nil {
+				failf("picture before it arrived")
+			}
+			b.mu.Lock()
+			b.path = writePNG(t, 6, 6, func(x, y int) color.Color { return color.RGBA{0, 0, 200, 255} })
+			b.mu.Unlock()
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventPictureUpdate, JID: id})
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventPictureUpdate})
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventPictureUpdate, JID: "x@s.whatsapp.net"})
+			return true
+		}},
+		uiStep{"picture shown", func(u *ui) bool {
+			r := channelRowOf(chanTab(u), id)
+			return r != nil && r.chat.avatar.image != nil && r.chat.avatar.image.Visible()
+		}},
+		uiStep{"mute", func(u *ui) bool {
+			tab := chanTab(u)
+			if channelRowOf(tab, id).chat.muted.Visible() {
+				failf("muted before the event")
+			}
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventChatMuted, ChatID: id, Muted: true})
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventChatMuted, ChatID: "x@g.us", Muted: true})
+			if !channelRowOf(tab, id).chat.muted.Visible() {
+				failf("mute icon not shown")
+			}
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventChatMuted, ChatID: id})
+			if channelRowOf(tab, id).chat.muted.Visible() {
+				failf("mute icon not cleared")
+			}
+			// Rows hidden by the search drop their avatar jobs.
+			u.sidebar.search.SetText("weather")
+			return true
+		}},
+		uiStep{"search", func(u *ui) bool {
+			tab := chanTab(u)
+			if tab.query != "weather" {
+				return false
+			}
+			jobs := jobsOf(tab.avatars)
+			for i, r := range tab.rows {
+				if i >= len(tab.shownCs) && r.jobID != "" {
+					failf("hidden row %d keeps job %q", i, r.jobID)
+				}
+			}
+			if jobs.wanted(id) || !jobs.wanted(fake.M5ChannelIDs[1]) {
+				failf("jobs after search")
+			}
+			u.sidebar.search.SetText("")
+			return true
+		}},
+		uiStep{"search cleared", func(u *ui) bool {
+			tab := chanTab(u)
+			if tab.query != "" {
+				return false
+			}
+			if !jobsOf(tab.avatars).wanted(id) {
+				failf("job not restored")
+			}
+			oldAvatars = tab.avatars
+			u.sidebar.ShowTab(tabChats)
+			if oldAvatars.Ctx.Err() == nil || len(tab.rows) != 0 || tab.avStop != nil {
+				failf("hidden tab keeps avatar loads or rows")
+			}
+			// Hidden: events keep the data but render nothing.
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventChatMuted, ChatID: id, Muted: true})
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventPictureUpdate, JID: id})
+			if len(tab.rows) != 0 || !tab.all[slices.IndexFunc(tab.all, func(c model.Chat) bool { return c.ID == id })].Muted {
+				failf("hidden tab rendered or lost the mute")
+			}
+			return true
+		}},
+		stepTab(channelsTabID),
+		stepChanState(tabStateList),
+		uiStep{"fresh rows", func(u *ui) bool {
+			tab := chanTab(u)
+			r := channelRowOf(tab, id)
+			if tab.avatars == oldAvatars || tab.avatars.Ctx.Err() != nil || r == nil {
+				failf("no fresh avatar context")
+				return true
+			}
+			return r.chat.avatar.image != nil && r.chat.avatar.image.Visible()
 		}},
 	)...)
 }
