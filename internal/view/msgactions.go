@@ -20,7 +20,9 @@ func isDeleted(m model.Message) bool { return m.Deleted || m.Kind == model.KindD
 func isNotice(m model.Message) bool { return m.Kind == model.KindPinNotice }
 
 func unsent(m model.Message) bool {
-	return m.Status == model.StatusPending || m.Status == model.StatusFailed
+	// Only our own messages can be unsent; an incoming message's status
+	// carries no send state (history imports may leave it unset/failed).
+	return m.FromMe && (m.Status == model.StatusPending || m.Status == model.StatusFailed)
 }
 
 // actionable: a real, delivered-or-received, not revoked message.
@@ -57,7 +59,7 @@ func CanReact(m model.Message, chat model.Chat) bool {
 
 // CanPin: direct and group chats only; pending messages cannot be pinned.
 func CanPin(m model.Message, chat model.Chat) bool {
-	if isDeleted(m) || isNotice(m) || m.Status == model.StatusPending || m.Status == model.StatusFailed {
+	if isDeleted(m) || isNotice(m) || unsent(m) {
 		return false
 	}
 	return chat.Kind == model.ChatDirect || chat.Kind == model.ChatGroup

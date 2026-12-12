@@ -67,8 +67,12 @@ func TestCanReplyReactPinInfo(t *testing.T) {
 		row{"deleted", with(func(m *model.Message) { m.Deleted = true }), model.ChatDirect, false, false, false, false},
 		row{"deleted kind", with(func(m *model.Message) { m.Kind = model.KindDeleted }), model.ChatDirect, false, false, false, false},
 		row{"notice", with(func(m *model.Message) { m.Kind = model.KindPinNotice }), model.ChatGroup, false, false, false, false},
-		row{"pending", with(func(m *model.Message) { m.Status = model.StatusPending }), model.ChatDirect, false, false, false, false},
-		row{"failed", with(func(m *model.Message) { m.Status = model.StatusFailed }), model.ChatDirect, false, false, false, false},
+		row{"pending", with(func(m *model.Message) { m.Status, m.FromMe = model.StatusPending, true }), model.ChatDirect, false, false, false, false},
+		row{"failed", with(func(m *model.Message) { m.Status, m.FromMe = model.StatusFailed, true }), model.ChatDirect, false, false, false, false},
+		// Incoming messages carry no send state: a history import with an
+		// unset (failed/pending) status is still a normal message.
+		row{"incoming failed", with(func(m *model.Message) { m.Status = model.StatusFailed }), model.ChatDirect, true, true, true, false},
+		row{"incoming pending", with(func(m *model.Message) { m.Status = model.StatusPending }), model.ChatGroup, true, true, true, false},
 		row{"unsupported", with(func(m *model.Message) { m.Kind = model.KindUnsupported }), model.ChatDirect, true, false, true, false},
 	)
 	for _, r := range rows {
