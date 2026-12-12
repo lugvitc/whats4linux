@@ -1,0 +1,266 @@
+package gtkui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+
+	"github.com/lugvitc/whats4linux/internal/fake"
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// pollTestBackend is a stub backend with optional poll and group
+// capabilities for the pure poll tests.
+type pollTestBackend struct {
+	stubBackend
+	details    func(chatID, id string) (model.Poll, error)
+	group      *model.GroupInfo
+	groupErr   error
+	members    []model.Member
+	membersErr error
+}
+
+func (b *pollTestBackend) SendPoll(context.Context, string, model.NewPoll) (model.Message, error) {
+	return model.Message{}, nil
+}
+func (b *pollTestBackend) SendPollVote(context.Context, string, string, []string) error { return nil }
+func (b *pollTestBackend) PollDetails(_ context.Context, chatID, id string) (model.Poll, error) {
+	if b.details == nil {
+		return model.Poll{}, model.ErrNotFound
+	}
+	return b.details(chatID, id)
+}
+
+// pollTestGroups adds GroupService and GroupMembers.
+type pollTestGroups struct{ *pollTestBackend }
+
+func (b pollTestGroups) GroupDetails(context.Context, string) (model.GroupInfo, error) {
+	if b.group == nil {
+		return model.GroupInfo{}, b.groupErr
+	}
+	return *b.group, b.groupErr
+}
+func (b pollTestGroups) LeaveGroup(context.Context, string) error { return nil }
+func (b pollTestGroups) GroupMembers(context.Context, string) ([]model.Member, error) {
+	return b.members, b.membersErr
+}
+
+// pollTestMembersOnly has GroupMembers but no GroupService.
+type pollTestMembersOnly struct{ *pollTestBackend }
+
+func (b pollTestMembersOnly) GroupMembers(context.Context, string) ([]model.Member, error) {
+	return b.members, b.membersErr
+}
+
+func TestPollVoteError(t *testing.T) {
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("x: %w", model.ErrNotFound), "This poll is no longer available"},
+		{errors.New("backend: not ready"), "You're offline"},
+		{errors.New("send: websocket not connected"), "You're offline"},
+		{fmt.Errorf("vote: %w", context.DeadlineExceeded), "You're offline"},
+		{errors.New("You are OFFLINE"), "You're offline"},
+		{errors.New("server said no"), "Couldn't send your vote"},
+		{model.ErrUnsupported, "Couldn't send your vote"},
+	}
+	for _, c := range cases {
+		if got := pollVoteError(c.err); got != c.want {
+			t.Errorf("%v: %q", c.err, got)
+		}
+	}
+	if pollOffline(nil) {
+		t.Fatal("nil is offline")
+	}
+}
+
+func TestPollSendError(t *testing.T) {
+	if got := pollSendError(fmt.Errorf("x: %w", model.ErrInvalid)); got != "Check the question and the options" {
+		t.Fatal(got)
+	}
+	if got := pollSendError(errors.New("backend: not ready")); got != "You're offline" {
+		t.Fatal(got)
+	}
+	if got := pollSendError(errors.New("boom")); got != "Couldn't send the poll" {
+		t.Fatal(got)
+	}
+}
+
+func TestRefreshPollIgnores(t *testing.T) {
+	msgs := map[string]model.Message{
+		"p1": {ID: "p1", Kind: model.KindPoll},
+		"p2": {ID: "p2", Kind: model.KindPoll},
+		"t1": {ID: "t1", Kind: model.KindText},
+	}
+	loaded := func(chatID, id string) (model.Message, bool) {
+		if chatID != "c" {
+			return model.Message{}, false
+		}
+		m, ok := msgs[id]
+		return m, ok
+	}
+	ev := func(chat string, ids ...string) model.Event {
+		return model.Event{Type: model.EventMessageUpdate, ChatID: chat, MessageIDs: ids}
+	}
+	withMsg := ev("c", "p1")
+	withMsg.Message = &model.Message{ID: "p1", ChatID: "c", Kind: model.KindPoll}
+	cases := []struct {
+		name               string
+		ev                 model.Event
+		panelChat, panelID string
+		want               []string
+	}{
+		{"message set", withMsg, "", "", nil},
+		{"unknown message", ev("c", "zz"), "", "", nil},
+		{"non-poll", ev("c", "t1"), "", "", nil},
+		{"other chat", ev("d", "p1"), "", "", nil},
+		{"no chat", ev("", "p1"), "", "", nil},
+		{"polls dedup", ev("c", "p1", "", "t1", "p2", "p1"), "", "", []string{"p1", "p2"}},
+		{"open panel not loaded", ev("c", "old"), "c", "old", []string{"old"}},
+		{"panel other chat", ev("c", "old"), "d", "old", nil},
+	}
+	for _, c := range cases {
+		if got := pollRefreshIDs(c.ev, loaded, c.panelChat, c.panelID); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestPollResultsVisible(t *testing.T) {
+	poll := func(votes ...model.PollVote) *model.Poll {
+		return &model.Poll{Options: []string{"a", "b"}, Votes: votes}
+	}
+	cases := []struct {
+		name string
+		m    model.Message
+		want bool
+	}{
+		{"text", model.Message{Kind: model.KindText}, false},
+		{"nil poll", model.Message{Kind: model.KindPoll}, false},
+		{"no votes", model.Message{Kind: model.KindPoll, Poll: poll()}, false},
+		{"withdrawn only", model.Message{Kind: model.KindPoll, Poll: poll(model.PollVote{VoterID: "x"})}, false},
+		{"other voted", model.Message{Kind: model.KindPoll, Poll: poll(model.PollVote{VoterID: "x", Options: []string{"a"}})}, true},
+		{"we voted", model.Message{Kind: model.KindPoll, Poll: poll(model.PollVote{VoterID: "me", FromMe: true, Options: []string{"b"}})}, true},
+	}
+	for _, c := range cases {
+		if got := pollResultsVisible(c.m); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
+func TestPollAttachVisible(t *testing.T) {
+	withPolls := (&Context{Backend: &pollTestBackend{}}).Host()
+	without := (&Context{Backend: &stubBackend{}}).Host()
+	cases := []struct {
+		h    *Host
+		chat string
+		want bool
+	}{
+		{withPolls, "1@g.us", true},
+		{withPolls, "1@s.whatsapp.net", true},
+		{withPolls, "1@newsletter", false},
+		{withPolls, "status@broadcast", false},
+		{without, "1@g.us", false},
+	}
+	for _, c := range cases {
+		if got := pollAttachVisible(c.h, c.chat); got != c.want {
+			t.Errorf("%s: %v", c.chat, got)
+		}
+	}
+	if c := pollChatFor(withPolls, "x@g.us"); c.Kind != model.ChatGroup || c.ID != "x@g.us" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestPollMemberCount(t *testing.T) {
+	ctx := context.Background()
+	base := &pollTestBackend{}
+	grp := model.Chat{ID: "g@g.us", Kind: model.ChatGroup}
+	if n := pollMemberCount(ctx, base, model.Chat{ID: "a@s.whatsapp.net"}); n != 2 {
+		t.Fatalf("direct %d", n)
+	}
+	if n := pollMemberCount(ctx, base, model.Chat{ID: "a@lid"}); n != 2 {
+		t.Fatalf("lid %d", n)
+	}
+	if n := pollMemberCount(ctx, base, model.Chat{ID: "n@newsletter", Kind: model.ChatNewsletter}); n != 0 {
+		t.Fatalf("channel %d", n)
+	}
+	if n := pollMemberCount(ctx, base, grp); n != 0 {
+		t.Fatalf("no capability %d", n)
+	}
+	// A group given only by its JID is still a group.
+	g := pollTestGroups{&pollTestBackend{group: &model.GroupInfo{ParticipantCount: 7}}}
+	if n := pollMemberCount(ctx, g, model.Chat{ID: "g@g.us"}); n != 7 {
+		t.Fatalf("participant count %d", n)
+	}
+	g = pollTestGroups{&pollTestBackend{group: &model.GroupInfo{Members: make([]model.Member, 3)}}}
+	if n := pollMemberCount(ctx, g, grp); n != 3 {
+		t.Fatalf("members %d", n)
+	}
+	g = pollTestGroups{&pollTestBackend{groupErr: errors.New("offline"), members: make([]model.Member, 4)}}
+	if n := pollMemberCount(ctx, g, grp); n != 4 {
+		t.Fatalf("fallback %d", n)
+	}
+	g = pollTestGroups{&pollTestBackend{group: &model.GroupInfo{}, membersErr: errors.New("x")}}
+	if n := pollMemberCount(ctx, g, model.Chat{ID: "c@g.us", Kind: model.ChatCommunity}); n != 0 {
+		t.Fatalf("all failed %d", n)
+	}
+	m := pollTestMembersOnly{&pollTestBackend{members: make([]model.Member, 5)}}
+	if n := pollMemberCount(ctx, m, grp); n != 5 {
+		t.Fatalf("members only %d", n)
+	}
+}
+
+func TestPollStateKeys(t *testing.T) {
+	if pollKey("a", "b") == pollKey("a\x00b", "") {
+		t.Fatal("keys collide")
+	}
+	h := (&Context{Backend: &stubBackend{}}).Host()
+	if pollStateOf(h) != pollStateOf(h) {
+		t.Fatal("state not kept")
+	}
+	pollReset(h, model.Event{Type: model.EventLoggedOut}) // no dialog: no-op
+	closed := 0
+	pollStateOf(h).dialog = func() { closed++ }
+	pollReset(h, model.Event{Type: model.EventLoggedOut})
+	if closed != 1 {
+		t.Fatal("dialog not closed on logout")
+	}
+}
+
+func TestPollRegistrations(t *testing.T) {
+	isolateExtensions(t)
+	registerPollExtensions()
+	r := extensions
+	if len(r.bubbleParts) != 1 || r.bubbleParts[0].ID != "poll" || r.bubbleParts[0].Caption != CaptionHidden ||
+		!slices.Equal(r.bubbleParts[0].Kinds, []model.MessageKind{model.KindPoll}) {
+		t.Fatalf("bubble part %+v", r.bubbleParts)
+	}
+	if len(r.msgActions) != 1 || r.msgActions[0].ID != "poll-results" || r.msgActions[0].Order != 60 {
+		t.Fatalf("actions %+v", r.msgActions)
+	}
+	if len(r.attachItems) != 1 || r.attachItems[0].ID != "poll" || r.attachItems[0].Order != 30 {
+		t.Fatalf("attach %+v", r.attachItems)
+	}
+	for _, name := range []string{"poll-dialog", "poll-votes"} {
+		if r.shots[name] == nil {
+			t.Fatalf("screenshot action %s missing", name)
+		}
+	}
+	if _, err := parseSVGPath(iconPollAttach); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseSVGPath(iconPollCheck.d); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPollShotFixtureIDs(t *testing.T) {
+	if pollShotGroupID != fake.M6GroupID || pollShotPollID != fake.M6MsgPollSingle {
+		t.Fatal("screenshot fixture IDs out of date with the fake")
+	}
+}
