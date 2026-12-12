@@ -184,6 +184,9 @@ func checkLinkKeys(t *testing.T, v *ChatView) {
 	openLinkFn = func(l string) { opened = append(opened, l) }
 	defer func() { openLinkFn = prev }()
 
+	// Without message actions (milestones register some): the label menu
+	// is the bare link menu.
+	isolateExtensions(t)
 	w := newTimelineRow(v.c)
 	text, ents := textfmt.Parse("see https://a.example/x and https://b.example", nil)
 	m := model.Message{ID: "l1", ChatID: "x", Kind: model.KindText, Text: text, Entities: ents}
