@@ -188,6 +188,27 @@ func TestNotifyPrefText(t *testing.T) {
 		{"cap trims a cut space", strings.Repeat("a", 63) + " bcd", "", false, strings.Repeat("a", 63) + "…", ""},
 		{"exact cap", strings.Repeat("a", 64), strings.Repeat("b", 120), false, strings.Repeat("a", 64), strings.Repeat("b", 120)},
 		{"escape after cap", "T", strings.Repeat("&", 121), true, "T", strings.Repeat("&amp;", 120) + "…"},
+		// Tag characters survive only inside an emoji tag sequence (the
+		// subdivision flags: black flag, tags, cancel tag).
+		{"subdivision flag kept", "Go 🏴󠁧󠁢󠁳󠁣󠁴󠁿!", "x", false,
+			"Go 🏴󠁧󠁢󠁳󠁣󠁴󠁿!", "x"},
+		{"tags after a non-flag dropped", "A󠁧󠁿 🏴", "x", false, "A 🏴", "x"},
+		{"lone cancel tag dropped", "🏴󠁿", "x", false, "🏴", "x"},
+		{"tag sequence capped", "🏴" + strings.Repeat("󠁡", 40) + "󠁿", "x", false,
+			"🏴" + strings.Repeat("󠁡", notifyPrefMaxTags), "x"},
+		// The caps never split a grapheme cluster: they back off to its
+		// start.
+		{"cap keeps a ZWJ family whole", strings.Repeat("a", 62) + "👨‍👩‍👧", "", false, strings.Repeat("a", 62) + "…", ""},
+		{"cap keeps a flag whole", strings.Repeat("a", 63) + "🇮🇳", "", false, strings.Repeat("a", 63) + "…", ""},
+		{"cap pairs regional indicators", strings.Repeat("a", 61) + "🇮🇳🇮🇳", "", false, strings.Repeat("a", 61) + "🇮🇳…", ""},
+		{"cap after whole flags", strings.Repeat("a", 60) + "🇮🇳🇮🇳bb", "", false, strings.Repeat("a", 60) + "🇮🇳🇮🇳…", ""},
+		{"cap keeps a skin tone", strings.Repeat("a", 63) + "👍🏽", "", false, strings.Repeat("a", 63) + "…", ""},
+		{"cap keeps a combining mark", strings.Repeat("a", 63) + "éx", "", false, strings.Repeat("a", 63) + "…", ""},
+		{"cap keeps a variation selector", strings.Repeat("a", 63) + "❤️", "", false, strings.Repeat("a", 63) + "…", ""},
+		{"cap keeps a keycap", strings.Repeat("a", 62) + "1️⃣", "", false, strings.Repeat("a", 62) + "…", ""},
+		{"cap keeps a tag sequence", strings.Repeat("a", 60) + "🏴󠁧󠁢󠁳󠁣󠁴󠁿", "", false, strings.Repeat("a", 60) + "…", ""},
+		{"cap keeps a hangul syllable", strings.Repeat("a", 63) + "각", "", false, strings.Repeat("a", 63) + "…", ""},
+		{"one huge cluster is cut by runes", "a" + strings.Repeat("́", 100), "", false, "a" + strings.Repeat("́", 63) + "…", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			title, body := notifyPrefText(c.title, c.body, c.markup)
