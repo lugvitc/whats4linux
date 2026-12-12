@@ -1,6 +1,8 @@
 package backend
 
 import (
+	"context"
+	"errors"
 	"sort"
 	"time"
 
@@ -8,8 +10,54 @@ import (
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 )
+
+// blocklistLoadTimeout bounds the blocklist load after connecting.
+const blocklistLoadTimeout = 15 * time.Second
+
+func init() { registerEventHook(statusConnHook) }
+
+// statusConnHook loads the blocklist once per session after connecting (off
+// the event goroutine), so live and imported status updates of blocked
+// senders are neither announced nor listed. Remaining window: updates that
+// arrive before the load finishes (the first seconds after pairing or
+// startup) are announced; StatusUpdates filters them once it is loaded.
+//
+// It also logs undecryptable messages (chat, sender, why; never content),
+// at Info level for status@broadcast, so a status that was never delivered
+// can be told apart from one that failed to decrypt.
+func statusConnHook(b *Backend, s *session, evt any) {
+	switch v := evt.(type) {
+	case *events.Connected:
+		b.startBackground(func() { b.loadBlocklistOnConnect(s) })
+	case *events.UndecryptableMessage:
+		logf := b.log.Debugf
+		if v.Info.Chat.Server == types.BroadcastServer {
+			logf = b.log.Infof
+		}
+		logf("undecryptable message %s in %s from %s (unavailable=%t type=%q fail=%q)",
+			v.Info.ID, v.Info.Chat, v.Info.Sender, v.IsUnavailable, v.UnavailableType, v.DecryptFailMode)
+	}
+}
+
+// loadBlocklistOnConnect loads session s's blocklist when not loaded yet.
+// Background task.
+func (b *Backend) loadBlocklistOnConnect(s *session) {
+	if b.cur() != s {
+		return
+	}
+	c := blocksOf(s)
+	if c.isLoaded() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(b.sessCtx(s), blocklistLoadTimeout)
+	defer cancel()
+	if err := b.ensureBlocklist(ctx, c, b.client()); err != nil && !errors.Is(err, model.ErrUnsupported) {
+		b.log.Warnf("blocklist: %v", err)
+	}
+}
 
 // importStatusV3 stores the status updates a history sync carries in
 // HistorySync.StatusV3Messages (the pairing snapshot of the contacts'

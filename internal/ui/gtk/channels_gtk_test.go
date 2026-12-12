@@ -135,10 +135,18 @@ func TestChannelsTab(t *testing.T) {
 			if len(tab.all) != n || tab.timer != 0 {
 				failf("non-channel event applied")
 			}
-			// A channel learnt by JID only gets its kind.
+			// A listed channel learnt by JID only gets its kind; an unlisted
+			// one reloads the list (the backend knows whether it is followed).
+			c2 := tab.shownCs[1]
+			c2.Kind = model.ChatDirect
+			c2.Name = "Kind restored"
+			dispatchEvent(extensions, h, model.Event{Type: model.EventChatUpdate, Chat: &c2})
+			if !hasLabel(tab.list, "Kind restored") || slices.ContainsFunc(tab.all, func(c model.Chat) bool { return c.Kind != model.ChatNewsletter }) {
+				failf("listed channel update")
+			}
 			dispatchEvent(extensions, h, model.Event{Type: model.EventChatUpdate, Chat: &model.Chat{ID: "new@newsletter", Name: "Fresh", LastAt: at.Add(time.Minute)}})
-			if got := channelNames(tab); got[0] != "Fresh" || tab.all[len(tab.all)-1].Kind != model.ChatNewsletter {
-				failf("new channel %q", got)
+			if slices.Contains(channelNames(tab), "Fresh") || tab.timer == 0 {
+				failf("unlisted channel added %q", channelNames(tab))
 			}
 			// A post of an unknown channel reloads the list.
 			dispatchEvent(extensions, h, model.Event{Type: model.EventNewMessage, Message: &model.Message{ChatID: "other@newsletter", At: at}})

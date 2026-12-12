@@ -235,12 +235,6 @@ func (b *Backend) sendReadReceipts(ctx context.Context, chatID string, messageID
 	if err != nil {
 		return err
 	}
-	if chat.Server == types.NewsletterServer {
-		// Channel posts need no receipt: reading one is local (whatsmeow
-		// would send "read-self"; view counts come only from view receipts,
-		// which are never sent).
-		return nil
-	}
 	bySender := map[string][]types.MessageID{}
 	var order []string
 	for _, id := range messageIDs {

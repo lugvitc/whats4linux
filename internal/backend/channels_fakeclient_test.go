@@ -93,6 +93,9 @@ func (f *channelFakeWA) set(fn func(f *channelFakeWA)) {
 // given channels (posts answers GetNewsletterMessages per channel JID).
 func newChannelFake(t *testing.T, followed []*types.NewsletterMetadata, posts map[string][]*types.NewsletterMessage) (*Backend, *channelFakeWA) {
 	t.Helper()
+	oldGap := channelPreviewGap
+	channelPreviewGap = 0
+	t.Cleanup(func() { channelPreviewGap = oldGap })
 	b, fk := newPairedFake(t)
 	cf := &channelFakeWA{fakeWA: fk}
 	cf.subscribed = func(context.Context) ([]*types.NewsletterMetadata, error) { return followed, nil }

@@ -223,10 +223,10 @@ func TestChannelStateEndsWithSession(t *testing.T) {
 	}
 }
 
-// Reading a channel clears its unread count locally only: no receipt of
-// any type (whatsmeow would turn "read" into "read-self" for channels, but
-// nothing needs to reach the server for a channel post at all).
-func TestMarkReadChannelSendsNoReceipt(t *testing.T) {
+// Reading a channel clears its unread count and sends whatsmeow's
+// own-device "read-self" receipt (other devices see it read); never a
+// view receipt, which would raise the post's view count.
+func TestMarkReadChannelSendsReadSelf(t *testing.T) {
 	b, cf := newChannelFake(t, nil, nil)
 	b.storeChannelPosts(jid(chanA), []*types.NewsletterMessage{channelPost("p1", 1, t0, "one")}, true)
 	if c, err := b.st().Chat(chanA); err != nil || c.Unread != 1 {
@@ -235,8 +235,14 @@ func TestMarkReadChannelSendsNoReceipt(t *testing.T) {
 	if err := b.MarkRead(context.Background(), chanA, []string{"p1"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := cf.sentReceipts(); len(got) != 0 {
+	got := cf.sentReceipts()
+	if len(got) != 1 || got[0].rtype != types.ReceiptTypeReadSelf || got[0].chat.String() != chanA {
 		t.Fatalf("receipts %+v", got)
+	}
+	for _, r := range got {
+		if r.rtype == "view" {
+			t.Fatalf("view receipt sent: %+v", r)
+		}
 	}
 	if c, err := b.st().Chat(chanA); err != nil || c.Unread != 0 {
 		t.Fatalf("unread after read %+v %v", c, err)

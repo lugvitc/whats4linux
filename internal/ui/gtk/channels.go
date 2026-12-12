@@ -315,9 +315,15 @@ func (t *channelsTab) render() {
 	}
 }
 
-// chatUpdated applies a channel's new list value.
+// chatUpdated applies a channel's new list value. A channel not listed
+// reloads the list instead: the backend decides whether it is followed (an
+// update of an unfollowed channel must not bring it back).
 func (t *channelsTab) chatUpdated(c model.Chat) {
 	if !t.loaded || (c.Kind != model.ChatNewsletter && !isChannelID(c.ID)) {
+		return
+	}
+	if !slices.ContainsFunc(t.all, func(o model.Chat) bool { return o.ID == c.ID }) {
+		t.scheduleReload()
 		return
 	}
 	if c.Kind != model.ChatNewsletter {
