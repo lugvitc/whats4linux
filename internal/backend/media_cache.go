@@ -28,6 +28,10 @@ var (
 	thumbCacheLimit = defaultThumbCacheLimit
 )
 
+// evictBeforeRemove, when set (tests only), runs before evictDir re-checks
+// and removes a file.
+var evictBeforeRemove func(path string)
+
 // isTempName reports the backend's and store's temp file names.
 func isTempName(name string) bool {
 	return strings.HasPrefix(name, ".part-") || strings.HasPrefix(name, ".tmp-")
@@ -58,8 +62,18 @@ func evictDir(dir string, maxBytes int64, now time.Time, grace time.Duration, ke
 		removed      int
 		errs         []error
 	)
-	remove := func(f file) {
-		if err := os.Remove(filepath.Join(dir, f.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	remove := func(f file, maxAge time.Duration) {
+		path := filepath.Join(dir, f.name)
+		if evictBeforeRemove != nil {
+			evictBeforeRemove(path)
+		}
+		// Re-check just before removing: a file used (touched) or replaced
+		// since the listing is spared.
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || now.Sub(info.ModTime()) < maxAge {
+			return
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 			return
 		}
@@ -77,7 +91,7 @@ func evictDir(dir string, maxBytes int64, now time.Time, grace time.Duration, ke
 		f := file{e.Name(), info.Size(), info.ModTime()}
 		if isTempName(f.name) {
 			if now.Sub(f.mod) > staleTempAge {
-				remove(f)
+				remove(f, staleTempAge)
 			}
 			continue
 		}
@@ -100,7 +114,7 @@ func evictDir(dir string, maxBytes int64, now time.Time, grace time.Duration, ke
 			continue
 		}
 		before := removed
-		remove(f)
+		remove(f, grace)
 		if removed > before {
 			total -= f.size
 		}

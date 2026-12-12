@@ -132,7 +132,14 @@ func (p *progressFile) maybeReport() {
 	p.report(pct)
 }
 
-var _ whatsmeow.File = (*progressFile)(nil)
+var (
+	_ whatsmeow.File = (*progressFile)(nil)
+	_ fileDownloader = waAdapter{} // the production client streams to files
+)
+
+// joinCreatedHook, when set (tests only), runs after joinDownload created a
+// download and before it starts it.
+var joinCreatedHook func(k mediaKey)
 
 // classifyDownloadErr maps a download outcome to the state to publish: nil
 // → MediaReady; HTTP 403/404/410, whatsmeow.ErrNoURLPresent or a missing
@@ -167,18 +174,23 @@ func (b *Backend) joinDownload(ctx context.Context, ms *mediaState, k mediaKey, 
 		dctx, cancel := context.WithCancel(context.Background())
 		base := baseMedia(row.Summary(), fileName)
 		base.State, base.Progress = model.MediaDownloading, 0
-		d = &download{done: make(chan struct{}), cancel: cancel, base: base}
+		// The creator is a waiter from the start: a caller joining and
+		// leaving before the creator waits must not cancel the download.
+		d = &download{done: make(chan struct{}), cancel: cancel, base: base, waiters: 1}
 		ms.inflight[k] = d
 		delete(ms.failed, k)
 		ms.mu.Unlock()
 		b.publishMedia(k, base)
+		if joinCreatedHook != nil {
+			joinCreatedHook(k)
+		}
 		if !b.startBackground(func() { b.runDownload(dctx, ms, k, d, row, fileName) }) {
 			b.finishDownload(ms, k, d, model.Media{}, ErrClosed)
 		}
-		ms.mu.Lock()
+	} else {
+		d.waiters++
+		ms.mu.Unlock()
 	}
-	d.waiters++
-	ms.mu.Unlock()
 	select {
 	case <-d.done:
 		return d.media, d.err

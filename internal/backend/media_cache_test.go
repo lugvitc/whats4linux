@@ -1,10 +1,14 @@
 package backend
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/store"
 )
 
 // writeAged writes size bytes to dir/name with mtime now-age.
@@ -170,4 +174,76 @@ func TestMaybeEvictMediaRateLimited(t *testing.T) {
 	clock = clock.Add(mediaEvictInterval)
 	b.maybeEvictMedia()
 	waitTasks(b)
+}
+
+func TestEvictDirRechecksBeforeRemove(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	used := writeAged(t, dir, "used", 100, now, 3*time.Hour)
+	swapped := writeAged(t, dir, "swapped", 100, now, 3*time.Hour)
+	gone := writeAged(t, dir, "gone", 100, now, 3*time.Hour)
+	victim := writeAged(t, dir, "victim", 100, now, 3*time.Hour)
+	part := writeAged(t, dir, ".part-x", 100, now, 3*time.Hour)
+	evictBeforeRemove = func(p string) {
+		switch p {
+		case used, part: // touched (in use) between the listing and the removal
+			_ = os.Chtimes(p, now, now)
+		case swapped: // replaced by a symlink
+			_ = os.Remove(p)
+			_ = os.Symlink(victim, p)
+		case gone:
+			_ = os.Remove(p)
+		}
+	}
+	t.Cleanup(func() { evictBeforeRemove = nil })
+	n, freed, err := evictDir(dir, 0, now, 10*time.Minute, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exists(used) || !exists(part) || !exists(swapped) || exists(victim) || n != 1 || freed != 100 {
+		t.Fatalf("removed %d (%d bytes); used %v part %v swapped %v victim %v", n, freed, exists(used), exists(part), exists(swapped), exists(victim))
+	}
+}
+
+func TestFetchMediaCachedSurvivesEviction(t *testing.T) {
+	b, fc := newMediaBackend(t)
+	old := mediaCacheLimit
+	mediaCacheLimit = 0
+	t.Cleanup(func() { mediaCacheLimit = old })
+	seedMedia(t, b, "doc", model.KindDocument, store.Media{Mimetype: "application/pdf", FileSHA256: sha32(9)})
+	path, _ := b.mediaCachePath(sha32(9), "application/pdf", "")
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	if err := os.WriteFile(path, []byte("%PDF"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stale := time.Now().Add(-5 * time.Hour)
+	_ = os.Chtimes(path, stale, stale)
+	b.now = time.Now
+	md, err := b.FetchMedia(context.Background(), mchat, "doc")
+	if err != nil || md.LocalPath != path {
+		t.Fatal(md, err)
+	}
+	waitTasks(b) // the first-use eviction ran over a cache above its cap
+	if !exists(path) || fc.downloads.Load() != 0 {
+		t.Fatal("the file just handed out was evicted")
+	}
+	// The same holds for thumbnails.
+	tb, _ := newMediaBackend(t)
+	tb.now = time.Now
+	oldT := thumbCacheLimit
+	thumbCacheLimit = 0
+	t.Cleanup(func() { thumbCacheLimit = oldT })
+	seedMedia(t, tb, "v", model.KindVideo, store.Media{})
+	tp := tb.thumbCachePath(mchat, "v")
+	if err := writeFileAtomic(tp, []byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(tp, stale, stale)
+	if p, err := tb.MediaThumbnail(context.Background(), mchat, "v"); err != nil || p != tp {
+		t.Fatal(p, err)
+	}
+	waitTasks(tb)
+	if !exists(tp) {
+		t.Fatal("the thumbnail just handed out was evicted")
+	}
 }

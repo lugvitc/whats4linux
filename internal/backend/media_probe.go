@@ -15,7 +15,10 @@ var ErrUnknownFormat = errors.New("backend: unknown media format")
 const (
 	probeTailBytes = 64 << 10 // Ogg: bytes read from the end for the last page
 	probeMaxBoxes  = 4096     // ISO BMFF boxes / RIFF chunks walked at most
-	maxProbeSecs   = 1 << 31  // longer durations are treated as corrupt
+	// maxOggCandidates caps the "OggS" candidates CRC-checked in the tail
+	// (a tail full of fake capture patterns would otherwise cost ~64 KiB²).
+	maxOggCandidates = 1024
+	maxProbeSecs     = 1 << 31 // longer durations are treated as corrupt
 )
 
 // probeDuration returns the play time of an audio or video file. It sniffs
@@ -299,11 +302,12 @@ func probeOgg(r io.ReaderAt, size int64) (time.Duration, error) {
 	if !readFull(r, buf, size-tail) {
 		return 0, ErrUnknownFormat
 	}
-	for i := len(buf) - oggHeaderLen; i >= 0; i-- {
+	for i, tries := len(buf)-oggHeaderLen, 0; i >= 0 && tries < maxOggCandidates; i-- {
 		i = bytes.LastIndex(buf[:i+4], []byte("OggS"))
 		if i < 0 {
 			break
 		}
+		tries++
 		last, ok := parseOggPage(buf[i:], true)
 		if !ok || last.serial != pg.serial || last.granule == oggNoGranule || last.granule == 0 {
 			continue

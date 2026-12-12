@@ -325,3 +325,15 @@ func TestProbeBoundedReads(t *testing.T) {
 		t.Fatalf("ogg read %d bytes", c.bytes.Load())
 	}
 }
+
+func TestProbeOggCandidateCap(t *testing.T) {
+	base := oggFile(opusHead(0), 48000*2, 0)
+	within := append(append([]byte(nil), base...), bytes.Repeat([]byte("OggS"), maxOggCandidates-2)...)
+	if d, err := probe(within, ""); err != nil || d != 2*time.Second {
+		t.Fatalf("within the cap: %v %v", d, err)
+	}
+	beyond := append(append([]byte(nil), base...), bytes.Repeat([]byte("OggS"), maxOggCandidates+10)...)
+	if d, err := probe(beyond, ""); !errors.Is(err, ErrUnknownFormat) || d != 0 {
+		t.Fatalf("beyond the cap: %v %v", d, err)
+	}
+}
