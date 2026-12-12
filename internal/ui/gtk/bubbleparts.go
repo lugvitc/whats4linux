@@ -41,6 +41,10 @@ type BubbleBinding struct {
 	Msg   model.Message
 	First bool // first bubble of a sender run
 	Dark  bool
+	// Names is the names generation: it changes when a display name
+	// resolves (Host.Name), so parts that show names (quotes, notices)
+	// rebind on the restyle that follows.
+	Names uint64
 }
 
 // BubblePart is one part instance in one (recycled) timeline row.
@@ -87,7 +91,7 @@ type rowParts struct {
 	classes []string // BubbleClass values on the bubble now
 
 	// The binding the parts show now: a rebind with an equal message (and
-	// the same chat, run position and theme) changes nothing.
+	// the same chat, run position, theme and names) changes nothing.
 	last    *BubbleBinding
 	content *BubblePartSpec
 }
@@ -157,7 +161,7 @@ func (rp *rowParts) unbindAll(bubble *gtk.Box) {
 // sameBinding reports whether a and b render the same parts.
 func sameBinding(a, b BubbleBinding) bool {
 	return a.Host == b.Host && a.Chat.ID == b.Chat.ID && a.Chat.Name == b.Chat.Name && a.Chat.Kind == b.Chat.Kind &&
-		a.First == b.First && a.Dark == b.Dark &&
+		a.First == b.First && a.Dark == b.Dark && a.Names == b.Names &&
 		timelineMsgEqual(a.Msg, b.Msg)
 }
 

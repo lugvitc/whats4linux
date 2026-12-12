@@ -87,6 +87,7 @@ type chatController struct {
 	contactNames map[string]string
 	senderNames  map[string]string
 	looked       map[string]bool // contact lookups started
+	namesGen     uint64          // bumped when a display name is learned (BubbleBinding.Names)
 
 	// Read receipts: incoming messages not yet acknowledged, those seen and
 	// waiting for the batch, those already sent, and the batch and retry
@@ -402,6 +403,9 @@ func (k *chatController) learnNames(msgs []model.Message) {
 		if k.senderNames == nil || len(k.senderNames) >= maxNames {
 			k.senderNames = make(map[string]string)
 		}
+		if k.senderNames[m.SenderID] != m.SenderName {
+			k.namesGen++ // parts showing this sender rebind when next bound
+		}
 		k.senderNames[m.SenderID] = m.SenderName
 	}
 }
@@ -473,6 +477,7 @@ func (k *chatController) gotName(jid, name string) {
 		k.contactNames = make(map[string]string)
 	}
 	k.contactNames[jid] = name
+	k.namesGen++
 	k.s.namesChanged()
 	k.typingChanged()
 }
