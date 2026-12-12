@@ -212,15 +212,17 @@ func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 		b.warnIf(b.st().SavePoll(m.ChatID, m.ID, *c.poll), "save poll", m)
 	}
 	b.runStoredHooks(m, live || c.sent)
-	// Unsupported payloads are kept (the chat shows "unsupported message")
-	// but never count as unread or notify. A message counts as unread
+	// Unsupported payloads are kept but hidden (store.Hidden: reads skip
+	// them, the chat previews its newest visible message); they never count
+	// as unread, notify or reach the UI live. A message counts as unread
 	// unless it is seen (window focused with its chat open), the same
 	// predicate that suppresses its notification.
-	unread := live && !m.FromMe && m.Kind != model.KindUnsupported && !b.seen(m.ChatID)
+	hidden := store.Hidden(m)
+	unread := live && !m.FromMe && !hidden && !b.seen(m.ChatID)
 	if !c.noBump || !b.chatHasActivity(m.ChatID) {
 		b.warnIf(b.touchChat(m, unread), "touch chat", m)
 	}
-	if live {
+	if live && !hidden {
 		pub := []model.Message{m} // enriched copy; m stays as stored
 		b.enrich(m.ChatID, pub)
 		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &pub[0]})

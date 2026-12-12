@@ -35,8 +35,9 @@ func hasQuoteThumb(k model.MessageKind) bool {
 // enrichQuotes attaches Quote to every reply of the batch that has none:
 // the stored original (KindDeleted when revoked, with entities, file name
 // and, for images, videos and stickers, the cached thumbnail file), or —
-// when the original is not stored — a Missing quote built from the reply's
-// own snippet (ReplyToSender, ReplyToKind, ReplyToText). One MessagesByID
+// when the original is not stored or is a Hidden row — a Missing quote
+// built from the reply's own snippet (ReplyToSender, ReplyToKind,
+// ReplyToText). One MessagesByID
 // read for the batch, plus one ThumbnailsFor read for quoted media whose
 // thumbnail file is not cached yet (written to the thumbnail cache). A
 // store error is logged and leaves every Quote nil. No network.
@@ -72,7 +73,7 @@ func enrichQuotes(b *Backend, chatID string, msgs []model.Message) {
 			continue
 		}
 		orig, ok := found[m.ReplyToID]
-		if !ok {
+		if !ok || store.Hidden(orig) {
 			m.Quote = missingQuote(*m, own)
 			continue
 		}

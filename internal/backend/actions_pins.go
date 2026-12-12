@@ -162,8 +162,8 @@ type activePin struct {
 	msg model.Message
 }
 
-// activePins returns chat's unexpired pins of messages that are stored and
-// not revoked, oldest pin first. Local I/O.
+// activePins returns chat's unexpired pins of messages that are stored,
+// not revoked and not Hidden, oldest pin first. Local I/O.
 func (b *Backend) activePins(ctx context.Context, chat string) ([]activePin, error) {
 	pins, err := b.st().PinnedMessages(chat)
 	if err != nil {
@@ -175,8 +175,8 @@ func (b *Backend) activePins(ctx context.Context, chat string) ([]activePin, err
 			return nil, err
 		}
 		m, err := b.st().Message(chat, p.MessageID)
-		if err != nil || m.Deleted {
-			continue // removed meanwhile, or revoked
+		if err != nil || m.Deleted || store.Hidden(m) {
+			continue // removed meanwhile, revoked, or nothing to show
 		}
 		out = append(out, activePin{p, m})
 	}

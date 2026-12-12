@@ -8,8 +8,8 @@ import (
 	"github.com/lugvitc/whats4linux/internal/textfmt"
 )
 
-// GalleryMessages pages a chat's non-deleted messages whose kind is in
-// kinds, or (links) that carry a URL entity, strictly before `before` (nil
+// GalleryMessages pages a chat's non-deleted, non-Hidden messages whose
+// kind is in kinds, or (links) that carry a URL entity, strictly before `before` (nil
 // = newest), ordered newest→oldest, with entities. The order and cursor
 // semantics are those of Messages (At, then Seq, then ID); limit is
 // clamped to 1..200 like Messages. No kinds and no links is an empty page.
@@ -32,7 +32,7 @@ func (s *Store) GalleryMessages(chatJID string, kinds []model.MessageKind, links
 		args = append(args, int(textfmt.URL))
 	}
 	q := `SELECT ` + messageCols + ` ` + messageFrom + `
-		WHERE m.chat_jid = ? AND m.deleted = 0 AND (` + strings.Join(filter, ` OR `) + `)`
+		WHERE m.chat_jid = ? AND m.deleted = 0 AND ` + visibleRow("m") + ` AND (` + strings.Join(filter, ` OR `) + `)`
 	if before != nil {
 		clause, cargs, err := s.galleryBefore(chatJID, before)
 		if err != nil {

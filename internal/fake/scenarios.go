@@ -154,7 +154,10 @@ func buildScenario(name string, seed int64, now time.Time, mediaDir string) (sce
 
 func addChat(sc *scenario, s spec, idx int, seed int64, now time.Time) {
 	rng := rand.New(rand.NewPCG(uint64(seed), uint64(idx)+0x9E3779B97F4A7C15))
-	msgs := genMessages(s, idx, rng, now)
+	// A spec of kind KindUnsupported stands for a legacy unsupported row:
+	// hidden like the real backend does, so the chat previews and pages its
+	// newest visible message.
+	msgs := visibleOnly(genMessages(s, idx, rng, now))
 	sc.msgs[s.id] = msgs
 	c := model.Chat{ID: s.id, Name: s.name, Unread: s.unread, Pinned: s.pinned, Muted: s.muted, Archived: s.archived}
 	if s.isGroup() {

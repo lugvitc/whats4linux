@@ -402,7 +402,7 @@ func TestConvertCommentEdit(t *testing.T) {
 	}
 }
 
-// An unknown payload is still stored (shown as unsupported) and its field
+// An unknown payload is still stored (hidden: store.Hidden) and its field
 // names are logged so the type can be identified; known ones log nothing.
 func TestUnsupportedPayloadLogged(t *testing.T) {
 	b, _ := newTestBackend(t)
