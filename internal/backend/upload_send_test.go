@@ -78,14 +78,21 @@ type streamFakeWA struct {
 	tempName string // the temp file passed by the backend
 	tempMode os.FileMode
 	readErr  error // returned instead of reading the plaintext
+	// onUpload runs first in UploadReader; a non-nil error is returned.
+	onUpload func(ctx context.Context) error
 }
 
-func (s *streamFakeWA) UploadReader(_ context.Context, plaintext io.Reader, temp io.ReadWriteSeeker, mt whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+func (s *streamFakeWA) UploadReader(ctx context.Context, plaintext io.Reader, temp io.ReadWriteSeeker, mt whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
 	s.record("UploadReader")
 	if f, ok := temp.(*os.File); ok {
 		s.tempName = f.Name()
 		if st, err := f.Stat(); err == nil {
 			s.tempMode = st.Mode().Perm()
+		}
+	}
+	if s.onUpload != nil {
+		if err := s.onUpload(ctx); err != nil {
+			return whatsmeow.UploadResponse{}, err
 		}
 	}
 	if s.readErr != nil {
@@ -591,5 +598,104 @@ func TestBackendIsMediaService(t *testing.T) {
 	var s model.MediaService = (*Backend)(nil)
 	if s == nil {
 		t.Fatal("nil")
+	}
+}
+
+func TestSendMediaFileShrinksWhileStreaming(t *testing.T) {
+	b, s := newStreamBackend(t)
+	p := sizedFile(t, t.TempDir(), "big.pdf", []byte("%PDF-1.4\n"), streamUploadThreshold+4096)
+	s.onUpload = func(context.Context) error { return os.Truncate(p, streamUploadThreshold) }
+	_, err := b.SendMedia(context.Background(), mchat, model.Attachment{Kind: model.KindDocument, Path: p}, model.SendOptions{})
+	if err == nil || !strings.Contains(err.Error(), "changed while sending") {
+		t.Fatalf("err = %v", err)
+	}
+	if storedCount(t, b, mchat) != 0 || s.count("SendMessage") != 0 || len(tempLeft(t, b)) != 0 {
+		t.Fatalf("stored %d, sent %d, temps %v", storedCount(t, b, mchat), s.count("SendMessage"), tempLeft(t, b))
+	}
+	if entries, _ := os.ReadDir(b.paths.media); len(entries) != 0 {
+		t.Fatalf("cache entries after a failed send: %v", entries)
+	}
+}
+
+// blockUploads makes every upload wait for its context and reports entry.
+func blockUploads(fk *fakeWA, s *streamFakeWA) chan struct{} {
+	entered := make(chan struct{}, 4)
+	wait := func(ctx context.Context) error {
+		entered <- struct{}{}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if s != nil {
+		s.onUpload = wait
+	}
+	fk.upload = func(ctx context.Context, _ []byte, _ whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+		return whatsmeow.UploadResponse{}, wait(ctx)
+	}
+	return entered
+}
+
+func TestSendMediaCancelDuringUpload(t *testing.T) {
+	for _, streamed := range []bool{false, true} {
+		b, s := newStreamBackend(t)
+		size := int64(4096)
+		if streamed {
+			size = streamUploadThreshold + 1
+		}
+		p := sizedFile(t, t.TempDir(), "doc.pdf", []byte("%PDF-1.4\n"), size)
+		entered := blockUploads(s.fakeWA, s)
+		ctx, cancel := context.WithCancel(context.Background())
+		errs := make(chan error, 1)
+		go func() {
+			_, err := b.SendMedia(ctx, mchat, model.Attachment{Kind: model.KindDocument, Path: p}, model.SendOptions{})
+			errs <- err
+		}()
+		<-entered
+		cancel()
+		if err := <-errs; !errors.Is(err, context.Canceled) {
+			t.Fatalf("streamed=%v: err = %v", streamed, err)
+		}
+		if storedCount(t, b, mchat) != 0 || s.count("SendMessage") != 0 || len(tempLeft(t, b)) != 0 {
+			t.Fatalf("streamed=%v: stored %d, sent %d, temps %v", streamed, storedCount(t, b, mchat), s.count("SendMessage"), tempLeft(t, b))
+		}
+	}
+}
+
+func TestSendMediaLogoutDuringUpload(t *testing.T) {
+	for _, streamed := range []bool{false, true} {
+		b, s := newStreamBackend(t)
+		b.newSession = func() (*session, error) { return b.openTestSession(newFakeWA()) }
+		size := int64(4096)
+		if streamed {
+			size = streamUploadThreshold + 1
+		}
+		p := sizedFile(t, t.TempDir(), "doc.pdf", []byte("%PDF-1.4\n"), size)
+		entered := blockUploads(s.fakeWA, s)
+		errs := make(chan error, 1)
+		go func() {
+			_, err := b.SendMedia(context.Background(), mchat, model.Attachment{Kind: model.KindDocument, Path: p}, model.SendOptions{})
+			errs <- err
+		}()
+		<-entered
+		if err := b.Logout(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-errs; err == nil {
+			t.Fatalf("streamed=%v: upload survived the logout", streamed)
+		}
+		if s.count("SendMessage") != 0 || len(tempLeft(t, b)) != 0 {
+			t.Fatalf("streamed=%v: sent %d, temps %v", streamed, s.count("SendMessage"), tempLeft(t, b))
+		}
+		if st := b.st(); st != nil && storedCount(t, b, mchat) != 0 {
+			t.Fatalf("streamed=%v: stored after logout", streamed)
+		}
+	}
+}
+
+func TestSendMediaQuoteCheckedFirst(t *testing.T) {
+	b, _, _ := newUploadBackend(t)
+	_, err := b.SendMedia(context.Background(), mchat, model.Attachment{Kind: model.KindImage, Path: filepath.Join(t.TempDir(), "missing.jpg")},
+		model.SendOptions{QuotedID: "nope"})
+	if err == nil || !strings.Contains(err.Error(), "quoted") || errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("err = %v, want the quote error before the file is looked at", err)
 	}
 }

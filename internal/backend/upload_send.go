@@ -21,8 +21,9 @@ var _ model.MediaService = (*Backend)(nil)
 
 // SendMedia uploads att and sends it to chatID. Steps: op(ctx) → loggedIn
 // → parseJID (channels: ErrUnsupported, their media is not encrypted) →
-// len(Caption) ≤ maxTextBytes → prepareUpload → quotedContext(opts.QuotedID)
-// + mentions from the caption → upload (Upload with the bytes read once, or
+// len(Caption) ≤ maxTextBytes → quotedContext(opts.QuotedID) →
+// prepareUpload (content-validated, see resolveMime) + mentions from the
+// caption → upload (Upload with the bytes read once, or
 // UploadReader above streamUploadThreshold) → the uploaded bytes are placed
 // at mediaCachePath(FileSHA256, …) (small images instead go to the store's
 // image cache inside sendAndStore) so our own bubble is Ready without
@@ -56,15 +57,15 @@ func (b *Backend) SendMedia(ctx context.Context, chatID string, att model.Attach
 	if len(caption) > maxTextBytes {
 		return model.Message{}, invalidf("caption too long (%d bytes, max %d)", len(caption), maxTextBytes)
 	}
+	ci, err := b.quotedContext(chatID, opts.QuotedID)
+	if err != nil {
+		return model.Message{}, err
+	}
 	p, err := prepareUpload(att)
 	if err != nil {
 		return model.Message{}, err
 	}
 	defer p.close()
-	ci, err := b.quotedContext(chatID, opts.QuotedID)
-	if err != nil {
-		return model.Message{}, err
-	}
 	if mentions := mentionJIDs(caption); len(mentions) > 0 {
 		if ci == nil {
 			ci = &waE2E.ContextInfo{}
@@ -115,7 +116,9 @@ func (b *Backend) uploadAttachment(ctx context.Context, client waClient, p *prep
 // uploadStream uploads p through UploadReader with an encryption temp file
 // in <cache>/media (0600, removed afterwards), copying the plaintext it reads
 // into a second temp file that becomes the cache entry when the upload
-// succeeds and its hash matches. A failing cache copy never fails the upload.
+// succeeds and its hash matches. A failing cache copy never fails the upload;
+// a file that shrank while it was read (fewer bytes than prepareUpload saw)
+// fails it, so nothing is stored or sent.
 func (b *Backend) uploadStream(ctx context.Context, ru readerUploader, p *preparedUpload, mt whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
 	var enc *os.File
 	plain := &softTee{h: sha256.New()}
@@ -143,7 +146,10 @@ func (b *Backend) uploadStream(ctx context.Context, ru readerUploader, p *prepar
 	if err != nil {
 		return up, err
 	}
-	if plain.f != nil && !plain.failed && plain.n == p.Size {
+	if plain.n != p.Size || up.FileLength != uint64(p.Size) {
+		return whatsmeow.UploadResponse{}, fmt.Errorf("%s changed while sending it (read %d of %d bytes)", p.Path, plain.n, p.Size)
+	}
+	if plain.f != nil && !plain.failed {
 		f := plain.f
 		plain.f = nil // keep it from the deferred removal; cacheUploaded owns it now
 		b.placeCacheFile(up, p, plain.h.Sum(nil), f)

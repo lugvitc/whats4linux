@@ -356,3 +356,156 @@ func TestBuildMediaMessageConverts(t *testing.T) {
 		t.Fatalf("converted media: %+v", c.media)
 	}
 }
+
+func TestUploadSizeCaps(t *testing.T) {
+	for _, tc := range []struct {
+		w, h int
+		ok   bool
+	}{
+		{16384, 1, true}, {16385, 1, false}, {1, 16385, false}, {7071, 7071, true}, {8000, 7000, false},
+	} {
+		if err := checkImageSize(tc.w, tc.h); (err == nil) != tc.ok || err != nil && !errors.Is(err, model.ErrInvalid) {
+			t.Errorf("checkImageSize(%d, %d) = %v", tc.w, tc.h, err)
+		}
+	}
+	for _, tc := range []struct {
+		w, h     int
+		size     int64
+		animated bool
+		ok       bool
+	}{
+		{512, 512, maxStickerBytes, false, true},
+		{513, 10, 10, false, false},
+		{10, 513, 10, true, false},
+		{512, 512, maxStickerBytes + 1, false, false},
+		{512, 512, maxAnimStickerBytes, true, true},
+		{512, 512, maxAnimStickerBytes + 1, true, false},
+	} {
+		if err := checkSticker(tc.w, tc.h, tc.size, tc.animated); (err == nil) != tc.ok || err != nil && !errors.Is(err, model.ErrInvalid) {
+			t.Errorf("checkSticker(%+v) = %v", tc, err)
+		}
+	}
+
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		att  model.Attachment
+		want string
+	}{
+		{"huge photo", model.Attachment{Kind: model.KindImage, Path: upFile(t, dir, "huge.png", pngIHDR(20000, 10))}, "document"},
+		{"big sticker dims", model.Attachment{Kind: model.KindSticker, Path: upFile(t, dir, "big.webp", webpAnimated(600, 600))}, "512"},
+		{"heavy static sticker", model.Attachment{Kind: model.KindSticker, Path: sizedFile(t, dir, "heavy.webp", webpStill(), maxStickerBytes+1)}, "KiB"},
+	} {
+		_, err := prepareUpload(tc.att)
+		if !errors.Is(err, model.ErrInvalid) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+	// The huge photo still goes as a document.
+	p := mustPrepare(t, model.Attachment{Kind: model.KindDocument, Path: filepath.Join(dir, "huge.png")})
+	if p.Mime != "image/png" {
+		t.Fatalf("document mime %q", p.Mime)
+	}
+}
+
+func TestUploadThumbnailLarge(t *testing.T) {
+	pad := func(b []byte, n int) []byte { return append(b, make([]byte, n-len(b))...) }
+	jpg := pad(encodeJPEG(t, image.NewRGBA(image.Rect(0, 0, 640, 320))), thumbnailMaxSourceBytes+1024)
+	th := uploadThumbnail(jpg, "image/jpeg")
+	if th == nil {
+		t.Fatal("no thumbnail for a 9 MiB photo")
+	}
+	if cfg, _, err := image.DecodeConfig(bytes.NewReader(th)); err != nil || cfg.Width != 320 || cfg.Height != 160 {
+		t.Fatalf("thumbnail %dx%d %v", cfg.Width, cfg.Height, err)
+	}
+	if uploadThumbnail(pad(jpg, streamUploadThreshold+1), "image/jpeg") != nil {
+		t.Fatal("thumbnail above the in-memory limit")
+	}
+	if uploadThumbnail(pad(pngIHDR(5000, 5000), thumbnailMaxSourceBytes+1), "image/png") != nil {
+		t.Fatal("thumbnail above the pixel cap")
+	}
+	if uploadThumbnail(pad(pngIHDR(10, 10), thumbnailMaxSourceBytes+1), "image/png") != nil {
+		t.Fatal("thumbnail of an undecodable body")
+	}
+	if uploadThumbnail(make([]byte, thumbnailMaxSourceBytes+1), "image/png") != nil {
+		t.Fatal("thumbnail of garbage")
+	}
+	if uploadThumbnail(encodeJPEG(t, image.NewRGBA(image.Rect(0, 0, 8, 8))), "image/jpeg") == nil {
+		t.Fatal("small photo lost its thumbnail")
+	}
+	// Through prepareUpload.
+	p := mustPrepare(t, model.Attachment{Kind: model.KindImage, Path: upFile(t, t.TempDir(), "big.jpg", jpg)})
+	if p.Thumb == nil || p.Width != 640 {
+		t.Fatalf("prepared big photo: %dx%d thumb %d", p.Width, p.Height, len(p.Thumb))
+	}
+
+	tall := image.NewRGBA(image.Rect(0, 0, 100, 400))
+	if s := scaleNearest(tall, 320).Bounds(); s.Dx() != 80 || s.Dy() != 320 {
+		t.Fatalf("tall: %v", s)
+	}
+	thin := image.NewRGBA(image.Rect(0, 0, 4000, 1))
+	if s := scaleNearest(thin, 320).Bounds(); s.Dx() != 320 || s.Dy() != 1 {
+		t.Fatalf("thin: %v", s)
+	}
+	small := image.NewRGBA(image.Rect(0, 0, 10, 10))
+	if scaleNearest(small, 320) != image.Image(small) {
+		t.Fatal("small image copied")
+	}
+}
+
+// swapUploadFS replaces the lstat/open seams for one test.
+func swapUploadFS(t *testing.T, lstat func(string) (os.FileInfo, error), open func(string) (*os.File, error)) {
+	t.Helper()
+	oldL, oldO := uploadLstat, uploadOpen
+	if lstat != nil {
+		uploadLstat = lstat
+	}
+	if open != nil {
+		uploadOpen = open
+	}
+	t.Cleanup(func() { uploadLstat, uploadOpen = oldL, oldO })
+}
+
+func TestOpenUploadSeams(t *testing.T) {
+	dir := t.TempDir()
+	a := upFile(t, dir, "a.pdf", []byte("%PDF-1.4"))
+	other := upFile(t, dir, "other.pdf", []byte("%PDF-1.4 other"))
+	att := model.Attachment{Kind: model.KindDocument, Path: a}
+
+	t.Run("file swapped between lstat and open", func(t *testing.T) {
+		swapUploadFS(t, nil, func(string) (*os.File, error) { return os.Open(other) })
+		if _, err := prepareUpload(att); !errors.Is(err, model.ErrInvalid) || !strings.Contains(err.Error(), "changed") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("fstat fails", func(t *testing.T) {
+		swapUploadFS(t, nil, func(name string) (*os.File, error) {
+			f, err := os.Open(name)
+			if err == nil {
+				_ = f.Close()
+			}
+			return f, err
+		})
+		if _, err := prepareUpload(att); !errors.Is(err, model.ErrInvalid) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("open fails", func(t *testing.T) {
+		swapUploadFS(t, nil, func(string) (*os.File, error) { return nil, syscall.ELOOP })
+		if _, err := prepareUpload(att); !errors.Is(err, model.ErrInvalid) || !errors.Is(err, syscall.ELOOP) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("lstat fails", func(t *testing.T) {
+		swapUploadFS(t, func(string) (os.FileInfo, error) { return nil, os.ErrPermission }, nil)
+		if _, err := prepareUpload(att); !errors.Is(err, model.ErrInvalid) || !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("grown to a directory after lstat", func(t *testing.T) {
+		swapUploadFS(t, nil, func(string) (*os.File, error) { return os.Open(dir) })
+		if _, err := prepareUpload(att); !errors.Is(err, model.ErrInvalid) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}

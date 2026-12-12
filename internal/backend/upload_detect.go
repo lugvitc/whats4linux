@@ -2,6 +2,7 @@ package backend
 
 import (
 	"fmt"
+	"mime"
 	"net/http"
 	"strings"
 
@@ -170,16 +171,80 @@ func isOggOpus(mime string) bool {
 	return i >= 0 && strings.Contains(strings.ToLower(mime[i:]), "opus")
 }
 
-// chooseMime is the mime type to send: the given one when its base type
-// differs from what the content says (the caller knows better), else the
-// detected one (which carries the codecs parameter). Pure.
-func chooseMime(given string, head []byte, name string) string {
-	detected := detectMime(head, name)
-	given = strings.TrimSpace(given)
-	if given == "" || mimeBase(given) == mimeBase(detected) {
-		return detected
+// sniffContent is the type the content itself proves (sniffExtra, then
+// net/http.DetectContentType without parameters), or "" when the content is
+// inconclusive (empty, or only "application/octet-stream"). Pure.
+func sniffContent(head []byte) string {
+	if len(head) > sniffMaxHead {
+		head = head[:sniffMaxHead]
 	}
-	return given
+	if len(head) == 0 {
+		return ""
+	}
+	if m := sniffExtra(head); m != "" {
+		return m
+	}
+	if m := mimeBase(http.DetectContentType(head)); m != mimeOctet {
+		return m
+	}
+	return ""
+}
+
+// normalizeMime cleans a caller-given mime type: "type/subtype" lower-cased,
+// parameters dropped except an Opus codec on audio/ogg. "" stays "".
+// Control characters or a malformed value wrap model.ErrInvalid. Pure.
+func normalizeMime(given string) (string, error) {
+	given = strings.TrimSpace(given)
+	if given == "" {
+		return "", nil
+	}
+	for _, r := range given {
+		if r < 0x20 || r == 0x7f {
+			return "", invalidf("mime type has control characters")
+		}
+	}
+	mt, params, err := mime.ParseMediaType(given)
+	if err != nil {
+		return "", invalidf("mime type %q: %w", given, err)
+	}
+	if i := strings.IndexByte(mt, '/'); i <= 0 || i == len(mt)-1 {
+		return "", invalidf("mime type %q is not type/subtype", given)
+	}
+	if mt == "audio/ogg" && strings.Contains(strings.ToLower(params["codecs"]), "opus") {
+		return mimeOggOpus, nil
+	}
+	return mt, nil
+}
+
+// resolveMime is the mime type to send and to validate. Images, stickers,
+// videos and voice notes are judged only by their content (sniffContent;
+// inconclusive content → ErrInvalid), so a caller-given type or a file
+// extension can never make arbitrary bytes pass as media. Plain audio uses
+// the content when it is conclusive, else the given type, else the
+// extension (raw MP3 frames without an ID3 tag sniff as nothing).
+// Documents use detectMime (content, refined by the extension for ZIP and
+// text formats) and the given type only when that is octet-stream. Pure.
+func resolveMime(att model.Attachment, head []byte, name string) (string, error) {
+	given, err := normalizeMime(att.Mime)
+	if err != nil {
+		return "", err
+	}
+	sniffed := sniffContent(head)
+	switch {
+	case att.Kind == model.KindDocument:
+		if m := detectMime(head, name); m != mimeOctet || given == "" {
+			return m, nil
+		}
+		return given, nil
+	case att.Kind == model.KindAudio && !att.Voice && sniffed == "":
+		if given != "" {
+			return given, nil
+		}
+		return detectMime(head, name), nil
+	case sniffed == "":
+		return "", invalidf("the content of the %s is not recognised (send it as a document)", kindName(att.Kind))
+	}
+	return sniffed, nil
 }
 
 // checkAttachment validates kind against mime (wrapping model.ErrInvalid):
