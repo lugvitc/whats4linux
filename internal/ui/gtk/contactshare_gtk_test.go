@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
@@ -226,7 +225,7 @@ func TestContactShareSend(t *testing.T) {
 			if d.modal.winKeys.PropagationPhase() != gtk.PhaseCapture {
 				failf("escape phase")
 			}
-			d.modal.windowKey(gdk.KEY_Escape, 0)
+			pollTestEscape(d.modal)
 			return d.closed && u.chatView.ChatID() == fake.M6GroupID
 		}},
 	)...)

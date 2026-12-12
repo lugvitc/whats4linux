@@ -294,8 +294,14 @@ button.poll-view-votes:disabled {
 
 /* ---------- create-poll dialog (also the modal scrim) ---------- */
 
+/* Same dimming as the app's other in-window dialogs (info.css): light
+ * on the light theme, deeper on the dark one. */
 .poll-modal-scrim.poll-dialog-scrim {
-  background-color: rgba(0, 0, 0, 0.5);
+  background-color: rgba(0, 0, 0, 0.4);
+}
+
+.dark .poll-modal-scrim.poll-dialog-scrim {
+  background-color: rgba(0, 0, 0, 0.7);
 }
 
 .poll-dialog {

@@ -210,6 +210,7 @@ type pollVoterRow struct {
 	avatar     *Avatar
 	name, when *gtk.Label
 	shownName  string
+	shown      bool // shownName was applied once (it may be "")
 }
 
 func newPollVotesSection() *pollVotesSection {
@@ -302,8 +303,8 @@ func (v *pollVotesView) updateVoterRow(r *pollVoterRow, vt model.PollVote, now t
 	if n := v.names[vt.VoterID]; n != "" && !vt.FromMe {
 		name = n
 	}
-	if name != r.shownName {
-		r.shownName = name
+	if !r.shown || name != r.shownName {
+		r.shown, r.shownName = true, name
 		r.name.SetText(name)
 		r.avatar.Update(vt.VoterID, name)
 	}

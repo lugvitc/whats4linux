@@ -500,11 +500,12 @@ func TestPollDialogValidation(t *testing.T) {
 			if gtk.BaseWidget(u.pages).CanFocus() {
 				failf("page beneath can take focus")
 			}
-			// Escape (window capture phase) closes only the dialog.
+			// Escape closes only the dialog: the window's capture handler
+			// or, with the focus in the card, the scrim's bubble handler.
 			if d.modal.winKeys.PropagationPhase() != gtk.PhaseCapture {
 				failf("escape not in capture phase")
 			}
-			if !d.modal.windowKey(gdk.KEY_Escape, 0) {
+			if !pollTestEscape(d.modal) {
 				failf("escape not handled")
 			}
 			if !d.closed || pollStateOf(h).dialog != nil || h.SidePanelID() == "" {
@@ -757,4 +758,11 @@ func TestPollVotesPanelFallbacks(t *testing.T) {
 			return true
 		}},
 	)...)
+}
+
+// pollTestEscape delivers Escape the way GTK propagates it when the
+// focused widget does not take it: the window's capture handler, then
+// the scrim's bubble handler.
+func pollTestEscape(m *pollModal) bool {
+	return m.windowKey(gdk.KEY_Escape, 0) || m.scrimKey(gdk.KEY_Escape, 0)
 }
