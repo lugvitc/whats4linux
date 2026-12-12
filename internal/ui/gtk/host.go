@@ -224,6 +224,19 @@ func (h *Host) ComposerInsert(text string) {
 	h.chat.input.focus()
 }
 
+// setComposerLocked disables (or enables again) the composer's input row
+// for the open chat (composer_lock.go).
+func (h *Host) setComposerLocked(on bool) {
+	if h != nil && h.chat != nil {
+		h.chat.input.setLocked(on)
+	}
+}
+
+// composerLocked reports whether the composer's input row is disabled.
+func (h *Host) composerLocked() bool {
+	return h != nil && h.chat != nil && h.chat.input.locked
+}
+
 // ComposerFocus focuses the composer.
 func (h *Host) ComposerFocus() {
 	if h != nil && h.chat != nil {

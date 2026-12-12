@@ -63,7 +63,9 @@ type composer struct {
 	// it now, sendHeld keeps it with the composer locked (see hold).
 	onSend func(text string) sendOutcome
 
-	held bool // a send of the open chat owns the composer (Send disabled, text read-only)
+	held   bool     // a send of the open chat owns the composer (Send disabled, text read-only)
+	locked bool     // the open chat cannot take messages (setLocked)
+	row    *gtk.Box // the input row (accessories, text, Send)
 
 	acc         composerAccessories // registered accessories (composerslots.go)
 	attach      *gtk.MenuButton     // attach menu (registered attach items)
@@ -138,6 +140,7 @@ func newComposer(c *Context) *composer {
 	row := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	row.Append(pill)
 	row.Append(k.send)
+	k.row = row
 	if above := extensions.composerFor(ComposerAbove); len(above) > 0 {
 		// Reply bar / attachment preview above the input row.
 		bar := gtk.NewBox(gtk.OrientationVertical, 0)
@@ -323,12 +326,27 @@ func (k *composer) edited() {
 
 func (k *composer) submit() {
 	t := k.text()
-	if k.held || !k.sendEnabled(t) || k.onSend == nil {
+	if k.held || k.locked || !k.sendEnabled(t) || k.onSend == nil {
 		return
 	}
 	if k.onSend(t) == sendCleared {
 		k.typing.stop()
 		k.setText("")
+	}
+}
+
+// setLocked disables the input row while the open chat cannot take
+// messages (a blocked contact, a group we left; the reason shows above it)
+// and enables it again; the text is kept.
+func (k *composer) setLocked(on bool) {
+	if k.locked == on {
+		return
+	}
+	k.locked = on
+	k.row.SetSensitive(!on)
+	if on {
+		k.popup.hide()
+		k.typing.stop()
 	}
 }
 

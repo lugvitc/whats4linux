@@ -1,0 +1,16 @@
+/* ---------- send lock (composer_lock.go) ---------- */
+
+/* The line above the disabled composer: why the chat takes no messages. */
+.send-lock {
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  color: #4b5563;
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+.dark .send-lock {
+  color: #d1d5db;
+  background-color: rgba(255, 255, 255, 0.08);
+}

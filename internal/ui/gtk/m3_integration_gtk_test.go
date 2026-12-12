@@ -5,6 +5,8 @@
 package gtkui
 
 import (
+	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -100,5 +102,79 @@ func TestChatListPreviewMentionNames(t *testing.T) {
 		uiStep{"names in preview", func(u *ui) bool {
 			return preview(u) == "Kavya: @Late Larry meet @Alice"
 		}},
+	)...)
+}
+
+// lockBackend adds a model.Blocker and a model.GroupService.
+type lockBackend struct {
+	*extBackend
+	lmu     sync.Mutex
+	blocked map[string]bool
+	groups  map[string]model.GroupInfo
+}
+
+func (b *lockBackend) IsBlocked(_ context.Context, jid string) (bool, error) {
+	b.lmu.Lock()
+	defer b.lmu.Unlock()
+	return b.blocked[jid], nil
+}
+func (b *lockBackend) SetBlocked(context.Context, string, bool) error { return nil }
+func (b *lockBackend) ReportChat(context.Context, string) error       { return model.ErrUnsupported }
+func (b *lockBackend) GroupDetails(_ context.Context, id string) (model.GroupInfo, error) {
+	b.lmu.Lock()
+	defer b.lmu.Unlock()
+	return b.groups[id], nil
+}
+func (b *lockBackend) LeaveGroup(context.Context, string) error { return nil }
+
+// The composer is disabled, with the reason above it, for a blocked
+// contact and a group we left, and works again when that changes.
+func TestSendLockGTK(t *testing.T) {
+	isolateExtensions(t)
+	registerSendLock()
+	b := &lockBackend{extBackend: newExtBackend(),
+		blocked: map[string]bool{"alice@s.whatsapp.net": true},
+		groups:  map[string]model.GroupInfo{"grp@g.us": {JID: "grp@g.us"}}} // not a member
+	state := func(u *ui) (bool, string) {
+		l := sendLockOf(u.c.host())
+		if l == nil {
+			return false, "?"
+		}
+		text := ""
+		if l.label.Visible() {
+			text = l.label.Text()
+		}
+		return u.c.host().composerLocked(), text
+	}
+	is := func(locked bool, text string) func(u *ui) bool {
+		return func(u *ui) bool {
+			l, tx := state(u)
+			return l == locked && tx == text && u.chatView.input.row.Sensitive() == !locked
+		}
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen("alice@s.whatsapp.net"),
+		uiStep{"blocked", is(true, sendLockText(lockBlocked))},
+		uiStep{"submit refused", func(u *ui) bool {
+			u.chatView.input.setText("hello")
+			u.chatView.input.submit()
+			return u.chatView.input.text() == "hello"
+		}},
+		uiStep{"unblock", func(u *ui) bool {
+			b.events <- model.Event{Type: model.EventBlockChanged, JID: "alice@s.whatsapp.net", Enabled: false}
+			return true
+		}},
+		uiStep{"unblocked", is(false, "")},
+		stepOpen("grp@g.us"),
+		uiStep{"left", is(true, sendLockText(lockLeft))},
+		uiStep{"rejoined", func(u *ui) bool {
+			b.events <- model.Event{Type: model.EventGroupUpdate, ChatID: "grp@g.us",
+				Group: &model.GroupInfo{JID: "grp@g.us", SelfIsMember: true, Announce: true}}
+			return true
+		}},
+		uiStep{"admins only", is(true, sendLockText(lockAdminsOnly))},
+		stepOpen("bob@s.whatsapp.net"),
+		uiStep{"bob writable", is(false, "")},
 	)...)
 }
