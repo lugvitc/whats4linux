@@ -326,7 +326,9 @@ func newLinkPreviewPart(h *Host) BubblePart {
 	// for its allocated height, where a wrapping label (ellipsizing
 	// forced off) asks for the width that fits its whole text in that
 	// height. A clamping layout manager would need a gotk4 subclass, which
-	// v0.3.1 cannot create with LayoutManagerOverrides.
+	// neither v0.3.1 nor v0.4.1 can create with LayoutManagerOverrides
+	// (v0.4.1 panics in instance init: it asserts the parent's overrides
+	// to ObjectOverrides); a C GtkCustomLayout like chatlayout.go would do.
 	p.root.SetSizeRequest(linkPreviewMinW, -1)
 	p.root.SetOverflow(gtk.OverflowHidden)
 	p.root.SetChild(card)
