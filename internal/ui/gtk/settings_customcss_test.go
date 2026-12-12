@@ -1,0 +1,397 @@
+package gtkui
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// advTestCSSErr asserts err is a *customCSSError at line:col whose
+// message contains msg.
+func advTestCSSErr(t *testing.T, css string, err error, line, col int, msg string) {
+	t.Helper()
+	var ce *customCSSError
+	if !errors.As(err, &ce) {
+		t.Fatalf("%q: err %v (%T), want a customCSSError", css, err, err)
+	}
+	if ce.Line != line || ce.Col != col || !strings.Contains(ce.Msg, msg) {
+		t.Fatalf("%q: %d:%d %q, want %d:%d %q", css, ce.Line, ce.Col, ce.Msg, line, col, msg)
+	}
+}
+
+func TestCustomCSSCheck(t *testing.T) {
+	ok := []string{
+		"",
+		".bubble { color: red; }",
+		"/* @import url(x.css); url(file:///etc/passwd) */ .a { color: red; }",
+		`.a::after { content: "@import url(x)"; }`,
+		`.a { content: 'url(file:///x)'; }`,
+		".a { background-image: url(data:image/png;base64,iVBOR); }",
+		`.a { background-image: url( "DATA:image/svg+xml,<svg/>" ); }`,
+		`.a { background-image: url('data:,x'); }`,
+		".a { -gtk-icon-source: -gtk-icontheme('edit'); }",
+		".curl(x) { }", // an ident ending in url is not url(
+		"@media (min-width: 1px) { .a { color: red; } }",
+		"url (x)", // not a function token
+		`.a { content: "unterminated`,
+		"/* unterminated comment @import",
+		".a\\\n{}", // backslash-newline is not an escape
+		"héllo { color: red; }",
+	}
+	for _, css := range ok {
+		if err := customCSSCheck(css); err != nil {
+			t.Errorf("customCSSCheck(%q) = %v", css, err)
+		}
+	}
+	advTestCSSErr(t, "@import url(x.css);", customCSSCheck("@import url(x.css);"), 1, 1, "@import")
+	advTestCSSErr(t, "", customCSSCheck(".a{}\n  @IMPORT \"x.css\";"), 2, 3, "@import")
+	advTestCSSErr(t, "", customCSSCheck(`@\69mport "x.css";`), 1, 1, "@import")
+	advTestCSSErr(t, "", customCSSCheck(`@\000069 mport "x";`), 1, 1, "@import") // escape + one whitespace
+	advTestCSSErr(t, "", customCSSCheck(".a { background: url(file:///dev/zero); }"), 1, 18, "data:")
+	advTestCSSErr(t, "", customCSSCheck(".a {\n\tbackground: URL(\"/home/u/x.png\");\n}"), 2, 14, "data:")
+	advTestCSSErr(t, "", customCSSCheck(`.a { background: u\72l(x.png); }`), 1, 18, "data:")
+	advTestCSSErr(t, "", customCSSCheck(`.a { background: u\rl(x.png); }`), 1, 18, "data:")
+	advTestCSSErr(t, "", customCSSCheck(`.a { background: url(d\61ta:x); }`), 1, 18, "data:")
+	advTestCSSErr(t, "", customCSSCheck(".a { background: image(url(x.png)); }"), 1, 24, "data:")
+	advTestCSSErr(t, "", customCSSCheck(".a { background: -gtk-scaled(url(data:,a), url(b.png)); }"), 1, 44, "data:")
+	advTestCSSErr(t, "", customCSSCheck("é.a { background: url(http://x/y.png); }"), 1, 19, "data:")
+	advTestCSSErr(t, "", customCSSCheck(".a { background: url("), 1, 18, "data:")
+	advTestCSSErr(t, "", customCSSCheck("\"a\\\"b\" .a { background: url(x); }"), 1, 25, "data:")
+	advTestCSSErr(t, "", customCSSCheck("url(\"x\\\"y\")"), 1, 1, "data:")
+
+	// Not text.
+	for _, bad := range []string{"\xff\xfe", "a\x00b", ".a{}\x00"} {
+		advTestCSSErr(t, bad, customCSSCheck(bad), 0, 0, "plain text")
+	}
+	// Size: exactly the limit is fine, one byte more is not.
+	at := strings.Repeat("a", model.MaxCustomCSS)
+	if err := customCSSCheck(at); err != nil {
+		t.Fatalf("at the limit: %v", err)
+	}
+	advTestCSSErr(t, "huge", customCSSCheck(at+"a"), 0, 0, "too large")
+	if got := customCSSErrorText(customCSSCheck(at + "a")); !strings.Contains(got, "1025 KiB") || !strings.Contains(got, "1024 KiB") {
+		t.Fatalf("size text %q", got)
+	}
+}
+
+func TestCustomCSSDecodeEscape(t *testing.T) {
+	for in, want := range map[string]rune{
+		`\41`:      'A',
+		`\000041x`: 'A',
+		`\41 x`:    'A',
+		`\0`:       0xfffd,
+		`\110000`:  0xfffd,
+		`\d800`:    0xfffd,
+		`\z`:       'z',
+	} {
+		rs := []rune(in)
+		r, n := customCSSDecodeEscape(rs, 0)
+		if r != want || n <= 1 {
+			t.Errorf("%q: %U (%d)", in, r, n)
+		}
+	}
+	if r, n := customCSSDecodeEscape([]rune(`\41 x`), 0); r != 'A' || n != 4 {
+		t.Fatalf("trailing space consumed: %U %d", r, n)
+	}
+	if r, n := customCSSDecodeEscape([]rune(`\`), 0); r != 0xfffd || n != 1 {
+		t.Fatalf("lone backslash: %U %d", r, n)
+	}
+}
+
+func TestCustomCSSParseError(t *testing.T) {
+	err := customCSSParseError(errors.New(`css layer "custom": 3:5: No property named "colr"; 4:1: Expected a valid selector`))
+	advTestCSSErr(t, "parse", err, 3, 5, `No property named "colr"`)
+	var ce *customCSSError
+	errors.As(err, &ce)
+	if ce.More != 1 {
+		t.Fatalf("more %d", ce.More)
+	}
+	if got := customCSSErrorText(err); got != `Line 3, column 5: No property named "colr" (1 more error)` {
+		t.Fatalf("text %q", got)
+	}
+	err = customCSSParseError(errors.New(`css layer "custom": 1:2: a; b; 2:2: c; 3:3: d`))
+	advTestCSSErr(t, "semicolons", err, 1, 2, "a; b")
+	if got := customCSSErrorText(err); !strings.HasSuffix(got, "(2 more errors)") {
+		t.Fatalf("text %q", got)
+	}
+	err = customCSSParseError(errors.New("weird"))
+	advTestCSSErr(t, "no position", err, 0, 0, "weird")
+	if got := customCSSErrorText(err); got != "weird" {
+		t.Fatalf("text %q", got)
+	}
+	if customCSSParseError(nil) != nil {
+		t.Fatal("nil error")
+	}
+	if got := customCSSErrorText(errors.New("plain")); got != "plain" {
+		t.Fatalf("plain %q", got)
+	}
+	if customCSSErrorText(nil) != "" {
+		t.Fatal("nil text")
+	}
+	if (&customCSSError{Line: 2, Col: 3, Msg: "m"}).Error() != "custom CSS 2:3: m" || (&customCSSError{Msg: "m"}).Error() != "custom CSS: m" {
+		t.Fatal("Error()")
+	}
+}
+
+// advTestLayers records customCSSSetLayer calls; fail makes a layer
+// refuse (as a GTK parse error would).
+type advTestLayers struct {
+	set  map[string]string
+	log  []string
+	fail error
+}
+
+func advTestSeamLayers(t *testing.T) *advTestLayers {
+	t.Helper()
+	l := &advTestLayers{set: map[string]string{}}
+	prev := customCSSSetLayer
+	customCSSSetLayer = func(_ *Host, name, css string) error {
+		l.log = append(l.log, name)
+		if l.fail != nil && css != "" {
+			return l.fail
+		}
+		if css == "" {
+			delete(l.set, name)
+		} else {
+			l.set[name] = css
+		}
+		return nil
+	}
+	t.Cleanup(func() { customCSSSetLayer = prev })
+	return l
+}
+
+func TestCustomCSSParseErrorKeepsLayer(t *testing.T) {
+	l := advTestSeamLayers(t)
+	if err := customCSSApply(nil, ".a { color: red; }"); err != nil {
+		t.Fatal(err)
+	}
+	l.fail = fmt.Errorf(`css layer "custom": 1:6: No property named "colr"`)
+	err := customCSSApply(nil, ".a { colr: red; }")
+	advTestCSSErr(t, "bad", err, 1, 6, "colr")
+	if l.set[customCSSLayer] != ".a { color: red; }" {
+		t.Fatalf("layer %q", l.set[customCSSLayer])
+	}
+	// Blocked CSS never reaches GTK.
+	n := len(l.log)
+	advTestCSSErr(t, "import", customCSSApply(nil, "@import 'x';"), 1, 1, "@import")
+	advTestCSSErr(t, "nul", customCSSApply(nil, "a\x00"), 0, 0, "plain text")
+	if len(l.log) != n || l.set[customCSSLayer] != ".a { color: red; }" {
+		t.Fatalf("blocked CSS reached the layer: %v", l.log)
+	}
+	// Blank CSS removes the layer.
+	l.fail = nil
+	if err := customCSSApply(nil, " \n\t"); err != nil || l.set[customCSSLayer] != "" {
+		t.Fatalf("blank: %v %q", err, l.set[customCSSLayer])
+	}
+}
+
+func TestSafeCSSEnv(t *testing.T) {
+	for v, want := range map[string]bool{"1": true, "true": true, " YES ": true, "on": true, "0": false, "": false, "no": false, "2": false} {
+		got := customCSSSafe(func(k string) (string, bool) {
+			if k != envSafeCSS {
+				t.Fatalf("looked up %q", k)
+			}
+			return v, true
+		})
+		if got != want {
+			t.Errorf("%s=%q: %v", envSafeCSS, v, got)
+		}
+	}
+	if customCSSSafe(func(string) (string, bool) { return "", false }) {
+		t.Fatal("unset is safe")
+	}
+	if customCSSSafe(nil) {
+		t.Fatal("nil lookup")
+	}
+	if envSafeCSS != "WHATS4LINUX_SAFE_CSS" {
+		t.Fatal(envSafeCSS)
+	}
+}
+
+// advTestClock is a fake one-shot timer source.
+type advTestClock struct {
+	now    time.Duration
+	timers []*advTestTimer
+}
+
+type advTestTimer struct {
+	at        time.Duration
+	f         func()
+	cancelled bool
+	fired     bool
+}
+
+func (c *advTestClock) after(d time.Duration, f func()) func() {
+	tm := &advTestTimer{at: c.now + d, f: f}
+	c.timers = append(c.timers, tm)
+	return func() { tm.cancelled = true }
+}
+
+func (c *advTestClock) advance(d time.Duration) {
+	c.now += d
+	for _, tm := range c.timers {
+		if !tm.cancelled && !tm.fired && tm.at <= c.now {
+			tm.fired = true
+			tm.f()
+		}
+	}
+}
+
+func (c *advTestClock) live() int {
+	n := 0
+	for _, tm := range c.timers {
+		if !tm.cancelled && !tm.fired {
+			n++
+		}
+	}
+	return n
+}
+
+func TestCustomCSSDebounce(t *testing.T) {
+	clk := &advTestClock{}
+	d := &customCSSDebouncer{delay: customCSSDebounceDelay, after: clk.after}
+	if customCSSDebounceDelay != 300*time.Millisecond {
+		t.Fatal(customCSSDebounceDelay)
+	}
+	runs := 0
+	f := func() { runs++ }
+	d.Trigger(f)
+	clk.advance(200 * time.Millisecond)
+	d.Trigger(f) // a keystroke restarts the wait
+	clk.advance(200 * time.Millisecond)
+	if runs != 0 || !d.Pending() || clk.live() != 1 {
+		t.Fatalf("early: runs %d pending %v live %d", runs, d.Pending(), clk.live())
+	}
+	clk.advance(100 * time.Millisecond)
+	if runs != 1 || d.Pending() || clk.live() != 0 {
+		t.Fatalf("after 300 ms: runs %d pending %v", runs, d.Pending())
+	}
+	// Stop cancels a pending run (Revert while a preview is pending).
+	d.Trigger(f)
+	d.Stop()
+	d.Stop()
+	clk.advance(time.Second)
+	if runs != 1 || d.Pending() {
+		t.Fatalf("stopped: runs %d", runs)
+	}
+	// A run may re-trigger itself.
+	again := true
+	var g func()
+	g = func() {
+		runs++
+		if again {
+			again = false
+			d.Trigger(g)
+		}
+	}
+	d.Trigger(g)
+	clk.advance(300 * time.Millisecond)
+	clk.advance(300 * time.Millisecond)
+	if runs != 3 || d.Pending() {
+		t.Fatalf("re-trigger: runs %d", runs)
+	}
+	// No timer source: runs at once.
+	var z customCSSDebouncer
+	z.Trigger(f)
+	if runs != 4 || z.Pending() {
+		t.Fatalf("no clock: %d", runs)
+	}
+	z.Trigger(nil)
+}
+
+func TestCustomCSSSizeText(t *testing.T) {
+	if customCSSSizeText(0) != "" || customCSSSizeText(model.MaxCustomCSS*9/10) != "" {
+		t.Fatal("counter below 90 %")
+	}
+	if got := customCSSSizeText(model.MaxCustomCSS*9/10 + 1); got != "922 KiB of 1024 KiB" {
+		t.Fatalf("at 90 %%: %q", got)
+	}
+	if got := customCSSSizeText(model.MaxCustomCSS + 1); got != "1025 KiB of 1024 KiB" {
+		t.Fatalf("over: %q", got)
+	}
+}
+
+func TestCustomCSSLayerOrder(t *testing.T) {
+	for _, c := range []struct{ in, want []string }{
+		{[]string{"font-scale", "custom", "theme-colors"}, []string{"font-scale", "theme-colors", "custom"}},
+		{[]string{"custom", "theme-colors-draft", "theme-colors", "x"}, []string{"x", "theme-colors", "theme-colors-draft", "custom"}},
+		{[]string{"font-scale", "theme-colors", "custom"}, []string{"font-scale", "theme-colors", "custom"}},
+		{nil, nil},
+		{[]string{"a"}, []string{"a"}},
+	} {
+		got, moved := customCSSOrdered(c.in)
+		if fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("%v → %v, want %v", c.in, got, c.want)
+		}
+		if moved != (fmt.Sprint(c.in) != fmt.Sprint(c.want)) {
+			t.Errorf("%v: moved %v", c.in, moved)
+		}
+	}
+}
+
+func TestCustomCSSStateOutlivesExt(t *testing.T) {
+	h := &Host{}
+	st := customCSSStateOf(h)
+	st.committed = "x"
+	h.resetExt() // logout
+	if customCSSStateOf(h) != st || customCSSStateOf(h).committed != "x" {
+		t.Fatal("state dropped with Host.Ext")
+	}
+	if customCSSStateOf(&Host{}) == st {
+		t.Fatal("hosts share state")
+	}
+	if customCSSStateOf(nil) == nil {
+		t.Fatal("nil host")
+	}
+	t.Cleanup(func() { delete(customCSSStates, h) })
+}
+
+func TestCustomCSSDisplayAndHex(t *testing.T) {
+	if got := customCSSDisplay("a\x00b\xffc"); got != "a�b�c" {
+		t.Fatalf("display %q", got)
+	}
+	if customCSSDisplay(".a{}") != ".a{}" {
+		t.Fatal("valid text changed")
+	}
+	if customCSSHex('F') != 15 || customCSSHex('a') != 10 || customCSSHex('9') != 9 || customCSSHex('g') != -1 {
+		t.Fatal("hex")
+	}
+	// An escape at the very end of a string, and an uppercase hex escape.
+	if err := customCSSCheck(`.a { content: "x\`); err != nil {
+		t.Fatal(err)
+	}
+	advTestCSSErr(t, "", customCSSCheck(`.a { background: \55RL(x); }`), 1, 18, "data:")
+}
+
+func TestCustomCSSIdleStatus(t *testing.T) {
+	st := &customCSSState{}
+	e := &customCSSEditor{st: st}
+	if e.idleStatus("") != "" || e.idleStatus("  \n") != "" {
+		t.Fatal("blank")
+	}
+	st.committed = ".a{}"
+	if e.idleStatus(".a{}") != customCSSApplied {
+		t.Fatal("applied")
+	}
+	// Refused at startup: the GTK error is shown for the saved text.
+	st.saved = ".a{colr:red}"
+	st.err = &customCSSError{Line: 1, Col: 4, Msg: "No property"}
+	if got := e.idleStatus(".a{colr:red}"); got != "Line 1, column 4: No property" {
+		t.Fatalf("startup error %q", got)
+	}
+	if got := e.idleStatus("@import 'x';"); !strings.Contains(got, "@import") {
+		t.Fatalf("blocked %q", got)
+	}
+	if got := e.idleStatus(".b{}"); got != customCSSToastStartErr {
+		t.Fatalf("not committed %q", got)
+	}
+	st.safe = true
+	if got := e.idleStatus(".a{colr:red}"); got != customCSSSafeStatus {
+		t.Fatalf("safe %q", got)
+	}
+}
