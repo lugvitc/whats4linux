@@ -17,6 +17,7 @@ import (
 
 func TestHeaderMenuModel(t *testing.T) {
 	testUI(t)
+	isolateExtensions(t) // the built-in menu only (milestones register items)
 	m := headerMenuModel()
 	if m.NItems() != 1 {
 		t.Fatalf("items = %d", m.NItems())
