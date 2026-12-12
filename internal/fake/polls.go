@@ -13,7 +13,8 @@ var _ model.PollService = (*Backend)(nil)
 
 // SendPoll trims the question and options, validates them and sends the
 // poll (KindPoll, Text = question), like the real backend. The pending
-// message is echoed as EventNewMessage.
+// message is echoed as EventNewMessage. Offline (see netLocked) it fails
+// with an error matching model.ErrOffline.
 func (b *Backend) SendPoll(ctx context.Context, chatID string, p model.NewPoll) (model.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return model.Message{}, err
@@ -25,6 +26,9 @@ func (b *Backend) SendPoll(ctx context.Context, chatID string, p model.NewPoll) 
 	poll := &model.Poll{Question: p.Question, Options: slices.Clone(p.Options), SelectableCount: p.SelectableCount}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.netLocked(); err != nil {
+		return model.Message{}, err
+	}
 	return b.sendLocked(chatID, model.SendOptions{}, true, func(m *model.Message) {
 		m.Kind, m.Text, m.Poll = model.KindPoll, p.Question, poll
 	})
@@ -32,13 +36,17 @@ func (b *Backend) SendPoll(ctx context.Context, chatID string, p model.NewPoll) 
 
 // SendPollVote replaces our vote (empty = withdraw): every option must
 // exist, at most once, within SelectableCount (ErrInvalid). The poll
-// message gets a new Poll and EventMessageUpdate carries it.
+// message gets a new Poll and EventMessageUpdate carries it. Offline it
+// fails with an error matching model.ErrOffline.
 func (b *Backend) SendPollVote(ctx context.Context, chatID, pollID string, selected []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.netLocked(); err != nil {
+		return err
+	}
 	i, err := b.msgIndexLocked(chatID, pollID)
 	if err != nil {
 		return err

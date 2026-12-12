@@ -38,7 +38,10 @@ func (b *Backend) LoadSettings(ctx context.Context) (model.Settings, error) {
 }
 
 // SaveSettings validates (ErrInvalid) and stores s. EventSettingsChanged
-// follows.
+// follows. Like the real backend, a change to a privacy switch
+// (ReadReceipts, BlockUnknown) needs a connection: offline it fails with
+// an error matching model.ErrOffline and nothing is saved; other fields
+// save offline.
 func (b *Backend) SaveSettings(ctx context.Context, s model.Settings) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -51,6 +54,12 @@ func (b *Backend) SaveSettings(ctx context.Context, s model.Settings) error {
 	defer b.mu.Unlock()
 	if b.closed {
 		return ErrClosed
+	}
+	old := b.x.settings
+	if s.ReadReceipts != old.ReadReceipts || s.BlockUnknown != old.BlockUnknown {
+		if err := b.netLocked(); err != nil {
+			return err // privacy lives on the server: nothing is saved
+		}
 	}
 	b.x.settings = s
 	cp := cloneSettings(s)

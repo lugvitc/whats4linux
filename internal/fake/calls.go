@@ -61,7 +61,8 @@ func (b *Backend) walkCallLocked(id string, states ...string) {
 
 // PlaceCall calls a user: calling, then ringing, then active (one
 // StatusStep apart). Group JIDs are ErrUnsupported; another call in
-// progress or a blocked peer is ErrNotAllowed.
+// progress or a blocked peer is ErrNotAllowed; offline (netLocked) an
+// error matching model.ErrOffline.
 func (b *Backend) PlaceCall(ctx context.Context, target string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -74,8 +75,8 @@ func (b *Backend) PlaceCall(ctx context.Context, target string) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.closed {
-		return ErrClosed
+	if err := b.netLocked(); err != nil {
+		return err
 	}
 	if b.callBusyLocked() {
 		return fmt.Errorf("fake: a call is in progress: %w", model.ErrNotAllowed)
@@ -111,10 +112,11 @@ func (b *Backend) SimulateIncomingCall(peerJID string) {
 	b.setCallLocked(model.CallStateRinging)
 }
 
-// ringingLocked checks for a ringing incoming call. Caller holds b.mu.
+// ringingLocked checks for a connection (netLocked: closed, not logged
+// in or offline) and a ringing incoming call. Caller holds b.mu.
 func (b *Backend) ringingLocked() error {
-	if b.closed {
-		return ErrClosed
+	if err := b.netLocked(); err != nil {
+		return err
 	}
 	if b.call.Direction != model.CallIncoming || b.call.State != model.CallStateRinging {
 		return fmt.Errorf("fake: no incoming call is ringing: %w", model.ErrNotAllowed)
