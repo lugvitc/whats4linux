@@ -169,9 +169,10 @@ Check the log before you share it.
   downloads.
 - [ ] **7.3 Fast scrolling.** Scroll quickly through a chat with hundreds
   of photos. **Expected:** no freeze, bubbles keep their size, pictures
-  fill in as you stop. Memory is **not** expected to stay flat yet: it
-  grows with every picture decoded (see Known issues). Note the RSS in
-  `top` before and after a few passes for the record.
+  fill in as you stop. Memory rises while scrolling and falls back once
+  you stop (decoded pictures are freed since gotk4 v0.4.1); some growth
+  remains (see Known issues). Note the RSS in `top` before and after a
+  few passes for the record.
 
 ## 8. Sending media
 
@@ -264,23 +265,20 @@ videos" or "Document", type a caption in the message box, press Enter.
 
 ## Known issues (deferred)
 
-- **Memory grows while scrolling media (gotk4 v0.3.1).** Every GObject the
-  Go side creates and later drops is never freed with gotk4 v0.3.1: its
-  object box is made weak but the box's finalizer never runs, so the
-  toggle reference is never removed and the object is never finalized.
-  Each decoded picture is a new `GdkMemoryTexture`, so the pixels of
-  every texture the cache evicted stay in memory: scrolling a
-  300-picture chat top↔bottom three times took the app from ~176 MiB to
-  ~2 GiB RSS (1.08 GB of it decoded pixels), while the texture cache
-  itself held 32.7 MiB. GTK frees such textures correctly (checked from
-  C); a standalone test against gotk4 v0.4.1 (standard `weak` package in
-  its object registry) frees 20/20, v0.3.1 0/20. Fix path: upgrade gotk4
-  to v0.4.1 in its own task and run every suite (preferred); or create and
-  release textures through cgo (does not help other objects). Reproduce
-  with `W4L_M4_BENCH=1 go test ./internal/ui/gtk/ -run 'TestM4TextureRelease|TestM4ScrollCost' -v`.
-  Deferred by the user.
+- **Memory while scrolling media.** Fixed for pictures by the gotk4
+  v0.4.1 upgrade (2026-12-13): v0.3.1 never finalized a GObject whose Go
+  wrapper was dropped, so every evicted texture kept its pixels
+  (`TestM4TextureRelease` 0/20 released; the 300-picture bench went from
+  202 MiB to 1.22 GiB, 835 MiB after GC). With v0.4.1: 20/20 released;
+  224 MiB → 504 MiB peak → 358 MiB after GC (`W4L_M4_BENCH=1 go test
+  ./internal/ui/gtk/ -run TestM4ScrollCost -v`). Still leaking: timeline
+  rows the chat list tears down (154 of 374 during that bench) are never
+  freed, because callbacks inside a row capture the row's own widgets
+  (`TestTimelineRowsReleased` skips with the numbers until fixed).
 - **Frame cost while flinging a chat full of pictures.** 23–52 ms of CPU
   per frame (cairo, 300 pictures, 300 px per frame) against 8.6 ms for the
   M2 text-chat bench measured in the same session: the plan's target (M2
-  + 20 %) is not met. Part of it is likely texture churn from the leak
-  above; deferred with it and to be measured again after any gotk4 change.
+  + 20 %) is not met. Measured again after the gotk4 v0.4.1 upgrade
+  (2026-12-13, same machine, cairo): 13.5–18.0 ms CPU per frame against
+  13.3–16.2 ms with v0.3.1 in the same session — the leak was not the
+  cause; still deferred.
