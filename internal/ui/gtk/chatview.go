@@ -55,9 +55,12 @@ type ChatView struct {
 	historyBar   *gtk.ProgressBar
 	historyStop  func()
 
-	focusWin activeWindow // window whose is-active is watched
-	focusSig coreglib.SignalHandle
-	focused  func() bool // window focus; tests replace it
+	focusWin   activeWindow // window whose is-active is watched
+	focusSig   coreglib.SignalHandle
+	focused    func() bool // window focus; tests replace it
+	mapTick    uint        // reports the rows on screen after a map (chatview_map.go)
+	remapped   bool        // unmapped since the last map (a side panel covered it)
+	focusWasIn bool        // the keyboard focus was in the view when it was unmapped
 
 	list    *gtk.ListView
 	keys    *gtk.StringList
@@ -112,7 +115,8 @@ func NewChatView(c *Context) *ChatView {
 	}
 	root.Append(v.buildHistorySync())
 	root.Append(v.buildHistory())
-	root.ConnectMap(v.watchFocus)
+	root.ConnectMap(v.mapped)
+	root.ConnectUnmap(v.unmapped)
 	// Unrealize, not destroy: Go keeps a reference to the root, so it is not
 	// disposed with its window; unrealize always runs when the window goes.
 	root.ConnectUnrealize(v.unwatchFocus)
