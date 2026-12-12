@@ -412,11 +412,16 @@ func (u *ui) startTray() {
 	h.SetWindowHandler(func(cmd model.WindowCommand) {
 		u.poster.post(func() { u.windowCommand(cmd) })
 	})
-	u.trayRunning = true
 	go func() {
-		if err := h.StartTray(); err != nil && u.ctx.Err() == nil {
-			log.Printf("tray: %v", err)
+		err := h.StartTray()
+		if err != nil {
+			if u.ctx.Err() == nil {
+				log.Printf("tray: %v", err)
+			}
+			return
 		}
+		// Close-to-tray only hides the window once a tray can bring it back.
+		u.poster.post(func() { u.trayRunning = true })
 	}()
 }
 

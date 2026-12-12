@@ -241,7 +241,7 @@ func TestRegistryFrozen(t *testing.T) {
 		func() { registerEventHandler(model.EventCall, "x", noEvent) },
 		func() { registerStartup("x", func(*Host) {}) },
 		func() { registerScreenshotAction("x", noShot) },
-		func() { registerSendInterceptor(0, func(string, string) bool { return false }) },
+		func() { registerSendInterceptor(0, func(*Host, SendRequest, func(bool)) bool { return false }) },
 		func() { registerSendEnabler(func(string) bool { return false }) },
 		func() { registerAttachMenuItem(AttachMenuItem{ID: "x", Activate: noAttach}) },
 		func() { registerSystemRow(model.KindPoll, noSystem) },
@@ -399,9 +399,13 @@ type actionsBackend struct {
 	mu       sync.Mutex
 	withOpts []model.SendOptions
 	withErr  error
+	before   func() // runs first (tests block in-flight sends)
 }
 
 func (b *actionsBackend) SendTextWith(_ context.Context, chatID, text string, o model.SendOptions) (model.Message, error) {
+	if b.before != nil {
+		b.before()
+	}
 	b.mu.Lock()
 	b.withOpts = append(b.withOpts, o)
 	err := b.withErr
@@ -428,119 +432,158 @@ func TestSendPathUsesOptions(t *testing.T) {
 	okSend := func(chatID, text string) (model.Message, error) {
 		return model.Message{ID: "s1", ChatID: chatID, FromMe: true, Text: text, At: end, Status: model.StatusPending}, nil
 	}
-	src := &optSource{opts: model.SendOptions{QuotedID: "q"}}
-	wire := func(h *harness) {
-		h.k.sendOpts = func(id string) model.SendOptions { return mergeSendOptions(id, []SendOptionSource{src}) }
-		h.k.markSent = func(id string) { src.Sent(id) }
-	}
+	var outcomes []bool
+	finished := func(sent bool) { outcomes = append(outcomes, sent) }
 
-	// MessageActions + options → SendTextWith; success tells the source.
+	// MessageActions + options → SendTextWith; finished(true).
 	ab := &actionsBackend{}
 	ab.send = okSend
 	h := newHarness(t, ab)
-	wire(h)
 	h.openLoaded(chatA)
-	if !h.k.send("hi") {
+	if !h.k.sendWith("hi", model.SendOptions{QuotedID: "q"}, finished) {
 		t.Fatal("send refused")
 	}
 	h.pump(1)
 	if len(ab.withOpts) != 1 || ab.withOpts[0].QuotedID != "q" || len(ab.sends) != 0 {
 		t.Fatalf("SendTextWith %v, SendText %v", ab.withOpts, ab.sends)
 	}
-	if !slices.Equal(src.sent, []string{chatA.ID}) {
-		t.Fatalf("Sent calls %v", src.sent)
+	if !slices.Equal(outcomes, []bool{true}) {
+		t.Fatalf("finished %v", outcomes)
 	}
 
-	// Failure keeps the options (no Sent) and restores the draft.
+	// Failure → finished(false), draft restored.
 	ab.withErr = errors.New("offline")
-	src.sent = nil
-	h.k.send("again")
+	h.k.sendWith("again", model.SendOptions{QuotedID: "q"}, finished)
 	h.pump(1)
-	if len(src.sent) != 0 {
-		t.Fatal("Sent after a failed send")
+	if !slices.Equal(outcomes, []bool{true, false}) {
+		t.Fatalf("finished %v", outcomes)
 	}
 	if len(h.s.drafts) == 0 || h.s.drafts[len(h.s.drafts)-1] != "again" {
 		t.Fatalf("draft not restored: %v", h.s.drafts)
 	}
 
-	// No options → SendText even with MessageActions.
+	// No options → SendText even with MessageActions; nil finished is fine.
 	ab.withErr = nil
-	src.opts = model.SendOptions{}
 	h.k.send("plain")
 	h.pump(1)
 	if len(ab.sends) != 1 || ab.sends[0] != "plain" || len(ab.withOpts) != 2 {
-		t.Fatalf("plain send: SendText %v, SendTextWith %d", ab.sends, len(ab.withOpts))
-	}
-	if !slices.Equal(src.sent, []string{chatA.ID}) {
-		t.Fatalf("Sent after plain send: %v", src.sent)
+		t.Fatalf("plain send: SendText %v, SendTextWith %d", ab.withOpts, len(ab.withOpts))
 	}
 
 	// A backend without MessageActions drops the options.
-	src.opts = model.SendOptions{QuotedID: "q"}
-	src.sent = nil
 	sb := &stubBackend{send: okSend}
 	h2 := newHarness(t, sb)
-	wire(h2)
 	h2.openLoaded(chatA)
-	h2.k.send("x")
+	h2.k.sendWith("x", model.SendOptions{QuotedID: "q"}, finished)
 	h2.pump(1)
-	if len(sb.sends) != 1 || len(src.sent) != 1 {
-		t.Fatalf("fallback: sends %v, Sent %v", sb.sends, src.sent)
+	if len(sb.sends) != 1 || outcomes[len(outcomes)-1] != true {
+		t.Fatalf("fallback: sends %v, outcomes %v", sb.sends, outcomes)
+	}
+
+	// Blank text or no open chat: refused, finished never runs.
+	n := len(outcomes)
+	if h2.k.sendWith("  ", model.SendOptions{QuotedID: "q"}, finished) {
+		t.Fatal("blank accepted")
+	}
+	h2.k.close()
+	if h2.k.sendWith("x", model.SendOptions{}, finished) || len(outcomes) != n {
+		t.Fatal("closed chat accepted")
 	}
 }
 
-func TestSendInterceptors(t *testing.T) {
+func TestSendInterceptorOrder(t *testing.T) {
 	isolateExtensions(t)
-	var calls []string
-	registerSendInterceptor(10, func(chatID, text string) bool {
-		calls = append(calls, "late:"+text)
-		return true
-	})
-	registerSendInterceptor(-1, func(chatID, text string) bool {
-		calls = append(calls, "early:"+chatID+":"+text)
-		return text == "attach"
-	})
-	registerSendInterceptor(10, func(string, string) bool {
-		calls = append(calls, "tie")
-		return true
-	})
-	if !extensions.interceptSend("c", "attach") || !slices.Equal(calls, []string{"early:c:attach"}) {
-		t.Fatalf("calls %v", calls)
+	nop := func(*Host, SendRequest, func(bool)) bool { return false }
+	registerSendInterceptor(10, nop)
+	registerSendInterceptor(-1, nop)
+	registerSendInterceptor(10, nop)
+	var prios []int
+	var seqs []int
+	for _, si := range extensions.interceptors {
+		prios = append(prios, si.prio)
+		seqs = append(seqs, si.seq)
 	}
-	calls = nil
-	if !extensions.interceptSend("c", "x") || !slices.Equal(calls, []string{"early:c:x", "late:x"}) {
-		t.Fatalf("priority order: %v", calls)
+	if !slices.Equal(prios, []int{-1, 10, 10}) || !slices.Equal(seqs, []int{1, 0, 2}) {
+		t.Fatalf("order prios %v seqs %v", prios, seqs)
 	}
+}
 
-	// The controller consults them before the default path (blank text
-	// included); a handled send never reaches the backend.
-	b := &stubBackend{}
-	h := newHarness(t, b)
-	h.openLoaded(chatA)
-	calls = nil
-	if !h.k.send("   ") {
-		t.Fatal("intercepted blank send refused")
-	}
-	if len(b.sends) != 0 {
-		t.Fatal("intercepted send reached SendText")
-	}
-	if h.k.send("x"); len(calls) == 0 {
-		t.Fatal("interceptors not consulted")
-	}
-
-	// A panicking interceptor is contained and the next one runs.
+func TestBreakSystemGroups(t *testing.T) {
 	isolateExtensions(t)
-	registerSendInterceptor(0, func(string, string) bool { panic("boom") })
-	registerSendInterceptor(1, func(string, string) bool { return true })
-	if !h.k.send("y") {
-		t.Fatal("send after a panicking interceptor")
+	msgs := []model.Message{
+		{ID: "1", SenderID: "a", At: chatT0},
+		{ID: "2", SenderID: "a", At: chatT0.Add(time.Second)},
+		{ID: "n", SenderID: "a", At: chatT0.Add(2 * time.Second), Kind: model.KindUnsupported},
+		{ID: "3", SenderID: "a", At: chatT0.Add(3 * time.Second)},
+		{ID: "4", SenderID: "a", At: chatT0.Add(4 * time.Second)},
 	}
+	rows := view.BuildRows(msgs, chatT0)
+	if got := breakSystemGroups(rows, extensions); &got[0] != &rows[0] {
+		t.Fatal("copied without system rows")
+	}
+	registerSystemRow(model.KindUnsupported, noSystem)
+	got := breakSystemGroups(rows, extensions)
+	byID := map[string]view.Row{}
+	for _, r := range got {
+		if r.Msg != nil {
+			byID[r.Msg.ID] = r
+		}
+	}
+	if !byID["2"].LastInGroup || !byID["n"].FirstInGroup || !byID["n"].LastInGroup || !byID["3"].FirstInGroup {
+		t.Fatalf("runs not broken: %+v", byID)
+	}
+	if byID["1"].LastInGroup || byID["4"].FirstInGroup {
+		t.Fatal("other rows changed")
+	}
+	for _, r := range rows {
+		if r.Msg != nil && r.Msg.ID == "3" && r.FirstInGroup {
+			t.Fatal("input mutated")
+		}
+	}
+	// A system message at the edges (next to a separator or nothing).
+	edge := view.BuildRows(msgs[2:3], chatT0)
+	if out := breakSystemGroups(edge, extensions); !out[len(out)-1].FirstInGroup {
+		t.Fatal("lone notice")
+	}
+	// A deleted notice is a bubble again: no break.
+	del := slices.Clone(msgs)
+	del[2].Deleted = true
+	drows := view.BuildRows(del, chatT0)
+	if out := breakSystemGroups(drows, extensions); &out[0] != &drows[0] {
+		t.Fatal("deleted notice broke the run")
+	}
+	if _, ok := extensions.systemRowFor(&model.Message{Kind: model.KindUnsupported, Deleted: true}); ok {
+		t.Fatal("deleted message routed to a system row")
+	}
+}
 
-	// Closed chat: nothing runs.
-	h.k.close()
-	if h.k.send("z") {
-		t.Fatal("send with no chat open")
+func TestExtensionsFrozenHooks(t *testing.T) {
+	isolateExtensions(t)
+	var order []string
+	onExtensionsFrozen(func() {
+		order = append(order, "a")
+		// A hook may still register, even another hook.
+		registerStartup("derived", func(*Host) {})
+		onExtensionsFrozen(func() { order = append(order, "nested") })
+	})
+	onExtensionsFrozen(func() { panic("contained") })
+	onExtensionsFrozen(func() { order = append(order, "b") })
+	if extensionsFrozen() {
+		t.Fatal("frozen before newUI")
 	}
+	freezeExtensions()
+	freezeExtensions() // idempotent
+	if !extensionsFrozen() || !slices.Equal(order, []string{"a", "b", "nested"}) {
+		t.Fatalf("hooks %v frozen=%v", order, extensionsFrozen())
+	}
+	if len(extensions.startup) != 1 {
+		t.Fatal("hook registration lost")
+	}
+	onExtensionsFrozen(func() { order = append(order, "late") })
+	if order[len(order)-1] != "late" {
+		t.Fatal("hook after the freeze did not run at once")
+	}
+	mustPanic(t, "nil callback", func() { onExtensionsFrozen(nil) })
 }
 
 func TestSendEnablers(t *testing.T) {
@@ -548,6 +591,7 @@ func TestSendEnablers(t *testing.T) {
 	if extensions.sendEnabled("c") {
 		t.Fatal("no enablers")
 	}
+	registerSendEnabler(func(string) bool { panic("enabler") })
 	on := map[string]bool{}
 	registerSendEnabler(func(string) bool { return false })
 	registerSendEnabler(func(id string) bool { return on[id] })

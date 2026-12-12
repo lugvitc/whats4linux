@@ -110,11 +110,6 @@ type chatController struct {
 	refreshAgain bool // another refresh was asked for meanwhile
 	window       int  // bumps when a refresh restarts the timeline
 
-	// Send options from the composer accessories and the success hook
-	// (Host.SendOptions / Host.MarkSent); nil = none.
-	sendOpts func(chatID string) model.SendOptions
-	markSent func(chatID string)
-
 	jumping *jumpRequest // JumpToMessage in progress
 }
 
@@ -756,29 +751,22 @@ func (k *chatController) mergeNewest(page []model.Message) {
 }
 
 // send starts sending text as typed (surrounding whitespace only decides
-// emptiness); it reports whether the text was accepted (the caller then
-// clears the composer). Registered send interceptors are consulted first
-// (in priority order; one that handles the send wins, even for a blank
-// text). The default path sends with the accessories' options
-// (SendTextWith when the backend has model.MessageActions and the options
-// are not empty, else SendText). A send the backend rejected restores the
-// draft and keeps the options; one it stored and failed to deliver stays
-// in the timeline marked failed. On success the option sources are told.
+// emptiness) with no options; it reports whether the text was accepted.
 func (k *chatController) send(text string) bool {
-	if !k.isOpen {
+	return k.sendWith(text, model.SendOptions{}, nil)
+}
+
+// sendWith sends text with opts: SendTextWith when opts are not empty and
+// the backend has model.MessageActions, else SendText. finished (may be
+// nil) runs on the main thread with the outcome once the backend answered
+// (sent = no error). A send the backend rejected restores the draft (when
+// the composer is empty); one it stored and failed to deliver stays in
+// the timeline marked failed.
+func (k *chatController) sendWith(text string, opts model.SendOptions, finished func(sent bool)) bool {
+	if !k.isOpen || strings.TrimSpace(text) == "" {
 		return false
 	}
 	gen, c, id := k.gen, k.c, k.chat.ID
-	if extensions.interceptSend(id, text) {
-		return true
-	}
-	if strings.TrimSpace(text) == "" {
-		return false
-	}
-	var opts model.SendOptions
-	if k.sendOpts != nil {
-		opts = k.sendOpts(id)
-	}
 	ma, withOpts := c.Backend.(model.MessageActions)
 	withOpts = withOpts && !opts.IsZero()
 	go func() {
@@ -789,7 +777,12 @@ func (k *chatController) send(text string) bool {
 		} else {
 			m, err = c.Backend.SendText(c.Ctx, id, text)
 		}
-		c.Post(func() { k.sent(gen, id, text, m, err) })
+		c.Post(func() {
+			if finished != nil {
+				finished(err == nil)
+			}
+			k.sent(gen, id, text, m, err)
+		})
 	}()
 	return true
 }
@@ -808,8 +801,6 @@ func (k *chatController) sent(gen int, chatID, text string, m model.Message, err
 			return
 		}
 		// Stored as failed: shown with the failure mark below.
-	} else if k.markSent != nil {
-		k.markSent(chatID)
 	}
 	if gen != k.gen || m.ChatID != k.chat.ID {
 		return // the message is in its chat's history; not shown here
@@ -977,7 +968,47 @@ func (k *chatController) publishIfLoaded(upd rowUpdate) {
 }
 
 func (k *chatController) publish(upd rowUpdate) {
-	k.s.setRows(view.BuildRows(k.msgs, k.now()), upd)
+	k.s.setRows(breakSystemGroups(view.BuildRows(k.msgs, k.now()), extensions), upd)
+}
+
+// breakSystemGroups ends sender runs at system rows (registerSystemRow):
+// a notice pill is its own group, the message before it ends a run and
+// the one after it starts one. rows is not mutated.
+func breakSystemGroups(rows []view.Row, reg *extensionRegistry) []view.Row {
+	if len(reg.systemRows) == 0 {
+		return rows
+	}
+	var out []view.Row
+	set := func(i int, first, last bool) {
+		if out == nil {
+			out = slices.Clone(rows)
+		}
+		if first {
+			out[i].FirstInGroup = true
+		}
+		if last {
+			out[i].LastInGroup = true
+		}
+	}
+	for i, r := range rows {
+		if r.Kind != view.RowMessage {
+			continue
+		}
+		if _, ok := reg.systemRowFor(r.Msg); !ok {
+			continue
+		}
+		set(i, true, true)
+		if i > 0 && rows[i-1].Kind == view.RowMessage {
+			set(i-1, false, true)
+		}
+		if i+1 < len(rows) && rows[i+1].Kind == view.RowMessage {
+			set(i+1, true, false)
+		}
+	}
+	if out == nil {
+		return rows
+	}
+	return out
 }
 
 // timelineDiff is the minimal splice turning one key list into another, plus

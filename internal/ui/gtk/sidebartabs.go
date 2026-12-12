@@ -62,7 +62,7 @@ type sidebarTab struct {
 
 // tabSpecs is the built-in chats tab plus the registered ones, in order.
 func tabSpecs(reg []SidebarTabSpec) []SidebarTabSpec {
-	chats := SidebarTabSpec{ID: tabChats, Label: i18n.T("Chats"), SearchPlaceholder: i18n.T(searchPlaceholder)}
+	chats := SidebarTabSpec{ID: tabChats, Label: "Chats", SearchPlaceholder: searchPlaceholder} // msgids
 	out := []SidebarTabSpec{chats}
 	for _, s := range reg {
 		out = insertOrdered(out, s, func(t SidebarTabSpec) (int, string) { return t.Order, t.ID })
@@ -73,7 +73,7 @@ func tabSpecs(reg []SidebarTabSpec) []SidebarTabSpec {
 // headerMenuItems is the ⋮ menu: the registered items and Log out, by
 // (Order, ID).
 func headerMenuItems(reg []SidebarMenuItem) []SidebarMenuItem {
-	out := []SidebarMenuItem{{ID: menuItemLogout, Label: i18n.T(menuLogout), Order: logoutOrder}}
+	out := []SidebarMenuItem{{ID: menuItemLogout, Label: menuLogout, Order: logoutOrder}}
 	for _, it := range reg {
 		out = insertOrdered(out, it, func(m SidebarMenuItem) (int, string) { return m.Order, m.ID })
 	}
@@ -85,10 +85,10 @@ func headerMenuModelFor(items []SidebarMenuItem) *gio.Menu {
 	m := gio.NewMenu()
 	for _, it := range items {
 		if it.ID == menuItemLogout {
-			m.Append(it.Label, actionLogout)
+			m.Append(i18n.T(it.Label), actionLogout)
 			continue
 		}
-		mi := gio.NewMenuItem(it.Label, "")
+		mi := gio.NewMenuItem(i18n.T(it.Label), "")
 		mi.SetActionAndTargetValue(sidebarExtGroup+"."+sidebarExtRun, glib.NewVariantString(it.ID))
 		m.AppendItem(mi)
 	}
@@ -109,7 +109,7 @@ func (s *Sidebar) installMenuItems(parent *gtk.Box, items []SidebarMenuItem) {
 		id := p.String()
 		for _, it := range items {
 			if it.ID == id {
-				it.Activate(s.c.host())
+				safeCall("sidebar menu item "+it.ID, func() { it.Activate(s.c.host()) })
 				return
 			}
 		}
@@ -134,7 +134,7 @@ func (s *Sidebar) newTabStrip(specs []SidebarTabSpec, chatsPage gtk.Widgetter) (
 			stack.AddNamed(t.tab.Root(), spec.ID)
 		}
 		t.button = gtk.NewButton()
-		t.button.SetLabel(spec.Label)
+		t.button.SetLabel(i18n.T(spec.Label))
 		t.button.AddCSSClass("sidebar-tab")
 		id := spec.ID
 		t.button.ConnectClicked(func() { s.ShowTab(id) })
@@ -167,7 +167,7 @@ func (s *Sidebar) ShowTab(id string) {
 	}
 	s.curTab = id
 	s.tabStack.SetVisibleChildName(id)
-	s.search.SetPlaceholderText(next.spec.SearchPlaceholder)
+	s.search.SetPlaceholderText(i18n.T(next.spec.SearchPlaceholder))
 	s.searchBar.SetVisible(next.spec.SearchPlaceholder != "")
 	if next.tab != nil {
 		next.tab.Shown()

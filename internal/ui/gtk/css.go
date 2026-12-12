@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -74,13 +75,14 @@ func embeddedCSS(assetsDir string) (string, error) {
 // directory and swaps in a freshly parsed provider; a stylesheet with parse
 // errors is rejected so the last good one stays active.
 type cssManager struct {
-	display   *gdk.Display
-	assetsDir string // file:// URI substituted for @ASSETS@
-	devDir    string
-	current   *gtk.CSSProvider
-	monitor   gio.FileMonitorrer // kept referenced so it is not collected
-	pending   glib.SourceHandle
-	layers    map[string]*gtk.CSSProvider // SetCSSLayer providers by name
+	display    *gdk.Display
+	assetsDir  string // file:// URI substituted for @ASSETS@
+	devDir     string
+	current    *gtk.CSSProvider
+	monitor    gio.FileMonitorrer // kept referenced so it is not collected
+	pending    glib.SourceHandle
+	layers     map[string]*gtk.CSSProvider // SetCSSLayer providers by name
+	layerOrder []string                    // layer names, first set first
 }
 
 func newCSSManager(display *gdk.Display, assetsDir, devDir string) *cssManager {
@@ -172,18 +174,21 @@ func (m *cssManager) schedule() {
 	})
 }
 
-// setLayer installs css as the named user layer (above the application
-// stylesheet; layers stack in the order they were first set). "" removes
-// the layer. CSS with parse errors is rejected and the old layer kept.
+// setLayer installs css as the named user layer, above the application
+// stylesheet. Layers keep the order in which they were first set (a later
+// layer wins over an earlier one): replacing a layer re-adds the layers
+// after it so the order is preserved. "" removes the layer. CSS with
+// parse errors is rejected and the old layer kept.
 func (m *cssManager) setLayer(name, css string) error {
 	if m.layers == nil {
 		m.layers = map[string]*gtk.CSSProvider{}
 	}
-	old := m.layers[name]
+	idx := slices.Index(m.layerOrder, name)
 	if css == "" {
-		if old != nil {
-			gtk.StyleContextRemoveProviderForDisplay(m.display, old)
+		if idx >= 0 {
+			gtk.StyleContextRemoveProviderForDisplay(m.display, m.layers[name])
 			delete(m.layers, name)
+			m.layerOrder = slices.Delete(m.layerOrder, idx, idx+1)
 		}
 		return nil
 	}
@@ -191,10 +196,20 @@ func (m *cssManager) setLayer(name, css string) error {
 	if errs, _ := loadCSSChecked(p, css); len(errs) > 0 {
 		return fmt.Errorf("css layer %q: %s", name, strings.Join(errs, "; "))
 	}
-	if old != nil {
-		gtk.StyleContextRemoveProviderForDisplay(m.display, old)
+	if idx < 0 {
+		m.layerOrder = append(m.layerOrder, name)
+		m.layers[name] = p
+		gtk.StyleContextAddProviderForDisplay(m.display, p, gtk.STYLE_PROVIDER_PRIORITY_USER)
+		return nil
 	}
-	gtk.StyleContextAddProviderForDisplay(m.display, p, gtk.STYLE_PROVIDER_PRIORITY_USER)
+	// GTK orders providers of one priority by insertion: remove this layer
+	// and the ones after it, then add them back in order.
+	for _, n := range m.layerOrder[idx:] {
+		gtk.StyleContextRemoveProviderForDisplay(m.display, m.layers[n])
+	}
 	m.layers[name] = p
+	for _, n := range m.layerOrder[idx:] {
+		gtk.StyleContextAddProviderForDisplay(m.display, m.layers[n], gtk.STYLE_PROVIDER_PRIORITY_USER)
+	}
 	return nil
 }

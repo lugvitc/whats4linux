@@ -413,3 +413,19 @@ func (w *timelineRow) bindSystem(m *model.Message, f SystemRowFactory) {
 	mm := *m
 	w.systemShown = &mm
 }
+
+// release drops everything the row holds for its bound message (list item
+// unbound or torn down, chat switched, logout): parts are unbound, an
+// open message menu closes and a system pill is removed.
+func (w *timelineRow) release() {
+	w.msg = nil
+	w.menu.close()
+	w.parts.unbindAll(w.bubble)
+	if w.system != nil {
+		if old := w.system.FirstChild(); old != nil {
+			w.system.Remove(old)
+		}
+		w.system.SetVisible(false)
+	}
+	w.systemShown = nil
+}

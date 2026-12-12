@@ -41,16 +41,30 @@ type ComposerAccessorySpec struct {
 	New   func(h *Host) ComposerAccessory
 }
 
-// SendInterceptor may take over a send (attachments with a caption): it
-// reports whether it handled chatID's send of text.
-type SendInterceptor func(chatID string, text string) (handled bool)
+// SendRequest is one send the composer asks for.
+type SendRequest struct {
+	ChatID, Text string
+	Opts         model.SendOptions // what the accessories collected (quote, …)
+}
+
+// SendInterceptor may take over a send (attachments with a caption). It
+// reports whether it handled req. When it did, the composer keeps the
+// text, the accessories' state and Send disabled until done is called:
+// done(true) clears the text and tells the option sources (MarkSent),
+// like a successful default send; done(false) keeps everything and
+// re-enables Send. done may be called from any goroutine (it posts to
+// the main thread) and only its first call counts. When no interceptor
+// handles the request, the default text send runs.
+type SendInterceptor func(h *Host, req SendRequest, done func(sent bool)) (handled bool)
 
 // AttachMenuItem is an entry of the composer's attach menu
-// (registerAttachMenuItem). Icon is an SVG path in a 24×24 viewBox
-// ("" = none).
+// (registerAttachMenuItem). Label is a msgid; Icon is an SVG path in a
+// 24×24 viewBox ("" = none). Visible (nil = always) decides per chat; the
+// attach button hides when no item is visible.
 type AttachMenuItem struct {
 	ID, Label, Icon string
 	Order           int
+	Visible         func(h *Host, chatID string) bool
 	Activate        func(h *Host, chatID string)
 }
 
@@ -115,7 +129,7 @@ func (k *composer) buildSlot(box *gtk.Box, reg *extensionRegistry, slot Composer
 
 // newAttachButton is the attach icon as a menu button listing the
 // registered attach items (none registered: nil, the icon stays
-// decorative).
+// decorative). Labels are msgids, translated here.
 func (k *composer) newAttachButton(items []AttachMenuItem) gtk.Widgetter {
 	if len(items) == 0 {
 		return nil
@@ -132,6 +146,7 @@ func (k *composer) newAttachButton(items []AttachMenuItem) gtk.Widgetter {
 	pop.SetHasArrow(false)
 	pop.SetPosition(gtk.PosTop)
 	box := gtk.NewBox(gtk.OrientationVertical, 0)
+	k.attachItems = nil
 	for _, it := range items {
 		b := gtk.NewButton()
 		b.AddCSSClass("flat")
@@ -140,21 +155,54 @@ func (k *composer) newAttachButton(items []AttachMenuItem) gtk.Widgetter {
 		if it.Icon != "" {
 			row.Append(newIcon(iconDef{24, it.Icon}, 20, "msg-action-icon"))
 		}
-		l := gtk.NewLabel(it.Label)
+		l := gtk.NewLabel(i18n.T(it.Label))
 		l.SetXAlign(0)
 		row.Append(l)
 		b.SetChild(row)
-		act := it.Activate
+		it := it
 		b.ConnectClicked(func() {
 			pop.Popdown()
 			if id := k.chat.ID; id != "" {
-				act(k.c.host(), id)
+				safeCall("attach item "+it.ID, func() { it.Activate(k.c.host(), id) })
 			}
 		})
 		box.Append(b)
+		k.attachItems = append(k.attachItems, attachEntry{item: it, button: b})
 	}
 	pop.SetChild(box)
 	mb.SetPopover(pop)
 	k.attach = mb
 	return mb
+}
+
+// attachEntry is one attach-menu button and its item.
+type attachEntry struct {
+	item   AttachMenuItem
+	button *gtk.Button
+}
+
+// attachVisible reports whether it is shown for chatID (nil Visible =
+// always; a panicking Visible hides it).
+func attachVisible(h *Host, it AttachMenuItem, chatID string) bool {
+	if it.Visible == nil {
+		return true
+	}
+	vis := false
+	safeCall("attach item visibility "+it.ID, func() { vis = it.Visible(h, chatID) })
+	return vis
+}
+
+// updateAttach shows the attach items visible for the open chat; the
+// button hides when none is (or no chat is open).
+func (k *composer) updateAttach() {
+	if k.attach == nil {
+		return
+	}
+	any := false
+	for _, e := range k.attachItems {
+		vis := k.chat.ID != "" && attachVisible(k.c.host(), e.item, k.chat.ID)
+		e.button.SetVisible(vis)
+		any = any || vis
+	}
+	k.attach.SetVisible(any)
 }

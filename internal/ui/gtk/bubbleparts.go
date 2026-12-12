@@ -72,10 +72,11 @@ func (s BubblePartSpec) appliesTo(m model.Message) bool {
 
 // partSlot is one slot container of a row and the parts living in it.
 type partSlot struct {
-	box   *gtk.Box
-	specs []BubblePartSpec
-	parts map[string]BubblePart // created on first need
-	bound map[string]bool       // bound (and visible) now
+	box    *gtk.Box
+	specs  []BubblePartSpec
+	parts  map[string]BubblePart // created on first need
+	bound  map[string]bool       // bound (and visible) now
+	failed map[string]bool       // New panicked or returned nil: not retried
 }
 
 // rowParts holds a timeline row's bubble parts. A row without registered
@@ -84,6 +85,11 @@ type rowParts struct {
 	host    *Host
 	slots   [SlotSide + 1]*partSlot
 	classes []string // BubbleClass values on the bubble now
+
+	// The binding the parts show now: a rebind with an equal message (and
+	// the same chat, run position and theme) changes nothing.
+	last    *BubbleBinding
+	content *BubblePartSpec
 }
 
 // newRowParts creates the slot containers that have registered parts;
@@ -105,7 +111,7 @@ func newRowParts(h *Host, reg *extensionRegistry) *rowParts {
 		box := gtk.NewBox(orient, 0)
 		box.AddCSSClass(slotClass[slot])
 		box.SetVisible(false)
-		rp.slots[slot] = &partSlot{box: box, specs: specs, parts: map[string]BubblePart{}, bound: map[string]bool{}}
+		rp.slots[slot] = &partSlot{box: box, specs: specs, parts: map[string]BubblePart{}, bound: map[string]bool{}, failed: map[string]bool{}}
 	}
 	return rp
 }
@@ -137,13 +143,21 @@ func (rp *rowParts) unbindAll(bubble *gtk.Box) {
 			continue
 		}
 		for id := range ps.bound {
-			ps.parts[id].Unbind()
-			gtk.BaseWidget(ps.parts[id].Root()).SetVisible(false)
+			p := ps.parts[id]
+			safeCall("bubble part "+id+" Unbind", p.Unbind)
+			gtk.BaseWidget(p.Root()).SetVisible(false)
 		}
 		clear(ps.bound)
 		ps.box.SetVisible(false)
 	}
 	rp.setClasses(bubble, nil)
+	rp.last, rp.content = nil, nil
+}
+
+// sameBinding reports whether a and b render the same parts.
+func sameBinding(a, b BubbleBinding) bool {
+	return a.Host == b.Host && a.Chat.ID == b.Chat.ID && a.First == b.First && a.Dark == b.Dark &&
+		timelineMsgEqual(a.Msg, b.Msg)
 }
 
 // bind binds the parts that apply to b.Msg and hides the others. It
@@ -151,6 +165,9 @@ func (rp *rowParts) unbindAll(bubble *gtk.Box) {
 func (rp *rowParts) bind(bubble *gtk.Box, b BubbleBinding) (content *BubblePartSpec) {
 	if rp == nil {
 		return nil
+	}
+	if rp.last != nil && sameBinding(*rp.last, b) {
+		return rp.content // nothing changed: no Unbind/Bind churn
 	}
 	var classes []string
 	for slot, ps := range rp.slots {
@@ -160,7 +177,7 @@ func (rp *rowParts) bind(bubble *gtk.Box, b BubbleBinding) (content *BubblePartS
 		any := false
 		for i, spec := range ps.specs {
 			if ps.bound[spec.ID] {
-				ps.parts[spec.ID].Unbind() // message changed or row recycled
+				safeCall("bubble part "+spec.ID+" Unbind", ps.parts[spec.ID].Unbind) // message changed or row recycled
 				delete(ps.bound, spec.ID)
 			}
 			if !spec.appliesTo(b.Msg) || (BubbleSlot(slot) == SlotContent && content != nil) {
@@ -170,7 +187,11 @@ func (rp *rowParts) bind(bubble *gtk.Box, b BubbleBinding) (content *BubblePartS
 				continue
 			}
 			p := rp.part(ps, i)
-			ok := p.Bind(b)
+			if p == nil {
+				continue // New panicked or returned nil
+			}
+			ok := false
+			safeCall("bubble part "+spec.ID+" Bind", func() { ok = p.Bind(b) })
 			gtk.BaseWidget(p.Root()).SetVisible(ok)
 			if !ok {
 				continue
@@ -187,6 +208,8 @@ func (rp *rowParts) bind(bubble *gtk.Box, b BubbleBinding) (content *BubblePartS
 		ps.box.SetVisible(any)
 	}
 	rp.setClasses(bubble, classes)
+	bb := b
+	rp.last, rp.content = &bb, content
 	return content
 }
 
@@ -196,7 +219,15 @@ func (rp *rowParts) part(ps *partSlot, i int) BubblePart {
 	if p := ps.parts[spec.ID]; p != nil {
 		return p
 	}
-	p := spec.New(rp.host)
+	if ps.failed[spec.ID] {
+		return nil
+	}
+	var p BubblePart
+	safeCall("bubble part "+spec.ID+" New", func() { p = spec.New(rp.host) })
+	if p == nil || p.Root() == nil {
+		ps.failed[spec.ID] = true
+		return nil
+	}
 	ps.parts[spec.ID] = p
 	// Keep registration order: insert after the nearest earlier part.
 	var prev gtk.Widgetter
