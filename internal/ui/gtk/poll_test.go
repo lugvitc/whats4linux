@@ -342,6 +342,14 @@ func TestPollModalKeys(t *testing.T) {
 			t.Errorf("key %#x state %v: stop %v", c.key, c.state, got)
 		}
 	}
+	// An Escape nothing inside took closes the modal (close is a no-op
+	// on a closed one) and stops there, with or without modifiers.
+	closed := &pollModal{closed: true}
+	for _, st := range []gdk.ModifierType{0, gdk.ShiftMask, gdk.ControlMask} {
+		if !closed.scrimKey(gdk.KEY_Escape, st) {
+			t.Errorf("escape state %v not handled", st)
+		}
+	}
 }
 
 func TestPollHasResults(t *testing.T) {

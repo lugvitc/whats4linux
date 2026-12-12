@@ -171,6 +171,18 @@ func TestPollVotesPanelReusesRows(t *testing.T) {
 	if !secA.none.Visible() == (len(secA.voters) == 0) || !v.secs[2].none.Visible() {
 		t.Fatal("no-votes label")
 	}
+	// The first update always targets the avatar, even for a voter whose
+	// name is empty; a repeat with the same name does not.
+	r := v.newVoterRow("")
+	g0 := r.avatar.gen
+	v.updateVoterRow(r, model.PollVote{}, extT0)
+	if !r.shown || r.avatar.gen != g0+1 || r.name.Text() != r.shownName {
+		t.Fatalf("first update: shown=%v gen %d→%d name %q", r.shown, g0, r.avatar.gen, r.name.Text())
+	}
+	v.updateVoterRow(r, model.PollVote{}, extT0)
+	if r.avatar.gen != g0+1 {
+		t.Fatal("same name re-targeted the avatar")
+	}
 	// A poll that disappears shows the notice once; one that comes back
 	// hides it.
 	v.gotPoll, v.poll = true, nil
@@ -262,8 +274,9 @@ func TestPollModalReviewFixes(t *testing.T) {
 		}},
 		uiStep{"keys", func(u *ui) bool {
 			m := d.modal
-			// Focus in the card: keys go to it.
-			if !m.focusInside() || m.windowKey(gdk.KEY_a, 0) {
+			// Focus in the card: keys go to it, Escape too (an input
+			// method or the entry's emoji chooser takes it first).
+			if !m.focusInside() || m.windowKey(gdk.KEY_a, 0) || m.windowKey(gdk.KEY_Escape, 0) || m.closed {
 				failf("key not passed to the card")
 			}
 			// Focus nowhere: keys are swallowed, Tab enters the card.
@@ -283,7 +296,7 @@ func TestPollModalReviewFixes(t *testing.T) {
 			if d.question.Sensitive() || d.opts[0].entry.Sensitive() || d.multiple.Sensitive() || d.addBtn.Sensitive() {
 				failf("fields editable while sending")
 			}
-			m.windowKey(gdk.KEY_Escape, 0)
+			pollTestEscape(m)
 			if !d.closed || pollStateOf(u.c.host()).modal != nil {
 				failf("escape did not close")
 			}

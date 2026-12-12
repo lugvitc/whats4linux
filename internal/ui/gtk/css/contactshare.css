@@ -3,8 +3,14 @@
 
 /* ---------- dialog ---------- */
 
+/* Same dimming as the app's other in-window dialogs (info.css): light
+ * on the light theme, deeper on the dark one. */
 .poll-modal-scrim.contact-share-scrim {
-  background-color: rgba(0, 0, 0, 0.5);
+  background-color: rgba(0, 0, 0, 0.4);
+}
+
+.dark .poll-modal-scrim.contact-share-scrim {
+  background-color: rgba(0, 0, 0, 0.7);
 }
 
 .contact-share {
