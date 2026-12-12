@@ -82,7 +82,7 @@ func (b *Backend) chatLocked(chatID string) (*model.Chat, error) {
 	}
 	chat, ok := b.chats[chatID]
 	if !ok {
-		return nil, fmt.Errorf("fake: unknown chat %q", chatID)
+		return nil, errUnknownChat(chatID)
 	}
 	return chat, nil
 }

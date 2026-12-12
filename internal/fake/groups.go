@@ -66,7 +66,7 @@ func (b *Backend) GroupMembers(ctx context.Context, chatID string) ([]model.Memb
 		return nil, ErrClosed
 	}
 	if _, ok := b.chats[chatID]; !ok {
-		return nil, fmt.Errorf("fake: unknown group %q", chatID)
+		return nil, fmt.Errorf("fake: unknown group %q: %w", chatID, model.ErrNotFound)
 	}
 	return append([]model.Member(nil), b.members[chatID]...), nil
 }
@@ -82,7 +82,7 @@ func (b *Backend) SetTyping(ctx context.Context, chatID string, typing bool) err
 		return ErrClosed
 	}
 	if _, ok := b.chats[chatID]; !ok {
-		return fmt.Errorf("fake: unknown chat %q", chatID)
+		return errUnknownChat(chatID)
 	}
 	if len(b.presences) == maxPresences {
 		b.presences = append(b.presences[:0], b.presences[1:]...)

@@ -25,7 +25,7 @@ const (
 	selfProfileName = "Aarav Mehta"
 )
 
-var scenarioNames = []string{"default", "empty", "huge", "login", "login-timeout", "offline", "live"}
+var scenarioNames = []string{"default", "empty", "huge", "login", "login-timeout", "offline", "live", "m3", "m4", "m5", "m6", "m6-call"}
 
 // Scenarios lists the valid scenario names.
 func Scenarios() []string { return append([]string(nil), scenarioNames...) }
@@ -111,11 +111,31 @@ type scenario struct {
 	msgs    map[string][]model.Message
 	avatar  map[string]int            // chat ID -> avatar variant
 	members map[string][]model.Member // group JID -> participants
+	x       extras                    // capability state (M3–M6)
 }
 
-func buildScenario(name string, seed int64, now time.Time) (scenario, error) {
+// milestoneFixtures adds a milestone scenario's chats on top of the
+// default fixtures.
+var milestoneFixtures = map[string]func(*fx){
+	"m3":      addM3,
+	"m4":      addM4,
+	"m5":      addM5,
+	"m6":      addM6,
+	"m6-call": addM6Call,
+}
+
+// buildScenario generates the fixtures of a scenario; media files are
+// returned in sc.x.assets and referenced under mediaDir.
+func buildScenario(name string, seed int64, now time.Time, mediaDir string) (scenario, error) {
 	now = now.Truncate(time.Second)
-	sc := scenario{msgs: map[string][]model.Message{}, avatar: map[string]int{}, members: map[string][]model.Member{}}
+	sc := scenario{msgs: map[string][]model.Message{}, avatar: map[string]int{}, members: map[string][]model.Member{}, x: newExtras()}
+	if add, ok := milestoneFixtures[name]; ok {
+		for i, s := range defaultSpecs() {
+			addChat(&sc, s, i, seed, now)
+		}
+		add(&fx{sc: &sc, seed: seed, now: now, dir: mediaDir})
+		return sc, nil
+	}
 	switch name {
 	case "empty":
 		return sc, nil

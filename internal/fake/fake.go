@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -36,7 +38,9 @@ type Options struct {
 	// "empty", "huge"; "login" (QR flow, then logged in); "login-timeout"
 	// (the first QR expires at once, a retry logs in); "offline" (logged
 	// in, never connects: connecting, then disconnected); "live" (default
-	// fixtures plus scripted typing/edit/delete/history events, see live.go).
+	// fixtures plus scripted typing/edit/delete/history events, see live.go);
+	// "m3".."m6" (default fixtures plus the milestone's chats, see
+	// fixtures_m*.go); "m6-call" (m6 with an incoming call ringing at start).
 	Scenario      string
 	Seed          int64            // fixture and simulation seed
 	Now           func() time.Time // default time.Now
@@ -44,6 +48,7 @@ type Options struct {
 	StatusStep    time.Duration    // delay between sent->delivered->read; default 700ms
 	LoginDelay    time.Duration    // QR scenarios: time until logged_in; "offline": time until disconnected; default 6s
 	AvatarDir     string           // generated avatar PNGs; default <user cache dir>/whats4linux/fake/<scenario>/avatars
+	MediaDir      string           // generated media files; default <user cache dir>/whats4linux/fake/<scenario>/media
 }
 
 // Backend is a fake model.Backend. It is safe for concurrent use.
@@ -74,6 +79,11 @@ type Backend struct {
 	closeOnce sync.Once
 
 	liveStarted map[string]bool // "live" scenario: chats whose script runs
+
+	x        extras                   // capability state seeded by the fixtures
+	call     model.Call               // current (or last) voice call
+	nextCall int                      // call ID counter
+	inflight map[msgKey]chan struct{} // running media downloads; closed when done
 }
 
 var _ model.Backend = (*Backend)(nil)
@@ -85,6 +95,16 @@ var userCacheDir = os.UserCacheDir
 // dir (per user, unlike the shared temp dir): <cache>/whats4linux/fake/
 // <scenario>/avatars.
 func defaultAvatarDir(scenario string, cacheDir func() (string, error)) (string, error) {
+	return scenarioCacheDir(scenario, "avatars", cacheDir)
+}
+
+// defaultMediaDir is the scenario's generated media directory:
+// <cache>/whats4linux/fake/<scenario>/media.
+func defaultMediaDir(scenario string, cacheDir func() (string, error)) (string, error) {
+	return scenarioCacheDir(scenario, "media", cacheDir)
+}
+
+func scenarioCacheDir(scenario, leaf string, cacheDir func() (string, error)) (string, error) {
 	if scenario == "" {
 		scenario = "default"
 	}
@@ -92,7 +112,7 @@ func defaultAvatarDir(scenario string, cacheDir func() (string, error)) (string,
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(cache, "whats4linux", "fake", scenario, "avatars"), nil
+	return filepath.Join(cache, "whats4linux", "fake", scenario, leaf), nil
 }
 
 // New builds a Backend for the selected scenario.
@@ -106,7 +126,13 @@ func New(opts Options) (*Backend, error) {
 	if opts.LoginDelay <= 0 {
 		opts.LoginDelay = defaultLogin
 	}
-	sc, err := buildScenario(opts.Scenario, opts.Seed, opts.Now())
+	var err error
+	if opts.MediaDir == "" && opts.Scenario != "" && slices.Contains(scenarioNames, opts.Scenario) {
+		if opts.MediaDir, err = defaultMediaDir(opts.Scenario, userCacheDir); err != nil {
+			return nil, fmt.Errorf("fake: media dir: %w", err)
+		}
+	}
+	sc, err := buildScenario(opts.Scenario, opts.Seed, opts.Now(), opts.MediaDir)
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +140,9 @@ func New(opts Options) (*Backend, error) {
 		if opts.AvatarDir, err = defaultAvatarDir(opts.Scenario, userCacheDir); err != nil {
 			return nil, fmt.Errorf("fake: avatar dir: %w", err)
 		}
+	}
+	if err := writeAssets(opts.MediaDir, sc.x.assets); err != nil {
+		return nil, err
 	}
 	b := &Backend{
 		opts:     opts,
@@ -127,6 +156,9 @@ func New(opts Options) (*Backend, error) {
 		done:     make(chan struct{}),
 		needQR:   opts.Scenario == "login" || opts.Scenario == "login-timeout",
 		expireQR: opts.Scenario == "login-timeout",
+		x:        sc.x,
+		call:     model.Call{State: model.CallStateIdle},
+		inflight: map[msgKey]chan struct{}{},
 	}
 	for i := range sc.chats {
 		c := sc.chats[i]
@@ -144,6 +176,15 @@ func New(opts Options) (*Backend, error) {
 			}
 			b.avatars[id] = p
 		}
+	}
+	b.deriveGroupsLocked()
+	if len(b.x.timers) > 0 {
+		timersMu.Lock()
+		timers[b] = maps.Clone(b.x.timers)
+		timersMu.Unlock()
+	}
+	if peer := b.x.ringing; peer != "" {
+		b.SimulateIncomingCall(peer)
 	}
 	if opts.IncomingEvery > 0 {
 		b.wg.Add(1)
@@ -338,7 +379,7 @@ func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, b
 	defer b.mu.Unlock()
 	msgs, ok := b.msgs[chatID]
 	if !ok {
-		return nil, fmt.Errorf("fake: unknown chat %q", chatID)
+		return nil, errUnknownChat(chatID)
 	}
 	end := len(msgs)
 	if before != nil {
@@ -357,37 +398,77 @@ func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, b
 // SendText parses markup, appends a pending message and simulates delivery
 // progress.
 func (b *Backend) SendText(ctx context.Context, chatID, markup string) (model.Message, error) {
+	return b.sendText(ctx, chatID, markup, model.SendOptions{}, false)
+}
+
+// sendText sends markup as a text message; opts.QuotedID makes it a reply,
+// echo emits EventNewMessage for the pending message.
+func (b *Backend) sendText(ctx context.Context, chatID, markup string, opts model.SendOptions, echo bool) (model.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return model.Message{}, err
 	}
-	markup = strings.TrimSpace(markup)
-	if markup == "" {
-		return model.Message{}, errors.New("fake: empty message")
-	}
-	if len(markup) > maxTextBytes {
-		return model.Message{}, fmt.Errorf("fake: message too long (%d bytes, max %d)", len(markup), maxTextBytes)
-	}
-	text, ents := textfmt.Parse(markup, mentionJIDs(markup))
-	if strings.TrimSpace(text) == "" {
-		return model.Message{}, errors.New("fake: empty message")
+	text, ents, err := parseMarkup(markup, false)
+	if err != nil {
+		return model.Message{}, err
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.closed {
-		return model.Message{}, ErrClosed
+	return b.sendLocked(chatID, opts, echo, func(m *model.Message) {
+		m.Kind, m.Text, m.Entities = model.KindText, text, ents
+	})
+}
+
+// parseMarkup validates and parses message markup; empty is allowed only
+// when allowEmpty (media captions).
+func parseMarkup(markup string, allowEmpty bool) (string, []model.Entity, error) {
+	markup = strings.TrimSpace(markup)
+	if markup == "" {
+		if allowEmpty {
+			return "", nil, nil
+		}
+		return "", nil, errors.New("fake: empty message")
 	}
-	chat, ok := b.chats[chatID]
-	if !ok {
-		return model.Message{}, fmt.Errorf("fake: unknown chat %q", chatID)
+	if len(markup) > maxTextBytes {
+		return "", nil, fmt.Errorf("fake: message too long (%d bytes, max %d)", len(markup), maxTextBytes)
+	}
+	text, ents := textfmt.Parse(markup, mentionJIDs(markup))
+	if strings.TrimSpace(text) == "" && !allowEmpty {
+		return "", nil, errors.New("fake: empty message")
+	}
+	return text, ents, nil
+}
+
+// sendLocked appends our pending message to chatID (filled by fill), makes
+// it a reply when opts.QuotedID is set, optionally echoes it as
+// EventNewMessage and simulates delivery. Caller holds b.mu.
+func (b *Backend) sendLocked(chatID string, opts model.SendOptions, echo bool, fill func(*model.Message)) (model.Message, error) {
+	chat, err := b.chatLocked(chatID)
+	if err != nil {
+		return model.Message{}, err
+	}
+	var quote *model.Quote
+	if opts.QuotedID != "" {
+		i, err := b.msgIndexLocked(chatID, opts.QuotedID)
+		if err != nil {
+			return model.Message{}, err
+		}
+		quote = quoteOf(b.msgs[chatID][i])
 	}
 	b.nextID++
 	m := model.Message{
 		ID: fmt.Sprintf("fake-%d", b.nextID), ChatID: chatID,
 		SenderID: selfJID, SenderName: selfName, FromMe: true,
-		At: b.stampLocked(chatID), Kind: model.KindText, Text: text, Entities: ents,
-		Status: model.StatusPending,
+		At: b.stampLocked(chatID), Status: model.StatusPending,
+	}
+	fill(&m)
+	if quote != nil {
+		m.ReplyToID, m.ReplyToSender, m.Quote = quote.MessageID, quote.SenderID, quote
 	}
 	b.appendLocked(chat, m)
+	if echo {
+		cp := m
+		b.emitLocked(model.Event{Type: model.EventNewMessage, ChatID: chatID, Message: &cp})
+	}
 	b.wg.Add(1)
 	go b.progress(chatID, m.ID)
 	return m, nil
@@ -451,7 +532,7 @@ func (b *Backend) MarkRead(ctx context.Context, chatID string, _ []string) error
 	defer b.mu.Unlock()
 	chat, ok := b.chats[chatID]
 	if !ok {
-		return fmt.Errorf("fake: unknown chat %q", chatID)
+		return errUnknownChat(chatID)
 	}
 	chat.Unread = 0
 	return nil
@@ -501,7 +582,9 @@ func (b *Backend) incoming() {
 		m.SenderID = fmt.Sprintf("9198%08d@s.whatsapp.net", 200000+b.rng.IntN(len(groupSenderNames)))
 	}
 	b.appendLocked(chat, m)
-	chat.Unread++
+	if !b.seenLocked(chat.ID) {
+		chat.Unread++
+	}
 	cp := m
 	b.emitLocked(model.Event{Type: model.EventNewMessage, ChatID: chat.ID, Message: &cp})
 	if b.notifyLocked(chat) {
@@ -513,13 +596,19 @@ func (b *Backend) incoming() {
 	}
 }
 
+// seenLocked mirrors the backend's (and view.SeenChat's) definition of
+// "seen": a message arriving in chatID is seen only when the window has
+// focus and the chat is open. An unseen incoming message counts as unread
+// and may notify; a seen one does neither. Caller holds b.mu.
+func (b *Backend) seenLocked(chatID string) bool {
+	return !b.unfocused && b.active == chatID
+}
+
 // notifyLocked mirrors the real backend's rules for a simulated incoming
-// message: not archived, not muted, not on screen (focused window with the
-// chat open). Caller holds b.mu.
+// message: not archived, not muted, not seen. Caller holds b.mu.
 func (b *Backend) notifyLocked(chat *model.Chat) bool {
 	muted := chat.Muted && (chat.MutedUntil.IsZero() || chat.MutedUntil.After(b.opts.Now()))
-	onScreen := !b.unfocused && b.active == chat.ID
-	return !chat.Archived && !muted && !onScreen
+	return !chat.Archived && !muted && !b.seenLocked(chat.ID)
 }
 
 // SetWindowFocused records window focus for notification gating.
