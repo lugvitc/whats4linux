@@ -59,3 +59,36 @@ func (s *Store) SetChatEphemeral(chatJID string, timer uint32, since int64) (cha
 	})
 	return changed && err == nil, err
 }
+
+// FillChatEphemeral records timer (seconds) for chatJID only when no
+// setting is recorded yet (timer and setting time both 0): an untimed
+// value from an older snapshot (history sync without a setting time) must
+// never overwrite one seen live, even an untimed one. A zero timer fills
+// nothing. The chat row is created if missing, like SetChatEphemeral.
+// changed reports whether the timer was stored.
+func (s *Store) FillChatEphemeral(chatJID string, timer uint32) (changed bool, err error) {
+	if chatJID == "" {
+		return false, errors.New("store: empty chat JID")
+	}
+	if timer == 0 {
+		return false, nil
+	}
+	kind := model.ChatDirect
+	if strings.HasSuffix(chatJID, "@g.us") {
+		kind = model.ChatGroup
+	}
+	err = s.write(func(tx *sql.Tx) error {
+		if err := ensureChat(tx, chatJID, kind); err != nil {
+			return err
+		}
+		res, err := tx.Exec(`UPDATE chats SET ephemeral_timer = ? WHERE jid = ? AND ephemeral_timer = 0 AND ephemeral_since = 0`,
+			int64(timer), chatJID)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		changed = n > 0
+		return err
+	})
+	return changed && err == nil, err
+}

@@ -221,3 +221,57 @@ func TestSetChatEphemeralTxErrors(t *testing.T) {
 		}
 	}
 }
+
+// An untimed snapshot value fills only an unknown setting; it never
+// replaces a timed one or an untimed live one (since 0 ties).
+func TestFillChatEphemeral(t *testing.T) {
+	s := newTestStore(t)
+	const dm = "5@s.whatsapp.net"
+	if changed, err := s.FillChatEphemeral(dm, 0); err != nil || changed {
+		t.Fatalf("zero fill %v %v", changed, err)
+	}
+	if _, err := s.Chat(dm); err == nil {
+		t.Fatal("zero fill created a row")
+	}
+	if changed, err := s.FillChatEphemeral(dm, 86400); err != nil || !changed {
+		t.Fatalf("fill unknown %v %v", changed, err)
+	}
+	if timer, since, _ := s.ChatEphemeral(dm); timer != 86400 || since != 0 {
+		t.Fatalf("filled %d %d", timer, since)
+	}
+	// A live untimed value (since 0) still replaces a filled one...
+	if changed, err := s.SetChatEphemeral(dm, 604800, 0); err != nil || !changed {
+		t.Fatalf("live untimed %v %v", changed, err)
+	}
+	// ...but a later snapshot fill does not replace the live one.
+	if changed, err := s.FillChatEphemeral(dm, 86400); err != nil || changed {
+		t.Fatalf("fill over live %v %v", changed, err)
+	}
+	if timer, _, _ := s.ChatEphemeral(dm); timer != 604800 {
+		t.Fatalf("live untimed overwritten: %d", timer)
+	}
+	// A timed setting is never filled over, even when it is "off".
+	const g = "9-9@g.us"
+	if _, err := s.SetChatEphemeral(g, 0, 10); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := s.FillChatEphemeral(g, 86400); err != nil || changed {
+		t.Fatalf("fill over timed off %v %v", changed, err)
+	}
+	if c, err := s.Chat(g); err != nil || c.Kind != model.ChatGroup {
+		t.Fatalf("group row %+v %v", c, err)
+	}
+	if changed, err := s.FillChatEphemeral("7-7@g.us", 1<<32-1); err != nil || !changed {
+		t.Fatalf("new group fill %v %v", changed, err)
+	}
+	if c, err := s.Chat("7-7@g.us"); err != nil || c.Kind != model.ChatGroup {
+		t.Fatalf("filled group row %+v %v", c, err)
+	}
+	if _, err := s.FillChatEphemeral("", 1); err == nil {
+		t.Fatal("empty JID fill")
+	}
+	_ = s.Close()
+	if _, err := s.FillChatEphemeral(dm, 1); !errors.Is(err, ErrClosed) {
+		t.Fatalf("fill after close = %v", err)
+	}
+}

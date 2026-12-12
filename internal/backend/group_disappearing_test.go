@@ -381,4 +381,47 @@ func TestTimerStoreFailures(t *testing.T) {
 	if b.recordTimer(dm, 1, 1) || b.storedTimer(dm) != 0 || b.recordTimer("", 1, 1) || b.storedTimer("") != 0 {
 		t.Fatal("closed store")
 	}
+	b.fillTimer(dm, 1) // logged, no panic
+	b.fillTimer("", 1)
+}
+
+// M5 integration: an untimed history value (no setting time) never
+// overwrites an untimed live one (both since 0); it only fills a chat with
+// no known setting.
+func TestHistoryUntimedNeverOverridesLive(t *testing.T) {
+	b, _, _ := newGroupFake(t)
+	at := time.Unix(1000, 0)
+	const live, fresh = "300@s.whatsapp.net", "301@s.whatsapp.net"
+	if !b.trackDisappearing(jid(live), withExpiration(604800)[0], at) {
+		t.Fatal("live untimed expiration")
+	}
+	hist := func(id string, secs uint32) {
+		b.handleEvent(&events.HistorySync{Data: &waHistorySync.HistorySync{Conversations: []*waHistorySync.Conversation{
+			{ID: proto.String(id), EphemeralExpiration: proto.Uint32(secs)},
+		}}})
+	}
+	hist(live, 0)
+	hist(live, 86400)
+	if secs, since := timerOf(t, b, live); secs != 604800 || since != 0 {
+		t.Fatalf("live untimed overwritten by history: %d %d", secs, since)
+	}
+	hist(fresh, 86400)
+	if secs, _ := timerOf(t, b, fresh); secs != 86400 {
+		t.Fatalf("history did not fill an unknown chat: %d", secs)
+	}
+	// A later live untimed value still wins over the filled one.
+	if !b.trackDisappearing(jid(fresh), withExpiration(7776000)[0], at) {
+		t.Fatal("live after fill")
+	}
+	if secs, _ := timerOf(t, b, fresh); secs != 7776000 {
+		t.Fatalf("live after fill %d", secs)
+	}
+	// A timed history value still follows since-ordering.
+	hist2 := &events.HistorySync{Data: &waHistorySync.HistorySync{Conversations: []*waHistorySync.Conversation{
+		{ID: proto.String(fresh), EphemeralExpiration: proto.Uint32(0), EphemeralSettingTimestamp: proto.Int64(5)},
+	}}}
+	b.handleEvent(hist2)
+	if secs, since := timerOf(t, b, fresh); secs != 0 || since != 5 {
+		t.Fatalf("timed history %d %d", secs, since)
+	}
 }
