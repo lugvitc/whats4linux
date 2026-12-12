@@ -139,7 +139,7 @@ func TestRevokeAuthorizerAllowsAdmins(t *testing.T) {
 	}
 	drain(b)
 
-	b.handleEvent(msgEvent(group, member, "r1", false, t0, revokeOf("a"))) // not admin: rejected
+	b.handleEvent(msgEvent(group, member, "r1", false, t0, revokeOf("a")))   // not admin: rejected
 	b.handleEvent(msgEvent(group, admin, "r2", false, t0, editOf("b", "x"))) // admins cannot edit
 	b.handleEvent(msgEvent(group, "boom@s.whatsapp.net", "r3", false, t0, revokeOf("c")))
 	if evs := drain(b); len(evs) != 0 {
