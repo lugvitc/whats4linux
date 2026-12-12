@@ -416,6 +416,7 @@ func (s *Sidebar) setupRow(obj *coreglib.Object) {
 		return
 	}
 	r := newChatRow(s.c)
+	r.names = s.mentionName
 	item.SetChild(r.root)
 	s.rows[obj.Native()] = r
 	click := gtk.NewGestureClick()
@@ -444,6 +445,28 @@ func (s *Sidebar) bindRow(obj *coreglib.Object) {
 		return
 	}
 	r.bind(chat, id == s.list.selected, s.now())
+}
+
+// mentionName resolves a mentioned JID for the chat-list previews: the
+// name of its direct chat, else the open chat view's names (contacts,
+// senders; an unknown JID is looked up once and namesChanged follows).
+func (s *Sidebar) mentionName(jid string) (string, bool) {
+	if c, ok := s.list.chat(jid); ok && c.Kind != model.ChatGroup && isRealName(c.Name) {
+		return c.Name, true
+	}
+	return s.c.host().Name(jid)
+}
+
+// namesChanged rebinds the visible rows whose preview mentions someone (a
+// display name arrived).
+func (s *Sidebar) namesChanged() {
+	for _, r := range s.rows {
+		chat, ok := s.list.chat(r.id)
+		if !ok || !view.HasMention(chat.LastEntities) {
+			continue
+		}
+		r.bind(chat, r.id == s.list.selected, s.now())
+	}
 }
 
 func (s *Sidebar) teardownRow(obj *coreglib.Object) {

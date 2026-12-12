@@ -479,6 +479,9 @@ func (k *chatController) gotName(jid, name string) {
 	k.contactNames[jid] = name
 	k.namesGen++
 	k.s.namesChanged()
+	if h := k.c.host(); h != nil && h.sidebar != nil {
+		h.sidebar.namesChanged() // chat-list previews show mentions by name
+	}
 	k.typingChanged()
 }
 

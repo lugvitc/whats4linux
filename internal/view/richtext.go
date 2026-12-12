@@ -284,10 +284,16 @@ func shiftSpans(spans []AttrSpan, by int) []AttrSpan {
 // PreviewRich is the single-line chat-list preview with the text styles of
 // the last message (bold, italic, strike, mono; see PreviewText).
 func PreviewRich(c model.Chat) (string, []AttrSpan) {
+	return PreviewRichWithNames(c, nil)
+}
+
+// PreviewRichWithNames is PreviewRich with mentions shown as "@Name"
+// (resolved through name, as in the bubble; nil keeps "@<digits>").
+func PreviewRichWithNames(c model.Chat, name NameFunc) (string, []AttrSpan) {
 	if c.LastKind == model.KindPinNotice {
 		return pinPreview(c), nil
 	}
-	text, spans := RichText(c.LastMessage, c.LastEntities)
+	text, spans := RichTextWithNames(c.LastMessage, c.LastEntities, name)
 	if ph := Placeholder(c.LastKind, ""); ph != "" {
 		prefix := ph
 		if text != "" {
@@ -459,4 +465,14 @@ func BubbleRichWithNames(m model.Message, name NameFunc) (text string, spans []A
 func CaptionRichWithNames(m model.Message, name NameFunc) (text string, spans []AttrSpan) {
 	m = asDisplayed(m)
 	return RichTextWithNames(m.Text, m.Entities, name)
+}
+
+// HasMention reports whether ents mention someone (a Mention with a JID).
+func HasMention(ents []model.Entity) bool {
+	for _, e := range ents {
+		if e.Type == textfmt.Mention && e.Data != "" {
+			return true
+		}
+	}
+	return false
 }
