@@ -1,8 +1,12 @@
-// Screenshot harness for the chat list states that need interaction (the
-// chat context menu, the archived list). It runs the real UI on the fake
+// Screenshot harness for the states that need interaction (menus, the
+// archived list, the mention popup). It runs the real UI on the fake
 // backend and writes PNGs into $W4L_SHOTS_DIR; without it the test skips.
 //
 //	W4L_SHOTS_DIR=/tmp/shots go test ./internal/ui/gtk/ -run TestSidebarShots
+//
+// It writes the milestone 2 gallery: the main list with the archived entry,
+// the chat menu, the header menu (Log out) and the @mention popup in light
+// and dark, and the archived list.
 //
 // A popover is a separate surface, so the capture composites the open menu
 // onto the window image at the popup's position.
@@ -30,38 +34,67 @@ import (
 
 const shotW, shotH = 1280, 800
 
+// shot is one gallery image: prepare runs once the chat list is shown,
+// ready (optional) is polled until the state is on screen, and the
+// returned popover (if any) is composited onto the window.
+type shot struct {
+	file, theme string
+	prepare     func(u *ui)
+	ready       func(u *ui) (*gtk.Popover, bool)
+}
+
 func TestSidebarShots(t *testing.T) {
 	dir := os.Getenv("W4L_SHOTS_DIR")
 	if dir == "" {
 		t.Skip("W4L_SHOTS_DIR not set")
 	}
 	testUI(t)
-	shots := []struct {
-		file, theme string
-		prepare     func(u *ui) *gtk.Popover // returns the popover to composite
-	}{
-		{"m2-chatmenu-light.png", "light", func(u *ui) *gtk.Popover {
-			u.sidebar.menu.popover.SetAutohide(false) // no input serial for a grab
-			if !u.sidebar.OpenMenu(fake.GroupChatID) {
-				t.Fatal("menu did not open")
-			}
-			return &u.sidebar.menu.popover.Popover
-		}},
-		{"m2-chatlist-archived-entry-light.png", "light", func(u *ui) *gtk.Popover { return nil }},
-		{"m2-archived-dark.png", "dark", func(u *ui) *gtk.Popover {
+	var shots []shot
+	for _, theme := range []string{"light", "dark"} {
+		shots = append(shots,
+			shot{file: "m2-final-chatlist-archived-" + theme + ".png", theme: theme},
+			shot{file: "m2-final-chatmenu-" + theme + ".png", theme: theme,
+				ready: func(u *ui) (*gtk.Popover, bool) {
+					u.sidebar.menu.popover.SetAutohide(false) // no input serial for a grab
+					if !u.sidebar.OpenMenu(fake.GroupChatID) {
+						t.Fatal("menu did not open")
+					}
+					return &u.sidebar.menu.popover.Popover, true
+				}},
+			shot{file: "m2-final-header-menu-" + theme + ".png", theme: theme,
+				ready: func(u *ui) (*gtk.Popover, bool) {
+					pop := u.sidebar.headerMenu.Popover()
+					pop.SetAutohide(false)
+					u.sidebar.headerMenu.Popup()
+					return pop, pop.IsVisible()
+				}},
+			shot{file: "m2-final-mention-popup-" + theme + ".png", theme: theme,
+				prepare: func(u *ui) { u.sidebar.Select(fake.GroupChatID) },
+				ready: func(u *ui) (*gtk.Popover, bool) {
+					k := u.chatView.input
+					if !u.chatView.Loaded() {
+						return nil, false
+					}
+					if k.text() == "" {
+						k.buf.InsertAtCursor("Hi @")
+					}
+					return k.popup.popover, k.popup.visible()
+				}},
+		)
+	}
+	shots = append(shots, shot{file: "m2-final-archived-dark.png", theme: "dark",
+		prepare: func(u *ui) {
 			u.sidebar.ShowArchived(true)
 			if !u.sidebar.Archived() {
 				t.Fatal("archived view did not open")
 			}
-			return nil
-		}},
-	}
+		}})
 	for _, sh := range shots {
-		runShot(t, filepath.Join(dir, sh.file), sh.theme, sh.prepare)
+		runShot(t, filepath.Join(dir, sh.file), sh)
 	}
 }
 
-func runShot(t *testing.T, path, theme string, prepare func(*ui) *gtk.Popover) {
+func runShot(t *testing.T, path string, sh shot) {
 	t.Helper()
 	fb, err := fake.New(fake.Options{Scenario: "default", Seed: 1, AvatarDir: t.TempDir()})
 	if err != nil {
@@ -73,7 +106,7 @@ func runShot(t *testing.T, path, theme string, prepare func(*ui) *gtk.Popover) {
 	exit := 0
 	var shotErr error
 	app.ConnectActivate(func() {
-		u, err := newUI(app, fb, Options{Theme: theme, Page: PageMain, Width: shotW, Height: shotH}, &exit)
+		u, err := newUI(app, fb, Options{Theme: sh.theme, Page: PageMain, Width: shotW, Height: shotH}, &exit)
 		if err != nil {
 			shotErr = err
 			app.Quit()
@@ -101,8 +134,20 @@ func runShot(t *testing.T, path, theme string, prepare func(*ui) *gtk.Popover) {
 				if time.Now().Before(settle) {
 					return true
 				}
-				pop = prepare(u)
-				step, settle = 2, time.Now().Add(600*time.Millisecond)
+				if sh.prepare != nil {
+					sh.prepare(u)
+				}
+				step = 2
+				return true
+			case step == 2:
+				if sh.ready != nil {
+					p, ok := sh.ready(u)
+					if !ok {
+						return true
+					}
+					pop = p
+				}
+				step, settle = 3, time.Now().Add(600*time.Millisecond)
 				return true
 			case time.Now().Before(settle):
 				return true

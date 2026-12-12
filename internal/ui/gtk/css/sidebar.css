@@ -361,3 +361,10 @@ popover.chat-menu modelbutton:selected {
   background-color: rgba(255, 255, 255, 0.05);
 }
 
+
+/* The menu's overlay scrollbar would otherwise give a one-item menu (the
+ * header menu) the scrollbar's minimum length as its height. */
+popover.chat-menu scrollbar slider {
+  min-height: 0;
+  min-width: 0;
+}
