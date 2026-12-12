@@ -196,6 +196,10 @@ func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 		return m, false
 	}
 	m.Seq = seq // published copies carry the arrival order
+	if m.Kind == model.KindUnsupported {
+		// Field names only (never content): identifies the type to support.
+		b.log.Infof("unsupported message %s in %s: %v", m.ID, m.ChatID, contentFields(c.content))
+	}
 	if c.media != nil {
 		b.warnIf(b.st().SaveMedia(m.ChatID, m.ID, *c.media), "save media", m)
 	}
