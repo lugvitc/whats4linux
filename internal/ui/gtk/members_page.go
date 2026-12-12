@@ -1,0 +1,149 @@
+package gtkui
+
+import (
+	"strconv"
+
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
+)
+
+// membersPage is the full member list of a group: a search entry over a
+// virtualised list (only the visible rows exist, so 1024 members cost a
+// screenful of widgets). Main thread only.
+type membersPage struct {
+	h        *Host
+	avatars  *Context
+	root     *gtk.Box
+	entry    *gtk.SearchEntry
+	ids      *gtk.StringList // indices into shown
+	list     *gtk.ListView
+	empty    *gtk.Label
+	all      []model.Member
+	shown    []model.Member
+	self     string
+	rows     map[uintptr]*memberRow
+	rowItems map[uintptr]int // bound row → index into shown
+}
+
+// newMembersPage builds the members page for ms (sorted by the caller);
+// focusSearch focuses the search entry once shown.
+func newMembersPage(h *Host, ms []model.Member, selfJID string, focusSearch bool) gtk.Widgetter {
+	var c *Context
+	if h != nil {
+		c = limitedAvatarContext(h.c, ctxOf(h.c))
+	}
+	return buildMembersPage(h, c, ms, selfJID, focusSearch).root
+}
+
+func buildMembersPage(h *Host, avatars *Context, ms []model.Member, selfJID string, focusSearch bool) *membersPage {
+	p := &membersPage{h: h, avatars: avatars, rows: map[uintptr]*memberRow{}, rowItems: map[uintptr]int{}}
+	p.entry = gtk.NewSearchEntry()
+	p.entry.AddCSSClass("members-search-entry")
+	p.entry.SetPlaceholderText(i18n.T("Search members"))
+	p.entry.SetMarginStart(16)
+	p.entry.SetMarginEnd(16)
+	p.entry.SetMarginTop(12)
+	p.entry.SetMarginBottom(8)
+	p.entry.ConnectSearchChanged(p.filter)
+
+	p.ids = gtk.NewStringList(nil)
+	factory := gtk.NewSignalListItemFactory()
+	factory.ConnectSetup(p.setupRow)
+	factory.ConnectBind(p.bindRow)
+	factory.ConnectUnbind(func(obj *coreglib.Object) { delete(p.rowItems, obj.Native()) })
+	factory.ConnectTeardown(func(obj *coreglib.Object) {
+		delete(p.rows, obj.Native())
+		delete(p.rowItems, obj.Native())
+	})
+	p.list = gtk.NewListView(gtk.NewNoSelection(p.ids), &factory.ListItemFactory)
+	p.list.AddCSSClass("members-list")
+	p.list.SetSingleClickActivate(true)
+	p.list.ConnectActivate(func(pos uint) {
+		if i := int(pos); i < len(p.shown) {
+			openMember(p.h, p.shown[i])
+		}
+	})
+	scroll := gtk.NewScrolledWindow()
+	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
+	scroll.SetVExpand(true)
+	scroll.SetChild(p.list)
+
+	p.empty = gtk.NewLabel(i18n.T("No members found"))
+	p.empty.AddCSSClass("info-muted")
+	p.empty.AddCSSClass("members-empty")
+	p.empty.SetVisible(false)
+
+	p.root = gtk.NewBox(gtk.OrientationVertical, 0)
+	p.root.AddCSSClass("members-page")
+	p.root.Append(p.entry)
+	p.root.Append(p.empty)
+	p.root.Append(scroll)
+	p.setMembers(ms, selfJID)
+	if focusSearch {
+		p.root.ConnectMap(func() { p.entry.GrabFocus() })
+	}
+	return p
+}
+
+// setMembers replaces the members (keeping the query).
+func (p *membersPage) setMembers(ms []model.Member, self string) {
+	p.all, p.self = ms, self
+	p.filter()
+}
+
+// filter shows the members matching the search text.
+func (p *membersPage) filter() {
+	p.shown = view.FilterMembers(p.all, p.entry.Text())
+	ids := make([]string, len(p.shown))
+	for i := range ids {
+		ids[i] = strconv.Itoa(i)
+	}
+	p.ids.Splice(0, p.ids.NItems(), ids)
+	p.empty.SetVisible(len(p.shown) == 0)
+}
+
+func (p *membersPage) setupRow(obj *coreglib.Object) {
+	item := listItem(obj)
+	if item == nil {
+		return
+	}
+	r := newMemberRow(p.avatars)
+	item.SetChild(r.root)
+	p.rows[obj.Native()] = r
+}
+
+func (p *membersPage) bindRow(obj *coreglib.Object) {
+	item := listItem(obj)
+	r := p.rows[obj.Native()]
+	if item == nil || r == nil {
+		return
+	}
+	so := stringObject(item.Item())
+	if so == nil {
+		return
+	}
+	i, err := strconv.Atoi(so.String())
+	if err != nil || i < 0 || i >= len(p.shown) {
+		return
+	}
+	m := p.shown[i]
+	r.bind(m, p.self)
+	item.SetActivatable(m.JID != p.self)
+	p.rowItems[obj.Native()] = i
+}
+
+// pictureChanged reloads the bound rows showing jid.
+func (p *membersPage) pictureChanged(jid string) {
+	for _, r := range p.rows {
+		if r.jid == jid {
+			r.avatar.Reload()
+		}
+	}
+}
+
+// boundRows is the number of rows with a member (tests).
+func (p *membersPage) boundRows() int { return len(p.rowItems) }

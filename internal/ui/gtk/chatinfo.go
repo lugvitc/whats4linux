@@ -1,0 +1,600 @@
+package gtkui
+
+import (
+	"context"
+	"errors"
+	"log"
+	"time"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
+)
+
+// The chat info side panel (React ChatInfo.tsx; ChatHeader.tsx opens it
+// from the info icon and the title, ChatDetail.tsx toggles it): contact
+// profile, About and phone, or group subject, description, members; mute
+// and disappearing messages; block, report, exit group.
+
+// chatInfoPanelID is the side panel ID of the chat info panel.
+const chatInfoPanelID = "chatinfo"
+
+// infoLoadTimeout bounds one info load.
+const infoLoadTimeout = 30 * time.Second
+
+// infoProfileAvatar is the profile picture size (React w-32 h-32).
+const infoProfileAvatar = 128
+
+func init() { registerChatInfo() }
+
+// registerChatInfo registers the panel's extension points (init; tests
+// call it after isolateExtensions).
+func registerChatInfo() {
+	registerHeaderAction(HeaderAction{ID: headerInfo, Order: 20, Icon: iconChatInfo, Tooltip: "Chat info",
+		Visible: hasChatInfo, Activate: toggleChatInfo})
+	registerHeaderTitleActivate(func(h *Host, chat model.Chat) {
+		if hasChatInfo(chat) {
+			toggleChatInfo(h, chat)
+		}
+	})
+	registerChatBanner(ChatBannerSpec{ID: "chatinfo-notice", Order: 50, New: newInfoBanner})
+	for _, t := range []model.EventType{model.EventGroupUpdate, model.EventBlockChanged, model.EventChatMuted,
+		model.EventChatUpdate, model.EventPictureUpdate} {
+		registerEventHandler(t, "chatinfo", onInfoEvent)
+	}
+	registerChatInfoShots()
+}
+
+// infoHub is the per-Host chat info UI state (main thread only). It
+// outlives logouts (the banners belong to the chat view), unlike
+// Host.Ext.
+type infoHub struct {
+	panel   *chatInfoPanel
+	banners []*infoBanner
+	confirm *confirmDialog
+}
+
+var infoHubs = map[*Host]*infoHub{}
+
+func hubOf(h *Host) *infoHub {
+	hub := infoHubs[h]
+	if hub == nil {
+		hub = &infoHub{}
+		infoHubs[h] = hub
+	}
+	return hub
+}
+
+// hasChatInfo reports whether chat has an info panel (header icon
+// visibility).
+func hasChatInfo(chat model.Chat) bool {
+	_, ok := infoKindOf(chat)
+	return ok
+}
+
+// toggleChatInfo opens the info panel of chat, or closes it when it is
+// already open for chat (React toggle).
+func toggleChatInfo(h *Host, chat model.Chat) {
+	if h == nil || !hasChatInfo(chat) {
+		return
+	}
+	if p := hubOf(h).panel; p != nil && p.chat.ID == chat.ID && h.SidePanelID() == chatInfoPanelID {
+		h.CloseSidePanel(chatInfoPanelID)
+		return
+	}
+	openChatInfo(h, chat)
+}
+
+// chatInfoPanel is one open info panel. Main thread only.
+type chatInfoPanel struct {
+	h    *Host
+	chat model.Chat
+	kind infoKind
+
+	ctx        context.Context // cancelled on close
+	cancel     context.CancelFunc
+	loadCancel context.CancelFunc
+	gen        int  // bumps per load; late results are dropped
+	loading    bool // a load is in flight
+	loaded     bool // a result arrived
+	closed     bool
+	avatars    *Context // the panel's avatar loader context (≤ 4 workers, cancelled on close)
+
+	group   *model.GroupInfo   // infoGroup, once loaded
+	contact *model.ContactInfo // infoContact, once loaded
+
+	nav      *infoNavStack
+	status   *gtk.Stack // "loading", "error", "info"
+	spinner  *gtk.Spinner
+	errLabel *gtk.Label
+	retry    *gtk.Button
+	page     *gtk.Box
+	sections []infoSection
+	ids      []string // section IDs, in order
+
+	profile *profileSection
+	mute    *muteSection
+	members *membersSection
+	actions *actionsSection
+}
+
+// openChatInfo opens the info panel of chat (replacing an open side
+// panel); nil when chat has none.
+func openChatInfo(h *Host, chat model.Chat) *chatInfoPanel {
+	kind, ok := infoKindOf(chat)
+	if h == nil || !ok {
+		return nil
+	}
+	if c, ok := h.OpenChat(); ok && c.ID == chat.ID {
+		chat = c // the latest list value (mute state, name)
+	}
+	ctx, cancel := context.WithCancel(ctxOf(h.c))
+	p := &chatInfoPanel{h: h, chat: chat, kind: kind, ctx: ctx, cancel: cancel}
+	p.avatars = limitedAvatarContext(h.c, ctx)
+	p.build()
+	h.OpenSidePanel(SidePanel{ID: chatInfoPanelID, Title: infoTitle(kind), Body: p.nav.stack, OnClose: p.close})
+	hubOf(h).panel = p
+	p.load(false)
+	return p
+}
+
+func (p *chatInfoPanel) build() {
+	p.status = gtk.NewStack()
+	p.status.SetVExpand(true)
+	p.nav = newInfoNavStack(p.status)
+
+	p.page = gtk.NewBox(gtk.OrientationVertical, 0)
+	p.page.AddCSSClass("info-page")
+	for _, spec := range mergeInfoSections(p.builtinSections(), infoSections) {
+		var s infoSection
+		safeCall("info section "+spec.ID, func() { s = spec.New(p.h, p.chat, p.nav) })
+		if s == nil {
+			continue
+		}
+		var root gtk.Widgetter
+		safeCall("info section "+spec.ID+" Root", func() { root = s.Root() })
+		if root == nil {
+			continue
+		}
+		p.sections = append(p.sections, s)
+		p.ids = append(p.ids, spec.ID)
+		p.page.Append(root)
+	}
+	scroll := gtk.NewScrolledWindow()
+	scroll.AddCSSClass("info-scroll")
+	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
+	scroll.SetVExpand(true)
+	scroll.SetChild(p.page)
+
+	p.spinner = gtk.NewSpinner()
+	p.spinner.AddCSSClass("info-spinner")
+	p.spinner.SetSizeRequest(32, 32)
+	p.spinner.SetHAlign(gtk.AlignCenter)
+	p.spinner.SetVAlign(gtk.AlignCenter)
+
+	p.errLabel = gtk.NewLabel(i18n.T("Couldn't load info"))
+	p.errLabel.AddCSSClass("info-error")
+	p.retry = gtk.NewButtonWithLabel(i18n.T("Retry"))
+	p.retry.AddCSSClass("info-retry")
+	p.retry.SetHAlign(gtk.AlignCenter)
+	p.retry.ConnectClicked(func() { p.load(false) })
+	errBox := gtk.NewBox(gtk.OrientationVertical, 12)
+	errBox.SetVAlign(gtk.AlignCenter)
+	errBox.Append(p.errLabel)
+	errBox.Append(p.retry)
+
+	p.status.AddNamed(p.spinner, "loading")
+	p.status.AddNamed(errBox, "error")
+	p.status.AddNamed(scroll, "info")
+}
+
+// builtinSections are the built-in blocks of the info page.
+func (p *chatInfoPanel) builtinSections() []infoSectionSpec {
+	return []infoSectionSpec{
+		{ID: infoSecProfile, Order: 0, New: func(*Host, model.Chat, infoNav) infoSection {
+			p.profile = newProfileSection(p)
+			return p.profile
+		}},
+		{ID: infoSecAbout, Order: 10, New: func(*Host, model.Chat, infoNav) infoSection {
+			if p.kind == infoGroup {
+				return newGroupAboutSection(p)
+			}
+			return newContactAboutSection(p)
+		}},
+		{ID: infoSecMedia, Order: 20, New: func(*Host, model.Chat, infoNav) infoSection { return newMediaPlaceholder() }},
+		{ID: infoSecMute, Order: 30, New: func(*Host, model.Chat, infoNav) infoSection {
+			p.mute = newMuteSection(p)
+			return p.mute
+		}},
+		{ID: infoSecMembers, Order: 40, New: func(*Host, model.Chat, infoNav) infoSection {
+			if p.kind != infoGroup {
+				return nil
+			}
+			p.members = newMembersSection(p)
+			return p.members
+		}},
+		{ID: infoSecActions, Order: 50, New: func(*Host, model.Chat, infoNav) infoSection {
+			p.actions = newActionsSection(p)
+			return p.actions
+		}},
+	}
+}
+
+// load fetches the group or contact details off the main thread. silent
+// keeps the shown info while reloading (events); otherwise the spinner
+// shows until the first result.
+func (p *chatInfoPanel) load(silent bool) {
+	if p.closed {
+		return
+	}
+	if p.loadCancel != nil {
+		p.loadCancel()
+	}
+	p.gen++
+	gen := p.gen
+	fetch := p.fetcher()
+	if fetch == nil || p.h.c.Post == nil {
+		p.loading = false
+		p.loaded = true
+		p.show("info")
+		p.refresh()
+		return
+	}
+	if !silent || !p.loaded {
+		p.show("loading")
+	}
+	ctx, cancel := context.WithTimeout(p.ctx, infoLoadTimeout)
+	p.loadCancel = cancel
+	p.loading = true
+	post := p.h.c.Post
+	go func() {
+		defer cancel()
+		v, err := fetch(ctx)
+		post(func() { p.loadResult(gen, v, err) })
+	}()
+}
+
+// fetcher returns the details call for the panel's chat, or nil when the
+// backend cannot supply them.
+func (p *chatInfoPanel) fetcher() func(context.Context) (any, error) {
+	b, id := p.h.Backend(), p.chat.ID
+	switch p.kind {
+	case infoGroup:
+		if gs, ok := b.(model.GroupService); ok {
+			return func(ctx context.Context) (any, error) { return gs.GroupDetails(ctx, id) }
+		}
+	case infoContact:
+		if cs, ok := b.(model.ContactInfoService); ok {
+			return func(ctx context.Context) (any, error) { return cs.ContactDetails(ctx, id) }
+		}
+	}
+	return nil
+}
+
+// loadResult applies a finished load (main thread).
+func (p *chatInfoPanel) loadResult(gen int, v any, err error) {
+	if p.closed || gen != p.gen {
+		return
+	}
+	p.loading = false
+	if err != nil {
+		if errors.Is(err, context.Canceled) && p.ctx.Err() != nil {
+			return
+		}
+		log.Printf("chat info %s: %v", p.chat.ID, err)
+		if !p.loaded {
+			p.show("error")
+		}
+		return
+	}
+	switch info := v.(type) {
+	case model.GroupInfo:
+		p.applyGroup(info)
+		return
+	case model.ContactInfo:
+		p.contact = &info
+		if infoStateOf(p.h).setBlocked(p.chat.ID, info.Blocked) {
+			refreshBanners(p.h, p.chat.ID)
+		}
+	}
+	p.loaded = true
+	p.show("info")
+	p.refresh()
+}
+
+// applyGroup shows new group details (a load or an EventGroupUpdate).
+func (p *chatInfoPanel) applyGroup(g model.GroupInfo) {
+	if g.JID == "" {
+		g.JID = p.chat.ID
+	}
+	p.group = &g
+	if infoStateOf(p.h).setLeft(p.chat.ID, !g.SelfIsMember) {
+		refreshBanners(p.h, p.chat.ID)
+	}
+	p.loaded = true
+	p.show("info")
+	p.refresh()
+}
+
+// show switches the status stack; the spinner runs only while shown.
+func (p *chatInfoPanel) show(name string) {
+	p.status.SetVisibleChildName(name)
+	if name == "loading" {
+		p.spinner.Start()
+	} else {
+		p.spinner.Stop()
+	}
+}
+
+// refresh re-renders every section from the current details.
+func (p *chatInfoPanel) refresh() {
+	for i, s := range p.sections {
+		safeCall("info section "+p.ids[i]+" Refresh", s.Refresh)
+	}
+}
+
+// close runs once when the side panel closes: work is cancelled and the
+// sections released.
+func (p *chatInfoPanel) close() {
+	if p.closed {
+		return
+	}
+	p.closed = true
+	p.cancel()
+	p.spinner.Stop()
+	p.nav.popAll()
+	for i, s := range p.sections {
+		safeCall("info section "+p.ids[i]+" Close", s.Close)
+	}
+	if hub := hubOf(p.h); hub.panel == p {
+		hub.panel = nil
+	}
+}
+
+// now is the UI clock.
+func (p *chatInfoPanel) now() time.Time {
+	if p.h.c != nil && p.h.c.Now != nil {
+		return p.h.c.Now()
+	}
+	return time.Now()
+}
+
+// selfJID is our JID ("" until known).
+func (p *chatInfoPanel) selfJID() string { return p.h.SelfJID() }
+
+// displayName is the panel's name for the chat.
+func (p *chatInfoPanel) displayName() string {
+	switch {
+	case p.group != nil && p.group.Name != "":
+		return p.group.Name
+	case p.contact != nil:
+		return contactDisplayName(*p.contact, p.chat.Name)
+	}
+	return p.chat.Name
+}
+
+// actionName names the chat in action rows and dialogs.
+func (p *chatInfoPanel) actionName() string {
+	if p.kind == infoGroup {
+		return p.displayName()
+	}
+	ci := model.ContactInfo{}
+	if p.contact != nil {
+		ci = *p.contact
+	}
+	if ci.Phone == "" {
+		ci.Phone = contactPhone(ci, p.chat.ID)
+	}
+	return contactActionName(ci, p.chat.Name)
+}
+
+// blocked reports the contact's block state (infoState first: events
+// arrive there).
+func (p *chatInfoPanel) blocked() bool {
+	if b, ok := infoStateOf(p.h).blocked[p.chat.ID]; ok {
+		return b
+	}
+	return p.contact != nil && p.contact.Blocked
+}
+
+// selfIsMember reports whether we are still in the group (true until
+// known otherwise).
+func (p *chatInfoPanel) selfIsMember() bool {
+	if left, ok := infoStateOf(p.h).left[p.chat.ID]; ok {
+		return !left
+	}
+	return p.group == nil || p.group.SelfIsMember
+}
+
+// onInfoEvent keeps the shared state, the banners and the open panel in
+// step with backend events.
+func onInfoEvent(h *Host, ev model.Event) {
+	id, changed := infoStateOf(h).apply(ev)
+	if changed {
+		refreshBanners(h, id)
+	}
+	if ev.Type == model.EventGroupUpdate && ev.Group == nil {
+		recheckBanners(h, ev.ChatID)
+	}
+	p := hubOf(h).panel
+	if p == nil || p.closed {
+		return
+	}
+	switch ev.Type {
+	case model.EventGroupUpdate:
+		if p.kind != infoGroup || ev.ChatID != p.chat.ID {
+			return
+		}
+		if ev.Group != nil {
+			if p.loadCancel != nil {
+				p.loadCancel()
+			}
+			p.gen++ // a load in flight is older than this
+			p.loading = false
+			p.applyGroup(*ev.Group)
+			return
+		}
+		p.load(true)
+	case model.EventBlockChanged:
+		if p.kind == infoContact && ev.JID == p.chat.ID {
+			if p.contact != nil {
+				c := *p.contact
+				c.Blocked = ev.Enabled
+				p.contact = &c
+			}
+			p.refresh()
+		}
+	case model.EventChatMuted, model.EventChatUpdate:
+		if eventChatID(ev) != p.chat.ID {
+			return
+		}
+		if ev.Chat != nil {
+			p.chat.Name = ev.Chat.Name
+			p.chat.Muted, p.chat.MutedUntil = ev.Chat.Muted, ev.Chat.MutedUntil
+		} else if ev.Type == model.EventChatMuted {
+			p.chat.Muted, p.chat.MutedUntil = ev.Muted, time.Time{}
+		}
+		if p.mute != nil {
+			p.mute.syncMuted()
+		}
+		if ev.Type == model.EventChatUpdate && p.kind == infoContact && p.loaded && !p.loading {
+			p.load(true) // a direct chat's disappearing timer changes this way
+		}
+	case model.EventPictureUpdate:
+		if ev.JID == p.chat.ID && p.profile != nil {
+			p.profile.avatar.Reload()
+		}
+		if p.members != nil {
+			p.members.pictureChanged(ev.JID)
+		}
+	}
+}
+
+// --- profile block ---------------------------------------------------
+
+// profileSection is the avatar, name and phone / participant count.
+type profileSection struct {
+	p      *chatInfoPanel
+	root   *gtk.Box
+	avatar *Avatar
+	name   *gtk.Label
+	sub    *gtk.Label
+}
+
+func newProfileSection(p *chatInfoPanel) *profileSection {
+	s := &profileSection{p: p}
+	s.avatar = NewAvatar(p.avatars, p.chat.ID, p.chat.Name, infoProfileAvatar)
+	gtk.BaseWidget(s.avatar.Root).AddCSSClass("info-avatar")
+	s.name = gtk.NewLabel(p.chat.Name)
+	s.name.AddCSSClass("info-name")
+	s.name.SetWrap(true)
+	s.name.SetWrapMode(pango.WrapWordChar)
+	s.name.SetJustify(gtk.JustifyCenter)
+	s.name.SetSelectable(true)
+	s.sub = gtk.NewLabel("")
+	s.sub.AddCSSClass("info-subtitle")
+	s.sub.SetSelectable(true)
+	s.root = gtk.NewBox(gtk.OrientationVertical, 4)
+	s.root.AddCSSClass("info-profile")
+	s.root.Append(s.avatar.Root)
+	s.root.Append(s.name)
+	s.root.Append(s.sub)
+	s.Refresh()
+	return s
+}
+
+func (s *profileSection) Root() gtk.Widgetter { return s.root }
+
+func (s *profileSection) Refresh() {
+	p := s.p
+	s.name.SetText(p.displayName())
+	sub := ""
+	switch {
+	case p.kind == infoGroup && p.group != nil:
+		n := p.group.ParticipantCount
+		if n == 0 {
+			n = len(p.group.Members)
+		}
+		sub = view.ParticipantsLabel(n)
+	case p.kind == infoContact:
+		ci := model.ContactInfo{}
+		if p.contact != nil {
+			ci = *p.contact
+		}
+		sub = contactPhone(ci, p.chat.ID)
+	}
+	s.sub.SetText(sub)
+	s.sub.SetVisible(sub != "")
+}
+
+func (s *profileSection) Close() {}
+
+// --- media placeholder -----------------------------------------------
+
+// mediaPlaceholder is React's "Media, links and docs / No media
+// available" block, replaced by a registered "media" section (U2).
+type mediaPlaceholder struct{ root *gtk.Box }
+
+func newMediaPlaceholder() *mediaPlaceholder {
+	head := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	head.AddCSSClass("info-row")
+	head.Append(newIcon(iconInfoMedia, 20, "info-icon"))
+	title := gtk.NewLabel(i18n.T("Media, links and docs"))
+	title.AddCSSClass("info-row-title")
+	title.SetXAlign(0)
+	head.Append(title)
+	empty := gtk.NewLabel(i18n.T("No media available"))
+	empty.AddCSSClass("info-muted")
+	empty.AddCSSClass("info-media-empty")
+	root := gtk.NewBox(gtk.OrientationVertical, 0)
+	root.AddCSSClass("info-block")
+	root.Append(head)
+	root.Append(empty)
+	return &mediaPlaceholder{root: root}
+}
+
+func (m *mediaPlaceholder) Root() gtk.Widgetter { return m.root }
+func (m *mediaPlaceholder) Refresh()            {}
+func (m *mediaPlaceholder) Close()              {}
+
+// --- helpers ---------------------------------------------------------
+
+// infoBlock returns an empty bordered block of the info page.
+func infoBlock() *gtk.Box {
+	b := gtk.NewBox(gtk.OrientationVertical, 0)
+	b.AddCSSClass("info-block")
+	return b
+}
+
+// infoLabel is a wrapped, selectable, left-aligned label.
+func infoLabel(text, class string) *gtk.Label {
+	l := gtk.NewLabel(text)
+	l.AddCSSClass(class)
+	l.SetXAlign(0)
+	l.SetWrap(true)
+	l.SetWrapMode(pango.WrapWordChar)
+	l.SetSelectable(true)
+	return l
+}
+
+// infoRowButton is a full-width flat row with an icon and a title.
+func infoRowButton(icon iconDef, title string, danger bool) (*gtk.Button, *gtk.Label) {
+	label := gtk.NewLabel(title)
+	label.AddCSSClass("info-row-title")
+	label.SetXAlign(0)
+	label.SetHExpand(true)
+	label.SetEllipsize(pango.EllipsizeEnd)
+	box := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	box.Append(newIcon(icon, 20, "info-icon"))
+	box.Append(label)
+	b := gtk.NewButton()
+	b.AddCSSClass("info-row-button")
+	if danger {
+		b.AddCSSClass("danger")
+	}
+	b.SetChild(box)
+	return b, label
+}
