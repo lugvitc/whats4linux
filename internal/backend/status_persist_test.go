@@ -2,14 +2,17 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
@@ -212,5 +215,29 @@ func TestStatusPersistStoreFailures(t *testing.T) {
 	}
 	if got := receiptSummary(fk.sentReceipts()); got[len(got)-1] != "[l9] status@broadcast 999@s.whatsapp.net read" {
 		t.Fatalf("receipts %q", got)
+	}
+}
+
+// Offline receipt failures match model.ErrOffline (the UI's retry/offline
+// test); other send errors do not.
+func TestStatusReceiptOfflineError(t *testing.T) {
+	b, fk := newStatusViewedBackend(t)
+	ctx := context.Background()
+	fk.setConnected(false)
+	if err := b.MarkStatusViewed(ctx, "", "s1"); !errors.Is(err, model.ErrOffline) {
+		t.Fatalf("disconnected: %v", err)
+	}
+	fk.setConnected(true)
+	errs := []error{whatsmeow.ErrIQTimedOut, errors.New("boom")}
+	fk.markRead = func(context.Context, []types.MessageID, types.JID, types.JID) error {
+		e := errs[0]
+		errs = errs[1:]
+		return e
+	}
+	if err := b.MarkStatusViewed(ctx, "", "s1"); !errors.Is(err, model.ErrOffline) || !errors.Is(err, whatsmeow.ErrIQTimedOut) {
+		t.Fatalf("timeout: %v", err)
+	}
+	if err := b.MarkStatusViewed(ctx, "", "s1"); err == nil || errors.Is(err, model.ErrOffline) {
+		t.Fatalf("other error: %v", err)
 	}
 }
