@@ -95,6 +95,7 @@ func newHeaderActionButton(h *Host, a HeaderAction, chat func() model.Chat) *gtk
 	b.AddCSSClass("header-action")
 	b.SetVAlign(gtk.AlignCenter)
 	b.SetTooltipText(i18n.T(a.Tooltip))
+	setAccessibleLabel(b, i18n.T(a.Tooltip)) // icon-only: name it for screen readers
 	icon := newIcon(a.Icon, chatHeaderIconSize(a.ID), "header-icon")
 	if a.ID == headerInfo {
 		icon.AddCSSClass("info")
