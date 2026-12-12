@@ -24,6 +24,10 @@ const (
 	// pinFrames: frames spent re-pinning to the bottom after a jump, while
 	// the list view replaces estimated row heights with measured ones.
 	pinFrames = 8
+	// pinStall: a pin that got no frame for this long counts as settled.
+	// The compositor sends no frames to a hidden or occluded window, so
+	// the pin's tick callback may not run until the window is shown.
+	pinStall = time.Second
 	// historyStale hides the history-sync row when no progress arrived for
 	// this long (a sync may stop short of 100%).
 	historyStale = 60 * time.Second
@@ -72,6 +76,8 @@ type ChatView struct {
 	settled bool // initial jump to bottom finished; paging allowed
 	pinning int  // frames left in the current pin-to-bottom
 	tickID  uint
+	ticked  bool   // a pin frame ran since the stall watch was armed
+	stall   func() // stops the pin's stall watch; nil when none runs
 
 	highlight     string // row key highlighted by JumpToMessage
 	highlightStop func()
@@ -403,11 +409,8 @@ func (v *ChatView) Rename(chat model.Chat) {
 func (v *ChatView) Close() {
 	v.releaseRows()
 	v.ctl.close()
-	if v.tickID != 0 {
-		v.list.RemoveTickCallback(v.tickID)
-		v.tickID = 0
-	}
-	v.pinning, v.settled = 0, false
+	v.stopPin()
+	v.settled = false
 	v.SetHistoryProgress(0)
 	v.clearHighlight()
 	v.name.SetText("")
@@ -458,7 +461,8 @@ func (v *ChatView) Refresh() { v.ctl.refresh() }
 func (v *ChatView) ChatID() string { return v.ctl.chatID() }
 
 // Loaded reports whether the open chat's first page is shown and the view
-// has settled at the bottom (used by screenshot mode).
+// has settled at the bottom, or got no frame to settle in for pinStall
+// (used by screenshot mode).
 func (v *ChatView) Loaded() bool { return v.ctl.loaded && v.settled }
 
 // --- chatSurface ---
@@ -526,11 +530,7 @@ func (v *ChatView) reveal(key string) {
 	if pos < 0 {
 		return
 	}
-	if v.tickID != 0 {
-		v.list.RemoveTickCallback(v.tickID)
-		v.tickID = 0
-	}
-	v.pinning = 0
+	v.stopPin()
 	if v.ctl.loaded {
 		v.settled = true
 	}
@@ -636,16 +636,19 @@ func (v *ChatView) atBottom() bool {
 func (v *ChatView) pinToBottom() {
 	v.pinning = pinFrames
 	v.scrollEnd()
+	v.watchStall()
 	if v.tickID != 0 {
 		return
 	}
 	v.tickID = v.list.AddTickCallback(func(gtk.Widgetter, gdk.FrameClocker) bool {
+		v.ticked = true
 		v.scrollEnd()
 		v.pinning--
 		if v.pinning > 0 {
 			return true
 		}
 		v.tickID = 0
+		v.stopStall()
 		if v.ctl.loaded {
 			v.settled = true
 			v.maybeLoadOlder()
@@ -653,6 +656,45 @@ func (v *ChatView) pinToBottom() {
 		}
 		return false
 	})
+}
+
+// watchStall settles the view when the running pin gets no frame for
+// pinStall: the frame clock of a hidden or occluded window stops, and
+// Loaded must not wait for it. The pin itself stays (paging waits for it)
+// and finishes when frames resume. The watch is a one-shot timer re-armed
+// only while frames still come, and ends with the pin: none outlives it.
+func (v *ChatView) watchStall() {
+	if v.stall != nil {
+		return
+	}
+	v.ticked = false
+	v.stall = v.ctl.schedule(pinStall, func() {
+		v.stall = nil
+		switch {
+		case v.tickID == 0:
+		case v.ticked:
+			v.watchStall()
+		case v.ctl.loaded:
+			v.settled = true
+		}
+	})
+}
+
+func (v *ChatView) stopStall() {
+	if v.stall != nil {
+		v.stall()
+		v.stall = nil
+	}
+}
+
+// stopPin ends a running pin-to-bottom and its stall watch.
+func (v *ChatView) stopPin() {
+	if v.tickID != 0 {
+		v.list.RemoveTickCallback(v.tickID)
+		v.tickID = 0
+	}
+	v.stopStall()
+	v.pinning = 0
 }
 
 func (v *ChatView) scrollEnd() {
