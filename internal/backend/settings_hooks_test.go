@@ -364,15 +364,7 @@ func TestSettingsHookPrivacySync(t *testing.T) {
 	if n := len(m6hTestCalls(rec)); n != 0 {
 		t.Fatalf("%d notifications", n)
 	}
-	// Through the full handler the privacy hook stores the phone's values.
-	b.handleEvent(&events.PrivacySettings{ReadReceiptsChanged: true, MessagesChanged: true,
-		NewSettings: types.PrivacySettings{ReadReceipts: types.PrivacySettingNone, Messages: types.PrivacySettingContacts}})
-	waitTasks(b)
-	s := b.localSettings()
-	if s.ReadReceipts || !s.BlockUnknown {
-		t.Fatalf("privacy not synced: %+v", s)
-	}
-	if n := len(m6hTestCalls(rec)); n != 0 {
-		t.Fatalf("%d notifications", n)
-	}
+	// Storing the phone's privacy values is privacyEventHook's job and is
+	// covered with a whatsmeow-like client (the event carries only the
+	// *Changed flags; NewSettings is never set) in privacy_cas_test.go.
 }
