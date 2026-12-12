@@ -1,0 +1,777 @@
+// GTK display tests of the media player (see sidebar_gtk_test.go for why
+// they skip -race). Tests that need real playback skip with a logged
+// reason when GTK has no working media backend (GStreamer).
+
+//go:build !race
+
+package gtkui
+
+import (
+	"encoding/binary"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	glibv2 "github.com/diamondburned/gotk4/pkg/glib/v2"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/fake"
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
+)
+
+func registerPlayerForTest(t *testing.T) {
+	t.Helper()
+	registerMediaForTest(t)
+	registerVideoPart()
+	registerAudioPart()
+	registerPlayerShots()
+}
+
+// pumpWithin iterates the main loop until cond holds (at most d).
+func pumpWithin(t *testing.T, what string, d time.Duration, cond func() bool) {
+	t.Helper()
+	mc := glibv2.MainContextDefault()
+	deadline := time.Now().Add(d)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		if !mc.Iteration(false) {
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+// sampleWebM is the fake's 1 s VP8 test pattern.
+func sampleWebM(t *testing.T) string {
+	t.Helper()
+	p, err := filepath.Abs(filepath.Join("..", "..", "fake", "testdata", "sample.webm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// writeWAV writes d of 8 kHz mono 16-bit silence.
+func writeWAV(t *testing.T, dir, name string, d time.Duration) string {
+	t.Helper()
+	const rate = 8000
+	n := int(d.Seconds() * rate)
+	buf := make([]byte, 44+2*n)
+	copy(buf, "RIFF")
+	binary.LittleEndian.PutUint32(buf[4:], uint32(36+2*n))
+	copy(buf[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(buf[16:], 16)
+	binary.LittleEndian.PutUint16(buf[20:], 1)
+	binary.LittleEndian.PutUint16(buf[22:], 1)
+	binary.LittleEndian.PutUint32(buf[24:], rate)
+	binary.LittleEndian.PutUint32(buf[28:], rate*2)
+	binary.LittleEndian.PutUint16(buf[32:], 2)
+	binary.LittleEndian.PutUint16(buf[34:], 16)
+	copy(buf[36:], "data")
+	binary.LittleEndian.PutUint32(buf[40:], uint32(2*n))
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, buf, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// requireMediaBackend skips unless GTK can prepare path.
+func requireMediaBackend(t *testing.T, path string) {
+	t.Helper()
+	s := newMediaStream(path, true, false)
+	defer s.Release()
+	mc := glibv2.MainContextDefault()
+	deadline := time.Now().Add(5 * time.Second)
+	for !s.Prepared() && s.Error() == nil {
+		if time.Now().After(deadline) {
+			t.Skip("media backend did not prepare the stream in 5 s")
+		}
+		if !mc.Iteration(false) {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	if err := s.Error(); err != nil {
+		t.Skipf("no working GTK media backend: %v", err)
+	}
+}
+
+// stubStreams makes newPlayerStream return inert streams (err != nil:
+// streams that report err).
+func stubStreams(t *testing.T, err error) *[]*mediaStream {
+	t.Helper()
+	var made []*mediaStream
+	prev := newPlayerStream
+	newPlayerStream = func(path string, muted, loop bool) *mediaStream {
+		s := &mediaStream{path: path, forced: err}
+		made = append(made, s)
+		return s
+	}
+	t.Cleanup(func() { newPlayerStream = prev })
+	return &made
+}
+
+// stubLaunch records launchMediaFile calls.
+func stubLaunch(t *testing.T) *[]string {
+	t.Helper()
+	var got []string
+	prev := launchMediaFile
+	launchMediaFile = func(_ *Host, path string) { got = append(got, path) }
+	t.Cleanup(func() { launchMediaFile = prev })
+	return &got
+}
+
+// resetActive forgets the process-wide playing stream after a test.
+func resetActive(t *testing.T) {
+	t.Helper()
+	prev := activeStream
+	t.Cleanup(func() { activeStream = prev })
+}
+
+func videoMsg(id, path string, gif bool, st model.MediaState) model.Message {
+	md := &model.Media{Mime: "video/webm", Width: 320, Height: 240, Duration: 7 * time.Second, GIF: gif, State: st}
+	if st == model.MediaReady {
+		md.LocalPath = path
+	}
+	return model.Message{ID: id, ChatID: "c@s.whatsapp.net", Kind: model.KindVideo, Media: md}
+}
+
+func audioMsg(id, path string, voice bool, d time.Duration, st model.MediaState) model.Message {
+	md := &model.Media{Mime: "audio/wav", Duration: d, Voice: voice, State: st}
+	if st == model.MediaReady {
+		md.LocalPath = path
+	}
+	return model.Message{ID: id, ChatID: "c@s.whatsapp.net", Kind: model.KindAudio, Media: md}
+}
+
+func TestPlayerCSSParses(t *testing.T) {
+	testUI(t)
+	css, err := embeddedCSS("file:///assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	errs, warns := loadCSSChecked(gtk.NewCSSProvider(), css)
+	if len(errs) > 0 || len(warns) > 0 {
+		t.Fatalf("css errors %v warnings %v", errs, warns)
+	}
+	data, err := cssFS.ReadFile("css/media-player.css")
+	if err != nil || !strings.Contains(css, string(data)) {
+		t.Fatal("media-player.css not embedded")
+	}
+}
+
+func TestPlayerPartsInTimeline(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	stubStreams(t, nil)
+	c := mediaContext(&stubBackend{})
+	row := newTimelineRow(c)
+	showInWindow(t, row.root)
+	ps := row.parts.slots[SlotContent]
+
+	vm := videoMsg("v", sampleWebM(t), false, model.MediaReady)
+	vm.Text = "caption"
+	row.bind(msgRow(vm), false)
+	v, ok := ps.parts["media.video"].(*videoPart)
+	if !ok || !v.bound || !row.text.Visible() {
+		t.Fatal("video part not bound with its caption")
+	}
+	am := audioMsg("a", "/nonexistent.wav", true, 7*time.Second, model.MediaReady)
+	row.bind(msgRow(am), false)
+	a, ok := ps.parts["media.audio"].(*audioPart)
+	if !ok || !a.bound || v.bound || row.text.Visible() {
+		t.Fatal("audio part not bound / caption shown / video still bound")
+	}
+	if len(playerPartsFor(c.host()).audio) != 1 || len(playerPartsFor(c.host()).video) != 0 {
+		t.Fatal("tracked parts wrong")
+	}
+	row.release()
+	if a.bound || len(playerPartsFor(c.host()).audio) != 0 {
+		t.Fatal("release kept the audio part bound")
+	}
+}
+
+func TestVideoPartOpensViewer(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	launched := stubLaunch(t)
+	c := mediaContext(&stubBackend{})
+	h := c.host()
+	v := newVideoPart(h).(*videoPart)
+	showInWindow(t, v.Root())
+	sample := sampleWebM(t)
+	m := videoMsg("v", sample, false, model.MediaReady)
+	if !v.Bind(BubbleBinding{Host: h, Msg: m}) {
+		t.Fatal("bind refused")
+	}
+	if w, hh := v.frame.SizeRequest(); w != view.VideoBoxSize || hh != view.VideoBoxSize {
+		t.Fatalf("video box %d×%d", w, hh)
+	}
+	if !v.play.Visible() || !v.dur.Visible() || v.dur.Text() != "0:07" || v.ov.ov != view.OverlayNone {
+		t.Fatalf("placeholder: play %v dur %v %q", v.play.Visible(), v.dur.Visible(), v.dur.Text())
+	}
+
+	prev := mediaViewer
+	defer func() { mediaViewer = prev }()
+	var opened []string
+	mediaViewer = func(_ *Host, chat model.Chat, msg model.Message) { opened = append(opened, chat.ID+"/"+msg.ID) }
+	v.activate()
+	if len(opened) != 1 || opened[0] != "c@s.whatsapp.net/v" || len(*launched) != 0 {
+		t.Fatalf("viewer %v launched %v", opened, *launched)
+	}
+	// A remote video opens the viewer too (the lightbox downloads it).
+	v.Bind(BubbleBinding{Host: h, Msg: videoMsg("r", "", false, model.MediaRemote)})
+	if !v.play.Visible() || v.ov.ov != view.OverlayNone {
+		t.Fatal("remote video lost its play button")
+	}
+	v.activate()
+	if len(opened) != 2 {
+		t.Fatal("remote video did not open the viewer")
+	}
+
+	// No viewer: the system player gets the file.
+	mediaViewer = nil
+	v.Bind(BubbleBinding{Host: h, Msg: m})
+	v.activate()
+	if len(*launched) != 1 || (*launched)[0] != sample {
+		t.Fatalf("launched %v", *launched)
+	}
+	// States with the overlay: downloading, failed, expired.
+	for st, want := range map[model.MediaState]view.MediaOverlay{
+		model.MediaDownloading: view.OverlaySpinner, model.MediaFailed: view.OverlayRetry, model.MediaExpired: view.OverlayExpired,
+	} {
+		v.Bind(BubbleBinding{Host: h, Msg: videoMsg("s", "", false, st)})
+		if v.ov.ov != want || v.play.Visible() {
+			t.Fatalf("state %v: overlay %v play %v", st, v.ov.ov, v.play.Visible())
+		}
+		v.activate() // failed: retry (no service: no-op); others nothing
+	}
+	v.download()
+	v.cancel()
+	// No duration: no badge; no media: placeholder text.
+	nd := videoMsg("nd", sample, false, model.MediaReady)
+	nd.Media.Duration = 0
+	v.Bind(BubbleBinding{Host: h, Msg: nd})
+	if v.dur.Visible() {
+		t.Fatal("duration badge without a duration")
+	}
+	if v.Bind(BubbleBinding{Host: h, Msg: model.Message{ID: "x", Kind: model.KindVideo}}) {
+		t.Fatal("bound without media")
+	}
+	v.activate() // unbound: nothing
+	v.Unbind()
+}
+
+// TestVideoPartDownloadsAndLaunches uses the fake backend: without a
+// viewer a click on a remote video downloads it and opens the file.
+func TestVideoPartDownloadsAndLaunches(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	launched := stubLaunch(t)
+	prev := mediaViewer
+	mediaViewer = nil
+	defer func() { mediaViewer = prev }()
+	fb := m4Fake(t, 5*time.Millisecond)
+	c := mediaContext(fb)
+	h := c.host()
+	v := newVideoPart(h).(*videoPart)
+	showInWindow(t, v.Root())
+	m := videoMsg("m4-group-video", "", false, model.MediaRemote)
+	m.ChatID = fake.M4GroupID
+	v.Bind(BubbleBinding{Host: h, Msg: m})
+	pumpWithin(t, "thumbnail", 5*time.Second, func() bool { return v.thumbDone })
+	if v.thumb == nil || !v.frame.HasCSSClass("loaded") {
+		t.Fatal("video thumbnail not shown")
+	}
+	v.activate()
+	pumpWithin(t, "launch", 10*time.Second, func() bool { return len(*launched) == 1 })
+	if !strings.HasSuffix((*launched)[0], ".webm") {
+		t.Fatalf("launched %v", *launched)
+	}
+	v.Unbind()
+}
+
+func TestGIFPlaysAndStops(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	resetActive(t)
+	sample := sampleWebM(t)
+	requireMediaBackend(t, sample)
+	c := mediaContext(&stubBackend{})
+	h := c.host()
+	v := newVideoPart(h).(*videoPart)
+	showInWindow(t, v.Root())
+	before := gifBudget.InUse()
+	m := videoMsg("g", sample, true, model.MediaReady)
+	v.Bind(BubbleBinding{Host: h, Msg: m})
+	if w, hh := v.frame.SizeRequest(); w != 320 || hh != 240 {
+		t.Fatalf("GIF box %d×%d", w, hh)
+	}
+	if v.play.Visible() || v.dur.Visible() {
+		t.Fatal("GIF shows the video play button or duration")
+	}
+	pumpWithin(t, "GIF playing", 5*time.Second, func() bool { return v.pb.stream != nil && v.pb.stream.Playing() })
+	s := v.pb.stream
+	if gifBudget.InUse() != before+1 || activeStream == s {
+		t.Fatal("GIF did not take a budget slot or claimed audio playback")
+	}
+	// The 1 s sample plays 3 loops, then rests paused at the start.
+	pumpWithin(t, "3 loops", 15*time.Second, func() bool { return v.pb.done })
+	if v.pb.loops.done != gifMaxLoops {
+		t.Fatalf("loops played %d", v.pb.loops.done)
+	}
+	pumpFor(300 * time.Millisecond)
+	if s.Playing() || gifBudget.InUse() != before || v.pb.stream != s {
+		t.Fatalf("after the loops: playing %v, budget %d", s.Playing(), gifBudget.InUse())
+	}
+	if pos, _ := s.Position(); pos > 100*time.Millisecond {
+		t.Fatalf("rests at %v, not the first frame", pos)
+	}
+	// A click replays.
+	v.activate()
+	pumpWithin(t, "replay", 5*time.Second, s.Playing)
+	if v.pb.done || gifBudget.InUse() != before+1 {
+		t.Fatal("replay did not restart the count or take a slot")
+	}
+	// Recycling releases the stream (at the next idle) and the slot.
+	v.Unbind()
+	pumpFor(50 * time.Millisecond)
+	if !s.released || gifBudget.InUse() != before {
+		t.Fatalf("unbind: released %v, budget %d", s.released, gifBudget.InUse())
+	}
+}
+
+// TestGIFStopsAfterLoops checks the stream lifecycle with inert streams:
+// the budget, unmap, rebind of the same message, recycling.
+func TestGIFStopsAfterLoops(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	made := stubStreams(t, nil)
+	c := mediaContext(&stubBackend{})
+	h := c.host()
+	before := gifBudget.InUse()
+	box := gtk.NewBox(gtk.OrientationVertical, 0)
+	var parts []*videoPart
+	for i := 0; i < 4; i++ {
+		v := newVideoPart(h).(*videoPart)
+		parts = append(parts, v)
+		box.Append(v.Root())
+	}
+	win := showInWindow(t, box)
+	free := gifMaxStreams - before
+	if free < 3 {
+		t.Fatalf("budget already in use: %d", before)
+	}
+	for i, v := range parts {
+		v.Bind(BubbleBinding{Host: h, Msg: videoMsg(string(rune('a'+i)), "/g.webm", true, model.MediaReady)})
+	}
+	playing := 0
+	for _, v := range parts {
+		if v.pb.stream != nil {
+			playing++
+		}
+	}
+	if playing != 3 || gifBudget.InUse() != before+3 || len(*made) != 3 {
+		t.Fatalf("%d streams, budget %d, made %d", playing, gifBudget.InUse(), len(*made))
+	}
+	if parts[3].pb.stream != nil {
+		t.Fatal("the fourth GIF got a stream over budget")
+	}
+	// A click plays the waiting one anyway (no slot taken).
+	parts[3].activate()
+	if parts[3].pb.stream == nil || parts[3].pb.slot || gifBudget.InUse() != before+3 {
+		t.Fatal("click did not force-play the waiting GIF")
+	}
+
+	// Unmap releases the stream and the slot.
+	s0 := parts[0].pb.stream
+	parts[0].Root().(*gtk.Overlay).SetVisible(false)
+	if !s0.released || parts[0].pb.stream != nil || gifBudget.InUse() != before+2 {
+		t.Fatalf("unmap: released %v budget %d", s0.released, gifBudget.InUse())
+	}
+	// Mapped again: plays again (its loops were not done).
+	parts[0].Root().(*gtk.Overlay).SetVisible(true)
+	pumpWithin(t, "remapped", 2*time.Second, func() bool { return parts[0].pb.stream != nil })
+
+	// Loops done: rests (slot freed), remap does not restart.
+	parts[1].rest()
+	if gifBudget.InUse() != before+2 || !parts[1].pb.done || parts[1].pb.stream == nil {
+		t.Fatal("rest did not free the slot")
+	}
+	parts[1].Root().(*gtk.Overlay).SetVisible(false)
+	parts[1].Root().(*gtk.Overlay).SetVisible(true)
+	pumpFor(20 * time.Millisecond)
+	if parts[1].pb.stream != nil {
+		t.Fatal("a finished GIF restarted on remap")
+	}
+	parts[1].activate() // click: replay from a fresh stream
+	if parts[1].pb.stream == nil || parts[1].pb.done || !parts[1].pb.slot {
+		t.Fatal("click did not replay the finished GIF")
+	}
+
+	// Rebinding the same message (a receipt changed) keeps the stream.
+	s2 := parts[2].pb.stream
+	m := parts[2].msg
+	m.Status = model.StatusRead
+	parts[2].Bind(BubbleBinding{Host: h, Msg: m})
+	pumpFor(20 * time.Millisecond)
+	if parts[2].pb.stream != s2 || s2.released {
+		t.Fatal("same-message rebind lost the stream")
+	}
+	// Another message: released at once.
+	parts[2].Bind(BubbleBinding{Host: h, Msg: videoMsg("z", "/z.webm", true, model.MediaRemote)})
+	if !s2.released {
+		t.Fatal("rebind to another message kept the stream")
+	}
+	// A parked stream whose media changed state is dropped.
+	s3 := parts[3].pb.stream
+	m3 := parts[3].msg
+	m3.Media = &model.Media{GIF: true, State: model.MediaExpired}
+	parts[3].Bind(BubbleBinding{Host: h, Msg: m3})
+	if !s3.released {
+		t.Fatal("parked stream kept for expired media")
+	}
+
+	// Recycling everything: nothing left playing, every slot back.
+	for _, v := range parts {
+		v.Unbind()
+	}
+	pumpFor(50 * time.Millisecond)
+	for _, s := range *made {
+		if !s.released {
+			t.Fatal("a stream survived unbind")
+		}
+	}
+	if gifBudget.InUse() != before {
+		t.Fatalf("budget %d after unbind, want %d", gifBudget.InUse(), before)
+	}
+	// Nothing parked: Bind of a message without media flushes cleanly.
+	if parts[0].Bind(BubbleBinding{Host: h, Msg: model.Message{ID: "n", Kind: model.KindVideo}}) {
+		t.Fatal("bound without media")
+	}
+	_ = win
+}
+
+// TestGIFAutoDownload: a remote GIF arms the auto-download when mapped,
+// a ready one fetches its file through the service first.
+func TestGIFAutoDownload(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	made := stubStreams(t, nil)
+	fb := m4Fake(t, 5*time.Millisecond)
+	c := mediaContext(fb)
+	h := c.host()
+	v := newVideoPart(h).(*videoPart)
+	showInWindow(t, v.Root())
+	m := videoMsg(fake.M4MsgGIF, "", true, model.MediaReady)
+	m.ChatID = fake.M4ChatID
+	m.Media.LocalPath = "/stale/path.webm" // FetchMedia's path wins
+	v.Bind(BubbleBinding{Host: h, Msg: m})
+	pumpWithin(t, "GIF fetched", 5*time.Second, func() bool { return v.path != "" && len(*made) == 1 })
+	if v.path == "/stale/path.webm" || !strings.HasSuffix(v.path, ".webm") {
+		t.Fatalf("played %q", v.path)
+	}
+	v.Unbind()
+
+	// Remote GIF: auto-download armed while mapped; unmapped disarms.
+	r := videoMsg("rg", "", true, model.MediaRemote)
+	r.ChatID = fake.M4ChatID
+	v.Bind(BubbleBinding{Host: h, Msg: r})
+	if v.autoStop == nil || v.ov.ov != view.OverlayDownload {
+		t.Fatal("remote GIF: no auto-download / download button")
+	}
+	v.Root().(*gtk.Overlay).SetVisible(false)
+	if v.autoStop != nil {
+		t.Fatal("unmap kept the auto-download timer")
+	}
+	v.activate() // remote GIF click: download (fake: unknown message, error logged)
+	v.Unbind()
+	pumpFor(50 * time.Millisecond)
+}
+
+func TestAudioPartStates(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	stubStreams(t, nil)
+	c := mediaContext(&stubBackend{})
+	h := c.host()
+	a := newAudioPart(h).(*audioPart)
+	showInWindow(t, a.Root())
+	if w, hh := a.root.SizeRequest(); w != view.AudioW || hh != view.AudioH {
+		t.Fatalf("audio box %d×%d", w, hh)
+	}
+	cases := []struct {
+		st       model.MediaState
+		progress int
+		ov       view.MediaOverlay
+		play     bool
+	}{
+		{model.MediaRemote, 0, view.OverlayDownload, false},
+		{model.MediaDownloading, 0, view.OverlaySpinner, false},
+		{model.MediaDownloading, 40, view.OverlayProgress, false},
+		{model.MediaReady, 0, view.OverlayNone, true},
+		{model.MediaFailed, 0, view.OverlayRetry, false},
+		{model.MediaExpired, 0, view.OverlayExpired, false},
+	}
+	for _, cs := range cases {
+		m := audioMsg("a", "/a.wav", true, 7*time.Second, cs.st)
+		m.Media.Progress = cs.progress
+		if !a.Bind(BubbleBinding{Host: h, Msg: m}) {
+			t.Fatal("bind refused")
+		}
+		if a.ov.ov != cs.ov || a.ov.progress != cs.progress || a.play.Visible() != cs.play || a.seek.Sensitive() != cs.play {
+			t.Fatalf("state %v/%d: overlay %v/%d play %v seek %v", cs.st, cs.progress, a.ov.ov, a.ov.progress, a.play.Visible(), a.seek.Sensitive())
+		}
+		if a.time.Text() != "0:07" || !a.mic.Visible() || !a.root.HasCSSClass("voice") {
+			t.Fatalf("state %v: label %q mic %v", cs.st, a.time.Text(), a.mic.Visible())
+		}
+		a.download() // remote: fetch (no service: opens the path; not ready: nothing); failed: retry
+		a.cancel()
+	}
+	// An audio file (not a voice note) with an unknown duration.
+	a.Bind(BubbleBinding{Host: h, Msg: audioMsg("f", "/f.wav", false, 0, model.MediaRemote)})
+	if a.mic.Visible() || a.root.HasCSSClass("voice") || a.time.Text() != "--:--" {
+		t.Fatalf("audio file: mic %v label %q", a.mic.Visible(), a.time.Text())
+	}
+	// Not ready: no stream on toggle or seek.
+	a.toggle()
+	a.seekTo(0.5)
+	if a.stream != nil {
+		t.Fatal("stream for remote media")
+	}
+	if a.Bind(BubbleBinding{Host: h, Msg: model.Message{ID: "x", Kind: model.KindAudio}}) {
+		t.Fatal("bound without media")
+	}
+	a.download()
+	a.refresh()
+	a.Unbind()
+}
+
+func TestAudioPartRecycle(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	resetActive(t)
+	made := stubStreams(t, nil)
+	c := mediaContext(&stubBackend{})
+	row := newTimelineRow(c)
+	showInWindow(t, row.root)
+	ps := row.parts.slots[SlotContent]
+
+	m := audioMsg("a", "/a.wav", true, 7*time.Second, model.MediaReady)
+	row.bind(msgRow(m), false)
+	a := ps.parts["media.audio"].(*audioPart)
+	a.toggle()
+	s := a.stream
+	if s == nil || len(*made) != 1 || activeStream != s || (*made)[0].path != "/a.wav" {
+		t.Fatal("toggle did not open and claim a stream")
+	}
+	// The message changed (a receipt): the stream survives the rebind.
+	m2 := m
+	m2.Status = model.StatusRead
+	row.bind(msgRow(m2), false)
+	pumpFor(30 * time.Millisecond)
+	if a.stream != s || s.released {
+		t.Fatal("same-message rebind lost the stream")
+	}
+	// Recycled for another message: released at once.
+	row.bind(msgRow(audioMsg("b", "/b.wav", false, time.Second, model.MediaReady)), false)
+	if !s.released || a.stream != nil || activeStream != nil {
+		t.Fatal("recycled row kept the stream")
+	}
+	// Chat switch (row released): released at the next idle.
+	a.toggle()
+	s2 := a.stream
+	row.release()
+	if s2.released {
+		t.Fatal("released before the idle")
+	}
+	pumpFor(30 * time.Millisecond)
+	if !s2.released {
+		t.Fatal("chat switch kept the stream")
+	}
+	// Seeking before prepared keeps the position for later.
+	row.bind(msgRow(m), false)
+	a.seekTo(0.25)
+	if a.stream == nil || a.pending != 0.25 || a.seek.Value() != 0.25 {
+		t.Fatalf("pending seek %v value %v", a.pending, a.seek.Value())
+	}
+	row.release()
+	pumpFor(30 * time.Millisecond)
+}
+
+func TestAudioSingleActive(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	resetActive(t)
+	dir := t.TempDir()
+	p1 := writeWAV(t, dir, "one.wav", 2*time.Second)
+	requireMediaBackend(t, p1)
+	p2 := writeWAV(t, dir, "two.wav", 600*time.Millisecond)
+	c := mediaContext(&stubBackend{})
+	h := c.host()
+	box := gtk.NewBox(gtk.OrientationVertical, 0)
+	a := newAudioPart(h).(*audioPart)
+	b := newAudioPart(h).(*audioPart)
+	box.Append(a.Root())
+	box.Append(b.Root())
+	showInWindow(t, box)
+	a.Bind(BubbleBinding{Host: h, Msg: audioMsg("a", p1, true, 0, model.MediaReady)})
+	b.Bind(BubbleBinding{Host: h, Msg: audioMsg("b", p2, false, 0, model.MediaReady)})
+	if a.time.Text() != "--:--" {
+		t.Fatalf("unknown duration label %q", a.time.Text())
+	}
+
+	a.toggle()
+	pumpWithin(t, "a playing", 5*time.Second, func() bool { return a.stream != nil && a.stream.Playing() })
+	pumpWithin(t, "a label", 5*time.Second, func() bool { return strings.HasSuffix(a.time.Text(), " / 0:02") })
+	if !a.pauseIcon.Visible() || a.playIcon.Visible() {
+		t.Fatal("playing shows the play icon")
+	}
+	b.toggle()
+	pumpWithin(t, "b playing, a paused", 5*time.Second, func() bool {
+		return b.stream != nil && b.stream.Playing() && !a.stream.Playing()
+	})
+	if activeStream != b.stream {
+		t.Fatal("b is not the active stream")
+	}
+	// b ends: back to 0, paused, the total shown.
+	pumpWithin(t, "b ended", 5*time.Second, func() bool { return b.sawEnd && !b.stream.Playing() })
+	pumpWithin(t, "b reset", 2*time.Second, func() bool { return b.time.Text() == "0:00" || b.time.Text() == "0:01" })
+	if b.seek.Value() != 0 {
+		t.Fatalf("ended seek value %v", b.seek.Value())
+	}
+	// Pause a, seek it to the middle while paused.
+	a.toggle()
+	pumpWithin(t, "a resumed", 5*time.Second, a.stream.Playing)
+	a.toggle()
+	pumpWithin(t, "a paused", 5*time.Second, func() bool { return !a.stream.Playing() })
+	a.seekTo(0.5)
+	pumpWithin(t, "a seeked", 5*time.Second, func() bool {
+		pos, _ := a.stream.Position()
+		return pos >= 900*time.Millisecond && pos <= 1100*time.Millisecond
+	})
+	pumpWithin(t, "a label mid", 2*time.Second, func() bool { return a.time.Text() == "0:01 / 0:02" })
+	a.Unbind()
+	b.Unbind()
+	pumpFor(30 * time.Millisecond)
+}
+
+func TestPlayerFallbackWithoutBackend(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	resetActive(t)
+	launched := stubLaunch(t)
+	made := stubStreams(t, errors.New("no media backend"))
+	c := mediaContext(&stubBackend{})
+	h := c.host()
+	box := gtk.NewBox(gtk.OrientationVertical, 0)
+	a := newAudioPart(h).(*audioPart)
+	v := newVideoPart(h).(*videoPart)
+	box.Append(a.Root())
+	box.Append(v.Root())
+	showInWindow(t, box)
+	before := gifBudget.InUse()
+
+	a.Bind(BubbleBinding{Host: h, Msg: audioMsg("a", "/a.wav", true, 7*time.Second, model.MediaReady)})
+	a.toggle()
+	if a.failed != "/a.wav" || !a.open.Visible() || a.play.Visible() || a.seek.Visible() || a.stream != nil || !(*made)[0].released {
+		t.Fatalf("audio fallback: failed %q open %v play %v", a.failed, a.open.Visible(), a.play.Visible())
+	}
+	a.open.Activate() // GtkButton emits "clicked" after its activate animation
+	pumpWithin(t, "open clicked", 2*time.Second, func() bool { return len(*launched) == 1 })
+	if len(*launched) != 1 || (*launched)[0] != "/a.wav" {
+		t.Fatalf("launched %v", *launched)
+	}
+	a.toggle() // failed: nothing
+	if len(*made) != 1 {
+		t.Fatal("retried a failed stream")
+	}
+
+	v.Bind(BubbleBinding{Host: h, Msg: videoMsg("g", "/g.webm", true, model.MediaReady)})
+	if v.failed != "/g.webm" || !v.open.Visible() || v.pb.stream != nil || gifBudget.InUse() != before {
+		t.Fatalf("GIF fallback: failed %q open %v budget %d", v.failed, v.open.Visible(), gifBudget.InUse())
+	}
+	v.activate()
+	if len(*launched) != 2 || (*launched)[1] != "/g.webm" {
+		t.Fatalf("launched %v", *launched)
+	}
+	v.restAtStart() // failed: nothing
+	a.Unbind()
+	v.Unbind()
+}
+
+// TestPlayerFallbackBrokenFile uses the real media backend: a file that is
+// not audio reports an error and the part offers "Open externally".
+func TestPlayerFallbackBrokenFile(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	resetActive(t)
+	dir := t.TempDir()
+	broken := filepath.Join(dir, "broken.wav")
+	if err := os.WriteFile(broken, []byte("this is not audio at all"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := mediaContext(&stubBackend{})
+	h := c.host()
+	a := newAudioPart(h).(*audioPart)
+	showInWindow(t, a.Root())
+	a.Bind(BubbleBinding{Host: h, Msg: audioMsg("a", broken, true, 0, model.MediaReady)})
+	a.toggle()
+	pumpWithin(t, "stream error", 10*time.Second, func() bool { return a.failed != "" })
+	if !a.open.Visible() || a.play.Visible() {
+		t.Fatal("broken file: no fallback")
+	}
+	a.Unbind()
+}
+
+func TestPlayerShotActions(t *testing.T) {
+	registerPlayerForTest(t)
+	resetActive(t)
+	fb := m4Fake(t, 5*time.Millisecond)
+	var audioErr, gifErr, timeoutErr, condErr error
+	audioDone, gifDone, timeoutDone, condDone := false, false, false, false
+	runUISteps(t, fb, Options{Page: PageMain}, steps(
+		stepLoaded,
+		stepOpen(fake.M4ChatID),
+		uiStep{"gif action", func(u *ui) bool {
+			extensions.shots["gif-first-frame"](u.c.host(), func(err error) { gifErr, gifDone = err, true })
+			return true
+		}},
+		uiStep{"gif done", func(u *ui) bool { return gifDone }},
+		uiStep{"audio action", func(u *ui) bool {
+			extensions.shots["audio-paused-mid"](u.c.host(), func(err error) { audioErr, audioDone = err, true })
+			return true
+		}},
+		uiStep{"audio done", func(u *ui) bool { return audioDone }},
+		uiStep{"timeout and error paths", func(u *ui) bool {
+			waitPlayer(u.c.host(), 100*time.Millisecond, func() (bool, error) { return false, nil }, func(err error) { timeoutErr, timeoutDone = err, true })
+			waitPlayer(u.c.host(), time.Second, func() (bool, error) { return false, errors.New("boom") }, func(err error) { condErr, condDone = err, true })
+			return true
+		}},
+		uiStep{"paths done", func(u *ui) bool { return timeoutDone && condDone }},
+		uiStep{"cleanup", func(u *ui) bool {
+			for a := range playerPartsFor(u.c.host()).audio {
+				if a.stream != nil && a.stream.Playing() {
+					failf("audio still playing after the action")
+				}
+			}
+			return true
+		}},
+	)...)
+	if timeoutErr == nil || condErr == nil || condErr.Error() != "boom" {
+		t.Fatalf("timeout %v cond %v", timeoutErr, condErr)
+	}
+	for name, err := range map[string]error{"gif-first-frame": gifErr, "audio-paused-mid": audioErr} {
+		if err != nil {
+			if strings.Contains(err.Error(), "cannot play here") {
+				t.Skipf("%s: no media backend: %v", name, err)
+			}
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
