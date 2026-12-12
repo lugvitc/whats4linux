@@ -69,7 +69,7 @@ func (p *sidePanelHost) open(panel SidePanel) {
 		w = sidePanelWidth
 	}
 	p.root.SetSizeRequest(w, -1)
-	p.title.SetText(panel.Title)
+	p.title.SetText(i18n.T(panel.Title)) // a msgid; names pass through
 	p.scroll.SetChild(panel.Body)
 	p.root.SetVisible(true)
 }

@@ -40,17 +40,32 @@ type MessageAction struct {
 func visibleMessageActions(all []MessageAction, a MessageActionCtx) []MessageAction {
 	var out []MessageAction
 	for _, act := range all {
-		if act.Visible == nil || act.Visible(a) {
+		if actionVisible(act, a) {
 			out = append(out, act)
 		}
 	}
 	return out
 }
 
+// actionVisible runs act.Visible contained (nil = visible; a panic hides).
+func actionVisible(act MessageAction, a MessageActionCtx) bool {
+	if act.Visible == nil {
+		return true
+	}
+	vis := false
+	safeCall("message action "+act.ID+" Visible", func() { vis = act.Visible(a) })
+	return vis
+}
+
+// activateAction runs act.Activate contained.
+func activateAction(act MessageAction, a MessageActionCtx) {
+	safeCall("message action "+act.ID, func() { act.Activate(a) })
+}
+
 // doubleClickAction is the visible double-click action for a, if any.
 func doubleClickAction(all []MessageAction, a MessageActionCtx) (MessageAction, bool) {
 	for _, act := range all {
-		if act.DoubleClick && (act.Visible == nil || act.Visible(a)) {
+		if act.DoubleClick && actionVisible(act, a) {
 			return act, true
 		}
 	}
@@ -76,6 +91,7 @@ type rowMenu struct {
 	row     gtk.Widgetter
 	chevron *gtk.Button
 	popover *gtk.Popover
+	shown   bool   // open was called and close not since
 	labelID string // action IDs in the label's menu section, "\x00"-joined
 }
 
@@ -149,7 +165,7 @@ func (m *rowMenu) doubleClick(x, y float64) bool {
 	if !ok {
 		return false
 	}
-	act.Activate(m.withAnchor(a))
+	activateAction(act, m.withAnchor(a))
 	return true
 }
 
@@ -184,7 +200,7 @@ func (m *rowMenu) bound(text *gtk.Label, spans []view.AttrSpan) {
 	if len(vis) > 0 {
 		sec := gio.NewMenu()
 		for _, a := range vis {
-			it := gio.NewMenuItem(a.Label, "")
+			it := gio.NewMenuItem(i18n.T(a.Label), "")
 			it.SetActionAndTargetValue(msgActionGroup+"."+msgActionRun, glib.NewVariantString(a.ID))
 			sec.AppendItem(it)
 		}
@@ -206,10 +222,8 @@ func (m *rowMenu) run(id string) {
 	a = m.withAnchor(a)
 	for _, act := range visibleMessageActions(m.actions, a) {
 		if act.ID == id {
-			if m.popover != nil {
-				m.popover.Popdown()
-			}
-			act.Activate(a)
+			m.close()
+			activateAction(act, a)
 			return
 		}
 	}
@@ -240,7 +254,7 @@ func (m *rowMenu) open(at *gdk.Rectangle) bool {
 		if act.Icon != nil {
 			row.Append(newIcon(*act.Icon, 20, "msg-action-icon"))
 		}
-		l := gtk.NewLabel(act.Label)
+		l := gtk.NewLabel(i18n.T(act.Label))
 		l.SetXAlign(0)
 		row.Append(l)
 		b.SetChild(row)
@@ -254,6 +268,7 @@ func (m *rowMenu) open(at *gdk.Rectangle) bool {
 		at = &r
 	}
 	m.popover.SetPointingTo(at)
+	m.shown = true
 	popupPopover(m.popover)
 	return true
 }
@@ -278,6 +293,7 @@ func (m *rowMenu) ensurePopover() *gtk.Popover {
 // close pops the menu down (row rebound or recycled).
 func (m *rowMenu) close() {
 	if m != nil && m.popover != nil {
+		m.shown = false
 		m.popover.Popdown()
 	}
 }

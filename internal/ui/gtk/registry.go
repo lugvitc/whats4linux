@@ -20,6 +20,17 @@ import (
 // Registration after the freeze panics; so do duplicate IDs, empty IDs,
 // nil callbacks and two SlotContent parts for one MessageKind. Lists are
 // ordered by (Order, ID).
+//
+// User-visible strings in registrations (Label, Tooltip, Title,
+// SearchPlaceholder) are msgids: the English source strings, never
+// pre-translated. The UI passes them through i18n.T when it renders them,
+// so a language change (applied at the next start) and the catalogs see
+// one msgid per string. A string with no catalog entry (a contact's
+// name in a panel title) shows unchanged.
+//
+// Every registered callback runs contained: a panic is logged with its
+// stack and treated as "nothing happened" (Visible → false, New → no
+// part, Bind → hidden, enabler → false, interceptor → not handled).
 
 // eventHandler is one registerEventHandler entry.
 type eventHandler struct {
@@ -56,6 +67,7 @@ type extensionRegistry struct {
 	enablers      []func(chatID string) bool
 	attachItems   []AttachMenuItem
 	systemRows    map[model.MessageKind]SystemRowFactory
+	frozenHooks   []func()
 
 	ids map[string]map[string]struct{} // category → IDs taken
 }
@@ -73,8 +85,40 @@ func newExtensionRegistry() *extensionRegistry {
 // isolateExtensions).
 var extensions = newExtensionRegistry()
 
-// freezeExtensions ends registration (newUI).
-func freezeExtensions() { extensions.frozen = true }
+// freezeExtensions ends registration (newUI): the onExtensionsFrozen
+// hooks run first (they may still register), then the registry is
+// read-only.
+func freezeExtensions() {
+	r := extensions
+	if r.frozen {
+		return
+	}
+	for len(r.frozenHooks) > 0 {
+		hooks := r.frozenHooks
+		r.frozenHooks = nil
+		for i, f := range hooks {
+			safeCall(fmt.Sprintf("extensions-frozen hook %d", i), f)
+		}
+	}
+	r.frozen = true
+}
+
+// extensionsFrozen reports whether the UI started (registration over).
+func extensionsFrozen() bool { return extensions.frozen }
+
+// onExtensionsFrozen runs f once, right before the registry freezes (in
+// newUI, in registration order; f may still register extensions, e.g.
+// derived from what others registered). After the freeze f runs at once.
+func onExtensionsFrozen(f func()) {
+	if f == nil {
+		panic("gtkui: onExtensionsFrozen with a nil callback")
+	}
+	if extensions.frozen {
+		safeCall("extensions-frozen hook", f)
+		return
+	}
+	extensions.frozenHooks = append(extensions.frozenHooks, f)
+}
 
 // claim checks the common rules and reserves id in category.
 func (r *extensionRegistry) claim(category, id string, callbacks ...bool) {
@@ -302,9 +346,9 @@ type sendInterceptor struct {
 
 // registerSendInterceptor consults f, in ascending prio order (ties in
 // registration order), before the default send path; the first one that
-// reports handled wins: the composer text is cleared and nothing else
-// is sent. f runs on the main thread with the open chat and the composer
-// text as typed (possibly blank when a send enabler enabled Send).
+// reports handled owns the send (see SendInterceptor). f runs on the main
+// thread with the open chat, the composer text as typed (possibly blank
+// when a send enabler enabled Send) and the accessories' options.
 func registerSendInterceptor(prio int, f SendInterceptor) { extensions.addSendInterceptor(prio, f) }
 
 func (r *extensionRegistry) addSendInterceptor(prio int, f SendInterceptor) {
@@ -339,23 +383,12 @@ func (r *extensionRegistry) addAttachMenuItem(item AttachMenuItem) {
 	r.attachItems = insertOrdered(r.attachItems, item, func(a AttachMenuItem) (int, string) { return a.Order, a.ID })
 }
 
-// interceptSend runs the interceptors in order; it reports whether one
-// handled the send. A panicking interceptor is logged and skipped.
-func (r *extensionRegistry) interceptSend(chatID, text string) bool {
-	for _, si := range r.interceptors {
-		handled := false
-		safeCall("send interceptor", func() { handled = si.f(chatID, text) })
-		if handled {
-			return true
-		}
-	}
-	return false
-}
-
 // sendEnabled reports whether any enabler enables Send for chatID.
 func (r *extensionRegistry) sendEnabled(chatID string) bool {
-	for _, f := range r.enablers {
-		if f(chatID) {
+	for i, f := range r.enablers {
+		on := false
+		safeCall(fmt.Sprintf("send enabler %d", i), func() { on = f(chatID) })
+		if on {
 			return true
 		}
 	}
@@ -384,7 +417,7 @@ func (r *extensionRegistry) addSystemRow(kind model.MessageKind, factory SystemR
 // systemRowFor returns the factory rendering m, if any (deleted messages
 // keep their bubble).
 func (r *extensionRegistry) systemRowFor(m *model.Message) (SystemRowFactory, bool) {
-	if m == nil || len(r.systemRows) == 0 {
+	if m == nil || len(r.systemRows) == 0 || m.Deleted || m.Kind == model.KindDeleted {
 		return nil, false
 	}
 	f, ok := r.systemRows[m.Kind]

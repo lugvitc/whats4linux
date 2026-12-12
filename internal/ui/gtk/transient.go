@@ -172,6 +172,7 @@ func (l *chatList) dropTransientExcept(keep string) {
 // transient entry (see transient.go) whose name is looked up in the
 // background when the caller gave none.
 func (s *Sidebar) SelectOrAdd(chat model.Chat) {
+	s.ShowTab(tabChats) // the chat list shows the opened chat
 	if _, ok := s.list.chat(chat.ID); ok {
 		s.Select(chat.ID)
 		return

@@ -226,7 +226,7 @@ func (h *Host) SendOptions(chatID string) model.SendOptions {
 	if h == nil || h.chat == nil {
 		return model.SendOptions{}
 	}
-	return mergeSendOptions(chatID, h.chat.input.acc.sources)
+	return h.chat.sendOptionsOf(chatID)
 }
 
 // MarkSent tells the sources a send with their options succeeded.

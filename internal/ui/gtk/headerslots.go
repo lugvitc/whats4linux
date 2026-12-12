@@ -3,6 +3,7 @@ package gtkui
 import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -93,12 +94,12 @@ func newHeaderActionButton(h *Host, a HeaderAction, chat func() model.Chat) *gtk
 	b := gtk.NewButton()
 	b.AddCSSClass("header-action")
 	b.SetVAlign(gtk.AlignCenter)
-	b.SetTooltipText(a.Tooltip)
+	b.SetTooltipText(i18n.T(a.Tooltip))
 	icon := newIcon(a.Icon, chatHeaderIconSize(a.ID), "header-icon")
 	if a.ID == headerInfo {
 		icon.AddCSSClass("info")
 	}
 	b.SetChild(icon)
-	b.ConnectClicked(func() { a.Activate(h, chat()) })
+	b.ConnectClicked(func() { safeCall("header action "+a.ID, func() { a.Activate(h, chat()) }) })
 	return b
 }

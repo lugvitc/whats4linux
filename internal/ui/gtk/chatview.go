@@ -108,13 +108,7 @@ func NewChatView(c *Context) *ChatView {
 	root.ConnectUnrealize(v.unwatchFocus)
 
 	v.input = newComposer(c)
-	v.input.onSend = v.ctl.send
-	v.ctl.sendOpts = func(id string) model.SendOptions { return mergeSendOptions(id, v.input.acc.sources) }
-	v.ctl.markSent = func(id string) {
-		for _, s := range v.input.acc.sources {
-			s.Sent(id)
-		}
-	}
+	v.input.onSend = v.submit
 	root.Append(v.input.root)
 
 	v.Root = root
@@ -191,7 +185,8 @@ func (v *ChatView) updateHeader(chat model.Chat) {
 		case e.builtin && e.id == headerCall:
 			vis = chat.Kind != model.ChatGroup
 		case !e.builtin && e.action.Visible != nil:
-			vis = e.action.Visible(chat)
+			vis = false
+			safeCall("header action "+e.id+" Visible", func() { vis = e.action.Visible(chat) })
 		}
 		gtk.BaseWidget(e.widget).SetVisible(vis)
 	}
@@ -330,13 +325,28 @@ func (v *ChatView) bindItem(obj *coreglib.Object) {
 
 func (v *ChatView) unbindItem(obj *coreglib.Object) {
 	w := v.items[obj.Native()]
-	if w != nil && v.bound[w.key] == w {
+	if w == nil {
+		return
+	}
+	if v.bound[w.key] == w {
 		delete(v.bound, w.key)
 	}
+	w.release()
 }
 
 func (v *ChatView) teardownItem(obj *coreglib.Object) {
+	if w := v.items[obj.Native()]; w != nil {
+		w.release()
+	}
 	delete(v.items, obj.Native())
+}
+
+// releaseRows releases every row's parts, menus and system pills (chat
+// switch, logout) without waiting for the list view to unbind them.
+func (v *ChatView) releaseRows() {
+	for _, w := range v.items {
+		w.release()
+	}
 }
 
 // Open shows chat.
@@ -363,6 +373,7 @@ func (v *ChatView) Open(chat model.Chat) {
 		v.input.restore(v.drafts[chat.ID])
 		delete(v.drafts, chat.ID)
 		v.clearHighlight()
+		v.releaseRows()
 		v.ctl.open(chat)
 	}
 	for _, b := range v.banners {
@@ -387,6 +398,7 @@ func (v *ChatView) Rename(chat model.Chat) {
 // account, and the header, history-sync row, composer and per-chat drafts
 // are cleared, so nothing of the old account is shown after a new login.
 func (v *ChatView) Close() {
+	v.releaseRows()
 	v.ctl.close()
 	if v.tickID != 0 {
 		v.list.RemoveTickCallback(v.tickID)

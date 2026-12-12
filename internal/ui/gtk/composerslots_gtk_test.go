@@ -5,8 +5,10 @@
 package gtkui
 
 import (
+	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -150,16 +152,19 @@ func TestComposerSendEnabler(t *testing.T) {
 	isolateExtensions(t)
 	preview := map[string]bool{}
 	registerSendEnabler(func(chatID string) bool { return preview[chatID] })
-	var intercepted []string
-	registerSendInterceptor(0, func(chatID, text string) bool {
-		if !preview[chatID] {
+	var reqs []SendRequest
+	registerSendInterceptor(0, func(h *Host, req SendRequest, done func(bool)) bool {
+		if !preview[req.ChatID] {
 			return false
 		}
-		intercepted = append(intercepted, chatID+":"+text)
-		preview[chatID] = false
+		reqs = append(reqs, req)
+		preview[req.ChatID] = false
+		done(true) // synchronous done (before the hold) also works
 		return true
 	})
 	c := testRowContext()
+	q := make(chan func(), 16)
+	c.Post = func(f func()) { q <- f }
 	v := NewChatView(c)
 	v.Open(chatA)
 	k := v.input
@@ -172,14 +177,19 @@ func TestComposerSendEnabler(t *testing.T) {
 		t.Fatal("enabler ignored")
 	}
 	k.submit()
-	if !slices.Equal(intercepted, []string{chatA.ID + ":"}) {
-		t.Fatalf("intercepted %v", intercepted)
+	if len(reqs) != 1 || reqs[0].ChatID != chatA.ID || reqs[0].Text != "" {
+		t.Fatalf("intercepted %+v", reqs)
+	}
+	for len(q) > 0 { // the first page and the posted done
+		(<-q)()
+	}
+	if k.held != 0 || !k.view.Editable() {
+		t.Fatal("hold not released by a done(true) called inside the interceptor")
 	}
 	c.host().RefreshSendState()
 	if k.send.Sensitive() {
 		t.Fatal("still enabled after the preview was sent")
 	}
-	// Text without a preview takes the default path.
 	k.buf.SetText("hello")
 	if !k.send.Sensitive() {
 		t.Fatal("text did not enable send")
@@ -193,6 +203,183 @@ func TestComposerSendEnabler(t *testing.T) {
 	}
 }
 
+// sendRig is a ChatView with a reply-bar accessory, on a backend that
+// records sends; Post queues so tests decide when results arrive.
+type sendRig struct {
+	v     *ChatView
+	c     *Context
+	reply *replyAccessory
+	ab    *actionsBackend
+	q     chan func()
+}
+
+func newSendRig(t *testing.T) *sendRig {
+	t.Helper()
+	r := &sendRig{reply: &replyAccessory{probeAccessory: newProbeAccessory("reply")}, ab: &actionsBackend{}, q: make(chan func(), 64)}
+	registerComposerAccessory(ComposerAccessorySpec{ID: "reply", Slot: ComposerAbove, New: func(*Host) ComposerAccessory { return r.reply }})
+	r.c = testRowContext()
+	r.c.Backend = r.ab
+	r.c.Post = func(f func()) { r.q <- f }
+	r.ab.send = func(chatID, text string) (model.Message, error) {
+		return model.Message{ID: "p1", ChatID: chatID, FromMe: true, Text: text, At: extT0}, nil
+	}
+	r.v = NewChatView(r.c)
+	r.v.Open(chatA)
+	return r
+}
+
+// pumpUntil runs posted callbacks until cond holds.
+func (r *sendRig) pumpUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for !cond() {
+		select {
+		case f := <-r.q:
+			f()
+		case <-deadline:
+			t.Fatalf("timed out: %s", what)
+		}
+	}
+}
+
+func TestSendInterceptorAsync(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	var pending []func(bool)
+	var got []SendRequest
+	registerSendInterceptor(0, func(h *Host, req SendRequest, done func(bool)) bool {
+		if h == nil || req.Text == "plain" {
+			return false
+		}
+		got = append(got, req)
+		pending = append(pending, done)
+		return true
+	})
+	registerSendInterceptor(1, func(*Host, SendRequest, func(bool)) bool { panic("second interceptor") })
+	r := newSendRig(t)
+	k := r.v.input
+	r.reply.quoted = "q1"
+	k.buf.SetText("caption")
+	k.submit()
+	if len(got) != 1 || got[0].Text != "caption" || got[0].Opts.QuotedID != "q1" || got[0].ChatID != chatA.ID {
+		t.Fatalf("request %+v", got)
+	}
+	if k.text() != "caption" || k.held == 0 || k.send.Sensitive() || k.view.Editable() {
+		t.Fatal("composer not held with the caption")
+	}
+	k.submit() // blocked while held
+	if len(got) != 1 {
+		t.Fatal("second send while the first is in flight")
+	}
+
+	// done(false) from another goroutine: caption and options stay, Send
+	// is enabled again.
+	go pending[0](false)
+	r.pumpUntil(t, "release", func() bool { return k.held == 0 })
+	pending[0](true) // idempotent: ignored
+	if len(r.q) != 0 {
+		t.Fatal("second done call posted")
+	}
+	if k.text() != "caption" || !k.send.Sensitive() || r.reply.quoted != "q1" || len(r.reply.sent) != 0 {
+		t.Fatalf("failure lost state: text %q quoted %q sent %v", k.text(), r.reply.quoted, r.reply.sent)
+	}
+
+	// Retry; done(true): text cleared, sources told.
+	k.submit()
+	pending[1](true)
+	r.pumpUntil(t, "success", func() bool { return k.held == 0 })
+	if k.text() != "" || !slices.Equal(r.reply.sent, []string{chatA.ID}) || r.reply.quoted != "" {
+		t.Fatalf("success: text %q sent %v", k.text(), r.reply.sent)
+	}
+
+	// done(true) after a chat switch: the draft kept for chatA goes.
+	k.buf.SetText("later")
+	k.submit()
+	r.v.Open(chatB)
+	if k.held != 0 {
+		t.Fatal("hold survived a chat switch")
+	}
+	if r.v.drafts[chatA.ID] != "later" {
+		t.Fatalf("draft %q", r.v.drafts[chatA.ID])
+	}
+	pending[2](true)
+	r.pumpUntil(t, "draft dropped", func() bool { return r.v.drafts[chatA.ID] == "" })
+}
+
+func TestSendWithOptionsHolds(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	r := newSendRig(t)
+	k := r.v.input
+	block := make(chan struct{})
+	r.ab.mu.Lock()
+	r.ab.withErr = errors.New("offline")
+	r.ab.mu.Unlock()
+	r.ab.before = func() { <-block }
+
+	// Failure keeps the text and the quote.
+	r.reply.quoted = "q1"
+	k.buf.SetText("reply text")
+	k.submit()
+	if k.held == 0 || k.text() != "reply text" {
+		t.Fatal("send with options not held")
+	}
+	k.submit() // blocked
+	close(block)
+	r.pumpUntil(t, "failure", func() bool { return k.held == 0 })
+	if k.text() != "reply text" || r.reply.quoted != "q1" || len(r.reply.sent) != 0 || !k.send.Sensitive() {
+		t.Fatalf("failure: %q %q %v", k.text(), r.reply.quoted, r.reply.sent)
+	}
+	r.ab.mu.Lock()
+	calls := len(r.ab.withOpts)
+	r.ab.withErr = nil
+	r.ab.mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("SendTextWith called %d times (second send not blocked)", calls)
+	}
+	r.ab.before = nil
+
+	// Success clears and tells the source.
+	k.submit()
+	r.pumpUntil(t, "success", func() bool { return k.held == 0 })
+	if k.text() != "" || !slices.Equal(r.reply.sent, []string{chatA.ID}) {
+		t.Fatalf("success: %q %v", k.text(), r.reply.sent)
+	}
+
+	// No options: cleared at once, nothing held (M2 path).
+	k.buf.SetText("plain")
+	k.submit()
+	if k.held != 0 || k.text() != "" {
+		t.Fatal("plain send held")
+	}
+}
+
+func TestAttachItemVisibility(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	registerAttachMenuItem(AttachMenuItem{ID: "poll", Label: "Poll", Activate: func(*Host, string) {},
+		Visible: func(h *Host, chatID string) bool { return chatID == "g@g.us" }})
+	registerAttachMenuItem(AttachMenuItem{ID: "broken", Label: "Broken", Activate: func(*Host, string) { panic("x") },
+		Visible: func(*Host, string) bool { panic("y") }})
+	v := NewChatView(testRowContext())
+	k := v.input
+	if k.attach == nil || k.attach.Visible() {
+		t.Fatal("attach button shown without a chat")
+	}
+	v.Open(chatA)
+	if k.attach.Visible() {
+		t.Fatal("attach button shown with no visible item")
+	}
+	v.Open(model.Chat{ID: "g@g.us", Kind: model.ChatGroup})
+	btn := map[string]*gtk.Button{}
+	for _, e := range k.attachItems {
+		btn[e.item.ID] = e.button
+	}
+	if !k.attach.Visible() || !btn["poll"].Visible() || btn["broken"].Visible() {
+		t.Fatal("per-item visibility")
+	}
+	btn["broken"].Emit("clicked") // panicking Activate contained
+}
 func TestComposerEnterPref(t *testing.T) {
 	testUI(t)
 	isolateExtensions(t)
