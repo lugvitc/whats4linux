@@ -1,0 +1,101 @@
+/* Attachment preview card and drop highlight (M4 Task 7). Sources:
+ * ChatInput.tsx FilePreview (mb-2 rounded-xl bg-gray-100 /
+ * dark:bg-gray-700 p-2, text-sm name, text-xs text-gray-500 size,
+ * text-xs text-green-600 sticker toggle, text-red-500 ×) and ImagePreview
+ * (max-h-40 rounded-lg, w-6 h-6 bg-red-500 round ×). */
+
+.attach-card {
+  margin: 0 0 8px 0;
+  padding: 8px;
+  border-radius: 12px;
+  background-color: #f3f4f6;
+}
+
+.dark .attach-card {
+  background-color: #364153;
+}
+
+.attach-thumb {
+  border-radius: 8px;
+}
+
+.attach-emoji {
+  font-size: 14px;
+}
+
+.attach-name {
+  font-size: 14px;
+  color: #364153;
+}
+
+.dark .attach-name {
+  color: #d1d5dc;
+}
+
+.attach-meta {
+  font-size: 12px;
+  color: #6a7282;
+}
+
+button.attach-toggle {
+  min-height: 0;
+  min-width: 0;
+  margin-top: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  font-size: 12px;
+  color: #00a63e;
+}
+
+button.attach-toggle:hover {
+  text-decoration: underline;
+  background: none;
+}
+
+.dark button.attach-toggle {
+  color: #05df72;
+}
+
+button.attach-remove {
+  min-height: 0;
+  min-width: 0;
+  padding: 4px;
+  border: none;
+  background: none;
+  box-shadow: none;
+  font-size: 18px;
+  color: #fb2c36;
+}
+
+button.attach-remove:hover {
+  color: #e7000b;
+  background: none;
+}
+
+button.attach-remove.attach-thumb-remove {
+  margin: 4px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 9999px;
+  background-color: #fb2c36;
+  color: #ffffff;
+  font-size: 14px;
+}
+
+button.attach-remove.attach-thumb-remove:hover {
+  background-color: #e7000b;
+  color: #ffffff;
+}
+
+.attach-card.sending .attach-name,
+.attach-card.sending .attach-thumb {
+  opacity: 0.6;
+}
+
+.drop-active {
+  outline: 2px dashed #25d366;
+  outline-offset: -6px;
+}
