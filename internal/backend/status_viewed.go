@@ -7,23 +7,56 @@ import (
 	"sync"
 
 	"github.com/lugvitc/whats4linux/internal/model"
-	"github.com/lugvitc/whats4linux/internal/settings"
 	"github.com/lugvitc/whats4linux/internal/store"
 	"go.mau.fi/whatsmeow/types"
 )
 
 // Status "seen" receipts (WhatsApp): a status update shown in the story
 // viewer gets one receipt per session. Its type follows the app's LOCAL
-// read-receipt setting and is always passed explicitly: whatsmeow's own
-// downgrade (MarkRead consults GetPrivacySettings, which yields a zero
+// read-receipt setting, fails closed ("read" only when app_settings.json
+// holds true: readReceiptType) and is always passed explicitly: whatsmeow's
+// own downgrade (MarkRead consults GetPrivacySettings, which yields a zero
 // value when the fetch fails) would send a real "read" receipt with read
 // receipts off. MarkRead of the Backend is not used: it clears unread
 // counts and publishes chat updates, which status@broadcast has none of.
+//
+// The receipt answers in the addressing the status arrived in: the raw
+// sender JID (LID or phone number) of a status received live this session
+// is kept (statusAddr); stored senders are canonicalised to the phone
+// number, so a status known only from the store is answered with that.
 
-// statusReadReceiptsOn reports the local read-receipt setting
-// (model.Settings.ReadReceipts in app_settings.json; LoadSettings keeps it
-// in step with the server). Tests replace it.
-var statusReadReceiptsOn = func() bool { return settingsFromMap(settings.Snapshot()).ReadReceipts }
+// statusAddr remembers the raw (non-AD) sender of the statuses received
+// live this session, by status ID; the oldest are forgotten beyond
+// statusSeenCap.
+type statusAddr struct {
+	mu    sync.Mutex
+	raw   map[string]types.JID
+	order []string
+}
+
+type statusAddrKey struct{}
+
+func newStatusAddr() *statusAddr { return &statusAddr{raw: map[string]types.JID{}} }
+
+func (a *statusAddr) put(id string, j types.JID) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.raw[id]; !ok {
+		a.order = append(a.order, id)
+		if len(a.order) > statusSeenCap {
+			delete(a.raw, a.order[0])
+			a.order = a.order[1:]
+		}
+	}
+	a.raw[id] = j
+}
+
+func (a *statusAddr) get(id string) (types.JID, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	j, ok := a.raw[id]
+	return j, ok
+}
 
 // statusViewed is the per-session record of the viewed status updates and
 // of the receipts sent (or in flight). The oldest IDs are forgotten beyond
@@ -84,8 +117,9 @@ func (v *statusViewed) viewedOf(ups []model.Message) []string {
 }
 
 // MarkStatusViewed implements model.StatusService: see there. The poster
-// is the stored sender of the update (posterJID, when given, must match
-// it: model.ErrInvalid). Errors: ErrClosed, ErrNotReady (logged out or
+// is the stored sender of the update (posterJID, when given, must be the
+// same account: compared canonically, so a list loaded before a LID→PN
+// merge still matches; otherwise model.ErrInvalid). Errors: ErrClosed, ErrNotReady (logged out or
 // offline: nothing sent, a later call retries), model.ErrNotFound for an
 // unknown update, store and send errors.
 func (b *Backend) MarkStatusViewed(ctx context.Context, posterJID, statusID string) error {
@@ -104,7 +138,7 @@ func (b *Backend) MarkStatusViewed(ctx context.Context, posterJID, statusID stri
 	if err != nil {
 		return err
 	}
-	if posterJID != "" && posterJID != m.SenderID {
+	if posterJID != "" && !b.sameAccount(posterJID, m.SenderID) {
 		return fmt.Errorf("backend: status %s is not from %s: %w", statusID, posterJID, model.ErrInvalid)
 	}
 	views := sessionValue(b.cur(), statusViewedKey{}, newStatusViewed)
@@ -119,8 +153,38 @@ func (b *Backend) MarkStatusViewed(ctx context.Context, posterJID, statusID stri
 	return nil
 }
 
+// sameAccount reports whether JIDs a and b canonicalise to the same
+// account (unparsable: only when equal).
+func (b *Backend) sameAccount(a, c string) bool {
+	if a == c {
+		return true
+	}
+	ja, err1 := parseJID(a)
+	jc, err2 := parseJID(c)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return b.canon(ja.ToNonAD()) == b.canon(jc.ToNonAD())
+}
+
+// statusParticipant is the receipt's participant: the raw sender the
+// status arrived with this session (when it is still the same account),
+// else the stored sender.
+func (b *Backend) statusParticipant(m model.Message) (types.JID, error) {
+	stored, err := parseJID(m.SenderID)
+	if err != nil {
+		return types.JID{}, err
+	}
+	if raw, ok := sessionValue(b.cur(), statusAddrKey{}, newStatusAddr).get(m.ID); ok && b.canon(raw) == b.canon(stored.ToNonAD()) {
+		return raw, nil
+	}
+	return stored, nil
+}
+
 // sendStatusReceipt sends the receipt of status m with the explicit type
-// of the local setting.
+// of the local setting, holding settingsSvcMu from reading the type to the
+// end of the send (SaveSettings holds it across its privacy round trip and
+// file write, so a concurrent "receipts off" cannot let a "read" through).
 func (b *Backend) sendStatusReceipt(ctx context.Context, m model.Message) error {
 	client, err := b.loggedIn()
 	if err != nil {
@@ -129,14 +193,13 @@ func (b *Backend) sendStatusReceipt(ctx context.Context, m model.Message) error 
 	if !connected(client) {
 		return fmt.Errorf("%w: status receipt needs a connection", ErrNotReady)
 	}
-	sender, err := parseJID(m.SenderID)
+	sender, err := b.statusParticipant(m)
 	if err != nil {
 		return err
 	}
-	rt := types.ReceiptTypeReadSelf
-	if statusReadReceiptsOn() {
-		rt = types.ReceiptTypeRead
-	}
+	settingsSvcMu.Lock()
+	defer settingsSvcMu.Unlock()
+	rt := readReceiptType()
 	if err := client.MarkRead(ctx, []types.MessageID{m.ID}, b.now(), types.StatusBroadcastJID, sender, rt); err != nil {
 		return fmt.Errorf("backend: status receipt: %w", err)
 	}

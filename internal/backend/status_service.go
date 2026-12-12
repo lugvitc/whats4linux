@@ -182,6 +182,11 @@ func statusHook(b *Backend, s *session, evt any) {
 	if !ok || v.Info.IsFromMe || s.store == nil || b.canon(v.Info.Chat).String() != model.StatusBroadcastJID {
 		return
 	}
+	// The addressing it arrived in (LID or phone number) answers its
+	// receipt (status_viewed.go).
+	if !v.Info.Sender.IsEmpty() && v.Info.ID != "" {
+		sessionValue(s, statusAddrKey{}, newStatusAddr).put(v.Info.ID, v.Info.Sender.ToNonAD())
+	}
 	if convert(v.Info, v.Message, b.canon).op != opSave {
 		return
 	}

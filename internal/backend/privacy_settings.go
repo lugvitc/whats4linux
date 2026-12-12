@@ -135,20 +135,29 @@ func (b *Backend) privacyClientOf() (privacyClient, error) {
 // logged in or offline; model.ErrUnsupported when the client lacks
 // privacyClient.
 func (b *Backend) fetchPrivacy(ctx context.Context, base privacyState) (privacyState, error) {
+	st, _, err := b.fetchPrivacyKnown(ctx, base)
+	return st, err
+}
+
+// fetchPrivacyKnown is fetchPrivacy that also reports whether the server
+// gave a recognised read-receipts value (rrKnown): only then is
+// st.ReadReceipts the server's and not base's.
+func (b *Backend) fetchPrivacyKnown(ctx context.Context, base privacyState) (st privacyState, rrKnown bool, err error) {
 	pc, err := b.privacyClientOf()
 	if err != nil {
-		return base, err
+		return base, false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, privacyFetchTimeout)
 	defer cancel()
 	p, err := pc.TryFetchPrivacySettings(ctx, true)
 	if err != nil {
-		return base, fmt.Errorf("backend: fetch privacy settings: %w", err)
+		return base, false, fmt.Errorf("backend: fetch privacy settings: %w", err)
 	}
 	if p == nil {
-		return base, fmt.Errorf("backend: fetch privacy settings: empty reply")
+		return base, false, fmt.Errorf("backend: fetch privacy settings: empty reply")
 	}
-	return privacyMerge(*p, base), nil
+	_, rrKnown = privacyReadReceipts(p.ReadReceipts)
+	return privacyMerge(*p, base), rrKnown, nil
 }
 
 // applyPrivacy sends only the changed categories (read receipts first). On a

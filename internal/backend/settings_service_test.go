@@ -93,11 +93,23 @@ func TestLoadSettingsSyncsServer(t *testing.T) {
 	m6sTestAutostart(t)
 	b, pw := m6sTestPrivacy(t)
 	ctx := context.Background()
-	// Server agrees with the defaults: nothing written, nothing published.
+	// Server agrees with the defaults: the read-receipt value is stored
+	// (it was unknown: receipts fail closed until then), nothing published.
 	if _, err := b.LoadSettings(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(m6sTestFile(t, file)) != 0 || len(m6sTestSettingsEvents(b)) != 0 {
+	if v, ok := settings.Snapshot()[keyReadReceipts].(bool); !ok || !v || len(m6sTestSettingsEvents(b)) != 0 {
+		t.Fatal("unknown read receipts not stored, or published")
+	}
+	if _, ok := settings.Snapshot()[keyBlockUnknown]; ok {
+		t.Fatal("unchanged block-unknown persisted")
+	}
+	// Known and unchanged: nothing written.
+	before := m6sTestFile(t, file)
+	if _, err := b.LoadSettings(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if string(m6sTestFile(t, file)) != string(before) || len(m6sTestSettingsEvents(b)) != 0 {
 		t.Fatal("unchanged privacy persisted or published")
 	}
 	// Changed on the phone: persisted and published.

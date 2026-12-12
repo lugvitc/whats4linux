@@ -388,45 +388,75 @@ func onStatusRemoved(h *Host, ev model.Event) {
 
 // onStatusLoggedOut forgets the old account's updates and what was viewed.
 func onStatusLoggedOut(h *Host, _ model.Event) {
-	statusViewedOf(h).ids = map[string]bool{}
+	statusViewedOf(h).reset()
 	if t := statusTabOf(h); t != nil {
 		t.reset()
 	}
 }
 
-// statusViewedSet is what this UI session displayed (Host extension): the
-// updates already reported to MarkStatusViewed. Main thread only.
-type statusViewedSet struct{ ids map[string]bool }
+// statusViewedSet is what this UI session displayed (Host extension):
+// ids greys the rings; reported holds the updates whose MarkStatusViewed
+// succeeded or is in flight (a retryable failure takes the ID out again,
+// so the next display retries). Main thread only.
+type statusViewedSet struct{ ids, reported map[string]bool }
 
 func statusViewedOf(h *Host) *statusViewedSet {
-	return hostExt(h, "m5.status.viewed", func() *statusViewedSet { return &statusViewedSet{ids: map[string]bool{}} })
+	return hostExt(h, "m5.status.viewed", func() *statusViewedSet {
+		return &statusViewedSet{ids: map[string]bool{}, reported: map[string]bool{}}
+	})
 }
 
-// markStatusViewed reports a displayed update once per session: the
-// backend sends its "seen" receipt off the main thread (type per the
-// read-receipt setting; never for our own), and the tab greys the ring
-// when the sender's updates are all viewed. Failures are only logged.
+// reset forgets the session (logout).
+func (s *statusViewedSet) reset() { s.ids, s.reported = map[string]bool{}, map[string]bool{} }
+
+// statusViewRetryable reports whether a failed MarkStatusViewed may succeed
+// on a later display (offline, send failures), unlike an unsupported
+// service or an update the backend refuses.
+func statusViewRetryable(err error) bool {
+	return err != nil && !errors.Is(err, model.ErrUnsupported) && !errors.Is(err, model.ErrInvalid) &&
+		!errors.Is(err, model.ErrNotFound)
+}
+
+// markStatusViewed reports a displayed update: the ring of its sender greys
+// when all are viewed, and the backend sends its "seen" receipt off the
+// main thread (type per the read-receipt setting; never for our own) once
+// it succeeds; a retryable failure is retried by the next display.
+// Failures are only logged.
 func markStatusViewed(h *Host, m model.Message) {
 	set := statusViewedOf(h)
-	if m.ID == "" || m.FromMe || set.ids[m.ID] {
+	if m.ID == "" || m.FromMe {
 		return
 	}
-	set.ids[m.ID] = true
-	if t := statusTabOf(h); t != nil {
-		t.refreshSeen()
+	if !set.ids[m.ID] {
+		set.ids[m.ID] = true
+		if t := statusTabOf(h); t != nil {
+			t.refreshSeen()
+		}
+	}
+	if set.reported[m.ID] {
+		return
 	}
 	svc, ok := h.Backend().(model.StatusService)
 	if !ok {
 		return
 	}
+	reported := set.reported
+	reported[m.ID] = true
 	ctx := context.Background()
 	if c := h.Context(); c != nil && c.Ctx != nil {
 		ctx = c.Ctx
 	}
+	post := hostPost(h)
 	go func() {
-		if err := svc.MarkStatusViewed(ctx, m.SenderID, m.ID); err != nil &&
-			!errors.Is(err, model.ErrUnsupported) && !errors.Is(err, context.Canceled) {
+		err := svc.MarkStatusViewed(ctx, m.SenderID, m.ID)
+		if err == nil || errors.Is(err, context.Canceled) {
+			return
+		}
+		if !errors.Is(err, model.ErrUnsupported) {
 			log.Printf("status %s: seen receipt: %v", m.ID, err)
+		}
+		if statusViewRetryable(err) {
+			post(func() { delete(reported, m.ID) })
 		}
 	}()
 }
