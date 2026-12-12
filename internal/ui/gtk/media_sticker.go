@@ -117,9 +117,39 @@ type stickerPart struct {
 	loops   int
 	tickID  uint
 	ticking bool
-	start   int64 // frame-clock µs of the first tick (0: not yet)
-	cur     int   // frame shown
-	done    bool  // played its loops: rests on frame 0 until clicked
+	cur     int          // frame shown
+	state   *stickerPlay // playback of this (chat, message, texture)
+}
+
+// stickerPlayKey names one sticker animation: the message and the
+// texture (size, scale) it plays.
+type stickerPlayKey struct {
+	chat, msg string
+	tex       textureKey
+}
+
+// stickerPlay is the playback of one sticker animation. It lives in the
+// Host (not the row), so rebinding the same message (a status, receipt,
+// reaction or edit change) neither replays a finished animation nor
+// restarts a running one.
+type stickerPlay struct {
+	start int64 // frame-clock µs of the current run's first tick (0: not started)
+	done  bool  // played its loops: rests on frame 0 until clicked
+}
+
+const stickerPlayEntries = 1024
+
+// stickerPlayFor is the playback state of k (created on first use).
+func stickerPlayFor(h *Host, k stickerPlayKey) *stickerPlay {
+	states := hostExt(h, "m4.media.stickerplay", func() *lru[stickerPlayKey, *stickerPlay] {
+		return newLRU[stickerPlayKey, *stickerPlay](stickerPlayEntries, stickerPlayEntries)
+	})
+	if st, ok := states.Get(k); ok {
+		return st
+	}
+	st := &stickerPlay{}
+	states.Add(k, st, 1)
+	return st
 }
 
 func newStickerPart(h *Host) BubblePart {
@@ -134,7 +164,8 @@ func newStickerPart(h *Host) BubblePart {
 	return s
 }
 
-// setTexture takes a newly shown full texture: animations start playing
+// setTexture takes a newly shown full texture: an animation continues
+// from its stored playback (a finished one rests on frame 0), else starts
 // (when mapped and a slot is free).
 func (s *stickerPart) setTexture(t *cachedTexture) {
 	s.reset()
@@ -147,27 +178,29 @@ func (s *stickerPart) setTexture(t *cachedTexture) {
 		s.delays[i] = f.Delay
 	}
 	s.loops = stickerLoops(t.Loops)
+	s.state = stickerPlayFor(s.h, stickerPlayKey{chat: s.chat.ID, msg: s.msg.ID, tex: s.fullKey})
 	s.play()
 }
 
-// reset stops the animation and forgets it.
+// reset stops the animation and lets go of it (its playback state stays
+// in the Host).
 func (s *stickerPart) reset() {
 	s.pause()
-	s.tex, s.delays, s.done = nil, nil, false
+	s.tex, s.delays, s.state, s.cur = nil, nil, nil, 0
 }
 
 // play installs the tick callback when an unfinished animation is mapped
 // and a budget slot is free.
 func (s *stickerPart) play() {
-	if s.tex == nil || s.done || s.ticking || !s.root.Mapped() || !stickerBudget.acquire() {
+	if s.tex == nil || s.state == nil || s.state.done || s.ticking || !s.root.Mapped() || !stickerBudget.acquire() {
 		return
 	}
-	s.start, s.cur = 0, 0
 	s.ticking = true
 	s.tickID = s.pic.AddTickCallback(s.tick)
 }
 
-// pause removes the tick callback and rests on frame 0.
+// pause removes the tick callback and rests on frame 0; the run's start
+// is kept, so the loop count goes on by the clock.
 func (s *stickerPart) pause() {
 	if !s.ticking {
 		return
@@ -187,17 +220,17 @@ func (s *stickerPart) stopped() {
 }
 
 func (s *stickerPart) tick(_ gtk.Widgetter, fc gdk.FrameClocker) bool {
-	if s.tex == nil {
+	if s.tex == nil || s.state == nil {
 		s.stopped()
 		return false
 	}
 	now := gdk.BaseFrameClock(fc).FrameTime()
-	if s.start == 0 {
-		s.start = now
+	if s.state.start == 0 {
+		s.state.start = now
 	}
-	frame, done := animPosition(s.delays, time.Duration(now-s.start)*time.Microsecond, s.loops)
+	frame, done := animPosition(s.delays, time.Duration(now-s.state.start)*time.Microsecond, s.loops)
 	if done {
-		s.done = true
+		s.state.done = true
 		s.stopped()
 		return false // removes the callback
 	}
@@ -211,14 +244,17 @@ func (s *stickerPart) tick(_ gtk.Widgetter, fc gdk.FrameClocker) bool {
 // replay restarts a finished (or waiting) animation on click; false for a
 // still sticker (the click opens the viewer).
 func (s *stickerPart) replay() bool {
-	if s.tex == nil {
+	if s.tex == nil || s.state == nil {
 		return false
 	}
 	s.pause()
-	s.done = false
+	s.state.start, s.state.done = 0, false
 	s.play()
 	return true
 }
+
+// done reports whether the bound animation played its loops (tests).
+func (s *stickerPart) done() bool { return s.state != nil && s.state.done }
 
 // animating reports whether the tick callback is installed (tests).
 func (s *stickerPart) animating() bool { return s.ticking }

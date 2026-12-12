@@ -622,8 +622,18 @@ func TestLoaderPendingCapAndErrors(t *testing.T) {
 	l.Load(imageRequest{Path: "busy", W: 1, H: 1}, func(cachedTexture, error) { got = append(got, "busy") })
 	<-dec.started
 	for _, p := range []string{"p1", "p2", "p3", "p4"} { // p1 is dropped
-		l.Load(imageRequest{Path: p, W: 1, H: 1}, func(cachedTexture, error) { got = append(got, p) })
+		l.Load(imageRequest{Path: p, W: 1, H: 1}, func(_ cachedTexture, err error) {
+			if errors.Is(err, errLoadDropped) {
+				p += ":dropped"
+			}
+			got = append(got, p)
+		})
 	}
+	q.run(t) // the drop notice
+	if !slices.Equal(got, []string{"p1:dropped"}) {
+		t.Fatalf("drop %v", got)
+	}
+	got = nil
 	for range 4 {
 		dec.gate <- struct{}{}
 		q.run(t)

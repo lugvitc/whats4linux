@@ -29,7 +29,7 @@ type mediaOverlay struct {
 	root     *gtk.Box
 	download *gtk.Button
 	retry    *gtk.Button
-	busy     *gtk.Box // spinner or ring, click cancels
+	busy     *gtk.Button // spinner or ring; activating it cancels
 	spinner  *gtk.Spinner
 	ring     *gtk.DrawingArea
 	expired  *gtk.Label
@@ -67,17 +67,14 @@ func newMediaOverlay(onDownload, onCancel func()) *mediaOverlay {
 	o.ring.SetDrawFunc(func(da *gtk.DrawingArea, cr *cairo.Context, w, h int) {
 		drawProgressRing(cr, w, h, o.progress)
 	})
-	o.busy = gtk.NewBox(gtk.OrientationVertical, 0)
+	stack := gtk.NewBox(gtk.OrientationVertical, 0)
+	stack.Append(o.spinner)
+	stack.Append(o.ring)
+	o.busy = gtk.NewButton()
+	o.busy.SetChild(stack)
 	o.busy.AddCSSClass("media-busy")
 	o.busy.SetTooltipText(i18n.T("Cancel download"))
-	o.busy.Append(o.spinner)
-	o.busy.Append(o.ring)
-	click := gtk.NewGestureClick()
-	click.ConnectReleased(func(int, float64, float64) {
-		click.SetState(gtk.EventSequenceClaimed)
-		callIf(onCancel)
-	})
-	o.busy.AddController(click)
+	o.busy.ConnectClicked(func() { callIf(onCancel) }) // focusable: Enter/Space cancel too
 
 	o.expired = gtk.NewLabel(i18n.T("Media expired"))
 	o.expired.AddCSSClass("media-expired")
@@ -116,6 +113,7 @@ func (o *mediaOverlay) Set(ov view.MediaOverlay, progress int) {
 	o.root.SetVisible(ov != view.OverlayNone)
 	if redraw {
 		o.ring.QueueDraw()
+		setAccessibleValue(o.ring, progress, i18n.Tf("Downloading, %d %%", progress))
 	}
 }
 

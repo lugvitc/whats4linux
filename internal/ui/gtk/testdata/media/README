@@ -16,3 +16,6 @@ anim.webp: 3 ANMF frames (VP8 + ALPH, no-blend, 250 ms, sub-rectangles);
 anim_lossless.webp: 3 ANMF frames (VP8L, no-blend then blend, 250 ms).
 red4/blue4a are 4×4 VP8L stills whose bitstreams the tests re-wrap into
 synthetic animations (blend/dispose/offset/limit cases).
+
+ImageMagick 7:
+  magick -size 64x32 gradient:red-blue -interlace JPEG -quality 90 progressive.jpg   (64×32 progressive JPEG, SOF2)

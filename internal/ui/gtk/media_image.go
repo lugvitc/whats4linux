@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -71,6 +72,8 @@ type mediaPart struct {
 	fullDone   bool           // the full picture is shown or failed for good
 	thumbDone  bool           // the thumbnail lookup finished (found or not)
 	thumbAsked bool           // MediaThumbnail was asked (a missing ThumbPath file)
+	fullKey    textureKey     // key of the full picture shown (valid with shownFull)
+	retryLoad  bool           // a load was dropped from the full queue: reload when mapped
 	tickets    []func()
 	autoStop   func()
 
@@ -112,6 +115,17 @@ func newMediaPart(h *Host, kind model.MessageKind, fit fitMode, anim bool) *medi
 		}
 	})
 	p.pic.AddController(click)
+	// Keyboard: the picture is focusable; Enter or Space acts like a click.
+	p.pic.SetFocusable(true)
+	keys := gtk.NewEventControllerKey()
+	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
+		if !activationKey(keyval, state) {
+			return false
+		}
+		p.activate()
+		return true
+	})
+	p.pic.AddController(keys)
 	p.root.ConnectMap(p.mapped)
 	p.root.ConnectUnmap(p.unmapped)
 	return p
@@ -147,6 +161,7 @@ func (p *mediaPart) Bind(b BubbleBinding) bool {
 		p.corner.SetVisible(mediaSaver != nil && md.State != model.MediaExpired)
 	}
 	trackPart(p.h, p, true)
+	mediaDownloadsFor(p.h).Hold(p.chat.ID, p.msg.ID)
 	p.load()
 	if p.root.Mapped() {
 		p.mapped()
@@ -168,19 +183,22 @@ func (p *mediaPart) Unbind() {
 	}
 	if p.bound {
 		trackPart(p.h, p, false)
+		mediaDownloadsFor(p.h).Release(p.chat.ID, p.msg.ID)
 	}
 	p.bound, p.msg, p.chat = false, model.Message{}, model.Chat{}
 	p.show(nil, false)
-	p.fullDone, p.thumbDone, p.thumbAsked = false, false, false
+	p.fullDone, p.thumbDone, p.thumbAsked, p.retryLoad = false, false, false, false
 }
 
 // request is the loader request for path in the bound box.
 func (p *mediaPart) request(path string, full bool) imageRequest {
 	scale := max(p.pic.ScaleFactor(), 1)
 	if !full {
-		scale = 1 // thumbnails are tiny: no need for device pixels
+		// Thumbnails (~96 px previews) decode at their own size, never
+		// upscaled; GtkPicture scales them smoothly into the box.
+		return imageRequest{Path: path, W: p.boxW, H: p.boxH, Scale: scale, Fit: fitContain}
 	}
-	return imageRequest{Path: path, W: p.boxW, H: p.boxH, Scale: scale, Fit: p.fit, Anim: full && p.anim}
+	return imageRequest{Path: path, W: p.boxW, H: p.boxH, Scale: scale, Fit: p.fit, Anim: p.anim}
 }
 
 // load shows the best picture available now and requests the rest. A
@@ -191,7 +209,9 @@ func (p *mediaPart) load() {
 	md := p.msg.Media
 	l := mediaLoaderFor(p.h)
 	if md.State == model.MediaReady && md.LocalPath != "" {
-		if t, ok := l.Cached(p.request(md.LocalPath, true)); ok {
+		req := p.request(md.LocalPath, true)
+		if t, ok := l.Cached(req); ok {
+			p.fullKey = req.key()
 			p.show(&t, true)
 			p.fullDone, p.thumbDone = true, true
 			return
@@ -269,6 +289,10 @@ func (p *mediaPart) fetch(l *mediaLoader, req imageRequest, full bool) {
 		if gen != p.gen {
 			return // the row was recycled: drop the stale result
 		}
+		if errors.Is(err, errLoadDropped) {
+			p.loadDropped()
+			return
+		}
 		if err != nil {
 			if !full && !p.thumbAsked && errors.Is(err, fs.ErrNotExist) {
 				p.askThumb(l) // the thumbnail cache was evicted: recreate it
@@ -285,6 +309,9 @@ func (p *mediaPart) fetch(l *mediaLoader, req imageRequest, full bool) {
 			return
 		}
 		if full || !p.shownFull {
+			if full {
+				p.fullKey = req.key()
+			}
 			p.show(&t, full)
 		}
 	})
@@ -319,8 +346,45 @@ func (p *mediaPart) settled() bool {
 	return p.thumbDone
 }
 
-// mapped arms the auto-download (R-M4-3) of a remote image or sticker.
+// loadDropped handles a load dropped from the full queue: reload now if
+// the part is on screen, else when it is mapped again.
+func (p *mediaPart) loadDropped() {
+	if p.root.Mapped() {
+		p.reload()
+		return
+	}
+	p.retryLoad = true
+}
+
+// reload requests the pictures of the bound message again.
+func (p *mediaPart) reload() {
+	p.retryLoad = false
+	for _, c := range p.tickets {
+		c()
+	}
+	p.tickets = nil
+	p.gen++
+	p.load()
+}
+
+// activationKey reports whether keyval (without Ctrl/Alt) activates.
+func activationKey(keyval uint, state gdk.ModifierType) bool {
+	if state&(gdk.ControlMask|gdk.AltMask) != 0 {
+		return false
+	}
+	switch keyval {
+	case gdk.KEY_Return, gdk.KEY_KP_Enter, gdk.KEY_ISO_Enter, gdk.KEY_space, gdk.KEY_KP_Space:
+		return true
+	}
+	return false
+}
+
+// mapped arms the auto-download (R-M4-3) of a remote image or sticker and
+// reloads a picture whose load was dropped.
 func (p *mediaPart) mapped() {
+	if p.bound && p.retryLoad {
+		p.reload()
+	}
 	md := p.media()
 	if md == nil || md.State != model.MediaRemote || p.autoStop != nil || !mediaAutoDownload {
 		return
