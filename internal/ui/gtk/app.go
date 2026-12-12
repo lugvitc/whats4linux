@@ -509,11 +509,10 @@ func (u *ui) build() {
 		return contentEmpty
 	}}
 
-	// The side panel sits right of the chat view inside the content pane.
+	// The side panel sits right of the chat view inside the content pane,
+	// or over its right edge when both do not fit (sidepanel_layout.go).
 	u.panel = newSidePanelHost()
-	contentArea := gtk.NewBox(gtk.OrientationHorizontal, 0)
-	contentArea.Append(u.content)
-	contentArea.Append(u.panel.root)
+	contentArea := newSidePanelArea(u.content, u.panel)
 
 	gtk.BaseWidget(u.sidebar.Root).SetSizeRequest(sidebarMinWidth, -1)
 	paned := gtk.NewPaned(gtk.OrientationHorizontal)

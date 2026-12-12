@@ -218,6 +218,7 @@ type lightbox struct {
 	name      *gtk.Label
 	when      *gtk.Label
 	save      *gtk.Button
+	gotoMsg   *gtk.Button // "Go to message" (lightbox_goto.go)
 	closeBtn  *gtk.Button
 	prev      *gtk.Button // older
 	next      *gtk.Button // newer
@@ -412,8 +413,8 @@ func (lb *lightbox) build() {
 	})
 }
 
-// buildBar builds the top bar: sender and time, Save (when a saver is
-// set) and ×.
+// buildBar builds the top bar: sender and time, Go to message, Save
+// (when a saver is set) and ×.
 func (lb *lightbox) buildBar() {
 	lb.name = gtk.NewLabel("")
 	lb.name.AddCSSClass("lightbox-name")
@@ -438,6 +439,8 @@ func (lb *lightbox) buildBar() {
 	lb.bar.AddCSSClass("lightbox-bar")
 	lb.bar.SetVAlign(gtk.AlignStart)
 	lb.bar.Append(who)
+	lb.gotoMsg = lightboxButton(iconLightboxGoto, 24, i18n.T("Go to message"), "lightbox-action", lb.goToMessage)
+	lb.bar.Append(lb.gotoMsg)
 	lb.bar.Append(lb.save)
 	lb.bar.Append(lb.closeBtn)
 }
