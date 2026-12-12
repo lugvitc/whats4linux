@@ -86,6 +86,31 @@ func TestCustomCSSCheck(t *testing.T) {
 	} {
 		advTestCSSErr(t, name, customCSSCheck(c.css), c.line, c.col, "")
 	}
+	// GTK (unlike the CSS spec) continues a name across backslash+newline
+	// (reviewer probe zz_rv2_test.go, verified against GTK 4.24).
+	for _, css := range []string{
+		"@imp\\\nort 'file:///dev/zero';",
+		"@imp\\\r\nort 'file:///dev/zero';",
+		"@imp\\\rort 'file:///dev/zero';",
+		"@imp\\\fort 'file:///dev/zero';",
+		"@i\\\nmport 'file:///dev/zero';",
+		"@\\\nimport 'file:///dev/zero';",
+		"@i\\\nm\\\np\\\no\\\nr\\\nt 'file:///dev/zero';",
+		"a { background-image: ur\\\nl(file:///dev/zero); }",
+		"a { background-image: u\\\nrl(\"file:///dev/zero\"); }",
+		"a { background-image: \\75\\\nrl(x); }",
+		"a { background-image: \\u\\072 \\\n\\06C\t(x); }",
+	} {
+		if err := customCSSCheck(css); err == nil {
+			t.Errorf("%q passed", css)
+		}
+		// Both checks refuse it on their own.
+		norm := customCSSNormalize(css)
+		if customCSSScan(norm) == nil || customCSSGuard(norm) == nil {
+			t.Errorf("%q: scan %v guard %v", css, customCSSScan(norm), customCSSGuard(norm))
+		}
+	}
+
 	// Second line of defence (independent of the tokenizer): @import or a
 	// non-data url( anywhere, comments and strings included, after escape
 	// decoding — fail closed.
@@ -97,7 +122,6 @@ func TestCustomCSSCheck(t *testing.T) {
 		"url in a comment":           "/* url(file:///etc/passwd) */",
 		"unterminated comment":       "/* unterminated comment @import",
 		"escaped url in a string":    `.a { content: "\75 rl(x)"; }`,
-		"backslash newline then url": "x\\\nurl(x)",
 	} {
 		if err := customCSSCheck(css); err == nil {
 			t.Errorf("%s: %q passed", name, css)
@@ -126,7 +150,13 @@ func TestCustomCSSCheck(t *testing.T) {
 		"\\55RL(x)":           false,
 		"url(":                false,
 		"url(\"":              false,
-		"x\\\nurl(x)":         false,
+		"x\\\nurl(x)":         true, // GTK joins the name: "xurl("
+		"x \\\nurl(x)":        false,
+		"@imp\\\nort":         false,
+		"u\\\nrl(x)":          false,
+		"\\\\\\\n\nurl(x)":    false, // cascading drops
+		"url(\"\"data:x)":     false, // one quote only
+		"da\\\nta":            true,
 		"\\61url(x)":          true, // ident "aurl"
 		"url(\"\\64 ata:x\")": true,
 		"url(\"\\64ata:x\")":  false, // one escape: \64a (U+064A)
@@ -502,5 +532,65 @@ func TestCustomCSSIdleStatus(t *testing.T) {
 	st.safe = true
 	if got := e.idleStatus(".a{colr:red}"); got != customCSSSafeStatus {
 		t.Fatalf("safe %q", got)
+	}
+}
+
+func TestCustomCSSEditable(t *testing.T) {
+	for s, want := range map[string]int{
+		"":             0,
+		"abc":          3,
+		"a\nbcd\r\nef": 3,
+		"a\fbcdef":     5,
+		"ab\n":         2,
+		"é\n":          2,
+	} {
+		if got := customCSSLongestLine(s); got != want {
+			t.Errorf("customCSSLongestLine(%q) = %d, want %d", s, got, want)
+		}
+	}
+	if !customCSSEditable("") || !customCSSEditable(strings.Repeat("a", customCSSMaxEditLine)) {
+		t.Fatal("editable at the limits")
+	}
+	if customCSSEditable(strings.Repeat("a", customCSSMaxEditLine+1)) {
+		t.Fatal("long line editable")
+	}
+	line := strings.Repeat("a", 1000) + "\n"
+	if customCSSEditable(strings.Repeat(line, model.MaxCustomCSS/len(line)+1)) {
+		t.Fatal("over the size limit editable")
+	}
+}
+
+// TestCustomCSSCheckLinear: the checks run at every startup and preview
+// on the main thread; adversarial 1 MiB inputs must stay fast.
+func TestCustomCSSCheckLinear(t *testing.T) {
+	limit := time.Duration(csTestSlowdown) * 200 * time.Millisecond
+	fill := func(unit string) string {
+		return strings.Repeat(unit, model.MaxCustomCSS/len(unit))
+	}
+	for name, css := range map[string]string{
+		"url(data)":         fill("url(data:,)"),
+		"curl(":             fill("curl("),
+		"backslash newline": fill("\\\n"),
+		"backslash pairs":   fill("\\\\\n"),
+		"at signs":          fill("@"),
+		"u":                 fill("u"),
+		"escapes":           fill("\\75 "),
+		"comments":          fill("/**/"),
+		"strings":           fill("\"a\""),
+		"open string":       "\"" + fill("a"),
+		"multibyte":         fill("é😀"),
+	} {
+		start := time.Now()
+		customCSSCheck(css)
+		if d := time.Since(start); d > limit {
+			t.Errorf("%s: %v (limit %v)", name, d, limit)
+		}
+	}
+}
+
+func BenchmarkCustomCSSGuard(b *testing.B) {
+	css := strings.Repeat("curl(url(data:,)", model.MaxCustomCSS/16)
+	for b.Loop() {
+		customCSSGuard(css)
 	}
 }

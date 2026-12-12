@@ -359,16 +359,27 @@ func TestCustomCSSEditor(t *testing.T) {
 			return true
 		}},
 		uiStep{"too large is refused", func(u *ui) bool {
-			// Many lines, like real CSS: one 1 MiB paragraph takes Pango
-			// tens of seconds to lay out (a GtkTextView limit).
+			// Pastes that would make the text too large to edit are
+			// refused before they reach the buffer: over the size limit,
+			// or one line over customCSSMaxEditLine (Pango lays a
+			// paragraph out in one piece).
 			line := ".a { color: red; } /* padding padding padding padding */\n"
-			e.buf.SetText(strings.Repeat(line, model.MaxCustomCSS/len(line)+1))
-			e.Save()
-			if !strings.Contains(e.status.Text(), "too large") || !e.size.Visible() || !e.size.HasCSSClass("error") {
-				failf("size status %q size %q", e.status.Text(), e.size.Text())
+			e.buf.InsertAtCursor(strings.Repeat(line, model.MaxCustomCSS/len(line)+1))
+			if e.Text() != start || !strings.Contains(e.status.Text(), "too large") {
+				failf("huge paste: %d bytes, status %q", len(e.Text()), e.status.Text())
 			}
-			if _, sets, _ := b.state(); sets != 0 || layers[customCSSLayer] != start {
-				failf("huge CSS saved or applied")
+			e.buf.InsertAtCursor(strings.Repeat("a", customCSSMaxEditLine+1))
+			if e.Text() != start || e.status.Text() != customCSSPasteTooLarge {
+				failf("long line pasted: %d bytes", len(e.Text()))
+			}
+			// Near the limit the size counter shows.
+			e.buf.SetText(strings.Repeat(line, model.MaxCustomCSS*95/100/len(line)))
+			e.preview()
+			if !e.size.Visible() || e.size.HasCSSClass("error") {
+				failf("size counter %q", e.size.Text())
+			}
+			if _, sets, _ := b.state(); sets != 0 {
+				failf("saved")
 			}
 			return true
 		}},
@@ -886,4 +897,83 @@ func TestCustomCSSTypingDuringSave(t *testing.T) {
 	// The real announcement runs without a screen reader too.
 	testUI(t)
 	prev(gtk.NewLabel(""), "x")
+}
+
+func TestCustomCSSTooLargeToEdit(t *testing.T) {
+	layers := advTestIsolate(t, "")
+	long := ".a { color: red; }" + strings.Repeat(" ", customCSSMaxEditLine) + "\n"
+	b := newAdvTestBackend(long)
+	var e *customCSSEditor
+	runUISteps(t, b, Options{}, steps(
+		uiStep{"startup still applies it", func(u *ui) bool { return layers[customCSSLayer] == long }},
+		advTestOpen[1], advTestOpen[2],
+		uiStep{"not shown in the editor", func(u *ui) bool {
+			e = advTestEditor(u)
+			if !e.tooLarge || e.Text() != "" || e.view.Editable() || e.save.Sensitive() || !e.reset.Visible() || !strings.Contains(e.status.Text(), "too large to edit") {
+				failf("too large: text %d editable %v status %q", len(e.Text()), e.view.Editable(), e.status.Text())
+			}
+			e.Save()
+			e.Revert()
+			if !e.tooLarge || e.Text() != "" {
+				failf("revert left the too-large state")
+			}
+			if _, sets, _ := b.state(); sets != 0 {
+				failf("saved")
+			}
+			e.Reset()
+			if e.tooLarge || !e.view.Editable() || !e.save.Sensitive() || e.reset.Visible() || e.status.Text() != "" {
+				failf("reset: status %q", e.status.Text())
+			}
+			e.Reset() // no-op now
+			// Reload from disk shows the too-large state again.
+			b.setDisk(long+"/* x */", nil)
+			advancedReload(u.c.host(), gtk.NewButton())
+			return true
+		}},
+		uiStep{"reloaded", func(u *ui) bool { return e.tooLarge && layers[customCSSLayer] == long+"/* x */" }},
+	)...)
+}
+
+func TestCustomCSSEscapeWhileSaving(t *testing.T) {
+	layers := advTestIsolate(t, "")
+	start := ".bubble-text { font-weight: 700; }"
+	b := newAdvTestBackend(start)
+	hold := make(chan struct{})
+	var e *customCSSEditor
+	runUISteps(t, b, Options{}, steps(
+		advTestOpen,
+		uiStep{"escape and revert during a save change nothing", func(u *ui) bool {
+			e = advTestEditor(u)
+			b.cmu.Lock()
+			b.hold = hold
+			b.cmu.Unlock()
+			e.buf.SetText(".bubble-text { font-weight: 100; }")
+			e.Save()
+			if !e.escape() || layers[customCSSLayer] != ".bubble-text { font-weight: 100; }" {
+				failf("escape while saving: layer %q", layers[customCSSLayer])
+			}
+			e.Revert()
+			if e.Text() != ".bubble-text { font-weight: 100; }" || layers[customCSSLayer] != ".bubble-text { font-weight: 100; }" {
+				failf("revert while saving")
+			}
+			close(hold)
+			return true
+		}},
+		uiStep{"saved and in effect", func(u *ui) bool {
+			if _, sets, _ := b.state(); sets != 1 || e.saving {
+				return false
+			}
+			if e.previewed || e.live != customCSSStateOf(u.c.host()).committed {
+				failf("previewed %v live %q", e.previewed, e.live)
+			}
+			// A revert after a preview records what is live.
+			e.buf.SetText(".x { color: red; }")
+			e.preview()
+			e.Revert()
+			if e.live != ".bubble-text { font-weight: 100; }" || layers[customCSSLayer] != e.live {
+				failf("live after revert %q", e.live)
+			}
+			return true
+		}},
+	)...)
 }
