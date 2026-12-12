@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/graphene"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -140,7 +141,7 @@ func TestPollCardBind(t *testing.T) {
 	if p.subtitle.Text() != "Select one or more" || !p.rows[0].indicator.HasCSSClass("multi") || len(p.shown) != 0 {
 		t.Fatal("multi header")
 	}
-	if p.rows[0].more.Text() != "+1" || !p.rows[0].more.Visible() || p.viewBtn.Sensitive() {
+	if p.rows[0].more.Text() != "+1" || !p.rows[0].more.Visible() || !p.viewBtn.Sensitive() { // others voted: results viewable (as the message action)
 		t.Fatal("more / view votes before voting")
 	}
 
@@ -500,11 +501,13 @@ func TestPollDialogValidation(t *testing.T) {
 			if gtk.BaseWidget(u.pages).CanFocus() {
 				failf("page beneath can take focus")
 			}
-			// Escape closes only the dialog.
-			if d.modal.escape.PropagationPhase() != gtk.PhaseCapture {
+			// Escape (window capture phase) closes only the dialog.
+			if d.modal.winKeys.PropagationPhase() != gtk.PhaseCapture {
 				failf("escape not in capture phase")
 			}
-			d.modal.close()
+			if !d.modal.windowKey(gdk.KEY_Escape, 0) {
+				failf("escape not handled")
+			}
 			if !d.closed || pollStateOf(h).dialog != nil || h.SidePanelID() == "" {
 				failf("escape: closed=%v panel=%q", d.closed, h.SidePanelID())
 			}

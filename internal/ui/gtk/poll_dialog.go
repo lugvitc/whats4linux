@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -29,15 +30,22 @@ const (
 // pollModal is a card centred over the window on a dimmed scrim (React's
 // "fixed inset-0 bg-black/50" dialogs), drawn inside the window so it is
 // part of screenshots. While it is open nothing beneath it can take the
-// focus or the pointer; Escape and a click on the scrim close it. The
-// contact-share dialog uses it too. Main thread only.
+// focus, the pointer or a key: Escape (wherever the focus is) and a click
+// on the scrim close it, and window shortcuts are blocked. One modal is
+// open at a time (per account); the focus returns to its previous owner
+// on close. The contact-share dialog uses it too. Main thread only.
 type pollModal struct {
-	ov      *gtk.Overlay
-	scrim   *gtk.Box
-	escape  *gtk.ShortcutController
-	saved   []pollFocusSave
-	closed  bool
-	onClose func()
+	h         *Host
+	ov        *gtk.Overlay
+	win       *gtk.Window
+	scrim     *gtk.Box
+	card      *gtk.Widget
+	winKeys   *gtk.EventControllerKey // capture phase on the window
+	scrimKeys *gtk.EventControllerKey // bubble phase on the scrim
+	prevFocus *gtk.Widget
+	saved     []pollFocusSave
+	closed    bool
+	onClose   func()
 }
 
 type pollFocusSave struct {
@@ -67,31 +75,37 @@ func pollRootOverlay(h *Host) *gtk.Overlay {
 
 // pollShowModal shows card on a scrim with CSS class class; onClose runs
 // once when it closes (close, Escape, scrim click). nil when the window
-// has no root overlay.
+// has no root overlay or another modal is open.
 func pollShowModal(h *Host, class string, card gtk.Widgetter, onClose func()) *pollModal {
 	ov := pollRootOverlay(h)
-	if ov == nil {
+	st := pollStateOf(h)
+	if ov == nil || st.modal != nil {
 		return nil
 	}
-	m := &pollModal{ov: ov, onClose: onClose}
-	cw := gtk.BaseWidget(card)
-	cw.SetHAlign(gtk.AlignCenter)
-	cw.SetVAlign(gtk.AlignCenter)
-	cw.SetHExpand(true)
-	cw.SetVExpand(true)
+	m := &pollModal{h: h, ov: ov, win: h.Window(), card: gtk.BaseWidget(card), onClose: onClose}
+	m.card.SetHAlign(gtk.AlignCenter)
+	m.card.SetVAlign(gtk.AlignCenter)
+	m.card.SetHExpand(true)
+	m.card.SetVExpand(true)
 
 	m.scrim = gtk.NewBox(gtk.OrientationVertical, 0)
 	m.scrim.AddCSSClass("poll-modal-scrim")
 	m.scrim.AddCSSClass(class)
 	m.scrim.Append(card)
-
-	m.escape = newShortcuts("Escape", func() bool { m.close(); return true })
-	m.escape.SetPropagationPhase(gtk.PhaseCapture)
-	m.scrim.AddController(m.escape)
 	click := gtk.NewGestureClick()
 	click.ConnectPressed(func(_ int, x, y float64) { m.pressed(x, y) })
 	m.scrim.AddController(click)
+	m.scrimKeys = gtk.NewEventControllerKey()
+	m.scrimKeys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool { return m.scrimKey(keyval, state) })
+	m.scrim.AddController(m.scrimKeys)
+	m.winKeys = gtk.NewEventControllerKey()
+	m.winKeys.SetPropagationPhase(gtk.PhaseCapture)
+	m.winKeys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool { return m.windowKey(keyval, state) })
+	m.win.AddController(m.winKeys)
 
+	if f := m.win.Focus(); f != nil {
+		m.prevFocus = gtk.BaseWidget(f)
+	}
 	// Nothing under the scrim may take the focus (Tab stays in the card).
 	for c := ov.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
 		w := gtk.BaseWidget(c)
@@ -99,7 +113,51 @@ func pollShowModal(h *Host, class string, card gtk.Widgetter, onClose func()) *p
 		w.SetCanFocus(false)
 	}
 	ov.AddOverlay(m.scrim)
+	st.modal = m
 	return m
+}
+
+// focusInside reports whether the window's focus is in the modal.
+func (m *pollModal) focusInside() bool {
+	f := m.win.Focus()
+	if f == nil {
+		return false
+	}
+	w := gtk.BaseWidget(f)
+	return pollSameWidget(w, m.scrim) || w.IsAncestor(m.scrim)
+}
+
+// windowKey runs first for every key press in the window (capture):
+// Escape closes the modal wherever the focus is; with the focus outside
+// the modal, Tab moves into it and every other key is swallowed.
+func (m *pollModal) windowKey(keyval uint, _ gdk.ModifierType) bool {
+	if keyval == gdk.KEY_Escape {
+		m.close()
+		return true
+	}
+	if m.focusInside() {
+		return false
+	}
+	if keyval == gdk.KEY_Tab || keyval == gdk.KEY_ISO_Left_Tab || keyval == gdk.KEY_KP_Tab {
+		m.card.ChildFocus(gtk.DirTabForward)
+	}
+	return true
+}
+
+// scrimKey sees the key presses the modal's widgets did not handle: only
+// focus movement may go on to the window (Tab, arrows; no Ctrl/Alt);
+// everything else, window shortcuts included, stops here.
+func (m *pollModal) scrimKey(keyval uint, state gdk.ModifierType) bool {
+	if state&(gdk.ControlMask|gdk.AltMask|gdk.SuperMask) != 0 {
+		return true
+	}
+	switch keyval {
+	case gdk.KEY_Tab, gdk.KEY_ISO_Left_Tab, gdk.KEY_KP_Tab,
+		gdk.KEY_Up, gdk.KEY_Down, gdk.KEY_Left, gdk.KEY_Right,
+		gdk.KEY_KP_Up, gdk.KEY_KP_Down, gdk.KEY_KP_Left, gdk.KEY_KP_Right:
+		return false
+	}
+	return true
 }
 
 // pressed closes the modal when (x, y) is on the scrim, outside the card
@@ -110,15 +168,23 @@ func (m *pollModal) pressed(x, y float64) {
 	}
 }
 
-// close removes the modal and restores focusability; idempotent.
+// close removes the modal, restores focusability and gives the focus
+// back to its previous owner; idempotent.
 func (m *pollModal) close() {
 	if m == nil || m.closed {
 		return
 	}
 	m.closed = true
+	m.win.RemoveController(m.winKeys)
 	m.ov.RemoveOverlay(m.scrim)
 	for _, s := range m.saved {
 		s.w.SetCanFocus(s.canFocus)
+	}
+	if st := pollStateOf(m.h); st.modal == m {
+		st.modal = nil
+	}
+	if p := m.prevFocus; p != nil && p.Root() != nil && p.IsVisible() {
+		p.GrabFocus()
 	}
 	if m.onClose != nil {
 		m.onClose()
@@ -239,8 +305,9 @@ func (d *pollDialog) build() gtk.Widgetter {
 	buttons.Append(d.cancel)
 	buttons.Append(d.send)
 
-	card := gtk.NewBox(gtk.OrientationVertical, 0)
+	card := pollNewDialogBox()
 	card.AddCSSClass("poll-dialog")
+	pollA11yLabel(card, i18n.T("Create poll"))
 	card.SetSizeRequest(420, -1)
 	card.Append(title)
 	card.Append(d.question)
@@ -267,6 +334,7 @@ func (d *pollDialog) addOption(focus bool) {
 	o.remove = gtk.NewButtonWithLabel("×")
 	o.remove.AddCSSClass("poll-dialog-remove")
 	o.remove.SetTooltipText(i18n.T("Remove option"))
+	pollA11yLabel(o.remove, i18n.T("Remove option"))
 	o.remove.ConnectClicked(func() { d.removeOption(o) })
 	o.row = gtk.NewBox(gtk.OrientationHorizontal, 8)
 	o.row.Append(o.entry)
@@ -324,10 +392,16 @@ func (d *pollDialog) fields() (string, []string, bool) {
 // update syncs placeholders, buttons and the error line with the fields.
 func (d *pollDialog) update() {
 	q, opts, multiple := d.fields()
+	editable := !d.sending
 	for i, o := range d.opts {
 		o.entry.SetPlaceholderText(i18n.Tf("Option %d", i+1))
+		o.entry.SetSensitive(editable)
 		o.remove.SetVisible(len(d.opts) > pollDialogMinOptions)
+		o.remove.SetSensitive(editable)
 	}
+	d.question.SetSensitive(editable)
+	d.multiple.SetSensitive(editable)
+	d.addBtn.SetSensitive(editable)
 	d.addBtn.SetVisible(len(d.opts) < pollDialogMaxOptions)
 	_, err := view.PollDraft(q, opts, multiple)
 	d.send.SetSensitive(err == nil && !d.sending)
@@ -372,6 +446,11 @@ func (d *pollDialog) submit() {
 
 func (d *pollDialog) sent(err error) {
 	if d.closed {
+		// Closed (Escape, scrim, Cancel) while sending: a failure must
+		// not vanish with the dialog.
+		if err != nil {
+			d.h.Toast(pollSendError(err))
+		}
 		return
 	}
 	d.sending = false

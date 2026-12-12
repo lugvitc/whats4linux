@@ -146,8 +146,9 @@ func (d *contactShareDialog) build() gtk.Widgetter {
 	d.stack.AddNamed(d.empty, "empty")
 	d.stack.AddNamed(scroll, "list")
 
-	card := gtk.NewBox(gtk.OrientationVertical, 0)
+	card := pollNewDialogBox()
 	card.AddCSSClass("contact-share")
+	pollA11yLabel(card, i18n.T("Share contact"))
 	card.SetSizeRequest(420, -1)
 	card.Append(title)
 	card.Append(d.search)
@@ -279,6 +280,7 @@ func (d *contactShareDialog) render() {
 		d.stack.SetVisibleChildName("list")
 	}
 	d.list.SetSensitive(!d.sending)
+	d.search.SetSensitive(!d.sending)
 	for _, r := range d.rows {
 		d.syncSpinner(r)
 	}
@@ -309,6 +311,11 @@ func (d *contactShareDialog) share(i int) {
 
 func (d *contactShareDialog) sent(err error) {
 	if d.closed {
+		// Closed (Escape, scrim) while sending: a failure must not vanish
+		// with the dialog.
+		if err != nil {
+			d.h.Toast(contactShareError(err))
+		}
 		return
 	}
 	d.sending, d.sendingJID = false, ""

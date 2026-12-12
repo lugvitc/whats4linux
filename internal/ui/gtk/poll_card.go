@@ -3,6 +3,7 @@ package gtkui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 // progress bar), an error line and "View votes".
 
 const (
+	pollMaxShownOptions = 12 // WhatsApp's limit; more (a remote poll) collapse into "N more options"
 	pollMaxVoterAvatars = 2
 	pollVoterAvatarSize = 22
 	pollVoteTimeout     = 30 * time.Second
@@ -41,6 +43,8 @@ type pollState struct {
 	votes    *pollVotesView      // the open votes panel, if any
 	dialog   func()              // closes the open create-poll dialog, if any
 	dialogOf *pollDialog         // that dialog
+	reads    pollReads           // PollDetails reads per poll (stale results dropped)
+	modal    *pollModal          // the open modal (poll or contact-share dialog), if any
 }
 
 // pollSent is a successful vote whose update event has not changed the
@@ -67,6 +71,7 @@ type pollPart struct {
 	question *gtk.Label
 	subtitle *gtk.Label
 	options  *gtk.Box
+	moreOpts *gtk.Label // "N more options" beyond pollMaxShownOptions
 	rows     []*pollOptionRow
 	errLabel *gtk.Label
 	viewBtn  *gtk.Button
@@ -127,6 +132,11 @@ func newPollPart(h *Host) BubblePart {
 	p.root.Append(p.question)
 	p.root.Append(p.subtitle)
 	p.root.Append(p.options)
+	p.moreOpts = gtk.NewLabel("")
+	p.moreOpts.AddCSSClass("poll-more-options")
+	p.moreOpts.SetXAlign(0)
+	p.moreOpts.SetVisible(false)
+	p.root.Append(p.moreOpts)
 	p.root.Append(p.errLabel)
 	p.root.Append(p.viewBtn)
 	return p
@@ -190,22 +200,32 @@ func (p *pollPart) render() {
 
 	p.question.SetText(poll.Question)
 	p.subtitle.SetText(view.PollSubtitle(poll.SelectableCount))
-	for len(p.rows) < len(poll.Options) {
+	shown := min(len(poll.Options), pollMaxShownOptions) // a remote poll may have more than WhatsApp allows
+	for len(p.rows) < shown {
 		p.rows = append(p.rows, p.newOptionRow(len(p.rows)))
 	}
 	for i, r := range p.rows {
-		gtk.BaseWidget(r.btn).SetVisible(i < len(poll.Options))
-		if i >= len(poll.Options) {
+		gtk.BaseWidget(r.btn).SetVisible(i < shown)
+		if i >= shown {
 			continue
 		}
 		p.renderOption(r, poll.Options[i], slices.Contains(sel, i), multi, tally, i)
 		r.btn.SetSensitive(!sending)
 	}
+	more := len(poll.Options) - shown
+	p.moreOpts.SetText(fmt.Sprintf(i18n.N("%d more option", "%d more options", more), more))
+	p.moreOpts.SetVisible(more > 0)
 	msg := st.errs[p.key()]
 	p.errLabel.SetText(msg)
 	p.errLabel.SetVisible(msg != "")
-	voted := len(view.MyPollChoice(poll)) > 0
-	p.viewBtn.SetSensitive(voted)
+	// The "View votes" message action's rule (pollHasResults).
+	results := pollHasResults(p.h, p.msg)
+	p.viewBtn.SetSensitive(results)
+	if results {
+		p.viewBtn.SetTooltipText("")
+	} else {
+		p.viewBtn.SetTooltipText(i18n.T("No votes yet"))
+	}
 }
 
 func (p *pollPart) renderOption(r *pollOptionRow, text string, checked, multi bool, tally view.PollTally, i int) {
@@ -251,6 +271,8 @@ func (p *pollPart) renderOption(r *pollOptionRow, text string, checked, multi bo
 		tip += " — " + view.PollVoteCount(count)
 	}
 	r.btn.SetTooltipText(tip)
+	pollA11yLabel(r.btn, tip)
+	pollA11yPressed(r.btn, checked)
 }
 
 // newOptionRow builds option button i.
@@ -300,7 +322,7 @@ func (p *pollPart) newOptionRow(i int) *pollOptionRow {
 	col.Append(top)
 	col.Append(r.bar)
 
-	r.btn = gtk.NewButton()
+	r.btn = pollNewToggleButton()
 	r.btn.AddCSSClass("poll-option")
 	r.btn.SetChild(col)
 	r.btn.ConnectClicked(func() { p.click(i) })
@@ -368,6 +390,20 @@ func pollVoteDone(h *Host, chatID, msgID string, sel []int, err error) {
 		st.settled[k] = pollSent{sel: sel, poll: p}
 	}
 	refreshPollParts(st, k)
+}
+
+// pollHasResults reports whether m's results can be viewed: we voted or
+// anyone voted (pollResultsVisible), or the backend confirmed a vote of
+// ours whose update has not arrived yet.
+func pollHasResults(h *Host, m model.Message) bool {
+	if pollResultsVisible(m) {
+		return true
+	}
+	if m.Poll == nil || h == nil {
+		return false
+	}
+	s, ok := pollStateOf(h).settled[pollKey(m.ChatID, m.ID)]
+	return ok && s.poll == m.Poll && len(s.sel) > 0
 }
 
 // pollShownPoll is the poll on screen for key: a bound card's, else the

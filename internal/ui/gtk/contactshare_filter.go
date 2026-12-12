@@ -127,14 +127,18 @@ func contactCardName(sc model.SharedContact, fallback string) string {
 	return i18n.T("Contact")
 }
 
+// contactCardMaxDigits is the longest phone number (E.164).
+const contactCardMaxDigits = 15
+
 // contactCardNumber is the "+digits" form of a shared contact's number
-// (its phone, else its WhatsApp JID); "" when it has none.
+// (its phone, else its WhatsApp JID); "" when it has none or it is longer
+// than an E.164 number (15 digits).
 func contactCardNumber(sc model.SharedContact) string {
 	d := contactShareASCIIDigits(sc.Phone)
 	if d == "" {
 		d = view.JIDUser(sc.JID)
 	}
-	if d == "" {
+	if d == "" || len(d) > contactCardMaxDigits {
 		return ""
 	}
 	return "+" + d

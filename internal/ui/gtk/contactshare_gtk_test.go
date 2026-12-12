@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
@@ -221,10 +222,10 @@ func TestContactShareSend(t *testing.T) {
 		}},
 		uiStep{"invalid error", func(u *ui) bool { return d.errLabel.Text() == "This contact has no phone number" }},
 		uiStep{"escape closes only the dialog", func(u *ui) bool {
-			if d.modal.escape.PropagationPhase() != gtk.PhaseCapture {
+			if d.modal.winKeys.PropagationPhase() != gtk.PhaseCapture {
 				failf("escape phase")
 			}
-			d.modal.close()
+			d.modal.windowKey(gdk.KEY_Escape, 0)
 			return d.closed && u.chatView.ChatID() == fake.M6GroupID
 		}},
 	)...)

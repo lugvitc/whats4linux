@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+
 	"github.com/lugvitc/whats4linux/internal/fake"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -262,5 +264,103 @@ func TestPollRegistrations(t *testing.T) {
 func TestPollShotFixtureIDs(t *testing.T) {
 	if pollShotGroupID != fake.M6GroupID || pollShotPollID != fake.M6MsgPollSingle {
 		t.Fatal("screenshot fixture IDs out of date with the fake")
+	}
+}
+
+func TestPollReads(t *testing.T) {
+	var r pollReads
+	s1, ok := r.start("k")
+	if !ok || s1 != 1 {
+		t.Fatalf("first read %d %v", s1, ok)
+	}
+	// A second request while one is in flight is coalesced.
+	if _, ok := r.start("k"); ok {
+		t.Fatal("two reads in flight")
+	}
+	if _, ok := r.start("other"); !ok {
+		t.Fatal("keys are independent")
+	}
+	apply, again := r.finish("k", s1, true)
+	if !apply || !again {
+		t.Fatalf("finish 1: apply %v again %v", apply, again)
+	}
+	s2, ok := r.start("k") // the coalesced re-read
+	if !ok || s2 != 2 {
+		t.Fatalf("re-read %d %v", s2, ok)
+	}
+	// Out-of-order completions: s2 lands, then a late duplicate of s1.
+	if apply, again := r.finish("k", s2, true); !apply || again {
+		t.Fatalf("finish 2: %v %v", apply, again)
+	}
+	if apply, _ := r.finish("k", s1, true); apply {
+		t.Fatal("older result applied after a newer one")
+	}
+	// A newer state applied from elsewhere (an update carrying the
+	// message) makes the read in flight stale.
+	s3, _ := r.start("k")
+	r.supersede("k")
+	if apply, _ := r.finish("k", s3, true); apply {
+		t.Fatal("read older than the superseding state applied")
+	}
+	if _, ok := r.start("k"); !ok {
+		t.Fatal("in-flight flag not cleared by a stale finish")
+	}
+	// A failed read is not applied but clears the flight.
+	var f pollReads
+	s, _ := f.start("k")
+	if apply, again := f.finish("k", s, false); apply || again {
+		t.Fatal("failed read applied")
+	}
+	if _, ok := f.start("k"); !ok {
+		t.Fatal("failed read left the flight set")
+	}
+}
+
+func TestPollModalKeys(t *testing.T) {
+	m := &pollModal{}
+	cases := []struct {
+		key   uint
+		state gdk.ModifierType
+		stop  bool
+	}{
+		{gdk.KEY_Tab, 0, false},
+		{gdk.KEY_ISO_Left_Tab, gdk.ShiftMask, false},
+		{gdk.KEY_Down, 0, false},
+		{gdk.KEY_KP_Left, 0, false},
+		{gdk.KEY_a, 0, true},
+		{gdk.KEY_Return, 0, true},
+		{gdk.KEY_Tab, gdk.ControlMask, true},
+		{gdk.KEY_d, gdk.ControlMask | gdk.ShiftMask, true}, // the theme toggle
+		{gdk.KEY_comma, gdk.ControlMask, true},
+		{gdk.KEY_F4, gdk.AltMask, true},
+		{gdk.KEY_Up, gdk.SuperMask, true},
+	}
+	for _, c := range cases {
+		if got := m.scrimKey(c.key, c.state); got != c.stop {
+			t.Errorf("key %#x state %v: stop %v", c.key, c.state, got)
+		}
+	}
+}
+
+func TestPollHasResults(t *testing.T) {
+	h := (&Context{Backend: &stubBackend{}}).Host()
+	poll := &model.Poll{Options: []string{"a", "b"}}
+	m := model.Message{ID: "p", ChatID: "c", Kind: model.KindPoll, Poll: poll}
+	if pollHasResults(h, m) || pollHasResults(nil, m) || pollHasResults(h, model.Message{Kind: model.KindPoll}) {
+		t.Fatal("results without votes")
+	}
+	st := pollStateOf(h)
+	st.settled[pollKey("c", "p")] = pollSent{sel: []int{1}, poll: poll}
+	if !pollHasResults(h, m) {
+		t.Fatal("confirmed vote not counted")
+	}
+	m2 := m
+	m2.Poll = &model.Poll{Options: []string{"a", "b"}}
+	if pollHasResults(h, m2) {
+		t.Fatal("confirmation of an older poll counted")
+	}
+	st.settled[pollKey("c", "p")] = pollSent{poll: poll} // withdrawn
+	if pollHasResults(h, m) {
+		t.Fatal("withdrawal counted as a vote")
 	}
 }

@@ -131,7 +131,10 @@ func TestContactCardNumber(t *testing.T) {
 		{model.SharedContact{JID: "819012345678@s.whatsapp.net"}, "+819012345678"},
 		{model.SharedContact{Phone: "n/a", JID: "1@lid"}, ""},
 		{model.SharedContact{}, ""},
-		{model.SharedContact{Phone: "٠١٢"}, ""}, // non-ASCII digits are not a number
+		{model.SharedContact{Phone: "٠١٢"}, ""},                                  // non-ASCII digits are not a number
+		{model.SharedContact{Phone: "+123 456 789 012 345"}, "+123456789012345"}, // 15 digits
+		{model.SharedContact{Phone: "+123 456 789 012 3456"}, ""},                // 16: not a phone number
+		{model.SharedContact{JID: "1234567890123456@s.whatsapp.net"}, ""},        // 16 from the JID
 	}
 	for _, c := range cases {
 		if got := contactCardNumber(c.sc); got != c.want {
@@ -185,8 +188,12 @@ func TestContactShareRegistrations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer fb.Close()
-	if !contactShareAttachVisible((&Context{Backend: fb}).Host(), "x@g.us") {
+	fh := (&Context{Backend: fb}).Host()
+	if !contactShareAttachVisible(fh, "x@g.us") || !contactShareAttachVisible(fh, "1@s.whatsapp.net") {
 		t.Fatal("hidden with ContactShare")
+	}
+	if contactShareAttachVisible(fh, "1@newsletter") || contactShareAttachVisible(fh, "status@broadcast") {
+		t.Fatal("shown for a channel or broadcast list")
 	}
 	for _, d := range []string{iconContactAttach, iconContactCopy.d} {
 		if _, err := parseSVGPath(d); err != nil {
