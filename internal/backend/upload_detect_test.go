@@ -7,6 +7,8 @@ import (
 	"image"
 	"image/color"
 	"image/gif"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -99,18 +101,111 @@ func TestDetectMime(t *testing.T) {
 	}
 }
 
-func TestChooseMime(t *testing.T) {
+func TestResolveMime(t *testing.T) {
 	opus := oggPageBytes(1, 0, 0, 2, opusHead(0))
-	for _, tc := range []struct{ given, want string }{
-		{"", mimeOggOpus},
-		{"audio/ogg", mimeOggOpus},   // same base: the detected one keeps the codecs
-		{" AUDIO/OGG ", mimeOggOpus}, // normalised comparison
-		{"audio/mpeg", "audio/mpeg"}, // different base: the caller wins
-		{"application/x-foo", "application/x-foo"},
+	webm, err := os.ReadFile(filepath.Join("..", "fake", "testdata", "sample.webm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mp3ID3 := []byte("ID3\x03\x00\x00\x00\x00\x00\x00")
+	rawMP3 := []byte{0xff, 0xfb, 0x90, 0x64, 0, 0, 0, 0}
+	elf := append([]byte("\x7fELF\x02\x01\x01"), make([]byte, 64)...)
+	jpg := encodeJPEG(t, image.NewRGBA(image.Rect(0, 0, 2, 2)))
+	for _, tc := range []struct {
+		name string
+		att  model.Attachment
+		head []byte
+		file string
+		want string // "" = ErrInvalid
+	}{
+		// Voice: content only; the given type and the codecs never decide.
+		{"voice opus", model.Attachment{Kind: model.KindAudio, Voice: true}, opus, "v.ogg", mimeOggOpus},
+		{"voice opus, given ogg", model.Attachment{Kind: model.KindAudio, Voice: true, Mime: " AUDIO/OGG "}, opus, "", mimeOggOpus},
+		{"voice opus, given mpeg ignored", model.Attachment{Kind: model.KindAudio, Voice: true, Mime: "audio/mpeg"}, opus, "", mimeOggOpus},
+		{"voice raw mp3, given opus", model.Attachment{Kind: model.KindAudio, Voice: true, Mime: mimeOggOpus}, rawMP3, "v.ogg", ""},
+		// Plain audio: content when conclusive, else given, else extension.
+		{"audio id3", model.Attachment{Kind: model.KindAudio, Mime: "audio/aac"}, mp3ID3, "", "audio/mpeg"},
+		{"audio raw mp3, given", model.Attachment{Kind: model.KindAudio, Mime: "Audio/MPEG; bitrate=128"}, rawMP3, "", "audio/mpeg"},
+		{"audio raw mp3, extension", model.Attachment{Kind: model.KindAudio}, rawMP3, "song.mp3", "audio/mpeg"},
+		{"audio raw, nothing", model.Attachment{Kind: model.KindAudio}, rawMP3, "song", mimeOctet},
+		{"audio text content wins", model.Attachment{Kind: model.KindAudio, Mime: "audio/mpeg"}, []byte("hello there"), "", "text/plain"},
+		// Images, stickers, videos: content only.
+		{"image", model.Attachment{Kind: model.KindImage, Mime: "image/png"}, jpg, "x.png", "image/jpeg"},
+		{"image elf", model.Attachment{Kind: model.KindImage, Mime: "image/jpeg"}, elf, "x.jpg", ""},
+		{"image empty", model.Attachment{Kind: model.KindImage}, nil, "x.jpg", ""},
+		{"sticker", model.Attachment{Kind: model.KindSticker}, webpStill(), "", "image/webp"},
+		{"video webm given mp4", model.Attachment{Kind: model.KindVideo, Mime: "video/mp4"}, webm, "x.mp4", "video/webm"},
+		{"video elf given mp4", model.Attachment{Kind: model.KindVideo, Mime: "video/mp4"}, elf, "x.mp4", ""},
+		// Documents: content (+ extension refinement); given only for octet-stream.
+		{"doc pdf", model.Attachment{Kind: model.KindDocument, Mime: "text/plain"}, []byte("%PDF-1.4"), "", "application/pdf"},
+		{"doc binary given", model.Attachment{Kind: model.KindDocument, Mime: "application/x-foo"}, elf, "a", "application/x-foo"},
+		{"doc binary no given", model.Attachment{Kind: model.KindDocument}, elf, "a.docx", mimeOctet},
+		{"doc csv", model.Attachment{Kind: model.KindDocument}, []byte("a,b\n"), "x.csv", "text/csv"},
+		// Malformed given types are refused for every kind.
+		{"given control char", model.Attachment{Kind: model.KindDocument, Mime: "text/plain\x00"}, elf, "", ""},
+		{"given malformed", model.Attachment{Kind: model.KindDocument, Mime: "no-slash"}, elf, "", ""},
 	} {
-		if got := chooseMime(tc.given, opus, "v.ogg"); got != tc.want {
-			t.Errorf("chooseMime(%q) = %q, want %q", tc.given, got, tc.want)
+		got, err := resolveMime(tc.att, tc.head, tc.file)
+		if tc.want == "" {
+			if !errors.Is(err, model.ErrInvalid) {
+				t.Errorf("%s: resolveMime = %q, %v; want ErrInvalid", tc.name, got, err)
+			}
+			continue
 		}
+		if err != nil || got != tc.want {
+			t.Errorf("%s: resolveMime = %q, %v; want %q", tc.name, got, err, tc.want)
+		}
+	}
+}
+
+func TestSniffedContentDecides(t *testing.T) {
+	// End to end through checkAttachment: a given type never lets other
+	// content pass as media.
+	webm, _ := os.ReadFile(filepath.Join("..", "fake", "testdata", "sample.webm"))
+	mp3 := append([]byte("ID3\x03\x00\x00\x00\x00\x00\x00"), make([]byte, 64)...)
+	elf := append([]byte("\x7fELF\x02\x01\x01"), make([]byte, 64)...)
+	for _, tc := range []struct {
+		name string
+		att  model.Attachment
+		head []byte
+	}{
+		{"webm as mp4 video", model.Attachment{Kind: model.KindVideo, Mime: "video/mp4"}, webm},
+		{"mp3 as opus voice", model.Attachment{Kind: model.KindAudio, Voice: true, Mime: mimeOggOpus}, mp3},
+		{"elf as mp4 video", model.Attachment{Kind: model.KindVideo, Mime: "video/mp4"}, elf},
+	} {
+		mime, err := resolveMime(tc.att, tc.head, "x.mp4")
+		if err == nil {
+			err = checkAttachment(tc.att, mime)
+		}
+		if !errors.Is(err, model.ErrInvalid) {
+			t.Errorf("%s: accepted as %q (%v)", tc.name, mime, err)
+		}
+	}
+}
+
+func TestNormalizeMime(t *testing.T) {
+	for given, want := range map[string]string{
+		"": "", "  ": "", "IMAGE/JPEG": "image/jpeg", "audio/ogg; codecs=OPUS": mimeOggOpus,
+		"audio/ogg; codecs=vorbis": "audio/ogg", "text/plain; charset=utf-8": "text/plain",
+		"application/vnd.foo+zip": "application/vnd.foo+zip",
+	} {
+		if got, err := normalizeMime(given); err != nil || got != want {
+			t.Errorf("normalizeMime(%q) = %q, %v; want %q", given, got, err, want)
+		}
+	}
+	for _, bad := range []string{"text/\x01plain", "a/b\x7f", "noslash", "/x", "x/", "a/b; =", "\u00e9/x"} {
+		if got, err := normalizeMime(bad); !errors.Is(err, model.ErrInvalid) {
+			t.Errorf("normalizeMime(%q) = %q, %v; want ErrInvalid", bad, got, err)
+		}
+	}
+}
+
+func TestSniffContent(t *testing.T) {
+	if sniffContent(nil) != "" || sniffContent([]byte{0, 1, 2, 0xfe}) != "" {
+		t.Fatal("inconclusive content")
+	}
+	if sniffContent(append([]byte("%PDF-1.4"), make([]byte, 1024)...)) != "application/pdf" || sniffContent([]byte("hi")) != "text/plain" {
+		t.Fatal("conclusive content")
 	}
 }
 

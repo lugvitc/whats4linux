@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"image"
 	"io"
@@ -21,6 +22,21 @@ const (
 	// instead of being read into memory.
 	streamUploadThreshold = 16 << 20
 	uploadHeadBytes       = 64 << 10 // head read for sniffing and EXIF orientation
+
+	maxUploadImageSide   = 16384      // px; larger photos must be sent as documents
+	maxUploadImagePixels = 50_000_000 // 50 MP
+	maxStickerSide       = 512        // WhatsApp stickers are at most 512×512
+	maxStickerBytes      = 100 << 10  // WhatsApp's static sticker limit
+	maxAnimStickerBytes  = 500 << 10  // WhatsApp's animated sticker limit
+)
+
+// File system seams (tests swap them to simulate a file replaced between
+// the check and the open).
+var (
+	uploadLstat = os.Lstat
+	uploadOpen  = func(name string) (*os.File, error) {
+		return os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	}
 )
 
 // preparedUpload is what we know about the file before uploading.
@@ -86,19 +102,21 @@ func openUpload(path string) (*os.File, os.FileInfo, error) {
 	if resolved, err = filepath.Abs(resolved); err != nil {
 		return nil, nil, invalidf("file to send: %w", err)
 	}
-	before, err := os.Lstat(resolved)
+	before, err := uploadLstat(resolved)
 	if err != nil {
 		return nil, nil, invalidf("file to send: %w", err)
 	}
 	if err := checkUploadInfo(resolved, before); err != nil {
 		return nil, nil, err
 	}
-	f, err := os.OpenFile(resolved, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := uploadOpen(resolved)
 	if err != nil {
 		return nil, nil, invalidf("file to send: %w", err)
 	}
 	info, err := f.Stat()
-	if err == nil && !os.SameFile(before, info) {
+	if err != nil {
+		err = invalidf("file to send: %w", err)
+	} else if !os.SameFile(before, info) {
 		err = invalidf("%s changed while opening it", resolved)
 	}
 	if err == nil {
@@ -140,7 +158,11 @@ func (p *preparedUpload) load(att model.Attachment) error {
 	if strings.TrimSpace(name) == "" {
 		name = fileBase(att.Path)
 	}
-	p.Mime = chooseMime(att.Mime, head, name)
+	mime, err := resolveMime(att, head, name)
+	if err != nil {
+		return err
+	}
+	p.Mime = mime
 	if err := checkAttachment(att, p.Mime); err != nil {
 		return err
 	}
@@ -153,13 +175,16 @@ func (p *preparedUpload) load(att model.Attachment) error {
 		p.Width, p.Height = cfg.Width, cfg.Height
 		if p.Kind == model.KindSticker {
 			p.Animated = isAnimatedWebP(head)
-			return nil
+			return checkSticker(p.Width, p.Height, p.Size, p.Animated)
+		}
+		if err := checkImageSize(p.Width, p.Height); err != nil {
+			return err
 		}
 		if o := jpegOrientation(head); o >= 5 && o <= 8 { // rotated by 90°: displayed sideways
 			p.Width, p.Height = p.Height, p.Width
 		}
 		if p.data != nil {
-			p.Thumb = generateThumbnail(p.data, p.Mime)
+			p.Thumb = uploadThumbnail(p.data, p.Mime)
 		}
 	case model.KindVideo:
 		if w, h, err := probeVideoSize(p.file, p.Size); err == nil {
@@ -172,6 +197,79 @@ func (p *preparedUpload) load(att model.Attachment) error {
 		p.FileName = documentName(name, p.Mime)
 	}
 	return nil
+}
+
+// checkImageSize refuses photos WhatsApp would not show: more than 16384 px
+// a side or 50 MP (wraps model.ErrInvalid). Pure.
+func checkImageSize(w, h int) error {
+	if w > maxUploadImageSide || h > maxUploadImageSide || int64(w)*int64(h) > maxUploadImagePixels {
+		return invalidf("the image is too large to send as a photo (%d×%d; send it as a document)", w, h)
+	}
+	return nil
+}
+
+// checkSticker enforces WhatsApp's sticker limits: at most 512×512 px and
+// 100 KiB (500 KiB when animated); wraps model.ErrInvalid. Pure.
+func checkSticker(w, h int, size int64, animated bool) error {
+	if w > maxStickerSide || h > maxStickerSide {
+		return invalidf("a sticker is at most %d×%d px (this one is %d×%d)", maxStickerSide, maxStickerSide, w, h)
+	}
+	limit := int64(maxStickerBytes)
+	if animated {
+		limit = maxAnimStickerBytes
+	}
+	if size > limit {
+		return invalidf("a sticker is at most %d KiB (this one has %d bytes)", limit>>10, size)
+	}
+	return nil
+}
+
+// uploadThumbnail is the JPEG preview of a photo held in memory (at most
+// streamUploadThreshold bytes): generateThumbnail up to its 8 MiB source cap,
+// and above it the same decode (pixel cap thumbnailMaxPixels, EXIF
+// orientation, flattened on white) with a nearest-neighbour downscale; nil
+// when the image is larger or cannot be decoded. Streamed photos get none.
+func uploadThumbnail(data []byte, mime string) []byte {
+	if len(data) <= thumbnailMaxSourceBytes {
+		return generateThumbnail(data, mime)
+	}
+	if len(data) > streamUploadThreshold {
+		return nil
+	}
+	thumbnailDecodeMu.Lock()
+	defer thumbnailDecodeMu.Unlock()
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > thumbnailMaxPixels {
+		return nil
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	img = flattenOnWhite(applyOrientation(img, jpegOrientation(data)))
+	return encodeThumbnailJPEG(scaleNearest(img, thumbnailMaxDim))
+}
+
+// scaleNearest shrinks img to fit a maxDim box (nearest neighbour); smaller
+// images are returned as they are.
+func scaleNearest(img image.Image, maxDim int) image.Image {
+	bnd := img.Bounds()
+	w, h := bnd.Dx(), bnd.Dy()
+	if w <= maxDim && h <= maxDim {
+		return img
+	}
+	dw, dh := maxDim, max(h*maxDim/w, 1)
+	if h > w {
+		dw, dh = max(w*maxDim/h, 1), maxDim
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	for y := range dh {
+		sy := bnd.Min.Y + y*h/dh
+		for x := range dw {
+			dst.Set(x, y, img.At(bnd.Min.X+x*w/dw, sy))
+		}
+	}
+	return dst
 }
 
 // documentName is the sent name of a document: the last path element of
