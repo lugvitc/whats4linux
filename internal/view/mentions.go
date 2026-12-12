@@ -3,6 +3,8 @@ package view
 import (
 	"strings"
 	"unicode"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
 )
 
 // MaxMentionCandidates is the most @mention suggestions shown at once.
@@ -46,8 +48,13 @@ func (m Member) Number() string {
 	return ""
 }
 
-// Label is what the suggestion list shows: the name, else the number,
-// else "~<digits>" for an unnamed LID-only member, else the JID.
+// UnknownMember is the msgid shown for a LID-only member without any
+// known name (WhatsApp hides their number).
+const UnknownMember = "Unknown"
+
+// Label is what the suggestion list shows: the name (contact or push
+// name), else the number, else the translated "Unknown" for a LID-only
+// member (its LID digits are not a phone number), else the JID.
 func (m Member) Label() string {
 	if n := strings.TrimSpace(m.Name); n != "" {
 		return n
@@ -55,8 +62,8 @@ func (m Member) Label() string {
 	if n := m.Number(); n != "" {
 		return n
 	}
-	if u := MentionUser(m.JID); u != "" {
-		return "~" + u
+	if serverUser(m.JID, lidServer) != "" {
+		return i18n.T(UnknownMember)
 	}
 	return m.JID
 }

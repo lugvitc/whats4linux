@@ -1,16 +1,16 @@
 == sidebar
-GtkBox .vertical.sidebar
+GtkBox .sidebar.vertical
   GtkBox .horizontal.sidebar-header
     GtkLabel .sidebar-title "WhatsApp"
     GtkButton .header-button
       GtkDrawingArea
-    GtkMenuButton .popup.header-button
+    GtkMenuButton .header-button.popup
       GtkToggleButton .toggle
         GtkBox .horizontal
           GtkGizmo
             GtkDrawingArea
           GtkBuiltinIcon .down [hidden]
-      GtkPopoverMenu .menu.background.chat-menu [hidden]
+      GtkPopoverMenu .background.chat-menu.menu [hidden]
         GtkPopoverContent
           GtkScrolledWindow
             GtkViewport
@@ -24,13 +24,13 @@ GtkBox .vertical.sidebar
               GtkRange .horizontal
                 GtkGizmo
                   GtkGizmo
-            GtkScrollbar .vertical.right
+            GtkScrollbar .right.vertical
               GtkRange .vertical
                 GtkGizmo
                   GtkGizmo
-    GtkBox .horizontal.avatar.self-avatar [hidden]
+    GtkBox .avatar.horizontal.self-avatar [hidden]
       GtkDrawingArea
-  GtkBox .vertical.search-bar
+  GtkBox .search-bar.vertical
     GtkBox .horizontal.search-pill
       GtkDrawingArea .search-icon
       GtkText .search-text
@@ -40,23 +40,23 @@ GtkBox .vertical.sidebar
       GtkDrawingArea .archived-icon
       GtkLabel .archived-title "Archived"
       GtkLabel .archived-count "0"
-  GtkBox .horizontal.archived-header [hidden]
+  GtkBox .archived-header.horizontal [hidden]
     GtkButton .archived-back
       GtkDrawingArea
     GtkLabel .archived-title "Archived"
   GtkStack
     GtkScrolledWindow .chat-list-scroll
-      GtkListView .view.chat-list
+      GtkListView .chat-list.view
       GtkScrollbar .bottom.horizontal
         GtkRange .horizontal
           GtkGizmo
             GtkGizmo
-      GtkScrollbar .vertical.right
+      GtkScrollbar .right.vertical
         GtkRange .vertical
           GtkGizmo
             GtkGizmo
     GtkLabel .chat-list-empty "No chats available. Start a conversation!"
-  GtkPopoverMenu .menu.background.chat-menu [hidden]
+  GtkPopoverMenu .background.chat-menu.menu [hidden]
     GtkPopoverContent
       GtkScrolledWindow
         GtkViewport
@@ -67,26 +67,26 @@ GtkBox .vertical.sidebar
           GtkRange .horizontal
             GtkGizmo
               GtkGizmo
-        GtkScrollbar .vertical.right
+        GtkScrollbar .right.vertical
           GtkRange .vertical
             GtkGizmo
               GtkGizmo
 == header
-GtkBox .horizontal.chat-header
-  GtkBox .horizontal.avatar
+GtkBox .chat-header.horizontal
+  GtkBox .avatar.horizontal
     GtkDrawingArea
   GtkBox .vertical
     GtkLabel .chat-title "Alice"
     GtkLabel .chat-subtitle [hidden]
   GtkDrawingArea .header-icon
-  GtkDrawingArea .info.header-icon
+  GtkDrawingArea .header-icon.info
 == composer
-GtkBox .horizontal.composer
-  GtkBox .horizontal.composer-pill
+GtkBox .composer.horizontal
+  GtkBox .composer-pill.horizontal
     GtkDrawingArea .composer-icon
     GtkOverlay
       GtkScrolledWindow
-        GtkTextView .view.composer-input
+        GtkTextView .composer-input.view
           GtkPopover .background.mention-popup [hidden]
             GtkPopoverContent
               GtkListBox .mention-list
@@ -94,7 +94,7 @@ GtkBox .horizontal.composer
           GtkRange .horizontal
             GtkGizmo
               GtkGizmo
-        GtkScrollbar .vertical.right
+        GtkScrollbar .right.vertical
           GtkRange .vertical
             GtkGizmo
               GtkGizmo

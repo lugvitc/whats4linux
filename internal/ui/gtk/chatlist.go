@@ -47,11 +47,13 @@ func newChatList() *chatList {
 }
 
 // set replaces all chats. The open (selected) chat keeps Unread at 0 even
-// if a refreshed list still counts messages the user is looking at.
+// if a refreshed list still counts messages the user is looking at (as
+// apply does); its marked-unread dot stays until Select/MarkRead clears it
+// (the backend then syncs the read to the other devices).
 func (l *chatList) set(chats []model.Chat) {
 	sorted := view.SortChats(chats)
 	if seen := l.seenChat(); seen != "" {
-		sorted = view.ClearUnread(sorted, seen)
+		sorted = view.ZeroUnread(sorted, seen)
 	}
 	l.replace(sorted)
 	l.keepTransient()

@@ -69,3 +69,34 @@ func TestSidebarSelectMarkedChat(t *testing.T) {
 		t.Fatalf("row still unread: %+v", c)
 	}
 }
+
+// A chat marked unread on the phone while it is open keeps its dot until
+// it is reopened, which calls MarkRead.
+func TestSidebarReopenMarkedOpenChat(t *testing.T) {
+	testUI(t)
+	b := newSidebarBackend()
+	s, _ := newTestSidebar(t, b)
+	s.SetChats(testChats())
+	s.Select("a@s.whatsapp.net") // read: no MarkRead
+	chats := testChats()
+	chats[0].MarkedUnread = true
+	s.SetChats(chats)
+	if c, _ := s.list.chat("a@s.whatsapp.net"); !c.MarkedUnread {
+		t.Fatal("refresh dropped the dot of the open chat")
+	}
+	if b.markedCount() != 0 {
+		t.Fatal("MarkRead before reopening")
+	}
+	s.Select("a@s.whatsapp.net")
+	select {
+	case id := <-b.markedCh:
+		if id != "a@s.whatsapp.net" {
+			t.Fatalf("marked %q", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("reopen did not call MarkRead")
+	}
+	if c, _ := s.list.chat("a@s.whatsapp.net"); c.MarkedUnread {
+		t.Fatal("dot kept after reopen")
+	}
+}

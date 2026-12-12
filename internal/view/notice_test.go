@@ -67,3 +67,11 @@ func TestClearUnreadClearsMark(t *testing.T) {
 		}
 	}
 }
+
+func TestZeroUnreadKeepsMark(t *testing.T) {
+	chats := []model.Chat{{ID: "a", Unread: 3, MarkedUnread: true}}
+	out := ZeroUnread(chats, "a")
+	if out[0].Unread != 0 || !out[0].MarkedUnread || chats[0].Unread != 3 {
+		t.Fatalf("ZeroUnread: %+v (input %+v)", out, chats)
+	}
+}

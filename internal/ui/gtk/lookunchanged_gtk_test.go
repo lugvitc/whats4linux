@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +26,7 @@ func dumpTree(w gtk.Widgetter) string {
 	var walk func(w *gtk.Widget, depth int)
 	walk = func(w *gtk.Widget, depth int) {
 		fmt.Fprintf(&b, "%s%s", strings.Repeat("  ", depth), w.Type().Name())
-		if cls := w.CSSClasses(); len(cls) > 0 {
+		if cls := slices.Sorted(slices.Values(w.CSSClasses())); len(cls) > 0 { // order-independent
 			fmt.Fprintf(&b, " .%s", strings.Join(cls, "."))
 		}
 		if !w.Visible() {

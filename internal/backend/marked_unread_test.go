@@ -341,3 +341,83 @@ func TestMarkedUnreadClosedBackend(t *testing.T) {
 		t.Fatalf("MarkRead after Close: %v", err)
 	}
 }
+
+// An app-state decision settles the chat: a later pairing snapshot neither
+// resurrects a cleared mark nor undoes a set one (nor reseeds the count).
+func TestMarkActionSettlesBeforeSeed(t *testing.T) {
+	b, _ := newTestBackend(t)
+	const (
+		read   = "750@s.whatsapp.net" // read on the phone, snapshot says marked
+		marked = "751@s.whatsapp.net" // marked on the phone, snapshot says read
+		absent = "752@s.whatsapp.net" // action before the chat exists
+	)
+	seedChat(t, b, read, t0, 0)
+	seedChat(t, b, marked, t0, 0)
+	b.handleEvent(markEvt(read, true, t0.Unix(), false))
+	b.handleEvent(markEvt(marked, false, 0, false))
+	b.handleEvent(markEvt(absent, false, 0, false))
+	rc := conversation(read)
+	rc.MarkedAsUnread, rc.UnreadCount = proto.Bool(true), proto.Uint32(5)
+	mc := conversation(marked)
+	mc.UnreadCount = proto.Uint32(0)
+	ac := conversation(absent)
+	ac.MarkedAsUnread = proto.Bool(true)
+	b.handleEvent(historySync(rc, mc, ac))
+	if c := mustChat(t, b, read); c.MarkedUnread || c.Unread != 0 {
+		t.Fatalf("read chat resurrected: %+v", c)
+	}
+	if c := mustChat(t, b, marked); !c.MarkedUnread {
+		t.Fatalf("marked chat undone: %+v", c)
+	}
+	// Nothing was decided for the unknown chat: the snapshot seeds it.
+	if c := mustChat(t, b, absent); !c.MarkedUnread {
+		t.Fatalf("unknown chat not seeded: %+v", c)
+	}
+}
+
+// Receipts go out before the app-state patch; a queued read is not
+// re-applied to a chat deleted meanwhile.
+func TestMarkReadOrderAndReapplyDeleted(t *testing.T) {
+	b, fk := newPairedFake(t)
+	var mu sync.Mutex
+	var order []string
+	fk.markRead = func(context.Context, []types.MessageID, types.JID, types.JID) error {
+		mu.Lock()
+		order = append(order, "receipt")
+		mu.Unlock()
+		return nil
+	}
+	fk.sendAppState = func(context.Context, appstate.PatchInfo) error {
+		mu.Lock()
+		order = append(order, "patch")
+		mu.Unlock()
+		return nil
+	}
+	const chat = "760@s.whatsapp.net"
+	seedChat(t, b, chat, t0, 1)
+	if err := b.st().SetMarkedUnread(chat, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.MarkRead(context.Background(), chat, []string{"m-" + chat}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	got := append([]string(nil), order...)
+	mu.Unlock()
+	if len(got) != 2 || got[0] != "receipt" || got[1] != "patch" {
+		t.Fatalf("order %v", got)
+	}
+	// Offline: the read waits in the queue; the chat is then deleted.
+	if err := b.st().SetMarkedUnread(chat, true); err != nil {
+		t.Fatal(err)
+	}
+	fk.setConnected(false)
+	if err := b.MarkRead(context.Background(), chat, nil); err != nil {
+		t.Fatal(err)
+	}
+	execRaw(t, b, `DELETE FROM chats WHERE jid = '`+chat+`'`)
+	b.reapplyQueued()
+	if _, err := b.st().Chat(chat); err == nil {
+		t.Fatal("reapply recreated a deleted chat")
+	}
+}

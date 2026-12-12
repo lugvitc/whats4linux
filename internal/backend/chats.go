@@ -198,9 +198,19 @@ func (b *Backend) MarkRead(ctx context.Context, chatID string, messageIDs []stri
 	// The chat list and notifications follow the cleared count (a chat
 	// read when the window regains focus withdraws its notification).
 	b.publishChatUpdate(chatID)
+	// Receipts first (senders see blue ticks at once), then the app-state
+	// patch telling our other devices the marked chat was read.
+	err := b.sendReadReceipts(ctx, chatID, messageIDs)
 	if marked {
 		b.syncMarkRead(ctx, chatID)
 	}
+	return err
+}
+
+// sendReadReceipts sends read receipts for the given incoming messages of
+// chatID, grouped by sender (as WhatsApp requires in groups). Without a
+// paired account nothing is sent (best effort: nil).
+func (b *Backend) sendReadReceipts(ctx context.Context, chatID string, messageIDs []string) error {
 	if len(messageIDs) == 0 {
 		return nil
 	}
