@@ -33,6 +33,7 @@ func TestChatViewGTK(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	gtk.Init()
+	isolateExtensions(t) // the M2 rows: milestone message actions would add menu sections
 
 	fb, err := fake.New(fake.Options{Scenario: "default", Seed: 1, AvatarDir: t.TempDir(), StatusStep: 10 * time.Millisecond})
 	if err != nil {
