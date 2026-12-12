@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/store"
@@ -21,42 +23,16 @@ import (
 // counts and publishes chat updates, which status@broadcast has none of.
 //
 // The receipt answers in the addressing the status arrived in: the raw
-// sender JID (LID or phone number) of a status received live this session
-// is kept (statusAddr); stored senders are canonicalised to the phone
-// number, so a status known only from the store is answered with that.
-
-// statusAddr remembers the raw (non-AD) sender of the statuses received
-// live this session, by status ID; the oldest are forgotten beyond
-// statusSeenCap.
-type statusAddr struct {
-	mu    sync.Mutex
-	raw   map[string]types.JID
-	order []string
-}
-
-type statusAddrKey struct{}
-
-func newStatusAddr() *statusAddr { return &statusAddr{raw: map[string]types.JID{}} }
-
-func (a *statusAddr) put(id string, j types.JID) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if _, ok := a.raw[id]; !ok {
-		a.order = append(a.order, id)
-		if len(a.order) > statusSeenCap {
-			delete(a.raw, a.order[0])
-			a.order = a.order[1:]
-		}
-	}
-	a.raw[id] = j
-}
-
-func (a *statusAddr) get(id string) (types.JID, bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	j, ok := a.raw[id]
-	return j, ok
-}
+// sender JID (LID or phone number) of every status received live or from
+// history is persisted (store status_senders, schema v5), because stored
+// senders are canonicalised to the phone number. A status with no record
+// (stored before v5) is answered with the stored sender.
+//
+// Viewed updates are persisted too (store status_views), so the rings stay
+// grey across restarts; both tables are pruned with the 24-hour window.
+// The receipt claim stays per session: after a restart, displaying an
+// update again sends its receipt again (the server dedupes), with the type
+// of the setting in force then.
 
 // statusViewed is the per-session record of the viewed status updates and
 // of the receipts sent (or in flight). The oldest IDs are forgotten beyond
@@ -142,6 +118,9 @@ func (b *Backend) MarkStatusViewed(ctx context.Context, posterJID, statusID stri
 		return fmt.Errorf("backend: status %s is not from %s: %w", statusID, posterJID, model.ErrInvalid)
 	}
 	views := sessionValue(b.cur(), statusViewedKey{}, newStatusViewed)
+	if err := b.st().MarkStatusViewed(statusID, b.now()); err != nil {
+		b.log.Warnf("status %s: record the view: %v", statusID, err)
+	}
 	own := m.FromMe || b.ownJIDs()[m.SenderID] || b.selfJIDs()[m.SenderID]
 	if !views.view(statusID) || own {
 		return nil // already sent, or ours: never a receipt
@@ -168,17 +147,33 @@ func (b *Backend) sameAccount(a, c string) bool {
 }
 
 // statusParticipant is the receipt's participant: the raw sender the
-// status arrived with this session (when it is still the same account),
-// else the stored sender.
+// status arrived with (store status_senders), when it is still the same
+// account, else the stored sender.
 func (b *Backend) statusParticipant(m model.Message) (types.JID, error) {
 	stored, err := parseJID(m.SenderID)
 	if err != nil {
 		return types.JID{}, err
 	}
-	if raw, ok := sessionValue(b.cur(), statusAddrKey{}, newStatusAddr).get(m.ID); ok && b.canon(raw) == b.canon(stored.ToNonAD()) {
-		return raw, nil
+	raw, err := b.st().StatusSender(m.ID)
+	if err != nil {
+		b.log.Warnf("status %s: read its addressing: %v", m.ID, err)
+		return stored, nil
+	}
+	if r, err := parseJID(raw); raw != "" && err == nil && b.canon(r.ToNonAD()) == b.canon(stored.ToNonAD()) {
+		return r.ToNonAD(), nil
 	}
 	return stored, nil
+}
+
+// recordStatusSender persists the raw (non-AD) sender j of status id,
+// received at the local time now. Local I/O.
+func (b *Backend) recordStatusSender(st *store.Store, id string, j types.JID, now time.Time) {
+	if st == nil || id == "" || j.IsEmpty() || j.User == "" {
+		return
+	}
+	if err := st.SetStatusSender(id, j.ToNonAD().String(), now); err != nil {
+		b.log.Warnf("status %s: record its addressing: %v", id, err)
+	}
 }
 
 // sendStatusReceipt sends the receipt of status m with the explicit type
@@ -208,10 +203,58 @@ func (b *Backend) sendStatusReceipt(ctx context.Context, m model.Message) error 
 	return nil
 }
 
-// statusViewedOf fills each group's Viewed from the session's record.
+// statusViewedOf fills each group's Viewed (in update order) from the
+// session's record and the persisted views.
 func (b *Backend) statusViewedOf(gs []model.StatusGroup) {
 	views := sessionValue(b.cur(), statusViewedKey{}, newStatusViewed)
+	var ids []string
+	for _, g := range gs {
+		for _, m := range g.Updates {
+			ids = append(ids, m.ID)
+		}
+	}
+	stored, err := b.st().StatusViewed(ids)
+	if err != nil {
+		b.log.Warnf("status: read the viewed updates: %v", err)
+	}
 	for i := range gs {
-		gs[i].Viewed = views.viewedOf(gs[i].Updates)
+		session := views.viewedOf(gs[i].Updates)
+		var out []string
+		for _, m := range gs[i].Updates {
+			if stored[m.ID] || slices.Contains(session, m.ID) {
+				out = append(out, m.ID)
+			}
+		}
+		gs[i].Viewed = out
+	}
+}
+
+// statusPruneEvery bounds how often StatusUpdates prunes the persisted
+// status views and senders.
+const statusPruneEvery = 10 * time.Minute
+
+// statusPrune remembers the session's last prune.
+type statusPrune struct {
+	mu   sync.Mutex
+	last time.Time
+}
+
+type statusPruneKey struct{}
+
+// pruneStatusMeta drops persisted views and senders older than cutoff, at
+// most once per statusPruneEvery and session. Local I/O.
+func (b *Backend) pruneStatusMeta(cutoff, now time.Time) {
+	p := sessionValue(b.cur(), statusPruneKey{}, func() *statusPrune { return &statusPrune{} })
+	p.mu.Lock()
+	due := p.last.IsZero() || now.Sub(p.last) >= statusPruneEvery || now.Before(p.last)
+	if due {
+		p.last = now
+	}
+	p.mu.Unlock()
+	if !due {
+		return
+	}
+	if _, err := b.st().PruneStatusMeta(cutoff); err != nil {
+		b.log.Warnf("status: prune views and senders: %v", err)
 	}
 }

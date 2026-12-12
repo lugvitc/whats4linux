@@ -75,7 +75,7 @@ func userVersion(t *testing.T, db *sql.DB) int {
 	return v
 }
 
-// checkV3 asserts the approved v2, v3 and v4 additions exist on db.
+// checkV3 asserts the approved v2, v3, v4 and v5 additions exist on db.
 func checkV3(t *testing.T, db *sql.DB) {
 	t.Helper()
 	cols := columns(t, db, "messages")
@@ -118,8 +118,9 @@ func checkV3(t *testing.T, db *sql.DB) {
 	if c := columns(t, db, "chats"); c["ephemeral_timer"] != "INTEGER" || c["ephemeral_since"] != "INTEGER" {
 		t.Fatalf("chats lack the v4 columns: %v", c)
 	}
-	if v := userVersion(t, db); v != 4 || schemaVersion != 4 {
-		t.Fatalf("user_version = %d (schemaVersion %d), want 4", v, schemaVersion)
+	checkV5(t, db)
+	if v := userVersion(t, db); v != 5 || schemaVersion != 5 {
+		t.Fatalf("user_version = %d (schemaVersion %d), want 5", v, schemaVersion)
 	}
 }
 
