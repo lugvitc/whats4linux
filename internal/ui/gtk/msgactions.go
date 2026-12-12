@@ -133,7 +133,7 @@ func (m *rowMenu) attach(wrap *gtk.Overlay, bubble *gtk.Box, row gtk.Widgetter, 
 	m.row = row
 	dbl := gtk.NewGestureClick()
 	dbl.ConnectPressed(func(n int, x, y float64) {
-		if n == 2 && m.doubleClick(x, y) {
+		if n == 2 && !eventFromPopover(dbl, row) && m.doubleClick(x, y) {
 			dbl.SetState(gtk.EventSequenceClaimed)
 		}
 	})
