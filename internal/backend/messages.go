@@ -30,7 +30,8 @@ const (
 // before (nil = newest), oldest first, with sender names and the aux data
 // of the registered enrichers attached. When paging back past the local
 // history it asks the phone for the missing part (on-demand history sync,
-// bounded wait, up to 15 s) and reads again.
+// bounded wait, up to 15 s) and reads again. A channel's newest page first
+// fetches its recent posts from WhatsApp (openChannel, bounded).
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, before *model.Cursor) ([]model.Message, error) {
 	ctx, done, opErr := b.op(ctx)
@@ -41,11 +42,16 @@ func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, b
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if before == nil {
+		// A channel's posts are fetched from WhatsApp (channels_sync.go).
+		b.openChannel(ctx, chatID)
+	}
 	msgs, err := b.st().Messages(chatID, limit, before)
 	if err != nil {
 		return nil, err
 	}
-	if before != nil && before.ID != "" && len(msgs) < limit && connected(b.client()) {
+	// The phone has no channel history to send on demand.
+	if before != nil && before.ID != "" && len(msgs) < limit && connected(b.client()) && !isChannelChat(chatID) {
 		anchor := before.ID
 		if len(msgs) > 0 {
 			anchor = msgs[0].ID

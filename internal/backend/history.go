@@ -48,6 +48,9 @@ func (b *Backend) handleHistorySync(v *events.HistorySync) {
 			stored++
 		}
 	}
+	// The contacts' current status updates travel apart from the
+	// conversations.
+	stored += b.importStatusV3(data.GetStatusV3Messages())
 	if stored > 0 {
 		b.publish(model.Event{Type: model.EventChatListRefresh})
 	}

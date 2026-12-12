@@ -140,8 +140,12 @@ func (b *Backend) Chat(ctx context.Context, chatID string) (model.Chat, error) {
 	return b.resolveChat(c, map[string]string{}), nil
 }
 
-// ListChannels returns followed channels (newsletters), refreshing names
-// that are unknown locally from WhatsApp.
+// ListChannels returns followed channels (newsletters). Connected, it
+// first fetches the followed list from WhatsApp when the last fetch is
+// older than channelListTTL (channels_sync.go: nothing else lists them)
+// and starts the preview fetch in the background; a failed fetch falls
+// back to the stored channels. Channels missing from the fetched list
+// (unfollowed elsewhere) are left out. Names unknown locally are looked up.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) ListChannels(ctx context.Context) ([]model.Chat, error) {
 	ctx, done, opErr := b.op(ctx)
@@ -149,13 +153,22 @@ func (b *Backend) ListChannels(ctx context.Context) ([]model.Chat, error) {
 		return nil, opErr
 	}
 	defer done()
+	s := b.cur()
+	if connected(b.client()) && b.channelListDue(s) {
+		if err := b.syncChannelList(ctx, s); err == nil {
+			b.startBackground(func() { b.fetchChannelPreviews(s) })
+		} else if !errors.Is(err, model.ErrUnsupported) {
+			b.log.Warnf("channels: %v", err)
+		}
+	}
 	all, err := b.st().Chats()
 	if err != nil {
 		return nil, err
 	}
+	st := channelsOf(s)
 	var out []model.Chat
 	for _, c := range all {
-		if c.Kind != model.ChatNewsletter {
+		if c.Kind != model.ChatNewsletter || !st.shows(c.ID) {
 			continue
 		}
 		if wc := b.client(); c.Name == "" && wc != nil && wc.IsConnected() {
@@ -221,6 +234,12 @@ func (b *Backend) sendReadReceipts(ctx context.Context, chatID string, messageID
 	chat, err := parseJID(chatID)
 	if err != nil {
 		return err
+	}
+	if chat.Server == types.NewsletterServer {
+		// Channel posts need no receipt: reading one is local (whatsmeow
+		// would send "read-self"; view counts come only from view receipts,
+		// which are never sent).
+		return nil
 	}
 	bySender := map[string][]types.MessageID{}
 	var order []string

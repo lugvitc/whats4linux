@@ -195,7 +195,15 @@ func statusHook(b *Backend, s *session, evt any) {
 	// receipt (status_viewed.go), also after a restart.
 	b.recordStatusSender(s.store, v.Info.ID, v.Info.Sender, b.now())
 	b.pruneStatusMeta(s, b.now())
-	m, err := s.store.Message(model.StatusBroadcastJID, v.Info.ID)
+	b.announceStatus(s, v.Info.ID)
+}
+
+// announceStatus publishes EventStatusUpdate for the stored status update
+// id of session s (live or imported from history sync) when it is shown
+// (statusShown, sender not blocked per the loaded blocklist cache) and was
+// not announced this session. Local I/O only.
+func (b *Backend) announceStatus(s *session, id string) {
+	m, err := s.store.Message(model.StatusBroadcastJID, id)
 	if err != nil || !statusShown(m, b.now().Add(-statusWindow)) || b.statusSenderBlocked(blocksOf(s), m.SenderID) {
 		return
 	}
