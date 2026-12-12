@@ -437,3 +437,14 @@ button.settings-logout-button:hover {
   background-color: #323232;
   color: #ffffff;
 }
+
+/* search without matches */
+.settings-no-results {
+  padding: 24px 16px;
+  font-size: 14px;
+  color: #6a7282;
+}
+
+.dark .settings-no-results {
+  color: #99a1af;
+}

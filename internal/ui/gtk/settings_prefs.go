@@ -40,6 +40,7 @@ const (
 // settingsSave is one queued save.
 type settingsSave struct {
 	s         model.Settings
+	base      model.Settings // the saved state when the save started
 	busy      func(bool)
 	errText   func(error) string
 	announced bool // busy(true) was called
@@ -81,7 +82,7 @@ func newSettingsPrefs(h *Host) *settingsPrefs {
 		toast: h.Toast,
 		apply: h.ApplyPrefs,
 		cur:   h.Prefs,
-		post:  func(f func()) { f() },
+		post:  func(func()) {}, // no main loop: results are dropped
 		ctx:   context.Background,
 	}
 	if c := h.Context(); c != nil {
@@ -134,7 +135,6 @@ func (p *settingsPrefs) UpdateWith(f func(model.Settings) model.Settings, busy f
 		errText = settingsSaveError
 	}
 	p.apply(next)
-	p.restartNotice(prev, next)
 	if p.save == nil {
 		if !p.warned {
 			p.warned = true
@@ -155,8 +155,7 @@ func (p *settingsPrefs) UpdateWith(f func(model.Settings) model.Settings, busy f
 	p.start(job)
 }
 
-// restartNotice toasts when a setting that applies at the next start
-// changed.
+// restartNotice toasts when a saved setting applies at the next start.
 func (p *settingsPrefs) restartNotice(prev, next model.Settings) {
 	switch {
 	case prev.Language != next.Language:
@@ -169,6 +168,7 @@ func (p *settingsPrefs) restartNotice(prev, next model.Settings) {
 // start runs job's save off the main thread.
 func (p *settingsPrefs) start(job *settingsSave) {
 	p.inFlight = job
+	job.base = p.saved
 	if !job.announced {
 		job.announced = true
 		job.busy(true)
@@ -183,9 +183,12 @@ func (p *settingsPrefs) start(job *settingsSave) {
 	})
 }
 
-// finished ends job's save: success makes it the saved state; a failure
-// restores the saved state unless a newer change waits. The queued save
-// starts next.
+// finished ends job's save. Success makes it the saved state (and
+// toasts a restart notice for language or renderer). A failure undoes the
+// failed change: alone, by restoring the saved state; with a newer change
+// queued, only in the fields the failed save changed and the queued change
+// still holds at the failed value, so the queued change survives. The
+// failure toasts the failed save's own text; the queued save starts next.
 func (p *settingsPrefs) finished(job *settingsSave, err error) {
 	if p.inFlight != job {
 		return // stale (after a reset)
@@ -194,31 +197,73 @@ func (p *settingsPrefs) finished(job *settingsSave, err error) {
 	job.busy(false)
 	if err == nil {
 		p.saved = job.s
+		p.restartNotice(job.base, job.s)
 	} else {
 		log.Printf("settings: save: %v", err)
-		if p.pending == nil {
-			if !settingsEqual(p.Current(), p.saved) {
-				p.apply(p.saved)
-			}
-			p.toast(job.errText(err))
+		if next := p.pending; next != nil {
+			next.s = settingsUndo(next.s, job.base, job.s, p.saved)
 		}
+		cur := settingsUndo(p.Current(), job.base, job.s, p.saved)
+		if !settingsEqual(p.Current(), cur) {
+			p.apply(cur)
+		}
+		p.toast(job.errText(err))
 	}
 	if next := p.pending; next != nil {
 		p.pending = nil
+		if settingsEqual(next.s, p.saved) {
+			next.busy(false) // nothing left to save
+			return
+		}
 		p.start(next)
 	}
 }
 
 // external takes settings saved elsewhere (EventSettingsChanged: the tray,
-// another screen, the server's privacy settings): they become the saved
-// state and are applied unless a change of ours is being saved (its own
-// event follows).
+// another screen, the server's privacy settings, or our own save's echo):
+// they become the saved state. Idle, they are applied. While a save runs
+// or waits, they are merged field by field: a field that changed outside
+// and that our change does not touch takes the outside value — in the
+// applied settings and in the save that will run last, so the running
+// save does not overwrite it — and a field our change touches keeps ours.
 func (p *settingsPrefs) external(s model.Settings) {
+	old := p.saved
 	p.saved = s
-	if p.Busy() || settingsEqual(p.Current(), s) {
+	if !p.Busy() {
+		if !settingsEqual(p.Current(), s) {
+			p.apply(s)
+		}
 		return
 	}
-	p.apply(s)
+	ours := p.inFlight
+	if p.pending != nil {
+		ours = p.pending
+	}
+	merged := ours.s
+	cur := p.Current()
+	for _, i := range settingsDiff(old, s) {
+		if settingsFieldEqual(merged, s, i) || !settingsFieldEqual(merged, old, i) {
+			continue // already equal, or changed by us: ours wins
+		}
+		if p.inFlight != nil && settingsFieldEqual(s, p.inFlight.s, i) {
+			continue // the running save's own echo (a queued change undid it)
+		}
+		settingsSetField(&merged, s, i)
+		settingsSetField(&cur, s, i)
+	}
+	if settingsEqual(merged, ours.s) {
+		return
+	}
+	if p.pending != nil {
+		p.pending.s = merged
+	} else {
+		// Only the running save: it would write the old value back, so
+		// the merged state is saved after it.
+		p.pending = &settingsSave{s: merged, busy: func(bool) {}, errText: settingsSaveError, announced: true}
+	}
+	if !settingsEqual(p.Current(), cur) {
+		p.apply(cur)
+	}
 }
 
 // loaded takes the settings read at startup (as external, but only while
@@ -232,6 +277,43 @@ func (p *settingsPrefs) loaded(s model.Settings) {
 
 // settingsEqual compares two settings (ThemeColors by content).
 func settingsEqual(a, b model.Settings) bool { return reflect.DeepEqual(a, b) }
+
+// settingsField is field i of s.
+func settingsField(s model.Settings, i int) reflect.Value { return reflect.ValueOf(s).Field(i) }
+
+// settingsFieldEqual compares field i of a and b (maps by content).
+func settingsFieldEqual(a, b model.Settings, i int) bool {
+	return reflect.DeepEqual(settingsField(a, i).Interface(), settingsField(b, i).Interface())
+}
+
+// settingsSetField copies field i of src into dst.
+func settingsSetField(dst *model.Settings, src model.Settings, i int) {
+	reflect.ValueOf(dst).Elem().Field(i).Set(reflect.ValueOf(src).Field(i))
+}
+
+// settingsDiff lists the indexes of the fields that differ between a and
+// b (ThemeColors by content).
+func settingsDiff(a, b model.Settings) []int {
+	var out []int
+	for i := range reflect.TypeFor[model.Settings]().NumField() {
+		if !settingsFieldEqual(a, b, i) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// settingsUndo undoes a failed change in s: every field the failed save
+// changed (base → failed) that s still holds at the failed value goes
+// back to saved. Fields changed since keep their newer value. Pure.
+func settingsUndo(s, base, failed, saved model.Settings) model.Settings {
+	for _, i := range settingsDiff(base, failed) {
+		if settingsFieldEqual(s, failed, i) {
+			settingsSetField(&s, saved, i)
+		}
+	}
+	return s
+}
 
 // Save failure toasts.
 const (

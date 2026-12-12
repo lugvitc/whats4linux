@@ -64,6 +64,8 @@ type theme struct {
 	// onChange runs after the light/dark state flipped (not on the first
 	// apply): colors computed in Go (link spans) must be redone.
 	onChange func()
+	// onToggled runs after Ctrl+Shift+D chose a mode (settings saves it).
+	onToggled func(mode string)
 	// stopPortal ends following the settings portal (GTK < 4.20 only).
 	stopPortal func()
 }
@@ -145,7 +147,8 @@ func (t *theme) systemScheme() int {
 	}
 }
 
-// toggle flips light/dark and stops following the system.
+// toggle flips light/dark and stops following the system; onToggled
+// (optional, the settings page) is told the new mode.
 func (t *theme) toggle() {
 	if t.dark {
 		t.mode = "light"
@@ -153,6 +156,9 @@ func (t *theme) toggle() {
 		t.mode = "dark"
 	}
 	t.apply()
+	if t.onToggled != nil {
+		t.onToggled(t.mode)
+	}
 }
 
 func (t *theme) apply() {

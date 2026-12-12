@@ -17,6 +17,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // setTestBackend records SaveSettings calls (and emits
@@ -185,11 +186,17 @@ func TestSettingsPageNav(t *testing.T) {
 			if got := p.visibleItems(); !slices.Equal(got, []string{"account", "notifications", "shortcuts", "logout"}) {
 				failf("search o: %v", got)
 			}
+			if !p.focusFirstItem() || p.noResults.Visible() {
+				failf("down arrow into the list")
+			}
 			p.search.SetText("nothing here")
-			if len(p.visibleItems()) != 0 {
+			if len(p.visibleItems()) != 0 || !p.noResults.Visible() || p.focusFirstItem() {
 				failf("search none: %v", p.visibleItems())
 			}
 			p.search.SetText("")
+			if p.noResults.Visible() {
+				failf("no results still shown")
+			}
 			return true
 		}},
 		uiStep{"select every screen", func(u *ui) bool {
@@ -449,13 +456,16 @@ func TestSettingsDropdowns(t *testing.T) {
 			if p.prefs.Current().Language != "x-settest" {
 				failf("language %q", p.prefs.Current().Language)
 			}
-			if u.toastLabel.Text() != settingsToastLanguage {
-				failf("toast %q", u.toastLabel.Text())
+			if u.toastLabel.Text() == settingsToastLanguage {
+				failf("restart toast before the save")
 			}
 			if i18n.Current() != "en" {
 				failf("language switched live")
 			}
 			return true
+		}},
+		uiStep{"language toast after the save", func(u *ui) bool {
+			return u.toastLabel.Text() == settingsToastLanguage && !setTestPage(u).prefs.Busy()
 		}},
 		uiStep{"font scale", func(u *ui) bool {
 			p := setTestPage(u)
@@ -473,10 +483,13 @@ func TestSettingsDropdowns(t *testing.T) {
 			p := setTestPage(u)
 			dds := setTestDropdowns(p)
 			dds[2].SetSelected(2) // gl
-			if p.prefs.Current().Renderer != "gl" || u.toastLabel.Text() != settingsToastRenderer {
-				failf("renderer %q toast %q", p.prefs.Current().Renderer, u.toastLabel.Text())
+			if p.prefs.Current().Renderer != "gl" {
+				failf("renderer %q", p.prefs.Current().Renderer)
 			}
 			return true
+		}},
+		uiStep{"renderer toast after the save", func(u *ui) bool {
+			return u.toastLabel.Text() == settingsToastRenderer
 		}},
 		uiStep{"theme", func(u *ui) bool {
 			p := setTestPage(u)
@@ -677,8 +690,9 @@ func TestZoomShortcuts(t *testing.T) {
 		}},
 		uiStep{"zoom reset", func(u *ui) bool {
 			act(u, "zoom-reset")
-			if u.c.host().Prefs().FontScale != 100 || u.css.layers[fontScaleLayer] != nil {
-				failf("reset: %d", u.c.host().Prefs().FontScale)
+			// 100 %: the layer stays (empty) to keep its place below custom CSS.
+			if u.c.host().Prefs().FontScale != 100 || u.css.layers[fontScaleLayer] == nil || u.css.layerOrder[0] != fontScaleLayer {
+				failf("reset: %d %v", u.c.host().Prefs().FontScale, u.css.layerOrder)
 			}
 			return true
 		}},
@@ -773,4 +787,134 @@ func TestFontScaleLayerParses(t *testing.T) {
 	if len(errs) > 0 || len(warns) > 0 {
 		t.Fatalf("app css: errors %v warnings %v", errs, warns)
 	}
+}
+
+func TestFontScaleLayerOrder(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"installed at startup", func(u *ui) bool {
+			if u.css.layers[fontScaleLayer] == nil {
+				failf("no font-scale layer at 100%%")
+			}
+			return true
+		}},
+		uiStep{"custom css stays above", func(u *ui) bool {
+			h := u.c.host()
+			// A layer added before the font scale (T7's startup hook runs
+			// first): the font scale moves below it.
+			u.css.setLayer(fontScaleLayer, "")
+			if err := h.SetCSSLayer("custom", ".x { font-size: 30px; }"); err != nil {
+				failf("custom: %v", err)
+			}
+			applyFontScale(h, 130)
+			if !slices.Equal(u.css.layerOrder, []string{fontScaleLayer, "custom"}) {
+				failf("order %v", u.css.layerOrder)
+			}
+			applyFontScale(h, 100)
+			if err := h.SetCSSLayer("custom", ".x { font-size: 31px; }"); err != nil {
+				failf("custom: %v", err)
+			}
+			if !slices.Equal(u.css.layerOrder, []string{fontScaleLayer, "custom"}) {
+				failf("order after updates %v", u.css.layerOrder)
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestSettingsA11y(t *testing.T) {
+	setTestIsolate(t)
+	var labels []string
+	labelled := 0
+	prevL, prevB := settingsA11yLabel, settingsA11yLabelledBy
+	settingsA11yLabel = func(w gtk.Widgetter, l string) { labels = append(labels, l); prevL(w, l) }
+	settingsA11yLabelledBy = func(w, l gtk.Widgetter) { labelled++; prevB(w, l) }
+	t.Cleanup(func() { settingsA11yLabel, settingsA11yLabelledBy = prevL, prevB })
+	b := newSetTestBackend()
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"general", func(u *ui) bool {
+			if !stepOpenSettings(u) {
+				return false
+			}
+			if !slices.Contains(labels, "Back") || !slices.Contains(labels, "Search settings") {
+				failf("labels %v", labels)
+			}
+			labelled = 0
+			setTestPage(u).Select("general")
+			if labelled != 5 { // 2 switches + 3 dropdowns
+				failf("labelled-by %d", labelled)
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestThemeToggleSaves(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	runUISteps(t, b, Options{Theme: "system"}, steps(
+		stepLoaded,
+		uiStep{"open chats screen", func(u *ui) bool {
+			if !stepOpenSettings(u) {
+				return false
+			}
+			setTestPage(u).Select("chats")
+			return true
+		}},
+		uiStep{"ctrl+shift+d", func(u *ui) bool {
+			u.theme.toggle()
+			want := u.theme.mode
+			if u.c.host().Prefs().Theme != want {
+				failf("prefs theme %q, theme %q", u.c.host().Prefs().Theme, want)
+			}
+			if got := setTestDropdowns(setTestPage(u))[0].Selected(); view.ThemeModes[got] != want {
+				failf("dropdown shows %q", view.ThemeModes[got])
+			}
+			return true
+		}},
+		uiStep{"saved", func(u *ui) bool { return b.lastSave().Theme == u.theme.mode }},
+	)...)
+	// A forced --theme keeps the toggle local.
+	setTestIsolate(t)
+	b2 := newSetTestBackend()
+	runUISteps(t, b2, Options{Theme: "light"}, steps(
+		stepLoaded,
+		uiStep{"forced", func(u *ui) bool {
+			if u.theme.onToggled != nil {
+				failf("hooked with a forced theme")
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestSettingsNarrowWindow(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	runUISteps(t, b, Options{Width: 800, Height: 600}, steps(
+		stepLoaded,
+		uiStep{"open general", func(u *ui) bool {
+			if !stepOpenSettings(u) {
+				return false
+			}
+			setTestPage(u).Select("general")
+			return true
+		}},
+		uiStep{"column shrinks", func(u *ui) bool {
+			p := setTestPage(u)
+			w := p.list.Width()
+			if w == 0 || p.root.Width() == 0 || u.window.Width() == 0 {
+				return false // not allocated yet
+			}
+			// The window cannot go below the main page's minimum, but the
+			// column gives way to the screen first.
+			if w > settingsColumnWidth || w < settingsColumnMin-40 || p.root.Width() > u.window.Width() {
+				failf("column %d, page %d, window %d", w, p.root.Width(), u.window.Width())
+			}
+			return true
+		}},
+	)...)
 }
