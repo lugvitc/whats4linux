@@ -1,0 +1,126 @@
+// GTK display tests (see sidebar_gtk_test.go for why they skip -race).
+
+//go:build !race
+
+package gtkui
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// probeTab is a SidebarTab recording its calls.
+type probeTab struct {
+	root    *gtk.Label
+	events  []string
+	filters []string
+}
+
+func (p *probeTab) Root() gtk.Widgetter { return p.root }
+func (p *probeTab) Shown()              { p.events = append(p.events, "shown") }
+func (p *probeTab) Hidden()             { p.events = append(p.events, "hidden") }
+func (p *probeTab) Filter(term string)  { p.filters = append(p.filters, term) }
+
+func TestSidebarTabsStrip(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	// One tab (the built-in chats): no strip, the M2 tree.
+	s, _ := newTestSidebar(t, newSidebarBackend())
+	if s.tabStrip != nil || s.TabStripVisible() || s.tabStack != nil {
+		t.Fatal("strip with a single tab")
+	}
+	s.ShowTab("status") // ignored
+
+	isolateExtensions(t)
+	tabs := map[string]*probeTab{}
+	for i, id := range []string{"status", "communities", "channels"} {
+		id, order := id, []int{30, 10, 20}[i]
+		ph := map[string]string{"communities": "Search communities", "channels": "Search channels"}[id]
+		registerSidebarTab(SidebarTabSpec{ID: id, Label: id, Order: order, SearchPlaceholder: ph, New: func(h *Host) SidebarTab {
+			p := &probeTab{root: gtk.NewLabel(id)}
+			tabs[id] = p
+			return p
+		}})
+	}
+	s, _ = newTestSidebar(t, newSidebarBackend())
+	if !s.TabStripVisible() || s.CurrentTab() != tabChats {
+		t.Fatal("strip hidden with 4 tabs")
+	}
+	var labels []string
+	for c := s.tabStrip.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+		labels = append(labels, c.(*gtk.Button).Label())
+	}
+	if !slices.Equal(labels, []string{"Chats", "communities", "channels", "status"}) {
+		t.Fatalf("pills %v", labels)
+	}
+	if !s.tabs[0].button.HasCSSClass("active") || s.tabs[1].button.HasCSSClass("active") {
+		t.Fatal("active pill")
+	}
+	s.SetChats([]model.Chat{{ID: "a@s.whatsapp.net", Name: "Alice"}, {ID: "b@s.whatsapp.net", Name: "Bob"}})
+
+	// Switch to communities: placeholder, Shown, Filter with the term.
+	s.search.SetText("al")
+	if s.list.query != "al" {
+		t.Fatal("chats tab not filtered")
+	}
+	s.tabs[1].button.Emit("clicked")
+	if s.CurrentTab() != "communities" || s.tabStack.VisibleChildName() != "communities" {
+		t.Fatal("tab not shown")
+	}
+	if s.search.PlaceholderText() != "Search communities" || !s.searchBar.Visible() {
+		t.Fatalf("placeholder %q", s.search.PlaceholderText())
+	}
+	if p := tabs["communities"]; !slices.Equal(p.events, []string{"shown"}) || !slices.Equal(p.filters, []string{"al"}) {
+		t.Fatalf("communities %v %v", p.events, p.filters)
+	}
+	s.search.SetText("fam")
+	if p := tabs["communities"]; p.filters[len(p.filters)-1] != "fam" || s.list.query != "al" {
+		t.Fatal("search not routed to the tab")
+	}
+	// Status has no search bar.
+	s.ShowTab("status")
+	if s.searchBar.Visible() {
+		t.Fatal("search bar on a tab without a placeholder")
+	}
+	if p := tabs["communities"]; p.events[len(p.events)-1] != "hidden" {
+		t.Fatal("previous tab not hidden")
+	}
+	s.ShowTab("status") // already shown: no events
+	if len(tabs["status"].events) != 1 {
+		t.Fatal("re-show")
+	}
+	// Back to chats: the list follows the current search text.
+	s.ShowTab(tabChats)
+	if s.search.PlaceholderText() != searchPlaceholder || !s.searchBar.Visible() || s.list.query != "fam" {
+		t.Fatalf("chats tab: %q %q", s.search.PlaceholderText(), s.list.query)
+	}
+	// Reset (logout) returns to the chats tab.
+	s.ShowTab("channels")
+	s.Reset()
+	if s.CurrentTab() != tabChats {
+		t.Fatal("reset kept the tab")
+	}
+}
+
+func TestSidebarFooterAndMenu(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	registerSidebarFooter(SidebarFooterSpec{ID: "call", New: func(*Host) gtk.Widgetter { return gtk.NewLabel("call bar") }})
+	s, _ := newTestSidebar(t, newSidebarBackend())
+	last := gtk.BaseWidget(s.Root).LastChild()
+	// The chat menu popover is appended to the sidebar box after the
+	// footers; find the footer among the children.
+	found := false
+	for c := gtk.BaseWidget(s.Root).FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+		if l, ok := gtk.BaseWidget(c).Cast().(*gtk.Label); ok && l.Text() == "call bar" {
+			found = true
+		}
+	}
+	if !found || last == nil {
+		t.Fatal("footer missing")
+	}
+}

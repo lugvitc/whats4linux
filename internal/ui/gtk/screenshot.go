@@ -33,7 +33,38 @@ func (u *ui) ready() bool {
 			return false
 		}
 	}
-	return u.opts.SelectChat == "" || (u.chatView.ChatID() == u.opts.SelectChat && u.chatView.Loaded())
+	if u.opts.SelectChat != "" && (u.chatView.ChatID() != u.opts.SelectChat || !u.chatView.Loaded()) {
+		return false
+	}
+	return u.showReady()
+}
+
+// showReady runs the Options.Show screenshot action once the base state
+// is on screen and reports whether it has finished (done called).
+func (u *ui) showReady() bool {
+	if u.opts.Show == "" {
+		return true
+	}
+	if !u.showStarted {
+		u.showStarted = true
+		fn := extensions.shots[u.opts.Show]
+		if fn == nil {
+			u.showDone, u.showErr = true, fmt.Errorf("unknown screenshot action %q", u.opts.Show)
+			return true
+		}
+		once := false
+		done := func(err error) {
+			if once {
+				return
+			}
+			once = true
+			u.showDone, u.showErr = true, err
+		}
+		if !safeCall(fmt.Sprintf("screenshot action %q", u.opts.Show), func() { fn(u.c.host(), done) }) {
+			done(fmt.Errorf("screenshot action %q panicked", u.opts.Show))
+		}
+	}
+	return u.showDone
 }
 
 // startScreenshot waits for readiness, then 3 frame-clock ticks, then 250 ms,
@@ -49,6 +80,10 @@ func (u *ui) startScreenshot() {
 				return false
 			}
 			return true
+		}
+		if u.showErr != nil {
+			u.finishScreenshot(fmt.Errorf("--show %s: %w", u.opts.Show, u.showErr))
+			return false
 		}
 		ticks++
 		if ticks < screenshotTicks {
@@ -71,12 +106,13 @@ func (u *ui) finishScreenshot(err error) {
 	u.app.Quit()
 }
 
-// capture renders the window content to a Width×Height PNG.
+// capture renders the window content (pages, full pages; the toast is
+// hidden) to a Width×Height PNG.
 //
 // gotk4 (v0.3.1 and v0.4.x alike) wraps GskRenderNode (a non-GObject
 // fundamental type) as a GObject, so Snapshot.ToNode()/Renderer.RenderTexture
 // cannot be used from Go;
 // the WidgetPaintable → snapshot → RenderTexture → SaveToPNG pipeline runs in C.
 func (u *ui) capture(path string) error {
-	return saveWidgetPNG(u.pages, u.opts.Width, u.opts.Height, path)
+	return saveWidgetPNG(u.surface, u.opts.Width, u.opts.Height, path)
 }

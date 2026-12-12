@@ -1,7 +1,6 @@
 package gtkui
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -10,6 +9,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
@@ -27,6 +27,8 @@ const (
 	// historyStale hides the history-sync row when no progress arrived for
 	// this long (a sync may stop short of 100%).
 	historyStale = 60 * time.Second
+	// highlightTime is how long JumpToMessage highlights the row.
+	highlightTime = 1500 * time.Millisecond
 )
 
 // ChatView shows the open conversation: header, message history and
@@ -40,7 +42,9 @@ type ChatView struct {
 	avatar   *Avatar
 	name     *gtk.Label
 	subtitle *gtk.Label
-	phone    *gtk.DrawingArea
+	header   []headerEntry // built-in icons and registered actions, in order
+	banners  []ChatBanner
+	area     gtk.Widgetter // timeline overlay (Host.ChatArea)
 
 	history      *gtk.Revealer // history-sync progress row
 	historyLabel *gtk.Label
@@ -68,6 +72,9 @@ type ChatView struct {
 	settled bool // initial jump to bottom finished; paging allowed
 	pinning int  // frames left in the current pin-to-bottom
 	tickID  uint
+
+	highlight     string // row key highlighted by JumpToMessage
+	highlightStop func()
 }
 
 // NewChatView creates the conversation pane.
@@ -81,10 +88,18 @@ func NewChatView(c *Context) *ChatView {
 	}
 	v.ctl = newChatController(c, v)
 	v.focused = v.windowFocused
+	if h := c.host(); h != nil && h.chat == nil {
+		h.chat = v
+	}
 
 	root := gtk.NewBox(gtk.OrientationVertical, 0)
 	root.AddCSSClass("chat-view")
 	root.Append(v.buildHeader())
+	for _, spec := range extensions.banners {
+		b := spec.New(c.host())
+		v.banners = append(v.banners, b)
+		root.Append(b.Root())
+	}
 	root.Append(v.buildHistorySync())
 	root.Append(v.buildHistory())
 	root.ConnectMap(v.watchFocus)
@@ -94,6 +109,12 @@ func NewChatView(c *Context) *ChatView {
 
 	v.input = newComposer(c)
 	v.input.onSend = v.ctl.send
+	v.ctl.sendOpts = func(id string) model.SendOptions { return mergeSendOptions(id, v.input.acc.sources) }
+	v.ctl.markSent = func(id string) {
+		for _, s := range v.input.acc.sources {
+			s.Sent(id)
+		}
+	}
 	root.Append(v.input.root)
 
 	v.Root = root
@@ -101,7 +122,9 @@ func NewChatView(c *Context) *ChatView {
 }
 
 // buildHeader copies ChatHeader.tsx: avatar, name, subtitle, call and info
-// icons (decorative in this phase).
+// icons. The icons stay decorative until a HeaderAction with their ID is
+// registered; registered actions add buttons; a registered title
+// activation makes the avatar and title clickable (ChatInfo).
 func (v *ChatView) buildHeader() gtk.Widgetter {
 	v.avatar = NewAvatar(v.c, "", "", 40)
 
@@ -122,17 +145,56 @@ func (v *ChatView) buildHeader() gtk.Widgetter {
 	text.Append(v.name)
 	text.Append(v.subtitle)
 
-	v.phone = newIcon(iconChatPhone, 22, "header-icon")
-	info := newIcon(iconChatInfo, 20, "header-icon")
-	info.AddCSSClass("info")
-
 	h := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	h.AddCSSClass("chat-header")
 	h.Append(v.avatar.Root)
 	h.Append(text)
-	h.Append(v.phone)
-	h.Append(info)
+	if f := extensions.titleActivate; f != nil {
+		for _, w := range []gtk.Widgetter{v.avatar.Root, text} {
+			click := gtk.NewGestureClick()
+			click.ConnectReleased(func(int, float64, float64) {
+				if chat, ok := v.c.host().OpenChat(); ok {
+					safeCall("header title activation", func() { f(v.c.host(), chat) })
+				}
+			})
+			gtk.BaseWidget(w).AddController(click)
+			gtk.BaseWidget(w).AddCSSClass("header-title-activatable")
+		}
+	}
+	v.header = headerEntries(extensions.headerActions)
+	for i := range v.header {
+		e := &v.header[i]
+		switch {
+		case e.builtin && e.id == headerCall:
+			e.widget = newIcon(iconChatPhone, 22, "header-icon")
+		case e.builtin:
+			info := newIcon(iconChatInfo, 20, "header-icon")
+			info.AddCSSClass("info")
+			e.widget = info
+		default:
+			e.widget = newHeaderActionButton(v.c.host(), e.action, func() model.Chat {
+				chat, _ := v.c.host().OpenChat()
+				return chat
+			})
+		}
+		h.Append(e.widget)
+	}
 	return h
+}
+
+// updateHeader shows the header entries that apply to chat: the built-in
+// phone icon only for direct chats (M2), registered actions per Visible.
+func (v *ChatView) updateHeader(chat model.Chat) {
+	for _, e := range v.header {
+		vis := true
+		switch {
+		case e.builtin && e.id == headerCall:
+			vis = chat.Kind != model.ChatGroup
+		case !e.builtin && e.action.Visible != nil:
+			vis = e.action.Visible(chat)
+		}
+		gtk.BaseWidget(e.widget).SetVisible(vis)
+	}
 }
 
 // buildHistorySync is the slim "Syncing chat history" row under the header,
@@ -159,7 +221,7 @@ func historySyncText(progress int) string {
 	if progress <= 0 || progress >= 100 {
 		return ""
 	}
-	return fmt.Sprintf("Syncing chat history… %d%%", progress)
+	return i18n.Tf("Syncing chat history… %d%%", progress)
 }
 
 // SetHistoryProgress shows EventHistorySync progress (0..100); the row
@@ -223,6 +285,7 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	ov.SetChild(tile)
 	ov.AddOverlay(v.scroll)
 	ov.AddOverlay(v.spinner)
+	v.area = ov
 	return ov
 }
 
@@ -241,6 +304,8 @@ func (v *ChatView) setupItem(obj *coreglib.Object) {
 	li.SetSelectable(false)
 	w := newTimelineRow(v.c)
 	w.names = v.ctl.nameOf
+	w.chat = func() model.Chat { return v.ctl.chat }
+	w.highlighted = func(key string) bool { return key == v.highlight }
 	li.SetChild(w.root)
 	v.items[obj.Native()] = w
 }
@@ -289,7 +354,7 @@ func (v *ChatView) Open(chat model.Chat) {
 	// participant list the backend cannot supply yet (rulings R8/R9), so the
 	// line only shows who is typing (WhatsApp Web behaviour; React gap,
 	// ruling R7) and otherwise the name centers vertically.
-	v.phone.SetVisible(!v.isGroup)
+	v.updateHeader(chat)
 	v.avatar.Update(chat.ID, chat.Name)
 
 	v.input.setChat(chat)
@@ -297,9 +362,25 @@ func (v *ChatView) Open(chat model.Chat) {
 		v.input.clear()
 		v.input.restore(v.drafts[chat.ID])
 		delete(v.drafts, chat.ID)
+		v.clearHighlight()
 		v.ctl.open(chat)
 	}
+	for _, b := range v.banners {
+		b.SetChat(chat)
+	}
 	v.input.focus()
+}
+
+// Rename shows a newer value of the open chat in the header (a name that
+// arrived for a transient chat, EventGroupUpdate). Other chats are
+// ignored.
+func (v *ChatView) Rename(chat model.Chat) {
+	if chat.ID == "" || chat.ID != v.ctl.chatID() {
+		return
+	}
+	v.ctl.chat.Name = chat.Name
+	v.name.SetText(chat.Name)
+	v.avatar.Update(chat.ID, chat.Name)
 }
 
 // Close shows no chat (logout): the controller forgets the chat and the
@@ -313,11 +394,15 @@ func (v *ChatView) Close() {
 	}
 	v.pinning, v.settled = 0, false
 	v.SetHistoryProgress(0)
+	v.clearHighlight()
 	v.name.SetText("")
 	v.avatar.Update("", "")
 	v.input.setChat(model.Chat{})
 	v.input.clear()
 	v.drafts = map[string]string{}
+	for _, b := range v.banners {
+		b.SetChat(model.Chat{})
+	}
 }
 
 // setSubtitle shows text under the chat name; "" hides the line.
@@ -401,6 +486,64 @@ func (v *ChatView) setTyping(text string) {
 }
 
 func (v *ChatView) namesChanged() { v.restyle() }
+
+// rebind re-renders the row of key if it is on screen.
+func (v *ChatView) rebind(key string) {
+	if w := v.bound[key]; w != nil {
+		if r, ok := v.byKey[key]; ok {
+			w.bind(r, v.isGroup)
+		}
+	}
+}
+
+// reveal scrolls to the row of key and highlights it for highlightTime
+// (JumpToMessage). A running pin-to-bottom stops.
+func (v *ChatView) reveal(key string) {
+	pos := -1
+	for i, r := range v.rows {
+		if r.Key == key {
+			pos = i
+			break
+		}
+	}
+	if pos < 0 {
+		return
+	}
+	if v.tickID != 0 {
+		v.list.RemoveTickCallback(v.tickID)
+		v.tickID = 0
+	}
+	v.pinning = 0
+	if v.ctl.loaded {
+		v.settled = true
+	}
+	v.list.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
+	v.clearHighlight()
+	v.highlight = key
+	v.rebind(key)
+	v.highlightStop = v.ctl.schedule(highlightTime, func() {
+		v.highlightStop = nil
+		v.clearHighlight()
+	})
+}
+
+// clearHighlight removes the JumpToMessage highlight.
+func (v *ChatView) clearHighlight() {
+	if v.highlightStop != nil {
+		v.highlightStop()
+		v.highlightStop = nil
+	}
+	if key := v.highlight; key != "" {
+		v.highlight = ""
+		v.rebind(key)
+	}
+}
+
+// Highlighted is the row key JumpToMessage highlights ("" = none).
+func (v *ChatView) Highlighted() string { return v.highlight }
+
+// jumpTo is Host.JumpToMessage for the open chat.
+func (v *ChatView) jumpTo(id string, done func(bool)) { v.ctl.jump(id, done) }
 
 // --- read receipts ---
 

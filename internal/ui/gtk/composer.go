@@ -11,6 +11,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
@@ -60,6 +61,9 @@ type composer struct {
 
 	// onSend receives the text; returning true clears the input.
 	onSend func(text string) bool
+
+	acc    composerAccessories // registered accessories (composerslots.go)
+	attach *gtk.MenuButton     // attach menu (registered attach items)
 }
 
 func newComposer(c *Context) *composer {
@@ -91,7 +95,7 @@ func newComposer(c *Context) *composer {
 		k.scroll.SetMaxContentHeight(composerMaxLines*lh + 2*composerPad)
 	})
 
-	k.placeholder = gtk.NewLabel("Message")
+	k.placeholder = gtk.NewLabel(i18n.T("Message"))
 	k.placeholder.AddCSSClass("composer-placeholder")
 	k.placeholder.SetHAlign(gtk.AlignStart)
 	k.placeholder.SetVAlign(gtk.AlignStart)
@@ -109,22 +113,40 @@ func newComposer(c *Context) *composer {
 	pill.AddCSSClass("composer-pill")
 	pill.SetHExpand(true)
 	pill.SetVAlign(gtk.AlignEnd)
-	// Decorative for now (emoji picker and attachments are out of scope).
-	pill.Append(newIcon(iconChatEmoji, 24, "composer-icon"))
+	// The emoji and attach icons are decorative until accessories with
+	// their IDs replace them (attach items turn the attach icon into a
+	// menu button).
+	k.buildSlot(pill, extensions, ComposerLeft, accessoryEmoji, newIcon(iconChatEmoji, 24, "composer-icon"))
 	pill.Append(field)
-	pill.Append(newIcon(iconChatAttach, 24, "composer-icon"))
+	var attach gtk.Widgetter = k.newAttachButton(extensions.attachItems)
+	if attach == nil {
+		attach = newIcon(iconChatAttach, 24, "composer-icon")
+	}
+	k.buildSlot(pill, extensions, ComposerAttach, accessoryAttach, attach)
 
 	k.send = gtk.NewButton()
 	k.send.AddCSSClass("send-button")
 	k.send.SetChild(newIcon(iconChatSend, 24, ""))
 	k.send.SetVAlign(gtk.AlignEnd)
-	k.send.SetTooltipText("Send")
+	k.send.SetTooltipText(i18n.T("Send"))
 	k.send.ConnectClicked(k.submit)
 
-	k.root = gtk.NewBox(gtk.OrientationHorizontal, 8)
+	row := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	row.Append(pill)
+	row.Append(k.send)
+	if above := extensions.composerFor(ComposerAbove); len(above) > 0 {
+		// Reply bar / attachment preview above the input row.
+		bar := gtk.NewBox(gtk.OrientationVertical, 0)
+		bar.AddCSSClass("composer-above")
+		k.buildSlot(bar, extensions, ComposerAbove, "", nil)
+		row.AddCSSClass("composer-row")
+		k.root = gtk.NewBox(gtk.OrientationVertical, 0)
+		k.root.Append(bar)
+		k.root.Append(row)
+	} else {
+		k.root = row
+	}
 	k.root.AddCSSClass("composer")
-	k.root.Append(pill)
-	k.root.Append(k.send)
 
 	k.popup = newMentionPopup(c, k.view)
 	k.popup.onPick = k.insertMention
@@ -167,7 +189,7 @@ func (k *composer) key(keyval uint, state gdk.ModifierType) bool {
 			return true
 		}
 	}
-	if !isEnterKey(keyval) || !sendsOnEnter(state, k.preedit) {
+	if !isEnterKey(keyval) || !enterSends(state, k.preedit, k.enterIsSend()) {
 		return false
 	}
 	k.submit()
@@ -212,9 +234,29 @@ func isEnterKey(keyval uint) bool {
 }
 
 // sendsOnEnter: Enter sends, Shift+Enter inserts a newline, and Enter that
-// commits an input-method composition is left to the input method.
+// commits an input-method composition is left to the input method (the
+// default EnterIsSend preference; see enterSends).
 func sendsOnEnter(state gdk.ModifierType, preedit bool) bool {
-	return state&gdk.ShiftMask == 0 && !preedit
+	return enterSends(state, preedit, true)
+}
+
+// enterIsSend is the EnterIsSend preference (default true).
+func (k *composer) enterIsSend() bool {
+	if k.c == nil {
+		return true
+	}
+	return k.c.prefsState().get().EnterIsSend
+}
+
+// sendEnabled reports whether Send is enabled for text: non-blank text,
+// or a registered send enabler (an attachment preview).
+func (k *composer) sendEnabled(text string) bool {
+	if strings.TrimSpace(text) != "" {
+		return true
+	}
+	enabled := false
+	safeCall("send enabler", func() { enabled = extensions.sendEnabled(k.chat.ID) })
+	return enabled
 }
 
 func (k *composer) text() string {
@@ -237,7 +279,7 @@ func (k *composer) setText(text string) {
 func (k *composer) sync() {
 	t := k.text()
 	k.placeholder.SetVisible(t == "")
-	k.send.SetSensitive(strings.TrimSpace(t) != "")
+	k.send.SetSensitive(k.sendEnabled(t))
 }
 
 // edited runs after every buffer change: user edits drive typing presence.
@@ -256,7 +298,7 @@ func (k *composer) edited() {
 
 func (k *composer) submit() {
 	t := k.text()
-	if strings.TrimSpace(t) == "" || k.onSend == nil {
+	if !k.sendEnabled(t) || k.onSend == nil {
 		return
 	}
 	if k.onSend(t) {
@@ -289,6 +331,8 @@ func (k *composer) setChat(chat model.Chat) {
 	k.chat = chat
 	k.members.reset(chat.ID)
 	k.dismissed = -1
+	k.acc.setChat(chat)
+	k.sync()
 }
 
 // presenceChat is the chat that gets typing presence ("" = none).

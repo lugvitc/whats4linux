@@ -25,6 +25,9 @@ type Context struct {
 	Toast   func(text string)
 
 	active latest // SetActiveChat calls
+
+	h     *Host       // the extension facade (host)
+	prefs *prefsState // last applied settings (prefsState)
 }
 
 // activeChatSetter is the optional backend hook for the open chat (unread

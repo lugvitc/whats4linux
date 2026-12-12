@@ -7,6 +7,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
@@ -50,6 +51,18 @@ type timelineRow struct {
 	spans       []view.AttrSpan
 	menuLinks   string        // links in the text's context menu, "\x00"-joined
 	names       view.NameFunc // mention names; nil shows mentions as sent
+
+	// Extensions (nil when none is registered: the M2 row).
+	parts       *rowParts             // bubble parts by slot
+	menu        *rowMenu              // message-menu triggers
+	chat        func() model.Chat     // the open chat (BubbleBinding.Chat)
+	highlighted func(key string) bool // JumpToMessage highlight
+	msg         *model.Message        // bound message (nil: separator)
+	bubbleWrap  *gtk.Overlay          // bubble + menu chevron (message actions)
+	bubbleSide  *gtk.Box              // bubble column + side slot
+	system      *gtk.Box              // system/notice pill (registerSystemRow)
+	systemShown *model.Message        // message the system pill renders
+	first       bool                  // bound message starts a sender run
 }
 
 func newTimelineRow(c *Context) *timelineRow {
@@ -83,7 +96,7 @@ func newTimelineRow(c *Context) *timelineRow {
 	linkLabel(w.text, func() []view.AttrSpan { return w.spans })
 	linkKeys(w.text, func() []view.AttrSpan { return w.spans })
 
-	w.edited = gtk.NewLabel("Edited")
+	w.edited = gtk.NewLabel(i18n.T("Edited"))
 	w.edited.AddCSSClass("bubble-meta")
 	w.time = gtk.NewLabel("")
 	w.time.AddCSSClass("bubble-meta")
@@ -111,15 +124,19 @@ func newTimelineRow(c *Context) *timelineRow {
 	w.bubble = gtk.NewBox(gtk.OrientationVertical, 0)
 	w.bubble.AddCSSClass("bubble")
 	w.bubble.SetHExpand(false)
-	fwdLabel := gtk.NewLabel("Forwarded")
+	fwdLabel := gtk.NewLabel(i18n.T("Forwarded"))
 	w.forwarded = gtk.NewBox(gtk.OrientationHorizontal, 4)
 	w.forwarded.AddCSSClass("bubble-forwarded")
 	w.forwarded.Append(newIcon(iconChatForwarded, 16, ""))
 	w.forwarded.Append(fwdLabel)
 
+	w.parts = newRowParts(c.host(), extensions)
 	w.bubble.Append(w.sender)
 	w.bubble.Append(w.forwarded)
+	appendIf(w.bubble, w.parts.box(SlotQuote))
+	appendIf(w.bubble, w.parts.box(SlotContent))
 	w.bubble.Append(body)
+	appendIf(w.bubble, w.parts.box(SlotBelowText))
 
 	w.avatarSlot = gtk.NewBox(gtk.OrientationVertical, 0)
 	w.avatarSlot.SetSizeRequest(senderAvatarSize, senderAvatarSize)
@@ -128,19 +145,105 @@ func newTimelineRow(c *Context) *timelineRow {
 
 	w.content = gtk.NewBox(gtk.OrientationHorizontal, 0)
 	w.content.Append(w.avatarSlot)
-	w.content.Append(w.bubble)
+	w.content.Append(w.buildBubbleColumn())
 
 	w.row = newRowContainer(2 * bubbleMargin)
 	w.row.AddCSSClass("message-row")
 	w.row.Append(w.content)
 	w.root.Append(w.row)
+	w.menu = newRowMenu(c.host(), extensions, w.actionCtx)
+	if w.menu != nil {
+		w.menu.attach(w.bubbleWrap, w.bubble, w.row, w.text)
+	}
 	return w
+}
+
+// appendIf appends child to box unless it is nil.
+func appendIf(box *gtk.Box, child *gtk.Box) {
+	if child != nil {
+		box.Append(child)
+	}
+}
+
+// buildBubbleColumn returns what sits right of the avatar column: the
+// bubble itself (M2), or, with extensions, the bubble wrapped for the
+// menu chevron, the overhang slot under it and the side slot beside it.
+func (w *timelineRow) buildBubbleColumn() gtk.Widgetter {
+	over, side := w.parts.box(SlotOverhang), w.parts.box(SlotSide)
+	hasMenu := len(extensions.msgActions) > 0
+	if over == nil && side == nil && !hasMenu {
+		return w.bubble
+	}
+	var top gtk.Widgetter = w.bubble
+	if hasMenu {
+		w.bubbleWrap = gtk.NewOverlay()
+		w.bubbleWrap.SetChild(w.bubble)
+		top = w.bubbleWrap
+	}
+	col := gtk.NewBox(gtk.OrientationVertical, 0)
+	col.AddCSSClass("bubble-column")
+	col.Append(top)
+	appendIf(col, over)
+	if side == nil {
+		return col
+	}
+	side.SetVAlign(gtk.AlignCenter)
+	w.bubbleSide = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	w.bubbleSide.Append(col)
+	w.bubbleSide.Append(side)
+	return w.bubbleSide
+}
+
+// placeSide puts the side slot left of outgoing bubbles and right of
+// incoming ones (MessageItem.tsx hover actions face the chat).
+func (w *timelineRow) placeSide(fromMe bool) {
+	side := w.parts.box(SlotSide)
+	if side == nil || w.bubbleSide == nil {
+		return
+	}
+	col := gtk.BaseWidget(side).PrevSibling()
+	if fromMe {
+		if col != nil { // side is last: move it first
+			w.bubbleSide.ReorderChildAfter(side, nil)
+		}
+	} else if col == nil { // side is first: move it last
+		w.bubbleSide.ReorderChildAfter(side, w.bubbleSide.LastChild())
+	}
+}
+
+// actionCtx is the message-action context of the bound message.
+func (w *timelineRow) actionCtx() (MessageActionCtx, bool) {
+	if w.msg == nil {
+		return MessageActionCtx{}, false
+	}
+	return MessageActionCtx{Host: w.c.host(), Chat: w.boundChat(), Msg: *w.msg}, true
+}
+
+func (w *timelineRow) boundChat() model.Chat {
+	if w.chat == nil {
+		return model.Chat{}
+	}
+	return w.chat()
 }
 
 // bind shows r. isGroup selects the group layout (sender names, avatars).
 func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	w.key = r.Key
+	if w.highlighted != nil {
+		setClass(&w.row.Widget, "highlight", w.highlighted(r.Key))
+	}
+	if f, ok := extensions.systemRowFor(r.Msg); ok && r.Kind != view.RowSeparator {
+		w.bindSystem(r.Msg, f)
+		return
+	}
+	if w.system != nil {
+		w.system.SetVisible(false)
+		w.systemShown = nil
+	}
 	if r.Kind == view.RowSeparator || r.Msg == nil {
+		w.msg = nil
+		w.menu.close()
+		w.parts.unbindAll(w.bubble)
 		w.row.SetVisible(false)
 		w.sep.SetVisible(true)
 		w.sepLabel.SetText(r.Label)
@@ -149,6 +252,8 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	w.sep.SetVisible(false)
 	w.row.SetVisible(true)
 	m := r.Msg
+	w.msg, w.first = m, r.FirstInGroup
+	w.placeSide(m.FromMe)
 
 	setClass(&w.row.Widget, "first-in-group", r.FirstInGroup)
 	setClass(&w.bubble.Widget, "out", m.FromMe)
@@ -188,9 +293,29 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 
 	w.forwarded.SetVisible(m.Forwarded && !m.Deleted)
 
+	content := w.parts.bind(w.bubble, BubbleBinding{Host: w.c.host(), Chat: w.boundChat(), Msg: *m, First: r.FirstInGroup, Dark: w.dark()})
 	text, spans, phLen := view.BubbleRichWithNames(*m, w.names)
+	showText := true
+	if content != nil {
+		// The part renders the kind: the text is the caption (or hidden).
+		switch content.Caption {
+		case CaptionHidden:
+			showText = false
+		default:
+			text, spans = view.CaptionRichWithNames(*m, w.names)
+			phLen = 0
+			showText = text != ""
+		}
+	}
+	if !showText {
+		text, spans, phLen = "", nil, 0 // the body layout measures the label's text
+	}
+	w.text.SetVisible(showText)
 	w.spans = spans
-	if key := strings.Join(uniqueLinks(spans), "\x00"); key != w.menuLinks {
+	if w.menu != nil {
+		w.menu.close()
+		w.menu.bound(w.text, spans)
+	} else if key := strings.Join(uniqueLinks(spans), "\x00"); key != w.menuLinks {
 		w.menuLinks = key
 		setLinkMenu(w.text, spans)
 	}
@@ -212,7 +337,7 @@ func (w *timelineRow) setStatus(st model.MessageStatus) {
 	setClass(&w.ticks.Widget, "read", st == model.StatusRead || st == model.StatusPlayed)
 	setClass(&w.ticks.Widget, "failed", st == model.StatusFailed)
 	if st == model.StatusFailed {
-		w.ticks.SetTooltipText("Not sent")
+		w.ticks.SetTooltipText(i18n.T("Not sent"))
 	} else {
 		w.ticks.SetTooltipText("")
 	}
@@ -242,7 +367,7 @@ func (w *timelineRow) showSenderAvatar(first bool, id string) {
 // senderName is the group sender line text.
 func senderName(name string) string {
 	if name == "" {
-		return "~ Unknown"
+		return i18n.T("~ Unknown")
 	}
 	return name
 }
@@ -253,4 +378,38 @@ func senderAttrs(id string) *pango.AttrList {
 	list := pango.NewAttrList()
 	list.Insert(pango.NewAttrForeground(rgb16(view.SenderColor(id))))
 	return list
+}
+
+// bindSystem shows m as a centred notice pill rendered by f (system rows,
+// e.g. "X pinned a message"); the pill content is rebuilt only when the
+// message changed.
+func (w *timelineRow) bindSystem(m *model.Message, f SystemRowFactory) {
+	w.msg = nil
+	w.menu.close()
+	w.parts.unbindAll(w.bubble)
+	w.row.SetVisible(false)
+	w.sep.SetVisible(false)
+	if w.system == nil {
+		w.system = gtk.NewBox(gtk.OrientationVertical, 0)
+		w.system.AddCSSClass("date-separator")
+		w.system.AddCSSClass("system-row")
+		w.root.Append(w.system)
+	}
+	w.system.SetVisible(true)
+	if w.systemShown != nil && timelineMsgEqual(*w.systemShown, *m) {
+		return
+	}
+	if old := w.system.FirstChild(); old != nil {
+		w.system.Remove(old)
+	}
+	var child gtk.Widgetter
+	safeCall("system row", func() { child = f(w.c.host(), *m) })
+	if child != nil {
+		cw := gtk.BaseWidget(child)
+		cw.SetHAlign(gtk.AlignCenter)
+		cw.AddCSSClass("system-pill")
+		w.system.Append(child)
+	}
+	mm := *m
+	w.systemShown = &mm
 }

@@ -1,0 +1,160 @@
+package gtkui
+
+import (
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// Composer accessories (React ChatInput.tsx: emoji picker button before
+// the text, attachment button after it, reply bar and attachment preview
+// above the input row).
+
+// ComposerSlot is where an accessory sits.
+type ComposerSlot int
+
+const (
+	ComposerLeft   ComposerSlot = iota // in the pill before the text ("emoji" replaces the decorative icon)
+	ComposerAttach                     // in the pill after the text ("attach" replaces the decorative icon)
+	ComposerAbove                      // bar above the input row (reply bar, attachment preview)
+)
+
+// ComposerAccessory is one accessory instance (one per composer).
+type ComposerAccessory interface {
+	Root() gtk.Widgetter
+	SetChat(chat model.Chat) // chat switched (reset per-chat state); ID "" = closed
+}
+
+// SendOptionSource is optionally implemented by a ComposerAccessory that
+// contributes send options (the reply bar's QuotedID).
+type SendOptionSource interface {
+	SendOptions(chatID string) model.SendOptions
+	Sent(chatID string)
+}
+
+// ComposerAccessorySpec registers an accessory (registerComposerAccessory).
+type ComposerAccessorySpec struct {
+	ID    string
+	Slot  ComposerSlot
+	Order int
+	New   func(h *Host) ComposerAccessory
+}
+
+// SendInterceptor may take over a send (attachments with a caption): it
+// reports whether it handled chatID's send of text.
+type SendInterceptor func(chatID string, text string) (handled bool)
+
+// AttachMenuItem is an entry of the composer's attach menu
+// (registerAttachMenuItem). Icon is an SVG path in a 24×24 viewBox
+// ("" = none).
+type AttachMenuItem struct {
+	ID, Label, Icon string
+	Order           int
+	Activate        func(h *Host, chatID string)
+}
+
+// Built-in decorative composer icons.
+const (
+	accessoryEmoji  = "emoji"
+	accessoryAttach = "attach"
+)
+
+// mergeSendOptions merges the sources' options in order: the first
+// non-empty QuotedID wins.
+func mergeSendOptions(chatID string, srcs []SendOptionSource) model.SendOptions {
+	var out model.SendOptions
+	for _, s := range srcs {
+		o := s.SendOptions(chatID)
+		if out.QuotedID == "" && o.QuotedID != "" {
+			out.QuotedID = o.QuotedID
+		}
+	}
+	return out
+}
+
+// composerAccessories is the accessories of one composer.
+type composerAccessories struct {
+	all     []ComposerAccessory
+	sources []SendOptionSource
+}
+
+func (a *composerAccessories) add(acc ComposerAccessory) {
+	a.all = append(a.all, acc)
+	if s, ok := acc.(SendOptionSource); ok {
+		a.sources = append(a.sources, s)
+	}
+}
+
+func (a *composerAccessories) setChat(chat model.Chat) {
+	for _, acc := range a.all {
+		acc.SetChat(chat)
+	}
+}
+
+// buildSlot fills box with slot's accessories; the decorative built-in
+// (def, may be nil) stays unless an accessory with id builtinID replaces
+// it. The built-in comes first.
+func (k *composer) buildSlot(box *gtk.Box, reg *extensionRegistry, slot ComposerSlot, builtinID string, def gtk.Widgetter) {
+	specs := reg.composerFor(slot)
+	replaced := false
+	for _, s := range specs {
+		if s.ID == builtinID {
+			replaced = true
+		}
+	}
+	if def != nil && !replaced {
+		box.Append(def)
+	}
+	for _, s := range specs {
+		acc := s.New(k.c.host())
+		k.acc.add(acc)
+		box.Append(acc.Root())
+	}
+}
+
+// newAttachButton is the attach icon as a menu button listing the
+// registered attach items (none registered: nil, the icon stays
+// decorative).
+func (k *composer) newAttachButton(items []AttachMenuItem) gtk.Widgetter {
+	if len(items) == 0 {
+		return nil
+	}
+	mb := gtk.NewMenuButton()
+	mb.AddCSSClass("composer-attach")
+	mb.SetAlwaysShowArrow(false)
+	mb.SetVAlign(gtk.AlignCenter)
+	mb.SetTooltipText(i18n.T("Attach"))
+	mb.SetChild(newIcon(iconChatAttach, 24, "composer-icon"))
+	pop := gtk.NewPopover()
+	pop.AddCSSClass("chat-menu")
+	pop.AddCSSClass("attach-menu")
+	pop.SetHasArrow(false)
+	pop.SetPosition(gtk.PosTop)
+	box := gtk.NewBox(gtk.OrientationVertical, 0)
+	for _, it := range items {
+		b := gtk.NewButton()
+		b.AddCSSClass("flat")
+		b.AddCSSClass("msg-action")
+		row := gtk.NewBox(gtk.OrientationHorizontal, 12)
+		if it.Icon != "" {
+			row.Append(newIcon(iconDef{24, it.Icon}, 20, "msg-action-icon"))
+		}
+		l := gtk.NewLabel(it.Label)
+		l.SetXAlign(0)
+		row.Append(l)
+		b.SetChild(row)
+		act := it.Activate
+		b.ConnectClicked(func() {
+			pop.Popdown()
+			if id := k.chat.ID; id != "" {
+				act(k.c.host(), id)
+			}
+		})
+		box.Append(b)
+	}
+	pop.SetChild(box)
+	mb.SetPopover(pop)
+	k.attach = mb
+	return mb
+}

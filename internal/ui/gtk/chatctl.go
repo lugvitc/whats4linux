@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
@@ -27,6 +28,8 @@ const (
 	readRetry = 5 * time.Second
 	// maxNames bounds the remembered display names (cleared when full).
 	maxNames = 4096
+	// maxJumpPages bounds the older pages JumpToMessage loads.
+	maxJumpPages = 20
 )
 
 // rowUpdate tells the surface why the rows changed, which decides scrolling.
@@ -48,6 +51,8 @@ type chatSurface interface {
 	restoreDraft(text string)
 	setTyping(text string) // header subtitle; "" hides it
 	namesChanged()         // a display name arrived: rebind visible rows
+	rebind(key string)     // re-render one row although its value compares equal
+	reveal(key string)     // scroll to a row and highlight it (JumpToMessage)
 }
 
 // afterFunc runs f on the main thread after d unless stop is called first.
@@ -104,6 +109,21 @@ type chatController struct {
 	refreshing   bool // a newest-page refetch is in flight
 	refreshAgain bool // another refresh was asked for meanwhile
 	window       int  // bumps when a refresh restarts the timeline
+
+	// Send options from the composer accessories and the success hook
+	// (Host.SendOptions / Host.MarkSent); nil = none.
+	sendOpts func(chatID string) model.SendOptions
+	markSent func(chatID string)
+
+	jumping *jumpRequest // JumpToMessage in progress
+}
+
+// jumpRequest is a JumpToMessage waiting for its message to be loaded.
+type jumpRequest struct {
+	id    string
+	gen   int
+	pages int // older pages requested so far
+	done  func(found bool)
 }
 
 // selfID is our own JID as fetched during a session.
@@ -121,6 +141,7 @@ func newChatController(c *Context, s chatSurface) *chatController {
 // timeline and typing line clear, and cached names and our own JID are
 // forgotten. Read receipts not sent yet are dropped with the account.
 func (k *chatController) close() {
+	k.endJump(false)
 	k.gen++
 	k.window++
 	k.session.Add(1)
@@ -176,6 +197,7 @@ func (k *chatController) chatID() string {
 // open resets the timeline for chat and fetches its latest page.
 func (k *chatController) open(chat model.Chat) {
 	k.flushRead() // receipts seen in the previous chat still go out
+	k.endJump(false)
 	k.gen++
 	k.chat, k.isOpen = chat, true
 	k.msgs, k.early = nil, nil
@@ -208,6 +230,7 @@ func (k *chatController) firstPage(gen int, msgs []model.Message, err error) {
 			log.Printf("chat %s: fetch messages: %v", k.chat.ID, err)
 		}
 		k.publish(updReset)
+		k.continueJump()
 		return
 	}
 	// Like the React UI, keep paging while the last page was non-empty: a
@@ -225,6 +248,7 @@ func (k *chatController) firstPage(gen int, msgs []model.Message, err error) {
 		k.refreshAgain = false
 		k.refresh()
 	}
+	k.continueJump()
 }
 
 // loadOlder fetches the page before the oldest loaded message. It reports
@@ -250,6 +274,7 @@ func (k *chatController) olderPage(gen, win int, older []model.Message, err erro
 	if gen != k.gen {
 		return
 	}
+	defer k.continueJump()
 	if win != k.window {
 		k.loadingOlder = false // the timeline restarted meanwhile (mergeNewest)
 		return
@@ -325,6 +350,14 @@ func (k *chatController) apply(ev model.Event) {
 			return
 		}
 		if msgs, ok := view.MarkDeleted(k.msgs, ev.MessageIDs); ok {
+			k.msgs = msgs
+			k.publishIfLoaded(updInPlace)
+		}
+	case model.EventMessageRemoved:
+		if ev.ChatID != k.chat.ID {
+			return
+		}
+		if msgs, ok := removeMessages(k.msgs, ev.MessageIDs); ok {
 			k.msgs = msgs
 			k.publishIfLoaded(updInPlace)
 		}
@@ -724,15 +757,38 @@ func (k *chatController) mergeNewest(page []model.Message) {
 
 // send starts sending text as typed (surrounding whitespace only decides
 // emptiness); it reports whether the text was accepted (the caller then
-// clears the composer). A send the backend rejected restores the draft; one
-// it stored and failed to deliver stays in the timeline marked failed.
+// clears the composer). Registered send interceptors are consulted first
+// (in priority order; one that handles the send wins, even for a blank
+// text). The default path sends with the accessories' options
+// (SendTextWith when the backend has model.MessageActions and the options
+// are not empty, else SendText). A send the backend rejected restores the
+// draft and keeps the options; one it stored and failed to deliver stays
+// in the timeline marked failed. On success the option sources are told.
 func (k *chatController) send(text string) bool {
-	if !k.isOpen || strings.TrimSpace(text) == "" {
+	if !k.isOpen {
 		return false
 	}
 	gen, c, id := k.gen, k.c, k.chat.ID
+	if extensions.interceptSend(id, text) {
+		return true
+	}
+	if strings.TrimSpace(text) == "" {
+		return false
+	}
+	var opts model.SendOptions
+	if k.sendOpts != nil {
+		opts = k.sendOpts(id)
+	}
+	ma, withOpts := c.Backend.(model.MessageActions)
+	withOpts = withOpts && !opts.IsZero()
 	go func() {
-		m, err := c.Backend.SendText(c.Ctx, id, text)
+		var m model.Message
+		var err error
+		if withOpts {
+			m, err = ma.SendTextWith(c.Ctx, id, text, opts)
+		} else {
+			m, err = c.Backend.SendText(c.Ctx, id, text)
+		}
 		c.Post(func() { k.sent(gen, id, text, m, err) })
 	}()
 	return true
@@ -744,7 +800,7 @@ func (k *chatController) sent(gen int, chatID, text string, m model.Message, err
 			return
 		}
 		log.Printf("chat %s: send: %v", chatID, err)
-		k.c.toast("Message not sent")
+		k.c.toast(i18n.T("Message not sent"))
 		if m.ID == "" {
 			if gen == k.gen {
 				k.s.restoreDraft(text)
@@ -752,12 +808,120 @@ func (k *chatController) sent(gen int, chatID, text string, m model.Message, err
 			return
 		}
 		// Stored as failed: shown with the failure mark below.
+	} else if k.markSent != nil {
+		k.markSent(chatID)
 	}
 	if gen != k.gen || m.ChatID != k.chat.ID {
 		return // the message is in its chat's history; not shown here
 	}
 	k.msgs = view.AppendNew(k.msgs, k.withEarly([]model.Message{m})[0])
 	k.publishIfLoaded(updSent)
+}
+
+// --- extension access (Host) ---
+
+// message returns loaded message id of chatID.
+func (k *chatController) message(chatID, id string) (model.Message, bool) {
+	if !k.isOpen || chatID != k.chat.ID {
+		return model.Message{}, false
+	}
+	for i := len(k.msgs) - 1; i >= 0; i-- {
+		if k.msgs[i].ID == id {
+			return k.msgs[i], true
+		}
+	}
+	return model.Message{}, false
+}
+
+// updateMessage replaces loaded message id with f(copy) (the slice is
+// copied, not mutated) and re-renders its row. It reports false when the
+// message is not loaded. f must keep the ID and chat.
+func (k *chatController) updateMessage(chatID, id string, f func(model.Message) model.Message) bool {
+	if !k.isOpen || chatID != k.chat.ID {
+		return false
+	}
+	i := slices.IndexFunc(k.msgs, func(m model.Message) bool { return m.ID == id })
+	if i < 0 {
+		return false
+	}
+	m := f(k.msgs[i])
+	m.ID, m.ChatID = id, chatID
+	msgs := slices.Clone(k.msgs)
+	msgs[i] = m
+	k.msgs = msgs
+	k.publishIfLoaded(updInPlace)
+	k.s.rebind("m_" + id)
+	return true
+}
+
+// removeMessages drops the messages with ids (deleted for me); it reports
+// whether any was loaded. msgs is not mutated.
+func removeMessages(msgs []model.Message, ids []string) ([]model.Message, bool) {
+	if len(ids) == 0 || len(msgs) == 0 {
+		return msgs, false
+	}
+	drop := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		drop[id] = struct{}{}
+	}
+	out := make([]model.Message, 0, len(msgs))
+	for _, m := range msgs {
+		if _, ok := drop[m.ID]; !ok {
+			out = append(out, m)
+		}
+	}
+	if len(out) == len(msgs) {
+		return msgs, false
+	}
+	return out, true
+}
+
+// jump looks for message id in the open chat, paging in older history
+// (at most maxJumpPages pages); done reports whether it was found and
+// revealed. A newer jump, a chat switch or logout ends the previous one
+// with false.
+func (k *chatController) jump(id string, done func(found bool)) {
+	if !k.isOpen {
+		done(false)
+		return
+	}
+	k.endJump(false)
+	k.jumping = &jumpRequest{id: id, gen: k.gen, done: done}
+	k.continueJump()
+}
+
+// continueJump advances the pending jump after the timeline changed.
+func (k *chatController) continueJump() {
+	j := k.jumping
+	if j == nil || !k.loaded {
+		return // the first page brings us back
+	}
+	if j.gen != k.gen {
+		k.endJump(false)
+		return
+	}
+	if k.has(j.id) {
+		k.jumping = nil
+		k.s.reveal("m_" + j.id)
+		j.done(true)
+		return
+	}
+	if k.loadingOlder {
+		return // olderPage brings us back
+	}
+	if j.pages >= maxJumpPages || !k.loadOlder() {
+		k.endJump(false)
+		return
+	}
+	j.pages++
+}
+
+// endJump ends a pending jump with found.
+func (k *chatController) endJump(found bool) {
+	if j := k.jumping; j != nil {
+		k.jumping = nil
+		j.done(found)
+	}
 }
 
 // rememberEarly records statuses for IDs not in the timeline yet; a later
@@ -862,11 +1026,15 @@ func timelineRowEqual(a, b view.Row) bool {
 	if a.Msg == nil || b.Msg == nil {
 		return a.Msg == b.Msg
 	}
-	x, y := *a.Msg, *b.Msg
+	return timelineMsgEqual(*a.Msg, *b.Msg)
+}
+
+// timelineMsgEqual reports whether two messages render identically.
+func timelineMsgEqual(x, y model.Message) bool {
 	return x.ID == y.ID && x.ChatID == y.ChatID && x.SenderID == y.SenderID &&
 		x.SenderName == y.SenderName && x.FromMe == y.FromMe && x.At.Equal(y.At) &&
 		x.Kind == y.Kind && x.Text == y.Text && x.FileName == y.FileName &&
 		x.Status == y.Status && x.Edited == y.Edited && x.Forwarded == y.Forwarded &&
 		x.Deleted == y.Deleted && x.ReplyToID == y.ReplyToID && x.ReplyToSender == y.ReplyToSender &&
-		slices.Equal(x.Entities, y.Entities)
+		slices.Equal(x.Entities, y.Entities) && x.AuxSame(y)
 }
