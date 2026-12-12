@@ -39,10 +39,17 @@ func registerContactShareExtensions() {
 }
 
 // contactShareAttachVisible: the contact entry shows when the backend
-// shares contacts.
-func contactShareAttachVisible(h *Host, _ string) bool {
-	_, ok := h.Backend().(model.ContactShare)
-	return ok
+// shares contacts and the chat is not a channel or a broadcast list (as
+// the poll entry).
+func contactShareAttachVisible(h *Host, chatID string) bool {
+	if _, ok := h.Backend().(model.ContactShare); !ok {
+		return false
+	}
+	switch pollChatFor(h, chatID).Kind {
+	case model.ChatNewsletter, model.ChatBroadcast:
+		return false
+	}
+	return true
 }
 
 // contactShareReset closes the dialog on logout.

@@ -33,6 +33,8 @@ type pollVotesView struct {
 	title   *gtk.Label
 	summary *gtk.Label
 	list    *gtk.Box
+	empty   *gtk.Label          // "This poll is no longer available"
+	secs    []*pollVotesSection // per option index, reused across renders
 	poll    *model.Poll
 	members int
 	closed  bool
@@ -95,30 +97,22 @@ func pollOpenVotes(h *Host, chat model.Chat, msgID string, ready func()) *pollVo
 	return v
 }
 
-// fetch re-reads the poll off the main thread (PollService.PollDetails).
+// fetch re-reads the poll off the main thread (pollRequestDetails;
+// detailsDone reports back).
 func (v *pollVotesView) fetch() {
-	ps, ok := v.h.Backend().(model.PollService)
-	if !ok {
-		v.gotPoll = true
-		v.render()
-		v.maybeReady()
+	if _, ok := v.h.Backend().(model.PollService); !ok {
+		v.detailsDone(model.ErrUnsupported)
 		return
 	}
-	c, chatID, msgID := v.h.Context(), v.chat.ID, v.msgID
-	go func() {
-		ctx, cancel := context.WithTimeout(c.Ctx, pollDetailsTimeout)
-		defer cancel()
-		p, err := ps.PollDetails(ctx, chatID, msgID)
-		c.Post(func() {
-			v.gotPoll = true
-			if err == nil {
-				v.setPoll(p)
-			} else {
-				v.render()
-			}
-			v.maybeReady()
-		})
-	}()
+	pollRequestDetails(v.h, v.chat.ID, v.msgID)
+}
+
+// detailsDone: a read of the panel's poll finished (its result, when
+// newer, already went through setPoll).
+func (v *pollVotesView) detailsDone(error) {
+	v.gotPoll = true
+	v.render()
+	v.maybeReady()
 }
 
 // fetchMembers loads the member count off the main thread.
@@ -150,22 +144,27 @@ func (v *pollVotesView) setPoll(p model.Poll) {
 	v.render()
 }
 
-// render rebuilds the panel body from the poll.
+// render updates the panel from the poll, reusing the option sections
+// and voter rows (and their avatars) already built.
 func (v *pollVotesView) render() {
 	if v.closed {
 		return
 	}
-	for c := v.list.FirstChild(); c != nil; c = v.list.FirstChild() {
-		v.list.Remove(c)
-	}
 	if v.poll == nil {
 		v.title.SetText("")
-		v.summary.SetText("")
 		v.summary.SetVisible(false)
-		if v.gotPoll {
-			v.list.Append(pollMutedLabel(i18n.T("This poll is no longer available"), "poll-votes-empty"))
+		for _, sec := range v.secs {
+			sec.box.SetVisible(false)
+		}
+		if v.gotPoll && v.empty == nil {
+			v.empty = pollMutedLabel(i18n.T("This poll is no longer available"), "poll-votes-empty")
+			v.list.Append(v.empty)
 		}
 		return
+	}
+	if v.empty != nil {
+		v.list.Remove(v.empty)
+		v.empty = nil
 	}
 	p := *v.poll
 	tally := view.TallyPoll(p)
@@ -177,10 +176,140 @@ func (v *pollVotesView) render() {
 	if c := v.h.Context(); c != nil && c.Now != nil {
 		now = c.Now()
 	}
+	for len(v.secs) < len(p.Options) {
+		sec := newPollVotesSection()
+		v.list.Append(sec.box)
+		v.secs = append(v.secs, sec)
+	}
+	for i := len(p.Options); i < len(v.secs); i++ {
+		v.secs[i].box.SetVisible(false)
+	}
+	var prev gtk.Widgetter
 	for _, i := range view.PollOrderByCount(tally.Counts) {
-		v.list.Append(v.optionSection(p.Options[i], tally.Counts[i], tally.Winners[i], tally.Voters[i], now))
+		sec := v.secs[i]
+		sec.box.SetVisible(true)
+		v.list.ReorderChildAfter(sec.box, prev)
+		prev = sec.box
+		v.renderSection(sec, p.Options[i], tally.Counts[i], tally.Winners[i], tally.Voters[i], now)
 	}
 	v.lookupNames(p)
+}
+
+// pollVotesSection is one option of the panel.
+type pollVotesSection struct {
+	box, rows *gtk.Box
+	name      *gtk.Label
+	pill      *gtk.Label
+	none      *gtk.Label
+	voters    map[string]*pollVoterRow // by voter ID
+}
+
+// pollVoterRow is one voter of a section.
+type pollVoterRow struct {
+	box        *gtk.Box
+	avatar     *Avatar
+	name, when *gtk.Label
+	shownName  string
+}
+
+func newPollVotesSection() *pollVotesSection {
+	s := &pollVotesSection{voters: map[string]*pollVoterRow{}}
+	s.name = gtk.NewLabel("")
+	s.name.AddCSSClass("poll-votes-option")
+	s.name.SetXAlign(0)
+	s.name.SetHExpand(true)
+	s.name.SetWrap(true)
+	s.name.SetWrapMode(pango.WrapWordChar)
+	s.pill = gtk.NewLabel("")
+	s.pill.AddCSSClass("poll-votes-pill")
+	s.pill.SetVAlign(gtk.AlignCenter)
+	head := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	head.AddCSSClass("poll-votes-head")
+	head.Append(s.name)
+	head.Append(s.pill)
+	s.none = pollMutedLabel(i18n.T("No votes yet"), "poll-votes-none")
+	s.rows = gtk.NewBox(gtk.OrientationVertical, 6)
+	s.box = gtk.NewBox(gtk.OrientationVertical, 8)
+	s.box.AddCSSClass("poll-votes-section")
+	s.box.Append(head)
+	s.box.Append(s.none)
+	s.box.Append(s.rows)
+	return s
+}
+
+// renderSection updates sec: name, count pill, and its voter rows in
+// order (rows of voters who left the option are removed; the others keep
+// their widgets and avatars).
+func (v *pollVotesView) renderSection(sec *pollVotesSection, opt string, count int, winner bool, voters []model.PollVote, now time.Time) {
+	sec.name.SetText(opt)
+	text := view.PollVoteCount(count)
+	if winner {
+		text += " ★"
+	}
+	sec.pill.SetText(text)
+	sec.pill.SetVisible(count > 0)
+	setClass(gtk.BaseWidget(sec.pill), "winner", winner)
+	sec.none.SetVisible(len(voters) == 0)
+	sec.rows.SetVisible(len(voters) > 0)
+
+	keep := make(map[string]bool, len(voters))
+	var prev gtk.Widgetter
+	for _, vt := range voters {
+		keep[vt.VoterID] = true
+		r := sec.voters[vt.VoterID]
+		if r == nil {
+			r = v.newVoterRow(vt.VoterID)
+			sec.voters[vt.VoterID] = r
+			sec.rows.Append(r.box)
+		}
+		sec.rows.ReorderChildAfter(r.box, prev)
+		prev = r.box
+		v.updateVoterRow(r, vt, now)
+	}
+	for id, r := range sec.voters {
+		if !keep[id] {
+			sec.rows.Remove(r.box)
+			delete(sec.voters, id)
+		}
+	}
+}
+
+func (v *pollVotesView) newVoterRow(id string) *pollVoterRow {
+	r := &pollVoterRow{}
+	r.avatar = NewAvatar(v.h.Context(), id, "", pollVoterRowAvatar)
+	r.name = gtk.NewLabel("")
+	r.name.AddCSSClass("poll-voter-name")
+	r.name.SetXAlign(0)
+	r.name.SetEllipsize(pango.EllipsizeEnd)
+	r.when = gtk.NewLabel("")
+	r.when.AddCSSClass("poll-voter-time")
+	r.when.SetXAlign(0)
+	col := gtk.NewBox(gtk.OrientationVertical, 0)
+	col.SetVAlign(gtk.AlignCenter)
+	col.Append(r.name)
+	col.Append(r.when)
+	r.box = gtk.NewBox(gtk.OrientationHorizontal, 12)
+	r.box.AddCSSClass("poll-voter-row")
+	r.box.Append(r.avatar.Root)
+	r.box.Append(col)
+	return r
+}
+
+// updateVoterRow sets a row's name (re-targeting the avatar only when the
+// name changed) and vote time.
+func (v *pollVotesView) updateVoterRow(r *pollVoterRow, vt model.PollVote, now time.Time) {
+	name := pollVoterName(v.h, vt)
+	if n := v.names[vt.VoterID]; n != "" && !vt.FromMe {
+		name = n
+	}
+	if name != r.shownName {
+		r.shownName = name
+		r.name.SetText(name)
+		r.avatar.Update(vt.VoterID, name)
+	}
+	t := view.VoteTimeLabel(vt.At.Local(), now.Local())
+	r.when.SetText(t)
+	r.when.SetVisible(t != "")
 }
 
 // lookupNames resolves voters the UI has no name for (ContactNamer, off
@@ -221,72 +350,6 @@ func (v *pollVotesView) lookupNames(p model.Poll) {
 			v.render()
 		})
 	}()
-}
-
-// optionSection is one option: its name, the count pill and its voters.
-func (v *pollVotesView) optionSection(opt string, count int, winner bool, voters []model.PollVote, now time.Time) gtk.Widgetter {
-	name := gtk.NewLabel(opt)
-	name.AddCSSClass("poll-votes-option")
-	name.SetXAlign(0)
-	name.SetHExpand(true)
-	name.SetWrap(true)
-	name.SetWrapMode(pango.WrapWordChar)
-	head := gtk.NewBox(gtk.OrientationHorizontal, 8)
-	head.AddCSSClass("poll-votes-head")
-	head.Append(name)
-	if count > 0 {
-		text := view.PollVoteCount(count)
-		if winner {
-			text += " ★"
-		}
-		pill := gtk.NewLabel(text)
-		pill.AddCSSClass("poll-votes-pill")
-		pill.SetVAlign(gtk.AlignCenter)
-		if winner {
-			pill.AddCSSClass("winner")
-		}
-		head.Append(pill)
-	}
-	sec := gtk.NewBox(gtk.OrientationVertical, 8)
-	sec.AddCSSClass("poll-votes-section")
-	sec.Append(head)
-	if len(voters) == 0 {
-		sec.Append(pollMutedLabel(i18n.T("No votes yet"), "poll-votes-none"))
-		return sec
-	}
-	rows := gtk.NewBox(gtk.OrientationVertical, 6)
-	for _, vt := range voters {
-		rows.Append(v.voterRow(vt, now))
-	}
-	sec.Append(rows)
-	return sec
-}
-
-// voterRow is a voter: avatar, name ("You" for us) and when they voted.
-func (v *pollVotesView) voterRow(vt model.PollVote, now time.Time) gtk.Widgetter {
-	name := pollVoterName(v.h, vt)
-	if n := v.names[vt.VoterID]; n != "" && !vt.FromMe {
-		name = n
-	}
-	av := NewAvatar(v.h.Context(), vt.VoterID, name, pollVoterRowAvatar)
-	nl := gtk.NewLabel(name)
-	nl.AddCSSClass("poll-voter-name")
-	nl.SetXAlign(0)
-	nl.SetEllipsize(pango.EllipsizeEnd)
-	col := gtk.NewBox(gtk.OrientationVertical, 0)
-	col.SetVAlign(gtk.AlignCenter)
-	col.Append(nl)
-	if t := view.VoteTimeLabel(vt.At.Local(), now.Local()); t != "" {
-		tl := gtk.NewLabel(t)
-		tl.AddCSSClass("poll-voter-time")
-		tl.SetXAlign(0)
-		col.Append(tl)
-	}
-	row := gtk.NewBox(gtk.OrientationHorizontal, 12)
-	row.AddCSSClass("poll-voter-row")
-	row.Append(av.Root)
-	row.Append(col)
-	return row
 }
 
 func pollMutedLabel(text, class string) *gtk.Label {

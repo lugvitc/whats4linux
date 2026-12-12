@@ -36,7 +36,7 @@ func registerPollExtensions() {
 	})
 	registerMessageAction(MessageAction{
 		ID: "poll-results", Label: "View votes", Order: 60,
-		Visible:  func(a MessageActionCtx) bool { return pollResultsVisible(a.Msg) },
+		Visible:  func(a MessageActionCtx) bool { return pollHasResults(a.Host, a.Msg) },
 		Activate: func(a MessageActionCtx) { openPollVotes(a.Host, a.Chat, a.Msg.ID) },
 	})
 	registerEventHandler(model.EventMessageUpdate, "poll-refresh", refreshPoll)
@@ -86,19 +86,23 @@ func pollChatFor(h *Host, chatID string) model.Chat {
 }
 
 // refreshPoll re-reads polls whose votes changed. Edits (and the fake's
-// votes) carry the message, which the timeline applies itself; only an
-// open votes panel of it needs the new poll. An aux-only update (no
-// Message) of a loaded poll, or of the poll in the open panel, is read
-// with PollService.PollDetails off the main thread, then the row and the
-// panel are refreshed.
+// votes) carry the message, which the timeline applies itself; it is the
+// newest state, so reads started before it are dropped and only an open
+// votes panel of it needs the new poll. An aux-only update (no Message)
+// of a loaded poll, or of the poll in the open panel, is read with
+// PollService.PollDetails off the main thread (pollRequestDetails), then
+// the row and the panel are refreshed.
 func refreshPoll(h *Host, ev model.Event) {
 	if ev.Type != model.EventMessageUpdate {
 		return
 	}
 	st := pollStateOf(h)
 	if m := ev.Message; m != nil {
-		if m.Poll != nil && st.votes != nil && st.votes.chat.ID == m.ChatID && st.votes.msgID == m.ID {
-			st.votes.setPoll(*m.Poll)
+		if m.Poll != nil {
+			st.reads.supersede(pollKey(m.ChatID, m.ID))
+			if v := st.votes; v != nil && v.chat.ID == m.ChatID && v.msgID == m.ID {
+				v.setPoll(*m.Poll)
+			}
 		}
 		return
 	}
@@ -106,22 +110,52 @@ func refreshPoll(h *Host, ev model.Event) {
 	if st.votes != nil {
 		panelChat, panelMsg = st.votes.chat.ID, st.votes.msgID
 	}
-	ids := pollRefreshIDs(ev, h.Message, panelChat, panelMsg)
+	for _, id := range pollRefreshIDs(ev, h.Message, panelChat, panelMsg) {
+		pollRequestDetails(h, ev.ChatID, id)
+	}
+}
+
+// pollRequestDetails reads poll id of chatID off the main thread and
+// applies it (pollDetailsDone). One read per poll is in flight at a time;
+// a request meanwhile re-reads once after it. A result older than the
+// last applied state is dropped. Without PollService nothing is read.
+func pollRequestDetails(h *Host, chatID, id string) {
 	ps, ok := h.Backend().(model.PollService)
-	if len(ids) == 0 || !ok {
+	if !ok {
 		return
 	}
-	c, chatID := h.Context(), ev.ChatID
-	for _, id := range ids {
-		go func() {
-			ctx, cancel := context.WithTimeout(c.Ctx, pollDetailsTimeout)
-			defer cancel()
-			p, err := ps.PollDetails(ctx, chatID, id)
-			if err != nil {
-				return
-			}
-			c.Post(func() { pollApplyDetails(h, chatID, id, p) })
-		}()
+	st := pollStateOf(h)
+	key := pollKey(chatID, id)
+	seq, start := st.reads.start(key)
+	if !start {
+		return // coalesced into the read in flight
+	}
+	c := h.Context()
+	go func() {
+		ctx, cancel := context.WithTimeout(c.Ctx, pollDetailsTimeout)
+		defer cancel()
+		p, err := ps.PollDetails(ctx, chatID, id)
+		c.Post(func() { pollDetailsDone(h, st, chatID, id, seq, p, err) })
+	}()
+}
+
+// pollDetailsDone applies a finished read (unless a newer state was
+// applied meanwhile, or the account changed) and starts the re-read a
+// request asked for while it ran.
+func pollDetailsDone(h *Host, st *pollState, chatID, id string, seq uint64, p model.Poll, err error) {
+	if pollStateOf(h) != st {
+		return // logged out meanwhile
+	}
+	key := pollKey(chatID, id)
+	apply, again := st.reads.finish(key, seq, err == nil)
+	if apply {
+		pollApplyDetails(h, chatID, id, p)
+	}
+	if v := st.votes; v != nil && v.chat.ID == chatID && v.msgID == id {
+		v.detailsDone(err)
+	}
+	if again {
+		pollRequestDetails(h, chatID, id)
 	}
 }
 
@@ -137,6 +171,69 @@ func pollApplyDetails(h *Host, chatID, id string, p model.Poll) {
 		v.setPoll(p)
 	}
 	refreshPollParts(st, pollKey(chatID, id))
+}
+
+// pollReads sequences PollDetails reads per poll key: every read and
+// every state applied from elsewhere (an update carrying the message)
+// takes the next number, so a result is applied only when it is newer
+// than what is shown. Main thread only.
+type pollReads struct{ m map[string]*pollRead }
+
+type pollRead struct {
+	seq      uint64 // last number handed out
+	applied  uint64 // number of the state shown
+	inflight uint64 // number of the read in flight; 0 = none
+	again    bool   // requested while in flight: read once more after it
+}
+
+func (r *pollReads) get(key string) *pollRead {
+	if r.m == nil {
+		r.m = map[string]*pollRead{}
+	}
+	pr := r.m[key]
+	if pr == nil {
+		pr = &pollRead{}
+		r.m[key] = pr
+	}
+	return pr
+}
+
+// start begins a read of key: its number and true, or false when one is
+// in flight (it is then re-read once after that one).
+func (r *pollReads) start(key string) (uint64, bool) {
+	pr := r.get(key)
+	if pr.inflight != 0 {
+		pr.again = true
+		return 0, false
+	}
+	pr.seq++
+	pr.inflight = pr.seq
+	return pr.seq, true
+}
+
+// finish ends read seq of key: apply reports whether its result (ok =
+// read without error) is newer than the shown state; again whether to
+// read once more. A finish for a read that is not in flight changes
+// nothing but the applied check.
+func (r *pollReads) finish(key string, seq uint64, ok bool) (apply, again bool) {
+	pr := r.get(key)
+	if pr.inflight != 0 && seq == pr.inflight {
+		pr.inflight = 0
+		again, pr.again = pr.again, false
+	}
+	if ok && seq > pr.applied {
+		pr.applied = seq
+		apply = true
+	}
+	return apply, again
+}
+
+// supersede records that a newer state of key was applied from
+// elsewhere: reads started before now are stale.
+func (r *pollReads) supersede(key string) {
+	pr := r.get(key)
+	pr.seq++
+	pr.applied = pr.seq
 }
 
 // pollRefreshIDs returns the polls of an aux-only EventMessageUpdate to
