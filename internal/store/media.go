@@ -24,6 +24,9 @@ type Media struct {
 	FileName      string
 	GifPlayback   bool
 	Thumbnail     []byte
+	FileLength    int64 // bytes; 0 = unknown (file_length)
+	Seconds       int   // audio/video duration; 0 = unknown (seconds)
+	PTT           bool  // voice note (ptt)
 }
 
 // SaveMedia inserts or replaces the media row of message (chatJID, id). A nil
@@ -39,17 +42,20 @@ func (s *Store) SaveMedia(chatJID, id string, m Media) error {
 		}
 		_, err := tx.Exec(`INSERT INTO message_media (chat_jid, message_id, type, url, mimetype,
 			direct_path, media_key, file_sha256, file_enc_sha256, width, height, file_name,
-			gif_playback, thumbnail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			gif_playback, thumbnail, file_length, seconds, ptt)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (chat_jid, message_id) DO UPDATE SET
 			  type = excluded.type, url = excluded.url, mimetype = excluded.mimetype,
 			  direct_path = excluded.direct_path, media_key = excluded.media_key,
 			  file_sha256 = excluded.file_sha256, file_enc_sha256 = excluded.file_enc_sha256,
 			  width = excluded.width, height = excluded.height, file_name = excluded.file_name,
-			  gif_playback = excluded.gif_playback,
+			  gif_playback = excluded.gif_playback, file_length = excluded.file_length,
+			  seconds = excluded.seconds, ptt = excluded.ptt,
 			  thumbnail = COALESCE(excluded.thumbnail, message_media.thumbnail)`,
 			chatJID, id, m.Type, nullString(m.URL), nullString(m.Mimetype), nullString(m.DirectPath),
 			nullBytes(m.MediaKey), nullBytes(m.FileSHA256), nullBytes(m.FileEncSHA256),
-			m.Width, m.Height, nullString(m.FileName), boolInt(m.GifPlayback), nullBytes(m.Thumbnail))
+			m.Width, m.Height, nullString(m.FileName), boolInt(m.GifPlayback), nullBytes(m.Thumbnail),
+			nullPositive(m.FileLength), nullPositive(int64(m.Seconds)), boolInt(m.PTT))
 		return err
 	})
 }
@@ -57,21 +63,23 @@ func (s *Store) SaveMedia(chatJID, id string, m Media) error {
 // Media returns the media row of message (chatJID, id), or ErrNotFound.
 func (s *Store) Media(chatJID, id string) (Media, error) {
 	var m Media
-	var gif int
+	var gif, ptt int
 	err := s.db.QueryRow(`SELECT type, COALESCE(url, ''), COALESCE(mimetype, ''),
 		COALESCE(direct_path, ''), media_key, file_sha256, file_enc_sha256,
 		COALESCE(width, 0), COALESCE(height, 0), COALESCE(file_name, ''),
-		COALESCE(gif_playback, 0), thumbnail
+		COALESCE(gif_playback, 0), thumbnail, COALESCE(file_length, 0), COALESCE(seconds, 0),
+		COALESCE(ptt, 0)
 		FROM message_media WHERE chat_jid = ? AND message_id = ?`, chatJID, id).
 		Scan(&m.Type, &m.URL, &m.Mimetype, &m.DirectPath, &m.MediaKey, &m.FileSHA256,
-			&m.FileEncSHA256, &m.Width, &m.Height, &m.FileName, &gif, &m.Thumbnail)
+			&m.FileEncSHA256, &m.Width, &m.Height, &m.FileName, &gif, &m.Thumbnail,
+			&m.FileLength, &m.Seconds, &ptt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Media{}, ErrNotFound
 	}
 	if err != nil {
 		return Media{}, err
 	}
-	m.GifPlayback = gif != 0
+	m.GifPlayback, m.PTT = gif != 0, ptt != 0
 	return m, nil
 }
 
@@ -125,4 +133,12 @@ func (s *Store) CacheThumbnail(chatJID, id string, data []byte) error {
 		}
 		return nil
 	})
+}
+
+// nullPositive stores values <= 0 (unknown) as NULL.
+func nullPositive(v int64) any {
+	if v <= 0 {
+		return nil
+	}
+	return v
 }

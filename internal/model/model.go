@@ -2,6 +2,7 @@
 package model
 
 import (
+	"strings"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/textfmt"
@@ -54,6 +55,10 @@ const (
 	KindContact
 	KindDeleted
 	KindUnsupported
+	// KindPinNotice is a system row "X pinned a message": SenderID = who
+	// pinned, ReplyToID = the pinned message, Text "". It never counts as
+	// unread.
+	KindPinNotice
 )
 
 // Chat is a conversation list entry.
@@ -76,6 +81,9 @@ type Chat struct {
 	PinnedAt     time.Time // zero when not pinned; orders pinned chats
 	MutedUntil   time.Time // zero = not muted or muted forever (see Muted)
 	LastEntities []Entity  // formatting of LastMessage; nil for plain text
+	// MarkedUnread: marked unread on a device (chats.marked_unread); the UI
+	// shows a dot when Unread == 0.
+	MarkedUnread bool
 }
 
 // Message is a single chat message.
@@ -104,24 +112,63 @@ type Message struct {
 	Contact     *ContactCard // KindContact
 	LinkPreview *LinkPreview // text with a preview card
 	Reactions   *ReactionSet // nil = none loaded; empty Items = none
+
+	// Reply snippet (messages.reply_to_kind / reply_to_text): what the
+	// reply's ContextInfo said about the quoted message, kept so a reply to
+	// a message that is not stored locally can still show it. Meaningful
+	// only when ReplyToID != ""; ReplyToKind == KindText with ReplyToText ==
+	// "" means unknown (nothing is stored). Set by save hooks before the
+	// message is stored; the store caps ReplyToText at MaxReplyText bytes.
+	ReplyToKind MessageKind
+	ReplyToText string
+
+	// Seq is the store's arrival sequence (messages.seq): assigned when the
+	// row is first stored, never changed by edits or re-saves, increasing
+	// across all chats. It orders messages with the same At in arrival
+	// order. 0 = unknown (not stored yet, or a backend without one).
+	Seq int64
 }
 
-// Cursor is a pagination position ordered by time, then ID.
+// MaxReplyText is the stored size limit of Message.ReplyToText (bytes; a
+// longer text is cut on a rune boundary).
+const MaxReplyText = 1024
+
+// HasReplySnippet reports whether m carries a reply snippet to store.
+func (m Message) HasReplySnippet() bool {
+	return m.ReplyToID != "" && (m.ReplyToKind != KindText || m.ReplyToText != "")
+}
+
+// Cursor is a pagination position in timeline order: At, then Seq (the
+// arrival sequence) when both cursors have one, then ID. A cursor with Seq
+// 0 still pages correctly: the store looks the sequence up by ID.
 type Cursor struct {
-	At time.Time
-	ID string
+	At  time.Time
+	ID  string
+	Seq int64 // Message.Seq; 0 = unknown (compare by ID)
 }
 
 // CursorOf returns the cursor positioned at message m.
-func CursorOf(m Message) Cursor { return Cursor{At: m.At, ID: m.ID} }
+func CursorOf(m Message) Cursor { return Cursor{At: m.At, ID: m.ID, Seq: m.Seq} }
 
-// Before reports whether c sorts strictly before other (At, then ID).
-func (c Cursor) Before(other Cursor) bool {
-	if c.At.Equal(other.At) {
-		return c.ID < other.ID
+// Compare orders c and other in timeline order: -1, 0 or +1. Equal times
+// compare by Seq when both are non-zero and differ, else by ID. (Mixing
+// known and unknown sequences at one time is not a strict order; the
+// store gives every stored message a sequence.)
+func (c Cursor) Compare(other Cursor) int {
+	if t := c.At.Compare(other.At); t != 0 {
+		return t
 	}
-	return c.At.Before(other.At)
+	if c.Seq != 0 && other.Seq != 0 && c.Seq != other.Seq {
+		if c.Seq < other.Seq {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(c.ID, other.ID)
 }
+
+// Before reports whether c sorts strictly before other (see Compare).
+func (c Cursor) Before(other Cursor) bool { return c.Compare(other) < 0 }
 
 // Profile identifies the logged-in account.
 type Profile struct{ JID, Name string }

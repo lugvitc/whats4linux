@@ -37,6 +37,10 @@ type ReactionSet struct{ Items []Reaction } // one per sender, in arrival order
 type LinkPreview struct {
 	URL, Title, Description string
 	ThumbPath               string // cached poster; "" = none or not fetched (LinkPreviewer)
+	// HasPoster: a poster exists (embedded or downloadable via
+	// LinkPreviewer) even while ThumbPath == "", so the UI can reserve its
+	// area before it loads.
+	HasPoster bool
 }
 
 // MediaState is the download state of a message's media. Append only.
@@ -55,11 +59,11 @@ const (
 type Media struct {
 	Mime          string
 	Width, Height int           // pixels; 0 = unknown
-	Size          int64         // bytes; 0 = unknown (not stored)
-	Duration      time.Duration // audio/video; 0 = unknown (not stored)
+	Size          int64         // bytes; 0 = unknown (message_media.file_length)
+	Duration      time.Duration // audio/video; 0 = unknown (message_media.seconds, whole seconds)
 	FileName      string        // documents
 	GIF           bool          // video shown as a looping GIF
-	Voice         bool          // voice note; false when unknown (not stored)
+	Voice         bool          // voice note (message_media.ptt); false when unknown
 	ThumbPath     string        // cached thumbnail file; "" = none yet
 	LocalPath     string        // set iff State == MediaReady
 	State         MediaState

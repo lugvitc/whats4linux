@@ -41,6 +41,7 @@ func (b *Backend) handleHistorySync(v *events.HistorySync) {
 			continue
 		}
 		stored += b.storeConversation(chatJID, conv)
+		b.runHistoryHooks(conv)
 		if onDemand {
 			b.signalHistorySync(b.canon(chatJID).String())
 		} else if seed && b.seedUnread(b.canon(chatJID).String(), conv) {
@@ -83,6 +84,7 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 		if isEditMessage(web.GetMessage()) {
 			c = asEdit(c)
 		}
+		c.raw = evt
 		switch c.op {
 		case opSave:
 			c.msg.Status = statusFromWeb(web.GetStatus())
@@ -233,7 +235,7 @@ func (b *Backend) saveOrphanEdit(c converted) bool {
 	}
 	m := c.msg
 	m.ID, m.Edited = c.target, true
-	return b.saveNew(converted{op: opSave, msg: m, noBump: true}, false)
+	return b.saveNew(converted{op: opSave, msg: m, noBump: true, raw: c.raw}, false)
 }
 
 func (b *Backend) signalHistorySync(chatJID string) {

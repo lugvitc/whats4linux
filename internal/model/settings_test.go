@@ -9,7 +9,7 @@ import (
 
 func TestSettingsDefaults(t *testing.T) {
 	d := DefaultSettings()
-	if d.Theme != "system" || d.ThemeColors != nil || d.Language != "en" || d.FontScale != 100 {
+	if d.Theme != "system" || d.ThemeColors != nil || d.Language != "en" || d.FontScale != 100 || d.Renderer != "auto" {
 		t.Fatalf("defaults: %+v", d)
 	}
 	// React defaults, except EnterIsSend (true) and MinimizeToTray (false).
@@ -29,6 +29,7 @@ func TestSettingsDefaults(t *testing.T) {
 	off := map[string]bool{
 		"BlockUnknown": d.BlockUnknown, "DisableLinkPreviews": d.DisableLinkPreviews,
 		"StartAtLogin": d.StartAtLogin, "MinimizeToTray": d.MinimizeToTray,
+		"SecurityNotifications": d.SecurityNotifications,
 	}
 	for k, v := range off {
 		if v {
@@ -37,6 +38,9 @@ func TestSettingsDefaults(t *testing.T) {
 	}
 	if err := d.Validate(); err != nil {
 		t.Fatalf("defaults invalid: %v", err)
+	}
+	if len(Renderers) != 4 || Renderers[0] != "auto" {
+		t.Fatalf("Renderers %v", Renderers)
 	}
 	if len(FontScales) != 6 || FontScales[0] != 80 || FontScales[5] != 130 || MaxCustomCSS != 1<<20 {
 		t.Fatalf("FontScales %v MaxCustomCSS %d", FontScales, MaxCustomCSS)
@@ -75,6 +79,11 @@ func TestSettingsValidate(t *testing.T) {
 		"language under":   with(func(s *Settings) { s.Language = "en_US" }),
 		"language unicode": with(func(s *Settings) { s.Language = "fré" }),
 		"language newline": with(func(s *Settings) { s.Language = "en\n" }),
+		"renderer empty":   with(func(s *Settings) { s.Renderer = "" }),
+		"renderer unknown": with(func(s *Settings) { s.Renderer = "metal" }),
+		"renderer case":    with(func(s *Settings) { s.Renderer = "GL" }),
+		"renderer ngl":     with(func(s *Settings) { s.Renderer = "ngl" }),
+		"renderer space":   with(func(s *Settings) { s.Renderer = "gl " }),
 		"colour 5 digits":  with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"l": "#12345"}} }),
 		"colour no hash":   with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"l": "123456"}} }),
 		"colour non hex":   with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"l": "#12345g"}} }),
@@ -107,17 +116,21 @@ func TestSettingsValidate(t *testing.T) {
 		}
 	}
 	good := map[string]Settings{
-		"light":        with(func(s *Settings) { s.Theme = "light" }),
-		"dark":         with(func(s *Settings) { s.Theme = "dark" }),
-		"font 80":      with(func(s *Settings) { s.FontScale = 80 }),
-		"font 130":     with(func(s *Settings) { s.FontScale = 130 }),
-		"language 35":  with(func(s *Settings) { s.Language = strings.Repeat("a", 35) }),
-		"language tag": with(func(s *Settings) { s.Language = "zh-Hant-TW" }),
-		"language num": with(func(s *Settings) { s.Language = "es-419" }),
-		"colours":      with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"a": "#abc", "b": "#AABBCC", "c": "#aabbcc80"}} }),
-		"64x64":        with(func(s *Settings) { s.ThemeColors = colors(64, 64, "#000000") }),
-		"empty group":  with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": nil} }),
-		"empty map":    with(func(s *Settings) { s.ThemeColors = ThemeColors{} }),
+		"light":          with(func(s *Settings) { s.Theme = "light" }),
+		"dark":           with(func(s *Settings) { s.Theme = "dark" }),
+		"font 80":        with(func(s *Settings) { s.FontScale = 80 }),
+		"font 130":       with(func(s *Settings) { s.FontScale = 130 }),
+		"language 35":    with(func(s *Settings) { s.Language = strings.Repeat("a", 35) }),
+		"language tag":   with(func(s *Settings) { s.Language = "zh-Hant-TW" }),
+		"language num":   with(func(s *Settings) { s.Language = "es-419" }),
+		"renderer cairo": with(func(s *Settings) { s.Renderer = "cairo" }),
+		"renderer gl":    with(func(s *Settings) { s.Renderer = "gl" }),
+		"renderer vk":    with(func(s *Settings) { s.Renderer = "vulkan" }),
+		"security on":    with(func(s *Settings) { s.SecurityNotifications = true }),
+		"colours":        with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"a": "#abc", "b": "#AABBCC", "c": "#aabbcc80"}} }),
+		"64x64":          with(func(s *Settings) { s.ThemeColors = colors(64, 64, "#000000") }),
+		"empty group":    with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": nil} }),
+		"empty map":      with(func(s *Settings) { s.ThemeColors = ThemeColors{} }),
 		"react names": with(func(s *Settings) {
 			s.ThemeColors = ThemeColors{"Button": {"toggle circle": "#ffffff", "bg_hover-2": "#000"}}
 		}),

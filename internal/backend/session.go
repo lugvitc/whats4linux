@@ -40,6 +40,8 @@ type session struct {
 	mu     sync.Mutex         // guards closed and ops.Add
 	closed bool
 	ops    sync.WaitGroup // operations in flight
+
+	values sessionValues // milestone extension state (sessionValue); cleared by close
 }
 
 // noSession stands in before the first session is opened.
@@ -118,6 +120,7 @@ func (s *session) drain(log waLog.Logger) bool {
 
 // close releases the session's databases.
 func (s *session) close() error {
+	s.values.clear()
 	var err error
 	if s.store != nil {
 		err = errors.Join(err, s.store.Close())

@@ -81,6 +81,9 @@ type Store struct {
 	// chatsReadHook runs inside queryChats between its two SELECTs (tests).
 	chatsReadHook func()
 	lastEvict     time.Time // guarded by fileMu
+	// lastSeq is the highest messages.seq assigned. Loaded by Open, then
+	// read and written only by the writer goroutine (SaveMessage).
+	lastSeq int64
 }
 
 // Open opens (creating if needed) the database at path, applies the
@@ -109,6 +112,10 @@ func Open(path string, opts ...Option) (*Store, error) {
 	if err := initSchema(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("store: init %s: %w", path, err)
+	}
+	if err := db.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM messages`).Scan(&s.lastSeq); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("store: read sequence %s: %w", path, err)
 	}
 	s.db, s.jobs, s.done = db, make(chan job), make(chan struct{})
 	go s.runWriter()

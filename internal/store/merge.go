@@ -13,13 +13,14 @@ type chatRow struct {
 	unread       int64
 	lastID       sql.NullString
 	lastActivity int64
+	markedUnread int64
 }
 
 // readChat loads the mergeable fields of a chat row; ok is false if missing.
 func readChat(tx *sql.Tx, jid string) (r chatRow, ok bool, err error) {
 	err = tx.QueryRow(`SELECT name, pinned_at, archived, muted_until, unread_count,
-		last_message_id, last_activity FROM chats WHERE jid = ?`, jid).
-		Scan(&r.name, &r.pinnedAt, &r.archived, &r.mutedUntil, &r.unread, &r.lastID, &r.lastActivity)
+		last_message_id, last_activity, COALESCE(marked_unread, 0) FROM chats WHERE jid = ?`, jid).
+		Scan(&r.name, &r.pinnedAt, &r.archived, &r.mutedUntil, &r.unread, &r.lastID, &r.lastActivity, &r.markedUnread)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, false, nil
 	}
@@ -28,7 +29,8 @@ func readChat(tx *sql.Tx, jid string) (r chatRow, ok bool, err error) {
 
 // mergeRows combines a LID chat row into its PN row (spec rules): sum
 // unread, newest activity (and its preview), keep pin/mute/archive if either
-// has it (latest pin, longest mute, forever wins), prefer the PN name when
+// has it (latest pin, longest mute, forever wins; marked unread if either
+// is), prefer the PN name when
 // non-empty. Kind and community fields stay those of the PN row.
 func mergeRows(from, to chatRow) chatRow {
 	out := to
@@ -39,6 +41,7 @@ func mergeRows(from, to chatRow) chatRow {
 		out.pinnedAt = from.pinnedAt
 	}
 	out.archived = max(from.archived, to.archived)
+	out.markedUnread = max(from.markedUnread, to.markedUnread)
 	switch {
 	case from.mutedUntil == mutedForever || to.mutedUntil == mutedForever:
 		out.mutedUntil = mutedForever
@@ -57,7 +60,7 @@ func mergeRows(from, to chatRow) chatRow {
 // message whose ID already exists in toJID is dropped together with its
 // children, keeping the toJID copy), fromJID as sender and as receipt
 // recipient is rewritten to toJID in the merged chat (a toJID receipt for
-// the same message wins), and the chat rows are combined (see mergeRows;
+// the same message wins, filling its unset times from the fromJID row), and the chat rows are combined (see mergeRows;
 // the toJID row is created from the fromJID row if missing).
 func (s *Store) MergeChat(fromJID, toJID string) error {
 	if fromJID == "" || toJID == "" {
@@ -81,7 +84,9 @@ func (s *Store) MergeChat(fromJID, toJID string) error {
 			{`UPDATE messages SET sender_jid = ?2 WHERE chat_jid = ?2 AND sender_jid = ?1`, []any{fromJID, toJID}},
 			{`UPDATE messages SET reply_to_sender = ?2 WHERE chat_jid = ?2 AND reply_to_sender = ?1`, []any{fromJID, toJID}},
 			// The LID peer as receipt recipient: a PN row for the same
-			// message wins the primary key conflict.
+			// message wins the primary key conflict, after taking the
+			// times it lacks from the LID row.
+			{mergeReceiptTimesSQL(` AND chat_jid = ?2`), []any{fromJID, toJID}},
 			{`DELETE FROM message_receipts WHERE chat_jid = ?2 AND recipient_jid = ?1
 				AND EXISTS (SELECT 1 FROM message_receipts p WHERE p.chat_jid = ?2
 				AND p.message_id = message_receipts.message_id AND p.recipient_jid = ?2)`, []any{fromJID, toJID}},
@@ -111,8 +116,8 @@ func mergeChatRows(tx *sql.Tx, fromJID, toJID string) error {
 	}
 	m := mergeRows(from, to)
 	if _, err := tx.Exec(`UPDATE chats SET name = ?, pinned_at = ?, archived = ?, muted_until = ?,
-		unread_count = ?, last_message_id = ?, last_activity = ? WHERE jid = ?`,
-		m.name, m.pinnedAt, m.archived, m.mutedUntil, m.unread, m.lastID, m.lastActivity, toJID); err != nil {
+		unread_count = ?, last_message_id = ?, last_activity = ?, marked_unread = ? WHERE jid = ?`,
+		m.name, m.pinnedAt, m.archived, m.mutedUntil, m.unread, m.lastID, m.lastActivity, m.markedUnread, toJID); err != nil {
 		return err
 	}
 	_, err = tx.Exec(`DELETE FROM chats WHERE jid = ?`, fromJID)

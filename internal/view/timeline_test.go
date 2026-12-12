@@ -21,9 +21,10 @@ func tlIDs(msgs []model.Message) []string {
 }
 
 // A busy group: 100 messages stamped in the same second (plus a few in the
-// seconds around it) arrive in random order. The live timeline must list
-// them exactly as the store pages them (ts, then id), so a later refetch
-// does not reorder what the user sees.
+// seconds around it) are stored, then reach the timeline (carrying the
+// store's arrival sequence, as the backend publishes them) in random order.
+// The live timeline must list them exactly as the store pages them (ts,
+// then seq), so a later refetch does not reorder what the user sees.
 func TestBurstOrdering(t *testing.T) {
 	s, err := store.Open(filepath.Join(t.TempDir(), "data.db"))
 	if err != nil {
@@ -59,7 +60,7 @@ func TestBurstOrdering(t *testing.T) {
 
 	rng := rand.New(rand.NewPCG(7, 11))
 	for round := range 5 {
-		arrival := slices.Clone(msgs)
+		arrival := slices.Clone(stored)
 		rng.Shuffle(len(arrival), func(i, j int) { arrival[i], arrival[j] = arrival[j], arrival[i] })
 		var live []model.Message
 		for _, m := range arrival {

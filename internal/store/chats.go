@@ -27,6 +27,7 @@ type ChatPatch struct {
 	ParentJID                        *string
 	IsParent, IsDefaultSub, Archived *bool
 	PinnedAt, MutedUntil             *time.Time
+	MarkedUnread                     *bool // chats.marked_unread (model.Chat.MarkedUnread)
 }
 
 func pinnedValue(t time.Time) any {
@@ -88,6 +89,9 @@ func (s *Store) UpsertChat(p ChatPatch) error {
 	}
 	if p.MutedUntil != nil {
 		sets = append(sets, set{"muted_until", mutedValue(*p.MutedUntil)})
+	}
+	if p.MarkedUnread != nil {
+		sets = append(sets, set{"marked_unread", boolInt(*p.MarkedUnread)})
 	}
 	return s.write(func(tx *sql.Tx) error {
 		if err := ensureChat(tx, p.JID, model.ChatDirect); err != nil {
@@ -200,7 +204,7 @@ func (s *Store) queryChats(where string, args ...any) (out []model.Chat, err err
 func scanChats(ctx context.Context, q queryer, where string, args []any) ([]model.Chat, error) {
 	rows, err := q.QueryContext(ctx, `SELECT c.jid, c.kind, COALESCE(c.name, ''), COALESCE(c.parent_jid, ''),
 		c.is_parent, c.is_default_sub, COALESCE(c.pinned_at, 0), c.archived, c.muted_until,
-		c.unread_count, c.last_activity,
+		c.unread_count, c.last_activity, COALESCE(c.marked_unread, 0),
 		COALESCE(m.text, ''), COALESCE(m.kind, 0), COALESCE(m.sender_jid, ''), COALESCE(m.from_me, 0),
 		COALESCE(m.status, 0), COALESCE(m.deleted, 0)
 		FROM chats c
@@ -215,11 +219,11 @@ func scanChats(ctx context.Context, q queryer, where string, args []any) ([]mode
 	var out []model.Chat
 	for rows.Next() {
 		var c model.Chat
-		var isParent, isDefaultSub, archived, fromMe, deleted int
+		var isParent, isDefaultSub, archived, fromMe, deleted, marked int
 		var pinnedAt, mutedUntil, lastActivity int64
 		var sender string
 		if err := rows.Scan(&c.ID, &c.Kind, &c.Name, &c.ParentJID, &isParent, &isDefaultSub,
-			&pinnedAt, &archived, &mutedUntil, &c.Unread, &lastActivity,
+			&pinnedAt, &archived, &mutedUntil, &c.Unread, &lastActivity, &marked,
 			&c.LastMessage, &c.LastKind, &sender, &fromMe, &c.LastStatus, &deleted); err != nil {
 			return nil, err
 		}
@@ -227,6 +231,7 @@ func scanChats(ctx context.Context, q queryer, where string, args []any) ([]mode
 			c.LastKind, c.LastMessage = model.KindDeleted, ""
 		}
 		c.IsParent, c.IsDefaultSub, c.Archived, c.LastFromMe = isParent != 0, isDefaultSub != 0, archived != 0, fromMe != 0
+		c.MarkedUnread = marked != 0
 		if pinnedAt != 0 {
 			c.Pinned, c.PinnedAt = true, time.Unix(pinnedAt, 0)
 		}

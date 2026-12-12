@@ -260,5 +260,5 @@ func SameChat(a, b model.Chat) bool {
 		a.Unread == b.Unread && a.Pinned == b.Pinned && a.Muted == b.Muted && a.Archived == b.Archived &&
 		a.ParentJID == b.ParentJID && a.IsParent == b.IsParent && a.IsDefaultSub == b.IsDefaultSub &&
 		a.PinnedAt.Equal(b.PinnedAt) && a.MutedUntil.Equal(b.MutedUntil) &&
-		slices.Equal(a.LastEntities, b.LastEntities)
+		slices.Equal(a.LastEntities, b.LastEntities) && a.MarkedUnread == b.MarkedUnread
 }

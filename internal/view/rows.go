@@ -2,7 +2,6 @@ package view
 
 import (
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -73,8 +72,8 @@ func MergeOlder(cur, older []model.Message) []model.Message {
 	return append(out, cur...)
 }
 
-// AppendNew inserts m at its place in the timeline order (At, then ID: the
-// store's paging order), so messages arriving out of order still list like
+// AppendNew inserts m at its place in the timeline order (model.Cursor:
+// At, then Seq, then ID; the store's paging order), so messages arriving out of order still list like
 // a fresh fetch. If m's ID exists, that entry is replaced (and re-placed if
 // its time changed); the status only changes when m's advances it (see
 // StatusAdvances), because the backend's pending echo of a send, the send's
@@ -113,8 +112,8 @@ func ReplaceMessage(cur []model.Message, m model.Message) ([]model.Message, bool
 
 // mergeUpdate is the newer copy m of message old: the status only advances
 // (StatusAdvances), display fields the backend fills only when paging
-// (SenderName; store.Message leaves it empty) are kept from old when m
-// lacks them, and so are old's aux pointers (Quote, Media, Poll, Contact,
+// (SenderName; store.Message leaves it empty) and Seq (0 in a live echo) are
+// kept from old when m lacks them, and so are old's aux pointers (Quote, Media, Poll, Contact,
 // LinkPreview, Reactions) where m's are nil: an update carries no aux data.
 // A non-nil aux pointer in m replaces old's (an empty ReactionSet clears
 // the reactions). Exception: an edit (m.Edited) replaces LinkPreview with
@@ -131,6 +130,9 @@ func mergeUpdate(old, m model.Message) model.Message {
 	}
 	if m.SenderID == "" {
 		m.SenderID = old.SenderID
+	}
+	if m.Seq == 0 {
+		m.Seq = old.Seq
 	}
 	m.Quote = keepAux(m.Quote, old.Quote)
 	m.Media = keepAux(m.Media, old.Media)
@@ -153,7 +155,8 @@ func keepAux[T any](cur, old *T) *T {
 
 // MergeMessages merges page into cur in one pass: page entries replace the
 // cur entries with their IDs (see mergeUpdate), new ones are added, and the
-// result is in timeline order (At, then ID). Inputs are not modified.
+// result is in timeline order (At, then Seq, then ID: model.Cursor).
+// Inputs are not modified.
 func MergeMessages(cur, page []model.Message) []model.Message {
 	idx := make(map[string]int, len(cur))
 	out := slices.Clone(cur)
@@ -168,12 +171,9 @@ func MergeMessages(cur, page []model.Message) []model.Message {
 		idx[m.ID] = len(out)
 		out = append(out, m)
 	}
-	// The order of model.Cursor.Before: time, then ID.
+	// The order of model.Cursor: time, then arrival sequence, then ID.
 	slices.SortStableFunc(out, func(a, b model.Message) int {
-		if c := a.At.Compare(b.At); c != 0 {
-			return c
-		}
-		return strings.Compare(a.ID, b.ID)
+		return model.CursorOf(a).Compare(model.CursorOf(b))
 	})
 	return out
 }

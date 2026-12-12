@@ -2,7 +2,7 @@ package store
 
 // schemaVersion is stored in PRAGMA user_version. Open refuses databases
 // written by a newer schema and upgrades older ones with migrations.
-const schemaVersion = 2
+const schemaVersion = 3
 
 // schemaSQL is the version 1 data.db schema (docs/specs/2026-12-11-gtk-rewrite-design.md,
 // "Storage schema"). Message-scoped auxiliary tables keep the columns of their
@@ -128,4 +128,37 @@ CREATE TABLE message_receipts (
   FOREIGN KEY (chat_jid, message_id) REFERENCES messages(chat_jid, id)
     ON DELETE CASCADE ON UPDATE CASCADE
 ) WITHOUT ROWID;`,
+	// 3 (user-approved 2026-12-12): the marked-unread flag of a chat, media
+	// metadata known before download (size in bytes, duration in seconds,
+	// voice note), and receipts keeping each recipient's delivered, read
+	// and played times (Unix seconds; NULL = not yet) instead of one status.
+	// message_receipts is rebuilt (create, copy, drop, rename): an old row's
+	// ts moves into the column of its status (2 delivered, 3 read, 4 played,
+	// the append-only model.MessageStatus values); other statuses keep the
+	// row with no time. messages.seq is the arrival sequence (assigned on
+	// first insert, never changed; ties at one second keep arrival order):
+	// existing rows are numbered in (ts, id) order, and messages_seq serves
+	// the (ts, seq) paging order.
+	`ALTER TABLE chats ADD COLUMN marked_unread INTEGER DEFAULT 0;
+ALTER TABLE message_media ADD COLUMN file_length INTEGER;
+ALTER TABLE message_media ADD COLUMN seconds INTEGER;
+ALTER TABLE message_media ADD COLUMN ptt INTEGER DEFAULT 0;
+CREATE TABLE message_receipts_v3 (
+  chat_jid TEXT NOT NULL, message_id TEXT NOT NULL, recipient_jid TEXT NOT NULL,
+  delivered_at INTEGER, read_at INTEGER, played_at INTEGER,
+  PRIMARY KEY (chat_jid, message_id, recipient_jid),
+  FOREIGN KEY (chat_jid, message_id) REFERENCES messages(chat_jid, id)
+    ON DELETE CASCADE ON UPDATE CASCADE
+) WITHOUT ROWID;
+INSERT INTO message_receipts_v3 (chat_jid, message_id, recipient_jid, delivered_at, read_at, played_at)
+  SELECT chat_jid, message_id, recipient_jid,
+    CASE WHEN status = 2 THEN ts END, CASE WHEN status = 3 THEN ts END, CASE WHEN status = 4 THEN ts END
+  FROM message_receipts;
+DROP TABLE message_receipts;
+ALTER TABLE message_receipts_v3 RENAME TO message_receipts;
+ALTER TABLE messages ADD COLUMN seq INTEGER;
+UPDATE messages SET seq = r.n FROM
+  (SELECT chat_jid, id, ROW_NUMBER() OVER (ORDER BY ts, id) AS n FROM messages) AS r
+  WHERE messages.chat_jid = r.chat_jid AND messages.id = r.id;
+CREATE INDEX messages_seq ON messages(chat_jid, ts, seq);`,
 }

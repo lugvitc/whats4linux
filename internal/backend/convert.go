@@ -2,6 +2,7 @@ package backend
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -48,6 +50,9 @@ type converted struct {
 	// order when the chat already has activity (an orphan history edit
 	// stands for an older message; its time is the edit's).
 	noBump bool
+	// raw is the whatsmeow message this was converted from, for hooks
+	// (saveHook, opAppliedHook); nil when unknown. Never modified.
+	raw *events.Message
 }
 
 // unwrapMessage peels container messages (ephemeral, view-once, device-sent,
@@ -233,13 +238,23 @@ type mediaSource interface {
 	GetMediaKey() []byte
 	GetFileSHA256() []byte
 	GetFileEncSHA256() []byte
+	GetFileLength() uint64
 }
 
 func mediaOf(t mtypes.MediaType, src mediaSource) *store.Media {
 	return &store.Media{
 		Type: int(t), URL: src.GetURL(), Mimetype: src.GetMimetype(), DirectPath: src.GetDirectPath(),
 		MediaKey: src.GetMediaKey(), FileSHA256: src.GetFileSHA256(), FileEncSHA256: src.GetFileEncSHA256(),
+		FileLength: fileLength(src.GetFileLength()),
 	}
+}
+
+// fileLength converts a protobuf file size; sizes beyond int64 are unknown (0).
+func fileLength(n uint64) int64 {
+	if n > math.MaxInt64 {
+		return 0
+	}
+	return int64(n)
 }
 
 // fillContent sets kind, text, entities, reply/forward info and aux rows of
@@ -268,11 +283,12 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 		m.Kind, markup, ci = model.KindVideo, vid.GetCaption(), vid.GetContextInfo()
 		c.media = mediaOf(mtypes.MediaTypeVideo, vid)
 		c.media.Width, c.media.Height, c.media.Thumbnail = int(vid.GetWidth()), int(vid.GetHeight()), vid.GetJPEGThumbnail()
-		c.media.GifPlayback = vid.GetGifPlayback()
+		c.media.GifPlayback, c.media.Seconds = vid.GetGifPlayback(), int(vid.GetSeconds())
 	case msg.GetAudioMessage() != nil:
 		aud := msg.GetAudioMessage()
 		m.Kind, ci = model.KindAudio, aud.GetContextInfo()
 		c.media = mediaOf(mtypes.MediaTypeAudio, aud)
+		c.media.Seconds, c.media.PTT = int(aud.GetSeconds()), aud.GetPTT()
 	case msg.GetDocumentMessage() != nil:
 		doc := msg.GetDocumentMessage()
 		m.Kind, markup, ci, m.FileName = model.KindDocument, doc.GetCaption(), doc.GetContextInfo(), validUTF8(doc.GetFileName())
