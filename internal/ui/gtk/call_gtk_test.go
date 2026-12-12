@@ -1864,3 +1864,98 @@ func TestCallPendingAppliedOnce(t *testing.T) {
 		}},
 	)...)
 }
+
+// TestCallWindowDestroyedTwice: the window closing while a call rings (the
+// application's own shutdown destroys it again later, and the controller's
+// shutdown hook runs after that) silences everything once, prunes the
+// controller for good (late events, logout and notification actions do
+// not bring it back) and survives repeated destroys and shutdowns. Hiding
+// the window (close to tray) keeps the controller.
+func TestCallWindowDestroyedTwice(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	s := callTestInstall(t)
+	b := newCallTestBackend()
+	b.answer = true
+	var (
+		h      *Host
+		win    *gtk.ApplicationWindow
+		app    *gtk.Application
+		ctl    *callCtl
+		events atomic.Int32
+	)
+	registerEventHandler(model.EventCall, "zz-call-test-probe", func(*Host, model.Event) { events.Add(1) })
+	c1 := callTestRinging("c1", callTestAlice)
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"ring", func(u *ui) bool {
+			h, win, app, ctl = u.c.host(), u.window, u.app, callCtlOf(u.c.host())
+			b.emit(c1)
+			return true
+		}},
+		uiStep{"ringing, lists open", func(u *ui) bool {
+			if !s.ringing || len(s.notes) != 1 {
+				return false
+			}
+			o := ctl.overlay
+			o.setDevicesOpen(true)
+			o.answer.GrabFocus()
+			return o.devices.loaded
+		}},
+		uiStep{"hide keeps the controller", func(u *ui) bool {
+			win.SetVisible(false)
+			if callCtls[h] != ctl || ctl.down {
+				failf("hiding the window dropped the call controller")
+			}
+			win.SetVisible(true)
+			return true
+		}},
+		uiStep{"window destroyed", func(u *ui) bool {
+			if callCtls[h] != ctl {
+				failf("controller lost before the window closed")
+			}
+			app.Hold() // keep the application while the window is gone
+			ctl.pend(true, "headset", "c1")
+			ctl.overlay.devices.load() // in flight while the window goes
+			win.Destroy()
+			if _, ok := callCtls[h]; ok {
+				failf("controller kept after the window closed")
+			}
+			if s.ringing || len(s.withdrawn) != 1 || !ctl.down || ctl.overlay != nil || ctl.pendID != "" {
+				failf("not silenced: ringing %v withdrawn %v down %v", s.ringing, s.withdrawn, ctl.down)
+			}
+			win.Destroy() // twice
+			ctl.shutdown()
+			ctl.shutdown()
+			return true
+		}},
+		uiStep{"late event", func(u *ui) bool {
+			events.Store(0)
+			b.emit(callTestRinging("c2", callTestBob))
+			b.events <- model.Event{Type: model.EventLoggedOut}
+			ctl.fromNotification(callAnswer, "c1")
+			ctl.act(callHangUp)
+			return true
+		}},
+		uiStep{"still pruned", func(u *ui) bool {
+			if events.Load() == 0 {
+				return false
+			}
+			if _, ok := callCtls[h]; ok {
+				failf("an event after the window closed recreated the controller")
+			}
+			if s.ringing || s.rings != 1 || len(s.notes) != 1 || b.count("answer") != 0 || b.count("hangup") != 0 {
+				failf("rang %d notes %d ops %v after close", s.rings, len(s.notes), b.opList())
+			}
+			app.Release()
+			return true
+		}},
+	)...)
+	// The runner's shutdown ran the controller's shutdown hook and
+	// destroyed the window again.
+	win.Destroy()
+	ctl.shutdown()
+	if _, ok := callCtls[h]; ok {
+		t.Fatal("controller back after shutdown")
+	}
+}

@@ -33,17 +33,23 @@ func registerCallExtensions() {
 		Activate: placeCall,
 	})
 	registerSidebarFooter(SidebarFooterSpec{ID: "call-overlay", New: newCallOverlay})
+	// Events never create a controller: the overlay and the startup hook
+	// do, and a closed window's controller must stay gone.
 	registerEventHandler(model.EventCall, "call-overlay", func(h *Host, ev model.Event) {
-		if ev.Call != nil {
-			callCtlOf(h).apply(*ev.Call)
+		if ctl := callCtls[h]; ctl != nil && ev.Call != nil {
+			ctl.apply(*ev.Call)
 		}
 	})
 	registerEventHandler(model.EventCall, "call-notify", func(h *Host, ev model.Event) {
-		if ev.Call != nil {
-			callCtlOf(h).updateNotification(*ev.Call)
+		if ctl := callCtls[h]; ctl != nil && ev.Call != nil {
+			ctl.updateNotification(*ev.Call)
 		}
 	})
-	registerEventHandler(model.EventLoggedOut, "call-reset", func(h *Host, _ model.Event) { callCtlOf(h).reset() })
+	registerEventHandler(model.EventLoggedOut, "call-reset", func(h *Host, _ model.Event) {
+		if ctl := callCtls[h]; ctl != nil {
+			ctl.reset()
+		}
+	})
 	registerStartup("call-state", callStartup)
 	registerScreenshotAction("call-devices", callShotDevices)
 	registerScreenshotAction("call-active", callShotActive)
@@ -269,23 +275,41 @@ func (ctl *callCtl) reset() {
 	ctl.render()
 }
 
-// shutdown silences everything for good (the application quits).
+// shutdown silences everything for good (the application quits, or the
+// window closed). Idempotent: the window closing and the application's
+// shutdown both call it, in either order.
 func (ctl *callCtl) shutdown() {
+	if ctl.down {
+		return
+	}
+	ctl.down = true // first: nothing below moves focus or starts anything
 	ctl.reset()
-	ctl.down = true
 	sounds.stopAll()
+}
+
+// close detaches the controller from its window, which is being destroyed
+// (unrealize): silenced, its widgets never touched again, pruned.
+func (ctl *callCtl) close() {
+	ctl.shutdown()
+	ctl.overlay = nil
+	if callCtls[ctl.h] == ctl {
+		delete(callCtls, ctl.h)
+	}
 }
 
 // act runs b (Answer, Reject, Hang up) off the main thread; the buttons
 // are insensitive meanwhile. Answering or rejecting silences the ring at
 // once.
 func (ctl *callCtl) act(b callButton) {
+	if ctl.down {
+		return
+	}
 	cs := callService(ctl.h)
 	if cs == nil {
 		ctl.h.Toast(i18n.T("Calls aren't available"))
 		return
 	}
-	if ctl.busy || ctl.down {
+	if ctl.busy {
 		return
 	}
 	id, gen := ctl.call.ID, ctl.gen
@@ -484,7 +508,7 @@ func callStartup(h *Host) {
 	if w := h.Window(); w != nil {
 		w.NotifyProperty("is-active", ctl.reconsider)
 		w.NotifyProperty("visible", ctl.reconsider)
-		w.ConnectUnrealize(func() { delete(callCtls, h) }) // window closed
+		w.ConnectUnrealize(ctl.close) // window closed
 	}
 	if app := callApp(h); app != nil {
 		app.ConnectShutdown(ctl.shutdown)
