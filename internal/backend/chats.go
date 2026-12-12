@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -280,6 +281,35 @@ func (b *Backend) ToggleChatMute(ctx context.Context, chatID string, muted bool)
 	b.sendAppState(ctx, "mute", appstate.BuildMute(jid, muted, 0))
 	return nil
 }
+
+// MuteChatFor mutes a chat until a time (zero = forever; local first, then
+// app state; the chat ID is canonicalised). An end time that has already
+// passed is refused.
+// Performs network and disk I/O; never call it on the GTK main thread.
+func (b *Backend) MuteChatFor(ctx context.Context, chatID string, until time.Time) error {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	jid, err := parseJID(chatID)
+	if err != nil {
+		return err
+	}
+	if until.IsZero() {
+		return b.ToggleChatMute(ctx, chatID, true)
+	}
+	if !until.After(time.Now()) {
+		return fmt.Errorf("backend: mute end %v has passed", until)
+	}
+	jid = b.canon(jid)
+	end := until.UnixMilli()
+	b.applyMute(jid.String(), true, end)
+	b.sendAppState(ctx, "mute", appstate.BuildMuteAbs(jid, true, &end))
+	return nil
+}
+
+var _ model.TimedMuter = (*Backend)(nil)
 
 func (b *Backend) sendAppState(ctx context.Context, what string, patch appstate.PatchInfo) {
 	client, err := b.loggedIn()

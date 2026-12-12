@@ -80,21 +80,36 @@ func (s *session) end() {
 
 // drainWarnAfter is how long drain waits before logging that operations
 // are holding up a Logout (they were cancelled; one ignoring its context
-// is a bug).
-var drainWarnAfter = 10 * time.Second
+// is a bug). drainGiveUpAfter is the hard cap: Logout then goes on without
+// them rather than hang forever.
+var (
+	drainWarnAfter   = 10 * time.Second
+	drainGiveUpAfter = 30 * time.Second
+)
 
-// drain waits for the operations registered before end.
-func (s *session) drain(log waLog.Logger) {
+// drain waits for the operations registered before end. It reports false
+// when it gave up after drainGiveUpAfter with operations still running
+// (logged as an error): those may then fail on the closed stores.
+func (s *session) drain(log waLog.Logger) bool {
 	done := make(chan struct{})
 	go func() {
 		s.ops.Wait()
 		close(done)
 	}()
-	select {
-	case <-done:
-	case <-time.After(drainWarnAfter):
-		log.Warnf("logout: waiting for cancelled operations to return")
-		<-done
+	warn := time.NewTimer(drainWarnAfter)
+	defer warn.Stop()
+	giveUp := time.NewTimer(drainGiveUpAfter)
+	defer giveUp.Stop()
+	for {
+		select {
+		case <-done:
+			return true
+		case <-warn.C:
+			log.Warnf("logout: waiting for cancelled operations to return")
+		case <-giveUp.C:
+			log.Errorf("logout: operations still running after %v; logging out without them", drainGiveUpAfter)
+			return false
+		}
 	}
 }
 

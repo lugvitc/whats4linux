@@ -80,7 +80,11 @@ func (l *chatList) apply(ev model.Event) bool {
 	case model.EventMessageStatus:
 		l.replace(view.ApplyStatus(l.chats, ev.ChatID, ev.NewStatus))
 	case model.EventChatMuted:
-		l.replace(view.ApplyMuted(l.chats, ev.ChatID, ev.Muted))
+		if ev.Chat != nil { // carries the mute end (timed mutes)
+			l.replace(view.ApplyMuteUntil(l.chats, ev.ChatID, ev.Muted, ev.Chat.MutedUntil))
+		} else {
+			l.replace(view.ApplyMuted(l.chats, ev.ChatID, ev.Muted))
+		}
 	case model.EventChatUpdate:
 		if ev.Chat == nil {
 			return false

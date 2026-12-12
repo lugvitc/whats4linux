@@ -64,17 +64,21 @@ func TestChatStateToggles(t *testing.T) {
 		t.Fatal("archive not stored")
 	}
 
-	if err := b.MuteChatFor(ctx, id, 8*time.Hour); err != nil {
+	if err := b.MuteChatFor(ctx, id, fixedNow.Add(8*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if ev = waitEvent(t, b, time.Second); ev.Type != model.EventChatMuted || ev.ChatID != id || !ev.Muted {
+	if ev = waitEvent(t, b, time.Second); ev.Type != model.EventChatMuted || ev.ChatID != id || !ev.Muted ||
+		ev.Chat == nil || !ev.Chat.MutedUntil.Equal(fixedNow.Add(8*time.Hour)) {
 		t.Fatalf("mute event %+v", ev)
 	}
 	chats, _ = b.ListChats(ctx)
 	if c := chatByID(t, chats, id); !c.Muted || !c.MutedUntil.Equal(fixedNow.Add(8*time.Hour)) {
 		t.Fatalf("timed mute stored as %+v", c)
 	}
-	if err := b.MuteChatFor(ctx, id, 0); err != nil {
+	if err := b.MuteChatFor(ctx, id, fixedNow); err == nil {
+		t.Fatal("mute ending now accepted")
+	}
+	if err := b.MuteChatFor(ctx, id, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	waitEvent(t, b, time.Second)
@@ -101,7 +105,7 @@ func TestChatStateErrors(t *testing.T) {
 		"pin":     func(c context.Context, id string) error { return b.ToggleChatPin(c, id, true) },
 		"archive": func(c context.Context, id string) error { return b.ToggleChatArchive(c, id, true) },
 		"mute":    func(c context.Context, id string) error { return b.ToggleChatMute(c, id, true) },
-		"mutefor": func(c context.Context, id string) error { return b.MuteChatFor(c, id, time.Hour) },
+		"mutefor": func(c context.Context, id string) error { return b.MuteChatFor(c, id, fixedNow.Add(time.Hour)) },
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()

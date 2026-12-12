@@ -22,7 +22,7 @@ import (
 type menuCall struct {
 	op, chatID string
 	on         bool
-	d          time.Duration
+	until      time.Time
 }
 
 // menuBackend adds the chat-state API (and optionally timed mutes) to
@@ -70,8 +70,8 @@ func (b *menuBackend) lastCall() menuCall {
 // timedBackend also supports MuteChatFor.
 type timedBackend struct{ *menuBackend }
 
-func (b timedBackend) MuteChatFor(_ context.Context, id string, d time.Duration) error {
-	return b.record(menuCall{op: "mutefor", chatID: id, on: true, d: d})
+func (b timedBackend) MuteChatFor(_ context.Context, id string, until time.Time) error {
+	return b.record(menuCall{op: "mutefor", chatID: id, on: true, until: until})
 }
 
 // shownSidebar puts the sidebar in a window and waits until every row is
@@ -168,12 +168,12 @@ func TestChatMenuPinArchiveMute(t *testing.T) {
 		t.Fatalf("8h mute %+v", c)
 	}
 	q.runOne(t)
-	if c := b.lastCall(); c != (menuCall{op: "mutefor", chatID: "a@s.whatsapp.net", on: true, d: 8 * time.Hour}) {
+	if c := b.lastCall(); c != (menuCall{op: "mutefor", chatID: "a@s.whatsapp.net", on: true, until: chatT0.Add(8 * time.Hour)}) {
 		t.Fatalf("call %+v", c)
 	}
 	activate(t, s, "mute-1w")
 	q.runOne(t)
-	if c := b.lastCall(); c.d != 7*24*time.Hour {
+	if c := b.lastCall(); !c.until.Equal(chatT0.Add(7 * 24 * time.Hour)) {
 		t.Fatalf("call %+v", c)
 	}
 	activate(t, s, "mute-always")

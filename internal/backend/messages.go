@@ -203,12 +203,15 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 		pending := m
 		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &pending})
 	}
-	_, sendErr := b.sendMessage(ctx, chat, msg, whatsmeow.SendRequestExtra{ID: id})
+	resp, sendErr := b.sendMessage(ctx, chat, msg, whatsmeow.SendRequestExtra{ID: id})
 	st := model.StatusSent
 	if sendErr != nil {
 		st = model.StatusFailed
 	}
 	m.Status = st
+	if sendErr == nil {
+		m.At = b.serverTime(m, resp.Timestamp, stored)
+	}
 	if stored {
 		b.advanceStatus(m.ChatID, []string{id}, st)
 		if cur, err := b.st().Message(m.ChatID, id); err == nil {
@@ -219,6 +222,24 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 		return m, fmt.Errorf("backend: send: %w", sendErr)
 	}
 	return m, nil
+}
+
+// serverTime moves a sent message to the server's timestamp from the send
+// acknowledgement (the local clock may be off), updating the stored row and
+// its chat's preview when the message was stored. It returns the message's
+// time: the server's, or m.At when the server gave none or the update
+// failed.
+func (b *Backend) serverTime(m model.Message, ts time.Time, stored bool) time.Time {
+	if ts.IsZero() {
+		return m.At
+	}
+	if stored && ts.Unix() != m.At.Unix() { // the store keeps seconds
+		if err := b.st().RetimeMessage(m.ChatID, m.ID, ts); err != nil {
+			b.log.Warnf("server time of %s/%s: %v", m.ChatID, m.ID, err)
+			return m.At
+		}
+	}
+	return ts
 }
 
 // buildOutgoing turns an Outgoing into a protobuf message, uploading media.

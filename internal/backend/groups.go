@@ -166,7 +166,14 @@ func (b *Backend) repairGroupNames() {
 
 // RefreshGroups re-syncs group metadata from WhatsApp.
 // Performs network and disk I/O; never call it on the GTK main thread.
-func (b *Backend) RefreshGroups(ctx context.Context) error { return b.syncGroups(ctx) }
+func (b *Backend) RefreshGroups(ctx context.Context) error {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	return b.syncGroups(ctx)
+}
 
 // Groups lists the joined groups live from WhatsApp (network) and refreshes
 // the stored metadata.

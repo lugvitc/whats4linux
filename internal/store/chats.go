@@ -279,3 +279,21 @@ func loadLastEntities(ctx context.Context, q queryer, where string, args []any, 
 	}
 	return rows.Err()
 }
+
+// SetUnread sets the unread count of a chat (history sync seeds the count
+// the phone reports), creating the row if needed. n must not be negative.
+func (s *Store) SetUnread(chatJID string, n int) error {
+	if chatJID == "" {
+		return errors.New("store: empty chat JID")
+	}
+	if n < 0 {
+		return errors.New("store: negative unread count")
+	}
+	return s.write(func(tx *sql.Tx) error {
+		if err := ensureChat(tx, chatJID, model.ChatDirect); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE chats SET unread_count = ? WHERE jid = ?`, n, chatJID)
+		return err
+	})
+}

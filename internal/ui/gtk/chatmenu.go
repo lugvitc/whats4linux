@@ -23,12 +23,6 @@ type chatActions interface {
 	ToggleChatMute(ctx context.Context, chatID string, muted bool) error
 }
 
-// chatMuterFor mutes a chat for a while (d <= 0 = forever). Without it the
-// menu offers only a permanent mute.
-type chatMuterFor interface {
-	MuteChatFor(ctx context.Context, chatID string, d time.Duration) error
-}
-
 // Menu action names (prefix chatMenuGroup).
 const (
 	chatMenuGroup = "chatmenu"
@@ -144,7 +138,7 @@ func (m *chatMenu) open(chatID string, rect gdk.Rectangle) bool {
 	if !ok || m.s.actions() == nil {
 		return false
 	}
-	_, timed := m.s.c.Backend.(chatMuterFor)
+	_, timed := m.s.c.Backend.(model.TimedMuter) // else only a permanent mute
 	m.chatID = chatID
 	m.popover.SetMenuModel(menuModel(chatMenuItems(chat, m.s.now(), timed)))
 	m.popover.SetPointingTo(&rect)
@@ -235,16 +229,16 @@ func (s *Sidebar) setMuted(id string, muted bool, opt view.MuteOption) {
 		return
 	}
 	until := opt.Until(s.now())
-	timed, _ := s.c.Backend.(chatMuterFor)
+	timed, _ := s.c.Backend.(model.TimedMuter)
 	if muted && opt.Duration() > 0 && timed == nil {
-		return // the menu never offers this without chatMuterFor
+		return // the menu never offers this without model.TimedMuter
 	}
 	s.runChatAction(id, fieldMute, failMute,
 		func() { s.list.setMute(id, muted, until) },
 		func() { s.list.setMute(id, prev.Muted, prev.MutedUntil) },
 		func(ctx context.Context) error {
 			if muted && opt.Duration() > 0 {
-				return timed.MuteChatFor(ctx, id, opt.Duration())
+				return timed.MuteChatFor(ctx, id, until)
 			}
 			return a.ToggleChatMute(ctx, id, muted)
 		})

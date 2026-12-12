@@ -55,13 +55,15 @@ func GetCustomCSS() string {
 	return string(b)
 }
 
+// SetCustomCSS writes custom.css, private to the user (0600; an existing
+// file written earlier with wider permissions is narrowed too).
 func SetCustomCSS(css string) error {
 	if err := misc.EnsurePrivateDir(misc.ConfigDir); err != nil {
 		return err
 	}
-	return os.WriteFile(
-		filepath.Join(misc.ConfigDir, "custom.css"),
-		[]byte(css),
-		0644,
-	)
+	path := filepath.Join(misc.ConfigDir, "custom.css")
+	if err := os.WriteFile(path, []byte(css), 0o600); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o600)
 }

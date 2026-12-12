@@ -154,6 +154,7 @@ func TestSameAuthor(t *testing.T) {
 func TestRefreshNeverDropped(t *testing.T) {
 	p := newPublisher(1, nil)
 	p.retryEvery = time.Millisecond
+	p.refreshGap = 0 // the minimum gap has its own test (TestRefreshStormGuard)
 	p.publish(ev("fill"))
 	if p.publish(model.Event{Type: model.EventChatListRefresh}) || p.publish(model.Event{Type: model.EventChatListRefresh}) {
 		t.Fatal("refresh into a full buffer reported delivery")
