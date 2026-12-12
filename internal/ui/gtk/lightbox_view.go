@@ -120,7 +120,8 @@ func (lb *lightbox) fetchThumb(path string, asked bool) {
 // withFile runs f with the shown item's downloaded file. With a media
 // service it goes through FetchMedia first (it downloads a remote file,
 // re-downloads an evicted one and keeps a used one from eviction);
-// progress shows meanwhile. Without one only a ready LocalPath is used.
+// progress shows meanwhile. Without one only a ready LocalPath is used
+// (for display: launchMediaFile refuses to launch it).
 // idle (optional) runs when it ends without a file and without a status
 // to show: no media service, or the download was cancelled.
 func (lb *lightbox) withFile(f func(path string), idle func()) {

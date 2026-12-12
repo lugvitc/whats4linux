@@ -8,7 +8,6 @@ import (
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
-	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -61,17 +60,6 @@ func galleryEmptyText(k model.GalleryKind) string {
 
 // galleryOpenURI opens an http(s) link (tests replace it).
 var galleryOpenURI = openLink
-
-// galleryLaunchFile opens a downloaded file with the desktop's default
-// application (GtkFileLauncher, GTK 4.10; tests replace it).
-var galleryLaunchFile = func(win *gtk.Window, path string) {
-	l := gtk.NewFileLauncher(gio.NewFileForPath(path))
-	l.Launch(context.Background(), win, func(res gio.AsyncResulter) {
-		if err := l.LaunchFinish(res); err != nil {
-			log.Printf("open document: %v", err)
-		}
-	})
-}
 
 // galleryPage is one open gallery page. Main thread only.
 type galleryPage struct {

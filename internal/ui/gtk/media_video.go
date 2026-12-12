@@ -563,7 +563,7 @@ func (v *videoPart) launch() {
 	chatID, msgID := chat.ID, msg.ID
 	d := mediaDownloadsFor(h)
 	if !d.Available() {
-		launchMediaFile(h, chat, msg, msg.Media.LocalPath)
+		launchMediaFile(h, chat, msg, msg.Media.LocalPath) // refused there: no media service
 		return
 	}
 	d.Fetch(chatID, msgID, func(got model.Media, err error) {

@@ -249,10 +249,18 @@ func claimPlayback(s *mediaStream) {
 
 // launchMediaFile opens msg's downloaded file (path) in the desktop's
 // default application through Task 5's guard (checkAndLaunch): the file
-// is sniffed off the main thread and an executable-looking one is saved
-// to Downloads instead of being launched.
+// is sniffed off the main thread and anything but an inert file of its
+// own type is saved to Downloads instead of being launched. Without a
+// media service (path is then a bound LocalPath, not from FetchMedia)
+// nothing is launched: "Couldn't open <name>".
 func launchMediaFile(h *Host, chat model.Chat, msg model.Message, path string) {
 	if path == "" {
+		return
+	}
+	if !mediaDownloadsFor(h).Available() {
+		// No media service: the path is a bound LocalPath, not a file
+		// from FetchMedia; never launched (as openDocument).
+		h.Toast(i18n.Tf("Couldn't open %s", mediaDisplayName(msg, "")))
 		return
 	}
 	if chat.ID == "" {
