@@ -69,8 +69,18 @@ in later milestones.
 
 > ⚠️ Project is under active development
 
-Needs Go and the GTK 4 development files (`gtk4`, `pkg-config`); the first build
-compiles the gotk4 bindings and takes several minutes.
+Prerequisites:
+
+- Go and `pkg-config`;
+- the GTK 4 development files (`gtk4`; Debian/Ubuntu `libgtk-4-dev`, Fedora
+  `gtk4-devel`, Arch `gtk4`) for the app;
+- the GTK 3 and Ayatana AppIndicator development files for the tray helper
+  (`whats4linux_tray`): Debian/Ubuntu `libgtk-3-dev libayatana-appindicator3-dev`,
+  Fedora `gtk3-devel libayatana-appindicator-gtk3-devel`, Arch `gtk3
+  libayatana-appindicator`. Without them `./scripts/build.sh` cannot build
+  the helper (the app itself still builds with `go build`).
+
+The first build compiles the gotk4 bindings and takes several minutes.
 
 ```bash
 git clone https://github.com/lugvitc/whats4linux
@@ -131,18 +141,29 @@ every notification daemon serves. Set `GNOTIFICATION_BACKEND` (`gtk`,
 
 ### Rendering and memory
 
-When `GSK_RENDERER` is unset the app uses GTK's Cairo (software) renderer: it
-draws this UI identically and needs less than half the memory of the GPU
-renderers. Idle resident memory of the app with a chat open (fake mode,
+If scrolling stutters or uses a lot of CPU, start the app with the GL
+renderer first:
+
+```bash
+GSK_RENDERER=gl whats4linux
+```
+
+When `GSK_RENDERER` is unset the app picks a renderer itself (**Auto**): GTK's
+Cairo (software) renderer when every monitor is at scale 1 and no larger
+than 1920×1200 (and the window fits that too), GL otherwise (HiDPI or large
+screens). Cairo draws this UI identically and needs less than half the
+memory of the GPU renderers, but its CPU cost grows with the pixel count.
+`GSK_RENDERER`, when set (even empty, which means GTK's own choice), always
+wins. Idle resident memory of the app with a chat open (fake mode,
 1280x800, 30 s idle, GTK 4.24, Wayland, NVIDIA; two runs):
 
 | `GSK_RENDERER` | RSS | PSS |
 |---|---|---|
-| unset (GTK's choice: vulkan) | 323 / 325 MB | 203 / 206 MB |
+| `` (empty: GTK's own choice, vulkan here) | 323 / 325 MB | 203 / 206 MB |
 | `vulkan` | 324 / 320 MB | 204 / 201 MB |
-| `gl` | 363 / 359 MB | 194 / 190 MB |
+| `gl` (Auto on HiDPI or large screens) | 363 / 359 MB | 194 / 190 MB |
 | `ngl` (alias of `gl` since GTK 4.18) | 428 / 368 MB | 259 / 198 MB |
-| `cairo` (default) | **148 / 146 MB** | **113 / 111 MB** |
+| `cairo` (Auto on scale-1 screens) | **148 / 146 MB** | **113 / 111 MB** |
 
 Idle, every renderer costs next to no CPU (0.01–0.02 s per 5 s on an open
 chat; 0 s on the QR page). Redrawing is where Cairo pays: scrolling the
@@ -151,19 +172,16 @@ monitor) took
 
 | `GSK_RENDERER` | CPU for 5 s of scrolling | frames drawn |
 |---|---|---|
-| `cairo` (default) | 4.8–5.1 s (one core busy) | 627–669 |
+| `cairo` (Auto on scale-1 screens) | 4.8–5.1 s (one core busy) | 627–669 |
 | `vulkan` | 2.0–2.2 s | 480–658 |
 | `gl` | 1.0 s | 670 |
 
 (`W4L_SCROLL_BENCH=1 GSK_RENDERER=<renderer> go test ./internal/ui/gtk/ -run TestScrollBench -v`.)
 Cairo's cost grows with the number of pixels, so on a HiDPI screen (scale 2:
-four times the pixels) or a large window it can drop frames while
-scrolling. For smoother scrolling at the price of roughly 150–200 MB more
-memory, run with a GPU renderer:
-
-```bash
-GSK_RENDERER=vulkan whats4linux     # or GSK_RENDERER=gl
-```
+four times the pixels) or a large window it would drop frames while
+scrolling; that is why Auto uses GL there. On a scale-1 screen, for smoother
+scrolling at the price of roughly 150–200 MB more memory, run with
+`GSK_RENDERER=gl` (or `vulkan`).
 
 ---
 

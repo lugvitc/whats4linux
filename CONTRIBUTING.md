@@ -91,7 +91,6 @@ needed (`default`, `empty`, `huge`, `login`, `login-timeout`, `offline`,
 ### **Go**
 - Prefer clear, explicit code over clever abstractions
 - Follow Go idioms and best practices
-- Use api struct for global states
 - Optimize for read-heavy workloads (chat history)
 - Be mindful of memory allocations in hot paths
 
