@@ -107,6 +107,7 @@ func TestPinMessageGroupKey(t *testing.T) {
 	ctx := context.Background()
 	seed(t, b, actGroup, actPeer, "g1", time.Now(), "theirs")
 	seed(t, b, actGroup, actOwn, "o1", time.Now(), "mine")
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return pnGroupInfo(), nil }
 	if err := b.PinMessage(ctx, actGroup, "g1", true); err != nil {
 		t.Fatal(err)
 	}

@@ -2,9 +2,13 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/store"
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/types"
@@ -40,8 +44,11 @@ func init() {
 // EventChatUpdate (the preview may fall back to an older message) and,
 // when a removed message was pinned, EventPinsChanged follow. Then, when
 // connected, one deleteMessageForMe app-state patch (a mutation per
-// message) is sent in the background, best effort: a failure is logged
-// and offline nothing is sent (the local delete stands).
+// message) is sent in the background, best effort: a refused patch is
+// retried once after an app-state resync, a second failure is logged, and
+// offline nothing is sent (the local delete stands). Cached media of the
+// deleted messages is removed and the unread count drops by the unread
+// ones deleted.
 // Performs disk I/O (and background network I/O); never call it on the
 // GTK main thread.
 func (b *Backend) DeleteForMe(ctx context.Context, chatID string, messageIDs []string) error {
@@ -114,9 +121,12 @@ func idsOf(msgs []model.Message) []string {
 	return out
 }
 
-// deleteLocal deletes ids of chat from the store and publishes
-// EventMessageRemoved, EventChatUpdate and (when a pin went with them)
-// EventPinsChanged. It returns the IDs actually removed. Local I/O.
+// deleteLocal deletes ids of chat from the store (see
+// store.DeleteMessagesFull: aux rows, unread count, preview, cached
+// images), removes the cached downloads and thumbnails of the deleted
+// messages, and publishes EventMessageRemoved, EventChatUpdate and (when a
+// pin went with them) EventPinsChanged. It returns the IDs actually
+// removed. Local I/O.
 func (b *Backend) deleteLocal(chat string, ids []string) []string {
 	pinned := false
 	if pins, err := b.st().PinnedMessages(chat); err == nil {
@@ -128,25 +138,54 @@ func (b *Backend) deleteLocal(chat string, ids []string) []string {
 			pinned = pinned || want[p.MessageID]
 		}
 	}
-	removed, err := b.st().DeleteMessages(chat, ids)
+	res, err := b.st().DeleteMessagesFull(chat, ids)
 	if err != nil {
 		b.log.Warnf("delete for me %s: %v", chat, err)
 		return nil
 	}
-	if len(removed) == 0 {
+	if len(res.Removed) == 0 {
 		return nil
 	}
-	b.publish(model.Event{Type: model.EventMessageRemoved, ChatID: chat, MessageIDs: removed})
+	b.removeCachedMedia(chat, res)
+	b.publish(model.Event{Type: model.EventMessageRemoved, ChatID: chat, MessageIDs: res.Removed})
 	b.publishChatUpdate(chat)
 	if pinned {
 		b.publish(model.Event{Type: model.EventPinsChanged, ChatID: chat})
 	}
-	return removed
+	return res.Removed
+}
+
+// removeCachedMedia deletes the cached files of messages deleted for me:
+// each one's thumbnail and message-keyed download, and the
+// content-addressed download unless another stored message shares it
+// (a forwarded copy). Missing files are fine; other failures are logged.
+func (b *Backend) removeCachedMedia(chat string, res store.DeleteResult) {
+	var paths []string
+	if b.paths.thumbs != "" {
+		for _, id := range res.Removed {
+			paths = append(paths, b.thumbCachePath(chat, id))
+		}
+	}
+	if b.paths.media != "" {
+		for _, d := range res.Media {
+			paths = append(paths, b.mediaKeyedPath(chat, d.MessageID, d.Mimetype, d.FileName))
+			if p, ok := b.mediaCachePath(d.FileSHA256, d.Mimetype, d.FileName); ok && !d.Shared {
+				paths = append(paths, p)
+			}
+		}
+	}
+	for _, p := range paths {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			b.log.Warnf("delete for me: remove cached %s: %v", p, err)
+		}
+	}
 }
 
 // deleteForMePatch is the app-state patch deleting msgs of chat for us
-// on our other devices.
-func (b *Backend) deleteForMePatch(chat types.JID, msgs []model.Message) appstate.PatchInfo {
+// on our other devices. Someone else's group message is named in the
+// group's addressing (targetParticipant: may fetch the roster, so call it
+// off the main thread and the event goroutine).
+func (b *Backend) deleteForMePatch(ctx context.Context, chat types.JID, msgs []model.Message) appstate.PatchInfo {
 	id := chat.String()
 	muts := make([]appstate.MutationInfo, 0, len(msgs))
 	for _, m := range msgs {
@@ -154,7 +193,7 @@ func (b *Backend) deleteForMePatch(chat types.JID, msgs []model.Message) appstat
 		if m.FromMe {
 			fromMe = "1"
 		} else if chat.Server == types.GroupServer && m.SenderID != "" {
-			participant = b.keyParticipant(id, m.SenderID)
+			participant = b.targetParticipant(ctx, chat, m.SenderID)
 		}
 		muts = append(muts, appstate.MutationInfo{
 			Index:   []string{appstate.IndexDeleteMessageForMe, id, m.ID, fromMe, participant},
@@ -168,8 +207,10 @@ func (b *Backend) deleteForMePatch(chat types.JID, msgs []model.Message) appstat
 }
 
 // syncDeleteForMe sends the deleteMessageForMe patch of msgs in the
-// background when connected (serialised with the app-state queue so the
-// hash chain is not raced); failures are logged.
+// background when connected, serialised with the app-state queue so the
+// hash chain is not raced. A refused patch repairs the hash chain (full
+// resync, like syncChatState) and is sent once more; a second failure is
+// logged (the message stays deleted here only).
 func (b *Backend) syncDeleteForMe(chat types.JID, msgs []model.Message) {
 	if len(msgs) == 0 {
 		return
@@ -179,18 +220,30 @@ func (b *Backend) syncDeleteForMe(chat types.JID, msgs []model.Message) {
 		b.log.Debugf("delete for me %s: offline, not synced", chat)
 		return
 	}
-	patch := b.deleteForMePatch(chat, msgs)
 	b.startBackground(func() {
-		b.appQ.flush.Lock()
-		defer b.appQ.flush.Unlock()
-		c, err := b.loggedIn()
-		if err != nil || !c.IsConnected() {
+		patch := b.deleteForMePatch(b.ctx, chat, msgs)
+		err := b.sendDeleteForMe(patch)
+		if err == nil || errors.Is(err, ErrNotReady) {
 			return
 		}
-		if err := c.SendAppState(b.ctx, patch); err != nil {
+		b.log.Warnf("delete for me %s: app state sync failed, resyncing: %v", chat, err)
+		b.resyncAppState()
+		if err := b.sendDeleteForMe(patch); err != nil && !errors.Is(err, ErrNotReady) {
 			b.log.Warnf("delete for me %s: app state sync failed (deleted here only): %v", chat, err)
 		}
 	})
+}
+
+// sendDeleteForMe sends patch under the app-state flush lock;
+// ErrNotReady when not (or no longer) connected.
+func (b *Backend) sendDeleteForMe(patch appstate.PatchInfo) error {
+	b.appQ.flush.Lock()
+	defer b.appQ.flush.Unlock()
+	c, err := b.loggedIn()
+	if err != nil || !c.IsConnected() {
+		return ErrNotReady
+	}
+	return c.SendAppState(b.ctx, patch)
 }
 
 // onDeleteForMe applies a delete-for-me made on another of our devices

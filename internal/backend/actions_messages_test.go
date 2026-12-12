@@ -240,7 +240,9 @@ func TestReactRules(t *testing.T) {
 	if len(rs["o1"]) != 1 || rs["o1"][0].SenderJID != actOwn || rs["o1"][0].Emoji != "👍" {
 		t.Fatalf("stored %+v", rs)
 	}
-	// Someone else's message in a PN group: participant = sender.
+	// Someone else's message in a PN group: the roster is fetched first
+	// (none cached); participant = sender.
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return pnGroupInfo(), nil }
 	if err := b.React(ctx, actGroup, "g1", "❤️"); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +257,7 @@ func TestReactRules(t *testing.T) {
 	if key := sends.last(t).msg.GetReactionMessage().GetKey(); key.GetParticipant() != "111@lid" {
 		t.Fatalf("LID group key %v", key)
 	}
-	// Direct chat: no participant.
+	// Direct chat: no participant (no roster involved).
 	if err := b.React(ctx, actDM, "d1", "👍"); err != nil {
 		t.Fatal(err)
 	}
@@ -376,13 +378,21 @@ func TestRevokeRules(t *testing.T) {
 				return gi, nil
 			}
 		}, participant: actPeer, sent: true},
-		{name: "others admin cache", chat: actGroup, msg: model.Message{SenderID: actPeer, At: t0}, setup: func(t *testing.T, b *Backend, g *groupFakeWA) {
+		{name: "others admin cache LID", chat: actGroup, msg: model.Message{SenderID: actPeer, At: t0}, setup: func(t *testing.T, b *Backend, g *groupFakeWA) {
+			// Admin per the cache; the roster (fetched for the key) says
+			// otherwise, so the decision is the cache's, the LID the roster's.
 			b.admins().setFromInfo(actGroup, model.GroupInfo{JID: actGroup, SelfIsMember: true, SelfIsAdmin: true}, t0)
-			g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
-				t.Error("roster fetched")
-				return nil, boom
-			}
-		}, participant: actPeer, sent: true},
+			g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return lidGroupInfo(false), nil }
+		}, participant: "111@lid", sent: true},
+		{name: "others admin cache offline", chat: actGroup, msg: model.Message{SenderID: "555@s.whatsapp.net", At: t0}, setup: func(t *testing.T, b *Backend, g *groupFakeWA) {
+			// No roster at all: the LID store decides; 555 has no LID.
+			b.admins().setFromInfo(actGroup, model.GroupInfo{JID: actGroup, SelfIsMember: true, SelfIsAdmin: true}, t0)
+			g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, boom }
+		}, participant: "555@s.whatsapp.net", sent: true},
+		{name: "others admin cache LID store", chat: actGroup, msg: model.Message{SenderID: actPeer, At: t0}, setup: func(t *testing.T, b *Backend, g *groupFakeWA) {
+			b.admins().setFromInfo(actGroup, model.GroupInfo{JID: actGroup, SelfIsMember: true, SelfIsAdmin: true}, t0)
+			g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, boom }
+		}, participant: "111@lid", sent: true},
 		{name: "roster error", chat: actGroup, msg: model.Message{SenderID: actPeer, At: t0}, setup: func(t *testing.T, b *Backend, g *groupFakeWA) {
 			g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, boom }
 		}, want: model.ErrNotAllowed},

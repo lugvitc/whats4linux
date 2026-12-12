@@ -170,7 +170,7 @@ func (b *Backend) React(ctx context.Context, chatID, messageID, emoji string) er
 	}
 	sender := types.EmptyJID
 	if !m.FromMe {
-		if sender, err = types.ParseJID(b.keyParticipant(id, m.SenderID)); err != nil {
+		if sender, err = types.ParseJID(b.targetParticipant(ctx, chat, m.SenderID)); err != nil {
 			sender = types.EmptyJID
 		}
 	}
@@ -197,7 +197,8 @@ func (b *Backend) React(ctx context.Context, chatID, messageID, emoji string) er
 // Admin rights come from the group admin cache, else the roster (fetched
 // when older than rosterMaxAge); WhatsApp enforces them as well. The
 // REVOKE protocol message names the sender of someone else's group
-// message (by LID in LID-addressed groups). On success the message is
+// message in the group's addressing (targetParticipant: the roster is
+// made fresh first, so a LID-addressed group gets the LID). On success the message is
 // marked deleted and EventMessageDeleted, EventChatUpdate (and
 // EventPinsChanged when it was pinned) follow.
 // Performs network and disk I/O; never call it on the GTK main thread.
@@ -224,7 +225,7 @@ func (b *Backend) Revoke(ctx context.Context, chatID, messageID string) error {
 	}
 	key := &waCommon.MessageKey{RemoteJID: proto.String(id), FromMe: proto.Bool(m.FromMe), ID: proto.String(messageID)}
 	if !m.FromMe {
-		key.Participant = proto.String(b.keyParticipant(id, m.SenderID))
+		key.Participant = proto.String(b.targetParticipant(ctx, chat, m.SenderID))
 	}
 	msg := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_REVOKE.Enum(), Key: key}}
 	if _, err := b.sendMessage(ctx, chat, msg, whatsmeow.SendRequestExtra{}); err != nil {
@@ -278,6 +279,44 @@ func (b *Backend) selfAdmin(ctx context.Context, chatID string) error {
 		return fmt.Errorf("%w: not an admin of %s", model.ErrNotAllowed, chatID)
 	}
 	return nil
+}
+
+// targetParticipant is the participant naming sender (someone else) in
+// the key of an action on their message in chat, in the form the chat
+// addresses members by. Direct chats need none: sender is returned as is.
+// In groups it makes sure a roster no older than rosterMaxAge is cached
+// (fetching it: network I/O, so never on the GTK main thread or the event
+// goroutine) and lets keyParticipant decide (the LID in LID-addressed
+// groups). When no roster can be had at all (offline, fetch failure) the
+// local LID store decides: the sender's LID when known, else sender.
+func (b *Backend) targetParticipant(ctx context.Context, chat types.JID, sender string) string {
+	if chat.Server != types.GroupServer {
+		return sender
+	}
+	id := chat.String()
+	if _, err := b.roster(ctx, id, rosterMaxAge); err != nil {
+		if _, cached := b.cachedRoster(id); !cached {
+			return b.lidOf(sender)
+		}
+	}
+	return b.keyParticipant(id, sender)
+}
+
+// lidOf is the LID of phone-number JID sender from the local LID store,
+// else sender unchanged. No network.
+func (b *Backend) lidOf(sender string) string {
+	pn, err := types.ParseJID(sender)
+	if err != nil || pn.Server != types.DefaultUserServer {
+		return sender
+	}
+	ctx := b.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if lid, ok := lidForPN(ctx, b.lidMap(), pn.ToNonAD()); ok {
+		return lid.String()
+	}
+	return sender
 }
 
 // isPinned reports whether message id of chat is an active pin (local).
