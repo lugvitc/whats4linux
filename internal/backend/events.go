@@ -22,6 +22,11 @@ const dropLogEvery = 100
 // buffer full is retried.
 const refreshRetry = 50 * time.Millisecond
 
+// refreshMinGap is the least time between a delivered refresh and the next
+// drop-induced one: under sustained overload every publish would otherwise
+// flush a refresh, and each makes the UI reload the whole chat list.
+const refreshMinGap = 500 * time.Millisecond
+
 // publisher fans backend events into one buffered channel. publish never
 // blocks (a full buffer drops the event) and is safe after close, so the
 // whatsmeow event handler can call it from any goroutine at any time.
@@ -29,7 +34,10 @@ const refreshRetry = 50 * time.Millisecond
 // EventChatListRefresh is never lost, and any dropped event leaves one
 // behind: when the buffer is full a refresh is remembered (coalesced into
 // one) and delivered before the next event, or by a retry timer when
-// nothing else is published, so the UI reloads what it missed.
+// nothing else is published, so the UI reloads what it missed. A pending
+// refresh waits until refreshMinGap has passed since the last delivered
+// refresh (a refresh published explicitly also covers a pending one), so
+// an overloaded backend cannot make the UI reload in a loop.
 type publisher struct {
 	mu             sync.RWMutex
 	ch             chan model.Event
@@ -40,6 +48,8 @@ type publisher struct {
 	refreshPending atomic.Bool
 	retrying       atomic.Bool
 	retryEvery     time.Duration
+	refreshGap     time.Duration // refreshMinGap (tests shorten it)
+	lastRefresh    atomic.Int64  // unix ns of the last delivered refresh
 }
 
 func newPublisher(size int, log waLog.Logger) *publisher {
@@ -49,7 +59,7 @@ func newPublisher(size int, log waLog.Logger) *publisher {
 	if log == nil {
 		log = waLog.Noop
 	}
-	return &publisher{ch: make(chan model.Event, size), log: log, retryEvery: refreshRetry}
+	return &publisher{ch: make(chan model.Event, size), log: log, retryEvery: refreshRetry, refreshGap: refreshMinGap}
 }
 
 // events is the receive side handed out by Backend.Events.
@@ -66,6 +76,11 @@ func (p *publisher) publish(ev model.Event) bool {
 	p.flushRefreshLocked()
 	select {
 	case p.ch <- ev:
+		if ev.Type == model.EventChatListRefresh {
+			// The UI reloads everything: a pending refresh is covered.
+			p.lastRefresh.Store(time.Now().UnixNano())
+			p.refreshPending.Store(false)
+		}
 		return true
 	default:
 		// Whatever was dropped (a message, a status, a refresh), the UI's
@@ -79,17 +94,36 @@ func (p *publisher) publish(ev model.Event) bool {
 	}
 }
 
-// flushRefreshLocked delivers a pending refresh if there is room. The
-// caller holds the read lock and has checked closed.
+// flushRefreshLocked delivers a pending refresh if there is room and the
+// minimum gap since the last refresh has passed (else the retry timer
+// delivers it later). The caller holds the read lock and has checked
+// closed.
 func (p *publisher) flushRefreshLocked() {
+	if !p.refreshPending.Load() {
+		return
+	}
+	if p.gapLeft() > 0 {
+		p.scheduleRetry()
+		return
+	}
 	if !p.refreshPending.CompareAndSwap(true, false) {
 		return
 	}
 	select {
 	case p.ch <- model.Event{Type: model.EventChatListRefresh}:
+		p.lastRefresh.Store(time.Now().UnixNano())
 	default:
 		p.refreshPending.Store(true)
 	}
+}
+
+// gapLeft is how long a pending refresh must still wait.
+func (p *publisher) gapLeft() time.Duration {
+	last := p.lastRefresh.Load()
+	if last == 0 || p.refreshGap <= 0 {
+		return 0
+	}
+	return p.refreshGap - time.Since(time.Unix(0, last))
 }
 
 // scheduleRetry arms one timer that keeps retrying a pending refresh until
@@ -98,7 +132,7 @@ func (p *publisher) scheduleRetry() {
 	if !p.retrying.CompareAndSwap(false, true) {
 		return
 	}
-	time.AfterFunc(p.retryEvery, func() {
+	time.AfterFunc(max(p.retryEvery, p.gapLeft()), func() {
 		p.retrying.Store(false)
 		p.mu.RLock()
 		closed := p.closed

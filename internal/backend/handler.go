@@ -161,12 +161,21 @@ func (b *Backend) saveNew(c converted, live bool) bool {
 	// Unsupported payloads are kept (the chat shows "unsupported message")
 	// but never count as unread or notify.
 	unread := live && !m.FromMe && m.Kind != model.KindUnsupported && !b.isActiveChat(m.ChatID)
-	b.warnIf(b.st().TouchChat(m.ChatID, m.ID, m.At, unread), "touch chat", m)
+	if !c.noBump || !b.chatHasActivity(m.ChatID) {
+		b.warnIf(b.st().TouchChat(m.ChatID, m.ID, m.At, unread), "touch chat", m)
+	}
 	if live {
 		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &m})
 		b.maybeNotify(m)
 	}
 	return true
+}
+
+// chatHasActivity reports whether a chat already shows a last message
+// (unknown chats and read errors count as none).
+func (b *Backend) chatHasActivity(chatID string) bool {
+	c, err := b.st().Chat(chatID)
+	return err == nil && !c.LastAt.IsZero()
 }
 
 func (b *Backend) warnIf(err error, what string, m model.Message) {
@@ -259,8 +268,14 @@ func (b *Backend) applyMute(chatID string, muted bool, muteEnd int64) {
 		b.log.Warnf("persist mute %s: %v", chatID, err)
 		return
 	}
-	b.publish(model.Event{Type: model.EventChatMuted, ChatID: chatID,
-		Muted: until.Equal(store.MuteForever) || until.After(time.Now())})
+	ev := model.Event{Type: model.EventChatMuted, ChatID: chatID,
+		Muted: until.Equal(store.MuteForever) || until.After(time.Now())}
+	// Chat carries the stored row, so a timed mute shows its end.
+	if c, err := b.st().Chat(chatID); err == nil {
+		c = b.resolveChat(c, map[string]string{})
+		ev.Chat = &c
+	}
+	b.publish(ev)
 }
 
 // mutedUntil converts a whatsmeow mute end timestamp into the stored mute:

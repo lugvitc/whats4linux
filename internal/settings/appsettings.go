@@ -150,7 +150,7 @@ func (s *settings) writeLocked(data map[string]any) error {
 		_ = os.Remove(name)
 		return err
 	}
-	if err := os.Chmod(name, 0o644); err != nil {
+	if err := os.Chmod(name, 0o600); err != nil { // private to the user
 		_ = os.Remove(name)
 		return err
 	}

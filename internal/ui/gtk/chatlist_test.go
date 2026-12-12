@@ -124,6 +124,24 @@ func TestChatListMutedRebindsOnlyThatRow(t *testing.T) {
 	}
 }
 
+// A mute event carrying the chat (the backend's) sets the mute end; a
+// later unmute clears it.
+func TestChatListMutedCarriesEnd(t *testing.T) {
+	l := newChatList()
+	l.set(testChats())
+	until := chatT0.Add(8 * time.Hour)
+	l.apply(model.Event{Type: model.EventChatMuted, ChatID: "g@g.us", Muted: true,
+		Chat: &model.Chat{ID: "g@g.us", Muted: true, MutedUntil: until}})
+	if c, _ := l.chat("g@g.us"); !c.Muted || !c.MutedUntil.Equal(until) {
+		t.Fatalf("timed mute %+v", c)
+	}
+	l.apply(model.Event{Type: model.EventChatMuted, ChatID: "g@g.us", Muted: false,
+		Chat: &model.Chat{ID: "g@g.us", MutedUntil: until}})
+	if c, _ := l.chat("g@g.us"); c.Muted || !c.MutedUntil.IsZero() {
+		t.Fatalf("unmute %+v", c)
+	}
+}
+
 func TestChatListUnknownChatEventsAreHarmless(t *testing.T) {
 	l := newChatList()
 	l.set(testChats())

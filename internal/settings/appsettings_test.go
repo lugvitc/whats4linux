@@ -215,3 +215,43 @@ func TestSettingsWriteCreatesPrivateConfigDir(t *testing.T) {
 		t.Fatal("settings written under a file")
 	}
 }
+
+// app_settings.json and custom.css are private to the user (0600), and a
+// custom.css left world-readable by an older version is narrowed.
+func TestSettingsFilesArePrivate(t *testing.T) {
+	dir := withConfigDir(t)
+	LoadSettings()
+	if err := SetNotificationsEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	css := filepath.Join(dir, "custom.css")
+	if err := os.WriteFile(css, []byte("old{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(css, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetCustomCSS("a{}"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Join(dir, "app_settings.json"), css} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := fi.Mode().Perm(); m != 0o600 {
+			t.Errorf("%s: mode %o, want 600", p, m)
+		}
+	}
+	if GetCustomCSS() != "a{}" {
+		t.Fatalf("css %q", GetCustomCSS())
+	}
+	// custom.css that cannot be written (a directory) fails cleanly.
+	misc.ConfigDir = t.TempDir()
+	if err := os.Mkdir(filepath.Join(misc.ConfigDir, "custom.css"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetCustomCSS("a{}"); err == nil {
+		t.Fatal("custom.css written over a directory")
+	}
+}

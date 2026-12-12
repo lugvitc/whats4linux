@@ -31,15 +31,17 @@ func (b *Backend) ToggleChatMute(ctx context.Context, chatID string, muted bool)
 	return b.mute(ctx, chatID, muted, time.Time{})
 }
 
-// MuteChatFor mutes a chat for d (d <= 0 = forever) and publishes
-// EventChatMuted.
-func (b *Backend) MuteChatFor(ctx context.Context, chatID string, d time.Duration) error {
-	var until time.Time
-	if d > 0 {
-		until = b.opts.Now().Add(d)
+// MuteChatFor mutes a chat until a time (zero = forever) and publishes
+// EventChatMuted, like the real backend (model.TimedMuter). An end that
+// has already passed is refused.
+func (b *Backend) MuteChatFor(ctx context.Context, chatID string, until time.Time) error {
+	if !until.IsZero() && !until.After(b.opts.Now()) {
+		return fmt.Errorf("fake: mute end %v has passed", until)
 	}
 	return b.mute(ctx, chatID, true, until)
 }
+
+var _ model.TimedMuter = (*Backend)(nil)
 
 func (b *Backend) mute(ctx context.Context, chatID string, muted bool, until time.Time) error {
 	if err := ctx.Err(); err != nil {
@@ -52,7 +54,8 @@ func (b *Backend) mute(ctx context.Context, chatID string, muted bool, until tim
 		return err
 	}
 	chat.Muted, chat.MutedUntil = muted, until
-	b.emitLocked(model.Event{Type: model.EventChatMuted, ChatID: chatID, Muted: muted})
+	cp := *chat
+	b.emitLocked(model.Event{Type: model.EventChatMuted, ChatID: chatID, Muted: muted, Chat: &cp})
 	return nil
 }
 

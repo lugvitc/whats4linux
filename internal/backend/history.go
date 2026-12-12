@@ -39,6 +39,8 @@ func (b *Backend) handleHistorySync(v *events.HistorySync) {
 		stored += b.storeConversation(chatJID, conv)
 		if onDemand {
 			b.signalHistorySync(b.canon(chatJID).String())
+		} else if b.seedUnread(b.canon(chatJID).String(), conv) {
+			stored++
 		}
 	}
 	if stored > 0 {
@@ -103,10 +105,51 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 	return stored
 }
 
+// seedUnread copies the phone's unread count of a conversation (pairing
+// history sync) into the chat row and reports whether it changed anything.
+// A conversation the phone marked unread without a count counts one.
+// Archived and muted chats keep their count like on the phone (the UI
+// leaves archived chats out of the main list); the open chat stays read,
+// and a count of zero never creates a chat row.
+func (b *Backend) seedUnread(chatID string, conv *waHistorySync.Conversation) bool {
+	if conv.UnreadCount == nil && !conv.GetMarkedAsUnread() {
+		return false
+	}
+	n := int(min(conv.GetUnreadCount(), maxSeededUnread))
+	if n == 0 && conv.GetMarkedAsUnread() {
+		n = 1
+	}
+	if b.isActiveChat(chatID) {
+		return false
+	}
+	if n == 0 {
+		c, err := b.st().Chat(chatID)
+		if err != nil || c.Unread == 0 {
+			return false // unknown chat or already read: nothing to seed
+		}
+	} else {
+		b.prepareChat(chatID)
+	}
+	if err := b.st().SetUnread(chatID, n); err != nil {
+		b.log.Warnf("history: unread %s: %v", chatID, err)
+		return false
+	}
+	return true
+}
+
+// maxSeededUnread bounds an unread count taken from history sync (the UI
+// shows "99+" long before).
+const maxSeededUnread = 1 << 20
+
 // saveOrphanEdit stores a history edit whose target is not stored (older
 // than our history) as the message itself, under the target's ID and marked
 // edited — as whatsmeow's ParseWebMessage presents it. It reports whether it
 // stored anything; false means the target exists and the edit applies.
+//
+// The row carries the edit's time, but the message itself is older than the
+// chat's stored history, so it never becomes the chat's preview or moves
+// the chat up when the chat already has activity; a chat with nothing else
+// stored takes it as its preview.
 func (b *Backend) saveOrphanEdit(c converted) bool {
 	exists, err := b.st().HasMessage(c.msg.ChatID, c.target)
 	if err != nil || exists {
@@ -114,7 +157,7 @@ func (b *Backend) saveOrphanEdit(c converted) bool {
 	}
 	m := c.msg
 	m.ID, m.Edited = c.target, true
-	return b.saveNew(converted{op: opSave, msg: m}, false)
+	return b.saveNew(converted{op: opSave, msg: m, noBump: true}, false)
 }
 
 func (b *Backend) signalHistorySync(chatJID string) {

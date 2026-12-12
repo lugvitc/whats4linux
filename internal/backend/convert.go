@@ -44,6 +44,10 @@ type converted struct {
 	media   *store.Media
 	preview *store.LinkPreview
 	poll    *store.Poll
+	// noBump: storing the message must not move its chat's preview or
+	// order when the chat already has activity (an orphan history edit
+	// stands for an older message; its time is the edit's).
+	noBump bool
 }
 
 // unwrapMessage peels container messages (ephemeral, view-once, device-sent,

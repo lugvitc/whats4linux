@@ -17,7 +17,6 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
-	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -972,7 +971,71 @@ func TestDrainWarnsOnSlowOperations(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		s.ops.Done()
 	}()
-	s.drain(waLog.Noop)
+	rl := &recLog{}
+	if !s.drain(rl) {
+		t.Fatal("drain gave up on an operation that returned")
+	}
+	if !rl.has("WARN", "waiting for cancelled operations") {
+		t.Fatalf("no warning logged: %v", rl.lines)
+	}
+	// A fast drain logs nothing.
+	drainWarnAfter = time.Hour
+	quiet := &recLog{}
+	if !(&session{}).drain(quiet) || len(quiet.lines) != 0 {
+		t.Fatalf("fast drain logged %v", quiet.lines)
+	}
+}
+
+// Controller addition: an operation ignoring its cancellation cannot hold
+// up Logout forever; drain gives up after the cap with an error logged.
+func TestDrainGivesUpAfterCap(t *testing.T) {
+	oldWarn, oldCap := drainWarnAfter, drainGiveUpAfter
+	drainWarnAfter, drainGiveUpAfter = time.Millisecond, 30*time.Millisecond
+	t.Cleanup(func() { drainWarnAfter, drainGiveUpAfter = oldWarn, oldCap })
+	s := &session{}
+	s.ops.Add(1)
+	t.Cleanup(s.ops.Done)
+	rl := &recLog{}
+	start := time.Now()
+	if s.drain(rl) {
+		t.Fatal("drain reported done with an operation still running")
+	}
+	if d := time.Since(start); d < 30*time.Millisecond || d > 5*time.Second {
+		t.Fatalf("gave up after %v", d)
+	}
+	if !rl.has("WARN", "waiting") || !rl.has("ERROR", "logging out without them") {
+		t.Fatalf("log %v", rl.lines)
+	}
+}
+
+// Logout completes despite a stuck operation once the cap passes.
+func TestLogoutProceedsPastStuckOperation(t *testing.T) {
+	oldWarn, oldCap := drainWarnAfter, drainGiveUpAfter
+	drainWarnAfter, drainGiveUpAfter = time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { drainWarnAfter, drainGiveUpAfter = oldWarn, oldCap })
+	b, _ := newPairedFake(t)
+	rl := &recLog{}
+	b.log = rl
+	_, opDone, err := b.op(context.Background()) // never returns before Logout
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(opDone)
+	next := newFakeWA().pair()
+	b.newSession = func() (*session, error) { return b.openTestSession(next) }
+	done := make(chan error, 1)
+	go func() { done <- b.Logout(context.Background()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Logout: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Logout hung on a stuck operation")
+	}
+	if b.client() != next || !rl.has("ERROR", "logging out without them") {
+		t.Fatalf("client %v log %v", b.client() == next, rl.lines)
+	}
 }
 
 // Review fix 2: a Connected from the old client while Logout runs cannot
@@ -1221,6 +1284,8 @@ func TestEveryOperationRefusesEndedSession(t *testing.T) {
 		"LinkPreview":          errOf(b.LinkPreview(dm, "m")),
 		"LinkPreviewImagePath": errOf(b.LinkPreviewImagePath(ctx, dm, "m")),
 		"SaveImageTo":          b.SaveImageTo(ctx, dm, "m", filepath.Join(t.TempDir(), "x.png")),
+		"RefreshGroups":        b.RefreshGroups(ctx),
+		"MuteChatFor":          b.MuteChatFor(ctx, dm, time.Now().Add(time.Hour)),
 	}
 	for name, err := range ops {
 		if !errors.Is(err, ErrNotReady) {

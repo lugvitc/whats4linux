@@ -380,3 +380,42 @@ func (s *Store) loadEntities(chatJID string, msgs []model.Message) error {
 	}
 	return rows.Err()
 }
+
+// RetimeMessage moves a stored message to time at (an own message gets the
+// server's timestamp once the send is acknowledged) and keeps its chat's
+// preview consistent: a chat whose preview is this message takes the newest
+// message (by time, then ID) as its preview and activity; otherwise the
+// message becomes the preview only if it is now the newest. ErrNotFound if
+// the message is missing.
+func (s *Store) RetimeMessage(chatJID, id string, at time.Time) error {
+	if err := validKey(chatJID, id); err != nil {
+		return err
+	}
+	return s.write(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE messages SET ts = ? WHERE chat_jid = ? AND id = ?`, at.Unix(), chatJID, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		var last sql.NullString
+		var activity int64
+		err = tx.QueryRow(`SELECT last_message_id, last_activity FROM chats WHERE jid = ?`, chatJID).Scan(&last, &activity)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // a message without a chat row: nothing to keep in step
+		}
+		if err != nil {
+			return err
+		}
+		switch {
+		case last.Valid && last.String == id:
+			_, err = tx.Exec(`UPDATE chats SET (last_message_id, last_activity) =
+				(SELECT id, ts FROM messages WHERE chat_jid = ?1 ORDER BY ts DESC, id DESC LIMIT 1)
+				WHERE jid = ?1`, chatJID)
+		case at.Unix() >= activity:
+			_, err = tx.Exec(`UPDATE chats SET last_message_id = ?, last_activity = ? WHERE jid = ?`, id, at.Unix(), chatJID)
+		}
+		return err
+	})
+}

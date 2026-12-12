@@ -222,7 +222,8 @@ func (b *Backend) resetSession() error {
 		old.wa.Disconnect()
 	}
 	// 4. Operations finish (on the old session), then background tasks
-	//    and avatar fetches.
+	//    and avatar fetches. An operation ignoring its cancellation for
+	//    drainGiveUpAfter is logged and left behind: the logout goes on.
 	old.drain(b.log)
 	b.sessGate.Lock()
 	defer b.sessGate.Unlock()
