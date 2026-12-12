@@ -55,12 +55,11 @@ type ChatView struct {
 	historyBar   *gtk.ProgressBar
 	historyStop  func()
 
-	focusWin   activeWindow // window whose is-active is watched
-	focusSig   coreglib.SignalHandle
-	focused    func() bool // window focus; tests replace it
-	mapTick    uint        // reports the rows on screen after a map (chatview_map.go)
-	remapped   bool        // unmapped since the last map (a side panel covered it)
-	focusWasIn bool        // the keyboard focus was in the view when it was unmapped
+	focusWin activeWindow // window whose is-active is watched
+	focusSig coreglib.SignalHandle
+	focused  func() bool // window focus; tests replace it
+	mapTick  uint        // reports the rows on screen after a map (chatview_map.go)
+	remapped bool        // unmapped since the last map (a side panel covered it)
 
 	list    *gtk.ListView
 	keys    *gtk.StringList

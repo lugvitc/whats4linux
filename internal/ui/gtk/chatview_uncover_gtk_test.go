@@ -142,9 +142,11 @@ func focusOn(win *gtk.Window, w gtk.Widgetter) bool {
 	return coreglib.InternObject(f).Native() == coreglib.InternObject(w).Native() || gtk.BaseWidget(f).IsAncestor(w)
 }
 
-// Closing a covering panel gives the keyboard focus back to the composer
-// when it was in the chat before (GTK moves it away while covered) or is
-// left on the closed panel, not when it was elsewhere all along.
+// When the panel covers the chat the focus in the chat moves into the
+// panel; when the chat shows again the composer gets the focus back only
+// if it is left on nothing or on a widget no longer shown (the closed
+// panel), never from a visible widget (the sidebar search, the panel
+// beside the chat after the window widened).
 func TestChatUncoverFocus(t *testing.T) {
 	v, p, _, outside, win := coverSetup(t)
 	composer := func() bool { return focusOn(win, v.input.view) }
@@ -159,8 +161,43 @@ func TestChatUncoverFocus(t *testing.T) {
 		t.Fatalf("composer not focused: %s", name)
 	}
 	cover(t, v, p, gtk.NewLabel("panel"))
+	// The focus follows into the panel (not wherever GTK puts it).
+	pumpUntil(t, "focus in the panel while covered", func() bool {
+		f := win.Focus()
+		return f != nil && gtk.BaseWidget(f).IsAncestor(p.root)
+	})
 	uncover(t, v, p)
 	pumpUntil(t, "composer focused (was in the chat)", composer)
+
+	// Focus moved to the sidebar search while covered (Escape there
+	// closes the panel through the window shortcut): the search keeps it.
+	v.input.view.GrabFocus()
+	pumpFor(100 * time.Millisecond)
+	cover(t, v, p, gtk.NewLabel("panel"))
+	outside.GrabFocus()
+	pumpFor(100 * time.Millisecond)
+	uncover(t, v, p)
+	pumpFor(300 * time.Millisecond)
+	if composer() || !focusOn(win, outside) {
+		t.Fatal("closing the panel took the focus from the search")
+	}
+
+	// The window widens while covered (the panel moves beside the chat):
+	// the focus stays in the panel.
+	inPanel := gtk.NewButtonWithLabel("in panel")
+	v.input.view.GrabFocus()
+	pumpFor(100 * time.Millisecond)
+	cover(t, v, p, inPanel)
+	inPanel.GrabFocus()
+	pumpFor(100 * time.Millisecond)
+	p.root.SetSizeRequest(1, -1) // now it fits beside the chat
+	pumpUntil(t, "chat shown beside the panel", func() bool { return gtk.BaseWidget(v.Root).Mapped() && !p.overlaid() })
+	pumpFor(300 * time.Millisecond)
+	if !focusOn(win, inPanel) {
+		t.Fatal("the chat took the focus from the visible panel")
+	}
+	p.close("")
+	pumpFor(100 * time.Millisecond)
 
 	// Focus inside the panel when it closes: back to the composer.
 	btn := gtk.NewButtonWithLabel("in panel")

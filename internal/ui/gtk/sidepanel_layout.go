@@ -150,7 +150,34 @@ func newSidePanelArea(content gtk.Widgetter, p *sidePanelHost) *gtk.Box {
 	area.Append(content)
 	area.Append(p.root)
 	p.area = area
+	gtk.BaseWidget(content).ConnectUnmap(func() { p.coveredContent(content) })
 	return area
+}
+
+// coveredContent moves the keyboard focus from the content into the open
+// panel when the panel covers it (the content is unmapped): GTK would put
+// it on any focusable widget (often the sidebar search), and the chat
+// could not tell that from the user's choice when it shows again. It runs
+// in the content's unmap, while the focus is still on the unmapped widget.
+func (p *sidePanelHost) coveredContent(content gtk.Widgetter) {
+	if p.cur == nil {
+		return
+	}
+	root := gtk.BaseWidget(content).Root()
+	if root == nil {
+		return
+	}
+	win, ok := root.Cast().(*gtk.Window)
+	if !ok {
+		return
+	}
+	f := win.Focus()
+	if f == nil || !gtk.BaseWidget(f).IsAncestor(content) {
+		return
+	}
+	if p.root.Mapped() {
+		p.root.ChildFocus(gtk.DirTabForward)
+	}
 }
 
 // overlaid reports whether the open panel covers the chat (the last
