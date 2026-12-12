@@ -83,10 +83,12 @@ func quoteAccent(q model.Quote) string {
 // "+<digits>" / "~<digits>", or "Unknown".
 func replyLabel(q model.Quote, name view.NameFunc) string {
 	label, self := view.QuoteSender(q, name)
-	switch {
-	case self:
+	if self {
 		return i18n.T("You")
-	case label == "Unknown":
+	}
+	// "Unknown" is translated only when the quote names no sender at all,
+	// never when it is someone's (resolved) name.
+	if bare, _ := view.QuoteSender(q, nil); bare == "Unknown" {
 		return i18n.T("Unknown")
 	}
 	return label
