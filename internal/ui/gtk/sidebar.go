@@ -7,6 +7,7 @@ import (
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -37,6 +38,8 @@ const (
 	emptyNoMatches    = "No chats match your search."
 	archivedTitle     = "Archived"
 	archivedBack      = "Back to chats"
+	menuLogout        = "Log out"
+	actionLogout      = "app.logout" // installed by the shell (ui.installActions)
 )
 
 // Sidebar is the chat list (ChatScreen.tsx: Header, SearchBar, ChatListItem).
@@ -57,7 +60,10 @@ type Sidebar struct {
 	self   *Avatar
 	menu   *chatMenu
 
+	headerMenu *gtk.MenuButton // the ⋮ button: Log out
+
 	selfJID, selfName string
+	selfGen           int // bumps on Reset: a profile of the previous account is dropped
 
 	archivedEntry  *gtk.Button // main list: opens the archived list
 	archivedCount  *gtk.Label
@@ -242,9 +248,35 @@ func (s *Sidebar) newHeader() gtk.Widgetter {
 	header.AddCSSClass("sidebar-header")
 	header.Append(title)
 	header.Append(newHeaderButton(iconNewChat, "New chat"))
-	header.Append(newHeaderButton(iconMenu, "Menu"))
+	header.Append(s.newHeaderMenu())
 	header.Append(s.self.Root)
 	return header
+}
+
+// headerMenuModel is the ⋮ menu. Its entries are application actions, so
+// they grey out while the action is disabled (a logout in progress).
+func headerMenuModel() *gio.Menu {
+	m := gio.NewMenu()
+	m.Append(menuLogout, actionLogout)
+	return m
+}
+
+// newHeaderMenu is the header's ⋮ button with its menu, styled like the
+// other header buttons and the chat context menu.
+func (s *Sidebar) newHeaderMenu() gtk.Widgetter {
+	mb := gtk.NewMenuButton()
+	mb.AddCSSClass("header-button")
+	mb.SetTooltipText("Menu")
+	mb.SetVAlign(gtk.AlignCenter)
+	mb.SetAlwaysShowArrow(false)
+	mb.SetChild(newIcon(iconMenu, headerIconSize, ""))
+	mb.SetMenuModel(headerMenuModel())
+	if pop := mb.Popover(); pop != nil {
+		pop.AddCSSClass("chat-menu")
+		pop.SetHasArrow(false)
+	}
+	s.headerMenu = mb
+	return mb
 }
 
 // newHeaderButton is a round icon button. The actions (new chat, settings
@@ -294,6 +326,7 @@ func (s *Sidebar) loadSelf() {
 	if c == nil || c.Backend == nil || c.Post == nil {
 		return
 	}
+	gen := s.selfGen
 	go func() {
 		ctx := ctxOf(c)
 		p, err := c.Backend.Self(ctx)
@@ -304,6 +337,9 @@ func (s *Sidebar) loadSelf() {
 			return
 		}
 		c.Post(func() {
+			if gen != s.selfGen {
+				return // logged out meanwhile
+			}
 			s.selfJID, s.selfName = p.JID, p.Name
 			s.self.Update(p.JID, p.Name)
 			w := gtk.BaseWidget(s.self.Root)
@@ -383,6 +419,24 @@ func (s *Sidebar) now() time.Time {
 		return s.c.Now()
 	}
 	return time.Now()
+}
+
+// Reset empties the sidebar after a logout: no chats, no search, the main
+// list, no selection, no pending menu changes and no self avatar.
+func (s *Sidebar) Reset() {
+	s.menu.popover.Popdown()
+	s.menu.chatID = ""
+	s.headerMenu.Popdown()
+	s.selfGen++
+	s.selfJID, s.selfName = "", ""
+	s.self.Update("", "")
+	self := gtk.BaseWidget(s.self.Root)
+	self.SetTooltipText("")
+	self.SetVisible(false)
+	s.selectedUnread = 0
+	s.list.reset()
+	s.search.SetText("") // its changed handler refreshes when it had text
+	s.refresh()
 }
 
 // refresh pushes chatList changes into the GTK model.

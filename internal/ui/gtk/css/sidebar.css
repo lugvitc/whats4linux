@@ -26,7 +26,8 @@
 }
 
 /* p-2 rounded-full icon buttons, gray-500 / dark gray-400 */
-button.header-button {
+button.header-button,
+menubutton.header-button > button {
   min-width: 0;
   min-height: 0;
   padding: 8px;
@@ -38,15 +39,20 @@ button.header-button {
   color: #6a7282;
 }
 
-button.header-button:hover {
+button.header-button:hover,
+menubutton.header-button > button:hover,
+menubutton.header-button > button:checked {
   background-color: #f3f4f6;
 }
 
-.dark button.header-button {
+.dark button.header-button,
+.dark menubutton.header-button > button {
   color: #99a1af;
 }
 
-.dark button.header-button:hover {
+.dark button.header-button:hover,
+.dark menubutton.header-button > button:hover,
+.dark menubutton.header-button > button:checked {
   background-color: rgba(255, 255, 255, 0.1);
 }
 

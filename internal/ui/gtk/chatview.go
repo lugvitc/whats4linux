@@ -302,6 +302,24 @@ func (v *ChatView) Open(chat model.Chat) {
 	v.input.focus()
 }
 
+// Close shows no chat (logout): the controller forgets the chat and the
+// account, and the header, history-sync row, composer and per-chat drafts
+// are cleared, so nothing of the old account is shown after a new login.
+func (v *ChatView) Close() {
+	v.ctl.close()
+	if v.tickID != 0 {
+		v.list.RemoveTickCallback(v.tickID)
+		v.tickID = 0
+	}
+	v.pinning, v.settled = 0, false
+	v.SetHistoryProgress(0)
+	v.name.SetText("")
+	v.avatar.Update("", "")
+	v.input.setChat(model.Chat{})
+	v.input.clear()
+	v.drafts = map[string]string{}
+}
+
 // setSubtitle shows text under the chat name; "" hides the line.
 func (v *ChatView) setSubtitle(text string) {
 	v.subtitle.SetText(text)

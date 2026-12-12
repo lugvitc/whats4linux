@@ -165,19 +165,21 @@ func (u *ui) notify(n *model.Notification) {
 	if n == nil || n.ChatID == "" || u.opts.Screenshot != "" {
 		return
 	}
-	nn := *n
+	nn, epoch := *n, u.logouts
 	go func() {
 		avatar, err := u.b.AvatarPath(u.ctx, nn.ChatID)
 		if err != nil {
 			avatar = ""
 		}
-		u.poster.post(func() { u.sendNotification(nn, avatar) })
+		u.poster.post(func() { u.sendNotification(nn, avatar, epoch) })
 	}()
 }
 
-// sendNotification sends the GNotification. Main thread.
-func (u *ui) sendNotification(n model.Notification, avatar string) {
-	if u.ctx.Err() != nil {
+// sendNotification sends the GNotification, unless the app is quitting or
+// the account logged out since the notification was prepared (epoch is
+// u.logouts at EventNotify). Main thread.
+func (u *ui) sendNotification(n model.Notification, avatar string, epoch int) {
+	if u.ctx.Err() != nil || epoch != u.logouts {
 		return
 	}
 	gn := gio.NewNotification(n.Title)

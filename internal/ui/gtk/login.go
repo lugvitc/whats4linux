@@ -64,6 +64,7 @@ type LoginView struct {
 
 	shown    bool // a QR code has been displayed
 	loggedIn bool
+	reason   bool // the retry text is a specific reason from SetError
 }
 
 // NewLoginView creates the login screen.
@@ -236,7 +237,7 @@ func (l *LoginView) SetQR(code string) {
 	l.stack.SetVisibleChildName(qrPagePicture)
 	l.spinner.Stop()
 	l.showQRArea(true)
-	l.shown = true
+	l.shown, l.reason = true, false
 	if !l.loggedIn {
 		l.setStatusText(loginWaitingScan, false)
 	}
@@ -264,8 +265,8 @@ func (l *LoginView) SetStatus(s model.LoginStatus) {
 		l.showRetry(loginExpired)
 	case model.LoginError:
 		l.loggedIn = false
-		if l.stack.VisibleChildName() == qrPageRetry && l.status.Text() != "" {
-			return // keep a specific reason (SetError) already shown
+		if l.reason && l.stack.VisibleChildName() == qrPageRetry {
+			return // keep the specific reason SetError just showed
 		}
 		l.showRetry(loginFailed)
 	case model.LoginLoggedOut:
@@ -283,11 +284,12 @@ func (l *LoginView) SetStatus(s model.LoginStatus) {
 func (l *LoginView) SetError(msg string) {
 	l.loggedIn = false
 	l.showRetry(msg)
+	l.reason = msg != ""
 }
 
 // showWaiting shows the spinner until a code arrives.
 func (l *LoginView) showWaiting() {
-	l.shown = false
+	l.shown, l.reason = false, false
 	l.picture.SetFromPaintable(nil)
 	l.stack.SetVisibleChildName(qrPageSpinner)
 	l.spinner.Start()
@@ -298,7 +300,7 @@ func (l *LoginView) showWaiting() {
 // showRetry ends the flow on screen: msg below the QR area, Try again in it.
 // The QR panel and its "Scan this QR code" caption go away with the code.
 func (l *LoginView) showRetry(msg string) {
-	l.shown = false
+	l.shown, l.reason = false, false
 	l.stack.SetVisibleChildName(qrPageRetry)
 	l.spinner.Stop()
 	l.showQRArea(false)
