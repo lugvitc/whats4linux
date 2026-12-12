@@ -119,7 +119,7 @@ func TestDeleteChoices(t *testing.T) {
 		{"revoked", func() model.Message { m := own(0); m.Deleted = true; return m }(), menuDirect, false, false, true},
 		{"revoked kind", func() model.Message { m := own(0); m.Kind = model.KindDeleted; return m }(), menuDirect, false, false, true},
 		{"zero message", model.Message{}, model.Chat{}, false, false, true},
-		{"incoming without status", model.Message{ID: "z", Kind: model.KindText, At: now}, menuGroup, true, false, true},
+		{"incoming without status", model.Message{ID: "z", Kind: model.KindText, At: now}, menuGroup, true, true, true},
 	}
 	for _, c := range cases {
 		everyone, mine := deleteChoices(c.m, c.chat, c.admin, now)
@@ -140,12 +140,30 @@ func TestDeleteErrorText(t *testing.T) {
 		{model.ErrNotAllowed, "You can't delete this message for everyone"},
 		{fmt.Errorf("wrapped: %w", model.ErrNotAllowed), "You can't delete this message for everyone"},
 		{model.ErrNotFound, "Couldn't delete message"},
-		{context.DeadlineExceeded, "Couldn't delete message"},
+		{context.DeadlineExceeded, "You're offline — try again when connected"},
+		{errors.New("websocket not connected"), "You're offline — try again when connected"},
+		{fmt.Errorf("send: %w", errors.New("client not ready")), "You're offline — try again when connected"},
 		{errors.New(strings.Repeat("x", 1<<20)), "Couldn't delete message"},
 	}
 	for _, c := range cases {
 		if got := deleteErrorText(c.err); got != c.want {
 			t.Errorf("%v: %q, want %q", c.err, got, c.want)
+		}
+	}
+	// Delete for me: offline or generic (no revoke wording).
+	forMe := []struct {
+		err  error
+		want string
+	}{
+		{nil, ""},
+		{model.ErrNotAllowed, "Couldn't delete message"},
+		{model.ErrNotFound, "Couldn't delete message"},
+		{errors.New("not connected"), "You're offline — try again when connected"},
+		{context.DeadlineExceeded, "You're offline — try again when connected"},
+	}
+	for _, c := range forMe {
+		if got := deleteForMeErrorText(c.err); got != c.want {
+			t.Errorf("for me %v: %q, want %q", c.err, got, c.want)
 		}
 	}
 }
@@ -272,6 +290,61 @@ func TestSelfIsAdminCache(t *testing.T) {
 		t.Fatalf("after panic: %v", res)
 	}
 
+	// A lookup whose result is never posted is abandoned after adminStale:
+	// its waiters get false and a new call starts; the late answer of the
+	// old call is cached but runs nobody.
+	gb5 := &menuGroupBackend{admin: true, gate: make(chan struct{})}
+	h5, q5 := menuHost(gb5, &now)
+	res = nil
+	selfIsAdmin(h5, menuGroup, func(a bool) { res = append(res, a) })
+	now = menuT0.Add(adminStale)
+	selfIsAdmin(h5, menuGroup, func(a bool) { res = append(res, a) })
+	if len(res) != 1 || res[0] || adminCacheOf(h5).calls != 2 {
+		t.Fatalf("stale: %v calls %d", res, adminCacheOf(h5).calls)
+	}
+	close(gb5.gate)
+	menuRunPosted(t, q5)
+	menuRunPosted(t, q5)
+	if len(res) != 2 || !res[1] || len(adminCacheOf(h5).waiting) != 0 {
+		t.Fatalf("after stale: %v", res)
+	}
+	// A clock that went backwards also abandons the lookup.
+	gb6 := &menuGroupBackend{admin: true, gate: make(chan struct{})}
+	h6, q6 := menuHost(gb6, &now)
+	res = nil
+	selfIsAdmin(h6, menuGroup, func(a bool) { res = append(res, a) })
+	now = now.Add(-time.Minute)
+	selfIsAdmin(h6, menuGroup, func(a bool) { res = append(res, a) })
+	close(gb6.gate)
+	menuRunPosted(t, q6)
+	menuRunPosted(t, q6)
+	if len(res) != 2 || res[0] || !res[1] {
+		t.Fatalf("clock back: %v", res)
+	}
+	now = menuT0
+
+	// Logout abandons every lookup in flight; the late result runs nobody.
+	gb7 := &menuGroupBackend{admin: true, gate: make(chan struct{})}
+	h7, q7 := menuHost(gb7, &now)
+	res = nil
+	selfIsAdmin(h7, menuGroup, func(a bool) { res = append(res, a) })
+	selfIsAdmin(h7, model.Chat{ID: "g2@g.us", Kind: model.ChatGroup}, func(a bool) { res = append(res, a) })
+	onAdminLoggedOut(h7, model.Event{Type: model.EventLoggedOut})
+	if len(res) != 2 || res[0] || res[1] || len(adminCacheOf(h7).waiting) != 0 {
+		t.Fatalf("logout: %v", res)
+	}
+	close(gb7.gate)
+	menuRunPosted(t, q7)
+	menuRunPosted(t, q7)
+	if len(res) != 2 {
+		t.Fatalf("late result ran a waiter: %v", res)
+	}
+	// Logout without any lookup, and on a Host without the cache.
+	onAdminLoggedOut(h7, model.Event{Type: model.EventLoggedOut})
+	h8, _ := menuHost(msgMenuBackend{}, &now)
+	onAdminLoggedOut(h8, model.Event{Type: model.EventLoggedOut})
+	adminCacheOf(h8).drop("none")
+
 	// No Host, no Post: false.
 	res = nil
 	selfIsAdmin(nil, menuGroup, func(a bool) { res = append(res, a) })
@@ -326,7 +399,7 @@ func TestMenuVisibleAdapters(t *testing.T) {
 			t.Errorf("%s: delete %v", c.name, got)
 		}
 	}
-	if copyMessage(model.Message{}) {
+	if copyMessage(acts, model.Message{}) || copyText(nil, model.Message{}) != "" {
 		t.Fatal("copied an empty text")
 	}
 }
@@ -352,7 +425,7 @@ func TestMenuRegistrations(t *testing.T) {
 			t.Errorf("screenshot action %s missing", name)
 		}
 	}
-	for _, typ := range []model.EventType{model.EventReceipt, model.EventMessageStatus, model.EventMessageRemoved, model.EventMessageDeleted} {
+	for _, typ := range []model.EventType{model.EventReceipt, model.EventMessageStatus, model.EventMessageRemoved, model.EventMessageDeleted, model.EventLoggedOut} {
 		if len(extensions.events[typ]) == 0 {
 			t.Errorf("no handler for %v", typ)
 		}

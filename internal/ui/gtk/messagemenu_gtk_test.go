@@ -182,7 +182,7 @@ func TestCopyToClipboard(t *testing.T) {
 	for i := range big {
 		big[i] = 'a' + byte(i%26)
 	}
-	if !copyMessage(model.Message{Kind: model.KindImage, Text: string(big)}) || readClipboard(t) != string(big) {
+	if !copyMessage(c.Host(), model.Message{Kind: model.KindImage, Text: string(big)}) || readClipboard(t) != string(big) {
 		t.Fatal("big caption not copied")
 	}
 }
@@ -343,5 +343,36 @@ func TestDeleteDialogWithoutCapabilities(t *testing.T) {
 	c := &Context{Backend: menuActionsBackend{}}
 	if openDeleteDialog(c.Host(), menuDirect, model.Message{ID: "1", FromMe: true, Status: model.StatusRead}) != nil {
 		t.Fatal("dialog without a window")
+	}
+}
+
+// TestCopyDisplayedText: Copy puts the text as the bubble shows it, with
+// mentions as "@Name" (WhatsApp Web), not the raw JID digits.
+func TestCopyDisplayedText(t *testing.T) {
+	setupMenu(t)
+	const mentionMsg = "m3-g-05" // Lucía: "@<Kavya's digits> can you share the test accounts?"
+	const want = "@Kavya Iyer can you share the test accounts?"
+	var copied string
+	runUISteps(t, newM3(t), Options{}, steps(
+		stepLoaded,
+		stepOpen(fake.M3GroupID),
+		uiStep{"name known", func(u *ui) bool {
+			m, ok := u.c.Host().Message(fake.M3GroupID, mentionMsg)
+			return ok && copyText(u.c.Host(), m) == want
+		}},
+		uiStep{"copy", func(u *ui) bool {
+			m, _ := u.c.Host().Message(fake.M3GroupID, mentionMsg)
+			if m.Text == want {
+				failf("fixture text already has the name")
+			}
+			if !copyMessage(u.c.Host(), m) {
+				failf("nothing copied")
+			}
+			copied = readClipboard(t)
+			return true
+		}},
+	)...)
+	if copied != want {
+		t.Fatalf("clipboard %q, want %q", copied, want)
 	}
 }
