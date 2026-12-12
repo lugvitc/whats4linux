@@ -1229,6 +1229,7 @@ func TestSoundPlayer(t *testing.T) {
 	t.Cleanup(func() {
 		sounds.stopAll()
 		sounds, soundPrepare, soundNewStream, soundBeep = prevSounds, pPrep, pNew, pBeep
+		waitRetired(t) // before dir goes: GStreamer still opens their files
 	})
 	var prepares atomic.Int32
 	var prepErr atomic.Value

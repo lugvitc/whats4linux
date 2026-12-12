@@ -345,3 +345,32 @@ func TestNoRawMediaStreamError(t *testing.T) {
 		t.Fatal("pattern does not catch the raw call / flags the wrapper")
 	}
 }
+
+// TestNoRawMediaFileClear: closing GTK's GStreamer media file directly can
+// abort the process (GstPlay finalized on its own thread, GStreamer
+// ≤ 1.28.8); media files are closed only through retireMediaFile /
+// clearMediaFile (player_cgo.go).
+func TestNoRawMediaFileClear(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("glob: %v", err)
+	}
+	raw := regexp.MustCompile(`(\bmf|MediaFile\w*\([^)]*\)|\bfile)\.Clear\(\)`)
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") || f == "player_cgo.go" {
+			continue
+		}
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(data), "\n") {
+			if raw.MatchString(line) {
+				t.Errorf("%s:%d closes a GtkMediaFile directly; use retireMediaFile: %s", f, i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+	if !raw.MatchString("s.mf.Clear()") || !raw.MatchString("gtk.NewMediaFile().Clear()") || raw.MatchString("lb.loader.cache.Clear()") {
+		t.Fatal("pattern does not catch the raw call / flags other Clear methods")
+	}
+}
