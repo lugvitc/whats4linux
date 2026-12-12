@@ -391,7 +391,7 @@ func TestLightboxCloseReleasesStream(t *testing.T) {
 		return v
 	}
 	launched := ""
-	lightboxLaunch = func(_ *gtk.Window, path string) { launched = path }
+	lightboxLaunch = func(_ *Host, _ model.Chat, _ model.Message, path string) { launched = path }
 
 	// With a player: autoplay inline; Space toggles; closing releases.
 	lb := testLightbox(t, h, fake.M4ChatID, video)

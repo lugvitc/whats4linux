@@ -16,8 +16,9 @@ import (
 //	whats4linux --fake m4 --select <M4ChatID> --show gif-first-frame --screenshot out.png
 //
 // audio-paused-mid opens the first voice note on screen (paused), seeks to
-// 50 % and waits for its "0:03 / 0:07" label; gif-first-frame stops the
-// first GIF on screen on its first frame. Both also wait for the video
+// 50 % and waits for its "0:03 / 0:07" label; gif-first-frame puts the
+// first GIF on screen at rest (its stream released) on its first frame
+// (the thumbnail when it never played). Both also wait for the video
 // thumbnails.
 
 const playerShotTimeout = 8 * time.Second
@@ -67,21 +68,18 @@ func registerPlayerShots() {
 				}
 				key = v.key
 			}
-			if v.path == "" {
+			if v.path == "" && v.failed == "" {
 				return false, nil
 			}
-			if !v.pb.done {
+			if s := v.pb.stream; s != nil && v.restFrame == nil {
+				if pos, _ := s.Position(); s.Error() == nil && pos <= gifFirstFrameWindow {
+					return false, nil // let the first frame be captured
+				}
+			}
+			if !v.pb.done || v.pb.stream != nil {
 				v.restAtStart()
 			}
-			if v.failed != "" {
-				return playerPartsSettled(h), nil // the fallback is the picture
-			}
-			s := v.pb.stream
-			if s == nil || !s.Prepared() || s.Playing() {
-				return false, nil
-			}
-			pos, _ := s.Position()
-			return pos == 0 && playerPartsSettled(h), nil
+			return v.pb.done && v.pb.stream == nil && playerPartsSettled(h), nil
 		}, done)
 	})
 }

@@ -54,9 +54,11 @@ type lightboxVideo interface {
 // video player.
 var lightboxPlayer func(h *Host, path string, gif bool) lightboxVideo
 
-// lightboxLaunch opens a downloaded video externally (GtkFileLauncher;
-// tests replace it).
-var lightboxLaunch = func(win *gtk.Window, path string) { galleryLaunchFile(win, path) }
+// lightboxLaunch opens msg's downloaded video externally through the
+// executable guard (launchMediaFile → checkAndLaunch; tests replace it).
+var lightboxLaunch = func(h *Host, chat model.Chat, msg model.Message, path string) {
+	launchMediaFile(h, chat, msg, path)
+}
 
 func init() {
 	setMediaViewer(openLightbox)

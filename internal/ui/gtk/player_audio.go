@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -55,10 +56,12 @@ type audioPart struct {
 	failed   string  // path of a stream that could not play ("" = fine)
 	sawEnd   bool
 	lastFrac float64
+	dragging bool    // a pointer holds the seek bar: no notification moves it
+	dragTo   float64 // where the drag is now (-1: not moved)
 }
 
 func newAudioPart(h *Host) BubblePart {
-	a := &audioPart{h: h, pending: -1, lastFrac: -1}
+	a := &audioPart{h: h, pending: -1, lastFrac: -1, dragTo: -1}
 	a.keep = newStreamKeeper(func(s *mediaStream) { s.Release() })
 
 	a.playIcon = newIcon(iconPlay, 24, "audio-play-icon")
@@ -70,8 +73,8 @@ func newAudioPart(h *Host) BubblePart {
 	a.play = gtk.NewButton()
 	a.play.SetChild(icons)
 	a.play.AddCSSClass("audio-play")
-	a.play.SetTooltipText(i18n.T("Play"))
 	a.play.SetVAlign(gtk.AlignCenter)
+	a.setPlayLabel(false)
 	a.play.ConnectClicked(a.toggle)
 
 	a.ov = newMediaOverlay(a.download, a.cancel)
@@ -85,10 +88,24 @@ func newAudioPart(h *Host) BubblePart {
 	a.seek.SetDrawValue(false)
 	a.seek.SetHExpand(true)
 	a.seek.AddCSSClass("audio-seek")
+	setAccessibleLabel(a.seek, i18n.T("Playback position"))
 	a.seek.ConnectChangeValue(func(_ gtk.ScrollType, v float64) bool {
-		a.seekTo(v)
+		a.changeValue(v)
+		return false // the scale moves its knob
+	})
+	// A drag only moves the knob; the stream seeks once on release.
+	press := gtk.NewEventControllerLegacy()
+	press.SetPropagationPhase(gtk.PhaseCapture)
+	press.ConnectEvent(func(ev gdk.Eventer) bool {
+		switch gdk.BaseEvent(ev).EventType() {
+		case gdk.ButtonPress, gdk.TouchBegin:
+			a.dragStart()
+		case gdk.ButtonRelease, gdk.TouchEnd, gdk.TouchCancel:
+			a.dragEnd()
+		}
 		return false
 	})
+	a.seek.AddController(press)
 
 	a.time = gtk.NewLabel("--:--")
 	a.time.AddCSSClass("audio-time")
@@ -163,6 +180,50 @@ func (a *audioPart) Unbind() {
 	}
 	a.bound, a.chat, a.msg, a.key = false, model.Chat{}, model.Message{}, ""
 	a.pending, a.failed, a.sawEnd, a.lastFrac = -1, "", false, -1
+	a.dragging, a.dragTo = false, -1
+}
+
+// setPlayLabel names the play button for its state (tooltip and
+// accessible label).
+func (a *audioPart) setPlayLabel(playing bool) {
+	label := i18n.T("Play")
+	if playing {
+		label = i18n.T("Pause")
+	}
+	if a.play.TooltipText() != label {
+		a.play.SetTooltipText(label)
+		setAccessibleLabel(a.play, label)
+	}
+}
+
+// changeValue is a user change of the seek bar: while dragging only the
+// knob moves (seek once on release); a key or click seeks at once.
+func (a *audioPart) changeValue(v float64) {
+	if a.dragging {
+		a.dragTo = clampFraction(v)
+		return
+	}
+	a.seekTo(v)
+}
+
+// dragStart: a pointer pressed the seek bar.
+func (a *audioPart) dragStart() {
+	if a.bound {
+		a.dragging, a.dragTo = true, -1
+	}
+}
+
+// dragEnd: the pointer let go; the stream seeks once to the knob.
+func (a *audioPart) dragEnd() {
+	if !a.dragging {
+		return
+	}
+	to := a.dragTo
+	a.dragging, a.dragTo = false, -1
+	if to >= 0 {
+		a.lastFrac = to
+		a.seekTo(to)
+	}
 }
 
 // adopt makes s the part's stream.
@@ -229,18 +290,14 @@ func (a *audioPart) refresh() {
 	}
 	a.playIcon.SetVisible(!playing)
 	a.pauseIcon.SetVisible(playing)
-	if playing {
-		a.play.SetTooltipText(i18n.T("Pause"))
-	} else {
-		a.play.SetTooltipText(i18n.T("Play"))
-	}
+	a.setPlayLabel(playing)
 	frac := 0.0
 	if a.pending >= 0 {
 		frac = a.pending
 	} else if dur > 0 {
 		frac = clampFraction(float64(pos) / float64(dur))
 	}
-	if frac != a.lastFrac {
+	if frac != a.lastFrac && !a.dragging {
 		a.lastFrac = frac
 		a.seek.SetValue(frac)
 	}
@@ -275,6 +332,7 @@ func (a *audioPart) fetchThen(f func(s *mediaStream)) {
 		}
 		if a.stream == nil {
 			s := newPlayerStream(path, false, false)
+			s.exclusive = true
 			a.adopt(s)
 			if s.Error() != nil {
 				a.refresh()
@@ -352,7 +410,7 @@ func (a *audioPart) cancel() {
 // openExternally launches the file that could not play here.
 func (a *audioPart) openExternally() {
 	if a.bound && a.failed != "" {
-		launchMediaFile(a.h, a.failed)
+		launchMediaFile(a.h, a.chat, a.msg, a.failed)
 	}
 }
 
