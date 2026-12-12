@@ -97,6 +97,12 @@ func TestSendPoll(t *testing.T) {
 	}
 	_, err = b.SendPoll(bg, M6GroupID, model.NewPoll{Question: "q", Options: []string{"one"}})
 	wantErr(t, err, model.ErrInvalid)
+	_, err = b.SendPoll(bg, M6GroupID, model.NewPoll{Question: "q", Options: []string{"a", " a "}})
+	wantErr(t, err, model.ErrInvalid)
+	m, err = b.SendPoll(bg, M6GroupID, model.NewPoll{Question: " Trim? ", Options: []string{" x", "y "}})
+	if err != nil || m.Text != "Trim?" || m.Poll.Question != "Trim?" || m.Poll.Options[0] != "x" || m.Poll.Options[1] != "y" {
+		t.Fatalf("trimmed %+v %v", m.Poll, err)
+	}
 	_, err = b.SendPoll(bg, "nope", model.NewPoll{Question: "q", Options: []string{"a", "b"}})
 	wantErr(t, err, model.ErrNotFound)
 }
@@ -147,30 +153,36 @@ func TestShareableContacts(t *testing.T) {
 
 func TestSendContactCard(t *testing.T) {
 	b := newMB(t, "m6")
-	m, err := b.SendContactCard(bg, M6GroupID, model.Contact{JID: AliceChatID, FullName: "Alice"})
-	if err != nil || m.Kind != model.KindContact || m.Text != "Alice" || m.Contact == nil {
+	m, err := b.SendContactCard(bg, M6GroupID, model.Contact{JID: LongURLChatID, FullName: "Alice"})
+	if err != nil || m.Kind != model.KindContact || m.Text != "Alice\n+14155550123" || m.Contact == nil {
 		t.Fatalf("%+v %v", m, err)
 	}
 	sc := m.Contact.Contacts[0]
-	if len(m.Contact.Contacts) != 1 || sc.JID != AliceChatID || sc.Phone == "" || sc.Name != "Alice" {
+	if len(m.Contact.Contacts) != 1 || sc != (model.SharedContact{Name: "Alice", Phone: "+14155550123", JID: LongURLChatID}) ||
+		m.Contact.DisplayName != "Alice" {
 		t.Fatalf("card %+v", m.Contact)
 	}
 	if ev := waitFor(t, b, isType(model.EventNewMessage)); ev.Message.Contact != m.Contact {
 		t.Fatal("echo")
 	}
 	m, err = b.SendContactCard(bg, M6GroupID, model.Contact{Phone: "+1 555 0100"})
-	if err != nil || m.Text != "+1 555 0100" || m.Contact.Contacts[0].JID != "" {
+	if err != nil || m.Text != "+1 555 0100\n+15550100" || m.Contact.Contacts[0].JID != "15550100@s.whatsapp.net" {
 		t.Fatalf("phone only %+v %v", m.Contact, err)
 	}
-	m, err = b.SendContactCard(bg, M6GroupID, model.Contact{JID: "77@lid", Phone: "+7", PushName: "Lid"})
-	if err != nil || m.Contact.Contacts[0].JID != "" {
+	m, err = b.SendContactCard(bg, M6GroupID, model.Contact{JID: "77@lid", Phone: "+7 700 900 1234", PushName: "Lid\nName"})
+	if err != nil || m.Text != "Lid Name\n+77009001234" || m.Contact.Contacts[0].JID != "77009001234@s.whatsapp.net" {
 		t.Fatalf("lid %+v %v", m.Contact, err)
 	}
-	for _, bad := range []model.Contact{{}, {FullName: "No Number"}, {JID: GroupChatID}, {Phone: "1", FullName: strings.Repeat("a", maxContactField+1)}, {Phone: "\xff"}, {JID: "77@lid"}} {
+	m, err = b.SendContactCard(bg, M6GroupID, model.Contact{JID: "12345:2@s.whatsapp.net"})
+	if err != nil || m.Text != "+12345\n+12345" {
+		t.Fatalf("nameless %+v %v", m, err)
+	}
+	for _, bad := range []model.Contact{{}, {FullName: "No Number"}, {JID: GroupChatID}, {Phone: "12345", FullName: strings.Repeat("a", maxContactField+1)},
+		{Phone: "\xff"}, {JID: "77@lid"}, {JID: AliceChatID}, {Phone: "1234"}, {Phone: "1234567890123456"}} {
 		_, err := b.SendContactCard(bg, M6GroupID, bad)
 		wantErr(t, err, model.ErrInvalid)
 	}
-	_, err = b.SendContactCard(bg, "nope", model.Contact{Phone: "1"})
+	_, err = b.SendContactCard(bg, "nope", model.Contact{Phone: "12345"})
 	wantErr(t, err, model.ErrNotFound)
 }
 

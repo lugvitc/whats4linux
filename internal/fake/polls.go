@@ -4,18 +4,21 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
 var _ model.PollService = (*Backend)(nil)
 
-// SendPoll validates and sends a poll (KindPoll, Text = question). The
-// pending message is echoed as EventNewMessage.
+// SendPoll trims the question and options, validates them and sends the
+// poll (KindPoll, Text = question), like the real backend. The pending
+// message is echoed as EventNewMessage.
 func (b *Backend) SendPoll(ctx context.Context, chatID string, p model.NewPoll) (model.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return model.Message{}, err
 	}
+	p = pollTrimmed(p)
 	if err := p.Validate(); err != nil {
 		return model.Message{}, err
 	}
@@ -88,4 +91,16 @@ func (b *Backend) PollDetails(ctx context.Context, chatID, pollID string) (model
 	out.Options = slices.Clone(p.Options)
 	out.Votes = slices.Clone(p.Votes)
 	return out, nil
+}
+
+// pollTrimmed returns p with its question and options trimmed (a copy).
+func pollTrimmed(p model.NewPoll) model.NewPoll {
+	out := model.NewPoll{Question: strings.TrimSpace(p.Question), SelectableCount: p.SelectableCount}
+	if p.Options != nil {
+		out.Options = make([]string, len(p.Options))
+		for i, o := range p.Options {
+			out.Options[i] = strings.TrimSpace(o)
+		}
+	}
+	return out
 }
