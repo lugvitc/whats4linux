@@ -359,8 +359,17 @@ func TestSendMedia(t *testing.T) {
 		t.Fatal(err)
 	}
 	if m.Kind != model.KindImage || m.Text != "hi there" || len(m.Entities) != 1 || m.Media.Width != 30 || m.Media.Height != 20 ||
-		m.Media.Mime != "image/png" || m.Media.State != model.MediaReady || m.Media.LocalPath != png || m.Quote == nil || m.Status != model.StatusPending {
+		m.Media.Mime != "image/png" || m.Media.State != model.MediaReady || m.Quote == nil || m.Status != model.StatusPending {
 		t.Fatalf("image %+v media %+v", m, m.Media)
+	}
+	// The sent file is copied into MediaDir (as the real backend copies it
+	// into its cache): deleting the attachment keeps the bubble's file.
+	if m.Media.LocalPath == png || filepath.Dir(m.Media.LocalPath) != filepath.Join(b.opts.MediaDir, "sent") ||
+		m.Media.ThumbPath != m.Media.LocalPath || filepath.Ext(m.Media.LocalPath) != ".png" {
+		t.Fatalf("not copied into MediaDir: %q thumb %q", m.Media.LocalPath, m.Media.ThumbPath)
+	}
+	if fi, err := os.Stat(m.Media.LocalPath); err != nil || fi.Mode().Perm() != 0o600 || fi.Size() != m.Media.Size {
+		t.Fatalf("copy %v %v", fi, err)
 	}
 	if ev := waitFor(t, b, isType(model.EventNewMessage)); ev.Message.Media != m.Media {
 		t.Fatal("echo without the media")
@@ -412,8 +421,13 @@ func TestSendMedia(t *testing.T) {
 			t.Errorf("%+v: %v", a.Kind, err)
 		}
 	}
+	sentDir := filepath.Join(b.opts.MediaDir, "sent")
+	before, _ := os.ReadDir(sentDir)
 	_, err = b.SendMedia(bg, "nope", model.Attachment{Kind: model.KindImage, Path: png}, model.SendOptions{})
 	wantErr(t, err, model.ErrNotFound)
+	if after, _ := os.ReadDir(sentDir); len(after) != len(before) {
+		t.Fatalf("a failed send left its copy: %d → %d files", len(before), len(after))
+	}
 	_, err = b.SendMedia(cancelled(), M4ChatID, model.Attachment{Kind: model.KindImage, Path: png}, model.SendOptions{})
 	wantErr(t, err, context.Canceled)
 }
@@ -439,5 +453,87 @@ func TestMediaHelpers(t *testing.T) {
 	}
 	if _, err := mediaOf(model.Attachment{Kind: model.KindDocument, Path: dir + "/../" + filepath.Base(dir)}); !errors.Is(err, model.ErrInvalid) {
 		t.Error("dir as document")
+	}
+}
+
+func TestSendMediaCopy(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "pic.png")
+	if err := os.WriteFile(src, genPNG(4, 4, 1, 1, false), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	att := model.Attachment{Kind: model.KindImage, Path: src}
+
+	// The copy outlives the attachment (a pasted image's temp file).
+	b := newMB(t, "m4")
+	m, err := b.SendMedia(bg, M4ChatID, att, model.SendOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2, err := b.SendMedia(bg, M4ChatID, att, model.SendOptions{})
+	if err != nil || m2.Media.LocalPath == m.Media.LocalPath {
+		t.Fatalf("second send shares the copy: %v", err)
+	}
+	keep, _ := os.ReadFile(src)
+	os.Remove(src)
+	if data, err := os.ReadFile(m.Media.LocalPath); err != nil || !bytes.Equal(data, keep) {
+		t.Fatalf("copy lost with the source: %v", err)
+	}
+	os.WriteFile(src, keep, 0o600)
+
+	// No MediaDir (no scenario files): the attachment's own path is kept.
+	b0 := newMB(t, "m4")
+	b0.opts.MediaDir = ""
+	if m, err := b0.SendMedia(bg, M4ChatID, att, model.SendOptions{}); err != nil || m.Media.LocalPath != src {
+		t.Fatalf("no MediaDir: %q %v", m.Media.LocalPath, err)
+	}
+
+	// MediaDir unusable (a file where the sent folder goes): the send fails,
+	// nothing is stored.
+	bf := newMB(t, "m4")
+	if err := os.WriteFile(filepath.Join(bf.opts.MediaDir, "sent"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bf.SendMedia(bg, M4ChatID, att, model.SendOptions{}); err == nil {
+		t.Fatal("sent without a copy")
+	}
+
+	// A symlinked sent folder is refused (never written through).
+	bl := newMB(t, "m4")
+	if err := os.Symlink(t.TempDir(), filepath.Join(bl.opts.MediaDir, "sent")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bl.SendMedia(bg, M4ChatID, att, model.SendOptions{}); err == nil {
+		t.Fatal("wrote through a symlinked folder")
+	}
+
+	// The source vanishing after validation fails the copy.
+	if _, err := copySent(bf.opts.MediaDir+"-none", filepath.Join(t.TempDir(), "gone.png"), ".png"); err == nil {
+		t.Fatal("copied a missing file")
+	}
+	// A source that is not readable fails too (and leaves no partial copy).
+	dir := t.TempDir()
+	unread := filepath.Join(t.TempDir(), "unread.png")
+	os.WriteFile(unread, keep, 0o000)
+	if os.Geteuid() != 0 {
+		if _, err := copySent(dir, unread, ".png"); err == nil {
+			t.Fatal("copied an unreadable file")
+		}
+		if ents, _ := os.ReadDir(filepath.Join(dir, "sent")); len(ents) != 0 {
+			t.Fatalf("partial copy left: %v", ents)
+		}
+	}
+}
+
+func TestValidExt(t *testing.T) {
+	for ext, want := range map[string]bool{".png": true, ".PDF": true, ".mp4": true, ".tar9": true, "": false, ".": false, "png": false, ".p g": false, ".é": false, ".toolongext": false, "./x": false} {
+		if got := validExt(ext); got != want {
+			t.Errorf("validExt(%q) = %v", ext, got)
+		}
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	os.WriteFile(src, []byte("x"), 0o600)
+	if p, err := copySent(dir, src, ".a b"); err != nil || filepath.Ext(p) != "" {
+		t.Fatalf("bad ext kept: %q %v", p, err)
 	}
 }
