@@ -788,7 +788,7 @@ func TestLightboxVideoWithoutFile(t *testing.T) {
 	t.Cleanup(func() { lightboxPlayer, lightboxLaunch = prevPlayer, prevLaunch })
 	lightboxPlayer = nil
 	launched := ""
-	lightboxLaunch = func(_ *gtk.Window, path string) { launched = path }
+	lightboxLaunch = func(_ *Host, _ model.Chat, _ model.Message, path string) { launched = path }
 
 	// No media service and no downloaded file: it says so.
 	h := mediaContext(&stubBackend{}).host()
