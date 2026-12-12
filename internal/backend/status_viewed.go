@@ -28,11 +28,11 @@ import (
 // senders are canonicalised to the phone number. A status with no record
 // (stored before v5) is answered with the stored sender.
 //
-// Viewed updates are persisted too (store status_views), so the rings stay
-// grey across restarts; both tables are pruned with the 24-hour window.
-// The receipt claim stays per session: after a restart, displaying an
-// update again sends its receipt again (the server dedupes), with the type
-// of the setting in force then.
+// Viewed updates are persisted too (store status_views) once their receipt
+// went out (ours: at once), so the rings stay grey across restarts and a
+// persisted update never gets a second receipt; a failed receipt is not
+// persisted, so a later display (also after a restart) retries it. Both
+// tables are pruned with the 24-hour window.
 
 // statusViewed is the per-session record of the viewed status updates and
 // of the receipts sent (or in flight). The oldest IDs are forgotten beyond
@@ -118,18 +118,36 @@ func (b *Backend) MarkStatusViewed(ctx context.Context, posterJID, statusID stri
 		return fmt.Errorf("backend: status %s is not from %s: %w", statusID, posterJID, model.ErrInvalid)
 	}
 	views := sessionValue(b.cur(), statusViewedKey{}, newStatusViewed)
+	own := m.FromMe || b.ownJIDs()[m.SenderID] || b.selfJIDs()[m.SenderID]
+	if own {
+		views.view(statusID)
+		b.persistStatusView(statusID) // ours: viewed, never a receipt
+		return nil
+	}
+	// A persisted view means its receipt went out (in an earlier run):
+	// never again.
+	if done, err := b.st().StatusViewed([]string{statusID}); err == nil && done[statusID] {
+		views.view(statusID)
+		return nil
+	}
+	if !views.view(statusID) {
+		return nil // sent this session, or in flight
+	}
+	if err := b.sendStatusReceipt(ctx, m); err != nil {
+		views.release(statusID) // a later display retries; not persisted
+		return err
+	}
+	b.persistStatusView(statusID)
+	return nil
+}
+
+// persistStatusView stores that statusID was viewed (and, unless ours,
+// its receipt sent): only then does the view survive a restart, so a
+// failed receipt is retried by a later display. Local I/O.
+func (b *Backend) persistStatusView(statusID string) {
 	if err := b.st().MarkStatusViewed(statusID, b.now()); err != nil {
 		b.log.Warnf("status %s: record the view: %v", statusID, err)
 	}
-	own := m.FromMe || b.ownJIDs()[m.SenderID] || b.selfJIDs()[m.SenderID]
-	if !views.view(statusID) || own {
-		return nil // already sent, or ours: never a receipt
-	}
-	if err := b.sendStatusReceipt(ctx, m); err != nil {
-		views.release(statusID)
-		return err
-	}
-	return nil
 }
 
 // sameAccount reports whether JIDs a and b canonicalise to the same
@@ -241,10 +259,17 @@ type statusPrune struct {
 
 type statusPruneKey struct{}
 
-// pruneStatusMeta drops persisted views and senders older than cutoff, at
-// most once per statusPruneEvery and session. Local I/O.
-func (b *Backend) pruneStatusMeta(cutoff, now time.Time) {
-	p := sessionValue(b.cur(), statusPruneKey{}, func() *statusPrune { return &statusPrune{} })
+// pruneStatusMeta drops session s's persisted views and senders older
+// than the status window before now, at most once per statusPruneEvery
+// and session. It runs from StatusUpdates and from the status hooks (live
+// and history), so the tables stay bounded even when the Status tab is
+// never opened. Local I/O.
+func (b *Backend) pruneStatusMeta(s *session, now time.Time) {
+	if s == nil || s.store == nil {
+		return
+	}
+	cutoff := now.Add(-statusWindow)
+	p := sessionValue(s, statusPruneKey{}, func() *statusPrune { return &statusPrune{} })
 	p.mu.Lock()
 	due := p.last.IsZero() || now.Sub(p.last) >= statusPruneEvery || now.Before(p.last)
 	if due {
@@ -254,7 +279,7 @@ func (b *Backend) pruneStatusMeta(cutoff, now time.Time) {
 	if !due {
 		return
 	}
-	if _, err := b.st().PruneStatusMeta(cutoff); err != nil {
+	if _, err := s.store.PruneStatusMeta(cutoff); err != nil {
 		b.log.Warnf("status: prune views and senders: %v", err)
 	}
 }

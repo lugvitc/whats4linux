@@ -219,11 +219,22 @@ for it): the Report rows explain that and point you to the phone.
   **Expected:** CPU stays near 0 % (e.g. `top -p $(pgrep -f build/bin/whats4linux)`);
   no timers run while the story viewer is closed.
 
-## Known limitations (accepted)
+## Known limitations
+
+Accepted:
 
 - Reporting chats is not supported (no WhatsApp API); the dialog says so.
 - No member management, no joining community groups (React parity).
-- Escape with nothing open does not close the open chat; switching tabs keeps
-  the open chat (C3 behaviour; tracked for a later milestone).
-- The community list shows "Community" rather than the topic for a
-  community without groups (the model has no topic in the list).
+- While the story viewer is open, window shortcuts (zoom, theme) do
+  nothing (the viewer is modal).
+
+Pending a decision (React does these; no ruling yet):
+
+- Escape with nothing open does not close the open chat.
+- Switching sidebar tabs keeps the open chat.
+- A community without groups shows "Community" instead of its topic in the
+  list (the model has no topic there).
+- Chat-list rows show no community name or community avatar.
+- Member rows show no "~" prefix for push names.
+- The ⓘ info button is hidden for channels, broadcast lists and community
+  parent groups.

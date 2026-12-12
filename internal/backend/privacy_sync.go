@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -50,6 +51,7 @@ type privacyWork struct {
 	dirty   bool                   // a change arrived during its pass
 	epoch   uint64                 // bumps on stop (logout, Close)
 	latest  *types.PrivacySettings // the newest phone change not applied yet
+	reload  bool                   // reload from the server (a snapshot failed)
 	latestS uint64                 // saveGen when latest was captured
 	saveGen uint64                 // bumps when a save changed privacy on the server
 }
@@ -78,7 +80,7 @@ func (b *Backend) stopPrivacySync() {
 	w := &b.privacy
 	w.mu.Lock()
 	w.epoch++
-	w.running, w.dirty, w.latest = false, false, nil
+	w.running, w.dirty, w.latest, w.reload = false, false, nil, false
 	w.mu.Unlock()
 }
 
@@ -135,31 +137,76 @@ func privacyEventHook(b *Backend, _ *session, evt any) {
 		b.notePrivacyChange(p)
 		return
 	}
-	// The change is not lost: the server's values are read instead (a
-	// fresh fetch; nothing races whatsmeow's cache there).
-	b.startBackground(func() { _, _ = b.LoadSettings(b.ctx) })
+	// The change is not lost: the worker reads the server's values instead
+	// (a fresh fetch; nothing races whatsmeow's cache there). Failures
+	// arriving while it runs coalesce into one more pass.
+	b.notePrivacyReload()
 }
 
 // privacyBeforeWrite runs (tests only) in applyPhonePrivacy between the
 // epoch check and the write, with privacy.mu held.
 var privacyBeforeWrite func()
 
-// forgetAccountPrivacy removes the logged-out account's read-receipt value
-// from app_settings.json (the file outlives accounts), so the next
-// account's receipts fail closed until its own value is known (the sync
-// after connect). Called by resetSession after stopPrivacySync and after
-// the session ended: it waits on settingsSvcMu for an in-flight
-// LoadSettings or save of the old session, and later ones find the
-// session ended and write nothing; an old privacy worker cannot write any
-// more either (stopPrivacySync).
+// rrForgotten is the process-level "read receipts unknown" override set by
+// a logout (app_settings.json, like this flag, is process-wide): while it is
+// set, receipts are read-self and the value counts as not stored, even if
+// the file still holds the old account's value because deleting it failed.
+// Only a server value stored for the new session clears it (LoadSettings,
+// applyPhonePrivacy). rrForgetGen bumps with every forget, so a
+// LoadSettings of the old account that started earlier neither writes nor
+// clears the override.
+var (
+	rrForgotten atomic.Bool
+	rrForgetGen atomic.Uint64
+)
+
+// forgetPrivacyWait bounds forgetAccountPrivacy's wait for settingsSvcMu
+// (an in-flight save or load of the old session), so a logout never hangs
+// on it; the override alone keeps receipts closed meanwhile. Tests shorten
+// it.
+var forgetPrivacyWait = 3 * time.Second
+
+// forgetAccountPrivacy forgets the logged-out account's server-derived
+// privacy values: it sets the override at once, then removes read receipts
+// and block unknown from app_settings.json (the file outlives accounts), so
+// the next account's receipts fail closed until its own value is known
+// (the sync after connect) and no stale block-unknown shows. Called by
+// resetSession after stopPrivacySync and after the session ended. It waits
+// at most forgetPrivacyWait for settingsSvcMu; a failed or skipped delete
+// is logged and the override keeps receipts closed.
 func (b *Backend) forgetAccountPrivacy() {
-	settingsSvcMu.Lock()
-	defer settingsSvcMu.Unlock()
-	if _, ok := settings.Snapshot()[keyReadReceipts]; !ok {
+	rrForgetGen.Add(1)
+	rrForgotten.Store(true)
+	if !tryLockFor(&settingsSvcMu, forgetPrivacyWait) {
+		b.log.Warnf("settings: forget the logged-out account's privacy values: settings busy, kept closed by the override")
 		return
 	}
-	if err := settings.Update(func(m map[string]any) { delete(m, keyReadReceipts) }); err != nil {
-		b.log.Warnf("settings: forget the logged-out account's read receipts: %v", err)
+	defer settingsSvcMu.Unlock()
+	snap := settings.Snapshot()
+	_, rr := snap[keyReadReceipts]
+	_, bu := snap[keyBlockUnknown]
+	if !rr && !bu {
+		return
+	}
+	if err := settings.Update(func(m map[string]any) {
+		delete(m, keyReadReceipts)
+		delete(m, keyBlockUnknown)
+	}); err != nil {
+		b.log.Warnf("settings: forget the logged-out account's privacy values: %v", err)
+	}
+}
+
+// tryLockFor locks mu within d (polling); false when it could not.
+func tryLockFor(mu *sync.Mutex, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for {
+		if mu.TryLock() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -206,9 +253,22 @@ func (b *Backend) snapshotClientPrivacy() (types.PrivacySettings, bool) {
 // whose session ended before it ran, gives the slot back, so a later change
 // starts a new one.
 func (b *Backend) notePrivacyChange(p types.PrivacySettings) {
+	b.queuePrivacyWork(func(w *privacyWork) { w.latest, w.latestS = &p, w.saveGen })
+}
+
+// notePrivacyReload makes the worker reload the settings from the server
+// once (a phone change whose snapshot failed); repeated requests while a
+// pass is pending or running coalesce.
+func (b *Backend) notePrivacyReload() {
+	b.queuePrivacyWork(func(w *privacyWork) { w.reload = true })
+}
+
+// queuePrivacyWork records work with set (under privacy.mu) and makes sure
+// one worker of the current epoch runs it.
+func (b *Backend) queuePrivacyWork(set func(w *privacyWork)) {
 	w := &b.privacy
 	w.mu.Lock()
-	w.latest, w.latestS = &p, w.saveGen
+	set(w)
 	if w.running {
 		w.dirty = true
 		w.mu.Unlock()
@@ -243,12 +303,15 @@ func (b *Backend) runPrivacyChanges(epoch uint64) {
 			w.mu.Unlock()
 			return
 		}
-		p, gen := w.latest, w.latestS
-		w.latest, w.dirty = nil, false
+		p, gen, reload := w.latest, w.latestS, w.reload
+		w.latest, w.dirty, w.reload = nil, false, false
 		w.mu.Unlock()
 		if p != nil && b.applyPhonePrivacy(epoch, *p, gen) {
 			// A save changed privacy after this was captured: our order
 			// is unknown, so the server decides.
+			reload = true
+		}
+		if reload {
 			_, _ = b.LoadSettings(b.ctx)
 		}
 		w.mu.Lock()
@@ -256,7 +319,7 @@ func (b *Backend) runPrivacyChanges(epoch uint64) {
 			w.mu.Unlock()
 			return
 		}
-		if !w.dirty && w.latest == nil {
+		if !w.dirty && w.latest == nil && !w.reload {
 			w.running = false
 			w.mu.Unlock()
 			return
@@ -302,6 +365,9 @@ func (b *Backend) applyPhonePrivacy(epoch uint64, p types.PrivacySettings, gen u
 			m[keyBlockUnknown] = buOn
 		}
 	})
+	if err == nil && rrOK {
+		rrForgotten.Store(false) // this account's value is stored now
+	}
 	w.mu.Unlock()
 	if err != nil {
 		b.log.Warnf("settings: store the phone's privacy change: %v", err)

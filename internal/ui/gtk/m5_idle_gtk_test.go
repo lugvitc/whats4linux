@@ -72,11 +72,14 @@ func TestM5IdleCPU(t *testing.T) {
 	fb := newM5(t)
 	const window = 3 * time.Second
 	const limit = 3 * 300 * time.Millisecond / 5
+	const baselineLimit = window / 2
 	var base, open, closed, status time.Duration
 	runUISteps(t, fb, Options{}, steps(
 		patient(stepLoaded, 3),
 		stepSettle("loaded", 1500*time.Millisecond),
-		stepIdleCPU("baseline", window, time.Hour, nil, &base),
+		// The baseline itself must be sane too (generous: half the window),
+		// or a busy process would hide a regression in the deltas.
+		stepIdleCPU("baseline", window, baselineLimit, nil, &base),
 		stepInfo(fake.M5GroupID),
 		stepSettle("panel", 1500*time.Millisecond),
 		stepIdleCPU("info panel open", window, limit, &base, &open),
@@ -91,6 +94,6 @@ func TestM5IdleCPU(t *testing.T) {
 		stepSettle("status", 1500*time.Millisecond),
 		stepIdleCPU("status tab", window, limit, &base, &status),
 	)...)
-	t.Logf("main-thread CPU over %v: baseline %v, info open %v, closed %v, status tab %v (limit %v above the baseline)",
-		window, base, open, closed, status, limit)
+	t.Logf("main-thread CPU over %v: baseline %v, info open %v, closed %v, status tab %v (limit %v above the baseline; baseline limit %v)",
+		window, base, open, closed, status, limit, baselineLimit)
 }

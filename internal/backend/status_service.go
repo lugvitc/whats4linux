@@ -75,7 +75,7 @@ func (b *Backend) StatusUpdates(ctx context.Context) ([]model.StatusGroup, error
 	names := map[string]string{}
 	gs := groupStatuses(visible, now, func(jid string) string { return b.displayName(jid, names) })
 	b.statusViewedOf(gs)
-	b.pruneStatusMeta(cutoff, now)
+	b.pruneStatusMeta(b.cur(), now)
 	return gs, nil
 }
 
@@ -194,6 +194,7 @@ func statusHook(b *Backend, s *session, evt any) {
 	// The addressing it arrived in (LID or phone number) answers its
 	// receipt (status_viewed.go), also after a restart.
 	b.recordStatusSender(s.store, v.Info.ID, v.Info.Sender, b.now())
+	b.pruneStatusMeta(s, b.now())
 	m, err := s.store.Message(model.StatusBroadcastJID, v.Info.ID)
 	if err != nil || !statusShown(m, b.now().Add(-statusWindow)) || b.statusSenderBlocked(blocksOf(s), m.SenderID) {
 		return
@@ -243,4 +244,5 @@ func statusHistorySenders(b *Backend, s *session, conv *waHistorySync.Conversati
 		}
 		b.recordStatusSender(s.store, k.GetID(), p, now)
 	}
+	b.pruneStatusMeta(s, now)
 }

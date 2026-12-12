@@ -57,6 +57,7 @@ func (b *Backend) LoadSettings(ctx context.Context) (model.Settings, error) {
 	}
 	settingsSvcMu.Lock()
 	defer settingsSvcMu.Unlock()
+	forgetGen := rrForgetGen.Load() // a logout meanwhile: write nothing
 	s := b.localSettings()
 	octx, done, err := b.op(ctx)
 	if err != nil {
@@ -78,6 +79,9 @@ func (b *Backend) LoadSettings(ctx context.Context) (model.Settings, error) {
 	if st == base && !rrMissing {
 		return s, nil
 	}
+	if rrForgetGen.Load() != forgetGen {
+		return s, nil // fetched for an account logged out meanwhile
+	}
 	s.ReadReceipts, s.BlockUnknown = st.ReadReceipts, st.BlockUnknown
 	if err := settings.Update(func(m map[string]any) {
 		if rrKnown {
@@ -88,6 +92,8 @@ func (b *Backend) LoadSettings(ctx context.Context) (model.Settings, error) {
 		}
 	}); err != nil {
 		b.log.Warnf("settings: store the server's privacy settings: %v", err)
+	} else if rrKnown {
+		rrForgotten.Store(false) // this account's value is stored now
 	}
 	if st != base { // a value only learned (the shown default) changes nothing
 		b.publishSettings(s)
@@ -270,6 +276,9 @@ func (b *Backend) SetCustomCSS(ctx context.Context, css string) error {
 // readReceiptsStored reports whether app_settings.json holds a usable
 // read-receipt value.
 func readReceiptsStored() bool {
+	if rrForgotten.Load() {
+		return false // a logout forgot it (forgetAccountPrivacy)
+	}
 	_, ok := settings.Snapshot()[keyReadReceipts].(bool)
 	return ok
 }
@@ -295,7 +304,7 @@ var receiptSendTimeout = 10 * time.Second
 // concurrent SaveSettings cannot slip a "read" through after turning
 // receipts off.
 func readReceiptType() types.ReceiptType {
-	if readReceiptsKnownOn() {
+	if !rrForgotten.Load() && readReceiptsKnownOn() {
 		return types.ReceiptTypeRead
 	}
 	return types.ReceiptTypeReadSelf
