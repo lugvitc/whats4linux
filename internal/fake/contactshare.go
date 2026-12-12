@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -46,44 +45,71 @@ func (b *Backend) ShareableContacts(ctx context.Context) ([]model.Contact, error
 	return out, nil
 }
 
-// SendContactCard sends c as a one-card contact message (KindContact,
-// Text = the card name). It needs a phone or a user JID (ErrInvalid). The
-// pending message is echoed as EventNewMessage.
+// SendContactCard sends c as a one-card contact message like the real
+// backend: Kind KindContact, Text "<name>\n+<digits>", Contact with one
+// entry (Name, Phone "+<digits>", JID "<digits>@s.whatsapp.net"). The
+// number is the user of a phone-number JID, else the digits of Phone;
+// 5..15 digits or ErrInvalid. Line breaks in the name become spaces, a
+// nameless contact is sent under its number and a name over 1 KiB is
+// ErrInvalid. The pending message is echoed as EventNewMessage.
 func (b *Backend) SendContactCard(ctx context.Context, chatID string, c model.Contact) (model.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return model.Message{}, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return model.Message{}, ErrClosed
 	}
 	card, err := cardOf(c)
 	if err != nil {
 		return model.Message{}, err
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	sc := card.Contacts[0]
 	return b.sendLocked(chatID, model.SendOptions{}, true, func(m *model.Message) {
-		m.Kind, m.Text, m.Contact = model.KindContact, card.DisplayName, card
+		m.Kind, m.Text, m.Contact = model.KindContact, sc.Name+"\n"+sc.Phone, card
 	})
 }
 
-// cardOf validates c and builds its contact card.
+// cardOf validates c and builds its contact card (see SendContactCard).
 func cardOf(c model.Contact) (*model.ContactCard, error) {
-	if c.JID != "" && !userJID(c.JID) {
-		return nil, fmt.Errorf("fake: contact JID %q: %w", c.JID, model.ErrInvalid)
+	digits, err := contactDigits(c)
+	if err != nil {
+		return nil, err
 	}
-	for _, s := range []string{c.FullName, c.PushName, c.Phone} {
-		if len(s) > maxContactField || !utf8.ValidString(s) {
-			return nil, fmt.Errorf("fake: contact field too long or not UTF-8: %w", model.ErrInvalid)
+	name := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\u2028' || r == '\u2029' {
+			return ' '
 		}
+		return r
+	}, strings.ToValidUTF8(c.DisplayName(), "\uFFFD")))
+	if len(name) > maxContactField {
+		return nil, fmt.Errorf("fake: contact name longer than %d bytes: %w", maxContactField, model.ErrInvalid)
 	}
-	phone := c.Phone
-	if phone == "" && strings.HasSuffix(c.JID, "@s.whatsapp.net") {
-		phone = phoneOf(c.JID)
+	if user, _, _ := strings.Cut(c.JID, "@"); name == "" || name == user {
+		name = "+" + digits
 	}
-	if phone == "" {
-		return nil, fmt.Errorf("fake: contact without a phone number: %w", model.ErrInvalid)
+	sc := model.SharedContact{Name: name, Phone: "+" + digits, JID: digits + "@s.whatsapp.net"}
+	return &model.ContactCard{DisplayName: name, Contacts: []model.SharedContact{sc}}, nil
+}
+
+// contactDigits is the number of c: the user of a phone-number JID (device
+// suffix dropped), else the ASCII digits of Phone; 5..15 digits or
+// ErrInvalid.
+func contactDigits(c model.Contact) (string, error) {
+	var digits string
+	if user, server, ok := strings.Cut(c.JID, "@"); ok && server == "s.whatsapp.net" && user != "" {
+		digits, _, _ = strings.Cut(user, ":")
+	} else {
+		digits = strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return r
+			}
+			return -1
+		}, c.Phone)
 	}
-	sc := model.SharedContact{Name: c.DisplayName(), Phone: phone}
-	if strings.HasSuffix(c.JID, "@s.whatsapp.net") {
-		sc.JID = c.JID
+	if n := len(digits); n < 5 || n > 15 || strings.Trim(digits, "0123456789") != "" {
+		return "", fmt.Errorf("fake: contact number must have 5..15 digits: %w", model.ErrInvalid)
 	}
-	return &model.ContactCard{DisplayName: sc.Name, Contacts: []model.SharedContact{sc}}, nil
+	return digits, nil
 }

@@ -13,7 +13,9 @@ import (
 )
 
 func TestParseContactText(t *testing.T) {
-	sc := func(name, phone, jid string) model.SharedContact { return model.SharedContact{Name: name, Phone: phone, JID: jid} }
+	sc := func(name, phone, jid string) model.SharedContact {
+		return model.SharedContact{Name: name, Phone: phone, JID: jid}
+	}
 	cases := []struct {
 		name string
 		text string

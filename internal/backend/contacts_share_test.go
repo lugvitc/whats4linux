@@ -95,9 +95,9 @@ func TestSortShareContacts(t *testing.T) {
 
 func TestContactDigits(t *testing.T) {
 	ok := map[string]model.Contact{
-		"919800060218": {JID: "919800060218@s.whatsapp.net", Phone: "+1 999"},
-		"12345":        {JID: "12345:3@s.whatsapp.net"},
-		"447700900123": {JID: "111@lid", Phone: "+44 (7700) 900-123"},
+		"919800060218":    {JID: "919800060218@s.whatsapp.net", Phone: "+1 999"},
+		"12345":           {JID: "12345:3@s.whatsapp.net"},
+		"447700900123":    {JID: "111@lid", Phone: "+44 (7700) 900-123"},
 		"123456789012345": {Phone: "123456789012345"},
 	}
 	for want, c := range ok {
