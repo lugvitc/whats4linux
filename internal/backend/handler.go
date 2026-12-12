@@ -33,6 +33,13 @@ func (b *Backend) handleSessionEvent(sess *session, evt any) {
 	if sess.isClosed() || b.cur() != sess {
 		return
 	}
+	b.handleBuiltin(evt)
+	b.runEventHooks(sess, evt)
+}
+
+// handleBuiltin is the built-in handling of one event (see
+// handleSessionEvent); registered event hooks run after it.
+func (b *Backend) handleBuiltin(evt any) {
 	switch v := evt.(type) {
 	case *events.Message:
 		b.handleMessage(v)
@@ -82,10 +89,10 @@ func (b *Backend) apply(c converted, live bool) bool {
 	var ev model.Event
 	if c.op == opEdit || c.op == opRevoke {
 		orig, gerr := b.st().Message(m.ChatID, c.target)
-		if gerr == nil && !sameAuthor(orig, m, b.canon) {
-			// Only a message's own sender may edit or delete it for everyone.
-			// TODO(M5): accept revokes from group admins once admin status
-			// is cached locally.
+		if gerr == nil && !sameAuthor(orig, m, b.canon) &&
+			(c.op != opRevoke || !b.revokeAllowed(m.ChatID, orig.SenderID, m.SenderID)) {
+			// Only a message's own sender may edit it; deleting for everyone
+			// by someone else (a group admin) needs a revoke authorizer.
 			b.log.Warnf("op %d on %s/%s by %s ignored: not the sender", c.op, m.ChatID, c.target, m.SenderID)
 			return false
 		}

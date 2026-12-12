@@ -26,6 +26,11 @@ func TestMergeUpdateKeepsAux(t *testing.T) {
 	edit := msg("1", "a@s.whatsapp.net", false, old.At)
 	edit.Text, edit.Edited, edit.Kind = "edited caption", true, model.KindImage
 	got := mergeUpdate(old, edit)
+	// An edit drops the old text's link preview; everything else is kept.
+	if got.LinkPreview != nil {
+		t.Fatalf("edit kept the old link preview: %+v", got.LinkPreview)
+	}
+	got.LinkPreview = old.LinkPreview
 	if !got.AuxSame(old) {
 		t.Fatalf("aux lost: %+v", got)
 	}
@@ -33,15 +38,24 @@ func TestMergeUpdateKeepsAux(t *testing.T) {
 		t.Fatalf("merge fields: %+v", got)
 	}
 	// Through the public paths too.
+	// A non-edit update (e.g. a re-fetch without aux, a status change) keeps all.
+	upd := edit
+	upd.Edited = false
 	cur := []model.Message{old}
-	if out, ok := ReplaceMessage(cur, edit); !ok || !out[0].AuxSame(old) {
+	if out, ok := ReplaceMessage(cur, upd); !ok || !out[0].AuxSame(old) {
 		t.Fatal("ReplaceMessage lost aux")
 	}
-	if out := AppendNew(cur, edit); len(out) != 1 || !out[0].AuxSame(old) {
+	if out := AppendNew(cur, upd); len(out) != 1 || !out[0].AuxSame(old) {
 		t.Fatal("AppendNew lost aux")
 	}
-	if out := MergeMessages(cur, []model.Message{edit}); len(out) != 1 || !out[0].AuxSame(old) {
+	if out := MergeMessages(cur, []model.Message{upd}); len(out) != 1 || !out[0].AuxSame(old) {
 		t.Fatal("MergeMessages lost aux")
+	}
+	// A revoke keeps the pointers (parts check Deleted).
+	rev := upd
+	rev.Deleted, rev.Kind, rev.Text = true, model.KindDeleted, ""
+	if got := mergeUpdate(old, rev); !got.AuxSame(old) || !got.Deleted {
+		t.Fatal("revoke merge")
 	}
 	// Old's values are untouched.
 	if old.Reactions.Items[0].Emoji != "👍" || old.Quote.Text != "quoted" {
@@ -71,6 +85,30 @@ func TestMergeUpdateReplacesAux(t *testing.T) {
 	plain := msg("2", "a", false, time.Unix(1, 0))
 	if got := mergeUpdate(plain, plain); !got.AuxSame(model.Message{}) {
 		t.Fatal("nil aux invented")
+	}
+}
+
+// M7: an edit carrying a new preview uses it; one without drops the old.
+func TestMergeUpdateEditLinkPreview(t *testing.T) {
+	old := auxMsg()
+	old.Kind = model.KindText
+	edit := old
+	edit.Quote, edit.Media, edit.Poll, edit.Contact, edit.Reactions = nil, nil, nil, nil, nil
+	edit.Text, edit.Edited = "see https://new", true
+	edit.LinkPreview = &model.LinkPreview{URL: "https://new"}
+	got := mergeUpdate(old, edit)
+	if got.LinkPreview != edit.LinkPreview || got.Quote != old.Quote || got.Reactions != old.Reactions {
+		t.Fatalf("edit with preview: %+v", got)
+	}
+	edit.LinkPreview = nil
+	if got := mergeUpdate(old, edit); got.LinkPreview != nil {
+		t.Fatal("edit without preview kept the old one")
+	}
+	// Already-edited old merged with an enriched re-fetch keeps the fetch's.
+	old.Edited = true
+	edit.LinkPreview = &model.LinkPreview{URL: "https://refetch"}
+	if got := mergeUpdate(old, edit); got.LinkPreview.URL != "https://refetch" {
+		t.Fatal("re-fetch preview")
 	}
 }
 

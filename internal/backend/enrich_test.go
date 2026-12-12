@@ -3,6 +3,8 @@ package backend
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -218,5 +220,45 @@ func TestSendEnriched(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("enricher ran %d times", calls)
+	}
+}
+
+// I1: enrichment runs after the sent image is cached, so a media enricher
+// sees it ready in both the pending echo and the result.
+func TestSendImageEnrichedAfterCache(t *testing.T) {
+	b, fk := newPairedFake(t)
+	fk.send = func(_ context.Context, _ types.JID, _ *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		return whatsmeow.SendResponse{ID: extra.ID, Timestamp: time.Now()}, nil
+	}
+	fk.upload = func(_ context.Context, data []byte, _ whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+		return whatsmeow.UploadResponse{URL: "https://mmg.example/u", DirectPath: "/u", MediaKey: []byte{9},
+			FileEncSHA256: []byte{8}, FileSHA256: []byte{7}, FileLength: uint64(len(data))}, nil
+	}
+	withEnricher(t, "test-media", func(b *Backend, _ string, msgs []model.Message) {
+		for i := range msgs {
+			md := &model.Media{Mime: "image/png", State: model.MediaRemote}
+			if img, err := b.st().Image(msgs[i].ID); err == nil {
+				md = &model.Media{Mime: img.Mime, State: model.MediaReady, LocalPath: img.Path}
+			}
+			msgs[i].Media = md
+		}
+	})
+	file := filepath.Join(t.TempDir(), "photo.png")
+	if err := os.WriteFile(file, testPNG(t, 4, 3), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := b.Send(context.Background(), dm, Outgoing{Kind: OutImage, Path: file, Mime: "image/png"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Media == nil || m.Media.State != model.MediaReady || m.Media.LocalPath == "" {
+		t.Fatalf("result media %+v", m.Media)
+	}
+	evs := ofType(drain(b), model.EventNewMessage)
+	if len(evs) != 1 || evs[0].Message.Media != m.Media {
+		t.Fatalf("echo media %+v", evs)
+	}
+	if _, err := os.Stat(m.Media.LocalPath); err != nil {
+		t.Fatalf("cached file: %v", err)
 	}
 }

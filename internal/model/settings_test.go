@@ -85,6 +85,16 @@ func TestSettingsValidate(t *testing.T) {
 		"65 groups":        with(func(s *Settings) { s.ThemeColors = colors(65, 1, "#fff") }),
 		"65 labels":        with(func(s *Settings) { s.ThemeColors = colors(1, 65, "#fff") }),
 		"huge map":         with(func(s *Settings) { s.ThemeColors = colors(1000, 1000, "#fff") }),
+		"group with brace": with(func(s *Settings) { s.ThemeColors = ThemeColors{"G}": {"l": "#fff"}} }),
+		"group injection":  with(func(s *Settings) { s.ThemeColors = ThemeColors{"a{color:red}/*": {"l": "#fff"}} }),
+		"group empty":      with(func(s *Settings) { s.ThemeColors = ThemeColors{"": {"l": "#fff"}} }),
+		"group 65 bytes":   with(func(s *Settings) { s.ThemeColors = ThemeColors{strings.Repeat("g", 65): {"l": "#fff"}} }),
+		"group unicode":    with(func(s *Settings) { s.ThemeColors = ThemeColors{"grüße": {"l": "#fff"}} }),
+		"group newline":    with(func(s *Settings) { s.ThemeColors = ThemeColors{"g\n": {"l": "#fff"}} }),
+		"label semicolon":  with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"l;x": "#fff"}} }),
+		"label empty":      with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"": "#fff"}} }),
+		"label 65 bytes":   with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {strings.Repeat("l", 65): "#fff"}} }),
+		"label quote":      with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {`l"`: "#fff"}} }),
 		"bad colour in many": with(func(s *Settings) {
 			tc := colors(64, 64, "#fff")
 			tc["group 63"]["label 63"] = "#ff"
@@ -108,6 +118,12 @@ func TestSettingsValidate(t *testing.T) {
 		"64x64":        with(func(s *Settings) { s.ThemeColors = colors(64, 64, "#000000") }),
 		"empty group":  with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": nil} }),
 		"empty map":    with(func(s *Settings) { s.ThemeColors = ThemeColors{} }),
+		"react names": with(func(s *Settings) {
+			s.ThemeColors = ThemeColors{"Button": {"toggle circle": "#ffffff", "bg_hover-2": "#000"}}
+		}),
+		"64-byte keys": with(func(s *Settings) {
+			s.ThemeColors = ThemeColors{strings.Repeat("G", 64): {strings.Repeat("l", 64): "#fff"}}
+		}),
 	}
 	for name, s := range good {
 		if err := s.Validate(); err != nil {

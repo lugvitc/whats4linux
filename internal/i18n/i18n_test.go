@@ -3,18 +3,24 @@ package i18n
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"testing"
 )
 
-// reset restores the package state after a test registers languages.
+// reset snapshots the registry and the current language and restores both
+// after the test, whatever it registered or selected.
 func reset(t *testing.T) {
 	t.Helper()
+	mu.Lock()
+	saved := maps.Clone(langs)
+	mu.Unlock()
+	cur := current.Load()
 	t.Cleanup(func() {
 		mu.Lock()
 		defer mu.Unlock()
-		langs = map[string]*language{"en": english}
-		current.Store(english)
+		langs = saved
+		current.Store(cur)
 	})
 }
 
@@ -35,8 +41,8 @@ func TestTDefault(t *testing.T) {
 	if got := Tf("plain"); got != "plain" {
 		t.Fatalf("Tf without args = %q", got)
 	}
-	if got := Languages(); len(got) != 1 || got[0] != (Language{"en", "English"}) {
-		t.Fatalf("Languages = %v", got)
+	if got := Languages(); len(got) == 0 || got[0] != (Language{"en", "English"}) {
+		t.Fatalf("Languages = %v; want English first", got)
 	}
 }
 
@@ -49,8 +55,26 @@ func TestRegisterSetLanguage(t *testing.T) {
 	})
 	Register("ar", "العربية", map[string]string{"Settings": "الإعدادات"})
 	Register("de-AT", "Deutsch (Österreich)", nil)
-	if got := Languages(); fmt.Sprint(got) != fmt.Sprint([]Language{{"en", "English"}, {"ar", "العربية"}, {"de", "Deutsch"}, {"de-AT", "Deutsch (Österreich)"}}) {
+	got := Languages()
+	if got[0] != (Language{"en", "English"}) {
+		t.Fatalf("Languages = %v; want English first", got)
+	}
+	var mine []Language
+	for _, l := range got[1:] {
+		if l.Tag == "en" {
+			t.Fatalf("English listed twice: %v", got)
+		}
+		if l.Tag == "ar" || l.Tag == "de" || l.Tag == "de-AT" {
+			mine = append(mine, l)
+		}
+	}
+	if fmt.Sprint(mine) != fmt.Sprint([]Language{{"ar", "العربية"}, {"de", "Deutsch"}, {"de-AT", "Deutsch (Österreich)"}}) {
 		t.Fatalf("Languages = %v", got)
+	}
+	for i := 2; i < len(got); i++ {
+		if got[i-1].Tag >= got[i].Tag {
+			t.Fatalf("not sorted by tag after en: %v", got)
+		}
 	}
 	if err := SetLanguage("de"); err != nil {
 		t.Fatal(err)
@@ -183,5 +207,20 @@ func TestRegisterPanics(t *testing.T) {
 			}()
 			f()
 		}()
+	}
+}
+
+// The snapshot helper restores registrations made by a test.
+func TestResetRestoresRegistry(t *testing.T) {
+	before := Languages()
+	t.Run("register", func(t *testing.T) {
+		reset(t)
+		Register("zz-test", "Test", nil)
+		if err := SetLanguage("zz-test"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if fmt.Sprint(Languages()) != fmt.Sprint(before) || Current() != "en" {
+		t.Fatalf("registry not restored: %v current %q", Languages(), Current())
 	}
 }

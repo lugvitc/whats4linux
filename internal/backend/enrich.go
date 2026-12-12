@@ -16,7 +16,10 @@ import (
 //
 // Aux values are immutable once attached (see model.Message): an enricher
 // always attaches new values and never edits one reached through a pointer.
-// Enrichers run on backend goroutines, never on the GTK main thread.
+// Enrichers run on backend goroutines, never on the GTK main thread, and
+// must be safe for concurrent use: paging, sends and the event handler call
+// enrich at the same time for different (or the same) chats, so any state
+// an enricher keeps (caches, counters) needs its own locking.
 type enricher func(b *Backend, chatID string, msgs []model.Message)
 
 var (

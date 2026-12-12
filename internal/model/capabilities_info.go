@@ -7,28 +7,30 @@ import (
 
 // GroupInfo is the metadata and membership of a group or community parent.
 type GroupInfo struct {
-	JID, Name, Topic string
-	OwnerJID         string
-	CreatedAt        time.Time
-	Locked           bool // only admins edit info
-	Announce         bool // only admins send
-	ParentJID        string
-	IsParent         bool
-	IsDefaultSub     bool
-	ParticipantCount int
-	Members          []Member // admins first, then by name (see Member)
-	SelfIsAdmin      bool
-	SelfIsMember     bool // false after leaving
+	JID, Name, Topic  string
+	OwnerJID          string
+	CreatedAt         time.Time
+	Locked            bool // only admins edit info
+	Announce          bool // only admins send
+	ParentJID         string
+	IsParent          bool
+	IsDefaultSub      bool
+	ParticipantCount  int
+	Members           []Member // admins first, then by name (see Member)
+	SelfIsAdmin       bool
+	SelfIsMember      bool          // false after leaving
+	DisappearingTimer time.Duration // 0 = off; one of DisappearingTimers
 }
 
 // ContactInfo is the profile of a user shown in the contact info panel.
 type ContactInfo struct {
-	JID, Phone     string
-	Name, PushName string
-	About          string // "" = none / hidden
-	AboutAt        time.Time
-	IsBusiness     bool
-	Blocked        bool
+	JID, Phone        string
+	Name, PushName    string
+	About             string // "" = none / hidden
+	AboutAt           time.Time
+	IsBusiness        bool
+	Blocked           bool
+	DisappearingTimer time.Duration // of the direct chat; 0 = off; one of DisappearingTimers
 }
 
 // GroupService reads group details and leaves groups. Never call on the GTK

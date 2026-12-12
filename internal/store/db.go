@@ -115,19 +115,22 @@ func Open(path string, opts ...Option) (*Store, error) {
 	return s, nil
 }
 
+// initSchema creates or upgrades the schema in one (immediate, so write
+// locked) transaction: the version is read inside it, so two processes
+// opening the same file cannot both migrate.
 func initSchema(db *sql.DB) error {
-	var v int
-	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
-		return err
-	}
-	if v > schemaVersion {
-		return fmt.Errorf("schema version %d is newer than supported %d", v, schemaVersion)
-	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	var v int
+	if err := tx.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return err
+	}
+	if v > schemaVersion {
+		return fmt.Errorf("schema version %d is newer than supported %d", v, schemaVersion)
+	}
 	if _, err := tx.Exec(schemaSQL); err != nil {
 		return err
 	}

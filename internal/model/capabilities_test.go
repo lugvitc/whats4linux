@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"strings"
+	"time"
 	"testing"
 )
 
@@ -90,5 +91,22 @@ func TestCallConstants(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("constant %d = %q want %q", i, got[i], want[i])
 		}
+	}
+}
+
+func TestCheckDisappearingTimer(t *testing.T) {
+	for _, d := range []time.Duration{0, 24 * time.Hour, 7 * 24 * time.Hour, 90 * 24 * time.Hour} {
+		if err := CheckDisappearingTimer(d); err != nil {
+			t.Errorf("%v: %v", d, err)
+		}
+	}
+	for _, d := range []time.Duration{-time.Second, time.Second, 23 * time.Hour, 30 * 24 * time.Hour, 1<<63 - 1} {
+		if err := CheckDisappearingTimer(d); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%v: %v", d, err)
+		}
+	}
+	g, c := GroupInfo{DisappearingTimer: time.Hour}, ContactInfo{DisappearingTimer: time.Hour}
+	if g.DisappearingTimer != c.DisappearingTimer {
+		t.Fatal("fields")
 	}
 }

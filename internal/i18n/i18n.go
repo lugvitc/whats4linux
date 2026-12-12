@@ -64,6 +64,12 @@ func Tf(msgid string, args ...any) string { return fmt.Sprintf(T(msgid), args...
 // "singular\x00plural" holds "translatedSingular\x00translatedPlural"
 // (an entry without the separator is used for every n). Without an entry
 // the English rule applies: singular for n == 1, plural otherwise.
+//
+// Limitation: only two forms exist and the choice is always English's
+// (n == 1). Languages with other rules (no plural, dual, Slavic
+// few/many, Arabic's six forms) cannot be expressed exactly; their
+// catalogs pick the best two forms or phrase texts to avoid counts
+// ("Messages: %d"). Plural rules per language are a later extension.
 func N(singular, plural string, n int) string {
 	if s := current.Load().catalog[singular+pluralSep+plural]; s != "" {
 		one, other, ok := strings.Cut(s, pluralSep)
