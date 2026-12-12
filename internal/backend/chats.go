@@ -174,9 +174,12 @@ func (b *Backend) ListChannels(ctx context.Context) ([]model.Chat, error) {
 	return out, nil
 }
 
-// MarkRead clears the chat's unread count and sends read receipts for the
-// given incoming messages (grouped by sender, as WhatsApp requires in
-// groups). Receipts need a connection; the local clear does not.
+// MarkRead clears the chat's unread count and its marked-unread flag
+// (telling our other devices with an app-state patch when it was set) and
+// sends read receipts for the given incoming messages (grouped by sender,
+// as WhatsApp requires in groups). Receipts and the patch need a
+// connection (the patch is queued until then); the local clear does not.
+// EventChatUpdate follows the local clear.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) MarkRead(ctx context.Context, chatID string, messageIDs []string) error {
 	ctx, done, opErr := b.op(ctx)
@@ -190,9 +193,14 @@ func (b *Backend) MarkRead(ctx context.Context, chatID string, messageIDs []stri
 	if err := b.clearUnread(chatID); err != nil {
 		return err
 	}
+	// A chat marked unread (on any device) is read now: the mark goes too.
+	marked := b.setMarked(chatID, false)
 	// The chat list and notifications follow the cleared count (a chat
 	// read when the window regains focus withdraws its notification).
 	b.publishChatUpdate(chatID)
+	if marked {
+		b.syncMarkRead(ctx, chatID)
+	}
 	if len(messageIDs) == 0 {
 		return nil
 	}

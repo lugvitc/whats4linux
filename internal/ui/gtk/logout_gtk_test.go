@@ -85,6 +85,7 @@ func TestLogoutFlowGTK(t *testing.T) {
 					return true
 				}
 				v.input.buf.SetText("draft of the old account")
+				u.c.host().Ext("test.logout", func() any { return "old account" })
 				v.SetHistoryProgress(40)
 				// I7: Log out asks first; Cancel keeps everything.
 				asked := 0
@@ -124,6 +125,8 @@ func TestLogoutFlowGTK(t *testing.T) {
 					fail("self avatar kept")
 				case u.content.VisibleChildName() != contentEmpty:
 					fail("content pane not reset")
+				case u.c.host().Ext("test.logout", nil) != nil:
+					fail("extension state (Host.Ext) kept")
 				default:
 					step = 3
 				}

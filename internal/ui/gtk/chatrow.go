@@ -20,7 +20,11 @@ const (
 // chatRow is one recycled chat-list row (ChatScreen.tsx ChatListItemContent):
 //
 //	[avatar]  name ............ [muted] time
-//	          preview ......... [pin] [badge]
+//	          preview ......... [pin] [badge | dot]
+
+// The badge shows the unread count; a chat marked unread (on any device)
+// with no count shows a small dot instead (.unread-dot). Either turns the
+// time green.
 type chatRow struct {
 	root    *gtk.Box
 	avatar  *Avatar
@@ -28,6 +32,7 @@ type chatRow struct {
 	time    *gtk.Label
 	preview *gtk.Label
 	badge   *gtk.Label
+	dot     *gtk.Box // marked-unread dot (shown when Unread == 0)
 	pin     *gtk.DrawingArea
 	muted   *gtk.DrawingArea
 
@@ -65,12 +70,18 @@ func newChatRow(c *Context) *chatRow {
 	r.badge.AddCSSClass("chat-badge")
 	r.badge.SetVAlign(gtk.AlignCenter)
 	r.badge.SetJustify(gtk.JustifyCenter)
+	r.dot = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	r.dot.AddCSSClass("unread-dot")
+	r.dot.SetVAlign(gtk.AlignCenter)
+	r.dot.SetHAlign(gtk.AlignCenter)
+	r.dot.SetVisible(false)
 
 	bottom := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	bottom.AddCSSClass("chat-row-bottom")
 	bottom.Append(r.preview)
 	bottom.Append(r.pin)
 	bottom.Append(r.badge)
+	bottom.Append(r.dot)
 
 	text := gtk.NewBox(gtk.OrientationVertical, 0)
 	text.AddCSSClass("chat-row-text")
@@ -107,12 +118,13 @@ func (r *chatRow) bind(chat model.Chat, selected bool, now time.Time) {
 	}
 	r.name.SetText(chat.Name)
 	r.time.SetText(view.ChatTimeLabel(chat.LastAt, now))
-	setClass(&r.time.Widget, "unread", chat.Unread > 0)
+	setClass(&r.time.Widget, "unread", view.ShowsUnread(chat))
 	text, spans := view.PreviewRich(chat)
 	setRichText(r.preview, text, spans, textStyle{})
 	r.muted.SetVisible(view.IsMuted(chat, now))
 	r.pin.SetVisible(chat.Pinned)
 	r.badge.SetVisible(chat.Unread > 0)
+	r.dot.SetVisible(chat.Unread <= 0 && chat.MarkedUnread)
 	if chat.Unread > 0 {
 		r.badge.SetText(badgeText(chat.Unread))
 	}

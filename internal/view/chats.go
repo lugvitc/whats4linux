@@ -44,8 +44,8 @@ func FilterChats(chats []model.Chat, query string) []model.Chat {
 }
 
 // ApplyNewMessage folds m into the chat list: updates (or creates) the chat's
-// last-message fields, bumps Unread unless m is ours or its chat is open, and
-// returns the sorted list.
+// last-message fields, bumps Unread unless m is ours, its chat is open or it
+// is a pin notice (KindPinNotice), and returns the sorted list.
 func ApplyNewMessage(chats []model.Chat, m model.Message, openChatID, chatName string) []model.Chat {
 	out := cloneChats(chats)
 	idx := -1
@@ -72,8 +72,8 @@ func ApplyNewMessage(chats []model.Chat, m model.Message, openChatID, chatName s
 	c.LastFromMe = m.FromMe
 	c.LastStatus = m.Status
 	c.LastAt = m.At
-	if !m.FromMe && m.ChatID != openChatID {
-		c.Unread++
+	if !m.FromMe && m.ChatID != openChatID && m.Kind != model.KindPinNotice {
+		c.Unread++ // a pin notice is a system row: never unread
 	}
 	return SortChats(out)
 }
@@ -246,10 +246,15 @@ func (o MuteOption) Until(now time.Time) time.Time {
 	return time.Time{}
 }
 
-// ClearUnread zeroes the unread counter of a chat.
+// ClearUnread zeroes the unread counter of a chat and clears its
+// marked-unread dot (the chat was read).
 func ClearUnread(chats []model.Chat, chatID string) []model.Chat {
-	return updateChat(chats, chatID, func(c *model.Chat) { c.Unread = 0 })
+	return updateChat(chats, chatID, func(c *model.Chat) { c.Unread, c.MarkedUnread = 0, false })
 }
+
+// ShowsUnread reports whether a chat-list row shows itself unread: a count
+// (Unread > 0, which beats the dot) or the marked-unread dot.
+func ShowsUnread(c model.Chat) bool { return c.Unread > 0 || c.MarkedUnread }
 
 // SameChat reports whether two chat values are equal field by field
 // (model.Chat holds a slice, so it is not comparable with ==).

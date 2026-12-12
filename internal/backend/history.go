@@ -111,25 +111,25 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 	return stored
 }
 
-// seedUnread copies the phone's unread count of a conversation (pairing
-// history sync) into the chat row and reports whether it changed anything.
-// A conversation the phone marked unread without a count counts one.
-// Archived and muted chats keep their count like on the phone (the UI
-// leaves archived chats out of the main list); the open chat stays read,
-// and a count of zero never creates a chat row.
+// seedUnread copies the phone's unread count and marked-unread flag of a
+// conversation (pairing history sync) into the chat row and reports
+// whether it changed anything. A conversation the phone marked unread
+// keeps its count (often 0) and gets the mark: the chat list shows a dot
+// while the count is 0. Archived and muted chats keep their count like on
+// the phone (the UI leaves archived chats out of the main list); the open
+// chat stays read, and a count of zero without a mark never creates a chat
+// row.
 //
 // The snapshot is older than anything seen live, so it applies at most once
 // per chat and session and never undoes local state: a chat read here (or
 // on another device) or already seeded is left alone, and a count a live
 // message raised is never lowered.
 func (b *Backend) seedUnread(chatID string, conv *waHistorySync.Conversation) bool {
-	if conv.UnreadCount == nil && !conv.GetMarkedAsUnread() {
+	marked := conv.GetMarkedAsUnread()
+	if conv.UnreadCount == nil && !marked {
 		return false
 	}
 	n := int(min(conv.GetUnreadCount(), maxSeededUnread))
-	if n == 0 && conv.GetMarkedAsUnread() {
-		n = 1
-	}
 	b.unreadMu.Lock()
 	defer b.unreadMu.Unlock()
 	mark := b.unreadMarks[chatID]
@@ -140,25 +140,30 @@ func (b *Backend) seedUnread(chatID string, conv *waHistorySync.Conversation) bo
 		b.markUnread(chatID, unreadSettled)
 		return false
 	}
-	cur := 0
-	if c, err := b.st().Chat(chatID); err == nil {
-		cur = c.Unread
-	} else if n == 0 {
+	c, err := b.st().Chat(chatID)
+	if err != nil && n == 0 && !marked {
 		return false // unknown chat: a zero creates no row
 	}
-	if n == cur || (mark == unreadLive && n < cur) {
-		b.markUnread(chatID, unreadSettled)
-		return false // nothing to change, or a live count to keep
-	}
-	if n > 0 {
+	if n > 0 || marked {
 		b.prepareChat(chatID)
 	}
-	if err := b.st().SetUnread(chatID, n); err != nil {
-		b.log.Warnf("history: unread %s: %v", chatID, err)
-		return false
+	changed := false
+	if n != c.Unread && (mark != unreadLive || n > c.Unread) {
+		if err := b.st().SetUnread(chatID, n); err != nil {
+			b.log.Warnf("history: unread %s: %v", chatID, err)
+			return false
+		}
+		changed = true
+	}
+	if marked && !c.MarkedUnread {
+		if err := b.st().SetMarkedUnread(chatID, true); err != nil {
+			b.log.Warnf("history: marked unread %s: %v", chatID, err)
+		} else {
+			changed = true
+		}
 	}
 	b.markUnread(chatID, unreadSettled)
-	return true
+	return changed
 }
 
 // unreadMark records, per chat and session, what last decided its unread

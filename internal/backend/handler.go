@@ -60,6 +60,8 @@ func (b *Backend) handleBuiltin(evt any) {
 		_ = b.applyArchive(b.canon(v.JID).String(), v.Action.GetArchived())
 	case *events.Pin:
 		_ = b.applyChatPin(b.canon(v.JID).String(), v.Action.GetPinned(), v.Timestamp)
+	case *events.MarkChatAsRead:
+		b.applyMarkChatAsRead(v)
 	case *events.OfflineSyncPreview:
 		// Messages missed while offline follow: one summary per chat
 		// instead of a notification each.
@@ -261,11 +263,13 @@ func (b *Backend) handleReceipt(v *events.Receipt) {
 	handled := b.runReceiptHooks(v)
 	chat := b.canon(v.Chat).String()
 	if readElsewhere(v) {
-		// Read on another of our devices: the chat is no longer unread here.
+		// Read on another of our devices: the chat is no longer unread here
+		// (nor marked unread; that device syncs the mark itself).
 		if err := b.clearUnread(chat); err != nil {
 			b.log.Warnf("clear unread %s: %v", chat, err)
 			return
 		}
+		b.setMarked(chat, false)
 		b.publishChatUpdate(chat)
 		return
 	}

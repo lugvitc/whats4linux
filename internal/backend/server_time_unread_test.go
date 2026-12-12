@@ -260,10 +260,15 @@ func TestHistorySeedsUnread(t *testing.T) {
 		unread(conversation(readNow), 0),
 		conversation("607@s.whatsapp.net"), // no count: untouched, no row
 	))
-	want := map[string]int{dm: 3, archived: 2, group: 5, marked: 1, open: 0, huge: maxSeededUnread, readNow: 0}
+	// A chat marked unread keeps its count (0) and gets the mark (a dot).
+	want := map[string]int{dm: 3, archived: 2, group: 5, marked: 0, open: 0, huge: maxSeededUnread, readNow: 0}
 	for id, n := range want {
-		if c := mustChat(t, b, id); c.Unread != n {
+		c := mustChat(t, b, id)
+		if c.Unread != n {
 			t.Errorf("%s unread %d, want %d", id, c.Unread, n)
+		}
+		if c.MarkedUnread != (id == marked) {
+			t.Errorf("%s marked %v", id, c.MarkedUnread)
 		}
 	}
 	if c := mustChat(t, b, archived); !c.Archived {

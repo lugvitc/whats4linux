@@ -284,6 +284,9 @@ func shiftSpans(spans []AttrSpan, by int) []AttrSpan {
 // PreviewRich is the single-line chat-list preview with the text styles of
 // the last message (bold, italic, strike, mono; see PreviewText).
 func PreviewRich(c model.Chat) (string, []AttrSpan) {
+	if c.LastKind == model.KindPinNotice {
+		return pinPreview(c), nil
+	}
 	text, spans := RichText(c.LastMessage, c.LastEntities)
 	if ph := Placeholder(c.LastKind, ""); ph != "" {
 		prefix := ph
@@ -300,6 +303,17 @@ func PreviewRich(c model.Chat) (string, []AttrSpan) {
 		spans = shiftSpans(spans, len(prefix))
 	}
 	return text, textStyleOnly(spans)
+}
+
+// pinPreview is the preview of a chat whose last message is a pin notice:
+// "You pinned a message" or "<who> pinned a message" (no "sender:"
+// prefix); in a direct chat the other party is the chat itself.
+func pinPreview(c model.Chat) string {
+	name := c.LastSender
+	if c.Kind != model.ChatGroup {
+		name = c.Name
+	}
+	return PinNoticeText(model.Message{Kind: model.KindPinNotice}, c.LastFromMe, name)
 }
 
 // BubbleRich is the text of a message bubble with its styles. For non-text
