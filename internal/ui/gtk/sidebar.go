@@ -65,6 +65,9 @@ type Sidebar struct {
 	selfJID, selfName string
 	selfGen           int // bumps on Reset: a profile of the previous account is dropped
 
+	muteTimer coreglib.SourceHandle // fires when the soonest timed mute ends
+	muteAt    time.Time             // what muteTimer is armed for
+
 	archivedEntry  *gtk.Button // main list: opens the archived list
 	archivedCount  *gtk.Label
 	archivedHeader *gtk.Box // archived list: back button + title
@@ -441,6 +444,7 @@ func (s *Sidebar) Reset() {
 
 // refresh pushes chatList changes into the GTK model.
 func (s *Sidebar) refresh() {
+	s.armMuteTimer()
 	s.updateArchived()
 	sp := s.list.diff()
 	if !sp.empty() {
@@ -456,6 +460,45 @@ func (s *Sidebar) refresh() {
 		s.empty.SetText(emptyNoChats)
 	}
 	s.body.SetVisibleChildName(sidebarEmpty)
+}
+
+// maxMuteWait caps one wait of the mute-expiry timer (a far-future end
+// re-arms instead of overflowing the GLib timeout).
+const maxMuteWait = 24 * time.Hour
+
+// armMuteTimer keeps one timer for the soonest timed-mute end among the
+// chats: when it fires, ended mutes are cleared and their rows lose the
+// bell (nothing else would redraw them).
+func (s *Sidebar) armMuteTimer() {
+	at, ok := s.list.nextMuteExpiry(s.now())
+	if s.muteTimer != 0 && ok && at.Equal(s.muteAt) {
+		return
+	}
+	if s.muteTimer != 0 {
+		coreglib.SourceRemove(s.muteTimer)
+		s.muteTimer, s.muteAt = 0, time.Time{}
+	}
+	if !ok {
+		return
+	}
+	s.muteAt = at
+	s.muteTimer = coreglib.TimeoutAdd(muteWaitMillis(at.Sub(s.now())), func() bool {
+		s.muteTimer, s.muteAt = 0, time.Time{}
+		if s.list.expireMutes(s.now()) {
+			s.refresh()
+		} else {
+			s.armMuteTimer()
+		}
+		return false
+	})
+}
+
+// muteWaitMillis is the timer delay for d: rounded up to whole
+// milliseconds (firing early would find nothing expired), at least 1 ms
+// and at most maxMuteWait.
+func muteWaitMillis(d time.Duration) uint {
+	d = min(max(d, time.Millisecond), maxMuteWait)
+	return uint((d + time.Millisecond - 1) / time.Millisecond)
 }
 
 // SetChats replaces the chat list.
@@ -481,11 +524,11 @@ func (s *Sidebar) RefreshAvatar(jid string) {
 	}
 	for _, r := range s.rows {
 		if r.avatarID == jid {
-			r.avatar.Update(jid, r.avatarName)
+			r.avatar.Reload()
 		}
 	}
 	if jid == s.selfJID {
-		s.self.Update(jid, s.selfName)
+		s.self.Reload()
 	}
 }
 

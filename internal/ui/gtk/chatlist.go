@@ -49,6 +49,7 @@ func (l *chatList) set(chats []model.Chat) {
 		sorted = view.ClearUnread(sorted, l.selected)
 	}
 	l.replace(sorted)
+	l.reapplyPending()
 }
 
 // reset forgets every chat, the query, the selection, the archived view
@@ -58,6 +59,45 @@ func (l *chatList) reset() {
 	l.replace(nil)
 	l.query, l.selected, l.archived = "", "", false
 	l.ops = map[chatOp]*opChain{}
+}
+
+// reapplyPending re-applies, after chat data from the backend replaced the
+// list (a ListChats refresh, the echo of our own change), the newest
+// optimistic change of every field whose backend call has not finished
+// failing: the row keeps showing what the user chose until the outcome.
+func (l *chatList) reapplyPending() {
+	for _, ch := range l.ops {
+		for i := len(ch.ops) - 1; i >= 0; i-- {
+			if !ch.ops[i].failed {
+				ch.ops[i].apply()
+				break
+			}
+		}
+	}
+}
+
+// nextMuteExpiry is the soonest end of a timed mute after now.
+func (l *chatList) nextMuteExpiry(now time.Time) (time.Time, bool) {
+	var at time.Time
+	for _, c := range l.chats {
+		if c.Muted && c.MutedUntil.After(now) && (at.IsZero() || c.MutedUntil.Before(at)) {
+			at = c.MutedUntil
+		}
+	}
+	return at, !at.IsZero()
+}
+
+// expireMutes unmutes the chats whose timed mute has ended by now (their
+// rows then rebind without the bell). It reports whether any did.
+func (l *chatList) expireMutes(now time.Time) bool {
+	changed := false
+	for _, c := range l.chats {
+		if c.Muted && !c.MutedUntil.IsZero() && !c.MutedUntil.After(now) {
+			l.replace(view.ApplyMuted(l.chats, c.ID, false))
+			changed = true
+		}
+	}
+	return changed
 }
 
 func (l *chatList) replace(sorted []model.Chat) {
@@ -112,6 +152,7 @@ func (l *chatList) apply(ev model.Event) bool {
 	default:
 		return false
 	}
+	l.reapplyPending()
 	return true
 }
 

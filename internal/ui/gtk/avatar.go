@@ -74,7 +74,15 @@ func (a *Avatar) Update(id, name string) {
 	a.gen++
 	a.id, a.name = id, name
 	a.showInitials()
-	a.load(a.gen)
+	a.load(a.gen, false)
+}
+
+// Reload fetches the picture of the same contact again (it changed): the
+// current image stays until the new one is decoded, so there is no flash
+// of initials; a removed picture falls back to the initials.
+func (a *Avatar) Reload() {
+	a.gen++
+	a.load(a.gen, true)
 }
 
 func (a *Avatar) showInitials() {
@@ -99,17 +107,31 @@ func (a *Avatar) showTexture(tex gdk.Paintabler) {
 }
 
 // load resolves and decodes the avatar off the main thread, then applies it
-// via Post. Errors fall back to initials silently (logged).
-func (a *Avatar) load(gen int) {
+// via Post. Errors fall back to initials silently (logged). reload: the
+// shown image is replaced only by the outcome (a new image, or the
+// initials when the contact has no picture any more).
+func (a *Avatar) load(gen int, reload bool) {
 	c, id := a.c, a.id
 	if c == nil || c.Backend == nil || c.Post == nil || id == "" {
 		return
+	}
+	initials := func() {
+		if reload {
+			c.Post(func() {
+				if gen == a.gen {
+					a.showInitials()
+				}
+			})
+		}
 	}
 	go func() {
 		path, err := c.Backend.AvatarPath(c.Ctx, id)
 		if err != nil || path == "" {
 			if err != nil && c.Ctx.Err() == nil {
 				log.Printf("avatar %s: %v", id, err)
+			}
+			if err == nil {
+				initials() // the picture was removed
 			}
 			return
 		}
