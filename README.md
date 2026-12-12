@@ -120,6 +120,22 @@ Useful flags:
 Fake scenarios: `default`, `empty`, `huge` (a 5,000-message chat), `login`,
 `login-timeout`, `offline`, `live`.
 
+Milestone 6 scenarios: `m6` (a group with polls and contact cards, a direct
+chat to call, shareable contacts and non-default settings) and `m6-call`
+(`m6` with an incoming call ringing at start). With `--screenshot`,
+`--show <state>` drives the UI to a registered state first; the M6 states
+are `poll-dialog`, `poll-votes`, `contact-share`, `call-devices`,
+`call-active`, `settings`, `settings-general`, `settings-account`,
+`settings-security`, `settings-privacy`, `settings-chats`,
+`settings-notifications`, `settings-shortcuts`, `settings-help`,
+`settings-logout`, `settings-advanced`, `settings-colors` and
+`settings-zoom-130`:
+
+```bash
+./whats4linux --fake m6 --theme dark --show poll-votes --screenshot votes.png
+./whats4linux --fake m6-call --show call-devices --screenshot devices.png
+```
+
 ### Desktop integration
 
 The application ID is `net.lugvitc.whats4linux`. The AppImage ships
@@ -138,6 +154,69 @@ Notifications appear without an installed `.desktop` file: when
 `org.freedesktop.Notifications` directly (GLib's `freedesktop` backend), which
 every notification daemon serves. Set `GNOTIFICATION_BACKEND` (`gtk`,
 `portal`, `freedesktop`) to override.
+
+### Settings
+
+Open Settings from the ⋮ menu above the chat list, or with Alt+S or
+Ctrl+,. Every switch acts at once (no Save button) and is stored in
+`$XDG_CONFIG_HOME/whats4linux/app_settings.json`; a change that cannot be
+saved (offline, a read-only config directory) flips back with a toast and
+leaves the file untouched.
+
+- **General:** language (only languages with a translation are listed:
+  English for now), font size (also Ctrl++, Ctrl+- and Ctrl+0), start at
+  login, close to tray, theme (also Ctrl+Shift+D), and the **renderer**
+  (Auto, Cairo, GL, Vulkan; see "Rendering and memory"). The renderer and
+  the language apply after a restart; a `GSK_RENDERER` set in the
+  environment always wins over the saved renderer.
+- **Account:** security-code notifications (a notification when a
+  contact's security code changes).
+- **Privacy:** read receipts and "Block unknown account messages" are
+  WhatsApp account settings: they need a connection, are sent to WhatsApp
+  and stay in sync with changes made on the phone.
+- **Chats:** Enter is send, replace text smileys with emojis, disable link
+  previews. This app never generates previews for links it sends, so that
+  switch is only stored. Spell checking is not offered: GTK 4's spell
+  checker (libspelling) needs a GtkSourceView composer, which this app
+  does not use.
+- **Notifications:** message, reaction, status-reaction and call
+  notifications, previews (off: the notification says "New message"
+  without the sender's text), incoming, outgoing and call sounds. Sounds
+  stay silent while GNOME's do-not-disturb is on; other desktops have no
+  common do-not-disturb API, so their notification daemon hides the
+  banners but the sound still plays.
+- **Advanced:** theme colours, a custom stylesheet, "Reload
+  customizations" and "Re-initialize connection" (disconnects and connects
+  again; nothing is deleted).
+- **Keyboard shortcuts, Help, Log out.**
+
+**Start at login** writes the XDG autostart entry
+`$XDG_CONFIG_HOME/autostart/net.lugvitc.whats4linux.desktop` (default
+`~/.config/autostart/`), marked with `X-Whats4Linux-Autostart=true`.
+Switching it off removes only that file; an entry with the same name that
+the app did not write is left alone and the switch reports an error.
+Its `Exec` line is the running binary (or `$APPIMAGE` for the AppImage,
+`flatpak run net.lugvitc.whats4linux` inside Flatpak), quoted per the
+Desktop Entry spec. Temporary binaries (`go run`, anything under `$TMPDIR`
+or `/tmp`) are refused, since they are gone at the next login. Inside
+Flatpak the entry is written to the sandbox's config directory, which the
+desktop does not read: start at login does not work there yet (it needs
+the Background portal).
+
+**Custom CSS** (Settings → Advanced) is a GTK stylesheet applied on top of
+the app's own, saved in `$XDG_CONFIG_HOME/whats4linux/custom.css` (at most
+1 MiB). `@import` and `url()` pointing at files or the network are refused
+(only `data:` URLs are allowed), because GTK would read them while it
+parses, on the UI thread. A stylesheet that fails to parse keeps the
+previous one in effect and shows the error. If a stylesheet makes the
+window unusable, start once with
+
+```bash
+WHATS4LINUX_SAFE_CSS=1 whats4linux
+```
+
+(also `true`, `yes`, `on`) to start without it, then fix or revert it in
+Settings → Advanced, or delete `custom.css`.
 
 ### Rendering and memory
 
@@ -201,6 +280,8 @@ go test ./internal/ui/gtk/          # GTK display tests (need a Wayland/X11 disp
 - `--css-dev <dir>` loads the CSS from a directory and live-reloads it.
 - Before a release, follow the manual checklist with a real account:
   [`docs/verification/m2-checklist.md`](docs/verification/m2-checklist.md).
+- Polls, contact sharing, calls and settings (milestone 6):
+  [`docs/verification/m6-checklist.md`](docs/verification/m6-checklist.md).
 
 ---
 
