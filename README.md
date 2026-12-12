@@ -54,6 +54,20 @@ The GTK rewrite is in progress. Working today (milestone 2):
 - Desktop notifications and a tray icon
 - A "Connecting…" banner while the connection is down
 
+Chat info and groups (milestone 5):
+
+- Chat info panel (header ⓘ or the chat name): contact About, phone and
+  business badge; group subject, description, "created by" line and
+  members (admins first, searchable); mute and disappearing messages;
+  media, links and docs by month; block/unblock (with a banner), exit
+  group, and a notice that reporting chats is not supported
+- Group admins can delete other members' messages for everyone; removal,
+  leaving and block changes from the phone show up live
+- Communities tab (community home with announcements and groups), Channels
+  tab and Status tab with a story viewer (text, images, video, keyboard);
+  viewed statuses stay grey across restarts and their "seen" receipts
+  follow the read-receipt setting
+
 Media, settings and the other features of the previous web-based UI follow
 in later milestones.
 
@@ -118,7 +132,9 @@ Useful flags:
 ```
 
 Fake scenarios: `default`, `empty`, `huge` (a 5,000-message chat), `login`,
-`login-timeout`, `offline`, `live`.
+`login-timeout`, `offline`, `live`, `m5` (groups, communities, channels and
+statuses; `--show m5-info-group`, `m5-community-home`, `m5-status-list`, …
+render the milestone 5 screens).
 
 Milestone 6 scenarios: `m6` (a group with polls and contact cards, a direct
 chat to call, shareable contacts and non-default settings) and `m6-call`
@@ -280,6 +296,8 @@ go test ./internal/ui/gtk/          # GTK display tests (need a Wayland/X11 disp
 - `--css-dev <dir>` loads the CSS from a directory and live-reloads it.
 - Before a release, follow the manual checklist with a real account:
   [`docs/verification/m2-checklist.md`](docs/verification/m2-checklist.md).
+- Chat info and groups (milestone 5):
+  [`docs/verification/m5-checklist.md`](docs/verification/m5-checklist.md).
 - Polls, contact sharing, calls and settings (milestone 6):
   [`docs/verification/m6-checklist.md`](docs/verification/m6-checklist.md).
 
