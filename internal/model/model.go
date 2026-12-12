@@ -213,7 +213,7 @@ const (
 	EventHistorySync    // Progress: 0..100
 	EventLoggedOut      // the session ended (Status = LoginLoggedOut)
 	EventMessageDeleted // ChatID, MessageIDs revoked
-	EventPictureUpdate  // JID whose avatar changed
+	EventPictureUpdate  // JID whose avatar changed (our own JID: the name too; reload Self)
 	// EventReaction: ChatID, MessageIDs[0] = reacted-to message, SenderID,
 	// Emoji ("" = the sender removed their reaction).
 	EventReaction

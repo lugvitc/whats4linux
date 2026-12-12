@@ -8,6 +8,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/types"
 )
 
 // Login starts the session. Without a paired device it starts the QR
@@ -312,7 +313,11 @@ func (b *Backend) forgetSession() {
 	b.avatarMu.Unlock()
 }
 
-// Self returns the logged-in account (canonical phone-number JID).
+// Self returns the logged-in account (canonical phone-number JID) and its
+// name: the push name, or — before whatsmeow has it (right after pairing
+// the app-state sync brings it) — the own contact entry's push, address
+// book or business name; "" when none is known yet. EventPictureUpdate for
+// our JID announces a change (handlePushNameSetting).
 // Performs disk I/O (LID lookup); never call it on the GTK main thread.
 func (b *Backend) Self(ctx context.Context) (model.Profile, error) {
 	ctx, done, opErr := b.op(ctx)
@@ -327,7 +332,40 @@ func (b *Backend) Self(ctx context.Context) (model.Profile, error) {
 	if err != nil {
 		return model.Profile{}, err
 	}
-	return model.Profile{JID: b.canon(client.DeviceStore().GetJID()).String(), Name: validUTF8(client.DeviceStore().PushName)}, nil
+	dev := client.DeviceStore()
+	name := dev.PushName
+	if name == "" {
+		name = b.ownContactName(dev.GetJID())
+	}
+	return model.Profile{JID: b.canon(dev.GetJID()).String(), Name: validUTF8(name)}, nil
+}
+
+// ownContactName is the name the contact store has for our own account
+// (push, full, first, then business name); "" when unknown.
+func (b *Backend) ownContactName(own types.JID) string {
+	cs := b.contactStore()
+	if cs == nil || own.IsEmpty() {
+		return ""
+	}
+	info, err := cs.GetContact(b.ctx, b.canon(own))
+	if err != nil {
+		return ""
+	}
+	for _, n := range []string{info.PushName, info.FullName, info.FirstName, info.BusinessName} {
+		if n != "" {
+			return n
+		}
+	}
+	return ""
+}
+
+// handlePushNameSetting announces that our own name changed (whatsmeow
+// stored the new push name before dispatching the event): the UI reloads
+// the profile on EventPictureUpdate for our JID.
+func (b *Backend) handlePushNameSetting() {
+	if own := b.ownJID(); own != "" {
+		b.publish(model.Event{Type: model.EventPictureUpdate, JID: own})
+	}
 }
 
 // ownJID is our canonical phone-number JID ("" when not logged in).
