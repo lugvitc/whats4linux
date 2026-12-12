@@ -562,7 +562,12 @@ func showSaveDialog(ctx context.Context, win *gtk.Window, title, folder, name st
 			done("", err)
 			return
 		}
-		done(f.Path(), nil)
+		// A GVfs destination's path can block on D-Bus: resolved in a
+		// worker (GFile is thread-safe), done runs on the main thread.
+		go func() {
+			p := f.Path()
+			glib.IdleAdd(func() { done(p, nil) })
+		}()
 	})
 }
 
