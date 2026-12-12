@@ -26,12 +26,15 @@ type fakeWA struct {
 	dev   *wastore.Device
 	inner *whatsmeow.Client
 
-	mu        sync.Mutex
-	calls     []string
-	receipts  []fakeReceipt // MarkRead calls with their receipt types
-	connected bool
-	handlers  map[uint32]whatsmeow.EventHandler
-	nextID    uint32
+	mu           sync.Mutex
+	calls        []string
+	receipts     []fakeReceipt // MarkRead calls with their final receipt types
+	privacyReads int           // GetPrivacySettings calls MarkRead made
+	getPrivacy   func(ctx context.Context) types.PrivacySettings
+	onReceipt    func(final types.ReceiptType) // runs inside MarkRead (tests)
+	connected    bool
+	handlers     map[uint32]whatsmeow.EventHandler
+	nextID       uint32
 
 	qr                 func(ctx context.Context) (<-chan whatsmeow.QRChannelItem, error)
 	connect            func(ctx context.Context) error
@@ -62,7 +65,7 @@ var _ waClient = (*fakeWA)(nil)
 type fakeReceipt struct {
 	ids          []types.MessageID
 	chat, sender types.JID
-	rtypes       []types.ReceiptType
+	rtype        types.ReceiptType // as sent (after the modelled downgrade)
 }
 
 // sentReceipts returns the MarkRead calls so far.
@@ -278,10 +281,33 @@ func (f *fakeWA) DecryptPollVote(ctx context.Context, v *events.Message) (*waE2E
 	return &waE2E.PollVoteMessage{}, nil
 }
 
+// MarkRead models whatsmeow's: the type defaults to "read" and is
+// downgraded to "read-self" only when GetPrivacySettings says read
+// receipts are "none". GetPrivacySettings is f.getPrivacy, by default a
+// zero value, which is what whatsmeow returns when the fetch fails, so an
+// implicit "read" goes out as "read". The final type is recorded.
 func (f *fakeWA) MarkRead(ctx context.Context, ids []types.MessageID, _ time.Time, chat, sender types.JID, rt ...types.ReceiptType) error {
 	f.record("MarkRead")
+	final := types.ReceiptTypeRead
+	if len(rt) == 1 {
+		final = rt[0]
+	}
 	f.mu.Lock()
-	f.receipts = append(f.receipts, fakeReceipt{ids: ids, chat: chat, sender: sender, rtypes: rt})
+	f.privacyReads++
+	gp, onReceipt := f.getPrivacy, f.onReceipt
+	f.mu.Unlock()
+	var p types.PrivacySettings
+	if gp != nil {
+		p = gp(ctx)
+	}
+	if p.ReadReceipts == types.PrivacySettingNone && final == types.ReceiptTypeRead {
+		final = types.ReceiptTypeReadSelf
+	}
+	if onReceipt != nil {
+		onReceipt(final)
+	}
+	f.mu.Lock()
+	f.receipts = append(f.receipts, fakeReceipt{ids: ids, chat: chat, sender: sender, rtype: final})
 	f.mu.Unlock()
 	if f.markRead != nil {
 		return f.markRead(ctx, ids, chat, sender)

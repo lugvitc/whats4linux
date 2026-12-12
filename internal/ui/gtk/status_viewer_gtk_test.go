@@ -605,3 +605,65 @@ func TestStatusViewerSeenReceipt(t *testing.T) {
 		t.Fatal("viewed kept after logout")
 	}
 }
+
+// A display while offline fails retryably: the next display reports
+// again, and once that succeeds no later display does (one receipt).
+func TestStatusViewerSeenRetry(t *testing.T) {
+	testUI(t)
+	st := &statusStub{sidebarBackend: newSidebarBackend()}
+	h, q := loneHost(st)
+	sender := "s@s.whatsapp.net"
+	show := func() { openStoryViewer(h, storyGroup(stMsgAt("t1", sender, time.Now()))).close() }
+
+	st.mu.Lock()
+	st.viewErr = errors.New("backend: not ready: status receipt needs a connection")
+	st.mu.Unlock()
+	show()
+	waitCalls(t, st, sender+"/t1")
+	drainUntil(t, q, func() bool { return !statusViewedOf(h).reported["t1"] })
+	if !statusViewedOf(h).ids["t1"] {
+		t.Fatal("the ring forgot the view")
+	}
+	st.mu.Lock()
+	st.viewErr = nil
+	st.mu.Unlock()
+	show() // online: reported again, succeeds
+	waitCalls(t, st, sender+"/t1", sender+"/t1")
+	show()
+	show()
+	time.Sleep(30 * time.Millisecond)
+	drainUntil(t, q, func() bool { return len(q) == 0 })
+	waitCalls(t, st, sender+"/t1", sender+"/t1")
+
+	// Refusals are not retried.
+	for _, err := range []error{model.ErrInvalid, model.ErrNotFound, model.ErrUnsupported} {
+		if statusViewRetryable(err) {
+			t.Fatalf("%v retryable", err)
+		}
+	}
+	if statusViewRetryable(nil) || !statusViewRetryable(errors.New("x")) {
+		t.Fatal("retryable")
+	}
+}
+
+// A video counts as viewed once its stream is prepared, not when opened.
+func TestStatusViewerSeenVideo(t *testing.T) {
+	testUI(t)
+	path := sampleWebM(t)
+	requireMediaBackend(t, path)
+	st := &statusStub{sidebarBackend: newSidebarBackend()}
+	h, _ := loneHost(st) // no media service: the ready file opens
+	sender := "s@s.whatsapp.net"
+	vid := storyVideo("v1", &model.Media{State: model.MediaReady, LocalPath: path, Mime: "video/webm"})
+	vid.SenderID = sender
+	v := openStoryViewer(h, storyGroup(vid))
+	if v.video == nil || v.fullShown {
+		t.Fatal("video not opening")
+	}
+	waitCalls(t, st) // opened, not prepared: none
+	v.mapped = true
+	v.sync()
+	pumpWithin(t, "prepared", 10*time.Second, func() bool { return v.fullShown })
+	waitCalls(t, st, sender+"/v1")
+	v.close()
+}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
+	"go.mau.fi/whatsmeow/types"
 )
 
 var _ model.SettingsService = (*Backend)(nil)
@@ -62,23 +63,34 @@ func (b *Backend) LoadSettings(ctx context.Context) (model.Settings, error) {
 	}
 	defer done()
 	base := privacyOf(s)
-	st, err := b.fetchPrivacy(octx, base)
+	st, rrKnown, err := b.fetchPrivacyKnown(octx, base)
 	if err != nil {
 		if !errors.Is(err, ErrNotReady) && !errors.Is(err, model.ErrUnsupported) {
 			b.log.Warnf("settings: %v", err)
 		}
 		return s, nil
 	}
-	if st == base {
+	// A read-receipt value the file does not hold yet (fresh pairing, a
+	// lost or corrupt file) is stored as soon as the server reports one:
+	// receipts fail closed until then (readReceiptsKnownOn).
+	rrMissing := rrKnown && !readReceiptsStored()
+	if st == base && !rrMissing {
 		return s, nil
 	}
 	s.ReadReceipts, s.BlockUnknown = st.ReadReceipts, st.BlockUnknown
 	if err := settings.Update(func(m map[string]any) {
-		m[keyReadReceipts], m[keyBlockUnknown] = st.ReadReceipts, st.BlockUnknown
+		if rrKnown {
+			m[keyReadReceipts] = st.ReadReceipts
+		}
+		if st.BlockUnknown != base.BlockUnknown {
+			m[keyBlockUnknown] = st.BlockUnknown
+		}
 	}); err != nil {
 		b.log.Warnf("settings: store the server's privacy settings: %v", err)
 	}
-	b.publishSettings(s)
+	if st != base { // a value only learned (the shown default) changes nothing
+		b.publishSettings(s)
+	}
 	return s, nil
 }
 
@@ -136,8 +148,15 @@ func (b *Backend) SaveSettings(ctx context.Context, s model.Settings) error {
 		return err
 	}
 	switchChanged := s.MessageNotifications != old.MessageNotifications
+	rrKept := s.ReadReceipts == old.ReadReceipts
 	err := settings.Update(func(m map[string]any) {
+		_, rrHad := m[keyReadReceipts].(bool)
 		next := settingsToMap(m, s)
+		if !rrHad && rrKept {
+			// Unknown read-receipt setting the user did not touch: the
+			// default must not be stored as if it were known.
+			delete(next, keyReadReceipts)
+		}
 		clear(m)
 		maps.Copy(m, next)
 		if switchChanged {
@@ -200,4 +219,32 @@ func (b *Backend) SetCustomCSS(ctx context.Context, css string) error {
 		return fmt.Errorf("backend: write custom.css: %w", err)
 	}
 	return nil
+}
+
+// readReceiptsStored reports whether app_settings.json holds a usable
+// read-receipt value.
+func readReceiptsStored() bool {
+	_, ok := settings.Snapshot()[keyReadReceipts].(bool)
+	return ok
+}
+
+// readReceiptsKnownOn is the read-receipt setting for SENDING receipts: on
+// only when app_settings.json holds true. A missing key, a wrong type or
+// an unreadable file count as off (fail closed): model.DefaultSettings'
+// true must never turn into a real "read" receipt. Tests replace it.
+var readReceiptsKnownOn = func() bool {
+	v, ok := settings.Snapshot()[keyReadReceipts].(bool)
+	return ok && v
+}
+
+// readReceiptType is the explicit receipt type for something read: "read"
+// when the setting is known on, else "read-self" (only our own devices
+// learn it). Callers hold settingsSvcMu across this and the send, so a
+// concurrent SaveSettings cannot slip a "read" through after turning
+// receipts off.
+func readReceiptType() types.ReceiptType {
+	if readReceiptsKnownOn() {
+		return types.ReceiptTypeRead
+	}
+	return types.ReceiptTypeReadSelf
 }

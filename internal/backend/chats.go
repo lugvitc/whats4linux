@@ -234,10 +234,17 @@ func (b *Backend) sendReadReceipts(ctx context.Context, chatID string, messageID
 		}
 		bySender[m.SenderID] = append(bySender[m.SenderID], id)
 	}
+	// The type is explicit and fails closed (readReceiptType): whatsmeow's
+	// own choice reads GetPrivacySettings, whose zero value on a failed
+	// fetch would send "read" with receipts off. settingsSvcMu keeps a
+	// concurrent SaveSettings from changing the setting mid-send.
+	settingsSvcMu.Lock()
+	defer settingsSvcMu.Unlock()
+	rt := readReceiptType()
 	var errs []error
 	for _, s := range order {
 		sender, _ := types.ParseJID(s)
-		if err := client.MarkRead(ctx, bySender[s], time.Now(), chat, sender); err != nil {
+		if err := client.MarkRead(ctx, bySender[s], time.Now(), chat, sender, rt); err != nil {
 			errs = append(errs, err)
 		}
 	}
