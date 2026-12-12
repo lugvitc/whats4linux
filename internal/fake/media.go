@@ -2,6 +2,8 @@ package fake
 
 import (
 	"context"
+	crand "crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"image"
@@ -13,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -337,14 +340,80 @@ func (b *Backend) SendMedia(ctx context.Context, chatID string, att model.Attach
 			return model.Message{}, fmt.Errorf("%w: %w", model.ErrInvalid, err)
 		}
 	}
+	// Like the real backend's cache copy: the bubble keeps its file after
+	// the UI deletes a pasted image's temp file.
+	copied := ""
+	if dir := b.opts.MediaDir; dir != "" {
+		if copied, err = copySent(dir, md.LocalPath, filepath.Ext(md.LocalPath)); err != nil {
+			return model.Message{}, fmt.Errorf("fake: keep the sent file: %w", err)
+		}
+		if md.ThumbPath == md.LocalPath {
+			md.ThumbPath = copied
+		}
+		md.LocalPath = copied
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.sendLocked(chatID, opts, true, func(m *model.Message) {
+	m, err := b.sendLocked(chatID, opts, true, func(m *model.Message) {
 		m.Kind, m.Text, m.Entities, m.Media = att.Kind, text, ents, &md
 		if att.Kind == model.KindDocument {
 			m.FileName = md.FileName
 		}
 	})
+	if err != nil && copied != "" {
+		os.Remove(copied)
+	}
+	return m, err
+}
+
+// copySent copies a sent file to <mediaDir>/sent/sent-<random><ext>
+// (folder 0700, never a symlink; file 0600, created exclusively, never
+// following a symlink; a partial copy is removed) and returns its path.
+func copySent(mediaDir, src, ext string) (string, error) {
+	dir := filepath.Join(mediaDir, "sent")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		return "", fmt.Errorf("%s is not a folder", dir)
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	if !validExt(ext) {
+		ext = ""
+	}
+	var rnd [12]byte
+	crand.Read(rnd[:])
+	dst := filepath.Join(dir, "sent-"+hex.EncodeToString(rnd[:])+ext)
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return "", err
+	}
+	_, err = io.Copy(out, in)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(dst)
+		return "", err
+	}
+	return dst, nil
+}
+
+// validExt: a short ASCII alphanumeric extension (".png").
+func validExt(ext string) bool {
+	if len(ext) < 2 || len(ext) > 9 || ext[0] != '.' {
+		return false
+	}
+	for _, r := range ext[1:] {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // mediaOf validates att and describes its file.
