@@ -196,19 +196,39 @@ func (p *callDevicePanel) render() {
 		return
 	}
 	pick := func(input bool, id string) { p.pick(input, id) }
-	p.outputs.set(callDeviceRows(p.devs.Outputs, p.devs.OutputID), !p.setting, pick)
-	p.inputs.set(callDeviceRows(p.devs.Inputs, p.devs.InputID), !p.setting, pick)
+	p.outputs.set(callDeviceRows(p.devs.Outputs, p.selected(false)), !p.setting, pick)
+	p.inputs.set(callDeviceRows(p.devs.Inputs, p.selected(true)), !p.setting, pick)
+}
+
+// selected is the device shown as selected: a pick waiting for the
+// ringing call to be answered, else the backend's selection.
+func (p *callDevicePanel) selected(input bool) string {
+	if id, ok := p.o.ctl.pending(input, p.o.call.ID); ok {
+		return id
+	}
+	if input {
+		return p.devs.InputID
+	}
+	return p.devs.OutputID
 }
 
 // pick switches to device id (optimistically; reverted on failure).
 func (p *callDevicePanel) pick(input bool, id string) {
 	cs := callService(p.o.h)
-	cur := p.devs.OutputID
-	if input {
-		cur = p.devs.InputID
-	}
+	cur := p.selected(input)
 	if cs == nil || p.setting || id == cur {
 		return
+	}
+	if callRinging(p.o.call) {
+		// Not answered yet: only remember the choice. Switching now
+		// would open the microphone or speaker before the user answers.
+		p.o.ctl.pend(input, id, p.o.call.ID)
+		p.render()
+		return
+	}
+	cur = p.devs.OutputID
+	if input {
+		cur = p.devs.InputID
 	}
 	p.setting = true
 	p.selGen++

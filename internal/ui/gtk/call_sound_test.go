@@ -105,7 +105,25 @@ func TestSoundFile(t *testing.T) {
 	if got, _ := os.ReadFile(p); !bytes.Equal(got, same) {
 		t.Error("same-size file rewritten")
 	}
-	// Wrong size (truncated, or wider permissions): rewritten, 0600.
+	// Right size, wrong mode (world-readable or writable): rewritten, 0600.
+	for _, mode := range []os.FileMode{0o644, 0o666, 0o400} {
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := soundFile(dir, soundIncoming); err != nil {
+			t.Fatalf("mode %v: %v", mode, err)
+		}
+		if got, _ := os.ReadFile(p); !bytes.Equal(got, synthTone(soundIncoming)) {
+			t.Errorf("mode %v: file not rewritten", mode)
+		}
+		if st, _ := os.Lstat(p); st.Mode().Perm() != 0o600 {
+			t.Errorf("mode %v: rewritten mode %v", mode, st.Mode())
+		}
+		if err := os.WriteFile(p, same, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Wrong size (truncated, and wider permissions): rewritten, 0600.
 	if err := os.WriteFile(p, []byte("short"), 0o644); err != nil {
 		t.Fatal(err)
 	}

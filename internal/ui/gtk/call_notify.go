@@ -85,11 +85,12 @@ func callNotify(h *Host, c model.Call) {
 // updateNotification shows the notification when c rings and deserves
 // one, and withdraws a shown one once its call stops ringing.
 func (ctl *callCtl) updateNotification(c model.Call) {
-	if ctl.notified != "" && (ctl.notified != c.ID || !callRinging(c)) {
-		ctl.withdrawNotification()
+	want := !ctl.down && c.ID != "" && !ctl.quiet(c.ID) && !soundsMuted(ctl.h) &&
+		callShouldNotify(c, ctl.h.Prefs(), callWindowActive(ctl.h))
+	if ctl.notified != "" && (ctl.notified != c.ID || !want) {
+		ctl.withdrawNotification() // stopped ringing, answered, prefs off, window in front
 	}
-	if ctl.notified == "" && !ctl.down && c.ID != "" && !ctl.quiet(c.ID) &&
-		callShouldNotify(c, ctl.h.Prefs(), callWindowActive(ctl.h)) && callApp(ctl.h) != nil && !soundsMuted(ctl.h) {
+	if ctl.notified == "" && want && callApp(ctl.h) != nil {
 		callNotify(ctl.h, c)
 		ctl.notified = c.ID
 	}
