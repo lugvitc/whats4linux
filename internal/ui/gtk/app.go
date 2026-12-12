@@ -53,6 +53,10 @@ type Options struct {
 	// first window is realized, so apps launched from ours do not inherit
 	// them.
 	TransientEnv []string
+	// AutoRenderer picks GSK_RENDERER from the screens before the first
+	// window (renderer.go): Cairo on scale-1 screens of normal size, GL
+	// otherwise. cmd sets it when the user did not set GSK_RENDERER.
+	AutoRenderer bool
 }
 
 // ValidPage reports whether s is an accepted Options.Page value.
@@ -244,6 +248,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 		return nil, err
 	}
 
+	u.opts.applyAutoRenderer(displayMonitors, os.Setenv) // before the first window is realized
 	u.window = gtk.NewApplicationWindow(app)
 	u.window.SetTitle("WhatsApp")
 	u.window.AddCSSClass("main-window")

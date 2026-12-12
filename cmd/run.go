@@ -25,13 +25,7 @@ func run() cli.ActionFunc {
 		if err != nil {
 			return cli.NewExitError(fmt.Sprintf("%s: %v", APP_NAME, err), exitUsage)
 		}
-		set, err := applyDefaultRenderer(lookupEnv, setEnv)
-		if err != nil {
-			fmt.Fprintf(cli.ErrWriter, "%s: renderer: %v\n", APP_NAME, err)
-		}
-		if set {
-			cfg.opts.TransientEnv = append(cfg.opts.TransientEnv, envRenderer)
-		}
+		cfg.opts.AutoRenderer = autoRenderer(lookupEnv)
 		if cfg.scenario != "" {
 			return exitErr(runFake(cfg))
 		}
