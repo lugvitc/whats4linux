@@ -43,51 +43,70 @@ func TestMergeStatusEvent(t *testing.T) {
 	// New sender: a new group first, named by name, else the push name,
 	// else the number.
 	c1 := stMsg("c1", "c@s.whatsapp.net", 0)
-	got := mergeStatusEvent(gs, c1, "Cem")
+	got := mergeStatusEvent(gs, c1, "Cem", stNow)
 	if want := []string{"c@s.whatsapp.net:c1", "b@s.whatsapp.net:b1", "a@s.whatsapp.net:a1,a2"}; !slices.Equal(groupIDs(got), want) {
 		t.Fatalf("new sender %v", groupIDs(got))
 	}
 	if got[0].Name != "Cem" || !got[0].LastAt.Equal(c1.At) {
 		t.Fatalf("new group %+v", got[0])
 	}
-	if g := mergeStatusEvent(gs, c1, ""); g[0].Name != "push c@s.whatsapp.net" {
+	if g := mergeStatusEvent(gs, c1, "", stNow); g[0].Name != "push c@s.whatsapp.net" {
 		t.Fatalf("push name fallback %q", g[0].Name)
 	}
 	noPush := c1
 	noPush.SenderName = "  "
-	if g := mergeStatusEvent(gs, noPush, " "); g[0].Name != "+c" {
+	if g := mergeStatusEvent(gs, noPush, " ", stNow); g[0].Name != "+c" {
 		t.Fatalf("number fallback %q", g[0].Name)
 	}
 
 	// Existing sender: appended (time order), the group moves first, its
 	// name kept.
 	a3 := stMsg("a3", "a@s.whatsapp.net", 30*time.Minute)
-	got = mergeStatusEvent(gs, a3, "ignored")
+	got = mergeStatusEvent(gs, a3, "ignored", stNow)
 	if want := []string{"a@s.whatsapp.net:a1,a2,a3", "b@s.whatsapp.net:b1"}; !slices.Equal(groupIDs(got), want) {
 		t.Fatalf("existing sender %v", groupIDs(got))
 	}
 	if got[0].Name != "Al" || !got[0].LastAt.Equal(a3.At) {
 		t.Fatalf("existing group %+v", got[0])
 	}
-	// An update older than the newest (late delivery) is sorted in; LastAt
-	// stays the newest.
+	// An update older than the newest (late delivery) is sorted in; the
+	// group keeps its place and LastAt stays the newest.
 	a0 := stMsg("a0", "a@s.whatsapp.net", 4*time.Hour)
-	got = mergeStatusEvent(gs, a0, "")
-	if want := []string{"a@s.whatsapp.net:a0,a1,a2", "b@s.whatsapp.net:b1"}; !slices.Equal(groupIDs(got), want) {
+	got = mergeStatusEvent(gs, a0, "", stNow)
+	if want := []string{"b@s.whatsapp.net:b1", "a@s.whatsapp.net:a0,a1,a2"}; !slices.Equal(groupIDs(got), want) {
 		t.Fatalf("late update %v", groupIDs(got))
 	}
-	if !got[0].LastAt.Equal(a2.At) {
+	if !got[1].LastAt.Equal(a2.At) {
 		t.Fatal("LastAt moved back")
+	}
+	// Newer than its own LastAt but older than the group above: it moves up
+	// only to its place by LastAt.
+	c := model.StatusGroup{SenderID: "c@s.whatsapp.net", Name: "Cy", Updates: []model.Message{stMsg("c0", "c@s.whatsapp.net", 5*time.Hour)}}
+	c.LastAt = c.Updates[0].At
+	three := append(slices.Clone(gs), c)
+	got = mergeStatusEvent(three, stMsg("c1", "c@s.whatsapp.net", 90*time.Minute), "", stNow)
+	if want := []string{"b@s.whatsapp.net:b1", "c@s.whatsapp.net:c0,c1", "a@s.whatsapp.net:a1,a2"}; !slices.Equal(groupIDs(got), want) {
+		t.Fatalf("moved up to its place %v", groupIDs(got))
+	}
+	// A new sender with an old (but live) update goes after newer groups.
+	got = mergeStatusEvent(gs, stMsg("d1", "d@s.whatsapp.net", 20*time.Hour), "", stNow)
+	if want := []string{"b@s.whatsapp.net:b1", "a@s.whatsapp.net:a1,a2", "d@s.whatsapp.net:d1"}; !slices.Equal(groupIDs(got), want) {
+		t.Fatalf("old new sender %v", groupIDs(got))
+	}
+	// Updates 24 h old or older are dropped (exactly 24 h is gone).
+	for _, age := range []time.Duration{view.StatusWindow, view.StatusWindow + time.Hour} {
+		if g := mergeStatusEvent(gs, stMsg("old", "a@s.whatsapp.net", age), "", stNow); !slices.Equal(groupIDs(g), orig) {
+			t.Fatalf("expired %v: %v", age, groupIDs(g))
+		}
 	}
 	// Same instant: Seq then ID order.
 	same := stMsg("a2b", "a@s.whatsapp.net", 2*time.Hour)
-	got = mergeStatusEvent(gs, same, "")
-	if want := "a@s.whatsapp.net:a1,a2,a2b"; groupIDs(got)[0] != want {
+	got = mergeStatusEvent(gs, same, "", stNow)
+	if want := "a@s.whatsapp.net:a1,a2,a2b"; groupIDs(got)[1] != want {
 		t.Fatalf("same instant %v", groupIDs(got))
 	}
 
-	// Duplicates (EventNewMessage and EventStatusUpdate of one update) and
-	// updates that are not shown change nothing.
+	// Duplicates (one update announced twice) and updates that are not shown change nothing.
 	for name, m := range map[string]model.Message{
 		"duplicate":   a1,
 		"dup other":   func() model.Message { m := a1; m.SenderID = "b@s.whatsapp.net"; return m }(),
@@ -100,7 +119,7 @@ func TestMergeStatusEvent(t *testing.T) {
 		"no sender":   func() model.Message { m := c1; m.SenderID = ""; return m }(),
 		"no id":       func() model.Message { m := c1; m.ID = ""; return m }(),
 	} {
-		if g := mergeStatusEvent(gs, m, "x"); !slices.Equal(groupIDs(g), orig) {
+		if g := mergeStatusEvent(gs, m, "x", stNow); !slices.Equal(groupIDs(g), orig) {
 			t.Fatalf("%s: %v", name, groupIDs(g))
 		}
 	}
@@ -109,7 +128,7 @@ func TestMergeStatusEvent(t *testing.T) {
 		t.Fatal("input mutated")
 	}
 	// Empty list.
-	if g := mergeStatusEvent(nil, c1, ""); len(g) != 1 || g[0].SenderID != c1.SenderID {
+	if g := mergeStatusEvent(nil, c1, "", stNow); len(g) != 1 || g[0].SenderID != c1.SenderID {
 		t.Fatalf("nil list %v", groupIDs(g))
 	}
 }
@@ -144,7 +163,9 @@ func TestStatusEventMessage(t *testing.T) {
 	}{
 		{model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID, Message: &m}, true},
 		{model.Event{Type: model.EventStatusUpdate, Message: &m}, true}, // ChatID from the message
-		{model.Event{Type: model.EventNewMessage, ChatID: model.StatusBroadcastJID, Message: &m}, true},
+		// A plain new message is not a status update: it skips the
+		// backend's blocklist filter.
+		{model.Event{Type: model.EventNewMessage, ChatID: model.StatusBroadcastJID, Message: &m}, false},
 		{model.Event{Type: model.EventNewMessage, ChatID: "a@s.whatsapp.net", Message: &m}, false},
 		{model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID}, false},
 		{model.Event{Type: model.EventChatUpdate, ChatID: model.StatusBroadcastJID, Message: &m}, false},
@@ -157,7 +178,7 @@ func TestStatusEventMessage(t *testing.T) {
 	}
 	other := m
 	other.ChatID = "x@s.whatsapp.net"
-	if _, ok := statusEventMessage(model.Event{Type: model.EventNewMessage, ChatID: model.StatusBroadcastJID, Message: &other}); ok {
+	if _, ok := statusEventMessage(model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID, Message: &other}); ok {
 		t.Fatal("message of another chat")
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
@@ -114,14 +115,21 @@ func TestStatusTabStates(t *testing.T) {
 		t.Fatalf("rows %v", got)
 	}
 
-	// The duplicate EventNewMessage of the same update changes nothing; a
-	// new update of Bo moves Bo first.
-	onStatusEventTab(tab, model.Event{Type: model.EventNewMessage, ChatID: model.StatusBroadcastJID, Message: &live})
+	// A duplicate of the same update changes nothing; a new update of Bo
+	// moves Bo first.
+	onStatusEventTab(tab, model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID, Message: &live})
 	if len(tab.rows) != 3 {
 		t.Fatal("duplicate added")
 	}
+	// The unfiltered EventNewMessage of status@broadcast (a blocked sender's
+	// update reaches it) adds nothing.
+	blocked := stMsgAt("x1", "blocked@s.whatsapp.net", now)
+	onStatusEventTab(tab, model.Event{Type: model.EventNewMessage, ChatID: model.StatusBroadcastJID, Message: &blocked})
+	if len(tab.rows) != 3 {
+		t.Fatal("EventNewMessage added a row")
+	}
 	b3 := stMsgAt("b3", "b@s.whatsapp.net", now)
-	onStatusEventTab(tab, model.Event{Type: model.EventNewMessage, ChatID: model.StatusBroadcastJID, Message: &b3})
+	onStatusEventTab(tab, model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID, Message: &b3})
 	if got := rowTexts(tab); !slices.Equal(got[0], []string{"Bo", "3 updates"}) {
 		t.Fatalf("after b3 %v", got)
 	}
@@ -261,14 +269,21 @@ func TestStatusTab(t *testing.T) {
 			if tab.groups[0].SenderID != fake.M5StatusIDs[0] || tab.prune == 0 {
 				failf("order or prune timer")
 			}
-			// Live: a new sender via EventStatusUpdate, its duplicate via
-			// EventNewMessage.
+			// Live: a new sender via EventStatusUpdate (twice: deduped).
 			m := stMsgAt("live-1", "919800050399@s.whatsapp.net", time.Now())
 			m.SenderName = "Live Sender"
 			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID, Message: &m})
-			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventNewMessage, ChatID: model.StatusBroadcastJID, Message: &m})
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID, Message: &m})
 			if got := rowTexts(tab); len(got) != 4 || !slices.Equal(got[0], []string{"Live Sender", "1 update"}) {
 				failf("live %v", got)
+			}
+			// A sender the backend filters (blocked) only reaches the
+			// built-in EventNewMessage: no row.
+			blocked := stMsgAt("blocked-1", "919800050398@s.whatsapp.net", time.Now())
+			blocked.SenderName = "Blocked Sender"
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventNewMessage, ChatID: model.StatusBroadcastJID, Message: &blocked})
+			if got := rowTexts(tab); len(got) != 4 || slices.ContainsFunc(got, func(r []string) bool { return r[0] == "Blocked Sender" }) {
+				failf("blocked sender shown %v", got)
 			}
 			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventMessageDeleted, ChatID: model.StatusBroadcastJID, MessageIDs: []string{"live-1"}})
 			if len(tab.rows) != 3 {
@@ -310,6 +325,112 @@ func TestSidebarTabsM5All(t *testing.T) {
 				failf("strip %v", got)
 			}
 			return true
+		}},
+	)...)
+}
+
+// focusIn reports whether w's window focus is w or inside it.
+func focusIn(win *gtk.Window, w gtk.Widgetter) bool {
+	f := win.Focus()
+	if f == nil {
+		return false
+	}
+	return pollSameWidget(f, w) || gtk.BaseWidget(f).IsAncestor(w)
+}
+
+// The viewer is modal: Tab stays inside, the window's capture-phase key
+// controller routes the keys to it wherever the focus is, and closing
+// gives the focus back to the opening row (rebuilt meanwhile).
+func TestStatusViewerModal(t *testing.T) {
+	setupStatus(t)
+	var tab *statusTab
+	var v *storyViewer
+	runUISteps(t, newM5(t), Options{}, steps(
+		patient(stepLoaded, 3),
+		uiStep{"show tab", func(u *ui) bool {
+			u.sidebar.ShowTab(statusTabID)
+			tab = statusTabIn(u)
+			return true
+		}},
+		uiStep{"loaded", func(u *ui) bool { return tab.loaded && len(tab.rows) == 3 && tab.rows[2].Mapped() }},
+		uiStep{"open", func(u *ui) bool {
+			tab.rows[2].GrabFocus() // Sofia: 2 updates
+			tab.rows[2].Emit("activate")
+			return true
+		}},
+		uiStep{"mapped", func(u *ui) bool {
+			v = storyViewerOf(u.c.Host())
+			return v != nil && v.mapped && v.layer != nil
+		}},
+		uiStep{"trap", func(u *ui) bool {
+			win := &u.window.Window
+			if v.g.SenderID != fake.M5StatusIDs[2] || !focusIn(win, v.root) {
+				failf("focus not in the viewer")
+			}
+			if gtk.BaseWidget(u.pages).CanFocus() {
+				failf("the page beneath can take the focus")
+			}
+			if !pollSameWidget(v.keysOn, win) || v.keys.PropagationPhase() != gtk.PhaseCapture {
+				failf("key controller not on the window in capture phase")
+			}
+			// Tab and Shift+Tab never leave the viewer.
+			for i := 0; i < 6; i++ {
+				dir := gtk.DirTabForward
+				if i%2 == 1 {
+					dir = gtk.DirTabBackward
+				}
+				win.ChildFocus(dir)
+				if f := win.Focus(); f != nil && !focusIn(win, v.root) {
+					failf("Tab %d escaped to %T", i, f)
+				}
+			}
+			// With the focus outside, Tab moves it in and other keys stop
+			// at the window controller.
+			win.SetFocus(nil)
+			if !v.windowKey(gdk.KEY_a, 0) || !v.windowKey(gdk.KEY_Return, 0) {
+				failf("keys leak beneath")
+			}
+			if !v.windowKey(gdk.KEY_Tab, 0) || !focusIn(win, v.root) {
+				failf("Tab did not move the focus in")
+			}
+			// Inside: Tab and Enter go on to GTK; Ctrl+key does nothing.
+			if v.windowKey(gdk.KEY_Tab, 0) || v.windowKey(gdk.KEY_Return, 0) {
+				failf("Tab/Enter inside swallowed")
+			}
+			if !v.windowKey(gdk.KEY_Right, gdk.ControlMask) || v.p.Index() != 0 {
+				failf("Ctrl+→ acted")
+			}
+			// The keys act on the viewer.
+			if !v.windowKey(gdk.KEY_Right, 0) || v.p.Index() != 1 {
+				failf("→ idx %d", v.p.Index())
+			}
+			if !v.windowKey(gdk.KEY_space, 0) || !v.p.Paused() {
+				failf("space")
+			}
+			if !v.windowKey(gdk.KEY_Left, 0) || v.p.Index() != 0 {
+				failf("←")
+			}
+			// Rows rebuild under the viewer (a live update moves a new
+			// sender first).
+			m := stMsgAt("live-m", "919800050397@s.whatsapp.net", time.Now())
+			m.SenderName = "New"
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID, Message: &m})
+			if len(tab.rows) != 4 {
+				failf("live row")
+			}
+			if !v.windowKey(gdk.KEY_Escape, 0) || !v.closed || storyViewerOf(u.c.Host()) != nil {
+				failf("Esc did not close")
+			}
+			if v.keys != nil || v.layer != nil || !gtk.BaseWidget(u.pages).CanFocus() {
+				failf("trap or controller left")
+			}
+			if v.windowKey(gdk.KEY_a, 0) {
+				failf("closed viewer swallows keys")
+			}
+			return true
+		}},
+		uiStep{"focus back", func(u *ui) bool {
+			return focusIn(&u.window.Window, tab.rows[3]) // Sofia's row, now fourth
 		}},
 	)...)
 }

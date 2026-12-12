@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/cairo"
@@ -30,6 +31,12 @@ import (
 // clock runs on. The stream plays only while the page is mapped and not
 // paused, and is released when the update changes or the viewer closes.
 //
+// The viewer is modal: while it is mapped every other child of the window
+// overlay is unfocusable (Tab stays inside, as in the lightbox), and a
+// capture-phase key controller on the window routes the keys to it
+// wherever the focus is, so nothing beneath sees them. Closing gives the
+// focus back (to the opening status row when opened from the tab).
+//
 // The tick timer exists only while the page is mapped and the player runs
 // (not paused, not loading, not a video, not done); closing or unmapping
 // removes it.
@@ -50,6 +57,8 @@ const (
 	storyLoadFailed  = "Couldn't load this update"
 	storyUnsupported = "This status update can't be shown"
 	storyCloseTip    = "Close (Esc)"
+	storyCloseLabel  = "Close"
+	storyViewerLabel = "Status viewer"
 )
 
 // storyViewer is one open viewer. Main thread only.
@@ -77,6 +86,13 @@ type storyViewer struct {
 	mapped    bool
 	closed    bool
 
+	keys      *gtk.EventControllerKey // on the window (else the root)
+	keysOn    *gtk.Widget             // where keys is attached
+	layer     *gtk.Widget             // the full-page layer while trapped
+	blocked   []*gtk.Widget           // overlay children made unfocusable
+	restore   func()                  // gives the focus back on close (nil: prevFocus)
+	prevFocus *gtk.Widget             // the focus before opening
+
 	tick   glib.SourceHandle // 0 = no timer
 	inTick bool
 	ticks  int              // timer callbacks run (tests: a removed timer never fires)
@@ -98,6 +114,11 @@ func openStoryViewer(h *Host, g model.StatusGroup) *storyViewer {
 		return nil
 	}
 	v := newStoryViewer(h, g)
+	if win := h.Window(); win != nil {
+		if f := win.Focus(); f != nil {
+			v.prevFocus = gtk.BaseWidget(f)
+		}
+	}
 	hostExt(h, "m5.status.viewer", func() *storyViewerHolder { return &storyViewerHolder{} }).v = v
 	h.ShowPage(FullPage{ID: storyViewerID, Body: v.root, OnClose: v.teardown})
 	v.root.GrabFocus()
@@ -118,6 +139,8 @@ func newStoryViewer(h *Host, g model.StatusGroup) *storyViewer {
 	closeBtn.AddCSSClass("story-close")
 	closeBtn.AddCSSClass("flat")
 	closeBtn.SetTooltipText(i18n.T(storyCloseTip))
+	closeBtn.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel},
+		[]glib.Value{*glib.NewValue(i18n.T(storyCloseLabel))})
 	closeBtn.SetFocusOnClick(false)
 	closeBtn.ConnectClicked(v.close)
 	header := gtk.NewBox(gtk.OrientationHorizontal, 8)
@@ -195,22 +218,98 @@ func newStoryViewer(h *Host, g model.StatusGroup) *storyViewer {
 	v.root.SetHExpand(true)
 	v.root.SetVExpand(true)
 	v.root.SetFocusable(true)
+	v.root.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel, gtk.AccessiblePropertyModal},
+		[]glib.Value{*glib.NewValue(i18n.T(storyViewerLabel)), *glib.NewValue(true)})
 	v.root.Append(v.bars.area)
 	v.root.Append(header)
 	v.root.Append(v.stage)
 
-	keys := gtk.NewEventControllerKey()
-	keys.SetPropagationPhase(gtk.PhaseCapture)
-	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
-		if state&(gdk.ControlMask|gdk.AltMask|gdk.SuperMask) != 0 {
-			return false
-		}
-		return v.key(storyKeyFor(gdk.KeyvalName(keyval)))
+	v.keys = gtk.NewEventControllerKey()
+	v.keys.SetPropagationPhase(gtk.PhaseCapture)
+	v.keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool { return v.windowKey(keyval, state) })
+	v.keysOn = &v.root.Widget
+	if win := h.Window(); win != nil {
+		v.keysOn = &win.Widget
+	}
+	v.keysOn.AddController(v.keys)
+	v.root.ConnectMap(func() {
+		v.mapped = true
+		v.trap()
+		v.root.GrabFocus()
+		v.sync()
 	})
-	v.root.AddController(keys)
-	v.root.ConnectMap(func() { v.mapped = true; v.sync() })
 	v.root.ConnectUnmap(func() { v.mapped = false; v.sync() })
 	return v
+}
+
+// windowKey sees every key press of the window first (capture phase)
+// while the viewer is open: Esc, ←, → and Space act on it; Tab moves the
+// focus inside (into it when it is elsewhere); Enter activates the focused
+// button inside; every other key stops here.
+func (v *storyViewer) windowKey(keyval uint, state gdk.ModifierType) bool {
+	if v.closed {
+		return false
+	}
+	inside := v.focusInside()
+	switch keyval {
+	case gdk.KEY_Tab, gdk.KEY_ISO_Left_Tab, gdk.KEY_KP_Tab:
+		if inside {
+			return false
+		}
+		v.root.GrabFocus()
+		return true
+	case gdk.KEY_Return, gdk.KEY_KP_Enter, gdk.KEY_ISO_Enter:
+		return !inside
+	}
+	if state&(gdk.ControlMask|gdk.AltMask|gdk.SuperMask) == 0 {
+		v.key(storyKeyFor(gdk.KeyvalName(keyval)))
+	}
+	return true
+}
+
+// focusInside reports whether the window's focus is in the viewer.
+func (v *storyViewer) focusInside() bool {
+	win := v.h.Window()
+	if win == nil {
+		return true
+	}
+	f := win.Focus()
+	if f == nil {
+		return false
+	}
+	w := gtk.BaseWidget(f)
+	return pollSameWidget(w, v.root) || w.IsAncestor(v.root)
+}
+
+// trap makes every other child of the window overlay unfocusable while
+// the viewer shows (the lightbox's pattern), so Tab stays inside.
+func (v *storyViewer) trap() {
+	p := v.root.Parent()
+	if p == nil || v.layer != nil || v.closed {
+		return
+	}
+	v.layer = gtk.BaseWidget(p)
+	ov := v.layer.Parent()
+	if ov == nil {
+		return
+	}
+	for c := gtk.BaseWidget(ov).FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+		w := gtk.BaseWidget(c)
+		if pollSameWidget(w, v.layer) || !w.CanFocus() {
+			continue
+		}
+		w.SetCanFocus(false)
+		v.blocked = append(v.blocked, w)
+	}
+}
+
+// untrap undoes trap.
+func (v *storyViewer) untrap() {
+	v.layer = nil
+	for _, w := range v.blocked {
+		w.SetCanFocus(true)
+	}
+	v.blocked = nil
 }
 
 func storyCentredLabel(text, class string) *gtk.Label {
@@ -490,6 +589,38 @@ func (v *storyViewer) cancelLoads() {
 	v.tickets = nil
 }
 
+// removeUpdates drops revoked updates: the shown one is skipped (the
+// next shows), and the viewer closes when nothing is left after it.
+func (v *storyViewer) removeUpdates(ids []string) {
+	if v.closed {
+		return
+	}
+	ups := slices.Clone(v.g.Updates)
+	current := false
+	for i := len(ups) - 1; i >= 0; i-- {
+		if !slices.Contains(ids, ups[i].ID) {
+			continue
+		}
+		if i == v.p.Index() {
+			current = true
+		}
+		ups = slices.Delete(ups, i, i+1)
+		v.p.Remove(i)
+	}
+	if len(ups) == len(v.g.Updates) {
+		return
+	}
+	v.g.Updates = ups
+	switch {
+	case v.p.Done():
+		v.close()
+	case current:
+		v.showItem()
+	default:
+		v.bars.redraw()
+	}
+}
+
 // key runs a keyboard action; it reports whether the key was used.
 func (v *storyViewer) key(k storyKey) bool {
 	switch k {
@@ -637,7 +768,9 @@ func (v *storyViewer) close() {
 	v.teardown() // no page host (tests): tear down directly
 }
 
-// teardown stops everything: timer, loads, video, spinner. Idempotent.
+// teardown stops everything (timer, loads, video, spinner), lifts the
+// focus trap and the window's key controller, and gives the focus back.
+// Idempotent.
 func (v *storyViewer) teardown() {
 	if v.closed {
 		return
@@ -648,6 +781,17 @@ func (v *storyViewer) teardown() {
 	v.releaseVideo()
 	v.setSpinning(false)
 	v.sync()
+	v.untrap()
+	if v.keys != nil {
+		v.keysOn.RemoveController(v.keys)
+		v.keys = nil
+	}
+	switch {
+	case v.restore != nil:
+		v.restore()
+	case v.prevFocus != nil && v.prevFocus.Root() != nil && v.prevFocus.Mapped():
+		v.prevFocus.GrabFocus()
+	}
 	if holder := hostExt(v.h, "m5.status.viewer", func() *storyViewerHolder { return &storyViewerHolder{} }); holder.v == v {
 		holder.v = nil
 	}

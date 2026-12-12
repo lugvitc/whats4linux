@@ -132,6 +132,25 @@ func (p *StoryPlayer) Prev() {
 }
 
 // resetItem clears the per-update state for a new current update.
+// Remove drops update i (revoked while shown): later updates shift down;
+// removing the current one shows the one after it from the start (Done
+// when it was the last). Out of range or Done: nothing.
+func (p *StoryPlayer) Remove(i int) {
+	if p.done || i < 0 || i >= p.n {
+		return
+	}
+	p.n--
+	switch {
+	case i < p.idx:
+		p.idx--
+	case i == p.idx:
+		p.resetItem()
+		if p.idx >= p.n {
+			p.done = true
+		}
+	}
+}
+
 func (p *StoryPlayer) resetItem() {
 	p.elapsed, p.loading, p.video, p.videoFrac = 0, false, false, 0
 }

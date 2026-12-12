@@ -46,8 +46,10 @@ func init() { registerStatus() }
 func registerStatus() {
 	registerSidebarTab(SidebarTabSpec{ID: statusTabID, Label: "Status", Order: 30, SearchPlaceholder: "",
 		New: func(h *Host) SidebarTab { return newStatusTab(h) }})
+	// Only EventStatusUpdate: the backend filters blocked senders and
+	// duplicates for it; the EventNewMessage of status@broadcast is
+	// unfiltered (a blocked contact's status would show).
 	registerEventHandler(model.EventStatusUpdate, "status", onStatusEvent)
-	registerEventHandler(model.EventNewMessage, "status", onStatusEvent)
 	registerEventHandler(model.EventMessageDeleted, "status", onStatusRemoved)
 	registerEventHandler(model.EventMessageRemoved, "status", onStatusRemoved)
 	registerEventHandler(model.EventLoggedOut, "status", onStatusLoggedOut)
@@ -185,7 +187,7 @@ func (t *statusTab) loadDone(gen int, gs []model.StatusGroup, err error) {
 		t.loaded = true
 	}
 	for _, m := range pending {
-		t.groups = mergeStatusEvent(t.groups, m, t.name(m.SenderID))
+		t.groups = mergeStatusEvent(t.groups, m, t.name(m.SenderID), t.now())
 	}
 	t.render()
 }
@@ -206,7 +208,7 @@ func (t *statusTab) merge(m model.Message) {
 	if !t.loaded {
 		return // the next load reads it
 	}
-	gs := mergeStatusEvent(t.groups, m, t.name(m.SenderID))
+	gs := mergeStatusEvent(t.groups, m, t.name(m.SenderID), t.now())
 	if len(gs) == len(t.groups) && len(gs) > 0 && &gs[0] == &t.groups[0] {
 		return // unchanged
 	}
@@ -311,12 +313,26 @@ func (t *statusTab) newRow(g model.StatusGroup) *gtk.ListBoxRow {
 	return row
 }
 
-// activate opens the story viewer of row i.
+// activate opens the story viewer of row i; closing it gives the focus
+// back to that sender's row (rows may have been rebuilt meanwhile).
 func (t *statusTab) activate(i int) {
 	if i < 0 || i >= len(t.groups) {
 		return
 	}
-	openStoryViewer(t.h, t.groups[i])
+	sender := t.groups[i].SenderID
+	if v := openStoryViewer(t.h, t.groups[i]); v != nil {
+		v.restore = func() { t.focusSender(sender) }
+	}
+}
+
+// focusSender focuses the row of sender, if it is still listed and shown.
+func (t *statusTab) focusSender(sender string) {
+	for i, g := range t.groups {
+		if g.SenderID == sender && i < len(t.rows) && t.rows[i].Mapped() {
+			t.rows[i].GrabFocus()
+			return
+		}
+	}
 }
 
 // statusTabOf finds h's status tab (nil outside a full sidebar).
@@ -333,8 +349,8 @@ func statusTabOf(h *Host) *statusTab {
 	return nil
 }
 
-// onStatusEvent merges a live update (EventStatusUpdate or an
-// EventNewMessage in status@broadcast; duplicates are dropped by ID).
+// onStatusEvent merges a live EventStatusUpdate (duplicates are dropped
+// by ID).
 func onStatusEvent(h *Host, ev model.Event) {
 	m, ok := statusEventMessage(ev)
 	if !ok {
@@ -352,6 +368,9 @@ func onStatusRemoved(h *Host, ev model.Event) {
 	}
 	if t := statusTabOf(h); t != nil {
 		t.remove(ev.MessageIDs)
+	}
+	if v := storyViewerOf(h); v != nil {
+		v.removeUpdates(ev.MessageIDs)
 	}
 }
 
