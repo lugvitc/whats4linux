@@ -6,12 +6,14 @@ package gtkui
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/textfmt"
 	"github.com/lugvitc/whats4linux/internal/view"
@@ -248,5 +250,24 @@ func TestPhoneReactionDuringInFlightCall(t *testing.T) {
 		uiStep{"phone change shows after the call", func(u *ui) bool {
 			return !reactInFlight(u.c.Host(), reactChat, reactMsg) && mineNow(u) == "🔥"
 		}},
+	)...)
+}
+
+// A reaction that fails because we are offline says so.
+func TestReactOfflineToast(t *testing.T) {
+	isolateExtensions(t)
+	memoryEmojiState(t)
+	registerReactions()
+	registerReactionPills()
+	stubPopups(t)
+	b := &reactUIBackend{extBackend: newExtBackend(), err: fmt.Errorf("react: %w", model.ErrOffline)}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen(reactChat),
+		uiStep{"react", func(u *ui) bool {
+			sendReaction(u.c.Host(), reactChat, reactMsg, "👍")
+			return true
+		}},
+		uiStep{"offline toast", func(u *ui) bool { return u.toastLabel.Text() == i18n.T(settingsErrOffline) }},
 	)...)
 }

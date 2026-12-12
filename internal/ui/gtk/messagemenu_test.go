@@ -141,8 +141,10 @@ func TestDeleteErrorText(t *testing.T) {
 		{fmt.Errorf("wrapped: %w", model.ErrNotAllowed), "You can't delete this message for everyone"},
 		{model.ErrNotFound, "Couldn't delete message"},
 		{context.DeadlineExceeded, "You're offline — try again when connected"},
-		{errors.New("websocket not connected"), "You're offline — try again when connected"},
-		{fmt.Errorf("send: %w", errors.New("client not ready")), "You're offline — try again when connected"},
+		{fmt.Errorf("revoke: %w", model.ErrOffline), "You're offline — try again when connected"},
+		// Offline is detected by model.ErrOffline, never by the error text.
+		{errors.New("websocket not connected"), "Couldn't delete message"},
+		{fmt.Errorf("send: %w", errors.New("client not ready")), "Couldn't delete message"},
 		{errors.New(strings.Repeat("x", 1<<20)), "Couldn't delete message"},
 	}
 	for _, c := range cases {
@@ -158,7 +160,8 @@ func TestDeleteErrorText(t *testing.T) {
 		{nil, ""},
 		{model.ErrNotAllowed, "Couldn't delete message"},
 		{model.ErrNotFound, "Couldn't delete message"},
-		{errors.New("not connected"), "You're offline — try again when connected"},
+		{errors.New("not connected"), "Couldn't delete message"},
+		{fmt.Errorf("x: %w", model.ErrOffline), "You're offline — try again when connected"},
 		{context.DeadlineExceeded, "You're offline — try again when connected"},
 	}
 	for _, c := range forMe {

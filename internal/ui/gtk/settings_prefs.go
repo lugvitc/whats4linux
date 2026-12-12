@@ -13,7 +13,6 @@ import (
 	"errors"
 	"log"
 	"reflect"
-	"strings"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -387,20 +386,6 @@ func settingsSaveError(err error) string {
 // deadline. Errors are never matched by text.
 func isOffline(err error) bool {
 	return errors.Is(err, model.ErrOffline) || errors.Is(err, context.DeadlineExceeded)
-}
-
-// settingsOffline is isOffline plus a text fallback for backend paths
-// that do not wrap model.ErrOffline yet. Only M3's delete toast
-// (messagemenu_delete.go) still uses it; M6 code uses isOffline.
-func settingsOffline(err error) bool {
-	if err == nil {
-		return false
-	}
-	if isOffline(err) {
-		return true
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "not ready") || strings.Contains(msg, "not connected") || strings.Contains(msg, "offline")
 }
 
 // startAtLoginSaveError is settingsSaveError for "Start at login": an
