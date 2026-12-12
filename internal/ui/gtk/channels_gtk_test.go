@@ -392,3 +392,72 @@ func TestChannelsPicturesAndMute(t *testing.T) {
 		}},
 	)...)
 }
+
+func TestChannelsReshowKeepsList(t *testing.T) {
+	setupCommunities(t)
+	chats := []model.Chat{
+		{ID: "a@newsletter", Name: "Alpha", Kind: model.ChatNewsletter, LastAt: time.Now()},
+		{ID: "b@newsletter", Name: "Beta", Kind: model.ChatNewsletter, LastAt: time.Now().Add(-time.Hour)},
+	}
+	p := &chanProbe{Backend: newM5(t), chats: chats}
+	fail := func() {
+		p.mu.Lock()
+		p.errs = make([]error, 100)
+		for i := range p.errs {
+			p.errs[i] = errors.New("offline")
+		}
+		p.mu.Unlock()
+	}
+	runUISteps(t, p, Options{}, steps(
+		patient(stepLoaded, 3),
+		stepTab(channelsTabID),
+		stepChanState(tabStateList),
+		uiStep{"listed", func(u *ui) bool {
+			if got := channelNames(chanTab(u)); !slices.Equal(got, []string{"Alpha", "Beta"}) {
+				failf("rows %q", got)
+			}
+			fail()
+			return true
+		}},
+		stepTab(tabChats),
+		uiStep{"cached rows at once", func(u *ui) bool {
+			u.sidebar.ShowTab(channelsTabID)
+			tab := chanTab(u)
+			if !tab.loading || tab.state != tabStateList || !slices.Equal(channelNames(tab), []string{"Alpha", "Beta"}) {
+				failf("re-shown tab: loading=%v state %q rows %q", tab.loading, tab.state, channelNames(tab))
+			}
+			return true
+		}},
+		uiStep{"reload failed", func(u *ui) bool { return p.n() == 2 && !chanTab(u).loading }},
+		uiStep{"kept", func(u *ui) bool {
+			tab := chanTab(u)
+			if tab.state != tabStateList || !slices.Equal(channelNames(tab), []string{"Alpha", "Beta"}) {
+				failf("failed reload lost the list: state %q rows %q", tab.state, channelNames(tab))
+			}
+			// With nothing shown, a failed reload offers Retry.
+			tab.setState(tabStateLoading)
+			tab.load()
+			return true
+		}},
+		uiStep{"error", func(u *ui) bool { return p.n() == 3 && !chanTab(u).loading }},
+		uiStep{"retry offered", func(u *ui) bool {
+			tab := chanTab(u)
+			if tab.state != tabStateError || !hasLabel(tab.root, "Retry") {
+				failf("no error state: %q", tab.state)
+			}
+			// Logged out: the next show has nothing cached and shows the error.
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventLoggedOut})
+			u.sidebar.ShowTab(tabChats)
+			return true
+		}},
+		stepTab(channelsTabID),
+		uiStep{"nothing cached", func(u *ui) bool {
+			tab := chanTab(u)
+			if len(channelNames(tab)) != 0 {
+				failf("rows after logout")
+			}
+			return true
+		}},
+		stepChanState(tabStateError),
+	)...)
+}
