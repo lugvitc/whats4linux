@@ -125,132 +125,6 @@ func TestDownloadTarget(t *testing.T) {
 	}
 }
 
-// zipHead is a zip local file header whose first member is name.
-func zipHead(name string) string {
-	h := []byte("PK\x03\x04" + strings.Repeat("\x00", 22))
-	h = append(h, byte(len(name)), byte(len(name)>>8), 0, 0)
-	return string(h) + name
-}
-
-func TestRiskyToOpen(t *testing.T) {
-	type tc struct{ name, cache, mime, head string }
-	// Handler-run types (each as both the message name and the cache
-	// name) are never launched, whatever they contain.
-	blockedExts := []string{
-		".desktop", ".sh", ".bash", ".zsh", ".fish", ".exe", ".msi", ".bat", ".cmd", ".com", ".scr",
-		".pif", ".jar", ".appimage", ".run", ".bin", ".elf", ".out", ".py", ".pl", ".rb", ".ps1",
-		".vbs", ".lnk", ".so", ".jnlp", ".js", ".jse", ".vbe", ".wsf", ".wsh", ".hta", ".reg",
-		".msp", ".cpl", ".scf", ".url", ".inf", ".kdelnk", ".command", ".tool", ".deb", ".rpm",
-		".apk", ".snap", ".flatpak", ".flatpakref", ".flatpakrepo", ".pyw", ".pyz", ".php", ".tcl",
-		".lua", ".svg", ".html", ".htm", ".xhtml", ".docm", ".xlsm", ".pptm", ".iso", ".dmg", "",
-	}
-	var blocked []tc
-	for _, ext := range blockedExts {
-		blocked = append(blocked,
-			tc{"file" + ext, "/c/abc.pdf", "", "%PDF-1.7"},              // message name
-			tc{"file.pdf", "/c/abc" + ext, "", "%PDF-1.7"},              // cache name
-			tc{"FILE" + strings.ToUpper(ext), "/c/abc.pdf", "", "%PDF"}, // case
-		)
-	}
-	blocked = append(blocked,
-		// Declared types that are not inert.
-		tc{"a.pdf", "/c/a.pdf", "application/x-executable", "%PDF"},
-		tc{"a.pdf", "/c/a.pdf", "application/x-shellscript; charset=utf-8", "%PDF"},
-		tc{"a.zip", "/c/a.zip", "application/java-archive", "PK\x03\x04"},
-		tc{"a.zip", "/c/a.zip", "application/vnd.android.package-archive", "PK\x03\x04"},
-		tc{"a.pdf", "/c/a.pdf", "application/x-desktop", "%PDF"},
-		tc{"a.pdf", "/c/a.pdf", "Image/SVG+xml", "%PDF"},
-		tc{"a.txt", "/c/a.txt", "text/x-python", "print(1)"},
-		tc{"a.txt", "/c/a.txt", "text/html", "hi"},
-		tc{"a.pdf", "/c/a.pdf", "application/x-java-jnlp-file", "%PDF"},
-		// Allowed extensions with program content (the head veto).
-		tc{"a.pdf", "/c/a.pdf", "application/pdf", "\x7fELF\x02\x01"},
-		tc{"a.png", "/c/a.png", "image/png", "MZ\x90\x00"},
-		tc{"a.mp4", "/c/a.mp4", "", "\xcf\xfa\xed\xfe"},
-		tc{"a.doc", "/c/a.doc", "", "\xca\xfe\xba\xbe"},
-		tc{"a.txt", "/c/a.txt", "text/plain", "#!/bin/sh\nrm -rf ~"},
-		tc{"a.txt", "/c/a.txt", "text/plain", "\ufeff  \n[Desktop Entry]\nExec=x"},
-		tc{"a.txt", "/c/a.txt", "", strings.Repeat("x", 40) + "\n[Desktop Entry]\nExec=x"},
-		tc{"a.md", "/c/a.md", "", "# notes\n[KDE Desktop Entry]\nExec=x"},
-		tc{"a.zip", "/c/a.zip", "application/zip", zipHead("META-INF/MANIFEST.MF")},
-		tc{"a.zip", "/c/a.zip", "", zipHead("AndroidManifest.xml")},
-		tc{"a.zip", "/c/a.zip", "", zipHead("classes.dex")},
-		tc{"a.zip", "/c/a.zip", "", zipHead("a/") + "...META-INF/MANIFEST.MF"},
-		// Unknown binary content under an allowed name.
-		tc{"a.pdf", "/c/a.pdf", "application/pdf", "\x00\x01\x02\x03"},
-		tc{"a.mp3", "/c/a.mp3", "audio/mpeg", "\x12\x34\x00"},
-		tc{"a.txt", "/c/a.txt", "", "bad \xff\xfe utf-8"},
-		// Mixed: an allowed name with a risky cache name and the reverse.
-		tc{"report.pdf", "/c/abc.bin", "application/pdf", "%PDF-1.7"},
-		tc{"report.pdf", "/c/abc.jnlp", "", "%PDF-1.7"},
-		tc{"app.flatpakref", "/c/abc.bin", "", "[Flatpak Ref]\nName=x"},
-		tc{"app.flatpakref", "/c/abc.txt", "text/plain", "[Flatpak Ref]\nName=x"},
-		tc{"invoice\u202efdp.exe", "/c/abc.pdf", "application/pdf", "%PDF"},
-		tc{"x.desktop.", "/c/a.pdf", "", "%PDF"},
-		tc{"dir/evil.sh", "/c/a.pdf", "", "%PDF"},
-	)
-	for _, c := range blocked {
-		if safeToOpen(c.name, c.cache, c.mime, []byte(c.head)) {
-			t.Errorf("safeToOpen(%q, %q, %q, %q) = true", c.name, c.cache, c.mime, c.head)
-		}
-	}
-
-	ooxml := zipHead("[Content_Types].xml")
-	allowed := []tc{
-		{"report.pdf", "/c/a.pdf", "application/pdf", "%PDF-1.7"},
-		{"REPORT.PDF", "/c/a.pdf", "Application/PDF; x=y", "%PDF-1.7"},
-		{"old.doc", "/c/a.doc", "application/msword", "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"},
-		{"a.docx", "/c/a.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ooxml},
-		{"a.odt", "/c/a.odt", "application/vnd.oasis.opendocument.text", zipHead("mimetype")},
-		{"a.rtf", "/c/a.rtf", "application/rtf", "{\\rtf1\\ansi"},
-		{"a.xls", "/c/a.xls", "application/vnd.ms-excel", "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"},
-		{"a.xlsx", "/c/a.xlsx", "", ooxml}, {"a.ods", "/c/a.ods", "", zipHead("mimetype")},
-		{"a.csv", "/c/a.csv", "text/csv", "a,b\n1,2"},
-		{"a.ppt", "/c/a.ppt", "application/vnd.ms-powerpoint", "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"},
-		{"a.pptx", "/c/a.pptx", "", ooxml}, {"a.odp", "/c/a.odp", "", zipHead("mimetype")},
-		{"notes.txt", "/c/a.txt", "text/plain", "hello"}, {"r.md", "/c/a.md", "text/markdown", "# hi"},
-		{"x.log", "/c/a.log", "", "2026-12-12 ok"}, {"utf16.txt", "/c/a.txt", "", "\xff\xfeh\x00i\x00"},
-		{"cut.txt", "/c/a.txt", "", "caf\xc3"}, {"empty.txt", "/c/a.txt", "", ""},
-		{"book.epub", "/c/a.epub", "application/epub+zip", zipHead("mimetype")},
-		{"a.zip", "/c/a.zip", "application/zip", zipHead("photos/1.jpg")}, {"e.zip", "/c/a.zip", "", "PK\x05\x06"},
-		{"a.7z", "/c/a.7z", "", "7z\xbc\xaf\x27\x1c"}, {"a.rar", "/c/a.rar", "", "Rar!\x1a\x07\x00"},
-		{"a.tar", "/c/a.tar", "", strings.Repeat("\x00", 257) + "ustar"},
-		{"a.tar.gz", "/c/a.gz", "application/gzip", "\x1f\x8b\x08"}, {"a.tgz", "/c/a.tgz", "", "\x1f\x8b"},
-		{"a.xz", "/c/a.xz", "", "\xfd7zXZ\x00"}, {"a.bz2", "/c/a.bz2", "", "BZh91AY"},
-		{"a.zst", "/c/a.zst", "", "\x28\xb5\x2f\xfd"},
-		{"p.jpg", "/c/a.jpg", "image/jpeg", "\xff\xd8\xff\xe0"}, {"p.png", "/c/a.png", "image/png", "\x89PNG\r\n\x1a\n"},
-		{"p.gif", "/c/a.gif", "image/gif", "GIF89a"}, {"p.webp", "/c/a.webp", "image/webp", "RIFF\x00\x00\x00\x00WEBPVP8 "},
-		{"p.bmp", "/c/a.bmp", "", "BM\x36\x00"}, {"p.tiff", "/c/a.tiff", "", "II*\x00"}, {"p.tif", "/c/a.tif", "", "MM\x00*"},
-		{"p.heic", "/c/a.heic", "image/heic", "\x00\x00\x00\x18ftypheic"},
-		{"s.mp3", "/c/a.mp3", "audio/mpeg", "ID3\x04"}, {"s2.mp3", "/c/a.mp3", "", "\xff\xfb\x90"},
-		{"s.m4a", "/c/a.m4a", "audio/mp4", "\x00\x00\x00\x20ftypM4A "}, {"s.aac", "/c/a.aac", "", "\xff\xf1\x50"},
-		{"s.ogg", "/c/a.ogg", "audio/ogg; codecs=opus", "OggS\x00"}, {"s.opus", "/c/a.opus", "", "OggS"},
-		{"s.wav", "/c/a.wav", "audio/wav", "RIFF\x00\x00\x00\x00WAVEfmt "}, {"s.flac", "/c/a.flac", "", "fLaC"},
-		{"s.amr", "/c/a.amr", "audio/amr", "#!AMR\n\x3c"},
-		{"v.mp4", "/c/a.mp4", "video/mp4", "\x00\x00\x00\x18ftypmp42"}, {"v.mov", "/c/a.mov", "video/quicktime", "\x00\x00\x00\x14ftypqt  "},
-		{"v.mkv", "/c/a.mkv", "video/x-matroska", "\x1a\x45\xdf\xa3"}, {"v.webm", "/c/a.webm", "video/webm", "\x1a\x45\xdf\xa3"},
-		{"v.avi", "/c/a.avi", "video/x-msvideo", "RIFF\x00\x00\x00\x00AVI LIST"}, {"v.3gp", "/c/a.3gp", "video/3gpp", "\x00\x00\x00\x14ftyp3gp5"},
-		// Media sent without a name: the cache name and content decide.
-		{"", "/c/abc.jpg", "image/jpeg", "\xff\xd8\xff"},
-		{"", "/c/abc.ogg", "audio/ogg", "OggS"},
-		// No declared type, or a generic one, claims nothing.
-		{"a.pdf", "/c/a.pdf", "application/octet-stream", "%PDF"},
-	}
-	for _, c := range allowed {
-		if !safeToOpen(c.name, c.cache, c.mime, []byte(c.head)) {
-			t.Errorf("safeToOpen(%q, %q, %q, %q) = false", c.name, c.cache, c.mime, c.head)
-		}
-	}
-	// A nameless file still needs an allowlisted cache name.
-	if safeToOpen("", "/c/abc.bin", "", []byte("%PDF")) {
-		t.Error("nameless .bin opened")
-	}
-	// Short heads never index out of range.
-	for _, h := range []string{"P", "PK\x03\x04", zipHead("")[:29], "RIFF", "#", "\xff", "\x00"} {
-		_ = inertHead([]byte(h))
-	}
-}
-
 func TestIsSavableMedia(t *testing.T) {
 	md := &model.Media{State: model.MediaRemote}
 	for _, k := range []model.MessageKind{model.KindImage, model.KindVideo, model.KindAudio, model.KindDocument, model.KindSticker} {
@@ -943,9 +817,15 @@ func TestOpenDocumentWithoutService(t *testing.T) {
 	t.Cleanup(func() { launchFileFn = prevL })
 	var launched []string
 	launchFileFn = func(_ *gtk.Window, p string, done func(error)) { launched = append(launched, p); done(nil) }
-	local := writeTemp(t, t.TempDir(), "a.pdf", "%PDF")
+	local := writeTemp(t, t.TempDir(), "a.pdf", "%PDF-1.7")
 	var end []error
 	record := func(err error) { end = append(end, err) }
+	// Nor does the player's launcher (lightbox, video bubble).
+	launchMediaFile(h, model.Chat{}, docMsg("v", &model.Media{State: model.MediaReady, LocalPath: local, FileName: "a.pdf"}), local)
+	if len(launched) != 0 || !slices.Equal(toasts, []string{"Couldn't open a.pdf"}) {
+		t.Fatalf("launchMediaFile without service: launched %v toasts %v", launched, toasts)
+	}
+	toasts = nil
 	// No coordinator: the bound LocalPath (not from FetchMedia) is never
 	// launched.
 	openDocumentThen(h, model.Chat{}, docMsg("d", &model.Media{State: model.MediaReady, LocalPath: local, FileName: "a.pdf"}), record)

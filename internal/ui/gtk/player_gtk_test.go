@@ -206,11 +206,13 @@ func TestVideoPartOpensViewer(t *testing.T) {
 	testUI(t)
 	registerPlayerForTest(t)
 	launched := stubLaunch(t)
-	c := mediaContext(&stubBackend{})
+	sample := sampleWebM(t)
+	// A media service: the system player only gets a file from FetchMedia.
+	svc := &saveSvc{fetch: model.Media{State: model.MediaReady, LocalPath: sample, Mime: "video/webm"}}
+	c := mediaContext(saveBackend{&stubBackend{}, svc})
 	h := c.host()
 	v := newVideoPart(h).(*videoPart)
 	showInWindow(t, v.Root())
-	sample := sampleWebM(t)
 	m := videoMsg("v", sample, false, model.MediaReady)
 	if !v.Bind(BubbleBinding{Host: h, Msg: m}) {
 		t.Fatal("bind refused")
@@ -690,7 +692,14 @@ func TestPlayerFallbackWithoutBackend(t *testing.T) {
 	resetActive(t)
 	launched := stubLaunch(t)
 	made := stubStreams(t, errors.New("no media backend"))
-	c := mediaContext(&stubBackend{})
+	// "Open externally" needs a media service (no playback backend here).
+	svc := &saveSvc{}
+	serve := func(path, mime string) {
+		svc.mu.Lock()
+		svc.fetch = model.Media{State: model.MediaReady, LocalPath: path, Mime: mime}
+		svc.mu.Unlock()
+	}
+	c := mediaContext(saveBackend{&stubBackend{}, svc})
 	h := c.host()
 	box := gtk.NewBox(gtk.OrientationVertical, 0)
 	a := newAudioPart(h).(*audioPart)
@@ -702,9 +711,11 @@ func TestPlayerFallbackWithoutBackend(t *testing.T) {
 	dir := t.TempDir()
 	wav := writeWAV(t, dir, "a.wav", 100*time.Millisecond)
 	gifPath := sampleWebM(t)
+	serve(wav, "audio/wav")
 
 	a.Bind(BubbleBinding{Host: h, Msg: audioMsg("a", wav, true, 7*time.Second, model.MediaReady)})
 	a.toggle()
+	pumpWithin(t, "stream failed", 2*time.Second, func() bool { return a.failed != "" }) // after FetchMedia
 	if a.failed != wav || !a.open.Visible() || a.play.Visible() || a.seek.Visible() || a.stream != nil || !(*made)[0].released {
 		t.Fatalf("audio fallback: failed %q open %v play %v", a.failed, a.open.Visible(), a.play.Visible())
 	}
@@ -718,7 +729,9 @@ func TestPlayerFallbackWithoutBackend(t *testing.T) {
 		t.Fatal("retried a failed stream")
 	}
 
+	serve(gifPath, "video/webm")
 	v.Bind(BubbleBinding{Host: h, Msg: videoMsg("g", gifPath, true, model.MediaReady)})
+	pumpWithin(t, "GIF failed", 2*time.Second, func() bool { return v.failed != "" }) // after FetchMedia
 	if v.failed != gifPath || !v.open.Visible() || v.pb.stream != nil || gifBudget.InUse() != before {
 		t.Fatalf("GIF fallback: failed %q open %v budget %d", v.failed, v.open.Visible(), gifBudget.InUse())
 	}

@@ -42,14 +42,14 @@ func TestGalleryRiskyDocSaved(t *testing.T) {
 		t.Fatal(err)
 	}
 	var launched []string
-	prevLaunch, prevGallery, prevXDG := launchFileFn, galleryLaunchFile, xdgDownloadDir
+	// Every launch ends in launchFileFn (the only desktop launcher).
+	prevLaunch, prevXDG := launchFileFn, xdgDownloadDir
 	launchFileFn = func(_ *gtk.Window, path string, done func(error)) {
 		launched = append(launched, path)
 		done(nil)
 	}
-	galleryLaunchFile = func(_ *gtk.Window, path string) { launched = append(launched, path) }
 	xdgDownloadDir = func() string { return downloads }
-	t.Cleanup(func() { launchFileFn, galleryLaunchFile, xdgDownloadDir = prevLaunch, prevGallery, prevXDG })
+	t.Cleanup(func() { launchFileFn, xdgDownloadDir = prevLaunch, prevXDG })
 
 	b := riskyDocBackend{Backend: newM5(t), id: "m5-doc-2", path: bin}
 	var name string

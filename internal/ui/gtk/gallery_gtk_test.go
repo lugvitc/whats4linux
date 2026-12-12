@@ -781,17 +781,14 @@ func TestGalleryMessageUpdate(t *testing.T) {
 func TestGalleryActivate(t *testing.T) {
 	setupGallery(t)
 	var opened, launched []string
-	prevURI, prevFile, prevLaunch := galleryOpenURI, galleryLaunchFile, launchFileFn
+	prevURI, prevLaunch := galleryOpenURI, launchFileFn
 	galleryOpenURI = func(link string) { opened = append(opened, link) }
-	galleryLaunchFile = func(_ *gtk.Window, path string) {
-		failf("gallery document launched without the risk check: %s", path)
-	}
 	// Documents go through checkAndLaunch, which ends in launchFileFn.
 	launchFileFn = func(_ *gtk.Window, path string, done func(error)) {
 		launched = append(launched, path)
 		done(nil)
 	}
-	t.Cleanup(func() { galleryOpenURI, galleryLaunchFile, launchFileFn = prevURI, prevFile, prevLaunch })
+	t.Cleanup(func() { galleryOpenURI, launchFileFn = prevURI, prevLaunch })
 	runUISteps(t, newM5(t), Options{}, steps(
 		stepLoaded,
 		stepInfo(fake.M5GroupID),
