@@ -225,6 +225,9 @@ func newSendRig(t *testing.T) *sendRig {
 	}
 	r.v = NewChatView(r.c)
 	r.v.Open(chatA)
+	// The first page arrives through Post from a goroutine: take it now,
+	// so the queue holds only what a test's own actions post.
+	r.pumpUntil(t, "first page", func() bool { return r.v.ctl.loaded })
 	return r
 }
 

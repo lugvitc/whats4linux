@@ -78,6 +78,28 @@ func showInWindow(t *testing.T, w gtk.Widgetter) *gtk.Window {
 	return win
 }
 
+// showInWidth presents w in a chat row (the bubble's own width cap) of
+// at most width px, whatever width the compositor gives the window (a
+// tiling one stretches it to its tile). The row sits in a scrolled window
+// whose natural width is capped at width; with an external horizontal
+// policy its minimum is not the content's, so it keeps that width (with
+// PolicyNever a wide window still widened it to the content's natural
+// width).
+func showInWidth(t *testing.T, w gtk.Widgetter, width int) *gtk.Window {
+	t.Helper()
+	row := newRowContainer(0)
+	row.Append(w)
+	sw := gtk.NewScrolledWindow()
+	sw.SetPolicy(gtk.PolicyExternal, gtk.PolicyNever)
+	sw.SetPropagateNaturalWidth(true)
+	sw.SetPropagateNaturalHeight(true)
+	sw.SetMaxContentWidth(width)
+	sw.SetHAlign(gtk.AlignStart)
+	sw.SetVAlign(gtk.AlignStart)
+	sw.SetChild(row)
+	return showInWindow(t, sw)
+}
+
 // writePNG writes a w×h PNG of colour c and returns its path.
 func writeColorPNG(t *testing.T, dir, name string, w, h int, c color.NRGBA) string {
 	t.Helper()

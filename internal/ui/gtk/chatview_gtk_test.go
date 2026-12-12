@@ -124,7 +124,8 @@ func TestChatViewGTK(t *testing.T) {
 	if v.subtitle.Visible() || v.input.placeholder.Label() != "Message" {
 		t.Fatalf("subtitle visible %v, placeholder %q", v.subtitle.Visible(), v.input.placeholder.Label())
 	}
-	// 900px window is below the lg breakpoint: bubbles may use 85%.
+	// Bubbles use at most 85% of the list (65% on a window past the lg
+	// breakpoint, which a tiling compositor may give it).
 	listW := v.list.Width()
 	for _, w := range v.bound {
 		if bw := w.bubble.Width(); w.row.Visible() && float64(bw) > 0.85*float64(listW)+1 {
