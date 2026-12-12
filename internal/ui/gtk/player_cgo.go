@@ -1,8 +1,9 @@
 package gtkui
 
-// gotk4 v0.3.1's MediaStream.Error takes ownership of the GError that
-// gtk_media_stream_get_error returns (transfer none) and frees it, so a
-// second call reads freed memory. This helper copies the message instead.
+// gotk4's MediaStream.Error (v0.3.1, still in v0.4.1: gerror.Take) takes
+// ownership of the GError that gtk_media_stream_get_error returns
+// (transfer none) and frees it, so a second call reads freed memory. This
+// helper copies the message instead.
 
 // #cgo pkg-config: gtk4
 // #include <stdint.h>

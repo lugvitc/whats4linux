@@ -1,8 +1,8 @@
 package gtkui
 
 // The confirmation card is a GtkBox with the "alert-dialog" accessible
-// role. The role is construct-only and gotk4 v0.3.1 has no
-// g_object_new with properties, so the box is created here.
+// role. The role is construct-only and gotk4 has no g_object_new with
+// properties for a built-in type, so the box is created here.
 
 // #cgo pkg-config: gtk4
 // #include <gtk/gtk.h>

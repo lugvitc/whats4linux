@@ -1,7 +1,8 @@
 package gtkui
 
 // The lightbox root is a GtkOverlay with the "dialog" accessible role
-// (construct-only; gotk4 v0.3.1 has no g_object_new with properties).
+// (construct-only; gotk4 has no g_object_new with properties for a
+// built-in type).
 
 // #cgo pkg-config: gtk4
 // #include <gtk/gtk.h>

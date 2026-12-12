@@ -1,7 +1,7 @@
 package gtkui
 
-// Accessible values gotk4 v0.3.1 cannot set (gtk_accessible_update_property
-// is variadic and has no binding).
+// Accessible values set in C: gtk_accessible_update_property is variadic,
+// which cgo cannot call, and gotk4 (v0.3.1, v0.4.1) has no binding for it.
 
 // #include <stdint.h>
 // #include <stdlib.h>

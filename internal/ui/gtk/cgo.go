@@ -1,7 +1,7 @@
 package gtkui
 
-// cgo.go holds the small C helpers used where gotk4 v0.3.1 bindings are
-// missing or unsafe: render-node capture (screenshots), CSS parsing-error
+// cgo.go holds the small C helpers used where gotk4 bindings (v0.3.1, and
+// still v0.4.1) are missing or unsafe: render-node capture (screenshots), CSS parsing-error
 // reporting and setting enum-typed properties by name.
 
 // #cgo pkg-config: gtk4
@@ -52,9 +52,10 @@ package gtkui
 // 	*warnings = g_string_free(r.warnings, FALSE);
 // }
 //
-// /* g_object_set for an enum property: a gint GValue (all gotk4 v0.3.1 can
-//  * build for an enum it has no binding for) is not transformable to an
-//  * enum GValue, so the generic SetObjectProperty path fails. */
+// /* g_object_set for an enum property: a gint GValue (all gotk4 can build
+//  * for an enum it has no binding for, or one missing from the running
+//  * GTK) is not transformable to an enum GValue, so the generic
+//  * SetObjectProperty path fails. */
 // static void w4l_set_enum_property(uintptr_t obj_ptr, const char *name, int value) {
 // 	g_object_set(G_OBJECT((gpointer)obj_ptr), name, value, NULL);
 // }

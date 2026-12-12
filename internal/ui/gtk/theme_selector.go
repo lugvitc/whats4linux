@@ -399,8 +399,8 @@ func (s *themeSelector) syncButton(r *themeSelRow) {
 	if !ok {
 		rr, g, b, a = 0, 0, 0, 0xff
 	}
-	// Compared as hex: gotk4 v0.3.1's RGBA.Equal passes its arguments
-	// wrongly and crashes.
+	// Compared as hex: gotk4's RGBA.Equal (v0.3.1 and v0.4.1) passes its
+	// arguments wrongly (reads the floats as a pointer) and crashes.
 	if cur := r.btn.RGBA(); cur != nil && themeSelFloatHex(cur.Red(), cur.Green(), cur.Blue(), cur.Alpha()) == themeSelFormatHex(rr, g, b, a) {
 		return
 	}

@@ -1,6 +1,6 @@
 package gtkui
 
-// gotk4 v0.3.1 has no constructor for GtkAlertDialog (GTK 4.10+):
+// gotk4 (v0.3.1, v0.4.1) has no constructor for GtkAlertDialog (GTK 4.10+):
 // gtk_alert_dialog_new is variadic (printf-style), which cgo cannot call.
 
 // #cgo pkg-config: gtk4
