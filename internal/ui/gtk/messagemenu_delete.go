@@ -63,6 +63,19 @@ func deleteErrorText(err error) string {
 	case errors.Is(err, model.ErrNotAllowed):
 		return i18n.T("You can't delete this message for everyone")
 	}
+	return deleteForMeErrorText(err)
+}
+
+// deleteForMeErrorText is the toast for a failed delete ("" for nil): the
+// settings' offline toast when the account is not connected, else a
+// generic one.
+func deleteForMeErrorText(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case settingsOffline(err):
+		return i18n.T(settingsErrOffline)
+	}
 	return i18n.T("Couldn't delete message")
 }
 
@@ -242,7 +255,7 @@ func (d *deleteDialog) run(everyone bool) {
 			if everyone {
 				h.Toast(deleteErrorText(err))
 			} else {
-				h.Toast(i18n.T("Couldn't delete message"))
+				h.Toast(deleteForMeErrorText(err))
 			}
 		})
 	}()

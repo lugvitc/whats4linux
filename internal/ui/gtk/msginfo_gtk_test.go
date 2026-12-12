@@ -6,7 +6,12 @@ package gtkui
 
 import (
 	"context"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
@@ -213,6 +218,166 @@ func TestMessageInfoEmpty(t *testing.T) {
 			}
 			// A cancelled load after close is ignored.
 			p.loadResult(p.gen, model.MessageInfo{}, context.Canceled)
+			return true
+		}},
+	)...)
+}
+
+// infoBackend is the m3 fake with an avatar for every member and counted
+// MessageInfoOf calls.
+type infoBackend struct {
+	*fake.Backend
+	avatar string // PNG path returned for every JID
+	mu     sync.Mutex
+	infos  int
+	asked  map[string]int
+}
+
+func (b *infoBackend) AvatarPath(_ context.Context, jid string) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.asked[jid]++
+	return b.avatar, nil
+}
+
+func (b *infoBackend) MessageInfoOf(ctx context.Context, chatID, id string) (model.MessageInfo, error) {
+	b.mu.Lock()
+	b.infos++
+	b.mu.Unlock()
+	return b.Backend.MessageInfoOf(ctx, chatID, id)
+}
+
+func (b *infoBackend) counts(jid string) (infos, asked int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.infos, b.asked[jid]
+}
+
+// writeTestPNG writes a small opaque PNG.
+func writeTestPNG(t *testing.T) string {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for i := range img.Pix {
+		img.Pix[i] = 0x80
+	}
+	path := filepath.Join(t.TempDir(), "a.png")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// rowOf is the recipient row of jid in section title (nil = none).
+func rowOf(p *msgInfoPanel, title, jid string) *recipientRow {
+	if b := p.blocks[title]; b != nil {
+		return b.rows[jid]
+	}
+	return nil
+}
+
+func TestMessageInfoAvatarsAndReuse(t *testing.T) {
+	setupMenu(t)
+	b := &infoBackend{Backend: newM3(t), avatar: writeTestPNG(t), asked: map[string]int{}}
+	const kavya = "919800030100@s.whatsapp.net"
+	const hiroshi = "919800030105@s.whatsapp.net"
+	var made int
+	var kavyaRow *recipientRow
+	var loadsBefore int
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen(fake.M3GroupID),
+		openInfoStep(fake.M3MsgReceipts),
+		// Recipient avatars load (registered with the panel's jobs).
+		uiStep{"avatar loaded", func(u *ui) bool {
+			p := infoPanelOf(u)
+			r := rowOf(p, "Read by", kavya)
+			if r == nil {
+				failf("no row for Kavya")
+				return true
+			}
+			_, asked := b.counts(kavya)
+			return asked > 0 && r.avatar.image != nil && r.avatar.image.Visible()
+		}},
+		// Re-rendering the same report keeps every row and avatar.
+		uiStep{"re-render", func(u *ui) bool {
+			p := infoPanelOf(u)
+			made, kavyaRow = p.avatarsMade, rowOf(p, "Read by", kavya)
+			p.render()
+			p.render()
+			if p.avatarsMade != made || rowOf(p, "Read by", kavya) != kavyaRow {
+				failf("re-render recreated rows: %d -> %d", made, p.avatarsMade)
+			}
+			return true
+		}},
+		// A receipt moves Hiroshi from "Sent to" into "Read by" (and
+		// "Delivered to"): only his new rows are created, the old one goes.
+		uiStep{"receipt", func(u *ui) bool {
+			go b.SimulateReceipt(fake.M3GroupID, fake.M3MsgReceipts, hiroshi, model.StatusRead)
+			return true
+		}},
+		uiStep{"moved", func(u *ui) bool {
+			p := infoPanelOf(u)
+			if rowOf(p, "Read by", hiroshi) == nil {
+				return false
+			}
+			if rowOf(p, "Sent to", hiroshi) != nil {
+				failf("stale Sent row")
+			}
+			if rowOf(p, "Read by", kavya) != kavyaRow {
+				failf("Kavya's row recreated")
+			}
+			if p.avatarsMade > made+2 {
+				failf("avatars made %d -> %d", made, p.avatarsMade)
+			}
+			return true
+		}},
+		// A refresh asked while a load is in flight waits for it, then
+		// runs exactly once more.
+		uiStep{"refresh while loading", func(u *ui) bool {
+			p := infoPanelOf(u)
+			if p.loading || p.refresh != 0 {
+				return false
+			}
+			loadsBefore, _ = b.counts("")
+			p.load(true)
+			p.scheduleRefresh()
+			p.scheduleRefresh()
+			if p.refresh != 0 || !p.again {
+				failf("refresh did not wait for the load")
+			}
+			return true
+		}},
+		uiStep{"reloaded once", func(u *ui) bool {
+			p := infoPanelOf(u)
+			infos, _ := b.counts("")
+			return infos == loadsBefore+2 && !p.loading && !p.again && p.refresh == 0
+		}},
+		// A refresh timer that fires during a load defers to it too.
+		uiStep{"timer during load", func(u *ui) bool {
+			p := infoPanelOf(u)
+			loadsBefore, _ = b.counts("")
+			p.scheduleRefresh()
+			p.load(true)
+			return true
+		}},
+		uiStep{"timer deferred", func(u *ui) bool {
+			p := infoPanelOf(u)
+			infos, _ := b.counts("")
+			return infos == loadsBefore+2 && !p.loading && !p.again && p.refresh == 0
+		}},
+		// Closing releases every avatar job.
+		uiStep{"close", func(u *ui) bool {
+			p := infoPanelOf(u)
+			jobs := jobsOf(p.avatars)
+			u.c.Host().CloseSidePanel(msgInfoPanelID)
+			if jobs.wanted(kavya) || jobs.wanted(hiroshi) || len(p.blocks) != 0 {
+				failf("jobs kept after close")
+			}
 			return true
 		}},
 	)...)

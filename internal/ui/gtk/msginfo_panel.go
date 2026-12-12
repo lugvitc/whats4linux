@@ -98,7 +98,11 @@ type msgInfoPanel struct {
 	loaded  bool
 	closed  bool
 	refresh coreglib.SourceHandle // pending debounced refresh (0 = none)
+	again   bool                  // a refresh waits for the load in flight
 	info    *model.MessageInfo
+
+	blocks      map[string]*receiptBlock // shown sections by title
+	avatarsMade int                      // recipient avatars created (tests)
 
 	root     *gtk.Box
 	ticks    *gtk.DrawingArea
@@ -263,12 +267,14 @@ func (p *msgInfoPanel) load(silent bool) {
 	}()
 }
 
-// loadResult applies a finished load (main thread).
+// loadResult applies a finished load (main thread). A refresh asked for
+// while it was in flight runs once now.
 func (p *msgInfoPanel) loadResult(gen int, info model.MessageInfo, err error) {
 	if p.closed || gen != p.gen {
 		return
 	}
 	p.loading = false
+	defer p.refreshAgain()
 	if err != nil {
 		if errors.Is(err, context.Canceled) && p.ctx.Err() != nil {
 			return
@@ -291,6 +297,14 @@ func (p *msgInfoPanel) loadResult(gen int, info model.MessageInfo, err error) {
 	p.show("info")
 }
 
+// refreshAgain starts the refresh that waited for the last load.
+func (p *msgInfoPanel) refreshAgain() {
+	if p.again && !p.closed {
+		p.again = false
+		p.scheduleRefresh()
+	}
+}
+
 // show switches the status stack; the spinner runs only while shown.
 func (p *msgInfoPanel) show(name string) {
 	p.stack.SetVisibleChildName(name)
@@ -301,19 +315,31 @@ func (p *msgInfoPanel) show(name string) {
 	}
 }
 
-// scheduleRefresh reloads silently after msgInfoRefreshMS (coalesced).
+// scheduleRefresh reloads silently after msgInfoRefreshMS. Requests
+// coalesce; while a load is in flight the refresh waits for it (one more
+// load afterwards), so a burst of receipts never starves the panel by
+// replacing loads before they finish.
 func (p *msgInfoPanel) scheduleRefresh() {
 	if p.closed || p.refresh != 0 {
 		return
 	}
+	if p.loading {
+		p.again = true
+		return
+	}
 	p.refresh = coreglib.TimeoutAdd(msgInfoRefreshMS, func() bool {
 		p.refresh = 0
+		if p.loading {
+			p.again = true
+			return false
+		}
 		p.load(true)
 		return false
 	})
 }
 
-// close runs once when the side panel closes.
+// close runs once when the side panel closes: work is cancelled and the
+// avatar jobs released.
 func (p *msgInfoPanel) close() {
 	if p.closed {
 		return
@@ -325,26 +351,86 @@ func (p *msgInfoPanel) close() {
 		coreglib.SourceRemove(p.refresh)
 		p.refresh = 0
 	}
+	p.again = false
+	for _, b := range p.blocks {
+		p.removeBlock(b)
+	}
 	if st := menuStateOf(p.h); st.info == p {
 		st.info = nil
 	}
 }
 
-// render rebuilds the sections from p.info.
+// receiptBlock is one section of the panel: a header, then recipient rows
+// (groups) or the peer's time (direct chats). Blocks and rows are kept
+// across renders and updated in place.
+type receiptBlock struct {
+	title  string
+	direct bool
+	root   *gtk.Box
+	header *gtk.Box
+	time   *gtk.Label               // direct: the peer's time
+	rows   map[string]*recipientRow // group: by JID
+}
+
+// recipientRow is one recipient line (40 px avatar, name, time).
+type recipientRow struct {
+	jid    string
+	root   *gtk.Box
+	avatar *Avatar
+	name   *gtk.Label
+	time   *gtk.Label
+}
+
+// render updates the sections from p.info, reusing the blocks and rows
+// that stay (no avatar is recreated for a recipient still listed).
 func (p *msgInfoPanel) render() {
-	for c := p.sections.FirstChild(); c != nil; c = p.sections.FirstChild() {
-		p.sections.Remove(c)
-	}
 	secs := view.ReceiptSections(*p.info)
 	p.empty.SetVisible(len(secs) == 0)
-	group := strings.HasSuffix(p.info.ChatID, "@g.us")
+	direct := !strings.HasSuffix(p.info.ChatID, "@g.us")
 	now := hostNow(p.h).Local()
+	keep := make(map[string]bool, len(secs))
+	var prev gtk.Widgetter
 	for _, sec := range secs {
-		if group {
-			p.sections.Append(p.groupSection(sec, now))
-		} else {
-			p.sections.Append(p.directSection(sec, now))
+		b := p.blocks[sec.Title]
+		if b != nil && b.direct != direct {
+			p.removeBlock(b)
+			b = nil
 		}
+		if b == nil {
+			b = newReceiptBlock(sec, direct)
+			if p.blocks == nil {
+				p.blocks = map[string]*receiptBlock{}
+			}
+			p.blocks[sec.Title] = b
+			p.sections.Append(b.root)
+		}
+		keep[sec.Title] = true
+		p.sections.ReorderChildAfter(b.root, prev)
+		prev = b.root
+		if direct {
+			b.updateDirect(sec, now)
+		} else {
+			p.updateRows(b, sec, now)
+		}
+	}
+	for title, b := range p.blocks {
+		if !keep[title] {
+			p.removeBlock(b)
+		}
+	}
+}
+
+// removeBlock drops b and releases its rows' avatar jobs.
+func (p *msgInfoPanel) removeBlock(b *receiptBlock) {
+	for jid, r := range b.rows {
+		jobsOf(p.avatars).remove(jid)
+		delete(b.rows, r.jid)
+	}
+	if p.blocks[b.title] == b {
+		delete(p.blocks, b.title)
+	}
+	if gtk.BaseWidget(b.root).Parent() != nil {
+		p.sections.Remove(b.root)
 	}
 }
 
@@ -381,51 +467,99 @@ func sectionHeader(sec view.ReceiptSection) *gtk.Box {
 	return head
 }
 
-// groupSection is a titled list of recipients with avatars and times.
-func (p *msgInfoPanel) groupSection(sec view.ReceiptSection, now time.Time) gtk.Widgetter {
-	box := gtk.NewBox(gtk.OrientationVertical, 0)
-	box.AddCSSClass("msginfo-section")
-	box.Append(sectionHeader(sec))
+// newReceiptBlock builds an empty block for sec.
+func newReceiptBlock(sec view.ReceiptSection, direct bool) *receiptBlock {
+	b := &receiptBlock{title: sec.Title, direct: direct, rows: map[string]*recipientRow{}}
+	b.root = gtk.NewBox(gtk.OrientationVertical, 0)
+	b.root.AddCSSClass("msginfo-section")
+	b.header = sectionHeader(sec)
+	b.root.Append(b.header)
+	if direct {
+		b.root.SetSpacing(4)
+		b.root.AddCSSClass("direct")
+		b.time = infoLabelOf("", "msginfo-time")
+		b.time.AddCSSClass("direct")
+		b.root.Append(b.time)
+	}
+	return b
+}
+
+// updateDirect shows the peer's time of a direct-chat section.
+func (b *receiptBlock) updateDirect(sec view.ReceiptSection, now time.Time) {
+	var t time.Time
+	if len(sec.Rows) > 0 {
+		t = view.RecipientTime(sec.Title, sec.Rows[0])
+	}
+	b.time.SetVisible(!t.IsZero())
+	if !t.IsZero() {
+		b.time.SetText(view.ReceiptTime(t.Local(), now))
+	}
+}
+
+// updateRows brings b's recipient rows in line with sec: rows of
+// recipients still listed are updated in place and reordered, new ones
+// are created (their avatar loads), the rest are removed.
+func (p *msgInfoPanel) updateRows(b *receiptBlock, sec view.ReceiptSection, now time.Time) {
+	seen := make(map[string]bool, len(sec.Rows))
+	var prev gtk.Widgetter = b.header
 	for _, r := range sec.Rows {
 		name := r.Name
 		if name == "" {
 			name, _ = view.QuoteSender(model.Quote{SenderID: r.JID}, p.h.Name)
 		}
-		row := gtk.NewBox(gtk.OrientationHorizontal, 12)
-		row.AddCSSClass("msginfo-recipient")
-		row.Append(NewAvatar(p.avatars, r.JID, name, msgInfoAvatar).Root)
-		text := gtk.NewBox(gtk.OrientationVertical, 2)
-		text.SetHExpand(true)
-		text.SetVAlign(gtk.AlignCenter)
-		title := infoLabelOf(name, "msginfo-name")
-		title.SetEllipsize(pango.EllipsizeEnd)
-		text.Append(title)
-		if t := view.RecipientTime(sec.Title, r); !t.IsZero() {
-			text.Append(infoLabelOf(view.ReceiptTime(t.Local(), now), "msginfo-time"))
+		row := b.rows[r.JID]
+		if row == nil {
+			row = p.newRecipientRow(r.JID, name)
+			b.rows[r.JID] = row
+			b.root.Append(row.root)
 		}
-		row.Append(text)
-		box.Append(row)
+		seen[r.JID] = true
+		row.update(name, view.RecipientTime(sec.Title, r), now)
+		b.root.ReorderChildAfter(row.root, prev)
+		prev = row.root
 	}
-	return box
+	for jid, row := range b.rows {
+		if !seen[jid] {
+			b.root.Remove(row.root)
+			jobsOf(p.avatars).remove(jid)
+			delete(b.rows, jid)
+		}
+	}
 }
 
-// directSection is one "Read" / "Delivered" row of a direct chat: the
-// section header with the peer's time under it.
-func (p *msgInfoPanel) directSection(sec view.ReceiptSection, now time.Time) gtk.Widgetter {
-	box := gtk.NewBox(gtk.OrientationVertical, 4)
-	box.AddCSSClass("msginfo-section")
-	box.AddCSSClass("direct")
-	box.Append(sectionHeader(sec))
-	var t time.Time
-	if len(sec.Rows) > 0 {
-		t = view.RecipientTime(sec.Title, sec.Rows[0])
+// newRecipientRow builds the row of jid; its avatar is registered with
+// the panel's avatar jobs before it loads.
+func (p *msgInfoPanel) newRecipientRow(jid, name string) *recipientRow {
+	jobsOf(p.avatars).add(jid)
+	p.avatarsMade++
+	r := &recipientRow{jid: jid}
+	r.avatar = NewAvatar(p.avatars, jid, name, msgInfoAvatar)
+	r.name = infoLabelOf(name, "msginfo-name")
+	r.name.SetEllipsize(pango.EllipsizeEnd)
+	r.time = infoLabelOf("", "msginfo-time")
+	text := gtk.NewBox(gtk.OrientationVertical, 2)
+	text.SetHExpand(true)
+	text.SetVAlign(gtk.AlignCenter)
+	text.Append(r.name)
+	text.Append(r.time)
+	r.root = gtk.NewBox(gtk.OrientationHorizontal, 12)
+	r.root.AddCSSClass("msginfo-recipient")
+	r.root.Append(r.avatar.Root)
+	r.root.Append(text)
+	return r
+}
+
+// update shows name and the time t (hidden when unknown); the avatar
+// reloads only when the name changes (its initials).
+func (r *recipientRow) update(name string, t, now time.Time) {
+	if r.name.Text() != name {
+		r.name.SetText(name)
+		r.avatar.Update(r.jid, name)
 	}
+	r.time.SetVisible(!t.IsZero())
 	if !t.IsZero() {
-		lbl := infoLabelOf(view.ReceiptTime(t.Local(), now), "msginfo-time")
-		lbl.AddCSSClass("direct")
-		box.Append(lbl)
+		r.time.SetText(view.ReceiptTime(t.Local(), now))
 	}
-	return box
 }
 
 // infoLabelOf is a left-aligned label with class.
