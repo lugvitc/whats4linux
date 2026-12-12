@@ -1,0 +1,304 @@
+package gtkui
+
+// The preference controller of the settings page (React
+// useAppSettingsStore.ts updateSetting): a change applies at once
+// (Host.ApplyPrefs), then is saved off the main thread. Saves are
+// serialised; while one runs, newer changes wait as a single queued save
+// (latest wins). A failed save restores the last saved settings and
+// explains with a toast, unless a newer change is queued (that save
+// carries the failed change again).
+
+import (
+	"context"
+	"errors"
+	"log"
+	"reflect"
+	"strings"
+	"time"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// Timeouts of the settings I/O: a save can change privacy settings on
+// the server.
+const (
+	settingsSaveTimeout      = 30 * time.Second
+	settingsPrefsLoadTimeout = 5 * time.Second
+)
+
+// settingsPrefsKey is the Host.Ext key of the controller.
+const settingsPrefsKey = "m6.settings-prefs"
+
+// Toasts of the controller.
+const (
+	settingsToastNoService = "Settings can't be saved"
+	settingsToastLanguage  = "Restart Whats4Linux to change the language"
+	settingsToastRenderer  = "Restart Whats4Linux to use the new renderer"
+)
+
+// settingsSave is one queued save.
+type settingsSave struct {
+	s         model.Settings
+	busy      func(bool)
+	errText   func(error) string
+	announced bool // busy(true) was called
+}
+
+// settingsPrefs is the per-Host preference controller. Main thread only
+// (the save runs on a goroutine and reports back through post).
+type settingsPrefs struct {
+	h     *Host
+	svc   model.SettingsService // nil: changes last for the session only
+	saved model.Settings        // last saved (or loaded) settings
+
+	inFlight *settingsSave // the save running, nil when idle
+	pending  *settingsSave // the newest change waiting for it
+	warned   bool          // the "can't be saved" toast was shown
+
+	// Seams for tests.
+	post  func(func())           // back onto the main thread
+	spawn func(func())           // runs a save off the main thread
+	toast func(string)           // shows a toast
+	ctx   func() context.Context // parent of the save contexts
+	apply func(model.Settings)   // Host.ApplyPrefs
+	cur   func() model.Settings  // Host.Prefs
+	save  func(context.Context, model.Settings) error
+}
+
+// settingsPrefsOf returns h's controller, creating it on first use from
+// the Host (its backend's SettingsService, if any, and the applied
+// settings as the saved state).
+func settingsPrefsOf(h *Host) *settingsPrefs {
+	return hostExt(h, settingsPrefsKey, func() *settingsPrefs { return newSettingsPrefs(h) })
+}
+
+func newSettingsPrefs(h *Host) *settingsPrefs {
+	p := &settingsPrefs{
+		h:     h,
+		saved: h.Prefs(),
+		spawn: func(f func()) { go f() },
+		toast: h.Toast,
+		apply: h.ApplyPrefs,
+		cur:   h.Prefs,
+		post:  func(f func()) { f() },
+		ctx:   context.Background,
+	}
+	if c := h.Context(); c != nil {
+		if c.Post != nil {
+			p.post = c.Post
+		}
+		if c.Ctx != nil {
+			p.ctx = func() context.Context { return c.Ctx }
+		}
+	}
+	if svc, ok := h.Backend().(model.SettingsService); ok {
+		p.svc = svc
+		p.save = svc.SaveSettings
+	}
+	return p
+}
+
+// Current is the settings in effect (the last applied).
+func (p *settingsPrefs) Current() model.Settings { return p.cur() }
+
+// Saved is the last saved settings.
+func (p *settingsPrefs) Saved() model.Settings { return p.saved }
+
+// Busy reports whether a save runs or waits.
+func (p *settingsPrefs) Busy() bool { return p.inFlight != nil || p.pending != nil }
+
+// Update applies f(Current()) immediately, then saves it off the main
+// thread (see the file comment). busy (optional) is called with true
+// before the save and false when it ends or is superseded. A failure
+// toasts settingsSaveError(err).
+func (p *settingsPrefs) Update(f func(model.Settings) model.Settings, busy func(bool)) {
+	p.UpdateWith(f, busy, nil)
+}
+
+// UpdateWith is Update with errText (nil = settingsSaveError) choosing
+// the failure toast.
+func (p *settingsPrefs) UpdateWith(f func(model.Settings) model.Settings, busy func(bool), errText func(error) string) {
+	if f == nil {
+		return
+	}
+	prev := p.Current()
+	next := f(prev)
+	if settingsEqual(prev, next) {
+		return
+	}
+	if busy == nil {
+		busy = func(bool) {}
+	}
+	if errText == nil {
+		errText = settingsSaveError
+	}
+	p.apply(next)
+	p.restartNotice(prev, next)
+	if p.save == nil {
+		if !p.warned {
+			p.warned = true
+			p.toast(i18n.T(settingsToastNoService))
+		}
+		return
+	}
+	job := &settingsSave{s: next, busy: busy, errText: errText}
+	if p.inFlight != nil {
+		if old := p.pending; old != nil {
+			old.busy(false) // superseded: never saved on its own
+		}
+		p.pending = job
+		job.announced = true
+		job.busy(true)
+		return
+	}
+	p.start(job)
+}
+
+// restartNotice toasts when a setting that applies at the next start
+// changed.
+func (p *settingsPrefs) restartNotice(prev, next model.Settings) {
+	switch {
+	case prev.Language != next.Language:
+		p.toast(i18n.T(settingsToastLanguage))
+	case prev.Renderer != next.Renderer:
+		p.toast(i18n.T(settingsToastRenderer))
+	}
+}
+
+// start runs job's save off the main thread.
+func (p *settingsPrefs) start(job *settingsSave) {
+	p.inFlight = job
+	if !job.announced {
+		job.announced = true
+		job.busy(true)
+	}
+	parent := p.ctx()
+	save := p.save
+	p.spawn(func() {
+		ctx, cancel := context.WithTimeout(parent, settingsSaveTimeout)
+		err := save(ctx, job.s)
+		cancel()
+		p.post(func() { p.finished(job, err) })
+	})
+}
+
+// finished ends job's save: success makes it the saved state; a failure
+// restores the saved state unless a newer change waits. The queued save
+// starts next.
+func (p *settingsPrefs) finished(job *settingsSave, err error) {
+	if p.inFlight != job {
+		return // stale (after a reset)
+	}
+	p.inFlight = nil
+	job.busy(false)
+	if err == nil {
+		p.saved = job.s
+	} else {
+		log.Printf("settings: save: %v", err)
+		if p.pending == nil {
+			if !settingsEqual(p.Current(), p.saved) {
+				p.apply(p.saved)
+			}
+			p.toast(job.errText(err))
+		}
+	}
+	if next := p.pending; next != nil {
+		p.pending = nil
+		p.start(next)
+	}
+}
+
+// external takes settings saved elsewhere (EventSettingsChanged: the tray,
+// another screen, the server's privacy settings): they become the saved
+// state and are applied unless a change of ours is being saved (its own
+// event follows).
+func (p *settingsPrefs) external(s model.Settings) {
+	p.saved = s
+	if p.Busy() || settingsEqual(p.Current(), s) {
+		return
+	}
+	p.apply(s)
+}
+
+// loaded takes the settings read at startup (as external, but only while
+// nothing was changed meanwhile).
+func (p *settingsPrefs) loaded(s model.Settings) {
+	if p.Busy() {
+		return
+	}
+	p.external(s)
+}
+
+// settingsEqual compares two settings (ThemeColors by content).
+func settingsEqual(a, b model.Settings) bool { return reflect.DeepEqual(a, b) }
+
+// Save failure toasts.
+const (
+	settingsErrInvalid     = "That value isn't allowed"
+	settingsErrOffline     = "You're offline — try again when connected"
+	settingsErrUnsupported = "Not supported on this system"
+	settingsErrGeneric     = "Couldn't save the setting"
+	settingsErrBlockUnknwn = "Blocking messages from unknown accounts isn't available for this account yet"
+)
+
+// settingsSaveError is the toast for a failed save. "Offline" is
+// recognised by the backend's not-ready error (model has no sentinel
+// for it) and by a timeout.
+func settingsSaveError(err error) string {
+	switch {
+	case errors.Is(err, model.ErrInvalid):
+		return i18n.T(settingsErrInvalid)
+	case errors.Is(err, model.ErrUnsupported):
+		return i18n.T(settingsErrUnsupported)
+	case settingsOffline(err):
+		return i18n.T(settingsErrOffline)
+	}
+	return i18n.T(settingsErrGeneric)
+}
+
+// settingsOffline reports whether err means the account is not connected.
+func settingsOffline(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not ready") || strings.Contains(msg, "not connected") || strings.Contains(msg, "offline")
+}
+
+// blockUnknownSaveError is settingsSaveError for "Block Unknown Account
+// Messages": accounts without the feature report ErrUnsupported.
+func blockUnknownSaveError(err error) string {
+	if errors.Is(err, model.ErrUnsupported) {
+		return i18n.T(settingsErrBlockUnknwn)
+	}
+	return settingsSaveError(err)
+}
+
+// settingsLoad reads the saved settings off the main thread at startup
+// (≤ settingsPrefsLoadTimeout) and hands them to p.loaded; an error keeps
+// what is applied (logged).
+func (p *settingsPrefs) settingsLoad() {
+	if p.svc == nil {
+		return
+	}
+	parent, svc := p.ctx(), p.svc
+	p.spawn(func() {
+		ctx, cancel := context.WithTimeout(parent, settingsPrefsLoadTimeout)
+		s, err := svc.LoadSettings(ctx)
+		cancel()
+		if err == nil {
+			err = s.Validate()
+		}
+		if err != nil {
+			if parent.Err() == nil {
+				log.Printf("settings: load: %v", err)
+			}
+			return
+		}
+		p.post(func() { p.loaded(s) })
+	})
+}

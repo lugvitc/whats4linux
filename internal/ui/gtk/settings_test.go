@@ -1,0 +1,532 @@
+package gtkui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// setTestIsolateScreens swaps in a fresh settings screen registry (with
+// the built-in screens when builtins) for the test.
+func setTestIsolateScreens(t testing.TB, builtins bool) {
+	t.Helper()
+	prev := settingsScreens
+	settingsScreens = &settingsScreenRegistry{}
+	if builtins {
+		settingsRegisterScreens()
+	}
+	t.Cleanup(func() { settingsScreens = prev })
+}
+
+func TestFontScaleCSS(t *testing.T) {
+	css := `@define-color accent #21c063;
+/* a comment { font-size: 99px; } */
+window.main-window { background: red; font-size: 14px; color: black; }
+.a, .b > label { font-size: 13px }
+.str::after { content: "font-size: 50px; }"; font-size: 11px; }
+.em { font-size: 1.2em; }
+.imp { FONT-SIZE: 15PX !important; }
+.none { color: red; }
+.bad { font-size: abcpx; }
+.url { background-image: url("x;y.png"); font-size: 10px; }
+@media (min-width: 10px) { .media { font-size: 40px; } }
+}
+.after-stray { font-size: 20px; }
+`
+	got := fontScaleCSS(css, 110)
+	want := []string{
+		"window { font-size: 110%; }",
+		"window.main-window { font-size: 15.5px; }",
+		".a, .b > label { font-size: 14.5px; }",
+		".str::after { font-size: 12px; }",
+		".em { font-size: 1.2em; }",
+		".imp { font-size: 16.5px !important; }",
+		".bad { font-size: abcpx; }",
+		".url { font-size: 11px; }",
+		".after-stray { font-size: 22px; }",
+	}
+	for _, w := range want {
+		if !strings.Contains(got, w+"\n") {
+			t.Errorf("missing %q in\n%s", w, got)
+		}
+	}
+	for _, bad := range []string{"99px", "50px", ".none", "background", "@define", "media", "url("} {
+		if strings.Contains(got, bad) {
+			t.Errorf("unexpected %q in\n%s", bad, got)
+		}
+	}
+	if fontScaleCSS(css, 100) != "" || fontScaleCSS(css, 0) != "" || fontScaleCSS(css, -10) != "" {
+		t.Fatal("100/0/negative must give no layer")
+	}
+	if got := fontScaleCSS("", 130); got != "window { font-size: 130%; }\n" {
+		t.Fatalf("empty css: %q", got)
+	}
+	if got := fontScaleCSS(".x { font-size: 14px; }", 80); !strings.Contains(got, ".x { font-size: 11px; }") {
+		t.Fatalf("80%%: %q", got)
+	}
+	// Unterminated pieces never panic.
+	for _, s := range []string{".x { font-size: 12px", "/* open", `.x { content: "open`, ".x { a: b(", "{}", "}{", ".y { font-size: 1e999px; }"} {
+		_ = fontScaleCSS(s, 120)
+	}
+	// Escaped quotes inside strings, and a string outside any rule.
+	esc := `"stray {" .q { content: "a\"}b"; font-size: 12px; } .r { content: 'x\'y'; font-size: 10px }`
+	if got := fontScaleCSS(esc, 150); !strings.Contains(got, ".q { font-size: 18px; }") || !strings.Contains(got, ".r { font-size: 15px; }") {
+		t.Fatalf("escapes: %q", got)
+	}
+	if got := fontScaleCSS(".x { font-size: 12px", 150); !strings.Contains(got, ".x { font-size: 18px; }") {
+		t.Fatalf("unterminated rule: %q", got)
+	}
+	// The real stylesheet: every px size is scaled.
+	app, err := embeddedCSS("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scaled := fontScaleCSS(app, 130)
+	if n, m := strings.Count(stripCSSComments(app), "font-size"), strings.Count(scaled, "font-size")-1; n != m {
+		t.Fatalf("app has %d font-size declarations, layer %d", n, m)
+	}
+	if fontScaleSheet(130) != scaled || fontScaleSheet(130) != fontScaleCache[130] {
+		t.Fatal("cache")
+	}
+}
+
+func TestScalePx(t *testing.T) {
+	cases := map[string]string{"14px": "15.5px", "0px": "0px", "1.5px": "1.5px", "13 px": "14.5px", "14PX !important": "15.5px !important"}
+	for in, w := range cases {
+		if got, ok := scalePx(in, 110); !ok || got != w {
+			t.Errorf("%q → %q %v, want %q", in, got, ok, w)
+		}
+	}
+	for _, in := range []string{"14", "1em", "px", "NaNpx", "1e400px", ""} {
+		if _, ok := scalePx(in, 110); ok {
+			t.Errorf("%q accepted", in)
+		}
+	}
+}
+
+func TestSettingsSaveError(t *testing.T) {
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("x: %w", model.ErrInvalid), "That value isn't allowed"},
+		{fmt.Errorf("x: %w", model.ErrUnsupported), "Not supported on this system"},
+		{errors.New("backend: not ready: privacy settings need a logged-in, connected account"), "You're offline — try again when connected"},
+		{context.DeadlineExceeded, "You're offline — try again when connected"},
+		{errors.New("Not Connected"), "You're offline — try again when connected"},
+		{errors.New("disk full"), "Couldn't save the setting"},
+		{context.Canceled, "Couldn't save the setting"},
+	}
+	for _, c := range cases {
+		if got := settingsSaveError(c.err); got != c.want {
+			t.Errorf("%v: %q, want %q", c.err, got, c.want)
+		}
+	}
+	if settingsOffline(nil) {
+		t.Fatal("nil is not offline")
+	}
+	if got := blockUnknownSaveError(fmt.Errorf("x: %w", model.ErrUnsupported)); got != settingsErrBlockUnknwn {
+		t.Fatalf("block unknown unsupported: %q", got)
+	}
+	if got := blockUnknownSaveError(errors.New("boom")); got != "Couldn't save the setting" {
+		t.Fatalf("block unknown other: %q", got)
+	}
+}
+
+func TestRegisterSettingsScreenPanics(t *testing.T) {
+	setTestIsolateScreens(t, false)
+	mk := func(gtkCtx *settingsCtx) gtk.Widgetter { return nil }
+	mustPanic := func(name string, f func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s: no panic", name)
+			}
+		}()
+		f()
+	}
+	registerSettingsScreen(settingsScreenSpec{ID: "b", Order: 20, New: mk})
+	registerSettingsScreen(settingsScreenSpec{ID: "a", Order: 20, New: mk})
+	registerSettingsScreen(settingsScreenSpec{ID: "z", Order: 5, New: mk})
+	mustPanic("empty", func() { registerSettingsScreen(settingsScreenSpec{ID: " ", New: mk}) })
+	mustPanic("nil New", func() { registerSettingsScreen(settingsScreenSpec{ID: "n"}) })
+	mustPanic("duplicate", func() { registerSettingsScreen(settingsScreenSpec{ID: "a", New: mk}) })
+	var ids []string
+	for _, s := range settingsScreens.specs {
+		ids = append(ids, s.ID)
+	}
+	if !slices.Equal(ids, []string{"z", "a", "b"}) {
+		t.Fatalf("order %v", ids)
+	}
+	if _, ok := settingsScreens.spec("a"); !ok {
+		t.Fatal("spec a")
+	}
+	if _, ok := settingsScreens.spec("nope"); ok {
+		t.Fatal("spec nope")
+	}
+	settingsScreens.frozen = true
+	mustPanic("frozen", func() { registerSettingsScreen(settingsScreenSpec{ID: "late", New: mk}) })
+}
+
+func TestSettingsBuiltinScreens(t *testing.T) {
+	setTestIsolateScreens(t, true)
+	var got []string
+	for _, s := range settingsScreens.specs {
+		got = append(got, fmt.Sprintf("%s:%d", s.ID, s.Order))
+	}
+	want := []string{"general:10", "account:20", "privacy:30", "chats:40", "notifications:50", "shortcuts:60", "help:70", "logout:90"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v", got)
+	}
+	if s, _ := settingsScreens.spec("logout"); !s.Danger {
+		t.Fatal("logout must be danger")
+	}
+}
+
+func TestSettingsRegisterExtensions(t *testing.T) {
+	isolateExtensions(t)
+	settingsRegisterExtensions()
+	r := extensions
+	if len(r.menuItems) != 1 || r.menuItems[0].ID != "settings" || r.menuItems[0].Order != 90 || r.menuItems[0].Label != "Settings" {
+		t.Fatalf("menu %+v", r.menuItems)
+	}
+	var sc []string
+	for _, s := range r.shortcuts {
+		sc = append(sc, s.ID+"="+s.Trigger)
+	}
+	want := []string{"open-settings=<Alt>s|<Control>comma", "zoom-in=<Control>plus|<Control>equal|<Control>KP_Add",
+		"zoom-out=<Control>minus|<Control>KP_Subtract", "zoom-reset=<Control>0|<Control>KP_0"}
+	if !slices.Equal(sc, want) {
+		t.Fatalf("shortcuts %v", sc)
+	}
+	if len(r.startup) != 1 || r.startup[0].id != "settings-prefs" {
+		t.Fatalf("startup %+v", r.startup)
+	}
+	if len(r.events[model.EventSettingsChanged]) != 1 {
+		t.Fatal("event handler")
+	}
+	shots := ScreenshotActions()
+	for _, n := range []string{"settings", "settings-general", "settings-account", "settings-security", "settings-privacy",
+		"settings-chats", "settings-notifications", "settings-shortcuts", "settings-help", "settings-logout", "settings-zoom-130"} {
+		if !slices.Contains(shots, n) {
+			t.Errorf("screenshot action %q missing", n)
+		}
+	}
+	// Nil hosts are inert.
+	if settingsZoom(nil, 1) || settingsOpenShortcut(nil) {
+		t.Fatal("nil host handled")
+	}
+}
+
+func TestSettingsShortcutList(t *testing.T) {
+	reg := []Shortcut{
+		{ID: "zoom-in", Trigger: "<Control>plus|<Control>KP_Add"},
+		{ID: "open-settings", Trigger: "<Alt>s|<Control>comma"},
+		{ID: "call-answer", Trigger: "<Control><Shift>a"},
+		{ID: "broken", Trigger: "|"},
+	}
+	s := model.DefaultSettings()
+	label := func(l []settingsShortcut, name string) [][]string {
+		for _, it := range l {
+			if it.label == name {
+				return it.keys
+			}
+		}
+		return nil
+	}
+	l := settingsShortcutList(reg, s)
+	var names []string
+	for _, it := range l {
+		names = append(names, it.label)
+	}
+	wantNames := []string{"Call answer", "Close page or panel", "New line", "Send message", "Settings", "Switch light and dark theme", "Zoom in"}
+	if !slices.Equal(names, wantNames) {
+		t.Fatalf("names %v", names)
+	}
+	if k := label(l, "Send message"); !slices.EqualFunc(k, [][]string{{"Enter"}}, slices.Equal[[]string]) {
+		t.Fatalf("send %v", k)
+	}
+	if k := label(l, "New line"); !slices.EqualFunc(k, [][]string{{"Shift", "Enter"}}, slices.Equal[[]string]) {
+		t.Fatalf("newline %v", k)
+	}
+	s.EnterIsSend = false
+	l = settingsShortcutList(reg, s)
+	if k := label(l, "Send message"); !slices.EqualFunc(k, [][]string{{"Ctrl", "Enter"}}, slices.Equal[[]string]) {
+		t.Fatalf("ctrl+enter send %v", k)
+	}
+	if k := label(l, "New line"); !slices.EqualFunc(k, [][]string{{"Enter"}}, slices.Equal[[]string]) {
+		t.Fatalf("enter newline %v", k)
+	}
+	for id, w := range map[string]string{"zoom-out": "Zoom out", "zoom-reset": "Zoom reset", "x-y": "X y"} {
+		if got := settingsShortcutLabel(id); got != w {
+			t.Errorf("%s: %q", id, got)
+		}
+	}
+}
+
+func TestSettingsVersion(t *testing.T) {
+	prev := settingsBuildInfo
+	t.Cleanup(func() { settingsBuildInfo = prev })
+	cases := []struct {
+		info *debug.BuildInfo
+		ok   bool
+		want string
+	}{
+		{nil, false, "development build"},
+		{nil, true, "development build"},
+		{&debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, true, "development build"},
+		{&debug.BuildInfo{Main: debug.Module{Version: ""}}, true, "development build"},
+		{&debug.BuildInfo{Main: debug.Module{Version: "v1.2.3"}}, true, "v1.2.3"},
+	}
+	for _, c := range cases {
+		settingsBuildInfo = func() (*debug.BuildInfo, bool) { return c.info, c.ok }
+		if got := settingsVersion(); got != c.want {
+			t.Errorf("%+v: %q", c.info, got)
+		}
+	}
+}
+
+// prefTestRig drives a settingsPrefs without GTK: saves are queued and
+// run by the test, posts run at once.
+type prefTestRig struct {
+	h      *Host
+	p      *settingsPrefs
+	jobs   []func()
+	toasts []string
+	saves  []model.Settings
+	errs   []error // results of the next saves, in order (nil = ok)
+}
+
+func newPrefTestRig(t *testing.T) *prefTestRig {
+	t.Helper()
+	r := &prefTestRig{}
+	c := &Context{Ctx: context.Background(), Toast: func(s string) { r.toasts = append(r.toasts, s) }, Post: func(f func()) { f() }}
+	r.h = c.Host()
+	r.p = settingsPrefsOf(r.h)
+	r.p.spawn = func(f func()) { r.jobs = append(r.jobs, f) }
+	r.p.save = func(_ context.Context, s model.Settings) error {
+		r.saves = append(r.saves, s)
+		if len(r.errs) == 0 {
+			return nil
+		}
+		err := r.errs[0]
+		r.errs = r.errs[1:]
+		return err
+	}
+	return r
+}
+
+// run runs the next queued save.
+func (r *prefTestRig) run(t *testing.T) {
+	t.Helper()
+	if len(r.jobs) == 0 {
+		t.Fatal("no save queued")
+	}
+	f := r.jobs[0]
+	r.jobs = r.jobs[1:]
+	f()
+}
+
+func setScale(p int) func(model.Settings) model.Settings {
+	return func(s model.Settings) model.Settings { s.FontScale = p; return s }
+}
+
+func TestPrefsUpdateLatestWins(t *testing.T) {
+	r := newPrefTestRig(t)
+	var busy []string
+	rec := func(name string) func(bool) {
+		return func(b bool) { busy = append(busy, fmt.Sprintf("%s:%v", name, b)) }
+	}
+	r.p.Update(setScale(110), rec("a"))
+	r.p.Update(setScale(120), rec("b"))
+	r.p.Update(setScale(130), rec("c"))
+	if r.h.Prefs().FontScale != 130 {
+		t.Fatalf("applied %d", r.h.Prefs().FontScale)
+	}
+	if len(r.jobs) != 1 || !r.p.Busy() {
+		t.Fatalf("%d saves started", len(r.jobs))
+	}
+	r.errs = []error{errors.New("boom")} // the first save fails…
+	r.run(t)
+	if r.h.Prefs().FontScale != 130 || len(r.toasts) != 0 {
+		t.Fatalf("an earlier failure reverted a newer value: %d %v", r.h.Prefs().FontScale, r.toasts)
+	}
+	r.run(t) // …the latest one carries the change again
+	if len(r.saves) != 2 || r.saves[0].FontScale != 110 || r.saves[1].FontScale != 130 {
+		t.Fatalf("saves %+v", r.saves)
+	}
+	if r.p.Saved().FontScale != 130 || r.p.Busy() {
+		t.Fatalf("saved %d busy %v", r.p.Saved().FontScale, r.p.Busy())
+	}
+	want := []string{"a:true", "b:true", "b:false", "c:true", "a:false", "c:false"}
+	if !slices.Equal(busy, want) {
+		t.Fatalf("busy %v, want %v", busy, want)
+	}
+	// A no-op change saves nothing.
+	r.p.Update(setScale(130), nil)
+	r.p.Update(nil, nil)
+	if len(r.jobs) != 0 {
+		t.Fatal("no-op update saved")
+	}
+}
+
+func TestPrefsSaveFailureReverts(t *testing.T) {
+	r := newPrefTestRig(t)
+	var busy []bool
+	r.errs = []error{fmt.Errorf("x: %w", model.ErrInvalid)}
+	r.p.Update(func(s model.Settings) model.Settings { s.ReadReceipts = false; return s }, func(b bool) { busy = append(busy, b) })
+	if r.h.Prefs().ReadReceipts {
+		t.Fatal("not applied at once")
+	}
+	r.run(t)
+	if !r.h.Prefs().ReadReceipts {
+		t.Fatal("not reverted")
+	}
+	if !slices.Equal(r.toasts, []string{"That value isn't allowed"}) {
+		t.Fatalf("toasts %v", r.toasts)
+	}
+	if !slices.Equal(busy, []bool{true, false}) {
+		t.Fatalf("busy %v", busy)
+	}
+	// A custom error text.
+	r.errs = []error{fmt.Errorf("x: %w", model.ErrUnsupported)}
+	r.p.UpdateWith(func(s model.Settings) model.Settings { s.BlockUnknown = true; return s }, nil, blockUnknownSaveError)
+	r.run(t)
+	if r.h.Prefs().BlockUnknown || r.toasts[1] != settingsErrBlockUnknwn {
+		t.Fatalf("block unknown: %v %v", r.h.Prefs().BlockUnknown, r.toasts)
+	}
+	// A stale completion is ignored.
+	r.p.finished(&settingsSave{busy: func(bool) {}}, nil)
+}
+
+func TestPrefsExternalDuringSave(t *testing.T) {
+	r := newPrefTestRig(t)
+	r.p.Update(setScale(120), nil)
+	ext := model.DefaultSettings()
+	ext.MessageNotifications = false // flipped from the tray meanwhile
+	r.p.external(ext)
+	if r.h.Prefs().FontScale != 120 || !r.h.Prefs().MessageNotifications {
+		t.Fatal("an external change overrode the change being saved")
+	}
+	r.p.loaded(ext) // a late load is ignored while busy
+	if r.h.Prefs().FontScale != 120 {
+		t.Fatal("load overrode")
+	}
+	r.errs = []error{errors.New("boom")}
+	r.run(t)
+	// The failure restores the last saved state: the external one.
+	if r.h.Prefs().MessageNotifications || r.h.Prefs().FontScale != 100 {
+		t.Fatalf("reverted to %+v", r.h.Prefs())
+	}
+	// Idle: an external change applies.
+	ext2 := ext
+	ext2.Theme = "dark"
+	r.p.external(ext2)
+	if r.h.Prefs().Theme != "dark" || r.p.Saved().Theme != "dark" {
+		t.Fatal("external not applied")
+	}
+	r.p.external(ext2) // equal: nothing to do
+	ext3 := ext2
+	ext3.FontScale = 90
+	r.p.loaded(ext3)
+	if r.h.Prefs().FontScale != 90 {
+		t.Fatal("load not applied")
+	}
+}
+
+func TestPrefsWithoutService(t *testing.T) {
+	var toasts []string
+	c := &Context{Toast: func(s string) { toasts = append(toasts, s) }}
+	h := c.Host()
+	p := settingsPrefsOf(h)
+	if p.svc != nil || p.save != nil {
+		t.Fatal("service without a backend")
+	}
+	p.Update(setScale(120), nil)
+	p.Update(setScale(130), nil)
+	if h.Prefs().FontScale != 130 {
+		t.Fatal("not applied")
+	}
+	if !slices.Equal(toasts, []string{"Settings can't be saved"}) {
+		t.Fatalf("toasts %v", toasts)
+	}
+	p.settingsLoad() // no service: nothing
+	if settingsPrefsOf(h) != p {
+		t.Fatal("not one per host")
+	}
+}
+
+func TestPrefsRestartNotice(t *testing.T) {
+	r := newPrefTestRig(t)
+	r.p.Update(func(s model.Settings) model.Settings { s.Language = "xx"; return s }, nil)
+	r.p.Update(func(s model.Settings) model.Settings { s.Renderer = "gl"; return s }, nil)
+	want := []string{"Restart Whats4Linux to change the language", "Restart Whats4Linux to use the new renderer"}
+	if !slices.Equal(r.toasts, want) {
+		t.Fatalf("toasts %v", r.toasts)
+	}
+}
+
+// prefTestSvc is a model.SettingsService for the load path.
+type prefTestSvc struct {
+	s   model.Settings
+	err error
+}
+
+func (f prefTestSvc) LoadSettings(context.Context) (model.Settings, error) { return f.s, f.err }
+func (f prefTestSvc) SaveSettings(context.Context, model.Settings) error   { return nil }
+func (f prefTestSvc) CustomCSS(context.Context) (string, error)            { return "", nil }
+func (f prefTestSvc) SetCustomCSS(context.Context, string) error           { return nil }
+
+func TestPrefsLoad(t *testing.T) {
+	r := newPrefTestRig(t)
+	s := model.DefaultSettings()
+	s.Theme = "dark"
+	r.p.svc = prefTestSvc{s: s}
+	r.p.settingsLoad()
+	r.run(t)
+	if r.h.Prefs().Theme != "dark" {
+		t.Fatal("loaded settings not applied")
+	}
+	r.p.svc = prefTestSvc{err: errors.New("io")}
+	r.p.settingsLoad()
+	r.run(t)
+	bad := model.DefaultSettings()
+	bad.FontScale = 7
+	r.p.svc = prefTestSvc{s: bad}
+	r.p.settingsLoad()
+	r.run(t)
+	if r.h.Prefs().FontScale != 100 || r.h.Prefs().Theme != "dark" {
+		t.Fatal("a failed or invalid load changed the settings")
+	}
+}
+
+func TestPrefsDefaultSeams(t *testing.T) {
+	// The production seams: a real goroutine and the Context's Post.
+	done := make(chan func(), 1)
+	c := &Context{Ctx: context.Background(), Post: func(f func()) { done <- f }}
+	h := c.Host()
+	p := newSettingsPrefs(h)
+	p.save = func(context.Context, model.Settings) error { return nil }
+	p.Update(setScale(90), nil)
+	(<-done)()
+	if p.Saved().FontScale != 90 {
+		t.Fatal("not saved")
+	}
+	if p.Current().FontScale != 90 || p.ctx() != c.Ctx {
+		t.Fatal("seams")
+	}
+	q := newSettingsPrefs((&Context{}).Host())
+	ran := false
+	q.post(func() { ran = true })
+	if !ran || q.ctx() == nil {
+		t.Fatal("fallback seams")
+	}
+}
