@@ -2,12 +2,14 @@ package backend
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -164,4 +166,68 @@ func TestFetchMessagesOnDemandAnchorSkipsHidden(t *testing.T) {
 	if len(anchors) != 2 || anchors[0] != "u0" || anchors[1] != "u0" {
 		t.Fatalf("anchors %q", anchors)
 	}
+}
+
+// A phone batch made only of hidden rows leaves the re-read empty although
+// older visible messages exist: the request is repeated from the new oldest
+// row, bounded, and stops as soon as the phone sends nothing new.
+func TestFetchMessagesSkipsHiddenOnlyBatches(t *testing.T) {
+	setup := func(t *testing.T, batches [][]*events.Message) (*Backend, *[]string, model.Cursor) {
+		b, fk := newPairedFake(t)
+		b.handleEvent(msgEvent(dm, dm, "u9", false, t0, unknownPayload()))
+		b.handleEvent(msgEvent(dm, dm, "m3", false, t0.Add(time.Second), text("three")))
+		drain(b)
+		var anchors []string
+		fk.sendPeer = func(_ context.Context, msg *waE2E.Message) (whatsmeow.SendResponse, error) {
+			anchors = append(anchors, msg.GetProtocolMessage().GetPeerDataOperationRequestMessage().
+				GetHistorySyncOnDemandRequest().GetOldestMsgID())
+			if n := len(anchors); n <= len(batches) {
+				for _, e := range batches[n-1] {
+					b.handleEvent(e)
+				}
+				drain(b)
+			}
+			fk.emit(onDemand(dm))
+			return whatsmeow.SendResponse{}, nil
+		}
+		return b, &anchors, model.CursorOf(mustMsg(t, b, dm, "m3"))
+	}
+	hid := func(id string, d time.Duration) *events.Message {
+		return msgEvent(dm, dm, id, false, t0.Add(-d), unknownPayload())
+	}
+
+	t.Run("visible after two hidden-only batches", func(t *testing.T) {
+		b, anchors, cur := setup(t, [][]*events.Message{
+			{hid("u8", time.Minute)},
+			{hid("u7", 2*time.Minute)},
+			{msgEvent(dm, dm, "v0", false, t0.Add(-3*time.Minute), text("old"))},
+		})
+		got, err := b.FetchMessages(context.Background(), dm, 10, &cur)
+		if err != nil || len(got) != 1 || got[0].ID != "v0" {
+			t.Fatalf("page %+v %v", got, err)
+		}
+		if fmt.Sprint(*anchors) != "[u9 u8 u7]" {
+			t.Fatalf("anchors %q", *anchors)
+		}
+	})
+	t.Run("bounded", func(t *testing.T) {
+		b, anchors, cur := setup(t, [][]*events.Message{
+			{hid("u8", time.Minute)}, {hid("u7", 2*time.Minute)},
+			{hid("u6", 3*time.Minute)}, {hid("u5", 4*time.Minute)},
+		})
+		got, err := b.FetchMessages(context.Background(), dm, 10, &cur)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("page %+v %v", got, err)
+		}
+		if len(*anchors) != maxHiddenHistoryRounds {
+			t.Fatalf("%d requests: %q", len(*anchors), *anchors)
+		}
+	})
+	t.Run("phone sends nothing: one request", func(t *testing.T) {
+		b, anchors, cur := setup(t, nil)
+		got, err := b.FetchMessages(context.Background(), dm, 10, &cur)
+		if err != nil || len(got) != 0 || len(*anchors) != 1 {
+			t.Fatalf("page %+v %v anchors %q", got, err, *anchors)
+		}
+	})
 }

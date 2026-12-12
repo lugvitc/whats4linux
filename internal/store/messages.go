@@ -446,7 +446,7 @@ func (s *Store) OldestBefore(chatJID string, before model.Cursor) (string, error
 	}
 	var id string
 	err = s.db.QueryRow(`SELECT m.id FROM messages m WHERE m.chat_jid = ?`+clause+`
-		ORDER BY m.ts ASC, COALESCE(m.seq, 0) ASC, m.id ASC LIMIT 1`, append([]any{chatJID}, args...)...).Scan(&id)
+		ORDER BY m.ts ASC, m.seq ASC, m.id ASC LIMIT 1`, append([]any{chatJID}, args...)...).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
