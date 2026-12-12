@@ -66,6 +66,7 @@ func TestComposerMentionsGTK(t *testing.T) {
 	win := gtk.NewWindow()
 	win.AddCSSClass("main-window")
 	gtk.StyleContextAddProviderForDisplay(gtk.BaseWidget(win).Display(), prov, gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+	defer gtk.StyleContextRemoveProviderForDisplay(gtk.BaseWidget(win).Display(), prov) // the display outlives the test
 	v := NewChatView(c)
 	win.SetChild(v.Root)
 	win.SetDefaultSize(900, 700)

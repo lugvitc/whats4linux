@@ -865,4 +865,13 @@ func (u *ui) shutdown() {
 		u.theme.stop()
 	}
 	u.cancel()
+	// The display outlives the application: drop the stylesheet and the
+	// window so nothing of this UI keeps restyling and repainting with
+	// whatever runs on the display next (each display test starts a UI).
+	if u.css != nil {
+		u.css.stop()
+	}
+	if u.window != nil {
+		u.window.Destroy()
+	}
 }
