@@ -1,10 +1,6 @@
 package gtkui
 
 import (
-	"errors"
-	"io/fs"
-	"log"
-
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
@@ -26,96 +22,33 @@ var (
 	iconGalleryLink     = iconDef{24, "M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"}
 	iconGalleryDoc      = iconDef{24, "M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"}
 	iconGalleryChevronR = iconDef{24, "M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"}
+	// broken_image: a preview that could not be loaded.
+	iconGalleryBroken = iconDef{24, "M21 5v6.59l-3-3.01-4 4.01-4-4-4 4-3-3.01V5c0-1.1.9-2 2-2h14c1.1 0 2 .9 2 2zm-3 6.42 3 3.01V19c0 1.1-.9 2-2 2H5c-1.1 0-2-.9-2-2v-6.58l3 2.99 4-4 4 4 4-3.99z"}
 )
 
 const (
-	// galleryTileSide is a media tile (3 per row in the 400 px panel).
+	// galleryTileSide is a media tile until the grid knows its width
+	// (galleryGridFit), and the info page strip's tiles.
 	galleryTileSide = 116
 	// galleryRowThumb is the thumbnail of a link row.
 	galleryRowThumb = 48
 )
 
-// galleryThumb shows the thumbnail of m through the shared media loader
-// (M4): Media.ThumbPath or the link preview's, else the backend's
-// MediaThumbnail when the file is missing or unknown. set runs on the
-// main thread (at once on a cache hit). cancel (idempotent) stops it.
-func galleryThumb(h *Host, chatID string, m model.Message, side int, set func(gdk.Texturer)) (cancel func()) {
-	return startGalleryThumb(h, chatID, m, side, set, nil)
-}
-
-// startGalleryThumb is galleryThumb; dropped (optional) runs when the
-// loader dropped the request from its full queue (re-request it when the
-// widget is mapped again).
-func startGalleryThumb(h *Host, chatID string, m model.Message, side int, set func(gdk.Texturer), dropped func()) (cancel func()) {
-	j := &galleryThumbJob{h: h, chatID: chatID, m: m, side: side, set: set, dropped: dropped}
-	if p := galleryThumbPath(m); p != "" {
-		j.load(p)
-	} else if m.Media != nil {
-		j.ask()
+// galleryTileTooltip describes a tile (caption, else its kind) and, when
+// its preview failed, why.
+func galleryTileTooltip(m model.Message, st galleryThumbState) string {
+	s := galleryTileKind(m)
+	switch st {
+	case galleryThumbFailed:
+		return s + "\n" + i18n.T("Couldn't load the preview")
+	case galleryThumbExpired:
+		return s + "\n" + i18n.T("Media expired")
 	}
-	return j.stop
+	return s
 }
 
-type galleryThumbJob struct {
-	h       *Host
-	chatID  string
-	m       model.Message
-	side    int
-	set     func(gdk.Texturer)
-	dropped func()
-	cancels []func()
-	stopped bool
-	asked   bool // MediaThumbnail was asked
-}
-
-func (j *galleryThumbJob) stop() {
-	if j.stopped {
-		return
-	}
-	j.stopped = true
-	for _, c := range j.cancels {
-		c()
-	}
-	j.cancels = nil
-}
-
-func (j *galleryThumbJob) load(path string) {
-	l := mediaLoaderFor(j.h)
-	req := imageRequest{Path: path, W: j.side, H: j.side, Scale: 1, Fit: fitCover}
-	if t, ok := l.Cached(req); ok {
-		j.set(t.Tex)
-		return
-	}
-	j.cancels = append(j.cancels, l.Load(req, func(t cachedTexture, err error) {
-		if j.stopped {
-			return
-		}
-		switch {
-		case errors.Is(err, errLoadDropped):
-			if j.dropped != nil {
-				j.dropped()
-			}
-		case err != nil && !j.asked && j.m.Media != nil && errors.Is(err, fs.ErrNotExist):
-			j.ask() // the thumbnail cache was evicted: recreate it
-		case err != nil:
-			log.Printf("gallery thumbnail %s: %v", j.m.ID, err)
-		default:
-			j.set(t.Tex)
-		}
-	}))
-}
-
-func (j *galleryThumbJob) ask() {
-	j.asked = true
-	j.cancels = append(j.cancels, mediaDownloadsFor(j.h).Thumbnail(j.chatID, j.m.ID, func(p string) {
-		if !j.stopped && p != "" {
-			j.load(p)
-		}
-	}))
-}
-
-// galleryTileTooltip describes a tile (caption, else its kind).
-func galleryTileTooltip(m model.Message) string {
+// galleryTileKind is a tile's caption, else its kind.
+func galleryTileKind(m model.Message) string {
 	if m.Text != "" {
 		return validText(m.Text)
 	}
@@ -138,17 +71,20 @@ type galleryTile struct {
 	pic      *gtk.Picture
 	image    *gtk.DrawingArea // kind icons until the thumbnail shows
 	video    *gtk.DrawingArea
+	broken   *gtk.DrawingArea // the preview failed or expired
 	badge    *gtk.Box
 	play     *gtk.DrawingArea
 	badgeTxt *gtk.Label
 	hasThumb bool
+	state    galleryThumbState
+	side     int
 	cancel   func()
 	retry    bool // the load was dropped: reload when mapped
 	activate func(m model.Message)
 }
 
 func newGalleryTile(side int, activate func(m model.Message)) *galleryTile {
-	t := &galleryTile{activate: activate}
+	t := &galleryTile{activate: activate, side: side}
 	t.pic = gtk.NewPicture()
 	t.pic.SetContentFit(gtk.ContentFitCover)
 	t.pic.SetCanShrink(true)
@@ -158,8 +94,10 @@ func newGalleryTile(side int, activate func(m model.Message)) *galleryTile {
 	ov.SetChild(t.pic)
 	t.image = newIcon(iconGalleryImage, 32, "gallery-tile-icon")
 	t.video = newIcon(iconGalleryVideo, 32, "gallery-tile-icon")
+	t.broken = newIcon(iconGalleryBroken, 32, "gallery-tile-icon")
 	ov.AddOverlay(t.image)
 	ov.AddOverlay(t.video)
+	ov.AddOverlay(t.broken)
 	t.badge = gtk.NewBox(gtk.OrientationHorizontal, 2)
 	t.badge.AddCSSClass("gallery-badge")
 	t.badge.SetHAlign(gtk.AlignStart)
@@ -198,10 +136,8 @@ func (t *galleryTile) bind(h *Host, chatID string, m model.Message) {
 	t.unbind()
 	t.h, t.chatID, t.m, t.bound = h, chatID, m, true
 	t.root.SetVisible(true)
-	t.root.SetTooltipText(galleryTileTooltip(m))
+	t.root.SetTooltipText(galleryTileTooltip(m, galleryThumbLoading))
 	video := m.Kind == model.KindVideo
-	t.image.SetVisible(!video)
-	t.video.SetVisible(video)
 	gif := video && m.Media != nil && m.Media.GIF
 	switch {
 	case gif:
@@ -220,13 +156,48 @@ func (t *galleryTile) load() {
 	if t.cancel != nil {
 		t.cancel()
 	}
-	t.cancel = startGalleryThumb(t.h, t.chatID, t.m, galleryTileSide, t.setThumb, func() {
+	t.setState(galleryThumbLoading)
+	t.cancel = startGalleryThumb(t.h, t.chatID, t.m, t.side, t.setThumb, func() {
 		if t.root.Mapped() {
 			t.load()
 			return
 		}
 		t.retry = true
-	})
+	}, t.setState)
+}
+
+// setSide resizes the tile to side px square (the grid's width changed).
+func (t *galleryTile) setSide(side int) {
+	if side <= 0 || side == t.side {
+		return
+	}
+	t.side = side
+	t.pic.SetSizeRequest(side, side)
+}
+
+// setState shows a state without a picture: dimmed kind icon while
+// loading, the kind icon when no preview exists, the broken-image icon
+// (and why, in the tooltip) when it failed or expired.
+func (t *galleryTile) setState(st galleryThumbState) {
+	t.state = st
+	video := t.m.Kind == model.KindVideo
+	bad := st == galleryThumbFailed || st == galleryThumbExpired
+	t.image.SetVisible(!bad && !video && !t.hasThumb)
+	t.video.SetVisible(!bad && video && !t.hasThumb)
+	t.broken.SetVisible(bad)
+	if st == galleryThumbLoading {
+		t.root.AddCSSClass("loading")
+	} else {
+		t.root.RemoveCSSClass("loading")
+	}
+	if bad {
+		t.root.AddCSSClass("failed")
+	} else {
+		t.root.RemoveCSSClass("failed")
+	}
+	if t.bound {
+		t.root.SetTooltipText(galleryTileTooltip(t.m, st))
+	}
 }
 
 // setThumb shows tex (main thread).
@@ -235,9 +206,8 @@ func (t *galleryTile) setThumb(tex gdk.Texturer) {
 		return
 	}
 	t.pic.SetPaintable(texPaintable(tex))
-	t.image.SetVisible(false)
-	t.video.SetVisible(false)
 	t.hasThumb = true
+	t.setState(galleryThumbShown)
 }
 
 // unbind cancels the thumbnail and clears the tile.
@@ -254,8 +224,7 @@ func (t *galleryTile) unbind() {
 func (t *galleryTile) clear() {
 	t.pic.SetPaintable(nil)
 	t.hasThumb = false
-	t.image.SetVisible(true)
-	t.video.SetVisible(false)
+	t.setState(galleryThumbLoading)
 	t.badge.SetVisible(false)
 }
 

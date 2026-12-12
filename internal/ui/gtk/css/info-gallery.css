@@ -227,3 +227,24 @@ button.gallery-row:focus-visible {
 .dark .gallery-row-body {
   color: #d1d5db;
 }
+
+/* The grid fits its tiles to the list's width (galleryGridFit): rows add
+   no padding of their own. */
+listview.gallery-list > row {
+  padding: 0;
+}
+
+/* Tiles without a picture: dimmed kind icon while loading, the
+   broken-image icon when the preview failed or expired. */
+button.gallery-tile.loading .gallery-tile-icon {
+  opacity: 0.5;
+}
+
+button.gallery-tile.failed .gallery-tile-icon {
+  color: #b91c1c;
+  opacity: 0.7;
+}
+
+.dark button.gallery-tile.failed .gallery-tile-icon {
+  color: #fca5a5;
+}

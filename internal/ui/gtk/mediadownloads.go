@@ -235,6 +235,11 @@ func (d *mediaDownloads) finish(k mediaKey, dl *download, md model.Media, err er
 	switch {
 	case err == nil:
 		d.recent.Add(k, fetched{md: md, at: d.now()}, 1)
+		// A memoised thumbnail miss predates the file; the backend can
+		// generate one from it now.
+		if p, ok := d.memo.Peek(k); ok && p == "" {
+			d.memo.Remove(k)
+		}
 		d.setMedia(k, func(old *model.Media) *model.Media {
 			if old != nil && *old == md {
 				return old // the progress event already applied it: no rebind
@@ -337,6 +342,41 @@ func (d *mediaDownloads) Auto(chatID, msgID string) (cancel func()) {
 		return func() {}
 	}
 	return d.after(autoDownloadDelay, func() { d.start(chatID, msgID, startAuto, nil) })
+}
+
+// AutoFetch is Auto with a callback (gallery tiles without a thumbnail):
+// after the auto-download delay it joins or starts the download (an auto
+// one unless a click started it) and cb gets the FetchMedia result on the
+// main thread. A result from the last minute is delivered at once.
+// cancel (idempotent) stops the timer or drops the callback; an auto
+// download nobody waits for or holds is then cancelled by Release. Without
+// a MediaService nothing happens (cb is never called).
+func (d *mediaDownloads) AutoFetch(chatID, msgID string, cb func(model.Media, error)) (cancel func()) {
+	if !d.Available() {
+		return func() {}
+	}
+	k := mediaKey{chatID, msgID}
+	if f, ok := d.recent.Get(k); ok && d.now().Sub(f.at) < fetchedTTL {
+		cb(f.md, nil)
+		return func() {}
+	}
+	var drop func()
+	stopped := false
+	stopTimer := d.after(autoDownloadDelay, func() {
+		if !stopped {
+			drop = d.start(chatID, msgID, startAuto, cb)
+		}
+	})
+	return func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		stopTimer()
+		if drop != nil {
+			drop()
+		}
+	}
 }
 
 // Hold records that a bubble shows the message (Bind).

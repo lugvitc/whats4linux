@@ -23,9 +23,29 @@ const (
 	galleryPageSize = 60
 	// galleryPreviewCount is the number of thumbnails in the info page strip.
 	galleryPreviewCount = 3
-	// galleryGridColumns is the number of media tiles per grid row.
+	// galleryGridColumns is the number of media tiles per grid row until
+	// the grid knows its width (galleryGridFit).
 	galleryGridColumns = 3
+	// galleryTileMin is the smallest media tile of the grid; the grid
+	// fits as many as the width holds and stretches them to fill the row.
+	galleryTileMin = 100
+	// galleryTileGap is the space between grid tiles.
+	galleryTileGap = 4
+	// galleryMaxColumns caps the tiles per row (a very wide panel).
+	galleryMaxColumns = 12
 )
+
+// galleryGridFit returns the columns and tile side of a grid row width
+// px wide: as many tiles of at least galleryTileMin as fit (at least
+// one, at most galleryMaxColumns), stretched to fill the row. A width
+// <= 0 (not laid out) gives the defaults.
+func galleryGridFit(width int) (cols, side int) {
+	if width <= 0 {
+		return galleryGridColumns, galleryTileSide
+	}
+	cols = min(max((width+galleryTileGap)/(galleryTileMin+galleryTileGap), 1), galleryMaxColumns)
+	return cols, (width - galleryTileGap*(cols-1)) / cols
+}
 
 // galleryMonthLabel names the month of t relative to now, in now's zone:
 // "This month", the month name within now's year, else "January 2025".
@@ -463,4 +483,21 @@ func (p *galleryPager) reset() {
 	p.items, p.seen, p.last = nil, nil, nil
 	p.done, p.loading, p.started = false, false, false
 	p.gen++
+}
+
+// galleryMediaChanged reports whether a media update changes what a tile
+// shows: a new thumbnail, a downloaded (or replaced) file, a failure or
+// expiry. Download progress does not (the tile would restart its work).
+func galleryMediaChanged(old, md *model.Media) bool {
+	switch {
+	case md == nil:
+		return false
+	case old == nil:
+		return true
+	case old.ThumbPath != md.ThumbPath:
+		return true
+	case md.State == model.MediaDownloading:
+		return false
+	}
+	return old.State != md.State || old.LocalPath != md.LocalPath
 }
