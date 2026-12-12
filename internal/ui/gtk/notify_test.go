@@ -145,14 +145,16 @@ func TestNotificationsToWithdraw(t *testing.T) {
 			model.Event{Type: model.EventMessageDeleted, ChatID: "z", MessageIDs: []string{"m1"}}, "", nil},
 		{"read elsewhere", shown, model.Event{Type: model.EventChatUpdate, ChatID: "c", Chat: chat("c", 0)}, "", []string{"c"}},
 		{"still unread", shown, model.Event{Type: model.EventChatUpdate, ChatID: "c", Chat: chat("c", 2)}, "", nil},
-		{"open chat keeps its notification", shown,
-			model.Event{Type: model.EventChatUpdate, ChatID: "c", Chat: chat("c", 0)}, "c", nil},
+		// I4/L1: the open chat's count reaches zero only when its receipts
+		// flush (read here): its notification goes too.
+		{"open chat read here", shown,
+			model.Event{Type: model.EventChatUpdate, ChatID: "c", Chat: chat("c", 0)}, "c", []string{"c"}},
 		{"update without chat", shown, model.Event{Type: model.EventChatUpdate, ChatID: "c"}, "", nil},
 		{"update of an un-notified chat", shown, model.Event{Type: model.EventChatUpdate, Chat: chat("z", 0)}, "", nil},
 		{"unrelated event", shown, model.Event{Type: model.EventNewMessage, ChatID: "a"}, "", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := notificationsToWithdraw(c.shown, c.ev, c.open); !slices.Equal(got, c.want) {
+			if got := notificationsToWithdraw(c.shown, c.ev); !slices.Equal(got, c.want) {
 				t.Fatalf("got %v, want %v", got, c.want)
 			}
 		})

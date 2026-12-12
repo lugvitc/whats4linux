@@ -20,6 +20,9 @@ type chatList struct {
 	query    string
 	selected string
 	archived bool // showing the archived list instead of the main one
+	// unfocused: the window lost focus, so the open chat's new messages
+	// are not seen and count as unread (view.SeenChat).
+	unfocused bool
 
 	ops   map[chatOp]*opChain // pending optimistic changes per chat and field
 	opSeq int
@@ -45,8 +48,8 @@ func newChatList() *chatList {
 // if a refreshed list still counts messages the user is looking at.
 func (l *chatList) set(chats []model.Chat) {
 	sorted := view.SortChats(chats)
-	if l.selected != "" {
-		sorted = view.ClearUnread(sorted, l.selected)
+	if seen := l.seenChat(); seen != "" {
+		sorted = view.ClearUnread(sorted, seen)
 	}
 	l.replace(sorted)
 	l.reapplyPending()
@@ -110,6 +113,10 @@ func (l *chatList) replace(sorted []model.Chat) {
 	}
 }
 
+// seenChat is the chat whose messages are seen as they arrive: the open
+// one while the window has focus (view.SeenChat).
+func (l *chatList) seenChat() string { return view.SeenChat(l.selected, !l.unfocused) }
+
 // chat returns the current value of a chat.
 func (l *chatList) chat(id string) (model.Chat, bool) {
 	c, ok := l.byID[id]
@@ -125,7 +132,7 @@ func (l *chatList) apply(ev model.Event) bool {
 			return false
 		}
 		m := *ev.Message
-		l.replace(view.ApplyNewMessage(l.chats, m, l.selected, newChatName(m)))
+		l.replace(view.ApplyNewMessage(l.chats, m, l.seenChat(), newChatName(m)))
 	case model.EventMessageStatus:
 		l.replace(view.ApplyStatus(l.chats, ev.ChatID, ev.NewStatus))
 	case model.EventChatMuted:
@@ -145,7 +152,7 @@ func (l *chatList) apply(ev model.Event) bool {
 		if c.ID == "" {
 			return false
 		}
-		if c.ID == l.selected {
+		if c.ID == l.seenChat() {
 			c.Unread = 0 // the user is looking at it
 		}
 		l.replace(view.ApplyChatUpdate(l.chats, c))
