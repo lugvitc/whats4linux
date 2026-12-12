@@ -224,3 +224,81 @@ func TestSendCommandWriteError(t *testing.T) {
 		t.Fatal("broken connection kept")
 	}
 }
+
+// L4: only a socket is ever removed from the socket path; a regular file,
+// a directory or a symlink there makes Listen fail and is left in place.
+func TestRemoveStaleSocketOnlySockets(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{file, link, dir} {
+		if err := removeStaleSocket(p); !errors.Is(err, ErrNotSocket) {
+			t.Errorf("%s: %v, want ErrNotSocket", p, err)
+		}
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s removed: %v", p, err)
+		}
+	}
+	if err := removeStaleSocket(filepath.Join(dir, "missing")); err != nil {
+		t.Fatalf("missing path: %v", err)
+	}
+	// A stale socket is removed.
+	sock := filepath.Join(dir, "s.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.(*net.UnixListener).SetUnlinkOnClose(false)
+	_ = l.Close()
+	if err := removeStaleSocket(sock); err != nil {
+		t.Fatalf("stale socket: %v", err)
+	}
+	if _, err := os.Lstat(sock); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale socket kept: %v", err)
+	}
+	// Listen refuses a regular file at the socket path and keeps it.
+	original := UDSPath
+	t.Cleanup(func() { UDSPath = original })
+	UDSPath = file
+	s, _ := NewUnixSocket()
+	if err := s.Listen(); !errors.Is(err, ErrNotSocket) {
+		t.Fatalf("Listen over a file: %v", err)
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "keep" {
+		t.Fatalf("file clobbered: %q %v", b, err)
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	// Lstat and Remove failures are reported.
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sock2 := filepath.Join(locked, "s.sock")
+	l2, err := net.Listen("unix", sock2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l2.(*net.UnixListener).SetUnlinkOnClose(false)
+	_ = l2.Close()
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	if err := removeStaleSocket(sock2); err == nil || errors.Is(err, ErrNotSocket) {
+		t.Fatalf("unremovable socket: %v", err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeStaleSocket(sock2); err == nil || errors.Is(err, ErrNotSocket) {
+		t.Fatalf("unreadable dir: %v", err)
+	}
+}

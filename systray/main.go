@@ -20,7 +20,7 @@ var mu sync.Mutex
 var notifStateCh = make(chan bool, 8)
 
 func connectSocket() error {
-	c, err := net.Dial("unix", socket.UDSPath)
+	c, err := net.Dial("unix", socket.HelperPath())
 	if err != nil {
 		return err
 	}
