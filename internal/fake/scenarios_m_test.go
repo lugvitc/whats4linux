@@ -112,7 +112,7 @@ func TestCapabilitiesCancelled(t *testing.T) {
 
 func TestMilestoneScenarios(t *testing.T) {
 	want := map[string][]string{
-		"m3":      {M3DirectID, M3GroupID},
+		"m3":      {M3DirectID, M3GroupID, M3MarkedUnreadID},
 		"m4":      {M4ChatID, M4GroupID},
 		"m5":      {M5GroupID, M5ContactID, M5BlockedID, "120363025550050101@g.us", "120363025550050102@g.us", "120363025550050103@g.us", "120363025550050104@g.us"},
 		"m6":      {M6GroupID, M6CallPeerID},
@@ -142,7 +142,7 @@ func TestMilestoneScenarios(t *testing.T) {
 				if m.Kind == model.KindPoll && m.Poll == nil || m.Kind == model.KindContact && m.Contact == nil {
 					t.Errorf("%s/%s/%s: aux missing", name, id, m.ID)
 				}
-				if m.ReplyToID != "" && (m.Quote == nil || m.Quote.MessageID != m.ReplyToID) {
+				if m.ReplyToID != "" && m.Kind != model.KindPinNotice && (m.Quote == nil || m.Quote.MessageID != m.ReplyToID) {
 					t.Errorf("%s/%s/%s: quote", name, id, m.ID)
 				}
 			}

@@ -19,7 +19,7 @@ var (
 const (
 	pinDuration   = 7 * day        // WhatsApp's default pin duration
 	maxPins       = 3              // active pins per chat; a fourth replaces the oldest
-	revokeWindow  = 48 * time.Hour // the fake's "delete for everyone" limit
+	revokeWindow  = 60 * time.Hour // "delete for everyone" limit (2 d 12 h), == view.RevokeWindow
 	maxEmojiBytes = 64             // longest accepted reaction (ZWJ sequences included)
 )
 
@@ -82,6 +82,9 @@ func (b *Backend) PinMessage(ctx context.Context, chatID, messageID string, pin 
 		return err
 	}
 	m := b.msgs[chatID][i]
+	if m.Kind == model.KindPinNotice {
+		return fmt.Errorf("fake: pin a pin notice: %w", model.ErrNotAllowed)
+	}
 	if pin && m.Deleted {
 		return fmt.Errorf("fake: pin a deleted message: %w", model.ErrNotAllowed)
 	}
@@ -97,8 +100,30 @@ func (b *Backend) PinMessage(ctx context.Context, chatID, messageID string, pin 
 		}
 	}
 	b.x.pins[chatID] = pins
+	if pin {
+		b.storePinNoticeLocked(chatID, m)
+	}
 	b.emitLocked(model.Event{Type: model.EventPinsChanged, ChatID: chatID})
 	return nil
+}
+
+// storePinNoticeLocked appends the "You pinned a message" row for target.
+// Like the real backend it never counts as unread and never notifies; the
+// chat's last-message summary follows it. Caller holds b.mu.
+func (b *Backend) storePinNoticeLocked(chatID string, target model.Message) {
+	b.nextID++
+	n := model.Message{
+		ID: fmt.Sprintf("fake-pin-%d", b.nextID), ChatID: chatID, SenderID: selfJID, SenderName: selfName,
+		FromMe: true, At: b.stampLocked(chatID), Kind: model.KindPinNotice, Status: model.StatusRead,
+		ReplyToID: target.ID, ReplyToSender: target.SenderID,
+	}
+	if chat, ok := b.chats[chatID]; ok {
+		b.appendLocked(chat, n)
+	} else {
+		b.msgs[chatID] = append(b.msgs[chatID], n)
+	}
+	cp := n
+	b.emitLocked(model.Event{Type: model.EventNewMessage, ChatID: chatID, Message: &cp})
 }
 
 // activePinsLocked returns a new slice of chatID's unexpired pins, oldest
@@ -131,8 +156,9 @@ func (b *Backend) ListPinned(ctx context.Context, chatID string) ([]model.Pinned
 }
 
 // DeleteForMe removes messages from the chat (all or nothing: an unknown
-// ID fails with ErrNotFound). EventMessageRemoved follows, and
-// EventChatUpdate when the chat's newest message changed.
+// ID fails with ErrNotFound). EventMessageRemoved follows, then
+// EventChatUpdate with the refreshed preview (the real backend always
+// publishes it).
 func (b *Backend) DeleteForMe(ctx context.Context, chatID string, messageIDs []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -161,7 +187,6 @@ func (b *Backend) DeleteForMe(ctx context.Context, chatID string, messageIDs []s
 	if len(ids) == 0 {
 		return nil
 	}
-	lastID := msgs[len(msgs)-1].ID
 	kept := make([]model.Message, 0, len(msgs)-len(ids))
 	for _, m := range msgs {
 		if !drop[m.ID] {
@@ -174,9 +199,7 @@ func (b *Backend) DeleteForMe(ctx context.Context, chatID string, messageIDs []s
 	}
 	b.x.pins[chatID] = slices.DeleteFunc(slices.Clone(b.x.pins[chatID]), func(p model.PinnedMessage) bool { return drop[p.MessageID] })
 	b.emitLocked(model.Event{Type: model.EventMessageRemoved, ChatID: chatID, MessageIDs: ids})
-	if drop[lastID] {
-		b.refreshSummaryLocked(chatID)
-	}
+	b.refreshSummaryLocked(chatID)
 	return nil
 }
 
@@ -205,8 +228,10 @@ func (b *Backend) refreshSummaryLocked(chatID string) {
 }
 
 // Revoke deletes a message for everyone: ours, or anyone's in a group
-// where we are admin (ErrNotAllowed otherwise), within 48 h (ErrExpired).
-// Revoking a deleted message is a no-op. EventMessageDeleted follows.
+// where we are admin (ErrNotAllowed otherwise), within revokeWindow
+// (ErrExpired). Revoking a deleted message is a no-op; a pin notice or a
+// message that is still pending or failed is ErrNotAllowed.
+// EventMessageDeleted follows, then EventChatUpdate.
 func (b *Backend) Revoke(ctx context.Context, chatID, messageID string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -217,15 +242,17 @@ func (b *Backend) Revoke(ctx context.Context, chatID, messageID string) error {
 	if err != nil {
 		return err
 	}
-	msgs := b.msgs[chatID]
-	m := &msgs[i]
+	m := &b.msgs[chatID][i]
 	if m.Deleted {
 		return nil
+	}
+	if m.Kind == model.KindPinNotice || m.Status == model.StatusPending || m.Status == model.StatusFailed {
+		return fmt.Errorf("fake: revoke a notice or unsent message: %w", model.ErrNotAllowed)
 	}
 	if !m.FromMe && !b.selfAdminLocked(chatID) {
 		return fmt.Errorf("fake: revoke someone else's message: %w", model.ErrNotAllowed)
 	}
-	if b.opts.Now().Sub(m.At) > revokeWindow {
+	if b.opts.Now().Sub(m.At) >= revokeWindow {
 		return fmt.Errorf("fake: revoke after %v: %w", revokeWindow, model.ErrExpired)
 	}
 	*m = model.Message{
@@ -235,9 +262,7 @@ func (b *Backend) Revoke(ctx context.Context, chatID, messageID string) error {
 	b.forgetLocked(msgKey{chatID, messageID})
 	b.x.pins[chatID] = slices.DeleteFunc(slices.Clone(b.x.pins[chatID]), func(p model.PinnedMessage) bool { return p.MessageID == messageID })
 	b.emitLocked(model.Event{Type: model.EventMessageDeleted, ChatID: chatID, MessageIDs: []string{messageID}})
-	if i == len(msgs)-1 {
-		b.refreshSummaryLocked(chatID)
-	}
+	b.refreshSummaryLocked(chatID)
 	return nil
 }
 
@@ -251,9 +276,11 @@ func (b *Backend) selfAdminLocked(chatID string) bool {
 	return false
 }
 
-// MessageInfoOf reports the delivery state of a message we sent: group
-// messages list every other member (fixture receipts, or derived from the
-// aggregate status), direct messages have nil Recipients.
+// MessageInfoOf reports the delivery state of a message we sent. Groups
+// list every other member (fixture receipts, or derived from the aggregate
+// status); direct chats list exactly one entry, the peer. Recipients are
+// sorted like the real backend: status descending, newest time, name.
+// Pin notices and messages not sent by us are ErrNotAllowed.
 func (b *Backend) MessageInfoOf(ctx context.Context, chatID, messageID string) (model.MessageInfo, error) {
 	if err := ctx.Err(); err != nil {
 		return model.MessageInfo{}, err
@@ -265,32 +292,70 @@ func (b *Backend) MessageInfoOf(ctx context.Context, chatID, messageID string) (
 		return model.MessageInfo{}, err
 	}
 	m := b.msgs[chatID][i]
-	if !m.FromMe {
+	if !m.FromMe || m.Kind == model.KindPinNotice {
 		return model.MessageInfo{}, fmt.Errorf("fake: info of a message we did not send: %w", model.ErrNotAllowed)
 	}
 	info := model.MessageInfo{ChatID: chatID, MessageID: messageID, SentAt: m.At, Status: m.Status}
-	if c, ok := b.chats[chatID]; !ok || c.Kind != model.ChatGroup {
+	if _, ok := b.chats[chatID]; !ok {
 		return info, nil
 	}
-	if r, ok := b.x.receipts[msgKey{chatID, messageID}]; ok {
-		info.Recipients = slices.Clone(r)
-		return info, nil
+	info.Recipients = b.recipientsLocked(chatID, m)
+	sortRecipients(info.Recipients)
+	return info, nil
+}
+
+// recipientsLocked returns a copy of m's per-recipient state: the stored
+// receipts, else a state derived from the aggregate status (groups: every
+// member but us; direct chats: the peer). Caller holds b.mu.
+func (b *Backend) recipientsLocked(chatID string, m model.Message) []model.RecipientStatus {
+	if r, ok := b.x.receipts[msgKey{chatID, m.ID}]; ok {
+		return slices.Clone(r)
 	}
-	info.Recipients = []model.RecipientStatus{}
-	for _, mb := range b.members[chatID] {
-		if mb.JID == selfJID {
-			continue
-		}
-		r := model.RecipientStatus{JID: mb.JID, Name: mb.Name, Status: m.Status}
+	derive := func(jid, name string) model.RecipientStatus {
+		r := model.RecipientStatus{JID: jid, Name: name, Status: m.Status}
 		if m.Status >= model.StatusDelivered && m.Status != model.StatusFailed {
 			r.DeliveredAt = m.At.Add(time.Minute)
 		}
 		if m.Status == model.StatusRead || m.Status == model.StatusPlayed {
 			r.ReadAt = m.At.Add(3 * time.Minute)
 		}
-		info.Recipients = append(info.Recipients, r)
+		return r
 	}
-	return info, nil
+	chat := b.chats[chatID]
+	if chat.Kind != model.ChatGroup {
+		return []model.RecipientStatus{derive(chatID, chat.Name)}
+	}
+	out := []model.RecipientStatus{}
+	for _, mb := range b.members[chatID] {
+		if mb.JID != selfJID {
+			out = append(out, derive(mb.JID, mb.Name))
+		}
+	}
+	return out
+}
+
+// latest is the newest of a recipient's times.
+func latest(r model.RecipientStatus) time.Time {
+	t := r.DeliveredAt
+	for _, x := range []time.Time{r.ReadAt, r.PlayedAt} {
+		if x.After(t) {
+			t = x
+		}
+	}
+	return t
+}
+
+// sortRecipients orders by status descending, newest time, then name.
+func sortRecipients(rs []model.RecipientStatus) {
+	slices.SortStableFunc(rs, func(a, c model.RecipientStatus) int {
+		if a.Status != c.Status {
+			return int(c.Status) - int(a.Status)
+		}
+		if d := latest(c).Compare(latest(a)); d != 0 {
+			return d
+		}
+		return strings.Compare(a.Name, c.Name)
+	})
 }
 
 // LinkPreviewImagePath returns the preview poster of a message ("" when
@@ -311,3 +376,139 @@ func (b *Backend) LinkPreviewImagePath(ctx context.Context, chatID, messageID st
 	}
 	return lp.ThumbPath, nil
 }
+
+// SimulateReceipt is a test hook: recipientJID reports st (Delivered, Read
+// or Played; anything else is ignored) for our message. The recipient's row
+// only advances and keeps the first recorded time of each status. It emits
+// EventReceipt when the row changed, then, when the aggregate advanced
+// the message's own status, EventMessageStatus. Unknown chats, messages
+// that are not ours, recipients that cannot receive it (a stranger in a
+// direct chat) and a closed backend are ignored.
+func (b *Backend) SimulateReceipt(chatID, messageID, recipientJID string, st model.MessageStatus) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.receiptLocked(chatID, messageID, recipientJID, st)
+}
+
+// receiptLocked implements SimulateReceipt. Caller holds b.mu.
+func (b *Backend) receiptLocked(chatID, messageID, recipientJID string, st model.MessageStatus) {
+	if st != model.StatusDelivered && st != model.StatusRead && st != model.StatusPlayed {
+		return
+	}
+	i, err := b.msgIndexLocked(chatID, messageID)
+	if err != nil {
+		return
+	}
+	m := b.msgs[chatID][i]
+	chat, listed := b.chats[chatID]
+	if !m.FromMe || m.Deleted || m.Kind == model.KindPinNotice || !listed || recipientJID == selfJID {
+		return
+	}
+	group := chat.Kind == model.ChatGroup
+	if !group && recipientJID != chatID {
+		return
+	}
+	if !isVoice(m) && st == model.StatusPlayed {
+		st = model.StatusRead // only voice messages are played
+	}
+	rows := b.recipientsLocked(chatID, m)
+	at := b.opts.Now()
+	pos := slices.IndexFunc(rows, func(r model.RecipientStatus) bool { return r.JID == recipientJID })
+	if pos < 0 {
+		rows = append(rows, model.RecipientStatus{JID: recipientJID, Name: b.contactNameLocked(recipientJID)})
+		pos = len(rows) - 1
+	}
+	r := &rows[pos]
+	changed := false
+	for _, f := range []struct {
+		at   *time.Time
+		when model.MessageStatus
+	}{{&r.DeliveredAt, model.StatusDelivered}, {&r.ReadAt, model.StatusRead}, {&r.PlayedAt, model.StatusPlayed}} {
+		if f.when == st && f.at.IsZero() {
+			*f.at, changed = at, true
+		}
+	}
+	if st > r.Status {
+		r.Status, changed = st, true
+	}
+	if !changed {
+		return
+	}
+	b.x.receipts[msgKey{chatID, messageID}] = rows
+	b.emitLocked(model.Event{Type: model.EventReceipt, ChatID: chatID, MessageIDs: []string{messageID}, SenderID: recipientJID, NewStatus: st, At: at})
+	next := st
+	if group {
+		next = aggregate(rows, b.expectedLocked(chatID), isVoice(m))
+	}
+	b.advanceLocked(chatID, i, next)
+}
+
+// expectedLocked is the number of recipients of a group message: every
+// member but us.
+func (b *Backend) expectedLocked(chatID string) int {
+	n := 0
+	for _, mb := range b.members[chatID] {
+		if mb.JID != selfJID {
+			n++
+		}
+	}
+	return n
+}
+
+// advanceLocked raises message i's status to st (never backwards, never
+// over a failed or pending-less state) and emits EventMessageStatus.
+func (b *Backend) advanceLocked(chatID string, i int, st model.MessageStatus) {
+	m := &b.msgs[chatID][i]
+	if st <= m.Status || m.Status == model.StatusFailed {
+		return
+	}
+	m.Status = st
+	if i == len(b.msgs[chatID])-1 {
+		if c, ok := b.chats[chatID]; ok {
+			c.LastStatus = st
+		}
+	}
+	b.emitLocked(model.Event{Type: model.EventMessageStatus, ChatID: chatID, MessageIDs: []string{m.ID}, NewStatus: st})
+}
+
+// aggregate is the group tick rule over the receipt rows (the real
+// backend's aggregateStatus, duplicated here on purpose): with expected
+// recipients (members but us), Played needs every recipient to have played
+// a voice message, Read every one to have read it, Delivered every one to
+// have it; otherwise Sent. expected <= 0 (roster unknown) falls back to
+// "anyone delivered".
+func aggregate(rows []model.RecipientStatus, expected int, voice bool) model.MessageStatus {
+	var delivered, read, played int
+	for _, r := range rows {
+		if r.Status >= model.StatusDelivered && r.Status != model.StatusFailed {
+			delivered++
+		}
+		if r.Status >= model.StatusRead && r.Status != model.StatusFailed {
+			read++
+		}
+		if r.Status == model.StatusPlayed {
+			played++
+		}
+	}
+	return aggregateCounts(delivered, read, played, expected, voice)
+}
+
+func aggregateCounts(delivered, read, played, expected int, voice bool) model.MessageStatus {
+	switch {
+	case expected <= 0:
+		if delivered > 0 {
+			return model.StatusDelivered
+		}
+		return model.StatusSent
+	case voice && played >= expected:
+		return model.StatusPlayed
+	case read >= expected:
+		return model.StatusRead
+	case delivered >= expected:
+		return model.StatusDelivered
+	}
+	return model.StatusSent
+}
+
+// isVoice reports whether m is a voice note (the only kind that can be played).
+func isVoice(m model.Message) bool { return m.Media != nil && m.Media.Voice }

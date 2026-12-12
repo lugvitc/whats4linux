@@ -103,6 +103,31 @@ func (b *Backend) Presences() []ChatPresence {
 // as the real backend derives MentionedJID when sending, so textfmt.Parse
 // makes them Mention entities.
 func mentionJIDs(markup string) []string {
+	return mentionTokens(markup, func(d string) string { return d + "@s.whatsapp.net" })
+}
+
+// mentionJIDsLocked is mentionJIDs for a send to chatID: a token whose
+// digits are the user part of a LID member of that group resolves to the
+// member's "<digits>@lid" JID; every other number stays a phone number
+// (a PN that happens to equal a LID user is not rewritten elsewhere).
+// Caller holds b.mu.
+func (b *Backend) mentionJIDsLocked(chatID, markup string) []string {
+	lids := map[string]string{}
+	for _, mb := range b.members[chatID] {
+		if u, ok := strings.CutSuffix(mb.JID, "@lid"); ok {
+			lids[u] = mb.JID
+		}
+	}
+	return mentionTokens(markup, func(d string) string {
+		if j, ok := lids[d]; ok {
+			return j
+		}
+		return d + "@s.whatsapp.net"
+	})
+}
+
+// mentionTokens maps every "@<digits>" token of markup through jid.
+func mentionTokens(markup string, jid func(digits string) string) []string {
 	var out []string
 	for i := 0; i < len(markup); i++ {
 		if markup[i] != '@' {
@@ -113,7 +138,7 @@ func mentionJIDs(markup string) []string {
 			j++
 		}
 		if j > i+1 {
-			out = append(out, markup[i+1:j]+"@s.whatsapp.net")
+			out = append(out, jid(markup[i+1:j]))
 		}
 		i = j - 1
 	}
