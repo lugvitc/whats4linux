@@ -406,6 +406,12 @@ func TestMutateSendWithoutMutatorsReturnsMsg(t *testing.T) {
 
 func TestRegisterExtHooksPanicOnNil(t *testing.T) {
 	withExtHooks(t)
+	count := func() int {
+		hookMu.RLock()
+		defer hookMu.RUnlock()
+		return len(saveHooks) + len(receiptHooks) + len(historyHooks) + len(opHooks) + len(sendMutators)
+	}
+	before := count() // milestone init() registrations may already be present
 	for name, f := range map[string]func(){
 		"save":    func() { registerSaveHook(nil) },
 		"receipt": func() { registerReceiptHook(nil) },
@@ -422,9 +428,7 @@ func TestRegisterExtHooksPanicOnNil(t *testing.T) {
 			f()
 		}()
 	}
-	hookMu.RLock()
-	defer hookMu.RUnlock()
-	if len(saveHooks)+len(receiptHooks)+len(historyHooks)+len(opHooks)+len(sendMutators) != 0 {
+	if count() != before {
 		t.Fatal("nil hook registered")
 	}
 }
