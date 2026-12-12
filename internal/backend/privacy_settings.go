@@ -167,6 +167,20 @@ func (b *Backend) fetchPrivacyKnown(ctx context.Context, base privacyState) (st 
 // for this account: setting it there has side effects WhatsApp's own apps
 // do not show.
 func (b *Backend) applyPrivacy(ctx context.Context, old, next privacyState) error {
+	return b.applyPrivacyKnown(ctx, old, next, true)
+}
+
+// rollbackAllowed reports whether a rollback may set read receipts to on:
+// not when the "before" value was only the default of an unknown setting
+// (rrKnown false), which may not be the server's real value.
+func rollbackAllowed(cat types.PrivacySettingType, to, rrKnown bool) bool {
+	return cat != privacyCatReadReceipts || rrKnown || !to
+}
+
+// applyPrivacyKnown is applyPrivacy where rrKnown tells whether
+// old.ReadReceipts is a stored value; when it is not, a failed change
+// never rolls read receipts back to on (they stay as applied).
+func (b *Backend) applyPrivacyKnown(ctx context.Context, old, next privacyState, rrKnown bool) error {
 	if old == next {
 		return nil
 	}
@@ -199,7 +213,9 @@ func (b *Backend) applyPrivacy(ctx context.Context, old, next privacyState) erro
 	for i, c := range todo {
 		if _, err := pc.SetPrivacySetting(ctx, c.cat, privacyValue(c.cat, c.to)); err != nil {
 			for _, done := range todo[:i] {
-				b.privacyRollback(pc, done.cat, done.from)
+				if rollbackAllowed(done.cat, done.from, rrKnown) {
+					b.privacyRollback(pc, done.cat, done.from)
+				}
 			}
 			return fmt.Errorf("backend: set privacy %s: %w", c.cat, err)
 		}
@@ -220,6 +236,12 @@ func (b *Backend) privacyRollback(pc privacyClient, cat types.PrivacySettingType
 // privacyUndo rolls a whole applied change back (SaveSettings after a
 // later step failed).
 func (b *Backend) privacyUndo(applied, before privacyState) {
+	b.privacyUndoKnown(applied, before, true)
+}
+
+// privacyUndoKnown is privacyUndo that never rolls read receipts back to
+// on when before.ReadReceipts was not a stored value (rrKnown false).
+func (b *Backend) privacyUndoKnown(applied, before privacyState, rrKnown bool) {
 	if applied == before {
 		return
 	}
@@ -228,7 +250,7 @@ func (b *Backend) privacyUndo(applied, before privacyState) {
 		b.log.Warnf("roll back privacy: %v", err)
 		return
 	}
-	if applied.ReadReceipts != before.ReadReceipts {
+	if applied.ReadReceipts != before.ReadReceipts && rollbackAllowed(privacyCatReadReceipts, before.ReadReceipts, rrKnown) {
 		b.privacyRollback(pc, privacyCatReadReceipts, before.ReadReceipts)
 	}
 	if applied.BlockUnknown != before.BlockUnknown {

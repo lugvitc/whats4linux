@@ -296,6 +296,8 @@ func TestSaveSettingsAutostartFailureRollsBackPrivacy(t *testing.T) {
 	a := m6sTestAutostart(t)
 	b, pw := m6sTestPrivacy(t)
 	ctx := context.Background()
+	setLocalReadReceipts(t, true) // known: rolled back to on (unknown: privacy_cas_test.go)
+	before := m6sTestFile(t, file)
 	// A symlink where the entry goes makes autostart fail.
 	if err := os.MkdirAll(a.dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -311,7 +313,7 @@ func TestSaveSettingsAutostartFailureRollsBackPrivacy(t *testing.T) {
 	if pw.p.ReadReceipts != types.PrivacySettingAll || pw.p.Messages != types.PrivacySettingAll {
 		t.Fatalf("privacy not rolled back: %+v %v", pw.p, pw.setLog())
 	}
-	if len(m6sTestFile(t, file)) != 0 || len(m6sTestSettingsEvents(b)) != 0 {
+	if !bytes.Equal(m6sTestFile(t, file), before) || len(m6sTestSettingsEvents(b)) != 0 {
 		t.Fatal("persisted or published after the failure")
 	}
 }
@@ -320,7 +322,8 @@ func TestSaveSettingsWriteFailureRollsBack(t *testing.T) {
 	m6sTestSettings(t)
 	a := m6sTestAutostart(t)
 	b, pw := m6sTestPrivacy(t)
-	_ = settings.CloseSettings() // every write now fails
+	setLocalReadReceipts(t, true) // known: rolled back to on
+	_ = settings.CloseSettings()  // every write now fails
 	s := model.DefaultSettings()
 	s.ReadReceipts, s.StartAtLogin = false, true
 	if err := b.SaveSettings(context.Background(), s); err == nil {
@@ -426,6 +429,8 @@ func TestSaveSettingsCancelled(t *testing.T) {
 	file := m6sTestSettings(t)
 	a := m6sTestAutostart(t)
 	b, pw := m6sTestPrivacy(t)
+	setLocalReadReceipts(t, true) // known: rolled back to on
+	before := m6sTestFile(t, file)
 	ctx, cancel := context.WithCancel(context.Background())
 	// The caller gives up after the server accepted the change but before
 	// the file is written: the change is undone, nothing persisted.
@@ -443,7 +448,7 @@ func TestSaveSettingsCancelled(t *testing.T) {
 	if pw.p.ReadReceipts != types.PrivacySettingAll || a.Enabled() {
 		t.Fatalf("not undone: %+v autostart %v", pw.p, a.Enabled())
 	}
-	if len(m6sTestFile(t, file)) != 0 || len(m6sTestSettingsEvents(b)) != 0 {
+	if !bytes.Equal(m6sTestFile(t, file), before) || len(m6sTestSettingsEvents(b)) != 0 {
 		t.Fatal("persisted after cancel")
 	}
 }

@@ -173,6 +173,18 @@ func validColour(c string) bool {
 	return true
 }
 
+// SettingsBaseSaver is implemented by settings services that save relative
+// to the settings the caller edited. SaveSettingsFrom is SaveSettings with
+// compare-and-set for the server-side privacy switches (read receipts,
+// block unknown): such a field is applied only when s changes it from base
+// AND base still holds the stored value; otherwise the stored value is
+// kept. It returns the settings in effect afterwards (what EventSettingsChanged
+// carries), so the caller can merge the fields it was refused. Disk and
+// network I/O; never call on the GTK main thread.
+type SettingsBaseSaver interface {
+	SaveSettingsFrom(ctx context.Context, base, s Settings) (Settings, error)
+}
+
 // SettingsService loads and saves the settings and the custom stylesheet.
 // Disk I/O; never call on the GTK main thread.
 type SettingsService interface {

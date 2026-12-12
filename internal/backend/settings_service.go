@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -101,35 +102,70 @@ func (b *Backend) LoadSettings(ctx context.Context) (model.Settings, error) {
 // the notification switch (an error rolls both back). ctx ending before
 // that write aborts cleanly. EventSettingsChanged follows (and
 // EventNotificationsToggled when the switch changed). Disk and network
-// I/O; never call it on the GTK main thread.
+// I/O; never call it on the GTK main thread. Callers that know the
+// settings they edited use SaveSettingsFrom (compare-and-set privacy).
 func (b *Backend) SaveSettings(ctx context.Context, s model.Settings) error {
+	_, err := b.saveSettings(ctx, nil, s)
+	return err
+}
+
+var _ model.SettingsBaseSaver = (*Backend)(nil)
+
+// SaveSettingsFrom implements model.SettingsBaseSaver: SaveSettings where
+// a privacy switch only changes when s changes it from base and base
+// still holds the stored value (privacyCAS). A UI holding a stale value
+// (the default shown while read receipts were unknown, then learned as off
+// by the sync after connect) can therefore never turn receipts on by
+// saving something else.
+func (b *Backend) SaveSettingsFrom(ctx context.Context, base, s model.Settings) (model.Settings, error) {
+	return b.saveSettings(ctx, &base, s)
+}
+
+// privacyCAS is the value of one privacy switch after a save: want when
+// the caller changed it (want != base) from the current value (base ==
+// cur), else cur.
+func privacyCAS(base, want, cur bool) bool {
+	if want != base && base == cur {
+		return want
+	}
+	return cur
+}
+
+func (b *Backend) saveSettings(ctx context.Context, base *model.Settings, s model.Settings) (model.Settings, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return model.Settings{}, err
 	}
 	if err := s.Validate(); err != nil {
-		return err
+		return model.Settings{}, err
 	}
 	if b.isClosing() {
-		return ErrClosed
+		return model.Settings{}, ErrClosed
 	}
 	s = settingsSvcClone(s)
 	settingsSvcMu.Lock()
 	defer settingsSvcMu.Unlock()
 	old := b.localSettings()
+	// An unknown read-receipt setting shows (and old holds) the default
+	// "on": a rollback must never send that to the server.
+	rrKnown := readReceiptsStored()
+	if base != nil {
+		s.ReadReceipts = privacyCAS(base.ReadReceipts, s.ReadReceipts, old.ReadReceipts)
+		s.BlockUnknown = privacyCAS(base.BlockUnknown, s.BlockUnknown, old.BlockUnknown)
+	}
 	oldP, newP := privacyOf(old), privacyOf(s)
 	if oldP != newP {
 		octx, done, err := b.op(ctx)
 		if err != nil {
-			return err
+			return model.Settings{}, err
 		}
-		err = b.applyPrivacy(octx, oldP, newP)
+		err = b.applyPrivacyKnown(octx, oldP, newP, rrKnown)
 		done()
 		if err != nil {
-			return err
+			return model.Settings{}, err
 		}
 	}
 	undo := func(autostartToo bool) {
-		b.privacyUndo(newP, oldP)
+		b.privacyUndoKnown(newP, oldP, rrKnown)
 		if autostartToo {
 			if err := newAutostartFn().Set(old.StartAtLogin); err != nil {
 				b.log.Warnf("settings: roll back start at login: %v", err)
@@ -140,12 +176,12 @@ func (b *Backend) SaveSettings(ctx context.Context, s model.Settings) error {
 	if autoChanged {
 		if err := newAutostartFn().Set(s.StartAtLogin); err != nil {
 			undo(false)
-			return err
+			return model.Settings{}, err
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		undo(autoChanged)
-		return err
+		return model.Settings{}, err
 	}
 	switchChanged := s.MessageNotifications != old.MessageNotifications
 	rrKept := s.ReadReceipts == old.ReadReceipts
@@ -165,13 +201,13 @@ func (b *Backend) SaveSettings(ctx context.Context, s model.Settings) error {
 	})
 	if err != nil {
 		undo(autoChanged)
-		return fmt.Errorf("backend: save settings: %w", err)
+		return model.Settings{}, fmt.Errorf("backend: save settings: %w", err)
 	}
 	if switchChanged {
 		b.notificationsToggled(s.MessageNotifications)
 	}
 	b.publishSettings(s)
-	return nil
+	return settingsSvcClone(s), nil
 }
 
 // settingsSvcNotificationsKey is the settings package's key of the
@@ -236,6 +272,12 @@ var readReceiptsKnownOn = func() bool {
 	v, ok := settings.Snapshot()[keyReadReceipts].(bool)
 	return ok && v
 }
+
+// receiptSendTimeout bounds the receipt sends made under settingsSvcMu
+// (whatsmeow's MarkRead may round-trip the privacy settings, 75 s by
+// default), so a slow server cannot hold the settings lock for long.
+// Tests shorten it.
+var receiptSendTimeout = 10 * time.Second
 
 // readReceiptType is the explicit receipt type for something read: "read"
 // when the setting is known on, else "read-self" (only our own devices

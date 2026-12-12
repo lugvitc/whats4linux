@@ -199,6 +199,8 @@ func (b *Backend) sendStatusReceipt(ctx context.Context, m model.Message) error 
 	}
 	settingsSvcMu.Lock()
 	defer settingsSvcMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, receiptSendTimeout)
+	defer cancel()
 	rt := readReceiptType()
 	if err := client.MarkRead(ctx, []types.MessageID{m.ID}, b.now(), types.StatusBroadcastJID, sender, rt); err != nil {
 		return fmt.Errorf("backend: status receipt: %w", err)

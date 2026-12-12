@@ -43,7 +43,8 @@ type settingsSave struct {
 	base      model.Settings // the saved state when the save started
 	busy      func(bool)
 	errText   func(error) string
-	announced bool // busy(true) was called
+	announced bool            // busy(true) was called
+	eff       *model.Settings // what the backend saved (SaveSettingsFrom), nil: s
 }
 
 // settingsPrefs is the per-Host preference controller. Main thread only
@@ -65,6 +66,10 @@ type settingsPrefs struct {
 	apply func(model.Settings)   // Host.ApplyPrefs
 	cur   func() model.Settings  // Host.Prefs
 	save  func(context.Context, model.Settings) error
+	// saveFrom saves relative to the base the change was made from
+	// (model.SettingsBaseSaver: the privacy switches are compare-and-set);
+	// nil: save.
+	saveFrom func(ctx context.Context, base, s model.Settings) (model.Settings, error)
 }
 
 // settingsPrefsOf returns h's controller, creating it on first use from
@@ -96,6 +101,9 @@ func newSettingsPrefs(h *Host) *settingsPrefs {
 	if svc, ok := h.Backend().(model.SettingsService); ok {
 		p.svc = svc
 		p.save = svc.SaveSettings
+		if bs, ok := svc.(model.SettingsBaseSaver); ok {
+			p.saveFrom = bs.SaveSettingsFrom
+		}
 	}
 	return p
 }
@@ -174,12 +182,24 @@ func (p *settingsPrefs) start(job *settingsSave) {
 		job.busy(true)
 	}
 	parent := p.ctx()
-	save := p.save
+	save, saveFrom, base := p.save, p.saveFrom, job.base
 	p.spawn(func() {
 		ctx, cancel := context.WithTimeout(parent, settingsSaveTimeout)
-		err := save(ctx, job.s)
+		var eff *model.Settings
+		var err error
+		if saveFrom != nil {
+			var got model.Settings
+			if got, err = saveFrom(ctx, base, job.s); err == nil {
+				eff = &got
+			}
+		} else {
+			err = save(ctx, job.s)
+		}
 		cancel()
-		p.post(func() { p.finished(job, err) })
+		p.post(func() {
+			job.eff = eff
+			p.finished(job, err)
+		})
 	})
 }
 
@@ -197,6 +217,9 @@ func (p *settingsPrefs) finished(job *settingsSave, err error) {
 	job.busy(false)
 	if err == nil {
 		p.saved = job.s
+		if job.eff != nil && !settingsEqual(*job.eff, job.s) {
+			p.refused(job, *job.eff)
+		}
 		p.restartNotice(job.base, job.s)
 	} else {
 		log.Printf("settings: save: %v", err)
@@ -216,6 +239,26 @@ func (p *settingsPrefs) finished(job *settingsSave, err error) {
 			return
 		}
 		p.start(next)
+	}
+}
+
+// refused takes the fields the backend kept at their stored value instead
+// of job's (a privacy switch the change did not make from the stored
+// value): they become saved, and replace job's value in the applied
+// settings and in a queued save wherever those still hold it.
+func (p *settingsPrefs) refused(job *settingsSave, eff model.Settings) {
+	p.saved = eff
+	cur := p.Current()
+	for _, i := range settingsDiff(job.s, eff) {
+		if settingsFieldEqual(cur, job.s, i) {
+			settingsSetField(&cur, eff, i)
+		}
+		if next := p.pending; next != nil && settingsFieldEqual(next.s, job.s, i) {
+			settingsSetField(&next.s, eff, i)
+		}
+	}
+	if !settingsEqual(p.Current(), cur) {
+		p.apply(cur)
 	}
 }
 

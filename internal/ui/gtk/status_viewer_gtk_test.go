@@ -660,10 +660,16 @@ func TestStatusViewerSeenVideo(t *testing.T) {
 	if v.video == nil || v.fullShown {
 		t.Fatal("video not opening")
 	}
-	waitCalls(t, st) // opened, not prepared: none
+	// While the stream prepares (the main loop runs), no call until it is
+	// shown.
 	v.mapped = true
 	v.sync()
-	pumpWithin(t, "prepared", 10*time.Second, func() bool { return v.fullShown })
+	pumpWithin(t, "prepared", 10*time.Second, func() bool {
+		if !v.fullShown && len(st.viewedCalls()) != 0 {
+			t.Fatal("reported before the video was prepared")
+		}
+		return v.fullShown
+	})
 	waitCalls(t, st, sender+"/v1")
 	v.close()
 }
