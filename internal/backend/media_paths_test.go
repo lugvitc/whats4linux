@@ -25,7 +25,8 @@ func TestMediaFileExt(t *testing.T) {
 		{"image/png", "", ".png"},
 		{"weird/type", "", ".bin"},
 		{"", "", ".bin"},
-		{"", "x.12345678", ".12345678"},
+		{"", "x.12345678", ".bin"}, // unknown types are not kept
+		{"application/zip", "x.12345678", ".zip"},
 		{"application/octet-stream", "setup.EXE", ".bin"},
 		{"application/x-desktop", "evil.desktop", ".bin"},
 		{"text/x-shellscript", "run.sh", ".bin"},
@@ -33,6 +34,22 @@ func TestMediaFileExt(t *testing.T) {
 		{"", "x.bat", ".bin"}, {"", "x.cmd", ".bin"}, {"", "x.com", ".bin"}, {"", "x.scr", ".bin"},
 		{"", "x.jar", ".bin"}, {"", "x.run", ".bin"}, {"", "x.py", ".bin"}, {"", "x.pl", ".bin"},
 		{"application/pdf", "fine.pdf", ".pdf"},
+		// Handler-run types beyond the obvious executables.
+		{"", "x.jnlp", ".bin"}, {"", "x.js", ".bin"}, {"", "x.jse", ".bin"}, {"", "x.vbe", ".bin"},
+		{"", "x.wsf", ".bin"}, {"", "x.wsh", ".bin"}, {"", "x.hta", ".bin"}, {"", "x.reg", ".bin"},
+		{"", "x.msp", ".bin"}, {"", "x.cpl", ".bin"}, {"", "x.scf", ".bin"}, {"", "x.url", ".bin"},
+		{"", "x.inf", ".bin"}, {"", "x.kdelnk", ".bin"}, {"", "x.command", ".bin"}, {"", "x.tool", ".bin"},
+		{"", "x.deb", ".bin"}, {"", "x.rpm", ".bin"}, {"", "x.apk", ".bin"}, {"", "x.snap", ".bin"},
+		{"", "x.pyw", ".bin"}, {"", "x.pyz", ".bin"}, {"", "x.php", ".bin"}, {"", "x.tcl", ".bin"},
+		{"", "x.lua", ".bin"}, {"", "x.flatpakref", ".bin"}, {"", "x.svg", ".bin"}, {"", "x.html", ".bin"},
+		{"", "x.docm", ".bin"}, {"", "x.msi", ".bin"}, {"", "x.ps1", ".bin"}, {"", "x.vbs", ".bin"},
+		// A risky name falls back to the declared type's extension.
+		{"application/pdf", "x.jnlp", ".pdf"}, {"text/plain", "run.sh", ".txt"},
+		{"application/x-java-jnlp-file", "x.jnlp", ".bin"},
+		// Inert types keep their own extension (case folded).
+		{"", "a.DOCX", ".docx"}, {"", "a.xlsx", ".xlsx"}, {"", "a.odt", ".odt"}, {"", "a.csv", ".csv"},
+		{"", "a.md", ".md"}, {"", "a.epub", ".epub"}, {"", "a.7z", ".7z"}, {"", "a.rar", ".rar"},
+		{"", "a.zst", ".zst"}, {"", "a.heic", ".heic"}, {"", "a.flac", ".flac"}, {"", "a.mkv", ".mkv"},
 	} {
 		if got := mediaFileExt(tc.mime, tc.name); got != tc.want {
 			t.Errorf("mediaFileExt(%q, %q) = %q, want %q", tc.mime, tc.name, got, tc.want)
@@ -145,5 +162,22 @@ func TestMediaDownloadNameKeepsUserExtension(t *testing.T) {
 	b := &Backend{paths: paths{media: "/c/media"}}
 	if p, _ := b.mediaCachePath(sha32(1), "application/x-msdownload", "setup.exe"); filepath.Ext(p) != ".bin" {
 		t.Fatal(p)
+	}
+}
+
+// Every extension a mime type maps to is inert or ".bin", so a cached
+// file never carries a handler-run extension.
+func TestMimeExtAlwaysInert(t *testing.T) {
+	for _, m := range []string{
+		"", "weird/type", "application/pdf", "application/zip", "text/plain", "image/png", "image/gif",
+		"image/webp", "image/jpeg", "image/x-icon", "image/svg+xml", "audio/ogg", "audio/mpeg", "audio/mp4",
+		"audio/aac", "audio/wav", "audio/webm", "audio/opus", "audio/flac", "audio/amr", "video/mp4",
+		"video/3gpp", "video/webm", "video/quicktime", "video/x-matroska", "application/x-msdownload",
+		"application/x-desktop", "application/x-shellscript", "application/java-archive",
+		"application/x-java-jnlp-file", "application/vnd.android.package-archive", "text/html",
+	} {
+		if ext := mimeExt(m); ext != ".bin" && !inertDocExts[ext] {
+			t.Errorf("mimeExt(%q) = %q, not inert", m, ext)
+		}
 	}
 }

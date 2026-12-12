@@ -25,8 +25,8 @@ import (
 // name and ask with a save dialog only on a name clash (React
 // DownloadImageToFile); "Save as…" in the message menu always asks.
 // Documents open with the desktop's handler (GtkFileLauncher, which uses
-// the OpenURI portal when sandboxed) unless they look executable: those
-// are saved instead. Every backend call and file access runs off the main
+// the OpenURI portal when sandboxed) only when the open guard
+// (openguard.go) finds them inert; anything else is saved instead. Every backend call and file access runs off the main
 // thread; the UI goes through FetchMedia before it touches a LocalPath.
 
 const (
@@ -44,8 +44,9 @@ var (
 		fi, err := os.Stat(p)
 		return err == nil && fi.IsDir()
 	}
-	// saveDialogFn asks for a destination (GtkFileDialog.Save, GTK 4.10);
-	// done gets the chosen path or an error (dismissal included).
+	// saveDialogFn asks for a destination (GtkFileDialog.Save, GTK 4.10)
+	// until ctx (the session's) ends; done gets the chosen path or an
+	// error (dismissal and cancellation included).
 	saveDialogFn = showSaveDialog
 	// launchFileFn opens path with the desktop's default application
 	// (GtkFileLauncher, GTK 4.10); done gets the launch error.
@@ -141,55 +142,6 @@ func capSaveName(name string) string {
 		limit--
 	}
 	return stem[:limit] + ext
-}
-
-// riskyExts are extensions a desktop would run rather than show (R-M4-7,
-// plus the backend's executableExts and common script types).
-var riskyExts = map[string]bool{
-	".desktop": true, ".sh": true, ".bash": true, ".zsh": true, ".csh": true, ".ksh": true, ".fish": true,
-	".exe": true, ".msi": true, ".bat": true, ".cmd": true, ".com": true, ".scr": true, ".pif": true,
-	".jar": true, ".appimage": true, ".run": true, ".bin": true, ".elf": true, ".out": true,
-	".py": true, ".pl": true, ".rb": true, ".ps1": true, ".vbs": true, ".lnk": true, ".so": true,
-}
-
-// riskyMimes are executable or script media types (lower case, no
-// parameters).
-var riskyMimes = map[string]bool{
-	"application/x-executable": true, "application/x-sharedlib": true, "application/x-pie-executable": true,
-	"application/x-elf": true, "application/x-msdownload": true, "application/x-msdos-program": true,
-	"application/x-ms-dos-executable": true, "application/x-dosexec": true, "application/x-msi": true,
-	"application/vnd.microsoft.portable-executable": true, "application/x-shellscript": true,
-	"application/x-sh": true, "application/x-csh": true, "text/x-shellscript": true, "text/x-sh": true,
-	"application/x-desktop": true, "application/x-appimage": true, "application/vnd.appimage": true,
-	"application/x-iso9660-appimage": true, "application/java-archive": true, "application/x-java-archive": true,
-	"application/x-python": true, "text/x-python": true, "text/x-script.python": true, "application/x-perl": true,
-	"text/x-perl": true, "application/x-ruby": true, "application/x-bat": true, "application/x-ms-shortcut": true,
-}
-
-// riskyToOpen reports executable-looking documents (R-M4-7): a risky
-// extension or media type (case-insensitive), or content that starts like
-// a program (ELF, PE "MZ", a "#!" script, a desktop entry). Pure.
-func riskyToOpen(fileName, mime string, head []byte) bool {
-	if riskyExts[strings.ToLower(filepath.Ext(lastPathElem(fileName)))] {
-		return true
-	}
-	base, _, _ := strings.Cut(mime, ";")
-	if riskyMimes[strings.ToLower(strings.TrimSpace(base))] {
-		return true
-	}
-	return riskyHead(head)
-}
-
-// riskyHead reports program-like content.
-func riskyHead(head []byte) bool {
-	switch {
-	case len(head) >= 4 && string(head[:4]) == "\x7fELF",
-		len(head) >= 2 && string(head[:2]) == "MZ",
-		len(head) >= 2 && string(head[:2]) == "#!":
-		return true
-	}
-	text := strings.TrimLeft(strings.TrimPrefix(string(head), "\ufeff"), " \t\r\n")
-	return strings.HasPrefix(text, "[Desktop Entry]")
 }
 
 // isSavableMedia reports whether "Save as…" applies to m: an image,
@@ -401,7 +353,13 @@ func (r *saveRequest) fetchAndSave(dest string, reserve bool) {
 	})
 }
 
-// writeSave runs SaveMediaAs (blocking).
+// writeSave runs SaveMediaAs (blocking). With reserve (Downloads, no
+// dialog) dest is first created empty with O_EXCL: a file that appeared
+// since the clash check is never overwritten and a symlink there is never
+// followed. The trade-off: while the download runs an empty file of that
+// name exists, and a crash in between leaves it behind (a failed or
+// cancelled save removes it, removeIfEmpty); a later save of the same
+// name then asks with the dialog instead of overwriting it.
 func writeSave(ctx context.Context, svc model.MediaService, chatID, msgID, dest string, reserve bool) error {
 	if reserve {
 		f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
@@ -454,7 +412,7 @@ func (r *saveRequest) done(err error) {
 // dialog asks for a destination, then saves there (no reservation: the
 // dialog confirmed any overwrite). Dismissal is silent.
 func (r *saveRequest) dialog(title, folder, name string) {
-	saveDialogFn(r.h.Window(), title, folder, name, func(path string, err error) {
+	saveDialogFn(r.s.ctx, r.h.Window(), title, folder, name, func(path string, err error) {
 		switch {
 		case dialogDismissed(err):
 			r.done(context.Canceled)
@@ -528,11 +486,11 @@ func mediaFileName(m model.Message) string {
 // --- opening documents ---
 
 // openDocument opens a ready document: FetchMedia first (the backend
-// keeps or re-downloads the cached file), then off the main thread the
-// first bytes are sniffed; an executable-looking document (riskyToOpen) is
-// saved to Downloads instead ("Saved instead of opening <name>"), anything
-// else goes to GtkFileLauncher. No app for it → "No app to open <name>"
-// and the Save as dialog.
+// keeps or re-downloads the cached file), then checkAndLaunch: an inert
+// document goes to GtkFileLauncher, anything else is saved to Downloads
+// ("Saved instead of opening <name>"). No app for it → "No app to open
+// <name>" and the Save as dialog. Without a download coordinator (no
+// MediaService) nothing is opened: "Couldn't open <name>".
 func openDocument(h *Host, chat model.Chat, msg model.Message) {
 	openDocumentThen(h, chat, msg, nil)
 }
@@ -552,7 +510,9 @@ func openDocumentThen(h *Host, chat model.Chat, msg model.Message, after func(er
 	}
 	d := mediaDownloadsFor(h)
 	if !d.Available() {
-		checkAndLaunch(h, chat, msg, *md, finish)
+		// Never launch a bound LocalPath that did not come from FetchMedia.
+		h.Toast(i18n.Tf("Couldn't open %s", mediaDisplayName(msg, "")))
+		finish(errors.ErrUnsupported)
 		return
 	}
 	d.Fetch(chat.ID, msg.ID, func(got model.Media, err error) {
@@ -566,43 +526,6 @@ func openDocumentThen(h *Host, chat model.Chat, msg model.Message, after func(er
 		}
 		checkAndLaunch(h, chat, msg, got, finish)
 	})
-}
-
-// checkAndLaunch sniffs got's file off the main thread, then saves or
-// launches it.
-func checkAndLaunch(h *Host, chat model.Chat, msg model.Message, got model.Media, finish func(error)) {
-	path, post := got.LocalPath, hostPost(h)
-	name := mediaDisplayName(msg, "")
-	go func() {
-		head, err := readHead(path, riskyHeadBytes)
-		post(func() {
-			if err != nil {
-				log.Printf("open document %s/%s: %v", chat.ID, msg.ID, err)
-				h.Toast(i18n.Tf("Couldn't open %s", name))
-				finish(err)
-				return
-			}
-			if riskyToOpen(mediaFileName(msg), got.Mime, head) || riskyToOpen(path, "", nil) {
-				r, ok := newSaveRequest(h, chat, msg, savedInsteadToast)
-				if !ok {
-					h.Toast(i18n.Tf("Couldn't open %s", name))
-					finish(errors.ErrUnsupported)
-					return
-				}
-				r.after = finish
-				r.toDownloads()
-				return
-			}
-			launchFileFn(h.Window(), path, func(err error) {
-				if err != nil && !dialogDismissed(err) {
-					log.Printf("open document %s/%s: %v", chat.ID, msg.ID, err)
-					h.Toast(i18n.Tf("No app to open %s", name))
-					saveAsMedia(h, chat, msg)
-				}
-				finish(err)
-			})
-		})
-	}()
 }
 
 // readHead reads up to n bytes of path (regular files only).
@@ -623,7 +546,8 @@ func readHead(path string, n int) ([]byte, error) {
 // --- GTK seams ---
 
 // showSaveDialog is the GtkFileDialog save dialog.
-func showSaveDialog(win *gtk.Window, title, folder, name string, done func(path string, err error)) {
+// ctx is the session's: logout closes it (done gets context.Canceled).
+func showSaveDialog(ctx context.Context, win *gtk.Window, title, folder, name string, done func(path string, err error)) {
 	d := gtk.NewFileDialog()
 	d.SetTitle(title)
 	d.SetModal(true)
@@ -633,7 +557,7 @@ func showSaveDialog(win *gtk.Window, title, folder, name string, done func(path 
 	if folder != "" {
 		d.SetInitialFolder(gio.NewFileForPath(folder))
 	}
-	d.Save(context.Background(), win, func(res gio.AsyncResulter) {
+	d.Save(ctx, win, func(res gio.AsyncResulter) {
 		f, err := d.SaveFinish(res)
 		if err != nil || f == nil {
 			done("", err)

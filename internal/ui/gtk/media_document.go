@@ -74,7 +74,7 @@ type documentPart struct {
 
 func newDocumentPart(h *Host) BubblePart {
 	p := &documentPart{h: h}
-	p.root = gtk.NewBox(gtk.OrientationHorizontal, 12)
+	p.root = newDocCardBox(12) // accessible role: button
 	p.root.AddCSSClass("doc-card")
 	p.root.SetSizeRequest(240, -1)
 	p.root.SetHAlign(gtk.AlignStart)
@@ -120,6 +120,8 @@ func newDocumentPart(h *Host) BubblePart {
 	p.button.SetChild(newIcon(iconMediaDownload, 20, "doc-button-icon"))
 	p.button.AddCSSClass("doc-button")
 	p.button.SetTooltipText(i18n.T("Download"))
+	p.button.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel},
+		[]coreglib.Value{*coreglib.NewValue(i18n.T("Download"))}) // icon-only
 	p.button.SetVAlign(gtk.AlignCenter)
 	p.button.ConnectClicked(p.save)
 	p.ov = newMediaOverlay(p.download, p.cancel)
@@ -314,22 +316,26 @@ func downloadToastShot(h *Host, done func(error)) {
 		done(errors.New("download-toast: no ready document on screen"))
 		return
 	}
-	dir, err := os.MkdirTemp("", "w4l-download-toast-")
-	if err != nil {
-		done(err)
-		return
-	}
 	r, ok := newSaveRequest(h, chat, msg, downloadedToast)
 	if !ok {
-		os.RemoveAll(dir)
 		done(errors.New("download-toast: the backend cannot save media"))
 		return
 	}
-	r.s.dir = filepath.Clean(dir)
-	r.after = func(err error) {
-		r.s.dir = ""
-		go os.RemoveAll(dir)
-		done(err)
-	}
-	r.toDownloads()
+	post := hostPost(h)
+	go func() { // file system work stays off the main thread
+		dir, err := os.MkdirTemp("", "w4l-download-toast-")
+		post(func() {
+			if err != nil {
+				done(err)
+				return
+			}
+			r.s.dir = filepath.Clean(dir)
+			r.after = func(err error) {
+				r.s.dir = ""
+				go os.RemoveAll(dir)
+				done(err)
+			}
+			r.toDownloads()
+		})
+	}()
 }

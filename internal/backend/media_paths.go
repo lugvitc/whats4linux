@@ -22,11 +22,24 @@ var extraMediaExts = map[string]string{
 	"video/x-matroska": ".mkv",
 }
 
-// executableExts are extensions a launcher would run; cached files never
-// carry them (the user-facing save name keeps the original).
-var executableExts = map[string]bool{
-	".desktop": true, ".sh": true, ".exe": true, ".bat": true, ".cmd": true, ".com": true, ".scr": true,
-	".jar": true, ".appimage": true, ".run": true, ".bin": true, ".py": true, ".pl": true,
+// inertDocExts are the document extensions a cached file may keep: inert
+// document, archive, image, audio and video types a desktop shows rather
+// than runs (the UI's open guard, internal/ui/gtk openguard.go
+// safeOpenExts, uses the same list). Any other document extension (.exe,
+// .desktop, .jnlp, .hta, .deb, .svg, …) is replaced by the mime type's
+// extension, which is always one of these or ".bin". The user-facing save
+// name keeps the original.
+var inertDocExts = map[string]bool{
+	".pdf": true, ".doc": true, ".docx": true, ".odt": true, ".rtf": true, ".xls": true, ".xlsx": true,
+	".ods": true, ".csv": true, ".ppt": true, ".pptx": true, ".odp": true, ".txt": true, ".md": true,
+	".log": true, ".epub": true,
+	".zip": true, ".7z": true, ".tar": true, ".gz": true, ".tgz": true, ".xz": true, ".bz2": true,
+	".zst": true, ".rar": true,
+	".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true, ".bmp": true, ".tif": true,
+	".tiff": true, ".heic": true, ".heif": true, ".avif": true,
+	".mp3": true, ".m4a": true, ".aac": true, ".ogg": true, ".oga": true, ".opus": true, ".wav": true,
+	".flac": true, ".amr": true, ".weba": true,
+	".mp4": true, ".m4v": true, ".mov": true, ".mkv": true, ".webm": true, ".avi": true, ".3gp": true,
 }
 
 // mimeExt is the cache/save extension for any media mime type (".bin" when
@@ -60,14 +73,11 @@ func safeExt(name string) string {
 }
 
 // mediaFileExt is a safe extension for a cached download: the document's own
-// extension when it is 1..8 ASCII letters/digits (so a launcher picks the
-// right application) and not executable (then ".bin"), else the extension
-// of mime. Pure.
+// extension when it is an inert type (inertDocExts, so a launcher picks the
+// right application), else the extension of mime (".bin" when unknown).
+// Pure.
 func mediaFileExt(mime, fileName string) string {
-	if ext := safeExt(fileName); ext != "" {
-		if executableExts[ext] {
-			return ".bin"
-		}
+	if ext := safeExt(fileName); inertDocExts[ext] {
 		return ext
 	}
 	return mimeExt(mime)

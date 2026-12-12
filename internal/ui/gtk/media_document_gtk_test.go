@@ -52,7 +52,7 @@ func newDocEnv(t *testing.T) *docEnv {
 	mediaSavesFor(e.h).dir = e.dir
 	prevD, prevL := saveDialogFn, launchFileFn
 	t.Cleanup(func() { saveDialogFn, launchFileFn = prevD, prevL })
-	saveDialogFn = func(_ *gtk.Window, title, folder, name string, done func(string, error)) {
+	saveDialogFn = func(_ context.Context, _ *gtk.Window, title, folder, name string, done func(string, error)) {
 		e.dialogs = append(e.dialogs, title+"|"+folder+"|"+name)
 		done("", context.Canceled)
 	}
