@@ -1,0 +1,139 @@
+/* Lightbox (M4 Task 6). Lightbox.tsx: fixed inset-0 bg-black/90; the
+ * close × is text-3xl text-white/80 hover:text-white at right-4 top-3;
+ * the picture is at most 92vw × 92vh. WhatsApp Web: round translucent
+ * side arrows, sender and time top left. The viewer is dark in both
+ * themes. */
+
+.full-page-layer.lightbox-layer,
+.dark .full-page-layer.lightbox-layer {
+  background-color: transparent;
+}
+
+.lightbox {
+  background-color: rgba(0, 0, 0, 0.9);
+  color: #ffffff;
+}
+
+.lightbox:focus-visible {
+  outline: none;
+}
+
+.lightbox-stage,
+.lightbox-stage > viewport {
+  background: none;
+}
+
+.lightbox-bar {
+  padding: 12px 16px;
+  background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0));
+}
+
+.lightbox-name {
+  color: #ffffff;
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.lightbox-when {
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 13px;
+}
+
+button.lightbox-close,
+button.lightbox-action {
+  min-width: 0;
+  min-height: 0;
+  padding: 6px;
+  border: none;
+  border-radius: 9999px;
+  background: none;
+  box-shadow: none;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+button.lightbox-close:hover,
+button.lightbox-action:hover {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.lightbox button.lightbox-nav,
+.dark .lightbox button.lightbox-nav {
+  min-width: 0;
+  min-height: 0;
+  margin: 0 16px;
+  padding: 10px;
+  border: none;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: none;
+  color: #ffffff;
+}
+
+.lightbox button.lightbox-nav:hover,
+.dark .lightbox button.lightbox-nav:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+button.lightbox-play {
+  min-width: 0;
+  min-height: 0;
+  padding: 18px;
+  border: none;
+  border-radius: 9999px;
+  background-color: rgba(0, 0, 0, 0.55);
+  box-shadow: none;
+  color: #ffffff;
+}
+
+button.lightbox-play:hover {
+  background-color: rgba(0, 0, 0, 0.7);
+}
+
+button.lightbox-close:focus-visible,
+button.lightbox-action:focus-visible,
+button.lightbox-nav:focus-visible,
+button.lightbox-play:focus-visible,
+button.lightbox-retry:focus-visible {
+  outline: 2px solid #25d366;
+  outline-offset: 2px;
+}
+
+.lightbox-busy {
+  padding: 16px;
+  border-radius: 12px;
+  background-color: rgba(0, 0, 0, 0.4);
+  color: #ffffff;
+}
+
+.lightbox-progress {
+  color: #ffffff;
+  font-size: 13px;
+}
+
+.lightbox-status {
+  padding: 16px 20px;
+  border-radius: 12px;
+  background-color: rgba(0, 0, 0, 0.6);
+}
+
+.lightbox-status-text {
+  color: #ffffff;
+}
+
+button.lightbox-retry {
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 9999px;
+  background: none;
+  box-shadow: none;
+  color: #ffffff;
+  padding: 4px 16px;
+}
+
+.lightbox-caption {
+  margin: 0 64px 24px 64px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background-color: rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+}
