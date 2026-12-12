@@ -41,7 +41,9 @@ func registerChatInfo() {
 			toggleChatInfo(h, chat)
 		}
 	})
-	registerChatBanner(ChatBannerSpec{ID: "chatinfo-notice", Order: 50, New: newInfoBanner})
+	// Before the send lock (-100): the blocked bar replaces the composer.
+	registerComposerAccessory(ComposerAccessorySpec{ID: infoBlockedBarID, Slot: ComposerAbove, Order: -110,
+		New: func(h *Host) ComposerAccessory { return newInfoBanner(h) }})
 	for _, t := range []model.EventType{model.EventGroupUpdate, model.EventBlockChanged, model.EventChatMuted,
 		model.EventChatUpdate, model.EventPictureUpdate} {
 		registerEventHandler(t, "chatinfo", onInfoEvent)

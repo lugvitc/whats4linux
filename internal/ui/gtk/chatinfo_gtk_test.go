@@ -543,7 +543,7 @@ func TestChatInfoLeaveFlow(t *testing.T) {
 			p := panelOf(u)
 			b := bannerOf(u)
 			return !p.selfIsMember() && !p.actions.exit.Visible() && p.actions.report.Visible() &&
-				!p.mute.timerRow.Visible() && b.root.Visible() && b.label.Text() == bannerLeft && !b.unblock.Visible()
+				!p.mute.timerRow.Visible() && !b.root.Visible() // a left group is the send lock's notice
 		}},
 		uiStep{"toast", func(u *ui) bool {
 			if toast(u) != doneExit {
@@ -674,9 +674,15 @@ func TestBlockedBannerFollowsEvents(t *testing.T) {
 			go fb.LeaveGroup(ctx, fake.M5GroupID)
 			return true
 		}},
-		uiStep{"left banner", func(u *ui) bool {
-			b := bannerOf(u)
-			return b.root.Visible() && b.label.Text() == bannerLeft
+		uiStep{"left: no bar (the send lock's notice)", func(u *ui) bool {
+			return infoStateOf(u.c.Host()).left[fake.M5GroupID] || !bannerOf(u).root.Visible()
+		}},
+		stepSettle("left", 300*time.Millisecond),
+		uiStep{"still no bar", func(u *ui) bool {
+			if bannerOf(u).root.Visible() {
+				failf("bar shown for a left group")
+			}
+			return true
 		}},
 	)...)
 }
