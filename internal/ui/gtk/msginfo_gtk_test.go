@@ -314,8 +314,9 @@ func TestMessageInfoAvatarsAndReuse(t *testing.T) {
 			}
 			return true
 		}},
-		// A receipt moves Hiroshi from "Sent to" into "Read by" (and
-		// "Delivered to"): only his new rows are created, the old one goes.
+		// A receipt moves Hiroshi from "Sent to" into "Read by" (one
+		// section per recipient, no longer also under "Delivered to"): only
+		// his new row is created, the old one goes.
 		uiStep{"receipt", func(u *ui) bool {
 			go b.SimulateReceipt(fake.M3GroupID, fake.M3MsgReceipts, hiroshi, model.StatusRead)
 			return true

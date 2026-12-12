@@ -1,10 +1,12 @@
 package gtkui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -910,5 +912,74 @@ func TestReadHeadFIFO(t *testing.T) {
 			f.Close()
 		}
 		t.Fatal("readHead blocked on a FIFO")
+	}
+}
+
+func sizedDoc(id, name string, size int64) model.Message {
+	m := readyDoc(id, name)
+	m.Media.Size = size
+	return m
+}
+
+// The same file already in Downloads (same size): a toast, no dialog, no save.
+func TestSaveToDownloadsAlreadyThere(t *testing.T) {
+	e := newSaveEnv(t)
+	writeTemp(t, e.dir, "report.pdf", "12345")
+	var after []error
+	r, _ := newSaveRequest(e.h, model.Chat{}, sizedDoc("d1", "report.pdf", 5), downloadedToast)
+	r.after = func(err error) { after = append(after, err) }
+	r.toDownloads()
+	e.until(t, func() bool { return len(e.toasts) > 0 })
+	if !slices.Equal(e.toasts, []string{"Already in Downloads"}) || len(e.dialogs) != 0 ||
+		len(e.svc.savedTo()) != 0 || e.svc.fetches != 0 {
+		t.Fatalf("toasts %v dialogs %v saves %v", e.toasts, e.dialogs, e.svc.savedTo())
+	}
+	if len(mediaSavesFor(e.h).busy) != 0 || len(after) != 1 || after[0] != nil {
+		t.Fatalf("busy %v after %v", mediaSavesFor(e.h).busy, after)
+	}
+}
+
+// A different size, an unknown size or a non-regular file still asks.
+func TestSaveToDownloadsDifferentFileAsks(t *testing.T) {
+	for name, size := range map[string]int64{"other size": 99, "unknown size": 0} {
+		t.Run(name, func(t *testing.T) {
+			e := newSaveEnv(t)
+			writeTemp(t, e.dir, "report.pdf", "12345")
+			e.dialogErr = context.Canceled
+			saveToDownloads(e.h, model.Chat{}, sizedDoc("d1", "report.pdf", size))
+			e.until(t, func() bool { return len(e.dialogs) > 0 })
+			if len(e.toasts) != 0 {
+				t.Fatalf("toasts %v", e.toasts)
+			}
+		})
+	}
+	t.Run("directory", func(t *testing.T) {
+		e := newSaveEnv(t)
+		if err := os.Mkdir(filepath.Join(e.dir, "report.pdf"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		e.dialogErr = context.Canceled
+		saveToDownloads(e.h, model.Chat{}, sizedDoc("d1", "report.pdf", 0))
+		e.until(t, func() bool { return len(e.dialogs) > 0 })
+	})
+}
+
+// Dismissals and errors of the save dialog are logged, not toasted silently.
+func TestSaveDialogLogsOutcome(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	e := newSaveEnv(t)
+	e.dialogErr = codedErr{uint32(gtk.DialogErrorQuark()), int(gtk.DialogErrorDismissed)}
+	r, _ := newSaveRequest(e.h, model.Chat{}, readyDoc("d1", "a.pdf"), downloadedToast)
+	r.dialog("t", e.dir, "a.pdf")
+	if !strings.Contains(buf.String(), "save dialog c@s.whatsapp.net/d1: dismissed") {
+		t.Fatalf("dismissal not logged: %q", buf.String())
+	}
+	buf.Reset()
+	e.dialogErr = errors.New("portal down")
+	r.dialog("t", e.dir, "a.pdf")
+	if !strings.Contains(buf.String(), "portal down") {
+		t.Fatalf("error not logged: %q", buf.String())
 	}
 }

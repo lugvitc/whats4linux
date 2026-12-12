@@ -417,6 +417,7 @@ func (s *Sidebar) setupRow(obj *coreglib.Object) {
 	}
 	r := newChatRow(s.c)
 	r.names = s.mentionName
+	r.item = item
 	item.SetChild(r.root)
 	s.rows[obj.Native()] = r
 	click := gtk.NewGestureClick()
@@ -445,6 +446,7 @@ func (s *Sidebar) bindRow(obj *coreglib.Object) {
 		return
 	}
 	r.bind(chat, id == s.list.selected, s.now())
+	item.SetAccessibleLabel(r.a11y) // the list item is what AT sees as the row
 }
 
 // mentionName resolves a mentioned JID for the chat-list previews: the
@@ -466,6 +468,9 @@ func (s *Sidebar) namesChanged() {
 			continue
 		}
 		r.bind(chat, r.id == s.list.selected, s.now())
+		if r.item != nil {
+			r.item.SetAccessibleLabel(r.a11y)
+		}
 	}
 }
 
@@ -583,7 +588,10 @@ func (s *Sidebar) RefreshAvatar(jid string) {
 		}
 	}
 	if jid == s.selfJID {
+		// Our own picture event also marks the push name arriving, so
+		// refetch the profile (name + picture), not just the picture.
 		s.self.Reload()
+		s.loadSelf()
 	}
 }
 

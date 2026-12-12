@@ -296,19 +296,27 @@ func (r *saveRequest) toDownloads() {
 			dir = downloadsDir()
 		}
 		var target string
-		clash := false
+		clash, same := false, false
 		if err == nil && dir == "" {
 			err = errNoSaveDir
 		}
 		if err == nil {
 			target = downloadTarget(dir, name)
-			_, lerr := os.Lstat(target)
+			fi, lerr := os.Lstat(target)
 			clash = lerr == nil
+			// The same media saved earlier: a regular file of the size the
+			// message announces (an unknown size never matches).
+			same = clash && fi.Mode().IsRegular() && r.msg.Media != nil &&
+				r.msg.Media.Size > 0 && fi.Size() == r.msg.Media.Size
 		}
 		post(func() {
 			switch {
 			case err != nil:
 				r.fail(err, mediaDisplayName(r.msg, name))
+			case same:
+				delete(r.s.busy, k)
+				r.h.Toast(i18n.T("Already in Downloads"))
+				r.done(nil)
 			case clash:
 				delete(r.s.busy, k)
 				r.dialog(i18n.T("File already exists. Save as…"), dir, filepath.Base(target))
@@ -415,10 +423,13 @@ func (r *saveRequest) dialog(title, folder, name string) {
 	saveDialogFn(r.s.ctx, r.h.Window(), title, folder, name, func(path string, err error) {
 		switch {
 		case dialogDismissed(err):
+			log.Printf("save dialog %s/%s: dismissed (%v)", r.chat.ID, r.msg.ID, err)
 			r.done(context.Canceled)
 		case err == nil && path == "":
+			log.Printf("save dialog %s/%s: %v", r.chat.ID, r.msg.ID, errNotLocal)
 			r.fail(errNotLocal, name)
 		case err != nil:
+			log.Printf("save dialog %s/%s: %v", r.chat.ID, r.msg.ID, err)
 			r.fail(err, name)
 		default:
 			r.fetchAndSave(path, false)

@@ -1,12 +1,15 @@
 package gtkui
 
 import (
+	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
@@ -39,6 +42,8 @@ type chatRow struct {
 	id                   string        // chat bound to the row
 	avatarID, avatarName string        // what the avatar currently shows
 	names                view.NameFunc // mention names in the preview (nil = "@<digits>")
+	item                 *gtk.ListItem // the list item showing the row (accessible label)
+	a11y                 string        // accessible name of the bound chat (see rowAccessibleName)
 }
 
 func newChatRow(c *Context) *chatRow {
@@ -129,7 +134,26 @@ func (r *chatRow) bind(chat model.Chat, selected bool, now time.Time) {
 	if chat.Unread > 0 {
 		r.badge.SetText(badgeText(chat.Unread))
 	}
+	r.a11y = rowAccessibleName(chat.Name, text, r.time.Text(), chat)
 	setClass(&r.root.Widget, "selected", selected)
+}
+
+// rowAccessibleName is what a screen reader says for a chat-list row:
+// "<name>, <preview>, <time>, <N unread>"; empty parts are left out. Pure.
+func rowAccessibleName(name, preview, when string, chat model.Chat) string {
+	parts := make([]string, 0, 4)
+	for _, p := range []string{name, preview, when} {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	switch {
+	case chat.Unread > 0:
+		parts = append(parts, fmt.Sprintf(i18n.N("%d unread message", "%d unread messages", chat.Unread), chat.Unread))
+	case chat.MarkedUnread:
+		parts = append(parts, i18n.T("Marked as unread"))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // badgeText copies ChatScreen.tsx: counts above 99 show "99+".

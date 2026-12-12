@@ -156,6 +156,7 @@ func newStickerPart(h *Host) BubblePart {
 	s := &stickerPart{mediaPart: newMediaPart(h, model.KindSticker, fitContain, true)}
 	s.root.AddCSSClass("media-sticker")
 	s.pic.SetAlternativeText(i18n.T("Sticker"))
+	setActivatorLabel(s.act, i18n.T("Sticker"))
 	s.onTexture = s.setTexture
 	s.onUnbind = s.reset
 	s.onActivateReady = s.replay

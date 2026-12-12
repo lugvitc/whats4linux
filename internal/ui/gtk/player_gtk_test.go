@@ -824,8 +824,8 @@ func TestVideoKeyboardActivation(t *testing.T) {
 	h := c.host()
 	v := newVideoPart(h).(*videoPart)
 	showInWindow(t, v.Root())
-	if !v.pic.Focusable() {
-		t.Fatal("video picture not focusable")
+	if !v.act.Focusable() || v.pic.Focusable() {
+		t.Fatal("the video activator button (not the picture) must hold the focus")
 	}
 	if v.onKey(gdk.KEY_Return, 0) {
 		t.Fatal("unbound part handled a key")
