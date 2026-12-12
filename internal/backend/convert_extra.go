@@ -2,11 +2,13 @@ package backend
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -301,5 +303,29 @@ func contentFields(msg *waE2E.Message) []string {
 		}
 		return true
 	})
+	// Fields this protobuf version does not know (truly new types): by
+	// number, once each, never their bytes.
+	seen := map[protowire.Number]bool{}
+	var nums []protowire.Number
+	for raw := msg.ProtoReflect().GetUnknown(); len(raw) > 0; {
+		num, typ, n := protowire.ConsumeTag(raw)
+		if n < 0 {
+			break
+		}
+		raw = raw[n:]
+		if m := protowire.ConsumeFieldValue(num, typ, raw); m < 0 {
+			raw = nil
+		} else {
+			raw = raw[m:]
+		}
+		if !seen[num] {
+			seen[num] = true
+			nums = append(nums, num)
+		}
+	}
+	slices.Sort(nums)
+	for _, num := range nums {
+		out = append(out, fmt.Sprintf("#%d", num))
+	}
 	return out
 }

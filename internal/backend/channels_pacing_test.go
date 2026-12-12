@@ -345,3 +345,33 @@ func TestStatusConnHook(t *testing.T) {
 		t.Fatalf("log %v", lg2.lines)
 	}
 }
+
+// A list fetch cut by a disconnect starts no backoff: the Connected of a
+// quick reconnect still syncs the list.
+func TestChannelListNoBackoffOnDisconnect(t *testing.T) {
+	for _, cut := range []error{whatsmeow.ErrNotConnected, whatsmeow.ErrIQDisconnected,
+		&whatsmeow.DisconnectedError{Action: "mex query"}} {
+		b, cf := newChannelFake(t, []*types.NewsletterMetadata{channelMeta(chanA, "A", false)}, nil)
+		fail := true
+		cf.set(func(f *channelFakeWA) {
+			f.subscribed = func(context.Context) ([]*types.NewsletterMetadata, error) {
+				if fail {
+					return nil, cut
+				}
+				return []*types.NewsletterMetadata{channelMeta(chanA, "A", false)}, nil
+			}
+		})
+		if _, err := b.ListChannels(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		cf.set(func(*channelFakeWA) { fail = false })
+		b.handleEvent(&events.Connected{}) // same instant: within any backoff
+		waitTasks(b)
+		if n := cf.count("GetSubscribedNewsletters"); n != 2 {
+			t.Fatalf("%v: %d list fetches", cut, n)
+		}
+		if cs, err := b.ListChannels(context.Background()); err != nil || len(cs) != 1 {
+			t.Fatalf("%v: channels %v %v", cut, cs, err)
+		}
+	}
+}

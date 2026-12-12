@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -64,17 +65,35 @@ func (b *Backend) FetchMedia(ctx context.Context, chatID, messageID string) (mod
 // renamed over destPath (replacing a regular file the user confirmed).
 // model.ErrInvalid for a bad destination. Network and disk I/O; never call
 // it on the GTK main thread. The outcome is logged (success at info,
-// failure at warn; a cancelled save not at all).
+// failure at warn; a cancelled save not at all) naming only the folder's
+// last element, never the path (home folder, user name) or the file name.
 func (b *Backend) SaveMediaAs(ctx context.Context, chatID, messageID, destPath string) error {
 	err := b.saveMediaAs(ctx, chatID, messageID, destPath)
 	switch {
 	case err == nil:
-		b.log.Infof("saved media %s to %s", messageID, destPath)
+		b.log.Infof("saved media %s to folder %s", messageID, filepath.Base(filepath.Dir(filepath.Clean(destPath))))
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 	default:
-		b.log.Warnf("save media %s: %v", messageID, err)
+		b.log.Warnf("save media %s: %s", messageID, redactSavePath(err.Error(), destPath))
 	}
 	return err
+}
+
+// redactSavePath removes a save destination from an error text for the
+// log: the destination itself (plain or quoted, as given or cleaned)
+// becomes "<destination>", and its folder (temp files live there) its last
+// element.
+func redactSavePath(msg, destPath string) string {
+	clean := filepath.Clean(destPath)
+	for _, p := range []string{strconv.Quote(destPath), strconv.Quote(clean), destPath, clean} {
+		if len(p) > 1 {
+			msg = strings.ReplaceAll(msg, p, "<destination>")
+		}
+	}
+	if dir := filepath.Dir(clean); len(dir) > 1 {
+		msg = strings.ReplaceAll(msg, dir, "<"+filepath.Base(dir)+">")
+	}
+	return msg
 }
 
 func (b *Backend) saveMediaAs(ctx context.Context, chatID, messageID, destPath string) error {
