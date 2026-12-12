@@ -10,11 +10,14 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	glibv2 "github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
@@ -98,31 +101,54 @@ func waitRetired(t *testing.T) {
 	}
 }
 
+// mediaTempDir is a t.TempDir for files that real media streams play: the
+// test waits for its retired streams (waitRetired) before the directory is
+// removed.
+func mediaTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Cleanup(func() { waitRetired(t) }) // runs before the removal
+	return dir
+}
+
 // tail is the last n lines of s.
 func tail(s string, n int) string {
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
 	return strings.Join(lines[max(0, len(lines)-n):], "\n")
 }
 
-// TestMediaFileReleaseStressChild is TestMediaFileReleaseIsSafe's child.
+// TestMediaFileReleaseStressChild is TestMediaFileReleaseIsSafe's child:
+// audio (WAV), video (VP8 WebM: GL paintable) and a file that fails before
+// it is prepared, released while preparing, while playing and never played.
 func TestMediaFileReleaseStressChild(t *testing.T) {
 	if os.Getenv(releaseStressEnv) == "" {
 		t.Skip("run by TestMediaFileReleaseIsSafe")
 	}
 	testUI(t)
-	wav := writeWAV(t, t.TempDir(), "s.wav", time.Second)
+	dir := mediaTempDir(t)
+	wav := writeWAV(t, dir, "s.wav", time.Second)
 	requireMediaBackend(t, wav)
+	broken := filepath.Join(dir, "broken.wav")
+	if err := os.WriteFile(broken, []byte("this is not audio at all"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{wav, wav, wav, sampleWebM(t), broken}
+	prevMax := retireMax
+	retireMax = releaseStressRounds // the cap is TestRetireMediaFile's
+	t.Cleanup(func() { retireMax = prevMax })
 	mc := glibv2.MainContextDefault()
-	guarded := 0
+	guarded, failed := 0, 0
 	for i := range releaseStressRounds {
-		s := newMediaStream(wav, true, i%2 == 0)
+		s := newMediaStream(files[i%len(files)], true, i%2 == 0)
 		switch i % 3 {
 		case 0: // released while GStreamer prepares it
 			s.Play()
-		case 1: // released while playing (position ticks)
+		case 1: // released while playing (position ticks), or failed
 			s.Play()
-			pumpWithin(t, "prepared", 10*time.Second, func() bool { return s.Prepared() || s.Error() != nil })
-			if mediaFileGuardable(s.mf) {
+			pumpWithin(t, "prepared or failed", 10*time.Second, func() bool { return s.Prepared() || s.Error() != nil })
+			if s.Error() != nil {
+				failed++
+			} else if mediaFileGuardable(s.mf) {
 				guarded++
 			}
 			time.Sleep(time.Duration(i%7) * time.Millisecond)
@@ -136,8 +162,8 @@ func TestMediaFileReleaseStressChild(t *testing.T) {
 	if _, off, _ := gstPlayDrains(); off != 0 {
 		t.Fatalf("%d GstPlays finalized off the main thread", off)
 	}
-	if guarded == 0 {
-		t.Fatal("no GstPlay could be guarded: GTK's media file layout changed? (player_cgo.go)")
+	if guarded == 0 || failed == 0 {
+		t.Fatalf("guarded %d failed %d: GTK's media file layout changed? (media_teardown.c)", guarded, failed)
 	}
 }
 
@@ -146,10 +172,10 @@ func TestMediaFileReleaseStressChild(t *testing.T) {
 // one that never prepares is closed after retireTimeout.
 func TestRetireMediaFile(t *testing.T) {
 	testUI(t)
-	wav := writeWAV(t, t.TempDir(), "r.wav", time.Second)
+	wav := writeWAV(t, mediaTempDir(t), "r.wav", time.Second)
 	requireMediaBackend(t, wav)
-	prevTimeout := retireTimeout
-	t.Cleanup(func() { retireTimeout = prevTimeout })
+	prevTimeout, prevMax := retireTimeout, retireMax
+	t.Cleanup(func() { retireTimeout, retireMax = prevTimeout, prevMax })
 	before := len(retiring)
 
 	// Prepared: closed now, its GstPlay guarded and finalized.
@@ -189,7 +215,116 @@ func TestRetireMediaFile(t *testing.T) {
 		t.Fatal("a closed media file counted as guarded")
 	}
 	pumpWithin(t, "retire timeout", 5*time.Second, func() bool { return len(retiring) == before })
+
+	// retireMax files retiring already: closed at once.
+	retireMax = 0
+	retireMediaFile(gtk.NewMediaFile())
+	if len(retiring) != before {
+		t.Fatal("retired beyond retireMax")
+	}
 	if _, off, _ := gstPlayDrains(); off != 0 {
 		t.Fatalf("%d GstPlays finalized off the main thread", off)
 	}
+}
+
+// TestMediaTeardownLookup: the GStreamer functions are found in the
+// loaded GStreamer libraries when they are not global (GTK's media module
+// loaded with G_MODULE_BIND_LOCAL, as on Debian); without them, or with an
+// unknown GtkGstMediaFile layout, files are closed unguarded and that is
+// logged once.
+func TestMediaTeardownLookup(t *testing.T) {
+	testUI(t)
+	wav := writeWAV(t, mediaTempDir(t), "l.wav", time.Second)
+	requireMediaBackend(t, wav)
+	t.Cleanup(func() { resetGstLookup(lookupNormal, 0) })
+	prepared := func() *mediaStream {
+		s := newMediaStream(wav, true, false)
+		pumpWithin(t, "prepared", 10*time.Second, s.Prepared)
+		return s
+	}
+
+	// Normal: found globally (GTK 4.24 links GStreamer).
+	resetGstLookup(lookupNormal, 0)
+	s := prepared()
+	if !mediaFileGuardable(s.mf) {
+		t.Fatal("not guardable")
+	}
+	if path, logs := gstLookupState(); path != gstGlobal || logs != 0 {
+		t.Fatalf("lookup %d logs %d", path, logs)
+	}
+	s.Release()
+
+	// Not global: found through the libraries' handles, and guarded.
+	resetGstLookup(lookupNoGlobal, 0)
+	s = prepared()
+	mf := s.mf
+	before, _, _ := gstPlayDrains()
+	if !mediaFileGuardable(mf) {
+		t.Fatal("not guardable through the GStreamer libraries")
+	}
+	s.Release()
+	if pending, _, _ := gstPlayDrains(); pending != before+1 {
+		t.Fatal("release not guarded through the GStreamer libraries")
+	}
+	if path, logs := gstLookupState(); path != gstLibraries || logs != 0 {
+		t.Fatalf("lookup %d logs %d", path, logs)
+	}
+	waitRetired(t)
+
+	// Not found: closed unguarded, logged once (empty files: nothing to
+	// race with).
+	resetGstLookup(lookupNone, 0)
+	for range 2 {
+		if clearMediaFile(gtk.NewMediaFile()) {
+			t.Fatal("guarded without the GStreamer functions")
+		}
+	}
+	if path, logs := gstLookupState(); path != gstUnresolved || logs != 1 {
+		t.Fatalf("lookup %d logs %d, want unresolved, logged once", path, logs)
+	}
+
+	// Unknown layout (instance size): not guardable, logged once.
+	resetGstLookup(lookupNormal, 8)
+	s = prepared()
+	if mediaFileGuardable(s.mf) || mediaFileGuardable(s.mf) {
+		t.Fatal("guardable with an unknown layout")
+	}
+	if _, logs := gstLookupState(); logs != 1 {
+		t.Fatalf("logged %d times, want once", logs)
+	}
+	resetGstLookup(lookupNormal, 0) // released guarded
+	s.Release()
+}
+
+// TestDroppedStreamNeverDisposedUnguarded: GTK must not dispose the media
+// file of a stream dropped without Release (its dispose closes the GstPlay
+// unguarded; without finalizeStream it did, in a full-package run). With
+// the finalizer the stream is either released (guarded) first or, while
+// gotk4's signal closures keep a cycle through it, never collected (a
+// leak, no close at all).
+func TestDroppedStreamNeverDisposedUnguarded(t *testing.T) {
+	testUI(t)
+	wav := writeWAV(t, mediaTempDir(t), "d.wav", time.Second)
+	requireMediaBackend(t, wav)
+	before := streamsReleasedByFinalizer.Load()
+	disposed, releasedFirst := false, false
+	func() {
+		s := newMediaStream(wav, true, false)
+		pumpWithin(t, "prepared", 10*time.Second, s.Prepared)
+		coreglib.WeakRefObject(s.mf, func() {
+			disposed = true
+			releasedFirst = streamsReleasedByFinalizer.Load() > before
+		})
+	}()
+	mc := glibv2.MainContextDefault()
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline) && !disposed; {
+		runtime.GC()
+		for mc.Iteration(false) {
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if disposed && !releasedFirst {
+		t.Fatal("the media file was disposed without its stream being released")
+	}
+	t.Logf("released by the finalizer: %v, disposed: %v", streamsReleasedByFinalizer.Load() > before, disposed)
 }
