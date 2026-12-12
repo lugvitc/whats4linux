@@ -1,0 +1,99 @@
+package view
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+func TestQuoteSnippet(t *testing.T) {
+	big := strings.Repeat("x", 10<<10)
+	cases := []struct {
+		name string
+		q    model.Quote
+		want string
+	}{
+		{"text", model.Quote{Text: "hello"}, "hello"},
+		{"caption wins", model.Quote{Kind: model.KindImage, Text: "cap"}, "cap"},
+		{"image", model.Quote{Kind: model.KindImage}, "📷 Photo"},
+		{"video", model.Quote{Kind: model.KindVideo}, "🎥 Video"},
+		{"audio", model.Quote{Kind: model.KindAudio}, "🎵 Audio"},
+		{"doc", model.Quote{Kind: model.KindDocument, FileName: "a 😀.pdf"}, "📄 a 😀.pdf"},
+		{"doc newline name", model.Quote{Kind: model.KindDocument, FileName: "a\nb"}, "📄 a b"},
+		{"doc bad utf8", model.Quote{Kind: model.KindDocument, FileName: "a\xffb"}, "📄 a�b"},
+		{"doc no name", model.Quote{Kind: model.KindDocument}, "📄 Document"},
+		{"sticker", model.Quote{Kind: model.KindSticker}, "Sticker"},
+		{"poll question", model.Quote{Kind: model.KindPoll, Text: "Lunch?"}, "📊 Lunch?"},
+		{"poll bare", model.Quote{Kind: model.KindPoll}, "📊 Poll"},
+		{"contact", model.Quote{Kind: model.KindContact}, "👤 Contact"},
+		{"location", model.Quote{Kind: model.KindLocation}, "📍 Location"},
+		{"deleted", model.Quote{Kind: model.KindDeleted, Text: "secret"}, "This message was deleted"},
+		{"missing no text", model.Quote{Missing: true}, "Message"},
+		{"missing text", model.Quote{Missing: true, Text: "old"}, "old"},
+		{"missing image", model.Quote{Missing: true, Kind: model.KindImage}, "📷 Photo"},
+		{"whitespace text", model.Quote{Text: " \n"}, "Message"},
+		{"unsupported", model.Quote{Kind: model.KindUnsupported}, "Message"},
+		{"huge", model.Quote{Text: big}, big},
+	}
+	for _, c := range cases {
+		if got := QuoteSnippet(c.q); got != c.want {
+			t.Errorf("%s: got %q want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestQuoteOf(t *testing.T) {
+	m := model.Message{ID: "1", SenderID: "a@s.whatsapp.net", FromMe: true, Kind: model.KindImage, Text: "cap",
+		Entities: []model.Entity{{Offset: 0, Length: 1}}, Media: &model.Media{FileName: "f.png", ThumbPath: "/t"}}
+	q := QuoteOf(m)
+	if q.MessageID != "1" || !q.FromMe || q.Kind != model.KindImage || q.Text != "cap" || q.FileName != "f.png" || q.ThumbPath != "/t" || len(q.Entities) != 1 || q.Missing {
+		t.Fatalf("%+v", q)
+	}
+	m.FileName = "own.png"
+	if QuoteOf(m).FileName != "own.png" {
+		t.Fatal("message file name wins")
+	}
+	if q := QuoteOf(model.Message{ID: "2", Kind: model.KindText, Deleted: true, Text: "gone"}); q.Kind != model.KindDeleted || q.Text != "" {
+		t.Fatalf("deleted: %+v", q)
+	}
+	if q := QuoteOf(model.Message{Kind: model.KindPoll, Poll: &model.Poll{Question: "Q?"}}); q.Text != "Q?" {
+		t.Fatalf("poll: %+v", q)
+	}
+	if q := QuoteOf(model.Message{Kind: model.KindPoll}); q.Text != "" {
+		t.Fatalf("poll without data: %+v", q)
+	}
+}
+
+func TestQuoteSender(t *testing.T) {
+	names := func(j string) (string, bool) {
+		switch j {
+		case "a@s.whatsapp.net":
+			return " Alice\n", true
+		case "blank@s.whatsapp.net":
+			return "  ", true
+		}
+		return "", false
+	}
+	cases := []struct {
+		q    model.Quote
+		nf   NameFunc
+		want string
+		self bool
+	}{
+		{model.Quote{FromMe: true, SenderID: "a@s.whatsapp.net"}, names, "You", true},
+		{model.Quote{SenderID: "a@s.whatsapp.net"}, names, "Alice", false},
+		{model.Quote{SenderID: "b@s.whatsapp.net"}, names, "+b", false},
+		{model.Quote{SenderID: "blank@s.whatsapp.net"}, names, "+blank", false},
+		{model.Quote{SenderID: "123:5@s.whatsapp.net"}, nil, "+123", false},
+		{model.Quote{SenderID: "999@lid"}, names, "~999", false},
+		{model.Quote{}, names, "Unknown", false},
+		{model.Quote{SenderID: "@s.whatsapp.net"}, nil, "Unknown", false},
+	}
+	for _, c := range cases {
+		got, self := QuoteSender(c.q, c.nf)
+		if got != c.want || self != c.self {
+			t.Errorf("%+v: got %q,%v want %q,%v", c.q, got, self, c.want, c.self)
+		}
+	}
+}
