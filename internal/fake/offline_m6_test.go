@@ -115,3 +115,14 @@ func TestFakeOnlineM6ServicesNotOffline(t *testing.T) {
 		}
 	}
 }
+
+func TestFakeSendPollDropsBlankOptions(t *testing.T) {
+	b := newTB(t, Options{Scenario: "m6"})
+	m, err := b.SendPoll(context.Background(), M6GroupID, model.NewPoll{Question: "q", Options: []string{"", " a ", " ", "b"}})
+	if err != nil || len(m.Poll.Options) != 2 || m.Poll.Options[0] != "a" || m.Poll.Options[1] != "b" {
+		t.Fatalf("poll %+v %v", m.Poll, err)
+	}
+	if _, err := b.SendPoll(context.Background(), M6GroupID, model.NewPoll{Question: "q", Options: []string{"a", ""}}); !errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("one option left: %v", err)
+	}
+}

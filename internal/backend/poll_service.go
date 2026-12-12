@@ -14,7 +14,8 @@ import (
 var _ model.PollService = (*Backend)(nil)
 
 // SendPoll sends a poll to chatID. The question and options are trimmed
-// (what is sent, stored and voted on) and then validated with
+// (what is sent, stored and voted on), blank options dropped (an empty
+// row left in a dialog), and then validated with
 // model.NewPoll.Validate: a failure wraps model.ErrInvalid and nothing is
 // sent or stored.
 //
@@ -41,13 +42,18 @@ func (b *Backend) SendPoll(ctx context.Context, chatID string, p model.NewPoll) 
 	return m, markOffline(err)
 }
 
-// pollTrimmed returns p with its question and options trimmed (a copy).
+// pollTrimmed returns p with its question and options trimmed and empty
+// (blank) options dropped, keeping their order (a copy; validation still
+// follows: fewer than 2 options left, duplicates or a SelectableCount above
+// what is left are invalid).
 func pollTrimmed(p model.NewPoll) model.NewPoll {
 	out := model.NewPoll{Question: strings.TrimSpace(p.Question), SelectableCount: p.SelectableCount}
 	if p.Options != nil {
-		out.Options = make([]string, len(p.Options))
-		for i, o := range p.Options {
-			out.Options[i] = strings.TrimSpace(o)
+		out.Options = make([]string, 0, len(p.Options))
+		for _, o := range p.Options {
+			if o = strings.TrimSpace(o); o != "" {
+				out.Options = append(out.Options, o)
+			}
 		}
 	}
 	return out

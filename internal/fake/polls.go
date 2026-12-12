@@ -101,13 +101,18 @@ func (b *Backend) PollDetails(ctx context.Context, chatID, pollID string) (model
 	return out, nil
 }
 
-// pollTrimmed returns p with its question and options trimmed (a copy).
+// pollTrimmed returns p with its question and options trimmed and empty
+// (blank) options dropped, keeping their order (a copy; validation still
+// follows: fewer than 2 options left, duplicates or a SelectableCount above
+// what is left are invalid).
 func pollTrimmed(p model.NewPoll) model.NewPoll {
 	out := model.NewPoll{Question: strings.TrimSpace(p.Question), SelectableCount: p.SelectableCount}
 	if p.Options != nil {
-		out.Options = make([]string, len(p.Options))
-		for i, o := range p.Options {
-			out.Options[i] = strings.TrimSpace(o)
+		out.Options = make([]string, 0, len(p.Options))
+		for _, o := range p.Options {
+			if o = strings.TrimSpace(o); o != "" {
+				out.Options = append(out.Options, o)
+			}
 		}
 	}
 	return out
