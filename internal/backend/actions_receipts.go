@@ -1,0 +1,327 @@
+package backend
+
+import (
+	"sync"
+	"time"
+
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/store"
+)
+
+// Per-recipient receipts and the all-read group ticks (M3).
+//
+// Every delivered/read/played receipt for one of our messages in a direct
+// chat or group is stored per recipient (message_receipts, the first time
+// of each status kept) and published as EventReceipt. The message's own
+// status (its ticks) then follows:
+//   - direct chats: the receipt's status (advance only);
+//   - groups: aggregateStatus over the current members except us — double
+//     grey only when every member has it delivered, blue only when every
+//     member has read it. Without a known roster the M2 rule applies (any
+//     receipt proves delivery) and the roster is fetched in the background;
+//     when it arrives recomputeGroupTicks re-applies the rule.
+//
+// Statuses only ever advance (store.AdvanceStatus), so duplicated or
+// out-of-order receipts, members who left and restarts never move ticks
+// backwards.
+
+// recomputeLimit bounds how many own messages recomputeGroupTicks revisits.
+const recomputeLimit = 200
+
+// rosterRetryEvery throttles roster fetches started by receipts of one
+// group while one is in flight or after it failed.
+const rosterRetryEvery = time.Minute
+
+// receiptStateKey is the sessionValue key of receiptState.
+type receiptStateKey struct{}
+
+// receiptState throttles the roster refreshes receipts start, per session.
+type receiptState struct {
+	mu      sync.Mutex
+	pending map[string]time.Time // group → when its refresh started (cleared on success)
+}
+
+func newReceiptState() *receiptState { return &receiptState{pending: map[string]time.Time{}} }
+
+func init() {
+	registerReceiptHook(func(b *Backend, s *session, v *events.Receipt) bool { return b.onReceipt(s, v) })
+	registerHistoryHook(func(b *Backend, s *session, conv *waHistorySync.Conversation) {
+		b.importHistoryReceipts(s, conv)
+	})
+}
+
+// onReceipt is the "receipts" receipt hook: delivered, read and played
+// receipts of others for our messages in direct chats and groups (ReadSelf,
+// receipts from our own devices, server errors, other chat kinds and group
+// receipts without a sender keep the built-in path). The recipient is the
+// peer in direct chats and the canonical, device-less sender in groups. It
+// stores the receipt, publishes one EventReceipt{ChatID, MessageIDs:
+// changed, SenderID: recipient, NewStatus, At} when a row changed, then
+// advances the ticks (see the file comment). It reports whether it handled
+// the receipt (the built-in status advance is then skipped).
+func (b *Backend) onReceipt(s *session, v *events.Receipt) bool {
+	if v == nil || s == nil || s.store == nil || v.IsFromMe || len(v.MessageIDs) == 0 {
+		return false
+	}
+	st, ok := receiptStatus(v.Type)
+	if !ok || st == model.StatusFailed {
+		return false
+	}
+	chatJ := b.canon(v.Chat)
+	kind := chatKindFor(chatJ)
+	var recipient types.JID
+	switch kind {
+	case model.ChatDirect:
+		recipient = chatJ // the only recipient besides ourselves
+	case model.ChatGroup:
+		recipient = b.canon(v.Sender)
+	}
+	if chatJ.IsEmpty() || recipient.IsEmpty() {
+		return false
+	}
+	chat, rcpt := chatJ.String(), recipient.String()
+	at := v.Timestamp
+	if at.Unix() <= 0 {
+		at = b.clock()
+	}
+	changed, err := s.store.UpsertReceipts(chat, v.MessageIDs, rcpt, st, at)
+	if err != nil {
+		b.log.Warnf("store receipt %s: %v", chat, err)
+	} else if len(changed) > 0 {
+		b.publish(model.Event{Type: model.EventReceipt, ChatID: chat, MessageIDs: changed,
+			SenderID: rcpt, NewStatus: st, At: at})
+	}
+	if kind == model.ChatDirect {
+		b.advanceStatus(chat, v.MessageIDs, st)
+		return true
+	}
+	r, ok := b.cachedRoster(chat)
+	if !ok || r.FetchedAt.IsZero() {
+		// Roster unknown or changed since (a member joined or left): the M2
+		// rule until the fresh roster recomputes the ticks.
+		b.advanceStatus(chat, v.MessageIDs, model.StatusDelivered)
+		b.refreshTicksLater(s, chat)
+		return true
+	}
+	b.applyAggregate(s, chat, v.MessageIDs, r)
+	return true
+}
+
+// aggregateStatus is the group tick rule. c counts the receipts of the
+// current members except us; expected is how many they are. Played when
+// every one played it (voice and video notes), Read when every one read
+// it, Delivered when it reached every one, else Sent. expected <= 0 (the
+// roster is unknown, or we are alone) falls back to the M2 rule: any
+// receipt proves delivery.
+func aggregateStatus(c store.ReceiptCount, expected int) model.MessageStatus {
+	switch {
+	case expected <= 0:
+		if c.Delivered > 0 {
+			return model.StatusDelivered
+		}
+	case c.Played >= expected:
+		return model.StatusPlayed
+	case c.Read >= expected:
+		return model.StatusRead
+	case c.Delivered >= expected:
+		return model.StatusDelivered
+	}
+	return model.StatusSent
+}
+
+// applyAggregate advances the ticks of ids in group chat by aggregateStatus
+// over roster r, publishing EventMessageStatus per resulting status.
+func (b *Backend) applyAggregate(s *session, chat string, ids []string, r groupRoster) {
+	among, expected := b.recipientsOf(r)
+	if expected == 0 {
+		among = nil // M2 rule over every receipt
+	}
+	counts, err := s.store.ReceiptCounts(chat, ids, among)
+	if err != nil {
+		b.log.Warnf("receipt counts %s: %v", chat, err)
+		return
+	}
+	by := map[model.MessageStatus][]string{}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if st := aggregateStatus(counts[id], expected); st > model.StatusSent {
+			by[st] = append(by[st], id)
+		}
+	}
+	for _, st := range []model.MessageStatus{model.StatusDelivered, model.StatusRead, model.StatusPlayed} {
+		if len(by[st]) > 0 {
+			b.advanceStatus(chat, by[st], st)
+		}
+	}
+}
+
+// recipientsOf returns the members of r who receive our messages (every
+// member except us) as a set, and how many they are.
+func (b *Backend) recipientsOf(r groupRoster) (map[string]bool, int) {
+	self := b.selfJIDs()
+	among := make(map[string]bool, len(r.Members))
+	for _, m := range r.Members {
+		if m.JID != "" && !self[m.JID] {
+			among[m.JID] = true
+		}
+	}
+	return among, len(among)
+}
+
+// selfJIDs is every canonical and raw form of our own account (PN and
+// LID, without device); empty when not logged in.
+func (b *Backend) selfJIDs() map[string]bool {
+	out := map[string]bool{}
+	c := b.client()
+	if c == nil {
+		return out
+	}
+	dev := c.DeviceStore()
+	if dev == nil {
+		return out
+	}
+	for _, j := range []types.JID{ptrJID(dev.ID), dev.LID} {
+		if j.IsEmpty() {
+			continue
+		}
+		out[j.ToNonAD().String()] = true
+		out[b.canon(j).String()] = true
+	}
+	return out
+}
+
+func ptrJID(j *types.JID) types.JID {
+	if j == nil {
+		return types.JID{}
+	}
+	return *j
+}
+
+// refreshTicksLater fetches group chat's roster in the background and then
+// recomputes its ticks (recomputeGroupTicks). At most one refresh per group
+// is started while one is in flight or within rosterRetryEvery of a failed
+// one. It never blocks (event goroutine).
+func (b *Backend) refreshTicksLater(s *session, chat string) {
+	rs := sessionValue(s, receiptStateKey{}, newReceiptState)
+	now := b.clock()
+	rs.mu.Lock()
+	if t, ok := rs.pending[chat]; ok && now.Sub(t) < rosterRetryEvery && now.Sub(t) >= 0 {
+		rs.mu.Unlock()
+		return
+	}
+	rs.pending[chat] = now
+	rs.mu.Unlock()
+	b.refreshRosterAsync(chat, func(groupRoster) {
+		rs.mu.Lock()
+		delete(rs.pending, chat)
+		rs.mu.Unlock()
+		// On a background task: it holds the session gate, so a Logout
+		// cannot close the store underneath, and a replaced session skips.
+		b.startBackground(func() {
+			if b.cur() == s {
+				b.recomputeGroupTicks(chat)
+			}
+		})
+	})
+}
+
+// recomputeGroupTicks re-applies the group tick rule to up to 200 of our
+// newest messages in chatID that are sent but not yet read, with the
+// cached roster (no network). It does nothing without one.
+func (b *Backend) recomputeGroupTicks(chatID string) {
+	r, ok := b.cachedRoster(chatID)
+	if !ok || r.FetchedAt.IsZero() {
+		return
+	}
+	s := b.cur()
+	if s == nil || s.store == nil {
+		return
+	}
+	ids, err := s.store.OwnMessagesBelow(chatID, model.StatusRead, recomputeLimit)
+	if err != nil {
+		b.log.Warnf("recompute ticks %s: %v", chatID, err)
+		return
+	}
+	if len(ids) > 0 {
+		b.applyAggregate(s, chatID, ids, r)
+	}
+}
+
+// importHistoryReceipts is the "receipts" history hook: the user receipts
+// of our own messages in a history conversation (WebMessageInfo.UserReceipt:
+// ReceiptTimestamp → delivered, ReadTimestamp → read, PlayedTimestamp →
+// played) are merged into message_receipts quietly (no events; the
+// messages' statuses come with the history itself). Receipts of our own
+// account are skipped; in direct chats the recipient is the peer.
+func (b *Backend) importHistoryReceipts(s *session, conv *waHistorySync.Conversation) {
+	if s == nil || s.store == nil || conv == nil {
+		return
+	}
+	raw, err := parseJID(conv.GetID())
+	if err != nil {
+		return
+	}
+	chatJ := b.canon(raw)
+	kind := chatKindFor(chatJ)
+	if kind != model.ChatDirect && kind != model.ChatGroup {
+		return
+	}
+	var self map[string]bool
+	var rs []store.MessageReceipt
+	for _, hm := range conv.GetMessages() {
+		web := hm.GetMessage()
+		id := web.GetKey().GetID()
+		if !web.GetKey().GetFromMe() || id == "" || len(web.GetUserReceipt()) == 0 {
+			continue
+		}
+		if self == nil {
+			self = b.selfJIDs()
+		}
+		for _, ur := range web.GetUserReceipt() {
+			u, err := parseJID(ur.GetUserJID())
+			if err != nil {
+				continue
+			}
+			rcpt := b.canon(u)
+			if self[rcpt.String()] || self[u.ToNonAD().String()] {
+				continue
+			}
+			if kind == model.ChatDirect {
+				rcpt = chatJ
+			}
+			rs = append(rs, store.MessageReceipt{MessageID: id, Receipt: store.Receipt{
+				RecipientJID: rcpt.String(),
+				DeliveredAt:  receiptTime(ur.GetReceiptTimestamp()),
+				ReadAt:       receiptTime(ur.GetReadTimestamp()),
+				PlayedAt:     receiptTime(ur.GetPlayedTimestamp()),
+			}})
+		}
+	}
+	if len(rs) == 0 {
+		return
+	}
+	if _, err := s.store.ImportReceipts(chatJ.String(), rs); err != nil {
+		b.log.Warnf("history receipts %s: %v", chatJ, err)
+	}
+}
+
+// receiptTime converts a history receipt timestamp (Unix seconds; values
+// that only make sense as milliseconds are accepted too) to a time; zero
+// for none.
+func receiptTime(v int64) time.Time {
+	switch {
+	case v <= 0:
+		return time.Time{}
+	case v > 1e11: // beyond year 5138 in seconds: milliseconds
+		return time.UnixMilli(v)
+	}
+	return time.Unix(v, 0)
+}

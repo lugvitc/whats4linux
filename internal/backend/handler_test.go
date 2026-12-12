@@ -359,12 +359,12 @@ func TestReceipts(t *testing.T) {
 	b, _ := newTestBackend(t)
 	b.handleEvent(msgEvent(dm, "777@s.whatsapp.net", "o1", true, t0, text("mine")))
 	b.handleEvent(msgEvent(dm, dm, "i1", false, t0.Add(time.Second), text("theirs")))
-	drain(b)
+	dropType(drain(b), model.EventReceipt)
 	rcpt := func(typ types.ReceiptType, fromMe bool, chat string, ids ...string) *events.Receipt {
 		return &events.Receipt{MessageSource: types.MessageSource{Chat: jid(chat), IsFromMe: fromMe}, MessageIDs: ids, Type: typ}
 	}
 	b.handleEvent(rcpt(types.ReceiptTypeRead, false, dm, "o1"))
-	evs := drain(b)
+	evs := dropType(drain(b), model.EventReceipt)
 	if len(evs) != 1 || evs[0].Type != model.EventMessageStatus || evs[0].NewStatus != model.StatusRead || evs[0].MessageIDs[0] != "o1" {
 		t.Fatalf("receipt events %+v", evs)
 	}
@@ -376,7 +376,7 @@ func TestReceipts(t *testing.T) {
 	b.handleEvent(rcpt(types.ReceiptTypeDelivered, true, dm, "o1"))
 	b.handleEvent(rcpt(types.ReceiptTypeRetry, false, dm, "o1"))
 	b.handleEvent(rcpt(types.ReceiptTypeDelivered, false, dm))
-	if evs := drain(b); len(evs) != 0 {
+	if evs := dropType(drain(b), model.EventReceipt); len(evs) != 0 {
 		t.Fatalf("ignored receipts published %+v", evs)
 	}
 	// Read on another device clears the unread count.
@@ -384,19 +384,19 @@ func TestReceipts(t *testing.T) {
 		t.Fatalf("unread %d", c.Unread)
 	}
 	b.handleEvent(rcpt(types.ReceiptTypeReadSelf, true, dm, "i1"))
-	evs = drain(b)
+	evs = dropType(drain(b), model.EventReceipt)
 	if len(evs) != 1 || evs[0].Type != model.EventChatUpdate || evs[0].Chat == nil || evs[0].Chat.Unread != 0 || evs[0].Chat.Name != "Five" {
 		t.Fatalf("read-self events %+v", evs)
 	}
 	// I1: with read receipts on, the phone reading the chat sends a plain
 	// "read" receipt from ourselves: it clears the count the same way.
 	b.handleEvent(msgEvent(dm, dm, "i3", false, t0.Add(2*time.Second), text("again")))
-	drain(b)
+	dropType(drain(b), model.EventReceipt)
 	if c := mustChat(t, b, dm); c.Unread != 1 {
 		t.Fatalf("unread before phone read %d", c.Unread)
 	}
 	b.handleEvent(rcpt(types.ReceiptTypeRead, true, dm, "i3"))
-	evs = drain(b)
+	evs = dropType(drain(b), model.EventReceipt)
 	if len(evs) != 1 || evs[0].Type != model.EventChatUpdate || evs[0].Chat == nil || evs[0].Chat.Unread != 0 {
 		t.Fatalf("phone read (receipts on) events %+v", evs)
 	}
@@ -406,14 +406,14 @@ func TestReceipts(t *testing.T) {
 	// Receipts for unknown messages, or that do not advance, publish nothing.
 	b.handleEvent(rcpt(types.ReceiptTypeDelivered, false, dm, "zz"))
 	b.handleEvent(rcpt(types.ReceiptTypeDelivered, false, dm, "o1")) // already read
-	if evs := drain(b); len(evs) != 0 {
+	if evs := dropType(drain(b), model.EventReceipt); len(evs) != 0 {
 		t.Fatalf("no-op receipts published %+v", evs)
 	}
 	// LID chats are canonicalised.
 	b.handleEvent(msgEvent("999@s.whatsapp.net", "777@s.whatsapp.net", "o2", true, t0, text("to nine")))
-	drain(b)
+	dropType(drain(b), model.EventReceipt)
 	b.handleEvent(rcpt(types.ReceiptTypeDelivered, false, "111@lid", "o2", "zz"))
-	if evs := drain(b); len(evs) != 1 || evs[0].ChatID != "999@s.whatsapp.net" || !reflect.DeepEqual(evs[0].MessageIDs, []string{"o2"}) {
+	if evs := dropType(drain(b), model.EventReceipt); len(evs) != 1 || evs[0].ChatID != "999@s.whatsapp.net" || !reflect.DeepEqual(evs[0].MessageIDs, []string{"o2"}) {
 		t.Fatalf("LID receipt %+v", evs)
 	}
 }

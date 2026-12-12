@@ -67,7 +67,7 @@ func TestGroupReceiptsCapAtDelivered(t *testing.T) {
 	if m := mustMsg(t, b, dm, "d1"); m.Status != model.StatusRead {
 		t.Fatalf("direct status %v, want read", m.Status)
 	}
-	evs := drain(b)
+	evs := dropType(drain(b), model.EventReceipt) // per-recipient receipts are M3's
 	if len(evs) != 2 || evs[0].NewStatus != model.StatusDelivered || evs[1].NewStatus != model.StatusRead {
 		t.Fatalf("status events %+v (the played receipt changed nothing)", evs)
 	}
@@ -515,7 +515,7 @@ func TestSendEarlyReceiptNotLost(t *testing.T) {
 	if err != nil || m.Status != model.StatusDelivered {
 		t.Fatalf("returned %+v %v", m, err)
 	}
-	evs := drain(b)
+	evs := dropType(drain(b), model.EventReceipt) // per-recipient receipts are M3's
 	if len(evs) != 2 || evs[1].NewStatus != model.StatusDelivered {
 		t.Fatalf("events %+v (Sent must not be announced after Delivered)", evs)
 	}
