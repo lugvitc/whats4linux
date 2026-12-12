@@ -1,6 +1,7 @@
 package gtkui
 
 import (
+	"strings"
 	"sync"
 	"testing"
 
@@ -92,5 +93,59 @@ func TestReplyLabelUnknownSentinel(t *testing.T) {
 	}
 	if got := replyLabel(model.Quote{FromMe: true}, named); got != "Vous" {
 		t.Fatalf("self: %q", got)
+	}
+}
+
+// A card that rebinds right after the last card let go of a poster
+// download (cancelled, its result not posted yet) starts a new download
+// instead of joining the cancelled one, and gets its poster.
+func TestFetchPosterRebindAfterRelease(t *testing.T) {
+	b := newPinBackend()
+	b.link["m1"] = "/cache/m1.jpg"
+	b.linkGo = make(chan struct{})
+	h, q := pinTestHost(b)
+	st := posterStateOf(h)
+	key := posterKey("c@s.whatsapp.net", "m1")
+	release := fetchPoster(h, "c@s.whatsapp.net", "m1")
+	old := st.inflight[key]
+	release() // unbound: cancelled, still in inflight until its result posts
+	again := fetchPoster(h, "c@s.whatsapp.net", "m1")
+	if st.inflight[key] == old || st.inflight[key] == nil {
+		t.Fatal("joined the cancelled download")
+	}
+	close(b.linkGo)
+	q.runOne(t) // either result first
+	q.runOne(t)
+	if p, ok := st.paths.Peek(key); !ok || p != "/cache/m1.jpg" {
+		t.Fatalf("poster after rebind %q %v", p, ok)
+	}
+	if st.inflight[key] != nil {
+		t.Fatal("a download stayed in flight")
+	}
+	again()
+}
+
+// Link-preview titles and descriptions come from the sender: bidi
+// controls and other control characters never reach the label, newlines
+// become spaces, invalid UTF-8 is replaced and length is bounded.
+func TestPreviewTextSanitised(t *testing.T) {
+	for in, want := range map[string]string{
+		"  Plain title  ":                         "Plain title",
+		"evil‮gnp.exe":                       "evilgnp.exe",
+		"a⁦b⁩c‏d؜e":           "abcde",
+		"line1\nline2\r\nline3":                   "line1 line2 line3",
+		"tab\there\x00nul\x1b[31m":                "tab herenul[31m",
+		"bad\xffutf8":                             "bad�utf8",
+		"":                                        "",
+		"‮‭":                            "",
+		"zero​width stays, joiner‍ too": "zero​width stays, joiner‍ too",
+	} {
+		if got := previewText(in); got != want {
+			t.Errorf("previewText(%q) = %q, want %q", in, got, want)
+		}
+	}
+	long := strings.Repeat("é", linkTextMax)
+	if got := previewText(long); len(got) > linkTextMax+len("…") || !strings.HasSuffix(got, "…") {
+		t.Fatalf("long text %d bytes", len(got))
 	}
 }

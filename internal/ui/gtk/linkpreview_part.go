@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/url"
 	"strings"
+	"unicode"
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/core/glib"
@@ -170,10 +171,12 @@ func fetchPoster(h *Host, chatID, id string) (release func()) {
 	if _, ok := st.paths.Peek(key); ok {
 		return release
 	}
-	if f := st.inflight[key]; f != nil {
+	if f := st.inflight[key]; f != nil && f.refs > 0 {
 		f.refs++
 		return f.releaser()
 	}
+	// A download every card let go of is cancelled (its result is not
+	// posted yet): start a new one rather than join it.
 	if at, ok := st.failed[key]; ok && st.now().Sub(at) < posterRetryAfter {
 		return release
 	}
@@ -443,12 +446,27 @@ func (p *linkPreviewPart) activate() {
 // setPreviewText sets l to s (invalid UTF-8 replaced, cut to
 // linkTextMax bytes; hidden when blank).
 func setPreviewText(l *gtk.Label, s string) {
-	s = strings.TrimSpace(strings.ToValidUTF8(s, "\uFFFD"))
-	if len(s) > linkTextMax {
-		s = oneLine(s, linkTextMax)
-	}
+	s = previewText(s)
 	l.SetText(s)
 	l.SetVisible(s != "")
+}
+
+// previewText is a sender-supplied title or description as shown: valid
+// UTF-8 without bidi embedding/override/isolate marks (they could reorder
+// what the card shows) or other control characters, on one line (the
+// label wraps it), at most linkTextMax bytes.
+func previewText(s string) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t' || r == '\n' || r == '\r':
+			return ' '
+		case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069,
+			r == 0x200E, r == 0x200F, r == 0x061C, unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, "\uFFFD"))
+	return oneLine(s, linkTextMax)
 }
 
 // setTooltip sets w's tooltip to s; "" removes it.
