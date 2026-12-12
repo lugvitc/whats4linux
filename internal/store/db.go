@@ -85,7 +85,7 @@ type Store struct {
 
 // Open opens (creating if needed) the database at path, applies the
 // connection pragmas (WAL, foreign_keys=ON, busy_timeout=5000) and creates
-// the schema.
+// the schema, upgrading an older one with the ordered migrations.
 func Open(path string, opts ...Option) (*Store, error) {
 	if path == "" {
 		return nil, errors.New("store: empty database path")
@@ -131,10 +131,30 @@ func initSchema(db *sql.DB) error {
 	if _, err := tx.Exec(schemaSQL); err != nil {
 		return err
 	}
+	if err := migrate(tx, max(v, 1), schemaVersion); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// errDowngrade reports a migration request from a newer to an older version.
+var errDowngrade = errors.New("store: schema downgrade")
+
+// migrate applies migrations to move the schema from version from (>= 1,
+// the base schemaSQL) to version to, in order, inside tx.
+func migrate(tx *sql.Tx, from, to int) error {
+	if from > to {
+		return fmt.Errorf("%w: %d -> %d", errDowngrade, from, to)
+	}
+	for v := from; v < to; v++ {
+		if _, err := tx.Exec(migrations[v-1]); err != nil {
+			return fmt.Errorf("migrate to version %d: %w", v+1, err)
+		}
+	}
+	return nil
 }
 
 // Close stops the writer after it finishes queued writes and closes the

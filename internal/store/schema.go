@@ -1,10 +1,10 @@
 package store
 
 // schemaVersion is stored in PRAGMA user_version. Open refuses databases
-// written by a newer schema.
-const schemaVersion = 1
+// written by a newer schema and upgrades older ones with migrations.
+const schemaVersion = 2
 
-// schemaSQL is the data.db schema (docs/specs/2026-12-11-gtk-rewrite-design.md,
+// schemaSQL is the version 1 data.db schema (docs/specs/2026-12-11-gtk-rewrite-design.md,
 // "Storage schema"). Message-scoped auxiliary tables keep the columns of their
 // predecessors in internal/query, re-keyed on (chat_jid, message_id) with
 // cascading foreign keys so deletes and LID->PN merges carry child rows.
@@ -110,3 +110,22 @@ CREATE TABLE IF NOT EXISTS avatars (
   jid TEXT PRIMARY KEY, path TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0
 );
 `
+
+// migrations upgrade the schema one version at a time: migrations[i] turns
+// version i+1 into version i+2. Append only; never edit a shipped step. Each
+// runs inside the transaction that applies schemaSQL and bumps user_version,
+// so a failing step leaves the database untouched.
+var migrations = []string{
+	// 2 (user-approved 2026-12-12): a snippet of the quoted message for
+	// replies to messages that are not stored locally, and per-recipient
+	// delivery receipts (message info). ts is Unix seconds of the receipt.
+	`ALTER TABLE messages ADD COLUMN reply_to_kind INTEGER;
+ALTER TABLE messages ADD COLUMN reply_to_text TEXT;
+CREATE TABLE message_receipts (
+  chat_jid TEXT NOT NULL, message_id TEXT NOT NULL, recipient_jid TEXT NOT NULL,
+  status INTEGER NOT NULL, ts INTEGER NOT NULL,
+  PRIMARY KEY (chat_jid, message_id, recipient_jid),
+  FOREIGN KEY (chat_jid, message_id) REFERENCES messages(chat_jid, id)
+    ON DELETE CASCADE ON UPDATE CASCADE
+) WITHOUT ROWID;`,
+}
