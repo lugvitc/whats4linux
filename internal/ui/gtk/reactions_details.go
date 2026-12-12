@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -490,12 +491,46 @@ func (d *reactionDetails) watchTimelineScroll() {
 	ctl := gtk.NewEventControllerScroll(gtk.EventControllerScrollBothAxes)
 	ctl.SetPropagationPhase(gtk.PhaseCapture)
 	ctl.ConnectScroll(func(dx, dy float64) bool {
+		// The popover is parented inside the timeline, so scrolling the
+		// list itself propagates here too: only the timeline's own
+		// surface closes the list.
+		if eventFromPopover(ctl, d.h.chat.scroll) {
+			return false
+		}
 		coreglib.IdleAdd(func() { d.close() })
 		return false
 	})
 	d.h.chat.scroll.AddController(ctl)
 	d.scrollOn, d.scrollCtl = d.h.chat.scroll, ctl
 }
+
+// eventFromPopover reports whether ctl's current event happened on
+// another surface than w's own: a popover parented inside w (reactor
+// list, reaction picker, message menu), whose events propagate up the
+// widget tree to w's controllers. Without a current event (synthetic
+// emission) or a native it reports false.
+func eventFromPopover(ctl gtk.EventControllerer, w gtk.Widgetter) bool {
+	if ctl == nil || w == nil {
+		return false
+	}
+	var evSurface uintptr
+	if ev := gtk.BaseEventController(ctl).CurrentEvent(); ev != nil {
+		if s := gdk.BaseEvent(ev).Surface(); s != nil {
+			evSurface = coreglib.InternObject(s).Native()
+		}
+	}
+	var own uintptr
+	if n := gtk.BaseWidget(w).Native(); n != nil {
+		if s := n.Surface(); s != nil {
+			own = coreglib.InternObject(s).Native()
+		}
+	}
+	return otherSurface(evSurface, own)
+}
+
+// otherSurface reports whether an event on surface ev (0 = unknown) comes
+// from another surface than own (0 = unknown).
+func otherSurface(ev, own uintptr) bool { return ev != 0 && own != 0 && ev != own }
 
 // activate runs a row's action: our own row removes our reaction.
 func (d *reactionDetails) activate(pos uint) {

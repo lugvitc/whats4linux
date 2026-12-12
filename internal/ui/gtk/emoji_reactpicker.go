@@ -312,6 +312,7 @@ func openReactionPicker(h *Host, anchor gtk.Widgetter, chat model.Chat, m model.
 	if anchor == nil || !canReactIn(h, chat, m) {
 		return
 	}
+	closeReactionDetails(h)
 	reactionPickerOf(h).open(anchor, chat.ID, m)
 }
 

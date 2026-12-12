@@ -197,7 +197,11 @@ func TestIsSelfReactor(t *testing.T) {
 		{rtAlice, "", nil, nil, false},
 		{"", rtSelf, nil, set, false},
 	} {
-		if got := isSelfReactor(c.sender, c.self, c.aliases, c.set); got != c.want {
+		var aliases func() []string
+		if c.aliases != nil {
+			aliases = func() []string { return c.aliases }
+		}
+		if got := isSelfReactor(c.sender, c.self, aliases, c.set); got != c.want {
 			t.Errorf("isSelfReactor(%q, %q, %v) = %v", c.sender, c.self, c.aliases, got)
 		}
 	}
@@ -547,3 +551,42 @@ func TestPureEdges(t *testing.T) {
 }
 
 func utf8Valid(s string) bool { return strings.ToValidUTF8(s, "") == s }
+
+func TestIsSelfReactorAliasesLazy(t *testing.T) {
+	calls := 0
+	aliases := func() []string { calls++; return []string{rtLID} }
+	if !isSelfReactor(rtSelf, rtSelf, aliases, nil) || calls != 0 {
+		t.Fatalf("own JID scanned the window (%d calls)", calls)
+	}
+	if !isSelfReactor(rtLID, rtSelf, aliases, rset(mine(rtLID, "👍"))) || calls != 0 {
+		t.Fatalf("own set entry scanned the window (%d calls)", calls)
+	}
+	if !isSelfReactor(rtLID, rtSelf, aliases, nil) || calls != 1 {
+		t.Fatalf("alias not consulted once (%d calls)", calls)
+	}
+	if isSelfReactor(rtAlice, rtSelf, aliases, nil) || calls != 2 {
+		t.Fatalf("other sender (%d calls)", calls)
+	}
+}
+
+func TestOtherSurface(t *testing.T) {
+	for _, c := range []struct {
+		ev, own uintptr
+		want    bool
+	}{{0, 0, false}, {1, 0, false}, {0, 1, false}, {1, 1, false}, {1, 2, true}} {
+		if got := otherSurface(c.ev, c.own); got != c.want {
+			t.Errorf("otherSurface(%d, %d) = %v", c.ev, c.own, got)
+		}
+	}
+	if eventFromPopover(nil, nil) {
+		t.Fatal("nil controller")
+	}
+}
+
+func TestPillAccessibleLabelFormat(t *testing.T) {
+	// One msgid per plural form holding both parts (translators reorder).
+	gs := pillGroups(rset(rr(rtAlice, "👍"), rr(rtBob, "👍")))
+	if got := pillAccessibleLabel(gs); got != "2 reactions: 👍 2" {
+		t.Fatalf("got %q", got)
+	}
+}

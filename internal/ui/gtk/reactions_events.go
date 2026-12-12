@@ -68,7 +68,7 @@ func onReactionEvent(h *Host, ev model.Event) {
 	if !ok {
 		return
 	}
-	self := isSelfReactor(ev.SenderID, h.SelfJID(), loadedSelfAliases(h), m.Reactions)
+	self := isSelfReactor(ev.SenderID, h.SelfJID(), func() []string { return loadedSelfAliases(h) }, m.Reactions)
 	if self && reactInFlight(h, ev.ChatID, id) {
 		return // T10's optimistic state owns our entry until its calls finish
 	}
@@ -135,25 +135,29 @@ func reactionsSameValue(a, b *model.ReactionSet) bool {
 }
 
 // isSelfReactor reports whether sender is our account: our JID (any
-// device), a JID form we were seen under in the loaded window (aliases),
-// or the JID of our own entry in set.
-func isSelfReactor(sender, self string, aliases []string, set *model.ReactionSet) bool {
+// device), the JID of our own entry in set, or a JID form we were seen
+// under in the loaded window. aliases (may be nil) is called only when
+// the cheaper checks did not match.
+func isSelfReactor(sender, self string, aliases func() []string, set *model.ReactionSet) bool {
 	if sender == "" {
 		return false
 	}
 	if sameUser(sender, self) {
 		return true
 	}
-	for _, a := range aliases {
-		if sameUser(sender, a) {
-			return true
-		}
-	}
 	if set != nil {
 		for _, r := range set.Items {
 			if r.FromMe && sameUser(r.SenderID, sender) {
 				return true
 			}
+		}
+	}
+	if aliases == nil {
+		return false
+	}
+	for _, a := range aliases() {
+		if sameUser(sender, a) {
+			return true
 		}
 	}
 	return false

@@ -631,6 +631,17 @@ func TestReactionPillClicks(t *testing.T) {
 			if openDetails(h) == nil {
 				failf("list not opened")
 			}
+			// And the other way round: the picker closes an open list.
+			openReactionPicker(h, w.bubble, chat, m)
+			if openDetails(h) != nil {
+				failf("picker kept the reactor list open")
+			}
+			pillOf(w).btn.Emit("clicked")
+			// A controller without a current event (synthetic emission)
+			// is never taken for a popover's event.
+			if eventFromPopover(gtk.NewGestureClick(), w.row) {
+				failf("synthetic event taken for a popover event")
+			}
 			// Without an anchor or reactions nothing opens.
 			if openReactionDetails(h, nil, chat, m) != nil || openReactionDetails(h, w.bubble, chat, model.Message{ID: "x"}) != nil {
 				failf("opened without anchor/reactions")

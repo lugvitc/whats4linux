@@ -115,7 +115,9 @@ func pillAccessibleLabel(groups []view.ReactionGroup) string {
 		total += len(g.Senders)
 		parts[i] = g.Emoji + " " + strconv.Itoa(len(g.Senders))
 	}
-	return fmt.Sprintf(i18n.N("%d reaction", "%d reactions", total), total) + ": " + strings.Join(parts, ", ")
+	// One format per plural form, so a catalog can reorder the parts
+	// (%[1]d, %[2]s).
+	return fmt.Sprintf(i18n.N("%d reaction: %s", "%d reactions: %s", total), total, strings.Join(parts, ", "))
 }
 
 // pillMargins is the pill's horizontal placement under a bubble of m in
