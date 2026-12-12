@@ -1,6 +1,8 @@
 package model
 
 import (
+	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
@@ -32,8 +34,8 @@ func TestCursorBefore(t *testing.T) {
 		{"seq first", Cursor{At: t0, ID: "z", Seq: 1}, Cursor{At: t0, ID: "a", Seq: 2}, true},
 		{"seq later", Cursor{At: t0, ID: "a", Seq: 9}, Cursor{At: t0, ID: "z", Seq: 2}, false},
 		{"seq never beats time", Cursor{At: t1, ID: "a", Seq: 1}, Cursor{At: t0, ID: "z", Seq: 99}, false},
-		{"one seq unknown: id", Cursor{At: t0, ID: "a", Seq: 9}, Cursor{At: t0, ID: "b"}, true},
-		{"other seq unknown: id", Cursor{At: t0, ID: "b"}, Cursor{At: t0, ID: "a", Seq: 1}, false},
+		{"unknown seq sorts first", Cursor{At: t0, ID: "z"}, Cursor{At: t0, ID: "a", Seq: 1}, true},
+		{"known after unknown", Cursor{At: t0, ID: "a", Seq: 9}, Cursor{At: t0, ID: "b"}, false},
 		{"equal seq: id", Cursor{At: t0, ID: "a", Seq: 3}, Cursor{At: t0, ID: "b", Seq: 3}, true},
 		{"identical", Cursor{At: t0, ID: "a", Seq: 3}, Cursor{At: t0, ID: "a", Seq: 3}, false},
 	}
@@ -43,6 +45,30 @@ func TestCursorBefore(t *testing.T) {
 		}
 		if c.want && (c.a.Compare(c.b) != -1 || c.b.Compare(c.a) != 1) {
 			t.Errorf("%s: Compare not antisymmetric", c.name)
+		}
+	}
+	// Transitive with mixed known and unknown sequences: sorting any
+	// permutation gives one order.
+	mixed := []Cursor{{At: t0, ID: "b"}, {At: t0, ID: "a", Seq: 2}, {At: t0, ID: "c", Seq: 1},
+		{At: t0, ID: "a"}, {At: t1, ID: "0"}, {At: t0, ID: "d", Seq: 2}}
+	want := []string{"a", "b", "c", "a", "d", "0"}
+	for k := range 50 {
+		perm := slices.Clone(mixed)
+		rand.New(rand.NewPCG(uint64(k), 1)).Shuffle(len(perm), func(i, j int) { perm[i], perm[j] = perm[j], perm[i] })
+		slices.SortFunc(perm, Cursor.Compare)
+		for i, c := range perm {
+			if c.ID != want[i] {
+				t.Fatalf("perm %d: order %+v", k, perm)
+			}
+		}
+		for i := range perm {
+			for j := range perm {
+				for l := range perm {
+					if perm[i].Before(perm[j]) && perm[j].Before(perm[l]) && !perm[i].Before(perm[l]) {
+						t.Fatalf("not transitive: %+v %+v %+v", perm[i], perm[j], perm[l])
+					}
+				}
+			}
 		}
 	}
 	m := Message{ID: "x", At: t0, Seq: 42}

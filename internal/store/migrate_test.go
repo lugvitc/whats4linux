@@ -356,3 +356,31 @@ func TestMigrateRefusesNewer(t *testing.T) {
 		t.Fatalf("Open = %v, want newer-schema error", err)
 	}
 }
+
+// An orphan v2 receipt (stored while foreign keys were off) is dropped by
+// the v3 copy instead of failing the migration.
+func TestMigrateV3DropsOrphanReceipts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.db")
+	v2Fixture(t, path)
+	raw, err := sql.Open("sqlite3", "file:"+path+"?_foreign_keys=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`INSERT INTO message_receipts (chat_jid, message_id, recipient_jid, status, ts)
+		VALUES ('g@g.us', 'gone', 'r@s', 3, 20), ('x@s', 'old', 'r@s', 2, 21)`); err != nil {
+		t.Fatal(err)
+	}
+	_ = raw.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open with orphans: %v", err)
+	}
+	defer s.Close()
+	checkV3(t, s.db)
+	if n := count(t, s, `SELECT COUNT(*) FROM message_receipts`); n != 6 {
+		t.Fatalf("receipts after migration = %d, want the 6 with a parent", n)
+	}
+	if n := count(t, s, `SELECT COUNT(*) FROM pragma_foreign_key_check`); n != 0 {
+		t.Fatalf("foreign key violations: %d", n)
+	}
+}

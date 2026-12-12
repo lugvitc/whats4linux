@@ -358,6 +358,12 @@ func TestConvertText(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			got := convert(c.info, c.in, testCanon)
+			// content is the unwrapped input for every operation (checked
+			// here; the table compares the rest).
+			if want := unwrapMessage(c.in); (got.op == opSkip) != (got.content == nil) || (got.op != opSkip && got.content != want) {
+				t.Errorf("content %p, want %p (op %d)", got.content, want, got.op)
+			}
+			got.content = nil
 			if !reflect.DeepEqual(got, c.want) {
 				t.Errorf("convert:\n got  %+v\n want %+v", got, c.want)
 			}

@@ -139,26 +139,27 @@ func (m Message) HasReplySnippet() bool {
 }
 
 // Cursor is a pagination position in timeline order: At, then Seq (the
-// arrival sequence) when both cursors have one, then ID. A cursor with Seq
-// 0 still pages correctly: the store looks the sequence up by ID.
+// arrival sequence; 0 = unknown sorts first), then ID — the store's paging
+// order. A cursor with Seq 0 still pages correctly: the store looks the
+// sequence up by ID.
 type Cursor struct {
 	At  time.Time
 	ID  string
-	Seq int64 // Message.Seq; 0 = unknown (compare by ID)
+	Seq int64 // Message.Seq; 0 = unknown
 }
 
 // CursorOf returns the cursor positioned at message m.
 func CursorOf(m Message) Cursor { return Cursor{At: m.At, ID: m.ID, Seq: m.Seq} }
 
-// Compare orders c and other in timeline order: -1, 0 or +1. Equal times
-// compare by Seq when both are non-zero and differ, else by ID. (Mixing
-// known and unknown sequences at one time is not a strict order; the
-// store gives every stored message a sequence.)
+// Compare orders c and other lexicographically by (At, Seq, ID): -1, 0 or
+// +1. It is a strict total order (transitive), matching the store, where a
+// message without a sequence counts as 0. Messages that all lack a
+// sequence (a backend without one) order by (At, ID).
 func (c Cursor) Compare(other Cursor) int {
 	if t := c.At.Compare(other.At); t != 0 {
 		return t
 	}
-	if c.Seq != 0 && other.Seq != 0 && c.Seq != other.Seq {
+	if c.Seq != other.Seq {
 		if c.Seq < other.Seq {
 			return -1
 		}

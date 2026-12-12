@@ -53,6 +53,11 @@ type converted struct {
 	// raw is the whatsmeow message this was converted from, for hooks
 	// (saveHook, opAppliedHook); nil when unknown. Never modified.
 	raw *events.Message
+	// content is the unwrapped protobuf content convert used (nil for
+	// opSkip and synthetic rows), for save hooks. Never modified.
+	content *waE2E.Message
+	// sent marks our own send (sendAndStore): save hooks see live=true.
+	sent bool
 }
 
 // unwrapMessage peels container messages (ephemeral, view-once, device-sent,
@@ -130,10 +135,19 @@ func nonAD(j types.JID) types.JID {
 // chat, sender, mention and quoted-participant JIDs to their stored form
 // (LID→PN); nil only strips device parts. Pure: no I/O.
 func convert(info types.MessageInfo, raw *waE2E.Message, canon func(types.JID) types.JID) converted {
+	msg := unwrapMessage(raw)
+	c := convertContent(info, msg, canon)
+	if c.op != opSkip {
+		c.content = msg
+	}
+	return c
+}
+
+// convertContent is convert of the unwrapped content msg.
+func convertContent(info types.MessageInfo, msg *waE2E.Message, canon func(types.JID) types.JID) converted {
 	if canon == nil {
 		canon = nonAD
 	}
-	msg := unwrapMessage(raw)
 	if msg == nil {
 		return converted{}
 	}
@@ -173,7 +187,7 @@ func asEdit(c converted) converted {
 	if c.op != opSave {
 		return c
 	}
-	return converted{op: opEdit, target: c.msg.ID, msg: editedCopy(c.msg)}
+	return converted{op: opEdit, target: c.msg.ID, msg: editedCopy(c.msg), content: c.content}
 }
 
 func editedCopy(m model.Message) model.Message {

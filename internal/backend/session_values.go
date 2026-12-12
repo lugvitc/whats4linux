@@ -29,6 +29,8 @@ func (v *sessionValues) clear() {
 // init: one result is stored and returned to both, the other discarded.
 // Values are dropped when the session closes (Logout, remote logout,
 // Close): after that every call returns a fresh init() that is not kept.
+// The placeholder session before the first one opens (noSession) is
+// treated as closed: it never keeps values.
 //
 // key must be comparable; use an unexported key type per milestone (type
 // m3RosterKey struct{}) so keys never collide. A key used with two
@@ -38,6 +40,9 @@ func (v *sessionValues) clear() {
 func sessionValue[T any](s *session, key any, init func() T) T {
 	if s == nil || init == nil {
 		panic("backend: sessionValue with nil session or init")
+	}
+	if s == noSession {
+		return init() // no account yet: nothing to keep state for
 	}
 	v := &s.values
 	got, ok, cleared := v.lookup(key)

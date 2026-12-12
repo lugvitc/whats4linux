@@ -45,7 +45,6 @@ func (b *Backend) handleBuiltin(evt any) {
 		b.handleMessage(v)
 	case *events.Receipt:
 		b.handleReceipt(v)
-		b.runReceiptHooks(v)
 	case *events.HistorySync:
 		b.handleHistorySync(v)
 	case *events.ChatPresence:
@@ -156,21 +155,28 @@ func (b *Backend) apply(c converted, live bool) bool {
 // message that is already stored is left alone: re-saving would undo edits
 // and deletions applied since (store.SaveMessage overwrites text).
 func (b *Backend) saveNew(c converted, live bool) bool {
+	_, ok := b.saveNewMsg(c, live)
+	return ok
+}
+
+// saveNewMsg is saveNew returning the message as stored: after the save
+// hooks ran and with its arrival sequence.
+func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 	m := c.msg
 	exists, err := b.st().HasMessage(m.ChatID, m.ID)
 	if err != nil {
 		b.log.Warnf("check message %s/%s: %v", m.ChatID, m.ID, err)
-		return false
+		return m, false
 	}
 	if exists {
-		return false
+		return m, false
 	}
-	b.runSaveHooks(&m, c.raw)
+	b.runSaveHooks(&m, c.content, c.raw, live || c.sent)
 	b.prepareChat(m.ChatID)
 	seq, err := b.st().SaveMessageSeq(m)
 	if err != nil {
 		b.log.Warnf("save message %s/%s: %v", m.ChatID, m.ID, err)
-		return false
+		return m, false
 	}
 	m.Seq = seq // published copies carry the arrival order
 	if c.media != nil {
@@ -196,7 +202,7 @@ func (b *Backend) saveNew(c converted, live bool) bool {
 		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &pub[0]})
 	}
 	b.maybeNotify(m, live)
-	return true
+	return m, true
 }
 
 // chatHasActivity reports whether a chat already shows a last message
@@ -247,7 +253,12 @@ func (b *Backend) maybeNotify(m model.Message, live bool) {
 
 // handleReceipt persists delivery/read receipts for our messages and
 // read-on-another-device for incoming ones.
+//
+// Receipt hooks (registerReceiptHook) are consulted first; when one
+// reports the receipt handled, the built-in message-status advance below
+// is skipped. The read-elsewhere unread handling always runs.
 func (b *Backend) handleReceipt(v *events.Receipt) {
+	handled := b.runReceiptHooks(v)
 	chat := b.canon(v.Chat).String()
 	if readElsewhere(v) {
 		// Read on another of our devices: the chat is no longer unread here.
@@ -259,7 +270,7 @@ func (b *Backend) handleReceipt(v *events.Receipt) {
 		return
 	}
 	st, ok := receiptStatus(v.Type)
-	if !ok || v.IsFromMe || len(v.MessageIDs) == 0 {
+	if handled || !ok || v.IsFromMe || len(v.MessageIDs) == 0 {
 		return
 	}
 	// TODO(M3): per-recipient receipts. Until then one member's read or

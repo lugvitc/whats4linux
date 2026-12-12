@@ -7,6 +7,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
 )
 
 // Typed hooks for the milestone files (M3, M6), next to registerEventHook.
@@ -25,25 +26,33 @@ import (
 // saveHook runs before a new message row is stored: live messages,
 // history sync (including orphan edits stored as their target) and our own
 // sends (sendAndStore). It may set fields of *m (for example ReplyToKind /
-// ReplyToText from raw's ContextInfo, which the store persists); ID and
-// ChatID are restored if a hook changes them. raw is the whatsmeow message
-// the row comes from (for our sends a synthetic one: Info with our JID and
-// the new ID, Message = the content being sent); it may be nil for rows
-// with no protobuf source and must not be modified. A message that is
-// already stored is not saved again and reaches no save hook.
+// ReplyToText from content's ContextInfo, which the store persists); ID
+// and ChatID are restored if a hook changes them. For our sends the pending
+// echo and the returned message are *m as the hooks left it.
+//
+// content is the unwrapped protobuf content the row was converted from
+// (the same message convert used: ephemeral, view-once, device-sent and
+// similar wrappers removed); nil for rows without one. raw is the whatsmeow
+// message it came from (for our sends a synthetic one: Info with our JID
+// and the new ID, Message = what is sent); nil when unknown. Neither may be
+// modified. live is true for live messages and our own sends, false for
+// history sync. A message that is already stored is not saved again and
+// reaches no save hook.
 //
 // Thread: whatsmeow's event goroutine with eventMu read-held (live and
 // history), or the goroutine of Send (own sends; eventMu not held). Local
 // I/O only.
-type saveHook func(b *Backend, s *session, m *model.Message, raw *events.Message)
+type saveHook func(b *Backend, s *session, m *model.Message, content *waE2E.Message, raw *events.Message, live bool)
 
-// receiptHook sees every receipt event of the current session (including
-// ReadSelf, receipts of our own other devices and server errors) after the
-// built-in handling: the aggregate messages.status is already advanced
-// (direct chats per receipt; groups only to Delivered until a hook
-// advances further) and EventMessageStatus published. Thread: whatsmeow's
-// event goroutine with eventMu read-held.
-type receiptHook func(b *Backend, s *session, evt *events.Receipt)
+// receiptHook is consulted for every receipt event of the current session
+// (including ReadSelf, receipts of our own other devices and server
+// errors) before the built-in handling. All hooks run; if any returns
+// handled = true, the built-in message-status advance (messages.status and
+// EventMessageStatus; in groups capped at Delivered) is skipped for that
+// receipt and the hook owns it. The built-in unread handling of a chat read
+// on another device always runs. A panicking hook counts as not handled.
+// Thread: whatsmeow's event goroutine with eventMu read-held.
+type receiptHook func(b *Backend, s *session, evt *events.Receipt) (handled bool)
 
 // historyHook runs once per history-sync conversation with a valid chat
 // JID, after storeConversation stored its messages and applied its
@@ -62,7 +71,9 @@ type historyHook func(b *Backend, s *session, conv *waHistorySync.Conversation)
 type opAppliedHook func(b *Backend, s *session, op appliedOp)
 
 // sendMutator may modify msg (for example rewrite ContextInfo.MentionedJID
-// to @lid JIDs) right before it is sent. It runs for every outgoing
+// to @lid JIDs) right before it is sent. Each mutator gets its own clone of
+// the message so far; the clone is kept only if the mutator returns
+// normally (a panic discards its partial changes). It runs for every outgoing
 // message: content sent with Send (before the pending row is stored, so
 // the stored row matches what is sent), and reactions, pins, poll votes and
 // anything else that goes through sendMessage; it must check what msg
@@ -111,12 +122,12 @@ func snapshot[F any](list *[]F) []F {
 }
 
 // registerSaveHook adds f (see saveHook). Call it from init() only.
-func registerSaveHook(f func(b *Backend, s *session, m *model.Message, raw *events.Message)) {
+func registerSaveHook(f func(b *Backend, s *session, m *model.Message, content *waE2E.Message, raw *events.Message, live bool)) {
 	register(&saveHooks, saveHook(f), f == nil, "save hook")
 }
 
 // registerReceiptHook adds f (see receiptHook). Call it from init() only.
-func registerReceiptHook(f func(b *Backend, s *session, evt *events.Receipt)) {
+func registerReceiptHook(f func(b *Backend, s *session, evt *events.Receipt) (handled bool)) {
 	register(&receiptHooks, receiptHook(f), f == nil, "receipt hook")
 }
 
@@ -135,19 +146,22 @@ func registerSendMutator(f func(b *Backend, chatID string, msg *waE2E.Message)) 
 	register(&sendMutators, sendMutator(f), f == nil, "send mutator")
 }
 
-// guard runs f, recovering and logging a panic as "<what> <i> panicked".
-func (b *Backend) guard(what string, i int, f func()) {
+// guard runs f, recovering and logging a panic as "<what> <i> panicked";
+// it reports whether f returned normally.
+func (b *Backend) guard(what string, i int, f func()) (ok bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			b.log.Errorf("%s %d panicked: %v", what, i, r)
+			ok = false
 		}
 	}()
 	f()
+	return true
 }
 
 // runSaveHooks calls the save hooks on m (see saveHook) and restores m's
 // key if a hook changed it.
-func (b *Backend) runSaveHooks(m *model.Message, raw *events.Message) {
+func (b *Backend) runSaveHooks(m *model.Message, content *waE2E.Message, raw *events.Message, live bool) {
 	hooks := snapshot(&saveHooks)
 	if len(hooks) == 0 {
 		return
@@ -155,7 +169,7 @@ func (b *Backend) runSaveHooks(m *model.Message, raw *events.Message) {
 	s := b.cur()
 	id, chat := m.ID, m.ChatID
 	for i, h := range hooks {
-		b.guard("save hook", i, func() { h(b, s, m, raw) })
+		b.guard("save hook", i, func() { h(b, s, m, content, raw, live) })
 	}
 	if m.ID != id || m.ChatID != chat {
 		b.log.Errorf("save hook changed the key of %s/%s to %s/%s; restored", chat, id, m.ChatID, m.ID)
@@ -163,16 +177,23 @@ func (b *Backend) runSaveHooks(m *model.Message, raw *events.Message) {
 	}
 }
 
-// runReceiptHooks calls the receipt hooks with evt (see receiptHook).
-func (b *Backend) runReceiptHooks(evt *events.Receipt) {
+// runReceiptHooks consults every receipt hook with evt and reports whether
+// any handled it (see receiptHook).
+func (b *Backend) runReceiptHooks(evt *events.Receipt) bool {
 	hooks := snapshot(&receiptHooks)
 	if len(hooks) == 0 {
-		return
+		return false
 	}
 	s := b.cur()
+	handled := false
 	for i, h := range hooks {
-		b.guard("receipt hook", i, func() { h(b, s, evt) })
+		b.guard("receipt hook", i, func() {
+			if h(b, s, evt) {
+				handled = true
+			}
+		})
 	}
+	return handled
 }
 
 // runHistoryHooks calls the history hooks with conv (see historyHook).
@@ -202,9 +223,15 @@ func (b *Backend) runOpHooks(c converted, live bool) {
 	}
 }
 
-// mutateSend runs the send mutators on msg (see sendMutator).
-func (b *Backend) mutateSend(chatID string, msg *waE2E.Message) {
+// mutateSend returns msg after the send mutators (see sendMutator): each
+// runs on a clone of the result so far, kept only if it returns normally.
+// Without mutators msg itself is returned; msg is never modified.
+func (b *Backend) mutateSend(chatID string, msg *waE2E.Message) *waE2E.Message {
 	for i, f := range snapshot(&sendMutators) {
-		b.guard("send mutator", i, func() { f(b, chatID, msg) })
+		next := proto.Clone(msg).(*waE2E.Message)
+		if b.guard("send mutator", i, func() { f(b, chatID, next) }) {
+			msg = next
+		}
 	}
+	return msg
 }

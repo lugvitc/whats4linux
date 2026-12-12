@@ -494,14 +494,20 @@ func (s *Store) RetimeMessage(chatJID, id string, at time.Time) error {
 	})
 }
 
-// cutUTF8 returns s cut to at most n bytes without splitting a UTF-8
-// sequence (invalid bytes count as single runes).
+// cutUTF8 returns the longest prefix of s of at most n bytes that does not
+// split a UTF-8 sequence. Invalid bytes (such as stray continuation bytes)
+// count as single one-byte runes, so they are kept up to the limit.
 func cutUTF8(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
+	end := 0
+	for end < len(s) {
+		_, size := utf8.DecodeRuneInString(s[end:])
+		if end+size > n {
+			break
+		}
+		end += size
 	}
-	return s[:n]
+	return s[:end]
 }

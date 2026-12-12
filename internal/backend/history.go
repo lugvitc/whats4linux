@@ -235,7 +235,7 @@ func (b *Backend) saveOrphanEdit(c converted) bool {
 	}
 	m := c.msg
 	m.ID, m.Edited = c.target, true
-	return b.saveNew(converted{op: opSave, msg: m, noBump: true, raw: c.raw}, false)
+	return b.saveNew(converted{op: opSave, msg: m, noBump: true, raw: c.raw, content: c.content}, false)
 }
 
 func (b *Backend) signalHistorySync(chatJID string) {
