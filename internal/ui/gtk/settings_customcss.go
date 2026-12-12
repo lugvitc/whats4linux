@@ -21,14 +21,12 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/diamondburned/gotk4/pkg/core/glib"
-	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -142,25 +140,15 @@ func customCSSNormalize(css string) string {
 var customCSSNormalizer = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\f", "\n", "\x00", "\uFFFD")
 
 // customCSSGuard is the second line of defence, independent of the
-// tokenizer. It drops every backslash+newline (GTK continues a name
-// across one: "@imp\\<LF>ort" is @import), decodes CSS escapes and
+// tokenizer. It drops every backslash+newline continuation (GTK continues
+// a name across one: "@imp\\<LF>ort" is @import), decodes CSS escapes and
 // lowercases; the result must not contain "@import" anywhere (comments
 // and strings included) nor "url(" — not part of a longer identifier —
 // whose argument does not start with "data:". It fails closed and runs
 // in linear time (it checks every startup and preview).
 func customCSSGuard(norm string) *customCSSError {
 	rs := []rune(norm)
-	// Drop backslash+LF pairs (a drop can expose another backslash
-	// before the next LF: handled as a stack). src maps back to rs.
-	kept := make([]rune, 0, len(rs))
-	src := make([]int, 0, len(rs))
-	for i, r := range rs {
-		if r == '\n' && len(kept) > 0 && kept[len(kept)-1] == '\\' {
-			kept, src = kept[:len(kept)-1], src[:len(src)-1]
-			continue
-		}
-		kept, src = append(kept, r), append(src, i)
-	}
+	kept, src := customCSSDropContinuations(rs)
 	text := make([]rune, 0, len(kept))
 	at := make([]int, 0, len(kept))
 	for i := 0; i < len(kept); {
@@ -198,6 +186,31 @@ func customCSSGuard(norm string) *customCSSError {
 		}
 	}
 	return nil
+}
+
+// customCSSDropContinuations drops every backslash+LF that GTK reads as
+// a continuation: the run of backslashes before the LF is odd (an even run
+// is escaped backslashes, and the LF a real newline). Dropping one leaves
+// an even run, so it never exposes another continuation. src maps each
+// kept rune to its index in rs. Linear time.
+func customCSSDropContinuations(rs []rune) (kept []rune, src []int) {
+	kept = make([]rune, 0, len(rs))
+	src = make([]int, 0, len(rs))
+	run := 0 // backslashes at the end of kept
+	for i, r := range rs {
+		switch {
+		case r == '\\':
+			run++
+		case r == '\n' && run%2 == 1:
+			kept, src = kept[:len(kept)-1], src[:len(src)-1]
+			run--
+			continue
+		default:
+			run = 0
+		}
+		kept, src = append(kept, r), append(src, i)
+	}
+	return kept, src
 }
 
 // customCSSGuardError reports msg at rune offset off of rs (line and
@@ -411,8 +424,36 @@ func customCSSParseError(err error) error {
 	return &customCSSError{Line: line, Col: col, Msg: m[3], More: len(customCSSMoreRe.FindAllString(m[4], -1))}
 }
 
-// customCSSSetLayer installs a layer (tests replace it: no display needed).
-var customCSSSetLayer = func(h *Host, name, css string) error { return h.SetCSSLayer(name, css) }
+// User CSS layer ranks (Host.SetCSSLayerAt), lowest first: the font
+// scale (settings_fontscale.go) below every other layer, then layers
+// without a rank (0), the theme colours, their draft and the custom CSS
+// on top.
+const (
+	customCSSRankThemeColors = 100
+	customCSSRankThemeDraft  = 101
+	customCSSRankCustom      = 102
+)
+
+// customCSSRank is the rank of a settings layer (0 for others).
+func customCSSRank(name string) int {
+	switch name {
+	case fontScaleLayer:
+		return fontScaleRank
+	case themeSelLayer:
+		return customCSSRankThemeColors
+	case themeSelDraftLayer:
+		return customCSSRankThemeDraft
+	case customCSSLayer:
+		return customCSSRankCustom
+	}
+	return 0
+}
+
+// customCSSSetLayer installs a settings layer at its rank (tests replace
+// it: no display needed).
+var customCSSSetLayer = func(h *Host, name, css string) error {
+	return h.SetCSSLayerAt(name, css, customCSSRank(name))
+}
 
 // customCSSApply checks css and installs it as the custom layer; blank
 // css removes the layer. On error the previous layer stays. Main thread.
@@ -427,48 +468,7 @@ func customCSSApply(h *Host, css string) error {
 	if err := customCSSSetLayer(h, customCSSLayer, customCSSNormalize(css)); err != nil {
 		return customCSSParseError(err)
 	}
-	customCSSRaise(h)
 	return nil
-}
-
-// customCSSOrder is the top of the user layer stack, lowest first.
-var customCSSOrder = []string{themeSelLayer, themeSelDraftLayer, customCSSLayer}
-
-// customCSSOrdered moves the layers of customCSSOrder to the end of names
-// in that order; moved reports a change.
-func customCSSOrdered(names []string) (out []string, moved bool) {
-	for _, n := range names {
-		if !slices.Contains(customCSSOrder, n) {
-			out = append(out, n)
-		}
-	}
-	for _, n := range customCSSOrder {
-		if slices.Contains(names, n) {
-			out = append(out, n)
-		}
-	}
-	return out, !slices.Equal(out, names)
-}
-
-// customCSSRaise keeps theme colours, their draft and the custom CSS on
-// top of the user layers (in that order), whichever was set first. Main
-// thread.
-func customCSSRaise(h *Host) {
-	if h == nil || h.u == nil || h.u.css == nil {
-		return
-	}
-	m := h.u.css
-	order, moved := customCSSOrdered(m.layerOrder)
-	if !moved {
-		return
-	}
-	for _, n := range m.layerOrder {
-		gtk.StyleContextRemoveProviderForDisplay(m.display, m.layers[n])
-	}
-	m.layerOrder = order
-	for _, n := range m.layerOrder {
-		gtk.StyleContextAddProviderForDisplay(m.display, m.layers[n], gtk.STYLE_PROVIDER_PRIORITY_USER)
-	}
 }
 
 // customCSSSafe reports whether envSafeCSS asks to skip the custom CSS.
@@ -493,16 +493,20 @@ func customCSSSizeText(n int) string {
 	return i18n.Tf("%d KiB of %d KiB", customCSSKiB(n), model.MaxCustomCSS/1024)
 }
 
-// customCSSMaxEditLine is the longest line the editor shows: GtkTextView
-// lays a paragraph out in one piece, and a single 1 MiB line takes Pango
-// tens of seconds on the main thread.
+// customCSSMaxEditLine is the longest line the editor shows, in bytes
+// (like model.MaxCustomCSS and every editor limit): GtkTextView lays a
+// paragraph out in one piece, and a single 1 MiB line takes Pango tens of
+// seconds on the main thread.
 const customCSSMaxEditLine = 16 << 10 // bytes
+
+// customCSSLineBreaks end a line for the editor's limits.
+const customCSSLineBreaks = "\n\r\f"
 
 // customCSSLongestLine is the length in bytes of s's longest line.
 func customCSSLongestLine(s string) int {
 	longest := 0
 	for len(s) > 0 {
-		i := strings.IndexAny(s, "\n\r\f")
+		i := strings.IndexAny(s, customCSSLineBreaks)
 		if i < 0 {
 			i = len(s)
 		}
@@ -513,6 +517,27 @@ func customCSSLongestLine(s string) int {
 		s = s[i+1:]
 	}
 	return longest
+}
+
+// customCSSPasteFits reports whether inserting text keeps the editor's
+// text within the limits of customCSSEditable, in bytes as there: total
+// is the buffer's size, before and after are the buffer's text on the
+// caret's line before and after it (each may hold line breaks; only the
+// part next to the caret counts).
+func customCSSPasteFits(total int, before, text, after string) bool {
+	if total+len(text) > model.MaxCustomCSS {
+		return false
+	}
+	if i := strings.LastIndexAny(before, customCSSLineBreaks); i >= 0 {
+		before = before[i+1:]
+	}
+	if i := strings.IndexAny(after, customCSSLineBreaks); i >= 0 {
+		after = after[:i]
+	}
+	if len(before)+len(text)+len(after) <= customCSSMaxEditLine {
+		return true // fast path: the joined line is short enough anyway
+	}
+	return customCSSLongestLine(before+text+after) <= customCSSMaxEditLine
 }
 
 // customCSSEditable reports whether s can be shown in the editor: at

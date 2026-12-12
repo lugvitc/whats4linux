@@ -11,11 +11,8 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
 // fontScaleLayer is the SetCSSLayer name of the scaled font sizes.
@@ -214,35 +211,18 @@ func fontScaleSheet(percent int) string {
 // (empty) so it keeps its place below the user's custom CSS.
 const fontScaleIdle = "/* font-scale: 100% */\n"
 
-// applyFontScale installs the font-scale layer for percent and keeps it
-// the lowest user layer, so custom CSS (T7) always wins over it. Main
-// thread.
+// fontScaleRank is the font-scale layer's rank (Host.SetCSSLayerAt):
+// below every other user layer, so custom CSS (T7) always wins over it.
+const fontScaleRank = -100
+
+// applyFontScale installs the font-scale layer for percent as the lowest
+// user layer. Main thread.
 func applyFontScale(h *Host, percent int) {
 	css := fontScaleSheet(percent)
 	if css == "" {
 		css = fontScaleIdle
 	}
-	if err := h.SetCSSLayer(fontScaleLayer, css); err != nil {
+	if err := h.SetCSSLayerAt(fontScaleLayer, css, fontScaleRank); err != nil {
 		log.Printf("font scale %d%%: %v", percent, err)
-	}
-	if h != nil && h.u != nil && h.u.css != nil {
-		h.u.css.settingsLayerFirst(fontScaleLayer)
-	}
-}
-
-// settingsLayerFirst moves layer name below every other user layer (GTK
-// orders providers of one priority by insertion: all layers are removed
-// and added back in the new order).
-func (m *cssManager) settingsLayerFirst(name string) {
-	idx := slices.Index(m.layerOrder, name)
-	if idx <= 0 {
-		return
-	}
-	for _, n := range m.layerOrder {
-		gtk.StyleContextRemoveProviderForDisplay(m.display, m.layers[n])
-	}
-	m.layerOrder = append([]string{name}, slices.Delete(slices.Clone(m.layerOrder), idx, idx+1)...)
-	for _, n := range m.layerOrder {
-		gtk.StyleContextAddProviderForDisplay(m.display, m.layers[n], gtk.STYLE_PROVIDER_PRIORITY_USER)
 	}
 }

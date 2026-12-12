@@ -10,10 +10,12 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode"
 
+	"github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
@@ -24,14 +26,36 @@ const advDiffPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk
 const advDiffMarker = "w4ldiffmarker"
 
 // advDiffGTK loads css into a fresh provider and reports whether GTK
-// imported the marker sheet or loaded the marker image.
-func advDiffGTK(css string) (imported, loaded bool) {
-	p := gtk.NewCSSProvider()
-	loadCSSChecked(p, css)
-	out := p.String()
-	return strings.Contains(out, advDiffMarker),
-		strings.Contains(out, "/* FIXME */") || strings.Contains(out, "invalid image")
+// imported the marker sheet, loaded an image, or kept a file url() for
+// later (a custom property or var() fallback is resolved when a widget is
+// styled, not while parsing). A sheet using prefers-color-scheme is also
+// loaded with the dark scheme (GTK >= 4.20 evaluates the query while
+// parsing).
+func advDiffGTK(css string) (imported, loaded, deferred bool) {
+	providers := []*gtk.CSSProvider{gtk.NewCSSProvider()}
+	if strings.Contains(css, "prefers-color-scheme") {
+		dark := gtk.NewCSSProvider()
+		if dark.ObjectProperty(advDiffSchemeProp) != glib.InvalidValue {
+			setEnumProperty(dark, advDiffSchemeProp, schemeDark)
+			providers = append(providers, dark)
+		}
+	}
+	for _, p := range providers {
+		loadCSSChecked(p, css)
+		out := p.String()
+		imported = imported || strings.Contains(out, advDiffMarker)
+		loaded = loaded || strings.Contains(out, "/* FIXME */") || strings.Contains(out, "invalid image")
+		deferred = deferred || advDiffDeferredRe.MatchString(out)
+	}
+	return imported, loaded, deferred
 }
+
+// advDiffSchemeProp is GtkCssProvider's colour scheme (GTK >= 4.20).
+const advDiffSchemeProp = "prefers-color-scheme"
+
+// advDiffDeferredRe finds a url() of a file kept unparsed in GTK's
+// serialisation (a custom property value or a var() fallback).
+var advDiffDeferredRe = regexp.MustCompile(`(?i)(^|[^a-z0-9_\-\\])url\(\s*['"]?file:`)
 
 // advDiffNewlines are every newline form GTK knows.
 var advDiffNewlines = []string{"\n", "\r\n", "\r", "\f"}
@@ -89,6 +113,8 @@ var advDiffContexts = []struct{ pre, post string }{
 	{"a { b: \"x\\\r\n\"; }\n", ""},
 	{"a { b: 'x\f'; }\n", ""},
 	{"@media screen {\n", "\n}"},
+	{"@media (prefers-color-scheme: dark) {\n", "\n}"},
+	{"@media (prefers-color-scheme: light) { a {}\n", "\n}"},
 	{"a { content: \"", "\"; }"},
 	{"/* ", " */"},
 }
@@ -108,68 +134,137 @@ func TestCustomCSSCheckMatchesGTK(t *testing.T) {
 	sheetURL, imageURL := "file://"+sheet, "file://"+image
 
 	// The detector works.
-	if imp, _ := advDiffGTK("@import url(" + sheetURL + ");"); !imp {
+	if imp, _, _ := advDiffGTK("@import url(" + sheetURL + ");"); !imp {
 		t.Skip("GTK did not import the marker sheet; cannot compare")
 	}
-	if _, img := advDiffGTK("label { background-image: url('" + imageURL + "'); }"); !img {
+	if _, img, _ := advDiffGTK("label { background-image: url('" + imageURL + "'); }"); !img {
 		t.Skip("GTK did not load the marker image; cannot compare")
 	}
-	if imp, img := advDiffGTK("label { background-image: none; } /* " + sheetURL + " */"); imp || img {
+	if imp, img, def := advDiffGTK("label { background-image: none; } /* " + sheetURL + " */"); imp || img || def {
 		t.Fatal("detector false positive")
+	}
+	if _, _, def := advDiffGTK(":root { --w: url(" + imageURL + "); }"); !def {
+		t.Fatal("deferred detector")
+	}
+	if _, _, def := advDiffGTK("label { --w: xurl(" + imageURL + "); }"); def {
+		t.Fatal("deferred detector: xurl(")
+	}
+	if _, img, _ := advDiffGTK("@media (prefers-color-scheme: dark) { label { background-image: url('" + imageURL + "'); } }"); !img {
+		t.Log("GTK did not evaluate prefers-color-scheme: dark (GTK < 4.20)")
+	}
+
+	// Pinned (T7 review): a number or "-" continued across
+	// backslash+newline into "url(" is no url() for GTK — it reports "Not
+	// a valid image" and loads nothing — and customCSSCheck accepts it.
+	for _, pre := range []string{"1", "-", "-1", "1.5", "1e3"} {
+		for _, nl := range advDiffNewlines {
+			css := "label { background-image: " + pre + "\\" + nl + "url(" + imageURL + "); }"
+			for _, c := range []string{css, customCSSNormalize(css)} {
+				if imp, img, def := advDiffGTK(c); imp || img || def {
+					t.Errorf("GTK read %q (import %v image %v deferred %v)", c, imp, img, def)
+				}
+			}
+			if err := customCSSCheck(css); err != nil {
+				t.Errorf("customCSSCheck(%q) = %v", css, err)
+			}
+		}
 	}
 
 	r := rand.New(rand.NewPCG(7, 2026))
 	targets := func(u string) []string {
 		return []string{"'" + u + "'", "\"" + u + "\"", "url(" + u + ")", "url('" + u + "')", " url( \"" + u + "\" )"}
 	}
-	const n = 12000
-	var imports, loads int
+	// wrapImage wraps a url( function the ways GTK takes an image, directly
+	// or through a custom property (resolved when a widget is styled).
+	wrapImage := func(fn string) string {
+		switch r.IntN(8) {
+		case 1:
+			fn = "-gtk-scaled(" + fn + ")"
+		case 2:
+			fn = "image(" + fn + ")"
+		case 3:
+			fn = "cross-fade(50% " + fn + ", " + fn + ")"
+		case 4:
+			return ":root { --w4l: " + fn + "; } label { background-image: var(--w4l); }"
+		case 5:
+			return "label { --w4l: " + fn + "; background-image: var(--w4l); }"
+		case 6:
+			return "label { background-image: var(--w4l-none, " + fn + "); }"
+		}
+		return "label { background-image: " + fn + "; }"
+	}
+	const n = 15000
+	var imports, loads, deferrals, dataLoads int
 	var failures []string
+	fail := func(f string, args ...any) {
+		if len(failures) < 15 {
+			failures = append(failures, fmt.Sprintf(f, args...))
+		}
+	}
 	for i := range n {
 		ctx := advDiffContexts[r.IntN(len(advDiffContexts))]
 		var body string
-		if i%2 == 0 {
+		data := false
+		switch i % 3 {
+		case 0:
 			ts := targets(sheetURL)
 			sep := []string{" ", "", "\t", "\n", "/**/"}[r.IntN(5)]
 			body = advDiffMutate(r, "@import") + sep + ts[r.IntN(len(ts))] + ";"
-			if r.IntN(3) == 0 { // the url( of the target mutated too
-				body = advDiffMutate(r, "@import") + " " + advDiffMutate(r, "url(") + sheetURL + ");"
-			}
-		} else {
-			arg := []string{imageURL, "'" + imageURL + "'", "\"" + imageURL + "\"", " " + imageURL + " "}[r.IntN(4)]
-			fn := advDiffMutate(r, "url(") + arg + ")"
 			switch r.IntN(4) {
-			case 1:
-				fn = "-gtk-scaled(" + fn + ")"
-			case 2:
-				fn = "image(" + fn + ")"
-			case 3:
-				fn = "cross-fade(50% " + fn + ", " + fn + ")"
+			case 0: // the url( of the target mutated too
+				body = advDiffMutate(r, "@import") + " " + advDiffMutate(r, "url(") + sheetURL + ");"
+			case 1: // a var() target (GTK cannot resolve it while parsing)
+				body = ":root { --w4l: url(" + sheetURL + "); }\n" + advDiffMutate(r, "@import") + " var(--w4l, url(" + sheetURL + "));"
 			}
-			body = "label { background-image: " + fn + "; }"
+		case 1:
+			arg := []string{imageURL, "'" + imageURL + "'", "\"" + imageURL + "\"", " " + imageURL + " "}[r.IntN(4)]
+			body = wrapImage(advDiffMutate(r, "url(") + arg + ")")
+		default: // data: images are allowed and must stay so
+			data = true
+			u := "data:image/png;base64," + advDiffPNG
+			arg := []string{u, "'" + u + "'", "\"" + u + "\"", " " + u + " "}[r.IntN(4)]
+			body = wrapImage(advDiffMutate(r, "url(") + arg + ")")
 		}
 		css := ctx.pre + body + ctx.post
 		// GTK gets what we would install (normalised) — and the raw text,
 		// which must not behave differently.
-		impRaw, imgRaw := advDiffGTK(css)
-		impNorm, imgNorm := advDiffGTK(customCSSNormalize(css))
-		if !(impRaw || imgRaw || impNorm || imgNorm) {
+		impRaw, imgRaw, defRaw := advDiffGTK(css)
+		impNorm, imgNorm, defNorm := advDiffGTK(customCSSNormalize(css))
+		err := customCSSCheck(css)
+		if data {
+			// A data: image GTK loads from the installed text is
+			// harmless: the check must not refuse it.
+			if imgNorm {
+				dataLoads++
+				if err != nil {
+					fail("GTK loads a data: image but customCSSCheck refused %q: %v", css, err)
+				}
+			}
+			if impRaw || impNorm {
+				fail("data: corpus imported %q", css)
+			}
 			continue
 		}
-		if impRaw || impNorm {
-			imports++
-		} else {
-			loads++
+		if !(impRaw || imgRaw || defRaw || impNorm || imgNorm || defNorm) {
+			continue
 		}
-		if customCSSCheck(css) == nil && len(failures) < 15 {
-			failures = append(failures, fmt.Sprintf("%q (import raw/norm %v/%v, image %v/%v)", css, impRaw, impNorm, imgRaw, imgNorm))
+		switch {
+		case impRaw || impNorm:
+			imports++
+		case imgRaw || imgNorm:
+			loads++
+		default:
+			deferrals++
+		}
+		if err == nil {
+			fail("GTK reads a file but customCSSCheck accepted %q (import raw/norm %v/%v, image %v/%v, deferred %v/%v)", css, impRaw, impNorm, imgRaw, imgNorm, defRaw, defNorm)
 		}
 	}
-	t.Logf("%d variants: GTK imported %d, loaded an image for %d", n, imports, loads)
-	if imports < n/100 || loads < n/100 {
-		t.Fatalf("corpus too weak: %d imports, %d image loads", imports, loads)
+	t.Logf("%d variants: GTK imported %d, loaded an image for %d, deferred a file url() for %d, loaded a data: image for %d", n, imports, loads, deferrals, dataLoads)
+	if imports < n/100 || loads < n/100 || deferrals < n/100 || dataLoads < n/100 {
+		t.Fatalf("corpus too weak: %d imports, %d image loads, %d deferred, %d data: loads", imports, loads, deferrals, dataLoads)
 	}
 	for _, f := range failures {
-		t.Errorf("GTK reads a file but customCSSCheck accepted %s", f)
+		t.Error(f)
 	}
 }

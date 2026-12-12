@@ -82,7 +82,8 @@ type cssManager struct {
 	monitor    gio.FileMonitorrer // kept referenced so it is not collected
 	pending    glib.SourceHandle
 	layers     map[string]*gtk.CSSProvider // SetCSSLayer providers by name
-	layerOrder []string                    // layer names, first set first
+	layerOrder []string                    // layer names by rank, then first set first
+	layerRanks map[string]int              // rank of each installed layer
 }
 
 func newCSSManager(display *gdk.Display, assetsDir, devDir string) *cssManager {
@@ -164,7 +165,7 @@ func (m *cssManager) stop() {
 	for _, n := range m.layerOrder {
 		gtk.StyleContextRemoveProviderForDisplay(m.display, m.layers[n])
 	}
-	m.layers, m.layerOrder = nil, nil
+	m.layers, m.layerOrder, m.layerRanks = nil, nil, nil
 }
 
 func (m *cssManager) watch() error {
@@ -197,19 +198,29 @@ func (m *cssManager) schedule() {
 }
 
 // setLayer installs css as the named user layer, above the application
-// stylesheet. Layers keep the order in which they were first set (a later
-// layer wins over an earlier one): replacing a layer re-adds the layers
-// after it so the order is preserved. "" removes the layer. CSS with
-// parse errors is rejected and the old layer kept.
+// stylesheet, keeping the layer's rank (0 for a new layer; see
+// setLayerAt). "" removes the layer. CSS with parse errors is rejected
+// and the old layer kept.
 func (m *cssManager) setLayer(name, css string) error {
+	return m.setLayerAt(name, css, m.layerRanks[name])
+}
+
+// setLayerAt installs css as the named user layer at rank. Layers are
+// ordered by rank (a later layer wins over an earlier one) and, within a
+// rank, in the order they were first set. "" removes the layer. CSS with
+// parse errors is rejected and the old layer (and its rank) kept.
+func (m *cssManager) setLayerAt(name, css string, rank int) error {
 	if m.layers == nil {
 		m.layers = map[string]*gtk.CSSProvider{}
 	}
-	idx := slices.Index(m.layerOrder, name)
+	if m.layerRanks == nil {
+		m.layerRanks = map[string]int{}
+	}
 	if css == "" {
-		if idx >= 0 {
+		if idx := slices.Index(m.layerOrder, name); idx >= 0 {
 			gtk.StyleContextRemoveProviderForDisplay(m.display, m.layers[name])
 			delete(m.layers, name)
+			delete(m.layerRanks, name)
 			m.layerOrder = slices.Delete(m.layerOrder, idx, idx+1)
 		}
 		return nil
@@ -218,20 +229,45 @@ func (m *cssManager) setLayer(name, css string) error {
 	if errs, _ := loadCSSChecked(p, css); len(errs) > 0 {
 		return fmt.Errorf("css layer %q: %s", name, strings.Join(errs, "; "))
 	}
-	if idx < 0 {
-		m.layerOrder = append(m.layerOrder, name)
-		m.layers[name] = p
-		gtk.StyleContextAddProviderForDisplay(m.display, p, gtk.STYLE_PROVIDER_PRIORITY_USER)
-		return nil
-	}
-	// GTK orders providers of one priority by insertion: remove this layer
-	// and the ones after it, then add them back in order.
-	for _, n := range m.layerOrder[idx:] {
+	// GTK orders providers of one priority by insertion: remove the layers
+	// from the first changed place on, then add them back in order.
+	order, from := cssLayerPlace(m.layerOrder, m.layerRanks, name, rank)
+	for _, n := range m.layerOrder[from:] {
 		gtk.StyleContextRemoveProviderForDisplay(m.display, m.layers[n])
 	}
 	m.layers[name] = p
-	for _, n := range m.layerOrder[idx:] {
+	m.layerRanks[name] = rank
+	m.layerOrder = order
+	for _, n := range m.layerOrder[from:] {
 		gtk.StyleContextAddProviderForDisplay(m.display, m.layers[n], gtk.STYLE_PROVIDER_PRIORITY_USER)
 	}
 	return nil
+}
+
+// cssLayerPlace returns a copy of order (sorted by ranks) with name at
+// rank: an installed layer whose rank is unchanged keeps its place,
+// otherwise name goes after every layer of a lower or equal rank. from is
+// the first index of the result that differs from order (the providers
+// that must be re-added). Pure.
+func cssLayerPlace(order []string, ranks map[string]int, name string, rank int) (out []string, from int) {
+	idx := slices.Index(order, name)
+	if idx >= 0 && ranks[name] == rank {
+		return slices.Clone(order), idx
+	}
+	out = slices.Clone(order)
+	if idx >= 0 {
+		out = slices.Delete(out, idx, idx+1)
+	}
+	pos := len(out)
+	for i, n := range out {
+		if ranks[n] > rank {
+			pos = i
+			break
+		}
+	}
+	out = slices.Insert(out, pos, name)
+	if idx >= 0 && idx < pos {
+		return out, idx
+	}
+	return out, pos
 }

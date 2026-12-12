@@ -84,8 +84,10 @@ func newThemeSelectorState(sc *settingsCtx) *themeSelector {
 	s.root.Append(s.buildPreview())
 
 	stop := sc.Host.OnPrefsChanged(s.prefsChanged)
+	stopScheme := themeSelFollowScheme(sc.Host, s.followScheme)
 	sc.OnLeave(func() {
 		stop()
+		stopScheme()
 		s.leave()
 	})
 	if sc.Host.ext == nil {
@@ -102,6 +104,20 @@ func openThemeSelector(h *Host) *themeSelector {
 		return nil
 	}
 	return s
+}
+
+// themeSelFollowScheme calls f whenever the window's classes change,
+// which covers every light/dark flip — a desktop scheme change in
+// "system" mode and Ctrl+Shift+D under a forced --theme included, not
+// only preference changes: the theme puts the "dark" class on the window
+// (theme.go). stop disconnects.
+func themeSelFollowScheme(h *Host, f func()) (stop func()) {
+	w := h.Window()
+	if w == nil {
+		return func() {}
+	}
+	id := w.NotifyProperty("css-classes", f)
+	return func() { w.HandlerDisconnect(id) }
 }
 
 // themeSelIsDark reports the effective theme.
@@ -423,7 +439,6 @@ func (s *themeSelector) applyDraft() {
 		return
 	}
 	s.draftCSS = css
-	customCSSRaise(s.h)
 }
 
 // updateWarnings lists text colours below WCAG AA contrast.
@@ -489,11 +504,20 @@ func (s *themeSelector) prefsChanged(model.Settings) {
 	if s.closed {
 		return
 	}
+	s.followScheme()
+	s.applyDraft()
+}
+
+// followScheme shows the labels of the effective theme (the draft keeps
+// both themes' values).
+func (s *themeSelector) followScheme() {
+	if s.closed {
+		return
+	}
 	if d := themeSelIsDark(s.h); d != s.dark {
 		s.dark = d
 		s.buildRows()
 	}
-	s.applyDraft()
 }
 
 // leave drops the draft layer.
@@ -526,5 +550,4 @@ func themeSelApplySaved(h *Host, tc model.ThemeColors) {
 		return
 	}
 	st.themeCSS = css
-	customCSSRaise(h)
 }
