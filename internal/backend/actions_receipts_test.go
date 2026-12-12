@@ -667,7 +667,7 @@ func TestSnapshotOnStored(t *testing.T) {
 		return m
 	}
 	for _, m := range []model.Message{
-		{ID: "x1", ChatID: rosterGroup}, // not ours
+		{ID: "x1", ChatID: rosterGroup},                                          // not ours
 		{ID: "x2", ChatID: rosterGroup, FromMe: true, Kind: model.KindPinNotice}, // notice
 		{ID: "", ChatID: rosterGroup, FromMe: true},
 		{ID: "x3", ChatID: dm, FromMe: true},                        // direct chat
