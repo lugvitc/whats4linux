@@ -473,3 +473,37 @@ func TestStatusViewerVideoLifecycle(t *testing.T) {
 	}
 	v.videoChanged()
 }
+
+// A revoked update is skipped while shown; the viewer closes when nothing
+// is left after it.
+func TestStatusViewerRevoked(t *testing.T) {
+	testUI(t)
+	h, _ := loneHost(newSidebarBackend())
+	now := time.Now()
+	revoke := func(chat string, ids ...string) {
+		onStatusRemoved(h, model.Event{Type: model.EventMessageDeleted, ChatID: chat, MessageIDs: ids})
+	}
+	g := storyGroup(stMsgAt("t1", "s", now), stMsgAt("t2", "s", now), stMsgAt("t3", "s", now), stMsgAt("t4", "s", now))
+	v := openStoryViewer(h, g)
+	v.next()                               // t2
+	revoke(model.StatusBroadcastJID, "t4") // later: nothing visible changes
+	revoke(model.StatusBroadcastJID, "t1") // earlier: the index follows
+	if v.closed || v.p.Len() != 2 || v.p.Index() != 0 || v.text.Text() != "t2" || len(g.Updates) != 4 {
+		t.Fatalf("len %d idx %d %q (input len %d)", v.p.Len(), v.p.Index(), v.text.Text(), len(g.Updates))
+	}
+	revoke("a@s.whatsapp.net", "t2") // another chat
+	revoke(model.StatusBroadcastJID, "zz")
+	if v.p.Len() != 2 || v.text.Text() != "t2" {
+		t.Fatal("unrelated revoke changed the viewer")
+	}
+	v.advance(time.Second)
+	revoke(model.StatusBroadcastJID, "t2") // shown: the next, from the start
+	if v.closed || v.text.Text() != "t3" || v.p.Fraction(0) != 0 {
+		t.Fatalf("shown revoke %q", v.text.Text())
+	}
+	revoke(model.StatusBroadcastJID, "t3") // shown and last: closes
+	if !v.closed || storyViewerOf(h) != nil {
+		t.Fatal("last revoke did not close")
+	}
+	v.removeUpdates([]string{"t3"}) // closed: inert
+}

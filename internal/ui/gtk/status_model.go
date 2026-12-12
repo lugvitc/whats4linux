@@ -3,6 +3,7 @@ package gtkui
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
@@ -24,27 +25,19 @@ func statusShown(m model.Message) bool {
 	return true
 }
 
-// statusEventMessage extracts the update of a live event: EventStatusUpdate
-// or an EventNewMessage in status@broadcast (the backend publishes both
-// for one update; mergeStatusEvent drops the second by ID).
+// statusEventMessage extracts the update of a live EventStatusUpdate.
+// Only that event counts: the backend publishes it once per update and
+// never for a blocked sender (B3 statusHook), while the plain
+// EventNewMessage of status@broadcast has no blocklist filter.
 func statusEventMessage(ev model.Event) (model.Message, bool) {
-	if ev.Message == nil {
-		return model.Message{}, false
-	}
-	switch ev.Type {
-	case model.EventStatusUpdate:
-	case model.EventNewMessage:
-		if ev.ChatID != model.StatusBroadcastJID {
-			return model.Message{}, false
-		}
-	default:
+	if ev.Message == nil || ev.Type != model.EventStatusUpdate {
 		return model.Message{}, false
 	}
 	m := *ev.Message
 	if m.ChatID == "" {
 		m.ChatID = ev.ChatID
 	}
-	if m.ChatID == "" && ev.Type == model.EventStatusUpdate {
+	if m.ChatID == "" {
 		m.ChatID = model.StatusBroadcastJID
 	}
 	return m, m.ChatID == model.StatusBroadcastJID
@@ -75,11 +68,13 @@ func statusDisplayName(senderID, name, pushName string) string {
 
 // mergeStatusEvent returns gs with the live update m: appended to its
 // sender's updates (kept in time order) or to a new group named from name
-// (see statusDisplayName); that group moves first. A duplicate ID (the
-// same update announced twice) or an update the list does not show
-// returns gs unchanged. gs is never modified.
-func mergeStatusEvent(gs []model.StatusGroup, m model.Message, name string) []model.StatusGroup {
-	if !statusShown(m) {
+// (see statusDisplayName). A group whose newest update this becomes moves
+// up to its place by LastAt (first for a fresh update); an older update
+// leaves its group where it is. A duplicate ID (the same update announced
+// twice), an update the list does not show, or one already
+// view.StatusWindow old at now returns gs unchanged. gs is never modified.
+func mergeStatusEvent(gs []model.StatusGroup, m model.Message, name string, now time.Time) []model.StatusGroup {
+	if !statusShown(m) || !m.At.After(now.Add(-view.StatusWindow)) {
 		return gs
 	}
 	at := -1
@@ -102,15 +97,28 @@ func mergeStatusEvent(gs []model.StatusGroup, m model.Message, name string) []mo
 	ups = append(ups, m)
 	slices.SortStableFunc(ups, func(a, b model.Message) int { return model.CursorOf(a).Compare(model.CursorOf(b)) })
 	g.Updates = ups
+	if at >= 0 && !m.At.After(g.LastAt) {
+		out := slices.Clone(gs)
+		out[at] = g
+		return out
+	}
 	if m.At.After(g.LastAt) {
 		g.LastAt = m.At
 	}
 	out := make([]model.StatusGroup, 0, len(gs)+1)
-	out = append(out, g)
+	placed := false
 	for i, o := range gs {
-		if i != at {
-			out = append(out, o)
+		if i == at {
+			continue
 		}
+		if !placed && !o.LastAt.After(g.LastAt) {
+			out = append(out, g)
+			placed = true
+		}
+		out = append(out, o)
+	}
+	if !placed {
+		out = append(out, g)
 	}
 	return out
 }

@@ -279,3 +279,48 @@ func TestPruneStatuses(t *testing.T) {
 		t.Fatalf("big %d", len(g[0].Updates))
 	}
 }
+
+func TestStoryPlayerRemove(t *testing.T) {
+	p := NewStoryPlayer(4)
+	p.Next()
+	p.Next() // idx 2
+	p.Tick(time.Second)
+	p.Remove(3) // after: nothing moves
+	if p.Len() != 3 || p.Index() != 2 || p.Fraction(2) == 0 {
+		t.Fatalf("after current: len %d idx %d", p.Len(), p.Index())
+	}
+	p.Remove(0) // before: the index follows
+	if p.Len() != 2 || p.Index() != 1 || p.Fraction(1) == 0 {
+		t.Fatalf("before current: len %d idx %d", p.Len(), p.Index())
+	}
+	p.Remove(-1)
+	p.Remove(2)
+	if p.Len() != 2 {
+		t.Fatal("out of range removed")
+	}
+	// The current one: the next shows from the start.
+	q := NewStoryPlayer(3)
+	q.SetVideo(true)
+	q.SetVideoProgress(0.5)
+	q.SetLoading(true)
+	q.Remove(0)
+	if q.Len() != 2 || q.Index() != 0 || q.Done() || q.Video() || q.Loading() || q.Fraction(0) != 0 {
+		t.Fatal("current removed: next from the start")
+	}
+	// The current and last: Done.
+	q.Next()
+	q.Remove(1)
+	if !q.Done() || q.Len() != 1 {
+		t.Fatal("last removed: done")
+	}
+	q.Remove(0) // done: nothing
+	if q.Len() != 1 {
+		t.Fatal("removed after done")
+	}
+	// The only one.
+	r := NewStoryPlayer(1)
+	r.Remove(0)
+	if !r.Done() || r.Len() != 0 {
+		t.Fatal("only one removed")
+	}
+}
