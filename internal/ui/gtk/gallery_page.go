@@ -319,8 +319,8 @@ func (p *galleryPage) openDoc(m model.Message) {
 			}
 			p.h.Toast(i18n.T("Couldn't download the document"))
 		default:
-			// Same rule as a document bubble: an executable-looking file
-			// is saved to Downloads instead of being launched.
+			// Same rule as a document bubble: only an inert type is
+			// launched; anything else is saved to Downloads (openguard.go).
 			checkAndLaunch(p.h, p.chat, m, md, func(error) {})
 		}
 	}))
