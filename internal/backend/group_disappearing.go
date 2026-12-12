@@ -122,7 +122,7 @@ func (b *Backend) SetDisappearingTimer(ctx context.Context, chatID string, d tim
 	if err := gc.SetDisappearingTimer(ctx, j, d, b.clock()); err != nil {
 		return disappearingError(id, err)
 	}
-	b.recordTimer(id, uint32(d/time.Second), b.clock().Unix())
+	b.recordTimer(id, uint32(d/time.Second), b.serverNow().Unix()) // ordered against server stamps
 	if j.Server != types.GroupServer {
 		b.publishChatUpdate(id)
 		return nil

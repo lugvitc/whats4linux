@@ -375,12 +375,14 @@ func groupTimer(gi *types.GroupInfo) uint32 {
 }
 
 // cacheGroup records group metadata fetched from WhatsApp now: the details
-// and admins in cache, and the disappearing timer in the store.
+// and admins in cache, and the disappearing timer in the store as set at
+// the estimated server time (serverNow: it is ordered against
+// notifications' server stamps).
 func (b *Backend) cacheGroup(cache *adminCache, id string, gi *types.GroupInfo, info model.GroupInfo) {
 	now := b.clock()
 	cache.setFromInfo(id, info, now)
 	cache.addKeys(id, participantKeys(gi))
-	b.recordTimer(id, groupTimer(gi), now.Unix())
+	b.recordTimer(id, groupTimer(gi), b.serverNow().Unix())
 }
 
 // participantKeys maps every raw form of gi's participants (JID, phone
