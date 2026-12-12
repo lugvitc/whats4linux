@@ -31,8 +31,9 @@ func (b *Backend) Login(ctx context.Context) error {
 	if b.isClosing() {
 		return ErrClosed
 	}
-	lc := b.client()
-	if lc == nil {
+	s := b.cur()
+	lc := s.wa
+	if lc == nil || s.isClosed() {
 		if b.sess.Load() != nil { // a Logout could not reopen the session
 			b.publish(model.Event{Type: model.EventStatus, Status: model.LoginError, Error: errRestartNeeded})
 		}
@@ -194,6 +195,12 @@ func (b *Backend) remoteLogout(sess *session) {
 // avatar fetches) is stopped or drained before its stores close and the
 // files are removed, and nothing can reach the new session's empty stores
 // with the old account's data afterwards.
+//
+// An operation that ignores its cancellation past drainGiveUpAfter could
+// still write through b.st()/b.client(), which resolve the current session
+// per call. So when the drain gives up, no new session is opened: the old,
+// ended session stays installed (its stores closed, so a straggler's writes
+// fail), the files are wiped, and the UI is told a restart is needed.
 func (b *Backend) resetSession() error {
 	old := b.cur()
 	// 1. End the session: new operations, its events and a supervisor
@@ -223,8 +230,9 @@ func (b *Backend) resetSession() error {
 	}
 	// 4. Operations finish (on the old session), then background tasks
 	//    and avatar fetches. An operation ignoring its cancellation for
-	//    drainGiveUpAfter is logged and left behind: the logout goes on.
-	old.drain(b.log)
+	//    drainGiveUpAfter is logged and left behind: the old account is
+	//    still wiped, but no next session is opened while it may run.
+	drained := old.drain(b.log)
 	b.sessGate.Lock()
 	defer b.sessGate.Unlock()
 	b.forgetSession()
@@ -234,6 +242,13 @@ func (b *Backend) resetSession() error {
 		return errors.Join(ErrClosed, err)
 	}
 	err = errors.Join(err, b.paths.wipeAccountData())
+	if !drained {
+		// The ended old session stays current: a straggler resolves its
+		// closed stores and fails instead of reaching a new account.
+		b.publish(model.Event{Type: model.EventLoggedOut, Status: model.LoginLoggedOut})
+		b.publish(model.Event{Type: model.EventStatus, Status: model.LoginError, Error: errRestartNeeded})
+		return fmt.Errorf("backend: reset session: %w", errors.Join(errOpsStuck, err))
+	}
 	if err == nil {
 		err = b.paths.ensureDirs()
 	}
@@ -261,6 +276,10 @@ func (b *Backend) resetSession() error {
 // session.
 const errRestartNeeded = "Logging out could not finish. Restart WhatsApp for Linux to log in again."
 
+// errOpsStuck is why a Logout did not open the next session: operations
+// of the old one were still running after drainGiveUpAfter.
+var errOpsStuck = errors.New("operations of the old session still running")
+
 // forgetSession clears the in-memory state derived from the old account.
 // The caller holds sessGate (no task or avatar fetch runs).
 func (b *Backend) forgetSession() {
@@ -271,6 +290,9 @@ func (b *Backend) forgetSession() {
 	clear(b.kindKnown)
 	clear(b.parents)
 	b.chatMu.Unlock()
+	b.unreadMu.Lock()
+	clear(b.unreadMarks)
+	b.unreadMu.Unlock()
 	b.avatarMu.Lock()
 	clear(b.avatarFetching)
 	clear(b.avatarRetry)

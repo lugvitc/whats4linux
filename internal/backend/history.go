@@ -29,7 +29,11 @@ func (b *Backend) handleHistorySync(v *events.HistorySync) {
 	if p := data.GetProgress(); p > 0 {
 		b.publish(model.Event{Type: model.EventHistorySync, Progress: int(min(p, 100))})
 	}
-	onDemand := data.GetSyncType() == waHistorySync.HistorySync_ON_DEMAND
+	syncType := data.GetSyncType()
+	onDemand := syncType == waHistorySync.HistorySync_ON_DEMAND
+	// Only the pairing snapshot carries the phone's unread counts; later
+	// chunks (FULL, PUSH_NAME …) would overwrite counts changed since.
+	seed := syncType == waHistorySync.HistorySync_INITIAL_BOOTSTRAP || syncType == waHistorySync.HistorySync_RECENT
 	stored := 0
 	for _, conv := range data.GetConversations() {
 		chatJID, err := types.ParseJID(conv.GetID())
@@ -39,7 +43,7 @@ func (b *Backend) handleHistorySync(v *events.HistorySync) {
 		stored += b.storeConversation(chatJID, conv)
 		if onDemand {
 			b.signalHistorySync(b.canon(chatJID).String())
-		} else if b.seedUnread(b.canon(chatJID).String(), conv) {
+		} else if seed && b.seedUnread(b.canon(chatJID).String(), conv) {
 			stored++
 		}
 	}
@@ -111,6 +115,11 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 // Archived and muted chats keep their count like on the phone (the UI
 // leaves archived chats out of the main list); the open chat stays read,
 // and a count of zero never creates a chat row.
+//
+// The snapshot is older than anything seen live, so it applies at most once
+// per chat and session and never undoes local state: a chat read here (or
+// on another device) or already seeded is left alone, and a count a live
+// message raised is never lowered.
 func (b *Backend) seedUnread(chatID string, conv *waHistorySync.Conversation) bool {
 	if conv.UnreadCount == nil && !conv.GetMarkedAsUnread() {
 		return false
@@ -119,22 +128,82 @@ func (b *Backend) seedUnread(chatID string, conv *waHistorySync.Conversation) bo
 	if n == 0 && conv.GetMarkedAsUnread() {
 		n = 1
 	}
-	if b.isActiveChat(chatID) {
+	b.unreadMu.Lock()
+	defer b.unreadMu.Unlock()
+	mark := b.unreadMarks[chatID]
+	if mark == unreadSettled {
 		return false
 	}
-	if n == 0 {
-		c, err := b.st().Chat(chatID)
-		if err != nil || c.Unread == 0 {
-			return false // unknown chat or already read: nothing to seed
-		}
-	} else {
+	if b.isActiveChat(chatID) {
+		b.markUnread(chatID, unreadSettled)
+		return false
+	}
+	cur := 0
+	if c, err := b.st().Chat(chatID); err == nil {
+		cur = c.Unread
+	} else if n == 0 {
+		return false // unknown chat: a zero creates no row
+	}
+	if n == cur || (mark == unreadLive && n < cur) {
+		b.markUnread(chatID, unreadSettled)
+		return false // nothing to change, or a live count to keep
+	}
+	if n > 0 {
 		b.prepareChat(chatID)
 	}
 	if err := b.st().SetUnread(chatID, n); err != nil {
 		b.log.Warnf("history: unread %s: %v", chatID, err)
 		return false
 	}
+	b.markUnread(chatID, unreadSettled)
 	return true
+}
+
+// unreadMark records, per chat and session, what last decided its unread
+// count, so a late history snapshot cannot undo it.
+type unreadMark uint8
+
+const (
+	unreadUnset   unreadMark = iota // only the stored count so far
+	unreadLive                      // a live message raised it: a seed may raise, never lower
+	unreadSettled                   // seeded, or read here or elsewhere: seeds leave it alone
+)
+
+// touchChat records a stored message in its chat (TouchChat); a live
+// unread one marks the chat's count as live-owned for seedUnread.
+func (b *Backend) touchChat(m model.Message, unread bool) error {
+	if !unread {
+		return b.st().TouchChat(m.ChatID, m.ID, m.At, false)
+	}
+	b.unreadMu.Lock()
+	defer b.unreadMu.Unlock()
+	if err := b.st().TouchChat(m.ChatID, m.ID, m.At, true); err != nil {
+		return err
+	}
+	if b.unreadMarks[m.ChatID] == unreadUnset {
+		b.markUnread(m.ChatID, unreadLive)
+	}
+	return nil
+}
+
+// markUnread records chatID's mark. The caller holds unreadMu.
+func (b *Backend) markUnread(chatID string, m unreadMark) {
+	if b.unreadMarks == nil {
+		b.unreadMarks = map[string]unreadMark{}
+	}
+	b.unreadMarks[chatID] = m
+}
+
+// clearUnread resets a chat's unread count (read here or on another of our
+// devices); no later history snapshot brings it back.
+func (b *Backend) clearUnread(chatID string) error {
+	b.unreadMu.Lock()
+	defer b.unreadMu.Unlock()
+	if err := b.st().ClearUnread(chatID); err != nil {
+		return err
+	}
+	b.markUnread(chatID, unreadSettled)
+	return nil
 }
 
 // maxSeededUnread bounds an unread count taken from history sync (the UI
@@ -150,6 +219,13 @@ const maxSeededUnread = 1 << 20
 // chat's stored history, so it never becomes the chat's preview or moves
 // the chat up when the chat already has activity; a chat with nothing else
 // stored takes it as its preview.
+//
+// Limitation: "already has activity" is judged when the edit is applied.
+// Within one batch the real messages are stored first (the second pass),
+// but across batches an orphan edit can arrive in an earlier chunk than the
+// chat's real messages: the chat then has nothing yet, so the orphan
+// becomes its preview at the edit's time, and a later chunk's real messages
+// replace it only if they are at least as new (TouchChat moves forward).
 func (b *Backend) saveOrphanEdit(c converted) bool {
 	exists, err := b.st().HasMessage(c.msg.ChatID, c.target)
 	if err != nil || exists {

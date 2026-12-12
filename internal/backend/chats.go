@@ -187,7 +187,7 @@ func (b *Backend) MarkRead(ctx context.Context, chatID string, messageIDs []stri
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := b.st().ClearUnread(chatID); err != nil {
+	if err := b.clearUnread(chatID); err != nil {
 		return err
 	}
 	if len(messageIDs) == 0 {

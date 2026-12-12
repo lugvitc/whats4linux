@@ -95,6 +95,9 @@ type Backend struct {
 	kindKnown map[string]bool // chats whose kind was written this session
 	parents   map[string]bool // community parent groups
 
+	unreadMu    sync.Mutex            // serializes unread count changes with their marks
+	unreadMarks map[string]unreadMark // per chat, this session: who owns the unread count
+
 	newTraySocket func() (traySocket, error) // test override of socket.NewUnixSocket
 	startSystray  func() error               // test override of misc.StartSystray
 
@@ -122,6 +125,7 @@ func newBare(p paths, log waLog.Logger) *Backend {
 		paths: p, log: log, pub: newPublisher(eventBuffer, log.Sub("Events")),
 		historyRequests: map[string]chan struct{}{},
 		lidChats:        map[string]bool{}, kindKnown: map[string]bool{}, parents: map[string]bool{},
+		unreadMarks:    map[string]unreadMark{},
 		avatarFetching: map[string]bool{}, avatarRetry: map[string]bool{}, avatarNone: map[string]bool{},
 		avatarFailed: map[string]time.Time{}, now: time.Now,
 		avatarQueue: make(chan string, avatarQueueSize),

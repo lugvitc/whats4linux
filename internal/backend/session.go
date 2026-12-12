@@ -27,7 +27,8 @@ var errSessionEnded = fmt.Errorf("%w: session ended (logged out)", ErrNotReady)
 // return), then drain waits for the registered operations. Only then are
 // the stores closed, the files wiped and the next session installed, so an
 // operation never mixes two accounts: it either finished on the old
-// session before the wipe or never started.
+// session before the wipe or never started. If drain gives up on an
+// operation, no next session is installed in this run (see resetSession).
 type session struct {
 	store     *store.Store
 	container *sqlstore.Container // nil with a test client
@@ -80,8 +81,8 @@ func (s *session) end() {
 
 // drainWarnAfter is how long drain waits before logging that operations
 // are holding up a Logout (they were cancelled; one ignoring its context
-// is a bug). drainGiveUpAfter is the hard cap: Logout then goes on without
-// them rather than hang forever.
+// is a bug). drainGiveUpAfter is the hard cap: Logout then wipes the
+// account without them rather than hang forever, and asks for a restart.
 var (
 	drainWarnAfter   = 10 * time.Second
 	drainGiveUpAfter = 30 * time.Second
@@ -89,7 +90,9 @@ var (
 
 // drain waits for the operations registered before end. It reports false
 // when it gave up after drainGiveUpAfter with operations still running
-// (logged as an error): those may then fail on the closed stores.
+// (logged as an error): Logout then closes the stores under them and keeps
+// this ended session current instead of opening the next one, so they
+// fail on the closed stores and never reach another account.
 func (s *session) drain(log waLog.Logger) bool {
 	done := make(chan struct{})
 	go func() {

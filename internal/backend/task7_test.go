@@ -281,9 +281,18 @@ func TestHistorySeedsUnread(t *testing.T) {
 		t.Fatalf("refreshes %d, want 1", len(evs))
 	}
 	// A batch that only seeds counts still refreshes the list.
-	b.handleEvent(historySync(unread(conversation(archived), 1)))
+	const late = "608@s.whatsapp.net"
+	b.handleEvent(historySync(unread(conversation(late), 1)))
 	if evs := ofType(drain(b), model.EventChatListRefresh); len(evs) != 1 {
 		t.Fatalf("seed-only batch: %d refreshes", len(evs))
+	}
+	// A chat is seeded once per session: a later chunk changes nothing.
+	b.handleEvent(historySync(unread(conversation(archived), 7)))
+	if c := mustChat(t, b, archived); c.Unread != 2 {
+		t.Fatalf("second seed changed unread to %d", c.Unread)
+	}
+	if evs := ofType(drain(b), model.EventChatListRefresh); len(evs) != 0 {
+		t.Fatalf("no-op seed refreshed %d times", len(evs))
 	}
 	// On-demand pages never touch the count.
 	b.handleEvent(&events.HistorySync{Data: &waHistorySync.HistorySync{
@@ -296,7 +305,7 @@ func TestHistorySeedsUnread(t *testing.T) {
 	rl := &recLog{}
 	b.log = rl
 	_ = b.st().Close()
-	b.handleEvent(historySync(unread(conversation(dm), 8)))
+	b.handleEvent(historySync(unread(conversation("609@s.whatsapp.net"), 8)))
 	if !rl.has("WARN", "history: unread") {
 		t.Fatalf("no warning: %v", rl.lines)
 	}

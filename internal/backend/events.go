@@ -48,8 +48,9 @@ type publisher struct {
 	refreshPending atomic.Bool
 	retrying       atomic.Bool
 	retryEvery     time.Duration
-	refreshGap     time.Duration // refreshMinGap (tests shorten it)
-	lastRefresh    atomic.Int64  // unix ns of the last delivered refresh
+	refreshGap     time.Duration     // refreshMinGap (tests shorten it)
+	lastRefresh    atomic.Int64      // unix ns of the last delivered refresh
+	sent           func(model.Event) // test hook: runs right after an event is queued (nil in production)
 }
 
 func newPublisher(size int, log waLog.Logger) *publisher {
@@ -74,12 +75,20 @@ func (p *publisher) publish(ev model.Event) bool {
 		return false
 	}
 	p.flushRefreshLocked()
+	if ev.Type == model.EventChatListRefresh {
+		// The UI reloads everything: a pending refresh is covered. Cleared
+		// before the send: a drop racing it (after the clear) re-arms the
+		// flag, and a failed send below re-arms it too, so no drop that
+		// happens after this refresh is queued is ever forgotten.
+		p.refreshPending.Store(false)
+	}
 	select {
 	case p.ch <- ev:
+		if p.sent != nil {
+			p.sent(ev)
+		}
 		if ev.Type == model.EventChatListRefresh {
-			// The UI reloads everything: a pending refresh is covered.
 			p.lastRefresh.Store(time.Now().UnixNano())
-			p.refreshPending.Store(false)
 		}
 		return true
 	default:
