@@ -69,6 +69,7 @@ const (
 	customCSSToastSafe     = "Safe mode: custom CSS is not applied"
 	customCSSToastNoSvc    = "Custom CSS can't be saved"
 	customCSSUnsaved       = "Unsaved changes: save or revert them first"
+	customCSSPreviewOff    = "Preview off: the saved CSS is back in effect; your text is kept"
 )
 
 // customCSSError is a refused stylesheet: Line/Col (1-based; 0 = no
@@ -114,10 +115,81 @@ func customCSSCheck(css string) error {
 	if !utf8.ValidString(css) || strings.ContainsRune(css, 0) {
 		return &customCSSError{Msg: i18n.T("Custom CSS must be plain text (UTF-8 without NUL characters)")}
 	}
-	if e := customCSSScan(css); e != nil {
+	norm := customCSSNormalize(css)
+	if e := customCSSScan(norm); e != nil {
+		return e
+	}
+	if e := customCSSGuard(norm); e != nil {
 		return e
 	}
 	return nil
+}
+
+// customCSSNormalize preprocesses css like CSS Syntax §3.3 and GTK's
+// tokenizer: CRLF, CR and FF become LF, NUL becomes U+FFFD. The scanner
+// and GTK must see the same text — GTK reads an @import target while it
+// parses, before any error is reported — so only normalised text is
+// scanned and installed.
+func customCSSNormalize(css string) string {
+	if !strings.ContainsAny(css, "\r\f\x00") {
+		return css
+	}
+	return customCSSNormalizer.Replace(css)
+}
+
+var customCSSNormalizer = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\f", "\n", "\x00", "\uFFFD")
+
+// customCSSGuard is the second line of defence, independent of the
+// tokenizer: after escape decoding, the normalised text must not contain
+// "@import" anywhere (comments and strings included) nor "url(" — not
+// part of a longer identifier — whose argument does not start with
+// "data:". It fails closed.
+func customCSSGuard(norm string) *customCSSError {
+	type pos struct{ line, col int }
+	var text []rune
+	var at []pos
+	line, col := 1, 1
+	rs := []rune(norm)
+	for i := 0; i < len(rs); {
+		p := pos{line, col}
+		r, n := rs[i], 1
+		if r == '\\' && i+1 < len(rs) && rs[i+1] != '\n' {
+			r, n = customCSSDecodeEscape(rs, i)
+		}
+		for _, c := range rs[i : i+n] {
+			if c == '\n' {
+				line, col = line+1, 1
+			} else {
+				col++
+			}
+		}
+		text = append(text, unicode.ToLower(r))
+		at = append(at, p)
+		i += n
+	}
+	lower := string(text)
+	runeIdx := func(byteOff int) int { return utf8.RuneCountInString(lower[:byteOff]) }
+	if i := strings.Index(lower, "@import"); i >= 0 {
+		p := at[runeIdx(i)]
+		return &customCSSError{Line: p.line, Col: p.col, Msg: i18n.T("@import is not allowed in custom CSS, not even in a comment or string")}
+	}
+	for off := 0; ; {
+		j := strings.Index(lower[off:], "url(")
+		if j < 0 {
+			return nil
+		}
+		k := runeIdx(off + j)
+		off += j + len("url(")
+		if k > 0 && customCSSIdentRune(text[k-1]) {
+			continue // a longer identifier ("curl(")
+		}
+		arg := strings.TrimLeft(lower[off:], " \t\n")
+		arg = strings.TrimLeft(arg, "\"'")
+		if !strings.HasPrefix(arg, "data:") {
+			p := at[k]
+			return &customCSSError{Line: p.line, Col: p.col, Msg: i18n.T("Only data: URLs are allowed in custom CSS, not even in a comment or string")}
+		}
+	}
 }
 
 // customCSSKiB rounds n bytes up to KiB.
@@ -326,7 +398,8 @@ func customCSSApply(h *Host, css string) error {
 	if err := customCSSCheck(css); err != nil {
 		return err
 	}
-	if err := customCSSSetLayer(h, customCSSLayer, css); err != nil {
+	// GTK gets exactly the text that was checked.
+	if err := customCSSSetLayer(h, customCSSLayer, customCSSNormalize(css)); err != nil {
 		return customCSSParseError(err)
 	}
 	customCSSRaise(h)
@@ -458,7 +531,8 @@ type customCSSState struct {
 	editor    *customCSSEditor
 }
 
-// customCSSStates holds the state per Host (one per window).
+// customCSSStates holds the state per Host (one per window); an entry is
+// dropped when its window goes away (customCSSForget).
 var customCSSStates = map[*Host]*customCSSState{}
 
 // customCSSStateOf returns h's state (a throwaway one for nil).
@@ -472,6 +546,21 @@ func customCSSStateOf(h *Host) *customCSSState {
 		customCSSStates[h] = st
 	}
 	return st
+}
+
+// customCSSForget drops h's state when its window is unrealized or the
+// application shuts down (GtkApplication does not destroy its windows on
+// quit).
+func customCSSForget(h *Host) {
+	w := h.Window()
+	if w == nil {
+		return
+	}
+	forget := func() { delete(customCSSStates, h) }
+	w.ConnectUnrealize(forget)
+	if app := w.Application(); app != nil {
+		app.ConnectShutdown(forget)
+	}
 }
 
 // customCSSService is h's settings service (nil = none).

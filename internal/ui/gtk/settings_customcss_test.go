@@ -27,9 +27,8 @@ func TestCustomCSSCheck(t *testing.T) {
 	ok := []string{
 		"",
 		".bubble { color: red; }",
-		"/* @import url(x.css); url(file:///etc/passwd) */ .a { color: red; }",
-		`.a::after { content: "@import url(x)"; }`,
-		`.a { content: 'url(file:///x)'; }`,
+		"/* url (x) */ .a { color: red; }",
+		`.a::after { content: "imports"; }`,
 		".a { background-image: url(data:image/png;base64,iVBOR); }",
 		`.a { background-image: url( "DATA:image/svg+xml,<svg/>" ); }`,
 		`.a { background-image: url('data:,x'); }`,
@@ -38,7 +37,8 @@ func TestCustomCSSCheck(t *testing.T) {
 		"@media (min-width: 1px) { .a { color: red; } }",
 		"url (x)", // not a function token
 		`.a { content: "unterminated`,
-		"/* unterminated comment @import",
+		"/* unterminated comment",
+		"a {\r\n color: red;\r\n}\f\r",
 		".a\\\n{}", // backslash-newline is not an escape
 		"héllo { color: red; }",
 	}
@@ -63,6 +63,86 @@ func TestCustomCSSCheck(t *testing.T) {
 	advTestCSSErr(t, "", customCSSCheck("\"a\\\"b\" .a { background: url(x); }"), 1, 25, "data:")
 	advTestCSSErr(t, "", customCSSCheck("url(\"x\\\"y\")"), 1, 1, "data:")
 
+	// GTK reads @import targets while it parses, before errors are
+	// reported: the scanner must see the same newlines GTK does (CSS
+	// Syntax §3.3: CR, FF and CRLF are newlines), or a string it thinks
+	// is open hides an @import GTK reads.
+	for name, c := range map[string]struct {
+		css       string
+		line, col int
+	}{
+		"cr ends a string":          {"a { color: \"x\r; } @import \"file:///dev/zero\"; /*\" */", 2, 5},
+		"ff ends a string":          {"a { color: \"x\f; } @import \"file:///dev/zero\"; /*\" */", 2, 5},
+		"backslash crlf":            {"a { b: \"x\\\r\n\" } @import \"file:///dev/zero\"; /*\" */", 2, 5},
+		"backslash cr":              {"a { b: \"x\\\r\" } @import \"file:///dev/zero\"; /*\" */", 2, 5},
+		"backslash ff":              {"a { b: \"x\\\f\" } @import \"file:///dev/zero\"; /*\" */", 2, 5},
+		"single quote cr":           {"a { color: 'x\r; } @import 'file:///dev/zero'; /*' */", 2, 5},
+		"crlf line count":           {"a {}\r\n\r\n@import 'x';", 3, 1},
+		"mixed newlines":            {"a{}\r\nb{}\rc{}\fd{}\n@import 'x';", 5, 1},
+		"cr inside a comment":       {"/* a\r b */ @import 'x';", 2, 7},
+		"unterminated comment cr":   {"a { content: \"/*\r\"; } @import 'x';", 2, 6}, // guard: inside a string
+		"escaped newline in string": {"a { b: \"\\\r\n\\\f\"; } .c { background: url(file:///dev/zero); }", 3, 23},
+		"escaped newline in url":    {"a { background: url(\"data:,x\\\r\n\") url(\"x\\\f\"); }", 2, 4},
+	} {
+		advTestCSSErr(t, name, customCSSCheck(c.css), c.line, c.col, "")
+	}
+	// Second line of defence (independent of the tokenizer): @import or a
+	// non-data url( anywhere, comments and strings included, after escape
+	// decoding — fail closed.
+	for name, css := range map[string]string{
+		"import in a comment":        "/* @import url(x.css); */ .a { color: red; }",
+		"import in a string":         `.a::after { content: "@import url(x)"; }`,
+		"escaped import in a string": `.a::after { content: "@\69mport"; }`,
+		"url in a string":            `.a { content: 'url(file:///x)'; }`,
+		"url in a comment":           "/* url(file:///etc/passwd) */",
+		"unterminated comment":       "/* unterminated comment @import",
+		"escaped url in a string":    `.a { content: "\75 rl(x)"; }`,
+		"backslash newline then url": "x\\\nurl(x)",
+	} {
+		if err := customCSSCheck(css); err == nil {
+			t.Errorf("%s: %q passed", name, css)
+		}
+	}
+	// The guard alone, so it is tested independently of the scanner.
+	for css, ok := range map[string]bool{
+		"":                    true,
+		"a { color: red }":    true,
+		".curl(x) {}":         true, // ident "curl"
+		"-url(x)":             true, // ident "-url"
+		"url (x)":             true,
+		"url(data:,x)":        true,
+		"URL(  'DATA:,x')":    true,
+		"url(\"d\\61ta:,x\")": true, // decoded "data:" (the scanner still refuses it)
+		"imports":             true,
+		"@IMPORT":             false,
+		"@\\69mport":          false,
+		"@\\000069 mport":     false,
+		"@\\import":           false,
+		"/* @import */":       false,
+		"url(x)":              false,
+		"a url(x)":            false,
+		"/**/url(x)":          false,
+		"u\\72l(x)":           false,
+		"\\55RL(x)":           false,
+		"url(":                false,
+		"url(\"":              false,
+		"x\\\nurl(x)":         false,
+		"\\61url(x)":          true, // ident "aurl"
+		"url(\"\\64 ata:x\")": true,
+		"url(\"\\64ata:x\")":  false, // one escape: \64a (U+064A)
+	} {
+		e := customCSSGuard(customCSSNormalize(css))
+		if (e == nil) != ok {
+			t.Errorf("customCSSGuard(%q) = %v, want ok=%v", css, e, ok)
+		}
+	}
+	if e := customCSSGuard("a {}\n  /* @import */"); e == nil || e.Line != 2 || e.Col != 6 || !strings.Contains(e.Msg, "comment") {
+		t.Fatalf("guard position %+v", e)
+	}
+	if e := customCSSGuard("a\n\\75 rl(x)"); e == nil || e.Line != 2 || e.Col != 1 || !strings.Contains(e.Msg, "data:") {
+		t.Fatalf("guard url position %+v", e)
+	}
+
 	// Not text.
 	for _, bad := range []string{"\xff\xfe", "a\x00b", ".a{}\x00"} {
 		advTestCSSErr(t, bad, customCSSCheck(bad), 0, 0, "plain text")
@@ -75,6 +155,35 @@ func TestCustomCSSCheck(t *testing.T) {
 	advTestCSSErr(t, "huge", customCSSCheck(at+"a"), 0, 0, "too large")
 	if got := customCSSErrorText(customCSSCheck(at + "a")); !strings.Contains(got, "1025 KiB") || !strings.Contains(got, "1024 KiB") {
 		t.Fatalf("size text %q", got)
+	}
+}
+
+func TestCustomCSSNormalize(t *testing.T) {
+	for in, want := range map[string]string{
+		"":              "",
+		"a\r\nb":        "a\nb",
+		"a\rb":          "a\nb",
+		"a\fb":          "a\nb",
+		"a\r\r\nb\n\fc": "a\n\nb\n\nc",
+		"a\x00b":        "a\uFFFDb",
+		"\r":            "\n",
+		"é\r\n":         "é\n",
+	} {
+		if got := customCSSNormalize(in); got != want {
+			t.Errorf("customCSSNormalize(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// Idempotent; GTK and the scanner get the same text.
+	s := "a\r\nb\rc\fd\x00"
+	if customCSSNormalize(customCSSNormalize(s)) != customCSSNormalize(s) {
+		t.Fatal("not idempotent")
+	}
+	l := advTestSeamLayers(t)
+	if err := customCSSApply(nil, "a {\r\n color: red;\f}"); err != nil {
+		t.Fatal(err)
+	}
+	if l.set[customCSSLayer] != "a {\n color: red;\n}" {
+		t.Fatalf("layer got %q", l.set[customCSSLayer])
 	}
 }
 

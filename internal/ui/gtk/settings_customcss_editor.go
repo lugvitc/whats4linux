@@ -31,8 +31,10 @@ type customCSSEditor struct {
 	revert      *gtk.Button
 
 	debounce  customCSSDebouncer
-	quiet     bool // SetText in progress
-	previewed bool // the layer shows the editor's text, not st.committed
+	quiet     bool   // SetText in progress
+	previewed bool   // the layer shows the editor's text, not st.committed
+	live      string // the text the editor last put in effect
+	announced string // the last error announced to assistive technology
 	loading   bool
 	saving    bool
 	closed    bool
@@ -219,6 +221,7 @@ func (e *customCSSEditor) preview() {
 
 // applied records that text is in effect (not necessarily saved).
 func (e *customCSSEditor) applied(text string) {
+	e.live = text
 	e.previewed = text != e.st.committed
 	if strings.TrimSpace(text) == "" {
 		e.setStatus("", false)
@@ -265,7 +268,9 @@ func (e *customCSSEditor) Save() {
 				log.Printf("custom css: %v", err)
 			}
 		} else {
-			e.previewed = false
+			// Typing during the save may have put a newer, unsaved
+			// sheet in effect: that one is still a preview.
+			e.previewed = e.live != e.st.committed
 		}
 		e.h.Toast(i18n.T(customCSSToastSaved))
 	})
@@ -315,10 +320,21 @@ func (e *customCSSEditor) showIdle(css string) {
 	e.setStatus(text, text != "" && text != i18n.T(customCSSApplied) && text != i18n.T(customCSSSafeStatus))
 }
 
-// escape keeps Escape from closing the page (and dropping the edits)
-// while the text differs from custom.css; it reports whether it did.
+// escape handles Escape in the editor; it reports whether it did. A
+// preview in effect (or pending) is turned off first, so a sheet that
+// hides the window can be undone blind; then, while the text differs
+// from custom.css, Escape does not close the page (and drop the edits).
 func (e *customCSSEditor) escape() bool {
-	if e.closed || e.loading || e.Text() == e.st.saved {
+	if e.closed || e.loading {
+		return false
+	}
+	if e.previewed || e.debounce.Pending() {
+		e.debounce.Stop()
+		e.restore()
+		e.setStatus(i18n.T(customCSSPreviewOff), false)
+		return true
+	}
+	if e.Text() == e.st.saved {
 		return false
 	}
 	e.setStatus(i18n.T(customCSSUnsaved), true)
@@ -351,12 +367,24 @@ func (e *customCSSEditor) showSize(n int) {
 }
 
 // setStatus shows the status line (error styled when bad).
+// An error is also announced to assistive technology (once per text).
 func (e *customCSSEditor) setStatus(s string, bad bool) {
 	e.status.SetText(s)
 	e.status.SetVisible(s != "")
-	if bad {
-		e.status.AddCSSClass("error")
-	} else {
+	if !bad {
 		e.status.RemoveCSSClass("error")
+		e.announced = ""
+		return
 	}
+	e.status.AddCSSClass("error")
+	if s != e.announced {
+		e.announced = s
+		customCSSAnnounce(e.status, s)
+	}
+}
+
+// customCSSAnnounce reads msg out (gtk_accessible_announce, GTK 4.14;
+// tests replace it).
+var customCSSAnnounce = func(l *gtk.Label, msg string) {
+	l.Announce(msg, gtk.AccessibleAnnouncementPriorityMedium)
 }
