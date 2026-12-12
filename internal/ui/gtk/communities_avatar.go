@@ -1,0 +1,243 @@
+package gtkui
+
+import (
+	"context"
+	"image"
+	"log"
+	"math"
+
+	"github.com/diamondburned/gotk4/pkg/cairo"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/view"
+)
+
+// Community avatars (React Communities.tsx CommunityAvatar): a rounded
+// square (radius 22/12/10 px at 80/48/40 px; WhatsApp's community badge
+// shape) showing the picture, else a people glyph on the JID's avatar
+// colour. Group rows of a community home use the same widget, round.
+
+// Community glyphs (React Communities.tsx).
+var (
+	// CommunityPeopleIcon / CommunitiesEmptyIcon.
+	iconCommunityPeople = iconDef{24, "M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"}
+	// The announcement group's glyph.
+	iconCommunityAnnouncement = iconDef{24, "M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"}
+)
+
+// squareRadius is the corner radius of a size px community avatar
+// (React rounded-[22px] / [12px] / [10px]).
+func squareRadius(size int) float64 {
+	switch {
+	case size >= 80:
+		return 22
+	case size >= 48:
+		return 12
+	default:
+		return 10
+	}
+}
+
+// squareGlyphSize is the glyph size inside a size px avatar (React 36 /
+// 24 / 20 px).
+func squareGlyphSize(size int) int {
+	switch {
+	case size >= 80:
+		return 36
+	case size >= 48:
+		return 24
+	default:
+		return 20
+	}
+}
+
+// squareAvatar is one community (or community group) avatar. Main
+// thread only.
+type squareAvatar struct {
+	root   *gtk.Box
+	bg     *gtk.DrawingArea // placeholder: colour + glyph
+	image  *gtk.Image       // the picture, once loaded
+	c      *Context
+	jid    string
+	name   string
+	size   int
+	radius float64 // 0 < radius; size/2 = round
+	glyph  iconDef
+	ops    []pathOp
+	gen    int // bumps per load; stale pictures are dropped
+}
+
+// newSquareAvatar is a size px rounded-square avatar of jid (named name
+// for screen readers) showing the people glyph until hydrate loads its
+// picture.
+func newSquareAvatar(h *Host, jid, name string, size int) *squareAvatar {
+	return newShapedAvatar(h, jid, name, size, squareRadius(size), iconCommunityPeople, squareGlyphSize(size))
+}
+
+// newRoundGroupAvatar is a round size px group avatar (React community
+// home group rows: w-12 rounded-full, 26 px glyph).
+func newRoundGroupAvatar(h *Host, jid, name string, size int) *squareAvatar {
+	return newShapedAvatar(h, jid, name, size, float64(size)/2, iconCommunityPeople, size*26/48)
+}
+
+func newShapedAvatar(h *Host, jid, name string, size int, radius float64, glyph iconDef, glyphSize int) *squareAvatar {
+	if size <= 0 {
+		size = 48
+	}
+	a := &squareAvatar{c: h.Context(), jid: jid, name: name, size: size, radius: radius, glyph: glyph}
+	ops, err := parseSVGPath(glyph.d)
+	if err != nil {
+		log.Printf("community avatar glyph: %v", err)
+	}
+	a.ops = ops
+	a.root = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	a.root.AddCSSClass("square-avatar")
+	switch {
+	case radius*2 >= float64(size):
+		a.root.AddCSSClass("square-avatar-round")
+	case size >= 80:
+		a.root.AddCSSClass("square-avatar-80")
+	case size >= 48:
+		a.root.AddCSSClass("square-avatar-48")
+	default:
+		a.root.AddCSSClass("square-avatar-40")
+	}
+	a.root.SetSizeRequest(size, size)
+	a.root.SetHAlign(gtk.AlignCenter)
+	a.root.SetVAlign(gtk.AlignCenter)
+	a.root.SetOverflow(gtk.OverflowHidden)
+	a.root.SetCanTarget(false) // decorative: the row's label names it
+	a.bg = gtk.NewDrawingArea()
+	a.bg.SetContentWidth(size)
+	a.bg.SetContentHeight(size)
+	gs := float64(max(glyphSize, 1))
+	a.bg.SetDrawFunc(func(da *gtk.DrawingArea, cr *cairo.Context, w, hgt int) {
+		a.draw(da, cr, w, hgt, gs)
+	})
+	a.root.Append(a.bg)
+	return a
+}
+
+// draw paints the placeholder: a rounded square (or circle) in the JID's
+// avatar colour with the glyph centred in the widget's CSS colour.
+func (a *squareAvatar) draw(da *gtk.DrawingArea, cr *cairo.Context, w, h int, glyph float64) {
+	dark := a.c != nil && a.c.Dark != nil && a.c.Dark()
+	r, g, b := hexRGB(view.AvatarColor(a.jid, dark))
+	cr.SetSourceRGB(r, g, b)
+	roundedRect(cr, 0, 0, float64(w), float64(h), a.radius)
+	cr.Fill()
+	fg := da.Color()
+	side := min(glyph, float64(min(w, h)))
+	cr.Save()
+	cr.Translate((float64(w)-side)/2, (float64(h)-side)/2)
+	paintIcon(cr, a.ops, a.glyph.viewBox, int(side), int(side),
+		[4]float64{float64(fg.Red()), float64(fg.Green()), float64(fg.Blue()), float64(fg.Alpha())})
+	cr.Restore()
+}
+
+// roundedRect traces a rectangle with corner radius r (clamped to half
+// the shorter side).
+func roundedRect(cr *cairo.Context, x, y, w, h, r float64) {
+	r = math.Max(0, math.Min(r, math.Min(w, h)/2))
+	cr.NewSubPath()
+	cr.Arc(x+w-r, y+r, r, -math.Pi/2, 0)
+	cr.Arc(x+w-r, y+h-r, r, 0, math.Pi/2)
+	cr.Arc(x+r, y+h-r, r, math.Pi/2, math.Pi)
+	cr.Arc(x+r, y+r, r, math.Pi, 3*math.Pi/2)
+	cr.ClosePath()
+}
+
+// hasPicture reports whether the loaded picture is shown.
+func (a *squareAvatar) hasPicture() bool { return a.image != nil && a.image.Visible() }
+
+// showPicture replaces the placeholder with img.
+func (a *squareAvatar) showPicture(img *image.RGBA) {
+	if a.image == nil {
+		a.image = gtk.NewImage()
+		a.image.SetPixelSize(a.size)
+		a.root.Append(a.image)
+	}
+	a.image.SetFromPaintable(rgbaTexture(img))
+	a.image.SetVisible(true)
+	a.bg.SetVisible(false)
+}
+
+// showPlaceholder drops the picture (it was removed).
+func (a *squareAvatar) showPlaceholder() {
+	if a.image != nil {
+		a.image.SetVisible(false)
+	}
+	a.bg.SetVisible(true)
+	a.bg.QueueDraw()
+}
+
+// hydrate loads the picture through pool (nil pool: placeholder only).
+// A newer hydrate wins; a picture that no longer exists falls back to
+// the placeholder.
+func (a *squareAvatar) hydrate(pool *avatarPool) {
+	a.gen++
+	gen := a.gen
+	pool.load(a.jid, func(img *image.RGBA) {
+		if gen != a.gen {
+			return
+		}
+		if img == nil {
+			a.showPlaceholder()
+			return
+		}
+		a.showPicture(img)
+	})
+}
+
+// avatarPool loads community avatars with at most maxAvatarWorkers
+// concurrent AvatarPath calls (React: 4 workers); every load stops when
+// ctx ends (the list reloads, the page closes, the tab hides).
+type avatarPool struct {
+	c   *Context
+	ctx context.Context
+	sem chan struct{}
+}
+
+func newAvatarPool(c *Context, ctx context.Context) *avatarPool {
+	return &avatarPool{c: c, ctx: ctx, sem: make(chan struct{}, maxAvatarWorkers)}
+}
+
+// load resolves and decodes jid's avatar off the main thread and passes
+// it to apply on the main thread (nil: the contact has no picture). Errors
+// are logged and leave the avatar as it is.
+func (p *avatarPool) load(jid string, apply func(*image.RGBA)) {
+	if p == nil || p.c == nil || p.c.Backend == nil || p.c.Post == nil || jid == "" || p.ctx.Err() != nil {
+		return
+	}
+	c, ctx := p.c, p.ctx
+	go func() {
+		select {
+		case p.sem <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		defer func() { <-p.sem }()
+		if ctx.Err() != nil {
+			return
+		}
+		var img *image.RGBA
+		path, err := c.Backend.AvatarPath(ctx, jid)
+		switch {
+		case err != nil:
+			if ctx.Err() == nil {
+				log.Printf("community avatar %s: %v", jid, err)
+			}
+			return
+		case path != "":
+			if img, err = decodeAvatar(path); err != nil {
+				log.Printf("community avatar %s: %v", jid, err)
+				return
+			}
+		}
+		c.Post(func() {
+			if ctx.Err() == nil {
+				apply(img)
+			}
+		})
+	}()
+}

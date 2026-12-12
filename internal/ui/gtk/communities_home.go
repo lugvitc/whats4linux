@@ -1,0 +1,400 @@
+package gtkui
+
+import (
+	"context"
+	"errors"
+	"log"
+	"strings"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// The community home content page (React Communities.tsx CommunityHome):
+// a top bar (back, 40 px avatar, name, member count), a hero card (80 px
+// avatar, name, topic), the announcement group ("Only admins can send
+// messages") and the linked groups; a row opens its chat.
+
+const (
+	communityHomeID = "community-home"
+
+	communityTopAvatar   = 40
+	communityHeroAvatar  = 80
+	communityGroupAvatar = 48
+)
+
+// communityGroupRow is one announcement or group row.
+type communityGroupRow struct {
+	button *gtk.Button
+	avatar *squareAvatar
+	g      model.CommunityGroup
+}
+
+// communityHome is one shown home. Main thread only.
+type communityHome struct {
+	h      *Host
+	t      *communitiesTab // nil outside a tab (tests)
+	c      model.Community
+	ctx    context.Context // cancelled on close
+	cancel context.CancelFunc
+	pool   *avatarPool
+
+	gen     int
+	loading bool
+	loaded  bool // details arrived
+	failed  bool // the last load failed with nothing shown
+	closed  bool
+	details model.CommunityDetails
+
+	root       *gtk.Box
+	back       *gtk.Button
+	topAvatar  *squareAvatar
+	heroAvatar *squareAvatar
+	topName    *gtk.Label
+	topMembers *gtk.Label
+	heroName   *gtk.Label
+	heroSub    *gtk.Label
+	status     *gtk.Label // loading / error
+	sections   *gtk.Box
+	annHeader  *gtk.Label
+	grpHeader  *gtk.Label
+	emptyText  *gtk.Label
+	ann        *communityGroupRow
+	groups     []*communityGroupRow
+}
+
+// showCommunityHome shows c's home in the content pane (replacing any
+// content page) and loads its details.
+func showCommunityHome(h *Host, c model.Community) *communityHome {
+	if h == nil || strings.TrimSpace(c.JID) == "" {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(ctxOf(h.Context()))
+	home := &communityHome{h: h, t: communitiesTabOf(h), c: c, ctx: ctx, cancel: cancel}
+	home.pool = newAvatarPool(h.Context(), ctx)
+	home.build()
+	h.ShowContent(ContentPage{ID: communityHomeID, Body: home.root, OnClose: home.close})
+	if t := home.t; t != nil {
+		t.page, t.home = communityHomeID, home
+	}
+	home.topAvatar.hydrate(home.pool)
+	home.heroAvatar.hydrate(home.pool)
+	home.load(false)
+	return home
+}
+
+func (p *communityHome) build() {
+	name := p.title(p.c.Name)
+
+	p.back = gtk.NewButton()
+	p.back.AddCSSClass("community-back")
+	p.back.SetTooltipText(i18n.T("Back"))
+	p.back.SetChild(newIcon(iconGoBack, backIconSize, ""))
+	p.back.ConnectClicked(p.goBack)
+
+	p.topAvatar = newSquareAvatar(p.h, p.c.JID, name, communityTopAvatar)
+	p.topName = gtk.NewLabel(name)
+	p.topName.AddCSSClass("community-top-name")
+	p.topName.SetXAlign(0)
+	p.topName.SetEllipsize(pango.EllipsizeEnd)
+	p.topMembers = gtk.NewLabel("")
+	p.topMembers.AddCSSClass("community-top-members")
+	p.topMembers.SetXAlign(0)
+	p.topMembers.SetVisible(false)
+	titles := gtk.NewBox(gtk.OrientationVertical, 0)
+	titles.SetHExpand(true)
+	titles.SetVAlign(gtk.AlignCenter)
+	titles.Append(p.topName)
+	titles.Append(p.topMembers)
+
+	top := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	top.AddCSSClass("community-topbar")
+	top.Append(p.back)
+	top.Append(p.topAvatar.root)
+	top.Append(titles)
+
+	p.heroAvatar = newSquareAvatar(p.h, p.c.JID, name, communityHeroAvatar)
+	p.heroName = gtk.NewLabel(name)
+	p.heroName.AddCSSClass("community-hero-name")
+	p.heroName.SetJustify(gtk.JustifyCenter)
+	p.heroName.SetWrap(true)
+	p.heroName.SetWrapMode(pango.WrapWordChar)
+	p.heroSub = gtk.NewLabel(communityHeroSubtitle(model.CommunityDetails{}))
+	p.heroSub.AddCSSClass("community-hero-subtitle")
+	p.heroSub.SetJustify(gtk.JustifyCenter)
+	p.heroSub.SetWrap(true)
+	p.heroSub.SetWrapMode(pango.WrapWordChar)
+	p.heroSub.SetMaxWidthChars(60)
+	p.heroSub.SetSelectable(true)
+	hero := gtk.NewBox(gtk.OrientationVertical, 0)
+	hero.AddCSSClass("community-hero")
+	hero.Append(p.heroAvatar.root)
+	hero.Append(p.heroName)
+	hero.Append(p.heroSub)
+
+	p.status = gtk.NewLabel(i18n.T("Loading groups…"))
+	p.status.AddCSSClass("community-status")
+	p.status.SetWrap(true)
+
+	p.sections = gtk.NewBox(gtk.OrientationVertical, 0)
+	p.sections.SetVisible(false)
+
+	page := gtk.NewBox(gtk.OrientationVertical, 0)
+	page.Append(hero)
+	page.Append(p.status)
+	page.Append(p.sections)
+	scroll := gtk.NewScrolledWindow()
+	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
+	scroll.SetVExpand(true)
+	scroll.SetChild(page)
+
+	p.root = gtk.NewBox(gtk.OrientationVertical, 0)
+	p.root.AddCSSClass("community-home")
+	p.root.SetHExpand(true)
+	p.root.SetVExpand(true)
+	p.root.Append(top)
+	p.root.Append(scroll)
+}
+
+// title is name, else "Community".
+func (p *communityHome) title(name string) string {
+	if n := strings.TrimSpace(name); n != "" {
+		return n
+	}
+	return i18n.T("Community")
+}
+
+// load fetches the details off the main thread. quiet (a live update):
+// the shown details stay until the new ones arrive, and a failure keeps
+// them.
+func (p *communityHome) load(quiet bool) {
+	if p.closed {
+		return
+	}
+	p.gen++
+	gen := p.gen
+	svc, ok := p.h.Backend().(model.CommunityService)
+	c := p.h.Context()
+	if !ok || c == nil || c.Post == nil {
+		p.showError(i18n.T("Not available"))
+		return
+	}
+	if !quiet || !p.loaded {
+		p.status.SetText(i18n.T("Loading groups…"))
+		p.status.RemoveCSSClass("error")
+		p.status.SetVisible(!p.loaded)
+	}
+	p.loading = true
+	ctx, cancel := context.WithTimeout(p.ctx, tabLoadTimeout)
+	jid := p.c.JID
+	go func() {
+		d, err := svc.CommunityInfo(ctx, jid)
+		c.Post(func() {
+			cancel()
+			if gen != p.gen || p.closed {
+				return
+			}
+			p.loading = false
+			if err != nil {
+				if !errors.Is(err, context.Canceled) {
+					log.Printf("community %s: %v", jid, err)
+				}
+				if quiet && p.loaded {
+					return
+				}
+				p.showError(i18n.T("Could not load community details"))
+				return
+			}
+			p.fill(d)
+		})
+	}()
+}
+
+func (p *communityHome) showError(text string) {
+	p.loading, p.failed = false, true
+	p.status.SetText(text)
+	p.status.AddCSSClass("error")
+	p.status.SetVisible(true)
+	p.sections.SetVisible(false)
+}
+
+// fill shows d (names fall back to the list entry's).
+func (p *communityHome) fill(d model.CommunityDetails) {
+	p.details, p.loaded, p.failed = d, true, false
+	name := p.title(d.Name)
+	if strings.TrimSpace(d.Name) == "" {
+		name = p.title(p.c.Name)
+	}
+	p.topName.SetText(name)
+	p.heroName.SetText(name)
+	members := communityMembersLabel(d.MemberCount)
+	p.topMembers.SetText(members)
+	p.topMembers.SetVisible(members != "")
+	p.heroSub.SetText(communityHeroSubtitle(d))
+	setClass(&p.heroSub.Widget, "topic", strings.TrimSpace(d.Topic) != "")
+	p.status.SetVisible(false)
+
+	for c := p.sections.FirstChild(); c != nil; c = p.sections.FirstChild() {
+		p.sections.Remove(c)
+	}
+	p.ann, p.groups = nil, nil
+	p.annHeader, p.emptyText = nil, nil
+
+	if d.Announcement != nil {
+		sec := communitySection()
+		p.annHeader = communitySectionHeader(i18n.T("Announcements"))
+		sec.Append(p.annHeader)
+		p.ann = p.newGroupRow(*d.Announcement, true)
+		sec.Append(p.ann.button)
+		p.sections.Append(sec)
+	}
+	sec := communitySection()
+	sec.AddCSSClass("community-groups")
+	p.grpHeader = communitySectionHeader(communityGroupsHeader(len(d.Groups)))
+	sec.Append(p.grpHeader)
+	if text := communityEmptyText(d); text != "" {
+		p.emptyText = gtk.NewLabel(text)
+		p.emptyText.AddCSSClass("community-empty")
+		if d.Announcement == nil {
+			p.emptyText.AddCSSClass("centered")
+		} else {
+			p.emptyText.SetXAlign(0)
+		}
+		p.emptyText.SetWrap(true)
+		sec.Append(p.emptyText)
+	}
+	for _, g := range d.Groups {
+		r := p.newGroupRow(g, false)
+		p.groups = append(p.groups, r)
+		sec.Append(r.button)
+	}
+	p.sections.Append(sec)
+	p.sections.SetVisible(true)
+
+	for _, r := range p.groupRows() {
+		r.avatar.hydrate(p.pool)
+	}
+}
+
+// groupRows is the announcement row (if any) then the group rows.
+func (p *communityHome) groupRows() []*communityGroupRow {
+	out := make([]*communityGroupRow, 0, len(p.groups)+1)
+	if p.ann != nil {
+		out = append(out, p.ann)
+	}
+	return append(out, p.groups...)
+}
+
+func communitySection() *gtk.Box {
+	sec := gtk.NewBox(gtk.OrientationVertical, 0)
+	sec.AddCSSClass("community-section")
+	return sec
+}
+
+// communitySectionHeader is an upper-case green section title (React
+// text-xs uppercase tracking-wide text-[#008069]).
+func communitySectionHeader(text string) *gtk.Label {
+	l := gtk.NewLabel(strings.ToUpper(text))
+	l.AddCSSClass("community-section-header")
+	l.SetXAlign(0)
+	return l
+}
+
+// newGroupRow builds an announcement (rounded-square avatar, "Only
+// admins can send messages") or group row (round avatar, "Group").
+func (p *communityHome) newGroupRow(g model.CommunityGroup, announcement bool) *communityGroupRow {
+	r := &communityGroupRow{g: g}
+	title := communityGroupTitle(g)
+	sub := i18n.T("Group")
+	if announcement {
+		r.avatar = newShapedAvatar(p.h, g.JID, title, communityGroupAvatar, squareRadius(communityGroupAvatar),
+			iconCommunityAnnouncement, 22)
+		sub = i18n.T("Only admins can send messages")
+	} else {
+		r.avatar = newRoundGroupAvatar(p.h, g.JID, title, communityGroupAvatar)
+	}
+	name := newRowLabel("chat-name")
+	name.SetText(title)
+	subtitle := newRowLabel("chat-preview")
+	subtitle.SetText(sub)
+	text := gtk.NewBox(gtk.OrientationVertical, 2)
+	text.SetHExpand(true)
+	text.SetVAlign(gtk.AlignCenter)
+	text.Append(name)
+	text.Append(subtitle)
+	box := gtk.NewBox(gtk.OrientationHorizontal, 16)
+	box.Append(r.avatar.root)
+	box.Append(text)
+	r.button = gtk.NewButton()
+	r.button.AddCSSClass("community-group-row")
+	r.button.SetChild(box)
+	if announcement {
+		g.IsAnnouncement = true
+	}
+	r.button.ConnectClicked(func() { p.openGroup(g) })
+	return r
+}
+
+// openGroup opens g's chat (it may not be in the chat list yet).
+func (p *communityHome) openGroup(g model.CommunityGroup) {
+	if strings.TrimSpace(g.JID) == "" {
+		return
+	}
+	p.h.SelectChatWith(communityGroupChat(p.c.JID, g))
+}
+
+// goBack returns to the welcome page (React onBack).
+func (p *communityHome) goBack() {
+	if p.t != nil && p.t.home == p {
+		p.t.back()
+		return
+	}
+	p.h.CloseContent(communityHomeID)
+}
+
+// concerns reports whether chatID is this community or one of its
+// shown groups.
+func (p *communityHome) concerns(chatID string) bool {
+	if chatID == p.c.JID {
+		return true
+	}
+	for _, r := range p.groupRows() {
+		if r.g.JID == chatID {
+			return true
+		}
+	}
+	return false
+}
+
+// pictureUpdated reloads the avatars showing jid.
+func (p *communityHome) pictureUpdated(jid string) {
+	if jid == p.c.JID {
+		p.topAvatar.hydrate(p.pool)
+		p.heroAvatar.hydrate(p.pool)
+	}
+	for _, r := range p.groupRows() {
+		if r.g.JID == jid {
+			r.avatar.hydrate(p.pool)
+		}
+	}
+}
+
+// close ends the page (ContentPage.OnClose): loads and avatar loads stop
+// and the tab forgets it.
+func (p *communityHome) close() {
+	if p.closed {
+		return
+	}
+	p.closed = true
+	p.cancel()
+	if t := p.t; t != nil && t.home == p {
+		t.home = nil
+		if t.page == communityHomeID {
+			t.page = ""
+		}
+		t.highlight("")
+	}
+}
