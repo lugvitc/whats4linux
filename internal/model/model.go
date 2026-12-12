@@ -93,6 +93,17 @@ type Message struct {
 	ReplyToID            string   // quoted message ID; "" when not a reply
 	ReplyToSender        string   // JID of the quoted message's sender
 	Deleted              bool     // revoked ("deleted for everyone")
+
+	// Aux data, filled by the backend (enrichers) and the fake. nil = not
+	// loaded / none; values are immutable once attached (replace the
+	// pointer to change them). view.mergeUpdate keeps the old pointer when
+	// an update carries nil.
+	Quote       *Quote       // ReplyToID != ""
+	Media       *Media       // image/video/audio/document/sticker
+	Poll        *Poll        // KindPoll
+	Contact     *ContactCard // KindContact
+	LinkPreview *LinkPreview // text with a preview card
+	Reactions   *ReactionSet // nil = none loaded; empty Items = none
 }
 
 // Cursor is a pagination position ordered by time, then ID.
@@ -168,6 +179,13 @@ const (
 	// EventNotify: ChatID, Notification. A message passed the notification
 	// rules; the UI shows it as a desktop notification.
 	EventNotify
+	EventMessageRemoved  // ChatID, MessageIDs: deleted for me; the rows disappear
+	EventReceipt         // ChatID, MessageIDs, SenderID = recipient, NewStatus, At (per recipient)
+	EventMediaProgress   // ChatID, MessageIDs[0], Media: download state/progress/path changed
+	EventGroupUpdate     // ChatID: group/community metadata or members changed; Group set when known
+	EventBlockChanged    // JID, Enabled = blocked
+	EventStatusUpdate    // Message: a new status update (ChatID == StatusBroadcastJID)
+	EventSettingsChanged // Settings: saved settings changed (any source)
 )
 
 // Event is an asynchronous notification from the backend.
@@ -193,6 +211,14 @@ type Event struct {
 	Error string
 	// Notification is the desktop notification of EventNotify.
 	Notification *Notification
+	// At is the time of a per-recipient receipt (EventReceipt).
+	At time.Time
+	// Media is the new download state of EventMediaProgress (immutable).
+	Media *Media
+	// Group is the new metadata of EventGroupUpdate; nil when not known.
+	Group *GroupInfo
+	// Settings is the saved settings of EventSettingsChanged.
+	Settings *Settings
 }
 
 // Notification is a desktop notification for an incoming message.

@@ -165,7 +165,9 @@ func (b *Backend) saveNew(c converted, live bool) bool {
 		b.warnIf(b.touchChat(m, unread), "touch chat", m)
 	}
 	if live {
-		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &m})
+		pub := []model.Message{m} // enriched copy; m stays as stored
+		b.enrich(m.ChatID, pub)
+		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &pub[0]})
 	}
 	b.maybeNotify(m, live)
 	return true

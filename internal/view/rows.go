@@ -112,9 +112,12 @@ func ReplaceMessage(cur []model.Message, m model.Message) ([]model.Message, bool
 }
 
 // mergeUpdate is the newer copy m of message old: the status only advances
-// (StatusAdvances), and display fields the backend fills only when paging
+// (StatusAdvances), display fields the backend fills only when paging
 // (SenderName; store.Message leaves it empty) are kept from old when m
-// lacks them.
+// lacks them, and so are old's aux pointers (Quote, Media, Poll, Contact,
+// LinkPreview, Reactions) where m's are nil: an edit carries no aux data.
+// A non-nil aux pointer in m replaces old's (an empty ReactionSet clears
+// the reactions).
 func mergeUpdate(old, m model.Message) model.Message {
 	if !StatusAdvances(old.Status, m.Status) {
 		m.Status = old.Status
@@ -125,7 +128,21 @@ func mergeUpdate(old, m model.Message) model.Message {
 	if m.SenderID == "" {
 		m.SenderID = old.SenderID
 	}
+	m.Quote = keepAux(m.Quote, old.Quote)
+	m.Media = keepAux(m.Media, old.Media)
+	m.Poll = keepAux(m.Poll, old.Poll)
+	m.Contact = keepAux(m.Contact, old.Contact)
+	m.LinkPreview = keepAux(m.LinkPreview, old.LinkPreview)
+	m.Reactions = keepAux(m.Reactions, old.Reactions)
 	return m
+}
+
+// keepAux returns cur, or old when cur is nil.
+func keepAux[T any](cur, old *T) *T {
+	if cur == nil {
+		return old
+	}
+	return cur
 }
 
 // MergeMessages merges page into cur in one pass: page entries replace the

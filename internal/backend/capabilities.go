@@ -9,8 +9,10 @@ import (
 )
 
 var (
-	_ model.GroupMembers = (*Backend)(nil)
-	_ model.TypingSender = (*Backend)(nil)
+	_ model.GroupMembers  = (*Backend)(nil)
+	_ model.TypingSender  = (*Backend)(nil)
+	_ model.LinkPreviewer = (*Backend)(nil) // media.go
+	_ model.ChannelLister = (*Backend)(nil) // chats.go
 )
 
 // GroupMembers returns a group's participants as model members (GroupInfo).

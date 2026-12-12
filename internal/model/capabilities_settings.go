@@ -1,0 +1,142 @@
+package model
+
+import (
+	"context"
+	"fmt"
+	"slices"
+)
+
+// ThemeColors overrides the built-in palette: group → label → colour, with
+// the group and label names of the React THEME. Colours are "#rgb",
+// "#rrggbb" or "#rrggbbaa".
+type ThemeColors map[string]map[string]string // React THEME: group → label → "#rrggbb" or "#rrggbbaa"; treat as immutable
+
+// Settings are the user preferences of the settings screens. The zero value
+// is not meaningful; start from DefaultSettings. ThemeColors is shared
+// between copies: replace the map instead of editing it.
+type Settings struct {
+	Theme       string      // "system" | "light" | "dark"
+	ThemeColors ThemeColors // nil = built-in palette
+	// Privacy
+	ReadReceipts, BlockUnknown, DisableLinkPreviews bool
+	// Notifications
+	MessageNotifications, ShowPreviews, ShowReactionNotifications, StatusReactions bool
+	CallNotifications, IncomingCallSounds, IncomingSounds, OutgoingSounds          bool
+	// General
+	StartAtLogin, MinimizeToTray bool
+	Language                     string // BCP 47 tag, "en" default
+	FontScale                    int    // percent: 80, 90, 100, 110, 120, 130
+	// Chats
+	SpellCheck, ReplaceTextWithEmojis, EnterIsSend bool
+}
+
+// MaxCustomCSS is the size limit of the custom stylesheet.
+const MaxCustomCSS = 1 << 20 // bytes
+
+// FontScales are the valid Settings.FontScale values (percent), ascending.
+// Do not modify.
+var FontScales = []int{80, 90, 100, 110, 120, 130}
+
+// Validation limits of Settings.Validate.
+const (
+	maxLanguageLen  = 35 // bytes
+	maxThemeGroups  = 64
+	maxThemeLabels  = 64 // per group
+	defaultLanguage = "en"
+)
+
+// DefaultSettings returns the defaults: the React app's saved defaults,
+// except Theme "system" (follow the desktop), EnterIsSend true (React saved
+// false but always sent on Enter) and MinimizeToTray false (closing the
+// window quits, as the old app did).
+func DefaultSettings() Settings {
+	return Settings{
+		Theme:                     "system",
+		ReadReceipts:              true,
+		MessageNotifications:      true,
+		ShowPreviews:              true,
+		ShowReactionNotifications: true,
+		StatusReactions:           true,
+		CallNotifications:         true,
+		IncomingCallSounds:        true,
+		IncomingSounds:            true,
+		OutgoingSounds:            true,
+		Language:                  defaultLanguage,
+		FontScale:                 100,
+		SpellCheck:                true,
+		ReplaceTextWithEmojis:     true,
+		EnterIsSend:               true,
+	}
+}
+
+// Validate checks s and wraps ErrInvalid: Theme is "system", "light" or
+// "dark"; FontScale is one of FontScales; Language is 1..35 bytes of
+// [A-Za-z0-9-]; ThemeColors has at most 64 groups of at most 64 labels,
+// each colour "#rgb", "#rrggbb" or "#rrggbbaa" (hex digits).
+func (s Settings) Validate() error {
+	switch s.Theme {
+	case "system", "light", "dark":
+	default:
+		return fmt.Errorf("%w: theme %q", ErrInvalid, s.Theme)
+	}
+	if !slices.Contains(FontScales, s.FontScale) {
+		return fmt.Errorf("%w: font scale %d", ErrInvalid, s.FontScale)
+	}
+	if !validLanguage(s.Language) {
+		return fmt.Errorf("%w: language %q", ErrInvalid, s.Language)
+	}
+	return s.ThemeColors.validate()
+}
+
+func (tc ThemeColors) validate() error {
+	if len(tc) > maxThemeGroups {
+		return fmt.Errorf("%w: %d theme colour groups (max %d)", ErrInvalid, len(tc), maxThemeGroups)
+	}
+	for g, labels := range tc {
+		if len(labels) > maxThemeLabels {
+			return fmt.Errorf("%w: %d labels in theme colour group %q (max %d)", ErrInvalid, len(labels), g, maxThemeLabels)
+		}
+		for l, c := range labels {
+			if !validColour(c) {
+				return fmt.Errorf("%w: theme colour %s/%s = %q", ErrInvalid, g, l, c)
+			}
+		}
+	}
+	return nil
+}
+
+func validLanguage(tag string) bool {
+	if tag == "" || len(tag) > maxLanguageLen {
+		return false
+	}
+	for i := 0; i < len(tag); i++ {
+		c := tag[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// validColour accepts "#rgb", "#rrggbb" and "#rrggbbaa".
+func validColour(c string) bool {
+	if n := len(c); n != 4 && n != 7 && n != 9 || c[0] != '#' {
+		return false
+	}
+	for i := 1; i < len(c); i++ {
+		h := c[i]
+		if !(h >= '0' && h <= '9' || h >= 'a' && h <= 'f' || h >= 'A' && h <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+// SettingsService loads and saves the settings and the custom stylesheet.
+// Disk I/O; never call on the GTK main thread.
+type SettingsService interface {
+	LoadSettings(ctx context.Context) (Settings, error)
+	SaveSettings(ctx context.Context, s Settings) error // validates, persists, applies effects; EventSettingsChanged follows
+	CustomCSS(ctx context.Context) (string, error)
+	SetCustomCSS(ctx context.Context, css string) error // ErrInvalid when > MaxCustomCSS
+}

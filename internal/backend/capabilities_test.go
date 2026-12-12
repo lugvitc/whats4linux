@@ -9,6 +9,26 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
+// TestCapabilitiesSatisfied documents the optional model capabilities
+// *Backend implements today (compile-time). Milestones add their own
+// assertions next to their implementations.
+func TestCapabilitiesSatisfied(t *testing.T) {
+	var b any = (*Backend)(nil)
+	checks := map[string]bool{}
+	_, checks["LinkPreviewer"] = b.(model.LinkPreviewer)
+	_, checks["ChannelLister"] = b.(model.ChannelLister)
+	_, checks["GroupMembers"] = b.(model.GroupMembers)
+	_, checks["TypingSender"] = b.(model.TypingSender)
+	_, checks["ContactNamer"] = b.(model.ContactNamer)
+	_, checks["TimedMuter"] = b.(model.TimedMuter)
+	_, checks["Backend"] = b.(model.Backend)
+	for name, ok := range checks {
+		if !ok {
+			t.Errorf("*Backend does not implement model.%s", name)
+		}
+	}
+}
+
 func TestCapabilitiesModelMembers(t *testing.T) {
 	got := modelMembers([]GroupParticipant{
 		{Contact: Contact{JID: "1@s.whatsapp.net", Phone: "+1", FullName: "Ann"}, IsAdmin: true},

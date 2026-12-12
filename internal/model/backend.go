@@ -27,8 +27,8 @@ type Messages interface {
 	SendText(ctx context.Context, chatID, markup string) (Message, error)
 }
 
-// Media resolves locally cached media.
-type Media interface {
+// Avatars resolves locally cached profile pictures.
+type Avatars interface {
 	AvatarPath(ctx context.Context, jid string) (string, error) // "" → draw initials
 }
 
@@ -37,7 +37,7 @@ type Backend interface {
 	Auth
 	Chats
 	Messages
-	Media
+	Avatars
 	Events() <-chan Event
 	Close() error
 }
