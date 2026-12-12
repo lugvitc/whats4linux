@@ -69,6 +69,33 @@ func TestLoginViewStates(t *testing.T) {
 	if !qrArea() || l.status.Text() != loginWaitingScan {
 		t.Fatal("QR panel not back with a new code")
 	}
+	// Retry text that is no specific reason (an expired code) gives way
+	// to a later generic error.
+	l.SetStatus(model.LoginTimeout)
+	l.SetStatus(model.LoginError)
+	if l.status.Text() != loginFailed {
+		t.Fatalf("generic error after a timeout shows %q", l.status.Text())
+	}
+	// A reason lasts only for its own failure: not past a retry, nor past
+	// a new code.
+	for _, clear := range []func(){
+		func() { l.retry.Emit("clicked") },
+		func() { l.SetQR("2@between") },
+	} {
+		l.SetError("banned for a while.")
+		clear()
+		l.SetStatus(model.LoginError)
+		if l.status.Text() != loginFailed {
+			t.Fatalf("stale reason kept: %q", l.status.Text())
+		}
+	}
+	// An empty reason is no reason.
+	l.SetError("")
+	l.SetStatus(model.LoginError)
+	if l.status.Text() != loginFailed {
+		t.Fatalf("empty reason kept: %q", l.status.Text())
+	}
+	l.SetQR("2@after-generic")
 
 	// Logged in: the spinner stops; a late QR status keeps "Logged in".
 	l.SetStatus(model.LoginLoggedIn)

@@ -51,6 +51,15 @@ func (l *chatList) set(chats []model.Chat) {
 	l.replace(sorted)
 }
 
+// reset forgets every chat, the query, the selection, the archived view
+// and pending changes (logout). The shown rows stay recorded, so the next
+// diff removes them.
+func (l *chatList) reset() {
+	l.replace(nil)
+	l.query, l.selected, l.archived = "", "", false
+	l.ops = map[chatOp]*opChain{}
+}
+
 func (l *chatList) replace(sorted []model.Chat) {
 	l.chats = sorted
 	l.byID = make(map[string]model.Chat, len(sorted))

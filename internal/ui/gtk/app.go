@@ -218,6 +218,7 @@ type ui struct {
 	toastTimer coreglib.SourceHandle
 	focus      latest            // SetWindowFocused calls
 	notified   map[string]string // chat ID -> message ID of the notification shown
+	logouts    int               // EventLoggedOut count: notifications prepared before one are dropped
 
 	loadSeq     int  // ListChats generation; stale results are dropped
 	chatsLoaded bool // first ListChats finished (ok or error)
@@ -595,16 +596,24 @@ func (u *ui) handle(ev model.Event) {
 	case model.EventNotify:
 		u.notify(ev.Notification)
 	case model.EventLoggedOut:
-		u.login.SetStatus(model.LoginLoggedOut)
-		u.banner.SetStatus(model.LoginLoggedOut)
-		u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), model.LoginLoggedOut))
-		u.c.setActiveChat("")
-		// Nothing of the old account stays on screen.
-		u.loadSeq++ // drop a chat list load still in flight
-		u.sidebar.SetChats(nil)
-		u.content.SetVisibleChildName(contentEmpty)
-		u.startLogin() // a fresh QR flow
+		u.loggedOut()
 	}
+}
+
+// loggedOut shows a fresh QR flow after EventLoggedOut. Nothing of the old
+// account stays on screen or in flight: the chat list, the open chat (its
+// timeline, typing line, composer, drafts and pending fetches), the self
+// avatar, and notifications still being prepared. Main thread.
+func (u *ui) loggedOut() {
+	u.logouts++ // notifications in preparation belong to the old account
+	u.login.SetStatus(model.LoginLoggedOut)
+	u.banner.SetStatus(model.LoginLoggedOut)
+	u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), model.LoginLoggedOut))
+	u.loadSeq++ // drop a chat list load still in flight
+	u.chatView.Close()
+	u.sidebar.Reset()
+	u.content.SetVisibleChildName(contentEmpty)
+	u.startLogin() // a fresh QR flow
 }
 
 // loadChats fetches the chat list off the main thread.

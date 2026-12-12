@@ -95,16 +95,49 @@ type chatController struct {
 
 	// Our own JID (typing presence from our other devices is ignored),
 	// fetched once off the main thread; atomics so no callback is posted.
-	selfJID   atomic.Pointer[string]
+	selfJID   atomic.Pointer[selfID]
 	selfAsked atomic.Bool
+	// session bumps on close (logout): name and self lookups started for
+	// the previous account are dropped.
+	session atomic.Int64
 
 	refreshing   bool // a newest-page refetch is in flight
 	refreshAgain bool // another refresh was asked for meanwhile
 	window       int  // bumps when a refresh restarts the timeline
 }
 
+// selfID is our own JID as fetched during a session.
+type selfID struct {
+	session int64
+	jid     string
+}
+
 func newChatController(c *Context, s chatSurface) *chatController {
 	return &chatController{c: c, s: s}
+}
+
+// close forgets the open chat and everything learned about the account
+// (logout): async results still in flight are dropped, timers stop, the
+// timeline and typing line clear, and cached names and our own JID are
+// forgotten. Read receipts not sent yet are dropped with the account.
+func (k *chatController) close() {
+	k.gen++
+	k.window++
+	k.session.Add(1)
+	k.chat, k.isOpen = model.Chat{}, false
+	k.msgs, k.early = nil, nil
+	k.loaded, k.loadingOlder, k.hasMore = false, false, false
+	k.olderBlocked = time.Time{}
+	k.refreshing, k.refreshAgain = false, false
+	k.resetRead()
+	k.typing.Reset(false)
+	k.typingChanged()
+	k.contactNames, k.senderNames, k.looked = nil, nil, nil
+	k.selfJID.Store(nil)
+	k.selfAsked.Store(false)
+	k.s.setRows(nil, updInPlace)
+	k.s.setLoading(false)
+	k.c.setActiveChat("")
 }
 
 // schedule runs f on the main thread after d; the returned stop cancels it.
@@ -390,13 +423,17 @@ func (k *chatController) lookup(jid string) {
 		k.looked = make(map[string]bool)
 	}
 	k.looked[jid] = true
-	c := k.c
+	c, sess := k.c, k.session.Load()
 	go func() {
 		name, err := cn.ContactName(c.Ctx, jid)
 		if err != nil || !isRealName(name) {
 			return
 		}
-		c.Post(func() { k.gotName(jid, strings.TrimSpace(name)) })
+		c.Post(func() {
+			if sess == k.session.Load() { // else the account changed
+				k.gotName(jid, strings.TrimSpace(name))
+			}
+		})
 	}()
 }
 
@@ -564,21 +601,37 @@ func (k *chatController) loadSelf() {
 	if !k.selfAsked.CompareAndSwap(false, true) {
 		return
 	}
-	c := k.c
+	c, sess := k.c, k.session.Load()
 	go func() {
 		p, err := c.Backend.Self(c.Ctx)
 		if err != nil || p.JID == "" {
-			k.selfAsked.Store(false)
+			if sess == k.session.Load() {
+				k.selfAsked.Store(false)
+			}
 			return
 		}
-		k.selfJID.Store(&p.JID)
+		k.storeSelf(&selfID{session: sess, jid: p.JID})
 	}()
 }
 
-// isSelf reports whether jid is our own account.
+// storeSelf records our JID unless one from the same or a newer session
+// is already stored (a slow lookup of a previous account loses).
+func (k *chatController) storeSelf(id *selfID) {
+	for {
+		cur := k.selfJID.Load()
+		if cur != nil && cur.session >= id.session {
+			return
+		}
+		if k.selfJID.CompareAndSwap(cur, id) {
+			return
+		}
+	}
+}
+
+// isSelf reports whether jid is our own account (in the current session).
 func (k *chatController) isSelf(jid string) bool {
 	self := k.selfJID.Load()
-	return self != nil && sameUser(jid, *self)
+	return self != nil && self.session == k.session.Load() && sameUser(jid, self.jid)
 }
 
 // sameUser compares two JIDs ignoring device suffixes ("123:4@server").
