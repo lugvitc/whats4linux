@@ -45,9 +45,9 @@ func TestGroupStatuses(t *testing.T) {
 		with(statusMsg("kdel", b, now), func(m *model.Message) { m.Kind = model.KindDeleted }),
 		with(statusMsg("pin", b, now), func(m *model.Message) { m.Kind = model.KindPinNotice }),
 		statusMsg("nosender", "", now),
-		with(statusMsg("c1", c, now.Add(-time.Hour)), func(m *model.Message) { m.SenderName = "Push" }),
+		with(statusMsg("c1", c, now.Add(-time.Hour)), func(m *model.Message) { m.SenderName, m.Seq = "Push", 2 }),
 		with(statusMsg("c0", c, now.Add(-time.Hour)), func(m *model.Message) { m.Seq = 1 }),
-		with(statusMsg("cz", c, now.Add(-time.Hour)), func(m *model.Message) { m.Seq = 2 }),
+		with(statusMsg("cz", c, now.Add(-time.Hour)), func(m *model.Message) { m.Seq = 3 }),
 	}
 	in := append([]model.Message(nil), msgs...)
 	got := groupStatuses(msgs, now, name)
@@ -209,5 +209,57 @@ func TestStatusSeenCap(t *testing.T) {
 	}
 	if len(s.ids) != statusSeenCap || len(s.order) != statusSeenCap {
 		t.Fatalf("size %d/%d", len(s.ids), len(s.order))
+	}
+}
+
+func TestStatusBlockedSenders(t *testing.T) {
+	ctx := context.Background()
+	b, bf := newBlockFake(t, blockList("h1", blkLID, blkPN))
+	now := t0.Add(time.Hour)
+	b.now = func() time.Time { return now }
+	for _, m := range []model.Message{statusMsg("blk", blkPN, t0), statusMsg("blklid", blkLID, t0), statusMsg("ok", dm, t0)} {
+		if err := b.st().SaveMessage(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	senders := func() string {
+		t.Helper()
+		gs, err := b.StatusUpdates(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, g := range gs {
+			out = append(out, g.SenderID)
+		}
+		return strings.Join(out, ",")
+	}
+	// Blocklist not loaded: no filter and no network.
+	if got := senders(); !strings.Contains(got, blkPN) || !strings.Contains(got, blkLID) || !strings.Contains(got, dm) {
+		t.Fatalf("unloaded: %s", got)
+	}
+	b.handleEvent(msgEvent(statusChatJID, blkPN, "live0", false, t0, text("before load")))
+	if evs := statusEvents(b); len(evs) != 1 || evs[0].Message.ID != "live0" {
+		t.Fatalf("unloaded hook %+v", evs)
+	}
+	if bf.count("GetBlocklist") != 0 {
+		t.Fatal("status read fetched the blocklist")
+	}
+	loadBlocks(t, b)
+	// Loaded: both forms of the blocked user are filtered, from the cache only.
+	if got := senders(); got != dm {
+		t.Fatalf("loaded: %s", got)
+	}
+	b.handleEvent(msgEvent(statusChatJID, blkPN, "live1", false, t0, text("blocked")))
+	b.handleEvent(msgEvent(statusChatJID, blkLID, "live2", false, t0, text("blocked lid")))
+	b.handleEvent(msgEvent(statusChatJID, dm, "live3", false, t0, text("fine")))
+	if evs := statusEvents(b); len(evs) != 1 || evs[0].Message.ID != "live3" {
+		t.Fatalf("loaded hook %+v", evs)
+	}
+	if bf.count("GetBlocklist") != 1 {
+		t.Fatalf("%d blocklist fetches", bf.count("GetBlocklist"))
+	}
+	if b.statusSenderBlocked(b.blocks(), "x@@") {
+		t.Fatal("unparsable sender blocked")
 	}
 }
