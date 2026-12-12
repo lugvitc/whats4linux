@@ -63,8 +63,7 @@ type composer struct {
 	// it now, sendHeld keeps it with the composer locked (see hold).
 	onSend func(text string) sendOutcome
 
-	held    int // > 0: a send owns the composer (Send disabled, text read-only)
-	holdSeq int // identifies the current hold (release ignores stale ones)
+	held bool // a send of the open chat owns the composer (Send disabled, text read-only)
 
 	acc         composerAccessories // registered accessories (composerslots.go)
 	attach      *gtk.MenuButton     // attach menu (registered attach items)
@@ -269,41 +268,20 @@ type sendOutcome int
 const (
 	sendRejected sendOutcome = iota // nothing sent; the text stays
 	sendCleared                     // sent (or queued): clear the text now
-	sendHeld                        // a send owns the text until it ends (hold)
+	sendHeld                        // a send owns the text until it ends (setHeld)
 )
 
-// hold locks the composer for a send in flight: Send is disabled and the
-// text is read-only, so the text and the options it was sent with stay
-// as they were. It returns the token release needs.
-func (k *composer) hold() int {
-	k.held = 1
-	k.holdSeq++
-	k.view.SetEditable(false)
-	k.sync()
-	return k.holdSeq
-}
-
-// release ends hold token (a stale token, e.g. after a chat switch,
-// does nothing) and, when clear is set, empties the text.
-func (k *composer) release(token int, clear bool) {
-	if token != k.holdSeq || k.held == 0 {
-		return
-	}
-	k.held = 0
-	k.view.SetEditable(true)
-	if clear {
-		k.typing.stop()
-		k.setText("")
+// setHeld locks (or unlocks) the composer while a send of the open chat
+// is in flight: Send and the attach menu are disabled and the text is
+// read-only, so the text and the options it was sent with stay as they
+// were. The chat view owns the per-chat holds (sendflow.go).
+func (k *composer) setHeld(on bool) {
+	k.held = on
+	k.view.SetEditable(!on)
+	if k.attach != nil {
+		k.attach.SetSensitive(!on)
 	}
 	k.sync()
-}
-
-// unhold drops any hold (chat switch, logout): the send in flight still
-// finishes but no longer owns the composer.
-func (k *composer) unhold() {
-	if k.held > 0 {
-		k.release(k.holdSeq, false)
-	}
 }
 
 func (k *composer) text() string {
@@ -326,7 +304,7 @@ func (k *composer) setText(text string) {
 func (k *composer) sync() {
 	t := k.text()
 	k.placeholder.SetVisible(t == "")
-	k.send.SetSensitive(k.held == 0 && k.sendEnabled(t))
+	k.send.SetSensitive(!k.held && k.sendEnabled(t))
 }
 
 // edited runs after every buffer change: user edits drive typing presence.
@@ -345,7 +323,7 @@ func (k *composer) edited() {
 
 func (k *composer) submit() {
 	t := k.text()
-	if k.held > 0 || !k.sendEnabled(t) || k.onSend == nil {
+	if k.held || !k.sendEnabled(t) || k.onSend == nil {
 		return
 	}
 	if k.onSend(t) == sendCleared {
@@ -375,7 +353,6 @@ func (k *composer) setChat(chat model.Chat) {
 	}
 	k.typing.stop()
 	k.popup.hide()
-	k.unhold()
 	k.chat = chat
 	k.members.reset(chat.ID)
 	k.dismissed = -1

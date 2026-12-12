@@ -75,6 +75,8 @@ type ChatView struct {
 
 	highlight     string // row key highlighted by JumpToMessage
 	highlightStop func()
+
+	pending map[string]*pendingSend // held sends in flight, by chat (sendflow.go)
 }
 
 // NewChatView creates the conversation pane.
@@ -379,6 +381,7 @@ func (v *ChatView) Open(chat model.Chat) {
 	for _, b := range v.banners {
 		b.SetChat(chat)
 	}
+	v.heldFor(chat.ID) // a send of this chat still in flight holds it again
 	v.input.focus()
 }
 
@@ -410,6 +413,8 @@ func (v *ChatView) Close() {
 	v.name.SetText("")
 	v.avatar.Update("", "")
 	v.input.setChat(model.Chat{})
+	v.pending = nil // sends of the old account no longer touch the composer
+	v.input.setHeld(false)
 	v.input.clear()
 	v.drafts = map[string]string{}
 	for _, b := range v.banners {

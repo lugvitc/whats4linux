@@ -102,6 +102,10 @@ type traySocket interface {
 // ErrTrayStarted is returned by a second StartTray.
 var ErrTrayStarted = errors.New("backend: tray already started")
 
+// ErrTrayHelper is returned by StartTray when the tray helper process did
+// not start (no tray icon; close-to-tray must not hide the window).
+var ErrTrayHelper = errors.New("backend: tray helper did not start")
+
 // StartTray opens the systray socket and launches the tray helper process.
 // The socket is listening before the helper starts, so the helper's first
 // connect cannot race it; a socket another running instance serves is an
@@ -140,7 +144,10 @@ func (b *Backend) StartTray() error {
 		}
 	}()
 	if err := startHelper(); err != nil {
-		b.log.Warnf("start systray: %v", err)
+		// The socket stays (a second StartTray is ErrTrayStarted), but
+		// without a helper there is no tray to bring the window back:
+		// the UI must not hide the window to it.
+		return fmt.Errorf("%w: %w", ErrTrayHelper, err)
 	}
 	return nil
 }

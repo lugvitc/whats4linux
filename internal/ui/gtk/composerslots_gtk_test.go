@@ -183,7 +183,7 @@ func TestComposerSendEnabler(t *testing.T) {
 	for len(q) > 0 { // the first page and the posted done
 		(<-q)()
 	}
-	if k.held != 0 || !k.view.Editable() {
+	if k.held || !k.view.Editable() {
 		t.Fatal("hold not released by a done(true) called inside the interceptor")
 	}
 	c.host().RefreshSendState()
@@ -264,7 +264,7 @@ func TestSendInterceptorAsync(t *testing.T) {
 	if len(got) != 1 || got[0].Text != "caption" || got[0].Opts.QuotedID != "q1" || got[0].ChatID != chatA.ID {
 		t.Fatalf("request %+v", got)
 	}
-	if k.text() != "caption" || k.held == 0 || k.send.Sensitive() || k.view.Editable() {
+	if k.text() != "caption" || !k.held || k.send.Sensitive() || k.view.Editable() {
 		t.Fatal("composer not held with the caption")
 	}
 	k.submit() // blocked while held
@@ -275,7 +275,7 @@ func TestSendInterceptorAsync(t *testing.T) {
 	// done(false) from another goroutine: caption and options stay, Send
 	// is enabled again.
 	go pending[0](false)
-	r.pumpUntil(t, "release", func() bool { return k.held == 0 })
+	r.pumpUntil(t, "release", func() bool { return !k.held })
 	pending[0](true) // idempotent: ignored
 	if len(r.q) != 0 {
 		t.Fatal("second done call posted")
@@ -287,7 +287,7 @@ func TestSendInterceptorAsync(t *testing.T) {
 	// Retry; done(true): text cleared, sources told.
 	k.submit()
 	pending[1](true)
-	r.pumpUntil(t, "success", func() bool { return k.held == 0 })
+	r.pumpUntil(t, "success", func() bool { return !k.held })
 	if k.text() != "" || !slices.Equal(r.reply.sent, []string{chatA.ID}) || r.reply.quoted != "" {
 		t.Fatalf("success: text %q sent %v", k.text(), r.reply.sent)
 	}
@@ -296,8 +296,8 @@ func TestSendInterceptorAsync(t *testing.T) {
 	k.buf.SetText("later")
 	k.submit()
 	r.v.Open(chatB)
-	if k.held != 0 {
-		t.Fatal("hold survived a chat switch")
+	if k.held {
+		t.Fatal("chat B's composer held by chat A's send")
 	}
 	if r.v.drafts[chatA.ID] != "later" {
 		t.Fatalf("draft %q", r.v.drafts[chatA.ID])
@@ -321,12 +321,12 @@ func TestSendWithOptionsHolds(t *testing.T) {
 	r.reply.quoted = "q1"
 	k.buf.SetText("reply text")
 	k.submit()
-	if k.held == 0 || k.text() != "reply text" {
+	if !k.held || k.text() != "reply text" {
 		t.Fatal("send with options not held")
 	}
 	k.submit() // blocked
 	close(block)
-	r.pumpUntil(t, "failure", func() bool { return k.held == 0 })
+	r.pumpUntil(t, "failure", func() bool { return !k.held })
 	if k.text() != "reply text" || r.reply.quoted != "q1" || len(r.reply.sent) != 0 || !k.send.Sensitive() {
 		t.Fatalf("failure: %q %q %v", k.text(), r.reply.quoted, r.reply.sent)
 	}
@@ -341,7 +341,7 @@ func TestSendWithOptionsHolds(t *testing.T) {
 
 	// Success clears and tells the source.
 	k.submit()
-	r.pumpUntil(t, "success", func() bool { return k.held == 0 })
+	r.pumpUntil(t, "success", func() bool { return !k.held })
 	if k.text() != "" || !slices.Equal(r.reply.sent, []string{chatA.ID}) {
 		t.Fatalf("success: %q %v", k.text(), r.reply.sent)
 	}
@@ -349,7 +349,7 @@ func TestSendWithOptionsHolds(t *testing.T) {
 	// No options: cleared at once, nothing held (M2 path).
 	k.buf.SetText("plain")
 	k.submit()
-	if k.held != 0 || k.text() != "" {
+	if k.held || k.text() != "" {
 		t.Fatal("plain send held")
 	}
 }
@@ -394,5 +394,95 @@ func TestComposerEnterPref(t *testing.T) {
 	c.host().ApplyPrefs(s)
 	if v.input.enterIsSend() {
 		t.Fatal("pref ignored")
+	}
+}
+
+func TestHeldSendAwayAndBack(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	var pending []func(bool)
+	calls := 0
+	registerSendInterceptor(0, func(h *Host, req SendRequest, done func(bool)) bool {
+		calls++
+		pending = append(pending, done)
+		return true
+	})
+	registerAttachMenuItem(AttachMenuItem{ID: "doc", Label: "Document", Activate: func(*Host, string) {}})
+	r := newSendRig(t)
+	k := r.v.input
+	r.reply.quoted = "q1"
+	k.buf.SetText("cap")
+	k.submit()
+	if !k.held || k.attach.Sensitive() {
+		t.Fatal("not held / attach menu enabled during the send")
+	}
+
+	// Away: chat B is free; back: chat A is held again with its caption.
+	r.v.Open(chatB)
+	if k.held || !k.attach.Sensitive() {
+		t.Fatal("chat B held")
+	}
+	r.v.Open(chatA)
+	if !k.held || k.text() != "cap" || k.view.Editable() || k.send.Sensitive() || k.attach.Sensitive() {
+		t.Fatalf("chat A not held again: held=%v text=%q", k.held, k.text())
+	}
+	k.submit() // no duplicate send
+	if calls != 1 {
+		t.Fatalf("interceptor called %d times", calls)
+	}
+	// The user picks another quote meanwhile: success must not clear it.
+	r.reply.quoted = "q2"
+	pending[0](true)
+	r.pumpUntil(t, "done", func() bool { return !k.held })
+	if k.text() != "" {
+		t.Fatalf("sent caption left: %q", k.text())
+	}
+	if len(r.reply.sent) != 0 || r.reply.quoted != "q2" {
+		t.Fatalf("newer quote cleared: sent %v quoted %q", r.reply.sent, r.reply.quoted)
+	}
+
+	// Success while away: an edited draft stays, an unchanged one goes.
+	r.reply.quoted = ""
+	k.buf.SetText("second")
+	k.submit()
+	r.v.Open(chatB)
+	r.v.drafts[chatA.ID] = "second, edited" // a draft that no longer is the sent text
+	pending[1](true)
+	r.pumpUntil(t, "done away", func() bool { return r.v.pending[chatA.ID] == nil })
+	if r.v.drafts[chatA.ID] != "second, edited" {
+		t.Fatal("edited draft deleted")
+	}
+	r.v.Open(chatA)
+	if k.held || k.text() != "second, edited" {
+		t.Fatalf("after return: held=%v text=%q", k.held, k.text())
+	}
+
+	// Done after logout changes nothing.
+	k.submit()
+	r.v.Close()
+	pending[2](true)
+	for len(r.q) > 0 {
+		(<-r.q)()
+	}
+	if k.held {
+		t.Fatal("held after logout")
+	}
+}
+
+func TestSendStoredFailureClears(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	r := newSendRig(t)
+	k := r.v.input
+	r.ab.mu.Lock()
+	r.ab.withErr = errors.New("not delivered")
+	r.ab.storedFail = true
+	r.ab.mu.Unlock()
+	r.reply.quoted = "q1"
+	k.buf.SetText("reply")
+	k.submit()
+	r.pumpUntil(t, "stored failure", func() bool { return !k.held })
+	if k.text() != "" || !slices.Equal(r.reply.sent, []string{chatA.ID}) {
+		t.Fatalf("stored failure: text %q sent %v", k.text(), r.reply.sent)
 	}
 }

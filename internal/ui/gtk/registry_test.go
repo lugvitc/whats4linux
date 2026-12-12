@@ -396,10 +396,11 @@ func TestMergeSendOptions(t *testing.T) {
 // model.MessageActions (only SendTextWith does anything).
 type actionsBackend struct {
 	stubBackend
-	mu       sync.Mutex
-	withOpts []model.SendOptions
-	withErr  error
-	before   func() // runs first (tests block in-flight sends)
+	mu         sync.Mutex
+	withOpts   []model.SendOptions
+	withErr    error
+	before     func() // runs first (tests block in-flight sends)
+	storedFail bool   // with withErr: the message was stored (m.ID set)
 }
 
 func (b *actionsBackend) SendTextWith(_ context.Context, chatID, text string, o model.SendOptions) (model.Message, error) {
@@ -408,9 +409,12 @@ func (b *actionsBackend) SendTextWith(_ context.Context, chatID, text string, o 
 	}
 	b.mu.Lock()
 	b.withOpts = append(b.withOpts, o)
-	err := b.withErr
+	err, stored := b.withErr, b.storedFail
 	b.mu.Unlock()
 	if err != nil {
+		if stored { // stored locally, delivery failed
+			return model.Message{ID: "f1", ChatID: chatID, FromMe: true, Text: text, Status: model.StatusFailed, At: time.Date(2026, 12, 11, 11, 30, 0, 0, time.UTC)}, err
+		}
 		return model.Message{}, err
 	}
 	return model.Message{ID: "w1", ChatID: chatID, FromMe: true, Text: text, Status: model.StatusPending, At: time.Date(2026, 12, 11, 11, 30, 0, 0, time.UTC)}, nil
@@ -855,5 +859,30 @@ func TestValidShow(t *testing.T) {
 	}
 	if err := ValidShowFor("menu", "a.png"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSameBinding(t *testing.T) {
+	h := &Host{}
+	m := model.Message{ID: "1", Text: "x"}
+	base := BubbleBinding{Host: h, Chat: model.Chat{ID: "c", Name: "C"}, Msg: m}
+	if !sameBinding(base, base) {
+		t.Fatal("equal bindings differ")
+	}
+	for name, mod := range map[string]func(*BubbleBinding){
+		"chat id":   func(b *BubbleBinding) { b.Chat.ID = "d" },
+		"chat name": func(b *BubbleBinding) { b.Chat.Name = "Renamed" },
+		"chat kind": func(b *BubbleBinding) { b.Chat.Kind = model.ChatGroup },
+		"first":     func(b *BubbleBinding) { b.First = true },
+		"dark":      func(b *BubbleBinding) { b.Dark = true },
+		"host":      func(b *BubbleBinding) { b.Host = &Host{} },
+		"message":   func(b *BubbleBinding) { b.Msg.Text = "y" },
+		"aux":       func(b *BubbleBinding) { b.Msg.Reactions = &model.ReactionSet{} },
+	} {
+		b := base
+		mod(&b)
+		if sameBinding(base, b) {
+			t.Errorf("%s change not seen", name)
+		}
 	}
 }
