@@ -206,6 +206,7 @@ func (b *Backend) resetSession() error {
 	// 1. End the session: new operations, its events and a supervisor
 	//    start are refused from here on; blocked operations are cancelled.
 	old.end()
+	b.stopPrivacySync()
 	b.lifecycleMu.Lock()
 	loginCancel := b.loginCancel
 	b.loginCancel = nil

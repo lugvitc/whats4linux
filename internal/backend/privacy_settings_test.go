@@ -10,6 +10,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 )
 
 // privacyWA is a fakeWA with the server's privacy settings.
@@ -23,6 +24,48 @@ type privacyWA struct {
 	tries    int
 	setErr   func(name types.PrivacySettingType, value types.PrivacySetting, try int) error
 	nilReply bool
+
+	// modelCache makes it behave like whatsmeow's client: a fetch without
+	// ignoreCache returns the cached settings once there are any; fetches,
+	// sets and phone changes update the cache.
+	modelCache bool
+	cache      *types.PrivacySettings
+}
+
+// phoneChange models a privacy change made on the phone as whatsmeow
+// handles its notification: the cache (fetched first when empty) and the
+// server get the value, then events.PrivacySettings is dispatched with
+// only the Changed flag (NewSettings is never set).
+func (w *privacyWA) phoneChange(cat types.PrivacySettingType, v types.PrivacySetting) {
+	w.pmu.Lock()
+	switch cat {
+	case types.PrivacySettingTypeReadReceipts:
+		w.p.ReadReceipts = v
+	case types.PrivacySettingTypeMessages:
+		w.p.Messages = v
+	}
+	if w.cache == nil {
+		c := w.p
+		w.cache = &c
+	} else {
+		switch cat {
+		case types.PrivacySettingTypeReadReceipts:
+			w.cache.ReadReceipts = v
+		case types.PrivacySettingTypeMessages:
+			w.cache.Messages = v
+		}
+	}
+	w.pmu.Unlock()
+	evt := &events.PrivacySettings{}
+	switch cat {
+	case types.PrivacySettingTypeReadReceipts:
+		evt.ReadReceiptsChanged = true
+	case types.PrivacySettingTypeMessages:
+		evt.MessagesChanged = true
+	default:
+		evt.LastSeenChanged = true
+	}
+	w.fakeWA.emit(evt)
 }
 
 func newPrivacyWA(fk *fakeWA) *privacyWA {
@@ -35,6 +78,9 @@ func (w *privacyWA) TryFetchPrivacySettings(ctx context.Context, ignoreCache boo
 	w.pmu.Lock()
 	defer w.pmu.Unlock()
 	w.fetches = append(w.fetches, ignoreCache)
+	if w.modelCache && !ignoreCache && w.cache != nil {
+		return w.cache, nil // whatsmeow hands out its cache pointer
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -45,6 +91,10 @@ func (w *privacyWA) TryFetchPrivacySettings(ctx context.Context, ignoreCache boo
 		return nil, nil
 	}
 	p := w.p
+	if w.modelCache {
+		c := p
+		w.cache = &c
+	}
 	return &p, nil
 }
 
@@ -67,6 +117,10 @@ func (w *privacyWA) SetPrivacySetting(ctx context.Context, name types.PrivacySet
 		w.p.Messages = value
 	}
 	w.sets = append(w.sets, string(name)+"="+string(value))
+	if w.modelCache {
+		c := w.p
+		w.cache = &c
+	}
 	return w.p, nil
 }
 
