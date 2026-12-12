@@ -28,6 +28,7 @@ func init() {
 	registerOpAppliedHook(func(b *Backend, _ *session, op appliedOp) {
 		if op.Kind == opPin && op.Pin {
 			b.savePinNotice(op.ChatID, op.Msg.ID, op.Msg.SenderID, op.TargetID, op.Msg.At, op.Live)
+			b.trimPins(op.ChatID)
 		}
 	})
 }
@@ -65,7 +66,11 @@ func (b *Backend) PinMessage(ctx context.Context, chatID, messageID string, pin 
 	if m.Kind == model.KindPinNotice || (pin && (m.Deleted || unsent(m))) {
 		return fmt.Errorf("%w: pin a notice, deleted or unsent message", model.ErrNotAllowed)
 	}
-	msg := b.pinMessage(id, m, pin)
+	participant := ""
+	if !m.FromMe && m.SenderID != "" && chat.Server == types.GroupServer {
+		participant = b.targetParticipant(ctx, chat, m.SenderID)
+	}
+	msg := b.pinMessage(id, m, participant, pin)
 	noticeID := client.GenerateMessageID()
 	resp, err := b.sendMessage(ctx, chat, msg, whatsmeow.SendRequestExtra{ID: noticeID})
 	if err != nil {
@@ -80,18 +85,18 @@ func (b *Backend) PinMessage(ctx context.Context, chatID, messageID string, pin 
 		b.log.Warnf("store pin %s/%s: %v", id, messageID, err)
 	} else if pin {
 		b.savePinNotice(id, noticeID, own, messageID, at, true)
+		b.trimPins(id)
 	}
 	b.publish(model.Event{Type: model.EventPinsChanged, ChatID: id})
 	return nil
 }
 
-// pinMessage builds the PinInChatMessage that pins or unpins m in chat.
-func (b *Backend) pinMessage(chat string, m model.Message, pin bool) *waE2E.Message {
+// pinMessage builds the PinInChatMessage that pins or unpins m in chat;
+// participant ("" = none) names the sender of someone else's group message.
+func (b *Backend) pinMessage(chat string, m model.Message, participant string, pin bool) *waE2E.Message {
 	key := &waCommon.MessageKey{RemoteJID: proto.String(chat), FromMe: proto.Bool(m.FromMe), ID: proto.String(m.ID)}
-	if !m.FromMe && m.SenderID != "" {
-		if j, err := types.ParseJID(chat); err == nil && j.Server == types.GroupServer {
-			key.Participant = proto.String(b.keyParticipant(chat, m.SenderID))
-		}
+	if participant != "" {
+		key.Participant = proto.String(participant)
 	}
 	typ := waE2E.PinInChatMessage_UNPIN_FOR_ALL
 	if pin {
@@ -131,19 +136,13 @@ func (b *Backend) ListPinned(ctx context.Context, chatID string) ([]model.Pinned
 	} else if err != nil {
 		return nil, err
 	}
-	pins, err := b.st().PinnedMessages(id)
+	pins, err := b.activePins(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]model.PinnedMessage, 0, len(pins))
-	for _, p := range pins {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		m, err := b.st().Message(id, p.MessageID)
-		if err != nil || m.Deleted {
-			continue // removed meanwhile, or revoked
-		}
+	for _, ap := range pins {
+		p, m := ap.pin, ap.msg
 		pm := model.PinnedMessage{MessageID: p.MessageID, SenderID: p.SenderJID, PinnedAt: p.PinnedAt,
 			Kind: m.Kind, Text: m.Text, Entities: m.Entities}
 		if p.Expiry > 0 {
@@ -155,6 +154,48 @@ func (b *Backend) ListPinned(ctx context.Context, chatID string) ([]model.Pinned
 		out = out[len(out)-maxActivePins:]
 	}
 	return out, nil
+}
+
+// activePin is an unexpired pin with its (not deleted) message.
+type activePin struct {
+	pin store.PinnedMessage
+	msg model.Message
+}
+
+// activePins returns chat's unexpired pins of messages that are stored and
+// not revoked, oldest pin first. Local I/O.
+func (b *Backend) activePins(ctx context.Context, chat string) ([]activePin, error) {
+	pins, err := b.st().PinnedMessages(chat)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]activePin, 0, len(pins))
+	for _, p := range pins {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		m, err := b.st().Message(chat, p.MessageID)
+		if err != nil || m.Deleted {
+			continue // removed meanwhile, or revoked
+		}
+		out = append(out, activePin{p, m})
+	}
+	return out, nil
+}
+
+// trimPins keeps chat's newest maxActivePins pins: like WhatsApp, a fourth
+// pin replaces the oldest. The older ones are unpinned locally only (each
+// device applies the limit itself; no unpin is sent). Local I/O.
+func (b *Backend) trimPins(chat string) {
+	pins, err := b.activePins(context.Background(), chat)
+	if err != nil {
+		return
+	}
+	for _, ap := range pins[:max(0, len(pins)-maxActivePins)] {
+		if err := b.st().ApplyMessagePin(chat, ap.pin.MessageID, ap.pin.SenderJID, false, time.Time{}, 0); err != nil {
+			b.log.Warnf("trim pin %s/%s: %v", chat, ap.pin.MessageID, err)
+		}
+	}
 }
 
 // savePinNotice stores the system row "<pinner> pinned a message" for a
@@ -170,9 +211,6 @@ func (b *Backend) savePinNotice(chatID, noticeID, pinnerJID, targetID string, at
 	if st == nil || chatID == "" || noticeID == "" || targetID == "" || pinnerJID == "" {
 		return
 	}
-	if exists, err := st.HasMessage(chatID, noticeID); err != nil || exists {
-		return
-	}
 	target, err := st.Message(chatID, targetID)
 	if err != nil {
 		return
@@ -183,9 +221,12 @@ func (b *Backend) savePinNotice(chatID, noticeID, pinnerJID, targetID string, at
 		ReplyToID: targetID, ReplyToSender: target.SenderID,
 	}
 	b.prepareChat(chatID)
-	seq, err := st.SaveMessageSeq(m)
+	seq, inserted, err := st.SaveMessageIfAbsent(m) // one transaction: a redelivery cannot store it twice
 	if err != nil {
 		b.log.Warnf("save pin notice %s/%s: %v", chatID, noticeID, err)
+		return
+	}
+	if !inserted {
 		return
 	}
 	m.Seq = seq

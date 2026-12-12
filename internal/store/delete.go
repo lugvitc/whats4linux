@@ -4,22 +4,62 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+
+	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-// DeleteMessages deletes the listed messages of a chat ("delete for me"):
-// their child rows (entities, media, reactions, receipts, polls, votes,
-// link previews, pins) cascade. When the chat's preview message
-// (chats.last_message_id) was among them, the preview moves to the newest
-// remaining message of the chat by (ts, seq, id), or to none when the chat
-// is empty; last_activity is kept, so the chat keeps its place in the list.
-//
-// It returns the IDs actually deleted, in input order without duplicates;
-// unknown IDs are ignored. Empty or blank input deletes nothing. Any number
-// of IDs is accepted (bound in chunks of 500); everything happens in one
-// transaction.
+// DeletedMedia is the media of a message DeleteMessagesFull removed, so
+// the caller can delete the cached download.
+type DeletedMedia struct {
+	MessageID  string
+	Mimetype   string
+	FileName   string
+	FileSHA256 []byte // nil when unknown
+	// Shared: another stored message still has media with the same
+	// FileSHA256 (a forwarded copy), so a content-addressed download must
+	// be kept.
+	Shared bool
+}
+
+// DeleteResult is what DeleteMessagesFull removed.
+type DeleteResult struct {
+	Removed []string       // deleted message IDs, in input order
+	Media   []DeletedMedia // media rows of the deleted messages
+	// UnreadDropped is how much the chat's unread count went down: deleted
+	// messages among the newest unread_count incoming ones.
+	UnreadDropped int
+}
+
+// DeleteMessages is DeleteMessagesFull returning only the removed IDs.
 func (s *Store) DeleteMessages(chatJID string, ids []string) ([]string, error) {
+	res, err := s.DeleteMessagesFull(chatJID, ids)
+	return res.Removed, err
+}
+
+// DeleteMessagesFull deletes the listed messages of a chat ("delete for
+// me"):
+//   - their child rows (entities, media, reactions, receipts, polls,
+//     votes, link previews, pins) cascade;
+//   - when the chat's preview message (chats.last_message_id) was among
+//     them, the preview moves to the newest remaining message by (ts, seq,
+//     id), or to none; last_activity is kept, so the chat keeps its place;
+//   - the unread count drops by the deleted messages that were unread (the
+//     newest unread_count incoming messages, notices and unsupported
+//     messages excluded — the ones that ever count as unread);
+//   - their image_index rows go (unless another chat still stores a
+//     message with the same ID), and cached image files no index row
+//     references any more are removed after the commit.
+//
+// Unknown IDs are ignored; empty or blank input deletes nothing. Any
+// number of IDs is accepted (bound in chunks of 500); the database changes
+// happen in one transaction.
+func (s *Store) DeleteMessagesFull(chatJID string, ids []string) (DeleteResult, error) {
 	if chatJID == "" {
-		return nil, errors.New("store: empty chat JID")
+		return DeleteResult{}, errors.New("store: empty chat JID")
 	}
 	uniq := make([]string, 0, len(ids))
 	seen := make(map[string]bool, len(ids))
@@ -30,32 +70,185 @@ func (s *Store) DeleteMessages(chatJID string, ids []string) ([]string, error) {
 		}
 	}
 	if len(uniq) == 0 {
-		return nil, nil
+		return DeleteResult{}, nil
 	}
-	var out []string
+	var res DeleteResult
+	var images []string // image files that may have lost their last reference
 	err := s.write(func(tx *sql.Tx) error {
-		gone := map[string]bool{}
-		err := inChunks(uniq, func(args []any, marks string) error {
-			return deleteChunk(tx, chatJID, args, marks, gone)
-		})
+		res, images = DeleteResult{}, nil
+		unread, err := unreadSet(tx, chatJID)
 		if err != nil {
 			return err
 		}
-		out = out[:0]
+		media, err := mediaOf(tx, chatJID, uniq)
+		if err != nil {
+			return err
+		}
+		gone := map[string]bool{}
+		if err := inChunks(uniq, func(args []any, marks string) error {
+			return deleteChunk(tx, chatJID, args, marks, gone)
+		}); err != nil {
+			return err
+		}
 		for _, id := range uniq {
 			if gone[id] {
-				out = append(out, id)
+				res.Removed = append(res.Removed, id)
+				if unread[id] {
+					res.UnreadDropped++
+				}
 			}
 		}
-		if len(out) == 0 {
+		if len(res.Removed) == 0 {
 			return nil
+		}
+		if res.Media, err = sharedMedia(tx, media, gone); err != nil {
+			return err
+		}
+		if images, err = dropImages(tx, res.Removed); err != nil {
+			return err
+		}
+		if res.UnreadDropped > 0 {
+			if _, err := tx.Exec(`UPDATE chats SET unread_count = MAX(0, unread_count - ?) WHERE jid = ?`,
+				res.UnreadDropped, chatJID); err != nil {
+				return err
+			}
 		}
 		return repointPreview(tx, chatJID, gone)
 	})
 	if err != nil {
+		return DeleteResult{}, err
+	}
+	s.removeUnreferencedImages(images)
+	return res, nil
+}
+
+// unreadSet returns the IDs of chatJID's unread messages: its newest
+// unread_count incoming messages that can count as unread.
+func unreadSet(tx *sql.Tx, chatJID string) (map[string]bool, error) {
+	var n int
+	err := tx.QueryRow(`SELECT COALESCE(unread_count, 0) FROM chats WHERE jid = ?`, chatJID).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && n <= 0) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
+	rows, err := tx.Query(`SELECT id FROM messages WHERE chat_jid = ? AND from_me = 0 AND kind NOT IN (?, ?)
+		ORDER BY ts DESC, COALESCE(seq, 0) DESC, id DESC LIMIT ?`,
+		chatJID, int(model.KindUnsupported), int(model.KindPinNotice), n)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, errors.Join(rows.Err(), rows.Close())
+}
+
+// mediaOf reads the media rows of ids in chatJID (before they cascade).
+func mediaOf(tx *sql.Tx, chatJID string, ids []string) ([]DeletedMedia, error) {
+	var out []DeletedMedia
+	err := inChunks(ids, func(args []any, marks string) error {
+		rows, err := tx.Query(`SELECT message_id, COALESCE(mimetype, ''), COALESCE(file_name, ''), file_sha256
+			FROM message_media WHERE chat_jid = ? AND message_id IN (`+marks+`)`, append([]any{chatJID}, args...)...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var d DeletedMedia
+			if err := rows.Scan(&d.MessageID, &d.Mimetype, &d.FileName, &d.FileSHA256); err != nil {
+				rows.Close()
+				return err
+			}
+			out = append(out, d)
+		}
+		return errors.Join(rows.Err(), rows.Close())
+	})
+	return out, err
+}
+
+// sharedMedia keeps the media of deleted messages (gone) and marks those
+// whose file hash another stored message still uses.
+func sharedMedia(tx *sql.Tx, media []DeletedMedia, gone map[string]bool) ([]DeletedMedia, error) {
+	var out []DeletedMedia
+	for _, d := range media {
+		if !gone[d.MessageID] {
+			continue
+		}
+		if len(d.FileSHA256) > 0 {
+			var one int
+			err := tx.QueryRow(`SELECT 1 FROM message_media WHERE file_sha256 = ? LIMIT 1`, d.FileSHA256).Scan(&one)
+			switch {
+			case err == nil:
+				d.Shared = true
+			case !errors.Is(err, sql.ErrNoRows):
+				return nil, err
+			}
+		}
+		out = append(out, d)
+	}
 	return out, nil
+}
+
+// dropImages deletes the image_index rows of the removed message IDs that
+// no other chat's message still uses, and returns the file names those
+// rows referenced (candidates for removal).
+func dropImages(tx *sql.Tx, removed []string) ([]string, error) {
+	var names []string
+	err := inChunks(removed, func(args []any, marks string) error {
+		rows, err := tx.Query(`DELETE FROM image_index WHERE message_id IN (`+marks+`)
+			AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = image_index.message_id)
+			RETURNING sha256, COALESCE(mime, '')`, args...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var sum, mime string
+			if err := rows.Scan(&sum, &mime); err != nil {
+				rows.Close()
+				return err
+			}
+			if safeName(sum) == nil {
+				names = append(names, sum+mimeExt(mime))
+			}
+		}
+		return errors.Join(rows.Err(), rows.Close())
+	})
+	return names, err
+}
+
+// removeUnreferencedImages deletes the cached image files among names that
+// no image_index row references any more. Failures are logged (the files
+// are then left for eviction).
+func (s *Store) removeUnreferencedImages(names []string) {
+	if len(names) == 0 {
+		return
+	}
+	dir, err := s.cacheSubdir("images")
+	if err != nil {
+		return
+	}
+	s.fileMu.Lock()
+	defer s.fileMu.Unlock()
+	refs, _, err := s.imageRefs()
+	if err != nil {
+		log.Printf("store: image cache clean-up: %v", err)
+		return
+	}
+	for _, name := range names {
+		if refs[name] > 0 {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("store: image cache clean-up: %v", err)
+		}
+	}
 }
 
 // deleteChunk deletes one chunk of message IDs and records the deleted
@@ -91,4 +284,49 @@ func repointPreview(tx *sql.Tx, chatJID string, gone map[string]bool) error {
 	_, err = tx.Exec(`UPDATE chats SET last_message_id = (SELECT id FROM messages WHERE chat_jid = ?1
 		ORDER BY ts DESC, COALESCE(seq, 0) DESC, id DESC LIMIT 1) WHERE jid = ?1`, chatJID)
 	return err
+}
+
+// SaveMessageIfAbsent stores m (with its entities) only when no message
+// with its chat and ID is stored, in one transaction, and reports whether
+// it inserted it with its new arrival sequence. Used for system rows that
+// must be written exactly once (pin notices). Validation as SaveMessage.
+func (s *Store) SaveMessageIfAbsent(m model.Message) (seq int64, inserted bool, err error) {
+	if err := validKey(m.ChatID, m.ID); err != nil {
+		return 0, false, err
+	}
+	if err := checkEntities(m.Text, m.Entities); err != nil {
+		return 0, false, err
+	}
+	var replyID, replySender, replyKind, replyText any
+	if m.ReplyToID != "" {
+		replyID = m.ReplyToID
+	}
+	if m.ReplyToSender != "" {
+		replySender = m.ReplyToSender
+	}
+	if m.HasReplySnippet() {
+		replyKind, replyText = int(m.ReplyToKind), cutUTF8(m.ReplyToText, model.MaxReplyText)
+	}
+	err = s.write(func(tx *sql.Tx) error {
+		next := s.lastSeq + 1
+		res, err := tx.Exec(`INSERT INTO messages
+			(chat_jid, id, sender_jid, ts, from_me, kind, text, reply_to_id, reply_to_sender,
+			 edited, forwarded, deleted, status, reply_to_kind, reply_to_text, seq)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+			ON CONFLICT (chat_jid, id) DO NOTHING`,
+			m.ChatID, m.ID, m.SenderID, m.At.Unix(), boolInt(m.FromMe), int(m.Kind), m.Text, replyID, replySender,
+			boolInt(m.Edited), boolInt(m.Forwarded), int(m.Status), replyKind, replyText, next)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil
+		}
+		s.lastSeq, seq, inserted = next, next, true
+		return replaceEntities(tx, m.ChatID, m.ID, m.Text, m.Entities)
+	})
+	if err != nil {
+		return 0, false, err
+	}
+	return seq, inserted, nil
 }
