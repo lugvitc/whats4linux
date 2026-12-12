@@ -25,10 +25,20 @@ import (
 //go:embed testdata/sample.webm
 var sampleWebM []byte
 
+// stickerAnimWebP is a 160×160 animated WebP sticker (8 frames, 125 ms,
+// lossy with alpha, round), made with `ffmpeg -f lavfi -i
+// "testsrc2=s=160x160:r=8:d=1,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lt(hypot(X-80,Y-80),72),255,0)'"
+// -loop 0 -c:v libwebp_anim -lossless 0 -q:v 60 sticker_anim.webp`.
+//
+//go:embed testdata/sticker_anim.webp
+var stickerAnimWebP []byte
+
 const (
 	sampleWidth    = 320
 	sampleHeight   = 240
 	sampleDuration = time.Second
+
+	stickerAnimSide = 160 // stickerAnimWebP is square
 
 	thumbMax   = 96   // longest side of generated thumbnails
 	wavRate    = 8000 // Hz, 8-bit unsigned mono

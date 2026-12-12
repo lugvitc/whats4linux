@@ -15,22 +15,24 @@ const (
 	M4GroupID = "120363025550040001@g.us"     // Photo Club: download states
 
 	// M4ChatID (Ready unless noted)
-	M4MsgImage         = "m4-image"          // 640×360 PNG, caption with bold/italic
-	M4MsgImagePortrait = "m4-image-portrait" // 360×640 PNG
-	M4MsgImageTiny     = "m4-image-tiny"     // 8×8 PNG
-	M4MsgSticker       = "m4-sticker"        // 512×512 transparent PNG
-	M4MsgGIF           = "m4-gif"            // GIF video (sample.webm)
-	M4MsgVideo         = "m4-video"          // video (sample.webm) with caption
-	M4MsgVoice         = "m4-voice"          // voice note, 0:07 WAV
-	M4MsgAudio         = "m4-audio"          // audio file, 3:12 WAV
-	M4MsgDoc           = "m4-doc"            // PDF "Quarterly_Report_Q3_2026.pdf"
-	M4MsgDocLongName   = "m4-doc-long-name"  // PDF with a 120-character name, Remote
+	M4MsgImage           = "m4-image"          // 640×360 PNG, caption with bold/italic
+	M4MsgImagePortrait   = "m4-image-portrait" // 360×640 PNG
+	M4MsgImageTiny       = "m4-image-tiny"     // 8×8 PNG
+	M4MsgSticker         = "m4-sticker"        // 512×512 transparent PNG
+	M4MsgStickerAnimated = "m4-sticker-anim"   // 160×160 animated WebP (8 frames)
+	M4MsgGIF             = "m4-gif"            // GIF video (sample.webm)
+	M4MsgVideo           = "m4-video"          // video (sample.webm) with caption
+	M4MsgVoice           = "m4-voice"          // voice note, 0:07 WAV
+	M4MsgAudio           = "m4-audio"          // audio file, 3:12 WAV
+	M4MsgDoc             = "m4-doc"            // PDF "Quarterly_Report_Q3_2026.pdf"
+	M4MsgDocLongName     = "m4-doc-long-name"  // PDF with a 120-character name, Remote
 
 	// M4GroupID
-	M4MsgRemote      = "m4-remote"      // 800×600 image, Remote (thumbnail only)
-	M4MsgDownloading = "m4-downloading" // 640×480 image, Downloading 40 %
-	M4MsgFailed      = "m4-failed"      // 480×480 image, Failed; the next fetch fails once more, then works
-	M4MsgExpired     = "m4-expired"     // 640×427 image, Expired (thumbnail only): FetchMedia → ErrExpired
+	M4MsgRemote       = "m4-remote"         // 800×600 image, Remote (thumbnail only)
+	M4MsgDownloading  = "m4-downloading"    // 640×480 image, Downloading 40 %
+	M4MsgFailed       = "m4-failed"         // 480×480 image, Failed; the next fetch fails once more, then works
+	M4MsgExpired      = "m4-expired"        // 640×427 image, Expired (thumbnail only): FetchMedia → ErrExpired
+	M4MsgImageNoThumb = "m4-image-no-thumb" // 720×540 image, Remote, no embedded preview
 )
 
 // M4DocLongName is the file name of M4MsgDocLongName.
@@ -56,6 +58,10 @@ func addM4Chat(f *fx) {
 	stickerMsg := f.mediaMsg(c, M4MsgSticker, leo, 44*mins, model.KindSticker, "", model.Media{
 		Mime: "image/png", Width: 512, Height: 512, Size: int64(len(f.sc.x.assets["m4-sticker.png"])), State: ready,
 	}, sticker)
+	animSticker := f.asset("m4-sticker-anim.webp", stickerAnimWebP)
+	stickerAnim := f.mediaMsg(c, M4MsgStickerAnimated, me, 42*mins, model.KindSticker, "", model.Media{
+		Mime: "image/webp", Width: stickerAnimSide, Height: stickerAnimSide, Size: int64(len(stickerAnimWebP)), State: ready,
+	}, animSticker)
 	md, p = f.video("m4-gif", 45, true, ready)
 	gif := f.mediaMsg(c, M4MsgGIF, me, 40*mins, model.KindVideo, "", md, p)
 	md, p = f.video("m4-video", 46, false, ready)
@@ -72,7 +78,7 @@ func addM4Chat(f *fx) {
 
 	f.chat(model.Chat{ID: c, Name: leo.name, Unread: 3}, []model.Message{
 		f.msg("m4-c-01", me, 55*mins, "Send me the pictures from yesterday?"),
-		image, portrait, tiny, stickerMsg, gif, video, voice, audio, doc, long,
+		image, portrait, tiny, stickerMsg, stickerAnim, gif, video, voice, audio, doc, long,
 		reply(f.msg("m4-reply-image", me, 15*mins, "That sunset \U0001F60D"), image),
 	})
 }
@@ -92,6 +98,9 @@ func addM4Group(f *fx) {
 	failed := f.mediaMsg(g, M4MsgFailed, yuki, time.Hour, model.KindImage, "Macro shot, f/2.8", md, p)
 	md, p = f.image("m4-expired", 640, 427, 54, model.MediaExpired)
 	expired := f.mediaMsg(g, M4MsgExpired, ines, 40*mins, model.KindImage, "", md, p)
+	md, p = f.image("m4-image-no-thumb", 720, 540, 56, model.MediaRemote)
+	md.ThumbPath = "" // no embedded preview: the placeholder shows until downloaded
+	noThumb := f.mediaMsg(g, M4MsgImageNoThumb, yuki, 30*mins, model.KindImage, "", md, p)
 	md, p = f.video("m4-group-video", 55, false, model.MediaRemote)
 	video := f.mediaMsg(g, "m4-group-video", rafael, 20*mins, model.KindVideo, "Timelapse test", md, p)
 
@@ -106,7 +115,7 @@ func addM4Group(f *fx) {
 		member(yuki.jid, yuki.name, false),
 	}, []model.Message{
 		f.msg("m4-g-01", ines, 4*hour, "This week's theme: *light* \U0001F4A1"),
-		remote, downloading, failed, expired, video,
+		remote, downloading, failed, expired, noThumb, video,
 		f.msg("m4-g-02", yuki, 10*mins, "Love these!"),
 	})
 }
