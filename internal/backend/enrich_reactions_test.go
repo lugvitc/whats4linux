@@ -166,8 +166,21 @@ func TestLinkPreviewEnricherErrors(t *testing.T) {
 	}
 	msgs := []model.Message{{ID: "emb", ChatID: dm}}
 	enrichLinkPreviews(b, dm, msgs)
-	if lp := msgs[0].LinkPreview; lp == nil || lp.ThumbPath != "" || !lp.HasPoster || !strings.Contains(logged(lg), "poster") {
+	// Nothing could fetch the poster later either (no download reference):
+	// no poster area is reserved.
+	if lp := msgs[0].LinkPreview; lp == nil || lp.ThumbPath != "" || lp.HasPoster || !strings.Contains(logged(lg), "poster") {
 		t.Fatalf("unwritable cache: %+v", lp)
+	}
+	// With a download reference the previewer may still produce it.
+	saveMsg(t, b, model.Message{ID: "ref", ChatID: dm, SenderID: dm})
+	if err := b.st().SaveLinkPreview(dm, "ref", store.LinkPreview{URL: "u", Thumbnail: []byte("p"),
+		DirectPath: "/v/t62/x", MediaKey: []byte("k")}); err != nil {
+		t.Fatal(err)
+	}
+	ref := []model.Message{{ID: "ref", ChatID: dm}}
+	enrichLinkPreviews(b, dm, ref)
+	if lp := ref[0].LinkPreview; lp == nil || lp.ThumbPath != "" || !lp.HasPoster {
+		t.Fatalf("unwritable cache with a download reference: %+v", lp)
 	}
 	orig := linkPreviewsForSeam
 	t.Cleanup(func() { linkPreviewsForSeam = orig })

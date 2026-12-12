@@ -194,52 +194,6 @@ func (c ReceiptCount) add(r Receipt) ReceiptCount {
 	return c
 }
 
-// ReceiptCounts counts, for each message of ids in chatJID, the recipients
-// at each status (see ReceiptCount). among (nil = everyone) restricts the
-// count to those recipient JIDs (the group's current members, so a member
-// who left does not count). Messages without counted receipts are absent
-// from the map.
-func (s *Store) ReceiptCounts(chatJID string, ids []string, among map[string]bool) (map[string]ReceiptCount, error) {
-	out := map[string]ReceiptCount{}
-	for start := 0; start < len(ids); start += statusChunk {
-		chunk := ids[start:min(start+statusChunk, len(ids))]
-		args := make([]any, 0, len(chunk)+1)
-		args = append(args, chatJID)
-		for _, id := range chunk {
-			args = append(args, id)
-		}
-		if err := s.countChunk(out, args, len(chunk), among); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
-}
-
-func (s *Store) countChunk(out map[string]ReceiptCount, args []any, n int, among map[string]bool) error {
-	rows, err := s.db.Query(`SELECT message_id, recipient_jid, delivered_at, read_at, played_at
-		FROM message_receipts WHERE chat_jid = ? AND message_id IN (`+placeholders(n)+`)`, args...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		var r Receipt
-		var d, rd, p sql.NullInt64
-		if err := rows.Scan(&id, &r.RecipientJID, &d, &rd, &p); err != nil {
-			return err
-		}
-		if among != nil && !among[r.RecipientJID] {
-			continue
-		}
-		r.DeliveredAt, r.ReadAt, r.PlayedAt = unixOrZero(d), unixOrZero(rd), unixOrZero(p)
-		if c := out[id].add(r); c != (ReceiptCount{}) {
-			out[id] = c
-		}
-	}
-	return rows.Err()
-}
-
 // OwnMessagesBelow returns up to limit IDs of our own messages in chatJID
 // that were sent (status Sent or later, so neither pending nor failed) but
 // are still below st, newest first. limit <= 0 returns none.

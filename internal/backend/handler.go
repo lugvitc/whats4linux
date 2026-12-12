@@ -200,6 +200,7 @@ func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 	if c.poll != nil {
 		b.warnIf(b.st().SavePoll(m.ChatID, m.ID, *c.poll), "save poll", m)
 	}
+	b.runStoredHooks(m, live || c.sent)
 	// Unsupported payloads are kept (the chat shows "unsupported message")
 	// but never count as unread or notify. A message counts as unread
 	// unless it is seen (window focused with its chat open), the same

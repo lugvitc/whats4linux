@@ -23,12 +23,12 @@ import (
 func withExtHooks(t *testing.T) {
 	t.Helper()
 	hookMu.Lock()
-	sh, rh, hh, oh, sm := saveHooks, receiptHooks, historyHooks, opHooks, sendMutators
+	sh, sth, rh, hh, oh, sm := saveHooks, storedHooks, receiptHooks, historyHooks, opHooks, sendMutators
 	hookMu.Unlock()
 	t.Cleanup(func() {
 		hookMu.Lock()
 		defer hookMu.Unlock()
-		saveHooks, receiptHooks, historyHooks, opHooks, sendMutators = sh, rh, hh, oh, sm
+		saveHooks, storedHooks, receiptHooks, historyHooks, opHooks, sendMutators = sh, sth, rh, hh, oh, sm
 	})
 }
 
@@ -409,11 +409,12 @@ func TestRegisterExtHooksPanicOnNil(t *testing.T) {
 	count := func() int {
 		hookMu.RLock()
 		defer hookMu.RUnlock()
-		return len(saveHooks) + len(receiptHooks) + len(historyHooks) + len(opHooks) + len(sendMutators)
+		return len(saveHooks) + len(storedHooks) + len(receiptHooks) + len(historyHooks) + len(opHooks) + len(sendMutators)
 	}
 	before := count() // milestone init() registrations may already be present
 	for name, f := range map[string]func(){
 		"save":    func() { registerSaveHook(nil) },
+		"stored":  func() { registerStoredHook(nil) },
 		"receipt": func() { registerReceiptHook(nil) },
 		"history": func() { registerHistoryHook(nil) },
 		"op":      func() { registerOpAppliedHook(nil) },
@@ -437,11 +438,12 @@ func TestRegisterExtHooksPanicOnNil(t *testing.T) {
 func TestNoExtHooks(t *testing.T) {
 	withExtHooks(t)
 	hookMu.Lock()
-	saveHooks, receiptHooks, historyHooks, opHooks, sendMutators = nil, nil, nil, nil, nil
+	saveHooks, storedHooks, receiptHooks, historyHooks, opHooks, sendMutators = nil, nil, nil, nil, nil, nil
 	hookMu.Unlock()
 	b, _ := newTestBackend(t)
 	m := model.Message{ID: "a", ChatID: dm}
 	b.runSaveHooks(&m, nil, nil, true)
+	b.runStoredHooks(m, true)
 	if b.runReceiptHooks(&events.Receipt{}) {
 		t.Fatal("handled without hooks")
 	}
@@ -450,5 +452,54 @@ func TestNoExtHooks(t *testing.T) {
 	_ = b.mutateSend(dm, &waE2E.Message{})
 	if m.ID != "a" || m.ChatID != dm {
 		t.Fatal("message changed")
+	}
+}
+
+// Stored hooks run after the row is stored (after the save hooks, with
+// its Seq), for live, history and our own sends; never for a message that
+// was already stored; a panic is contained.
+func TestStoredHook(t *testing.T) {
+	withExtHooks(t)
+	b, fk := newPairedFake(t)
+	lg := &recordLog{Logger: waLog.Noop}
+	b.log = lg
+	var mu sync.Mutex
+	var seen []string
+	registerSaveHook(func(_ *Backend, _ *session, m *model.Message, _ *waE2E.Message, _ *events.Message, _ bool) {
+		m.ReplyToText = "from save hook"
+	})
+	registerStoredHook(func(*Backend, *session, model.Message, bool) { panic("stored boom") })
+	registerStoredHook(func(hb *Backend, s *session, m model.Message, live bool) {
+		if hb != b || s != b.cur() {
+			t.Errorf("stored hook: wrong backend/session")
+		}
+		if ok, err := b.st().HasMessage(m.ChatID, m.ID); err != nil || !ok {
+			t.Errorf("stored hook ran before %s was stored", m.ID)
+		}
+		if m.Seq == 0 || m.ReplyToText != "from save hook" {
+			t.Errorf("stored hook got %+v", m)
+		}
+		mu.Lock()
+		seen = append(seen, fmt.Sprintf("%s:%v", m.ID, live))
+		mu.Unlock()
+	})
+	b.handleEvent(msgEvent(dm, dm, "live", false, t0, text("a")))
+	b.handleEvent(msgEvent(dm, dm, "live", false, t0, text("a"))) // already stored
+	b.handleEvent(histSync(&waHistorySync.Conversation{ID: proto.String(dm), Messages: []*waHistorySync.HistorySyncMsg{
+		webMsg("hist", dm, false, t0.Unix()-60, text("old"))}}))
+	fk.send = func(_ context.Context, _ types.JID, _ *waE2E.Message, ex whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		return whatsmeow.SendResponse{ID: ex.ID, Timestamp: time.Now()}, nil
+	}
+	sent, err := b.Send(context.Background(), dm, Outgoing{Kind: OutText, Text: "mine"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := "[live:true hist:false " + sent.ID + ":true]"; fmt.Sprint(seen) != want {
+		t.Fatalf("stored hook saw %v, want %s", seen, want)
+	}
+	if !strings.Contains(logged(lg), "stored boom") {
+		t.Fatalf("panic not logged: %s", logged(lg))
 	}
 }

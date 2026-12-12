@@ -44,6 +44,16 @@ import (
 // I/O only.
 type saveHook func(b *Backend, s *session, m *model.Message, content *waE2E.Message, raw *events.Message, live bool)
 
+// storedHook runs right after a new message row (with its media, link
+// preview and poll rows) was stored by the same paths as saveHook — live
+// messages, history sync and our own sends — before its chat is touched
+// and its event published, so rows referencing the message (for example
+// message_receipts) can be written. m is the message as stored (after the
+// save hooks, with its Seq); live as for saveHook. A message that was
+// already stored, or whose save failed, reaches no stored hook. Thread:
+// as saveHook. Local I/O only.
+type storedHook func(b *Backend, s *session, m model.Message, live bool)
+
 // receiptHook is consulted for every receipt event of the current session
 // (including ReadSelf, receipts of our own other devices and server
 // errors) before the built-in handling. All hooks run; if any returns
@@ -97,6 +107,7 @@ type appliedOp struct {
 
 var (
 	saveHooks    []saveHook      // guarded by hookMu
+	storedHooks  []storedHook    // guarded by hookMu
 	receiptHooks []receiptHook   // guarded by hookMu
 	historyHooks []historyHook   // guarded by hookMu
 	opHooks      []opAppliedHook // guarded by hookMu
@@ -141,6 +152,11 @@ func registerOpAppliedHook(f func(b *Backend, s *session, op appliedOp)) {
 	register(&opHooks, opAppliedHook(f), f == nil, "op-applied hook")
 }
 
+// registerStoredHook adds f (see storedHook). Call it from init() only.
+func registerStoredHook(f func(b *Backend, s *session, m model.Message, live bool)) {
+	register(&storedHooks, storedHook(f), f == nil, "stored hook")
+}
+
 // registerSendMutator adds f (see sendMutator). Call it from init() only.
 func registerSendMutator(f func(b *Backend, chatID string, msg *waE2E.Message)) {
 	register(&sendMutators, sendMutator(f), f == nil, "send mutator")
@@ -174,6 +190,18 @@ func (b *Backend) runSaveHooks(m *model.Message, content *waE2E.Message, raw *ev
 	if m.ID != id || m.ChatID != chat {
 		b.log.Errorf("save hook changed the key of %s/%s to %s/%s; restored", chat, id, m.ChatID, m.ID)
 		m.ID, m.ChatID = id, chat
+	}
+}
+
+// runStoredHooks calls the stored hooks with m (see storedHook).
+func (b *Backend) runStoredHooks(m model.Message, live bool) {
+	hooks := snapshot(&storedHooks)
+	if len(hooks) == 0 {
+		return
+	}
+	s := b.cur()
+	for i, h := range hooks {
+		b.guard("stored hook", i, func() { h(b, s, m, live) })
 	}
 }
 

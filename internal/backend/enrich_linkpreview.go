@@ -18,7 +18,8 @@ var linkPreviewsForSeam = func(st *store.Store, chatID string, ids []string) (ma
 // LinkPreviewsFor read for the batch. An embedded (or already downloaded)
 // poster is written to the thumbnail cache (content-addressed, reused)
 // and set as ThumbPath; HasPoster is also set when only a download
-// reference was shipped (model.LinkPreviewer fetches it). Deleted
+// reference was shipped (model.LinkPreviewer fetches it), and cleared when
+// the embedded poster cannot be cached and there is no such reference. Deleted
 // messages get none. A store error is logged and leaves every preview nil.
 // No network.
 func enrichLinkPreviews(b *Backend, chatID string, msgs []model.Message) {
@@ -46,12 +47,16 @@ func enrichLinkPreviews(b *Backend, chatID string, msgs []model.Message) {
 		if !ok || !previewable(*m) {
 			continue
 		}
+		downloadable := lp.DirectPath != "" && len(lp.MediaKey) > 0
 		out := &model.LinkPreview{URL: lp.URL, Title: lp.Title, Description: lp.Description,
-			HasPoster: len(lp.Thumbnail) > 0 || (lp.DirectPath != "" && len(lp.MediaKey) > 0)}
+			HasPoster: len(lp.Thumbnail) > 0 || downloadable}
 		if len(lp.Thumbnail) > 0 {
 			if path, err := writeCacheFile(b.paths.thumbs, lp.Thumbnail, thumbnailExt); err == nil {
 				out.ThumbPath = path
 			} else {
+				// Without a download reference nothing can produce the
+				// poster later: reserve no poster area.
+				out.HasPoster = downloadable
 				b.log.Warnf("cache link preview poster %s: %v", m.ID, err)
 			}
 		}
