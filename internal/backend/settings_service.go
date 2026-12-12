@@ -104,6 +104,15 @@ func (b *Backend) LoadSettings(ctx context.Context) (model.Settings, error) {
 // EventNotificationsToggled when the switch changed). Disk and network
 // I/O; never call it on the GTK main thread. Callers that know the
 // settings they edited use SaveSettingsFrom (compare-and-set privacy).
+//
+// Plain SaveSettings has no base: it applies the privacy switches exactly
+// as given, so a caller holding a stale value (the default shown while
+// read receipts were unknown) could turn receipts on. It stays for the
+// model.SettingsService contract only: the one UI caller (the settings
+// page, settings_prefs.go) uses SaveSettingsFrom whenever the service
+// implements model.SettingsBaseSaver, which this Backend does, and falls
+// back to SaveSettings only for services without it (the fake). New
+// callers must use SaveSettingsFrom.
 func (b *Backend) SaveSettings(ctx context.Context, s model.Settings) error {
 	_, err := b.saveSettings(ctx, nil, s)
 	return err

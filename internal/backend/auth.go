@@ -207,6 +207,7 @@ func (b *Backend) resetSession() error {
 	//    start are refused from here on; blocked operations are cancelled.
 	old.end()
 	b.stopPrivacySync()
+	b.forgetAccountPrivacy() // the next account's receipts fail closed
 	b.lifecycleMu.Lock()
 	loginCancel := b.loginCancel
 	b.loginCancel = nil
