@@ -214,14 +214,14 @@ func TestAutostartSetEnabled(t *testing.T) {
 	if a.Enabled() {
 		t.Fatal("foreign file reported enabled")
 	}
-	if err := a.Set(false); err != nil {
+	if err := a.Set(false); !errors.Is(err, errAutostartForeign) {
 		t.Fatal(err)
 	}
 	if raw, _ := os.ReadFile(a.Path()); string(raw) != foreign {
 		t.Fatal("foreign file removed")
 	}
-	// Turning it on takes the name over.
-	if err := a.Set(true); err != nil || !a.Enabled() {
+	// Turning it on does not take the name over (TestAutostartForeignEntryKept).
+	if err := a.Set(true); !errors.Is(err, errAutostartForeign) || a.Enabled() {
 		t.Fatalf("take over: %v", err)
 	}
 	// A directory with our name is neither ours nor writable.
@@ -232,7 +232,7 @@ func TestAutostartSetEnabled(t *testing.T) {
 	if a.Enabled() || a.Set(true) == nil {
 		t.Fatal("directory accepted")
 	}
-	if err := a.Set(false); err != nil {
+	if err := a.Set(false); !errors.Is(err, errAutostartForeign) {
 		t.Fatal(err)
 	}
 	_ = os.Remove(a.Path())
@@ -321,7 +321,7 @@ func TestAutostartRefusesSymlink(t *testing.T) {
 	if err := a.Set(true); !errors.Is(err, settings.ErrSymlink) {
 		t.Fatalf("on through symlink: %v", err)
 	}
-	if err := a.Set(false); err != nil {
+	if err := a.Set(false); !errors.Is(err, settings.ErrSymlink) {
 		t.Fatalf("off with a symlink: %v", err)
 	}
 	if fi, err := os.Lstat(a.Path()); err != nil || fi.Mode()&os.ModeSymlink == 0 {
