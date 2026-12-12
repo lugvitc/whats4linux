@@ -313,9 +313,9 @@ func (t *communitiesTab) scheduleReload() {
 	})
 }
 
-// setCommunities replaces the list: rows are reused by JID (their
-// pictures stay), new rows and rows without a picture hydrate through a
-// fresh pool.
+// setCommunities replaces the list: rows are reused by JID (a shown
+// picture stays until its reload finishes) and every row hydrates
+// through a fresh pool.
 func (t *communitiesTab) setCommunities(cs []model.Community) {
 	t.all = cs
 	t.stopAvatars()
@@ -340,9 +340,7 @@ func (t *communitiesTab) setCommunities(cs []model.Community) {
 	}
 	t.rows = keep
 	for _, r := range t.order {
-		if !r.avatar.hasPicture() {
-			r.avatar.hydrate(t.pool)
-		}
+		r.avatar.hydrate(t.pool) // also picks up pictures that changed while the tab was hidden
 	}
 	t.render()
 }
@@ -384,8 +382,7 @@ func (t *communitiesTab) setState(s string) {
 
 // open selects c and shows its home.
 func (t *communitiesTab) open(c model.Community) {
-	t.highlight(c.JID)
-	showCommunityHome(t.h, c)
+	showCommunityHome(t.h, c) // highlights c once the previous home closed
 }
 
 // highlight highlights the row of jid ("" = none).

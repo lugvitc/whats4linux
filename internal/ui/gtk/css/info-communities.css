@@ -285,6 +285,7 @@ button.community-back:hover {
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.05em;
+  text-transform: uppercase;
   color: #008069;
 }
 

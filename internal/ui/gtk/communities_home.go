@@ -57,7 +57,8 @@ type communityHome struct {
 	topMembers *gtk.Label
 	heroName   *gtk.Label
 	heroSub    *gtk.Label
-	status     *gtk.Label // loading / error
+	status     *gtk.Label  // loading / error
+	retry      *gtk.Button // shown with a load error
 	sections   *gtk.Box
 	annHeader  *gtk.Label
 	grpHeader  *gtk.Label
@@ -78,7 +79,9 @@ func showCommunityHome(h *Host, c model.Community) *communityHome {
 	home.build()
 	h.ShowContent(ContentPage{ID: communityHomeID, Body: home.root, OnClose: home.close})
 	if t := home.t; t != nil {
+		// After ShowContent: closing the previous home cleared the highlight.
 		t.page, t.home = communityHomeID, home
+		t.highlight(c.JID)
 	}
 	home.topAvatar.hydrate(home.pool)
 	home.heroAvatar.hydrate(home.pool)
@@ -138,6 +141,8 @@ func (p *communityHome) build() {
 	p.status = gtk.NewLabel(i18n.T("Loading groups…"))
 	p.status.AddCSSClass("community-status")
 	p.status.SetWrap(true)
+	p.retry = tabButton(i18n.T("Retry"), func() { p.load(false) })
+	p.retry.SetVisible(false)
 
 	p.sections = gtk.NewBox(gtk.OrientationVertical, 0)
 	p.sections.SetVisible(false)
@@ -145,6 +150,7 @@ func (p *communityHome) build() {
 	page := gtk.NewBox(gtk.OrientationVertical, 0)
 	page.Append(hero)
 	page.Append(p.status)
+	page.Append(p.retry)
 	page.Append(p.sections)
 	scroll := gtk.NewScrolledWindow()
 	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
@@ -179,10 +185,11 @@ func (p *communityHome) load(quiet bool) {
 	svc, ok := p.h.Backend().(model.CommunityService)
 	c := p.h.Context()
 	if !ok || c == nil || c.Post == nil {
-		p.showError(i18n.T("Not available"))
+		p.showError(i18n.T("Not available"), false)
 		return
 	}
 	if !quiet || !p.loaded {
+		p.retry.SetVisible(false)
 		p.status.SetText(i18n.T("Loading groups…"))
 		p.status.RemoveCSSClass("error")
 		p.status.SetVisible(!p.loaded)
@@ -205,7 +212,7 @@ func (p *communityHome) load(quiet bool) {
 				if quiet && p.loaded {
 					return
 				}
-				p.showError(i18n.T("Could not load community details"))
+				p.showError(i18n.T("Could not load community details"), true)
 				return
 			}
 			p.fill(d)
@@ -213,8 +220,9 @@ func (p *communityHome) load(quiet bool) {
 	}()
 }
 
-func (p *communityHome) showError(text string) {
+func (p *communityHome) showError(text string, retry bool) {
 	p.loading, p.failed = false, true
+	p.retry.SetVisible(retry)
 	p.status.SetText(text)
 	p.status.AddCSSClass("error")
 	p.status.SetVisible(true)
@@ -224,6 +232,7 @@ func (p *communityHome) showError(text string) {
 // fill shows d (names fall back to the list entry's).
 func (p *communityHome) fill(d model.CommunityDetails) {
 	p.details, p.loaded, p.failed = d, true, false
+	p.retry.SetVisible(false)
 	name := p.title(d.Name)
 	if strings.TrimSpace(d.Name) == "" {
 		name = p.title(p.c.Name)
@@ -294,10 +303,11 @@ func communitySection() *gtk.Box {
 	return sec
 }
 
-// communitySectionHeader is an upper-case green section title (React
-// text-xs uppercase tracking-wide text-[#008069]).
+// communitySectionHeader is a green section title (React text-xs
+// uppercase tracking-wide text-[#008069]; CSS text-transform upper-cases
+// it, so the casing follows Pango's rules for the text).
 func communitySectionHeader(text string) *gtk.Label {
-	l := gtk.NewLabel(strings.ToUpper(text))
+	l := gtk.NewLabel(text)
 	l.AddCSSClass("community-section-header")
 	l.SetXAlign(0)
 	return l
