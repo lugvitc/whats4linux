@@ -1,0 +1,128 @@
+/* Media player (M4 Task 4). Sources: MediaContent.tsx (audio pill
+ * w-75 h-14 rounded-lg bg-gray-200 / dark:bg-gray-800; video placeholder
+ * play button bg-black/55 rounded-full p-3 with a white 28 px triangle). */
+
+.audio-player {
+  min-width: 300px;
+  min-height: 56px;
+  margin-top: 2px;
+  padding: 0 12px 0 8px;
+  border-radius: 8px;
+  background-color: #e5e7eb;
+  color: #364153;
+}
+
+.dark .audio-player {
+  background-color: #1e2939;
+  color: #d1d5dc;
+}
+
+button.audio-play {
+  min-width: 0;
+  min-height: 0;
+  padding: 6px;
+  border: none;
+  border-radius: 9999px;
+  background: #00a884;
+  box-shadow: none;
+  color: #ffffff;
+}
+
+button.audio-play:hover {
+  background: #008f6f;
+}
+
+.audio-player button.media-overlay-button {
+  padding: 8px;
+}
+
+.audio-player .media-busy {
+  padding: 4px;
+}
+
+.audio-player .media-expired {
+  font-size: 0.8em;
+}
+
+scale.audio-seek {
+  padding: 6px 0 2px 0;
+}
+
+scale.audio-seek > trough {
+  min-height: 4px;
+  border-radius: 9999px;
+  background-color: #b0b6bf;
+}
+
+.dark scale.audio-seek > trough {
+  background-color: #4a5565;
+}
+
+scale.audio-seek > trough > highlight {
+  border-radius: 9999px;
+  background-color: #00a884;
+}
+
+scale.audio-seek > trough > slider {
+  min-width: 12px;
+  min-height: 12px;
+  margin: -5px;
+  border: none;
+  border-radius: 9999px;
+  background-color: #00a884;
+  box-shadow: none;
+}
+
+scale.audio-seek:disabled > trough > slider {
+  background-color: #8b939e;
+}
+
+.audio-time {
+  font-size: 0.75em;
+  font-feature-settings: "tnum";
+  color: #6a7282;
+}
+
+.dark .audio-time {
+  color: #99a1af;
+}
+
+.voice-mic {
+  color: #00a884;
+}
+
+.video-play {
+  padding: 12px;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #ffffff;
+}
+
+.video-duration {
+  margin: 6px 8px;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+  font-size: 0.75em;
+  font-feature-settings: "tnum";
+}
+
+button.player-open {
+  min-height: 0;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.55);
+  box-shadow: none;
+  color: #ffffff;
+  font-size: 0.85em;
+}
+
+.audio-player button.player-open {
+  background: #00a884;
+}
+
+button.player-open:hover {
+  background: rgba(0, 0, 0, 0.75);
+}
