@@ -1,0 +1,295 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/store"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waCommon"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
+)
+
+// Message actions (M3): reply, react and delete for everyone. Pins live
+// in actions_pins.go, delete for me in actions_deleteforme.go.
+
+// revokeWindow is how long after sending a message can be deleted for
+// everyone: 2 days 12 hours, like WhatsApp (== view.RevokeWindow).
+const revokeWindow = 60 * time.Hour
+
+// maxReactionBytes bounds a reaction. The longest RGI emoji (a kiss or
+// couple ZWJ sequence with two skin tones) is 35 bytes; 64 leaves room
+// for future sequences while rejecting text.
+const maxReactionBytes = 64
+
+// maxMessageIDLen bounds message IDs accepted from the UI; real ones are
+// far shorter (WhatsApp IDs are 16–32 characters).
+const maxMessageIDLen = 256
+
+// actionChat validates a chat JID given by the UI and returns it
+// canonical (LID chats become their phone number when known). Errors wrap
+// model.ErrInvalid.
+func (b *Backend) actionChat(chatID string) (types.JID, error) {
+	if chatID == "" || len(chatID) > maxJIDLen {
+		return types.JID{}, fmt.Errorf("%w: chat JID of %d bytes", model.ErrInvalid, len(chatID))
+	}
+	j, err := parseJID(chatID)
+	if err != nil || j.User == "" {
+		return types.JID{}, fmt.Errorf("%w: chat %q", model.ErrInvalid, chatID)
+	}
+	return b.canon(j.ToNonAD()), nil
+}
+
+// validMessageID rejects empty and oversized message IDs (model.ErrInvalid).
+func validMessageID(id string) error {
+	if id == "" || len(id) > maxMessageIDLen {
+		return fmt.Errorf("%w: message ID of %d bytes", model.ErrInvalid, len(id))
+	}
+	return nil
+}
+
+// storedMessage reads message id of chat; a missing one is model.ErrNotFound.
+func (b *Backend) storedMessage(chat, id string) (model.Message, error) {
+	if err := validMessageID(id); err != nil {
+		return model.Message{}, err
+	}
+	m, err := b.st().Message(chat, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return model.Message{}, fmt.Errorf("%w: message %s/%s", model.ErrNotFound, chat, id)
+	}
+	return m, err
+}
+
+// unsent reports whether m is our message that never reached the server.
+func unsent(m model.Message) bool {
+	return m.Status == model.StatusPending || m.Status == model.StatusFailed
+}
+
+// SendTextWith is SendText with options (model.MessageActions). A reply
+// (opts.QuotedID) must name a stored message of chatID that is neither
+// deleted nor a notice: model.ErrNotFound / model.ErrNotAllowed otherwise.
+// It delegates to Send (pending echo first, EventNewMessage then
+// EventMessageStatus); the result carries ReplyToID, ReplyToSender and
+// Quote (the quote enricher's, else one built from the stored message).
+// Performs network and disk I/O; never call it on the GTK main thread.
+func (b *Backend) SendTextWith(ctx context.Context, chatID, markup string, opts model.SendOptions) (model.Message, error) {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return model.Message{}, opErr
+	}
+	defer done()
+	if _, err := b.loggedIn(); err != nil {
+		return model.Message{}, err
+	}
+	chat, err := b.actionChat(chatID)
+	if err != nil {
+		return model.Message{}, err
+	}
+	id := chat.String()
+	var quoted model.Message
+	if opts.QuotedID != "" {
+		if quoted, err = b.storedMessage(id, opts.QuotedID); err != nil {
+			return model.Message{}, err
+		}
+		if quoted.Deleted || quoted.Kind == model.KindPinNotice {
+			return model.Message{}, fmt.Errorf("%w: reply to a deleted message or notice", model.ErrNotAllowed)
+		}
+	}
+	m, err := b.Send(ctx, id, Outgoing{Kind: OutText, Text: markup, QuotedID: opts.QuotedID})
+	if opts.QuotedID != "" && m.ID != "" && m.Quote == nil {
+		m.Quote = quoteOf(quoted)
+	}
+	return m, err
+}
+
+// quoteOf is the Quote of a stored message (used when no quote enricher
+// attached one).
+func quoteOf(q model.Message) *model.Quote {
+	return &model.Quote{MessageID: q.ID, SenderID: q.SenderID, FromMe: q.FromMe, Kind: q.Kind,
+		Text: q.Text, Entities: q.Entities, FileName: q.FileName}
+}
+
+// validReaction accepts "" (remove) or one emoji: valid UTF-8 of at most
+// maxReactionBytes without whitespace or control characters.
+func validReaction(emoji string) error {
+	if emoji == "" {
+		return nil
+	}
+	if len(emoji) > maxReactionBytes || !utf8.ValidString(emoji) ||
+		strings.IndexFunc(emoji, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return fmt.Errorf("%w: reaction of %d bytes", model.ErrInvalid, len(emoji))
+	}
+	return nil
+}
+
+// React sets our reaction to a message; "" removes it
+// (model.MessageActions). The emoji must pass validReaction
+// (model.ErrInvalid); the message must be stored (model.ErrNotFound) and
+// be a sent, not deleted message that is not a notice
+// (model.ErrNotAllowed); channels need their own API
+// (model.ErrUnsupported). In LID-addressed groups the key names the
+// sender by LID (keyParticipant). After the server accepted it the
+// reaction is stored and EventReaction{ChatID, MessageIDs: [id], SenderID:
+// our JID, Emoji} is published; a failed send stores nothing.
+// Performs network and disk I/O; never call it on the GTK main thread.
+func (b *Backend) React(ctx context.Context, chatID, messageID, emoji string) error {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	if err := validReaction(emoji); err != nil {
+		return err
+	}
+	client, err := b.loggedIn()
+	if err != nil {
+		return err
+	}
+	chat, err := b.actionChat(chatID)
+	if err != nil {
+		return err
+	}
+	if chat.Server == types.NewsletterServer {
+		return fmt.Errorf("%w: reactions in channels", model.ErrUnsupported)
+	}
+	id := chat.String()
+	m, err := b.storedMessage(id, messageID)
+	if err != nil {
+		return err
+	}
+	if m.Deleted || m.Kind == model.KindPinNotice || unsent(m) {
+		return fmt.Errorf("%w: react to a deleted, unsent or notice message", model.ErrNotAllowed)
+	}
+	sender := types.EmptyJID
+	if !m.FromMe {
+		if sender, err = types.ParseJID(b.keyParticipant(id, m.SenderID)); err != nil {
+			sender = types.EmptyJID
+		}
+	}
+	msg := client.BuildReaction(chat, sender, messageID, emoji)
+	if _, err := b.sendMessage(ctx, chat, msg, whatsmeow.SendRequestExtra{}); err != nil {
+		return fmt.Errorf("backend: react: %w", err)
+	}
+	own := b.ownJID()
+	if err := b.st().AddReaction(id, messageID, own, emoji); err != nil {
+		b.log.Warnf("store own reaction %s/%s: %v", id, messageID, err)
+	}
+	b.publish(model.Event{Type: model.EventReaction, ChatID: id, MessageIDs: []string{messageID}, SenderID: own, Emoji: emoji})
+	return nil
+}
+
+// Revoke deletes a message for everyone (model.MessageActions):
+//   - model.ErrNotFound: not stored; an already deleted message is a
+//     no-op (nil, nothing sent);
+//   - model.ErrNotAllowed: a notice, an unsent (pending/failed) message,
+//     or someone else's message outside a group or while we are not one
+//     of its admins (or that cannot be checked);
+//   - model.ErrExpired: revokeWindow (60 h) has passed since it was sent.
+//
+// Admin rights come from the group admin cache, else the roster (fetched
+// when older than rosterMaxAge); WhatsApp enforces them as well. The
+// REVOKE protocol message names the sender of someone else's group
+// message (by LID in LID-addressed groups). On success the message is
+// marked deleted and EventMessageDeleted, EventChatUpdate (and
+// EventPinsChanged when it was pinned) follow.
+// Performs network and disk I/O; never call it on the GTK main thread.
+func (b *Backend) Revoke(ctx context.Context, chatID, messageID string) error {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	if _, err := b.loggedIn(); err != nil {
+		return err
+	}
+	chat, err := b.actionChat(chatID)
+	if err != nil {
+		return err
+	}
+	id := chat.String()
+	m, err := b.storedMessage(id, messageID)
+	if err != nil {
+		return err
+	}
+	if err := b.mayRevoke(ctx, chat, m); err != nil || m.Deleted {
+		return err
+	}
+	key := &waCommon.MessageKey{RemoteJID: proto.String(id), FromMe: proto.Bool(m.FromMe), ID: proto.String(messageID)}
+	if !m.FromMe {
+		key.Participant = proto.String(b.keyParticipant(id, m.SenderID))
+	}
+	msg := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_REVOKE.Enum(), Key: key}}
+	if _, err := b.sendMessage(ctx, chat, msg, whatsmeow.SendRequestExtra{}); err != nil {
+		return fmt.Errorf("backend: revoke: %w", err)
+	}
+	pinned := b.isPinned(id, messageID)
+	if err := b.st().MarkDeleted(id, messageID); err != nil {
+		b.log.Warnf("revoke %s/%s: %v", id, messageID, err)
+	}
+	b.publish(model.Event{Type: model.EventMessageDeleted, ChatID: id, MessageIDs: []string{messageID}})
+	b.publishChatUpdate(id)
+	if pinned {
+		b.publish(model.Event{Type: model.EventPinsChanged, ChatID: id})
+	}
+	return nil
+}
+
+// mayRevoke applies Revoke's rules to stored message m of chat (nil for
+// an already deleted message: Revoke then does nothing).
+func (b *Backend) mayRevoke(ctx context.Context, chat types.JID, m model.Message) error {
+	switch {
+	case m.Deleted:
+		return nil
+	case m.Kind == model.KindPinNotice || unsent(m):
+		return fmt.Errorf("%w: revoke a notice or unsent message", model.ErrNotAllowed)
+	case !m.FromMe && chat.Server != types.GroupServer:
+		return fmt.Errorf("%w: revoke someone else's message", model.ErrNotAllowed)
+	case b.clock().Sub(m.At) >= revokeWindow:
+		return fmt.Errorf("%w: sent more than %v ago", model.ErrExpired, revokeWindow)
+	case m.FromMe:
+		return nil
+	}
+	return b.selfAdmin(ctx, chat.String())
+}
+
+// selfAdmin returns nil when we are an admin of group chatID: per the
+// admin cache when it knows, else per the roster (fetched when older than
+// rosterMaxAge). It returns ctx's error when ctx ended, else
+// model.ErrNotAllowed (not an admin, or the rights cannot be checked).
+func (b *Backend) selfAdmin(ctx context.Context, chatID string) error {
+	if _, admin, known := b.admins().selfState(chatID); known && admin {
+		return nil
+	}
+	r, err := b.roster(ctx, chatID, rosterMaxAge)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		return fmt.Errorf("%w: admin rights of %s unknown: %v", model.ErrNotAllowed, chatID, err)
+	case !r.SelfAdmin:
+		return fmt.Errorf("%w: not an admin of %s", model.ErrNotAllowed, chatID)
+	}
+	return nil
+}
+
+// isPinned reports whether message id of chat is an active pin (local).
+func (b *Backend) isPinned(chat, id string) bool {
+	pins, err := b.st().PinnedMessages(chat)
+	if err != nil {
+		return false
+	}
+	for _, p := range pins {
+		if p.MessageID == id {
+			return true
+		}
+	}
+	return false
+}
