@@ -2,6 +2,8 @@ package fake
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -227,11 +229,21 @@ func addM5Statuses(f *fx) {
 		m.ChatID = model.StatusBroadcastJID
 		return m
 	}
-	f.sc.x.statuses = []model.Message{
+	// Stored like the real backend stores them: as the messages of
+	// status@broadcast (FetchMedia and MediaThumbnail find them there),
+	// sorted by (At, ID) like every fixture chat.
+	sts := []model.Message{
 		status("m5-st-old", ps[0], 30*hour, "Yesterday's news (expired)"),
 		status("m5-st-text", ps[0], time.Hour, "Back from the mountains \U0001F3D4️ Best trip ever!"),
 		media("m5-st-image", ps[1], 3*hour, "New studio setup", 80),
 		media("m5-st-two-a", ps[2], 6*hour, "Fika time ☕", 81),
 		status("m5-st-two-b", ps[2], 5*hour, "Stockholm in December is *cold* ❄️"),
 	}
+	slices.SortStableFunc(sts, func(a, b model.Message) int {
+		if c := a.At.Compare(b.At); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	f.sc.msgs[model.StatusBroadcastJID] = sts
 }

@@ -26,7 +26,10 @@ func (b *Backend) StatusUpdates(ctx context.Context) ([]model.StatusGroup, error
 	cutoff := b.opts.Now().Add(-statusTTL)
 	byID := map[string]int{}
 	out := []model.StatusGroup{}
-	for _, m := range b.x.statuses {
+	// m5 stores its updates as the messages of status@broadcast (as the
+	// real backend does); x.statuses holds extra ones (tests).
+	all := append(slices.Clone(b.msgs[model.StatusBroadcastJID]), b.x.statuses...)
+	for _, m := range all {
 		if !m.At.After(cutoff) {
 			continue
 		}
