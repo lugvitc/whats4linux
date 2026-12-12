@@ -448,3 +448,216 @@ button.settings-logout-button:hover {
 .dark .settings-no-results {
   color: #99a1af;
 }
+
+/* ===================== Advanced (M6 T7) =====================
+ * AdvancedScreen.tsx and ComponentColorSelector.tsx. Owned by T7; the
+ * theme colours and custom CSS are separate layers above this sheet. */
+
+/* colour selector card (flex gap-8 border p-6 rounded-xl bg-white dark:bg-zinc-900) */
+.themesel {
+  padding: 24px;
+  border: 1px solid #e4e4e7;
+  border-radius: 12px;
+  background-color: #ffffff;
+}
+
+.dark .themesel {
+  border-color: #27272a;
+  background-color: #18181b;
+}
+
+.themesel-left,
+.themesel-middle {
+  padding-right: 16px;
+}
+
+.themesel-middle {
+  padding-left: 16px;
+  border-left: 1px solid #f4f4f5;
+  border-right: 1px solid #f4f4f5;
+}
+
+.dark .themesel-middle {
+  border-color: #27272a;
+}
+
+/* text-sm font-bold opacity-50 uppercase tracking-wider */
+.themesel-heading,
+.themesel-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  opacity: 0.5;
+}
+
+.themesel-title {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.themesel-hint,
+.themesel-live {
+  font-size: 12px;
+  opacity: 0.4;
+}
+
+.themesel-live {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  opacity: 0.3;
+}
+
+/* Save Settings (bg-emerald-600 text-white) / Reset (bg-zinc-100) */
+button.themesel-save,
+button.themesel-reset,
+button.customcss-save,
+button.customcss-revert,
+button.advanced-reload,
+button.advanced-reconnect {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 8px;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.themesel-save,
+button.customcss-save {
+  background-color: #059669;
+  color: #ffffff;
+  font-weight: 500;
+}
+
+button.themesel-save:hover,
+button.customcss-save:hover {
+  background-color: #10b981;
+}
+
+button.themesel-reset,
+button.customcss-revert {
+  background-color: #f4f4f5;
+  color: #000000;
+}
+
+.dark button.themesel-reset,
+.dark button.customcss-revert {
+  background-color: #27272a;
+  color: #ffffff;
+}
+
+entry.themesel-entry {
+  font-family: monospace;
+  font-size: 14px;
+}
+
+entry.themesel-entry.error {
+  border-color: #fb2c36;
+  color: #fb2c36;
+}
+
+.themesel-warning,
+.customcss-status.error,
+.customcss-size.error {
+  color: #e7000b;
+}
+
+.dark .themesel-warning,
+.dark .customcss-status.error,
+.dark .customcss-size.error {
+  color: #ff6467;
+}
+
+.themesel-warning {
+  font-size: 13px;
+}
+
+/* live preview pane (bg-zinc-50 dark:bg-zinc-950/50 rounded-lg p-4) */
+.themesel-preview {
+  margin-left: 16px;
+  padding: 16px;
+  border-radius: 8px;
+  background-color: #fafafa;
+}
+
+.dark .themesel-preview {
+  background-color: rgba(9, 9, 11, 0.5);
+}
+
+.themesel-bubble {
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+
+/* custom CSS editor (textarea h-40 p-3 border rounded-lg font-mono text-sm) */
+.customcss-scroll {
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background-color: #ffffff;
+}
+
+.dark .customcss-scroll {
+  border-color: #364153;
+  background-color: @dark_tertiary;
+}
+
+textview.customcss-text,
+textview.customcss-text > text {
+  background-color: transparent;
+  font-size: 14px;
+}
+
+.customcss-placeholder {
+  margin: 12px;
+  font-family: monospace;
+  font-size: 14px;
+  opacity: 0.45;
+}
+
+.customcss-status,
+.customcss-size {
+  font-size: 13px;
+  color: #4a5565;
+}
+
+.dark .customcss-status,
+.dark .customcss-size {
+  color: #99a1af;
+}
+
+/* Reload (bg-blue-500 text-white) and Session (bg-gray-200 dark:bg-gray-700) */
+.advanced-section {
+  padding-top: 24px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.dark .advanced-section {
+  border-top-color: #364153;
+}
+
+button.advanced-reload {
+  background-color: #3b82f6;
+  color: #ffffff;
+}
+
+button.advanced-reload:hover {
+  background-color: #2563eb;
+}
+
+button.advanced-reconnect {
+  background-color: #e5e7eb;
+  color: #1f2937;
+}
+
+button.advanced-reconnect:hover {
+  background-color: #d1d5db;
+}
+
+.dark button.advanced-reconnect {
+  background-color: #364153;
+  color: #ffffff;
+}
+
+.dark button.advanced-reconnect:hover {
+  background-color: #4a5565;
+}
