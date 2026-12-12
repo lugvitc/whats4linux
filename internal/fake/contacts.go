@@ -9,7 +9,8 @@ import (
 var _ model.ContactNamer = (*Backend)(nil)
 
 // ContactName returns the fixture name of jid: a direct chat's name or a
-// group member's sender name; "" when unknown (and for ourselves).
+// group member's sender name, then the scenario's address book; "" when
+// unknown (and for ourselves).
 func (b *Backend) ContactName(ctx context.Context, jid string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -19,18 +20,23 @@ func (b *Backend) ContactName(ctx context.Context, jid string) (string, error) {
 	if b.closed {
 		return "", ErrClosed
 	}
+	return b.contactNameLocked(jid), nil
+}
+
+// contactNameLocked is ContactName without checks. Caller holds b.mu.
+func (b *Backend) contactNameLocked(jid string) string {
 	if jid == "" || jid == selfJID {
-		return "", nil
+		return ""
 	}
 	if c, ok := b.chats[jid]; ok && c.Kind == model.ChatDirect {
-		return c.Name, nil
+		return c.Name
 	}
 	for _, msgs := range b.msgs {
 		for _, m := range msgs {
 			if !m.FromMe && m.SenderID == jid && m.SenderName != "" {
-				return m.SenderName, nil
+				return m.SenderName
 			}
 		}
 	}
-	return "", nil
+	return b.x.names[jid]
 }
