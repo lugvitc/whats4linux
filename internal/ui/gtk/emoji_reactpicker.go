@@ -268,6 +268,10 @@ func reactDone(h *Host, chatID, msgID string, gen uint64, optimistic *model.Reac
 			return m
 		})
 	}
+	if errors.Is(err, model.ErrOffline) { // a timeout keeps the generic toast
+		h.Toast(i18n.T(settingsErrOffline))
+		return
+	}
 	h.Toast(i18n.T(reactFailedToast))
 }
 

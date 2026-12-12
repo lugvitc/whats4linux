@@ -105,9 +105,12 @@ func setPinned(a MessageActionCtx, pin bool) {
 			if h.Ext(pinsExtKey, nil) != session {
 				return // another session
 			}
-			if pin {
+			switch {
+			case errors.Is(err, model.ErrOffline):
+				h.Toast(i18n.T(settingsErrOffline))
+			case pin:
 				h.Toast(i18n.T("Couldn't pin message"))
-			} else {
+			default:
 				h.Toast(i18n.T("Couldn't unpin message"))
 			}
 		})

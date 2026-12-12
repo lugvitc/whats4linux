@@ -132,7 +132,7 @@ func TestSettingsSaveError(t *testing.T) {
 			t.Errorf("%v: %q, want %q", c.err, got, c.want)
 		}
 	}
-	if settingsOffline(nil) || isOffline(nil) {
+	if isOffline(nil) {
 		t.Fatal("nil is not offline")
 	}
 	if got := blockUnknownSaveError(fmt.Errorf("x: %w", model.ErrUnsupported)); got != settingsErrBlockUnknwn {

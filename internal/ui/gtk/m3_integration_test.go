@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -187,5 +188,29 @@ func TestEmojiFlushRetriesAfterFailure(t *testing.T) {
 	s.flush() // saved now: nothing to write
 	if len(sh.saves) != n {
 		t.Fatal("flushed again after success")
+	}
+}
+
+// Pin, unpin and react failures caused by a missing connection say so
+// (model.ErrOffline, never the error text).
+func TestM3OfflineToasts(t *testing.T) {
+	b := newPinBackend()
+	h, q := pinTestHost(b)
+	var toasts []string
+	h.c.Toast = func(s string) { toasts = append(toasts, s) }
+	grp := model.Chat{ID: "g@g.us", Kind: model.ChatGroup}
+	m := model.Message{ID: "u", ChatID: "g@g.us", Text: "x", Status: model.StatusRead}
+	b.mu.Lock()
+	b.pinErr = fmt.Errorf("pin: %w", model.ErrOffline)
+	b.mu.Unlock()
+	setPinned(MessageActionCtx{Host: h, Chat: grp, Msg: m}, true)
+	q.runOne(t)
+	b.mu.Lock()
+	b.pinErr = errors.New("websocket not connected") // text only: generic
+	b.mu.Unlock()
+	setPinned(MessageActionCtx{Host: h, Chat: grp, Msg: m}, false)
+	q.runOne(t)
+	if got := strings.Join(toasts, "|"); got != settingsErrOffline+"|Couldn't unpin message" {
+		t.Fatalf("pin toasts %q", got)
 	}
 }

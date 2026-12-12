@@ -67,13 +67,13 @@ func deleteErrorText(err error) string {
 }
 
 // deleteForMeErrorText is the toast for a failed delete ("" for nil): the
-// settings' offline toast when the account is not connected, else a
-// generic one.
+// settings' offline toast when the account is not connected (an error
+// wrapping model.ErrOffline, or a timeout: isOffline), else a generic one.
 func deleteForMeErrorText(err error) string {
 	switch {
 	case err == nil:
 		return ""
-	case settingsOffline(err):
+	case isOffline(err):
 		return i18n.T(settingsErrOffline)
 	}
 	return i18n.T("Couldn't delete message")
