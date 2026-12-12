@@ -119,6 +119,9 @@ func TestMessageInfoRosterFailure(t *testing.T) {
 		<-block
 		return nil, errors.New("late")
 	}
+	// The failed fetch above started the roster backoff; a group change
+	// clears it so the next call fetches again.
+	b.handleEvent(&events.GroupInfo{JID: jid(rosterGroup)})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	if _, err := b.MessageInfoOf(ctx, rosterGroup, "g1"); !errors.Is(err, context.DeadlineExceeded) {
