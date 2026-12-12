@@ -25,6 +25,7 @@ type sidePanelHost struct {
 	title  *gtk.Label
 	scroll *gtk.ScrolledWindow
 	cur    *SidePanel
+	area   *gtk.Box // the content area laying the panel out (sidepanel_layout.go)
 }
 
 // iconSidePanelClose is the header's close mark (×, WhatsApp Web's panel
