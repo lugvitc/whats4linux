@@ -487,17 +487,18 @@ func (p *galleryPager) reset() {
 
 // galleryMediaChanged reports whether a media update changes what a tile
 // shows: a new thumbnail, a downloaded (or replaced) file, a failure or
-// expiry. Download progress does not (the tile would restart its work).
+// expiry. Download progress does not, even with a thumbnail (the tile
+// would restart its work and flicker).
 func galleryMediaChanged(old, md *model.Media) bool {
 	switch {
 	case md == nil:
 		return false
 	case old == nil:
 		return true
+	case md.State == model.MediaDownloading:
+		return false // progress: the finished state rebinds (no flicker)
 	case old.ThumbPath != md.ThumbPath:
 		return true
-	case md.State == model.MediaDownloading:
-		return false
 	}
 	return old.State != md.State || old.LocalPath != md.LocalPath
 }

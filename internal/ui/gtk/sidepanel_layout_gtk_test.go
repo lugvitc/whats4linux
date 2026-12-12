@@ -49,7 +49,8 @@ func TestSidePanelFitsNarrowWindows(t *testing.T) {
 				failf("area minimum %d, want max(%d, %d)", got, cmin, pmin)
 			}
 			// The window's own allocation: the panel ends inside it.
-			if x, w, ok := boundsIn(u.panel.root, u.window); !ok || x+w > u.window.Width() || w != sidePanelWidth {
+			want := sidePanelSplit(area.Width(), cmin, pmin, true)
+			if x, w, ok := boundsIn(u.panel.root, u.window); !ok || x+w > u.window.Width() || w != want.PanelW {
 				failf("panel at %d+%d in a %d px window", x, w, u.window.Width())
 			}
 			return true
@@ -61,12 +62,19 @@ func TestSidePanelFitsNarrowWindows(t *testing.T) {
 				area.Allocate(width, 600, -1, nil)
 				want := sidePanelSplit(width, cmin, pmin, true)
 				px, pw, ok1 := boundsIn(u.panel.root, area)
-				cx, cw, ok2 := boundsIn(u.content, area)
-				if !ok1 || !ok2 || px != want.PanelX || pw != want.PanelW || cx != 0 || cw != want.ContentW {
-					failf("width %d: panel %d+%d content %d+%d, want %+v", width, px, pw, cx, cw, want)
+				if !ok1 || px != want.PanelX || pw != want.PanelW || px+pw > width {
+					failf("width %d: panel %d+%d, want %+v", width, px, pw, want)
 				}
-				if px+pw > width || cw > width {
-					failf("width %d clipped", width)
+				// A covered chat is hidden: unmapped, so nothing behind the
+				// panel takes focus or is read by screen readers.
+				if u.content.ChildVisible() == want.Overlay || u.content.Mapped() == want.Overlay {
+					failf("width %d: chat child-visible %v mapped %v, overlay %v", width,
+						u.content.ChildVisible(), u.content.Mapped(), want.Overlay)
+				}
+				if !want.Overlay {
+					if cx, cw, ok := boundsIn(u.content, area); !ok || cx != 0 || cw != want.ContentW || cw > width {
+						failf("width %d: content %d+%d, want %+v", width, cx, cw, want)
+					}
 				}
 				if u.panel.overlaid() != want.Overlay || want.Overlay != (width < cmin+pmin) {
 					failf("width %d: overlaid %v", width, u.panel.overlaid())
@@ -88,7 +96,7 @@ func TestSidePanelFitsNarrowWindows(t *testing.T) {
 			// Closed: the chat takes the whole area.
 			u.c.Host().CloseSidePanel("")
 			area.Allocate(700, 600, -1, nil)
-			if _, cw, _ := boundsIn(u.content, area); cw != 700 || u.panel.overlaid() {
+			if _, cw, _ := boundsIn(u.content, area); cw != 700 || u.panel.overlaid() || !u.content.ChildVisible() {
 				failf("closed panel: content %d", cw)
 			}
 			area.QueueResize()

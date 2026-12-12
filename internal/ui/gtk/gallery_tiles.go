@@ -78,8 +78,9 @@ type galleryTile struct {
 	hasThumb bool
 	state    galleryThumbState
 	side     int
-	cancel   func()
-	retry    bool // the load was dropped: reload when mapped
+	job      *galleryThumbJob
+	retry    bool // the load was dropped or stopped off screen: reload when mapped
+	shown    int  // the side the shown picture was decoded at
 	activate func(m model.Message)
 }
 
@@ -118,9 +119,21 @@ func newGalleryTile(side int, activate func(m model.Message)) *galleryTile {
 			t.activate(t.m)
 		}
 	})
+	// Backend work (thumbnail lookups, downloads) only while on screen:
+	// GtkListView keeps off-screen rows bound but unmapped.
 	t.root.ConnectMap(func() {
-		if t.retry && t.bound {
+		switch {
+		case !t.bound:
+		case t.retry:
 			t.load()
+		default:
+			t.job.resume()
+		}
+	})
+	t.root.ConnectUnmap(func() {
+		if t.bound && t.job.busy() {
+			t.stopJob()
+			t.retry = true
 		}
 	})
 	t.clear()
@@ -129,8 +142,10 @@ func newGalleryTile(side int, activate func(m model.Message)) *galleryTile {
 
 // bind shows m (a different message, or a changed one, reloads).
 func (t *galleryTile) bind(h *Host, chatID string, m model.Message) {
-	if t.bound && t.m.ID == m.ID && t.chatID == chatID && galleryThumbPath(t.m) == galleryThumbPath(m) && t.hasThumb {
-		t.m = m
+	same := t.bound && t.m.ID == m.ID && t.chatID == chatID
+	if same && galleryThumbPath(t.m) == galleryThumbPath(m) && t.hasThumb ||
+		same && t.state != galleryThumbLoading && !galleryMediaChanged(t.m.Media, m.Media) {
+		t.m = m // nothing new to show: no reload (no retry loop on a relayout)
 		return
 	}
 	t.unbind()
@@ -153,17 +168,35 @@ func (t *galleryTile) bind(h *Host, chatID string, m model.Message) {
 
 func (t *galleryTile) load() {
 	t.retry = false
-	if t.cancel != nil {
-		t.cancel()
-	}
+	t.stopJob()
 	t.setState(galleryThumbLoading)
-	t.cancel = startGalleryThumb(t.h, t.chatID, t.m, t.side, t.setThumb, func() {
+	side := t.side
+	t.job = startGalleryThumb(t.h, t.chatID, t.m, side, func(tex gdk.Texturer) {
+		t.setThumb(tex)
+		t.shown = side
+	}, func() {
 		if t.root.Mapped() {
 			t.load()
 			return
 		}
 		t.retry = true
-	}, t.setState)
+	}, t.setState, t.root.Mapped)
+}
+
+// stopJob stops the thumbnail work (idempotent).
+func (t *galleryTile) stopJob() {
+	if t.job != nil {
+		t.job.stop()
+		t.job = nil
+	}
+}
+
+// redecode loads a shown picture again when the tile's side changed (the
+// grid was resized); the old picture stays until the new one arrives.
+func (t *galleryTile) redecode() {
+	if t.bound && t.hasThumb && t.shown != t.side {
+		t.load()
+	}
 }
 
 // setSide resizes the tile to side px square (the grid's width changed).
@@ -179,6 +212,9 @@ func (t *galleryTile) setSide(side int) {
 // loading, the kind icon when no preview exists, the broken-image icon
 // (and why, in the tooltip) when it failed or expired.
 func (t *galleryTile) setState(st galleryThumbState) {
+	if t.hasThumb && st != galleryThumbShown && st != galleryThumbLoading {
+		st = galleryThumbShown // a reload (redecode) failed: keep the picture
+	}
 	t.state = st
 	video := t.m.Kind == model.KindVideo
 	bad := st == galleryThumbFailed || st == galleryThumbExpired
@@ -212,11 +248,8 @@ func (t *galleryTile) setThumb(tex gdk.Texturer) {
 
 // unbind cancels the thumbnail and clears the tile.
 func (t *galleryTile) unbind() {
-	if t.cancel != nil {
-		t.cancel()
-		t.cancel = nil
-	}
-	t.bound, t.retry = false, false
+	t.stopJob()
+	t.bound, t.retry, t.shown = false, false, 0
 	t.m = model.Message{}
 	t.clear()
 }

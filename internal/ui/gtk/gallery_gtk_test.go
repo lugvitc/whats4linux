@@ -223,8 +223,10 @@ type galleryStub struct {
 	thumbActive, thumbPeak atomic.Int32
 	thumbCalls             atomic.Int32
 
-	// fetch (optional) answers FetchMedia instead of the embedded backend.
+	// fetch (optional) answers FetchMedia instead of the embedded backend;
+	// fetchCtx (optional) also gets the context (to block until cancelled).
 	fetch      func(id string) (model.Media, error)
+	fetchCtx   func(ctx context.Context, id string) (model.Media, error)
 	fetchMu    sync.Mutex
 	fetchedIDs []string
 }
@@ -308,10 +310,13 @@ func (s *galleryStub) MediaThumbnail(ctx context.Context, chatID, messageID stri
 // FetchMedia, SaveMediaAs, MediaFileName and SendMedia make the stub a
 // MediaService (documents open from the embedded backend's files).
 func (s *galleryStub) FetchMedia(ctx context.Context, chatID, messageID string) (model.Media, error) {
-	if s.fetch != nil {
+	if s.fetch != nil || s.fetchCtx != nil {
 		s.fetchMu.Lock()
 		s.fetchedIDs = append(s.fetchedIDs, messageID)
 		s.fetchMu.Unlock()
+		if s.fetchCtx != nil {
+			return s.fetchCtx(ctx, messageID)
+		}
 		return s.fetch(messageID)
 	}
 	if ms, ok := s.Backend.(model.MediaService); ok {
