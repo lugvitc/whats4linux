@@ -12,14 +12,29 @@ import (
 	"time"
 )
 
-// UDSPath is the systray socket, shared by the app and the tray helper:
-// $WHATS4LINUX_SOCKET (EnvPath: the app passes its socket to the helper it
-// spawns), else $XDG_RUNTIME_DIR/whats4linux.sock (a per-user 0700
-// directory), else <user cache dir>/whats4linux/whats4linux.sock (the
-// directory is created 0700 by Listen). Without either it is "" and Listen
-// creates a fresh private directory in the temp dir (os.MkdirTemp, 0700,
-// unpredictable name): never a fixed, guessable path in the shared temp dir.
+// UDSPath is the systray socket the app listens on:
+// $XDG_RUNTIME_DIR/whats4linux.sock (a per-user 0700 directory), else
+// <user cache dir>/whats4linux/whats4linux.sock (the directory is created
+// 0700 by Listen). Without either it is "" and Listen creates a fresh
+// private directory in the temp dir (os.MkdirTemp, 0700, unpredictable
+// name): never a fixed, guessable path in the shared temp dir.
+//
+// The app never takes the path from its environment: $WHATS4LINUX_SOCKET
+// (EnvPath) only tells the tray helper the app spawns where to connect
+// (HelperPath), so an inherited variable cannot make the app bind (or
+// replace) a file somewhere else.
 var UDSPath = defaultUDSPath(os.Getenv, os.UserCacheDir)
+
+// HelperPath is the socket the tray helper connects to: the app's path
+// handed over in $WHATS4LINUX_SOCKET when absolute, else UDSPath.
+func HelperPath() string { return helperPath(os.Getenv, UDSPath) }
+
+func helperPath(getenv func(string) string, fallback string) string {
+	if p := getenv(EnvPath); filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+	return fallback
+}
 
 // EnvPath is the environment variable that hands the app's socket path to
 // the tray helper.
@@ -28,9 +43,6 @@ const EnvPath = "WHATS4LINUX_SOCKET"
 const sockName = "whats4linux.sock"
 
 func defaultUDSPath(getenv func(string) string, cacheDir func() (string, error)) string {
-	if p := getenv(EnvPath); filepath.IsAbs(p) {
-		return filepath.Clean(p)
-	}
 	if d := getenv("XDG_RUNTIME_DIR"); d != "" && filepath.IsAbs(d) {
 		return filepath.Join(d, sockName)
 	}
@@ -127,7 +139,7 @@ func (s *UnixSocket) Listen() error {
 		_ = c.Close()
 		return ErrInUse
 	}
-	if err := os.RemoveAll(UDSPath); err != nil {
+	if err := removeStaleSocket(UDSPath); err != nil {
 		return err
 	}
 	listener, err := net.Listen("unix", UDSPath)
@@ -148,6 +160,27 @@ func (s *UnixSocket) Listen() error {
 	s.listener = listener
 	s.bound = true
 	return nil
+}
+
+// ErrNotSocket is returned by Listen when something other than a socket
+// (a file, a directory, a symlink) sits at the socket path: it is never
+// removed.
+var ErrNotSocket = errors.New("socket: path exists and is not a socket")
+
+// removeStaleSocket removes a socket file nobody serves at path; anything
+// that is not a socket is left alone (ErrNotSocket). A missing path is fine.
+func removeStaleSocket(path string) error {
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("%w: %s", ErrNotSocket, path)
+	}
+	return os.Remove(path)
 }
 
 // Serve accepts tray connections on the listener bound by Listen until

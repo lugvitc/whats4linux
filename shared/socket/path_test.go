@@ -33,14 +33,23 @@ func TestDefaultUDSPath(t *testing.T) {
 	if got := defaultUDSPath(env(nil), cache("rel", nil)); got != "" {
 		t.Fatalf("relative cache dir: %q", got)
 	}
-	// The helper is handed the app's path, which wins over everything.
-	if got := defaultUDSPath(env(map[string]string{EnvPath: "/tmp/whats4linux-x1/./whats4linux.sock", "XDG_RUNTIME_DIR": "/run/user/1"}),
-		cache("/c", nil)); got != "/tmp/whats4linux-x1/whats4linux.sock" {
-		t.Fatalf("env path: %q", got)
-	}
-	if got := defaultUDSPath(env(map[string]string{EnvPath: "relative.sock", "XDG_RUNTIME_DIR": "/run/user/1"}),
+	// L4: the app ignores $WHATS4LINUX_SOCKET (only the helper honours it).
+	if got := defaultUDSPath(env(map[string]string{EnvPath: "/tmp/elsewhere.sock", "XDG_RUNTIME_DIR": "/run/user/1"}),
 		cache("/c", nil)); got != "/run/user/1/whats4linux.sock" {
+		t.Fatalf("app took the helper's env path: %q", got)
+	}
+	// The helper is handed the app's path, which wins over its own default.
+	if got := helperPath(env(map[string]string{EnvPath: "/tmp/whats4linux-x1/./whats4linux.sock"}), "/run/user/1/whats4linux.sock"); got != "/tmp/whats4linux-x1/whats4linux.sock" {
+		t.Fatalf("helper env path: %q", got)
+	}
+	if got := helperPath(env(map[string]string{EnvPath: "relative.sock"}), "/run/user/1/whats4linux.sock"); got != "/run/user/1/whats4linux.sock" {
 		t.Fatalf("relative env path accepted: %q", got)
+	}
+	if got := helperPath(env(nil), "/x.sock"); got != "/x.sock" {
+		t.Fatalf("helper default: %q", got)
+	}
+	if HelperPath() == "" && UDSPath != "" && os.Getenv(EnvPath) == "" {
+		t.Fatal("HelperPath")
 	}
 	if strings.HasPrefix(UDSPath, filepath.Join(os.TempDir(), "whats4linux.sock")) {
 		t.Fatalf("UDSPath still in the temp dir: %q", UDSPath)
