@@ -121,7 +121,10 @@ package gtkui
 // }
 import "C"
 
-import "github.com/diamondburned/gotk4/pkg/gtk/v4"
+import (
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+)
 
 // sideSplit is w4l_side_split: how width px is shared by content of
 // minimum width cmin and a panel pmin wide (shown or not).
@@ -151,7 +154,23 @@ func newSidePanelArea(content gtk.Widgetter, p *sidePanelHost) *gtk.Box {
 	area.Append(p.root)
 	p.area = area
 	gtk.BaseWidget(content).ConnectUnmap(func() { p.coveredContent(content) })
+	gtk.BaseWidget(content).ConnectMap(func() { p.uncoveredContent(content) })
 	return area
+}
+
+// windowOf is the window holding w (nil when none).
+func windowOf(w gtk.Widgetter) *gtk.Window {
+	root := gtk.BaseWidget(w).Root()
+	if root == nil {
+		return nil
+	}
+	win, _ := root.Cast().(*gtk.Window)
+	return win
+}
+
+// sameObject reports whether a and b are the same GObject.
+func sameObject(a, b gtk.Widgetter) bool {
+	return a != nil && b != nil && coreglib.InternObject(a).Native() == coreglib.InternObject(b).Native()
 }
 
 // coveredContent moves the keyboard focus from the content into the open
@@ -159,24 +178,40 @@ func newSidePanelArea(content gtk.Widgetter, p *sidePanelHost) *gtk.Box {
 // it on any focusable widget (often the sidebar search), and the chat
 // could not tell that from the user's choice when it shows again. It runs
 // in the content's unmap, while the focus is still on the unmapped widget.
+// Only a real cover counts (overlaid): hiding the whole window with the
+// panel beside the chat (minimize to tray) unmaps the content too.
 func (p *sidePanelHost) coveredContent(content gtk.Widgetter) {
-	if p.cur == nil {
+	p.prevFocus, p.coverFocus = nil, nil
+	if p.cur == nil || !p.overlaid() || !p.root.Mapped() {
 		return
 	}
-	root := gtk.BaseWidget(content).Root()
-	if root == nil {
-		return
-	}
-	win, ok := root.Cast().(*gtk.Window)
-	if !ok {
+	win := windowOf(content)
+	if win == nil {
 		return
 	}
 	f := win.Focus()
 	if f == nil || !gtk.BaseWidget(f).IsAncestor(content) {
 		return
 	}
-	if p.root.Mapped() {
-		p.root.ChildFocus(gtk.DirTabForward)
+	if p.root.ChildFocus(gtk.DirTabForward) {
+		p.prevFocus, p.coverFocus = f, win.Focus()
+	}
+}
+
+// uncoveredContent gives the focus a cover moved into the panel back to
+// where it was when the content shows again beside the still open panel
+// (the window widened), unless the user moved it since. A panel that
+// closed leaves its focus on hidden widgets: the chat takes it back
+// (chatview_map.go).
+func (p *sidePanelHost) uncoveredContent(content gtk.Widgetter) {
+	prev, moved := p.prevFocus, p.coverFocus
+	p.prevFocus, p.coverFocus = nil, nil
+	win := windowOf(content)
+	if prev == nil || win == nil || !sameObject(win.Focus(), moved) {
+		return
+	}
+	if pw := gtk.BaseWidget(prev); pw.Mapped() && pw.IsAncestor(content) {
+		pw.GrabFocus()
 	}
 }
 
