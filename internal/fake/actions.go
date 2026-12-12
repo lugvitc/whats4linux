@@ -438,7 +438,7 @@ func (b *Backend) receiptLocked(chatID, messageID, recipientJID string, st model
 	b.emitLocked(model.Event{Type: model.EventReceipt, ChatID: chatID, MessageIDs: []string{messageID}, SenderID: recipientJID, NewStatus: st, At: at})
 	next := st
 	if group {
-		next = aggregate(rows, b.expectedLocked(chatID), isVoice(m))
+		next = aggregateAmong(rows, b.recipientSetLocked(chatID), isVoice(m))
 	}
 	b.advanceLocked(chatID, i, next)
 }
@@ -455,8 +455,26 @@ func (b *Backend) expectedLocked(chatID string) int {
 	return n
 }
 
-// advanceLocked raises message i's status to st (never backwards, never
-// over a failed or pending-less state) and emits EventMessageStatus.
+// recipientSetLocked is the set of a group's expected recipients (every
+// member but us); nil when no member besides us is known (roster unknown).
+func (b *Backend) recipientSetLocked(chatID string) map[string]bool {
+	var out map[string]bool
+	for _, mb := range b.members[chatID] {
+		if mb.JID == selfJID {
+			continue
+		}
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[mb.JID] = true
+	}
+	return out
+}
+
+// advanceLocked raises message i's status to st and emits
+// EventMessageStatus. It never moves a status backwards and never touches
+// a failed message (a late receipt is still recorded and announced by the
+// caller, as the real backend does).
 func (b *Backend) advanceLocked(chatID string, i int, st model.MessageStatus) {
 	m := &b.msgs[chatID][i]
 	if st <= m.Status || m.Status == model.StatusFailed {
@@ -471,15 +489,19 @@ func (b *Backend) advanceLocked(chatID string, i int, st model.MessageStatus) {
 	b.emitLocked(model.Event{Type: model.EventMessageStatus, ChatID: chatID, MessageIDs: []string{m.ID}, NewStatus: st})
 }
 
-// aggregate is the group tick rule over the receipt rows (the real
-// backend's aggregateStatus, duplicated here on purpose): with expected
-// recipients (members but us), Played needs every recipient to have played
+// aggregateAmong is the group tick rule over the receipt rows of the
+// expected recipients (members but us; the real backend's aggregateStatus,
+// duplicated here on purpose): Played needs every recipient to have played
 // a voice message, Read every one to have read it, Delivered every one to
-// have it; otherwise Sent. expected <= 0 (roster unknown) falls back to
-// "anyone delivered".
-func aggregate(rows []model.RecipientStatus, expected int, voice bool) model.MessageStatus {
+// have it; otherwise Sent. Rows of non-members (someone who left) are kept
+// for message info but never count. A nil set (roster unknown) falls back
+// to "anyone delivered" over every row.
+func aggregateAmong(rows []model.RecipientStatus, members map[string]bool, voice bool) model.MessageStatus {
 	var delivered, read, played int
 	for _, r := range rows {
+		if members != nil && !members[r.JID] {
+			continue
+		}
 		if r.Status >= model.StatusDelivered && r.Status != model.StatusFailed {
 			delivered++
 		}
@@ -490,7 +512,7 @@ func aggregate(rows []model.RecipientStatus, expected int, voice bool) model.Mes
 			played++
 		}
 	}
-	return aggregateCounts(delivered, read, played, expected, voice)
+	return aggregateCounts(delivered, read, played, len(members), voice)
 }
 
 func aggregateCounts(delivered, read, played, expected int, voice bool) model.MessageStatus {
