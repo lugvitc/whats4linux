@@ -188,8 +188,8 @@ func (s *mediaStream) Path() string {
 	return s.path
 }
 
-// Release stops the stream and frees the file and the decoder pipeline;
-// later calls do nothing.
+// Release stops the stream and frees the file and the decoder pipeline
+// (once GTK has prepared it: see retireMediaFile); later calls do nothing.
 func (s *mediaStream) Release() {
 	if s == nil || s.released {
 		return
@@ -201,13 +201,62 @@ func (s *mediaStream) Release() {
 			s.mf.HandlerDisconnect(h)
 		}
 		s.mf.Pause()
-		s.mf.Clear()
+		retireMediaFile(s.mf)
 		s.mf = nil
 	}
 	s.sigs = nil
 	if activeStream == s {
 		activeStream = nil
 	}
+}
+
+// retireTimeout bounds how long a released stream that never prepares
+// keeps its pipeline before it is closed anyway (tests shorten it).
+var retireTimeout = 10 * time.Second
+
+// retiring holds the media files released before GTK finished preparing
+// them, until they are closed (main thread). GTK's GStreamer media file
+// unrefs its source element unconditionally when it is closed, and that
+// element only exists once the pipeline has set up its source (before
+// "prepared" or "error"): closing earlier logs "g_object_unref: assertion
+// 'G_IS_OBJECT (object)' failed". Such a file stays paused, holding no
+// handlers of ours, until it prepares or fails (or retireTimeout).
+var retiring = map[*gtk.MediaFile]func(){}
+
+// retireMediaFile closes mf now when it is prepared or failed, else as
+// soon as it is (from an idle callback, never inside GTK's notify).
+func retireMediaFile(mf *gtk.MediaFile) {
+	if mf.IsPrepared() || mediaStreamError(mf) != nil {
+		clearMediaFile(mf)
+		return
+	}
+	var sigs []coreglib.SignalHandle
+	var timer coreglib.SourceHandle
+	done := false
+	finish := func() {
+		if done {
+			return
+		}
+		done = true
+		if timer != 0 {
+			coreglib.SourceRemove(timer)
+		}
+		for _, h := range sigs {
+			mf.HandlerDisconnect(h)
+		}
+		delete(retiring, mf)
+		clearMediaFile(mf)
+	}
+	later := func() { coreglib.IdleAdd(finish) }
+	for _, prop := range []string{"prepared", "error"} {
+		sigs = append(sigs, mf.NotifyProperty(prop, later))
+	}
+	timer = coreglib.TimeoutAdd(uint(retireTimeout/time.Millisecond), func() bool {
+		timer = 0 // fired: removed by returning false
+		finish()
+		return false
+	})
+	retiring[mf] = finish
 }
 
 func init() { registerPlayerStartup() }
