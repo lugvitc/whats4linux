@@ -302,7 +302,7 @@ func (lb *lightbox) startVideo() {
 		}
 		if v == nil {
 			lb.play.SetVisible(true)
-			lightboxLaunch(lb.h.Window(), path)
+			lightboxLaunch(lb.h, lb.chat, lb.msg, path)
 			return
 		}
 		lb.video = v

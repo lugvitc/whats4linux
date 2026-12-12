@@ -1,18 +1,16 @@
 package gtkui
 
 import (
-	"context"
-	"log"
 	"math"
 	"sync"
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
-	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
@@ -43,6 +41,11 @@ type mediaStream struct {
 	released bool
 	path     string
 	forced   error // tests: Error() reports this
+
+	// exclusive streams make sound: whenever one starts playing (our
+	// button, GtkVideo's controls, a key) it claims playback, which
+	// pauses the previous one.
+	exclusive bool
 }
 
 // newPlayerStream creates streams (tests replace it).
@@ -68,7 +71,13 @@ func (s *mediaStream) changed() {
 	s.queued = true
 	coreglib.IdleAdd(func() {
 		s.queued = false
-		if !s.released && s.onChange != nil {
+		if s.released {
+			return
+		}
+		if s.exclusive && activeStream != s && s.Playing() {
+			claimPlayback(s)
+		}
+		if s.onChange != nil {
 			s.onChange()
 		}
 	})
@@ -127,6 +136,27 @@ func (s *mediaStream) Position() (pos, dur time.Duration) {
 	return time.Duration(s.mf.Timestamp()) * time.Microsecond, time.Duration(s.mf.Duration()) * time.Microsecond
 }
 
+// CurrentFrame is a still of the frame shown now (nil: none yet).
+func (s *mediaStream) CurrentFrame() gdk.Paintabler {
+	if !s.live() {
+		return nil
+	}
+	img := s.mf.CurrentImage()
+	if img == nil || img.IntrinsicWidth() <= 0 || img.IntrinsicHeight() <= 0 {
+		return nil
+	}
+	return img
+}
+
+// MediaStream is the GTK stream (GtkVideo; nil once released or for a
+// test stream).
+func (s *mediaStream) MediaStream() gtk.MediaStreamer {
+	if !s.live() {
+		return nil
+	}
+	return s.mf
+}
+
 // Playing reports whether the stream plays now.
 func (s *mediaStream) Playing() bool { return s.live() && s.mf.Playing() }
 
@@ -180,6 +210,31 @@ func (s *mediaStream) Release() {
 	}
 }
 
+func init() { registerPlayerStartup() }
+
+// registerPlayerStartup pauses the playing audio/video when the window
+// hides (closed to the tray). Init; tests call it after isolateExtensions.
+func registerPlayerStartup() {
+	registerStartup("m4.player.hide-pause", func(h *Host) {
+		w := h.Window()
+		if w == nil {
+			return
+		}
+		w.NotifyProperty("visible", func() {
+			if !w.Visible() {
+				pauseActivePlayback()
+			}
+		})
+	})
+}
+
+// pauseActivePlayback pauses the stream that claimed playback, if any.
+func pauseActivePlayback() {
+	if activeStream != nil {
+		activeStream.Pause()
+	}
+}
+
 // activeStream is the stream that last claimed playback (main thread).
 var activeStream *mediaStream
 
@@ -192,16 +247,23 @@ func claimPlayback(s *mediaStream) {
 	activeStream = s
 }
 
-// launchMediaFile opens path in the system's default application (tests
-// replace it).
-var launchMediaFile = func(h *Host, path string) {
-	l := gtk.NewFileLauncher(gio.NewFileForPath(path))
-	l.Launch(context.Background(), h.Window(), func(res gio.AsyncResulter) {
-		if err := l.LaunchFinish(res); err != nil {
-			log.Printf("open %s: %v", path, err)
-			h.Toast(i18n.T("Couldn't open the file"))
-		}
-	})
+// launchMediaFile opens msg's downloaded file (path) in the desktop's
+// default application through Task 5's guard (checkAndLaunch): the file
+// is sniffed off the main thread and an executable-looking one is saved
+// to Downloads instead of being launched.
+func launchMediaFile(h *Host, chat model.Chat, msg model.Message, path string) {
+	if path == "" {
+		return
+	}
+	if chat.ID == "" {
+		chat.ID = msg.ChatID
+	}
+	var md model.Media
+	if msg.Media != nil {
+		md = *msg.Media
+	}
+	md.LocalPath = path
+	checkAndLaunch(h, chat, msg, md, func(error) {})
 }
 
 // Pure helpers (tested without a display).
@@ -363,6 +425,13 @@ func newOpenExternallyButton(onClick func()) *gtk.Button {
 	b.SetVisible(false)
 	b.ConnectClicked(onClick)
 	return b
+}
+
+// setAccessibleLabel sets w's accessible label (screen readers).
+func setAccessibleLabel(w interface {
+	UpdateProperty([]gtk.AccessibleProperty, []coreglib.Value)
+}, label string) {
+	w.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel}, []coreglib.Value{*coreglib.NewValue(label)})
 }
 
 // playerParts tracks a session's bound player parts (screenshot actions).

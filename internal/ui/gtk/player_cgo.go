@@ -6,7 +6,6 @@ package gtkui
 
 // #cgo pkg-config: gtk4
 // #include <stdint.h>
-// #include <stdlib.h>
 // #include <gtk/gtk.h>
 //
 // static char *w4l_media_stream_error(uintptr_t stream_ptr) {

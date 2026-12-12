@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io/fs"
 	"log"
+	"time"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -47,6 +49,10 @@ type gifPlayback struct {
 	sawEnd bool
 }
 
+// gifFirstFrameWindow: a frame captured this early is taken as the
+// GIF's first frame (its rest picture).
+const gifFirstFrameWindow = 200 * time.Millisecond
+
 func dropGIF(g gifPlayback) {
 	g.stream.Release()
 	if g.slot {
@@ -83,6 +89,12 @@ type videoPart struct {
 	failed string // a file that could not play ("" = fine)
 	pb     gifPlayback
 	keep   *streamKeeper[gifPlayback]
+
+	// A GIF that played its loops holds no stream: it shows restFrame (a
+	// still of the stream's first frame, else its last) or the thumbnail.
+	// restedKey keeps that across a same-message rebind (a receipt).
+	restFrame gdk.Paintabler
+	restedKey string
 }
 
 func newVideoPart(h *Host) BubblePart {
@@ -130,9 +142,23 @@ func newVideoPart(h *Host) BubblePart {
 		}
 	})
 	v.pic.AddController(click)
+	// Keyboard: the picture is focusable; Enter or Space acts like a click.
+	v.pic.SetFocusable(true)
+	keys := gtk.NewEventControllerKey()
+	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool { return v.onKey(keyval, state) })
+	v.pic.AddController(keys)
 	v.root.ConnectMap(v.mapped)
 	v.root.ConnectUnmap(v.unmapped)
 	return v
+}
+
+// onKey acts like a click on Enter or Space (true: handled).
+func (v *videoPart) onKey(keyval uint, state gdk.ModifierType) bool {
+	if !activationKey(keyval, state) || !v.bound {
+		return false
+	}
+	v.activate()
+	return true
 }
 
 // Root is the part's widget.
@@ -162,6 +188,12 @@ func (v *videoPart) Bind(b BubbleBinding) bool {
 	v.gif = md.GIF
 	v.boxW, v.boxH = view.MediaBox(model.KindVideo, md.GIF, md.Width, md.Height)
 	v.frame.SetSizeRequest(v.boxW, v.boxH)
+	if v.restedKey != v.key {
+		v.restFrame = nil
+	} else {
+		v.pb.done = true // played its loops before the rebind
+	}
+	v.restedKey = ""
 	if pb, ok := v.keep.take(v.key); ok {
 		if v.gif && md.State == model.MediaReady {
 			v.pb = pb
@@ -187,6 +219,9 @@ func (v *videoPart) Bind(b BubbleBinding) bool {
 	}
 	playerPartsFor(v.h).video[v] = struct{}{}
 	v.loadThumb()
+	if v.pb.done {
+		v.showRest()
+	}
 	if v.gif && md.State == model.MediaReady && v.pb.stream == nil {
 		v.fetchGIF()
 	}
@@ -210,8 +245,10 @@ func (v *videoPart) Unbind() {
 	if v.pb.stream != nil {
 		v.pb.stream.OnChange(nil)
 		v.keep.park(v.key, v.pb)
-		v.pb = gifPlayback{}
+	} else if v.pb.done && v.bound {
+		v.restedKey = v.key
 	}
+	v.pb = gifPlayback{}
 	if v.bound {
 		delete(playerPartsFor(v.h).video, v)
 	}
@@ -220,6 +257,9 @@ func (v *videoPart) Unbind() {
 	v.bound, v.chat, v.msg, v.key = false, model.Chat{}, model.Message{}, ""
 	v.thumb, v.thumbDone, v.thumbAsked = nil, false, false
 	v.path, v.failed = "", ""
+	if v.restedKey == "" {
+		v.restFrame = nil
+	}
 }
 
 // refresh shows the overlay state for the bound media.
@@ -303,13 +343,17 @@ func (v *videoPart) showThumb(t *cachedTexture) {
 		return
 	}
 	v.frame.AddCSSClass("loaded")
-	if v.pb.stream == nil {
+	if v.pb.stream == nil && v.restFrame == nil {
 		v.pic.SetPaintable(texPaintable(t.Tex))
 	}
 }
 
-// showRest shows the thumbnail instead of a stream.
+// showRest shows the rest frame or the thumbnail instead of a stream.
 func (v *videoPart) showRest() {
+	if v.restFrame != nil {
+		v.pic.SetPaintable(v.restFrame)
+		return
+	}
 	if v.thumb != nil && v.thumb.Tex != nil {
 		v.pic.SetPaintable(texPaintable(v.thumb.Tex))
 		return
@@ -386,6 +430,11 @@ func (v *videoPart) changed() {
 		v.refresh()
 		return
 	}
+	if v.restFrame == nil && s.Prepared() {
+		if pos, _ := s.Position(); pos <= gifFirstFrameWindow {
+			v.restFrame = s.CurrentFrame() // the first frame, for the rest
+		}
+	}
 	if !s.Ended() {
 		v.pb.sawEnd = false
 		return
@@ -402,18 +451,15 @@ func (v *videoPart) changed() {
 	v.rest()
 }
 
-// rest pauses on the first frame and frees the slot (the stream stays
-// for an instant replay).
+// rest ends the GIF's playback: the stream and its slot are released
+// (no paused pipeline stays behind) and the first frame (else the last,
+// else the thumbnail) shows until a click recreates the stream.
 func (v *videoPart) rest() {
+	if s := v.pb.stream; s != nil && v.restFrame == nil {
+		v.restFrame = s.CurrentFrame()
+	}
 	v.pb.done = true
-	if s := v.pb.stream; s != nil {
-		s.Pause()
-		s.Seek(0)
-	}
-	if v.pb.slot {
-		v.pb.slot = false
-		gifBudget.Release()
-	}
+	v.stopGIF()
 }
 
 // replay restarts a GIF from the start (click).
@@ -513,12 +559,11 @@ func (v *videoPart) activate() {
 // (no viewer registered). The request survives a rebind of the row: the
 // user asked for it.
 func (v *videoPart) launch() {
-	h, chatID, msgID := v.h, v.chat.ID, v.msg.ID
+	h, chat, msg := v.h, v.chat, v.msg
+	chatID, msgID := chat.ID, msg.ID
 	d := mediaDownloadsFor(h)
 	if !d.Available() {
-		if p := v.msg.Media.LocalPath; p != "" {
-			launchMediaFile(h, p)
-		}
+		launchMediaFile(h, chat, msg, msg.Media.LocalPath)
 		return
 	}
 	d.Fetch(chatID, msgID, func(got model.Media, err error) {
@@ -528,36 +573,29 @@ func (v *videoPart) launch() {
 			}
 			return
 		}
-		if got.LocalPath != "" {
-			launchMediaFile(h, got.LocalPath)
-		}
+		launchMediaFile(h, chat, msg, got.LocalPath)
 	})
 }
 
 // openExternally launches the file that could not play here.
 func (v *videoPart) openExternally() {
 	if v.bound && v.failed != "" {
-		launchMediaFile(v.h, v.failed)
+		launchMediaFile(v.h, v.chat, v.msg, v.failed)
 	}
 }
 
-// restAtStart stops a GIF on its first frame for good (screenshot
-// action): the stream is opened (paused) when needed.
+// restAtStart puts a GIF at rest for good (screenshot action): its first
+// frame when it played, else its thumbnail.
 func (v *videoPart) restAtStart() {
-	if !v.gif || v.path == "" || v.failed != "" {
+	if !v.gif || v.failed != "" {
 		return
 	}
-	if v.pb.stream == nil {
-		s := newPlayerStream(v.path, true, false)
-		v.pb = gifPlayback{stream: s, loops: newGIFLoops(gifMaxLoops)}
-		if s.Error() != nil {
-			v.changed()
-			return
-		}
-		s.OnChange(v.changed)
-		v.pic.SetPaintable(s.Paintable())
+	if v.pb.stream != nil {
+		v.rest()
+		return
 	}
-	v.rest()
+	v.pb.done = true
+	v.showRest()
 }
 
 // settled reports whether the thumbnail lookup finished.

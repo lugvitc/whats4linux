@@ -3,9 +3,15 @@ package gtkui
 import (
 	"errors"
 	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/lugvitc/whats4linux/internal/model"
 )
 
 func TestGIFLoops(t *testing.T) {
@@ -265,4 +271,77 @@ func TestClaimPlayback(t *testing.T) {
 		t.Fatal("released stream still active")
 	}
 	a.Release()
+}
+
+// TestPlayerLaunchesAreGuarded: every external launch of the player and
+// the lightbox goes through checkAndLaunch: a "video" whose file is a PE
+// executable (cached as .bin, GIO would sniff MZ and run it) is saved to
+// Downloads instead; a real video is launched.
+func TestPlayerLaunchesAreGuarded(t *testing.T) {
+	e := newSaveEnv(t)
+	dir := t.TempDir()
+	pe := writeTemp(t, dir, "m4-video.bin", "MZ\x90\x00\x03\x00\x00\x00PE payload")
+	webm := writeTemp(t, dir, "m4-video.webm", "\x1aE\xdf\xa3 webm")
+	video := func(id, mime string) model.Message {
+		return model.Message{ID: id, ChatID: "c@s.whatsapp.net", Kind: model.KindVideo,
+			Media: &model.Media{Mime: mime, State: model.MediaReady, LocalPath: pe}}
+	}
+	for i, launch := range []func(h *Host, chat model.Chat, msg model.Message, path string){
+		launchMediaFile, lightboxLaunch,
+	} {
+		e.toasts, e.launched = nil, nil
+		e.svc.name = "saved-" + string(rune('a'+i)) + ".bin" // no clash between rounds
+		launch(e.h, model.Chat{}, video("pe"+string(rune('0'+i)), "application/x-msdownload"), pe)
+		e.until(t, func() bool { return len(e.toasts) > 0 })
+		if len(e.launched) != 0 || !strings.HasPrefix(e.toasts[0], "Saved instead of opening") {
+			t.Fatalf("launcher %d: launched %v toasts %v", i, e.launched, e.toasts)
+		}
+		// Even with an innocent mime, the MZ head is caught.
+		e.toasts = nil
+		e.svc.name = "saved-mime-" + string(rune('a'+i)) + ".bin"
+		launch(e.h, model.Chat{}, video("pe-mime"+string(rune('0'+i)), "video/mp4"), pe)
+		e.until(t, func() bool { return len(e.toasts) > 0 })
+		if len(e.launched) != 0 {
+			t.Fatalf("launcher %d launched a PE file with a video mime", i)
+		}
+		launch(e.h, model.Chat{}, video("ok"+string(rune('0'+i)), "video/webm"), webm)
+		e.until(t, func() bool { return len(e.launched) > 0 })
+		if e.launched[0] != webm {
+			t.Fatalf("launcher %d: launched %v", i, e.launched)
+		}
+	}
+	if len(e.svc.savedTo()) != 4 {
+		t.Fatalf("saved %v, want 4 saves instead of launches", e.svc.savedTo())
+	}
+	launchMediaFile(e.h, model.Chat{}, video("empty", "video/webm"), "") // nothing to open
+}
+
+// TestNoRawMediaStreamError: gotk4 v0.3.1's MediaStream.Error frees a
+// GError it does not own (a second call reads freed memory); only the
+// mediaStreamError helper may read a stream's error.
+func TestNoRawMediaStreamError(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("glob: %v", err)
+	}
+	// Receivers that are GTK media streams: .mf, MediaFile/MediaStream
+	// values and accessors, BaseMediaStream(...), GtkVideo's stream.
+	raw := regexp.MustCompile(`(\bmf|MediaFile\w*\([^)]*\)|MediaStream\w*\([^)]*\)|\.MediaStream|\bms|\bstream)\.Error\(\)`)
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") || f == "player_cgo.go" {
+			continue
+		}
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(data), "\n") {
+			if raw.MatchString(line) {
+				t.Errorf("%s:%d calls gotk4 MediaStream.Error(); use mediaStreamError: %s", f, i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+	if !raw.MatchString("return s.mf.Error()") || !raw.MatchString("gtk.BaseMediaStream(v).Error()") || raw.MatchString("s.Error()") {
+		t.Fatal("pattern does not catch the raw call / flags the wrapper")
+	}
 }
