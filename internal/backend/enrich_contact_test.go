@@ -67,8 +67,10 @@ func TestParseContactTextHuge(t *testing.T) {
 	}
 	start := time.Now()
 	card := parseContactText(sb.String())
-	if len(card.Contacts) != n || card.DisplayName != "Contact 0" || card.Contacts[n-1].Phone == "" {
-		t.Fatalf("%d contacts, want %d", len(card.Contacts), n)
+	// Capped at contactMaxCards (TestParseContactTextCap).
+	if n <= contactMaxCards || len(card.Contacts) != contactMaxCards || card.DisplayName != "Contact 0" ||
+		card.Contacts[contactMaxCards-1].Phone == "" {
+		t.Fatalf("%d contacts of %d, want %d", len(card.Contacts), n, contactMaxCards)
 	}
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("64 KiB took %v", d)
