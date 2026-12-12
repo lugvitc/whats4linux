@@ -16,7 +16,21 @@ func m6pTestAudio(t *testing.T, f func() (voip.AudioDevices, error)) {
 	t.Helper()
 	orig := listAudioDevices
 	listAudioDevices = f
-	t.Cleanup(func() { listAudioDevices = orig })
+	t.Cleanup(func() {
+		listAudioDevices = orig
+		// The enumeration is shared process-wide: the next test must not
+		// join one this test left running.
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			audioFlight.mu.Lock()
+			idle := audioFlight.cur == nil
+			audioFlight.mu.Unlock()
+			if idle || time.Now().After(deadline) {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	})
 }
 
 var m6pTestDevices = voip.AudioDevices{
