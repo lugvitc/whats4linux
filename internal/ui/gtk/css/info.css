@@ -277,6 +277,13 @@ button.info-nav-back {
   border-bottom-color: @dark_tertiary;
 }
 
+/* the blocked bar sits in the composer area in place of the input row */
+.composer-above .info-banner {
+  padding: 10px 16px;
+  border-bottom: none;
+  border-radius: 12px;
+}
+
 .info-banner-text {
   font-size: 14px;
   color: #4b5563;

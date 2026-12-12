@@ -11,20 +11,25 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-// The chat notice banner under the header (a React gap, as on WhatsApp
-// Web): "You blocked this contact." with Unblock, or "You can't send
-// messages to this group because you're no longer a participant.".
+// The blocked-contact bar (WhatsApp Web): for a contact we blocked, the
+// composer area is replaced by one bar, "You blocked this contact." with
+// Unblock. It is a composer accessory above the input row, and the send
+// lock (composer_lock.go, M3) hides the input row and shows no text of its
+// own for this case while this bar is registered (blockedBarOwned); it
+// keeps the left-group and admins-only notices. Unblocking (here, from the
+// info panel or on the phone) brings the composer back live; blocking
+// again replaces it again.
 
-// Banner texts.
-const (
-	bannerBlocked = "You blocked this contact."
-	bannerLeft    = "You can't send messages to this group because you're no longer a participant."
-)
+// infoBlockedBarID is the bar's composer accessory ID.
+const infoBlockedBarID = "chatinfo-blocked"
+
+// bannerBlocked is the bar's text.
+const bannerBlocked = "You blocked this contact."
 
 // bannerCheckTimeout bounds the block / membership check on chat open.
 const bannerCheckTimeout = 15 * time.Second
 
-// infoBanner is the notice banner of one chat view. Main thread only.
+// infoBanner is the blocked-contact bar of one composer. Main thread only.
 type infoBanner struct {
 	h       *Host
 	root    *gtk.Box
@@ -35,7 +40,7 @@ type infoBanner struct {
 	cancel  context.CancelFunc
 }
 
-func newInfoBanner(h *Host) ChatBanner {
+func newInfoBanner(h *Host) *infoBanner {
 	b := &infoBanner{h: h}
 	b.label = gtk.NewLabel("")
 	b.label.AddCSSClass("info-banner-text")
@@ -91,49 +96,31 @@ func (b *infoBanner) render() {
 	b.root.SetVisible(text != "")
 }
 
-// notice returns the banner text and whether Unblock applies.
+// notice returns the bar text and whether Unblock applies: only for a
+// contact we blocked (a left group or an admins-only group is the send
+// lock's notice).
 func (b *infoBanner) notice() (string, bool) {
 	kind, ok := infoKindOf(b.chat)
-	if !ok || b.h == nil {
+	if !ok || b.h == nil || kind != infoContact || !infoStateOf(b.h).blocked[b.chat.ID] {
 		return "", false
 	}
-	st := infoStateOf(b.h)
-	switch {
-	case kind == infoContact && st.blocked[b.chat.ID]:
-		_, can := b.h.Backend().(model.Blocker)
-		return i18n.T(bannerBlocked), can
-	case kind == infoGroup && st.left[b.chat.ID]:
-		return i18n.T(bannerLeft), false
-	}
-	return "", false
+	_, can := b.h.Backend().(model.Blocker)
+	return i18n.T(bannerBlocked), can
 }
 
-// check asks the backend whether the contact is blocked, or whether we
-// are still in the group (cached by the backend), and updates the state.
+// check asks the backend whether the contact is blocked and updates the
+// state (groups: nothing to check here).
 func (b *infoBanner) check() {
 	kind, ok := infoKindOf(b.chat)
-	if !ok || b.h == nil || b.h.c == nil || b.h.c.Post == nil {
+	if !ok || kind != infoContact || b.h == nil || b.h.c == nil || b.h.c.Post == nil {
 		return
 	}
 	id := b.chat.ID
-	var call func(ctx context.Context) (bool, error) // → the notice applies
-	switch be := b.h.Backend(); {
-	case kind == infoContact:
-		bl, ok := be.(model.Blocker)
-		if !ok {
-			return
-		}
-		call = func(ctx context.Context) (bool, error) { return bl.IsBlocked(ctx, id) }
-	default:
-		gs, ok := be.(model.GroupService)
-		if !ok {
-			return
-		}
-		call = func(ctx context.Context) (bool, error) {
-			g, err := gs.GroupDetails(ctx, id)
-			return !g.SelfIsMember, err
-		}
+	bl, ok := b.h.Backend().(model.Blocker)
+	if !ok {
+		return
 	}
+	call := func(ctx context.Context) (bool, error) { return bl.IsBlocked(ctx, id) }
 	b.stop()
 	gen, h := b.gen, b.h
 	ctx, cancel := context.WithTimeout(ctxOf(h.c), bannerCheckTimeout)
@@ -152,14 +139,7 @@ func (b *infoBanner) check() {
 				}
 				return
 			}
-			st := infoStateOf(h)
-			changed := false
-			if kind == infoContact {
-				changed = st.setBlocked(id, on)
-			} else {
-				changed = st.setLeft(id, on)
-			}
-			infoStateChanged(h, id, changed)
+			infoStateChanged(h, id, infoStateOf(h).setBlocked(id, on))
 		})
 	}()
 }
@@ -188,8 +168,7 @@ func refreshBanners(h *Host, id string) {
 	}
 }
 
-// recheckBanners checks the banners showing id again (the group changed
-// without details).
+// recheckBanners checks the bars showing id again.
 func recheckBanners(h *Host, id string) {
 	for _, b := range hubOf(h).banners {
 		if id != "" && b.chat.ID == id {

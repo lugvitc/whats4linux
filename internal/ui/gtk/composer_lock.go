@@ -3,6 +3,7 @@ package gtkui
 import (
 	"context"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -14,7 +15,8 @@ import (
 // Send lock (M3 integration; WhatsApp parity): while the open chat cannot
 // take messages the composer's input row is disabled and a line above it
 // says why — a contact we blocked, a group we are no longer in, or an
-// announcement group where only admins send. The state comes from
+// announcement group where only admins send. For a blocked contact M5's
+// bar (chatinfo_banner.go) replaces the whole composer when registered. The state comes from
 // model.Blocker.IsBlocked (direct chats) and model.GroupService
 // .GroupDetails (groups), read off the main thread when a chat opens, and
 // follows EventBlockChanged and EventGroupUpdate. A failed or missing
@@ -126,13 +128,37 @@ func (l *sendLock) SetChat(chat model.Chat) {
 	}
 }
 
-// apply shows reason (lockNone: the composer works again).
+// apply shows reason (lockNone: the composer works again). A blocked
+// contact with M5's blocked bar registered (blockedBarOwned) gets no line
+// here: the bar ("You blocked this contact." + Unblock) replaces the
+// composer, so the input row is hidden instead.
 func (l *sendLock) apply(r sendLockReason) {
 	l.shown = r
 	text := sendLockText(r)
+	barred := r == lockBlocked && blockedBarOwned()
+	if barred {
+		text = ""
+	}
 	l.label.SetText(text)
 	l.label.SetVisible(text != "")
 	l.h.setComposerLocked(r != lockNone)
+	l.h.setComposerRowShown(!barred)
+}
+
+// blockedBarOwned reports whether M5's blocked-contact bar is registered
+// (chatinfo_banner.go): it then owns the blocked case.
+func blockedBarOwned() bool {
+	return slices.ContainsFunc(extensions.composerFor(ComposerAbove), func(s ComposerAccessorySpec) bool {
+		return s.ID == infoBlockedBarID
+	})
+}
+
+// setComposerRowShown shows or hides the composer's input row (a blocked
+// contact's bar takes its place).
+func (h *Host) setComposerRowShown(on bool) {
+	if h != nil && h.chat != nil && h.chat.input != nil && h.chat.input.row != nil {
+		h.chat.input.row.SetVisible(on)
+	}
 }
 
 // check reads the open chat's state off the main thread.
