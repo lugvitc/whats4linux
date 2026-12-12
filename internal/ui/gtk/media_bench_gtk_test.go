@@ -486,9 +486,17 @@ func TestM4ScrollCost(t *testing.T) {
 		rss1 = rssBytes()
 		l := mediaLoaderFor(u.c.host())
 		cacheLen, cacheCost = l.cache.Len(), l.cache.Cost()
-		for range 4 { // finalizers release GObjects, then their Go buffers
-			runtime.GC()
-			time.Sleep(20 * time.Millisecond)
+		runtime.GC()
+		return true
+	}})
+	gcRounds := 0
+	steps = append(steps, benchStep{"dropped textures released", func(u *ui, _ int64) bool {
+		// gotk4 v0.4.1 drops a collected wrapper's toggle reference from
+		// the main loop, and the texture's finalization then unregisters
+		// its Go buffer: collect over several frames.
+		runtime.GC()
+		if gcRounds++; gcRounds < 10 {
+			return false
 		}
 		debug.FreeOSMemory()
 		rss1GC = rssBytes()
@@ -526,15 +534,14 @@ func TestM4ScrollCost(t *testing.T) {
 	}
 }
 
-// TestM4TextureRelease checks that a dropped GdkMemoryTexture made from Go
-// pixels (the loader's wrapTextures) gives its pixels back. With gotk4
-// v0.3.1 it does not: the object box's finalizer never runs, so the
-// toggle reference is never removed, the texture is never finalized and
-// glib.NewBytesWithGo keeps the Go buffer registered forever (every
-// gotk4-wrapped GObject dropped by Go leaks the same way). See the M4 T8
-// report.
+// TestM4TextureRelease checks that a dropped GdkMemoryTexture made from
+// Go pixels (the loader's wrapTextures) gives its pixels back. gotk4
+// v0.3.1 never did (0/20: its intern never ran the box finalizer, so the
+// toggle reference stayed, the texture was never finalized and
+// glib.NewBytesWithGo kept the Go buffer registered; see the M4 T8
+// report); v0.4.1 does. Not a bench: it always runs, as the regression
+// test of that leak.
 func TestM4TextureRelease(t *testing.T) {
-	skipUnlessM4Bench(t)
 	testUI(t)
 	var freed atomic.Int32
 	const n = 20
@@ -543,12 +550,12 @@ func TestM4TextureRelease(t *testing.T) {
 		runtime.AddCleanup(&img.Pix[0], func(int) { freed.Add(1) }, 0)
 		_ = wrapTextures(decodeResult{Img: img})
 	}
-	for range 40 {
+	for i := 0; i < 40 && freed.Load() < n; i++ {
 		runtime.GC()
 		pumpFor(50 * time.Millisecond)
 	}
 	t.Logf("pixel buffers released after their textures were dropped: %d/%d", freed.Load(), n)
-	if freed.Load() < n/2 {
+	if freed.Load() < n-1 {
 		t.Errorf("dropped textures keep their pixels (%d/%d released)", freed.Load(), n)
 	}
 }
