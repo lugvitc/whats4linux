@@ -136,13 +136,13 @@ func TestFetchPosterRebindAfterRelease(t *testing.T) {
 // become spaces, invalid UTF-8 is replaced and length is bounded.
 func TestPreviewTextSanitised(t *testing.T) {
 	for in, want := range map[string]string{
-		"  Plain title  ":                         "Plain title",
-		"evil‮gnp.exe":                       "evilgnp.exe",
-		"a⁦b⁩c‏d؜e":           "abcde",
-		"line1\nline2\r\nline3":                   "line1 line2 line3",
-		"tab\there\x00nul\x1b[31m":                "tab herenul[31m",
-		"bad\xffutf8":                             "bad�utf8",
-		"":                                        "",
+		"  Plain title  ":               "Plain title",
+		"evil‮gnp.exe":                  "evilgnp.exe",
+		"a⁦b⁩c‏d؜e":                     "abcde",
+		"line1\nline2\r\nline3":         "line1 line2 line3",
+		"tab\there\x00nul\x1b[31m":      "tab herenul[31m",
+		"bad\xffutf8":                   "bad�utf8",
+		"":                              "",
 		"‮‭":                            "",
 		"zero​width stays, joiner‍ too": "zero​width stays, joiner‍ too",
 	} {

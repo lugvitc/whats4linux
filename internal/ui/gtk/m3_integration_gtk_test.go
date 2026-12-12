@@ -235,9 +235,9 @@ func TestPhoneReactionDuringInFlightCall(t *testing.T) {
 		uiStep{"react, phone changes it meanwhile", func(u *ui) bool {
 			h := u.c.Host()
 			sendReaction(h, reactChat, reactMsg, "😂")
-			dispatchEvent(extensions, h, ev("😂", t1))                 // our call's echo
+			dispatchEvent(extensions, h, ev("😂", t1))                  // our call's echo
 			dispatchEvent(extensions, h, ev("🔥", t1.Add(time.Second))) // the phone, later
-			dispatchEvent(extensions, h, ev("👍", time.Time{}))        // untimed: unordered
+			dispatchEvent(extensions, h, ev("👍", time.Time{}))         // untimed: unordered
 			dispatchEvent(extensions, h, ev("😮", t1.Add(-time.Hour)))  // older than the stash
 			if mineNow(u) != "😂" {
 				failf("echo applied while in flight: %q", mineNow(u))
