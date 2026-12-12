@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,10 +25,27 @@ import (
 type statusStub struct {
 	*sidebarBackend
 	updates func(ctx context.Context) ([]model.StatusGroup, error)
+
+	mu      sync.Mutex
+	viewed  []string // MarkStatusViewed calls: "poster/id"
+	viewErr error
 }
 
 func (s *statusStub) StatusUpdates(ctx context.Context) ([]model.StatusGroup, error) {
 	return s.updates(ctx)
+}
+
+func (s *statusStub) MarkStatusViewed(_ context.Context, poster, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.viewed = append(s.viewed, poster+"/"+id)
+	return s.viewErr
+}
+
+func (s *statusStub) viewedCalls() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.viewed)
 }
 
 // loneHost is a Host without a window whose posts run on the test thread.
@@ -431,6 +449,81 @@ func TestStatusViewerModal(t *testing.T) {
 		}},
 		uiStep{"focus back", func(u *ui) bool {
 			return focusIn(&u.window.Window, tab.rows[3]) // Sofia's row, now fourth
+		}},
+	)...)
+}
+
+// ringSeen reports whether row i's ring is grey.
+func ringSeen(tab *statusTab, i int) bool { return tab.rings[i].HasCSSClass("seen") }
+
+// Viewing marks updates seen: one backend call per displayed update, the
+// ring greys when all of a sender's updates are seen (from this session
+// and from the backend's record after a reload), and a new update makes
+// it green again.
+func TestStatusSeenRing(t *testing.T) {
+	setupStatus(t)
+	fb := newM5(t)
+	var tab *statusTab
+	var v *storyViewer
+	runUISteps(t, fb, Options{}, steps(
+		patient(stepLoaded, 3),
+		uiStep{"show tab", func(u *ui) bool {
+			u.sidebar.ShowTab(statusTabID)
+			tab = statusTabIn(u)
+			return true
+		}},
+		uiStep{"loaded", func(u *ui) bool { return tab.loaded && len(tab.rows) == 3 }},
+		uiStep{"text", func(u *ui) bool {
+			if ringSeen(tab, 0) || ringSeen(tab, 1) || ringSeen(tab, 2) {
+				failf("seen before viewing")
+			}
+			v = openStoryViewer(u.c.Host(), tab.groups[0]) // Maya: one text update
+			if !ringSeen(tab, 0) {
+				failf("Maya's ring not grey after viewing")
+			}
+			v.close()
+			v = openStoryViewer(u.c.Host(), tab.groups[2]) // Sofia: picture, then text
+			return true
+		}},
+		uiStep{"picture", func(u *ui) bool { return v.fullShown }},
+		uiStep{"half", func(u *ui) bool {
+			if ringSeen(tab, 2) {
+				failf("grey with one of two seen")
+			}
+			v.next()
+			if !ringSeen(tab, 2) || ringSeen(tab, 1) {
+				failf("Sofia's ring after both")
+			}
+			v.close()
+			return true
+		}},
+		uiStep{"calls", func(u *ui) bool { return len(fb.StatusViewCalls()) == 3 }},
+		uiStep{"reload", func(u *ui) bool {
+			want := []fake.StatusViewCall{
+				{Poster: fake.M5StatusIDs[0], ID: "m5-st-text"},
+				{Poster: fake.M5StatusIDs[2], ID: "m5-st-two-a"},
+				{Poster: fake.M5StatusIDs[2], ID: "m5-st-two-b"},
+			}
+			if got := fb.StatusViewCalls(); !slices.Equal(got, want) {
+				failf("calls %+v", got)
+			}
+			// The backend's record alone keeps the rings grey.
+			statusViewedOf(u.c.Host()).ids = map[string]bool{}
+			tab.load()
+			return true
+		}},
+		uiStep{"reloaded", func(u *ui) bool { return tab.loaded && !tab.loading }},
+		uiStep{"grey from backend", func(u *ui) bool {
+			if !ringSeen(tab, 0) || ringSeen(tab, 1) || !ringSeen(tab, 2) {
+				failf("rings after reload %v %v %v", ringSeen(tab, 0), ringSeen(tab, 1), ringSeen(tab, 2))
+			}
+			// A new update from Maya: green again.
+			m := stMsgAt("maya-new", fake.M5StatusIDs[0], time.Now())
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID, Message: &m})
+			if tab.groups[0].SenderID != fake.M5StatusIDs[0] || ringSeen(tab, 0) || len(fb.StatusViewCalls()) != 3 {
+				failf("new update kept the ring grey")
+			}
+			return true
 		}},
 	)...)
 }

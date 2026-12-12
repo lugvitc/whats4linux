@@ -123,6 +123,21 @@ func mergeStatusEvent(gs []model.StatusGroup, m model.Message, name string, now 
 	return out
 }
 
+// statusAllViewed reports whether every update of g was viewed: listed
+// in g.Viewed (the backend's record) or in viewed (this UI session's).
+// A group without updates is not.
+func statusAllViewed(g model.StatusGroup, viewed map[string]bool) bool {
+	if len(g.Updates) == 0 {
+		return false
+	}
+	for _, u := range g.Updates {
+		if !viewed[u.ID] && !slices.Contains(g.Viewed, u.ID) {
+			return false
+		}
+	}
+	return true
+}
+
 // removeStatusUpdates drops the updates with the given IDs (revoked
 // statuses) and groups left empty; changed reports whether any went. gs
 // is never modified.

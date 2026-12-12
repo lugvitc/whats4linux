@@ -29,6 +29,7 @@ type extras struct {
 	communities []model.CommunityDetails           // by fixture order
 	channels    []model.Chat                       // followed channels (Kind ChatNewsletter)
 	statuses    []model.Message                    // status updates (ChatID StatusBroadcastJID)
+	statusViews []StatusViewCall                   // MarkStatusViewed calls, in order
 	shareable   []model.Contact                    // address book; nil = derived from direct chats
 	audio       model.AudioDevices                 // sound devices and selection
 	settings    model.Settings                     // saved settings

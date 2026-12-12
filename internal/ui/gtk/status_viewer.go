@@ -31,6 +31,11 @@ import (
 // clock runs on. The stream plays only while the page is mapped and not
 // paused, and is released when the update changes or the viewer closes.
 //
+// An update counts as seen once it is actually displayed (text shown,
+// picture decoded, video prepared): markStatusViewed then reports it once
+// per session (the backend's "seen" receipt follows the read-receipt
+// setting) and the list greys the sender's ring when all are seen.
+//
 // The viewer is modal: while it is mapped every other child of the window
 // overlay is unfocusable (Tab stays inside, as in the lightbox), and a
 // capture-phase key controller on the window routes the keys to it
@@ -368,6 +373,7 @@ func (v *storyViewer) showItem() {
 	switch kind {
 	case view.StoryText:
 		setRichText(v.text, text, spans, textStyle{dark: true, noHyphens: true})
+		v.displayed()
 	case view.StoryImage, view.StoryVideo:
 		if text != "" {
 			setRichText(v.caption, text, spans, textStyle{dark: true, noHyphens: true})
@@ -381,6 +387,15 @@ func (v *storyViewer) showItem() {
 	}
 	v.bars.redraw()
 	v.sync()
+}
+
+// displayed reports the current update as seen: its text shows, its
+// picture is decoded or its video is prepared (a thumbnail, a failure or
+// an unsupported kind is not a view).
+func (v *storyViewer) displayed() {
+	if !v.closed && !v.p.Done() {
+		markStatusViewed(v.h, v.current())
+	}
 }
 
 // setSpinning shows the spinner (spinning only while shown).
@@ -438,6 +453,7 @@ func (v *storyViewer) loadPicture(m model.Message) {
 			v.fullShown = true
 			v.pic.SetPaintable(texPaintable(t.Tex))
 			v.setLoading(false)
+			v.displayed()
 		}))
 	})
 }
@@ -521,6 +537,7 @@ func (v *storyViewer) videoChanged() {
 		v.pic.SetPaintable(s.Paintable())
 		v.play.SetVisible(false)
 		v.setLoading(false)
+		v.displayed()
 	}
 	if s.Ended() {
 		v.next()
