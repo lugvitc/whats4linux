@@ -159,10 +159,21 @@ func (u *ui) openChatFromNotification(chatID string) {
 	u.sidebar.Select(chatID)
 }
 
-// notify shows n as a desktop notification with the chat's avatar as icon.
-// The avatar lookup runs off the main thread. Screenshot runs never notify.
+// notify announces n: the incoming sound when "Incoming sounds" is on
+// (settings_sounds.go: throttled, silent in do-not-disturb), and a
+// desktop notification with the chat's avatar as icon when "Message
+// notifications" is on (the backend announces messages whatever that
+// switch says, so the sound can play without banners). The avatar lookup
+// runs off the main thread. Screenshot runs never notify.
 func (u *ui) notify(n *model.Notification) {
 	if n == nil || n.ChatID == "" || u.opts.Screenshot != "" {
+		return
+	}
+	prefs := u.c.host().Prefs()
+	if prefs.IncomingSounds {
+		notifyPrefSound(u.c.host(), soundIncoming)
+	}
+	if !prefs.MessageNotifications {
 		return
 	}
 	nn, epoch := *n, u.logouts
@@ -189,12 +200,15 @@ func (u *ui) sendNotification(n model.Notification, avatar string, epoch int) {
 	if avatar != "" {
 		gn.SetIcon(gio.NewFileIcon(gio.NewFileForPath(avatar)))
 	}
-	u.app.SendNotification(notificationID(n.ChatID), gn)
+	notifyPrefSend(u.app, notificationID(n.ChatID), gn)
 	if u.notified == nil {
 		u.notified = map[string]string{}
 	}
 	u.notified[n.ChatID] = n.MessageID
 }
+
+// notifyPrefSend sends a message notification (tests record it instead).
+var notifyPrefSend = func(app *gtk.Application, id string, n *gio.Notification) { app.SendNotification(id, n) }
 
 // notificationsToWithdraw lists the chats whose shown notification (shown:
 // chat ID -> message ID) event ev makes stale: all of them on logout (the

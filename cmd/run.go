@@ -16,6 +16,7 @@ var startReal = func(cfg gtkConfig) int {
 		fmt.Fprintf(cli.ErrWriter, "%s: %v\n", APP_NAME, err)
 		return 1
 	}
+	bootRealOptions(&cfg)
 	return runReal(cfg, dirs, newTextLogger(os.Stderr, "Main", settings.GetLogLevel()))
 }
 

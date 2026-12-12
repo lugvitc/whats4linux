@@ -309,10 +309,12 @@ func TestNotifications(t *testing.T) {
 		t.Fatal("switch not persisted")
 	}
 	b.notify = rec.notify
+	// With the switch off the message is still announced (the UI plays
+	// the incoming sound and hides the banner, T8).
 	b.handleEvent(msgEvent(dm, dm, "n8", false, t0, text("quiet")))
 	waitTasks(b)
-	if rec.count() != 1 {
-		t.Fatal("notified while disabled")
+	if rec.count() != 2 {
+		t.Fatalf("switch off: %d notifications, want 2 (sound only)", rec.count())
 	}
 	if reply, ok := b.trayCommandHandler(trayCmdGetNotifState); !ok || reply != trayNotifStateOff {
 		t.Fatalf("tray state %q %v", reply, ok)
