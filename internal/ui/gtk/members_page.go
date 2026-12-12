@@ -56,6 +56,9 @@ func buildMembersPage(h *Host, avatars *Context, ms []model.Member, selfJID stri
 	factory.ConnectBind(p.bindRow)
 	factory.ConnectUnbind(func(obj *coreglib.Object) { delete(p.rowItems, obj.Native()) })
 	factory.ConnectTeardown(func(obj *coreglib.Object) {
+		if r := p.rows[obj.Native()]; r != nil {
+			r.release()
+		}
 		delete(p.rows, obj.Native())
 		delete(p.rowItems, obj.Native())
 	})
@@ -142,6 +145,13 @@ func (p *membersPage) pictureChanged(jid string) {
 		if r.jid == jid {
 			r.avatar.Reload()
 		}
+	}
+}
+
+// release forgets every row's avatar job (page popped).
+func (p *membersPage) release() {
+	for _, r := range p.rows {
+		r.release()
 	}
 }
 

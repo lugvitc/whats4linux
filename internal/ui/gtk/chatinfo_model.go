@@ -1,7 +1,6 @@
 package gtkui
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -128,8 +127,12 @@ func disappearingLabel(d time.Duration) string {
 
 // confirmSpec describes a confirmation dialog (showConfirm).
 type confirmSpec struct {
-	Title, Body, Confirm, Check string // Check "" = no checkbox
-	Danger                      bool
+	Title, Body string
+	Confirm     string // "" = no confirm button (a notice)
+	Cancel      string // "" = "Cancel"
+	Check       string // "" = no checkbox
+	Danger      bool   // the confirm button is destructive
+	SafeDefault bool   // Enter and the initial focus pick Cancel, not Confirm
 }
 
 // blockConfirm is the block/unblock dialog for name.
@@ -155,60 +158,28 @@ func exitConfirm(name string) confirmSpec {
 	}
 }
 
-// reportConfirm is the report dialog; its checkbox also blocks the
-// contact or exits the group (canExit false: no checkbox for a group we
-// already left).
-func reportConfirm(k infoKind, name string, canExit bool) confirmSpec {
+// reportNotice is what Report shows: whats4linux cannot report chats
+// (user decision), so it says so, points to the phone, and offers the
+// alternative (block the contact / exit the group) when alt is true.
+// Nothing is sent to WhatsApp.
+func reportNotice(k infoKind, name string, alt bool) confirmSpec {
 	s := confirmSpec{
-		Title:   i18n.Tf("Report %s?", name),
-		Body:    i18n.T("The last 5 messages will be sent to WhatsApp."),
-		Confirm: i18n.T("Report"),
-		Danger:  true,
+		Title:       i18n.T("Reporting isn't available"),
+		Cancel:      i18n.T("OK"),
+		SafeDefault: true,
 	}
-	switch {
-	case k == infoContact:
-		s.Check = i18n.T("Also block contact")
-	case canExit:
-		s.Check = i18n.T("Also exit group")
+	if k == infoGroup {
+		s.Body = i18n.Tf("whats4linux can't report chats. To report \"%s\", open the group in WhatsApp on your phone and report it there.", name)
+		if alt {
+			s.Confirm, s.Danger = i18n.T("Exit group"), true
+		}
+		return s
+	}
+	s.Body = i18n.Tf("whats4linux can't report chats. To report %s, open the chat in WhatsApp on your phone and report it there.", name)
+	if alt {
+		s.Confirm, s.Danger = i18n.T("Block contact"), true
 	}
 	return s
-}
-
-// reportOutcome is the toast after a report: the report result, then the
-// ticked extra action's (extra "" = none). ErrUnsupported reads
-// "Reporting isn't available."; the extra action ran regardless.
-func reportOutcome(reportErr error, extra string, extraErr error) string {
-	var parts []string
-	switch {
-	case reportErr == nil:
-		parts = append(parts, i18n.T("Report sent."))
-	case errors.Is(reportErr, model.ErrUnsupported):
-		parts = append(parts, i18n.T("Reporting isn't available."))
-	default:
-		parts = append(parts, i18n.T("Couldn't report. Try again."))
-	}
-	if extra != "" {
-		parts = append(parts, extraOutcome(extra, extraErr))
-	}
-	return strings.Join(parts, " ")
-}
-
-// Extra actions of the report dialog and their outcome texts.
-const (
-	extraBlock = "block"
-	extraExit  = "exit"
-)
-
-func extraOutcome(extra string, err error) string {
-	switch {
-	case extra == extraBlock && err == nil:
-		return i18n.T("Contact blocked.")
-	case extra == extraBlock:
-		return i18n.T("Couldn't block the contact.")
-	case err == nil:
-		return i18n.T("You left the group.")
-	}
-	return i18n.T("Couldn't exit the group.")
 }
 
 // infoState is the main-thread cache of block and membership state shared

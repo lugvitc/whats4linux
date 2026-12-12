@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"context"
+	"sync"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
@@ -21,35 +22,97 @@ const memberAvatarSize = 40
 // maxAvatarWorkers bounds concurrent avatar loads of one panel.
 const maxAvatarWorkers = 4
 
+// avatarJobs is the set of avatar IDs a panel still shows (refcounted);
+// a load whose row was rebound or released is skipped. Safe for
+// concurrent use (loads run on goroutines).
+type avatarJobs struct {
+	mu   sync.Mutex
+	want map[string]int
+}
+
+func (j *avatarJobs) add(id string) {
+	if j == nil || id == "" {
+		return
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.want[id]++
+}
+
+func (j *avatarJobs) remove(id string) {
+	if j == nil || id == "" {
+		return
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.want[id] <= 1 {
+		delete(j.want, id)
+		return
+	}
+	j.want[id]--
+}
+
+func (j *avatarJobs) wanted(id string) bool {
+	if j == nil {
+		return true
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.want[id] > 0
+}
+
 // limitedAvatars serialises AvatarPath to at most cap(sem) concurrent
-// calls; waiting honours the caller's context.
+// calls; waiting honours the caller's context, and a load no row wants
+// any more is skipped before and after waiting (no path, no error: the
+// avatar keeps what it shows).
 type limitedAvatars struct {
 	model.Backend
-	sem chan struct{}
+	sem  chan struct{}
+	jobs *avatarJobs
 }
 
 func (l limitedAvatars) AvatarPath(ctx context.Context, id string) (string, error) {
+	if !l.jobs.wanted(id) {
+		return "", nil
+	}
 	select {
 	case l.sem <- struct{}{}:
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
 	defer func() { <-l.sem }()
+	if !l.jobs.wanted(id) {
+		return "", nil
+	}
 	return l.Backend.AvatarPath(ctx, id)
 }
 
 // limitedAvatarContext is a Context for avatars of one panel: loads use
-// ctx (cancelled with the panel) and at most maxAvatarWorkers run at
-// once. nil c gives nil (initials only).
+// ctx (cancelled with the panel), at most maxAvatarWorkers run at once,
+// and only IDs registered with jobsOf(c).add load. nil c gives nil
+// (initials only).
 func limitedAvatarContext(c *Context, ctx context.Context) *Context {
 	if c == nil {
 		return nil
 	}
 	var b model.Backend
 	if c.Backend != nil {
-		b = limitedAvatars{Backend: c.Backend, sem: make(chan struct{}, maxAvatarWorkers)}
+		b = limitedAvatars{Backend: c.Backend, sem: make(chan struct{}, maxAvatarWorkers),
+			jobs: &avatarJobs{want: map[string]int{}}}
 	}
 	return &Context{Ctx: ctx, Backend: b, Now: c.Now, Dark: c.Dark, Post: c.Post, Toast: c.Toast}
+}
+
+// jobsOf is the avatar job set of a limitedAvatarContext (nil otherwise:
+// every load runs).
+func jobsOf(c *Context) *avatarJobs {
+	if c == nil {
+		return nil
+	}
+	if l, ok := c.Backend.(limitedAvatars); ok {
+		return l.jobs
+	}
+	return nil
 }
 
 // memberRow is one member line.
@@ -60,10 +123,11 @@ type memberRow struct {
 	sub    *gtk.Label
 	badge  *gtk.Label
 	jid    string
+	jobs   *avatarJobs
 }
 
 func newMemberRow(avatars *Context) *memberRow {
-	r := &memberRow{}
+	r := &memberRow{jobs: jobsOf(avatars)}
 	r.avatar = NewAvatar(avatars, "", "", memberAvatarSize)
 	r.title = gtk.NewLabel("")
 	r.title.AddCSSClass("member-title")
@@ -100,9 +164,17 @@ func (r *memberRow) bind(m model.Member, self string) {
 	r.badge.SetText(badge)
 	r.badge.SetVisible(badge != "")
 	if r.jid != m.JID {
+		r.jobs.remove(r.jid)
+		r.jobs.add(m.JID)
 		r.jid = m.JID
 		r.avatar.Update(m.JID, title)
 	}
+}
+
+// release forgets the row's avatar job (row removed or torn down).
+func (r *memberRow) release() {
+	r.jobs.remove(r.jid)
+	r.jid = ""
 }
 
 // openMember opens the direct chat of m (Decision 7); self does nothing.
@@ -190,6 +262,7 @@ func (s *membersSection) Refresh() {
 		s.list.Append(r.root)
 	}
 	for len(s.rows) > len(shown) {
+		s.rows[len(s.rows)-1].release()
 		s.rows = s.rows[:len(s.rows)-1]
 		if row := s.list.RowAtIndex(len(s.rows)); row != nil {
 			s.list.Remove(row)
@@ -209,7 +282,12 @@ func (s *membersSection) Refresh() {
 	}
 }
 
-func (s *membersSection) Close() { s.page = nil }
+func (s *membersSection) Close() {
+	for _, r := range s.rows {
+		r.release()
+	}
+	s.page = nil
+}
 
 // openPage pushes the full members list (focusSearch: from the search
 // button).
@@ -221,6 +299,7 @@ func (s *membersSection) openPage(focusSearch bool) {
 	page := s.page
 	title := view.MembersCountLabel(max(len(s.sorted), s.p.group.ParticipantCount))
 	s.p.nav.Push(title, page.root, func() {
+		page.release()
 		if s.page == page {
 			s.page = nil
 		}

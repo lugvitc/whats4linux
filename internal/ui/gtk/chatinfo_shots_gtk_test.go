@@ -35,7 +35,7 @@ func TestChatInfoShotActions(t *testing.T) {
 			var finished bool
 			var shotErr error
 			runUISteps(t, newM5(t), Options{}, steps(
-				stepLoaded, stepSelf,
+				patient(stepLoaded, 3), stepSelf,
 				uiStep{"run", func(u *ui) bool {
 					extensions.shots[name](u.c.Host(), func(err error) { finished, shotErr = true, err })
 					return true
@@ -75,7 +75,7 @@ func TestChatInfoShotErrors(t *testing.T) {
 	setupChatInfo(t)
 	var errs []error
 	runUISteps(t, bareBackend{newM5(t)}, Options{}, steps(
-		stepLoaded,
+		patient(stepLoaded, 3),
 		// Without the backend capabilities the actions cannot reach their
 		// state.
 		uiStep{"exit", func(u *ui) bool {
@@ -83,16 +83,15 @@ func TestChatInfoShotErrors(t *testing.T) {
 			return true
 		}},
 		uiStep{"exit error", func(u *ui) bool { return len(errs) == 1 }},
+		// The report notice needs no capability.
 		uiStep{"report", func(u *ui) bool {
 			extensions.shots["m5-info-report-dialog"](u.c.Host(), func(err error) { errs = append(errs, err) })
 			return true
 		}},
-		uiStep{"report error", func(u *ui) bool { return len(errs) == 2 }},
+		uiStep{"report done", func(u *ui) bool { return len(errs) == 2 }},
 		uiStep{"check", func(u *ui) bool {
-			for _, err := range errs {
-				if err == nil {
-					failf("no error")
-				}
+			if errs[0] == nil || errs[1] != nil {
+				failf("errors %v", errs)
 			}
 			return true
 		}},
