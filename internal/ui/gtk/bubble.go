@@ -431,3 +431,12 @@ func (w *timelineRow) release() {
 	}
 	w.systemShown = nil
 }
+
+// teardown ends the row's life (list factory teardown): release, then
+// break the cycles through the row's callbacks so its widgets and Go state
+// can be freed (gobject_release.go). The row is not used again.
+func (w *timelineRow) teardown() {
+	w.release()
+	w.menu.detach()
+	releaseGoHandlers(w.root)
+}
