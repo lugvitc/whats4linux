@@ -422,6 +422,8 @@ func TestM4ScrollCost(t *testing.T) {
 	var pFrame int64
 	dir, still := 0, 0 // dir: -1 up, +1 down
 	n := 0
+	rows := newRowTracker()
+	var rowsTorn int
 
 	settled := func(u *ui) bool {
 		h := u.c.host()
@@ -442,6 +444,7 @@ func TestM4ScrollCost(t *testing.T) {
 		if r := rssBytes(); r > rssPeak {
 			rssPeak = r
 		}
+		rows.poll(v)
 		old := v.adj.Value()
 		if dir < 0 {
 			v.adj.SetValue(max(old-m4BenchStep, 0))
@@ -500,6 +503,7 @@ func TestM4ScrollCost(t *testing.T) {
 		}
 		debug.FreeOSMemory()
 		rss1GC = rssBytes()
+		rowsTorn = rows.torn(u.chatView)
 		runtime.ReadMemStats(&ms)
 		if p := os.Getenv("W4L_M4_BENCH_HEAP"); p != "" {
 			if f, err := os.Create(p); err == nil {
@@ -526,6 +530,10 @@ func TestM4ScrollCost(t *testing.T) {
 	t.Logf("RSS: %s after the first page, peak %s while scrolling, %s after (%s after GC + FreeOSMemory)", mib(rss0), mib(rssPeak), mib(rss1), mib(rss1GC))
 	t.Logf("Go heap after GC: %s in use, %s from the OS", mib(int64(ms.HeapInuse)), mib(int64(ms.Sys)))
 	t.Logf("texture cache after scrolling: %d entries, %s (caps %d / %s)", cacheLen, mib(cacheCost), textureCacheEntries, mib(textureCacheBytes))
+	t.Logf("timeline rows: %v, %d torn down", rows, rowsTorn)
+	if f := int(rows.finalized.Load()); f < rowsTorn-2 {
+		t.Errorf("torn-down rows leak: %d/%d freed", f, rowsTorn)
+	}
 	if cacheLen > textureCacheEntries || cacheCost > textureCacheBytes {
 		t.Errorf("texture cache over its caps")
 	}

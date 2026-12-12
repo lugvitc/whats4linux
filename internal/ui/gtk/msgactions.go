@@ -155,6 +155,9 @@ func (m *rowMenu) attach(wrap *gtk.Overlay, bubble *gtk.Box, row gtk.Widgetter, 
 // text; on a button beside it, such as quick react, the button handles
 // it). It reports whether an action ran.
 func (m *rowMenu) doubleClick(x, y float64) bool {
+	if m.ctx == nil { // detached
+		return false
+	}
 	if b, ok := gtk.BaseWidget(m.bubble).ComputeBounds(m.row); ok &&
 		x >= float64(b.X()) && x < float64(b.X()+b.Width()) && y >= float64(b.Y()) && y < float64(b.Y()+b.Height()) {
 		return false
@@ -162,7 +165,7 @@ func (m *rowMenu) doubleClick(x, y float64) bool {
 	if onButton(m.row, m.chevron, x, y) {
 		return false
 	}
-	a, ok := m.ctx()
+	a, ok := m.message()
 	if !ok {
 		return false
 	}
@@ -210,7 +213,7 @@ func (m *rowMenu) withAnchor(a MessageActionCtx) MessageActionCtx {
 // link entries of spans, then the visible actions as a section.
 func (m *rowMenu) bound(text *gtk.Label, spans []view.AttrSpan) {
 	var vis []MessageAction
-	if a, ok := m.ctx(); ok {
+	if a, ok := m.message(); ok {
 		vis = visibleMessageActions(m.actions, m.withAnchor(a))
 	}
 	m.chevron.SetVisible(len(vis) > 0)
@@ -246,7 +249,7 @@ func (m *rowMenu) bound(text *gtk.Label, spans []view.AttrSpan) {
 
 // run activates action id for the bound message.
 func (m *rowMenu) run(id string) {
-	a, ok := m.ctx()
+	a, ok := m.message()
 	if !ok {
 		return
 	}
@@ -264,7 +267,7 @@ func (m *rowMenu) run(id string) {
 // right corner). It reports whether a menu opened (no visible action:
 // none).
 func (m *rowMenu) open(at *gdk.Rectangle) bool {
-	a, ok := m.ctx()
+	a, ok := m.message()
 	if !ok {
 		return false
 	}
@@ -319,6 +322,26 @@ func (m *rowMenu) ensurePopover() *gtk.Popover {
 		m.popover.SetParent(m.bubble)
 	}
 	return m.popover
+}
+
+// detach drops the menu's widgets and its bound-message lookup when the
+// row is torn down. The shortcut action and the action group's action keep
+// their callbacks outside the row's widget tree (releaseGoHandlers does
+// not reach them), so through m they must not keep the row alive.
+func (m *rowMenu) detach() {
+	if m == nil {
+		return
+	}
+	m.close()
+	m.ctx, m.bubble, m.row, m.chevron, m.popover = nil, nil, nil, nil, nil
+}
+
+// message is the bound message's action context (none once detached).
+func (m *rowMenu) message() (MessageActionCtx, bool) {
+	if m.ctx == nil {
+		return MessageActionCtx{}, false
+	}
+	return m.ctx()
 }
 
 // close pops the menu down (row rebound or recycled).

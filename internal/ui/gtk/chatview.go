@@ -342,9 +342,14 @@ func (v *ChatView) unbindItem(obj *coreglib.Object) {
 	w.release()
 }
 
+// teardownItem ends a row's life: the list view dropped its list item.
+// teardown breaks the row's callback cycles so it can be freed.
 func (v *ChatView) teardownItem(obj *coreglib.Object) {
 	if w := v.items[obj.Native()]; w != nil {
-		w.release()
+		if v.bound[w.key] == w {
+			delete(v.bound, w.key)
+		}
+		w.teardown()
 	}
 	delete(v.items, obj.Native())
 }

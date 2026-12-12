@@ -482,7 +482,12 @@ func (s *Sidebar) namesChanged() {
 	}
 }
 
+// teardownRow drops a row for good; its callbacks (the right-click
+// gesture captures the row) would keep it alive (gobject_release.go).
 func (s *Sidebar) teardownRow(obj *coreglib.Object) {
+	if r := s.rows[obj.Native()]; r != nil {
+		releaseGoHandlers(r.root)
+	}
 	delete(s.rows, obj.Native())
 }
 
