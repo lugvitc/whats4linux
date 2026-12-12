@@ -280,6 +280,15 @@ func TestDownloadsErrors(t *testing.T) {
 		t.Fatalf("joined retry toasts %v", *toasts)
 	}
 	svc.setGate(nil)
+	// Offline (model.ErrOffline, never by text) says so on retry.
+	svc.fetchErr["f"] = fmt.Errorf("backend: not ready: %w", model.ErrOffline)
+	d.Retry("c", "f")
+	q.run(t)
+	if (*toasts)[len(*toasts)-1] != "You're offline" {
+		t.Fatalf("offline retry toasts %v", *toasts)
+	}
+	*toasts = (*toasts)[:2]
+	svc.fetchErr["f"] = errors.New("network")
 
 	// ErrExpired marks the media expired (copy-on-write) and toasts on
 	// retry only.

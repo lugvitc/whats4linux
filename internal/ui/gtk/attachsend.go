@@ -387,6 +387,8 @@ func suggestsDocument(err error) bool {
 // sendMediaErrorText is the toast for a failed attachment send.
 func sendMediaErrorText(err error) string {
 	switch {
+	case errors.Is(err, model.ErrOffline):
+		return i18n.T("You're offline")
 	case errors.Is(err, model.ErrInvalid) && strings.Contains(err.Error(), "caption too long"):
 		return i18n.T("The caption is too long")
 	case suggestsDocument(err):

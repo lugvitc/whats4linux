@@ -502,6 +502,8 @@ func TestSendMediaErrorText(t *testing.T) {
 		fmt.Errorf("x: %w", model.ErrUnsupported):                                      "Media can't be sent to this chat",
 		fmt.Errorf("x: %w: too long", model.ErrInvalid):                                "This file can't be sent",
 		fmt.Errorf("backend: %w: caption too long (9 bytes, max 8)", model.ErrInvalid): "The caption is too long",
+		fmt.Errorf("backend: not ready: %w", model.ErrOffline):                         "You're offline",
+		errors.New("not connected"):                                                    "Message not sent", // text is never matched
 		errors.New("send it as a document"):                                            "Message not sent",
 	} {
 		if got := sendMediaErrorText(err); got != want {
