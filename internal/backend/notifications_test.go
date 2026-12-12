@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/store"
 	"github.com/lugvitc/whats4linux/shared/socket"
 )
 
@@ -108,9 +110,47 @@ func TestNotificationFor(t *testing.T) {
 func TestMaybeNotifyBadJID(t *testing.T) {
 	b, rec := newTestBackend(t)
 	b.SetWindowFocused(false)
-	b.maybeNotify(model.Message{ID: "x", ChatID: "1:x@s.whatsapp.net", Text: "hi"})
+	b.maybeNotify(model.Message{ID: "x", ChatID: "1:x@s.whatsapp.net", Text: "hi"}, true)
 	if rec.count() != 0 {
 		t.Fatal("bad JID notified")
+	}
+}
+
+// History (live=false) reaches the rule and never notifies; the same
+// message live does.
+func TestMaybeNotifyHistory(t *testing.T) {
+	b, rec := newTestBackend(t)
+	b.SetWindowFocused(false)
+	m := model.Message{ID: "h1", ChatID: dm, Text: "old", Kind: model.KindText}
+	b.maybeNotify(m, false)
+	if rec.count() != 0 {
+		t.Fatal("history message notified")
+	}
+	b.maybeNotify(m, true)
+	if rec.count() != 1 {
+		t.Fatal("live message did not notify")
+	}
+	// End to end: a stored history message (saveNew live=false) is quiet.
+	c := converted{msg: model.Message{ID: "h2", ChatID: dm, SenderID: dm, Text: "synced", Kind: model.KindText, At: t0}}
+	if !b.saveNew(c, false) {
+		t.Fatal("history message not saved")
+	}
+	if rec.count() != 1 {
+		t.Fatal("saved history message notified")
+	}
+}
+
+// A muted chat is only known from the store: the second rule check
+// applies it.
+func TestMaybeNotifyStoredMute(t *testing.T) {
+	b, rec := newTestBackend(t)
+	b.SetWindowFocused(false)
+	if err := b.st().UpsertChat(store.ChatPatch{JID: dm, MutedUntil: &store.MuteForever}); err != nil {
+		t.Fatal(err)
+	}
+	b.maybeNotify(model.Message{ID: "m1", ChatID: dm, Text: "x"}, true)
+	if rec.count() != 0 {
+		t.Fatal("muted chat notified")
 	}
 }
 
@@ -244,6 +284,14 @@ func TestStartTrayNoRace(t *testing.T) {
 			b2.startSystray = func() error { t.Error("second helper started"); return nil }
 			if err := b2.StartTray(); !errors.Is(err, socket.ErrInUse) {
 				t.Fatalf("round %d: second StartTray = %v", i, err)
+			}
+			if _, err := os.Stat(socket.UDSPath); err != nil {
+				t.Fatalf("round %d: second StartTray removed the live socket: %v", i, err)
+			}
+			if c, err := net.Dial("unix", socket.UDSPath); err != nil {
+				t.Fatalf("round %d: live socket unreachable: %v", i, err)
+			} else {
+				_ = c.Close()
 			}
 			if err := b.Close(); err != nil {
 				t.Fatal(err)

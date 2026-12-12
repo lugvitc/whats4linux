@@ -48,6 +48,11 @@ type Options struct {
 	// Unique makes the app single-instance: a second launch presents the
 	// running window and exits. Screenshot runs are never unique.
 	Unique bool
+	// TransientEnv names variables the launcher set only to configure GTK
+	// in this process (cmd's default GSK_RENDERER). They are unset once the
+	// first window is realized, so apps launched from ours do not inherit
+	// them.
+	TransientEnv []string
 }
 
 // ValidPage reports whether s is an accepted Options.Page value.
@@ -123,7 +128,9 @@ func RunOpen(open func() (model.Backend, error), opts Options) int {
 		return 2
 	}
 
-	setupNotificationBackend()
+	if setupNotificationBackend() {
+		opts.TransientEnv = append(opts.TransientEnv, envNotifyBackend)
+	}
 	app := gtk.NewApplication(AppID, appFlags(opts))
 	args := []string{os.Args[0]}
 	if appFlags(opts) != gio.ApplicationNonUnique {
@@ -209,8 +216,8 @@ type ui struct {
 	toastLabel *gtk.Label
 	toastBox   *gtk.Revealer
 	toastTimer coreglib.SourceHandle
-	focus      latest          // SetWindowFocused calls
-	notified   map[string]bool // GNotification IDs this process sent
+	focus      latest            // SetWindowFocused calls
+	notified   map[string]string // chat ID -> message ID of the notification shown
 
 	loadSeq     int  // ListChats generation; stale results are dropped
 	chatsLoaded bool // first ListChats finished (ok or error)
@@ -269,6 +276,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 		u.startTray()
 	}
 	u.window.Present()
+	u.scrubEnv()
 	return u, nil
 }
 
@@ -539,6 +547,7 @@ func (u *ui) logout() {
 
 // handle routes one backend event. Main thread.
 func (u *ui) handle(ev model.Event) {
+	u.withdrawStale(ev)
 	switch ev.Type {
 	case model.EventQR:
 		u.gotQR = true

@@ -13,22 +13,52 @@ import (
 )
 
 // UDSPath is the systray socket, shared by the app and the tray helper:
-// $XDG_RUNTIME_DIR/whats4linux.sock (a per-user 0700 directory), else
-// <user cache dir>/whats4linux/whats4linux.sock (the directory is created
-// 0700 by ListenAndServe). Never the world-writable temp dir.
+// $WHATS4LINUX_SOCKET (EnvPath: the app passes its socket to the helper it
+// spawns), else $XDG_RUNTIME_DIR/whats4linux.sock (a per-user 0700
+// directory), else <user cache dir>/whats4linux/whats4linux.sock (the
+// directory is created 0700 by Listen). Without either it is "" and Listen
+// creates a fresh private directory in the temp dir (os.MkdirTemp, 0700,
+// unpredictable name): never a fixed, guessable path in the shared temp dir.
 var UDSPath = defaultUDSPath(os.Getenv, os.UserCacheDir)
+
+// EnvPath is the environment variable that hands the app's socket path to
+// the tray helper.
+const EnvPath = "WHATS4LINUX_SOCKET"
 
 const sockName = "whats4linux.sock"
 
 func defaultUDSPath(getenv func(string) string, cacheDir func() (string, error)) string {
+	if p := getenv(EnvPath); filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
 	if d := getenv("XDG_RUNTIME_DIR"); d != "" && filepath.IsAbs(d) {
 		return filepath.Join(d, sockName)
 	}
 	if c, err := cacheDir(); err == nil && filepath.IsAbs(c) {
 		return filepath.Join(c, "whats4linux", sockName)
 	}
-	// No runtime or cache dir (no $HOME): a per-user name in the temp dir.
-	return filepath.Join(os.TempDir(), fmt.Sprintf("whats4linux-%d.sock", os.Getuid()))
+	return ""
+}
+
+// mkdirTemp creates the last-resort socket directory; tests replace it.
+var mkdirTemp = os.MkdirTemp
+
+// ensurePath resolves an empty UDSPath to a socket in a new private temp
+// directory and returns that directory ("" when UDSPath was already set).
+func ensurePath() (string, error) {
+	if UDSPath != "" {
+		return "", nil
+	}
+	dir, err := mkdirTemp(os.TempDir(), "whats4linux-")
+	if err != nil {
+		return "", err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		_ = os.Remove(dir)
+		return "", err
+	}
+	UDSPath = filepath.Join(dir, sockName)
+	return dir, nil
 }
 
 // CommandHandler is invoked for every command received from the systray,
@@ -43,6 +73,8 @@ type UnixSocket struct {
 	listener net.Listener
 	handler  CommandHandler
 	closed   bool
+	bound    bool   // this socket created the file at UDSPath (Close removes only that)
+	tempDir  string // last-resort directory Listen created (Close removes it)
 }
 
 func NewUnixSocket() (*UnixSocket, error) {
@@ -77,6 +109,15 @@ func (s *UnixSocket) Listen() error {
 		return errors.New("socket: already listening")
 	}
 	s.mu.Unlock()
+	tmp, err := ensurePath()
+	if err != nil {
+		return err
+	}
+	if tmp != "" {
+		s.mu.Lock()
+		s.tempDir = tmp
+		s.mu.Unlock()
+	}
 	// The runtime dir exists already (its mode is left alone); the cache
 	// fallback is created private.
 	if err := os.MkdirAll(filepath.Dir(UDSPath), 0o700); err != nil {
@@ -105,6 +146,7 @@ func (s *UnixSocket) Listen() error {
 		return nil
 	}
 	s.listener = listener
+	s.bound = true
 	return nil
 }
 
@@ -213,7 +255,8 @@ func (s *UnixSocket) SendCommand(cmd string) error {
 }
 
 // Close stops the listener, closes the tray connection, and removes the socket
-// file. It is safe to call more than once.
+// file if this socket bound it: a socket whose Listen failed (ErrInUse) never
+// touches the file another instance serves. It is safe to call more than once.
 func (s *UnixSocket) Close() error {
 	s.mu.Lock()
 	if s.closed {
@@ -223,6 +266,7 @@ func (s *UnixSocket) Close() error {
 	s.closed = true
 	listener := s.listener
 	conn := s.conn
+	bound, tempDir := s.bound, s.tempDir
 	s.listener = nil
 	s.conn = nil
 	s.mu.Unlock()
@@ -236,8 +280,18 @@ func (s *UnixSocket) Close() error {
 			closeErr = err
 		}
 	}
-	if err := os.Remove(UDSPath); err != nil && !os.IsNotExist(err) && closeErr == nil {
-		closeErr = err
+	if bound {
+		if err := os.Remove(UDSPath); err != nil && !os.IsNotExist(err) && closeErr == nil {
+			closeErr = err
+		}
+	}
+	if tempDir != "" {
+		_ = os.Remove(tempDir) // our own last-resort directory, empty by now
+		// A later Listen makes a fresh private directory instead of
+		// recreating this (now listed, hence guessable) name.
+		if filepath.Dir(UDSPath) == tempDir {
+			UDSPath = ""
+		}
 	}
 	return closeErr
 }

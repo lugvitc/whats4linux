@@ -92,8 +92,17 @@ func TestListenInUseAndStale(t *testing.T) {
 	if err := second.ListenAndServe(); !errors.Is(err, ErrInUse) {
 		t.Fatalf("second ListenAndServe = %v", err)
 	}
+	// Closing the loser (what StartTray does) leaves the winner's file.
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(UDSPath); err != nil {
-		t.Fatalf("live socket removed: %v", err)
+		t.Fatalf("live socket removed by the second instance: %v", err)
+	}
+	if c, err := net.Dial("unix", UDSPath); err != nil {
+		t.Fatalf("live socket unreachable after the second Close: %v", err)
+	} else {
+		_ = c.Close()
 	}
 	// The first owner dies without cleaning up: its socket file stays but
 	// nobody accepts on it.
