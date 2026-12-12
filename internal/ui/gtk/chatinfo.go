@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -45,7 +46,27 @@ func registerChatInfo() {
 		model.EventChatUpdate, model.EventPictureUpdate} {
 		registerEventHandler(t, "chatinfo", onInfoEvent)
 	}
+	registerEventHandler(model.EventLoggedOut, "chatinfo", onInfoLoggedOut)
+	registerStartup("chatinfo", func(h *Host) {
+		if w := h.Window(); w != nil {
+			w.ConnectUnrealize(func() { delete(infoHubs, h) }) // window closed
+		}
+	})
 	registerChatInfoShots()
+}
+
+// onInfoLoggedOut drops the account's panel, dialog and banner checks
+// (the panel and pages close themselves; the banners stay with the chat
+// view).
+func onInfoLoggedOut(h *Host, _ model.Event) {
+	hub := infoHubs[h]
+	if hub == nil {
+		return
+	}
+	hub.panel, hub.confirm = nil, nil
+	for _, b := range hub.banners {
+		b.stop()
+	}
 }
 
 // infoHub is the per-Host chat info UI state (main thread only). It
@@ -295,6 +316,11 @@ func (p *chatInfoPanel) loadResult(gen int, v any, err error) {
 		p.applyGroup(info)
 		return
 	case model.ContactInfo:
+		if old := p.contact; old != nil && strings.TrimSpace(info.About) == "" && old.About != "" {
+			// A refresh that could not fetch About must not replace the
+			// shown one with "No about info".
+			info.About, info.AboutAt = old.About, old.AboutAt
+		}
 		p.contact = &info
 		if infoStateOf(p.h).setBlocked(p.chat.ID, info.Blocked) {
 			refreshBanners(p.h, p.chat.ID)
@@ -486,6 +512,7 @@ type profileSection struct {
 
 func newProfileSection(p *chatInfoPanel) *profileSection {
 	s := &profileSection{p: p}
+	jobsOf(p.avatars).add(p.chat.ID) // the profile picture is always wanted
 	s.avatar = NewAvatar(p.avatars, p.chat.ID, p.chat.Name, infoProfileAvatar)
 	gtk.BaseWidget(s.avatar.Root).AddCSSClass("info-avatar")
 	s.name = gtk.NewLabel(p.chat.Name)

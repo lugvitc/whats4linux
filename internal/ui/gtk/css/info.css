@@ -313,6 +313,10 @@ button.info-banner-unblock:hover {
   background-color: rgba(0, 0, 0, 0.4);
 }
 
+.dark .info-dialog-backdrop {
+  background-color: rgba(0, 0, 0, 0.7);
+}
+
 .info-dialog {
   padding: 24px;
   border-radius: 12px;
@@ -321,7 +325,9 @@ button.info-banner-unblock:hover {
 }
 
 .dark .info-dialog {
-  background-color: @dark_secondary;
+  background-color: #202c33;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.8);
 }
 
 .info-dialog-title {
@@ -360,6 +366,12 @@ button.info-banner-unblock:hover {
   border-color: @dark_tertiary;
 }
 
+.info-dialog-buttons > button.info-dialog-default {
+  border-color: @accent;
+  background-color: @accent;
+  color: #ffffff;
+}
+
 .info-dialog-buttons > button.info-dialog-confirm {
   border-color: @accent;
   background-color: @accent;
@@ -369,4 +381,14 @@ button.info-banner-unblock:hover {
 .info-dialog-buttons > button.info-dialog-confirm.danger {
   border-color: #dc2626;
   background-color: #dc2626;
+}
+
+.info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger {
+  background-color: transparent;
+  color: #dc2626;
+}
+
+.dark .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger {
+  color: #f87171;
+  border-color: #f87171;
 }

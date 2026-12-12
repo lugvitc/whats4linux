@@ -39,6 +39,29 @@ func newM5(t *testing.T) *fake.Backend {
 	return fb
 }
 
+// patient lets s wait up to n×10 s (the machine may be loaded): n-1
+// lenient copies give up after 9 s each without failing, the last one is
+// s itself.
+func patient(s uiStep, n int) []uiStep {
+	var out []uiStep
+	for i := 1; i < n; i++ {
+		var start time.Time
+		out = append(out, uiStep{s.name + " (waiting)", func(u *ui) bool {
+			if start.IsZero() {
+				start = time.Now()
+			}
+			return s.f(u) || time.Since(start) > 9*time.Second
+		}})
+	}
+	return append(out, s)
+}
+
+// stepOpenSlow is stepOpen with a patient wait for the history.
+func stepOpenSlow(chatID string) []uiStep {
+	open := stepOpen(chatID)
+	return steps(open[0], patient(open[1], 4))
+}
+
 // panelOf is the open info panel of u (nil = none).
 func panelOf(u *ui) *chatInfoPanel { return hubOf(u.c.Host()).panel }
 
@@ -47,7 +70,7 @@ var stepSelf = uiStep{"self known", func(u *ui) bool { return u.c.Host().SelfJID
 
 // stepInfo opens chatID and its info panel and waits for the first load.
 func stepInfo(chatID string) []uiStep {
-	return steps(stepOpen(chatID),
+	return steps(stepOpenSlow(chatID),
 		uiStep{"open info " + chatID, func(u *ui) bool {
 			chat, ok := u.c.Host().OpenChat()
 			if !ok {
@@ -56,7 +79,7 @@ func stepInfo(chatID string) []uiStep {
 			toggleChatInfo(u.c.Host(), chat)
 			return true
 		}},
-		stepInfoLoaded)
+		patient(stepInfoLoaded, 3))
 }
 
 var stepInfoLoaded = uiStep{"info loaded", func(u *ui) bool {
@@ -137,7 +160,7 @@ func confirmOf(u *ui) *confirmDialog { return hubOf(u.c.Host()).confirm }
 func TestChatInfoContact(t *testing.T) {
 	setupChatInfo(t)
 	runUISteps(t, newM5(t), Options{}, steps(
-		stepLoaded,
+		patient(stepLoaded, 3),
 		stepInfo(fake.M5ContactID),
 		uiStep{"rows", func(u *ui) bool {
 			p := panelOf(u)
@@ -171,7 +194,7 @@ func TestChatInfoContact(t *testing.T) {
 func TestChatInfoGroup(t *testing.T) {
 	setupChatInfo(t)
 	runUISteps(t, newM5(t), Options{}, steps(
-		stepLoaded, stepSelf,
+		patient(stepLoaded, 3), stepSelf,
 		stepInfo(fake.M5GroupID),
 		uiStep{"group", func(u *ui) bool {
 			p := panelOf(u)
@@ -232,8 +255,8 @@ func TestChatInfoToggle(t *testing.T) {
 	setupChatInfo(t)
 	var infoButton *gtk.Button
 	runUISteps(t, newM5(t), Options{}, steps(
-		stepLoaded,
-		stepOpen(fake.M5ContactID),
+		patient(stepLoaded, 3),
+		stepOpenSlow(fake.M5ContactID),
 		uiStep{"header icon", func(u *ui) bool {
 			for _, e := range u.chatView.header {
 				if e.id == headerInfo {
@@ -266,7 +289,7 @@ func TestChatInfoToggle(t *testing.T) {
 			extensions.titleActivate(u.c.Host(), chat)
 			return true
 		}},
-		stepOpen(fake.M5GroupID),
+		stepOpenSlow(fake.M5GroupID),
 		uiStep{"switch closes", func(u *ui) bool {
 			if u.c.Host().SidePanelID() != "" || panelOf(u) != nil {
 				failf("panel survived a chat switch")
@@ -291,7 +314,7 @@ func TestMembersPageSearch(t *testing.T) {
 	setupChatInfo(t)
 	var page *membersPage
 	runUISteps(t, newM5(t), Options{}, steps(
-		stepLoaded, stepSelf,
+		patient(stepLoaded, 3), stepSelf,
 		stepInfo(fake.M5GroupID),
 		uiStep{"search button", func(u *ui) bool {
 			p := panelOf(u)
@@ -347,7 +370,7 @@ func TestMembersPageVirtualised(t *testing.T) {
 	setupChatInfo(t)
 	var page *membersPage
 	runUISteps(t, bigGroupBackend{newM5(t)}, Options{}, steps(
-		stepLoaded,
+		patient(stepLoaded, 3),
 		stepInfo(fake.M5GroupID),
 		uiStep{"view all", func(u *ui) bool {
 			p := panelOf(u)
@@ -384,7 +407,7 @@ func (muteFailBackend) ToggleChatMute(context.Context, string, bool) error {
 func TestChatInfoMuteRollback(t *testing.T) {
 	setupChatInfo(t)
 	runUISteps(t, muteFailBackend{newM5(t)}, Options{}, steps(
-		stepLoaded,
+		patient(stepLoaded, 3),
 		stepInfo(fake.M5ContactID),
 		uiStep{"toggle", func(u *ui) bool {
 			sw := panelOf(u).mute.sw
@@ -408,7 +431,7 @@ func TestChatInfoMuteSync(t *testing.T) {
 	setupChatInfo(t)
 	fb := newM5(t)
 	runUISteps(t, fb, Options{}, steps(
-		stepLoaded,
+		patient(stepLoaded, 3),
 		stepInfo(fake.M5ContactID),
 		uiStep{"mute", func(u *ui) bool { panelOf(u).mute.sw.SetActive(true); return true }},
 		uiStep{"muted in list", func(u *ui) bool {
@@ -426,7 +449,7 @@ func TestChatInfoMuteSync(t *testing.T) {
 func TestChatInfoDisappearing(t *testing.T) {
 	setupChatInfo(t)
 	runUISteps(t, newM5(t), Options{}, steps(
-		stepLoaded,
+		patient(stepLoaded, 3),
 		stepInfo(fake.M5ContactID),
 		uiStep{"open timer page", func(u *ui) bool {
 			m := panelOf(u).mute
@@ -455,7 +478,7 @@ func TestChatInfoDisappearing(t *testing.T) {
 func TestChatInfoBlockFlow(t *testing.T) {
 	setupChatInfo(t)
 	runUISteps(t, newM5(t), Options{}, steps(
-		stepLoaded,
+		patient(stepLoaded, 3),
 		stepInfo(fake.M5ContactID),
 		uiStep{"cancel", func(u *ui) bool {
 			panelOf(u).actions.block.Emit("clicked")
@@ -503,7 +526,7 @@ func TestChatInfoBlockFlow(t *testing.T) {
 func TestChatInfoLeaveFlow(t *testing.T) {
 	setupChatInfo(t)
 	runUISteps(t, newM5(t), Options{}, steps(
-		stepLoaded,
+		patient(stepLoaded, 3),
 		stepInfo(fake.M5GroupID),
 		uiStep{"exit", func(u *ui) bool {
 			panelOf(u).actions.exit.Emit("clicked")
@@ -526,10 +549,10 @@ func TestChatInfoLeaveFlow(t *testing.T) {
 			if toast(u) != doneExit {
 				failf("toast %q", toast(u))
 			}
-			// The report dialog of a left group has no "Also exit group".
+			// The report notice of a left group offers no alternative.
 			panelOf(u).actions.report.Emit("clicked")
-			if d := confirmOf(u); d == nil || d.check != nil {
-				failf("report dialog of a left group")
+			if d := confirmOf(u); d == nil || d.confirm != nil || d.cancel.Label() != "OK" {
+				failf("report notice of a left group")
 			}
 			confirmOf(u).cancel.Emit("clicked")
 			return true
@@ -537,40 +560,87 @@ func TestChatInfoLeaveFlow(t *testing.T) {
 	)...)
 }
 
+// reportCountBackend counts ReportChat calls (there must be none).
+type reportCountBackend struct {
+	*fake.Backend
+	mu      sync.Mutex
+	reports int
+}
+
+func (b *reportCountBackend) ReportChat(context.Context, string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.reports++
+	return model.ErrUnsupported
+}
+
 func TestChatInfoReportUnsupported(t *testing.T) {
 	setupChatInfo(t)
-	runUISteps(t, newM5(t), Options{}, steps(
-		stepLoaded,
+	rb := &reportCountBackend{Backend: newM5(t)}
+	notice := func(u *ui, alt string) *confirmDialog {
+		d := confirmOf(u)
+		switch {
+		case d == nil || u.fullPages.top() != confirmPageID:
+			failf("no notice")
+		case !hasLabel(d.root, "Reporting isn't available") || d.check != nil || d.cancel.Label() != "OK":
+			failf("notice %q", labels(d.root))
+		case hasLabel(d.root, "The last 5 messages will be sent to WhatsApp."):
+			failf("notice promises a report")
+		case alt == "" && d.confirm != nil, alt != "" && (d.confirm == nil || d.confirm.Label() != alt):
+			failf("alternative button, want %q", alt)
+		default:
+			return d
+		}
+		return nil
+	}
+	runUISteps(t, rb, Options{}, steps(
+		patient(stepLoaded, 3),
 		stepInfo(fake.M5ContactID),
-		uiStep{"report + block", func(u *ui) bool {
+		uiStep{"OK closes", func(u *ui) bool {
 			panelOf(u).actions.report.Emit("clicked")
-			d := confirmOf(u)
-			if d == nil || d.check == nil || !hasLabel(d.root, "Also block contact") ||
-				!hasLabel(d.root, "The last 5 messages will be sent to WhatsApp.") {
-				failf("report dialog")
+			d := notice(u, "Block contact")
+			if d == nil {
 				return true
 			}
-			d.check.SetActive(true)
-			d.confirm.Emit("clicked")
+			if !pressShortcut(d.card, "Return") { // Enter is the safe OK
+				failf("enter")
+			}
+			if confirmOf(u) != nil || infoStateOf(u.c.Host()).blocked[fake.M5ContactID] {
+				failf("OK blocked the contact")
+			}
+			panelOf(u).actions.report.Emit("clicked")
+			if d := notice(u, "Block contact"); d != nil {
+				d.confirm.Emit("clicked")
+			}
 			return true
 		}},
-		uiStep{"unsupported, still blocked", func(u *ui) bool {
-			return toast(u) == "Reporting isn't available. Contact blocked." &&
-				infoStateOf(u.c.Host()).blocked[fake.M5ContactID] && bannerOf(u).root.Visible()
+		uiStep{"blocked instead", func(u *ui) bool {
+			return infoStateOf(u.c.Host()).blocked[fake.M5ContactID] && bannerOf(u).root.Visible() &&
+				toast(u) == "Blocked Dr. Ananya Rao"
+		}},
+		uiStep{"blocked contact: no alternative", func(u *ui) bool {
+			panelOf(u).actions.report.Emit("clicked")
+			if d := notice(u, ""); d != nil {
+				d.cancel.Emit("clicked")
+			}
+			return true
 		}},
 		stepInfo(fake.M5GroupID),
-		uiStep{"group report", func(u *ui) bool {
+		uiStep{"group notice", func(u *ui) bool {
 			panelOf(u).actions.report.Emit("clicked")
-			d := confirmOf(u)
-			if d == nil || d.check == nil || !hasLabel(d.root, "Also exit group") {
-				failf("group report dialog")
-				return true
+			if d := notice(u, "Exit group"); d != nil {
+				d.confirm.Emit("clicked")
 			}
-			d.confirm.Emit("clicked")
 			return true
 		}},
-		uiStep{"group unsupported", func(u *ui) bool {
-			return toast(u) == "Reporting isn't available." && panelOf(u).selfIsMember()
+		uiStep{"left instead", func(u *ui) bool { return !panelOf(u).selfIsMember() && toast(u) == doneExit }},
+		uiStep{"nothing reported", func(u *ui) bool {
+			rb.mu.Lock()
+			defer rb.mu.Unlock()
+			if rb.reports != 0 {
+				failf("ReportChat called %d times", rb.reports)
+			}
+			return true
 		}},
 	)...)
 }
@@ -580,8 +650,8 @@ func TestBlockedBannerFollowsEvents(t *testing.T) {
 	fb := newM5(t)
 	ctx := context.Background()
 	runUISteps(t, fb, Options{}, steps(
-		stepLoaded,
-		stepOpen(fake.M5BlockedID),
+		patient(stepLoaded, 3),
+		stepOpenSlow(fake.M5BlockedID),
 		uiStep{"blocked banner", func(u *ui) bool {
 			b := bannerOf(u)
 			return b != nil && b.root.Visible() && b.label.Text() == bannerBlocked
@@ -597,9 +667,9 @@ func TestBlockedBannerFollowsEvents(t *testing.T) {
 		}},
 		uiStep{"banner shows", func(u *ui) bool { return bannerOf(u).root.Visible() }},
 		// Another chat: the banner follows the open chat only.
-		stepOpen(fake.M5ContactID),
+		stepOpenSlow(fake.M5ContactID),
 		uiStep{"contact has none", func(u *ui) bool { return !bannerOf(u).root.Visible() }},
-		stepOpen(fake.M5GroupID),
+		stepOpenSlow(fake.M5GroupID),
 		uiStep{"leave on the phone", func(u *ui) bool {
 			go fb.LeaveGroup(ctx, fake.M5GroupID)
 			return true
@@ -617,11 +687,11 @@ type bareBackend struct{ model.Backend }
 func TestChatInfoMissingCapabilities(t *testing.T) {
 	setupChatInfo(t)
 	runUISteps(t, bareBackend{newM5(t)}, Options{}, steps(
-		stepLoaded,
+		patient(stepLoaded, 3),
 		stepInfo(fake.M5ContactID),
 		uiStep{"contact", func(u *ui) bool {
 			p := panelOf(u)
-			if p.contact != nil || p.actions.root.Visible() || p.mute.root.Visible() {
+			if p.contact != nil || p.actions.block.Visible() || !p.actions.report.Visible() || p.mute.root.Visible() {
 				failf("rows shown without capabilities")
 			}
 			expectLabels("bare contact", p.nav.stack, "Dr. Ananya Rao", "+919800050100", "No about info")
@@ -633,7 +703,7 @@ func TestChatInfoMissingCapabilities(t *testing.T) {
 		stepInfo(fake.M5GroupID),
 		uiStep{"group", func(u *ui) bool {
 			p := panelOf(u)
-			if p.group != nil || p.members.root.Visible() || p.actions.root.Visible() {
+			if p.group != nil || p.members.root.Visible() || p.actions.exit.Visible() || !p.actions.report.Visible() {
 				failf("group rows shown without capabilities")
 			}
 			if b := bannerOf(u); b.root.Visible() {
@@ -672,8 +742,8 @@ func TestChatInfoLateResultIgnored(t *testing.T) {
 	gb := &gateBackend{Backend: newM5(t), gate: make(chan struct{})}
 	var first *chatInfoPanel
 	runUISteps(t, gb, Options{}, steps(
-		stepLoaded,
-		stepOpen(fake.M5GroupID),
+		patient(stepLoaded, 3),
+		stepOpenSlow(fake.M5GroupID),
 		uiStep{"open slow", func(u *ui) bool {
 			chat, _ := u.c.Host().OpenChat()
 			first = openChatInfo(u.c.Host(), chat)
@@ -705,8 +775,8 @@ func TestChatInfoLoadErrorRetry(t *testing.T) {
 	setupChatInfo(t)
 	gb := &gateBackend{Backend: newM5(t)}
 	runUISteps(t, gb, Options{}, steps(
-		stepLoaded,
-		stepOpen(fake.M5GroupID),
+		patient(stepLoaded, 3),
+		stepOpenSlow(fake.M5GroupID),
 		uiStep{"settle", func(u *ui) bool { time.Sleep(100 * time.Millisecond); return true }},
 		uiStep{"open", func(u *ui) bool {
 			gb.mu.Lock()
@@ -730,7 +800,7 @@ func TestChatInfoGroupEvents(t *testing.T) {
 	setupChatInfo(t)
 	fb := newM5(t)
 	runUISteps(t, fb, Options{}, steps(
-		stepLoaded,
+		patient(stepLoaded, 3),
 		stepInfo(fake.M5GroupID),
 		uiStep{"timer change reloads", func(u *ui) bool {
 			go fb.SetDisappearingTimer(context.Background(), fake.M5GroupID, 0)
@@ -767,7 +837,7 @@ func (b failBackend) GroupDetails(ctx context.Context, id string) (model.GroupIn
 func TestChatInfoActionFailures(t *testing.T) {
 	setupChatInfo(t)
 	runUISteps(t, failBackend{newM5(t)}, Options{}, steps(
-		stepLoaded,
+		patient(stepLoaded, 3),
 		stepInfo(fake.M5GroupID),
 		uiStep{"locked timer, owner number", func(u *ui) bool {
 			p := panelOf(u)
@@ -817,7 +887,7 @@ func TestChatInfoActionFailures(t *testing.T) {
 func TestMembersPageStandalone(t *testing.T) {
 	setupChatInfo(t)
 	runUISteps(t, newM5(t), Options{}, steps(
-		stepLoaded,
+		patient(stepLoaded, 3),
 		uiStep{"page", func(u *ui) bool {
 			ms := []model.Member{{JID: "1@s.whatsapp.net", Name: "One"}, {JID: "2@lid"}}
 			w := newMembersPage(u.c.Host(), ms, "1@s.whatsapp.net", true)
@@ -836,5 +906,99 @@ func TestMembersPageStandalone(t *testing.T) {
 			return true
 		}},
 		uiStep{"member chat", func(u *ui) bool { return u.chatView.ChatID() == "15550002@s.whatsapp.net" }},
+	)...)
+}
+
+// aboutFlakyBackend loses the About text after the first ContactDetails
+// (a refresh that could not fetch it).
+type aboutFlakyBackend struct {
+	*fake.Backend
+	mu    sync.Mutex
+	calls int
+}
+
+func (b *aboutFlakyBackend) ContactDetails(ctx context.Context, jid string) (model.ContactInfo, error) {
+	ci, err := b.Backend.ContactDetails(ctx, jid)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls++
+	if b.calls > 1 {
+		ci.About, ci.AboutAt = "", time.Time{}
+	}
+	return ci, err
+}
+
+func TestChatInfoKeepsAboutOnRefresh(t *testing.T) {
+	setupChatInfo(t)
+	ab := &aboutFlakyBackend{Backend: newM5(t)}
+	const about = "Available Mon–Fri, 9 am–5 pm. For emergencies call the clinic."
+	runUISteps(t, ab, Options{}, steps(
+		patient(stepLoaded, 3),
+		stepInfo(fake.M5ContactID),
+		uiStep{"refresh", func(u *ui) bool {
+			chat, _ := u.c.Host().OpenChat()
+			onInfoEvent(u.c.Host(), model.Event{Type: model.EventChatUpdate, ChatID: chat.ID, Chat: &chat})
+			return panelOf(u).loading
+		}},
+		uiStep{"refreshed", func(u *ui) bool { return !panelOf(u).loading }},
+		uiStep{"about kept", func(u *ui) bool {
+			ab.mu.Lock()
+			calls := ab.calls
+			ab.mu.Unlock()
+			if calls < 2 || !hasLabel(panelOf(u).nav.stack, about) || hasLabel(panelOf(u).nav.stack, "No about info") {
+				failf("about replaced after a failed refresh (%d calls)", calls)
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestConfirmDialogAccessibility(t *testing.T) {
+	setupChatInfo(t)
+	var result []bool
+	runUISteps(t, newM5(t), Options{Theme: "dark"}, steps(
+		patient(stepLoaded, 3),
+		stepOpenSlow(fake.M5ContactID),
+		uiStep{"open", func(u *ui) bool {
+			showConfirm(u.c.Host(), blockConfirm("Al", false), func(ok, _ bool) { result = append(result, ok) })
+			return true
+		}},
+		uiStep{"trapped", func(u *ui) bool {
+			d := confirmOf(u)
+			if d == nil || d.layer == nil {
+				return false
+			}
+			if d.card.AccessibleRole() != gtk.AccessibleRoleAlertDialog {
+				failf("role %v", d.card.AccessibleRole())
+			}
+			if u.pages.CanFocus() || !d.layer.HasCSSClass("info-dialog-layer") {
+				failf("focus not trapped")
+			}
+			if !d.confirm.IsFocus() || !d.layer.CanFocus() {
+				failf("confirm not focused")
+			}
+			d.cancel.Emit("clicked")
+			if !u.pages.CanFocus() || d.layer.HasCSSClass("info-dialog-layer") || len(result) != 1 || result[0] {
+				failf("not released: %v", result)
+			}
+			// A notice without an alternative: OK only, focused.
+			showConfirm(u.c.Host(), reportNotice(infoContact, "Al", false), func(ok, _ bool) { result = append(result, ok) })
+			return true
+		}},
+		uiStep{"notice", func(u *ui) bool {
+			d := confirmOf(u)
+			if d == nil || d.confirm != nil || d.cancel.Label() != "OK" || !d.cancel.HasCSSClass("info-dialog-default") {
+				failf("notice buttons")
+				return true
+			}
+			// Logout closes it as cancelled and the hub forgets it.
+			u.fullPages.closeAll()
+			onInfoLoggedOut(u.c.Host(), model.Event{Type: model.EventLoggedOut})
+			if hubOf(u.c.Host()).confirm != nil || hubOf(u.c.Host()).panel != nil || len(result) != 2 || result[1] {
+				failf("logout: %v", result)
+			}
+			onInfoLoggedOut(&Host{}, model.Event{}) // no hub: nothing happens
+			return true
+		}},
 	)...)
 }

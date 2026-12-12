@@ -122,9 +122,11 @@ func memberNumber(m model.Member) string {
 	return Member{JID: m.JID, Phone: m.Phone}.Number()
 }
 
-// MemberTitle is the member's row title: "You" for self, else the name,
-// else the phone number, else "~<digits>" for a LID-only member, else the
-// JID.
+// MemberTitle is the member's row title: "You" for self, else the best
+// known name (push name included), else the phone number, else the
+// translated UnknownMember ("Unknown") for a LID-only member, else the JID
+// (Member.Label). A LID-only member is still found by its digits
+// (FilterMembers).
 func MemberTitle(m model.Member, selfJID string) string {
 	if selfJID != "" && m.JID == selfJID {
 		return i18n.T("You")

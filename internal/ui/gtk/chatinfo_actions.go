@@ -26,20 +26,26 @@ const (
 )
 
 // runInfoCall runs f off the main thread with a bounded context and posts
-// its result to done (main thread). Without a main loop poster done gets
-// the zero value at once.
+// its result to done (main thread). A result that arrives after a logout
+// (or a logout and a new login) is dropped: the account's infoState is
+// replaced at logout, so it doubles as the session token. Without a main
+// loop poster done gets the zero value at once.
 func runInfoCall[T any](h *Host, f func(ctx context.Context) T, done func(T)) {
 	if h == nil || h.c == nil || h.c.Post == nil {
 		var zero T
 		done(zero)
 		return
 	}
-	c := h.c
+	c, session := h.c, infoStateOf(h)
 	go func() {
 		ctx, cancel := context.WithTimeout(ctxOf(c), infoLoadTimeout)
 		defer cancel()
 		v := f(ctx)
-		c.Post(func() { done(v) })
+		c.Post(func() {
+			if infoStateOf(h) == session {
+				done(v)
+			}
+		})
 	}()
 }
 
@@ -328,7 +334,7 @@ func (s *actionsSection) Refresh() {
 	s.block.SetVisible(contact && blocker)
 	s.blockLabel.SetText(blockLabel(s.p.actionName(), s.p.blocked()))
 	s.exit.SetVisible(!contact && groups && s.p.group != nil && s.p.selfIsMember())
-	s.report.SetVisible(blocker)
+	s.report.SetVisible(true) // the notice needs no capability
 	s.root.SetVisible(s.block.Visible() || s.exit.Visible() || s.report.Visible())
 }
 
@@ -362,52 +368,32 @@ func (s *actionsSection) onExit() {
 	})
 }
 
+// onReport explains that reporting is not available (user decision:
+// nothing is sent, Blocker.ReportChat is never called) and offers the
+// alternative: block the contact, or exit the group.
 func (s *actionsSection) onReport() {
-	bl, ok := s.p.h.Backend().(model.Blocker)
-	if s.busy || !ok {
+	if s.busy {
 		return
 	}
 	h, kind, id, name := s.p.h, s.p.kind, s.p.chat.ID, s.p.actionName()
-	gs, canExit := h.Backend().(model.GroupService)
-	canExit = canExit && kind == infoGroup && s.p.selfIsMember()
+	_, canBlock := h.Backend().(model.Blocker)
+	_, canExit := h.Backend().(model.GroupService)
+	alt := false
+	if kind == infoContact {
+		alt = canBlock && !s.p.blocked()
+	} else {
+		alt = canExit && s.p.group != nil && s.p.selfIsMember()
+	}
 	s.busy = true
-	showConfirm(h, reportConfirm(kind, name, canExit), func(ok, checked bool) {
+	showConfirm(h, reportNotice(kind, name, alt), func(ok, _ bool) {
 		s.busy = false
-		if !ok {
-			return
-		}
-		extra := ""
 		switch {
-		case checked && kind == infoContact:
-			extra = extraBlock
-		case checked && canExit:
-			extra = extraExit
+		case !ok || !alt:
+		case kind == infoContact:
+			setChatBlocked(h, id, name, true)
+		default:
+			leaveGroup(h, id)
 		}
-		type outcome struct{ report, extra error }
-		runInfoCall(h, func(ctx context.Context) outcome {
-			var o outcome
-			o.report = bl.ReportChat(ctx, id)
-			switch extra {
-			case extraBlock:
-				o.extra = bl.SetBlocked(ctx, id, true)
-			case extraExit:
-				o.extra = gs.LeaveGroup(ctx, id)
-			}
-			return o
-		}, func(o outcome) {
-			if o.report != nil && !errors.Is(o.report, model.ErrUnsupported) {
-				log.Printf("chat info report %s: %v", id, o.report)
-			}
-			h.Toast(reportOutcome(o.report, extra, o.extra))
-			if o.extra == nil {
-				switch extra {
-				case extraBlock:
-					infoStateChanged(h, id, infoStateOf(h).setBlocked(id, true))
-				case extraExit:
-					markLeft(h, id)
-				}
-			}
-		})
 	})
 }
 

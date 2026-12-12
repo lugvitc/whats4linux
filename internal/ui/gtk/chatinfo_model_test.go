@@ -1,8 +1,8 @@
 package gtkui
 
 import (
+	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -124,42 +124,33 @@ func TestConfirmSpecs(t *testing.T) {
 	if e.Title != `Exit "Team 🚀"?` || !strings.Contains(e.Body, "Only group admins") || !e.Danger {
 		t.Errorf("exit %+v", e)
 	}
-	r := reportConfirm(infoContact, "Bob", false)
-	if r.Title != "Report Bob?" || r.Check != "Also block contact" || !strings.Contains(r.Body, "last 5 messages") {
-		t.Errorf("report contact %+v", r)
-	}
-	if r := reportConfirm(infoGroup, "G", true); r.Check != "Also exit group" {
-		t.Errorf("report group %+v", r)
-	}
-	if r := reportConfirm(infoGroup, "G", false); r.Check != "" {
-		t.Errorf("report left group %+v", r)
-	}
 	long := strings.Repeat("x", 10<<10)
 	if got := blockConfirm(long, false).Title; len(got) != len(long)+len("Block ?") {
 		t.Error("long name")
 	}
 }
 
-func TestReportOutcome(t *testing.T) {
-	unsup := fmt.Errorf("x: %w", model.ErrUnsupported)
-	boom := errors.New("boom")
-	cases := []struct {
-		report   error
-		extra    string
-		extraErr error
-		want     string
-	}{
-		{nil, "", nil, "Report sent."},
-		{unsup, "", nil, "Reporting isn't available."},
-		{boom, "", nil, "Couldn't report. Try again."},
-		{unsup, extraBlock, nil, "Reporting isn't available. Contact blocked."},
-		{unsup, extraBlock, boom, "Reporting isn't available. Couldn't block the contact."},
-		{nil, extraExit, nil, "Report sent. You left the group."},
-		{unsup, extraExit, boom, "Reporting isn't available. Couldn't exit the group."},
+func TestReportNotice(t *testing.T) {
+	c := reportNotice(infoContact, "Bob", true)
+	if c.Title != "Reporting isn't available" || c.Cancel != "OK" || c.Confirm != "Block contact" || !c.Danger ||
+		!c.SafeDefault || c.Check != "" || !strings.Contains(c.Body, "can't report chats") ||
+		!strings.Contains(c.Body, "Bob") || !strings.Contains(c.Body, "WhatsApp on your phone") {
+		t.Errorf("contact notice %+v", c)
 	}
-	for _, c := range cases {
-		if got := reportOutcome(c.report, c.extra, c.extraErr); got != c.want {
-			t.Errorf("reportOutcome(%v, %q, %v) = %q, want %q", c.report, c.extra, c.extraErr, got, c.want)
+	g := reportNotice(infoGroup, "Team 🚀", true)
+	if g.Confirm != "Exit group" || !g.Danger || !strings.Contains(g.Body, `"Team 🚀"`) {
+		t.Errorf("group notice %+v", g)
+	}
+	for _, k := range []infoKind{infoContact, infoGroup} {
+		n := reportNotice(k, "X", false)
+		if n.Confirm != "" || n.Danger || n.Cancel != "OK" {
+			t.Errorf("notice without an alternative %+v", n)
+		}
+		// Reporting is never promised.
+		for _, bad := range []string{"last 5 messages", "will be sent", "Report"} {
+			if strings.Contains(n.Body, bad) || n.Confirm == bad {
+				t.Errorf("notice promises a report: %+v", n)
+			}
 		}
 	}
 }
@@ -221,5 +212,101 @@ func TestInfoStateApply(t *testing.T) {
 func TestShotFixtureIDs(t *testing.T) {
 	if shotGroupID != fake.M5GroupID || shotContactID != fake.M5ContactID || shotBlockedID != fake.M5BlockedID {
 		t.Fatal("screenshot fixture IDs differ from the fake m5 scenario")
+	}
+}
+
+// avatarPathBackend records AvatarPath calls.
+type avatarPathBackend struct {
+	model.Backend
+	calls chan string
+}
+
+func (b avatarPathBackend) AvatarPath(_ context.Context, id string) (string, error) {
+	b.calls <- id
+	return "/p/" + id, nil
+}
+
+func TestAvatarJobs(t *testing.T) {
+	calls := make(chan string, 10)
+	c := limitedAvatarContext(&Context{Backend: avatarPathBackend{calls: calls}}, context.Background())
+	j := jobsOf(c)
+	if j == nil || jobsOf(nil) != nil || jobsOf(&Context{}) != nil {
+		t.Fatal("jobsOf")
+	}
+	// Not wanted: skipped without a backend call.
+	if p, err := c.Backend.AvatarPath(context.Background(), "a"); p != "" || err != nil || len(calls) != 0 {
+		t.Fatalf("unwanted load ran: %q %v", p, err)
+	}
+	j.add("a")
+	j.add("a")
+	j.add("")
+	if p, err := c.Backend.AvatarPath(context.Background(), "a"); p != "/p/a" || err != nil || <-calls != "a" {
+		t.Fatalf("wanted load: %q %v", p, err)
+	}
+	j.remove("a")
+	if !j.wanted("a") {
+		t.Fatal("refcount dropped too early")
+	}
+	j.remove("a")
+	j.remove("a")
+	j.remove("")
+	if j.wanted("a") {
+		t.Fatal("still wanted")
+	}
+	var nilJobs *avatarJobs
+	nilJobs.add("x")
+	nilJobs.remove("x")
+	if !nilJobs.wanted("x") {
+		t.Fatal("nil jobs must allow every load")
+	}
+	// A full semaphore honours the context.
+	l := c.Backend.(limitedAvatars)
+	for range cap(l.sem) {
+		l.sem <- struct{}{}
+	}
+	j.add("b")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := l.AvatarPath(ctx, "b"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("blocked wait: %v", err)
+	}
+	// Released while waiting: skipped after the wait.
+	done := make(chan string)
+	go func() { p, _ := l.AvatarPath(context.Background(), "b"); done <- p }()
+	j.remove("b")
+	<-l.sem
+	if p := <-done; p != "" {
+		t.Fatalf("stale load ran: %q", p)
+	}
+	if limitedAvatarContext(nil, context.Background()) != nil {
+		t.Fatal("nil context")
+	}
+	if lc := limitedAvatarContext(&Context{}, context.Background()); lc.Backend != nil {
+		t.Fatal("nil backend wrapped")
+	}
+}
+
+func TestRunInfoCallSession(t *testing.T) {
+	posted := make(chan func(), 4)
+	h := &Host{c: &Context{Ctx: context.Background(), Post: func(f func()) { posted <- f }}}
+	got := 0
+	runInfoCall(h, func(context.Context) int { return 7 }, func(v int) { got = v })
+	(<-posted)()
+	if got != 7 {
+		t.Fatalf("result %d", got)
+	}
+	// Logout (Ext reset) before the result lands: dropped.
+	got = 0
+	runInfoCall(h, func(context.Context) int { return 8 }, func(v int) { got = v })
+	f := <-posted
+	h.resetExt()
+	f()
+	if got != 0 {
+		t.Fatal("result of the old session applied")
+	}
+	// No poster: zero value at once.
+	runInfoCall(&Host{}, func(context.Context) int { return 9 }, func(v int) { got = v + 1 })
+	if got != 1 {
+		t.Fatalf("no poster: %d", got)
 	}
 }
