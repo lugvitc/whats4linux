@@ -191,7 +191,7 @@ func TestSupersededJumpNoToast(t *testing.T) {
 		uiStep{"two jumps", func(u *ui) bool {
 			h := u.c.host()
 			jumpToPinned(h, a, "never-stored") // pages back, then superseded
-			jumpOrToast(h, a, "al0000")         // the oldest message: found
+			jumpOrToast(h, a, "al0000")        // the oldest message: found
 			return true
 		}},
 		uiStep{"second found", func(u *ui) bool { return u.chatView.Highlighted() == "m_al0000" }},

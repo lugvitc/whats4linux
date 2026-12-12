@@ -36,8 +36,8 @@ type chatRow struct {
 	pin     *gtk.DrawingArea
 	muted   *gtk.DrawingArea
 
-	id                   string // chat bound to the row
-	avatarID, avatarName string // what the avatar currently shows
+	id                   string        // chat bound to the row
+	avatarID, avatarName string        // what the avatar currently shows
 	names                view.NameFunc // mention names in the preview (nil = "@<digits>")
 }
 
