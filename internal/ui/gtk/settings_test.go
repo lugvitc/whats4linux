@@ -138,6 +138,15 @@ func TestSettingsSaveError(t *testing.T) {
 	if got := blockUnknownSaveError(fmt.Errorf("x: %w", model.ErrUnsupported)); got != settingsErrBlockUnknwn {
 		t.Fatalf("block unknown unsupported: %q", got)
 	}
+	if got := startAtLoginSaveError(fmt.Errorf("autostart: %w", model.ErrNotAllowed)); got != settingsErrAutostartForeign {
+		t.Fatalf("start at login foreign entry: %q", got)
+	}
+	if got := startAtLoginSaveError(fmt.Errorf("x: %w", model.ErrUnsupported)); got != "Not supported on this system" {
+		t.Fatalf("start at login unsupported: %q", got)
+	}
+	if got := settingsSaveError(fmt.Errorf("x: %w", model.ErrNotAllowed)); got != "Couldn't save the setting" {
+		t.Fatalf("generic not allowed: %q", got)
+	}
 	if got := blockUnknownSaveError(errors.New("boom")); got != "Couldn't save the setting" {
 		t.Fatalf("block unknown other: %q", got)
 	}
