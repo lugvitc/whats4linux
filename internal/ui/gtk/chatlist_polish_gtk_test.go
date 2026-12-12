@@ -61,6 +61,19 @@ func TestSidebarMuteExpiryGTK(t *testing.T) {
 			t.Fatal("bell still shown")
 		}
 	}
+	// A refresh after a mute ended (before the timer) clears it right away
+	// and arms for the next end.
+	now := time.Now()
+	s.SetChats([]model.Chat{
+		{ID: "d@s.whatsapp.net", Name: "D", Muted: true, MutedUntil: now.Add(-time.Millisecond)},
+		{ID: "e@s.whatsapp.net", Name: "E", Muted: true, MutedUntil: now.Add(time.Hour)},
+	})
+	if d, _ := s.list.chat("d@s.whatsapp.net"); d.Muted {
+		t.Fatal("ended mute kept by a refresh")
+	}
+	if !s.muteAt.Equal(now.Add(time.Hour)) {
+		t.Fatalf("timer armed for %v", s.muteAt)
+	}
 	// A new timed mute re-arms; Reset clears everything.
 	s.SetChats([]model.Chat{{ID: "c@s.whatsapp.net", Name: "C", Muted: true, MutedUntil: time.Now().Add(time.Hour)}})
 	if s.muteTimer == 0 {

@@ -17,4 +17,5 @@ result
 docs/*
 !docs/specs/
 !docs/plans/
+!docs/verification/
 .agent/
