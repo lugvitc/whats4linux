@@ -165,7 +165,20 @@ func mergeReceiptTimesSQL(extra string) string {
 // Played.
 type ReceiptCount struct{ Delivered, Read, Played int }
 
-// count adds r to c.
+// CountReceipts counts rs at each status (see ReceiptCount); among (nil =
+// everyone) restricts the count to those recipient JIDs. Rows without any
+// time (expected-recipient snapshots) count nowhere.
+func CountReceipts(rs []Receipt, among map[string]bool) ReceiptCount {
+	var c ReceiptCount
+	for _, r := range rs {
+		if among == nil || among[r.RecipientJID] {
+			c = c.add(r)
+		}
+	}
+	return c
+}
+
+// add adds r to c.
 func (c ReceiptCount) add(r Receipt) ReceiptCount {
 	switch {
 	case !r.PlayedAt.IsZero():
@@ -322,4 +335,78 @@ func (s *Store) ImportReceipts(chatJID string, rs []MessageReceipt) (int, error)
 		return 0, err
 	}
 	return n, nil
+}
+
+// ReceiptsOf returns the receipts of each message of ids in chatJID, rows
+// without any time (snapshot rows) included, each message's rows ordered
+// by recipient. Messages without rows are absent from the map.
+func (s *Store) ReceiptsOf(chatJID string, ids []string) (map[string][]Receipt, error) {
+	out := map[string][]Receipt{}
+	for start := 0; start < len(ids); start += statusChunk {
+		chunk := ids[start:min(start+statusChunk, len(ids))]
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, chatJID)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		if err := s.receiptsChunk(out, args, len(chunk)); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) receiptsChunk(out map[string][]Receipt, args []any, n int) error {
+	rows, err := s.db.Query(`SELECT message_id, recipient_jid, delivered_at, read_at, played_at
+		FROM message_receipts WHERE chat_jid = ? AND message_id IN (`+placeholders(n)+`)
+		ORDER BY message_id, recipient_jid`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var r Receipt
+		var d, rd, p sql.NullInt64
+		if err := rows.Scan(&id, &r.RecipientJID, &d, &rd, &p); err != nil {
+			return err
+		}
+		r.DeliveredAt, r.ReadAt, r.PlayedAt = unixOrZero(d), unixOrZero(rd), unixOrZero(p)
+		out[id] = append(out[id], r)
+	}
+	return rows.Err()
+}
+
+// SnapshotRecipients records who is expected to receive message (chatJID,
+// id): one row per recipient JID with no times, in one write transaction.
+// Existing rows are kept as they are (a receipt that arrived first keeps
+// its times). Empty JIDs are skipped. It reports false, writing nothing,
+// when the message is not stored (yet).
+func (s *Store) SnapshotRecipients(chatJID, id string, recipients []string) (bool, error) {
+	if chatJID == "" || id == "" {
+		return false, errors.New("store: empty chat JID or message ID")
+	}
+	var stored bool
+	err := s.write(func(tx *sql.Tx) error {
+		ok, err := exists(tx, chatJID, id)
+		if err != nil || !ok {
+			stored = false
+			return err
+		}
+		stored = true
+		for _, r := range recipients {
+			if r == "" {
+				continue
+			}
+			if _, err := tx.Exec(`INSERT INTO message_receipts (chat_jid, message_id, recipient_jid)
+				VALUES (?, ?, ?) ON CONFLICT (chat_jid, message_id, recipient_jid) DO NOTHING`, chatJID, id, r); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return stored, nil
 }
