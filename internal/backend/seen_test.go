@@ -128,7 +128,7 @@ func TestOfflineSyncEndsOnDisconnectAndExpiry(t *testing.T) {
 	}
 	// Logout forgets held notifications.
 	b.offSync.begin(now)
-	b.offSync.hold(model.Notification{ChatID: dm}, now)
+	b.offSync.hold(model.Notification{ChatID: dm}, now, false)
 	b.forgetSession()
 	if got := b.offSync.end(); len(got) != 0 {
 		t.Fatalf("held across logout: %+v", got)
@@ -142,6 +142,17 @@ func TestSummaryNote(t *testing.T) {
 	}
 	if got := summaryNote(heldNote{note: n, count: 5}); got.Body != "5 new messages" || got.Title != "T" {
 		t.Fatalf("many %+v", got)
+	}
+	// Reactions and security notes are not messages.
+	for _, c := range []struct {
+		count, others int
+		want          string
+	}{
+		{1, 1, "hello"}, {2, 2, "2 new notifications"}, {3, 1, "3 new notifications"}, {2, 0, "2 new messages"},
+	} {
+		if got := summaryNote(heldNote{note: n, count: c.count, others: c.others}); got.Body != c.want {
+			t.Fatalf("%d/%d: %+v, want %q", c.count, c.others, got, c.want)
+		}
 	}
 }
 

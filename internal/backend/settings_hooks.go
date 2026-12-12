@@ -7,8 +7,9 @@ package backend
 // (privacy_sync.go) stores them (ReadReceiptsChanged/MessagesChanged,
 // privacyMerge semantics, under settingsSvcMu).
 //
-// Both kinds of notification go through deliverNotification like message
-// notifications: held and summarised during an offline sync, and shown
+// Both kinds of notification follow notifyRule for their chat and go
+// through deliverOtherNotification: held and summarised during an
+// offline sync like message notifications, and shown
 // as a banner only while the global switch is on (the UI decides that
 // from Settings.MessageNotifications; see notifyRule).
 
@@ -47,16 +48,26 @@ func settingsEventHook(b *Backend, _ *session, evt any) {
 // (the in-memory app_settings.json copy).
 func settingsNow() model.Settings { return settingsFromMap(settings.Snapshot()) }
 
-// identityChanged announces an explicit security code change of a
-// contact while SecurityNotifications is on. Implicit changes (a first
-// session with a new device of someone we never talked to) are not shown,
-// as on the phone.
+// identityChanged announces a contact's security code change while
+// SecurityNotifications is on. whatsmeow reports Implicit when it finds
+// an untrusted identity while decrypting a message: that is a real change
+// too, so both kinds are announced. Only contacts with a stored direct
+// chat that would notify for a message (notifyRule: not muted, archived
+// or on screen) are announced.
 func (b *Backend) identityChanged(v *events.IdentityChange) {
-	if v.Implicit || v.JID.IsEmpty() || !settingsNow().SecurityNotifications {
+	if v.JID.IsEmpty() || v.JID.Server == types.GroupServer || !settingsNow().SecurityNotifications {
 		return
 	}
 	jid := b.canon(v.JID.ToNonAD()).String()
-	b.deliverNotification(identityNotification(jid, b.displayName(jid, nil)))
+	if _, err := b.st().Chat(jid); err != nil {
+		return
+	}
+	chat, ok := b.notifyChat(jid, "")
+	if !ok {
+		return
+	}
+	chat = b.resolveChat(chat, map[string]string{})
+	b.deliverOtherNotification(identityNotification(jid, chat.Name))
 }
 
 // identityNotification is the notification of a security code change
@@ -109,7 +120,7 @@ func (b *Backend) reactionReceived(v *events.Message) {
 	name := b.displayName(sender, names)
 	n := reactionNotification(chat, name, r.GetText(), previewText(target), status, settings.ShowPreviews())
 	n.MessageID = target.ID // withdrawn with the message it reacts to
-	b.deliverNotification(n)
+	b.deliverOtherNotification(n)
 }
 
 // notifyChat applies notifyRule to an incoming event (a reaction, id) in
@@ -123,7 +134,7 @@ func (b *Backend) notifyChat(chatID, id string) (model.Chat, bool) {
 	b.activeMu.RLock()
 	active := b.activeChat
 	b.activeMu.RUnlock()
-	st := notifyState{Enabled: settings.GetNotificationsEnabled(), Live: true,
+	st := notifyState{Live: true,
 		Focused: b.windowFocused.Load(), ActiveChat: active, Now: b.now()}
 	chat := model.Chat{ID: chatID}
 	if stored, err := b.st().Chat(chatID); err == nil {
@@ -163,12 +174,12 @@ func reactionNotification(chat model.Chat, senderName, emoji, preview string, st
 	return n
 }
 
-// reactionEmojiValid reports whether s can be shown as a reaction: valid
-// UTF-8 of at most reactionEmojiMax bytes, no spaces, control or format
-// characters other than the emoji joiners and selectors, and no ASCII
-// other than the keycap bases (digits, '#', '*'), and at least one
-// pictograph or keycap, so a notification daemon never sees markup in it.
-// Pure.
+// reactionEmojiValid reports whether s is safe to show as a reaction in
+// a notification: valid UTF-8 of at most reactionEmojiMax bytes without
+// markup characters, spaces, or control and format characters (bidi
+// overrides, zero-width text) other than the emoji joiner, selectors and
+// tag characters. ASCII is limited to keycap bases (digits, '#', '*'), and
+// a lone keycap base is not a reaction. Pure.
 func reactionEmojiValid(s string) bool {
 	if s == "" || len(s) > reactionEmojiMax || !utf8.ValidString(s) {
 		return false

@@ -49,7 +49,7 @@ func TestEmojiReplaceAt(t *testing.T) {
 		{"URL then smiley", "https://x.y :) ", -1, 12, 14, "🙂", true},
 		{"mention-like", "@:) ", -1, 0, 0, "", false},
 		{"multibyte before", "héllo 😀 <3 ", -1, 12, 14, "❤️", true},
-		{"after nbsp", "x :) ", -1, 3, 5, "🙂", true},
+		{"after nbsp", "x\u00a0:) ", -1, 3, 5, "🙂", true},
 		{"cursor at 0", ":) ", 0, 0, 0, "", false},
 		{"cursor negative", ":) ", -5, 0, 0, "", false},
 		{"cursor past end", ":) ", 9, 0, 0, "", false},
@@ -98,7 +98,7 @@ func TestEmojiReplaceSeparator(t *testing.T) {
 			t.Errorf("%q not a separator", s)
 		}
 	}
-	for _, s := range []string{"", "a", "\t", "  ", ":", ")", "。", " ", ". "} {
+	for _, s := range []string{"", "a", "\t", "  ", ":", ")", "。", "\u00a0", ". "} {
 		if emojiReplaceSeparator(s) {
 			t.Errorf("%q is a separator", s)
 		}
@@ -114,5 +114,53 @@ func TestEmojiReplaceCharRange(t *testing.T) {
 	cs, ce := emojiReplaceCharRange(text, s, e)
 	if cs != 3 || ce != 5 {
 		t.Fatalf("chars (%d,%d)", cs, ce)
+	}
+}
+
+func TestEmojiReplaceLine(t *testing.T) {
+	for _, c := range []struct {
+		line       string
+		start, end int
+		ok         bool
+	}{
+		{"a :) ", 2, 4, true},
+		{":)\n", 0, 2, true},
+		{"x `:) ", 0, 0, false},
+		{"```a``` :) ", 8, 10, true},
+		{"```a``` `:) ", 0, 0, false},
+		{"", 0, 0, false},
+	} {
+		s, e, _, ok := emojiReplaceLine(c.line, len(c.line))
+		if ok != c.ok || (ok && (s != c.start || e != c.end)) {
+			t.Errorf("emojiReplaceLine(%q) = (%d,%d,%v), want (%d,%d,%v)", c.line, s, e, ok, c.start, c.end, c.ok)
+		}
+	}
+	if _, _, _, ok := emojiReplaceLine(":) ", 9); ok {
+		t.Error("cursor past end")
+	}
+}
+
+func TestEmojiReplaceTrailing(t *testing.T) {
+	for _, c := range []struct {
+		text       string
+		start, end int
+		emoji      string
+		ok         bool
+	}{
+		{"ok :)", 3, 5, "🙂", true},
+		{"(y)", 0, 3, "👍", true},
+		{"line\n<3", 5, 7, "❤️", true},
+		{"ok:)", 0, 0, "", false},
+		{"`ok :)", 0, 0, "", false},
+		{"```\nok :)", 0, 0, "", false},
+		{"https://x.y/:)", 0, 0, "", false},
+		{"@:)", 0, 0, "", false},
+		{":) ", 0, 0, "", false}, // a separator already follows
+		{"", 0, 0, "", false},
+	} {
+		s, e, emoji, ok := emojiReplaceTrailing(c.text)
+		if ok != c.ok || (ok && (s != c.start || e != c.end || emoji != c.emoji)) {
+			t.Errorf("emojiReplaceTrailing(%q) = (%d,%d,%q,%v), want (%d,%d,%q,%v)", c.text, s, e, emoji, ok, c.start, c.end, c.emoji, c.ok)
+		}
 	}
 }

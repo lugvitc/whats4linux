@@ -17,30 +17,12 @@ import (
 )
 
 // TestNotifyRules is the notification decision table (Review Focus #4).
-// TestNotifyRuleIgnoresSwitch: TestNotifyRules covers the M2 table with
-// the switch row updated; this checks the switch never changes the result.
-func TestNotifyRuleIgnoresSwitch(t *testing.T) {
-	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
-	m := model.Message{ID: "m", ChatID: "1@s.whatsapp.net", Kind: model.KindText}
-	for _, c := range []model.Chat{
-		{ID: m.ChatID, Kind: model.ChatDirect},
-		{ID: m.ChatID, Kind: model.ChatDirect, Muted: true},
-		{ID: m.ChatID, Kind: model.ChatNewsletter},
-	} {
-		on := notifyRule(m, c, notifyState{Enabled: true, Live: true, Now: now})
-		off := notifyRule(m, c, notifyState{Enabled: false, Live: true, Now: now})
-		if on != off {
-			t.Fatalf("chat %+v: switch changed the rule (%v vs %v)", c, on, off)
-		}
-	}
-}
-
 func TestNotifyRules(t *testing.T) {
 	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	const chat, other = "1@s.whatsapp.net", "2@s.whatsapp.net"
 	in := model.Message{ID: "m", ChatID: chat, Kind: model.KindText, Text: "hi"}
 	dmChat := model.Chat{ID: chat, Kind: model.ChatDirect}
-	bg := notifyState{Enabled: true, Live: true, Now: now}
+	bg := notifyState{Live: true, Now: now}
 
 	msg := func(f func(*model.Message)) model.Message { m := in; f(&m); return m }
 	chatWith := func(f func(*model.Chat)) model.Chat { c := dmChat; f(&c); return c }
@@ -56,10 +38,6 @@ func TestNotifyRules(t *testing.T) {
 		{"background window", in, dmChat, bg, true},
 		{"group message", in, chatWith(func(c *model.Chat) { c.Kind = model.ChatGroup }), bg, true},
 		{"community announcement", in, chatWith(func(c *model.Chat) { c.Kind = model.ChatCommunity }), bg, true},
-		// The switch only hides the banner (the UI reads it); the sound
-		// still follows Settings.IncomingSounds (T8).
-		{"switch off", in, dmChat, state(func(s *notifyState) { s.Enabled = false }), true},
-		{"switch off, muted", in, chatWith(func(c *model.Chat) { c.Muted = true }), state(func(s *notifyState) { s.Enabled = false }), false},
 		{"history sync", in, dmChat, state(func(s *notifyState) { s.Live = false }), false},
 		{"own message from another device", msg(func(m *model.Message) { m.FromMe = true }), dmChat, bg, false},
 		{"focused on this chat", in, dmChat, state(func(s *notifyState) { s.Focused, s.ActiveChat = true, chat }), false},

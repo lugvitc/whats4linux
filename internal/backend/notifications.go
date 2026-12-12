@@ -14,7 +14,6 @@ import (
 
 // notifyState is what notifyRule needs besides the message and its chat.
 type notifyState struct {
-	Enabled    bool      // the global notification switch (kept for callers; notifyRule ignores it)
 	Live       bool      // a live message (history sync never notifies)
 	Focused    bool      // the main window has focus
 	ActiveChat string    // the chat open in the window ("" = none)
@@ -61,7 +60,7 @@ func notificationFor(m model.Message, c model.Chat) model.Notification {
 		title = m.SenderName
 	}
 	if title == "" {
-		title = "New message"
+		title = i18n.T("New message")
 	}
 	if !settings.ShowPreviews() {
 		// Previews off: nothing of the message (nor its sender) shows.

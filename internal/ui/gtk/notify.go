@@ -5,11 +5,15 @@ package gtkui
 // action, app.open-chat, presents the window and opens the chat.
 
 import (
+	"context"
 	"log"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
+	"unicode"
 
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
@@ -97,6 +101,9 @@ var appNameOnce sync.Once
 // scrubEnv unsets it again once GLib has created the backend). Call before
 // the GApplication sends its first notification.
 func setupNotificationBackend() bool {
+	// Learn the backend's markup handling off the main thread now, so the
+	// first notification does not wait for D-Bus (notifyPrefMarkup).
+	defer func() { go notifyPrefMarkup() }()
 	// g_set_application_name may only be called once per process.
 	appNameOnce.Do(func() { glib.SetApplicationName(appName) })
 	be := notificationBackend(os.Getenv, fileExists, AppID)
@@ -107,6 +114,7 @@ func setupNotificationBackend() bool {
 		log.Printf("notifications: %v", err)
 		return false
 	}
+	notifyPrefForcedFdo.Store(be == notifyFallbackBackend)
 	return true
 }
 
@@ -178,6 +186,7 @@ func (u *ui) notify(n *model.Notification) {
 	}
 	nn, epoch := *n, u.logouts
 	go func() {
+		notifyPrefMarkup() // the backend lookup (D-Bus) runs here, off the main thread
 		avatar, err := u.b.AvatarPath(u.ctx, nn.ChatID)
 		if err != nil {
 			avatar = ""
@@ -193,8 +202,9 @@ func (u *ui) sendNotification(n model.Notification, avatar string, epoch int) {
 	if u.ctx.Err() != nil || epoch != u.logouts {
 		return
 	}
-	gn := gio.NewNotification(n.Title)
-	gn.SetBody(n.Body)
+	title, body := notifyPrefText(n.Title, n.Body, notifyPrefMarkup())
+	gn := gio.NewNotification(title)
+	gn.SetBody(body)
 	gn.SetCategory(notifyCategory)
 	gn.SetDefaultActionAndTarget("app."+actionOpenChat, glib.NewVariantString(n.ChatID))
 	if avatar != "" {
@@ -205,6 +215,108 @@ func (u *ui) sendNotification(n model.Notification, avatar string, epoch int) {
 		u.notified = map[string]string{}
 	}
 	u.notified[n.ChatID] = n.MessageID
+}
+
+// Caps of notification text, in runes: a title is a name, a body one
+// preview line (previewText's cap).
+const (
+	notifyPrefTitleMax = 64
+	notifyPrefBodyMax  = 120
+)
+
+// notifyPrefText is the one choke point for the text of message,
+// reaction, security and summary notifications (names, previews and
+// counts all come from other people): invalid UTF-8 is replaced; control
+// and format characters (bidi overrides, zero-width and tag characters)
+// are removed except the emoji joiner (U+200D; the emoji variation
+// selector U+FE0F is not a format character and stays); line breaks and
+// other whitespace runs become one space; the title is capped at
+// notifyPrefTitleMax runes and the body at notifyPrefBodyMax (then "…").
+// With bodyMarkup the body's & < > are escaped: the freedesktop
+// notification spec lets servers read the body as markup (GLib's
+// freedesktop backend passes it unchanged), while the summary is plain
+// text. Pure.
+func notifyPrefText(title, body string, bodyMarkup bool) (string, string) {
+	title, body = notifyPrefClean(title, notifyPrefTitleMax), notifyPrefClean(body, notifyPrefBodyMax)
+	if bodyMarkup {
+		body = notifyPrefEscaper.Replace(body)
+	}
+	return title, body
+}
+
+var notifyPrefEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// notifyPrefClean is notifyPrefText for one string capped at max runes.
+func notifyPrefClean(s string, max int) string {
+	out := make([]rune, 0, len(s))
+	space := false
+	for _, r := range strings.ToValidUTF8(s, "\uFFFD") {
+		switch {
+		case unicode.IsSpace(r):
+			space = len(out) > 0
+			continue
+		case r == 0x200D:
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
+			continue
+		}
+		if space {
+			out = append(out, ' ')
+			space = false
+		}
+		out = append(out, r)
+	}
+	if len(out) > max {
+		return strings.TrimRight(string(out[:max]), " ") + "…"
+	}
+	return string(out)
+}
+
+// notifyPrefForcedFdo records that setupNotificationBackend forced GLib's
+// freedesktop backend (the variable is unset again once read).
+var notifyPrefForcedFdo atomic.Bool
+
+// notifyPrefMarkup reports, once per process, whether notification
+// bodies may be read as markup (notifyPrefBodyMarkup). The first call
+// may query D-Bus: make it off the main thread.
+var notifyPrefMarkup = sync.OnceValue(func() bool {
+	return notifyPrefBodyMarkup(notifyPrefForcedFdo.Load(), os.Getenv, fileExists, notifyPrefGtkOwned)
+})
+
+// notifyPrefBodyMarkup reports whether GLib sends notifications through
+// its freedesktop backend, whose servers may read the body as markup: the
+// backend was forced (by us or GNOTIFICATION_BACKEND), or GLib picks it
+// because the app is not sandboxed (the portal) and nothing owns
+// org.gtk.Notifications (GNOME Shell, which shows bodies as plain text).
+// When the owner cannot be asked, the body is escaped (safe side).
+func notifyPrefBodyMarkup(forced bool, getenv func(string) string, exists func(string) bool, gtkOwned func() (bool, error)) bool {
+	if forced {
+		return true
+	}
+	if be := getenv(envNotifyBackend); be != "" {
+		return be == notifyFallbackBackend
+	}
+	if exists(flatpakInfo) || getenv("SNAP") != "" {
+		return false
+	}
+	owned, err := gtkOwned()
+	return err != nil || !owned
+}
+
+// notifyPrefGtkOwned asks the session bus whether org.gtk.Notifications
+// has an owner (≤ 500 ms). Blocking D-Bus I/O: off the main thread.
+func notifyPrefGtkOwned() (bool, error) {
+	ctx := context.Background()
+	conn, err := gio.BusGetSync(ctx, gio.BusTypeSession)
+	if err != nil {
+		return false, err
+	}
+	args := glib.NewVariantTuple([]*glib.Variant{glib.NewVariantString("org.gtk.Notifications")})
+	res, err := conn.CallSync(ctx, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+		"NameHasOwner", args, glib.NewVariantType("(b)"), gio.DBusCallFlagsNone, 500)
+	if err != nil {
+		return false, err
+	}
+	return res.ChildValue(0).Boolean(), nil
 }
 
 // notifyPrefSend sends a message notification (tests record it instead).

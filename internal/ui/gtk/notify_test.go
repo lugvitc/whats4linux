@@ -1,9 +1,11 @@
 package gtkui
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -155,6 +157,71 @@ func TestNotificationsToWithdraw(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := notificationsToWithdraw(c.shown, c.ev); !slices.Equal(got, c.want) {
+				t.Fatalf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestNotifyPrefText(t *testing.T) {
+	long := strings.Repeat("ab", 100)
+	for _, c := range []struct {
+		name                string
+		title, body         string
+		markup              bool
+		wantTitle, wantBody string
+	}{
+		{"plain", "Five", "hello", false, "Five", "hello"},
+		{"bidi override in name", "Ev\u202eil\u202c", "x", false, "Evil", "x"},
+		{"zero-width and BOM", "A\u200bB\ufeffC\u2060D", "x", false, "ABCD", "x"},
+		{"tag characters", "N\U000E0041\U000E007F", "x", false, "N", "x"},
+		{"ZWJ family kept", "👨\u200d👩\u200d👧", "❤️", false, "👨\u200d👩\u200d👧", "❤️"},
+		{"newlines in title", "Line1\nLine2\r\nLine3", "a\n\nb", false, "Line1 Line2 Line3", "a b"},
+		{"control chars", "A\x00B\x07C\x1b[31m", "\x7f", false, "ABC[31m", ""},
+		{"whitespace runs", "  a \t b  ", " ", false, "a b", ""},
+		{"invalid UTF-8", "a\xffb", "\xfe", false, "a�b", "�"},
+		{"markup escaped in body", "<b>Tom & Jerry</b>", "<a href='x'>click</a> & <i>", true,
+			"<b>Tom & Jerry</b>", "&lt;a href='x'&gt;click&lt;/a&gt; &amp; &lt;i&gt;"},
+		{"markup kept as text without markup", "T", "<b>x</b>", false, "T", "<b>x</b>"},
+		{"long title capped", long, long, false, long[:64] + "…", long[:120] + "…"},
+		{"cap counts runes", strings.Repeat("é", 70), "", false, strings.Repeat("é", 64) + "…", ""},
+		{"cap trims a cut space", strings.Repeat("a", 63) + " bcd", "", false, strings.Repeat("a", 63) + "…", ""},
+		{"exact cap", strings.Repeat("a", 64), strings.Repeat("b", 120), false, strings.Repeat("a", 64), strings.Repeat("b", 120)},
+		{"escape after cap", "T", strings.Repeat("&", 121), true, "T", strings.Repeat("&amp;", 120) + "…"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			title, body := notifyPrefText(c.title, c.body, c.markup)
+			if title != c.wantTitle || body != c.wantBody {
+				t.Fatalf("got (%q, %q), want (%q, %q)", title, body, c.wantTitle, c.wantBody)
+			}
+		})
+	}
+}
+
+func TestNotifyPrefBodyMarkup(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	none := func(string) bool { return false }
+	owned := func(v bool, err error) func() (bool, error) { return func() (bool, error) { return v, err } }
+	for _, c := range []struct {
+		name   string
+		forced bool
+		env    map[string]string
+		exists func(string) bool
+		owner  func() (bool, error)
+		want   bool
+	}{
+		{"forced by us", true, nil, none, owned(true, nil), true},
+		{"user chose freedesktop", false, map[string]string{envNotifyBackend: "freedesktop"}, none, owned(true, nil), true},
+		{"user chose gtk", false, map[string]string{envNotifyBackend: "gtk"}, none, owned(false, nil), false},
+		{"user chose portal", false, map[string]string{envNotifyBackend: "portal"}, none, owned(false, nil), false},
+		{"flatpak", false, nil, func(p string) bool { return p == flatpakInfo }, owned(false, nil), false},
+		{"snap", false, map[string]string{"SNAP": "/snap/x"}, none, owned(false, nil), false},
+		{"GNOME Shell owns gtk notifications", false, nil, none, owned(true, nil), false},
+		{"no gtk owner", false, nil, none, owned(false, nil), true},
+		{"bus error: escape", false, nil, none, owned(false, errors.New("no bus")), true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := notifyPrefBodyMarkup(c.forced, env(c.env), c.exists, c.owner); got != c.want {
 				t.Fatalf("got %v, want %v", got, c.want)
 			}
 		})
