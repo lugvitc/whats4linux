@@ -33,9 +33,9 @@ func TestTypingExpiry(t *testing.T) {
 	if got := s.Text(typNames, t0.Add(5*time.Second)); got != "Alice is typing…" {
 		t.Fatalf("at 5s: %q", got)
 	}
-	// Expires exactly 6 s after the last refresh.
+	// Expires exactly TypingTimeout after the last refresh.
 	if got := s.Text(typNames, t0.Add(TypingTimeout)); got != "" {
-		t.Fatalf("at 6s: %q", got)
+		t.Fatalf("at TypingTimeout: %q", got)
 	}
 	if at, ok := s.NextExpiry(t0); !ok || !at.Equal(t0.Add(TypingTimeout)) {
 		t.Fatalf("next expiry %v %v", at, ok)
@@ -47,11 +47,11 @@ func TestTypingExpiry(t *testing.T) {
 	if got := s.Text(typNames, t0.Add(9*time.Second)); got != "Alice is typing…" {
 		t.Fatalf("refreshed at 9s: %q", got)
 	}
-	if _, ok := s.NextExpiry(t0.Add(10 * time.Second)); ok {
+	if _, ok := s.NextExpiry(t0.Add(4*time.Second + TypingTimeout)); ok {
 		t.Fatal("expiry after everyone expired")
 	}
 	// Applying after expiry prunes and reports the change.
-	if !s.Apply(model.Event{Type: model.EventTyping, SenderID: typBob, Typing: false}, t0.Add(11*time.Second)) {
+	if !s.Apply(model.Event{Type: model.EventTyping, SenderID: typBob, Typing: false}, t0.Add(5*time.Second+TypingTimeout)) {
 		t.Fatal("prune on apply not reported")
 	}
 	if len(s.typers) != 0 {
@@ -68,8 +68,8 @@ func TestTypingExpiry(t *testing.T) {
 	if at, _ := s.NextExpiry(t0.Add(time.Second)); !at.Equal(t0.Add(TypingTimeout)) {
 		t.Fatalf("earliest expiry %v", at)
 	}
-	if got := s.Active(t0.Add(7 * time.Second)); !slices.Equal(got, []string{typBob}) {
-		t.Fatalf("active at 7s %v", got)
+	if got := s.Active(t0.Add(time.Second + TypingTimeout)); !slices.Equal(got, []string{typBob}) {
+		t.Fatalf("active after Alice expired %v", got)
 	}
 }
 
@@ -163,5 +163,65 @@ func TestPhoneOfUserJID(t *testing.T) {
 		if got := phoneOfUserJID(in); got != want {
 			t.Errorf("phoneOfUserJID(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// L2: the expiry outlasts our own 10 s refresh with a margin, so a typer
+// that refreshes at that pace never blinks off.
+func TestTypingTimeoutOutlastsRefresh(t *testing.T) {
+	const refresh = 10 * time.Second // composer.go typingRefresh
+	if TypingTimeout < refresh+2*time.Second {
+		t.Fatalf("TypingTimeout %v too close to the %v refresh", TypingTimeout, refresh)
+	}
+	t0 := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	var s TypingState
+	for i := range 5 {
+		s.Apply(typingEv(typAlice, true), t0.Add(time.Duration(i)*refresh))
+		if got := s.Text(typNames, t0.Add(time.Duration(i)*refresh+refresh-time.Millisecond)); got != "typing…" {
+			t.Fatalf("blinked off before refresh %d: %q", i, got)
+		}
+	}
+}
+
+// L2: "recording audio…" for voice-message presence, distinct from typing.
+func TestTypingRecordingAudio(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	rec := func(sender string) model.Event {
+		e := typingEv(sender, true)
+		e.Recording = true
+		return e
+	}
+	var s TypingState
+	s.Apply(rec(typAlice), t0)
+	if got := s.Text(typNames, t0); got != "recording audio…" {
+		t.Fatalf("direct: %q", got)
+	}
+	// Switching to typing is a change of the line.
+	if !s.Apply(typingEv(typAlice, true), t0) {
+		t.Fatal("recording -> typing not a change")
+	}
+	if got := s.Text(typNames, t0); got != "typing…" {
+		t.Fatalf("back to typing: %q", got)
+	}
+	s.Reset(true)
+	s.Apply(rec(typAlice), t0)
+	if got := s.Text(typNames, t0); got != "Alice is recording audio…" {
+		t.Fatalf("group one: %q", got)
+	}
+	s.Apply(rec(typBob), t0)
+	if got := s.Text(typNames, t0); got != "Alice and Bob are recording audio…" {
+		t.Fatalf("group two: %q", got)
+	}
+	s.Apply(rec(typCarol), t0)
+	if got := s.Text(typNames, t0); got != "3 people are recording audio…" {
+		t.Fatalf("group three: %q", got)
+	}
+	// Mixed: someone types, so the line says typing.
+	s.Apply(typingEv(typBob, true), t0)
+	if got := s.Text(typNames, t0); got != "3 people are typing…" {
+		t.Fatalf("mixed: %q", got)
+	}
+	if s.allRecording(t0.Add(TypingTimeout)) {
+		t.Fatal("nobody active counts as recording")
 	}
 }

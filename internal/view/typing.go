@@ -9,8 +9,10 @@ import (
 )
 
 // TypingTimeout is how long a "composing" presence stays valid without a
-// refresh; WhatsApp clients repeat it every few seconds while typing.
-const TypingTimeout = 6 * time.Second
+// refresh. It must outlast the sender's refresh interval with a margin:
+// this app repeats "composing" every 10 s (the composer's typingRefresh),
+// so a shorter expiry would make the line blink off mid-typing.
+const TypingTimeout = 12 * time.Second
 
 // maxTypers bounds the senders tracked per chat (a hostile or broken peer
 // cannot grow the state without limit).
@@ -19,6 +21,7 @@ const maxTypers = 64
 type typer struct {
 	id    string
 	until time.Time
+	audio bool // recording a voice message
 }
 
 // TypingState tracks who is typing in one chat. The zero value is a direct
@@ -43,13 +46,17 @@ func (s *TypingState) Apply(ev model.Event, now time.Time) bool {
 	for i := range s.typers {
 		if s.typers[i].id == ev.SenderID {
 			s.typers[i].until = until
+			if s.typers[i].audio != ev.Recording {
+				s.typers[i].audio = ev.Recording
+				return true // typing <-> recording changes the line
+			}
 			return changed
 		}
 	}
 	if len(s.typers) >= maxTypers {
 		return changed
 	}
-	s.typers = append(s.typers, typer{id: ev.SenderID, until: until})
+	s.typers = append(s.typers, typer{id: ev.SenderID, until: until, audio: ev.Recording})
 	return true
 }
 
@@ -111,19 +118,41 @@ func (s *TypingState) NextExpiry(now time.Time) (at time.Time, ok bool) {
 // are typing…" or "3 people are typing…". names resolves a sender JID to a
 // display name; an unknown name ("" or nil names) falls back to the phone
 // number, or "Someone".
+//
+// When everyone active is recording a voice message the line says
+// "recording audio…" instead ("Alice is recording audio…" and so on).
 func (s *TypingState) Text(names func(jid string) string, now time.Time) string {
 	active := s.Active(now)
+	verb := "typing…"
+	if s.allRecording(now) {
+		verb = "recording audio…"
+	}
 	switch {
 	case len(active) == 0:
 		return ""
 	case !s.Group:
-		return "typing…"
+		return verb
 	case len(active) == 1:
-		return typerName(names, active[0]) + " is typing…"
+		return typerName(names, active[0]) + " is " + verb
 	case len(active) == 2:
-		return typerName(names, active[0]) + " and " + typerName(names, active[1]) + " are typing…"
+		return typerName(names, active[0]) + " and " + typerName(names, active[1]) + " are " + verb
 	}
-	return fmt.Sprintf("%d people are typing…", len(active))
+	return fmt.Sprintf("%d people are %s", len(active), verb)
+}
+
+// allRecording reports whether every sender active at now is recording
+// audio (false when nobody is active).
+func (s *TypingState) allRecording(now time.Time) bool {
+	n := 0
+	for _, t := range s.typers {
+		if now.Before(t.until) {
+			if !t.audio {
+				return false
+			}
+			n++
+		}
+	}
+	return n > 0
 }
 
 func typerName(names func(string) string, jid string) string {
