@@ -127,12 +127,19 @@ func TestEditRevokeReactionPin(t *testing.T) {
 		MessageContextInfo: &waE2E.MessageContextInfo{MessageAddOnDurationInSecs: &week},
 	}
 	b.handleEvent(msgEvent(group, dm, "p1", false, time.Now(), pin))
-	if evs := drain(b); len(evs) != 1 || evs[0].Type != model.EventPinsChanged || evs[0].ChatID != group {
+	// M3: a pin also stores its "pinned a message" notice row (published first).
+	if evs := drain(b); len(evs) != 2 || evs[0].Type != model.EventNewMessage || evs[0].Message.Kind != model.KindPinNotice ||
+		evs[1].Type != model.EventPinsChanged || evs[1].ChatID != group {
 		t.Fatalf("pin events %+v", evs)
 	}
 	if pins, _ := b.PinnedMessages(group); len(pins) != 1 || pins[0].MessageID != "m1" {
 		t.Fatalf("pins %+v", pins)
 	}
+	// Drop the (newer) notice so the revoke below changes the chat preview.
+	if err := b.DeleteForMe(context.Background(), group, []string{"p1"}); err != nil {
+		t.Fatal(err)
+	}
+	drain(b)
 
 	revoke := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_REVOKE.Enum(), Key: mkey("m1")}}
 	b.handleEvent(msgEvent(group, dm, "d1", false, t0, revoke))
