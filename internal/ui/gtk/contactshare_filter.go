@@ -1,7 +1,6 @@
 package gtkui
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -149,26 +148,8 @@ func contactShareError(err error) string {
 	switch {
 	case errors.Is(err, model.ErrInvalid):
 		return i18n.T("This contact has no phone number")
-	case contactShareOffline(err):
+	case isOffline(err):
 		return i18n.T("You're offline")
 	}
 	return i18n.T("Couldn't share the contact")
-}
-
-// contactShareOffline reports whether err means the session is not
-// connected (matched by text: the UI cannot import the backend).
-func contactShareOffline(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	s := strings.ToLower(err.Error())
-	for _, sub := range []string{"not ready", "not connected", "offline", "no connection"} {
-		if strings.Contains(s, sub) {
-			return true
-		}
-	}
-	return false
 }

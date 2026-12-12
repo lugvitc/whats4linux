@@ -119,9 +119,11 @@ func TestSettingsSaveError(t *testing.T) {
 	}{
 		{fmt.Errorf("x: %w", model.ErrInvalid), "That value isn't allowed"},
 		{fmt.Errorf("x: %w", model.ErrUnsupported), "Not supported on this system"},
-		{errors.New("backend: not ready: privacy settings need a logged-in, connected account"), "You're offline — try again when connected"},
+		{fmt.Errorf("privacy settings need a logged-in, connected account: %w", model.ErrOffline), "You're offline — try again when connected"},
 		{context.DeadlineExceeded, "You're offline — try again when connected"},
-		{errors.New("Not Connected"), "You're offline — try again when connected"},
+		// Offline is recognised by model.ErrOffline only, never by text.
+		{errors.New("Not Connected"), "Couldn't save the setting"},
+		{errors.New("backend: not ready"), "Couldn't save the setting"},
 		{errors.New("disk full"), "Couldn't save the setting"},
 		{context.Canceled, "Couldn't save the setting"},
 	}
@@ -130,7 +132,7 @@ func TestSettingsSaveError(t *testing.T) {
 			t.Errorf("%v: %q, want %q", c.err, got, c.want)
 		}
 	}
-	if settingsOffline(nil) {
+	if settingsOffline(nil) || isOffline(nil) {
 		t.Fatal("nil is not offline")
 	}
 	if got := blockUnknownSaveError(fmt.Errorf("x: %w", model.ErrUnsupported)); got != settingsErrBlockUnknwn {

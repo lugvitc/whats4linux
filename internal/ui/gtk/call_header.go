@@ -57,11 +57,18 @@ func placeCall(h *Host, chat model.Chat) {
 				return
 			}
 			log.Printf("call: place: %v", err)
-			if errors.Is(err, model.ErrUnsupported) {
-				h.Toast(i18n.T("Calls aren't available"))
-				return
-			}
-			h.Toast(i18n.T("Couldn't start the call"))
+			h.Toast(callPlaceError(err))
 		})
 	}()
+}
+
+// callPlaceError is the toast after PlaceCall failed.
+func callPlaceError(err error) string {
+	switch {
+	case errors.Is(err, model.ErrUnsupported):
+		return i18n.T("Calls aren't available")
+	case isOffline(err):
+		return i18n.T("You're offline")
+	}
+	return i18n.T("Couldn't start the call")
 }

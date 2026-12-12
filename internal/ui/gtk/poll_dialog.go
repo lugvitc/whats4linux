@@ -469,7 +469,7 @@ func pollSendError(err error) string {
 	switch {
 	case errors.Is(err, model.ErrInvalid):
 		return i18n.T("Check the question and the options")
-	case pollOffline(err):
+	case isOffline(err):
 		return i18n.T("You're offline")
 	}
 	return i18n.T("Couldn't send the poll")

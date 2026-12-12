@@ -367,27 +367,35 @@ const (
 	settingsErrBlockUnknwn = "Blocking messages from unknown accounts isn't available for this account yet"
 )
 
-// settingsSaveError is the toast for a failed save. "Offline" is
-// recognised by the backend's not-ready error (model has no sentinel
-// for it) and by a timeout.
+// settingsSaveError is the toast for a failed save.
 func settingsSaveError(err error) string {
 	switch {
 	case errors.Is(err, model.ErrInvalid):
 		return i18n.T(settingsErrInvalid)
 	case errors.Is(err, model.ErrUnsupported):
 		return i18n.T(settingsErrUnsupported)
-	case settingsOffline(err):
+	case isOffline(err):
 		return i18n.T(settingsErrOffline)
 	}
 	return i18n.T(settingsErrGeneric)
 }
 
-// settingsOffline reports whether err means the account is not connected.
+// isOffline reports whether err means "no connection right now": the
+// capability contract's model.ErrOffline (the backend's ErrNotReady and
+// its not-connected / timeout errors, the fake's offline state) or a
+// deadline. Errors are never matched by text.
+func isOffline(err error) bool {
+	return errors.Is(err, model.ErrOffline) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// settingsOffline is isOffline plus a text fallback for backend paths
+// that do not wrap model.ErrOffline yet. Only M3's delete toast
+// (messagemenu_delete.go) still uses it; M6 code uses isOffline.
 func settingsOffline(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	if isOffline(err) {
 		return true
 	}
 	msg := strings.ToLower(err.Error())
