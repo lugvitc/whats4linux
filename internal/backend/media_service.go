@@ -1,0 +1,200 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/store"
+)
+
+// FetchMedia returns the media of a message, downloading it when needed.
+// Order: op(ctx) → the stored message and media row (unknown message,
+// deleted message or no media row → model.ErrNotFound) → already cached
+// (image_index for images and stickers, else the media path is a regular
+// file) → its mtime is bumped and MediaReady returned → expired this
+// session (or no download reference) → model.ErrExpired → join or start the
+// shared download, which publishes EventMediaProgress Downloading 0, then
+// the percentage when the size is known, then Ready, Failed, Expired or
+// Remote (cancelled). Concurrent calls for one message share one network
+// fetch; cancelling ctx leaves it, and the last caller leaving cancels it.
+// Network and disk I/O; never call it on the GTK main thread.
+func (b *Backend) FetchMedia(ctx context.Context, chatID, messageID string) (model.Media, error) {
+	ctx, done, err := b.op(ctx)
+	if err != nil {
+		return model.Media{}, err
+	}
+	defer done()
+	msg, row, err := b.mediaRow(chatID, messageID)
+	if err != nil {
+		return model.Media{}, err
+	}
+	b.maybeEvictMedia()
+	ms := b.mediaFor()
+	k := mediaKey{chatID, messageID}
+	if md, ok := b.cachedMedia(ms, k, row, msg.FileName); ok {
+		touchFile(md.LocalPath, b.now())
+		return md, nil
+	}
+	ms.mu.Lock()
+	expired := ms.expired[k]
+	ms.mu.Unlock()
+	if expired || !row.Summary().CanDownload {
+		return model.Media{}, fmt.Errorf("backend: media of %s: %w", messageID, model.ErrExpired)
+	}
+	return b.joinDownload(ctx, ms, k, row, msg.FileName)
+}
+
+// SaveMediaAs copies the downloaded file (FetchMedia first) to destPath.
+// destPath must be absolute, its parent an existing directory, and destPath
+// neither a directory nor a symlink (Lstat; never followed). The copy is
+// written to a temp file in the same directory, chmod 0644, fsynced and
+// renamed over destPath (replacing a regular file the user confirmed).
+// model.ErrInvalid for a bad destination. Network and disk I/O; never call
+// it on the GTK main thread.
+func (b *Backend) SaveMediaAs(ctx context.Context, chatID, messageID, destPath string) error {
+	ctx, done, err := b.op(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	dest, err := checkSaveDest(destPath)
+	if err != nil {
+		return err
+	}
+	md, err := b.FetchMedia(ctx, chatID, messageID)
+	if err != nil {
+		return err
+	}
+	if filepath.Clean(md.LocalPath) == dest {
+		return nil
+	}
+	return copyFileAtomic(ctx, md.LocalPath, dest)
+}
+
+// MediaFileName returns the suggested "Save as" name of a message's media
+// (mediaDownloadName: the document name, else the message ID with an
+// extension). model.ErrNotFound for unknown messages or messages without
+// media. Disk I/O (no network); never call it on the GTK main thread.
+func (b *Backend) MediaFileName(ctx context.Context, chatID, messageID string) (string, error) {
+	_, done, err := b.op(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	_, row, err := b.mediaRow(chatID, messageID)
+	if err != nil {
+		return "", err
+	}
+	return mediaDownloadName(messageID, rowMime(row), row.FileName), nil
+}
+
+// mediaRow reads a message and its media row. Unknown messages, deleted
+// messages and messages without a media row are model.ErrNotFound.
+func (b *Backend) mediaRow(chatID, messageID string) (model.Message, store.Media, error) {
+	st := b.st()
+	if st == nil {
+		return model.Message{}, store.Media{}, ErrNotReady
+	}
+	msg, row, err := st.MessageWithMedia(chatID, messageID)
+	if errors.Is(err, store.ErrNotFound) {
+		return model.Message{}, store.Media{}, fmt.Errorf("backend: message %s: %w", messageID, model.ErrNotFound)
+	}
+	if err != nil {
+		return model.Message{}, store.Media{}, err
+	}
+	if row == nil || msg.Deleted {
+		return model.Message{}, store.Media{}, fmt.Errorf("backend: message %s has no media: %w", messageID, model.ErrNotFound)
+	}
+	return msg, *row, nil
+}
+
+// cachedMedia returns the media as MediaReady when its file is cached: the
+// image cache for images and stickers, else the media path. Disk I/O.
+func (b *Backend) cachedMedia(ms *mediaState, k mediaKey, row store.Media, fileName string) (model.Media, bool) {
+	base := baseMedia(row.Summary(), fileName)
+	if isImageMedia(&row) {
+		if img, err := b.st().Image(k.messageID); err == nil {
+			if info, err := os.Stat(img.Path); err == nil {
+				return b.readyMedia(ms, base, row.Type, img.Path, info), true
+			}
+		}
+	}
+	path := b.mediaPathFor(k.chatID, k.messageID, row.FileSHA256, rowMime(row), base.FileName)
+	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+		return b.readyMedia(ms, base, row.Type, path, info), true
+	}
+	return model.Media{}, false
+}
+
+// checkSaveDest validates a SaveMediaAs destination and returns it cleaned.
+func checkSaveDest(destPath string) (string, error) {
+	if destPath == "" || !filepath.IsAbs(destPath) || strings.ContainsRune(destPath, 0) {
+		return "", fmt.Errorf("backend: save destination %q must be an absolute path: %w", destPath, model.ErrInvalid)
+	}
+	dest := filepath.Clean(destPath)
+	if info, err := os.Lstat(dest); err == nil && !info.Mode().IsRegular() {
+		return "", fmt.Errorf("backend: save destination %s is not a regular file: %w", dest, model.ErrInvalid)
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("backend: save destination %s: %w: %w", dest, model.ErrInvalid, err)
+	}
+	if info, err := os.Stat(filepath.Dir(dest)); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("backend: save directory of %s does not exist: %w", dest, model.ErrInvalid)
+	}
+	return dest, nil
+}
+
+// copyFileAtomic copies src to dest through a temp file in dest's directory
+// (0644, fsynced, renamed into place; removed on failure). ctx is checked
+// between chunks.
+func copyFileAtomic(ctx context.Context, src, dest string) (err error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("backend: read media: %w", err)
+	}
+	defer in.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(dest), ".w4l-save-*")
+	if err != nil {
+		return fmt.Errorf("backend: save media: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if _, err = io.Copy(tmp, ctxReader{ctx, in}); err != nil {
+		return fmt.Errorf("backend: save media: %w", err)
+	}
+	if err = tmp.Chmod(0o644); err != nil {
+		return fmt.Errorf("backend: save media: %w", err)
+	}
+	if err = tmp.Sync(); err != nil {
+		return fmt.Errorf("backend: save media: %w", err)
+	}
+	if err = tmp.Close(); err != nil {
+		return fmt.Errorf("backend: save media: %w", err)
+	}
+	if err = os.Rename(tmp.Name(), dest); err != nil {
+		return fmt.Errorf("backend: save media: %w", err)
+	}
+	return nil
+}
+
+// ctxReader fails reads once ctx is done.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
