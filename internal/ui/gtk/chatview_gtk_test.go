@@ -6,8 +6,6 @@ package gtkui
 
 import (
 	"context"
-	"os"
-	"runtime"
 	"testing"
 	"time"
 
@@ -27,12 +25,7 @@ func TestChatViewGTK(t *testing.T) {
 	if testing.Short() {
 		t.Skip("GTK test skipped in -short mode")
 	}
-	if os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("DISPLAY") == "" {
-		t.Skip("no display")
-	}
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	gtk.Init()
+	testUI(t)
 	isolateExtensions(t) // the M2 rows: milestone message actions would add menu sections
 
 	fb, err := fake.New(fake.Options{Scenario: "default", Seed: 1, AvatarDir: t.TempDir(), StatusStep: 10 * time.Millisecond})
@@ -62,6 +55,10 @@ func TestChatViewGTK(t *testing.T) {
 	v := NewChatView(c)
 	win.SetChild(v.Root)
 	win.SetDefaultSize(900, 700)
+	// A tiling compositor sizes the window as it likes (a 38 px viewport
+	// was seen with several test windows open): the scroll checks need a
+	// real page.
+	gtk.BaseWidget(v.Root).SetSizeRequest(900, 700)
 	win.Present()
 	defer win.Destroy()
 
@@ -90,21 +87,27 @@ func TestChatViewGTK(t *testing.T) {
 	// in a frame's layout phase, and a busy compositor may not ask for a
 	// frame for hundreds of milliseconds: a fixed spin can end before any
 	// layout ran (the old "position not preserved: value 0" flake).
+	// The tick callback asks for the frames: nothing else need be animating
+	// for them to come (a backend without a compositor, or a view where
+	// nothing visible changed, draws no frame unless one is requested).
 	settle := func(what string, n int64) {
 		t.Helper()
-		clock := func() int64 {
-			fc, ok := gtk.BaseWidget(v.list).FrameClock().(*gdk.FrameClock)
-			if !ok || fc == nil {
-				t.Fatal("list has no frame clock")
-			}
-			return fc.FrameCounter()
-		}
-		start := clock()
-		waitFor(what, func() bool { return clock() >= start+n })
+		var ticks int64
+		id := v.list.AddTickCallback(func(gtk.Widgetter, gdk.FrameClocker) bool {
+			ticks++
+			return true
+		})
+		defer v.list.RemoveTickCallback(id)
+		// Tick k runs before frame k's layout: n+1 ticks follow n layouts.
+		waitFor(what, func() bool { return ticks > n })
 	}
 
 	v.Open(model.Chat{ID: fake.AliceChatID, Name: "Alice Johnson"})
 	waitFor("first page", v.Loaded)
+	// Loaded also holds when the pin to the bottom got no frame for
+	// pinStall (a busy compositor); the pin then finishes when frames
+	// resume and scrolls to the end again, undoing the scroll below.
+	waitFor("pin to bottom", func() bool { return v.tickID == 0 })
 	spin(200 * time.Millisecond)
 	if n := len(v.ctl.msgs); n != chatPageSize {
 		t.Fatalf("first page = %d messages", n)
