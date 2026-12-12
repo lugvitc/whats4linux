@@ -1,10 +1,12 @@
-// GTK display tests. They are excluded from -race builds: gotk4 v0.3.1
-// keeps its GObject→Go box map in github.com/KarpelesLab/weak, which hides
-// pointers as uintptr and turns them back with unsafe.Pointer(uintptr). The
-// race detector enables checkptr, which aborts the process on that
-// conversion ("fatal error: checkptr: pointer arithmetic result points to
-// invalid allocation") whenever a GObject toggle ref fires. The code under
-// test is not at fault; the same tests run in the normal `go test` pass.
+// GTK display tests. They are excluded from -race builds: the race
+// detector enables checkptr, which aborts the process ("fatal error:
+// checkptr: pointer arithmetic result points to invalid allocation") on
+// gotk4's unsafe.Pointer(uintptr) conversions. With v0.3.1 that was its
+// GObject→Go box map (github.com/KarpelesLab/weak) on every toggle ref;
+// v0.4.1 dropped that map, but its generated marshalers (Object.Cast →
+// marshalBox, reached e.g. from callNewGroupBox) still trip it, checked
+// 2026-12-13. The code under test is not at fault; the same tests run in
+// the normal `go test` pass.
 
 //go:build !race
 
