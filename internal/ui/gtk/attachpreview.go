@@ -130,6 +130,7 @@ func attachRemoveButton(tooltip string) *gtk.Button {
 	b.AddCSSClass("flat")
 	b.AddCSSClass("attach-remove")
 	b.SetTooltipText(tooltip)
+	setAccessibleLabel(b, tooltip) // "×" alone reads as "multiplication sign"
 	return b
 }
 

@@ -5,9 +5,12 @@ import (
 	"errors"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"weak"
+
+	"github.com/diamondburned/gotk4/pkg/gio/v2"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -208,19 +211,25 @@ func (c *attachCtl) SetChat(chatID string) {
 // Open is the composer's chat.
 func (c *attachCtl) Open() string { return c.open }
 
-// CanStage reports whether chatID accepts a new attachment now.
+// CanStage reports whether chatID accepts a new attachment now (never a
+// channel: the backend refuses channel media, and the attach menu hides).
 func (c *attachCtl) CanStage(chatID string) bool {
-	if chatID == "" || chatID != c.open || c.service() == nil {
+	if !c.accepts(chatID) {
 		return false
 	}
 	st := c.states[chatID]
 	return st == nil || !st.Sending()
 }
 
+// accepts: chatID is the open chat, not a channel, and media can be sent.
+func (c *attachCtl) accepts(chatID string) bool {
+	return chatID != "" && chatID == c.open && chatKindOf(chatID) != model.ChatNewsletter && c.service() != nil
+}
+
 // Stage stages it in chatID (the open chat). A temp file that is not
-// staged (chat switched, sending, no media service) is deleted.
+// staged (chat switched, channel, sending, no media service) is deleted.
 func (c *attachCtl) Stage(chatID string, it stagedItem) bool {
-	if chatID == "" || chatID != c.open || c.service() == nil {
+	if !c.accepts(chatID) {
 		c.drop(tempOf(it))
 		return false
 	}
@@ -287,6 +296,16 @@ func (c *attachCtl) PendingSend(chatID string) bool {
 // follows as its own message instead of being lost.
 func captionless(k model.MessageKind) bool { return k == model.KindAudio || k == model.KindSticker }
 
+// maxCaptionBytes is the backend's caption limit (maxTextBytes).
+const maxCaptionBytes = 65536
+
+// captionTooLong reports whether markup, sent as k's caption, exceeds the
+// backend's limit (blank captions are dropped, caption-less kinds send
+// the text as its own message).
+func captionTooLong(k model.MessageKind, markup string) bool {
+	return !captionless(k) && len(markup) > maxCaptionBytes && strings.TrimSpace(markup) != ""
+}
+
 // InterceptSend sends chatID's staged attachment with markup as caption
 // and opts (a reply's quote): BeginSend → SendMedia off the main thread →
 // Finish and done on the main thread. A failure toasts and keeps the item
@@ -297,6 +316,11 @@ func (c *attachCtl) InterceptSend(chatID, markup string, opts model.SendOptions,
 	svc := c.service()
 	if st == nil || svc == nil || chatID == "" {
 		return false
+	}
+	if it, ok := st.Staged(); ok && !st.Sending() && captionTooLong(it.Att.Kind, markup) {
+		c.deps.toast(i18n.T("The caption is too long"))
+		done(false) // the text and the attachment stay
+		return true
 	}
 	att, ok := st.BeginSend(markup)
 	if !ok {
@@ -322,7 +346,10 @@ func (c *attachCtl) InterceptSend(chatID, markup string, opts model.SendOptions,
 // sendDone ends a send on the main thread.
 func (c *attachCtl) sendDone(gen int, chatID string, st *attachState, ctx context.Context, m model.Message, err error, follow string, done func(bool)) {
 	if gen != c.gen || c.states[chatID] != st {
-		done(false) // logged out meanwhile: nothing of it is shown any more
+		// Logged out meanwhile: nothing of it is shown any more. Reset
+		// kept the uploaded temp file until now (the upload read it).
+		c.drop(st.Finish(true))
+		done(false)
 		return
 	}
 	ok := err == nil || m.ID != "" // stored as failed counts as sent (M2)
@@ -360,6 +387,8 @@ func suggestsDocument(err error) bool {
 // sendMediaErrorText is the toast for a failed attachment send.
 func sendMediaErrorText(err error) string {
 	switch {
+	case errors.Is(err, model.ErrInvalid) && strings.Contains(err.Error(), "caption too long"):
+		return i18n.T("The caption is too long")
 	case suggestsDocument(err):
 		return i18n.T("This file can't be sent as media. Send it as a document.")
 	case errors.Is(err, model.ErrUnsupported):
@@ -372,11 +401,12 @@ func sendMediaErrorText(err error) string {
 }
 
 // Reset drops everything (logout): staged items and their temp files;
-// sends in flight end with done(false).
+// sends in flight end with done(false) and their temp file is deleted
+// only then (sendDone), never while the upload may still read it.
 func (c *attachCtl) Reset() {
 	c.gen++
 	for id, st := range c.states {
-		c.drop(tempOf(st.item))
+		c.drop(st.Remove()) // "" while sending
 		delete(c.states, id)
 	}
 	clear(c.suggestDoc)
@@ -387,18 +417,55 @@ func (c *attachCtl) Reset() {
 // that can be sent in chatID: as a document when asDocument, else by its
 // mime (classifyAttachment). Several paths toast that only one is taken.
 func (c *attachCtl) StagePaths(chatID string, paths []string, asDocument bool) {
+	c.stageResolvedOr(chatID, func() []string { return paths }, asDocument, nil)
+}
+
+// StageResolved is StagePaths with the paths computed by resolve in the
+// worker: GFile.Path of a GVfs file (sftp, smb, mtp) can block on D-Bus,
+// so it never runs on the main thread. "" paths are non-local files.
+func (c *attachCtl) StageResolved(chatID string, resolve func() []string, asDocument bool) {
+	c.stageResolvedOr(chatID, resolve, asDocument, nil)
+}
+
+// gfilePaths resolves files' local paths ("" for a non-local file). It
+// may block (GVfs): worker goroutines only. GFile is thread-safe.
+func gfilePaths(files []*gio.File) []string {
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		p := ""
+		if f != nil {
+			p = f.Path()
+		}
+		paths = append(paths, p)
+	}
+	return paths
+}
+
+// stageResolvedOr is StageResolved; when no resolved path is local and
+// noLocal is set, noLocal runs on the main thread instead of the error
+// toast (a pasted list of links becomes text).
+func (c *attachCtl) stageResolvedOr(chatID string, resolve func() []string, asDocument bool, noLocal func()) {
+	if resolve == nil {
+		return
+	}
 	if !c.CanStage(chatID) {
-		if chatID != "" && chatID == c.open && c.service() != nil {
+		if c.accepts(chatID) {
 			c.deps.toast(i18n.T("Wait until the attachment is sent"))
 		}
 		return
 	}
-	several := len(paths) > 1
 	gen := c.gen
 	c.deps.run(func() {
+		paths := resolve()
+		local := slices.ContainsFunc(paths, func(p string) bool { return p != "" })
+		several := len(paths) > 1
 		cand, err := pickFirstAttachable(paths)
 		c.deps.post(func() {
 			if gen != c.gen {
+				return
+			}
+			if !local && noLocal != nil {
+				noLocal()
 				return
 			}
 			if err != nil {

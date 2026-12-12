@@ -3,6 +3,7 @@ package gtkui
 import (
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
@@ -82,21 +83,22 @@ func attachDropValue(h *Host, val *coreglib.Value) bool {
 	}
 	switch v := gv.(type) {
 	case *gdk.FileList:
-		return attachDropFiles(h, fileListPaths(v))
+		return attachDropFiles(h, fileListFiles(v))
 	case gdk.Texturer:
 		return attachDropTexture(h, v)
 	}
 	return false
 }
 
-// attachDropFiles stages the first sendable file of paths in the open
-// chat ("" paths are non-local files).
-func attachDropFiles(h *Host, paths []string) bool {
+// attachDropFiles stages the first sendable file of files in the open
+// chat (their paths are resolved off the main thread; non-local files
+// have none).
+func attachDropFiles(h *Host, files []*gio.File) bool {
 	c := attachCtlOf(h)
-	if c == nil || len(paths) == 0 || !c.CanStage(c.Open()) {
+	if c == nil || len(files) == 0 || !c.CanStage(c.Open()) {
 		return false
 	}
-	c.StagePaths(c.Open(), paths, false)
+	c.StageResolved(c.Open(), func() []string { return gfilePaths(files) }, false)
 	return true
 }
 

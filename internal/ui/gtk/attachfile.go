@@ -18,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -32,8 +33,11 @@ import (
 // maxAttachBytes is the backend's maxUploadBytes.
 const maxAttachBytes = 100 << 20
 
-// maxPastePixels caps a pasted/dropped picture (as the decoder's 50 MP).
-const maxPastePixels = 50_000_000
+// maxPastePixels caps a pasted/dropped picture: the texture is downloaded
+// on the main thread (4 bytes a pixel, plus a Go copy and the PNG
+// encoder's), so the cap is 8K UHD (7680×4320, ~33 MP, ~133 MB a copy)
+// rather than the decoder's 50 MP. Larger pictures are sent from a file.
+const maxPastePixels = 7680 * 4320
 
 // sniffBytes is how much of a file sniffFile reads.
 const sniffBytes = 512
@@ -327,7 +331,7 @@ func isOutboxFile(p string) bool {
 
 // encodeTexturePNG converts a GdkTextureDownloader buffer (R8G8B8A8
 // premultiplied, rows stride bytes apart) to PNG bytes; pictures over
-// 50 MP and short buffers are refused.
+// maxPastePixels and short buffers are refused.
 func encodeTexturePNG(w, h, stride int, pix []byte) ([]byte, error) {
 	if w <= 0 || h <= 0 {
 		return nil, fmt.Errorf("texture: bad size %d×%d", w, h)
@@ -482,21 +486,35 @@ func formatKB(size int64) string {
 }
 
 // attachDisplayName is a safe one-line name for the card: the base name
-// with control characters replaced, at most 255 bytes.
+// with control and format characters (bidi overrides and isolates,
+// zero-width characters, BOM, soft hyphen; Unicode Cc/Cf) and the line
+// and paragraph separators replaced, at most 255 bytes with the
+// extension kept (the stem is cut on a rune boundary).
 func attachDisplayName(path string) string {
 	name := filepath.Base(path)
 	if name == "." || name == string(filepath.Separator) {
 		name = ""
 	}
 	name = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == '‮' || r == '‭' || r == '⁦' || r == '⁧' || r == '⁨' || r == '⁩' {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
 			return '�'
 		}
 		return r
 	}, strings.ToValidUTF8(name, "�"))
-	for len(name) > 255 {
-		_, sz := utf8.DecodeLastRuneInString(name)
-		name = name[:len(name)-sz]
+	if len(name) <= maxNameBytes {
+		return name
 	}
-	return name
+	ext := filepath.Ext(name)
+	if len(ext) >= maxNameBytes/2 || ext == name {
+		ext = "" // no usable extension: a plain cut
+	}
+	stem := name[:len(name)-len(ext)]
+	for len(stem)+len(ext) > maxNameBytes {
+		_, sz := utf8.DecodeLastRuneInString(stem)
+		stem = stem[:len(stem)-sz]
+	}
+	return stem + ext
 }
+
+// maxNameBytes caps a shown file name.
+const maxNameBytes = 255

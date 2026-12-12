@@ -126,9 +126,13 @@ func TestFileDialogStages(t *testing.T) {
 	t.Cleanup(func() { attachChooseFile = prev })
 	var asked []bool
 	pick, chosen := img, true
-	attachChooseFile = func(h *Host, document bool, cb func(string, bool)) {
+	attachChooseFile = func(h *Host, document bool, cb func(*gio.File)) {
 		asked = append(asked, document)
-		cb(pick, chosen)
+		if !chosen {
+			cb(nil)
+			return
+		}
+		cb(gfiles(pick)[0])
 	}
 	e.v.Open(chatA)
 	click := func(id string) {
@@ -273,11 +277,11 @@ func TestPasteImageWins(t *testing.T) {
 	if it, _ := e.staged(); it.Att.Path != doc {
 		t.Fatal("a link replaced the staged file")
 	}
-	fl := gdk.NewFileListFromArray([]gio.Filer{gio.NewFileForPath(doc)})
-	if got := fileListPaths(fl); !slices.Equal(got, []string{doc}) {
+	fl := gdk.NewFileListFromArray([]gio.Filer{gio.NewFileForPath(doc), gio.NewFileForURI("https://example.com/a")})
+	if got := gfilePaths(fileListFiles(fl)); !slices.Equal(got, []string{doc, ""}) {
 		t.Fatalf("file list %v", got)
 	}
-	if fileListPaths(nil) != nil {
+	if fileListFiles(nil) != nil || len(gfilePaths([]*gio.File{nil})) != 1 {
 		t.Fatal("nil file list")
 	}
 
@@ -307,7 +311,7 @@ func TestDropRules(t *testing.T) {
 	os.Mkdir(sub, 0o755)
 
 	// No chat open: nothing accepted.
-	if attachDropAllowed(e.h) || attachDropFiles(e.h, []string{img}) || attachDropTexture(e.h, memTexture(1, 1, [4]byte{})) {
+	if attachDropAllowed(e.h) || attachDropFiles(e.h, gfiles(img)) || attachDropTexture(e.h, memTexture(1, 1, [4]byte{})) {
 		t.Fatal("drop accepted without a chat")
 	}
 	e.v.Open(chatA)
@@ -324,7 +328,7 @@ func TestDropRules(t *testing.T) {
 		t.Fatal("highlight stuck")
 	}
 	// One file.
-	if !attachDropFiles(e.h, []string{pdf}) {
+	if !attachDropFiles(e.h, gfiles(pdf)) {
 		t.Fatal("file refused")
 	}
 	pumpUntil(t, "pdf", func() bool { it, _ := e.staged(); return it.Att.Path == pdf })
@@ -332,10 +336,10 @@ func TestDropRules(t *testing.T) {
 		t.Fatalf("pdf %+v", it.Att)
 	}
 	// Several: the first sendable one, with a toast.
-	attachDropFiles(e.h, []string{sub, img, pdf})
+	attachDropFiles(e.h, gfiles(sub, img, pdf))
 	pumpUntil(t, "img", func() bool { it, _ := e.staged(); return it.Att.Path == img })
 	// A folder alone.
-	attachDropFiles(e.h, []string{sub})
+	attachDropFiles(e.h, gfiles(sub))
 	pumpUntil(t, "folder toast", func() bool { return len(e.toasts) == 2 })
 	if !slices.Equal(e.toasts, []string{"Only one file can be attached at a time", "Folders can't be sent"}) {
 		t.Fatalf("toasts %v", e.toasts)
@@ -393,7 +397,7 @@ func TestChatSwitchDropsStaged(t *testing.T) {
 func TestWebpStickerToggle(t *testing.T) {
 	e := newAttachEnv(t, true)
 	e.v.Open(chatA)
-	attachDropFiles(e.h, []string{absTestdata(t, "still.webp")})
+	attachDropFiles(e.h, gfiles(absTestdata(t, "still.webp")))
 	pumpUntil(t, "webp", func() bool { _, ok := e.staged(); return ok })
 	p := e.ctl().preview
 	pumpUntil(t, "thumbnail", func() bool { return p.thumbOK })
@@ -409,7 +413,7 @@ func TestWebpStickerToggle(t *testing.T) {
 		t.Fatal("back to image")
 	}
 	// A PNG has no toggle; clicking a hidden toggle does nothing.
-	attachDropFiles(e.h, []string{writeFile(t, t.TempDir(), "a.png", pngBytes(t, 2, 2))})
+	attachDropFiles(e.h, gfiles(writeFile(t, t.TempDir(), "a.png", pngBytes(t, 2, 2))))
 	pumpUntil(t, "png", func() bool { it, _ := e.staged(); return it.Att.Mime == "image/png" })
 	if p.toggle.Visible() {
 		t.Fatal("png toggle")
@@ -420,7 +424,7 @@ func TestWebpStickerToggle(t *testing.T) {
 	}
 	// An undecodable picture keeps the file row.
 	bad := writeFile(t, t.TempDir(), "bad.png", append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 40)...))
-	attachDropFiles(e.h, []string{bad})
+	attachDropFiles(e.h, gfiles(bad))
 	pumpUntil(t, "bad", func() bool { it, _ := e.staged(); return it.Att.Path == bad })
 	pumpFor(200 * time.Millisecond)
 	if p.thumbOK || !p.emoji.Visible() || !p.remove.Visible() {
@@ -432,7 +436,7 @@ func TestSendClearsComposer(t *testing.T) {
 	e := newAttachEnv(t, true)
 	e.v.Open(chatA)
 	k := e.v.input
-	attachDropFiles(e.h, []string{writeFile(t, t.TempDir(), "a.png", pngBytes(t, 2, 2))})
+	attachDropFiles(e.h, gfiles(writeFile(t, t.TempDir(), "a.png", pngBytes(t, 2, 2))))
 	pumpUntil(t, "staged", func() bool { _, ok := e.staged(); return ok })
 	k.buf.SetText("Look at this")
 	e.b.recSender.gate = make(chan struct{})
@@ -454,7 +458,7 @@ func TestSendClearsComposer(t *testing.T) {
 	}
 	// Failure: the text and the attachment stay; "Send as document" when
 	// the backend asks for it.
-	attachDropFiles(e.h, []string{writeFile(t, t.TempDir(), "b.png", pngBytes(t, 2, 2))})
+	attachDropFiles(e.h, gfiles(writeFile(t, t.TempDir(), "b.png", pngBytes(t, 2, 2))))
 	pumpUntil(t, "staged", func() bool { _, ok := e.staged(); return ok })
 	k.buf.SetText("again")
 	e.b.recSender.gate = nil
@@ -477,7 +481,7 @@ func TestSendClearsComposer(t *testing.T) {
 	e.b.stubBackend.send = func(chatID, text string) (model.Message, error) {
 		return model.Message{ID: "t1", ChatID: chatID, FromMe: true, Text: text, At: time.Now()}, nil
 	}
-	attachDropFiles(e.h, []string{absTestdata(t, "still.webp")})
+	attachDropFiles(e.h, gfiles(absTestdata(t, "still.webp")))
 	pumpUntil(t, "webp", func() bool { it, _ := e.staged(); return it.Att.Mime == "image/webp" })
 	p.toggle.Emit("clicked")
 	k.buf.SetText("after the sticker")
@@ -494,7 +498,7 @@ func TestSendClearsComposer(t *testing.T) {
 		t.Fatalf("texts %v", texts)
 	}
 	// Switched away meanwhile: the text stays a draft.
-	attachDropFiles(e.h, []string{absTestdata(t, "still.webp")})
+	attachDropFiles(e.h, gfiles(absTestdata(t, "still.webp")))
 	pumpUntil(t, "webp again", func() bool { _, ok := e.staged(); return ok })
 	p.toggle.Emit("clicked")
 	k.buf.SetText("draft text")
@@ -516,4 +520,17 @@ type suggestErr struct{}
 func (*suggestErr) Error() string { return "backend: invalid input: x (send it as a document)" }
 func (*suggestErr) Is(err error) bool {
 	return err == model.ErrInvalid
+}
+
+// gfiles are GFiles for paths ("" = a non-local file).
+func gfiles(paths ...string) []*gio.File {
+	files := make([]*gio.File, 0, len(paths))
+	for _, p := range paths {
+		if p == "" {
+			files = append(files, gio.NewFileForURI("https://example.com/not-local"))
+			continue
+		}
+		files = append(files, gio.NewFileForPath(p))
+	}
+	return files
 }

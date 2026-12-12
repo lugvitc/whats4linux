@@ -332,17 +332,27 @@ func TestAttachChatSwitchAndLogout(t *testing.T) {
 		t.Fatal("removed while sending")
 	}
 	// Logout: everything dropped; the late result ends with done(false).
+	// The file being uploaded is deleted only once the send has ended.
 	a.ctl.Reset()
 	if _, _, _, ok := a.ctl.Staged(chatY); ok {
 		t.Fatal("reset kept items")
 	}
-	if a.removed[len(a.removed)-1] != "/o/paste-3.png" {
-		t.Fatalf("reset did not drop the temp: %v", a.removed)
+	if slices.Contains(a.removed, "/o/paste-3.png") {
+		t.Fatalf("reset deleted the file being uploaded: %v", a.removed)
 	}
 	close(a.svc.gate)
 	a.runOne(t)
 	if got := d.got(); !slices.Equal(got, []bool{false}) {
 		t.Fatalf("done after reset %v", got)
+	}
+	n := 0
+	for _, p := range a.removed {
+		if p == "/o/paste-3.png" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("temp removed %d times after the send ended: %v", n, a.removed)
 	}
 	// Remove of nothing is a no-op.
 	a.ctl.Remove(chatX)
@@ -488,10 +498,11 @@ func TestAttachStagePixels(t *testing.T) {
 
 func TestSendMediaErrorText(t *testing.T) {
 	for err, want := range map[error]string{
-		fmt.Errorf("x: %w: y (send it as a document)", model.ErrInvalid): "This file can't be sent as media. Send it as a document.",
-		fmt.Errorf("x: %w", model.ErrUnsupported):                        "Media can't be sent to this chat",
-		fmt.Errorf("x: %w: too long", model.ErrInvalid):                  "This file can't be sent",
-		errors.New("send it as a document"):                              "Message not sent",
+		fmt.Errorf("x: %w: y (send it as a document)", model.ErrInvalid):               "This file can't be sent as media. Send it as a document.",
+		fmt.Errorf("x: %w", model.ErrUnsupported):                                      "Media can't be sent to this chat",
+		fmt.Errorf("x: %w: too long", model.ErrInvalid):                                "This file can't be sent",
+		fmt.Errorf("backend: %w: caption too long (9 bytes, max 8)", model.ErrInvalid): "The caption is too long",
+		errors.New("send it as a document"):                                            "Message not sent",
 	} {
 		if got := sendMediaErrorText(err); got != want {
 			t.Errorf("%v → %q", err, got)
