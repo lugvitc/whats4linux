@@ -4,7 +4,7 @@ package gtkui
 // the app follows the desktop by default), "Replace text with emojis"
 // (applied by the composer, T8) and "Enter is send". Spell check is
 // hidden: GTK 4 has no spell checker for a plain GtkTextView (gspell is
-// GTK 3 only; libspelling needs GtkSourceView, which gotk4 v0.3.1 does not
+// GTK 3 only; libspelling needs GtkSourceView, which gotk4 does not
 // bind).
 
 import (

@@ -316,8 +316,8 @@ func TestPlayerLaunchesAreGuarded(t *testing.T) {
 	launchMediaFile(e.h, model.Chat{}, video("empty", "video/webm"), "") // nothing to open
 }
 
-// TestNoRawMediaStreamError: gotk4 v0.3.1's MediaStream.Error frees a
-// GError it does not own (a second call reads freed memory); only the
+// TestNoRawMediaStreamError: gotk4's MediaStream.Error (v0.3.1 and v0.4.1)
+// frees a GError it does not own (a second call reads freed memory); only the
 // mediaStreamError helper may read a stream's error.
 func TestNoRawMediaStreamError(t *testing.T) {
 	files, err := filepath.Glob("*.go")

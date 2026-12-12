@@ -1,7 +1,7 @@
 package gtkui
 
 // chatlayout.go: two small GtkCustomLayout managers written in C, because
-// gotk4 v0.3.1 has no constructor for GtkCustomLayout and GTK CSS has no
+// gotk4 (v0.3.1, v0.4.1) has no constructor for GtkCustomLayout and GTK CSS has no
 // percentage widths or floats.
 //
 //  - row layout: the single child (a message's content) is at most a
