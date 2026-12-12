@@ -15,6 +15,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -174,8 +175,15 @@ func mergeMentions(explicit, derived []string) []string {
 	return out
 }
 
-// sendMessage sends through the WhatsApp client.
+// sendMessage sends through the WhatsApp client after the send mutators
+// (registerSendMutator) ran on msg.
 func (b *Backend) sendMessage(ctx context.Context, chat types.JID, msg *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+	b.mutateSend(chat.String(), msg)
+	return b.sendMutated(ctx, chat, msg, extra)
+}
+
+// sendMutated sends msg, on which the send mutators already ran.
+func (b *Backend) sendMutated(ctx context.Context, chat types.JID, msg *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
 	c := b.client()
 	if c == nil {
 		return whatsmeow.SendResponse{}, ErrNotReady
@@ -193,11 +201,16 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 			IsGroup: chat.Server == types.GroupServer},
 		ID: id, Timestamp: time.Now(), PushName: client.DeviceStore().PushName,
 	}
+	b.mutateSend(chat.String(), msg) // before convert: the stored row matches what is sent
 	c := convert(info, msg, b.canon)
+	c.raw = &events.Message{Info: info, Message: msg}
 	c.msg.Status = model.StatusPending
 	m := c.msg
 	stored := c.op == opSave && b.saveNew(c, false)
 	if stored {
+		if seq, err := b.st().MessageSeq(m.ChatID, id); err == nil {
+			m.Seq = seq // the echo and the result sort like a fetched page
+		}
 		if img := msg.GetImageMessage(); img != nil && len(data) > 0 {
 			if _, err := b.st().SaveImage(id, data, mime, int(img.GetWidth()), int(img.GetHeight())); err != nil {
 				b.log.Warnf("cache sent image %s: %v", id, err)
@@ -213,7 +226,7 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 		pending := m
 		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &pending})
 	}
-	resp, sendErr := b.sendMessage(ctx, chat, msg, whatsmeow.SendRequestExtra{ID: id})
+	resp, sendErr := b.sendMutated(ctx, chat, msg, whatsmeow.SendRequestExtra{ID: id})
 	st := model.StatusSent
 	if sendErr != nil {
 		st = model.StatusFailed

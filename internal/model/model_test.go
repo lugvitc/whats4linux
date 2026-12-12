@@ -23,16 +23,31 @@ func TestCursorBefore(t *testing.T) {
 		a, b Cursor
 		want bool
 	}{
-		{"earlier time", Cursor{t0, "z"}, Cursor{t1, "a"}, true},
-		{"equal time smaller id", Cursor{t0, "a"}, Cursor{t0, "b"}, true},
-		{"equal both", Cursor{t0, "a"}, Cursor{t0, "a"}, false},
-		{"equal time larger id", Cursor{t0, "b"}, Cursor{t0, "a"}, false},
-		{"later", Cursor{t1, "a"}, Cursor{t0, "z"}, false},
+		{"earlier time", Cursor{At: t0, ID: "z"}, Cursor{At: t1, ID: "a"}, true},
+		{"equal time smaller id", Cursor{At: t0, ID: "a"}, Cursor{At: t0, ID: "b"}, true},
+		{"equal both", Cursor{At: t0, ID: "a"}, Cursor{At: t0, ID: "a"}, false},
+		{"equal time larger id", Cursor{At: t0, ID: "b"}, Cursor{At: t0, ID: "a"}, false},
+		{"later", Cursor{At: t1, ID: "a"}, Cursor{At: t0, ID: "z"}, false},
+		// Seq orders equal times when both have one, before the ID.
+		{"seq first", Cursor{At: t0, ID: "z", Seq: 1}, Cursor{At: t0, ID: "a", Seq: 2}, true},
+		{"seq later", Cursor{At: t0, ID: "a", Seq: 9}, Cursor{At: t0, ID: "z", Seq: 2}, false},
+		{"seq never beats time", Cursor{At: t1, ID: "a", Seq: 1}, Cursor{At: t0, ID: "z", Seq: 99}, false},
+		{"one seq unknown: id", Cursor{At: t0, ID: "a", Seq: 9}, Cursor{At: t0, ID: "b"}, true},
+		{"other seq unknown: id", Cursor{At: t0, ID: "b"}, Cursor{At: t0, ID: "a", Seq: 1}, false},
+		{"equal seq: id", Cursor{At: t0, ID: "a", Seq: 3}, Cursor{At: t0, ID: "b", Seq: 3}, true},
+		{"identical", Cursor{At: t0, ID: "a", Seq: 3}, Cursor{At: t0, ID: "a", Seq: 3}, false},
 	}
 	for _, c := range cases {
 		if got := c.a.Before(c.b); got != c.want {
 			t.Errorf("%s: got %v want %v", c.name, got, c.want)
 		}
+		if c.want && (c.a.Compare(c.b) != -1 || c.b.Compare(c.a) != 1) {
+			t.Errorf("%s: Compare not antisymmetric", c.name)
+		}
+	}
+	m := Message{ID: "x", At: t0, Seq: 42}
+	if c := CursorOf(m); c.Seq != 42 || c.ID != "x" || !c.At.Equal(t0) {
+		t.Fatalf("CursorOf = %+v", c)
 	}
 }
 
@@ -54,7 +69,7 @@ func TestKindsAppendOnly(t *testing.T) {
 		}
 	}
 	msgKinds := []MessageKind{KindText, KindImage, KindVideo, KindAudio, KindDocument, KindSticker,
-		KindPoll, KindLocation, KindContact, KindDeleted, KindUnsupported}
+		KindPoll, KindLocation, KindContact, KindDeleted, KindUnsupported, KindPinNotice}
 	for i, k := range msgKinds {
 		if int(k) != i {
 			t.Errorf("message kind %d has value %d", i, k)
@@ -141,6 +156,45 @@ func TestLoginStatusIsConnection(t *testing.T) {
 	for _, s := range []LoginStatus{LoginQR, LoginLoggedIn, LoginLoggedOut, LoginTimeout, LoginError, ""} {
 		if s.IsConnection() {
 			t.Errorf("%q is not a connection state", s)
+		}
+	}
+}
+
+// TestC5Additions pins the C5 model additions (append only).
+func TestC5Additions(t *testing.T) {
+	if KindPinNotice != 11 {
+		t.Fatalf("KindPinNotice = %d, want 11", KindPinNotice)
+	}
+	c := Chat{MarkedUnread: true}
+	lp := LinkPreview{HasPoster: true}
+	media := Media{Size: 10, Duration: 3 * time.Second, Voice: true}
+	if !c.MarkedUnread || !lp.HasPoster || media.Size != 10 || media.Duration != 3*time.Second || !media.Voice {
+		t.Fatal("fields")
+	}
+	r := RecipientStatus{DeliveredAt: time.Unix(1, 0), ReadAt: time.Unix(2, 0), PlayedAt: time.Unix(3, 0)}
+	if r.DeliveredAt.Unix() != 1 || r.ReadAt.Unix() != 2 || r.PlayedAt.Unix() != 3 {
+		t.Fatal("receipt times")
+	}
+	if MaxReplyText != 1024 {
+		t.Fatalf("MaxReplyText = %d", MaxReplyText)
+	}
+}
+
+func TestHasReplySnippet(t *testing.T) {
+	cases := []struct {
+		m    Message
+		want bool
+	}{
+		{Message{}, false},
+		{Message{ReplyToKind: KindImage, ReplyToText: "x"}, false}, // not a reply
+		{Message{ReplyToID: "q"}, false},                           // unknown snippet
+		{Message{ReplyToID: "q", ReplyToText: "hi"}, true},
+		{Message{ReplyToID: "q", ReplyToKind: KindImage}, true}, // image without caption
+		{Message{ReplyToID: "q", ReplyToKind: KindDocument, ReplyToText: "f.pdf"}, true},
+	}
+	for i, c := range cases {
+		if got := c.m.HasReplySnippet(); got != c.want {
+			t.Errorf("%d: HasReplySnippet = %v, want %v", i, got, c.want)
 		}
 	}
 }

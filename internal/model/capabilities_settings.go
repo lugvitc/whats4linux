@@ -28,7 +28,18 @@ type Settings struct {
 	FontScale                    int    // percent: 80, 90, 100, 110, 120, 130
 	// Chats
 	SpellCheck, ReplaceTextWithEmojis, EnterIsSend bool
+	// Renderer is the GSK renderer used from the next start: one of
+	// Renderers ("auto" = the app's default). The GSK_RENDERER environment
+	// variable overrides it.
+	Renderer string
+	// SecurityNotifications shows a notification when a contact's
+	// security code changes (default off, as in React).
+	SecurityNotifications bool
 }
+
+// Renderers are the valid Settings.Renderer values; "auto" (the default)
+// lets the app pick. Do not modify.
+var Renderers = []string{"auto", "cairo", "gl", "vulkan"}
 
 // MaxCustomCSS is the size limit of the custom stylesheet.
 const MaxCustomCSS = 1 << 20 // bytes
@@ -44,12 +55,14 @@ const (
 	maxThemeLabels  = 64 // per group
 	maxThemeKeyLen  = 64 // bytes of a group or label name
 	defaultLanguage = "en"
+	defaultRenderer = "auto"
 )
 
 // DefaultSettings returns the defaults: the React app's saved defaults,
 // except Theme "system" (follow the desktop), EnterIsSend true (React saved
 // false but always sent on Enter) and MinimizeToTray false (closing the
-// window quits, as the old app did).
+// window quits, as the old app did); Renderer "auto" and
+// SecurityNotifications off are the Go app's additions.
 func DefaultSettings() Settings {
 	return Settings{
 		Theme:                     "system",
@@ -67,12 +80,13 @@ func DefaultSettings() Settings {
 		SpellCheck:                true,
 		ReplaceTextWithEmojis:     true,
 		EnterIsSend:               true,
+		Renderer:                  defaultRenderer,
 	}
 }
 
 // Validate checks s and wraps ErrInvalid: Theme is "system", "light" or
 // "dark"; FontScale is one of FontScales; Language is 1..35 bytes of
-// [A-Za-z0-9-]; ThemeColors has at most 64 groups of at most 64 labels,
+// [A-Za-z0-9-]; Renderer is one of Renderers; ThemeColors has at most 64 groups of at most 64 labels,
 // group and label names are 1..64 bytes of [A-Za-z0-9 _-], and each colour
 // is "#rgb", "#rrggbb" or "#rrggbbaa" (hex digits).
 func (s Settings) Validate() error {
@@ -86,6 +100,9 @@ func (s Settings) Validate() error {
 	}
 	if !validLanguage(s.Language) {
 		return fmt.Errorf("%w: language %q", ErrInvalid, s.Language)
+	}
+	if !slices.Contains(Renderers, s.Renderer) {
+		return fmt.Errorf("%w: renderer %q", ErrInvalid, s.Renderer)
 	}
 	return s.ThemeColors.validate()
 }

@@ -182,15 +182,19 @@ func TestSenderIndexUsed(t *testing.T) {
 	}
 }
 
+// receipt inserts a receipt row with time ts in the column of status
+// (2 delivered, 3 read, 4 played).
 func receipt(t *testing.T, s *Store, chat, id, recipient string, status, ts int) {
 	t.Helper()
-	mustExec(t, s, `INSERT INTO message_receipts (chat_jid, message_id, recipient_jid, status, ts) VALUES (?, ?, ?, ?, ?)`,
-		chat, id, recipient, status, ts)
+	col := map[int]string{2: "delivered_at", 3: "read_at", 4: "played_at"}[status]
+	mustExec(t, s, `INSERT INTO message_receipts (chat_jid, message_id, recipient_jid, `+col+`) VALUES (?, ?, ?, ?)`,
+		chat, id, recipient, ts)
 }
 
 func receiptRows(t *testing.T, s *Store, chat, id string) []string {
 	t.Helper()
-	rows, err := s.db.Query(`SELECT recipient_jid, status, ts FROM message_receipts
+	rows, err := s.db.Query(`SELECT recipient_jid, COALESCE(delivered_at, 0), COALESCE(read_at, 0),
+		COALESCE(played_at, 0) FROM message_receipts
 		WHERE chat_jid = ? AND message_id = ? ORDER BY recipient_jid`, chat, id)
 	if err != nil {
 		t.Fatal(err)
@@ -199,16 +203,18 @@ func receiptRows(t *testing.T, s *Store, chat, id string) []string {
 	var out []string
 	for rows.Next() {
 		var r string
-		var st, ts int
-		if err := rows.Scan(&r, &st, &ts); err != nil {
+		var d, rd, p int
+		if err := rows.Scan(&r, &d, &rd, &p); err != nil {
 			t.Fatal(err)
 		}
-		out = append(out, fmt.Sprintf("%s/%d/%d", r, st, ts))
+		out = append(out, fmt.Sprintf("%s/%d/%d/%d", r, d, rd, p))
 	}
 	return out
 }
 
-// I2: receipts follow the LID->PN rewrite; on a PK conflict the PN row wins.
+// I2: receipts follow the LID->PN rewrite; on a PK conflict the PN row wins
+// and takes the times it lacks from the LID row. Rows are recipient/
+// delivered/read/played.
 func TestRewriteSenderReceipts(t *testing.T) {
 	s := newTestStore(t)
 	const g = "g@g.us"
@@ -216,7 +222,7 @@ func TestRewriteSenderReceipts(t *testing.T) {
 	mustSave(t, s, msg(g, "1", 1, "a"))
 	mustSave(t, s, msg(g, "2", 2, "b"))
 	receipt(t, s, g, "1", lid, 3, 10)   // only LID: rewritten
-	receipt(t, s, g, "2", lid, 4, 20)   // both: PN kept, LID dropped
+	receipt(t, s, g, "2", lid, 4, 20)   // both: PN kept (gains played), LID dropped
 	receipt(t, s, g, "2", pn, 2, 15)    //
 	receipt(t, s, g, "2", other, 3, 30) // untouched
 
@@ -227,10 +233,10 @@ func TestRewriteSenderReceipts(t *testing.T) {
 	if err := s.RewriteSender(lid, pn); err != nil {
 		t.Fatal(err)
 	}
-	if got := receiptRows(t, s, g, "1"); !reflect.DeepEqual(got, []string{pn + "/3/10"}) {
+	if got := receiptRows(t, s, g, "1"); !reflect.DeepEqual(got, []string{pn + "/0/10/0"}) {
 		t.Fatalf("receipts 1 = %v", got)
 	}
-	if got := receiptRows(t, s, g, "2"); !reflect.DeepEqual(got, []string{pn + "/2/15", other + "/3/30"}) {
+	if got := receiptRows(t, s, g, "2"); !reflect.DeepEqual(got, []string{pn + "/15/0/20", other + "/0/30/0"}) {
 		t.Fatalf("receipts 2 = %v", got)
 	}
 	if parts, _ := s.LIDParticipants(); !reflect.DeepEqual(parts, []string{other}) {

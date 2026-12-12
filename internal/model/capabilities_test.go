@@ -1,10 +1,11 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"strings"
-	"time"
 	"testing"
+	"time"
 )
 
 func TestSendOptionsIsZero(t *testing.T) {
@@ -108,5 +109,16 @@ func TestCheckDisappearingTimer(t *testing.T) {
 	g, c := GroupInfo{DisappearingTimer: time.Hour}, ContactInfo{DisappearingTimer: time.Hour}
 	if g.DisappearingTimer != c.DisappearingTimer {
 		t.Fatal("fields")
+	}
+}
+
+type reconnectStub struct{ err error }
+
+func (r reconnectStub) Reconnect(context.Context) error { return r.err }
+
+func TestReconnectorContract(t *testing.T) {
+	var r Reconnector = reconnectStub{}
+	if err := r.Reconnect(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -245,7 +245,7 @@ func TestMergeChatReceipts(t *testing.T) {
 	s := newTestStore(t)
 	mustSave(t, s, msg(pn, "P", 5, "pn msg"))
 	receipt(t, s, pn, "P", lid, 3, 50) // LID recipient on a PN-chat message
-	receipt(t, s, pn, "P", pn, 4, 60)  // conflict: PN row kept
+	receipt(t, s, pn, "P", pn, 4, 60)  // conflict: PN row kept, gains the read time
 	mustSave(t, s, msg(lid, "L", 10, "lid msg"))
 	receipt(t, s, lid, "L", lid, 3, 70) // moves with the message, then rewritten
 	mustSave(t, s, msg("g@g.us", "G", 1, "group"))
@@ -254,13 +254,13 @@ func TestMergeChatReceipts(t *testing.T) {
 	if err := s.MergeChat(lid, pn); err != nil {
 		t.Fatal(err)
 	}
-	if got := receiptRows(t, s, pn, "P"); !reflect.DeepEqual(got, []string{pn + "/4/60"}) {
+	if got := receiptRows(t, s, pn, "P"); !reflect.DeepEqual(got, []string{pn + "/0/50/60"}) {
 		t.Fatalf("P receipts = %v", got)
 	}
-	if got := receiptRows(t, s, pn, "L"); !reflect.DeepEqual(got, []string{pn + "/3/70"}) {
+	if got := receiptRows(t, s, pn, "L"); !reflect.DeepEqual(got, []string{pn + "/0/70/0"}) {
 		t.Fatalf("L receipts = %v", got)
 	}
-	if got := receiptRows(t, s, "g@g.us", "G"); !reflect.DeepEqual(got, []string{lid + "/2/80"}) {
+	if got := receiptRows(t, s, "g@g.us", "G"); !reflect.DeepEqual(got, []string{lid + "/80/0/0"}) {
 		t.Fatalf("G receipts = %v", got)
 	}
 	if n := count(t, s, `SELECT COUNT(*) FROM pragma_foreign_key_check`); n != 0 {

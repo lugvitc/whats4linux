@@ -22,7 +22,8 @@ const (
 // the media row when there is one.
 const messageCols = `m.chat_jid, m.id, m.sender_jid, m.ts, m.from_me, m.kind, m.text,
 	COALESCE(m.reply_to_id, ''), COALESCE(m.reply_to_sender, ''),
-	m.edited, m.forwarded, m.deleted, m.status, COALESCE(mm.file_name, '')`
+	m.edited, m.forwarded, m.deleted, m.status, COALESCE(mm.file_name, ''),
+	m.reply_to_kind, m.reply_to_text, COALESCE(m.seq, 0)`
 
 const messageFrom = `FROM messages m
 	LEFT JOIN message_media mm ON mm.chat_jid = m.chat_jid AND mm.message_id = m.id`
@@ -110,46 +111,94 @@ func replaceEntities(tx *sql.Tx, chatJID, id, text string, ents []model.Entity) 
 // A re-save overwrites text, entities and the edited flag with m's: the
 // backend must not re-save an already stored message from history sync, or
 // an edit received earlier is undone (use EditMessage for edits).
+//
+// The reply snippet (m.ReplyToKind/ReplyToText, see
+// model.Message.HasReplySnippet) is stored with ReplyToText cut to
+// model.MaxReplyText bytes on a rune boundary; a re-save without a snippet
+// keeps the stored one, and a re-save that is no longer a reply clears it.
 func (s *Store) SaveMessage(m model.Message) error {
+	_, err := s.SaveMessageSeq(m)
+	return err
+}
+
+// SaveMessageSeq is SaveMessage returning the message's arrival sequence
+// (model.Message.Seq): a new one for a first insert, the stored one for a
+// re-save (m.Seq is ignored; the sequence never changes).
+func (s *Store) SaveMessageSeq(m model.Message) (int64, error) {
 	if err := validKey(m.ChatID, m.ID); err != nil {
-		return err
+		return 0, err
 	}
 	text, ents := m.Text, m.Entities
 	if m.Deleted {
 		text, ents = "", nil
 	}
 	if err := checkEntities(text, ents); err != nil {
-		return err
+		return 0, err
 	}
-	var replyID, replySender any
+	var replyID, replySender, replyKind, replyText any
 	if m.ReplyToID != "" {
 		replyID = m.ReplyToID
 	}
 	if m.ReplyToSender != "" {
 		replySender = m.ReplyToSender
 	}
+	if m.HasReplySnippet() {
+		replyKind, replyText = int(m.ReplyToKind), cutUTF8(m.ReplyToText, model.MaxReplyText)
+	}
 	q := `INSERT INTO messages
 		(chat_jid, id, sender_jid, ts, from_me, kind, text, reply_to_id, reply_to_sender,
-		 edited, forwarded, deleted, status)
-		VALUES (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?1)
+		 edited, forwarded, deleted, status, reply_to_kind, reply_to_text, seq)
+		VALUES (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?1, ?14, ?15, ?16)
 		ON CONFLICT (chat_jid, id) DO UPDATE SET
 		  sender_jid = excluded.sender_jid, ts = excluded.ts, from_me = excluded.from_me,
 		  kind = excluded.kind, text = excluded.text, reply_to_id = excluded.reply_to_id,
 		  reply_to_sender = excluded.reply_to_sender, edited = excluded.edited,
 		  forwarded = excluded.forwarded, deleted = excluded.deleted,
-		  status = CASE WHEN ` + statusAdvances("messages.status") + ` THEN ?1 ELSE messages.status END
+		  reply_to_kind = CASE WHEN excluded.reply_to_id IS NULL THEN NULL
+		    ELSE COALESCE(excluded.reply_to_kind, messages.reply_to_kind) END,
+		  reply_to_text = CASE WHEN excluded.reply_to_id IS NULL THEN NULL
+		    WHEN excluded.reply_to_kind IS NULL THEN messages.reply_to_text
+		    ELSE excluded.reply_to_text END,
+		  status = CASE WHEN ` + statusAdvances("messages.status") + ` THEN ?1 ELSE messages.status END,
+		  seq = COALESCE(messages.seq, excluded.seq)
 		WHERE messages.deleted = 0`
-	return s.write(func(tx *sql.Tx) error {
+	var seq int64
+	err := s.write(func(tx *sql.Tx) error {
+		next := s.lastSeq + 1
 		res, err := tx.Exec(q, int(m.Status), m.ChatID, m.ID, m.SenderID, m.At.Unix(), boolInt(m.FromMe),
-			int(m.Kind), text, replyID, replySender, boolInt(m.Edited), boolInt(m.Forwarded), boolInt(m.Deleted))
+			int(m.Kind), text, replyID, replySender, boolInt(m.Edited), boolInt(m.Forwarded), boolInt(m.Deleted),
+			replyKind, replyText, next)
 		if err != nil {
 			return err
+		}
+		var stored sql.NullInt64
+		if err := tx.QueryRow(`SELECT seq FROM messages WHERE chat_jid = ? AND id = ?`, m.ChatID, m.ID).Scan(&stored); err != nil {
+			return err
+		}
+		seq = stored.Int64 // NULL only for a deleted row stored without one
+		if seq == next {
+			s.lastSeq = next // a rolled-back transaction leaves a harmless gap
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			return nil // already deleted: keep it that way
 		}
 		return replaceEntities(tx, m.ChatID, m.ID, text, ents)
 	})
+	if err != nil {
+		return 0, err
+	}
+	return seq, nil
+}
+
+// MessageSeq returns the arrival sequence of a stored message (0 when it
+// has none), or ErrNotFound.
+func (s *Store) MessageSeq(chatJID, id string) (int64, error) {
+	var seq sql.NullInt64
+	err := s.db.QueryRow(`SELECT seq FROM messages WHERE chat_jid = ? AND id = ?`, chatJID, id).Scan(&seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return seq.Int64, err
 }
 
 // exists reports whether message (chatJID, id) is stored.
@@ -272,8 +321,14 @@ func scanMessage(r rowScanner) (model.Message, error) {
 	var m model.Message
 	var ts int64
 	var fromMe, edited, forwarded, deleted int
+	var replyKind sql.NullInt64
+	var replyText sql.NullString
 	err := r.Scan(&m.ChatID, &m.ID, &m.SenderID, &ts, &fromMe, &m.Kind, &m.Text,
-		&m.ReplyToID, &m.ReplyToSender, &edited, &forwarded, &deleted, &m.Status, &m.FileName)
+		&m.ReplyToID, &m.ReplyToSender, &edited, &forwarded, &deleted, &m.Status, &m.FileName,
+		&replyKind, &replyText, &m.Seq)
+	if m.ReplyToID != "" && replyKind.Valid {
+		m.ReplyToKind, m.ReplyToText = model.MessageKind(replyKind.Int64), replyText.String
+	}
 	m.At = time.Unix(ts, 0)
 	m.FromMe, m.Edited, m.Forwarded, m.Deleted = fromMe != 0, edited != 0, forwarded != 0, deleted != 0
 	if m.Deleted {
@@ -311,18 +366,37 @@ func (s *Store) HasMessage(chatJID, id string) (bool, error) {
 }
 
 // Messages returns up to limit messages of a chat strictly before cursor
-// (newest page when before is nil), ordered oldest to newest. limit is
-// clamped to 1..200. Cursor times are compared at second precision.
+// (newest page when before is nil), ordered oldest to newest: by time, then
+// arrival sequence (Seq), then ID. limit is clamped to 1..200. Cursor times
+// are compared at second precision. A cursor without Seq takes the
+// sequence of its message (by ID; a row without a sequence counts as 0 and
+// sorts first in its second); when the message is not stored, messages at
+// the cursor's second are compared by ID.
 func (s *Store) Messages(chatJID string, limit int, before *model.Cursor) ([]model.Message, error) {
 	limit = max(minPage, min(limit, maxPage))
 	q := `SELECT ` + messageCols + ` ` + messageFrom + ` WHERE m.chat_jid = ?`
 	args := []any{chatJID}
 	if before != nil {
-		ts := before.At.Unix()
-		q += ` AND (m.ts < ? OR (m.ts = ? AND m.id < ?))`
-		args = append(args, ts, ts, before.ID)
+		ts, seq := before.At.Unix(), before.Seq
+		known := seq > 0
+		if !known && before.ID != "" {
+			got, err := s.MessageSeq(chatJID, before.ID)
+			switch {
+			case err == nil:
+				seq, known = got, true // 0 = a row without one: it sorts first in its second
+			case !errors.Is(err, ErrNotFound):
+				return nil, err
+			}
+		}
+		if known {
+			q += ` AND (m.ts < ? OR (m.ts = ? AND (COALESCE(m.seq, 0) < ? OR (COALESCE(m.seq, 0) = ? AND m.id < ?))))`
+			args = append(args, ts, ts, seq, seq, before.ID)
+		} else {
+			q += ` AND (m.ts < ? OR (m.ts = ? AND m.id < ?))`
+			args = append(args, ts, ts, before.ID)
+		}
 	}
-	q += ` ORDER BY m.ts DESC, m.id DESC LIMIT ?`
+	q += ` ORDER BY m.ts DESC, m.seq DESC, m.id DESC LIMIT ?`
 	args = append(args, limit)
 
 	rows, err := s.db.Query(q, args...)
@@ -384,7 +458,7 @@ func (s *Store) loadEntities(chatJID string, msgs []model.Message) error {
 // RetimeMessage moves a stored message to time at (an own message gets the
 // server's timestamp once the send is acknowledged) and keeps its chat's
 // preview consistent: a chat whose preview is this message takes the newest
-// message (by time, then ID) as its preview and activity; otherwise the
+// message (by time, then arrival sequence, then ID) as its preview and activity; otherwise the
 // message becomes the preview only if it is now the newest. ErrNotFound if
 // the message is missing.
 func (s *Store) RetimeMessage(chatJID, id string, at time.Time) error {
@@ -411,11 +485,23 @@ func (s *Store) RetimeMessage(chatJID, id string, at time.Time) error {
 		switch {
 		case last.Valid && last.String == id:
 			_, err = tx.Exec(`UPDATE chats SET (last_message_id, last_activity) =
-				(SELECT id, ts FROM messages WHERE chat_jid = ?1 ORDER BY ts DESC, id DESC LIMIT 1)
+				(SELECT id, ts FROM messages WHERE chat_jid = ?1 ORDER BY ts DESC, seq DESC, id DESC LIMIT 1)
 				WHERE jid = ?1`, chatJID)
 		case at.Unix() >= activity:
 			_, err = tx.Exec(`UPDATE chats SET last_message_id = ?, last_activity = ? WHERE jid = ?`, id, at.Unix(), chatJID)
 		}
 		return err
 	})
+}
+
+// cutUTF8 returns s cut to at most n bytes without splitting a UTF-8
+// sequence (invalid bytes count as single runes).
+func cutUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

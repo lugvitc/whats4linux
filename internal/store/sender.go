@@ -10,7 +10,8 @@ import (
 // reactions.sender_id, pinned_messages.sender_jid, poll_votes.sender_jid,
 // message_receipts.recipient_jid and call_history.peer_jid / chat_jid. Where
 // both JIDs already have a row for the same message (a reaction, a poll vote
-// or a receipt) the PN row is kept and the LID row dropped. Chat rows and message keys are MergeChat's job.
+// or a receipt) the PN row is kept and the LID row dropped; a kept receipt
+// first takes the times it lacks (delivered, read, played) from the LID row. Chat rows and message keys are MergeChat's job.
 func (s *Store) RewriteSender(lidJID, pnJID string) error {
 	if lidJID == "" || pnJID == "" {
 		return errors.New("store: empty JID")
@@ -30,6 +31,7 @@ func (s *Store) RewriteSender(lidJID, pnJID string) error {
 			WHERE p.chat_jid = poll_votes.chat_jid AND p.poll_message_id = poll_votes.poll_message_id
 			AND p.sender_jid = ?2)`,
 		`UPDATE poll_votes SET sender_jid = ?2 WHERE sender_jid = ?1`,
+		mergeReceiptTimesSQL(``),
 		`DELETE FROM message_receipts WHERE recipient_jid = ?1 AND EXISTS (SELECT 1 FROM message_receipts p
 			WHERE p.chat_jid = message_receipts.chat_jid AND p.message_id = message_receipts.message_id
 			AND p.recipient_jid = ?2)`,

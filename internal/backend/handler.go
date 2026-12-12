@@ -45,6 +45,7 @@ func (b *Backend) handleBuiltin(evt any) {
 		b.handleMessage(v)
 	case *events.Receipt:
 		b.handleReceipt(v)
+		b.runReceiptHooks(v)
 	case *events.HistorySync:
 		b.handleHistorySync(v)
 	case *events.ChatPresence:
@@ -80,6 +81,7 @@ func (b *Backend) handleBuiltin(evt any) {
 // and publishes the matching event.
 func (b *Backend) handleMessage(v *events.Message) {
 	c := convert(v.Info, v.Message, b.canon)
+	c.raw = v
 	if c.op == opPollVote {
 		b.handlePollVote(v, c)
 		return
@@ -139,6 +141,7 @@ func (b *Backend) apply(c converted, live bool) bool {
 		b.log.Warnf("op %d on %s/%s: %v", c.op, m.ChatID, c.target, err)
 		return false
 	}
+	b.runOpHooks(c, live)
 	if live {
 		b.publish(ev)
 		if c.op == opEdit || c.op == opRevoke {
@@ -162,11 +165,14 @@ func (b *Backend) saveNew(c converted, live bool) bool {
 	if exists {
 		return false
 	}
+	b.runSaveHooks(&m, c.raw)
 	b.prepareChat(m.ChatID)
-	if err := b.st().SaveMessage(m); err != nil {
+	seq, err := b.st().SaveMessageSeq(m)
+	if err != nil {
 		b.log.Warnf("save message %s/%s: %v", m.ChatID, m.ID, err)
 		return false
 	}
+	m.Seq = seq // published copies carry the arrival order
 	if c.media != nil {
 		b.warnIf(b.st().SaveMedia(m.ChatID, m.ID, *c.media), "save media", m)
 	}

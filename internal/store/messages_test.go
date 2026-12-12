@@ -21,13 +21,15 @@ func TestSaveAndPage(t *testing.T) {
 	var all []model.Message
 	for i := range total {
 		// Groups of three share a timestamp; IDs are shuffled so ID order
-		// differs from insertion order within a timestamp.
+		// differs from insertion (arrival) order within a timestamp, which
+		// is the order the store keeps.
 		m := msg("chat", fmt.Sprintf("id%04d", perm[i]), int64(1_700_000_000+i/3), fmt.Sprint(i))
 		all = append(all, m)
 	}
-	// Insert in random order.
-	for _, i := range r.Perm(total) {
+	// Insert in random order; the arrival sequence follows it.
+	for k, i := range r.Perm(total) {
 		mustSave(t, s, all[i])
+		all[i].Seq = int64(k + 1)
 	}
 	mustSave(t, s, msg("other", "id0000", 1_800_000_000, "other chat"))
 	sort.Slice(all, func(i, j int) bool { return model.CursorOf(all[i]).Before(model.CursorOf(all[j])) })
@@ -54,6 +56,9 @@ func TestSaveAndPage(t *testing.T) {
 		}
 		got = append(append([]model.Message{}, page...), got...)
 		c := model.CursorOf(page[0])
+		if pages%2 == 0 {
+			c.Seq = 0 // an ID-only cursor: the store looks the sequence up
+		}
 		cur = &c
 	}
 	if pages != total/50 {
@@ -68,7 +73,7 @@ func TestSaveAndPage(t *testing.T) {
 			t.Fatalf("duplicate %s", got[i].ID)
 		}
 		seen[got[i].ID] = true
-		if got[i].ID != all[i].ID || !got[i].At.Equal(all[i].At) || got[i].Text != all[i].Text {
+		if got[i].ID != all[i].ID || !got[i].At.Equal(all[i].At) || got[i].Text != all[i].Text || got[i].Seq != all[i].Seq {
 			t.Fatalf("at %d got %s@%v want %s@%v", i, got[i].ID, got[i].At, all[i].ID, all[i].At)
 		}
 		if got[i].ChatID != "chat" {
@@ -125,6 +130,7 @@ func TestSaveMessageRoundTrip(t *testing.T) {
 	want := in
 	want.SenderName = ""
 	want.FileName = "photo.jpg"
+	want.Seq = 1
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("round trip\n got %+v\nwant %+v", got, want)
 	}
