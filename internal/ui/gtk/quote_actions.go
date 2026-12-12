@@ -223,20 +223,12 @@ func dropRepliedMessage(h *Host, ev model.Event) {
 
 // --- jump ---
 
-// quoteJumps is the per-Host counter of quote jumps: only the newest
-// jump's failure toasts (a newer jump ends the older one with false).
-type quoteJumps struct{ gen int }
-
-func quoteJumpsOf(h *Host) *quoteJumps {
-	return hostExt(h, "m3.quote.jump", func() *quoteJumps { return &quoteJumps{} })
-}
-
 // jumpToQuote scrolls to and highlights the quoted message of a reply in
 // chatID (paging in older history, Host.JumpToMessage). A quote of a
 // message we never stored (Missing) jumps only when that message is
 // loaded now (it arrived later); otherwise, and when the jump fails, the
 // toast "Message not available" shows — unless the user meanwhile left
-// the chat or started another jump.
+// the chat or started another jump (jumpOrToast).
 func jumpToQuote(h *Host, chatID string, q model.Quote) {
 	if h == nil {
 		return
@@ -250,24 +242,7 @@ func jumpToQuote(h *Host, chatID string, q model.Quote) {
 		notAvailable()
 		return
 	}
-	js := quoteJumpsOf(h)
-	js.gen++
-	gen := js.gen
-	h.JumpToMessage(chatID, q.MessageID, func(found bool) {
-		if found {
-			return
-		}
-		// A chat switch ends the jump before the new chat is open: decide
-		// once the main loop is idle again.
-		hostPost(h)(func() {
-			if quoteJumpsOf(h).gen != gen {
-				return
-			}
-			if open, ok := h.OpenChat(); ok && open.ID == chatID {
-				notAvailable()
-			}
-		})
-	})
+	jumpOrToast(h, chatID, q.MessageID)
 }
 
 // --- screenshots ---

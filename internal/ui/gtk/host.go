@@ -19,6 +19,7 @@ type Host struct {
 	chat    *ChatView // the conversation pane
 	sidebar *Sidebar
 	ext     map[string]any // per-Host extension state (Ext); main thread only
+	jumps   uint64         // JumpToMessage calls (jumpOrToast: a newer jump supersedes)
 }
 
 // host returns the Context's Host, creating it on first use.
@@ -182,6 +183,9 @@ func (h *Host) RefreshOpenChat() {
 func (h *Host) JumpToMessage(chatID, id string, done func(found bool)) {
 	if done == nil {
 		done = func(bool) {}
+	}
+	if h != nil {
+		h.jumps++
 	}
 	if h == nil || h.chat == nil || chatID == "" || id == "" {
 		done(false)
