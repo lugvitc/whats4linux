@@ -143,7 +143,7 @@ func (b *Backend) Send(ctx context.Context, chatID string, out Outgoing) (model.
 	if len(out.Text) > maxTextBytes {
 		return model.Message{}, fmt.Errorf("backend: message too long (%d bytes, max %d)", len(out.Text), maxTextBytes)
 	}
-	ci, err := b.quotedContext(chatID, out.QuotedID)
+	ci, err := b.quotedContext(ctx, chat, out.QuotedID)
 	if err != nil {
 		return model.Message{}, err
 	}
@@ -393,18 +393,22 @@ func fileBase(p string) string {
 	return p
 }
 
-// quotedContext builds the reply context for quotedID ("" = no reply).
-func (b *Backend) quotedContext(chatID, quotedID string) (*waE2E.ContextInfo, error) {
+// quotedContext builds the reply context for quotedID in chat ("" = no
+// reply). The quoted sender is named in the form the chat addresses
+// members by (targetParticipant: the LID in LID-addressed groups, as in
+// the keys of reactions, pins and revokes), so it may fetch the group's
+// roster: network I/O, never on the GTK main thread.
+func (b *Backend) quotedContext(ctx context.Context, chat types.JID, quotedID string) (*waE2E.ContextInfo, error) {
 	if quotedID == "" {
 		return nil, nil
 	}
-	m, media, err := b.st().MessageWithMedia(chatID, quotedID)
+	m, media, err := b.st().MessageWithMedia(chat.String(), quotedID)
 	if err != nil {
 		return nil, fmt.Errorf("backend: quoted message: %w", err)
 	}
 	ci := &waE2E.ContextInfo{StanzaID: proto.String(quotedID), QuotedMessage: quotedMessage(m, media)}
 	if m.SenderID != "" {
-		ci.Participant = proto.String(m.SenderID)
+		ci.Participant = proto.String(b.targetParticipant(ctx, chat, m.SenderID))
 	}
 	return ci, nil
 }

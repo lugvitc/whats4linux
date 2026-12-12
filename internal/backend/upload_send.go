@@ -57,7 +57,7 @@ func (b *Backend) SendMedia(ctx context.Context, chatID string, att model.Attach
 	if len(caption) > maxTextBytes {
 		return model.Message{}, invalidf("caption too long (%d bytes, max %d)", len(caption), maxTextBytes)
 	}
-	ci, err := b.quotedContext(chatID, opts.QuotedID)
+	ci, err := b.quotedContext(ctx, chat, opts.QuotedID)
 	if err != nil {
 		return model.Message{}, err
 	}
