@@ -1,6 +1,7 @@
 package fake
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 )
 
 func TestReact(t *testing.T) {
@@ -157,7 +159,8 @@ func TestDeleteForMe(t *testing.T) {
 	if fmt.Sprint(ev.MessageIDs) != fmt.Sprint([]string{M3MsgPinnedA, M3MsgReceipts}) || ev.ChatID != M3GroupID {
 		t.Fatalf("event %+v", ev)
 	}
-	noEvent(t, b) // the newest message is unchanged: no chat update
+	waitFor(t, b, isType(model.EventChatUpdate)) // the real backend always refreshes the chat
+	noEvent(t, b)
 	if got := allMessages(t, b, M3GroupID); len(got) != len(before)-2 {
 		t.Fatalf("left %d", len(got))
 	}
@@ -251,7 +254,7 @@ func TestMessageInfoOf(t *testing.T) {
 	counts := map[model.MessageStatus]int{}
 	for _, r := range info.Recipients {
 		counts[r.Status]++
-		if r.Name == "" || r.JID == "" {
+		if (r.Name == "" && r.JID != M3LIDMemberJID) || r.JID == "" {
 			t.Errorf("recipient %+v", r)
 		}
 		if r.Status == model.StatusPlayed && (r.PlayedAt.IsZero() || r.ReadAt.IsZero()) {
@@ -261,7 +264,7 @@ func TestMessageInfoOf(t *testing.T) {
 			t.Errorf("sent %+v", r)
 		}
 	}
-	if len(info.Recipients) != 6 || counts[model.StatusRead] != 2 || counts[model.StatusPlayed] != 1 || counts[model.StatusDelivered] != 2 || counts[model.StatusSent] != 1 {
+	if len(info.Recipients) != 7 || counts[model.StatusRead] != 2 || counts[model.StatusPlayed] != 1 || counts[model.StatusDelivered] != 2 || counts[model.StatusSent] != 2 {
 		t.Fatalf("recipients %+v", info.Recipients)
 	}
 	if info.Status != model.StatusSent || !info.SentAt.Equal(msgOf(t, b, M3GroupID, M3MsgReceipts).At) {
@@ -274,7 +277,7 @@ func TestMessageInfoOf(t *testing.T) {
 	}
 	// derived from the aggregate status
 	info, err = b.MessageInfoOf(bg, M3GroupID, M3MsgPinnedB)
-	if err != nil || len(info.Recipients) != 6 || info.Recipients[0].ReadAt.IsZero() {
+	if err != nil || len(info.Recipients) != 7 || info.Recipients[0].ReadAt.IsZero() {
 		t.Fatalf("derived %+v %v", info, err)
 	}
 	b.mu.Lock()
@@ -285,9 +288,9 @@ func TestMessageInfoOf(t *testing.T) {
 	if !info.Recipients[0].DeliveredAt.IsZero() {
 		t.Fatalf("failed %+v", info.Recipients[0])
 	}
-	// direct: nil recipients
+	// direct: exactly one entry, the peer
 	info, err = b.MessageInfoOf(bg, M3DirectID, M3MsgReply)
-	if err != nil || info.Recipients != nil {
+	if err != nil || len(info.Recipients) != 1 || info.Recipients[0].JID != M3DirectID {
 		t.Fatalf("direct %+v %v", info, err)
 	}
 	_, err = b.MessageInfoOf(bg, M3DirectID, M3MsgQuoteTarget)
@@ -387,7 +390,7 @@ func TestM3Fixtures(t *testing.T) {
 		t.Fatalf("link %+v", lp)
 	}
 	chats, _ := b.ListChats(bg)
-	if len(chats) != 27 {
+	if len(chats) != 28 {
 		t.Fatalf("chats %d", len(chats))
 	}
 	// the milestone chats are the newest unpinned ones
@@ -399,5 +402,438 @@ func TestM3Fixtures(t *testing.T) {
 	}
 	if unpinned[0].ID != M3DirectID || unpinned[1].ID != M3GroupID {
 		t.Fatalf("order %s %s", unpinned[0].ID, unpinned[1].ID)
+	}
+}
+
+// clockBackend is an m3 backend whose clock the test moves.
+func clockBackend(t *testing.T, scenario string) (*Backend, *time.Time) {
+	t.Helper()
+	now := fixedNow
+	b := newTB(t, Options{Scenario: scenario, Seed: 1, MediaDir: t.TempDir(), StatusStep: 5 * time.Millisecond,
+		Now: func() time.Time { return now }})
+	return b, &now
+}
+
+func TestFakeRevokeRules(t *testing.T) {
+	b := newMB(t, "m3")
+	// window boundary: our message is 4 min old; move the clock instead
+	b2, clock := clockBackend(t, "m3")
+	at := msgOf(t, b2, M3DirectID, M3MsgOwnRecent).At
+	*clock = at.Add(revokeWindow - time.Minute) // 59 h 59 m
+	if err := b2.Revoke(bg, M3DirectID, M3MsgOwnRecent); err != nil {
+		t.Fatalf("59h59m: %v", err)
+	}
+	b3, clock3 := clockBackend(t, "m3")
+	*clock3 = at.Add(revokeWindow + time.Minute) // 60 h 1 m
+	wantErr(t, b3.Revoke(bg, M3DirectID, M3MsgOwnRecent), model.ErrExpired)
+	*clock3 = at.Add(revokeWindow) // exactly 60 h: closed, like the real backend
+	wantErr(t, b3.Revoke(bg, M3DirectID, M3MsgOwnRecent), model.ErrExpired)
+	// others': non-admin refused, admin allowed
+	wantErr(t, b.Revoke(bg, M3DirectID, M3MsgQuoteTarget), model.ErrNotAllowed)
+	if err := b.Revoke(bg, M3GroupID, M3MsgOwnOtherGroup); err != nil {
+		t.Fatalf("admin revoke: %v", err)
+	}
+	if m := msgOf(t, b, M3GroupID, M3MsgOwnOtherGroup); !m.Deleted || m.SenderID == selfJID {
+		t.Fatalf("revoked %+v", m)
+	}
+	// a notice and an unsent message are refused; the notice stays intact
+	wantErr(t, b.Revoke(bg, M3GroupID, M3MsgPinNotice), model.ErrNotAllowed)
+	if m := msgOf(t, b, M3GroupID, M3MsgPinNotice); m.Kind != model.KindPinNotice || m.Deleted {
+		t.Fatalf("notice %+v", m)
+	}
+	pending, _ := b.SendText(bg, M3DirectID, "wait")
+	wantErr(t, b.Revoke(bg, M3DirectID, pending.ID), model.ErrNotAllowed)
+	b.mu.Lock()
+	i, _ := b.msgIndexLocked(M3DirectID, pending.ID)
+	b.msgs[M3DirectID][i].Status = model.StatusFailed
+	b.mu.Unlock()
+	wantErr(t, b.Revoke(bg, M3DirectID, pending.ID), model.ErrNotAllowed)
+	// deleted twice: nil; context and closed backend
+	if err := b.Revoke(bg, M3GroupID, M3MsgOwnOtherGroup); err != nil {
+		t.Fatalf("repeat: %v", err)
+	}
+	wantErr(t, b.Revoke(cancelled(), M3DirectID, M3MsgOwnRecent), context.Canceled)
+	wantErr(t, b.Revoke(bg, "nope", "x"), model.ErrNotFound)
+	_ = b.Close()
+	wantErr(t, b.Revoke(bg, M3DirectID, M3MsgOwnRecent), ErrClosed)
+}
+
+func TestFakePinNotice(t *testing.T) {
+	b := newMB(t, "m3")
+	chats, _ := b.ListChats(bg)
+	before := chatByID(t, chats, M3GroupID)
+	if err := b.PinMessage(bg, M3GroupID, M3MsgReacted, true); err != nil {
+		t.Fatal(err)
+	}
+	nm := waitFor(t, b, isType(model.EventNewMessage))
+	n := nm.Message
+	if n == nil || n.Kind != model.KindPinNotice || n.ReplyToID != M3MsgReacted || n.SenderID != selfJID || !n.FromMe || n.Text != "" || n.ReplyToSender == "" {
+		t.Fatalf("notice %+v", n)
+	}
+	waitFor(t, b, isType(model.EventPinsChanged))
+	if got := msgOf(t, b, M3GroupID, n.ID); got.Kind != model.KindPinNotice {
+		t.Fatalf("stored %+v", got)
+	}
+	chats, _ = b.ListChats(bg)
+	after := chatByID(t, chats, M3GroupID)
+	if after.Unread != before.Unread || after.LastKind != model.KindPinNotice {
+		t.Fatalf("unread %d->%d kind %v", before.Unread, after.Unread, after.LastKind)
+	}
+	// notices sort last; a repeated pin adds another notice, unpin none
+	if err := b.PinMessage(bg, M3GroupID, M3MsgReacted, true); err != nil {
+		t.Fatal(err)
+	}
+	if n2 := waitFor(t, b, isType(model.EventNewMessage)).Message; n2.ID == n.ID || !n2.At.After(n.At) {
+		t.Fatalf("second notice %+v", n2)
+	}
+	waitFor(t, b, isType(model.EventPinsChanged))
+	drain(b)
+	if err := b.PinMessage(bg, M3GroupID, M3MsgReacted, false); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, b, isType(model.EventPinsChanged))
+	noEvent(t, b)
+	// a notice can neither be pinned nor unpinned, and has no message info
+	wantErr(t, b.PinMessage(bg, M3GroupID, n.ID, true), model.ErrNotAllowed)
+	wantErr(t, b.PinMessage(bg, M3GroupID, n.ID, false), model.ErrNotAllowed)
+	_, err := b.MessageInfoOf(bg, M3GroupID, n.ID)
+	wantErr(t, err, model.ErrNotAllowed)
+	// deleted-for-me notices work like any message
+	if err := b.DeleteForMe(bg, M3GroupID, []string{n.ID}); err != nil {
+		t.Fatal(err)
+	}
+	// context, closed
+	wantErr(t, b.PinMessage(cancelled(), M3GroupID, M3MsgReacted, true), context.Canceled)
+	_ = b.Close()
+	wantErr(t, b.PinMessage(bg, M3GroupID, M3MsgReacted, true), ErrClosed)
+}
+
+func TestFakeDeleteForMePreview(t *testing.T) {
+	b := newMB(t, "m3")
+	msgs := allMessages(t, b, M3MarkedUnreadID)
+	last, prev := msgs[len(msgs)-1], msgs[len(msgs)-2]
+	if err := b.DeleteForMe(bg, M3MarkedUnreadID, []string{last.ID}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, b, isType(model.EventMessageRemoved))
+	cu := waitFor(t, b, isType(model.EventChatUpdate))
+	if cu.Chat == nil || cu.Chat.LastMessage != prev.Text || cu.Chat.LastFromMe != prev.FromMe || !cu.Chat.LastAt.Equal(prev.At) {
+		t.Fatalf("preview %+v, want %q", cu.Chat, prev.Text)
+	}
+	// deleting everything empties the preview
+	var ids []string
+	for _, m := range allMessages(t, b, M3MarkedUnreadID) {
+		ids = append(ids, m.ID)
+	}
+	if err := b.DeleteForMe(bg, M3MarkedUnreadID, ids); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, b, isType(model.EventMessageRemoved))
+	if cu := waitFor(t, b, isType(model.EventChatUpdate)); cu.Chat.LastMessage != "" || cu.Chat.LastKind != model.KindText {
+		t.Fatalf("empty preview %+v", cu.Chat)
+	}
+	// deleting a middle message still announces a chat update
+	if err := b.DeleteForMe(bg, M3DirectID, []string{M3MsgOwnOld}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, b, isType(model.EventChatUpdate))
+	wantErr(t, b.DeleteForMe(cancelled(), M3DirectID, []string{M3MsgLink}), context.Canceled)
+	wantErr(t, b.DeleteForMe(bg, "nope", []string{"x"}), model.ErrNotFound)
+	_ = b.Close()
+	wantErr(t, b.DeleteForMe(bg, M3DirectID, []string{M3MsgLink}), ErrClosed)
+}
+
+func TestFakeMessageInfoDirect(t *testing.T) {
+	b := newMB(t, "m3")
+	info, err := b.MessageInfoOf(bg, M3DirectID, M3MsgReceiptsDirect)
+	if err != nil || len(info.Recipients) != 1 {
+		t.Fatalf("info %+v %v", info, err)
+	}
+	r := info.Recipients[0]
+	if r.JID != M3DirectID || r.Name != "Nadia Rahman" || r.Status != model.StatusRead || r.DeliveredAt.IsZero() || !r.ReadAt.After(r.DeliveredAt) {
+		t.Fatalf("peer %+v", r)
+	}
+	// derived for a delivered, unread message: delivered time only
+	info, err = b.MessageInfoOf(bg, M3DirectID, M3MsgOwnRecent)
+	if err != nil || len(info.Recipients) != 1 || info.Recipients[0].Status != model.StatusDelivered ||
+		info.Recipients[0].DeliveredAt.IsZero() || !info.Recipients[0].ReadAt.IsZero() {
+		t.Fatalf("derived %+v %v", info, err)
+	}
+	info.Recipients[0].Name = "mutated"
+	if again, _ := b.MessageInfoOf(bg, M3DirectID, M3MsgOwnRecent); again.Recipients[0].Name == "mutated" {
+		t.Fatal("shared slice")
+	}
+	_, err = b.MessageInfoOf(bg, M3DirectID, M3MsgQuoteTarget)
+	wantErr(t, err, model.ErrNotAllowed)
+	_, err = b.MessageInfoOf(bg, M3DirectID, "nope")
+	wantErr(t, err, model.ErrNotFound)
+	_, err = b.MessageInfoOf(cancelled(), M3DirectID, M3MsgOwnRecent)
+	wantErr(t, err, context.Canceled)
+	_ = b.Close()
+	_, err = b.MessageInfoOf(bg, M3DirectID, M3MsgOwnRecent)
+	wantErr(t, err, ErrClosed)
+}
+
+func TestFakeMessageInfoSorted(t *testing.T) {
+	b := newMB(t, "m3")
+	info, _ := b.MessageInfoOf(bg, M3GroupID, M3MsgReceipts)
+	for i := 1; i < len(info.Recipients); i++ {
+		a, c := info.Recipients[i-1], info.Recipients[i]
+		if a.Status < c.Status || (a.Status == c.Status && latest(c).After(latest(a))) {
+			t.Fatalf("unsorted %d: %+v / %+v", i, a, c)
+		}
+	}
+}
+
+func TestAggregateCounts(t *testing.T) {
+	for _, c := range []struct {
+		d, r, p, exp int
+		voice        bool
+		want         model.MessageStatus
+	}{
+		{0, 0, 0, 0, false, model.StatusSent},
+		{1, 0, 0, 0, false, model.StatusDelivered}, // roster unknown: any delivered
+		{0, 0, 0, -1, false, model.StatusSent},
+		{0, 0, 0, 5, false, model.StatusSent},
+		{4, 0, 0, 5, false, model.StatusSent},
+		{5, 0, 0, 5, false, model.StatusDelivered},
+		{5, 4, 0, 5, false, model.StatusDelivered},
+		{5, 5, 0, 5, false, model.StatusRead},
+		{5, 5, 5, 5, false, model.StatusRead}, // only voice notes are played
+		{5, 5, 4, 5, true, model.StatusRead},
+		{5, 5, 5, 5, true, model.StatusPlayed},
+		{1, 1, 1, 1, true, model.StatusPlayed},
+		{1, 1, 0, 1, true, model.StatusRead},
+		{9, 9, 0, 5, false, model.StatusRead}, // more rows than members (someone left)
+	} {
+		if got := aggregateCounts(c.d, c.r, c.p, c.exp, c.voice); got != c.want {
+			t.Errorf("%+v = %v, want %v", c, got, c.want)
+		}
+	}
+}
+
+func TestSimulateReceiptAggregate(t *testing.T) {
+	b := newMB(t, "m3")
+	id := M3MsgReceipts // aggregate Sent; 2 read, 1 played, 2 delivered, 2 sent of 7
+	statusOf := func() model.MessageStatus { return msgOf(t, b, M3GroupID, id).Status }
+	mem := func(i int) string { return m3Member(i) }
+	// Owen and Fatima are delivered; Hiroshi and the LID member are not
+	b.SimulateReceipt(M3GroupID, id, mem(5), model.StatusDelivered)
+	ev := waitFor(t, b, isType(model.EventReceipt))
+	if ev.ChatID != M3GroupID || ev.MessageIDs[0] != id || ev.SenderID != mem(5) || ev.NewStatus != model.StatusDelivered || ev.At.IsZero() {
+		t.Fatalf("receipt %+v", ev)
+	}
+	noEvent(t, b) // 6 of 7 delivered: still Sent, no status event
+	if statusOf() != model.StatusSent {
+		t.Fatalf("status %v", statusOf())
+	}
+	// duplicates are silent
+	b.SimulateReceipt(M3GroupID, id, mem(5), model.StatusDelivered)
+	noEvent(t, b)
+	// the last recipient reads before it is delivered: one row, status read
+	b.SimulateReceipt(M3GroupID, id, M3LIDMemberJID, model.StatusRead)
+	waitFor(t, b, isType(model.EventReceipt))
+	ms := waitFor(t, b, isType(model.EventMessageStatus))
+	if ms.NewStatus != model.StatusDelivered || ms.MessageIDs[0] != id {
+		t.Fatalf("status event %+v", ms)
+	}
+	// the ticks never go backwards
+	b.SimulateReceipt(M3GroupID, id, M3LIDMemberJID, model.StatusDelivered)
+	waitFor(t, b, isType(model.EventReceipt)) // the missing delivered time is recorded
+	noEvent(t, b)
+	if statusOf() != model.StatusDelivered {
+		t.Fatalf("status %v", statusOf())
+	}
+	// blue only when everyone has read: Owen, Fatima, Hiroshi remain
+	for i, jid := range []string{mem(3), mem(4)} {
+		b.SimulateReceipt(M3GroupID, id, jid, model.StatusRead)
+		waitFor(t, b, isType(model.EventReceipt))
+		noEvent(t, b)
+		_ = i
+	}
+	b.SimulateReceipt(M3GroupID, id, mem(5), model.StatusRead)
+	waitFor(t, b, isType(model.EventReceipt))
+	if ms := waitFor(t, b, isType(model.EventMessageStatus)); ms.NewStatus != model.StatusRead {
+		t.Fatalf("all read: %+v", ms)
+	}
+	// a played receipt on a text message counts as read only
+	b.SimulateReceipt(M3GroupID, id, mem(3), model.StatusPlayed)
+	noEvent(t, b)
+	// info reflects the recorded receipts, first times kept
+	info, _ := b.MessageInfoOf(bg, M3GroupID, id)
+	for _, r := range info.Recipients {
+		if r.JID == mem(5) && (r.ReadAt.IsZero() || r.DeliveredAt.IsZero()) {
+			t.Errorf("recipient %+v", r)
+		}
+		if r.JID == M3LIDMemberJID && !r.DeliveredAt.IsZero() && r.DeliveredAt.Before(r.ReadAt) {
+			t.Errorf("late delivered stamped %+v", r)
+		}
+	}
+	// a recipient who left the group still counts as a row, never as a member
+	b.SimulateReceipt(M3GroupID, id, m3Reactor(0), model.StatusRead)
+	waitFor(t, b, isType(model.EventReceipt))
+	if info, _ = b.MessageInfoOf(bg, M3GroupID, id); len(info.Recipients) != 8 {
+		t.Fatalf("recipients %d", len(info.Recipients))
+	}
+}
+
+func TestSimulateReceiptIgnored(t *testing.T) {
+	b := newMB(t, "m3")
+	for _, c := range []struct {
+		chat, id, jid string
+		st            model.MessageStatus
+	}{
+		{M3GroupID, M3MsgReceipts, m3Member(0), model.StatusSent},                          // not a receipt status
+		{M3GroupID, M3MsgReceipts, m3Member(0), model.StatusFailed},                        //
+		{M3GroupID, M3MsgReceipts, selfJID, model.StatusRead},                              // we are no recipient
+		{M3GroupID, "nope", m3Member(0), model.StatusRead},                                 // unknown message
+		{"nope@g.us", M3MsgReceipts, m3Member(0), model.StatusRead},                        // unknown chat
+		{M3GroupID, M3MsgReacted, m3Member(0), model.StatusRead},                           // not ours
+		{M3GroupID, M3MsgPinNotice, m3Member(0), model.StatusRead},                         // notice
+		{M3DirectID, M3MsgReceiptsDirect, "919800077777@s.whatsapp.net", model.StatusRead}, // stranger
+	} {
+		b.SimulateReceipt(c.chat, c.id, c.jid, c.st)
+		noEvent(t, b)
+	}
+	// a deleted message takes no receipts
+	if err := b.Revoke(bg, M3GroupID, M3MsgPinnedB); err != nil {
+		t.Fatal(err)
+	}
+	drain(b)
+	b.SimulateReceipt(M3GroupID, M3MsgPinnedB, m3Member(0), model.StatusRead)
+	noEvent(t, b)
+	_ = b.Close()
+	b.SimulateReceipt(M3GroupID, M3MsgReceipts, m3Member(0), model.StatusRead) // must not panic
+}
+
+func TestSimulateReceiptDirect(t *testing.T) {
+	b := newMB(t, "m3")
+	id := M3MsgOwnRecent // delivered
+	b.SimulateReceipt(M3DirectID, id, M3DirectID, model.StatusRead)
+	ev := waitFor(t, b, isType(model.EventReceipt))
+	if ev.SenderID != M3DirectID || ev.NewStatus != model.StatusRead {
+		t.Fatalf("receipt %+v", ev)
+	}
+	if ms := waitFor(t, b, isType(model.EventMessageStatus)); ms.NewStatus != model.StatusRead {
+		t.Fatalf("status %+v", ms)
+	}
+	chats, _ := b.ListChats(bg)
+	if chatByID(t, chats, M3DirectID).LastStatus != model.StatusRead {
+		t.Fatal("summary not updated")
+	}
+	info, _ := b.MessageInfoOf(bg, M3DirectID, id)
+	if len(info.Recipients) != 1 || info.Recipients[0].Status != model.StatusRead || info.Recipients[0].ReadAt.IsZero() {
+		t.Fatalf("info %+v", info)
+	}
+	// played on a text message stays read; a voice note is played
+	b.SimulateReceipt(M3DirectID, id, M3DirectID, model.StatusPlayed)
+	noEvent(t, b)
+	b4 := newMB(t, "m4")
+	var voice string
+	for _, m := range allMessages(t, b4, M4ChatID) {
+		if m.FromMe && m.Media != nil && m.Media.Voice {
+			voice = m.ID
+		}
+	}
+	if voice == "" {
+		t.Skip("no own voice note in m4")
+	}
+	b4.SimulateReceipt(M4ChatID, voice, M4ChatID, model.StatusPlayed)
+	waitFor(t, b4, isType(model.EventReceipt))
+	if m := msgOf(t, b4, M4ChatID, voice); m.Status != model.StatusPlayed {
+		t.Fatalf("voice %v", m.Status)
+	}
+}
+
+func TestGroupSendFollowsReceipts(t *testing.T) {
+	b := newMB(t, "m3")
+	m, err := b.SendTextWith(bg, M3GroupID, "hello team", model.SendOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recv, status int
+	var last model.MessageStatus
+	for last != model.StatusRead {
+		ev := waitFor(t, b, func(e model.Event) bool {
+			return (e.Type == model.EventReceipt || e.Type == model.EventMessageStatus) && e.MessageIDs[0] == m.ID
+		})
+		if ev.Type == model.EventReceipt {
+			recv++
+			continue
+		}
+		status++
+		last = ev.NewStatus
+	}
+	if recv != 14 { // 7 recipients x (delivered, read)
+		t.Fatalf("receipts %d", recv)
+	}
+	if status != 3 { // sent, delivered (after everyone), read (after everyone)
+		t.Fatalf("status events %d", status)
+	}
+	info, _ := b.MessageInfoOf(bg, M3GroupID, m.ID)
+	if len(info.Recipients) != 7 || info.Status != model.StatusRead {
+		t.Fatalf("info %+v", info)
+	}
+}
+
+func TestGroupSendWithoutOtherMembers(t *testing.T) {
+	b := newMB(t, "m3")
+	b.mu.Lock()
+	b.members[M3GroupID] = []model.Member{selfMember(true)}
+	b.mu.Unlock()
+	m, _ := b.SendText(bg, M3GroupID, "alone")
+	for last := model.StatusPending; last != model.StatusRead; {
+		last = waitFor(t, b, func(e model.Event) bool {
+			return e.Type == model.EventMessageStatus && e.MessageIDs[0] == m.ID
+		}).NewStatus
+	}
+}
+
+func TestFakeLIDMention(t *testing.T) {
+	b := newMB(t, "m3")
+	lid := "237128834596345"
+	m, err := b.SendTextWith(bg, M3GroupID, "ping @"+lid+" and @919800030100", model.SendOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range m.Entities {
+		if e.Type == textfmt.Mention {
+			got = append(got, e.Data)
+		}
+	}
+	if fmt.Sprint(got) != fmt.Sprint([]string{M3LIDMemberJID, "919800030100@s.whatsapp.net"}) {
+		t.Fatalf("mentions %v in %+v", got, m.Entities)
+	}
+	// the same digits outside that group stay a phone number
+	m, err = b.SendText(bg, M3DirectID, "@"+lid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Entities) != 1 || m.Entities[0].Data != lid+"@s.whatsapp.net" {
+		t.Fatalf("direct mention %+v", m.Entities)
+	}
+	// the plain SendText path in the group also resolves it
+	m, _ = b.SendText(bg, M3GroupID, "@"+lid)
+	if len(m.Entities) != 1 || m.Entities[0].Data != M3LIDMemberJID {
+		t.Fatalf("SendText mention %+v", m.Entities)
+	}
+	mem, _ := b.GroupMembers(bg, M3GroupID)
+	found := false
+	for _, mb := range mem {
+		found = found || mb.JID == M3LIDMemberJID
+	}
+	if !found {
+		t.Fatal("GroupMembers lacks the LID member")
+	}
+	// unknown chat, cancelled, closed
+	_, err = b.SendTextWith(bg, "nope@g.us", "@"+lid, model.SendOptions{})
+	wantErr(t, err, model.ErrNotFound)
+	_, err = b.SendTextWith(cancelled(), M3GroupID, "x", model.SendOptions{})
+	wantErr(t, err, context.Canceled)
+	_ = b.Close()
+	_, err = b.SendTextWith(bg, M3GroupID, "x", model.SendOptions{})
+	if err == nil {
+		t.Fatal("closed backend sent")
 	}
 }

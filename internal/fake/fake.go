@@ -407,12 +407,12 @@ func (b *Backend) sendText(ctx context.Context, chatID, markup string, opts mode
 	if err := ctx.Err(); err != nil {
 		return model.Message{}, err
 	}
-	text, ents, err := parseMarkup(markup, false)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	text, ents, err := parseMarkupWith(markup, false, b.mentionJIDsLocked(chatID, markup))
 	if err != nil {
 		return model.Message{}, err
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	return b.sendLocked(chatID, opts, echo, func(m *model.Message) {
 		m.Kind, m.Text, m.Entities = model.KindText, text, ents
 	})
@@ -421,6 +421,11 @@ func (b *Backend) sendText(ctx context.Context, chatID, markup string, opts mode
 // parseMarkup validates and parses message markup; empty is allowed only
 // when allowEmpty (media captions).
 func parseMarkup(markup string, allowEmpty bool) (string, []model.Entity, error) {
+	return parseMarkupWith(markup, allowEmpty, mentionJIDs(markup))
+}
+
+// parseMarkupWith is parseMarkup with the message's MentionedJID list.
+func parseMarkupWith(markup string, allowEmpty bool, mentions []string) (string, []model.Entity, error) {
 	markup = strings.TrimSpace(markup)
 	if markup == "" {
 		if allowEmpty {
@@ -431,7 +436,7 @@ func parseMarkup(markup string, allowEmpty bool) (string, []model.Entity, error)
 	if len(markup) > maxTextBytes {
 		return "", nil, fmt.Errorf("fake: message too long (%d bytes, max %d)", len(markup), maxTextBytes)
 	}
-	text, ents := textfmt.Parse(markup, mentionJIDs(markup))
+	text, ents := textfmt.Parse(markup, mentions)
 	if strings.TrimSpace(text) == "" && !allowEmpty {
 		return "", nil, errors.New("fake: empty message")
 	}
@@ -502,8 +507,27 @@ func (b *Backend) progress(chatID, id string) {
 			return
 		case <-t.C:
 		}
-		b.setStatus(chatID, id, st)
+		if st == model.StatusSent || !b.groupProgress(chatID, id, st) {
+			b.setStatus(chatID, id, st)
+		}
 	}
+}
+
+// groupProgress delivers (or reads) our message to every member of a group
+// chat as receipts, so the ticks follow the real all-recipients rule. It
+// reports false when chatID is not a group with other members.
+func (b *Backend) groupProgress(chatID, id string, st model.MessageStatus) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if c, ok := b.chats[chatID]; !ok || c.Kind != model.ChatGroup || b.expectedLocked(chatID) == 0 {
+		return false
+	}
+	for _, mb := range slices.Clone(b.members[chatID]) {
+		if mb.JID != selfJID {
+			b.receiptLocked(chatID, id, mb.JID, st)
+		}
+	}
+	return true
 }
 
 func (b *Backend) setStatus(chatID, id string, st model.MessageStatus) {
