@@ -17,6 +17,8 @@ const maxContactField = 1024
 
 // ShareableContacts returns the address book sorted by DisplayName (case
 // insensitive, then JID): the scenario's contacts, or one per direct chat.
+// Before login: ErrNotLoggedIn (matches model.ErrOffline); it works in the
+// "offline" scenario (a local list).
 func (b *Backend) ShareableContacts(ctx context.Context) ([]model.Contact, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -25,6 +27,9 @@ func (b *Backend) ShareableContacts(ctx context.Context) ([]model.Contact, error
 	defer b.mu.Unlock()
 	if b.closed {
 		return nil, ErrClosed
+	}
+	if b.needQR {
+		return nil, ErrNotLoggedIn
 	}
 	out := slices.Clone(b.x.shareable)
 	if out == nil {
@@ -51,7 +56,8 @@ func (b *Backend) ShareableContacts(ctx context.Context) ([]model.Contact, error
 // number is the user of a phone-number JID, else the digits of Phone;
 // 5..15 digits or ErrInvalid. Line breaks in the name become spaces, a
 // nameless contact is sent under its number and a name over 1 KiB is
-// ErrInvalid. The pending message is echoed as EventNewMessage.
+// ErrInvalid. The pending message is echoed as EventNewMessage. Offline it
+// fails with an error matching model.ErrOffline (validation first).
 func (b *Backend) SendContactCard(ctx context.Context, chatID string, c model.Contact) (model.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return model.Message{}, err
@@ -63,6 +69,9 @@ func (b *Backend) SendContactCard(ctx context.Context, chatID string, c model.Co
 	}
 	card, err := cardOf(c)
 	if err != nil {
+		return model.Message{}, err
+	}
+	if err := b.netLocked(); err != nil {
 		return model.Message{}, err
 	}
 	sc := card.Contacts[0]

@@ -191,7 +191,9 @@ func TestM6PrivacyTransportErrorsOffline(t *testing.T) {
 	s.ReadReceipts = !s.ReadReceipts
 	m6fixOffline(t, "SaveSettings", b.SaveSettings(ctx, s))
 	// A server refusal is not offline.
-	pw.setErr = func(types.PrivacySettingType, types.PrivacySetting, int) error { return whatsmeow.ErrServerReturnedError }
+	pw.setErr = func(types.PrivacySettingType, types.PrivacySetting, int) error {
+		return whatsmeow.ErrServerReturnedError
+	}
 	if err := b.applyPrivacy(ctx, privacyState{}, privacyState{ReadReceipts: true}); err == nil || errors.Is(err, model.ErrOffline) {
 		t.Fatalf("server error: %v", err)
 	}
