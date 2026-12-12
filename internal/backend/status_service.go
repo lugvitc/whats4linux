@@ -28,7 +28,9 @@ func init() { registerEventHook(statusHook) }
 // (see groupStatuses), newest group first, with the aux data of the
 // registered enrichers attached (Media once the media enricher is merged).
 // It reads status@broadcast newest first, at most statusMaxPages pages of
-// statusPage messages. Errors: ErrClosed, ErrNotReady after logout,
+// statusPage messages. Updates of senders the session's blocklist cache
+// says are blocked are left out (no network: with the blocklist not loaded
+// yet nothing is filtered). Errors: ErrClosed, ErrNotReady after logout,
 // context and store errors. Disk I/O only; never call it on the GTK main
 // thread.
 func (b *Backend) StatusUpdates(ctx context.Context) ([]model.StatusGroup, error) {
@@ -57,14 +59,31 @@ func (b *Backend) StatusUpdates(ctx context.Context) ([]model.StatusGroup, error
 		before = &c
 	}
 	visible := all[:0:0]
+	blocks := blocksOf(b.cur())
 	for _, m := range all {
-		if statusShown(m, cutoff) {
+		if statusShown(m, cutoff) && !b.statusSenderBlocked(blocks, m.SenderID) {
 			visible = append(visible, m)
 		}
 	}
 	b.enrich(model.StatusBroadcastJID, visible)
 	names := map[string]string{}
 	return groupStatuses(visible, now, func(jid string) string { return b.displayName(jid, names) }), nil
+}
+
+// statusSenderBlocked reports whether the loaded blocklist cache c says
+// sender is blocked. It never fetches the list: before the first load
+// nobody counts as blocked. Unparsable senders are not blocked.
+func (b *Backend) statusSenderBlocked(c *blockCache, sender string) bool {
+	if !c.isLoaded() {
+		return false
+	}
+	j, err := parseJID(sender)
+	if err != nil {
+		return false
+	}
+	_, forms := b.blockForms(j)
+	_, blocked := c.has(forms)
+	return blocked
 }
 
 // statusShown reports whether m is a status update to show: someone
@@ -150,7 +169,8 @@ func (s *statusSeen) first(id string) bool {
 // statusHook announces a new status update: for an incoming
 // *events.Message in status@broadcast that the built-in handler stored as
 // a visible message (not our own, not an operation such as a revoke or
-// reaction, not deleted, of a supported kind) it publishes
+// reaction, not deleted, of a supported kind, not from a sender the
+// session's blocklist cache says is blocked) it publishes
 // EventStatusUpdate{ChatID: StatusBroadcastJID, Message: the enriched
 // stored message}, once per message and session. Runs on whatsmeow's event
 // goroutine: local I/O only.
@@ -163,7 +183,7 @@ func statusHook(b *Backend, s *session, evt any) {
 		return
 	}
 	m, err := s.store.Message(model.StatusBroadcastJID, v.Info.ID)
-	if err != nil || !statusShown(m, b.now().Add(-statusWindow)) {
+	if err != nil || !statusShown(m, b.now().Add(-statusWindow)) || b.statusSenderBlocked(blocksOf(s), m.SenderID) {
 		return
 	}
 	seen := sessionValue(s, statusSeenKey{}, func() *statusSeen { return &statusSeen{ids: map[string]bool{}} })

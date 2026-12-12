@@ -32,12 +32,12 @@ func (b *Backend) ReportChat(ctx context.Context, chatID string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", model.ErrInvalid, err)
 	}
+	if j.User == "" {
+		return fmt.Errorf("%w: %q cannot be reported", model.ErrInvalid, chatID)
+	}
 	switch j.Server {
 	case types.DefaultUserServer, types.HiddenUserServer, types.GroupServer:
 	default:
-		return fmt.Errorf("%w: %q cannot be reported", model.ErrInvalid, chatID)
-	}
-	if j.User == "" {
 		return fmt.Errorf("%w: %q cannot be reported", model.ErrInvalid, chatID)
 	}
 	id := b.canon(j).String()
