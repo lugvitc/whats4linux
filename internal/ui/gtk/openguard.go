@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/diamondburned/gotk4/pkg/gio/v2"
+
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -23,11 +25,13 @@ import (
 // safeOpenExts are the inert extensions (lower case, with the dot). The
 // backend's media cache keeps the same intent (internal/backend
 // media_paths.go inertDocExts): a cached file carries one of these or
-// ".bin". No .svg/.html (scripts in a browser), no macro formats (.docm).
+// ".bin". No .svg/.html (scripts in a browser), no macro formats (.docm),
+// no .md (markdown viewers render raw HTML: several Electron editors had
+// script-in-markdown code execution bugs).
 var safeOpenExts = setOf(
 	// documents
 	".pdf", ".doc", ".docx", ".odt", ".rtf", ".xls", ".xlsx", ".ods", ".csv",
-	".ppt", ".pptx", ".odp", ".txt", ".md", ".log", ".epub",
+	".ppt", ".pptx", ".odp", ".txt", ".log", ".epub",
 	// archives (an archive manager shows members, it does not run them)
 	".zip", ".7z", ".tar", ".gz", ".tgz", ".xz", ".bz2", ".zst", ".rar",
 	// images
@@ -49,7 +53,7 @@ var safeOpenMimes = setOf(
 	"application/vnd.openxmlformats-officedocument.presentationml.presentation",
 	"application/vnd.oasis.opendocument.text", "application/vnd.oasis.opendocument.spreadsheet",
 	"application/vnd.oasis.opendocument.presentation", "application/vnd.ms-excel",
-	"application/vnd.ms-powerpoint", "text/plain", "text/markdown", "text/x-markdown", "text/csv",
+	"application/vnd.ms-powerpoint", "text/plain", "text/csv",
 	"application/csv", "text/x-log", "application/epub+zip",
 	"application/zip", "application/x-zip-compressed", "application/x-7z-compressed",
 	"application/x-tar", "application/gzip", "application/x-gzip", "application/x-xz",
@@ -179,20 +183,22 @@ func headMatches(ext string, head []byte) bool {
 		return id3Header(head) || mpegAudioFrame(head)
 	case ".aac":
 		return id3Header(head) || adtsFrame(head)
-	case ".txt", ".md", ".log", ".csv":
+	case ".txt", ".log", ".csv":
 		if !textHead(head) {
 			return false
 		}
 		if strings.HasPrefix(h, "\xff\xfe") || strings.HasPrefix(h, "\xfe\xff") {
 			return true // UTF-16 (its byte order mark is also an MPEG frame sync)
 		}
-		return !strings.HasPrefix(h, "%!") && !otherSignature(head)
+		// The vetoes look past a byte order mark and leading white space.
+		body := strings.TrimLeft(strings.TrimPrefix(h, "\xef\xbb\xbf"), " \t\r\n\f")
+		return !strings.HasPrefix(body, "%!") && !otherSignature([]byte(body))
 	}
 	return false
 }
 
 // textExts are the allowlisted types that hold text.
-var textExts = setOf(".txt", ".md", ".log", ".csv")
+var textExts = setOf(".txt", ".log", ".csv")
 
 // otherSignature reports text that is also another allowlisted format's
 // signature (a PDF or RTF that only looks like text): a sniffing handler
@@ -420,6 +426,72 @@ func packageZip(head []byte) bool {
 	return strings.HasPrefix(name, "META-INF/") || name == "AndroidManifest.xml" || name == "classes.dex"
 }
 
+// openSniffBytes is how much of a file GIO sniffs to guess its content type
+// (g_file_query_info reads at most 4096 bytes); the guard reads the same.
+const openSniffBytes = 4096
+
+// GIO's guess (tests may replace it): the content type of a file called
+// name holding data (nil: from the name alone).
+var contentTypeGuess = func(name string, data []byte) string {
+	_, t := gio.ContentTypeGuess(name, data)
+	return t
+}
+
+// contentTypeUnknown: GIO's unknown type (application/octet-stream).
+var contentTypeUnknown = gio.ContentTypeIsUnknown
+
+// gioInert reports whether the desktop would open the file as an inert
+// type. The launcher dispatches by GIO's content type: from the name's
+// glob, but GIO sniffs the content when the glob is ambiguous or missing
+// and strong magic overrides it (a ".md" starting with an SVG doctype is
+// image/svg+xml, which a browser opens). So the type GIO guesses from the
+// name and the first openSniffBytes must be the type the name alone gives (or
+// a subtype of it), and inert (inertContentType). Safe off the main
+// thread (GIO's content type functions are thread safe).
+func gioInert(name string, head []byte) bool {
+	sniffed, glob := contentTypeGuess(name, head), contentTypeGuess(name, nil)
+	// No type from the name: every type is a subtype of the unknown one,
+	// so agreement would mean nothing.
+	if sniffed == "" || glob == "" || contentTypeUnknown(glob) {
+		return false
+	}
+	if sniffed != glob && !gio.ContentTypeIsA(sniffed, glob) {
+		return false
+	}
+	return inertContentType(gio.ContentTypeGetMIMEType(sniffed))
+}
+
+// inertContentTypes are the inert document and archive MIME types GIO
+// reports for the allowlisted extensions (with older aliases).
+var inertContentTypes = setOf(
+	"application/pdf", "application/rtf", "text/rtf", "application/msword", "application/vnd.ms-excel",
+	"application/vnd.ms-powerpoint",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	"application/vnd.oasis.opendocument.text", "application/vnd.oasis.opendocument.spreadsheet",
+	"application/vnd.oasis.opendocument.presentation", "application/epub+zip",
+	"text/plain", "text/csv", "text/x-log",
+	"application/zip", "application/x-7z-compressed", "application/x-tar", "application/gzip",
+	"application/x-gzip", "application/x-compressed-tar", "application/x-xz", "application/x-bzip2",
+	"application/x-bzip", "application/zstd", "application/x-zstd", "application/vnd.rar",
+	"application/x-rar", "application/x-rar-compressed",
+)
+
+// inertContentType: one of inertContentTypes, or an image, audio or video
+// type that is not SVG and not XML (browsers render those, scripts
+// included). Pure.
+func inertContentType(mime string) bool {
+	mime = strings.ToLower(mime)
+	if inertContentTypes[mime] {
+		return true
+	}
+	if strings.Contains(mime, "svg") || strings.HasSuffix(mime, "+xml") || strings.HasSuffix(mime, "/xml") {
+		return false
+	}
+	return strings.HasPrefix(mime, "image/") || strings.HasPrefix(mime, "audio/") || strings.HasPrefix(mime, "video/")
+}
+
 // errNotSafeToOpen: the guard saved the file instead of launching it.
 var errNotSafeToOpen = errors.New("gtkui: not safe to open")
 
@@ -429,9 +501,10 @@ var errNotSafeToOpen = errors.New("gtkui: not safe to open")
 // callers:
 //
 //   - got must come from FetchMedia (the cached file, LocalPath set);
-//   - off the main thread its first bytes are read, then on the main
-//     thread safeToOpen(file name of msg, got.LocalPath, got.Mime, head)
-//     decides: safe → launchFileFn (GtkFileLauncher, portal when
+//   - off the main thread its first openSniffBytes are read and GIO guesses
+//     its content type (gioInert); then on the main thread safeToOpen(file
+//     name of msg, got.LocalPath, got.Mime, head) and that guess decide:
+//     safe → launchFileFn (GtkFileLauncher, portal when
 //     sandboxed); "No app to open <name>" plus the Save as dialog when no
 //     handler takes it;
 //   - not safe → saved to Downloads ("Saved instead of opening <name>",
@@ -444,7 +517,8 @@ func checkAndLaunch(h *Host, chat model.Chat, msg model.Message, got model.Media
 	path, post := got.LocalPath, hostPost(h)
 	name := mediaDisplayName(msg, "")
 	go func() {
-		head, err := readHead(path, riskyHeadBytes)
+		head, err := readHead(path, openSniffBytes)
+		agrees := err == nil && gioInert(filepath.Base(path), head)
 		post(func() {
 			if err != nil {
 				log.Printf("open document %s/%s: %v", chat.ID, msg.ID, err)
@@ -452,7 +526,7 @@ func checkAndLaunch(h *Host, chat model.Chat, msg model.Message, got model.Media
 				finish(err)
 				return
 			}
-			if !safeToOpen(mediaFileName(msg), path, got.Mime, head) {
+			if !agrees || !safeToOpen(mediaFileName(msg), path, got.Mime, head) {
 				r, ok := newSaveRequest(h, chat, msg, savedInsteadToast)
 				if !ok {
 					h.Toast(i18n.Tf("Couldn't open %s", name))
