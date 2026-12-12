@@ -240,6 +240,8 @@ func (b *Backend) sendReadReceipts(ctx context.Context, chatID string, messageID
 	// concurrent SaveSettings from changing the setting mid-send.
 	settingsSvcMu.Lock()
 	defer settingsSvcMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, receiptSendTimeout)
+	defer cancel()
 	rt := readReceiptType()
 	var errs []error
 	for _, s := range order {

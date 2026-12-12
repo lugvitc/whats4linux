@@ -51,6 +51,8 @@ type Backend struct {
 	ctx    context.Context // cancelled by Close
 	cancel context.CancelFunc
 
+	privacySyncGen atomic.Uint64 // bumps per connection: older privacy-sync retries stop
+
 	// sess is the account's client and data; Logout swaps it whole, so
 	// it is read through cur/st/client/vp and never cached across calls.
 	sess       atomic.Pointer[session]

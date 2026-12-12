@@ -65,7 +65,7 @@ func (b *Backend) onConnected() {
 	b.startBackground(b.runLIDPass)
 	// The server's privacy switches (read receipts above all) into
 	// app_settings.json: receipts fail closed until the value is known.
-	b.startBackground(func() { _, _ = b.LoadSettings(b.ctx) })
+	b.startPrivacySync()
 }
 
 // syncGroups stores every joined group's metadata (name, community links)
