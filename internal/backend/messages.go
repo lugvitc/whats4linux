@@ -199,13 +199,16 @@ func (b *Backend) sendMutated(ctx context.Context, chat types.JID, msg *waE2E.Me
 
 // sendAndStore stores msg as a pending own message under a fresh ID,
 // publishes it, sends it with that ID and records the outcome. An uploaded
-// image is cached so the UI shows it without downloading it again.
+// image is cached so the UI shows it without downloading it again. The
+// pending message is stamped with the estimated server time (serverNow),
+// so a computer clock that is off does not show one time until the
+// acknowledgement moves it to the server's (serverTime).
 func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.JID, msg *waE2E.Message, data []byte, mime string) (model.Message, error) {
 	id := client.GenerateMessageID()
 	info := types.MessageInfo{
 		MessageSource: types.MessageSource{Chat: chat, Sender: client.DeviceStore().GetJID(), IsFromMe: true,
 			IsGroup: chat.Server == types.GroupServer},
-		ID: id, Timestamp: time.Now(), PushName: client.DeviceStore().PushName,
+		ID: id, Timestamp: b.serverNow(), PushName: client.DeviceStore().PushName,
 	}
 	msg = b.mutateSend(chat.String(), msg) // before convert: the stored row matches what is sent
 	c := convert(info, msg, b.canon)
