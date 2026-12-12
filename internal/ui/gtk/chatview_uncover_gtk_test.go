@@ -199,6 +199,58 @@ func TestChatUncoverFocus(t *testing.T) {
 	p.close("")
 	pumpFor(100 * time.Millisecond)
 
+	// Composer focused, panel beside the chat; the window shrinks (the
+	// panel covers the chat; the focus moves to the panel) and widens
+	// again: the focus nobody moved goes back to the composer (on a tiling
+	// WM this happens whenever another window opens and closes; Enter
+	// would close the panel instead of sending).
+	p.open(SidePanel{ID: "side", Title: "T", Body: gtk.NewLabel("x"), Width: 60})
+	pumpUntil(t, "beside the chat", func() bool { return gtk.BaseWidget(v.Root).Mapped() && !p.overlaid() })
+	v.input.view.GrabFocus()
+	pumpFor(100 * time.Millisecond)
+	p.root.SetSizeRequest(5000, -1) // stands in for the window shrinking
+	pumpUntil(t, "covered by the shrink", func() bool { return p.overlaid() && !gtk.BaseWidget(v.Root).Mapped() })
+	pumpUntil(t, "focus in the panel", func() bool {
+		f := win.Focus()
+		return f != nil && gtk.BaseWidget(f).IsAncestor(p.root)
+	})
+	p.root.SetSizeRequest(60, -1) // widens again
+	pumpUntil(t, "beside again", func() bool { return gtk.BaseWidget(v.Root).Mapped() && !p.overlaid() })
+	pumpUntil(t, "composer focused after shrink and widen", composer)
+
+	// The same, but the user moved the focus inside the panel meanwhile:
+	// it stays there.
+	inPanel2 := gtk.NewButtonWithLabel("in panel")
+	p.open(SidePanel{ID: "side", Title: "T", Body: inPanel2, Width: 60})
+	pumpUntil(t, "beside the chat (2)", func() bool { return gtk.BaseWidget(v.Root).Mapped() && !p.overlaid() })
+	v.input.view.GrabFocus()
+	pumpFor(100 * time.Millisecond)
+	p.root.SetSizeRequest(5000, -1)
+	pumpUntil(t, "covered (2)", func() bool { return p.overlaid() && !gtk.BaseWidget(v.Root).Mapped() })
+	inPanel2.GrabFocus()
+	pumpFor(100 * time.Millisecond)
+	p.root.SetSizeRequest(60, -1)
+	pumpUntil(t, "beside again (2)", func() bool { return gtk.BaseWidget(v.Root).Mapped() && !p.overlaid() })
+	pumpFor(300 * time.Millisecond)
+	if !focusOn(win, inPanel2) {
+		t.Fatal("the composer took the focus the user moved in the panel")
+	}
+
+	// Hiding the whole window (minimize to tray) with the panel beside the
+	// chat is no cover: the focus stays in the chat.
+	v.input.view.GrabFocus()
+	pumpFor(100 * time.Millisecond)
+	win.SetVisible(false)
+	pumpFor(200 * time.Millisecond)
+	if f := win.Focus(); f != nil && gtk.BaseWidget(f).IsAncestor(p.root) {
+		t.Fatal("hiding the window moved the focus into the panel")
+	}
+	win.SetVisible(true)
+	pumpUntil(t, "shown again", func() bool { return gtk.BaseWidget(v.Root).Mapped() })
+	pumpUntil(t, "composer focused after hide and show", composer)
+	p.close("")
+	pumpFor(100 * time.Millisecond)
+
 	// Focus inside the panel when it closes: back to the composer.
 	btn := gtk.NewButtonWithLabel("in panel")
 	cover(t, v, p, btn)

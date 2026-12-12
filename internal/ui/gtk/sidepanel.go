@@ -26,6 +26,9 @@ type sidePanelHost struct {
 	scroll *gtk.ScrolledWindow
 	cur    *SidePanel
 	area   *gtk.Box // the content area laying the panel out (sidepanel_layout.go)
+	// A cover moved the focus from prevFocus (in the content) to
+	// coverFocus (in the panel); both nil otherwise (sidepanel_layout.go).
+	prevFocus, coverFocus gtk.Widgetter
 }
 
 // iconSidePanelClose is the header's close mark (×, WhatsApp Web's panel
