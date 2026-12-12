@@ -1,8 +1,6 @@
 package gtkui
 
 import (
-	"strings"
-
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
@@ -73,17 +71,20 @@ func doubleClickAction(all []MessageAction, a MessageActionCtx) (MessageAction, 
 	return MessageAction{}, false
 }
 
-// Action group installed on rows with message actions; the text label's
-// context menu reaches the entries through it.
+// Action group installed on rows with message actions: "msg.run" with an
+// action ID runs it for the bound message.
 const (
 	msgActionGroup = "msg"
 	msgActionRun   = "run"
 )
 
 // rowMenu is a timeline row's message-menu triggers: the hover chevron,
-// right click on the bubble, Menu / Shift+F10 on the text label, the text
-// label's context-menu section and double-click beside the bubble. Rows
-// get one only when message actions are registered.
+// right click on the bubble, Menu / Shift+F10 on the text label and
+// double-click beside the bubble. The selectable text label keeps its
+// selection but not its own context menu (Cut/Copy/Paste/Select All on a
+// read-only label, and a second Copy/Delete beside the app's): right
+// click and the menu keys open only the message menu. Rows get one only
+// when message actions are registered.
 type rowMenu struct {
 	host    *Host
 	actions []MessageAction
@@ -93,8 +94,7 @@ type rowMenu struct {
 	chevron *gtk.Button
 	right   *gtk.GestureClick // secondary click on the bubble
 	popover *gtk.Popover
-	shown   bool   // open was called and close not since
-	labelID string // action IDs in the label's menu section, "\x00"-joined
+	shown   bool // open was called and close not since
 }
 
 func newRowMenu(h *Host, reg *extensionRegistry, ctx func() (MessageActionCtx, bool)) *rowMenu {
@@ -105,8 +105,7 @@ func newRowMenu(h *Host, reg *extensionRegistry, ctx func() (MessageActionCtx, b
 }
 
 // attach wires the triggers: bubble is wrapped by wrap (an overlay that
-// carries the chevron), row receives the double-click, text the keys and
-// menu section.
+// carries the chevron), row receives the double-click, text the keys.
 func (m *rowMenu) attach(wrap *gtk.Overlay, bubble *gtk.Box, row gtk.Widgetter, text *gtk.Label) {
 	m.bubble = bubble
 	m.chevron = gtk.NewButton()
@@ -119,18 +118,22 @@ func (m *rowMenu) attach(wrap *gtk.Overlay, bubble *gtk.Box, row gtk.Widgetter, 
 	wrap.AddCSSClass("bubble-wrap")
 	wrap.AddOverlay(m.chevron)
 
+	// Capture phase: the click is claimed before the label (a descendant)
+	// sees it, so GtkLabel's own context menu never opens on a bubble.
 	right := gtk.NewGestureClick()
 	right.SetButton(gdk.BUTTON_SECONDARY)
+	right.SetPropagationPhase(gtk.PhaseCapture)
 	right.ConnectPressed(func(_ int, x, y float64) {
+		right.SetState(gtk.EventSequenceClaimed)
 		r := gdk.NewRectangle(int(x), int(y), 1, 1)
-		if m.open(&r) {
-			right.SetState(gtk.EventSequenceClaimed)
-		}
+		m.open(&r)
 	})
 	bubble.AddController(right)
 	m.right = right
 
 	text.AddController(newShortcuts("<Shift>F10|Menu", func() bool { return m.open(nil) }))
+	text.ActionSetEnabled(labelMenuAction, false) // GtkLabel's own Menu-key binding
+	text.SetExtraMenu(nil)
 
 	m.row = row
 	dbl := gtk.NewGestureClick()
@@ -210,43 +213,18 @@ func (m *rowMenu) withAnchor(a MessageActionCtx) MessageActionCtx {
 	return a
 }
 
+// labelMenuAction is GtkLabel's action opening its context menu.
+const labelMenuAction = "menu.popup"
+
 // bound refreshes the triggers for the bound message: the chevron shows
-// only when an action is visible; the text label's context menu lists the
-// link entries of spans, then the visible actions as a section.
-func (m *rowMenu) bound(text *gtk.Label, spans []view.AttrSpan) {
+// only when an action is visible. (The label and its spans no longer
+// matter: the label has no context menu of its own on a bubble.)
+func (m *rowMenu) bound(_ *gtk.Label, _ []view.AttrSpan) {
 	var vis []MessageAction
 	if a, ok := m.message(); ok {
 		vis = visibleMessageActions(m.actions, m.withAnchor(a))
 	}
 	m.chevron.SetVisible(len(vis) > 0)
-	parts := make([]string, 0, len(vis)+1)
-	parts = append(parts, strings.Join(uniqueLinks(spans), "\x01"))
-	for _, a := range vis {
-		parts = append(parts, a.ID)
-	}
-	key := strings.Join(parts, "\x00")
-	if key == m.labelID {
-		return
-	}
-	m.labelID = key
-	menu := gio.NewMenu()
-	if links := linkMenu(spans); links != nil {
-		menu.AppendSection("", links)
-	}
-	if len(vis) > 0 {
-		sec := gio.NewMenu()
-		for _, a := range vis {
-			it := gio.NewMenuItem(i18n.T(a.Label), "")
-			it.SetActionAndTargetValue(msgActionGroup+"."+msgActionRun, glib.NewVariantString(a.ID))
-			sec.AppendItem(it)
-		}
-		menu.AppendSection("", sec)
-	}
-	if menu.NItems() == 0 {
-		text.SetExtraMenu(nil)
-		return
-	}
-	text.SetExtraMenu(menu)
 }
 
 // run activates action id for the bound message.
