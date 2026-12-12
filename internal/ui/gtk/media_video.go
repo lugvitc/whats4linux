@@ -61,7 +61,8 @@ func dropGIF(g gifPlayback) {
 }
 
 type videoPart struct {
-	h *Host
+	vis viewportWatch // GIFs: replays the visibility check on scroll (R-M4-1)
+	h   *Host
 
 	root  *gtk.Overlay
 	frame *gtk.Box
@@ -242,6 +243,7 @@ func (v *videoPart) Unbind() {
 	}
 	v.tickets = nil
 	v.stopAuto()
+	v.vis.stop()
 	if v.pb.stream != nil {
 		v.pb.stream.OnChange(nil)
 		v.keep.park(v.key, v.pb)
@@ -384,10 +386,14 @@ func (v *videoPart) fetchGIF() {
 	}))
 }
 
-// startGIF plays the GIF when it is mapped, unfinished and a slot is free
-// (force: a click plays even without a free slot).
+// startGIF plays the GIF when it is shown in the view (not just mapped:
+// the list maps rows past the visible area), unfinished and a slot is
+// free (force: a click plays even without a free slot).
 func (v *videoPart) startGIF(force bool) {
 	if !v.gif || v.path == "" || v.failed != "" || v.pb.stream != nil || (v.pb.done && !force) || !v.root.Mapped() {
+		return
+	}
+	if !force && !inViewport(v.root) {
 		return
 	}
 	slot := gifBudget.Acquire()
@@ -488,12 +494,31 @@ func (v *videoPart) mapped() {
 	case md.State == model.MediaRemote && v.autoStop == nil && mediaAutoDownload:
 		v.autoStop = mediaDownloadsFor(v.h).Auto(v.chat.ID, v.msg.ID)
 	case md.State == model.MediaReady:
+		if !v.vis.watching() {
+			v.vis.watch(v.root, v.scrolled)
+		}
 		v.startGIF(false)
+	}
+}
+
+// scrolled re-checks a mapped GIF after the view scrolled: one scrolled
+// into view takes a free slot, one scrolled out releases its stream (and
+// the slot), like an unmapped one.
+func (v *videoPart) scrolled() {
+	md := v.media()
+	if md == nil || !v.gif || md.State != model.MediaReady || !v.root.Mapped() {
+		return
+	}
+	if inViewport(v.root) {
+		v.startGIF(false)
+	} else {
+		v.stopGIF()
 	}
 }
 
 // unmapped stops the auto-download timer and releases a GIF stream.
 func (v *videoPart) unmapped() {
+	v.vis.stop()
 	v.stopAuto()
 	v.stopGIF()
 }
