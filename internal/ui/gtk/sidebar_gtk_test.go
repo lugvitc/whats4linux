@@ -34,6 +34,7 @@ type sidebarBackend struct {
 	marked   []string
 	markErr  error
 	selfErr  error
+	selfName string // overrides the default profile name when set
 	markedCh chan string
 }
 
@@ -44,7 +45,11 @@ func newSidebarBackend() *sidebarBackend {
 func (b *sidebarBackend) Login(context.Context) error  { return nil }
 func (b *sidebarBackend) Logout(context.Context) error { return nil }
 func (b *sidebarBackend) Self(context.Context) (model.Profile, error) {
-	return model.Profile{JID: "me@s.whatsapp.net", Name: "Aarav Mehta"}, b.selfErr
+	name := "Aarav Mehta"
+	if b.selfName != "" {
+		name = b.selfName
+	}
+	return model.Profile{JID: "me@s.whatsapp.net", Name: name}, b.selfErr
 }
 func (b *sidebarBackend) ListChats(context.Context) ([]model.Chat, error) { return nil, nil }
 func (b *sidebarBackend) FetchMessages(context.Context, string, int, *model.Cursor) ([]model.Message, error) {

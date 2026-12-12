@@ -67,6 +67,7 @@ type videoPart struct {
 	root  *gtk.Overlay
 	frame *gtk.Box
 	pic   *gtk.Picture
+	act   *gtk.Button // keyboard/AT activation (see newMediaActivator)
 	play  *gtk.Box
 	dur   *gtk.Label
 	ov    *mediaOverlay
@@ -132,7 +133,8 @@ func newVideoPart(h *Host) BubblePart {
 	v.root.SetOverflow(gtk.OverflowHidden)
 	v.root.SetHAlign(gtk.AlignStart)
 	v.root.SetChild(v.frame)
-	for _, w := range []gtk.Widgetter{v.pic, v.play, v.dur, v.ov.Root(), v.open} {
+	v.act = newMediaActivator(v.pic, v.activate)
+	for _, w := range []gtk.Widgetter{v.pic, v.act, v.play, v.dur, v.ov.Root(), v.open} {
 		v.root.AddOverlay(w)
 		v.root.SetMeasureOverlay(w, false)
 	}
@@ -143,8 +145,7 @@ func newVideoPart(h *Host) BubblePart {
 		}
 	})
 	v.pic.AddController(click)
-	// Keyboard: the picture is focusable; Enter or Space acts like a click.
-	v.pic.SetFocusable(true)
+	// Keyboard: the activator button is focusable; Enter or Space clicks it.
 	keys := gtk.NewEventControllerKey()
 	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool { return v.onKey(keyval, state) })
 	v.pic.AddController(keys)
@@ -214,9 +215,11 @@ func (v *videoPart) Bind(b BubbleBinding) bool {
 	if v.gif {
 		v.root.AddCSSClass("media-gif")
 		v.pic.SetAlternativeText(i18n.T("GIF"))
+		setActivatorLabel(v.act, i18n.T("GIF"))
 	} else {
 		v.root.RemoveCSSClass("media-gif")
 		v.pic.SetAlternativeText(i18n.T("Video"))
+		setActivatorLabel(v.act, videoAccessibleName(md.Duration))
 	}
 	playerPartsFor(v.h).video[v] = struct{}{}
 	v.loadThumb()
@@ -626,3 +629,11 @@ func (v *videoPart) restAtStart() {
 
 // settled reports whether the thumbnail lookup finished.
 func (v *videoPart) settled() bool { return !v.bound || v.thumbDone }
+
+// videoAccessibleName is "Video, 0:19" (just "Video" without a duration).
+func videoAccessibleName(d time.Duration) string {
+	if d <= 0 {
+		return i18n.T("Video")
+	}
+	return i18n.Tf("Video, %s", view.FormatClock(d))
+}

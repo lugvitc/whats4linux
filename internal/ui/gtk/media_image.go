@@ -32,6 +32,7 @@ func registerImagePart() {
 func newImagePart(h *Host) BubblePart {
 	p := newMediaPart(h, model.KindImage, fitCover, false)
 	p.pic.SetAlternativeText(i18n.T("Photo"))
+	setActivatorLabel(p.act, i18n.T("Photo"))
 	p.corner = gtk.NewButton()
 	p.corner.SetChild(newIcon(iconMediaDownload, 20, "media-overlay-icon"))
 	p.corner.AddCSSClass("media-download-corner")
@@ -60,6 +61,7 @@ type mediaPart struct {
 	pic    *gtk.Picture
 	ov     *mediaOverlay
 	corner *gtk.Button // images: hover "download" (save) button
+	act    *gtk.Button // keyboard/AT activation (see newMediaActivator)
 
 	// binding
 	bound      bool
@@ -103,7 +105,8 @@ func newMediaPart(h *Host, kind model.MessageKind, fit fitMode, anim bool) *medi
 	p.root.SetOverflow(gtk.OverflowHidden)
 	p.root.SetHAlign(gtk.AlignStart)
 	p.root.SetChild(p.frame)
-	for _, w := range []gtk.Widgetter{p.pic, p.ov.Root()} {
+	p.act = newMediaActivator(p.pic, p.activate)
+	for _, w := range []gtk.Widgetter{p.pic, p.act, p.ov.Root()} {
 		p.root.AddOverlay(w)
 		p.root.SetMeasureOverlay(w, false)
 	}
@@ -115,8 +118,7 @@ func newMediaPart(h *Host, kind model.MessageKind, fit fitMode, anim bool) *medi
 		}
 	})
 	p.pic.AddController(click)
-	// Keyboard: the picture is focusable; Enter or Space acts like a click.
-	p.pic.SetFocusable(true)
+	// Keyboard: the activator button is focusable; Enter or Space clicks it.
 	keys := gtk.NewEventControllerKey()
 	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
 		if !activationKey(keyval, state) {

@@ -55,6 +55,7 @@ development: **all existing local data is discarded** (old `messages.db`, `sessi
   behind runtime checks with fallbacks (e.g. `gtk-interface-color-scheme` is 4.20+: on older
   GTK, system dark mode comes from the XDG settings portal `org.freedesktop.appearance
   color-scheme` over D-Bus).
+  > **Update 2026-12-13:** the user lifted this pin for the gotk4 v0.4.1 memory fix. The floor is now **GTK 4.22** (Arch, Fedora 43+, Ubuntu 26.04+); Ubuntu 24.04 and Debian 13 are no longer supported. The 4.14 reasoning below is historical.
 - The mock UI (written against v0.4.1) is ported to v0.3.1 in M1.
 - User rules: pure-Go code ≥95% unit-test coverage with edge cases; GTK widgets covered by
   display smoke/screenshot tests (exempt from the 95% rule — recorded exception); conventional
@@ -238,13 +239,13 @@ today and must work for real (new backend APIs + fake + tests):
 | M4 | Media | `MediaContent` (image, sticker, video, GIF, audio/voice with player, document), download/save, `Lightbox`, send attachments + paste image + drag-and-drop, thumbnails |
 | M5 | Info & groups | `ChatInfo` panel (contact/group info, members list with admins, mute, media/links/docs gallery, leave/exit hooks the web has), `Communities` view, channels list, `Status` viewer |
 | M6 | Rest | `PollCard`, `PollDialog`, `PollVotesSidebar`, `ContactShareDialog`, `CallOverlay` (voip: place/answer/reject/hangup, device pickers), Settings (General, Chats, Notifications, Privacy, Account/Security, Advanced = custom CSS, Keyboard shortcuts, Help, Log out), theme colour selector |
-| M7 | Ship | CI (`build.yaml` → `go build` + tests on ubuntu-24.04 with `libgtk-4-dev` 4.14, gstreamer dev, GTK3/appindicator for the tray), `format.yaml` (gofmt only), `release.yaml`, Nix (`package.nix`/`shell.nix`: gtk4, gst plugins; new `vendorHash`; flake input bumped if needed for Go 1.26), AppImage packaging built on 24.04 (GTK from the host system, not bundled), README/CONTRIBUTING updated |
+| M7 | Ship | CI (`build.yaml` → `go build` + tests on ubuntu-24.04 with `libgtk-4-dev` 4.14 (superseded 2026-12-13: GTK 4.22 needed), gstreamer dev, GTK3/appindicator for the tray), `format.yaml` (gofmt only), `release.yaml`, Nix (`package.nix`/`shell.nix`: gtk4, gst plugins; new `vendorHash`; flake input bumped if needed for Go 1.26), AppImage packaging built on 24.04 (GTK from the host system, not bundled), README/CONTRIBUTING updated |
 
 Each milestone ends with screenshots (light/dark) shown to the user and a review gate.
 
 ## Decided
 
-- Approach 1; GTK4 via gotk4 **v0.3.1** (GTK ≥ 4.14); WhatsApp-web look via GTK CSS (from mock phase).
+- Approach 1; GTK4 via gotk4 **v0.3.1** (GTK ≥ 4.14; superseded 2026-12-13: v0.4.1, GTK ≥ 4.22); WhatsApp-web look via GTK CSS (from mock phase).
 - Parity = working behaviour, including the web app's stubs (list above).
 - Old data deleted; new schema above; text + entities.
 - Wails, frontend, custom JS, ease editor removed.

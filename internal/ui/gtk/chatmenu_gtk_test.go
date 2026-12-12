@@ -7,6 +7,7 @@ package gtkui
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -442,10 +443,53 @@ func TestSidebarRefreshAvatar(t *testing.T) {
 	if s.self.gen == selfGen || s.self.name != "Aarav Mehta" {
 		t.Fatal("self avatar not reloaded")
 	}
+	q.runOne(t) // the self profile fetch (and the avatar reload) post back
+	q.runOne(t)
 	gen = r.avatar.gen
 	s.RefreshAvatar("")
 	s.RefreshAvatar("nobody@s.whatsapp.net")
 	if r.avatar.gen != gen {
 		t.Fatal("unrelated refresh reloaded a row")
+	}
+}
+
+// The push name arrives after the first self fetch: the picture-update event
+// for our own JID must reload the name too, not just the picture.
+func TestSidebarRefreshAvatarSelfReloadsName(t *testing.T) {
+	testUI(t)
+	b := newMenuBackend()
+	s, q := newTestSidebar(t, b)
+	q.runOne(t)
+	s.SetChats(testChats())
+	defer shownSidebar(t, s, 5)()
+
+	b.selfName = "Renamed Me"
+	s.RefreshAvatar("me@s.whatsapp.net")
+	// The avatar reload and the profile fetch both post; order is not fixed.
+	for i := 0; i < 2; i++ {
+		q.runOne(t)
+	}
+	if s.selfName != "Renamed Me" || s.self.name != "Renamed Me" {
+		t.Fatalf("self name not refreshed: %q / %q", s.selfName, s.self.name)
+	}
+}
+
+// Every bound chat-list row carries an accessible label for screen readers.
+func TestSidebarRowsHaveAccessibleLabels(t *testing.T) {
+	testUI(t)
+	s, q := newTestSidebar(t, newMenuBackend())
+	q.runOne(t)
+	s.SetChats(testChats())
+	defer shownSidebar(t, s, 5)()
+
+	rows := boundRows(s)
+	if len(rows) == 0 {
+		t.Fatal("no bound rows")
+	}
+	for id, r := range rows {
+		chat, _ := s.list.chat(id)
+		if r.item == nil || r.a11y == "" || !strings.HasPrefix(r.a11y, chat.Name) || r.item.AccessibleLabel() != r.a11y {
+			t.Errorf("row %s: label %q item %q", id, r.a11y, r.item.AccessibleLabel())
+		}
 	}
 }

@@ -139,6 +139,7 @@ func (k *composer) newAttachButton(items []AttachMenuItem) gtk.Widgetter {
 	mb.SetAlwaysShowArrow(false)
 	mb.SetVAlign(gtk.AlignCenter)
 	mb.SetTooltipText(i18n.T("Attach"))
+	setAccessibleLabel(mb, i18n.T("Attach")) // else named after its popover's items
 	mb.SetChild(newIcon(iconChatAttach, 24, "composer-icon"))
 	pop := gtk.NewPopover()
 	pop.AddCSSClass("chat-menu")

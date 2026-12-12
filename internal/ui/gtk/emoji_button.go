@@ -45,6 +45,9 @@ func newEmojiButton(h *Host) ComposerAccessory {
 	b.btn.AddCSSClass("composer-emoji")
 	b.btn.SetVAlign(gtk.AlignCenter)
 	b.btn.SetTooltipText(i18n.T("Emoji"))
+	// Without a label the button is named after its content, which includes
+	// the parented popover: every glyph of the tray concatenated.
+	setAccessibleLabel(b.btn, i18n.T("Emoji"))
 	b.btn.SetChild(newIcon(iconChatEmoji, 24, "composer-icon"))
 	b.btn.ConnectClicked(b.toggle)
 	return b
@@ -107,6 +110,7 @@ func (b *emojiButton) ensure() {
 	b.pop.SetPosition(gtk.PosTop)
 	b.pop.SetOffset(0, -8)
 	b.pop.SetChild(b.tray.Root())
+	setAccessibleLabel(b.pop, i18n.T("Emoji picker"))
 	b.pop.SetParent(b.btn)
 	b.pop.ConnectClosed(func() { b.tray.Reset() })
 }
