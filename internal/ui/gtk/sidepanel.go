@@ -8,7 +8,7 @@ import (
 )
 
 // SidePanel is a panel right of the chat view (React ChatInfo.tsx,
-// PollVotesSidebar.tsx: "md:w-[400px]" with a back-arrow header).
+// PollVotesSidebar.tsx: "md:w-[400px]"; the header closes it with ×).
 type SidePanel struct {
 	ID, Title string
 	Body      gtk.Widgetter
@@ -27,12 +27,17 @@ type sidePanelHost struct {
 	cur    *SidePanel
 }
 
+// iconSidePanelClose is the header's close mark (×, WhatsApp Web's panel
+// close): a back arrow there read like the back arrow of a pushed
+// sub-page (chat info members/gallery), which pops only that page.
+var iconSidePanelClose = iconDef{24, "M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"}
+
 func newSidePanelHost() *sidePanelHost {
 	p := &sidePanelHost{}
 	back := gtk.NewButton()
 	back.AddCSSClass("side-panel-close")
 	back.SetTooltipText(i18n.T("Close"))
-	back.SetChild(newIcon(iconGoBack, backIconSize, ""))
+	back.SetChild(newIcon(iconSidePanelClose, backIconSize, ""))
 	back.ConnectClicked(func() { p.close("") })
 
 	p.title = gtk.NewLabel("")
