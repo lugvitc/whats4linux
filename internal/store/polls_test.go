@@ -198,3 +198,23 @@ func TestPollsCascadeAndMerge(t *testing.T) {
 		t.Fatalf("rows after delete = %d", n)
 	}
 }
+
+// Real account (2026-12-12): a poll card's time changed 23:08 -> 23:10. A
+// vote (or its withdrawal) never touches the poll message's time.
+func TestPollVoteKeepsMessageTime(t *testing.T) {
+	s := newTestStore(t)
+	mustSave(t, s, msg("c", "p", 100, ""))
+	if err := s.SavePoll("c", "p", Poll{Name: "q", Options: []string{"a", "b"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertPollVote("c", "p", "v@s.whatsapp.net", []string{"a"}, time.Unix(220, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertPollVote("c", "p", "v@s.whatsapp.net", nil, time.Unix(330, 0)); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.Message("c", "p")
+	if err != nil || m.At.Unix() != 100 {
+		t.Fatalf("poll message at %v (%v), want 100", m.At.Unix(), err)
+	}
+}
