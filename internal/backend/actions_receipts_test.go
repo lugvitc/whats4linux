@@ -436,3 +436,32 @@ func TestSelfJIDs(t *testing.T) {
 		t.Fatal("unpaired")
 	}
 }
+
+// A group where we are alone (or the roster lists only us) keeps the M2
+// rule; store failures are logged without publishing.
+func TestAggregateEdgeCases(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+		return &types.GroupInfo{JID: jid(rosterGroup), Participants: []types.GroupParticipant{{JID: jid("777@s.whatsapp.net")}}}, nil
+	}
+	if _, err := b.roster(context.Background(), rosterGroup, rosterMaxAge); err != nil {
+		t.Fatal(err)
+	}
+	b.handleEvent(msgEvent(rosterGroup, "777@s.whatsapp.net", "g1", true, t0, text("x")))
+	b.handleEvent(groupRcpt("1001@s.whatsapp.net", types.ReceiptTypeRead, 1, "g1"))
+	if st := mustMsg(t, b, rosterGroup, "g1").Status; st != model.StatusDelivered {
+		t.Fatalf("alone: %v", st)
+	}
+	// No store on the current session: recompute does nothing.
+	old := b.cur()
+	b.sess.Store(&session{wa: old.wa})
+	b.recomputeGroupTicks(rosterGroup)
+	b.sess.Store(old)
+	drain(b)
+	_ = b.st().Close()
+	b.applyAggregate(b.cur(), rosterGroup, []string{"g1"}, groupRoster{Members: []model.Member{{JID: "1@s.whatsapp.net"}}, FetchedAt: t0})
+	b.recomputeGroupTicks(rosterGroup)
+	if evs := drain(b); len(evs) != 0 {
+		t.Fatalf("closed store published %+v", evs)
+	}
+}
