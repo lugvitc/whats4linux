@@ -24,3 +24,23 @@ func TestBusyLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestRectsIntersect(t *testing.T) {
+	for _, tc := range []struct {
+		a, b [4]float64
+		want bool
+	}{
+		{[4]float64{0, 0, 10, 10}, [4]float64{5, 5, 10, 10}, true},
+		{[4]float64{0, 0, 10, 10}, [4]float64{10, 0, 10, 10}, false}, // touching edge
+		{[4]float64{0, -20, 10, 10}, [4]float64{0, 0, 100, 100}, false},
+		{[4]float64{0, -5, 10, 10}, [4]float64{0, 0, 100, 100}, true}, // partly above
+		{[4]float64{0, 95, 10, 10}, [4]float64{0, 0, 100, 100}, true}, // partly below
+		{[4]float64{0, 0, 0, 10}, [4]float64{0, 0, 100, 100}, false},  // empty
+		{[4]float64{0, 0, 10, 10}, [4]float64{0, 0, 100, -1}, false},
+	} {
+		a, b := tc.a, tc.b
+		if got := rectsIntersect(a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]); got != tc.want {
+			t.Errorf("rectsIntersect(%v, %v) = %v", a, b, got)
+		}
+	}
+}
