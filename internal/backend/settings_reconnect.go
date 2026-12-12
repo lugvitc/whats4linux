@@ -45,10 +45,30 @@ func (b *Backend) Reconnect(ctx context.Context) error {
 	if qr {
 		return fmt.Errorf("%w: pairing in progress", ErrNotReady)
 	}
-	b.stopSupervisor() // also resets the backoff and the published status
-	c.Disconnect()     // a local disconnect: no events.Disconnected follows
-	if !b.startSupervisor(s, true) && b.isClosing() {
-		return ErrClosed
+	for range reconnectAttempts {
+		b.stopSupervisor() // also resets the backoff and the published status
+		c.Disconnect()     // a local disconnect: no events.Disconnected follows
+		if b.startSupervisor(s, true) {
+			return nil
+		}
+		if b.isClosing() {
+			return ErrClosed
+		}
+		// Refused: a supervisor started in between (events.Connected from
+		// a dial that finished before stopSupervisor cancelled it). It may
+		// be one that only waits for a drop, which our local Disconnect
+		// never reports: replace it.
+	}
+	// Still racing: tell the running supervisor the link is down so it
+	// redials (after the reset backoff) instead of idling disconnected.
+	// Not when its own dial already brought the link back: a poke would
+	// publish a false "disconnected".
+	if !c.IsConnected() {
+		b.connectionLost()
 	}
 	return nil
 }
+
+// reconnectAttempts bounds how often Reconnect replaces a supervisor that
+// raced its restart before it pokes the running one instead.
+const reconnectAttempts = 2
