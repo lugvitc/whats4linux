@@ -1,0 +1,1410 @@
+// GTK display tests (see sidebar_gtk_test.go for why they skip -race).
+
+//go:build !race
+
+package gtkui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/diamondburned/gotk4/pkg/glib/v2"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+const (
+	callTestAlice = "alice@s.whatsapp.net"
+	callTestBob   = "bob@s.whatsapp.net"
+)
+
+// callTestBackend is extBackend with a scriptable model.CallService.
+type callTestBackend struct {
+	*extBackend
+	cmu     sync.Mutex
+	cur     model.Call
+	devs    model.AudioDevices
+	errs    map[string]error // op name → error
+	ops     []string
+	gate    chan struct{} // ops (but CurrentCall) wait for it when set
+	curGate chan struct{} // CurrentCall waits for it when set
+	answer  bool          // AnswerCall moves the call to active
+}
+
+func newCallTestBackend() *callTestBackend {
+	return &callTestBackend{
+		extBackend: newExtBackend(),
+		cur:        model.Call{State: model.CallStateIdle},
+		errs:       map[string]error{},
+		devs: model.AudioDevices{
+			Inputs:  []model.AudioDevice{{ID: "mic", Name: "Built-in Mic", Default: true}, {ID: "headset", Name: "Headset Mic"}},
+			Outputs: []model.AudioDevice{{ID: "spk", Name: "Speakers", Default: true}, {ID: "hdmi", Name: "HDMI"}},
+		},
+	}
+}
+
+func (b *callTestBackend) op(name string) error {
+	b.cmu.Lock()
+	b.ops = append(b.ops, name)
+	gate, err := b.gate, b.errs[name]
+	b.cmu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	return err
+}
+
+func (b *callTestBackend) opList() []string {
+	b.cmu.Lock()
+	defer b.cmu.Unlock()
+	return slices.Clone(b.ops)
+}
+
+func (b *callTestBackend) count(name string) int {
+	n := 0
+	for _, o := range b.opList() {
+		if o == name {
+			n++
+		}
+	}
+	return n
+}
+
+func (b *callTestBackend) setErr(name string, err error) {
+	b.cmu.Lock()
+	b.errs[name] = err
+	b.cmu.Unlock()
+}
+
+// emit makes c the current call and sends EventCall.
+func (b *callTestBackend) emit(c model.Call) {
+	b.cmu.Lock()
+	b.cur = c
+	b.cmu.Unlock()
+	b.events <- model.Event{Type: model.EventCall, Call: &c}
+}
+
+func (b *callTestBackend) PlaceCall(_ context.Context, target string) error {
+	return b.op("place:" + target)
+}
+func (b *callTestBackend) AnswerCall() error {
+	err := b.op("answer")
+	b.cmu.Lock()
+	auto, c := b.answer, b.cur
+	b.cmu.Unlock()
+	if err == nil && auto {
+		c.State = model.CallStateActive
+		b.emit(c)
+	}
+	return err
+}
+func (b *callTestBackend) RejectCall() error { return b.op("reject") }
+func (b *callTestBackend) HangUp() error     { return b.op("hangup") }
+func (b *callTestBackend) CurrentCall() model.Call {
+	b.cmu.Lock()
+	g := b.curGate
+	b.cmu.Unlock()
+	if g != nil {
+		<-g
+	}
+	b.cmu.Lock()
+	defer b.cmu.Unlock()
+	return b.cur
+}
+func (b *callTestBackend) ListAudioDevices(context.Context) (model.AudioDevices, error) {
+	err := b.op("list")
+	b.cmu.Lock()
+	defer b.cmu.Unlock()
+	d := b.devs
+	d.Inputs, d.Outputs = slices.Clone(d.Inputs), slices.Clone(d.Outputs)
+	return d, err
+}
+func (b *callTestBackend) SetAudioInput(id string) error {
+	err := b.op("in:" + id)
+	if err == nil {
+		b.cmu.Lock()
+		b.devs.InputID = id
+		b.cmu.Unlock()
+	}
+	return err
+}
+func (b *callTestBackend) SetAudioOutput(id string) error {
+	err := b.op("out:" + id)
+	if err == nil {
+		b.cmu.Lock()
+		b.devs.OutputID = id
+		b.cmu.Unlock()
+	}
+	return err
+}
+
+var _ model.CallService = (*callTestBackend)(nil)
+
+// callTestTimer is one callAfter timer of the fake clock.
+type callTestTimer struct {
+	d                time.Duration
+	f                func()
+	cancelled, fired bool
+}
+
+// callTestSeams replaces the clock, ringtone and notification seams.
+type callTestSeams struct {
+	now       time.Time
+	timers    []*callTestTimer
+	tickers   int // running callEvery timers
+	tickFns   []func()
+	rings     int
+	stops     int
+	ringing   bool
+	notes     []callNotice
+	withdrawn []string
+	active    bool // the window counts as focused
+}
+
+func callTestInstall(t *testing.T) *callTestSeams {
+	t.Helper()
+	s := &callTestSeams{now: time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)}
+	pNow, pRing, pAfter, pEvery := callNow, callRingLoop, callAfter, callEvery
+	pSend, pWithdraw, pActive := callSendNotification, callWithdraw, callWindowActive
+	t.Cleanup(func() {
+		callNow, callRingLoop, callAfter, callEvery = pNow, pRing, pAfter, pEvery
+		callSendNotification, callWithdraw, callWindowActive = pSend, pWithdraw, pActive
+	})
+	callNow = func() time.Time { return s.now }
+	callRingLoop = func(_ *Host, k soundKind) func() {
+		if k != soundRing {
+			failf("ring kind %d", k)
+		}
+		s.rings++
+		s.ringing = true
+		return func() { s.stops++; s.ringing = false }
+	}
+	callAfter = func(d time.Duration, f func()) func() {
+		tm := &callTestTimer{d: d, f: f}
+		s.timers = append(s.timers, tm)
+		return func() { tm.cancelled = true }
+	}
+	callEvery = func(_ time.Duration, f func()) func() {
+		s.tickers++
+		s.tickFns = append(s.tickFns, f)
+		stopped := false
+		return func() {
+			if !stopped {
+				stopped = true
+				s.tickers--
+			}
+		}
+	}
+	callSendNotification = func(_ *gtk.Application, n callNotice) { s.notes = append(s.notes, n) }
+	callWithdraw = func(_ *gtk.Application, id string) { s.withdrawn = append(s.withdrawn, id) }
+	callWindowActive = func(*Host) bool { return s.active }
+	return s
+}
+
+// fire runs the pending (not cancelled) timers of duration d.
+func (s *callTestSeams) fire(d time.Duration) int {
+	n := 0
+	for _, tm := range s.timers {
+		if tm.d == d && !tm.cancelled && !tm.fired {
+			tm.fired = true
+			tm.f()
+			n++
+		}
+	}
+	return n
+}
+
+// pending counts the pending timers of duration d.
+func (s *callTestSeams) pending(d time.Duration) int {
+	n := 0
+	for _, tm := range s.timers {
+		if tm.d == d && !tm.cancelled && !tm.fired {
+			n++
+		}
+	}
+	return n
+}
+
+func callTestOverlay(u *ui) *callOverlay { return callCtlOf(u.c.host()).overlay }
+
+// callTestButtons lists the overlay's visible buttons.
+func callTestButtons(o *callOverlay) []string {
+	var out []string
+	for _, b := range []*gtk.Button{o.answer, o.reject, o.hangUp} {
+		if b.Visible() {
+			out = append(out, b.Label())
+		}
+	}
+	return out
+}
+
+func callTestRinging(id, peer string) model.Call {
+	return model.Call{ID: id, PeerJID: peer, ChatJID: peer, Direction: model.CallIncoming, State: model.CallStateRinging}
+}
+
+func callTestWith(c model.Call, state string) model.Call {
+	c.State = state
+	return c
+}
+
+func callTestToast(u *ui) string { return u.toastLabel.Text() }
+
+func TestCallOverlayStates(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	s := callTestInstall(t)
+	b := newCallTestBackend()
+	c1 := callTestRinging("c1", callTestAlice)
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"idle hidden", func(u *ui) bool {
+			o := callTestOverlay(u)
+			if o == nil || o.root.Visible() {
+				failf("overlay %v", o)
+			}
+			b.emit(c1)
+			return true
+		}},
+		uiStep{"ringing", func(u *ui) bool {
+			o := callTestOverlay(u)
+			if !o.root.Visible() {
+				return false
+			}
+			if got := callTestButtons(o); !slices.Equal(got, []string{"Answer", "Reject"}) {
+				failf("ringing buttons %q", got)
+			}
+			if o.name.Text() != "Alice" || o.status.Text() != "Incoming call" || o.duration.Visible() {
+				failf("ringing %q %q", o.name.Text(), o.status.Text())
+			}
+			b.emit(callTestWith(c1, model.CallStateActive))
+			return true
+		}},
+		uiStep{"active", func(u *ui) bool {
+			o := callTestOverlay(u)
+			if o.status.Text() != "Active" {
+				return false
+			}
+			if got := callTestButtons(o); !slices.Equal(got, []string{"Hang up"}) {
+				failf("active buttons %q", got)
+			}
+			if !o.duration.Visible() || o.duration.Text() != "0:00" || s.tickers != 1 {
+				failf("duration %v %q tickers %d", o.duration.Visible(), o.duration.Text(), s.tickers)
+			}
+			s.now = s.now.Add(65 * time.Second)
+			s.tickFns[len(s.tickFns)-1]()
+			if o.duration.Text() != "1:05" {
+				failf("duration after tick %q", o.duration.Text())
+			}
+			// A repeated state (device change) keeps the start time.
+			b.emit(callTestWith(c1, model.CallStateActive))
+			return true
+		}},
+		uiStep{"active again", func(u *ui) bool {
+			o := callTestOverlay(u)
+			if o.duration.Text() != "1:05" || s.tickers != 1 {
+				failf("restarted: %q tickers %d", o.duration.Text(), s.tickers)
+			}
+			b.emit(callTestWith(c1, model.CallStateEnded))
+			return true
+		}},
+		uiStep{"ended", func(u *ui) bool {
+			o := callTestOverlay(u)
+			if o.status.Text() != "Ended" {
+				return false
+			}
+			if got := callTestButtons(o); len(got) != 0 || !o.root.Visible() || s.tickers != 0 || o.duration.Visible() {
+				failf("ended buttons %q visible %v tickers %d", got, o.root.Visible(), s.tickers)
+			}
+			if s.pending(callEndedHold) != 1 {
+				failf("hold timers %d", s.pending(callEndedHold))
+			}
+			b.emit(model.Call{ID: "c1", State: model.CallStateIdle})
+			return true
+		}},
+		uiStep{"idle held", func(u *ui) bool {
+			o := callTestOverlay(u)
+			if callCtlOf(u.c.host()).call.State != model.CallStateIdle {
+				return false
+			}
+			if !o.root.Visible() || o.status.Text() != "Ended" {
+				failf("idle during the hold hid the overlay")
+			}
+			// An idle without ID (CurrentCall's) is the same: still held.
+			callCtlOf(u.c.host()).apply(model.Call{State: model.CallStateIdle})
+			if !o.root.Visible() {
+				failf("ID-less idle hid the overlay")
+			}
+			if s.fire(callEndedHold) != 1 || o.root.Visible() {
+				failf("hold did not hide the overlay")
+			}
+			// Ended, then a new call before the hold ends.
+			b.emit(callTestWith(c1, model.CallStateEnded))
+			return true
+		}},
+		uiStep{"ended again", func(u *ui) bool {
+			return callTestOverlay(u).status.Text() == "Ended" && callTestOverlay(u).root.Visible()
+		}},
+		uiStep{"new call during hold", func(u *ui) bool {
+			b.emit(model.Call{ID: "c2", PeerJID: callTestBob, ChatJID: callTestBob, Direction: model.CallOutgoing, State: model.CallStateCalling})
+			return true
+		}},
+		uiStep{"calling", func(u *ui) bool {
+			o := callTestOverlay(u)
+			if o.status.Text() != "Calling" {
+				return false
+			}
+			if s.pending(callEndedHold) != 0 {
+				failf("hold not cancelled")
+			}
+			if o.name.Text() != "Bob" || !slices.Equal(callTestButtons(o), []string{"Hang up"}) {
+				failf("calling %q %q", o.name.Text(), callTestButtons(o))
+			}
+			// Straight to idle (no ended): hidden at once.
+			b.emit(model.Call{ID: "c2", State: model.CallStateIdle})
+			return true
+		}},
+		uiStep{"idle", func(u *ui) bool { return !callTestOverlay(u).root.Visible() }},
+		uiStep{"unknown peer", func(u *ui) bool {
+			b.emit(model.Call{ID: "c3", PeerJID: "4915112345678@s.whatsapp.net", Direction: model.CallOutgoing, State: model.CallStateWaitingRoom})
+			return true
+		}},
+		uiStep{"waiting room", func(u *ui) bool {
+			o := callTestOverlay(u)
+			if o.status.Text() != "Waiting room" {
+				return false
+			}
+			if o.name.Text() != "+4915112345678" {
+				failf("name %q", o.name.Text())
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestRingStopsOnStateChange(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	s := callTestInstall(t)
+	b := newCallTestBackend()
+	c1 := callTestRinging("c1", callTestAlice)
+	c2 := callTestRinging("c2", callTestBob)
+	var ctl *callCtl
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"ring", func(u *ui) bool {
+			ctl = callCtlOf(u.c.host())
+			b.emit(c1)
+			return true
+		}},
+		uiStep{"ringing", func(u *ui) bool {
+			if !s.ringing {
+				return false
+			}
+			if s.rings != 1 || s.pending(callRingMax) != 1 {
+				failf("rings %d caps %d", s.rings, s.pending(callRingMax))
+			}
+			b.emit(c1) // the same call again: no second loop
+			return true
+		}},
+		uiStep{"second incoming call", func(u *ui) bool {
+			if s.rings != 1 {
+				failf("rings %d", s.rings)
+			}
+			b.emit(c2)
+			return true
+		}},
+		uiStep{"c2 rings", func(u *ui) bool {
+			if ctl.call.ID != "c2" {
+				return false
+			}
+			if s.rings != 2 || s.stops != 1 || !s.ringing || ctl.ringID != "c2" || s.pending(callRingMax) != 1 {
+				failf("rings %d stops %d id %q caps %d", s.rings, s.stops, ctl.ringID, s.pending(callRingMax))
+			}
+			// Preferences: incoming call sounds off, then on again.
+			p := u.c.host().Prefs()
+			p.IncomingCallSounds = false
+			u.c.host().ApplyPrefs(p)
+			if s.ringing {
+				failf("still ringing with sounds off")
+			}
+			p.IncomingCallSounds = true
+			u.c.host().ApplyPrefs(p)
+			if !s.ringing || s.rings != 3 {
+				failf("not ringing again: %d", s.rings)
+			}
+			// Answering silences at once; the answer fails: ringing resumes.
+			b.setErr("answer", errors.New("boom"))
+			callTestOverlay(u).answer.Emit("clicked")
+			if s.ringing || !ctl.busy || callTestOverlay(u).answer.Sensitive() {
+				failf("answer did not silence or lock: ringing %v busy %v", s.ringing, ctl.busy)
+			}
+			return true
+		}},
+		uiStep{"answer failed", func(u *ui) bool {
+			if ctl.busy {
+				return false
+			}
+			if !s.ringing || callTestToast(u) != "Couldn't answer the call" || !callTestOverlay(u).answer.Sensitive() {
+				failf("after failure: ringing %v toast %q", s.ringing, callTestToast(u))
+			}
+			// The safety cap stops the ring; the same call never rings again.
+			if s.fire(callRingMax) != 1 || s.ringing {
+				failf("cap did not stop the ring")
+			}
+			b.emit(c2)
+			return true
+		}},
+		uiStep{"capped", func(u *ui) bool {
+			if s.ringing {
+				failf("capped call rang again")
+			}
+			b.emit(callTestWith(c2, model.CallStateActive))
+			return true
+		}},
+		uiStep{"active silent", func(u *ui) bool {
+			if ctl.call.State != model.CallStateActive {
+				return false
+			}
+			if s.ringing {
+				failf("ringing while active")
+			}
+			b.emit(callTestRinging("c3", callTestAlice))
+			return true
+		}},
+		uiStep{"c3 rings", func(u *ui) bool {
+			if !s.ringing || ctl.ringID != "c3" {
+				return false
+			}
+			b.setErr("answer", nil)
+			callTestOverlay(u).answer.Emit("clicked")
+			return true
+		}},
+		uiStep{"answered: silent until the state moves", func(u *ui) bool {
+			if ctl.busy {
+				return false
+			}
+			ctl.reconsider()
+			b.emit(callTestRinging("c3", callTestAlice)) // the event lags
+			return true
+		}},
+		uiStep{"still silent", func(u *ui) bool {
+			if s.ringing || ctl.handled != "c3" {
+				failf("answered call rang again: handled %q", ctl.handled)
+			}
+			b.emit(callTestRinging("c3b", callTestBob))
+			return true
+		}},
+		uiStep{"next call rings", func(u *ui) bool { return s.ringing && ctl.ringID == "c3b" }},
+		uiStep{"logout silences", func(u *ui) bool {
+			b.events <- model.Event{Type: model.EventLoggedOut}
+			return true
+		}},
+		uiStep{"logged out", func(u *ui) bool {
+			if ctl.call.State != model.CallStateIdle {
+				return false
+			}
+			if s.ringing || callTestOverlay(u).root.Visible() || s.pending(callRingMax) != 0 {
+				failf("after logout: ringing %v visible %v", s.ringing, callTestOverlay(u).root.Visible())
+			}
+			b.emit(callTestRinging("c4", callTestAlice))
+			return true
+		}},
+		uiStep{"c4 rings", func(u *ui) bool { return s.ringing && ctl.ringID == "c4" }},
+		uiStep{"shutdown silences", func(u *ui) bool {
+			ctl.shutdown()
+			if s.ringing || !ctl.down {
+				failf("after shutdown: ringing %v", s.ringing)
+			}
+			ctl.apply(callTestRinging("c5", callTestAlice)) // ignored once down
+			ctl.reconsider()
+			if s.ringing || ctl.call.ID == "c5" {
+				failf("rang after shutdown")
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestCallNotifyLifecycle(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	s := callTestInstall(t)
+	b := newCallTestBackend()
+	c1 := callTestRinging("c1", callTestAlice)
+	var ctl *callCtl
+	activate := func(u *ui, action, id string) {
+		u.app.ActivateAction(action, glib.NewVariantString(id))
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"ring", func(u *ui) bool {
+			ctl = callCtlOf(u.c.host())
+			b.emit(c1)
+			return true
+		}},
+		uiStep{"notified", func(u *ui) bool {
+			if len(s.notes) == 0 {
+				return false
+			}
+			n := s.notes[0]
+			want := callNotice{ID: "call:c1", Title: "Incoming voice call", Body: "Alice", CallID: "c1", ChatJID: callTestAlice}
+			if len(s.notes) != 1 || n != want {
+				failf("notes %+v", s.notes)
+			}
+			b.emit(callTestWith(c1, model.CallStateActive))
+			return true
+		}},
+		uiStep{"withdrawn on active", func(u *ui) bool {
+			if !slices.Equal(s.withdrawn, []string{"call:c1"}) {
+				return false
+			}
+			b.emit(callTestRinging("c2", callTestBob))
+			return true
+		}},
+		uiStep{"c2 notified", func(u *ui) bool {
+			if len(s.notes) != 2 {
+				return false
+			}
+			// A stale button (another call) does nothing.
+			activate(u, actionCallAnswer, "c1")
+			activate(u, actionCallReject, "")
+			if b.count("answer") != 0 || b.count("reject") != 0 || ctl.notified != "c2" {
+				failf("stale action ran: %v", b.opList())
+			}
+			activate(u, actionCallReject, "c2")
+			return true
+		}},
+		uiStep{"declined from the notification", func(u *ui) bool {
+			if b.count("reject") != 1 || ctl.busy {
+				return false
+			}
+			if ctl.notified != "" || !slices.Contains(s.withdrawn, "call:c2") {
+				failf("not withdrawn: %v", s.withdrawn)
+			}
+			b.emit(callTestWith(callTestRinging("c2", callTestBob), model.CallStateEnded))
+			return true
+		}},
+		uiStep{"c3", func(u *ui) bool {
+			if ctl.call.State != model.CallStateEnded {
+				return false
+			}
+			b.emit(callTestRinging("c3", callTestAlice))
+			return true
+		}},
+		uiStep{"answer from notification", func(u *ui) bool {
+			if ctl.notified != "c3" {
+				return false
+			}
+			u.window.SetVisible(false) // closed to the tray
+			activate(u, actionCallAnswer, "c3")
+			return true
+		}},
+		uiStep{"answered", func(u *ui) bool {
+			if b.count("answer") != 1 || ctl.busy {
+				return false
+			}
+			if !u.window.Visible() {
+				failf("answering did not show the window")
+			}
+			if ctl.notified != "" {
+				failf("still notified")
+			}
+			// While the window is focused, a ringing call does not notify;
+			// losing focus while it still rings does.
+			s.active = true
+			b.emit(callTestRinging("c4", callTestAlice))
+			return true
+		}},
+		uiStep{"focused: no notification", func(u *ui) bool {
+			if ctl.call.ID != "c4" {
+				return false
+			}
+			if ctl.notified != "" {
+				failf("notified while focused")
+			}
+			s.active = false
+			ctl.reconsider()
+			if ctl.notified != "c4" {
+				failf("not notified after losing focus")
+			}
+			// Call notifications off: no new notification for c5; the
+			// shown one goes when its call changes.
+			p := u.c.host().Prefs()
+			p.CallNotifications = false
+			u.c.host().ApplyPrefs(p)
+			b.emit(callTestRinging("c5", callTestBob))
+			return true
+		}},
+		uiStep{"pref off", func(u *ui) bool {
+			if ctl.call.ID != "c5" {
+				return false
+			}
+			if ctl.notified != "" || !slices.Contains(s.withdrawn, "call:c4") {
+				failf("pref off: notified %q withdrawn %v", ctl.notified, s.withdrawn)
+			}
+			p := u.c.host().Prefs()
+			p.CallNotifications = true
+			u.c.host().ApplyPrefs(p)
+			if ctl.notified != "c5" {
+				failf("pref on did not notify")
+			}
+			b.events <- model.Event{Type: model.EventLoggedOut}
+			return true
+		}},
+		uiStep{"logout withdraws", func(u *ui) bool {
+			if ctl.notified != "" {
+				return false
+			}
+			if !slices.Contains(s.withdrawn, "call:c5") {
+				failf("withdrawn %v", s.withdrawn)
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestCallOverlayDevices(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	callTestInstall(t)
+	var checked []string
+	prev := callA11yChecked
+	t.Cleanup(func() { callA11yChecked = prev })
+	callA11yChecked = func(w gtk.Widgetter, on bool) {
+		if on {
+			checked = append(checked, gtk.BaseWidget(w).TooltipText())
+		}
+	}
+	b := newCallTestBackend()
+	active := model.Call{ID: "c1", PeerJID: callTestAlice, ChatJID: callTestAlice, Direction: model.CallIncoming, State: model.CallStateActive}
+	rowLabels := func(l *callDeviceList) []string {
+		var out []string
+		for _, r := range l.rows {
+			s := r.Label
+			if r.Active {
+				s += "*"
+			}
+			out = append(out, s)
+		}
+		return out
+	}
+	var o *callOverlay
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"closed without a call", func(u *ui) bool {
+			o = callTestOverlay(u)
+			o.setDevicesOpen(true) // nothing to pick devices for
+			if o.open {
+				failf("opened without a call")
+			}
+			b.emit(active)
+			return true
+		}},
+		uiStep{"open", func(u *ui) bool {
+			if !o.root.Visible() {
+				return false
+			}
+			o.chevron.Emit("clicked")
+			if !o.open || !o.revealer.RevealChild() || !o.chevron.HasCSSClass("open") {
+				failf("chevron did not open")
+			}
+			if o.devices.status.Text() != "Loading devices…" {
+				failf("status %q", o.devices.status.Text())
+			}
+			return true
+		}},
+		uiStep{"listed", func(u *ui) bool {
+			if !o.devices.loaded {
+				return false
+			}
+			if got := rowLabels(o.devices.outputs); !slices.Equal(got, []string{"System default*", "Speakers", "HDMI"}) {
+				failf("outputs %q", got)
+			}
+			if got := rowLabels(o.devices.inputs); !slices.Equal(got, []string{"System default*", "Built-in Mic", "Headset Mic"}) {
+				failf("inputs %q", got)
+			}
+			if o.devices.status.Visible() || !slices.Contains(checked, "System default") {
+				failf("status visible %v checked %q", o.devices.status.Visible(), checked)
+			}
+			o.devices.outputs.btns[2].Emit("clicked") // HDMI
+			if o.devices.outputs.activeID() != "hdmi" || o.devices.outputs.btns[0].Sensitive() {
+				failf("not optimistic/locked")
+			}
+			o.devices.inputs.btns[1].Emit("clicked") // ignored while a switch runs
+			return true
+		}},
+		uiStep{"switched", func(u *ui) bool {
+			if o.devices.setting {
+				return false
+			}
+			if b.count("out:hdmi") != 1 || b.count("in:mic") != 0 || o.devices.outputs.activeID() != "hdmi" || !o.devices.outputs.btns[0].Sensitive() {
+				failf("ops %v", b.opList())
+			}
+			// Picking the selected one does nothing.
+			o.devices.outputs.btns[2].Emit("clicked")
+			if o.devices.setting {
+				failf("re-picking the selection switched")
+			}
+			b.setErr("in:headset", errors.New("device busy"))
+			o.devices.inputs.btns[2].Emit("clicked") // Headset: fails
+			return true
+		}},
+		uiStep{"reverted", func(u *ui) bool {
+			if o.devices.setting {
+				return false
+			}
+			if o.devices.inputs.activeID() != "" || callTestToast(u) != "Couldn't switch the audio device" {
+				failf("not reverted: %q toast %q", o.devices.inputs.activeID(), callTestToast(u))
+			}
+			// The call's selection changes (another device switched it):
+			// the lists are listed again.
+			if n := b.count("list"); n != 1 {
+				failf("lists %d", n)
+			}
+			c := active
+			c.OutputID = "spk"
+			b.emit(c)
+			return true
+		}},
+		uiStep{"relisted", func(u *ui) bool {
+			if b.count("list") != 2 || !o.devices.loaded {
+				return false
+			}
+			// Closing and reopening lists again; a failure keeps the
+			// lists shown before.
+			o.chevron.Emit("clicked")
+			if o.open || o.chevron.HasCSSClass("open") {
+				failf("did not close")
+			}
+			b.setErr("list", errors.New("no pulse"))
+			o.chevron.Emit("clicked")
+			return true
+		}},
+		uiStep{"list failed keeps", func(u *ui) bool {
+			if b.count("list") != 3 || o.devices.err == nil {
+				return false
+			}
+			if !o.devices.scroll.Visible() || o.devices.status.Visible() {
+				failf("lists hidden after a refresh failure")
+			}
+			b.events <- model.Event{Type: model.EventLoggedOut}
+			return true
+		}},
+		uiStep{"logout resets", func(u *ui) bool {
+			if o.root.Visible() || o.open || o.devices.loaded {
+				return false
+			}
+			b.emit(active)
+			return true
+		}},
+		uiStep{"error state", func(u *ui) bool {
+			if !o.root.Visible() {
+				return false
+			}
+			o.setDevicesOpen(true)
+			return true
+		}},
+		uiStep{"error shown", func(u *ui) bool {
+			if o.devices.err == nil || b.count("list") != 4 {
+				return false
+			}
+			if o.devices.status.Text() != "Couldn't list audio devices" || o.devices.scroll.Visible() {
+				failf("error state %q", o.devices.status.Text())
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestCallHeaderAction(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	callTestInstall(t)
+	b := newCallTestBackend()
+	callBtn := func(u *ui) *gtk.Button {
+		for _, e := range u.chatView.header {
+			if e.id == headerCall {
+				btn, _ := e.widget.(*gtk.Button)
+				return btn
+			}
+		}
+		return nil
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen("grp@g.us"),
+		uiStep{"group: hidden", func(u *ui) bool {
+			btn := callBtn(u)
+			if btn == nil || btn.Visible() {
+				failf("call button on a group")
+			}
+			return true
+		}},
+		stepOpen(callTestAlice),
+		uiStep{"self", func(u *ui) bool {
+			h := u.c.host()
+			if h.SelfJID() == "" {
+				return false
+			}
+			placeCall(h, model.Chat{ID: "me:3@s.whatsapp.net"})
+			if callTestToast(u) != "You can't call yourself" || len(b.opList()) != 0 {
+				failf("self call: %q %v", callTestToast(u), b.opList())
+			}
+			return true
+		}},
+		uiStep{"direct: shown, places", func(u *ui) bool {
+			btn := callBtn(u)
+			if btn == nil || !btn.Visible() || btn.TooltipText() != "Voice call" {
+				failf("call button missing on a direct chat")
+				return true
+			}
+			btn.Emit("clicked")
+			btn.Emit("clicked") // while placing: refused
+			if callTestToast(u) != "A call is already in progress" {
+				failf("toast %q", callTestToast(u))
+			}
+			return true
+		}},
+		uiStep{"placed", func(u *ui) bool {
+			if callCtlOf(u.c.host()).placing {
+				return false
+			}
+			if b.count("place:"+callTestAlice) != 1 {
+				failf("ops %v", b.opList())
+			}
+			b.emit(model.Call{ID: "c1", PeerJID: callTestAlice, ChatJID: callTestAlice, Direction: model.CallOutgoing, State: model.CallStateCalling})
+			return true
+		}},
+		uiStep{"busy refusal", func(u *ui) bool {
+			if callCtlOf(u.c.host()).call.ID != "c1" {
+				return false
+			}
+			u.c.toast("")
+			callBtn(u).Emit("clicked")
+			if callTestToast(u) != "A call is already in progress" || b.count("place:"+callTestAlice) != 1 {
+				failf("not refused: %q", callTestToast(u))
+			}
+			b.emit(model.Call{ID: "c1", State: model.CallStateEnded})
+			return true
+		}},
+		uiStep{"ended: can call", func(u *ui) bool {
+			if callCtlOf(u.c.host()).call.State != model.CallStateEnded {
+				return false
+			}
+			b.setErr("place:"+callTestAlice, errors.New("offline"))
+			callBtn(u).Emit("clicked")
+			return true
+		}},
+		uiStep{"failure toast", func(u *ui) bool {
+			if callCtlOf(u.c.host()).placing {
+				return false
+			}
+			if callTestToast(u) != "Couldn't start the call" {
+				failf("toast %q", callTestToast(u))
+			}
+			b.setErr("place:"+callTestAlice, fmt.Errorf("group: %w", model.ErrUnsupported))
+			callBtn(u).Emit("clicked")
+			return true
+		}},
+		uiStep{"unsupported toast", func(u *ui) bool {
+			if callCtlOf(u.c.host()).placing {
+				return false
+			}
+			if callTestToast(u) != "Calls aren't available" {
+				failf("toast %q", callTestToast(u))
+			}
+			// Hang up failure toasts.
+			b.emit(model.Call{ID: "c2", PeerJID: callTestAlice, Direction: model.CallOutgoing, State: model.CallStateActive})
+			return true
+		}},
+		uiStep{"hang up fails", func(u *ui) bool {
+			if callCtlOf(u.c.host()).call.ID != "c2" {
+				return false
+			}
+			b.setErr("hangup", errors.New("x"))
+			callTestOverlay(u).hangUp.Emit("clicked")
+			return true
+		}},
+		uiStep{"hang up toast", func(u *ui) bool {
+			return !callCtlOf(u.c.host()).busy && callTestToast(u) == "Couldn't end the call"
+		}},
+	)...)
+}
+
+func TestCallWithoutCallService(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	callTestInstall(t)
+	b := newExtBackend()
+	var listErr error
+	listed := false
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen(callTestAlice),
+		uiStep{"refused", func(u *ui) bool {
+			h := u.c.host()
+			placeCall(h, model.Chat{ID: callTestAlice})
+			if callTestToast(u) != "Calls aren't available" {
+				failf("toast %q", callTestToast(u))
+			}
+			u.c.toast("")
+			callCtlOf(h).act(callHangUp)
+			if callTestToast(u) != "Calls aren't available" {
+				failf("act toast %q", callTestToast(u))
+			}
+			loadCallDevices(h, func(_ model.AudioDevices, err error) { listErr, listed = err, true })
+			return true
+		}},
+		uiStep{"list unavailable", func(u *ui) bool {
+			if !listed {
+				return false
+			}
+			if !errors.Is(listErr, errCallsUnavailable) {
+				failf("list err %v", listErr)
+			}
+			return true
+		}},
+		uiStep{"devices unavailable", func(u *ui) bool {
+			o := callTestOverlay(u)
+			o.call = model.Call{ID: "x", State: model.CallStateActive}
+			o.devices.pick(false, "hdmi") // no service: nothing happens
+			if o.devices.setting {
+				failf("picked without a service")
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestCallStartupCurrentCall(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	s := callTestInstall(t)
+	b := newCallTestBackend()
+	b.cur = callTestRinging("c1", callTestAlice) // rang before the window existed
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"shown from CurrentCall", func(u *ui) bool {
+			o := callTestOverlay(u)
+			return o.root.Visible() && o.status.Text() == "Incoming call" && s.ringing && len(s.notes) == 1
+		}},
+	)...)
+
+	// A CurrentCall answer older than an event is dropped.
+	isolateExtensions(t)
+	registerCallExtensions()
+	b2 := newCallTestBackend()
+	b2.cur = callTestRinging("c1", callTestAlice)
+	gate := make(chan struct{})
+	b2.curGate = gate
+	runUISteps(t, b2, Options{}, steps(
+		stepLoaded,
+		uiStep{"event first", func(u *ui) bool {
+			c := callTestWith(callTestRinging("c1", callTestAlice), model.CallStateActive)
+			b2.cmu.Lock()
+			b2.curGate = nil
+			b2.cmu.Unlock()
+			b2.events <- model.Event{Type: model.EventCall, Call: &c}
+			return true
+		}},
+		uiStep{"active", func(u *ui) bool { return callCtlOf(u.c.host()).call.State == model.CallStateActive }},
+		uiStep{"stale read", func(u *ui) bool {
+			close(gate)
+			return true
+		}},
+		uiStep{"settle", func(u *ui) bool {
+			time.Sleep(50 * time.Millisecond)
+			return true
+		}},
+		uiStep{"still active", func(u *ui) bool {
+			if callCtlOf(u.c.host()).call.State != model.CallStateActive {
+				failf("stale CurrentCall overwrote the event")
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestCallLogoutDropsInFlight(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	callTestInstall(t)
+	b := newCallTestBackend()
+	gate := make(chan struct{})
+	var ctl *callCtl
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"active", func(u *ui) bool {
+			ctl = callCtlOf(u.c.host())
+			b.emit(model.Call{ID: "c1", PeerJID: callTestAlice, Direction: model.CallOutgoing, State: model.CallStateActive})
+			return true
+		}},
+		uiStep{"hang up blocks", func(u *ui) bool {
+			if ctl.call.ID != "c1" {
+				return false
+			}
+			b.cmu.Lock()
+			b.gate = gate
+			b.cmu.Unlock()
+			b.setErr("hangup", errors.New("late failure"))
+			callTestOverlay(u).hangUp.Emit("clicked")
+			callTestOverlay(u).hangUp.Emit("clicked") // ignored while in flight
+			b.events <- model.Event{Type: model.EventLoggedOut}
+			return true
+		}},
+		uiStep{"logged out", func(u *ui) bool {
+			if ctl.busy {
+				return false
+			}
+			u.c.toast("")
+			b.cmu.Lock()
+			b.gate = nil
+			b.cmu.Unlock()
+			close(gate)
+			return true
+		}},
+		uiStep{"settle", func(u *ui) bool {
+			time.Sleep(50 * time.Millisecond)
+			return b.count("hangup") == 1
+		}},
+		uiStep{"no stale toast", func(u *ui) bool {
+			if callTestToast(u) != "" || ctl.busy {
+				failf("stale result applied: %q", callTestToast(u))
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestCallScreenshotActions(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	callTestInstall(t)
+	b := newCallTestBackend()
+	b.answer = true
+	b.cur = callTestRinging("c1", callTestAlice)
+	var devErr, actErr error
+	devDone, actDone := false, false
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"devices", func(u *ui) bool {
+			callShotDevices(u.c.host(), func(err error) { devErr, devDone = err, true })
+			return true
+		}},
+		uiStep{"devices shown", func(u *ui) bool {
+			if !devDone {
+				return false
+			}
+			if devErr != nil || !callTestOverlay(u).revealer.ChildRevealed() {
+				failf("call-devices: %v", devErr)
+			}
+			callShotActive(u.c.host(), func(err error) { actErr, actDone = err, true })
+			return true
+		}},
+		uiStep{"active", func(u *ui) bool {
+			if !actDone {
+				return false
+			}
+			if actErr != nil || b.count("answer") != 1 || callCtlOf(u.c.host()).shown.State != model.CallStateActive {
+				failf("call-active: %v", actErr)
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestCallPausesPlayback(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	callTestInstall(t)
+	path, err := soundFile(t.TempDir(), soundRing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newCallTestBackend()
+	var s *mediaStream
+	playing := false
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"play a voice note", func(u *ui) bool {
+			s = newMediaStream(path, true, true)
+			claimPlayback(s)
+			s.Play()
+			playing = s.Playing()
+			t.Cleanup(s.Release)
+			b.emit(callTestRinging("c1", callTestAlice))
+			return true
+		}},
+		uiStep{"paused", func(u *ui) bool {
+			ctl := callCtlOf(u.c.host())
+			if ctl.pausedFor != "c1" {
+				return false
+			}
+			if playing && s.Playing() {
+				failf("the call did not pause playback")
+			}
+			// Played again during the call: a state change of the same
+			// call does not pause it again.
+			s.Play()
+			playing = s.Playing()
+			b.emit(callTestWith(callTestRinging("c1", callTestAlice), model.CallStateActive))
+			return true
+		}},
+		uiStep{"once per call", func(u *ui) bool {
+			if callCtlOf(u.c.host()).call.State != model.CallStateActive {
+				return false
+			}
+			if playing && !s.Playing() {
+				failf("paused again for the same call")
+			}
+			s.Pause()
+			return true
+		}},
+	)...)
+}
+
+func TestCallCSSParses(t *testing.T) {
+	testUI(t)
+	css, err := embeddedCSS("file:///assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	errs, warns := loadCSSChecked(gtk.NewCSSProvider(), css)
+	if len(errs) > 0 || len(warns) > 0 {
+		t.Fatalf("css errors %v warnings %v", errs, warns)
+	}
+	data, err := cssFS.ReadFile("css/call.css")
+	if err != nil || len(data) == 0 {
+		t.Fatal("call.css not embedded")
+	}
+}
+
+func TestSoundPlayer(t *testing.T) {
+	testUI(t)
+	dir := t.TempDir()
+	q := make(postQueue, 16)
+	h := (&Context{Ctx: context.Background(), Post: q.post}).host()
+
+	prevSounds, pPrep, pNew, pBeep := sounds, soundPrepare, soundNewStream, soundBeep
+	sounds = &soundPlayer{files: map[soundKind]string{}, waiting: map[soundKind][]func(string){}, streams: map[soundKind]*mediaStream{}}
+	t.Cleanup(func() {
+		sounds.stopAll()
+		sounds, soundPrepare, soundNewStream, soundBeep = prevSounds, pPrep, pNew, pBeep
+	})
+	var prepares atomic.Int32
+	var prepErr atomic.Value
+	soundPrepare = func(k soundKind) (string, error) {
+		prepares.Add(1)
+		if e, _ := prepErr.Load().(error); e != nil {
+			return "", e
+		}
+		return soundFile(dir, k)
+	}
+	var created []*mediaStream
+	var forced error
+	soundNewStream = func(path string, _, loop bool) *mediaStream {
+		s := newMediaStream(path, true, loop) // muted: tests make no noise
+		s.forced = forced
+		created = append(created, s)
+		return s
+	}
+	beeps := 0
+	soundBeep = func() { beeps++ }
+
+	// First use: one preparation for two plays, then one stream.
+	playSound(h, soundIncoming)
+	playSound(h, soundIncoming)
+	q.runOne(t)
+	if prepares.Load() != 1 || len(created) != 1 || sounds.streams[soundIncoming] == nil {
+		t.Fatalf("prepares %d streams %d", prepares.Load(), len(created))
+	}
+	// The file is known now: the stream is restarted, not recreated.
+	playSound(h, soundIncoming)
+	if prepares.Load() != 1 || len(created) != 1 {
+		t.Fatalf("replay prepared %d / created %d", prepares.Load(), len(created))
+	}
+	// Played out (or failed): the stream is released.
+	mc := glib.MainContextDefault()
+	for deadline := time.Now().Add(5 * time.Second); sounds.streams[soundIncoming] != nil; {
+		if time.Now().After(deadline) {
+			t.Fatal("played-out stream kept")
+		}
+		mc.Iteration(false)
+		time.Sleep(2 * time.Millisecond)
+	}
+	if created[0].live() {
+		t.Fatal("played-out stream not released")
+	}
+
+	// A loop stopped before its file exists never starts.
+	stop := loopSound(h, soundRing)
+	stop()
+	stop()
+	q.runOne(t)
+	if sounds.streams[soundRing] != nil {
+		t.Fatal("stopped loop started")
+	}
+	// A loop with its file ready starts at once and stop releases it.
+	stop = loopSound(h, soundRing)
+	ring := sounds.streams[soundRing]
+	if ring == nil || !ring.live() || !ring.mf.Loop() {
+		t.Fatal("loop not started")
+	}
+	stop()
+	if sounds.streams[soundRing] != nil || ring.live() {
+		t.Fatal("loop not released")
+	}
+
+	// No media backend: one beep, nothing kept.
+	forced = errors.New("no media backend")
+	playSound(h, soundOutgoing)
+	q.runOne(t)
+	if beeps != 1 || sounds.streams[soundOutgoing] != nil {
+		t.Fatalf("beeps %d stream %v", beeps, sounds.streams[soundOutgoing])
+	}
+	forced = nil
+
+	// The file cannot be written: a beep, the failure logged once.
+	sounds.files = map[soundKind]string{}
+	prepErr.Store(errors.New("read-only cache"))
+	playSound(h, soundIncoming)
+	q.runOne(t)
+	playSound(h, soundIncoming)
+	q.runOne(t)
+	if beeps != 3 || !sounds.failedLog {
+		t.Fatalf("beeps %d logged %v", beeps, sounds.failedLog)
+	}
+
+	// Screenshot runs stay silent.
+	muted := &Host{c: h.c, u: &ui{opts: Options{Screenshot: "x.png"}}}
+	before := prepares.Load()
+	playSound(muted, soundIncoming)
+	loopSound(muted, soundRing)()
+	if prepares.Load() != before || beeps != 3 {
+		t.Fatal("muted host made sound")
+	}
+
+	sounds.stopAll()
+	if len(sounds.streams) != 0 {
+		t.Fatal("stopAll kept streams")
+	}
+}
+
+func TestCallTimers(t *testing.T) {
+	testUI(t)
+	mc := glib.MainContextDefault()
+	pump := func(cond func() bool, limit time.Duration) bool {
+		for deadline := time.Now().Add(limit); !cond(); {
+			if time.Now().After(deadline) {
+				return false
+			}
+			mc.Iteration(false)
+			time.Sleep(time.Millisecond)
+		}
+		return true
+	}
+	fired := 0
+	cancel := callAfter(10*time.Millisecond, func() { fired++ })
+	if !pump(func() bool { return fired == 1 }, 2*time.Second) {
+		t.Fatal("callAfter did not fire")
+	}
+	cancel() // after firing: a no-op (no GLib warning)
+	cancel()
+
+	stopped := 0
+	cancel = callAfter(20*time.Millisecond, func() { stopped++ })
+	cancel()
+	cancel()
+	pump(func() bool { return false }, 80*time.Millisecond)
+	if stopped != 0 {
+		t.Fatal("cancelled callAfter fired")
+	}
+
+	ticks := 0
+	stop := callEvery(time.Second, func() { ticks++ })
+	if !pump(func() bool { return ticks >= 1 }, 3*time.Second) {
+		t.Fatal("callEvery did not tick")
+	}
+	stop()
+	stop()
+	n := ticks
+	pump(func() bool { return false }, 1200*time.Millisecond)
+	if ticks != n {
+		t.Fatal("callEvery ticked after stop")
+	}
+}
+
+func TestCallOverlayFocusAndAnnounce(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	callTestInstall(t)
+	var said []string
+	prev := callA11yAnnounce
+	t.Cleanup(func() { callA11yAnnounce = prev })
+	callA11yAnnounce = func(_ gtk.Widgetter, msg string) { said = append(said, msg) }
+	b := newCallTestBackend()
+	c1 := callTestRinging("c1", callTestAlice)
+	focusIn := func(u *ui, w gtk.Widgetter) bool {
+		f := u.window.Focus()
+		return f != nil && (gtk.BaseWidget(f).IsAncestor(w) || sameWidget(f, w))
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen(callTestAlice),
+		uiStep{"ring", func(u *ui) bool { b.emit(c1); return true }},
+		uiStep{"announced", func(u *ui) bool {
+			if len(said) == 0 {
+				return false
+			}
+			b.emit(c1) // the same call: not announced again
+			return true
+		}},
+		uiStep{"once", func(u *ui) bool {
+			if !slices.Equal(said, []string{"Incoming call from Alice"}) {
+				failf("said %q", said)
+			}
+			o := callTestOverlay(u)
+			o.setDevicesOpen(true)
+			return true
+		}},
+		uiStep{"listed", func(u *ui) bool {
+			o := callTestOverlay(u)
+			if !o.devices.loaded || len(o.devices.outputs.btns) == 0 {
+				return false
+			}
+			o.devices.outputs.btns[1].GrabFocus()
+			if !focusIn(u, o.devices.outputs.btns[1]) {
+				return false // focus lands once the row is mapped
+			}
+			o.setDevicesOpen(false)
+			if !focusIn(u, o.chevron) {
+				failf("closing the lists lost the focus")
+			}
+			o.answer.GrabFocus()
+			return true
+		}},
+		uiStep{"hide with focus inside", func(u *ui) bool {
+			if !focusIn(u, callTestOverlay(u).answer) {
+				return false
+			}
+			b.emit(model.Call{ID: "c1", State: model.CallStateIdle})
+			return true
+		}},
+		uiStep{"focus moved to the composer", func(u *ui) bool {
+			if callTestOverlay(u).root.Visible() {
+				return false
+			}
+			if !focusIn(u, u.chatView.input.view) {
+				failf("focus not on the composer")
+			}
+			return true
+		}},
+	)...)
+}

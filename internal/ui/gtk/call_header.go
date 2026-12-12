@@ -1,0 +1,67 @@
+package gtkui
+
+// The chat header's phone button (React ChatHeader.tsx call icon): it
+// places a voice call to a direct chat.
+
+import (
+	"context"
+	"errors"
+	"log"
+	"time"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// callPlaceTimeout bounds PlaceCall (offer sent, not the call itself).
+const callPlaceTimeout = 30 * time.Second
+
+// callCtx is the UI's lifetime context (Background without one).
+func callCtx(h *Host) context.Context {
+	if c := h.Context(); c != nil && c.Ctx != nil {
+		return c.Ctx
+	}
+	return context.Background()
+}
+
+// placeCall calls chat's peer. It refuses while a call is in progress
+// (or being placed); PlaceCall runs off the main thread and a failure is
+// toasted. The call's progress then arrives as EventCall. Main thread.
+func placeCall(h *Host, chat model.Chat) {
+	cs := callService(h)
+	if cs == nil || chat.ID == "" {
+		h.Toast(i18n.T("Calls aren't available"))
+		return
+	}
+	if self := h.SelfJID(); self != "" && callSameUser(self, chat.ID) {
+		h.Toast(i18n.T("You can't call yourself"))
+		return
+	}
+	ctl := callCtlOf(h)
+	if ctl.placing || callInProgress(ctl.call) {
+		h.Toast(i18n.T("A call is already in progress"))
+		return
+	}
+	ctl.placing = true
+	gen := ctl.gen
+	go func() {
+		ctx, cancel := context.WithTimeout(callCtx(h), callPlaceTimeout)
+		err := cs.PlaceCall(ctx, chat.ID)
+		cancel()
+		hostPost(h)(func() {
+			if gen != ctl.gen {
+				return
+			}
+			ctl.placing = false
+			if err == nil {
+				return
+			}
+			log.Printf("call: place: %v", err)
+			if errors.Is(err, model.ErrUnsupported) {
+				h.Toast(i18n.T("Calls aren't available"))
+				return
+			}
+			h.Toast(i18n.T("Couldn't start the call"))
+		})
+	}()
+}

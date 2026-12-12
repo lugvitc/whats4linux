@@ -1,0 +1,353 @@
+package gtkui
+
+// Voice call registrations (plan M6 Appendix A) and the per-UI call
+// controller: it follows EventCall, decides what the overlay shows (an
+// ended call stays for callEndedHold), rings for an incoming call, keeps
+// the desktop notification in step, and runs Answer/Reject/Hang up off
+// the main thread. Logout and shutdown silence everything.
+
+import (
+	"errors"
+	"log"
+	"time"
+
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+const (
+	callEndedHold = 2 * time.Second  // "Ended" stays this long
+	callRingMax   = 90 * time.Second // the ringtone never outlives this
+)
+
+func init() { registerCallExtensions() }
+
+// registerCallExtensions registers every call extension (init; tests
+// call it after isolateExtensions).
+func registerCallExtensions() {
+	registerHeaderAction(HeaderAction{
+		ID: headerCall, Order: 10, Icon: iconChatPhone, Tooltip: "Voice call",
+		Visible:  func(chat model.Chat) bool { return chat.Kind == model.ChatDirect },
+		Activate: placeCall,
+	})
+	registerSidebarFooter(SidebarFooterSpec{ID: "call-overlay", New: newCallOverlay})
+	registerEventHandler(model.EventCall, "call-overlay", func(h *Host, ev model.Event) {
+		if ev.Call != nil {
+			callCtlOf(h).apply(*ev.Call)
+		}
+	})
+	registerEventHandler(model.EventCall, "call-notify", func(h *Host, ev model.Event) {
+		if ev.Call != nil {
+			callCtlOf(h).updateNotification(*ev.Call)
+		}
+	})
+	registerEventHandler(model.EventLoggedOut, "call-reset", func(h *Host, _ model.Event) { callCtlOf(h).reset() })
+	registerStartup("call-state", callStartup)
+	registerScreenshotAction("call-devices", callShotDevices)
+	registerScreenshotAction("call-active", callShotActive)
+}
+
+// Seams (tests replace them).
+var (
+	callNow      = time.Now
+	callRingLoop = loopSound
+	// callAfter runs f once after d on the main loop; cancel (idempotent)
+	// stops it if it has not run.
+	callAfter = func(d time.Duration, f func()) (cancel func()) {
+		fired := false
+		id := coreglib.TimeoutAdd(uint(d/time.Millisecond), func() bool {
+			fired = true
+			f()
+			return false
+		})
+		return func() {
+			if !fired {
+				fired = true
+				coreglib.SourceRemove(id)
+			}
+		}
+	}
+	// callEvery runs f every d on the main loop until cancel.
+	callEvery = func(d time.Duration, f func()) (cancel func()) {
+		stopped := false
+		id := coreglib.TimeoutSecondsAdd(uint(max(d/time.Second, 1)), func() bool {
+			f()
+			return true
+		})
+		return func() {
+			if !stopped {
+				stopped = true
+				coreglib.SourceRemove(id)
+			}
+		}
+	}
+)
+
+// callService is the backend's call capability (nil without one).
+func callService(h *Host) model.CallService {
+	cs, _ := h.Backend().(model.CallService)
+	return cs
+}
+
+// callCtl is one UI's call state. It outlives logouts (the overlay keeps
+// its pointer), so it is kept here rather than in Host.Ext, which a
+// logout drops. Main thread only.
+type callCtl struct {
+	h       *Host
+	overlay *callOverlay
+
+	call  model.Call // the backend's latest state
+	shown model.Call // what the overlay shows (an ended call is held)
+	seq   uint64     // bumps per applied state: a stale CurrentCall read is dropped
+	gen   uint64     // bumps on logout/shutdown: in-flight results are dropped
+	down  bool       // the app shut down
+
+	busy    bool   // Answer/Reject/Hang up in flight
+	busyID  string // ... for this call
+	handled string // the ringing call answered or rejected (no ring, no notification until its state moves on)
+	placing bool   // PlaceCall in flight
+
+	ringStop  func() // stops the ringtone (nil: silent)
+	ringID    string // the call the ringtone is for
+	ringCap   func() // cancels the ring safety cap
+	ringOver  string // the call whose ring hit callRingMax
+	hold      func() // cancels the ended hold
+	heldID    string
+	notified  string // the call with a shown notification
+	pausedFor string // the call that paused media playback
+	activeID  string
+	activeAt  time.Time // when activeID became active (UI clock)
+}
+
+var callCtls = map[*Host]*callCtl{}
+
+// callCtlOf returns h's call controller, creating it on first use.
+func callCtlOf(h *Host) *callCtl {
+	ctl := callCtls[h]
+	if ctl == nil {
+		ctl = &callCtl{h: h, call: model.Call{State: model.CallStateIdle}, shown: model.Call{State: model.CallStateIdle}}
+		callCtls[h] = ctl
+	}
+	return ctl
+}
+
+// apply takes the backend's call state c.
+func (ctl *callCtl) apply(c model.Call) {
+	if ctl.down {
+		return
+	}
+	ctl.seq++
+	if c.ID != ctl.call.ID {
+		ctl.busy, ctl.busyID = false, ""
+	}
+	ctl.call = c
+	switch {
+	case c.State == model.CallStateEnded:
+		if ctl.heldID != c.ID || ctl.hold == nil {
+			ctl.cancelHold()
+			ctl.heldID = c.ID
+			ctl.hold = callAfter(callEndedHold, ctl.endHold)
+		}
+		ctl.shown = c
+	case !callVisible(c):
+		if ctl.hold == nil || c.ID != "" && c.ID != ctl.heldID {
+			ctl.cancelHold()
+			ctl.shown = c
+		}
+	default:
+		ctl.cancelHold()
+		ctl.shown = c
+	}
+	if callInProgress(c) && ctl.pausedFor != c.ID {
+		ctl.pausedFor = c.ID
+		pauseActivePlayback() // a call silences voice notes and videos
+	}
+	if c.State == model.CallStateActive && ctl.activeID != c.ID {
+		ctl.activeID, ctl.activeAt = c.ID, callNow()
+	}
+	ctl.updateRing()
+	ctl.render()
+}
+
+// endHold hides the held ended call.
+func (ctl *callCtl) endHold() {
+	ctl.hold, ctl.heldID = nil, ""
+	if !callInProgress(ctl.call) {
+		ctl.shown = model.Call{State: model.CallStateIdle}
+	}
+	ctl.render()
+}
+
+func (ctl *callCtl) cancelHold() {
+	if ctl.hold != nil {
+		ctl.hold()
+	}
+	ctl.hold, ctl.heldID = nil, ""
+}
+
+// render shows ctl.shown in the overlay.
+func (ctl *callCtl) render() {
+	if ctl.overlay != nil {
+		ctl.overlay.apply(ctl.shown)
+	}
+}
+
+// updateRing starts or stops the ringtone for the current call.
+func (ctl *callCtl) updateRing() {
+	c := ctl.call
+	want := !ctl.down && callShouldRing(c, ctl.h.Prefs()) && ctl.ringOver != c.ID && !ctl.quiet(c.ID)
+	if ctl.ringStop != nil && (!want || ctl.ringID != c.ID) {
+		ctl.stopRing()
+	}
+	if want && ctl.ringStop == nil {
+		id := c.ID
+		ctl.ringID = id
+		ctl.ringStop = callRingLoop(ctl.h, soundRing)
+		ctl.ringCap = callAfter(callRingMax, func() {
+			ctl.ringCap = nil
+			ctl.ringOver = id
+			ctl.stopRing()
+		})
+	}
+}
+
+// quiet reports whether call id must neither ring nor notify: the user
+// is answering or rejecting it, or did.
+func (ctl *callCtl) quiet(id string) bool {
+	return ctl.busy && ctl.busyID == id || ctl.handled == id && id != ""
+}
+
+func (ctl *callCtl) stopRing() {
+	if ctl.ringCap != nil {
+		ctl.ringCap()
+		ctl.ringCap = nil
+	}
+	if ctl.ringStop != nil {
+		ctl.ringStop()
+		ctl.ringStop = nil
+	}
+	ctl.ringID = ""
+}
+
+// reconsider re-checks the ring and the notification (preferences or
+// window focus changed).
+func (ctl *callCtl) reconsider() {
+	ctl.updateRing()
+	ctl.updateNotification(ctl.call)
+}
+
+// reset forgets the call (logout): silence, no notification, overlay
+// hidden, in-flight results dropped.
+func (ctl *callCtl) reset() {
+	ctl.gen++
+	ctl.seq++
+	ctl.stopRing()
+	ctl.cancelHold()
+	ctl.withdrawNotification()
+	ctl.busy, ctl.busyID, ctl.placing, ctl.handled = false, "", false, ""
+	ctl.call = model.Call{State: model.CallStateIdle}
+	ctl.shown = ctl.call
+	ctl.pausedFor, ctl.activeID, ctl.ringOver = "", "", ""
+	if ctl.overlay != nil {
+		ctl.overlay.reset()
+	}
+	ctl.render()
+}
+
+// shutdown silences everything for good (the application quits).
+func (ctl *callCtl) shutdown() {
+	ctl.reset()
+	ctl.down = true
+	sounds.stopAll()
+}
+
+// act runs b (Answer, Reject, Hang up) off the main thread; the buttons
+// are insensitive meanwhile. Answering or rejecting silences the ring at
+// once.
+func (ctl *callCtl) act(b callButton) {
+	cs := callService(ctl.h)
+	if cs == nil {
+		ctl.h.Toast(i18n.T("Calls aren't available"))
+		return
+	}
+	if ctl.busy || ctl.down {
+		return
+	}
+	id, gen := ctl.call.ID, ctl.gen
+	ctl.busy, ctl.busyID = true, id
+	ctl.updateRing()
+	ctl.render()
+	op := cs.HangUp
+	switch b {
+	case callAnswer:
+		op = cs.AnswerCall
+	case callReject:
+		op = cs.RejectCall
+	}
+	go func() {
+		err := op()
+		hostPost(ctl.h)(func() {
+			if gen != ctl.gen {
+				return
+			}
+			if ctl.busyID == id {
+				ctl.busy, ctl.busyID = false, ""
+			}
+			if err != nil {
+				log.Printf("call: %v", err)
+				ctl.h.Toast(callActionError(b, err))
+			} else if b != callHangUp {
+				ctl.handled = id
+			}
+			ctl.updateRing()
+			ctl.render()
+		})
+	}()
+}
+
+// callActionError is the toast after a failed call action.
+func callActionError(b callButton, err error) string {
+	if errors.Is(err, model.ErrUnsupported) {
+		return i18n.T("Calls aren't available")
+	}
+	switch b {
+	case callAnswer:
+		return i18n.T("Couldn't answer the call")
+	case callReject:
+		return i18n.T("Couldn't decline the call")
+	}
+	return i18n.T("Couldn't end the call")
+}
+
+// callStartup installs the notification actions, follows preference and
+// window focus changes, silences everything at shutdown, and reads the
+// current call (a call may ring before the window exists).
+func callStartup(h *Host) {
+	ctl := callCtlOf(h)
+	installCallActions(h)
+	h.OnPrefsChanged(func(model.Settings) { ctl.reconsider() })
+	if w := h.Window(); w != nil {
+		w.NotifyProperty("is-active", ctl.reconsider)
+		w.NotifyProperty("visible", ctl.reconsider)
+	}
+	if app := callApp(h); app != nil {
+		app.ConnectShutdown(ctl.shutdown)
+	}
+	cs := callService(h)
+	if cs == nil {
+		return
+	}
+	seq, gen := ctl.seq, ctl.gen
+	go func() {
+		c := cs.CurrentCall()
+		hostPost(h)(func() {
+			if ctl.seq != seq || ctl.gen != gen {
+				return // an event already brought newer state
+			}
+			ctl.apply(c)
+			ctl.updateNotification(c)
+		})
+	}()
+}
