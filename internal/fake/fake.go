@@ -523,7 +523,7 @@ func (b *Backend) setStatus(chatID, id string, st model.MessageStatus) {
 	b.emitLocked(model.Event{Type: model.EventMessageStatus, ChatID: chatID, MessageIDs: []string{id}, NewStatus: st})
 }
 
-// MarkRead clears the chat's unread counter.
+// MarkRead clears the chat's unread counter and marked-unread flag.
 func (b *Backend) MarkRead(ctx context.Context, chatID string, _ []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -534,7 +534,7 @@ func (b *Backend) MarkRead(ctx context.Context, chatID string, _ []string) error
 	if !ok {
 		return errUnknownChat(chatID)
 	}
-	chat.Unread = 0
+	chat.Unread, chat.MarkedUnread = 0, false // read here: the marked-unread dot goes too
 	return nil
 }
 

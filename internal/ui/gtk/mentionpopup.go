@@ -96,11 +96,7 @@ func (p *mentionPopup) row(m view.Member) *gtk.ListBoxRow {
 	name.SetEllipsize(pango.EllipsizeEnd)
 	name.SetMaxWidthChars(28)
 	text.Append(name)
-	if m.Name != "" {
-		num := m.Phone
-		if num == "" {
-			num = "+" + m.User()
-		}
+	if num := m.Number(); m.Name != "" && num != "" { // LID-only members have no number
 		sub := gtk.NewLabel(num)
 		sub.AddCSSClass("mention-number")
 		sub.SetXAlign(0)

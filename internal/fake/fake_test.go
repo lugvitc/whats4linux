@@ -776,6 +776,17 @@ func TestMarkRead(t *testing.T) {
 	if got := chatByID(t, chats, target.ID).Unread; got != 0 {
 		t.Errorf("unread = %d", got)
 	}
+	// A chat marked unread loses its mark when read.
+	b.mu.Lock()
+	b.chats[target.ID].MarkedUnread = true
+	b.mu.Unlock()
+	if err := b.MarkRead(ctx, target.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	chats, _ = b.ListChats(ctx)
+	if chatByID(t, chats, target.ID).MarkedUnread {
+		t.Error("MarkRead kept the mark")
+	}
 }
 
 func TestSendKeepsMessagesOrderedWithEqualTimestamps(t *testing.T) {

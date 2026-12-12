@@ -35,8 +35,10 @@ type RecipientStatus struct {
 type MessageInfo struct {
 	ChatID, MessageID string
 	SentAt            time.Time
-	Status            MessageStatus     // aggregate (messages.status)
-	Recipients        []RecipientStatus // groups: one per member except us; direct: nil
+	Status            MessageStatus // aggregate (messages.status)
+	// Recipients: groups — one entry per member except us; direct chats —
+	// exactly one entry, the peer (its delivered/read/played times).
+	Recipients []RecipientStatus
 }
 
 // MessageActions: reply, react, pin, delete, info. All perform disk and/or

@@ -29,7 +29,7 @@ var family = []Member{
 	{JID: pn("905321234567"), Name: "İsmail Işık"},
 	{JID: pn("14155550123"), Phone: "+1 415-555-0123"}, // no push name
 	{JID: pn("919876543210"), Name: "Aarav Mehta", Self: true},
-	{JID: "123456789@lid", Name: "Hidden Number"}, // not mentionable by digits
+	{JID: "123456789@lid", Name: "Hidden Number"}, // LID-only: mentioned by its LID digits
 	{JID: pn("4930123456"), Name: "Rahul (Accountant)"},
 }
 
@@ -49,7 +49,7 @@ func TestMentionCandidates(t *testing.T) {
 		{"substring after prefixes", "ha", 8,
 			[]string{pn("919800100102"), pn("919800100103")}},
 		{"prefix tier wins over substring tier", "r", 8,
-			[]string{pn("919800100102"), pn("4930123456"), pn("919800100101")}},
+			[]string{pn("919800100102"), pn("4930123456"), pn("919800100101"), "123456789@lid"}},
 		{"word inside punctuation", "acc", 8, []string{pn("4930123456")}},
 		{"emoji", "🙏", 8, []string{pn("919800100104")}},
 		{"devanagari word prefix", "शर्", 8, []string{pn("919800100105")}},
@@ -61,7 +61,8 @@ func TestMentionCandidates(t *testing.T) {
 		{"number substring after names", "0101", 8, []string{pn("919800100101")}},
 		{"self excluded by name", "aarav", 8, nil},
 		{"self excluded by number", "919876543210", 8, nil},
-		{"lid member excluded", "hidden", 8, nil},
+		{"lid member suggested by name", "hidden", 8, []string{"123456789@lid"}},
+		{"lid digits are not a phone number", "23456789", 8, nil},
 		{"limit", "", 3, []string{pn("919800100100"), pn("919800100101"), pn("919800100102")}},
 		{"default limit", "", 0, jids(MentionCandidates(family, "", MaxMentionCandidates))},
 		{"no match", "zzz", 8, nil},
@@ -123,8 +124,11 @@ func TestMemberLabelAndUser(t *testing.T) {
 		{Member{JID: pn("1555")}, "+1555", "1555"},
 		{Member{JID: pn("1555:12")}, "+1555", "1555"},
 		{Member{JID: "1555.0:3@s.whatsapp.net"}, "+1555", "1555"},
-		{Member{JID: "1555@lid", Name: "L"}, "L", ""},
-		{Member{JID: "1555@lid"}, "1555@lid", ""},
+		{Member{JID: "1555@lid", Name: "L"}, "L", "1555"},
+		{Member{JID: "1555@lid"}, "~1555", "1555"},
+		{Member{JID: "1555:4@lid"}, "~1555", "1555"},
+		{Member{JID: "15x@lid"}, "15x@lid", ""},
+		{Member{JID: "120363@g.us"}, "120363@g.us", ""},
 		{Member{JID: "1555"}, "1555", ""},
 		{Member{Name: "  spaced  "}, "spaced", ""},
 	}
@@ -236,7 +240,90 @@ func TestInsertMention(t *testing.T) {
 	}
 	// A member without phone digits cannot be mentioned: text unchanged.
 	lid := Member{JID: "123@lid", Name: "x"}
-	if got, cur := InsertMention("hi @x", 5, lid); got != "hi @x" || cur != 5 {
+	if got, cur := InsertMention("hi @x", 5, lid); got != "hi @123 " || cur != 8 {
 		t.Fatalf("lid member: %q %d", got, cur)
+	}
+	group := Member{JID: "123@g.us", Name: "x"}
+	if got, cur := InsertMention("hi @x", 5, group); got != "hi @x" || cur != 5 {
+		t.Fatalf("unmentionable member: %q %d", got, cur)
+	}
+}
+
+func TestMentionUser(t *testing.T) {
+	for in, want := range map[string]string{
+		pn("919876543210"):              "919876543210",
+		"919876543210:7@s.whatsapp.net": "919876543210",
+		"123456789@lid":                 "123456789",
+		"123456789:12@lid":              "123456789",
+		"12.0:3@lid":                    "12",
+		"12a@lid":                       "",
+		"@lid":                          "",
+		"12@g.us":                       "",
+		"12@hosted.lid":                 "",
+		"":                              "",
+		"no-at":                         "",
+	} {
+		if got := MentionUser(in); got != want {
+			t.Errorf("MentionUser(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// JIDUser stays phone-number only.
+	if got := JIDUser("123@lid"); got != "" {
+		t.Fatalf("JIDUser(lid) = %q", got)
+	}
+}
+
+func TestMemberNumber(t *testing.T) {
+	cases := map[Member]string{
+		{JID: pn("1555"), Phone: "+1 555"}: "+1 555",
+		{JID: pn("1555")}:                  "+1555",
+		{JID: "1555@lid"}:                  "",
+		{JID: "1555@lid", Phone: "+1 555"}: "+1 555",
+		{}:                                 "",
+	}
+	for m, want := range cases {
+		if got := m.Number(); got != want {
+			t.Errorf("%+v Number = %q, want %q", m, got, want)
+		}
+	}
+}
+
+func TestMentionCandidatesLID(t *testing.T) {
+	members := []Member{
+		{JID: pn("919800100100"), Name: "Dad"},
+		{JID: "4455@lid"},                                     // unnamed LID-only member
+		{JID: "4456@lid", Name: "Priya"},                      // named LID-only member
+		{JID: "778@lid", Name: "Me (LID)", Self: true},        // self by LID
+		{JID: "4455:2@lid", Name: "duplicate device entry"},   // same mention digits
+		{JID: "120363@g.us", Name: "a group is not a member"}, // never mentionable
+	}
+	got := MentionCandidates(members, "", 8)
+	if want := []string{pn("919800100100"), "4455@lid", "4456@lid"}; !slices.Equal(jids(got), want) {
+		t.Fatalf("empty query: %v, want %v", jids(got), want)
+	}
+	if got[1].Label() != "~4455" || got[2].Label() != "Priya" {
+		t.Fatalf("labels %q %q", got[1].Label(), got[2].Label())
+	}
+	if got := MentionCandidates(members, "pri", 8); len(got) != 1 || got[0].JID != "4456@lid" {
+		t.Fatalf("by name: %v", got)
+	}
+	if got := MentionCandidates(members, "me", 8); len(got) != 0 {
+		t.Fatalf("self suggested: %v", got)
+	}
+	if got := MentionCandidates(members, "4455", 8); len(got) != 0 {
+		t.Fatalf("LID digits matched as a number: %v", got)
+	}
+}
+
+func TestInsertMentionLID(t *testing.T) {
+	m := Member{JID: "4455@lid"}
+	got, cur := InsertMention("hey @", 5, m)
+	if got != "hey @4455 " || cur != 10 {
+		t.Fatalf("InsertMention = %q %d", got, cur)
+	}
+	// Mid-word with a device suffix: the digits only, spaced off the word.
+	got, cur = InsertMention("hey", 3, Member{JID: "4455:9@lid"})
+	if got != "hey @4455 " || cur != 10 {
+		t.Fatalf("no token: %q %d", got, cur)
 	}
 }

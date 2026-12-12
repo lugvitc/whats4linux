@@ -30,6 +30,8 @@ func Placeholder(kind model.MessageKind, fileName string) string {
 		return "🚫 This message was deleted"
 	case model.KindUnsupported:
 		return "Unsupported message"
+	case model.KindPinNotice:
+		return "pinned a message"
 	}
 	return ""
 }

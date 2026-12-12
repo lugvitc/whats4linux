@@ -18,6 +18,7 @@ type Host struct {
 	u       *ui       // nil outside a full UI
 	chat    *ChatView // the conversation pane
 	sidebar *Sidebar
+	ext     map[string]any // per-Host extension state (Ext); main thread only
 }
 
 // host returns the Context's Host, creating it on first use.

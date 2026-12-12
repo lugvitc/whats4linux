@@ -233,6 +233,19 @@ listview.chat-list > row:focus-visible {
   font-weight: 600;
 }
 
+/* Marked unread with no count (WhatsApp Web): a 10 px green dot where
+ * the badge goes. */
+.unread-dot {
+  min-width: 10px;
+  min-height: 10px;
+  border-radius: 9999px;
+  background-color: #25d366;
+}
+
+.dark .unread-dot {
+  background-color: #21c063;
+}
+
 /* ---------- archived entry / header (ChatScreen.tsx) ---------- */
 
 /* flex w-full items-center gap-4 px-4 py-3 hover:bg-gray-100 */

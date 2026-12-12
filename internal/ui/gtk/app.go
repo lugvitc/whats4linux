@@ -705,10 +705,14 @@ func (u *ui) logout() {
 }
 
 // handle routes one backend event: the built-in routing, then the
-// registered event handlers. Main thread.
+// registered event handlers. After EventLoggedOut (once its handlers saw
+// the old state) the extension state (Host.Ext) is dropped. Main thread.
 func (u *ui) handle(ev model.Event) {
 	u.route(ev)
 	u.dispatchExtensions(ev)
+	if ev.Type == model.EventLoggedOut {
+		u.c.host().resetExt()
+	}
 }
 
 // route is the built-in routing of one backend event.

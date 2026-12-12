@@ -13,6 +13,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // Header geometry copied from ChatScreen.tsx Header.
@@ -564,7 +565,8 @@ func (s *Sidebar) RefreshAvatar(jid string) {
 }
 
 // Select opens chatID as if the user clicked it: highlights the row, clears
-// its unread counter (locally and via Backend.MarkRead) and calls OnSelect.
+// its unread counter and marked-unread dot (locally and via
+// Backend.MarkRead) and calls OnSelect.
 // Unknown IDs are ignored.
 func (s *Sidebar) Select(chatID string) {
 	prev, _ := s.list.chat(chatID)
@@ -576,7 +578,7 @@ func (s *Sidebar) Select(chatID string) {
 	if pos := s.list.position(chatID); pos >= 0 {
 		s.view.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
 	}
-	if prev.Unread > 0 {
+	if view.ShowsUnread(prev) { // a count or the marked-unread dot
 		s.markRead(chatID)
 	}
 	s.selectedUnread = prev.Unread
