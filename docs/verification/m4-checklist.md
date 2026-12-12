@@ -98,7 +98,10 @@ Check the log before you share it.
 - [ ] **3.3 GIF in the viewer.** Click a GIF. **Expected:** the viewer plays
   it in a loop, muted. Hide the window to the tray and show it again: the
   GIF pauses while hidden and goes on when shown (check `top`: no CPU while
-  hidden).
+  hidden). Minimising the window pauses it too where the compositor
+  reports the window as suspended (xdg-shell "suspended"; not every
+  compositor sends it). Opening settings or another full page over a chat
+  stops its inline GIFs; closing it lets them finish their loops.
 
 ## 4. Videos
 
@@ -161,12 +164,14 @@ Check the log before you share it.
   button comes back; nothing half-written stays in the cache's `media`
   folder for long (temporary `.part-*` files are removed).
 - [ ] **7.2 Offline retry.** Turn the network off, click a download.
-  **Expected:** the retry button appears (a toast "Couldn't download
-  media" on a click). Turn the network on and click retry: it downloads.
+  **Expected:** the retry button appears; clicking it while still offline
+  toasts "You're offline". Turn the network on and click retry: it
+  downloads.
 - [ ] **7.3 Fast scrolling.** Scroll quickly through a chat with hundreds
   of photos. **Expected:** no freeze, bubbles keep their size, pictures
-  fill in as you stop; the app's memory (RSS in `top`) stays roughly
-  stable after scrolling up and down a few times.
+  fill in as you stop. Memory is **not** expected to stay flat yet: it
+  grows with every picture decoded (see Known issues). Note the RSS in
+  `top` before and after a few passes for the record.
 
 ## 8. Sending media
 
@@ -205,8 +210,9 @@ videos" or "Document", type a caption in the message box, press Enter.
   offers "Send as sticker"; after clicking it, sending delivers a sticker
   (no caption; typed text follows as its own message).
 - [ ] **8.9 Offline failure keeps the attachment.** Turn the network off,
-  stage a photo, type a caption, press Enter. **Expected:** a toast
-  ("Message not sent" or similar); the card and the caption stay so you
+  stage a photo, type a caption, press Enter. **Expected:** the toast
+  "You're offline" (or "Message not sent" if the failure is not a lost
+  connection); the card and the caption stay so you
   can send again once online.
 - [ ] **8.10 Channels.** Open a channel you follow. **Expected:** no attach
   button, and pasting or dropping a picture does nothing.
@@ -218,10 +224,12 @@ videos" or "Document", type a caption in the message box, press Enter.
 - [ ] **9.1 Idle CPU.** Open a chat with GIFs and animated stickers, wait
   until they rested (about 15 s), then watch `top` for 30 s. **Expected:**
   the app stays at 0–1 % CPU. Same with the viewer open on a photo.
-- [ ] **9.2 Logout during an upload.** Start sending a large video and log
-  out while it uploads. **Expected:** the app returns to the QR page
-  without errors; no `paste-*` files stay in the cache's `outbox` folder
-  after the next start.
+- [ ] **9.2 Logout during an upload.** Paste a large screenshot (this
+  creates a `paste-*.png` temp file in the cache's `outbox` folder), send
+  it and log out while it uploads. **Expected:** the app returns to the
+  QR page without errors; once the upload has ended the `paste-*` file is
+  gone from `outbox` (it is never deleted while the upload still reads
+  it).
 
 ## 10. Expired media
 
@@ -236,7 +244,7 @@ videos" or "Document", type a caption in the message box, press Enter.
   documents) stays at or under about 1 GB and `thumbs` under about 64 MB
   once the app has run a few minutes (files used in the last 10 minutes are
   kept); `images` is the picture cache; `outbox` holds no `paste-*` file
-  older than an hour.
+  older than 24 hours (older ones are purged at start).
 
 ## Notes for packaging and CI (M7)
 
@@ -253,3 +261,26 @@ videos" or "Document", type a caption in the message box, press Enter.
   Flatpak build.
 - **GStreamer.** See "What you need": `gst-libav` (or an equivalent
   H.264/AAC decoder) must be a hard dependency.
+
+## Known issues (deferred)
+
+- **Memory grows while scrolling media (gotk4 v0.3.1).** Every GObject the
+  Go side creates and later drops is never freed with gotk4 v0.3.1: its
+  object box is made weak but the box's finalizer never runs, so the
+  toggle reference is never removed and the object is never finalized.
+  Each decoded picture is a new `GdkMemoryTexture`, so the pixels of
+  every texture the cache evicted stay in memory: scrolling a
+  300-picture chat top↔bottom three times took the app from ~176 MiB to
+  ~2 GiB RSS (1.08 GB of it decoded pixels), while the texture cache
+  itself held 32.7 MiB. GTK frees such textures correctly (checked from
+  C); a standalone test against gotk4 v0.4.1 (standard `weak` package in
+  its object registry) frees 20/20, v0.3.1 0/20. Fix path: upgrade gotk4
+  to v0.4.1 in its own task and run every suite (preferred); or create and
+  release textures through cgo (does not help other objects). Reproduce
+  with `W4L_M4_BENCH=1 go test ./internal/ui/gtk/ -run 'TestM4TextureRelease|TestM4ScrollCost' -v`.
+  Deferred by the user.
+- **Frame cost while flinging a chat full of pictures.** 23–52 ms of CPU
+  per frame (cairo, 300 pictures, 300 px per frame) against 8.6 ms for the
+  M2 text-chat bench measured in the same session: the plan's target (M2
+  + 20 %) is not met. Part of it is likely texture churn from the leak
+  above; deferred with it and to be measured again after any gotk4 change.

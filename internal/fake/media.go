@@ -344,7 +344,7 @@ func (b *Backend) SendMedia(ctx context.Context, chatID string, att model.Attach
 	// the UI deletes a pasted image's temp file.
 	copied := ""
 	if dir := b.opts.MediaDir; dir != "" {
-		if copied, err = copySent(dir, md.LocalPath, filepath.Ext(md.LocalPath)); err != nil {
+		if copied, err = copySent(dir, md.LocalPath, sendLimit(att.Kind)); err != nil {
 			return model.Message{}, fmt.Errorf("fake: keep the sent file: %w", err)
 		}
 		if md.ThumbPath == md.LocalPath {
@@ -367,9 +367,11 @@ func (b *Backend) SendMedia(ctx context.Context, chatID string, att model.Attach
 }
 
 // copySent copies a sent file to <mediaDir>/sent/sent-<random><ext>
-// (folder 0700, never a symlink; file 0600, created exclusively, never
-// following a symlink; a partial copy is removed) and returns its path.
-func copySent(mediaDir, src, ext string) (string, error) {
+// (ext: fileExt of src; folder 0700, never a symlink; file 0600, created
+// exclusively, never following a symlink; at most limit bytes, so a file
+// that grew past the checked size fails; a partial copy is removed) and
+// returns its path.
+func copySent(mediaDir, src string, limit int64) (string, error) {
 	dir := filepath.Join(mediaDir, "sent")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -382,17 +384,17 @@ func copySent(mediaDir, src, ext string) (string, error) {
 		return "", err
 	}
 	defer in.Close()
-	if !validExt(ext) {
-		ext = ""
-	}
 	var rnd [12]byte
 	crand.Read(rnd[:])
-	dst := filepath.Join(dir, "sent-"+hex.EncodeToString(rnd[:])+ext)
+	dst := filepath.Join(dir, "sent-"+hex.EncodeToString(rnd[:])+fileExt(src))
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return "", err
 	}
-	_, err = io.Copy(out, in)
+	n, err := io.Copy(out, io.LimitReader(in, limit+1))
+	if err == nil && n > limit {
+		err = fmt.Errorf("%s grew past %d bytes", src, limit)
+	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
@@ -403,17 +405,12 @@ func copySent(mediaDir, src, ext string) (string, error) {
 	return dst, nil
 }
 
-// validExt: a short ASCII alphanumeric extension (".png").
-func validExt(ext string) bool {
-	if len(ext) < 2 || len(ext) > 9 || ext[0] != '.' {
-		return false
+// sendLimit is the size limit of an attachment of kind k.
+func sendLimit(k model.MessageKind) int64 {
+	if k == model.KindDocument {
+		return maxDocumentBytes
 	}
-	for _, r := range ext[1:] {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
-			return false
-		}
-	}
-	return true
+	return maxMediaBytes
 }
 
 // mediaOf validates att and describes its file.
@@ -439,10 +436,7 @@ func mediaOf(att model.Attachment) (model.Media, error) {
 	if err != nil {
 		return invalid("attachment %s: %v", att.Path, err)
 	}
-	limit := int64(maxMediaBytes)
-	if att.Kind == model.KindDocument {
-		limit = maxDocumentBytes
-	}
+	limit := sendLimit(att.Kind)
 	switch {
 	case !fi.Mode().IsRegular():
 		return invalid("attachment %s is not a regular file", att.Path)

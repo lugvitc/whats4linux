@@ -507,7 +507,7 @@ func TestSendMediaCopy(t *testing.T) {
 	}
 
 	// The source vanishing after validation fails the copy.
-	if _, err := copySent(bf.opts.MediaDir+"-none", filepath.Join(t.TempDir(), "gone.png"), ".png"); err == nil {
+	if _, err := copySent(bf.opts.MediaDir+"-none", filepath.Join(t.TempDir(), "gone.png"), 1<<20); err == nil {
 		t.Fatal("copied a missing file")
 	}
 	// A source that is not readable fails too (and leaves no partial copy).
@@ -515,7 +515,7 @@ func TestSendMediaCopy(t *testing.T) {
 	unread := filepath.Join(t.TempDir(), "unread.png")
 	os.WriteFile(unread, keep, 0o000)
 	if os.Geteuid() != 0 {
-		if _, err := copySent(dir, unread, ".png"); err == nil {
+		if _, err := copySent(dir, unread, 1<<20); err == nil {
 			t.Fatal("copied an unreadable file")
 		}
 		if ents, _ := os.ReadDir(filepath.Join(dir, "sent")); len(ents) != 0 {
@@ -524,16 +524,26 @@ func TestSendMediaCopy(t *testing.T) {
 	}
 }
 
-func TestValidExt(t *testing.T) {
-	for ext, want := range map[string]bool{".png": true, ".PDF": true, ".mp4": true, ".tar9": true, "": false, ".": false, "png": false, ".p g": false, ".é": false, ".toolongext": false, "./x": false} {
-		if got := validExt(ext); got != want {
-			t.Errorf("validExt(%q) = %v", ext, got)
+func TestCopySentExtAndLimit(t *testing.T) {
+	dir := t.TempDir()
+	for name, ext := range map[string]string{"a.png": ".png", "b.p g": "", "c": "", "d.toolongextension": "", "e.PDF": ".PDF"} {
+		src := filepath.Join(t.TempDir(), name)
+		os.WriteFile(src, []byte("x"), 0o600)
+		if p, err := copySent(dir, src, 10); err != nil || filepath.Ext(p) != ext {
+			t.Errorf("%s: copy %q %v, want ext %q", name, p, err, ext)
 		}
 	}
-	dir := t.TempDir()
-	src := filepath.Join(dir, "src")
-	os.WriteFile(src, []byte("x"), 0o600)
-	if p, err := copySent(dir, src, ".a b"); err != nil || filepath.Ext(p) != "" {
-		t.Fatalf("bad ext kept: %q %v", p, err)
+	// Larger than the limit (grew after the size check): refused, no copy left.
+	big := filepath.Join(t.TempDir(), "big.png")
+	os.WriteFile(big, make([]byte, 11), 0o600)
+	before, _ := os.ReadDir(filepath.Join(dir, "sent"))
+	if _, err := copySent(dir, big, 10); err == nil {
+		t.Fatal("copied past the limit")
+	}
+	if after, _ := os.ReadDir(filepath.Join(dir, "sent")); len(after) != len(before) {
+		t.Fatal("partial copy left behind")
+	}
+	if sendLimit(model.KindDocument) != maxDocumentBytes || sendLimit(model.KindImage) != maxMediaBytes {
+		t.Fatal("sendLimit")
 	}
 }

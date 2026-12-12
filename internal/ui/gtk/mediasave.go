@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"unicode"
 	"unicode/utf8"
 
@@ -529,7 +530,9 @@ func openDocumentThen(h *Host, chat model.Chat, msg model.Message, after func(er
 
 // readHead reads up to n bytes of path (regular files only).
 func readHead(path string, n int) ([]byte, error) {
-	f, err := os.Open(path)
+	// O_NONBLOCK: a FIFO at the path must not block the launch goroutine
+	// waiting for a writer (the regular-file check refuses it).
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}

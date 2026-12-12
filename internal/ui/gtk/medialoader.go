@@ -195,7 +195,8 @@ func (l *mediaLoader) Cached(r imageRequest) (cachedTexture, bool) {
 // Load delivers the texture for r to cb on the main thread. A cached
 // texture is delivered at once (before Load returns). cancel (idempotent)
 // stops cb from running; a queued job nobody waits for any more is
-// dropped, a running one still fills the cache.
+// dropped; a running one stops waiting for the decode budget, and its
+// result (if it was already decoding) is neither delivered nor cached.
 func (l *mediaLoader) Load(r imageRequest, cb func(t cachedTexture, err error)) (cancel func()) {
 	k := r.key()
 	if t, ok := l.cache.Get(k); ok {

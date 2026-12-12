@@ -487,7 +487,8 @@ func formatKB(size int64) string {
 
 // attachDisplayName is a safe one-line name for the card: the base name
 // with control and format characters (bidi overrides and isolates,
-// zero-width characters, BOM, soft hyphen; Unicode Cc/Cf) and the line
+// zero-width space, BOM, soft hyphen; Unicode Cc/Cf except ZWNJ and ZWJ,
+// which Persian/Indic names and emoji sequences need) and the line
 // and paragraph separators replaced, at most 255 bytes with the
 // extension kept (the stem is cut on a rune boundary).
 func attachDisplayName(path string) string {
@@ -496,6 +497,9 @@ func attachDisplayName(path string) string {
 		name = ""
 	}
 	name = strings.Map(func(r rune) rune {
+		if r == '\u200c' || r == '\u200d' { // ZWNJ (Persian, Indic), ZWJ (emoji sequences): kept
+			return r
+		}
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
 			return '�'
 		}
