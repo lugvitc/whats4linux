@@ -143,12 +143,14 @@ func (t *channelsTab) build() {
 
 func (t *channelsTab) Root() gtk.Widgetter { return t.root }
 
-// Shown reloads the list (React fetches GetChannelList on every switch);
-// the rows' avatars load in a context that lives until Hidden.
+// Shown shows the cached list at once and reloads it (React fetches
+// GetChannelList on every switch); the rows' avatars load in a context
+// that lives until Hidden.
 func (t *channelsTab) Shown() {
 	t.shown = true
 	ctx, stop := context.WithCancel(ctxOf(t.h.Context()))
 	t.avatars, t.avStop = limitedAvatarContext(t.h.Context(), ctx), stop
+	t.render() // the cached list, until the reload arrives
 	t.load()
 }
 
@@ -186,7 +188,8 @@ func (t *channelsTab) setState(s string) {
 }
 
 // load fetches the channels off the main thread; a shown list stays until
-// the new one arrives.
+// the new one arrives, and stays when the reload fails (with nothing
+// shown, a failure shows the error state with Retry).
 func (t *channelsTab) load() {
 	t.stopLoad()
 	lister, ok := t.h.Backend().(model.ChannelLister)
@@ -213,8 +216,8 @@ func (t *channelsTab) load() {
 				if !errors.Is(err, context.Canceled) {
 					log.Printf("channels: %v", err)
 				}
-				if !t.loaded {
-					t.setState(tabStateError)
+				if !t.loaded || (t.state != tabStateList && t.state != tabStateEmpty) {
+					t.setState(tabStateError) // nothing shown: offer Retry
 				}
 				return
 			}
