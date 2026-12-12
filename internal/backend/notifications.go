@@ -14,21 +14,24 @@ import (
 
 // notifyState is what notifyRule needs besides the message and its chat.
 type notifyState struct {
-	Enabled    bool      // the global notification switch
+	Enabled    bool      // the global notification switch (kept for callers; notifyRule ignores it)
 	Live       bool      // a live message (history sync never notifies)
 	Focused    bool      // the main window has focus
 	ActiveChat string    // the chat open in the window ("" = none)
 	Now        time.Time // for timed mutes
 }
 
-// notifyRule decides whether an incoming message raises a desktop
-// notification: the switch is on, the message is live, not our own (sent
-// from another device), a kind worth announcing, in a chat that is not a
-// channel or broadcast, not archived and not muted, and not already on
-// screen (window focused with that chat open). Pure.
+// notifyRule decides whether an incoming message is announced
+// (EventNotify): the message is live, not our own (sent from another
+// device), a kind worth announcing, in a chat that is not a channel or
+// broadcast, not archived and not muted, and not already on screen (window
+// focused with that chat open). The global switch is not part of the rule:
+// it only hides the banner, which the UI decides from
+// Settings.MessageNotifications, while the incoming sound follows
+// Settings.IncomingSounds either way. Pure.
 func notifyRule(m model.Message, c model.Chat, s notifyState) bool {
 	switch {
-	case !s.Enabled, !s.Live, m.FromMe:
+	case !s.Live, m.FromMe:
 		return false
 	case m.Kind == model.KindPoll, m.Kind == model.KindUnsupported, m.Kind == model.KindDeleted, m.Deleted:
 		return false

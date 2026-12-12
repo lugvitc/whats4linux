@@ -1,6 +1,10 @@
 package cmd
 
-import "os"
+import (
+	"os"
+
+	gtkui "github.com/lugvitc/whats4linux/internal/ui/gtk"
+)
 
 // envRenderer is GTK's renderer override (ngl, gl, vulkan, cairo).
 const envRenderer = "GSK_RENDERER"
@@ -19,5 +23,31 @@ func autoRenderer(lookup func(string) (string, bool)) bool {
 	return !set
 }
 
-// Seam for tests.
-var lookupEnv = os.LookupEnv
+// applyDefaultRenderer applies the saved renderer preference (Settings.
+// Renderer, read at boot) to opts: a GSK_RENDERER the user set wins, as
+// in autoRenderer; "cairo", "gl" or "vulkan" is put into GSK_RENDERER for
+// GTK and listed in opts.TransientEnv (unset again once GTK read it, so
+// programs we launch get the user's environment); "auto", "" or anything
+// else leaves the choice to the UI (opts.AutoRenderer). A failing setenv
+// falls back to the UI's choice too.
+func applyDefaultRenderer(opts *gtkui.Options, preferred string, lookup func(string) (string, bool), setenv func(k, v string) error) {
+	if _, set := lookup(envRenderer); set {
+		opts.AutoRenderer = false
+		return
+	}
+	switch preferred {
+	case "cairo", "gl", "vulkan":
+		if setenv(envRenderer, preferred) == nil {
+			opts.AutoRenderer = false
+			opts.TransientEnv = append(opts.TransientEnv, envRenderer)
+			return
+		}
+	}
+	opts.AutoRenderer = true
+}
+
+// Seams for tests.
+var (
+	lookupEnv = os.LookupEnv
+	setEnv    = os.Setenv
+)
