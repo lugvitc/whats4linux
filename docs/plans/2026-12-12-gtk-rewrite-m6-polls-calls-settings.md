@@ -599,7 +599,7 @@ func applyBootPrefs(p bootPrefs, opts *gtkui.Options, themeFlagSet bool, setLang
 | Registry | ID → task |
 |---|---|
 | `registerEnricher` | `poll` → T1, `contact` → T1 |
-| `registerEventHook` (G3) | `settings` → T8 |
+| `registerEventHook` (G3; registrations are unnamed, run in registration order) | `settingsEventHook` → T8; `privacyEventHook` (`privacy_sync.go`, phone-side privacy changes) → T2 follow-up |
 | `registerBubblePart` | `poll` (KindPoll) → T3, `contact-card` (KindContact) → T4 |
 | `registerMessageAction` | `poll-results` (Order 60) → T3 |
 | `registerAttachMenuItem` (G1) | `poll` (30) → T3, `contact` (40) → T4 |
@@ -607,8 +607,7 @@ func applyBootPrefs(p bootPrefs, opts *gtkui.Options, themeFlagSet bool, setLang
 | `registerSidebarFooter` | `call-overlay` → T5 |
 | `registerSidebarMenuItem` | `settings` (Order 90) → T6 |
 | `registerShortcut` | `open-settings`, `zoom-in`, `zoom-out`, `zoom-reset` → T6 |
-| `registerComposerAccessory` | `outgoing-sound` (ComposerAbove, Order 1000, hidden) → T8 |
-| `registerEventHandler` | `EventMessageUpdate`/`poll-refresh` → T3; `EventCall`/`call-overlay`, `EventCall`/`call-notify`, `EventLoggedOut`/`call-reset` → T5; `EventSettingsChanged`/`settings-prefs` → T6 |
+| `registerEventHandler` | `EventMessageUpdate`/`poll-refresh`, `EventLoggedOut`/`poll-reset` → T3; `EventLoggedOut`/`contact-share-reset` → T4; `EventCall`/`call-overlay`, `EventCall`/`call-notify`, `EventLoggedOut`/`call-reset` → T5; `EventSettingsChanged`/`settings-prefs` → T6; `EventMessageStatus`/`outgoing-sound` → T8 (replaces the planned hidden composer accessory, which plain text sends never reach; plays on `StatusSent`, so polls and contact cards make the sound too) |
 | `registerStartup` | `call-state` → T5; `settings-prefs` → T6; `custom-css` → T7; `emoji-replace` → T8 |
 | `registerSettingsScreen` (T6) | `general` 10, `account` 20, `privacy` 30, `chats` 40, `notifications` 50, `shortcuts` 60, `help` 70, `logout` 90 → T6; `advanced` 80 → T7 |
 | `registerScreenshotAction` | `poll-dialog`, `poll-votes` → T3; `contact-share` → T4; `call-devices`, `call-active` → T5; `settings`, `settings-general`, `settings-account`, `settings-security`, `settings-privacy`, `settings-chats`, `settings-notifications`, `settings-shortcuts`, `settings-help`, `settings-logout`, `settings-zoom-130` → T6; `settings-advanced`, `settings-colors` → T7 |
