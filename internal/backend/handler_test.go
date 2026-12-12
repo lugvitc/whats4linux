@@ -98,7 +98,9 @@ func TestEditRevokeReactionPin(t *testing.T) {
 	}}
 	b.handleEvent(msgEvent(group, dm, "e1", false, t0.Add(time.Second), edit))
 	evs := drain(b)
-	if len(evs) != 1 || evs[0].Type != model.EventMessageUpdate || evs[0].Message == nil || evs[0].Message.Text != "edited" || !evs[0].Message.Edited {
+	// I2: the chat list preview follows the edit (EventChatUpdate after it).
+	if len(evs) != 2 || evs[0].Type != model.EventMessageUpdate || evs[0].Message == nil || evs[0].Message.Text != "edited" || !evs[0].Message.Edited ||
+		evs[1].Type != model.EventChatUpdate || evs[1].Chat == nil || evs[1].Chat.LastMessage != "edited" {
 		t.Fatalf("edit events %+v", evs)
 	}
 	// History re-delivery of the original must not undo the edit.
@@ -134,7 +136,8 @@ func TestEditRevokeReactionPin(t *testing.T) {
 
 	revoke := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_REVOKE.Enum(), Key: mkey("m1")}}
 	b.handleEvent(msgEvent(group, dm, "d1", false, t0, revoke))
-	if evs := drain(b); len(evs) != 1 || evs[0].Type != model.EventMessageDeleted || evs[0].MessageIDs[0] != "m1" {
+	if evs := drain(b); len(evs) != 2 || evs[0].Type != model.EventMessageDeleted || evs[0].MessageIDs[0] != "m1" ||
+		evs[1].Type != model.EventChatUpdate || evs[1].Chat == nil || evs[1].Chat.LastKind != model.KindDeleted {
 		t.Fatalf("revoke events %+v", evs)
 	}
 	if m := mustMsg(t, b, group, "m1"); !m.Deleted || m.Text != "" {
@@ -368,8 +371,9 @@ func TestReceipts(t *testing.T) {
 	if m := mustMsg(t, b, dm, "o1"); m.Status != model.StatusRead {
 		t.Fatalf("status %v", m.Status)
 	}
-	// Ignored: our own devices' receipts, unknown types, empty ID lists.
-	b.handleEvent(rcpt(types.ReceiptTypeRead, true, dm, "o1"))
+	// Ignored: our own devices' delivery receipts, unknown types, empty ID
+	// lists.
+	b.handleEvent(rcpt(types.ReceiptTypeDelivered, true, dm, "o1"))
 	b.handleEvent(rcpt(types.ReceiptTypeRetry, false, dm, "o1"))
 	b.handleEvent(rcpt(types.ReceiptTypeDelivered, false, dm))
 	if evs := drain(b); len(evs) != 0 {
@@ -383,6 +387,21 @@ func TestReceipts(t *testing.T) {
 	evs = drain(b)
 	if len(evs) != 1 || evs[0].Type != model.EventChatUpdate || evs[0].Chat == nil || evs[0].Chat.Unread != 0 || evs[0].Chat.Name != "Five" {
 		t.Fatalf("read-self events %+v", evs)
+	}
+	// I1: with read receipts on, the phone reading the chat sends a plain
+	// "read" receipt from ourselves: it clears the count the same way.
+	b.handleEvent(msgEvent(dm, dm, "i3", false, t0.Add(2*time.Second), text("again")))
+	drain(b)
+	if c := mustChat(t, b, dm); c.Unread != 1 {
+		t.Fatalf("unread before phone read %d", c.Unread)
+	}
+	b.handleEvent(rcpt(types.ReceiptTypeRead, true, dm, "i3"))
+	evs = drain(b)
+	if len(evs) != 1 || evs[0].Type != model.EventChatUpdate || evs[0].Chat == nil || evs[0].Chat.Unread != 0 {
+		t.Fatalf("phone read (receipts on) events %+v", evs)
+	}
+	if m := mustMsg(t, b, dm, "o1"); m.Status != model.StatusRead {
+		t.Fatalf("own read receipt changed our status: %v", m.Status)
 	}
 	// Receipts for unknown messages, or that do not advance, publish nothing.
 	b.handleEvent(rcpt(types.ReceiptTypeDelivered, false, dm, "zz"))

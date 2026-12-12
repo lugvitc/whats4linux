@@ -49,16 +49,23 @@ func (b *Backend) handleBuiltin(evt any) {
 		b.handleHistorySync(v)
 	case *events.ChatPresence:
 		b.publish(model.Event{Type: model.EventTyping, ChatID: b.canon(v.Chat).String(),
-			SenderID: b.canon(v.Sender).String(), Typing: v.State == types.ChatPresenceComposing})
+			SenderID: b.canon(v.Sender).String(), Typing: v.State == types.ChatPresenceComposing,
+			Recording: v.State == types.ChatPresenceComposing && v.Media == types.ChatPresenceMediaAudio})
 	case *events.Picture:
 		b.refreshAvatar(b.canon(v.JID).String(), v.Remove)
 	case *events.Mute:
 		// Mutes set on other devices, including during app-state full sync.
-		b.applyMute(b.canon(v.JID).String(), v.Action.GetMuted(), v.Action.GetMuteEndTimestamp())
+		_ = b.applyMute(b.canon(v.JID).String(), v.Action.GetMuted(), v.Action.GetMuteEndTimestamp())
 	case *events.Archive:
-		b.applyArchive(b.canon(v.JID).String(), v.Action.GetArchived())
+		_ = b.applyArchive(b.canon(v.JID).String(), v.Action.GetArchived())
 	case *events.Pin:
-		b.applyChatPin(b.canon(v.JID).String(), v.Action.GetPinned(), v.Timestamp)
+		_ = b.applyChatPin(b.canon(v.JID).String(), v.Action.GetPinned(), v.Timestamp)
+	case *events.OfflineSyncPreview:
+		// Messages missed while offline follow: one summary per chat
+		// instead of a notification each.
+		b.beginOfflineSync()
+	case *events.OfflineSyncCompleted:
+		b.endOfflineSync()
 	case *events.LoggedOut:
 		// Unlinked from the phone or by WhatsApp: wipe and show a fresh QR.
 		// The reset waits for this handler to return, so it runs apart.
@@ -134,6 +141,10 @@ func (b *Backend) apply(c converted, live bool) bool {
 	}
 	if live {
 		b.publish(ev)
+		if c.op == opEdit || c.op == opRevoke {
+			// The chat list preview shows the last message: refresh it.
+			b.publishChatUpdate(m.ChatID)
+		}
 	}
 	return true
 }
@@ -166,8 +177,10 @@ func (b *Backend) saveNew(c converted, live bool) bool {
 		b.warnIf(b.st().SavePoll(m.ChatID, m.ID, *c.poll), "save poll", m)
 	}
 	// Unsupported payloads are kept (the chat shows "unsupported message")
-	// but never count as unread or notify.
-	unread := live && !m.FromMe && m.Kind != model.KindUnsupported && !b.isActiveChat(m.ChatID)
+	// but never count as unread or notify. A message counts as unread
+	// unless it is seen (window focused with its chat open), the same
+	// predicate that suppresses its notification.
+	unread := live && !m.FromMe && m.Kind != model.KindUnsupported && !b.seen(m.ChatID)
 	if !c.noBump || !b.chatHasActivity(m.ChatID) {
 		b.warnIf(b.touchChat(m, unread), "touch chat", m)
 	}
@@ -223,15 +236,14 @@ func (b *Backend) maybeNotify(m model.Message, live bool) {
 		return
 	}
 	chat = b.resolveChat(chat, map[string]string{})
-	n := notificationFor(m, chat)
-	b.notify(model.Event{Type: model.EventNotify, ChatID: m.ChatID, Notification: &n})
+	b.deliverNotification(notificationFor(m, chat))
 }
 
 // handleReceipt persists delivery/read receipts for our messages and
 // read-on-another-device for incoming ones.
 func (b *Backend) handleReceipt(v *events.Receipt) {
 	chat := b.canon(v.Chat).String()
-	if v.Type == types.ReceiptTypeReadSelf {
+	if readElsewhere(v) {
 		// Read on another of our devices: the chat is no longer unread here.
 		if err := b.clearUnread(chat); err != nil {
 			b.log.Warnf("clear unread %s: %v", chat, err)
@@ -248,6 +260,13 @@ func (b *Backend) handleReceipt(v *events.Receipt) {
 	// played receipt in a group only proves delivery.
 	st = receiptStatusIn(chatKindFor(b.canon(v.Chat)), st)
 	b.advanceStatus(chat, v.MessageIDs, st)
+}
+
+// readElsewhere reports whether a receipt says one of our other devices
+// (the phone) read the chat: "read-self" when read receipts are off,
+// "read" sent by ourselves when they are on.
+func readElsewhere(v *events.Receipt) bool {
+	return v.Type == types.ReceiptTypeReadSelf || (v.Type == types.ReceiptTypeRead && v.IsFromMe)
 }
 
 // advanceStatus stores a delivery status and publishes EventMessageStatus
@@ -276,11 +295,11 @@ func (b *Backend) publishChatUpdate(chatID string) {
 
 // applyMute persists a mute change: muteEnd is whatsmeow's mute end
 // (unix ms, or <= 0 for forever).
-func (b *Backend) applyMute(chatID string, muted bool, muteEnd int64) {
+func (b *Backend) applyMute(chatID string, muted bool, muteEnd int64) error {
 	until := mutedUntil(muted, muteEnd)
 	if err := b.st().UpsertChat(store.ChatPatch{JID: chatID, MutedUntil: &until}); err != nil {
 		b.log.Warnf("persist mute %s: %v", chatID, err)
-		return
+		return err
 	}
 	ev := model.Event{Type: model.EventChatMuted, ChatID: chatID,
 		Muted: until.Equal(store.MuteForever) || until.After(time.Now())}
@@ -290,6 +309,7 @@ func (b *Backend) applyMute(chatID string, muted bool, muteEnd int64) {
 		ev.Chat = &c
 	}
 	b.publish(ev)
+	return nil
 }
 
 // mutedUntil converts a whatsmeow mute end timestamp into the stored mute:
@@ -308,15 +328,16 @@ func mutedUntil(muted bool, end int64) time.Time {
 	}
 }
 
-func (b *Backend) applyArchive(chatID string, archived bool) {
+func (b *Backend) applyArchive(chatID string, archived bool) error {
 	if err := b.st().UpsertChat(store.ChatPatch{JID: chatID, Archived: &archived}); err != nil {
 		b.log.Warnf("persist archive %s: %v", chatID, err)
-		return
+		return err
 	}
 	b.publishChatUpdate(chatID)
+	return nil
 }
 
-func (b *Backend) applyChatPin(chatID string, pinned bool, at time.Time) {
+func (b *Backend) applyChatPin(chatID string, pinned bool, at time.Time) error {
 	var pinnedAt time.Time
 	if pinned {
 		pinnedAt = at
@@ -326,7 +347,8 @@ func (b *Backend) applyChatPin(chatID string, pinned bool, at time.Time) {
 	}
 	if err := b.st().UpsertChat(store.ChatPatch{JID: chatID, PinnedAt: &pinnedAt}); err != nil {
 		b.log.Warnf("persist pin %s: %v", chatID, err)
-		return
+		return err
 	}
 	b.publishChatUpdate(chatID)
+	return nil
 }

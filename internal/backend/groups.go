@@ -52,7 +52,7 @@ func (b *Backend) onConnected() {
 		}
 		b.repairGroupNames()
 	})
-	b.startBackground(b.resyncAppState)
+	b.startBackground(b.recoverAppState) // queued chat changes first, then a full resync
 	b.startBackground(func() {
 		if client, err := b.loggedIn(); err == nil {
 			if err := client.SendPresence(b.ctx, types.PresenceAvailable); err != nil {

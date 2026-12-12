@@ -272,11 +272,13 @@ func TestConnectionEvents(t *testing.T) {
 	sl.release <- struct{}{}
 	waitFor(t, fk.IsConnected)
 
-	// Another client took the session: offline, no fight over it.
+	// Another client took the session: no fight over it, but no silent
+	// offline either (L6): a clear error the user can retry.
 	drain(b)
 	fk.emit(&events.StreamReplaced{})
-	if got := statuses(b); !slices.Equal(got, []model.LoginStatus{model.LoginDisconnected}) {
-		t.Fatalf("stream replaced statuses %v", got)
+	evs := drain(b)
+	if len(evs) != 1 || evs[0].Type != model.EventStatus || evs[0].Status != model.LoginError || evs[0].Error != errStreamReplaced {
+		t.Fatalf("stream replaced events %+v", evs)
 	}
 	// Unrelated events are not connection events.
 	if b.handleConnEvent(&events.PushNameSetting{}) {
