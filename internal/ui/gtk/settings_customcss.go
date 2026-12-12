@@ -70,6 +70,8 @@ const (
 	customCSSToastNoSvc    = "Custom CSS can't be saved"
 	customCSSUnsaved       = "Unsaved changes: save or revert them first"
 	customCSSPreviewOff    = "Preview off: the saved CSS is back in effect; your text is kept"
+	customCSSReset         = "Reset"
+	customCSSPasteTooLarge = "That text is too large to paste here"
 )
 
 // customCSSError is a refused stylesheet: Line/Col (1-based; 0 = no
@@ -140,56 +142,76 @@ func customCSSNormalize(css string) string {
 var customCSSNormalizer = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\f", "\n", "\x00", "\uFFFD")
 
 // customCSSGuard is the second line of defence, independent of the
-// tokenizer: after escape decoding, the normalised text must not contain
-// "@import" anywhere (comments and strings included) nor "url(" — not
-// part of a longer identifier — whose argument does not start with
-// "data:". It fails closed.
+// tokenizer. It drops every backslash+newline (GTK continues a name
+// across one: "@imp\\<LF>ort" is @import), decodes CSS escapes and
+// lowercases; the result must not contain "@import" anywhere (comments
+// and strings included) nor "url(" — not part of a longer identifier —
+// whose argument does not start with "data:". It fails closed and runs
+// in linear time (it checks every startup and preview).
 func customCSSGuard(norm string) *customCSSError {
-	type pos struct{ line, col int }
-	var text []rune
-	var at []pos
-	line, col := 1, 1
 	rs := []rune(norm)
-	for i := 0; i < len(rs); {
-		p := pos{line, col}
-		r, n := rs[i], 1
-		if r == '\\' && i+1 < len(rs) && rs[i+1] != '\n' {
-			r, n = customCSSDecodeEscape(rs, i)
+	// Drop backslash+LF pairs (a drop can expose another backslash
+	// before the next LF: handled as a stack). src maps back to rs.
+	kept := make([]rune, 0, len(rs))
+	src := make([]int, 0, len(rs))
+	for i, r := range rs {
+		if r == '\n' && len(kept) > 0 && kept[len(kept)-1] == '\\' {
+			kept, src = kept[:len(kept)-1], src[:len(src)-1]
+			continue
 		}
-		for _, c := range rs[i : i+n] {
-			if c == '\n' {
-				line, col = line+1, 1
-			} else {
-				col++
-			}
+		kept, src = append(kept, r), append(src, i)
+	}
+	text := make([]rune, 0, len(kept))
+	at := make([]int, 0, len(kept))
+	for i := 0; i < len(kept); {
+		r, n := kept[i], 1
+		if r == '\\' {
+			r, n = customCSSDecodeEscape(kept, i)
 		}
-		text = append(text, unicode.ToLower(r))
-		at = append(at, p)
+		text, at = append(text, unicode.ToLower(r)), append(at, src[i])
 		i += n
 	}
-	lower := string(text)
-	runeIdx := func(byteOff int) int { return utf8.RuneCountInString(lower[:byteOff]) }
-	if i := strings.Index(lower, "@import"); i >= 0 {
-		p := at[runeIdx(i)]
-		return &customCSSError{Line: p.line, Col: p.col, Msg: i18n.T("@import is not allowed in custom CSS, not even in a comment or string")}
+	has := func(k int, w string) bool {
+		for _, c := range w {
+			if k >= len(text) || text[k] != c {
+				return false
+			}
+			k++
+		}
+		return true
 	}
-	for off := 0; ; {
-		j := strings.Index(lower[off:], "url(")
-		if j < 0 {
-			return nil
-		}
-		k := runeIdx(off + j)
-		off += j + len("url(")
-		if k > 0 && customCSSIdentRune(text[k-1]) {
-			continue // a longer identifier ("curl(")
-		}
-		arg := strings.TrimLeft(lower[off:], " \t\n")
-		arg = strings.TrimLeft(arg, "\"'")
-		if !strings.HasPrefix(arg, "data:") {
-			p := at[k]
-			return &customCSSError{Line: p.line, Col: p.col, Msg: i18n.T("Only data: URLs are allowed in custom CSS, not even in a comment or string")}
+	for k := 0; k < len(text); k++ {
+		switch {
+		case text[k] == '@' && has(k, "@import"):
+			return customCSSGuardError(rs, at[k], i18n.T("@import is not allowed in custom CSS, not even in a comment or string"))
+		case text[k] == 'u' && has(k, "url(") && (k == 0 || !customCSSIdentRune(text[k-1])):
+			j := k + len("url(")
+			for j < len(text) && (text[j] == ' ' || text[j] == '\t' || text[j] == '\n') {
+				j++
+			}
+			if j < len(text) && (text[j] == '"' || text[j] == '\'') {
+				j++
+			}
+			if !has(j, "data:") {
+				return customCSSGuardError(rs, at[k], i18n.T("Only data: URLs are allowed in custom CSS, not even in a comment or string"))
+			}
 		}
 	}
+	return nil
+}
+
+// customCSSGuardError reports msg at rune offset off of rs (line and
+// column computed only now).
+func customCSSGuardError(rs []rune, off int, msg string) *customCSSError {
+	line, col := 1, 1
+	for _, r := range rs[:off] {
+		if r == '\n' {
+			line, col = line+1, 1
+		} else {
+			col++
+		}
+	}
+	return &customCSSError{Line: line, Col: col, Msg: msg}
 }
 
 // customCSSKiB rounds n bytes up to KiB.
@@ -295,7 +317,8 @@ func (s *customCSSScanner) urlArg() string {
 	return string(s.rs[start:s.i])
 }
 
-// ident reads an identifier, decoding escapes.
+// ident reads an identifier, decoding escapes and, like GTK (not the
+// CSS spec), skipping backslash+newline.
 func (s *customCSSScanner) ident() string {
 	var b strings.Builder
 	for s.i < len(s.rs) {
@@ -304,7 +327,9 @@ func (s *customCSSScanner) ident() string {
 		case customCSSIdentRune(c):
 			b.WriteRune(c)
 			s.advance(1)
-		case c == '\\' && s.at(1) != '\n' && s.at(1) != -1:
+		case c == '\\' && s.at(1) == '\n':
+			s.advance(2) // GTK continues a name across backslash+newline
+		case c == '\\' && s.at(1) != -1:
 			r, n := customCSSDecodeEscape(s.rs, s.i)
 			b.WriteRune(r)
 			s.advance(n)
@@ -468,6 +493,34 @@ func customCSSSizeText(n int) string {
 	return i18n.Tf("%d KiB of %d KiB", customCSSKiB(n), model.MaxCustomCSS/1024)
 }
 
+// customCSSMaxEditLine is the longest line the editor shows: GtkTextView
+// lays a paragraph out in one piece, and a single 1 MiB line takes Pango
+// tens of seconds on the main thread.
+const customCSSMaxEditLine = 16 << 10 // bytes
+
+// customCSSLongestLine is the length in bytes of s's longest line.
+func customCSSLongestLine(s string) int {
+	longest := 0
+	for len(s) > 0 {
+		i := strings.IndexAny(s, "\n\r\f")
+		if i < 0 {
+			i = len(s)
+		}
+		longest = max(longest, i)
+		if i == len(s) {
+			break
+		}
+		s = s[i+1:]
+	}
+	return longest
+}
+
+// customCSSEditable reports whether s can be shown in the editor: at
+// most model.MaxCustomCSS bytes and no line over customCSSMaxEditLine.
+func customCSSEditable(s string) bool {
+	return len(s) <= model.MaxCustomCSS && customCSSLongestLine(s) <= customCSSMaxEditLine
+}
+
 // customCSSDisplay makes a stylesheet read from disk safe for a
 // GtkTextBuffer (valid UTF-8, no NUL); the check still reports it.
 func customCSSDisplay(s string) string {
@@ -548,9 +601,9 @@ func customCSSStateOf(h *Host) *customCSSState {
 	return st
 }
 
-// customCSSForget drops h's state when its window is unrealized or the
-// application shuts down (GtkApplication does not destroy its windows on
-// quit).
+// customCSSForget drops h's state when its window is unrealized or
+// destroyed (the UI destroys it on shutdown). Only the window's own
+// signals are used, so nothing outlives it to be disconnected.
 func customCSSForget(h *Host) {
 	w := h.Window()
 	if w == nil {
@@ -558,9 +611,7 @@ func customCSSForget(h *Host) {
 	}
 	forget := func() { delete(customCSSStates, h) }
 	w.ConnectUnrealize(forget)
-	if app := w.Application(); app != nil {
-		app.ConnectShutdown(forget)
-	}
+	w.ConnectDestroy(forget)
 }
 
 // customCSSService is h's settings service (nil = none).

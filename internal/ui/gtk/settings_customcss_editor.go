@@ -29,6 +29,7 @@ type customCSSEditor struct {
 	size        *gtk.Label
 	save        *gtk.Button
 	revert      *gtk.Button
+	reset       *gtk.Button
 
 	debounce  customCSSDebouncer
 	quiet     bool   // SetText in progress
@@ -37,6 +38,7 @@ type customCSSEditor struct {
 	announced string // the last error announced to assistive technology
 	loading   bool
 	saving    bool
+	tooLarge  bool // custom.css cannot be shown (customCSSEditable)
 	closed    bool
 	onLoaded  []func()
 }
@@ -100,11 +102,17 @@ func newCustomCSSEditor(sc *settingsCtx) *customCSSEditor {
 	e.revert = gtk.NewButtonWithLabel(i18n.T(customCSSRevert))
 	e.revert.AddCSSClass("customcss-revert")
 	e.revert.ConnectClicked(e.Revert)
+	e.reset = gtk.NewButtonWithLabel(i18n.T(customCSSReset))
+	e.reset.AddCSSClass("customcss-revert")
+	e.reset.ConnectClicked(e.Reset)
+	e.reset.SetVisible(false)
 	btns.Append(e.save)
 	btns.Append(e.revert)
+	btns.Append(e.reset)
 	e.root.Append(btns)
 
 	e.buf.ConnectChanged(e.changed)
+	e.buf.ConnectInsertText(func(_ *gtk.TextIter, text string, _ int) { e.inserting(text) })
 	keys := gtk.NewEventControllerKey()
 	keys.ConnectKeyPressed(func(keyval, _ uint, _ gdk.ModifierType) bool {
 		return keyval == gdk.KEY_Escape && e.escape()
@@ -125,14 +133,51 @@ func (e *customCSSEditor) Text() string {
 	return e.buf.Text(start, end, false)
 }
 
-// SetText replaces the text without previewing it.
+// SetText replaces the text without previewing it. Text the editor
+// cannot show (customCSSEditable) is not put in the buffer: the editor
+// says so and offers Reset.
 func (e *customCSSEditor) SetText(s string) {
 	e.debounce.Stop()
+	e.tooLarge = !customCSSEditable(s)
+	shown := s
+	if e.tooLarge {
+		shown = ""
+	}
 	e.quiet = true
-	e.buf.SetText(customCSSDisplay(s))
+	e.buf.SetText(customCSSDisplay(shown))
 	e.quiet = false
-	e.placeholder.SetVisible(e.buf.CharCount() == 0)
-	e.showSize(len(s))
+	e.placeholder.SetVisible(e.buf.CharCount() == 0 && !e.tooLarge)
+	e.view.SetEditable(!e.tooLarge && !e.loading)
+	e.save.SetSensitive(!e.tooLarge && !e.saving)
+	e.reset.SetVisible(e.tooLarge)
+	e.showSize(len(shown))
+	if e.tooLarge {
+		e.setStatus(i18n.Tf("Custom CSS is too large to edit here (%d KiB, longest line %d KiB). Reset starts an empty sheet; saving it replaces the file.",
+			customCSSKiB(len(s)), customCSSKiB(customCSSLongestLine(s))), true)
+	}
+}
+
+// Reset empties an editor that could not show custom.css (nothing is
+// saved until Save).
+func (e *customCSSEditor) Reset() {
+	if e.closed || !e.tooLarge {
+		return
+	}
+	e.SetText("")
+	e.setStatus("", false)
+	e.view.GrabFocus()
+}
+
+// inserting refuses a paste that would make the text too large to edit
+// (insert-text, before the default handler).
+func (e *customCSSEditor) inserting(text string) {
+	if e.quiet || e.closed {
+		return
+	}
+	if e.buf.CharCount()+len(text) > model.MaxCustomCSS || customCSSLongestLine(text) > customCSSMaxEditLine {
+		e.buf.StopEmission("insert-text")
+		e.setStatus(i18n.T(customCSSPasteTooLarge), true)
+	}
 }
 
 // load fills the editor from custom.css (React GetCustomCSS on mount).
@@ -146,7 +191,6 @@ func (e *customCSSEditor) load() {
 		}
 		defer e.loaded()
 		e.loading = false
-		e.view.SetEditable(true)
 		if err != nil {
 			log.Printf("custom css: load: %v", err)
 			e.SetText(e.st.saved)
@@ -155,7 +199,9 @@ func (e *customCSSEditor) load() {
 		}
 		e.st.saved = css
 		e.SetText(css)
-		e.showIdle(css)
+		if !e.tooLarge {
+			e.showIdle(css)
+		}
 	})
 }
 
@@ -232,7 +278,7 @@ func (e *customCSSEditor) applied(text string) {
 
 // Save persists the text (React handleSaveCSS) once it applies cleanly.
 func (e *customCSSEditor) Save() {
-	if e.closed || e.saving || e.loading {
+	if e.closed || e.saving || e.loading || e.tooLarge {
 		return
 	}
 	e.debounce.Stop()
@@ -255,7 +301,7 @@ func (e *customCSSEditor) Save() {
 		return struct{}{}, svc.SetCustomCSS(ctx, text)
 	}, func(_ struct{}, err error) {
 		e.saving = false
-		e.save.SetSensitive(true)
+		e.save.SetSensitive(!e.tooLarge)
 		if err != nil {
 			log.Printf("custom css: save: %v", err)
 			e.h.Toast(i18n.T(customCSSToastSaveErr))
@@ -278,13 +324,15 @@ func (e *customCSSEditor) Save() {
 
 // Revert puts the saved text back and the committed sheet in effect.
 func (e *customCSSEditor) Revert() {
-	if e.closed || e.loading {
-		return
+	if e.closed || e.loading || e.saving {
+		return // while saving, the outcome decides what is in effect
 	}
 	e.debounce.Stop()
 	e.SetText(e.st.saved)
 	e.restore()
-	e.showIdle(e.st.saved)
+	if !e.tooLarge {
+		e.showIdle(e.st.saved)
+	}
 }
 
 // restore re-installs the committed sheet after a preview.
@@ -293,6 +341,7 @@ func (e *customCSSEditor) restore() {
 		return
 	}
 	e.previewed = false
+	e.live = e.st.committed
 	if err := customCSSApply(e.h, e.st.committed); err != nil {
 		log.Printf("custom css: restore: %v", err) // it applied before
 	}
@@ -306,11 +355,15 @@ func (e *customCSSEditor) Reloaded(css string, err error) {
 	e.SetText(css)
 	if err != nil {
 		e.restore() // the refused sheet left a preview in place
-		e.setStatus(customCSSErrorText(err), true)
+		if !e.tooLarge {
+			e.setStatus(customCSSErrorText(err), true)
+		}
 		return
 	}
 	e.previewed = false
-	e.showIdle(css)
+	if !e.tooLarge {
+		e.showIdle(css)
+	}
 }
 
 // showIdle shows the status of the shown text css when nothing is being
@@ -327,6 +380,9 @@ func (e *customCSSEditor) showIdle(css string) {
 func (e *customCSSEditor) escape() bool {
 	if e.closed || e.loading {
 		return false
+	}
+	if e.saving {
+		return true // keep the page while the save runs; change nothing
 	}
 	if e.previewed || e.debounce.Pending() {
 		e.debounce.Stop()
