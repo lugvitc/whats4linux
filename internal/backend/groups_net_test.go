@@ -101,6 +101,10 @@ func TestGroupInfoLive(t *testing.T) {
 		!g.CreatedAt.Equal(created) || g.ParticipantCount != 2 || len(g.Participants) != 2 || !g.Participants[0].IsAdmin {
 		t.Fatalf("group %+v", g)
 	}
+	// The same fetch warms M3's roster (first @mention resolves @lid).
+	if r, ok := b.cachedRoster(group); !ok || r.FetchedAt.IsZero() {
+		t.Fatalf("roster not warmed by GroupInfo: %+v %v", r, ok)
+	}
 	if g, err := b.GroupInfo(context.Background(), "counted@g.us"); err != nil || g.ParticipantCount != 40 {
 		t.Fatalf("server count %+v %v", g, err)
 	}
