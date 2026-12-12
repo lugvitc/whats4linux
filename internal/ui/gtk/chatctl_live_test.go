@@ -325,15 +325,15 @@ func TestControllerTypingDirectChat(t *testing.T) {
 	if got := lastTyping(t, h.s); got != "typing…" {
 		t.Fatalf("direct %q", got)
 	}
-	// Refreshes keep it alive past the first 6 s.
-	h.now = h.now.Add(4 * time.Second)
+	// Refreshes keep it alive past the first TypingTimeout.
+	h.now = h.now.Add(view.TypingTimeout - 2*time.Second)
 	h.k.apply(model.Event{Type: model.EventTyping, ChatID: chatA.ID, SenderID: chatA.ID, Typing: true})
 	h.now = h.now.Add(4 * time.Second)
 	ft.fire()
 	if got := lastTyping(t, h.s); got != "typing…" {
 		t.Fatalf("refreshed %q", got)
 	}
-	h.now = h.now.Add(3 * time.Second)
+	h.now = h.now.Add(view.TypingTimeout - 4*time.Second + time.Millisecond)
 	ft.fire()
 	if got := lastTyping(t, h.s); got != "" {
 		t.Fatalf("expired %q", got)
