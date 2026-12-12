@@ -305,10 +305,12 @@ func (m *rowMenu) message() (MessageActionCtx, bool) {
 	return m.ctx()
 }
 
-// close pops the menu down (row rebound or recycled).
+// close pops the menu down (row rebound or recycled) and drops a pending
+// retry of a refused open: its entries were built for the old message.
 func (m *rowMenu) close() {
 	if m != nil && m.popover != nil {
 		m.shown = false
+		cancelPopoverRetry(m.popover)
 		m.popover.Popdown()
 	}
 }

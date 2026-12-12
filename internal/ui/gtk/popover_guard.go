@@ -37,7 +37,11 @@ import (
 // context menu, a drop-down) that the guards never see: the refusal
 // sweeps all windows, destroys ghost surfaces (unrealizing their
 // popovers), hides visible-but-unmapped popovers and pops down other open
-// ones, then retries the refused popover once on idle.
+// ones, then retries the refused popover once on idle. The sweep runs on
+// any failed present (a grab the compositor refused, a parent surface not
+// ready), not only on "non-top most parent" refusals. Owners whose
+// popover content goes stale (a message menu whose row is rebound) drop
+// a pending retry with cancelPopoverRetry.
 
 // popCur is the open guarded popover (main thread only).
 var popCur *gtk.Popover
@@ -94,6 +98,18 @@ func guardMenuButton(mb *gtk.MenuButton) {
 // thread only): it is not retried twice.
 var popRetry uintptr
 
+// popPending holds the popovers with a retry scheduled (main thread
+// only); cancelPopoverRetry drops one.
+var popPending = map[uintptr]struct{}{}
+
+// cancelPopoverRetry drops a pending retry of p (its content no longer
+// fits: the row was rebound or closed).
+func cancelPopoverRetry(p *gtk.Popover) {
+	if p != nil {
+		delete(popPending, coreglib.InternObject(p).Native())
+	}
+}
+
 func popoverShown(w gtk.Widgetter) {
 	p := asPopover(w)
 	if p == nil {
@@ -105,9 +121,15 @@ func popoverShown(w gtk.Widgetter) {
 	}
 	// Refused: do not stay visible but unmapped.
 	p.SetVisible(false)
-	retry := coreglib.InternObject(p).Native() != popRetry && clearStrayPopovers(p) > 0
+	native := coreglib.InternObject(p).Native()
+	retry := native != popRetry && clearStrayPopovers(p) > 0
+	if retry {
+		popPending[native] = struct{}{}
+	}
 	coreglib.IdleAdd(func() {
-		if retry {
+		_, pending := popPending[native]
+		if retry && pending {
+			delete(popPending, native)
 			retryPopover(p)
 			return
 		}
