@@ -89,9 +89,10 @@ func sameReaction(a, b string) bool {
 }
 
 // reactionPickerChoice is what to send when picked is chosen while our
-// current reaction is mine: the same emoji removes it ("").
+// current reaction is mine: the same emoji in any tone removes it (""),
+// as the quick bar highlights it (sameBase).
 func reactionPickerChoice(mine, picked string) string {
-	if sameReaction(mine, picked) {
+	if sameBase(mine, picked) {
 		return ""
 	}
 	return view.ToggleReaction(mine, picked)
@@ -117,13 +118,15 @@ func reactionSetsEqual(a, b *model.ReactionSet) bool {
 	return true
 }
 
-// rollbackReactions undoes a failed optimistic reaction on cur: cur still
-// equal (by value) to what we set → prev; else, while our own entry is
-// still what we sent, only our entry returns to prevMine (other senders'
-// newer reactions stay); else (our reaction changed since, e.g. from the
-// phone) cur is kept.
-func rollbackReactions(cur, optimistic, prev *model.ReactionSet, self, sent, prevMine string) *model.ReactionSet {
-	if reactionSetsEqual(cur, optimistic) {
+// rollbackReactions undoes a failed optimistic reaction on cur. When prev
+// is the set this very call replaced (ownPrev) and cur still equals (by
+// value) what we set, prev comes back whole. Otherwise, while our own
+// entry is still what we sent, only our entry returns to prevMine, so
+// other senders' reactions stay (prev may predate them: it can be an
+// earlier call's confirmed set). Otherwise (our reaction changed since,
+// e.g. from the phone) cur is kept.
+func rollbackReactions(cur, optimistic, prev *model.ReactionSet, self, sent, prevMine string, ownPrev bool) *model.ReactionSet {
+	if ownPrev && reactionSetsEqual(cur, optimistic) {
 		return prev
 	}
 	if view.MyReaction(cur) != sent {
@@ -141,12 +144,14 @@ func reactKey(chatID, msgID string) string { return chatID + "\x00" + msgID }
 type reactBase struct {
 	prev     *model.ReactionSet
 	prevMine string
-	n        int // calls in flight
+	owner    uint64 // gen of the call that replaced prev (0: prev is a confirmed set)
+	n        int    // calls in flight
 }
 
 // reactState is the per-Host sender state. One queue keeps React calls
-// in order; gens counts local reactions per message, so only the newest
-// failing one rolls back. Main thread only (the queue runs the calls).
+// in order; gens counts local reactions per message while any is in
+// flight, so only the newest failing one rolls back (both entries go when
+// the last call finishes). Main thread only (the queue runs the calls).
 type reactState struct {
 	gens     map[string]uint64
 	inflight map[string]*reactBase
@@ -186,14 +191,14 @@ func sendReaction(h *Host, chatID, msgID, picked string) {
 	})
 	rs := reactStateOf(h)
 	key := reactKey(chatID, msgID)
+	rs.gens[key]++
+	gen := rs.gens[key]
 	base := rs.inflight[key]
 	if base == nil {
-		base = &reactBase{prev: prev, prevMine: prevMine}
+		base = &reactBase{prev: prev, prevMine: prevMine, owner: gen}
 		rs.inflight[key] = base
 	}
 	base.n++
-	rs.gens[key]++
-	gen := rs.gens[key]
 	ctx := context.Background()
 	post := func(f func()) { f() }
 	if c := h.Context(); c != nil {
@@ -223,16 +228,18 @@ func reactDone(h *Host, chatID, msgID string, gen uint64, optimistic *model.Reac
 	if base == nil {
 		return // logged out meanwhile
 	}
+	newest := rs.gens[key] == gen
 	if base.n--; base.n <= 0 {
 		delete(rs.inflight, key)
+		delete(rs.gens, key)
 	}
 	if err == nil {
-		base.prev, base.prevMine = optimistic, sent
+		base.prev, base.prevMine, base.owner = optimistic, sent, 0
 		return
 	}
-	if rs.gens[key] == gen {
+	if newest {
 		h.UpdateMessage(chatID, msgID, func(m model.Message) model.Message {
-			m.Reactions = rollbackReactions(m.Reactions, optimistic, base.prev, self, sent, base.prevMine)
+			m.Reactions = rollbackReactions(m.Reactions, optimistic, base.prev, self, sent, base.prevMine, base.owner == gen)
 			return m
 		})
 	}

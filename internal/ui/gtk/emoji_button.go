@@ -22,6 +22,7 @@ func init() { registerEmojiComposer() }
 // registerEmojiComposer registers the composer emoji button and its
 // screenshot actions (init; tests call it after isolateExtensions).
 func registerEmojiComposer() {
+	registerEmojiStateHooks()
 	registerComposerAccessory(ComposerAccessorySpec{ID: accessoryEmoji, Slot: ComposerLeft, New: newEmojiButton})
 	registerScreenshotAction("m3-emoji", func(h *Host, done func(error)) { shotEmoji(h, "", false, done) })
 	registerScreenshotAction("m3-emoji-search", func(h *Host, done func(error)) { shotEmoji(h, "heart", false, done) })

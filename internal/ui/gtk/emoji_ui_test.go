@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -31,10 +32,11 @@ func TestReactionPickerChoice(t *testing.T) {
 	for _, c := range []struct{ mine, picked, want string }{
 		{"", "👍", "👍"},
 		{"👍", "👍", ""},
-		{"❤", "❤️", ""},  // stored unqualified, picked qualified
-		{"❤️", "❤", ""},  // and the other way round
-		{"👍🏽", "👍", "👍"}, // another tone is another reaction
-		{"👍", "👍🏽", "👍🏽"},
+		{"❤", "❤️", ""}, // stored unqualified, picked qualified
+		{"❤️", "❤", ""}, // and the other way round
+		{"👍🏽", "👍", ""}, // any tone of our reaction removes it (as highlighted)
+		{"👍", "👍🏽", ""},
+		{"👍🏽", "😂", "😂"},
 		{"😂", "👍", "👍"},
 		{"", "", ""},
 	} {
@@ -85,12 +87,12 @@ func TestRollbackReactions(t *testing.T) {
 
 	// Unchanged since (even another pointer with equal content): prev back.
 	same := &model.ReactionSet{Items: slices.Clone(optimistic.Items)}
-	if got := rollbackReactions(same, optimistic, prev, self, "❤️", "👍"); got != prev {
+	if got := rollbackReactions(same, optimistic, prev, self, "❤️", "👍", true); got != prev {
 		t.Fatalf("unchanged set: got %v, want prev", got)
 	}
 	// A newer reaction from someone else: only our entry is restored.
 	newer := &model.ReactionSet{Items: append(slices.Clone(optimistic.Items), model.Reaction{SenderID: "cy@s.whatsapp.net", Emoji: "🙏"})}
-	got := rollbackReactions(newer, optimistic, prev, self, "❤️", "👍")
+	got := rollbackReactions(newer, optimistic, prev, self, "❤️", "👍", true)
 	want := []model.Reaction{other, {SenderID: self, Emoji: "👍", FromMe: true}, {SenderID: "cy@s.whatsapp.net", Emoji: "🙏"}}
 	if !slices.Equal(got.Items, want) {
 		t.Fatalf("newer event: got %v, want %v", got.Items, want)
@@ -100,19 +102,28 @@ func TestRollbackReactions(t *testing.T) {
 	}
 	// Our reaction changed since (from the phone): kept.
 	phone := &model.ReactionSet{Items: []model.Reaction{other, {SenderID: self, Emoji: "😮", FromMe: true}}}
-	if got := rollbackReactions(phone, optimistic, prev, self, "❤️", "👍"); got != phone {
+	if got := rollbackReactions(phone, optimistic, prev, self, "❤️", "👍", true); got != phone {
 		t.Fatalf("own change kept: got %v", got)
 	}
 	// Failed removal with another newer reaction: our old one comes back.
 	removed := &model.ReactionSet{Items: []model.Reaction{other, {SenderID: "cy@s.whatsapp.net", Emoji: "🙏"}}}
-	got = rollbackReactions(removed, &model.ReactionSet{Items: []model.Reaction{other}}, prev, self, "", "👍")
+	got = rollbackReactions(removed, &model.ReactionSet{Items: []model.Reaction{other}}, prev, self, "", "👍", true)
 	if view := got.Items; len(view) != 3 || view[2].Emoji != "👍" || !view[2].FromMe {
 		t.Fatalf("failed removal: got %v", got.Items)
 	}
 	// Failed first reaction (prev nil) on an untouched set: nil back.
 	opt := &model.ReactionSet{Items: []model.Reaction{{SenderID: self, Emoji: "👍", FromMe: true}}}
-	if got := rollbackReactions(opt, opt, nil, self, "👍", ""); got != nil {
+	if got := rollbackReactions(opt, opt, nil, self, "👍", "", true); got != nil {
 		t.Fatalf("first reaction: got %v, want nil", got)
+	}
+	// prev not replaced by this call (an earlier call's confirmed set,
+	// older than Bob's reaction): an unchanged set keeps Bob, only our
+	// entry returns to prevMine.
+	confirmed := &model.ReactionSet{Items: []model.Reaction{{SenderID: self, Emoji: "👍", FromMe: true}}}
+	withBob := &model.ReactionSet{Items: []model.Reaction{{SenderID: self, Emoji: "😮", FromMe: true}, other}}
+	got = rollbackReactions(withBob, withBob, confirmed, self, "😮", "👍", false)
+	if want := []model.Reaction{{SenderID: self, Emoji: "👍", FromMe: true}, other}; !slices.Equal(got.Items, want) {
+		t.Fatalf("not own prev: got %v, want %v", got.Items, want)
 	}
 }
 
@@ -604,8 +615,9 @@ func TestSendReactionWithoutTimeline(t *testing.T) {
 		t.Fatalf("success toasted: %v", toasts)
 	}
 	rs := reactStateOf(h)
-	if g := rs.gens[reactKey("c", "m")]; g != 3 || len(rs.inflight) != 0 {
-		t.Fatalf("gens = %d inflight = %d", g, len(rs.inflight))
+	// Nothing in flight: both maps are pruned (they do not grow per message).
+	if len(rs.gens) != 0 || len(rs.inflight) != 0 {
+		t.Fatalf("gens = %v inflight = %d", rs.gens, len(rs.inflight))
 	}
 	// A completion after a logout (state dropped) is ignored.
 	reactDone(&Host{c: h.c}, "c", "m", 1, nil, "", "👍", errors.New("x"))
@@ -645,5 +657,160 @@ func TestCanReactIn(t *testing.T) {
 	m.Deleted = true
 	if canReactIn(h, chat, m) {
 		t.Fatal("deleted message is not reactable")
+	}
+}
+
+func TestEmojiA11yName(t *testing.T) {
+	for _, c := range []struct{ seq, want string }{
+		{"😀", "grinning face"},
+		{"👍🏽", "thumbs up"}, // a tone variant reads as its base name
+		{"x", "x"},          // unknown: the sequence itself
+		{"", ""},
+	} {
+		if got := emojiA11yName(c.seq); got != c.want {
+			t.Errorf("emojiA11yName(%q) = %q, want %q", c.seq, got, c.want)
+		}
+	}
+}
+
+// savedState reads the state file back.
+func savedState(t *testing.T, path string) emoji.State {
+	t.Helper()
+	st, err := emoji.LoadState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func TestEmojiStateFlushAndStop(t *testing.T) {
+	path := filepath.Join(t.TempDir(), emojiStateFile)
+	s, sh := newStateHarness(t, path)
+	s.flush() // not loaded yet: nothing to write
+	s.start()
+	sh.runPosted(t)
+	s.flush() // just loaded, unchanged: no write
+	if len(sh.saves) != 0 {
+		t.Fatalf("clean flush wrote %v", sh.saves)
+	}
+	// Shutdown before the delayed save runs: flush writes at once.
+	s.Use("😂")
+	if len(sh.timers) != 1 {
+		t.Fatal("no delayed save armed")
+	}
+	s.flush()
+	<-sh.saved
+	if got := savedState(t, path); !slices.Equal(got.Recents, []string{"😂"}) {
+		t.Fatalf("flushed %v", got.Recents)
+	}
+	s.flush()
+	if len(sh.saves) != 1 {
+		t.Fatalf("second flush wrote again: %d saves", len(sh.saves))
+	}
+	// Logout: stop flushes the newest state, then the holder never writes
+	// again (its armed timer does nothing, new edits arm none).
+	s.SetTone(emoji.ToneDark)
+	s.stop()
+	<-sh.saved
+	if got := savedState(t, path); got.Tone != emoji.ToneDark {
+		t.Fatalf("stop did not flush the tone: %v", got.Tone)
+	}
+	pending := sh.timers
+	sh.timers = nil
+	for _, f := range pending {
+		f()
+	}
+	s.Use("🙏")
+	s.flush()
+	if len(sh.timers) != 0 || len(sh.saves) != 2 {
+		t.Fatalf("stopped holder wrote: timers %d, saves %v", len(sh.timers), sh.saves)
+	}
+	if got := savedState(t, path); slices.Contains(got.Recents, "🙏") {
+		t.Fatal("edit after stop reached the file")
+	}
+	// Memory-only holders never write.
+	m, msh := newStateHarness(t, "")
+	m.start()
+	m.Use("😂")
+	m.flush()
+	m.stop()
+	if len(msh.saves) != 0 {
+		t.Fatal("memory-only holder wrote")
+	}
+}
+
+func TestLatestRunNowBarrier(t *testing.T) {
+	var l latest
+	var mu sync.Mutex
+	var order []string
+	add := func(s string) {
+		mu.Lock()
+		order = append(order, s)
+		mu.Unlock()
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	l.run(func() {
+		close(started)
+		<-release
+		add("running")
+	})
+	<-started
+	l.run(func() { add("queued older") }) // superseded by runNow
+	done := make(chan struct{})
+	go func() {
+		l.runNow(func() { add("now") })
+		close(done)
+	}()
+	time.Sleep(20 * time.Millisecond) // let runNow block on the running save
+	select {
+	case <-done:
+		t.Fatal("runNow did not wait for the running save")
+	default:
+	}
+	close(release)
+	<-done
+	l.runNow(func() {}) // the queued goroutine has had the lock or skipped
+	time.Sleep(20 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(order, []string{"running", "now"}) {
+		t.Fatalf("order %v", order)
+	}
+}
+
+func TestEmojiStateHooks(t *testing.T) {
+	isolateExtensions(t)
+	registerEmojiStateHooks()
+	path := filepath.Join(t.TempDir(), emojiStateFile)
+	h := &Host{}
+	runStartup(extensions, h) // no window: nothing connected, no panic
+	flushEmojiState(h)        // no holder: nothing
+	s, sh := newStateHarness(t, path)
+	s.start()
+	sh.runPosted(t)
+	h.ext = map[string]any{emojiStateKey: s}
+	s.Use("😂")
+	flushEmojiState(h)
+	<-sh.saved
+	s.Use("😮")
+	dispatchEvent(extensions, h, model.Event{Type: model.EventLoggedOut})
+	<-sh.saved
+	if !s.stopped {
+		t.Fatal("logout did not stop the holder")
+	}
+	if got := savedState(t, path); !slices.Equal(got.Recents, []string{"😮", "😂"}) {
+		t.Fatalf("logout flush %v", got.Recents)
+	}
+}
+
+func TestQuickReactVisibleOnFocus(t *testing.T) {
+	data, err := cssFS.ReadFile("css/message-features-emoji.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The hover side slot (opacity 0) also shows under keyboard focus.
+	rule := regexp.MustCompile(`\.message-row:focus-within \.bubble-slot-side \{\s*opacity: 1;\s*\}`)
+	if !rule.Match(data) {
+		t.Fatal("no focus-within rule for the quick-react slot")
 	}
 }

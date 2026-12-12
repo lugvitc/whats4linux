@@ -296,17 +296,50 @@ func TestEmojiGridKeyboard(t *testing.T) {
 	if tray.grid.rows[pos].Kind != emoji.RowEmojis || col != 0 {
 		t.Fatalf("focus at %d,%d", pos, col)
 	}
+	// The focused row's accessible label names the emoji under the cursor
+	// (CLDR short name), and follows the cursor.
+	a11y := func(p, c int) {
+		t.Helper()
+		seq := tray.grid.rows[p].Emojis[c]
+		e, ok := emoji.Lookup(seq)
+		if !ok || e.Name == "" {
+			t.Fatalf("no CLDR name for %q", seq)
+		}
+		if r := tray.grid.bound[p]; r == nil || r.a11yLabel != e.Name {
+			t.Fatalf("accessible label at %d,%d = %q, want %q", p, c, r.a11yLabel, e.Name)
+		}
+	}
+	a11y(pos, 0)
+	if first := tray.grid.rows[pos].Emojis[0]; first == "😀" && tray.grid.bound[pos].a11yLabel != "grinning face" {
+		t.Fatalf("😀 named %q", tray.grid.bound[pos].a11yLabel)
+	}
 	tray.grid.moveFocus(0, 1)
+	a11y(pos, 1)
 	tray.grid.moveFocus(1, 0)
 	if !iterate(func() bool { p, c, ok := tray.grid.focusedCell(); return ok && p == pos+1 && c == 1 }) {
 		p, c, _ := tray.grid.focusedCell()
 		t.Fatalf("after right+down focus at %d,%d", p, c)
 	}
-	// Up from the first emoji row stays (the label row above has no cells).
-	tray.grid.moveFocus(-1, 0)
+	a11y(pos+1, 1)
+	// Up from the first emoji row returns to the search field (the label
+	// row above has no cells).
 	tray.grid.moveFocus(-1, 0)
 	if p, _, _ := tray.grid.focusedCell(); p != pos {
-		t.Fatalf("up past the top: %d", p)
+		t.Fatalf("up: %d", p)
+	}
+	inEntry := func() bool {
+		f := win.Focus()
+		if f == nil {
+			return false
+		}
+		fw := gtk.BaseWidget(f)
+		return coreglib.InternObject(fw).Native() == coreglib.InternObject(tray.entry).Native() || fw.IsAncestor(tray.entry)
+	}
+	if !tray.grid.moveFocus(-1, 0) || !iterate(inEntry) {
+		t.Fatal("up from the first row did not return to the search field")
+	}
+	if !tray.grid.focusFirst() || !iterate(func() bool { p, _, ok := tray.grid.focusedCell(); return ok && p == pos }) {
+		t.Fatal("grid not refocused")
 	}
 	// Enter picks the emoji under the cursor; a click picks the one under
 	// the pointer.
@@ -501,13 +534,14 @@ func TestComposerEmojiInsert(t *testing.T) {
 }
 
 // reactUIBackend is the in-test extBackend with MessageActions; React
-// can block (gate) and fail (err).
+// can block (gate) and fail (err, or errFor by emoji when set).
 type reactUIBackend struct {
 	*extBackend
-	rmu   sync.Mutex
-	calls []string
-	err   error
-	gate  chan struct{}
+	rmu    sync.Mutex
+	calls  []string
+	err    error
+	errFor func(emoji string) error
+	gate   chan struct{}
 }
 
 func (b *reactUIBackend) React(_ context.Context, chatID, msgID, emoji string) error {
@@ -520,6 +554,9 @@ func (b *reactUIBackend) React(_ context.Context, chatID, msgID, emoji string) e
 	b.rmu.Lock()
 	defer b.rmu.Unlock()
 	b.calls = append(b.calls, msgID+":"+emoji)
+	if b.errFor != nil {
+		return b.errFor(emoji)
+	}
 	return b.err
 }
 func (b *reactUIBackend) reacts() []string {
@@ -777,11 +814,56 @@ func TestReactRollback(t *testing.T) {
 			return true
 		}},
 		uiStep{"both failed", func(u *ui) bool { return len(b.reacts()) == 4 && u.toastLabel.Text() == reactFailedToast }},
-		uiStep{"newest kept rollback order", func(u *ui) bool {
-			// The second failure (newest) rolled back to its own prev (👍
-			// optimistic); the first, superseded, did nothing.
+		uiStep{"newest rolled back to the last confirmed state", func(u *ui) bool {
+			// Both failed, so nothing was confirmed since "restored" (no
+			// reaction of ours): the newest failure (😮) rolls back to
+			// that; the superseded 👍 does nothing.
 			m, _ := u.c.Host().Message(reactChat, reactMsg)
-			return view.MyReaction(m.Reactions) == "👍" || view.MyReaction(m.Reactions) == ""
+			if got := view.MyReaction(m.Reactions); got != "" {
+				failf("own reaction %q, want none", got)
+			}
+			if rs := reactStateOf(u.c.Host()); len(rs.gens) != 0 || len(rs.inflight) != 0 {
+				failf("sender state not pruned: gens %v inflight %v", rs.gens, rs.inflight)
+			}
+			// Overlapping reactions with a newer one from Bob between
+			// them: 👍 (succeeds), Bob 😂, 😮 (fails). The rollback
+			// restores 👍 and keeps Bob's 😂 (the confirmed 👍 set predates
+			// it).
+			b.rmu.Lock()
+			b.gate = make(chan struct{})
+			b.errFor = func(e string) error {
+				if e == "😮" {
+					return context.DeadlineExceeded
+				}
+				return nil
+			}
+			b.rmu.Unlock()
+			u.toastLabel.SetText("")
+			h := u.c.Host()
+			h.UpdateMessage(reactChat, reactMsg, func(m model.Message) model.Message {
+				m.Reactions = nil
+				return m
+			})
+			sendReaction(h, reactChat, reactMsg, "👍")
+			h.UpdateMessage(reactChat, reactMsg, func(m model.Message) model.Message {
+				m.Reactions = view.ApplyReaction(m.Reactions, bobJID, "😂", false)
+				return m
+			})
+			sendReaction(h, reactChat, reactMsg, "😮")
+			close(b.gate)
+			return true
+		}},
+		uiStep{"overlap failed", func(u *ui) bool { return len(b.reacts()) == 6 && u.toastLabel.Text() == reactFailedToast }},
+		uiStep{"bob kept", func(u *ui) bool {
+			m, _ := u.c.Host().Message(reactChat, reactMsg)
+			if got := view.MyReaction(m.Reactions); got != "👍" {
+				failf("own reaction %q, want the confirmed 👍", got)
+			}
+			g := view.GroupReactions(m.Reactions)
+			if !slices.ContainsFunc(g, func(r view.ReactionGroup) bool { return r.Emoji == "😂" }) {
+				failf("Bob's reaction erased by the rollback: %v", m.Reactions)
+			}
+			return true
 		}},
 	)...)
 }

@@ -62,6 +62,16 @@ type latest struct {
 	exec sync.Mutex
 }
 
+// runNow runs f on the calling goroutine once the f running now (if any)
+// has finished; fs queued before it are skipped. It is a barrier: nothing
+// queued earlier writes after it.
+func (l *latest) runNow(f func()) {
+	l.seq.Add(1)
+	l.exec.Lock()
+	defer l.exec.Unlock()
+	f()
+}
+
 func (l *latest) run(f func()) {
 	s := l.seq.Add(1)
 	go func() {

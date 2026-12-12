@@ -253,6 +253,11 @@ button.reaction-more {
 
 /* ---------- hover quick-react button beside the bubble ---------- */
 
+/* keyboard users see it too: shown while the row holds the focus */
+.message-row:focus-within .bubble-slot-side {
+  opacity: 1;
+}
+
 button.quick-react {
   min-width: 0;
   min-height: 0;

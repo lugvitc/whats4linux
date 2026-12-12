@@ -97,6 +97,7 @@ func newEmojiTray(h *Host, onPick func(seq string)) *emojiTray {
 
 	t.grid = newEmojiGrid(t.pick)
 	t.grid.onTop = t.setActive
+	t.grid.onUp = func() bool { return t.entry.GrabFocus() }
 	t.empty = gtk.NewLabel(i18n.T("No emoji found"))
 	t.empty.AddCSSClass("emoji-empty")
 	t.empty.SetVExpand(true)
