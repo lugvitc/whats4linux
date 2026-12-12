@@ -1503,15 +1503,24 @@ func TestCallDevicesWhileRinging(t *testing.T) {
 			return true
 		}},
 		uiStep{"applied on answer", func(u *ui) bool {
-			got := sets()
-			if len(got) < 2 {
+			if ctl.busy || b.count("answer") != 1 || ctl.call.State != model.CallStateActive {
 				return false
 			}
-			if !slices.Equal(got, []string{"in:headset", "out:spk"}) {
+			// Sent before Answer (so the first open uses them), once.
+			var seq []string
+			for _, op := range b.opList() {
+				if op != "list" {
+					seq = append(seq, op)
+				}
+			}
+			if !slices.Equal(seq, []string{"in:headset", "out:spk", "answer"}) {
+				failf("ops %v", b.opList())
+			}
+			if got := sets(); !slices.Equal(got, []string{"in:headset", "out:spk"}) {
 				failf("applied %v", got)
 			}
-			if b.count("answer") != 1 || ctl.pendID != "" {
-				failf("answer %d pending %q", b.count("answer"), ctl.pendID)
+			if ctl.pendID != "" {
+				failf("pending %q", ctl.pendID)
 			}
 			return true
 		}},
@@ -1685,4 +1694,173 @@ func TestCallOwnChatAndPrune(t *testing.T) {
 	if _, ok := callCtls[h]; ok {
 		t.Fatal("controller kept after the window closed")
 	}
+}
+
+// TestCallPendingAppliedOnce: picks made while a call rings reach the
+// backend exactly once, whichever route answers it: the overlay (before
+// Answer), the notification, an Active state from elsewhere, an Active
+// state racing an in-flight Answer; they are dropped when it ends first.
+func TestCallPendingAppliedOnce(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	callTestInstall(t)
+	b := newCallTestBackend()
+	var o *callOverlay
+	var ctl *callCtl
+	gate := make(chan struct{})
+	count := func(op string) int { return b.count(op) }
+	ring := func(id string) uiStep {
+		return uiStep{"ring " + id, func(u *ui) bool {
+			b.emit(callTestRinging(id, callTestAlice))
+			return true
+		}}
+	}
+	ringing := func(id string) func(*ui) bool {
+		return func(*ui) bool { return ctl.call.ID == id && o.devices.loaded && !o.devices.setting }
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"setup", func(u *ui) bool {
+			o, ctl = callTestOverlay(u), callCtlOf(u.c.host())
+			return true
+		}},
+		ring("c1"),
+		uiStep{"open", func(u *ui) bool {
+			if !o.root.Visible() {
+				return false
+			}
+			o.setDevicesOpen(true)
+			return true
+		}},
+		// 1. Answered elsewhere: the Active state applies the pick, once.
+		uiStep{"pick c1", func(u *ui) bool {
+			if !ringing("c1")(u) {
+				return false
+			}
+			o.devices.inputs.btns[2].Emit("clicked") // Headset Mic
+			b.emit(callTestWith(callTestRinging("c1", callTestAlice), model.CallStateConnecting))
+			return true
+		}},
+		uiStep{"c1 applied", func(u *ui) bool {
+			if count("in:headset") != 1 || ctl.pendID != "" {
+				return false
+			}
+			b.emit(callTestWith(callTestRinging("c1", callTestAlice), model.CallStateActive))
+			return true
+		}},
+		uiStep{"c1 once", func(u *ui) bool {
+			if ctl.call.State != model.CallStateActive || o.devices.setting {
+				return false
+			}
+			if count("in:headset") != 1 || count("answer") != 0 {
+				failf("ops %v", b.opList())
+			}
+			b.emit(callTestWith(callTestRinging("c1", callTestAlice), model.CallStateEnded))
+			return true
+		}},
+		// 2. Answered from the notification: sent before Answer, once.
+		ring("c2"),
+		uiStep{"pick c2", func(u *ui) bool {
+			if !ringing("c2")(u) {
+				return false
+			}
+			o.devices.outputs.btns[2].Emit("clicked") // HDMI
+			b.cmu.Lock()
+			b.answer = true
+			b.cmu.Unlock()
+			ctl.fromNotification(callAnswer, "c2")
+			return true
+		}},
+		uiStep{"c2 answered", func(u *ui) bool {
+			return !ctl.busy && ctl.call.State == model.CallStateActive && !o.devices.setting
+		}},
+		uiStep{"c2 once", func(u *ui) bool {
+			ops := b.opList()
+			i := slices.Index(ops, "out:hdmi")
+			if count("out:hdmi") != 1 || i < 0 || i+1 >= len(ops) || ops[i+1] != "answer" || ctl.pendID != "" {
+				failf("ops %v pending %q", ops, ctl.pendID)
+			}
+			b.emit(callTestWith(callTestRinging("c2", callTestAlice), model.CallStateEnded))
+			return true
+		}},
+		// 3. Active arrives while our Answer is in flight: still once.
+		ring("c3"),
+		uiStep{"pick c3", func(u *ui) bool {
+			if !ringing("c3")(u) {
+				return false
+			}
+			b.cmu.Lock()
+			b.answer = false
+			b.gate = gate
+			b.cmu.Unlock()
+			o.devices.inputs.btns[1].Emit("clicked") // Built-in Mic
+			o.answer.Emit("clicked")
+			b.emit(callTestWith(callTestRinging("c3", callTestAlice), model.CallStateActive))
+			return true
+		}},
+		uiStep{"c3 active during answer", func(u *ui) bool {
+			if ctl.call.State != model.CallStateActive {
+				return false
+			}
+			if !ctl.busy || ctl.pendID != "c3" {
+				failf("busy %v pending %q", ctl.busy, ctl.pendID)
+			}
+			b.cmu.Lock()
+			b.gate = nil
+			b.cmu.Unlock()
+			close(gate)
+			return true
+		}},
+		uiStep{"c3 settled", func(u *ui) bool { return !ctl.busy && count("answer") == 2 && !o.devices.setting }},
+		uiStep{"c3 once", func(u *ui) bool {
+			if count("in:mic") != 1 || ctl.pendID != "" {
+				failf("ops %v pending %q", b.opList(), ctl.pendID)
+			}
+			b.emit(callTestWith(callTestRinging("c3", callTestAlice), model.CallStateEnded))
+			return true
+		}},
+		// 4. A failing switch before Answer still answers, with a toast.
+		ring("c4"),
+		uiStep{"pick c4", func(u *ui) bool {
+			if !ringing("c4")(u) {
+				return false
+			}
+			b.setErr("in:headset", errors.New("gone"))
+			o.devices.inputs.btns[2].Emit("clicked")
+			u.c.toast("")
+			o.answer.Emit("clicked")
+			return true
+		}},
+		uiStep{"c4 answered", func(u *ui) bool { return !ctl.busy && count("answer") == 3 }},
+		uiStep{"c4 toast", func(u *ui) bool {
+			if callTestToast(u) != "Couldn't switch the audio device" || count("in:headset") != 2 || ctl.pendID != "" {
+				failf("toast %q ops %v pending %q", callTestToast(u), b.opList(), ctl.pendID)
+			}
+			b.setErr("in:headset", nil)
+			b.emit(callTestWith(callTestRinging("c4", callTestAlice), model.CallStateEnded))
+			return true
+		}},
+		// 5. Ended before it was answered: the pick is dropped, unsent.
+		ring("c5"),
+		uiStep{"pick c5", func(u *ui) bool {
+			if !ringing("c5")(u) {
+				return false
+			}
+			o.devices.outputs.btns[1].Emit("clicked") // Speakers
+			if ctl.pendID != "c5" {
+				failf("pending %q", ctl.pendID)
+			}
+			b.emit(callTestWith(callTestRinging("c5", callTestAlice), model.CallStateEnded))
+			return true
+		}},
+		uiStep{"c5 dropped", func(u *ui) bool {
+			if ctl.call.State != model.CallStateEnded {
+				return false
+			}
+			if ctl.pendID != "" || count("out:spk") != 0 {
+				failf("pending %q ops %v", ctl.pendID, b.opList())
+			}
+			return true
+		}},
+	)...)
 }

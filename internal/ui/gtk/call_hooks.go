@@ -151,6 +151,9 @@ func (ctl *callCtl) apply(c model.Call) {
 		ctl.clearPending()
 	}
 	ctl.call = c
+	if ctl.pendID == c.ID && !callInProgress(c) {
+		ctl.clearPending() // ended before the picks were used
+	}
 	switch {
 	case c.State == model.CallStateEnded:
 		if ctl.heldID != c.ID || ctl.hold == nil {
@@ -175,6 +178,7 @@ func (ctl *callCtl) apply(c model.Call) {
 	if c.State == model.CallStateActive && ctl.activeID != c.ID {
 		ctl.activeID, ctl.activeAt = c.ID, callNow()
 	}
+	ctl.maybeApplyPending()
 	ctl.updateRing()
 	ctl.render()
 }
@@ -290,13 +294,29 @@ func (ctl *callCtl) act(b callButton) {
 	ctl.updateNotification(ctl.call) // answered from the overlay: no notification
 	ctl.render()
 	op := cs.HangUp
+	var setIn, setOut *string // picks made while it rang: used from the start
 	switch b {
 	case callAnswer:
 		op = cs.AnswerCall
+		if v, ok := ctl.pending(true, id); ok {
+			setIn = &v
+		}
+		if v, ok := ctl.pending(false, id); ok {
+			setOut = &v
+		}
 	case callReject:
 		op = cs.RejectCall
 	}
 	go func() {
+		// The picks go first: while the call rings they are only stored,
+		// so Answer opens exactly them (and nothing opens earlier).
+		var devErr error
+		if setIn != nil {
+			devErr = cs.SetAudioInput(*setIn)
+		}
+		if setOut != nil {
+			devErr = errors.Join(devErr, cs.SetAudioOutput(*setOut))
+		}
 		err := op()
 		hostPost(ctl.h)(func() {
 			if gen != ctl.gen {
@@ -313,11 +333,19 @@ func (ctl *callCtl) act(b callButton) {
 				}
 			case b == callAnswer:
 				ctl.handled = id
-				ctl.applyPending(id)
+				ctl.dropSent(id, setIn, setOut)
+				if devErr != nil {
+					log.Printf("call: audio device: %v", devErr)
+					ctl.h.Toast(i18n.T("Couldn't switch the audio device"))
+				}
+				if o := ctl.overlay; o != nil && o.open && (setIn != nil || setOut != nil) {
+					o.devices.load() // show what the backend uses now
+				}
 			case b == callReject:
 				ctl.handled = id
 				ctl.clearPending()
 			}
+			ctl.maybeApplyPending()
 			ctl.updateRing()
 			ctl.updateNotification(ctl.call)
 			ctl.render()
@@ -354,8 +382,37 @@ func (ctl *callCtl) clearPending() {
 	ctl.pendID, ctl.pendIn, ctl.pendOut = "", nil, nil
 }
 
+// dropSent forgets the picks for call id that were sent with its Answer
+// (a pick made while the answer was in flight stays pending).
+func (ctl *callCtl) dropSent(id string, in, out *string) {
+	if ctl.pendID != id {
+		return
+	}
+	if in != nil && ctl.pendIn != nil && *ctl.pendIn == *in {
+		ctl.pendIn = nil
+	}
+	if out != nil && ctl.pendOut != nil && *ctl.pendOut == *out {
+		ctl.pendOut = nil
+	}
+	if ctl.pendIn == nil && ctl.pendOut == nil {
+		ctl.clearPending()
+	}
+}
+
+// maybeApplyPending switches to the picks made while the current call
+// rang, once it no longer rings but runs, however it was answered (the
+// notification, another route, a lagging Answer): not while one of our
+// own actions on it is in flight (its result calls this again).
+func (ctl *callCtl) maybeApplyPending() {
+	c := ctl.call
+	if ctl.pendID == "" || ctl.pendID != c.ID || callRinging(c) || !callInProgress(c) || ctl.busy && ctl.busyID == c.ID {
+		return
+	}
+	ctl.applyPending(c.ID)
+}
+
 // applyPending switches to the devices picked while call id rang, off the
-// main thread, now that it is answered.
+// main thread, now that it is answered (once: the picks are forgotten).
 func (ctl *callCtl) applyPending(id string) {
 	cs := callService(ctl.h)
 	in, inOK := ctl.pending(true, id)
