@@ -110,7 +110,8 @@ func contactFold(s string) string {
 // a contact without a name is sent under its number.
 //
 // Errors: model.ErrInvalid, ErrNotReady (not logged in), ErrClosed, the
-// context's error, or the send error. Performs network and disk I/O; never
+// context's error, or the send error; ErrNotReady and a send error caused
+// by a lost connection or a timeout match model.ErrOffline. Performs network and disk I/O; never
 // call it on the GTK main thread.
 func (b *Backend) SendContactCard(ctx context.Context, chatID string, c model.Contact) (model.Message, error) {
 	digits, err := contactDigits(c)
@@ -142,7 +143,7 @@ func (b *Backend) SendContactCard(ctx context.Context, chatID string, c model.Co
 		b.enrich(m.ChatID, one)
 		m = one[0]
 	}
-	return m, err
+	return m, markOffline(err)
 }
 
 // contactShareName is the card name: DisplayName with line breaks turned

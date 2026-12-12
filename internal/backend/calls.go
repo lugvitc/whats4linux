@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -62,7 +63,22 @@ func (b *Backend) emitCall(info voip.Info) {
 	b.publish(model.Event{Type: model.EventCall, Call: &c})
 }
 
-// PlaceCall starts a voice call to target (a user JID).
+// callOnline returns nil when the account is logged in and connected,
+// else ErrNotReady (wrapped; it matches model.ErrOffline) or ErrClosed.
+func (b *Backend) callOnline() error {
+	c, err := b.loggedIn()
+	if err != nil {
+		return err
+	}
+	if !c.IsConnected() {
+		return fmt.Errorf("%w: calls need a connection", ErrNotReady)
+	}
+	return nil
+}
+
+// PlaceCall starts a voice call to target (a user JID). Not logged in,
+// disconnected, or a call signalling error caused by a lost connection or
+// a timeout match errors.Is(err, model.ErrOffline).
 // Performs network and audio I/O; never call it on the GTK main thread.
 func (b *Backend) PlaceCall(ctx context.Context, target string) error {
 	ctx, done, opErr := b.op(ctx)
@@ -74,10 +90,14 @@ func (b *Backend) PlaceCall(ctx context.Context, target string) error {
 	if v == nil {
 		return ErrNotReady
 	}
-	return v.Place(ctx, target)
+	if err := b.callOnline(); err != nil {
+		return err
+	}
+	return markOffline(v.Place(ctx, target))
 }
 
-// AnswerCall accepts the ringing incoming call.
+// AnswerCall accepts the ringing incoming call. Offline errors match
+// model.ErrOffline as for PlaceCall.
 // Performs network and audio I/O; never call it on the GTK main thread.
 func (b *Backend) AnswerCall() error {
 	done, opErr := b.op0()
@@ -89,10 +109,14 @@ func (b *Backend) AnswerCall() error {
 	if v == nil {
 		return ErrNotReady
 	}
-	return v.Answer()
+	if err := b.callOnline(); err != nil {
+		return err
+	}
+	return markOffline(v.Answer())
 }
 
-// RejectCall declines the ringing incoming call.
+// RejectCall declines the ringing incoming call. Offline errors match
+// model.ErrOffline as for PlaceCall.
 // Performs network I/O; never call it on the GTK main thread.
 func (b *Backend) RejectCall() error {
 	done, opErr := b.op0()
@@ -104,7 +128,10 @@ func (b *Backend) RejectCall() error {
 	if v == nil {
 		return ErrNotReady
 	}
-	return v.Reject()
+	if err := b.callOnline(); err != nil {
+		return err
+	}
+	return markOffline(v.Reject())
 }
 
 // HangUp ends the current call (no-op without one).

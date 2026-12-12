@@ -115,13 +115,22 @@ func privacyValue(cat types.PrivacySettingType, on bool) types.PrivacySetting {
 	return privacyBlockOff
 }
 
+// privacyAuthChecker is whatsmeow's IsLoggedIn (the waAdapter has it
+// through the embedded *whatsmeow.Client): true only once the connected
+// socket authenticated, so no privacy IQ is sent before that.
+type privacyAuthChecker interface{ IsLoggedIn() bool }
+
 // privacyClientOf returns the current client's privacy API: ErrNotReady
-// when not logged in or offline, model.ErrUnsupported when the client has
+// (it matches model.ErrOffline) when not paired, not connected or not yet
+// logged in on the connection, model.ErrUnsupported when the client has
 // none.
 func (b *Backend) privacyClientOf() (privacyClient, error) {
 	c := b.client()
-	if c == nil || c.DeviceStore().ID == nil || !c.IsConnected() {
+	if c == nil || c.DeviceStore() == nil || c.DeviceStore().ID == nil || !c.IsConnected() {
 		return nil, fmt.Errorf("%w: privacy settings need a logged-in, connected account", ErrNotReady)
+	}
+	if a, ok := c.(privacyAuthChecker); ok && !a.IsLoggedIn() {
+		return nil, fmt.Errorf("%w: privacy settings need a logged-in account (login in progress)", ErrNotReady)
 	}
 	pc, ok := c.(privacyClient)
 	if !ok {
@@ -151,7 +160,7 @@ func (b *Backend) fetchPrivacyKnown(ctx context.Context, base privacyState) (st 
 	defer cancel()
 	p, err := pc.TryFetchPrivacySettings(ctx, true)
 	if err != nil {
-		return base, false, fmt.Errorf("backend: fetch privacy settings: %w", err)
+		return base, false, fmt.Errorf("backend: fetch privacy settings: %w", markOffline(err))
 	}
 	if p == nil {
 		return base, false, fmt.Errorf("backend: fetch privacy settings: empty reply")
@@ -198,7 +207,7 @@ func (b *Backend) applyPrivacyKnown(ctx context.Context, old, next privacyState,
 		// its notification handler rewrites in place), copied at once.
 		curp, err := pc.TryFetchPrivacySettings(ctx, true)
 		if err != nil {
-			return fmt.Errorf("backend: fetch privacy settings: %w", err)
+			return fmt.Errorf("backend: fetch privacy settings: %w", markOffline(err))
 		}
 		if curp == nil {
 			return fmt.Errorf("backend: blocking unknown accounts is not available for this account: %w", model.ErrUnsupported)
@@ -225,7 +234,7 @@ func (b *Backend) applyPrivacyKnown(ctx context.Context, old, next privacyState,
 					b.privacyRollback(pc, done.cat, done.from)
 				}
 			}
-			return fmt.Errorf("backend: set privacy %s: %w", c.cat, err)
+			return fmt.Errorf("backend: set privacy %s: %w", c.cat, markOffline(err))
 		}
 	}
 	return nil
