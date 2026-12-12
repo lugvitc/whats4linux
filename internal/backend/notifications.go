@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/misc"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
@@ -48,7 +49,9 @@ func chatMuted(c model.Chat, now time.Time) bool {
 }
 
 // notificationFor builds the notification of message m in chat c: the
-// chat's name as title; in groups the body names the sender.
+// chat's name as title; in groups the body names the sender. With
+// notification previews off (settings.ShowPreviews) the body is just
+// "New message".
 func notificationFor(m model.Message, c model.Chat) model.Notification {
 	title := c.Name
 	if title == "" {
@@ -56,6 +59,10 @@ func notificationFor(m model.Message, c model.Chat) model.Notification {
 	}
 	if title == "" {
 		title = "New message"
+	}
+	if !settings.ShowPreviews() {
+		// Previews off: nothing of the message (nor its sender) shows.
+		return model.Notification{ChatID: m.ChatID, MessageID: m.ID, Title: title, Body: i18n.T("New message")}
 	}
 	body := previewText(m)
 	if c.Kind != model.ChatDirect && m.SenderName != "" && m.SenderName != title {
@@ -189,12 +196,21 @@ func (b *Backend) NotificationsEnabled() bool { return settings.GetNotifications
 
 // SetNotificationsEnabled flips the global notification switch, persists
 // it (app_settings.json), publishes EventNotificationsToggled and keeps the
-// systray checkbox in sync.
+// systray checkbox in sync; EventSettingsChanged follows so an open
+// Settings page shows the new state.
 // Performs disk and socket I/O; never call it on the GTK main thread.
 func (b *Backend) SetNotificationsEnabled(enabled bool) error {
 	if err := settings.SetNotificationsEnabled(enabled); err != nil {
 		return err
 	}
+	b.notificationsToggled(enabled)
+	b.publishSettings(b.localSettings())
+	return nil
+}
+
+// notificationsToggled announces a persisted switch change: the
+// EventNotificationsToggled event and the systray checkbox.
+func (b *Backend) notificationsToggled(enabled bool) {
 	b.publish(model.Event{Type: model.EventNotificationsToggled, Enabled: enabled})
 	b.lifecycleMu.Lock()
 	tray := b.tray
@@ -202,5 +218,4 @@ func (b *Backend) SetNotificationsEnabled(enabled bool) error {
 	if tray != nil {
 		_ = tray.SendCommand(notificationsStateMessage(enabled)) // best effort
 	}
-	return nil
 }
