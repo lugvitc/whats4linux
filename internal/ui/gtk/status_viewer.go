@@ -41,6 +41,9 @@ import (
 // capture-phase key controller on the window routes the keys to it
 // wherever the focus is, so nothing beneath sees them. Closing gives the
 // focus back (to the opening status row when opened from the tab).
+// Accepted limitation (M5 review): the window-wide shortcuts (zoom
+// Ctrl+=/−/0, theme Ctrl+Shift+D, settings Alt+S) are swallowed too while
+// the viewer is open, like any modal; they work again once it closes.
 //
 // The tick timer exists only while the page is mapped and the player runs
 // (not paused, not loading, not a video, not done); closing or unmapping
