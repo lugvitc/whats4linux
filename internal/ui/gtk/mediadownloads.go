@@ -255,6 +255,10 @@ func (d *mediaDownloads) finish(k mediaKey, dl *download, md model.Media, err er
 		if user && mine {
 			d.toast(i18n.T("Media expired"))
 		}
+	case errors.Is(err, model.ErrOffline):
+		if user && mine {
+			d.toast(i18n.T("You're offline"))
+		}
 	default:
 		if user && mine {
 			d.toast(i18n.T("Couldn't download media"))
