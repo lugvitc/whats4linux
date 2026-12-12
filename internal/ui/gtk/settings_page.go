@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -33,7 +34,9 @@ const (
 	settingsSearchHint  = "Search settings"
 	settingsBack        = "Back"
 	settingsSelfTimeout = 5 * time.Second
-	settingsColumnWidth = 480
+	settingsColumnWidth = 480 // React w-120
+	settingsColumnMin   = 320 // narrow windows shrink the column to this
+	settingsNoResults   = "No results"
 )
 
 // settingsScreenSpec is one entry of the settings list.
@@ -102,16 +105,17 @@ type settingsPage struct {
 	prefs *settingsPrefs
 	specs []settingsScreenSpec
 
-	root    *gtk.Box
-	search  *gtk.Text
-	list    *gtk.ListBox
-	rows    map[string]*gtk.ListBoxRow
-	items   []view.SettingsItem
-	content *gtk.Stack
-	back    *gtk.Button // nested "Back"
-	title   *gtk.Label
-	body    *gtk.Box // holds the screen (or the nested one)
-	scroll  *gtk.ScrolledWindow
+	root      *gtk.Box
+	search    *gtk.Text
+	list      *gtk.ListBox
+	noResults *gtk.Label
+	rows      map[string]*gtk.ListBoxRow
+	items     []view.SettingsItem
+	content   *gtk.Stack
+	back      *gtk.Button // nested "Back"
+	title     *gtk.Label
+	body      *gtk.Box // holds the screen (or the nested one)
+	scroll    *gtk.ScrolledWindow
 
 	selfName, selfPhone *gtk.Label
 	avatar              *Avatar
@@ -159,14 +163,14 @@ func newSettingsPage(h *Host) *settingsPage {
 	p.root.AddCSSClass("settings-page")
 	p.root.SetHExpand(true)
 	p.root.SetVExpand(true)
-	// GTK has no max-width: a scrolled window with a fixed content width
-	// keeps the column at 480 px whatever its texts would like.
+	// GTK has no max-width: a scrolled window caps the column's natural
+	// width at 480 px; narrow windows shrink it down to 320 px.
 	colBox := gtk.NewScrolledWindow()
 	colBox.SetHExpand(false) // children's hexpand must not propagate
 	colBox.SetPolicy(gtk.PolicyNever, gtk.PolicyNever)
-	colBox.SetMinContentWidth(settingsColumnWidth)
+	colBox.SetMinContentWidth(settingsColumnMin)
 	colBox.SetMaxContentWidth(settingsColumnWidth)
-	colBox.SetPropagateNaturalWidth(false)
+	colBox.SetPropagateNaturalWidth(true)
 	colBox.SetChild(p.buildColumn())
 	p.root.Append(colBox)
 	sep := gtk.NewSeparator(gtk.OrientationVertical)
@@ -181,7 +185,7 @@ func newSettingsPage(h *Host) *settingsPage {
 func (p *settingsPage) buildColumn() gtk.Widgetter {
 	col := gtk.NewBox(gtk.OrientationVertical, 0)
 	col.AddCSSClass("settings-sidebar")
-	col.SetSizeRequest(settingsColumnWidth, -1)
+	col.SetSizeRequest(settingsColumnMin, -1)
 
 	head := gtk.NewBox(gtk.OrientationVertical, 16)
 	head.AddCSSClass("settings-header")
@@ -191,6 +195,7 @@ func (p *settingsPage) buildColumn() gtk.Widgetter {
 	backBtn.AddCSSClass("flat")
 	backBtn.SetChild(newIcon(iconSettingsBack, 24, ""))
 	backBtn.SetTooltipText(i18n.T(settingsBack))
+	settingsA11yLabel(backBtn, i18n.T(settingsBack))
 	backBtn.ConnectClicked(p.close)
 	top.Append(backBtn)
 	title := gtk.NewLabel(i18n.T(settingsTitle))
@@ -209,6 +214,15 @@ func (p *settingsPage) buildColumn() gtk.Widgetter {
 	p.search.SetPlaceholderText(i18n.T(settingsSearchHint))
 	p.search.SetHExpand(true)
 	p.search.ConnectChanged(func() { p.filter(p.search.Text()) })
+	settingsA11yLabel(p.search, i18n.T(settingsSearchHint))
+	keys := gtk.NewEventControllerKey()
+	keys.ConnectKeyPressed(func(keyval, _ uint, _ gdk.ModifierType) bool {
+		if keyval == gdk.KEY_Down || keyval == gdk.KEY_KP_Down {
+			return p.focusFirstItem()
+		}
+		return false
+	})
+	p.search.AddController(keys)
 	search.Append(p.search)
 	head.Append(search)
 	col.Append(head)
@@ -233,6 +247,10 @@ func (p *settingsPage) buildColumn() gtk.Widgetter {
 	scroll.SetVExpand(true)
 	scroll.SetChild(p.list)
 	col.Append(scroll)
+	p.noResults = gtk.NewLabel(i18n.T(settingsNoResults))
+	p.noResults.AddCSSClass("settings-no-results")
+	p.noResults.SetVisible(false)
+	col.Append(p.noResults)
 	return col
 }
 
@@ -390,6 +408,18 @@ func (p *settingsPage) filter(query string) {
 	for id, row := range p.rows {
 		row.SetVisible(keep[id])
 	}
+	p.noResults.SetVisible(len(keep) == 0)
+}
+
+// focusFirstItem moves the keyboard focus from the search box to the
+// first shown item (Down arrow); it reports whether there was one.
+func (p *settingsPage) focusFirstItem() bool {
+	for _, s := range p.specs {
+		if row := p.rows[s.ID]; row.Visible() {
+			return row.GrabFocus()
+		}
+	}
+	return false
 }
 
 // visibleItems lists the IDs of the shown items, in order (tests).

@@ -5,7 +5,9 @@ package gtkui
 // KeyBoardShortCuts' SingleShortcut). Main thread only.
 
 import (
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -50,6 +52,7 @@ func newSettingsToggle(title, desc string, on bool, toggled func(on bool)) *sett
 	t.sw.SetVAlign(gtk.AlignStart)
 	t.sw.SetActive(on)
 	t.sw.SetTooltipText(title)
+	settingsA11yLabelledBy(t.sw, t.title)
 	t.sw.ConnectStateSet(func(state bool) bool {
 		if t.quiet {
 			return false
@@ -116,6 +119,9 @@ func newSettingsDropdown(title string, labels []string, selected int, changed fu
 	d.dd.AddCSSClass("settings-dropdown-button")
 	d.dd.SetHAlign(gtk.AlignFill)
 	d.dd.SetTooltipText(title)
+	d.dd.SetFactory(&settingsEllipsizeFactory().ListItemFactory) // the button: ellipsized
+	d.dd.SetListFactory(&settingsWrapFactory().ListItemFactory)  // the popup: whole labels
+	settingsA11yLabelledBy(d.dd, l)
 	d.Set(selected)
 	d.dd.NotifyProperty("selected", func() {
 		if d.quiet || d.changed == nil {
@@ -268,4 +274,48 @@ func (sc *settingsCtx) dropdown(title string, labels []string, index func(model.
 	})
 	sc.OnLeave(stop)
 	return d
+}
+
+// settingsEllipsizeFactory renders a string item as a label that
+// ellipsizes, so a dropdown can shrink in narrow windows.
+func settingsEllipsizeFactory() *gtk.SignalListItemFactory {
+	return settingsLabelFactory(func(l *gtk.Label) {
+		l.SetEllipsize(pango.EllipsizeEnd)
+		l.SetWidthChars(1)
+	})
+}
+
+// settingsWrapFactory renders a string item as a wrapping label (the
+// dropdown popup).
+func settingsWrapFactory() *gtk.SignalListItemFactory {
+	return settingsLabelFactory(func(l *gtk.Label) {
+		l.SetWrap(true)
+		l.SetMaxWidthChars(48)
+	})
+}
+
+// settingsLabelFactory renders string items as start-aligned labels
+// configured by setup.
+func settingsLabelFactory(setup func(*gtk.Label)) *gtk.SignalListItemFactory {
+	f := gtk.NewSignalListItemFactory()
+	f.ConnectSetup(func(obj *coreglib.Object) {
+		if item := listItem(obj); item != nil {
+			l := gtk.NewLabel("")
+			l.SetXAlign(0)
+			setup(l)
+			item.SetChild(l)
+		}
+	})
+	f.ConnectBind(func(obj *coreglib.Object) {
+		item := listItem(obj)
+		if item == nil || item.Child() == nil {
+			return
+		}
+		l, ok := gtk.BaseWidget(item.Child()).Cast().(*gtk.Label)
+		so := stringObject(item.Item())
+		if ok && so != nil {
+			l.SetText(so.String())
+		}
+	})
+	return f
 }

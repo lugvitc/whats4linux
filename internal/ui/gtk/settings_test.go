@@ -356,7 +356,7 @@ func TestPrefsUpdateLatestWins(t *testing.T) {
 	}
 	r.errs = []error{errors.New("boom")} // the first save fails…
 	r.run(t)
-	if r.h.Prefs().FontScale != 130 || len(r.toasts) != 0 {
+	if r.h.Prefs().FontScale != 130 || !slices.Equal(r.toasts, []string{"Couldn't save the setting"}) {
 		t.Fatalf("an earlier failure reverted a newer value: %d %v", r.h.Prefs().FontScale, r.toasts)
 	}
 	r.run(t) // …the latest one carries the change again
@@ -413,8 +413,9 @@ func TestPrefsExternalDuringSave(t *testing.T) {
 	ext := model.DefaultSettings()
 	ext.MessageNotifications = false // flipped from the tray meanwhile
 	r.p.external(ext)
-	if r.h.Prefs().FontScale != 120 || !r.h.Prefs().MessageNotifications {
-		t.Fatal("an external change overrode the change being saved")
+	// Merged: our font scale stays, the tray's switch applies at once.
+	if r.h.Prefs().FontScale != 120 || r.h.Prefs().MessageNotifications {
+		t.Fatalf("not merged: %+v", r.h.Prefs())
 	}
 	r.p.loaded(ext) // a late load is ignored while busy
 	if r.h.Prefs().FontScale != 120 {
@@ -422,9 +423,10 @@ func TestPrefsExternalDuringSave(t *testing.T) {
 	}
 	r.errs = []error{errors.New("boom")}
 	r.run(t)
-	// The failure restores the last saved state: the external one.
-	if r.h.Prefs().MessageNotifications || r.h.Prefs().FontScale != 100 {
-		t.Fatalf("reverted to %+v", r.h.Prefs())
+	// The failure undoes only our change; the merged follow-up save has
+	// nothing left to write (it equals the saved, external state).
+	if r.h.Prefs().MessageNotifications || r.h.Prefs().FontScale != 100 || len(r.jobs) != 0 || r.p.Busy() {
+		t.Fatalf("reverted to %+v, %d saves queued", r.h.Prefs(), len(r.jobs))
 	}
 	// Idle: an external change applies.
 	ext2 := ext
@@ -439,6 +441,120 @@ func TestPrefsExternalDuringSave(t *testing.T) {
 	r.p.loaded(ext3)
 	if r.h.Prefs().FontScale != 90 {
 		t.Fatal("load not applied")
+	}
+}
+
+func TestPrefsExternalMergedIntoSaves(t *testing.T) {
+	r := newPrefTestRig(t)
+	// Only a save running: the tray's change is saved after it, so the
+	// running save does not overwrite it.
+	r.p.Update(setScale(120), nil)
+	tray := model.DefaultSettings()
+	tray.MessageNotifications = false
+	r.p.external(tray)
+	r.run(t)
+	if len(r.jobs) != 1 {
+		t.Fatalf("follow-up saves %d", len(r.jobs))
+	}
+	r.run(t)
+	last := r.saves[len(r.saves)-1]
+	if last.FontScale != 120 || last.MessageNotifications {
+		t.Fatalf("last save %+v", last)
+	}
+	if r.p.Busy() || r.p.Saved().MessageNotifications || r.h.Prefs().MessageNotifications {
+		t.Fatal("state")
+	}
+
+	// A queued change that undid the running save's value: the running
+	// save's echo must not be taken as an outside change.
+	r.p.Update(setScale(110), nil)
+	r.p.Update(setScale(120), nil)
+	r.p.external(r.p.inFlight.s)
+	if r.h.Prefs().FontScale != 120 || r.p.pending.s.FontScale != 120 {
+		t.Fatalf("echo merged: %d", r.h.Prefs().FontScale)
+	}
+	r.run(t)
+	r.run(t)
+
+	// Our own save's echo merges nothing and queues nothing.
+	r.p.Update(setScale(130), nil)
+	echo := r.p.inFlight.s
+	r.p.external(echo)
+	if r.p.pending != nil {
+		t.Fatal("echo queued a save")
+	}
+	r.run(t)
+
+	// A save waiting: the outside change goes into it; a field both
+	// changed keeps ours.
+	r.p.Update(setScale(80), nil)
+	r.p.Update(func(s model.Settings) model.Settings { s.Theme = "dark"; return s }, nil)
+	out := r.p.Saved()
+	out.Theme = "light"      // conflicts with ours: ours wins
+	out.ShowPreviews = false // untouched by us: taken
+	r.p.external(out)
+	if r.p.pending == nil || r.p.pending.s.Theme != "dark" || r.p.pending.s.ShowPreviews || r.h.Prefs().ShowPreviews {
+		t.Fatalf("pending %+v", r.p.pending)
+	}
+	r.run(t)
+	r.run(t)
+	last = r.saves[len(r.saves)-1]
+	if last.Theme != "dark" || last.ShowPreviews || last.FontScale != 80 {
+		t.Fatalf("last save %+v", last)
+	}
+}
+
+func TestPrefsFailureKeepsQueuedChange(t *testing.T) {
+	r := newPrefTestRig(t)
+	var busy []bool
+	r.errs = []error{fmt.Errorf("x: %w", model.ErrUnsupported)}
+	r.p.UpdateWith(func(s model.Settings) model.Settings { s.BlockUnknown = true; return s }, func(b bool) { busy = append(busy, b) }, blockUnknownSaveError)
+	r.p.Update(func(s model.Settings) model.Settings { s.Theme = "dark"; return s }, nil)
+	r.run(t) // the privacy save fails
+	cur := r.h.Prefs()
+	if cur.BlockUnknown || cur.Theme != "dark" {
+		t.Fatalf("after failure: block %v theme %q", cur.BlockUnknown, cur.Theme)
+	}
+	if !slices.Equal(r.toasts, []string{settingsErrBlockUnknwn}) {
+		t.Fatalf("toasts %v", r.toasts)
+	}
+	if r.p.pending != nil || r.p.inFlight == nil || r.p.inFlight.s.BlockUnknown || r.p.inFlight.s.Theme != "dark" {
+		t.Fatal("the queued save must run without the failed change")
+	}
+	r.run(t)
+	if s := r.p.Saved(); s.Theme != "dark" || s.BlockUnknown {
+		t.Fatalf("saved %+v", s)
+	}
+	if !slices.Equal(busy, []bool{true, false}) {
+		t.Fatalf("busy %v", busy)
+	}
+	// A queued change that re-set the failed field to another value keeps it.
+	r.errs = []error{errors.New("boom")}
+	r.p.Update(setScale(110), nil)
+	r.p.Update(setScale(120), nil)
+	r.run(t)
+	if r.h.Prefs().FontScale != 120 {
+		t.Fatalf("scale %d", r.h.Prefs().FontScale)
+	}
+	r.run(t)
+}
+
+func TestSettingsUndoAndDiff(t *testing.T) {
+	base := model.DefaultSettings()
+	failed := base
+	failed.ReadReceipts = false
+	failed.ThemeColors = model.ThemeColors{"g": {"l": "#fff"}}
+	if d := settingsDiff(base, failed); len(d) != 2 {
+		t.Fatalf("diff %v", d)
+	}
+	s := failed
+	s.Theme = "dark"
+	got := settingsUndo(s, base, failed, base)
+	if !got.ReadReceipts || got.ThemeColors != nil || got.Theme != "dark" {
+		t.Fatalf("undo %+v", got)
+	}
+	if settingsDiff(base, base) != nil {
+		t.Fatal("equal diff")
 	}
 }
 
@@ -468,7 +584,16 @@ func TestPrefsRestartNotice(t *testing.T) {
 	r := newPrefTestRig(t)
 	r.p.Update(func(s model.Settings) model.Settings { s.Language = "xx"; return s }, nil)
 	r.p.Update(func(s model.Settings) model.Settings { s.Renderer = "gl"; return s }, nil)
-	want := []string{"Restart Whats4Linux to change the language", "Restart Whats4Linux to use the new renderer"}
+	if len(r.toasts) != 0 {
+		t.Fatalf("restart toast before the save: %v", r.toasts)
+	}
+	r.run(t)
+	r.run(t)
+	// A failed save shows no restart notice.
+	r.errs = []error{errors.New("boom")}
+	r.p.Update(func(s model.Settings) model.Settings { s.Language = "yy"; return s }, nil)
+	r.run(t)
+	want := []string{"Restart Whats4Linux to change the language", "Restart Whats4Linux to use the new renderer", "Couldn't save the setting"}
 	if !slices.Equal(r.toasts, want) {
 		t.Fatalf("toasts %v", r.toasts)
 	}
@@ -523,10 +648,12 @@ func TestPrefsDefaultSeams(t *testing.T) {
 	if p.Current().FontScale != 90 || p.ctx() != c.Ctx {
 		t.Fatal("seams")
 	}
+	// Without Post the result is dropped: GTK never runs on the save
+	// goroutine.
 	q := newSettingsPrefs((&Context{}).Host())
 	ran := false
 	q.post(func() { ran = true })
-	if !ran || q.ctx() == nil {
+	if ran || q.ctx() == nil {
 		t.Fatal("fallback seams")
 	}
 }
