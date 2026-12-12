@@ -29,6 +29,7 @@ type lightboxPlayerView struct {
 	slot     bool
 	released bool
 	failed   bool
+	hidden   bool // a GIF paused because it was unmapped (window hidden to the tray)
 
 	root  *gtk.Overlay
 	video *gtk.Video
@@ -85,9 +86,32 @@ func newLightboxPlayer(h *Host, path string, gif bool) lightboxVideo {
 	s.OnChange(p.changed)
 	if !gif {
 		claimPlayback(s)
+	} else {
+		// A looping GIF nobody can see (the window hidden to the tray, the
+		// lightbox page covered) would decode forever: it pauses while
+		// unmapped and goes on when shown again. Videos pause through the
+		// hide-pause startup and stay paused.
+		p.root.ConnectUnmap(p.unmapped)
+		p.root.ConnectMap(p.mapped)
 	}
 	s.Play()
 	return p
+}
+
+// unmapped pauses a playing GIF.
+func (p *lightboxPlayerView) unmapped() {
+	if p.gif && !p.released && !p.failed && p.s.Playing() {
+		p.hidden = true
+		p.s.Pause()
+	}
+}
+
+// mapped resumes a GIF unmapped paused.
+func (p *lightboxPlayerView) mapped() {
+	if p.hidden && !p.released && !p.failed {
+		p.hidden = false
+		p.s.Play()
+	}
 }
 
 // keepCaptionClear lifts the video above the lightbox caption so the
