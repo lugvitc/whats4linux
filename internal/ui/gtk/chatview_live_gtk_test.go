@@ -159,12 +159,17 @@ func checkFocusWatch(t *testing.T, v *ChatView, spin func(time.Duration)) {
 	win := gtk.NewWindow()
 	win.SetChild(other.Root)
 	win.Present()
-	spin(100 * time.Millisecond)
+	// Mapping waits for the compositor; poll instead of a fixed spin.
+	for deadline := time.Now().Add(10 * time.Second); other.focusWin == nil && time.Now().Before(deadline); {
+		spin(10 * time.Millisecond)
+	}
 	if other.focusWin == nil {
 		t.Fatal("second view not watching")
 	}
 	win.Destroy()
-	spin(50 * time.Millisecond)
+	for deadline := time.Now().Add(10 * time.Second); other.focusWin != nil && time.Now().Before(deadline); {
+		spin(10 * time.Millisecond)
+	}
 	if other.focusWin != nil || other.focusSig != 0 {
 		t.Fatal("watcher kept after destroy")
 	}

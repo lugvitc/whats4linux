@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -74,13 +75,30 @@ func TestChatViewGTK(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	}
-	// spin runs the loop for d (frames, idles, ticks).
+	// spin runs the loop for d (idles, timers and whatever frames come).
 	spin := func(d time.Duration) {
 		end := time.Now().Add(d)
 		for time.Now().Before(end) {
 			mc.Iteration(false)
 			time.Sleep(time.Millisecond)
 		}
+	}
+	// settle waits until the list's frame clock has drawn n more frames.
+	// Row heights, the scroll anchor and the adjustment are only updated
+	// in a frame's layout phase, and a busy compositor may not ask for a
+	// frame for hundreds of milliseconds: a fixed spin can end before any
+	// layout ran (the old "position not preserved: value 0" flake).
+	settle := func(what string, n int64) {
+		t.Helper()
+		clock := func() int64 {
+			fc, ok := gtk.BaseWidget(v.list).FrameClock().(*gdk.FrameClock)
+			if !ok || fc == nil {
+				t.Fatal("list has no frame clock")
+			}
+			return fc.FrameCounter()
+		}
+		start := clock()
+		waitFor(what, func() bool { return clock() >= start+n })
 	}
 
 	v.Open(model.Chat{ID: fake.AliceChatID, Name: "Alice Johnson"})
@@ -128,7 +146,8 @@ func TestChatViewGTK(t *testing.T) {
 	// user was (it does not sit at the new top and cascade-load).
 	v.adj.SetValue(0)
 	waitFor("older page", func() bool { return len(v.ctl.msgs) == 2*chatPageSize })
-	spin(300 * time.Millisecond)
+	settle("layout after prepending", 3)
+	spin(300 * time.Millisecond) // a cascade would start another page now
 	if n := len(v.ctl.msgs); n != 2*chatPageSize {
 		t.Fatalf("after one scroll to top: %d messages (cascade?)", n)
 	}
@@ -138,12 +157,12 @@ func TestChatViewGTK(t *testing.T) {
 
 	// Scroll up a bit: an incoming message must not yank the view down.
 	v.adj.SetValue(v.adj.Value() + 50)
-	spin(50 * time.Millisecond)
+	settle("layout after scrolling", 2)
 	before := v.adj.Value()
 	in := model.Message{ID: "in-test", ChatID: fake.AliceChatID, SenderID: fake.AliceChatID,
 		At: time.Now().Add(-time.Minute), Kind: model.KindText, Text: "incoming"} // after the fixture, before the send below
 	v.Apply(model.Event{Type: model.EventNewMessage, ChatID: in.ChatID, Message: &in})
-	spin(100 * time.Millisecond)
+	settle("layout after the incoming message", 3)
 	if v.atBottom() || v.adj.Value() < before-1 || v.adj.Value() > before+1 {
 		t.Fatalf("incoming message moved a scrolled-up view: %v → %v", before, v.adj.Value())
 	}
@@ -165,7 +184,7 @@ func TestChatViewGTK(t *testing.T) {
 		last := v.rows[len(v.rows)-1]
 		return last.Kind == view.RowMessage && last.Msg.Text == "hello from the test"
 	})
-	spin(200 * time.Millisecond)
+	settle("pin to bottom after sending", pinFrames+1)
 	if !v.atBottom() {
 		t.Fatal("not at bottom after sending")
 	}
