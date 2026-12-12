@@ -3,8 +3,6 @@ package gtkui
 import (
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
-	"github.com/diamondburned/gotk4/pkg/gio/v2"
-	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -71,13 +69,6 @@ func doubleClickAction(all []MessageAction, a MessageActionCtx) (MessageAction, 
 	return MessageAction{}, false
 }
 
-// Action group installed on rows with message actions: "msg.run" with an
-// action ID runs it for the bound message.
-const (
-	msgActionGroup = "msg"
-	msgActionRun   = "run"
-)
-
 // rowMenu is a timeline row's message-menu triggers: the hover chevron,
 // right click on the bubble, Menu / Shift+F10 on the text label and
 // double-click beside the bubble. The selectable text label keeps its
@@ -119,7 +110,9 @@ func (m *rowMenu) attach(wrap *gtk.Overlay, bubble *gtk.Box, row gtk.Widgetter, 
 	wrap.AddOverlay(m.chevron)
 
 	// Capture phase: the click is claimed before the label (a descendant)
-	// sees it, so GtkLabel's own context menu never opens on a bubble.
+	// sees it, so GtkLabel's own context menu never opens on a bubble. It
+	// is claimed even when open shows nothing (no visible action): a right
+	// click on a bubble never falls through to the label's menu.
 	right := gtk.NewGestureClick()
 	right.SetButton(gdk.BUTTON_SECONDARY)
 	right.SetPropagationPhase(gtk.PhaseCapture)
@@ -143,16 +136,6 @@ func (m *rowMenu) attach(wrap *gtk.Overlay, bubble *gtk.Box, row gtk.Widgetter, 
 		}
 	})
 	gtk.BaseWidget(row).AddController(dbl)
-
-	group := gio.NewSimpleActionGroup()
-	run := gio.NewSimpleAction(msgActionRun, glib.NewVariantType("s"))
-	run.ConnectActivate(func(p *glib.Variant) {
-		if p != nil {
-			m.run(p.String())
-		}
-	})
-	group.AddAction(run)
-	gtk.BaseWidget(row).InsertActionGroup(msgActionGroup, group)
 }
 
 // doubleClick runs the double-click action for a double click at (x, y)
@@ -303,15 +286,15 @@ func (m *rowMenu) ensurePopover() *gtk.Popover {
 }
 
 // detach drops the menu's widgets and its bound-message lookup when the
-// row is torn down. The shortcut action and the action group's action keep
-// their callbacks outside the row's widget tree (releaseGoHandlers does
-// not reach them), so through m they must not keep the row alive.
+// row is torn down. The shortcut action keeps its callback outside the
+// row's widget tree (releaseGoHandlers does not reach it), so through m it
+// must not keep the row alive.
 func (m *rowMenu) detach() {
 	if m == nil {
 		return
 	}
 	m.close()
-	m.ctx, m.bubble, m.row, m.chevron, m.popover = nil, nil, nil, nil, nil
+	m.ctx, m.bubble, m.row, m.chevron, m.right, m.popover = nil, nil, nil, nil, nil, nil
 }
 
 // message is the bound message's action context (none once detached).

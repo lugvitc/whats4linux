@@ -18,15 +18,26 @@ import (
 // surface with a grab while the widget stays unmapped and draws nothing.
 // That invisible popup is then the top-most grab for good, so every other
 // popover fails the same way until restart (real-account bug: emoji
-// picker, then no menu would open). Two popovers open at once, a grab
-// the compositor refuses, or a parent unmapped while its popover is open
-// all lead there.
+// picker, then no menu would open). Two popovers open at once or a grab
+// the compositor refuses lead there.
+//
+// A parent unmapped while its popover is open leaves the popover visible
+// with its surface hidden. When the parent is mapped again,
+// gtk_widget_real_map maps the visible popover: gtk_popover_map presents
+// it, ignores a refused present and still maps the widget and adds a GTK
+// grab, leaving a mapped popover with no surface that holds the input
+// grab (and a relayout while the parent is still unmapped can present the
+// ghost above).
 //
 // So every popover the app creates is guarded (guardPopover,
-// guardMenuButton): a refused popover is hidden at once, one whose parent
-// is unmapped is closed, and opening one (showPopover, a guarded menu
-// button) pops the open one down first. A ghost found anyway is cleared
-// by unrealizing its popover (the surface is destroyed with its grab).
+// guardMenuButton): one whose parent is unmapped is closed, opening one
+// (showPopover, a guarded menu button) pops the open one down first, and
+// a refused one is hidden at once. A refusal means some other popover
+// holds the grab, possibly one GTK made itself (a label's or entry's
+// context menu, a drop-down) that the guards never see: the refusal
+// sweeps all windows, destroys ghost surfaces (unrealizing their
+// popovers), hides visible-but-unmapped popovers and pops down other open
+// ones, then retries the refused popover once on idle.
 
 // popCur is the open guarded popover (main thread only).
 var popCur *gtk.Popover
@@ -79,16 +90,97 @@ func guardMenuButton(mb *gtk.MenuButton) {
 // The handlers take the instance (no closure over the popover: a closure
 // holding its own widget keeps it alive in gotk4).
 
+// popRetry is the popover being shown again after a refusal (main
+// thread only): it is not retried twice.
+var popRetry uintptr
+
 func popoverShown(w gtk.Widgetter) {
 	p := asPopover(w)
 	if p == nil {
 		return
 	}
-	if !p.Mapped() { // refused: do not stay visible but unmapped
-		p.SetVisible(false)
+	if p.Mapped() {
+		popCur = p
 		return
 	}
-	popCur = p
+	// Refused: do not stay visible but unmapped.
+	p.SetVisible(false)
+	retry := coreglib.InternObject(p).Native() != popRetry && clearStrayPopovers(p) > 0
+	coreglib.IdleAdd(func() {
+		if retry {
+			retryPopover(p)
+			return
+		}
+		resetMenuButton(p)
+	})
+}
+
+// retryPopover shows the refused p again (through its menu button, if
+// any) unless it was reopened or its parent is gone meanwhile.
+func retryPopover(p *gtk.Popover) {
+	parent := p.Parent()
+	if p.IsVisible() || parent == nil || !gtk.BaseWidget(parent).Mapped() {
+		resetMenuButton(p)
+		return
+	}
+	popRetry = coreglib.InternObject(p).Native()
+	defer func() { popRetry = 0 }()
+	if mb, ok := parent.(*gtk.MenuButton); ok {
+		mb.Popup()
+		return
+	}
+	popupPopover(p)
+}
+
+// resetMenuButton clears the expanded state a menu button announced for
+// its popover when that popover was refused (GtkMenuButton sets it after
+// the popup call returns, so after the refusal closed it).
+func resetMenuButton(p *gtk.Popover) {
+	if mb, ok := p.Parent().(*gtk.MenuButton); ok && !mb.Active() && !p.IsVisible() {
+		mb.ResetState(gtk.AccessibleStateExpanded)
+	}
+}
+
+// clearStrayPopovers clears, in every window, the popovers that can hold
+// the grab p was refused under: ghosts and visible-but-unmapped popovers
+// are cleared (clearGhost), other open autohide popovers popped down.
+// Popovers holding p are kept. It returns how many it changed.
+func clearStrayPopovers(p *gtk.Popover) int {
+	n := 0
+	var walk func(w gtk.Widgetter)
+	walk = func(w gtk.Widgetter) {
+		for c := gtk.BaseWidget(w).FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+			if o := popoverOf(c); o != nil && !samePopover(o, p) && !p.IsAncestor(o) {
+				switch {
+				case popoverGhost(o) || (o.IsVisible() && !o.Mapped()):
+					clearGhost(o)
+					n++
+				case o.Mapped() && o.Autohide():
+					o.Popdown()
+					n++
+				}
+			}
+			walk(c)
+		}
+	}
+	for _, top := range gtk.WindowListToplevels() {
+		walk(top)
+	}
+	return n
+}
+
+// popoverOf is w as a *gtk.Popover when it is one (any subclass,
+// GTK-internal ones included), else nil.
+func popoverOf(w gtk.Widgetter) *gtk.Popover {
+	if p := asPopover(w); p != nil {
+		return p
+	}
+	obj := coreglib.InternObject(w)
+	if !obj.Type().IsA(gtk.GTypePopover) {
+		return nil
+	}
+	p, _ := obj.CastType(gtk.GTypePopover).(*gtk.Popover)
+	return p
 }
 
 func popoverUnmapped(w gtk.Widgetter) {
