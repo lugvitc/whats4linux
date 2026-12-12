@@ -1,11 +1,14 @@
 package backend
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"go.mau.fi/whatsmeow/types"
 )
 
 // adminCacheKey keys the per-session adminCache (sessionValue).
@@ -21,6 +24,14 @@ type adminCache struct {
 	groups  map[string]*adminEntry   // chat JID -> admin knowledge
 	infos   map[string]cachedDetails // chat JID -> last GroupDetails result
 	pending map[string]bool          // chat\x00target: deferred admin revoke checks claimed
+	flights map[string]*groupFlight  // chat JID -> GetGroupInfo in flight
+}
+
+// groupFlight is one GetGroupInfo round trip shared by concurrent callers.
+type groupFlight struct {
+	done chan struct{} // closed when gi/err are set
+	gi   *types.GroupInfo
+	err  error
 }
 
 // adminEntry is what is known about one group's admins. full: the whole
@@ -41,7 +52,8 @@ type cachedDetails struct {
 }
 
 func newAdminCache() *adminCache {
-	return &adminCache{groups: map[string]*adminEntry{}, infos: map[string]cachedDetails{}, pending: map[string]bool{}}
+	return &adminCache{groups: map[string]*adminEntry{}, infos: map[string]cachedDetails{}, pending: map[string]bool{},
+		flights: map[string]*groupFlight{}}
 }
 
 // adminsOf is the admin cache of session s. Before the first session (or
@@ -174,15 +186,19 @@ func (c *adminCache) invalidate(chatID string) {
 	}
 }
 
-// update changes the cached details of chatID with f and stores them as
-// fresh at at; base is used when nothing is cached. It returns the new
-// value.
+// update changes the cached details of chatID with f; base is used when
+// nothing is cached. A fresh value is restamped at at; an invalidated one
+// stays stale (so it is still refetched). It returns the new value.
 func (c *adminCache) update(chatID string, base model.GroupInfo, at time.Time, f func(*model.GroupInfo)) model.GroupInfo {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	info := base
-	if d, ok := c.infos[chatID]; ok {
+	d, ok := c.infos[chatID]
+	if ok {
 		info = d.info
+		if d.at.IsZero() {
+			at = time.Time{}
+		}
 	}
 	info = cloneGroupInfo(info)
 	f(&info)
@@ -193,6 +209,81 @@ func (c *adminCache) update(chatID string, base model.GroupInfo, at time.Time, f
 		c.groups[chatID] = &adminEntry{admins: map[string]bool{}, selfMember: info.SelfIsMember, selfAdmin: info.SelfIsAdmin}
 	}
 	return cloneGroupInfo(info)
+}
+
+// markLeft records that we are no longer in chatID (left, removed, or the
+// group is gone): the details become just {JID, Name, SelfIsMember: false}
+// as of at (name "" keeps the cached one) and no admin data is kept.
+func (c *adminCache) markLeft(chatID, name string, at time.Time) model.GroupInfo {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if name == "" {
+		name = c.infos[chatID].info.Name
+	}
+	info := model.GroupInfo{JID: chatID, Name: name}
+	c.infos[chatID] = cachedDetails{info: info, at: at}
+	c.groups[chatID] = &adminEntry{admins: map[string]bool{}}
+	return info
+}
+
+// addKeys records the admin flag of other forms of member JIDs (raw LID,
+// phone number) next to the canonical ones from setFromInfo.
+func (c *adminCache) addKeys(chatID string, keys map[string]bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.groups[chatID]
+	if e == nil {
+		return
+	}
+	for k, admin := range keys {
+		if k != "" {
+			e.admins[k] = e.admins[k] || admin
+		}
+	}
+}
+
+// isCtxErr reports a context cancellation or deadline.
+func isCtxErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// fetchOnce runs fetch for chatID unless a fetch of the same chat is in
+// flight, in which case it waits for that one's result (per-chat
+// singleflight). A waiter whose leader was cancelled while its own ctx is
+// still live fetches again itself.
+func (c *adminCache) fetchOnce(ctx context.Context, chatID string, fetch func(context.Context) (*types.GroupInfo, error)) (*types.GroupInfo, error) {
+	for {
+		c.mu.Lock()
+		if f := c.flights[chatID]; f != nil {
+			c.mu.Unlock()
+			select {
+			case <-f.done:
+				if isCtxErr(f.err) && ctx.Err() == nil {
+					continue
+				}
+				return f.gi, f.err
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		f := &groupFlight{done: make(chan struct{})}
+		c.flights[chatID] = f
+		c.mu.Unlock()
+		c.lead(ctx, chatID, f, fetch)
+		return f.gi, f.err
+	}
+}
+
+// lead performs the flight's fetch and always releases its waiters.
+func (c *adminCache) lead(ctx context.Context, chatID string, f *groupFlight, fetch func(context.Context) (*types.GroupInfo, error)) {
+	defer func() {
+		c.mu.Lock()
+		delete(c.flights, chatID)
+		c.mu.Unlock()
+		close(f.done)
+	}()
+	f.err = context.Canceled // if fetch panics, waiters retry
+	f.gi, f.err = fetch(ctx)
 }
 
 // claim marks a deferred revoke check for (chatID, target) as started; it

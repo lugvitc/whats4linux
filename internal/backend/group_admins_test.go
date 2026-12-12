@@ -2,8 +2,14 @@ package backend
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"go.mau.fi/whatsmeow/types"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -106,8 +112,16 @@ func TestAdminCacheDetails(t *testing.T) {
 	if u.Name != "G" || u.Topic != "t" {
 		t.Fatalf("update cached %+v", u)
 	}
-	if got, ok := c.details(group, t0); !ok || got.Topic != "t" {
-		t.Fatal("update not fresh")
+	if _, ok := c.details(group, t0); ok {
+		t.Fatal("update made an invalidated entry fresh")
+	}
+	if got, _ := c.stale(group); got.Topic != "t" {
+		t.Fatal("update lost on a stale entry")
+	}
+	c.setFromInfo(group, model.GroupInfo{JID: group, Name: "G"}, t0)
+	c.update(group, model.GroupInfo{}, t0.Add(time.Second), func(g *model.GroupInfo) { g.Topic = "u" })
+	if got, ok := c.details(group, t0.Add(groupDetailsTTL)); !ok || got.Topic != "u" {
+		t.Fatal("update of a fresh entry not restamped")
 	}
 	n := c.update("new@g.us", model.GroupInfo{JID: "new@g.us", Name: "base", SelfIsMember: true, SelfIsAdmin: true}, t0, func(*model.GroupInfo) {})
 	if n.Name != "base" {
@@ -157,5 +171,131 @@ func TestAdminCachePerSession(t *testing.T) {
 	adminsOf(old).setFromInfo(group, model.GroupInfo{}, t0)
 	if _, ok := adminsOf(old).stale(group); ok {
 		t.Fatal("closed session keeps values")
+	}
+}
+
+func TestAdminCacheMarkLeftAndKeys(t *testing.T) {
+	c := newAdminCache()
+	c.addKeys(group, map[string]bool{"x@lid": true}) // nothing cached: ignored
+	if _, known := c.isAdmin(group, "x@lid"); known {
+		t.Fatal("keys without an entry")
+	}
+	c.setFromInfo(group, model.GroupInfo{JID: group, Name: "Cached", SelfIsMember: true, SelfIsAdmin: true,
+		Members: []model.Member{{JID: dm, IsAdmin: true}}}, t0)
+	c.addKeys(group, map[string]bool{"555@lid": true, dm: false, "": true})
+	if admin, _ := c.isAdmin(group, "555@lid"); !admin {
+		t.Fatal("raw key")
+	}
+	if admin, _ := c.isAdmin(group, dm); !admin {
+		t.Fatal("addKeys demoted a canonical admin")
+	}
+	left := c.markLeft(group, "", t0)
+	if left.Name != "Cached" || left.JID != group || left.SelfIsMember || left.SelfIsAdmin || left.Members != nil {
+		t.Fatalf("markLeft %+v", left)
+	}
+	if got, ok := c.details(group, t0); !ok || got.Members != nil {
+		t.Fatal("markLeft not fresh")
+	}
+	if _, known := c.isAdmin(group, dm); known {
+		t.Fatal("admin data kept after leaving")
+	}
+	if m, a, k := c.selfState(group); m || a || !k {
+		t.Fatal("self after leaving")
+	}
+	if got := c.markLeft("new@g.us", "Named", t0); got.Name != "Named" {
+		t.Fatalf("markLeft new %+v", got)
+	}
+}
+
+func TestFetchOnce(t *testing.T) {
+	c := newAdminCache()
+	ctx := context.Background()
+	release := make(chan struct{})
+	var calls atomic.Int32
+	fetch := func(context.Context) (*types.GroupInfo, error) {
+		calls.Add(1)
+		<-release
+		return &types.GroupInfo{JID: jid(group)}, nil
+	}
+	var wg sync.WaitGroup
+	results := make(chan *types.GroupInfo, 10)
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			gi, err := c.fetchOnce(ctx, group, fetch)
+			if err != nil {
+				t.Error(err)
+			}
+			results <- gi
+		}()
+	}
+	for calls.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(10 * time.Millisecond) // let the others queue up behind the leader
+	close(release)
+	wg.Wait()
+	close(results)
+	for gi := range results {
+		if gi == nil || gi.JID.String() != group {
+			t.Fatalf("result %v", gi)
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("fetches %d", n)
+	}
+	// A waiter gives up with its own context.
+	block := make(chan struct{})
+	started, finished := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		_, _ = c.fetchOnce(ctx, group, func(context.Context) (*types.GroupInfo, error) {
+			close(started)
+			<-block
+			return nil, nil
+		})
+	}()
+	<-started
+	short, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := c.fetchOnce(short, group, fetch); !errors.Is(err, context.Canceled) {
+		t.Fatalf("waiter ctx: %v", err)
+	}
+	close(block)
+	<-finished
+	// The leader is cancelled: a live waiter fetches again itself.
+	leaderCtx, stopLeader := context.WithCancel(ctx)
+	inLeader := make(chan struct{})
+	go func() {
+		_, _ = c.fetchOnce(leaderCtx, group, func(ctx context.Context) (*types.GroupInfo, error) {
+			close(inLeader)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+	}()
+	<-inLeader
+	done := make(chan error, 1)
+	go func() {
+		gi, err := c.fetchOnce(ctx, group, func(context.Context) (*types.GroupInfo, error) {
+			return &types.GroupInfo{JID: jid("retry@g.us")}, nil
+		})
+		if err == nil && gi.JID.String() != "retry@g.us" {
+			err = fmt.Errorf("got %v", gi.JID)
+		}
+		done <- err
+	}()
+	time.Sleep(10 * time.Millisecond)
+	stopLeader()
+	if err := <-done; err != nil {
+		t.Fatalf("waiter after cancelled leader: %v", err)
+	}
+	// A panicking fetch releases its waiters (and re-panics in the leader).
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = c.fetchOnce(ctx, group, func(context.Context) (*types.GroupInfo, error) { panic("boom") })
+	}()
+	if gi, err := c.fetchOnce(ctx, group, fetch); err != nil || gi == nil {
+		t.Fatalf("after panic %v %v", gi, err)
 	}
 }

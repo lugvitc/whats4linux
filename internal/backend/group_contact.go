@@ -50,7 +50,7 @@ func (c *aboutCache) put(jid string, e aboutEntry) {
 func (b *Backend) abouts() *aboutCache {
 	fresh := func() *aboutCache { return &aboutCache{m: map[string]aboutEntry{}} }
 	s := b.cur()
-	if s == noSession {
+	if s == nil || s == noSession {
 		return fresh()
 	}
 	return sessionValue(s, aboutCacheKey{}, fresh)
