@@ -22,19 +22,28 @@ import (
 // asks for them:
 //
 //   - the followed list (GetSubscribedNewsletters) after connecting and
-//     when the Channels tab lists them, at most once per channelListTTL;
-//     each channel is stored as a ChatNewsletter chat (name, mute);
-//   - each followed channel's newest post for its preview, in the
-//     background after a list sync (at most once per channelListTTL);
-//   - the recent posts of a channel when it is opened (FetchMessages),
-//     at most once per channelPostsTTL;
+//     when the Channels tab lists them, at most once per channelListTTL
+//     (after a failure: not before a backoff of 30 s doubling to 5 min);
+//     each channel is stored as a ChatNewsletter chat (name; the server's
+//     mute state is authoritative);
+//   - previews, lazily: in the background after a list sync, the newest
+//     post of each channel that has none stored or whose preview is older
+//     than channelPreviewTTL, one request every channelPreviewGap, stopping
+//     at a rate limit or after channelPreviewMaxFails failures in a row;
+//   - the recent posts of a channel when it is opened (FetchMessages), at
+//     most once per channelPostsTTL: with posts stored they are returned at
+//     once and the fetch runs in the background (EventChatListRefresh
+//     refreshes the open chat), with none the read waits for it;
 //   - live updates of the open channel (NewsletterSubscribeLiveUpdates,
-//     renewed before the lease ends while it stays open); a live update
-//     naming a post we do not have fetches the newest posts.
+//     renewed before the lease ends while it stays open; a channel opened
+//     offline is subscribed after Connected, before anything else runs); a
+//     live update naming a post we do not have — by message ID, or by a
+//     server ID newer than the newest known — fetches the newest posts.
 //
 // Privacy: these are plain queries. No view receipt is ever sent (whatsmeow
 // sends one only from NewsletterMarkViewed, which is not used), so reading
-// a channel here does not raise its view counts.
+// a channel does not raise its view counts. MarkRead sends whatsmeow's
+// own-device "read-self" receipt for channels.
 //
 // A channel unfollowed elsewhere is hidden, not deleted: its posts stay in
 // the store (re-following shows them again), and ListChannels leaves out
@@ -43,9 +52,20 @@ import (
 // channel is listed.
 
 const (
-	// channelListTTL bounds how often the followed list and the previews
-	// are fetched (tab switches and reconnects reuse the last result).
+	// channelListTTL bounds how often the followed list is fetched (tab
+	// switches and reconnects reuse the last result).
 	channelListTTL = 5 * time.Minute
+	// channelListBackoffMin and channelListBackoffMax bound the wait after
+	// a failed list fetch (doubling per failure in a row).
+	channelListBackoffMin = 30 * time.Second
+	channelListBackoffMax = 5 * time.Minute
+	// channelPreviewTTL is how old a preview may get before it is fetched
+	// again (the newest stored post's time stands in before the first
+	// fetch of a session).
+	channelPreviewTTL = time.Hour
+	// channelPreviewMaxFails ends a preview pass after that many failed
+	// fetches in a row.
+	channelPreviewMaxFails = 3
 	// channelPostsTTL bounds how often an opened channel's posts are fetched.
 	channelPostsTTL = 2 * time.Minute
 	// channelPostsCount is how many recent posts opening a channel fetches.
@@ -58,9 +78,14 @@ const (
 	channelNetTimeout = 10 * time.Second
 )
 
-// channelLiveMinRenew is the shortest wait before renewing a live-updates
-// lease (a variable so tests can shorten it).
-var channelLiveMinRenew = 30 * time.Second
+var (
+	// channelLiveMinRenew is the shortest wait before renewing a
+	// live-updates lease (a variable so tests can shorten it).
+	channelLiveMinRenew = 30 * time.Second
+	// channelPreviewGap is the pause between two preview fetches
+	// (a variable so tests can shorten it).
+	channelPreviewGap = 1500 * time.Millisecond
+)
 
 // waNewsletterClient is the part of *whatsmeow.Client the channel sync uses
 // beyond waClient (asserted like waGroupClient, so client.go stays as is).
@@ -87,18 +112,21 @@ type channelStateKey struct{}
 
 // channelState is a session's channel sync state.
 type channelState struct {
-	mu         sync.Mutex
-	listedAt   time.Time       // last successful list fetch; zero = none
-	followed   map[string]bool // last fetched list; nil = unknown
-	left       map[string]bool // unfollowed per notification since
-	listing    bool            // a list fetch runs
-	previewing bool            // a preview pass runs
-	postsAt    map[string]time.Time
-	previewAt  map[string]time.Time
-	liveFetch  map[string]bool // live-update fetches running
+	mu          sync.Mutex
+	listedAt    time.Time       // last successful list fetch; zero = none
+	listRetryAt time.Time       // no list fetch before (after failures)
+	listBackoff time.Duration   // the last failure backoff; 0 after a success
+	followed    map[string]bool // last fetched list; nil = unknown
+	left        map[string]bool // unfollowed per notification since
+	listing     bool            // a list fetch runs
+	previewing  bool            // a preview pass runs
+	postsAt     map[string]time.Time
+	previewAt   map[string]time.Time
+	maxServer   map[string]int  // newest known post server ID per channel
+	liveFetch   map[string]bool // live-update fetches running
 
 	live struct {
-		chat  string // the subscribed channel; "" = none
+		chat  string // the watched channel; "" = none
 		gen   uint64
 		timer *time.Timer // the next renewal
 	}
@@ -107,7 +135,7 @@ type channelState struct {
 func channelsOf(s *session) *channelState {
 	return sessionValue(s, channelStateKey{}, func() *channelState {
 		return &channelState{postsAt: map[string]time.Time{}, previewAt: map[string]time.Time{},
-			left: map[string]bool{}, liveFetch: map[string]bool{}}
+			left: map[string]bool{}, maxServer: map[string]int{}, liveFetch: map[string]bool{}}
 	})
 }
 
@@ -136,6 +164,17 @@ func (st *channelState) unclaim(at map[string]time.Time, key string) {
 	delete(at, key)
 }
 
+// noteServerIDs records the newest server ID among posts of chat.
+func (st *channelState) noteServerIDs(chat string, posts []*types.NewsletterMessage) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, nm := range posts {
+		if nm != nil && nm.MessageServerID > st.maxServer[chat] {
+			st.maxServer[chat] = nm.MessageServerID
+		}
+	}
+}
+
 // sessCtx is the context that ends with session s.
 func (b *Backend) sessCtx(s *session) context.Context {
 	if s.ctx != nil {
@@ -144,17 +183,47 @@ func (b *Backend) sessCtx(s *session) context.Context {
 	return b.ctx
 }
 
-// channelListDue reports whether the followed list should be fetched.
+// pause waits d; false when session s or the backend ended meanwhile.
+func (b *Backend) pause(s *session, d time.Duration) bool {
+	if d <= 0 {
+		return b.sessCtx(s).Err() == nil && b.ctx.Err() == nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return b.sessCtx(s).Err() == nil && b.ctx.Err() == nil
+	case <-b.sessCtx(s).Done():
+		return false
+	case <-b.ctx.Done():
+		return false
+	}
+}
+
+// channelListDue reports whether the followed list should be fetched: the
+// last success is channelListTTL old (or none) and no failure backoff runs.
 func (b *Backend) channelListDue(s *session) bool {
 	st := channelsOf(s)
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := b.clock()
+	if now.Before(st.listRetryAt) {
+		return false
+	}
 	return st.listedAt.IsZero() || now.Sub(st.listedAt) >= channelListTTL || now.Before(st.listedAt)
 }
 
+// listFailed starts or doubles the failure backoff.
+func (st *channelState) listFailed(now time.Time) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.listBackoff = min(max(st.listBackoff*2, channelListBackoffMin), channelListBackoffMax)
+	st.listRetryAt = now.Add(st.listBackoff)
+}
+
 // syncChannelList fetches the followed channels and stores each one. A
-// fetch already running makes this a no-op. Network and disk I/O.
+// fetch already running makes this a no-op. A failed fetch (not one the
+// caller cancelled) starts the backoff. Network and disk I/O.
 func (b *Backend) syncChannelList(ctx context.Context, s *session) error {
 	client, err := b.loggedIn()
 	if err != nil {
@@ -180,10 +249,13 @@ func (b *Backend) syncChannelList(ctx context.Context, s *session) error {
 		st.listing = false
 		st.mu.Unlock()
 	}()
-	ctx, cancel := context.WithTimeout(ctx, channelNetTimeout)
+	fctx, cancel := context.WithTimeout(ctx, channelNetTimeout)
 	defer cancel()
-	list, err := nc.GetSubscribedNewsletters(ctx)
+	list, err := nc.GetSubscribedNewsletters(fctx)
 	if err != nil {
+		if ctx.Err() == nil {
+			st.listFailed(b.clock())
+		}
 		return fmt.Errorf("followed channels: %w", err)
 	}
 	followed := map[string]bool{}
@@ -194,7 +266,7 @@ func (b *Backend) syncChannelList(ctx context.Context, s *session) error {
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.listedAt = b.clock()
+	st.listedAt, st.listRetryAt, st.listBackoff = b.clock(), time.Time{}, 0
 	if list != nil { // a response without the list proves nothing
 		st.followed = followed
 		for id := range followed {
@@ -205,8 +277,9 @@ func (b *Backend) syncChannelList(ctx context.Context, s *session) error {
 }
 
 // storeChannelMeta stores a followed channel as a newsletter chat (name
-// when known; muted when the server says so — a local mute is never
-// undone here) and returns its JID ("" when meta is no channel).
+// when known; muted or unmuted as the server says — the server's mute is
+// authoritative for channels) and returns its JID ("" when meta is no
+// channel).
 func (b *Backend) storeChannelMeta(meta *types.NewsletterMetadata) string {
 	if meta == nil || meta.ID.Server != types.NewsletterServer || meta.ID.User == "" {
 		return ""
@@ -217,10 +290,14 @@ func (b *Backend) storeChannelMeta(meta *types.NewsletterMetadata) string {
 	if name := validUTF8(meta.ThreadMeta.Name.Text); name != "" {
 		p.Name = &name
 	}
-	if vm := meta.ViewerMeta; vm != nil && vm.Mute == types.NewsletterMuteOn {
-		if old, err := b.st().Chat(id); err != nil || !old.Muted {
+	if vm := meta.ViewerMeta; vm != nil {
+		old, err := b.st().Chat(id)
+		switch {
+		case vm.Mute == types.NewsletterMuteOn && (err != nil || !old.Muted):
 			forever := store.MuteForever
 			p.MutedUntil = &forever
+		case vm.Mute == types.NewsletterMuteOff && err == nil && old.Muted:
+			p.MutedUntil = &time.Time{}
 		}
 	}
 	if err := b.st().UpsertChat(p); err != nil {
@@ -232,9 +309,34 @@ func (b *Backend) storeChannelMeta(meta *types.NewsletterMetadata) string {
 	return id
 }
 
+// previewDue reports whether channel id's preview should be fetched: none
+// is stored, or the last fetch this session (before any: the newest stored
+// post) is channelPreviewTTL old.
+func (b *Backend) previewDue(st *channelState, id string, now time.Time) bool {
+	st.mu.Lock()
+	at, ok := st.previewAt[id]
+	st.mu.Unlock()
+	if !ok {
+		c, err := b.st().Chat(id)
+		if err != nil || c.LastAt.IsZero() {
+			return true
+		}
+		at = c.LastAt
+	}
+	return now.Sub(at) >= channelPreviewTTL || now.Before(at)
+}
+
+// previewStop reports an error that ends a preview pass at once.
+func previewStop(err error) bool {
+	return errors.Is(err, whatsmeow.ErrIQRateOverLimit) || errors.Is(err, whatsmeow.ErrIQResourceLimit) ||
+		errors.Is(err, whatsmeow.ErrNotConnected) || errors.Is(err, whatsmeow.ErrIQDisconnected)
+}
+
 // fetchChannelPreviews fetches the newest post of each followed channel
-// whose preview is older than channelListTTL, one at a time, and asks the
-// UI to reload the list when any was stored. Background task.
+// whose preview is due (previewDue), one request every channelPreviewGap,
+// and asks the UI to reload the list when any was stored. A rate limit or
+// a lost connection ends the pass, as do channelPreviewMaxFails failures in
+// a row; failed channels are retried by the next pass. Background task.
 func (b *Backend) fetchChannelPreviews(s *session) {
 	client := b.client()
 	nc, err := newsletterClient(client)
@@ -259,27 +361,36 @@ func (b *Backend) fetchChannelPreviews(s *session) {
 		st.mu.Unlock()
 	}()
 	slices.Sort(ids)
-	stored := 0
+	stored, fetched, fails := 0, 0, 0
 	for _, id := range ids {
-		ctx := b.sessCtx(s)
-		if ctx.Err() != nil || b.cur() != s || !client.IsConnected() {
+		if b.cur() != s || !client.IsConnected() || b.sessCtx(s).Err() != nil {
 			break
 		}
-		if !st.claim(st.previewAt, id, channelListTTL, b.clock()) {
+		if !b.previewDue(st, id, b.clock()) {
 			continue
+		}
+		if fetched > 0 && !b.pause(s, channelPreviewGap) {
+			break
 		}
 		j, err := types.ParseJID(id)
 		if err != nil {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(ctx, channelNetTimeout)
+		fetched++
+		st.claim(st.previewAt, id, 0, b.clock())
+		ctx, cancel := context.WithTimeout(b.sessCtx(s), channelNetTimeout)
 		msgs, err := nc.GetNewsletterMessages(ctx, j, &whatsmeow.GetNewsletterMessagesParams{Count: channelPreviewCount})
 		cancel()
 		if err != nil {
 			st.unclaim(st.previewAt, id)
 			b.log.Debugf("channel preview %s: %v", id, err)
+			if fails++; previewStop(err) || fails >= channelPreviewMaxFails {
+				b.log.Warnf("channel previews paused: %v", err)
+				break
+			}
 			continue
 		}
+		fails = 0
 		stored += b.storeChannelPosts(j, msgs, false)
 	}
 	if stored > 0 {
@@ -290,8 +401,11 @@ func (b *Backend) fetchChannelPreviews(s *session) {
 // storeChannelPosts stores fetched channel posts (oldest first; posts
 // without content, ID or time are skipped) through the normal conversion:
 // quietly when live is false (no events, unread counts or notifications),
-// as new messages otherwise. It returns how many were stored.
+// as new messages otherwise. The newest server ID is remembered for live
+// updates. It returns how many were stored.
 func (b *Backend) storeChannelPosts(chat types.JID, msgs []*types.NewsletterMessage, live bool) int {
+	chat = chat.ToNonAD()
+	channelsOf(b.cur()).noteServerIDs(chat.String(), msgs)
 	posts := make([]*types.NewsletterMessage, 0, len(msgs))
 	for _, nm := range msgs {
 		if nm != nil && nm.Message != nil && nm.MessageID != "" && !nm.Timestamp.IsZero() {
@@ -304,7 +418,6 @@ func (b *Backend) storeChannelPosts(chat types.JID, msgs []*types.NewsletterMess
 		}
 		return posts[i].MessageServerID < posts[j].MessageServerID
 	})
-	chat = chat.ToNonAD()
 	stored := 0
 	var ops []converted
 	for _, nm := range posts {
@@ -328,11 +441,43 @@ func (b *Backend) storeChannelPosts(chat types.JID, msgs []*types.NewsletterMess
 	return stored
 }
 
+// fetchChannelPosts fetches the newest channelPostsCount posts of chat
+// into the store (quietly) and returns how many were new. A failure frees
+// the channel's channelPostsTTL claim and is logged.
+func (b *Backend) fetchChannelPosts(ctx context.Context, s *session, nc waNewsletterClient, chat types.JID) int {
+	id := chat.ToNonAD().String()
+	ctx, cancel := context.WithTimeout(ctx, channelNetTimeout)
+	defer cancel()
+	msgs, err := nc.GetNewsletterMessages(ctx, chat, &whatsmeow.GetNewsletterMessagesParams{Count: channelPostsCount})
+	if err != nil {
+		channelsOf(s).unclaim(channelsOf(s).postsAt, id)
+		b.log.Warnf("channel posts %s: %v", id, err)
+		return 0
+	}
+	return b.storeChannelPosts(chat, msgs, false)
+}
+
+// refreshChannelPosts is the background fetch of an open channel's posts:
+// new ones make the UI refresh the open chat and the lists
+// (EventChatListRefresh). Background task.
+func (b *Backend) refreshChannelPosts(s *session, chat types.JID) {
+	client := b.client()
+	nc, err := newsletterClient(client)
+	if err != nil || b.cur() != s || !connected(client) {
+		channelsOf(s).unclaim(channelsOf(s).postsAt, chat.ToNonAD().String())
+		return
+	}
+	if b.fetchChannelPosts(b.sessCtx(s), s, nc, chat) > 0 {
+		b.publish(model.Event{Type: model.EventChatListRefresh})
+	}
+}
+
 // openChannel runs when a channel's newest page is read (FetchMessages):
-// it subscribes to the channel's live updates and, at most once per
-// channelPostsTTL, fetches its recent posts into the store (bounded by
-// channelNetTimeout; a failure is logged and the stored posts are shown).
-// Other chats, an offline or unsupported client: nothing.
+// it watches the channel's live updates (offline: from the next Connected)
+// and, at most once per channelPostsTTL, fetches its recent posts — in the
+// background when posts are stored (the read returns them at once), else
+// before the read (bounded by channelNetTimeout). Other chats or an
+// unsupported client: nothing.
 func (b *Backend) openChannel(ctx context.Context, chatID string) {
 	j, err := types.ParseJID(chatID)
 	if err != nil || j.Server != types.NewsletterServer || j.User == "" {
@@ -340,25 +485,26 @@ func (b *Backend) openChannel(ctx context.Context, chatID string) {
 	}
 	client := b.client()
 	nc, err := newsletterClient(client)
-	if err != nil || !connected(client) {
+	if err != nil {
 		return
 	}
 	s := b.cur()
 	b.watchChannel(s, j)
+	if !connected(client) {
+		return
+	}
 	st := channelsOf(s)
 	id := j.ToNonAD().String()
 	if !st.claim(st.postsAt, id, channelPostsTTL, b.clock()) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, channelNetTimeout)
-	defer cancel()
-	msgs, err := nc.GetNewsletterMessages(ctx, j, &whatsmeow.GetNewsletterMessagesParams{Count: channelPostsCount})
-	if err != nil {
-		st.unclaim(st.postsAt, id)
-		b.log.Warnf("channel posts %s: %v", id, err)
+	if cached, err := b.st().Messages(id, 1, nil); err == nil && len(cached) > 0 {
+		if !b.startBackground(func() { b.refreshChannelPosts(s, j) }) {
+			st.unclaim(st.postsAt, id)
+		}
 		return
 	}
-	b.storeChannelPosts(j, msgs, false)
+	b.fetchChannelPosts(ctx, s, nc, j)
 }
 
 // isChannelChat reports whether chatID is a channel JID.
@@ -369,7 +515,7 @@ func isChannelChat(chatID string) bool {
 
 // watchChannel subscribes session s to the live updates of channel j (the
 // open one), replacing a subscription to another channel. Reopening the
-// subscribed channel changes nothing.
+// watched channel changes nothing.
 func (b *Backend) watchChannel(s *session, j types.JID) {
 	id := j.ToNonAD().String()
 	st := channelsOf(s)
@@ -408,7 +554,7 @@ func (st *channelState) endLive(gen uint64) {
 // channelLiveMinRenew). A renewal whose channel is no longer the open chat
 // ends the subscription, as does a refused one; a zero lease is not
 // renewed. A stale generation, an ended session or Close (no background
-// task starts) stop the chain; offline, the subscription is kept for the
+// task starts) stop the chain; offline, the channel stays watched for the
 // next Connected. Background task.
 func (b *Backend) subscribeChannelLive(s *session, gen uint64, renewal bool) {
 	if b.cur() != s {
@@ -458,15 +604,17 @@ func (b *Backend) subscribeChannelLive(s *session, gen uint64, renewal bool) {
 	})
 }
 
-// resubscribeChannelLive renews the open channel's subscription after a
-// reconnect (the server forgets it with the connection).
-func (b *Backend) resubscribeChannelLive(s *session) {
+// resubscribeChannelLive subscribes the open, watched channel again after
+// a reconnect (the server forgets the subscription with the connection; a
+// channel opened offline gets its first one) and fetches its posts when
+// due. It reports whether a channel was open.
+func (b *Backend) resubscribeChannelLive(s *session) bool {
 	st := channelsOf(s)
 	st.mu.Lock()
 	chat := st.live.chat
 	if chat == "" || !b.isActiveChat(chat) {
 		st.mu.Unlock()
-		return
+		return false
 	}
 	if st.live.timer != nil {
 		st.live.timer.Stop()
@@ -476,11 +624,15 @@ func (b *Backend) resubscribeChannelLive(s *session) {
 	gen := st.live.gen
 	st.mu.Unlock()
 	b.subscribeChannelLive(s, gen, false)
+	if j, err := types.ParseJID(chat); err == nil && st.claim(st.postsAt, chat, channelPostsTTL, b.clock()) {
+		b.refreshChannelPosts(s, j)
+	}
+	return true
 }
 
 // channelsOnConnected syncs the followed list when due (then tells the UI
-// to reload), fetches due previews and renews the open channel's live
-// updates. Background task.
+// to reload) and fetches due previews. Background task; the open channel's
+// live updates are renewed by a task of their own started first.
 func (b *Backend) channelsOnConnected(s *session) {
 	if b.cur() != s {
 		return
@@ -495,20 +647,28 @@ func (b *Backend) channelsOnConnected(s *session) {
 		}
 	}
 	b.fetchChannelPreviews(s)
-	b.resubscribeChannelLive(s)
 }
 
-// channelEventHook handles the channel events: Connected starts the
-// background sync; follow, unfollow and mute notifications (other devices)
-// update the list; a live update naming unknown posts fetches them.
-// Event goroutine: local I/O only, network work is backgrounded.
+// channelEventHook handles the channel events: Connected renews the open
+// channel's live updates, then starts the list and preview sync (separate
+// tasks: the open channel never waits for previews); follow, unfollow and
+// mute notifications (other devices) update the list; live posts and live
+// updates keep the newest known server ID, updates naming unknown posts
+// fetch them. Event goroutine: local I/O only, network work is
+// backgrounded.
 func channelEventHook(b *Backend, s *session, evt any) {
 	if s.store == nil {
 		return
 	}
 	switch v := evt.(type) {
 	case *events.Connected:
+		b.startBackground(func() { b.resubscribeChannelLive(s) })
 		b.startBackground(func() { b.channelsOnConnected(s) })
+	case *events.Message:
+		if v.Info.Chat.Server == types.NewsletterServer && v.Info.ServerID > 0 {
+			channelsOf(s).noteServerIDs(v.Info.Chat.ToNonAD().String(),
+				[]*types.NewsletterMessage{{MessageServerID: v.Info.ServerID}})
+		}
 	case *events.NewsletterLiveUpdate:
 		b.channelLiveUpdate(s, v)
 	case *events.NewsletterJoin:
@@ -539,26 +699,35 @@ func channelEventHook(b *Backend, s *session, evt any) {
 }
 
 // channelLiveUpdate fetches the newest posts of a channel whose live update
-// names posts we do not store (one fetch per channel at a time); updates
-// of known posts only carry view and reaction counts, which are not shown.
+// names posts we do not have: a message ID not stored, or (whatsmeow parses
+// the update's <message server_id=…> entries, which may lack the ID) a
+// server ID newer than the newest known one — or any server ID while none
+// is known. Updates of known posts only carry view and reaction counts,
+// which are not shown. One fetch per channel runs at a time.
 func (b *Backend) channelLiveUpdate(s *session, v *events.NewsletterLiveUpdate) {
 	if v.JID.Server != types.NewsletterServer {
 		return
 	}
 	id := v.JID.ToNonAD().String()
-	unknown := 0
+	st := channelsOf(s)
+	st.mu.Lock()
+	newest := st.maxServer[id]
+	st.mu.Unlock()
+	unknown, newer := 0, false
 	for _, nm := range v.Messages {
-		if nm == nil || nm.MessageID == "" {
-			continue
-		}
-		if has, err := s.store.HasMessage(id, nm.MessageID); err == nil && !has {
-			unknown++
+		switch {
+		case nm == nil:
+		case nm.MessageID != "":
+			if has, err := s.store.HasMessage(id, nm.MessageID); err == nil && !has {
+				unknown++
+			}
+		case nm.MessageServerID > 0 && (newest == 0 || nm.MessageServerID > newest):
+			newer = true
 		}
 	}
-	if unknown == 0 {
+	if unknown == 0 && !newer {
 		return
 	}
-	st := channelsOf(s)
 	st.mu.Lock()
 	if st.liveFetch[id] {
 		st.mu.Unlock()

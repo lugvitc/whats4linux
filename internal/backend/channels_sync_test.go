@@ -92,18 +92,24 @@ func TestListChannelsSyncsFollowed(t *testing.T) {
 	if _, err := b.ListChannels(ctx); err != nil || cf.count("GetSubscribedNewsletters") != 1 {
 		t.Fatalf("fetches %d %v", cf.count("GetSubscribedNewsletters"), err)
 	}
-	// Muted locally while the server says off: the local mute is kept.
+	// The server's mute is authoritative both ways: a local mute of A
+	// (server: off) is undone, B unmuted on the server is unmuted.
 	if err := b.applyMute(chanA, true, 0); err != nil {
 		t.Fatal(err)
 	}
+	cf.set(func(f *channelFakeWA) {
+		f.subscribed = func(context.Context) ([]*types.NewsletterMetadata, error) {
+			return []*types.NewsletterMetadata{channelMeta(chanA, "A", false), channelMeta(chanB, "B", false)}, nil
+		}
+	})
 	now = now.Add(channelListTTL + time.Second)
 	cs, err = b.ListChannels(ctx)
 	if err != nil || cf.count("GetSubscribedNewsletters") != 2 {
 		t.Fatalf("after TTL: fetches %d %v", cf.count("GetSubscribedNewsletters"), err)
 	}
 	for _, c := range cs {
-		if c.ID == chanA && !c.Muted {
-			t.Fatal("local mute undone by the sync")
+		if c.Muted {
+			t.Fatalf("server mute off not applied: %+v", c)
 		}
 	}
 	waitTasks(b)
@@ -125,24 +131,50 @@ func TestListChannelsFallsBackToStore(t *testing.T) {
 		t.Fatal("offline fetch")
 	}
 	cf.setConnected(true)
+	now := t0.Add(time.Hour)
+	b.now = func() time.Time { return now }
 	cf.set(func(f *channelFakeWA) {
 		f.subscribed = func(context.Context) ([]*types.NewsletterMetadata, error) { return nil, errors.New("boom") }
 	})
 	if cs, err := b.ListChannels(ctx); err != nil || !slices.Equal(channelIDs(cs), want) {
 		t.Fatalf("failed fetch %v %v", channelIDs(cs), err)
 	}
-	// A failed fetch is retried on the next call (no TTL).
+	// Failures back off: 30 s, then doubling up to 5 min.
+	fetches := func() int { return cf.count("GetSubscribedNewsletters") }
+	for i, wait := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
+		n := fetches()
+		now = now.Add(wait - time.Second)
+		if _, err := b.ListChannels(ctx); err != nil || fetches() != n {
+			t.Fatalf("failure %d: fetched within the %v backoff (%v)", i+1, wait, err)
+		}
+		now = now.Add(time.Second)
+		if _, err := b.ListChannels(ctx); err != nil || fetches() != n+1 {
+			t.Fatalf("failure %d: not retried after the %v backoff (%v)", i+1, wait, err)
+		}
+	}
+	// A cancelled caller does not count as a failure.
+	now = now.Add(5 * time.Minute)
+	cctx, cancel := context.WithCancel(ctx)
+	cf.set(func(f *channelFakeWA) {
+		f.subscribed = func(context.Context) ([]*types.NewsletterMetadata, error) {
+			cancel()
+			return nil, context.Canceled
+		}
+	})
+	_, _ = b.ListChannels(cctx)
+	// A success clears the backoff; a response without the list hides nothing.
 	cf.set(func(f *channelFakeWA) {
 		f.subscribed = func(context.Context) ([]*types.NewsletterMetadata, error) { return nil, nil }
 	})
-	if cs, err := b.ListChannels(ctx); err != nil || !slices.Equal(channelIDs(cs), want) {
-		t.Fatalf("missing list %v %v", channelIDs(cs), err)
+	n := fetches()
+	if cs, err := b.ListChannels(ctx); err != nil || !slices.Equal(channelIDs(cs), want) || fetches() != n+1 {
+		t.Fatalf("missing list %v %v %d", channelIDs(cs), err, fetches()-n)
 	}
-	if n := cf.count("GetSubscribedNewsletters"); n != 2 {
-		t.Fatalf("%d fetches", n)
+	if st := channelsOf(b.cur()); st.listBackoff != 0 || !st.listRetryAt.IsZero() {
+		t.Fatalf("backoff kept after success: %v %v", st.listBackoff, st.listRetryAt)
 	}
 	// An empty (but present) list means nothing is followed.
-	b.now = func() time.Time { return t0.Add(time.Hour + 2*channelListTTL) }
+	now = now.Add(2 * channelListTTL)
 	cf.set(func(f *channelFakeWA) {
 		f.subscribed = func(context.Context) ([]*types.NewsletterMetadata, error) { return []*types.NewsletterMetadata{}, nil }
 	})
