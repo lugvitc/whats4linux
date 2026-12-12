@@ -52,6 +52,7 @@ type Backend struct {
 	cancel context.CancelFunc
 
 	privacySyncGen atomic.Uint64 // bumps per connection: older privacy-sync retries stop
+	privacy        privacyWork   // privacy sync timer and phone-change worker (privacy_sync.go)
 
 	// sess is the account's client and data; Logout swaps it whole, so
 	// it is read through cur/st/client/vp and never cached across calls.
@@ -337,6 +338,7 @@ func (b *Backend) Close() error {
 			loginCancel()
 		}
 		b.cancel() // also stops the connection supervisor
+		b.stopPrivacySync()
 		if c := b.client(); c != nil {
 			c.Disconnect()
 		}

@@ -265,13 +265,16 @@ func TestPrivacySyncRetries(t *testing.T) {
 	}
 }
 
-// The phone's privacy changes are stored and published at once.
+// The phone's privacy changes, as whatsmeow delivers them (the cache
+// updated, an event with only the Changed flag), are stored and published
+// at once.
 func TestPrivacyEventFromPhone(t *testing.T) {
 	m6sTestSettings(t)
 	m6sTestAutostart(t)
-	b, _ := m6sTestPrivacy(t)
+	b, pw := m6sTestPrivacy(t)
+	pw.modelCache = true
 	drain(b)
-	b.handleEvent(&events.PrivacySettings{NewSettings: types.PrivacySettings{ReadReceipts: types.PrivacySettingNone}, ReadReceiptsChanged: true})
+	pw.phoneChange(types.PrivacySettingTypeReadReceipts, types.PrivacySettingNone)
 	waitFor(t, func() bool { return rrStored() == false })
 	published := false
 	waitFor(t, func() bool {
@@ -280,18 +283,124 @@ func TestPrivacyEventFromPhone(t *testing.T) {
 		}
 		return published
 	})
-	// Block unknown.
-	b.handleEvent(&events.PrivacySettings{NewSettings: types.PrivacySettings{Messages: types.PrivacySettingContacts}, MessagesChanged: true})
+	pw.phoneChange(types.PrivacySettingTypeMessages, types.PrivacySettingContacts)
 	waitFor(t, func() bool { return settingsFromMap(settings.Snapshot()).BlockUnknown })
-	// Unrecognised values, unflagged categories and other events: nothing.
-	b.handleEvent(&events.PrivacySettings{NewSettings: types.PrivacySettings{ReadReceipts: "weird"}, ReadReceiptsChanged: true})
-	b.handleEvent(&events.PrivacySettings{NewSettings: types.PrivacySettings{ReadReceipts: types.PrivacySettingAll}, LastSeenChanged: true})
-	b.handleEvent(&events.PrivacySettings{NewSettings: types.PrivacySettings{ReadReceipts: types.PrivacySettingNone}, ReadReceiptsChanged: true}) // same value
+	// An unrecognised value changes nothing.
+	pw.phoneChange(types.PrivacySettingTypeReadReceipts, "weird")
+	waitPrivacyIdle(t, b)
+	if rrStored() != false {
+		t.Fatalf("unrecognised value stored %v", rrStored())
+	}
+	// Another category's event is no trigger, even with a changed cache.
+	pw.pmu.Lock()
+	pw.cache.ReadReceipts = types.PrivacySettingAll
+	pw.pmu.Unlock()
+	pw.phoneChange(types.PrivacySettingTypeLastSeen, types.PrivacySettingAll)
 	time.Sleep(30 * time.Millisecond)
 	if rrStored() != false {
 		t.Fatalf("stored %v", rrStored())
 	}
 	// Turned on from the phone.
-	b.handleEvent(&events.PrivacySettings{NewSettings: types.PrivacySettings{ReadReceipts: types.PrivacySettingAll}, ReadReceiptsChanged: true})
+	pw.phoneChange(types.PrivacySettingTypeReadReceipts, types.PrivacySettingAll)
 	waitFor(t, func() bool { return rrStored() == true })
+}
+
+// Changes are applied one pass at a time and coalesce: whatever order the
+// events arrive in, the newest cached value wins.
+func TestPrivacyEventsSerialised(t *testing.T) {
+	m6sTestSettings(t)
+	m6sTestAutostart(t)
+	b, pw := m6sTestPrivacy(t)
+	pw.modelCache = true
+	fetches := func() int { pw.pmu.Lock(); defer pw.pmu.Unlock(); return len(pw.fetches) }
+	settingsSvcMu.Lock() // a save runs: the first pass waits
+	pw.phoneChange(types.PrivacySettingTypeReadReceipts, types.PrivacySettingNone)
+	pw.phoneChange(types.PrivacySettingTypeReadReceipts, types.PrivacySettingAll)
+	pw.phoneChange(types.PrivacySettingTypeReadReceipts, types.PrivacySettingNone)
+	before := fetches()
+	settingsSvcMu.Unlock()
+	waitFor(t, func() bool { return rrStored() == false })
+	waitPrivacyIdle(t, b)
+	if n := fetches() - before; n > 2 {
+		t.Fatalf("%d passes for three coalesced changes", n)
+	}
+	// Not logged in / closed: nothing runs.
+	_ = b.Close()
+	b.notePrivacyChange()
+	b.privacy.mu.Lock()
+	running := b.privacy.running
+	b.privacy.mu.Unlock()
+	if running {
+		t.Fatal("worker marked running after Close")
+	}
+}
+
+// The retries are bounded per connection, stop at once for a client
+// without privacy settings, and Close/logout stop the pending timer.
+func TestPrivacySyncBounded(t *testing.T) {
+	prevD, prevE, prevM := privacySyncDelays, privacySyncEvery, privacySyncMax
+	privacySyncDelays, privacySyncEvery, privacySyncMax = []time.Duration{time.Millisecond}, time.Millisecond, 4
+	t.Cleanup(func() { privacySyncDelays, privacySyncEvery, privacySyncMax = prevD, prevE, prevM })
+	timer := func(b *Backend) *time.Timer {
+		b.privacy.mu.Lock()
+		defer b.privacy.mu.Unlock()
+		return b.privacy.timer
+	}
+
+	m6sTestSettings(t)
+	m6sTestAutostart(t)
+	b, pw := m6sTestPrivacy(t)
+	fetches := func() int { pw.pmu.Lock(); defer pw.pmu.Unlock(); return len(pw.fetches) }
+	pw.pmu.Lock()
+	pw.p.ReadReceipts = "" // never a usable value
+	pw.pmu.Unlock()
+	b.startPrivacySync()
+	waitFor(t, func() bool { return fetches() == privacySyncMax })
+	time.Sleep(30 * time.Millisecond)
+	if fetches() != privacySyncMax || rrStored() != nil {
+		t.Fatalf("%d fetches, want %d", fetches(), privacySyncMax)
+	}
+
+	// Without privacy settings: one attempt, no timer.
+	b2, _ := newPairedFake(t)
+	b2.startPrivacySync()
+	time.Sleep(20 * time.Millisecond)
+	if timer(b2) != nil {
+		t.Fatal("retrying a client without privacy settings")
+	}
+
+	// A pending retry is stopped by logout and by Close.
+	privacySyncDelays, privacySyncEvery = []time.Duration{time.Hour}, time.Hour
+	b3, pw3 := m6sTestPrivacy(t)
+	pw3.pmu.Lock()
+	pw3.fetchErr = errors.New("iq timeout")
+	pw3.pmu.Unlock()
+	b3.startPrivacySync()
+	waitFor(t, func() bool { return timer(b3) != nil })
+	if err := b3.Logout(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if timer(b3) != nil {
+		t.Fatal("timer kept after logout")
+	}
+	b4, pw4 := m6sTestPrivacy(t)
+	pw4.pmu.Lock()
+	pw4.fetchErr = errors.New("iq timeout")
+	pw4.pmu.Unlock()
+	b4.startPrivacySync()
+	waitFor(t, func() bool { return timer(b4) != nil })
+	_ = b4.Close()
+	if timer(b4) != nil {
+		t.Fatal("timer kept after Close")
+	}
+}
+
+// waitPrivacyIdle waits until no phone-change pass runs.
+func waitPrivacyIdle(t *testing.T, b *Backend) {
+	t.Helper()
+	waitFor(t, func() bool {
+		b.privacy.mu.Lock()
+		defer b.privacy.mu.Unlock()
+		return !b.privacy.running
+	})
 }
