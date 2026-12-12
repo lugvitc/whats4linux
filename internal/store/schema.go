@@ -2,7 +2,7 @@ package store
 
 // schemaVersion is stored in PRAGMA user_version. Open refuses databases
 // written by a newer schema and upgrades older ones with migrations.
-const schemaVersion = 3
+const schemaVersion = 4
 
 // schemaSQL is the version 1 data.db schema (docs/specs/2026-12-11-gtk-rewrite-design.md,
 // "Storage schema"). Message-scoped auxiliary tables keep the columns of their
@@ -164,4 +164,10 @@ UPDATE messages SET seq = r.n FROM
   (SELECT chat_jid, id, ROW_NUMBER() OVER (ORDER BY ts, id) AS n FROM messages) AS r
   WHERE messages.chat_jid = r.chat_jid AND messages.id = r.id;
 CREATE INDEX messages_seq ON messages(chat_jid, ts, seq);`,
+	// 4 (user-approved 2026-12-12): a chat's disappearing-messages timer
+	// (seconds, 0 = off) and when that setting changed (Unix seconds), so
+	// the timer survives restarts and an older update never overwrites a
+	// newer one.
+	`ALTER TABLE chats ADD COLUMN ephemeral_timer INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE chats ADD COLUMN ephemeral_since INTEGER NOT NULL DEFAULT 0;`,
 }

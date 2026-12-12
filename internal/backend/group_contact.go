@@ -81,7 +81,7 @@ func parseUserJID(s string) (types.JID, error) {
 // business name) from WhatsApp, cached for 10 minutes per contact (a failed
 // or offline fetch leaves About "" without an error), Blocked from the
 // Blocker capability (false when absent or failing) and the direct chat's
-// disappearing timer as last seen. Errors: model.ErrInvalid for anything
+// stored disappearing timer. Errors: model.ErrInvalid for anything
 // but a phone-number or LID user JID. Performs disk and network I/O; never
 // call it on the GTK main thread. No events follow.
 func (b *Backend) ContactDetails(ctx context.Context, jid string) (model.ContactInfo, error) {
@@ -106,7 +106,7 @@ func (b *Backend) ContactDetails(ctx context.Context, jid string) (model.Contact
 			info.Blocked = blocked
 		}
 	}
-	info.DisappearingTimer = b.dmTimers().get(info.JID)
+	info.DisappearingTimer = disappearingOf(true, b.storedTimer(info.JID))
 	return info, ctx.Err()
 }
 

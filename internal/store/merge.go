@@ -14,13 +14,17 @@ type chatRow struct {
 	lastID       sql.NullString
 	lastActivity int64
 	markedUnread int64
+	ephTimer     int64 // disappearing timer, seconds
+	ephSince     int64 // when it was set, Unix seconds
 }
 
 // readChat loads the mergeable fields of a chat row; ok is false if missing.
 func readChat(tx *sql.Tx, jid string) (r chatRow, ok bool, err error) {
 	err = tx.QueryRow(`SELECT name, pinned_at, archived, muted_until, unread_count,
-		last_message_id, last_activity, COALESCE(marked_unread, 0) FROM chats WHERE jid = ?`, jid).
-		Scan(&r.name, &r.pinnedAt, &r.archived, &r.mutedUntil, &r.unread, &r.lastID, &r.lastActivity, &r.markedUnread)
+		last_message_id, last_activity, COALESCE(marked_unread, 0), ephemeral_timer, ephemeral_since
+		FROM chats WHERE jid = ?`, jid).
+		Scan(&r.name, &r.pinnedAt, &r.archived, &r.mutedUntil, &r.unread, &r.lastID, &r.lastActivity, &r.markedUnread,
+			&r.ephTimer, &r.ephSince)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, false, nil
 	}
@@ -30,8 +34,8 @@ func readChat(tx *sql.Tx, jid string) (r chatRow, ok bool, err error) {
 // mergeRows combines a LID chat row into its PN row (spec rules): sum
 // unread, newest activity (and its preview), keep pin/mute/archive if either
 // has it (latest pin, longest mute, forever wins; marked unread if either
-// is), prefer the PN name when
-// non-empty. Kind and community fields stay those of the PN row.
+// is), prefer the PN name when non-empty, and keep the newer
+// disappearing-timer setting (the PN row's on a tie). Kind and community fields stay those of the PN row.
 func mergeRows(from, to chatRow) chatRow {
 	out := to
 	if !to.name.Valid || to.name.String == "" {
@@ -47,6 +51,9 @@ func mergeRows(from, to chatRow) chatRow {
 		out.mutedUntil = mutedForever
 	default:
 		out.mutedUntil = max(from.mutedUntil, to.mutedUntil)
+	}
+	if from.ephSince > to.ephSince {
+		out.ephTimer, out.ephSince = from.ephTimer, from.ephSince
 	}
 	out.unread = from.unread + to.unread
 	if from.lastActivity > to.lastActivity {
@@ -116,8 +123,10 @@ func mergeChatRows(tx *sql.Tx, fromJID, toJID string) error {
 	}
 	m := mergeRows(from, to)
 	if _, err := tx.Exec(`UPDATE chats SET name = ?, pinned_at = ?, archived = ?, muted_until = ?,
-		unread_count = ?, last_message_id = ?, last_activity = ?, marked_unread = ? WHERE jid = ?`,
-		m.name, m.pinnedAt, m.archived, m.mutedUntil, m.unread, m.lastID, m.lastActivity, m.markedUnread, toJID); err != nil {
+		unread_count = ?, last_message_id = ?, last_activity = ?, marked_unread = ?, ephemeral_timer = ?,
+		ephemeral_since = ? WHERE jid = ?`,
+		m.name, m.pinnedAt, m.archived, m.mutedUntil, m.unread, m.lastID, m.lastActivity, m.markedUnread,
+		m.ephTimer, m.ephSince, toJID); err != nil {
 		return err
 	}
 	_, err = tx.Exec(`DELETE FROM chats WHERE jid = ?`, fromJID)

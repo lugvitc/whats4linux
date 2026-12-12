@@ -75,7 +75,7 @@ func userVersion(t *testing.T, db *sql.DB) int {
 	return v
 }
 
-// checkV3 asserts the approved v2 and v3 additions exist on db.
+// checkV3 asserts the approved v2, v3 and v4 additions exist on db.
 func checkV3(t *testing.T, db *sql.DB) {
 	t.Helper()
 	cols := columns(t, db, "messages")
@@ -115,8 +115,11 @@ func checkV3(t *testing.T, db *sql.DB) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'message_receipts_v3'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("temporary receipts table left behind (%d, %v)", n, err)
 	}
-	if v := userVersion(t, db); v != 3 || schemaVersion != 3 {
-		t.Fatalf("user_version = %d (schemaVersion %d), want 3", v, schemaVersion)
+	if c := columns(t, db, "chats"); c["ephemeral_timer"] != "INTEGER" || c["ephemeral_since"] != "INTEGER" {
+		t.Fatalf("chats lack the v4 columns: %v", c)
+	}
+	if v := userVersion(t, db); v != 4 || schemaVersion != 4 {
+		t.Fatalf("user_version = %d (schemaVersion %d), want 4", v, schemaVersion)
 	}
 }
 
@@ -348,7 +351,7 @@ func TestMigrateV3FailureRollsBack(t *testing.T) {
 func TestMigrateRefusesNewer(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.db")
 	raw := openRaw(t, path)
-	if _, err := raw.Exec(`PRAGMA user_version = 4`); err != nil {
+	if _, err := raw.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion+1)); err != nil {
 		t.Fatal(err)
 	}
 	_ = raw.Close()

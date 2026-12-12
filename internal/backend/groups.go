@@ -81,7 +81,7 @@ func (b *Backend) syncGroups(ctx context.Context) error {
 	for _, g := range groups {
 		seen[g.JID.String()] = true
 		b.storeGroup(g.JID.String(), g.Name, g.LinkedParentJID, g.IsParent, g.IsDefaultSubGroup)
-		b.admins().setFromInfo(g.JID.ToNonAD().String(), b.groupInfoFrom(g), b.clock())
+		b.cacheGroup(b.admins(), g.JID.ToNonAD().String(), g, b.groupInfoFrom(g))
 	}
 	for _, g := range groups {
 		parent := g.LinkedParentJID

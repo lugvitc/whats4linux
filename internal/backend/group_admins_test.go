@@ -130,7 +130,7 @@ func TestAdminCachePerSession(t *testing.T) {
 	b, fk := newPairedFake(t)
 	old := b.cur()
 	b.admins().setFromInfo(group, model.GroupInfo{JID: group, Members: []model.Member{{JID: dm, IsAdmin: true}}}, b.clock())
-	b.dmTimers().set(dm, time.Hour)
+	b.recordTimer(dm, 3600, 1)
 	b.abouts().put(dm, aboutEntry{about: "a", at: b.clock()})
 	if admin, _ := b.admins().isAdmin(group, dm); !admin {
 		t.Fatal("not cached")
@@ -147,7 +147,7 @@ func TestAdminCachePerSession(t *testing.T) {
 	if _, known := b.admins().isAdmin(group, dm); known {
 		t.Fatal("admin cache survived logout")
 	}
-	if b.dmTimers().get(dm) != 0 {
+	if b.storedTimer(dm) != 0 {
 		t.Fatal("timers survived logout")
 	}
 	if _, ok := b.abouts().get(dm, b.clock()); ok {
