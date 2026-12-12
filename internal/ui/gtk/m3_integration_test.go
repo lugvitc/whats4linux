@@ -1,7 +1,10 @@
 package gtkui
 
 import (
+	"sync"
 	"testing"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -64,5 +67,30 @@ func TestSendLockReason(t *testing.T) {
 		if sendLockText(r) == "" {
 			t.Errorf("no text for %v", r)
 		}
+	}
+}
+
+var replyCatalog sync.Once
+
+// A contact literally named "Unknown" keeps its name in other languages;
+// only a quote without a sender reads the translated "Unknown".
+func TestReplyLabelUnknownSentinel(t *testing.T) {
+	replyCatalog.Do(func() {
+		i18n.Register("x-m3t12", "M3 T12 test", map[string]string{"Unknown": "Inconnu", "You": "Vous"})
+	})
+	prev := i18n.Current()
+	if err := i18n.SetLanguage("x-m3t12"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = i18n.SetLanguage(prev) })
+	named := func(string) (string, bool) { return "Unknown", true }
+	if got := replyLabel(model.Quote{SenderID: "1@s.whatsapp.net"}, named); got != "Unknown" {
+		t.Fatalf("contact named Unknown: %q", got)
+	}
+	if got := replyLabel(model.Quote{}, named); got != "Inconnu" {
+		t.Fatalf("no sender: %q", got)
+	}
+	if got := replyLabel(model.Quote{FromMe: true}, named); got != "Vous" {
+		t.Fatalf("self: %q", got)
 	}
 }

@@ -1,6 +1,7 @@
 package gtkui
 
 import (
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -33,6 +34,8 @@ func newReplyBar(h *Host) ComposerAccessory {
 	r.close.AddCSSClass("reply-bar-close")
 	r.close.SetChild(newIcon(iconQuoteClose, 20, ""))
 	r.close.SetTooltipText(i18n.T("Cancel reply"))
+	r.close.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel},
+		[]coreglib.Value{*coreglib.NewValue(i18n.T("Cancel reply"))})
 	r.close.SetVAlign(gtk.AlignStart)
 	r.close.ConnectClicked(func() {
 		r.clear()
