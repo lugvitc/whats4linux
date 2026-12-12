@@ -3,8 +3,9 @@ package gtkui
 // Message sounds (React NotificationsSettingsScreen.tsx "Incoming sounds"
 // and "Outgoing sounds"): the incoming chime plays for every message the
 // backend announces (EventNotify, notify.go; the banner itself follows
-// "Message notifications"), the outgoing blip after each successful send
-// from the composer (a hidden composer accessory). Both follow the
+// "Message notifications"), the outgoing blip once the server accepted a
+// message we sent (EventMessageStatus with StatusSent, which only our own
+// sends produce: text, attachments, polls and contact cards). Both follow the
 // settings live, are throttled to one per second per kind, and stay silent
 // while the desktop is in do-not-disturb mode. The player is T5's
 // (call_sound.go): one stream per kind, released once played out.

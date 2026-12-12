@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
-	"github.com/lugvitc/whats4linux/internal/settings"
 	"github.com/lugvitc/whats4linux/internal/store"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -221,9 +220,11 @@ func (b *Backend) warnIf(err error, what string, m model.Message) {
 }
 
 // maybeNotify publishes EventNotify for a saved message that passes
-// notifyRule: live (history sync never notifies), honouring the global
-// switch, window focus, the open chat and per-chat mute and archive state
-// (including state synced from the phone). The rule is first checked
+// notifyRule: live (history sync never notifies), honouring window focus,
+// the open chat and per-chat mute and archive state (including state
+// synced from the phone). The global switch is not checked: the UI shows
+// the banner only while it is on and plays the incoming sound per
+// Settings.IncomingSounds either way. The rule is first checked
 // without the stored chat (no database read for history, own or on-screen
 // messages); the stored chat can only add reasons not to notify.
 func (b *Backend) maybeNotify(m model.Message, live bool) {
@@ -235,7 +236,7 @@ func (b *Backend) maybeNotify(m model.Message, live bool) {
 	active := b.activeChat
 	b.activeMu.RUnlock()
 	st := notifyState{
-		Enabled: settings.GetNotificationsEnabled(), Live: live,
+		Live:    live,
 		Focused: b.windowFocused.Load(), ActiveChat: active, Now: b.now(),
 	}
 	chat := model.Chat{ID: m.ChatID, Kind: chatKindFor(j)}

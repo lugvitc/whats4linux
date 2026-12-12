@@ -112,9 +112,9 @@ func TestReactionEmojiValid(t *testing.T) {
 		s  string
 		ok bool
 	}{
-		{"👍", true}, {"❤️", true}, {"👍🏽", true}, {"👨‍👩‍👧", true}, {"#️⃣", true}, {"1️⃣", true},
+		{"👍", true}, {"❤️", true}, {"👍🏽", true}, {"👨\u200d👩\u200d👧", true}, {"#️⃣", true}, {"1️⃣", true},
 		{"", false}, {"a", false}, {"<b>x</b>", false}, {"&amp;", false}, {"👍 ", false}, {"\n👍", false},
-		{"\xff", false}, {"1", false}, {"#*", false}, {strings.Repeat("👍", 20), false}, {"‮👍", false}, {"­", false},
+		{"\xff", false}, {"1", false}, {"#*", false}, {strings.Repeat("👍", 20), false}, {"\u202e👍", false}, {"\u00ad", false},
 	} {
 		if got := reactionEmojiValid(c.s); got != c.ok {
 			t.Errorf("reactionEmojiValid(%q) = %v, want %v", c.s, got, c.ok)
@@ -319,17 +319,24 @@ func TestSettingsHookIdentity(t *testing.T) {
 			t.Fatalf("calls %+v", calls)
 		}
 	})
-	t.Run("implicit ignored", func(t *testing.T) {
+	// whatsmeow reports Implicit for an untrusted identity found while
+	// decrypting: a real change, announced like an explicit one.
+	t.Run("implicit announced", func(t *testing.T) {
 		b, rec := m6hTestBackend(t)
 		m6hTestSet(t, keySecurityNotifications, true)
 		b.handleEvent(change(true))
 		waitTasks(b)
-		if n := len(m6hTestCalls(rec)); n != 0 {
+		if n := len(m6hTestCalls(rec)); n != 1 {
 			t.Fatalf("%d notifications", n)
 		}
 	})
 	t.Run("LID canonicalised", func(t *testing.T) {
 		b, rec := m6hTestBackend(t)
+		b.handleEvent(msgEvent("999@s.whatsapp.net", "999@s.whatsapp.net", "n9", false, t0, text("hey")))
+		waitTasks(b)
+		rec.mu.Lock()
+		rec.calls, rec.events = nil, nil
+		rec.mu.Unlock()
 		m6hTestSet(t, keySecurityNotifications, true)
 		b.handleEvent(&events.IdentityChange{JID: types.NewJID("111", types.HiddenUserServer), Timestamp: t0})
 		waitTasks(b)
@@ -340,6 +347,43 @@ func TestSettingsHookIdentity(t *testing.T) {
 			t.Fatalf("events %+v calls %+v", rec.events, rec.calls)
 		}
 	})
+	quiet := []struct {
+		name  string
+		setup func(t *testing.T, b *Backend)
+		jid   types.JID
+	}{
+		{"no stored chat", nil, types.NewJID("424242", types.DefaultUserServer)},
+		{"muted chat", func(t *testing.T, b *Backend) {
+			if err := b.st().UpsertChat(store.ChatPatch{JID: dm, MutedUntil: &store.MuteForever}); err != nil {
+				t.Fatal(err)
+			}
+		}, types.NewJID("555", types.DefaultUserServer)},
+		{"archived chat", func(t *testing.T, b *Backend) {
+			archived := true
+			if err := b.st().UpsertChat(store.ChatPatch{JID: dm, Archived: &archived}); err != nil {
+				t.Fatal(err)
+			}
+		}, types.NewJID("555", types.DefaultUserServer)},
+		{"focused open chat", func(t *testing.T, b *Backend) {
+			b.SetWindowFocused(true)
+			b.SetActiveChat(dm)
+		}, types.NewJID("555", types.DefaultUserServer)},
+		{"group JID", nil, types.NewJID("123-456", types.GroupServer)},
+	}
+	for _, c := range quiet {
+		t.Run(c.name, func(t *testing.T) {
+			b, rec := m6hTestBackend(t)
+			m6hTestSet(t, keySecurityNotifications, true)
+			if c.setup != nil {
+				c.setup(t, b)
+			}
+			b.handleEvent(&events.IdentityChange{JID: c.jid, Timestamp: t0})
+			waitTasks(b)
+			if n := len(m6hTestCalls(rec)); n != 0 {
+				t.Fatalf("%d notifications: %v", n, m6hTestCalls(rec))
+			}
+		})
+	}
 	t.Run("empty JID", func(t *testing.T) {
 		b, rec := m6hTestBackend(t)
 		m6hTestSet(t, keySecurityNotifications, true)
@@ -367,4 +411,37 @@ func TestSettingsHookPrivacySync(t *testing.T) {
 	// Storing the phone's privacy values is privacyEventHook's job and is
 	// covered with a whatsmeow-like client (the event carries only the
 	// *Changed flags; NewSettings is never set) in privacy_cas_test.go.
+}
+
+// During an offline sync reactions and security notes are held with the
+// chat's messages; the summary counts them as notifications, and a chat
+// with only such notes (nothing unread) still gets its summary.
+func TestSettingsHookOfflineSummary(t *testing.T) {
+	t.Run("mixed", func(t *testing.T) {
+		b, rec := m6hTestBackend(t)
+		b.beginOfflineSync()
+		b.handleEvent(m6hTestReaction(dm, dm, "r1", "", "o1", "👍", false))
+		b.handleEvent(msgEvent(dm, dm, "i2", false, t0.Add(2*time.Minute), text("later")))
+		waitTasks(b)
+		if n := len(m6hTestCalls(rec)); n != 0 {
+			t.Fatalf("notified during the sync: %v", m6hTestCalls(rec))
+		}
+		b.endOfflineSync()
+		if calls := m6hTestCalls(rec); len(calls) != 1 || calls[0][1] != "2 new notifications" {
+			t.Fatalf("summary %v", calls)
+		}
+	})
+	t.Run("reaction only, nothing unread", func(t *testing.T) {
+		b, rec := m6hTestBackend(t)
+		if err := b.clearUnread(dm); err != nil {
+			t.Fatal(err)
+		}
+		b.beginOfflineSync()
+		b.handleEvent(m6hTestReaction(dm, dm, "r1", "", "o1", "👍", false))
+		waitTasks(b)
+		b.endOfflineSync()
+		if calls := m6hTestCalls(rec); len(calls) != 1 || calls[0][1] != "Five reacted 👍 to: mine" {
+			t.Fatalf("summary %v", calls)
+		}
+	})
 }

@@ -36,8 +36,9 @@ type callNotice struct {
 // Seams: tests record notifications instead of talking to D-Bus.
 var (
 	callSendNotification = func(app *gtk.Application, n callNotice) {
-		gn := gio.NewNotification(n.Title)
-		gn.SetBody(n.Body)
+		title, body := notifyPrefText(n.Title, n.Body, notifyPrefMarkup()) // the caller's name is theirs
+		gn := gio.NewNotification(title)
+		gn.SetBody(body)
 		gn.SetCategory(callNotifyCat)
 		gn.SetPriority(gio.NotificationPriorityHigh)
 		gn.SetDefaultActionAndTarget("app."+actionOpenChat, glib.NewVariantString(n.ChatJID))

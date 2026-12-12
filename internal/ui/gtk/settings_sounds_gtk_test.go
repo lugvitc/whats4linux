@@ -273,3 +273,81 @@ func TestNotifyPrefDesktopDND(t *testing.T) {
 		t.Fatalf("second lookup differs: %v vs %v", first, second)
 	}
 }
+
+// Enter replaces a smiley that ends the text before the composer sends
+// it; not when the caret is elsewhere, the setting is off, a composition
+// runs or the smiley is in a pre block.
+func TestEmojiReplaceOnEnter(t *testing.T) {
+	isolateExtensions(t)
+	b := newExtBackend()
+	var r *emojiReplacer
+	set := func(u *ui, text string, caretEnd bool) {
+		buf := u.chatView.input.buf
+		buf.SetText(text)
+		if caretEnd {
+			buf.PlaceCursor(buf.EndIter())
+		} else {
+			buf.PlaceCursor(buf.StartIter())
+		}
+	}
+	text := func(u *ui) string { return u.chatView.input.text() }
+	check := func(name, in string, caretEnd bool, want string) uiStep {
+		return uiStep{name, func(u *ui) bool {
+			set(u, in, caretEnd)
+			r.trailing()
+			if got := text(u); got != want {
+				failf("%s: %q, want %q", name, got, want)
+			}
+			return true
+		}}
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen("alice@s.whatsapp.net"),
+		uiStep{"attach", func(u *ui) bool {
+			if r = attachEmojiReplace(u.c.Host()); r == nil {
+				failf("no replacer")
+			}
+			return true
+		}},
+		check("trailing smiley", "line one\nok :)", true, "line one\nok 🙂"),
+		uiStep{"undo", func(u *ui) bool {
+			u.chatView.input.buf.Undo()
+			if got := text(u); got != "line one\nok :)" {
+				failf("undo: %q", got)
+			}
+			return true
+		}},
+		check("caret not at the end", "ok :)", false, "ok :)"),
+		check("in a pre block", "```\nok :)", true, "```\nok :)"),
+		check("in a URL", "https://x.y/:)", true, "https://x.y/:)"),
+		uiStep{"setting off", func(u *ui) bool {
+			prefTestApply(u, func(s *model.Settings) { s.ReplaceTextWithEmojis = false })
+			return true
+		}},
+		check("off", "ok :)", true, "ok :)"),
+		uiStep{"setting on, composing", func(u *ui) bool {
+			prefTestApply(u, func(s *model.Settings) { s.ReplaceTextWithEmojis = true })
+			u.chatView.input.preedit = true
+			return true
+		}},
+		check("preedit", "ok :)", true, "ok :)"),
+		uiStep{"composition ends", func(u *ui) bool { u.chatView.input.preedit = false; return true }},
+		uiStep{"typed separator on a later line of a pre block", func(u *ui) bool {
+			set(u, "```\nx", true)
+			buf := u.chatView.input.buf
+			for _, ch := range []string{"\n", ":", ")", " "} {
+				buf.BeginUserAction()
+				buf.InsertInteractiveAtCursor(ch, true)
+				buf.EndUserAction()
+			}
+			return true
+		}},
+		uiStep{"pre untouched", func(u *ui) bool {
+			if got := text(u); got != "```\nx\n:) " {
+				failf("pre: %q", got)
+			}
+			return true
+		}},
+	)...)
+}

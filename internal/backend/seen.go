@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -36,10 +37,12 @@ type offlineSync struct {
 }
 
 // heldNote is the newest held notification of a chat and how many
-// messages it stands for.
+// notifications it stands for; others of them are not messages
+// (reactions, security code changes).
 type heldNote struct {
-	note  model.Notification
-	count int
+	note   model.Notification
+	count  int
+	others int
 }
 
 // begin starts holding notifications (OfflineSyncPreview).
@@ -49,11 +52,12 @@ func (o *offlineSync) begin(now time.Time) {
 	o.active, o.since = true, now
 }
 
-// hold records n instead of showing it and reports whether it did: false
+// hold records n (other: not a message) instead of showing it and
+// reports whether it did: false
 // when no offline sync is running, or the running one is older than
 // offlineSyncMaxAge (expired then reports true too, so the caller flushes
 // what is held).
-func (o *offlineSync) hold(n model.Notification, now time.Time) (held, expired bool) {
+func (o *offlineSync) hold(n model.Notification, now time.Time, other bool) (held, expired bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if !o.active {
@@ -73,6 +77,9 @@ func (o *offlineSync) hold(n model.Notification, now time.Time) (held, expired b
 	}
 	h.note = n
 	h.count++
+	if other {
+		h.others++
+	}
 	return true, false
 }
 
@@ -89,11 +96,16 @@ func (o *offlineSync) end() []heldNote {
 }
 
 // summaryNote is the one notification of a chat after an offline sync:
-// the message itself when it was the only one, else a count.
+// the notification itself when it was the only one, else a count ("new
+// messages" when all were messages, else "new notifications").
 func summaryNote(h heldNote) model.Notification {
 	n := h.note
-	if h.count > 1 {
-		n.Body = fmt.Sprintf("%d new messages", h.count)
+	switch {
+	case h.count <= 1:
+	case h.others == 0:
+		n.Body = fmt.Sprintf(i18n.N("%d new message", "%d new messages", h.count), h.count)
+	default:
+		n.Body = fmt.Sprintf(i18n.N("%d new notification", "%d new notifications", h.count), h.count)
 	}
 	return n
 }
@@ -108,7 +120,9 @@ func (b *Backend) beginOfflineSync() { b.offSync.begin(b.now()) }
 func (b *Backend) endOfflineSync() {
 	for _, h := range b.offSync.end() {
 		chat, err := b.st().Chat(h.note.ChatID)
-		if err != nil || chat.Unread == 0 || b.seen(chat.ID) || !b.NotificationsEnabled() {
+		// A chat read meanwhile drops its message summary; reactions and
+		// security notes leave nothing unread, so they still show.
+		if err != nil || (chat.Unread == 0 && h.others == 0) || b.seen(chat.ID) || !b.NotificationsEnabled() {
 			continue
 		}
 		n := summaryNote(h)
@@ -116,9 +130,16 @@ func (b *Backend) endOfflineSync() {
 	}
 }
 
-// deliverNotification shows n now, or holds it during an offline sync.
-func (b *Backend) deliverNotification(n model.Notification) {
-	held, expired := b.offSync.hold(n, b.now())
+// deliverNotification shows the notification of a message now, or holds
+// it during an offline sync.
+func (b *Backend) deliverNotification(n model.Notification) { b.deliver(n, false) }
+
+// deliverOtherNotification is deliverNotification for notifications that
+// are not messages (reactions, security code changes).
+func (b *Backend) deliverOtherNotification(n model.Notification) { b.deliver(n, true) }
+
+func (b *Backend) deliver(n model.Notification, other bool) {
+	held, expired := b.offSync.hold(n, b.now(), other)
 	if held {
 		return
 	}
