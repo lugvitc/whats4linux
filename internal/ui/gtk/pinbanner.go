@@ -106,11 +106,8 @@ func pinBannersRender(h *Host, chatID string) {
 }
 
 // jumpToPinned scrolls to message id of chatID; "Message not available"
-// when it cannot be found.
+// when it cannot be found (not when another jump or a chat switch
+// superseded this one: jumpOrToast).
 func jumpToPinned(h *Host, chatID, id string) {
-	h.JumpToMessage(chatID, id, func(found bool) {
-		if !found {
-			h.Toast(i18n.T("Message not available"))
-		}
-	})
+	jumpOrToast(h, chatID, id)
 }

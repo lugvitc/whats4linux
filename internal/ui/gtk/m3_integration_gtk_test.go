@@ -178,3 +178,33 @@ func TestSendLockGTK(t *testing.T) {
 		uiStep{"bob writable", is(false, "")},
 	)...)
 }
+
+// A jump that a newer jump supersedes (from another caller: pin banner vs
+// quote) shows no "Message not available"; the newer one completes.
+func TestSupersededJumpNoToast(t *testing.T) {
+	isolateExtensions(t)
+	b := newExtBackend()
+	const a = "alice@s.whatsapp.net"
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen(a),
+		uiStep{"two jumps", func(u *ui) bool {
+			h := u.c.host()
+			jumpToPinned(h, a, "never-stored") // pages back, then superseded
+			jumpOrToast(h, a, "al0000")         // the oldest message: found
+			return true
+		}},
+		uiStep{"second found", func(u *ui) bool { return u.chatView.Highlighted() == "m_al0000" }},
+		uiStep{"no toast", func(u *ui) bool {
+			if u.toastLabel.Text() == "Message not available" {
+				failf("superseded jump toasted")
+			}
+			return true
+		}},
+		uiStep{"lone not found", func(u *ui) bool {
+			jumpOrToast(u.c.host(), a, "never-stored")
+			return true
+		}},
+		uiStep{"toast", func(u *ui) bool { return u.toastLabel.Text() == "Message not available" }},
+	)...)
+}
