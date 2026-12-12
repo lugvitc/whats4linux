@@ -144,13 +144,18 @@ var privacySnapshotTimeout = 2 * time.Second
 // must run in the event hook: whatsmeow's handlePrivacySettingsNotification
 // rewrites the cached struct's fields IN PLACE (parsePrivacySettings on the
 // pointer TryFetchPrivacySettings(ctx, false) returns) and then dispatches
-// the event synchronously on the same goroutine. Notifications are handled
-// one at a time on that goroutine, and no other whatsmeow code writes
-// through the cached pointer (SetPrivacySetting and a fresh
-// TryFetchPrivacySettings build a new struct and swap the pointer), so a
-// copy taken here cannot race a write. A copy taken anywhere else could:
-// even a fresh fetch (ignoreCache) returns the struct it stores as the new
-// cache, which the next notification rewrites in place.
+// the event synchronously on the same goroutine, so a copy taken here cannot
+// race the write of the notification that fired it. It is not fully
+// race-free: whatsmeow runs account_sync notifications on their own
+// goroutines (handleNotification: go handleAccountSyncNotification), so two
+// notifications in quick succession can still overlap; a torn read only
+// yields an unrecognised value, which applyPhonePrivacy skips, and the next
+// change or reconnect sync heals it. It never decides what is sent: receipt
+// types are passed explicitly. No other whatsmeow code writes through the
+// cached pointer (SetPrivacySetting and a fresh TryFetchPrivacySettings
+// build a new struct and swap the pointer). A copy taken anywhere else would
+// race more: even a fresh fetch (ignoreCache) returns the struct it stores
+// as the new cache, which the next notification rewrites in place.
 func (b *Backend) snapshotClientPrivacy() (types.PrivacySettings, bool) {
 	pc, err := b.privacyClientOf()
 	if err != nil {
