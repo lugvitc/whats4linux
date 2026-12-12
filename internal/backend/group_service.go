@@ -247,8 +247,9 @@ func (b *Backend) clock() time.Time {
 // notification since) is returned without network I/O; otherwise it is
 // fetched from WhatsApp. Errors: model.ErrInvalid (not a group JID),
 // model.ErrNotFound (the group does not exist); when we are no longer a
-// participant it returns the stored name with SelfIsMember false and a nil
-// error. Offline, the last cached value is returned (nil error) if there
+// participant it returns just the JID and stored name (SelfIsMember false,
+// no members) and a nil error. Concurrent fetches of one group share one
+// round trip. Offline, the last cached value is returned (nil error) if there
 // is one. Performs network and disk I/O; never call it on the GTK main
 // thread. No events follow (a changed name is stored and EventChatUpdate
 // published).
@@ -267,7 +268,7 @@ func (b *Backend) GroupDetails(ctx context.Context, chatID string) (model.GroupI
 	if info, ok := cache.details(id, b.clock()); ok {
 		return info, nil
 	}
-	gi, err := b.fetchGroupInfo(ctx, j)
+	gi, err := cache.fetchOnce(ctx, id, func(ctx context.Context) (*types.GroupInfo, error) { return b.fetchGroupInfo(ctx, j) })
 	switch {
 	case err == nil:
 		info := b.groupInfoFrom(gi)
@@ -276,9 +277,7 @@ func (b *Backend) GroupDetails(ctx context.Context, chatID string) (model.GroupI
 		b.cacheGroup(cache, id, gi, info)
 		return info, nil
 	case errors.Is(err, whatsmeow.ErrNotInGroup):
-		return cache.update(id, model.GroupInfo{JID: id, Name: b.storedName(id)}, b.clock(), func(g *model.GroupInfo) {
-			g.SelfIsMember, g.SelfIsAdmin = false, false
-		}), nil
+		return cache.markLeft(id, b.storedName(id), b.clock()), nil
 	case errors.Is(err, whatsmeow.ErrGroupNotFound):
 		return model.GroupInfo{}, fmt.Errorf("%w: group %s", model.ErrNotFound, id)
 	case ctx.Err() != nil:
@@ -345,9 +344,7 @@ func (b *Backend) LeaveGroup(ctx context.Context, chatID string) error {
 		return err
 	}
 	id := j.String()
-	info := cache.update(id, model.GroupInfo{JID: id, Name: b.storedName(id)}, b.clock(), func(g *model.GroupInfo) {
-		g.SelfIsMember, g.SelfIsAdmin = false, false
-	})
+	info := cache.markLeft(id, b.storedName(id), b.clock())
 	b.publish(model.Event{Type: model.EventGroupUpdate, ChatID: id, Group: &info})
 	b.publishChatUpdate(id)
 	return nil
@@ -381,5 +378,21 @@ func groupTimer(gi *types.GroupInfo) uint32 {
 func (b *Backend) cacheGroup(cache *adminCache, id string, gi *types.GroupInfo, info model.GroupInfo) {
 	now := b.clock()
 	cache.setFromInfo(id, info, now)
+	cache.addKeys(id, participantKeys(gi))
 	b.recordTimer(id, groupTimer(gi), now.Unix())
+}
+
+// participantKeys maps every raw form of gi's participants (JID, phone
+// number, LID; without device) to their admin flag.
+func participantKeys(gi *types.GroupInfo) map[string]bool {
+	keys := make(map[string]bool, 2*len(gi.Participants))
+	for _, p := range gi.Participants {
+		admin := p.IsAdmin || p.IsSuperAdmin
+		for _, j := range []types.JID{p.JID, p.PhoneNumber, p.LID} {
+			if !j.IsEmpty() {
+				keys[j.ToNonAD().String()] = keys[j.ToNonAD().String()] || admin
+			}
+		}
+	}
+	return keys
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
@@ -375,5 +376,86 @@ func TestGroupConcurrent(t *testing.T) {
 	waitTasks(b)
 	if errors.Is(ctx.Err(), context.Canceled) {
 		t.Fatal("ctx")
+	}
+}
+
+func TestGroupDetailsSingleflight(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	release := make(chan struct{})
+	answer := groupWith("G", participant("555@s.whatsapp.net", "", true, false))
+	g.groupInfo = func(ctx context.Context, j types.JID) (*types.GroupInfo, error) {
+		<-release
+		return answer(ctx, j)
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if info, err := b.GroupDetails(context.Background(), group); err != nil || info.Name != "G" {
+				t.Error(info, err)
+			}
+		}()
+	}
+	for g.count("GetGroupInfo") == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(10 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	if n := g.count("GetGroupInfo"); n != 1 {
+		t.Fatalf("concurrent fetches %d", n)
+	}
+}
+
+// Members known only by an unmapped LID (or raw form) still count.
+func TestAdminRawKeys(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	g.groupInfo = groupWith("G", types.GroupParticipant{JID: jid("333@lid"), PhoneNumber: jid("444@s.whatsapp.net"), IsAdmin: true},
+		participant("666@s.whatsapp.net", "", false, false))
+	if _, err := b.GroupDetails(context.Background(), group); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range []string{"333@lid", "333:7@lid", "444@s.whatsapp.net"} {
+		if !adminMayRevoke(b, group, dm, j) {
+			t.Errorf("%s not admin", j)
+		}
+	}
+	if adminMayRevoke(b, group, dm, "666@s.whatsapp.net") {
+		t.Fatal("member admin")
+	}
+	// A promotion by unmapped LID is known by that LID.
+	b.handleEvent(&events.GroupInfo{JID: jid(group), Promote: []types.JID{jid("888:1@lid")}})
+	if !adminMayRevoke(b, group, dm, "888@lid") {
+		t.Fatal("promoted LID")
+	}
+	// And a mapped LID by both forms.
+	b.handleEvent(&events.GroupInfo{JID: jid(group), Promote: []types.JID{jid("111@lid")}})
+	if !adminMayRevoke(b, group, dm, "111@lid") || !adminMayRevoke(b, group, dm, "999@s.whatsapp.net") {
+		t.Fatal("mapped LID promotion")
+	}
+}
+
+func TestLeftGroupClearsMembers(t *testing.T) {
+	b, g, clk := newGroupFake(t)
+	b.storeGroup(group, "Team", types.EmptyJID, false, false)
+	g.groupInfo = groupWith("Team", participant("777@s.whatsapp.net", "", true, false), participant("555@s.whatsapp.net", "", true, false))
+	if _, err := b.GroupDetails(context.Background(), group); err != nil {
+		t.Fatal(err)
+	}
+	clk.add(2 * groupDetailsTTL)
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, whatsmeow.ErrNotInGroup }
+	info, err := b.GroupDetails(context.Background(), group)
+	if err != nil || info.Members != nil || info.SelfIsMember || info.Name != "Team" || info.ParticipantCount != 0 {
+		t.Fatalf("not in group %+v %v", info, err)
+	}
+	if _, known := b.admins().isAdmin(group, "555@s.whatsapp.net"); known {
+		t.Fatal("stale admin data after leaving")
+	}
+	if err := b.LeaveGroup(context.Background(), group); err != nil {
+		t.Fatal(err)
+	}
+	if evs := ofType(drain(b), model.EventGroupUpdate); len(evs) != 1 || evs[0].Group.Members != nil {
+		t.Fatalf("leave event %+v", evs)
 	}
 }

@@ -45,6 +45,24 @@ func groupEventHook(b *Backend, s *session, evt any) {
 	}
 }
 
+// jidForms returns the canonical and the raw form (without device) of
+// each JID in js, skipping empty JIDs, so the admin cache knows a member by
+// either.
+func (b *Backend) jidForms(js []types.JID) []string {
+	out := make([]string, 0, 2*len(js))
+	for _, j := range js {
+		if j.IsEmpty() {
+			continue
+		}
+		c, r := b.canon(j).String(), j.ToNonAD().String()
+		out = append(out, c)
+		if r != c {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // canonStrings canonicalises js to strings, skipping empty JIDs.
 func (b *Backend) canonStrings(js []types.JID) []string {
 	out := make([]string, 0, len(js))
@@ -64,8 +82,8 @@ func (b *Backend) onGroupInfo(s *session, v *events.GroupInfo) {
 	cache := adminsOf(s)
 	self := b.self()
 	selfStrs := append(self.strings(), b.canonStrings([]types.JID{self.PN, self.LID})...)
-	cache.applyChange(id, b.canonStrings(v.Promote), b.canonStrings(v.Demote), b.canonStrings(v.Join),
-		b.canonStrings(v.Leave), selfStrs...)
+	cache.applyChange(id, b.jidForms(v.Promote), b.jidForms(v.Demote), b.jidForms(v.Join),
+		b.jidForms(v.Leave), selfStrs...)
 	if e := v.Ephemeral; e != nil {
 		secs := e.DisappearingTimer
 		if !e.IsEphemeral {
@@ -81,9 +99,7 @@ func (b *Backend) onGroupInfo(s *session, v *events.GroupInfo) {
 	}
 	ev := model.Event{Type: model.EventGroupUpdate, ChatID: id}
 	if hasSelf(v.Leave, self) || v.Delete != nil { // we were removed, left on another device, or it was deleted
-		info := cache.update(id, model.GroupInfo{JID: id, Name: b.storedName(id)}, b.clock(), func(g *model.GroupInfo) {
-			g.SelfIsMember, g.SelfIsAdmin = false, false
-		})
+		info := cache.markLeft(id, b.storedName(id), b.clock())
 		ev.Group = &info
 	} else {
 		cache.invalidate(id)
