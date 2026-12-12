@@ -320,6 +320,22 @@ func (s *galleryStub) callCount() int {
 	return s.calls
 }
 
+// scrollToBottom scrolls tab view v to its end. A window that gets no
+// frames (occluded on the test display) never lays the pushed page out,
+// and the list view keeps its adjustment at 0 × 0 until it does; then
+// the test stands in for that layout with a viewport at the bottom and
+// the adjustment's "changed" signal, as a real allocation would emit.
+func scrollToBottom(v *galleryTabView) {
+	adj := v.scroll.VAdjustment()
+	if adj.PageSize() > 0 {
+		v.geom = nil
+		adj.SetValue(adj.Upper())
+		return
+	}
+	v.geom = func() (float64, float64, float64) { return 900, 1000, 100 }
+	adj.Emit("changed")
+}
+
 // stepScrollToDone pages tab k to the end by scrolling.
 func stepScrollToDone(k model.GalleryKind) uiStep {
 	return uiStep{"scroll to the end", func(u *ui) bool {
@@ -328,12 +344,74 @@ func stepScrollToDone(k model.GalleryKind) uiStep {
 			return true
 		}
 		if !v.pager.loading {
-			adj := v.scroll.VAdjustment()
-			adj.SetValue(adj.Upper())
+			scrollToBottom(v)
 			v.maybeMore()
 		}
 		return false
 	}}
+}
+
+// TestGalleryPagingRearms: paging waits while the list has no size (not
+// laid out yet, or the window gets no frames) and resumes from the
+// adjustment's "changed" signal once a layout gives it one, and from
+// scrolling past the threshold; it never needs another event.
+func TestGalleryPagingRearms(t *testing.T) {
+	setupGallery(t)
+	stub := newGalleryStub(newM5(t), fake.M5GroupID, 150, 0, 0)
+	var v *galleryTabView
+	var value, upper, size float64
+	runUISteps(t, stub, Options{}, steps(
+		stepLoaded,
+		stepInfo(fake.M5GroupID),
+		stepGalleryPreview,
+		stepGalleryPage(model.GalleryMedia),
+		uiStep{"no size: waits", func(u *ui) bool {
+			v = pageOf(u).views[model.GalleryMedia]
+			if len(v.pager.items) != galleryPageSize || v.pager.loading || v.pager.done {
+				failf("first page: %d items loading %v", len(v.pager.items), v.pager.loading)
+			}
+			v.geom = func() (float64, float64, float64) { return value, upper, size }
+			v.scroll.VAdjustment().Emit("changed")
+			v.maybeMore()
+			if v.pager.loading {
+				failf("paged without a viewport")
+			}
+			return true
+		}},
+		uiStep{"layout re-arms", func(u *ui) bool {
+			// A layout (content shorter than the view): "changed" alone
+			// pages on.
+			value, upper, size = 0, 500, 600
+			v.scroll.VAdjustment().Emit("changed")
+			if !v.pager.loading {
+				failf("allocation did not re-arm paging")
+			}
+			value, upper, size = 0, 10000, 1000 // the next layout fills the view
+			return true
+		}},
+		uiStep{"second page", func(u *ui) bool { return !v.pager.loading && len(v.pager.items) == 2*galleryPageSize }},
+		uiStep{"scroll re-arms", func(u *ui) bool {
+			// Scrolled above the threshold: no load; past it: load.
+			v.scroll.VAdjustment().Emit("value-changed")
+			if v.pager.loading {
+				failf("paged above the threshold")
+			}
+			value = 7000 // 7000+1000 ≥ 0.8×10000
+			v.scroll.VAdjustment().Emit("value-changed")
+			if !v.pager.loading {
+				failf("scrolling past the threshold did not page")
+			}
+			return true
+		}},
+		uiStep{"done", func(u *ui) bool { return !v.pager.loading && v.pager.done && len(v.pager.items) == 150 }},
+		uiStep{"done stops", func(u *ui) bool {
+			v.scroll.VAdjustment().Emit("changed")
+			if v.pager.loading {
+				failf("paged after done")
+			}
+			return true
+		}},
+	)...)
 }
 
 func TestGalleryPagingToDone(t *testing.T) {
@@ -601,6 +679,28 @@ func TestGalleryLiveMessage(t *testing.T) {
 		uiStep{"strip reloads once", func(u *ui) bool {
 			s := galleryOf(u)
 			return !s.loading && !s.queued && len(s.ids) == galleryPreviewCount && s.ids[0] == "m5-gif"
+		}},
+		uiStep{"unknown key", func(u *ui) bool {
+			// A list key without a row hides its cell (no stale content).
+			pageOf(u).views[model.GalleryMedia].store.Splice(0, 0, []string{"bogus"})
+			return true
+		}},
+		uiStep{"cell hidden", func(u *ui) bool {
+			v := pageOf(u).views[model.GalleryMedia]
+			if v.missing == 0 {
+				return false
+			}
+			hidden := 0
+			for _, c := range v.cells {
+				if !c.root.Visible() {
+					hidden++
+				}
+			}
+			if hidden != 1 {
+				failf("%d hidden cells", hidden)
+			}
+			v.store.Remove(0)
+			return true
 		}},
 		uiStep{"month boundary", func(u *ui) bool {
 			// A layout from another month is relabelled when shown again.
