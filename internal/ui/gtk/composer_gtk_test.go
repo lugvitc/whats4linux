@@ -11,7 +11,6 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -33,12 +32,7 @@ func TestComposerMentionsGTK(t *testing.T) {
 	if testing.Short() {
 		t.Skip("GTK test skipped in -short mode")
 	}
-	if os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("DISPLAY") == "" {
-		t.Skip("no display")
-	}
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	gtk.Init()
+	testUI(t)
 
 	fb, err := fake.New(fake.Options{Scenario: "default", Seed: 1, AvatarDir: t.TempDir(), StatusStep: time.Hour})
 	if err != nil {
