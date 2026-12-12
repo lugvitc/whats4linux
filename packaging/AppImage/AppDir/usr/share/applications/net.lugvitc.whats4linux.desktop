@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Whats4Linux
+Comment=Unofficial WhatsApp client for Linux
+Exec=whats4linux
+Icon=net.lugvitc.whats4linux
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+StartupNotify=true
