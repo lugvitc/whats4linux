@@ -73,8 +73,10 @@ type ChatView struct {
 	isGroup bool
 	drafts  map[string]string
 
-	settled bool // initial jump to bottom finished; paging allowed
-	pinning int  // frames left in the current pin-to-bottom
+	settled bool     // initial jump to bottom finished; paging allowed
+	stick   bool     // the view follows the bottom when rows grow (keepBottom)
+	seen    viewGeom // the adjustment as keepBottom last saw it
+	pinning int      // frames left in the current pin-to-bottom
 	tickID  uint
 	ticked  bool   // a pin frame ran since the stall watch was armed
 	stall   func() // stops the pin's stall watch; nil when none runs
@@ -539,6 +541,7 @@ func (v *ChatView) reveal(key string) {
 	if v.ctl.loaded {
 		v.settled = true
 	}
+	v.stick = false // the jump is not undone by rows growing below
 	v.list.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
 	v.clearHighlight()
 	v.highlight = key
@@ -631,9 +634,38 @@ func (v *ChatView) reportVisible() {
 
 // --- scrolling ---
 
-func (v *ChatView) atBottom() bool {
-	upper := v.adj.Upper()
-	return upper <= 0 || v.adj.Value()+v.adj.PageSize() >= upper-atBottomPx
+func (v *ChatView) atBottom() bool { return v.geom().atBottom() }
+
+// viewGeom is the scroll adjustment's state.
+type viewGeom struct{ value, upper, page float64 }
+
+func (v *ChatView) geom() viewGeom {
+	return viewGeom{v.adj.Value(), v.adj.Upper(), v.adj.PageSize()}
+}
+
+func (g viewGeom) atBottom() bool {
+	return g.upper <= 0 || g.value+g.page >= g.upper-atBottomPx
+}
+
+// keepBottom keeps a view that sat at the bottom there when rows change
+// height in place (a reaction pill, a link preview's poster, a picture or
+// a quote resolving) or the viewport shrinks: the content's end would
+// otherwise slide out of view. It runs on every adjustment change. A
+// change of value alone is a scroll (the user's, a jump, or ours) and
+// decides whether the view follows: it does while within atBottomPx of
+// the end. A change of the content or viewport size leaves that decision
+// alone, even when the list moved the value with it (GtkListView
+// re-anchors on relayout, often upwards), and scrolls a following view
+// back to the end. reveal (a jump) stops following explicitly.
+func (v *ChatView) keepBottom() {
+	prev, g := v.seen, v.geom()
+	v.seen = g
+	switch {
+	case g.upper == prev.upper && g.page == prev.page:
+		v.stick = g.atBottom()
+	case v.stick && g.upper-(g.value+g.page) > 0.5:
+		v.adj.SetValue(g.upper - g.page) // re-enters: a scroll that keeps stick
+	}
 }
 
 // pinToBottom scrolls to the last row and keeps it there for a few frames
@@ -703,6 +735,7 @@ func (v *ChatView) stopPin() {
 }
 
 func (v *ChatView) scrollEnd() {
+	v.stick = true
 	if n := v.keys.NItems(); n > 0 {
 		v.list.ScrollTo(n-1, gtk.ListScrollNone, nil)
 	}
@@ -713,6 +746,7 @@ func (v *ChatView) scrollEnd() {
 
 // scrolled runs when the viewport moves or the content size changes.
 func (v *ChatView) scrolled() {
+	v.keepBottom()
 	v.maybeLoadOlder()
 	v.reportVisible()
 }
