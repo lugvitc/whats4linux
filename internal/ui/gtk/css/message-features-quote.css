@@ -1,0 +1,127 @@
+/* Quoted messages and the reply bar (M3 T8). Sources: QuotedMessage.tsx
+ * (bubble quote: bg black/5, dark black/25, hover /10 and /35, rounded-lg,
+ * 4 px left border, p-2, text-xs, name h-4), ChatInput.tsx (reply preview
+ * card: rounded-xl, border gray-200, dark #242626). */
+
+/* ---------- bubble quote ---------- */
+
+button.quote {
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0 0 6px 0;
+  border: none;
+  border-radius: 8px;
+  box-shadow: none;
+  outline-offset: -2px;
+  background-color: rgba(0, 0, 0, 0.05);
+  background-image: none;
+  color: inherit;
+  font-weight: normal;
+}
+
+button.quote:hover {
+  background-color: rgba(0, 0, 0, 0.1);
+  background-image: none;
+}
+
+button.quote:active {
+  background-color: rgba(0, 0, 0, 0.14);
+  background-image: none;
+}
+
+.dark button.quote {
+  background-color: rgba(0, 0, 0, 0.25);
+}
+
+.dark button.quote:hover {
+  background-color: rgba(0, 0, 0, 0.35);
+}
+
+.dark button.quote:active {
+  background-color: rgba(0, 0, 0, 0.42);
+}
+
+.quote-box {
+  border-radius: 8px;
+}
+
+.quote-body {
+  padding: 8px;
+}
+
+.quote-name {
+  font-size: 11px;
+  font-weight: 600;
+  min-height: 16px;
+  margin-bottom: 4px;
+}
+
+.quote-snippet {
+  font-size: 12px;
+  color: #4b5563;
+}
+
+.dark .quote-snippet {
+  color: #d1d5db;
+}
+
+.quote-thumb {
+  margin: 6px 6px 6px 0;
+  border-radius: 6px;
+}
+
+/* ---------- reply bar ---------- */
+
+.reply-bar {
+  margin-bottom: 8px;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid #e5e7eb;
+  background-color: #ffffff;
+}
+
+.dark .reply-bar {
+  border-color: transparent;
+  background-color: @recv_bg_dark;
+}
+
+.reply-bar .quote-box {
+  border-radius: 6px;
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+.dark .reply-bar .quote-box {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.reply-bar .quote-snippet {
+  color: inherit;
+  opacity: 0.8;
+}
+
+button.reply-bar-close {
+  min-height: 0;
+  min-width: 0;
+  padding: 4px;
+  border: none;
+  border-radius: 9999px;
+  box-shadow: none;
+  background: none;
+  background-image: none;
+  color: #6b7280;
+}
+
+button.reply-bar-close:hover {
+  color: #374151;
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+.dark button.reply-bar-close {
+  color: #9ca3af;
+}
+
+.dark button.reply-bar-close:hover {
+  color: #e5e7eb;
+  background-color: rgba(255, 255, 255, 0.08);
+}
