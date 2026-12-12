@@ -55,6 +55,28 @@ func stepGalleryPage(kind model.GalleryKind) []uiStep {
 
 func pageOf(u *ui) *galleryPage { return galleryOf(u).page }
 
+// shownIDs are the IDs shown by tab k.
+func shownIDs(p *galleryPage, k model.GalleryKind) []string {
+	var ids []string
+	for _, m := range p.views[k].pager.items {
+		ids = append(ids, m.ID)
+	}
+	return ids
+}
+
+// boundTiles are the bound media tiles of tab k's list cells.
+func boundTiles(v *galleryTabView) map[string]*galleryTile {
+	out := map[string]*galleryTile{}
+	for _, c := range v.cells {
+		for _, t := range c.tiles {
+			if t.bound {
+				out[t.m.ID] = t
+			}
+		}
+	}
+	return out
+}
+
 func TestGallerySectionPreview(t *testing.T) {
 	setupGallery(t)
 	runUISteps(t, newM5(t), Options{}, steps(
@@ -63,17 +85,20 @@ func TestGallerySectionPreview(t *testing.T) {
 		stepGalleryPreview,
 		uiStep{"group strip", func(u *ui) bool {
 			p, s := panelOf(u), galleryOf(u)
-			if !slices.Contains(p.ids, "media") || len(s.tiles) != galleryPreviewCount || !s.strip.Visible() || s.empty.Visible() {
-				failf("strip: ids %v tiles %d", p.ids, len(s.tiles))
+			if !slices.Contains(p.ids, "media") || len(s.ids) != galleryPreviewCount || !s.strip.Visible() || s.empty.Visible() {
+				failf("strip: ids %v", s.ids)
 			}
 			for _, tl := range s.tiles {
-				if !tl.hasThumb {
+				if !tl.bound || !tl.hasThumb || !tl.root.Visible() {
 					failf("tile %s without thumbnail", tl.m.ID)
 				}
 			}
 			// Newest first: the GIF, the video, then the last image.
 			if s.ids[0] != "m5-gif" || s.ids[1] != "m5-video" {
 				failf("order %v", s.ids)
+			}
+			if !hasLabel(s.tiles[0].root, "GIF") || !hasLabel(s.tiles[1].root, "0:01") {
+				failf("badges %v %v", labels(s.tiles[0].root), labels(s.tiles[1].root))
 			}
 			expectLabels("strip", p.nav.stack, "Media, links and docs")
 			if hasLabel(p.nav.stack, "No media available") {
@@ -85,8 +110,8 @@ func TestGallerySectionPreview(t *testing.T) {
 		stepGalleryPreview,
 		uiStep{"contact without media", func(u *ui) bool {
 			s := galleryOf(u)
-			if len(s.tiles) != 0 || !s.empty.Visible() || s.strip.Visible() {
-				failf("contact strip %d", len(s.tiles))
+			if len(s.ids) != 0 || !s.empty.Visible() || s.strip.Visible() {
+				failf("contact strip %v", s.ids)
 			}
 			expectLabels("contact", panelOf(u).nav.stack, "Media, links and docs", "No media available")
 			return true
@@ -112,9 +137,6 @@ func TestGallerySectionWithoutCapability(t *testing.T) {
 	)...)
 }
 
-// tabCount is the number of item widgets of tab k.
-func tabCount(p *galleryPage, k model.GalleryKind) int { return len(p.views[k].items) }
-
 func TestGalleryTabsLoad(t *testing.T) {
 	setupGallery(t)
 	runUISteps(t, newM5(t), Options{}, steps(
@@ -125,8 +147,12 @@ func TestGalleryTabsLoad(t *testing.T) {
 		uiStep{"media", func(u *ui) bool {
 			p := pageOf(u)
 			v := p.views[model.GalleryMedia]
-			if tabCount(p, model.GalleryMedia) != fake.M5GalleryMedia || !v.pager.done || v.status() != "items" {
-				failf("media %d done %v status %s", tabCount(p, model.GalleryMedia), v.pager.done, v.status())
+			if len(shownIDs(p, model.GalleryMedia)) != fake.M5GalleryMedia || !v.pager.done || v.status() != "items" {
+				failf("media %d done %v status %s", len(shownIDs(p, model.GalleryMedia)), v.pager.done, v.status())
+			}
+			// 1 month header + 4 rows of 3 tiles.
+			if v.store.NItems() != 5 {
+				failf("rows %d", v.store.NItems())
 			}
 			if p.views[model.GalleryLinks].shown || p.views[model.GalleryDocs].shown {
 				failf("hidden tabs loaded early")
@@ -134,17 +160,20 @@ func TestGalleryTabsLoad(t *testing.T) {
 			if !p.tabs[model.GalleryMedia].Active() {
 				failf("media tab not active")
 			}
-			// Every tile has a thumbnail; the video shows a duration badge.
-			for id, it := range v.items {
-				if !it.tile.hasThumb {
-					failf("tile %s without thumbnail", id)
+			return true
+		}},
+		uiStep{"tiles bound", func(u *ui) bool {
+			tiles := boundTiles(pageOf(u).views[model.GalleryMedia])
+			if len(tiles) != fake.M5GalleryMedia {
+				return false
+			}
+			for id, tl := range tiles {
+				if !tl.hasThumb {
+					return id == "" // wait for thumbnails
 				}
 			}
-			if !hasLabel(v.items["m5-gif"].tile.root, "GIF") || len(labels(v.items["m5-video"].tile.root)) != 1 {
-				failf("badges: gif %q video %q", labels(v.items["m5-gif"].tile.root), labels(v.items["m5-video"].tile.root))
-			}
-			if p.queue.peak > maxThumbWorkers {
-				failf("thumbnail workers %d", p.queue.peak)
+			if !hasLabel(tiles["m5-gif"].root, "GIF") || !hasLabel(tiles["m5-video"].root, "0:01") {
+				failf("badges")
 			}
 			return true
 		}},
@@ -152,24 +181,27 @@ func TestGalleryTabsLoad(t *testing.T) {
 		uiStep{"links settled", func(u *ui) bool { return pageOf(u).settled(model.GalleryLinks) }},
 		uiStep{"links", func(u *ui) bool {
 			p := pageOf(u)
-			if tabCount(p, model.GalleryLinks) != fake.M5GalleryLinks || p.stack.VisibleChildName() != "links" {
-				failf("links %d", tabCount(p, model.GalleryLinks))
+			if len(shownIDs(p, model.GalleryLinks)) != fake.M5GalleryLinks || p.stack.VisibleChildName() != "links" {
+				failf("links %d", len(shownIDs(p, model.GalleryLinks)))
 			}
-			expectLabels("links", p.views[model.GalleryLinks].root, "Recycling schedule 2026", "example.org", "council.example.gov")
 			return true
+		}},
+		uiStep{"links bound", func(u *ui) bool {
+			return hasLabel(pageOf(u).views[model.GalleryLinks].root, "Recycling schedule 2026") &&
+				hasLabel(pageOf(u).views[model.GalleryLinks].root, "council.example.gov")
 		}},
 		uiStep{"docs tab", func(u *ui) bool { pageOf(u).tabs[model.GalleryDocs].SetActive(true); return true }},
 		uiStep{"docs settled", func(u *ui) bool { return pageOf(u).settled(model.GalleryDocs) }},
 		uiStep{"docs", func(u *ui) bool {
 			p := pageOf(u)
-			if tabCount(p, model.GalleryDocs) != fake.M5GalleryDocs {
-				failf("docs %d", tabCount(p, model.GalleryDocs))
+			if len(shownIDs(p, model.GalleryDocs)) != fake.M5GalleryDocs {
+				failf("docs %d", len(shownIDs(p, model.GalleryDocs)))
 			}
-			expectLabels("docs", p.views[model.GalleryDocs].root, "Parking_Rules.pdf", "Emergency_Contacts.pdf")
 			if p.tabs[model.GalleryMedia].Active() || p.tabs[model.GalleryLinks].Active() {
 				failf("tabs not exclusive")
 			}
-			return true
+			return hasLabel(p.views[model.GalleryDocs].root, "Parking_Rules.pdf") &&
+				hasLabel(p.views[model.GalleryDocs].root, "Emergency_Contacts.pdf")
 		}},
 	)...)
 }
@@ -288,6 +320,22 @@ func (s *galleryStub) callCount() int {
 	return s.calls
 }
 
+// stepScrollToDone pages tab k to the end by scrolling.
+func stepScrollToDone(k model.GalleryKind) uiStep {
+	return uiStep{"scroll to the end", func(u *ui) bool {
+		v := pageOf(u).views[k]
+		if v.pager.done && !v.pager.loading {
+			return true
+		}
+		if !v.pager.loading {
+			adj := v.scroll.VAdjustment()
+			adj.SetValue(adj.Upper())
+			v.maybeMore()
+		}
+		return false
+	}}
+}
+
 func TestGalleryPagingToDone(t *testing.T) {
 	setupGallery(t)
 	stub := newGalleryStub(newM5(t), fake.M5GroupID, 150, 0, 0)
@@ -296,41 +344,26 @@ func TestGalleryPagingToDone(t *testing.T) {
 		stepInfo(fake.M5GroupID),
 		stepGalleryPreview,
 		stepGalleryPage(model.GalleryMedia),
-		uiStep{"scroll to the end", func(u *ui) bool {
-			v := pageOf(u).views[model.GalleryMedia]
-			if v.pager.done {
-				return true
-			}
-			if !v.pager.loading {
-				adj := v.scroll.VAdjustment()
-				adj.SetValue(adj.Upper())
-				v.maybeMore()
-			}
-			return false
-		}},
+		stepScrollToDone(model.GalleryMedia),
 		uiStep{"all pages", func(u *ui) bool {
 			p := pageOf(u)
 			v := p.views[model.GalleryMedia]
-			if tabCount(p, model.GalleryMedia) != 150 || len(v.pager.items) != 150 {
-				failf("paged %d", tabCount(p, model.GalleryMedia))
+			if len(v.pager.items) != 150 {
+				failf("paged %d", len(v.pager.items))
 			}
-			// 150 items over 5 months a day apart: month sections, each
-			// label once.
+			// 150 items a day apart: month headers, each label once.
 			var seen []string
-			for _, mo := range v.months {
-				if slices.Contains(seen, mo.label) {
-					failf("month %q twice", mo.label)
+			for _, k := range v.keys {
+				if r := v.byKey[k]; r.Header != "" {
+					if slices.Contains(seen, r.Header) {
+						failf("month %q twice", r.Header)
+					}
+					seen = append(seen, r.Header)
 				}
-				seen = append(seen, mo.label)
 			}
-			if len(seen) < 5 {
-				failf("months %v", seen)
+			if len(seen) < 5 || int(v.store.NItems()) != len(v.keys) {
+				failf("months %v rows %d/%d", seen, v.store.NItems(), len(v.keys))
 			}
-			// The strip and the page each run at most maxThumbWorkers.
-			if stub.thumbPeak.Load() > 2*maxThumbWorkers || p.queue.peak > maxThumbWorkers {
-				failf("thumbnail concurrency %d", stub.thumbPeak.Load())
-			}
-			// Links and docs of the stub are empty.
 			p.tabs[model.GalleryDocs].SetActive(true)
 			return true
 		}},
@@ -347,6 +380,34 @@ func TestGalleryPagingToDone(t *testing.T) {
 		uiStep{"links text", func(u *ui) bool {
 			if !hasLabel(pageOf(u).views[model.GalleryLinks].root, "No links") {
 				failf("no links text")
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestGalleryVirtualised(t *testing.T) {
+	setupGallery(t)
+	stub := newGalleryStub(newM5(t), fake.M5GroupID, 5000, 0, 0)
+	runUISteps(t, stub, Options{}, steps(
+		stepLoaded,
+		stepInfo(fake.M5GroupID),
+		stepGalleryPreview,
+		stepGalleryPage(model.GalleryMedia),
+		stepScrollToDone(model.GalleryMedia),
+		uiStep{"bounded widgets", func(u *ui) bool {
+			v := pageOf(u).views[model.GalleryMedia]
+			rows := int(v.store.NItems())
+			if len(v.pager.items) != 5000 || rows < 5000/galleryGridColumns {
+				failf("items %d rows %d", len(v.pager.items), rows)
+			}
+			// Only the rows near the viewport have widgets (GtkListView
+			// keeps about 200 items around the visible ones).
+			if v.created > 300 || len(v.cells) > 300 {
+				failf("%d cells for %d rows", v.created, rows)
+			}
+			if n := len(boundTiles(v)); n > 300*galleryGridColumns {
+				failf("%d bound tiles", n)
 			}
 			return true
 		}},
@@ -381,10 +442,9 @@ func TestGalleryErrorRetry(t *testing.T) {
 		uiStep{"recovered", func(u *ui) bool {
 			s := galleryOf(u)
 			v := s.page.views[model.GalleryMedia]
-			return s.loaded && !s.errBox.Visible() && len(s.tiles) == 3 && v.status() == "items" && len(v.items) == 5
+			return s.loaded && !s.errBox.Visible() && len(s.ids) == 3 && v.status() == "items" && len(v.pager.items) == 5
 		}},
 		uiStep{"later page error", func(u *ui) bool {
-			// A failing next page shows the inline retry, not the error page.
 			v := pageOf(u).views[model.GalleryMedia]
 			v.pager.done = false
 			stub.mu.Lock()
@@ -421,44 +481,41 @@ func TestGalleryCloseCancels(t *testing.T) {
 		stepInfo(fake.M5GroupID),
 		uiStep{"preview", func(u *ui) bool { s := galleryOf(u); return s != nil && s.loaded }},
 		stepGalleryPage(model.GalleryMedia)[0],
-		uiStep{"thumbnails busy", func(u *ui) bool {
+		uiStep{"thumbnails asked", func(u *ui) bool {
 			page = pageOf(u)
 			view = page.views[model.GalleryMedia]
-			return len(view.items) == 40 && page.queue.running == maxThumbWorkers
+			return len(view.pager.items) == 40 && len(boundTiles(view)) > 0 && stub.thumbActive.Load() > 0
 		}},
-		uiStep{"bounded", func(u *ui) bool {
-			if page.queue.running > maxThumbWorkers || len(page.queue.pending) != 40-maxThumbWorkers {
-				failf("running %d pending %d", page.queue.running, len(page.queue.pending))
-			}
-			// A load in flight when the panel closes.
+		uiStep{"close during loads", func(u *ui) bool {
 			stub.mu.Lock()
 			stub.gate = make(chan struct{})
 			stub.mu.Unlock()
 			view.pager.done = false
-			view.load()
+			view.load() // a page load in flight when the panel closes
 			u.c.Host().CloseSidePanel(chatInfoPanelID)
 			return true
 		}},
 		uiStep{"cancelled", func(u *ui) bool {
-			if !page.closed || page.ctx.Err() == nil || len(page.queue.pending) != 0 {
+			if !page.closed || page.ctx.Err() == nil {
 				failf("page not closed")
 			}
-			return stub.thumbActive.Load() == 0
-		}},
-		uiStep{"nothing after close", func(u *ui) bool {
-			close(stub.gate)
-			close(stub.thumbGate)
-			if len(view.items) != 40 || page.queue.peak > maxThumbWorkers || stub.thumbPeak.Load() > maxThumbWorkers+galleryPreviewCount {
-				failf("items %d peak %d", len(view.items), stub.thumbPeak.Load())
+			if n := len(boundTiles(view)); n != 0 {
+				failf("%d tiles still bound", n)
 			}
 			if g := galleryHubs[u.c.Host()]; g != nil {
 				failf("hub kept %d sections %d pages", len(g.sections), len(g.pages))
 			}
+			close(stub.gate)
+			close(stub.thumbGate)
 			return true
 		}},
-		uiStep{"settle", func(u *ui) bool {
-			if len(view.items) != 40 || stub.thumbCalls.Load() > maxThumbWorkers+galleryPreviewCount {
-				failf("after close: items %d thumbnail calls %d", len(view.items), stub.thumbCalls.Load())
+		uiStep{"settled", func(u *ui) bool { return mediaDownloadsFor(u.c.Host()).Settled() && mediaLoaderFor(u.c.Host()).Idle() }},
+		uiStep{"nothing after close", func(u *ui) bool {
+			if len(view.pager.items) != 40 || len(boundTiles(view)) != 0 {
+				failf("after close: items %d", len(view.pager.items))
+			}
+			if n := stub.thumbCalls.Load(); int(n) > view.created*galleryGridColumns+galleryPreviewCount {
+				failf("%d thumbnail calls for %d cells", n, view.created)
 			}
 			return true
 		}},
@@ -484,29 +541,26 @@ func TestGalleryDeleteRemovesTile(t *testing.T) {
 		uiStep{"removed", func(u *ui) bool {
 			p, s := pageOf(u), galleryOf(u)
 			v := p.views[model.GalleryMedia]
-			if v.items["m5-gif"] != nil || v.items["m5-media-00"] != nil {
+			ids := shownIDs(p, model.GalleryMedia)
+			if slices.Contains(ids, "m5-gif") || slices.Contains(ids, "m5-media-00") {
 				return false
 			}
-			if len(v.items) != fake.M5GalleryMedia-2 || len(v.pager.items) != fake.M5GalleryMedia-2 {
-				failf("left %d", len(v.items))
+			if len(ids) != fake.M5GalleryMedia-2 || boundTiles(v)["m5-gif"] != nil {
+				failf("left %d", len(ids))
 			}
-			return !slices.Contains(s.ids, "m5-gif") && len(s.tiles) == galleryPreviewCount
+			return !s.loading && !slices.Contains(s.ids, "m5-gif") && len(s.ids) == galleryPreviewCount
 		}},
-		uiStep{"month emptied", func(u *ui) bool {
-			// Removing every item of a tab removes its months and shows
-			// the empty text.
+		uiStep{"all removed", func(u *ui) bool {
 			v := pageOf(u).views[model.GalleryMedia]
-			var ids []string
-			for id := range v.items {
-				ids = append(ids, id)
-			}
-			onGalleryEvent(u.c.Host(), model.Event{Type: model.EventMessageDeleted, ChatID: fake.M5GroupID, MessageIDs: ids})
-			if len(v.items) != 0 || len(v.months) != 0 || v.status() != "empty" {
-				failf("after removing all: %d items %d months %s", len(v.items), len(v.months), v.status())
+			onGalleryEvent(u.c.Host(), model.Event{Type: model.EventMessageDeleted, ChatID: fake.M5GroupID,
+				MessageIDs: shownIDs(pageOf(u), model.GalleryMedia)})
+			if len(v.pager.items) != 0 || v.store.NItems() != 0 || v.status() != "empty" {
+				failf("after removing all: %d items %d rows %s", len(v.pager.items), v.store.NItems(), v.status())
 			}
 			// Events of other chats or without IDs change nothing.
 			onGalleryEvent(u.c.Host(), model.Event{Type: model.EventMessageRemoved, ChatID: fake.M5GroupID})
 			onGalleryEvent(u.c.Host(), model.Event{Type: model.EventNewMessage})
+			onGalleryEvent(u.c.Host(), model.Event{Type: model.EventMediaProgress, ChatID: fake.M5GroupID})
 			return true
 		}},
 	)...)
@@ -531,22 +585,95 @@ func TestGalleryLiveMessage(t *testing.T) {
 			other.ID, other.ChatID = "other", "x@g.us"
 			onGalleryEvent(h, model.Event{Type: model.EventNewMessage, Message: &other})
 			p := pageOf(u)
-			v := p.views[model.GalleryMedia]
-			if v.items["live-img"] == nil || v.pager.items[0].ID != "live-img" || v.items["other"] != nil {
-				failf("live image not on top")
+			ids := shownIDs(p, model.GalleryMedia)
+			if ids[0] != "live-img" || slices.Contains(ids, "other") || len(ids) != fake.M5GalleryMedia+1 {
+				failf("live image not on top: %v", ids)
 			}
-			if v.months[0].label != "This month" || v.months[0].count < 1 {
-				failf("month %q", v.months[0].label)
+			if r := p.views[model.GalleryMedia].byKey[p.views[model.GalleryMedia].keys[0]]; r.Header != "This month" {
+				failf("first row %+v", r)
 			}
 			// Docs was never shown: the first load will include it.
-			if len(p.views[model.GalleryDocs].items) != 0 {
-				failf("docs prepended before load")
+			if len(p.views[model.GalleryDocs].pager.items) != 0 {
+				failf("docs inserted before load")
 			}
 			return true
 		}},
-		uiStep{"strip reloads", func(u *ui) bool {
+		uiStep{"strip reloads once", func(u *ui) bool {
 			s := galleryOf(u)
-			return !s.loading && len(s.ids) == galleryPreviewCount
+			return !s.loading && !s.queued && len(s.ids) == galleryPreviewCount && s.ids[0] == "m5-gif"
+		}},
+		uiStep{"month boundary", func(u *ui) bool {
+			// A layout from another month is relabelled when shown again.
+			v := pageOf(u).views[model.GalleryMedia]
+			v.month--
+			v.relabel()
+			if v.month != galleryMonthKey(time.Now()) {
+				failf("not relabelled")
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestGalleryMessageUpdate(t *testing.T) {
+	setupGallery(t)
+	runUISteps(t, newM5(t), Options{}, steps(
+		stepLoaded,
+		stepInfo(fake.M5GroupID),
+		stepGalleryPreview,
+		stepGalleryPage(model.GalleryLinks),
+		uiStep{"link removed by an edit", func(u *ui) bool {
+			h := u.c.Host()
+			p := pageOf(u)
+			edited := model.Message{ID: "m5-link-1", ChatID: fake.M5GroupID, Text: "Lost cat poster (found!)", At: time.Now().Add(-time.Hour)}
+			onGalleryEvent(h, model.Event{Type: model.EventMessageUpdate, ChatID: fake.M5GroupID, Message: &edited})
+			if slices.Contains(shownIDs(p, model.GalleryLinks), "m5-link-1") {
+				failf("edited link kept")
+			}
+			// An edit adding a link to a shown text joins the tab at its place.
+			msg, _ := h.Message(fake.M5GroupID, "m5-g-last")
+			url := "https://new.example/x"
+			msg.Text = "see " + url
+			msg.Entities = []model.Entity{urlEnt(4, len(url), url)}
+			onGalleryEvent(h, model.Event{Type: model.EventMessageUpdate, ChatID: fake.M5GroupID, Message: &msg})
+			ids := shownIDs(p, model.GalleryLinks)
+			if ids[0] != "m5-g-last" || len(ids) != fake.M5GalleryLinks {
+				failf("added link %v", ids)
+			}
+			// An edit of a shown link bumps its revision (rebinds the row).
+			msg.Text = "see again " + url
+			msg.Entities = []model.Entity{urlEnt(10, len(url), url)}
+			onGalleryEvent(h, model.Event{Type: model.EventMessageUpdate, ChatID: fake.M5GroupID, Message: &msg})
+			if p.views[model.GalleryLinks].rev["m5-g-last"] != 1 {
+				failf("revision %d", p.views[model.GalleryLinks].rev["m5-g-last"])
+			}
+			// ID-only updates re-read the message from the chat view.
+			onGalleryEvent(h, model.Event{Type: model.EventMessageUpdate, ChatID: fake.M5GroupID, MessageIDs: []string{"m5-link-3", "unknown"}})
+			return true
+		}},
+		uiStep{"thumbnail ready", func(u *ui) bool {
+			p := pageOf(u)
+			p.tabs[model.GalleryMedia].SetActive(true)
+			v := p.views[model.GalleryMedia]
+			if !v.shown {
+				return false
+			}
+			if !p.settled(model.GalleryMedia) {
+				return false
+			}
+			m := v.pager.items[3]
+			md := *m.Media
+			md.ThumbPath = m.Media.ThumbPath + ".new"
+			onGalleryEvent(u.c.Host(), model.Event{Type: model.EventMediaProgress, ChatID: fake.M5GroupID, MessageIDs: []string{m.ID}, Media: &md})
+			if v.pager.items[3].Media.ThumbPath != md.ThumbPath || v.rev[m.ID] != 1 {
+				failf("thumbnail not applied")
+			}
+			// The same path again changes nothing.
+			onGalleryEvent(u.c.Host(), model.Event{Type: model.EventMediaProgress, ChatID: fake.M5GroupID, MessageIDs: []string{m.ID}, Media: &md})
+			if v.rev[m.ID] != 1 {
+				failf("unchanged thumbnail rebound")
+			}
+			return true
 		}},
 	)...)
 }
@@ -568,8 +695,11 @@ func TestGalleryActivate(t *testing.T) {
 		}},
 		stepGalleryPage(model.GalleryLinks),
 		uiStep{"link", func(u *ui) bool {
-			v := pageOf(u).views[model.GalleryLinks]
-			v.items["m5-link-1"].row.root.Emit("clicked")
+			r := pageOf(u).views[model.GalleryLinks].rowFor["m5-link-1"]
+			if r == nil {
+				return false
+			}
+			r.root.Emit("clicked")
 			if !slices.Equal(opened, []string{"https://example.com/lost/miso"}) {
 				failf("opened %v", opened)
 			}
@@ -577,11 +707,42 @@ func TestGalleryActivate(t *testing.T) {
 			return true
 		}},
 		uiStep{"docs settled", func(u *ui) bool { return pageOf(u).settled(model.GalleryDocs) }},
-		uiStep{"doc", func(u *ui) bool {
-			pageOf(u).views[model.GalleryDocs].items["m5-doc-2"].row.root.Emit("clicked")
+		uiStep{"doc twice", func(u *ui) bool {
+			r := pageOf(u).views[model.GalleryDocs].rowFor["m5-doc-2"]
+			if r == nil {
+				return false
+			}
+			r.root.Emit("clicked")
+			busy := r.spinner.Visible()
+			r.root.Emit("clicked") // ignored while in flight
+			if !busy && len(launched) == 0 {
+				failf("no feedback while downloading")
+			}
 			return true
 		}},
-		uiStep{"launched", func(u *ui) bool { return len(launched) == 1 }},
+		uiStep{"launched once", func(u *ui) bool {
+			if len(launched) > 1 {
+				failf("launched %v", launched)
+			}
+			return len(launched) == 1 && !pageOf(u).views[model.GalleryDocs].rowFor["m5-doc-2"].spinner.Visible()
+		}},
+		uiStep{"progress", func(u *ui) bool {
+			p := pageOf(u)
+			p.docBusy["m5-doc-1"] = ""
+			md := model.Media{State: model.MediaDownloading, Progress: 40}
+			onGalleryEvent(u.c.Host(), model.Event{Type: model.EventMediaProgress, ChatID: fake.M5GroupID, MessageIDs: []string{"m5-doc-1"}, Media: &md})
+			if r := p.views[model.GalleryDocs].rowFor["m5-doc-1"]; r != nil && r.sub.Text() != "Downloading… 40%" {
+				failf("progress %q", r.sub.Text())
+			}
+			md.Progress = 0
+			p.mediaChanged("m5-doc-1", &md)
+			if p.docBusy["m5-doc-1"] != "Downloading…" {
+				failf("progress text %q", p.docBusy["m5-doc-1"])
+			}
+			delete(p.docBusy, "m5-doc-1")
+			p.views[model.GalleryDocs].refreshBusy("m5-doc-1")
+			return true
+		}},
 		uiStep{"media tile", func(u *ui) bool {
 			if toast(u) == "Couldn't find this message in the chat" {
 				failf("jump failed")
@@ -591,7 +752,11 @@ func TestGalleryActivate(t *testing.T) {
 		}},
 		uiStep{"media settled", func(u *ui) bool { return pageOf(u).settled(model.GalleryMedia) }},
 		uiStep{"tile", func(u *ui) bool {
-			pageOf(u).views[model.GalleryMedia].items["m5-media-03"].tile.root.Emit("clicked")
+			tl := boundTiles(pageOf(u).views[model.GalleryMedia])["m5-media-03"]
+			if tl == nil {
+				return false
+			}
+			tl.root.Emit("clicked")
 			galleryJump(u.c.Host(), fake.M5GroupID, "no-such-message")
 			return true
 		}},
@@ -626,14 +791,18 @@ func TestGalleryDocWithoutMediaService(t *testing.T) {
 		uiStep{"strip thumbs from ThumbPath", func(u *ui) bool {
 			for _, tl := range galleryOf(u).tiles {
 				if !tl.hasThumb {
-					failf("no thumb without MediaService")
+					return false
 				}
 			}
 			return true
 		}},
 		stepGalleryPage(model.GalleryDocs),
 		uiStep{"doc toast", func(u *ui) bool {
-			pageOf(u).views[model.GalleryDocs].items["m5-doc-0"].row.root.Emit("clicked")
+			r := pageOf(u).views[model.GalleryDocs].rowFor["m5-doc-0"]
+			if r == nil {
+				return false
+			}
+			r.root.Emit("clicked")
 			if toast(u) != "Download not available" {
 				failf("toast %q", toast(u))
 			}
@@ -669,15 +838,16 @@ func TestGalleryBackRow(t *testing.T) {
 			if g := galleryHubs[u.c.Host()]; g == nil || len(g.pages) != 0 || len(g.sections) != 1 {
 				failf("hub after back")
 			}
-			// The info page is still live and Escape now closes the panel.
 			if u.c.Host().SidePanelID() != chatInfoPanelID {
 				failf("panel closed by back")
 			}
 			page.close() // idempotent
 			page.newMessage(model.Message{ID: "x", Kind: model.KindImage})
+			page.update(model.Message{ID: "x", Kind: model.KindImage})
+			page.mediaChanged("x", &model.Media{})
 			page.remove([]string{"x"})
 			page.show(model.GalleryLinks)
-			page.openDoc(model.Message{})
+			page.openDoc(model.Message{ID: "x"})
 			return true
 		}},
 		uiStep{"start tab fallback", func(u *ui) bool {

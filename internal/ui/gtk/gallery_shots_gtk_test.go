@@ -50,7 +50,7 @@ func TestGalleryShotActions(t *testing.T) {
 						return true
 					}
 					s := galleryOf(u)
-					if s == nil || len(s.tiles) != galleryPreviewCount {
+					if s == nil || len(s.ids) != galleryPreviewCount {
 						failf("%s: strip", name)
 						return true
 					}

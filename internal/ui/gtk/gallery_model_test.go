@@ -1,18 +1,9 @@
 package gtkui
 
 import (
-	"bytes"
-	"context"
-	"errors"
 	"fmt"
-	"image"
-	"image/png"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,9 +54,25 @@ func gmsg(id string, at time.Time) model.Message {
 	return model.Message{ID: id, At: at, Kind: model.KindImage}
 }
 
-func TestGroupGalleryByMonth(t *testing.T) {
+func rowIDs(rows []galleryGridRow) string {
+	var out []string
+	for _, r := range rows {
+		if r.Header != "" {
+			out = append(out, "#"+r.Header)
+			continue
+		}
+		var ids []string
+		for _, m := range r.Items {
+			ids = append(ids, m.ID)
+		}
+		out = append(out, strings.Join(ids, ","))
+	}
+	return strings.Join(out, " | ")
+}
+
+func TestGalleryRows(t *testing.T) {
 	now := time.Date(2026, time.March, 15, 12, 0, 0, 0, time.UTC)
-	if got := groupGalleryByMonth(nil, now); len(got) != 0 {
+	if got := galleryRows(nil, now, 3); len(got) != 0 {
 		t.Fatalf("nil: %v", got)
 	}
 	msgs := []model.Message{
@@ -75,36 +82,70 @@ func TestGroupGalleryByMonth(t *testing.T) {
 		gmsg("d", now.AddDate(0, -1, -2)),
 		gmsg("e", now.AddDate(-1, 0, 0)),
 		gmsg("f", now.AddDate(0, -1, -5)), // out of order: joins February
+		gmsg("g", now.AddDate(0, -1, -6)),
 	}
-	got := groupGalleryByMonth(msgs, now)
-	var labels []string
-	var ids [][]string
-	for _, s := range got {
-		labels = append(labels, s.Label)
-		var in []string
-		for _, m := range s.Items {
-			in = append(in, m.ID)
-		}
-		ids = append(ids, in)
+	if got := rowIDs(galleryRows(msgs, now, 3)); got != "#This month | a,b | #February | c,d,f | g | #March 2025 | e" {
+		t.Fatalf("3 per row: %s", got)
 	}
-	if !slices.Equal(labels, []string{"This month", "February", "March 2025"}) {
-		t.Fatalf("labels %v", labels)
+	if got := rowIDs(galleryRows(msgs[:2], now, 0)); got != "#This month | a | b" {
+		t.Fatalf("1 per row: %s", got)
 	}
-	if fmt.Sprint(ids) != "[[a b] [c d f] [e]]" {
-		t.Fatalf("ids %v", ids)
-	}
-	// 10 000 rows over 100 months.
+	// 10 000 items over 100 months: 100 headers + 100×34 rows.
 	var many []model.Message
 	for i := range 10000 {
 		many = append(many, gmsg(fmt.Sprint(i), now.AddDate(0, -i/100, 0)))
 	}
-	big := groupGalleryByMonth(many, now)
-	total := 0
-	for _, s := range big {
-		total += len(s.Items)
+	big := galleryRows(many, now, 3)
+	headers, total := 0, 0
+	for _, r := range big {
+		if r.Header != "" {
+			headers++
+		}
+		total += len(r.Items)
 	}
-	if len(big) != 100 || total != 10000 {
-		t.Fatalf("big: %d sections, %d items", len(big), total)
+	if headers != 100 || total != 10000 || len(big) != 100+100*34 {
+		t.Fatalf("big: %d headers %d items %d rows", headers, total, len(big))
+	}
+}
+
+func TestGalleryRowKeyAndDiff(t *testing.T) {
+	r := galleryGridRow{Items: []model.Message{{ID: "a"}, {ID: "b"}}}
+	h := galleryGridRow{Header: "May"}
+	if r.key(nil) == r.key(map[string]int{"b": 1}) || r.key(map[string]int{"x": 3}) != r.key(nil) {
+		t.Fatal("revision not in the key")
+	}
+	if h.key(map[string]int{"a": 1}) != h.key(nil) || h.key(nil) == (galleryGridRow{Header: "June"}).key(nil) {
+		t.Fatal("header keys")
+	}
+	// Keys survive C strings (GtkStringList): no NUL bytes.
+	for _, k := range []string{r.key(map[string]int{"a": 2}), h.key(nil), galleryGridRow{Items: []model.Message{{ID: "x\x00y"}}}.key(nil)} {
+		if strings.ContainsRune(k, 0) {
+			t.Fatalf("NUL in key %q", k)
+		}
+	}
+	cases := []struct {
+		old, next []string
+		pos, rem  int
+		added     []string
+	}{
+		{nil, nil, 0, 0, nil},
+		{nil, []string{"a", "b"}, 0, 0, []string{"a", "b"}},
+		{[]string{"a", "b"}, nil, 0, 2, nil},
+		{[]string{"a", "b", "c"}, []string{"a", "x", "c"}, 1, 1, []string{"x"}},
+		{[]string{"a", "b"}, []string{"n", "a", "b"}, 0, 0, []string{"n"}},
+		{[]string{"a", "b", "c"}, []string{"a", "c"}, 1, 1, nil},
+		{[]string{"a", "b"}, []string{"a", "b"}, 2, 0, nil},
+	}
+	for i, c := range cases {
+		sp := galleryDiff(c.old, c.next)
+		if sp.pos != c.pos || sp.removed != c.rem || !slices.Equal(sp.added, c.added) {
+			t.Errorf("case %d: %+v", i, sp)
+		}
+		// Applying the splice to old gives next.
+		got := slices.Concat(c.old[:sp.pos], sp.added, c.old[sp.pos+sp.removed:])
+		if !slices.Equal(got, c.next) && !(len(got) == 0 && len(c.next) == 0) {
+			t.Errorf("case %d: applied %v, want %v", i, got, c.next)
+		}
 	}
 }
 
@@ -195,20 +236,48 @@ func TestGalleryDocSubtitle(t *testing.T) {
 	}
 }
 
-func TestGalleryFileSizeAndDuration(t *testing.T) {
-	sizes := map[int64]string{-5: "0 B", 0: "0 B", 1023: "1023 B", 1024: "1 KB", 1536: "1.5 KB",
-		1258291: "1.2 MB", 2 << 30: "2 GB", 5 << 40: "5 TB", 5 << 50: "5120 TB"}
-	for n, want := range sizes {
-		if got := galleryFileSize(n); got != want {
-			t.Errorf("size %d: %q, want %q", n, got, want)
-		}
-	}
+func TestGalleryDurationAndThumbPath(t *testing.T) {
 	durs := map[time.Duration]string{-time.Second: "", 0: "", 7 * time.Second: "0:07", 192 * time.Second: "3:12",
 		3723 * time.Second: "1:02:03", 1400 * time.Millisecond: "0:01"}
 	for d, want := range durs {
-		if got := galleryDuration(d); got != want {
+		if got := galleryDuration(&model.Media{Duration: d}); got != want {
 			t.Errorf("duration %v: %q, want %q", d, got, want)
 		}
+	}
+	if galleryDuration(nil) != "" {
+		t.Error("nil media")
+	}
+	if galleryThumbPath(model.Message{Media: &model.Media{ThumbPath: "m"}, LinkPreview: &model.LinkPreview{ThumbPath: "l"}}) != "m" ||
+		galleryThumbPath(model.Message{LinkPreview: &model.LinkPreview{ThumbPath: "l"}}) != "l" ||
+		galleryThumbPath(model.Message{}) != "" {
+		t.Error("thumb path")
+	}
+}
+
+func TestGalleryDateAndMonths(t *testing.T) {
+	want := []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+	for m := time.January; m <= time.December; m++ {
+		if got := galleryMonthAbbr(m); got != want[m-1] {
+			t.Errorf("%v: %q", m, got)
+		}
+	}
+	if got := galleryDate(time.Date(2026, time.May, 9, 0, 0, 0, 0, time.UTC)); got != "9 May 2026" {
+		t.Errorf("date %q", got)
+	}
+	a := galleryMonthKey(time.Date(2026, time.January, 31, 23, 0, 0, 0, time.UTC))
+	b := galleryMonthKey(time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC))
+	c := galleryMonthKey(time.Date(2025, time.December, 1, 0, 0, 0, 0, time.UTC))
+	if a == b || c >= a || b != a+1 || a != c+1 {
+		t.Errorf("month keys %d %d %d", a, b, c)
+	}
+}
+
+func TestGalleryLinkBody(t *testing.T) {
+	if galleryLinkBody(model.Message{Text: " https://a.example "}, "https://a.example") != "" {
+		t.Error("body equal to link")
+	}
+	if got := galleryLinkBody(model.Message{Text: "see \xff https://a.example"}, "https://a.example"); got != "see \uFFFD https://a.example" {
+		t.Errorf("body %q", got)
 	}
 }
 
@@ -358,213 +427,17 @@ func TestGalleryPagerFailureRetryRemoveReset(t *testing.T) {
 	if p.remove(nil) {
 		t.Fatal("remove nil")
 	}
-	newer := model.Message{ID: "new"}
-	if !p.prepend(newer) || p.items[0].ID != "new" || p.prepend(newer) || p.prepend(model.Message{}) {
-		t.Fatal("prepend")
+	newer := model.Message{ID: "new", At: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
+	if !p.insert(newer) || p.items[0].ID != "new" || p.insert(newer) || p.insert(model.Message{}) {
+		t.Fatal("insert")
 	}
 	p.reset()
-	if len(p.items) != 0 || p.done || p.loading || p.started || p.prepend(newer) {
+	if len(p.items) != 0 || p.done || p.loading || p.started || p.insert(newer) || p.last != nil {
 		t.Fatal("reset")
 	}
 	var empty galleryPager
 	if empty.remove([]string{"x"}) {
 		t.Fatal("remove on empty pager")
-	}
-}
-
-func TestThumbQueue(t *testing.T) {
-	// post runs the main-thread half on a single goroutine, like GTK.
-	mainQ := make(chan func(), 1024)
-	post := func(f func()) { mainQ <- f }
-	q := newThumbQueue(context.Background(), post, maxThumbWorkers)
-	var active, peak atomic.Int32
-	release := make(chan struct{})
-	var applied []int
-	for i := range 20 {
-		q.add(thumbJob{
-			work: func(ctx context.Context) any {
-				n := active.Add(1)
-				for {
-					p := peak.Load()
-					if n <= p || peak.CompareAndSwap(p, n) {
-						break
-					}
-				}
-				<-release
-				active.Add(-1)
-				return i
-			},
-			apply: func(v any) { applied = append(applied, v.(int)) },
-		})
-	}
-	if q.running != maxThumbWorkers || len(q.pending) != 16 {
-		t.Fatalf("running %d pending %d", q.running, len(q.pending))
-	}
-	close(release)
-	for len(applied) < 20 {
-		(<-mainQ)()
-	}
-	if peak.Load() > maxThumbWorkers || q.peak != maxThumbWorkers {
-		t.Fatalf("peak %d / %d", peak.Load(), q.peak)
-	}
-	slices.Sort(applied)
-	if len(applied) != 20 || applied[0] != 0 || applied[19] != 19 {
-		t.Fatalf("applied %v", applied)
-	}
-	// A panicking apply does not stop the queue.
-	q.add(thumbJob{work: func(context.Context) any { return nil }, apply: func(any) { panic("boom") }})
-	ok := false
-	q.add(thumbJob{work: func(context.Context) any { return nil }, apply: func(any) { ok = true }})
-	(<-mainQ)()
-	(<-mainQ)()
-	if !ok || q.running != 0 {
-		t.Fatalf("after panic ok=%v running=%d", ok, q.running)
-	}
-}
-
-func TestThumbQueueClose(t *testing.T) {
-	mainQ := make(chan func(), 64)
-	q := newThumbQueue(context.Background(), func(f func()) { mainQ <- f }, 2)
-	var wg sync.WaitGroup
-	wg.Add(2)
-	var cancelled atomic.Int32
-	applied := 0
-	for range 5 {
-		q.add(thumbJob{
-			work: func(ctx context.Context) any {
-				defer wg.Done()
-				<-ctx.Done()
-				cancelled.Add(1)
-				return nil
-			},
-			apply: func(any) { applied++ },
-		})
-	}
-	q.close()
-	wg.Wait()
-	(<-mainQ)()
-	(<-mainQ)()
-	if cancelled.Load() != 2 || applied != 0 || len(q.pending) != 0 {
-		t.Fatalf("cancelled %d applied %d pending %d", cancelled.Load(), applied, len(q.pending))
-	}
-	q.add(thumbJob{work: func(context.Context) any { return nil }})
-	q.close()
-	if len(q.pending) != 0 || q.running != 0 {
-		t.Fatal("add after close")
-	}
-	// nil queue, nil post and nil work are no-ops.
-	var nq *thumbQueue
-	nq.add(thumbJob{})
-	nq.close()
-	np := newThumbQueue(context.Background(), nil, 0)
-	np.add(thumbJob{work: func(context.Context) any { return nil }})
-	if np.max != 1 || len(np.pending) != 0 {
-		t.Fatal("nil post")
-	}
-	np.add(thumbJob{})
-}
-
-// writeGalleryPNG writes a w×h PNG into dir and returns its path.
-func writeGalleryPNG(t *testing.T, dir, name string, w, h int) string {
-	t.Helper()
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	for i := range img.Pix {
-		img.Pix[i] = byte(i)
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		t.Fatal(err)
-	}
-	p := filepath.Join(dir, name)
-	if err := os.WriteFile(p, buf.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
-
-// thumbOnly is a MediaService whose MediaThumbnail returns path (or err).
-type thumbOnly struct {
-	model.MediaService
-	path  string
-	err   error
-	calls int
-}
-
-func (s *thumbOnly) MediaThumbnail(context.Context, string, string) (string, error) {
-	s.calls++
-	return s.path, s.err
-}
-
-func TestLoadGalleryThumb(t *testing.T) {
-	dir := t.TempDir()
-	big := writeGalleryPNG(t, dir, "big.png", 640, 480)
-	small := writeGalleryPNG(t, dir, "small.png", 40, 30)
-	ctx := context.Background()
-	img := model.Message{ID: "i", Kind: model.KindImage}
-
-	// ThumbPath decodes, centre-cropped and scaled to side.
-	m := img
-	m.Media = &model.Media{ThumbPath: big}
-	got, err := loadGalleryThumb(ctx, nil, "c", m, 100)
-	if err != nil || got.Bounds().Dx() != 100 || got.Bounds().Dy() != 100 {
-		t.Fatalf("thumb path: %v %v", err, got)
-	}
-	// Smaller than side: not upscaled.
-	m.Media = &model.Media{ThumbPath: small}
-	if got, err = loadGalleryThumb(ctx, nil, "c", m, 100); err != nil || got.Bounds().Dx() != 30 {
-		t.Fatalf("small: %v %v", err, got)
-	}
-	// side 0 keeps the crop.
-	if got, err = loadGalleryThumb(ctx, nil, "c", m, 0); err != nil || got.Bounds().Dx() != 30 {
-		t.Fatalf("side 0: %v", err)
-	}
-	// Missing ThumbPath file falls back to MediaThumbnail.
-	ms := &thumbOnly{path: big}
-	m.Media = &model.Media{ThumbPath: filepath.Join(dir, "missing.png")}
-	if got, err = loadGalleryThumb(ctx, ms, "c", m, 50); err != nil || got.Bounds().Dx() != 50 || ms.calls != 1 {
-		t.Fatalf("fallback: %v calls %d", err, ms.calls)
-	}
-	// No ThumbPath: MediaThumbnail.
-	m.Media = &model.Media{}
-	if _, err = loadGalleryThumb(ctx, ms, "c", m, 50); err != nil {
-		t.Fatalf("service: %v", err)
-	}
-	// Service says none, or the same broken path, or fails.
-	for _, s := range []*thumbOnly{{path: ""}, {path: m.Media.ThumbPath}, {err: errors.New("boom")}} {
-		if _, err = loadGalleryThumb(ctx, s, "c", m, 50); err == nil {
-			t.Fatalf("service %+v: no error", s)
-		}
-	}
-	broken := &thumbOnly{path: filepath.Join(dir, "missing.png")}
-	m.Media = &model.Media{ThumbPath: broken.path}
-	if _, err = loadGalleryThumb(ctx, broken, "c", m, 50); !errors.Is(err, errNoThumb) {
-		t.Fatalf("same broken path: %v", err)
-	}
-	// Without a service, or without media: no thumbnail.
-	m.Media = &model.Media{}
-	if _, err = loadGalleryThumb(ctx, nil, "c", m, 50); !errors.Is(err, errNoThumb) {
-		t.Fatalf("no service: %v", err)
-	}
-	if _, err = loadGalleryThumb(ctx, ms, "c", model.Message{ID: "t"}, 50); !errors.Is(err, errNoThumb) {
-		t.Fatalf("no media: %v", err)
-	}
-	// Link preview thumbnail.
-	link := model.Message{ID: "l", LinkPreview: &model.LinkPreview{ThumbPath: small}}
-	if _, err = loadGalleryThumb(ctx, nil, "c", link, 48); err != nil {
-		t.Fatalf("link preview: %v", err)
-	}
-	// A file that is not an image, a directory, a cancelled context.
-	txt := filepath.Join(dir, "x.txt")
-	os.WriteFile(txt, []byte("hello"), 0o600)
-	for _, p := range []string{txt, dir} {
-		if _, err = galleryDecodeThumb(p, 10); err == nil {
-			t.Fatalf("%s decoded", p)
-		}
-	}
-	cctx, cancel := context.WithCancel(ctx)
-	cancel()
-	if _, err = loadGalleryThumb(cctx, ms, "c", m, 50); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled: %v", err)
 	}
 }
 
@@ -579,5 +452,80 @@ func TestGalleryTileTooltip(t *testing.T) {
 		if got := galleryTileTooltip(m); got != want {
 			t.Errorf("%q, want %q", got, want)
 		}
+	}
+}
+
+func TestGalleryPagerAcceptAndCursor(t *testing.T) {
+	// Rejected messages are not shown, but paging moves past them.
+	p := galleryPager{accept: func(m model.Message) bool { return m.ID != "m00002" && m.ID != "m00003" }}
+	_, gen, _ := p.next()
+	added := p.loaded(gen, page(0, 4), 4)
+	if len(added) != 2 || len(p.items) != 2 || p.last == nil || p.last.ID != "m00003" {
+		t.Fatalf("added %v last %+v", added, p.last)
+	}
+	before, gen, _ := p.next()
+	if before.ID != "m00003" {
+		t.Fatalf("cursor %+v", before)
+	}
+	// A full page of rejected messages does not end paging.
+	p.accept = func(model.Message) bool { return false }
+	if added := p.loaded(gen, page(4, 4), 4); len(added) != 0 || p.done {
+		t.Fatalf("rejected page ended paging: %v", added)
+	}
+	p.accept = nil
+	_, gen, _ = p.next()
+	p.loaded(gen, page(8, 1), 4)
+	if !p.done || len(p.items) != 3 {
+		t.Fatalf("done %v items %d", p.done, len(p.items))
+	}
+	// An out-of-order page keeps the oldest cursor.
+	var q galleryPager
+	_, gen, _ = q.next()
+	q.loaded(gen, []model.Message{page(5, 1)[0], page(2, 1)[0]}, 5)
+	if q.last.ID != "m00005" {
+		t.Fatalf("oldest cursor %+v", q.last)
+	}
+}
+
+func TestGalleryPagerInsertReplace(t *testing.T) {
+	var p galleryPager
+	if p.insert(page(0, 1)[0]) {
+		t.Fatal("insert before the first page")
+	}
+	_, gen, _ := p.next()
+	p.loaded(gen, page(0, 3), 10) // short page: done
+	base := page(0, 1)[0].At
+	mid := model.Message{ID: "mid", At: base.Add(-90 * time.Second)} // between m00001 and m00002
+	if !p.insert(mid) {
+		t.Fatal("insert mid")
+	}
+	old := model.Message{ID: "old", At: base.Add(-time.Hour)}
+	if !p.insert(old) {
+		t.Fatal("insert older than all when done")
+	}
+	var ids []string
+	for _, m := range p.items {
+		ids = append(ids, m.ID)
+	}
+	if !slices.Equal(ids, []string{"m00000", "m00001", "mid", "m00002", "old"}) {
+		t.Fatalf("order %v", ids)
+	}
+	// While more pages remain, an older message waits for paging.
+	var q galleryPager
+	_, gen, _ = q.next()
+	q.loaded(gen, page(0, 3), 3)
+	if q.insert(old) || q.has("old") {
+		t.Fatal("older inserted before paging reached it")
+	}
+	q.accept = func(m model.Message) bool { return m.ID != "nope" }
+	if q.insert(model.Message{ID: "nope", At: base.Add(time.Hour)}) {
+		t.Fatal("rejected insert")
+	}
+	// replace swaps a shown message only.
+	if !p.replace(model.Message{ID: "mid", Text: "edited"}) || p.items[2].Text != "edited" {
+		t.Fatal("replace")
+	}
+	if p.replace(model.Message{ID: "absent"}) {
+		t.Fatal("replace absent")
 	}
 }

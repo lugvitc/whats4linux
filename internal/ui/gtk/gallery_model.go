@@ -1,11 +1,10 @@
 package gtkui
 
 import (
-	"context"
-	"fmt"
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -16,23 +15,17 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// Pure logic of the chat info gallery (M5 U2): month sections, link and
-// document labels, the pager and the bounded thumbnail queue. No GTK.
+// Pure logic of the chat info gallery (M5 U2): month labels, grid rows,
+// link and document labels and the pager. No GTK.
 
 const (
 	// galleryPageSize is one ChatGallery page.
 	galleryPageSize = 60
 	// galleryPreviewCount is the number of thumbnails in the info page strip.
 	galleryPreviewCount = 3
-	// maxThumbWorkers bounds concurrent thumbnail jobs of one gallery view.
-	maxThumbWorkers = 4
+	// galleryGridColumns is the number of media tiles per grid row.
+	galleryGridColumns = 3
 )
-
-// gallerySection is one month of gallery items (newest first).
-type gallerySection struct {
-	Label string
-	Items []model.Message
-}
 
 // galleryMonthLabel names the month of t relative to now, in now's zone:
 // "This month", the month name within now's year, else "January 2025".
@@ -47,7 +40,8 @@ func galleryMonthLabel(t, now time.Time) string {
 	case ty == ny:
 		return galleryMonthName(tm)
 	}
-	return fmt.Sprintf("%s %d", galleryMonthName(tm), ty)
+	// TRANSLATORS: a gallery section: month name, then the year.
+	return i18n.Tf("%[1]s %[2]d", galleryMonthName(tm), ty)
 }
 
 // galleryMonthName is the translated name of m (literal msgids for the
@@ -80,28 +74,124 @@ func galleryMonthName(m time.Month) string {
 	return i18n.T("December")
 }
 
-// groupGalleryByMonth splits msgs (newest→oldest) into month sections in
-// first-seen order; an out-of-order message joins its month's section.
-func groupGalleryByMonth(msgs []model.Message, now time.Time) []gallerySection {
-	var out []gallerySection
-	index := map[string]int{}
-	for _, m := range msgs {
-		label := galleryMonthLabel(m.At, now)
-		i, ok := index[label]
-		if !ok {
-			i = len(out)
-			index[label] = i
-			out = append(out, gallerySection{Label: label})
-		}
-		out[i].Items = append(out[i].Items, m)
+// galleryMonthAbbr is the translated short name of m ("Jan").
+func galleryMonthAbbr(m time.Month) string {
+	switch m {
+	case time.January:
+		return i18n.T("Jan")
+	case time.February:
+		return i18n.T("Feb")
+	case time.March:
+		return i18n.T("Mar")
+	case time.April:
+		return i18n.T("Apr")
+	case time.May:
+		return i18n.T("May") // the short and the long name are the same in English
+	case time.June:
+		return i18n.T("Jun")
+	case time.July:
+		return i18n.T("Jul")
+	case time.August:
+		return i18n.T("Aug")
+	case time.September:
+		return i18n.T("Sep")
+	case time.October:
+		return i18n.T("Oct")
+	case time.November:
+		return i18n.T("Nov")
 	}
-	return out
+	return i18n.T("Dec")
+}
+
+// galleryDate is the short date of t: "2 Jan 2026".
+func galleryDate(t time.Time) string {
+	y, m, d := t.Date()
+	// TRANSLATORS: a document's date: day, short month name, year.
+	return i18n.Tf("%[1]d %[2]s %[3]d", d, galleryMonthAbbr(m), y)
+}
+
+// galleryMonthKey identifies the calendar month of now (labels are
+// recomputed when it changes).
+func galleryMonthKey(now time.Time) int {
+	y, m, _ := now.Date()
+	return y*12 + int(m)
+}
+
+// galleryGridRow is one row of a gallery list: a month header (Header
+// set) or up to perRow items of one month.
+type galleryGridRow struct {
+	Header string
+	Items  []model.Message
+}
+
+// key identifies the row's content (list rebinding keeps unchanged
+// rows); rev counts in-place changes of a message. Keys go through a
+// GtkStringList (C strings), so the separators are control characters
+// other than NUL.
+func (r galleryGridRow) key(rev map[string]int) string {
+	if r.Header != "" {
+		return "h\x1f" + strings.ReplaceAll(r.Header, "\x00", "")
+	}
+	var b strings.Builder
+	b.WriteString("r")
+	for _, m := range r.Items {
+		b.WriteByte(0x1f)
+		b.WriteString(strings.ReplaceAll(m.ID, "\x00", ""))
+		if n := rev[m.ID]; n > 0 {
+			b.WriteByte(0x1e)
+			b.WriteString(strconv.Itoa(n))
+		}
+	}
+	return b.String()
+}
+
+// galleryDiff is the splice turning the shown keys old into next: equal
+// keys at both ends are kept, everything between is replaced.
+func galleryDiff(old, next []string) listSplice {
+	pre := 0
+	for pre < len(old) && pre < len(next) && old[pre] == next[pre] {
+		pre++
+	}
+	suf := 0
+	for suf < len(old)-pre && suf < len(next)-pre && old[len(old)-1-suf] == next[len(next)-1-suf] {
+		suf++
+	}
+	sp := listSplice{pos: pre, removed: len(old) - pre - suf}
+	if added := next[pre : len(next)-suf]; len(added) > 0 {
+		sp.added = slices.Clone(added)
+	}
+	return sp
+}
+
+// galleryRows lays items (newest→oldest) out as month headers followed by
+// rows of at most perRow items; a message out of order joins its month
+// (sections keep first-seen order).
+func galleryRows(items []model.Message, now time.Time, perRow int) []galleryGridRow {
+	perRow = max(perRow, 1)
+	var labels []string
+	months := map[string][]model.Message{}
+	for _, m := range items {
+		l := galleryMonthLabel(m.At, now)
+		if _, ok := months[l]; !ok {
+			labels = append(labels, l)
+		}
+		months[l] = append(months[l], m)
+	}
+	var rows []galleryGridRow
+	for _, l := range labels {
+		rows = append(rows, galleryGridRow{Header: l})
+		ms := months[l]
+		for i := 0; i < len(ms); i += perRow {
+			rows = append(rows, galleryGridRow{Items: ms[i:min(i+perRow, len(ms))]})
+		}
+	}
+	return rows
 }
 
 // galleryLink returns the first openable http(s) link of m: URL entities
 // (their normalized Data, else the text they cover), then the link
 // preview. host is the lower-case host without "www." (IDN hosts stay as
-// written).
+// written; link is the escaped URI handed to the launcher).
 func galleryLink(m model.Message) (link, host string, ok bool) {
 	try := func(raw string) bool {
 		u, good := view.OpenableLink(raw)
@@ -141,6 +231,16 @@ func galleryLinkTitle(m model.Message, link string) string {
 	return link
 }
 
+// galleryLinkBody is the message text under a link row ("" when it is
+// just the link).
+func galleryLinkBody(m model.Message, link string) string {
+	t := strings.TrimSpace(validText(m.Text))
+	if t == link {
+		return ""
+	}
+	return t
+}
+
 // galleryDocName is a document's file name ("Document" when unknown).
 func galleryDocName(m model.Message) string {
 	name := m.FileName
@@ -171,46 +271,36 @@ func galleryDocSubtitle(m model.Message) string {
 		parts = append(parts, ext)
 	}
 	if m.Media != nil && m.Media.Size > 0 {
-		parts = append(parts, galleryFileSize(m.Media.Size))
+		parts = append(parts, view.FormatFileSize(m.Media.Size))
 	}
 	if !m.At.IsZero() {
-		parts = append(parts, m.At.Local().Format("2 Jan 2006"))
+		parts = append(parts, galleryDate(m.At.Local()))
 	}
 	return strings.Join(parts, " · ")
 }
 
-// galleryFileSize formats n bytes like React formatSize: "512 B", "1 KB",
-// "1.5 MB", "2 GB" (one decimal, a trailing ".0" dropped).
-func galleryFileSize(n int64) string {
-	if n < 1024 {
-		return fmt.Sprintf("%d B", max(n, 0))
-	}
-	units := []string{"KB", "MB", "GB", "TB"}
-	v := float64(n) / 1024
-	u := 0
-	for v >= 1024 && u < len(units)-1 {
-		v /= 1024
-		u++
-	}
-	s := strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0")
-	return s + " " + units[u]
-}
-
-// galleryDuration formats a video length: "0:07", "3:12", "1:02:03";
-// "" when unknown (≤ 0).
-func galleryDuration(d time.Duration) string {
-	if d <= 0 {
+// galleryDuration is a video tile's length ("" when unknown).
+func galleryDuration(md *model.Media) string {
+	if md == nil || md.Duration <= 0 {
 		return ""
 	}
-	s := int64(d.Round(time.Second) / time.Second)
-	if s >= 3600 {
-		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+	return view.FormatClock(md.Duration)
+}
+
+// galleryThumbPath is the cached thumbnail of m ("" = none yet).
+func galleryThumbPath(m model.Message) string {
+	switch {
+	case m.Media != nil:
+		return m.Media.ThumbPath
+	case m.LinkPreview != nil:
+		return m.LinkPreview.ThumbPath
 	}
-	return fmt.Sprintf("%d:%02d", s/60, s%60)
+	return ""
 }
 
 // inGalleryKind reports whether m belongs to tab kind (as the backend
-// query selects: images and videos, documents, messages with links).
+// query selects: images and videos, documents, messages with an
+// openable link).
 func inGalleryKind(m model.Message, kind model.GalleryKind) bool {
 	if m.Deleted {
 		return false
@@ -232,13 +322,17 @@ func validText(s string) string { return strings.ToValidUTF8(s, "�") }
 
 // --- pager -------------------------------------------------------------
 
-// galleryPager tracks one tab's loaded items newest→oldest and its paging
+// galleryPager tracks one tab's shown items newest→oldest and its paging
 // state. gen bumps on every request and reset, so a late result of an
-// older request is ignored. Main thread only.
+// older request is ignored. accept (optional) filters what is shown
+// (links without an openable URL); paging still advances past rejected
+// messages. Main thread only.
 type galleryPager struct {
 	items   []model.Message
-	ids     map[string]bool
-	done    bool // the oldest item is loaded
+	accept  func(model.Message) bool
+	seen    map[string]bool // every ID paged in (shown or rejected)
+	last    *model.Cursor   // the oldest message paged in
+	done    bool            // the oldest item is loaded
 	loading bool
 	started bool // a page arrived since the last reset
 	gen     int
@@ -253,35 +347,43 @@ func (p *galleryPager) next() (before *model.Cursor, gen int, ok bool) {
 	}
 	p.loading = true
 	p.gen++
-	if n := len(p.items); n > 0 {
-		c := model.CursorOf(p.items[n-1])
+	if p.last != nil {
+		c := *p.last
 		before = &c
 	}
 	return before, p.gen, true
 }
 
 // loaded applies the page of request gen and returns the items it added
-// (deduplicated by ID). A short page — or one that adds nothing — ends
-// paging. A stale generation is ignored (nil).
+// (new IDs that accept takes). A short page — or one without a new ID —
+// ends paging. A stale generation is ignored (nil).
 func (p *galleryPager) loaded(gen int, page []model.Message, limit int) []model.Message {
 	if gen != p.gen || !p.loading {
 		return nil
 	}
 	p.loading = false
 	p.started = true
-	if p.ids == nil {
-		p.ids = map[string]bool{}
+	if p.seen == nil {
+		p.seen = map[string]bool{}
 	}
 	var added []model.Message
+	fresh := 0
 	for _, m := range page {
-		if m.ID == "" || p.ids[m.ID] {
+		if m.ID == "" || p.seen[m.ID] {
 			continue
 		}
-		p.ids[m.ID] = true
-		added = append(added, m)
+		p.seen[m.ID] = true
+		fresh++
+		c := model.CursorOf(m)
+		if p.last == nil || c.Before(*p.last) {
+			p.last = &c
+		}
+		if p.accept == nil || p.accept(m) {
+			added = append(added, m)
+		}
 	}
 	p.items = append(p.items, added...)
-	if len(page) < limit || len(added) == 0 {
+	if len(page) < limit || fresh == 0 {
 		p.done = true
 	}
 	return added
@@ -294,111 +396,54 @@ func (p *galleryPager) failed(gen int) {
 	}
 }
 
-// remove drops the items with the given IDs; it reports whether any was
-// loaded.
-func (p *galleryPager) remove(ids []string) bool {
-	removed := false
-	for _, id := range ids {
-		if p.ids[id] {
-			delete(p.ids, id)
-			removed = true
-		}
-	}
-	if removed {
-		p.items = slices.DeleteFunc(p.items, func(m model.Message) bool { return !p.ids[m.ID] })
-	}
-	return removed
+// has reports whether id is shown.
+func (p *galleryPager) has(id string) bool {
+	return slices.ContainsFunc(p.items, func(m model.Message) bool { return m.ID == id })
 }
 
-// prepend adds a newer message at the top (a live EventNewMessage); false
-// when nothing was loaded yet (the first page will include it) or it is
-// already present.
-func (p *galleryPager) prepend(m model.Message) bool {
-	if !p.started || m.ID == "" || p.ids[m.ID] {
+// remove drops the shown items with the given IDs; it reports whether
+// any was shown.
+func (p *galleryPager) remove(ids []string) bool {
+	n := len(p.items)
+	p.items = slices.DeleteFunc(p.items, func(m model.Message) bool { return slices.Contains(ids, m.ID) })
+	return len(p.items) != n
+}
+
+// insert shows a live message at its place in the order. false when
+// nothing was loaded yet (the first page will include it), when it is
+// already shown, when accept rejects it, or when it is older than every
+// loaded message while more pages remain (paging will bring it).
+func (p *galleryPager) insert(m model.Message) bool {
+	if !p.started || m.ID == "" || p.has(m.ID) || (p.accept != nil && !p.accept(m)) {
 		return false
 	}
-	p.ids[m.ID] = true
-	p.items = slices.Insert(p.items, 0, m)
+	c := model.CursorOf(m)
+	i := slices.IndexFunc(p.items, func(o model.Message) bool { return model.CursorOf(o).Before(c) })
+	if i < 0 {
+		if !p.done {
+			return false
+		}
+		i = len(p.items)
+	}
+	p.seen[m.ID] = true // started: loaded made seen
+	p.items = slices.Insert(p.items, i, m)
+	return true
+}
+
+// replace swaps in a changed version of a shown message; false when it
+// is not shown.
+func (p *galleryPager) replace(m model.Message) bool {
+	i := slices.IndexFunc(p.items, func(o model.Message) bool { return o.ID == m.ID })
+	if i < 0 {
+		return false
+	}
+	p.items[i] = m
 	return true
 }
 
 // reset forgets every item; a request in flight becomes stale.
 func (p *galleryPager) reset() {
-	p.items, p.ids = nil, nil
+	p.items, p.seen, p.last = nil, nil, nil
 	p.done, p.loading, p.started = false, false, false
 	p.gen++
-}
-
-// --- thumbnail queue ---------------------------------------------------
-
-// thumbJob is one thumbnail load: work runs on a worker goroutine with
-// the queue's context, apply on the main thread with its result (skipped
-// after close).
-type thumbJob struct {
-	work  func(ctx context.Context) any
-	apply func(v any)
-}
-
-// thumbQueue runs thumbnail jobs, at most max at a time, newest request
-// first served in FIFO order. post runs a function on the main thread.
-// Every method is main-thread only; close cancels running work and drops
-// pending jobs.
-type thumbQueue struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	post    func(func())
-	max     int
-	running int
-	peak    int // highest concurrency seen (tests)
-	pending []thumbJob
-	closed  bool
-}
-
-func newThumbQueue(parent context.Context, post func(func()), workers int) *thumbQueue {
-	ctx, cancel := context.WithCancel(parent)
-	return &thumbQueue{ctx: ctx, cancel: cancel, post: post, max: max(workers, 1)}
-}
-
-// add queues a job (dropped after close or without post).
-func (q *thumbQueue) add(j thumbJob) {
-	if q == nil || q.closed || q.post == nil || j.work == nil {
-		return
-	}
-	q.pending = append(q.pending, j)
-	q.pump()
-}
-
-func (q *thumbQueue) pump() {
-	for !q.closed && q.running < q.max && len(q.pending) > 0 {
-		j := q.pending[0]
-		q.pending = q.pending[1:]
-		q.running++
-		q.peak = max(q.peak, q.running)
-		ctx, post := q.ctx, q.post
-		go func() {
-			v := j.work(ctx)
-			post(func() { q.finish(j, v) })
-		}()
-	}
-}
-
-func (q *thumbQueue) finish(j thumbJob, v any) {
-	q.running--
-	if q.closed {
-		return
-	}
-	if j.apply != nil {
-		safeCall("gallery thumbnail", func() { j.apply(v) })
-	}
-	q.pump()
-}
-
-// close cancels running jobs and drops pending ones.
-func (q *thumbQueue) close() {
-	if q == nil || q.closed {
-		return
-	}
-	q.closed = true
-	q.pending = nil
-	q.cancel()
 }

@@ -3,11 +3,11 @@ package gtkui
 import (
 	"context"
 	"errors"
-	"image"
 	"log"
 	"slices"
 	"time"
 
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -16,8 +16,9 @@ import (
 )
 
 // The gallery page pushed on the info panel: Media | Links | Docs pill
-// tabs, each with its own pager and month-sectioned list (media in a
-// 3-column square grid), loaded on first show and paged on scroll.
+// tabs, each with its own pager and a virtualised GtkListView of month
+// headers and rows (3 square tiles per media row, one link or document
+// per row), loaded on first show and paged on scroll.
 
 // galleryScrollThreshold loads the next page past 80 % of the content.
 const galleryScrollThreshold = 0.8
@@ -77,12 +78,13 @@ type galleryPage struct {
 	h    *Host
 	chat model.Chat
 	gal  model.MediaGallery
-	ms   model.MediaService // nil: no downloads, ThumbPath thumbnails only
 
 	ctx    context.Context // cancelled on close
 	cancel context.CancelFunc
-	queue  *thumbQueue
 	closed bool
+
+	docBusy    map[string]string // documents being fetched: progress text
+	docCancels []func()
 
 	root    *gtk.Box
 	tabs    map[model.GalleryKind]*gtk.ToggleButton
@@ -104,11 +106,9 @@ func newGalleryPage(h *Host, chat model.Chat, start model.GalleryKind) *galleryP
 	if !slices.Contains(galleryKinds, start) {
 		start = model.GalleryMedia
 	}
-	p := &galleryPage{h: h, chat: chat, gal: gal, tabs: map[model.GalleryKind]*gtk.ToggleButton{},
-		views: map[model.GalleryKind]*galleryTabView{}}
-	p.ms, _ = h.Backend().(model.MediaService)
+	p := &galleryPage{h: h, chat: chat, gal: gal, docBusy: map[string]string{},
+		tabs: map[model.GalleryKind]*gtk.ToggleButton{}, views: map[model.GalleryKind]*galleryTabView{}}
 	p.ctx, p.cancel = context.WithCancel(ctxOf(h.c))
-	p.queue = newThumbQueue(p.ctx, h.c.Post, maxThumbWorkers)
 
 	bar := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	bar.AddCSSClass("gallery-tabs")
@@ -139,6 +139,11 @@ func newGalleryPage(h *Host, chat model.Chat, start model.GalleryKind) *galleryP
 	p.root.AddCSSClass("gallery-page")
 	p.root.Append(bar)
 	p.root.Append(p.stack)
+	p.root.ConnectMap(func() {
+		if v := p.views[p.current]; v != nil {
+			v.relabel()
+		}
+	})
 	p.current = -1
 	p.tabs[start].SetActive(true)
 	if p.current != start { // SetActive on the already active first tab emits nothing
@@ -160,20 +165,25 @@ func (p *galleryPage) show(k model.GalleryKind) {
 	if !v.shown {
 		v.shown = true
 		v.load()
+		return
 	}
+	v.relabel()
 }
 
-// close cancels every load and thumbnail job and leaves the hub.
+// close cancels every load, thumbnail and document fetch and leaves the
+// hub.
 func (p *galleryPage) close() {
 	if p == nil || p.closed {
 		return
 	}
 	p.closed = true
 	p.cancel()
-	p.queue.close()
+	for _, c := range p.docCancels {
+		c()
+	}
+	p.docCancels = nil
 	for _, v := range p.views {
-		v.spinner.Stop()
-		v.moreSpinner.Stop()
+		v.close()
 	}
 	g := galleryHubOf(p.h)
 	g.pages = slices.DeleteFunc(g.pages, func(o *galleryPage) bool { return o == p })
@@ -186,9 +196,65 @@ func (p *galleryPage) newMessage(m model.Message) {
 		return
 	}
 	for _, k := range galleryKinds {
-		if inGalleryKind(m, k) {
-			p.views[k].prepend(m)
+		if inGalleryKind(m, k) && p.views[k].pager.insert(m) {
+			p.views[k].relayout()
 		}
+	}
+}
+
+// update applies a changed message: it may join or leave a tab (a link
+// added or removed by an edit) or show new data (a thumbnail).
+func (p *galleryPage) update(m model.Message) {
+	if p.closed {
+		return
+	}
+	for _, k := range galleryKinds {
+		v := p.views[k]
+		in, shown := inGalleryKind(m, k), v.pager.has(m.ID)
+		switch {
+		case in && shown:
+			v.pager.replace(m)
+			v.rev[m.ID]++
+		case in:
+			if !v.pager.insert(m) {
+				continue
+			}
+		case shown:
+			v.pager.remove([]string{m.ID})
+		default:
+			continue
+		}
+		v.relayout()
+	}
+}
+
+// mediaChanged applies a download state change of a shown message
+// (EventMediaProgress): a new thumbnail rebinds it, a document download
+// shows its progress.
+func (p *galleryPage) mediaChanged(id string, md *model.Media) {
+	if p.closed || md == nil {
+		return
+	}
+	if _, busy := p.docBusy[id]; busy && md.State == model.MediaDownloading {
+		text := i18n.T("Downloading…")
+		if md.Progress > 0 {
+			text = i18n.Tf("Downloading… %d%%", md.Progress)
+		}
+		p.docBusy[id] = text
+		p.views[model.GalleryDocs].refreshBusy(id)
+	}
+	for _, k := range galleryKinds {
+		v := p.views[k]
+		i := slices.IndexFunc(v.pager.items, func(m model.Message) bool { return m.ID == id })
+		if i < 0 {
+			continue
+		}
+		old := v.pager.items[i]
+		if old.Media != nil && old.Media.ThumbPath == md.ThumbPath {
+			continue
+		}
+		old.Media = md
+		p.update(old)
 	}
 }
 
@@ -198,16 +264,18 @@ func (p *galleryPage) remove(ids []string) {
 		return
 	}
 	for _, k := range galleryKinds {
-		p.views[k].remove(ids)
+		if p.views[k].pager.remove(ids) {
+			p.views[k].relayout()
+		}
 	}
 }
 
-// settled reports whether tab k finished its first load and its
-// thumbnails (screenshots, tests).
+// settled reports whether tab k finished its first load and the shared
+// loader has no thumbnail work left (screenshots, tests).
 func (p *galleryPage) settled(k model.GalleryKind) bool {
 	v := p.views[k]
 	return p.current == k && v.pager.started && !v.pager.loading &&
-		p.queue.running == 0 && len(p.queue.pending) == 0
+		mediaLoaderFor(p.h).Idle() && mediaDownloadsFor(p.h).Settled()
 }
 
 // now is the UI clock.
@@ -218,83 +286,59 @@ func (p *galleryPage) now() time.Time {
 	return time.Now()
 }
 
-// openDoc downloads (or reuses) a document off the main thread, then
-// hands the file to the desktop.
+// openDoc fetches a document through the shared downloads (FetchMedia,
+// so an evicted file is downloaded again) and hands it to the desktop.
+// A second click while it downloads does nothing; the row shows a
+// spinner and the progress.
 func (p *galleryPage) openDoc(m model.Message) {
-	if p.closed {
+	if p.closed || m.ID == "" {
 		return
 	}
-	ms := p.ms
-	if ms == nil || p.h.c.Post == nil {
+	if _, busy := p.docBusy[m.ID]; busy {
+		return
+	}
+	d := mediaDownloadsFor(p.h)
+	if !d.Available() {
 		p.h.Toast(i18n.T("Download not available"))
 		return
 	}
-	ctx, id, post := p.ctx, p.chat.ID, p.h.c.Post
-	go func() {
-		md, err := ms.FetchMedia(ctx, id, m.ID)
-		post(func() {
-			if p.closed {
-				return
+	p.docBusy[m.ID] = ""
+	p.views[model.GalleryDocs].refreshBusy(m.ID)
+	p.docCancels = append(p.docCancels, d.Fetch(p.chat.ID, m.ID, func(md model.Media, err error) {
+		delete(p.docBusy, m.ID)
+		if p.closed {
+			return
+		}
+		p.views[model.GalleryDocs].refreshBusy(m.ID)
+		switch {
+		case errors.Is(err, model.ErrExpired):
+			p.h.Toast(i18n.T("This document is no longer available"))
+		case err != nil || md.LocalPath == "":
+			if err != nil {
+				log.Printf("gallery document %s: %v", m.ID, err)
 			}
-			switch {
-			case errors.Is(err, model.ErrExpired):
-				p.h.Toast(i18n.T("This document is no longer available"))
-			case err != nil || md.LocalPath == "":
-				if err != nil {
-					log.Printf("gallery document %s: %v", m.ID, err)
-				}
-				p.h.Toast(i18n.T("Couldn't download the document"))
-			default:
-				galleryLaunchFile(p.h.Window(), md.LocalPath)
-			}
-		})
-	}()
+			p.h.Toast(i18n.T("Couldn't download the document"))
+		default:
+			galleryLaunchFile(p.h.Window(), md.LocalPath)
+		}
+	}))
 }
 
 // --- one tab -----------------------------------------------------------
 
-// galleryMonth is one month section of a tab.
-type galleryMonth struct {
-	label string
-	root  *gtk.Box // header + container
-	grid  *gtk.FlowBox
-	list  *gtk.Box
-	count int
-}
-
-func (mo *galleryMonth) add(w gtk.Widgetter, top bool) {
-	switch {
-	case mo.grid != nil && top:
-		mo.grid.Insert(w, 0)
-	case mo.grid != nil:
-		mo.grid.Insert(w, -1)
-	case top:
-		mo.list.Prepend(w)
-	default:
-		mo.list.Append(w)
-	}
-	mo.count++
-}
-
-func (mo *galleryMonth) drop(w gtk.Widgetter) {
-	if mo.grid != nil {
-		mo.grid.Remove(w)
-	} else {
-		mo.list.Remove(w)
-	}
-	mo.count--
-}
-
-// galleryItem is the widget of one loaded message.
-type galleryItem struct {
-	root  gtk.Widgetter
-	month *galleryMonth
-	tile  *galleryTile // media
-	row   *galleryRow  // links, docs
+// galleryCell is one list item widget: a month header or a row (3 media
+// tiles, or one link or document row).
+type galleryCell struct {
+	v      *galleryTabView
+	root   *gtk.Box
+	header *gtk.Label
+	line   *gtk.Box
+	tiles  []*galleryTile
+	row    *galleryRow
 }
 
 // galleryTabView is one tab: status (loading / empty / error / items),
-// month sections and a footer for the next page.
+// the virtualised list and a footer for the next page.
 type galleryTabView struct {
 	p     *galleryPage
 	kind  model.GalleryKind
@@ -304,9 +348,15 @@ type galleryTabView struct {
 	root    *gtk.Stack
 	spinner *gtk.Spinner
 	scroll  *gtk.ScrolledWindow
-	content *gtk.Box
-	months  []*galleryMonth
-	items   map[string]*galleryItem
+	list    *gtk.ListView
+	store   *gtk.StringList
+	keys    []string                  // the store's keys
+	byKey   map[string]galleryGridRow // row of each key
+	rev     map[string]int            // in-place changes per message
+	month   int                       // galleryMonthKey of the layout
+	cells   map[uintptr]*galleryCell  // set-up list items
+	created int                       // cells built (tests: virtualisation)
+	rowFor  map[string]*galleryRow    // bound link/document rows by message ID
 
 	footer      *gtk.Box
 	moreSpinner *gtk.Spinner
@@ -314,7 +364,11 @@ type galleryTabView struct {
 }
 
 func newGalleryTabView(p *galleryPage, k model.GalleryKind) *galleryTabView {
-	v := &galleryTabView{p: p, kind: k, items: map[string]*galleryItem{}}
+	v := &galleryTabView{p: p, kind: k, byKey: map[string]galleryGridRow{}, rev: map[string]int{},
+		cells: map[uintptr]*galleryCell{}, rowFor: map[string]*galleryRow{}}
+	if k == model.GalleryLinks {
+		v.pager.accept = func(m model.Message) bool { return inGalleryKind(m, model.GalleryLinks) }
+	}
 	v.spinner = gtk.NewSpinner()
 	v.spinner.SetSizeRequest(32, 32)
 	v.spinner.SetHAlign(gtk.AlignCenter)
@@ -336,8 +390,27 @@ func newGalleryTabView(p *galleryPage, k model.GalleryKind) *galleryTabView {
 	errBox.Append(errLabel)
 	errBox.Append(retry)
 
-	v.content = gtk.NewBox(gtk.OrientationVertical, 0)
-	v.content.AddCSSClass("gallery-content")
+	v.store = gtk.NewStringList(nil)
+	factory := gtk.NewSignalListItemFactory()
+	factory.ConnectSetup(v.setupCell)
+	factory.ConnectBind(v.bindCell)
+	factory.ConnectUnbind(v.unbindCell)
+	factory.ConnectTeardown(func(obj *coreglib.Object) {
+		if c := v.cells[obj.Native()]; c != nil {
+			c.unbind()
+		}
+		delete(v.cells, obj.Native())
+	})
+	v.list = gtk.NewListView(gtk.NewNoSelection(v.store), &factory.ListItemFactory)
+	v.list.AddCSSClass("gallery-list")
+	v.scroll = gtk.NewScrolledWindow()
+	v.scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
+	v.scroll.SetVExpand(true)
+	v.scroll.SetChild(v.list)
+	adj := v.scroll.VAdjustment()
+	adj.ConnectValueChanged(v.maybeMore)
+	adj.ConnectChanged(v.maybeMore) // after layout: the content may not fill the view
+
 	v.moreSpinner = gtk.NewSpinner()
 	v.moreSpinner.SetSizeRequest(24, 24)
 	v.moreSpinner.SetVisible(false)
@@ -355,24 +428,16 @@ func newGalleryTabView(p *galleryPage, k model.GalleryKind) *galleryTabView {
 	v.footer.AddCSSClass("gallery-footer")
 	v.footer.Append(v.moreSpinner)
 	v.footer.Append(v.moreError)
-	body := gtk.NewBox(gtk.OrientationVertical, 0)
-	body.Append(v.content)
-	body.Append(v.footer)
-
-	v.scroll = gtk.NewScrolledWindow()
-	v.scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
-	v.scroll.SetVExpand(true)
-	v.scroll.SetChild(body)
-	adj := v.scroll.VAdjustment()
-	adj.ConnectValueChanged(v.maybeMore)
-	adj.ConnectChanged(v.maybeMore)
+	items := gtk.NewBox(gtk.OrientationVertical, 0)
+	items.Append(v.scroll)
+	items.Append(v.footer)
 
 	v.root = gtk.NewStack()
 	v.root.SetTransitionType(gtk.StackTransitionTypeNone)
 	v.root.AddNamed(v.spinner, "loading")
 	v.root.AddNamed(empty, "empty")
 	v.root.AddNamed(errBox, "error")
-	v.root.AddNamed(v.scroll, "items")
+	v.root.AddNamed(items, "items")
 	v.root.SetVisibleChildName("loading")
 	return v
 }
@@ -386,6 +451,14 @@ func (v *galleryTabView) setStatus(name string) {
 		v.spinner.Start()
 	} else {
 		v.spinner.Stop()
+	}
+}
+
+func (v *galleryTabView) close() {
+	v.spinner.Stop()
+	v.moreSpinner.Stop()
+	for _, c := range v.cells {
+		c.unbind()
 	}
 }
 
@@ -448,17 +521,46 @@ func (v *galleryTabView) loaded(gen int, msgs []model.Message, err error) {
 		}
 		return
 	}
-	for _, m := range v.pager.loaded(gen, msgs, galleryPageSize) {
-		v.add(m, false)
+	v.pager.loaded(gen, msgs, galleryPageSize)
+	v.relayout()
+	// The adjustment's "changed" signal pages on after layout; a page that
+	// laid out nothing new (all rejected) needs this nudge.
+	if post := v.p.h.c.Post; post != nil {
+		post(v.maybeMore)
 	}
-	v.syncStatus()
-	v.maybeMore()
 }
 
-// syncStatus shows the items, or the empty text when there are none.
-func (v *galleryTabView) syncStatus() {
+// relabel lays the list out again when the month changed since the last
+// layout ("This month" moves on).
+func (v *galleryTabView) relabel() {
+	if v.pager.started && galleryMonthKey(v.p.now()) != v.month {
+		v.relayout()
+	}
+}
+
+// relayout rebuilds the rows from the pager and splices the changes into
+// the list model.
+func (v *galleryTabView) relayout() {
 	if !v.pager.started {
 		return
+	}
+	now := v.p.now()
+	v.month = galleryMonthKey(now)
+	per := 1
+	if v.kind == model.GalleryMedia {
+		per = galleryGridColumns
+	}
+	rows := galleryRows(v.pager.items, now, per)
+	keys := make([]string, len(rows))
+	byKey := make(map[string]galleryGridRow, len(rows))
+	for i, r := range rows {
+		keys[i] = r.key(v.rev)
+		byKey[keys[i]] = r
+	}
+	sp := galleryDiff(v.keys, keys)
+	v.keys, v.byKey = keys, byKey
+	if !sp.empty() {
+		v.store.Splice(uint(sp.pos), uint(sp.removed), sp.added)
 	}
 	if len(v.pager.items) == 0 && v.pager.done {
 		v.setStatus("empty")
@@ -467,112 +569,119 @@ func (v *galleryTabView) syncStatus() {
 	}
 }
 
-// prepend shows a live message on top (only once the tab has loaded).
-func (v *galleryTabView) prepend(m model.Message) {
-	if v.pager.prepend(m) {
-		v.add(m, true)
-		v.syncStatus()
-	}
-}
-
-// remove drops the widgets of ids (and months left empty).
-func (v *galleryTabView) remove(ids []string) {
-	if !v.pager.remove(ids) {
+// refreshBusy updates the bound row of document id.
+func (v *galleryTabView) refreshBusy(id string) {
+	r := v.rowFor[id]
+	if r == nil {
 		return
 	}
-	for _, id := range ids {
-		it := v.items[id]
-		if it == nil {
-			continue
-		}
-		delete(v.items, id)
-		it.month.drop(it.root)
-		if it.month.count == 0 {
-			v.content.Remove(it.month.root)
-			v.months = slices.DeleteFunc(v.months, func(mo *galleryMonth) bool { return mo == it.month })
-		}
-	}
-	v.syncStatus()
+	text, busy := v.p.docBusy[id]
+	r.setBusy(busy, text)
 }
 
-// add builds m's widget in its month, at the bottom (paging) or the top
-// (live messages).
-func (v *galleryTabView) add(m model.Message, top bool) {
-	if v.items[m.ID] != nil {
+func (v *galleryTabView) setupCell(obj *coreglib.Object) {
+	item := listItem(obj)
+	if item == nil {
 		return
 	}
-	it := v.newItem(m)
-	if it == nil {
-		return
-	}
-	label := galleryMonthLabel(m.At, v.p.now())
-	var mo *galleryMonth
-	switch {
-	case top && len(v.months) > 0 && v.months[0].label == label:
-		mo = v.months[0]
-	case !top && len(v.months) > 0 && v.months[len(v.months)-1].label == label:
-		mo = v.months[len(v.months)-1]
-	default:
-		mo = v.newMonth(label, top)
-	}
-	it.month = mo
-	mo.add(it.root, top)
-	v.items[m.ID] = it
-}
-
-func (v *galleryTabView) newMonth(label string, top bool) *galleryMonth {
-	mo := &galleryMonth{label: label}
-	head := gtk.NewLabel(label)
-	head.AddCSSClass("gallery-month")
-	head.SetXAlign(0)
-	mo.root = gtk.NewBox(gtk.OrientationVertical, 0)
-	mo.root.Append(head)
-	if v.kind == model.GalleryMedia {
-		mo.grid = gtk.NewFlowBox()
-		mo.grid.AddCSSClass("gallery-grid")
-		mo.grid.SetSelectionMode(gtk.SelectionNone)
-		mo.grid.SetHomogeneous(true)
-		mo.grid.SetMinChildrenPerLine(3)
-		mo.grid.SetMaxChildrenPerLine(3)
-		mo.grid.SetColumnSpacing(4)
-		mo.grid.SetRowSpacing(4)
-		mo.grid.SetHAlign(gtk.AlignStart)
-		mo.root.Append(mo.grid)
-	} else {
-		mo.list = gtk.NewBox(gtk.OrientationVertical, 0)
-		mo.list.AddCSSClass("gallery-list")
-		mo.root.Append(mo.list)
-	}
-	if top {
-		v.content.Prepend(mo.root)
-		v.months = slices.Insert(v.months, 0, mo)
-	} else {
-		v.content.Append(mo.root)
-		v.months = append(v.months, mo)
-	}
-	return mo
-}
-
-// newItem builds the tile or row of m and queues its thumbnail.
-func (v *galleryTabView) newItem(m model.Message) *galleryItem {
+	item.SetActivatable(false)
+	item.SetFocusable(false)
+	c := &galleryCell{v: v}
+	c.header = gtk.NewLabel("")
+	c.header.AddCSSClass("gallery-month")
+	c.header.SetXAlign(0)
+	c.line = gtk.NewBox(gtk.OrientationHorizontal, 4)
+	c.line.AddCSSClass("gallery-line")
 	p := v.p
-	chatID := p.chat.ID
-	switch v.kind {
-	case model.GalleryMedia:
-		t := newGalleryTile(m, galleryTileSide, func() { galleryJump(p.h, chatID, m.ID) })
-		queueThumb(p.queue, p.ms, chatID, m, galleryTileSide, func(img *image.RGBA) { t.setThumb(img) })
-		return &galleryItem{root: t.root, tile: t}
-	case model.GalleryLinks:
-		link, host, ok := galleryLink(m)
-		if !ok {
-			return nil
+	if v.kind == model.GalleryMedia {
+		for range galleryGridColumns {
+			t := newGalleryTile(galleryTileSide, func(m model.Message) { galleryJump(p.h, p.chat.ID, m.ID) })
+			c.tiles = append(c.tiles, t)
+			c.line.Append(t.root)
 		}
-		r := newGalleryLinkRow(m, link, host, func() { galleryOpenURI(link) })
-		if m.LinkPreview != nil && m.LinkPreview.ThumbPath != "" {
-			queueThumb(p.queue, nil, chatID, m, galleryRowThumb, func(img *image.RGBA) { r.setThumb(img) })
-		}
-		return &galleryItem{root: r.root, row: r}
+	} else {
+		c.row = newGalleryRow(v.kind, func(r *galleryRow) {
+			if r.kind == model.GalleryLinks {
+				galleryOpenURI(r.link)
+				return
+			}
+			p.openDoc(r.m)
+		})
+		c.row.root.SetHExpand(true)
+		c.line.Append(c.row.root)
 	}
-	r := newGalleryDocRow(m, func() { p.openDoc(m) })
-	return &galleryItem{root: r.root, row: r}
+	c.root = gtk.NewBox(gtk.OrientationVertical, 0)
+	c.root.AddCSSClass("gallery-cell")
+	c.root.Append(c.header)
+	c.root.Append(c.line)
+	item.SetChild(c.root)
+	v.cells[obj.Native()] = c
+	v.created++
+}
+
+func (v *galleryTabView) bindCell(obj *coreglib.Object) {
+	item := listItem(obj)
+	c := v.cells[obj.Native()]
+	if item == nil || c == nil {
+		return
+	}
+	so := stringObject(item.Item())
+	if so == nil {
+		return
+	}
+	r, ok := v.byKey[so.String()]
+	if !ok {
+		return
+	}
+	c.bind(r)
+}
+
+func (v *galleryTabView) unbindCell(obj *coreglib.Object) {
+	if c := v.cells[obj.Native()]; c != nil {
+		c.unbind()
+	}
+}
+
+// bind shows row r.
+func (c *galleryCell) bind(r galleryGridRow) {
+	v := c.v
+	h, chatID := v.p.h, v.p.chat.ID
+	c.header.SetVisible(r.Header != "")
+	c.line.SetVisible(r.Header == "")
+	if r.Header != "" {
+		c.header.SetText(r.Header)
+		c.unbindItems()
+		return
+	}
+	for i, t := range c.tiles {
+		if i < len(r.Items) {
+			t.bind(h, chatID, r.Items[i])
+		} else {
+			t.unbind()
+			t.root.SetVisible(false)
+		}
+	}
+	if c.row != nil && len(r.Items) > 0 {
+		m := r.Items[0]
+		if c.row.bound && c.row.m.ID != m.ID && v.rowFor[c.row.m.ID] == c.row {
+			delete(v.rowFor, c.row.m.ID)
+		}
+		c.row.bind(h, chatID, m)
+		v.rowFor[m.ID] = c.row
+		v.refreshBusy(m.ID)
+	}
+}
+
+func (c *galleryCell) unbind() { c.unbindItems() }
+
+func (c *galleryCell) unbindItems() {
+	for _, t := range c.tiles {
+		t.unbind()
+	}
+	if c.row != nil {
+		if id := c.row.m.ID; id != "" && c.v.rowFor[id] == c.row {
+			delete(c.v.rowFor, id)
+		}
+		c.row.unbind()
+	}
 }
