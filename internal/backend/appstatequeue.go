@@ -91,7 +91,8 @@ func (b *Backend) syncChatState(ctx context.Context, what, chatID string, patch 
 	}
 	b.appQ.put(queuedPatch{key: what + "|" + chatID, what: what, patch: patch, reapply: reapply})
 	if !client.IsConnected() {
-		b.log.Infof("%s %s: offline, app state sync queued until reconnect", what, chatID)
+		b.log.Infof("%s: offline, app state sync queued until reconnect", what)
+		b.log.Debugf("%s %s: queued", what, chatID)
 		return
 	}
 	if !b.flushAppState(ctx) {
