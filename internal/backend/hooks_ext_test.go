@@ -46,14 +46,12 @@ func replyTo(body, quotedID, quotedBody string) *waE2E.Message {
 }
 
 // snippetHook is the M3 use case: copy the quoted text into the snippet.
-func snippetHook(b *Backend, s *session, m *model.Message, raw *events.Message) {
-	if raw == nil || m.ReplyToID == "" {
+func snippetHook(b *Backend, s *session, m *model.Message, content *waE2E.Message, _ *events.Message, _ bool) {
+	if m.ReplyToID == "" {
 		return
 	}
-	for _, ci := range []*waE2E.ContextInfo{raw.Message.GetExtendedTextMessage().GetContextInfo()} {
-		if q := ci.GetQuotedMessage(); q != nil {
-			m.ReplyToKind, m.ReplyToText = model.KindText, q.GetConversation()
-		}
+	if q := content.GetExtendedTextMessage().GetContextInfo().GetQuotedMessage(); q != nil {
+		m.ReplyToKind, m.ReplyToText = model.KindText, q.GetConversation()
 	}
 }
 
@@ -64,20 +62,23 @@ func TestSaveHookLiveHistorySend(t *testing.T) {
 	b.log = lg
 	var mu sync.Mutex
 	var seen []string
-	registerSaveHook(func(hb *Backend, s *session, m *model.Message, raw *events.Message) {
-		if hb != b || s != b.cur() || raw == nil {
-			t.Errorf("save hook: wrong backend/session or nil raw")
+	registerSaveHook(func(hb *Backend, s *session, m *model.Message, content *waE2E.Message, raw *events.Message, live bool) {
+		if hb != b || s != b.cur() || raw == nil || content == nil {
+			t.Errorf("save hook: wrong backend/session or nil raw/content")
+		}
+		if content.GetEphemeralMessage() != nil {
+			t.Errorf("save hook got wrapped content for %s", m.ID)
 		}
 		if _, err := b.st().Message(m.ChatID, m.ID); err == nil {
 			t.Errorf("save hook ran after %s was stored", m.ID)
 		}
 		mu.Lock()
-		seen = append(seen, m.ID)
+		seen = append(seen, fmt.Sprintf("%s:%v", m.ID, live))
 		mu.Unlock()
 	})
-	registerSaveHook(func(*Backend, *session, *model.Message, *events.Message) { panic("save boom") })
+	registerSaveHook(func(*Backend, *session, *model.Message, *waE2E.Message, *events.Message, bool) { panic("save boom") })
 	registerSaveHook(snippetHook)
-	registerSaveHook(func(_ *Backend, _ *session, m *model.Message, _ *events.Message) {
+	registerSaveHook(func(_ *Backend, _ *session, m *model.Message, _ *waE2E.Message, _ *events.Message, _ bool) {
 		if m.ID == "rekey" {
 			m.ID, m.ChatID = "other", "x@s.whatsapp.net" // restored
 		}
@@ -88,6 +89,12 @@ func TestSaveHookLiveHistorySend(t *testing.T) {
 	b.handleEvent(msgEvent(dm, dm, "live", false, t0.Add(time.Second), replyTo("answer", "gone", "lost text")))
 	if m := mustMsg(t, b, dm, "live"); m.ReplyToID != "gone" || m.ReplyToText != "lost text" {
 		t.Fatalf("live snippet: %+v", m)
+	}
+	// Wrapped (disappearing) content reaches hooks unwrapped.
+	eph := &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{Message: replyTo("eph", "gone3", "wrapped quote")}}
+	b.handleEvent(msgEvent(dm, dm, "eph", false, t0.Add(time.Second), eph))
+	if m := mustMsg(t, b, dm, "eph"); m.ReplyToText != "wrapped quote" {
+		t.Fatalf("ephemeral snippet: %+v", m)
 	}
 	// The same message again is not saved again: no hook.
 	b.handleEvent(msgEvent(dm, dm, "live", false, t0.Add(time.Second), replyTo("answer", "gone", "lost text")))
@@ -118,11 +125,12 @@ func TestSaveHookLiveHistorySend(t *testing.T) {
 		return whatsmeow.SendResponse{ID: ex.ID, Timestamp: time.Now()}, nil
 	}
 	var sentRaw *events.Message
-	registerSaveHook(func(_ *Backend, _ *session, m *model.Message, raw *events.Message) {
+	registerSaveHook(func(_ *Backend, _ *session, m *model.Message, _ *waE2E.Message, raw *events.Message, _ bool) {
 		if m.FromMe {
 			sentRaw = raw
 		}
 	})
+	drain(b)
 	sent, err := b.Send(context.Background(), dm, Outgoing{Kind: OutText, Text: "mine", QuotedID: "q1"})
 	if err != nil {
 		t.Fatal(err)
@@ -133,9 +141,18 @@ func TestSaveHookLiveHistorySend(t *testing.T) {
 	if m := mustMsg(t, b, dm, sent.ID); m.ReplyToID != "q1" || m.ReplyToText != "original" {
 		t.Fatalf("sent snippet: %+v", m)
 	}
+	// The pending echo and the returned message are the message after the
+	// save hooks (snippet set), with its arrival sequence.
+	echo := ofType(drain(b), model.EventNewMessage)
+	if len(echo) != 1 || echo[0].Message.ReplyToText != "original" || echo[0].Message.Seq == 0 {
+		t.Fatalf("echo %+v", echo)
+	}
+	if sent.ReplyToText != "original" || sent.ReplyToKind != model.KindText || sent.Seq != echo[0].Message.Seq {
+		t.Fatalf("result %+v", sent)
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	want := "[q1 live rekey hist orph " + sent.ID + "]"
+	want := "[q1:true live:true eph:true rekey:true hist:false orph:false " + sent.ID + ":true]"
 	if fmt.Sprint(seen) != want {
 		t.Fatalf("save hook saw %v, want %s", seen, want)
 	}
@@ -147,32 +164,57 @@ func TestReceiptHook(t *testing.T) {
 	lg := &recordLog{Logger: waLog.Noop}
 	b.log = lg
 	b.handleEvent(msgEvent(dm, "777@s.whatsapp.net", "o1", true, t0, text("mine")))
+	b.handleEvent(msgEvent(dm, dm, "i1", false, t0.Add(time.Second), text("theirs")))
 	drain(b)
 	var got []string
-	registerReceiptHook(func(hb *Backend, s *session, evt *events.Receipt) {
+	handle := false
+	registerReceiptHook(func(hb *Backend, s *session, evt *events.Receipt) bool {
 		if hb != b || s != b.cur() {
 			t.Error("receipt hook: wrong backend or session")
 		}
-		st := mustMsg(t, b, dm, "o1").Status
-		got = append(got, fmt.Sprintf("%s:%v", evt.Type, st))
+		got = append(got, fmt.Sprintf("%s:%v", evt.Type, mustMsg(t, b, dm, "o1").Status))
+		return false
 	})
-	registerReceiptHook(func(*Backend, *session, *events.Receipt) { panic("receipt boom") })
+	registerReceiptHook(func(*Backend, *session, *events.Receipt) bool { panic("receipt boom") }) // not handled
+	registerReceiptHook(func(*Backend, *session, *events.Receipt) bool { return handle })
 	rcpt := func(typ types.ReceiptType, fromMe bool) *events.Receipt {
 		return &events.Receipt{MessageSource: types.MessageSource{Chat: jid(dm), Sender: jid(dm), IsFromMe: fromMe},
 			MessageIDs: []string{"o1"}, Type: typ, Timestamp: t0}
 	}
-	b.handleEvent(rcpt(types.ReceiptTypeRead, false))    // built-in advanced first
-	b.handleEvent(rcpt(types.ReceiptTypeReadSelf, true)) // still reaches hooks
-	b.handleEvent(rcpt(types.ReceiptTypeRetry, false))   // ignored by built-in, seen by hooks
-	want := fmt.Sprintf("[read:%v read-self:%v retry:%v]", model.StatusRead, model.StatusRead, model.StatusRead)
+	// Not handled: hooks run before the built-in advance, which still happens.
+	b.handleEvent(rcpt(types.ReceiptTypeDelivered, false))
+	if st := mustMsg(t, b, dm, "o1").Status; st != model.StatusDelivered {
+		t.Fatalf("built-in advance skipped: %v", st)
+	}
+	if evs := ofType(drain(b), model.EventMessageStatus); len(evs) != 1 {
+		t.Fatalf("built-in events %+v", evs)
+	}
+	// Handled: the status advance is skipped.
+	handle = true
+	b.handleEvent(rcpt(types.ReceiptTypeRead, false))
+	if st := mustMsg(t, b, dm, "o1").Status; st != model.StatusDelivered {
+		t.Fatalf("handled receipt advanced the status: %v", st)
+	}
+	if evs := drain(b); len(evs) != 0 {
+		t.Fatalf("handled receipt published %+v", evs)
+	}
+	// Read on another device: the unread handling runs even when handled.
+	if c := mustChat(t, b, dm); c.Unread != 1 {
+		t.Fatalf("unread %d", c.Unread)
+	}
+	b.handleEvent(rcpt(types.ReceiptTypeReadSelf, true))
+	if c := mustChat(t, b, dm); c.Unread != 0 {
+		t.Fatalf("read elsewhere not applied: %d", c.Unread)
+	}
+	if evs := ofType(drain(b), model.EventChatUpdate); len(evs) != 1 {
+		t.Fatalf("read elsewhere events %+v", evs)
+	}
+	want := fmt.Sprintf("[:%v read:%v read-self:%v]", model.StatusSent, model.StatusDelivered, model.StatusDelivered)
 	if fmt.Sprint(got) != want {
 		t.Fatalf("receipt hook saw %v, want %s", got, want)
 	}
 	if !strings.Contains(logged(lg), "receipt boom") {
 		t.Fatal("panic not logged")
-	}
-	if evs := ofType(drain(b), model.EventMessageStatus); len(evs) != 1 {
-		t.Fatalf("built-in events %+v", evs)
 	}
 }
 
@@ -307,7 +349,12 @@ func TestSendMutator(t *testing.T) {
 			etm.ContextInfo = &waE2E.ContextInfo{MentionedJID: []string{"111@lid"}}
 		}
 	})
-	registerSendMutator(func(*Backend, string, *waE2E.Message) { panic("mutator boom") })
+	registerSendMutator(func(_ *Backend, _ string, msg *waE2E.Message) {
+		if etm := msg.GetExtendedTextMessage(); etm != nil {
+			etm.Text = proto.String("PARTIAL") // discarded: the mutator panics
+		}
+		panic("mutator boom")
+	})
 
 	m, err := b.Send(context.Background(), dm, Outgoing{Kind: OutText, Text: "hi @999"})
 	if err != nil {
@@ -332,6 +379,28 @@ func TestSendMutator(t *testing.T) {
 	}
 	if !strings.Contains(logged(lg), "mutator boom") {
 		t.Fatal("panic not logged")
+	}
+	// mutateSend never modifies its argument; a panicking mutator's partial
+	// change is dropped.
+	in := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String("x")}}
+	out := b.mutateSend(dm, in)
+	if in.GetExtendedTextMessage().GetText() != "x" || in.GetExtendedTextMessage().GetContextInfo() != nil {
+		t.Fatalf("argument modified: %v", in)
+	}
+	if out == in || out.GetExtendedTextMessage().GetText() != "x @111" {
+		t.Fatalf("result %v", out)
+	}
+}
+
+func TestMutateSendWithoutMutatorsReturnsMsg(t *testing.T) {
+	withExtHooks(t)
+	hookMu.Lock()
+	sendMutators = nil
+	hookMu.Unlock()
+	b, _ := newTestBackend(t)
+	in := &waE2E.Message{Conversation: proto.String("x")}
+	if out := b.mutateSend(dm, in); out != in {
+		t.Fatal("copied without mutators")
 	}
 }
 
@@ -368,11 +437,13 @@ func TestNoExtHooks(t *testing.T) {
 	hookMu.Unlock()
 	b, _ := newTestBackend(t)
 	m := model.Message{ID: "a", ChatID: dm}
-	b.runSaveHooks(&m, nil)
-	b.runReceiptHooks(&events.Receipt{})
+	b.runSaveHooks(&m, nil, nil, true)
+	if b.runReceiptHooks(&events.Receipt{}) {
+		t.Fatal("handled without hooks")
+	}
 	b.runHistoryHooks(&waHistorySync.Conversation{})
 	b.runOpHooks(converted{}, true)
-	b.mutateSend(dm, &waE2E.Message{})
+	_ = b.mutateSend(dm, &waE2E.Message{})
 	if m.ID != "a" || m.ChatID != dm {
 		t.Fatal("message changed")
 	}

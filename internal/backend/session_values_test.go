@@ -167,3 +167,15 @@ func TestSessionValueBadKeyKeepsLockUsable(t *testing.T) {
 		t.Fatalf("value %d", v)
 	}
 }
+
+// The placeholder session before the first account never keeps values.
+func TestSessionValueNoSession(t *testing.T) {
+	n := 0
+	mk := func() int { n++; return n }
+	if a, b := sessionValue(noSession, testKeyA{}, mk), sessionValue(noSession, testKeyA{}, mk); a != 1 || b != 2 {
+		t.Fatalf("noSession kept a value: %d %d", a, b)
+	}
+	if v, _, _ := noSession.values.lookup(testKeyA{}); v != nil {
+		t.Fatal("noSession stored a value")
+	}
+}

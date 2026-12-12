@@ -313,7 +313,11 @@ func TestCutUTF8(t *testing.T) {
 		{"aé", 2, "a"},
 		{"aé", 3, "aé"},
 		{"😀", 3, ""},
-		{"\x80\x80\x80\x80", 2, ""}, // invalid continuation bytes
+		{"\x80\x80\x80\x80", 2, "\x80\x80"}, // stray continuation bytes: one rune each
+		{"a\x80é", 3, "a\x80"},
+		{"a\x80é", 4, "a\x80é"},
+		{"\xe2\x82", 1, "\xe2"}, // truncated sequence: invalid bytes, one each
+		{"é\x80\x80", 3, "é\x80"},
 		{"abc", 0, ""},
 	}
 	for _, c := range cases {

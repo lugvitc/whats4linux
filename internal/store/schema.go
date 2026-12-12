@@ -135,7 +135,8 @@ CREATE TABLE message_receipts (
 	// message_receipts is rebuilt (create, copy, drop, rename): an old row's
 	// ts moves into the column of its status (2 delivered, 3 read, 4 played,
 	// the append-only model.MessageStatus values); other statuses keep the
-	// row with no time. messages.seq is the arrival sequence (assigned on
+	// row with no time. Orphan receipts (no parent message, only possible if
+	// foreign keys were ever off) are dropped instead of failing the copy. messages.seq is the arrival sequence (assigned on
 	// first insert, never changed; ties at one second keep arrival order):
 	// existing rows are numbered in (ts, id) order, and messages_seq serves
 	// the (ts, seq) paging order.
@@ -153,7 +154,9 @@ CREATE TABLE message_receipts_v3 (
 INSERT INTO message_receipts_v3 (chat_jid, message_id, recipient_jid, delivered_at, read_at, played_at)
   SELECT chat_jid, message_id, recipient_jid,
     CASE WHEN status = 2 THEN ts END, CASE WHEN status = 3 THEN ts END, CASE WHEN status = 4 THEN ts END
-  FROM message_receipts;
+  FROM message_receipts
+  WHERE EXISTS (SELECT 1 FROM messages m
+    WHERE m.chat_jid = message_receipts.chat_jid AND m.id = message_receipts.message_id);
 DROP TABLE message_receipts;
 ALTER TABLE message_receipts_v3 RENAME TO message_receipts;
 ALTER TABLE messages ADD COLUMN seq INTEGER;

@@ -175,11 +175,10 @@ func mergeMentions(explicit, derived []string) []string {
 	return out
 }
 
-// sendMessage sends through the WhatsApp client after the send mutators
-// (registerSendMutator) ran on msg.
+// sendMessage sends through the WhatsApp client the result of the send
+// mutators (registerSendMutator) on msg; msg itself is not modified.
 func (b *Backend) sendMessage(ctx context.Context, chat types.JID, msg *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
-	b.mutateSend(chat.String(), msg)
-	return b.sendMutated(ctx, chat, msg, extra)
+	return b.sendMutated(ctx, chat, b.mutateSend(chat.String(), msg), extra)
 }
 
 // sendMutated sends msg, on which the send mutators already ran.
@@ -201,16 +200,22 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 			IsGroup: chat.Server == types.GroupServer},
 		ID: id, Timestamp: time.Now(), PushName: client.DeviceStore().PushName,
 	}
-	b.mutateSend(chat.String(), msg) // before convert: the stored row matches what is sent
+	msg = b.mutateSend(chat.String(), msg) // before convert: the stored row matches what is sent
 	c := convert(info, msg, b.canon)
 	c.raw = &events.Message{Info: info, Message: msg}
+	c.sent = true
 	c.msg.Status = model.StatusPending
 	m := c.msg
-	stored := c.op == opSave && b.saveNew(c, false)
-	if stored {
-		if seq, err := b.st().MessageSeq(m.ChatID, id); err == nil {
-			m.Seq = seq // the echo and the result sort like a fetched page
+	stored := false
+	if c.op == opSave {
+		// The echo and the result are the stored message: after the save
+		// hooks (reply snippet) and with its arrival sequence.
+		var saved model.Message
+		if saved, stored = b.saveNewMsg(c, false); stored {
+			m = saved
 		}
+	}
+	if stored {
 		if img := msg.GetImageMessage(); img != nil && len(data) > 0 {
 			if _, err := b.st().SaveImage(id, data, mime, int(img.GetWidth()), int(img.GetHeight())); err != nil {
 				b.log.Warnf("cache sent image %s: %v", id, err)
