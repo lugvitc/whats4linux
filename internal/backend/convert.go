@@ -61,30 +61,41 @@ type converted struct {
 }
 
 // unwrapMessage peels container messages (ephemeral, view-once, device-sent,
-// document-with-caption, edited) off to reach the content. whatsmeow does this for
-// live messages, but not for history sync (ParseWebMessage).
+// document-with-caption, edited, bot, spoiler, group-mention, sticker,
+// associated-child, group-status, question, poll-v4 …) off to reach the
+// content. whatsmeow does this for the common wrappers of live and history
+// messages, but not for quoted copies nor for the newer wrappers.
 func unwrapMessage(m *waE2E.Message) *waE2E.Message {
 	for m != nil {
-		switch {
-		case m.GetEphemeralMessage().GetMessage() != nil:
-			m = m.GetEphemeralMessage().GetMessage()
-		case m.GetViewOnceMessage().GetMessage() != nil:
-			m = m.GetViewOnceMessage().GetMessage()
-		case m.GetViewOnceMessageV2().GetMessage() != nil:
-			m = m.GetViewOnceMessageV2().GetMessage()
-		case m.GetViewOnceMessageV2Extension().GetMessage() != nil:
-			m = m.GetViewOnceMessageV2Extension().GetMessage()
-		case m.GetDeviceSentMessage().GetMessage() != nil:
-			m = m.GetDeviceSentMessage().GetMessage()
-		case m.GetDocumentWithCaptionMessage().GetMessage() != nil:
-			m = m.GetDocumentWithCaptionMessage().GetMessage()
-		case m.GetEditedMessage().GetMessage() != nil:
-			m = m.GetEditedMessage().GetMessage()
-		default:
+		inner := unwrapOnce(m)
+		if inner == nil {
 			return m
 		}
+		m = inner
 	}
 	return m
+}
+
+// unwrapOnce is the content of wrapper m, nil when m is not a wrapper (or
+// an empty one).
+func unwrapOnce(m *waE2E.Message) *waE2E.Message {
+	if inner := m.GetDeviceSentMessage().GetMessage(); inner != nil {
+		return inner
+	}
+	for _, w := range []*waE2E.FutureProofMessage{
+		m.GetEphemeralMessage(), m.GetViewOnceMessage(), m.GetViewOnceMessageV2(),
+		m.GetViewOnceMessageV2Extension(), m.GetDocumentWithCaptionMessage(), m.GetEditedMessage(),
+		m.GetBotInvokeMessage(), m.GetSpoilerMessage(), m.GetGroupMentionedMessage(),
+		m.GetLottieStickerMessage(), m.GetAudioStickerMessage(), m.GetAssociatedChildMessage(),
+		m.GetGroupStatusMessage(), m.GetGroupStatusMessageV2(), m.GetBotForwardedMessage(),
+		m.GetQuestionMessage(), m.GetQuestionReplyMessage(), m.GetNewsletterScheduledMessage(),
+		m.GetPollCreationMessageV4(),
+	} {
+		if inner := w.GetMessage(); inner != nil {
+			return inner
+		}
+	}
+	return nil
 }
 
 // pollFromMessage returns the poll creation payload of any version.
@@ -92,10 +103,15 @@ func pollFromMessage(msg *waE2E.Message) *waE2E.PollCreationMessage {
 	if poll := msg.GetPollCreationMessage(); poll != nil {
 		return poll
 	}
-	if poll := msg.GetPollCreationMessageV2(); poll != nil {
-		return poll
+	for _, poll := range []*waE2E.PollCreationMessage{
+		msg.GetPollCreationMessageV2(), msg.GetPollCreationMessageV3(),
+		msg.GetPollCreationMessageV5(), msg.GetPollCreationMessageV6(),
+	} {
+		if poll != nil {
+			return poll
+		}
 	}
-	return msg.GetPollCreationMessageV3()
+	return nil
 }
 
 // isNoise reports payloads that are protocol or encrypted side data rather
@@ -115,6 +131,7 @@ func isNoise(msg *waE2E.Message) bool {
 func isEmptyContent(msg *waE2E.Message) bool {
 	c := proto.Clone(msg).(*waE2E.Message)
 	c.SenderKeyDistributionMessage = nil
+	c.FastRatchetKeySenderKeyDistributionMessage = nil
 	c.MessageContextInfo = nil
 	return proto.Size(c) == 0
 }
@@ -135,7 +152,13 @@ func nonAD(j types.JID) types.JID {
 // chat, sender, mention and quoted-participant JIDs to their stored form
 // (LID→PN); nil only strips device parts. Pure: no I/O.
 func convert(info types.MessageInfo, raw *waE2E.Message, canon func(types.JID) types.JID) converted {
+	if associatedOnly(raw) {
+		return converted{}
+	}
 	msg := unwrapMessage(raw)
+	if cm := msg.GetCommentMessage(); cm != nil {
+		return convertComment(info, cm, canon)
+	}
 	c := convertContent(info, msg, canon)
 	if c.op != opSkip {
 		c.content = msg
@@ -166,7 +189,7 @@ func convertContent(info types.MessageInfo, msg *waE2E.Message, canon func(types
 		return targeted(head, opPollVote, msg.GetPollUpdateMessage().GetPollCreationMessageKey().GetID(), nil)
 	case msg.GetPinInChatMessage() != nil:
 		return convertPin(head, msg)
-	case msg.GetKeepInChatMessage() != nil, isNoise(msg), isEmptyContent(msg):
+	case msg.GetKeepInChatMessage() != nil, isNoise(msg), isHidden(msg), isEmptyContent(msg):
 		return converted{}
 	}
 	c := converted{op: opSave, msg: head}
@@ -284,16 +307,13 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 		etm := msg.GetExtendedTextMessage()
 		markup, ci = etm.GetText(), etm.GetContextInfo()
 		c.preview = linkPreviewOf(etm)
-	case msg.GetImageMessage() != nil:
-		img := msg.GetImageMessage()
+	case imageOf(msg) != nil:
+		img := imageOf(msg)
 		m.Kind, markup, ci = model.KindImage, img.GetCaption(), img.GetContextInfo()
 		c.media = mediaOf(mtypes.MediaTypeImage, img)
 		c.media.Width, c.media.Height, c.media.Thumbnail = int(img.GetWidth()), int(img.GetHeight()), img.GetJPEGThumbnail()
-	case msg.GetVideoMessage() != nil || msg.GetPtvMessage() != nil:
-		vid := msg.GetVideoMessage()
-		if vid == nil {
-			vid = msg.GetPtvMessage()
-		}
+	case videoOf(msg) != nil:
+		vid := videoOf(msg)
 		m.Kind, markup, ci = model.KindVideo, vid.GetCaption(), vid.GetContextInfo()
 		c.media = mediaOf(mtypes.MediaTypeVideo, vid)
 		c.media.Width, c.media.Height, c.media.Thumbnail = int(vid.GetWidth()), int(vid.GetHeight()), vid.GetJPEGThumbnail()
@@ -323,12 +343,13 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 		}
 		c.poll = &store.Poll{Name: m.Text, Options: opts, SelectableCount: int(poll.GetSelectableOptionsCount())}
 	default:
+		ci = anyContextInfo(msg)
 		var ok bool
 		if markup, ok = specialMarkup(msg); !ok {
-			if !specialText(c, msg) {
+			if !specialText(c, msg) && !moreText(c, msg) {
 				m.Kind = model.KindUnsupported
+				return
 			}
-			return
 		}
 	}
 	if markup != "" {
@@ -378,7 +399,7 @@ func specialMarkup(msg *waE2E.Message) (string, bool) {
 	case msg.GetTemplateMessage().GetHydratedTemplate().GetHydratedContentText() != "":
 		return msg.GetTemplateMessage().GetHydratedTemplate().GetHydratedContentText(), true
 	}
-	return "", false
+	return moreMarkup(msg)
 }
 
 // textBuilder assembles plain text for structured messages, recording URL
