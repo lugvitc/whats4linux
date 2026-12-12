@@ -192,6 +192,9 @@ func (a *squareAvatar) hydrate(pool *avatarPool) {
 // avatarPool loads community avatars with at most maxAvatarWorkers
 // concurrent AvatarPath calls (React: 4 workers); every load stops when
 // ctx ends (the list reloads, the page closes, the tab hides).
+// TODO(M7 hygiene): it duplicates limitedAvatarContext (members.go), which
+// wraps the Backend for round Avatar widgets; squareAvatar decodes and
+// paints itself, so sharing one limiter needs an Avatar-agnostic loader.
 type avatarPool struct {
 	c   *Context
 	ctx context.Context
