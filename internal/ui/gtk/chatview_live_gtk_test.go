@@ -179,6 +179,7 @@ func checkFocusWatch(t *testing.T, v *ChatView, spin func(time.Duration)) {
 // in its context menu and opens a link through the action.
 func checkLinkKeys(t *testing.T, v *ChatView) {
 	t.Helper()
+	isolateExtensions(t) // registered message actions wrap the link entries in a section
 	var opened []string
 	prev := openLinkFn
 	openLinkFn = func(l string) { opened = append(opened, l) }

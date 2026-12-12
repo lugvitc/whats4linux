@@ -3,6 +3,7 @@ package gtkui
 import (
 	"strings"
 
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
@@ -151,10 +152,14 @@ func (m *rowMenu) attach(wrap *gtk.Overlay, bubble *gtk.Box, row gtk.Widgetter, 
 
 // doubleClick runs the double-click action for a double click at (x, y)
 // in row coordinates beside the bubble (inside it, a double click selects
-// text). It reports whether an action ran.
+// text; on a button beside it, such as quick react, the button handles
+// it). It reports whether an action ran.
 func (m *rowMenu) doubleClick(x, y float64) bool {
 	if b, ok := gtk.BaseWidget(m.bubble).ComputeBounds(m.row); ok &&
 		x >= float64(b.X()) && x < float64(b.X()+b.Width()) && y >= float64(b.Y()) && y < float64(b.Y()+b.Height()) {
+		return false
+	}
+	if onButton(m.row, m.chevron, x, y) {
 		return false
 	}
 	a, ok := m.ctx()
@@ -167,6 +172,32 @@ func (m *rowMenu) doubleClick(x, y float64) bool {
 	}
 	activateAction(act, m.withAnchor(a))
 	return true
+}
+
+// onButton reports whether (x, y) in row coordinates is on a button inside
+// row other than except (the menu chevron, which double-click ignores). A
+// GtkButton claims its click only on release, so the row's double-click
+// gesture also sees the presses on it.
+func onButton(row, except gtk.Widgetter, x, y float64) bool {
+	r := gtk.BaseWidget(row)
+	top := coreglib.InternObject(r).Native()
+	var skip uintptr
+	if except != nil {
+		skip = coreglib.InternObject(gtk.BaseWidget(except)).Native()
+	}
+	for w := r.Pick(x, y, gtk.PickDefault); w != nil; w = gtk.BaseWidget(w).Parent() {
+		bw := gtk.BaseWidget(w)
+		switch coreglib.InternObject(bw).Native() {
+		case top:
+			return false
+		case skip:
+			return false
+		}
+		if bw.CSSName() == "button" {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *rowMenu) withAnchor(a MessageActionCtx) MessageActionCtx {
