@@ -579,8 +579,8 @@ func TestStartTrayOnce(t *testing.T) {
 	helpers := 0
 	b.newTraySocket = func() (traySocket, error) { return tray, nil }
 	b.startSystray = func() error { helpers++; return errors.New("no helper binary") }
-	if err := b.StartTray(); err != nil {
-		t.Fatal(err)
+	if err := b.StartTray(); !errors.Is(err, ErrTrayHelper) {
+		t.Fatalf("helper failure: %v", err)
 	}
 	if err := b.StartTray(); !errors.Is(err, ErrTrayStarted) {
 		t.Fatalf("second StartTray: %v", err)

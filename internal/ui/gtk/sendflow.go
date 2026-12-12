@@ -1,6 +1,7 @@
 package gtkui
 
 import (
+	"reflect"
 	"strings"
 	"sync/atomic"
 
@@ -11,30 +12,38 @@ import (
 // upload with its caption), then the default text send with the
 // accessories' options (a reply's quote).
 //
-//   - Interceptor handled: the composer is held (text read-only, Send
-//     disabled) until done; done(true) clears the text and tells the
-//     option sources (MarkSent); done(false) only releases.
-//   - Default send with options: held the same way until the backend
-//     answers, so a second send cannot reuse (or lose) the snapshot of
-//     the options; success clears the text and calls MarkSent, failure
-//     keeps text and options.
+//   - Interceptor handled, or default send with options: the send is
+//     pending for its chat until it ends. While that chat is open the
+//     composer is held (text read-only, Send and attach disabled), also
+//     after switching away and back. Success clears the composer only if
+//     that chat is open and its text still is the sent text (or deletes
+//     the chat's stored draft only if it still is the sent text), and
+//     tells the option sources (Sent) only if their options are still the
+//     snapshot that was sent. Failure only releases the hold.
 //   - Default send without options: the text clears at once (M2); a
 //     rejected send restores it as a draft.
+
+// pendingSend is a held send in flight for one chat.
+type pendingSend struct {
+	chatID, text string
+	opts         model.SendOptions
+}
 
 // submit is the composer's onSend. Main thread.
 func (v *ChatView) submit(text string) sendOutcome {
 	id := v.ctl.chatID()
-	if id == "" {
+	if id == "" || v.pending[id] != nil {
 		return sendRejected
 	}
 	h := v.c.host()
 	req := SendRequest{ChatID: id, Text: text, Opts: mergeSendOptions(id, v.input.acc.sources)}
 	for _, si := range extensions.interceptors {
-		hs := &heldSend{v: v, chatID: id}
+		hs := &heldSend{v: v, p: &pendingSend{chatID: id, text: text, opts: req.Opts}}
 		handled := false
 		safeCall("send interceptor", func() { handled = si.f(h, req, hs.done()) })
 		if handled {
-			hs.start(v.input.hold())
+			v.beginPending(hs.p)
+			hs.start()
 			return sendHeld
 		}
 	}
@@ -47,20 +56,29 @@ func (v *ChatView) submit(text string) sendOutcome {
 		}
 		return sendCleared
 	}
-	token := v.input.hold()
-	if !v.ctl.sendWith(text, req.Opts, func(sent bool) { v.finishSend(id, token, sent) }) {
-		v.input.release(token, false)
+	p := &pendingSend{chatID: id, text: text, opts: req.Opts}
+	v.beginPending(p)
+	if !v.ctl.sendWith(text, req.Opts, func(sent bool) { v.finishSend(p, sent) }) {
+		v.finishSend(p, false)
 		return sendRejected
 	}
 	return sendHeld
 }
 
-// heldSend is an intercepted send holding the composer.
+// beginPending records p and holds the composer (its chat is open).
+func (v *ChatView) beginPending(p *pendingSend) {
+	if v.pending == nil {
+		v.pending = map[string]*pendingSend{}
+	}
+	v.pending[p.chatID] = p
+	v.input.setHeld(true)
+}
+
+// heldSend connects an interceptor's done to its pending send.
 type heldSend struct {
 	v      *ChatView
-	chatID string
-	token  int
-	ready  bool  // the hold was taken (the interceptor returned)
+	p      *pendingSend
+	ready  bool  // the pending send was recorded (the interceptor returned)
 	result *bool // done ran before that
 	once   atomic.Bool
 }
@@ -81,11 +99,12 @@ func (hs *heldSend) done() func(sent bool) {
 	}
 }
 
-// start records the hold; a done that already ran applies now.
-func (hs *heldSend) start(token int) {
-	hs.token, hs.ready = token, true
+// start marks the pending send recorded; a done that already ran applies
+// now.
+func (hs *heldSend) start() {
+	hs.ready = true
 	if hs.result != nil {
-		hs.v.finishSend(hs.chatID, hs.token, *hs.result)
+		hs.v.finishSend(hs.p, *hs.result)
 	}
 }
 
@@ -94,24 +113,34 @@ func (hs *heldSend) finish(sent bool) {
 		hs.result = &sent
 		return
 	}
-	hs.v.finishSend(hs.chatID, hs.token, sent)
+	hs.v.finishSend(hs.p, sent)
 }
 
-// finishSend ends a held send of chatID: success clears the text (or the
-// draft kept for chatID when another chat is open now) and tells the
-// option sources; failure only re-enables Send.
-func (v *ChatView) finishSend(chatID string, token int, sent bool) {
-	if v.ctl.chatID() == chatID {
-		v.input.release(token, sent)
-	} else if sent {
-		delete(v.drafts, chatID)
+// finishSend ends pending send p (see the flow above). A send that is no
+// longer the chat's pending one (logout meanwhile) changes nothing.
+func (v *ChatView) finishSend(p *pendingSend, sent bool) {
+	if v.pending[p.chatID] != p {
+		return
 	}
-	if sent {
+	delete(v.pending, p.chatID)
+	if v.ctl.chatID() == p.chatID {
+		v.input.setHeld(false)
+		if sent && v.input.text() == p.text {
+			v.input.typing.stop()
+			v.input.setText("")
+		}
+	} else if sent && v.drafts[p.chatID] == p.text {
+		delete(v.drafts, p.chatID)
+	}
+	if sent && reflect.DeepEqual(mergeSendOptions(p.chatID, v.input.acc.sources), p.opts) {
 		for _, s := range v.input.acc.sources {
-			s.Sent(chatID)
+			s.Sent(p.chatID)
 		}
 	}
 }
+
+// heldFor re-applies the hold when chatID's composer is shown again.
+func (v *ChatView) heldFor(chatID string) { v.input.setHeld(v.pending[chatID] != nil) }
 
 // sendOptionsOf is Host.SendOptions for a view.
 func (v *ChatView) sendOptionsOf(chatID string) model.SendOptions {

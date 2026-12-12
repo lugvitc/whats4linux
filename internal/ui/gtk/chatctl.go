@@ -759,7 +759,7 @@ func (k *chatController) send(text string) bool {
 // sendWith sends text with opts: SendTextWith when opts are not empty and
 // the backend has model.MessageActions, else SendText. finished (may be
 // nil) runs on the main thread with the outcome once the backend answered
-// (sent = no error). A send the backend rejected restores the draft (when
+// (sent = no error, or stored and marked failed). A send the backend rejected restores the draft (when
 // the composer is empty); one it stored and failed to deliver stays in
 // the timeline marked failed.
 func (k *chatController) sendWith(text string, opts model.SendOptions, finished func(sent bool)) bool {
@@ -779,7 +779,9 @@ func (k *chatController) sendWith(text string, opts model.SendOptions, finished 
 		}
 		c.Post(func() {
 			if finished != nil {
-				finished(err == nil)
+				// Stored but not delivered (m.ID set) counts as sent: the
+				// failed message is in the timeline, like the plain path.
+				finished(err == nil || m.ID != "")
 			}
 			k.sent(gen, id, text, m, err)
 		})

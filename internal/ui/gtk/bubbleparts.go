@@ -156,7 +156,8 @@ func (rp *rowParts) unbindAll(bubble *gtk.Box) {
 
 // sameBinding reports whether a and b render the same parts.
 func sameBinding(a, b BubbleBinding) bool {
-	return a.Host == b.Host && a.Chat.ID == b.Chat.ID && a.First == b.First && a.Dark == b.Dark &&
+	return a.Host == b.Host && a.Chat.ID == b.Chat.ID && a.Chat.Name == b.Chat.Name && a.Chat.Kind == b.Chat.Kind &&
+		a.First == b.First && a.Dark == b.Dark &&
 		timelineMsgEqual(a.Msg, b.Msg)
 }
 
