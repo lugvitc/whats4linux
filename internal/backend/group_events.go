@@ -23,8 +23,8 @@ func init() {
 //     EventGroupUpdate is published (Group set only when we were removed).
 //   - *events.JoinedGroup: the group is stored and cached;
 //     EventGroupUpdate (Group set) and EventChatListRefresh follow.
-//   - *events.HistorySync: direct chat disappearing timers are recorded.
-//   - *events.Message: direct chat disappearing timers are tracked, and a
+//   - *events.HistorySync: chat disappearing timers are stored.
+//   - *events.Message: direct chat disappearing timers are stored, and a
 //     revoke by someone whose admin rights are not cached is checked in
 //     the background (deferAdminRevoke).
 func groupEventHook(b *Backend, s *session, evt any) {
@@ -35,11 +35,11 @@ func groupEventHook(b *Backend, s *session, evt any) {
 		b.onJoinedGroup(s, v)
 	case *events.HistorySync:
 		for _, conv := range v.Data.GetConversations() {
-			b.disappearingFromHistory(s, conv)
+			b.disappearingFromHistory(conv)
 		}
 	case *events.Message:
-		if trackDisappearing(dmTimersOf(s), b.canon(v.Info.Chat), v.Message) {
-			b.publishChatUpdate(b.canon(v.Info.Chat).String())
+		if chat := b.canon(v.Info.Chat); b.trackDisappearing(chat, v.Message, v.Info.Timestamp) {
+			b.publishChatUpdate(chat.String())
 		}
 		b.deferAdminRevoke(s, v)
 	}
@@ -66,6 +66,13 @@ func (b *Backend) onGroupInfo(s *session, v *events.GroupInfo) {
 	selfStrs := append(self.strings(), b.canonStrings([]types.JID{self.PN, self.LID})...)
 	cache.applyChange(id, b.canonStrings(v.Promote), b.canonStrings(v.Demote), b.canonStrings(v.Join),
 		b.canonStrings(v.Leave), selfStrs...)
+	if e := v.Ephemeral; e != nil {
+		secs := e.DisappearingTimer
+		if !e.IsEphemeral {
+			secs = 0
+		}
+		b.recordTimer(id, secs, v.Timestamp.Unix())
+	}
 	if v.Name != nil {
 		if name := validUTF8(v.Name.Name); name != "" && name != b.storedName(id) {
 			b.storeGroupName(id, name)
@@ -103,7 +110,7 @@ func (b *Backend) onJoinedGroup(s *session, v *events.JoinedGroup) {
 	info := b.groupInfoFrom(&v.GroupInfo)
 	info.JID = id
 	info.SelfIsMember = true // we just joined, even if the list omits us
-	adminsOf(s).setFromInfo(id, info, b.clock())
+	b.cacheGroup(adminsOf(s), id, &v.GroupInfo, info)
 	b.publish(model.Event{Type: model.EventGroupUpdate, ChatID: id, Group: &info})
 	b.publish(model.Event{Type: model.EventChatListRefresh})
 }

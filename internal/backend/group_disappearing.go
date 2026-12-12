@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -17,46 +16,62 @@ import (
 
 var _ model.DisappearingSetter = (*Backend)(nil)
 
-// dmTimerKey keys the per-session dmTimerMap (sessionValue).
-type dmTimerKey struct{}
-
-// dmTimerMap is the disappearing timer of direct chats as last seen this
-// session (the schema has no column for it): from history sync, the
-// peers' and our other devices' ephemeral-setting messages, the expiration
-// carried by incoming messages, and SetDisappearingTimer. Unknown = 0.
-type dmTimerMap struct {
-	mu sync.Mutex
-	m  map[string]time.Duration
-}
-
-func (t *dmTimerMap) get(chatID string) time.Duration {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.m[chatID]
-}
-
-// set stores d for chatID and reports whether it changed.
-func (t *dmTimerMap) set(chatID string, d time.Duration) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	old, ok := t.m[chatID]
-	t.m[chatID] = d
-	return !ok || old != d
-}
-
-func dmTimersOf(s *session) *dmTimerMap {
-	fresh := func() *dmTimerMap { return &dmTimerMap{m: map[string]time.Duration{}} }
-	if s == nil || s == noSession {
-		return fresh()
-	}
-	return sessionValue(s, dmTimerKey{}, fresh)
-}
-
-func (b *Backend) dmTimers() *dmTimerMap { return dmTimersOf(b.cur()) }
-
 // isDirect reports whether j is a user chat (phone number or LID).
 func isDirect(j types.JID) bool {
 	return j.User != "" && (j.Server == types.DefaultUserServer || j.Server == types.HiddenUserServer)
+}
+
+// recordTimer stores chatID's disappearing timer (seconds) as set at since
+// (Unix seconds); an older setting than the stored one is ignored. It
+// reports whether the stored value changed. Local I/O.
+func (b *Backend) recordTimer(chatID string, secs uint32, since int64) bool {
+	st := b.st()
+	if st == nil || chatID == "" {
+		return false
+	}
+	changed, err := st.SetChatEphemeral(chatID, secs, since)
+	if err != nil {
+		b.log.Warnf("disappearing timer %s: %v", chatID, err)
+	}
+	return changed
+}
+
+// storedTimer is chatID's stored disappearing timer in seconds (0 = off
+// or unknown). Local I/O.
+func (b *Backend) storedTimer(chatID string) uint32 {
+	st := b.st()
+	if st == nil || chatID == "" {
+		return 0
+	}
+	secs, _, err := st.ChatEphemeral(chatID)
+	if err != nil {
+		b.log.Debugf("disappearing timer %s: %v", chatID, err)
+	}
+	return secs
+}
+
+// chatExpiration is the disappearing timer (seconds; 0 = off) an outgoing
+// message to chatID must carry in ContextInfo.Expiration: for groups the
+// cached group details (fresh or stale), else the stored value; for direct
+// chats the stored value. Local only (no network); safe on any goroutine
+// but the GTK main thread (disk I/O).
+func (b *Backend) chatExpiration(chatID string) uint32 {
+	j, err := types.ParseJID(chatID)
+	if err != nil || j.User == "" {
+		return 0
+	}
+	j = j.ToNonAD()
+	switch {
+	case j.Server == types.GroupServer:
+		if info, ok := b.admins().stale(j.String()); ok {
+			return uint32(info.DisappearingTimer / time.Second)
+		}
+	case isDirect(j):
+		j = b.canon(j)
+	default:
+		return 0
+	}
+	return b.storedTimer(j.String())
 }
 
 // SetDisappearingTimer sets the disappearing-messages timer of a direct
@@ -108,8 +123,8 @@ func (b *Backend) SetDisappearingTimer(ctx context.Context, chatID string, d tim
 	if err := gc.SetDisappearingTimer(ctx, j, d, b.clock()); err != nil {
 		return disappearingError(id, err)
 	}
+	b.recordTimer(id, uint32(d/time.Second), b.clock().Unix())
 	if j.Server != types.GroupServer {
-		b.dmTimers().set(id, d)
 		b.publishChatUpdate(id)
 		return nil
 	}
@@ -186,11 +201,14 @@ func contextInfoOf(m *waE2E.Message) *waE2E.ContextInfo {
 	return nil
 }
 
-// trackDisappearing updates the direct chat timer of chat from one live
-// message: an ephemeral-setting protocol message sets it (0 = off); a
-// content message carrying an expiration turns it on. It reports whether
-// the timer changed.
-func trackDisappearing(t *dmTimerMap, chat types.JID, msg *waE2E.Message) bool {
+// trackDisappearing records the timer of a direct chat from one live
+// message sent at at: an ephemeral-setting protocol message sets it (0 =
+// off) as of its EphemeralSettingTimestamp (else the message time); a
+// content message's ContextInfo carries the timer in force as of its
+// EphemeralSettingTimestamp (an expiration without one only fills in a
+// chat with no known setting time). It reports whether the stored timer
+// changed.
+func (b *Backend) trackDisappearing(chat types.JID, msg *waE2E.Message, at time.Time) bool {
 	if !isDirect(chat) || msg == nil {
 		return false
 	}
@@ -199,25 +217,30 @@ func trackDisappearing(t *dmTimerMap, chat types.JID, msg *waE2E.Message) bool {
 		if p.GetType() != waE2E.ProtocolMessage_EPHEMERAL_SETTING {
 			return false
 		}
-		return t.set(id, disappearingOf(true, p.GetEphemeralExpiration()))
+		since := p.GetEphemeralSettingTimestamp()
+		if since <= 0 {
+			since = at.Unix()
+		}
+		return b.recordTimer(id, p.GetEphemeralExpiration(), since)
 	}
-	if exp := contextInfoOf(msg).GetExpiration(); exp > 0 {
-		return t.set(id, disappearingOf(true, exp))
+	ci := contextInfoOf(msg)
+	if ci.GetEphemeralSettingTimestamp() <= 0 && ci.GetExpiration() == 0 {
+		return false
 	}
-	return false
+	return b.recordTimer(id, ci.GetExpiration(), ci.GetEphemeralSettingTimestamp())
 }
 
-// disappearingFromHistory records the timer of a direct chat from a
-// history sync conversation that carries one.
-func (b *Backend) disappearingFromHistory(s *session, conv *waHistorySync.Conversation) {
+// disappearingFromHistory records a chat's timer from a history sync
+// conversation that carries one.
+func (b *Backend) disappearingFromHistory(conv *waHistorySync.Conversation) {
 	if conv == nil || conv.EphemeralExpiration == nil {
 		return
 	}
 	j, err := types.ParseJID(conv.GetID())
-	if err != nil {
+	if err != nil || j.User == "" {
 		return
 	}
-	if j = b.canon(j); isDirect(j) {
-		dmTimersOf(s).set(j.String(), disappearingOf(true, conv.GetEphemeralExpiration()))
+	if j = b.canon(j); isDirect(j) || j.Server == types.GroupServer {
+		b.recordTimer(j.String(), conv.GetEphemeralExpiration(), conv.GetEphemeralSettingTimestamp())
 	}
 }

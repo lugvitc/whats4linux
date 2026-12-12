@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -37,7 +39,7 @@ func TestSetDisappearingTimerDirect(t *testing.T) {
 	if info, err := b.ContactDetails(ctx, "999@s.whatsapp.net"); err != nil || info.DisappearingTimer != 7*day {
 		t.Fatalf("contact %+v %v", info, err)
 	}
-	if err := b.SetDisappearingTimer(ctx, "999@s.whatsapp.net", 0); err != nil || b.dmTimers().get("999@s.whatsapp.net") != 0 {
+	if err := b.SetDisappearingTimer(ctx, "999@s.whatsapp.net", 0); err != nil || b.storedTimer("999@s.whatsapp.net") != 0 {
 		t.Fatalf("off: %v", err)
 	}
 }
@@ -187,40 +189,80 @@ func withExpiration(secs uint32) []*waE2E.Message {
 	}
 }
 
+func ephemeralAt(secs uint32, at int64) *waE2E.Message {
+	m := ephemeralSetting(secs)
+	m.ProtocolMessage.EphemeralSettingTimestamp = proto.Int64(at)
+	return m
+}
+
+func timerOf(t *testing.T, b *Backend, chat string) (uint32, int64) {
+	t.Helper()
+	secs, since, err := b.st().ChatEphemeral(chat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return secs, since
+}
+
 func TestTrackDisappearing(t *testing.T) {
-	tm := dmTimersOf(&session{})
-	if trackDisappearing(tm, jid(group), ephemeralSetting(86400)) || trackDisappearing(tm, jid(dm), nil) ||
-		trackDisappearing(tm, jid(dm), revokeOf("x")) || trackDisappearing(tm, jid(dm), text("plain")) {
+	b, _, _ := newGroupFake(t)
+	at := time.Unix(1000, 0)
+	if b.trackDisappearing(jid(group), ephemeralSetting(86400), at) || b.trackDisappearing(jid(dm), nil, at) ||
+		b.trackDisappearing(jid(dm), revokeOf("x"), at) || b.trackDisappearing(jid(dm), text("plain"), at) {
 		t.Fatal("tracked something that is not a timer")
 	}
-	if !trackDisappearing(tm, jid(dm), ephemeralSetting(604800)) || tm.get(dm) != 7*day {
+	// A setting without its own timestamp counts from the message time.
+	if !b.trackDisappearing(jid(dm), ephemeralSetting(604800), at) {
 		t.Fatal("setting")
 	}
-	if trackDisappearing(tm, jid(dm), ephemeralSetting(604800)) {
+	if secs, since := timerOf(t, b, dm); secs != 604800 || since != 1000 {
+		t.Fatalf("stored %d %d", secs, since)
+	}
+	if b.trackDisappearing(jid(dm), ephemeralSetting(604800), at.Add(time.Second)) {
 		t.Fatal("unchanged reported as change")
 	}
-	if !trackDisappearing(tm, jid(dm), ephemeralSetting(0)) || tm.get(dm) != 0 {
-		t.Fatal("off")
+	// An older setting (delayed delivery) never overwrites a newer one.
+	if b.trackDisappearing(jid(dm), ephemeralAt(0, 500), at.Add(time.Hour)) {
+		t.Fatal("older setting applied")
 	}
+	if !b.trackDisappearing(jid(dm), ephemeralAt(0, 2000), at) {
+		t.Fatal("newer off")
+	}
+	if secs, since := timerOf(t, b, dm); secs != 0 || since != 2000 {
+		t.Fatalf("off stored %d %d", secs, since)
+	}
+	// Content messages: the expiration as of their setting timestamp.
 	for i, m := range withExpiration(86400) {
 		chat := fmt.Sprintf("%d@s.whatsapp.net", 100+i)
-		if !trackDisappearing(tm, jid(chat), m) || tm.get(chat) != day {
+		if !b.trackDisappearing(jid(chat), m, at) {
 			t.Errorf("content %d", i)
 		}
+		if secs, since := timerOf(t, b, chat); secs != 86400 || since != 0 {
+			t.Errorf("content %d stored %d %d", i, secs, since)
+		}
+	}
+	withTS := withExpiration(0)[0]
+	withTS.ExtendedTextMessage.ContextInfo.EphemeralSettingTimestamp = proto.Int64(3000)
+	if !b.trackDisappearing(jid("100@s.whatsapp.net"), withTS, at) {
+		t.Fatal("content turning the timer off with a setting time")
+	}
+	// An expiration without a setting time never overrides a known one.
+	if b.trackDisappearing(jid("100@s.whatsapp.net"), withExpiration(604800)[0], at) {
+		t.Fatal("untimed expiration overrode a timed setting")
 	}
 	if contextInfoOf(nil) != nil || contextInfoOf(text("x")) != nil {
 		t.Fatal("context info of plain messages")
 	}
-	if trackDisappearing(tm, jid("200@lid"), withExpiration(0)[0]) {
-		t.Fatal("zero expiration turned the timer on")
+	if b.trackDisappearing(jid("200@lid"), withExpiration(0)[0], at) {
+		t.Fatal("zero expiration without a time recorded")
 	}
 }
 
 func TestDisappearingFromEvents(t *testing.T) {
 	b, _, _ := newGroupFake(t)
 	b.handleEvent(msgEvent("111@lid", "111@lid", "e1", false, t0, ephemeralSetting(7776000)))
-	if b.dmTimers().get("999@s.whatsapp.net") != 90*day {
-		t.Fatal("live setting not tracked")
+	if secs, since := timerOf(t, b, "999@s.whatsapp.net"); secs != 7776000 || since != t0.Unix() {
+		t.Fatalf("live setting %d %d", secs, since)
 	}
 	b.handleEvent(msgEvent(dm, dm, "m1", false, t0, text("hi")))
 	drain(b)
@@ -229,20 +271,107 @@ func TestDisappearingFromEvents(t *testing.T) {
 		t.Fatalf("chat update %+v", evs)
 	}
 	hist := &events.HistorySync{Data: &waHistorySync.HistorySync{Conversations: []*waHistorySync.Conversation{
-		{ID: proto.String("444@s.whatsapp.net"), EphemeralExpiration: proto.Uint32(604800)},
-		{ID: proto.String("445@s.whatsapp.net")},                                           // no setting
-		{ID: proto.String(group), EphemeralExpiration: proto.Uint32(86400)},                // groups: from GroupDetails
-		{ID: proto.String("1:x@s.whatsapp.net"), EphemeralExpiration: proto.Uint32(86400)}, // garbage
-		{ID: proto.String("111@lid"), EphemeralExpiration: proto.Uint32(0)},                // turned off
+		{ID: proto.String("444@s.whatsapp.net"), EphemeralExpiration: proto.Uint32(604800), EphemeralSettingTimestamp: proto.Int64(50)},
+		{ID: proto.String("445@s.whatsapp.net")},
+		{ID: proto.String(group), EphemeralExpiration: proto.Uint32(86400), EphemeralSettingTimestamp: proto.Int64(60)},
+		{ID: proto.String("1:x@s.whatsapp.net"), EphemeralExpiration: proto.Uint32(86400)},
+		{ID: proto.String("1@newsletter"), EphemeralExpiration: proto.Uint32(86400)},
+		{ID: proto.String("111@lid"), EphemeralExpiration: proto.Uint32(0), EphemeralSettingTimestamp: proto.Int64(1)}, // older than live
 		nil,
 	}}}
-	b.disappearingFromHistory(b.cur(), nil)
 	b.handleEvent(hist)
-	tm := b.dmTimers()
-	if tm.get("444@s.whatsapp.net") != 7*day || tm.get("445@s.whatsapp.net") != 0 || tm.get(group) != 0 || tm.get("999@s.whatsapp.net") != 0 {
-		t.Fatalf("history timers %+v", tm.m)
+	for chat, want := range map[string]uint32{"444@s.whatsapp.net": 604800, "445@s.whatsapp.net": 0, group: 86400,
+		"999@s.whatsapp.net": 7776000, "1@newsletter": 0} {
+		if secs, _ := timerOf(t, b, chat); secs != want {
+			t.Errorf("history timer %s = %d, want %d", chat, secs, want)
+		}
 	}
-	if _, ok := tm.m["445@s.whatsapp.net"]; ok {
-		t.Fatal("conversation without a setting recorded")
+	if _, err := b.st().Chat("445@s.whatsapp.net"); err == nil {
+		t.Fatal("conversation without a setting created a chat")
+	}
+	// A group notification with the new setting and its time.
+	b.handleEvent(&events.GroupInfo{JID: jid(group), Timestamp: time.Unix(70, 0),
+		Ephemeral: &types.GroupEphemeral{IsEphemeral: true, DisappearingTimer: 604800}})
+	if secs, since := timerOf(t, b, group); secs != 604800 || since != 70 {
+		t.Fatalf("group notification %d %d", secs, since)
+	}
+	b.handleEvent(&events.GroupInfo{JID: jid(group), Timestamp: time.Unix(65, 0),
+		Ephemeral: &types.GroupEphemeral{IsEphemeral: false}})
+	if secs, _ := timerOf(t, b, group); secs != 604800 {
+		t.Fatal("older group notification applied")
+	}
+	b.handleEvent(&events.GroupInfo{JID: jid(group), Timestamp: time.Unix(80, 0),
+		Ephemeral: &types.GroupEphemeral{IsEphemeral: false, DisappearingTimer: 86400}})
+	if secs, _ := timerOf(t, b, group); secs != 0 {
+		t.Fatal("group turned off")
+	}
+}
+
+func TestChatExpiration(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	b.recordTimer("999@s.whatsapp.net", 604800, 1)
+	b.recordTimer(group, 86400, 1)
+	for chat, want := range map[string]uint32{"999@s.whatsapp.net": 604800, "111:3@lid": 604800, group: 86400,
+		dm: 0, "": 0, "garbage@@": 0, "1@newsletter": 0, "status@broadcast": 0} {
+		if got := b.chatExpiration(chat); got != want {
+			t.Errorf("chatExpiration(%q) = %d, want %d", chat, got, want)
+		}
+	}
+	// Cached group details win over the stored value.
+	g.groupInfo = func(_ context.Context, j types.JID) (*types.GroupInfo, error) {
+		return &types.GroupInfo{JID: j, GroupEphemeral: types.GroupEphemeral{IsEphemeral: true, DisappearingTimer: 7776000}}, nil
+	}
+	if _, err := b.GroupDetails(context.Background(), group); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.chatExpiration(group); got != 7776000 {
+		t.Fatalf("cached group %d", got)
+	}
+	if secs, _ := timerOf(t, b, group); secs != 7776000 {
+		t.Fatalf("fetched group timer not stored: %d", secs)
+	}
+}
+
+// Timers survive a restart: a new backend on the same directories reads
+// them from the store.
+func TestDisappearingPersistsAcrossRestart(t *testing.T) {
+	withBlocker(t, nil)
+	dir := t.TempDir()
+	open := func() (*Backend, *groupFakeWA) {
+		fk := newFakeWA().pair()
+		fk.setConnected(true)
+		g := &groupFakeWA{fakeWA: fk}
+		b, err := newBackendWithClient(Options{ConfigDir: filepath.Join(dir, "config"), CacheDir: filepath.Join(dir, "cache"), Log: waLog.Noop}, g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.lids = newFakeLIDs("111", "999")
+		return b, g
+	}
+	b, _ := open()
+	b.handleEvent(msgEvent(dm, dm, "m1", false, t0, text("hi")))
+	if err := b.SetDisappearingTimer(context.Background(), dm, 7*day); err != nil {
+		t.Fatal(err)
+	}
+	b.handleEvent(msgEvent("111@lid", "111@lid", "e1", false, t0, ephemeralSetting(86400)))
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b2, _ := open()
+	defer b2.Close()
+	info, err := b2.ContactDetails(context.Background(), dm)
+	if err != nil || info.DisappearingTimer != 7*day {
+		t.Fatalf("after restart %+v %v", info, err)
+	}
+	if got := b2.chatExpiration("999@s.whatsapp.net"); got != 86400 {
+		t.Fatalf("LID chat after restart %d", got)
+	}
+}
+
+func TestTimerStoreFailures(t *testing.T) {
+	b, _, _ := newGroupFake(t)
+	_ = b.st().Close()
+	if b.recordTimer(dm, 1, 1) || b.storedTimer(dm) != 0 || b.recordTimer("", 1, 1) || b.storedTimer("") != 0 {
+		t.Fatal("closed store")
 	}
 }

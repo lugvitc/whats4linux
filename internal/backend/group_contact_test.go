@@ -94,7 +94,7 @@ func TestContactDetails(t *testing.T) {
 		t.Fatalf("ambiguous answer %+v", info)
 	}
 	// The direct chat's disappearing timer.
-	b.dmTimers().set("555@s.whatsapp.net", 7*24*time.Hour)
+	b.recordTimer("555@s.whatsapp.net", 7*24*3600, 1)
 	if info, _ := b.ContactDetails(ctx, "555@s.whatsapp.net"); info.DisappearingTimer != 7*24*time.Hour {
 		t.Fatalf("timer %+v", info)
 	}
@@ -213,8 +213,7 @@ func TestSessionCachesBeforeSession(t *testing.T) {
 	if _, ok := b.abouts().get(dm, t0); ok {
 		t.Fatal("about cache kept without a session")
 	}
-	b.dmTimers().set(dm, time.Hour)
-	if b.dmTimers().get(dm) != 0 || adminsOf(nil) == nil || dmTimersOf(nil) == nil {
-		t.Fatal("timers kept without a session")
+	if b.recordTimer(dm, 3600, 1) || b.storedTimer(dm) != 0 || b.chatExpiration(dm) != 0 || adminsOf(nil) == nil {
+		t.Fatal("timers kept without a store")
 	}
 }

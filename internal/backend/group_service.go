@@ -273,7 +273,7 @@ func (b *Backend) GroupDetails(ctx context.Context, chatID string) (model.GroupI
 		info := b.groupInfoFrom(gi)
 		info.JID = id
 		b.storeRename(id, gi)
-		cache.setFromInfo(id, info, b.clock())
+		b.cacheGroup(cache, id, gi, info)
 		return info, nil
 	case errors.Is(err, whatsmeow.ErrNotInGroup):
 		return cache.update(id, model.GroupInfo{JID: id, Name: b.storedName(id)}, b.clock(), func(g *model.GroupInfo) {
@@ -366,4 +366,20 @@ func (b *Backend) storeGroupName(id, name string) {
 		b.log.Warnf("group %s: %v", id, err)
 	}
 	b.storeGroup(id, name, parent, isParent, isDefaultSub)
+}
+
+// groupTimer is gi's disappearing timer in seconds (0 = off).
+func groupTimer(gi *types.GroupInfo) uint32 {
+	if !gi.IsEphemeral {
+		return 0
+	}
+	return gi.DisappearingTimer
+}
+
+// cacheGroup records group metadata fetched from WhatsApp now: the details
+// and admins in cache, and the disappearing timer in the store.
+func (b *Backend) cacheGroup(cache *adminCache, id string, gi *types.GroupInfo, info model.GroupInfo) {
+	now := b.clock()
+	cache.setFromInfo(id, info, now)
+	b.recordTimer(id, groupTimer(gi), now.Unix())
 }
