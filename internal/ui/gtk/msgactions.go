@@ -91,6 +91,7 @@ type rowMenu struct {
 	bubble  *gtk.Box
 	row     gtk.Widgetter
 	chevron *gtk.Button
+	right   *gtk.GestureClick // secondary click on the bubble
 	popover *gtk.Popover
 	shown   bool   // open was called and close not since
 	labelID string // action IDs in the label's menu section, "\x00"-joined
@@ -127,6 +128,7 @@ func (m *rowMenu) attach(wrap *gtk.Overlay, bubble *gtk.Box, row gtk.Widgetter, 
 		}
 	})
 	bubble.AddController(right)
+	m.right = right
 
 	text.AddController(newShortcuts("<Shift>F10|Menu", func() bool { return m.open(nil) }))
 
@@ -303,18 +305,14 @@ func (m *rowMenu) open(at *gdk.Rectangle) bool {
 	}
 	m.popover.SetPointingTo(at)
 	m.shown = true
-	popupPopover(m.popover)
+	showPopover(m.popover)
 	return true
 }
-
-// popupPopover shows a popover (tests replace it: a programmatic popup
-// without an input event can block on some compositors).
-var popupPopover = (*gtk.Popover).Popup
 
 // ensurePopover creates the menu popover on first use.
 func (m *rowMenu) ensurePopover() *gtk.Popover {
 	if m.popover == nil {
-		m.popover = gtk.NewPopover()
+		m.popover = guardPopover(gtk.NewPopover())
 		m.popover.AddCSSClass("chat-menu")
 		m.popover.AddCSSClass("message-menu")
 		m.popover.SetHasArrow(false)

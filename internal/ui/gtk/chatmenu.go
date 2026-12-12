@@ -128,6 +128,7 @@ func newChatMenu(s *Sidebar, parent *gtk.Box) *chatMenu {
 	m.popover.SetPosition(gtk.PosBottom)
 	m.popover.SetHAlign(gtk.AlignStart)
 	m.popover.SetParent(parent)
+	guardPopover(&m.popover.Popover)
 	return m
 }
 
@@ -142,7 +143,7 @@ func (m *chatMenu) open(chatID string, rect gdk.Rectangle) bool {
 	m.chatID = chatID
 	m.popover.SetMenuModel(menuModel(chatMenuItems(chat, m.s.now(), timed)))
 	m.popover.SetPointingTo(&rect)
-	m.popover.Popup()
+	showPopover(&m.popover.Popover)
 	return true
 }
 
