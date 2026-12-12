@@ -36,7 +36,11 @@ const (
 	settingsSelfTimeout = 5 * time.Second
 	settingsColumnWidth = 480 // React w-120
 	settingsColumnMin   = 320 // narrow windows shrink the column to this
-	settingsNoResults   = "No results"
+	// settingsSearchNatChars is the search box's natural width in
+	// characters: wide enough at any font size that the column's natural
+	// width reaches settingsColumnWidth.
+	settingsSearchNatChars = 120
+	settingsNoResults      = "No results"
 )
 
 // settingsScreenSpec is one entry of the settings list.
@@ -167,7 +171,11 @@ func newSettingsPage(h *Host) *settingsPage {
 	// width at 480 px; narrow windows shrink it down to 320 px.
 	colBox := gtk.NewScrolledWindow()
 	colBox.SetHExpand(false) // children's hexpand must not propagate
-	colBox.SetPolicy(gtk.PolicyNever, gtk.PolicyNever)
+	// Horizontally EXTERNAL, not NEVER: with NEVER the scrolled window
+	// passes the child's natural width through and ignores the max
+	// content width. The child is never narrower than its minimum
+	// (settingsColumnMin), so nothing is ever scrolled out of view.
+	colBox.SetPolicy(gtk.PolicyExternal, gtk.PolicyNever)
 	colBox.SetMinContentWidth(settingsColumnMin)
 	colBox.SetMaxContentWidth(settingsColumnWidth)
 	colBox.SetPropagateNaturalWidth(true)
@@ -213,6 +221,10 @@ func (p *settingsPage) buildColumn() gtk.Widgetter {
 	p.search.SetVAlign(gtk.AlignCenter)
 	p.search.SetPlaceholderText(i18n.T(settingsSearchHint))
 	p.search.SetHExpand(true)
+	// The search box asks for a wide natural width, so the column's
+	// scrolled window (natural width clamped to 320–480 px) is 480 px
+	// wide when there is room; its minimum stays small.
+	p.search.SetMaxWidthChars(settingsSearchNatChars)
 	p.search.ConnectChanged(func() { p.filter(p.search.Text()) })
 	settingsA11yLabel(p.search, i18n.T(settingsSearchHint))
 	keys := gtk.NewEventControllerKey()

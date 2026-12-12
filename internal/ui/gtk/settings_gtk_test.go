@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -905,14 +906,34 @@ func TestSettingsNarrowWindow(t *testing.T) {
 		}},
 		uiStep{"column shrinks", func(u *ui) bool {
 			p := setTestPage(u)
-			w := p.list.Width()
-			if w == 0 || p.root.Width() == 0 || u.window.Width() == 0 {
+			if p.list.Width() == 0 || p.root.Width() == 0 {
 				return false // not allocated yet
 			}
-			// The window cannot go below the main page's minimum, but the
-			// column gives way to the screen first.
-			if w > settingsColumnWidth || w < settingsColumnMin-40 || p.root.Width() > u.window.Width() {
-				failf("column %d, page %d, window %d", w, p.root.Width(), u.window.Width())
+			// The window's size is the window manager's (Hyprland tiles
+			// it), so the page itself is allocated narrow and wide here:
+			// the column gives way first, down to its minimum, and never
+			// grows past React's 480 px.
+			h := p.root.Height()
+			minW, natW, _, _ := p.root.Measure(gtk.OrientationHorizontal, h)
+			if minW <= 0 || natW < minW {
+				failf("page min %d nat %d", minW, natW)
+			}
+			alloc := func(w int) int {
+				r := gdk.NewRectangle(0, 0, w, h)
+				p.root.SizeAllocate(&r, -1)
+				return p.list.Width()
+			}
+			col := gtk.BaseWidget(p.root.FirstChild())
+			cm, cn, _, _ := col.Measure(gtk.OrientationHorizontal, h)
+			t.Logf("page min %d nat %d; column min %d nat %d; window %d", minW, natW, cm, cn, u.window.Width())
+			narrow := alloc(minW)
+			wide := alloc(minW + 2000)
+			p.root.QueueResize() // hand the page back to the window
+			if narrow > settingsColumnMin || narrow < settingsColumnMin-40 {
+				failf("narrow page %d: column %d, want %d-%d", minW, narrow, settingsColumnMin-40, settingsColumnMin)
+			}
+			if wide > settingsColumnWidth || wide <= settingsColumnMin {
+				failf("wide page: column %d, want (%d, %d]", wide, settingsColumnMin, settingsColumnWidth)
 			}
 			return true
 		}},
