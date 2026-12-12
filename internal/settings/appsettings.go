@@ -49,7 +49,7 @@ func LoadSettings() {
 	data := map[string]any{}
 	_ = json.Unmarshal(raw, &data) // fail silently: defaults
 	settingsInstance.path, settingsInstance.data = path, data
-	notificationsEnabled.Store(notificationsEnabledFrom(data))
+	refreshCaches(data)
 }
 
 func GetSettings() map[string]any {
@@ -78,8 +78,8 @@ func SaveSettings(data map[string]any) error {
 		return err
 	}
 	settingsInstance.data = newData
-	// Keep the cached switch in sync with the replaced map.
-	notificationsEnabled.Store(notificationsEnabledFrom(newData))
+	// Keep the cached switches in sync with the replaced map.
+	refreshCaches(newData)
 	return nil
 }
 
