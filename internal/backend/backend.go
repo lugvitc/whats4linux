@@ -292,7 +292,12 @@ func (b *Backend) publish(ev model.Event) { b.pub.publish(ev) }
 
 // startBackground runs task on its own goroutine unless the backend is
 // closing; Close waits for every started task.
-func (b *Backend) startBackground(task func()) bool {
+func (b *Backend) startBackground(task func()) bool { return b.startBackgroundElse(task, nil) }
+
+// startBackgroundElse is startBackground where skipped (when set) runs
+// instead of task when the session ended before the task could run (it
+// does not run when false is returned: the caller handles that).
+func (b *Backend) startBackgroundElse(task, skipped func()) bool {
 	b.taskMu.Lock()
 	defer b.taskMu.Unlock()
 	if b.closing {
@@ -305,6 +310,9 @@ func (b *Backend) startBackground(task func()) bool {
 		b.sessGate.RLock()
 		defer b.sessGate.RUnlock()
 		if b.sess.Load() != sess {
+			if skipped != nil {
+				skipped()
+			}
 			return // the session ended (Logout) before the task ran
 		}
 		task()

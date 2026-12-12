@@ -292,9 +292,9 @@ func TestPrivacyEventFromPhone(t *testing.T) {
 		t.Fatalf("unrecognised value stored %v", rrStored())
 	}
 	// Another category's event is no trigger, even with a changed cache.
-	pw.pmu.Lock()
-	pw.cache.ReadReceipts = types.PrivacySettingAll
-	pw.pmu.Unlock()
+	c := *pw.cache.Load()
+	c.ReadReceipts = types.PrivacySettingAll
+	pw.cache.Store(&c)
 	pw.phoneChange(types.PrivacySettingTypeLastSeen, types.PrivacySettingAll)
 	time.Sleep(30 * time.Millisecond)
 	if rrStored() != false {
@@ -321,12 +321,13 @@ func TestPrivacyEventsSerialised(t *testing.T) {
 	settingsSvcMu.Unlock()
 	waitFor(t, func() bool { return rrStored() == false })
 	waitPrivacyIdle(t, b)
-	if n := fetches() - before; n > 2 {
-		t.Fatalf("%d passes for three coalesced changes", n)
+	// The worker applies the hooks' copies: no fetch of its own.
+	if n := fetches() - before; n != 0 {
+		t.Fatalf("%d fetches by the worker", n)
 	}
 	// Not logged in / closed: nothing runs.
 	_ = b.Close()
-	b.notePrivacyChange()
+	b.notePrivacyChange(types.PrivacySettings{ReadReceipts: types.PrivacySettingAll})
 	b.privacy.mu.Lock()
 	running := b.privacy.running
 	b.privacy.mu.Unlock()
@@ -403,4 +404,125 @@ func waitPrivacyIdle(t *testing.T, b *Backend) {
 		defer b.privacy.mu.Unlock()
 		return !b.privacy.running
 	})
+}
+
+// whatsmeow rewrites its cached privacy struct in place on its notification
+// goroutine while our worker applies earlier changes: only the hook's copy
+// (taken on that goroutine) may be read. Under -race this fails if any of
+// our code reads the shared struct elsewhere.
+func TestPrivacyCacheNoRace(t *testing.T) {
+	m6sTestSettings(t)
+	m6sTestAutostart(t)
+	b, pw := m6sTestPrivacy(t)
+	pw.modelCache = true
+	vals := []types.PrivacySetting{types.PrivacySettingNone, types.PrivacySettingAll}
+	done := make(chan struct{})
+	go func() { // whatsmeow's node-handling goroutine
+		defer close(done)
+		for i := range 200 {
+			pw.phoneChange(types.PrivacySettingTypeReadReceipts, vals[i%2])
+			if i%3 == 0 {
+				pw.phoneChange(types.PrivacySettingTypeMessages, types.PrivacySettingContacts)
+			}
+		}
+	}()
+	<-done
+	waitPrivacyIdle(t, b)
+	if rrStored() != true { // the last change: vals[199%2]
+		t.Fatalf("stored %v", rrStored())
+	}
+	if !settingsFromMap(settings.Snapshot()).BlockUnknown {
+		t.Fatal("block unknown not applied")
+	}
+}
+
+// A worker whose session ended before it ran gives its slot back: the next
+// phone change (after logout and login) starts a new one.
+func TestPrivacyWorkerSkippedBySessionSwap(t *testing.T) {
+	m6sTestSettings(t)
+	m6sTestAutostart(t)
+	b, _ := m6sTestPrivacy(t)
+	running := func() bool { b.privacy.mu.Lock(); defer b.privacy.mu.Unlock(); return b.privacy.running }
+	old := b.sess.Load()
+	b.sessGate.Lock() // the task waits for the gate
+	b.notePrivacyChange(types.PrivacySettings{ReadReceipts: types.PrivacySettingNone})
+	b.sess.Store(&session{wa: old.wa}) // logout + login swapped the session
+	b.sessGate.Unlock()
+	waitFor(t, func() bool { return !running() })
+	if rrStored() != nil {
+		t.Fatal("a skipped worker wrote")
+	}
+	b.sess.Store(old)
+	b.notePrivacyChange(types.PrivacySettings{ReadReceipts: types.PrivacySettingNone})
+	waitFor(t, func() bool { return rrStored() == false })
+	waitPrivacyIdle(t, b)
+}
+
+// stopPrivacySync (logout, Close) ends the epoch: a worker still running
+// writes nothing and the slot is free for the next session's changes.
+func TestPrivacyWorkerStoppedByLogout(t *testing.T) {
+	m6sTestSettings(t)
+	m6sTestAutostart(t)
+	b, _ := m6sTestPrivacy(t)
+	settingsSvcMu.Lock() // the worker blocks in its pass
+	b.notePrivacyChange(types.PrivacySettings{ReadReceipts: types.PrivacySettingNone})
+	time.Sleep(10 * time.Millisecond)
+	b.stopPrivacySync()
+	b.privacy.mu.Lock()
+	if b.privacy.running || b.privacy.dirty || b.privacy.latest != nil {
+		b.privacy.mu.Unlock()
+		settingsSvcMu.Unlock()
+		t.Fatal("not reset")
+	}
+	b.privacy.mu.Unlock()
+	b.notePrivacyChange(types.PrivacySettings{ReadReceipts: types.PrivacySettingAll}) // the new session
+	settingsSvcMu.Unlock()
+	waitFor(t, func() bool { return rrStored() == true })
+	waitPrivacyIdle(t, b)
+	time.Sleep(20 * time.Millisecond)
+	if rrStored() != true {
+		t.Fatal("the old epoch's worker wrote")
+	}
+}
+
+// A phone change captured before a save that changed privacy is not
+// applied over it: the server's current value decides (LoadSettings).
+func TestPrivacyPhoneChangeOlderThanSave(t *testing.T) {
+	m6sTestSettings(t)
+	m6sTestAutostart(t)
+	b, pw := m6sTestPrivacy(t)
+	ctx := context.Background()
+	if _, err := b.LoadSettings(ctx); err != nil { // stores all (true)
+		t.Fatal(err)
+	}
+	settingsSvcMu.Lock()
+	b.notePrivacyChange(types.PrivacySettings{ReadReceipts: types.PrivacySettingNone}) // captured now
+	time.Sleep(10 * time.Millisecond)
+	settingsSvcMu.Unlock()
+	// Make the worker see a save between capture and apply.
+	b.privacy.mu.Lock()
+	b.privacy.latest, b.privacy.latestS, b.privacy.running = &types.PrivacySettings{ReadReceipts: types.PrivacySettingNone}, b.privacy.saveGen, true
+	b.privacy.mu.Unlock()
+	waitPrivacyIdle(t, b)
+	setLocalReadReceipts(t, true)
+	pw.pmu.Lock()
+	pw.p.ReadReceipts = types.PrivacySettingAll // the save's value on the server
+	pw.pmu.Unlock()
+	b.privacy.noteSave()
+	reconcile := b.applyPhonePrivacy(b.privacy.epoch, types.PrivacySettings{ReadReceipts: types.PrivacySettingNone}, b.privacy.saveGen-1)
+	if !reconcile || rrStored() != true {
+		t.Fatalf("older change applied: reconcile %v stored %v", reconcile, rrStored())
+	}
+	// Through the worker: reconciled from the server.
+	b.privacy.mu.Lock()
+	gen := b.privacy.saveGen
+	b.privacy.mu.Unlock()
+	b.notePrivacyChange(types.PrivacySettings{ReadReceipts: types.PrivacySettingNone})
+	b.privacy.mu.Lock()
+	b.privacy.latestS = gen - 1 // as if captured before the last save
+	b.privacy.mu.Unlock()
+	waitPrivacyIdle(t, b)
+	if rrStored() != true {
+		t.Fatalf("stored %v", rrStored())
+	}
 }

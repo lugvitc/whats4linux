@@ -160,6 +160,7 @@ func (b *Backend) saveSettings(ctx context.Context, base *model.Settings, s mode
 		}
 		err = b.applyPrivacyKnown(octx, oldP, newP, rrKnown)
 		done()
+		b.privacy.noteSave() // a phone change captured before this is older
 		if err != nil {
 			return model.Settings{}, err
 		}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,11 +26,15 @@ type privacyWA struct {
 	setErr   func(name types.PrivacySettingType, value types.PrivacySetting, try int) error
 	nilReply bool
 
-	// modelCache makes it behave like whatsmeow's client: a fetch without
-	// ignoreCache returns the cached settings once there are any; fetches,
-	// sets and phone changes update the cache.
+	// modelCache makes it behave like whatsmeow's client: the cache is a
+	// pointer swapped atomically; a fetch without ignoreCache returns it
+	// once set; a fresh fetch stores its new struct as the cache and
+	// returns that same pointer; SetPrivacySetting copies the cache and
+	// stores a new struct; a phone change rewrites the cached struct's
+	// fields IN PLACE without a lock (phoneChange), as whatsmeow's
+	// notification handler does.
 	modelCache bool
-	cache      *types.PrivacySettings
+	cache      atomic.Pointer[types.PrivacySettings]
 }
 
 // phoneChange models a privacy change made on the phone as whatsmeow
@@ -44,18 +49,21 @@ func (w *privacyWA) phoneChange(cat types.PrivacySettingType, v types.PrivacySet
 	case types.PrivacySettingTypeMessages:
 		w.p.Messages = v
 	}
-	if w.cache == nil {
-		c := w.p
-		w.cache = &c
+	fresh := w.p
+	w.pmu.Unlock()
+	c := w.cache.Load()
+	if c == nil {
+		c = &fresh
 	} else {
+		// In place, unlocked: exactly what whatsmeow does.
 		switch cat {
 		case types.PrivacySettingTypeReadReceipts:
-			w.cache.ReadReceipts = v
+			c.ReadReceipts = v
 		case types.PrivacySettingTypeMessages:
-			w.cache.Messages = v
+			c.Messages = v
 		}
 	}
-	w.pmu.Unlock()
+	w.cache.Store(c)
 	evt := &events.PrivacySettings{}
 	switch cat {
 	case types.PrivacySettingTypeReadReceipts:
@@ -78,8 +86,8 @@ func (w *privacyWA) TryFetchPrivacySettings(ctx context.Context, ignoreCache boo
 	w.pmu.Lock()
 	defer w.pmu.Unlock()
 	w.fetches = append(w.fetches, ignoreCache)
-	if w.modelCache && !ignoreCache && w.cache != nil {
-		return w.cache, nil // whatsmeow hands out its cache pointer
+	if c := w.cache.Load(); w.modelCache && !ignoreCache && c != nil {
+		return c, nil // whatsmeow hands out its cache pointer
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -92,8 +100,7 @@ func (w *privacyWA) TryFetchPrivacySettings(ctx context.Context, ignoreCache boo
 	}
 	p := w.p
 	if w.modelCache {
-		c := p
-		w.cache = &c
+		w.cache.Store(&p) // the returned struct IS the new cache
 	}
 	return &p, nil
 }
@@ -119,7 +126,7 @@ func (w *privacyWA) SetPrivacySetting(ctx context.Context, name types.PrivacySet
 	w.sets = append(w.sets, string(name)+"="+string(value))
 	if w.modelCache {
 		c := w.p
-		w.cache = &c
+		w.cache.Store(&c)
 	}
 	return w.p, nil
 }
@@ -265,8 +272,10 @@ func TestApplyPrivacyOnlyChanged(t *testing.T) {
 	if got := pw.setLog(); got[len(got)-1] != "messages=contacts" || len(got) != 2 {
 		t.Fatalf("sets %v", got)
 	}
-	if pw.fetches[0] {
-		t.Fatal("support check should use the cache")
+	if !pw.fetches[0] {
+		// whatsmeow's cached struct is rewritten in place by its
+		// notification handler: only a fresh fetch is a private copy.
+		t.Fatal("support check must fetch fresh, not read the shared cache")
 	}
 	// Both: read receipts first.
 	if err := b.applyPrivacy(ctx, privacyState{false, true}, privacyState{true, false}); err != nil {
