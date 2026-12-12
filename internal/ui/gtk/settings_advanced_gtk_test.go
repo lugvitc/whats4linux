@@ -29,6 +29,7 @@ type advTestBackend struct {
 	setErr       error
 	reconnects   int
 	reconnectErr error
+	hold         chan struct{} // non-nil: SetCustomCSS waits for it
 }
 
 func newAdvTestBackend(css string) *advTestBackend {
@@ -42,6 +43,12 @@ func (b *advTestBackend) CustomCSS(context.Context) (string, error) {
 }
 
 func (b *advTestBackend) SetCustomCSS(_ context.Context, css string) error {
+	b.cmu.Lock()
+	hold := b.hold
+	b.cmu.Unlock()
+	if hold != nil {
+		<-hold
+	}
 	b.cmu.Lock()
 	defer b.cmu.Unlock()
 	if len(css) > model.MaxCustomCSS {
@@ -331,15 +338,31 @@ func TestCustomCSSEditor(t *testing.T) {
 			if e.escape() {
 				failf("escape guarded without edits")
 			}
+			// A pending preview is cancelled first, then the edits are kept.
 			e.buf.SetText(".y { color: red; }")
+			if !e.escape() || e.debounce.Pending() || e.status.Text() != customCSSPreviewOff {
+				failf("escape pending: %q", e.status.Text())
+			}
 			if !e.escape() || e.status.Text() != customCSSUnsaved || u.fullPages.top() != settingsPageID {
 				failf("escape: %q", e.status.Text())
+			}
+			// A preview that hides everything is undone by Escape.
+			e.buf.SetText("* { opacity: 0; }")
+			e.preview()
+			if layers[customCSSLayer] != "* { opacity: 0; }" || !e.previewed {
+				failf("hiding preview not applied")
+			}
+			if !e.escape() || e.previewed || layers[customCSSLayer] != start || e.Text() != "* { opacity: 0; }" {
+				failf("escape did not undo the preview: layer %q", layers[customCSSLayer])
 			}
 			e.Revert()
 			return true
 		}},
 		uiStep{"too large is refused", func(u *ui) bool {
-			e.buf.SetText(strings.Repeat("a", model.MaxCustomCSS+1))
+			// Many lines, like real CSS: one 1 MiB paragraph takes Pango
+			// tens of seconds to lay out (a GtkTextView limit).
+			line := ".a { color: red; } /* padding padding padding padding */\n"
+			e.buf.SetText(strings.Repeat(line, model.MaxCustomCSS/len(line)+1))
 			e.Save()
 			if !strings.Contains(e.status.Text(), "too large") || !e.size.Visible() || !e.size.HasCSSClass("error") {
 				failf("size status %q size %q", e.status.Text(), e.size.Text())
@@ -790,4 +813,77 @@ func TestCustomCSSLogout(t *testing.T) {
 			return true
 		}},
 	)...)
+}
+
+func TestCustomCSSTypingDuringSave(t *testing.T) {
+	layers := advTestIsolate(t, "")
+	start := ".bubble-text { font-weight: 700; }"
+	b := newAdvTestBackend(start)
+	hold := make(chan struct{})
+	var announced []string
+	prev := customCSSAnnounce
+	customCSSAnnounce = func(_ *gtk.Label, msg string) { announced = append(announced, msg) }
+	t.Cleanup(func() { customCSSAnnounce = prev })
+	var e *customCSSEditor
+	var h *Host
+	runUISteps(t, b, Options{}, steps(
+		advTestOpen,
+		uiStep{"save, then keep typing", func(u *ui) bool {
+			h = u.c.host()
+			e = advTestEditor(u)
+			b.cmu.Lock()
+			b.hold = hold
+			b.cmu.Unlock()
+			e.buf.SetText(".bubble-text { font-weight: 100; }")
+			e.Save()
+			e.buf.SetText(".bubble-text { font-weight: 900; }")
+			e.preview()
+			close(hold)
+			return true
+		}},
+		uiStep{"saved; the newer text is still a preview", func(u *ui) bool {
+			if _, sets, _ := b.state(); sets != 1 || e.saving {
+				return false
+			}
+			st := customCSSStateOf(u.c.host())
+			if st.committed != ".bubble-text { font-weight: 100; }" || !e.previewed || layers[customCSSLayer] != ".bubble-text { font-weight: 900; }" {
+				failf("committed %q previewed %v layer %q", st.committed, e.previewed, layers[customCSSLayer])
+			}
+			setTestPage(u).Select("general")
+			if layers[customCSSLayer] != ".bubble-text { font-weight: 100; }" {
+				failf("leaving kept the unsaved sheet: %q", layers[customCSSLayer])
+			}
+			return true
+		}},
+		uiStep{"back to Advanced", func(u *ui) bool {
+			setTestPage(u).Select(advancedScreenID)
+			return true
+		}},
+		uiStep{"editor loaded", func(u *ui) bool {
+			return advTestEditor(u) != nil && !advTestEditor(u).loading
+		}},
+		uiStep{"announce", func(u *ui) bool {
+			e = advTestEditor(u)
+			e.buf.SetText("@import 'x';")
+			e.preview()
+			e.preview()
+			if len(announced) != 1 || !strings.Contains(announced[0], "@import") {
+				failf("announced %q", announced)
+			}
+			e.buf.SetText(".a { color: red; }")
+			e.preview()
+			e.buf.SetText("@import 'x';")
+			e.preview()
+			if len(announced) != 2 {
+				failf("announced after recovery %q", announced)
+			}
+			return true
+		}},
+	)...)
+	if _, ok := customCSSStates[h]; ok || h == nil {
+		t.Fatal("state kept after the window went away")
+	}
+	// The real announcement runs without a screen reader too.
+	testUI(t)
+	prev(gtk.NewLabel(""), "x")
 }

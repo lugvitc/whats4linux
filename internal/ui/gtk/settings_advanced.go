@@ -230,6 +230,7 @@ var customCSSLookupEnv = os.LookupEnv
 // then loads and applies custom.css unless safe mode is on.
 func customCSSStartup(h *Host) {
 	st := customCSSStateOf(h)
+	customCSSForget(h)
 	themeSelApplySaved(h, h.Prefs().ThemeColors)
 	h.OnPrefsChanged(func(s model.Settings) { themeSelApplySaved(h, s.ThemeColors) })
 	if customCSSSafe(customCSSLookupEnv) {
