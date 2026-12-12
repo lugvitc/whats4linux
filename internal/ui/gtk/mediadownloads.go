@@ -299,7 +299,7 @@ func (d *mediaDownloads) Cancel(chatID, msgID string) {
 	d.recent.Remove(k)
 }
 
-// CancelAll cancels every download (logout).
+// CancelAll cancels every download and forgets the holds (logout).
 func (d *mediaDownloads) CancelAll() {
 	if d == nil {
 		return
@@ -312,6 +312,7 @@ func (d *mediaDownloads) CancelAll() {
 		dl.cancel()
 	}
 	d.recent.Clear()
+	clear(d.holds) // the old account's rows
 }
 
 // Downloading reports whether this coordinator runs a download for the

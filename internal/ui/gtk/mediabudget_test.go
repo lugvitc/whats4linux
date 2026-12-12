@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	"image/color"
@@ -166,7 +167,7 @@ func TestDecodeRequestAnimHalves(t *testing.T) {
 	}
 	// A broken animation falls back to the still path.
 	data, _ := os.ReadFile(k.Path)
-	if _, ok := decodeAnimRequest(data[:60], k); ok {
+	if _, ok := decodeAnimRequest(context.Background(), data[:60], k); ok {
 		t.Fatal("broken animation decoded")
 	}
 }

@@ -2,10 +2,12 @@ package gtkui
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"slices"
 	"sync"
 
 	"golang.org/x/image/webp"
@@ -36,18 +38,25 @@ const (
 	costWebPAnim        = 8 // canvas + one decoded frame (scaled frames: MaxBytes)
 )
 
-// memBudget is a byte semaphore.
+// memBudget is a first-come, first-served byte semaphore: a waiting
+// request is never overtaken by later, smaller ones (a large decode cannot
+// starve), and a waiter whose context ends leaves the queue.
 type memBudget struct {
-	mu   sync.Mutex
-	cond *sync.Cond
-	max  int64
-	used int64
+	mu    sync.Mutex
+	max   int64
+	used  int64
+	queue []*budgetWaiter // FIFO
+}
+
+// budgetWaiter is one queued acquire; ready is closed when it is granted.
+type budgetWaiter struct {
+	n     int64
+	ready chan struct{}
+	done  bool // granted (guarded by memBudget.mu)
 }
 
 func newMemBudget(max int64) *memBudget {
-	b := &memBudget{max: max}
-	b.cond = sync.NewCond(&b.mu)
-	return b
+	return &memBudget{max: max}
 }
 
 // decodeMemBudget is shared by every loader of the process.
@@ -56,30 +65,59 @@ var decodeMemBudget = newMemBudget(decodeBudgetBytes)
 // acquire reserves n bytes, waiting for room; more than the whole budget
 // fails with ErrTooLarge.
 func (b *memBudget) acquire(n int64) error {
-	if n < 0 {
-		n = 0
+	return b.acquireCtx(context.Background(), n)
+}
+
+// acquireCtx is acquire that gives up (ctx.Err()) when ctx ends first.
+// Requests are granted in arrival order.
+func (b *memBudget) acquireCtx(ctx context.Context, n int64) error {
+	n = max(n, 0)
+	b.mu.Lock()
+	if n > b.max {
+		b.mu.Unlock()
+		return fmt.Errorf("%w: decode needs ~%d MiB (budget %d MiB)", ErrTooLarge, n>>20, b.max>>20)
+	}
+	if len(b.queue) == 0 && b.used+n <= b.max {
+		b.used += n
+		b.mu.Unlock()
+		return nil
+	}
+	w := &budgetWaiter{n: n, ready: make(chan struct{})}
+	b.queue = append(b.queue, w)
+	b.mu.Unlock()
+	select {
+	case <-w.ready:
+		return nil
+	case <-ctx.Done():
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if n > b.max {
-		return fmt.Errorf("%w: decode needs ~%d MiB (budget %d MiB)", ErrTooLarge, n>>20, b.max>>20)
+	if w.done { // granted meanwhile: give it back
+		b.used = max(b.used-n, 0)
+	} else if i := slices.Index(b.queue, w); i >= 0 {
+		b.queue = slices.Delete(b.queue, i, i+1)
 	}
-	for b.used+n > b.max {
-		b.cond.Wait()
+	b.grantLocked()
+	return ctx.Err()
+}
+
+// grantLocked grants queued requests in order while the head fits.
+func (b *memBudget) grantLocked() {
+	for len(b.queue) > 0 && b.used+b.queue[0].n <= b.max {
+		w := b.queue[0]
+		b.queue = b.queue[1:]
+		b.used += w.n
+		w.done = true
+		close(w.ready)
 	}
-	b.used += n
-	return nil
 }
 
 // release returns n bytes.
 func (b *memBudget) release(n int64) {
-	if n < 0 {
-		n = 0
-	}
 	b.mu.Lock()
-	b.used = max(b.used-n, 0)
-	b.mu.Unlock()
-	b.cond.Broadcast()
+	defer b.mu.Unlock()
+	b.used = max(b.used-max(n, 0), 0)
+	b.grantLocked()
 }
 
 // inUse is the reserved total.
@@ -87,6 +125,13 @@ func (b *memBudget) inUse() int64 {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.used
+}
+
+// waiting is the number of queued requests.
+func (b *memBudget) waiting() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.queue)
 }
 
 // decodeCost estimates the bytes decoding data allocates (anim: the whole

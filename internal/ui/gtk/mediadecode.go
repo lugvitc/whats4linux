@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"io"
 	"os"
+	"syscall"
 
 	"golang.org/x/image/draw"
 	"golang.org/x/image/webp"
@@ -60,7 +61,9 @@ var (
 
 // readMediaFile reads a regular file of at most max bytes.
 func readMediaFile(path string, max int64) ([]byte, error) {
-	f, err := os.Open(path)
+	// O_NONBLOCK: opening a FIFO planted at the path must not wait for a
+	// writer (the regular-file check below refuses it).
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
