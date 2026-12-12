@@ -127,3 +127,20 @@ func TestLogoutFlowGTK(t *testing.T) {
 		t.Fatal(failure)
 	}
 }
+
+// A profile answer for the previous account that lands after Reset is
+// dropped; a fresh lookup shows the new one.
+func TestSidebarResetDropsStaleSelf(t *testing.T) {
+	testUI(t)
+	s, q := newTestSidebar(t, newSidebarBackend()) // Self lookup in flight
+	s.Reset()
+	q.runOne(t)
+	if s.selfJID != "" || gtk.BaseWidget(s.self.Root).IsVisible() {
+		t.Fatal("stale profile applied after Reset")
+	}
+	s.loadSelf()
+	q.runOne(t)
+	if s.selfJID != "me@s.whatsapp.net" || !gtk.BaseWidget(s.self.Root).IsVisible() {
+		t.Fatal("new profile not shown")
+	}
+}

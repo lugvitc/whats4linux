@@ -444,6 +444,7 @@ func (s *Sidebar) Reset() {
 
 // refresh pushes chatList changes into the GTK model.
 func (s *Sidebar) refresh() {
+	s.list.expireMutes(s.now()) // their rows rebind below
 	s.armMuteTimer()
 	s.updateArchived()
 	sp := s.list.diff()
@@ -467,8 +468,9 @@ func (s *Sidebar) refresh() {
 const maxMuteWait = 24 * time.Hour
 
 // armMuteTimer keeps one timer for the soonest timed-mute end among the
-// chats: when it fires, ended mutes are cleared and their rows lose the
-// bell (nothing else would redraw them).
+// chats: when it fires, refresh clears ended mutes and their rows lose the
+// bell (nothing else would redraw them). A refresh that runs first, after
+// the end, does the same and moves the timer to the next end.
 func (s *Sidebar) armMuteTimer() {
 	at, ok := s.list.nextMuteExpiry(s.now())
 	if s.muteTimer != 0 && ok && at.Equal(s.muteAt) {
@@ -484,11 +486,7 @@ func (s *Sidebar) armMuteTimer() {
 	s.muteAt = at
 	s.muteTimer = coreglib.TimeoutAdd(muteWaitMillis(at.Sub(s.now())), func() bool {
 		s.muteTimer, s.muteAt = 0, time.Time{}
-		if s.list.expireMutes(s.now()) {
-			s.refresh()
-		} else {
-			s.armMuteTimer()
-		}
+		s.refresh()
 		return false
 	})
 }
