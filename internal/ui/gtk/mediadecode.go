@@ -1,0 +1,353 @@
+package gtkui
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"image"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
+	"io"
+	"os"
+
+	"golang.org/x/image/draw"
+	"golang.org/x/image/webp"
+
+	"github.com/lugvitc/whats4linux/internal/view"
+)
+
+// Media decoding runs in worker goroutines only (medialoader.go): files
+// are read, checked against the limits from their headers before any
+// pixel buffer is allocated, decoded in pure Go, EXIF-oriented and scaled
+// to the device-pixel box the widget shows. The main thread only wraps
+// the finished premultiplied RGBA buffer in a GdkMemoryTexture.
+
+// fitMode is how a picture fills its box (CSS object-fit).
+type fitMode int
+
+const (
+	fitCover   fitMode = iota // fill the box, centre-crop the overflow
+	fitContain                // fit inside the box, never upscale
+)
+
+// decodeLimits bound what a decode may allocate.
+type decodeLimits struct {
+	MaxFileBytes    int64 // file size
+	MaxSourcePixels int64 // width × height of the source
+	MaxSide         int   // longest source side
+}
+
+var defaultLimits = decodeLimits{MaxFileBytes: 64 << 20, MaxSourcePixels: 50_000_000, MaxSide: 16384}
+
+// maxBoxSide bounds the requested output box (device pixels).
+const maxBoxSide = 8192
+
+// decodedImage is premultiplied RGBA ready for gdk.MemoryR8G8B8A8Premultiplied.
+type decodedImage struct {
+	W, H, Stride int
+	Pix          []byte
+}
+
+// Bytes is the size of the pixel buffer.
+func (d decodedImage) Bytes() int64 { return int64(len(d.Pix)) }
+
+var (
+	ErrTooLarge         = errors.New("media: image too large")
+	ErrUnsupportedImage = errors.New("media: unsupported image")
+)
+
+// readMediaFile reads a regular file of at most max bytes.
+func readMediaFile(path string, max int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %s is not a regular file", ErrUnsupportedImage, path)
+	}
+	if fi.Size() > max {
+		return nil, fmt.Errorf("%w: %s is %d bytes", ErrTooLarge, path, fi.Size())
+	}
+	data, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > max { // grew while reading
+		return nil, fmt.Errorf("%w: %s grew past %d bytes", ErrTooLarge, path, max)
+	}
+	return data, nil
+}
+
+// decodeFile decodes the image file at path into boxW×boxH device pixels;
+// see decodeBytes.
+func decodeFile(path string, boxW, boxH int, fit fitMode, lim decodeLimits) (decodedImage, error) {
+	data, err := readMediaFile(path, lim.MaxFileBytes)
+	if err != nil {
+		return decodedImage{}, err
+	}
+	return decodeBytes(data, boxW, boxH, fit, lim)
+}
+
+// imageFormat is a sniffed container format.
+type imageFormat int
+
+const (
+	formatUnknown imageFormat = iota
+	formatJPEG
+	formatPNG
+	formatGIF
+	formatWebP
+)
+
+func sniffFormat(data []byte) imageFormat {
+	switch {
+	case bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}):
+		return formatJPEG
+	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		return formatPNG
+	case bytes.HasPrefix(data, []byte("GIF87a")), bytes.HasPrefix(data, []byte("GIF89a")):
+		return formatGIF
+	case len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP":
+		return formatWebP
+	}
+	return formatUnknown
+}
+
+// decodeBytes sniffs JPEG/PNG/GIF (first frame)/WebP (still, or the first
+// frame of an animation), checks the header dimensions against lim before
+// decoding, applies the JPEG EXIF orientation, then scales into boxW×boxH
+// device pixels: fitCover fills the box and centre-crops, fitContain fits
+// inside it without upscaling. Hostile input never panics: decoder panics
+// become ErrUnsupportedImage.
+func decodeBytes(data []byte, boxW, boxH int, fit fitMode, lim decodeLimits) (out decodedImage, err error) {
+	if boxW <= 0 || boxH <= 0 || boxW > maxBoxSide || boxH > maxBoxSide {
+		return decodedImage{}, fmt.Errorf("%w: box %d×%d", ErrUnsupportedImage, boxW, boxH)
+	}
+	if int64(len(data)) > lim.MaxFileBytes {
+		return decodedImage{}, fmt.Errorf("%w: %d bytes", ErrTooLarge, len(data))
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			out, err = decodedImage{}, fmt.Errorf("%w: decoder panic: %v", ErrUnsupportedImage, r)
+		}
+	}()
+	src, orient, err := decodeSource(data, lim)
+	if err != nil {
+		return decodedImage{}, err
+	}
+	return scaleInto(src, boxW, boxH, fit, orient), nil
+}
+
+// decodeSource decodes data at full size (after the limit checks) and
+// returns its EXIF orientation (1 = none).
+func decodeSource(data []byte, lim decodeLimits) (image.Image, int, error) {
+	format := sniffFormat(data)
+	var decode func(io.Reader) (image.Image, error)
+	var config func(io.Reader) (image.Config, error)
+	switch format {
+	case formatJPEG:
+		decode, config = jpeg.Decode, jpeg.DecodeConfig
+	case formatPNG:
+		decode, config = png.Decode, png.DecodeConfig
+	case formatGIF:
+		decode, config = gif.Decode, gif.DecodeConfig
+	case formatWebP:
+		if isAnimatedWebP(data) {
+			img, err := firstWebPFrame(data, lim)
+			return img, 1, err
+		}
+		decode, config = webp.Decode, webp.DecodeConfig
+	default:
+		return nil, 0, ErrUnsupportedImage
+	}
+	cfg, err := config(bytes.NewReader(data))
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: %v", ErrUnsupportedImage, err)
+	}
+	if err := checkSize(cfg.Width, cfg.Height, lim); err != nil {
+		return nil, 0, err
+	}
+	img, err := decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: %v", ErrUnsupportedImage, err)
+	}
+	if b := img.Bounds(); b.Empty() {
+		return nil, 0, fmt.Errorf("%w: empty image", ErrUnsupportedImage)
+	}
+	orient := 1
+	if format == formatJPEG {
+		orient = jpegOrientation(data)
+	}
+	return img, orient, nil
+}
+
+// checkSize applies lim to a source of w×h pixels.
+func checkSize(w, h int, lim decodeLimits) error {
+	if w <= 0 || h <= 0 {
+		return fmt.Errorf("%w: %d×%d", ErrUnsupportedImage, w, h)
+	}
+	if w > lim.MaxSide || h > lim.MaxSide || int64(w)*int64(h) > lim.MaxSourcePixels {
+		return fmt.Errorf("%w: %d×%d", ErrTooLarge, w, h)
+	}
+	return nil
+}
+
+// scaleInto scales src into the box (device pixels) and applies the EXIF
+// orientation. Centre crops and uniform scaling commute with the 8
+// orientations, so the (small) result is oriented, not the source: the
+// box is swapped into source orientation for 5..8.
+func scaleInto(src image.Image, boxW, boxH int, fit fitMode, orient int) decodedImage {
+	sb := src.Bounds()
+	sw, sh := sb.Dx(), sb.Dy()
+	bw, bh := boxW, boxH
+	if orient >= 5 && orient <= 8 {
+		bw, bh = boxH, boxW
+	}
+	srcRect := sb
+	var dw, dh int
+	if fit == fitCover {
+		dw, dh = bw, bh
+		if int64(sw)*int64(bh) > int64(sh)*int64(bw) { // wider than the box: crop the width
+			cw := clampInt(int((int64(sh)*int64(bw)+int64(bh)/2)/int64(bh)), 1, sw)
+			x0 := sb.Min.X + (sw-cw)/2
+			srcRect = image.Rect(x0, sb.Min.Y, x0+cw, sb.Max.Y)
+		} else {
+			ch := clampInt(int((int64(sw)*int64(bh)+int64(bw)/2)/int64(bw)), 1, sh)
+			y0 := sb.Min.Y + (sh-ch)/2
+			srcRect = image.Rect(sb.Min.X, y0, sb.Max.X, y0+ch)
+		}
+	} else {
+		dw, dh = view.FitInto(sw, sh, bw, bh)
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	switch {
+	case srcRect.Dx() == dw && srcRect.Dy() == dh:
+		draw.Draw(dst, dst.Bounds(), src, srcRect.Min, draw.Src)
+	case fit == fitContain && sw <= 2*dw && sh <= 2*dh:
+		draw.CatmullRom.Scale(dst, dst.Bounds(), src, srcRect, draw.Src, nil)
+	default:
+		draw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, srcRect, draw.Src, nil)
+	}
+	if orient > 1 && orient <= 8 {
+		dst = orientRGBA(dst, orient)
+	}
+	return decodedImage{W: dst.Rect.Dx(), H: dst.Rect.Dy(), Stride: dst.Stride, Pix: dst.Pix}
+}
+
+func clampInt(v, lo, hi int) int { return max(lo, min(v, hi)) }
+
+// orientRGBA returns src transformed by EXIF orientation o (2..8).
+func orientRGBA(src *image.RGBA, o int) *image.RGBA {
+	w, h := src.Rect.Dx(), src.Rect.Dy()
+	ow, oh := w, h
+	if o >= 5 {
+		ow, oh = h, w
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, ow, oh))
+	for y := 0; y < oh; y++ {
+		for x := 0; x < ow; x++ {
+			var sx, sy int
+			switch o {
+			case 2: // mirror horizontal
+				sx, sy = w-1-x, y
+			case 3: // rotate 180
+				sx, sy = w-1-x, h-1-y
+			case 4: // mirror vertical
+				sx, sy = x, h-1-y
+			case 5: // transpose
+				sx, sy = y, x
+			case 6: // rotate 90 clockwise
+				sx, sy = y, h-1-x
+			case 7: // transverse
+				sx, sy = w-1-y, h-1-x
+			default: // 8: rotate 90 counter-clockwise
+				sx, sy = w-1-y, x
+			}
+			si, di := src.PixOffset(sx, sy), dst.PixOffset(x, y)
+			copy(dst.Pix[di:di+4], src.Pix[si:si+4])
+		}
+	}
+	return dst
+}
+
+// jpegOrientation reads the EXIF orientation (1..8) of a JPEG; 1 when it
+// has none or the metadata is malformed.
+func jpegOrientation(data []byte) int {
+	if len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+		return 1
+	}
+	for i := 2; i+4 <= len(data); {
+		if data[i] != 0xFF {
+			return 1
+		}
+		marker := data[i+1]
+		switch {
+		case marker == 0xFF: // fill byte
+			i++
+			continue
+		case marker == 0x01 || marker >= 0xD0 && marker <= 0xD7: // no length
+			i += 2
+			continue
+		case marker == 0xDA || marker == 0xD9: // start of scan / end: no EXIF past here
+			return 1
+		}
+		n := int(binary.BigEndian.Uint16(data[i+2:]))
+		if n < 2 || i+2+n > len(data) {
+			return 1
+		}
+		seg := data[i+4 : i+2+n]
+		if marker == 0xE1 && bytes.HasPrefix(seg, []byte("Exif\x00\x00")) {
+			return tiffOrientation(seg[6:])
+		}
+		i += 2 + n
+	}
+	return 1
+}
+
+// tiffOrientation reads tag 0x0112 of IFD0 of a TIFF header.
+func tiffOrientation(t []byte) int {
+	if len(t) < 8 {
+		return 1
+	}
+	var bo binary.ByteOrder
+	switch string(t[0:2]) {
+	case "II":
+		bo = binary.LittleEndian
+	case "MM":
+		bo = binary.BigEndian
+	default:
+		return 1
+	}
+	if bo.Uint16(t[2:]) != 42 {
+		return 1
+	}
+	off := int64(bo.Uint32(t[4:]))
+	if off < 8 || off+2 > int64(len(t)) {
+		return 1
+	}
+	n := int(bo.Uint16(t[off:]))
+	for k := 0; k < n; k++ {
+		e := off + 2 + int64(k)*12
+		if e+12 > int64(len(t)) {
+			return 1
+		}
+		if bo.Uint16(t[e:]) != 0x0112 {
+			continue
+		}
+		if bo.Uint16(t[e+2:]) != 3 || bo.Uint32(t[e+4:]) < 1 { // SHORT, count ≥ 1
+			return 1
+		}
+		if v := int(bo.Uint16(t[e+8:])); v >= 1 && v <= 8 {
+			return v
+		}
+		return 1
+	}
+	return 1
+}

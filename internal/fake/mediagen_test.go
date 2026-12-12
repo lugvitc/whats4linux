@@ -236,11 +236,15 @@ func TestMediaFilesGenerated(t *testing.T) {
 				if !bytes.Equal(data, sampleWebM) {
 					t.Errorf("%s video differs", m.ID)
 				}
+			case "image/webp":
+				if !bytes.Equal(data, stickerAnimWebP) || string(data[8:12]) != "WEBP" {
+					t.Errorf("%s webp differs", m.ID)
+				}
 			default:
 				t.Errorf("%s mime %q", m.ID, md.Mime)
 			}
 		}
-		if sc == "m4" && n != 15 || sc == "m5" && n != 18 {
+		if sc == "m4" && n != 17 || sc == "m5" && n != 18 {
 			t.Errorf("%s: %d media messages", sc, n)
 		}
 	}

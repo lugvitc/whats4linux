@@ -1,6 +1,7 @@
 package fake
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -191,6 +192,17 @@ func TestM4Fixtures(t *testing.T) {
 	}
 	if m := msgOf(t, b, M4ChatID, M4MsgDocLongName); m.FileName != M4DocLongName || m.Media.State != model.MediaRemote {
 		t.Errorf("long doc %+v", m)
+	}
+	if md := msgOf(t, b, M4ChatID, M4MsgStickerAnimated).Media; md.Mime != "image/webp" || md.State != model.MediaReady ||
+		md.Width != 160 || md.LocalPath == "" || !bytes.Equal(readFile(t, md.LocalPath), stickerAnimWebP) {
+		t.Errorf("animated sticker %+v", md)
+	}
+	if m := msgOf(t, b, M4GroupID, M4MsgImageNoThumb); m.Kind != model.KindImage || m.Media.State != model.MediaRemote || m.Media.ThumbPath != "" {
+		t.Errorf("no-thumb image %+v", m.Media)
+	} else if p, err := b.MediaThumbnail(bg, M4GroupID, M4MsgImageNoThumb); err != nil || p != "" {
+		t.Errorf("no-thumb thumbnail %q %v", p, err)
+	} else if md, err := b.FetchMedia(bg, M4GroupID, M4MsgImageNoThumb); err != nil || md.State != model.MediaReady {
+		t.Errorf("no-thumb fetch %+v %v", md, err)
 	}
 	if m := msgOf(t, b, M4ChatID, "m4-reply-image"); m.Quote == nil || m.Quote.ThumbPath == "" || m.Quote.Kind != model.KindImage {
 		t.Errorf("reply %+v", m.Quote)
