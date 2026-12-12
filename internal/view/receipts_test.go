@@ -51,22 +51,64 @@ func TestReceiptSections(t *testing.T) {
 		{JID: "10", Name: "ann", Status: model.StatusRead, ReadAt: rt(10, 0)},
 	}}
 	got := ReceiptSections(info)
-	if !eq(titles(got), []string{"Read by", "Played by", "Delivered to", "Sent to"}) {
+	// Groups list each recipient once, under its furthest state, the
+	// furthest section first (WhatsApp: played > read > delivered > sent).
+	if !eq(titles(got), []string{"Played by", "Read by", "Delivered to", "Sent to"}) {
 		t.Fatalf("%v", titles(got))
 	}
-	// newest first, tie by name case-insensitively
-	if !eq(names(got[0]), []string{"Dan", "amy", "ann", "Zed"}) {
-		t.Fatalf("read: %v", names(got[0]))
+	if !eq(names(got[0]), []string{"Dan"}) {
+		t.Fatalf("played: %v", names(got[0]))
 	}
-	if !eq(names(got[1]), []string{"Dan"}) {
-		t.Fatalf("played: %v", names(got[1]))
+	// newest first, tie by name case-insensitively; Dan (played) not repeated
+	if !eq(names(got[1]), []string{"amy", "ann", "Zed"}) {
+		t.Fatalf("read: %v", names(got[1]))
 	}
-	// Zed (read, delivered known), Bob 9:58, Hal 9:00 (delivered time known despite Sent), Gus unknown last
-	if !eq(names(got[2]), []string{"Zed", "Bob", "Hal", "Gus"}) {
+	// Bob 9:58, Hal 9:00 (delivered time known despite Sent), Gus unknown
+	// last; Zed (read, delivered time known) is not repeated
+	if !eq(names(got[2]), []string{"Bob", "Hal", "Gus"}) {
 		t.Fatalf("delivered: %v", names(got[2]))
 	}
 	if !eq(names(got[3]), []string{"Cat"}) {
 		t.Fatalf("sent: %v", names(got[3]))
+	}
+	seen := map[string]string{}
+	for _, sec := range got {
+		for _, r := range sec.Rows {
+			if prev, dup := seen[r.JID]; dup {
+				t.Fatalf("%s listed under %q and %q", r.Name, prev, sec.Title)
+			}
+			seen[r.JID] = sec.Title
+		}
+	}
+}
+
+// A recipient whose status lags its times (a played time on a Read
+// status, a read time on a Delivered status) is still listed once, under
+// the furthest state its times show.
+func TestReceiptSectionsGroupFurthestByTime(t *testing.T) {
+	info := model.MessageInfo{ChatID: "g@g.us", Recipients: []model.RecipientStatus{
+		{JID: "1", Name: "Ann", Status: model.StatusRead, ReadAt: rt(10, 0), PlayedAt: rt(10, 1), DeliveredAt: rt(9, 0)},
+		{JID: "2", Name: "Ben", Status: model.StatusDelivered, DeliveredAt: rt(9, 0), ReadAt: rt(9, 30)},
+		{JID: "3", Name: "Cy", Status: model.StatusPlayed},
+	}}
+	got := ReceiptSections(info)
+	if !eq(titles(got), []string{"Played by", "Read by"}) {
+		t.Fatalf("%v", titles(got))
+	}
+	if !eq(names(got[0]), []string{"Ann", "Cy"}) || !eq(names(got[1]), []string{"Ben"}) {
+		t.Fatalf("played %v read %v", names(got[0]), names(got[1]))
+	}
+}
+
+// Real account (group "whatsapp linux"): a member who read the message
+// was listed under both "Read by" and "Delivered to".
+func TestReceiptSectionsGroupReaderNotDelivered(t *testing.T) {
+	info := model.MessageInfo{ChatID: "120363403976410052@g.us", Recipients: []model.RecipientStatus{
+		{JID: "918287760026@s.whatsapp.net", Name: "BMW~", Status: model.StatusRead, DeliveredAt: rt(10, 0), ReadAt: rt(10, 2)},
+	}}
+	got := ReceiptSections(info)
+	if !eq(titles(got), []string{"Read by"}) {
+		t.Fatalf("%v", titles(got))
 	}
 }
 
@@ -83,6 +125,15 @@ func TestReceiptSectionsDirect(t *testing.T) {
 		t.Fatalf("%v", titles(got))
 	}
 	info.Recipients[0] = model.RecipientStatus{Name: "Amy", Status: model.StatusPlayed, PlayedAt: rt(10, 9)}
+	if got := ReceiptSections(info); !eq(titles(got), []string{"Read", "Played"}) {
+		t.Fatalf("%v", titles(got))
+	}
+	info.Recipients[0] = model.RecipientStatus{Name: "Amy", Status: model.StatusDelivered, DeliveredAt: rt(10, 1)}
+	if got := ReceiptSections(info); !eq(titles(got), []string{"Delivered"}) {
+		t.Fatalf("%v", titles(got))
+	}
+	// A played time on a delivered status: read and played.
+	info.Recipients[0] = model.RecipientStatus{Name: "Amy", Status: model.StatusDelivered, PlayedAt: rt(10, 9)}
 	if got := ReceiptSections(info); !eq(titles(got), []string{"Read", "Played"}) {
 		t.Fatalf("%v", titles(got))
 	}

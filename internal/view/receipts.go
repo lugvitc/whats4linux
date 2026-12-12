@@ -39,48 +39,74 @@ const (
 var groupTitles = [...]string{TitleReadBy, TitlePlayedBy, TitleDeliveredTo, TitleSentTo}
 var directTitles = [...]string{TitleRead, TitlePlayed, TitleDelivered, TitleSent}
 
-// ReceiptSections builds the info panel lists. A recipient appears under
-// every state it reached whose time is known (a reader whose delivered time
-// is unknown is listed under read only); pending and failed recipients are
-// omitted. Empty sections are omitted. Direct chats (chat ID not a group)
-// use the short titles "Read", "Played", "Delivered" and "Sent".
+// ReceiptSections builds the info panel lists; empty sections and pending
+// or failed recipients are omitted.
+//
+// Groups (chat ID ends in "@g.us") list each recipient once, under the
+// furthest state its status or times show (played > read > delivered >
+// sent), as WhatsApp does: "Played by", "Read by", "Delivered to", "Sent
+// to", in that order.
+//
+// Direct chats list their peer under every state it reached whose time is
+// known (a reader whose delivered time is unknown is listed under read
+// only), titled "Read", "Played", "Delivered" and "Sent".
 func ReceiptSections(info model.MessageInfo) []ReceiptSection {
-	titles := groupTitles
-	if !strings.HasSuffix(info.ChatID, "@g.us") {
-		titles = directTitles
-	}
+	group := strings.HasSuffix(info.ChatID, "@g.us")
 	var rows [4][]model.RecipientStatus
 	for _, r := range info.Recipients {
 		if r.Status == model.StatusPending || r.Status == model.StatusFailed {
 			continue
 		}
-		read := r.Status >= model.StatusRead || !r.ReadAt.IsZero()
-		played := r.Status == model.StatusPlayed || !r.PlayedAt.IsZero()
-		deliveredOnly := r.Status == model.StatusDelivered
-		switch {
-		case read:
-			rows[rkRead] = append(rows[rkRead], r)
-			if played {
-				rows[rkPlayed] = append(rows[rkPlayed], r)
-			}
-			if !r.DeliveredAt.IsZero() {
-				rows[rkDelivered] = append(rows[rkDelivered], r)
-			}
-		case deliveredOnly || !r.DeliveredAt.IsZero():
-			rows[rkDelivered] = append(rows[rkDelivered], r)
-		default:
-			rows[rkSent] = append(rows[rkSent], r)
+		for _, k := range receiptKinds(r, group) {
+			rows[k] = append(rows[k], r)
 		}
 	}
+	titles, order := directTitles, [...]receiptKind{rkRead, rkPlayed, rkDelivered, rkSent}
+	if group {
+		titles, order = groupTitles, [...]receiptKind{rkPlayed, rkRead, rkDelivered, rkSent}
+	}
 	var out []ReceiptSection
-	for k := range rows {
+	for _, k := range order {
 		if len(rows[k]) == 0 {
 			continue
 		}
-		sortRecipients(rows[k], receiptKind(k))
+		sortRecipients(rows[k], k)
 		out = append(out, ReceiptSection{Title: titles[k], Rows: rows[k]})
 	}
 	return out
+}
+
+// receiptKinds is the sections recipient r is listed under: the single
+// furthest one in a group, every known one in a direct chat.
+func receiptKinds(r model.RecipientStatus, group bool) []receiptKind {
+	played := r.Status == model.StatusPlayed || !r.PlayedAt.IsZero()
+	read := played || r.Status >= model.StatusRead || !r.ReadAt.IsZero()
+	delivered := r.Status == model.StatusDelivered || !r.DeliveredAt.IsZero()
+	if group {
+		switch {
+		case played:
+			return []receiptKind{rkPlayed}
+		case read:
+			return []receiptKind{rkRead}
+		case delivered:
+			return []receiptKind{rkDelivered}
+		}
+		return []receiptKind{rkSent}
+	}
+	switch {
+	case read:
+		ks := []receiptKind{rkRead}
+		if played {
+			ks = append(ks, rkPlayed)
+		}
+		if !r.DeliveredAt.IsZero() {
+			ks = append(ks, rkDelivered)
+		}
+		return ks
+	case delivered:
+		return []receiptKind{rkDelivered}
+	}
+	return []receiptKind{rkSent}
 }
 
 // RecipientTime is the time a recipient row shows in the section titled
