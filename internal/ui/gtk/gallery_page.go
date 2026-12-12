@@ -319,7 +319,9 @@ func (p *galleryPage) openDoc(m model.Message) {
 			}
 			p.h.Toast(i18n.T("Couldn't download the document"))
 		default:
-			galleryLaunchFile(p.h.Window(), md.LocalPath)
+			// Same rule as a document bubble: an executable-looking file
+			// is saved to Downloads instead of being launched.
+			checkAndLaunch(p.h, p.chat, m, md, func(error) {})
 		}
 	}))
 }
