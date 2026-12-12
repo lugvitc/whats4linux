@@ -5,11 +5,14 @@
 package gtkui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // openCommunityGroup opens the community home and then its first group
@@ -147,4 +150,84 @@ func TestChatBackToChannels(t *testing.T) {
 			return true
 		}},
 	)...)
+}
+
+// M5 review: Escape order with chat back. A quoted reply is cancelled
+// first (the registered reply-cancel shortcut runs before the final
+// chat-back one); the mention list is dismissed before either, because the
+// composer's key controller runs in the capture phase on the text view
+// while the window's shortcuts run in the bubble phase.
+func TestChatBackAfterReplyAndMention(t *testing.T) {
+	setupCommunities(t)
+	registerQuoteExtensions()
+	fb := newM5(t)
+	var home *communityHome
+	var group string
+	all := patient(stepLoaded, 3)
+	all = append(all, openCommunityGroupSteps(&home, &group)...)
+	all = append(all,
+		uiStep{"mention popup before window shortcuts", func(u *ui) bool {
+			if !hasCapturePhaseKeys(&u.chatView.input.view.Widget) {
+				failf("composer key controller is not capture-phase")
+			}
+			if p := windowShortcutPhase(&u.window.Widget); p != gtk.PhaseBubble {
+				failf("window shortcuts in phase %v, want bubble", p)
+			}
+			return true
+		}},
+		uiStep{"reply first", func(u *ui) bool {
+			rb := replyBarOf(u.c.Host())
+			if rb == nil {
+				failf("no reply bar")
+				return true
+			}
+			rb.set(group, view.QuoteOf(model.Message{ID: "q1", ChatID: group, SenderID: fake.M5ContactID, Text: "quoted", Kind: model.KindText}))
+			if !rb.active() {
+				failf("reply not set")
+			}
+			if !pressShortcut(u.window, "Escape") || rb.active() {
+				failf("escape did not cancel the reply")
+			}
+			if chat, ok := u.c.Host().OpenChat(); !ok || chat.ID != group || u.sidebar.CurrentTab() != tabChats {
+				failf("escape left the chat while a reply was quoted: tab %q", u.sidebar.CurrentTab())
+			}
+			return true
+		}},
+		uiStep{"then back", func(u *ui) bool {
+			if !pressShortcut(u.window, "Escape") || u.sidebar.CurrentTab() != communitiesTabID {
+				failf("second escape did not go back: tab %q", u.sidebar.CurrentTab())
+			}
+			return true
+		}},
+	)
+	runUISteps(t, fb, Options{}, all...)
+}
+
+// hasCapturePhaseKeys reports whether w has a capture-phase key controller.
+func hasCapturePhaseKeys(w *gtk.Widget) bool {
+	ctrls := w.ObserveControllers()
+	for i := uint(0); i < ctrls.NItems(); i++ {
+		if k, ok := ctrls.Item(i).Cast().(*gtk.EventControllerKey); ok && k.PropagationPhase() == gtk.PhaseCapture {
+			return true
+		}
+	}
+	return false
+}
+
+// windowShortcutPhase is the phase of w's shortcut controller holding the
+// Escape shortcuts.
+func windowShortcutPhase(w *gtk.Widget) gtk.PropagationPhase {
+	ctrls := w.ObserveControllers()
+	for i := uint(0); i < ctrls.NItems(); i++ {
+		sc, ok := ctrls.Item(i).Cast().(*gtk.ShortcutController)
+		if !ok {
+			continue
+		}
+		for j := uint(0); j < sc.NItems(); j++ {
+			if s, ok := sc.Item(j).Cast().(*gtk.Shortcut); ok && strings.Contains(gtk.BaseShortcutTrigger(s.Trigger()).String(), "Escape") {
+				return sc.PropagationPhase()
+			}
+		}
+	}
+	return gtk.PhaseNone
 }

@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -150,7 +151,7 @@ func TestStatusHistorySenders(t *testing.T) {
 func TestStatusMetaPrune(t *testing.T) {
 	b, _ := newStatusViewedBackend(t)
 	ctx := context.Background()
-	now := t0.Add(time.Hour)
+	now := t0.Add(time.Hour + statusPruneEvery) // past the hooks' prune at setup
 	b.now = func() time.Time { return now }
 	st := b.st()
 	_ = st.MarkStatusViewed("ancient", now.Add(-48*time.Hour))
@@ -239,5 +240,95 @@ func TestStatusReceiptOfflineError(t *testing.T) {
 	}
 	if err := b.MarkStatusViewed(ctx, "", "s1"); err == nil || errors.Is(err, model.ErrOffline) {
 		t.Fatalf("other error: %v", err)
+	}
+}
+
+// M5 review: the status tables stay bounded with the Status tab never
+// shown — live statuses and history imports prune (throttled per session).
+func TestStatusMetaPrunedWithoutTheTab(t *testing.T) {
+	m6sTestSettings(t)
+	m6sTestAutostart(t)
+	b, _ := newPairedFake(t)
+	now := t0
+	b.now = func() time.Time { return now }
+	st := b.st()
+	for i := range 5 {
+		id := fmt.Sprintf("old%d", i)
+		_ = st.SetStatusSender(id, "1@lid", now.Add(-48*time.Hour))
+		_ = st.MarkStatusViewed(id, now.Add(-48*time.Hour))
+	}
+	// A live status (no StatusUpdates call anywhere) prunes.
+	b.handleEvent(msgEvent(statusChatJID, "555@s.whatsapp.net", "live1", false, now, text("x")))
+	if raw, _ := st.StatusSender("old0"); raw != "" {
+		t.Fatal("live status did not prune old senders")
+	}
+	if v, _ := st.StatusViewed([]string{"old1"}); v["old1"] {
+		t.Fatal("live status did not prune old views")
+	}
+	if raw, _ := st.StatusSender("live1"); raw != "555@s.whatsapp.net" {
+		t.Fatalf("live sender %q", raw)
+	}
+	// Throttled: within the interval nothing more is pruned...
+	_ = st.SetStatusSender("old9", "1@lid", now.Add(-48*time.Hour))
+	now = now.Add(time.Minute)
+	b.handleEvent(msgEvent(statusChatJID, "555@s.whatsapp.net", "live2", false, now, text("y")))
+	if raw, _ := st.StatusSender("old9"); raw == "" {
+		t.Fatal("pruned twice within the interval")
+	}
+	// ...and a history import after it prunes too.
+	now = now.Add(statusPruneEvery)
+	in := now.Add(-time.Hour).Unix()
+	b.handleEvent(&events.HistorySync{Data: &waHistorySync.HistorySync{Conversations: []*waHistorySync.Conversation{
+		{ID: proto.String(statusChatJID), Messages: []*waHistorySync.HistorySyncMsg{webMsgFrom("h1", statusChatJID, "111@lid", in, text("h"))}},
+	}}})
+	if raw, _ := st.StatusSender("old9"); raw != "" {
+		t.Fatal("history import did not prune")
+	}
+	b.pruneStatusMeta(nil, now) // nothing to do
+}
+
+// M5 review: a view is persisted only once its receipt went out, so a
+// failed receipt is retried after a restart; a persisted view never gets
+// a second receipt.
+func TestStatusViewPersistedAfterReceipt(t *testing.T) {
+	m6sTestSettings(t)
+	m6sTestAutostart(t)
+	setLocalReadReceipts(t, true)
+	dir := t.TempDir()
+	b, fk := openStatusBackend(t, dir)
+	ctx := context.Background()
+	b.handleEvent(msgEvent(statusChatJID, "555@s.whatsapp.net", "s1", false, t0, text("one")))
+	b.handleEvent(msgEvent(statusChatJID, "555@s.whatsapp.net", "s2", false, t0, text("two")))
+	fk.markRead = func(_ context.Context, ids []types.MessageID, _, _ types.JID) error {
+		if ids[0] == "s1" {
+			return errors.New("send failed")
+		}
+		return nil
+	}
+	if err := b.MarkStatusViewed(ctx, "", "s1"); err == nil {
+		t.Fatal("send error swallowed")
+	}
+	if err := b.MarkStatusViewed(ctx, "", "s2"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := b.st().StatusViewed([]string{"s1", "s2"}); v["s1"] || !v["s2"] {
+		t.Fatalf("persisted %v", v)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b2, fk2 := openStatusBackend(t, dir)
+	defer b2.Close()
+	for _, id := range []string{"s1", "s2", "s1"} {
+		if err := b2.MarkStatusViewed(ctx, "", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := receiptSummary(fk2.sentReceipts()); !slices.Equal(got, []string{"[s1] status@broadcast 555@s.whatsapp.net read"}) {
+		t.Fatalf("receipts after restart %q", got)
+	}
+	gs, _ := b2.StatusUpdates(ctx)
+	if len(gs) != 1 || !slices.Equal(gs[0].Viewed, []string{"s1", "s2"}) {
+		t.Fatalf("viewed %+v", gs)
 	}
 }

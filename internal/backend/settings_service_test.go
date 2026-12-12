@@ -25,7 +25,9 @@ func m6sTestSettings(t *testing.T) string {
 	dir := t.TempDir()
 	misc.ConfigDir = dir
 	settings.LoadSettings()
+	rrForgotten.Store(false) // a fresh settings file: no logout's override
 	t.Cleanup(func() {
+		rrForgotten.Store(false)
 		_ = os.Remove(filepath.Join(dir, "app_settings.json"))
 		settings.LoadSettings() // defaults: switch and previews on
 		_ = settings.CloseSettings()
