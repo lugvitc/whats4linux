@@ -227,6 +227,13 @@ func (b *Backend) GroupInfo(ctx context.Context, groupJID string) (Group, error)
 	if err != nil {
 		return Group{}, err
 	}
+	if gi != nil {
+		// The @ popup asks here first: warm M3's roster with the same fetch
+		// so the first mention of a session already resolves @lid JIDs.
+		info := b.groupInfoFrom(gi)
+		info.JID = jid.String()
+		b.warmRoster(jid.String(), gi, info)
+	}
 	g := Group{
 		JID: jid.String(), Name: validUTF8(gi.Name), Topic: validUTF8(gi.Topic), Locked: gi.IsLocked, Announce: gi.IsAnnounce,
 		Owner: b.contactFor(gi.OwnerJID), CreatedAt: gi.GroupCreated, ParticipantCount: gi.ParticipantCount,
