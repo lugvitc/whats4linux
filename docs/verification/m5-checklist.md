@@ -228,7 +228,7 @@ Accepted:
 - While the story viewer is open, window shortcuts (zoom, theme) do
   nothing (the viewer is modal).
 
-Pending a decision (React does these; no ruling yet):
+Known differences from the React app (decided: not planned):
 
 - Escape with nothing open does not close the open chat.
 - Switching sidebar tabs keeps the open chat.

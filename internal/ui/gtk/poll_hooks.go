@@ -32,7 +32,7 @@ func init() { registerPollExtensions() }
 func registerPollExtensions() {
 	registerBubblePart(BubblePartSpec{
 		ID: "poll", Slot: SlotContent, Kinds: []model.MessageKind{model.KindPoll},
-		Caption: CaptionHidden, New: newPollPart,
+		Caption: CaptionHidden, UsesNames: true, New: newPollPart, // voter initials use resolved names
 	})
 	registerMessageAction(MessageAction{
 		ID: "poll-results", Label: "View votes", Order: 60,
