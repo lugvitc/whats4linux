@@ -1,0 +1,243 @@
+package gtkui
+
+import (
+	"context"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
+)
+
+// Group members in the info panel (React ChatInfo.tsx participants:
+// "N members", up to MAX_VISIBLE rows with a 40 px avatar, name, phone
+// and a "Group admin" pill, then "View all").
+
+// memberAvatarSize is a member row's avatar (React w-10 h-10).
+const memberAvatarSize = 40
+
+// maxAvatarWorkers bounds concurrent avatar loads of one panel.
+const maxAvatarWorkers = 4
+
+// limitedAvatars serialises AvatarPath to at most cap(sem) concurrent
+// calls; waiting honours the caller's context.
+type limitedAvatars struct {
+	model.Backend
+	sem chan struct{}
+}
+
+func (l limitedAvatars) AvatarPath(ctx context.Context, id string) (string, error) {
+	select {
+	case l.sem <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-l.sem }()
+	return l.Backend.AvatarPath(ctx, id)
+}
+
+// limitedAvatarContext is a Context for avatars of one panel: loads use
+// ctx (cancelled with the panel) and at most maxAvatarWorkers run at
+// once. nil c gives nil (initials only).
+func limitedAvatarContext(c *Context, ctx context.Context) *Context {
+	if c == nil {
+		return nil
+	}
+	var b model.Backend
+	if c.Backend != nil {
+		b = limitedAvatars{Backend: c.Backend, sem: make(chan struct{}, maxAvatarWorkers)}
+	}
+	return &Context{Ctx: ctx, Backend: b, Now: c.Now, Dark: c.Dark, Post: c.Post, Toast: c.Toast}
+}
+
+// memberRow is one member line.
+type memberRow struct {
+	root   *gtk.Box
+	avatar *Avatar
+	title  *gtk.Label
+	sub    *gtk.Label
+	badge  *gtk.Label
+	jid    string
+}
+
+func newMemberRow(avatars *Context) *memberRow {
+	r := &memberRow{}
+	r.avatar = NewAvatar(avatars, "", "", memberAvatarSize)
+	r.title = gtk.NewLabel("")
+	r.title.AddCSSClass("member-title")
+	r.title.SetXAlign(0)
+	r.title.SetEllipsize(pango.EllipsizeEnd)
+	r.sub = gtk.NewLabel("")
+	r.sub.AddCSSClass("member-subtitle")
+	r.sub.SetXAlign(0)
+	r.sub.SetEllipsize(pango.EllipsizeEnd)
+	text := gtk.NewBox(gtk.OrientationVertical, 0)
+	text.SetHExpand(true)
+	text.SetVAlign(gtk.AlignCenter)
+	text.Append(r.title)
+	text.Append(r.sub)
+	r.badge = gtk.NewLabel("")
+	r.badge.AddCSSClass("admin-pill")
+	r.badge.SetVAlign(gtk.AlignCenter)
+	r.root = gtk.NewBox(gtk.OrientationHorizontal, 12)
+	r.root.AddCSSClass("member-row")
+	r.root.Append(r.avatar.Root)
+	r.root.Append(text)
+	r.root.Append(r.badge)
+	return r
+}
+
+// bind shows m (self as "You").
+func (r *memberRow) bind(m model.Member, self string) {
+	title := view.MemberTitle(m, self)
+	r.title.SetText(title)
+	sub := view.MemberSubtitle(m, self)
+	r.sub.SetText(sub)
+	r.sub.SetVisible(sub != "")
+	badge := view.MemberBadge(m)
+	r.badge.SetText(badge)
+	r.badge.SetVisible(badge != "")
+	if r.jid != m.JID {
+		r.jid = m.JID
+		r.avatar.Update(m.JID, title)
+	}
+}
+
+// openMember opens the direct chat of m (Decision 7); self does nothing.
+func openMember(h *Host, m model.Member) {
+	if m.JID == "" || m.JID == h.SelfJID() {
+		return
+	}
+	name := m.Name
+	if name == "" {
+		name = view.MemberTitle(m, "")
+	}
+	h.SelectChatWith(model.Chat{ID: m.JID, Name: name, Kind: model.ChatDirect})
+}
+
+// membersSection is the members block of a group's info page.
+type membersSection struct {
+	p      *chatInfoPanel
+	root   *gtk.Box
+	count  *gtk.Label
+	search *gtk.Button
+	list   *gtk.ListBox
+	rows   []*memberRow
+	shown  []model.Member
+	more   *gtk.Button
+	sorted []model.Member
+	page   *membersPage // the open members page
+}
+
+func newMembersSection(p *chatInfoPanel) *membersSection {
+	s := &membersSection{p: p}
+	s.count = gtk.NewLabel("")
+	s.count.AddCSSClass("info-row-title")
+	s.count.AddCSSClass("members-count")
+	s.count.SetXAlign(0)
+	s.count.SetHExpand(true)
+	s.search = gtk.NewButton()
+	s.search.AddCSSClass("members-search")
+	s.search.SetTooltipText(i18n.T("Search members"))
+	s.search.SetChild(newIcon(iconSearch, 20, "info-icon"))
+	s.search.ConnectClicked(func() { s.openPage(true) })
+	head := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	head.AddCSSClass("info-row")
+	head.Append(s.count)
+	head.Append(s.search)
+
+	s.list = gtk.NewListBox()
+	s.list.AddCSSClass("members-preview")
+	s.list.SetSelectionMode(gtk.SelectionNone)
+	s.list.ConnectRowActivated(func(row *gtk.ListBoxRow) {
+		if i := row.Index(); i >= 0 && i < len(s.shown) {
+			openMember(p.h, s.shown[i])
+		}
+	})
+
+	s.more = gtk.NewButtonWithLabel("")
+	s.more.AddCSSClass("members-more")
+	s.more.ConnectClicked(func() { s.openPage(false) })
+
+	s.root = infoBlock()
+	s.root.AddCSSClass("info-members")
+	s.root.Append(head)
+	s.root.Append(s.list)
+	s.root.Append(s.more)
+	s.Refresh()
+	return s
+}
+
+func (s *membersSection) Root() gtk.Widgetter { return s.root }
+
+func (s *membersSection) Refresh() {
+	g := s.p.group
+	if g == nil || len(g.Members) == 0 {
+		s.root.SetVisible(false)
+		return
+	}
+	self := s.p.selfJID()
+	s.sorted = view.SortMembers(g.Members, self)
+	n := max(g.ParticipantCount, len(s.sorted))
+	s.count.SetText(view.MembersCountLabel(n))
+	shown, more := view.PreviewMembers(s.sorted, false)
+	s.shown = shown
+	for len(s.rows) < len(shown) {
+		r := newMemberRow(s.p.avatars)
+		s.rows = append(s.rows, r)
+		s.list.Append(r.root)
+	}
+	for len(s.rows) > len(shown) {
+		s.rows = s.rows[:len(s.rows)-1]
+		if row := s.list.RowAtIndex(len(s.rows)); row != nil {
+			s.list.Remove(row)
+		}
+	}
+	for i, m := range shown {
+		s.rows[i].bind(m, self)
+		if row := s.list.RowAtIndex(i); row != nil {
+			row.SetActivatable(m.JID != self)
+		}
+	}
+	s.more.SetLabel(i18n.Tf("View all (%d more)", more))
+	s.more.SetVisible(more > 0)
+	s.root.SetVisible(true)
+	if s.page != nil {
+		s.page.setMembers(s.sorted, self)
+	}
+}
+
+func (s *membersSection) Close() { s.page = nil }
+
+// openPage pushes the full members list (focusSearch: from the search
+// button).
+func (s *membersSection) openPage(focusSearch bool) {
+	if s.p.closed || len(s.sorted) == 0 {
+		return
+	}
+	s.page = buildMembersPage(s.p.h, s.p.avatars, s.sorted, s.p.selfJID(), focusSearch)
+	page := s.page
+	title := view.MembersCountLabel(max(len(s.sorted), s.p.group.ParticipantCount))
+	s.p.nav.Push(title, page.root, func() {
+		if s.page == page {
+			s.page = nil
+		}
+	})
+	if focusSearch {
+		page.entry.GrabFocus()
+	}
+}
+
+// pictureChanged reloads the avatars of jid.
+func (s *membersSection) pictureChanged(jid string) {
+	for _, r := range s.rows {
+		if r.jid == jid {
+			r.avatar.Reload()
+		}
+	}
+	if s.page != nil {
+		s.page.pictureChanged(jid)
+	}
+}
