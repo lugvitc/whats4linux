@@ -1,0 +1,315 @@
+// GTK display tests of the Status tab (see sidebar_gtk_test.go for why
+// they skip -race).
+
+//go:build !race
+
+package gtkui
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/fake"
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// statusStub is a backend with a scripted StatusService.
+type statusStub struct {
+	*sidebarBackend
+	updates func(ctx context.Context) ([]model.StatusGroup, error)
+}
+
+func (s *statusStub) StatusUpdates(ctx context.Context) ([]model.StatusGroup, error) {
+	return s.updates(ctx)
+}
+
+// loneHost is a Host without a window whose posts run on the test thread.
+func loneHost(b model.Backend) (*Host, postQueue) {
+	q := make(postQueue, 256)
+	c := &Context{Ctx: context.Background(), Backend: b, Now: time.Now, Dark: func() bool { return false }, Post: q.post}
+	return c.Host(), q
+}
+
+// drainUntil runs posted callbacks until cond holds.
+func drainUntil(t *testing.T, q postQueue, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not reached")
+		}
+		select {
+		case f := <-q:
+			f()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// rowTexts is the visible labels of each status row.
+func rowTexts(tab *statusTab) [][]string {
+	var out [][]string
+	for _, r := range tab.rows {
+		out = append(out, labels(r))
+	}
+	return out
+}
+
+func TestStatusTabStates(t *testing.T) {
+	testUI(t)
+	now := time.Now()
+	gs := []model.StatusGroup{
+		{SenderID: "a@s.whatsapp.net", Name: "Ann", Updates: []model.Message{stMsgAt("a1", "a@s.whatsapp.net", now.Add(-time.Hour))}, LastAt: now.Add(-time.Hour)},
+		{SenderID: "b@s.whatsapp.net", Name: "Bo", Updates: []model.Message{
+			stMsgAt("b1", "b@s.whatsapp.net", now.Add(-3*time.Hour)), stMsgAt("b2", "b@s.whatsapp.net", now.Add(-2*time.Hour))}, LastAt: now.Add(-2 * time.Hour)},
+		{SenderID: "c@s.whatsapp.net", Name: "Cy", Updates: []model.Message{stMsgAt("c1", "c@s.whatsapp.net", now.Add(-25*time.Hour))}},
+	}
+	release := make(chan struct{})
+	var result []model.StatusGroup
+	var resultErr error
+	var calls atomic.Int32
+	stub := &statusStub{sidebarBackend: newSidebarBackend(), updates: func(ctx context.Context) ([]model.StatusGroup, error) {
+		calls.Add(1)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return result, resultErr
+	}}
+	h, q := loneHost(stub)
+	tab := newStatusTab(h)
+	if !tab.state.Visible() || tab.state.Text() != statusLoadingText || tab.list.Visible() {
+		t.Fatalf("initial state %q", tab.state.Text())
+	}
+	tab.Filter("x") // no search bar: ignored
+	if tab.Root() == nil {
+		t.Fatal("no root")
+	}
+
+	// Loading: live updates wait for the result.
+	result = gs
+	tab.Shown()
+	if !tab.loading || tab.prune == 0 || tab.state.Text() != statusLoadingText {
+		t.Fatal("not loading")
+	}
+	live := stMsgAt("d1", "d@s.whatsapp.net", now)
+	live.SenderName = "Dee"
+	onStatusEventTab(tab, model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID, Message: &live})
+	if len(tab.pending) != 1 || len(tab.rows) != 0 {
+		t.Fatal("live update not held during the load")
+	}
+	release <- struct{}{}
+	drainUntil(t, q, func() bool { return tab.loaded })
+	// c1 is 25 h old: pruned; d1 merged first.
+	got := rowTexts(tab)
+	want := [][]string{{"Dee", "1 update"}, {"Ann", "1 update"}, {"Bo", "2 updates"}}
+	if !slices.EqualFunc(got, want, slices.Equal[[]string]) || tab.state.Visible() || !tab.list.Visible() {
+		t.Fatalf("rows %v", got)
+	}
+
+	// The duplicate EventNewMessage of the same update changes nothing; a
+	// new update of Bo moves Bo first.
+	onStatusEventTab(tab, model.Event{Type: model.EventNewMessage, ChatID: model.StatusBroadcastJID, Message: &live})
+	if len(tab.rows) != 3 {
+		t.Fatal("duplicate added")
+	}
+	b3 := stMsgAt("b3", "b@s.whatsapp.net", now)
+	onStatusEventTab(tab, model.Event{Type: model.EventNewMessage, ChatID: model.StatusBroadcastJID, Message: &b3})
+	if got := rowTexts(tab); !slices.Equal(got[0], []string{"Bo", "3 updates"}) {
+		t.Fatalf("after b3 %v", got)
+	}
+	// Revoked updates disappear.
+	tab.remove([]string{"a1"})
+	tab.remove([]string{"nope"})
+	if len(tab.rows) != 2 {
+		t.Fatalf("after revoke %v", rowTexts(tab))
+	}
+	// Minute pruning.
+	tab.now = func() time.Time { return now.Add(21*time.Hour + 30*time.Minute) }
+	tab.pruneNow() // Bo's b1 (3 h old) expires
+	if got := rowTexts(tab); !slices.Equal(got[0], []string{"Bo", "2 updates"}) {
+		t.Fatalf("after prune %v", got)
+	}
+	tab.pruneNow() // nothing more
+	tab.Hidden()
+	if tab.prune != 0 {
+		t.Fatal("prune timer kept while hidden")
+	}
+
+	// Reload: an empty answer shows the empty line.
+	result = nil
+	tab.Shown()
+	release <- struct{}{}
+	drainUntil(t, q, func() bool { return !tab.loading })
+	if !tab.state.Visible() || tab.state.Text() != statusEmptyText || len(tab.rows) != 0 {
+		t.Fatalf("empty state %q", tab.state.Text())
+	}
+	// A failed reload keeps the list it had.
+	result = gs
+	tab.Shown()
+	release <- struct{}{}
+	drainUntil(t, q, func() bool { return !tab.loading })
+	resultErr = errors.New("db gone")
+	tab.Shown()
+	release <- struct{}{}
+	drainUntil(t, q, func() bool { return !tab.loading })
+	if len(tab.rows) != 2 || !tab.failed {
+		t.Fatalf("failed reload dropped the list %v", rowTexts(tab))
+	}
+	// Logout resets; a failed first load says so.
+	tab.reset()
+	if tab.loaded || len(tab.rows) != 0 || tab.state.Text() != statusLoadingText {
+		t.Fatal("reset")
+	}
+	onStatusEventTab(tab, model.Event{Type: model.EventStatusUpdate, Message: &b3}) // not loaded: ignored
+	if len(tab.groups) != 0 {
+		t.Fatal("merged before a load")
+	}
+	tab.Shown()
+	release <- struct{}{}
+	drainUntil(t, q, func() bool { return !tab.loading })
+	if tab.state.Text() != statusLoadFailed || !tab.state.Visible() {
+		t.Fatalf("failure state %q", tab.state.Text())
+	}
+	// A newer load wins; the older result is dropped; reset cancels.
+	resultErr = nil
+	tab.Shown()
+	tab.Shown() // cancels the first (it returns ctx.Err)
+	tab.reset() // cancels the second
+	drainUntil(t, q, func() bool { return len(q) == 0 && !tab.loading })
+	if tab.loaded {
+		t.Fatal("a cancelled load landed")
+	}
+	tab.Hidden()
+	tab.activate(-1)
+	tab.activate(99)
+	if calls.Load() < 4 { // the two cancelled loads may not have started
+		t.Fatalf("calls %d", calls.Load())
+	}
+}
+
+// stMsgAt is a text status of sender at at.
+func stMsgAt(id, sender string, at time.Time) model.Message {
+	return model.Message{ID: id, ChatID: model.StatusBroadcastJID, SenderID: sender, At: at, Kind: model.KindText, Text: id}
+}
+
+// onStatusEventTab feeds ev to tab like onStatusEvent does.
+func onStatusEventTab(tab *statusTab, ev model.Event) {
+	if m, ok := statusEventMessage(ev); ok {
+		tab.merge(m)
+	}
+}
+
+func TestStatusTabNoService(t *testing.T) {
+	testUI(t)
+	h, _ := loneHost(newSidebarBackend())
+	tab := newStatusTab(h)
+	tab.Shown()
+	if tab.state.Text() != statusNoService || !tab.state.Visible() || tab.loading {
+		t.Fatalf("state %q", tab.state.Text())
+	}
+	tab.Hidden()
+	// Handlers without a sidebar do nothing.
+	onStatusEvent(h, model.Event{Type: model.EventStatusUpdate})
+	onStatusRemoved(h, model.Event{Type: model.EventMessageDeleted, ChatID: model.StatusBroadcastJID, MessageIDs: []string{"x"}})
+	onStatusRemoved(h, model.Event{Type: model.EventMessageDeleted, ChatID: "x@s.whatsapp.net", MessageIDs: []string{"x"}})
+	onStatusLoggedOut(h, model.Event{})
+	if statusTabOf(nil) != nil || statusTabOf(h) != nil {
+		t.Fatal("tab without a sidebar")
+	}
+}
+
+func setupStatus(t *testing.T) {
+	t.Helper()
+	isolateExtensions(t)
+	registerStatus()
+}
+
+func statusTabIn(u *ui) *statusTab { return statusTabOf(u.c.Host()) }
+
+func TestStatusTab(t *testing.T) {
+	setupStatus(t)
+	fb := newM5(t)
+	var tab *statusTab
+	runUISteps(t, fb, Options{}, steps(
+		patient(stepLoaded, 3),
+		uiStep{"show tab", func(u *ui) bool {
+			if !u.sidebar.TabStripVisible() {
+				failf("strip")
+			}
+			u.sidebar.ShowTab(statusTabID)
+			tab = statusTabIn(u)
+			if tab == nil || u.sidebar.searchBar.Visible() {
+				failf("no tab or a search bar")
+			}
+			return true
+		}},
+		uiStep{"loaded", func(u *ui) bool { return tab.loaded && !tab.loading }},
+		uiStep{"rows", func(u *ui) bool {
+			got := rowTexts(tab)
+			want := [][]string{{"Maya Kapoor", "1 update"}, {"Jonah Reed", "1 update"}, {"Sofia Lindqvist", "2 updates"}}
+			if !slices.EqualFunc(got, want, slices.Equal[[]string]) {
+				failf("rows %v", got)
+			}
+			if tab.groups[0].SenderID != fake.M5StatusIDs[0] || tab.prune == 0 {
+				failf("order or prune timer")
+			}
+			// Live: a new sender via EventStatusUpdate, its duplicate via
+			// EventNewMessage.
+			m := stMsgAt("live-1", "919800050399@s.whatsapp.net", time.Now())
+			m.SenderName = "Live Sender"
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID, Message: &m})
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventNewMessage, ChatID: model.StatusBroadcastJID, Message: &m})
+			if got := rowTexts(tab); len(got) != 4 || !slices.Equal(got[0], []string{"Live Sender", "1 update"}) {
+				failf("live %v", got)
+			}
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventMessageDeleted, ChatID: model.StatusBroadcastJID, MessageIDs: []string{"live-1"}})
+			if len(tab.rows) != 3 {
+				failf("revoke %v", rowTexts(tab))
+			}
+			// A click opens the viewer.
+			tab.activate(0)
+			if u.fullPages.top() != storyViewerID || storyViewerOf(u.c.Host()) == nil {
+				failf("viewer not open")
+			}
+			u.escape()
+			u.sidebar.ShowTab(tabChats)
+			if tab.prune != 0 {
+				failf("prune timer while hidden")
+			}
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventLoggedOut})
+			if tab.loaded || len(tab.rows) != 0 {
+				failf("not reset on logout")
+			}
+			return true
+		}},
+	)...)
+}
+
+// With the U3 and U4 tabs registered the strip follows React's order.
+func TestSidebarTabsM5All(t *testing.T) {
+	isolateExtensions(t)
+	registerCommunities()
+	registerChannels()
+	registerStatus()
+	runUISteps(t, newM5(t), Options{}, steps(
+		patient(stepLoaded, 3),
+		uiStep{"strip", func(u *ui) bool {
+			var got []string
+			for c := u.sidebar.tabStrip.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+				got = append(got, c.(*gtk.Button).Label())
+			}
+			if !slices.Equal(got, []string{"Chats", "Communities", "Channels", "Status"}) {
+				failf("strip %v", got)
+			}
+			return true
+		}},
+	)...)
+}
