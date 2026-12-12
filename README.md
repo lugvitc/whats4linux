@@ -159,7 +159,7 @@ wins. Idle resident memory of the app with a chat open (fake mode,
 
 | `GSK_RENDERER` | RSS | PSS |
 |---|---|---|
-| `` (empty: GTK's own choice, vulkan here) | 323 / 325 MB | 203 / 206 MB |
+| empty (GTK's own choice: vulkan here) | 323 / 325 MB | 203 / 206 MB |
 | `vulkan` | 324 / 320 MB | 204 / 201 MB |
 | `gl` (Auto on HiDPI or large screens) | 363 / 359 MB | 194 / 190 MB |
 | `ngl` (alias of `gl` since GTK 4.18) | 428 / 368 MB | 259 / 198 MB |
