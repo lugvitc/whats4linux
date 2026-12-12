@@ -7,14 +7,15 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
-// Values of GtkInterfaceColorScheme (GTK >= 4.20). gotk4 v0.3.1 predates
-// the enum, so the values are spelled out and the property is accessed by
-// name only after a runtime check that it exists.
+// Values of GtkInterfaceColorScheme (GTK >= 4.20). They are plain ints
+// (gotk4 v0.4.1's gtk.InterfaceColorScheme constants have the same
+// values) and the property is accessed by name only after a runtime check
+// that it exists.
 const (
-	schemeUnsupported = 0
-	schemeDefault     = 1
-	schemeDark        = 2
-	schemeLight       = 3
+	schemeUnsupported = int(gtk.InterfaceColorSchemeUnsupported)
+	schemeDefault     = int(gtk.InterfaceColorSchemeDefault)
+	schemeDark        = int(gtk.InterfaceColorSchemeDark)
+	schemeLight       = int(gtk.InterfaceColorSchemeLight)
 )
 
 const (
@@ -138,6 +139,8 @@ func (t *theme) systemScheme() int {
 		return t.fallbackScheme
 	}
 	switch v := t.settings.ObjectProperty(propColorScheme).(type) {
+	case gtk.InterfaceColorScheme: // gotk4 v0.4.1 binds the enum
+		return int(v)
 	case int:
 		return v
 	case int32:

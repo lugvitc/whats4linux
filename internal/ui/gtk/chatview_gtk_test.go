@@ -258,7 +258,8 @@ func TestChatViewGTK(t *testing.T) {
 }
 
 // checkColorSchemeProperty round-trips gtk-interface-color-scheme through
-// setEnumProperty/systemScheme (gotk4 v0.3.1 has no binding for the enum;
+// setEnumProperty/systemScheme (gotk4 v0.4.1 reads the property back as
+// gtk.InterfaceColorScheme, v0.3.1 read a plain int;
 // GTK < 4.20 lacks the property, so the check is skipped there). Runs on the
 // GTK thread of TestChatViewGTK.
 func checkColorSchemeProperty(t *testing.T) {
