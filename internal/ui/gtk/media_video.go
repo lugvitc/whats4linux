@@ -393,7 +393,7 @@ func (v *videoPart) startGIF(force bool) {
 	if !v.gif || v.path == "" || v.failed != "" || v.pb.stream != nil || (v.pb.done && !force) || !v.root.Mapped() {
 		return
 	}
-	if !force && !inViewport(v.root) {
+	if !force && !shownToUser(v.h, v.root) {
 		return
 	}
 	slot := gifBudget.Acquire()
@@ -495,21 +495,22 @@ func (v *videoPart) mapped() {
 		v.autoStop = mediaDownloadsFor(v.h).Auto(v.chat.ID, v.msg.ID)
 	case md.State == model.MediaReady:
 		if !v.vis.watching() {
-			v.vis.watch(v.root, v.scrolled)
+			v.vis.watch(v.root, v.scrolled, coverSources(v.h)...)
 		}
 		v.startGIF(false)
 	}
 }
 
-// scrolled re-checks a mapped GIF after the view scrolled: one scrolled
-// into view takes a free slot, one scrolled out releases its stream (and
-// the slot), like an unmapped one.
+// scrolled re-checks a mapped GIF after the view scrolled, a full page
+// opened or closed or the window was suspended or shown: one shown takes a
+// free slot, one no longer shown releases its stream (and the slot), like
+// an unmapped one.
 func (v *videoPart) scrolled() {
 	md := v.media()
 	if md == nil || !v.gif || md.State != model.MediaReady || !v.root.Mapped() {
 		return
 	}
-	if inViewport(v.root) {
+	if shownToUser(v.h, v.root) {
 		v.startGIF(false)
 	} else {
 		v.stopGIF()

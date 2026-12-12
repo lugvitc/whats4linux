@@ -617,6 +617,13 @@ func TestAttachSmallHelpers(t *testing.T) {
 			t.Errorf("attachDisplayName with %U = %q", r, got)
 		}
 	}
+	// ZWNJ and ZWJ are part of words and emoji: kept (the name is sent as
+	// the document's file name).
+	for _, name := range []string{"می\u200cخواهم.pdf", "👨\u200d👩\u200d👧.pdf"} {
+		if got := attachDisplayName("/a/" + name); got != name {
+			t.Errorf("attachDisplayName(%q) = %q", name, got)
+		}
+	}
 	// A long extension is not kept whole (it would leave no name): plain cut.
 	if got := attachDisplayName("/x/a." + strings.Repeat("e", 300)); len(got) > 255 || !strings.HasPrefix(got, "a.") {
 		t.Errorf("long extension %d bytes", len(got))

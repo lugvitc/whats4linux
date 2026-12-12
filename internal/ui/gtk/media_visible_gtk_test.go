@@ -110,3 +110,42 @@ func TestLightboxGIFPausesWhileHidden(t *testing.T) {
 	win.SetVisible(true)
 	pumpFor(50 * time.Millisecond)
 }
+
+// TestGIFPausedUnderFullPage: a full page (lightbox, settings) over the
+// chat stops a playing GIF and frees its slot; closing it plays again.
+// Widgets inside the page layer are never covered by it.
+func TestGIFPausedUnderFullPage(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	stubStreams(t, nil)
+	h := mediaContext(&stubBackend{}).host()
+	h.u = &ui{fullPages: newPageHost()}
+	t.Cleanup(func() { h.u = nil })
+	before := gifBudget.InUse()
+
+	v := newVideoPart(h).(*videoPart)
+	box := gtk.NewBox(gtk.OrientationVertical, 0)
+	box.Append(v.Root())
+	ov := gtk.NewOverlay()
+	ov.SetChild(box)
+	ov.AddOverlay(h.u.fullPages.layer)
+	showInWindow(t, ov)
+	v.Bind(BubbleBinding{Host: h, Msg: videoMsg("g", "/g.webm", true, model.MediaReady)})
+	pumpUntil(t, "GIF plays", func() bool { return v.pb.stream != nil })
+	if pageCovers(h, v.root) {
+		t.Fatal("covered with no page shown")
+	}
+
+	page := gtk.NewLabel("page")
+	h.u.fullPages.show(FullPage{ID: "test.page", Body: page})
+	pumpUntil(t, "GIF stops under the page", func() bool { return v.pb.stream == nil })
+	if gifBudget.InUse() != before || !pageCovers(h, v.root) || pageCovers(h, page) {
+		t.Fatalf("budget %d covered %v page covered %v", gifBudget.InUse(), pageCovers(h, v.root), pageCovers(h, page))
+	}
+	h.u.fullPages.close("test.page")
+	pumpUntil(t, "GIF plays again", func() bool { return v.pb.stream != nil })
+	v.Unbind()
+	if windowSuspended(h) || len(coverSources(h)) != 1 || windowSuspended(nil) {
+		t.Fatal("suspended without a window / cover sources")
+	}
+}

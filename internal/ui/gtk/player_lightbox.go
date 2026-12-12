@@ -3,6 +3,7 @@ package gtkui
 import (
 	"log"
 
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
@@ -29,7 +30,8 @@ type lightboxPlayerView struct {
 	slot     bool
 	released bool
 	failed   bool
-	hidden   bool // a GIF paused because it was unmapped (window hidden to the tray)
+	hidden   bool                  // a GIF paused because it was not shown (unmapped, or the window suspended)
+	suspend  coreglib.SignalHandle // notify::suspended on the window (GIFs; 0 = none)
 
 	root  *gtk.Overlay
 	video *gtk.Video
@@ -91,24 +93,29 @@ func newLightboxPlayer(h *Host, path string, gif bool) lightboxVideo {
 		// lightbox page covered) would decode forever: it pauses while
 		// unmapped and goes on when shown again. Videos pause through the
 		// hide-pause startup and stay paused.
-		p.root.ConnectUnmap(p.unmapped)
-		p.root.ConnectMap(p.mapped)
+		p.root.ConnectUnmap(p.syncShown)
+		p.root.ConnectMap(p.syncShown)
+		if w := h.Window(); w != nil {
+			p.suspend = w.NotifyProperty("suspended", p.syncShown)
+		}
 	}
 	s.Play()
 	return p
 }
 
-// unmapped pauses a playing GIF.
-func (p *lightboxPlayerView) unmapped() {
-	if p.gif && !p.released && !p.failed && p.s.Playing() {
+// syncShown pauses a playing GIF nobody can see (unmapped: hidden to the
+// tray or covered; the window suspended: minimised where the compositor
+// tells) and resumes one it paused when it is shown again.
+func (p *lightboxPlayerView) syncShown() {
+	if !p.gif || p.released || p.failed {
+		return
+	}
+	shown := p.root.Mapped() && !windowSuspended(p.h)
+	switch {
+	case !shown && p.s.Playing():
 		p.hidden = true
 		p.s.Pause()
-	}
-}
-
-// mapped resumes a GIF unmapped paused.
-func (p *lightboxPlayerView) mapped() {
-	if p.hidden && !p.released && !p.failed {
+	case shown && p.hidden:
 		p.hidden = false
 		p.s.Play()
 	}
@@ -180,6 +187,12 @@ func (p *lightboxPlayerView) Release() {
 		return
 	}
 	p.released = true
+	if p.suspend != 0 {
+		if w := p.h.Window(); w != nil {
+			w.HandlerDisconnect(p.suspend)
+		}
+		p.suspend = 0
+	}
 	p.video.SetMediaStream(nil)
 	p.s.Release()
 	if p.slot {

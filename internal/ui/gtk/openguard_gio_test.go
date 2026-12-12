@@ -169,7 +169,7 @@ func TestInertContentType(t *testing.T) {
 		"image/x-eps": false, "image/eps": false, "image/x-gzeps": false, "image/x-bzeps": false,
 		"image/x-wmf": false, "image/wmf": false, "image/x-emf": false, "image/emf": false,
 		"application/postscript": false, "image/x-xcf": true, "Audio/X-MpegURL": false,
-		"audio/x-mpegurl; charset=utf-8": false, "image/png; x=y": true,
+		"audio/x-mpegurl; charset=utf-8": false, "video/vnd.mpegurl": false, "video/x-mpegurl": false, "image/png; x=y": true,
 	} {
 		if got := inertContentType(mime); got != want {
 			t.Errorf("inertContentType(%q) = %v, want %v", mime, got, want)

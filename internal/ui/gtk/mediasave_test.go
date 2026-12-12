@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -886,5 +888,27 @@ func TestOpenWhenReady(t *testing.T) {
 	e.q.run(t)
 	if len(e.launched) != 2 {
 		t.Fatalf("opened in another chat: %v", e.launched)
+	}
+}
+
+// TestReadHeadFIFO: a FIFO at a cached path is refused at once instead of
+// blocking the launch goroutine until a writer appears.
+func TestReadHeadFIFO(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "pipe.pdf")
+	if err := syscall.Mkfifo(p, 0o600); err != nil {
+		t.Skip("mkfifo:", err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := readHead(p, 64); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, fs.ErrInvalid) {
+			t.Fatalf("fifo: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		if f, err := os.OpenFile(p, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			f.Close()
+		}
+		t.Fatal("readHead blocked on a FIFO")
 	}
 }

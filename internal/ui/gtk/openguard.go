@@ -486,6 +486,7 @@ var inertContentTypes = setOf(
 // their renderers (Ghostscript, metafile record players).
 var activeMediaTypes = setOf(
 	"audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "application/x-mpegurl",
+	"video/vnd.mpegurl", "video/x-mpegurl",
 	"audio/x-m3u", "audio/m3u", "audio/x-scpls", "audio/scpls", "audio/x-ms-asx", "video/x-ms-asx",
 	"audio/x-ms-wax", "video/x-ms-wvx", "video/x-ms-wmx", "audio/x-pn-realaudio",
 	"audio/x-pn-realaudio-plugin", "application/vnd.ms-wpl",
