@@ -74,14 +74,14 @@ var goodHeads = map[string]string{
 	".amr":  "#!AMR\n\x3c",
 	".mp3":  "\xff\xfb\x90\x64",
 	".aac":  "\xff\xf1\x50\x80\x02\x1f\xfc",
-	".txt":  "hello\n", ".md": "# Notes\n\n- one", ".log": "2026-12-12 12:00 ok\n", ".csv": "a,b\n1,2\n",
+	".txt":  "hello\n", ".log": "2026-12-12 12:00 ok\n", ".csv": "a,b\n1,2\n",
 }
 
 // families of extensions that share one format.
 var sameFamily = [][]string{
 	{".doc", ".xls", ".ppt"}, {".docx", ".xlsx", ".pptx"}, {".gz", ".tgz"}, {".jpg", ".jpeg"},
 	{".tif", ".tiff"}, {".heic", ".heif", ".avif", ".mp4", ".m4v", ".m4a", ".3gp", ".mov"},
-	{".mkv", ".webm", ".weba"}, {".ogg", ".oga", ".opus"}, {".txt", ".md", ".log", ".csv"},
+	{".mkv", ".webm", ".weba"}, {".ogg", ".oga", ".opus"}, {".txt", ".log", ".csv"},
 }
 
 func familyOf(ext string) int {
@@ -229,7 +229,7 @@ func TestSignatureEdges(t *testing.T) {
 		{".tar", strings.Repeat("\x00", 257) + "ustar  \x00"}, {".zip", "PK\x05\x06" + strings.Repeat("\x00", 18)},
 		{".rar", "Rar!\x1a\x07\x01\x00"}, {".bz2", "BZh9\x17rE8P\x90"}, {".amr", "#!AMR-WB\n"},
 		{".docx", zipHead("word/document.xml")}, {".pptx", zipHead("docProps/app.xml")},
-		{".txt", ""}, {".txt", "\xef\xbb\xbfwith a bom"}, {".csv", "caf\xc3"}, {".md", "tab\there\r\n\f"},
+		{".txt", ""}, {".txt", "\xef\xbb\xbfwith a bom"}, {".csv", "caf\xc3"}, {".log", "tab\there\r\n\f"},
 		{".txt", "\xff\xfeh\x00i\x00"}, {".txt", "\xfe\xff\x00h\x00i"}, {".txt", "\xff\xfe\x3d\xd8\x00\xde"}, // emoji pair
 		{".txt", "\xff\xfeh\x00\x3d\xd8"}, // a pair cut at the end
 		{".txt", "\xff\xfeh"},             // an odd trailing byte

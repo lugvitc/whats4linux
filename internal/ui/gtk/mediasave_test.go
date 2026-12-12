@@ -230,8 +230,8 @@ func TestDocLabels(t *testing.T) {
 
 func TestReadHead(t *testing.T) {
 	dir := t.TempDir()
-	p := writeTemp(t, dir, "f", strings.Repeat("x", 2000))
-	if b, err := readHead(p, riskyHeadBytes); err != nil || len(b) != riskyHeadBytes {
+	p := writeTemp(t, dir, "f", strings.Repeat("x", 2*openSniffBytes))
+	if b, err := readHead(p, openSniffBytes); err != nil || len(b) != openSniffBytes {
 		t.Fatalf("head %d %v", len(b), err)
 	}
 	if _, err := readHead(dir, 10); err == nil {

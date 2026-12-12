@@ -31,7 +31,6 @@ import (
 
 const (
 	maxSaveNameBytes = 255 // longest file name on Linux file systems
-	riskyHeadBytes   = 512 // bytes of a document sniffed before opening it
 	fallbackSaveName = "download"
 )
 
