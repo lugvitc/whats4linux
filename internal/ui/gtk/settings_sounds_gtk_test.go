@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -316,6 +317,52 @@ func TestEmojiReplaceOnEnter(t *testing.T) {
 			if got := text(u); got != "line one\nok :)" {
 				failf("undo: %q", got)
 			}
+			return true
+		}},
+		uiStep{"capture order", func(u *ui) bool {
+			// GTK runs capture handlers from the window down: the
+			// replacer's controller sits on an ancestor of the text view,
+			// whose own Enter handler (the composer's) is in the capture
+			// phase on the view itself, so the replacer always runs first.
+			view := u.c.Host().ComposerView()
+			owner := r.keys.Widget()
+			if r.keys.PropagationPhase() != gtk.PhaseCapture || owner == nil || !gtk.BaseWidget(view).IsAncestor(owner) {
+				failf("replacer not in the capture phase on an ancestor of the text view")
+			}
+			// enterKey (the controller's handler) never consumes the key,
+			// so the composer still sends. (gotk4 v0.3.1 cannot emit
+			// key-pressed: its boolean return is not marshalled.)
+			set(u, "ok :)", true)
+			if r.enterKey(gdk.KEY_Return, 0) {
+				failf("replacer consumed Enter")
+			}
+			if got := text(u); got != "ok 🙂" {
+				failf("emitted Enter: %q", got)
+			}
+			return true
+		}},
+		uiStep{"modifiers follow the send rule", func(u *ui) bool {
+			k := u.chatView.input
+			popup := false
+			try := func(name string, key uint, state gdk.ModifierType, want string) {
+				set(u, "ok :)", true)
+				k.popup.shown = popup // editing the text hides the list
+				r.enterKey(key, state)
+				k.popup.shown = false
+				if got := text(u); got != want {
+					failf("%s: %q, want %q", name, got, want)
+				}
+			}
+			try("shift+enter inserts a newline", gdk.KEY_Return, gdk.ShiftMask, "ok :)")
+			try("other key", gdk.KEY_a, 0, "ok :)")
+			try("keypad enter sends", gdk.KEY_KP_Enter, 0, "ok 🙂")
+			popup = true
+			try("mention list takes enter", gdk.KEY_Return, 0, "ok :)")
+			popup = false
+			prefTestApply(u, func(s *model.Settings) { s.EnterIsSend = false })
+			try("enter inserts a newline", gdk.KEY_Return, 0, "ok :)")
+			try("ctrl+enter sends", gdk.KEY_Return, gdk.ControlMask, "ok 🙂")
+			prefTestApply(u, func(s *model.Settings) { s.EnterIsSend = true })
 			return true
 		}},
 		check("caret not at the end", "ok :)", false, "ok :)"),

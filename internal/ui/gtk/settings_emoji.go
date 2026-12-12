@@ -21,7 +21,8 @@ type emojiReplacer struct {
 	h       *Host
 	buf     *gtk.TextBuffer
 	post    func(func())
-	editing bool // our own replacement is being applied
+	keys    *gtk.EventControllerKey // Enter, capture phase on the view's parent
+	editing bool                    // our own replacement is being applied
 }
 
 // installEmojiReplace attaches the replacer to the composer (startup).
@@ -39,17 +40,38 @@ func attachEmojiReplace(h *Host) *emojiReplacer {
 	r := &emojiReplacer{h: h, buf: v.Buffer(), post: hostPost(h)}
 	r.buf.ConnectInsertText(r.inserted)
 	if parent := gtk.BaseWidget(v).Parent(); parent != nil {
-		keys := gtk.NewEventControllerKey()
-		keys.SetPropagationPhase(gtk.PhaseCapture)
-		keys.ConnectKeyPressed(func(keyval, _ uint, _ gdk.ModifierType) bool {
-			if isEnterKey(keyval) {
-				r.trailing()
-			}
-			return false // the composer handles Enter as usual
+		r.keys = gtk.NewEventControllerKey()
+		r.keys.SetPropagationPhase(gtk.PhaseCapture)
+		r.keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
+			return r.enterKey(keyval, state)
 		})
-		gtk.BaseWidget(parent).AddController(keys)
+		gtk.BaseWidget(parent).AddController(r.keys)
 	}
 	return r
+}
+
+// enterKey runs before the composer sees a key press: an Enter that is
+// about to send (the composer's own rule: Shift+Enter or plain Enter
+// without "Enter is send" inserts a newline, an open mention list takes
+// Enter, a composition keeps it) replaces a trailing smiley first. It
+// never consumes the key.
+func (r *emojiReplacer) enterKey(keyval uint, state gdk.ModifierType) bool {
+	if !isEnterKey(keyval) {
+		return false
+	}
+	if k := r.composer(); k != nil && (k.popup.visible() || !enterSends(state, k.preedit, k.enterIsSend())) {
+		return false
+	}
+	r.trailing()
+	return false // the composer handles Enter as usual
+}
+
+// composer is the chat view's composer, nil without one.
+func (r *emojiReplacer) composer() *composer {
+	if r.h.chat == nil {
+		return nil
+	}
+	return r.h.chat.input
 }
 
 // on reports whether replacement applies now: the setting is on and no
