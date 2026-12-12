@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
-	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -95,14 +94,10 @@ func TestMessageMenuTriggers(t *testing.T) {
 	}
 	w.menu.close()
 
-	// The selectable label's context menu: links, then the actions.
-	menu, ok := w.text.ExtraMenu().(*gio.Menu)
-	if !ok || menu.NItems() != 2 {
-		t.Fatalf("label menu sections: %T", w.text.ExtraMenu())
-	}
-	sec := gio.BaseMenuModel(menu.ItemLink(1, "section"))
-	if sec.NItems() != 3 {
-		t.Fatalf("action section has %d items", sec.NItems())
+	// The selectable label has no context menu of its own (no extra
+	// entries either); msg.run still runs an action.
+	if w.text.ExtraMenu() != nil {
+		t.Fatal("label context menu entries on a bubble")
 	}
 	ran = nil
 	if !w.row.ActivateAction(msgActionGroup+"."+msgActionRun, glib.NewVariantString("edit")) {
@@ -121,9 +116,6 @@ func TestMessageMenuTriggers(t *testing.T) {
 		t.Fatalf("incoming labels %v", got)
 	}
 	w.menu.close()
-	if menu := w.text.ExtraMenu().(*gio.Menu); menu.NItems() != 1 {
-		t.Fatalf("no-link menu sections %d", menu.NItems())
-	}
 	ran = nil
 	w.row.ActivateAction(msgActionGroup+"."+msgActionRun, glib.NewVariantString("edit"))
 	if len(ran) != 0 {
@@ -166,7 +158,7 @@ func TestMessageMenuNoVisibleActions(t *testing.T) {
 		t.Fatal("menu opened without visible actions")
 	}
 	if w.text.ExtraMenu() != nil {
-		t.Fatal("label menu without links or actions")
+		t.Fatal("label menu entries")
 	}
 	if w.menu.doubleClick(1000, 1000) {
 		t.Fatal("double click without a double-click action")
@@ -186,3 +178,82 @@ func TestNoActionsNoTriggers(t *testing.T) {
 func gtkRect(x, y int) gdk.Rectangle { return gdk.NewRectangle(x, y, 1, 1) }
 
 func separatorRow() view.Row { return view.Row{Kind: view.RowSeparator, Key: "d_x", Label: "Today"} }
+
+// labelPopoverMenu is the context menu GtkLabel built for label, if any.
+func labelPopoverMenu(label *gtk.Label) *gtk.PopoverMenu {
+	for c := label.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+		if pm, ok := c.(*gtk.PopoverMenu); ok {
+			return pm
+		}
+	}
+	return nil
+}
+
+// TestBubbleRightClickAppMenuOnly: a right click on a bubble (text
+// included) opens only the app's message menu: the bubble claims the
+// secondary click in the capture phase, before the selectable label;
+// the label's menu action (Menu key, Shift+F10) is off and it carries no
+// extra entries, so its Cut/Copy/Paste/Delete/Select All menu never
+// shows. The text stays selectable.
+func TestBubbleRightClickAppMenuOnly(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	for _, a := range []MessageAction{
+		{ID: "reply", Label: "Reply", Order: 10},
+		{ID: "copy", Label: "Copy", Order: 20},
+		{ID: "delete", Label: "Delete", Order: 90, Danger: true},
+	} {
+		a.Activate = func(MessageActionCtx) {}
+		registerMessageAction(a)
+	}
+	popped := stubPopups(t)
+	w := newTimelineRow(testRowContext())
+	win := gtk.NewWindow()
+	win.SetChild(w.root)
+	win.SetDefaultSize(600, 200)
+	win.Present()
+	defer win.Destroy()
+	text, ents := textfmt.Parse("see https://a.example and *bold*", nil)
+	w.bind(msgRow(model.Message{ID: "1", ChatID: "c", Kind: model.KindText, Text: text, Entities: ents}), false)
+
+	if !w.text.Selectable() {
+		t.Fatal("bubble text not selectable")
+	}
+	r := w.menu.right
+	if r == nil || r.Button() != gdk.BUTTON_SECONDARY || r.PropagationPhase() != gtk.PhaseCapture {
+		t.Fatal("bubble right click is not a capture-phase secondary-button gesture")
+	}
+	if r.Widget() == nil || !gtk.BaseWidget(w.text).IsAncestor(r.Widget()) {
+		t.Fatal("the right-click gesture is not on an ancestor of the text")
+	}
+	r.Emit("pressed", 1, 6.0, 4.0)
+	if len(*popped) != 1 || !samePopover((*popped)[0], w.menu.popover) {
+		t.Fatalf("right click opened %d popovers, not the message menu", len(*popped))
+	}
+	if got := popoverLabels(w.menu.popover); !slices.Equal(got, []string{"Reply", "Copy", "Delete"}) {
+		t.Fatalf("menu entries %v", got)
+	}
+	if pt, ok := w.menu.popover.PointingTo(); !ok || pt.X() != 6 || pt.Y() != 4 {
+		t.Fatal("menu not at the click")
+	}
+	w.menu.close()
+
+	// The label's own context menu cannot open (Menu key / Shift+F10
+	// route to the message menu) and has no entries to add. (The window
+	// is hidden first: were the action enabled, a real popup without an
+	// input event could block on the compositor.)
+	win.SetVisible(false)
+	w.text.ActivateAction(labelMenuAction, nil)
+	if pm := labelPopoverMenu(w.text); pm != nil {
+		t.Fatal("GtkLabel built its Cut/Copy/Paste menu")
+	}
+	if w.text.ExtraMenu() != nil {
+		t.Fatal("label extra menu entries")
+	}
+	// Rebinding keeps it so.
+	w.bind(msgRow(model.Message{ID: "2", ChatID: "c", Kind: model.KindText, Text: "plain"}), false)
+	w.text.ActivateAction(labelMenuAction, nil)
+	if labelPopoverMenu(w.text) != nil || w.text.ExtraMenu() != nil {
+		t.Fatal("label menu after a rebind")
+	}
+}
