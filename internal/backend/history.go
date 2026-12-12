@@ -88,6 +88,11 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 		switch c.op {
 		case opSave:
 			c.msg.Status = statusFromWeb(web.GetStatus())
+			if !c.msg.FromMe {
+				// Received messages have no send state; an unset proto
+				// status reads as ERROR and must not mark them failed.
+				c.msg.Status = model.StatusSent
+			}
 			if b.saveNew(c, false) {
 				stored++
 			}

@@ -13,6 +13,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
+	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
@@ -615,5 +616,26 @@ func TestHistorySyncSkipsVotesAndSideData(t *testing.T) {
 	if n := nb.storeConversation(jid(group), &waHistorySync.Conversation{ID: proto.String(group), Name: proto.String("G"),
 		Messages: []*waHistorySync.HistorySyncMsg{webMsg("x", group, false, t0.Unix(), text("x"))}}); n != 0 {
 		t.Fatalf("stored %d without a client", n)
+	}
+}
+
+// Received history messages have no send state: an unset proto status
+// (ERROR) must not store them as failed, while our own keep the web status.
+func TestHistoryIncomingStatusIsSent(t *testing.T) {
+	b, _ := newPairedFake(t)
+	own := webMsg("o1", dm, true, t0.Unix(), text("mine"))
+	own.Message.Status = waWeb.WebMessageInfo_READ.Enum()
+	b.handleEvent(&events.HistorySync{Data: &waHistorySync.HistorySync{
+		SyncType: waHistorySync.HistorySync_RECENT.Enum(),
+		Conversations: []*waHistorySync.Conversation{{ID: proto.String(dm), Messages: []*waHistorySync.HistorySyncMsg{
+			webMsg("i1", dm, false, t0.Unix(), text("theirs")), own,
+		}}},
+	}})
+	in, err := b.st().Message(dm, "i1")
+	if err != nil || in.Status != model.StatusSent {
+		t.Fatalf("incoming history status %v %v", in.Status, err)
+	}
+	if m, err := b.st().Message(dm, "o1"); err != nil || m.Status != model.StatusRead {
+		t.Fatalf("own history status %v %v", m.Status, err)
 	}
 }
