@@ -360,11 +360,12 @@ func settingsUndo(s, base, failed, saved model.Settings) model.Settings {
 
 // Save failure toasts.
 const (
-	settingsErrInvalid     = "That value isn't allowed"
-	settingsErrOffline     = "You're offline — try again when connected"
-	settingsErrUnsupported = "Not supported on this system"
-	settingsErrGeneric     = "Couldn't save the setting"
-	settingsErrBlockUnknwn = "Blocking messages from unknown accounts isn't available for this account yet"
+	settingsErrInvalid          = "That value isn't allowed"
+	settingsErrOffline          = "You're offline — try again when connected"
+	settingsErrUnsupported      = "Not supported on this system"
+	settingsErrGeneric          = "Couldn't save the setting"
+	settingsErrBlockUnknwn      = "Blocking messages from unknown accounts isn't available for this account yet"
+	settingsErrAutostartForeign = "Another program's start-up entry for Whats4Linux is in the way; remove it from your autostart folder first"
 )
 
 // settingsSaveError is the toast for a failed save.
@@ -400,6 +401,16 @@ func settingsOffline(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "not ready") || strings.Contains(msg, "not connected") || strings.Contains(msg, "offline")
+}
+
+// startAtLoginSaveError is settingsSaveError for "Start at login": an
+// autostart entry with our name that we did not write is never replaced
+// or removed (the backend reports model.ErrNotAllowed).
+func startAtLoginSaveError(err error) string {
+	if errors.Is(err, model.ErrNotAllowed) {
+		return i18n.T(settingsErrAutostartForeign)
+	}
+	return settingsSaveError(err)
 }
 
 // blockUnknownSaveError is settingsSaveError for "Block Unknown Account
