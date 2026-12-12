@@ -159,7 +159,7 @@ func TestSaveHookLiveHistorySend(t *testing.T) {
 }
 
 func TestReceiptHook(t *testing.T) {
-	withExtHooks(t)
+	withoutReceiptHooks(t) // the built-in path alone (M3's receipts hook would advance too)
 	b, _ := newTestBackend(t)
 	lg := &recordLog{Logger: waLog.Noop}
 	b.log = lg
