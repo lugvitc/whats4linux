@@ -145,6 +145,28 @@ func (m *cssManager) apply(css string, force bool) bool {
 	return true
 }
 
+// stop removes every provider the manager installed on the display and
+// ends dev-mode watching. The display outlives the window, so a provider
+// left behind keeps styling (and slowing) every later window.
+func (m *cssManager) stop() {
+	if m.pending != 0 {
+		glib.SourceRemove(m.pending)
+		m.pending = 0
+	}
+	if m.monitor != nil {
+		gio.BaseFileMonitor(m.monitor).Cancel()
+		m.monitor = nil
+	}
+	if m.current != nil {
+		gtk.StyleContextRemoveProviderForDisplay(m.display, m.current)
+		m.current = nil
+	}
+	for _, n := range m.layerOrder {
+		gtk.StyleContextRemoveProviderForDisplay(m.display, m.layers[n])
+	}
+	m.layers, m.layerOrder = nil, nil
+}
+
 func (m *cssManager) watch() error {
 	dir := gio.NewFileForPath(m.devDir)
 	mon, err := dir.MonitorDirectory(context.Background(), gio.FileMonitorNone)

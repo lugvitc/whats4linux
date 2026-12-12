@@ -135,8 +135,10 @@ func TestDocumentPartStates(t *testing.T) {
 	if !p.name.Layout().IsEllipsized() {
 		t.Fatalf("long name not ellipsized (label %d px)", p.name.Width())
 	}
-	if w := p.root.Width(); w > 400 {
-		t.Fatalf("card grew to %d px", w)
+	// The window's width is the compositor's choice (a tiling one stretches
+	// it), so check what the card asks for, not what it got.
+	if w, _, _, _ := p.root.Measure(gtk.OrientationHorizontal, -1); w > 400 {
+		t.Fatalf("card needs %d px", w)
 	}
 
 	// Without a MediaService the save button is hidden.

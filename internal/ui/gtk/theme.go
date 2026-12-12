@@ -68,6 +68,9 @@ type theme struct {
 	onToggled func(mode string)
 	// stopPortal ends following the settings portal (GTK < 4.20 only).
 	stopPortal func()
+	// notify follows gtk-interface-color-scheme on the process-wide
+	// GtkSettings (GTK >= 4.20); 0 when not connected.
+	notify glib.SignalHandle
 }
 
 // newTheme applies mode to window. On GTK < 4.20, which does not follow the
@@ -88,7 +91,7 @@ func newTheme(mode string, window classTarget, post func(func())) *theme {
 		}
 	}
 	if t.hasScheme {
-		t.settings.NotifyProperty(propColorScheme, func() {
+		t.notify = t.settings.NotifyProperty(propColorScheme, func() {
 			if t.mode == "system" {
 				t.apply()
 			}
@@ -113,11 +116,15 @@ func (t *theme) setSystemScheme(scheme int) {
 	}
 }
 
-// stop ends following the settings portal.
+// stop ends following the settings portal and the GtkSettings scheme.
 func (t *theme) stop() {
 	if t.stopPortal != nil {
 		t.stopPortal()
 		t.stopPortal = nil
+	}
+	if t.notify != 0 {
+		t.settings.HandlerDisconnect(t.notify)
+		t.notify = 0
 	}
 }
 

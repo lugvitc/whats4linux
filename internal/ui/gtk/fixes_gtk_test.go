@@ -268,6 +268,7 @@ func TestRenderTimeI18n(t *testing.T) {
 func TestCSSLayerOrder(t *testing.T) {
 	testUI(t)
 	m := newCSSManager(gdk.DisplayGetDefault(), "/tmp", "")
+	defer m.stop()
 	l := gtk.NewLabel("x")
 	l.AddCSSClass("c3-layer-probe")
 	win := gtk.NewWindow()

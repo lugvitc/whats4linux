@@ -58,6 +58,7 @@ func TestChatViewGTK(t *testing.T) {
 	loadCSSChecked(prov, css)
 	win := gtk.NewWindow()
 	gtk.StyleContextAddProviderForDisplay(gtk.BaseWidget(win).Display(), prov, gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+	defer gtk.StyleContextRemoveProviderForDisplay(gtk.BaseWidget(win).Display(), prov) // the display outlives the test
 	v := NewChatView(c)
 	win.SetChild(v.Root)
 	win.SetDefaultSize(900, 700)
