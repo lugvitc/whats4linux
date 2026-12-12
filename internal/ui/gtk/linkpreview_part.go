@@ -1,0 +1,424 @@
+package gtkui
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// Link previews (React LinkPreview.tsx): the card under a message's text —
+// a fixed 160 px poster area when the preview has a poster, the title (2
+// lines), the description (2 lines) and the domain. Click or Enter opens
+// the URL. A poster shipped only as a reference is downloaded with
+// model.LinkPreviewer once the card stayed bound for 200 ms (one request
+// per message in flight, 48 paths remembered); the message is then
+// updated with the poster's path. The URL itself is never fetched.
+
+const (
+	posterDecodeW     = 576 // poster decode width (cards fill the bubble)
+	linkPreviewMinW   = 240 // card minimum width
+	linkPreviewImageH = 160 // h-40
+	// linkLabelChars caps the labels' natural width, so a card does not
+	// widen a short message's bubble much past 288 px.
+	linkLabelChars     = 34
+	linkTextMax        = 4096 // bytes of title / description kept
+	posterCacheEntries = 48
+	posterTimeout      = 30 * time.Second
+	posterRetryAfter   = time.Minute
+	posterConcurrency  = 4
+	posterFailedMax    = 256
+	posterExtKey       = "m3.linkpreview.posters"
+	linkPartsExtKey    = "m3.linkpreview.parts"
+	maxPreviewURL      = 64 << 10 // longer URLs show no domain
+)
+
+// posterDelay is how long a card must stay bound before its poster is
+// requested (React: 200 ms in view).
+var posterDelay = 200 * time.Millisecond
+
+// posterAfter runs f on the main loop after d; cancel stops it. Tests
+// replace it.
+var posterAfter = func(d time.Duration, f func()) (cancel func()) {
+	done := false
+	id := glib.TimeoutAdd(uint(d/time.Millisecond), func() bool {
+		done = true // the source is removed by returning false
+		f()
+		return false
+	})
+	return func() {
+		if !done {
+			done = true
+			glib.SourceRemove(id)
+		}
+	}
+}
+
+// linkPreviewOpen opens a card's URL (the app's link opener; tests
+// replace it).
+var linkPreviewOpen = openLink
+
+func init() { registerLinkPreviewExtensions() }
+
+// registerLinkPreviewExtensions registers the link preview part and the
+// "m3-linkpreview" screenshot action (init; tests call it after
+// isolateExtensions).
+func registerLinkPreviewExtensions() {
+	registerBubblePart(BubblePartSpec{ID: "linkpreview", Slot: SlotBelowText, Order: 10, New: newLinkPreviewPart})
+	registerScreenshotAction("m3-linkpreview", m3ShotLinkPreview)
+}
+
+// previewDomain is the host of rawURL without "www." and port, lower
+// case; a URL without a scheme is read as http. "" when it has no
+// usable host.
+func previewDomain(rawURL string) string {
+	raw := strings.TrimSpace(rawURL)
+	if raw == "" || len(raw) > maxPreviewURL || strings.ContainsFunc(raw, func(r rune) bool { return r < 0x20 || r == 0x7f || r == ' ' }) {
+		return ""
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	host = strings.TrimPrefix(host, "www.")
+	if host == "" || len(host) > 253 || strings.ContainsAny(host, "/\\@") {
+		return ""
+	}
+	return host
+}
+
+// previewOpenURL is the URL a card opens: rawURL, with "https://" added
+// when it has no scheme.
+func previewOpenURL(rawURL string) string {
+	raw := strings.TrimSpace(rawURL)
+	if raw != "" && !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	return raw
+}
+
+// posterWanted: the preview has a poster that is not on disk yet.
+func posterWanted(lp *model.LinkPreview) bool {
+	return lp != nil && lp.ThumbPath == "" && lp.HasPoster
+}
+
+// posterKey identifies a message's poster.
+func posterKey(chatID, id string) string { return chatID + "\x00" + id }
+
+// posterState is a Host's poster downloads. Main thread only.
+type posterState struct {
+	paths    *lru[string, string] // key → poster path ("" = the preview has none)
+	inflight map[string]bool
+	failed   map[string]time.Time // key → last failure (retried after posterRetryAfter)
+	sem      chan struct{}        // bounds concurrent downloads
+	now      func() time.Time
+}
+
+func posterStateOf(h *Host) *posterState {
+	return hostExt(h, posterExtKey, func() *posterState {
+		return &posterState{
+			paths:    newLRU[string, string](posterCacheEntries, posterCacheEntries),
+			inflight: map[string]bool{},
+			failed:   map[string]time.Time{},
+			sem:      make(chan struct{}, posterConcurrency),
+			now:      time.Now,
+		}
+	})
+}
+
+// fetchPoster downloads the poster of chatID/id off the main thread
+// (model.LinkPreviewer) unless it is cached, in flight or failed less
+// than posterRetryAfter ago. Success caches the path and updates the
+// loaded message: ThumbPath set, or HasPoster cleared when the preview
+// turned out to have none. A failure leaves the placeholder.
+func fetchPoster(h *Host, chatID, id string) {
+	lp, ok := h.Backend().(model.LinkPreviewer)
+	if !ok || chatID == "" || id == "" {
+		return
+	}
+	st := posterStateOf(h)
+	key := posterKey(chatID, id)
+	if _, ok := st.paths.Peek(key); ok || st.inflight[key] {
+		return
+	}
+	if at, ok := st.failed[key]; ok && st.now().Sub(at) < posterRetryAfter {
+		return
+	}
+	st.inflight[key] = true
+	ctx := context.Background()
+	if c := h.Context(); c != nil && c.Ctx != nil {
+		ctx = c.Ctx
+	}
+	post := hostPost(h)
+	go func() {
+		st.sem <- struct{}{}
+		cctx, cancel := context.WithTimeout(ctx, posterTimeout)
+		path, err := lp.LinkPreviewImagePath(cctx, chatID, id)
+		cancel()
+		<-st.sem
+		post(func() {
+			if h.Ext(posterExtKey, nil) != st {
+				return // logged out meanwhile
+			}
+			delete(st.inflight, key)
+			if err != nil {
+				if !errors.Is(err, context.Canceled) {
+					log.Printf("link preview poster %s/%s: %v", chatID, id, err)
+				}
+				if len(st.failed) >= posterFailedMax {
+					clear(st.failed)
+				}
+				st.failed[key] = st.now()
+				return
+			}
+			delete(st.failed, key)
+			st.paths.Add(key, path, 1)
+			h.UpdateMessage(chatID, id, func(m model.Message) model.Message { return withPoster(m, path) })
+		})
+	}()
+}
+
+// withPoster returns m with a new LinkPreview carrying path ("" clears
+// HasPoster: the preview has no usable poster). m is not mutated.
+func withPoster(m model.Message, path string) model.Message {
+	if m.LinkPreview == nil {
+		return m
+	}
+	lp := *m.LinkPreview
+	if path == "" {
+		lp.HasPoster = false
+	} else {
+		lp.ThumbPath = path
+	}
+	m.LinkPreview = &lp
+	return m
+}
+
+// linkPreviewPart is the preview card of one timeline row.
+type linkPreviewPart struct {
+	h     *Host
+	root  *gtk.Button
+	image *gtk.Overlay // the fixed poster area
+	pic   *gtk.Picture
+	title *gtk.Label
+	desc  *gtk.Label
+	dom   *gtk.Label
+
+	bound   bool
+	gen     uint64
+	chatID  string
+	msgID   string
+	url     string
+	path    string // poster file shown or loading ("" = placeholder)
+	shown   bool   // the poster texture shows
+	waiting bool   // a poster is expected (timer, download or decode pending)
+	stop    []func()
+}
+
+func newLinkPreviewPart(h *Host) BubblePart {
+	p := &linkPreviewPart{h: h}
+	p.title = previewLabel("link-preview-title", 2)
+	p.desc = previewLabel("link-preview-desc", 2)
+	p.dom = previewLabel("link-preview-domain", 1)
+
+	area := gtk.NewBox(gtk.OrientationVertical, 0)
+	area.AddCSSClass("link-preview-poster")
+	area.SetSizeRequest(-1, linkPreviewImageH)
+	p.pic = gtk.NewPicture()
+	p.pic.SetCanShrink(true)
+	p.pic.SetContentFit(gtk.ContentFitCover)
+	p.pic.SetAlternativeText("")
+	p.image = gtk.NewOverlay()
+	p.image.SetOverflow(gtk.OverflowHidden)
+	p.image.SetChild(area)
+	p.image.AddOverlay(p.pic)
+	p.image.SetMeasureOverlay(p.pic, false) // the poster never resizes the card
+
+	body := gtk.NewBox(gtk.OrientationVertical, 0)
+	body.AddCSSClass("link-preview-body")
+	body.Append(p.title)
+	body.Append(p.desc)
+	body.Append(p.dom)
+
+	card := gtk.NewBox(gtk.OrientationVertical, 0)
+	card.Append(p.image)
+	card.Append(body)
+
+	p.root = gtk.NewButton()
+	p.root.AddCSSClass("link-preview")
+	// The card fills the bubble's width (WhatsApp Web). Start-aligned,
+	// GTK would size it for its allocated height, where a wrapping label
+	// asks for its one-line width: cards of one width per bubble only.
+	p.root.SetSizeRequest(linkPreviewMinW, -1)
+	p.root.SetOverflow(gtk.OverflowHidden)
+	p.root.SetChild(card)
+	p.root.ConnectClicked(p.activate)
+
+	return p
+}
+
+// previewLabel is a wrapping label of the card clamped to lines lines.
+func previewLabel(class string, lines int) *gtk.Label {
+	l := gtk.NewLabel("")
+	l.AddCSSClass(class)
+	l.SetXAlign(0)
+	l.SetWrap(true)
+	l.SetWrapMode(pango.WrapWordChar)
+	l.SetLines(lines)
+	l.SetEllipsize(pango.EllipsizeEnd)
+	l.SetMaxWidthChars(linkLabelChars)
+	return l
+}
+
+func (p *linkPreviewPart) Root() gtk.Widgetter { return p.root }
+
+// Bind shows b.Msg's preview card; false (hidden) without one.
+func (p *linkPreviewPart) Bind(b BubbleBinding) bool {
+	p.Unbind()
+	lp := b.Msg.LinkPreview
+	if lp == nil {
+		return false
+	}
+	p.bound = true
+	p.chatID, p.msgID, p.url = b.Chat.ID, b.Msg.ID, lp.URL
+	if p.chatID == "" {
+		p.chatID = b.Msg.ChatID
+	}
+	setPreviewText(p.title, lp.Title)
+	setPreviewText(p.desc, lp.Description)
+	setPreviewText(p.dom, previewDomain(lp.URL))
+	p.root.SetTooltipText(previewOpenURL(lp.URL))
+	trackLinkPart(p.h, p, true)
+	p.bindPoster(lp)
+	return true
+}
+
+// bindPoster shows the poster area for lp and loads (or schedules) its
+// picture.
+func (p *linkPreviewPart) bindPoster(lp *model.LinkPreview) {
+	path, area := lp.ThumbPath, lp.ThumbPath != "" || lp.HasPoster
+	if posterWanted(lp) {
+		if cached, ok := posterStateOf(p.h).paths.Get(posterKey(p.chatID, p.msgID)); ok {
+			path, area = cached, cached != "" // downloaded before (a reloaded page)
+		}
+	}
+	p.image.SetVisible(area)
+	switch {
+	case !area:
+	case path != "":
+		p.loadPoster(path)
+	default:
+		p.waiting = true
+		gen := p.gen
+		p.stop = append(p.stop, posterAfter(posterDelay, func() {
+			if gen != p.gen {
+				return
+			}
+			p.waiting = false
+			fetchPoster(p.h, p.chatID, p.msgID)
+		}))
+	}
+}
+
+// loadPoster decodes path off the main thread (media loader) and shows
+// it; an unreadable file leaves the placeholder.
+func (p *linkPreviewPart) loadPoster(path string) {
+	p.path, p.waiting = path, true
+	gen := p.gen
+	req := imageRequest{Path: path, W: posterDecodeW, H: linkPreviewImageH, Scale: max(p.pic.ScaleFactor(), 1), Fit: fitCover}
+	p.stop = append(p.stop, mediaLoaderFor(p.h).Load(req, func(t cachedTexture, err error) {
+		if gen != p.gen {
+			return
+		}
+		p.waiting = false
+		if err != nil || t.Tex == nil {
+			if err != nil {
+				log.Printf("link preview poster %s: %v", p.msgID, err)
+			}
+			return
+		}
+		p.pic.SetPaintable(texPaintable(t.Tex))
+		p.shown = true
+	}))
+}
+
+// Unbind cancels the poster timer and load and drops the picture.
+func (p *linkPreviewPart) Unbind() {
+	p.gen++
+	for _, c := range p.stop {
+		c()
+	}
+	p.stop = nil
+	if p.bound {
+		trackLinkPart(p.h, p, false)
+	}
+	p.bound, p.waiting, p.shown = false, false, false
+	p.chatID, p.msgID, p.url, p.path = "", "", "", ""
+	p.pic.SetPaintable(nil)
+}
+
+// activate opens the card's URL.
+func (p *linkPreviewPart) activate() {
+	if p.bound && p.url != "" {
+		linkPreviewOpen(previewOpenURL(p.url))
+	}
+}
+
+// setPreviewText sets l to s (invalid UTF-8 replaced, cut to
+// linkTextMax bytes; hidden when blank).
+func setPreviewText(l *gtk.Label, s string) {
+	s = strings.TrimSpace(strings.ToValidUTF8(s, "\uFFFD"))
+	if len(s) > linkTextMax {
+		s = oneLine(s, linkTextMax)
+	}
+	l.SetText(s)
+	l.SetVisible(s != "")
+}
+
+// linkParts tracks the bound cards of a session (screenshot readiness).
+type linkParts map[*linkPreviewPart]struct{}
+
+func trackLinkPart(h *Host, p *linkPreviewPart, bound bool) {
+	parts := hostExt(h, linkPartsExtKey, func() linkParts { return linkParts{} })
+	if bound {
+		parts[p] = struct{}{}
+	} else {
+		delete(parts, p)
+	}
+}
+
+// linkPreviewsSettled reports that no visible card waits for its poster
+// (a pending download counts as waiting).
+func linkPreviewsSettled(h *Host) bool {
+	st := posterStateOf(h)
+	for p := range hostExt(h, linkPartsExtKey, func() linkParts { return linkParts{} }) {
+		if !p.root.Mapped() {
+			continue
+		}
+		if p.waiting || st.inflight[posterKey(p.chatID, p.msgID)] {
+			return false
+		}
+	}
+	return true
+}
+
+// m3ShotLinkPreview (--show m3-linkpreview) opens the m3 direct chat and
+// waits until every visible link preview shows its final poster.
+func m3ShotLinkPreview(h *Host, done func(error)) {
+	h.SelectChat(m3ShotDirectID)
+	waitShot(h, m3ShotTimeout, func() bool {
+		return mediaLoaderFor(h).Idle() && linkPreviewsSettled(h)
+	}, "m3-linkpreview: previews still loading", done)
+}

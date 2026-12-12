@@ -1,0 +1,87 @@
+/* Pinned messages (M3 T11). Sources: ChatDetail.tsx (banner: flex gap-2
+ * border-b bg-light-secondary px-4 py-2 text-sm, icon #1b9a58 / dark
+ * #21c063, count text-xs gray-500 / #8696a0), MessageMenu.tsx (pin icon).
+ * The notice row reuses the C3 .system-pill look. */
+
+/* ---------- banner ---------- */
+
+button.pin-banner {
+  min-height: 0;
+  min-width: 0;
+  padding: 8px 16px;
+  border: none;
+  border-bottom: 1px solid #e5e7eb;
+  border-radius: 0;
+  background-color: @light_secondary;
+  background-image: none;
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: normal;
+}
+
+button.pin-banner:hover {
+  background-color: #e9ebee;
+}
+
+.dark button.pin-banner {
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+  background-color: @dark_bg;
+}
+
+.dark button.pin-banner:hover {
+  background-color: @dark_secondary;
+}
+
+.pin-banner-icon {
+  color: #1b9a58;
+}
+
+.dark .pin-banner-icon {
+  color: #21c063;
+}
+
+.pin-banner-text {
+  color: #374151;
+}
+
+.dark .pin-banner-text {
+  color: #e5e7eb;
+}
+
+.pin-banner-count {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.dark .pin-banner-count {
+  color: @muted;
+}
+
+/* ---------- "X pinned a message" notice (clickable pill) ---------- */
+
+button.system-pill.pin-notice {
+  min-height: 0;
+  min-width: 0;
+  padding: 4px 12px;
+  border: none;
+  border-radius: 9999px;
+  background-color: rgba(255, 255, 255, 0.8);
+  background-image: none;
+  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px -1px rgba(0, 0, 0, 0.1);
+  color: #6b7280;
+  font-size: 12px;
+  font-weight: normal;
+}
+
+button.system-pill.pin-notice:hover {
+  background-color: #ffffff;
+}
+
+.dark button.system-pill.pin-notice {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: #9ca3af;
+}
+
+.dark button.system-pill.pin-notice:hover {
+  background-color: rgba(255, 255, 255, 0.15);
+}
