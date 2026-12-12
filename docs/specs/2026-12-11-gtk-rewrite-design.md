@@ -163,6 +163,16 @@ CREATE TABLE messages (
 CREATE INDEX messages_cursor ON messages(chat_jid, ts DESC, id DESC);
 CREATE INDEX messages_sender ON messages(sender_jid);   -- user-approved 2026-12-12 (LID→PN sender rewrite)
 
+-- user-approved 2026-12-12 (M3 message info; replies to unstored messages)
+ALTER TABLE messages ADD COLUMN reply_to_kind INTEGER;
+ALTER TABLE messages ADD COLUMN reply_to_text TEXT;
+CREATE TABLE message_receipts (
+  chat_jid TEXT NOT NULL, message_id TEXT NOT NULL, recipient_jid TEXT NOT NULL,
+  status INTEGER NOT NULL, ts INTEGER NOT NULL,
+  PRIMARY KEY (chat_jid, message_id, recipient_jid),
+  FOREIGN KEY (chat_jid, message_id) REFERENCES messages(chat_jid, id) ON DELETE CASCADE ON UPDATE CASCADE
+) WITHOUT ROWID;
+
 CREATE TABLE message_entities (
   chat_jid TEXT NOT NULL, message_id TEXT NOT NULL, idx INTEGER NOT NULL,
   type INTEGER NOT NULL, offset INTEGER NOT NULL, length INTEGER NOT NULL, data TEXT,
