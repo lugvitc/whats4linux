@@ -242,7 +242,7 @@ func (b *Backend) recomputeGroupTicks(chatID string) {
 		return
 	}
 	s := b.cur()
-	if s == nil || s.store == nil {
+	if s.store == nil {
 		return
 	}
 	ids, err := s.store.OwnMessagesBelow(chatID, model.StatusRead, recomputeLimit)
