@@ -63,10 +63,13 @@ func newDocEnv(t *testing.T) *docEnv {
 	return e
 }
 
+// docTestWidth is the chat width the document card tests lay it out in.
+const docTestWidth = 400
+
 func TestDocumentPartStates(t *testing.T) {
 	e := newDocEnv(t)
 	p := newDocumentPart(e.h).(*documentPart)
-	showInWindow(t, p.Root())
+	showInWidth(t, p.Root(), docTestWidth)
 
 	if p.Bind(BubbleBinding{Host: e.h, Msg: docMsg("n", nil)}) {
 		t.Fatal("bound without media")
@@ -127,17 +130,17 @@ func TestDocumentPartStates(t *testing.T) {
 	if strings.ContainsRune(p.name.Text(), '\u202e') || p.badge.Text() != "EXE" {
 		t.Fatalf("hostile name shown as %q (%q)", p.name.Text(), p.badge.Text())
 	}
-	// A long name is ellipsized in the middle at the card's width.
+	// A long name is ellipsized in the middle at the card's width (the
+	// bubble's width in a docTestWidth chat, not the window's).
 	long := strings.Repeat("Annual_General_Meeting_Minutes_", 4) + "FINAL.pdf"
 	state(model.Media{State: model.MediaRemote, FileName: long})
-	pumpFor(100 * time.Millisecond)
-	pumpUntil(t, "allocated", func() bool { return p.name.Width() > 0 })
+	pumpFor(100 * time.Millisecond) // the new name's layout
+	pumpUntil(t, "laid out", func() bool { return p.name.Width() > 0 && p.root.Width() > 0 && p.root.Width() <= docTestWidth })
 	if !p.name.Layout().IsEllipsized() {
-		t.Fatalf("long name not ellipsized (label %d px)", p.name.Width())
+		t.Fatalf("long name not ellipsized (label %d px, card %d px)", p.name.Width(), p.root.Width())
 	}
-	// The window's width is the compositor's choice (a tiling one stretches
-	// it), so check what the card asks for, not what it got.
-	if w, _, _, _ := p.root.Measure(gtk.OrientationHorizontal, -1); w > 400 {
+	// The card does not ask for the name's width either.
+	if w, _, _, _ := p.root.Measure(gtk.OrientationHorizontal, -1); w > docTestWidth {
 		t.Fatalf("card needs %d px", w)
 	}
 
