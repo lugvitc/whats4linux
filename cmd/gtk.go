@@ -49,7 +49,7 @@ type gtkConfig struct {
 // gtkFlags are the root command's flags.
 func gtkFlags() []cli.Flag {
 	return []cli.Flag{
-		cli.StringFlag{Name: flagFake, Usage: "run against the fake backend with this `scenario` (default, empty, huge, login, login-timeout, offline)"},
+		cli.StringFlag{Name: flagFake, Usage: "run against the fake backend with this `scenario` (" + strings.Join(fake.Scenarios(), ", ") + ")"},
 		cli.StringFlag{Name: flagTheme, Value: "system", Usage: "system | light | dark"},
 		cli.StringFlag{Name: flagCSSDev, Usage: "load CSS from this `dir` and live-reload it"},
 		cli.StringFlag{Name: flagScreenshot, Usage: "write a PNG to this `path` and exit"},
