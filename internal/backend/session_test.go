@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/store"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -1008,7 +1009,10 @@ func TestDrainGivesUpAfterCap(t *testing.T) {
 	}
 }
 
-// Logout completes despite a stuck operation once the cap passes.
+// Logout completes despite a stuck operation once the cap passes, but it
+// cannot open the next session under it: the straggler resolves the old,
+// ended session (closed stores) and the next account's store stays empty.
+// The UI is cleared and told to restart; Login repeats that.
 func TestLogoutProceedsPastStuckOperation(t *testing.T) {
 	oldWarn, oldCap := drainWarnAfter, drainGiveUpAfter
 	drainWarnAfter, drainGiveUpAfter = time.Millisecond, 20*time.Millisecond
@@ -1016,25 +1020,65 @@ func TestLogoutProceedsPastStuckOperation(t *testing.T) {
 	b, _ := newPairedFake(t)
 	rl := &recLog{}
 	b.log = rl
+	old := b.cur()
 	_, opDone, err := b.op(context.Background()) // never returns before Logout
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(opDone)
-	next := newFakeWA().pair()
-	b.newSession = func() (*session, error) { return b.openTestSession(next) }
+	opened := 0
+	b.newSession = func() (*session, error) {
+		opened++
+		return b.openTestSession(newFakeWA().pair())
+	}
+	if _, err := os.Stat(b.paths.data); err != nil {
+		t.Fatalf("no data db before logout: %v", err)
+	}
+	drain(b)
 	done := make(chan error, 1)
 	go func() { done <- b.Logout(context.Background()) }()
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Fatalf("Logout: %v", err)
+		if !errors.Is(err, errOpsStuck) {
+			t.Fatalf("Logout: %v, want errOpsStuck", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Logout hung on a stuck operation")
 	}
-	if b.client() != next || !rl.has("ERROR", "logging out without them") {
-		t.Fatalf("client %v log %v", b.client() == next, rl.lines)
+	if opened != 0 || b.cur() != old || !old.isClosed() {
+		t.Fatalf("opened %d next sessions; old current %v closed %v", opened, b.cur() == old, old.isClosed())
+	}
+	if !rl.has("ERROR", "logging out without them") {
+		t.Fatalf("log %v", rl.lines)
+	}
+	evs := drain(b)
+	if len(evs) != 2 || evs[0].Type != model.EventLoggedOut || evs[1].Status != model.LoginError || evs[1].Error != errRestartNeeded {
+		t.Fatalf("events %+v", evs)
+	}
+	// The straggler writes through the current session: closed stores.
+	if err := b.st().SaveMessage(model.Message{ID: "late", ChatID: dm, At: time.Now()}); !errors.Is(err, store.ErrClosed) {
+		t.Fatalf("straggler write: %v", err)
+	}
+	if err := b.st().TouchChat(dm, "late", time.Now(), true); !errors.Is(err, store.ErrClosed) {
+		t.Fatalf("straggler touch: %v", err)
+	}
+	// New operations are refused; Login says a restart is needed and
+	// opens nothing either.
+	if _, _, err := b.op(context.Background()); !errors.Is(err, errSessionEnded) {
+		t.Fatalf("op after stuck logout: %v", err)
+	}
+	if err := b.Login(context.Background()); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("Login: %v", err)
+	}
+	if evs := drain(b); len(evs) != 1 || evs[0].Error != errRestartNeeded {
+		t.Fatalf("Login events %+v", evs)
+	}
+	if opened != 0 {
+		t.Fatalf("Login opened a session")
+	}
+	// The account's files are wiped all the same.
+	if _, err := os.Stat(b.paths.data); !os.IsNotExist(err) {
+		t.Fatalf("data db survived: %v", err)
 	}
 }
 

@@ -162,7 +162,7 @@ func (b *Backend) saveNew(c converted, live bool) bool {
 	// but never count as unread or notify.
 	unread := live && !m.FromMe && m.Kind != model.KindUnsupported && !b.isActiveChat(m.ChatID)
 	if !c.noBump || !b.chatHasActivity(m.ChatID) {
-		b.warnIf(b.st().TouchChat(m.ChatID, m.ID, m.At, unread), "touch chat", m)
+		b.warnIf(b.touchChat(m, unread), "touch chat", m)
 	}
 	if live {
 		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &m})
@@ -219,7 +219,7 @@ func (b *Backend) handleReceipt(v *events.Receipt) {
 	chat := b.canon(v.Chat).String()
 	if v.Type == types.ReceiptTypeReadSelf {
 		// Read on another of our devices: the chat is no longer unread here.
-		if err := b.st().ClearUnread(chat); err != nil {
+		if err := b.clearUnread(chat); err != nil {
 			b.log.Warnf("clear unread %s: %v", chat, err)
 			return
 		}

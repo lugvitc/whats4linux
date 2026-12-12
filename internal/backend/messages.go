@@ -226,9 +226,9 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 
 // serverTime moves a sent message to the server's timestamp from the send
 // acknowledgement (the local clock may be off), updating the stored row and
-// its chat's preview when the message was stored. It returns the message's
-// time: the server's, or m.At when the server gave none or the update
-// failed.
+// its chat's preview when the message was stored, and publishes the chat
+// so the sidebar's time and order follow. It returns the message's time:
+// the server's, or m.At when the server gave none or the update failed.
 func (b *Backend) serverTime(m model.Message, ts time.Time, stored bool) time.Time {
 	if ts.IsZero() {
 		return m.At
@@ -238,6 +238,7 @@ func (b *Backend) serverTime(m model.Message, ts time.Time, stored bool) time.Ti
 			b.log.Warnf("server time of %s/%s: %v", m.ChatID, m.ID, err)
 			return m.At
 		}
+		b.publishChatUpdate(m.ChatID)
 	}
 	return ts
 }
