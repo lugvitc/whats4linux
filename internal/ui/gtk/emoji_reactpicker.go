@@ -155,13 +155,34 @@ type reactBase struct {
 type reactState struct {
 	gens     map[string]uint64
 	inflight map[string]*reactBase
+	echo     map[string]model.Event // newest timed own echo seen while calls were in flight
 	queue    serialQueue
 }
 
 func reactStateOf(h *Host) *reactState {
 	return hostExt(h, reactGenKey, func() *reactState {
-		return &reactState{gens: map[string]uint64{}, inflight: map[string]*reactBase{}}
+		return &reactState{gens: map[string]uint64{}, inflight: map[string]*reactBase{}, echo: map[string]model.Event{}}
 	})
+}
+
+// stashOwnEcho keeps the newest (by At) echo of our own reaction that
+// arrived while React calls for its message were in flight; reactDone
+// replays it once the last call finished, so a change made on our phone
+// meanwhile is not lost. Echoes without a time cannot be ordered and are
+// dropped (the optimistic state wins).
+func stashOwnEcho(h *Host, ev model.Event) {
+	if ev.At.IsZero() || len(ev.MessageIDs) == 0 {
+		return
+	}
+	rs := reactStateOf(h)
+	key := reactKey(ev.ChatID, ev.MessageIDs[0])
+	if rs.inflight[key] == nil {
+		return
+	}
+	if prev, ok := rs.echo[key]; ok && prev.At.After(ev.At) {
+		return
+	}
+	rs.echo[key] = ev
 }
 
 // sendReaction toggles picked on message msgID of chat: optimistic update
@@ -232,6 +253,10 @@ func reactDone(h *Host, chatID, msgID string, gen uint64, optimistic *model.Reac
 	if base.n--; base.n <= 0 {
 		delete(rs.inflight, key)
 		delete(rs.gens, key)
+		if echo, ok := rs.echo[key]; ok {
+			delete(rs.echo, key)
+			defer onReactionEvent(h, echo) // after our own outcome: newest by At wins
+		}
 	}
 	if err == nil {
 		base.prev, base.prevMine, base.owner = optimistic, sent, 0
