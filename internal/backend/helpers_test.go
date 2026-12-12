@@ -238,7 +238,7 @@ func TestMessageBuilders(t *testing.T) {
 	}
 	card := msg.GetContactMessage()
 	if card.GetDisplayName() != "Bob Evil" || !strings.Contains(card.GetVcard(), "waid=15550100:+15550100") ||
-		strings.Count(card.GetVcard(), "\n") != 4 {
+		strings.Count(card.GetVcard(), "\n") != 5 {
 		t.Fatalf("vcard %q", card.GetVcard())
 	}
 	for _, in := range [][2]string{{"", "1"}, {"A", "abc"}, {" ", ""}} {

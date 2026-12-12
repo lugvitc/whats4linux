@@ -149,12 +149,7 @@ func (b *Backend) SendContactCard(ctx context.Context, chatID string, c model.Co
 // contactShareName is the card name: DisplayName with line breaks turned
 // into spaces, invalid UTF-8 replaced and trimmed; "+<digits>" when empty.
 func contactShareName(c model.Contact, digits string) (string, error) {
-	name := strings.TrimSpace(strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\r' || r == ' ' || r == ' ' {
-			return ' '
-		}
-		return r
-	}, validUTF8(c.DisplayName())))
+	name := contactOneLine(c.DisplayName())
 	if len(name) > contactMaxName {
 		return "", fmt.Errorf("%w: contact name longer than %d bytes", model.ErrInvalid, contactMaxName)
 	}
@@ -162,6 +157,17 @@ func contactShareName(c model.Contact, digits string) (string, error) {
 		name = "+" + digits
 	}
 	return name, nil
+}
+
+// contactOneLine is s on one line for a vCard name: CR, LF, U+2028 and
+// U+2029 become spaces, invalid UTF-8 is replaced, and it is trimmed.
+func contactOneLine(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, validUTF8(s)))
 }
 
 // contactDigits returns the number to share: the user of a phone-number
