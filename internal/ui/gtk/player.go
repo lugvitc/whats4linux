@@ -2,7 +2,9 @@ package gtkui
 
 import (
 	"math"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
@@ -60,7 +62,25 @@ func newMediaStream(path string, muted, loop bool) *mediaStream {
 	for _, prop := range []string{"timestamp", "duration", "playing", "ended", "prepared", "error", "seeking"} {
 		s.sigs = append(s.sigs, s.mf.NotifyProperty(prop, s.changed))
 	}
+	runtime.SetFinalizer(s, finalizeStream)
 	return s
+}
+
+// streamsReleasedByFinalizer counts streams dropped without Release
+// (tests).
+var streamsReleasedByFinalizer atomic.Int32
+
+// finalizeStream releases a stream dropped without Release, from the main
+// loop. Without it the media file's wrapper could be collected and GTK
+// would dispose it, closing its GstPlay unguarded (media_teardown.c); the
+// idle callback keeps s (and so the file) alive until it is released.
+func finalizeStream(s *mediaStream) {
+	coreglib.IdleAdd(func() { // s.released is main-thread state
+		if !s.released {
+			streamsReleasedByFinalizer.Add(1)
+			s.Release()
+		}
+	})
 }
 
 // changed coalesces property notifications to one idle callback.
@@ -211,8 +231,14 @@ func (s *mediaStream) Release() {
 }
 
 // retireTimeout bounds how long a released stream that never prepares
-// keeps its pipeline before it is closed anyway (tests shorten it).
-var retireTimeout = 10 * time.Second
+// keeps its pipeline before it is closed anyway (tests shorten it), and
+// retireMax how many such pipelines stay alive at once (scrolling fast
+// through GIFs): beyond it a file is closed at once (GTK may then log one
+// harmless critical).
+var (
+	retireTimeout = 10 * time.Second
+	retireMax     = 8
+)
 
 // retiring holds the media files released before GTK finished preparing
 // them, until they are closed (main thread). GTK's GStreamer media file
@@ -223,10 +249,11 @@ var retireTimeout = 10 * time.Second
 // handlers of ours, until it prepares or fails (or retireTimeout).
 var retiring = map[*gtk.MediaFile]func(){}
 
-// retireMediaFile closes mf now when it is prepared or failed, else as
-// soon as it is (from an idle callback, never inside GTK's notify).
+// retireMediaFile closes mf now when it is prepared or failed (or
+// retireMax files are retiring already), else as soon as it is (from an
+// idle callback, never inside GTK's notify).
 func retireMediaFile(mf *gtk.MediaFile) {
-	if mf.IsPrepared() || mediaStreamError(mf) != nil {
+	if mf.IsPrepared() || mediaStreamError(mf) != nil || len(retiring) >= retireMax {
 		clearMediaFile(mf)
 		return
 	}

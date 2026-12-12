@@ -1156,7 +1156,7 @@ func TestCallPausesPlayback(t *testing.T) {
 	isolateExtensions(t)
 	registerCallExtensions()
 	callTestInstall(t)
-	path, err := soundFile(t.TempDir(), soundRing)
+	path, err := soundFile(mediaTempDir(t), soundRing)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1220,7 +1220,7 @@ func TestCallCSSParses(t *testing.T) {
 
 func TestSoundPlayer(t *testing.T) {
 	testUI(t)
-	dir := t.TempDir()
+	dir := mediaTempDir(t)
 	q := make(postQueue, 16)
 	h := (&Context{Ctx: context.Background(), Post: q.post}).host()
 
@@ -1229,7 +1229,6 @@ func TestSoundPlayer(t *testing.T) {
 	t.Cleanup(func() {
 		sounds.stopAll()
 		sounds, soundPrepare, soundNewStream, soundBeep = prevSounds, pPrep, pNew, pBeep
-		waitRetired(t) // before dir goes: GStreamer still opens their files
 	})
 	var prepares atomic.Int32
 	var prepErr atomic.Value

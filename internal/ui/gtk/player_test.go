@@ -374,3 +374,43 @@ func TestNoRawMediaFileClear(t *testing.T) {
 		t.Fatal("pattern does not catch the raw call / flags other Clear methods")
 	}
 }
+
+// TestSingleMediaFileCreationSite: newMediaStream is the only place that
+// creates a GtkMediaFile, so every one is closed through Release /
+// retireMediaFile. A GtkVideo given a file (gtk_video_new_for_* or
+// set_file/filename/resource) would create and close its own, unguarded.
+func TestSingleMediaFileCreationSite(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("glob: %v", err)
+	}
+	create := regexp.MustCompile(`gtk\.NewMediaFile\w*\(`)
+	video := regexp.MustCompile(`gtk\.NewVideoFor\w*\(|\b(video|v|p\.video)\.Set(File|Filename|Resource)\(`)
+	sites := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(data), "\n") {
+			if create.MatchString(line) {
+				sites++
+				if f != "player.go" || !strings.Contains(line, "gtk.NewMediaFileForFilename(path)") {
+					t.Errorf("%s:%d creates a GtkMediaFile outside newMediaStream: %s", f, i+1, strings.TrimSpace(line))
+				}
+			}
+			if video.MatchString(line) {
+				t.Errorf("%s:%d gives a GtkVideo a file (its own media file, closed unguarded): %s", f, i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+	if sites != 1 {
+		t.Fatalf("%d GtkMediaFile creation sites, want 1 (newMediaStream)", sites)
+	}
+	if !video.MatchString("gtk.NewVideoForFilename(p)") || !video.MatchString("p.video.SetFile(f)") || video.MatchString("p.video.SetMediaStream(ms)") {
+		t.Fatal("video pattern wrong")
+	}
+}
