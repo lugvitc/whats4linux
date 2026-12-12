@@ -4,35 +4,38 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// schemaV1 is the data.db schema as shipped with user_version 1 (before the
-// receipts table and reply snippet columns). Upgrade tests start from it.
-const schemaV1 = `
-CREATE TABLE chats (
-  jid TEXT PRIMARY KEY, kind INTEGER NOT NULL,
-  name TEXT, parent_jid TEXT, is_parent INTEGER DEFAULT 0, is_default_sub INTEGER DEFAULT 0,
-  pinned_at INTEGER, archived INTEGER DEFAULT 0, muted_until INTEGER DEFAULT 0,
-  unread_count INTEGER DEFAULT 0, last_message_id TEXT, last_activity INTEGER DEFAULT 0
-);
-CREATE TABLE messages (
-  chat_jid TEXT NOT NULL, id TEXT NOT NULL, sender_jid TEXT NOT NULL,
-  ts INTEGER NOT NULL, from_me INTEGER NOT NULL, kind INTEGER NOT NULL,
-  text TEXT NOT NULL DEFAULT '',
-  reply_to_id TEXT, reply_to_sender TEXT,
-  edited INTEGER DEFAULT 0, forwarded INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0,
-  status INTEGER DEFAULT 0,
-  PRIMARY KEY (chat_jid, id)
-) WITHOUT ROWID;
-CREATE INDEX messages_cursor ON messages(chat_jid, ts DESC, id DESC);
+// v1Fixture is the schema shipped with user_version 1 (testdata copy of the
+// v1 schemaSQL) plus one row; upgrade tests start from it.
+func v1Fixture(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "schema_v1.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw) + `
 INSERT INTO chats (jid, kind, name) VALUES ('g@g.us', 1, 'Group');
 INSERT INTO messages (chat_jid, id, sender_jid, ts, from_me, kind, text, reply_to_id, reply_to_sender)
   VALUES ('g@g.us', 'old', 's@s.whatsapp.net', 5, 0, 0, 'kept across upgrade', 'q', 'x@s.whatsapp.net');
 PRAGMA user_version = 1;
 `
+}
+
+// The base schema is what v1 shipped: changes go into migrations.
+func TestBaseSchemaIsShippedV1(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "schema_v1.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != schemaSQL {
+		t.Fatal("schemaSQL differs from the shipped v1 schema (testdata/schema_v1.sql); add a migration instead")
+	}
+}
 
 func openRaw(t *testing.T, path string) *sql.DB {
 	t.Helper()
@@ -112,7 +115,7 @@ func TestMigrateFreshDB(t *testing.T) {
 func TestMigrateFromV1(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.db")
 	raw := openRaw(t, path)
-	if _, err := raw.Exec(schemaV1); err != nil {
+	if _, err := raw.Exec(v1Fixture(t)); err != nil {
 		t.Fatal(err)
 	}
 	if err := raw.Close(); err != nil {
@@ -131,10 +134,6 @@ func TestMigrateFromV1(t *testing.T) {
 	}
 	if n := count(t, s, `SELECT COUNT(*) FROM messages WHERE reply_to_kind IS NULL AND reply_to_text IS NULL`); n != 1 {
 		t.Fatalf("new columns not NULL for old rows: %d", n)
-	}
-	// Tables missing from the v1 file are created by the base schema.
-	if n := count(t, s, `SELECT COUNT(*) FROM sqlite_master WHERE name IN ('reactions', 'avatars', 'message_entities')`); n != 3 {
-		t.Fatalf("base tables after upgrade: %d", n)
 	}
 	// Receipts work with FKs and cascade on delete.
 	mustExec(t, s, `INSERT INTO message_receipts (chat_jid, message_id, recipient_jid, status, ts) VALUES ('g@g.us', 'old', 'r@s.whatsapp.net', 3, 9)`)
@@ -160,7 +159,7 @@ func TestMigrateFromV1(t *testing.T) {
 func TestMigrateFailureRollsBack(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.db")
 	raw := openRaw(t, path)
-	if _, err := raw.Exec(schemaV1); err != nil {
+	if _, err := raw.Exec(v1Fixture(t)); err != nil {
 		t.Fatal(err)
 	}
 	// A stray column with the name the migration adds makes the step fail.

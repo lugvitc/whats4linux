@@ -7,10 +7,10 @@ import (
 
 // RewriteSender replaces lidJID with pnJID as a participant JID in every
 // chat, in one write transaction: messages.sender_jid and reply_to_sender,
-// reactions.sender_id, pinned_messages.sender_jid, poll_votes.sender_jid and
-// call_history.peer_jid / chat_jid. Where both JIDs already have a row for
-// the same message (a reaction or a poll vote) the PN row is kept and the
-// LID row dropped. Chat rows and message keys are MergeChat's job.
+// reactions.sender_id, pinned_messages.sender_jid, poll_votes.sender_jid,
+// message_receipts.recipient_jid and call_history.peer_jid / chat_jid. Where
+// both JIDs already have a row for the same message (a reaction, a poll vote
+// or a receipt) the PN row is kept and the LID row dropped. Chat rows and message keys are MergeChat's job.
 func (s *Store) RewriteSender(lidJID, pnJID string) error {
 	if lidJID == "" || pnJID == "" {
 		return errors.New("store: empty JID")
@@ -30,6 +30,10 @@ func (s *Store) RewriteSender(lidJID, pnJID string) error {
 			WHERE p.chat_jid = poll_votes.chat_jid AND p.poll_message_id = poll_votes.poll_message_id
 			AND p.sender_jid = ?2)`,
 		`UPDATE poll_votes SET sender_jid = ?2 WHERE sender_jid = ?1`,
+		`DELETE FROM message_receipts WHERE recipient_jid = ?1 AND EXISTS (SELECT 1 FROM message_receipts p
+			WHERE p.chat_jid = message_receipts.chat_jid AND p.message_id = message_receipts.message_id
+			AND p.recipient_jid = ?2)`,
+		`UPDATE message_receipts SET recipient_jid = ?2 WHERE recipient_jid = ?1`,
 		`UPDATE call_history SET peer_jid = ?2 WHERE peer_jid = ?1`,
 		`UPDATE call_history SET chat_jid = ?2 WHERE chat_jid = ?1`,
 	}
@@ -52,6 +56,7 @@ func (s *Store) LIDParticipants() ([]string, error) {
 		UNION SELECT sender_id FROM reactions WHERE sender_id LIKE '%@lid'
 		UNION SELECT sender_jid FROM pinned_messages WHERE sender_jid LIKE '%@lid'
 		UNION SELECT sender_jid FROM poll_votes WHERE sender_jid LIKE '%@lid'
+		UNION SELECT recipient_jid FROM message_receipts WHERE recipient_jid LIKE '%@lid'
 		UNION SELECT peer_jid FROM call_history WHERE peer_jid LIKE '%@lid'
 		UNION SELECT chat_jid FROM call_history WHERE chat_jid LIKE '%@lid'
 		ORDER BY 1`)

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -178,5 +179,61 @@ func TestSenderIndexUsed(t *testing.T) {
 	}
 	if n := count(t, s, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'messages_sender'`); n != 1 {
 		t.Fatalf("messages_sender index missing (%d)", n)
+	}
+}
+
+func receipt(t *testing.T, s *Store, chat, id, recipient string, status, ts int) {
+	t.Helper()
+	mustExec(t, s, `INSERT INTO message_receipts (chat_jid, message_id, recipient_jid, status, ts) VALUES (?, ?, ?, ?, ?)`,
+		chat, id, recipient, status, ts)
+}
+
+func receiptRows(t *testing.T, s *Store, chat, id string) []string {
+	t.Helper()
+	rows, err := s.db.Query(`SELECT recipient_jid, status, ts FROM message_receipts
+		WHERE chat_jid = ? AND message_id = ? ORDER BY recipient_jid`, chat, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var r string
+		var st, ts int
+		if err := rows.Scan(&r, &st, &ts); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, fmt.Sprintf("%s/%d/%d", r, st, ts))
+	}
+	return out
+}
+
+// I2: receipts follow the LID->PN rewrite; on a PK conflict the PN row wins.
+func TestRewriteSenderReceipts(t *testing.T) {
+	s := newTestStore(t)
+	const g = "g@g.us"
+	const other = "other@lid"
+	mustSave(t, s, msg(g, "1", 1, "a"))
+	mustSave(t, s, msg(g, "2", 2, "b"))
+	receipt(t, s, g, "1", lid, 3, 10)   // only LID: rewritten
+	receipt(t, s, g, "2", lid, 4, 20)   // both: PN kept, LID dropped
+	receipt(t, s, g, "2", pn, 2, 15)    //
+	receipt(t, s, g, "2", other, 3, 30) // untouched
+
+	parts, err := s.LIDParticipants()
+	if err != nil || !reflect.DeepEqual(parts, []string{lid, other}) {
+		t.Fatalf("LIDParticipants = %v %v", parts, err)
+	}
+	if err := s.RewriteSender(lid, pn); err != nil {
+		t.Fatal(err)
+	}
+	if got := receiptRows(t, s, g, "1"); !reflect.DeepEqual(got, []string{pn + "/3/10"}) {
+		t.Fatalf("receipts 1 = %v", got)
+	}
+	if got := receiptRows(t, s, g, "2"); !reflect.DeepEqual(got, []string{pn + "/2/15", other + "/3/30"}) {
+		t.Fatalf("receipts 2 = %v", got)
+	}
+	if parts, _ := s.LIDParticipants(); !reflect.DeepEqual(parts, []string{other}) {
+		t.Fatalf("LIDParticipants after = %v", parts)
 	}
 }

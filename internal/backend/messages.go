@@ -197,16 +197,19 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 	c.msg.Status = model.StatusPending
 	m := c.msg
 	stored := c.op == opSave && b.saveNew(c, false)
-	// The pending echo and the result share the aux pointers.
-	one := []model.Message{m}
-	b.enrich(m.ChatID, one)
-	m = one[0]
 	if stored {
 		if img := msg.GetImageMessage(); img != nil && len(data) > 0 {
 			if _, err := b.st().SaveImage(id, data, mime, int(img.GetWidth()), int(img.GetHeight())); err != nil {
 				b.log.Warnf("cache sent image %s: %v", id, err)
 			}
 		}
+	}
+	// Enrich after caching the image so a media enricher sees it ready. The
+	// pending echo and the result share the aux pointers.
+	one := []model.Message{m}
+	b.enrich(m.ChatID, one)
+	m = one[0]
+	if stored {
 		pending := m
 		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &pending})
 	}

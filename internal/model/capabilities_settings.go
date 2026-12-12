@@ -42,6 +42,7 @@ const (
 	maxLanguageLen  = 35 // bytes
 	maxThemeGroups  = 64
 	maxThemeLabels  = 64 // per group
+	maxThemeKeyLen  = 64 // bytes of a group or label name
 	defaultLanguage = "en"
 )
 
@@ -72,7 +73,8 @@ func DefaultSettings() Settings {
 // Validate checks s and wraps ErrInvalid: Theme is "system", "light" or
 // "dark"; FontScale is one of FontScales; Language is 1..35 bytes of
 // [A-Za-z0-9-]; ThemeColors has at most 64 groups of at most 64 labels,
-// each colour "#rgb", "#rrggbb" or "#rrggbbaa" (hex digits).
+// group and label names are 1..64 bytes of [A-Za-z0-9 _-], and each colour
+// is "#rgb", "#rrggbb" or "#rrggbbaa" (hex digits).
 func (s Settings) Validate() error {
 	switch s.Theme {
 	case "system", "light", "dark":
@@ -93,16 +95,38 @@ func (tc ThemeColors) validate() error {
 		return fmt.Errorf("%w: %d theme colour groups (max %d)", ErrInvalid, len(tc), maxThemeGroups)
 	}
 	for g, labels := range tc {
+		if !validThemeKey(g) {
+			return fmt.Errorf("%w: theme colour group name %q", ErrInvalid, g)
+		}
 		if len(labels) > maxThemeLabels {
 			return fmt.Errorf("%w: %d labels in theme colour group %q (max %d)", ErrInvalid, len(labels), g, maxThemeLabels)
 		}
 		for l, c := range labels {
+			if !validThemeKey(l) {
+				return fmt.Errorf("%w: theme colour label name %q in group %q", ErrInvalid, l, g)
+			}
 			if !validColour(c) {
 				return fmt.Errorf("%w: theme colour %s/%s = %q", ErrInvalid, g, l, c)
 			}
 		}
 	}
 	return nil
+}
+
+// validThemeKey accepts 1..64 bytes of [A-Za-z0-9 _-]: group and label
+// names end up in generated CSS, so nothing that could break out of an
+// identifier or comment is allowed.
+func validThemeKey(k string) bool {
+	if k == "" || len(k) > maxThemeKeyLen {
+		return false
+	}
+	for i := 0; i < len(k); i++ {
+		c := k[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == ' ' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 func validLanguage(tag string) bool {

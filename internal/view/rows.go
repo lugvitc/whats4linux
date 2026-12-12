@@ -115,9 +115,13 @@ func ReplaceMessage(cur []model.Message, m model.Message) ([]model.Message, bool
 // (StatusAdvances), display fields the backend fills only when paging
 // (SenderName; store.Message leaves it empty) are kept from old when m
 // lacks them, and so are old's aux pointers (Quote, Media, Poll, Contact,
-// LinkPreview, Reactions) where m's are nil: an edit carries no aux data.
+// LinkPreview, Reactions) where m's are nil: an update carries no aux data.
 // A non-nil aux pointer in m replaces old's (an empty ReactionSet clears
-// the reactions).
+// the reactions). Exception: an edit (m.Edited) replaces LinkPreview with
+// m's, nil if none, because the preview belonged to the old text.
+//
+// A revoke keeps the aux pointers too: bubble parts must check m.Deleted
+// (or Kind == KindDeleted) and show nothing of the aux data for it.
 func mergeUpdate(old, m model.Message) model.Message {
 	if !StatusAdvances(old.Status, m.Status) {
 		m.Status = old.Status
@@ -132,7 +136,9 @@ func mergeUpdate(old, m model.Message) model.Message {
 	m.Media = keepAux(m.Media, old.Media)
 	m.Poll = keepAux(m.Poll, old.Poll)
 	m.Contact = keepAux(m.Contact, old.Contact)
-	m.LinkPreview = keepAux(m.LinkPreview, old.LinkPreview)
+	if !m.Edited {
+		m.LinkPreview = keepAux(m.LinkPreview, old.LinkPreview)
+	}
 	m.Reactions = keepAux(m.Reactions, old.Reactions)
 	return m
 }

@@ -55,8 +55,9 @@ func mergeRows(from, to chatRow) chatRow {
 // MergeChat merges chat fromJID (a LID chat) into toJID (its phone-number
 // chat) in one write transaction: messages move with their child rows (a
 // message whose ID already exists in toJID is dropped together with its
-// children, keeping the toJID copy), fromJID as sender is rewritten to
-// toJID in the merged chat, and the chat rows are combined (see mergeRows;
+// children, keeping the toJID copy), fromJID as sender and as receipt
+// recipient is rewritten to toJID in the merged chat (a toJID receipt for
+// the same message wins), and the chat rows are combined (see mergeRows;
 // the toJID row is created from the fromJID row if missing).
 func (s *Store) MergeChat(fromJID, toJID string) error {
 	if fromJID == "" || toJID == "" {
@@ -79,6 +80,12 @@ func (s *Store) MergeChat(fromJID, toJID string) error {
 			{`UPDATE message_entities SET chat_jid = ?2 WHERE chat_jid = ?1`, []any{fromJID, toJID}},
 			{`UPDATE messages SET sender_jid = ?2 WHERE chat_jid = ?2 AND sender_jid = ?1`, []any{fromJID, toJID}},
 			{`UPDATE messages SET reply_to_sender = ?2 WHERE chat_jid = ?2 AND reply_to_sender = ?1`, []any{fromJID, toJID}},
+			// The LID peer as receipt recipient: a PN row for the same
+			// message wins the primary key conflict.
+			{`DELETE FROM message_receipts WHERE chat_jid = ?2 AND recipient_jid = ?1
+				AND EXISTS (SELECT 1 FROM message_receipts p WHERE p.chat_jid = ?2
+				AND p.message_id = message_receipts.message_id AND p.recipient_jid = ?2)`, []any{fromJID, toJID}},
+			{`UPDATE message_receipts SET recipient_jid = ?2 WHERE chat_jid = ?2 AND recipient_jid = ?1`, []any{fromJID, toJID}},
 		}
 		for _, st := range stmts {
 			if _, err := tx.Exec(st.q, st.args...); err != nil {
