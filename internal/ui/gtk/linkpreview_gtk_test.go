@@ -130,6 +130,9 @@ func TestLinkPreviewPart(t *testing.T) {
 	if !p.image.Visible() || !p.title.Visible() || !p.desc.Visible() {
 		t.Fatal("image area / labels hidden")
 	}
+	if !p.root.HasTooltip() || p.root.TooltipText() != "https://www.example.com/venues/x" {
+		t.Fatalf("tooltip %q", p.root.TooltipText())
+	}
 	drain(q)
 	if !p.shown || p.pic.Paintable() == nil || p.waiting {
 		t.Fatal("poster not shown")
@@ -157,6 +160,19 @@ func TestLinkPreviewPart(t *testing.T) {
 	p.root.Emit("clicked")
 	if !slices.Equal(opened, []string{"https://docs.example.org/guide"}) {
 		t.Fatalf("schemeless open %v", opened)
+	}
+
+	// Hosts are shown safely: punycode for a homograph; nothing for a
+	// bidi override (no domain line, no tooltip).
+	homo := linkTestMsg("homo", &model.LinkPreview{URL: "https://\u0430pple.com/login", Title: "Sign in"})
+	w.bind(msgRow(homo), false)
+	if p.dom.Text() != "xn--pple-43d.com" || p.root.TooltipText() != "https://xn--pple-43d.com/login" {
+		t.Fatalf("homograph %q %q", p.dom.Text(), p.root.TooltipText())
+	}
+	bidi := linkTestMsg("bidi", &model.LinkPreview{URL: "https://exa\u202emple.com/", Title: "Bidi"})
+	w.bind(msgRow(bidi), false)
+	if p.dom.Visible() || p.root.HasTooltip() {
+		t.Fatalf("bidi host shown: %q %q", p.dom.Text(), p.root.TooltipText())
 	}
 
 	// A reference poster: the area is reserved; unbinding before the delay
@@ -188,6 +204,28 @@ func TestLinkPreviewPart(t *testing.T) {
 		t.Fatalf("cached poster: shown %v timers %d requests %d", p.shown, len(timers.pending), b.nlinks())
 	}
 
+	// A download in flight is cancelled when its card is unbound.
+	b.mu.Lock()
+	b.linkGo = make(chan struct{})
+	b.mu.Unlock()
+	slow := linkTestMsg("slow", &model.LinkPreview{URL: "https://example.com/s", HasPoster: true})
+	w.bind(msgRow(slow), false)
+	timers.fire()
+	pinWaitFor(t, func() bool { return b.nlinks() == 2 })
+	w.bind(msgRow(plain), false) // unbind: the download is cancelled
+	pinWaitFor(t, func() bool { return len(q) > 0 })
+	drain(q)
+	st := posterStateOf(p.h)
+	if st.inflight[posterKey("c@s.whatsapp.net", "slow")] != nil {
+		t.Fatal("download kept after unbind")
+	}
+	if _, ok := st.paths.Peek(posterKey("c@s.whatsapp.net", "slow")); ok {
+		t.Fatal("cancelled download cached")
+	}
+	b.mu.Lock()
+	b.linkGo = nil
+	b.mu.Unlock()
+
 	// A failing download leaves the placeholder.
 	b.mu.Lock()
 	b.linkErr = errors.New("offline")
@@ -215,12 +253,12 @@ func TestLinkPreviewPart(t *testing.T) {
 		t.Fatal("empty poster still reserves the area")
 	}
 
-	// An unreadable poster file keeps the placeholder.
+	// An unreadable poster file collapses the poster area.
 	broken := linkTestMsg("broken", &model.LinkPreview{URL: "https://example.com/b", ThumbPath: filepath.Join(t.TempDir(), "missing.jpg")})
 	w.bind(msgRow(broken), false)
 	drain(q)
-	if !p.image.Visible() || p.shown || p.waiting {
-		t.Fatal("missing poster file")
+	if p.image.Visible() || p.shown || p.waiting {
+		t.Fatal("missing poster file: area not collapsed")
 	}
 
 	// Huge and invalid texts are cleaned; a message without a preview

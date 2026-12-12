@@ -359,7 +359,7 @@ func (r *galleryRow) bind(h *Host, chatID string, m model.Message) bool {
 		}
 		r.link = link
 		r.setTexts(galleryLinkTitle(m, link), host, galleryLinkBody(m, link))
-		r.root.SetTooltipText(link)
+		setTooltip(r.root, safeLinkText(link))
 		if m.LinkPreview != nil && m.LinkPreview.ThumbPath != "" {
 			r.cancel = galleryThumb(h, chatID, m, galleryRowThumb, r.setThumb)
 		}

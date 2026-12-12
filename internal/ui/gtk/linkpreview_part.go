@@ -76,12 +76,13 @@ func registerLinkPreviewExtensions() {
 	registerScreenshotAction("m3-linkpreview", m3ShotLinkPreview)
 }
 
-// previewDomain is the host of rawURL without "www." and port, lower
-// case; a URL without a scheme is read as http. "" when it has no
-// usable host.
+// previewDomain is the host of rawURL as it may be displayed
+// (safeLinkHost: punycode for non-ASCII), without "www." and port; a URL
+// without a scheme is read as http. "" when it has no usable host or
+// holds a control or format character (bidi override, zero-width).
 func previewDomain(rawURL string) string {
 	raw := strings.TrimSpace(rawURL)
-	if raw == "" || len(raw) > maxPreviewURL || strings.ContainsFunc(raw, func(r rune) bool { return r < 0x20 || r == 0x7f || r == ' ' }) {
+	if raw == "" || len(raw) > maxPreviewURL || strings.Contains(raw, " ") || hasUnsafeDisplayRune(raw) {
 		return ""
 	}
 	if !strings.Contains(raw, "://") {
@@ -91,12 +92,17 @@ func previewDomain(rawURL string) string {
 	if err != nil {
 		return ""
 	}
-	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	host = strings.TrimPrefix(host, "www.")
-	if host == "" || len(host) > 253 || strings.ContainsAny(host, "/\\@") {
+	return strings.TrimPrefix(safeLinkHost(u.Hostname()), "www.")
+}
+
+// previewTooltip is the card's tooltip: the URL it opens as safe text
+// (safeLinkText), "" (no tooltip) when it cannot be shown safely.
+func previewTooltip(rawURL string) string {
+	raw := strings.TrimSpace(rawURL)
+	if hasUnsafeDisplayRune(raw) {
 		return ""
 	}
-	return host
+	return safeLinkText(previewOpenURL(raw))
 }
 
 // previewOpenURL is the URL a card opens: rawURL, with "https://" added
@@ -120,7 +126,7 @@ func posterKey(chatID, id string) string { return chatID + "\x00" + id }
 // posterState is a Host's poster downloads. Main thread only.
 type posterState struct {
 	paths    *lru[string, string] // key → poster path ("" = the preview has none)
-	inflight map[string]bool
+	inflight map[string]*posterFetch
 	failed   map[string]time.Time // key → last failure (retried after posterRetryAfter)
 	sem      chan struct{}        // bounds concurrent downloads
 	now      func() time.Time
@@ -130,7 +136,7 @@ func posterStateOf(h *Host) *posterState {
 	return hostExt(h, posterExtKey, func() *posterState {
 		return &posterState{
 			paths:    newLRU[string, string](posterCacheEntries, posterCacheEntries),
-			inflight: map[string]bool{},
+			inflight: map[string]*posterFetch{},
 			failed:   map[string]time.Time{},
 			sem:      make(chan struct{}, posterConcurrency),
 			now:      time.Now,
@@ -138,56 +144,110 @@ func posterStateOf(h *Host) *posterState {
 	})
 }
 
+// posterFetch is one in-flight poster download, shared by the cards
+// showing that message; the last card to let go cancels it.
+type posterFetch struct {
+	cancel context.CancelFunc
+	refs   int
+}
+
 // fetchPoster downloads the poster of chatID/id off the main thread
-// (model.LinkPreviewer) unless it is cached, in flight or failed less
-// than posterRetryAfter ago. Success caches the path and updates the
-// loaded message: ThumbPath set, or HasPoster cleared when the preview
-// turned out to have none. A failure leaves the placeholder.
-func fetchPoster(h *Host, chatID, id string) {
+// (model.LinkPreviewer) unless it is cached or failed less than
+// posterRetryAfter ago; a download already in flight is shared. Success
+// caches the path and updates the loaded message: ThumbPath set, or
+// HasPoster cleared when the preview turned out to have none. A failure
+// leaves the placeholder. release (call it on unbind; idempotent) lets
+// go of the download: once no card waits for it, it is cancelled, and a
+// download still queued for a slot never starts.
+func fetchPoster(h *Host, chatID, id string) (release func()) {
+	release = func() {}
 	lp, ok := h.Backend().(model.LinkPreviewer)
 	if !ok || chatID == "" || id == "" {
-		return
+		return release
 	}
 	st := posterStateOf(h)
 	key := posterKey(chatID, id)
-	if _, ok := st.paths.Peek(key); ok || st.inflight[key] {
-		return
+	if _, ok := st.paths.Peek(key); ok {
+		return release
+	}
+	if f := st.inflight[key]; f != nil {
+		f.refs++
+		return f.releaser()
 	}
 	if at, ok := st.failed[key]; ok && st.now().Sub(at) < posterRetryAfter {
-		return
+		return release
 	}
-	st.inflight[key] = true
-	ctx := context.Background()
+	base := context.Background()
 	if c := h.Context(); c != nil && c.Ctx != nil {
-		ctx = c.Ctx
+		base = c.Ctx
 	}
+	ctx, cancel := context.WithCancel(base)
+	f := &posterFetch{cancel: cancel, refs: 1}
+	st.inflight[key] = f
 	post := hostPost(h)
 	go func() {
-		st.sem <- struct{}{}
-		cctx, cancel := context.WithTimeout(ctx, posterTimeout)
-		path, err := lp.LinkPreviewImagePath(cctx, chatID, id)
-		cancel()
-		<-st.sem
-		post(func() {
-			if h.Ext(posterExtKey, nil) != st {
-				return // logged out meanwhile
-			}
-			delete(st.inflight, key)
-			if err != nil {
-				if !errors.Is(err, context.Canceled) {
-					log.Printf("link preview poster %s/%s: %v", chatID, id, err)
-				}
-				if len(st.failed) >= posterFailedMax {
-					clear(st.failed)
-				}
-				st.failed[key] = st.now()
-				return
-			}
-			delete(st.failed, key)
-			st.paths.Add(key, path, 1)
-			h.UpdateMessage(chatID, id, func(m model.Message) model.Message { return withPoster(m, path) })
-		})
+		defer cancel()
+		path, err := downloadPoster(ctx, st.sem, lp, chatID, id)
+		post(func() { st.fetched(h, f, chatID, id, path, err) })
 	}()
+	return f.releaser()
+}
+
+// releaser is a card's idempotent hold on f.
+func (f *posterFetch) releaser() func() {
+	done := false
+	return func() {
+		if done {
+			return
+		}
+		done = true
+		if f.refs--; f.refs <= 0 {
+			f.cancel()
+		}
+	}
+}
+
+// downloadPoster waits for a download slot of sem and asks lp for the
+// poster; a cancelled ctx returns before taking the slot.
+func downloadPoster(ctx context.Context, sem chan struct{}, lp model.LinkPreviewer, chatID, id string) (string, error) {
+	select {
+	case sem <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-sem }()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	cctx, cancel := context.WithTimeout(ctx, posterTimeout)
+	defer cancel()
+	return lp.LinkPreviewImagePath(cctx, chatID, id)
+}
+
+// fetched records the outcome of f (main thread): a cancelled download
+// is forgotten, a failure backs off, a path is cached and shown.
+func (st *posterState) fetched(h *Host, f *posterFetch, chatID, id, path string, err error) {
+	if h.Ext(posterExtKey, nil) != st {
+		return // logged out meanwhile
+	}
+	key := posterKey(chatID, id)
+	if st.inflight[key] == f {
+		delete(st.inflight, key)
+	}
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return // no card waits for it any more
+		}
+		log.Printf("link preview poster %s/%s: %v", chatID, id, err)
+		if len(st.failed) >= posterFailedMax {
+			clear(st.failed)
+		}
+		st.failed[key] = st.now()
+		return
+	}
+	delete(st.failed, key)
+	st.paths.Add(key, path, 1)
+	h.UpdateMessage(chatID, id, func(m model.Message) model.Message { return withPoster(m, path) })
 }
 
 // withPoster returns m with a new LinkPreview carrying path ("" clears
@@ -258,9 +318,12 @@ func newLinkPreviewPart(h *Host) BubblePart {
 
 	p.root = gtk.NewButton()
 	p.root.AddCSSClass("link-preview")
-	// The card fills the bubble's width (WhatsApp Web). Start-aligned,
-	// GTK would size it for its allocated height, where a wrapping label
-	// asks for its one-line width: cards of one width per bubble only.
+	// The card fills the bubble's width (WhatsApp Web), not React's 288 px
+	// cap: GTK measures a start-aligned height-for-width widget's width
+	// for its allocated height, where a wrapping label (ellipsizing
+	// forced off) asks for the width that fits its whole text in that
+	// height. A clamping layout manager would need a gotk4 subclass, which
+	// v0.3.1 cannot create with LayoutManagerOverrides.
 	p.root.SetSizeRequest(linkPreviewMinW, -1)
 	p.root.SetOverflow(gtk.OverflowHidden)
 	p.root.SetChild(card)
@@ -299,7 +362,7 @@ func (p *linkPreviewPart) Bind(b BubbleBinding) bool {
 	setPreviewText(p.title, lp.Title)
 	setPreviewText(p.desc, lp.Description)
 	setPreviewText(p.dom, previewDomain(lp.URL))
-	p.root.SetTooltipText(previewOpenURL(lp.URL))
+	setTooltip(p.root, previewTooltip(lp.URL))
 	trackLinkPart(p.h, p, true)
 	p.bindPoster(lp)
 	return true
@@ -327,13 +390,13 @@ func (p *linkPreviewPart) bindPoster(lp *model.LinkPreview) {
 				return
 			}
 			p.waiting = false
-			fetchPoster(p.h, p.chatID, p.msgID)
+			p.stop = append(p.stop, fetchPoster(p.h, p.chatID, p.msgID))
 		}))
 	}
 }
 
 // loadPoster decodes path off the main thread (media loader) and shows
-// it; an unreadable file leaves the placeholder.
+// it; an unreadable file collapses the poster area.
 func (p *linkPreviewPart) loadPoster(path string) {
 	p.path, p.waiting = path, true
 	gen := p.gen
@@ -347,6 +410,7 @@ func (p *linkPreviewPart) loadPoster(path string) {
 			if err != nil {
 				log.Printf("link preview poster %s: %v", p.msgID, err)
 			}
+			p.image.SetVisible(false)
 			return
 		}
 		p.pic.SetPaintable(texPaintable(t.Tex))
@@ -387,6 +451,13 @@ func setPreviewText(l *gtk.Label, s string) {
 	l.SetVisible(s != "")
 }
 
+// setTooltip sets w's tooltip to s; "" removes it.
+func setTooltip(w gtk.Widgetter, s string) {
+	b := gtk.BaseWidget(w)
+	b.SetTooltipText(s)
+	b.SetHasTooltip(s != "")
+}
+
 // linkParts tracks the bound cards of a session (screenshot readiness).
 type linkParts map[*linkPreviewPart]struct{}
 
@@ -407,7 +478,7 @@ func linkPreviewsSettled(h *Host) bool {
 		if !p.root.Mapped() {
 			continue
 		}
-		if p.waiting || st.inflight[posterKey(p.chatID, p.msgID)] {
+		if p.waiting || st.inflight[posterKey(p.chatID, p.msgID)] != nil {
 			return false
 		}
 	}

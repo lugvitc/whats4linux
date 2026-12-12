@@ -3,6 +3,7 @@ package gtkui
 import (
 	"context"
 	"log"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -40,10 +41,36 @@ func pinStateOf(h *Host) *pinState {
 	})
 }
 
-// pinsOf returns the cached pins of chatID (ok false: never loaded).
+// pinsOf returns the cached pins of chatID that have not expired by h's
+// clock (ok false: never loaded). An expired pin stays cached until the
+// next load; it is only hidden.
 func pinsOf(h *Host, chatID string) ([]model.PinnedMessage, bool) {
 	p, ok := pinStateOf(h).pins[chatID]
-	return p, ok
+	return activePins(p, pinClock(h)), ok
+}
+
+// pinClock is h's clock (Context.Now, else the system clock).
+func pinClock(h *Host) time.Time {
+	if c := h.Context(); c != nil && c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+// activePins is pins without those expired at now (ExpiresAt zero: never
+// expires); pins itself when none expired.
+func activePins(pins []model.PinnedMessage, now time.Time) []model.PinnedMessage {
+	expired := func(p model.PinnedMessage) bool { return !p.ExpiresAt.IsZero() && !now.Before(p.ExpiresAt) }
+	if !slices.ContainsFunc(pins, expired) {
+		return pins
+	}
+	out := make([]model.PinnedMessage, 0, len(pins))
+	for _, p := range pins {
+		if !expired(p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // pinnedIDs is the set of pinned message IDs of chatID (empty until the

@@ -20,18 +20,40 @@ func TestPreviewDomain(t *testing.T) {
 		"example.org/guide/getting-started":           "example.org",
 		"www.example.net":                             "example.net",
 		"  https://example.com  ":                     "example.com",
-		"https://bücher.de/katalog":                   "bücher.de",
-		"https://xn--bcher-kva.de/":                   "xn--bcher-kva.de",
-		"http://[2001:db8::1]:8443/":                  "2001:db8::1",
-		"https://user:pw@example.com/":                "example.com",
-		long:                                          "example.com",
-		"":                                            "",
-		"   ":                                         "",
-		"http://":                                     "",
-		"https://exa mple.com":                        "",
-		"https://example.com/\nnext":                  "",
-		"%%%garbage%%%":                               "",
-		"javascript:alert(1)":                         "",
+		"https://bücher.de/katalog":                   "xn--bcher-kva.de",
+		"https://WWW.Bücher.DE":                       "xn--bcher-kva.de",
+		"https://例え.テスト/":                             "xn--r8jz45g.xn--zckzah",
+		// A mixed-script homograph (Cyrillic а) shows as punycode.
+		"https://\u0430pple.com/": "xn--pple-43d.com",
+		// Fullwidth letters map to ASCII, as a browser resolves them.
+		"https://\uff41\uff50\uff50\uff4c\uff45.com": "apple.com",
+		// Bidi controls and zero-width characters anywhere: no domain.
+		"https://exa\u202emple.com":            "",
+		"https://moc.elgoog\u202e.example.com": "",
+		"https://example.com/\u202egpj.exe":    "",
+		"https://app\u200ble.com":              "",
+		"https://apple.com\u200d":              "",
+		"https://\ufeffapple.com":              "",
+		"https://apple\u2066.com":              "",
+		"https://apple\u061c.com":              "",
+		"https://exa%E2%80%AEmple.com/":        "",
+		"https://exa%E2%80%8Bmple.com/":        "",
+		// Labels that vanish or are invalid.
+		"https://\u3164.com":                                "",
+		"https://a..b":                                      "",
+		"https://xn--bcher-kva\u00e9.de/":                   "",
+		"https://" + strings.Repeat("\u00e9", 200) + ".com": "",
+		"https://xn--bcher-kva.de/":                         "xn--bcher-kva.de",
+		"http://[2001:db8::1]:8443/":                        "2001:db8::1",
+		"https://user:pw@example.com/":                      "example.com",
+		long:                                                "example.com",
+		"":                                                  "",
+		"   ":                                               "",
+		"http://":                                           "",
+		"https://exa mple.com":                              "",
+		"https://example.com/\nnext":                        "",
+		"%%%garbage%%%":                                     "",
+		"javascript:alert(1)":                               "",
 		"https://" + strings.Repeat("a", 300) + ".com": "",
 		"https://" + strings.Repeat("x", 1<<20):        "",
 	}
@@ -39,6 +61,59 @@ func TestPreviewDomain(t *testing.T) {
 		if got := previewDomain(in); got != want {
 			t.Errorf("previewDomain(%.60q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestPreviewTooltip(t *testing.T) {
+	cases := map[string]string{
+		"https://example.com/x":        "https://example.com/x",
+		"example.com/x":                "https://example.com/x",
+		"https://bücher.de/katalog":    "https://xn--bcher-kva.de/katalog",
+		"https://\u0430pple.com/login": "https://xn--pple-43d.com/login",
+		// Non-ASCII path, query and fragment are escaped: plain ASCII.
+		"https://münchen.de:8443/a?b=ü#ä": "https://xn--mnchen-3ya.de:8443/a?b=%C3%BC#%C3%A4",
+		"https://[2001:db8::1]:8443/x":    "https://[2001:db8::1]:8443/x",
+		"https://u:p@example.com/":        "https://u:p@example.com/",
+		// Unsafe runes anywhere, garbage, no host: no tooltip.
+		"https://example.com/?q=\u202egnp.exe":  "",
+		"https://exa\u200bmple.com":             "",
+		"https://exa%E2%80%AEmple.com/":         "",
+		"https://example.com/\nx":               "",
+		"%%%garbage%%%":                         "",
+		"https://":                              "",
+		"":                                      "",
+		"https://" + strings.Repeat("x", 1<<20): "",
+	}
+	for in, want := range cases {
+		if got := previewTooltip(in); got != want {
+			t.Errorf("previewTooltip(%.60q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSafeLinkHelpers(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                       "",
+		"Example.COM.":           "example.com",
+		"a/b":                    "",
+		"a b":                    "",
+		"a@b":                    "",
+		"a\\b":                   "",
+		"fe80::1%25eth0":         "fe80::1%25eth0",
+		"\u00e9:1":               "", // non-ASCII with a colon: not a host
+		"\xff.com":               "", // invalid UTF-8
+		"\x7f.com":               "",
+		strings.Repeat("a", 254): "",
+	} {
+		if got := safeLinkHost(in); got != want {
+			t.Errorf("safeLinkHost(%.40q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := escapeNonASCII("a b\x01\u00e9~"); got != "a%20b%01%C3%A9~" {
+		t.Errorf("escapeNonASCII = %q", got)
+	}
+	if safeLinkText("mailto:x@example.com") != "" || safeLinkText("https://exa\u202emple.com") != "" {
+		t.Error("safeLinkText shows an unsafe or hostless URL")
 	}
 }
 
@@ -115,7 +190,7 @@ func TestFetchPoster(t *testing.T) {
 	}
 	// Cached: no new request.
 	fetchPoster(h, "c@s.whatsapp.net", "m1")
-	if b.nlinks() != 1 || st.inflight[posterKey("c@s.whatsapp.net", "m1")] {
+	if b.nlinks() != 1 || st.inflight[posterKey("c@s.whatsapp.net", "m1")] != nil {
 		t.Fatal("cached poster requested again")
 	}
 
@@ -142,12 +217,15 @@ func TestFetchPoster(t *testing.T) {
 	}
 	now = now.Add(posterRetryAfter)
 	b.mu.Lock()
-	b.linkErr = context.Canceled // cancelled: not logged, still a failure
+	b.linkErr = context.Canceled // cancelled: neither logged nor backed off
 	b.mu.Unlock()
 	fetchPoster(h, "c@s.whatsapp.net", "m3")
 	q.runOne(t)
 	if b.nlinks() != n+1 {
 		t.Fatal("not retried after the backoff")
+	}
+	if at := st.failed[posterKey("c@s.whatsapp.net", "m3")]; at.Equal(now) {
+		t.Fatal("a cancelled download backs off")
 	}
 	// Success clears the failure.
 	now = now.Add(posterRetryAfter)
@@ -223,5 +301,67 @@ func TestFetchPosterConcurrency(t *testing.T) {
 	}
 	if b.nlinks() != n {
 		t.Fatalf("requests %d", b.nlinks())
+	}
+}
+
+// A download is shared by the cards waiting for it and cancelled once the
+// last one lets go; a download still queued for a slot never starts.
+func TestFetchPosterRelease(t *testing.T) {
+	b := newPinBackend()
+	b.link["m1"] = "/cache/m1.jpg"
+	b.linkGo = make(chan struct{})
+	h, q := pinTestHost(b)
+	st := posterStateOf(h)
+	key := posterKey("c@s.whatsapp.net", "m1")
+
+	r1 := fetchPoster(h, "c@s.whatsapp.net", "m1")
+	r2 := fetchPoster(h, "c@s.whatsapp.net", "m1")
+	pinWaitFor(t, func() bool { return b.nlinks() == 1 })
+	r1()
+	r1() // idempotent: r2 still holds it
+	if f := st.inflight[key]; f == nil || f.refs != 1 {
+		t.Fatalf("in flight %+v", f)
+	}
+	r2()
+	q.runOne(t) // cancelled
+	if st.inflight[key] != nil {
+		t.Fatal("cancelled download still in flight")
+	}
+	if _, ok := st.paths.Peek(key); ok {
+		t.Fatal("cancelled download cached")
+	}
+	if _, failed := st.failed[key]; failed {
+		t.Fatal("cancelled download backs off")
+	}
+
+	// Fill every slot, queue one more and let it go: it never asks.
+	var hold []func()
+	for i := range posterConcurrency {
+		hold = append(hold, fetchPoster(h, "c@s.whatsapp.net", strings.Repeat("s", i+1)))
+	}
+	pinWaitFor(t, func() bool { return b.nlinks() == 1+posterConcurrency })
+	queued := fetchPoster(h, "c@s.whatsapp.net", "queued")
+	queued()
+	q.runOne(t)
+	if st.inflight[posterKey("c@s.whatsapp.net", "queued")] != nil {
+		t.Fatal("released queued download still in flight")
+	}
+	close(b.linkGo)
+	for range hold {
+		q.runOne(t)
+	}
+	if got := b.nlinks(); got != 1+posterConcurrency {
+		t.Fatalf("requests %d: the released queued download ran", got)
+	}
+	for _, r := range hold {
+		r() // after completion: harmless
+	}
+	// A late release of a finished download does not touch a new one.
+	b.linkGo = nil
+	rOld := fetchPoster(h, "c@s.whatsapp.net", "late")
+	q.runOne(t)
+	rOld()
+	if _, ok := st.paths.Peek(posterKey("c@s.whatsapp.net", "late")); !ok {
+		t.Fatal("finished download not cached")
 	}
 }

@@ -51,6 +51,11 @@ func registerPinExtensions() {
 	registerSystemRow(model.KindPinNotice, newPinNoticeRow)
 	registerEventHandler(model.EventPinsChanged, "pins", pinsChanged)
 	registerScreenshotAction("m3-pins", m3ShotPins)
+	registerStartup("pins", func(h *Host) {
+		if w := h.Window(); w != nil {
+			w.ConnectUnrealize(func() { delete(pinBanners, h) }) // window closed
+		}
+	})
 }
 
 // pinActionVisible: "Pin" (pin true) shows on pinnable messages that are
@@ -70,7 +75,8 @@ func pinActionVisible(a MessageActionCtx, pin bool) bool {
 }
 
 // setPinned pins or unpins a.Msg off the main thread; EventPinsChanged
-// refreshes the banner. A failure shows a toast.
+// refreshes the banner. A failure shows a toast, unless the account
+// changed (logout) meanwhile.
 func setPinned(a MessageActionCtx, pin bool) {
 	h := a.Host
 	ma, ok := h.Backend().(model.MessageActions)
@@ -86,6 +92,7 @@ func setPinned(a MessageActionCtx, pin bool) {
 		ctx = c.Ctx
 	}
 	post := hostPost(h)
+	session := pinStateOf(h) // dropped on logout
 	go func() {
 		cctx, cancel := context.WithTimeout(ctx, pinActionTimeout)
 		defer cancel()
@@ -95,6 +102,9 @@ func setPinned(a MessageActionCtx, pin bool) {
 		}
 		log.Printf("pin %s/%s (%v): %v", chatID, id, pin, err)
 		post(func() {
+			if h.Ext(pinsExtKey, nil) != session {
+				return // another session
+			}
 			if pin {
 				h.Toast(i18n.T("Couldn't pin message"))
 			} else {
