@@ -80,6 +80,8 @@ type Backend struct {
 	closeErr    error
 
 	windowFocused  atomic.Bool
+	offSync        offlineSync   // notifications held during whatsmeow's offline sync
+	appQ           appStateQueue // chat changes not yet synced to the other devices
 	activeMu       sync.RWMutex
 	activeChat     string
 	groupRepairing atomic.Bool
@@ -195,6 +197,9 @@ func (b *Backend) openSession() (*session, error) {
 	// and reports each state; whatsmeow's own loop (linear, uncapped,
 	// silent) would race it.
 	client.EnableAutoReconnect = false
+	// After pairing too (stream error 515): ManualLoginReconnect hands that
+	// reconnect to the supervisor, which retries it (loginReconnect).
+	client.DisableLoginAutoReconnect = true
 	sess.voip = voip.Attach(client)
 	sess.voip.SetOnChange(b.emitCall)
 	sess.voip.SetHistory(callHistory{s: sess.store, log: b.log})

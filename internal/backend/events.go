@@ -31,6 +31,12 @@ const refreshMinGap = 500 * time.Millisecond
 // blocks (a full buffer drops the event) and is safe after close, so the
 // whatsmeow event handler can call it from any goroutine at any time.
 //
+// Control events (isControl: EventStatus, EventLoggedOut, EventNotify) are
+// never dropped: one that finds the buffer full is held in a small ordered
+// queue and delivered before any later event, by the next publish or by
+// the retry timer; later ordinary events are dropped (and recovered by a
+// refresh) while control events are held, so none overtakes them.
+//
 // EventChatListRefresh is never lost, and any dropped event leaves one
 // behind: when the buffer is full a refresh is remembered (coalesced into
 // one) and delivered before the next event, or by a retry timer when
@@ -48,6 +54,8 @@ type publisher struct {
 	refreshPending atomic.Bool
 	retrying       atomic.Bool
 	retryEvery     time.Duration
+	ctlMu          sync.Mutex
+	ctlPending     []model.Event     // control events that found the buffer full, in order
 	refreshGap     time.Duration     // refreshMinGap (tests shorten it)
 	lastRefresh    atomic.Int64      // unix ns of the last delivered refresh
 	sent           func(model.Event) // test hook: runs right after an event is queued (nil in production)
@@ -75,6 +83,17 @@ func (p *publisher) publish(ev model.Event) bool {
 		return false
 	}
 	p.flushRefreshLocked()
+	if isControl(ev.Type) {
+		// Login state, logout and notifications are never dropped: queued
+		// behind any earlier held ones and delivered as soon as there is room.
+		p.queueControlLocked(ev)
+		return true
+	}
+	if p.flushControlLocked() > 0 {
+		// Held control events go first: a later event may not overtake them.
+		p.dropLocked(ev)
+		return false
+	}
 	if ev.Type == model.EventChatListRefresh {
 		// The UI reloads everything: a pending refresh is covered. Cleared
 		// before the send: a drop racing it (after the clear) re-arms the
@@ -92,15 +111,76 @@ func (p *publisher) publish(ev model.Event) bool {
 		}
 		return true
 	default:
-		// Whatever was dropped (a message, a status, a refresh), the UI's
-		// state is now stale: a coalesced refresh makes it reload.
-		p.refreshPending.Store(true)
-		p.scheduleRetry()
-		if n := p.drops.Add(1); n%dropLogEvery == 1 {
-			p.log.Warnf("event buffer full, dropped event type %d (%d dropped so far)", ev.Type, n)
-		}
+		p.dropLocked(ev)
 		return false
 	}
+}
+
+// dropLocked records a dropped event. Whatever was dropped (a message, a
+// status, a refresh), the UI's state is now stale: a coalesced refresh
+// makes it reload. The caller holds the read lock.
+func (p *publisher) dropLocked(ev model.Event) {
+	p.refreshPending.Store(true)
+	p.scheduleRetry()
+	if n := p.drops.Add(1); n%dropLogEvery == 1 {
+		p.log.Warnf("event buffer full, dropped event type %d (%d dropped so far)", ev.Type, n)
+	}
+}
+
+// isControl reports whether events of type t must never be dropped: they
+// change what the UI shows as a whole (login state, logout) or are a
+// notification the user would otherwise miss, and no refresh recovers
+// them.
+func isControl(t model.EventType) bool {
+	return t == model.EventStatus || t == model.EventLoggedOut || t == model.EventNotify
+}
+
+// maxControlPending bounds held control events (a UI that stopped reading
+// for good); beyond it the oldest is discarded and logged.
+const maxControlPending = 4096
+
+// queueControlLocked appends ev to the held control events and delivers
+// what fits. The caller holds the read lock.
+func (p *publisher) queueControlLocked(ev model.Event) {
+	p.ctlMu.Lock()
+	if len(p.ctlPending) >= maxControlPending {
+		p.log.Warnf("control event queue full, discarding event type %d", p.ctlPending[0].Type)
+		p.ctlPending = p.ctlPending[1:]
+	}
+	p.ctlPending = append(p.ctlPending, ev)
+	p.ctlMu.Unlock()
+	if p.flushControlLocked() > 0 {
+		p.scheduleRetry()
+	}
+}
+
+// flushControlLocked delivers held control events in order while there is
+// room and returns how many are still held. The caller holds the read
+// lock.
+func (p *publisher) flushControlLocked() int {
+	p.ctlMu.Lock()
+	defer p.ctlMu.Unlock()
+	for len(p.ctlPending) > 0 {
+		select {
+		case p.ch <- p.ctlPending[0]:
+			if p.sent != nil {
+				p.sent(p.ctlPending[0])
+			}
+			p.ctlPending[0] = model.Event{}
+			p.ctlPending = p.ctlPending[1:]
+		default:
+			return len(p.ctlPending)
+		}
+	}
+	p.ctlPending = nil
+	return 0
+}
+
+// controlPending is the number of held control events.
+func (p *publisher) controlPending() int {
+	p.ctlMu.Lock()
+	defer p.ctlMu.Unlock()
+	return len(p.ctlPending)
 }
 
 // flushRefreshLocked delivers a pending refresh if there is room and the
@@ -135,20 +215,27 @@ func (p *publisher) gapLeft() time.Duration {
 	return p.refreshGap - time.Since(time.Unix(0, last))
 }
 
-// scheduleRetry arms one timer that keeps retrying a pending refresh until
-// it is delivered or the publisher is closed.
+// scheduleRetry arms one timer that keeps retrying held control events
+// and a pending refresh until they are delivered or the publisher is
+// closed.
 func (p *publisher) scheduleRetry() {
 	if !p.retrying.CompareAndSwap(false, true) {
 		return
 	}
-	time.AfterFunc(max(p.retryEvery, p.gapLeft()), func() {
+	wait := p.retryEvery
+	if p.controlPending() == 0 {
+		wait = max(wait, p.gapLeft()) // only a refresh waits for the gap
+	}
+	time.AfterFunc(wait, func() {
 		p.retrying.Store(false)
 		p.mu.RLock()
 		closed := p.closed
+		held := 0
 		if !closed {
+			held = p.flushControlLocked()
 			p.flushRefreshLocked()
 		}
-		again := !closed && p.refreshPending.Load()
+		again := !closed && (held > 0 || p.refreshPending.Load())
 		p.mu.RUnlock()
 		if again {
 			p.scheduleRetry()

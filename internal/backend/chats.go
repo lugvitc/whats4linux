@@ -190,6 +190,9 @@ func (b *Backend) MarkRead(ctx context.Context, chatID string, messageIDs []stri
 	if err := b.clearUnread(chatID); err != nil {
 		return err
 	}
+	// The chat list and notifications follow the cleared count (a chat
+	// read when the window regains focus withdraws its notification).
+	b.publishChatUpdate(chatID)
 	if len(messageIDs) == 0 {
 		return nil
 	}
@@ -224,8 +227,10 @@ func (b *Backend) MarkRead(ctx context.Context, chatID string, messageIDs []stri
 }
 
 // ToggleChatPin pins or unpins a chat: stored locally first, then synced to
-// the other devices through app state (best effort; a broken app-state hash
-// chain is repaired by a full resync). The chat ID is canonicalised.
+// the other devices through app state (syncChatState: queued while offline
+// or after a failed send and resent after the next Connected; a broken
+// app-state hash chain is repaired by a full resync). A failed local store
+// write is returned and nothing is synced. The chat ID is canonicalised.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) ToggleChatPin(ctx context.Context, chatID string, pinned bool) error {
 	ctx, done, opErr := b.op(ctx)
@@ -238,8 +243,12 @@ func (b *Backend) ToggleChatPin(ctx context.Context, chatID string, pinned bool)
 		return err
 	}
 	jid = b.canon(jid)
-	b.applyChatPin(jid.String(), pinned, time.Now())
-	b.sendAppState(ctx, "pin", appstate.BuildPin(jid, pinned))
+	id, at := jid.String(), time.Now()
+	apply := func() error { return b.applyChatPin(id, pinned, at) }
+	if err := apply(); err != nil {
+		return err
+	}
+	b.syncChatState(ctx, "pin", id, appstate.BuildPin(jid, pinned), apply)
 	return nil
 }
 
@@ -257,8 +266,12 @@ func (b *Backend) ToggleChatArchive(ctx context.Context, chatID string, archived
 		return err
 	}
 	jid = b.canon(jid)
-	b.applyArchive(jid.String(), archived)
-	b.sendAppState(ctx, "archive", appstate.BuildArchive(jid, archived, time.Time{}, nil))
+	id := jid.String()
+	apply := func() error { return b.applyArchive(id, archived) }
+	if err := apply(); err != nil {
+		return err
+	}
+	b.syncChatState(ctx, "archive", id, appstate.BuildArchive(jid, archived, time.Time{}, nil), apply)
 	return nil
 }
 
@@ -276,9 +289,13 @@ func (b *Backend) ToggleChatMute(ctx context.Context, chatID string, muted bool)
 		return err
 	}
 	jid = b.canon(jid)
-	b.applyMute(jid.String(), muted, 0)
+	id := jid.String()
+	apply := func() error { return b.applyMute(id, muted, 0) }
+	if err := apply(); err != nil {
+		return err
+	}
 	// Duration 0 with muted=true means "muted forever" (appstate.BuildMute).
-	b.sendAppState(ctx, "mute", appstate.BuildMute(jid, muted, 0))
+	b.syncChatState(ctx, "mute", id, appstate.BuildMute(jid, muted, 0), apply)
 	return nil
 }
 
@@ -304,23 +321,16 @@ func (b *Backend) MuteChatFor(ctx context.Context, chatID string, until time.Tim
 	}
 	jid = b.canon(jid)
 	end := until.UnixMilli()
-	b.applyMute(jid.String(), true, end)
-	b.sendAppState(ctx, "mute", appstate.BuildMuteAbs(jid, true, &end))
+	id := jid.String()
+	apply := func() error { return b.applyMute(id, true, end) }
+	if err := apply(); err != nil {
+		return err
+	}
+	b.syncChatState(ctx, "mute", id, appstate.BuildMuteAbs(jid, true, &end), apply)
 	return nil
 }
 
 var _ model.TimedMuter = (*Backend)(nil)
-
-func (b *Backend) sendAppState(ctx context.Context, what string, patch appstate.PatchInfo) {
-	client, err := b.loggedIn()
-	if err != nil {
-		return
-	}
-	if err := client.SendAppState(ctx, patch); err != nil {
-		b.log.Warnf("%s: app state sync failed (kept local): %v", what, err)
-		b.startBackground(b.resyncAppState)
-	}
-}
 
 // SendChatPresence sends typing/recording state for a chat.
 // Performs network I/O; never call it on the GTK main thread.
@@ -360,5 +370,7 @@ func (b *Backend) resyncAppState() {
 			continue
 		}
 	}
+	// The snapshot predates changes still queued here: keep showing them.
+	b.reapplyQueued()
 	b.publish(model.Event{Type: model.EventChatListRefresh})
 }

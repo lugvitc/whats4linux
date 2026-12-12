@@ -201,6 +201,7 @@ type Event struct {
 	Chat       *Chat
 	SenderID   string
 	Typing     bool
+	Recording  bool // EventTyping: recording a voice message rather than typing
 	Progress   int
 	JID        string
 	Emoji      string

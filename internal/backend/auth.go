@@ -247,7 +247,7 @@ func (b *Backend) resetSession() error {
 		// closed stores and fails instead of reaching a new account.
 		b.publish(model.Event{Type: model.EventLoggedOut, Status: model.LoginLoggedOut})
 		b.publish(model.Event{Type: model.EventStatus, Status: model.LoginError, Error: errRestartNeeded})
-		return fmt.Errorf("backend: reset session: %w", errors.Join(errOpsStuck, err))
+		return fmt.Errorf("backend: reset session: %w", errors.Join(model.ErrRestartNeeded, errOpsStuck, err))
 	}
 	if err == nil {
 		err = b.paths.ensureDirs()
@@ -265,7 +265,7 @@ func (b *Backend) resetSession() error {
 		b.sess.Store(endedSession())
 		b.publish(model.Event{Type: model.EventLoggedOut, Status: model.LoginLoggedOut})
 		b.publish(model.Event{Type: model.EventStatus, Status: model.LoginError, Error: errRestartNeeded})
-		return fmt.Errorf("backend: reset session: %w", err)
+		return fmt.Errorf("backend: reset session: %w", errors.Join(model.ErrRestartNeeded, err))
 	}
 	b.attach(sess)
 	b.publish(model.Event{Type: model.EventLoggedOut, Status: model.LoginLoggedOut})
@@ -293,6 +293,8 @@ func (b *Backend) forgetSession() {
 	b.unreadMu.Lock()
 	clear(b.unreadMarks)
 	b.unreadMu.Unlock()
+	b.offSync.end() // held notifications belong to the old account
+	b.appQ.reset()  // so do unsent chat changes
 	b.avatarMu.Lock()
 	clear(b.avatarFetching)
 	clear(b.avatarRetry)

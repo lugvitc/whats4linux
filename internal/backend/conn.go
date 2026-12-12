@@ -197,6 +197,7 @@ func (b *Backend) handleConnEvent(evt any) bool {
 		b.onConnected()
 	case *events.Disconnected:
 		b.log.Infof("disconnected")
+		b.endOfflineSync() // a sync cut short never completes
 		b.connectionLost()
 	case *events.ConnectFailure:
 		b.log.Warnf("connect failure %d: %s", int(v.Reason), v.Message)
@@ -217,10 +218,14 @@ func (b *Backend) handleConnEvent(evt any) bool {
 	case *events.ClientOutdated:
 		b.connRefused("WhatsApp no longer accepts this version of WhatsApp for Linux. Update the app to log in.")
 	case *events.StreamReplaced:
-		// Another client took over this session; redialling would steal it
-		// back and forth.
-		b.log.Warnf("stream replaced by another client: staying offline")
-		b.setConn(model.LoginDisconnected)
+		// Another client took over this session; redialling on our own
+		// would steal it back and forth. The user decides (Try again).
+		b.connRefused(errStreamReplaced)
+	case *events.ManualLoginReconnect:
+		// Pairing finished: WhatsApp closes the socket and expects a fresh
+		// login (stream error 515). The supervisor dials, with backoff, so
+		// a failed first reconnect is retried like any other drop.
+		b.loginReconnect(b.cur())
 	default:
 		return false
 	}
@@ -249,4 +254,28 @@ func (b *Backend) resumeAfterRefusal() {
 	if halted {
 		b.connectionLost()
 	}
+}
+
+// errStreamReplaced is the LoginError text after another client took over
+// this session (events.StreamReplaced).
+const errStreamReplaced = "WhatsApp for Linux was opened with this account somewhere else, so it went offline here. Click Try again to reconnect."
+
+// loginReconnect takes over the reconnect after pairing
+// (events.ManualLoginReconnect; whatsmeow's own one-shot reconnect is
+// disabled by DisableLoginAutoReconnect): it drops the pairing socket and
+// starts the supervisor, which dials at once and retries with backoff. It
+// runs apart from the event handler that reported it (Disconnect must
+// not run on whatsmeow's read loop).
+func (b *Backend) loginReconnect(sess *session) {
+	b.taskMu.Lock()
+	defer b.taskMu.Unlock()
+	if b.closing || sess.wa == nil {
+		return
+	}
+	b.connWG.Add(1)
+	go func() {
+		defer b.connWG.Done()
+		sess.wa.Disconnect()
+		b.startSupervisor(sess, true)
+	}()
 }
