@@ -389,6 +389,29 @@ func RichTextWithNames(text string, ents []model.Entity, name NameFunc) (string,
 	return RichText(out, moved)
 }
 
+// isolateName removes explicit bidi controls from a display name and,
+// when it holds right-to-left text, wraps it in FSI … PDI so it can never
+// reorder the text around the mention (the preview's "Sender: " prefix,
+// the rest of the bubble). Names without RTL text stay as they are.
+func isolateName(n string) string {
+	rtl := false
+	n = strings.Map(func(r rune) rune {
+		switch {
+		case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069, r == 0x200E, r == 0x200F, r == 0x061C:
+			return -1
+		case r >= 0x0590 && r <= 0x08FF, r >= 0xFB1D && r <= 0xFDFF, r >= 0xFE70 && r <= 0xFEFF,
+			r >= 0x10800 && r <= 0x10FFF, r >= 0x1E800 && r <= 0x1EFFF:
+			rtl = true
+		}
+		return r
+	}, n)
+	n = strings.TrimSpace(n)
+	if rtl && n != "" {
+		return "\u2068" + n + "\u2069"
+	}
+	return n
+}
+
 // mentionShown is the shown text of a mention of jid: "@Name" or "@<user>";
 // "" keeps the original text (a JID without a user part).
 func mentionShown(jid string, name NameFunc) string {
@@ -398,7 +421,7 @@ func mentionShown(jid string, name NameFunc) string {
 		if len(n) > maxMentionName {
 			n = cutNameUTF8(n, maxMentionName) + "…"
 		}
-		if n != "" {
+		if n = isolateName(n); n != "" {
 			return "@" + n
 		}
 	}

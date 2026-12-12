@@ -141,7 +141,7 @@ func validReaction(emoji string) error {
 // sender by LID (keyParticipant). After the server accepted it the
 // reaction is stored, its time recorded (history sync never overwrites
 // it with an older one) and EventReaction{ChatID, MessageIDs: [id],
-// SenderID: our JID, Emoji, At: now} is published; a failed send stores
+// SenderID: our JID, Emoji, At: its SenderTimestampMS} is published; a failed send stores
 // nothing.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) React(ctx context.Context, chatID, messageID, emoji string) error {
@@ -182,7 +182,9 @@ func (b *Backend) React(ctx context.Context, chatID, messageID, emoji string) er
 	if _, err := b.sendMessage(ctx, chat, msg, whatsmeow.SendRequestExtra{}); err != nil {
 		return fmt.Errorf("backend: react: %w", err)
 	}
-	own, at := b.ownJID(), b.clock()
+	// The reaction's time is the one it was sent with (SenderTimestampMS),
+	// so the phone and history compare against the same value.
+	own, at := b.ownJID(), reactionTime(msg, b.clock())
 	b.reactTimes().record(reactionTimeKey(id, messageID, own), unixMS(at))
 	if err := b.st().AddReaction(id, messageID, own, emoji); err != nil {
 		b.log.Warnf("store own reaction %s/%s: %v", id, messageID, err)
@@ -278,6 +280,8 @@ func (b *Backend) selfAdmin(ctx context.Context, chatID string) error {
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
+	case errors.Is(markOffline(err), model.ErrOffline):
+		return fmt.Errorf("backend: admin rights of %s: %w", chatID, markOffline(err))
 	case err != nil:
 		return fmt.Errorf("%w: admin rights of %s unknown: %v", model.ErrNotAllowed, chatID, err)
 	case !r.SelfAdmin:

@@ -187,7 +187,8 @@ func (b *Backend) sendMutated(ctx context.Context, chat types.JID, msg *waE2E.Me
 	if c == nil {
 		return whatsmeow.SendResponse{}, ErrNotReady
 	}
-	return c.SendMessage(ctx, chat, msg, extra)
+	resp, err := c.SendMessage(ctx, chat, msg, extra)
+	return resp, markOffline(err) // not connected / timed out → model.ErrOffline
 }
 
 // sendAndStore stores msg as a pending own message under a fresh ID,

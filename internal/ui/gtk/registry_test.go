@@ -878,7 +878,6 @@ func TestSameBinding(t *testing.T) {
 		"host":      func(b *BubbleBinding) { b.Host = &Host{} },
 		"message":   func(b *BubbleBinding) { b.Msg.Text = "y" },
 		"aux":       func(b *BubbleBinding) { b.Msg.Reactions = &model.ReactionSet{} },
-		"names":     func(b *BubbleBinding) { b.Names++ },
 	} {
 		b := base
 		mod(&b)

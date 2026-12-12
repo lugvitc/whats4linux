@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"sync"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/proto/waWeb"
@@ -137,19 +139,20 @@ func TestReactionTimesAndOwnKey(t *testing.T) {
 // Our own React records its time too, and its event carries it.
 func TestOwnReactRecordsTime(t *testing.T) {
 	ctx := context.Background()
-	b, _, clk, _ := newActionFake(t)
+	b, _, _, sends := newActionFake(t)
 	seed(t, b, actGroup, actPeer, "g1", time.Now(), "theirs")
 	if err := b.React(ctx, actGroup, "g1", "👍"); err != nil {
 		t.Fatal(err)
 	}
 	evs := ofType(drain(b), model.EventReaction)
-	if len(evs) != 1 || !evs[0].At.Equal(clk.now()) || evs[0].SenderID != actOwn {
-		t.Fatalf("own react event %+v (clock %v)", evs, clk.now())
+	sentAt := time.UnixMilli(sends.last(t).msg.GetReactionMessage().GetSenderTimestampMS())
+	if len(evs) != 1 || !evs[0].At.Equal(sentAt) || evs[0].SenderID != actOwn {
+		t.Fatalf("own react event %+v (sent at %v)", evs, sentAt)
 	}
 	// A history listing older than our reaction does not undo it.
 	conv := &waHistorySync.Conversation{ID: proto.String(actGroup), Messages: []*waHistorySync.HistorySyncMsg{
 		webMsgFrom("g1", actGroup, actPeer, t0.Unix(), text("theirs"))}}
-	conv.Messages[0].Message.Reactions = []*waWeb.Reaction{reaction("", "", true, clk.now().UnixMilli()-1)}
+	conv.Messages[0].Message.Reactions = []*waWeb.Reaction{reaction("", "", true, sentAt.UnixMilli()-1)}
 	b.handleEvent(histSync(conv))
 	if got := reactionsOf(t, b, actGroup, "g1"); got[actOwn] != "👍" {
 		t.Fatalf("history removed our newer reaction: %v", got)
@@ -159,38 +162,34 @@ func TestOwnReactRecordsTime(t *testing.T) {
 func TestReactionClockBounded(t *testing.T) {
 	c := newReactionTimes(4)
 	for i := range 6 {
-		if !c.admit(fmt.Sprint("k", i), int64(100+i)) {
-			t.Fatalf("first admit of k%d refused", i)
-		}
+		c.record(fmt.Sprint("k", i), int64(100+i))
 	}
 	if n := c.len(); n != 4 {
 		t.Fatalf("len %d, want 4", n)
 	}
-	// The oldest keys were evicted: an older time for them is admitted again.
-	if !c.admit("k0", 1) || !c.admit("k1", 1) {
+	// The oldest keys were evicted: nothing newer is remembered for them.
+	if c.newer("k0", 1) || c.newer("k1", 1) {
 		t.Fatal("evicted key still remembered")
 	}
-	// k5 is remembered: older refused, equal (a duplicate) and newer admitted.
-	if c.admit("k5", 104) || !c.admit("k5", 105) || !c.admit("k5", 106) {
+	// k5 (105) is remembered: an older live time is refused, equal and
+	// newer pass; unknown (0) is never refused.
+	if !c.newer("k5", 104) || c.newer("k5", 105) || c.newer("k5", 106) || c.newer("k5", 0) {
 		t.Fatal("k5 ordering")
 	}
-	// Unknown time (0) is admitted and does not lower the record.
-	if !c.admit("k5", 0) || c.admit("k5", 105) {
-		t.Fatal("zero time")
-	}
-	// covers (history: the recorded reaction is as new or newer) reads
-	// without recording; record raises without refusing.
-	if !c.covers("k5", 106) || !c.covers("k5", 0) || c.covers("k5", 107) || c.covers("nope", 1) {
+	// covers (history): the recorded reaction is as new or newer.
+	if !c.covers("k5", 105) || !c.covers("k5", 0) || c.covers("k5", 106) || c.covers("nope", 1) {
 		t.Fatal("covers")
 	}
 	c.record("k5", 50) // never lowers
-	if !c.covers("k5", 106) {
+	c.record("k5", 0)  // records nothing
+	if !c.covers("k5", 105) {
 		t.Fatal("record lowered the time")
 	}
-	c.record("k5", 0)
+	// A touched key (newer) is kept over untouched ones.
+	c.newer("k2", 1)
 	c.record("k9", 200)
-	if !c.covers("k9", 200) {
-		t.Fatal("record")
+	if !c.covers("k2", 102) {
+		t.Fatal("recently used key evicted")
 	}
 	// Concurrent use under -race.
 	var wg sync.WaitGroup
@@ -199,7 +198,8 @@ func TestReactionClockBounded(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := range 200 {
-				c.admit(fmt.Sprint("c", g, "-", i), int64(i+1))
+				c.record(fmt.Sprint("c", g, "-", i), int64(i+1))
+				c.newer(fmt.Sprint("c", g, "-", i), int64(i))
 				c.covers(fmt.Sprint("c", g, "-", i), int64(i))
 			}
 		}()
@@ -210,6 +210,60 @@ func TestReactionClockBounded(t *testing.T) {
 	}
 	if newReactionTimes(0).cap <= 0 {
 		t.Fatal("zero bound not defaulted")
+	}
+}
+
+// A live reaction to a message we do not have yet records nothing, so the
+// history copy (same time) is stored when it arrives.
+func TestLiveReactionToUnstoredThenHistory(t *testing.T) {
+	b, _ := newPairedFake(t)
+	b.handleEvent(msgEvent(group, dm, "r1", false, t0, reactMsg("g1", "👍", 5000))) // g1 not stored
+	if evs := ofType(drain(b), model.EventReaction); len(evs) != 0 {
+		t.Fatalf("reaction to an unstored message published %+v", evs)
+	}
+	b.handleEvent(histSync(histReactions(reaction("👍", dm, false, 5000))))
+	if got := reactionsOf(t, b, group, "g1"); got[dm] != "👍" {
+		t.Fatalf("history copy skipped: %v", got)
+	}
+	// A later live reaction at the same time still applies (and is
+	// published); the history times live apart from the live ones.
+	b.handleEvent(msgEvent(group, "555@s.whatsapp.net", "r2", false, t0, reactMsg("g1", "🔥", 5000)))
+	if evs := ofType(drain(b), model.EventReaction); len(evs) != 1 {
+		t.Fatalf("live after history %+v", evs)
+	}
+	if b.reactTimes() == b.historyReactTimes() || b.historyReactTimes().len() == 0 {
+		t.Fatal("history times not kept apart")
+	}
+}
+
+// Sends that fail because there is no connection report model.ErrOffline:
+// react, pin and delete for everyone (also when the admin check cannot
+// reach the server).
+func TestActionsOfflineErrors(t *testing.T) {
+	ctx := context.Background()
+	for _, cause := range []error{whatsmeow.ErrNotConnected, whatsmeow.ErrMessageTimedOut, whatsmeow.ErrIQTimedOut} {
+		b, g, _, sends := newActionFake(t)
+		seed(t, b, actGroup, actPeer, "g1", time.Now(), "theirs")
+		seed(t, b, actGroup, actOwn, "g2", time.Now(), "mine")
+		g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, cause }
+		sends.fail(cause)
+		for name, err := range map[string]error{
+			"react":  b.React(ctx, actGroup, "g1", "👍"),
+			"pin":    b.PinMessage(ctx, actGroup, "g2", true),
+			"revoke": b.Revoke(ctx, actGroup, "g2"),
+			"admin":  b.Revoke(ctx, actGroup, "g1"), // someone else's: roster fetch fails
+		} {
+			if !errors.Is(err, model.ErrOffline) || !errors.Is(err, cause) {
+				t.Errorf("%v %s: %v", cause, name, err)
+			}
+		}
+	}
+	// Other send errors stay as they are.
+	b, _, _, sends := newActionFake(t)
+	seed(t, b, actGroup, actOwn, "g2", time.Now(), "mine")
+	sends.fail(errors.New("server said no"))
+	if err := b.React(ctx, actGroup, "g2", "👍"); err == nil || errors.Is(err, model.ErrOffline) {
+		t.Fatalf("other error: %v", err)
 	}
 }
 

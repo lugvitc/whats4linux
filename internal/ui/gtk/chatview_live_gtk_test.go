@@ -98,6 +98,9 @@ func checkLiveGroup(t *testing.T, v *ChatView, spin func(time.Duration)) {
 
 	// A contact name that arrives later relabels the mention in place.
 	v.ctl.gotName(mention.Data, "Papa Ji")
+	for wait := time.Now().Add(5 * time.Second); !strings.HasPrefix(v.bound[mentionKey].text.Text(), "@Papa Ji ") && time.Now().Before(wait); {
+		spin(5 * time.Millisecond) // the coalesced names restyle runs from the main loop
+	}
 	if got := v.bound[mentionKey].text.Text(); !strings.HasPrefix(got, "@Papa Ji ") {
 		t.Fatalf("after rename %q", got)
 	}

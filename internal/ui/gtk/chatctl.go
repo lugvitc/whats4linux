@@ -87,7 +87,8 @@ type chatController struct {
 	contactNames map[string]string
 	senderNames  map[string]string
 	looked       map[string]bool // contact lookups started
-	namesGen     uint64          // bumped when a display name is learned (BubbleBinding.Names)
+	namesGen     uint64          // bumped when looked-up names arrived (BubbleBinding.Names)
+	namesPosted  bool            // a coalesced names restyle is queued (gotName)
 
 	// Read receipts: incoming messages not yet acknowledged, those seen and
 	// waiting for the batch, those already sent, and the batch and retry
@@ -403,9 +404,6 @@ func (k *chatController) learnNames(msgs []model.Message) {
 		if k.senderNames == nil || len(k.senderNames) >= maxNames {
 			k.senderNames = make(map[string]string)
 		}
-		if k.senderNames[m.SenderID] != m.SenderName {
-			k.namesGen++ // parts showing this sender rebind when next bound
-		}
 		k.senderNames[m.SenderID] = m.SenderName
 	}
 }
@@ -477,12 +475,34 @@ func (k *chatController) gotName(jid, name string) {
 		k.contactNames = make(map[string]string)
 	}
 	k.contactNames[jid] = name
-	k.namesGen++
-	k.s.namesChanged()
-	if h := k.c.host(); h != nil && h.sidebar != nil {
-		h.sidebar.namesChanged() // chat-list previews show mentions by name
-	}
 	k.typingChanged()
+	k.queueNamesRestyle()
+}
+
+// queueNamesRestyle redraws what shows names once for a burst of looked-up
+// names (a group with many unknown senders answers one by one): one idle
+// callback bumps the names generation — only parts that show names
+// (BubblePartSpec.UsesNames) and system pills rebind — then restyles the
+// timeline and the chat-list previews. Lookups start only for JIDs that
+// are shown, so the generation changes only for names on screen.
+func (k *chatController) queueNamesRestyle() {
+	if k.namesPosted {
+		return
+	}
+	k.namesPosted = true
+	run := func() {
+		k.namesPosted = false
+		k.namesGen++
+		k.s.namesChanged()
+		if h := k.c.host(); h != nil && h.sidebar != nil {
+			h.sidebar.namesChanged() // chat-list previews show mentions by name
+		}
+	}
+	if k.c == nil || k.c.Post == nil {
+		run()
+		return
+	}
+	k.c.Post(run)
 }
 
 // --- read receipts ---

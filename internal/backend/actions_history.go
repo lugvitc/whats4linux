@@ -96,14 +96,16 @@ func (b *Backend) storeHistoryReactions(st *store.Store, chat types.JID, conv *w
 		}
 	}
 	id := chat.String()
-	times := b.reactTimes()
+	times, hist := b.reactTimes(), b.historyReactTimes()
 	for _, k := range order {
 		key := reactionTimeKey(id, k.target, k.sender)
 		if times.covers(key, newest[k].at) {
 			continue // a live (or our own) reaction as new or newer is stored
 		}
-		times.record(key, newest[k].at)
 		err := st.AddReaction(id, k.target, k.sender, newest[k].emoji)
+		if err == nil {
+			hist.record(key, newest[k].at) // apart from the live times
+		}
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			b.log.Debugf("history reaction on unstored message %s/%s skipped", id, k.target)

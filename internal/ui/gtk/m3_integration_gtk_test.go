@@ -114,6 +114,7 @@ type lockBackend struct {
 	lmu     sync.Mutex
 	blocked map[string]bool
 	groups  map[string]model.GroupInfo
+	gerr    error
 }
 
 func (b *lockBackend) IsBlocked(_ context.Context, jid string) (bool, error) {
@@ -126,7 +127,13 @@ func (b *lockBackend) ReportChat(context.Context, string) error       { return m
 func (b *lockBackend) GroupDetails(_ context.Context, id string) (model.GroupInfo, error) {
 	b.lmu.Lock()
 	defer b.lmu.Unlock()
-	return b.groups[id], nil
+	return b.groups[id], b.gerr
+}
+
+func (b *lockBackend) setGroups(info model.GroupInfo, err error) {
+	b.lmu.Lock()
+	defer b.lmu.Unlock()
+	b.groups[info.JID], b.gerr = info, err
 }
 func (b *lockBackend) LeaveGroup(context.Context, string) error { return nil }
 
@@ -179,6 +186,28 @@ func TestSendLockGTK(t *testing.T) {
 		uiStep{"admins only", is(true, sendLockText(lockAdminsOnly))},
 		stepOpen("bob@s.whatsapp.net"),
 		uiStep{"bob writable", is(false, "")},
+		// Offline lookup: enabled, retried when the connection is back.
+		uiStep{"offline", func(u *ui) bool {
+			b.setGroups(model.GroupInfo{JID: "grp@g.us"}, fmt.Errorf("x: %w", model.ErrOffline))
+			return true
+		}},
+		stepOpen("grp@g.us"),
+		uiStep{"lookup failed", func(u *ui) bool { l := sendLockOf(u.c.host()); return l != nil && l.failed }},
+		uiStep{"enabled while unknown", is(false, "")},
+		uiStep{"reconnect", func(u *ui) bool {
+			b.setGroups(model.GroupInfo{JID: "grp@g.us"}, nil) // not a member
+			b.events <- model.Event{Type: model.EventStatus, Status: model.LoginConnected}
+			return true
+		}},
+		uiStep{"retried: left", is(true, sendLockText(lockLeft))},
+		// The server no longer knows the group: left.
+		stepOpen("bob@s.whatsapp.net"),
+		uiStep{"not found", func(u *ui) bool {
+			b.setGroups(model.GroupInfo{JID: "grp@g.us", SelfIsMember: true}, fmt.Errorf("x: %w", model.ErrNotFound))
+			return true
+		}},
+		stepOpen("grp@g.us"),
+		uiStep{"gone: left", is(true, sendLockText(lockLeft))},
 	)...)
 }
 
@@ -270,4 +299,46 @@ func TestReactOfflineToast(t *testing.T) {
 		}},
 		uiStep{"offline toast", func(u *ui) bool { return u.toastLabel.Text() == i18n.T(settingsErrOffline) }},
 	)...)
+}
+
+// countPart counts its Bind and Unbind calls.
+type countPart struct {
+	root          *gtk.Label
+	binds, unbind *int
+}
+
+func (p *countPart) Root() gtk.Widgetter         { return p.root }
+func (p *countPart) Bind(b BubbleBinding) bool   { *p.binds++; return true }
+func (p *countPart) Unbind()                     { *p.unbind++ }
+func newCountPart(binds, unbind *int) BubblePart { return &countPart{gtk.NewLabel("x"), binds, unbind} }
+
+// A names change rebinds only the parts that show names (UsesNames): an
+// image or link-preview part keeps its binding (no re-decode, no restarted
+// download).
+func TestNamesRebindOnlyNameParts(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	var nameBinds, nameUnbinds, imgBinds, imgUnbinds int
+	registerBubblePart(BubblePartSpec{ID: "names", Slot: SlotQuote, UsesNames: true,
+		New: func(*Host) BubblePart { return newCountPart(&nameBinds, &nameUnbinds) }})
+	registerBubblePart(BubblePartSpec{ID: "image", Slot: SlotBelowText,
+		New: func(*Host) BubblePart { return newCountPart(&imgBinds, &imgUnbinds) }})
+	h := testRowContext().host()
+	rp := newRowParts(h, extensions)
+	bubble := gtk.NewBox(gtk.OrientationVertical, 0)
+	b := BubbleBinding{Host: h, Chat: model.Chat{ID: "g@g.us"}, Msg: model.Message{ID: "m", ChatID: "g@g.us", Text: "x"}}
+	rp.bind(bubble, b)
+	rp.bind(bubble, b) // unchanged: nothing
+	b.Names++
+	rp.bind(bubble, b) // names changed: only the names part
+	rp.bind(bubble, b)
+	if nameBinds != 2 || nameUnbinds != 1 || imgBinds != 1 || imgUnbinds != 0 {
+		t.Fatalf("names %d/%d, image %d/%d", nameBinds, nameUnbinds, imgBinds, imgUnbinds)
+	}
+	// A real message change still rebinds everything.
+	b.Msg.Text = "y"
+	rp.bind(bubble, b)
+	if nameBinds != 3 || imgBinds != 2 {
+		t.Fatalf("message change: names %d, image %d", nameBinds, imgBinds)
+	}
 }

@@ -273,6 +273,7 @@ func TestControllerTyping(t *testing.T) {
 	}
 	// The contact lookup answers later: the line is redrawn with the name.
 	h.k.gotName(momJID, "Mom")
+	h.pump(1) // the coalesced names restyle
 	if got := lastTyping(t, h.s); got != "Dad and Mom are typing…" || h.s.renames != 1 {
 		t.Fatalf("after lookup %q (renames %d)", got, h.s.renames)
 	}
@@ -356,7 +357,8 @@ func TestControllerNames(t *testing.T) {
 		t.Fatal("uncle known before lookup")
 	}
 	h.k.nameOf(unclJID)
-	h.pump(1)
+	h.pump(1) // the lookup result
+	h.pump(1) // the coalesced names restyle
 	if n, ok := h.k.nameOf(unclJID); !ok || n != "Uncle Raj" || h.s.renames != 1 {
 		t.Fatalf("uncle %q %v renames %d", n, ok, h.s.renames)
 	}
@@ -409,6 +411,7 @@ func TestControllerNameCachesBounded(t *testing.T) {
 	for i := range maxNames + 5 {
 		h.k.gotName(fmt.Sprintf("%d@s.whatsapp.net", i), "X")
 	}
+	h.pump(1) // one coalesced restyle for the burst
 	if len(h.k.contactNames) > maxNames {
 		t.Fatalf("contact names %d", len(h.k.contactNames))
 	}
