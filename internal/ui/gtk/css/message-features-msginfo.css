@@ -1,0 +1,97 @@
+/* Message info panel (M3 T7, WhatsApp Web "Message info"): the message as
+ * a bubble on the wallpaper, then white blocks per receipt state (tick
+ * icon + title, recipients with 40 px avatars and times). */
+
+.msginfo {
+  background-color: @light_secondary;
+}
+
+.dark .msginfo {
+  background-color: @dark_bg;
+}
+
+.msginfo-preview {
+  padding: 24px 0;
+  background-color: @wallpaper;
+}
+
+.dark .msginfo-preview {
+  background-color: @wallpaper_dark;
+}
+
+.msginfo-section {
+  margin-top: 10px;
+  padding: 12px 0 8px 0;
+  background-color: #ffffff;
+}
+
+.dark .msginfo-section {
+  background-color: @dark_secondary;
+}
+
+.msginfo-section.direct {
+  padding: 14px 30px 14px 30px;
+}
+
+.msginfo-section-header {
+  padding: 0 30px 8px 30px;
+}
+
+.msginfo-section.direct > .msginfo-section-header {
+  padding: 0;
+}
+
+.msginfo-section-title {
+  font-size: 15px;
+  color: #111b21;
+}
+
+.dark .msginfo-section-title {
+  color: @dark_text;
+}
+
+.msginfo-ticks {
+  color: #8696a0;
+}
+
+.msginfo-ticks.read {
+  color: #53bdeb;
+}
+
+.msginfo-recipient {
+  padding: 8px 30px;
+}
+
+.msginfo-name {
+  font-size: 16px;
+  color: #111b21;
+}
+
+.dark .msginfo-name {
+  color: @dark_text;
+}
+
+.msginfo-time {
+  font-size: 13px;
+  color: #667781;
+}
+
+.dark .msginfo-time {
+  color: @muted;
+}
+
+.msginfo-time.direct {
+  margin-left: 28px;
+}
+
+.msginfo-empty,
+.msginfo-error {
+  margin: 24px 30px;
+  font-size: 14px;
+  color: #667781;
+}
+
+.dark .msginfo-empty,
+.dark .msginfo-error {
+  color: @muted;
+}

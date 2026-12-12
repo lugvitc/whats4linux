@@ -1,0 +1,94 @@
+/* Message menu and delete dialog (M3 T7). Menu: React MessageMenu.tsx
+ * (w-56 bg-white dark:bg-dark-secondary rounded-xl shadow-lg p-2; rows
+ * rounded-xl px-4 py-2.5 gap-3 text-sm text-gray-800 dark:text-gray-200,
+ * hover gray-100 / dark-tertiary; icons fill-current opacity-60). Delete
+ * dialog: WhatsApp Web (pill buttons stacked right-aligned, green text). */
+
+popover.message-menu > contents {
+  min-width: 224px;
+  padding: 8px;
+  border: none;
+  border-radius: 12px;
+  background-color: #ffffff;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+}
+
+.dark popover.message-menu > contents {
+  border: none;
+  background-color: @dark_secondary;
+}
+
+popover.message-menu button.msg-action {
+  padding: 10px 16px;
+  border-radius: 12px;
+  font-size: 14px;
+  color: #1e2939;
+}
+
+popover.message-menu button.msg-action:hover,
+popover.message-menu button.msg-action:focus-visible {
+  background-color: #f3f4f6;
+}
+
+.dark popover.message-menu button.msg-action {
+  color: #e5e7eb;
+}
+
+.dark popover.message-menu button.msg-action:hover,
+.dark popover.message-menu button.msg-action:focus-visible {
+  background-color: @dark_tertiary;
+}
+
+popover.message-menu button.msg-action .msg-action-icon {
+  color: #1e2939;
+  opacity: 0.6;
+}
+
+.dark popover.message-menu button.msg-action .msg-action-icon {
+  color: #e5e7eb;
+}
+
+popover.message-menu button.msg-action.danger,
+popover.message-menu button.msg-action.danger .msg-action-icon,
+.dark popover.message-menu button.msg-action.danger,
+.dark popover.message-menu button.msg-action.danger .msg-action-icon {
+  color: #ef4444;
+}
+
+/* delete dialog */
+
+.msg-delete-dialog {
+  padding: 24px 24px 20px 24px;
+}
+
+.msg-delete-buttons {
+  margin-top: 12px;
+}
+
+.msg-delete-buttons > button.msg-delete-button {
+  min-height: 0;
+  padding: 9px 24px;
+  border-radius: 9999px;
+  border: 1px solid #d1d7db;
+  box-shadow: none;
+  background: none;
+  background-image: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: #008069;
+}
+
+.msg-delete-buttons > button.msg-delete-button:hover,
+.msg-delete-buttons > button.msg-delete-button:focus-visible {
+  background-color: #f5f6f6;
+}
+
+.dark .msg-delete-buttons > button.msg-delete-button {
+  border-color: @dark_tertiary;
+  color: @accent;
+}
+
+.dark .msg-delete-buttons > button.msg-delete-button:hover,
+.dark .msg-delete-buttons > button.msg-delete-button:focus-visible {
+  background-color: rgba(255, 255, 255, 0.05);
+}
