@@ -38,6 +38,7 @@ type chatRow struct {
 
 	id                   string // chat bound to the row
 	avatarID, avatarName string // what the avatar currently shows
+	names                view.NameFunc // mention names in the preview (nil = "@<digits>")
 }
 
 func newChatRow(c *Context) *chatRow {
@@ -119,7 +120,7 @@ func (r *chatRow) bind(chat model.Chat, selected bool, now time.Time) {
 	r.name.SetText(chat.Name)
 	r.time.SetText(view.ChatTimeLabel(chat.LastAt, now))
 	setClass(&r.time.Widget, "unread", view.ShowsUnread(chat))
-	text, spans := view.PreviewRich(chat)
+	text, spans := view.PreviewRichWithNames(chat, r.names)
 	setRichText(r.preview, text, spans, textStyle{})
 	r.muted.SetVisible(view.IsMuted(chat, now))
 	r.pin.SetVisible(chat.Pinned)
