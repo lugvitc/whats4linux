@@ -1,21 +1,22 @@
 package gtkui
 
 import (
-	"context"
 	"errors"
-	"image"
+	"io/fs"
 	"log"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
-	xdraw "golang.org/x/image/draw"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
 // Gallery tiles and rows: square media tiles (thumbnail, kind icon, play
-// glyph + duration, GIF badge), link rows and document rows.
+// glyph + duration, GIF badge), link rows and document rows. Every widget
+// is reusable: bind shows a message, unbind cancels its thumbnail and
+// clears the picture (list recycling).
 
 // Icons (Material Symbols, 24 px viewBox).
 var (
@@ -32,123 +33,85 @@ const (
 	galleryTileSide = 116
 	// galleryRowThumb is the thumbnail of a link row.
 	galleryRowThumb = 48
-	// galleryThumbScale decodes thumbnails at 2× for HiDPI screens.
-	galleryThumbScale = 2
 )
 
-// galleryDecodeThumb decodes an image file into a centre-cropped square
-// of at most side×side pixels. It is the local stand-in for M4 Task 2's
-// decoder and texture cache (mediadecode.go / mediacache.go), which can
-// replace it here without touching the gallery. Worker goroutines only.
-var galleryDecodeThumb = func(path string, side int) (*image.RGBA, error) {
-	img, err := decodeAvatar(path) // regular file, ≤ 8 MiB, ≤ 4096 px, square crop
-	if err != nil {
-		return nil, err
-	}
-	if side > 0 && img.Bounds().Dx() > side {
-		dst := image.NewRGBA(image.Rect(0, 0, side, side))
-		xdraw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, img.Bounds(), xdraw.Src, nil)
-		img = dst
-	}
-	return img, nil
+// galleryThumb shows the thumbnail of m through the shared media loader
+// (M4): Media.ThumbPath or the link preview's, else the backend's
+// MediaThumbnail when the file is missing or unknown. set runs on the
+// main thread (at once on a cache hit). cancel (idempotent) stops it.
+func galleryThumb(h *Host, chatID string, m model.Message, side int, set func(gdk.Texturer)) (cancel func()) {
+	return startGalleryThumb(h, chatID, m, side, set, nil)
 }
 
-// errNoThumb: the message has no thumbnail (the tile keeps its icon).
-var errNoThumb = errors.New("no thumbnail")
+// startGalleryThumb is galleryThumb; dropped (optional) runs when the
+// loader dropped the request from its full queue (re-request it when the
+// widget is mapped again).
+func startGalleryThumb(h *Host, chatID string, m model.Message, side int, set func(gdk.Texturer), dropped func()) (cancel func()) {
+	j := &galleryThumbJob{h: h, chatID: chatID, m: m, side: side, set: set, dropped: dropped}
+	if p := galleryThumbPath(m); p != "" {
+		j.load(p)
+	} else if m.Media != nil {
+		j.ask()
+	}
+	return j.stop
+}
 
-// loadGalleryThumb returns the decoded thumbnail of m: Media.ThumbPath
-// (or the link preview's), else MediaService.MediaThumbnail. Worker
-// goroutines only.
-func loadGalleryThumb(ctx context.Context, ms model.MediaService, chatID string, m model.Message, side int) (*image.RGBA, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+type galleryThumbJob struct {
+	h       *Host
+	chatID  string
+	m       model.Message
+	side    int
+	set     func(gdk.Texturer)
+	dropped func()
+	cancels []func()
+	stopped bool
+	asked   bool // MediaThumbnail was asked
+}
+
+func (j *galleryThumbJob) stop() {
+	if j.stopped {
+		return
 	}
-	path := ""
-	switch {
-	case m.Media != nil:
-		path = m.Media.ThumbPath
-	case m.LinkPreview != nil:
-		path = m.LinkPreview.ThumbPath
+	j.stopped = true
+	for _, c := range j.cancels {
+		c()
 	}
-	if path != "" {
-		img, err := galleryDecodeThumb(path, side)
-		if err == nil {
-			return img, nil
+	j.cancels = nil
+}
+
+func (j *galleryThumbJob) load(path string) {
+	l := mediaLoaderFor(j.h)
+	req := imageRequest{Path: path, W: j.side, H: j.side, Scale: 1, Fit: fitCover}
+	if t, ok := l.Cached(req); ok {
+		j.set(t.Tex)
+		return
+	}
+	j.cancels = append(j.cancels, l.Load(req, func(t cachedTexture, err error) {
+		if j.stopped {
+			return
 		}
-		log.Printf("gallery thumbnail %s: %v", m.ID, err)
-	}
-	if ms == nil || m.Media == nil {
-		return nil, errNoThumb
-	}
-	p, err := ms.MediaThumbnail(ctx, chatID, m.ID)
-	if err != nil {
-		return nil, err
-	}
-	if p == "" || p == path {
-		return nil, errNoThumb
-	}
-	return galleryDecodeThumb(p, side)
-}
-
-// queueThumb schedules the thumbnail of m on q; set runs on the main
-// thread with the decoded image.
-func queueThumb(q *thumbQueue, ms model.MediaService, chatID string, m model.Message, side int, set func(*image.RGBA)) {
-	q.add(thumbJob{
-		work: func(ctx context.Context) any {
-			img, err := loadGalleryThumb(ctx, ms, chatID, m, side*galleryThumbScale)
-			if err != nil {
-				if !errors.Is(err, errNoThumb) && ctx.Err() == nil {
-					log.Printf("gallery thumbnail %s: %v", m.ID, err)
-				}
-				return nil
+		switch {
+		case errors.Is(err, errLoadDropped):
+			if j.dropped != nil {
+				j.dropped()
 			}
-			return img
-		},
-		apply: func(v any) {
-			if img, ok := v.(*image.RGBA); ok && img != nil {
-				set(img)
-			}
-		},
-	})
-}
-
-// galleryTile is a square media tile (a flat button).
-type galleryTile struct {
-	m        model.Message
-	root     *gtk.Button
-	pic      *gtk.Picture
-	icon     *gtk.DrawingArea
-	hasThumb bool
-}
-
-func newGalleryTile(m model.Message, side int, activate func()) *galleryTile {
-	t := &galleryTile{m: m}
-	t.pic = gtk.NewPicture()
-	t.pic.SetContentFit(gtk.ContentFitCover)
-	t.pic.SetCanShrink(true)
-	t.pic.SetSizeRequest(side, side)
-
-	ov := gtk.NewOverlay()
-	ov.SetChild(t.pic)
-	icon := iconGalleryImage
-	if m.Kind == model.KindVideo {
-		icon = iconGalleryVideo
-	}
-	t.icon = newIcon(icon, 32, "gallery-tile-icon")
-	ov.AddOverlay(t.icon)
-	if m.Kind == model.KindVideo {
-		if b := galleryVideoBadge(m.Media); b != nil {
-			ov.AddOverlay(b)
+		case err != nil && !j.asked && j.m.Media != nil && errors.Is(err, fs.ErrNotExist):
+			j.ask() // the thumbnail cache was evicted: recreate it
+		case err != nil:
+			log.Printf("gallery thumbnail %s: %v", j.m.ID, err)
+		default:
+			j.set(t.Tex)
 		}
-	}
+	}))
+}
 
-	t.root = gtk.NewButton()
-	t.root.AddCSSClass("gallery-tile")
-	t.root.SetOverflow(gtk.OverflowHidden)
-	t.root.SetChild(ov)
-	t.root.SetTooltipText(galleryTileTooltip(m))
-	t.root.ConnectClicked(activate)
-	return t
+func (j *galleryThumbJob) ask() {
+	j.asked = true
+	j.cancels = append(j.cancels, mediaDownloadsFor(j.h).Thumbnail(j.chatID, j.m.ID, func(p string) {
+		if !j.stopped && p != "" {
+			j.load(p)
+		}
+	}))
 }
 
 // galleryTileTooltip describes a tile (caption, else its kind).
@@ -165,128 +128,301 @@ func galleryTileTooltip(m model.Message) string {
 	return i18n.T("Photo")
 }
 
-// galleryVideoBadge is the corner badge of a video tile: "GIF", or a
-// play glyph with the duration when known.
-func galleryVideoBadge(md *model.Media) gtk.Widgetter {
-	box := gtk.NewBox(gtk.OrientationHorizontal, 2)
-	box.AddCSSClass("gallery-badge")
-	box.SetHAlign(gtk.AlignStart)
-	box.SetVAlign(gtk.AlignEnd)
-	box.SetCanTarget(false)
-	if md != nil && md.GIF {
-		box.Append(gtk.NewLabel(i18n.T("GIF")))
-		return box
-	}
-	box.Append(newIcon(iconGalleryPlay, 14, "gallery-badge-icon"))
-	if md != nil {
-		if d := galleryDuration(md.Duration); d != "" {
-			box.Append(gtk.NewLabel(d))
-		}
-	}
-	return box
+// galleryTile is a reusable square media tile (a flat button).
+type galleryTile struct {
+	h        *Host
+	chatID   string
+	m        model.Message
+	bound    bool
+	root     *gtk.Button
+	pic      *gtk.Picture
+	image    *gtk.DrawingArea // kind icons until the thumbnail shows
+	video    *gtk.DrawingArea
+	badge    *gtk.Box
+	play     *gtk.DrawingArea
+	badgeTxt *gtk.Label
+	hasThumb bool
+	cancel   func()
+	retry    bool // the load was dropped: reload when mapped
+	activate func(m model.Message)
 }
 
-// setThumb shows img (main thread).
-func (t *galleryTile) setThumb(img *image.RGBA) {
-	t.pic.SetPaintable(rgbaTexture(img))
-	t.icon.SetVisible(false)
+func newGalleryTile(side int, activate func(m model.Message)) *galleryTile {
+	t := &galleryTile{activate: activate}
+	t.pic = gtk.NewPicture()
+	t.pic.SetContentFit(gtk.ContentFitCover)
+	t.pic.SetCanShrink(true)
+	t.pic.SetSizeRequest(side, side)
+
+	ov := gtk.NewOverlay()
+	ov.SetChild(t.pic)
+	t.image = newIcon(iconGalleryImage, 32, "gallery-tile-icon")
+	t.video = newIcon(iconGalleryVideo, 32, "gallery-tile-icon")
+	ov.AddOverlay(t.image)
+	ov.AddOverlay(t.video)
+	t.badge = gtk.NewBox(gtk.OrientationHorizontal, 2)
+	t.badge.AddCSSClass("gallery-badge")
+	t.badge.SetHAlign(gtk.AlignStart)
+	t.badge.SetVAlign(gtk.AlignEnd)
+	t.badge.SetCanTarget(false)
+	t.play = newIcon(iconGalleryPlay, 14, "gallery-badge-icon")
+	t.badgeTxt = gtk.NewLabel("")
+	t.badge.Append(t.play)
+	t.badge.Append(t.badgeTxt)
+	ov.AddOverlay(t.badge)
+
+	t.root = gtk.NewButton()
+	t.root.AddCSSClass("gallery-tile")
+	t.root.SetOverflow(gtk.OverflowHidden)
+	t.root.SetChild(ov)
+	t.root.ConnectClicked(func() {
+		if t.bound && t.activate != nil {
+			t.activate(t.m)
+		}
+	})
+	t.root.ConnectMap(func() {
+		if t.retry && t.bound {
+			t.load()
+		}
+	})
+	t.clear()
+	return t
+}
+
+// bind shows m (a different message, or a changed one, reloads).
+func (t *galleryTile) bind(h *Host, chatID string, m model.Message) {
+	if t.bound && t.m.ID == m.ID && t.chatID == chatID && galleryThumbPath(t.m) == galleryThumbPath(m) && t.hasThumb {
+		t.m = m
+		return
+	}
+	t.unbind()
+	t.h, t.chatID, t.m, t.bound = h, chatID, m, true
+	t.root.SetVisible(true)
+	t.root.SetTooltipText(galleryTileTooltip(m))
+	video := m.Kind == model.KindVideo
+	t.image.SetVisible(!video)
+	t.video.SetVisible(video)
+	gif := video && m.Media != nil && m.Media.GIF
+	switch {
+	case gif:
+		t.badgeTxt.SetText(i18n.T("GIF"))
+	case video:
+		t.badgeTxt.SetText(galleryDuration(m.Media))
+	}
+	t.badgeTxt.SetVisible(t.badgeTxt.Text() != "")
+	t.play.SetVisible(video && !gif)
+	t.badge.SetVisible(video)
+	t.load()
+}
+
+func (t *galleryTile) load() {
+	t.retry = false
+	if t.cancel != nil {
+		t.cancel()
+	}
+	t.cancel = startGalleryThumb(t.h, t.chatID, t.m, galleryTileSide, t.setThumb, func() {
+		if t.root.Mapped() {
+			t.load()
+			return
+		}
+		t.retry = true
+	})
+}
+
+// setThumb shows tex (main thread).
+func (t *galleryTile) setThumb(tex gdk.Texturer) {
+	if tex == nil {
+		return
+	}
+	t.pic.SetPaintable(texPaintable(tex))
+	t.image.SetVisible(false)
+	t.video.SetVisible(false)
 	t.hasThumb = true
 }
 
-// galleryRow is a link or document row (a flat button).
-type galleryRow struct {
-	m         model.Message
-	root      *gtk.Button
-	thumb     *gtk.Picture     // link preview thumbnail (links only)
-	thumbIcon *gtk.DrawingArea // the link icon shown until then
-	title     *gtk.Label
-	sub       *gtk.Label
-	hasThumb  bool
+// unbind cancels the thumbnail and clears the tile.
+func (t *galleryTile) unbind() {
+	if t.cancel != nil {
+		t.cancel()
+		t.cancel = nil
+	}
+	t.bound, t.retry = false, false
+	t.m = model.Message{}
+	t.clear()
 }
 
-func newGalleryRowShell(m model.Message, lead gtk.Widgetter, title, sub, body string, activate func()) *galleryRow {
-	r := &galleryRow{m: m}
-	r.title = gtk.NewLabel(validText(title))
+func (t *galleryTile) clear() {
+	t.pic.SetPaintable(nil)
+	t.hasThumb = false
+	t.image.SetVisible(true)
+	t.video.SetVisible(false)
+	t.badge.SetVisible(false)
+}
+
+// galleryRow is a reusable link or document row (a flat button).
+type galleryRow struct {
+	h        *Host
+	chatID   string
+	kind     model.GalleryKind
+	m        model.Message
+	link     string
+	bound    bool
+	root     *gtk.Button
+	thumb    *gtk.Picture // link preview thumbnail
+	linkIcon *gtk.DrawingArea
+	lead     *gtk.Overlay
+	docLead  *gtk.Box
+	ext      *gtk.Label
+	title    *gtk.Label
+	sub      *gtk.Label
+	body     *gtk.Label
+	spinner  *gtk.Spinner // a document download in flight
+	hasThumb bool
+	cancel   func()
+	activate func(r *galleryRow)
+}
+
+func newGalleryRow(kind model.GalleryKind, activate func(r *galleryRow)) *galleryRow {
+	r := &galleryRow{kind: kind, activate: activate}
+	r.title = gtk.NewLabel("")
 	r.title.AddCSSClass("gallery-row-title")
 	r.title.SetXAlign(0)
 	r.title.SetEllipsize(pango.EllipsizeEnd)
-	r.sub = gtk.NewLabel(validText(sub))
+	r.sub = gtk.NewLabel("")
 	r.sub.AddCSSClass("gallery-row-subtitle")
 	r.sub.SetXAlign(0)
 	r.sub.SetEllipsize(pango.EllipsizeEnd)
-	r.sub.SetVisible(sub != "")
+	r.body = gtk.NewLabel("")
+	r.body.AddCSSClass("gallery-row-body")
+	r.body.SetXAlign(0)
+	r.body.SetWrap(true)
+	r.body.SetWrapMode(pango.WrapWordChar)
+	r.body.SetLines(2)
+	r.body.SetEllipsize(pango.EllipsizeEnd)
 	text := gtk.NewBox(gtk.OrientationVertical, 2)
 	text.SetHExpand(true)
 	text.SetVAlign(gtk.AlignCenter)
 	text.Append(r.title)
 	text.Append(r.sub)
-	if body != "" {
-		b := gtk.NewLabel(validText(body))
-		b.AddCSSClass("gallery-row-body")
-		b.SetXAlign(0)
-		b.SetWrap(true)
-		b.SetWrapMode(pango.WrapWordChar)
-		b.SetLines(2)
-		b.SetEllipsize(pango.EllipsizeEnd)
-		text.Append(b)
-	}
+	text.Append(r.body)
+
 	box := gtk.NewBox(gtk.OrientationHorizontal, 12)
-	box.Append(lead)
+	if kind == model.GalleryLinks {
+		r.lead = gtk.NewOverlay()
+		r.lead.AddCSSClass("gallery-row-lead")
+		r.lead.SetOverflow(gtk.OverflowHidden)
+		r.lead.SetVAlign(gtk.AlignStart)
+		r.thumb = gtk.NewPicture()
+		r.thumb.SetContentFit(gtk.ContentFitCover)
+		r.thumb.SetCanShrink(true)
+		r.thumb.SetSizeRequest(galleryRowThumb, galleryRowThumb)
+		r.lead.SetChild(r.thumb)
+		r.linkIcon = newIcon(iconGalleryLink, 24, "gallery-row-icon")
+		r.lead.AddOverlay(r.linkIcon)
+		box.Append(r.lead)
+	} else {
+		r.docLead = gtk.NewBox(gtk.OrientationVertical, 0)
+		r.docLead.AddCSSClass("gallery-doc-badge")
+		r.docLead.SetVAlign(gtk.AlignCenter)
+		r.docLead.Append(newIcon(iconGalleryDoc, 24, "gallery-row-icon"))
+		r.ext = gtk.NewLabel("")
+		r.ext.AddCSSClass("gallery-doc-ext")
+		r.docLead.Append(r.ext)
+		box.Append(r.docLead)
+	}
 	box.Append(text)
+	r.spinner = gtk.NewSpinner()
+	r.spinner.SetVisible(false)
+	r.spinner.SetVAlign(gtk.AlignCenter)
+	box.Append(r.spinner)
+
 	r.root = gtk.NewButton()
 	r.root.AddCSSClass("gallery-row")
 	r.root.SetChild(box)
-	r.root.ConnectClicked(activate)
+	r.root.ConnectClicked(func() {
+		if r.bound && r.activate != nil {
+			r.activate(r)
+		}
+	})
 	return r
 }
 
-// newGalleryLinkRow: preview thumbnail (or a link icon), title, host and
-// the message text.
-func newGalleryLinkRow(m model.Message, link, host string, activate func()) *galleryRow {
-	lead := gtk.NewOverlay()
-	lead.AddCSSClass("gallery-row-lead")
-	lead.SetOverflow(gtk.OverflowHidden)
-	pic := gtk.NewPicture()
-	pic.SetContentFit(gtk.ContentFitCover)
-	pic.SetCanShrink(true)
-	pic.SetSizeRequest(galleryRowThumb, galleryRowThumb)
-	lead.SetChild(pic)
-	icon := newIcon(iconGalleryLink, 24, "gallery-row-icon")
-	lead.AddOverlay(icon)
-	lead.SetVAlign(gtk.AlignStart)
-	body := ""
-	if t := validText(m.Text); t != link {
-		body = t
+// bind shows m; false (row hidden) when a link row has no openable link.
+func (r *galleryRow) bind(h *Host, chatID string, m model.Message) bool {
+	r.unbind()
+	r.h, r.chatID, r.m = h, chatID, m
+	if r.kind == model.GalleryLinks {
+		link, host, ok := galleryLink(m)
+		if !ok {
+			r.root.SetVisible(false)
+			return false
+		}
+		r.link = link
+		r.setTexts(galleryLinkTitle(m, link), host, galleryLinkBody(m, link))
+		r.root.SetTooltipText(link)
+		if m.LinkPreview != nil && m.LinkPreview.ThumbPath != "" {
+			r.cancel = galleryThumb(h, chatID, m, galleryRowThumb, r.setThumb)
+		}
+	} else {
+		name := galleryDocName(m)
+		ext := galleryDocExt(name)
+		r.ext.SetText(ext)
+		r.ext.SetVisible(ext != "")
+		r.setTexts(name, galleryDocSubtitle(m), "")
+		r.root.SetTooltipText(name)
 	}
-	r := newGalleryRowShell(m, lead, galleryLinkTitle(m, link), host, body, activate)
-	r.thumb, r.thumbIcon = pic, icon
-	r.root.SetTooltipText(link)
-	return r
+	r.bound = true
+	r.root.SetVisible(true)
+	return true
+}
+
+func (r *galleryRow) setTexts(title, sub, body string) {
+	r.title.SetText(validText(title))
+	r.sub.SetText(validText(sub))
+	r.sub.SetVisible(sub != "")
+	r.body.SetText(body)
+	r.body.SetVisible(body != "")
 }
 
 // setThumb shows a link preview thumbnail (main thread).
-func (r *galleryRow) setThumb(img *image.RGBA) {
-	if r.thumb == nil {
+func (r *galleryRow) setThumb(tex gdk.Texturer) {
+	if tex == nil || r.thumb == nil {
 		return
 	}
-	r.thumb.SetPaintable(rgbaTexture(img))
-	r.thumbIcon.SetVisible(false)
+	r.thumb.SetPaintable(texPaintable(tex))
+	r.linkIcon.SetVisible(false)
 	r.hasThumb = true
 }
 
-// newGalleryDocRow: extension badge, file name, "PDF · 1.2 MB · date".
-func newGalleryDocRow(m model.Message, activate func()) *galleryRow {
-	lead := gtk.NewBox(gtk.OrientationVertical, 0)
-	lead.AddCSSClass("gallery-doc-badge")
-	lead.SetVAlign(gtk.AlignCenter)
-	lead.Append(newIcon(iconGalleryDoc, 24, "gallery-row-icon"))
-	name := galleryDocName(m)
-	if ext := galleryDocExt(name); ext != "" {
-		l := gtk.NewLabel(ext)
-		l.AddCSSClass("gallery-doc-ext")
-		lead.Append(l)
+// setBusy shows a document download in flight (text: progress, or "").
+func (r *galleryRow) setBusy(busy bool, text string) {
+	r.spinner.SetVisible(busy)
+	if busy {
+		r.spinner.Start()
+		if text != "" {
+			r.sub.SetText(text)
+			r.sub.SetVisible(true)
+		}
+	} else {
+		r.spinner.Stop()
+		if r.bound && r.kind == model.GalleryDocs {
+			r.sub.SetText(galleryDocSubtitle(r.m))
+		}
 	}
-	r := newGalleryRowShell(m, lead, name, galleryDocSubtitle(m), "", activate)
-	r.root.SetTooltipText(name)
-	return r
+}
+
+// unbind cancels the thumbnail and clears the row.
+func (r *galleryRow) unbind() {
+	if r.cancel != nil {
+		r.cancel()
+		r.cancel = nil
+	}
+	r.bound, r.link, r.hasThumb = false, "", false
+	r.m = model.Message{}
+	if r.thumb != nil {
+		r.thumb.SetPaintable(nil)
+		r.linkIcon.SetVisible(true)
+	}
+	r.spinner.Stop()
+	r.spinner.SetVisible(false)
 }

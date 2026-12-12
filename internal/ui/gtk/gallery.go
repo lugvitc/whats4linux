@@ -3,7 +3,6 @@ package gtkui
 import (
 	"context"
 	"errors"
-	"image"
 	"log"
 	"slices"
 	"time"
@@ -29,7 +28,8 @@ func init() { registerGallery() }
 // isolateInfoSections).
 func registerGallery() {
 	registerInfoSection(infoSectionSpec{ID: infoSecMedia, Order: 20, New: newGallerySection})
-	for _, t := range []model.EventType{model.EventNewMessage, model.EventMessageDeleted, model.EventMessageRemoved} {
+	for _, t := range []model.EventType{model.EventNewMessage, model.EventMessageUpdate, model.EventMessageDeleted,
+		model.EventMessageRemoved, model.EventMediaProgress} {
 		registerEventHandler(t, "gallery", onGalleryEvent)
 	}
 	registerGalleryShots()
@@ -59,31 +59,58 @@ func dropGalleryHub(h *Host) {
 	}
 }
 
-// onGalleryEvent keeps open strips and pages in step with new, revoked
-// and removed messages.
+// onGalleryEvent keeps open strips and pages in step with new, changed,
+// revoked and removed messages and with thumbnail and download progress.
 func onGalleryEvent(h *Host, ev model.Event) {
 	g := galleryHubs[h]
 	if g == nil {
 		return
 	}
 	switch ev.Type {
-	case model.EventNewMessage:
-		if ev.Message == nil {
+	case model.EventNewMessage, model.EventMessageUpdate:
+		var msgs []model.Message
+		chatID := ev.ChatID
+		if ev.Message != nil {
+			msgs = []model.Message{*ev.Message}
+			if ev.Message.ChatID != "" {
+				chatID = ev.Message.ChatID
+			}
+		} else if ev.Type == model.EventMessageUpdate {
+			for _, id := range ev.MessageIDs { // aux data changed: re-read
+				if m, ok := h.Message(chatID, id); ok {
+					msgs = append(msgs, m)
+				}
+			}
+		}
+		for _, m := range msgs {
+			for _, s := range slices.Clone(g.sections) {
+				if s.chat.ID == chatID && (inGalleryKind(m, model.GalleryMedia) || s.shows([]string{m.ID})) {
+					s.requestReload()
+				}
+			}
+			for _, p := range slices.Clone(g.pages) {
+				switch {
+				case p.chat.ID != chatID:
+				case ev.Type == model.EventNewMessage:
+					p.newMessage(m)
+				default:
+					p.update(m)
+				}
+			}
+		}
+	case model.EventMediaProgress:
+		if ev.Media == nil || len(ev.MessageIDs) == 0 {
 			return
 		}
-		m := *ev.Message
-		chatID := m.ChatID
-		if chatID == "" {
-			chatID = ev.ChatID
-		}
+		id := ev.MessageIDs[0]
 		for _, s := range slices.Clone(g.sections) {
-			if s.chat.ID == chatID && inGalleryKind(m, model.GalleryMedia) {
-				s.load()
+			if s.chat.ID == ev.ChatID && s.shows([]string{id}) && !s.hasThumb(id) && ev.Media.ThumbPath != "" {
+				s.requestReload()
 			}
 		}
 		for _, p := range slices.Clone(g.pages) {
-			if p.chat.ID == chatID {
-				p.newMessage(m)
+			if p.chat.ID == ev.ChatID {
+				p.mediaChanged(id, ev.Media)
 			}
 		}
 	case model.EventMessageDeleted, model.EventMessageRemoved:
@@ -92,7 +119,7 @@ func onGalleryEvent(h *Host, ev model.Event) {
 		}
 		for _, s := range slices.Clone(g.sections) {
 			if s.chat.ID == ev.ChatID && s.shows(ev.MessageIDs) {
-				s.load()
+				s.requestReload()
 			}
 		}
 		for _, p := range slices.Clone(g.pages) {
@@ -109,15 +136,15 @@ type galleryInfoSection struct {
 	chat model.Chat
 	nav  infoNav
 	gal  model.MediaGallery
-	ms   model.MediaService // nil: thumbnails from ThumbPath only
 
 	ctx    context.Context
 	cancel context.CancelFunc
-	queue  *thumbQueue
 	gen    int
 	// loading: a query is in flight; loaded: a result arrived; failed:
-	// the last query failed.
+	// the last query failed; queued: a coalesced reload is posted; dirty:
+	// reload again when the query in flight returns.
 	loading, loaded, failed bool
+	queued, dirty           bool
 	closed                  bool
 
 	root   *gtk.Box
@@ -141,9 +168,7 @@ func newGallerySection(h *Host, chat model.Chat, nav infoNav) infoSection {
 		return nil
 	}
 	s := &galleryInfoSection{h: h, chat: chat, nav: nav, gal: gal}
-	s.ms, _ = h.Backend().(model.MediaService)
 	s.ctx, s.cancel = context.WithCancel(ctxOf(h.c))
-	s.queue = newThumbQueue(s.ctx, h.c.Post, maxThumbWorkers)
 	s.build()
 	g := galleryHubOf(h)
 	g.sections = append(g.sections, s)
@@ -170,6 +195,12 @@ func (s *galleryInfoSection) build() {
 	s.strip.AddCSSClass("gallery-strip")
 	s.strip.SetHAlign(gtk.AlignStart)
 	s.strip.SetVisible(false)
+	for range galleryPreviewCount {
+		t := newGalleryTile(galleryTileSide, func(m model.Message) { galleryJump(s.h, s.chat.ID, m.ID) })
+		t.root.SetVisible(false)
+		s.tiles = append(s.tiles, t)
+		s.strip.Append(t.root)
+	}
 
 	s.empty = gtk.NewLabel(i18n.T("No media available"))
 	s.empty.AddCSSClass("info-muted")
@@ -210,7 +241,9 @@ func (s *galleryInfoSection) Close() {
 	}
 	s.closed = true
 	s.cancel()
-	s.queue.close()
+	for _, t := range s.tiles {
+		t.unbind()
+	}
 	if s.page != nil {
 		s.page.close()
 		s.page = nil
@@ -243,6 +276,11 @@ func (s *galleryInfoSection) loadResult(gen int, msgs []model.Message, err error
 		return
 	}
 	s.loading = false
+	if s.dirty { // something changed while the query ran
+		s.dirty = false
+		s.load()
+		return
+	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) && s.ctx.Err() != nil {
 			return
@@ -264,19 +302,44 @@ func (s *galleryInfoSection) loadResult(gen int, msgs []model.Message, err error
 	}
 	s.empty.SetVisible(len(msgs) == 0)
 	s.strip.SetVisible(len(msgs) > 0)
-	if slices.Equal(ids, s.ids) {
-		return // unchanged: keep the decoded thumbnails
+	s.ids = ids
+	for i, t := range s.tiles {
+		if i < len(msgs) {
+			t.bind(s.h, s.chat.ID, msgs[i]) // an unchanged tile keeps its thumbnail
+		} else {
+			t.unbind()
+			t.root.SetVisible(false)
+		}
 	}
+}
+
+// requestReload reloads the strip once per main-loop turn however many
+// events asked for it (coalesced), after a query in flight returns.
+func (s *galleryInfoSection) requestReload() {
+	if s.closed || s.queued || s.h.c.Post == nil {
+		return
+	}
+	s.queued = true
+	s.h.c.Post(func() {
+		s.queued = false
+		switch {
+		case s.closed:
+		case s.loading:
+			s.dirty = true
+		default:
+			s.load()
+		}
+	})
+}
+
+// hasThumb reports whether the strip shows id with its thumbnail.
+func (s *galleryInfoSection) hasThumb(id string) bool {
 	for _, t := range s.tiles {
-		s.strip.Remove(t.root)
+		if t.bound && t.m.ID == id {
+			return t.hasThumb
+		}
 	}
-	s.tiles, s.ids = nil, ids
-	for _, m := range msgs {
-		t := newGalleryTile(m, galleryTileSide, func() { galleryJump(s.h, s.chat.ID, m.ID) })
-		s.tiles = append(s.tiles, t)
-		s.strip.Append(t.root)
-		queueThumb(s.queue, s.ms, s.chat.ID, m, galleryTileSide, func(img *image.RGBA) { t.setThumb(img) })
-	}
+	return false
 }
 
 // shows reports whether the strip shows one of ids.
@@ -284,9 +347,9 @@ func (s *galleryInfoSection) shows(ids []string) bool {
 	return slices.ContainsFunc(s.ids, func(id string) bool { return slices.Contains(ids, id) })
 }
 
-// thumbsIdle reports whether no thumbnail job is queued or running.
+// thumbsIdle reports whether the shared loader has no thumbnail work.
 func (s *galleryInfoSection) thumbsIdle() bool {
-	return s.queue.running == 0 && len(s.queue.pending) == 0
+	return mediaLoaderFor(s.h).Idle() && mediaDownloadsFor(s.h).Settled()
 }
 
 // openPage pushes the gallery page on tab kind.
