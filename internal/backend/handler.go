@@ -52,6 +52,8 @@ func (b *Backend) handleBuiltin(evt any) {
 			Recording: v.State == types.ChatPresenceComposing && v.Media == types.ChatPresenceMediaAudio})
 	case *events.Picture:
 		b.refreshAvatar(b.canon(v.JID).String(), v.Remove)
+	case *events.PushNameSetting:
+		b.handlePushNameSetting()
 	case *events.Mute:
 		// Mutes set on other devices, including during app-state full sync.
 		_ = b.applyMute(b.canon(v.JID).String(), v.Action.GetMuted(), v.Action.GetMuteEndTimestamp())
