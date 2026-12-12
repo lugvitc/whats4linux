@@ -356,3 +356,64 @@ func TestLightboxShotIDs(t *testing.T) {
 		t.Fatal("lightbox screenshot IDs differ from the fake m4 fixtures")
 	}
 }
+
+// TestMediaNavAddPageFrom: a page requested from an edge that moved
+// meanwhile (trim, removal) is dropped instead of leaving a gap.
+func TestMediaNavAddPageFrom(t *testing.T) {
+	n := newMediaNav(navMsg(0))
+	n.AddPage(navRange(1, 91), true, false) // trimmed to 90: oldest n0089
+	asked := n.olderCursor()
+	if asked.ID != "n0089" {
+		t.Fatalf("older cursor %s", asked.ID)
+	}
+	// Newer items arrive first and trim the older side: oldest n0084.
+	var newer []model.Message
+	for i := 5; i >= 1; i-- {
+		m := navMsg(0)
+		m.ID, m.At = fmt.Sprintf("m%d", i), navBase.Add(time.Duration(i)*time.Minute)
+		newer = append(newer, m)
+	}
+	if !n.AddPageFrom(newer, false, true, n.newerCursor()) || n.items[len(n.items)-1].ID != "n0084" {
+		t.Fatalf("newer page: oldest %s", n.items[len(n.items)-1].ID)
+	}
+	before := navIDs(n)
+	if n.AddPageFrom(navRange(90, 120), true, false, asked) || !slices.Equal(navIDs(n), before) {
+		t.Fatal("stale older page merged (gap n0085–n0089)")
+	}
+	n.Newer() // shown nearer the middle so the page is kept
+	n.Older()
+	for range 40 {
+		n.Older()
+	}
+	if !n.AddPageFrom(navRange(85, 115), true, false, n.olderCursor()) || n.index("n0085") < 0 {
+		t.Fatal("fresh older page dropped")
+	}
+	// Newer side: the newest item removed while the scan ran.
+	n2 := newMediaNav(navMsg(50))
+	n2.AddPage(navRange(45, 50), false, false)
+	above := n2.newerCursor()
+	n2.Remove("n0045")
+	if n2.AddPageFrom(navRange(40, 45), false, true, above) || n2.newerDone {
+		t.Fatal("stale newer page merged")
+	}
+	if !n2.AddPageFrom(navRange(40, 46), false, true, n2.newerCursor()) || n2.items[0].ID != "n0040" || !n2.newerDone {
+		t.Fatalf("fresh newer page: %v", navIDs(n2))
+	}
+}
+
+func TestMediaDownloadsHeld(t *testing.T) {
+	var none *mediaDownloads
+	if none.Held("c", "m") {
+		t.Fatal("nil holds")
+	}
+	d := &mediaDownloads{holds: map[mediaKey]int{}}
+	if d.Held("c", "m") {
+		t.Fatal("held before Hold")
+	}
+	d.Hold("c", "m")
+	d.Hold("c", "m")
+	d.Release("c", "m")
+	if !d.Held("c", "m") || d.Held("c", "other") {
+		t.Fatal("Held after Hold×2, Release×1")
+	}
+}

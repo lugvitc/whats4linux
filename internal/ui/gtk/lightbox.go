@@ -95,6 +95,9 @@ func openLightbox(h *Host, chat model.Chat, msg model.Message) {
 		old.close()
 	}
 	lb := newLightbox(h, chat, msg)
+	if win := h.Window(); win != nil {
+		lb.restoreFocus = win.Focus() // given back on close
+	}
 	h.ShowPage(FullPage{ID: lightboxPageID, Body: lb.root, OnClose: lb.release})
 	lb.page = h.u != nil
 	slot.cur = lb
@@ -228,14 +231,18 @@ type lightbox struct {
 	layer     *gtk.Widget   // the full-page layer while shown
 	blocked   []*gtk.Widget // widgets made unfocusable while shown
 
+	restoreFocus gtk.Widgetter // the window's focus when the lightbox opened
+
 	// the shown item
 	gen       uint64
 	tickets   []func()
 	tex       *cachedTexture
-	full      bool // tex is the full picture
-	fullDone  bool // the full picture is shown or failed for good
-	thumbDone bool // the thumbnail lookup finished
-	startedDL bool // this lightbox started the download of the item
+	full      bool   // tex is the full picture
+	fullDone  bool   // the full picture is shown or failed for good
+	fullPath  string // the file the full picture was decoded from
+	fullBox   [2]int // the decode box of the full picture (0: none)
+	thumbDone bool   // the thumbnail lookup finished
+	startedDL bool   // this lightbox started the download of the item
 	video     lightboxVideo
 
 	// layout and zoom
@@ -299,6 +306,7 @@ func lightboxButton(icon iconDef, size int, label, class string, f func()) *gtk.
 	b.SetChild(newIcon(icon, size, "lightbox-icon"))
 	b.AddCSSClass(class)
 	b.SetTooltipText(label)
+	b.SetFocusOnClick(false) // a click keeps the focus on the lightbox (its keys)
 	b.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel}, []coreglib.Value{*coreglib.NewValue(label)})
 	b.ConnectClicked(f)
 	return b
@@ -360,6 +368,7 @@ func (lb *lightbox) build() {
 	lb.statusMsg.AddCSSClass("lightbox-status-text")
 	lb.retry = gtk.NewButtonWithLabel(i18n.T("Retry"))
 	lb.retry.AddCSSClass("lightbox-retry")
+	lb.retry.SetFocusOnClick(false)
 	lb.retry.ConnectClicked(lb.reload)
 	lb.status = gtk.NewBox(gtk.OrientationVertical, 12)
 	lb.status.AddCSSClass("lightbox-status")
@@ -501,7 +510,8 @@ func (lb *lightbox) resetItem() {
 	lb.fullDone, lb.thumbDone = false, false
 	lb.setBusy(false, 0)
 	lb.status.SetVisible(false)
-	lb.play.SetVisible(false)
+	lb.setShown(&lb.play.Widget, false)
+	lb.fullPath, lb.fullBox = "", [2]int{}
 }
 
 // cancelOwnDownload cancels the download this lightbox started for the
@@ -513,7 +523,7 @@ func (lb *lightbox) cancelOwnDownload() {
 	lb.startedDL = false
 	d := mediaDownloadsFor(lb.h)
 	k := mediaKey{lb.chat.ID, lb.msg.ID}
-	if d.Downloading(k.chat, k.msg) && d.holds[k] == 0 {
+	if d.Downloading(k.chat, k.msg) && !d.Held(k.chat, k.msg) {
 		d.Cancel(k.chat, k.msg)
 	}
 }
@@ -540,8 +550,20 @@ func (lb *lightbox) step(older bool) {
 // updateNav shows the side buttons that can move (none without a
 // gallery).
 func (lb *lightbox) updateNav() {
-	lb.prev.SetVisible(lb.gal != nil && lb.nav.HasOlder())
-	lb.next.SetVisible(lb.gal != nil && lb.nav.HasNewer())
+	lb.setShown(&lb.prev.Widget, lb.gal != nil && lb.nav.HasOlder())
+	lb.setShown(&lb.next.Widget, lb.gal != nil && lb.nav.HasNewer())
+}
+
+// setShown shows or hides w; hiding the focused widget (a side button
+// reached with Tab and pressed to the end) gives the focus back to the
+// lightbox, so its keys keep working.
+func (lb *lightbox) setShown(w *gtk.Widget, on bool) {
+	if !on && w.IsFocus() && lb.root.Mapped() {
+		w.SetVisible(false)
+		lb.root.GrabFocus()
+		return
+	}
+	w.SetVisible(on)
 }
 
 // pageNav asks the gallery for older/newer neighbours when the shown
@@ -564,7 +586,7 @@ func (lb *lightbox) pageNav() {
 					log.Printf("lightbox gallery %s: %v", chatID, err)
 					lb.nav.SetEnd(true) // no retry loop; reopening the lightbox retries
 				} else {
-					lb.nav.AddPage(page, true, len(page) < navPageSize)
+					lb.nav.AddPageFrom(page, true, len(page) < navPageSize, *c) // dropped: asked again below
 				}
 				lb.updateNav()
 				lb.pageNav()
@@ -590,7 +612,7 @@ func (lb *lightbox) pageNav() {
 					}
 					lb.nav.SetEnd(false)
 				} else {
-					lb.nav.AddPage(newer, false, top)
+					lb.nav.AddPageFrom(newer, false, top, above) // dropped: asked again below
 				}
 				lb.updateNav()
 				lb.pageNav()
@@ -669,10 +691,24 @@ func (lb *lightbox) release() {
 		lb.relayout = 0
 	}
 	lb.untrap()
+	lb.giveBackFocus()
 	if s := lightboxSlotOf(lb.h); s.cur == lb {
 		s.cur = nil
 	}
 	callIf(lb.onClosed)
+}
+
+// giveBackFocus returns the focus to the widget that had it when the
+// lightbox opened, while it is still shown and focusable.
+func (lb *lightbox) giveBackFocus() {
+	if lb.restoreFocus == nil {
+		return
+	}
+	w := gtk.BaseWidget(lb.restoreFocus)
+	lb.restoreFocus = nil
+	if w.Mapped() && w.Focusable() && w.CanFocus() && w.Sensitive() {
+		w.GrabFocus()
+	}
 }
 
 // trap makes the full-page layer transparent (the backdrop dims the

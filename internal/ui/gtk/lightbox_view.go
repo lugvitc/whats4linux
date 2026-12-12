@@ -52,7 +52,7 @@ func (lb *lightbox) load() {
 		lb.fullDone = true
 		lb.setStatus(i18n.T("Media expired"), false)
 	default:
-		lb.withFile(lb.decodeFull)
+		lb.withFile(lb.decodeFull, nil)
 	}
 }
 
@@ -121,7 +121,9 @@ func (lb *lightbox) fetchThumb(path string, asked bool) {
 // service it goes through FetchMedia first (it downloads a remote file,
 // re-downloads an evicted one and keeps a used one from eviction);
 // progress shows meanwhile. Without one only a ready LocalPath is used.
-func (lb *lightbox) withFile(f func(path string)) {
+// idle (optional) runs when it ends without a file and without a status
+// to show: no media service, or the download was cancelled.
+func (lb *lightbox) withFile(f func(path string), idle func()) {
 	md := lb.msg.Media
 	d := mediaDownloadsFor(lb.h)
 	if !d.Available() {
@@ -129,6 +131,7 @@ func (lb *lightbox) withFile(f func(path string)) {
 			f(md.LocalPath)
 		} else {
 			lb.fullDone = true
+			callIf(idle)
 		}
 		return
 	}
@@ -154,6 +157,7 @@ func (lb *lightbox) withFile(f func(path string)) {
 			lb.setStatus(i18n.T("Media expired"), false)
 		case errors.Is(err, context.Canceled):
 			lb.fullDone = true
+			callIf(idle)
 		default:
 			if err != nil {
 				log.Printf("lightbox %s/%s: %v", lb.chat.ID, lb.msg.ID, err)
@@ -176,6 +180,7 @@ func (lb *lightbox) decodeFull(path string) {
 	if lb.tex == nil {
 		lb.setBusy(true, 0)
 	}
+	lb.fullPath, lb.fullBox = path, [2]int{bw, bh}
 	gen := lb.gen
 	lb.tickets = append(lb.tickets, lb.loader.Load(req, func(t cachedTexture, err error) {
 		if gen != lb.gen {
@@ -196,6 +201,31 @@ func (lb *lightbox) decodeFull(path string) {
 		}
 		lb.setTexture(&t, true)
 	}))
+}
+
+// redecodeGrowth is how much larger the decode box must get (a larger
+// window or a higher scale factor) before the full picture is decoded
+// again: 25 % on a side the last decode filled.
+const redecodeGrowth = 1.25
+
+// maybeRedecode decodes the shown full picture again when the viewport
+// grew enough that the last decode, limited by its box, is now too
+// small. Bounded: the box never exceeds maxLightboxDecode, the current
+// picture stays shown meanwhile, and only one decode runs at a time.
+func (lb *lightbox) maybeRedecode(vw, vh int) {
+	t := lb.tex
+	if !lb.full || !lb.fullDone || lb.fullPath == "" || t == nil || lb.loader == nil {
+		return
+	}
+	bw, bh := lightboxDecodeBox(vw, vh, lb.scale())
+	old := lb.fullBox
+	limitedW, limitedH := t.W >= old[0], t.H >= old[1] // fitContain filled that side
+	grewW := float64(bw) >= float64(old[0])*redecodeGrowth
+	grewH := float64(bh) >= float64(old[1])*redecodeGrowth
+	if (limitedW && grewW) || (limitedH && grewH) {
+		lb.fullDone = false
+		lb.decodeFull(lb.fullPath)
+	}
 }
 
 // setTexture shows t (nil: nothing) and lays the picture out again.
@@ -262,7 +292,7 @@ func (lb *lightbox) togglePlay() {
 // startVideo downloads the video if needed, then plays it inline (or
 // opens it in the desktop's player when no inline player is set).
 func (lb *lightbox) startVideo() {
-	lb.play.SetVisible(false)
+	lb.setShown(&lb.play.Widget, false)
 	lb.status.SetVisible(false)
 	gif := lb.msg.Media.GIF
 	lb.withFile(func(path string) {
@@ -279,7 +309,18 @@ func (lb *lightbox) startVideo() {
 		lb.videoSlot.Append(v.Widget())
 		lb.videoSlot.SetVisible(true)
 		lb.sw.SetVisible(false)
-	})
+	}, lb.videoIdle)
+}
+
+// videoIdle: the video could not be fetched and there is no error to
+// show. Without a media service it cannot be played here (say so);
+// after a cancelled download the play button comes back to try again.
+func (lb *lightbox) videoIdle() {
+	if !mediaDownloadsFor(lb.h).Available() {
+		lb.setStatus(i18n.T("Media unavailable"), false)
+		return
+	}
+	lb.play.SetVisible(true)
 }
 
 // --- layout and zoom -------------------------------------------------
@@ -336,6 +377,7 @@ func (lb *lightbox) layout() {
 		return // laid out once allocated (adjChanged)
 	}
 	lb.vw, lb.vh = vw, vh
+	lb.maybeRedecode(vw, vh)
 	iw, ih := lb.naturalSize()
 	lb.fw, lb.fh = fitSize(iw, ih, vw, vh)
 	fw, fh := float64(lb.fw), float64(lb.fh)
@@ -427,13 +469,7 @@ func (lb *lightbox) installGestures() {
 	drag := gtk.NewGestureDrag()
 	drag.SetButton(gdk.BUTTON_PRIMARY)
 	drag.ConnectDragBegin(func(_, _ float64) { lb.dragZ = lb.z })
-	drag.ConnectDragUpdate(func(dx, dy float64) {
-		if lb.dragZ.Zoomed() {
-			vw, vh, iw, ih := lb.geom()
-			lb.z = lb.dragZ.Pan(dx, dy, vw, vh, iw, ih)
-			lb.applyScroll()
-		}
-	})
+	drag.ConnectDragUpdate(lb.dragged)
 	lb.sw.AddController(drag)
 
 	motion := gtk.NewEventControllerMotion()
@@ -452,12 +488,31 @@ func (lb *lightbox) installGestures() {
 	pinch.ConnectBegin(func(*gdk.EventSequence) { lb.pinchZ = lb.z })
 	pinch.ConnectScaleChanged(func(scale float64) {
 		x, y, ok := pinch.BoundingBoxCenter()
-		if !ok || lb.z.Scale <= 0 {
-			return
+		if ok {
+			lb.pinched(scale, x, y)
 		}
-		lb.zoomAt(lb.pinchZ.norm().Scale*scale/lb.z.norm().Scale, x, y)
 	})
 	lb.sw.AddController(pinch)
+}
+
+// dragged pans a picture that was zoomed when the drag began by the
+// drag's offset (dx,dy).
+func (lb *lightbox) dragged(dx, dy float64) {
+	if lb.closed || !lb.dragZ.Zoomed() {
+		return
+	}
+	vw, vh, iw, ih := lb.geom()
+	lb.z = lb.dragZ.Pan(dx, dy, vw, vh, iw, ih)
+	lb.applyScroll()
+}
+
+// pinched zooms to the pinch's scale (relative to the zoom when it
+// began) at the fingers' centre (x,y).
+func (lb *lightbox) pinched(scale, x, y float64) {
+	if lb.closed || lb.z.Scale <= 0 || !finite(scale) || scale <= 0 {
+		return
+	}
+	lb.zoomAt(lb.pinchZ.norm().Scale*scale/lb.z.norm().Scale, x, y)
 }
 
 // clicked handles a click at viewport point (x,y): on the picture it

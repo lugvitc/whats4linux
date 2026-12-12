@@ -579,8 +579,8 @@ func TestLoaderStaleResultDropped(t *testing.T) {
 	l := newMediaLoader(q.post, dec.decode, fakeWrap)
 	l.workers = 1
 	ran := 0
-	// A running job whose ticket is cancelled: decoded and cached, but the
-	// callback never runs.
+	// A running job whose ticket is cancelled: decoded, but neither
+	// cached nor delivered.
 	cancel := l.Load(imageRequest{Path: "run", W: 4, H: 4}, func(cachedTexture, error) { ran++ })
 	<-dec.started
 	cancel()
@@ -593,8 +593,8 @@ func TestLoaderStaleResultDropped(t *testing.T) {
 	if ran != 0 {
 		t.Fatal("cancelled callback ran")
 	}
-	if _, ok := l.Cached(imageRequest{Path: "run", W: 4, H: 4}); !ok {
-		t.Fatal("running result not cached")
+	if _, ok := l.Cached(imageRequest{Path: "run", W: 4, H: 4}); ok {
+		t.Fatal("result nobody waits for was cached")
 	}
 	q.none(t)
 	if dec.n() != 1 || !l.Idle() {
@@ -851,5 +851,42 @@ func TestGlibAfter(t *testing.T) {
 	pump(60 * time.Millisecond)
 	if fired != 1 {
 		t.Fatalf("fired %d", fired)
+	}
+}
+
+// TestLoaderSkipsCacheWithoutWaiters: a decode whose every ticket was
+// cancelled is not wrapped or cached; one with a live waiter is, and a
+// later request for the abandoned one decodes again.
+func TestLoaderSkipsCacheWithoutWaiters(t *testing.T) {
+	q := make(mediaQueue, 16)
+	dec := &fakeDecoder{gate: make(chan struct{}), started: make(chan textureKey, 16)}
+	wraps := 0
+	l := newMediaLoader(q.post, dec.decode, func(d decodeResult) cachedTexture { wraps++; return fakeWrap(d) })
+	l.workers = 1
+	big := imageRequest{Path: "big", W: 64, H: 64, Scale: 1}
+	c1 := l.Load(big, func(cachedTexture, error) { t.Error("abandoned callback ran") })
+	c2 := l.Load(big, func(cachedTexture, error) { t.Error("abandoned callback ran") })
+	<-dec.started
+	c1()
+	c2()
+	dec.gate <- struct{}{}
+	q.run(t)
+	if _, ok := l.Cached(big); ok || wraps != 0 || l.cache.Len() != 0 || !l.Idle() {
+		t.Fatalf("abandoned: cached %v wraps %d", ok, wraps)
+	}
+	got := 0
+	l.Load(big, func(tx cachedTexture, err error) {
+		if err == nil && tx.W == 64 {
+			got++
+		}
+	})
+	<-dec.started
+	dec.gate <- struct{}{}
+	q.run(t)
+	if got != 1 || wraps != 1 || dec.n() != 2 {
+		t.Fatalf("live waiter: got %d wraps %d decodes %d", got, wraps, dec.n())
+	}
+	if _, ok := l.Cached(big); !ok {
+		t.Fatal("delivered result not cached")
 	}
 }

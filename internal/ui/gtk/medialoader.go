@@ -287,6 +287,9 @@ func (l *mediaLoader) decodeRemembered(k textureKey) (decodeResult, error) {
 }
 
 // finish runs on the main thread: wrap, cache, deliver to live waiters.
+// A result nobody waits for any more (every ticket cancelled while it
+// decoded) is neither wrapped nor cached: holding it would pin up to a
+// full picture's pixels for a texture nobody may ask for again.
 func (l *mediaLoader) finish(j *loadJob, res decodeResult, err error) {
 	l.mu.Lock()
 	l.posted--
@@ -296,6 +299,9 @@ func (l *mediaLoader) finish(j *loadJob, res decodeResult, err error) {
 	waiters := j.waiters
 	j.waiters = nil
 	l.mu.Unlock()
+	if len(waiters) == 0 {
+		return
+	}
 	var t cachedTexture
 	if err == nil {
 		t = l.wrap(res)

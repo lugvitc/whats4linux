@@ -6,6 +6,8 @@ package gtkui
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -45,8 +47,10 @@ func m4Message(t *testing.T, fb *fake.Backend, chatID, id string) model.Message 
 	return model.Message{}
 }
 
-// testLightbox opens msg in a component lightbox shown in a 900×700
-// window (no full UI: Host.ShowPage is a no-op).
+// testLightbox opens msg in a component lightbox with a 900×700 stage
+// (no full UI: Host.ShowPage is a no-op). The stage is sized by its own
+// size request, not by the window: a tiling compositor gives the window
+// whatever tile it likes.
 func testLightbox(t *testing.T, h *Host, chatID string, msg model.Message) *lightbox {
 	t.Helper()
 	lb, _ := testLightboxWin(t, h, chatID, msg)
@@ -64,11 +68,38 @@ func testLightboxWin(t *testing.T, h *Host, chatID string, msg model.Message) (*
 	win := gtk.NewWindow()
 	win.SetDefaultSize(900, 700)
 	win.SetChild(lb.root)
+	sizeLightbox(t, lb, testStageW, testStageH)
 	win.Present()
 	t.Cleanup(win.Destroy)
-	pumpUntil(t, "allocated", func() bool { return lb.root.Width() >= 800 && lb.root.Height() >= 600 })
-	pumpFor(20 * time.Millisecond) // the idle relayout after the first allocation
+	waitStage(t, lb, testStageW, testStageH)
 	return lb, win
+}
+
+// The component lightbox's stage size.
+const testStageW, testStageH = 900, 700
+
+// sizeLightbox makes lb's stage exactly w×h whatever the window's size:
+// the root asks for w×h and is placed at the top-left instead of filling
+// the window.
+func sizeLightbox(t *testing.T, lb *lightbox, w, h int) {
+	t.Helper()
+	lb.root.SetHAlign(gtk.AlignStart)
+	lb.root.SetVAlign(gtk.AlignStart)
+	lb.root.SetHExpand(false)
+	lb.root.SetVExpand(false)
+	lb.root.SetSizeRequest(w, h)
+}
+
+// waitStage waits until lb is w×h and its picture laid out on it (an
+// inline video hides the picture stage).
+func waitStage(t *testing.T, lb *lightbox, w, h int) {
+	t.Helper()
+	pumpUntil(t, fmt.Sprintf("a %d×%d stage", w, h), func() bool {
+		if lb.root.Width() != w || lb.root.Height() != h {
+			return false
+		}
+		return !lb.sw.Visible() || (lb.vw == w && lb.vh == h && lb.relayout == 0)
+	})
 }
 
 func TestLightboxOpensAndCloses(t *testing.T) {
@@ -226,7 +257,7 @@ func TestLightboxZoomKeys(t *testing.T) {
 	registerLightboxForTest(t)
 	fb := lbFake(t)
 	h := mediaContext(fb).host()
-	lb, win := testLightboxWin(t, h, fake.M4ChatID, m4Message(t, fb, fake.M4ChatID, fake.M4MsgImage))
+	lb := testLightbox(t, h, fake.M4ChatID, m4Message(t, fb, fake.M4ChatID, fake.M4MsgImage))
 	pumpUntil(t, "full picture", func() bool { return lb.full && lb.settled() })
 	// 640×360 fits unscaled.
 	if lb.fw != 640 || lb.fh != 360 {
@@ -276,8 +307,11 @@ func TestLightboxZoomKeys(t *testing.T) {
 		t.Fatalf("ctrl+touchpad out %v", lb.z.Scale)
 	}
 	// A resize lays the picture out again.
-	win.SetDefaultSize(500, 400)
-	pumpUntil(t, "relayout", func() bool { return lb.vw < 600 && lb.fw < 640 })
+	lb.root.SetSizeRequest(500, 400)
+	waitStage(t, lb, 500, 400)
+	if lb.fw > 460 { // 92 % of 500
+		t.Fatalf("relayout: fitted %d×%d on 500×400", lb.fw, lb.fh)
+	}
 }
 
 func TestLightboxRemoteDownloads(t *testing.T) {
@@ -537,8 +571,18 @@ func TestLightboxPageGTK(t *testing.T) {
 	}
 	runUISteps(t, fb, Options{SelectChat: fake.M4ChatID},
 		steps(stepLoaded, stepOpen(fake.M4ChatID),
+			uiStep{"focus the composer", func(u *ui) bool {
+				u.chatView.input.focus()
+				return u.chatView.input.view.IsFocus()
+			}},
 			open(fake.M4MsgImage), shown,
 			uiStep{"Escape", func(u *ui) bool { lb.key(gdk.KEY_Escape, 0); return true }}, gone("Escape"),
+			uiStep{"focus given back", func(u *ui) bool {
+				if !u.chatView.input.view.IsFocus() {
+					failf("focus not given back to the composer: %T", u.window.Focus())
+				}
+				return true
+			}},
 			open(fake.M4MsgImage), shown,
 			uiStep{"app escape", func(u *ui) bool { return u.escape() }}, gone("app Escape"),
 			open(fake.M4MsgImagePortrait), shown,
@@ -585,5 +629,305 @@ func TestLightboxBrokenAndExpired(t *testing.T) {
 	lb.togglePlay() // nothing to play
 	if lb.video != nil {
 		t.Fatal("played an expired video")
+	}
+}
+
+func TestLightboxButtonsKeepKeyboardFocus(t *testing.T) {
+	testUI(t)
+	registerLightboxForTest(t)
+	fb := lbFake(t)
+	h := mediaContext(fb).host()
+	lb := testLightbox(t, h, fake.M4ChatID, m4Message(t, fb, fake.M4ChatID, fake.M4MsgImagePortrait))
+	navIdle := func() bool { return !lb.olderBusy && !lb.newerBusy }
+	pumpUntil(t, "neighbours", func() bool { return navIdle() && lb.nav.Len() == 5 })
+	// A click never moves the focus off the lightbox.
+	for _, b := range []*gtk.Button{lb.prev, lb.next, lb.closeBtn, lb.save, lb.retry, lb.play} {
+		if b.FocusOnClick() {
+			t.Fatalf("%s takes the focus on click", b.TooltipText())
+		}
+	}
+	// A side button reached with Tab and pressed to the end hides: the
+	// focus goes back to the lightbox, whose keys work on.
+	lb.next.GrabFocus()
+	for lb.next.Visible() {
+		lb.step(false)
+		pumpUntil(t, "nav idle", navIdle)
+	}
+	if lb.msg.ID != fake.M4MsgVideo || !lb.root.IsFocus() {
+		t.Fatalf("at %s, root focus %v", lb.msg.ID, lb.root.IsFocus())
+	}
+	lb.prev.GrabFocus()
+	for lb.prev.Visible() {
+		lb.step(true)
+		pumpUntil(t, "nav idle", navIdle)
+	}
+	if lb.msg.ID != fake.M4MsgImage || !lb.root.IsFocus() {
+		t.Fatalf("at %s, root focus %v", lb.msg.ID, lb.root.IsFocus())
+	}
+	// A visible focused button keeps the focus.
+	lb.next.GrabFocus()
+	lb.updateNav()
+	if !lb.next.IsFocus() {
+		t.Fatal("visible button lost the focus")
+	}
+}
+
+func TestLightboxGestures(t *testing.T) {
+	testUI(t)
+	registerLightboxForTest(t)
+	fb := lbFake(t)
+	h := mediaContext(fb).host()
+	lb := testLightbox(t, h, fake.M4ChatID, m4Message(t, fb, fake.M4ChatID, fake.M4MsgImage))
+	pumpUntil(t, "full picture", func() bool { return lb.full && lb.settled() })
+	cx, cy := float64(lb.vw)/2, float64(lb.vh)/2
+
+	// Drag: nothing at fit; pans from where a zoomed drag began.
+	lb.dragZ = lb.z
+	lb.dragged(40, 40)
+	if lb.z.Zoomed() || lb.z.OffX != 0 {
+		t.Fatalf("drag at fit %+v", lb.z)
+	}
+	lb.setZoom(zoomState{Scale: 2})
+	lb.dragZ = lb.z
+	start := lb.z
+	lb.dragged(-50, -5) // the content is 1280×720: 20 px to pan vertically
+	if !fnear(lb.z.OffX, start.OffX+50) || !fnear(lb.z.OffY, start.OffY+5) {
+		t.Fatalf("drag %+v → %+v", start, lb.z)
+	}
+
+	// Pinch: relative to the zoom when it began, clamped, bad scales ignored.
+	lb.setZoom(fitZoom())
+	lb.pinchZ = lb.z
+	lb.pinched(1.5, cx, cy)
+	if !fnear(lb.z.Scale, 1.5) {
+		t.Fatalf("pinch 1.5 → %v", lb.z.Scale)
+	}
+	lb.pinched(3, cx, cy)
+	if !fnear(lb.z.Scale, 3) {
+		t.Fatalf("pinch 3 → %v", lb.z.Scale)
+	}
+	lb.pinched(100, cx, cy)
+	if !fnear(lb.z.Scale, maxZoom) {
+		t.Fatalf("pinch clamps %v", lb.z.Scale)
+	}
+	for _, bad := range []float64{0, -1, math.NaN(), math.Inf(1)} {
+		lb.pinched(bad, cx, cy)
+		if !fnear(lb.z.Scale, maxZoom) {
+			t.Fatalf("pinch %v changed the zoom: %v", bad, lb.z.Scale)
+		}
+	}
+	lb.pinched(0.1, cx, cy)
+	if lb.z.Zoomed() {
+		t.Fatalf("pinch out %v", lb.z.Scale)
+	}
+
+	// Scroll without Ctrl at fit, or on a closed lightbox: not handled.
+	if lb.scrolled(0, 1, 0, gdk.ScrollUnitWheel) {
+		t.Fatal("scroll at fit handled")
+	}
+	// Clicks: backdrop closes; a closed lightbox ignores everything.
+	lb.clicked(2, 2)
+	if !lb.closed {
+		t.Fatal("backdrop click")
+	}
+	z := lb.z
+	lb.dragged(10, 10)
+	lb.pinched(2, cx, cy)
+	lb.clicked(cx, cy)
+	if lb.scrolled(0, -1, gdk.ControlMask, gdk.ScrollUnitWheel) || lb.z != z {
+		t.Fatal("closed lightbox reacted")
+	}
+}
+
+func TestLightboxRedecodesOnGrowth(t *testing.T) {
+	testUI(t)
+	registerLightboxForTest(t)
+	fb := lbFake(t)
+	h := mediaContext(fb).host()
+	lb, _ := testLightboxWin(t, h, fake.M4ChatID, m4Message(t, fb, fake.M4ChatID, fake.M4MsgImage))
+	pumpUntil(t, "full picture", func() bool { return lb.full && lb.settled() })
+	// A tiny stage: decoded again (Retry) at a small box (4× the stage
+	// at the window's scale), the picture (640×360) is limited by it.
+	lb.root.SetSizeRequest(40, 40)
+	waitStage(t, lb, 40, 40)
+	lb.reload()
+	pumpUntil(t, "small decode", func() bool { return lb.full && lb.settled() })
+	bw, bh := lightboxDecodeBox(40, 40, lb.scale())
+	if bw >= 640 {
+		t.Skipf("scale %d: the smallest box does not limit the picture", lb.scale())
+	}
+	if lb.tex.W != bw || lb.fullBox != [2]int{bw, bh} {
+		t.Fatalf("small decode %d×%d box %v want %d", lb.tex.W, lb.tex.H, lb.fullBox, bw)
+	}
+	// Grown a little (< 25 %): kept.
+	lb.root.SetSizeRequest(44, 44)
+	waitStage(t, lb, 44, 44)
+	if !lb.fullDone || lb.fullBox != [2]int{bw, bh} {
+		t.Fatalf("redecoded on small growth: %v", lb.fullBox)
+	}
+	// Grown a lot: decoded again; the old picture stays shown meanwhile.
+	lb.root.SetSizeRequest(testStageW, testStageH)
+	waitStage(t, lb, testStageW, testStageH)
+	if lb.tex == nil {
+		t.Fatal("picture dropped while decoding again")
+	}
+	pumpUntil(t, "large decode", func() bool { return lb.full && lb.settled() && lb.tex.W == 640 })
+	// Not limited any more (the file is smaller than the box): growing
+	// further does not decode again.
+	box := lb.fullBox
+	lb.maybeRedecode(4000, 4000)
+	if !lb.fullDone || lb.fullBox != box {
+		t.Fatal("redecoded a picture its box did not limit")
+	}
+}
+
+func TestLightboxVideoWithoutFile(t *testing.T) {
+	testUI(t)
+	registerLightboxForTest(t)
+	prevPlayer, prevLaunch := lightboxPlayer, lightboxLaunch
+	t.Cleanup(func() { lightboxPlayer, lightboxLaunch = prevPlayer, prevLaunch })
+	lightboxPlayer = nil
+	launched := ""
+	lightboxLaunch = func(_ *gtk.Window, path string) { launched = path }
+
+	// No media service and no downloaded file: it says so.
+	h := mediaContext(&stubBackend{}).host()
+	video := model.Message{ID: "v", ChatID: "c@s.whatsapp.net", Kind: model.KindVideo, Media: &model.Media{State: model.MediaRemote}}
+	lb := testLightbox(t, h, "c@s.whatsapp.net", video)
+	if !lb.play.Visible() {
+		t.Fatal("no play button")
+	}
+	lb.togglePlay()
+	if lb.play.Visible() || !lb.status.Visible() || lb.statusMsg.Text() != "Media unavailable" || lb.retry.Visible() || launched != "" {
+		t.Fatalf("no service: play %v status %q", lb.play.Visible(), lb.statusMsg.Text())
+	}
+
+	// A download cancelled under it: the play button comes back.
+	fb := m4Fake(t, 300*time.Millisecond)
+	h2 := mediaContext(fb).host()
+	remote := m4Message(t, fb, fake.M4GroupID, fake.M4MsgRemote)
+	remote.Kind = model.KindVideo
+	lb = testLightbox(t, h2, fake.M4GroupID, remote)
+	lb.play.GrabFocus()
+	lb.togglePlay()
+	d := mediaDownloadsFor(h2)
+	pumpUntil(t, "downloading", func() bool { return d.Downloading(fake.M4GroupID, fake.M4MsgRemote) })
+	if lb.play.Visible() || !lb.root.IsFocus() {
+		t.Fatal("play button kept while downloading (or the focus lost)")
+	}
+	d.Cancel(fake.M4GroupID, fake.M4MsgRemote)
+	pumpUntil(t, "play again", func() bool { return lb.play.Visible() })
+	if lb.status.Visible() || launched != "" {
+		t.Fatalf("cancelled: status %q launched %q", lb.statusMsg.Text(), launched)
+	}
+}
+
+func TestLightboxLoadEdgeCases(t *testing.T) {
+	testUI(t)
+	registerLightboxForTest(t)
+	fb := m4Fake(t, 80*time.Millisecond)
+	h := mediaContext(fb).host()
+	image := m4Message(t, fb, fake.M4ChatID, fake.M4MsgImage)
+	lb := testLightbox(t, h, fake.M4ChatID, image)
+	pumpUntil(t, "full picture", func() bool { return lb.settled() })
+
+	// No media (a stale item): the status, nothing to load.
+	lb.show(model.Message{ID: "none", ChatID: fake.M4ChatID, Kind: model.KindImage})
+	if !lb.status.Visible() || lb.statusMsg.Text() != "Media unavailable" || !lb.settled() {
+		t.Fatalf("no media: %q", lb.statusMsg.Text())
+	}
+
+	// A thumbnail file evicted from its cache: asked from the backend again.
+	evicted := image
+	md := *image.Media
+	md.ThumbPath = filepath.Join(t.TempDir(), "gone.jpg")
+	evicted.Media = &md
+	lb.show(evicted)
+	pumpUntil(t, "thumbnail recreated", func() bool { return lb.thumbDone && lb.settled() })
+	if lb.tex == nil || !lb.full {
+		t.Fatal("picture missing after a recreated thumbnail")
+	}
+
+	// Moving on while the item still loads: its late results are ignored.
+	lb.show(m4Message(t, fb, fake.M4GroupID, fake.M4MsgRemote))
+	lb.show(image)
+	pumpUntil(t, "settled after a quick move", func() bool { return lb.settled() })
+	if lb.msg.ID != fake.M4MsgImage || !lb.full || lb.status.Visible() {
+		t.Fatalf("late results leaked: %s full %v", lb.msg.ID, lb.full)
+	}
+	pumpFor(200 * time.Millisecond) // the abandoned download finishes or is cancelled
+	if lb.msg.ID != fake.M4MsgImage || lb.status.Visible() {
+		t.Fatal("abandoned item changed the shown one")
+	}
+
+	// The server says expired only when asked.
+	expired := m4Message(t, fb, fake.M4GroupID, fake.M4MsgExpired)
+	emd := *expired.Media
+	emd.State = model.MediaRemote
+	expired.Media = &emd
+	lb.chat = model.Chat{ID: fake.M4GroupID}
+	lb.show(expired)
+	pumpUntil(t, "expired on fetch", func() bool { return lb.fullDone && lb.status.Visible() })
+	if lb.statusMsg.Text() != "Media expired" || lb.retry.Visible() {
+		t.Fatalf("expired on fetch: %q", lb.statusMsg.Text())
+	}
+
+	// A closed lightbox decodes nothing.
+	lb.close()
+	lb.decodeFull(md.LocalPath)
+	if lb.tex != nil {
+		t.Fatal("decoded after close")
+	}
+}
+
+// TestLightboxGestureSignals drives the stage's controllers through their
+// signals (the handlers the gestures call).
+func TestLightboxGestureSignals(t *testing.T) {
+	testUI(t)
+	registerLightboxForTest(t)
+	fb := lbFake(t)
+	h := mediaContext(fb).host()
+	lb := testLightbox(t, h, fake.M4ChatID, m4Message(t, fb, fake.M4ChatID, fake.M4MsgImage))
+	pumpUntil(t, "full picture", func() bool { return lb.full && lb.settled() })
+	cx, cy := float64(lb.vw)/2, float64(lb.vh)/2
+	ctrls := lb.sw.ObserveControllers()
+	emit := func(want string, signal string, args ...any) {
+		t.Helper()
+		for i := range ctrls.NItems() {
+			obj := ctrls.Item(i)
+			if obj == nil || obj.TypeFromInstance().Name() != want {
+				continue
+			}
+			obj.Emit(signal, args...)
+			return
+		}
+		t.Fatalf("no %s on the stage", want)
+	}
+	emit("GtkEventControllerMotion", "enter", cx, cy)
+	emit("GtkEventControllerMotion", "motion", cx+1, cy+1)
+	if lb.px != cx+1 || lb.py != cy+1 {
+		t.Fatalf("pointer %v,%v", lb.px, lb.py)
+	}
+	emit("GtkGestureClick", "released", 1, cx, cy) // on the picture: zoom
+	if !lb.z.Zoomed() {
+		t.Fatal("click did not zoom")
+	}
+	emit("GtkGestureClick", "released", 2, cx, cy) // a double click's second press: ignored
+	emit("GtkGestureDrag", "drag-begin", cx, cy)
+	start := lb.z
+	emit("GtkGestureDrag", "drag-update", -10.0, 0.0)
+	if !fnear(lb.z.OffX, start.OffX+10) {
+		t.Fatalf("drag %v → %v", start.OffX, lb.z.OffX)
+	}
+	lb.setZoom(zoomState{Scale: 2}) // 1280×720 on 900×700: room to pan both ways
+	before := lb.z
+	emit("GtkEventControllerScroll", "scroll", 0.0, 1.0)
+	if lb.z.OffY <= before.OffY {
+		t.Fatalf("wheel pan %+v → %+v", before, lb.z)
+	}
+	lb.pinchZ = lb.z                             // "begin" takes a GdkEventSequence, which cannot be emitted
+	emit("GtkGestureZoom", "scale-changed", 2.0) // no touch points: no centre, ignored
+	if !lb.z.Zoomed() || lb.closed {
+		t.Fatal("pinch without points changed the zoom")
 	}
 }
