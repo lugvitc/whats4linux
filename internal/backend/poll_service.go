@@ -25,6 +25,8 @@ var _ model.PollService = (*Backend)(nil)
 //
 // Errors: model.ErrInvalid, ErrNotReady (not logged in), ErrClosed, the
 // context's error, or the send error (the message is then StatusFailed).
+// ErrNotReady and a send error caused by a lost connection or a timeout
+// match errors.Is(err, model.ErrOffline).
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) SendPoll(ctx context.Context, chatID string, p model.NewPoll) (model.Message, error) {
 	p = pollTrimmed(p)
@@ -36,7 +38,7 @@ func (b *Backend) SendPoll(ctx context.Context, chatID string, p model.NewPoll) 
 	if m.Kind == model.KindPoll && m.Poll == nil { // the poll row could not be stored
 		m.Poll = &model.Poll{Question: p.Question, Options: slices.Clone(p.Options), SelectableCount: p.SelectableCount}
 	}
-	return m, err
+	return m, markOffline(err)
 }
 
 // pollTrimmed returns p with its question and options trimmed (a copy).

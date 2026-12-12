@@ -28,8 +28,9 @@ type Options struct {
 }
 
 // ErrNotReady is returned by operations that need a logged-in, connected
-// client (or a component that failed to start).
-var ErrNotReady = errors.New("backend: not ready")
+// client (or a component that failed to start). It matches
+// errors.Is(err, model.ErrOffline) (errors_offline.go).
+var ErrNotReady error = &offlineSentinel{msg: "backend: not ready"}
 
 // ErrClosed is returned by operations on a closed Backend.
 var ErrClosed = errors.New("backend: closed")

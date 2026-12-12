@@ -100,7 +100,8 @@ func (b *Backend) Poll(chatID, pollID string) (store.Poll, error) {
 
 // SendPollVote votes on a poll (selected option names; none = retract).
 // The vote is stored after the server accepted it, at the server timestamp.
-// Performs network and disk I/O; never call it on the GTK main thread.
+// Not logged in, a lost connection or a timeout match
+// errors.Is(err, model.ErrOffline). Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) SendPollVote(ctx context.Context, chatID, pollID string, selected []string) error {
 	ctx, done, opErr := b.op(ctx)
 	if opErr != nil {
@@ -133,7 +134,7 @@ func (b *Backend) SendPollVote(ctx context.Context, chatID, pollID string, selec
 	}
 	resp, err := b.sendMessage(ctx, chat, &waE2E.Message{PollUpdateMessage: vote}, whatsmeow.SendRequestExtra{})
 	if err != nil {
-		return fmt.Errorf("backend: send poll vote: %w", err)
+		return fmt.Errorf("backend: send poll vote: %w", markOffline(err))
 	}
 	if err := b.st().UpsertPollVote(chatID, pollID, b.ownJID(), selected, resp.Timestamp); err != nil {
 		return fmt.Errorf("backend: store poll vote: %w", err)
