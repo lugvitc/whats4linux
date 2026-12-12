@@ -62,10 +62,12 @@ func TestPollVoteError(t *testing.T) {
 		want string
 	}{
 		{fmt.Errorf("x: %w", model.ErrNotFound), "This poll is no longer available"},
-		{errors.New("backend: not ready"), "You're offline"},
-		{errors.New("send: websocket not connected"), "You're offline"},
+		{fmt.Errorf("backend: not ready: %w", model.ErrOffline), "You're offline"},
+		{model.ErrOffline, "You're offline"},
 		{fmt.Errorf("vote: %w", context.DeadlineExceeded), "You're offline"},
-		{errors.New("You are OFFLINE"), "You're offline"},
+		// Text is never matched: only model.ErrOffline means offline.
+		{errors.New("send: websocket not connected"), "Couldn't send your vote"},
+		{errors.New("You are OFFLINE"), "Couldn't send your vote"},
 		{errors.New("server said no"), "Couldn't send your vote"},
 		{model.ErrUnsupported, "Couldn't send your vote"},
 	}
@@ -74,7 +76,7 @@ func TestPollVoteError(t *testing.T) {
 			t.Errorf("%v: %q", c.err, got)
 		}
 	}
-	if pollOffline(nil) {
+	if isOffline(nil) {
 		t.Fatal("nil is offline")
 	}
 }
@@ -83,7 +85,7 @@ func TestPollSendError(t *testing.T) {
 	if got := pollSendError(fmt.Errorf("x: %w", model.ErrInvalid)); got != "Check the question and the options" {
 		t.Fatal(got)
 	}
-	if got := pollSendError(errors.New("backend: not ready")); got != "You're offline" {
+	if got := pollSendError(fmt.Errorf("send: %w", model.ErrOffline)); got != "You're offline" {
 		t.Fatal(got)
 	}
 	if got := pollSendError(errors.New("boom")); got != "Couldn't send the poll" {

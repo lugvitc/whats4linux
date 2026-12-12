@@ -402,8 +402,11 @@ func callOwnChat(chatID string) bool {
 
 // callActionError is the toast after a failed call action.
 func callActionError(b callButton, err error) string {
-	if errors.Is(err, model.ErrUnsupported) {
+	switch {
+	case errors.Is(err, model.ErrUnsupported):
 		return i18n.T("Calls aren't available")
+	case isOffline(err):
+		return i18n.T("You're offline")
 	}
 	switch b {
 	case callAnswer:

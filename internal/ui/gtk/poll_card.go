@@ -434,30 +434,10 @@ func pollVoteError(err error) string {
 	switch {
 	case errors.Is(err, model.ErrNotFound):
 		return i18n.T("This poll is no longer available")
-	case pollOffline(err):
+	case isOffline(err):
 		return i18n.T("You're offline")
 	}
 	return i18n.T("Couldn't send your vote")
-}
-
-// pollOffline reports whether err means the session is not connected
-// (the backend's ErrNotReady, whatsmeow's "websocket not connected", a
-// timeout). The UI cannot import the backend, so its errors are matched
-// by text.
-func pollOffline(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	s := strings.ToLower(err.Error())
-	for _, sub := range []string{"not ready", "not connected", "offline", "no connection"} {
-		if strings.Contains(s, sub) {
-			return true
-		}
-	}
-	return false
 }
 
 // pollVoterName names a voter: "You", else the known name, else

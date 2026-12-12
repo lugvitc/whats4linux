@@ -7,6 +7,7 @@ package gtkui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -165,7 +166,7 @@ func TestContactShareSend(t *testing.T) {
 	isolateExtensions(t)
 	registerContactShareExtensions()
 	b := newCSTestFake(t)
-	b.sendErr = errors.New("backend: not ready")
+	b.sendErr = fmt.Errorf("backend: not ready: %w", model.ErrOffline)
 	var d *contactShareDialog
 	runUISteps(t, b, Options{}, steps(
 		stepLoaded,

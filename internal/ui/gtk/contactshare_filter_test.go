@@ -149,9 +149,9 @@ func TestContactShareError(t *testing.T) {
 		want string
 	}{
 		{fmt.Errorf("x: %w", model.ErrInvalid), "This contact has no phone number"},
-		{errors.New("backend: not ready"), "You're offline"},
+		{fmt.Errorf("backend: not ready: %w", model.ErrOffline), "You're offline"},
 		{fmt.Errorf("x: %w", context.DeadlineExceeded), "You're offline"},
-		{errors.New("websocket not connected"), "You're offline"},
+		{errors.New("websocket not connected"), "Couldn't share the contact"},
 		{fake.ErrClosed, "Couldn't share the contact"},
 		{errors.New("boom"), "Couldn't share the contact"},
 	}
@@ -160,7 +160,7 @@ func TestContactShareError(t *testing.T) {
 			t.Errorf("%v: %q", c.err, got)
 		}
 	}
-	if contactShareOffline(nil) {
+	if isOffline(nil) {
 		t.Fatal("nil offline")
 	}
 }

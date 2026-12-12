@@ -6,7 +6,6 @@ package gtkui
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -221,7 +220,7 @@ func TestPollVoteInFlightRebind(t *testing.T) {
 		t.Fatal("recycled row lost the vote in flight")
 	}
 	// Failure: back to the stored vote, error shown.
-	rec.answer <- errors.New("backend: not ready")
+	rec.answer <- fmt.Errorf("backend: not ready: %w", model.ErrOffline)
 	(<-q)()
 	if !slices.Equal(p.shown, []int{1}) || !p.errLabel.Visible() || p.errLabel.Text() != "You're offline" || !p.rows[0].btn.Sensitive() {
 		t.Fatalf("failure: %v %q", p.shown, p.errLabel.Text())
@@ -524,7 +523,7 @@ func TestPollDialogSend(t *testing.T) {
 	isolateExtensions(t)
 	registerPollExtensions()
 	b := newPollTestFake(t)
-	b.sendErr = errors.New("backend: not ready")
+	b.sendErr = fmt.Errorf("backend: not ready: %w", model.ErrOffline)
 	var d *pollDialog
 	runUISteps(t, b, Options{}, steps(
 		stepLoaded,
