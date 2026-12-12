@@ -114,10 +114,25 @@ func TestRosterCacheAndRefresh(t *testing.T) {
 	if r, ok := b.cachedRoster(rosterGroup); !ok || len(r.Members) != 4 {
 		t.Fatalf("failed fetch dropped the cache: %+v %v", r, ok)
 	}
-	// Not found maps to model.ErrNotFound.
+	// Backoff: within rosterRetryAfter the failure is returned without a
+	// fetch (maxAge 0 too) and refreshRosterAsync skips.
+	n := g.count("GetGroupInfo")
+	clk.add(rosterRetryAfter - time.Second)
+	if _, err := b.roster(ctx, rosterGroup, 0); !errors.Is(err, boom) {
+		t.Fatalf("backoff error %v", err)
+	}
+	b.refreshRosterAsync(rosterGroup, func(groupRoster) { t.Error("callback during backoff") })
+	if g.count("GetGroupInfo") != n {
+		t.Fatal("fetched during backoff")
+	}
+	clk.add(2 * time.Second)
+	// Not found maps to model.ErrNotFound and drops the stale roster.
 	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, whatsmeow.ErrGroupNotFound }
 	if _, err := b.roster(ctx, rosterGroup, 0); !errors.Is(err, model.ErrNotFound) {
 		t.Fatalf("not found: %v", err)
+	}
+	if _, ok := b.cachedRoster(rosterGroup); ok {
+		t.Fatal("roster of a missing group still served")
 	}
 	// Non-group chats and garbage are invalid, without network.
 	before := g.count("GetGroupInfo")
@@ -330,5 +345,111 @@ func TestRosterPerSession(t *testing.T) {
 	b.cur().values.clear() // what session.close does on Logout
 	if _, ok := b.cachedRoster(rosterGroup); ok {
 		t.Fatal("roster survived the session")
+	}
+}
+
+func TestRosterNotMember(t *testing.T) {
+	b, g, clk := newGroupFake(t)
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return lidGroupInfo(true), nil }
+	ctx := context.Background()
+	r, err := b.roster(ctx, rosterGroup, rosterMaxAge)
+	if err != nil || !r.SelfMember || !r.SelfAdmin {
+		t.Fatalf("member roster %+v %v", r, err)
+	}
+	// Removed from the group: a cached not-member roster, nil error.
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, whatsmeow.ErrNotInGroup }
+	r, err = b.roster(ctx, rosterGroup, 0)
+	if err != nil || r.SelfMember || r.SelfAdmin || len(r.Members) != 0 || !r.FetchedAt.Equal(clk.now()) {
+		t.Fatalf("not-member roster %+v %v", r, err)
+	}
+	if c, ok := b.cachedRoster(rosterGroup); !ok || c.SelfAdmin {
+		t.Fatalf("cached %+v %v", c, ok)
+	}
+	n := g.count("GetGroupInfo")
+	if _, err := b.roster(ctx, rosterGroup, rosterMaxAge); err != nil || g.count("GetGroupInfo") != n {
+		t.Fatal("not-member roster not cached")
+	}
+	// M5's admin cache learned it too.
+	if member, admin, known := b.admins().selfState(rosterGroup); !known || member || admin {
+		t.Fatalf("admin cache %v %v %v", member, admin, known)
+	}
+}
+
+func TestRosterWarmsAdminCacheAndBack(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return lidGroupInfo(true), nil }
+	ctx := context.Background()
+	if _, err := b.roster(ctx, rosterGroup, rosterMaxAge); err != nil {
+		t.Fatal(err)
+	}
+	// The roster fetch answers GroupDetails without another fetch.
+	info, err := b.GroupDetails(ctx, rosterGroup)
+	if err != nil || !info.SelfIsAdmin || len(info.Members) != 4 || g.count("GetGroupInfo") != 1 {
+		t.Fatalf("details %+v %v fetches=%d", info, err, g.count("GetGroupInfo"))
+	}
+	if admin, known := b.admins().isAdmin(rosterGroup, "777@s.whatsapp.net"); !known || !admin {
+		t.Fatal("admin cache not warmed")
+	}
+	// A GroupDetails fetch warms the roster of another group.
+	const other = "120363000000000002@g.us"
+	gi := pnGroupInfo()
+	gi.JID = jid(other)
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return gi, nil }
+	if _, err := b.GroupDetails(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	n := g.count("GetGroupInfo")
+	r, err := b.roster(ctx, other, rosterMaxAge)
+	if err != nil || len(r.Members) != 2 || r.LIDAddressed || g.count("GetGroupInfo") != n {
+		t.Fatalf("roster after details %+v %v fetches %d/%d", r, err, g.count("GetGroupInfo"), n)
+	}
+	b.warmRoster(other, nil, model.GroupInfo{}) // nil metadata: ignored
+	if r, _ := b.cachedRoster(other); len(r.Members) != 2 {
+		t.Fatal("nil warm changed the roster")
+	}
+}
+
+func TestRefreshRosterAsyncSkipsFresh(t *testing.T) {
+	b, g, clk := newGroupFake(t)
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return lidGroupInfo(true), nil }
+	if _, err := b.roster(context.Background(), rosterGroup, rosterMaxAge); err != nil {
+		t.Fatal(err)
+	}
+	b.refreshRosterAsync(rosterGroup, func(groupRoster) { t.Error("callback for a fresh roster") })
+	if g.count("GetGroupInfo") != 1 {
+		t.Fatal("fresh roster refetched")
+	}
+	clk.add(rosterMaxAge)
+	done := make(chan groupRoster, 1)
+	b.refreshRosterAsync(rosterGroup, func(r groupRoster) { done <- r })
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stale roster not refreshed")
+	}
+	if g.count("GetGroupInfo") != 2 {
+		t.Fatalf("fetches %d", g.count("GetGroupInfo"))
+	}
+}
+
+func TestRosterCancelledFetchNoBackoff(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, context.Canceled }
+	if _, err := b.roster(context.Background(), rosterGroup, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err %v", err)
+	}
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return lidGroupInfo(false), nil }
+	if _, err := b.roster(context.Background(), rosterGroup, 0); err != nil {
+		t.Fatalf("a cancellation started a backoff: %v", err)
+	}
+	// A group change forgets a failure.
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, errors.New("offline") }
+	if _, err := b.roster(context.Background(), rosterGroup, 0); err == nil {
+		t.Fatal("no error")
+	}
+	b.handleEvent(&events.GroupInfo{JID: jid(rosterGroup)})
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return lidGroupInfo(true), nil }
+	if r, err := b.roster(context.Background(), rosterGroup, rosterMaxAge); err != nil || !r.SelfAdmin {
+		t.Fatalf("after change: %+v %v", r, err)
 	}
 }

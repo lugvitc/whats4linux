@@ -436,3 +436,30 @@ func TestChatListRandomizedDiffKeepsModelInSync(t *testing.T) {
 		m.sync(t, l)
 	}
 }
+
+// One rule for the open chat: a refresh (set) or an update (apply) zeroes
+// its count but keeps the marked-unread dot; only selecting it (which
+// calls MarkRead) clears the dot.
+func TestOpenChatKeepsMarkUntilRead(t *testing.T) {
+	l := newChatList()
+	l.set(testChats())
+	if _, ok := l.selectChat("a@s.whatsapp.net"); !ok {
+		t.Fatal("select")
+	}
+	marked := testChats()
+	marked[0].MarkedUnread, marked[0].Unread = true, 2 // marked on the phone while open
+	l.set(marked)
+	if c, _ := l.chat("a@s.whatsapp.net"); c.Unread != 0 || !c.MarkedUnread {
+		t.Fatalf("after refresh: %+v", c)
+	}
+	upd := marked[0]
+	upd.Unread = 4
+	l.apply(model.Event{Type: model.EventChatUpdate, Chat: &upd})
+	if c, _ := l.chat("a@s.whatsapp.net"); c.Unread != 0 || !c.MarkedUnread {
+		t.Fatalf("after update: %+v", c)
+	}
+	// Reopening it reads it.
+	if c, _ := l.selectChat("a@s.whatsapp.net"); c.MarkedUnread || c.Unread != 0 {
+		t.Fatalf("after select: %+v", c)
+	}
+}

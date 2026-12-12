@@ -275,6 +275,7 @@ func (b *Backend) GroupDetails(ctx context.Context, chatID string) (model.GroupI
 		info.JID = id
 		b.storeRename(id, gi)
 		b.cacheGroup(cache, id, gi, info)
+		b.warmRoster(id, gi, info) // M3's roster shares the fetch
 		return info, nil
 	case errors.Is(err, whatsmeow.ErrNotInGroup):
 		return cache.markLeft(id, b.storedName(id), b.clock()), nil

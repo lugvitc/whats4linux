@@ -61,17 +61,14 @@ func TestHostExtTyped(t *testing.T) {
 	mustPanic(t, "nil mk", func() { hostExt[int](h, "k", nil) })
 }
 
-// The marked-unread dot is 10 px, green #25d366 (dark #21c063).
+// The marked-unread dot is 10 px in the badge colour (@accent).
 func TestUnreadDotCSS(t *testing.T) {
 	css, err := embeddedCSS("/assets")
 	if err != nil {
 		t.Fatal(err)
 	}
-	light := ".unread-dot {\n  min-width: 10px;\n  min-height: 10px;\n  border-radius: 9999px;\n  background-color: #25d366;\n}"
-	dark := ".dark .unread-dot {\n  background-color: #21c063;\n}"
-	for _, want := range []string{light, dark} {
-		if !strings.Contains(css, want) {
-			t.Errorf("stylesheet lacks %q", want)
-		}
+	want := ".unread-dot {\n  min-width: 10px;\n  min-height: 10px;\n  border-radius: 9999px;\n  background-color: @accent;\n}"
+	if !strings.Contains(css, want) {
+		t.Errorf("stylesheet lacks %q", want)
 	}
 }

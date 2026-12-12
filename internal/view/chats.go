@@ -252,6 +252,12 @@ func ClearUnread(chats []model.Chat, chatID string) []model.Chat {
 	return updateChat(chats, chatID, func(c *model.Chat) { c.Unread, c.MarkedUnread = 0, false })
 }
 
+// ZeroUnread zeroes the unread counter of a chat the user is looking at;
+// its marked-unread dot is kept (only reading it, ClearUnread, clears it).
+func ZeroUnread(chats []model.Chat, chatID string) []model.Chat {
+	return updateChat(chats, chatID, func(c *model.Chat) { c.Unread = 0 })
+}
+
 // ShowsUnread reports whether a chat-list row shows itself unread: a count
 // (Unread > 0, which beats the dot) or the marked-unread dot.
 func ShowsUnread(c model.Chat) bool { return c.Unread > 0 || c.MarkedUnread }

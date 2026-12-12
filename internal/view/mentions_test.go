@@ -125,8 +125,8 @@ func TestMemberLabelAndUser(t *testing.T) {
 		{Member{JID: pn("1555:12")}, "+1555", "1555"},
 		{Member{JID: "1555.0:3@s.whatsapp.net"}, "+1555", "1555"},
 		{Member{JID: "1555@lid", Name: "L"}, "L", "1555"},
-		{Member{JID: "1555@lid"}, "~1555", "1555"},
-		{Member{JID: "1555:4@lid"}, "~1555", "1555"},
+		{Member{JID: "1555@lid"}, "Unknown", "1555"},
+		{Member{JID: "1555:4@lid"}, "Unknown", "1555"},
 		{Member{JID: "15x@lid"}, "15x@lid", ""},
 		{Member{JID: "120363@g.us"}, "120363@g.us", ""},
 		{Member{JID: "1555"}, "1555", ""},
@@ -301,7 +301,7 @@ func TestMentionCandidatesLID(t *testing.T) {
 	if want := []string{pn("919800100100"), "4455@lid", "4456@lid"}; !slices.Equal(jids(got), want) {
 		t.Fatalf("empty query: %v, want %v", jids(got), want)
 	}
-	if got[1].Label() != "~4455" || got[2].Label() != "Priya" {
+	if got[1].Label() != "Unknown" || got[2].Label() != "Priya" {
 		t.Fatalf("labels %q %q", got[1].Label(), got[2].Label())
 	}
 	if got := MentionCandidates(members, "pri", 8); len(got) != 1 || got[0].JID != "4456@lid" {

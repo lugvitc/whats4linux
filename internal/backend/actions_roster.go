@@ -27,6 +27,10 @@ const rosterMaxAge = 10 * time.Minute
 // rosterFetchTimeout bounds one roster fetch (GetGroupInfo).
 const rosterFetchTimeout = 15 * time.Second
 
+// rosterRetryAfter is how long a failed fetch is not repeated: roster
+// calls return the failure at once, refreshRosterAsync skips.
+const rosterRetryAfter = 30 * time.Second
+
 // groupRoster is a group's participant list as last fetched. It is shared
 // by every caller and by the cache: treat it as read-only (never modify
 // Members or LIDUsers).
@@ -34,6 +38,7 @@ type groupRoster struct {
 	Members      []model.Member    // canonical JIDs, self included (admins first, as GroupDetails)
 	LIDUsers     map[string]string // LID user digits → "<digits>@lid" for members with a known LID
 	SelfAdmin    bool              // we are admin or super admin
+	SelfMember   bool              // we are a participant (false: left or removed; Members is then empty)
 	LIDAddressed bool              // GroupInfo.AddressingMode == types.AddressingModeLID
 	FetchedAt    time.Time         // zero after a group change notification (stale)
 
@@ -48,6 +53,14 @@ type rosterCache struct {
 	mu      sync.Mutex
 	m       map[string]groupRoster
 	flights map[string]*rosterFlight
+	failed  map[string]rosterFailure // last failed fetch per chat (backoff)
+}
+
+// rosterFailure is a failed fetch: roster calls within rosterRetryAfter
+// of at return err without fetching again.
+type rosterFailure struct {
+	at  time.Time
+	err error
 }
 
 // rosterFlight is one fetch in flight: waiters block on done; thens run
@@ -60,7 +73,7 @@ type rosterFlight struct {
 }
 
 func newRosterCache() *rosterCache {
-	return &rosterCache{m: map[string]groupRoster{}, flights: map[string]*rosterFlight{}}
+	return &rosterCache{m: map[string]groupRoster{}, flights: map[string]*rosterFlight{}, failed: map[string]rosterFailure{}}
 }
 
 // rosters is the current session's roster cache and that session.
@@ -81,10 +94,12 @@ func init() {
 	})
 }
 
-// markStale zeroes chatID's FetchedAt so the next roster call refetches.
+// markStale zeroes chatID's FetchedAt (and forgets a failure) so the next
+// roster call refetches.
 func (c *rosterCache) markStale(chatID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	delete(c.failed, chatID)
 	if r, ok := c.m[chatID]; ok {
 		r.FetchedAt = time.Time{}
 		c.m[chatID] = r
@@ -98,13 +113,40 @@ func (c *rosterCache) get(chatID string) (groupRoster, bool) {
 	return r, ok
 }
 
+// fresh returns chatID's cached roster when fetched less than maxAge
+// before now, or the failure of a fetch less than rosterRetryAfter ago;
+// ok is false when a fetch is due.
+func (c *rosterCache) fresh(chatID string, maxAge time.Duration, now time.Time) (r groupRoster, err error, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if f, failed := c.failed[chatID]; failed && now.Sub(f.at) < rosterRetryAfter {
+		return groupRoster{}, f.err, true
+	}
+	if r, cached := c.m[chatID]; cached && maxAge > 0 && !r.FetchedAt.IsZero() && now.Sub(r.FetchedAt) < maxAge {
+		return r, nil, true
+	}
+	return groupRoster{}, nil, false
+}
+
+// put caches a fetched roster (a success clears any failure).
+func (c *rosterCache) put(chatID string, r groupRoster) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.m[chatID] = r
+	delete(c.failed, chatID)
+}
+
 // roster returns chatID's roster: the cached one when it was fetched less
 // than maxAge ago, else a fresh one from WhatsApp (GetGroupInfo; concurrent
 // callers share one fetch, bounded by 15 s). maxAge <= 0 always fetches.
-// Errors: model.ErrInvalid (not a group JID), model.ErrNotFound (no such
-// group), ctx's error (the shared fetch keeps running for the others),
-// ErrNotReady / ErrClosed, or the fetch error (offline, not a member). A
-// failed fetch leaves the cached roster in place (see cachedRoster).
+// When we are no longer a participant the roster has SelfMember false and
+// no members (cached like any other result, nil error). A failed fetch is
+// not repeated for rosterRetryAfter: calls in that window return its error
+// at once (maxAge <= 0 included). Errors: model.ErrInvalid (not a group
+// JID), model.ErrNotFound (no such group: the cached roster is dropped),
+// ctx's error (the shared fetch keeps running for the others), ErrNotReady
+// / ErrClosed, or the fetch error (offline). Other failures leave the
+// cached roster in place (see cachedRoster).
 // Network I/O; never call it on the GTK main thread or whatsmeow's event
 // goroutine.
 func (b *Backend) roster(ctx context.Context, chatID string, maxAge time.Duration) (groupRoster, error) {
@@ -117,8 +159,8 @@ func (b *Backend) roster(ctx context.Context, chatID string, maxAge time.Duratio
 	}
 	id := j.String()
 	c, s := b.rosters()
-	if r, ok := c.get(id); ok && maxAge > 0 && !r.FetchedAt.IsZero() && b.clock().Sub(r.FetchedAt) < maxAge {
-		return r, nil
+	if r, err, ok := c.fresh(id, maxAge, b.clock()); ok {
+		return r, err
 	}
 	f := b.rosterFlight(s, c, j, nil)
 	select {
@@ -142,15 +184,21 @@ func (b *Backend) cachedRoster(chatID string) (groupRoster, bool) {
 // refreshRosterAsync fetches chatID's roster in the background (joining a
 // fetch already in flight: at most one per chat, bounded by 15 s) and
 // calls then (optional) with it on success, on the fetching goroutine
-// (not the event goroutine; it may do local I/O and publish). Failures are
-// logged at debug level. Non-group chats are ignored. It never blocks, so
-// it may be called from whatsmeow's event goroutine.
+// (not the event goroutine; it may do local I/O and publish). It does
+// nothing — then is not called — when the cached roster is younger than
+// rosterMaxAge (use cachedRoster) or a fetch failed less than
+// rosterRetryAfter ago. Failures are logged at debug level. Non-group
+// chats are ignored. It never blocks, so it may be called from whatsmeow's
+// event goroutine.
 func (b *Backend) refreshRosterAsync(chatID string, then func(groupRoster)) {
 	j, err := parseGroupJID(chatID)
 	if err != nil {
 		return
 	}
 	c, s := b.rosters()
+	if _, _, ok := c.fresh(j.String(), rosterMaxAge, b.clock()); ok {
+		return
+	}
 	b.rosterFlight(s, c, j, then)
 }
 
@@ -202,21 +250,41 @@ func (b *Backend) fetchRoster(s *session, j types.JID) (groupRoster, error) {
 	ctx, cancel := context.WithTimeout(base, rosterFetchTimeout)
 	defer cancel()
 	gi, err := b.fetchGroupInfo(ctx, j)
+	id := j.String()
 	switch {
+	case err == nil:
+		// The same fetch answers M5's group details (admin checks).
+		info := b.groupInfoFrom(gi)
+		info.JID = id
+		b.cacheGroup(adminsOf(s), id, gi, info) // admin keys + disappearing timer too
+		return rosterOf(gi, info, b.clock()), nil
+	case errors.Is(err, whatsmeow.ErrNotInGroup):
+		adminsOf(s).markLeft(id, b.storedName(id), b.clock())
+		return groupRoster{LIDUsers: map[string]string{}, FetchedAt: b.clock(), pnLID: map[string]string{}}, nil
 	case errors.Is(err, whatsmeow.ErrGroupNotFound):
 		return groupRoster{}, fmt.Errorf("%w: group %s", model.ErrNotFound, j)
-	case err != nil:
-		return groupRoster{}, err
 	}
-	return b.rosterFrom(gi), nil
+	return groupRoster{}, err
 }
 
-// finishRoster ends flight f with (r, err): a success is cached, the
-// waiters are released and the success callbacks run (panics contained).
+// finishRoster ends flight f with (r, err): a success is cached; a
+// failure starts the retry backoff (not for cancellations and Close) and
+// "no such group" drops the cached roster; the waiters are released and
+// the success callbacks run (panics contained).
 func (b *Backend) finishRoster(c *rosterCache, id string, f *rosterFlight, r groupRoster, err error) {
 	c.mu.Lock()
-	if err == nil {
+	switch {
+	case err == nil:
 		c.m[id] = r
+		delete(c.failed, id)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded) && b.ctxDone(),
+		errors.Is(err, ErrClosed), errors.Is(err, errSessionEnded):
+		// the session or backend ended: nothing to remember
+	default:
+		if errors.Is(err, model.ErrNotFound) {
+			delete(c.m, id)
+		}
+		c.failed[id] = rosterFailure{at: b.clock(), err: err}
 	}
 	delete(c.flights, id)
 	thens := f.thens
@@ -232,15 +300,29 @@ func (b *Backend) finishRoster(c *rosterCache, id string, f *rosterFlight, r gro
 	}
 }
 
-// rosterFrom converts fetched group metadata (local I/O for names).
-func (b *Backend) rosterFrom(gi *types.GroupInfo) groupRoster {
-	info := b.groupInfoFrom(gi)
+// ctxDone reports whether the backend's lifetime context ended (Close).
+func (b *Backend) ctxDone() bool { return b.ctx != nil && b.ctx.Err() != nil }
+
+// warmRoster caches group gi (fetched elsewhere, e.g. GroupDetails) as
+// chatID's roster of the current session, with info its converted details.
+func (b *Backend) warmRoster(chatID string, gi *types.GroupInfo, info model.GroupInfo) {
+	if gi == nil {
+		return
+	}
+	c, _ := b.rosters()
+	c.put(chatID, rosterOf(gi, info, b.clock()))
+}
+
+// rosterOf builds a roster from fetched group metadata gi and its
+// converted details info (groupInfoFrom), as of at. Pure.
+func rosterOf(gi *types.GroupInfo, info model.GroupInfo, at time.Time) groupRoster {
 	r := groupRoster{
 		Members:      info.Members,
 		LIDUsers:     map[string]string{},
 		SelfAdmin:    info.SelfIsAdmin,
+		SelfMember:   info.SelfIsMember,
 		LIDAddressed: gi.AddressingMode == types.AddressingModeLID,
-		FetchedAt:    b.clock(),
+		FetchedAt:    at,
 		pnLID:        map[string]string{},
 	}
 	for _, p := range gi.Participants {
