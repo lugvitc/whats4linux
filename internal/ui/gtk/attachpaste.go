@@ -3,7 +3,6 @@ package gtkui
 import (
 	"context"
 	"log"
-	"slices"
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
@@ -77,31 +76,45 @@ func attachPaste(h *Host, clip *gdk.Clipboard) bool {
 		return true
 	case formats.ContainGType(gdk.GTypeFileList) || formats.ContainMIMEType("text/uri-list"):
 		clip.ReadValueAsync(context.Background(), gdk.GTypeFileList, int(coreglib.PriorityDefault), func(res gio.AsyncResulter) {
-			var paths []string
+			var files []*gio.File
 			if val, err := clip.ReadValueFinish(res); err == nil && val != nil {
 				if fl, ok := val.GoValue().(*gdk.FileList); ok {
-					paths = fileListPaths(fl)
+					files = fileListFiles(fl)
 				}
 			}
-			if !slices.ContainsFunc(paths, func(p string) bool { return p != "" }) {
-				attachPasteText(h, clip) // links, not local files: paste them as text
+			pasteText := attachPrefetchText(h, clip) // links, not local files: paste them as text
+			if len(files) == 0 {
+				pasteText()
 				return
 			}
-			c.StagePaths(chatID, paths, false)
+			c.stageResolvedOr(chatID, func() []string { return gfilePaths(files) }, false, pasteText)
 		})
 		return true
 	}
 	return false
 }
 
-// attachPasteText inserts the clipboard's text (the paste the file-list
-// check took over turned out to be plain links).
-func attachPasteText(h *Host, clip *gdk.Clipboard) {
-	clip.ReadTextAsync(context.Background(), func(res gio.AsyncResulter) {
-		if text, err := clip.ReadTextFinish(res); err == nil && text != "" {
+// attachPrefetchText starts reading the clipboard's text now (while the
+// paste's content is surely there) and returns insert, which puts the
+// text into the composer once both the read finished and insert was
+// called. Main thread only.
+func attachPrefetchText(h *Host, clip *gdk.Clipboard) (insert func()) {
+	var text string
+	read, wanted := false, false
+	put := func() {
+		if read && wanted && text != "" {
 			h.ComposerInsert(text)
+			text = ""
 		}
+	}
+	clip.ReadTextAsync(context.Background(), func(res gio.AsyncResulter) {
+		if t, err := clip.ReadTextFinish(res); err == nil {
+			text = t
+		}
+		read = true
+		put()
 	})
+	return func() { wanted = true; put() }
 }
 
 // attachHasImage reports whether formats offer a picture.
@@ -120,20 +133,16 @@ func attachHasImage(formats *gdk.ContentFormats) bool {
 	return false
 }
 
-// fileListPaths are the local paths of fl ("" for a non-local file).
-func fileListPaths(fl *gdk.FileList) []string {
+// fileListFiles are fl's files (no I/O; their paths are resolved off the
+// main thread with gfilePaths, as GVfs files may block).
+func fileListFiles(fl *gdk.FileList) []*gio.File {
 	if fl == nil {
 		return nil
 	}
-	files := fl.Files()
-	paths := make([]string, 0, len(files))
-	for _, f := range files {
-		paths = append(paths, f.Path())
-	}
-	return paths
+	return fl.Files()
 }
 
-// attachStageTexture downloads tex's pixels (refusing > 50 MP) and stages
+// attachStageTexture downloads tex's pixels (refusing > maxPastePixels) and stages
 // them as a PNG in chatID (encoding and writing off the main thread).
 func attachStageTexture(h *Host, chatID string, tex gdk.Texturer) {
 	c := attachCtlOf(h)

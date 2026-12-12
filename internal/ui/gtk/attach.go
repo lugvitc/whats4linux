@@ -67,10 +67,10 @@ func attachMenuVisible(h *Host, chatID string) bool {
 }
 
 // attachChooseFile opens the file chooser (photos and videos filter
-// unless document) and calls cb on the main thread with the chosen file's
-// local path (chosen false = cancelled; path "" = not a local file).
-// Replaced in tests.
-var attachChooseFile = func(h *Host, document bool, cb func(path string, chosen bool)) {
+// unless document) and calls cb on the main thread with the chosen file
+// (nil = cancelled). Its path is resolved off the main thread (a GVfs
+// location can block). Replaced in tests.
+var attachChooseFile = func(h *Host, document bool, cb func(file *gio.File)) {
 	d := gtk.NewFileDialog()
 	d.SetModal(true)
 	if document {
@@ -89,10 +89,10 @@ var attachChooseFile = func(h *Host, document bool, cb func(path string, chosen 
 	d.Open(context.Background(), h.Window(), func(res gio.AsyncResulter) {
 		file, err := d.OpenFinish(res)
 		if err != nil || file == nil {
-			cb("", false)
+			cb(nil)
 			return
 		}
-		cb(file.Path(), true)
+		cb(file)
 	})
 }
 
@@ -103,9 +103,9 @@ func attachPick(h *Host, chatID string, document bool) {
 	if c == nil || !c.CanStage(chatID) {
 		return
 	}
-	attachChooseFile(h, document, func(path string, chosen bool) {
-		if chosen {
-			c.StagePaths(chatID, []string{path}, document)
+	attachChooseFile(h, document, func(file *gio.File) {
+		if file != nil {
+			c.StageResolved(chatID, func() []string { return gfilePaths([]*gio.File{file}) }, document)
 		}
 	})
 }

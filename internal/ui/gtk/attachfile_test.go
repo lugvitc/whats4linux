@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -472,6 +473,8 @@ func TestEncodeTexturePNG(t *testing.T) {
 		{2, 2, 8, 15, false},           // short buffer
 		{10000, 5001, 40000, 0, true},  // 50 000 001+ px
 		{50001, 1000, 200004, 0, true}, // 50 001 000 px
+		{7681, 4320, 30724, 0, true},   // one column past 8K UHD
+		{7680, 4321, 30720, 0, true},   // one row past 8K UHD
 	} {
 		_, err := encodeTexturePNG(tc.w, tc.h, tc.stride, make([]byte, tc.n))
 		if err == nil || errors.Is(err, errAttachTooLarge) != tc.tooLarge {
@@ -604,8 +607,23 @@ func TestAttachSmallHelpers(t *testing.T) {
 			t.Errorf("attachDisplayName(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if got := attachDisplayName("/x/" + long); len(got) > 255 || !strings.HasPrefix(got, "é") || strings.ContainsRune(got, '�') {
+	if got := attachDisplayName("/x/" + long); len(got) > 255 || !strings.HasPrefix(got, "é") || !strings.HasSuffix(got, ".pdf") || strings.ContainsRune(got, '�') {
 		t.Errorf("long name %d bytes %q", len(got), got[len(got)-4:])
+	}
+	// Every format character (bidi controls, isolates, zero-width, BOM,
+	// soft hyphen) and the line/paragraph separators are replaced.
+	for _, r := range []rune{'\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069', '\u200b', '\u200e', '\u200f', '\ufeff', '\u00ad', '\u2028', '\u2029', '\U000e0001'} {
+		if got := attachDisplayName("/a/x" + string(r) + "y.pdf"); got != "x�y.pdf" {
+			t.Errorf("attachDisplayName with %U = %q", r, got)
+		}
+	}
+	// A long extension is not kept whole (it would leave no name): plain cut.
+	if got := attachDisplayName("/x/a." + strings.Repeat("e", 300)); len(got) > 255 || !strings.HasPrefix(got, "a.") {
+		t.Errorf("long extension %d bytes", len(got))
+	}
+	// The cut never splits a rune of the stem.
+	if got := attachDisplayName("/x/" + strings.Repeat("€", 100) + ".pdf"); len(got) > 255 || !utf8.ValidString(got) || !strings.HasSuffix(got, ".pdf") {
+		t.Errorf("multibyte cut %q", got)
 	}
 	for _, err := range []error{errAttachFolder, errAttachNotFile, errAttachEmpty, errAttachTooBig, errAttachNotLocal, errAttachTooLarge, errAttachUnreadable, errors.New("x")} {
 		if attachErrorText(err) == "" {
