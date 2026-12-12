@@ -154,6 +154,7 @@ type emojiGrid struct {
 
 	onPick func(seq string)
 	onTop  func(c emoji.Category) // the category at the top changed (scroll)
+	onUp   func() bool            // Up from the first emoji row (back to the search field)
 	top    emoji.Category
 	topOK  bool
 
@@ -178,6 +179,8 @@ type gridRow struct {
 	glyphs *gtk.Label // the emojis (GTK renders colour glyphs; cairo misses some)
 	want   string     // glyph text of the bound row (set lazily, applyGlyphs)
 	hover  int        // hovered column, -1 = none
+
+	a11yLabel string // accessible label last set (the emoji under the cursor)
 }
 
 func newEmojiGrid(onPick func(string)) *emojiGrid {
@@ -329,6 +332,7 @@ func (g *emojiGrid) setupRow(obj *coreglib.Object) {
 		if g.cursorPos != r.pos {
 			g.cursorPos, g.cursorCol = r.pos, 0
 		}
+		r.announce(g.cursorCol)
 		r.da.QueueDraw()
 	})
 	focus.ConnectLeave(r.da.QueueDraw)
@@ -379,6 +383,9 @@ func (g *emojiGrid) fill(r *gridRow, pos int) {
 		r.label = strings.ToUpper(categoryTitle(row.Category))
 	} else {
 		r.emojis, r.label = row.Emojis, ""
+	}
+	if pos == g.cursorPos {
+		r.announce(g.cursorCol) // a recycled row now under the cursor
 	}
 	r.want = glyphText(r.emojis)
 	if r.want == "" || g.eager(pos) {
@@ -670,6 +677,9 @@ func (g *emojiGrid) moveFocus(dr, dc int) bool {
 	}
 	p, c, ok := gridMove(g.rows, pos, col, dr, dc)
 	if !ok {
+		if dr < 0 && g.onUp != nil {
+			return g.onUp() // first row: back to the search field
+		}
 		return true // at an edge: stay
 	}
 	g.focusCell(p, c)
@@ -697,6 +707,7 @@ func (g *emojiGrid) focusCell(pos, col int) {
 	g.cursorPos, g.cursorCol = pos, col
 	g.list.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
 	if r := g.bound[pos]; r != nil {
+		r.announce(col)
 		r.da.GrabFocus()
 		r.da.QueueDraw()
 		return
@@ -705,12 +716,37 @@ func (g *emojiGrid) focusCell(pos, col int) {
 	g.list.AddTickCallback(func(gtk.Widgetter, gdk.FrameClocker) bool {
 		frames++
 		if r := g.bound[pos]; r != nil && g.cursorPos == pos {
+			r.announce(g.cursorCol)
 			r.da.GrabFocus()
 			r.da.QueueDraw()
 			return false
 		}
 		return frames < 4
 	})
+}
+
+// emojiA11yName is the accessible name of seq: its CLDR short name, or
+// seq itself when the table does not know it.
+func emojiA11yName(seq string) string {
+	if e, ok := emoji.Lookup(seq); ok && e.Name != "" {
+		return e.Name
+	}
+	return seq
+}
+
+// announce sets the row's accessible label to the emoji in column col
+// (the cell under the keyboard cursor): the row is one focusable widget,
+// so screen readers read the cell through it.
+func (r *gridRow) announce(col int) {
+	if r.kind != emoji.RowEmojis || col < 0 || col >= len(r.emojis) {
+		return
+	}
+	name := emojiA11yName(r.emojis[col])
+	if name == r.a11yLabel {
+		return
+	}
+	r.a11yLabel = name
+	r.da.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel}, []coreglib.Value{*coreglib.NewValue(name)})
 }
 
 // focusFirst puts the cursor on the first emoji row on screen.

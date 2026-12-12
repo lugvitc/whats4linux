@@ -7,6 +7,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/emoji"
 	"github.com/lugvitc/whats4linux/internal/misc"
+	"github.com/lugvitc/whats4linux/internal/model"
 )
 
 // Emoji picker state (recents + skin tone), shared by the composer tray
@@ -52,6 +53,36 @@ type emojiStateHolder struct {
 	saveArmed bool
 	saver     latest
 	listeners []func()
+
+	flushedVersion uint64 // version known to be on disk (loaded or flushed)
+	stopped        bool   // after a logout: no more writes (stop)
+}
+
+// registerEmojiStateHooks flushes unsaved recents and tone when the app
+// shuts down (the delayed save would never run), and stops the holder at
+// logout, before the next account's holder reads or writes the file.
+func registerEmojiStateHooks() {
+	registerStartup(emojiStateKey, func(h *Host) {
+		w := h.Window()
+		if w == nil {
+			return
+		}
+		if app := w.Application(); app != nil {
+			app.ConnectShutdown(func() { flushEmojiState(h) })
+		}
+	})
+	registerEventHandler(model.EventLoggedOut, emojiStateKey, func(h *Host, _ model.Event) {
+		if s, ok := h.Ext(emojiStateKey, nil).(*emojiStateHolder); ok {
+			s.stop()
+		}
+	})
+}
+
+// flushEmojiState writes h's unsaved emoji state now (no holder: nothing).
+func flushEmojiState(h *Host) {
+	if s, ok := h.Ext(emojiStateKey, nil).(*emojiStateHolder); ok {
+		s.flush()
+	}
 }
 
 // newEmojiStateHolder returns a holder for path; post and after must not
@@ -112,6 +143,8 @@ func (s *emojiStateHolder) loadedState(st emoji.State) {
 	s.changed()
 	if replayed {
 		s.scheduleSave()
+	} else {
+		s.flushedVersion = s.version // what the file holds
 	}
 }
 
@@ -172,12 +205,15 @@ func (s *emojiStateHolder) changed() {
 // scheduleSave writes the state emojiSaveDelay after the first unsaved
 // change (one write for a burst of picks).
 func (s *emojiStateHolder) scheduleSave() {
-	if s.path == "" || s.saveArmed {
+	if s.path == "" || s.saveArmed || s.stopped {
 		return
 	}
 	s.saveArmed = true
 	s.after(emojiSaveDelay, func() {
 		s.saveArmed = false
+		if s.stopped {
+			return
+		}
 		st, path, save := s.st, s.path, s.save
 		s.saver.run(func() {
 			if err := save(path, st); err != nil {
@@ -185,6 +221,31 @@ func (s *emojiStateHolder) scheduleSave() {
 			}
 		})
 	})
+}
+
+// flush writes unsaved changes now, on the calling (main) thread: at
+// shutdown, when the delayed save would never run. Saves queued earlier
+// are skipped and a running one is waited for, so nothing older lands
+// after it.
+func (s *emojiStateHolder) flush() {
+	if s.path == "" || !s.loaded || s.stopped || s.version == s.flushedVersion {
+		return
+	}
+	st, path, save := s.st, s.path, s.save
+	s.flushedVersion = s.version
+	s.saver.runNow(func() {
+		if err := save(path, st); err != nil {
+			log.Printf("gtkui: save emoji state: %v", err)
+		}
+	})
+}
+
+// stop flushes and ends the holder's writes (logout: the next account's
+// holder reads and writes the file after this returns).
+func (s *emojiStateHolder) stop() {
+	s.flush()
+	s.stopped = true
+	s.saver.runNow(func() {}) // wait for a save still running
 }
 
 // stateEqual reports whether a and b hold the same recents and tone.
