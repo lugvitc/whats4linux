@@ -51,9 +51,11 @@ func (b *Backend) storedTimer(chatID string) uint32 {
 }
 
 // chatExpiration is the disappearing timer (seconds; 0 = off) an outgoing
-// message to chatID must carry in ContextInfo.Expiration: for groups the
-// cached group details (fresh or stale), else the stored value; for direct
-// chats the stored value. Local only (no network); safe on any goroutine
+// message to chatID must carry in ContextInfo.Expiration: the stored value
+// for both groups and direct chats. The store is the single source of truth
+// (cacheGroup, group notifications and our own changes all write it with
+// since-ordering); cached group details can be older than a later
+// notification, so they are never consulted here. Local only (no network); safe on any goroutine
 // but the GTK main thread (disk I/O).
 func (b *Backend) chatExpiration(chatID string) uint32 {
 	j, err := types.ParseJID(chatID)
@@ -63,9 +65,6 @@ func (b *Backend) chatExpiration(chatID string) uint32 {
 	j = j.ToNonAD()
 	switch {
 	case j.Server == types.GroupServer:
-		if info, ok := b.admins().stale(j.String()); ok {
-			return uint32(info.DisappearingTimer / time.Second)
-		}
 	case isDirect(j):
 		j = b.canon(j)
 	default:
