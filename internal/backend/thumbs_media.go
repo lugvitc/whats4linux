@@ -28,12 +28,13 @@ func (b *Backend) MediaThumbnail(ctx context.Context, chatID, messageID string) 
 	if err != nil {
 		return "", err
 	}
-	b.maybeEvictMedia()
 	path := b.thumbCachePath(chatID, messageID)
 	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
 		touchFile(path, b.now())
+		b.maybeEvictMedia() // after the touch: the file handed out is spared
 		return path, nil
 	}
+	b.maybeEvictMedia()
 	thumb := row.Thumbnail
 	if isUnavailableThumbnail(thumb) {
 		return "", nil
@@ -60,8 +61,8 @@ func (b *Backend) generateMediaThumbnail(chatID, messageID string, row *store.Me
 		return nil
 	}
 	img, err := b.st().Image(messageID)
-	if err != nil {
-		return nil // not downloaded (yet)
+	if err != nil || !imageMatches(img, row.FileSHA256) {
+		return nil // not downloaded (yet), or another message's image
 	}
 	var thumb []byte
 	if info, err := os.Stat(img.Path); err == nil && info.Size() <= thumbnailMaxSourceBytes {

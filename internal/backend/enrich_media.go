@@ -101,7 +101,7 @@ func (b *Backend) pageMedia(ms *mediaState, k mediaKey, s store.MediaSummary, fi
 		md.State, md.Progress = model.MediaDownloading, progress
 		return md
 	}
-	if img, ok := imgs[k.messageID]; ok {
+	if img, ok := imgs[k.messageID]; ok && imageMatches(img, s.FileSHA256) {
 		if info, err := os.Stat(img.Path); err == nil {
 			return b.readyMedia(ms, md, s.Type, img.Path, info)
 		}

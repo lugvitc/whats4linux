@@ -22,6 +22,13 @@ var extraMediaExts = map[string]string{
 	"video/x-matroska": ".mkv",
 }
 
+// executableExts are extensions a launcher would run; cached files never
+// carry them (the user-facing save name keeps the original).
+var executableExts = map[string]bool{
+	".desktop": true, ".sh": true, ".exe": true, ".bat": true, ".cmd": true, ".com": true, ".scr": true,
+	".jar": true, ".appimage": true, ".run": true, ".bin": true, ".py": true, ".pl": true,
+}
+
 // mimeExt is the cache/save extension for any media mime type (".bin" when
 // unknown). Pure.
 func mimeExt(mime string) string {
@@ -54,9 +61,13 @@ func safeExt(name string) string {
 
 // mediaFileExt is a safe extension for a cached download: the document's own
 // extension when it is 1..8 ASCII letters/digits (so a launcher picks the
-// right application), else the extension of mime. Pure.
+// right application) and not executable (then ".bin"), else the extension
+// of mime. Pure.
 func mediaFileExt(mime, fileName string) string {
 	if ext := safeExt(fileName); ext != "" {
+		if executableExts[ext] {
+			return ".bin"
+		}
 		return ext
 	}
 	return mimeExt(mime)
@@ -128,7 +139,11 @@ func lastElem(name string) string {
 func sanitizeName(name string) string {
 	name = strings.ToValidUTF8(name, "_")
 	name = strings.Map(func(r rune) rune {
-		if r < 32 || r == 127 || unicode.IsControl(r) || r == unicode.ReplacementChar {
+		// Format characters (bidi overrides and isolates U+202A-202E and
+		// U+2066-2069, marks U+200E/F, ...) and line/paragraph separators
+		// could disguise the name or its extension.
+		if r < 32 || r == 127 || unicode.IsControl(r) || r == unicode.ReplacementChar ||
+			unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
 			return '_'
 		}
 		switch r {

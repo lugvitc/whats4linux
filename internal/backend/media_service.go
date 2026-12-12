@@ -2,6 +2,8 @@ package backend
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -34,11 +36,16 @@ func (b *Backend) FetchMedia(ctx context.Context, chatID, messageID string) (mod
 	if err != nil {
 		return model.Media{}, err
 	}
-	b.maybeEvictMedia()
 	ms := b.mediaFor()
 	k := mediaKey{chatID, messageID}
-	if md, ok := b.cachedMedia(ms, k, row, msg.FileName); ok {
+	md, ok := b.cachedMedia(ms, k, row, msg.FileName)
+	if ok {
 		touchFile(md.LocalPath, b.now())
+	}
+	// Evict only after the file handed out was touched (eviction spares
+	// files touched within mediaRecentGrace).
+	b.maybeEvictMedia()
+	if ok {
 		return md, nil
 	}
 	ms.mu.Lock()
@@ -119,7 +126,7 @@ func (b *Backend) mediaRow(chatID, messageID string) (model.Message, store.Media
 func (b *Backend) cachedMedia(ms *mediaState, k mediaKey, row store.Media, fileName string) (model.Media, bool) {
 	base := baseMedia(row.Summary(), fileName)
 	if isImageMedia(&row) {
-		if img, err := b.st().Image(k.messageID); err == nil {
+		if img, err := b.st().Image(k.messageID); err == nil && imageMatches(img, row.FileSHA256) {
 			if info, err := os.Stat(img.Path); err == nil {
 				return b.readyMedia(ms, base, row.Type, img.Path, info), true
 			}
@@ -132,10 +139,24 @@ func (b *Backend) cachedMedia(ms *mediaState, k mediaKey, row store.Media, fileN
 	return model.Media{}, false
 }
 
+// imageMatches reports whether an image_index entry (keyed by message ID
+// only, so another chat's message with the same ID can own it) holds this
+// row's content: its hash must equal the row's plaintext hash when that is
+// known.
+func imageMatches(img store.Image, fileSHA256 []byte) bool {
+	if len(fileSHA256) != sha256.Size {
+		return true
+	}
+	return strings.EqualFold(img.SHA256, hex.EncodeToString(fileSHA256))
+}
+
 // checkSaveDest validates a SaveMediaAs destination and returns it cleaned.
 func checkSaveDest(destPath string) (string, error) {
 	if destPath == "" || !filepath.IsAbs(destPath) || strings.ContainsRune(destPath, 0) {
 		return "", fmt.Errorf("backend: save destination %q must be an absolute path: %w", destPath, model.ErrInvalid)
+	}
+	if !plainPath(destPath) {
+		return "", fmt.Errorf("backend: save destination %q is not a plain file path: %w", destPath, model.ErrInvalid)
 	}
 	dest := filepath.Clean(destPath)
 	if info, err := os.Lstat(dest); err == nil && !info.Mode().IsRegular() {
@@ -147,6 +168,23 @@ func checkSaveDest(destPath string) (string, error) {
 		return "", fmt.Errorf("backend: save directory of %s does not exist: %w", dest, model.ErrInvalid)
 	}
 	return dest, nil
+}
+
+// plainPath rejects paths whose cleaned form names something else than
+// written: a trailing separator, "." or ".." as the last element, or ".."
+// anywhere ("file/." would otherwise clean to "file").
+func plainPath(p string) bool {
+	parts := strings.Split(p, "/")
+	last := parts[len(parts)-1]
+	if last == "" || last == "." {
+		return false
+	}
+	for _, e := range parts {
+		if e == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // copyFileAtomic copies src to dest through a temp file in dest's directory

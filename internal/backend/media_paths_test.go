@@ -26,6 +26,13 @@ func TestMediaFileExt(t *testing.T) {
 		{"weird/type", "", ".bin"},
 		{"", "", ".bin"},
 		{"", "x.12345678", ".12345678"},
+		{"application/octet-stream", "setup.EXE", ".bin"},
+		{"application/x-desktop", "evil.desktop", ".bin"},
+		{"text/x-shellscript", "run.sh", ".bin"},
+		{"", "a.AppImage", ".bin"},
+		{"", "x.bat", ".bin"}, {"", "x.cmd", ".bin"}, {"", "x.com", ".bin"}, {"", "x.scr", ".bin"},
+		{"", "x.jar", ".bin"}, {"", "x.run", ".bin"}, {"", "x.py", ".bin"}, {"", "x.pl", ".bin"},
+		{"application/pdf", "fine.pdf", ".pdf"},
 	} {
 		if got := mediaFileExt(tc.mime, tc.name); got != tc.want {
 			t.Errorf("mediaFileExt(%q, %q) = %q, want %q", tc.mime, tc.name, got, tc.want)
@@ -93,6 +100,12 @@ func TestMediaFileNameSanitised(t *testing.T) {
 		{"ID1", "application/pdf", "dir/", "ID1.pdf"},
 		{"ID1", "application/pdf", "a:b*c?.txt", "a_b_c_.txt"},
 		{"ID1", "application/pdf", "bad\xffutf8.pdf", "bad_utf8.pdf"},
+		{"ID1", "application/pdf", "invoice\u202Efdp.exe", "invoice_fdp.exe"},
+		{"ID1", "application/pdf", "a\u202Ab\u202Bc\u202Cd\u202De", "a_b_c_d_e"},
+		{"ID1", "application/pdf", "\u2066x\u2067y\u2068z\u2069.txt", "_x_y_z_.txt"},
+		{"ID1", "application/pdf", "l\u200Er\u200Fm.pdf", "l_r_m.pdf"},
+		{"ID1", "application/pdf", "line\u2028para\u2029.pdf", "line_para_.pdf"},
+		{"ID1", "application/pdf", "soft\u00ADhyphen\uFEFF.pdf", "soft_hyphen_.pdf"},
 		{"ID1", "video/mp4", "", "ID1.mp4"},
 		{"ID1", "", "", "ID1.bin"},
 		{"3EB0/../x", "image/jpeg", "", "3EB0_.._x.jpg"},
@@ -121,5 +134,16 @@ func TestMediaFileNameSanitised(t *testing.T) {
 		if strings.ContainsAny(n, "/\\\x00") || strings.HasPrefix(n, ".") || n == "" {
 			t.Fatalf("unsafe %q", n)
 		}
+	}
+}
+
+func TestMediaDownloadNameKeepsUserExtension(t *testing.T) {
+	// The cache never uses an executable extension, but the save name does.
+	if got := mediaDownloadName("ID", "application/x-msdownload", "setup.exe"); got != "setup.exe" {
+		t.Fatal(got)
+	}
+	b := &Backend{paths: paths{media: "/c/media"}}
+	if p, _ := b.mediaCachePath(sha32(1), "application/x-msdownload", "setup.exe"); filepath.Ext(p) != ".bin" {
+		t.Fatal(p)
 	}
 }

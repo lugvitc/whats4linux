@@ -750,3 +750,35 @@ func TestMediaStatePerSession(t *testing.T) {
 		t.Fatal("logout did not start a fresh media state")
 	}
 }
+
+func TestJoinDownloadCreatorWindow(t *testing.T) {
+	b, fc := newMediaBackend(t)
+	fc.script("/v", []byte("data"))
+	seedMedia(t, b, "v", model.KindVideo, store.Media{FileSHA256: sha32(1)})
+	// B joins and leaves after the creator registered the download but
+	// before the creator started it and began waiting.
+	var bErr error
+	joinCreatedHook = func(mediaKey) {
+		joinCreatedHook = nil
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, bErr = b.FetchMedia(ctx, mchat, "v")
+		}()
+		waitFor(t, func() bool { return waiters(b, "v") == 2 })
+		cancel()
+		<-done
+		if waiters(b, "v") != 1 {
+			t.Errorf("creator not counted: %d waiters", waiters(b, "v"))
+		}
+	}
+	t.Cleanup(func() { joinCreatedHook = nil })
+	md, err := b.FetchMedia(context.Background(), mchat, "v")
+	if err != nil || md.State != model.MediaReady {
+		t.Fatalf("creator lost its download: %+v %v", md, err)
+	}
+	if !errors.Is(bErr, context.Canceled) || fc.downloads.Load() != 1 {
+		t.Fatal(bErr, fc.downloads.Load())
+	}
+}

@@ -3,6 +3,7 @@ package backend
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"os"
 	"path/filepath"
@@ -41,8 +42,11 @@ func TestSaveMediaAs(t *testing.T) {
 	if err := os.WriteFile(other, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SaveMediaAs(ctx, mchat, "doc", other+"/."); err != nil {
-		t.Fatal("cleaned path refused:", err) // "/." cleans to the file itself
+	if err := b.SaveMediaAs(ctx, mchat, "doc", other+"/."); !errors.Is(err, model.ErrInvalid) {
+		t.Fatal(`"file/." accepted:`, err) // it would clean to the file itself
+	}
+	if err := b.SaveMediaAs(ctx, mchat, "doc", other); err != nil {
+		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(other); !bytes.Equal(got, data) {
 		t.Fatal("not overwritten")
@@ -294,5 +298,60 @@ func TestGenerateMediaThumbnailEdges(t *testing.T) {
 	// Videos have nothing to generate from.
 	if got := b.generateMediaThumbnail(mchat, "huge", &store.Media{Type: int(mediaTypeOf(model.KindVideo))}); got != nil {
 		t.Fatal("video thumbnail generated")
+	}
+}
+
+func TestCheckSaveDestPlainPaths(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "f.pdf")
+	_ = os.WriteFile(f, nil, 0o600)
+	for _, p := range []string{f + "/.", f + "/", dir + "/", dir + "/.", dir + "/..", dir + "/../x.pdf", dir + "/a/../f.pdf", "/"} {
+		if _, err := checkSaveDest(p); !errors.Is(err, model.ErrInvalid) {
+			t.Errorf("%q: %v", p, err)
+		}
+	}
+	for _, p := range []string{f, dir + "//f.pdf", dir + "/./new.pdf"} {
+		if got, err := checkSaveDest(p); err != nil || got != filepath.Clean(p) {
+			t.Errorf("%q: %q %v", p, got, err)
+		}
+	}
+}
+
+func TestForgedImageIndexEntryIgnored(t *testing.T) {
+	b, fc := newMediaBackend(t)
+	ctx := context.Background()
+	real := testPNG(t, 2, 2)
+	forged := testPNG(t, 3, 3)
+	sum := sha256.Sum256(real)
+	// Another chat's message with the same ID cached its (different) image.
+	seedMedia(t, b, "dup", model.KindImage, store.Media{Mimetype: "image/png", FileSHA256: sum[:]})
+	if _, err := b.st().SaveImage("dup", forged, "image/png", 3, 3); err != nil {
+		t.Fatal(err)
+	}
+	// The enricher and the thumbnail generator do not take it.
+	msgs := []model.Message{{ID: "dup", ChatID: mchat, Kind: model.KindImage}}
+	enrichMedia(b, mchat, msgs)
+	if msgs[0].Media == nil || msgs[0].Media.State != model.MediaRemote {
+		t.Fatalf("forged image enriched as %+v", msgs[0].Media)
+	}
+	if p, err := b.MediaThumbnail(ctx, mchat, "dup"); err != nil || p != "" {
+		t.Fatalf("thumbnail from a forged image: %q %v", p, err)
+	}
+	// FetchMedia downloads the real one instead of returning the forged file.
+	fc.script("/dup", real)
+	md, err := b.FetchMedia(ctx, mchat, "dup")
+	if err != nil || fc.downloads.Load() != 1 {
+		t.Fatal(md, err, fc.downloads.Load())
+	}
+	if got, _ := os.ReadFile(md.LocalPath); !bytes.Equal(got, real) {
+		t.Fatal("forged image returned")
+	}
+	// Now the index holds the real image: accepted everywhere.
+	enrichMedia(b, mchat, msgs)
+	if msgs[0].Media.State != model.MediaReady {
+		t.Fatalf("real image not ready: %+v", msgs[0].Media)
+	}
+	if !imageMatches(store.Image{SHA256: "anything"}, nil) {
+		t.Fatal("unknown hash must accept")
 	}
 }
