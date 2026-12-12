@@ -317,7 +317,7 @@ func TestChatExpiration(t *testing.T) {
 			t.Errorf("chatExpiration(%q) = %d, want %d", chat, got, want)
 		}
 	}
-	// Cached group details win over the stored value.
+	// A fetch stores the group's timer, so the next send carries it.
 	g.groupInfo = func(_ context.Context, j types.JID) (*types.GroupInfo, error) {
 		return &types.GroupInfo{JID: j, GroupEphemeral: types.GroupEphemeral{IsEphemeral: true, DisappearingTimer: 7776000}}, nil
 	}
@@ -329,6 +329,13 @@ func TestChatExpiration(t *testing.T) {
 	}
 	if secs, _ := timerOf(t, b, group); secs != 7776000 {
 		t.Fatalf("fetched group timer not stored: %d", secs)
+	}
+	// A newer notification from another member turning the timer off wins
+	// over the (now outdated) cached group details.
+	b.handleEvent(&events.GroupInfo{JID: jid(group), Timestamp: time.Now().Add(time.Hour),
+		Ephemeral: &types.GroupEphemeral{IsEphemeral: false}})
+	if got := b.chatExpiration(group); got != 0 {
+		t.Fatalf("stale cached timer used after notification: %d", got)
 	}
 }
 
