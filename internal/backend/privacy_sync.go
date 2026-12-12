@@ -8,6 +8,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
 
@@ -34,21 +35,31 @@ var (
 	privacySyncMax    = 12
 )
 
-// privacyFromPhoneTimeout bounds reading the client's privacy settings
-// (a cache hit is instant; a missing cache fetches from the server).
-var privacyFromPhoneTimeout = 5 * time.Second
-
 func init() { registerEventHook(privacyEventHook) }
 
 // privacyWork is the backend's privacy background state: the pending retry
 // timer of the post-connect sync, and the serialised handling of the
-// phone's changes (one worker; changes arriving meanwhile coalesce into
-// one more pass, which reads the newest values).
+// phone's changes (one worker per epoch; changes arriving meanwhile replace
+// the pending snapshot and make the worker run once more, so the newest
+// wins). stopPrivacySync starts a new epoch: an older worker stops and
+// never writes.
 type privacyWork struct {
 	mu      sync.Mutex
 	timer   *time.Timer
-	running bool // a phone-change pass runs
-	dirty   bool // another change arrived during it
+	running bool                   // a worker of this epoch runs (or is starting)
+	dirty   bool                   // a change arrived during its pass
+	epoch   uint64                 // bumps on stop (logout, Close)
+	latest  *types.PrivacySettings // the newest phone change not applied yet
+	latestS uint64                 // saveGen when latest was captured
+	saveGen uint64                 // bumps when a save changed privacy on the server
+}
+
+// noteSave records that a save changed (or tried to change) the server's
+// privacy settings: a phone change captured before is older than it.
+func (w *privacyWork) noteSave() {
+	w.mu.Lock()
+	w.saveGen++
+	w.mu.Unlock()
 }
 
 // startPrivacySync syncs the privacy settings for a new connection
@@ -64,6 +75,11 @@ func (b *Backend) startPrivacySync() {
 func (b *Backend) stopPrivacySync() {
 	b.privacySyncGen.Add(1)
 	b.stopPrivacyTimer()
+	w := &b.privacy
+	w.mu.Lock()
+	w.epoch++
+	w.running, w.dirty, w.latest = false, false, nil
+	w.mu.Unlock()
 }
 
 func (b *Backend) stopPrivacyTimer() {
@@ -107,81 +123,143 @@ func (b *Backend) privacySyncAttempt(gen uint64, n int) {
 }
 
 // privacyEventHook takes the phone's privacy changes (read receipts or
-// block unknown). Handling runs off whatsmeow's event goroutine (it waits
-// for settingsSvcMu, which a save holds across server round trips that
-// goroutine must stay free to answer) and is serialised: one pass at a
-// time, later changes coalesce into one more pass.
+// block unknown). whatsmeow's events.PrivacySettings carries only Changed
+// flags; the values are copied here from the client's cache (see
+// snapshotClientPrivacy), then applied by the worker (notePrivacyChange).
 func privacyEventHook(b *Backend, _ *session, evt any) {
 	v, ok := evt.(*events.PrivacySettings)
 	if !ok || (!v.ReadReceiptsChanged && !v.MessagesChanged) {
 		return
 	}
-	b.notePrivacyChange()
+	if p, ok := b.snapshotClientPrivacy(); ok {
+		b.notePrivacyChange(p)
+	}
 }
 
-func (b *Backend) notePrivacyChange() {
+// privacySnapshotTimeout bounds reading the cache in the hook (it is set
+// right before the event, so no network is involved).
+var privacySnapshotTimeout = 2 * time.Second
+
+// snapshotClientPrivacy copies the client's cached privacy settings. It
+// must run in the event hook: whatsmeow's handlePrivacySettingsNotification
+// rewrites the cached struct's fields IN PLACE (parsePrivacySettings on the
+// pointer TryFetchPrivacySettings(ctx, false) returns) and then dispatches
+// the event synchronously on the same goroutine. Notifications are handled
+// one at a time on that goroutine, and no other whatsmeow code writes
+// through the cached pointer (SetPrivacySetting and a fresh
+// TryFetchPrivacySettings build a new struct and swap the pointer), so a
+// copy taken here cannot race a write. A copy taken anywhere else could:
+// even a fresh fetch (ignoreCache) returns the struct it stores as the new
+// cache, which the next notification rewrites in place.
+func (b *Backend) snapshotClientPrivacy() (types.PrivacySettings, bool) {
+	pc, err := b.privacyClientOf()
+	if err != nil {
+		return types.PrivacySettings{}, false
+	}
+	ctx, cancel := context.WithTimeout(b.ctx, privacySnapshotTimeout)
+	defer cancel()
+	p, err := pc.TryFetchPrivacySettings(ctx, false)
+	if err != nil || p == nil {
+		if err != nil {
+			b.log.Warnf("settings: read the privacy settings after a change: %v", err)
+		}
+		return types.PrivacySettings{}, false
+	}
+	return *p, true
+}
+
+// notePrivacyChange queues snapshot p (the newest wins) and makes sure one
+// worker of the current epoch applies it: it starts one unless one runs,
+// in which case that worker runs once more. A worker that cannot start, or
+// whose session ended before it ran, gives the slot back, so a later change
+// starts a new one.
+func (b *Backend) notePrivacyChange(p types.PrivacySettings) {
 	w := &b.privacy
 	w.mu.Lock()
+	w.latest, w.latestS = &p, w.saveGen
 	if w.running {
 		w.dirty = true
 		w.mu.Unlock()
 		return
 	}
 	w.running = true
+	epoch := w.epoch
 	w.mu.Unlock()
-	if !b.startBackground(b.runPrivacyChanges) {
-		w.mu.Lock()
-		w.running = false
-		w.mu.Unlock()
+	gone := func() { b.privacyWorkerGone(epoch) }
+	if !b.startBackgroundElse(func() { b.runPrivacyChanges(epoch) }, gone) {
+		gone()
 	}
 }
 
-// runPrivacyChanges applies the client's current privacy settings until no
-// change arrived during a pass.
-func (b *Backend) runPrivacyChanges() {
+// privacyWorkerGone frees the worker slot of epoch (a worker that never ran).
+func (b *Backend) privacyWorkerGone(epoch uint64) {
+	w := &b.privacy
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.epoch == epoch {
+		w.running, w.dirty = false, false
+	}
+}
+
+// runPrivacyChanges applies the queued snapshot until none is left; it
+// stops at once when its epoch ended.
+func (b *Backend) runPrivacyChanges(epoch uint64) {
 	w := &b.privacy
 	for {
-		b.applyClientPrivacy()
 		w.mu.Lock()
-		if !w.dirty {
+		if w.epoch != epoch {
+			w.mu.Unlock()
+			return
+		}
+		p, gen := w.latest, w.latestS
+		w.latest, w.dirty = nil, false
+		w.mu.Unlock()
+		if p != nil && b.applyPhonePrivacy(epoch, *p, gen) {
+			// A save changed privacy after this was captured: our order
+			// is unknown, so the server decides.
+			_, _ = b.LoadSettings(b.ctx)
+		}
+		w.mu.Lock()
+		if w.epoch != epoch {
+			w.mu.Unlock()
+			return
+		}
+		if !w.dirty && w.latest == nil {
 			w.running = false
 			w.mu.Unlock()
 			return
 		}
-		w.dirty = false
 		w.mu.Unlock()
 	}
 }
 
-// applyClientPrivacy reads the client's privacy settings (its cache, which
-// whatsmeow updates before announcing a change) under settingsSvcMu and
-// stores the read-receipt and block-unknown values it reports with a
-// recognised value: read receipts when they differ or are not stored yet,
-// block unknown when it differs. EventSettingsChanged follows a change.
-func (b *Backend) applyClientPrivacy() {
+// applyPhonePrivacy stores, under settingsSvcMu, the read-receipt and
+// block-unknown values of snapshot p (captured at saveGen gen) that it
+// reports with a recognised value: read receipts when they differ or are
+// not stored yet, block unknown when it differs; EventSettingsChanged
+// follows a change. It writes nothing when its epoch ended, and reports
+// reconcile (nothing written) when a save changed privacy since p was
+// captured.
+func (b *Backend) applyPhonePrivacy(epoch uint64, p types.PrivacySettings, gen uint64) (reconcile bool) {
 	settingsSvcMu.Lock()
 	defer settingsSvcMu.Unlock()
-	pc, err := b.privacyClientOf()
-	if err != nil {
-		return
+	w := &b.privacy
+	w.mu.Lock()
+	stale, saved := w.epoch != epoch, w.saveGen != gen
+	w.mu.Unlock()
+	if stale {
+		return false
 	}
-	ctx, cancel := context.WithTimeout(b.ctx, privacyFromPhoneTimeout)
-	defer cancel()
-	cached, err := pc.TryFetchPrivacySettings(ctx, false)
-	if err != nil || cached == nil {
-		if err != nil {
-			b.log.Warnf("settings: read the privacy settings after a change: %v", err)
-		}
-		return
+	if saved {
+		return true
 	}
-	p := *cached // whatsmeow hands out its cache pointer
 	cur := b.localSettings()
 	rrOn, rrOK := privacyReadReceipts(p.ReadReceipts)
 	buOn, buOK := privacyBlockUnknown(p.Messages)
 	rrOK = rrOK && (!readReceiptsStored() || cur.ReadReceipts != rrOn)
 	buOK = buOK && cur.BlockUnknown != buOn
 	if !rrOK && !buOK {
-		return
+		return false
 	}
 	if err := settings.Update(func(m map[string]any) {
 		if rrOK {
@@ -192,9 +270,10 @@ func (b *Backend) applyClientPrivacy() {
 		}
 	}); err != nil {
 		b.log.Warnf("settings: store the phone's privacy change: %v", err)
-		return
+		return false
 	}
 	if next := b.localSettings(); privacyOf(next) != privacyOf(cur) {
 		b.publishSettings(next)
 	}
+	return false
 }

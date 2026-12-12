@@ -156,8 +156,11 @@ func (b *Backend) fetchPrivacyKnown(ctx context.Context, base privacyState) (st 
 	if p == nil {
 		return base, false, fmt.Errorf("backend: fetch privacy settings: empty reply")
 	}
-	_, rrKnown = privacyReadReceipts(p.ReadReceipts)
-	return privacyMerge(*p, base), rrKnown, nil
+	// Copied at once: whatsmeow returns the struct it also stores as its
+	// cache, which a later privacy notification rewrites in place.
+	got := *p
+	_, rrKnown = privacyReadReceipts(got.ReadReceipts)
+	return privacyMerge(got, base), rrKnown, nil
 }
 
 // applyPrivacy sends only the changed categories (read receipts first). On a
@@ -191,11 +194,16 @@ func (b *Backend) applyPrivacyKnown(ctx context.Context, old, next privacyState,
 	ctx, cancel := context.WithTimeout(ctx, privacyApplyTimeout)
 	defer cancel()
 	if next.BlockUnknown != old.BlockUnknown {
-		cur, err := pc.TryFetchPrivacySettings(ctx, false)
+		// A fresh fetch (not whatsmeow's long-lived cache, whose struct
+		// its notification handler rewrites in place), copied at once.
+		curp, err := pc.TryFetchPrivacySettings(ctx, true)
 		if err != nil {
 			return fmt.Errorf("backend: fetch privacy settings: %w", err)
 		}
-		if cur == nil || cur.Messages == types.PrivacySettingUndefined {
+		if curp == nil {
+			return fmt.Errorf("backend: blocking unknown accounts is not available for this account: %w", model.ErrUnsupported)
+		}
+		if cur := *curp; cur.Messages == types.PrivacySettingUndefined {
 			return fmt.Errorf("backend: blocking unknown accounts is not available for this account: %w", model.ErrUnsupported)
 		}
 	}
