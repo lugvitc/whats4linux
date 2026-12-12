@@ -14,6 +14,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/textfmt"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // M3 integration (T12): display tests.
@@ -206,5 +207,46 @@ func TestSupersededJumpNoToast(t *testing.T) {
 			return true
 		}},
 		uiStep{"toast", func(u *ui) bool { return u.toastLabel.Text() == "Message not available" }},
+	)...)
+}
+
+// Our phone changes our reaction while our own React call is in flight:
+// once the call finished, the newer (by time) phone change shows; an
+// untimed stale echo never does.
+func TestPhoneReactionDuringInFlightCall(t *testing.T) {
+	isolateExtensions(t)
+	memoryEmojiState(t)
+	registerReactions()
+	registerReactionPills()
+	stubPopups(t)
+	b := &reactUIBackend{extBackend: newExtBackend(), gate: make(chan struct{})}
+	ev := func(emoji string, at time.Time) model.Event {
+		return model.Event{Type: model.EventReaction, ChatID: reactChat, MessageIDs: []string{reactMsg},
+			SenderID: "me@s.whatsapp.net", Emoji: emoji, At: at}
+	}
+	mineNow := func(u *ui) string {
+		m, _ := u.c.Host().Message(reactChat, reactMsg)
+		return view.MyReaction(m.Reactions)
+	}
+	t1 := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen(reactChat),
+		uiStep{"react, phone changes it meanwhile", func(u *ui) bool {
+			h := u.c.Host()
+			sendReaction(h, reactChat, reactMsg, "😂")
+			dispatchEvent(extensions, h, ev("😂", t1))                 // our call's echo
+			dispatchEvent(extensions, h, ev("🔥", t1.Add(time.Second))) // the phone, later
+			dispatchEvent(extensions, h, ev("👍", time.Time{}))        // untimed: unordered
+			dispatchEvent(extensions, h, ev("😮", t1.Add(-time.Hour)))  // older than the stash
+			if mineNow(u) != "😂" {
+				failf("echo applied while in flight: %q", mineNow(u))
+			}
+			close(b.gate)
+			return true
+		}},
+		uiStep{"phone change shows after the call", func(u *ui) bool {
+			return !reactInFlight(u.c.Host(), reactChat, reactMsg) && mineNow(u) == "🔥"
+		}},
 	)...)
 }

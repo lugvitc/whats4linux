@@ -70,7 +70,8 @@ func onReactionEvent(h *Host, ev model.Event) {
 	}
 	self := isSelfReactor(ev.SenderID, h.SelfJID(), func() []string { return loadedSelfAliases(h) }, m.Reactions)
 	if self && reactInFlight(h, ev.ChatID, id) {
-		return // T10's optimistic state owns our entry until its calls finish
+		stashOwnEcho(h, ev) // replayed when the calls finish (a change from our phone)
+		return              // T10's optimistic state owns our entry until then
 	}
 	if !reactionClockOf(h).admit(reactionClockKey(ev.ChatID, id, ev.SenderID), ev.At) {
 		return // an older reaction of this sender
