@@ -4,6 +4,7 @@ package gtkui
 
 import (
 	"testing"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -65,4 +66,47 @@ func TestGIFBudgetOnlyVisible(t *testing.T) {
 	if v.pb.stream != nil || gifBudget.InUse() != before {
 		t.Fatal("an unbound part played")
 	}
+}
+
+// TestLightboxGIFPausesWhileHidden: a lightbox GIF stops decoding while
+// the window is hidden (to the tray) and loops on when shown again.
+func TestLightboxGIFPausesWhileHidden(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	resetActive(t)
+	sample := sampleWebM(t)
+	requireMediaBackend(t, sample)
+	h := mediaContext(&stubBackend{}).host()
+	lv := newLightboxPlayer(h, sample, true)
+	if lv == nil {
+		t.Fatal("no player")
+	}
+	p := lv.(*lightboxPlayerView)
+	t.Cleanup(p.Release)
+	win := showInWindow(t, p.Widget())
+	pumpWithin(t, "GIF playing", 5*time.Second, func() bool { return p.s.Playing() })
+	win.SetVisible(false)
+	pumpWithin(t, "GIF paused while hidden", 5*time.Second, func() bool { return !p.s.Playing() })
+	if !p.hidden {
+		t.Fatal("not marked as paused by hiding")
+	}
+	win.SetVisible(true)
+	pumpWithin(t, "GIF playing again", 5*time.Second, func() bool { return p.s.Playing() })
+	if p.hidden {
+		t.Fatal("still marked hidden")
+	}
+	// A GIF the user paused stays paused across hide/show.
+	p.TogglePlay()
+	win.SetVisible(false)
+	pumpFor(50 * time.Millisecond)
+	win.SetVisible(true)
+	pumpFor(200 * time.Millisecond)
+	if p.s.Playing() || p.hidden {
+		t.Fatal("a paused GIF resumed on show")
+	}
+	// Released: map/unmap do nothing.
+	p.Release()
+	win.SetVisible(false)
+	win.SetVisible(true)
+	pumpFor(50 * time.Millisecond)
 }
