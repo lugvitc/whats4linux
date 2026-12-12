@@ -363,7 +363,7 @@ func (p *reactionPicker) open(anchor gtk.Widgetter, chatID string, m model.Messa
 		gtk.BaseWidget(p.tray.Root()).SetVisible(false)
 		p.more.SetVisible(true)
 	}
-	pop := gtk.NewPopover()
+	pop := guardPopover(gtk.NewPopover())
 	pop.AddCSSClass("reaction-popover")
 	pop.SetHasArrow(false)
 	pop.SetPosition(gtk.PosTop)
@@ -378,7 +378,7 @@ func (p *reactionPicker) open(anchor gtk.Widgetter, chatID string, m model.Messa
 		})
 	})
 	p.pop = pop
-	popupPopover(pop)
+	showPopover(pop)
 }
 
 // detach takes the content out of the current popover and unparents it.
@@ -552,7 +552,7 @@ func shotReact(h *Host, full bool, done func(error)) {
 		// Re-show at the final size (a popover grown while shown is not
 		// always redrawn before a capture).
 		p.pop.Popdown()
-		popupPopover(p.pop)
+		showPopover(p.pop)
 	}
 	done(nil)
 }

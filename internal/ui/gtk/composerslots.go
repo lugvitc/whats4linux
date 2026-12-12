@@ -172,6 +172,7 @@ func (k *composer) newAttachButton(items []AttachMenuItem) gtk.Widgetter {
 	}
 	pop.SetChild(box)
 	mb.SetPopover(pop)
+	guardMenuButton(mb)
 	k.attach = mb
 	return mb
 }

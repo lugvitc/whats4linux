@@ -303,7 +303,7 @@ func openReactionDetails(h *Host, anchor gtk.Widgetter, chat model.Chat, m model
 	closeReactionPicker(h)
 	d := newReactionDetails(h, chat, m)
 	d.anchor = anchor
-	pop := gtk.NewPopover()
+	pop := guardPopover(gtk.NewPopover())
 	pop.AddCSSClass("reaction-details-popover")
 	pop.SetHasArrow(false)
 	pop.SetPosition(gtk.PosBottom)
@@ -323,7 +323,7 @@ func openReactionDetails(h *Host, anchor gtk.Widgetter, chat model.Chat, m model
 	d.place()
 	d.watchTimelineScroll()
 	pop.SetAutohide(!detailsStateOf(h).noAutohide)
-	popupPopover(pop)
+	showPopover(pop)
 	return d
 }
 

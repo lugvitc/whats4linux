@@ -93,7 +93,7 @@ func (b *emojiButton) open() bool {
 	}
 	b.tray.prepare(width)
 	b.pop.SetPointingTo(&at)
-	popupPopover(b.pop)
+	showPopover(b.pop)
 	return true
 }
 
@@ -104,7 +104,7 @@ func (b *emojiButton) ensure() {
 	}
 	b.tray = newEmojiTray(b.h, b.picked)
 	b.tray.onEscape = b.close
-	b.pop = gtk.NewPopover()
+	b.pop = guardPopover(gtk.NewPopover())
 	b.pop.AddCSSClass("emoji-popover")
 	b.pop.SetHasArrow(false)
 	b.pop.SetPosition(gtk.PosTop)

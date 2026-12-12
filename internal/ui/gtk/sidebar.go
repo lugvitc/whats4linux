@@ -313,6 +313,7 @@ func (s *Sidebar) newHeaderMenu() gtk.Widgetter {
 		pop.AddCSSClass("chat-menu")
 		pop.SetHasArrow(false)
 	}
+	guardMenuButton(mb)
 	s.headerMenu = mb
 	return mb
 }
