@@ -198,7 +198,7 @@ func (b *Backend) sendStatusReceipt(ctx context.Context, m model.Message) error 
 	defer cancel()
 	rt := readReceiptType()
 	if err := client.MarkRead(ctx, []types.MessageID{m.ID}, b.now(), types.StatusBroadcastJID, sender, rt); err != nil {
-		return fmt.Errorf("backend: status receipt: %w", err)
+		return fmt.Errorf("backend: status receipt: %w", markOffline(err))
 	}
 	return nil
 }
