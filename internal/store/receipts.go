@@ -158,3 +158,168 @@ func mergeReceiptTimesSQL(extra string) string {
 			WHERE l.chat_jid = message_receipts.chat_jid AND l.message_id = message_receipts.message_id
 			AND l.recipient_jid = ?1)`
 }
+
+// ReceiptCount is how many recipients of a message reached each status:
+// Delivered counts every recipient with any receipt (a read or played
+// receipt proves delivery), Read counts Read and Played, Played only
+// Played.
+type ReceiptCount struct{ Delivered, Read, Played int }
+
+// count adds r to c.
+func (c ReceiptCount) add(r Receipt) ReceiptCount {
+	switch {
+	case !r.PlayedAt.IsZero():
+		c.Played++
+		c.Read++
+		c.Delivered++
+	case !r.ReadAt.IsZero():
+		c.Read++
+		c.Delivered++
+	case !r.DeliveredAt.IsZero():
+		c.Delivered++
+	}
+	return c
+}
+
+// ReceiptCounts counts, for each message of ids in chatJID, the recipients
+// at each status (see ReceiptCount). among (nil = everyone) restricts the
+// count to those recipient JIDs (the group's current members, so a member
+// who left does not count). Messages without counted receipts are absent
+// from the map.
+func (s *Store) ReceiptCounts(chatJID string, ids []string, among map[string]bool) (map[string]ReceiptCount, error) {
+	out := map[string]ReceiptCount{}
+	for start := 0; start < len(ids); start += statusChunk {
+		chunk := ids[start:min(start+statusChunk, len(ids))]
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, chatJID)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		if err := s.countChunk(out, args, len(chunk), among); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) countChunk(out map[string]ReceiptCount, args []any, n int, among map[string]bool) error {
+	rows, err := s.db.Query(`SELECT message_id, recipient_jid, delivered_at, read_at, played_at
+		FROM message_receipts WHERE chat_jid = ? AND message_id IN (`+placeholders(n)+`)`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var r Receipt
+		var d, rd, p sql.NullInt64
+		if err := rows.Scan(&id, &r.RecipientJID, &d, &rd, &p); err != nil {
+			return err
+		}
+		if among != nil && !among[r.RecipientJID] {
+			continue
+		}
+		r.DeliveredAt, r.ReadAt, r.PlayedAt = unixOrZero(d), unixOrZero(rd), unixOrZero(p)
+		if c := out[id].add(r); c != (ReceiptCount{}) {
+			out[id] = c
+		}
+	}
+	return rows.Err()
+}
+
+// OwnMessagesBelow returns up to limit IDs of our own messages in chatJID
+// that were sent (status Sent or later, so neither pending nor failed) but
+// are still below st, newest first. limit <= 0 returns none.
+func (s *Store) OwnMessagesBelow(chatJID string, st model.MessageStatus, limit int) ([]string, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`SELECT id FROM messages
+		WHERE chat_jid = ? AND from_me = 1 AND deleted = 0 AND status >= ? AND status < ? AND status != ?
+		ORDER BY ts DESC, seq DESC, id DESC LIMIT ?`,
+		chatJID, int(model.StatusSent), int(st), int(model.StatusFailed), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// MessageReceipt is one recipient's receipt of one message, for
+// ImportReceipts.
+type MessageReceipt struct {
+	MessageID string
+	Receipt
+}
+
+// ImportReceipts merges receipts from history sync into chatJID in one
+// write transaction: each known time fills its column only when that is
+// still unset (the first recorded time is kept, as UpsertReceipts).
+// Receipts of messages that are not stored, with an empty message ID or
+// recipient, or without any time after 1970-01-01T00:00:01Z are skipped.
+// It returns how many rows changed.
+func (s *Store) ImportReceipts(chatJID string, rs []MessageReceipt) (int, error) {
+	if chatJID == "" {
+		return 0, errors.New("store: empty chat JID")
+	}
+	if len(rs) == 0 {
+		return 0, nil
+	}
+	unix := func(t time.Time) any {
+		if t.Unix() <= 0 {
+			return nil
+		}
+		return t.Unix()
+	}
+	const q = `INSERT INTO message_receipts (chat_jid, message_id, recipient_jid, delivered_at, read_at, played_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (chat_jid, message_id, recipient_jid) DO UPDATE SET
+		  delivered_at = COALESCE(delivered_at, excluded.delivered_at),
+		  read_at = COALESCE(read_at, excluded.read_at),
+		  played_at = COALESCE(played_at, excluded.played_at)
+		WHERE (message_receipts.delivered_at IS NULL AND excluded.delivered_at IS NOT NULL)
+		   OR (message_receipts.read_at IS NULL AND excluded.read_at IS NOT NULL)
+		   OR (message_receipts.played_at IS NULL AND excluded.played_at IS NOT NULL)`
+	var n int
+	err := s.write(func(tx *sql.Tx) error {
+		n = 0
+		known := map[string]bool{}
+		for _, r := range rs {
+			d, rd, p := unix(r.DeliveredAt), unix(r.ReadAt), unix(r.PlayedAt)
+			if r.MessageID == "" || r.RecipientJID == "" || (d == nil && rd == nil && p == nil) {
+				continue
+			}
+			ok, seen := known[r.MessageID]
+			if !seen {
+				var err error
+				if ok, err = exists(tx, chatJID, r.MessageID); err != nil {
+					return err
+				}
+				known[r.MessageID] = ok
+			}
+			if !ok {
+				continue
+			}
+			res, err := tx.Exec(q, chatJID, r.MessageID, r.RecipientJID, d, rd, p)
+			if err != nil {
+				return err
+			}
+			if c, _ := res.RowsAffected(); c > 0 {
+				n++
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
