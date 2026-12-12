@@ -28,6 +28,7 @@ func TestShareableContacts(t *testing.T) {
 		"12025550109:4@s.whatsapp.net": {FullName: "Device Copy"}, // same user, another device key
 		"111@lid":                      {FullName: "Lid Person"},
 		"123-456@g.us":                 {FullName: "A Group"},
+		"@s.whatsapp.net":              {FullName: "No User"},
 	}
 	cs, err := b.ShareableContacts(context.Background())
 	if err != nil {
@@ -69,6 +70,17 @@ func TestShareableContacts(t *testing.T) {
 	nb, _ := newFakeBackend(t, newFakeWA())
 	if _, err := nb.ShareableContacts(context.Background()); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("not logged in: %v", err)
+	}
+}
+
+func TestContactMerged(t *testing.T) {
+	a := model.Contact{JID: "1@s.whatsapp.net", PushName: "P"}
+	c := model.Contact{JID: "1@s.whatsapp.net", FullName: "F", PushName: "Q", IsBusiness: true}
+	if got := contactMerged(a, c); got.FullName != "F" || got.PushName != "P" || !got.IsBusiness {
+		t.Fatalf("merged %+v", got)
+	}
+	if got := contactMerged(c, a); got.FullName != "F" || got.PushName != "Q" || !got.IsBusiness {
+		t.Fatalf("merged reverse %+v", got)
 	}
 }
 

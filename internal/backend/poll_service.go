@@ -59,14 +59,11 @@ func pollTrimmed(p model.NewPoll) model.NewPoll {
 // votes are then not marked FromMe). Performs disk I/O; never call it on
 // the GTK main thread.
 func (b *Backend) PollDetails(ctx context.Context, chatID, pollID string) (model.Poll, error) {
-	ctx, done, opErr := b.op(ctx)
+	_, done, opErr := b.op(ctx)
 	if opErr != nil {
 		return model.Poll{}, opErr
 	}
 	defer done()
-	if err := ctx.Err(); err != nil {
-		return model.Poll{}, err
-	}
 	st := b.st()
 	if st == nil {
 		return model.Poll{}, ErrNotReady
