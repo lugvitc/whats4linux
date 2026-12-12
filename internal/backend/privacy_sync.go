@@ -133,6 +133,33 @@ func privacyEventHook(b *Backend, _ *session, evt any) {
 	}
 	if p, ok := b.snapshotClientPrivacy(); ok {
 		b.notePrivacyChange(p)
+		return
+	}
+	// The change is not lost: the server's values are read instead (a
+	// fresh fetch; nothing races whatsmeow's cache there).
+	b.startBackground(func() { _, _ = b.LoadSettings(b.ctx) })
+}
+
+// privacyBeforeWrite runs (tests only) in applyPhonePrivacy between the
+// epoch check and the write, with privacy.mu held.
+var privacyBeforeWrite func()
+
+// forgetAccountPrivacy removes the logged-out account's read-receipt value
+// from app_settings.json (the file outlives accounts), so the next
+// account's receipts fail closed until its own value is known (the sync
+// after connect). Called by resetSession after stopPrivacySync and after
+// the session ended: it waits on settingsSvcMu for an in-flight
+// LoadSettings or save of the old session, and later ones find the
+// session ended and write nothing; an old privacy worker cannot write any
+// more either (stopPrivacySync).
+func (b *Backend) forgetAccountPrivacy() {
+	settingsSvcMu.Lock()
+	defer settingsSvcMu.Unlock()
+	if _, ok := settings.Snapshot()[keyReadReceipts]; !ok {
+		return
+	}
+	if err := settings.Update(func(m map[string]any) { delete(m, keyReadReceipts) }); err != nil {
+		b.log.Warnf("settings: forget the logged-out account's read receipts: %v", err)
 	}
 }
 
@@ -245,35 +272,38 @@ func (b *Backend) runPrivacyChanges(epoch uint64) {
 // follows a change. It writes nothing when its epoch ended, and reports
 // reconcile (nothing written) when a save changed privacy since p was
 // captured.
+//
+// The epoch and save checks and the write happen under privacy.mu, which
+// stopPrivacySync also takes: once a logout's stop returned, no worker of
+// the old account can still write its values.
 func (b *Backend) applyPhonePrivacy(epoch uint64, p types.PrivacySettings, gen uint64) (reconcile bool) {
 	settingsSvcMu.Lock()
 	defer settingsSvcMu.Unlock()
-	w := &b.privacy
-	w.mu.Lock()
-	stale, saved := w.epoch != epoch, w.saveGen != gen
-	w.mu.Unlock()
-	if stale {
-		return false
-	}
-	if saved {
-		return true
-	}
 	cur := b.localSettings()
 	rrOn, rrOK := privacyReadReceipts(p.ReadReceipts)
 	buOn, buOK := privacyBlockUnknown(p.Messages)
 	rrOK = rrOK && (!readReceiptsStored() || cur.ReadReceipts != rrOn)
 	buOK = buOK && cur.BlockUnknown != buOn
-	if !rrOK && !buOK {
-		return false
+	w := &b.privacy
+	w.mu.Lock()
+	stale, saved := w.epoch != epoch, w.saveGen != gen
+	if stale || saved || (!rrOK && !buOK) {
+		w.mu.Unlock()
+		return saved && !stale
 	}
-	if err := settings.Update(func(m map[string]any) {
+	if privacyBeforeWrite != nil {
+		privacyBeforeWrite()
+	}
+	err := settings.Update(func(m map[string]any) {
 		if rrOK {
 			m[keyReadReceipts] = rrOn
 		}
 		if buOK {
 			m[keyBlockUnknown] = buOn
 		}
-	}); err != nil {
+	})
+	w.mu.Unlock()
+	if err != nil {
 		b.log.Warnf("settings: store the phone's privacy change: %v", err)
 		return false
 	}
