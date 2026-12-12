@@ -26,6 +26,10 @@ const (
 	// without asking again.
 	fetchedTTL     = time.Minute
 	fetchedEntries = 512
+	// releaseGrace is how long an auto-started download survives after
+	// its last bubble was unbound (a progress rebind binds it again at
+	// once; a row scrolled away does not).
+	releaseGrace = time.Second
 )
 
 // mediaKey names one message's media.
@@ -41,6 +45,7 @@ func mediaService(h *Host) (model.MediaService, bool) {
 type download struct {
 	cancel  context.CancelFunc
 	user    bool                                // an explicit retry: errors toast
+	auto    bool                                // started by Auto and not joined by a click
 	waiters map[uint64]func(model.Media, error) // Fetch callbacks
 }
 
@@ -61,6 +66,7 @@ type thumbWait struct {
 type mediaDownloads struct {
 	mu       sync.Mutex
 	inflight map[mediaKey]*download
+	holds    map[mediaKey]int // bound bubbles per message (main thread)
 	thumbs   map[mediaKey]*thumbWait
 	posted   int // results posted, not yet applied
 	nextID   uint64
@@ -82,6 +88,7 @@ func newMediaDownloads(svc model.MediaService, ctx context.Context, post func(fu
 	}
 	return &mediaDownloads{
 		inflight: map[mediaKey]*download{},
+		holds:    map[mediaKey]int{},
 		thumbs:   map[mediaKey]*thumbWait{},
 		memo:     newLRU[mediaKey, string](thumbMemoEntries, thumbMemoEntries),
 		recent:   newLRU[mediaKey, fetched](fetchedEntries, fetchedEntries),
@@ -131,11 +138,20 @@ func glibAfter(delay time.Duration, f func()) (stop func()) {
 // while one runs); the result is applied with Host.UpdateMessage (Media
 // replaced, copy-on-write). Errors other than cancellation leave the state
 // to EventMediaProgress; ErrExpired marks the media expired.
-func (d *mediaDownloads) Start(chatID, msgID string) { d.start(chatID, msgID, false, nil) }
+func (d *mediaDownloads) Start(chatID, msgID string) { d.start(chatID, msgID, startManual, nil) }
 
 // Retry is Start for an explicit click on a failed item: a failure toasts
 // "Couldn't download media".
-func (d *mediaDownloads) Retry(chatID, msgID string) { d.start(chatID, msgID, true, nil) }
+func (d *mediaDownloads) Retry(chatID, msgID string) { d.start(chatID, msgID, startRetry, nil) }
+
+// startMode is who started a download.
+type startMode int
+
+const (
+	startManual startMode = iota // a click or a ready file's fetch
+	startRetry                   // a click on a failed item: errors toast
+	startAuto                    // auto-download: cancelled when no bubble shows it
+)
 
 // Available reports whether the backend serves media (else Fetch and
 // Start do nothing and parts open the enricher's paths as they are).
@@ -154,10 +170,10 @@ func (d *mediaDownloads) Fetch(chatID, msgID string, cb func(model.Media, error)
 			return func() {}
 		}
 	}
-	return d.start(chatID, msgID, false, cb)
+	return d.start(chatID, msgID, startManual, cb)
 }
 
-func (d *mediaDownloads) start(chatID, msgID string, user bool, cb func(model.Media, error)) (cancel func()) {
+func (d *mediaDownloads) start(chatID, msgID string, mode startMode, cb func(model.Media, error)) (cancel func()) {
 	if !d.Available() || chatID == "" || msgID == "" {
 		return func() {}
 	}
@@ -166,10 +182,11 @@ func (d *mediaDownloads) start(chatID, msgID string, user bool, cb func(model.Me
 	defer d.mu.Unlock()
 	dl := d.inflight[k]
 	if dl != nil {
-		dl.user = dl.user || user
+		dl.user = dl.user || mode == startRetry
+		dl.auto = dl.auto && mode == startAuto
 	} else {
 		ctx, cancel := context.WithCancel(d.ctx)
-		dl = &download{cancel: cancel, user: user}
+		dl = &download{cancel: cancel, user: mode == startRetry, auto: mode == startAuto}
 		d.inflight[k] = dl
 		d.run(ctx, cancel, k, dl)
 	}
@@ -314,7 +331,48 @@ func (d *mediaDownloads) Auto(chatID, msgID string) (cancel func()) {
 	if !d.Available() {
 		return func() {}
 	}
-	return d.after(autoDownloadDelay, func() { d.Start(chatID, msgID) })
+	return d.after(autoDownloadDelay, func() { d.start(chatID, msgID, startAuto, nil) })
+}
+
+// Hold records that a bubble shows the message (Bind).
+func (d *mediaDownloads) Hold(chatID, msgID string) {
+	if d != nil {
+		d.holds[mediaKey{chatID, msgID}]++
+	}
+}
+
+// Release undoes Hold (Unbind). When no bubble shows the message for
+// releaseGrace, an auto-started download nobody else waits for is
+// cancelled (fast scrolling past remote images does not keep them
+// downloading).
+func (d *mediaDownloads) Release(chatID, msgID string) {
+	if d == nil {
+		return
+	}
+	k := mediaKey{chatID, msgID}
+	if d.holds[k] <= 1 {
+		delete(d.holds, k)
+		d.after(releaseGrace, func() { d.dropUnheld(k) })
+		return
+	}
+	d.holds[k]--
+}
+
+// dropUnheld cancels k's auto download when nothing holds it.
+func (d *mediaDownloads) dropUnheld(k mediaKey) {
+	if d.holds[k] > 0 {
+		return
+	}
+	d.mu.Lock()
+	dl := d.inflight[k]
+	drop := dl != nil && dl.auto && !dl.user && len(dl.waiters) == 0
+	if drop {
+		delete(d.inflight, k)
+	}
+	d.mu.Unlock()
+	if drop {
+		dl.cancel()
+	}
 }
 
 // Thumbnail runs MediaThumbnail off the main thread, memoised per message

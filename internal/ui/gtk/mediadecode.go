@@ -181,6 +181,13 @@ func decodeSource(data []byte, lim decodeLimits) (image.Image, int, error) {
 	if b := img.Bounds(); b.Empty() {
 		return nil, 0, fmt.Errorf("%w: empty image", ErrUnsupportedImage)
 	}
+	if screen := image.Rect(0, 0, cfg.Width, cfg.Height); format == formatGIF && img.Bounds() != screen {
+		// A GIF frame may cover part of the logical screen: compose it
+		// there on a transparent background (the browser rule).
+		canvas := image.NewRGBA(screen)
+		draw.Draw(canvas, img.Bounds(), img, img.Bounds().Min, draw.Over)
+		img = canvas
+	}
 	orient := 1
 	if format == formatJPEG {
 		orient = jpegOrientation(data)

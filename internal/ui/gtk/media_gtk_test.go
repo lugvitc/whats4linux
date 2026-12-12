@@ -241,9 +241,9 @@ func TestStickerAnimatesThenRests(t *testing.T) {
 		t.Fatalf("budget %d frames %d loops %d", stickerBudget.inUse(), len(s.tex.Frames), s.loops)
 	}
 	seen := map[int]bool{}
-	pumpUntil(t, "animation finished", func() bool { seen[s.cur] = true; return s.done })
-	if !s.done || s.cur != 0 || stickerBudget.inUse() != before || len(seen) < 2 {
-		t.Fatalf("done %v frame %d budget %d seen %v", s.done, s.cur, stickerBudget.inUse(), seen)
+	pumpUntil(t, "animation finished", func() bool { seen[s.cur] = true; return s.done() })
+	if !s.done() || s.cur != 0 || stickerBudget.inUse() != before || len(seen) < 2 {
+		t.Fatalf("done %v frame %d budget %d seen %v", s.done(), s.cur, stickerBudget.inUse(), seen)
 	}
 	// Resting: no tick callback, nothing changes.
 	pumpFor(300 * time.Millisecond)
@@ -276,7 +276,9 @@ func TestStickerAnimatesThenRests(t *testing.T) {
 			stickerBudget.release()
 		}
 	})
-	s.Bind(BubbleBinding{Host: c.host(), Msg: m})
+	m2 := m
+	m2.ID = "anim-over-budget"
+	s.Bind(BubbleBinding{Host: c.host(), Msg: m2})
 	pumpUntil(t, "shown", func() bool { return s.shownFull })
 	pumpFor(100 * time.Millisecond)
 	if s.animating() || s.cur != 0 {
@@ -377,7 +379,9 @@ func TestImagePartStates(t *testing.T) {
 			if p.ov.ov != view.OverlayDownload || !p.ov.download.Visible() {
 				failf("remote overlay %d", p.ov.ov)
 			}
-			return p.thumbDone && p.shown != nil // the embedded thumbnail shows
+			// The embedded thumbnail shows, decoded at its own size (≤ 96 px)
+			// and scaled by GtkPicture.
+			return p.thumbDone && p.shown != nil && p.shown.W <= 96 && p.shown.H <= 96
 		}},
 		// Auto download (R-M4-3): on again, the next map downloads.
 		uiStep{"auto on", func(u *ui) bool {
@@ -542,4 +546,43 @@ func TestMediaReadyAction(t *testing.T) {
 	if firstErr != nil || gotErr == nil {
 		t.Fatalf("media-ready %v, timeout %v", firstErr, gotErr)
 	}
+}
+
+func TestStickerRebindKeepsPlayback(t *testing.T) {
+	testUI(t)
+	registerMediaForTest(t)
+	c := mediaContext(&stubBackend{})
+	s := newStickerPart(c.host()).(*stickerPart)
+	showInWindow(t, s.Root())
+	m := model.Message{ID: "keep", ChatID: "c", Kind: model.KindSticker, Status: model.StatusSent,
+		Media: &model.Media{Mime: "image/webp", Width: 96, Height: 96, State: model.MediaReady, LocalPath: absTestdata(t, "anim_lossless.webp")}}
+	bind := func(st model.MessageStatus) {
+		m.Status = st
+		s.Bind(BubbleBinding{Host: c.host(), Msg: m})
+	}
+	bind(model.StatusSent)
+	pumpUntil(t, "animating", s.animating)
+	pumpUntil(t, "started", func() bool { return s.state.start != 0 })
+	state, start := s.state, s.state.start
+	// A status change mid-play rebinds: the same run goes on.
+	bind(model.StatusDelivered)
+	if s.state != state || state.start != start || !s.animating() {
+		t.Fatal("mid-play rebind restarted or stopped the animation")
+	}
+	pumpUntil(t, "finished", s.done)
+	// After the loops: a rebind (read receipt) installs no tick callback.
+	bind(model.StatusRead)
+	if !s.shownFull || !s.done() {
+		t.Fatal("rebind lost the finished state")
+	}
+	pumpFor(200 * time.Millisecond)
+	if s.animating() || s.cur != 0 {
+		t.Fatal("finished sticker replayed on rebind")
+	}
+	// Another message with the same file plays on its own.
+	other := m
+	other.ID = "other"
+	s.Bind(BubbleBinding{Host: c.host(), Msg: other})
+	pumpUntil(t, "other animating", s.animating)
+	s.Unbind()
 }

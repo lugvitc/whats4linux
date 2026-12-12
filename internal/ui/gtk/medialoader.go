@@ -1,8 +1,11 @@
 package gtkui
 
 import (
+	"errors"
+	"os"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
@@ -32,23 +35,56 @@ type decodeResult struct {
 }
 
 // decodeRequest decodes k in a worker: an animation when asked for and
-// the file is one (falling back to its first frame past the limits or on
-// a broken frame), else a still.
+// the file is one, else a still. The decode first reserves its estimated
+// memory in decodeMemBudget (refused when it can never fit). An animation
+// over its limits is retried at half the size (HiDPI boxes: lower-res
+// frames that GtkPicture scales up) before falling back to the first
+// frame.
 func decodeRequest(k textureKey) (decodeResult, error) {
 	data, err := readMediaFile(k.Path, defaultLimits.MaxFileBytes)
 	if err != nil {
 		return decodeResult{}, err
 	}
 	if k.Anim && isAnimatedWebP(data) {
-		if frames, loops, err := decodeAnimatedWebP(data, k.W, k.H, k.Fit, defaultAnimLimits); err == nil {
-			return decodeResult{Img: frames[0].Img, Frames: frames, Loops: loops}, nil
+		if r, ok := decodeAnimRequest(data, k); ok {
+			return r, nil
 		}
 	}
+	cost, err := decodeCost(data, false, defaultLimits, defaultAnimLimits)
+	if err != nil {
+		return decodeResult{}, err
+	}
+	if err := decodeMemBudget.acquire(cost); err != nil {
+		return decodeResult{}, err
+	}
+	defer decodeMemBudget.release(cost)
 	img, err := decodeBytes(data, k.W, k.H, k.Fit, defaultLimits)
 	if err != nil {
 		return decodeResult{}, err
 	}
 	return decodeResult{Img: img}, nil
+}
+
+// minAnimBox is the smallest box an animation is retried at.
+const minAnimBox = 48
+
+// decodeAnimRequest decodes an animation into k's box, halving the box
+// while the frames do not fit the limits; false falls back to a still.
+func decodeAnimRequest(data []byte, k textureKey) (decodeResult, bool) {
+	cost, err := decodeCost(data, true, defaultLimits, defaultAnimLimits)
+	if err != nil || decodeMemBudget.acquire(cost) != nil {
+		return decodeResult{}, false
+	}
+	defer decodeMemBudget.release(cost)
+	for w, h := k.W, k.H; ; w, h = w/2, h/2 {
+		frames, loops, err := decodeAnimatedWebP(data, w, h, k.Fit, defaultAnimLimits)
+		if err == nil {
+			return decodeResult{Img: frames[0].Img, Frames: frames, Loops: loops}, true
+		}
+		if !errors.Is(err, ErrTooLarge) || w/2 < minAnimBox || h/2 < minAnimBox {
+			return decodeResult{}, false
+		}
+	}
 }
 
 // Loader sizes.
@@ -84,7 +120,26 @@ type mediaLoader struct {
 	post                func(func())
 
 	cache *lru[textureKey, cachedTexture] // main thread only
+
+	// Decode failures by key, valid while the file keeps its size and
+	// mtime (guarded by mu): a corrupt file is not decoded again on every
+	// rebind. stat nil disables it.
+	stat     func(string) (os.FileInfo, error)
+	failures *lru[textureKey, decodeFailure]
 }
+
+// decodeFailure is a remembered decode error of one file version.
+type decodeFailure struct {
+	mtime time.Time
+	size  int64
+	err   error
+}
+
+// errLoadDropped is delivered to the waiters of a job dropped from a full
+// queue: the picture was not decoded, ask again when shown.
+var errLoadDropped = errors.New("media: load dropped from a full queue")
+
+const loaderFailures = 256
 
 func newMediaLoader(post func(func()), decode func(textureKey) (decodeResult, error), wrap func(decodeResult) cachedTexture) *mediaLoader {
 	return &mediaLoader{
@@ -95,13 +150,16 @@ func newMediaLoader(post func(func()), decode func(textureKey) (decodeResult, er
 		wrap:       wrap,
 		post:       post,
 		cache:      newLRU[textureKey, cachedTexture](textureCacheEntries, textureCacheBytes),
+		failures:   newLRU[textureKey, decodeFailure](loaderFailures, loaderFailures),
 	}
 }
 
 // mediaLoaderFor is h's loader (one per logged-in session).
 func mediaLoaderFor(h *Host) *mediaLoader {
 	return hostExt(h, "m4.media.loader", func() *mediaLoader {
-		return newMediaLoader(hostPost(h), decodeRequest, wrapTextures)
+		l := newMediaLoader(hostPost(h), decodeRequest, wrapTextures)
+		l.stat = os.Stat
+		return l
 	})
 }
 
@@ -142,6 +200,7 @@ func (l *mediaLoader) Load(r imageRequest, cb func(t cachedTexture, err error)) 
 			oldest := l.stack[0]
 			l.stack = slices.Delete(l.stack, 0, 1)
 			delete(l.jobs, oldest.key)
+			l.dropLocked(oldest)
 		}
 	case !j.running && j.waiters != nil: // queued: move to the top
 		if i := slices.Index(l.stack, j); i >= 0 {
@@ -154,6 +213,16 @@ func (l *mediaLoader) Load(r imageRequest, cb func(t cachedTexture, err error)) 
 	j.waiters[id] = cb
 	l.kickLocked()
 	return func() { l.cancel(j, id) }
+}
+
+// dropLocked tells a dropped job's waiters (on the main thread) that it
+// was not decoded. Caller holds mu.
+func (l *mediaLoader) dropLocked(j *loadJob) {
+	if len(j.waiters) == 0 {
+		return
+	}
+	l.posted++
+	l.post(func() { l.finish(j, decodeResult{}, errLoadDropped) })
 }
 
 func (l *mediaLoader) cancel(j *loadJob, id uint64) {
@@ -184,13 +253,37 @@ func (l *mediaLoader) kickLocked() {
 }
 
 func (l *mediaLoader) work(j *loadJob) {
-	res, err := l.decode(j.key)
+	res, err := l.decodeRemembered(j.key)
 	l.mu.Lock()
 	l.running--
 	l.posted++
 	l.kickLocked()
 	l.mu.Unlock()
 	l.post(func() { l.finish(j, res, err) })
+}
+
+// decodeRemembered is decode with the failure cache: a file version that
+// failed to decode (unsupported, too large) fails again without decoding.
+func (l *mediaLoader) decodeRemembered(k textureKey) (decodeResult, error) {
+	var fi os.FileInfo
+	if l.stat != nil {
+		fi, _ = l.stat(k.Path)
+	}
+	if fi != nil {
+		l.mu.Lock()
+		f, ok := l.failures.Get(k)
+		l.mu.Unlock()
+		if ok && f.mtime.Equal(fi.ModTime()) && f.size == fi.Size() {
+			return decodeResult{}, f.err
+		}
+	}
+	res, err := l.decode(k)
+	if err != nil && fi != nil && (errors.Is(err, ErrUnsupportedImage) || errors.Is(err, ErrTooLarge)) {
+		l.mu.Lock()
+		l.failures.Add(k, decodeFailure{mtime: fi.ModTime(), size: fi.Size(), err: err}, 1)
+		l.mu.Unlock()
+	}
+	return res, err
 }
 
 // finish runs on the main thread: wrap, cache, deliver to live waiters.
