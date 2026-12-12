@@ -174,6 +174,9 @@ ALTER TABLE message_media ADD COLUMN ptt INTEGER DEFAULT 0;
 -- user-approved 2026-12-12 (arrival order within the same second)
 ALTER TABLE messages ADD COLUMN seq INTEGER;            -- monotonic per first insert; paging/sort by (ts, seq)
 CREATE INDEX messages_seq ON messages(chat_jid, ts, seq);
+-- user-approved 2026-12-12 (disappearing-message timers survive restarts)
+ALTER TABLE chats ADD COLUMN ephemeral_timer INTEGER NOT NULL DEFAULT 0;  -- seconds, 0 = off
+ALTER TABLE chats ADD COLUMN ephemeral_since INTEGER NOT NULL DEFAULT 0;  -- unix s of the setting change
 CREATE TABLE message_receipts (
   chat_jid TEXT NOT NULL, message_id TEXT NOT NULL, recipient_jid TEXT NOT NULL,
   delivered_at INTEGER, read_at INTEGER, played_at INTEGER,   -- user-approved 2026-12-12 (both times kept)
