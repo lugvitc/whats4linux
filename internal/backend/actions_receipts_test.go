@@ -544,7 +544,8 @@ func TestSnapshotJoinerNotAwaited(t *testing.T) {
 	}
 }
 
-// A snapshot member who leaves is no longer waited for.
+// A snapshot member who leaves is no longer waited for: the leave event
+// refetches the roster and recomputes the ticks.
 func TestSnapshotLeaverExcluded(t *testing.T) {
 	b, g, _ := newGroupFake(t)
 	g.groupInfo = threeGroup()
@@ -557,22 +558,32 @@ func TestSnapshotLeaverExcluded(t *testing.T) {
 	if st := mustMsg(t, b, rosterGroup, "s1").Status; st == model.StatusRead {
 		t.Fatalf("read with 1002 pending: %v", st)
 	}
-	// Roster changed but unknown yet: the snapshot alone still waits.
-	b.handleEvent(&events.GroupInfo{JID: jid(rosterGroup), Leave: []types.JID{jid("1002@s.whatsapp.net")}})
 	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
 		return &types.GroupInfo{JID: jid(rosterGroup), Participants: []types.GroupParticipant{
 			{JID: jid("777@s.whatsapp.net")}, {JID: jid("1001@s.whatsapp.net")}}}, nil
 	}
-	if _, err := b.roster(ctx, rosterGroup, rosterMaxAge); err != nil {
-		t.Fatal(err)
+	before := g.count("GetGroupInfo")
+	b.handleEvent(&events.GroupInfo{JID: jid(rosterGroup), Leave: []types.JID{jid("1002@s.whatsapp.net")}})
+	waitTasks(b)
+	if g.count("GetGroupInfo") != before+1 {
+		t.Fatal("leave did not refetch the roster")
 	}
-	b.recomputeGroupTicks(rosterGroup)
 	if st := mustMsg(t, b, rosterGroup, "s1").Status; st != model.StatusRead {
 		t.Fatalf("after the leaver left: %v", st)
 	}
 	// The leaver stays in message info (it was a recipient).
 	if info, _ := b.MessageInfoOf(ctx, rosterGroup, "s1"); len(info.Recipients) != 2 {
 		t.Fatalf("info %+v", info.Recipients)
+	}
+	// Nothing waits now, we leave ourselves, a closed store: no fetch.
+	before = g.count("GetGroupInfo")
+	b.handleEvent(&events.GroupInfo{JID: jid(rosterGroup), Leave: []types.JID{jid("1001@s.whatsapp.net")}})
+	b.handleEvent(msgEvent(rosterGroup, "777@s.whatsapp.net", "s2", true, t0, text("y")))
+	b.handleEvent(&events.GroupInfo{JID: jid(rosterGroup), Leave: []types.JID{jid("778:2@lid")}})
+	b.onMembersLeft(nil, rosterGroup, nil)
+	waitTasks(b)
+	if g.count("GetGroupInfo") != before {
+		t.Fatalf("needless fetches: %d", g.count("GetGroupInfo")-before)
 	}
 }
 
@@ -711,5 +722,88 @@ func TestSnapshotQueue(t *testing.T) {
 	b.flushSnapshots(s)
 	if size() != 0 {
 		t.Fatal("failed snapshot kept")
+	}
+}
+
+// Rows stored under a member's LID before the LID store knew it are folded
+// into the member: for the ticks and in message info.
+func TestFoldPreMappingLID(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+		return &types.GroupInfo{JID: jid(rosterGroup), Participants: []types.GroupParticipant{
+			{JID: jid("777@s.whatsapp.net")}, {JID: jid("1001@s.whatsapp.net"), LID: jid("3333@lid")},
+			{JID: jid("1002@s.whatsapp.net")}}}, nil
+	}
+	ctx := context.Background()
+	if _, err := b.roster(ctx, rosterGroup, rosterMaxAge); err != nil {
+		t.Fatal(err)
+	}
+	b.handleEvent(msgEvent(rosterGroup, "777@s.whatsapp.net", "s1", true, t0, text("x")))
+	b.handleEvent(groupRcpt("3333@lid", types.ReceiptTypeRead, 1, "s1"))
+	b.handleEvent(groupRcpt("1002@s.whatsapp.net", types.ReceiptTypeRead, 2, "s1"))
+	if st := mustMsg(t, b, rosterGroup, "s1").Status; st != model.StatusRead {
+		t.Fatalf("folded LID read: %v", st)
+	}
+	info, err := b.MessageInfoOf(ctx, rosterGroup, "s1")
+	if err != nil || len(info.Recipients) != 2 {
+		t.Fatalf("snapshot info %+v %v", info.Recipients, err)
+	}
+	by := recipientsByJID(info.Recipients)
+	if r := by["1001@s.whatsapp.net"]; !r.ReadAt.Equal(t0.Add(time.Second)) || r.Status != model.StatusRead {
+		t.Fatalf("1001 %+v", info.Recipients)
+	}
+	// Without a snapshot (history) the current-roster path folds too.
+	if err := b.st().SaveMessage(model.Message{ID: "h1", ChatID: rosterGroup, SenderID: "777@s.whatsapp.net", FromMe: true,
+		At: t0, Kind: model.KindText, Text: "old", Status: model.StatusSent}); err != nil {
+		t.Fatal(err)
+	}
+	b.handleEvent(groupRcpt("3333@lid", types.ReceiptTypeDelivered, 3, "h1"))
+	info, err = b.MessageInfoOf(ctx, rosterGroup, "h1")
+	if err != nil || len(info.Recipients) != 2 || recipientsByJID(info.Recipients)["1001@s.whatsapp.net"].Status != model.StatusDelivered {
+		t.Fatalf("history info %+v %v", info.Recipients, err)
+	}
+}
+
+func TestFoldRows(t *testing.T) {
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+	rs := []store.Receipt{
+		{RecipientJID: "1@s", DeliveredAt: at(5), ReadAt: at(9)},
+		{RecipientJID: "9@lid", DeliveredAt: at(3), PlayedAt: at(10)},
+		{RecipientJID: "2@s"},
+	}
+	got := foldRows(rs, map[string]string{"9@lid": "1@s"})
+	want := []store.Receipt{{RecipientJID: "1@s", DeliveredAt: at(3), ReadAt: at(9), PlayedAt: at(10)}, {RecipientJID: "2@s"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("fold = %+v", got)
+	}
+	if rs[1].RecipientJID != "9@lid" {
+		t.Fatal("input modified")
+	}
+	if got := foldRows(rs, nil); len(got) != 3 {
+		t.Fatal("no mapping changed rows")
+	}
+	if lidToPN(groupRoster{}) != nil {
+		t.Fatal("empty roster mapping")
+	}
+}
+
+// A receipt that changes no row (duplicate) does not touch the ticks or
+// start a roster fetch.
+func TestDuplicateReceiptSkipsAggregate(t *testing.T) {
+	b, g, clk := newGroupFake(t)
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, errors.New("offline") }
+	b.handleEvent(msgEvent(rosterGroup, "777@s.whatsapp.net", "s1", true, t0, text("x")))
+	b.handleEvent(groupRcpt("1001@s.whatsapp.net", types.ReceiptTypeRead, 1, "s1"))
+	waitTasks(b)
+	n := g.count("GetGroupInfo")
+	clk.add(10 * time.Minute)
+	b.handleEvent(groupRcpt("1001@s.whatsapp.net", types.ReceiptTypeRead, 2, "s1"))
+	b.handleEvent(groupRcpt("1001@s.whatsapp.net", types.ReceiptTypeRead, 2, "unknown"))
+	waitTasks(b)
+	if g.count("GetGroupInfo") != n {
+		t.Fatal("duplicate receipt started a fetch")
+	}
+	if evs := dropType(drain(b), model.EventReceipt); len(ofType(evs, model.EventMessageStatus)) != 1 {
+		t.Fatalf("status events %+v", evs)
 	}
 }

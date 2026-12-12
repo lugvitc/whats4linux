@@ -277,8 +277,10 @@ func (b *Backend) handleReceipt(v *events.Receipt) {
 	if handled || !ok || v.IsFromMe || len(v.MessageIDs) == 0 {
 		return
 	}
-	// TODO(M3): per-recipient receipts. Until then one member's read or
-	// played receipt in a group only proves delivery.
+	// Fallback only: the M3 receipts hook (actions_receipts.go) handles
+	// delivered/read/played receipts of direct chats and groups; what
+	// reaches here (server errors, broadcast lists, group receipts without
+	// a sender) is capped as receiptStatusIn documents.
 	st = receiptStatusIn(chatKindFor(b.canon(v.Chat)), st)
 	b.advanceStatus(chat, v.MessageIDs, st)
 }

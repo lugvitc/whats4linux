@@ -94,7 +94,12 @@ func init() {
 	})
 	// Every event: the message an echo snapshot belongs to was stored by
 	// the built-in handler just before (own sends: before their send).
-	registerEventHook(func(b *Backend, s *session, _ any) { b.flushSnapshots(s) })
+	registerEventHook(func(b *Backend, s *session, evt any) {
+		b.flushSnapshots(s)
+		if v, ok := evt.(*events.GroupInfo); ok && v != nil && len(v.Leave) > 0 && !v.JID.IsEmpty() {
+			b.onMembersLeft(s, v.JID.ToNonAD().String(), v.Leave)
+		}
+	})
 	registerHistoryHook(func(b *Backend, s *session, conv *waHistorySync.Conversation) {
 		b.importHistoryReceipts(s, conv)
 	})
@@ -151,6 +156,9 @@ func (b *Backend) onReceipt(s *session, v *events.Receipt) bool {
 		b.advanceStatus(chat, v.MessageIDs, st)
 		return true
 	}
+	if len(changed) == 0 {
+		return true // a duplicate (or nothing stored): the ticks cannot move
+	}
 	r, ok := b.cachedRoster(chat)
 	known := ok && !r.FetchedAt.IsZero()
 	if !known {
@@ -199,6 +207,7 @@ func (b *Backend) applyAggregate(s *session, chat string, ids []string, r groupR
 	if known {
 		members = recipientsOf(r, self)
 	}
+	lidPN := lidToPN(r)
 	by := map[model.MessageStatus][]string{}
 	seen := map[string]bool{}
 	for _, id := range ids {
@@ -206,11 +215,12 @@ func (b *Backend) applyAggregate(s *session, chat string, ids []string, r groupR
 			continue
 		}
 		seen[id] = true
-		among, expected := expectedOf(rows[id], self, members, known)
+		rs := foldRows(rows[id], lidPN)
+		among, expected := expectedOf(rs, self, members, known)
 		if expected == 0 {
 			among = nil // M2 rule over every receipt
 		}
-		if st := aggregateStatus(store.CountReceipts(rows[id], among), expected); st > model.StatusSent {
+		if st := aggregateStatus(store.CountReceipts(rs, among), expected); st > model.StatusSent {
 			by[st] = append(by[st], id)
 		}
 	}
@@ -231,6 +241,79 @@ func recipientsOf(r groupRoster, self map[string]bool) map[string]bool {
 		}
 	}
 	return among
+}
+
+// lidToPN maps the LIDs of r's members to their phone-number JIDs (from
+// the participant list), for receipt rows stored under a LID before the
+// LID store learnt the mapping.
+func lidToPN(r groupRoster) map[string]string {
+	if len(r.pnLID) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(r.pnLID))
+	for pn, lid := range r.pnLID {
+		out[lid] = pn
+	}
+	return out
+}
+
+// foldRows renames rows under a LID in lidPN to the member's PN JID and
+// merges duplicates (the earliest known time per status wins). rs is not
+// modified; without a mapping it is returned as is.
+func foldRows(rs []store.Receipt, lidPN map[string]string) []store.Receipt {
+	if len(lidPN) == 0 {
+		return rs
+	}
+	out := make([]store.Receipt, 0, len(rs))
+	idx := map[string]int{}
+	earliest := func(a, b time.Time) time.Time {
+		if a.IsZero() || (!b.IsZero() && b.Before(a)) {
+			return b
+		}
+		return a
+	}
+	for _, r := range rs {
+		if pn, ok := lidPN[r.RecipientJID]; ok {
+			r.RecipientJID = pn
+		}
+		i, dup := idx[r.RecipientJID]
+		if !dup {
+			idx[r.RecipientJID] = len(out)
+			out = append(out, r)
+			continue
+		}
+		m := out[i]
+		m.DeliveredAt, m.ReadAt, m.PlayedAt = earliest(m.DeliveredAt, r.DeliveredAt),
+			earliest(m.ReadAt, r.ReadAt), earliest(m.PlayedAt, r.PlayedAt)
+		out[i] = m
+	}
+	return out
+}
+
+// onMembersLeft runs on a group change that removed members: when some of
+// our messages there still wait for readers, the roster is refetched now
+// (not on the next receipt) and the ticks recomputed, so a message that
+// only waited for a leaver turns blue. Nothing happens when we ourselves
+// left (no roster to fetch) or nothing waits.
+func (b *Backend) onMembersLeft(s *session, chat string, left []types.JID) {
+	if s == nil || s.store == nil {
+		return
+	}
+	self := b.selfJIDs()
+	for _, j := range left {
+		if self[j.ToNonAD().String()] || self[b.canon(j).String()] {
+			return
+		}
+	}
+	if ids, err := s.store.OwnMessagesBelow(chat, model.StatusRead, 1); err != nil || len(ids) == 0 {
+		return
+	}
+	rosterCacheOf(s).markStale(chat) // this hook may run before the roster's own
+	rs := sessionValue(s, receiptStateKey{}, newReceiptState)
+	rs.mu.Lock()
+	delete(rs.pending, chat) // a refresh started before the change is not enough
+	rs.mu.Unlock()
+	b.refreshTicksLater(s, chat)
 }
 
 // hasSnapshot reports whether a message's rows carry the snapshot marker
