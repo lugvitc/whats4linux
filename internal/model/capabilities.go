@@ -11,6 +11,8 @@ type Member struct {
 	Name    string // best known name; "" when none is known
 	Phone   string // formatted phone number; "" when not a phone-number JID
 	IsAdmin bool
+	// IsSuperAdmin marks the group creator/owner (IsAdmin is also set).
+	IsSuperAdmin bool // group creator/owner
 }
 
 // GroupMembers lists a group's participants (performs network I/O).

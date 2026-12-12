@@ -436,3 +436,13 @@ func BubbleRichWithNames(m model.Message, name NameFunc) (text string, spans []A
 	}
 	return ph + "\n" + body, shiftSpans(spans, len(ph)+1), len(ph)
 }
+
+// CaptionRichWithNames is the caption (or text) of m with its styles and
+// mentions resolved through name, like BubbleRichWithNames without the
+// placeholder line: a media part shows the media and puts this text below
+// it. It is "" for a message without caption and for a deleted message
+// (the bubble shows the deleted placeholder instead).
+func CaptionRichWithNames(m model.Message, name NameFunc) (text string, spans []AttrSpan) {
+	m = asDisplayed(m)
+	return RichTextWithNames(m.Text, m.Entities, name)
+}

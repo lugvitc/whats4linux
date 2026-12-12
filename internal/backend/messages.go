@@ -26,7 +26,8 @@ const (
 )
 
 // FetchMessages returns up to limit messages of a chat strictly older than
-// before (nil = newest), oldest first. When paging back past the local
+// before (nil = newest), oldest first, with sender names and the aux data
+// of the registered enrichers attached. When paging back past the local
 // history it asks the phone for the missing part (on-demand history sync,
 // bounded wait, up to 15 s) and reads again.
 // Performs network and disk I/O; never call it on the GTK main thread.
@@ -58,6 +59,7 @@ func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, b
 		}
 	}
 	b.fillSenderNames(msgs)
+	b.enrich(chatID, msgs)
 	return msgs, nil
 }
 
@@ -110,7 +112,8 @@ func (b *Backend) SendText(ctx context.Context, chatID, markup string) (model.Me
 	return b.Send(ctx, chatID, Outgoing{Kind: OutText, Text: markup})
 }
 
-// Send sends a message and returns it with its final status.
+// Send sends a message and returns it with its final status. The pending
+// echo and the result carry the aux data of the registered enrichers.
 //
 // The message is stored first as StatusPending and announced with
 // EventNewMessage; after the server acknowledges it the status becomes
@@ -194,6 +197,10 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 	c.msg.Status = model.StatusPending
 	m := c.msg
 	stored := c.op == opSave && b.saveNew(c, false)
+	// The pending echo and the result share the aux pointers.
+	one := []model.Message{m}
+	b.enrich(m.ChatID, one)
+	m = one[0]
 	if stored {
 		if img := msg.GetImageMessage(); img != nil && len(data) > 0 {
 			if _, err := b.st().SaveImage(id, data, mime, int(img.GetWidth()), int(img.GetHeight())); err != nil {

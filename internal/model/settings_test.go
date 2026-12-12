@@ -1,0 +1,117 @@
+package model
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestSettingsDefaults(t *testing.T) {
+	d := DefaultSettings()
+	if d.Theme != "system" || d.ThemeColors != nil || d.Language != "en" || d.FontScale != 100 {
+		t.Fatalf("defaults: %+v", d)
+	}
+	// React defaults, except EnterIsSend (true) and MinimizeToTray (false).
+	on := map[string]bool{
+		"ReadReceipts": d.ReadReceipts, "MessageNotifications": d.MessageNotifications,
+		"ShowPreviews": d.ShowPreviews, "ShowReactionNotifications": d.ShowReactionNotifications,
+		"StatusReactions": d.StatusReactions, "CallNotifications": d.CallNotifications,
+		"IncomingCallSounds": d.IncomingCallSounds, "IncomingSounds": d.IncomingSounds,
+		"OutgoingSounds": d.OutgoingSounds, "SpellCheck": d.SpellCheck,
+		"ReplaceTextWithEmojis": d.ReplaceTextWithEmojis, "EnterIsSend": d.EnterIsSend,
+	}
+	for k, v := range on {
+		if !v {
+			t.Errorf("%s default off", k)
+		}
+	}
+	off := map[string]bool{
+		"BlockUnknown": d.BlockUnknown, "DisableLinkPreviews": d.DisableLinkPreviews,
+		"StartAtLogin": d.StartAtLogin, "MinimizeToTray": d.MinimizeToTray,
+	}
+	for k, v := range off {
+		if v {
+			t.Errorf("%s default on", k)
+		}
+	}
+	if err := d.Validate(); err != nil {
+		t.Fatalf("defaults invalid: %v", err)
+	}
+	if len(FontScales) != 6 || FontScales[0] != 80 || FontScales[5] != 130 || MaxCustomCSS != 1<<20 {
+		t.Fatalf("FontScales %v MaxCustomCSS %d", FontScales, MaxCustomCSS)
+	}
+}
+
+func colors(groups, labels int, val string) ThemeColors {
+	tc := ThemeColors{}
+	for g := range groups {
+		m := map[string]string{}
+		for l := range labels {
+			m[fmt.Sprintf("label %d", l)] = val
+		}
+		tc[fmt.Sprintf("group %d", g)] = m
+	}
+	return tc
+}
+
+func TestSettingsValidate(t *testing.T) {
+	with := func(f func(s *Settings)) Settings {
+		s := DefaultSettings()
+		f(&s)
+		return s
+	}
+	bad := map[string]Settings{
+		"theme empty":      with(func(s *Settings) { s.Theme = "" }),
+		"theme unknown":    with(func(s *Settings) { s.Theme = "blue" }),
+		"theme case":       with(func(s *Settings) { s.Theme = "Dark" }),
+		"font 85":          with(func(s *Settings) { s.FontScale = 85 }),
+		"font 0":           with(func(s *Settings) { s.FontScale = 0 }),
+		"font 140":         with(func(s *Settings) { s.FontScale = 140 }),
+		"font negative":    with(func(s *Settings) { s.FontScale = -100 }),
+		"language empty":   with(func(s *Settings) { s.Language = "" }),
+		"language 36":      with(func(s *Settings) { s.Language = strings.Repeat("a", 36) }),
+		"language space":   with(func(s *Settings) { s.Language = "en US" }),
+		"language under":   with(func(s *Settings) { s.Language = "en_US" }),
+		"language unicode": with(func(s *Settings) { s.Language = "fré" }),
+		"language newline": with(func(s *Settings) { s.Language = "en\n" }),
+		"colour 5 digits":  with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"l": "#12345"}} }),
+		"colour no hash":   with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"l": "123456"}} }),
+		"colour non hex":   with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"l": "#12345g"}} }),
+		"colour empty":     with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"l": ""}} }),
+		"colour 9 digits":  with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"l": "#123456789"}} }),
+		"colour css name":  with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"l": "red"}} }),
+		"colour injection": with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"l": "#fff; }"}} }),
+		"65 groups":        with(func(s *Settings) { s.ThemeColors = colors(65, 1, "#fff") }),
+		"65 labels":        with(func(s *Settings) { s.ThemeColors = colors(1, 65, "#fff") }),
+		"huge map":         with(func(s *Settings) { s.ThemeColors = colors(1000, 1000, "#fff") }),
+		"bad colour in many": with(func(s *Settings) {
+			tc := colors(64, 64, "#fff")
+			tc["group 63"]["label 63"] = "#ff"
+			s.ThemeColors = tc
+		}),
+	}
+	for name, s := range bad {
+		if err := s.Validate(); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: Validate = %v, want ErrInvalid", name, err)
+		}
+	}
+	good := map[string]Settings{
+		"light":        with(func(s *Settings) { s.Theme = "light" }),
+		"dark":         with(func(s *Settings) { s.Theme = "dark" }),
+		"font 80":      with(func(s *Settings) { s.FontScale = 80 }),
+		"font 130":     with(func(s *Settings) { s.FontScale = 130 }),
+		"language 35":  with(func(s *Settings) { s.Language = strings.Repeat("a", 35) }),
+		"language tag": with(func(s *Settings) { s.Language = "zh-Hant-TW" }),
+		"language num": with(func(s *Settings) { s.Language = "es-419" }),
+		"colours":      with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"a": "#abc", "b": "#AABBCC", "c": "#aabbcc80"}} }),
+		"64x64":        with(func(s *Settings) { s.ThemeColors = colors(64, 64, "#000000") }),
+		"empty group":  with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": nil} }),
+		"empty map":    with(func(s *Settings) { s.ThemeColors = ThemeColors{} }),
+	}
+	for name, s := range good {
+		if err := s.Validate(); err != nil {
+			t.Errorf("%s: Validate = %v", name, err)
+		}
+	}
+}
