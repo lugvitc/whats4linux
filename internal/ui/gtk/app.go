@@ -216,6 +216,7 @@ type ui struct {
 
 	logoutAction *gio.SimpleAction
 	loggingOut   logoutGuard
+	askLogout    func(done func(ok bool)) // logout confirmation (nil = dialog; tests replace it)
 
 	toastLabel *gtk.Label
 	toastBox   *gtk.Revealer
@@ -239,7 +240,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 		Now:     time.Now,
 		Dark:    func() bool { return u.theme != nil && u.theme.isDark() },
 		Post:    u.poster.post,
-		Toast:   func(text string) { u.toast(text) },
+		Toast:   func(text string) { u.chatToast(text) },
 	}
 
 	assets, err := prepareAssets()
@@ -338,6 +339,7 @@ func (u *ui) trackFocus() {
 	u.window.NotifyProperty("is-active", func() {
 		active := u.window.IsActive()
 		u.focus.run(func() { f.SetWindowFocused(active) })
+		u.focusChanged(active)
 	})
 }
 
@@ -522,7 +524,7 @@ func (u *ui) startLogin() {
 // installActions registers app.logout for menus (the sidebar menu).
 func (u *ui) installActions(app *gtk.Application) {
 	u.logoutAction = gio.NewSimpleAction("logout", nil)
-	u.logoutAction.ConnectActivate(func(*glib.Variant) { u.logout() })
+	u.logoutAction.ConnectActivate(func(*glib.Variant) { u.confirmLogout() })
 	app.AddAction(u.logoutAction)
 }
 
@@ -545,7 +547,7 @@ func (u *ui) logout() {
 			if err != nil && u.ctx.Err() == nil {
 				log.Printf("logout: %v", err)
 				u.banner.Show("")
-				u.toast("Couldn't log out")
+				u.toast(logoutFailureToast(err))
 			}
 		})
 	}()
@@ -596,8 +598,10 @@ func (u *ui) handle(ev model.Event) {
 		u.chatView.Refresh()
 	case model.EventChatUpdate:
 		u.sidebar.Apply(ev)
+		u.chatView.chatChanged(ev.Chat)
 	case model.EventPictureUpdate:
 		u.sidebar.RefreshAvatar(ev.JID)
+		u.chatView.pictureChanged(ev.JID)
 	case model.EventNotify:
 		u.notify(ev.Notification)
 	case model.EventLoggedOut:

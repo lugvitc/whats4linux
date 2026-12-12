@@ -199,10 +199,11 @@ func (u *ui) sendNotification(n model.Notification, avatar string, epoch int) {
 // notificationsToWithdraw lists the chats whose shown notification (shown:
 // chat ID -> message ID) event ev makes stale: all of them on logout (the
 // next account must not see them), the chat whose notified message was
-// revoked, and a chat read elsewhere (its unread count dropped to zero)
-// unless it is the open chat (a message there notifies while the window is
-// in the background and leaves the count at zero). Pure.
-func notificationsToWithdraw(shown map[string]string, ev model.Event, openChat string) []string {
+// revoked, and a chat that was read (its unread count dropped to zero:
+// here, once the open chat's receipts flush, or on another device). A
+// message notifies only when unseen, and then it also counts as unread
+// (one "seen" rule), so a zero count always means it was read. Pure.
+func notificationsToWithdraw(shown map[string]string, ev model.Event) []string {
 	if len(shown) == 0 {
 		return nil
 	}
@@ -218,7 +219,7 @@ func notificationsToWithdraw(shown map[string]string, ev model.Event, openChat s
 			out = append(out, ev.ChatID)
 		}
 	case model.EventChatUpdate:
-		if c := ev.Chat; c != nil && c.Unread == 0 && c.ID != openChat {
+		if c := ev.Chat; c != nil && c.Unread == 0 {
 			if _, ok := shown[c.ID]; ok {
 				out = append(out, c.ID)
 			}
@@ -232,7 +233,7 @@ func (u *ui) withdrawStale(ev model.Event) {
 	if len(u.notified) == 0 {
 		return // the common case: nothing shown, nothing to look up
 	}
-	for _, chat := range notificationsToWithdraw(u.notified, ev, u.chatView.ChatID()) {
+	for _, chat := range notificationsToWithdraw(u.notified, ev) {
 		u.withdrawNotification(chat)
 	}
 }

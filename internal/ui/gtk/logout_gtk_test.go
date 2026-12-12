@@ -86,7 +86,24 @@ func TestLogoutFlowGTK(t *testing.T) {
 				}
 				v.input.buf.SetText("draft of the old account")
 				v.SetHistoryProgress(40)
+				// I7: Log out asks first; Cancel keeps everything.
+				asked := 0
+				u.askLogout = func(done func(bool)) { asked++; done(asked > 1) }
 				u.app.ActivateAction("logout", nil)
+				if asked != 1 || u.loggingOut.busy || u.logouts != 0 {
+					fail("logged out without confirmation")
+					return false
+				}
+				u.app.ActivateAction("logout", nil) // confirmed
+				if asked != 2 || !u.loggingOut.busy {
+					fail("confirmed logout did not start")
+					return false
+				}
+				u.app.ActivateAction("logout", nil) // running: not asked again
+				if asked != 2 {
+					fail("asked again while logging out")
+					return false
+				}
 				step = 2
 			case 2: // EventLoggedOut handled
 				if u.logouts == 0 {
