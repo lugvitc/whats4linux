@@ -411,3 +411,91 @@ func TestPopoverSequences(t *testing.T) {
 		t.Fatalf("%d %q warnings", n, nonTopMost)
 	}
 }
+
+// rawPopover is an unguarded popover on parent, like the ones GTK makes
+// itself (label and entry context menus, drop-downs).
+func rawPopover(parent gtk.Widgetter) *gtk.Popover {
+	p := gtk.NewPopover()
+	p.SetChild(gtk.NewLabel("raw"))
+	p.SetParent(parent)
+	return p
+}
+
+// TestPopoverGuardClearsUnguardedGhost: an unguarded popover becomes the
+// ghost grab (refused under the picker, then presented by a relayout of
+// its parent). Opening a guarded menu is refused once; the refusal
+// destroys the ghost's surface and the menu opens on the retry.
+func TestPopoverGuardClearsUnguardedGhost(t *testing.T) {
+	memoryEmojiState(t)
+	captureGLibLog(t)
+	var r popRows
+	var raw *gtk.Popover
+	run := steps(stepLoaded, stepOpen("alice@s.whatsapp.net"),
+		uiStep{"find rows", r.find},
+		uiStep{"open the picker", openPicker},
+		waitMapped("picker mapped", pickerPop),
+		uiStep{"raw popover refused under the picker", func(u *ui) bool {
+			raw = rawPopover(r.a.bubble)
+			raw.Popup()
+			if raw.Mapped() || !raw.IsVisible() {
+				failf("setup: raw popover not left visible but unmapped: %s", popState(raw))
+			}
+			composerEmojiButton(u.c.Host()).close()
+			r.a.bubble.QueueResize()
+			return true
+		}},
+		idleFrames("relayout", 10),
+		uiStep{"raw is a ghost; open B's menu", func(u *ui) bool {
+			if !popoverGhost(raw) {
+				failf("setup: no ghost: %s", popState(raw))
+				return true
+			}
+			return r.b.menu.open(nil)
+		}},
+		waitMapped("B's menu maps on the retry", func(*ui) *gtk.Popover { return r.b.menu.popover }),
+		uiStep{"ghost cleared", func(u *ui) bool {
+			if popoverGhost(raw) || raw.IsVisible() || raw.Realized() {
+				failf("ghost kept: %s realized=%v", popState(raw), raw.Realized())
+			}
+			r.b.menu.close()
+			raw.Unparent()
+			return true
+		}},
+	)
+	runUISteps(t, newExtBackend(), Options{}, run...)
+}
+
+// TestPopoverGuardPopsDownUnguardedMenu: an open unguarded popover (a GTK
+// context menu) refuses a guarded menu button's popover; the refusal pops
+// it down and the button's popover opens on the retry, with the button
+// active.
+func TestPopoverGuardPopsDownUnguardedMenu(t *testing.T) {
+	memoryEmojiState(t)
+	captureGLibLog(t)
+	var r popRows
+	var raw *gtk.Popover
+	headerPop := func(u *ui) *gtk.Popover { return u.sidebar.headerMenu.Popover() }
+	run := steps(stepLoaded, stepOpen("alice@s.whatsapp.net"),
+		uiStep{"find rows", r.find},
+		uiStep{"open a raw popover", func(u *ui) bool {
+			raw = rawPopover(r.a.bubble)
+			raw.Popup()
+			return true
+		}},
+		waitMapped("raw mapped", func(*ui) *gtk.Popover { return raw }),
+		uiStep{"header menu over it", func(u *ui) bool { u.sidebar.headerMenu.Popup(); return true }},
+		waitMapped("header menu maps on the retry", headerPop),
+		uiStep{"raw closed, button active", func(u *ui) bool {
+			if raw.IsVisible() || popoverGhost(raw) {
+				failf("raw popover kept: %s", popState(raw))
+			}
+			if !u.sidebar.headerMenu.Active() {
+				failf("menu button not active with its popover open")
+			}
+			u.sidebar.headerMenu.Popdown()
+			raw.Unparent()
+			return true
+		}},
+	)
+	runUISteps(t, newExtBackend(), Options{}, run...)
+}

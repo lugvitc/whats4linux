@@ -95,17 +95,15 @@ func TestMessageMenuTriggers(t *testing.T) {
 	w.menu.close()
 
 	// The selectable label has no context menu of its own (no extra
-	// entries either); msg.run still runs an action.
+	// entries either); run runs a visible action by ID.
 	if w.text.ExtraMenu() != nil {
 		t.Fatal("label context menu entries on a bubble")
 	}
 	ran = nil
-	if !w.row.ActivateAction(msgActionGroup+"."+msgActionRun, glib.NewVariantString("edit")) {
-		t.Fatal("msg.run not found")
-	}
-	w.row.ActivateAction(msgActionGroup+"."+msgActionRun, glib.NewVariantString("unknown"))
+	w.menu.run("edit")
+	w.menu.run("unknown")
 	if !slices.Equal(ran, []string{"edit"}) {
-		t.Fatalf("label menu ran %v", ran)
+		t.Fatalf("run ran %v", ran)
 	}
 
 	// Incoming message: Edit is hidden everywhere.
@@ -117,7 +115,7 @@ func TestMessageMenuTriggers(t *testing.T) {
 	}
 	w.menu.close()
 	ran = nil
-	w.row.ActivateAction(msgActionGroup+"."+msgActionRun, glib.NewVariantString("edit"))
+	w.menu.run("edit")
 	if len(ran) != 0 {
 		t.Fatal("hidden action ran")
 	}
@@ -141,7 +139,11 @@ func TestMessageMenuTriggers(t *testing.T) {
 	if w.menu.open(nil) || w.menu.doubleClick(1000, 1000) {
 		t.Fatal("menu for a separator")
 	}
-	w.row.ActivateAction(msgActionGroup+"."+msgActionRun, glib.NewVariantString("reply"))
+	ran = nil
+	w.menu.run("reply")
+	if len(ran) != 0 {
+		t.Fatal("action ran for a separator")
+	}
 }
 
 func TestMessageMenuNoVisibleActions(t *testing.T) {
