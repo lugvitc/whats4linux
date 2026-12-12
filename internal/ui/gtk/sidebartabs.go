@@ -1,0 +1,198 @@
+package gtkui
+
+import (
+	"github.com/diamondburned/gotk4/pkg/gio/v2"
+	"github.com/diamondburned/gotk4/pkg/glib/v2"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+)
+
+// Sidebar tabs, header menu items and footers (React ChatScreen.tsx: the
+// chats/communities/channels/status pill strip, the header ⋮ menu, the
+// CallOverlay at the bottom of the sidebar).
+
+// SidebarTab is a registered tab's content.
+type SidebarTab interface {
+	Root() gtk.Widgetter
+	Shown()             // tab selected
+	Hidden()            // another tab selected
+	Filter(term string) // search bar text
+}
+
+// SidebarTabSpec registers a sidebar tab (registerSidebarTab).
+type SidebarTabSpec struct {
+	ID, Label         string // built-in "chats" (Order 0)
+	Order             int
+	SearchPlaceholder string // "" hides the search bar on this tab
+	New               func(h *Host) SidebarTab
+}
+
+// SidebarMenuItem is an entry of the header ⋮ menu; built-in "logout"
+// Order 100.
+type SidebarMenuItem struct {
+	ID, Label string
+	Order     int
+	Activate  func(h *Host)
+}
+
+// SidebarFooterSpec is a widget at the bottom of the sidebar (React
+// CallOverlay).
+type SidebarFooterSpec struct {
+	ID    string
+	Order int
+	New   func(h *Host) gtk.Widgetter
+}
+
+const (
+	tabChats       = "chats"
+	menuItemLogout = "logout"
+	logoutOrder    = 100
+
+	sidebarExtGroup = "sidebar-ext"
+	sidebarExtRun   = "run"
+)
+
+// sidebarTab is one tab of the strip.
+type sidebarTab struct {
+	spec   SidebarTabSpec
+	tab    SidebarTab // nil for the built-in chats tab
+	button *gtk.Button
+}
+
+// tabSpecs is the built-in chats tab plus the registered ones, in order.
+func tabSpecs(reg []SidebarTabSpec) []SidebarTabSpec {
+	chats := SidebarTabSpec{ID: tabChats, Label: i18n.T("Chats"), SearchPlaceholder: i18n.T(searchPlaceholder)}
+	out := []SidebarTabSpec{chats}
+	for _, s := range reg {
+		out = insertOrdered(out, s, func(t SidebarTabSpec) (int, string) { return t.Order, t.ID })
+	}
+	return out
+}
+
+// headerMenuItems is the ⋮ menu: the registered items and Log out, by
+// (Order, ID).
+func headerMenuItems(reg []SidebarMenuItem) []SidebarMenuItem {
+	out := []SidebarMenuItem{{ID: menuItemLogout, Label: i18n.T(menuLogout), Order: logoutOrder}}
+	for _, it := range reg {
+		out = insertOrdered(out, it, func(m SidebarMenuItem) (int, string) { return m.Order, m.ID })
+	}
+	return out
+}
+
+// headerMenuModelFor builds the ⋮ menu model for items.
+func headerMenuModelFor(items []SidebarMenuItem) *gio.Menu {
+	m := gio.NewMenu()
+	for _, it := range items {
+		if it.ID == menuItemLogout {
+			m.Append(it.Label, actionLogout)
+			continue
+		}
+		mi := gio.NewMenuItem(it.Label, "")
+		mi.SetActionAndTargetValue(sidebarExtGroup+"."+sidebarExtRun, glib.NewVariantString(it.ID))
+		m.AppendItem(mi)
+	}
+	return m
+}
+
+// installMenuItems makes the registered ⋮ items activatable from parent.
+func (s *Sidebar) installMenuItems(parent *gtk.Box, items []SidebarMenuItem) {
+	if len(items) == 0 {
+		return
+	}
+	group := gio.NewSimpleActionGroup()
+	run := gio.NewSimpleAction(sidebarExtRun, glib.NewVariantType("s"))
+	run.ConnectActivate(func(p *glib.Variant) {
+		if p == nil {
+			return
+		}
+		id := p.String()
+		for _, it := range items {
+			if it.ID == id {
+				it.Activate(s.c.host())
+				return
+			}
+		}
+	})
+	group.AddAction(run)
+	parent.InsertActionGroup(sidebarExtGroup, group)
+}
+
+// newTabStrip builds the pill strip and the tab stack; chatsPage is the
+// built-in tab's content.
+func (s *Sidebar) newTabStrip(specs []SidebarTabSpec, chatsPage gtk.Widgetter) (strip *gtk.Box, stack *gtk.Stack) {
+	strip = gtk.NewBox(gtk.OrientationHorizontal, 8)
+	strip.AddCSSClass("sidebar-tabs")
+	stack = gtk.NewStack()
+	stack.SetVExpand(true)
+	for _, spec := range specs {
+		t := &sidebarTab{spec: spec}
+		if spec.ID == tabChats {
+			stack.AddNamed(chatsPage, tabChats)
+		} else {
+			t.tab = spec.New(s.c.host())
+			stack.AddNamed(t.tab.Root(), spec.ID)
+		}
+		t.button = gtk.NewButton()
+		t.button.SetLabel(spec.Label)
+		t.button.AddCSSClass("sidebar-tab")
+		id := spec.ID
+		t.button.ConnectClicked(func() { s.ShowTab(id) })
+		strip.Append(t.button)
+		s.tabs = append(s.tabs, t)
+	}
+	s.tabStack = stack
+	return strip, stack
+}
+
+// ShowTab selects tab id (unknown IDs are ignored).
+func (s *Sidebar) ShowTab(id string) {
+	if id == s.curTab || s.tabStack == nil {
+		return
+	}
+	var next *sidebarTab
+	for _, t := range s.tabs {
+		if t.spec.ID == id {
+			next = t
+		}
+	}
+	if next == nil {
+		return
+	}
+	for _, t := range s.tabs {
+		if t.spec.ID == s.curTab && t.tab != nil {
+			t.tab.Hidden()
+		}
+		setClass(&t.button.Widget, "active", t == next)
+	}
+	s.curTab = id
+	s.tabStack.SetVisibleChildName(id)
+	s.search.SetPlaceholderText(next.spec.SearchPlaceholder)
+	s.searchBar.SetVisible(next.spec.SearchPlaceholder != "")
+	if next.tab != nil {
+		next.tab.Shown()
+		next.tab.Filter(s.search.Text())
+	} else {
+		s.list.setQuery(s.search.Text())
+		s.refresh()
+	}
+}
+
+// CurrentTab is the selected tab's ID.
+func (s *Sidebar) CurrentTab() string { return s.curTab }
+
+// TabStripVisible reports whether the pill strip is shown (≥ 2 tabs).
+func (s *Sidebar) TabStripVisible() bool { return s.tabStrip != nil && s.tabStrip.Visible() }
+
+// searchChanged routes the search text to the selected tab.
+func (s *Sidebar) searchChanged() {
+	text := s.search.Text()
+	for _, t := range s.tabs {
+		if t.spec.ID == s.curTab && t.tab != nil {
+			t.tab.Filter(text)
+			return
+		}
+	}
+	s.list.setQuery(text)
+	s.refresh()
+}

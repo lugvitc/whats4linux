@@ -80,6 +80,7 @@ type cssManager struct {
 	current   *gtk.CSSProvider
 	monitor   gio.FileMonitorrer // kept referenced so it is not collected
 	pending   glib.SourceHandle
+	layers    map[string]*gtk.CSSProvider // SetCSSLayer providers by name
 }
 
 func newCSSManager(display *gdk.Display, assetsDir, devDir string) *cssManager {
@@ -169,4 +170,31 @@ func (m *cssManager) schedule() {
 			log.Printf("css: reload failed, keeping previous stylesheet: %v", err)
 		}
 	})
+}
+
+// setLayer installs css as the named user layer (above the application
+// stylesheet; layers stack in the order they were first set). "" removes
+// the layer. CSS with parse errors is rejected and the old layer kept.
+func (m *cssManager) setLayer(name, css string) error {
+	if m.layers == nil {
+		m.layers = map[string]*gtk.CSSProvider{}
+	}
+	old := m.layers[name]
+	if css == "" {
+		if old != nil {
+			gtk.StyleContextRemoveProviderForDisplay(m.display, old)
+			delete(m.layers, name)
+		}
+		return nil
+	}
+	p := gtk.NewCSSProvider()
+	if errs, _ := loadCSSChecked(p, css); len(errs) > 0 {
+		return fmt.Errorf("css layer %q: %s", name, strings.Join(errs, "; "))
+	}
+	if old != nil {
+		gtk.StyleContextRemoveProviderForDisplay(m.display, old)
+	}
+	gtk.StyleContextAddProviderForDisplay(m.display, p, gtk.STYLE_PROVIDER_PRIORITY_USER)
+	m.layers[name] = p
+	return nil
 }

@@ -181,3 +181,15 @@ func (t *theme) apply() {
 }
 
 func (t *theme) isDark() bool { return t.dark }
+
+// setMode switches to mode ("system" | "light" | "dark").
+func (t *theme) setMode(mode string) {
+	if !ValidTheme(mode) || mode == "" {
+		mode = "system"
+	}
+	if mode == t.mode {
+		return
+	}
+	t.mode = mode
+	t.apply()
+}

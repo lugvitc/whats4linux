@@ -110,6 +110,7 @@ func TestParseFlags(t *testing.T) {
 		{"--page", "settings"}, {"--incoming", "-1s"}, {"--incoming", "soon"},
 		{"--seed", "x"}, {"--nope"}, {"extra-arg"}, {"--fake", "default", "extra"},
 		{"--size", strings.Repeat("9", 4096) + "x1"},
+		{"--show", "menu"}, {"--show", "nope", "--screenshot", "o.png"},
 	} {
 		if _, err := parseFlags(bad); err == nil {
 			t.Errorf("parseFlags(%v) want error", bad)
@@ -123,7 +124,7 @@ func TestRootAppHasGTKFlags(t *testing.T) {
 	for _, f := range app.Flags {
 		names[f.GetName()] = true
 	}
-	for _, want := range []string{flagFake, flagTheme, flagCSSDev, flagScreenshot, flagSize, flagSelect, flagPage, flagIncoming, flagSeed} {
+	for _, want := range []string{flagFake, flagTheme, flagCSSDev, flagScreenshot, flagSize, flagSelect, flagPage, flagIncoming, flagSeed, flagShow} {
 		if !names[want] {
 			t.Errorf("root app lacks --%s", want)
 		}

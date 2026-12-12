@@ -36,6 +36,7 @@ const (
 	flagPage       = "page"
 	flagIncoming   = "incoming"
 	flagSeed       = "seed"
+	flagShow       = "show"
 )
 
 // gtkConfig is the parsed GTK UI configuration.
@@ -58,6 +59,7 @@ func gtkFlags() []cli.Flag {
 		cli.StringFlag{Name: flagPage, Usage: "force page: login | main"},
 		cli.DurationFlag{Name: flagIncoming, Value: 8 * time.Second, Usage: "fake incoming message interval (0 = off)"},
 		cli.Int64Flag{Name: flagSeed, Value: 1, Usage: "fake fixture seed"},
+		cli.StringFlag{Name: flagShow, Usage: "with --screenshot: drive the UI to this registered `state` first (" + strings.Join(gtkui.ScreenshotActions(), ", ") + ")"},
 	}
 }
 
@@ -98,6 +100,7 @@ func gtkConfigFrom(ctx *cli.Context) (gtkConfig, error) {
 			Screenshot: ctx.String(flagScreenshot),
 			SelectChat: ctx.String(flagSelect),
 			Page:       ctx.String(flagPage),
+			Show:       ctx.String(flagShow),
 		},
 	}
 	if ctx.NArg() > 0 {
@@ -112,6 +115,9 @@ func gtkConfigFrom(ctx *cli.Context) (gtkConfig, error) {
 	}
 	if !gtkui.ValidPage(cfg.opts.Page) {
 		return cfg, fmt.Errorf("invalid --page %q (login|main)", cfg.opts.Page)
+	}
+	if err := gtkui.ValidShowFor(cfg.opts.Show, cfg.opts.Screenshot); err != nil {
+		return cfg, err
 	}
 	if cfg.incoming < 0 {
 		return cfg, fmt.Errorf("invalid --incoming %v", cfg.incoming)

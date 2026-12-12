@@ -30,6 +30,8 @@ type chatList struct {
 	shown     []string              // IDs in the GTK model, in order
 	shownChat map[string]model.Chat // chat value each shown row was bound with
 	shownSel  string                // selection the shown rows were bound with
+
+	transient map[string]model.Chat // entries opened by Host.SelectChat, not from the backend (transient.go)
 }
 
 // listSplice is a gtk.StringList.Splice call.
@@ -52,6 +54,7 @@ func (l *chatList) set(chats []model.Chat) {
 		sorted = view.ClearUnread(sorted, seen)
 	}
 	l.replace(sorted)
+	l.keepTransient()
 	l.reapplyPending()
 }
 
@@ -62,6 +65,7 @@ func (l *chatList) reset() {
 	l.replace(nil)
 	l.query, l.selected, l.archived = "", "", false
 	l.ops = map[chatOp]*opChain{}
+	l.transient = nil
 }
 
 // reapplyPending re-applies, after chat data from the backend replaced the
@@ -132,6 +136,7 @@ func (l *chatList) apply(ev model.Event) bool {
 			return false
 		}
 		m := *ev.Message
+		delete(l.transient, m.ChatID) // a message makes it a real chat
 		l.replace(view.ApplyNewMessage(l.chats, m, l.seenChat(), newChatName(m)))
 	case model.EventMessageStatus:
 		l.replace(view.ApplyStatus(l.chats, ev.ChatID, ev.NewStatus))
@@ -183,6 +188,7 @@ func (l *chatList) selectChat(id string) (model.Chat, bool) {
 		return model.Chat{}, false
 	}
 	l.selected = id
+	l.dropTransientExcept(id)
 	l.replace(view.ClearUnread(l.chats, id))
 	return l.byID[id], true
 }

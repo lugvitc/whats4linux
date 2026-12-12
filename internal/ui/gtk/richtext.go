@@ -345,10 +345,18 @@ func shortLink(link string) string {
 // setLinkMenu puts the "Open link" entries of spans into label's context
 // menu (none when the text has no links).
 func setLinkMenu(label *gtk.Label, spans []view.AttrSpan) {
+	if menu := linkMenu(spans); menu != nil {
+		label.SetExtraMenu(menu)
+		return
+	}
+	label.SetExtraMenu(nil)
+}
+
+// linkMenu is the "Open link" entries of spans (nil when there are none).
+func linkMenu(spans []view.AttrSpan) *gio.Menu {
 	items := linkMenuItems(spans)
 	if len(items) == 0 {
-		label.SetExtraMenu(nil)
-		return
+		return nil
 	}
 	menu := gio.NewMenu()
 	for _, it := range items {
@@ -356,7 +364,7 @@ func setLinkMenu(label *gtk.Label, spans []view.AttrSpan) {
 		mi.SetActionAndTargetValue(linkActionGroup+"."+linkAction, glib.NewVariantString(it.link))
 		menu.AppendItem(mi)
 	}
-	label.SetExtraMenu(menu)
+	return menu
 }
 
 // openLink hands an http(s) URL to the desktop (GtkUriLauncher, GTK 4.10).

@@ -11,6 +11,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -73,6 +74,16 @@ type Sidebar struct {
 	archivedHeader *gtk.Box // archived list: back button + title
 
 	selectedUnread int // unread count of the last selected chat before it was cleared (chat view receipts)
+
+	// Extensions (sidebartabs.go): the tab strip exists only with ≥ 2 tabs.
+	searchBar *gtk.Box
+	tabs      []*sidebarTab
+	curTab    string
+	tabStack  *gtk.Stack
+	tabStrip  *gtk.Box
+	// OnRename receives a newer value of a transient chat (its name
+	// arrived after it was opened).
+	OnRename func(chat model.Chat)
 }
 
 // Body stack pages.
@@ -83,7 +94,10 @@ const (
 
 // NewSidebar creates the chat list.
 func NewSidebar(c *Context) *Sidebar {
-	s := &Sidebar{c: c, list: newChatList(), rows: map[uintptr]*chatRow{}}
+	s := &Sidebar{c: c, list: newChatList(), rows: map[uintptr]*chatRow{}, curTab: tabChats}
+	if h := c.host(); h != nil && h.sidebar == nil {
+		h.sidebar = s
+	}
 
 	s.ids = gtk.NewStringList(nil)
 	factory := gtk.NewSignalListItemFactory()
@@ -107,7 +121,7 @@ func NewSidebar(c *Context) *Sidebar {
 	scroll.SetVExpand(true)
 	scroll.SetChild(s.view)
 
-	s.empty = gtk.NewLabel(emptyNoChats)
+	s.empty = gtk.NewLabel(i18n.T(emptyNoChats))
 	s.empty.AddCSSClass("chat-list-empty")
 	s.empty.SetWrap(true)
 	s.empty.SetJustify(gtk.JustifyCenter)
@@ -122,10 +136,31 @@ func NewSidebar(c *Context) *Sidebar {
 	box := gtk.NewBox(gtk.OrientationVertical, 0)
 	box.AddCSSClass("sidebar")
 	box.Append(s.newHeader())
-	box.Append(s.newSearchBar())
-	box.Append(s.newArchivedEntry())
-	box.Append(s.newArchivedHeader())
-	box.Append(s.body)
+	if specs := tabSpecs(extensions.tabs); len(specs) >= 2 {
+		// ChatScreen.tsx: header, pill strip, search bar, tab content.
+		chats := gtk.NewBox(gtk.OrientationVertical, 0)
+		chats.AddCSSClass("sidebar-chats")
+		chats.Append(s.newArchivedEntry())
+		chats.Append(s.newArchivedHeader())
+		chats.Append(s.body)
+		strip, stack := s.newTabStrip(specs, chats)
+		s.tabStrip = strip
+		box.Append(strip)
+		box.Append(s.newSearchBar())
+		box.Append(stack)
+		for _, t := range s.tabs {
+			setClass(&t.button.Widget, "active", t.spec.ID == tabChats)
+		}
+	} else {
+		box.Append(s.newSearchBar())
+		box.Append(s.newArchivedEntry())
+		box.Append(s.newArchivedHeader())
+		box.Append(s.body)
+	}
+	for _, f := range extensions.footers {
+		box.Append(f.New(c.host()))
+	}
+	s.installMenuItems(box, extensions.menuItems)
 	// Escape leaves the archived list (React ChatScreen.tsx); it only
 	// reaches the sidebar while focus is inside it.
 	box.AddController(newShortcuts("Escape", s.escape))
@@ -153,7 +188,7 @@ func (s *Sidebar) newArchivedEntry() gtk.Widgetter {
 	icon := newIcon(iconArchive, archiveIconSize, "archived-icon")
 	icon.SetSizeRequest(rowAvatarSize, -1)
 
-	title := gtk.NewLabel(archivedTitle)
+	title := gtk.NewLabel(i18n.T(archivedTitle))
 	title.AddCSSClass("archived-title")
 	title.SetXAlign(0)
 	title.SetHExpand(true)
@@ -178,11 +213,11 @@ func (s *Sidebar) newArchivedEntry() gtk.Widgetter {
 func (s *Sidebar) newArchivedHeader() gtk.Widgetter {
 	back := gtk.NewButton()
 	back.AddCSSClass("archived-back")
-	back.SetTooltipText(archivedBack)
+	back.SetTooltipText(i18n.T(archivedBack))
 	back.SetChild(newIcon(iconGoBack, backIconSize, ""))
 	back.ConnectClicked(func() { s.ShowArchived(false) })
 
-	title := gtk.NewLabel(archivedTitle)
+	title := gtk.NewLabel(i18n.T(archivedTitle))
 	title.AddCSSClass("archived-title")
 	title.SetXAlign(0)
 
@@ -237,7 +272,7 @@ func (s *Sidebar) updateArchived() {
 // newHeader copies ChatScreen.tsx Header: title, new-chat and menu buttons,
 // self avatar.
 func (s *Sidebar) newHeader() gtk.Widgetter {
-	title := gtk.NewLabel("WhatsApp")
+	title := gtk.NewLabel(i18n.T("WhatsApp"))
 	title.AddCSSClass("sidebar-title")
 	title.SetXAlign(0)
 	title.SetHExpand(true)
@@ -250,18 +285,17 @@ func (s *Sidebar) newHeader() gtk.Widgetter {
 	header := gtk.NewBox(gtk.OrientationHorizontal, 4)
 	header.AddCSSClass("sidebar-header")
 	header.Append(title)
-	header.Append(newHeaderButton(iconNewChat, "New chat"))
+	header.Append(newHeaderButton(iconNewChat, i18n.T("New chat")))
 	header.Append(s.newHeaderMenu())
 	header.Append(s.self.Root)
 	return header
 }
 
-// headerMenuModel is the ⋮ menu. Its entries are application actions, so
-// they grey out while the action is disabled (a logout in progress).
+// headerMenuModel is the ⋮ menu: the registered items and Log out. Log
+// out is an application action, so it greys out while disabled (a logout
+// in progress).
 func headerMenuModel() *gio.Menu {
-	m := gio.NewMenu()
-	m.Append(menuLogout, actionLogout)
-	return m
+	return headerMenuModelFor(headerMenuItems(extensions.menuItems))
 }
 
 // newHeaderMenu is the header's ⋮ button with its menu, styled like the
@@ -269,7 +303,7 @@ func headerMenuModel() *gio.Menu {
 func (s *Sidebar) newHeaderMenu() gtk.Widgetter {
 	mb := gtk.NewMenuButton()
 	mb.AddCSSClass("header-button")
-	mb.SetTooltipText("Menu")
+	mb.SetTooltipText(i18n.T("Menu"))
 	mb.SetVAlign(gtk.AlignCenter)
 	mb.SetAlwaysShowArrow(false)
 	mb.SetChild(newIcon(iconMenu, headerIconSize, ""))
@@ -298,14 +332,11 @@ func newHeaderButton(icon iconDef, tooltip string) *gtk.Button {
 func (s *Sidebar) newSearchBar() gtk.Widgetter {
 	s.search = gtk.NewText()
 	s.search.AddCSSClass("search-text")
-	s.search.SetPlaceholderText(searchPlaceholder)
+	s.search.SetPlaceholderText(i18n.T(searchPlaceholder))
 	s.search.SetHExpand(true)
 	s.search.SetVAlign(gtk.AlignCenter)
 	s.search.SetMaxLength(256)
-	s.search.ConnectChanged(func() {
-		s.list.setQuery(s.search.Text())
-		s.refresh()
-	})
+	s.search.ConnectChanged(s.searchChanged)
 
 	pill := gtk.NewBox(gtk.OrientationHorizontal, 16)
 	pill.AddCSSClass("search-pill")
@@ -319,6 +350,7 @@ func (s *Sidebar) newSearchBar() gtk.Widgetter {
 	bar := gtk.NewBox(gtk.OrientationVertical, 0)
 	bar.AddCSSClass("search-bar")
 	bar.Append(pill)
+	s.searchBar = bar
 	return bar
 }
 
@@ -438,6 +470,7 @@ func (s *Sidebar) Reset() {
 	self.SetVisible(false)
 	s.selectedUnread = 0
 	s.list.reset()
+	s.ShowTab(tabChats)
 	s.search.SetText("") // its changed handler refreshes when it had text
 	s.refresh()
 }
@@ -456,9 +489,9 @@ func (s *Sidebar) refresh() {
 		return
 	}
 	if s.list.query != "" && (len(s.list.chats) > 0 || s.list.archived) {
-		s.empty.SetText(emptyNoMatches)
+		s.empty.SetText(i18n.T(emptyNoMatches))
 	} else {
-		s.empty.SetText(emptyNoChats)
+		s.empty.SetText(i18n.T(emptyNoChats))
 	}
 	s.body.SetVisibleChildName(sidebarEmpty)
 }

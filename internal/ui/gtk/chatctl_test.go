@@ -93,6 +93,8 @@ type recSurface struct {
 	drafts  []string
 	typing  []string
 	renames int
+	rebinds []string
+	reveals []string
 }
 
 func (s *recSurface) setRows(rows []view.Row, upd rowUpdate) {
@@ -102,6 +104,8 @@ func (s *recSurface) setLoading(l bool)          { s.loading = append(s.loading,
 func (s *recSurface) restoreDraft(text string)   { s.drafts = append(s.drafts, text) }
 func (s *recSurface) setTyping(text string)      { s.typing = append(s.typing, text) }
 func (s *recSurface) namesChanged()              { s.renames++ }
+func (s *recSurface) rebind(key string)          { s.rebinds = append(s.rebinds, key) }
+func (s *recSurface) reveal(key string)          { s.reveals = append(s.reveals, key) }
 func (s *recSurface) last(t *testing.T) rowsCall { t.Helper(); return s.lastN(t, 1) }
 func (s *recSurface) lastN(t *testing.T, n int) rowsCall {
 	t.Helper()
