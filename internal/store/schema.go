@@ -2,7 +2,7 @@ package store
 
 // schemaVersion is stored in PRAGMA user_version. Open refuses databases
 // written by a newer schema and upgrades older ones with migrations.
-const schemaVersion = 4
+const schemaVersion = 5
 
 // schemaSQL is the version 1 data.db schema (docs/specs/2026-12-11-gtk-rewrite-design.md,
 // "Storage schema"). Message-scoped auxiliary tables keep the columns of their
@@ -170,4 +170,21 @@ CREATE INDEX messages_seq ON messages(chat_jid, ts, seq);`,
 	// newer one.
 	`ALTER TABLE chats ADD COLUMN ephemeral_timer INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE chats ADD COLUMN ephemeral_since INTEGER NOT NULL DEFAULT 0;`,
+	// 5 (M5 integration, 2026-12-12): status updates (status@broadcast)
+	// the user viewed, so the status rings stay grey across restarts, and
+	// the raw sender JID (LID or phone number, without device) a status
+	// arrived with, so its seen receipt answers in that addressing even
+	// when the update is known only from the store (messages keep the
+	// canonical phone-number sender). Times are Unix seconds of the local
+	// clock; both tables are pruned with the 24-hour status window. Keyed
+	// by status ID only (status@broadcast is one chat), with no foreign
+	// key: a row may precede or outlive its message.
+	`CREATE TABLE status_views (
+  status_id TEXT PRIMARY KEY, viewed_at INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX status_views_at ON status_views(viewed_at);
+CREATE TABLE status_senders (
+  status_id TEXT PRIMARY KEY, sender_raw TEXT NOT NULL, received_at INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX status_senders_at ON status_senders(received_at);`,
 }

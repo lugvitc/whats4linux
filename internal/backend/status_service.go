@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
 
@@ -22,7 +24,10 @@ const (
 	statusSeenCap = 1024
 )
 
-func init() { registerEventHook(statusHook) }
+func init() {
+	registerEventHook(statusHook)
+	registerHistoryHook(statusHistorySenders)
+}
 
 // StatusUpdates groups the status updates of the last 24 hours by sender
 // (see groupStatuses), newest group first, with Viewed from this session's
@@ -70,6 +75,7 @@ func (b *Backend) StatusUpdates(ctx context.Context) ([]model.StatusGroup, error
 	names := map[string]string{}
 	gs := groupStatuses(visible, now, func(jid string) string { return b.displayName(jid, names) })
 	b.statusViewedOf(gs)
+	b.pruneStatusMeta(cutoff, now)
 	return gs, nil
 }
 
@@ -182,14 +188,12 @@ func statusHook(b *Backend, s *session, evt any) {
 	if !ok || v.Info.IsFromMe || s.store == nil || b.canon(v.Info.Chat).String() != model.StatusBroadcastJID {
 		return
 	}
-	// The addressing it arrived in (LID or phone number) answers its
-	// receipt (status_viewed.go).
-	if !v.Info.Sender.IsEmpty() && v.Info.ID != "" {
-		sessionValue(s, statusAddrKey{}, newStatusAddr).put(v.Info.ID, v.Info.Sender.ToNonAD())
-	}
 	if convert(v.Info, v.Message, b.canon).op != opSave {
 		return
 	}
+	// The addressing it arrived in (LID or phone number) answers its
+	// receipt (status_viewed.go), also after a restart.
+	b.recordStatusSender(s.store, v.Info.ID, v.Info.Sender, b.now())
 	m, err := s.store.Message(model.StatusBroadcastJID, v.Info.ID)
 	if err != nil || !statusShown(m, b.now().Add(-statusWindow)) || b.statusSenderBlocked(blocksOf(s), m.SenderID) {
 		return
@@ -202,4 +206,41 @@ func statusHook(b *Backend, s *session, evt any) {
 	b.fillSenderNames(msgs)
 	b.enrich(model.StatusBroadcastJID, msgs)
 	b.publish(model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID, Message: &msgs[0]})
+}
+
+// statusHistorySenders records, for the status updates of a status@broadcast
+// history conversation still inside the 24-hour window, the raw sender
+// each arrived with (the key's participant: LID or phone number), so their
+// seen receipts use that addressing. A sender recorded live is kept.
+// Local I/O only.
+func statusHistorySenders(b *Backend, s *session, conv *waHistorySync.Conversation) {
+	if s == nil || s.store == nil || conv == nil {
+		return
+	}
+	j, err := types.ParseJID(conv.GetID())
+	if err != nil || b.canon(j.ToNonAD()).String() != model.StatusBroadcastJID {
+		return
+	}
+	now := b.now()
+	cutoff := now.Add(-statusWindow)
+	for _, hm := range conv.GetMessages() {
+		web := hm.GetMessage()
+		k := web.GetKey()
+		ts := int64(web.GetMessageTimestamp())
+		if k == nil || k.GetFromMe() || k.GetID() == "" || ts <= 0 || !time.Unix(ts, 0).After(cutoff) {
+			continue
+		}
+		raw := k.GetParticipant()
+		if raw == "" {
+			raw = web.GetParticipant()
+		}
+		p, err := types.ParseJID(raw)
+		if err != nil {
+			continue
+		}
+		if cur, err := s.store.StatusSender(k.GetID()); err != nil || cur != "" {
+			continue
+		}
+		b.recordStatusSender(s.store, k.GetID(), p, now)
+	}
 }

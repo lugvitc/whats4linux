@@ -278,12 +278,11 @@ func TestStatusReceiptAddressing(t *testing.T) {
 	if err := b.MarkStatusViewed(ctx, "555@s.whatsapp.net", "s1"); err != nil {
 		t.Fatal(err)
 	}
-	// Not received this session (only in the store): the stored sender.
+	// No addressing recorded (stored before schema v5): the stored sender.
 	b.handleEvent(msgEvent(statusChatJID, "111@lid", "l2", false, t0, text("lid")))
-	a := sessionValue(b.cur(), statusAddrKey{}, newStatusAddr)
-	a.mu.Lock()
-	delete(a.raw, "l2")
-	a.mu.Unlock()
+	if _, err := b.st().PruneStatusMeta(t0.Add(48 * time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	if err := b.MarkStatusViewed(ctx, "", "l2"); err != nil {
 		t.Fatal(err)
 	}
@@ -413,16 +412,5 @@ func TestStatusViewedCap(t *testing.T) {
 	}
 	if got := v.viewedOf([]model.Message{{ID: "0"}, {ID: "a"}, {ID: "5"}}); !slices.Equal(got, []string{"0", "5"}) {
 		t.Fatalf("viewedOf %v", got)
-	}
-	a := newStatusAddr()
-	for i := range statusSeenCap + 1 {
-		a.put(fmt.Sprint(i), types.JID{User: fmt.Sprint(i), Server: types.HiddenUserServer})
-	}
-	a.put("5", types.JID{User: "x", Server: types.HiddenUserServer}) // update keeps one entry
-	if _, ok := a.get("0"); ok || len(a.raw) != statusSeenCap || len(a.order) != statusSeenCap {
-		t.Fatalf("addr cap %d %d", len(a.raw), len(a.order))
-	}
-	if j, ok := a.get("5"); !ok || j.User != "x" {
-		t.Fatal("addr update")
 	}
 }
