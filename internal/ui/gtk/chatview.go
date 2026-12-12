@@ -656,16 +656,20 @@ func (g viewGeom) atBottom() bool {
 // the end. A change of the content or viewport size leaves that decision
 // alone, even when the list moved the value with it (GtkListView
 // re-anchors on relayout, often upwards), and scrolls a following view
-// back to the end. reveal (a jump) stops following explicitly.
-func (v *ChatView) keepBottom() {
+// back to the end. reveal (a jump) stops following explicitly. It
+// reports whether it scrolled: the value-changed it caused has run
+// scrolled already.
+func (v *ChatView) keepBottom() bool {
 	prev, g := v.seen, v.geom()
 	v.seen = g
 	switch {
 	case g.upper == prev.upper && g.page == prev.page:
 		v.stick = g.atBottom()
 	case v.stick && g.upper-(g.value+g.page) > 0.5:
-		v.adj.SetValue(g.upper - g.page) // re-enters: a scroll that keeps stick
+		v.adj.SetValue(g.upper - g.page) // re-enters scrolled: a scroll that keeps stick
+		return true
 	}
+	return false
 }
 
 // pinToBottom scrolls to the last row and keeps it there for a few frames
@@ -746,7 +750,9 @@ func (v *ChatView) scrollEnd() {
 
 // scrolled runs when the viewport moves or the content size changes.
 func (v *ChatView) scrolled() {
-	v.keepBottom()
+	if v.keepBottom() {
+		return // the nested scrolled (value-changed) did the rest
+	}
 	v.maybeLoadOlder()
 	v.reportVisible()
 }

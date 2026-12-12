@@ -25,18 +25,34 @@ package gtkui
 // invalidated, so a late call through a stale Go reference is still safe;
 // the objects are freed by the normal path once Go no longer reaches them.
 //
-// Not reached: other callbacks gotk4 keeps in its global registry (tick
-// callbacks, GtkCallbackAction) and handlers on objects outside the widget
-// tree (the actions of an inserted action group). Their owners must not
-// capture the tree, or must drop what they capture at teardown
+// Popovers are skipped (with everything inside them). A popover parented
+// in the tree may be shared, not the tree's: the Host's reaction picker
+// moves one content box (quick bar, tray, emoji grid) between popovers
+// parented to the row it opens on, and releasing it would break reacting
+// for the session. Owners of shared popovers detach them before the walk
+// (timelineRow.dropHostPopovers); a row's own popover must not capture
+// the row (rowMenu.detach).
+//
+// Not reached either: other callbacks gotk4 keeps in its global registry
+// (tick callbacks, GtkCallbackAction) and handlers on objects outside the
+// widget tree (the actions of an inserted action group). Their owners must
+// not capture the tree, or must drop what they capture at teardown
 // (rowMenu.detach). Tick callbacks stop on unmap or unbind anyway (idle
 // CPU).
+//
+// This relies on low-level gotk4 v0.4.1 API (pinned in go.mod):
+// intern.TryGet, (*intern.Box).Closures and
+// (*closure.Registry).RangeSignals/Delete, the registry gotk4's own
+// glib.Destroy empties. A gotk4 upgrade must re-check it
+// (TestReleaseGoHandlersBreaksCycles, TestTimelineRowsReleased).
 
 // #cgo pkg-config: gtk4
 // #include <stdint.h>
 // #include <gtk/gtk.h>
 //
 // static GtkWidget *w4l_widget(uintptr_t p) { return GTK_WIDGET((gpointer)p); }
+//
+// static gboolean w4l_is_popover(GtkWidget *w) { return GTK_IS_POPOVER(w); }
 //
 // static void w4l_clear_draw_func(GtkWidget *w) {
 // 	if (GTK_IS_DRAWING_AREA(w))
@@ -58,8 +74,8 @@ import (
 )
 
 // releaseGoHandlers disconnects the Go signal handlers of root, its
-// descendants (popovers included: they are children of their parent) and
-// all their event controllers. Main thread only; root may be a nil
+// descendants and all their event controllers; popovers parented in the
+// tree are left alone (see above). Main thread only; root may be a nil
 // interface (not a typed nil widget).
 func releaseGoHandlers(root gtk.Widgetter) {
 	if root == nil {
@@ -70,6 +86,9 @@ func releaseGoHandlers(root gtk.Widgetter) {
 }
 
 func releaseWidgetHandlers(w *C.GtkWidget) {
+	if C.w4l_is_popover(w) != C.FALSE {
+		return // maybe shared; see the file comment
+	}
 	disconnectGoClosures(unsafe.Pointer(w))
 	// gotk4 keeps a draw func in its global registry until GTK drops it:
 	// replacing it frees the Go func (and what it captures) now.
