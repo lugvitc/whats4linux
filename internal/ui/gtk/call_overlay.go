@@ -132,7 +132,7 @@ func (o *callOverlay) apply(c model.Call) {
 		o.setDevicesOpen(false)
 		o.root.SetVisible(false)
 		o.stopTimer()
-		if hadFocus {
+		if hadFocus && !o.ctl.down {
 			o.h.ComposerFocus() // focus must not vanish with the card
 		}
 		return
