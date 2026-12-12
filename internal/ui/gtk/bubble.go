@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/diamondburned/gotk4/pkg/cairo"
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -437,6 +438,41 @@ func (w *timelineRow) release() {
 // can be freed (gobject_release.go). The row is not used again.
 func (w *timelineRow) teardown() {
 	w.release()
+	w.dropHostPopovers()
 	w.menu.detach()
 	releaseGoHandlers(w.root)
+}
+
+// dropHostPopovers takes the Host's shared popovers out of the row before
+// it is released, synchronously: the reaction picker (its content is
+// reused by every row) and the reactor list, when anchored inside the
+// row, and the open popover the guard tracks when it lives in the row
+// (otherwise it would keep pointing at a dead row's popover).
+func (w *timelineRow) dropHostPopovers() {
+	if w.root == nil {
+		return
+	}
+	inRow := func(x gtk.Widgetter) bool {
+		if x == nil {
+			return false
+		}
+		bw := gtk.BaseWidget(x)
+		return widgetIs(bw, &w.root.Widget) || bw.IsAncestor(w.root)
+	}
+	if popCur != nil && inRow(popCur) { // before the owners unparent it
+		closeOtherPopover(nil)
+	}
+	if h := w.c.host(); h != nil {
+		if p, ok := h.Ext(reactPickerKey, nil).(*reactionPicker); ok && inRow(p.anchor) {
+			p.detach()
+		}
+		if d := openDetails(h); d != nil && inRow(d.anchor) {
+			d.close()
+		}
+	}
+}
+
+// widgetIs reports whether a and b are the same (non-nil) widget.
+func widgetIs(a, b *gtk.Widget) bool {
+	return a != nil && b != nil && coreglib.InternObject(a).Native() == coreglib.InternObject(b).Native()
 }

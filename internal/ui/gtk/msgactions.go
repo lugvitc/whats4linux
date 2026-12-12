@@ -224,7 +224,9 @@ func (m *rowMenu) bound(_ *gtk.Label, _ []view.AttrSpan) {
 	if a, ok := m.message(); ok {
 		vis = visibleMessageActions(m.actions, m.withAnchor(a))
 	}
-	m.chevron.SetVisible(len(vis) > 0)
+	if m.chevron != nil { // nil once detached
+		m.chevron.SetVisible(len(vis) > 0)
+	}
 }
 
 // run activates action id for the bound message.

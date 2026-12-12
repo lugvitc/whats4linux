@@ -160,3 +160,42 @@ func TestChatViewStaysAtBottomWhenViewportShrinks(t *testing.T) {
 		t.Fatalf("view left the bottom when the viewport shrank: %vpx below", gap)
 	}
 }
+
+// Scrolling up in one chat does not carry over: the next chat opens at
+// the bottom and follows its growing rows again.
+func TestChatViewFollowsAfterSwitchFromScrolledUpChat(t *testing.T) {
+	testUI(t)
+	be := newExtBackend()
+	const other = "grp@g.us"
+	be.msgs[other] = mkMsgs(other, 60, extT0, "gr")
+	c := &Context{Ctx: context.Background(), Backend: be, Now: func() time.Time { return extT0 },
+		Dark: func() bool { return false }, Post: func(f func()) { coreglib.IdleAdd(f) }}
+	v := NewChatView(c)
+	win := showInWindow(t, v.Root)
+	t.Cleanup(win.Destroy)
+	v.Open(model.Chat{ID: "alice@s.whatsapp.net", Name: "Alice"})
+	pumpUntil(t, "alice settled", func() bool { return v.ctl.loaded && v.tickID == 0 && v.bound["m_"+aliceLast] != nil })
+	v.adj.SetValue(math.Floor((v.adj.Upper() - v.adj.PageSize()) / 2))
+	pumpFor(100 * time.Millisecond)
+	if v.stick {
+		t.Fatal("still following after scrolling up")
+	}
+
+	last := "gr0059"
+	v.Open(model.Chat{ID: other, Name: "Group", Kind: model.ChatGroup})
+	pumpUntil(t, "group settled", func() bool { return v.ctl.loaded && v.tickID == 0 && v.bound["m_"+last] != nil })
+	pumpFor(150 * time.Millisecond)
+	if v.adj.Upper() <= v.adj.PageSize() {
+		t.Skip("the group fits the window")
+	}
+	if !v.stick || bottomGap(v) > 1 {
+		t.Fatalf("switched chat not following the bottom: stick %v gap %v", v.stick, bottomGap(v))
+	}
+	upper := v.adj.Upper()
+	react(v, last)
+	pumpUntil(t, "row grew", func() bool { return v.adj.Upper() > upper })
+	pumpFor(150 * time.Millisecond)
+	if gap := bottomGap(v); gap > 1 {
+		t.Fatalf("switched chat left the bottom when its last row grew: %vpx below", gap)
+	}
+}

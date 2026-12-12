@@ -308,8 +308,8 @@ func TestReleaseGoHandlersBreaksCycles(t *testing.T) {
 	if freed.Load() != 4 {
 		t.Fatalf("released tree: %d/4 widgets finalized", freed.Load())
 	}
-	if leaked.Load() != 0 {
-		t.Logf("unreleased tree: %d/4 widgets finalized (expected 0: the cycle this guards against)", leaked.Load())
+	if leaked.Load() != 0 { // the control group: the cycle releaseGoHandlers breaks
+		t.Fatalf("unreleased tree: %d/4 widgets finalized, want 0 (the leak this guards against is gone: revisit gobject_release.go)", leaked.Load())
 	}
 	releaseGoHandlers(nil) // no-op
 }
