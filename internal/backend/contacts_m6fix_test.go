@@ -189,3 +189,46 @@ func audioFlightWaiters() int {
 	}
 	return audioFlight.cur.waiters
 }
+
+func TestSendPollDropsBlankOptions(t *testing.T) {
+	b, fk, sent := m6pTestPaired(t)
+	in := model.NewPoll{Question: "Lunch?", Options: []string{"", " Pizza ", "  ", "\t\n", "Dosa", ""}, SelectableCount: 1}
+	m, err := b.SendPoll(context.Background(), group, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(m.Poll.Options, "|"); got != "Pizza|Dosa" {
+		t.Fatalf("options %q", got)
+	}
+	opts := sent.last(t).GetPollCreationMessage().GetOptions()
+	if len(opts) != 2 || opts[0].GetOptionName() != "Pizza" || opts[1].GetOptionName() != "Dosa" {
+		t.Fatalf("sent options %v", opts)
+	}
+	if len(in.Options) != 6 || in.Options[1] != " Pizza " {
+		t.Fatal("caller's options modified")
+	}
+	n := fk.count("SendMessage")
+	// Still validated after dropping: fewer than 2, duplicates, selectable count.
+	for name, p := range map[string]model.NewPoll{
+		"one left":       {Question: "q", Options: []string{"a", " ", ""}},
+		"none left":      {Question: "q", Options: []string{" ", ""}},
+		"dup after drop": {Question: "q", Options: []string{"a", "", " a"}},
+		"selectable > n": {Question: "q", Options: []string{"a", "b", ""}, SelectableCount: 3},
+	} {
+		if _, err := b.SendPoll(context.Background(), group, p); !errors.Is(err, model.ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if fk.count("SendMessage") != n {
+		t.Fatal("an invalid poll was sent")
+	}
+}
+
+func TestPollTrimmedDrops(t *testing.T) {
+	if got := pollTrimmed(model.NewPoll{Question: " q "}); got.Question != "q" || got.Options != nil {
+		t.Fatalf("no options: %+v", got)
+	}
+	if got := pollTrimmed(model.NewPoll{Options: []string{" ", ""}}); len(got.Options) != 0 {
+		t.Fatalf("all blank: %+v", got)
+	}
+}
