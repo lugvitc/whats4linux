@@ -62,6 +62,7 @@ type timelineRow struct {
 	bubbleSide  *gtk.Box              // bubble column + side slot
 	system      *gtk.Box              // system/notice pill (registerSystemRow)
 	systemShown *model.Message        // message the system pill renders
+	systemNames uint64                // names generation the pill was built with
 	first       bool                  // bound message starts a sender run
 }
 
@@ -293,7 +294,7 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 
 	w.forwarded.SetVisible(m.Forwarded && !m.Deleted)
 
-	content := w.parts.bind(w.bubble, BubbleBinding{Host: w.c.host(), Chat: w.boundChat(), Msg: *m, First: r.FirstInGroup, Dark: w.dark()})
+	content := w.parts.bind(w.bubble, BubbleBinding{Host: w.c.host(), Chat: w.boundChat(), Msg: *m, First: r.FirstInGroup, Dark: w.dark(), Names: w.c.host().namesGen()})
 	text, spans, phLen := view.BubbleRichWithNames(*m, w.names)
 	showText := true
 	if content != nil {
@@ -396,8 +397,9 @@ func (w *timelineRow) bindSystem(m *model.Message, f SystemRowFactory) {
 		w.root.Append(w.system)
 	}
 	w.system.SetVisible(true)
-	if w.systemShown != nil && timelineMsgEqual(*w.systemShown, *m) {
-		return
+	names := w.c.host().namesGen()
+	if w.systemShown != nil && timelineMsgEqual(*w.systemShown, *m) && w.systemNames == names {
+		return // a name resolved since (names generation) rebuilds the pill
 	}
 	if old := w.system.FirstChild(); old != nil {
 		w.system.Remove(old)
@@ -411,7 +413,7 @@ func (w *timelineRow) bindSystem(m *model.Message, f SystemRowFactory) {
 		w.system.Append(child)
 	}
 	mm := *m
-	w.systemShown = &mm
+	w.systemShown, w.systemNames = &mm, names
 }
 
 // release drops everything the row holds for its bound message (list item

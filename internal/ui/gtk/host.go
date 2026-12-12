@@ -99,6 +99,15 @@ func (h *Host) Name(jid string) (string, bool) {
 	return h.chat.ctl.nameOf(jid)
 }
 
+// namesGen is the names generation of the chat view (see
+// BubbleBinding.Names); 0 without one.
+func (h *Host) namesGen() uint64 {
+	if h == nil || h.chat == nil {
+		return 0
+	}
+	return h.chat.ctl.namesGen
+}
+
 // --- open chat ---
 
 // OpenChat is the open chat (its latest list value when known).

@@ -1,0 +1,43 @@
+package gtkui
+
+import (
+	"testing"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// M3 integration (T12): pure UI fixes.
+
+// A name resolved later bumps the names generation, so bubble parts that
+// show names (quotes, notices) rebind on the restyle that follows; an
+// unchanged name does not.
+func TestNamesGenerationBumps(t *testing.T) {
+	h, _ := newLiveHarness(t, &stubBackend{})
+	g0 := h.k.namesGen
+	h.k.gotName("1@s.whatsapp.net", "One")
+	if h.k.namesGen == g0 {
+		t.Fatal("a resolved name did not bump the generation")
+	}
+	g1 := h.k.namesGen
+	h.k.gotName("1@s.whatsapp.net", "One")
+	if h.k.namesGen != g1 {
+		t.Fatal("the same name bumped the generation")
+	}
+	// A sender name learned from a message is new information too; seeing
+	// it again is not.
+	msgs := []model.Message{{SenderID: "2@s.whatsapp.net", SenderName: "Two"}}
+	h.k.learnNames(msgs)
+	g2 := h.k.namesGen
+	if g2 == g1 {
+		t.Fatal("a learned sender name did not bump the generation")
+	}
+	h.k.learnNames(msgs)
+	h.k.learnNames([]model.Message{{SenderID: "3@s.whatsapp.net", SenderName: "+91 98000"}}) // not a name
+	if h.k.namesGen != g2 {
+		t.Fatal("known or number-only names bumped the generation")
+	}
+	var nilHost *Host
+	if nilHost.namesGen() != 0 || (&Host{}).namesGen() != 0 {
+		t.Fatal("names generation without a chat")
+	}
+}
