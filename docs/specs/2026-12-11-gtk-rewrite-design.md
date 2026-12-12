@@ -171,6 +171,9 @@ ALTER TABLE chats ADD COLUMN marked_unread INTEGER DEFAULT 0;
 ALTER TABLE message_media ADD COLUMN file_length INTEGER;
 ALTER TABLE message_media ADD COLUMN seconds INTEGER;
 ALTER TABLE message_media ADD COLUMN ptt INTEGER DEFAULT 0;
+-- user-approved 2026-12-12 (arrival order within the same second)
+ALTER TABLE messages ADD COLUMN seq INTEGER;            -- monotonic per first insert; paging/sort by (ts, seq)
+CREATE INDEX messages_seq ON messages(chat_jid, ts, seq);
 CREATE TABLE message_receipts (
   chat_jid TEXT NOT NULL, message_id TEXT NOT NULL, recipient_jid TEXT NOT NULL,
   delivered_at INTEGER, read_at INTEGER, played_at INTEGER,   -- user-approved 2026-12-12 (both times kept)
