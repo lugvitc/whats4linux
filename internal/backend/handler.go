@@ -166,8 +166,8 @@ func (b *Backend) saveNew(c converted, live bool) bool {
 	}
 	if live {
 		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &m})
-		b.maybeNotify(m)
 	}
+	b.maybeNotify(m, live)
 	return true
 }
 
@@ -184,25 +184,31 @@ func (b *Backend) warnIf(err error, what string, m model.Message) {
 	}
 }
 
-// maybeNotify publishes EventNotify for a live message that passes
-// notifyRule, honouring the global switch, window focus, the open chat and
-// per-chat mute and archive state (including state synced from the phone).
-func (b *Backend) maybeNotify(m model.Message) {
+// maybeNotify publishes EventNotify for a saved message that passes
+// notifyRule: live (history sync never notifies), honouring the global
+// switch, window focus, the open chat and per-chat mute and archive state
+// (including state synced from the phone). The rule is first checked
+// without the stored chat (no database read for history, own or on-screen
+// messages); the stored chat can only add reasons not to notify.
+func (b *Backend) maybeNotify(m model.Message, live bool) {
 	j, err := types.ParseJID(m.ChatID)
 	if err != nil {
 		return
 	}
-	chat, err := b.st().Chat(m.ChatID)
-	if err != nil {
-		chat = model.Chat{ID: m.ChatID}
-	}
-	chat.Kind = chatKindFor(j)
 	b.activeMu.RLock()
 	active := b.activeChat
 	b.activeMu.RUnlock()
 	st := notifyState{
-		Enabled: settings.GetNotificationsEnabled(), Live: true,
+		Enabled: settings.GetNotificationsEnabled(), Live: live,
 		Focused: b.windowFocused.Load(), ActiveChat: active, Now: b.now(),
+	}
+	chat := model.Chat{ID: m.ChatID, Kind: chatKindFor(j)}
+	if !notifyRule(m, chat, st) {
+		return
+	}
+	if stored, err := b.st().Chat(m.ChatID); err == nil {
+		chat = stored
+		chat.Kind = chatKindFor(j)
 	}
 	if !notifyRule(m, chat, st) {
 		return

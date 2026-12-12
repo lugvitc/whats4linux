@@ -26,12 +26,21 @@ func TestDefaultUDSPath(t *testing.T) {
 	if got := defaultUDSPath(env(map[string]string{"XDG_RUNTIME_DIR": "run"}), cache("/c", nil)); got != "/c/whats4linux/whats4linux.sock" {
 		t.Fatalf("relative runtime dir: %q", got)
 	}
-	want := filepath.Join(os.TempDir(), fmt.Sprintf("whats4linux-%d.sock", os.Getuid()))
-	if got := defaultUDSPath(env(nil), cache("", errors.New("no home"))); got != want {
-		t.Fatalf("last resort: %q, want %q", got, want)
+	// No runtime or cache dir: no fixed path (Listen makes a private one).
+	if got := defaultUDSPath(env(nil), cache("", errors.New("no home"))); got != "" {
+		t.Fatalf("last resort: %q", got)
 	}
-	if got := defaultUDSPath(env(nil), cache("rel", nil)); got != want {
+	if got := defaultUDSPath(env(nil), cache("rel", nil)); got != "" {
 		t.Fatalf("relative cache dir: %q", got)
+	}
+	// The helper is handed the app's path, which wins over everything.
+	if got := defaultUDSPath(env(map[string]string{EnvPath: "/tmp/whats4linux-x1/./whats4linux.sock", "XDG_RUNTIME_DIR": "/run/user/1"}),
+		cache("/c", nil)); got != "/tmp/whats4linux-x1/whats4linux.sock" {
+		t.Fatalf("env path: %q", got)
+	}
+	if got := defaultUDSPath(env(map[string]string{EnvPath: "relative.sock", "XDG_RUNTIME_DIR": "/run/user/1"}),
+		cache("/c", nil)); got != "/run/user/1/whats4linux.sock" {
+		t.Fatalf("relative env path accepted: %q", got)
 	}
 	if strings.HasPrefix(UDSPath, filepath.Join(os.TempDir(), "whats4linux.sock")) {
 		t.Fatalf("UDSPath still in the temp dir: %q", UDSPath)
@@ -79,4 +88,65 @@ func TestListenCreatesPrivateDirAndSocket(t *testing.T) {
 	if err := s2.ListenAndServe(); err == nil {
 		t.Fatal("listen under a file succeeded")
 	}
+}
+
+// Last resort: a fresh 0700 directory with an unpredictable name in the
+// temp dir, removed again by Close; never a fixed /tmp/whats4linux-<uid>.sock.
+func TestListenLastResortPrivateDir(t *testing.T) {
+	original := UDSPath
+	t.Cleanup(func() { UDSPath = original })
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	var dirs []string
+	for range 2 {
+		UDSPath = ""
+		s, _ := NewUnixSocket()
+		if err := s.Listen(); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Dir(UDSPath)
+		if filepath.Dir(dir) != tmp || !strings.HasPrefix(filepath.Base(dir), "whats4linux-") || filepath.Base(UDSPath) != sockName {
+			t.Fatalf("socket %q not in a private temp dir under %q", UDSPath, tmp)
+		}
+		fi, err := os.Stat(dir)
+		if err != nil || fi.Mode().Perm() != 0o700 {
+			t.Fatalf("dir mode %v %v", fi, err)
+		}
+		dirs = append(dirs, dir)
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("temp dir left after Close: %v", err)
+		}
+		if UDSPath != "" {
+			t.Fatalf("removed temp path kept for reuse: %q", UDSPath)
+		}
+	}
+	if dirs[0] == dirs[1] {
+		t.Fatalf("predictable directory %q", dirs[0])
+	}
+	if _, err := os.Stat(filepath.Join(tmp, fmt.Sprintf("whats4linux-%d.sock", os.Getuid()))); err == nil {
+		t.Fatal("fixed temp socket created")
+	}
+}
+
+func TestListenLastResortErrors(t *testing.T) {
+	original, origMk := UDSPath, mkdirTemp
+	t.Cleanup(func() { UDSPath, mkdirTemp = original, origMk })
+	UDSPath = ""
+	mkdirTemp = func(string, string) (string, error) { return "", errors.New("no temp dir") }
+	s, _ := NewUnixSocket()
+	if err := s.Listen(); err == nil {
+		t.Fatal("temp dir failure swallowed")
+	}
+	if UDSPath != "" {
+		t.Fatalf("path set after a failure: %q", UDSPath)
+	}
+	// A directory whose mode cannot be set is removed again.
+	mkdirTemp = func(string, string) (string, error) { return filepath.Join(t.TempDir(), "gone"), nil }
+	if err := s.Listen(); err == nil {
+		t.Fatal("chmod failure swallowed")
+	}
+	_ = s.Close()
 }

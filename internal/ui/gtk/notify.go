@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
@@ -66,10 +67,11 @@ func desktopFileInstalled(getenv func(string) string, exists func(string) bool, 
 // portal, which both identify the app by its desktop ID: without an
 // installed net.lugvitc.whats4linux.desktop GNOME Shell drops the
 // notification. So when no such file is installed (a plain binary or
-// `go run`), outside Flatpak (whose portal knows the app), and the user
-// did not choose a backend, the freedesktop backend is used.
+// `go run`), outside a sandbox (Flatpak or Snap, where GLib uses the
+// portal, which knows the app), and the user did not choose a backend, the
+// freedesktop backend is used.
 func notificationBackend(getenv func(string) string, exists func(string) bool, appID string) string {
-	if getenv(envNotifyBackend) != "" || exists(flatpakInfo) {
+	if getenv(envNotifyBackend) != "" || exists(flatpakInfo) || getenv("SNAP") != "" {
 		return ""
 	}
 	if desktopFileInstalled(getenv, exists, appID) {
@@ -91,15 +93,47 @@ const appName = "Whats4Linux"
 var appNameOnce sync.Once
 
 // setupNotificationBackend applies notificationBackend to the process
-// environment. Call before the GApplication sends its first notification.
-func setupNotificationBackend() {
+// environment and reports whether it set GNOTIFICATION_BACKEND (then
+// scrubEnv unsets it again once GLib has created the backend). Call before
+// the GApplication sends its first notification.
+func setupNotificationBackend() bool {
 	// g_set_application_name may only be called once per process.
 	appNameOnce.Do(func() { glib.SetApplicationName(appName) })
-	if be := notificationBackend(os.Getenv, fileExists, AppID); be != "" {
-		if err := os.Setenv(envNotifyBackend, be); err != nil {
-			log.Printf("notifications: %v", err)
+	be := notificationBackend(os.Getenv, fileExists, AppID)
+	if be == "" {
+		return false
+	}
+	if err := os.Setenv(envNotifyBackend, be); err != nil {
+		log.Printf("notifications: %v", err)
+		return false
+	}
+	return true
+}
+
+// scrubEnv unsets Options.TransientEnv once the variables have been read:
+// GTK reads GSK_RENDERER when it creates its first renderer (the window is
+// realized by now) and GLib reads GNOTIFICATION_BACKEND when it creates the
+// application's notification backend, which happens lazily, so it is
+// created here first (withdrawing an ID never sent is a no-op). Programs
+// the app launches (link handlers) then get the user's own environment.
+// Main thread.
+func (u *ui) scrubEnv() {
+	if len(u.opts.TransientEnv) == 0 {
+		return
+	}
+	if !u.window.Realized() {
+		u.window.ConnectRealize(func() { u.scrubEnv() })
+		return
+	}
+	for _, k := range u.opts.TransientEnv {
+		if k == envNotifyBackend {
+			u.app.WithdrawNotification(notifyIDPrefix) // instantiate the backend
+		}
+		if err := os.Unsetenv(k); err != nil {
+			log.Printf("env: unset %s: %v", k, err)
 		}
 	}
+	u.opts.TransientEnv = nil
 }
 
 // installNotificationActions registers app.open-chat. Main thread.
@@ -153,31 +187,70 @@ func (u *ui) sendNotification(n model.Notification, avatar string) {
 	if avatar != "" {
 		gn.SetIcon(gio.NewFileIcon(gio.NewFileForPath(avatar)))
 	}
-	id := notificationID(n.ChatID)
-	u.app.SendNotification(id, gn)
+	u.app.SendNotification(notificationID(n.ChatID), gn)
 	if u.notified == nil {
-		u.notified = map[string]bool{}
+		u.notified = map[string]string{}
 	}
-	u.notified[id] = true
+	u.notified[n.ChatID] = n.MessageID
 }
 
-// withdrawNotification removes the chat's notification once it is opened.
-// Only IDs this process sent are withdrawn (withdrawing creates GLib's
-// notification backend). Main thread.
+// notificationsToWithdraw lists the chats whose shown notification (shown:
+// chat ID -> message ID) event ev makes stale: all of them on logout (the
+// next account must not see them), the chat whose notified message was
+// revoked, and a chat read elsewhere (its unread count dropped to zero)
+// unless it is the open chat (a message there notifies while the window is
+// in the background and leaves the count at zero). Pure.
+func notificationsToWithdraw(shown map[string]string, ev model.Event, openChat string) []string {
+	if len(shown) == 0 {
+		return nil
+	}
+	var out []string
+	switch ev.Type {
+	case model.EventLoggedOut:
+		for chat := range shown {
+			out = append(out, chat)
+		}
+		slices.Sort(out)
+	case model.EventMessageDeleted:
+		if msg, ok := shown[ev.ChatID]; ok && slices.Contains(ev.MessageIDs, msg) {
+			out = append(out, ev.ChatID)
+		}
+	case model.EventChatUpdate:
+		if c := ev.Chat; c != nil && c.Unread == 0 && c.ID != openChat {
+			if _, ok := shown[c.ID]; ok {
+				out = append(out, c.ID)
+			}
+		}
+	}
+	return out
+}
+
+// withdrawStale withdraws the notifications ev makes stale. Main thread.
+func (u *ui) withdrawStale(ev model.Event) {
+	if len(u.notified) == 0 {
+		return // the common case: nothing shown, nothing to look up
+	}
+	for _, chat := range notificationsToWithdraw(u.notified, ev, u.chatView.ChatID()) {
+		u.withdrawNotification(chat)
+	}
+}
+
+// withdrawNotification removes the chat's notification (once it is opened,
+// read or revoked). Only chats this process notified are withdrawn
+// (withdrawing creates GLib's notification backend). Main thread.
 func (u *ui) withdrawNotification(chatID string) {
-	id := notificationID(chatID)
-	if !u.notified[id] {
+	if _, ok := u.notified[chatID]; !ok {
 		return
 	}
-	delete(u.notified, id)
-	u.app.WithdrawNotification(id)
+	delete(u.notified, chatID)
+	u.app.WithdrawNotification(notificationID(chatID))
 }
 
 // withdrawAllNotifications clears what this process showed (on quit:
 // their actions would have no window to open). Main thread.
 func (u *ui) withdrawAllNotifications() {
-	for id := range u.notified {
-		u.app.WithdrawNotification(id)
+	for chat := range u.notified {
+		u.app.WithdrawNotification(notificationID(chat))
 	}
 	u.notified = nil
 }

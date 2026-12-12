@@ -39,9 +39,12 @@ func TestApplyDefaultRenderer(t *testing.T) {
 				env[k] = v
 				return nil
 			}
-			err := applyDefaultRenderer(lookup, set)
+			didSet, err := applyDefaultRenderer(lookup, set)
 			if (err != nil) != c.err {
 				t.Fatalf("err %v", err)
+			}
+			if wantSet := c.want == defaultRenderer && c.env == nil; didSet != wantSet {
+				t.Fatalf("set = %v, want %v", didSet, wantSet)
 			}
 			got, ok := env[envRenderer]
 			if !ok {
@@ -78,6 +81,18 @@ func TestRunAppliesRenderer(t *testing.T) {
 	if seen != defaultRenderer || len(*runs) != 1 {
 		t.Fatalf("renderer at UI start %q, runs %d", seen, len(*runs))
 	}
+	// The UI is told to unset it again (children must not inherit it).
+	if te := (*runs)[0].TransientEnv; len(te) != 1 || te[0] != envRenderer {
+		t.Fatalf("transient env %v", te)
+	}
+	// A renderer the user chose is theirs: not transient.
+	t.Setenv(envRenderer, "vulkan")
+	if err := runRoot(t, "--fake", "empty"); err != nil {
+		t.Fatal(err)
+	}
+	if te := (*runs)[1].TransientEnv; len(te) != 0 || seen != "vulkan" {
+		t.Fatalf("user renderer: transient env %v, seen %q", te, seen)
+	}
 
 	if err := os.Unsetenv(envRenderer); err != nil {
 		t.Fatal(err)
@@ -91,7 +106,7 @@ func TestRunAppliesRenderer(t *testing.T) {
 	if err := runRoot(t, "--fake", "empty"); err != nil {
 		t.Fatal(err)
 	}
-	if len(*runs) != 2 {
-		t.Fatalf("UI not started after a renderer error: %d runs", len(*runs))
+	if len(*runs) != 3 || len((*runs)[2].TransientEnv) != 0 {
+		t.Fatalf("UI not started after a renderer error, or transient env set: %+v", *runs)
 	}
 }

@@ -555,7 +555,7 @@ func TestEventsWithBrokenStoreAreLogged(t *testing.T) {
 	b, fk := newPairedFake(t)
 	b.SetWindowFocused(false)
 	// Not a chat JID: no notification.
-	b.maybeNotify(model.Message{ChatID: "@@", Text: "x"})
+	b.maybeNotify(model.Message{ChatID: "@@", Text: "x"}, true)
 	waitTasks(b)
 	b.applyChatPin(dm, true, time.Time{}) // zero time: pinned now
 	if c := mustChat(t, b, dm); !c.Pinned {

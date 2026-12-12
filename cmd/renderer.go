@@ -15,13 +15,19 @@ const envRenderer = "GSK_RENDERER"
 const defaultRenderer = "cairo"
 
 // applyDefaultRenderer sets defaultRenderer unless the user chose a
-// renderer (GSK_RENDERER set, even to ""). It must run before GTK creates
-// its first window.
-func applyDefaultRenderer(lookup func(string) (string, bool), set func(key, value string) error) error {
+// renderer (GSK_RENDERER set, even to ""), and reports whether it set it.
+// It must run before GTK creates its first window. GTK reads the variable
+// once, when it creates its first renderer, so the UI unsets it again after
+// the first window is realized (gtkui.Options.TransientEnv): apps launched
+// from ours (link handlers) must not inherit a renderer we picked.
+func applyDefaultRenderer(lookup func(string) (string, bool), set func(key, value string) error) (bool, error) {
 	if _, ok := lookup(envRenderer); ok {
-		return nil
+		return false, nil
 	}
-	return set(envRenderer, defaultRenderer)
+	if err := set(envRenderer, defaultRenderer); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Seams for tests.
