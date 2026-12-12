@@ -234,6 +234,11 @@ func convertProtocol(head model.Message, p *waE2E.ProtocolMessage, canon func(ty
 	switch p.GetType() {
 	case waE2E.ProtocolMessage_MESSAGE_EDIT:
 		edited := unwrapMessage(p.GetEditedMessage())
+		if cm := edited.GetCommentMessage(); cm != nil {
+			// An edited comment: its content is the new text (the reply
+			// context of the row stays as stored).
+			edited = unwrapMessage(cm.GetMessage())
+		}
 		if edited == nil {
 			return converted{}
 		}

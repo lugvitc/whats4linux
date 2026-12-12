@@ -9,6 +9,7 @@ import (
 	mtypes "github.com/lugvitc/whats4linux/internal/types"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -361,6 +362,43 @@ func TestContentFields(t *testing.T) {
 	}
 	if got := contentFields(nil); got != nil {
 		t.Fatalf("nil: %v", got)
+	}
+	// Fields this protobuf version does not know are named by number
+	// (once each, never their bytes).
+	u := &waE2E.Message{}
+	var raw []byte
+	raw = protowire.AppendTag(raw, 9999, protowire.BytesType)
+	raw = protowire.AppendBytes(raw, []byte("secret content"))
+	raw = protowire.AppendTag(raw, 9999, protowire.BytesType)
+	raw = protowire.AppendBytes(raw, []byte("x"))
+	raw = protowire.AppendTag(raw, 77, protowire.VarintType)
+	raw = protowire.AppendVarint(raw, 1)
+	u.ProtoReflect().SetUnknown(raw)
+	if got := contentFields(u); !slices.Equal(got, []string{"#77", "#9999"}) {
+		t.Fatalf("unknown: %v", got)
+	}
+	// Malformed unknown bytes: whatever parses is named, nothing panics.
+	bad := &waE2E.Message{}
+	bad.ProtoReflect().SetUnknown([]byte{0xff})
+	_ = contentFields(bad)
+}
+
+// Editing a comment (an announcement or channel comment) keeps it a text
+// row: the comment wrapper inside the edit is unwrapped.
+func TestConvertCommentEdit(t *testing.T) {
+	in := info(group, dm, false)
+	edit := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(),
+		Key: mkey("C1"), EditedMessage: &waE2E.Message{CommentMessage: &waE2E.CommentMessage{
+			Message: &waE2E.Message{Conversation: proto.String("fixed *typo*")}, TargetMessageKey: mkey("ANN1")}}}}
+	got := convert(in, edit, testCanon)
+	if got.op != opEdit || got.target != "C1" || got.msg.Kind != model.KindText || got.msg.Text != "fixed typo" || len(got.msg.Entities) != 1 {
+		t.Fatalf("comment edit: op %d %+v", got.op, got.msg)
+	}
+	// A comment edit without content edits nothing.
+	empty := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(),
+		Key: mkey("C1"), EditedMessage: &waE2E.Message{CommentMessage: &waE2E.CommentMessage{TargetMessageKey: mkey("ANN1")}}}}
+	if got := convert(in, empty, testCanon); got.op != opSkip {
+		t.Fatalf("empty comment edit op %d", got.op)
 	}
 }
 

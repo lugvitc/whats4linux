@@ -23,7 +23,8 @@ import (
 //
 //   - the followed list (GetSubscribedNewsletters) after connecting and
 //     when the Channels tab lists them, at most once per channelListTTL
-//     (after a failure: not before a backoff of 30 s doubling to 5 min);
+//     (after a server failure: not before a backoff of 30 s doubling to
+//     5 min; a dropped connection starts none);
 //     each channel is stored as a ChatNewsletter chat (name; the server's
 //     mute state is authoritative);
 //   - previews, lazily: in the background after a list sync, the newest
@@ -253,7 +254,9 @@ func (b *Backend) syncChannelList(ctx context.Context, s *session) error {
 	defer cancel()
 	list, err := nc.GetSubscribedNewsletters(fctx)
 	if err != nil {
-		if ctx.Err() == nil {
+		// A cancelled caller or a dropped connection is no server failure:
+		// the next Connected must still sync the list.
+		if ctx.Err() == nil && !connLost(err) {
 			st.listFailed(b.clock())
 		}
 		return fmt.Errorf("followed channels: %w", err)
@@ -326,10 +329,16 @@ func (b *Backend) previewDue(st *channelState, id string, now time.Time) bool {
 	return now.Sub(at) >= channelPreviewTTL || now.Before(at)
 }
 
+// connLost reports an error caused by the connection being down or
+// dropping mid-request (any whatsmeow DisconnectedError).
+func connLost(err error) bool {
+	var de *whatsmeow.DisconnectedError
+	return errors.Is(err, whatsmeow.ErrNotConnected) || errors.As(err, &de)
+}
+
 // previewStop reports an error that ends a preview pass at once.
 func previewStop(err error) bool {
-	return errors.Is(err, whatsmeow.ErrIQRateOverLimit) || errors.Is(err, whatsmeow.ErrIQResourceLimit) ||
-		errors.Is(err, whatsmeow.ErrNotConnected) || errors.Is(err, whatsmeow.ErrIQDisconnected)
+	return errors.Is(err, whatsmeow.ErrIQRateOverLimit) || errors.Is(err, whatsmeow.ErrIQResourceLimit) || connLost(err)
 }
 
 // fetchChannelPreviews fetches the newest post of each followed channel
