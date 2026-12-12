@@ -17,18 +17,25 @@ import (
 // Pure otherwise (race-safe).
 
 // requireMimeDB skips the test when GIO cannot tell the types it relies on
-// (no or an old shared-mime-info).
+// (no or an old shared-mime-info). CI must not skip silently: with
+// W4L_REQUIRE_MIMEDB=1 (set it in CI, with shared-mime-info installed) a
+// missing database fails the test instead.
 func requireMimeDB(t *testing.T) {
 	t.Helper()
+	skip := t.Skipf
+	if os.Getenv("W4L_REQUIRE_MIMEDB") == "1" {
+		skip = t.Fatalf
+	}
 	for name, want := range map[string]string{
 		"x.png": "image/png", "x.pdf": "application/pdf", "x.txt": "text/plain",
 	} {
 		if got := contentTypeGuess(name, nil); got != want {
-			t.Skipf("no MIME database: %s guessed as %q", name, got)
+			skip("no MIME database: %s guessed as %q", name, got)
+			return
 		}
 	}
 	if got := contentTypeGuess("x.md", []byte(svgPayload)); got != "image/svg+xml" {
-		t.Skipf("the MIME database does not sniff SVG (%q)", got)
+		skip("the MIME database does not sniff SVG (%q)", got)
 	}
 }
 
@@ -149,9 +156,20 @@ func TestInertContentType(t *testing.T) {
 		"application/vnd.oasis.opendocument.text": true, "application/x-compressed-tar": true,
 		"image/svg+xml": false, "image/svg+xml-compressed": false, "image/x-svg": false,
 		"application/xhtml+xml": false, "text/html": false, "text/markdown": false, "application/xml": false,
-		"text/xml": false, "audio/x-ms-asx": true, "video/x-ms-wvx+xml": false, "application/x-php": false,
+		"text/xml": false, "audio/x-ms-asx": false, "video/x-ms-wvx+xml": false, "application/x-php": false,
 		"application/x-mozilla-bookmarks": false, "application/x-nzb": false, "application/octet-stream": false,
 		"application/vnd.stardivision.writer": false, "application/x-desktop": false, "": false,
+		// Playlists point the player at other files or URLs; PostScript and
+		// Windows metafiles are programs for their renderers. Refused
+		// whatever the host's MIME database calls them.
+		"audio/x-mpegurl": false, "audio/mpegurl": false, "application/vnd.apple.mpegurl": false,
+		"application/x-mpegurl": false, "audio/x-scpls": false, "audio/scpls": false, "audio/x-ms-wax": false,
+		"video/x-ms-wvx": false, "video/x-ms-wmx": false, "video/x-ms-asx": false, "audio/x-pn-realaudio": false,
+		"audio/x-pn-realaudio-plugin": false, "application/vnd.ms-wpl": false, "audio/x-m3u": false, "audio/m3u": false,
+		"image/x-eps": false, "image/eps": false, "image/x-gzeps": false, "image/x-bzeps": false,
+		"image/x-wmf": false, "image/wmf": false, "image/x-emf": false, "image/emf": false,
+		"application/postscript": false, "image/x-xcf": true, "Audio/X-MpegURL": false,
+		"audio/x-mpegurl; charset=utf-8": false, "image/png; x=y": true,
 	} {
 		if got := inertContentType(mime); got != want {
 			t.Errorf("inertContentType(%q) = %v, want %v", mime, got, want)

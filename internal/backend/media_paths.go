@@ -24,11 +24,13 @@ var extraMediaExts = map[string]string{
 
 // inertDocExts are the document extensions a cached file may keep: inert
 // document, archive, image, audio and video types a desktop shows rather
-// than runs (the UI's open guard, internal/ui/gtk openguard.go
-// safeOpenExts, uses the same list). Any other document extension (.exe,
-// .desktop, .jnlp, .hta, .deb, .svg, …) is replaced by the mime type's
-// extension, which is always one of these or ".bin". The user-facing save
-// name keeps the original.
+// than runs. The UI's open guard (internal/ui/gtk openguard.go
+// safeOpenExts) uses the same list minus ".md": markdown stays ".md" in
+// the cache, but the UI never launches it (default markdown handlers
+// render raw HTML), it saves it to Downloads instead. Any other document
+// extension (.exe, .desktop, .jnlp, .hta, .deb, .svg, …) is replaced by
+// the mime type's extension, which is always one of these or ".bin". The
+// user-facing save name keeps the original.
 var inertDocExts = map[string]bool{
 	".pdf": true, ".doc": true, ".docx": true, ".odt": true, ".rtf": true, ".xls": true, ".xlsx": true,
 	".ods": true, ".csv": true, ".ppt": true, ".pptx": true, ".odp": true, ".txt": true, ".md": true,

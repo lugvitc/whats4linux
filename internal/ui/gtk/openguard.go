@@ -478,11 +478,32 @@ var inertContentTypes = setOf(
 	"application/x-rar", "application/x-rar-compressed",
 )
 
+// activeMediaTypes are image/audio/video types that are not inert, refused
+// whatever the host's MIME database maps to them (shared-mime-info
+// versions and Flatpak runtimes differ): playlists make the player fetch
+// other files or URLs (M3U/HLS, PLS, ASX/WAX/WVX/WMX, RealAudio .ram, WPL),
+// and PostScript/EPS and Windows/enhanced metafiles are programs for
+// their renderers (Ghostscript, metafile record players).
+var activeMediaTypes = setOf(
+	"audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "application/x-mpegurl",
+	"audio/x-m3u", "audio/m3u", "audio/x-scpls", "audio/scpls", "audio/x-ms-asx", "video/x-ms-asx",
+	"audio/x-ms-wax", "video/x-ms-wvx", "video/x-ms-wmx", "audio/x-pn-realaudio",
+	"audio/x-pn-realaudio-plugin", "application/vnd.ms-wpl",
+	"image/x-eps", "image/eps", "image/x-gzeps", "image/x-bzeps", "application/postscript",
+	"image/x-wmf", "image/wmf", "image/x-emf", "image/emf",
+)
+
 // inertContentType: one of inertContentTypes, or an image, audio or video
-// type that is not SVG and not XML (browsers render those, scripts
-// included). Pure.
+// type that is not SVG, not XML (browsers render those, scripts included)
+// and not in activeMediaTypes. Parameters are ignored. Pure.
 func inertContentType(mime string) bool {
 	mime = strings.ToLower(mime)
+	if i := strings.IndexByte(mime, ';'); i >= 0 {
+		mime = strings.TrimSpace(mime[:i])
+	}
+	if activeMediaTypes[mime] {
+		return false
+	}
 	if inertContentTypes[mime] {
 		return true
 	}
