@@ -57,7 +57,8 @@ func (b *Backend) historySender(chat types.JID, k *waCommon.MessageKey, own stri
 
 // storeHistoryReactions stores, per message and reactor, the newest
 // reaction (by SenderTimestampMS) listed in conv; an empty one removes the
-// reactor's stored reaction. Reactions to messages that are not stored,
+// reactor's stored reaction. A reaction recorded live (or our own) that is
+// as new or newer is kept (reactionTimes). Reactions to messages that are not stored,
 // from unknown senders, or invalid (validReaction: not one emoji of at
 // most 64 bytes) are skipped.
 func (b *Backend) storeHistoryReactions(st *store.Store, chat types.JID, conv *waHistorySync.Conversation) {
@@ -94,7 +95,13 @@ func (b *Backend) storeHistoryReactions(st *store.Store, chat types.JID, conv *w
 		}
 	}
 	id := chat.String()
+	times := b.reactTimes()
 	for _, k := range order {
+		key := reactionTimeKey(id, k.target, k.sender)
+		if times.covers(key, newest[k].at) {
+			continue // a live (or our own) reaction as new or newer is stored
+		}
+		times.record(key, newest[k].at)
 		err := st.AddReaction(id, k.target, k.sender, newest[k].emoji)
 		switch {
 		case errors.Is(err, store.ErrNotFound):

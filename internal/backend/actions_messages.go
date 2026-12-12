@@ -137,8 +137,10 @@ func validReaction(emoji string) error {
 // (model.ErrNotAllowed); channels need their own API
 // (model.ErrUnsupported). In LID-addressed groups the key names the
 // sender by LID (keyParticipant). After the server accepted it the
-// reaction is stored and EventReaction{ChatID, MessageIDs: [id], SenderID:
-// our JID, Emoji} is published; a failed send stores nothing.
+// reaction is stored, its time recorded (history sync never overwrites
+// it with an older one) and EventReaction{ChatID, MessageIDs: [id],
+// SenderID: our JID, Emoji, At: now} is published; a failed send stores
+// nothing.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) React(ctx context.Context, chatID, messageID, emoji string) error {
 	ctx, done, opErr := b.op(ctx)
@@ -178,11 +180,12 @@ func (b *Backend) React(ctx context.Context, chatID, messageID, emoji string) er
 	if _, err := b.sendMessage(ctx, chat, msg, whatsmeow.SendRequestExtra{}); err != nil {
 		return fmt.Errorf("backend: react: %w", err)
 	}
-	own := b.ownJID()
+	own, at := b.ownJID(), b.clock()
+	b.reactTimes().record(reactionTimeKey(id, messageID, own), unixMS(at))
 	if err := b.st().AddReaction(id, messageID, own, emoji); err != nil {
 		b.log.Warnf("store own reaction %s/%s: %v", id, messageID, err)
 	}
-	b.publish(model.Event{Type: model.EventReaction, ChatID: id, MessageIDs: []string{messageID}, SenderID: own, Emoji: emoji})
+	b.publish(model.Event{Type: model.EventReaction, ChatID: id, MessageIDs: []string{messageID}, SenderID: own, Emoji: emoji, At: at})
 	return nil
 }
 

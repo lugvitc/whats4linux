@@ -123,9 +123,20 @@ func (b *Backend) apply(c converted, live bool) bool {
 		err = b.st().MarkDeleted(m.ChatID, c.target)
 		ev = model.Event{Type: model.EventMessageDeleted, ChatID: m.ChatID, MessageIDs: []string{c.target}}
 	case c.op == opReaction:
+		// Our own reactions are keyed by our canonical JID whatever form
+		// the echo carries; an older reaction than the one recorded for
+		// the sender is dropped (actions_reacttimes.go).
+		if own := b.ownJID(); m.FromMe && own != "" {
+			m.SenderID, c.msg.SenderID = own, own
+		}
+		at := reactionTime(c.content, m.At)
+		if !b.reactTimes().admit(reactionTimeKey(m.ChatID, c.target, m.SenderID), unixMS(at)) {
+			b.log.Debugf("older reaction of %s on %s/%s ignored", m.SenderID, m.ChatID, c.target)
+			return false
+		}
 		err = b.st().AddReaction(m.ChatID, c.target, m.SenderID, c.emoji)
 		ev = model.Event{Type: model.EventReaction, ChatID: m.ChatID, MessageIDs: []string{c.target},
-			SenderID: m.SenderID, Emoji: c.emoji}
+			SenderID: m.SenderID, Emoji: c.emoji, At: at}
 	case c.op == opPin:
 		err = b.st().ApplyMessagePin(m.ChatID, c.target, m.SenderID, c.pin, m.At, c.expiry)
 		ev = model.Event{Type: model.EventPinsChanged, ChatID: m.ChatID}
