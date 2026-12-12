@@ -159,6 +159,23 @@ func TestPinBanner(t *testing.T) {
 			pb.activate() // no chat: nothing happens
 			return true
 		}},
+		uiStep{"hiding the window (close to tray) keeps the banners", func(u *ui) bool {
+			h := u.c.host()
+			u.window.SetVisible(false)
+			if len(pinBanners[h]) == 0 {
+				failf("banners dropped when the window was hidden")
+			}
+			u.window.SetVisible(true)
+			return true
+		}},
+		uiStep{"a closed window drops its banners", func(u *ui) bool {
+			h := u.c.host()
+			u.window.Unrealize()
+			if _, ok := pinBanners[h]; ok {
+				failf("banners kept after the window was unrealized")
+			}
+			return true
+		}},
 	)...)
 }
 

@@ -74,7 +74,11 @@ func (b *pinBackend) LinkPreviewImagePath(ctx context.Context, chatID, id string
 	wait := b.linkGo
 	b.mu.Unlock()
 	if wait != nil {
-		<-wait
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -377,6 +381,13 @@ func TestPinActionVisibleAndSet(t *testing.T) {
 	notice.Kind = model.KindPinNotice
 	pending := msg("q")
 	pending.Status = model.StatusPending
+	pending.FromMe = true // our own unsent message
+	// An incoming message's status carries no send state: pinnable.
+	incoming := msg("i")
+	incoming.Status = model.StatusPending
+	if !pinActionVisible(ctx(incoming, grp), true) {
+		t.Fatal("incoming message with a pending status: want Pin")
+	}
 	for _, c := range []MessageActionCtx{
 		ctx(notice, grp), ctx(pending, grp),
 		ctx(msg("u"), model.Chat{ID: "x@newsletter", Kind: model.ChatNewsletter}),
@@ -487,5 +498,64 @@ func TestSnippetText(t *testing.T) {
 		if got := snippetText(s); got != s {
 			t.Errorf("snippetText(%q) = %q", s, got)
 		}
+	}
+}
+
+// Expired pins are hidden from the banner state and the pin/unpin menu;
+// a zero ExpiresAt never expires.
+func TestExpiredPinsHidden(t *testing.T) {
+	b := newPinBackend()
+	h, _ := pinTestHost(b)
+	st := pinStateOf(h)
+	st.pins["g@g.us"] = []model.PinnedMessage{
+		{MessageID: "old", ExpiresAt: pinT0.Add(-time.Second)},
+		{MessageID: "now", ExpiresAt: pinT0}, // expires at this instant
+		{MessageID: "forever"},
+		{MessageID: "later", ExpiresAt: pinT0.Add(time.Hour)},
+	}
+	pins, ok := pinsOf(h, "g@g.us")
+	if !ok || len(pins) != 2 || pins[0].MessageID != "forever" || pins[1].MessageID != "later" {
+		t.Fatalf("active pins %+v", pins)
+	}
+	if ids := pinnedIDs(h, "g@g.us"); ids["old"] || ids["now"] || !ids["forever"] || !ids["later"] {
+		t.Fatalf("pinned IDs %v", ids)
+	}
+	if len(st.pins["g@g.us"]) != 4 {
+		t.Fatal("expired pins dropped from the cache (they are only hidden)")
+	}
+	grp := model.Chat{ID: "g@g.us", Kind: model.ChatGroup}
+	expired := model.Message{ID: "old", ChatID: "g@g.us", Text: "x", Status: model.StatusRead}
+	if !pinActionVisible(MessageActionCtx{Host: h, Chat: grp, Msg: expired}, true) {
+		t.Fatal("an expired pin offers Unpin instead of Pin")
+	}
+	// No expired pin: the cached slice itself is returned.
+	all := []model.PinnedMessage{{MessageID: "a"}, {MessageID: "b", ExpiresAt: pinT0.Add(time.Minute)}}
+	if got := activePins(all, pinT0); &got[0] != &all[0] {
+		t.Fatal("copied without an expired pin")
+	}
+	if got := activePins(nil, pinT0); got != nil {
+		t.Fatal("nil pins")
+	}
+	// Without a Context clock the system clock is used.
+	if d := time.Since(pinClock(&Host{})); d < 0 || d > time.Minute {
+		t.Fatalf("system clock off by %v", d)
+	}
+}
+
+// A pin failure that arrives after the account changed shows no toast.
+func TestSetPinnedToastDroppedAfterLogout(t *testing.T) {
+	b := newPinBackend()
+	b.pinErr = errors.New("offline")
+	h, q := pinTestHost(b)
+	toasts := 0
+	h.c.Toast = func(string) { toasts++ }
+	grp := model.Chat{ID: "g@g.us", Kind: model.ChatGroup}
+	msg := model.Message{ID: "u", ChatID: "g@g.us", Text: "x", Status: model.StatusRead}
+	setPinned(MessageActionCtx{Host: h, Chat: grp, Msg: msg}, true)
+	pinWaitFor(t, func() bool { b.mu.Lock(); defer b.mu.Unlock(); return len(b.pinned) == 1 })
+	h.resetExt() // logout
+	q.runOne(t)
+	if toasts != 0 {
+		t.Fatal("toast of the old session shown")
 	}
 }

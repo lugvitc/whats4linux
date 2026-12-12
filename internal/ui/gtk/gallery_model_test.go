@@ -169,8 +169,12 @@ func TestGalleryLink(t *testing.T) {
 			"http://ok.example/", "ok.example"},
 		{"only rejected", model.Message{Text: "x", Entities: []model.Entity{urlEnt(0, 1, "javascript:alert(1)")}}, "", ""},
 		{"IDN host", model.Message{Entities: []model.Entity{urlEnt(0, 0, "https://bücher.example/katalog")}},
-			// The launcher gets the escaped URI; the row shows the Unicode host.
-			"https://b%C3%BCcher.example/katalog", "bücher.example"},
+			// The launcher gets the escaped URI; the row shows the host as punycode.
+			"https://b%C3%BCcher.example/katalog", "xn--bcher-kva.example"},
+		{"homograph host", model.Message{Entities: []model.Entity{urlEnt(0, 0, "https://\u0430pple.com/")}},
+			"https://%D0%B0pple.com/", "xn--pple-43d.com"},
+		{"bidi host skipped", model.Message{Entities: []model.Entity{urlEnt(0, 0, "https://exa\u202emple.com/"),
+			urlEnt(0, 0, "https://ok.example/")}}, "https://ok.example/", "ok.example"},
 		{"punycode host", model.Message{Entities: []model.Entity{urlEnt(0, 0, "https://xn--bcher-kva.example/")}},
 			"https://xn--bcher-kva.example/", "xn--bcher-kva.example"},
 		{"non-URL entity ignored", model.Message{Text: "*b*", Entities: []model.Entity{{Type: textfmt.Bold, Offset: 0, Length: 1}}}, "", ""},
@@ -192,6 +196,9 @@ func TestGalleryLink(t *testing.T) {
 func TestGalleryLinkTitle(t *testing.T) {
 	if got := galleryLinkTitle(model.Message{}, "https://a.example"); got != "https://a.example" {
 		t.Errorf("no preview: %q", got)
+	}
+	if got := galleryLinkTitle(model.Message{}, "https://b%C3%BCcher.example/?q=\u202e"); got != "https://xn--bcher-kva.example/?q=%E2%80%AE" {
+		t.Errorf("no preview, IDN: %q", got)
 	}
 	m := model.Message{LinkPreview: &model.LinkPreview{Title: "  Recycling \xff "}}
 	if got := galleryLinkTitle(m, "x"); got != "Recycling �" {

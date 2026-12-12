@@ -190,8 +190,9 @@ func galleryRows(items []model.Message, now time.Time, perRow int) []galleryGrid
 
 // galleryLink returns the first openable http(s) link of m: URL entities
 // (their normalized Data, else the text they cover), then the link
-// preview. host is the lower-case host without "www." (IDN hosts stay as
-// written; link is the escaped URI handed to the launcher).
+// preview. host is the host as it may be displayed (safeLinkHost:
+// punycode for IDN hosts) without "www."; a link whose host cannot be
+// displayed safely is skipped.
 func galleryLink(m model.Message) (link, host string, ok bool) {
 	try := func(raw string) bool {
 		u, good := view.OpenableLink(raw)
@@ -199,7 +200,11 @@ func galleryLink(m model.Message) (link, host string, ok bool) {
 			return false
 		}
 		parsed, _ := url.Parse(u) // OpenableLink already parsed it
-		link, host = u, strings.TrimPrefix(strings.ToLower(parsed.Hostname()), "www.")
+		h := safeLinkHost(parsed.Hostname())
+		if h == "" {
+			return false
+		}
+		link, host = u, strings.TrimPrefix(h, "www.")
 		return true
 	}
 	for _, e := range m.Entities {
@@ -221,14 +226,17 @@ func galleryLink(m model.Message) (link, host string, ok bool) {
 }
 
 // galleryLinkTitle is the title of a link row: the preview title, else
-// the link itself.
+// the link itself as safe text (safeLinkText; plain ASCII).
 func galleryLinkTitle(m model.Message, link string) string {
 	if m.LinkPreview != nil {
 		if t := strings.TrimSpace(validText(m.LinkPreview.Title)); t != "" {
 			return t
 		}
 	}
-	return link
+	if t := safeLinkText(link); t != "" {
+		return t
+	}
+	return escapeNonASCII(link)
 }
 
 // galleryLinkBody is the message text under a link row ("" when it is
