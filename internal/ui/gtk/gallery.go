@@ -104,7 +104,8 @@ func onGalleryEvent(h *Host, ev model.Event) {
 		}
 		id := ev.MessageIDs[0]
 		for _, s := range slices.Clone(g.sections) {
-			if s.chat.ID == ev.ChatID && s.shows([]string{id}) && !s.hasThumb(id) && ev.Media.ThumbPath != "" {
+			if s.chat.ID == ev.ChatID && s.shows([]string{id}) && !s.hasThumb(id) &&
+				(ev.Media.ThumbPath != "" || ev.Media.State == model.MediaReady) {
 				s.requestReload()
 			}
 		}
@@ -196,7 +197,7 @@ func (s *galleryInfoSection) build() {
 	s.strip.SetHAlign(gtk.AlignStart)
 	s.strip.SetVisible(false)
 	for range galleryPreviewCount {
-		t := newGalleryTile(galleryTileSide, func(m model.Message) { galleryJump(s.h, s.chat.ID, m.ID) })
+		t := newGalleryTile(galleryTileSide, func(m model.Message) { openGalleryMedia(s.h, s.chat.ID, m) })
 		t.root.SetVisible(false)
 		s.tiles = append(s.tiles, t)
 		s.strip.Append(t.root)
@@ -370,14 +371,14 @@ func (s *galleryInfoSection) openPage(kind model.GalleryKind) {
 	})
 }
 
-// galleryJump scrolls the chat to a media message (its bubble opens the
-// lightbox, M4); a toast says when it cannot be found.
-func galleryJump(h *Host, chatID, id string) {
-	h.JumpToMessage(chatID, id, func(found bool) {
-		if !found {
-			h.Toast(i18n.T("Couldn't find this message in the chat"))
-		}
-	})
+// openGalleryMedia opens a media tile's message in the media viewer at
+// that item, with the chat's media to step through (WhatsApp; the plan's
+// "jump to the message" is the viewer's "Go to message"). Without a
+// viewer it jumps to the message.
+func openGalleryMedia(h *Host, chatID string, m model.Message) {
+	if m.Media == nil || !openMediaViewer(h, lightboxChat(h, chatID), m) {
+		jumpToMediaMessage(h, chatID, m.ID)
+	}
 }
 
 // gallerySectionOf is the gallery section of an info panel (nil = none).

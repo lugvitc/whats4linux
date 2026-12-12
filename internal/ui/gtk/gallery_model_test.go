@@ -488,9 +488,18 @@ func TestGalleryTileTooltip(t *testing.T) {
 		"Party �": {Kind: model.KindImage, Text: "Party \xff"},
 	}
 	for want, m := range cases {
-		if got := galleryTileTooltip(m); got != want {
-			t.Errorf("%q, want %q", got, want)
+		for _, st := range []galleryThumbState{galleryThumbLoading, galleryThumbShown, galleryThumbNone} {
+			if got := galleryTileTooltip(m, st); got != want {
+				t.Errorf("%q, want %q", got, want)
+			}
 		}
+	}
+	m := model.Message{Kind: model.KindImage}
+	if got := galleryTileTooltip(m, galleryThumbFailed); got != "Photo\nCouldn't load the preview" {
+		t.Errorf("failed: %q", got)
+	}
+	if got := galleryTileTooltip(m, galleryThumbExpired); got != "Photo\nMedia expired" {
+		t.Errorf("expired: %q", got)
 	}
 }
 
@@ -566,5 +575,52 @@ func TestGalleryPagerInsertReplace(t *testing.T) {
 	}
 	if p.replace(model.Message{ID: "absent"}) {
 		t.Fatal("replace absent")
+	}
+}
+
+func TestGalleryGridFit(t *testing.T) {
+	for _, c := range []struct{ width, cols, side int }{
+		{-5, galleryGridColumns, galleryTileSide}, // not laid out yet: the defaults
+		{0, galleryGridColumns, galleryTileSide},
+		{50, 1, 50},   // narrower than one tile: one tile, the whole width
+		{100, 1, 100}, // exactly one minimum tile
+		{203, 1, 203}, // two need 204
+		{204, 2, 100},
+		{376, 3, 122}, // the 400 px panel minus the cell margins
+		{576, 5, 112},
+		{1000, 9, 107},
+		{1 << 20, galleryMaxColumns, (1<<20 - galleryTileGap*(galleryMaxColumns-1)) / galleryMaxColumns},
+	} {
+		cols, side := galleryGridFit(c.width)
+		if cols != c.cols || side != c.side {
+			t.Errorf("width %d: %d × %d, want %d × %d", c.width, cols, side, c.cols, c.side)
+		}
+		if c.width > 0 && cols*side+(cols-1)*galleryTileGap > c.width {
+			t.Errorf("width %d: row %d px overflows", c.width, cols*side+(cols-1)*galleryTileGap)
+		}
+	}
+}
+
+func TestGalleryMediaChanged(t *testing.T) {
+	remote := &model.Media{State: model.MediaRemote}
+	for _, c := range []struct {
+		name     string
+		old, new *model.Media
+		want     bool
+	}{
+		{"nil new", remote, nil, false},
+		{"nil old", nil, remote, true},
+		{"same", remote, &model.Media{State: model.MediaRemote}, false},
+		{"thumbnail", remote, &model.Media{State: model.MediaRemote, ThumbPath: "/t"}, true},
+		{"downloading", remote, &model.Media{State: model.MediaDownloading, Progress: 10}, false},
+		{"progress", &model.Media{State: model.MediaDownloading}, &model.Media{State: model.MediaDownloading, Progress: 50}, false},
+		{"ready", &model.Media{State: model.MediaDownloading}, &model.Media{State: model.MediaReady, LocalPath: "/f"}, true},
+		{"new file", &model.Media{State: model.MediaReady, LocalPath: "/f"}, &model.Media{State: model.MediaReady, LocalPath: "/g"}, true},
+		{"failed", &model.Media{State: model.MediaDownloading}, &model.Media{State: model.MediaFailed}, true},
+		{"expired", remote, &model.Media{State: model.MediaExpired}, true},
+	} {
+		if got := galleryMediaChanged(c.old, c.new); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
 	}
 }

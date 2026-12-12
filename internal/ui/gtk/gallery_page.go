@@ -16,8 +16,10 @@ import (
 
 // The gallery page pushed on the info panel: Media | Links | Docs pill
 // tabs, each with its own pager and a virtualised GtkListView of month
-// headers and rows (3 square tiles per media row, one link or document
-// per row), loaded on first show and paged on scroll.
+// headers and rows (as many square tiles per media row as the width
+// holds, galleryGridFit; one link or document per row), loaded on first
+// show and paged on scroll. A media tile opens the media viewer
+// (WhatsApp), which has "Go to message".
 
 // galleryScrollThreshold loads the next page past 80 % of the content.
 const galleryScrollThreshold = 0.8
@@ -238,7 +240,7 @@ func (p *galleryPage) mediaChanged(id string, md *model.Media) {
 			continue
 		}
 		old := v.pager.items[i]
-		if old.Media != nil && old.Media.ThumbPath == md.ThumbPath {
+		if !galleryMediaChanged(old.Media, md) {
 			continue
 		}
 		old.Media = md
@@ -353,11 +355,21 @@ type galleryTabView struct {
 	footer      *gtk.Box
 	moreSpinner *gtk.Spinner
 	moreError   *gtk.Box
+
+	// Media grid: tiles per row and their side (galleryGridFit of the
+	// width the sensor reports); fitQueued: a refit is posted.
+	cols, side int
+	width      int
+	fitQueued  bool
 }
+
+// galleryCellPad is the horizontal margin of a list cell.
+const galleryCellPad = 12
 
 func newGalleryTabView(p *galleryPage, k model.GalleryKind) *galleryTabView {
 	v := &galleryTabView{p: p, kind: k, byKey: map[string]galleryGridRow{}, rev: map[string]int{},
-		cells: map[uintptr]*galleryCell{}, rowFor: map[string]*galleryRow{}}
+		cells: map[uintptr]*galleryCell{}, rowFor: map[string]*galleryRow{},
+		cols: galleryGridColumns, side: galleryTileSide}
 	if k == model.GalleryLinks {
 		v.pager.accept = func(m model.Message) bool { return inGalleryKind(m, model.GalleryLinks) }
 	}
@@ -397,6 +409,12 @@ func newGalleryTabView(p *galleryPage, k model.GalleryKind) *galleryTabView {
 	v.list.AddCSSClass("gallery-list")
 	v.scroll = gtk.NewScrolledWindow()
 	v.scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
+	if k == model.GalleryMedia {
+		// The tiles are sized from the list's width (fit): they must not
+		// set its minimum width too, or every fit widens the panel and
+		// the next fit widens the tiles (a feedback loop).
+		v.scroll.SetPolicy(gtk.PolicyExternal, gtk.PolicyAutomatic)
+	}
 	v.scroll.SetVExpand(true)
 	v.scroll.SetChild(v.list)
 	adj := v.scroll.VAdjustment()
@@ -421,6 +439,15 @@ func newGalleryTabView(p *galleryPage, k model.GalleryKind) *galleryTabView {
 	v.footer.Append(v.moreSpinner)
 	v.footer.Append(v.moreError)
 	items := gtk.NewBox(gtk.OrientationVertical, 0)
+	if k == model.GalleryMedia {
+		// A zero-height strip as wide as the list: its "resize" reports
+		// the width the grid fits its columns to.
+		sensor := gtk.NewDrawingArea()
+		sensor.SetHExpand(true)
+		sensor.SetCanTarget(false)
+		sensor.ConnectResize(func(w, _ int) { v.resized(w) })
+		items.Append(sensor)
+	}
 	items.Append(v.scroll)
 	items.Append(v.footer)
 
@@ -550,7 +577,7 @@ func (v *galleryTabView) relayout() {
 	v.month = galleryMonthKey(now)
 	per := 1
 	if v.kind == model.GalleryMedia {
-		per = galleryGridColumns
+		per = v.cols
 	}
 	rows := galleryRows(v.pager.items, now, per)
 	keys := make([]string, len(rows))
@@ -592,15 +619,12 @@ func (v *galleryTabView) setupCell(obj *coreglib.Object) {
 	c.header = gtk.NewLabel("")
 	c.header.AddCSSClass("gallery-month")
 	c.header.SetXAlign(0)
-	c.line = gtk.NewBox(gtk.OrientationHorizontal, 4)
+	c.line = gtk.NewBox(gtk.OrientationHorizontal, galleryTileGap)
 	c.line.AddCSSClass("gallery-line")
+	c.line.SetMarginBottom(galleryTileGap) // rows have no padding (info-gallery.css)
 	p := v.p
 	if v.kind == model.GalleryMedia {
-		for range galleryGridColumns {
-			t := newGalleryTile(galleryTileSide, func(m model.Message) { galleryJump(p.h, p.chat.ID, m.ID) })
-			c.tiles = append(c.tiles, t)
-			c.line.Append(t.root)
-		}
+		c.ensureTiles(v.cols)
 	} else {
 		c.row = newGalleryRow(v.kind, func(r *galleryRow) {
 			if r.kind == model.GalleryLinks {
@@ -614,6 +638,8 @@ func (v *galleryTabView) setupCell(obj *coreglib.Object) {
 	}
 	c.root = gtk.NewBox(gtk.OrientationVertical, 0)
 	c.root.AddCSSClass("gallery-cell")
+	c.root.SetMarginStart(galleryCellPad)
+	c.root.SetMarginEnd(galleryCellPad)
 	c.root.Append(c.header)
 	c.root.Append(c.line)
 	item.SetChild(c.root)
@@ -662,6 +688,9 @@ func (c *galleryCell) bind(r galleryGridRow) {
 		c.unbindItems()
 		return
 	}
+	if v.kind == model.GalleryMedia {
+		c.ensureTiles(len(r.Items))
+	}
 	for i, t := range c.tiles {
 		if i < len(r.Items) {
 			t.bind(h, chatID, r.Items[i])
@@ -682,6 +711,57 @@ func (c *galleryCell) bind(r galleryGridRow) {
 }
 
 func (c *galleryCell) unbind() { c.unbindItems() }
+
+// ensureTiles gives a media cell at least n tiles, all of the grid's
+// current side.
+func (c *galleryCell) ensureTiles(n int) {
+	v := c.v
+	for len(c.tiles) < n {
+		t := newGalleryTile(v.side, func(m model.Message) { openGalleryMedia(v.p.h, v.p.chat.ID, m) })
+		t.root.SetVisible(false)
+		c.tiles = append(c.tiles, t)
+		c.line.Append(t.root)
+	}
+	for _, t := range c.tiles {
+		t.setSide(v.side)
+	}
+}
+
+// resized fits the grid to a new width (the sensor's "resize"; applied
+// from the main loop, not during the allocation that reported it).
+func (v *galleryTabView) resized(width int) {
+	v.width = width
+	if v.fitQueued || v.p.h.c.Post == nil {
+		return
+	}
+	v.fitQueued = true
+	v.p.h.c.Post(func() {
+		v.fitQueued = false
+		v.fit(v.width)
+	})
+}
+
+// fit sets the columns and tile side for a list width px wide; a change of
+// columns lays the rows out again.
+func (v *galleryTabView) fit(width int) {
+	if v.p.closed || width <= 0 {
+		return
+	}
+	cols, side := galleryGridFit(width - 2*galleryCellPad)
+	if cols == v.cols && side == v.side {
+		return
+	}
+	relayout := cols != v.cols
+	v.cols, v.side = cols, side
+	for _, c := range v.cells {
+		for _, t := range c.tiles {
+			t.setSide(side)
+		}
+	}
+	if relayout {
+		v.relayout()
+	}
+}
 
 func (c *galleryCell) unbindItems() {
 	for _, t := range c.tiles {

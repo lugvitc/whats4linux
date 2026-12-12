@@ -222,6 +222,18 @@ type galleryStub struct {
 
 	thumbActive, thumbPeak atomic.Int32
 	thumbCalls             atomic.Int32
+
+	// fetch (optional) answers FetchMedia instead of the embedded backend.
+	fetch      func(id string) (model.Media, error)
+	fetchMu    sync.Mutex
+	fetchedIDs []string
+}
+
+// fetches are the message IDs FetchMedia was called with.
+func (s *galleryStub) fetches() []string {
+	s.fetchMu.Lock()
+	defer s.fetchMu.Unlock()
+	return slices.Clone(s.fetchedIDs)
 }
 
 func newGalleryStub(b model.Backend, chatID string, media, links, docs int) *galleryStub {
@@ -296,6 +308,12 @@ func (s *galleryStub) MediaThumbnail(ctx context.Context, chatID, messageID stri
 // FetchMedia, SaveMediaAs, MediaFileName and SendMedia make the stub a
 // MediaService (documents open from the embedded backend's files).
 func (s *galleryStub) FetchMedia(ctx context.Context, chatID, messageID string) (model.Media, error) {
+	if s.fetch != nil {
+		s.fetchMu.Lock()
+		s.fetchedIDs = append(s.fetchedIDs, messageID)
+		s.fetchMu.Unlock()
+		return s.fetch(messageID)
+	}
 	if ms, ok := s.Backend.(model.MediaService); ok {
 		return ms.FetchMedia(ctx, chatID, messageID)
 	}
@@ -793,8 +811,15 @@ func TestGalleryActivate(t *testing.T) {
 		stepLoaded,
 		stepInfo(fake.M5GroupID),
 		stepGalleryPreview,
-		uiStep{"strip tile jumps", func(u *ui) bool {
-			galleryOf(u).tiles[2].root.Emit("clicked")
+		uiStep{"strip tile opens the viewer", func(u *ui) bool {
+			tl := galleryOf(u).tiles[2]
+			tl.root.Emit("clicked")
+			lb := lightboxSlotOf(u.c.Host()).cur
+			if lb == nil || lb.closed || lb.msg.ID != tl.m.ID || lb.chat.ID != fake.M5GroupID {
+				failf("strip tile did not open the viewer")
+				return true
+			}
+			lb.close()
 			return true
 		}},
 		stepGalleryPage(model.GalleryLinks),
@@ -855,13 +880,46 @@ func TestGalleryActivate(t *testing.T) {
 			return true
 		}},
 		uiStep{"media settled", func(u *ui) bool { return pageOf(u).settled(model.GalleryMedia) }},
-		uiStep{"tile", func(u *ui) bool {
+		uiStep{"tile opens the viewer", func(u *ui) bool {
 			tl := boundTiles(pageOf(u).views[model.GalleryMedia])["m5-media-03"]
 			if tl == nil {
 				return false
 			}
+			jumps := u.c.Host().jumps
 			tl.root.Emit("clicked")
-			galleryJump(u.c.Host(), fake.M5GroupID, "no-such-message")
+			lb := lightboxSlotOf(u.c.Host()).cur
+			if lb == nil || lb.closed || lb.msg.ID != "m5-media-03" || u.c.Host().jumps != jumps {
+				failf("tile did not open the viewer (or jumped)")
+			}
+			return true
+		}},
+		uiStep{"viewer can step through the chat's media", func(u *ui) bool {
+			lb := lightboxSlotOf(u.c.Host()).cur
+			return lb.gal != nil && lb.nav.HasOlder() && lb.nav.HasNewer()
+		}},
+		uiStep{"go to message", func(u *ui) bool {
+			h := u.c.Host()
+			lb := lightboxSlotOf(h).cur
+			jumps := h.jumps
+			over := u.panel.overlaid()
+			if !lb.gotoMsg.Visible() || lb.gotoMsg.TooltipText() != "Go to message" {
+				failf("no Go to message button")
+			}
+			lb.gotoMsg.Emit("clicked")
+			if !lb.closed || h.jumps != jumps+1 {
+				failf("go to message: closed %v, jumps %d", lb.closed, h.jumps-jumps)
+			}
+			lb.goToMessage() // closed: nothing
+			if h.jumps != jumps+1 {
+				failf("closed lightbox jumped")
+			}
+			// A panel over the chat closes so the message shows; one
+			// beside it stays.
+			if open := h.SidePanelID() == chatInfoPanelID; open == over {
+				failf("overlaid %v, panel open %v", over, open)
+			}
+			jumpToMediaMessage(h, fake.M5GroupID, "no-such-message")
+			jumpToMediaMessage(nil, fake.M5GroupID, "x")
 			return true
 		}},
 		uiStep{"not found toast", func(u *ui) bool { return toast(u) == "Couldn't find this message in the chat" }},
