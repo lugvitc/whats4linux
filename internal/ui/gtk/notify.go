@@ -228,10 +228,11 @@ const (
 // reaction, security and summary notifications (names, previews and
 // counts all come from other people): invalid UTF-8 is replaced; control
 // and format characters (bidi overrides, zero-width and tag characters)
-// are removed except the emoji joiner (U+200D; the emoji variation
-// selector U+FE0F is not a format character and stays); line breaks and
-// other whitespace runs become one space; the title is capped at
-// notifyPrefTitleMax runes and the body at notifyPrefBodyMax (then "…").
+// are removed except the emoji joiner (U+200D) and the tags of a
+// subdivision flag (the emoji variation selector U+FE0F is not a format
+// character and stays); line breaks and other whitespace runs become one
+// space; the title is capped at notifyPrefTitleMax runes and the body at
+// notifyPrefBodyMax (then "…"), never inside a grapheme cluster.
 // With bodyMarkup the body's & < > are escaped: the freedesktop
 // notification spec lets servers read the body as markup (GLib's
 // freedesktop backend passes it unchanged), while the summary is plain
@@ -246,11 +247,32 @@ func notifyPrefText(title, body string, bodyMarkup bool) (string, string) {
 
 var notifyPrefEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
+// notifyPrefMaxTags caps the tag characters of one emoji tag sequence
+// (the longest RGI subdivision flag has 6, including the cancel tag).
+const notifyPrefMaxTags = 32
+
 // notifyPrefClean is notifyPrefText for one string capped at max runes.
+// Tag characters (U+E0020–E007F) are kept only inside an emoji tag
+// sequence: right after the black flag U+1F3F4 or a kept tag, at most
+// notifyPrefMaxTags of them (subdivision flags such as Scotland's). The
+// cap never splits a grapheme cluster (notifyPrefCut).
 func notifyPrefClean(s string, max int) string {
 	out := make([]rune, 0, len(s))
 	space := false
+	tags := -1 // tags kept in the current tag sequence; -1 outside one
 	for _, r := range strings.ToValidUTF8(s, "\uFFFD") {
+		if notifyPrefIsTag(r) {
+			if tags < 0 || tags >= notifyPrefMaxTags || space || (r == 0xE007F && tags == 0) {
+				continue
+			}
+			out = append(out, r)
+			tags++
+			if r == 0xE007F { // cancel tag: the sequence ends
+				tags = -1
+			}
+			continue
+		}
+		tags = -1
 		switch {
 		case unicode.IsSpace(r):
 			space = len(out) > 0
@@ -264,11 +286,66 @@ func notifyPrefClean(s string, max int) string {
 			space = false
 		}
 		out = append(out, r)
+		if r == 0x1F3F4 {
+			tags = 0
+		}
 	}
 	if len(out) > max {
-		return strings.TrimRight(string(out[:max]), " ") + "…"
+		return strings.TrimRight(string(out[:notifyPrefCut(out, max)]), " ") + "…"
 	}
 	return string(out)
+}
+
+func notifyPrefIsTag(r rune) bool { return r >= 0xE0020 && r <= 0xE007F }
+
+// notifyPrefCut is where to cut out to at most max runes without splitting
+// a grapheme cluster: max, moved back to the start of the cluster it falls
+// in (combining marks, ZWJ sequences, variation selectors, skin tones,
+// keycaps, tag sequences, regional-indicator pairs, Hangul jamo). A
+// single cluster longer than max is cut at max (better than nothing).
+func notifyPrefCut(out []rune, max int) int {
+	for cut := max; cut > 0; cut-- {
+		if !notifyPrefExtends(out, cut) {
+			return cut
+		}
+	}
+	return max
+}
+
+// notifyPrefExtends reports whether out[i] continues the cluster of
+// out[i-1] (an approximation of UAX #29's extended grapheme clusters for
+// the cases names and previews contain). 0 < i < len(out).
+func notifyPrefExtends(out []rune, i int) bool {
+	r, prev := out[i], out[i-1]
+	switch {
+	case unicode.In(r, unicode.Mn, unicode.Me, unicode.Mc),
+		r == 0x200D, prev == 0x200D,
+		r >= 0xFE00 && r <= 0xFE0F, r >= 0xE0100 && r <= 0xE01EF,
+		r >= 0x1F3FB && r <= 0x1F3FF,
+		notifyPrefIsTag(r):
+		return true
+	case notifyPrefIsRI(r):
+		n := 0 // regional indicators right before r
+		for j := i - 1; j >= 0 && notifyPrefIsRI(out[j]); j-- {
+			n++
+		}
+		return n%2 == 1
+	case notifyPrefJamoVT(r):
+		return notifyPrefHangul(prev)
+	}
+	return false
+}
+
+func notifyPrefIsRI(r rune) bool { return r >= 0x1F1E6 && r <= 0x1F1FF }
+
+// notifyPrefJamoVT: Hangul vowel and trailing-consonant jamo, which join
+// the syllable before them.
+func notifyPrefJamoVT(r rune) bool {
+	return (r >= 0x1160 && r <= 0x11FF) || (r >= 0xD7B0 && r <= 0xD7FF)
+}
+
+func notifyPrefHangul(r rune) bool {
+	return (r >= 0x1100 && r <= 0x11FF) || (r >= 0xAC00 && r <= 0xD7A3) || (r >= 0xD7B0 && r <= 0xD7FF)
 }
 
 // notifyPrefForcedFdo records that setupNotificationBackend forced GLib's
