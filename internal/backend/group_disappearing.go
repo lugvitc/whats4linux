@@ -211,7 +211,10 @@ func (b *Backend) trackDisappearing(chat types.JID, msg *waE2E.Message, at time.
 }
 
 // disappearingFromHistory records a chat's timer from a history sync
-// conversation that carries one.
+// conversation that carries one. A conversation without a setting time is
+// an older snapshot than anything seen live, so its value only fills a
+// chat with no known setting (fillTimer): with since 0 on both sides an
+// untimed live value would otherwise lose the tie to it.
 func (b *Backend) disappearingFromHistory(conv *waHistorySync.Conversation) {
 	if conv == nil || conv.EphemeralExpiration == nil {
 		return
@@ -221,6 +224,22 @@ func (b *Backend) disappearingFromHistory(conv *waHistorySync.Conversation) {
 		return
 	}
 	if j = b.canon(j); isDirect(j) || j.Server == types.GroupServer {
-		b.recordTimer(j.String(), conv.GetEphemeralExpiration(), conv.GetEphemeralSettingTimestamp())
+		if since := conv.GetEphemeralSettingTimestamp(); since > 0 {
+			b.recordTimer(j.String(), conv.GetEphemeralExpiration(), since)
+			return
+		}
+		b.fillTimer(j.String(), conv.GetEphemeralExpiration())
+	}
+}
+
+// fillTimer stores chatID's timer only when no setting is known yet (see
+// store.FillChatEphemeral). Local I/O.
+func (b *Backend) fillTimer(chatID string, secs uint32) {
+	st := b.st()
+	if st == nil || chatID == "" {
+		return
+	}
+	if _, err := st.FillChatEphemeral(chatID, secs); err != nil {
+		b.log.Warnf("disappearing timer %s: %v", chatID, err)
 	}
 }
