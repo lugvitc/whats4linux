@@ -348,12 +348,27 @@ func (p *communityHome) newGroupRow(g model.CommunityGroup, announcement bool) *
 	return r
 }
 
-// openGroup opens g's chat (it may not be in the chat list yet).
+// openGroup opens g's chat (it may not be in the chat list yet; the
+// sidebar switches to Chats, closing this home). Escape from that chat
+// returns to this community's home on the Communities tab.
 func (p *communityHome) openGroup(g model.CommunityGroup) {
 	if strings.TrimSpace(g.JID) == "" {
 		return
 	}
-	p.h.SelectChatWith(communityGroupChat(p.c.JID, g))
+	h, c := p.h, p.c
+	h.SelectChatWith(communityGroupChat(c.JID, g))
+	h.RegisterChatBack(g.JID, func(h *Host) bool { return returnToCommunity(h, c) })
+}
+
+// returnToCommunity shows the Communities tab with c's home.
+func returnToCommunity(h *Host, c model.Community) bool {
+	h.ShowTab(communitiesTabID)
+	t := communitiesTabOf(h)
+	if t == nil || !t.shown {
+		return false
+	}
+	t.open(c)
+	return true
 }
 
 // goBack returns to the welcome page (React onBack).
