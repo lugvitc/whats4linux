@@ -230,3 +230,66 @@ func TestSeqBackfill(t *testing.T) {
 		t.Fatalf("paging plan does not use messages_seq:\n%s", plan)
 	}
 }
+
+func planOf(t *testing.T, s *Store, q string, args ...any) string {
+	t.Helper()
+	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+q, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan string
+	for rows.Next() {
+		var a, b, c int
+		var d string
+		if err := rows.Scan(&a, &b, &c, &d); err != nil {
+			t.Fatal(err)
+		}
+		plan += d + "\n"
+	}
+	return plan
+}
+
+// The preview fallback and OldestBefore order by the plain seq column so
+// messages_seq serves them (a COALESCE forced a temp b-tree per chat).
+func TestPreviewFallbackAndOldestBeforeUseSeqIndex(t *testing.T) {
+	s := newTestStore(t)
+	mustSave(t, s, msg("g@g.us", "a", 5, "a"))
+	for _, q := range []string{
+		`SELECT v.id FROM messages v WHERE v.chat_jid = 'g@g.us' AND ` + visibleRow("v") + ` ORDER BY v.ts DESC, v.seq DESC, v.id DESC LIMIT 1`,
+		`SELECT m.id FROM messages m WHERE m.chat_jid = 'g@g.us' ORDER BY m.ts ASC, m.seq ASC, m.id ASC LIMIT 1`,
+	} {
+		if plan := planOf(t, s, q); !strings.Contains(plan, "messages_seq") || strings.Contains(plan, "TEMP B-TREE") {
+			t.Fatalf("plan for %s:\n%s", q, plan)
+		}
+	}
+	// The real fallback subquery, as built by previewChats.
+	plan := planOf(t, s, `SELECT c.last_id FROM `+previewChats(""))
+	if !strings.Contains(plan, "messages_seq") || strings.Contains(plan, "TEMP B-TREE") {
+		t.Fatalf("previewChats plan:\n%s", plan)
+	}
+}
+
+// Ties on ts resolve by seq (arrival order), not by id, for the preview
+// fallback and for OldestBefore.
+func TestTiesOnTsResolveBySeq(t *testing.T) {
+	s := newTestStore(t)
+	const chat = "g@g.us"
+	// Arrival order z, a, hidden-last: ids sort opposite to seq.
+	mustSave(t, s, msg(chat, "z", 10, "z"))
+	mustSave(t, s, msg(chat, "a", 10, "a"))
+	h := hiddenMsg(chat, "h", 10)
+	mustSave(t, s, h)
+	touch(t, s, h)
+	chats, err := s.Chats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chats) != 1 || chats[0].LastMessage != "a" {
+		t.Fatalf("preview %+v", chats)
+	}
+	got, err := s.OldestBefore(chat, model.Cursor{ID: "h", At: time.Unix(11, 0)})
+	if err != nil || got != "z" {
+		t.Fatalf("OldestBefore %q %v", got, err)
+	}
+}

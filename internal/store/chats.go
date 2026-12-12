@@ -212,7 +212,7 @@ func previewChats(where string) string {
 	return `(SELECT c.*, h.id IS NOT NULL AS hid,
 		CASE WHEN h.id IS NULL THEN c.last_message_id ELSE
 			(SELECT v.id FROM messages v WHERE v.chat_jid = c.jid AND ` + visibleRow("v") + `
-			ORDER BY v.ts DESC, COALESCE(v.seq, 0) DESC, v.id DESC LIMIT 1) END AS last_id
+			ORDER BY v.ts DESC, v.seq DESC, v.id DESC LIMIT 1) END AS last_id
 		FROM chats c
 		LEFT JOIN messages h ON h.chat_jid = c.jid AND h.id = c.last_message_id AND NOT ` + visibleRow("h") + `
 		` + where + `) c`

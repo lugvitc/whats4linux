@@ -62,13 +62,28 @@ func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, b
 		if id, err := b.st().OldestBefore(chatID, *before); err == nil {
 			anchor = id
 		}
-		if err := b.requestHistory(ctx, chatID, anchor, limit-len(msgs)); err != nil {
-			if errors.Is(err, ErrClosed) || ctx.Err() != nil {
+		for round := 0; round < maxHiddenHistoryRounds; round++ {
+			if err := b.requestHistory(ctx, chatID, anchor, limit-len(msgs)); err != nil {
+				if errors.Is(err, ErrClosed) || ctx.Err() != nil {
+					return nil, err
+				}
+				b.log.Warnf("on-demand history %s: %v", chatID, err)
+				break
+			}
+			if msgs, err = b.st().Messages(chatID, limit, before); err != nil {
 				return nil, err
 			}
-			b.log.Warnf("on-demand history %s: %v", chatID, err)
-		} else if msgs, err = b.st().Messages(chatID, limit, before); err != nil {
-			return nil, err
+			// A batch made only of hidden rows leaves the page empty
+			// although older visible messages may exist: go on from the
+			// new oldest row while the phone keeps sending rows.
+			if len(msgs) > 0 {
+				break
+			}
+			next, err := b.st().OldestBefore(chatID, *before)
+			if err != nil || next == anchor {
+				break
+			}
+			anchor = next
 		}
 	}
 	b.fillSenderNames(msgs)
@@ -85,6 +100,10 @@ func (b *Backend) fillSenderNames(msgs []model.Message) {
 		}
 	}
 }
+
+// maxHiddenHistoryRounds bounds the on-demand history requests of one
+// FetchMessages when the phone answers with hidden-only batches.
+const maxHiddenHistoryRounds = 3
 
 // OutgoingKind selects what Send sends.
 type OutgoingKind int
