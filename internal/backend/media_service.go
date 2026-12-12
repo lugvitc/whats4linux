@@ -63,8 +63,21 @@ func (b *Backend) FetchMedia(ctx context.Context, chatID, messageID string) (mod
 // written to a temp file in the same directory, chmod 0644, fsynced and
 // renamed over destPath (replacing a regular file the user confirmed).
 // model.ErrInvalid for a bad destination. Network and disk I/O; never call
-// it on the GTK main thread.
+// it on the GTK main thread. The outcome is logged (success at info,
+// failure at warn; a cancelled save not at all).
 func (b *Backend) SaveMediaAs(ctx context.Context, chatID, messageID, destPath string) error {
+	err := b.saveMediaAs(ctx, chatID, messageID, destPath)
+	switch {
+	case err == nil:
+		b.log.Infof("saved media %s to %s", messageID, destPath)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	default:
+		b.log.Warnf("save media %s: %v", messageID, err)
+	}
+	return err
+}
+
+func (b *Backend) saveMediaAs(ctx context.Context, chatID, messageID, destPath string) error {
 	ctx, done, err := b.op(ctx)
 	if err != nil {
 		return err

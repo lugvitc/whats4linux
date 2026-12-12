@@ -381,6 +381,8 @@ func (b *Backend) finishDownload(ms *mediaState, k mediaKey, d *download, md mod
 		b.maybeEvictMedia()
 	case model.MediaFailed:
 		b.log.Warnf("media download %s: %v", k.messageID, err)
+	case model.MediaExpired:
+		b.log.Infof("media download %s: expired: %v", k.messageID, err)
 	}
 }
 
