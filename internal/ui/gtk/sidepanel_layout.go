@@ -4,11 +4,13 @@ package gtkui
 // GtkCustomLayout written in C (gotk4 cannot subclass GtkLayoutManager,
 // see chatlayout.go). WhatsApp Web's drawer: when the area is wide enough
 // for the chat's minimum width plus the panel, the panel sits right of the
-// chat; otherwise it overlays the chat's right edge. The panel is always
-// its requested width (SidePanel.Width), never its natural width, and the
-// area never asks for more than the wider of the two minimums, so the
-// window never has to grow past the screen or tile to show the panel
-// (real account: a ~975 px window clipped the group info panel).
+// chat at its requested width (SidePanel.Width, never its natural width);
+// otherwise it covers the whole chat, and the chat is hidden (child
+// visibility off: unmapped, so nothing behind the panel takes focus or is
+// read by screen readers). The area never asks for more than the wider of
+// the two minimums, so the window never has to grow past the screen or
+// tile to show the panel (real account: a ~975 px window clipped the
+// group info panel).
 
 // #cgo pkg-config: gtk4
 // #include <stdint.h>
@@ -18,7 +20,8 @@ package gtkui
 //
 // /* Splits width between the content (minimum cmin) and a panel pmin wide
 //  * (shown or not): the content's width, the panel's x and width, and
-//  * whether the panel overlays the content. */
+//  * whether the panel covers the content (then it takes the whole width
+//  * and the content is hidden). */
 // static void w4l_side_split(int width, int cmin, int pmin, gboolean shown,
 // 		int *cw, int *px, int *pw, gboolean *overlay) {
 // 	if (width < 0) width = 0;
@@ -27,14 +30,15 @@ package gtkui
 // 	*pw = 0;
 // 	*cw = width;
 // 	if (!shown) return;
-// 	int w = pmin < width ? pmin : width;
-// 	if (w < 0) w = 0;
-// 	*pw = w;
-// 	*px = width - w;
+// 	int w = pmin > 0 ? pmin : 0;
 // 	if (width - w >= cmin) {
+// 		*pw = w;
+// 		*px = width - w;
 // 		*cw = width - w;
 // 	} else {
 // 		*overlay = TRUE;
+// 		*pw = width;
+// 		*px = 0;
 // 	}
 // }
 //
@@ -49,7 +53,9 @@ package gtkui
 // 	*panel = content ? gtk_widget_get_next_sibling(content) : NULL;
 // 	*cmin = *pmin = 0;
 // 	if (*panel && !gtk_widget_should_layout(*panel)) *panel = NULL;
-// 	if (content && !gtk_widget_should_layout(content)) content = NULL;
+// 	/* get_visible, not should_layout: a covered content is child-hidden
+// 	 * but still decides whether the next layout covers it. */
+// 	if (content && !gtk_widget_get_visible(content)) content = NULL;
 // 	if (content) gtk_widget_measure(content, GTK_ORIENTATION_HORIZONTAL, -1, cmin, NULL, NULL, NULL);
 // 	if (*panel) gtk_widget_measure(*panel, GTK_ORIENTATION_HORIZONTAL, -1, pmin, NULL, NULL, NULL);
 // 	return content;
@@ -70,11 +76,11 @@ package gtkui
 // 		return;
 // 	}
 // 	int cw = for_size, pw = pmin, px;
-// 	gboolean overlay;
+// 	gboolean overlay = FALSE;
 // 	if (for_size >= 0) w4l_side_split(for_size, cmin, pmin, panel != NULL, &cw, &px, &pw, &overlay);
 // 	int m, n;
 // 	if (content) {
-// 		gtk_widget_measure(content, o, cw, &m, &n, NULL, NULL);
+// 		gtk_widget_measure(content, o, overlay && panel ? -1 : cw, &m, &n, NULL, NULL);
 // 		*min = m;
 // 		*nat = n;
 // 	}
@@ -93,8 +99,11 @@ package gtkui
 // 	w4l_side_split(width, cmin, pmin, panel != NULL, &cw, &px, &pw, &overlay);
 // 	g_object_set_data(G_OBJECT(w), W4L_SIDE_OVERLAY_KEY, GINT_TO_POINTER(overlay));
 // 	if (content) {
-// 		GtkAllocation a = { 0, 0, cw, height };
-// 		gtk_widget_size_allocate(content, &a, -1);
+// 		if (gtk_widget_get_child_visible(content) == overlay) gtk_widget_set_child_visible(content, !overlay);
+// 		if (!overlay) {
+// 			GtkAllocation a = { 0, 0, cw, height };
+// 			gtk_widget_size_allocate(content, &a, -1);
+// 		}
 // 	}
 // 	if (panel) {
 // 		GtkAllocation a = { px, 0, pw, height };
@@ -144,8 +153,8 @@ func newSidePanelArea(content gtk.Widgetter, p *sidePanelHost) *gtk.Box {
 	return area
 }
 
-// overlaid reports whether the open panel covers the chat's right edge
-// (the last layout was too narrow for both side by side).
+// overlaid reports whether the open panel covers the chat (the last
+// layout was too narrow for both side by side).
 func (p *sidePanelHost) overlaid() bool {
 	return p != nil && p.area != nil && p.cur != nil && C.w4l_side_overlaid(chatWidgetPtr(p.area)) != 0
 }

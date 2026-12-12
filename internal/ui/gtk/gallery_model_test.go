@@ -613,6 +613,7 @@ func TestGalleryMediaChanged(t *testing.T) {
 		{"same", remote, &model.Media{State: model.MediaRemote}, false},
 		{"thumbnail", remote, &model.Media{State: model.MediaRemote, ThumbPath: "/t"}, true},
 		{"downloading", remote, &model.Media{State: model.MediaDownloading, Progress: 10}, false},
+		{"downloading with a thumbnail", remote, &model.Media{State: model.MediaDownloading, Progress: 10, ThumbPath: "/t"}, false},
 		{"progress", &model.Media{State: model.MediaDownloading}, &model.Media{State: model.MediaDownloading, Progress: 50}, false},
 		{"ready", &model.Media{State: model.MediaDownloading}, &model.Media{State: model.MediaReady, LocalPath: "/f"}, true},
 		{"new file", &model.Media{State: model.MediaReady, LocalPath: "/f"}, &model.Media{State: model.MediaReady, LocalPath: "/g"}, true},

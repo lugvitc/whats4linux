@@ -265,7 +265,20 @@ func (p *galleryPage) remove(ids []string) {
 func (p *galleryPage) settled(k model.GalleryKind) bool {
 	v := p.views[k]
 	return p.current == k && v.pager.started && !v.pager.loading &&
-		mediaLoaderFor(p.h).Idle() && mediaDownloadsFor(p.h).Settled()
+		mediaLoaderFor(p.h).Idle() && mediaDownloadsFor(p.h).Settled() && v.tilesSettled()
+}
+
+// tilesSettled reports that no on-screen tile is still loading (its
+// backend steps wait for timers the loader and downloads do not count).
+func (v *galleryTabView) tilesSettled() bool {
+	for _, c := range v.cells {
+		for _, t := range c.tiles {
+			if t.bound && t.root.Mapped() && t.state == galleryThumbLoading {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // now is the UI clock.
@@ -357,11 +370,18 @@ type galleryTabView struct {
 	moreError   *gtk.Box
 
 	// Media grid: tiles per row and their side (galleryGridFit of the
-	// width the sensor reports); fitQueued: a refit is posted.
-	cols, side int
-	width      int
-	fitQueued  bool
+	// list's visible width: the horizontal adjustment's page, so a classic
+	// scrollbar is accounted for); fitQueued: a refit is posted;
+	// redecodeStop: the debounced re-decode after a resize.
+	cols, side   int
+	width        int
+	fitQueued    bool
+	redecodeStop func()
 }
+
+// galleryRedecodeDelay debounces re-decoding tiles at a new size while
+// the panel is resized.
+const galleryRedecodeDelay = 300 * time.Millisecond
 
 // galleryCellPad is the horizontal margin of a list cell.
 const galleryCellPad = 12
@@ -440,13 +460,10 @@ func newGalleryTabView(p *galleryPage, k model.GalleryKind) *galleryTabView {
 	v.footer.Append(v.moreError)
 	items := gtk.NewBox(gtk.OrientationVertical, 0)
 	if k == model.GalleryMedia {
-		// A zero-height strip as wide as the list: its "resize" reports
-		// the width the grid fits its columns to.
-		sensor := gtk.NewDrawingArea()
-		sensor.SetHExpand(true)
-		sensor.SetCanTarget(false)
-		sensor.ConnectResize(func(w, _ int) { v.resized(w) })
-		items.Append(sensor)
+		// The list's visible width (set on every allocation; excludes a
+		// classic scrollbar) is the width the grid fits its columns to.
+		hadj := v.scroll.HAdjustment()
+		hadj.ConnectChanged(func() { v.resized(int(hadj.PageSize())) })
 	}
 	items.Append(v.scroll)
 	items.Append(v.footer)
@@ -474,6 +491,10 @@ func (v *galleryTabView) setStatus(name string) {
 }
 
 func (v *galleryTabView) close() {
+	if v.redecodeStop != nil {
+		v.redecodeStop()
+		v.redecodeStop = nil
+	}
 	v.spinner.Stop()
 	v.moreSpinner.Stop()
 	for _, c := range v.cells {
@@ -727,9 +748,13 @@ func (c *galleryCell) ensureTiles(n int) {
 	}
 }
 
-// resized fits the grid to a new width (the sensor's "resize"; applied
-// from the main loop, not during the allocation that reported it).
+// resized fits the grid to a new width (the adjustment's "changed";
+// applied from the main loop, not during the allocation that reported
+// it).
 func (v *galleryTabView) resized(width int) {
+	if width <= 0 || width == v.width {
+		return
+	}
 	v.width = width
 	if v.fitQueued || v.p.h.c.Post == nil {
 		return
@@ -760,6 +785,31 @@ func (v *galleryTabView) fit(width int) {
 	}
 	if relayout {
 		v.relayout()
+	}
+	// Pictures decoded at the old size are scaled until the resize
+	// settles, then decoded again at the new size.
+	if v.redecodeStop != nil {
+		v.redecodeStop()
+	}
+	v.redecodeStop = galleryAfter(galleryRedecodeDelay, func() {
+		v.redecodeStop = nil
+		v.redecode()
+	})
+}
+
+// galleryAfter runs f once on the main loop after d (tests replace it).
+var galleryAfter = glibAfter
+
+// redecode loads the shown pictures of bound tiles again at the current
+// side.
+func (v *galleryTabView) redecode() {
+	if v.p.closed {
+		return
+	}
+	for _, c := range v.cells {
+		for _, t := range c.tiles {
+			t.redecode()
+		}
 	}
 }
 
