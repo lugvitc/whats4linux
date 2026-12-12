@@ -232,3 +232,30 @@ func TestPollTrimmedDrops(t *testing.T) {
 		t.Fatalf("all blank: %+v", got)
 	}
 }
+
+func TestLegacySendContactEscapes(t *testing.T) {
+	b, _, sent := m6pTestPaired(t)
+	name := "Smith; John, \\Jr\nThe 2nd\r\u2028x"
+	if _, err := b.SendContact(context.Background(), dm, name, "+1 (555) 0100"); err != nil {
+		t.Fatal(err)
+	}
+	cm := sent.last(t).GetContactMessage()
+	wantName := `Smith; John, \Jr The 2nd  x`
+	if cm.GetDisplayName() != wantName {
+		t.Fatalf("display name %q", cm.GetDisplayName())
+	}
+	esc := `Smith\; John\, \\Jr The 2nd  x`
+	want := buildVCard(wantName, "15550100")
+	if cm.GetVcard() != want || !strings.Contains(want, "FN:"+esc+"\n") || !strings.Contains(want, "N:;"+esc+";;;\n") {
+		t.Fatalf("vcard %q", cm.GetVcard())
+	}
+	if n := strings.Count(cm.GetVcard(), "\n"); n != 5 {
+		t.Fatalf("%d lines breaks, a name broke out of its line: %q", n, cm.GetVcard())
+	}
+	// Still refused without a name or a number.
+	for _, in := range [][2]string{{"", "1"}, {"A", "abc"}, {" \n ", "1"}} {
+		if _, err := b.SendContact(context.Background(), dm, in[0], in[1]); err == nil {
+			t.Errorf("contact %q accepted", in)
+		}
+	}
+}

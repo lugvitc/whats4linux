@@ -565,14 +565,10 @@ func (b *Backend) SendContact(ctx context.Context, chatID, displayName, phone st
 	return b.sendAndStore(ctx, client, chat, msg, nil, "")
 }
 
-// contactCardMessage builds a vCard contact message; the phone keeps digits only.
+// contactCardMessage builds a vCard contact message (buildVCard: the name
+// on one line and escaped); the phone keeps digits only.
 func contactCardMessage(displayName, phone string) (*waE2E.Message, error) {
-	displayName = strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\r' {
-			return ' '
-		}
-		return r
-	}, strings.TrimSpace(displayName))
+	displayName = contactOneLine(displayName)
 	digits := strings.Map(func(r rune) rune {
 		if r >= '0' && r <= '9' {
 			return r
@@ -582,6 +578,6 @@ func contactCardMessage(displayName, phone string) (*waE2E.Message, error) {
 	if displayName == "" || digits == "" {
 		return nil, errors.New("backend: a contact needs a name and a phone number")
 	}
-	vcard := fmt.Sprintf("BEGIN:VCARD\nVERSION:3.0\nFN:%s\nTEL;type=CELL;waid=%s:+%s\nEND:VCARD", displayName, digits, digits)
-	return &waE2E.Message{ContactMessage: &waE2E.ContactMessage{DisplayName: proto.String(displayName), Vcard: proto.String(vcard)}}, nil
+	return &waE2E.Message{ContactMessage: &waE2E.ContactMessage{DisplayName: proto.String(displayName),
+		Vcard: proto.String(buildVCard(displayName, digits))}}, nil
 }
