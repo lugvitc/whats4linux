@@ -1,0 +1,196 @@
+/* Voice calls (M6 T5). Source: CallOverlay.tsx (card at the bottom of the
+ * sidebar). Answer #21c063, reject/hang up #ea0038, active device
+ * #d9fdd3 / #005c4b, status #1b9a58 / #21c063. */
+
+.call-overlay {
+  margin: 8px;
+  padding: 12px;
+  border-radius: 16px;
+  border: 1px solid #e5e7eb;
+  background-color: #ffffff;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+  color: #111b21;
+}
+
+.dark .call-overlay {
+  border-color: rgba(255, 255, 255, 0.1);
+  background-color: #1a1a1a;
+  color: @dark_text;
+}
+
+.call-name {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.call-status,
+.call-duration {
+  font-size: 12px;
+  color: #1b9a58;
+}
+
+.dark .call-status,
+.dark .call-duration {
+  color: #21c063;
+}
+
+.call-duration {
+  font-feature-settings: "tnum";
+}
+
+/* ---------- chevron ---------- */
+
+button.call-chevron {
+  min-width: 0;
+  min-height: 0;
+  padding: 6px;
+  border-radius: 9999px;
+  border: none;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  color: #6b7280;
+}
+
+button.call-chevron:hover {
+  background-color: #f3f4f6;
+}
+
+.dark button.call-chevron {
+  color: #9ca3af;
+}
+
+.dark button.call-chevron:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.call-chevron-icon {
+  transition: transform 300ms ease-in-out;
+}
+
+button.call-chevron.open .call-chevron-icon {
+  transform: rotate(180deg);
+}
+
+/* ---------- buttons ---------- */
+
+.call-buttons {
+  margin-top: 12px;
+}
+
+button.call-button {
+  min-height: 0;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  border: none;
+  background-image: none;
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+button.call-button.call-answer {
+  background-color: #21c063;
+  color: #0a1014;
+}
+
+button.call-button.call-answer:hover {
+  background-color: #1daa57;
+}
+
+button.call-button.call-reject,
+button.call-button.call-hangup {
+  background-color: #ea0038;
+  color: #ffffff;
+}
+
+button.call-button.call-reject:hover,
+button.call-button.call-hangup:hover {
+  background-color: #cf0032;
+}
+
+button.call-button:disabled {
+  opacity: 0.6;
+}
+
+/* ---------- device lists ---------- */
+
+.call-devices {
+  margin-bottom: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #f3f4f6;
+}
+
+.dark .call-devices {
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+}
+
+.call-device-list {
+  margin-top: 8px;
+}
+
+.call-device-title {
+  padding: 0 4px 4px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: #6b7280;
+}
+
+.dark .call-device-title {
+  color: #8696a0;
+}
+
+.call-device-status {
+  padding: 8px 4px 0 4px;
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.dark .call-device-status {
+  color: #8696a0;
+}
+
+button.call-device {
+  min-height: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: none;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: normal;
+  color: #374151;
+}
+
+button.call-device:hover {
+  background-color: #f3f4f6;
+}
+
+.dark button.call-device {
+  color: #e5e7eb;
+}
+
+.dark button.call-device:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+button.call-device.active {
+  background-color: #d9fdd3;
+  color: #0a1014;
+}
+
+.dark button.call-device.active {
+  background-color: #005c4b;
+  color: #ffffff;
+}
+
+.call-device-check {
+  opacity: 0;
+}
+
+button.call-device.active .call-device-check {
+  opacity: 1;
+}
