@@ -230,12 +230,18 @@ func TestDownloadsDedupAndCancel(t *testing.T) {
 	svc.setGate(make(chan struct{}))
 	d.Start("c", "m4")
 	d.Start("c", "m5")
+	d.Hold("c", "m4")
 	waitFor(t, func() bool { n, _ := svc.counts(); return n == 5 })
 	d.CancelAll()
 	q.run(t)
 	q.run(t)
 	if svc.cancelled != 3 || !d.Settled() {
 		t.Fatalf("cancel all: %d", svc.cancelled)
+	}
+	// Logout forgets which bubbles held media (they belong to the old
+	// account's rows).
+	if d.Held("c", "m4") || len(d.holds) != 0 {
+		t.Fatal("holds survive logout")
 	}
 }
 

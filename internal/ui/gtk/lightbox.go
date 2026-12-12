@@ -275,7 +275,7 @@ func newLightbox(h *Host, chat model.Chat, msg model.Message) *lightbox {
 		lb.gal = g
 	}
 	lb.ctx, lb.cancel = context.WithCancel(lightboxCtx(h))
-	lb.loader = newMediaLoader(lb.post, decodeRequest, wrapTextures)
+	lb.loader = newMediaLoaderCtx(lb.post, decodeRequestCtx, wrapTextures)
 	lb.loader.workers, lb.loader.maxPending = 1, 2
 	lb.loader.cache = newLRU[textureKey, cachedTexture](lightboxCacheEntries, lightboxCacheBytes)
 	lb.build()

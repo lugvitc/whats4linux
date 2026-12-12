@@ -115,6 +115,22 @@ func (o *mediaOverlay) Set(ov view.MediaOverlay, progress int) {
 		o.ring.QueueDraw()
 		setAccessibleValue(o.ring, progress, i18n.Tf("Downloading, %d %%", progress))
 	}
+	// The focusable busy button is what a screen reader announces: it
+	// carries the progress (the ring inside it is not focusable).
+	if label := busyLabel(ov, progress); label != "" {
+		setAccessibleLabel(o.busy, label)
+	}
+}
+
+// busyLabel is the busy button's accessible label ("" when not busy).
+func busyLabel(ov view.MediaOverlay, progress int) string {
+	switch ov {
+	case view.OverlayProgress:
+		return i18n.Tf("Cancel download, %d %%", progress)
+	case view.OverlaySpinner:
+		return i18n.T("Cancel download")
+	}
+	return ""
 }
 
 // drawProgressRing paints a white arc for progress (0..100) over a dark

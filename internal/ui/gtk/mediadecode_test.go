@@ -11,7 +11,9 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func mediaTestdata(t testing.TB, name string) []byte {
@@ -388,5 +390,28 @@ func TestOrientRGBADefault(t *testing.T) {
 	d := scaleInto(halves(4, 2, red, blue), 4, 2, fitCover, 9)
 	if d.W != 4 || d.H != 2 {
 		t.Fatalf("%d×%d", d.W, d.H)
+	}
+}
+
+// TestReadMediaFileFIFO: a FIFO at a media path is refused at once (the
+// open does not wait for a writer, which would pin a decode worker).
+func TestReadMediaFileFIFO(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "pipe.jpg")
+	if err := syscall.Mkfifo(p, 0o600); err != nil {
+		t.Skip("mkfifo:", err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := readMediaFile(p, 1<<20); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrUnsupportedImage) {
+			t.Fatalf("fifo: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		// Unblock the stuck open so the test binary can exit.
+		if f, err := os.OpenFile(p, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			f.Close()
+		}
+		t.Fatal("readMediaFile blocked on a FIFO")
 	}
 }
