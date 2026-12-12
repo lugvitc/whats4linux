@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -506,4 +507,101 @@ func TestStatusViewerRevoked(t *testing.T) {
 		t.Fatal("last revoke did not close")
 	}
 	v.removeUpdates([]string{"t3"}) // closed: inert
+}
+
+// seenStub is a media stub with a recording StatusService.
+type seenStub struct {
+	*storyMediaStub
+	st *statusStub
+}
+
+func (s *seenStub) StatusUpdates(context.Context) ([]model.StatusGroup, error) { return nil, nil }
+func (s *seenStub) MarkStatusViewed(ctx context.Context, poster, id string) error {
+	return s.st.MarkStatusViewed(ctx, poster, id)
+}
+
+// waitCalls waits until stub has n MarkStatusViewed calls and checks no
+// more arrive shortly after.
+func waitCalls(t *testing.T, st *statusStub, want ...string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(st.viewedCalls()) < len(want) && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if got := st.viewedCalls(); !slices.Equal(got, want) {
+		t.Fatalf("MarkStatusViewed calls %q, want %q", got, want)
+	}
+}
+
+// A displayed update is reported exactly once per session; opening,
+// thumbnails, failures, unsupported kinds and our own never count.
+func TestStatusViewerSeenReceipt(t *testing.T) {
+	testUI(t)
+	st := &statusStub{sidebarBackend: newSidebarBackend()}
+	release := make(chan struct{})
+	media := &storyMediaStub{sidebarBackend: st.sidebarBackend, thumb: testPNG(), fetch: func(id string) (model.Media, error) {
+		if id == "bad" {
+			return model.Media{}, model.ErrExpired
+		}
+		<-release
+		return model.Media{State: model.MediaReady, LocalPath: testPNG()}, nil
+	}}
+	h, q := loneHost(&seenStub{storyMediaStub: media, st: st})
+	now := time.Now()
+	sender := "s@s.whatsapp.net"
+
+	// Text: shown at once → one call; showing it again (restart, reopen)
+	// adds none.
+	v := openStoryViewer(h, storyGroup(stMsgAt("t1", sender, now)))
+	waitCalls(t, st, sender+"/t1")
+	v.prev()
+	v.close()
+	v = openStoryViewer(h, storyGroup(stMsgAt("t1", sender, now)))
+	v.close()
+	waitCalls(t, st, sender+"/t1")
+
+	// Image: opened and its thumbnail shown is not a view; the decoded
+	// picture is.
+	img := storyImage("i1", "", &model.Media{State: model.MediaRemote, ThumbPath: testPNG()})
+	v = openStoryViewer(h, storyGroup(img))
+	time.Sleep(50 * time.Millisecond)
+	drainUntil(t, q, func() bool { return len(q) == 0 })
+	waitCalls(t, st, sender+"/t1")
+	close(release)
+	drainUntil(t, q, func() bool { return v.fullShown })
+	waitCalls(t, st, sender+"/t1", sender+"/i1")
+	v.close()
+
+	// Failed media, unsupported kinds and our own updates: never.
+	v = openStoryViewer(h, storyGroup(storyImage("bad", "", &model.Media{State: model.MediaRemote})))
+	drainUntil(t, q, func() bool { return v.failure.Visible() })
+	v.close()
+	audio := stMsgAt("au", sender, now)
+	audio.Kind = model.KindAudio
+	own := stMsgAt("own", "me@s.whatsapp.net", now)
+	own.FromMe = true
+	v = openStoryViewer(h, storyGroup(audio, own))
+	v.next()
+	v.close()
+	waitCalls(t, st, sender+"/t1", sender+"/i1")
+
+	// A failing service is only logged; without a StatusService nothing
+	// is called.
+	st.viewErr = model.ErrUnsupported
+	openStoryViewer(h, storyGroup(stMsgAt("t2", sender, now))).close()
+	waitCalls(t, st, sender+"/t1", sender+"/i1", sender+"/t2")
+	st.viewErr = errors.New("offline")
+	openStoryViewer(h, storyGroup(stMsgAt("t3", sender, now))).close()
+	waitCalls(t, st, sender+"/t1", sender+"/i1", sender+"/t2", sender+"/t3")
+	h2, _ := loneHost(newSidebarBackend())
+	openStoryViewer(h2, storyGroup(stMsgAt("t4", sender, now))).close()
+	if !statusViewedOf(h2).ids["t4"] {
+		t.Fatal("not recorded without a service")
+	}
+	// Logout forgets the session's record.
+	onStatusLoggedOut(h, model.Event{})
+	if len(statusViewedOf(h).ids) != 0 {
+		t.Fatal("viewed kept after logout")
+	}
 }

@@ -28,6 +28,7 @@ type fakeWA struct {
 
 	mu        sync.Mutex
 	calls     []string
+	receipts  []fakeReceipt // MarkRead calls with their receipt types
 	connected bool
 	handlers  map[uint32]whatsmeow.EventHandler
 	nextID    uint32
@@ -56,6 +57,20 @@ type fakeWA struct {
 }
 
 var _ waClient = (*fakeWA)(nil)
+
+// fakeReceipt is one MarkRead call.
+type fakeReceipt struct {
+	ids          []types.MessageID
+	chat, sender types.JID
+	rtypes       []types.ReceiptType
+}
+
+// sentReceipts returns the MarkRead calls so far.
+func (f *fakeWA) sentReceipts() []fakeReceipt {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]fakeReceipt(nil), f.receipts...)
+}
 
 // fakeSecrets is an in-memory message secret store.
 type fakeSecrets struct {
@@ -263,8 +278,11 @@ func (f *fakeWA) DecryptPollVote(ctx context.Context, v *events.Message) (*waE2E
 	return &waE2E.PollVoteMessage{}, nil
 }
 
-func (f *fakeWA) MarkRead(ctx context.Context, ids []types.MessageID, _ time.Time, chat, sender types.JID, _ ...types.ReceiptType) error {
+func (f *fakeWA) MarkRead(ctx context.Context, ids []types.MessageID, _ time.Time, chat, sender types.JID, rt ...types.ReceiptType) error {
 	f.record("MarkRead")
+	f.mu.Lock()
+	f.receipts = append(f.receipts, fakeReceipt{ids: ids, chat: chat, sender: sender, rtypes: rt})
+	f.mu.Unlock()
 	if f.markRead != nil {
 		return f.markRead(ctx, ids, chat, sender)
 	}

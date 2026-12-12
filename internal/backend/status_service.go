@@ -25,7 +25,8 @@ const (
 func init() { registerEventHook(statusHook) }
 
 // StatusUpdates groups the status updates of the last 24 hours by sender
-// (see groupStatuses), newest group first, with the aux data of the
+// (see groupStatuses), newest group first, with Viewed from this session's
+// MarkStatusViewed calls and the aux data of the
 // registered enrichers attached (Media once the media enricher is merged).
 // It reads status@broadcast newest first, at most statusMaxPages pages of
 // statusPage messages. Updates of senders the session's blocklist cache
@@ -67,7 +68,9 @@ func (b *Backend) StatusUpdates(ctx context.Context) ([]model.StatusGroup, error
 	}
 	b.enrich(model.StatusBroadcastJID, visible)
 	names := map[string]string{}
-	return groupStatuses(visible, now, func(jid string) string { return b.displayName(jid, names) }), nil
+	gs := groupStatuses(visible, now, func(jid string) string { return b.displayName(jid, names) })
+	b.statusViewedOf(gs)
+	return gs, nil
 }
 
 // statusSenderBlocked reports whether the loaded blocklist cache c says

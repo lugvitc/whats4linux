@@ -65,7 +65,8 @@ type statusTab struct {
 
 	groups  []model.StatusGroup // shown, newest first
 	rows    []*gtk.ListBoxRow
-	loaded  bool // a load finished (groups are meaningful)
+	rings   []*gtk.Box // the avatar ring of each row (grey when all viewed)
+	loaded  bool       // a load finished (groups are meaningful)
 	loading bool
 	failed  bool // the last load failed
 	shown   bool
@@ -260,7 +261,7 @@ func (t *statusTab) render() {
 	for _, r := range t.rows {
 		t.list.Remove(r)
 	}
-	t.rows = nil
+	t.rows, t.rings = nil, nil
 	switch {
 	case t.svc() == nil:
 		t.state.SetText(i18n.T(statusNoService))
@@ -274,14 +275,25 @@ func (t *statusTab) render() {
 	t.state.SetVisible(len(t.groups) == 0)
 	t.list.SetVisible(len(t.groups) > 0)
 	for _, g := range t.groups {
-		row := t.newRow(g)
+		row, ring := t.newRow(g)
 		t.list.Append(row)
 		t.rows = append(t.rows, row)
+		t.rings = append(t.rings, ring)
+	}
+	t.refreshSeen()
+}
+
+// refreshSeen greys the rings of the senders whose updates were all
+// viewed (in place: the rows stay).
+func (t *statusTab) refreshSeen() {
+	viewed := statusViewedOf(t.h).ids
+	for i, ring := range t.rings {
+		setClass(&ring.Widget, "seen", i < len(t.groups) && statusAllViewed(t.groups[i], viewed))
 	}
 }
 
 // newRow is one sender: avatar in a green ring, name, "3 updates".
-func (t *statusTab) newRow(g model.StatusGroup) *gtk.ListBoxRow {
+func (t *statusTab) newRow(g model.StatusGroup) (*gtk.ListBoxRow, *gtk.Box) {
 	av := NewAvatar(t.h.Context(), g.SenderID, g.Name, statusAvatarSize)
 	ring := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	ring.AddCSSClass("status-ring")
@@ -310,7 +322,7 @@ func (t *statusTab) newRow(g model.StatusGroup) *gtk.ListBoxRow {
 	row := gtk.NewListBoxRow()
 	row.SetChild(box)
 	row.SetTooltipText(g.Name)
-	return row
+	return row, ring
 }
 
 // activate opens the story viewer of row i; closing it gives the focus
@@ -374,9 +386,47 @@ func onStatusRemoved(h *Host, ev model.Event) {
 	}
 }
 
-// onStatusLoggedOut forgets the old account's updates.
+// onStatusLoggedOut forgets the old account's updates and what was viewed.
 func onStatusLoggedOut(h *Host, _ model.Event) {
+	statusViewedOf(h).ids = map[string]bool{}
 	if t := statusTabOf(h); t != nil {
 		t.reset()
 	}
+}
+
+// statusViewedSet is what this UI session displayed (Host extension): the
+// updates already reported to MarkStatusViewed. Main thread only.
+type statusViewedSet struct{ ids map[string]bool }
+
+func statusViewedOf(h *Host) *statusViewedSet {
+	return hostExt(h, "m5.status.viewed", func() *statusViewedSet { return &statusViewedSet{ids: map[string]bool{}} })
+}
+
+// markStatusViewed reports a displayed update once per session: the
+// backend sends its "seen" receipt off the main thread (type per the
+// read-receipt setting; never for our own), and the tab greys the ring
+// when the sender's updates are all viewed. Failures are only logged.
+func markStatusViewed(h *Host, m model.Message) {
+	set := statusViewedOf(h)
+	if m.ID == "" || m.FromMe || set.ids[m.ID] {
+		return
+	}
+	set.ids[m.ID] = true
+	if t := statusTabOf(h); t != nil {
+		t.refreshSeen()
+	}
+	svc, ok := h.Backend().(model.StatusService)
+	if !ok {
+		return
+	}
+	ctx := context.Background()
+	if c := h.Context(); c != nil && c.Ctx != nil {
+		ctx = c.Ctx
+	}
+	go func() {
+		if err := svc.MarkStatusViewed(ctx, m.SenderID, m.ID); err != nil &&
+			!errors.Is(err, model.ErrUnsupported) && !errors.Is(err, context.Canceled) {
+			log.Printf("status %s: seen receipt: %v", m.ID, err)
+		}
+	}()
 }
