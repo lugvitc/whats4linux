@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"context"
+	"errors"
 	"log"
 	"slices"
 	"time"
@@ -20,7 +21,10 @@ import (
 // model.Blocker.IsBlocked (direct chats) and model.GroupService
 // .GroupDetails (groups), read off the main thread when a chat opens, and
 // follows EventBlockChanged and EventGroupUpdate. A failed or missing
-// lookup leaves the composer enabled (the server still refuses).
+// lookup leaves the composer enabled (the server still refuses); one that
+// failed is retried when the connection comes back. A group the server no
+// longer knows (model.ErrNotFound: whatsmeow's ErrGroupNotFound) counts as
+// left.
 
 const (
 	sendLockID      = "send-lock"
@@ -38,13 +42,16 @@ const (
 	lockAdminsOnly                // an announcement group and we are not an admin
 )
 
-// groupLockReason is the send lock of a group with metadata info.
+// groupLockReason is the send lock of a group with metadata info. Only
+// admins sending is checked first: a community's announcement group may
+// list no participants to its members, so missing membership there never
+// means "left".
 func groupLockReason(info model.GroupInfo) sendLockReason {
 	switch {
-	case !info.SelfIsMember:
-		return lockLeft
 	case info.Announce && !info.SelfIsAdmin:
 		return lockAdminsOnly
+	case !info.SelfIsMember && !info.IsDefaultSub:
+		return lockLeft
 	}
 	return lockNone
 }
@@ -76,6 +83,11 @@ func registerSendLock() {
 			l.apply(r)
 		}
 	})
+	registerEventHandler(model.EventStatus, sendLockID, func(h *Host, ev model.Event) {
+		if l := sendLockOf(h); l != nil && l.failed && ev.Status == model.LoginConnected && l.chat.ID != "" {
+			l.check() // the lookup failed (offline): ask again now
+		}
+	})
 	registerEventHandler(model.EventGroupUpdate, sendLockID, func(h *Host, ev model.Event) {
 		l := sendLockOf(h)
 		if l == nil || ev.ChatID == "" || ev.ChatID != l.chat.ID {
@@ -92,11 +104,12 @@ func registerSendLock() {
 
 // sendLock is the accessory: the explanation line above the input row.
 type sendLock struct {
-	h     *Host
-	label *gtk.Label
-	chat  model.Chat
-	shown sendLockReason
-	seq   int // lookups started; a result applies only if still the newest
+	h      *Host
+	label  *gtk.Label
+	chat   model.Chat
+	shown  sendLockReason
+	seq    int  // lookups started; a result applies only if still the newest
+	failed bool // the last lookup failed: retried on reconnect
 }
 
 func newSendLock(h *Host) ComposerAccessory {
@@ -120,7 +133,7 @@ func (l *sendLock) Root() gtk.Widgetter { return l.label }
 
 // SetChat resets the lock for the newly opened chat and starts its lookup.
 func (l *sendLock) SetChat(chat model.Chat) {
-	l.chat = chat
+	l.chat, l.failed = chat, false
 	l.seq++
 	l.apply(lockNone)
 	if chat.ID != "" {
@@ -173,6 +186,9 @@ func (l *sendLock) check() {
 		}
 		lookup = func(ctx context.Context) (sendLockReason, error) {
 			info, err := gs.GroupDetails(ctx, chat.ID)
+			if errors.Is(err, model.ErrNotFound) {
+				return lockLeft, nil // the group is gone for us
+			}
 			return groupLockReason(info), err
 		}
 	case model.ChatDirect:
@@ -202,8 +218,10 @@ func (l *sendLock) check() {
 			}
 			if err != nil {
 				log.Printf("send lock of %s: %v", chat.ID, err)
+				l.failed = true
 				return
 			}
+			l.failed = false
 			l.apply(r)
 		})
 	}()

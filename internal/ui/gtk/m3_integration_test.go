@@ -19,33 +19,35 @@ import (
 
 // M3 integration (T12): pure UI fixes.
 
-// A name resolved later bumps the names generation, so bubble parts that
-// show names (quotes, notices) rebind on the restyle that follows; an
-// unchanged name does not.
+// Looked-up names bump the names generation once per burst (one idle
+// restyle for many answers); an unchanged name and names learned from
+// messages (their rows bind anyway) do not.
 func TestNamesGenerationBumps(t *testing.T) {
 	h, _ := newLiveHarness(t, &stubBackend{})
 	g0 := h.k.namesGen
 	h.k.gotName("1@s.whatsapp.net", "One")
-	if h.k.namesGen == g0 {
-		t.Fatal("a resolved name did not bump the generation")
+	h.k.gotName("2@s.whatsapp.net", "Two")
+	h.k.gotName("3@s.whatsapp.net", "Three")
+	if h.k.namesGen != g0 || h.s.renames != 0 {
+		t.Fatal("restyled before the coalesced callback")
 	}
+	h.pump(1)
+	if h.k.namesGen != g0+1 || h.s.renames != 1 {
+		t.Fatalf("burst: generation +%d, %d restyles", h.k.namesGen-g0, h.s.renames)
+	}
+	h.noPending()
 	g1 := h.k.namesGen
-	h.k.gotName("1@s.whatsapp.net", "One")
+	h.k.gotName("1@s.whatsapp.net", "One") // unchanged
+	h.k.learnNames([]model.Message{{SenderID: "9@s.whatsapp.net", SenderName: "Nine"}})
+	h.noPending()
 	if h.k.namesGen != g1 {
-		t.Fatal("the same name bumped the generation")
+		t.Fatal("an unchanged or learned name bumped the generation")
 	}
-	// A sender name learned from a message is new information too; seeing
-	// it again is not.
-	msgs := []model.Message{{SenderID: "2@s.whatsapp.net", SenderName: "Two"}}
-	h.k.learnNames(msgs)
-	g2 := h.k.namesGen
-	if g2 == g1 {
-		t.Fatal("a learned sender name did not bump the generation")
-	}
-	h.k.learnNames(msgs)
-	h.k.learnNames([]model.Message{{SenderID: "3@s.whatsapp.net", SenderName: "+91 98000"}}) // not a name
-	if h.k.namesGen != g2 {
-		t.Fatal("known or number-only names bumped the generation")
+	// Without a Post the restyle runs at once.
+	k := &chatController{s: h.s, c: &Context{}}
+	k.gotName("4@s.whatsapp.net", "Four")
+	if k.namesGen != 1 {
+		t.Fatal("no restyle without Post")
 	}
 	var nilHost *Host
 	if nilHost.namesGen() != 0 || (&Host{}).namesGen() != 0 {
@@ -63,6 +65,11 @@ func TestSendLockReason(t *testing.T) {
 		{model.GroupInfo{SelfIsMember: true, Announce: true}, lockAdminsOnly},
 		{model.GroupInfo{}, lockLeft},
 		{model.GroupInfo{Announce: true, SelfIsAdmin: true}, lockLeft},
+		// A community announcement group may list no participants: admins
+		// only, never "left".
+		{model.GroupInfo{Announce: true, IsDefaultSub: true}, lockAdminsOnly},
+		{model.GroupInfo{IsDefaultSub: true}, lockNone},
+		{model.GroupInfo{Announce: true}, lockAdminsOnly},
 	} {
 		if got := groupLockReason(c.info); got != c.want {
 			t.Errorf("%+v: %v, want %v", c.info, got, c.want)
@@ -212,5 +219,32 @@ func TestM3OfflineToasts(t *testing.T) {
 	q.runOne(t)
 	if got := strings.Join(toasts, "|"); got != settingsErrOffline+"|Couldn't unpin message" {
 		t.Fatalf("pin toasts %q", got)
+	}
+}
+
+// Edge paths of the own-echo stash and the jump toast.
+func TestStashAndJumpEdges(t *testing.T) {
+	h, _ := pinTestHost(newPinBackend())
+	var toasts []string
+	h.c.Toast = func(s string) { toasts = append(toasts, s) }
+	at := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	ev := model.Event{Type: model.EventReaction, ChatID: "c", MessageIDs: []string{"m"}, SenderID: "me", Emoji: "👍", At: at}
+	stashOwnEcho(h, ev) // nothing in flight: dropped
+	noIDs := ev
+	noIDs.MessageIDs = nil
+	stashOwnEcho(h, noIDs)
+	rs := reactStateOf(h)
+	rs.inflight[reactKey("c", "m")] = &reactBase{n: 1}
+	stashOwnEcho(h, ev)
+	older := ev
+	older.Emoji, older.At = "😮", at.Add(-time.Second)
+	stashOwnEcho(h, older) // older than the stash: kept out
+	if got := rs.echo[reactKey("c", "m")]; got.Emoji != "👍" || len(rs.echo) != 1 {
+		t.Fatalf("stash %+v (%d)", got, len(rs.echo))
+	}
+	jumpOrToast(nil, "c", "m") // no Host: nothing
+	jumpOrToast(h, "c", "m")   // no chat view: toast at once
+	if len(toasts) != 1 || toasts[0] != "Message not available" {
+		t.Fatalf("toasts %v", toasts)
 	}
 }

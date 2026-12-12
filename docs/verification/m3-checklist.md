@@ -112,10 +112,13 @@ text and press Menu / Shift+F10. Double-clicking a bubble starts a reply.
   a row of the reactor list.
   **Expected:** nothing is replied to (no reply card appears above the
   input).
-- [ ] **3.8 Failure.** Turn off the network, react to a message, wait.
-  **Expected:** after the request fails, the toast "Couldn't send
-  reaction" shows and the pill goes back to what it was. Turn the network
-  back on.
+- [ ] **3.8 Offline.** Turn off the network, wait until the app shows it
+  is disconnected, then react to a message.
+  **Expected:** the toast "You're offline — try again when connected"
+  shows and the pill goes back to what it was. The same toast shows for
+  **Pin**/**Unpin** and for **Delete for everyone** while offline (other
+  failures show "Couldn't send reaction", "Couldn't pin message" or
+  "Couldn't delete message"). Turn the network back on.
 
 ## 4. Emoji tray
 
@@ -286,4 +289,6 @@ text and press Menu / Shift+F10. Double-clicking a bubble starts a reply.
   the app only knows it when the group's member list was already loaded).
 - The reply card and the attachment preview are two separate cards when
   both are open.
+- **Delete for me** while offline removes the message in the app, but it is
+  not synced to the phone or other devices later.
 - The emoji tray shows English names; search works on English keywords.

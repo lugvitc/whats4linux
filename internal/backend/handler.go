@@ -130,11 +130,16 @@ func (b *Backend) apply(c converted, live bool) bool {
 			m.SenderID, c.msg.SenderID = own, own
 		}
 		at := reactionTime(c.content, m.At)
-		if !b.reactTimes().admit(reactionTimeKey(m.ChatID, c.target, m.SenderID), unixMS(at)) {
+		key := reactionTimeKey(m.ChatID, c.target, m.SenderID)
+		if b.reactTimes().newer(key, unixMS(at)) || b.historyReactTimes().newer(key, unixMS(at)) {
 			b.log.Debugf("older reaction of %s on %s/%s ignored", m.SenderID, m.ChatID, c.target)
 			return false
 		}
-		err = b.st().AddReaction(m.ChatID, c.target, m.SenderID, c.emoji)
+		// Recorded only once stored: a reaction to a message we do not
+		// have yet must not hide the copy a later history sync brings.
+		if err = b.st().AddReaction(m.ChatID, c.target, m.SenderID, c.emoji); err == nil {
+			b.reactTimes().record(key, unixMS(at))
+		}
 		ev = model.Event{Type: model.EventReaction, ChatID: m.ChatID, MessageIDs: []string{c.target},
 			SenderID: m.SenderID, Emoji: c.emoji, At: at}
 	case c.op == opPin:

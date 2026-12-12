@@ -61,3 +61,28 @@ func TestHasMention(t *testing.T) {
 		t.Fatal("mention missed")
 	}
 }
+
+// Resolved mention names are bidi-safe: controls removed, RTL names
+// isolated (FSI … PDI) in bubbles and previews; Latin names unchanged.
+func TestMentionNameIsolated(t *testing.T) {
+	text := "hi @1 and @2 and @3"
+	ents := []model.Entity{
+		{Type: textfmt.Mention, Offset: 3, Length: 2, Data: "1@s.whatsapp.net"},
+		{Type: textfmt.Mention, Offset: 10, Length: 2, Data: "2@s.whatsapp.net"},
+		{Type: textfmt.Mention, Offset: 17, Length: 2, Data: "3@s.whatsapp.net"},
+	}
+	names := map[string]string{
+		"1@s.whatsapp.net": "فاطمة",
+		"2@s.whatsapp.net": "evil\u202Egnp",
+		"3@s.whatsapp.net": "\u202E\u2066",
+	}
+	name := func(jid string) (string, bool) { n, ok := names[jid]; return n, ok }
+	got, _ := RichTextWithNames(text, ents, name)
+	if want := "hi @\u2068فاطمة\u2069 and @evilgnp and @3"; got != want {
+		t.Fatalf("bubble %q, want %q", got, want)
+	}
+	c := model.Chat{ID: "g@g.us", Kind: model.ChatGroup, LastMessage: text, LastEntities: ents, LastSender: "K"}
+	if p, _ := PreviewRichWithNames(c, name); p != "K: "+got {
+		t.Fatalf("preview %q", p)
+	}
+}

@@ -41,9 +41,9 @@ type BubbleBinding struct {
 	Msg   model.Message
 	First bool // first bubble of a sender run
 	Dark  bool
-	// Names is the names generation: it changes when a display name
-	// resolves (Host.Name), so parts that show names (quotes, notices)
-	// rebind on the restyle that follows.
+	// Names is the names generation: it changes when looked-up display
+	// names arrive (Host.Name). Only parts registered with UsesNames rebind
+	// for it; the others keep their binding.
 	Names uint64
 }
 
@@ -62,6 +62,7 @@ type BubblePartSpec struct {
 	Kinds       []model.MessageKind      // SlotContent: required; others: nil = every kind
 	Caption     CaptionMode              // SlotContent only
 	BubbleClass string                   // CSS class added to the bubble while bound (e.g. "sticker" = transparent)
+	UsesNames   bool                     // shows display names (Host.Name): rebound when a name resolves (BubbleBinding.Names)
 	New         func(h *Host) BubblePart // created lazily per recycled row
 }
 
@@ -161,7 +162,7 @@ func (rp *rowParts) unbindAll(bubble *gtk.Box) {
 // sameBinding reports whether a and b render the same parts.
 func sameBinding(a, b BubbleBinding) bool {
 	return a.Host == b.Host && a.Chat.ID == b.Chat.ID && a.Chat.Name == b.Chat.Name && a.Chat.Kind == b.Chat.Kind &&
-		a.First == b.First && a.Dark == b.Dark && a.Names == b.Names &&
+		a.First == b.First && a.Dark == b.Dark &&
 		timelineMsgEqual(a.Msg, b.Msg)
 }
 
@@ -172,6 +173,9 @@ func (rp *rowParts) bind(bubble *gtk.Box, b BubbleBinding) (content *BubblePartS
 		return nil
 	}
 	if rp.last != nil && sameBinding(*rp.last, b) {
+		if rp.last.Names != b.Names {
+			rp.rebindNames(b)
+		}
 		return rp.content // nothing changed: no Unbind/Bind churn
 	}
 	var classes []string
@@ -216,6 +220,32 @@ func (rp *rowParts) bind(bubble *gtk.Box, b BubbleBinding) (content *BubblePartS
 	bb := b
 	rp.last, rp.content = &bb, content
 	return content
+}
+
+// rebindNames rebinds only the bound parts that show names (UsesNames)
+// after the names generation changed; images, posters, players and the
+// rest keep their binding.
+func (rp *rowParts) rebindNames(b BubbleBinding) {
+	for _, ps := range rp.slots {
+		if ps == nil {
+			continue
+		}
+		for _, spec := range ps.specs {
+			if !spec.UsesNames || !ps.bound[spec.ID] {
+				continue
+			}
+			p := ps.parts[spec.ID]
+			safeCall("bubble part "+spec.ID+" Unbind", p.Unbind)
+			ok := false
+			safeCall("bubble part "+spec.ID+" Bind", func() { ok = p.Bind(b) })
+			gtk.BaseWidget(p.Root()).SetVisible(ok)
+			if !ok {
+				delete(ps.bound, spec.ID)
+			}
+		}
+	}
+	bb := b
+	rp.last = &bb
 }
 
 // part returns the part of specs[i], creating it (in order) on first need.

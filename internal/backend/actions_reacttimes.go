@@ -9,10 +9,12 @@ import (
 )
 
 // Reaction times (M3 T12): the reactions table keeps no time, so the
-// backend remembers, per session, when each sender's newest reaction to a
-// message was made. A live reaction older than the one recorded is
-// dropped (offline delivery out of order), and history sync never
-// overwrites a reaction that is as new or newer than the one it lists.
+// backend remembers, per session, when each sender's newest live (or own)
+// reaction to a message was stored. A live reaction older than the one
+// recorded is dropped (offline delivery out of order), and history sync
+// never overwrites a reaction that is as new or newer than the one it
+// lists. Stored live and own reactions are recorded in one map, stored
+// history reactions in another, so a big sync never evicts live entries.
 // Keys use the canonical sender (our own reactions: ownJID, whatever form
 // the echo carries).
 
@@ -20,7 +22,10 @@ import (
 // session; the least recently used are forgotten first.
 const reactionTimesMax = 4096
 
-type reactionTimesKey struct{}
+type (
+	reactionTimesKey     struct{}
+	historyReactTimesKey struct{}
+)
 
 // reactionTimes is a bounded LRU of reaction times in Unix milliseconds.
 // Safe for concurrent use.
@@ -39,9 +44,17 @@ func newReactionTimes(n int) *reactionTimes {
 	return &reactionTimes{cap: n, order: list.New(), at: map[string]*list.Element{}, ms: map[string]int64{}}
 }
 
-// reactTimes is the current session's reactionTimes.
+// reactTimes is the current session's times of stored live and own
+// reactions (what history must not overwrite).
 func (b *Backend) reactTimes() *reactionTimes {
 	return sessionValue(b.cur(), reactionTimesKey{}, func() *reactionTimes { return newReactionTimes(reactionTimesMax) })
+}
+
+// historyReactTimes is the current session's times of reactions stored
+// from history sync, kept apart so a big sync never evicts live entries;
+// a late live reaction older than one of them is dropped too.
+func (b *Backend) historyReactTimes() *reactionTimes {
+	return sessionValue(b.cur(), historyReactTimesKey{}, func() *reactionTimes { return newReactionTimes(reactionTimesMax) })
 }
 
 // reactionTimeKey identifies sender's reaction to message target of chat.
@@ -49,21 +62,21 @@ func reactionTimeKey(chat, target, sender string) string {
 	return chat + "\x00" + target + "\x00" + sender
 }
 
-// admit reports whether a reaction at ms may be applied: not older than
-// the one recorded (equal is a duplicate and is admitted). An admitted
-// time is recorded; 0 (unknown) is always admitted and records nothing.
-func (t *reactionTimes) admit(key string, ms int64) bool {
+// newer reports whether the reaction recorded for key is newer than ms
+// (a live reaction at ms is then older and dropped; an equal time is a
+// duplicate and applies). An unknown time 0 is never refused. It records
+// nothing.
+func (t *reactionTimes) newer(key string, ms int64) bool {
 	if ms <= 0 {
-		return true
+		return false
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if prev, ok := t.ms[key]; ok && ms < prev {
+	prev, ok := t.ms[key]
+	if ok {
 		t.touch(key)
-		return false
 	}
-	t.set(key, ms)
-	return true
+	return ok && prev > ms
 }
 
 // record raises key's time to ms (never lowers it); 0 records nothing.
