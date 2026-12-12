@@ -166,9 +166,14 @@ CREATE INDEX messages_sender ON messages(sender_jid);   -- user-approved 2026-12
 -- user-approved 2026-12-12 (M3 message info; replies to unstored messages)
 ALTER TABLE messages ADD COLUMN reply_to_kind INTEGER;
 ALTER TABLE messages ADD COLUMN reply_to_text TEXT;
+-- user-approved 2026-12-12 (M3 marked-unread dot; M4 media metadata before download)
+ALTER TABLE chats ADD COLUMN marked_unread INTEGER DEFAULT 0;
+ALTER TABLE message_media ADD COLUMN file_length INTEGER;
+ALTER TABLE message_media ADD COLUMN seconds INTEGER;
+ALTER TABLE message_media ADD COLUMN ptt INTEGER DEFAULT 0;
 CREATE TABLE message_receipts (
   chat_jid TEXT NOT NULL, message_id TEXT NOT NULL, recipient_jid TEXT NOT NULL,
-  status INTEGER NOT NULL, ts INTEGER NOT NULL,
+  delivered_at INTEGER, read_at INTEGER, played_at INTEGER,   -- user-approved 2026-12-12 (both times kept)
   PRIMARY KEY (chat_jid, message_id, recipient_jid),
   FOREIGN KEY (chat_jid, message_id) REFERENCES messages(chat_jid, id) ON DELETE CASCADE ON UPDATE CASCADE
 ) WITHOUT ROWID;
