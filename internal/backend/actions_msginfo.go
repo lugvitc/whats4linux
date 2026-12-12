@@ -15,7 +15,11 @@ import (
 // message), model.ErrNotAllowed (not ours, or a notice row), ctx's error,
 // ErrClosed / the session's error.
 //
-// Groups: one entry per current member except us — the roster as at most
+// Groups, messages with an expected-recipient snapshot (actions_receipts.go):
+// exactly the snapshot's recipients (members when sent, leavers included,
+// later joiners not), each with its receipt; names from the cached roster,
+// no network. Other group messages: one entry per current member except
+// us — the roster as at most
 // rosterMaxAge old (fetched when older; on a fetch failure the cached
 // roster, and without one only the recipients that have receipts) — each
 // with its receipt (none → StatusSent), plus recipients that have receipts
@@ -51,6 +55,9 @@ func (b *Backend) MessageInfoOf(ctx context.Context, chatID, messageID string) (
 	if !m.FromMe || m.Kind == model.KindPinNotice {
 		return model.MessageInfo{}, fmt.Errorf("%w: message info of %s", model.ErrNotAllowed, messageID)
 	}
+	if chatKindFor(chatJ) == model.ChatGroup {
+		b.flushSnapshots(b.cur())
+	}
 	rs, err := st.Receipts(chat, m.ID)
 	if err != nil {
 		return model.MessageInfo{}, err
@@ -61,6 +68,17 @@ func (b *Backend) MessageInfoOf(ctx context.Context, chatID, messageID string) (
 	case model.ChatDirect:
 		info.Recipients = []model.RecipientStatus{b.peerStatus(chat, m, rs, names)}
 	case model.ChatGroup:
+		if hasSnapshot(rs, b.selfJIDs()) {
+			if r, ok := b.cachedRoster(chat); ok {
+				for _, mb := range r.Members {
+					if mb.Name != "" {
+						names[mb.JID] = mb.Name
+					}
+				}
+			}
+			info.Recipients = b.groupRecipients(nil, rs, names)
+			break
+		}
 		members, err := b.infoMembers(ctx, chat)
 		if err != nil {
 			return model.MessageInfo{}, err

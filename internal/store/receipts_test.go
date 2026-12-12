@@ -226,3 +226,123 @@ func TestImportReceiptsExecError(t *testing.T) {
 		t.Fatal("missing messages table accepted")
 	}
 }
+
+func TestSnapshotRecipients(t *testing.T) {
+	s := newTestStore(t)
+	const g = "g@g.us"
+	mustSave(t, s, msg(g, "a", 1, "a"))
+	t10 := time.Unix(10, 0)
+	// A receipt that arrived first keeps its time.
+	if _, err := s.UpsertReceipts(g, []string{"a"}, "1@s", model.StatusRead, t10); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := s.SnapshotRecipients(g, "a", []string{"1@s", "2@s", "", "2@s", "me@s"})
+	if err != nil || !ok {
+		t.Fatalf("snapshot = %v %v", ok, err)
+	}
+	rs, _ := s.Receipts(g, "a")
+	if len(rs) != 3 || rs[0].RecipientJID != "1@s" || !rs[0].ReadAt.Equal(t10) || !rs[1].Latest().IsZero() {
+		t.Fatalf("rows = %+v", rs)
+	}
+	// Snapshot rows count nowhere; a later receipt fills them.
+	if c, _ := s.ReceiptCounts(g, []string{"a"}, nil); c["a"] != (ReceiptCount{Delivered: 1, Read: 1}) {
+		t.Fatalf("counts = %+v", c)
+	}
+	if got, _ := s.UpsertReceipts(g, []string{"a"}, "2@s", model.StatusDelivered, t10); len(got) != 1 {
+		t.Fatalf("receipt on a snapshot row changed %v", got)
+	}
+	// Again: nothing changes; unknown message: false, nothing written.
+	if ok, err := s.SnapshotRecipients(g, "a", []string{"1@s"}); err != nil || !ok {
+		t.Fatalf("repeat = %v %v", ok, err)
+	}
+	if ok, err := s.SnapshotRecipients(g, "zz", []string{"1@s"}); err != nil || ok {
+		t.Fatalf("unstored = %v %v", ok, err)
+	}
+	if n := count(t, s, `SELECT COUNT(*) FROM message_receipts WHERE message_id = 'zz'`); n != 0 {
+		t.Fatalf("unstored rows %d", n)
+	}
+	if _, err := s.SnapshotRecipients("", "a", nil); err == nil {
+		t.Fatal("empty chat accepted")
+	}
+	if _, err := s.SnapshotRecipients(g, "", nil); err == nil {
+		t.Fatal("empty id accepted")
+	}
+	mustExec(t, s, `CREATE TRIGGER no_receipts BEFORE INSERT ON message_receipts BEGIN SELECT RAISE(ABORT, 'nope'); END`)
+	if _, err := s.SnapshotRecipients(g, "a", []string{"9@s"}); err == nil {
+		t.Fatal("insert error swallowed")
+	}
+	_ = s.Close()
+	if _, err := s.SnapshotRecipients(g, "a", []string{"9@s"}); !errors.Is(err, ErrClosed) {
+		t.Fatalf("closed = %v", err)
+	}
+}
+
+// RewriteSender (a LID learns its phone number) carries snapshot rows, the
+// marker included, and merges a LID receipt into a PN snapshot row.
+func TestSnapshotRewriteSender(t *testing.T) {
+	s := newTestStore(t)
+	const g = "g@g.us"
+	mustSave(t, s, msg(g, "a", 1, "a"))
+	if _, err := s.SnapshotRecipients(g, "a", []string{"5@lid", "6@s.whatsapp.net", "7@lid"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertReceipts(g, []string{"a"}, "8@lid", model.StatusRead, time.Unix(10, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RewriteSender("7@lid", "77@s.whatsapp.net"); err != nil { // marker under our LID
+		t.Fatal(err)
+	}
+	if err := s.RewriteSender("8@lid", "6@s.whatsapp.net"); err != nil { // receipt into a snapshot row
+		t.Fatal(err)
+	}
+	got, err := s.ReceiptsOf(g, []string{"a", "zz"})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("ReceiptsOf = %v %v", got, err)
+	}
+	var jids []string
+	for _, r := range got["a"] {
+		jids = append(jids, r.RecipientJID)
+	}
+	if strings.Join(jids, ",") != "5@lid,6@s.whatsapp.net,77@s.whatsapp.net" || !got["a"][1].ReadAt.Equal(time.Unix(10, 0)) {
+		t.Fatalf("rows after rewrite = %+v", got["a"])
+	}
+}
+
+func TestReceiptsOfAndCount(t *testing.T) {
+	s := newTestStore(t)
+	const g = "g@g.us"
+	mustSave(t, s, msg(g, "a", 1, "a"))
+	mustSave(t, s, msg(g, "b", 1, "b"))
+	at := time.Unix(10, 0)
+	_, _ = s.UpsertReceipts(g, []string{"a", "b"}, "2@s", model.StatusPlayed, at)
+	_, _ = s.UpsertReceipts(g, []string{"a"}, "1@s", model.StatusDelivered, at)
+	ids := make([]string, 1200)
+	for i := range ids {
+		ids[i] = "missing"
+	}
+	ids[0], ids[1199] = "a", "b"
+	got, err := s.ReceiptsOf(g, ids)
+	if err != nil || len(got["a"]) != 2 || got["a"][0].RecipientJID != "1@s" || len(got["b"]) != 1 {
+		t.Fatalf("ReceiptsOf = %+v %v", got, err)
+	}
+	if c := CountReceipts(got["a"], nil); c != (ReceiptCount{Delivered: 2, Read: 1, Played: 1}) {
+		t.Fatalf("count all = %+v", c)
+	}
+	if c := CountReceipts(got["a"], map[string]bool{"1@s": true}); c != (ReceiptCount{Delivered: 1}) {
+		t.Fatalf("count among = %+v", c)
+	}
+	if c := CountReceipts(nil, nil); c != (ReceiptCount{}) {
+		t.Fatal("empty")
+	}
+	if got, err := s.ReceiptsOf(g, nil); err != nil || len(got) != 0 {
+		t.Fatalf("no ids = %v %v", got, err)
+	}
+	mustExec(t, s, `UPDATE message_receipts SET read_at = 'bad' WHERE recipient_jid = '1@s'`)
+	if _, err := s.ReceiptsOf(g, []string{"a"}); err == nil {
+		t.Fatal("corrupt row accepted")
+	}
+	_ = s.Close()
+	if _, err := s.ReceiptsOf(g, []string{"a"}); err == nil {
+		t.Fatal("closed DB")
+	}
+}

@@ -3,12 +3,16 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waCommon"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
@@ -153,8 +157,8 @@ func TestGroupAggregateAllRead(t *testing.T) {
 		t.Fatalf("g2 after five reads: %v", st)
 	}
 	// Our own account never counts as a recipient (a receipt from our LID).
-	if among, n := b.recipientsOf(groupRoster{Members: []model.Member{{JID: "777@s.whatsapp.net"}, {JID: "778@lid"}, {JID: ""}, {JID: "1@s.whatsapp.net"}}}); n != 1 || !among["1@s.whatsapp.net"] {
-		t.Fatalf("recipientsOf = %v %d", among, n)
+	if among := recipientsOf(groupRoster{Members: []model.Member{{JID: "777@s.whatsapp.net"}, {JID: "778@lid"}, {JID: ""}, {JID: "1@s.whatsapp.net"}}}, b.selfJIDs()); len(among) != 1 || !among["1@s.whatsapp.net"] {
+		t.Fatalf("recipientsOf = %v", among)
 	}
 }
 
@@ -194,7 +198,11 @@ func TestAggregateWithoutRoster(t *testing.T) {
 	}
 	// A group change makes the roster stale: M2 rule again, then a refetch
 	// that fails; within a minute no new fetch starts, after it one does.
-	b.handleEvent(msgEvent(rosterGroup, "777@s.whatsapp.net", "g2", true, t0, text("y")))
+	// g2 has no recipient snapshot (as from history sync).
+	if err := b.st().SaveMessage(model.Message{ID: "g2", ChatID: rosterGroup, SenderID: "777@s.whatsapp.net", FromMe: true,
+		At: t0, Kind: model.KindText, Text: "y", Status: model.StatusSent}); err != nil {
+		t.Fatal(err)
+	}
 	b.handleEvent(&events.GroupInfo{JID: jid(rosterGroup)})
 	fail.Store(true)
 	b.handleEvent(groupRcpt("1001@s.whatsapp.net", types.ReceiptTypeRead, 3, "g2"))
@@ -459,9 +467,249 @@ func TestAggregateEdgeCases(t *testing.T) {
 	b.sess.Store(old)
 	drain(b)
 	_ = b.st().Close()
-	b.applyAggregate(b.cur(), rosterGroup, []string{"g1"}, groupRoster{Members: []model.Member{{JID: "1@s.whatsapp.net"}}, FetchedAt: t0})
+	b.applyAggregate(b.cur(), rosterGroup, []string{"g1"}, groupRoster{Members: []model.Member{{JID: "1@s.whatsapp.net"}}, FetchedAt: t0}, true)
 	b.recomputeGroupTicks(rosterGroup)
 	if evs := drain(b); len(evs) != 0 {
 		t.Fatalf("closed store published %+v", evs)
+	}
+}
+
+// threeGroup is rosterGroup with us and members 1001, 1002 (+ extra).
+func threeGroup(extra ...string) func(context.Context, types.JID) (*types.GroupInfo, error) {
+	return func(context.Context, types.JID) (*types.GroupInfo, error) {
+		ps := []types.GroupParticipant{{JID: jid("777@s.whatsapp.net"), LID: jid("778@lid")},
+			{JID: jid("1001@s.whatsapp.net")}, {JID: jid("1002@s.whatsapp.net")}}
+		for _, e := range extra {
+			ps = append(ps, types.GroupParticipant{JID: jid(e)})
+		}
+		return &types.GroupInfo{JID: jid(rosterGroup), Participants: ps}, nil
+	}
+}
+
+func rowJIDs(t *testing.T, b *Backend, id string) string {
+	t.Helper()
+	got, err := b.st().ReceiptsOf(rosterGroup, []string{id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, r := range got[id] {
+		out = append(out, r.RecipientJID)
+	}
+	return strings.Join(out, ",")
+}
+
+// A member who joins after the message was sent is not waited for.
+func TestSnapshotJoinerNotAwaited(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	g.groupInfo = threeGroup()
+	ctx := context.Background()
+	if _, err := b.roster(ctx, rosterGroup, rosterMaxAge); err != nil {
+		t.Fatal(err)
+	}
+	b.handleEvent(msgEvent(rosterGroup, "777@s.whatsapp.net", "s1", true, t0, text("echo from our phone")))
+	if got := rowJIDs(t, b, "s1"); got != "1001@s.whatsapp.net,1002@s.whatsapp.net,777@s.whatsapp.net" {
+		t.Fatalf("snapshot rows %q", got)
+	}
+	g.groupInfo = threeGroup("1003@s.whatsapp.net")
+	b.handleEvent(&events.GroupInfo{JID: jid(rosterGroup), Join: []types.JID{jid("1003@s.whatsapp.net")}})
+	if _, err := b.roster(ctx, rosterGroup, rosterMaxAge); err != nil {
+		t.Fatal(err)
+	}
+	b.handleEvent(groupRcpt("1001@s.whatsapp.net", types.ReceiptTypeRead, 1, "s1"))
+	b.handleEvent(groupRcpt("1002@s.whatsapp.net", types.ReceiptTypeRead, 2, "s1"))
+	if st := mustMsg(t, b, rosterGroup, "s1").Status; st != model.StatusRead {
+		t.Fatalf("all snapshot members read: %v", st)
+	}
+	// A message sent after the join waits for the new member too.
+	b.handleEvent(msgEvent(rosterGroup, "777@s.whatsapp.net", "s2", true, t0, text("later")))
+	b.handleEvent(groupRcpt("1001@s.whatsapp.net", types.ReceiptTypeRead, 3, "s2"))
+	b.handleEvent(groupRcpt("1002@s.whatsapp.net", types.ReceiptTypeRead, 4, "s2"))
+	if st := mustMsg(t, b, rosterGroup, "s2").Status; st == model.StatusRead {
+		t.Fatal("read before the new member read")
+	}
+	// Message info lists exactly the snapshot recipients.
+	info, err := b.MessageInfoOf(ctx, rosterGroup, "s1")
+	if err != nil || len(info.Recipients) != 2 || info.Recipients[0].Status != model.StatusRead {
+		t.Fatalf("info %+v %v", info.Recipients, err)
+	}
+	for _, r := range info.Recipients {
+		if r.JID == "1003@s.whatsapp.net" || r.JID == "777@s.whatsapp.net" {
+			t.Fatalf("info lists %s", r.JID)
+		}
+	}
+	// Receipts from our own account never count or mark anything.
+	if !b.onReceipt(b.cur(), groupRcpt("778@lid", types.ReceiptTypeRead, 5, "s2")) {
+		t.Fatal("own receipt not handled")
+	}
+}
+
+// A snapshot member who leaves is no longer waited for.
+func TestSnapshotLeaverExcluded(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	g.groupInfo = threeGroup()
+	ctx := context.Background()
+	if _, err := b.roster(ctx, rosterGroup, rosterMaxAge); err != nil {
+		t.Fatal(err)
+	}
+	b.handleEvent(msgEvent(rosterGroup, "777@s.whatsapp.net", "s1", true, t0, text("x")))
+	b.handleEvent(groupRcpt("1001@s.whatsapp.net", types.ReceiptTypeRead, 1, "s1"))
+	if st := mustMsg(t, b, rosterGroup, "s1").Status; st == model.StatusRead {
+		t.Fatalf("read with 1002 pending: %v", st)
+	}
+	// Roster changed but unknown yet: the snapshot alone still waits.
+	b.handleEvent(&events.GroupInfo{JID: jid(rosterGroup), Leave: []types.JID{jid("1002@s.whatsapp.net")}})
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+		return &types.GroupInfo{JID: jid(rosterGroup), Participants: []types.GroupParticipant{
+			{JID: jid("777@s.whatsapp.net")}, {JID: jid("1001@s.whatsapp.net")}}}, nil
+	}
+	if _, err := b.roster(ctx, rosterGroup, rosterMaxAge); err != nil {
+		t.Fatal(err)
+	}
+	b.recomputeGroupTicks(rosterGroup)
+	if st := mustMsg(t, b, rosterGroup, "s1").Status; st != model.StatusRead {
+		t.Fatalf("after the leaver left: %v", st)
+	}
+	// The leaver stays in message info (it was a recipient).
+	if info, _ := b.MessageInfoOf(ctx, rosterGroup, "s1"); len(info.Recipients) != 2 {
+		t.Fatalf("info %+v", info.Recipients)
+	}
+}
+
+// Without a cached roster at send time there is no snapshot: the M2 rule,
+// then the current roster.
+func TestSnapshotNoRosterFallback(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	release := make(chan struct{})
+	g.groupInfo = func(ctx context.Context, j types.JID) (*types.GroupInfo, error) {
+		<-release
+		return threeGroup("1003@s.whatsapp.net")(ctx, j)
+	}
+	b.handleEvent(msgEvent(rosterGroup, "777@s.whatsapp.net", "s1", true, t0, text("x")))
+	if got := rowJIDs(t, b, "s1"); got != "" {
+		t.Fatalf("snapshot without roster: %q", got)
+	}
+	b.handleEvent(groupRcpt("1001@s.whatsapp.net", types.ReceiptTypeRead, 1, "s1"))
+	b.handleEvent(groupRcpt("1002@s.whatsapp.net", types.ReceiptTypeRead, 2, "s1"))
+	if st := mustMsg(t, b, rosterGroup, "s1").Status; st != model.StatusDelivered {
+		t.Fatalf("M2 rule: %v", st)
+	}
+	close(release)
+	waitTasks(b)
+	if st := mustMsg(t, b, rosterGroup, "s1").Status; st != model.StatusDelivered {
+		t.Fatalf("current roster waits for 1003: %v", st)
+	}
+	// History messages never get a snapshot.
+	b.snapshotOnSave(b.cur(), &model.Message{ID: "h", ChatID: rosterGroup, FromMe: true}, false)
+	if n := len(sessionValue(b.cur(), snapshotKey{}, newPendingSnapshots).m); n != 0 {
+		t.Fatalf("history queued %d", n)
+	}
+}
+
+// An early receipt (before the send returns) sees the snapshot of its
+// message: the receipt's time survives and the marker is there.
+func TestSnapshotEarlyReceipt(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	g.groupInfo = threeGroup()
+	if _, err := b.roster(context.Background(), rosterGroup, rosterMaxAge); err != nil {
+		t.Fatal(err)
+	}
+	g.send = func(_ context.Context, chat types.JID, _ *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		b.handleEvent(groupRcpt("1001@s.whatsapp.net", types.ReceiptTypeRead, 1, extra.ID))
+		return whatsmeow.SendResponse{ID: extra.ID}, nil
+	}
+	m, err := b.SendText(context.Background(), rosterGroup, "hi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rowJIDs(t, b, m.ID); got != "1001@s.whatsapp.net,1002@s.whatsapp.net,777@s.whatsapp.net" {
+		t.Fatalf("rows %q", got)
+	}
+	rs, _ := b.st().ReceiptsOf(rosterGroup, []string{m.ID})
+	if !rs[m.ID][0].ReadAt.Equal(t0.Add(time.Second)) {
+		t.Fatalf("early read lost: %+v", rs[m.ID])
+	}
+	if st := mustMsg(t, b, rosterGroup, m.ID).Status; st == model.StatusRead {
+		t.Fatalf("read with 1002 pending")
+	}
+	b.handleEvent(groupRcpt("1002@s.whatsapp.net", types.ReceiptTypeRead, 2, m.ID))
+	if st := mustMsg(t, b, rosterGroup, m.ID).Status; st != model.StatusRead {
+		t.Fatalf("all read: %v", st)
+	}
+}
+
+// The snapshot queue: skips, the size bound, TTL and write failures.
+func TestSnapshotQueue(t *testing.T) {
+	b, g, clk := newGroupFake(t)
+	g.groupInfo = threeGroup()
+	if _, err := b.roster(context.Background(), rosterGroup, rosterMaxAge); err != nil {
+		t.Fatal(err)
+	}
+	s := b.cur()
+	q := sessionValue(s, snapshotKey{}, newPendingSnapshots)
+	size := func() int {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		return len(q.m)
+	}
+	own := func(id string) *model.Message {
+		return &model.Message{ID: id, ChatID: rosterGroup, FromMe: true, Kind: model.KindText}
+	}
+	for _, m := range []*model.Message{
+		nil,
+		{ID: "x", ChatID: rosterGroup}, // not ours
+		{ID: "x", ChatID: rosterGroup, FromMe: true, Kind: model.KindPinNotice}, // notice
+		{ID: "", ChatID: rosterGroup, FromMe: true},
+		{ID: "x", ChatID: dm, FromMe: true},                        // direct chat
+		{ID: "x", ChatID: "x@@", FromMe: true},                     // invalid
+		{ID: "x", ChatID: "120363000000000009@g.us", FromMe: true}, // no roster
+	} {
+		b.snapshotOnSave(s, m, true)
+	}
+	b.snapshotOnSave(nil, own("x"), true)
+	if n := size(); n != 0 {
+		t.Fatalf("skips queued %d", n)
+	}
+	// Bounded: the oldest is dropped.
+	for i := 0; i < maxPendingSnapshots+3; i++ {
+		clk.add(time.Millisecond)
+		b.snapshotOnSave(s, own(fmt.Sprintf("m%03d", i)), true)
+	}
+	q.mu.Lock()
+	_, oldest := q.m[[2]string{rosterGroup, "m000"}]
+	_, newest := q.m[[2]string{rosterGroup, fmt.Sprintf("m%03d", maxPendingSnapshots+2)}]
+	q.mu.Unlock()
+	if size() != maxPendingSnapshots || oldest || !newest {
+		t.Fatalf("bound: %d oldest %v newest %v", size(), oldest, newest)
+	}
+	// Unstored messages wait, then expire.
+	b.flushSnapshots(s)
+	if size() != maxPendingSnapshots {
+		t.Fatal("unstored snapshots dropped early")
+	}
+	clk.add(snapshotTTL)
+	b.flushSnapshots(s)
+	if size() != 0 {
+		t.Fatalf("expired snapshots kept: %d", size())
+	}
+	b.flushSnapshots(nil)
+	b.flushSnapshots(&session{})
+	// Not logged in: no marker, no snapshot.
+	b2, g2, _ := newGroupFake(t)
+	g2.groupInfo = threeGroup()
+	if _, err := b2.roster(context.Background(), rosterGroup, rosterMaxAge); err != nil {
+		t.Fatal(err)
+	}
+	g2.dev.ID = nil
+	b2.snapshotOnSave(b2.cur(), own("y"), true)
+	if n := len(sessionValue(b2.cur(), snapshotKey{}, newPendingSnapshots).m); n != 0 {
+		t.Fatalf("logged out queued %d", n)
+	}
+	// A failing write is logged and dropped.
+	b.snapshotOnSave(s, own("z"), true)
+	_ = b.st().Close()
+	b.flushSnapshots(s)
+	if size() != 0 {
+		t.Fatal("failed snapshot kept")
 	}
 }
