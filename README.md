@@ -3,12 +3,12 @@
 ![Downloads](https://img.shields.io/github/downloads/lugvitc/whats4linux/total?style=flat-square) ![Contributors](https://img.shields.io/github/contributors/lugvitc/whats4linux?color=dark-green&style=flat-square) ![Issues](https://img.shields.io/github/issues/lugvitc/whats4linux?style=flat-square) ![License](https://img.shields.io/badge/License-AGPL%20v3-blue.svg) [![CI](https://github.com/lugvitc/whats4linux/actions/workflows/format.yaml/badge.svg)](https://github.com/lugvitc/whats4linux/actions/workflows/format.yaml) [![Release](https://github.com/lugvitc/whats4linux/actions/workflows/build.yaml/badge.svg)](https://github.com/lugvitc/whats4linux/actions/workflows/build.yaml)
 
 
-**Whats4Linux** is an unofficial WhatsApp client for Linux with a **native Go backend** and a **lightweight WebKit-based UI**.
+**Whats4Linux** is an unofficial WhatsApp client for Linux with a **native Go backend** and a **native GTK 4 UI**.
 
-It is **not a wrapper around WhatsApp Web**.  
+It is **not a wrapper around WhatsApp Web**.
 Instead, it directly connects to WhatsApp using the official multi-device protocol via [`whatsmeow`](https://github.com/tulir/whatsmeow).
 
-The goal of Whats4Linux is to provide a **fast, efficient, Linux-first desktop client** without Electron, Chromium, or browser automation.
+The goal of Whats4Linux is to provide a **fast, efficient, Linux-first desktop client** without Electron, Chromium, a web view or browser automation.
 
 ---
 
@@ -16,96 +16,52 @@ The goal of Whats4Linux is to provide a **fast, efficient, Linux-first desktop c
 
 - Uses **WhatsApp’s real multi-device APIs**
 - Native **Go backend** for networking, crypto, and storage
-- Lightweight UI rendered using **WebKitGTK (via Wails)**
-- No Electron, no Node.js, no Chromium
-- **Linux-first** in spirit, cross-platform by design.
+- Native **GTK 4** widgets (via [gotk4](https://github.com/diamondburned/gotk4)), no HTML or JavaScript
+- No Electron, no Node.js, no Chromium, no WebKit
+- **Linux-first** in spirit.
 
 ---
 
 ## 🧠 Architecture
 
-Whats4Linux follows a **native-backed, web-rendered** architecture:
-
 ```mermaid
 flowchart LR
-    UI["Web UI (WebKitGTK)"] -->|Wails RPC| Go[Native Go Backend]
+    UI["GTK 4 UI (Go, gotk4)"] -->|typed events / calls| Go[Native Go Backend]
     Go -->|Multi-Device Protocol| WA[WhatsApp Servers]
     Go --> DB["(SQLite)"]
     Go --> Media[Media Cache]
-
 ```
 
-### What is native?
-- WhatsApp protocol implementation
-- Encryption & crypto
-- Message sync & pagination
-- Database access
-- Media handling
-- IPC between frontend and backend
-
-### What is not native?
-- UI widgets (HTML/CSS instead of GTK/Qt)
+The UI and the backend run in one process. The backend publishes typed
+events (new message, edit, delete, typing, receipts, chat changes); the UI
+applies them on the GTK main thread and never does network or database I/O
+there.
 
 ---
 
 ## 🚀 Features
 
-### Messaging
-- One-to-one chats
-- Group chats
-- Initial history sync on pairing. When scrolling past locally stored messages, the app requests older history from the linked phone if available.
+The GTK rewrite is in progress. Working today (milestone 2):
 
-### Media & Storage
-- Linux-native media cache
-- SQLite-backed message storage
-- Optimized database configuration for chat workloads
+- QR login, logout from the header menu, a fresh QR after logging out
+- Chat list with live updates: pin, archive (with the archived list), mute
+  for 8 hours, 1 week or always, unread counts
+- Text chats (one-to-one and groups) with WhatsApp formatting, links and
+  @mentions (with autocomplete), live edits and deletions, typing
+  indicators, delivery and read ticks, read receipts
+- Older history is paged in while scrolling; when local history runs out
+  the app asks the linked phone for more
+- Desktop notifications and a tray icon
+- A "Connecting…" banner while the connection is down
 
-### Performance
-- Lower memory usage than Electron clients
-- No Chromium overhead
-- Minimal JS ↔ Go IPC
-- Tuned SQLite queries and cache sizes
+Media, settings and the other features of the previous web-based UI follow
+in later milestones.
 
 ### Privacy & Security
 - Uses WhatsApp’s official encryption via whatsmeow
 - No telemetry
 - No analytics
 - All data stored locally
-
-### Customisation
-- Custom JS, CSS allowed
-- Custom Bezier curve editor for UI animations
-- Easy to use colour scheme editor
-
----
-
-## 🐧 Linux-First Design
-
-Whats4Linux is built specifically for Linux:
-- Uses WebKitGTK instead of Chromium
-- Respects XDG base directories
-- Designed for long-running sessions
-- Works on both Wayland and X11
-
-### Settings Page
-<img width="1014" height="796" alt="gh-settings-promo" src="https://github.com/user-attachments/assets/a94b86c4-f17a-410d-b7eb-435c4ff98088" />
-
-### Login Page
-<img width="996" height="643" alt="gh-poster-login" src="https://github.com/user-attachments/assets/7cc0e5e7-421f-4c3b-b52c-4b39a72084e4" />
-<!-- TODO: add separate gallery page -->
-
----
-
-## 🛠 Tech Stack
-
-| Component | Technology |
-|--------|-----------|
-| Backend | Go |
-| WhatsApp API | whatsmeow |
-| UI Framework | Wails |
-| Web Engine | WebKitGTK |
-| Database | SQLite |
-| IPC | Wails RPC bindings |
 
 ---
 
@@ -119,14 +75,18 @@ compiles the gotk4 bindings and takes several minutes.
 ```bash
 git clone https://github.com/lugvitc/whats4linux
 cd whats4linux
-go build -o whats4linux .
-./whats4linux
+./scripts/build.sh          # build/bin/whats4linux and the tray helper
+./build/bin/whats4linux
 ```
+
+(`go build -o whats4linux .` builds the app alone; without the
+`whats4linux_tray` helper next to the binary there is no tray icon.)
 
 The app starts on the QR page; scan the code from WhatsApp on your phone
 (Linked devices → Link a device). It runs as a single instance: starting it
-again brings the open window to the front. Logs go to stderr; set
-`LOG_LEVEL=DEBUG` (or `"debug": true` in `settings.json`) for more detail.
+again brings the open window to the front. Log out from the ⋮ menu above
+the chat list. Logs go to stderr; set `LOG_LEVEL=DEBUG` (or `"debug": true`
+in `settings.json`) for more detail.
 
 Data lives in `$XDG_CONFIG_HOME/whats4linux/` (`session.db`, `data.db`,
 `app_settings.json`, `settings.json`, `custom.css`) and the cache in
@@ -141,10 +101,21 @@ Useful flags:
 ```bash
 ./whats4linux --theme dark                 # system | light | dark
 ./whats4linux --fake default               # demo data, no account needed
+./whats4linux --fake live                  # demo data with typing, edits, history sync
 ./whats4linux --fake default --screenshot out.png --size 1280x800 \
     --select alice@s.whatsapp.net          # render one frame to a PNG
 ./whats4linux --help
 ```
+
+Fake scenarios: `default`, `empty`, `huge` (a 5,000-message chat), `login`,
+`login-timeout`, `offline`, `live`.
+
+### Desktop integration
+
+The application ID is `net.lugvitc.whats4linux`. The AppImage ships
+`net.lugvitc.whats4linux.desktop` and the icon `net.lugvitc.whats4linux`
+(`packaging/AppImage/AppDir`); installing that desktop file lets the desktop
+match the window to it (Wayland app ID).
 
 ### Notifications
 
@@ -173,18 +144,45 @@ renderers. Idle resident memory of the app with a chat open (fake mode,
 | `ngl` (alias of `gl` since GTK 4.18) | 428 / 368 MB | 259 / 198 MB |
 | `cairo` (default) | **148 / 146 MB** | **113 / 111 MB** |
 
-Cairo costs more CPU while redrawing (a burst of 100 incoming messages in
-25 s: about 4 s of CPU against 2 s with Vulkan; idle it is zero). To trade
-memory for that, run with `GSK_RENDERER=vulkan` (or `gl`).
+Idle, every renderer costs next to no CPU (0.01–0.02 s per 5 s on an open
+chat; 0 s on the QR page). Redrawing is where Cairo pays: scrolling the
+5,000-message fake chat for 5 s (20 px per frame, 1280x800, scale 1, 144 Hz
+monitor) took
 
-## 🧪 Development Notes
+| `GSK_RENDERER` | CPU for 5 s of scrolling | frames drawn |
+|---|---|---|
+| `cairo` (default) | 4.8–5.1 s (one core busy) | 627–669 |
+| `vulkan` | 2.0–2.2 s | 480–658 |
+| `gl` | 1.0 s | 670 |
 
-- The backend exposes strongly-typed APIs to the frontend via Wails bindings.
-- Message pagination is optimized for large chat histories.
-- SQLite is tuned using WAL mode and controlled cache sizes for high-throughput reads.
-- Media loading is lazy to avoid unnecessary memory usage.
-- UI performance is carefully tuned to minimize scroll jank and IPC overhead.
-- Designed for long-running sessions without gradual memory bloat.
+(`W4L_SCROLL_BENCH=1 GSK_RENDERER=<renderer> go test ./internal/ui/gtk/ -run TestScrollBench -v`.)
+Cairo's cost grows with the number of pixels, so on a HiDPI screen (scale 2:
+four times the pixels) or a large window it can drop frames while
+scrolling. For smoother scrolling at the price of roughly 150–200 MB more
+memory, run with a GPU renderer:
+
+```bash
+GSK_RENDERER=vulkan whats4linux     # or GSK_RENDERER=gl
+```
+
+---
+
+## 🧪 Development and verification
+
+```bash
+go vet ./...
+go test -race ./...                 # GTK display tests are skipped under -race
+go test ./internal/ui/gtk/          # GTK display tests (need a Wayland/X11 display)
+```
+
+- GTK display tests open real windows and skip without a display; they are
+  excluded from `-race` builds because gotk4's object map trips the race
+  detector's pointer checks.
+- `W4L_SHOTS_DIR=<dir> go test ./internal/ui/gtk/ -run TestSidebarShots`
+  writes a screenshot gallery of interactive states (menus, mention popup).
+- `--css-dev <dir>` loads the CSS from a directory and live-reloads it.
+- Before a release, follow the manual checklist with a real account:
+  [`docs/verification/m2-checklist.md`](docs/verification/m2-checklist.md).
 
 ---
 
