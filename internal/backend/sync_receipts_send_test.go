@@ -206,7 +206,8 @@ func TestRefreshNeverDropped(t *testing.T) {
 	}
 }
 
-// A7: unsupported payloads are stored quietly; protocol side data is skipped.
+// A7: unsupported payloads are stored quietly (and hidden); protocol side
+// data is skipped.
 func TestUnsupportedIsQuiet(t *testing.T) {
 	b, rec := newTestBackend(t)
 	b.SetWindowFocused(false)
@@ -227,7 +228,8 @@ func TestUnsupportedIsQuiet(t *testing.T) {
 		b.handleEvent(msgEvent(dm, dm, fmt.Sprint("n", i), false, t0, m))
 	}
 	waitTasks(b)
-	if c := mustChat(t, b, dm); c.Unread != 0 || c.LastKind != model.KindUnsupported {
+	// Hidden (store.Hidden): the chat reads as one without messages.
+	if c := mustChat(t, b, dm); c.Unread != 0 || !c.LastAt.IsZero() || c.LastKind == model.KindUnsupported {
 		t.Fatalf("chat %+v", c)
 	}
 	if rec.count() != 0 {

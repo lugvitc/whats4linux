@@ -144,8 +144,10 @@ func (s *Store) ClearUnread(chatJID string) error {
 
 // Chats returns every chat (archived included), pinned first (newest pin
 // first), then by last activity; archived chats sort last. Last* fields come
-// from the message named by last_message_id; LastSender is the sender JID
-// for incoming messages in non-direct chats (the caller resolves names).
+// from the message named by last_message_id, or when that is a Hidden row
+// from the newest visible message (see previewChats); LastSender is the
+// sender JID for incoming messages in non-direct chats (the caller
+// resolves names).
 func (s *Store) Chats() ([]model.Chat, error) {
 	return s.queryChats(``)
 }
@@ -200,17 +202,35 @@ func (s *Store) queryChats(where string, args ...any) (out []model.Chat, err err
 	return out, nil
 }
 
-// scanChats runs the chat-row SELECT of queryChats.
+// previewChats is the chats rows matching where (on alias c) with two
+// derived columns: hid (the stored preview, last_message_id, is a Hidden
+// row) and last_id, the preview to show: last_message_id, or for a hidden
+// one the chat's newest visible message (NULL when there is none, so the
+// chat reads as one without messages). Computed on read: no schema change,
+// and nothing is lost when the rows become visible again.
+func previewChats(where string) string {
+	return `(SELECT c.*, h.id IS NOT NULL AS hid,
+		CASE WHEN h.id IS NULL THEN c.last_message_id ELSE
+			(SELECT v.id FROM messages v WHERE v.chat_jid = c.jid AND ` + visibleRow("v") + `
+			ORDER BY v.ts DESC, COALESCE(v.seq, 0) DESC, v.id DESC LIMIT 1) END AS last_id
+		FROM chats c
+		LEFT JOIN messages h ON h.chat_jid = c.jid AND h.id = c.last_message_id AND NOT ` + visibleRow("h") + `
+		` + where + `) c`
+}
+
+// scanChats runs the chat-row SELECT of queryChats. A chat whose preview
+// was a Hidden row takes its time (LastAt and the list order) from the
+// visible message shown instead.
 func scanChats(ctx context.Context, q queryer, where string, args []any) ([]model.Chat, error) {
 	rows, err := q.QueryContext(ctx, `SELECT c.jid, c.kind, COALESCE(c.name, ''), COALESCE(c.parent_jid, ''),
 		c.is_parent, c.is_default_sub, COALESCE(c.pinned_at, 0), c.archived, c.muted_until,
-		c.unread_count, c.last_activity, COALESCE(c.marked_unread, 0),
+		c.unread_count, CASE WHEN c.hid THEN COALESCE(m.ts, 0) ELSE c.last_activity END AS activity,
+		COALESCE(c.marked_unread, 0),
 		COALESCE(m.text, ''), COALESCE(m.kind, 0), COALESCE(m.sender_jid, ''), COALESCE(m.from_me, 0),
 		COALESCE(m.status, 0), COALESCE(m.deleted, 0)
-		FROM chats c
-		LEFT JOIN messages m ON m.chat_jid = c.jid AND m.id = c.last_message_id
-		`+where+`
-		ORDER BY c.archived ASC, c.pinned_at DESC, c.last_activity DESC, c.jid ASC`, args...)
+		FROM `+previewChats(where)+`
+		LEFT JOIN messages m ON m.chat_jid = c.jid AND m.id = c.last_id
+		ORDER BY c.archived ASC, c.pinned_at DESC, activity DESC, c.jid ASC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +274,8 @@ func scanChats(ctx context.Context, q queryer, where string, args []any) ([]mode
 }
 
 // loadLastEntities fills LastEntities of chats (the rows queryChats returned
-// for the same where clause) in one query.
+// for the same where clause) in one query, from the preview shown
+// (previewChats).
 func loadLastEntities(ctx context.Context, q queryer, where string, args []any, chats []model.Chat) error {
 	if len(chats) == 0 {
 		return nil
@@ -264,9 +285,8 @@ func loadLastEntities(ctx context.Context, q queryer, where string, args []any, 
 		pos[c.ID] = i
 	}
 	rows, err := q.QueryContext(ctx, `SELECT e.chat_jid, e.type, e.offset, e.length, COALESCE(e.data, '')
-		FROM chats c
-		JOIN message_entities e ON e.chat_jid = c.jid AND e.message_id = c.last_message_id
-		`+where+`
+		FROM `+previewChats(where)+`
+		JOIN message_entities e ON e.chat_jid = c.jid AND e.message_id = c.last_id
 		ORDER BY e.chat_jid, e.idx`, args...)
 	if err != nil {
 		return err

@@ -58,9 +58,12 @@ func m2Fingerprint(t *testing.T, sc scenario) string {
 
 // m2DefaultFingerprints were recorded from the M2 fixtures (commit 59bb21a)
 // before the M3–M6 scenarios existed; they guard the M2 screenshots.
+// Re-recorded once (2026-12-13) when unsupported rows became hidden: the
+// "Chen Wei" chat lost its newest (unsupported) message and previews the
+// one before it; nothing else changed.
 var m2DefaultFingerprints = map[int64]string{
-	1: "2782a7dda36d384ed73dc0436bc9eeffc911e0b5f081f14cf0ad23aecee77d4f",
-	7: "8556acfe5e629ceefcdb964bcc80a993c1f4382dfab21549a4d3bcc8cea66180",
+	1: "56afe960bd2298ecea940e0c2ec92b4c8c929b7a8d467b6d15633920771fcecf",
+	7: "8ad61b3fbc474f65e380b08ae6e6d77fa35b5846f0b86b649aa7bf3e6b5bca21",
 }
 
 func TestDefaultScenarioUnchanged(t *testing.T) {

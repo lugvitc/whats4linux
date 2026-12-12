@@ -56,6 +56,12 @@ func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, b
 		if len(msgs) > 0 {
 			anchor = msgs[0].ID
 		}
+		// Hidden rows (store.Hidden) are left out of the page but may be
+		// older still: ask for what precedes the oldest stored row, or the
+		// phone would only send those rows again.
+		if id, err := b.st().OldestBefore(chatID, *before); err == nil {
+			anchor = id
+		}
 		if err := b.requestHistory(ctx, chatID, anchor, limit-len(msgs)); err != nil {
 			if errors.Is(err, ErrClosed) || ctx.Err() != nil {
 				return nil, err

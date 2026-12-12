@@ -367,34 +367,23 @@ func (s *Store) HasMessage(chatJID, id string) (bool, error) {
 
 // Messages returns up to limit messages of a chat strictly before cursor
 // (newest page when before is nil), ordered oldest to newest: by time, then
-// arrival sequence (Seq), then ID. limit is clamped to 1..200. Cursor times
-// are compared at second precision. A cursor without Seq takes the
+// arrival sequence (Seq), then ID. Hidden rows are left out by the query,
+// so pages stay full and cursors work as before. limit is clamped to
+// 1..200. Cursor times are compared at second precision. A cursor without Seq takes the
 // sequence of its message (by ID; a row without a sequence counts as 0 and
 // sorts first in its second); when the message is not stored, messages at
 // the cursor's second are compared by ID.
 func (s *Store) Messages(chatJID string, limit int, before *model.Cursor) ([]model.Message, error) {
 	limit = max(minPage, min(limit, maxPage))
-	q := `SELECT ` + messageCols + ` ` + messageFrom + ` WHERE m.chat_jid = ?`
+	q := `SELECT ` + messageCols + ` ` + messageFrom + ` WHERE m.chat_jid = ? AND ` + visibleRow("m")
 	args := []any{chatJID}
 	if before != nil {
-		ts, seq := before.At.Unix(), before.Seq
-		known := seq > 0
-		if !known && before.ID != "" {
-			got, err := s.MessageSeq(chatJID, before.ID)
-			switch {
-			case err == nil:
-				seq, known = got, true // 0 = a row without one: it sorts first in its second
-			case !errors.Is(err, ErrNotFound):
-				return nil, err
-			}
+		clause, cargs, err := s.beforeClause(chatJID, *before)
+		if err != nil {
+			return nil, err
 		}
-		if known {
-			q += ` AND (m.ts < ? OR (m.ts = ? AND (COALESCE(m.seq, 0) < ? OR (COALESCE(m.seq, 0) = ? AND m.id < ?))))`
-			args = append(args, ts, ts, seq, seq, before.ID)
-		} else {
-			q += ` AND (m.ts < ? OR (m.ts = ? AND m.id < ?))`
-			args = append(args, ts, ts, before.ID)
-		}
+		q += clause
+		args = append(args, cargs...)
 	}
 	q += ` ORDER BY m.ts DESC, m.seq DESC, m.id DESC LIMIT ?`
 	args = append(args, limit)
@@ -422,6 +411,46 @@ func (s *Store) Messages(chatJID string, limit int, before *model.Cursor) ([]mod
 		return nil, err
 	}
 	return out, nil
+}
+
+// beforeClause is the " AND ..." condition (on alias m) of the rows of
+// chatJID strictly before cursor, with its arguments; see Messages for the
+// cursor semantics.
+func (s *Store) beforeClause(chatJID string, before model.Cursor) (string, []any, error) {
+	ts, seq := before.At.Unix(), before.Seq
+	known := seq > 0
+	if !known && before.ID != "" {
+		got, err := s.MessageSeq(chatJID, before.ID)
+		switch {
+		case err == nil:
+			seq, known = got, true // 0 = a row without one: it sorts first in its second
+		case !errors.Is(err, ErrNotFound):
+			return "", nil, err
+		}
+	}
+	if known {
+		return ` AND (m.ts < ? OR (m.ts = ? AND (COALESCE(m.seq, 0) < ? OR (COALESCE(m.seq, 0) = ? AND m.id < ?))))`,
+			[]any{ts, ts, seq, seq, before.ID}, nil
+	}
+	return ` AND (m.ts < ? OR (m.ts = ? AND m.id < ?))`, []any{ts, ts, before.ID}, nil
+}
+
+// OldestBefore returns the ID of chatJID's oldest stored message strictly
+// before cursor, Hidden rows included (Messages leaves them out), or
+// ErrNotFound when there is none. It anchors requests for older history
+// when the rows left before a short page are all hidden.
+func (s *Store) OldestBefore(chatJID string, before model.Cursor) (string, error) {
+	clause, args, err := s.beforeClause(chatJID, before)
+	if err != nil {
+		return "", err
+	}
+	var id string
+	err = s.db.QueryRow(`SELECT m.id FROM messages m WHERE m.chat_jid = ?`+clause+`
+		ORDER BY m.ts ASC, COALESCE(m.seq, 0) ASC, m.id ASC LIMIT 1`, append([]any{chatJID}, args...)...).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return id, err
 }
 
 // loadEntities fills Entities of msgs (all from chatJID) in one query.

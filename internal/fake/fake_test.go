@@ -146,7 +146,7 @@ func TestDefaultFixtureShape(t *testing.T) {
 	if groups < 6 || pinned != 3 || muted != 2 || unread != 5 || with128 != 1 {
 		t.Errorf("groups=%d pinned=%d muted=%d unread=%d with128=%d", groups, pinned, muted, unread, with128)
 	}
-	for k := model.KindText; k <= model.KindUnsupported; k++ {
+	for k := model.KindText; k < model.KindUnsupported; k++ { // unsupported rows are hidden
 		if !kinds[k] {
 			t.Errorf("no chat with last kind %d", k)
 		}
