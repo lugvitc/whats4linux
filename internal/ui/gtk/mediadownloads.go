@@ -341,6 +341,11 @@ func (d *mediaDownloads) Hold(chatID, msgID string) {
 	}
 }
 
+// Held reports whether a bubble shows the message (main thread).
+func (d *mediaDownloads) Held(chatID, msgID string) bool {
+	return d != nil && d.holds[mediaKey{chatID, msgID}] > 0
+}
+
 // Release undoes Hold (Unbind). When no bubble shows the message for
 // releaseGrace, an auto-started download nobody else waits for is
 // cancelled (fast scrolling past remote images does not keep them

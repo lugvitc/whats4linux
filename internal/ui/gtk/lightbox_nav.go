@@ -88,6 +88,22 @@ func (n *mediaNav) AddPage(msgs []model.Message, older, end bool) {
 	n.trim()
 }
 
+// AddPageFrom is AddPage for a page requested from cursor from (the
+// NeedOlder/NeedNewer cursor at request time). When that edge has moved
+// meanwhile (a trim or a removal), merging would leave a gap, so the page
+// is dropped (false) and the caller asks again.
+func (n *mediaNav) AddPageFrom(msgs []model.Message, older, end bool, from model.Cursor) bool {
+	edge := n.newerCursor()
+	if older {
+		edge = n.olderCursor()
+	}
+	if edge.Compare(from) != 0 {
+		return false
+	}
+	n.AddPage(msgs, older, end)
+	return true
+}
+
 // trim drops items on the side farther from the shown one until at most
 // navMaxItems remain.
 func (n *mediaNav) trim() {
@@ -135,12 +151,21 @@ func (n *mediaNav) NeedOlder() (*model.Cursor, bool) {
 	if n.olderDone || len(n.items)-1-n.cur > navPrefetch {
 		return nil, false
 	}
+	c := n.olderCursor()
+	return &c, true
+}
+
+// olderCursor is where the next older page starts.
+func (n *mediaNav) olderCursor() model.Cursor {
 	c := model.CursorOf(n.items[len(n.items)-1])
 	if n.olderFrom != nil && n.olderFrom.Before(c) {
 		c = *n.olderFrom
 	}
-	return &c, true
+	return c
 }
+
+// newerCursor is the newest item's cursor (scanNewer's above).
+func (n *mediaNav) newerCursor() model.Cursor { return model.CursorOf(n.items[0]) }
 
 // NeedNewer returns the cursor of the newest item (scanNewer's above)
 // when the shown item is within navPrefetch of it.
@@ -148,7 +173,7 @@ func (n *mediaNav) NeedNewer() (*model.Cursor, bool) {
 	if n.newerDone || n.cur > navPrefetch {
 		return nil, false
 	}
-	c := model.CursorOf(n.items[0])
+	c := n.newerCursor()
 	return &c, true
 }
 
