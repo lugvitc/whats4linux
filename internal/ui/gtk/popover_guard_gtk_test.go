@@ -499,3 +499,55 @@ func TestPopoverGuardPopsDownUnguardedMenu(t *testing.T) {
 	)
 	runUISteps(t, newExtBackend(), Options{}, run...)
 }
+
+// TestPopoverRetryDroppedOnRebind: a message menu refused (a ghost held
+// the grab) is retried on idle; when its row is rebound to another
+// message before that, the retry is dropped, so the old message's
+// entries never show over (and act on) the new one.
+func TestPopoverRetryDroppedOnRebind(t *testing.T) {
+	memoryEmojiState(t)
+	captureGLibLog(t)
+	var r popRows
+	var raw *gtk.Popover
+	var bKey string
+	run := steps(stepLoaded, stepOpen("alice@s.whatsapp.net"),
+		uiStep{"find rows", r.find},
+		uiStep{"open the picker", openPicker},
+		waitMapped("picker mapped", pickerPop),
+		uiStep{"raw popover refused under the picker", func(u *ui) bool {
+			raw = rawPopover(r.a.bubble)
+			raw.Popup()
+			composerEmojiButton(u.c.Host()).close()
+			r.a.bubble.QueueResize()
+			return true
+		}},
+		idleFrames("relayout", 10),
+		uiStep{"B's menu refused, row rebound before the retry", func(u *ui) bool {
+			if !popoverGhost(raw) {
+				failf("setup: no ghost: %s", popState(raw))
+				return true
+			}
+			bKey = r.b.key
+			r.b.menu.open(nil)
+			if r.b.menu.popover.Mapped() {
+				failf("setup: B's menu was not refused")
+				return true
+			}
+			r.b.bind(u.chatView.byKey[r.a.key], false) // the list rebinds the row
+			return true
+		}},
+		idleFrames("idle retry", 10),
+		uiStep{"no stale menu", func(u *ui) bool {
+			if r.b.menu.popover.IsVisible() {
+				failf("menu of the previous message shown after the rebind: %s", popState(r.b.menu.popover))
+			}
+			if popoverGhost(raw) {
+				failf("ghost kept: %s", popState(raw))
+			}
+			r.b.bind(u.chatView.byKey[bKey], false)
+			raw.Unparent()
+			return true
+		}},
+	)
+	runUISteps(t, newExtBackend(), Options{}, run...)
+}
