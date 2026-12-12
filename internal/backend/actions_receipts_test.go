@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"errors"
-	"fmt"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -17,6 +16,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -611,9 +611,10 @@ func TestSnapshotNoRosterFallback(t *testing.T) {
 		t.Fatalf("current roster waits for 1003: %v", st)
 	}
 	// History messages never get a snapshot.
-	b.snapshotOnSave(b.cur(), &model.Message{ID: "h", ChatID: rosterGroup, FromMe: true}, false)
-	if n := len(sessionValue(b.cur(), snapshotKey{}, newPendingSnapshots).m); n != 0 {
-		t.Fatalf("history queued %d", n)
+	seedRow(t, b, model.Message{ID: "h", ChatID: rosterGroup, SenderID: "777@s.whatsapp.net", FromMe: true, At: t0, Status: model.StatusSent})
+	b.snapshotOnStored(b.cur(), mustMsg(t, b, rosterGroup, "h"), false)
+	if got := rowJIDs(t, b, "h"); got != "" {
+		t.Fatalf("history snapshot %q", got)
 	}
 }
 
@@ -649,62 +650,47 @@ func TestSnapshotEarlyReceipt(t *testing.T) {
 	}
 }
 
-// The snapshot queue: skips, the size bound, TTL and write failures.
-func TestSnapshotQueue(t *testing.T) {
-	b, g, clk := newGroupFake(t)
+// The stored hook: skips, a direct write right after the row, and write
+// failures.
+func TestSnapshotOnStored(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	lg := &recordLog{Logger: waLog.Noop}
+	b.log = lg
 	g.groupInfo = threeGroup()
 	if _, err := b.roster(context.Background(), rosterGroup, rosterMaxAge); err != nil {
 		t.Fatal(err)
 	}
 	s := b.cur()
-	q := sessionValue(s, snapshotKey{}, newPendingSnapshots)
-	size := func() int {
-		q.mu.Lock()
-		defer q.mu.Unlock()
-		return len(q.m)
+	own := func(id string) model.Message {
+		m := model.Message{ID: id, ChatID: rosterGroup, SenderID: "777@s.whatsapp.net", FromMe: true, Kind: model.KindText, At: t0, Status: model.StatusSent}
+		seedRow(t, b, m)
+		return m
 	}
-	own := func(id string) *model.Message {
-		return &model.Message{ID: id, ChatID: rosterGroup, FromMe: true, Kind: model.KindText}
-	}
-	for _, m := range []*model.Message{
-		nil,
-		{ID: "x", ChatID: rosterGroup}, // not ours
-		{ID: "x", ChatID: rosterGroup, FromMe: true, Kind: model.KindPinNotice}, // notice
+	for _, m := range []model.Message{
+		{ID: "x1", ChatID: rosterGroup}, // not ours
+		{ID: "x2", ChatID: rosterGroup, FromMe: true, Kind: model.KindPinNotice}, // notice
 		{ID: "", ChatID: rosterGroup, FromMe: true},
-		{ID: "x", ChatID: dm, FromMe: true},                        // direct chat
-		{ID: "x", ChatID: "x@@", FromMe: true},                     // invalid
-		{ID: "x", ChatID: "120363000000000009@g.us", FromMe: true}, // no roster
+		{ID: "x3", ChatID: dm, FromMe: true},                        // direct chat
+		{ID: "x4", ChatID: "x@@", FromMe: true},                     // invalid
+		{ID: "x5", ChatID: "120363000000000009@g.us", FromMe: true}, // no roster
 	} {
-		b.snapshotOnSave(s, m, true)
+		b.snapshotOnStored(s, m, true)
+		if m.ID != "" && m.ChatID == rosterGroup {
+			if got := rowJIDs(t, b, m.ID); got != "" {
+				t.Fatalf("skip %s wrote %q", m.ID, got)
+			}
+		}
 	}
-	b.snapshotOnSave(nil, own("x"), true)
-	if n := size(); n != 0 {
-		t.Fatalf("skips queued %d", n)
+	b.snapshotOnStored(nil, own("n"), true)
+	b.snapshotOnStored(&session{}, own("n2"), true)
+	if rowJIDs(t, b, "n")+rowJIDs(t, b, "n2") != "" {
+		t.Fatal("nil session wrote rows")
 	}
-	// Bounded: the oldest is dropped.
-	for i := 0; i < maxPendingSnapshots+3; i++ {
-		clk.add(time.Millisecond)
-		b.snapshotOnSave(s, own(fmt.Sprintf("m%03d", i)), true)
+	// Written at once, members then our marker.
+	b.snapshotOnStored(s, own("m1"), true)
+	if got := rowJIDs(t, b, "m1"); got != "1001@s.whatsapp.net,1002@s.whatsapp.net,777@s.whatsapp.net" {
+		t.Fatalf("rows %q", got)
 	}
-	q.mu.Lock()
-	_, oldest := q.m[[2]string{rosterGroup, "m000"}]
-	_, newest := q.m[[2]string{rosterGroup, fmt.Sprintf("m%03d", maxPendingSnapshots+2)}]
-	q.mu.Unlock()
-	if size() != maxPendingSnapshots || oldest || !newest {
-		t.Fatalf("bound: %d oldest %v newest %v", size(), oldest, newest)
-	}
-	// Unstored messages wait, then expire.
-	b.flushSnapshots(s)
-	if size() != maxPendingSnapshots {
-		t.Fatal("unstored snapshots dropped early")
-	}
-	clk.add(snapshotTTL)
-	b.flushSnapshots(s)
-	if size() != 0 {
-		t.Fatalf("expired snapshots kept: %d", size())
-	}
-	b.flushSnapshots(nil)
-	b.flushSnapshots(&session{})
 	// Not logged in: no marker, no snapshot.
 	b2, g2, _ := newGroupFake(t)
 	g2.groupInfo = threeGroup()
@@ -712,16 +698,18 @@ func TestSnapshotQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	g2.dev.ID = nil
-	b2.snapshotOnSave(b2.cur(), own("y"), true)
-	if n := len(sessionValue(b2.cur(), snapshotKey{}, newPendingSnapshots).m); n != 0 {
-		t.Fatalf("logged out queued %d", n)
+	m := model.Message{ID: "y", ChatID: rosterGroup, SenderID: "777@s.whatsapp.net", FromMe: true, At: t0, Status: model.StatusSent}
+	seedRow(t, b2, m)
+	b2.snapshotOnStored(b2.cur(), m, true)
+	if got := rowJIDs(t, b2, "y"); got != "" {
+		t.Fatalf("logged out wrote %q", got)
 	}
-	// A failing write is logged and dropped.
-	b.snapshotOnSave(s, own("z"), true)
+	// A failing write is logged.
+	z := own("z")
 	_ = b.st().Close()
-	b.flushSnapshots(s)
-	if size() != 0 {
-		t.Fatal("failed snapshot kept")
+	b.snapshotOnStored(s, z, true)
+	if !strings.Contains(logged(lg), "recipient snapshot") {
+		t.Fatal("failed snapshot not logged")
 	}
 }
 

@@ -250,7 +250,7 @@ func TestTrackDisappearing(t *testing.T) {
 	if b.trackDisappearing(jid("100@s.whatsapp.net"), withExpiration(604800)[0], at) {
 		t.Fatal("untimed expiration overrode a timed setting")
 	}
-	if contextInfoOf(nil) != nil || contextInfoOf(text("x")) != nil {
+	if anyContextInfo(nil) != nil || anyContextInfo(text("x")) != nil {
 		t.Fatal("context info of plain messages")
 	}
 	if b.trackDisappearing(jid("200@lid"), withExpiration(0)[0], at) {

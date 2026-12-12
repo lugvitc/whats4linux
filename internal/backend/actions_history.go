@@ -59,8 +59,9 @@ func (b *Backend) historySender(chat types.JID, k *waCommon.MessageKey, own stri
 // reaction (by SenderTimestampMS) listed in conv; an empty one removes the
 // reactor's stored reaction. A reaction recorded live (or our own) that is
 // as new or newer is kept (reactionTimes). Reactions to messages that are not stored,
-// from unknown senders, or invalid (validReaction: not one emoji of at
-// most 64 bytes) are skipped.
+// from unknown senders, or rejected by validReaction (invalid UTF-8,
+// whitespace or control characters, more than maxReactionBytes) are
+// skipped.
 func (b *Backend) storeHistoryReactions(st *store.Store, chat types.JID, conv *waHistorySync.Conversation) {
 	own := b.ownJID()
 	type pick struct {

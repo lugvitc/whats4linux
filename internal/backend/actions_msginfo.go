@@ -57,9 +57,6 @@ func (b *Backend) MessageInfoOf(ctx context.Context, chatID, messageID string) (
 	if !m.FromMe || m.Kind == model.KindPinNotice {
 		return model.MessageInfo{}, fmt.Errorf("%w: message info of %s", model.ErrNotAllowed, messageID)
 	}
-	if chatKindFor(chatJ) == model.ChatGroup {
-		b.flushSnapshots(b.cur())
-	}
 	rs, err := st.Receipts(chat, m.ID)
 	if err != nil {
 		return model.MessageInfo{}, err

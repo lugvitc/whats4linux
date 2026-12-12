@@ -117,8 +117,10 @@ func quoteOf(q model.Message) *model.Quote {
 		Text: q.Text, Entities: q.Entities, FileName: q.FileName}
 }
 
-// validReaction accepts "" (remove) or one emoji: valid UTF-8 of at most
-// maxReactionBytes without whitespace or control characters.
+// validReaction accepts "" (remove) or a reaction of valid UTF-8 of at
+// most maxReactionBytes without whitespace or control characters. It does
+// not check that the text is a single emoji (WhatsApp clients send
+// sequences the Unicode tables may not know yet).
 func validReaction(emoji string) error {
 	if emoji == "" {
 		return nil

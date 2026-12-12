@@ -181,25 +181,6 @@ func disappearingError(id string, err error) error {
 	return err
 }
 
-// contextInfoOf is the ContextInfo of a content message (nil for others).
-func contextInfoOf(m *waE2E.Message) *waE2E.ContextInfo {
-	switch {
-	case m.GetExtendedTextMessage() != nil:
-		return m.GetExtendedTextMessage().GetContextInfo()
-	case m.GetImageMessage() != nil:
-		return m.GetImageMessage().GetContextInfo()
-	case m.GetVideoMessage() != nil:
-		return m.GetVideoMessage().GetContextInfo()
-	case m.GetAudioMessage() != nil:
-		return m.GetAudioMessage().GetContextInfo()
-	case m.GetDocumentMessage() != nil:
-		return m.GetDocumentMessage().GetContextInfo()
-	case m.GetStickerMessage() != nil:
-		return m.GetStickerMessage().GetContextInfo()
-	}
-	return nil
-}
-
 // trackDisappearing records the timer of a direct chat from one live
 // message sent at at: an ephemeral-setting protocol message sets it (0 =
 // off) as of its EphemeralSettingTimestamp (else the message time); a
@@ -222,7 +203,7 @@ func (b *Backend) trackDisappearing(chat types.JID, msg *waE2E.Message, at time.
 		}
 		return b.recordTimer(id, p.GetEphemeralExpiration(), since)
 	}
-	ci := contextInfoOf(msg)
+	ci := anyContextInfo(msg)
 	if ci.GetEphemeralSettingTimestamp() <= 0 && ci.GetExpiration() == 0 {
 		return false
 	}

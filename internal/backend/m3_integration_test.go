@@ -212,3 +212,14 @@ func TestReactionClockBounded(t *testing.T) {
 		t.Fatal("zero bound not defaulted")
 	}
 }
+
+// The disappearing timer is read from any content's ContextInfo (a
+// location, a poll …), not only text and media.
+func TestDisappearingTimerFromAnyContent(t *testing.T) {
+	b, _ := newPairedFake(t)
+	loc := &waE2E.Message{LocationMessage: &waE2E.LocationMessage{DegreesLatitude: proto.Float64(1),
+		ContextInfo: &waE2E.ContextInfo{Expiration: proto.Uint32(86400), EphemeralSettingTimestamp: proto.Int64(100)}}}
+	if !b.trackDisappearing(jid("100@s.whatsapp.net"), loc, t0) {
+		t.Fatal("location's ContextInfo ignored")
+	}
+}

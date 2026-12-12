@@ -4,7 +4,6 @@ import (
 	"sync"
 	"time"
 
-	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -32,11 +31,10 @@ import (
 // saved (our sends and echoes of what our phone sent) with a cached roster,
 // every member is recorded as a message_receipts row without times, plus a
 // marker row for our own JID (selfJIDs keep it out of counts and message
-// info). A member who joins later is then not waited for. The rows can only
-// be written once the message is stored, which happens after the save hook,
-// so the snapshot waits in a per-session queue until the next event, the
-// next receipt or a message info call (flushSnapshots). History messages
-// have no snapshot and keep the current-roster rule.
+// info). A member who joins later is then not waited for. The rows are
+// written by a stored hook, right after the message row (before the send,
+// so even an early receipt finds them). History messages have no snapshot
+// and keep the current-roster rule.
 //
 // Statuses only ever advance (store.AdvanceStatus), so duplicated or
 // out-of-order receipts, members who left and restarts never move ticks
@@ -60,42 +58,10 @@ type receiptState struct {
 
 func newReceiptState() *receiptState { return &receiptState{pending: map[string]time.Time{}} }
 
-// maxPendingSnapshots bounds the snapshots waiting for their message row
-// (the oldest is dropped); snapshotTTL drops one whose message never got
-// stored.
-const (
-	maxPendingSnapshots = 256
-	snapshotTTL         = 2 * time.Minute
-)
-
-// snapshotKey is the sessionValue key of pendingSnapshots.
-type snapshotKey struct{}
-
-// pendingSnapshots are expected-recipient snapshots whose message row is
-// not written yet, per session.
-type pendingSnapshots struct {
-	mu sync.Mutex
-	m  map[[2]string]pendingSnapshot // {chat, message ID} → snapshot
-}
-
-type pendingSnapshot struct {
-	recipients []string // members except us, then our own JID (the marker)
-	at         time.Time
-}
-
-func newPendingSnapshots() *pendingSnapshots {
-	return &pendingSnapshots{m: map[[2]string]pendingSnapshot{}}
-}
-
 func init() {
 	registerReceiptHook(func(b *Backend, s *session, v *events.Receipt) bool { return b.onReceipt(s, v) })
-	registerSaveHook(func(b *Backend, s *session, m *model.Message, _ *waE2E.Message, _ *events.Message, live bool) {
-		b.snapshotOnSave(s, m, live)
-	})
-	// Every event: the message an echo snapshot belongs to was stored by
-	// the built-in handler just before (own sends: before their send).
+	registerStoredHook(func(b *Backend, s *session, m model.Message, live bool) { b.snapshotOnStored(s, m, live) })
 	registerEventHook(func(b *Backend, s *session, evt any) {
-		b.flushSnapshots(s)
 		if v, ok := evt.(*events.GroupInfo); ok && v != nil && len(v.Leave) > 0 && !v.JID.IsEmpty() {
 			b.onMembersLeft(s, v.JID.ToNonAD().String(), v.Leave)
 		}
@@ -138,7 +104,6 @@ func (b *Backend) onReceipt(s *session, v *events.Receipt) bool {
 		if b.selfJIDs()[recipient.String()] {
 			return true // our own account is no recipient (it marks snapshots)
 		}
-		b.flushSnapshots(s) // an early receipt must see the snapshot of its message
 	}
 	chat, rcpt := chatJ.String(), recipient.String()
 	at := v.Timestamp
@@ -347,11 +312,12 @@ func expectedOf(rows []store.Receipt, self, members map[string]bool, known bool)
 	return nil, 0
 }
 
-// snapshotOnSave is the save hook: it queues the expected-recipient
+// snapshotOnStored is the stored hook: it records the expected-recipient
 // snapshot of one of our own live group messages (not pin notices) from
-// the cached roster — no network; nothing without a current one.
-func (b *Backend) snapshotOnSave(s *session, m *model.Message, live bool) {
-	if !live || s == nil || m == nil || !m.FromMe || m.Kind == model.KindPinNotice || m.ID == "" {
+// the cached roster — no network; nothing without a current one. A failed
+// write is logged (the message keeps the current-roster rule).
+func (b *Backend) snapshotOnStored(s *session, m model.Message, live bool) {
+	if !live || s == nil || s.store == nil || !m.FromMe || m.Kind == model.KindPinNotice || m.ID == "" {
 		return
 	}
 	j, err := parseJID(m.ChatID)
@@ -371,55 +337,8 @@ func (b *Backend) snapshotOnSave(s *session, m *model.Message, live bool) {
 		}
 	}
 	recips = append(recips, marker)
-	ps := sessionValue(s, snapshotKey{}, newPendingSnapshots)
-	now := b.clock()
-	ps.mu.Lock()
-	defer ps.mu.Unlock()
-	if len(ps.m) >= maxPendingSnapshots {
-		var oldest [2]string
-		var at time.Time
-		for k, p := range ps.m {
-			if at.IsZero() || p.at.Before(at) {
-				oldest, at = k, p.at
-			}
-		}
-		delete(ps.m, oldest)
-	}
-	ps.m[[2]string{m.ChatID, m.ID}] = pendingSnapshot{recipients: recips, at: now}
-}
-
-// flushSnapshots writes the queued snapshots whose message is stored now;
-// one still unstored after snapshotTTL is dropped (a failed write too).
-// Local I/O only.
-func (b *Backend) flushSnapshots(s *session) {
-	if s == nil || s.store == nil {
-		return
-	}
-	ps := sessionValue(s, snapshotKey{}, newPendingSnapshots)
-	ps.mu.Lock()
-	if len(ps.m) == 0 {
-		ps.mu.Unlock()
-		return
-	}
-	todo := make(map[[2]string]pendingSnapshot, len(ps.m))
-	for k, p := range ps.m {
-		todo[k] = p
-	}
-	ps.mu.Unlock()
-	now := b.clock()
-	for k, p := range todo {
-		stored, err := s.store.SnapshotRecipients(k[0], k[1], p.recipients)
-		if err != nil {
-			b.log.Warnf("recipient snapshot %s/%s: %v", k[0], k[1], err)
-		}
-		if !stored && err == nil && now.Sub(p.at) < snapshotTTL {
-			continue
-		}
-		ps.mu.Lock()
-		if cur, ok := ps.m[k]; ok && cur.at.Equal(p.at) {
-			delete(ps.m, k)
-		}
-		ps.mu.Unlock()
+	if _, err := s.store.SnapshotRecipients(m.ChatID, m.ID, recips); err != nil {
+		b.log.Warnf("recipient snapshot %s/%s: %v", m.ChatID, m.ID, err)
 	}
 }
 

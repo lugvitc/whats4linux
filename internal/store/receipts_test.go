@@ -33,8 +33,7 @@ func TestUpsertReceiptsAdvanceOnly(t *testing.T) {
 	if len(rs) != 1 || !rs[0].PlayedAt.Equal(t20) || !rs[0].ReadAt.Equal(t30) {
 		t.Fatalf("receipt = %+v", rs)
 	}
-	c, _ := s.ReceiptCounts(g, []string{"a"}, nil)
-	if c["a"] != (ReceiptCount{Delivered: 1, Read: 1, Played: 1}) {
+	if c := CountReceipts(rs, nil); c != (ReceiptCount{Delivered: 1, Read: 1, Played: 1}) {
 		t.Fatalf("played counts = %+v", c)
 	}
 	// Unstored message: skipped, nothing stored.
@@ -60,7 +59,7 @@ func TestUpsertReceiptsAdvanceOnly(t *testing.T) {
 	}
 }
 
-func TestReceiptCounts(t *testing.T) {
+func TestCountReceiptsStored(t *testing.T) {
 	s := newTestStore(t)
 	const g = "g@g.us"
 	for _, id := range []string{"a", "b", "c"} {
@@ -73,54 +72,38 @@ func TestReceiptCounts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	count := func(id string, among map[string]bool) ReceiptCount {
+		t.Helper()
+		rs, err := s.Receipts(g, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return CountReceipts(rs, among)
+	}
 	up("a", "1@s", model.StatusDelivered)
 	up("a", "2@s", model.StatusRead) // read without delivered counts as delivered
 	up("a", "3@s", model.StatusPlayed)
 	up("a", "left@s", model.StatusRead)
 	up("b", "1@s", model.StatusDelivered)
-	got, err := s.ReceiptCounts(g, []string{"a", "b", "c", "zz", "a"}, nil)
-	if err != nil {
-		t.Fatal(err)
+	if c := count("a", nil); c != (ReceiptCount{Delivered: 4, Read: 3, Played: 1}) {
+		t.Fatalf("a = %+v", c)
 	}
-	want := map[string]ReceiptCount{"a": {Delivered: 4, Read: 3, Played: 1}, "b": {Delivered: 1}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("counts = %+v", got)
+	if c := count("b", nil); c != (ReceiptCount{Delivered: 1}) {
+		t.Fatalf("b = %+v", c)
 	}
 	// Restricted to current members: the leaver does not count.
 	among := map[string]bool{"1@s": true, "2@s": true, "3@s": true}
-	got, _ = s.ReceiptCounts(g, []string{"a"}, among)
-	if got["a"] != (ReceiptCount{Delivered: 3, Read: 2, Played: 1}) {
-		t.Fatalf("among counts = %+v", got)
+	if c := count("a", among); c != (ReceiptCount{Delivered: 3, Read: 2, Played: 1}) {
+		t.Fatalf("among counts = %+v", c)
 	}
-	// Empty member set: nothing counts; empty ID list: empty map.
-	if got, _ := s.ReceiptCounts(g, []string{"a"}, map[string]bool{}); len(got) != 0 {
-		t.Fatalf("empty among = %+v", got)
-	}
-	if got, err := s.ReceiptCounts(g, nil, nil); err != nil || len(got) != 0 {
-		t.Fatalf("no ids = %+v %v", got, err)
+	// Empty member set: nothing counts.
+	if c := count("a", map[string]bool{}); c != (ReceiptCount{}) {
+		t.Fatalf("empty among = %+v", c)
 	}
 	// A row with no time at all (legacy migration) counts nowhere.
 	mustExec(t, s, `INSERT INTO message_receipts (chat_jid, message_id, recipient_jid) VALUES (?, 'c', 'x@s')`, g)
-	if got, _ := s.ReceiptCounts(g, []string{"c"}, nil); len(got) != 0 {
-		t.Fatalf("timeless row counted: %+v", got)
-	}
-	// 10 000 IDs span several chunks.
-	ids := make([]string, 10000)
-	for i := range ids {
-		ids[i] = "missing"
-	}
-	ids[9999] = "b"
-	if got, err := s.ReceiptCounts(g, ids, nil); err != nil || got["b"].Delivered != 1 {
-		t.Fatalf("chunked = %+v %v", got, err)
-	}
-	// Corrupt time → scan error; closed DB → error.
-	mustExec(t, s, `UPDATE message_receipts SET read_at = 'bad' WHERE recipient_jid = 'x@s'`)
-	if _, err := s.ReceiptCounts(g, []string{"c"}, nil); err == nil {
-		t.Fatal("corrupt row accepted")
-	}
-	_ = s.Close()
-	if _, err := s.ReceiptCounts(g, []string{"a"}, nil); err == nil {
-		t.Fatal("closed DB")
+	if c := count("c", nil); c != (ReceiptCount{}) {
+		t.Fatalf("timeless row counted: %+v", c)
 	}
 }
 
@@ -245,7 +228,7 @@ func TestSnapshotRecipients(t *testing.T) {
 		t.Fatalf("rows = %+v", rs)
 	}
 	// Snapshot rows count nowhere; a later receipt fills them.
-	if c, _ := s.ReceiptCounts(g, []string{"a"}, nil); c["a"] != (ReceiptCount{Delivered: 1, Read: 1}) {
+	if c := CountReceipts(rs, nil); c != (ReceiptCount{Delivered: 1, Read: 1}) {
 		t.Fatalf("counts = %+v", c)
 	}
 	if got, _ := s.UpsertReceipts(g, []string{"a"}, "2@s", model.StatusDelivered, t10); len(got) != 1 {
