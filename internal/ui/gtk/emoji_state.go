@@ -231,12 +231,13 @@ func (s *emojiStateHolder) flush() {
 	if s.path == "" || !s.loaded || s.stopped || s.version == s.flushedVersion {
 		return
 	}
-	st, path, save := s.st, s.path, s.save
-	s.flushedVersion = s.version
+	st, path, save, version := s.st, s.path, s.save, s.version
 	s.saver.runNow(func() {
 		if err := save(path, st); err != nil {
 			log.Printf("gtkui: save emoji state: %v", err)
+			return // still unsaved: a later flush (logout) tries again
 		}
+		s.flushedVersion = version
 	})
 }
 

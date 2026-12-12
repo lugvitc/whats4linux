@@ -1,9 +1,15 @@
 package gtkui
 
 import (
+	"errors"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/lugvitc/whats4linux/internal/emoji"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 
@@ -147,5 +153,39 @@ func TestPreviewTextSanitised(t *testing.T) {
 	long := strings.Repeat("é", linkTextMax)
 	if got := previewText(long); len(got) > linkTextMax+len("…") || !strings.HasSuffix(got, "…") {
 		t.Fatalf("long text %d bytes", len(got))
+	}
+}
+
+// A flush whose write fails leaves the state unsaved, so the next flush
+// (logout after a failed shutdown flush) tries again.
+func TestEmojiFlushRetriesAfterFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), emojiStateFile)
+	s, sh := newStateHarness(t, path)
+	s.start()
+	sh.runPosted(t)
+	s.Use("😂")
+	save := s.save
+	fail := true
+	s.save = func(p string, st emoji.State) error {
+		if fail {
+			return errors.New("disk full")
+		}
+		return save(p, st)
+	}
+	s.flush() // fails
+	fail = false
+	s.flush() // retried
+	select {
+	case <-sh.saved:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the failed flush was not retried")
+	}
+	if got := savedState(t, path); !slices.Equal(got.Recents, []string{"😂"}) {
+		t.Fatalf("retried flush wrote %v", got.Recents)
+	}
+	n := len(sh.saves)
+	s.flush() // saved now: nothing to write
+	if len(sh.saves) != n {
+		t.Fatal("flushed again after success")
 	}
 }
