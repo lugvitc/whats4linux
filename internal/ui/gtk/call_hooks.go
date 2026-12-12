@@ -29,7 +29,7 @@ func init() { registerCallExtensions() }
 func registerCallExtensions() {
 	registerHeaderAction(HeaderAction{
 		ID: headerCall, Order: 10, Icon: iconChatPhone, Tooltip: "Voice call",
-		Visible:  func(chat model.Chat) bool { return chat.Kind == model.ChatDirect },
+		Visible:  func(chat model.Chat) bool { return chat.Kind == model.ChatDirect && !callOwnChat(chat.ID) },
 		Activate: placeCall,
 	})
 	registerSidebarFooter(SidebarFooterSpec{ID: "call-overlay", New: newCallOverlay})
@@ -107,7 +107,12 @@ type callCtl struct {
 	busy    bool   // Answer/Reject/Hang up in flight
 	busyID  string // ... for this call
 	handled string // the ringing call answered or rejected (no ring, no notification until its state moves on)
-	placing bool   // PlaceCall in flight
+
+	// Device picks made while pendID rang: applied once it is answered
+	// (nothing opens a microphone or speaker before that).
+	pendID          string
+	pendIn, pendOut *string
+	placing         bool // PlaceCall in flight
 
 	ringStop  func() // stops the ringtone (nil: silent)
 	ringID    string // the call the ringtone is for
@@ -141,6 +146,9 @@ func (ctl *callCtl) apply(c model.Call) {
 	ctl.seq++
 	if c.ID != ctl.call.ID {
 		ctl.busy, ctl.busyID = false, ""
+	}
+	if ctl.pendID != "" && ctl.pendID != c.ID {
+		ctl.clearPending()
 	}
 	ctl.call = c
 	switch {
@@ -247,6 +255,7 @@ func (ctl *callCtl) reset() {
 	ctl.cancelHold()
 	ctl.withdrawNotification()
 	ctl.busy, ctl.busyID, ctl.placing, ctl.handled = false, "", false, ""
+	ctl.clearPending()
 	ctl.call = model.Call{State: model.CallStateIdle}
 	ctl.shown = ctl.call
 	ctl.pausedFor, ctl.activeID, ctl.ringOver = "", "", ""
@@ -278,6 +287,7 @@ func (ctl *callCtl) act(b callButton) {
 	id, gen := ctl.call.ID, ctl.gen
 	ctl.busy, ctl.busyID = true, id
 	ctl.updateRing()
+	ctl.updateNotification(ctl.call) // answered from the overlay: no notification
 	ctl.render()
 	op := cs.HangUp
 	switch b {
@@ -295,16 +305,99 @@ func (ctl *callCtl) act(b callButton) {
 			if ctl.busyID == id {
 				ctl.busy, ctl.busyID = false, ""
 			}
-			if err != nil {
+			switch {
+			case err != nil:
 				log.Printf("call: %v", err)
-				ctl.h.Toast(callActionError(b, err))
-			} else if b != callHangUp {
+				if ctl.call.ID == id && callInProgress(ctl.call) { // not for a call already gone
+					ctl.h.Toast(callActionError(b, err))
+				}
+			case b == callAnswer:
 				ctl.handled = id
+				ctl.applyPending(id)
+			case b == callReject:
+				ctl.handled = id
+				ctl.clearPending()
 			}
 			ctl.updateRing()
+			ctl.updateNotification(ctl.call)
 			ctl.render()
 		})
 	}()
+}
+
+// pend records a device pick for the ringing call id (applied on answer).
+func (ctl *callCtl) pend(input bool, id, callID string) {
+	if ctl.pendID != callID {
+		ctl.clearPending()
+		ctl.pendID = callID
+	}
+	if input {
+		ctl.pendIn = &id
+	} else {
+		ctl.pendOut = &id
+	}
+}
+
+// pending is the device picked for the ringing call callID, if any.
+func (ctl *callCtl) pending(input bool, callID string) (string, bool) {
+	p := ctl.pendOut
+	if input {
+		p = ctl.pendIn
+	}
+	if callID == "" || ctl.pendID != callID || p == nil {
+		return "", false
+	}
+	return *p, true
+}
+
+func (ctl *callCtl) clearPending() {
+	ctl.pendID, ctl.pendIn, ctl.pendOut = "", nil, nil
+}
+
+// applyPending switches to the devices picked while call id rang, off the
+// main thread, now that it is answered.
+func (ctl *callCtl) applyPending(id string) {
+	cs := callService(ctl.h)
+	in, inOK := ctl.pending(true, id)
+	out, outOK := ctl.pending(false, id)
+	ctl.clearPending()
+	if cs == nil || !inOK && !outOK {
+		return
+	}
+	gen := ctl.gen
+	go func() {
+		var err error
+		if inOK {
+			err = cs.SetAudioInput(in)
+		}
+		if outOK {
+			err = errors.Join(err, cs.SetAudioOutput(out))
+		}
+		hostPost(ctl.h)(func() {
+			if gen != ctl.gen {
+				return
+			}
+			if err != nil {
+				log.Printf("call: audio device: %v", err)
+				ctl.h.Toast(i18n.T("Couldn't switch the audio device"))
+			}
+			if o := ctl.overlay; o != nil && o.open {
+				o.devices.load() // show what the backend uses now
+			}
+		})
+	}()
+}
+
+// callOwnChat reports whether chatID is our own chat with ourselves (no
+// call button there). HeaderAction.Visible gets no Host, so every live UI
+// is asked (there is one per process).
+func callOwnChat(chatID string) bool {
+	for h := range callCtls {
+		if self := h.SelfJID(); self != "" && callSameUser(self, chatID) {
+			return true
+		}
+	}
+	return false
 }
 
 // callActionError is the toast after a failed call action.
@@ -331,6 +424,7 @@ func callStartup(h *Host) {
 	if w := h.Window(); w != nil {
 		w.NotifyProperty("is-active", ctl.reconsider)
 		w.NotifyProperty("visible", ctl.reconsider)
+		w.ConnectUnrealize(func() { delete(callCtls, h) }) // window closed
 	}
 	if app := callApp(h); app != nil {
 		app.ConnectShutdown(ctl.shutdown)

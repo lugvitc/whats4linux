@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -634,11 +635,22 @@ func TestCallNotifyLifecycle(t *testing.T) {
 			if ctl.notified != "c4" {
 				failf("not notified after losing focus")
 			}
-			// Call notifications off: no new notification for c5; the
-			// shown one goes when its call changes.
+			// The window comes to the front: withdrawn at once.
+			s.active = true
+			ctl.reconsider()
+			if ctl.notified != "" || s.withdrawn[len(s.withdrawn)-1] != "call:c4" {
+				failf("not withdrawn when focused: %v", s.withdrawn)
+			}
+			s.active = false
+			ctl.reconsider()
+			// Call notifications turned off: withdrawn at once, and no
+			// new notification for c5.
 			p := u.c.host().Prefs()
 			p.CallNotifications = false
 			u.c.host().ApplyPrefs(p)
+			if ctl.notified != "" {
+				failf("still notified with call notifications off")
+			}
 			b.emit(callTestRinging("c5", callTestBob))
 			return true
 		}},
@@ -664,6 +676,26 @@ func TestCallNotifyLifecycle(t *testing.T) {
 			}
 			if !slices.Contains(s.withdrawn, "call:c5") {
 				failf("withdrawn %v", s.withdrawn)
+			}
+			b.emit(callTestRinging("c6", callTestAlice))
+			return true
+		}},
+		uiStep{"c6 notified", func(u *ui) bool {
+			if ctl.notified != "c6" {
+				return false
+			}
+			callTestOverlay(u).answer.Emit("clicked") // answered from the overlay
+			if ctl.notified != "" || s.withdrawn[len(s.withdrawn)-1] != "call:c6" {
+				failf("answering from the overlay kept the notification: %v", s.withdrawn)
+			}
+			return true
+		}},
+		uiStep{"answer done", func(u *ui) bool {
+			if ctl.busy {
+				return false
+			}
+			if ctl.notified != "" {
+				failf("re-notified after answering")
 			}
 			return true
 		}},
@@ -1407,4 +1439,250 @@ func TestCallOverlayFocusAndAnnounce(t *testing.T) {
 			return true
 		}},
 	)...)
+}
+
+func TestCallDevicesWhileRinging(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	callTestInstall(t)
+	b := newCallTestBackend()
+	b.answer = true
+	c1 := callTestRinging("c1", callTestAlice)
+	var o *callOverlay
+	var ctl *callCtl
+	sets := func() []string {
+		var out []string
+		for _, op := range b.opList() {
+			if strings.HasPrefix(op, "in:") || strings.HasPrefix(op, "out:") {
+				out = append(out, op)
+			}
+		}
+		return out
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"ring", func(u *ui) bool {
+			o, ctl = callTestOverlay(u), callCtlOf(u.c.host())
+			b.emit(c1)
+			return true
+		}},
+		uiStep{"open lists", func(u *ui) bool {
+			if !o.root.Visible() {
+				return false
+			}
+			o.setDevicesOpen(true)
+			return true
+		}},
+		uiStep{"pick while ringing", func(u *ui) bool {
+			if !o.devices.loaded {
+				return false
+			}
+			o.devices.inputs.btns[2].Emit("clicked")  // Headset Mic
+			o.devices.outputs.btns[2].Emit("clicked") // HDMI
+			o.devices.outputs.btns[1].Emit("clicked") // changed mind: Speakers
+			if got := sets(); len(got) != 0 {
+				failf("switched devices while ringing: %v", got)
+			}
+			if o.devices.inputs.activeID() != "headset" || o.devices.outputs.activeID() != "spk" || o.devices.setting {
+				failf("pick not shown: %q %q", o.devices.inputs.activeID(), o.devices.outputs.activeID())
+			}
+			// A re-list while ringing keeps showing the picks.
+			c := c1
+			c.InputID = "x"
+			b.emit(c)
+			return true
+		}},
+		uiStep{"relisted", func(u *ui) bool {
+			if b.count("list") != 2 || !o.devices.loaded {
+				return false
+			}
+			if o.devices.inputs.activeID() != "headset" || len(sets()) != 0 {
+				failf("re-list lost the pick or switched: %v", sets())
+			}
+			o.answer.Emit("clicked")
+			return true
+		}},
+		uiStep{"applied on answer", func(u *ui) bool {
+			got := sets()
+			if len(got) < 2 {
+				return false
+			}
+			if !slices.Equal(got, []string{"in:headset", "out:spk"}) {
+				failf("applied %v", got)
+			}
+			if b.count("answer") != 1 || ctl.pendID != "" {
+				failf("answer %d pending %q", b.count("answer"), ctl.pendID)
+			}
+			return true
+		}},
+		uiStep{"active: live switch", func(u *ui) bool {
+			if ctl.call.State != model.CallStateActive || !o.devices.loaded || o.devices.setting {
+				return false
+			}
+			o.devices.outputs.btns[2].Emit("clicked") // HDMI, now applied at once
+			return true
+		}},
+		uiStep{"switched", func(u *ui) bool { return b.count("out:hdmi") == 1 && !o.devices.setting }},
+		// Picks for a call rejected (or replaced) are dropped.
+		uiStep{"second call", func(u *ui) bool {
+			b.emit(callTestRinging("c2", callTestBob))
+			return true
+		}},
+		uiStep{"pick for c2", func(u *ui) bool {
+			if ctl.call.ID != "c2" || !o.devices.loaded {
+				return false
+			}
+			o.devices.inputs.btns[1].Emit("clicked") // Built-in Mic
+			if ctl.pendID != "c2" {
+				failf("pending %q", ctl.pendID)
+			}
+			o.reject.Emit("clicked")
+			return true
+		}},
+		uiStep{"rejected: dropped", func(u *ui) bool {
+			if ctl.busy || b.count("reject") != 1 {
+				return false
+			}
+			if ctl.pendID != "" || b.count("in:mic") != 0 {
+				failf("pick survived the reject: %q %v", ctl.pendID, sets())
+			}
+			b.emit(callTestRinging("c3", callTestAlice))
+			return true
+		}},
+		uiStep{"c3", func(u *ui) bool {
+			if ctl.call.ID != "c3" {
+				return false
+			}
+			ctl.pend(true, "headset", "c3")
+			b.emit(callTestRinging("c4", callTestBob)) // replaced before answering
+			return true
+		}},
+		uiStep{"replaced: dropped", func(u *ui) bool {
+			if ctl.call.ID != "c4" {
+				return false
+			}
+			if ctl.pendID != "" {
+				failf("pick for c3 kept for c4")
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestCallOverlayFocusFollowsButtons(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	callTestInstall(t)
+	b := newCallTestBackend()
+	c1 := callTestRinging("c1", callTestAlice)
+	gate := make(chan struct{})
+	focusIs := func(u *ui, w gtk.Widgetter) bool {
+		f := u.window.Focus()
+		return f != nil && sameWidget(f, w)
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"ring", func(u *ui) bool { b.emit(c1); return true }},
+		uiStep{"focus answer", func(u *ui) bool {
+			o := callTestOverlay(u)
+			if !o.root.Visible() {
+				return false
+			}
+			o.answer.GrabFocus()
+			return focusIs(u, o.answer)
+		}},
+		uiStep{"answered elsewhere", func(u *ui) bool {
+			b.emit(callTestWith(c1, model.CallStateActive)) // Answer disappears
+			return true
+		}},
+		uiStep{"focus on hang up", func(u *ui) bool {
+			o := callTestOverlay(u)
+			if !o.hangUp.Visible() {
+				return false
+			}
+			if !focusIs(u, o.hangUp) {
+				failf("focus not moved to Hang up")
+			}
+			b.cmu.Lock()
+			b.gate = gate
+			b.cmu.Unlock()
+			o.hangUp.Emit("clicked") // locked while in flight
+			return true
+		}},
+		uiStep{"locked: focus on chevron", func(u *ui) bool {
+			o := callTestOverlay(u)
+			if o.hangUp.Sensitive() {
+				return false
+			}
+			if !focusIs(u, o.chevron) {
+				failf("focus not moved to the chevron")
+			}
+			// The call ends meanwhile; the late failure is not toasted.
+			b.setErr("hangup", errors.New("late"))
+			b.emit(callTestWith(c1, model.CallStateEnded))
+			return true
+		}},
+		uiStep{"ended", func(u *ui) bool {
+			if callCtlOf(u.c.host()).call.State != model.CallStateEnded {
+				return false
+			}
+			u.c.toast("")
+			b.cmu.Lock()
+			b.gate = nil
+			b.cmu.Unlock()
+			close(gate)
+			return true
+		}},
+		uiStep{"settled", func(u *ui) bool { return !callCtlOf(u.c.host()).busy }},
+		uiStep{"no stale toast", func(u *ui) bool {
+			if callTestToast(u) != "" {
+				failf("toast for an ended call: %q", callTestToast(u))
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestCallOwnChatAndPrune(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	callTestInstall(t)
+	b := newCallTestBackend()
+	b.chats = append(b.chats, model.Chat{ID: "me@s.whatsapp.net", Name: "Me (You)", LastAt: extT0.Add(-3 * time.Hour)})
+	var h *Host
+	var win *gtk.ApplicationWindow
+	callBtn := func(u *ui) *gtk.Button {
+		for _, e := range u.chatView.header {
+			if e.id == headerCall {
+				btn, _ := e.widget.(*gtk.Button)
+				return btn
+			}
+		}
+		return nil
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"self known", func(u *ui) bool { h, win = u.c.host(), u.window; return h.SelfJID() != "" }},
+		stepOpen("me@s.whatsapp.net"),
+		uiStep{"own chat: hidden", func(u *ui) bool {
+			if btn := callBtn(u); btn == nil || btn.Visible() {
+				failf("call button on our own chat")
+			}
+			return true
+		}},
+		stepOpen(callTestAlice),
+		uiStep{"other chat: shown", func(u *ui) bool {
+			if btn := callBtn(u); btn == nil || !btn.Visible() {
+				failf("call button missing")
+			}
+			if _, ok := callCtls[h]; !ok {
+				failf("controller missing")
+			}
+			return true
+		}},
+	)...)
+	win.Destroy() // the window closes (unrealized)
+	if _, ok := callCtls[h]; ok {
+		t.Fatal("controller kept after the window closed")
+	}
 }

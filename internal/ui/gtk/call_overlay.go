@@ -158,9 +158,28 @@ func (o *callOverlay) apply(c model.Call) {
 		return false
 	}
 	sensitive := !o.ctl.busy
+	btns := []*gtk.Button{o.hangUp, o.answer, o.reject}
+	var focused *gtk.Button
+	for _, w := range btns {
+		if o.hasFocus(&w.Widget) {
+			focused = w
+		}
+	}
 	for b, w := range map[callButton]*gtk.Button{callAnswer: o.answer, callReject: o.reject, callHangUp: o.hangUp} {
 		w.SetVisible(has(b))
 		w.SetSensitive(sensitive)
+	}
+	if focused != nil && !(focused.Visible() && focused.Sensitive()) {
+		// The focused button went away (Answer became Hang up) or is
+		// locked: keep the focus in the card.
+		target := &o.chevron.Widget
+		for _, w := range btns {
+			if w.Visible() && w.Sensitive() {
+				target = &w.Widget
+				break
+			}
+		}
+		target.GrabFocus()
 	}
 	o.root.SetVisible(true)
 	if callRinging(c) && o.announced != c.ID {

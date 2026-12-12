@@ -160,8 +160,8 @@ var soundFileMu sync.Mutex
 
 // soundFile writes k's WAV into dir once and returns its path. The file
 // is (re)written, 0600, through a temporary file and a rename, when it is
-// missing or its size differs; a symlinked dir or file is refused. Disk
-// I/O: never on the main thread.
+// missing or its size or mode differs; a symlinked dir or file is
+// refused. Disk I/O: never on the main thread.
 func soundFile(dir string, k soundKind) (string, error) {
 	name := soundFileName(k)
 	if name == "" {
@@ -184,7 +184,7 @@ func soundFile(dir string, k soundKind) (string, error) {
 	switch st, err := os.Lstat(path); {
 	case err == nil && !st.Mode().IsRegular():
 		return "", fmt.Errorf("sound: %s is not a regular file", path)
-	case err == nil && st.Size() == int64(len(data)):
+	case err == nil && st.Size() == int64(len(data)) && st.Mode().Perm() == 0o600:
 		return path, nil
 	case err != nil && !errors.Is(err, os.ErrNotExist):
 		return "", fmt.Errorf("sound: %w", err)

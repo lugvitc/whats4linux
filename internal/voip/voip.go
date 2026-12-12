@@ -40,7 +40,18 @@ type Manager struct {
 	outputID  string
 	onChange  func(Info)
 	history   History
+	// media is the call whose audio was started (answered or placed).
+	// The microphone and speaker are opened only for it: a device picked
+	// while a call still rings is stored and used when it is answered.
+	media *meowcaller.Call
 }
+
+// Seams (tests replace them): opening the audio devices and answering.
+var (
+	openMicFn     = openMic
+	openSpeakerFn = openSpeaker
+	answerFn      = func(c *meowcaller.Call) error { return c.Answer() }
+)
 
 func Attach(wa *whatsmeow.Client) *Manager {
 	if wa == nil {
@@ -94,7 +105,7 @@ func (m *Manager) Answer() error {
 	if err != nil {
 		return err
 	}
-	if err := call.Answer(); err != nil {
+	if err := answerFn(call); err != nil {
 		return err
 	}
 	m.startAudio(call, false)
@@ -161,8 +172,9 @@ func (m *Manager) SetInput(id string) error {
 	m.mu.Lock()
 	m.inputID = id
 	call := m.call
+	live := call != nil && m.media == call
 	m.mu.Unlock()
-	if call == nil {
+	if !live { // no call, or still ringing: used once the audio starts
 		m.notify()
 		return nil
 	}
@@ -177,8 +189,9 @@ func (m *Manager) SetOutput(id string) error {
 	m.mu.Lock()
 	m.outputID = id
 	call := m.call
+	live := call != nil && m.media == call
 	m.mu.Unlock()
-	if call == nil {
+	if !live { // no call, or still ringing: used once the audio starts
 		m.notify()
 		return nil
 	}
@@ -203,6 +216,7 @@ func (m *Manager) ensureIdle() error {
 		return errors.New("already in a call")
 	}
 	m.call = nil
+	m.media = nil
 	m.direction = ""
 	m.chatJID = ""
 	return nil
@@ -261,6 +275,7 @@ func (m *Manager) watch(call *meowcaller.Call) {
 			oldMic = m.mic
 			oldSpeaker = m.speaker
 			m.call = nil
+			m.media = nil
 			m.player = nil
 			m.mic = nil
 			m.speaker = nil
@@ -331,7 +346,16 @@ func phaseName(p meowcaller.CallPhase) string {
 	}
 }
 
+// startAudio opens the microphone and the speaker for call (after Answer
+// or Place, never before): from now on device picks switch them live.
 func (m *Manager) startAudio(call *meowcaller.Call, hangupOnFail bool) {
+	m.mu.Lock()
+	if m.call != call {
+		m.mu.Unlock()
+		return
+	}
+	m.media = call
+	m.mu.Unlock()
 	go func() {
 		if err := m.rewireMic(call); err != nil {
 			log.Printf("voip: microphone: %v", err)
@@ -361,18 +385,23 @@ func (m *Manager) rewireSpeakerLogged(call *meowcaller.Call) {
 	}
 }
 
+// stillCurrent reports whether call is the current call and its audio
+// was started.
 func (m *Manager) stillCurrent(call *meowcaller.Call) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.call == call
+	return m.call == call && m.media == call
 }
 
 func (m *Manager) rewireMic(call *meowcaller.Call) error {
+	if !m.stillCurrent(call) {
+		return nil // never open the microphone before the call is answered
+	}
 	m.mu.Lock()
 	id := m.inputID
 	m.mu.Unlock()
 
-	mic, err := openMic(id)
+	mic, err := openMicFn(id)
 	if err != nil {
 		return fmt.Errorf("open microphone: %w", err)
 	}
@@ -393,7 +422,7 @@ func (m *Manager) rewireMic(call *meowcaller.Call) error {
 	}
 	player := call.Play(mic)
 	m.mu.Lock()
-	if m.call != call {
+	if m.call != call || m.media != call {
 		m.mu.Unlock()
 		player.Stop()
 		_ = mic.Close()
@@ -407,11 +436,14 @@ func (m *Manager) rewireMic(call *meowcaller.Call) error {
 }
 
 func (m *Manager) rewireSpeaker(call *meowcaller.Call) error {
+	if !m.stillCurrent(call) {
+		return nil // never open the speaker before the call is answered
+	}
 	m.mu.Lock()
 	id := m.outputID
 	m.mu.Unlock()
 
-	speaker, err := openSpeaker(id)
+	speaker, err := openSpeakerFn(id)
 	if err != nil {
 		return fmt.Errorf("open speaker: %w", err)
 	}
@@ -423,7 +455,7 @@ func (m *Manager) rewireSpeaker(call *meowcaller.Call) error {
 	call.Receive(speaker)
 	m.mu.Lock()
 	old := m.speaker
-	if m.call != call {
+	if m.call != call || m.media != call {
 		m.mu.Unlock()
 		_ = speaker.Close()
 		return nil
