@@ -20,7 +20,10 @@ import (
 // EditableText interfaces) and setSearchHint its accessible name. A
 // GtkSearchEntry was not used: it consumes Escape itself (stop-search), so
 // Escape in the field would no longer leave the archived list or close the
-// side panel, and it brings its own icons and frame.
+// side panel, and it brings its own icons and frame. It would not read
+// differently either: AT-SPI has no search box role, and GTK 4.24 maps
+// the search-box role (GtkSearchEntry's too) to "entry"; the accessible
+// role-description is not exported (TestSearchFieldRoleIsSearchEntryRole).
 //
 // Rows. A list item exposes no activation to AT-SPI: its Action interface
 // lists only the enabled parameterless actions of the GtkListItemWidget
