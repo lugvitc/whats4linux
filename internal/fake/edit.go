@@ -57,7 +57,7 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 		return model.Message{}, err
 	}
 	old := b.msgs[chatID][i]
-	if !view.CanEdit(old, *chat, old.At) {
+	if !view.CanEdit(old, *chat, false, old.At) {
 		return model.Message{}, fmt.Errorf("fake: edit %s: %w", messageID, model.ErrNotAllowed)
 	}
 	if b.opts.Now().Sub(old.At) >= editServerWindow {

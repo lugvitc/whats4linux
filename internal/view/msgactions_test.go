@@ -77,11 +77,14 @@ func TestCanReplyReactPinInfo(t *testing.T) {
 	)
 	for _, r := range rows {
 		c := model.Chat{Kind: r.kind}
-		if CanReply(r.m, c, false) != r.reply || CanReact(r.m, c) != r.react || CanPin(r.m, c) != r.pin {
-			t.Errorf("%s kind %d: reply=%v react=%v pin=%v", r.name, r.kind, CanReply(r.m, c, false), CanReact(r.m, c), CanPin(r.m, c))
+		if CanReply(r.m, c, false) != r.reply || CanReact(r.m, c) != r.react || CanPin(r.m, c, false) != r.pin {
+			t.Errorf("%s kind %d: reply=%v react=%v pin=%v", r.name, r.kind, CanReply(r.m, c, false), CanReact(r.m, c), CanPin(r.m, c, false))
 		}
 		if CanReply(r.m, c, true) {
 			t.Errorf("%s kind %d: reply offered in a send-locked chat", r.name, r.kind)
+		}
+		if CanPin(r.m, c, true) {
+			t.Errorf("%s kind %d: pin offered in a send-locked chat", r.name, r.kind)
 		}
 		own := r.m
 		own.FromMe = true
@@ -109,6 +112,32 @@ func TestCanReplyLocked(t *testing.T) {
 		}
 		if CanReply(m, chat, true) {
 			t.Errorf("%+v: reply offered when locked", chat)
+		}
+	}
+}
+
+// A send-locked chat offers no Pin/Unpin (whatsmeow refuses a pin from a
+// non-admin in an admins-only group; a left group or blocked contact
+// cannot take it either) and no Edit (an edit is a protocol message,
+// refused the same way).
+func TestCanPinEditLocked(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	m := model.Message{ID: "1", Kind: model.KindText, Text: "hi", Status: model.StatusRead, At: now.Add(-time.Minute)}
+	own := m
+	own.FromMe = true
+	for _, chat := range []model.Chat{
+		{Kind: model.ChatGroup},
+		{Kind: model.ChatGroup, IsDefaultSub: true, ParentJID: "p@g.us"},
+		{Kind: model.ChatDirect},
+	} {
+		if !CanPin(m, chat, false) || !CanEdit(own, chat, false, now) {
+			t.Errorf("%+v: pin/edit hidden when unlocked", chat)
+		}
+		if CanPin(m, chat, true) || CanPin(own, chat, true) {
+			t.Errorf("%+v: pin offered when locked", chat)
+		}
+		if CanEdit(own, chat, true, now) {
+			t.Errorf("%+v: edit offered when locked", chat)
 		}
 	}
 }

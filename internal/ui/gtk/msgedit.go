@@ -80,9 +80,10 @@ func editorOf(h *Host) model.MessageEditor {
 }
 
 // editVisible: the backend edits and view.CanEdit allows it by the
-// server-time estimate.
+// server-time estimate; not while the chat is send-locked.
 func editVisible(a MessageActionCtx) bool {
-	return editorOf(a.Host) != nil && view.CanEdit(a.Msg, a.Chat, serverNowOf(a.Host))
+	return editorOf(a.Host) != nil &&
+		view.CanEdit(a.Msg, a.Chat, sendLocked(a.Host, a.Chat.ID), serverNowOf(a.Host))
 }
 
 // editBar is the "edit" composer accessory: the message being edited and
@@ -211,15 +212,15 @@ func editBarOf(h *Host) *editBar {
 	return nil
 }
 
-// startEdit puts the composer in edit mode for m of chat (the open chat):
-// an active reply is dropped and the composer focused. It reports whether
-// the edit started. Main thread.
+// startEdit puts the composer in edit mode for m of chat (the open chat,
+// not send-locked): an active reply is dropped and the composer focused.
+// It reports whether the edit started. Main thread.
 func startEdit(h *Host, chat model.Chat, m model.Message) bool {
 	eb := editBarOf(h)
 	if eb == nil || chat.ID == "" || m.ID == "" || (m.ChatID != "" && m.ChatID != chat.ID) {
 		return false
 	}
-	if open, ok := h.OpenChat(); !ok || open.ID != chat.ID {
+	if open, ok := h.OpenChat(); !ok || open.ID != chat.ID || sendLocked(h, chat.ID) {
 		return false
 	}
 	if h.chat.pending[chat.ID] != nil { // a send of this chat is in flight
