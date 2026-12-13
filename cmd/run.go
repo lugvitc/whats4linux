@@ -27,7 +27,7 @@ func run() cli.ActionFunc {
 			return cli.NewExitError(fmt.Sprintf("%s: %v", APP_NAME, err), exitUsage)
 		}
 		cfg.opts.AutoRenderer = autoRenderer(lookupEnv)
-		stopProfiling := startProfiling(lookupEnv, cli.ErrWriter) // W4L_PPROF, W4L_MEMLIMIT
+		stopProfiling := startProfiling(lookupEnv, cli.ErrWriter) // W4L_PPROF
 		defer stopProfiling()
 		if cfg.scenario != "" {
 			return exitErr(runFake(cfg))

@@ -3,10 +3,8 @@ package cmd
 import (
 	"bytes"
 	"io"
-	"math"
 	"net"
 	"net/http"
-	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -47,55 +45,12 @@ func TestProfilingAddr(t *testing.T) {
 	}
 }
 
-func TestParseMemLimit(t *testing.T) {
-	good := map[string]int64{
-		"16777216": 16 << 20,
-		"512MiB":   512 << 20,
-		"512mib":   512 << 20,
-		"512MB":    512 << 20,
-		"512M":     512 << 20,
-		"1GiB":     1 << 30,
-		"1.5GiB":   3 << 29,
-		"2G":       2 << 30,
-		"16384KiB": 16 << 20,
-		"16384k":   16 << 20,
-		" 300MiB ": 300 << 20,
-		"300 MiB":  300 << 20,
-		"1TiB":     1 << 40,
-		"16MiB":    16 << 20,
-	}
-	for in, want := range good {
-		got, err := parseMemLimit(in)
-		if err != nil || got != want {
-			t.Errorf("parseMemLimit(%q) = %d, %v; want %d", in, got, err, want)
-		}
-	}
-	bad := []string{"", "0", "-1", "-5MiB", "abc", "12XB", "MiB", "1e3", "NaN", "Inf",
-		"99999999999999999999", "9999999TiB", "1.2.3MiB", "0.0000001", strings.Repeat("9", 400),
-		"100B", "64KiB", "15MiB", "1048576"} // below the 16 MiB floor
-	for _, in := range bad {
-		if got, err := parseMemLimit(in); err == nil {
-			t.Errorf("parseMemLimit(%q) = %d, want an error", in, got)
-		}
-	}
-}
-
-// restoreMemLimit puts the process's memory limit back after a test.
-func restoreMemLimit(t *testing.T) {
-	prev := debug.SetMemoryLimit(-1)
-	t.Cleanup(func() { debug.SetMemoryLimit(prev) })
-}
-
 func TestStartProfilingOffByDefault(t *testing.T) {
-	restoreMemLimit(t)
 	var log bytes.Buffer
 	stop := startProfiling(envOf(nil), &log)
 	defer stop()
-	if log.Len() != 0 {
-		t.Errorf("logged %q with nothing set", log.String())
-	}
-	if got := debug.SetMemoryLimit(-1); got != math.MaxInt64 {
-		t.Errorf("memory limit changed to %d", got)
+	if log.Len() != 0 || profilingListenAddr() != "" {
+		t.Errorf("logged %q / listening on %q with nothing set", log.String(), profilingListenAddr())
 	}
 }
 
@@ -116,8 +71,8 @@ func TestStartProfilingServesPprof(t *testing.T) {
 	if addr == "" {
 		t.Fatalf("not listening; log %q", log.String())
 	}
-	if !strings.Contains(log.String(), addr) {
-		t.Errorf("log %q does not name the address %s", log.String(), addr)
+	if !strings.Contains(log.String(), addr) || !strings.Contains(log.String(), "warning") {
+		t.Errorf("log %q: want a warning naming the address %s", log.String(), addr)
 	}
 	c := &http.Client{Timeout: 10 * time.Second}
 	for _, path := range []string{"/debug/pprof/", "/debug/pprof/heap?debug=1", "/debug/pprof/cmdline"} {
@@ -167,52 +122,75 @@ func TestStartProfilingBusyPort(t *testing.T) {
 	}
 }
 
-func TestStartProfilingMemLimit(t *testing.T) {
-	restoreMemLimit(t)
-	var log bytes.Buffer
-	stop := startProfiling(envOf(map[string]string{envMemLimit: "300MiB"}), &log)
-	defer stop()
-	if got := debug.SetMemoryLimit(-1); got != 300<<20 {
-		t.Errorf("memory limit %d, want %d", got, 300<<20)
-	}
-	if !strings.Contains(log.String(), envMemLimit) {
-		t.Errorf("log %q does not mention %s", log.String(), envMemLimit)
-	}
-}
-
-func TestStartProfilingBadMemLimit(t *testing.T) {
-	restoreMemLimit(t)
-	var log bytes.Buffer
-	stop := startProfiling(envOf(map[string]string{envMemLimit: "lots"}), &log)
-	defer stop()
-	if got := debug.SetMemoryLimit(-1); got != math.MaxInt64 {
-		t.Errorf("memory limit changed to %d", got)
-	}
-	if !strings.Contains(log.String(), envMemLimit) {
-		t.Errorf("log %q: want the parse error", log.String())
-	}
-}
-
 // The root action starts profiling (from the environment) for the run
 // and stops it afterwards.
 func TestRootRunsWithProfiling(t *testing.T) {
-	restoreMemLimit(t)
 	prevLookup, prevReal := lookupEnv, startReal
 	t.Cleanup(func() { lookupEnv, startReal = prevLookup, prevReal })
-	lookupEnv = envOf(map[string]string{envPprof: "127.0.0.1:0", envMemLimit: "256MiB"})
+	lookupEnv = envOf(map[string]string{envPprof: "127.0.0.1:0"})
 	var during string
-	var limit int64
 	startReal = func(gtkConfig) int {
-		during, limit = profilingListenAddr(), debug.SetMemoryLimit(-1)
+		during = profilingListenAddr()
 		return 0
 	}
 	if err := runRoot(t); err != nil {
 		t.Fatal(err)
 	}
-	if during == "" || limit != 256<<20 {
-		t.Errorf("during the run: pprof %q, memory limit %d", during, limit)
+	if during == "" {
+		t.Error("pprof not on during the run")
 	}
 	if a := profilingListenAddr(); a != "" {
 		t.Errorf("pprof still on %s after the run", a)
+	}
+}
+
+// DNS rebinding: a web page whose host name resolves to 127.0.0.1 makes
+// the browser send its own name as Host; only loopback names are served.
+func TestProfilingRejectsForeignHost(t *testing.T) {
+	var log bytes.Buffer
+	stop := startProfiling(envOf(map[string]string{envPprof: "127.0.0.1:0"}), &log)
+	defer stop()
+	addr := profilingListenAddr()
+	if addr == "" {
+		t.Fatalf("not listening; log %q", log.String())
+	}
+	_, port, _ := net.SplitHostPort(addr)
+	c := &http.Client{Timeout: 10 * time.Second}
+	for host, want := range map[string]int{
+		"evil.example:" + port: http.StatusForbidden,
+		"evil.example":         http.StatusForbidden,
+		"127.0.0.1.nip.io":     http.StatusForbidden,
+		"localhost.evil.com":   http.StatusForbidden,
+		"10.0.0.1:" + port:     http.StatusForbidden,
+		"localhost:" + port:    http.StatusOK,
+		"LOCALHOST:" + port:    http.StatusOK,
+		"127.0.0.1:" + port:    http.StatusOK,
+		"127.0.0.1":            http.StatusOK,
+		"[::1]:" + port:        http.StatusOK,
+	} {
+		req, err := http.NewRequest(http.MethodGet, "http://"+addr+"/debug/pprof/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("Host %q: %d, want %d", host, resp.StatusCode, want)
+		}
+	}
+}
+
+func TestLoopbackHost(t *testing.T) {
+	for host, want := range map[string]bool{
+		"localhost": true, "localhost:1": true, "127.0.0.1": true, "127.5.6.7:80": true, "[::1]:9": true, "::1": true,
+		"": false, "evil.example": false, "0.0.0.0:1": false, "[::]:1": false, "localhost.": false, "[fe80::1%lo]:1": false,
+	} {
+		if got := loopbackHost(host); got != want {
+			t.Errorf("loopbackHost(%q) = %v, want %v", host, got, want)
+		}
 	}
 }
