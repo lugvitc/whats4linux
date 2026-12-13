@@ -558,7 +558,12 @@ func hyprKey(ctx context.Context, class, key string) {
 
 // Real key events (Hyprland send_shortcut) through a ListBox list: arrows
 // move the focus without selecting a row, Enter still opens it.
+// send_shortcut briefly moves the desktop's keyboard focus to the test
+// window, so it only runs when asked for (W4L_REAL_KEYS=1).
 func TestListBoxRealKeysDoNotSelect(t *testing.T) {
+	if os.Getenv("W4L_REAL_KEYS") != "1" {
+		t.Skip("set W4L_REAL_KEYS=1 to send real keys through Hyprland")
+	}
 	if os.Getenv("HYPRLAND_INSTANCE_SIGNATURE") == "" {
 		t.Skip("not on Hyprland")
 	}

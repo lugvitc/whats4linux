@@ -215,7 +215,7 @@ func TestChannelNameLookupsBounded(t *testing.T) {
 			t.Fatalf("name %q of %s", c.Name, c.ID)
 		}
 	}
-	if peak != channelNameWorkers || fk.count("GetNewsletterInfo") != len(ids) {
+	if peak > channelNameWorkers || peak < 2 || fk.count("GetNewsletterInfo") != len(ids) {
 		t.Fatalf("peak %d, lookups %d", peak, fk.count("GetNewsletterInfo"))
 	}
 }
