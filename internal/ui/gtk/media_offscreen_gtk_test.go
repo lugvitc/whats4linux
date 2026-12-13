@@ -96,3 +96,26 @@ func TestGalleryTilePixelsOnlyOnScreen(t *testing.T) {
 	pumpUntil(t, "tile picture back", func() bool { return tile.hasThumb && tile.pic.Paintable() != nil })
 	tile.unbind()
 }
+
+// A video poster is the embedded preview (about 100 px): it is decoded at
+// its own size and GtkPicture scales it into the box, like an image's
+// thumbnail; upscaled into the 330 px box first it took 8× the pixels.
+func TestVideoPosterKeepsThumbnailSize(t *testing.T) {
+	testUI(t)
+	registerMediaForTest(t)
+	dir := t.TempDir()
+	c := mediaContext(&stubBackend{})
+	v := newVideoPart(c.host()).(*videoPart)
+	showInWindow(t, v.Root())
+	thumb := writeColorPNG(t, dir, "poster.png", 96, 54, color.NRGBA{0, 0, 255, 255})
+	m := model.Message{ID: "v", ChatID: "c@s.whatsapp.net", Kind: model.KindVideo,
+		Media: &model.Media{Mime: "video/mp4", Width: 1920, Height: 1080, State: model.MediaRemote, ThumbPath: thumb, Duration: 5}}
+	if !v.Bind(BubbleBinding{Host: c.host(), Msg: m}) {
+		t.Fatal("bind refused")
+	}
+	pumpUntil(t, "poster", func() bool { return v.thumb != nil && v.thumb.Tex != nil })
+	if s := max(v.pic.ScaleFactor(), 1); v.thumb.W > 96*s || v.thumb.H > 54*s {
+		t.Errorf("poster decoded at %d×%d from a 96×54 preview", v.thumb.W, v.thumb.H)
+	}
+	v.Unbind()
+}
