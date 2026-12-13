@@ -124,9 +124,10 @@ func fitSize(iw, ih, vw, vh int) (int, int) {
 // lightboxDecodeBox is the device-pixel box a full picture is decoded
 // into for a viewport of vw×vh logical pixels at scale and zoom (clamped
 // to minZoom..maxZoom): what the view shows now, at most maxLightboxDecode
-// a side (decodes never upscale). Zooming in decodes again
-// (maybeRedecode), so a 12 MP photo is held at full resolution only while
-// zoomed.
+// a side (decodes never upscale). The picture is decoded again
+// (maybeRedecode) once a zoom in rests, and at the shown size again a
+// while after zooming back out, so a 12 MP photo is held at full
+// resolution only while zoomed.
 func lightboxDecodeBox(vw, vh, scale int, zoom float64) (int, int) {
 	scale = max(scale, 1)
 	if !finite(zoom) {

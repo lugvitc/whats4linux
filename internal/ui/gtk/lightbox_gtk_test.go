@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -801,11 +802,33 @@ func TestLightboxZoomRedecodes(t *testing.T) {
 	if fit := lb.tex.W; fit >= 640 {
 		t.Fatalf("fitted decode %d wide: decoded for the largest zoom up front", fit)
 	}
-	lb.zoomCentre(maxZoom)
+	// Zooming in step by step (keys, wheel notches) decodes once the zoom
+	// rests, not at every 25 % step.
+	var decodes atomic.Int32
+	orig := lb.loader.decode
+	lb.loader.decode = func(ctx context.Context, k textureKey) (decodeResult, error) {
+		decodes.Add(1)
+		return orig(ctx, k)
+	}
+	for lb.z.Scale < maxZoom {
+		lb.zoomCentre(zoomStep)
+		pumpFor(20 * time.Millisecond)
+	}
 	if lb.tex == nil {
 		t.Fatal("picture dropped while zooming")
 	}
 	pumpUntil(t, "zoomed decode", func() bool { return lb.full && lb.settled() && lb.tex.W == 640 })
+	if n := decodes.Load(); n != 1 {
+		t.Errorf("zooming 1× → 4× decoded %d times, want once", n)
+	}
+	zoomBox := lb.fullBox
+	// Zoomed back out, the picture is decoded at the shown size again (after
+	// a pause): the full-resolution one is not kept.
+	lb.setZoom(fitZoom())
+	pumpUntil(t, "fitted again", func() bool { return lb.full && lb.settled() && lb.tex.W < 640 })
+	if _, ok := lb.loader.cache.Peek(imageRequest{Path: lb.fullPath, W: zoomBox[0], H: zoomBox[1], Scale: 1, Fit: fitContain}.key()); ok {
+		t.Error("the zoomed decode stays cached after zooming out")
+	}
 }
 
 func TestLightboxVideoWithoutFile(t *testing.T) {
