@@ -1,6 +1,7 @@
 package gtkui
 
 import (
+	"errors"
 	"log"
 	"slices"
 	"strings"
@@ -41,6 +42,8 @@ const (
 	updNew                      // incoming message: follow only if at bottom
 	updSent                     // own message appended: always go to bottom
 	updInPlace                  // status change: no scrolling
+	updWindow                   // timeline replaced by a window around a message: no following
+	updNewer                    // newer history appended to a window: keep position
 )
 
 // chatSurface is what the controller needs from the widgets. ChatView
@@ -53,6 +56,9 @@ type chatSurface interface {
 	namesChanged()         // a display name arrived: rebind visible rows
 	rebind(key string)     // re-render one row although its value compares equal
 	reveal(key string)     // scroll to a row and highlight it (JumpToMessage)
+	// setDetached tells whether the timeline is a window that does not
+	// reach the newest message (live messages are not shown meanwhile).
+	setDetached(detached bool)
 }
 
 // afterFunc runs f on the main thread after d unless stop is called first.
@@ -74,6 +80,12 @@ type chatController struct {
 	loadingOlder bool
 	hasMore      bool
 	olderBlocked time.Time
+	// A window around a message (showWindow) that does not reach the
+	// newest message is detached: hasNewer, paged towards the newest with
+	// loadNewer.
+	hasNewer     bool
+	loadingNewer bool
+	newerBlocked time.Time
 	early        map[string]model.MessageStatus
 
 	// after schedules main-thread timers (nil = time.AfterFunc + Post).
@@ -110,7 +122,7 @@ type chatController struct {
 
 	refreshing   bool // a newest-page refetch is in flight
 	refreshAgain bool // another refresh was asked for meanwhile
-	window       int  // bumps when a refresh restarts the timeline
+	window       int  // bumps when the timeline restarts (refresh gap, window, return to latest)
 
 	jumping *jumpRequest // JumpToMessage in progress
 }
@@ -121,6 +133,11 @@ type jumpRequest struct {
 	gen   int
 	pages int // older pages requested so far
 	done  func(found bool)
+	// windowed: a window around the message was asked for (it is not asked
+	// twice); windowing: that request is in flight.
+	windowed, windowing bool
+	// noPaging: only a window may bring the message (search results).
+	noPaging bool
 }
 
 // selfID is our own JID as fetched during a session.
@@ -140,12 +157,11 @@ func newChatController(c *Context, s chatSurface) *chatController {
 func (k *chatController) close() {
 	k.endJump(false)
 	k.gen++
-	k.window++
+	k.restart()
 	k.session.Add(1)
 	k.chat, k.isOpen = model.Chat{}, false
 	k.msgs, k.early = nil, nil
-	k.loaded, k.loadingOlder, k.hasMore = false, false, false
-	k.olderBlocked = time.Time{}
+	k.loaded, k.hasMore = false, false
 	k.refreshing, k.refreshAgain = false, false
 	k.resetRead()
 	k.typing.Reset(false)
@@ -196,10 +212,10 @@ func (k *chatController) open(chat model.Chat) {
 	k.flushRead() // receipts seen in the previous chat still go out
 	k.endJump(false)
 	k.gen++
+	k.restart()
 	k.chat, k.isOpen = chat, true
 	k.msgs, k.early = nil, nil
-	k.loaded, k.loadingOlder, k.hasMore = false, false, false
-	k.olderBlocked = time.Time{}
+	k.loaded, k.hasMore = false, false
 	k.refreshing, k.refreshAgain = false, false
 	k.resetRead()
 	k.typing.Reset(chat.Kind == model.ChatGroup)
@@ -207,18 +223,42 @@ func (k *chatController) open(chat model.Chat) {
 	k.loadSelf()
 	k.s.setRows(nil, updReset)
 	k.s.setLoading(true)
+	k.c.setActiveChat(chat.ID)
+	k.fetchFirstPage()
+}
 
-	gen, c, id := k.gen, k.c, chat.ID
-	c.setActiveChat(id)
+// restart starts a new timeline: pages in flight for the previous one are
+// dropped when they land (k.window), paging state is reset and the
+// timeline is attached to the newest message again.
+func (k *chatController) restart() {
+	k.window++
+	k.loadingOlder, k.loadingNewer = false, false
+	k.olderBlocked, k.newerBlocked = time.Time{}, time.Time{}
+	k.setDetached(false)
+}
+
+// setDetached records whether the timeline is a detached window and tells
+// the surface when that changes.
+func (k *chatController) setDetached(d bool) {
+	if k.hasNewer == d {
+		return
+	}
+	k.hasNewer = d
+	k.s.setDetached(d)
+}
+
+// fetchFirstPage fetches the newest page of the open chat (firstPage).
+func (k *chatController) fetchFirstPage() {
+	gen, win, c, id := k.gen, k.window, k.c, k.chat.ID
 	go func() {
 		msgs, err := c.Backend.FetchMessages(c.Ctx, id, chatPageSize, nil)
-		c.Post(func() { k.firstPage(gen, msgs, err) })
+		c.Post(func() { k.firstPage(gen, win, msgs, err) })
 	}()
 }
 
-func (k *chatController) firstPage(gen int, msgs []model.Message, err error) {
-	if gen != k.gen {
-		return // user switched chats meanwhile
+func (k *chatController) firstPage(gen, win int, msgs []model.Message, err error) {
+	if gen != k.gen || win != k.window {
+		return // user switched chats (or restarted the timeline) meanwhile
 	}
 	k.loaded = true
 	k.s.setLoading(false)
@@ -236,7 +276,8 @@ func (k *chatController) firstPage(gen int, msgs []model.Message, err error) {
 	// Live messages that arrived while the page was in flight are newer than
 	// the page; AppendNew also replaces any the page already contains.
 	k.msgs = k.withEarly(view.MergeMessages(msgs, k.msgs))
-	if len(msgs) > 0 {
+	if len(msgs) > 0 && !k.seeded {
+		// Once per open: back from a window, acknowledged rows stay read.
 		k.seedUnread(msgs, k.chat.Unread)
 	}
 	k.learnNames(k.msgs)
@@ -251,10 +292,7 @@ func (k *chatController) firstPage(gen int, msgs []model.Message, err error) {
 // loadOlder fetches the page before the oldest loaded message. It reports
 // whether a request was started.
 func (k *chatController) loadOlder() bool {
-	if !k.isOpen || !k.loaded || k.loadingOlder || !k.hasMore || len(k.msgs) == 0 {
-		return false
-	}
-	if !k.olderBlocked.IsZero() && k.now().Before(k.olderBlocked) {
+	if !k.canLoadOlder() {
 		return false
 	}
 	k.loadingOlder = true
@@ -273,8 +311,7 @@ func (k *chatController) olderPage(gen, win int, older []model.Message, err erro
 	}
 	defer k.continueJump()
 	if win != k.window {
-		k.loadingOlder = false // the timeline restarted meanwhile (mergeNewest)
-		return
+		return // the timeline restarted meanwhile (its paging state was reset)
 	}
 	k.loadingOlder = false
 	if err != nil {
@@ -310,6 +347,16 @@ func (k *chatController) apply(ev model.Event) {
 			return // older than the loaded window: paging brings it in order
 		}
 		known := k.has(m.ID)
+		if k.hasNewer && !known && k.afterWindow(m) {
+			if m.FromMe && m.Status == model.StatusPending {
+				// The echo of a send (any composer path): show it with
+				// the newest messages.
+				k.returnToLatest()
+			} else {
+				k.liveWhileDetached(m)
+				return
+			}
+		}
 		k.msgs = view.AppendNew(k.msgs, k.withEarly([]model.Message{m})[0])
 		k.learnNames([]model.Message{m})
 		if !m.FromMe {
@@ -324,7 +371,7 @@ func (k *chatController) apply(ev model.Event) {
 		if m.FromMe && m.Status == model.StatusPending {
 			upd = updSent // the backend's echo of our own send
 		}
-		k.publishIfLoaded(upd)
+		k.publishIfLoaded(k.liveUpdate(upd))
 	case model.EventMessageStatus:
 		if ev.ChatID != k.chat.ID || len(ev.MessageIDs) == 0 {
 			return
@@ -345,7 +392,7 @@ func (k *chatController) apply(ev model.Event) {
 			if view.IsRetime(old.At, ev.Message.At) {
 				upd = updNew // retimed (a send's server time) and re-placed: follow it at the bottom
 			}
-			k.publishIfLoaded(upd)
+			k.publishIfLoaded(k.liveUpdate(upd))
 		}
 	case model.EventMessageDeleted:
 		if ev.ChatID != k.chat.ID {
@@ -370,6 +417,173 @@ func (k *chatController) apply(ev model.Event) {
 		k.typing.Apply(ev, k.now())
 		k.typingChanged()
 	}
+}
+
+// liveWhileDetached handles a new message that is not in a detached
+// window: it is not shown (loadNewer or returnToLatest bring it in order)
+// but an incoming one is unread, so its receipt goes out once it is seen.
+func (k *chatController) liveWhileDetached(m model.Message) {
+	k.learnNames([]model.Message{m})
+	if m.FromMe {
+		return
+	}
+	k.markUnread(m.ID)
+	if k.typing.Stop(m.SenderID) {
+		k.typingChanged()
+	}
+}
+
+// afterWindow reports whether m is newer than the newest loaded message
+// (a message inside a window's range is inserted in place).
+func (k *chatController) afterWindow(m model.Message) bool {
+	return len(k.msgs) == 0 || !model.CursorOf(m).Before(model.CursorOf(k.msgs[len(k.msgs)-1]))
+}
+
+// liveUpdate is upd for a live change: a detached window never follows the
+// bottom (the newest messages are not there).
+func (k *chatController) liveUpdate(upd rowUpdate) rowUpdate {
+	if k.hasNewer && (upd == updNew || upd == updSent) {
+		return updInPlace
+	}
+	return upd
+}
+
+// --- windows (detached timelines) ---
+
+// windower is the backend's model.MessageWindower, or nil.
+func (k *chatController) windower() model.MessageWindower {
+	mw, _ := k.c.Backend.(model.MessageWindower)
+	return mw
+}
+
+// showWindow reveals message id: at once when it is loaded, else in a
+// window of stored history around it that replaces the timeline (search
+// results). done reports whether it was revealed; a newer jump, a chat
+// switch or logout ends it with false.
+func (k *chatController) showWindow(id string, done func(found bool)) {
+	if !k.isOpen || (k.windower() == nil && !k.has(id)) {
+		done(false)
+		return
+	}
+	k.endJump(false)
+	k.jumping = &jumpRequest{id: id, gen: k.gen, done: done, noPaging: true}
+	k.continueJump()
+}
+
+// loadWindow asks for the window around j's message (windowLoaded).
+func (k *chatController) loadWindow(j *jumpRequest, mw model.MessageWindower) {
+	j.windowed, j.windowing = true, true
+	c, chatID := k.c, k.chat.ID
+	go func() {
+		msgs, hasOlder, hasNewer, err := mw.MessagesAround(c.Ctx, chatID, j.id, model.DefaultWindowRadius)
+		c.Post(func() { k.windowLoaded(j, msgs, hasOlder, hasNewer, err) })
+	}()
+}
+
+// windowLoaded replaces the timeline with a window around j's message and
+// continues j (which reveals it). A message that is not stored lets j go
+// on paging older history (the phone may still have it).
+func (k *chatController) windowLoaded(j *jumpRequest, msgs []model.Message, hasOlder, hasNewer bool, err error) {
+	if k.jumping != j || j.gen != k.gen {
+		return // superseded, chat switched or logged out meanwhile
+	}
+	j.windowing = false
+	if err == nil && len(msgs) == 0 {
+		err = model.ErrNotFound
+	}
+	if err != nil {
+		if !errors.Is(err, model.ErrNotFound) {
+			if k.c.Ctx.Err() == nil {
+				log.Printf("chat %s: message window: %v", k.chat.ID, err)
+			}
+			k.endJump(false)
+			return
+		}
+		k.continueJump()
+		return
+	}
+	if !hasNewer {
+		// The window reaches the newest stored message: keep live messages
+		// that arrived after it was read.
+		last := model.CursorOf(msgs[len(msgs)-1])
+		var tail []model.Message
+		for _, m := range k.msgs {
+			if last.Before(model.CursorOf(m)) {
+				tail = append(tail, m)
+			}
+		}
+		msgs = view.MergeMessages(msgs, tail)
+	}
+	k.flushRead() // receipts of rows seen in the replaced timeline go out now
+	k.restart()
+	k.msgs = k.withEarly(msgs)
+	k.hasMore = hasOlder
+	k.setDetached(hasNewer)
+	k.learnNames(msgs)
+	k.publish(updWindow)
+	k.continueJump()
+}
+
+// loadNewer fetches the page after the newest loaded message of a detached
+// window. It reports whether a request was started.
+func (k *chatController) loadNewer() bool {
+	mw := k.windower()
+	if !k.isOpen || !k.loaded || !k.hasNewer || k.loadingNewer || len(k.msgs) == 0 || mw == nil {
+		return false
+	}
+	if !k.newerBlocked.IsZero() && k.now().Before(k.newerBlocked) {
+		return false
+	}
+	k.loadingNewer = true
+	gen, win, c, id := k.gen, k.window, k.c, k.chat.ID
+	cur := model.CursorOf(k.msgs[len(k.msgs)-1])
+	go func() {
+		newer, more, err := mw.MessagesAfter(c.Ctx, id, chatPageSize, cur)
+		c.Post(func() { k.newerPage(gen, win, newer, more, err) })
+	}()
+	return true
+}
+
+func (k *chatController) newerPage(gen, win int, newer []model.Message, more bool, err error) {
+	if gen != k.gen || win != k.window {
+		return // another chat or timeline meanwhile
+	}
+	k.loadingNewer = false
+	if err != nil {
+		if k.c.Ctx.Err() == nil {
+			log.Printf("chat %s: fetch newer messages: %v", k.chat.ID, err)
+		}
+		k.newerBlocked = k.now().Add(olderRetryDelay)
+		return
+	}
+	k.newerBlocked = time.Time{}
+	if len(newer) > 0 {
+		k.msgs = view.MergeMessages(k.msgs, k.withEarly(newer))
+		k.learnNames(newer)
+		k.publish(updNewer)
+	}
+	if !more {
+		k.setDetached(false) // the newest message is loaded: live messages show again
+		if k.refreshAgain {
+			k.refreshAgain = false
+			k.refresh()
+		}
+	}
+}
+
+// returnToLatest leaves a detached window for the newest page (the "Return
+// to latest messages" button, a send). Unread messages stay unread and
+// acknowledged ones read: the chat's unread count is not seeded again.
+func (k *chatController) returnToLatest() {
+	if !k.isOpen || !k.loaded || !k.hasNewer {
+		return
+	}
+	k.endJump(false)
+	k.flushRead()
+	k.restart()
+	k.msgs, k.loaded, k.hasMore = nil, false, false
+	k.s.setLoading(true)
+	k.fetchFirstPage()
 }
 
 // --- typing ---
@@ -714,24 +928,28 @@ func (k *chatController) refresh() {
 	if !k.isOpen {
 		return
 	}
-	if !k.loaded || k.refreshing {
-		k.refreshAgain = true // after the first page / the running refresh
+	if !k.loaded || k.refreshing || k.hasNewer {
+		// After the first page / the running refresh / the detached
+		// window reaching the newest message.
+		k.refreshAgain = true
 		return
 	}
 	k.refreshing = true
-	gen, c, id := k.gen, k.c, k.chat.ID
+	gen, win, c, id := k.gen, k.window, k.c, k.chat.ID
 	go func() {
 		msgs, err := c.Backend.FetchMessages(c.Ctx, id, chatPageSize, nil)
-		c.Post(func() { k.refreshed(gen, msgs, err) })
+		c.Post(func() { k.refreshed(gen, win, msgs, err) })
 	}()
 }
 
-func (k *chatController) refreshed(gen int, page []model.Message, err error) {
+func (k *chatController) refreshed(gen, win int, page []model.Message, err error) {
 	if gen != k.gen {
 		return
 	}
 	k.refreshing = false
 	switch {
+	case win != k.window:
+		k.refreshAgain = true // for the new timeline (deferred while detached)
 	case err != nil:
 		if k.c.Ctx.Err() == nil {
 			log.Printf("chat %s: refresh messages: %v", k.chat.ID, err)
@@ -773,9 +991,9 @@ func (k *chatController) mergeNewest(page []model.Message) {
 		}
 	}
 	if len(page) >= chatPageSize && readPoint.Before(model.CursorOf(page[0])) {
+		k.restart() // an older page in flight belongs to the old timeline
 		k.msgs = page
 		k.hasMore = true
-		k.window++ // an older page in flight belongs to the old timeline
 		k.publish(updReset)
 		return
 	}
@@ -799,6 +1017,7 @@ func (k *chatController) sendWith(text string, opts model.SendOptions, finished 
 	if !k.isOpen || strings.TrimSpace(text) == "" {
 		return false
 	}
+	k.returnToLatest() // a detached window shows the sent message with the newest ones
 	gen, c, id := k.gen, k.c, k.chat.ID
 	ma, withOpts := c.Backend.(model.MessageActions)
 	withOpts = withOpts && !opts.IsZero()
@@ -932,14 +1151,24 @@ func (k *chatController) continueJump() {
 		j.done(true)
 		return
 	}
-	if k.loadingOlder {
-		return // olderPage brings us back
+	if j.windowing || (k.loadingOlder && !j.noPaging) {
+		return // windowLoaded / olderPage brings us back
 	}
-	if j.pages >= maxJumpPages || !k.loadOlder() {
+	if mw := k.windower(); mw != nil && !j.windowed && j.noPaging {
+		k.loadWindow(j, mw)
+		return
+	}
+	if j.noPaging || j.pages >= maxJumpPages || !k.loadOlder() {
 		k.endJump(false)
 		return
 	}
 	j.pages++
+}
+
+// canLoadOlder reports whether loadOlder would start a request now.
+func (k *chatController) canLoadOlder() bool {
+	return k.isOpen && k.loaded && !k.loadingOlder && k.hasMore && len(k.msgs) > 0 &&
+		(k.olderBlocked.IsZero() || !k.now().Before(k.olderBlocked))
 }
 
 // endJump ends a pending jump with found.
