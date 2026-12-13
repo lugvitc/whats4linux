@@ -35,11 +35,13 @@ func (b *Backend) handleHistorySync(v *events.HistorySync) {
 	// chunks (FULL, PUSH_NAME …) would overwrite counts changed since.
 	seed := syncType == waHistorySync.HistorySync_INITIAL_BOOTSTRAP || syncType == waHistorySync.HistorySync_RECENT
 	stored := 0
+	var previews previewStats
 	for _, conv := range data.GetConversations() {
 		chatJID, err := types.ParseJID(conv.GetID())
 		if err != nil || chatJID.IsEmpty() {
 			continue
 		}
+		previews = previews.add(historyPreviews(conv))
 		stored += b.storeConversation(chatJID, conv)
 		b.runHistoryHooks(conv)
 		if onDemand {
@@ -47,6 +49,10 @@ func (b *Backend) handleHistorySync(v *events.HistorySync) {
 		} else if seed && b.seedUnread(b.canon(chatJID).String(), conv) {
 			stored++
 		}
+	}
+	if previews.media > 0 {
+		b.log.Infof("history sync %s: %d photos/videos, %d with an embedded preview, %d with only a server thumbnail",
+			syncType, previews.media, previews.inline, previews.serverOnly)
 	}
 	// The contacts' current status updates travel apart from the
 	// conversations.
