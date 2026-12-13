@@ -128,3 +128,18 @@ func TestEditMessageRevertKeepsNewerEdit(t *testing.T) {
 		t.Fatalf("result %+v", got)
 	}
 }
+
+// A store that fails while reverting leaves the result at the old message.
+func TestEditMessageRevertStoreFailure(t *testing.T) {
+	b, g, _, _ := newActionFake(t)
+	seedRow(t, b, ownRow(actDM, "m1", t0.Add(-time.Minute), "old"))
+	drain(b)
+	g.fakeWA.send = func(context.Context, types.JID, *waE2E.Message, whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		breakStore(t, b)
+		return whatsmeow.SendResponse{}, errors.New("boom")
+	}
+	got, err := b.EditMessage(context.Background(), actDM, "m1", "new")
+	if err == nil || errors.Is(err, model.ErrUnconfirmed) || got.Text != "old" || got.ID != "m1" {
+		t.Fatalf("got %+v err %v", got, err)
+	}
+}

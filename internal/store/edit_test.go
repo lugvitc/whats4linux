@@ -81,3 +81,12 @@ func TestRestoreTextOnlyOverOptimisticText(t *testing.T) {
 		t.Fatalf("restored %+v", got)
 	}
 }
+
+func TestRestoreTextClosedStore(t *testing.T) {
+	s := newTestStore(t)
+	mustSave(t, s, msg("c@s.whatsapp.net", "1", 10, "x"))
+	_ = s.Close()
+	if ok, err := s.RestoreText("c@s.whatsapp.net", "1", "x", "y", nil, false); err == nil || ok {
+		t.Fatalf("closed store: %v %v", ok, err)
+	}
+}
