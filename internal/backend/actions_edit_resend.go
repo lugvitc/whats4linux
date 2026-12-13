@@ -29,8 +29,9 @@ import (
 // and Logout drops the queue (per-session state) and cancels a re-send in
 // flight (op).
 
-// editResendTimeout bounds one re-send (like the UI's edit save).
-const editResendTimeout = 3 * time.Minute
+// editResendTimeout bounds one re-send (like the UI's edit save); a
+// variable so tests can lower it.
+var editResendTimeout = 3 * time.Minute
 
 // editResendAttempts caps the re-sends of one edit: the first (at once or
 // at the next connection) and one more after the next connection when the
@@ -149,25 +150,32 @@ func (b *Backend) resendEdit(r *editResends, e queuedEdit) {
 	}
 	if _, err := b.sendMutated(ctx, e.chat, e.msg, whatsmeow.SendRequestExtra{}); err != nil {
 		b.log.Warnf("edit %s/%s: re-send failed: %v", chat, e.id, err)
-		b.requeueEditResend(ctx, r, k, e, err)
+		b.requeueEditResend(ctx, r, k, run, e, err)
 		return
 	}
 	b.log.Infof("edit %s/%s: re-sent after an unconfirmed send", chat, e.id)
 }
 
-// requeueEditResend queues e (whose re-send with ctx failed with err) for
-// the next connection when the failure may be the link's (sendMayHaveLeft,
-// or the client is no longer connected) and attempts remain. A cancelled
-// re-send (a new edit, revoke or deletion of the message, or Logout) is not
-// queued again: ctx is checked under r.mu, which cancelEditResend holds
-// while cancelling, and a new edit queues its own entry only after that.
-func (b *Backend) requeueEditResend(ctx context.Context, r *editResends, k string, e queuedEdit, err error) {
+// requeueEditResend queues e (whose re-send run with ctx failed with err)
+// for the next connection when the failure may be the link's
+// (sendMayHaveLeft, or the client is no longer connected) and attempts
+// remain. A cancelled re-send (a new edit, revoke or deletion of the
+// message) is not queued again: under r.mu it must still be the running
+// one of k (cancelEditResend removes it under the same lock), whatever its
+// ctx error (one whose deadline passed first stays DeadlineExceeded after
+// the cancel), and nothing may be queued for k already (an entry there is
+// newer: a new edit queues its own only after cancelling this run). Nor
+// one cancelled by Logout (context.Canceled).
+func (b *Backend) requeueEditResend(ctx context.Context, r *editResends, k string, run *resendRun, e queuedEdit, err error) {
 	if e.attempts >= editResendAttempts || !sendMayHaveLeft(err) && connected(b.client()) {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if errors.Is(ctx.Err(), context.Canceled) {
+	if errors.Is(ctx.Err(), context.Canceled) || r.running[k] != run {
+		return
+	}
+	if _, newer := r.queued[k]; newer {
 		return
 	}
 	r.queued[k] = e
