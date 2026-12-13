@@ -173,10 +173,21 @@ func TestGalleryTabsLoad(t *testing.T) {
 			if len(tiles) != fake.M5GalleryMedia {
 				return false
 			}
-			for id, tl := range tiles {
-				if !tl.hasThumb {
-					return id == "" // wait for thumbnails
+			// Tiles on screen show their thumbnails; off-screen ones (the
+			// window the compositor grants may be short) hold none.
+			mapped := 0
+			for _, tl := range tiles {
+				switch {
+				case tl.root.Mapped() && !tl.hasThumb:
+					return false // wait for thumbnails
+				case tl.root.Mapped():
+					mapped++
+				case tl.hasThumb:
+					failf("off-screen tile %s holds its picture", tl.m.ID)
 				}
+			}
+			if mapped == 0 {
+				return false
 			}
 			if !hasLabel(tiles["m5-gif"].root, "GIF") || !hasLabel(tiles["m5-video"].root, "0:01") {
 				failf("badges")

@@ -79,7 +79,7 @@ type galleryTile struct {
 	state    galleryThumbState
 	side     int
 	job      *galleryThumbJob
-	retry    bool // the load was dropped or stopped off screen: reload when mapped
+	retry    bool // bound off screen, or the load was dropped or stopped off screen: load when mapped
 	shown    int  // the side the shown picture was decoded at
 	activate func(m model.Message)
 }
@@ -140,7 +140,9 @@ func newGalleryTile(side int, activate func(m model.Message)) *galleryTile {
 			t.pic.SetPaintable(nil)
 			t.hasThumb, t.shown, t.retry = false, 0, true
 			t.setState(galleryThumbLoading)
-		case t.job.busy():
+		case t.job != nil && !t.job.stopped && !t.job.finished:
+			// Still loading (a decode or a backend step): stop, resume
+			// when mapped.
 			t.stopJob()
 			t.retry = true
 		}
@@ -172,7 +174,11 @@ func (t *galleryTile) bind(h *Host, chatID string, m model.Message) {
 	t.badgeTxt.SetVisible(t.badgeTxt.Text() != "")
 	t.play.SetVisible(video && !gif)
 	t.badge.SetVisible(video)
-	t.load()
+	if t.root.Mapped() {
+		t.load()
+	} else {
+		t.retry = true // loaded when it comes on screen
+	}
 }
 
 func (t *galleryTile) load() {
