@@ -161,7 +161,10 @@ func mergeUpdate(old, m model.Message) model.Message {
 	m.Poll = keepAux(m.Poll, old.Poll)
 	m.Contact = keepAux(m.Contact, old.Contact)
 	if !m.Edited {
+		// An edit drops the old text's preview and business card (the
+		// store deletes an edited message's card).
 		m.LinkPreview = keepAux(m.LinkPreview, old.LinkPreview)
+		m.Card = keepAux(m.Card, old.Card)
 	}
 	m.Reactions = keepAux(m.Reactions, old.Reactions)
 	return m

@@ -124,6 +124,9 @@ type Message struct {
 	Contact     *ContactCard // KindContact
 	LinkPreview *LinkPreview // text with a preview card
 	Reactions   *ReactionSet // nil = none loaded; empty Items = none
+	// Card is the business card (buttons, list, template, interactive) of
+	// the message; nil = none. Never set on deleted or edited messages.
+	Card *BusinessCard
 
 	// Reply snippet (messages.reply_to_kind / reply_to_text): what the
 	// reply's ContextInfo said about the quoted message, kept so a reply to
