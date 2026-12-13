@@ -14,18 +14,29 @@ import (
 )
 
 // contactName picks the best display name of a contact ("" when none),
-// as valid UTF-8.
+// as valid UTF-8: address book name, first name, push name, then the
+// business name. Blank names (blankName: white space, invisible
+// characters) are skipped.
 func contactName(info types.ContactInfo) string {
-	switch {
-	case info.FullName != "":
-		return validUTF8(info.FullName)
-	case info.FirstName != "":
-		return validUTF8(info.FirstName)
-	case info.PushName != "":
-		return validUTF8(info.PushName)
-	default:
-		return validUTF8(info.BusinessName)
+	for _, n := range []string{info.FullName, info.FirstName, info.PushName, info.BusinessName} {
+		if !blankName(n) {
+			return validUTF8(n)
+		}
 	}
+	return ""
+}
+
+// contactPushName is the name a contact goes by when we have no address
+// book name: the push name, else the (verified) business name, so a
+// contact known only as a business is not shown as a bare number. Blank
+// names count as missing; "" when neither is known.
+func contactPushName(info types.ContactInfo) string {
+	for _, n := range []string{info.PushName, info.BusinessName} {
+		if !blankName(n) {
+			return validUTF8(n)
+		}
+	}
+	return ""
 }
 
 // fallbackName is shown when nothing better is known: "+<number>" for

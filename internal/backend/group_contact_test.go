@@ -52,6 +52,7 @@ func TestContactDetails(t *testing.T) {
 		"999@s.whatsapp.net": {FullName: "Nine Nine", PushName: "nn"},
 		"555@s.whatsapp.net": {FirstName: "Fi", PushName: "Five"},
 		"444@s.whatsapp.net": {PushName: "Shop", BusinessName: "Shop Ltd"},
+		"446@s.whatsapp.net": {BusinessName: "Biz Only"},
 	}
 	ctx := context.Background()
 	var asked []types.JID
@@ -75,8 +76,12 @@ func TestContactDetails(t *testing.T) {
 	if err != nil || info.Name != "Fi" || info.PushName != "Five" || info.IsBusiness || info.Blocked || info.About != "" {
 		t.Fatalf("first name %+v %v", info, err)
 	}
-	if info, _ := b.ContactDetails(ctx, "444@s.whatsapp.net"); !info.IsBusiness || info.Name != "" {
+	if info, _ := b.ContactDetails(ctx, "444@s.whatsapp.net"); !info.IsBusiness || info.Name != "" || info.PushName != "Shop" {
 		t.Fatalf("store business %+v", info)
+	}
+	// Known only by its business name: shown as its push name.
+	if info, _ := b.ContactDetails(ctx, "446@s.whatsapp.net"); !info.IsBusiness || info.Name != "" || info.PushName != "Biz Only" {
+		t.Fatalf("business-only %+v", info)
 	}
 	// An unmapped LID; the server answers under another form of the JID.
 	g.userInfo = func(context.Context, []types.JID) (map[types.JID]types.UserInfo, error) {
