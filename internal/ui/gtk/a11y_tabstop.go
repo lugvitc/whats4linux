@@ -51,14 +51,15 @@ import (
 // One Tab stop per long list. The chat list is a GtkListView with
 // GTK_LIST_TAB_ITEM: Tab leaves it, the arrows move between its rows and
 // Tab back into it returns to the row that had the focus. A GtkListBox
-// has no such mode (Tab walks every row: 20+ Tabs to get past the
-// communities), nor has a box of row buttons (a community's groups).
+// walks every row by default (20+ Tabs to get past the communities), and
+// a box of row buttons (a community's groups) every button.
 // singleTabStop gives a container that behaviour; its rows must have no
 // focusable children of their own (Tab never stops inside a row).
 //
-// Tab is taken in the capture phase on the window: when the focus is in a
-// registered container, the container is made unfocusable for a moment
-// and the window moves the focus on (as Tab would, wrapping at the end),
+// A GtkListBox has the mode (its "tab-behavior", in GTK 4.24), which is
+// used. For a box of buttons, Tab is taken in the capture phase on the
+// window: when the focus is in such a container, it is made unfocusable
+// for a moment and the window moves the focus on (as Tab would, wrapping at the end),
 // so the move skips the container's other rows. A Tab that brings the
 // focus back into the container hands it to the row that last had it,
 // right after GTK put it on the first (or last) row. Arrows are GTK's
@@ -74,6 +75,9 @@ type tabStop struct {
 	last   *lastFocus
 	inside bool      // the focus is in w
 	t      *tabStops // where it is registered (nil = nowhere)
+	// native: a GtkListBox, left by GTK itself (its tab-behavior);
+	// only the return to the last row is done here.
+	native bool
 }
 
 // lastFocus is a weak reference (C memory, freed by a cleanup).
@@ -122,6 +126,12 @@ var windowTabStops = map[uintptr]*tabStops{}
 // focus); the row to return to survives an unmap (a tab switch).
 func singleTabStop(container gtk.Widgetter) {
 	s := &tabStop{w: gtk.BaseWidget(container)}
+	if list, ok := container.(*gtk.ListBox); ok {
+		// GTK leaves a list box on Tab itself (GTK_LIST_TAB_ITEM): its
+		// focus is never toggled here.
+		list.SetObjectProperty("tab-behavior", gtk.ListTabItem)
+		s.native = true
+	}
 	s.w.ConnectMap(func() {
 		if t := tabStopsFor(windowOf(s.w)); t != nil {
 			t.add(s)
@@ -253,7 +263,7 @@ func (t *tabStops) key(win *gtk.Window, keyval uint, state gdk.ModifierType) boo
 	}
 	for _, s := range t.stops {
 		if s.contains(f) {
-			if !s.owns(win, f) {
+			if s.native || !s.owns(win, f) {
 				return false
 			}
 			s.leave(win, dir)

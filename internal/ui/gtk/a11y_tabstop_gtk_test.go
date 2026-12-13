@@ -170,8 +170,9 @@ func TestSingleTabStopUnmap(t *testing.T) {
 	}
 }
 
-// With nothing else to focus, Tab out of the list leaves no focus (as
-// GTK's Tab does at the end of the chain); the next Tab returns.
+// With nothing else to focus: Tab out of a lone box of buttons leaves no
+// focus (as GTK's Tab does at the end of the chain) and the next Tab
+// returns to its button; GTK wraps a lone list box back to its row.
 // Ctrl+Tab and other keys are not taken.
 func TestSingleTabStopAlone(t *testing.T) {
 	testUI(t)
@@ -184,18 +185,36 @@ func TestSingleTabStopAlone(t *testing.T) {
 		rows = append(rows, r)
 	}
 	singleTabStop(list)
+	if got := list.ObjectProperty("tab-behavior"); got != gtk.ListTabItem {
+		t.Fatalf("list box tab-behavior %v", got)
+	}
 	win := showLaidOut(t, list)
 	focusTo(t, win, rows[1])
 	ts := windowTabStops[nativeOf(win)]
 	if ts.key(win, gdk.KEY_Tab, gdk.ControlMask) || ts.key(win, gdk.KEY_Down, 0) || ts.key(nil, gdk.KEY_Tab, 0) {
 		t.Fatal("not a Tab, taken")
 	}
-	tabTo(t, win, false, nil)
+	if ts.key(win, gdk.KEY_Tab, 0) {
+		t.Fatal("a list box's Tab taken: GTK leaves it")
+	}
 	tabTo(t, win, false, rows[1])
+
+	buttons := gtk.NewBox(gtk.OrientationVertical, 0)
+	var bs []*gtk.Button
+	for i := range 4 {
+		b := gtk.NewButtonWithLabel(fmt.Sprint(i))
+		buttons.Append(b)
+		bs = append(bs, b)
+	}
+	singleTabStop(buttons)
+	win2 := showLaidOut(t, buttons)
+	focusTo(t, win2, bs[2])
+	tabTo(t, win2, false, nil)
+	tabTo(t, win2, false, bs[2])
 	// The window's key controller (what a real Tab reaches).
-	ts.keys.Emit("key-pressed", uint(gdk.KEY_Tab), uint(0), gdk.ModifierType(0))
-	if win.Focus() != nil {
-		t.Fatalf("key-pressed: focus on %s", focusName(win))
+	windowTabStops[nativeOf(win2)].keys.Emit("key-pressed", uint(gdk.KEY_Tab), uint(0), gdk.ModifierType(0))
+	if win2.Focus() != nil {
+		t.Fatalf("key-pressed: focus on %s", focusName(win2))
 	}
 }
 
@@ -474,7 +493,7 @@ func TestSingleTabStopYields(t *testing.T) {
 	focusTo(t, f.win, f.rows[1])
 	f.scroll.SetCanFocus(false)
 	ts := windowTabStops[nativeOf(f.win)]
-	if ts.key(f.win, gdk.KEY_Tab, 0) {
+	if s.owns(f.win, f.rows[1]) || ts.key(f.win, gdk.KEY_Tab, 0) {
 		t.Fatal("Tab taken behind a focus trap")
 	}
 	wantFocus(t, f.win, f.rows[1])
