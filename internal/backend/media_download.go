@@ -77,15 +77,22 @@ type download struct {
 // and calls report with a percentage (1..99) at most every
 // progressMinInterval while total is known. Writes past the limit (shared
 // when set: the download's, which a joining waiter may raise; else limit)
-// fail with a *tooLargeError (errMediaTooLarge). It deliberately has no ReadFrom/WriteTo, so io.Copy
+// fail with a *tooLargeError (errMediaTooLarge). That first error sticks:
+// every later Write, WriteAt and Truncate returns it whatever the limit is
+// by then, because whatsmeow tries the next media host without seeking
+// back, so a raised limit would let that host append after the partial
+// copy and fail the HMAC check (MediaFailed). The download instead ends
+// too large at its cap, and a waiter that raised the limit fetches afresh
+// (joinDownload). It deliberately has no ReadFrom/WriteTo, so io.Copy
 // goes through Write. Not safe for concurrent use (whatsmeow uses it from
 // one goroutine).
 type progressFile struct {
 	f       *os.File
 	pos     int64 // offset of the next Write/Read
 	limit   int64
-	shared  *atomic.Int64 // the download's limit; overrides limit when set
-	total   int64         // expected size; <= 0 = unknown (no progress)
+	shared  *atomic.Int64  // the download's limit; overrides limit when set
+	capped  *tooLargeError // the first limit error; returned by every later write
+	total   int64          // expected size; <= 0 = unknown (no progress)
 	last    time.Time
 	lastPct int
 	now     func() time.Time
@@ -106,9 +113,23 @@ func (p *progressFile) max() int64 {
 	return p.limit
 }
 
+// check returns the sticky limit error, or records and returns a new one
+// when end (the offset a write or truncate reaches) is past the limit or
+// off is negative.
+func (p *progressFile) check(off, end int64) error {
+	if p.capped != nil {
+		return p.capped
+	}
+	if lim := p.max(); off < 0 || end > lim {
+		p.capped = &tooLargeError{limit: lim}
+		return p.capped
+	}
+	return nil
+}
+
 func (p *progressFile) Write(b []byte) (int, error) {
-	if lim := p.max(); p.pos+int64(len(b)) > lim {
-		return 0, &tooLargeError{limit: lim}
+	if err := p.check(p.pos, p.pos+int64(len(b))); err != nil {
+		return 0, err
 	}
 	n, err := p.f.Write(b)
 	p.pos += int64(n)
@@ -127,15 +148,15 @@ func (p *progressFile) Seek(off int64, whence int) (int64, error) {
 func (p *progressFile) ReadAt(b []byte, off int64) (int, error) { return p.f.ReadAt(b, off) }
 
 func (p *progressFile) WriteAt(b []byte, off int64) (int, error) {
-	if lim := p.max(); off < 0 || off+int64(len(b)) > lim {
-		return 0, &tooLargeError{limit: lim}
+	if err := p.check(off, off+int64(len(b))); err != nil {
+		return 0, err
 	}
 	return p.f.WriteAt(b, off)
 }
 
 func (p *progressFile) Truncate(size int64) error {
-	if lim := p.max(); size > lim {
-		return &tooLargeError{limit: lim}
+	if err := p.check(0, size); err != nil {
+		return err
 	}
 	return p.f.Truncate(size)
 }
