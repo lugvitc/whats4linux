@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/textfmt"
 	"github.com/lugvitc/whats4linux/internal/view"
@@ -45,6 +46,37 @@ func TestMsgSearchFiltersQuery(t *testing.T) {
 	// An unset sender flag ignores a stale sender value.
 	if q := (msgSearchFilters{term: "x", sender: model.SearchSender{JID: "a@s"}}).query("c", nil); q.Sender != "" {
 		t.Fatal("sender without hasSender")
+	}
+}
+
+var searchCatalog sync.Once
+
+// Only placeholders are translated: a message whose text happens to be a
+// msgid ("📷 Photo", "Message") is shown as written.
+func TestBuildSearchHitsTranslatesOnlyPlaceholders(t *testing.T) {
+	searchCatalog.Do(func() {
+		i18n.Register("x-search", "Search test", map[string]string{"📷 Photo": "📷 Foto", "Message": "Nachricht",
+			"📄 Document": "📄 Dokument"})
+	})
+	prev := i18n.Current()
+	if err := i18n.SetLanguage("x-search"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = i18n.SetLanguage(prev) })
+	now := time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC)
+	msgs := []model.Message{
+		{ID: "a", Kind: model.KindImage, At: now},
+		{ID: "b", Kind: model.KindText, Text: "📷 Photo", At: now},
+		{ID: "c", Kind: model.KindText, Text: "Message", At: now},
+		{ID: "d", Kind: model.KindText, At: now},
+		{ID: "e", Kind: model.KindDocument, FileName: "Message", At: now},
+		{ID: "f", Kind: model.KindDocument, At: now},
+	}
+	want := []string{"📷 Foto", "📷 Photo", "Message", "Nachricht", "📄 Message", "📄 Dokument"}
+	for i, h := range buildSearchHits(msgs, "", now, nil) {
+		if h.snippet != want[i] {
+			t.Errorf("%s: %q, want %q", h.id, h.snippet, want[i])
+		}
 	}
 }
 

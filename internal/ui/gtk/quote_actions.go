@@ -94,8 +94,9 @@ func replyLabel(q model.Quote, name view.NameFunc) string {
 	return label
 }
 
-// quotePlaceholderT translates view.QuoteSnippet's fixed msgids; the
-// composed "📄 <file name>" / "📊 <question>" stay as they are.
+// quotePlaceholderT translates the fixed placeholder msgids of
+// view.QuoteSnippet and view.SearchResultText; the composed
+// "📄 <file name>" / "📊 <question>" stay as they are.
 func quotePlaceholderT(s string) string {
 	switch s {
 	case "📷 Photo":
