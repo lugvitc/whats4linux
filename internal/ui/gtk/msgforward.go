@@ -25,11 +25,14 @@ import (
 // chat got it, a failure keeps it open with the error.
 
 const (
-	actionForward     = "forward"
-	orderForward      = 25
-	forwardTimeout    = 60 * time.Second
-	forwardListHeight = 360
-	forwardExtKey     = "w3.forward"
+	actionForward  = "forward"
+	orderForward   = 25
+	forwardTimeout = 60 * time.Second
+	// forwardSendTimeout bounds one forward: old media is downloaded and
+	// uploaded again first (up to 100 MB), then each copy is sent.
+	forwardSendTimeout = 5 * time.Minute
+	forwardListHeight  = 360
+	forwardExtKey      = "w3.forward"
 )
 
 // iconMsgForward is Material "forward" (the arrow WhatsApp's menu shows).
@@ -104,6 +107,8 @@ func forwardErrorText(err error) string {
 		return i18n.T("Couldn't forward the message. Check your connection.")
 	case errors.Is(err, model.ErrNotAllowed):
 		return i18n.T("This message can't be forwarded")
+	case errors.Is(err, model.ErrExpired):
+		return i18n.T("Media expired")
 	}
 	return i18n.T("Couldn't forward the message")
 }
@@ -427,7 +432,7 @@ func (d *forwardDialog) submit() {
 	d.render()
 	c, chatID, msgID, to := d.h.Context(), d.chat.ID, d.msg.ID, slices.Clone(d.selected)
 	go func() {
-		ctx, cancel := context.WithTimeout(ctxOf(c), forwardTimeout)
+		ctx, cancel := context.WithTimeout(ctxOf(c), forwardSendTimeout)
 		defer cancel()
 		sent, err := f.ForwardMessage(ctx, chatID, msgID, to)
 		c.Post(func() { d.done(len(sent), err) })

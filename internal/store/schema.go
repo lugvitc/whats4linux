@@ -195,10 +195,14 @@ CREATE INDEX status_senders_at ON status_senders(received_at);`,
 	// list). messages.view_once marks view-once messages (never
 	// forwarded). messages.forwarded keeps holding 0/1 for old rows and
 	// now stores the forwarding score (0 = not forwarded) for new ones.
+	// message_media.media_key_timestamp is when the media key was made
+	// (Unix seconds, NULL = unknown): forwards re-upload media the CDN may
+	// have dropped.
 	`CREATE TABLE starred_messages (
   chat_jid TEXT NOT NULL, message_id TEXT NOT NULL, starred_at INTEGER NOT NULL,
   PRIMARY KEY (chat_jid, message_id)
 ) WITHOUT ROWID;
 CREATE INDEX starred_messages_at ON starred_messages(starred_at DESC);
-ALTER TABLE messages ADD COLUMN view_once INTEGER NOT NULL DEFAULT 0;`,
+ALTER TABLE messages ADD COLUMN view_once INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE message_media ADD COLUMN media_key_timestamp INTEGER;`,
 }
