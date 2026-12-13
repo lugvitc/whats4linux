@@ -99,7 +99,7 @@ func (b *Backend) onGroupInfo(s *session, v *events.GroupInfo) {
 	}
 	ev := model.Event{Type: model.EventGroupUpdate, ChatID: id}
 	if hasSelf(v.Leave, self) || v.Delete != nil { // we were removed, left on another device, or it was deleted
-		info := cache.markLeft(id, b.storedName(id), b.clock())
+		info := b.markGroupLeft(s, id)
 		ev.Group = &info
 	} else {
 		cache.invalidate(id)
