@@ -264,8 +264,13 @@ func TestGalleryGridAdapts(t *testing.T) {
 			if m := hMin(v.list); m > v.width {
 				failf("rows %d px wider than the list (%d)", m, v.width)
 			}
-			if _, w, _ := boundsIn(u.panel.root, u.panel.area); w != hMin(u.panel.root) {
-				failf("panel %d px, its minimum %d", w, hMin(u.panel.root))
+			// The panel is its minimum width beside the chat, or spans the
+			// content area when it covers the chat (the window size the
+			// compositor grants decides which): never wider, and stable.
+			pmin := hMin(u.panel.root)
+			want := sidePanelSplit(u.panel.area.Width(), hMin(u.content), pmin, true)
+			if _, w, _ := boundsIn(u.panel.root, u.panel.area); w != want.PanelW || (!want.Overlay && w != pmin) {
+				failf("panel %d px, want %+v (minimum %d)", w, want, pmin)
 			}
 			return true
 		}},

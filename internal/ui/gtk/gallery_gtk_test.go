@@ -150,9 +150,15 @@ func TestGalleryTabsLoad(t *testing.T) {
 			if len(shownIDs(p, model.GalleryMedia)) != fake.M5GalleryMedia || !v.pager.done || v.status() != "items" {
 				failf("media %d done %v status %s", len(shownIDs(p, model.GalleryMedia)), v.pager.done, v.status())
 			}
-			// 1 month header + 4 rows of 3 tiles.
-			if v.store.NItems() != 5 {
-				failf("rows %d", v.store.NItems())
+			// 1 month header + the rows of v.cols tiles. The columns
+			// follow the panel's width, which depends on the window size
+			// the compositor grants (a covering panel spans the content
+			// area).
+			if cols, _ := galleryGridFit(v.width - 2*galleryCellPad); v.width > 0 && v.cols != cols {
+				failf("width %d: %d columns, want %d", v.width, v.cols, cols)
+			}
+			if want := 1 + (fake.M5GalleryMedia+v.cols-1)/v.cols; v.store.NItems() != uint(want) {
+				failf("rows %d, want %d (%d columns)", v.store.NItems(), want, v.cols)
 			}
 			if p.views[model.GalleryLinks].shown || p.views[model.GalleryDocs].shown {
 				failf("hidden tabs loaded early")
@@ -499,15 +505,15 @@ func TestGalleryVirtualised(t *testing.T) {
 		uiStep{"bounded widgets", func(u *ui) bool {
 			v := pageOf(u).views[model.GalleryMedia]
 			rows := int(v.store.NItems())
-			if len(v.pager.items) != 5000 || rows < 5000/galleryGridColumns {
-				failf("items %d rows %d", len(v.pager.items), rows)
+			if len(v.pager.items) != 5000 || rows < 5000/v.cols {
+				failf("items %d rows %d (%d columns)", len(v.pager.items), rows, v.cols)
 			}
 			// Only the rows near the viewport have widgets (GtkListView
 			// keeps about 200 items around the visible ones).
 			if v.created > 300 || len(v.cells) > 300 {
 				failf("%d cells for %d rows", v.created, rows)
 			}
-			if n := len(boundTiles(v)); n > 300*galleryGridColumns {
+			if n := len(boundTiles(v)); n > 300*v.cols {
 				failf("%d bound tiles", n)
 			}
 			return true
@@ -615,7 +621,11 @@ func TestGalleryCloseCancels(t *testing.T) {
 			if len(view.pager.items) != 40 || len(boundTiles(view)) != 0 {
 				failf("after close: items %d", len(view.pager.items))
 			}
-			if n := stub.thumbCalls.Load(); int(n) > view.created*galleryGridColumns+galleryPreviewCount {
+			tiles := 0 // tile widgets the cells ever had (columns follow the width)
+			for _, c := range view.cells {
+				tiles += len(c.tiles)
+			}
+			if n := stub.thumbCalls.Load(); int(n) > max(tiles, view.created*galleryGridColumns)+galleryPreviewCount {
 				failf("%d thumbnail calls for %d cells", n, view.created)
 			}
 			return true
