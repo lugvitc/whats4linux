@@ -234,6 +234,17 @@ func (b *Backend) markGroupLeft(s *session, id string) model.GroupInfo {
 	return adminsOf(s).markLeft(id, b.storedName(id), b.clock())
 }
 
+// markGroupLeftSince is markGroupLeft for an answer requested at joined
+// set snapshot snap: when the joined set changed for id since (a join
+// event during the request), nothing is recorded and the left details
+// are returned uncached.
+func (b *Backend) markGroupLeftSince(s *session, id string, snap uint64) model.GroupInfo {
+	if !joinedOf(s).setSince(id, false, snap) {
+		return model.GroupInfo{JID: id, Name: b.storedName(id)}
+	}
+	return adminsOf(s).markLeft(id, b.storedName(id), b.clock())
+}
+
 // addKeys records the admin flag of other forms of member JIDs (raw LID,
 // phone number) next to the canonical ones from setFromInfo.
 func (c *adminCache) addKeys(chatID string, keys map[string]bool) {

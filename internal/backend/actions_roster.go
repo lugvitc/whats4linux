@@ -249,6 +249,7 @@ func (b *Backend) fetchRoster(s *session, j types.JID) (groupRoster, error) {
 	}
 	ctx, cancel := context.WithTimeout(base, rosterFetchTimeout)
 	defer cancel()
+	snap := joinedOf(s).snapshot()
 	gi, err := b.fetchGroupInfo(ctx, j)
 	id := j.String()
 	switch {
@@ -257,12 +258,12 @@ func (b *Backend) fetchRoster(s *session, j types.JID) (groupRoster, error) {
 		info := b.groupInfoFrom(gi)
 		info.JID = id
 		if info.SelfIsMember {
-			joinedOf(s).set(id, true)
+			joinedOf(s).setSince(id, true, snap)
 		}
 		b.cacheGroup(adminsOf(s), id, gi, info) // admin keys + disappearing timer too
 		return rosterOf(gi, info, b.clock()), nil
 	case errors.Is(err, whatsmeow.ErrNotInGroup):
-		b.markGroupLeft(s, id)
+		b.markGroupLeftSince(s, id, snap)
 		return groupRoster{LIDUsers: map[string]string{}, FetchedAt: b.clock(), pnLID: map[string]string{}}, nil
 	case errors.Is(err, whatsmeow.ErrGroupNotFound):
 		return groupRoster{}, fmt.Errorf("%w: group %s", model.ErrNotFound, j)
