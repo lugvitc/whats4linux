@@ -13,8 +13,11 @@ import (
 // to write to a contact we blocked or to a group we are no longer in. The
 // UI locks the composer and hides the actions too, but its lookup runs
 // off the main thread, so the backend checks again before anything is
-// sent: Send (and so SendText, SendTextWith, forwards), SendBusinessReply,
-// React, EditMessage and PinMessage.
+// sent: sendAndStore (every new message: Send, SendText, SendTextWith,
+// SendMedia, SendContact, SendContactCard, SendBusinessReply and each
+// target of ForwardMessage), React, EditMessage and PinMessage. Send,
+// SendMedia and SendBusinessReply check earlier too, before building or
+// uploading anything.
 
 // blockLoadTimeout bounds loading the blocklist before a write.
 const blockLoadTimeout = 5 * time.Second
