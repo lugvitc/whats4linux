@@ -3,6 +3,7 @@ package gtkui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"sync"
@@ -622,6 +623,67 @@ func TestWindowWaitsForFirstPage(t *testing.T) {
 	if got := h.s.last(t); got.upd != updWindow || msgIDs(got.rows)[25] != "a0100" {
 		t.Fatalf("window %v", got.upd)
 	}
+}
+
+// ---- task 9: jumps beyond the loaded pages ----
+
+func TestJumpFallsBackToWindow(t *testing.T) {
+	all := mkMsgs(chatA.ID, 3000, time.Date(2026, 12, 11, 11, 0, 0, 0, time.UTC), "a")
+	b := newWindowBackend(all)
+	h, _ := newLiveHarness(t, b)
+	h.openLoaded(chatA)
+	var d winDone
+	h.k.jump("a0010", d.f)
+	for range jumpPagesBeforeWindow {
+		h.pump(1) // older pages
+	}
+	h.pump(1) // the window
+	d.want(t, true)
+	arounds, _, fetches := b.counts()
+	if arounds != 1 || fetches != 1+jumpPagesBeforeWindow {
+		t.Fatalf("arounds %d fetches %d", arounds, fetches)
+	}
+	if !h.k.hasNewer || h.s.reveals[len(h.s.reveals)-1] != "m_a0010" {
+		t.Fatal("not revealed in a window")
+	}
+
+	// Not stored locally: older paging goes on (the phone may have it).
+	h2, _ := newLiveHarness(t, b)
+	h2.openLoaded(chatA)
+	var d2 winDone
+	h2.k.jump("gone", d2.f)
+	for range jumpPagesBeforeWindow {
+		h2.pump(1)
+	}
+	h2.pump(1) // window: not found
+	for range maxJumpPages - jumpPagesBeforeWindow {
+		h2.pump(1)
+	}
+	d2.want(t, false)
+	h2.noPending()
+
+	// Without a windower, paging is the only way (maxJumpPages).
+	h3, _ := newLiveHarness(t, &stubBackend{fetch: pagedFetch(all)})
+	h3.openLoaded(chatA)
+	var d3 winDone
+	h3.k.jump("a0010", d3.f)
+	for range maxJumpPages {
+		h3.pump(1)
+	}
+	d3.want(t, false)
+
+	// A window error ends the jump.
+	b.wmu.Lock()
+	b.aroundErr = fmt.Errorf("disk")
+	b.wmu.Unlock()
+	h4, _ := newLiveHarness(t, b)
+	h4.openLoaded(chatA)
+	var d4 winDone
+	h4.k.jump("a0010", d4.f)
+	for range jumpPagesBeforeWindow + 1 {
+		h4.pump(1)
+	}
+	d4.want(t, false)
 }
 
 func TestWindowEdgeCases(t *testing.T) {
