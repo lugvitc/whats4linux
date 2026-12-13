@@ -3,30 +3,31 @@ package gtkui
 // Pointer (hand) cursor on clickable widgets. GTK 4 gives buttons, rows
 // and switches the default arrow; the app wants the hand on every
 // clickable control (as the web UI does) without a call at each of the
-// many places that build one. Two GObject emission hooks, installed once:
+// many places that build one. One GObject emission hook, installed once:
+// GtkWidget::map gives a widget with no cursor of its own the shared
+// "pointer" cursor when it is clickable (w4l_clickable): buttons of any
+// kind (GtkButton subclasses: toggle, link, the inner buttons of
+// GtkMenuButton and GtkDropDown), popover menu items (GtkModelButton,
+// private: CSS name "modelbutton"), GtkCheckButton (also radio),
+// GtkSwitch, activatable GtkListBoxRows of a list box with a
+// "row-activated" handler, rows of single-click-activate GtkListView/
+// GtkGridView, and widgets marked with pointerCursor (custom click areas:
+// gestures on boxes or pictures).
 //
-//   - GtkWidget::map gives a widget with no cursor of its own the shared
-//     "pointer" cursor when it is clickable (w4l_clickable): buttons of
-//     any kind (GtkButton subclasses: toggle, link, the inner buttons of
-//     GtkMenuButton and GtkDropDown), popover menu items (GtkModelButton,
-//     private: CSS name "modelbutton"), GtkCheckButton (also radio),
-//     GtkSwitch, activatable GtkListBoxRows of a list box with a
-//     "row-activated" handler, rows of single-click-activate GtkListView/
-//     GtkGridView, and widgets marked with pointerCursor (custom click
-//     areas: gestures on boxes or pictures);
-//   - GtkWidget::state-flags-changed, when the insensitive flag flips
-//     (also when it comes from a parent): an insensitive widget gets no
-//     hand (a disabled Send button keeps the arrow: GTK itself would show
-//     a widget's cursor whatever its sensitivity) and gets it back when
-//     sensitive again.
+// Sensitivity needs nothing: GTK shows the cursor of the widget picked
+// under the pointer (or of its nearest ancestor with one), and an
+// insensitive widget is never picked (gtk_widget_can_be_picked), so a
+// disabled Send button shows its parent's arrow.
 //
 // Only the shared cursor is ever removed: a cursor a widget set itself
 // (text views and entries set "text", rich-text links, the lightbox
 // zoom) is never touched. Setting a cursor does not queue a redraw (it
 // changes the surface cursor only while the pointer is over the widget),
-// so idle frames are unaffected. Rows of single-click lists whose items
-// are not all activatable go through setListItemActivatable (the row's
-// "activatable" property cannot be read).
+// so idle frames are unaffected. A widget that changes between clickable
+// and not after it was mapped goes through a setter: setListItemActivatable
+// (rows of single-click lists; the row's "activatable" property cannot be
+// read), setListBoxRowActivatable (list box rows refilled in place) or
+// setPointerCursor (custom click areas).
 
 // #cgo pkg-config: gtk4
 // #include <stdint.h>
@@ -66,16 +67,16 @@ package gtkui
 // 	return FALSE;
 // }
 //
-// /* w4l_cursor_apply gives w the hand when it is clickable and sensitive
-//  * with no cursor of its own, and takes the hand back when insensitive. */
+// /* w4l_cursor_apply gives w the hand when it is clickable with no cursor
+//  * of its own. */
 // static void w4l_cursor_apply(GtkWidget *w) {
-// 	GdkCursor *cur = gtk_widget_get_cursor(w);
-// 	if (!gtk_widget_is_sensitive(w)) {
-// 		if (cur == w4l_hand) gtk_widget_set_cursor(w, NULL);
-// 		return;
-// 	}
-// 	if (cur == NULL && w4l_clickable(w))
+// 	if (gtk_widget_get_cursor(w) == NULL && w4l_clickable(w))
 // 		gtk_widget_set_cursor(w, w4l_hand);
+// }
+//
+// /* w4l_cursor_drop takes the shared hand off w (its own cursor stays). */
+// static void w4l_cursor_drop(GtkWidget *w) {
+// 	if (gtk_widget_get_cursor(w) == w4l_hand) gtk_widget_set_cursor(w, NULL);
 // }
 //
 // static gboolean w4l_on_map(GSignalInvocationHint *hint, guint n, const GValue *params, gpointer data) {
@@ -84,34 +85,39 @@ package gtkui
 // 	return TRUE; /* stay installed */
 // }
 //
-// static gboolean w4l_on_state(GSignalInvocationHint *hint, guint n, const GValue *params, gpointer data) {
-// 	GObject *obj = n > 1 ? g_value_get_object(&params[0]) : NULL;
-// 	if (!GTK_IS_WIDGET(obj)) return TRUE;
-// 	GtkWidget *w = GTK_WIDGET(obj);
-// 	guint prev = g_value_get_flags(&params[1]);
-// 	if (((prev ^ gtk_widget_get_state_flags(w)) & GTK_STATE_FLAG_INSENSITIVE) != 0 && gtk_widget_get_mapped(w))
-// 		w4l_cursor_apply(w);
-// 	return TRUE;
-// }
-//
 // static int w4l_cursor_install(void) {
 // 	if (w4l_installs > 0) return 0;
 // 	w4l_cursor_init();
-// 	g_type_class_ref(GTK_TYPE_WIDGET); /* kept, as the hooks */
+// 	g_type_class_ref(GTK_TYPE_WIDGET); /* kept, as the hook */
 // 	g_signal_add_emission_hook(g_signal_lookup("map", GTK_TYPE_WIDGET), 0, w4l_on_map, NULL, NULL);
-// 	g_signal_add_emission_hook(g_signal_lookup("state-flags-changed", GTK_TYPE_WIDGET), 0, w4l_on_state, NULL, NULL);
 // 	w4l_installs++;
 // 	return 1;
 // }
 //
 // static int w4l_cursor_installs(void) { return w4l_installs; }
 //
-// static void w4l_cursor_mark(uintptr_t p) {
+// /* w4l_cursor_mark marks w as a click area (on) and gives it the hand,
+//  * or unmarks it and takes the hand back (off). */
+// static void w4l_cursor_mark(uintptr_t p, gboolean on) {
 // 	w4l_cursor_init();
 // 	GtkWidget *w = GTK_WIDGET((gpointer)p);
+// 	if (!on) {
+// 		g_object_set_qdata(G_OBJECT(w), w4l_mark, NULL);
+// 		w4l_cursor_drop(w);
+// 		return;
+// 	}
 // 	g_object_set_qdata(G_OBJECT(w), w4l_mark, GINT_TO_POINTER(1));
 // 	if (gtk_widget_get_cursor(w) == w4l_arrow) gtk_widget_set_cursor(w, NULL);
 // 	w4l_cursor_apply(w);
+// }
+//
+// /* w4l_cursor_row sets a list box row's activatable flag and its hand. */
+// static void w4l_cursor_row(uintptr_t p, gboolean on) {
+// 	w4l_cursor_init();
+// 	GtkListBoxRow *row = GTK_LIST_BOX_ROW((gpointer)p);
+// 	gtk_list_box_row_set_activatable(row, on);
+// 	if (on) w4l_cursor_apply(GTK_WIDGET(row));
+// 	else w4l_cursor_drop(GTK_WIDGET(row));
 // }
 //
 // /* w4l_cursor_item sets a list item's activatable flag and its row's
@@ -155,14 +161,27 @@ func installPointerCursors() bool { return C.w4l_cursor_install() == 1 }
 func pointerCursorInstalls() int { return int(C.w4l_cursor_installs()) }
 
 // pointerCursor marks w as clickable (a custom click area: a gesture on a
-// box or picture) and gives it the hand while it is sensitive.
-func pointerCursor(w gtk.Widgetter) {
+// box or picture) and gives it the hand.
+func pointerCursor(w gtk.Widgetter) { setPointerCursor(w, true) }
+
+// setPointerCursor marks w as a click area with the hand (on) or unmarks
+// it and takes the hand back (off: a click would do nothing). A cursor w
+// set itself stays either way.
+func setPointerCursor(w gtk.Widgetter, on bool) {
 	if w == nil {
 		return
 	}
 	bw := gtk.BaseWidget(w)
-	C.w4l_cursor_mark(C.uintptr_t(coreglib.InternObject(bw).Native()))
+	C.w4l_cursor_mark(C.uintptr_t(coreglib.InternObject(bw).Native()), C.gboolean(boolInt(on)))
 	runtime.KeepAlive(bw)
+}
+
+// setListBoxRowActivatable sets row's activatable flag and its hand: the
+// map hook reads the flag only when the row is mapped, so a row refilled
+// in place (another member, now ourselves) would keep a stale cursor.
+func setListBoxRowActivatable(row *gtk.ListBoxRow, on bool) {
+	C.w4l_cursor_row(C.uintptr_t(coreglib.InternObject(row).Native()), C.gboolean(boolInt(on)))
+	runtime.KeepAlive(row)
 }
 
 // setListItemActivatable sets item's activatable flag and its row's

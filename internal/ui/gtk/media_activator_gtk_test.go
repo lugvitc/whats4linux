@@ -49,9 +49,15 @@ func TestImagePartActivatorForAT(t *testing.T) {
 	if p.act.IsSensitive() {
 		t.Fatal("activator sensitive for expired media")
 	}
+	if c := cursorName(p.pic); c != "" { // a click does nothing
+		t.Fatalf("expired picture cursor %q", c)
+	}
 	p.Bind(BubbleBinding{Host: c.host(), Msg: readyImage("a", absTestdata(t, "still.webp"), 100, 100)})
 	if !p.act.IsSensitive() {
 		t.Fatal("activator insensitive again after a rebind to ready media")
+	}
+	if c := cursorName(p.pic); c != "pointer" {
+		t.Fatalf("ready picture cursor %q", c)
 	}
 	// Unbound: nothing to open.
 	p.Unbind()
@@ -69,6 +75,21 @@ func TestVideoPartActivatorForAT(t *testing.T) {
 		v.pic.Focusable() {
 		t.Fatal("video activator wrong")
 	}
+	// An expired video has nothing to open: no hand over it.
+	h := mediaContext(&stubBackend{}).host()
+	msg := func(state model.MediaState) model.Message {
+		return model.Message{ID: "v", ChatID: "c@s.whatsapp.net", Kind: model.KindVideo,
+			Media: &model.Media{State: state, Width: 100, Height: 100}}
+	}
+	v.Bind(BubbleBinding{Host: h, Msg: msg(model.MediaExpired)})
+	if c := cursorName(v.pic); c != "" {
+		t.Fatalf("expired video cursor %q", c)
+	}
+	v.Bind(BubbleBinding{Host: h, Msg: msg(model.MediaRemote)})
+	if c := cursorName(v.pic); c != "pointer" {
+		t.Fatalf("remote video cursor %q", c)
+	}
+	v.Unbind()
 }
 
 // The emoji button keeps the "button" role with a short explicit name (set

@@ -163,6 +163,7 @@ type emojiGrid struct {
 
 	cursorPos, cursorCol int      // keyboard cursor (shown while its row has focus)
 	hovered              *gridRow // row with the hover disc
+	hand                 bool     // the list shows the hand (pointer over an emoji)
 
 	created int // row widgets created (setup); stays ≪ the emoji count
 }
@@ -234,7 +235,6 @@ func newEmojiGrid(onPick func(string)) *emojiGrid {
 		}
 	})
 	g.list.AddController(click)
-	pointerCursor(g.list)
 	return g
 }
 
@@ -267,15 +267,23 @@ func (g *emojiGrid) rowAt(x, y float64) (*gridRow, float64) {
 	return nil, 0
 }
 
-// pointerAt moves the hover disc to the cell under (x, y) (-1: none).
+// pointerAt moves the hover disc to the cell under (x, y) (-1: none) and
+// shows the hand over an emoji only (not over a category title, the side
+// padding or the empty cells after a short row).
 func (g *emojiGrid) pointerAt(x, y float64) {
 	r, rx := g.rowAt(x, y)
 	if g.hovered != nil && g.hovered != r {
 		g.hovered.setHover(-1)
 	}
 	g.hovered = r
+	col := -1
 	if r != nil {
-		r.setHover(emojiCellAt(rx, len(r.emojis)))
+		col = emojiCellAt(rx, len(r.emojis))
+		r.setHover(col)
+	}
+	if on := col >= 0; on != g.hand {
+		g.hand = on
+		setPointerCursor(g.list, on)
 	}
 }
 

@@ -156,6 +156,7 @@ func (p *mediaPart) Bind(b BubbleBinding) bool {
 		p.corner.SetVisible(mediaSaver != nil && md.State != model.MediaExpired)
 	}
 	p.act.SetSensitive(md.State != model.MediaExpired) // nothing to activate
+	setPointerCursor(p.pic, md.State != model.MediaExpired)
 	trackPart(p.h, p, true)
 	mediaDownloadsFor(p.h).Hold(p.chat.ID, p.msg.ID)
 	if p.root.Mapped() {

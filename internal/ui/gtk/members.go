@@ -273,8 +273,8 @@ func (s *membersSection) Refresh() {
 	for i, m := range shown {
 		s.rows[i].bind(m, self)
 		if row := s.list.RowAtIndex(i); row != nil {
-			row.SetActivatable(m.JID != self)
-			settingsA11yLabelC(row, s.rows[i].a11y) // the row is what AT sees
+			setListBoxRowActivatable(row, m.JID != self) // rows are refilled in place
+			settingsA11yLabelC(row, s.rows[i].a11y)      // the row is what AT sees
 		}
 	}
 	s.more.SetLabel(i18n.Tf("View all (%d more)", more))
