@@ -36,6 +36,7 @@ import (
 //	                  interface: {"found", "ok", "actions"}
 //	state TEXT ROLE   {"found", "states"} of that item
 //	exact NAME ROLE   like state, for the ROLE named exactly NAME
+//	focused           the showing node with the focused state
 //
 // It retries until found (the tree fills in lazily) for up to 8 s. Exit
 // status 77: no Atspi bindings or no accessibility bus.
@@ -109,6 +110,8 @@ deadline = time.time() + 8
 while True:
     if cmd == 'entry':
         o = find(lambda o: o.get_role_name() == 'entry' and o.get_name() == args[0])
+    elif cmd == 'focused':
+        o = find(lambda o: o.get_state_set().contains(Atspi.StateType.FOCUSED))
     elif cmd == 'exact':
         o = find(lambda o: o.get_role_name() == args[1] and o.get_name() == args[0])
     else:
@@ -119,7 +122,7 @@ while True:
 if o is None:
     print(json.dumps({'found': False}))
     sys.exit(0)
-out = {'found': True, 'states': states(o), 'name': o.get_name(), 'description': o.get_description() or '', 'index': o.get_index_in_parent()}
+out = {'found': True, 'role': o.get_role_name(), 'states': states(o), 'name': o.get_name(), 'description': o.get_description() or '', 'index': o.get_index_in_parent()}
 if cmd == 'select':
     parent = o.get_parent()
     sel = parent.get_selection_iface() if parent is not None else None
@@ -135,6 +138,7 @@ type atspiReply struct {
 	States  []string `json:"states"`
 	Actions []string `json:"actions"`
 	Name    string   `json:"name"`
+	Role    string   `json:"role"`
 	Index   int      `json:"index"`
 	// Description is the accessible description.
 	Description string `json:"description"`
