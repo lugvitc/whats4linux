@@ -1,6 +1,7 @@
 package gtkui
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -23,8 +24,13 @@ import (
 // before. An unchanged text just ends the edit; a failed save keeps the
 // edit open and shows a toast, except when the edit window passed (the
 // edit is cancelled) or the outcome is unknown (the new text stays, so
-// the edit ends). Like a normal send, the save has no deadline of its
-// own: whatsmeow's send timeout bounds it.
+// the edit ends). The save has a generous deadline (editSaveTimeout):
+// whatsmeow can block a send for minutes (group and device lookups, its
+// send lock, a re-send waiting for a reconnect) while the composer is
+// held; the backend reports a save cut short as an unknown outcome.
+
+// editSaveTimeout bounds an edit save (a variable so tests can lower it).
+var editSaveTimeout = 3 * time.Minute
 
 const (
 	actionEdit      = "edit"
@@ -266,7 +272,7 @@ func editIntercept(h *Host, req SendRequest, done func(bool)) bool {
 	chatID, msgID, text := req.ChatID, eb.msgID, req.Text
 	parent := ctxOf(h.c)
 	go func() {
-		_, err := ed.EditMessage(parent, chatID, msgID, text)
+		err := saveEdit(parent, ed, chatID, msgID, text)
 		saved := err == nil || errors.Is(err, model.ErrUnconfirmed)
 		done(saved) // posts first: the hold ends before the toast and a cancel
 		if err != nil {
@@ -279,6 +285,15 @@ func editIntercept(h *Host, req SendRequest, done func(bool)) bool {
 		}
 	}()
 	return true
+}
+
+// saveEdit sends an edit with editSaveTimeout as its deadline. Network
+// and disk I/O; never call it on the GTK main thread.
+func saveEdit(parent context.Context, ed model.MessageEditor, chatID, msgID, text string) error {
+	ctx, cancel := context.WithTimeout(parent, editSaveTimeout)
+	defer cancel()
+	_, err := ed.EditMessage(ctx, chatID, msgID, text)
+	return err
 }
 
 // editErrorText is the toast of a failed edit.
