@@ -469,3 +469,102 @@ func TestEditResendNotRequeuedAfterNeverLeftEdit(t *testing.T) {
 		})
 	}
 }
+
+// A re-send in flight whose deadline passed before a later edit cancelled
+// it (its ctx error stays context.DeadlineExceeded) does not overwrite the
+// later edit's own queued re-send.
+func TestEditResendDeadlineDoesNotClobberNewerQueued(t *testing.T) {
+	old := editResendTimeout
+	editResendTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { editResendTimeout = old })
+	b, g, _, sends := newActionFake(t)
+	unconfirmedOffline(t, b, g, sends)
+	record := g.fakeWA.send
+	started, release := make(chan struct{}), make(chan struct{})
+	var mu sync.Mutex
+	calls := 0
+	g.fakeWA.send = func(ctx context.Context, to types.JID, msg *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		switch n {
+		case 1: // the re-send of "new": its deadline passes
+			<-ctx.Done()
+			close(started)
+			<-release
+			return whatsmeow.SendResponse{}, ctx.Err()
+		case 2: // the later edit: outcome unknown, queued
+			return whatsmeow.SendResponse{}, whatsmeow.ErrNotConnected
+		}
+		return record(ctx, to, msg, extra)
+	}
+	g.setConnected(true)
+	done := make(chan struct{})
+	go func() {
+		b.resendEdits()
+		close(done)
+	}()
+	<-started
+	g.setConnected(false)
+	if _, err := b.EditMessage(context.Background(), actDM, "m1", "later"); !errors.Is(err, model.ErrUnconfirmed) {
+		t.Fatalf("later edit %v", err)
+	}
+	close(release)
+	<-done
+	if queuedEdits(b) != 1 || queuedText(b) != "later" {
+		t.Fatalf("queued %d %q", queuedEdits(b), queuedText(b))
+	}
+}
+
+// requeueEditResend queues a failed re-send only while it is still the
+// running one of its message and nothing newer is queued.
+func TestRequeueEditResendOnlyCurrentRun(t *testing.T) {
+	b, g, _, sends := newActionFake(t)
+	unconfirmedOffline(t, b, g, sends)
+	r, k := b.editResends(), editKey(actDM, "m1")
+	r.mu.Lock()
+	e := r.queued[k]
+	delete(r.queued, k)
+	r.mu.Unlock()
+	e.attempts = 1
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	<-ctx.Done()
+	run := &resendRun{cancel: cancel, e: e}
+	set := func(running *resendRun, queued *queuedEdit) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.running, k)
+		delete(r.queued, k)
+		if running != nil {
+			r.running[k] = running
+		}
+		if queued != nil {
+			r.queued[k] = *queued
+		}
+	}
+	newer := e
+	newer.text, newer.attempts = "newer", 0
+	cases := []struct {
+		name    string
+		running *resendRun
+		queued  *queuedEdit
+		want    string // queued text after; "" = none
+	}{
+		{"current run", run, nil, e.text},
+		{"cancelled run", nil, nil, ""},
+		{"replaced run", &resendRun{cancel: func() {}, e: newer}, nil, ""},
+		{"newer queued", run, &newer, "newer"},
+	}
+	for _, c := range cases {
+		set(c.running, c.queued)
+		b.requeueEditResend(ctx, r, k, run, e, context.DeadlineExceeded)
+		r.mu.Lock()
+		got, ok := r.queued[k]
+		r.mu.Unlock()
+		if !ok && c.want != "" || ok && got.text != c.want {
+			t.Fatalf("%s: queued %v %q, want %q", c.name, ok, got.text, c.want)
+		}
+	}
+}
