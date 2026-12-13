@@ -6,22 +6,30 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // groupAboutSection is the group description and the "Group created
-// by …" line (React ChatInfo.tsx "Group Description").
+// by …" line (React ChatInfo.tsx "Group Description"). The description is
+// WhatsApp markup shown like message text: formatting as Pango attributes
+// over plain text (never Pango markup), links clickable and keyboard
+// reachable through the http(s)-only open guard.
 type groupAboutSection struct {
-	p       *chatInfoPanel
-	root    *gtk.Box
-	topic   *gtk.Label
-	created *gtk.Label
+	p         *chatInfoPanel
+	root      *gtk.Box
+	topic     *gtk.Label
+	created   *gtk.Label
+	spans     []view.AttrSpan // the description's styling and links
+	menuLinks string          // links of the installed context menu
 }
 
 func newGroupAboutSection(p *chatInfoPanel) *groupAboutSection {
 	s := &groupAboutSection{p: p}
 	s.topic = infoLabel("", "info-text")
 	s.topic.AddCSSClass("info-topic")
+	linkLabel(s.topic, func() []view.AttrSpan { return s.spans })
+	linkKeys(s.topic, func() []view.AttrSpan { return s.spans })
 	s.created = infoLabel("", "info-muted")
 	s.created.AddCSSClass("info-created")
 	s.root = infoBlock()
@@ -42,11 +50,24 @@ func (s *groupAboutSection) Refresh() {
 	}
 	topic := strings.TrimSpace(g.Topic)
 	created := view.GroupCreatedLabel(s.ownerName(*g), g.CreatedAt.Local())
-	s.topic.SetText(topic)
+	s.setTopic(topic)
 	s.topic.SetVisible(topic != "")
 	s.created.SetText(created)
 	s.created.SetVisible(created != "")
 	s.root.SetVisible(topic != "" || created != "")
+}
+
+// setTopic shows the description: WhatsApp markup parsed into plain text
+// and entities (invalid UTF-8 replaced), styled like a bubble's text.
+func (s *groupAboutSection) setTopic(topic string) {
+	text, ents := textfmt.Parse(topic, nil)
+	text, s.spans = view.RichText(text, ents)
+	if key := strings.Join(uniqueLinks(s.spans), "\x00"); key != s.menuLinks {
+		s.menuLinks = key
+		setLinkMenu(s.topic, s.spans)
+	}
+	dark := s.p.h.c != nil && s.p.h.c.Dark != nil && s.p.h.c.Dark()
+	setRichText(s.topic, text, s.spans, textStyle{dark: dark, noHyphens: true})
 }
 
 // ownerName names the group's creator: the member's name, the cached
