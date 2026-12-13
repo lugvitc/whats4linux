@@ -137,8 +137,8 @@ func (s *Sidebar) newTabStrip(specs []SidebarTabSpec, chatsPage gtk.Widgetter) (
 		t.button = gtk.NewButton()
 		t.button.SetLabel(i18n.T(spec.Label))
 		t.button.AddCSSClass("sidebar-tab")
-		id := spec.ID
-		t.button.ConnectClicked(func() { s.ShowTab(id) })
+		id, pill := spec.ID, t.button
+		t.button.ConnectClicked(func() { s.showTab(id, pill) })
 		strip.Append(t.button)
 		s.tabs = append(s.tabs, t)
 	}
@@ -147,7 +147,11 @@ func (s *Sidebar) newTabStrip(specs []SidebarTabSpec, chatsPage gtk.Widgetter) (
 }
 
 // ShowTab selects tab id (unknown IDs are ignored).
-func (s *Sidebar) ShowTab(id string) {
+func (s *Sidebar) ShowTab(id string) { s.showTab(id, nil) }
+
+// showTab selects tab id; pill is the pill that asked for it (nil: not a
+// pill).
+func (s *Sidebar) showTab(id string, pill *gtk.Button) {
 	if id == s.curTab || s.tabStack == nil {
 		return
 	}
@@ -177,6 +181,64 @@ func (s *Sidebar) ShowTab(id string) {
 		s.list.setQuery(s.search.Text())
 		s.refresh()
 	}
+	s.keepFocusShown(pill)
+}
+
+// keepFocusShown moves the keyboard focus off a widget the tab switch
+// hid. A GtkStack hides its old page by making it child-invisible, which
+// GTK does not treat as hiding the focus: the window kept the focus on
+// the hidden widget (the composer of the chat the Communities page
+// replaced, a row of the chat list), assistive technologies saw no
+// focused node and Tab did nothing. The fix runs at high priority after
+// the switch, so that what the caller does next (SelectOrAdd opens the
+// chat, which focuses its composer) is done first; a shown focus, or
+// none, is left alone.
+func (s *Sidebar) keepFocusShown(pill *gtk.Button) {
+	s.focusPill = pill
+	if s.focusFix {
+		return
+	}
+	s.focusFix = true
+	glib.IdleAddPriority(glib.PriorityHigh, func() {
+		pill := s.focusPill
+		s.focusFix, s.focusPill = false, nil
+		s.refocus(pill)
+	})
+}
+
+// refocus gives a hidden focus to, in order: the pill that switched the
+// tab, the tab's search field, the tab's first focusable widget (its
+// list), the tab's pill. (A chat opened from a tab's row takes the focus
+// itself: ChatView.Open focuses the composer.)
+func (s *Sidebar) refocus(pill *gtk.Button) {
+	win := windowOf(s.Root)
+	if win == nil || !win.Mapped() || !gtk.BaseWidget(s.Root).Mapped() {
+		return
+	}
+	if !focusHidden(win) {
+		return
+	}
+	if pill != nil && pill.Mapped() && pill.GrabFocus() {
+		return
+	}
+	if s.searchBar.Visible() && s.search.Mapped() && s.search.GrabFocusWithoutSelecting() {
+		return
+	}
+	if page := s.tabStack.VisibleChild(); page != nil && gtk.BaseWidget(page).ChildFocus(gtk.DirTabForward) {
+		return
+	}
+	for _, t := range s.tabs {
+		if t.spec.ID == s.curTab && t.button.Mapped() && t.button.GrabFocus() {
+			return
+		}
+	}
+}
+
+// focusHidden reports whether win's focus is on a widget not on screen
+// (no focus is not hidden: Tab starts from the top then).
+func focusHidden(win *gtk.Window) bool {
+	f := win.Focus()
+	return f != nil && !gtk.BaseWidget(f).Mapped()
 }
 
 // CurrentTab is the selected tab's ID.

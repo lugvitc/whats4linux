@@ -84,6 +84,10 @@ type Sidebar struct {
 	curTab    string
 	tabStack  *gtk.Stack
 	tabStrip  *gtk.Box
+	// focusFix is queued after a tab switch (keepFocusShown); focusPill
+	// is the pill that made the last switch (nil: ShowTab).
+	focusFix  bool
+	focusPill *gtk.Button
 	// OnRename receives a newer value of a transient chat (its name
 	// arrived after it was opened).
 	OnRename func(chat model.Chat)
