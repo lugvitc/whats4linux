@@ -87,8 +87,6 @@ GtkBox .composer.horizontal
     GtkOverlay
       GtkScrolledWindow
         GtkTextView .composer-input.view
-          GtkTextViewChild
-            GtkLabel .composer-placeholder "Message"
           GtkPopover .background.mention-popup [hidden]
             GtkPopoverContent
               GtkListBox .mention-list
@@ -100,6 +98,7 @@ GtkBox .composer.horizontal
           GtkRange .vertical
             GtkGizmo
               GtkGizmo
+      GtkLabel .composer-placeholder "Message"
     GtkDrawingArea .composer-icon
   GtkButton .send-button
     GtkDrawingArea
