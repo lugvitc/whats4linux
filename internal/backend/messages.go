@@ -225,15 +225,17 @@ func (b *Backend) sendMutated(ctx context.Context, chat types.JID, msg *waE2E.Me
 // sendAndStore stores msg as a pending own message under a fresh ID,
 // publishes it, sends it with that ID and records the outcome. An uploaded
 // image is cached so the UI shows it without downloading it again. The
-// pending message is stamped with the estimated server time (serverNow),
+// pending message is stamped with sendStamp (the estimated server time),
 // so a computer clock that is off does not show one time until the
-// acknowledgement moves it to the server's (serverTime).
+// acknowledgement moves it to the server's (serverTime, which publishes
+// the move for every caller's timeline). The acknowledgement's time is a
+// server clock sample too.
 func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.JID, msg *waE2E.Message, data []byte, mime string) (model.Message, error) {
 	id := client.GenerateMessageID()
 	info := types.MessageInfo{
 		MessageSource: types.MessageSource{Chat: chat, Sender: client.DeviceStore().GetJID(), IsFromMe: true,
 			IsGroup: chat.Server == types.GroupServer},
-		ID: id, Timestamp: b.serverNow(), PushName: client.DeviceStore().PushName,
+		ID: id, Timestamp: b.sendStamp(chat.String()), PushName: client.DeviceStore().PushName,
 	}
 	msg = b.mutateSend(chat.String(), msg) // before convert: the stored row matches what is sent
 	c := convert(info, msg, b.canon)
@@ -273,6 +275,7 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 	}
 	m.Status = st
 	if sendErr == nil {
+		sessionValue(b.cur(), serverClockKey{}, newServerClock).observeAck(resp.Timestamp, b.clock())
 		m.At = b.serverTime(m, resp.Timestamp, stored)
 	}
 	if stored {
@@ -287,11 +290,30 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 	return m, nil
 }
 
+// sendStamp is the time a new own message of chat is stored with: the
+// estimated server time (serverNow), but never before the chat's newest
+// stored message, so a send lists last even while the estimate lags (no
+// fresh sample yet and a clock behind the server's). A newest message more
+// than maxClockSkew ahead is not trusted.
+func (b *Backend) sendStamp(chat string) time.Time {
+	at := b.serverNow()
+	newest, err := b.st().Messages(chat, 1, nil)
+	if err != nil || len(newest) == 0 {
+		return at
+	}
+	if n := newest[0].At; n.After(at) && n.Sub(at) <= maxClockSkew {
+		return n
+	}
+	return at
+}
+
 // serverTime moves a sent message to the server's timestamp from the send
 // acknowledgement (the local clock may be off), updating the stored row and
-// its chat's preview when the message was stored, and publishes the chat
-// so the sidebar's time and order follow. It returns the message's time:
-// the server's, or m.At when the server gave none or the update failed.
+// its chat's preview when the message was stored, and publishes the moved
+// message (EventMessageUpdate: an open timeline re-places it, whoever sent
+// it; only the text composer applies a send's result) and the chat, so the
+// sidebar's time and order follow. It returns the message's time: the
+// server's, or m.At when the server gave none or the update failed.
 func (b *Backend) serverTime(m model.Message, ts time.Time, stored bool) time.Time {
 	if ts.IsZero() {
 		return m.At
@@ -301,6 +323,9 @@ func (b *Backend) serverTime(m model.Message, ts time.Time, stored bool) time.Ti
 			b.log.Warnf("server time of %s/%s: %v", m.ChatID, m.ID, err)
 			return m.At
 		}
+		moved := m
+		moved.At = ts
+		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: m.ChatID, MessageIDs: []string{m.ID}, Message: &moved})
 		b.publishChatUpdate(m.ChatID)
 	}
 	return ts

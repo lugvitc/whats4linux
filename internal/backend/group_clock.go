@@ -17,8 +17,8 @@ import (
 // serverNow estimates the server's "now" instead.
 //
 // Samples come only from SERVER-stamped events: a message's "t" (whatsmeow
-// sends none on outgoing message stanzas, so the server sets it) and a
-// group notification's "t". Receipts are NOT used: their "t" is set by the
+// sends none on outgoing message stanzas, so the server sets it), a
+// group notification's "t" and the "t" of our own send's acknowledgement. Receipts are NOT used: their "t" is set by the
 // sending client (whatsmeow's MarkRead writes the caller's local time), so
 // a peer with a fast clock could push the estimate into the future.
 //
@@ -77,7 +77,16 @@ func (c *serverClock) endOfflineSync() {
 }
 
 // observe records one server-stamped event received at local time local.
-func (c *serverClock) observe(server, local time.Time) {
+func (c *serverClock) observe(server, local time.Time) { c.record(server, local, true) }
+
+// observeAck records the server time of our own send's acknowledgement,
+// received at local time local. An acknowledgement is never backlog, so it
+// counts during the offline sync too.
+func (c *serverClock) observeAck(server, local time.Time) { c.record(server, local, false) }
+
+// record adds a sample; backlog drops it while the offline backlog is
+// being delivered.
+func (c *serverClock) record(server, local time.Time, backlog bool) {
 	if server.IsZero() || local.IsZero() {
 		return
 	}
@@ -87,7 +96,7 @@ func (c *serverClock) observe(server, local time.Time) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.syncSince.IsZero() {
+	if backlog && !c.syncSince.IsZero() {
 		if local.Sub(c.syncSince) < offlineSyncMax && !local.Before(c.syncSince) {
 			return // backlog: stamped long before its delivery
 		}
@@ -132,6 +141,12 @@ func serverClockHook(b *Backend, s *session, evt any) {
 		c.observe(v.Timestamp, b.clock())
 	}
 }
+
+// senderStampMS is "now" for a protocol SenderTimestampMS (reactions,
+// pins, poll votes): the estimated server time in Unix milliseconds, so
+// our other devices and the recipients order them against theirs with the
+// server's clock rather than a computer clock that is off.
+func (b *Backend) senderStampMS() int64 { return b.serverNow().UnixMilli() }
 
 // serverNow is the estimated server time now (the local clock plus the
 // session's offset estimate). Use it for "now" stamps compared with

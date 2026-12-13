@@ -333,14 +333,19 @@ func (k *chatController) apply(ev model.Event) {
 		k.msgs = view.UpdateStatus(k.msgs, ev.MessageIDs, ev.NewStatus)
 		k.publishIfLoaded(updInPlace)
 	case model.EventMessageUpdate:
-		// Edits carry the stored message; poll tallies (no Message) are
-		// not shown before polls are.
+		// Edits and a send's server time carry the stored message; poll
+		// tallies (no Message) are not shown before polls are.
 		if ev.Message == nil || ev.Message.ChatID != k.chat.ID {
 			return
 		}
+		old, _ := k.message(k.chat.ID, ev.Message.ID)
 		if msgs, ok := view.ReplaceMessage(k.msgs, *ev.Message); ok {
 			k.msgs = msgs
-			k.publishIfLoaded(updInPlace)
+			upd := updInPlace
+			if at := ev.Message.At; !at.IsZero() && !at.Equal(old.At) {
+				upd = updNew // retimed (a send's server time) and re-placed: follow it at the bottom
+			}
+			k.publishIfLoaded(upd)
 		}
 	case model.EventMessageDeleted:
 		if ev.ChatID != k.chat.ID {

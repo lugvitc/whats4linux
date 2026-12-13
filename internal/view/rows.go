@@ -98,10 +98,16 @@ func AppendNew(cur []model.Message, m model.Message) []model.Message {
 
 // ReplaceMessage swaps in m (an edited copy from the backend) for the entry
 // with its ID, keeping the more advanced status; it reports false (and
-// returns cur) when the ID is not in cur.
+// returns cur) when the ID is not in cur. A copy with another time (an own
+// message moved to the server's time once its send is acknowledged) is
+// re-placed in the timeline order, like AppendNew; a zero time keeps the
+// entry's time and place.
 func ReplaceMessage(cur []model.Message, m model.Message) ([]model.Message, bool) {
 	for i := range cur {
 		if cur[i].ID == m.ID {
+			if !m.At.IsZero() && !m.At.Equal(cur[i].At) {
+				return AppendNew(cur, m), true
+			}
 			out := slices.Clone(cur)
 			out[i] = mergeUpdate(cur[i], m)
 			return out, true
@@ -112,7 +118,8 @@ func ReplaceMessage(cur []model.Message, m model.Message) ([]model.Message, bool
 
 // mergeUpdate is the newer copy m of message old: the status only advances
 // (StatusAdvances), display fields the backend fills only when paging
-// (SenderName; store.Message leaves it empty) and Seq (0 in a live echo) are
+// (SenderName; store.Message leaves it empty), Seq (0 in a live echo) and
+// a zero At are
 // kept from old when m lacks them, and so are old's aux pointers (Quote, Media, Poll, Contact,
 // LinkPreview, Reactions) where m's are nil: an update carries no aux data.
 // A non-nil aux pointer in m replaces old's (an empty ReactionSet clears
@@ -133,6 +140,9 @@ func mergeUpdate(old, m model.Message) model.Message {
 	}
 	if m.Seq == 0 {
 		m.Seq = old.Seq
+	}
+	if m.At.IsZero() {
+		m.At = old.At
 	}
 	m.Quote = keepAux(m.Quote, old.Quote)
 	m.Media = keepAux(m.Media, old.Media)
