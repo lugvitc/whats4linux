@@ -175,7 +175,7 @@ func addM5Community(f *fx) {
 			OwnerJID: admin.jid, CreatedAt: details.CreatedAt, Announce: g.ann, Locked: g.ann,
 			ParentJID: c, IsDefaultSub: g.ann,
 		}, members, []model.Message{f.msg(fmt.Sprintf("m5-cg-%d", i), from, time.Duration(i+1)*7*hour, g.text)})
-		cg := model.CommunityGroup{JID: g.id, Name: g.name, IsAnnouncement: g.ann}
+		cg := model.CommunityGroup{JID: g.id, Name: g.name, IsAnnouncement: g.ann, IsJoined: true}
 		if g.ann {
 			details.Announcement = &cg
 		} else {

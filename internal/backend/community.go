@@ -23,6 +23,7 @@ type CommunityGroup struct {
 	JID            string
 	Name           string
 	IsAnnouncement bool // the community's default (announcement) sub-group
+	IsJoined       bool // we are a participant (only joined groups may be opened)
 }
 
 // CommunityDetails is the community home view.
@@ -66,11 +67,11 @@ func summarizeCommunities(chats []model.Chat) []CommunitySummary {
 
 // communityGroup labels a linked group; an unnamed (or parent-named)
 // announcement group is called "Announcements".
-func communityGroup(jid, name, communityName string, announcement bool) CommunityGroup {
+func communityGroup(jid, name, communityName string, announcement, joined bool) CommunityGroup {
 	if announcement && (name == "" || name == communityName) {
 		name = announcementsGroupLabel
 	}
-	return CommunityGroup{JID: jid, Name: name, IsAnnouncement: announcement}
+	return CommunityGroup{JID: jid, Name: name, IsAnnouncement: announcement, IsJoined: joined}
 }
 
 func (d *CommunityDetails) add(g CommunityGroup) {
@@ -112,7 +113,10 @@ func (b *Backend) Communities(ctx context.Context) ([]CommunitySummary, error) {
 }
 
 // CommunityDetails returns a community's info and linked groups, live from
-// WhatsApp with the stored links as fallback.
+// WhatsApp with the stored links as fallback. IsJoined comes from the
+// joined set (group sync + join/leave events; before the first sync, a
+// stored row linked to the community); stored links count as joined unless
+// an event said we left.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (CommunityDetails, error) {
 	ctx, done, opErr := b.op(ctx)
@@ -137,9 +141,11 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 			d.Topic, d.MemberCount, d.CreatedAt = validUTF8(info.Topic), info.ParticipantCount, info.GroupCreated
 		}
 		if subs, err := client.GetSubGroups(ctx, jid); err == nil {
+			joined := b.joinedLookup(d.JID)
 			for _, sg := range subs {
 				if sg != nil {
-					d.add(communityGroup(sg.JID.String(), validUTF8(sg.Name), d.Name, sg.IsDefaultSubGroup))
+					id := sg.JID.String()
+					d.add(communityGroup(id, validUTF8(sg.Name), d.Name, sg.IsDefaultSubGroup, joined(id)))
 				}
 			}
 			if d.MemberCount == 0 {
@@ -154,9 +160,11 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 	if err != nil {
 		return d, err
 	}
+	set := joinedOf(b.cur())
 	for _, c := range chats {
 		if c.ParentJID == d.JID {
-			d.add(communityGroup(c.ID, c.Name, d.Name, c.IsDefaultSub))
+			member, known := set.state(c.ID)
+			d.add(communityGroup(c.ID, c.Name, d.Name, c.IsDefaultSub, member || !known))
 		}
 	}
 	return d, nil
