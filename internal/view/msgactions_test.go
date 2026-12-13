@@ -77,8 +77,8 @@ func TestCanReplyReactPinInfo(t *testing.T) {
 	)
 	for _, r := range rows {
 		c := model.Chat{Kind: r.kind}
-		if CanReply(r.m, c, false) != r.reply || CanReact(r.m, c) != r.react || CanPin(r.m, c, false) != r.pin {
-			t.Errorf("%s kind %d: reply=%v react=%v pin=%v", r.name, r.kind, CanReply(r.m, c, false), CanReact(r.m, c), CanPin(r.m, c, false))
+		if CanReply(r.m, c, false) != r.reply || CanReact(r.m, c, SendLockNone) != r.react || CanPin(r.m, c, false) != r.pin {
+			t.Errorf("%s kind %d: reply=%v react=%v pin=%v", r.name, r.kind, CanReply(r.m, c, false), CanReact(r.m, c, SendLockNone), CanPin(r.m, c, false))
 		}
 		if CanReply(r.m, c, true) {
 			t.Errorf("%s kind %d: reply offered in a send-locked chat", r.name, r.kind)
@@ -148,17 +148,17 @@ func TestCanPinEditLocked(t *testing.T) {
 func TestCanReactInLockedAnnouncement(t *testing.T) {
 	m := model.Message{ID: "1", SenderID: "a@s.whatsapp.net", Kind: model.KindText, Status: model.StatusRead}
 	announce := model.Chat{ID: "ann@g.us", Kind: model.ChatGroup, IsDefaultSub: true, ParentJID: "p@g.us"}
-	if CanReply(m, announce, true) || !CanReact(m, announce) {
-		t.Fatalf("announcement: reply=%v react=%v", CanReply(m, announce, true), CanReact(m, announce))
+	if CanReply(m, announce, true) || !CanReact(m, announce, SendLockAdminsOnly) {
+		t.Fatalf("announcement: reply=%v react=%v", CanReply(m, announce, true), CanReact(m, announce, SendLockAdminsOnly))
 	}
 	own := m
 	own.FromMe = true
-	if !CanReact(own, announce) {
+	if !CanReact(own, announce, SendLockAdminsOnly) {
 		t.Fatal("own post not reactable")
 	}
 	// Still no reactions where there were none.
 	for _, k := range []model.ChatKind{model.ChatCommunity, model.ChatNewsletter, model.ChatBroadcast} {
-		if CanReact(m, model.Chat{Kind: k}) {
+		if CanReact(m, model.Chat{Kind: k}, SendLockNone) {
 			t.Errorf("kind %d reactable", k)
 		}
 	}
@@ -168,9 +168,44 @@ func TestCanReactInLockedAnnouncement(t *testing.T) {
 		"notice":      {ID: "1", Kind: model.KindPinNotice},
 		"unsent":      {ID: "1", FromMe: true, Status: model.StatusPending},
 	} {
-		if CanReact(bad, announce) {
+		if CanReact(bad, announce, SendLockNone) {
 			t.Errorf("%s reactable", name)
 		}
+	}
+}
+
+// Reactions follow the send lock's reason: an admins-only group (or
+// community announcement group) keeps them, while a group we left and a
+// contact we blocked cannot take them (WhatsApp refuses those sends).
+func TestCanReactByLockReason(t *testing.T) {
+	m := model.Message{ID: "1", SenderID: "a@s.whatsapp.net", Kind: model.KindText, Status: model.StatusRead}
+	own := m
+	own.FromMe = true
+	cases := []struct {
+		lock SendLock
+		chat model.Chat
+		want bool
+	}{
+		{SendLockNone, model.Chat{Kind: model.ChatGroup}, true},
+		{SendLockNone, model.Chat{Kind: model.ChatDirect}, true},
+		{SendLockAdminsOnly, model.Chat{Kind: model.ChatGroup}, true},
+		{SendLockAdminsOnly, model.Chat{Kind: model.ChatGroup, IsDefaultSub: true, ParentJID: "p@g.us"}, true},
+		{SendLockLeft, model.Chat{Kind: model.ChatGroup}, false},
+		{SendLockLeft, model.Chat{Kind: model.ChatGroup, IsDefaultSub: true, ParentJID: "p@g.us"}, false},
+		{SendLockBlocked, model.Chat{Kind: model.ChatDirect}, false},
+		{SendLock(99), model.Chat{Kind: model.ChatGroup}, true}, // unknown reasons do not hide
+	}
+	for _, c := range cases {
+		if got := CanReact(m, c.chat, c.lock); got != c.want {
+			t.Errorf("lock %d chat %+v: react %v", c.lock, c.chat, got)
+		}
+		if got := CanReact(own, c.chat, c.lock); got != c.want {
+			t.Errorf("lock %d chat %+v: own react %v", c.lock, c.chat, got)
+		}
+	}
+	// The reason never brings reactions to chats without them.
+	if CanReact(m, model.Chat{Kind: model.ChatNewsletter}, SendLockAdminsOnly) {
+		t.Fatal("newsletter reactable")
 	}
 }
 

@@ -51,6 +51,17 @@ func interactiveChat(chat model.Chat) bool {
 	return true
 }
 
+// SendLock is why a chat cannot take messages from us (the composer's
+// send lock); SendLockNone: it can.
+type SendLock int
+
+const (
+	SendLockNone       SendLock = iota
+	SendLockBlocked             // a direct chat with a contact we blocked
+	SendLockLeft                // a group we are no longer a member of
+	SendLockAdminsOnly          // an announcement group and we are not an admin
+)
+
 // CanReply: replying is offered unless the chat is read-only for us or
 // send-locked (locked: an admins-only group where we are not an admin, a
 // group we left, a contact we blocked — the composer cannot send).
@@ -59,9 +70,13 @@ func CanReply(m model.Message, chat model.Chat, locked bool) bool {
 }
 
 // CanReact: reactions are offered on actionable, supported messages in
-// chats that take them. The send lock does not apply: WhatsApp lets
-// members react in admins-only groups (community announcements).
-func CanReact(m model.Message, chat model.Chat) bool {
+// chats that take them. Only some send locks (lock) apply: WhatsApp lets
+// members react in admins-only groups (community announcements), but not
+// in a group we left or to a contact we blocked.
+func CanReact(m model.Message, chat model.Chat, lock SendLock) bool {
+	if lock == SendLockLeft || lock == SendLockBlocked {
+		return false
+	}
 	return m.Kind != model.KindUnsupported && actionable(m) && interactiveChat(chat)
 }
 

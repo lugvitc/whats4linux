@@ -11,6 +11,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // Send lock (M3 integration; WhatsApp parity): while the open chat cannot
@@ -32,14 +33,15 @@ const (
 	sendLockTimeout = 15 * time.Second
 )
 
-// sendLockReason is why the open chat cannot take messages.
-type sendLockReason int
+// sendLockReason is why the open chat cannot take messages (view.SendLock,
+// which the message actions read).
+type sendLockReason = view.SendLock
 
 const (
-	lockNone       sendLockReason = iota
-	lockBlocked                   // a direct chat with a contact we blocked
-	lockLeft                      // a group we are no longer a member of
-	lockAdminsOnly                // an announcement group and we are not an admin
+	lockNone       = view.SendLockNone
+	lockBlocked    = view.SendLockBlocked    // a direct chat with a contact we blocked
+	lockLeft       = view.SendLockLeft       // a group we are no longer a member of
+	lockAdminsOnly = view.SendLockAdminsOnly // an announcement group and we are not an admin
 )
 
 // groupLockReason is the send lock of a group with metadata info. Only
@@ -140,12 +142,18 @@ func sendLockOf(h *Host) *sendLock {
 
 // sendLocked reports whether chatID is the open chat and cannot take
 // messages (any lock reason). Unknown while its lookup runs: false.
-func sendLocked(h *Host, chatID string) bool {
+func sendLocked(h *Host, chatID string) bool { return sendLockFor(h, chatID) != lockNone }
+
+// sendLockFor is the send lock of chatID when it is the open chat, else
+// (and while its lookup runs) lockNone.
+func sendLockFor(h *Host, chatID string) sendLockReason {
 	if h == nil || chatID == "" {
-		return false
+		return lockNone
 	}
-	l := sendLockOf(h)
-	return l != nil && l.chat.ID == chatID && l.shown != lockNone
+	if l := sendLockOf(h); l != nil && l.chat.ID == chatID {
+		return l.shown
+	}
+	return lockNone
 }
 
 func (l *sendLock) Root() gtk.Widgetter { return l.label }
