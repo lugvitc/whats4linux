@@ -1040,6 +1040,10 @@ func (k *chatController) sendWith(text string, opts model.SendOptions, finished 
 	if !k.isOpen || strings.TrimSpace(text) == "" {
 		return false
 	}
+	// A jump still loading (a search result's window, a quote paging older
+	// history toward a window) would land over the sent message, attached
+	// or not: the send supersedes it.
+	k.cancelJump()
 	k.returnToLatest() // a detached window shows the sent message with the newest ones
 	gen, c, id := k.gen, k.c, k.chat.ID
 	ma, withOpts := c.Backend.(model.MessageActions)

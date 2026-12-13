@@ -1089,3 +1089,58 @@ func TestUserSupersededJumpIsCancelled(t *testing.T) {
 		t.Fatal("cancel without a jump counted one")
 	}
 }
+
+// A send while a jump is still loading in an attached timeline (a search
+// result's window in flight, a quote paging older history that may end in
+// a window) supersedes it: the window must not land over the sent message.
+func TestSendWhileAttachedCancelsLoadingJump(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		start func(h *harness, b *windowBackend, done func(bool)) chan struct{}
+	}{
+		{"search window", func(h *harness, b *windowBackend, done func(bool)) chan struct{} {
+			b.wmu.Lock()
+			b.aroundGate = make(chan struct{})
+			gate := b.aroundGate
+			b.wmu.Unlock()
+			h.k.showWindow("a0100", done)
+			return gate
+		}},
+		{"paging jump", func(h *harness, b *windowBackend, done func(bool)) chan struct{} {
+			b.wmu.Lock()
+			b.olderGate = make(chan struct{})
+			gate := b.olderGate
+			b.wmu.Unlock()
+			h.k.jump("a0100", done)
+			return gate
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _, b := windowSetup(t, 0)
+			b.send = func(chatID, text string) (model.Message, error) {
+				m := model.Message{ID: "s1", ChatID: chatID, FromMe: true, At: h.now.Add(time.Hour), Kind: model.KindText, Text: text, Status: model.StatusSent}
+				b.add(m)
+				return m, nil
+			}
+			host := h.k.c.host()
+			var d winDone
+			gate := tc.start(h, b, d.f)
+			if h.k.jumping == nil || h.k.hasNewer {
+				t.Fatal("no jump loading in an attached timeline")
+			}
+			jumps := host.jumps
+			if !h.k.send("hi") {
+				t.Fatal("send refused")
+			}
+			d.want(t, false)
+			if host.jumps == jumps || h.k.jumping != nil {
+				t.Fatalf("jump not cancelled as superseded (jumps %d→%d)", jumps, host.jumps)
+			}
+			close(gate)
+			h.pump(2) // the send result and the dropped window / older page
+			if h.k.hasNewer || !h.k.has("s1") {
+				t.Fatalf("sent message hidden: detached %v, has s1 %v", h.k.hasNewer, h.k.has("s1"))
+			}
+		})
+	}
+}
