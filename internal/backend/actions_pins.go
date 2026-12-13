@@ -78,7 +78,7 @@ func (b *Backend) PinMessage(ctx context.Context, chatID, messageID string, pin 
 	}
 	at := resp.Timestamp
 	if at.IsZero() {
-		at = b.clock()
+		at = b.serverNow() // listed among server-stamped messages
 	}
 	own := b.ownJID()
 	if err := b.st().ApplyMessagePin(id, messageID, own, pin, at, PinDuration); err != nil {
@@ -103,7 +103,7 @@ func (b *Backend) pinMessage(chat string, m model.Message, participant string, p
 		typ = waE2E.PinInChatMessage_PIN_FOR_ALL
 	}
 	msg := &waE2E.Message{PinInChatMessage: &waE2E.PinInChatMessage{
-		Key: key, Type: typ.Enum(), SenderTimestampMS: proto.Int64(b.clock().UnixMilli()),
+		Key: key, Type: typ.Enum(), SenderTimestampMS: proto.Int64(b.senderStampMS()),
 	}}
 	if pin {
 		msg.MessageContextInfo = &waE2E.MessageContextInfo{

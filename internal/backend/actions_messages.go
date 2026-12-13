@@ -179,12 +179,15 @@ func (b *Backend) React(ctx context.Context, chatID, messageID, emoji string) er
 		}
 	}
 	msg := client.BuildReaction(chat, sender, messageID, emoji)
+	if r := msg.GetReactionMessage(); r != nil {
+		r.SenderTimestampMS = proto.Int64(b.senderStampMS()) // whatsmeow stamps the local clock
+	}
 	if _, err := b.sendMessage(ctx, chat, msg, whatsmeow.SendRequestExtra{}); err != nil {
 		return fmt.Errorf("backend: react: %w", err)
 	}
 	// The reaction's time is the one it was sent with (SenderTimestampMS),
 	// so the phone and history compare against the same value.
-	own, at := b.ownJID(), reactionTime(msg, b.clock())
+	own, at := b.ownJID(), reactionTime(msg, b.serverNow())
 	b.reactTimes().record(reactionTimeKey(id, messageID, own), unixMS(at))
 	if err := b.st().AddReaction(id, messageID, own, emoji); err != nil {
 		b.log.Warnf("store own reaction %s/%s: %v", id, messageID, err)

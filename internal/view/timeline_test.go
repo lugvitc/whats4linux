@@ -186,3 +186,21 @@ func TestMergeMessages(t *testing.T) {
 		t.Fatal("empty merge")
 	}
 }
+
+// A copy with another time (an own message moved to the server's time) is
+// re-placed in timeline order; a zero time keeps the old one and the place.
+func TestReplaceMessageRetime(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 16, 9, 0, 0, time.UTC)
+	cur := []model.Message{{ID: "a", At: t0}, {ID: "own", At: t0.Add(time.Second), Seq: 7}, {ID: "b", At: t0.Add(time.Minute)}}
+	out, ok := ReplaceMessage(cur, model.Message{ID: "own", At: t0.Add(2 * time.Minute), Status: model.StatusSent})
+	if !ok || len(out) != 3 || out[2].ID != "own" || !out[2].At.Equal(t0.Add(2*time.Minute)) || out[2].Seq != 7 {
+		t.Fatalf("retime %+v %v", out, ok)
+	}
+	if cur[1].ID != "own" || !cur[1].At.Equal(t0.Add(time.Second)) {
+		t.Fatal("input modified")
+	}
+	out, ok = ReplaceMessage(cur, model.Message{ID: "own", Text: "x"})
+	if !ok || out[1].ID != "own" || !out[1].At.Equal(t0.Add(time.Second)) || out[1].Text != "x" {
+		t.Fatalf("zero time %+v %v", out, ok)
+	}
+}

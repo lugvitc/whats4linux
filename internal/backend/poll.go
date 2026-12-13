@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/store"
@@ -172,7 +171,7 @@ func (b *Backend) buildPollVoteLID(ctx context.Context, client waClient, info *t
 	return &waE2E.PollUpdateMessage{
 		PollCreationMessageKey: pollCreationMessageKey(info),
 		Vote:                   &waE2E.PollEncValue{EncPayload: ciphertext, EncIV: iv},
-		SenderTimestampMS:      proto.Int64(time.Now().UnixMilli()),
+		SenderTimestampMS:      proto.Int64(b.senderStampMS()),
 	}, nil
 }
 
