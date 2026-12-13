@@ -9,6 +9,7 @@
 package gtkui
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
@@ -145,6 +147,7 @@ func (r atspiReply) has(state string) bool {
 // the UI runs (it skips the test when AT-SPI is unavailable).
 type atspiProbe struct {
 	script string
+	ctx    context.Context // the test's: a query cannot outlive it
 
 	mu    sync.Mutex
 	done  bool
@@ -157,11 +160,11 @@ func newATSPIProbe(t *testing.T) *atspiProbe {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("no python3 for AT-SPI checks")
 	}
-	p := &atspiProbe{script: filepath.Join(t.TempDir(), "atspi_probe.py")}
+	p := &atspiProbe{script: filepath.Join(t.TempDir(), "atspi_probe.py"), ctx: t.Context()}
 	if err := os.WriteFile(p.script, []byte(atspiScript), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := exec.Command("python3", "-I", p.script, "0", "ping").Run(); err != nil {
+	if err := exec.CommandContext(p.ctx, "python3", "-I", p.script, "0", "ping").Run(); err != nil {
 		t.Skipf("no AT-SPI: %v", err)
 	}
 	return p
@@ -174,7 +177,7 @@ func (p *atspiProbe) start(args ...string) {
 	p.done, p.reply, p.err = false, atspiReply{}, nil
 	p.mu.Unlock()
 	go func() {
-		out, err := exec.Command("python3", append([]string{"-I", p.script, strconv.Itoa(os.Getpid())}, args...)...).Output()
+		out, err := exec.CommandContext(p.ctx, "python3", append([]string{"-I", p.script, strconv.Itoa(os.Getpid())}, args...)...).Output()
 		var r atspiReply
 		if err == nil {
 			err = json.Unmarshal(out, &r)
@@ -337,7 +340,7 @@ func TestChatListSelectionFollowsOpenChat(t *testing.T) {
 func TestListBoxATSelectActivates(t *testing.T) {
 	testUI(t)
 	list := gtk.NewListBox()
-	atActivatableListBox(list)
+	a := atActivatableListBox(list)
 	var activated []int
 	list.ConnectRowActivated(func(row *gtk.ListBoxRow) { activated = append(activated, row.Index()) })
 	for range 3 {
@@ -368,17 +371,42 @@ func TestListBoxATSelectActivates(t *testing.T) {
 	}
 	activated = activated[:1]
 
-	// A selection that comes with the focus (arrow keys, click): dropped,
-	// no activation.
+	// Input (keys, clicks) never selects: while an event is handled the
+	// list is SelectionNone, so the selection that arrows and clicks make
+	// finds nothing to do; one switch back is queued, at high priority.
+	a.input()
+	a.input()
 	row0 := list.RowAtIndex(0)
 	win.SetFocus(row0)
 	list.SelectRow(row0)
-	if row0.IsSelected() {
-		t.Fatal("keyboard selection kept")
+	if row0.IsSelected() || list.SelectionMode() != gtk.SelectionNone {
+		t.Fatal("input selected a row")
 	}
-	pumpFor(50 * time.Millisecond)
-	if len(activated) != 1 {
-		t.Fatalf("keyboard selection activated: %v", activated)
+	pumpUntil(t, "selection back on", func() bool { return list.SelectionMode() == gtk.SelectionSingle })
+	if len(activated) != 1 || a.restoring {
+		t.Fatalf("input activated: %v", activated)
+	}
+	// The row with the keyboard focus selected through AT-SPI (a screen
+	// reader user arrowed onto it) opens too.
+	list.SelectRow(row0)
+	if !row0.IsSelected() {
+		t.Fatal("focused row: selection refused")
+	}
+	pumpUntil(t, "focused row activation", func() bool { return len(activated) == 2 })
+	if activated[1] != 0 || row0.IsSelected() {
+		t.Fatalf("focused row: %v", activated)
+	}
+	activated = activated[:1]
+
+	for _, ev := range []gdk.Eventer{(*gdk.KeyEvent)(nil), (*gdk.ButtonEvent)(nil), (*gdk.TouchEvent)(nil)} {
+		if !selectingInput(ev) {
+			t.Errorf("%T not treated as input", ev)
+		}
+	}
+	for _, ev := range []gdk.Eventer{nil, (*gdk.MotionEvent)(nil), (*gdk.ScrollEvent)(nil), (*gdk.CrossingEvent)(nil), (*gdk.FocusEvent)(nil)} {
+		if selectingInput(ev) {
+			t.Errorf("%T treated as input", ev)
+		}
 	}
 
 	// A row removed before the idle: nothing happens.
@@ -422,6 +450,12 @@ func TestChannelsStatusCommunitiesATSPISelect(t *testing.T) {
 		}},
 		stepTab(statusTabID),
 		uiStep{"status loaded", func(u *ui) bool { t := statusTabIn(u); return t.loaded && len(t.rows) == 3 }},
+		uiStep{"focus the row", func(u *ui) bool {
+			// A screen-reader user arrowed onto the row: selecting it
+			// must still open it.
+			statusTabIn(u).rows[1].GrabFocus()
+			return true
+		}},
 		uiStep{"select status (ask)", func(*ui) bool { probe.start("select", "Jonah Reed", "list item"); return true }},
 		uiStep{"select status", func(u *ui) bool {
 			r, ok := probe.finished()
@@ -513,4 +547,195 @@ func TestMembersPageATSelect(t *testing.T) {
 		}},
 		uiStep{"member chat", func(u *ui) bool { return u.chatView.ChatID() == "15550003@s.whatsapp.net" }},
 	)...)
+}
+
+// hyprKey sends key to the window of app class through Hyprland (no-op
+// result checks: the test waits for the effect).
+func hyprKey(ctx context.Context, class, key string) {
+	go exec.CommandContext(ctx, "hyprctl", "dispatch",
+		"hl.dsp.send_shortcut({ mods = '', key = '"+key+"', window = 'class:"+class+"' })").Run()
+}
+
+// Real key events (Hyprland send_shortcut) through a ListBox list: arrows
+// move the focus without selecting a row, Enter still opens it.
+func TestListBoxRealKeysDoNotSelect(t *testing.T) {
+	if os.Getenv("HYPRLAND_INSTANCE_SIGNATURE") == "" {
+		t.Skip("not on Hyprland")
+	}
+	if _, err := exec.LookPath("hyprctl"); err != nil {
+		t.Skip("no hyprctl")
+	}
+	setupStatus(t)
+	var tab *statusTab
+	selected := 0
+	var sent time.Time
+	runUISteps(t, newM5(t), Options{}, steps(
+		patient(stepLoaded, 3),
+		uiStep{"status", func(u *ui) bool { u.sidebar.ShowTab(statusTabID); tab = statusTabIn(u); return true }},
+		uiStep{"rows", func(u *ui) bool { return tab.loaded && len(tab.rows) == 3 && tab.rows[0].Mapped() }},
+		uiStep{"focus first", func(u *ui) bool {
+			tab.list.ConnectRowSelected(func(row *gtk.ListBoxRow) {
+				if row != nil {
+					selected++
+				}
+			})
+			tab.rows[0].GrabFocus()
+			hyprKey(t.Context(), u.app.ApplicationID(), "Down")
+			sent = time.Now()
+			return true
+		}},
+		uiStep{"down moved the focus", func(u *ui) bool {
+			if !tab.rows[1].HasFocus() && !widgetIs(gtk.BaseWidget(u.window.Focus()), &tab.rows[1].Widget) {
+				if time.Since(sent) > 3*time.Second {
+					hyprKey(t.Context(), u.app.ApplicationID(), "Down") // the window may not have been mapped yet
+					sent = time.Now()
+				}
+				return false
+			}
+			if selected != 0 || tab.list.SelectedRow() != nil {
+				failf("arrow selected a row (%d selections)", selected)
+			}
+			hyprKey(t.Context(), u.app.ApplicationID(), "Return")
+			return true
+		}},
+		uiStep{"enter opened it", func(u *ui) bool {
+			v := storyViewerOf(u.c.Host())
+			return v != nil && v.name.Text() == tab.groups[1].Name
+		}},
+		uiStep{"no selection left", func(u *ui) bool {
+			if selected != 0 || tab.list.SelectedRow() != nil || tab.list.SelectionMode() != gtk.SelectionSingle {
+				failf("selections %d, mode %v", selected, tab.list.SelectionMode())
+			}
+			return true
+		}},
+	)...)
+}
+
+// markReadCounter counts MarkRead calls per chat.
+type markReadCounter struct {
+	*fake.Backend
+	mu sync.Mutex
+	n  map[string]int
+}
+
+func (m *markReadCounter) MarkRead(ctx context.Context, chatID string, ids []string) error {
+	m.mu.Lock()
+	m.n[chatID]++
+	m.mu.Unlock()
+	return m.Backend.MarkRead(ctx, chatID, ids)
+}
+
+func (m *markReadCounter) total() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, c := range m.n {
+		n += c
+	}
+	return n
+}
+
+// Privacy: the selection mirrors the open chat, so rows moving around it
+// (new messages elsewhere) must neither open another chat nor mark one
+// read; the selection follows the open chat.
+func TestChatListReorderKeepsOpenChat(t *testing.T) {
+	b := &markReadCounter{Backend: newM5(t), n: map[string]int{}}
+	var open, other1, other2 string
+	selects, marks := 0, 0
+	var settle time.Time
+	runUISteps(t, b, Options{}, steps(
+		patient(stepLoaded, 3),
+		uiStep{"pick", func(u *ui) bool {
+			ids := u.sidebar.list.shown
+			if len(ids) < 6 {
+				failf("too few chats: %d", len(ids))
+			}
+			// A chat below the pins, and two below it that will jump above.
+			open, other1, other2 = ids[3], ids[4], ids[5]
+			return true
+		}},
+		uiStep{"open", func(u *ui) bool { u.sidebar.Select(open); return true }},
+		uiStep{"opened", func(u *ui) bool {
+			if u.chatView.ChatID() != open || !u.chatView.Loaded() {
+				return false
+			}
+			orig := u.sidebar.OnSelect
+			u.sidebar.OnSelect = func(c model.Chat) { selects++; orig(c) }
+			settle = time.Now()
+			return true
+		}},
+		uiStep{"settled", func(u *ui) bool {
+			if time.Since(settle) < 500*time.Millisecond {
+				return false
+			}
+			marks = b.total()
+			return true
+		}},
+		uiStep{"reorder", func(u *ui) bool {
+			before := u.sidebar.list.position(open)
+			now := time.Now()
+			for i, id := range []string{other1, other2, other1} {
+				m := &model.Message{ID: "reorder-" + strconv.Itoa(i), ChatID: id, SenderID: id, Text: "moved",
+					At: now.Add(time.Duration(i) * time.Second)}
+				u.sidebar.Apply(model.Event{Type: model.EventNewMessage, ChatID: id, Message: m})
+			}
+			after := u.sidebar.list.position(open)
+			if after == before {
+				failf("open chat did not move (%d)", after)
+			}
+			settle = time.Now()
+			return true
+		}},
+		uiStep{"after", func(u *ui) bool {
+			if time.Since(settle) < 500*time.Millisecond {
+				return false
+			}
+			if selects != 0 {
+				failf("reorder opened a chat %d times", selects)
+			}
+			if got := b.total(); got != marks {
+				failf("reorder marked chats read: %d -> %d (%v)", marks, got, b.n)
+			}
+			if u.chatView.ChatID() != open || u.sidebar.list.selected != open {
+				failf("open chat changed to %s", u.chatView.ChatID())
+			}
+			if pos := u.sidebar.list.position(open); pos < 0 || u.sidebar.sel.Selected() != uint(pos) {
+				failf("selection %d, open chat at %d", u.sidebar.sel.Selected(), pos)
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestMemberRowAccessibleName(t *testing.T) {
+	testUI(t)
+	r := newMemberRow(nil)
+	r.bind(model.Member{JID: "15550001@s.whatsapp.net", Name: "Ann", Phone: "+1 555 0001", IsAdmin: true}, "")
+	if want := "Ann, " + r.sub.Text() + ", Group admin"; r.sub.Text() == "" || r.a11y != want {
+		t.Fatalf("admin: %q, want %q", r.a11y, want)
+	}
+	r.bind(model.Member{JID: "15550001@s.whatsapp.net"}, "15550001@s.whatsapp.net")
+	if r.a11y != "You" {
+		t.Fatalf("self: %q", r.a11y)
+	}
+
+	// The rows carry it: the info section's ListBox rows and the page's
+	// list items.
+	list := gtk.NewListBox()
+	list.Append(r.root)
+	row := list.RowAtIndex(0)
+	settingsA11yLabelC(row, r.a11y)
+	if !gtk.TestAccessibleHasProperty(row, gtk.AccessiblePropertyLabel) {
+		t.Fatal("no label")
+	}
+}
+
+func TestStatusRowAccessibleNameWithoutName(t *testing.T) {
+	testUI(t)
+	h, _ := loneHost(newSidebarBackend())
+	tab := &statusTab{h: h}
+	row, _ := tab.newRow(model.StatusGroup{SenderID: "a@s.whatsapp.net", Updates: []model.Message{{ID: "1"}}})
+	if !gtk.TestAccessibleHasProperty(row, gtk.AccessiblePropertyLabel) {
+		t.Fatal("no label")
+	}
 }

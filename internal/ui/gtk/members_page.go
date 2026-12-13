@@ -141,6 +141,7 @@ func (p *membersPage) bindRow(obj *coreglib.Object) {
 	m := p.shown[i]
 	r.bind(m, p.self)
 	item.SetActivatable(m.JID != p.self)
+	item.SetAccessibleLabel(r.a11y) // the list item is what AT sees
 	p.rowItems[obj.Native()] = i
 }
 

@@ -326,6 +326,68 @@ func (st *channelState) nameDue(id string, now time.Time) bool {
 	return true
 }
 
+// nameUndue gives back the lookup slot nameDue took at at (the lookup was
+// cut short by the caller, not answered).
+func (st *channelState) nameUndue(id string, at time.Time) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.nameAt[id].Equal(at) {
+		delete(st.nameAt, id)
+	}
+}
+
+// Name lookups of unnamed channels (ListChannels): channelNameWorkers at a
+// time, all within channelNamesBudget.
+const channelNameWorkers = 3
+
+var channelNamesBudget = channelNetTimeout // a var for tests
+
+// fetchChannelNames looks up the names of the unnamed channels ids that are
+// due (nameDue) and returns those found. A lookup the caller's ctx or the
+// budget cuts short keeps no slot: the next listing asks again. Network and
+// disk I/O.
+func (b *Backend) fetchChannelNames(ctx context.Context, wc waClient, st *channelState, ids []string) map[string]string {
+	ctx, cancel := context.WithTimeout(ctx, channelNamesBudget)
+	defer cancel()
+	var (
+		mu    sync.Mutex
+		names = map[string]string{}
+		wg    sync.WaitGroup
+		slots = make(chan struct{}, channelNameWorkers)
+	)
+	for _, id := range ids {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			break // cancelled or out of time: keep the remaining slots
+		}
+		now := b.clock()
+		if !st.nameDue(id, now) {
+			<-slots
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			name := b.fetchChannelName(ctx, wc, id)
+			if name == "" && ctx.Err() != nil {
+				st.nameUndue(id, now)
+				return
+			}
+			if name != "" {
+				mu.Lock()
+				names[id] = name
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return names
+}
+
 // fetchChannelName looks up the name of channel id and stores it; "" when
 // the lookup fails or the channel has no name (the server leaves it out of
 // suspended channels). Network and disk I/O.
