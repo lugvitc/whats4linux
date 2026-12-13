@@ -198,6 +198,7 @@ func startReply(h *Host, chat model.Chat, m model.Message) bool {
 	if open, ok := h.OpenChat(); !ok || open.ID != chat.ID {
 		return false
 	}
+	cancelEdit(h) // a reply is a new message: the edit (if any) ends
 	rb.set(chat.ID, view.QuoteOf(m))
 	h.ComposerFocus()
 	return true

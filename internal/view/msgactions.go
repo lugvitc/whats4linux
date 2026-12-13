@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 )
 
 // RevokeWindow is how long after sending a message can be deleted for
@@ -93,4 +94,44 @@ func PinnedPreview(p model.PinnedMessage) string {
 		return "Pinned message"
 	}
 	return QuoteSnippet(model.Quote{Kind: p.Kind, Text: p.Text})
+}
+
+// EditWindow is how long after sending WhatsApp offers to edit a message
+// (15 minutes). The backend accepts edits until the server's limit.
+const EditWindow = 15 * time.Minute
+
+// editableKind reports whether messages of kind k can be edited: text, and
+// the captions of images, videos and documents.
+func editableKind(k model.MessageKind) bool {
+	switch k {
+	case model.KindText, model.KindImage, model.KindVideo, model.KindDocument:
+		return true
+	}
+	return false
+}
+
+// CanEdit: our own sent text (or caption) in a direct or group chat,
+// within EditWindow of sending by now (the server-time estimate). Forwards,
+// view-once, deleted, notices, unsent and captionless media cannot be
+// edited; a message edited before can be edited again.
+func CanEdit(m model.Message, chat model.Chat, now time.Time) bool {
+	if !m.FromMe || !actionable(m) || m.Forwarded || m.ForwardingScore > 0 || m.ViewOnce {
+		return false
+	}
+	if chat.Kind != model.ChatDirect && chat.Kind != model.ChatGroup {
+		return false
+	}
+	if !editableKind(m.Kind) || strings.TrimSpace(m.Text) == "" {
+		return false
+	}
+	return now.Sub(m.At) < EditWindow
+}
+
+// EditMarkup is the markup the composer starts an edit of m with: its
+// text with the formatting markers put back (mentions stay "@<digits>").
+func EditMarkup(m model.Message) string {
+	if isDeleted(m) {
+		return ""
+	}
+	return textfmt.Format(m.Text, m.Entities)
 }

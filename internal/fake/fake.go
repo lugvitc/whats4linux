@@ -84,6 +84,7 @@ type Backend struct {
 	call     model.Call               // current (or last) voice call
 	nextCall int                      // call ID counter
 	inflight map[msgKey]chan struct{} // running media downloads; closed when done
+	editErr  error                    // FailEdits: EditMessage fails after its update
 }
 
 var _ model.Backend = (*Backend)(nil)

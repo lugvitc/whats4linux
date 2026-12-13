@@ -101,6 +101,13 @@ type Message struct {
 	ReplyToID            string   // quoted message ID; "" when not a reply
 	ReplyToSender        string   // JID of the quoted message's sender
 	Deleted              bool     // revoked ("deleted for everyone")
+	// ForwardingScore is how many times the message was forwarded before
+	// it reached us (WhatsApp's ContextInfo.ForwardingScore): 0 = not
+	// forwarded or unknown; ForwardedManyScore and above show "Forwarded
+	// many times". Forwarded is set whenever it is non-zero.
+	ForwardingScore int
+	Starred         bool // starred by us (synced with our other devices)
+	ViewOnce        bool // a view-once message (never forwarded)
 
 	// Aux data, filled by the backend (enrichers) and the fake. nil = not
 	// loaded / none; values are immutable once attached (replace the
