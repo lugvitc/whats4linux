@@ -1,6 +1,8 @@
 package gtkui
 
 import (
+	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,6 +68,7 @@ type ChatView struct {
 	scroll  *gtk.ScrolledWindow
 	adj     *gtk.Adjustment
 	spinner *gtk.Spinner
+	latest  *gtk.Button // "Return to latest messages" over the timeline
 	input   *composer
 
 	rows    []view.Row
@@ -85,6 +88,7 @@ type ChatView struct {
 
 	highlight     string // row key highlighted by JumpToMessage
 	highlightStop func()
+	revealTick    uint // centres the revealed row while row heights are measured
 
 	detached bool // the timeline is a window not reaching the newest message
 
@@ -298,9 +302,56 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	ov.SetChild(tile)
 	ov.AddOverlay(v.scroll)
 	ov.AddOverlay(v.spinner)
+	ov.AddOverlay(v.buildLatestButton())
 	v.area = ov
 	return ov
 }
+
+// iconReturnLatest is Material "keyboard_double_arrow_down".
+var iconReturnLatest = iconDef{24, "M18 6.41 16.59 5 12 9.58 7.41 5 6 6.41l6 6z M18 13l-1.41-1.41L12 16.17l-4.59-4.58L6 13l6 6z"}
+
+// buildLatestButton is the round "Return to latest messages" button at the
+// timeline's bottom end: shown while the timeline is a detached window or
+// scrolled more than a screen up from the newest message.
+func (v *ChatView) buildLatestButton() gtk.Widgetter {
+	label := i18n.T("Return to latest messages")
+	b := gtk.NewButton()
+	b.AddCSSClass("return-latest")
+	b.SetHAlign(gtk.AlignEnd)
+	b.SetVAlign(gtk.AlignEnd)
+	b.SetTooltipText(label)
+	setAccessibleLabel(b, label) // icon-only: name it for screen readers
+	b.SetChild(newIcon(iconReturnLatest, 24, "return-latest-icon"))
+	b.SetVisible(false)
+	b.ConnectClicked(v.returnToLatest)
+	v.latest = b
+	return b
+}
+
+// returnToLatest leaves a detached window for the newest page, or scrolls
+// an attached timeline to its end.
+func (v *ChatView) returnToLatest() {
+	if v.ctl.hasNewer {
+		v.ctl.returnToLatest()
+	} else if v.ctl.loaded {
+		v.pinToBottom()
+	}
+	v.updateLatest()
+}
+
+// updateLatest shows the return-to-latest button while the timeline is
+// detached or the newest message is more than a screen below the view.
+func (v *ChatView) updateLatest() {
+	g := v.geom()
+	away := g.upper-(g.value+g.page) > g.page && v.pinning == 0
+	show := v.ctl.loaded && (v.detached || away)
+	if v.latest.Visible() != show {
+		v.latest.SetVisible(show)
+	}
+}
+
+// LatestVisible reports whether the return-to-latest button is shown.
+func (v *ChatView) LatestVisible() bool { return v.latest.Visible() }
 
 // chatListItem extracts the *gtk.ListItem a factory signal refers to.
 func chatListItem(obj *coreglib.Object) *gtk.ListItem {
@@ -428,6 +479,7 @@ func (v *ChatView) Close() {
 	v.releaseRows()
 	v.ctl.close()
 	v.stopPin()
+	v.stopReveal()
 	v.settled = false
 	v.SetHistoryProgress(0)
 	v.clearHighlight()
@@ -503,18 +555,31 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 		}
 	}
 
-	if upd == updReset {
+	switch upd {
+	case updReset:
+		v.stopReveal()
 		v.settled = false
+	case updWindow:
+		v.stopReveal()
+		// reveal (which follows) settles the view at the target; a pin
+		// still running from the previous timeline must not pull it down.
+		v.stopPin()
+		v.settled = false
+		v.stick = false
+	case updNewer:
+		v.stick = false // rows added below keep the view where it is
 	}
 	if follow {
 		v.pinToBottom()
 	}
+	v.updateLatest()
 }
 
 func (v *ChatView) setLoading(loading bool) {
 	v.spinner.SetVisible(loading)
 	v.spinner.SetSpinning(loading)
 	gtk.BaseWidget(v.scroll).SetVisible(!loading)
+	v.updateLatest()
 }
 
 func (v *ChatView) restoreDraft(text string) { v.input.restore(text) }
@@ -527,8 +592,24 @@ func (v *ChatView) setTyping(text string) {
 func (v *ChatView) namesChanged() { v.restyle() }
 
 // setDetached records that the timeline is a window not reaching the
+// newest message: the view stops following the bottom and the
+// return-to-latest button shows.
+func (v *ChatView) setDetached(detached bool) {
+	v.detached = detached
+	if detached {
+		v.stick = false
+	}
+	v.updateLatest()
+}
+
+// showWindow reveals message id of the open chat, in a window of stored
+// history around it when it is not loaded (search results); done reports
+// whether it was shown.
+func (v *ChatView) showWindow(id string, done func(bool)) { v.ctl.showWindow(id, done) }
+
+// Detached reports whether the timeline is a window not reaching the
 // newest message.
-func (v *ChatView) setDetached(detached bool) { v.detached = detached }
+func (v *ChatView) Detached() bool { return v.detached }
 
 // rebind re-renders the row of key if it is on screen.
 func (v *ChatView) rebind(key string) {
@@ -558,6 +639,7 @@ func (v *ChatView) reveal(key string) {
 	}
 	v.stick = false // the jump is not undone by rows growing below
 	v.list.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
+	v.centreReveal(key)
 	v.clearHighlight()
 	v.highlight = key
 	v.rebind(key)
@@ -565,6 +647,59 @@ func (v *ChatView) reveal(key string) {
 		v.highlightStop = nil
 		v.clearHighlight()
 	})
+}
+
+// centreReveal centres the row of key for pinFrames frames: rows around a
+// jump target (a whole new window, a page of older history) have
+// estimated heights until they are measured, which moves the target.
+func (v *ChatView) centreReveal(key string) {
+	v.stopReveal()
+	frames := pinFrames
+	v.revealTick = v.list.AddTickCallback(func(gtk.Widgetter, gdk.FrameClocker) bool {
+		v.centreRow(key)
+		if frames--; frames > 0 {
+			return true
+		}
+		v.revealTick = 0
+		v.maybeLoadOlder()
+		v.maybeLoadNewer()
+		v.reportVisible()
+		v.updateLatest()
+		return false
+	})
+}
+
+// stopReveal ends a running centreReveal.
+func (v *ChatView) stopReveal() {
+	if v.revealTick != 0 {
+		v.list.RemoveTickCallback(v.revealTick)
+		v.revealTick = 0
+	}
+}
+
+// centreRow scrolls the row of key to the middle of the viewport once it is
+// on screen and measured, else into view.
+func (v *ChatView) centreRow(key string) {
+	pos := slices.IndexFunc(v.rows, func(r view.Row) bool { return r.Key == key })
+	if pos < 0 {
+		return
+	}
+	w := v.bound[key]
+	if w == nil || !w.root.Mapped() {
+		v.list.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
+		return
+	}
+	b, ok := w.root.ComputeBounds(v.scroll)
+	if !ok || b.Height() <= 0 {
+		v.list.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
+		return
+	}
+	g := v.geom()
+	target := g.value + float64(b.Y()) - (g.page-float64(b.Height()))/2
+	target = max(0, min(target, g.upper-g.page))
+	if math.Abs(target-g.value) > 0.5 {
+		v.adj.SetValue(target)
+	}
 }
 
 // clearHighlight removes the JumpToMessage highlight.
@@ -679,7 +814,7 @@ func (v *ChatView) keepBottom() bool {
 	v.seen = g
 	switch {
 	case g.upper == prev.upper && g.page == prev.page:
-		v.stick = g.atBottom()
+		v.stick = g.atBottom() && !v.detached // a detached window has no bottom to follow
 	case v.stick && g.upper-(g.value+g.page) > 0.5:
 		v.adj.SetValue(g.upper - g.page) // re-enters scrolled: a scroll that keeps stick
 		return true
@@ -690,6 +825,7 @@ func (v *ChatView) keepBottom() bool {
 // pinToBottom scrolls to the last row and keeps it there for a few frames
 // while row heights are measured.
 func (v *ChatView) pinToBottom() {
+	v.stopReveal()
 	v.pinning = pinFrames
 	v.scrollEnd()
 	v.watchStall()
@@ -710,6 +846,7 @@ func (v *ChatView) pinToBottom() {
 			v.maybeLoadOlder()
 			v.reportVisible()
 		}
+		v.updateLatest()
 		return false
 	})
 }
@@ -769,12 +906,25 @@ func (v *ChatView) scrolled() {
 		return // the nested scrolled (value-changed) did the rest
 	}
 	v.maybeLoadOlder()
+	v.maybeLoadNewer()
 	v.reportVisible()
+	v.updateLatest()
+}
+
+// maybeLoadNewer pages in newer history of a detached window when the
+// viewport nears the bottom.
+func (v *ChatView) maybeLoadNewer() {
+	if !v.detached || !v.settled || v.pinning > 0 || v.revealTick != 0 {
+		return
+	}
+	if g := v.geom(); g.upper-(g.value+g.page) < loadOlderPx {
+		v.ctl.loadNewer()
+	}
 }
 
 // maybeLoadOlder pages in history when the viewport nears the top.
 func (v *ChatView) maybeLoadOlder() {
-	if !v.settled || v.pinning > 0 {
+	if !v.settled || v.pinning > 0 || v.revealTick != 0 {
 		return
 	}
 	if v.adj.Value() < loadOlderPx {

@@ -1,0 +1,164 @@
+// GTK display tests (see sidebar_gtk_test.go for why they skip -race).
+
+//go:build !race
+
+package gtkui
+
+import (
+	"context"
+	"slices"
+	"sort"
+	"testing"
+	"time"
+
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// windowExtBackend adds model.MessageWindower to extBackend.
+type windowExtBackend struct{ *extBackend }
+
+func (b windowExtBackend) history(chatID string) []model.Message {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.msgs[chatID])
+}
+
+func (b windowExtBackend) MessagesAround(_ context.Context, chatID, id string, radius int) ([]model.Message, bool, bool, error) {
+	all := b.history(chatID)
+	i := slices.IndexFunc(all, func(m model.Message) bool { return m.ID == id })
+	if i < 0 {
+		return nil, false, false, model.ErrNotFound
+	}
+	if radius <= 0 {
+		radius = model.DefaultWindowRadius
+	}
+	end := min(i+radius+1, len(all))
+	return all[max(i-radius, 0):end], true, end < len(all), nil
+}
+
+func (b windowExtBackend) MessagesAfter(_ context.Context, chatID string, limit int, after model.Cursor) ([]model.Message, bool, error) {
+	all := b.history(chatID)
+	start := sort.Search(len(all), func(i int) bool { return after.Before(model.CursorOf(all[i])) })
+	end := min(start+limit, len(all))
+	return all[start:end], end < len(all), nil
+}
+
+// newWindowChatView shows alice's chat (250 messages) settled at the
+// bottom, on a backend with history windows.
+func newWindowChatView(t *testing.T) *ChatView {
+	t.Helper()
+	testUI(t)
+	c := &Context{Ctx: context.Background(), Backend: windowExtBackend{newExtBackend()}, Now: func() time.Time { return extT0 },
+		Dark: func() bool { return false }, Post: func(f func()) { coreglib.IdleAdd(f) }}
+	v := NewChatView(c)
+	gtk.BaseWidget(v.Root).SetSizeRequest(500, 600) // a real page whatever the compositor's tile
+	win := showInWindow(t, v.Root)
+	t.Cleanup(win.Destroy)
+	v.Open(model.Chat{ID: "alice@s.whatsapp.net", Name: "Alice"})
+	pumpUntil(t, "alice settled", func() bool { return v.ctl.loaded && v.tickID == 0 && v.bound["m_"+aliceLast] != nil })
+	pumpFor(150 * time.Millisecond)
+	return v
+}
+
+// showWindowAt opens the window around id and waits until it is revealed.
+func showWindowAt(t *testing.T, v *ChatView, id string) {
+	t.Helper()
+	found := -1
+	v.showWindow(id, func(ok bool) {
+		found = 0
+		if ok {
+			found = 1
+		}
+	})
+	pumpUntil(t, "window "+id, func() bool { return found >= 0 })
+	if found != 1 {
+		t.Fatalf("window around %s not shown", id)
+	}
+	pumpUntil(t, "row "+id+" bound", func() bool { return v.bound["m_"+id] != nil })
+}
+
+func TestWindowRevealsAndHighlights(t *testing.T) {
+	v := newWindowChatView(t)
+	if v.LatestVisible() {
+		t.Fatal("return-to-latest shown at the bottom")
+	}
+	showWindowAt(t, v, "al0100")
+	if v.Highlighted() != "m_al0100" || !v.Detached() {
+		t.Fatalf("highlight %q detached %v", v.Highlighted(), v.Detached())
+	}
+	if ids := msgIDs(v.rows); len(ids) != 2*model.DefaultWindowRadius+1 || ids[0] != "al0075" {
+		t.Fatalf("window rows %d from %s", len(ids), ids[0])
+	}
+	if !v.LatestVisible() {
+		t.Fatal("return-to-latest hidden while detached")
+	}
+	if v.latest.TooltipText() != i18n.T("Return to latest messages") {
+		t.Fatalf("tooltip %q", v.latest.TooltipText())
+	}
+	// The target is on screen.
+	pumpUntil(t, "reveal centred", func() bool { return v.revealTick == 0 })
+	w := v.bound["m_al0100"]
+	b, ok := w.root.ComputeBounds(v.scroll)
+	if mid := float32(v.scroll.Height()) / 2; !ok || b.Y() > mid || b.Y()+b.Height() < mid {
+		t.Fatalf("target not centred: y %v h %v in %d", b.Y(), b.Height(), v.scroll.Height())
+	}
+	// Live messages do not pull a detached window down.
+	before := v.adj.Value()
+	m := model.Message{ID: "live", ChatID: "alice@s.whatsapp.net", SenderID: "alice@s.whatsapp.net", At: extT0.Add(time.Minute), Kind: model.KindText, Text: "x"}
+	v.Apply(model.Event{Type: model.EventNewMessage, Message: &m})
+	pumpFor(100 * time.Millisecond)
+	if v.adj.Value() != before || v.ctl.has("live") {
+		t.Fatalf("live message moved the window (%v → %v)", before, v.adj.Value())
+	}
+}
+
+func TestScrollDownLoadsNewer(t *testing.T) {
+	v := newWindowChatView(t)
+	showWindowAt(t, v, "al0100")
+	pumpUntil(t, "settled", func() bool { return v.settled && v.revealTick == 0 })
+	n := len(v.ctl.msgs)
+	v.adj.SetValue(v.adj.Upper() - v.adj.PageSize())
+	pumpUntil(t, "newer page", func() bool { return len(v.ctl.msgs) > n })
+	pumpFor(100 * time.Millisecond)
+	if gap := bottomGap(v); gap < float64(loadOlderPx) {
+		t.Fatalf("the view followed the newer page to its end (%vpx below)", gap)
+	}
+	// Paging down to the newest message reattaches the timeline.
+	for v.Detached() {
+		n = len(v.ctl.msgs)
+		pumpFor(100 * time.Millisecond) // the newer rows are laid out: a real end to scroll to
+		v.adj.SetValue(v.adj.Upper() - v.adj.PageSize())
+		pumpUntil(t, "next newer page", func() bool { return len(v.ctl.msgs) > n || !v.Detached() })
+	}
+	if ids := msgIDs(v.rows); ids[len(ids)-1] != aliceLast {
+		t.Fatalf("last row %s", ids[len(ids)-1])
+	}
+}
+
+func TestReturnToLatestButton(t *testing.T) {
+	v := newWindowChatView(t)
+	// Attached but more than a screen up: the button scrolls to the end.
+	v.adj.SetValue(0)
+	pumpUntil(t, "button shown away from the bottom", v.LatestVisible)
+	v.latest.Activate()
+	pumpUntil(t, "back at the bottom", func() bool { return v.tickID == 0 && bottomGap(v) <= 1 })
+	pumpUntil(t, "button hidden at the bottom", func() bool { return !v.LatestVisible() })
+
+	// Detached: the button reloads the newest page.
+	showWindowAt(t, v, "al0100")
+	v.latest.Activate()
+	pumpUntil(t, "newest page", func() bool {
+		return !v.Detached() && v.ctl.loaded && v.tickID == 0 && v.bound["m_"+aliceLast] != nil
+	})
+	pumpUntil(t, "button hidden", func() bool { return !v.LatestVisible() })
+	if ids := msgIDs(v.rows); len(ids) != chatPageSize || ids[len(ids)-1] != aliceLast {
+		t.Fatalf("after return: %d rows, last %s", len(ids), ids[len(ids)-1])
+	}
+	if gap := bottomGap(v); gap > 1 {
+		t.Fatalf("not at the bottom after return: %vpx", gap)
+	}
+}
