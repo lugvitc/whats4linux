@@ -32,8 +32,7 @@ var msgidFields = map[string]bool{
 // dynamicMsgids are reviewed call sites that pass a msgid computed at run
 // time from a fixed set of literals (file → expressions as printed).
 var dynamicMsgids = map[string][]string{
-	"app.go":             {"logoutFailureToast(err)"},
-	"msgsearch_logic.go": {"view.SearchResultText(m)"}, // placeholder msgids of view.kindSnippet
+	"app.go": {"logoutFailureToast(err)"},
 }
 
 // lintSource is one parsed package directory.

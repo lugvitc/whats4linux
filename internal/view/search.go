@@ -124,34 +124,35 @@ func runeSlice(s string, start, end int) string {
 // SearchResultText is the text a search hit is shown with: its text or
 // caption; a document's file name before its caption ("📄 name · caption");
 // a poll's question ("📊 question"); else the placeholder of its kind.
-// Placeholders are msgids the UI translates (i18n.T leaves other texts
-// unchanged).
-func SearchResultText(m model.Message) string {
-	text := strings.TrimSpace(m.Text)
+// placeholder reports a kind placeholder (kindSnippet): a fixed msgid the
+// UI translates, or "📄 name" / "📊 question" composed from one. A
+// message's own text is never a placeholder, even when it reads like one.
+func SearchResultText(m model.Message) (text string, placeholder bool) {
+	trimmed := strings.TrimSpace(m.Text)
 	switch m.Kind {
 	case model.KindDeleted:
-		return kindSnippet(model.KindDeleted, "", "")
+		return kindSnippet(model.KindDeleted, "", ""), true
 	case model.KindPoll:
-		if text == "" && m.Poll != nil {
-			text = m.Poll.Question
+		if trimmed == "" && m.Poll != nil {
+			trimmed = m.Poll.Question
 		}
-		return kindSnippet(model.KindPoll, "", text)
+		return kindSnippet(model.KindPoll, "", trimmed), true
 	case model.KindDocument:
 		name := m.FileName
 		if name == "" && m.Media != nil {
 			name = m.Media.FileName
 		}
 		if cleanLine(name) != "" {
-			if text == "" {
-				return kindSnippet(model.KindDocument, name, "")
+			if trimmed == "" {
+				return kindSnippet(model.KindDocument, name, ""), true
 			}
-			return kindSnippet(model.KindDocument, name, "") + " · " + m.Text
+			return kindSnippet(model.KindDocument, name, "") + " · " + m.Text, false
 		}
 	}
-	if text != "" {
-		return m.Text
+	if trimmed != "" {
+		return m.Text, false
 	}
-	return kindSnippet(m.Kind, "", "")
+	return kindSnippet(m.Kind, "", ""), true
 }
 
 // CivilDate is a calendar day without time or location (the zero value =

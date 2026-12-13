@@ -55,7 +55,10 @@ func buildSearchHits(msgs []model.Message, term string, now time.Time, name view
 		if m.Text != "" && hasMention(m.Entities) {
 			m.Text, _ = view.RichTextWithNames(m.Text, m.Entities, name)
 		}
-		text := i18n.T(view.SearchResultText(m)) // a placeholder msgid or the message's own text
+		text, placeholder := view.SearchResultText(m)
+		if placeholder {
+			text = quotePlaceholderT(text) // composed ones ("📄 name") stay as they are
+		}
 		out = append(out, msgSearchHit{
 			id:      m.ID,
 			when:    view.VoteTimeLabel(m.At.In(now.Location()), now),

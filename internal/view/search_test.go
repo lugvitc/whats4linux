@@ -67,26 +67,32 @@ func TestSearchSnippetUnicodeOffsets(t *testing.T) {
 
 func TestSearchResultText(t *testing.T) {
 	cases := []struct {
-		name string
-		m    model.Message
-		want string
+		name        string
+		m           model.Message
+		want        string
+		placeholder bool
 	}{
-		{"text", model.Message{Kind: model.KindText, Text: "hi\nthere"}, "hi\nthere"},
-		{"caption", model.Message{Kind: model.KindImage, Text: "look"}, "look"},
-		{"photo", model.Message{Kind: model.KindImage}, "📷 Photo"},
-		{"blank caption", model.Message{Kind: model.KindVideo, Text: "  "}, "🎥 Video"},
-		{"document name", model.Message{Kind: model.KindDocument, FileName: "a.pdf"}, "📄 a.pdf"},
-		{"document name and caption", model.Message{Kind: model.KindDocument, FileName: "a.pdf", Text: "see"}, "📄 a.pdf · see"},
-		{"document caption only", model.Message{Kind: model.KindDocument, Text: "see"}, "see"},
-		{"document via media", model.Message{Kind: model.KindDocument, Media: &model.Media{FileName: "b.txt"}}, "📄 b.txt"},
-		{"poll", model.Message{Kind: model.KindPoll, Text: "Lunch?"}, "📊 Lunch?"},
-		{"poll without text", model.Message{Kind: model.KindPoll, Poll: &model.Poll{Question: "Q?"}}, "📊 Q?"},
-		{"deleted", model.Message{Kind: model.KindDeleted, Deleted: true}, "This message was deleted"},
-		{"sticker", model.Message{Kind: model.KindSticker}, "Sticker"},
+		{"text", model.Message{Kind: model.KindText, Text: "hi\nthere"}, "hi\nthere", false},
+		{"text that reads like a placeholder", model.Message{Kind: model.KindText, Text: "📷 Photo"}, "📷 Photo", false},
+		{"caption", model.Message{Kind: model.KindImage, Text: "look"}, "look", false},
+		{"photo", model.Message{Kind: model.KindImage}, "📷 Photo", true},
+		{"blank caption", model.Message{Kind: model.KindVideo, Text: "  "}, "🎥 Video", true},
+		{"document name", model.Message{Kind: model.KindDocument, FileName: "a.pdf"}, "📄 a.pdf", true},
+		{"document name and caption", model.Message{Kind: model.KindDocument, FileName: "a.pdf", Text: "see"}, "📄 a.pdf · see", false},
+		{"document caption only", model.Message{Kind: model.KindDocument, Text: "see"}, "see", false},
+		{"document without name", model.Message{Kind: model.KindDocument}, "📄 Document", true},
+		{"document via media", model.Message{Kind: model.KindDocument, Media: &model.Media{FileName: "b.txt"}}, "📄 b.txt", true},
+		{"poll", model.Message{Kind: model.KindPoll, Text: "Lunch?"}, "📊 Lunch?", true},
+		{"poll without text", model.Message{Kind: model.KindPoll, Poll: &model.Poll{Question: "Q?"}}, "📊 Q?", true},
+		{"poll without question", model.Message{Kind: model.KindPoll}, "📊 Poll", true},
+		{"deleted", model.Message{Kind: model.KindDeleted, Deleted: true, Text: "gone"}, "This message was deleted", true},
+		{"sticker", model.Message{Kind: model.KindSticker}, "Sticker", true},
+		{"empty text", model.Message{Kind: model.KindText}, "Message", true},
 	}
 	for _, c := range cases {
-		if got := SearchResultText(c.m); got != c.want {
-			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		got, ph := SearchResultText(c.m)
+		if got != c.want || ph != c.placeholder {
+			t.Errorf("%s: %q placeholder %v, want %q %v", c.name, got, ph, c.want, c.placeholder)
 		}
 	}
 }
