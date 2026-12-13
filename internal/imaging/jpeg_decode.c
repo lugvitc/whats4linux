@@ -1,0 +1,133 @@
+// libjpeg(-turbo) decoding with DCT scaling (scale_num/8): the decoder
+// produces the reduced picture directly, without a full-size buffer
+// (progressive files still keep their coefficients). Errors longjmp back
+// here instead of exit()ing; warnings (corrupt data) are ignored.
+
+#include <setjmp.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <jpeglib.h>
+
+#include "jpeg_decode.h"
+
+struct w4l_jpeg_err {
+	struct jpeg_error_mgr pub;
+	jmp_buf jump;
+	char *msg;
+};
+
+static void w4l_error_exit(j_common_ptr cinfo) {
+	struct w4l_jpeg_err *e = (struct w4l_jpeg_err *)cinfo->err;
+	char buf[JMSG_LENGTH_MAX];
+	(*cinfo->err->format_message)(cinfo, buf);
+	snprintf(e->msg, W4L_JPEG_ERRLEN, "%s", buf);
+	longjmp(e->jump, 1);
+}
+
+static void w4l_emit_message(j_common_ptr cinfo, int level) {
+	(void)cinfo;
+	(void)level;
+}
+
+static void w4l_output_message(j_common_ptr cinfo) { (void)cinfo; }
+
+/* w4l_open sets up cinfo on data and reads the header. Must be called
+ * right after setjmp(err.jump). */
+static void w4l_open(struct jpeg_decompress_struct *cinfo, struct w4l_jpeg_err *err,
+                     const unsigned char *data, size_t len) {
+	jpeg_create_decompress(cinfo);
+	jpeg_mem_src(cinfo, (unsigned char *)data, (unsigned long)len);
+	jpeg_read_header(cinfo, TRUE);
+}
+
+static void w4l_init_err(struct jpeg_decompress_struct *cinfo, struct w4l_jpeg_err *err, char *errbuf) {
+	memset(cinfo, 0, sizeof(*cinfo));
+	cinfo->err = jpeg_std_error(&err->pub);
+	err->pub.error_exit = w4l_error_exit;
+	err->pub.emit_message = w4l_emit_message;
+	err->pub.output_message = w4l_output_message;
+	err->msg = errbuf;
+	errbuf[0] = 0;
+}
+
+int w4l_jpeg_info(const unsigned char *data, size_t len, int *w, int *h, char *errbuf) {
+	struct jpeg_decompress_struct cinfo;
+	struct w4l_jpeg_err err;
+	if (len == 0) {
+		snprintf(errbuf, W4L_JPEG_ERRLEN, "empty input");
+		return W4L_JPEG_ERROR;
+	}
+	w4l_init_err(&cinfo, &err, errbuf);
+	if (setjmp(err.jump)) {
+		jpeg_destroy_decompress(&cinfo);
+		return W4L_JPEG_ERROR;
+	}
+	w4l_open(&cinfo, &err, data, len);
+	*w = (int)cinfo.image_width;
+	*h = (int)cinfo.image_height;
+	int rc = W4L_JPEG_OK;
+	if (cinfo.jpeg_color_space == JCS_CMYK || cinfo.jpeg_color_space == JCS_YCCK) {
+		rc = W4L_JPEG_UNSUPPORTED;
+	}
+	jpeg_destroy_decompress(&cinfo);
+	return rc;
+}
+
+int w4l_jpeg_decode(const unsigned char *data, size_t len, int scale_num,
+                    unsigned char *out, int out_w, int out_h, int stride, char *errbuf) {
+	struct jpeg_decompress_struct cinfo;
+	struct w4l_jpeg_err err;
+	if (len == 0) {
+		snprintf(errbuf, W4L_JPEG_ERRLEN, "empty input");
+		return W4L_JPEG_ERROR;
+	}
+	w4l_init_err(&cinfo, &err, errbuf);
+	if (setjmp(err.jump)) {
+		jpeg_destroy_decompress(&cinfo);
+		return W4L_JPEG_ERROR;
+	}
+	w4l_open(&cinfo, &err, data, len);
+	if (cinfo.jpeg_color_space == JCS_CMYK || cinfo.jpeg_color_space == JCS_YCCK) {
+		jpeg_destroy_decompress(&cinfo);
+		return W4L_JPEG_UNSUPPORTED;
+	}
+	cinfo.scale_num = (unsigned int)scale_num;
+	cinfo.scale_denom = 8;
+#ifdef JCS_EXTENSIONS
+	cinfo.out_color_space = JCS_EXT_RGBA;
+	const int expand = 0;
+#else
+	cinfo.out_color_space = JCS_RGB;
+	const int expand = 1;
+#endif
+	jpeg_calc_output_dimensions(&cinfo);
+	if ((int)cinfo.output_width != out_w || (int)cinfo.output_height != out_h ||
+	    (int)cinfo.output_components != (expand ? 3 : 4)) {
+		jpeg_destroy_decompress(&cinfo);
+		return W4L_JPEG_MISMATCH;
+	}
+	jpeg_start_decompress(&cinfo);
+	while (cinfo.output_scanline < cinfo.output_height) {
+		JSAMPROW row = out + (size_t)cinfo.output_scanline * (size_t)stride;
+		if (jpeg_read_scanlines(&cinfo, &row, 1) != 1) {
+			break;
+		}
+		if (expand) { /* RGB -> RGBA in place, from the end */
+			for (int x = out_w - 1; x >= 0; x--) {
+				row[x * 4 + 3] = 0xFF;
+				row[x * 4 + 2] = row[x * 3 + 2];
+				row[x * 4 + 1] = row[x * 3 + 1];
+				row[x * 4 + 0] = row[x * 3 + 0];
+			}
+		}
+	}
+	int rc = cinfo.output_scanline == cinfo.output_height ? W4L_JPEG_OK : W4L_JPEG_ERROR;
+	if (rc != W4L_JPEG_OK) {
+		snprintf(errbuf, W4L_JPEG_ERRLEN, "decoder stopped at line %u of %u",
+		         cinfo.output_scanline, cinfo.output_height);
+	}
+	jpeg_abort_decompress(&cinfo);
+	jpeg_destroy_decompress(&cinfo);
+	return rc;
+}

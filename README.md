@@ -90,6 +90,10 @@ Prerequisites:
   `libgtk-4-dev`, Fedora `gtk4-devel`, Arch `gtk4`) for the app. Distributions
   that ship GTK 4.22: Arch, Fedora 44+, Ubuntu 26.04+. Ubuntu 24.04 and
   Debian 13 are no longer supported (their GTK is too old);
+- the libjpeg(-turbo) development files (`libjpeg`; Debian/Ubuntu
+  `libjpeg-dev`, Fedora `libjpeg-turbo-devel`, Arch `libjpeg-turbo`): photos
+  are decoded at display size with libjpeg's DCT scaling (GTK already links
+  the library at run time);
 - the GTK 3 and Ayatana AppIndicator development files for the tray helper
   (`whats4linux_tray`): Debian/Ubuntu `libgtk-3-dev libayatana-appindicator3-dev`,
   Fedora `gtk3-devel libayatana-appindicator-gtk3-devel`, Arch `gtk3
