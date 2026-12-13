@@ -345,6 +345,7 @@ func (v *ChatView) unbindItem(obj *coreglib.Object) {
 		delete(v.bound, w.key)
 	}
 	w.release()
+	noteHeapDrop()
 }
 
 // teardownItem ends a row's life: the list view dropped its list item.
@@ -357,6 +358,7 @@ func (v *ChatView) teardownItem(obj *coreglib.Object) {
 		w.teardown()
 	}
 	delete(v.items, obj.Native())
+	noteHeapDrop()
 }
 
 // releaseRows releases every row's parts, menus and system pills (chat
@@ -365,6 +367,7 @@ func (v *ChatView) releaseRows() {
 	for _, w := range v.items {
 		w.release()
 	}
+	noteHeapDrop()
 }
 
 // Open shows chat.

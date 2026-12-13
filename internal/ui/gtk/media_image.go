@@ -415,6 +415,7 @@ func (p *mediaPart) park() {
 	p.show(nil, false)
 	p.fullDone, p.thumbDone, p.thumbAsked = false, false, false
 	p.retryLoad = true
+	noteHeapDrop()
 }
 
 func (p *mediaPart) stopAuto() {

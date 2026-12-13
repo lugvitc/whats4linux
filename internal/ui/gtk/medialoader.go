@@ -370,6 +370,7 @@ func (l *mediaLoader) finish(j *loadJob, res decodeResult, err error) {
 	if err == nil {
 		t = l.wrap(res)
 		l.cache.Add(j.key, t, t.Cost)
+		noteHeapDrop() // a decode's work buffers were freed; the cache may have evicted
 	}
 	ids := make([]uint64, 0, len(waiters))
 	for id := range waiters {

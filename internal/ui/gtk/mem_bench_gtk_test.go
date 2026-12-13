@@ -12,6 +12,14 @@
 //
 // The photos are generated once into W4L_MEM_BENCH_DIR (default: a
 // directory under os.TempDir()) and reused.
+//
+// A second table shows the C side: the resident [heap] (brk), anonymous
+// and file mappings (/proc/self/smaps) and glibc's mallinfo2 (in use vs
+// free). The test's GTK thread is not the process's first thread, so glibc
+// serves it from an mmapped arena ("anon") where the app uses the brk
+// heap; MALLOC_ARENA_MAX=1 makes the bench allocate like the app.
+// W4L_MEM_BENCH_TRIM=1 also runs a malloc_trim(0) at the end of each stage
+// and logs what it gave back.
 
 //go:build !race
 
@@ -35,6 +43,7 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
+	"github.com/lugvitc/whats4linux/internal/memtrim"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -44,6 +53,13 @@ const (
 	memBenchViewerN   = 30  // photos paged through in the viewer
 	memBenchScrollPx  = 600 // per 50 ms poll
 	memBenchStillPoll = 20  // polls without movement that end a scroll
+	// memBenchQuiet is the idle time of the last stage (debounced work,
+	// GObject releases queued by finalizers, a scheduled malloc trim).
+	memBenchQuiet = 5 * time.Second
+	// memBenchSwitchQuiet is the idle time after switching chats: the
+	// freed rows are released over the GC cycles that follow, and the
+	// heap trim waits for them (heapTrimMaxWait at most).
+	memBenchSwitchQuiet = 15 * time.Second
 )
 
 // memBenchSizes are the photo sizes, cycled (12 MP landscape/portrait, a
@@ -265,6 +281,8 @@ type memSnap struct {
 	rss, hwm                        int64 // VmRSS, VmHWM (peak since the last reset)
 	heapInuse, heapAlloc, heapResid int64 // Go heap: in-use spans, live+unswept objects, resident (Sys-Released)
 	nextGC, totalAlloc              int64
+	maps                            memtrim.Smaps      // resident by mapping kind
+	malloc                          memtrim.MallocInfo // glibc mallinfo2 (zero off glibc)
 }
 
 // procStatus reads a kB field of /proc/self/status.
@@ -288,10 +306,13 @@ func resetPeakRSS() { _ = os.WriteFile("/proc/self/clear_refs", []byte("5"), 0) 
 func readMem() memSnap {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
+	maps, _ := memtrim.ReadSmaps()
+	mi, _ := memtrim.Stats()
 	return memSnap{
 		rss: procStatus("VmRSS"), hwm: procStatus("VmHWM"),
 		heapInuse: int64(ms.HeapInuse), heapAlloc: int64(ms.HeapAlloc), heapResid: int64(ms.HeapSys - ms.HeapReleased),
 		nextGC: int64(ms.NextGC), totalAlloc: int64(ms.TotalAlloc),
+		maps: maps, malloc: mi,
 	}
 }
 
@@ -306,6 +327,11 @@ type memStage struct {
 	// (off-screen but still bound) parts.
 	parts, mapped int
 	offscreen     int64
+	// W4L_MEM_BENCH_TRIM=1: a malloc_trim(0) after the GC reading, its
+	// duration and the reading after it.
+	trimmed  memSnap
+	trimTook time.Duration
+	trims    int // heap trims run (heaptrim.go) by the end of the stage
 }
 
 // partPixels counts the bound media parts and the pixels the unmapped
@@ -336,6 +362,7 @@ func TestMemProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	benchTrim := os.Getenv("W4L_MEM_BENCH_TRIM") == "1"
 	paths := memBenchPhotos(t, memBenchImages)
 	b := newMemBenchBackend(t, paths)
 	runtime.GC()
@@ -357,6 +384,7 @@ func TestMemProfile(t *testing.T) {
 	finish := func(u *ui) {
 		h := u.c.host()
 		cur.end = readMem()
+		cur.trims = heapTrimmer.Load().Runs()
 		cur.allocated = cur.end.totalAlloc - stageAlloc0
 		cur.texCache = mediaLoaderFor(h).cache.Cost()
 		cur.parts, cur.mapped, cur.offscreen = partPixels(h)
@@ -366,6 +394,12 @@ func TestMemProfile(t *testing.T) {
 		runtime.GC()
 		runtime.GC()
 		cur.gc = readMem()
+		if benchTrim {
+			t0 := time.Now()
+			memtrim.Trim()
+			cur.trimTook = time.Since(t0)
+			cur.trimmed = readMem()
+		}
 		if out != "" {
 			if f, err := os.Create(filepath.Join(out, cur.name+".pprof")); err == nil {
 				_ = pprof.Lookup("heap").WriteTo(f, 0)
@@ -411,6 +445,7 @@ func TestMemProfile(t *testing.T) {
 		}
 		return true
 	}
+	var quiet time.Time
 	var gal *galleryPage
 	var lb *lightbox
 	var lbErr error
@@ -577,6 +612,35 @@ func TestMemProfile(t *testing.T) {
 				return false
 			}
 			finish(u)
+			begin("7-settled")
+			return true
+		}, nil},
+		{"quiet for memBenchQuiet", func(u *ui) bool {
+			sample()
+			if quiet.IsZero() {
+				quiet = time.Now()
+			}
+			if time.Since(quiet) < memBenchQuiet {
+				return false
+			}
+			finish(u)
+			begin("8-other-chat")
+			u.c.host().SelectChat(b.chats[0].ID) // the photo timeline is let go
+			quiet = time.Time{}
+			return true
+		}, nil},
+		{"another chat, quiet", func(u *ui) bool {
+			sample()
+			if !u.chatView.Loaded() || !settledFor(u, &settle, true) {
+				return false
+			}
+			if quiet.IsZero() {
+				quiet = time.Now()
+			}
+			if time.Since(quiet) < memBenchSwitchQuiet {
+				return false
+			}
+			finish(u)
 			return true
 		}, nil},
 	}
@@ -589,6 +653,22 @@ func TestMemProfile(t *testing.T) {
 		t.Logf("%-18s %9s %9s | %9s %9s %9s %9s | %9s %9s | %9s %9s %9s", s.name,
 			mb(s.end.rss), mb(s.end.hwm), mb(s.end.heapInuse), mb(s.peakHeapInuse), mb(s.end.heapResid), mb(s.end.nextGC),
 			mb(s.gc.heapInuse), mb(s.gc.rss), mb(s.allocated), mb(s.texCache), mb(s.lbHeld))
+	}
+	t.Logf("C side at the end of each stage, then after a forced GC: smaps RSS of [heap], anon (Go heap included), file; mallinfo2 arena/in use/free/mmapped; (n) = heap trims run so far, the last took %v",
+		time.Duration(heapTrimNanos.Load()).Round(100*time.Microsecond))
+	t.Logf("%-18s %9s %9s %9s %9s | %9s %9s %9s %9s %9s", "stage", "heap", "anon", "file", "dirty",
+		"arena", "inUse", "free", "mmapped", "goResid")
+	for _, s := range stages {
+		logC := func(name string, m memSnap) {
+			t.Logf("%-18s %9s %9s %9s %9s | %9s %9s %9s %9s %9s", name,
+				mb(m.maps.Heap), mb(m.maps.Anon), mb(m.maps.File), mb(m.maps.Dirty),
+				mb(m.malloc.Arena), mb(m.malloc.InUse), mb(m.malloc.Free), mb(m.malloc.Mmapped), mb(m.heapResid))
+		}
+		logC(fmt.Sprintf("%s (%d)", s.name, s.trims), s.end)
+		logC("  after GC", s.gc)
+		if benchTrim {
+			logC(fmt.Sprintf("  trimmed %v", s.trimTook.Round(100*time.Microsecond)), s.trimmed)
+		}
 	}
 	for _, s := range stages {
 		t.Logf("%-18s bubble parts: %d bound, %d mapped; off-screen parts hold %s of pixels", s.name, s.parts, s.mapped, mb(s.offscreen))

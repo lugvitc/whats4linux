@@ -695,6 +695,7 @@ func (lb *lightbox) release() {
 		lb.loader.cache.Clear()
 		lb.loader = nil
 	}
+	noteHeapDrop()
 	if lb.relayout != 0 {
 		coreglib.SourceRemove(lb.relayout)
 		lb.relayout = 0
