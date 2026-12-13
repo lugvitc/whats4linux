@@ -2,6 +2,8 @@ package backend
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -174,5 +176,57 @@ func TestToModelCommunityJoined(t *testing.T) {
 	}
 	if g := (model.CommunityGroup{}); g.IsJoined {
 		t.Fatal("zero value joined")
+	}
+}
+
+func TestCachedCommunityInfoStoreOnly(t *testing.T) {
+	ctx := context.Background()
+	b, fk := joinedFixture(t)
+	b.storeGroup("p-1@g.us", "Stored \xff", types.EmptyJID, true, false)
+	b.storeGroup("a-1@g.us", "", jid("p-1@g.us"), false, true)
+	b.storeGroup("b-1@g.us", "Joined", jid("p-1@g.us"), false, false)
+	b.storeGroup("x-1@g.us", "Elsewhere", jid("q-1@g.us"), false, false)
+	d, err := b.CachedCommunityInfo(ctx, "p-1@g.us")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := fk.count("GetGroupInfo") + fk.count("GetSubGroups") + fk.count("GetJoinedGroups"); n != 0 {
+		t.Fatalf("network calls %d", n)
+	}
+	if d.JID != "p-1@g.us" || d.Name != "Stored �" || d.Announcement == nil || d.Announcement.Name != "Announcements" ||
+		!d.Announcement.IsJoined || len(d.Groups) != 1 || d.Groups[0] != (model.CommunityGroup{JID: "b-1@g.us", Name: "Joined", IsJoined: true}) {
+		t.Fatalf("cached %+v", d)
+	}
+	// A group we left stays listed but not joined.
+	b.handleEvent(&events.GroupInfo{JID: jid("b-1@g.us"), Delete: &types.GroupDelete{}})
+	if d, _ := b.CachedCommunityInfo(ctx, "p-1@g.us"); d.Groups[0].IsJoined {
+		t.Fatal("deleted group joined")
+	}
+	// Unknown community: not found; invalid JIDs: invalid, without I/O.
+	if _, err := b.CachedCommunityInfo(ctx, "z-1@g.us"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
+	}
+	for _, s := range []string{"", "x@@", "@g.us", dm, "1@newsletter", strings.Repeat("1", 10<<10) + "@g.us"} {
+		if _, err := b.CachedCommunityInfo(ctx, s); !errors.Is(err, model.ErrInvalid) {
+			t.Errorf("%.30q: %v", s, err)
+		}
+	}
+	// Works offline.
+	fk.dev.ID = nil
+	if d, err := b.CachedCommunityInfo(ctx, "p-1@g.us"); err != nil || d.Name != "Stored �" {
+		t.Fatalf("offline %+v %v", d, err)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := b.CachedCommunityInfo(cctx, "p-1@g.us"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled: %v", err)
+	}
+	breakStore(t, b)
+	if _, err := b.CachedCommunityInfo(ctx, "p-1@g.us"); err == nil {
+		t.Fatal("store error swallowed")
+	}
+	_ = b.Close()
+	if _, err := b.CachedCommunityInfo(ctx, "p-1@g.us"); !errors.Is(err, ErrClosed) {
+		t.Fatalf("closed: %v", err)
 	}
 }

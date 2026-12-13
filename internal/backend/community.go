@@ -156,9 +156,16 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 			return d, nil
 		}
 	}
+	return d, b.addStoredGroups(&d)
+}
+
+// addStoredGroups adds the stored groups linked to community d.JID to d.
+// They count as joined (rows come from group syncs and join events) unless
+// the joined set knows otherwise.
+func (b *Backend) addStoredGroups(d *CommunityDetails) error {
 	chats, err := b.st().Chats()
 	if err != nil {
-		return d, err
+		return err
 	}
 	set := joinedOf(b.cur())
 	for _, c := range chats {
@@ -167,5 +174,26 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 			d.add(communityGroup(c.ID, c.Name, d.Name, c.IsDefaultSub, member || !known))
 		}
 	}
-	return d, nil
+	return nil
+}
+
+// cachedCommunity returns what the store knows of community jid: its
+// stored name and linked groups (no topic, member count or creation date),
+// without network I/O. store.ErrNotFound when the community has no stored
+// row. Disk I/O; never call it on the GTK main thread.
+func (b *Backend) cachedCommunity(ctx context.Context, jid types.JID) (CommunityDetails, error) {
+	_, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return CommunityDetails{}, opErr
+	}
+	defer done()
+	d := CommunityDetails{JID: jid.String(), Name: defaultCommunityName}
+	c, err := b.st().Chat(d.JID)
+	if err != nil {
+		return CommunityDetails{}, err
+	}
+	if c.Name != "" {
+		d.Name = c.Name
+	}
+	return d, b.addStoredGroups(&d)
 }

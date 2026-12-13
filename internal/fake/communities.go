@@ -12,6 +12,7 @@ import (
 
 var (
 	_ model.CommunityService = (*Backend)(nil)
+	_ model.CommunityCache   = (*Backend)(nil)
 	_ model.ChannelLister    = (*Backend)(nil)
 )
 
@@ -82,6 +83,39 @@ func (b *Backend) CommunityInfo(ctx context.Context, communityJID string) (model
 		return c, nil
 	}
 	return model.CommunityDetails{}, fmt.Errorf("fake: unknown community %q: %w", communityJID, model.ErrNotFound)
+}
+
+// CachedCommunityInfo is what a local store knows of a community: its
+// name and the groups we are in (a copy; no topic, member count or
+// creation date), like the real backend's store-only details.
+func (b *Backend) CachedCommunityInfo(ctx context.Context, communityJID string) (model.CommunityDetails, error) {
+	if err := ctx.Err(); err != nil {
+		return model.CommunityDetails{}, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return model.CommunityDetails{}, ErrClosed
+	}
+	for _, c := range b.x.communities {
+		if c.JID != communityJID {
+			continue
+		}
+		out := model.CommunityDetails{JID: c.JID, Name: c.Name}
+		for _, g := range c.Groups {
+			if b.joinedLocked(g) {
+				g.IsJoined = true
+				out.Groups = append(out.Groups, g)
+			}
+		}
+		if a := c.Announcement; a != nil && b.joinedLocked(*a) {
+			cp := *a
+			cp.IsJoined = true
+			out.Announcement = &cp
+		}
+		return out, nil
+	}
+	return model.CommunityDetails{}, fmt.Errorf("fake: community %q not cached: %w", communityJID, model.ErrNotFound)
 }
 
 // ListChannels returns the followed channels (Kind ChatNewsletter), newest
