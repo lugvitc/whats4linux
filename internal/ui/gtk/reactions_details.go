@@ -728,7 +728,7 @@ func (d *reactionDetails) bindRow(obj *coreglib.Object) {
 	r.it, r.bound = it, true
 	r.header.SetVisible(it.header)
 	r.person.SetVisible(!it.header)
-	item.SetActivatable(it.self && d.removable())
+	setListItemActivatable(item, it.self && d.removable())
 	if it.header {
 		r.release()
 		r.bound = true

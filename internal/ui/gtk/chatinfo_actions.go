@@ -97,6 +97,7 @@ func newMuteSection(p *chatInfoPanel) *muteSection {
 		}
 	})
 	s.muteRow.AddController(click)
+	pointerCursor(s.muteRow)
 	s.root.Append(s.muteRow)
 
 	title := gtk.NewLabel(i18n.T("Disappearing messages"))

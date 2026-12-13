@@ -348,6 +348,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	}
 
 	u.opts.applyAutoRenderer(displayMonitors, os.Setenv) // before the first window is realized
+	installPointerCursors()                              // hand cursor on clickable widgets (cursor.go)
 	u.window = gtk.NewApplicationWindow(app)
 	u.window.SetTitle(i18n.T("WhatsApp"))
 	u.window.AddCSSClass("main-window")

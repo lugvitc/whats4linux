@@ -182,6 +182,7 @@ func (v *ChatView) buildHeader() gtk.Widgetter {
 			})
 			gtk.BaseWidget(w).AddController(click)
 			gtk.BaseWidget(w).AddCSSClass("header-title-activatable")
+			pointerCursor(w)
 		}
 	}
 	v.header = headerEntries(extensions.headerActions)

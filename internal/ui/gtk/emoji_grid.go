@@ -234,6 +234,7 @@ func newEmojiGrid(onPick func(string)) *emojiGrid {
 		}
 	})
 	g.list.AddController(click)
+	pointerCursor(g.list)
 	return g
 }
 
