@@ -1,7 +1,6 @@
 package backend
 
 import (
-	"bytes"
 	"context"
 	"image"
 	"io"
@@ -225,51 +224,13 @@ func checkSticker(w, h int, size int64, animated bool) error {
 }
 
 // uploadThumbnail is the JPEG preview of a photo held in memory (at most
-// streamUploadThreshold bytes): generateThumbnail up to its 8 MiB source cap,
-// and above it the same decode (pixel cap thumbnailMaxPixels, EXIF
-// orientation, flattened on white) with a nearest-neighbour downscale; nil
+// streamUploadThreshold bytes; thumbnailOf, its pixel cap applies); nil
 // when the image is larger or cannot be decoded. Streamed photos get none.
 func uploadThumbnail(data []byte, mime string) []byte {
-	if len(data) <= thumbnailMaxSourceBytes {
-		return generateThumbnail(data, mime)
-	}
-	if len(data) > streamUploadThreshold {
+	if len(data) == 0 || len(data) > streamUploadThreshold {
 		return nil
 	}
-	thumbnailDecodeMu.Lock()
-	defer thumbnailDecodeMu.Unlock()
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > thumbnailMaxPixels {
-		return nil
-	}
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil
-	}
-	img = flattenOnWhite(applyOrientation(img, jpegOrientation(data)))
-	return encodeThumbnailJPEG(scaleNearest(img, thumbnailMaxDim))
-}
-
-// scaleNearest shrinks img to fit a maxDim box (nearest neighbour); smaller
-// images are returned as they are.
-func scaleNearest(img image.Image, maxDim int) image.Image {
-	bnd := img.Bounds()
-	w, h := bnd.Dx(), bnd.Dy()
-	if w <= maxDim && h <= maxDim {
-		return img
-	}
-	dw, dh := maxDim, max(h*maxDim/w, 1)
-	if h > w {
-		dw, dh = max(w*maxDim/h, 1), maxDim
-	}
-	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
-	for y := range dh {
-		sy := bnd.Min.Y + y*h/dh
-		for x := range dw {
-			dst.Set(x, y, img.At(bnd.Min.X+x*w/dw, sy))
-		}
-	}
-	return dst
+	return thumbnailOf(data, mime)
 }
 
 // documentName is the sent name of a document: the last path element of

@@ -2,6 +2,7 @@ package backend
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/draw"
@@ -11,6 +12,8 @@ import (
 	"sync"
 
 	_ "golang.org/x/image/webp"
+
+	"github.com/lugvitc/whats4linux/internal/imaging"
 )
 
 const (
@@ -30,65 +33,80 @@ func isUnavailableThumbnail(data []byte) bool {
 
 var thumbnailDecodeMu sync.Mutex
 
+// generateThumbnail is the JPEG preview (thumbnailMaxDim box, EXIF
+// oriented, flattened on white) of an image of at most
+// thumbnailMaxSourceBytes; nil when it is larger, not an image or cannot
+// be decoded.
 func generateThumbnail(data []byte, mime string) []byte {
 	if len(data) == 0 || len(data) > thumbnailMaxSourceBytes {
 		return nil
 	}
+	return thumbnailOf(data, mime)
+}
+
+// thumbnailOf makes the preview of an image held in memory. JPEGs are
+// decoded by libjpeg at the smallest DCT scale covering the box (a 12 MP
+// photo never exists at full size); other formats decode in Go. The
+// picture is area-averaged into the box, then oriented and flattened (on
+// the small result). Sources over thumbnailMaxPixels get none.
+func thumbnailOf(data []byte, mime string) []byte {
 	if mime != "" && !isImageMime(mime) {
 		return nil
 	}
-
 	thumbnailDecodeMu.Lock()
 	defer thumbnailDecodeMu.Unlock()
 
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+	img := decodeForThumbnail(data)
+	if img == nil {
 		return nil
 	}
-	if int64(cfg.Width)*int64(cfg.Height) > thumbnailMaxPixels {
-		return nil
-	}
+	b := img.Bounds()
+	dw, dh := thumbnailFit(b.Dx(), b.Dy())
+	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	imaging.Scale(dst, img, b)
+	return encodeThumbnailJPEG(flattenOnWhite(applyOrientation(dst, jpegOrientation(data))))
+}
 
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil
-	}
-
-	img = applyOrientation(img, jpegOrientation(data))
-	img = flattenOnWhite(img)
-
-	bounds := img.Bounds()
-	srcW := bounds.Dx()
-	srcH := bounds.Dy()
-	if srcW <= 0 || srcH <= 0 {
-		return nil
-	}
-
-	scale := float64(thumbnailMaxDim) / float64(srcW)
-	if srcH > srcW {
-		scale = float64(thumbnailMaxDim) / float64(srcH)
-	}
-	if scale >= 1 {
-		return encodeThumbnailJPEG(img)
-	}
-
-	dstW := int(float64(srcW) * scale)
-	dstH := int(float64(srcH) * scale)
-	if dstW < 1 {
-		dstW = 1
-	}
-	if dstH < 1 {
-		dstH = 1
-	}
-	dst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
-	for y := 0; y < dstH; y++ {
-		srcY := bounds.Min.Y + y*srcH/dstH
-		for x := 0; x < dstW; x++ {
-			srcX := bounds.Min.X + x*srcW/dstW
-			dst.Set(x, y, img.At(srcX, srcY))
+// decodeForThumbnail decodes data for a thumbnail (nil when it cannot).
+func decodeForThumbnail(data []byte) image.Image {
+	if bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}) {
+		w, h, err := imaging.JPEGSize(data)
+		if err == nil {
+			if int64(w)*int64(h) > thumbnailMaxPixels {
+				return nil
+			}
+			tw, th := thumbnailFit(w, h)
+			img, err := imaging.DecodeJPEGScaledLimit(data, tw, th, thumbnailMaxPixels)
+			if err == nil {
+				return img
+			}
 		}
+		if !errors.Is(err, imaging.ErrUnsupported) {
+			return nil
+		}
+		// CMYK/YCCK: image/jpeg below.
 	}
-	return encodeThumbnailJPEG(dst)
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > thumbnailMaxPixels {
+		return nil
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil || img.Bounds().Empty() {
+		return nil
+	}
+	return img
+}
+
+// thumbnailFit is the size of a w×h picture in the thumbnail box (aspect
+// kept, at least 1 px a side, never upscaled).
+func thumbnailFit(w, h int) (int, int) {
+	if w <= thumbnailMaxDim && h <= thumbnailMaxDim {
+		return w, h
+	}
+	if w >= h {
+		return thumbnailMaxDim, max(h*thumbnailMaxDim/w, 1)
+	}
+	return max(w*thumbnailMaxDim/h, 1), thumbnailMaxDim
 }
 
 func encodeThumbnailJPEG(img image.Image) []byte {
