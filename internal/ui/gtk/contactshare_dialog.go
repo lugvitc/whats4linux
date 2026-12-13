@@ -134,6 +134,7 @@ func (d *contactShareDialog) build() gtk.Widgetter {
 	d.list = gtk.NewListView(gtk.NewNoSelection(d.keys), &factory.ListItemFactory)
 	d.list.AddCSSClass("contact-share-list")
 	d.list.SetSingleClickActivate(true)
+	d.list.SetTabBehavior(gtk.ListTabItem) // Tab leaves the list; arrows move between contacts
 	d.list.ConnectActivate(func(pos uint) { d.share(int(pos)) })
 	scroll := gtk.NewScrolledWindow()
 	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)

@@ -67,6 +67,7 @@ func buildMembersPage(h *Host, avatars *Context, ms []model.Member, selfJID stri
 	atActivatableListView(p.list, sel) // AT-SPI selection opens a row (a11y_nav.go)
 	p.list.AddCSSClass("members-list")
 	p.list.SetSingleClickActivate(true)
+	p.list.SetTabBehavior(gtk.ListTabItem) // Tab leaves the list; arrows move between members
 	p.list.ConnectActivate(func(pos uint) {
 		// A list activation (AT-SPI) may name our own row, which input
 		// cannot activate.

@@ -118,6 +118,9 @@ func NewSidebar(c *Context) *Sidebar {
 	s.view = gtk.NewListView(s.sel, &factory.ListItemFactory)
 	s.view.AddCSSClass("chat-list")
 	s.view.SetSingleClickActivate(true)
+	// Tab leaves the list, the arrows move between chats (GTK's list
+	// convention; ListTabAll took 50+ Tabs to get past the chats).
+	s.view.SetTabBehavior(gtk.ListTabItem)
 	s.view.ConnectActivate(func(pos uint) {
 		if id := s.ids.String(pos); id != "" {
 			s.Select(id)

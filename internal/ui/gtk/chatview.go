@@ -270,6 +270,9 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	factory.ConnectBind(v.bindItem)
 	factory.ConnectUnbind(v.unbindItem)
 	factory.ConnectTeardown(v.teardownItem)
+	// The timeline keeps GTK_LIST_TAB_ALL: its items are not focusable,
+	// so Tab is the way to its bubbles' controls (menu chevron, media,
+	// documents, links); GTK_LIST_TAB_ITEM would strand them.
 	v.list = gtk.NewListView(gtk.NewNoSelection(v.keys), &factory.ListItemFactory)
 	v.list.AddCSSClass("message-list")
 
