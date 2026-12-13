@@ -75,7 +75,7 @@ func (b *Backend) ForwardMessage(ctx context.Context, chatID, messageID string, 
 		}
 		media = &fresh
 	}
-	content := forwardContent(m, media)
+	content := forwardContent(m, media, b.canon)
 	var out []model.Message
 	var failed []string
 	var errs []error
@@ -170,10 +170,10 @@ func boolInt(v bool) int {
 }
 
 // forwardContent is the message a forward of m sends: its text (as
-// markup, mentions kept as the text shows them: forwardMentionJID) or its
-// media rebuilt from the media row with the caption, and the forwarding
-// context.
-func forwardContent(m model.Message, media *store.Media) *waE2E.Message {
+// markup, mentions kept as the text shows them: forwardMentionJID, with
+// pnOf mapping a LID to its phone number) or its media rebuilt from the
+// media row with the caption, and the forwarding context.
+func forwardContent(m model.Message, media *store.Media, pnOf func(types.JID) types.JID) *waE2E.Message {
 	var ci *waE2E.ContextInfo
 	if score := forwardScore(m); score > 0 {
 		ci = &waE2E.ContextInfo{IsForwarded: proto.Bool(true), ForwardingScore: proto.Uint32(uint32(score))}
@@ -181,7 +181,7 @@ func forwardContent(m model.Message, media *store.Media) *waE2E.Message {
 	var mentions []string
 	for _, e := range m.Entities {
 		if e.Type == textfmt.Mention && e.Data != "" {
-			mentions = append(mentions, forwardMentionJID(m.Text, e))
+			mentions = append(mentions, forwardMentionJID(m.Text, e, pnOf))
 		}
 	}
 	if len(mentions) > 0 {
@@ -202,11 +202,13 @@ func forwardContent(m model.Message, media *store.Media) *waE2E.Message {
 
 // forwardMentionJID is the JID a forward mentions for mention entity e of
 // text: e.Data (stored as the phone-number JID) unless the text shows other
-// digits. A mention received in a LID-addressed group keeps "@<LID digits>"
-// in its text, and recipients link a mention by those digits, so it is
-// sent as that LID.
-func forwardMentionJID(text string, e model.Entity) string {
-	if e.Offset < 0 || e.Length < 2 || e.Offset+e.Length > len(text) {
+// digits that are the LID of that same person. A mention received in a
+// LID-addressed group keeps "@<LID digits>" in its text, and recipients
+// link a mention by those digits, so it is sent as that LID — but only
+// when pnOf (the LID store; nil = none) maps "<digits>@lid" to e.Data;
+// other digits (an unknown LID, someone else's) keep e.Data.
+func forwardMentionJID(text string, e model.Entity, pnOf func(types.JID) types.JID) string {
+	if e.Offset < 0 || e.Length < 2 || e.Offset+e.Length > len(text) || pnOf == nil {
 		return e.Data
 	}
 	span := text[e.Offset : e.Offset+e.Length]
@@ -217,5 +219,9 @@ func forwardMentionJID(text string, e model.Entity) string {
 	if user, _, ok := strings.Cut(e.Data, "@"); !ok || user == digits {
 		return e.Data
 	}
-	return digits + "@" + types.HiddenUserServer
+	lid := types.NewJID(digits, types.HiddenUserServer)
+	if pn := pnOf(lid); pn.Server != types.DefaultUserServer || pn.ToNonAD().String() != e.Data {
+		return e.Data
+	}
+	return lid.String()
 }
