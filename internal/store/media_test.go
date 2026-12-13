@@ -11,6 +11,7 @@ func sampleMedia() Media {
 		Type: 2, URL: "https://mmg/x", Mimetype: "image/png", DirectPath: "/v/t62/x",
 		MediaKey: []byte{1, 2}, FileSHA256: []byte{3}, FileEncSHA256: []byte{4, 5},
 		Width: 640, Height: 480, FileName: "pic.png", GifPlayback: true, Thumbnail: []byte{0xff, 0xd8},
+		MediaKeyTimestamp: 1700000000,
 	}
 }
 

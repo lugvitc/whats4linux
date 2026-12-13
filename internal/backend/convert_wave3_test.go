@@ -59,3 +59,25 @@ func TestConvertViewOnce(t *testing.T) {
 		t.Fatalf("stored %+v %v", m, err)
 	}
 }
+
+func TestConvertMediaKeyTimestamp(t *testing.T) {
+	for name, msg := range map[string]*waE2E.Message{
+		"image":    {ImageMessage: &waE2E.ImageMessage{DirectPath: proto.String("/p"), MediaKeyTimestamp: proto.Int64(1700000000)}},
+		"video":    {VideoMessage: &waE2E.VideoMessage{DirectPath: proto.String("/p"), MediaKeyTimestamp: proto.Int64(1700000000)}},
+		"audio":    {AudioMessage: &waE2E.AudioMessage{DirectPath: proto.String("/p"), MediaKeyTimestamp: proto.Int64(1700000000)}},
+		"document": {DocumentMessage: &waE2E.DocumentMessage{DirectPath: proto.String("/p"), MediaKeyTimestamp: proto.Int64(1700000000)}},
+		"sticker":  {StickerMessage: &waE2E.StickerMessage{DirectPath: proto.String("/p"), MediaKeyTimestamp: proto.Int64(1700000000)}},
+	} {
+		got := convert(msgEvent(dm, dm, "k", false, t0, msg).Info, msg, nil)
+		if got.media == nil || got.media.MediaKeyTimestamp != 1700000000 {
+			t.Errorf("%s: %+v", name, got.media)
+		}
+	}
+	// Unknown (absent or negative) stays 0.
+	for _, ts := range []*int64{nil, proto.Int64(-5)} {
+		msg := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{DirectPath: proto.String("/p"), MediaKeyTimestamp: ts}}
+		if got := convert(msgEvent(dm, dm, "k", false, t0, msg).Info, msg, nil); got.media == nil || got.media.MediaKeyTimestamp != 0 {
+			t.Errorf("ts %v: %+v", ts, got.media)
+		}
+	}
+}

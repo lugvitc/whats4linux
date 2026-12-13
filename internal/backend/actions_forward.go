@@ -15,8 +15,10 @@ import (
 )
 
 // Forwarding (wave 3): a stored message is sent again to other chats,
-// rebuilt from the store. Media keeps its server reference (media key,
-// direct path, hashes), so nothing is uploaded again. Like WhatsApp, a
+// rebuilt from the store. Recent media keeps its server reference (media
+// key, direct path, hashes), so nothing is uploaded again; media whose key
+// is older than forwardReuploadAge is uploaded again first (the CDN drops
+// old media). Like WhatsApp, a
 // forward of someone else's message (or of a forward) is labelled
 // "Forwarded" with the forwarding score raised by one; a forward of our
 // own original message is not labelled.
@@ -30,7 +32,8 @@ var _ model.MessageForwarder = (*Backend)(nil)
 // duplicates or malformed JIDs), model.ErrNotFound, model.ErrNotAllowed
 // (a deleted, unsent, notice, view-once or non-forwardable message, media
 // without its server reference, a target that is not a direct or group
-// chat, or more than one target for a message forwarded many times). When
+// chat, or more than one target for a message forwarded many times),
+// model.ErrExpired (old media the server no longer has). When
 // some targets fail, the messages sent to the others are returned with an
 // error naming the failed chats. Performs network and disk I/O; never
 // call it on the GTK main thread.
@@ -63,6 +66,13 @@ func (b *Backend) ForwardMessage(ctx context.Context, chatID, messageID string, 
 	targets, err := b.forwardTargets(toChatIDs, m)
 	if err != nil {
 		return nil, err
+	}
+	if now := b.serverNow(); needsReupload(m, media, now) {
+		fresh, err := b.reuploadMedia(ctx, client, m, *media, now)
+		if err != nil {
+			return nil, err
+		}
+		media = &fresh
 	}
 	content := forwardContent(m, media)
 	var out []model.Message

@@ -23,6 +23,9 @@ func checkV6(t *testing.T, db *sql.DB) {
 	if c := columns(t, db, "messages"); c["view_once"] != "INTEGER" {
 		t.Fatalf("messages lacks view_once: %v", c)
 	}
+	if c := columns(t, db, "message_media"); c["media_key_timestamp"] != "INTEGER" {
+		t.Fatalf("message_media lacks media_key_timestamp: %v", c)
+	}
 	var n int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'starred_messages_at'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("index starred_messages_at: %d %v", n, err)
@@ -40,6 +43,8 @@ func v5Fixture(t *testing.T, path string) {
 	}
 	if _, err := raw.Exec(`INSERT INTO status_views (status_id, viewed_at) VALUES ('st1', 5);
 INSERT INTO messages (chat_jid, id, sender_jid, ts, from_me, kind, text, forwarded, edited) VALUES ('g@g.us', 'fw', 'p@s.whatsapp.net', 8, 0, 0, 'fwd text', 1, 1);
+INSERT INTO messages (chat_jid, id, sender_jid, ts, from_me, kind, text) VALUES ('g@g.us', 'img', 'p@s.whatsapp.net', 9, 0, 1, '');
+INSERT INTO message_media (chat_jid, message_id, type, direct_path, media_key, file_length) VALUES ('g@g.us', 'img', 1, '/v/x', x'0102', 42);
 PRAGMA user_version = 5;`); err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +67,10 @@ func TestMigrateFromV5(t *testing.T) {
 	m, err := s.Message("g@g.us", "fw")
 	if err != nil || m.Text != "fwd text" || !m.Forwarded || m.ForwardingScore != 1 || !m.Edited || m.ViewOnce || m.Starred {
 		t.Fatalf("v5 message after upgrade %+v %v", m, err)
+	}
+	if md, err := s.Media("g@g.us", "img"); err != nil || md.DirectPath != "/v/x" || md.FileLength != 42 ||
+		len(md.MediaKey) != 2 || md.MediaKeyTimestamp != 0 {
+		t.Fatalf("v5 media after upgrade %+v %v", md, err)
 	}
 	if v, err := s.StatusViewed([]string{"st1"}); err != nil || !v["st1"] {
 		t.Fatalf("v5 status view lost %v %v", v, err)
@@ -107,6 +116,9 @@ func TestMigrateV6FailureRollsBack(t *testing.T) {
 	}
 	if c := columns(t, raw, "messages"); c["view_once"] != "" {
 		t.Fatalf("partial migration added view_once: %v", c)
+	}
+	if c := columns(t, raw, "message_media"); c["media_key_timestamp"] != "" {
+		t.Fatalf("partial migration added media_key_timestamp: %v", c)
 	}
 }
 

@@ -295,13 +295,14 @@ type mediaSource interface {
 	GetFileSHA256() []byte
 	GetFileEncSHA256() []byte
 	GetFileLength() uint64
+	GetMediaKeyTimestamp() int64
 }
 
 func mediaOf(t mtypes.MediaType, src mediaSource) *store.Media {
 	return &store.Media{
 		Type: int(t), URL: src.GetURL(), Mimetype: src.GetMimetype(), DirectPath: src.GetDirectPath(),
 		MediaKey: src.GetMediaKey(), FileSHA256: src.GetFileSHA256(), FileEncSHA256: src.GetFileEncSHA256(),
-		FileLength: fileLength(src.GetFileLength()),
+		FileLength: fileLength(src.GetFileLength()), MediaKeyTimestamp: max(src.GetMediaKeyTimestamp(), 0),
 	}
 }
 
