@@ -123,8 +123,9 @@ type channelState struct {
 	previewing  bool            // a preview pass runs
 	postsAt     map[string]time.Time
 	previewAt   map[string]time.Time
-	maxServer   map[string]int  // newest known post server ID per channel
-	liveFetch   map[string]bool // live-update fetches running
+	maxServer   map[string]int       // newest known post server ID per channel
+	nameAt      map[string]time.Time // last name lookup of an unnamed channel
+	liveFetch   map[string]bool      // live-update fetches running
 
 	live struct {
 		chat  string // the watched channel; "" = none
@@ -136,7 +137,8 @@ type channelState struct {
 func channelsOf(s *session) *channelState {
 	return sessionValue(s, channelStateKey{}, func() *channelState {
 		return &channelState{postsAt: map[string]time.Time{}, previewAt: map[string]time.Time{},
-			left: map[string]bool{}, maxServer: map[string]int{}, liveFetch: map[string]bool{}}
+			left: map[string]bool{}, maxServer: map[string]int{}, liveFetch: map[string]bool{},
+			nameAt: map[string]time.Time{}}
 	})
 }
 
@@ -290,7 +292,7 @@ func (b *Backend) storeChannelMeta(meta *types.NewsletterMetadata) string {
 	id := meta.ID.ToNonAD().String()
 	kind := model.ChatNewsletter
 	p := store.ChatPatch{JID: id, Kind: &kind}
-	if name := validUTF8(meta.ThreadMeta.Name.Text); name != "" {
+	if name := validUTF8(meta.ThreadMeta.Name.Text); !blankName(name) { // keep a known name
 		p.Name = &name
 	}
 	if vm := meta.ViewerMeta; vm != nil {
@@ -310,6 +312,48 @@ func (b *Backend) storeChannelMeta(meta *types.NewsletterMetadata) string {
 	b.kindKnown[id] = true
 	b.chatMu.Unlock()
 	return id
+}
+
+// nameDue reports whether unnamed channel id may be looked up now (at
+// most once per channelListTTL) and records the lookup.
+func (st *channelState) nameDue(id string, now time.Time) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if at, ok := st.nameAt[id]; ok && now.Sub(at) < channelListTTL && !now.Before(at) {
+		return false
+	}
+	st.nameAt[id] = now
+	return true
+}
+
+// fetchChannelName looks up the name of channel id and stores it; "" when
+// the lookup fails or the channel has no name (the server leaves it out of
+// suspended channels). Network and disk I/O.
+func (b *Backend) fetchChannelName(ctx context.Context, wc waClient, id string) string {
+	j, err := types.ParseJID(id)
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, channelNetTimeout)
+	defer cancel()
+	info, err := wc.GetNewsletterInfo(ctx, j)
+	if err != nil {
+		b.log.Debugf("channel %s name: %v", id, err)
+		return ""
+	}
+	if info == nil || blankName(info.ThreadMeta.Name.Text) {
+		state := types.NewsletterState("")
+		if info != nil {
+			state = info.State.Type
+		}
+		b.log.Infof("channel %s has no name (state %q)", id, state)
+		return ""
+	}
+	name := validUTF8(info.ThreadMeta.Name.Text)
+	if err := b.st().UpsertChat(store.ChatPatch{JID: id, Name: &name}); err != nil {
+		b.log.Warnf("store channel name %s: %v", id, err)
+	}
+	return name
 }
 
 // previewDue reports whether channel id's preview should be fetched: none
