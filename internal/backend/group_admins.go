@@ -226,6 +226,14 @@ func (c *adminCache) markLeft(chatID, name string, at time.Time) model.GroupInfo
 	return info
 }
 
+// markGroupLeft records in session s that we are no longer in group id
+// (left, removed, or the group is gone): the cached details
+// (adminCache.markLeft, returned) and the joined set agree.
+func (b *Backend) markGroupLeft(s *session, id string) model.GroupInfo {
+	joinedOf(s).set(id, false)
+	return adminsOf(s).markLeft(id, b.storedName(id), b.clock())
+}
+
 // addKeys records the admin flag of other forms of member JIDs (raw LID,
 // phone number) next to the canonical ones from setFromInfo.
 func (c *adminCache) addKeys(chatID string, keys map[string]bool) {

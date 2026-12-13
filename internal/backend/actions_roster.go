@@ -256,10 +256,13 @@ func (b *Backend) fetchRoster(s *session, j types.JID) (groupRoster, error) {
 		// The same fetch answers M5's group details (admin checks).
 		info := b.groupInfoFrom(gi)
 		info.JID = id
+		if info.SelfIsMember {
+			joinedOf(s).set(id, true)
+		}
 		b.cacheGroup(adminsOf(s), id, gi, info) // admin keys + disappearing timer too
 		return rosterOf(gi, info, b.clock()), nil
 	case errors.Is(err, whatsmeow.ErrNotInGroup):
-		adminsOf(s).markLeft(id, b.storedName(id), b.clock())
+		b.markGroupLeft(s, id)
 		return groupRoster{LIDUsers: map[string]string{}, FetchedAt: b.clock(), pnLID: map[string]string{}}, nil
 	case errors.Is(err, whatsmeow.ErrGroupNotFound):
 		return groupRoster{}, fmt.Errorf("%w: group %s", model.ErrNotFound, j)

@@ -339,13 +339,17 @@ func (b *Backend) GroupDetails(ctx context.Context, chatID string) (model.GroupI
 	case err == nil:
 		info := b.groupInfoFrom(gi)
 		info.JID = id
+		if info.SelfIsMember {
+			joinedOf(b.cur()).set(id, true) // back in (another device joined)
+		}
 		b.storeRename(id, gi)
 		b.cacheGroup(cache, id, gi, info)
 		b.warmRoster(id, gi, info) // M3's roster shares the fetch
 		return info, nil
 	case errors.Is(err, whatsmeow.ErrNotInGroup):
-		return cache.markLeft(id, b.storedName(id), b.clock()), nil
+		return b.markGroupLeft(b.cur(), id), nil
 	case errors.Is(err, whatsmeow.ErrGroupNotFound):
+		joinedOf(b.cur()).set(id, false) // gone for us: the UI counts it as left
 		return model.GroupInfo{}, fmt.Errorf("%w: group %s", model.ErrNotFound, id)
 	case ctx.Err() != nil:
 		return model.GroupInfo{}, ctx.Err()
@@ -406,12 +410,12 @@ func (b *Backend) LeaveGroup(ctx context.Context, chatID string) error {
 	if err != nil {
 		return err
 	}
-	cache := b.admins()
+	s := b.cur()
 	if err := gc.LeaveGroup(ctx, j); err != nil {
 		return err
 	}
 	id := j.String()
-	info := cache.markLeft(id, b.storedName(id), b.clock())
+	info := b.markGroupLeft(s, id)
 	b.publish(model.Event{Type: model.EventGroupUpdate, ChatID: id, Group: &info})
 	b.publishChatUpdate(id)
 	return nil

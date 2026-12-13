@@ -226,12 +226,17 @@ func TestMentionResolverRosterFallback(t *testing.T) {
 		t.Fatalf("PN group: %v", got)
 	}
 
-	// No longer a member: no rewrite.
+	// No longer a member: sends are refused locally, and the mutator
+	// does not rewrite.
 	f.setInfo(func() (*types.GroupInfo, error) { return nil, whatsmeow.ErrNotInGroup })
 	if r, err := b.roster(context.Background(), rosterGroup, 0); err != nil || r.SelfMember {
 		t.Fatalf("not member: %+v %v", r, err)
 	}
-	got, _ = f.send(t, rosterGroup, Outgoing{Text: "@4242"})
+	if _, err := b.Send(context.Background(), rosterGroup, Outgoing{Kind: OutText, Text: "@4242"}); !errors.Is(err, model.ErrNotAllowed) {
+		t.Fatalf("send when not a member: %v", err)
+	}
+	got = mentionsOf(b.mutateSend(rosterGroup, &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String("@4242"),
+		ContextInfo: &waE2E.ContextInfo{MentionedJID: []string{"4242@s.whatsapp.net"}}}}))
 	if !reflect.DeepEqual(got, []string{"4242@s.whatsapp.net"}) {
 		t.Fatalf("not member: %v", got)
 	}
