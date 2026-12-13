@@ -79,8 +79,9 @@ func (b *Backend) loadBlocksForWrite(ctx context.Context, c *blockCache, client 
 // leave, removal or deletion was recorded (events, LeaveGroup,
 // GroupDetails), or the last complete joined list (group sync) did not
 // list it. A community's announcement group counts as joined while its
-// community's row is stored, since the joined list may omit it, unless
-// a leave was recorded for it. Before any sync nothing counts as left.
+// community's row is stored and we did not leave the community, since
+// the joined list may omit it, unless a leave was recorded for it.
+// Before any sync nothing counts as left.
 func (b *Backend) groupLeft(s *session, id string) bool {
 	set := joinedOf(s)
 	if member, ok := set.recorded(id); ok {
@@ -89,14 +90,19 @@ func (b *Backend) groupLeft(s *session, id string) bool {
 	if _, known := set.state(id); !known {
 		return false
 	}
-	return !b.storedAnnouncement(id)
+	return !b.storedAnnouncement(s, id)
 }
 
 // storedAnnouncement reports whether group id is stored as the
-// announcement group of a community whose row is stored too.
-func (b *Backend) storedAnnouncement(id string) bool {
+// announcement group of a community whose row is stored too and that
+// session s did not record as left. Group syncs and group details
+// fetches store the links (storeGroupMeta).
+func (b *Backend) storedAnnouncement(s *session, id string) bool {
 	c, err := b.st().Chat(id)
 	if err != nil || !c.IsDefaultSub || c.ParentJID == "" {
+		return false
+	}
+	if member, ok := joinedOf(s).recorded(c.ParentJID); ok && !member {
 		return false
 	}
 	_, err = b.st().Chat(c.ParentJID)
