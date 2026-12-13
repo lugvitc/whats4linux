@@ -1,6 +1,7 @@
 package memtrim
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -8,8 +9,11 @@ import (
 
 func TestStatsAndTrim(t *testing.T) {
 	info, ok := Stats()
-	if ok != Glibc {
-		t.Fatalf("Stats ok = %v on Glibc = %v", ok, Glibc)
+	if ok != MallinfoSupported {
+		t.Fatalf("Stats ok = %v with MallinfoSupported = %v", ok, MallinfoSupported)
+	}
+	if MallinfoSupported && !Glibc {
+		t.Fatal("mallinfo2 supported off glibc")
 	}
 	if !Glibc {
 		if info != (MallocInfo{}) || Trim() || SetMmapThreshold(1<<20) {
@@ -17,10 +21,16 @@ func TestStatsAndTrim(t *testing.T) {
 		}
 		return
 	}
+	Trim() // released or not, it must not crash
+	if !ok {
+		if info != (MallocInfo{}) {
+			t.Fatalf("Stats without mallinfo2 = %+v, want zero", info)
+		}
+		return
+	}
 	if info.Arena <= 0 || info.InUse <= 0 || info.InUse > info.Arena {
 		t.Fatalf("implausible mallinfo2: %+v", info)
 	}
-	Trim() // released or not, it must not crash
 }
 
 func TestSetMmapThreshold(t *testing.T) {
@@ -37,8 +47,11 @@ func TestSetMmapThreshold(t *testing.T) {
 	if !SetMmapThreshold(128 << 10) {
 		t.Fatal("SetMmapThreshold(128 KiB) refused")
 	}
+	if want := 4 << 20 * (strconv.IntSize / 8); maxMmapThreshold != want {
+		t.Fatalf("maxMmapThreshold = %d, want %d for %d-bit", maxMmapThreshold, want, strconv.IntSize)
+	}
 	if !SetMmapThreshold(maxMmapThreshold) {
-		t.Fatal("SetMmapThreshold(32 MiB) refused")
+		t.Fatalf("SetMmapThreshold(%d) refused", maxMmapThreshold)
 	}
 	if !SetMmapThreshold(128 << 10) {
 		t.Fatal("SetMmapThreshold(128 KiB) refused")

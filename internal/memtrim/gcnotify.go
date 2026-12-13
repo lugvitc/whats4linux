@@ -5,8 +5,11 @@ import (
 	"sync/atomic"
 )
 
-// AfterGC calls f after every Go GC cycle (on the runtime's cleanup
-// goroutine; f must be quick and must not block) until stop is called.
+// AfterGC calls f after Go GC cycles (on the runtime's cleanup goroutine;
+// f must be quick and must not block) until stop is called. Not after
+// every cycle: f runs once the cycle that collected the previous sentinel
+// has run its cleanups and re-armed, so cycles that complete in the
+// meantime (back-to-back GCs, a slow f) are not reported separately.
 //
 // Memory owned by GObjects is freed only once the GC finalizes their Go
 // wrappers, a level of the widget tree per cycle, so drops keep freeing C
