@@ -599,7 +599,7 @@ func (k *chatController) returnToLatest() {
 	if !k.isOpen || !k.loaded || !k.hasNewer {
 		return
 	}
-	k.endJump(false)
+	k.cancelJump() // the user left the window: a search result loading is moot
 	k.flushRead()
 	k.restart()
 	k.msgs, k.loaded, k.hasMore = nil, false, false
@@ -1199,6 +1199,19 @@ func (k *chatController) continueJump() {
 func (k *chatController) canLoadOlder() bool {
 	return k.isOpen && k.loaded && !k.loadingOlder && k.hasMore && len(k.msgs) > 0 &&
 		(k.olderBlocked.IsZero() || !k.now().Before(k.olderBlocked))
+}
+
+// cancelJump ends a pending jump the user superseded (a send, Return to
+// latest) with false, counted as a newer jump (Host.jumps) so its caller
+// reports no failure (showWindowOrToast, jumpOrToast).
+func (k *chatController) cancelJump() {
+	if k.jumping == nil {
+		return
+	}
+	if h := k.c.host(); h != nil {
+		h.jumps++
+	}
+	k.endJump(false)
 }
 
 // endJump ends a pending jump with found.

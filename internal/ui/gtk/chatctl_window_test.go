@@ -1039,3 +1039,53 @@ func TestDeferredRefreshRunsOnAttachedWindow(t *testing.T) {
 		t.Fatal("deferred refresh lost by a detached window")
 	}
 }
+
+// Sending or Return to latest while a jump is pending ends it as
+// superseded (the Host's jump count moves on, as for a newer jump), so its
+// caller shows no "could not open" toast.
+func TestUserSupersededJumpIsCancelled(t *testing.T) {
+	h, _, b := windowSetup(t, 0)
+	b.send = func(chatID, text string) (model.Message, error) {
+		return model.Message{ID: "s1", ChatID: chatID, FromMe: true, At: h.now.Add(time.Hour), Kind: model.KindText, Text: text, Status: model.StatusSent}, nil
+	}
+	host := h.k.c.host()
+	for _, act := range []struct {
+		name string
+		f    func()
+	}{
+		{"return to latest", h.k.returnToLatest},
+		{"send", func() { h.k.send("hi") }},
+	} {
+		h.k.showWindow("a0100", nil2(t))
+		h.pump(1) // detached
+		b.wmu.Lock()
+		b.aroundGate = make(chan struct{})
+		gate := b.aroundGate
+		b.wmu.Unlock()
+		var d winDone
+		h.k.showWindow("a0200", d.f) // a search result loading
+		jumps := host.jumps
+		act.f()
+		d.want(t, false)
+		if host.jumps == jumps || h.k.jumping != nil {
+			t.Fatalf("%s: jump not cancelled as superseded (jumps %d→%d)", act.name, jumps, host.jumps)
+		}
+		close(gate)
+		h.pump(2) // the dropped window and the newest page
+		if act.name == "send" {
+			h.pump(1) // the send result
+		}
+		if h.k.hasNewer {
+			t.Fatalf("%s: a superseded window was shown", act.name)
+		}
+		b.wmu.Lock()
+		b.aroundGate = nil
+		b.wmu.Unlock()
+	}
+	// Nothing pending: nothing counted.
+	jumps := host.jumps
+	h.k.cancelJump()
+	if host.jumps != jumps {
+		t.Fatal("cancel without a jump counted one")
+	}
+}

@@ -40,6 +40,18 @@ type searchUIBackend struct {
 	gate      chan struct{}
 	senders   []model.SearchSender
 	senderErr error
+	// aroundGate (nil = open) holds MessagesAround until closed.
+	aroundGate chan struct{}
+}
+
+func (b *searchUIBackend) MessagesAround(ctx context.Context, chatID, id string, radius int) ([]model.Message, bool, bool, error) {
+	b.smu.Lock()
+	gate := b.aroundGate
+	b.smu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	return b.windowExtBackend.MessagesAround(ctx, chatID, id, radius)
 }
 
 func newSearchUIBackend() *searchUIBackend {
@@ -410,6 +422,71 @@ func TestSearchResultJumps(t *testing.T) {
 			return true
 		}},
 	)...)
+}
+
+// Sending, or Return to latest, while a search result's window loads
+// cancels that jump without the "Could not open that message" toast.
+func TestSearchJumpSupersededByUserNoToast(t *testing.T) {
+	fastSearch(t)
+	b := newSearchUIBackend()
+	var gate chan struct{}
+	var act string
+	acts := []string{"send", "return"}
+	// ready is the open panel showing the hits for "m10" (opened and typed
+	// first when needed).
+	ready := func(u *ui) *msgSearchPanel {
+		p := searchPanelIn(u)
+		switch {
+		case p == nil:
+			messageSearchShortcut(u.c.Host())
+			return nil
+		case p.field.Text() != "m10":
+			p.field.SetText("m10")
+			return nil
+		case p.state != searchDone || len(p.rows) == 0:
+			return nil
+		}
+		return p
+	}
+	loop := []uiStep{
+		{"window around the oldest hit", func(u *ui) bool {
+			p := ready(u)
+			if p == nil {
+				return false
+			}
+			act, acts = acts[0], acts[1:]
+			p.rows[len(p.rows)-1].Activate() // al0010
+			return true
+		}},
+		{"detached", func(u *ui) bool { return u.chatView.Detached() && u.chatView.Highlighted() == "m_al0010" }},
+		{"another hit loads", func(u *ui) bool {
+			p := ready(u)
+			if p == nil {
+				return false
+			}
+			gate = make(chan struct{})
+			b.set(func(b *searchUIBackend) { b.aroundGate = gate })
+			u.toastLabel.SetText("")
+			p.rows[0].Activate() // al0109: not in the window
+			if act == "send" {
+				u.chatView.ctl.send("hi")
+			} else {
+				u.chatView.latest.Activate()
+			}
+			close(gate)
+			b.set(func(b *searchUIBackend) { b.aroundGate = nil })
+			return true
+		}},
+		{"back at the newest", func(u *ui) bool { return !u.chatView.Detached() && u.chatView.ctl.loaded }},
+		{"settle", func(u *ui) bool { pumpFor(150 * time.Millisecond); return true }},
+		{"no toast", func(u *ui) bool {
+			if u.toastLabel.Text() != "" {
+				failf("%s: toast %q for a jump the user superseded", act, u.toastLabel.Text())
+			}
+			return true
+		}},
+	}
+	runUISteps(t, b, Options{}, steps(stepLoaded, stepOpen(searchChat), loop, loop)...)
 }
 
 func TestSenderPickerFilterAndSelect(t *testing.T) {
