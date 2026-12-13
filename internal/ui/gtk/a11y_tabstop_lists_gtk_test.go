@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
@@ -218,6 +219,52 @@ func TestTabStopRealKeys(t *testing.T) {
 		uiStep{"nothing opened", func(u *ui) bool {
 			if storyViewerOf(u.c.Host()) != nil || tab.list.SelectedRow() != nil {
 				failf("a row opened")
+			}
+			return true
+		}},
+	)...)
+}
+
+// With the story viewer open over the Status list, a Tab with the focus
+// left on a status row is the viewer's (it moves the focus into
+// itself), not the list's.
+func TestTabStopYieldsToStoryViewer(t *testing.T) {
+	setupStatus(t)
+	var tab *statusTab
+	var v *storyViewer
+	runUISteps(t, newM5(t), Options{}, steps(
+		patient(stepLoaded, 3),
+		uiStep{"status", func(u *ui) bool { u.sidebar.ShowTab(statusTabID); tab = statusTabIn(u); return true }},
+		uiStep{"rows", func(u *ui) bool { return tab.loaded && len(tab.rows) == 3 && tab.rows[0].Mapped() }},
+		uiStep{"open a story", func(u *ui) bool { tab.activate(1); return true }},
+		uiStep{"viewer open", func(u *ui) bool {
+			v = storyViewerOf(u.c.Host())
+			return v != nil && v.mapped && u.fullPages.top() == storyViewerID
+		}},
+		uiStep{"Tab from a status row", func(u *ui) bool {
+			if v.closed {
+				failf("the viewer closed")
+				return true
+			}
+			// The focus left behind on a row (the trap blocks grabs, so
+			// lift it for the grab).
+			v.untrap()
+			tab.rows[1].GrabFocus()
+			v.trap()
+			if !isFocus(&u.window.Window, tab.rows[1]) || len(v.blocked) == 0 {
+				failf("focus on %s, trap %d", focusName(&u.window.Window), len(v.blocked))
+				return true
+			}
+			ts := windowTabStops[nativeOf(&u.window.Window)]
+			if ts == nil {
+				failf("no tab stops")
+				return true
+			}
+			if ts.key(&u.window.Window, gdk.KEY_Tab, 0) {
+				failf("the Status list took the Tab from the story viewer")
+			}
+			if !v.windowKey(gdk.KEY_Tab, 0) || !v.focusInside() {
+				failf("the viewer did not take the focus: %s", focusName(&u.window.Window))
 			}
 			return true
 		}},

@@ -442,3 +442,42 @@ func TestSingleTabStopForgetsFreedRow(t *testing.T) {
 		t.Fatal("the entry row not remembered")
 	}
 }
+
+// A Tab is not the tab stop's when the focus is in a popover or dialog
+// parented inside it (another native: its own Tab chain), or when an
+// ancestor is shut out of the focus chain (a full page's focus trap,
+// the story viewer's: its own Tab handler must win).
+func TestSingleTabStopYields(t *testing.T) {
+	testUI(t)
+	f := newTabStopFixture(t, 3)
+	s := windowTabStops[nativeOf(f.win)].stops[0]
+	pop := gtk.NewPopover()
+	inPop := gtk.NewButtonWithLabel("in a popover")
+	pop.SetChild(inPop)
+	pop.SetParent(f.rows[1])
+	t.Cleanup(pop.Unparent)
+	if !s.contains(inPop) || s.owns(f.win, inPop) {
+		t.Fatal("a popover parented to a row is the stop's")
+	}
+	if !s.owns(f.win, f.rows[1]) {
+		t.Fatal("a row is not the stop's")
+	}
+	if s.owns(f.win, gtk.NewButton()) { // in no native at all
+		t.Fatal("a widget out of any window is the stop's")
+	}
+	// A stop detached from the window has no ancestor to trap it.
+	if !(&tabStop{w: &gtk.NewListBox().Widget}).owns(f.win, f.rows[1]) {
+		t.Fatal("a detached stop yields")
+	}
+
+	// A trap: an ancestor cannot take the focus.
+	focusTo(t, f.win, f.rows[1])
+	f.scroll.SetCanFocus(false)
+	ts := windowTabStops[nativeOf(f.win)]
+	if ts.key(f.win, gdk.KEY_Tab, 0) {
+		t.Fatal("Tab taken behind a focus trap")
+	}
+	wantFocus(t, f.win, f.rows[1])
+	f.scroll.SetCanFocus(true)
+	tabTo(t, f.win, false, f.after)
+}
