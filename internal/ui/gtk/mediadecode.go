@@ -255,7 +255,8 @@ func decodeJPEGFor(in jpegInput, boxW, boxH int, fit fitMode, lim decodeLimits) 
 	orient := jpegOrientation(in.meta())
 	minW, minH := jpegNeed(info.Width, info.Height, boxW, boxH, fit, orient)
 	// libjpeg may use what the decode is costed at (and reserved in the
-	// budget), no more: headers claiming more than the data holds fail.
+	// budget), no more. The cost comes from the header, so a small file
+	// claiming huge dimensions can still use its full (budgeted) cost.
 	img, err := in.decode(minW, minH, imaging.Limits{
 		MaxPixels: lim.MaxSourcePixels,
 		MaxMemory: jpegCost(info, orient, boxW, boxH, fit) + jpegMemorySlack,

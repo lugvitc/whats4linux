@@ -19,7 +19,7 @@ struct w4l_jpeg_err {
 	struct jpeg_error_mgr pub;
 	jmp_buf jump;
 	char *msg;
-	int limit; /* the error is a limit (memory, scans) */
+	volatile int limit; /* the error is a limit (memory, scans); volatile: read after longjmp */
 };
 
 static void w4l_error_exit(j_common_ptr cinfo) {
