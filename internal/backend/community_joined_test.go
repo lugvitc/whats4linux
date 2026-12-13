@@ -104,7 +104,7 @@ func TestCommunityDetailsJoinedStoreError(t *testing.T) {
 	b.storeGroup("p-1@g.us", "Club", types.EmptyJID, true, false)
 	j := b.joinedLookup("p-1@g.us")
 	breakStore(t, b)
-	if j("b-1@g.us") {
+	if j("b-1@g.us", false) || j("a-1@g.us", true) {
 		t.Fatal("unreadable store counted as joined")
 	}
 }
@@ -229,4 +229,33 @@ func TestCachedCommunityInfoStoreOnly(t *testing.T) {
 	if _, err := b.CachedCommunityInfo(ctx, "p-1@g.us"); !errors.Is(err, ErrClosed) {
 		t.Fatalf("closed: %v", err)
 	}
+}
+
+// TestAnnouncementJoinedWithCommunity pins L3: GetJoinedGroups may omit a
+// community's announcement group; it counts as joined whenever the
+// community's row is stored (unless a leave was recorded for it).
+func TestAnnouncementJoinedWithCommunity(t *testing.T) {
+	b, fk := joinedFixture(t)
+	fk.joinedGroups = func(context.Context) ([]*types.GroupInfo, error) {
+		return []*types.GroupInfo{ // no announcement group
+			groupInfo("p-1@g.us", "Club", types.EmptyJID, true, false),
+			groupInfo("b-1@g.us", "Joined", jid("p-1@g.us"), false, false),
+		}, nil
+	}
+	// No community row yet: the announcement group is not joined.
+	wantFlags(t, "no row", joinedFlags(t, b), map[string]bool{"a-1@g.us": false, "b-1@g.us": false, "c-1@g.us": false})
+	if err := b.RefreshGroups(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	wantFlags(t, "live", joinedFlags(t, b), map[string]bool{"a-1@g.us": true, "b-1@g.us": true, "c-1@g.us": false})
+	// Stored links (offline): a stored announcement row is joined too.
+	b.storeGroup("a-1@g.us", "", jid("p-1@g.us"), false, true)
+	fk.subGroups = nil
+	wantFlags(t, "stored", joinedFlags(t, b), map[string]bool{"a-1@g.us": true, "b-1@g.us": true})
+	if b.groupLeft(b.cur(), "a-1@g.us") {
+		t.Fatal("send guard: announcement group counts as left")
+	}
+	// A recorded leave wins.
+	joinedOf(b.cur()).set("a-1@g.us", false)
+	wantFlags(t, "left", joinedFlags(t, b), map[string]bool{"a-1@g.us": false, "b-1@g.us": true})
 }

@@ -78,16 +78,34 @@ func (j *joinedGroups) state(id string) (member, known bool) {
 }
 
 // joinedLookup returns whether a group linked to community parent is
-// joined: the joined set when it knows, else whether a stored chat row
-// links the group to parent (rows come from group syncs and join events).
-// The stored rows are read at most once, and only when needed; a store
-// error counts as not joined.
-func (b *Backend) joinedLookup(parent string) func(id string) bool {
+// joined: what the joined set recorded for it; else, for the community's
+// announcement group, whether the community's row is stored (the joined
+// list may omit announcement groups); else the joined set when it knows
+// (a complete list); else whether a stored chat row links the group to
+// parent (rows come from group syncs and join events). The stored rows
+// are read at most once, and only when needed; a store error counts as
+// not joined.
+func (b *Backend) joinedLookup(parent string) func(id string, announcement bool) bool {
 	set := joinedOf(b.cur())
 	var stored map[string]bool
-	return func(id string) bool {
-		if member, known := set.state(id); known {
+	parentRow := 0 // 0 unknown, 1 stored, -1 not stored
+	return func(id string, announcement bool) bool {
+		if member, ok := set.recorded(id); ok {
 			return member
+		}
+		if announcement {
+			if parentRow == 0 {
+				parentRow = -1
+				if _, err := b.st().Chat(parent); err == nil {
+					parentRow = 1
+				}
+			}
+			if parentRow > 0 {
+				return true
+			}
+		}
+		if _, known := set.state(id); known {
+			return false
 		}
 		if stored == nil {
 			stored = map[string]bool{}
