@@ -23,8 +23,10 @@ type avatarKey struct {
 	mtime int64
 }
 
-// avatarEntry is a decoded avatar. img is immutable once published; tex
-// is created from it on the main thread (texture).
+// avatarEntry is a decoded avatar. img is set before the entry is
+// published; tex is created from it on the main thread (texture), which
+// then drops img's pixels (the texture holds a C copy). The cache counts
+// the picture's bytes either way.
 type avatarEntry struct {
 	img decodedImage
 	tex gdk.Texturer
@@ -34,7 +36,9 @@ type avatarEntry struct {
 // thread only).
 func (e *avatarEntry) texture() gdk.Texturer {
 	if e.tex == nil {
-		e.tex = memoryTexture(e.img)
+		if e.tex = memoryTexture(e.img); e.tex != nil {
+			e.img.Pix = nil
+		}
 	}
 	return e.tex
 }
@@ -52,8 +56,16 @@ func newAvatarCache(entries int, bytes int64, decoders int) *avatarCache {
 }
 
 // Avatar cache caps: 512 pictures (a 48 px chat-row avatar at scale 2 is
-// 36 KiB), 24 MiB.
+// 36 KiB), 24 MiB of pictures (Go pixels until a texture exists, then the
+// texture's C copy).
 var avatars = newAvatarCache(512, 24<<20, 4)
+
+// cost is the bytes of the cached pictures.
+func (c *avatarCache) cost() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lru.Cost()
+}
 
 // len is the number of cached pictures.
 func (c *avatarCache) len() int {
