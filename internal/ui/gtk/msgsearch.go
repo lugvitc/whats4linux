@@ -169,6 +169,7 @@ func (p *msgSearchPanel) build() {
 	p.results = gtk.NewListBox()
 	p.results.AddCSSClass("msg-search-results")
 	atActivatableListBox(p.results)
+	singleTabStop(p.results) // Tab leaves the results, arrows move between them (a11y_tabstop.go)
 	p.results.ConnectRowActivated(p.rowActivated)
 	p.root.Append(p.results)
 

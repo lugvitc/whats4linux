@@ -92,6 +92,7 @@ func newStatusTab(h *Host) *statusTab {
 	t.list = gtk.NewListBox()
 	t.list.AddCSSClass("status-list")
 	atActivatableListBox(t.list) // AT-SPI selection opens a row (a11y_nav.go)
+	singleTabStop(t.list)        // Tab leaves the list, arrows move between rows (a11y_tabstop.go)
 	t.list.SetActivateOnSingleClick(true)
 	t.list.ConnectRowActivated(func(row *gtk.ListBoxRow) { t.activate(row.Index()) })
 

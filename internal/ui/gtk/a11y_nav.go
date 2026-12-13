@@ -83,6 +83,11 @@ func atActivatableListBox(list *gtk.ListBox) *atListBox {
 		return false
 	})
 	list.AddController(input)
+	// GTK selects the row the focus enters (Tab into the list), which is
+	// no AT-SPI request either: selection is off for that move too.
+	focus := gtk.NewEventControllerFocus()
+	focus.ConnectEnter(a.focusEntered)
+	list.AddController(focus)
 	list.ConnectRowSelected(a.rowSelected)
 	list.ConnectRowActivated(a.rowActivated)
 	return a
@@ -112,6 +117,19 @@ func (a *atListBox) input() {
 		a.restoring = false
 		a.list.SetSelectionMode(gtk.SelectionSingle)
 	})
+}
+
+// focusEntered turns selection off for the focus move that brings the
+// focus into the list (GTK selects the row it lands on after this) and
+// drops a selection such a move already made.
+func (a *atListBox) focusEntered() {
+	if row := a.pending; row != nil && row.IsFocus() {
+		a.pending = nil
+		if row.IsSelected() && inListBox(row, a.list) {
+			a.list.UnselectRow(row)
+		}
+	}
+	a.input()
 }
 
 func (a *atListBox) rowSelected(row *gtk.ListBoxRow) {

@@ -158,6 +158,7 @@ func (p *communityHome) build() {
 
 	p.sections = gtk.NewBox(gtk.OrientationVertical, 0)
 	p.sections.SetVisible(false)
+	singleTabStop(p.sections) // one Tab stop for the group rows, arrows move between them (a11y_tabstop.go)
 
 	page := gtk.NewBox(gtk.OrientationVertical, 0)
 	page.Append(hero)
