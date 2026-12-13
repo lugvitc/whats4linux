@@ -43,6 +43,7 @@ type timelineRow struct {
 	bubble      *gtk.Box
 	sender      *gtk.Label
 	forwarded   *gtk.Box
+	fwdLabel    *gtk.Label
 	text        *gtk.Label
 	edited      *gtk.Label
 	time        *gtk.Label
@@ -126,11 +127,11 @@ func newTimelineRow(c *Context) *timelineRow {
 	w.bubble = gtk.NewBox(gtk.OrientationVertical, 0)
 	w.bubble.AddCSSClass("bubble")
 	w.bubble.SetHExpand(false)
-	fwdLabel := gtk.NewLabel(i18n.T("Forwarded"))
+	w.fwdLabel = gtk.NewLabel(i18n.T("Forwarded"))
 	w.forwarded = gtk.NewBox(gtk.OrientationHorizontal, 4)
 	w.forwarded.AddCSSClass("bubble-forwarded")
 	w.forwarded.Append(newIcon(iconChatForwarded, 16, ""))
-	w.forwarded.Append(fwdLabel)
+	w.forwarded.Append(w.fwdLabel)
 
 	w.parts = newRowParts(c.host(), extensions)
 	w.bubble.Append(w.sender)
@@ -293,7 +294,11 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 		}
 	}
 
-	w.forwarded.SetVisible(m.Forwarded && !m.Deleted)
+	fwd := forwardedText(view.ForwardedLabel(*m))
+	w.forwarded.SetVisible(fwd != "")
+	if fwd != "" && w.fwdLabel.Text() != fwd {
+		w.fwdLabel.SetText(fwd)
+	}
 
 	content := w.parts.bind(w.bubble, BubbleBinding{Host: w.c.host(), Chat: w.boundChat(), Msg: *m, First: r.FirstInGroup, Dark: w.dark(), Names: w.c.host().namesGen()})
 	text, spans, phLen := view.BubbleRichWithNames(*m, w.names)
@@ -475,4 +480,15 @@ func (w *timelineRow) dropHostPopovers() {
 // widgetIs reports whether a and b are the same (non-nil) widget.
 func widgetIs(a, b *gtk.Widget) bool {
 	return a != nil && b != nil && coreglib.InternObject(a).Native() == coreglib.InternObject(b).Native()
+}
+
+// forwardedText translates view.ForwardedLabel's msgids.
+func forwardedText(label string) string {
+	switch label {
+	case "Forwarded":
+		return i18n.T("Forwarded")
+	case "Forwarded many times":
+		return i18n.T("Forwarded many times")
+	}
+	return label
 }

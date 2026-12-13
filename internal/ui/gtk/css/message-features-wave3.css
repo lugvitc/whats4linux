@@ -1,0 +1,38 @@
+/* Wave 3: forward dialog (reuses the contact-share card, search and list
+ * styles). */
+
+.forward-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #667781;
+}
+
+.dark .forward-hint {
+  color: #8696a0;
+}
+
+.forward-footer {
+  margin-top: 12px;
+}
+
+.forward-summary {
+  font-size: 13px;
+  color: #667781;
+}
+
+.dark .forward-summary {
+  color: #8696a0;
+}
+
+button.forward-send {
+  padding: 6px 18px;
+  border-radius: 18px;
+  background: #21c063;
+  color: #ffffff;
+  border: none;
+  box-shadow: none;
+}
+
+button.forward-send:disabled {
+  opacity: 0.5;
+}
