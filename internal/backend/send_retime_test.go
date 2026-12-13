@@ -159,3 +159,35 @@ func TestAckSampleDuringOfflineSync(t *testing.T) {
 		t.Fatalf("offset %v after unusable acks", d)
 	}
 }
+
+// The retime carries the stored message, not the pre-send copy: a field
+// changed between the echo and the acknowledgement (starred meanwhile on
+// another device) is not reverted in the timeline, which merges only
+// status, sequence, sender and aux data from the copy it shows.
+func TestRetimeCarriesStoredMessage(t *testing.T) {
+	b, fk := newPairedFake(t)
+	local := time.Date(2026, 12, 13, 16, 9, 8, 0, time.Local)
+	b.now = func() time.Time { return local }
+	ack := local.Add(95 * time.Second)
+	fk.send = func(_ context.Context, chat types.JID, _ *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		if err := b.applyStar(chat.String(), extra.ID, true, local); err != nil {
+			t.Error(err)
+		}
+		return whatsmeow.SendResponse{ID: extra.ID, Timestamp: ack}, nil
+	}
+	waitTasks(b)
+	drain(b)
+	m, err := b.SendText(context.Background(), dm, "hi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var retime *model.Message
+	for _, u := range ofType(drain(b), model.EventMessageUpdate) {
+		if u.Message != nil && u.Message.ID == m.ID && u.Message.At.Equal(ack) {
+			retime = u.Message
+		}
+	}
+	if retime == nil || !retime.Starred || retime.Status != model.StatusSent || retime.Text != "hi" || retime.Seq == 0 {
+		t.Fatalf("retime %+v", retime)
+	}
+}

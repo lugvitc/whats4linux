@@ -274,15 +274,16 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 		st = model.StatusFailed
 	}
 	m.Status = st
-	if sendErr == nil {
-		sessionValue(b.cur(), serverClockKey{}, newServerClock).observeAck(resp.Timestamp, b.clock())
-		m.At = b.serverTime(m, resp.Timestamp, stored)
-	}
 	if stored {
+		// Before the retime, which publishes the stored row with its status.
 		b.advanceStatus(m.ChatID, []string{id}, st)
 		if cur, err := b.st().Message(m.ChatID, id); err == nil {
 			m.Status = cur.Status
 		}
+	}
+	if sendErr == nil {
+		sessionValue(b.cur(), serverClockKey{}, newServerClock).observeAck(resp.Timestamp, b.clock())
+		m.At = b.serverTime(m, resp.Timestamp, stored)
 	}
 	if sendErr != nil {
 		return m, fmt.Errorf("backend: send: %w", sendErr)
@@ -313,7 +314,7 @@ func (b *Backend) sendStamp(chat string) time.Time {
 // serverTime moves a sent message to the server's timestamp from the send
 // acknowledgement (the local clock may be off), updating the stored row and
 // its chat's preview when the message was stored, and publishes the moved
-// message (EventMessageUpdate: an open timeline re-places it, whoever sent
+// stored message (EventMessageUpdate: an open timeline re-places it, whoever sent
 // it; only the text composer applies a send's result) and the chat, so the
 // sidebar's time and order follow. It returns the message's time: the
 // server's (in whole seconds, like the store), or m.At when the server
@@ -328,8 +329,17 @@ func (b *Backend) serverTime(m model.Message, ts time.Time, stored bool) time.Ti
 			b.log.Warnf("server time of %s/%s: %v", m.ChatID, m.ID, err)
 			return m.At
 		}
+		// The stored row, not m: a field changed since the echo (starred,
+		// edited, revoked meanwhile) must not be reverted in the timeline.
 		moved := m
 		moved.At = ts
+		if cur, err := b.st().Message(m.ChatID, m.ID); err == nil {
+			one := []model.Message{cur}
+			b.fillSenderNames(one)
+			moved = one[0]
+		} else {
+			b.log.Warnf("server time of %s/%s: read back: %v", m.ChatID, m.ID, err)
+		}
 		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: m.ChatID, MessageIDs: []string{m.ID}, Message: &moved})
 		b.publishChatUpdate(m.ChatID)
 	}
