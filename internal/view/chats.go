@@ -43,6 +43,29 @@ func FilterChats(chats []model.Chat, query string) []model.Chat {
 	return out
 }
 
+// ListedChatID reports whether a chat ID can have a row in the main chat
+// list: status updates (status@broadcast), broadcast lists and channels
+// (@newsletter) have their own views, as backend ListChats does for the
+// stored list. The server part is compared ignoring case. ListedChat
+// also checks the kind.
+func ListedChatID(id string) bool {
+	at := strings.LastIndexByte(id, '@')
+	if id == "" || at < 0 {
+		return id != ""
+	}
+	switch strings.ToLower(id[at+1:]) {
+	case "broadcast", "newsletter":
+		return false
+	}
+	return true
+}
+
+// ListedChat is ListedChatID plus the chat's kind (channels and
+// broadcasts never belong in the main list).
+func ListedChat(c model.Chat) bool {
+	return ListedChatID(c.ID) && c.Kind != model.ChatNewsletter && c.Kind != model.ChatBroadcast
+}
+
 // ApplyNewMessage folds m into the chat list: updates (or creates) the chat's
 // last-message fields, bumps Unread unless m is ours, its chat is open or it
 // is a pin notice (KindPinNotice), and returns the sorted list.

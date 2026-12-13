@@ -511,3 +511,37 @@ func TestChatListSearchIncludesArchived(t *testing.T) {
 		t.Fatalf("no-match search %v", m.ids)
 	}
 }
+
+// Status updates and channel posts arrive as plain new messages too; they
+// have their own tabs and must never add a row to the chat list.
+func TestChatListIgnoresStatusAndChannelMessages(t *testing.T) {
+	l := newChatList()
+	l.set(testChats())
+	before := len(l.chats)
+	for _, id := range []string{model.StatusBroadcastJID, "1203630@newsletter", "42@broadcast"} {
+		l.apply(model.Event{Type: model.EventNewMessage, ChatID: id, Message: &model.Message{
+			ID: "s-" + id, ChatID: id, SenderID: "b@s.whatsapp.net", Text: "story", At: chatT0,
+		}})
+		l.apply(model.Event{Type: model.EventChatUpdate, ChatID: id, Chat: &model.Chat{ID: id, Kind: model.ChatBroadcast, LastAt: chatT0}})
+		if _, ok := l.chat(id); ok {
+			t.Fatalf("%s got a chat-list row", id)
+		}
+	}
+	if len(l.chats) != before {
+		t.Fatalf("chat list grew from %d to %d", before, len(l.chats))
+	}
+}
+
+func TestChatListDropsStrayStatusRow(t *testing.T) {
+	l := newChatList()
+	l.set(append(testChats(), model.Chat{ID: model.StatusBroadcastJID, Name: "status", LastAt: chatT0}))
+	if !l.apply(model.Event{Type: model.EventChatUpdate, ChatID: model.StatusBroadcastJID, Chat: &model.Chat{ID: model.StatusBroadcastJID, Kind: model.ChatBroadcast}}) {
+		t.Fatal("update of a stray status row reported no change")
+	}
+	if _, ok := l.chat(model.StatusBroadcastJID); ok {
+		t.Fatal("stray status row kept")
+	}
+	if l.apply(model.Event{Type: model.EventChatUpdate, ChatID: model.StatusBroadcastJID, Chat: &model.Chat{ID: model.StatusBroadcastJID, Kind: model.ChatBroadcast}}) {
+		t.Fatal("update of an absent status row reported a change")
+	}
+}
