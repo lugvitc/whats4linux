@@ -122,20 +122,24 @@ New code comes with unit tests. The manual checklist for a real account is
 
 ### Profiling memory and CPU
 
-Two environment variables, both off by default, help investigate memory:
+Two environment variables help investigate memory:
 
-- `W4L_PPROF=127.0.0.1:6060` serves Go's `net/http/pprof` on that address
-  (loopback only: `localhost`, `127.0.0.0/8` or `[::1]`; any other host is
-  refused, since the profiles expose heap contents). For example:
+- `W4L_PPROF=127.0.0.1:6060` (off by default) serves Go's `net/http/pprof`
+  on that address. It listens on loopback only (`localhost`, `127.0.0.0/8`
+  or `[::1]`; any other address is refused) and answers only requests
+  addressed to a loopback name, which stops DNS-rebinding web pages. The
+  profiles show goroutine stacks, allocation sites and the command line
+  (not message contents), but any program of yours can read them while it
+  is on; the app logs a warning. For example:
 
   ```bash
   W4L_PPROF=127.0.0.1:6060 whats4linux
   go tool pprof -sample_index=inuse_space http://127.0.0.1:6060/debug/pprof/heap
   go tool pprof -sample_index=alloc_space http://127.0.0.1:6060/debug/pprof/heap
   ```
-- `W4L_MEMLIMIT=400MiB` sets the Go runtime's soft memory limit
-  (`runtime/debug.SetMemoryLimit`; units B, KiB/K/KB, MiB/M/MB, GiB/G/GB,
-  TiB, at least 16 MiB). It bounds the Go heap only, not GTK's C memory.
+- `GOMEMLIMIT=400MiB` is the Go runtime's own soft memory limit
+  (`runtime/debug.SetMemoryLimit`). It bounds the Go heap only, not GTK's C
+  memory.
 
 The offline memory bench (fake backend, generated 12 MP photos; no real
 account) is `W4L_MEM_BENCH=1 go test ./internal/ui/gtk/ -run TestMemProfile -v
