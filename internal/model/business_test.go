@@ -271,3 +271,26 @@ func TestCardEqual(t *testing.T) {
 		t.Fatal("AuxSame ignores Card")
 	}
 }
+
+func TestBusinessReplyAction(t *testing.T) {
+	card := &BusinessCard{Format: CardButtons, Actions: []CardAction{{Kind: ActionReply, Label: "Yes", ID: "y"}}}
+	m := Message{ID: "1", Card: card}
+	if a, err := BusinessReplyAction(m, 0, "y"); err != nil || a.ID != "y" {
+		t.Fatalf("%+v %v", a, err)
+	}
+	for name, c := range map[string]struct {
+		m    Message
+		want error
+	}{
+		"own":           {Message{ID: "1", FromMe: true, Card: card}, ErrNotAllowed},
+		"deleted":       {Message{ID: "1", Deleted: true, Card: card}, ErrNotAllowed},
+		"kind deleted":  {Message{ID: "1", Kind: KindDeleted, Card: card}, ErrNotAllowed},
+		"no card":       {Message{ID: "1"}, ErrInvalid},
+		"edited, card":  {Message{ID: "1", Edited: true, Card: card}, ErrInvalid},
+		"wrong id/kind": {Message{ID: "1", Card: &BusinessCard{Actions: []CardAction{{Kind: ActionURL, Label: "x", Value: "https://x.io"}}}}, ErrInvalid},
+	} {
+		if _, err := BusinessReplyAction(c.m, 0, "y"); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+}
