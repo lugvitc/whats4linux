@@ -177,11 +177,10 @@ func applyLast(c *model.Chat, m model.Message) {
 	c.LastMessage = m.Text
 	c.LastEntities = m.Entities
 	c.LastKind = m.Kind
-	c.LastFileName, c.LastGIF = view.ChatMediaFields(m)
+	c.LastFileName, c.LastGIF, c.LastVideoNote = view.ChatMediaFields(m)
 	c.LastFromMe = m.FromMe
 	c.LastStatus = m.Status
 	c.LastAt = m.At
-	c.LastVideoNote = m.Kind == model.KindVideo && m.Media != nil && m.Media.VideoNote
 	c.LastSender = ""
 	if c.Kind == model.ChatGroup {
 		c.LastSender = m.SenderName
