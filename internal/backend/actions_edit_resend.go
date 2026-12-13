@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -15,15 +16,26 @@ import (
 // idempotent (same message ID, same text), so one that may or may not
 // have reached the server (model.ErrUnconfirmed, see sendNeverLeft) is
 // sent once more: at once when the client is connected, else when it
-// connects again (onConnected). The re-send is bounded: one attempt, only
-// while the stored text is still the one the edit produced, the message
-// is not deleted and the server's edit window is open. A new edit of the
+// connects again (onConnected). whatsmeow reports a client as connected
+// while its socket object exists, also after the write failed (EPIPE,
+// ECONNRESET) or the answer timed out on a half-dead link, so a re-send at
+// once can fail before the real reconnect; one that fails that way
+// (sendMayHaveLeft, or the client is no longer connected) is queued again
+// for the next connection. The re-sends are bounded (editResendAttempts:
+// at once, then after the next connection), only while the stored text is
+// still the one the edit produced, the message is not deleted and the
+// server's edit window is open. A new edit of the
 // message, its revocation or deletion cancels it (queued or in flight),
 // and Logout drops the queue (per-session state) and cancels a re-send in
 // flight (op).
 
 // editResendTimeout bounds one re-send (like the UI's edit save).
 const editResendTimeout = 3 * time.Minute
+
+// editResendAttempts caps the re-sends of one edit: the first (at once or
+// at the next connection) and one more after the next connection when the
+// first failed on the link.
+const editResendAttempts = 2
 
 type editResendsKey struct{}
 
@@ -40,10 +52,15 @@ type queuedEdit struct {
 	id   string
 	text string         // the stored text the edit produced
 	msg  *waE2E.Message // the edit as sent (send mutators applied)
+	// attempts is how many re-sends were started (editResendAttempts).
+	attempts int
 }
 
-// resendRun is a re-send in flight; cancel ends its send.
-type resendRun struct{ cancel context.CancelFunc }
+// resendRun is a re-send in flight of e; cancel ends its send.
+type resendRun struct {
+	cancel context.CancelFunc
+	e      queuedEdit // attempts counts this re-send
+}
 
 func editKey(chat, id string) string { return chat + "/" + id }
 
@@ -107,7 +124,8 @@ func (b *Backend) resendEdit(r *editResends, e queuedEdit) {
 	ctx, cancel := context.WithTimeout(ctx, editResendTimeout)
 	defer cancel()
 	chat, k := e.chat.String(), editKey(e.chat.String(), e.id)
-	run := &resendRun{cancel: cancel}
+	e.attempts++
+	run := &resendRun{cancel: cancel, e: e}
 	r.mu.Lock()
 	r.running[k] = run
 	r.mu.Unlock()
@@ -124,7 +142,27 @@ func (b *Backend) resendEdit(r *editResends, e queuedEdit) {
 	}
 	if _, err := b.sendMutated(ctx, e.chat, e.msg, whatsmeow.SendRequestExtra{}); err != nil {
 		b.log.Warnf("edit %s/%s: re-send failed: %v", chat, e.id, err)
+		b.requeueEditResend(ctx, r, k, e, err)
 		return
 	}
 	b.log.Infof("edit %s/%s: re-sent after an unconfirmed send", chat, e.id)
+}
+
+// requeueEditResend queues e (whose re-send with ctx failed with err) for
+// the next connection when the failure may be the link's (sendMayHaveLeft,
+// or the client is no longer connected) and attempts remain. A cancelled
+// re-send (a new edit, revoke or deletion of the message, or Logout) is not
+// queued again: ctx is checked under r.mu, which cancelEditResend holds
+// while cancelling, and a new edit queues its own entry only after that.
+func (b *Backend) requeueEditResend(ctx context.Context, r *editResends, k string, e queuedEdit, err error) {
+	if e.attempts >= editResendAttempts || !sendMayHaveLeft(err) && connected(b.client()) {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return
+	}
+	r.queued[k] = e
+	b.log.Infof("edit %s/%s: re-send queued for the next connection", e.chat, e.id)
 }

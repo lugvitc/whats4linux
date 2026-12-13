@@ -10,6 +10,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/socket"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
@@ -214,6 +215,9 @@ func TestEditResendCancelledInFlight(t *testing.T) {
 	if got := editSends(sends, "m1"); len(got) != 1 || got[0] != "later" {
 		t.Fatalf("sends %q", got)
 	}
+	if queuedEdits(b) != 0 { // cancelled: not queued again
+		t.Fatalf("queued %d", queuedEdits(b))
+	}
 	r := b.editResends()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -232,5 +236,126 @@ func TestEditResendAfterSessionEnd(t *testing.T) {
 	b.resendEdit(r, e)
 	if got := editSends(sends, "m1"); len(got) != 0 {
 		t.Fatalf("re-sent %q", got)
+	}
+}
+
+// scriptedSends makes g's sends fail with the error script returns for the
+// n-th send (1-based; nil = recorded by record) and counts them.
+func scriptedSends(g *groupFakeWA, script func(n int) error) func() int {
+	var mu sync.Mutex
+	calls := 0
+	record := g.fakeWA.send
+	g.fakeWA.send = func(ctx context.Context, to types.JID, msg *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		if err := script(n); err != nil {
+			return whatsmeow.SendResponse{}, err
+		}
+		return record(ctx, to, msg, extra)
+	}
+	return func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return calls
+	}
+}
+
+// A re-send at once that fails on a link whatsmeow still reports as
+// connected (a dead socket) is queued again: the next connection sends it.
+// A re-send that fails after the client disconnected (any error) too.
+func TestEditResendRequeuedAfterLinkFailure(t *testing.T) {
+	cases := map[string]func(g *groupFakeWA) error{
+		"socket closed": func(*groupFakeWA) error { return socket.ErrSocketClosed },
+		"disconnected": func(g *groupFakeWA) error {
+			g.setConnected(false)
+			return errors.New("boom")
+		},
+	}
+	for name, fail := range cases {
+		t.Run(name, func(t *testing.T) {
+			b, g, _, sends := newActionFake(t)
+			seedRow(t, b, ownRow(actDM, "m1", t0.Add(-time.Minute), "old"))
+			drain(b)
+			calls := scriptedSends(g, func(n int) error {
+				switch n {
+				case 1:
+					return whatsmeow.ErrMessageTimedOut
+				case 2:
+					return fail(g)
+				}
+				return nil
+			})
+			if _, err := b.EditMessage(context.Background(), actDM, "m1", "new"); !errors.Is(err, model.ErrUnconfirmed) {
+				t.Fatalf("err %v", err)
+			}
+			waitFor(t, func() bool { return calls() == 2 && queuedEdits(b) == 1 })
+			g.setConnected(true)
+			b.handleEvent(&events.Connected{})
+			waitFor(t, func() bool { return len(editSends(sends, "m1")) == 1 })
+			if got := editSends(sends, "m1"); got[0] != "new" || calls() != 3 || queuedEdits(b) != 0 {
+				t.Fatalf("sent %q calls %d queued %d", got, calls(), queuedEdits(b))
+			}
+		})
+	}
+}
+
+// The re-sends are bounded: at once, then once after the next connection;
+// a third connection sends nothing.
+func TestEditResendAttemptsCapped(t *testing.T) {
+	b, g, _, _ := newActionFake(t)
+	seedRow(t, b, ownRow(actDM, "m1", t0.Add(-time.Minute), "old"))
+	drain(b)
+	calls := scriptedSends(g, func(n int) error {
+		if n == 1 {
+			return whatsmeow.ErrMessageTimedOut
+		}
+		return socket.ErrSocketClosed
+	})
+	if _, err := b.EditMessage(context.Background(), actDM, "m1", "new"); !errors.Is(err, model.ErrUnconfirmed) {
+		t.Fatalf("err %v", err)
+	}
+	waitFor(t, func() bool { return calls() == 2 && queuedEdits(b) == 1 })
+	b.resendEdits() // the next connection: the second and last re-send
+	if calls() != 3 || queuedEdits(b) != 0 {
+		t.Fatalf("calls %d queued %d", calls(), queuedEdits(b))
+	}
+	b.resendEdits()
+	if calls() != 3 {
+		t.Fatalf("sent past the cap: %d", calls())
+	}
+}
+
+// A re-send cancelled because the session ended (Logout) is not queued
+// again although its error (context.Canceled) leaves the outcome unknown.
+func TestEditResendCancelledBySessionEnd(t *testing.T) {
+	b, g, _, sends := newActionFake(t)
+	unconfirmedOffline(t, b, g, sends)
+	started := make(chan struct{})
+	g.fakeWA.send = func(ctx context.Context, _ types.JID, _ *waE2E.Message, _ whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		close(started)
+		<-ctx.Done()
+		return whatsmeow.SendResponse{}, ctx.Err()
+	}
+	g.setConnected(true)
+	r := b.editResends()
+	done := make(chan struct{})
+	go func() {
+		b.resendEdits()
+		close(done)
+	}()
+	<-started
+	s := b.cur()
+	go s.end()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("re-send not cancelled by the session end")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.queued) != 0 {
+		t.Fatalf("queued again: %d", len(r.queued))
 	}
 }
