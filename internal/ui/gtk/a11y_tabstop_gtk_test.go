@@ -6,6 +6,7 @@ package gtkui
 
 import (
 	"fmt"
+	"runtime"
 	"testing"
 	"time"
 
@@ -255,8 +256,9 @@ func TestSingleTabStopMoves(t *testing.T) {
 	if tabStopsFor(nil) != nil || nativeOf(nil) != 0 || nativeOf((*gtk.Window)(nil)) != 0 {
 		t.Fatal("nil window")
 	}
-	if findDescendant(&f.list.Widget, 1) != nil {
-		t.Fatal("found a widget that is not there")
+	var none *lastFocus
+	if none.is(f.list) || none.alive() || none.focusIn(f.list) {
+		t.Fatal("no last widget, yet one")
 	}
 }
 
@@ -352,7 +354,8 @@ func TestSingleTabStopEdges(t *testing.T) {
 
 	// Focus outside: a queued return does nothing.
 	focusTo(t, f.win, f.after)
-	s.returnFocus(nativeOf(late.RowAtIndex(0)))
+	s.remember(late.RowAtIndex(0))
+	s.returnFocus()
 	pumpFor(20 * time.Millisecond)
 	wantFocus(t, f.win, f.after)
 
@@ -370,7 +373,7 @@ func TestSingleTabStopEdges(t *testing.T) {
 	if _, ok := windowTabStops[key]; ok || len(ts.stops) != 0 || s.t != nil {
 		t.Fatal("entry kept")
 	}
-	gone.returnFocus(1)
+	gone.returnFocus()
 	pumpFor(20 * time.Millisecond)
 	(&tabStops{}).focusChanged()
 }
@@ -396,5 +399,46 @@ func TestATListBoxFocusEntryDropsPending(t *testing.T) {
 	pumpFor(50 * time.Millisecond)
 	if activated != 0 || list.SelectedRow() != nil || a.pending != nil {
 		t.Fatalf("activated %d, selected %v", activated, list.SelectedRow() != nil)
+	}
+}
+
+// The row to return to is held weakly: a removed row is freed, and the
+// reference then matches nothing, not a new row that may get the freed
+// address (rebuilt search results, a refilled community home). Tab in
+// lands where GTK puts it.
+func TestSingleTabStopForgetsFreedRow(t *testing.T) {
+	testUI(t)
+	f := newTabStopFixture(t, 3)
+	focusTo(t, f.win, f.rows[1])
+	tabTo(t, f.win, false, f.after)
+	s := windowTabStops[nativeOf(f.win)].stops[0]
+	if !s.last.is(f.rows[1]) || !s.last.alive() {
+		t.Fatal("row 1 not remembered")
+	}
+	// Rebuild the list: every row removed and dropped, new ones added.
+	for _, r := range f.rows {
+		f.list.Remove(r)
+	}
+	f.rows = nil
+	for i := range 3 {
+		r := gtk.NewListBoxRow()
+		r.SetChild(gtk.NewLabel(fmt.Sprintf("new %d", i)))
+		f.list.Append(r)
+	}
+	for i := 0; i < 250 && s.last.alive(); i++ {
+		runtime.GC()
+		pumpFor(20 * time.Millisecond)
+	}
+	if s.last.alive() {
+		t.Fatal("the removed row was not freed")
+	}
+	for i := range 3 {
+		if s.last.is(f.list.RowAtIndex(i)) {
+			t.Fatalf("new row %d taken for the freed one", i)
+		}
+	}
+	tabTo(t, f.win, true, f.list.RowAtIndex(2)) // GTK's entry row, kept
+	if !s.last.is(f.list.RowAtIndex(2)) {
+		t.Fatal("the entry row not remembered")
 	}
 }
