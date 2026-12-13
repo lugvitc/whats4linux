@@ -441,3 +441,30 @@ list.mention-list > row:selected {
 }
 
 /* end composer */
+
+/* ---------- return to latest messages (over the timeline) ---------- */
+
+button.return-latest {
+  margin: 0 16px 16px 0;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 9999px;
+  border: none;
+  background: #ffffff;
+  color: #54656f;
+  box-shadow: 0 1px 3px alpha(black, 0.25);
+}
+
+button.return-latest:hover {
+  background: @light_secondary;
+}
+
+.dark button.return-latest {
+  background: @dark_tertiary;
+  color: @dark_text;
+}
+
+.dark button.return-latest:hover {
+  background: shade(@dark_tertiary, 1.2);
+}
