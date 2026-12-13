@@ -253,11 +253,38 @@ func (t *tabStops) key(win *gtk.Window, keyval uint, state gdk.ModifierType) boo
 	}
 	for _, s := range t.stops {
 		if s.contains(f) {
+			if !s.owns(win, f) {
+				return false
+			}
 			s.leave(win, dir)
 			return true
 		}
 	}
 	return false
+}
+
+// owns reports whether a Tab with the focus on f (in s) is s's to take.
+// It is not when f is in a popover or dialog parented inside s (another
+// native, with its own Tab chain), nor when s or an ancestor cannot take
+// the focus: a page over it traps the focus (the story viewer, the
+// lightbox), and the trap's own Tab handler, also on the window, must
+// win.
+func (s *tabStop) owns(win *gtk.Window, f gtk.Widgetter) bool {
+	n := gtk.BaseWidget(f).Native()
+	if n == nil || coreglib.InternObject(n).Native() != nativeOf(win) {
+		return false
+	}
+	for w := s.w; w != nil && !sameObject(w, win); {
+		if !w.CanFocus() {
+			return false
+		}
+		p := w.Parent()
+		if p == nil {
+			break
+		}
+		w = gtk.BaseWidget(p)
+	}
+	return true
 }
 
 // contains reports whether f is s's container or in it.
