@@ -318,7 +318,8 @@ func (b *Backend) clock() time.Time {
 // round trip. Offline, the last cached value is returned (nil error) if there
 // is one. Performs network and disk I/O; never call it on the GTK main
 // thread. No events follow (a changed name is stored and EventChatUpdate
-// published).
+// published). The answer is recorded in the session the call started on;
+// after a logout during the fetch nothing is stored or cached.
 func (b *Backend) GroupDetails(ctx context.Context, chatID string) (model.GroupInfo, error) {
 	j, err := parseGroupJID(chatID)
 	if err != nil {
@@ -330,17 +331,21 @@ func (b *Backend) GroupDetails(ctx context.Context, chatID string) (model.GroupI
 	}
 	defer done()
 	id := j.String()
-	cache := b.admins()
+	s := b.cur() // the answer goes into this session only
+	cache := adminsOf(s)
 	if info, ok := cache.details(id, b.clock()); ok {
 		return info, nil
 	}
-	joined := joinedOf(b.cur())
+	joined := joinedOf(s)
 	snap := joined.snapshot() // a join/leave event during the fetch wins
 	gi, err := cache.fetchOnce(ctx, id, func(ctx context.Context) (*types.GroupInfo, error) { return b.fetchGroupInfo(ctx, j) })
 	switch {
 	case err == nil:
 		info := b.groupInfoFrom(gi)
 		info.JID = id
+		if b.cur() != s {
+			return info, nil // logged out during the fetch: store and cache nothing
+		}
 		if info.SelfIsMember {
 			joined.setSince(id, true, snap) // back in (another device joined)
 		}
@@ -349,7 +354,7 @@ func (b *Backend) GroupDetails(ctx context.Context, chatID string) (model.GroupI
 		b.warmRoster(id, gi, info) // M3's roster shares the fetch
 		return info, nil
 	case errors.Is(err, whatsmeow.ErrNotInGroup):
-		return b.markGroupLeftSince(b.cur(), id, snap), nil
+		return b.markGroupLeftSince(s, id, snap), nil
 	case errors.Is(err, whatsmeow.ErrGroupNotFound):
 		joined.setSince(id, false, snap) // gone for us: the UI counts it as left
 		return model.GroupInfo{}, fmt.Errorf("%w: group %s", model.ErrNotFound, id)
