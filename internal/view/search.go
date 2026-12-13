@@ -210,14 +210,14 @@ func DayBounds(from, through CivilDate, loc *time.Location) (start, before time.
 	return start, before
 }
 
-// DateRangeLabel is the date filter chip: "From x", "Through y", "x – y"
+// DateRangeLabel is the date filter chip: "Since x", "Through y", "x – y"
 // (one day: "x"), "" when both are open. Translated.
 func DateRangeLabel(from, through CivilDate) string {
 	switch {
 	case from.IsZero() && through.IsZero():
 		return ""
 	case through.IsZero():
-		return i18n.Tf("From %s", from)
+		return i18n.Tf("Since %s", from) // not the sender chip's "From %s"
 	case from.IsZero():
 		return i18n.Tf("Through %s", through)
 	case from == through:
