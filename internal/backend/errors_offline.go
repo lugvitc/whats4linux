@@ -53,3 +53,21 @@ var offlineCauses = []error{
 	whatsmeow.ErrMessageTimedOut,
 	context.DeadlineExceeded,
 }
+
+// notAllowedError marks whatsmeow's refusal to send into a group where we
+// may not send (ErrNoPermissionInGroup) as model.ErrNotAllowed while
+// keeping its text and its own errors.Is matches.
+type notAllowedError struct{ err error }
+
+func (e *notAllowedError) Error() string   { return e.err.Error() }
+func (e *notAllowedError) Unwrap() []error { return []error{e.err, model.ErrNotAllowed} }
+
+// markNotAllowed returns err marked as model.ErrNotAllowed when it wraps
+// whatsmeow.ErrNoPermissionInGroup. Anything else — and an error that
+// already matches — is returned unchanged; nil stays nil.
+func markNotAllowed(err error) error {
+	if err == nil || errors.Is(err, model.ErrNotAllowed) || !errors.Is(err, whatsmeow.ErrNoPermissionInGroup) {
+		return err
+	}
+	return &notAllowedError{err: err}
+}

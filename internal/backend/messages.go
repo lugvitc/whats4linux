@@ -211,14 +211,20 @@ func (b *Backend) sendMessage(ctx context.Context, chat types.JID, msg *waE2E.Me
 	return b.sendMutated(ctx, chat, b.mutateSend(chat.String(), msg), extra)
 }
 
-// sendMutated sends msg, on which the send mutators already ran.
+// sendMutated sends msg, on which the send mutators already ran. Every
+// send asks whatsmeow to check the group's send permissions
+// (CheckPermissions): in an admins-only group only admins may send, while
+// reactions and poll votes still pass. A refusal matches
+// model.ErrNotAllowed (and whatsmeow.ErrNoPermissionInGroup).
 func (b *Backend) sendMutated(ctx context.Context, chat types.JID, msg *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
 	c := b.client()
 	if c == nil {
 		return whatsmeow.SendResponse{}, ErrNotReady
 	}
+	extra.CheckPermissions = true
 	resp, err := c.SendMessage(ctx, chat, msg, extra)
-	return resp, markOffline(err) // not connected / timed out → model.ErrOffline
+	// not connected / timed out → model.ErrOffline; no permission → model.ErrNotAllowed
+	return resp, markNotAllowed(markOffline(err))
 }
 
 // sendAndStore stores msg as a pending own message under a fresh ID,
