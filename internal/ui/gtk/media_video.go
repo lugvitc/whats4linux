@@ -272,6 +272,7 @@ func (v *videoPart) refresh() {
 	}
 	v.ov.Set(ov, progress)
 	v.act.SetSensitive(md.State != model.MediaExpired) // nothing to activate
+	setPointerCursor(v.pic, md.State != model.MediaExpired)
 	v.open.SetVisible(failed)
 	v.play.SetVisible(!v.gif && !failed && (md.State == model.MediaReady || md.State == model.MediaRemote))
 }
