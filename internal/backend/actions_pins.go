@@ -37,7 +37,8 @@ func init() {
 // message for everyone (model.MessageActions). Direct chats and groups
 // only (model.ErrUnsupported otherwise). The message must be stored
 // (model.ErrNotFound) and not be a notice; pinning also needs a sent
-// message that is not deleted (model.ErrNotAllowed). It sends a
+// message that is not deleted, and a chat we may write to
+// (model.ErrNotAllowed: writeRefused). It sends a
 // PinInChatMessage under a fresh message ID, records the pin, stores the
 // pin's notice row (EventNewMessage) and publishes EventPinsChanged.
 // Performs network and disk I/O; never call it on the GTK main thread.
@@ -57,6 +58,9 @@ func (b *Backend) PinMessage(ctx context.Context, chatID, messageID string, pin 
 	}
 	if chat.Server != types.GroupServer && !isDirect(chat) {
 		return fmt.Errorf("%w: pins in %s", model.ErrUnsupported, chat.Server)
+	}
+	if err := b.writeRefused(ctx, client, chat); err != nil {
+		return err
 	}
 	id := chat.String()
 	m, err := b.storedMessage(id, messageID)

@@ -53,7 +53,7 @@ func (b *Backend) ServerNow() time.Time { return b.serverNow() }
 // model.ErrInvalid (blank, oversized or invalid UTF-8 markup, malformed
 // IDs), model.ErrNotFound, model.ErrNotAllowed (not ours, unsent, deleted,
 // a notice, forwarded, view-once, not a text or captioned media, a chat
-// other than direct or group), model.ErrExpired (older than the server's
+// other than direct or group, a contact we blocked or a group we left), model.ErrExpired (older than the server's
 // edit window by serverNow). Performs network and disk I/O; never call it
 // on the GTK main thread.
 func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup string) (model.Message, error) {
@@ -62,7 +62,8 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 		return model.Message{}, opErr
 	}
 	defer done()
-	if _, err := b.loggedIn(); err != nil {
+	client, err := b.loggedIn()
+	if err != nil {
 		return model.Message{}, err
 	}
 	if err := validEditMarkup(markup); err != nil {
@@ -84,6 +85,9 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 		return model.Message{}, err
 	}
 	if err := editable(chat, old); err != nil {
+		return model.Message{}, err
+	}
+	if err := b.writeRefused(ctx, client, chat); err != nil {
 		return model.Message{}, err
 	}
 	if b.serverNow().Sub(old.At) >= editServerWindow {

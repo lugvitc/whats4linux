@@ -180,6 +180,22 @@ func CheckBusinessReply(chatID, messageID string, action int, actionID string) e
 	return nil
 }
 
+// BusinessReplyChat reports whether chatID's kind of chat takes business
+// card replies: direct chats (phone number or LID JIDs) and groups; never
+// channels, status, broadcast lists or anything else (ErrNotAllowed). A
+// community's parent group is a group JID: callers refuse it themselves
+// (they know which groups are parents).
+func BusinessReplyChat(chatID string) error {
+	at := strings.LastIndexByte(chatID, '@')
+	if at > 0 {
+		switch chatID[at+1:] {
+		case "s.whatsapp.net", "lid", "g.us":
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: business replies in this kind of chat", ErrNotAllowed)
+}
+
 // CardURL returns link normalized when it may be opened from a card: an
 // absolute http or https URL with a host, no user info, no control
 // characters, at most MaxCardField bytes (the same rule as

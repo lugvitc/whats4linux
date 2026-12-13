@@ -135,8 +135,8 @@ func validReaction(emoji string) error {
 // React sets our reaction to a message; "" removes it
 // (model.MessageActions). The emoji must pass validReaction
 // (model.ErrInvalid); the message must be stored (model.ErrNotFound) and
-// be a sent, not deleted message that is not a notice
-// (model.ErrNotAllowed); channels need their own API
+// be a sent, not deleted message that is not a notice, in a chat we may
+// write to (model.ErrNotAllowed: writeRefused); channels need their own API
 // (model.ErrUnsupported). In LID-addressed groups the key names the
 // sender by LID (keyParticipant). After the server accepted it the
 // reaction is stored, its time recorded (history sync never overwrites
@@ -163,6 +163,9 @@ func (b *Backend) React(ctx context.Context, chatID, messageID, emoji string) er
 	}
 	if chat.Server == types.NewsletterServer {
 		return fmt.Errorf("%w: reactions in channels", model.ErrUnsupported)
+	}
+	if err := b.writeRefused(ctx, client, chat); err != nil {
+		return err
 	}
 	id := chat.String()
 	m, err := b.storedMessage(id, messageID)

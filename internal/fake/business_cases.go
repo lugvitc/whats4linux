@@ -55,6 +55,10 @@ func BusinessReplyCases() []BusinessReplyCase {
 		{Name: "empty action ID", ChatID: c, MessageID: BizMsgButtons, Action: 0, ActionID: "", Err: model.ErrInvalid},
 		{Name: "empty message ID", ChatID: c, MessageID: "", Action: 0, ActionID: "yes", Err: model.ErrInvalid},
 		{Name: "empty chat", ChatID: "", MessageID: BizMsgButtons, Action: 0, ActionID: "yes", Err: model.ErrInvalid},
+		// Only direct chats and groups take replies (M2).
+		{Name: "channel", ChatID: "120363000000000500@newsletter", MessageID: BizMsgButtons, Action: 0, ActionID: "yes", Err: model.ErrNotAllowed},
+		{Name: "status", ChatID: "status@broadcast", MessageID: BizMsgButtons, Action: 0, ActionID: "yes", Err: model.ErrNotAllowed},
+		{Name: "broadcast list", ChatID: "1700000000@broadcast", MessageID: BizMsgButtons, Action: 0, ActionID: "yes", Err: model.ErrNotAllowed},
 		{Name: "oversized message ID", ChatID: c, MessageID: strings.Repeat("m", 257), Action: 0, ActionID: "yes", Err: model.ErrInvalid},
 	}
 }
