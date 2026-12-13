@@ -63,5 +63,5 @@ func toModelCommunity(d CommunityDetails) model.CommunityDetails {
 }
 
 func toModelCommunityGroup(g CommunityGroup) model.CommunityGroup {
-	return model.CommunityGroup{JID: g.JID, Name: g.Name, IsAnnouncement: g.IsAnnouncement}
+	return model.CommunityGroup{JID: g.JID, Name: g.Name, IsAnnouncement: g.IsAnnouncement, IsJoined: g.IsJoined}
 }

@@ -97,16 +97,16 @@ func TestCommunityHelpers(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("summarize = %+v", got)
 	}
-	if g := communityGroup("x", "", "C", true); g.Name != "Announcements" {
+	if g := communityGroup("x", "", "C", true, false); g.Name != "Announcements" {
 		t.Error("unnamed announcement")
 	}
-	if g := communityGroup("x", "C", "C", true); g.Name != "Announcements" {
+	if g := communityGroup("x", "C", "C", true, false); g.Name != "Announcements" {
 		t.Error("parent-named announcement")
 	}
-	if g := communityGroup("x", "News", "C", true); g.Name != "News" || !g.IsAnnouncement {
+	if g := communityGroup("x", "News", "C", true, true); g.Name != "News" || !g.IsAnnouncement || !g.IsJoined {
 		t.Error("named announcement")
 	}
-	if g := communityGroup("x", "", "C", false); g.Name != "" || g.IsAnnouncement {
+	if g := communityGroup("x", "", "C", false, false); g.Name != "" || g.IsAnnouncement || g.IsJoined {
 		t.Error("plain group")
 	}
 }

@@ -263,7 +263,7 @@ func TestCommunities(t *testing.T) {
 	}
 	// two communities sort by name; a community without announcement counts only its groups
 	b.mu.Lock()
-	b.x.communities = append(b.x.communities, model.CommunityDetails{JID: "c2@g.us", Name: "Alpha", Groups: []model.CommunityGroup{{JID: "g@g.us"}}})
+	b.x.communities = append(b.x.communities, model.CommunityDetails{JID: "c2@g.us", Name: "Alpha", Groups: []model.CommunityGroup{{JID: "g@g.us", IsJoined: true}}})
 	b.mu.Unlock()
 	cs, _ = b.ListCommunities(bg)
 	if cs[0].Name != "Alpha" || cs[0].GroupCount != 1 {

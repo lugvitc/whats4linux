@@ -11,10 +11,13 @@ type Community struct {
 	GroupCount int // linked groups known locally
 }
 
-// CommunityGroup is a group linked to a community.
+// CommunityGroup is a group linked to a community. IsJoined: we are a
+// participant; a group we are not in must not be opened (we cannot read or
+// send there).
 type CommunityGroup struct {
 	JID, Name      string
 	IsAnnouncement bool
+	IsJoined       bool
 }
 
 // CommunityDetails is a community with its linked groups.

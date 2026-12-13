@@ -1,0 +1,178 @@
+package backend
+
+import (
+	"context"
+	"testing"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+)
+
+// joinedFixture is a paired backend whose community p-1@g.us links the
+// announcement a-1, the joined group b-1 and the unjoined group c-1.
+func joinedFixture(t *testing.T) (*Backend, *fakeWA) {
+	t.Helper()
+	b, fk := newPairedFake(t)
+	fk.joinedGroups = func(context.Context) ([]*types.GroupInfo, error) {
+		return []*types.GroupInfo{
+			groupInfo("p-1@g.us", "Club", types.EmptyJID, true, false),
+			groupInfo("a-1@g.us", "", jid("p-1@g.us"), false, true),
+			groupInfo("b-1@g.us", "Joined", jid("p-1@g.us"), false, false),
+		}, nil
+	}
+	fk.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+		return []*types.GroupLinkTarget{
+			{JID: jid("a-1@g.us"), GroupIsDefaultSub: types.GroupIsDefaultSub{IsDefaultSubGroup: true}},
+			{JID: jid("b-1@g.us"), GroupName: types.GroupName{Name: "Joined"}},
+			{JID: jid("c-1@g.us"), GroupName: types.GroupName{Name: "Open"}},
+		}, nil
+	}
+	return b, fk
+}
+
+// joinedFlags maps every linked group of d (announcement included) to
+// its IsJoined flag.
+func joinedFlags(t *testing.T, b *Backend) map[string]bool {
+	t.Helper()
+	d, err := b.CommunityInfo(context.Background(), "p-1@g.us")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	if d.Announcement != nil {
+		out[d.Announcement.JID] = d.Announcement.IsJoined
+	}
+	for _, g := range d.Groups {
+		out[g.JID] = g.IsJoined
+	}
+	return out
+}
+
+func wantFlags(t *testing.T, what string, got, want map[string]bool) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: %v, want %v", what, got, want)
+	}
+	for k, v := range want {
+		if g, ok := got[k]; !ok || g != v {
+			t.Fatalf("%s: %v, want %v", what, got, want)
+		}
+	}
+}
+
+func TestCommunityDetailsJoinedFlags(t *testing.T) {
+	b, fk := joinedFixture(t)
+	// Before any group sync: the stored rows linked to the community count
+	// as joined, nothing else does.
+	b.storeGroup("b-1@g.us", "Joined", jid("p-1@g.us"), false, false)
+	b.storeGroup("x-1@g.us", "Elsewhere", jid("q-1@g.us"), false, false)
+	wantFlags(t, "before sync", joinedFlags(t, b), map[string]bool{"a-1@g.us": false, "b-1@g.us": true, "c-1@g.us": false})
+
+	// After the sync the joined list decides.
+	if err := b.RefreshGroups(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	wantFlags(t, "synced", joinedFlags(t, b), map[string]bool{"a-1@g.us": true, "b-1@g.us": true, "c-1@g.us": false})
+	if member, known := joinedOf(b.cur()).state("c-1@g.us"); member || !known {
+		t.Fatalf("c-1 state %v %v", member, known)
+	}
+
+	// Offline (no sub-group list): the stored links, all joined.
+	fk.subGroups = nil
+	wantFlags(t, "stored", joinedFlags(t, b), map[string]bool{"a-1@g.us": true, "b-1@g.us": true})
+
+	// Groups() refreshes the joined set too.
+	fk.joinedGroups = func(context.Context) ([]*types.GroupInfo, error) {
+		return []*types.GroupInfo{groupInfo("c-1@g.us", "Open", jid("p-1@g.us"), false, false)}, nil
+	}
+	if _, err := b.Groups(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	fk.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+		return []*types.GroupLinkTarget{{JID: jid("b-1@g.us")}, {JID: jid("c-1@g.us")}, nil}, nil
+	}
+	wantFlags(t, "after Groups", joinedFlags(t, b), map[string]bool{"b-1@g.us": false, "c-1@g.us": true})
+}
+
+func TestCommunityDetailsJoinedStoreError(t *testing.T) {
+	b, _ := joinedFixture(t)
+	// The stored links cannot be read before a sync: nothing counts as
+	// joined (never open a chat we may not be in), and the details still load.
+	b.storeGroup("p-1@g.us", "Club", types.EmptyJID, true, false)
+	j := b.joinedLookup("p-1@g.us")
+	breakStore(t, b)
+	if j("b-1@g.us") {
+		t.Fatal("unreadable store counted as joined")
+	}
+}
+
+func TestJoinedSetFollowsLeave(t *testing.T) {
+	b, fk := joinedFixture(t)
+	self := types.JID{User: "777", Server: types.DefaultUserServer}
+	selfLID := types.JID{User: "778", Device: 3, Server: types.HiddenUserServer}
+	// Before a sync, a leave event still wins over the stored row.
+	b.storeGroup("b-1@g.us", "Joined", jid("p-1@g.us"), false, false)
+	b.handleEvent(&events.GroupInfo{JID: jid("b-1@g.us"), Leave: []types.JID{self}})
+	if joinedFlags(t, b)["b-1@g.us"] {
+		t.Fatal("left group still joined before the sync")
+	}
+	if err := b.RefreshGroups(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	steps := []struct {
+		name string
+		evt  any
+		id   string
+		want bool
+	}{
+		{"left by LID", &events.GroupInfo{JID: jid("b-1@g.us"), Leave: []types.JID{selfLID}}, "b-1@g.us", false},
+		{"someone else left", &events.GroupInfo{JID: jid("a-1@g.us"), Leave: []types.JID{jid("1@s.whatsapp.net")}}, "a-1@g.us", true},
+		{"joined", &events.JoinedGroup{GroupInfo: *groupInfo("c-1@g.us", "Open", jid("p-1@g.us"), false, false)}, "c-1@g.us", true},
+		{"added", &events.GroupInfo{JID: jid("b-1@g.us"), Join: []types.JID{self}}, "b-1@g.us", true},
+		{"deleted", &events.GroupInfo{JID: jid("c-1@g.us"), Delete: &types.GroupDelete{}}, "c-1@g.us", false},
+		{"not a group", &events.JoinedGroup{GroupInfo: *groupInfo("1@s.whatsapp.net", "", types.EmptyJID, false, false)}, "c-1@g.us", false},
+		{"no JID", &events.GroupInfo{Join: []types.JID{self}}, "c-1@g.us", false},
+	}
+	for _, s := range steps {
+		b.handleEvent(s.evt)
+		if got := joinedFlags(t, b)[s.id]; got != s.want {
+			t.Fatalf("%s: %s joined=%v", s.name, s.id, got)
+		}
+	}
+	if member, known := joinedOf(b.cur()).state("1@s.whatsapp.net"); member || !known {
+		t.Fatal("a user JID entered the joined set")
+	}
+	// Offline: the stored row of a group we left is not joined.
+	fk.subGroups = nil
+	b.storeGroup("c-1@g.us", "Open", jid("p-1@g.us"), false, false)
+	wantFlags(t, "stored after leave", joinedFlags(t, b), map[string]bool{"a-1@g.us": true, "b-1@g.us": true, "c-1@g.us": false})
+}
+
+func TestJoinedSetNoSession(t *testing.T) {
+	// Without a session the set is a fresh, unkept value.
+	j := joinedOf(nil)
+	j.set("a@g.us", true)
+	if _, known := joinedOf(nil).state("a@g.us"); known {
+		t.Fatal("nil session kept state")
+	}
+	if _, known := joinedOf(noSession).state("a@g.us"); known {
+		t.Fatal("noSession kept state")
+	}
+	j.set("", true)
+	if _, known := j.state(""); known {
+		t.Fatal("empty JID recorded")
+	}
+}
+
+func TestToModelCommunityJoined(t *testing.T) {
+	in := CommunityDetails{Announcement: &CommunityGroup{JID: "a@g.us", IsAnnouncement: true, IsJoined: true},
+		Groups: []CommunityGroup{{JID: "b@g.us", IsJoined: true}, {JID: "c@g.us"}}}
+	out := toModelCommunity(in)
+	if !out.Announcement.IsJoined || !out.Groups[0].IsJoined || out.Groups[1].IsJoined {
+		t.Fatalf("%+v", out)
+	}
+	if g := (model.CommunityGroup{}); g.IsJoined {
+		t.Fatal("zero value joined")
+	}
+}
