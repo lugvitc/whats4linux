@@ -1,9 +1,11 @@
 package model
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestFoldSearch(t *testing.T) {
@@ -48,3 +50,36 @@ func TestFoldSearchConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestSearchQueryEmpty(t *testing.T) {
+	at := time.Unix(100, 0)
+	empty := []SearchQuery{{}, {ChatID: "c"}, {Term: " \t\n"}, {Limit: 5}}
+	for _, q := range empty {
+		if !q.Empty() {
+			t.Errorf("%+v: not empty", q)
+		}
+	}
+	full := []SearchQuery{{Term: "x"}, {Sender: SenderSelf}, {Sender: "1@s.whatsapp.net"}, {From: at}, {Before: at}}
+	for _, q := range full {
+		if q.Empty() {
+			t.Errorf("%+v: empty", q)
+		}
+	}
+}
+
+// searchStub proves the interfaces are implementable as documented.
+type searchStub struct{}
+
+func (searchStub) SearchMessages(context.Context, SearchQuery) ([]Message, error) { return nil, nil }
+func (searchStub) SearchSenders(context.Context, string) ([]SearchSender, error)  { return nil, nil }
+func (searchStub) MessagesAround(context.Context, string, string, int) ([]Message, bool, bool, error) {
+	return nil, true, false, nil
+}
+func (searchStub) MessagesAfter(context.Context, string, int, Cursor) ([]Message, bool, error) {
+	return nil, false, nil
+}
+
+var (
+	_ MessageSearcher = searchStub{}
+	_ MessageWindower = searchStub{}
+)
