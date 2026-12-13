@@ -21,7 +21,7 @@ func lidCanon(j types.JID) types.JID {
 	return canonicalJID(context.Background(), newFakeLIDs("111", "999"), j)
 }
 
-func testNames(j types.JID) model.Member {
+func testNames(j types.JID, _ types.GroupParticipant) model.Member {
 	names := map[string]string{"999@s.whatsapp.net": "Nine", "555@s.whatsapp.net": "Five\xff"}
 	return model.Member{JID: j.String(), Name: names[j.String()], Phone: formatPhone(j)}
 }
