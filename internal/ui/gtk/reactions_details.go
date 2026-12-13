@@ -373,6 +373,7 @@ func newReactionDetails(h *Host, chat model.Chat, m model.Message) *reactionDeta
 	d.list = gtk.NewListView(gtk.NewNoSelection(d.keys), &factory.ListItemFactory)
 	d.list.AddCSSClass("reaction-details-list")
 	d.list.SetSingleClickActivate(true)
+	d.list.SetTabBehavior(gtk.ListTabItem) // Tab leaves the list; arrows move between reactions
 	d.list.ConnectActivate(d.activate)
 	d.list.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel},
 		[]coreglib.Value{*coreglib.NewValue(i18n.T("Reactions"))})
