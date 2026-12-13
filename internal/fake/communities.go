@@ -17,8 +17,8 @@ var (
 )
 
 // ListCommunities lists the fixture communities by name; GroupCount counts
-// the joined announcement group and linked groups (the real backend counts
-// the stored, i.e. joined, ones).
+// the linked groups without the announcement group, joined or not, as
+// CommunityInfo lists them (the real backend's live count).
 func (b *Backend) ListCommunities(ctx context.Context) ([]model.Community, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -30,16 +30,7 @@ func (b *Backend) ListCommunities(ctx context.Context) ([]model.Community, error
 	}
 	out := make([]model.Community, 0, len(b.x.communities))
 	for _, c := range b.x.communities {
-		n := 0
-		for _, g := range c.Groups {
-			if b.joinedLocked(g) {
-				n++
-			}
-		}
-		if c.Announcement != nil && b.joinedLocked(*c.Announcement) {
-			n++
-		}
-		out = append(out, model.Community{JID: c.JID, Name: c.Name, GroupCount: n})
+		out = append(out, model.Community{JID: c.JID, Name: c.Name, GroupCount: len(c.Groups)})
 	}
 	slices.SortStableFunc(out, func(a, c model.Community) int {
 		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(c.Name))

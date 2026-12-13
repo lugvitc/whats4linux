@@ -236,7 +236,7 @@ func TestChatGallery(t *testing.T) {
 func TestCommunities(t *testing.T) {
 	b := newMB(t, "m5")
 	cs, err := b.ListCommunities(bg)
-	if err != nil || len(cs) != 1 || cs[0].JID != M5CommunityID || cs[0].GroupCount != 4 {
+	if err != nil || len(cs) != 1 || cs[0].JID != M5CommunityID || cs[0].GroupCount != 3+len(M5UnjoinedNames) {
 		t.Fatalf("%+v %v", cs, err)
 	}
 	d, err := b.CommunityInfo(bg, M5CommunityID)
@@ -261,7 +261,7 @@ func TestCommunities(t *testing.T) {
 	if subs != 4 {
 		t.Fatalf("listed sub-groups %d", subs)
 	}
-	// two communities sort by name; a community without announcement counts only its groups
+	// two communities sort by name; announcement groups are never counted
 	b.mu.Lock()
 	b.x.communities = append(b.x.communities, model.CommunityDetails{JID: "c2@g.us", Name: "Alpha", Groups: []model.CommunityGroup{{JID: "g@g.us", IsJoined: true}}})
 	b.mu.Unlock()

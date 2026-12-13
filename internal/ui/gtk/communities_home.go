@@ -250,6 +250,9 @@ func (p *communityHome) load(quiet bool) {
 				return
 			}
 			p.fill(d)
+			if p.t != nil {
+				p.t.groupCountKnown(jid, len(d.Groups)) // the list row counts what the home lists
+			}
 		})
 	}()
 }

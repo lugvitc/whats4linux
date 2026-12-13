@@ -212,11 +212,22 @@ func TestCommunityDetailsLive(t *testing.T) {
 	b.storeGroup("p-1@g.us", "Stored", types.EmptyJID, true, false)
 	b.storeGroup("s-1@g.us", "Stored sub", jid("p-1@g.us"), false, false)
 	created := t0.Add(-48 * time.Hour)
-	fk.groupInfo = func(_ context.Context, j types.JID) (*types.GroupInfo, error) {
-		gi := groupInfo(j.String(), "Live", types.EmptyJID, true, false)
+	// ann answers the announcement group's info query.
+	var ann func() (*types.GroupInfo, error)
+	parentInfo := func(j types.JID, name string) *types.GroupInfo {
+		gi := groupInfo(j.String(), name, types.EmptyJID, true, false)
 		gi.GroupTopic = types.GroupTopic{Topic: "about"}
 		gi.GroupCreated = created
-		return gi, nil
+		gi.ParticipantCount = 1 // the parent lists only us: never the community's size
+		gi.Participants = []types.GroupParticipant{{JID: jid("1@s.whatsapp.net")}}
+		return gi
+	}
+	parentName := "Live"
+	fk.groupInfo = func(_ context.Context, j types.JID) (*types.GroupInfo, error) {
+		if j.User == "a-1" {
+			return ann()
+		}
+		return parentInfo(j, parentName), nil
 	}
 	fk.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
 		return []*types.GroupLinkTarget{
@@ -225,34 +236,81 @@ func TestCommunityDetailsLive(t *testing.T) {
 			{JID: jid("b-1@g.us"), GroupName: types.GroupName{Name: "General"}},
 		}, nil
 	}
-	var members atomic.Int32
+	var linked atomic.Int32
 	fk.linkedParticipants = func(context.Context, types.JID) ([]types.JID, error) {
-		members.Add(1)
+		linked.Add(1)
 		return []types.JID{jid("1@s.whatsapp.net"), jid("2@s.whatsapp.net")}, nil
+	}
+	// The member count is the announcement group's size.
+	ann = func() (*types.GroupInfo, error) {
+		gi := groupInfo("a-1@g.us", "Live", jid("p-1@g.us"), false, true)
+		gi.ParticipantCount = 1234
+		return gi, nil
 	}
 	d, err := b.CommunityDetails(ctx, "p-1@g.us")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Name != "Live" || d.Topic != "about" || !d.CreatedAt.Equal(created) || d.MemberCount != 2 ||
+	if d.Name != "Live" || d.Topic != "about" || !d.CreatedAt.Equal(created) || d.MemberCount != 1234 ||
 		d.Announcement == nil || d.Announcement.Name != "Announcements" || len(d.Groups) != 1 || d.Groups[0].Name != "General" {
 		t.Fatalf("details %+v", d)
 	}
-	// A member count from the group info skips the participants query;
-	// an unnamed info keeps the stored name.
-	fk.groupInfo = func(_ context.Context, j types.JID) (*types.GroupInfo, error) {
-		gi := groupInfo(j.String(), "", types.EmptyJID, true, false)
-		gi.ParticipantCount = 7
+	// Without a size, its participant list counts; an unnamed parent info
+	// keeps the stored name.
+	parentName = ""
+	ann = func() (*types.GroupInfo, error) {
+		gi := groupInfo("a-1@g.us", "", jid("p-1@g.us"), false, true)
+		gi.Participants = make([]types.GroupParticipant, 7)
 		return gi, nil
 	}
-	if d, err := b.CommunityDetails(ctx, "p-1@g.us"); err != nil || d.MemberCount != 7 || d.Name != "Stored" || members.Load() != 1 {
-		t.Fatalf("details %+v %v (participant queries %d)", d, err, members.Load())
+	if d, err := b.CommunityDetails(ctx, "p-1@g.us"); err != nil || d.MemberCount != 7 || d.Name != "Stored" {
+		t.Fatalf("participants: %+v %v", d, err)
 	}
-	// The participants query may fail: the count stays unknown.
+	// Hidden participants (incognito) without a size: unknown, never the
+	// few listed.
+	ann = func() (*types.GroupInfo, error) {
+		gi := groupInfo("a-1@g.us", "", jid("p-1@g.us"), false, true)
+		gi.IsIncognito = true
+		gi.Participants = make([]types.GroupParticipant, 2)
+		return gi, nil
+	}
+	if d, err := b.CommunityDetails(ctx, "p-1@g.us"); err != nil || d.MemberCount != 0 {
+		t.Fatalf("incognito: %+v %v", d, err)
+	}
+	ann = func() (*types.GroupInfo, error) {
+		gi := groupInfo("a-1@g.us", "", jid("p-1@g.us"), false, true)
+		gi.IsIncognito, gi.ParticipantCount = true, 50
+		return gi, nil
+	}
+	if d, err := b.CommunityDetails(ctx, "p-1@g.us"); err != nil || d.MemberCount != 50 {
+		t.Fatalf("incognito with size: %+v %v", d, err)
+	}
+	// The announcement group's info fails (or is empty): unknown.
+	ann = func() (*types.GroupInfo, error) { return nil, errors.New("x") }
+	if d, err := b.CommunityDetails(ctx, "p-1@g.us"); err != nil || d.MemberCount != 0 || len(d.Groups) != 1 {
+		t.Fatalf("announcement info failed: %+v %v", d, err)
+	}
+	ann = func() (*types.GroupInfo, error) { return nil, nil }
+	if d, err := b.CommunityDetails(ctx, "p-1@g.us"); err != nil || d.MemberCount != 0 {
+		t.Fatalf("no announcement info: %+v %v", d, err)
+	}
+	// No announcement group: unknown, and only the parent is queried.
+	fk.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+		return []*types.GroupLinkTarget{{JID: jid("b-1@g.us"), GroupName: types.GroupName{Name: "General"}}}, nil
+	}
+	before := fk.count("GetGroupInfo")
+	if d, err := b.CommunityDetails(ctx, "p-1@g.us"); err != nil || d.MemberCount != 0 || fk.count("GetGroupInfo") != before+1 {
+		t.Fatalf("no announcement: %+v %v (%d info queries)", d, err, fk.count("GetGroupInfo")-before)
+	}
+	// The parent's info failing changes nothing else.
 	fk.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, errors.New("x") }
-	fk.linkedParticipants = func(context.Context, types.JID) ([]types.JID, error) { return nil, errors.New("x") }
 	if d, err := b.CommunityDetails(ctx, "p-1@g.us"); err != nil || d.MemberCount != 0 || len(d.Groups) != 1 {
 		t.Fatalf("details %+v %v", d, err)
+	}
+	// The linked-groups participants query (partial for members) is never
+	// used for the count.
+	if linked.Load() != 0 {
+		t.Fatalf("linked participants queried %d times", linked.Load())
 	}
 	// Sub-groups unavailable: the stored links are used.
 	fk.subGroups = nil
