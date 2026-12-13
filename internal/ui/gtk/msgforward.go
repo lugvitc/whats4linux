@@ -21,8 +21,9 @@ import (
 // Send). The "forward" message action opens a dialog listing the direct
 // and group chats with a search; rows are checked to select, at most
 // view.ForwardLimit of the message (one for a message forwarded many
-// times). Send forwards off the main thread; the dialog closes when every
-// chat got it, a failure keeps it open with the error.
+// times). Send forwards off the main thread; the dialog closes once any
+// copy was stored (a failure also shows a toast), and a failure that
+// stored nothing keeps it open with the error.
 
 const (
 	actionForward  = "forward"
@@ -434,16 +435,17 @@ func (d *forwardDialog) submit() {
 	go func() {
 		ctx, cancel := context.WithTimeout(ctxOf(c), forwardSendTimeout)
 		defer cancel()
-		sent, err := f.ForwardMessage(ctx, chatID, msgID, to)
-		c.Post(func() { d.done(len(sent), err) })
+		stored, err := f.ForwardMessage(ctx, chatID, msgID, to)
+		c.Post(func() { d.done(stored, err) })
 	}()
 }
 
-// done ends a forward: success closes the dialog. A partial failure
-// closes it too (sending again would duplicate the copies that went out)
-// with a toast; a complete failure keeps it open with the error (a dialog
-// closed meanwhile shows a toast instead).
-func (d *forwardDialog) done(sent int, err error) {
+// done ends a forward with the copies it stored: success closes the
+// dialog. A failure that stored copies closes it too, with a toast:
+// sending again would duplicate them (failed ones stay in their chats
+// marked "Not sent"). A failure that stored nothing keeps it open with the
+// error (a dialog closed meanwhile shows a toast instead).
+func (d *forwardDialog) done(stored []model.Message, err error) {
 	if err == nil {
 		if !d.closed {
 			d.close()
@@ -451,10 +453,10 @@ func (d *forwardDialog) done(sent int, err error) {
 		return
 	}
 	text := forwardErrorText(err)
-	if sent > 0 {
+	if slices.ContainsFunc(stored, func(m model.Message) bool { return m.Status != model.StatusFailed }) {
 		text = i18n.T("Couldn't forward the message to every chat")
 	}
-	if d.closed || sent > 0 {
+	if d.closed || len(stored) > 0 {
 		if !d.closed {
 			d.close()
 		}

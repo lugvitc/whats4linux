@@ -34,8 +34,9 @@ var _ model.MessageForwarder = (*Backend)(nil)
 // without its server reference, a target that is not a direct or group
 // chat, or more than one target for a message forwarded many times),
 // model.ErrExpired (old media the server no longer has). When
-// some targets fail, the messages sent to the others are returned with an
-// error naming the failed chats. Performs network and disk I/O; never
+// some targets fail, an error names them; every copy that was stored is
+// returned (those whose send failed with model.StatusFailed), so a caller
+// does not send them again. Performs network and disk I/O; never
 // call it on the GTK main thread.
 func (b *Backend) ForwardMessage(ctx context.Context, chatID, messageID string, toChatIDs []string) ([]model.Message, error) {
 	ctx, done, opErr := b.op(ctx)
@@ -86,6 +87,9 @@ func (b *Backend) ForwardMessage(ctx context.Context, chatID, messageID string, 
 		sent, err := b.sendAndStore(ctx, client, to, proto.Clone(content).(*waE2E.Message), nil, "")
 		if err != nil {
 			failed, errs = append(failed, to.String()), append(errs, err)
+			if ok, _ := b.st().HasMessage(sent.ChatID, sent.ID); ok {
+				out = append(out, sent) // stored as failed: no second copy
+			}
 			continue
 		}
 		out = append(out, sent)
