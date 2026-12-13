@@ -164,6 +164,11 @@ func (s *Sidebar) showTab(id string, pill *gtk.Button) {
 	if next == nil {
 		return
 	}
+	win := windowOf(s.Root)
+	var before gtk.Widgetter // the focus before the switch
+	if win != nil {
+		before = win.Focus()
+	}
 	for _, t := range s.tabs {
 		if t.spec.ID == s.curTab && t.tab != nil {
 			t.tab.Hidden()
@@ -181,7 +186,22 @@ func (s *Sidebar) showTab(id string, pill *gtk.Button) {
 		s.list.setQuery(s.search.Text())
 		s.refresh()
 	}
-	s.keepFocusShown(pill)
+	s.keepFocusShown(pill, stackMovedFocus(win, before))
+}
+
+// stackMovedFocus is the native pointer of the widget a GtkStack page
+// switch moved win's focus to (0 = none): when the old page held the
+// focus, GtkStack gives it to the new page's first focusable widget —
+// possibly a scrolled window around a welcome text, or a row of the new
+// tab rather than its pill or search field.
+func stackMovedFocus(win *gtk.Window, before gtk.Widgetter) uintptr {
+	if win == nil || before == nil || gtk.BaseWidget(before).Mapped() {
+		return 0
+	}
+	if f := win.Focus(); f != nil && !sameObject(f, before) {
+		return nativeOf(f)
+	}
+	return 0
 }
 
 // keepFocusShown moves the keyboard focus off a widget the tab switch
@@ -191,31 +211,33 @@ func (s *Sidebar) showTab(id string, pill *gtk.Button) {
 // replaced, a row of the chat list), assistive technologies saw no
 // focused node and Tab did nothing. The fix runs at high priority after
 // the switch, so that what the caller does next (SelectOrAdd opens the
-// chat, which focuses its composer) is done first; a shown focus, or
-// none, is left alone.
-func (s *Sidebar) keepFocusShown(pill *gtk.Button) {
-	s.focusPill = pill
+// chat, which focuses its composer) is done first. When the switch
+// itself moved the focus (moved, see stackMovedFocus) and it is still
+// there, it is placed the same way; a focus the caller chose, or none, is
+// left alone.
+func (s *Sidebar) keepFocusShown(pill *gtk.Button, moved uintptr) {
+	s.focusPill, s.focusMoved = pill, moved
 	if s.focusFix {
 		return
 	}
 	s.focusFix = true
 	glib.IdleAddPriority(glib.PriorityHigh, func() {
-		pill := s.focusPill
-		s.focusFix, s.focusPill = false, nil
-		s.refocus(pill)
+		pill, moved := s.focusPill, s.focusMoved
+		s.focusFix, s.focusPill, s.focusMoved = false, nil, 0
+		s.refocus(pill, moved)
 	})
 }
 
-// refocus gives a hidden focus to, in order: the pill that switched the
+// refocus gives a hidden focus (or one the switch moved) to, in order: the pill that switched the
 // tab, the tab's search field, the tab's first focusable widget (its
 // list), the tab's pill. (A chat opened from a tab's row takes the focus
 // itself: ChatView.Open focuses the composer.)
-func (s *Sidebar) refocus(pill *gtk.Button) {
+func (s *Sidebar) refocus(pill *gtk.Button, moved uintptr) {
 	win := windowOf(s.Root)
 	if win == nil || !win.Mapped() || !gtk.BaseWidget(s.Root).Mapped() {
 		return
 	}
-	if !focusHidden(win) {
+	if !focusHidden(win) && (moved == 0 || nativeOf(win.Focus()) != moved) {
 		return
 	}
 	if pill != nil && pill.Mapped() && pill.GrabFocus() {
