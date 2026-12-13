@@ -357,7 +357,11 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	u.window = gtk.NewApplicationWindow(app)
 	u.window.SetTitle(i18n.T("WhatsApp"))
 	u.window.AddCSSClass("main-window")
-	u.window.SetDefaultSize(opts.Width, opts.Height)
+	if opts.Screenshot == "" { // screenshots are exactly Width×Height
+		u.window.SetDefaultSize(fitToMonitors(opts.Width, opts.Height, displayMonitors()))
+	} else {
+		u.window.SetDefaultSize(opts.Width, opts.Height)
+	}
 
 	u.css = newCSSManager(gdk.DisplayGetDefault(), assets, opts.CSSDevDir)
 	if err := u.css.start(); err != nil {
