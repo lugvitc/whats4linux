@@ -88,6 +88,11 @@ func (s *Store) MergeChat(fromJID, toJID string) error {
 				AND id IN (SELECT id FROM messages WHERE chat_jid = ?2)`, []any{fromJID, toJID}},
 			{`UPDATE messages SET chat_jid = ?2 WHERE chat_jid = ?1`, []any{fromJID, toJID}},
 			{`UPDATE message_entities SET chat_jid = ?2 WHERE chat_jid = ?1`, []any{fromJID, toJID}},
+			// Stars move with their messages; a star the toJID chat
+			// already has for the same message wins.
+			{`DELETE FROM starred_messages WHERE chat_jid = ?1
+				AND message_id IN (SELECT message_id FROM starred_messages WHERE chat_jid = ?2)`, []any{fromJID, toJID}},
+			{`UPDATE starred_messages SET chat_jid = ?2 WHERE chat_jid = ?1`, []any{fromJID, toJID}},
 			{`UPDATE messages SET sender_jid = ?2 WHERE chat_jid = ?2 AND sender_jid = ?1`, []any{fromJID, toJID}},
 			{`UPDATE messages SET reply_to_sender = ?2 WHERE chat_jid = ?2 AND reply_to_sender = ?1`, []any{fromJID, toJID}},
 			// The LID peer as receipt recipient: a PN row for the same

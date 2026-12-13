@@ -119,8 +119,9 @@ func checkV3(t *testing.T, db *sql.DB) {
 		t.Fatalf("chats lack the v4 columns: %v", c)
 	}
 	checkV5(t, db)
-	if v := userVersion(t, db); v != 5 || schemaVersion != 5 {
-		t.Fatalf("user_version = %d (schemaVersion %d), want 5", v, schemaVersion)
+	checkV6(t, db)
+	if v := userVersion(t, db); v != 6 || schemaVersion != 6 {
+		t.Fatalf("user_version = %d (schemaVersion %d), want 6", v, schemaVersion)
 	}
 }
 

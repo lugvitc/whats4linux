@@ -114,11 +114,11 @@ func TestMigrateV5FailureRollsBack(t *testing.T) {
 	}
 }
 
-func TestMigrateRefusesV6(t *testing.T) {
+func TestMigrateRefusesV7(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.db")
 	v4Fixture(t, path)
 	raw := openRaw(t, path)
-	if _, err := raw.Exec(`PRAGMA user_version = 6`); err != nil {
+	if _, err := raw.Exec(`PRAGMA user_version = 7`); err != nil {
 		t.Fatal(err)
 	}
 	_ = raw.Close()

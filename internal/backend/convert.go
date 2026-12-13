@@ -163,7 +163,21 @@ func convert(info types.MessageInfo, raw *waE2E.Message, canon func(types.JID) t
 	if c.op != opSkip {
 		c.content = msg
 	}
+	if c.op == opSave {
+		c.msg.ViewOnce = isViewOnce(raw, msg)
+	}
 	return c
+}
+
+// isViewOnce reports whether raw (with content msg) is a view-once
+// message: one of the view-once wrappers, or media flagged view-once.
+func isViewOnce(raw, msg *waE2E.Message) bool {
+	for m := raw; m != nil; m = unwrapOnce(m) {
+		if m.GetViewOnceMessage() != nil || m.GetViewOnceMessageV2() != nil || m.GetViewOnceMessageV2Extension() != nil {
+			return true
+		}
+	}
+	return msg.GetImageMessage().GetViewOnce() || msg.GetVideoMessage().GetViewOnce() || msg.GetAudioMessage().GetViewOnce()
 }
 
 // convertContent is convert of the unwrapped content msg.
@@ -368,6 +382,9 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 	m.ReplyToID = ci.GetStanzaID()
 	m.ReplyToSender = canonJIDString(canon, ci.GetParticipant())
 	m.Forwarded = ci.GetIsForwarded()
+	if m.Forwarded {
+		m.ForwardingScore = max(int(ci.GetForwardingScore()), 1)
+	}
 }
 
 func canonJIDString(canon func(types.JID) types.JID, s string) string {

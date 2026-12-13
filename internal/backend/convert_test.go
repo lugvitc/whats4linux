@@ -107,7 +107,7 @@ func TestConvertText(t *testing.T) {
 					ent(textfmt.Mention, 3, 4, "999@s.whatsapp.net"),
 					ent(textfmt.Mention, 12, 4, "222@s.whatsapp.net"),
 				}
-				m.ReplyToID, m.ReplyToSender, m.Forwarded = "Q1", "999@s.whatsapp.net", true
+				m.ReplyToID, m.ReplyToSender, m.Forwarded, m.ForwardingScore = "Q1", "999@s.whatsapp.net", true, 1
 			})},
 		},
 		{
@@ -153,7 +153,7 @@ func TestConvertText(t *testing.T) {
 				JPEGThumbnail: []byte{7}, ContextInfo: &waE2E.ContextInfo{StanzaID: proto.String("R"), IsForwarded: proto.Bool(true)},
 			}},
 			want: converted{op: opSave, msg: with(base(dm, dm, false), func(m *model.Message) {
-				m.Kind, m.ReplyToID, m.Forwarded = model.KindVideo, "R", true
+				m.Kind, m.ReplyToID, m.Forwarded, m.ForwardingScore = model.KindVideo, "R", true, 1
 			}), media: &store.Media{Type: int(mtypes.MediaTypeVideo), Mimetype: "video/mp4", Width: 2, Height: 3, GifPlayback: true, Thumbnail: []byte{7}}},
 		},
 		{
