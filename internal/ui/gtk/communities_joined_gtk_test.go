@@ -7,6 +7,8 @@ package gtkui
 import (
 	"testing"
 
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
 	"github.com/lugvitc/whats4linux/internal/fake"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -44,7 +46,10 @@ func TestCommunityHomeJoinedSections(t *testing.T) {
 			}
 			for i, r := range home.groups {
 				joined := i < 3
-				if r.g.IsJoined != joined || r.button.Sensitive() != joined || r.button.HasCSSClass("not-joined") == joined {
+				// Unjoined rows stay sensitive and focusable (keyboard and
+				// screen reader users reach them; L4), marked disabled for AT.
+				if r.g.IsJoined != joined || !r.button.Sensitive() || !r.button.Focusable() || r.button.HasCSSClass("not-joined") == joined ||
+					gtk.TestAccessibleHasState(r.button, gtk.AccessibleStateDisabled) == joined {
 					failf("row %d (%s): joined %v sensitive %v", i, r.g.Name, r.g.IsJoined, r.button.Sensitive())
 				}
 				name, desc := communityGroupA11y(r.g, false)
@@ -83,18 +88,75 @@ func TestUnjoinedRowNotOpenable(t *testing.T) {
 			if hasLabel(home.root, "Groups you're in · 0") || home.joinedHeader != nil {
 				failf("empty joined section shown")
 			}
-			if home.ann.button.Sensitive() || home.groups[0].button.Sensitive() {
-				failf("unjoined rows sensitive")
+			if !home.ann.button.Sensitive() || !home.groups[0].button.Sensitive() ||
+				!gtk.TestAccessibleHasState(home.groups[0].button, gtk.AccessibleStateDisabled) {
+				failf("unjoined rows insensitive or not marked disabled")
 			}
-			// Even when activated (a stale or scripted click), nothing opens.
-			home.ann.button.Emit("clicked")
-			home.groups[0].button.Emit("clicked")
-			home.openGroup(model.CommunityGroup{JID: "open@g.us"})
+			// Activated (click, Enter, AT), nothing opens: a toast says
+			// to join on the phone.
+			for i, act := range []func(){
+				func() { home.ann.button.Emit("clicked") },
+				func() { home.groups[0].button.Emit("clicked") },
+				func() { home.openGroup(model.CommunityGroup{JID: "open@g.us"}) },
+			} {
+				u.toastLabel.SetText("")
+				act()
+				if toast(u) != communityJoinToast {
+					failf("activation %d: toast %q", i, toast(u))
+				}
+			}
+			u.toastLabel.SetText("")
+			home.openGroup(model.CommunityGroup{JID: " ", IsJoined: false})
+			if toast(u) != "" {
+				failf("blank JID toasted")
+			}
 			if chat, ok := u.c.Host().OpenChat(); ok {
 				failf("unjoined group opened: %q", chat.ID)
 			}
 			if contentPage(u) != communityHomeID || home.closed {
 				failf("home left: %q", contentPage(u))
+			}
+			return true
+		}},
+	)...)
+}
+
+// TestCommunityRowFocusKeptOnRefill pins L4: the stored details fill the
+// home first, then the live ones rebuild the rows; the row that had the
+// keyboard focus (found by JID) gets it back.
+func TestCommunityRowFocusKeptOnRefill(t *testing.T) {
+	setupCommunities(t)
+	d := model.CommunityDetails{JID: "c1@g.us", Name: "Club", Groups: []model.CommunityGroup{
+		{JID: "in@g.us", Name: "In", IsJoined: true}, {JID: "open@g.us", Name: "Open"}}}
+	p := &commProbe{Backend: newM5(t), results: []commResult{{cs: []model.Community{{JID: "c1@g.us", Name: "Club"}}}},
+		details: map[string]model.CommunityDetails{"c1@g.us": d}}
+	var home *communityHome
+	runUISteps(t, p, Options{}, steps(
+		patient(stepLoaded, 3),
+		stepTab(communitiesTabID),
+		stepCommState(tabStateList),
+		uiStep{"open home", func(u *ui) bool {
+			tab := commTab(u)
+			tab.open(tab.order[0].c)
+			home = tab.home
+			return true
+		}},
+		uiStep{"loaded", func(u *ui) bool { return home.loaded && !home.loading }},
+		uiStep{"focus and refill", func(u *ui) bool {
+			old := home.groups[1]
+			if old.g.JID != "open@g.us" || !old.button.GrabFocus() || home.focusedRow() != "open@g.us" {
+				failf("could not focus the unjoined row (%s)", old.g.JID)
+				return true
+			}
+			home.fill(d) // what a live answer after the stored one does
+			if home.groups[1] == old || !home.groups[1].button.IsFocus() || home.focusedRow() != "open@g.us" {
+				failf("focus not restored to the unjoined row")
+			}
+			// No focused row: nothing is grabbed.
+			u.window.SetFocus(nil)
+			home.fill(d)
+			if home.focusedRow() != "" {
+				failf("a row grabbed the focus")
 			}
 			return true
 		}},
@@ -110,7 +172,7 @@ func TestCommunityRowATSPIDescription(t *testing.T) {
 		stepATSPI(probe, "unjoined row", func() []string { return []string{"exact", fake.M5UnjoinedNames[0], "button"} },
 			func(u *ui, r atspiReply) {
 				_, desc := communityGroupA11y(model.CommunityGroup{}, false)
-				if !r.Found || r.Description != desc || r.has("sensitive") {
+				if !r.Found || r.Description != desc || r.has("sensitive") || r.has("enabled") || !r.has("focusable") {
 					failf("unjoined row: %+v", r)
 				}
 			}),

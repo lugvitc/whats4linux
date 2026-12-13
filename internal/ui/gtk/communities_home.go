@@ -19,8 +19,10 @@ import (
 // avatar, name, topic), the announcement group ("Only admins can send
 // messages") and the linked groups, split into "Groups you're in" and
 // "Groups you can join". A joined row opens its chat; a row of a group we
-// are not in is insensitive and never opens (we cannot read or send there,
-// and joining is out of scope).
+// are not in never opens (we cannot read or send there, and joining is out
+// of scope): it stays focusable so keyboard and screen reader users reach
+// it, is marked disabled for assistive technologies, and activating it
+// says to join the group on the phone.
 
 const (
 	communityHomeID = "community-home"
@@ -309,6 +311,7 @@ func (p *communityHome) fill(d model.CommunityDetails) {
 	setClass(&p.heroSub.Widget, "topic", strings.TrimSpace(d.Topic) != "")
 	p.status.SetVisible(false)
 
+	focused := p.focusedRow() // the rows are rebuilt: keep the keyboard focus
 	for c := p.sections.FirstChild(); c != nil; c = p.sections.FirstChild() {
 		p.sections.Remove(c)
 	}
@@ -351,7 +354,22 @@ func (p *communityHome) fill(d model.CommunityDetails) {
 
 	for _, r := range p.groupRows() {
 		r.avatar.hydrate(p.pool)
+		if focused != "" && r.g.JID == focused {
+			r.button.GrabFocus()
+		}
 	}
+}
+
+// focusedRow is the JID of the row holding the keyboard focus ("" when
+// none does), so a refill (stored, then live details) can give the
+// focus back to the same group.
+func (p *communityHome) focusedRow() string {
+	for _, r := range p.groupRows() {
+		if r.button.IsFocus() {
+			return r.g.JID
+		}
+	}
+	return ""
 }
 
 // appendGroups adds a section headed title with a row per group of gs
@@ -397,7 +415,9 @@ func communitySectionHeader(text string) *gtk.Label {
 
 // newGroupRow builds an announcement (rounded-square avatar, "Only
 // admins can send messages") or group row (round avatar, "Joined group");
-// the row of a group we are not in says "Not joined" and is insensitive.
+// the row of a group we are not in says "Not joined", is disabled for
+// assistive technologies (still focusable) and only explains on
+// activation.
 func (p *communityHome) newGroupRow(g model.CommunityGroup, announcement bool) *communityGroupRow {
 	r := &communityGroupRow{g: g}
 	title := communityGroupTitle(g)
@@ -428,7 +448,7 @@ func (p *communityHome) newGroupRow(g model.CommunityGroup, announcement bool) *
 		[]coreglib.Value{*coreglib.NewValue(r.a11yName), *coreglib.NewValue(r.a11yDesc)})
 	if !g.IsJoined {
 		r.button.AddCSSClass("not-joined")
-		r.button.SetSensitive(false)
+		r.button.UpdateState([]gtk.AccessibleState{gtk.AccessibleStateDisabled}, []coreglib.Value{*coreglib.NewValue(true)})
 	}
 	if announcement {
 		g.IsAnnouncement = true
@@ -437,12 +457,19 @@ func (p *communityHome) newGroupRow(g model.CommunityGroup, announcement bool) *
 	return r
 }
 
+// communityJoinToast is said when a group we are not in is activated.
+const communityJoinToast = "Join this group in WhatsApp on your phone"
+
 // openGroup opens g's chat (it may not be in the chat list yet; the
 // sidebar switches to Chats, closing this home). Escape from that chat
 // returns to this community's home on the Communities tab. A group we are
-// not in is never opened.
+// not in is never opened: a toast says to join it on the phone.
 func (p *communityHome) openGroup(g model.CommunityGroup) {
-	if strings.TrimSpace(g.JID) == "" || !g.IsJoined {
+	if strings.TrimSpace(g.JID) == "" {
+		return
+	}
+	if !g.IsJoined {
+		p.h.Toast(i18n.T(communityJoinToast))
 		return
 	}
 	h, c := p.h, p.c
