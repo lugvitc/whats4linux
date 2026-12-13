@@ -170,6 +170,9 @@ func TestGLOffMediaChild(t *testing.T) {
 	}
 	audio, video, _ := strings.Cut(spec, "|")
 	testUI(t)
+	// Like the app (scrubInitEnv at startup): GDK read GDK_DISABLE at init;
+	// media must stay GPU-free once it is gone from the environment.
+	os.Unsetenv(EnvGDKDisable)
 	registerPlayerForTest(t)
 	resetActive(t)
 	requireMediaBackend(t, video)

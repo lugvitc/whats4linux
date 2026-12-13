@@ -47,13 +47,13 @@ const (
 
 // WillUseCairo reports whether the Cairo renderer is known, before GTK
 // starts, to draw this run (see the GL-off notes above): GSK_RENDERER is
-// exactly "cairo", or it is unset, the UI picks, the window size does not
+// "cairo" (any case), or it is unset, the UI picks, the window size does not
 // rule Cairo out and the last pick (hint, ReadRendererHint) was Cairo.
 // GSK_RENDERER set to anything else (even "") is the user's GPU or
 // default choice. Pure.
 func (o Options) WillUseCairo(lookup func(string) (string, bool), hint string) bool {
 	if r, set := lookup(envGSKRenderer); set {
-		return r == rendererCairo
+		return strings.EqualFold(r, rendererCairo) // GSK matches names ignoring case
 	}
 	if !o.AutoRenderer || o.Width > autoMaxWidth || o.Height > autoMaxHeight {
 		return false
