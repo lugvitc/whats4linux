@@ -220,6 +220,16 @@ func TestCardReplyDisabledInNonInteractiveChats(t *testing.T) {
 			t.Fatalf("%s: replied", chat.ID)
 		}
 	}
+	// A bot chat: the backend refuses replies there (model.BusinessReplyChat).
+	w.chat = func() model.Chat { return model.Chat{ID: "1@bot", Kind: model.ChatDirect} }
+	bot := bizTestMsg("b", bizTestNative)
+	bot.ChatID, bot.SenderID = "1@bot", "1@bot"
+	w.bind(msgRow(bot), false)
+	if p := bizTestPart(w); p.rows[0].btn.Sensitive() || !p.rows[1].btn.Sensitive() {
+		t.Fatal("bot chat: reply enabled or link disabled")
+	} else if p.reply(p.rows[0]); rec.ncalls() != 0 {
+		t.Fatal("bot chat: replied")
+	}
 	// Groups keep replies (plan §6).
 	w.chat = func() model.Chat { return model.Chat{ID: "7@g.us", Kind: model.ChatGroup} }
 	w.bind(msgRow(bizTestMsg("n", bizTestNative)), false)

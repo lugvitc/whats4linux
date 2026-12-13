@@ -91,9 +91,12 @@ func refreshBusinessParts(st *businessState, key string) {
 // sent now (a reply in flight aside): a usable reply on someone else's
 // card, a backend that sends replies, a direct chat or group (never a
 // channel, status, broadcast list or community parent:
-// view.InteractiveChat) that takes messages.
+// view.InteractiveChat; nor a chat the backend refuses replies in, such
+// as a bot chat: model.BusinessReplyChat of the message's chat, where the
+// reply goes) that takes messages.
 func (p *businessCardPart) replyEnabled(a model.CardAction) bool {
-	if !a.Replyable() || p.msg.FromMe || p.h == nil || !view.InteractiveChat(p.chat) {
+	if !a.Replyable() || p.msg.FromMe || p.h == nil || !view.InteractiveChat(p.chat) ||
+		model.BusinessReplyChat(p.msg.ChatID) != nil {
 		return false
 	}
 	if _, ok := p.h.Backend().(model.BusinessReplier); !ok {
