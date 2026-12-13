@@ -218,6 +218,15 @@ listview.message-list > row:selected {
   border-top-right-radius: 4px;
 }
 
+/* ... and the bottom corner on the last bubble of a run (rounded-b?-sm). */
+.bubble.in.last {
+  border-bottom-left-radius: 4px;
+}
+
+.bubble.out.last {
+  border-bottom-right-radius: 4px;
+}
+
 .bubble-sender {
   font-size: 11px;
   font-weight: 600;
