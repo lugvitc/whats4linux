@@ -19,11 +19,28 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-// stepsOneTabStop checks that the list container() is one Tab stop:
-// with the focus on row(), Tab leaves the list and Shift+Tab comes back
-// to that row (Tab used to walk row by row).
+// stepsOneTabStop drives Tab through the list container() as a keyboard
+// user would, starting on row(): Shift+Tab leaves it backwards (to the
+// widget before it), Tab from there comes back to that row, Tab leaves
+// it forwards (to another widget), Shift+Tab returns to the row and
+// Shift+Tab again reaches the widget before. Tab used to walk row by
+// row.
 func stepsOneTabStop(name string, container func(u *ui) gtk.Widgetter, row func(u *ui) gtk.Widgetter) []uiStep {
 	win := func(u *ui) *gtk.Window { return &u.window.Window }
+	var before gtk.Widgetter
+	outside := func(u *ui, what string) gtk.Widgetter {
+		f := u.window.Focus()
+		if f == nil || !gtk.BaseWidget(f).Mapped() || gtk.BaseWidget(f).IsAncestor(container(u)) {
+			failf("%s %s: focus on %s", what, name, focusName(win(u)))
+		}
+		return f
+	}
+	press := func(what string, shift bool) uiStep {
+		return uiStep{what + " (" + name + ")", func(u *ui) bool { pressTab(win(u), shift); return true }}
+	}
+	onRow := func(what string) uiStep {
+		return uiStep{what + " (" + name + ")", func(u *ui) bool { return isFocus(win(u), row(u)) }}
+	}
 	return []uiStep{
 		{"focus a row of " + name, func(u *ui) bool {
 			r := row(u)
@@ -33,16 +50,26 @@ func stepsOneTabStop(name string, container func(u *ui) gtk.Widgetter, row func(
 			gtk.BaseWidget(r).GrabFocus()
 			return isFocus(win(u), r)
 		}},
-		{"Tab leaves " + name, func(u *ui) bool {
-			pressTab(win(u), false)
-			f := u.window.Focus()
-			if f == nil || !gtk.BaseWidget(f).Mapped() || gtk.BaseWidget(f).IsAncestor(container(u)) {
-				failf("Tab in %s: focus on %s", name, focusName(win(u)))
+		press("Shift+Tab", true),
+		{"Shift+Tab left " + name, func(u *ui) bool { before = outside(u, "Shift+Tab in"); return true }},
+		press("Tab from before", false),
+		onRow("Tab came back to the row"),
+		press("Tab", false),
+		{"Tab left " + name, func(u *ui) bool {
+			if f := outside(u, "Tab in"); sameObject(f, before) {
+				failf("Tab in %s went back to the widget before it", name)
 			}
-			pressTab(win(u), true)
 			return true
 		}},
-		{"Shift+Tab returns to the row of " + name, func(u *ui) bool { return isFocus(win(u), row(u)) }},
+		press("Shift+Tab from after", true),
+		onRow("Shift+Tab came back to the row"),
+		press("Shift+Tab again", true),
+		{"Shift+Tab reached the widget before " + name, func(u *ui) bool {
+			if !isFocus(win(u), before) {
+				failf("Shift+Tab from %s: focus on %s", name, focusName(win(u)))
+			}
+			return true
+		}},
 	}
 }
 
@@ -268,5 +295,150 @@ func TestTabStopYieldsToStoryViewer(t *testing.T) {
 			}
 			return true
 		}},
+	)...)
+}
+
+// From the "Search communities" field Tab enters the list (its first row,
+// later the row last focused), Tab leaves it, Shift+Tab comes back and
+// Shift+Tab reaches the field again; also after the search was typed and
+// cleared, after a reload with the same communities and after one with
+// new ones (new rows). No text-only pane is a Tab stop on the way.
+func TestCommunitiesSearchTabCycle(t *testing.T) {
+	setupCommunities(t)
+	cs, details := manyCommunities(38)
+	p := &commProbe{Backend: newM5(t), results: []commResult{{cs: cs}}, details: details}
+	win := func(u *ui) *gtk.Window { return &u.window.Window }
+	inList := func(u *ui) bool {
+		f := u.window.Focus()
+		return f != nil && gtk.BaseWidget(f).Mapped() && gtk.BaseWidget(f).IsAncestor(commTab(u).list)
+	}
+	press := func(name string, shift bool) uiStep {
+		return uiStep{name, func(u *ui) bool { pressTab(win(u), shift); return true }}
+	}
+	cycle := func(name string, entry func(u *ui) gtk.Widgetter) []uiStep {
+		return []uiStep{
+			{name + ": focus the search", func(u *ui) bool {
+				u.sidebar.search.GrabFocus()
+				return isFocus(win(u), u.sidebar.search)
+			}},
+			press(name+": Tab", false),
+			{name + ": Tab entered the list", func(u *ui) bool {
+				if !inList(u) {
+					failf("%s: Tab from the search: focus on %s", name, focusName(win(u)))
+				}
+				return entry == nil || isFocus(win(u), entry(u))
+			}},
+			press(name+": Tab again", false),
+			{name + ": Tab left the list", func(u *ui) bool {
+				f := u.window.Focus()
+				if f == nil || inList(u) || isFocus(win(u), u.sidebar.search) {
+					failf("%s: Tab in the list: focus on %s", name, focusName(win(u)))
+				}
+				if _, sw := f.(*gtk.ScrolledWindow); sw {
+					failf("%s: a scrolled window around text is a Tab stop", name)
+				}
+				return true
+			}},
+			press(name+": Shift+Tab", true),
+			{name + ": Shift+Tab came back", func(u *ui) bool {
+				return inList(u) && (entry == nil || isFocus(win(u), entry(u)))
+			}},
+			press(name+": Shift+Tab again", true),
+			{name + ": Shift+Tab reached the search", func(u *ui) bool {
+				if !isFocus(win(u), u.sidebar.search) {
+					failf("%s: Shift+Tab from the list: focus on %s", name, focusName(win(u)))
+				}
+				return true
+			}},
+		}
+	}
+	row := func(i int) func(u *ui) gtk.Widgetter {
+		return func(u *ui) gtk.Widgetter { return commTab(u).order[i].row }
+	}
+	fresh := make([]model.Community, 0, 40)
+	for i := range 40 {
+		fresh = append(fresh, model.Community{JID: fmt.Sprintf("n%02d@g.us", i), Name: fmt.Sprintf("New %02d", i)})
+	}
+	runUISteps(t, p, Options{}, steps(
+		patient(stepLoaded, 3),
+		stepTab(communitiesTabID),
+		patient(stepCommState(tabStateList), 3),
+		cycle("first entry", row(0)),
+		uiStep{"arrow to row 3", func(u *ui) bool { commTab(u).order[3].row.GrabFocus(); return true }},
+		cycle("remembered row", row(3)),
+		uiStep{"type and clear the search", func(u *ui) bool {
+			u.sidebar.search.SetText("Community 1")
+			u.sidebar.search.SetText("")
+			return commTab(u).state == tabStateList
+		}},
+		cycle("after a search", row(3)),
+		uiStep{"reload", func(u *ui) bool { commTab(u).setCommunities(cs); return true }},
+		cycle("after a reload", row(3)),
+		uiStep{"new communities", func(u *ui) bool { commTab(u).setCommunities(fresh); return len(commTab(u).order) == 40 }},
+		cycle("new rows", nil),
+	)...)
+}
+
+// TestCommunitiesSearchTabCycle with real keys (W4L_REAL_KEYS=1, see
+// TestTabStopRealKeys): search → Tab → a row → Tab → out of the list (no
+// scroll pane) → Shift+Tab → the row → Shift+Tab → the search.
+func TestCommunitiesSearchTabCycleRealKeys(t *testing.T) {
+	if os.Getenv("W4L_REAL_KEYS") != "1" || os.Getenv("HYPRLAND_INSTANCE_SIGNATURE") == "" {
+		t.Skip("set W4L_REAL_KEYS=1 on Hyprland to send real keys")
+	}
+	cs, details := manyCommunities(38)
+	p := &commProbe{Backend: newM5(t), results: []commResult{{cs: cs}}, details: details}
+	win := func(u *ui) *gtk.Window { return &u.window.Window }
+	var sent time.Time
+	var lastMods string
+	send := func(u *ui, mods string) {
+		hyprKeyMods(t.Context(), u.app.ApplicationID(), mods, "Tab")
+		sent, lastMods = time.Now(), mods
+	}
+	inList := func(u *ui) bool {
+		f := u.window.Focus()
+		return f != nil && gtk.BaseWidget(f).IsAncestor(commTab(u).list)
+	}
+	// await waits for cond, resending the last key a missed one (the
+	// window may not have had the keyboard yet), then sends next.
+	await := func(name string, cond func(u *ui) bool, next string) uiStep {
+		return uiStep{name, func(u *ui) bool {
+			if !cond(u) {
+				if time.Since(sent) > 3*time.Second {
+					send(u, lastMods)
+				}
+				return false
+			}
+			if next != "-" {
+				send(u, next)
+			}
+			return true
+		}}
+	}
+	runUISteps(t, p, Options{}, steps(
+		patient(stepLoaded, 3),
+		stepTab(communitiesTabID),
+		patient(stepCommState(tabStateList), 3),
+		uiStep{"focus the search", func(u *ui) bool {
+			u.sidebar.search.GrabFocus()
+			if !isFocus(win(u), u.sidebar.search) {
+				return false
+			}
+			send(u, "")
+			return true
+		}},
+		await("Tab entered the list", inList, ""),
+		await("Tab left the list", func(u *ui) bool {
+			f := u.window.Focus()
+			if f == nil || inList(u) {
+				return false
+			}
+			if _, sw := f.(*gtk.ScrolledWindow); sw {
+				failf("Tab stopped on a scrolled window")
+			}
+			return true
+		}, "SHIFT"),
+		await("Shift+Tab came back", inList, "SHIFT"),
+		await("Shift+Tab reached the search", func(u *ui) bool { return isFocus(win(u), u.sidebar.search) }, "-"),
 	)...)
 }
