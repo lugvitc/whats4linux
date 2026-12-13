@@ -219,7 +219,18 @@ func TestM5IdleCPU(t *testing.T) {
 	const baselineLimit = window / 2
 	var base, open, closed, status time.Duration
 	probe := &idleProbe{}
+	var blink any
 	runUISteps(t, fb, Options{}, steps(
+		// Closing a side panel gives the composer the focus back, and GTK
+		// fades a focused entry's caret by redrawing every frame for up to
+		// gtk-cursor-blink-timeout seconds. That is GTK's own animation, not
+		// the app's idle work, so the measurement runs without caret blink.
+		uiStep{"no caret blink", func(u *ui) bool {
+			st := gtk.SettingsGetDefault()
+			blink = st.ObjectProperty("gtk-cursor-blink")
+			st.SetObjectProperty("gtk-cursor-blink", false)
+			return true
+		}},
 		patient(stepLoaded, 3),
 		stepSettle("loaded", 1500*time.Millisecond),
 		// The baseline itself must be sane too (generous: half the window),
@@ -239,6 +250,12 @@ func TestM5IdleCPU(t *testing.T) {
 		stepSettle("status", 1500*time.Millisecond),
 		stepIdleCPU(probe, "status tab", window, limit, &base, &status),
 		stepDetachProbe(probe),
+		uiStep{"caret blink back", func(u *ui) bool {
+			if b, ok := blink.(bool); ok {
+				gtk.SettingsGetDefault().SetObjectProperty("gtk-cursor-blink", b)
+			}
+			return true
+		}},
 	)...)
 	t.Logf("main-thread CPU over %v: baseline %v, info open %v, closed %v, status tab %v (limit %v above the baseline; baseline limit %v)",
 		window, base, open, closed, status, limit, baselineLimit)
