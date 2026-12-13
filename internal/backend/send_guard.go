@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -19,24 +20,29 @@ import (
 // SendMedia and SendBusinessReply check earlier too, before building or
 // uploading anything.
 
-// blockLoadTimeout bounds loading the blocklist before a write.
-const blockLoadTimeout = 5 * time.Second
+// blockLoadTimeout bounds loading the blocklist before a write;
+// blockRetryAfter is how long writes skip loading it after a load failed
+// (so a run of sends does not wait blockLoadTimeout each).
+const (
+	blockLoadTimeout = 5 * time.Second
+	blockRetryAfter  = 30 * time.Second
+)
 
 // writeRefused returns an error wrapping model.ErrNotAllowed when chat
 // cannot take our messages: a direct chat (phone number or LID) with a
 // user we blocked, or a group we know we left (groupLeft). Before the
 // session's blocklist is loaded it is loaded first (a lookup already
 // running is waited for), bounded by blockLoadTimeout; when that fails
-// the write goes ahead and the server decides. Other chats pass.
+// the write goes ahead and the server decides, and for blockRetryAfter
+// later writes go ahead without trying again (loadBlocksForWrite). Other
+// chats pass.
 func (b *Backend) writeRefused(ctx context.Context, client waClient, chat types.JID) error {
 	s := b.cur()
 	switch {
 	case isDirect(chat):
 		c := blocksOf(s)
 		if !c.isLoaded() && client != nil {
-			lctx, cancel := context.WithTimeout(ctx, blockLoadTimeout)
-			_ = b.ensureBlocklist(lctx, c, client) // best effort: the server decides on failure
-			cancel()
+			b.loadBlocksForWrite(ctx, c, client)
 		}
 		if !c.isLoaded() {
 			return nil
@@ -51,6 +57,22 @@ func (b *Backend) writeRefused(ctx context.Context, client waClient, chat types.
 		}
 	}
 	return nil
+}
+
+// loadBlocksForWrite loads blocklist c for a write unless a load failed
+// less than blockRetryAfter ago. A failure starts that backoff unless
+// nothing was waited for (offline: ErrNotReady) or the caller's ctx
+// ended.
+func (b *Backend) loadBlocksForWrite(ctx context.Context, c *blockCache, client waClient) {
+	if !c.mayRetryLoad(b.clock()) {
+		return
+	}
+	lctx, cancel := context.WithTimeout(ctx, blockLoadTimeout)
+	err := b.ensureBlocklist(lctx, c, client)
+	cancel()
+	if err != nil && ctx.Err() == nil && !errors.Is(err, ErrNotReady) {
+		c.loadFailed(b.clock())
+	}
 }
 
 // groupLeft reports whether session s knows we are not in group id: a

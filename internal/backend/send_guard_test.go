@@ -248,3 +248,104 @@ func TestBlockedSendLoadsList(t *testing.T) {
 		t.Fatalf("send without blocklist support: %v", err)
 	}
 }
+
+// TestSendChecksLocalFirst: a message that is too long is refused before
+// the blocklist is loaded (a load may wait up to blockLoadTimeout).
+func TestSendChecksLocalFirst(t *testing.T) {
+	b, bf := newBlockFake(t, blockList("h"))
+	if _, err := b.SendText(context.Background(), actDM, strings.Repeat("x", maxTextBytes+1)); err == nil {
+		t.Fatal("a too long message was accepted")
+	}
+	if n := bf.count("GetBlocklist"); n != 0 || b.blocks().isLoaded() {
+		t.Fatalf("too long message loaded the blocklist (%d calls)", n)
+	}
+}
+
+// TestBlocklistLoadBackoff: after a failed blocklist load, sends within
+// blockRetryAfter go ahead without trying again (each try may wait up to
+// blockLoadTimeout); later a send tries again. Offline does not back off
+// (nothing was waited for), and a caller's cancelled context neither.
+func TestBlocklistLoadBackoff(t *testing.T) {
+	b, bf := newBlockFake(t, nil)
+	clk := &fakeClock{t: t0}
+	b.now = clk.now
+	fail := true
+	bf.setGet(func(context.Context, string) (*types.Blocklist, error) {
+		if fail {
+			return nil, errors.New("boom")
+		}
+		return blockList("h", "", actDM), nil
+	})
+	ctx := context.Background()
+	if _, err := b.SendText(ctx, actDM, "one"); err != nil {
+		t.Fatal(err)
+	}
+	if n := bf.count("GetBlocklist"); n != 1 {
+		t.Fatalf("first send: %d loads", n)
+	}
+	clk.add(blockRetryAfter - time.Second)
+	if _, err := b.SendText(ctx, actDM, "two"); err != nil {
+		t.Fatal(err)
+	}
+	if n := bf.count("GetBlocklist"); n != 1 {
+		t.Fatalf("send within the backoff loaded again (%d loads)", n)
+	}
+	clk.add(2 * time.Second)
+	fail = false
+	if _, err := b.SendText(ctx, actDM, "three"); !errors.Is(err, model.ErrNotAllowed) {
+		t.Fatalf("send after the backoff: %v", err)
+	}
+	if n := bf.count("GetBlocklist"); n != 2 {
+		t.Fatalf("after the backoff: %d loads", n)
+	}
+}
+
+func TestBlocklistLoadNoBackoff(t *testing.T) {
+	ctx := context.Background()
+	t.Run("offline", func(t *testing.T) {
+		b, bf := newBlockFake(t, blockList("h", "", actDM))
+		bf.setConnected(false)
+		if err := b.writeRefused(ctx, bf, jid(actDM)); err != nil {
+			t.Fatal(err)
+		}
+		bf.setConnected(true)
+		if err := b.writeRefused(ctx, bf, jid(actDM)); !errors.Is(err, model.ErrNotAllowed) {
+			t.Fatalf("online again: %v", err)
+		}
+	})
+	t.Run("caller cancelled", func(t *testing.T) {
+		b, bf := newBlockFake(t, blockList("h", "", actDM))
+		cctx, cancel := context.WithCancel(ctx)
+		bf.setGet(func(c context.Context, _ string) (*types.Blocklist, error) {
+			cancel()
+			<-c.Done()
+			return nil, c.Err()
+		})
+		if err := b.writeRefused(cctx, bf, jid(actDM)); err != nil {
+			t.Fatal(err)
+		}
+		bf.setGet(func(context.Context, string) (*types.Blocklist, error) { return blockList("h", "", actDM), nil })
+		if err := b.writeRefused(ctx, bf, jid(actDM)); !errors.Is(err, model.ErrNotAllowed) {
+			t.Fatalf("after a cancelled load: %v", err)
+		}
+	})
+}
+
+func TestBlockCacheMayRetryLoad(t *testing.T) {
+	c := newBlockCache()
+	if !c.mayRetryLoad(t0) {
+		t.Fatal("no failure yet")
+	}
+	c.loadFailed(t0)
+	for _, tc := range []struct {
+		at   time.Time
+		want bool
+	}{
+		{t0, false}, {t0.Add(blockRetryAfter - time.Nanosecond), false},
+		{t0.Add(blockRetryAfter), true}, {t0.Add(-time.Second), true}, // the clock went back
+	} {
+		if got := c.mayRetryLoad(tc.at); got != tc.want {
+			t.Errorf("at %v: %v, want %v", tc.at.Sub(t0), got, tc.want)
+		}
+	}
+}

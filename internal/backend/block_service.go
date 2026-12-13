@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow/types"
@@ -143,6 +144,7 @@ type blockCache struct {
 	set        map[string]string // any form of a blocked JID → canonical JID
 	refetching bool              // a background refetch runs
 	again      bool              // another refetch was asked for while one ran
+	failedAt   time.Time         // a load before a write failed then (loadFailed); zero = none
 }
 
 func newBlockCache() *blockCache {
@@ -163,6 +165,21 @@ func (c *blockCache) isLoaded() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.loaded
+}
+
+// loadFailed records that a load before a write failed at now.
+func (c *blockCache) loadFailed(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failedAt = now
+}
+
+// mayRetryLoad reports whether a write may try to load the list at now:
+// no load failed (loadFailed) less than blockRetryAfter before now.
+func (c *blockCache) mayRetryLoad(now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.failedAt.IsZero() || now.Sub(c.failedAt) >= blockRetryAfter || now.Before(c.failedAt)
 }
 
 // has reports whether any of forms is blocked, and its canonical JID.
