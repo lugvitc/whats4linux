@@ -89,6 +89,12 @@ type ChatView struct {
 	highlight     string // row key highlighted by JumpToMessage
 	highlightStop func()
 	revealTick    uint // centres the revealed row while row heights are measured
+	// pagingHeld: a revealed row does not page from where it was centred
+	// (plan §1: paging starts after the user scrolls). A scroll gesture
+	// (scrollCtl) or the view moved half a page from heldAt releases it.
+	pagingHeld bool
+	heldAt     float64
+	scrollCtl  *gtk.EventControllerScroll
 
 	detached bool // the timeline is a window not reaching the newest message
 
@@ -289,6 +295,15 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	v.adj = v.scroll.VAdjustment()
 	v.adj.ConnectValueChanged(v.scrolled)
 	v.adj.ConnectChanged(v.scrolled)
+	// Wheel and touchpad scrolls are the user's, even at an end where
+	// the view cannot move (a revealed window that fits on screen).
+	v.scrollCtl = gtk.NewEventControllerScroll(gtk.EventControllerScrollVertical)
+	v.scrollCtl.SetPropagationPhase(gtk.PhaseCapture)
+	v.scrollCtl.ConnectScroll(func(_, _ float64) bool {
+		v.userScrolled()
+		return false // the scrolled window still scrolls
+	})
+	v.scroll.AddController(v.scrollCtl)
 
 	v.spinner = gtk.NewSpinner()
 	v.spinner.SetSizeRequest(32, 32)
@@ -559,6 +574,7 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 	case updReset:
 		v.stopReveal()
 		v.settled = false
+		v.pagingHeld = false
 	case updWindow:
 		v.stopReveal()
 		// reveal (which follows) settles the view at the target; a pin
@@ -638,6 +654,7 @@ func (v *ChatView) reveal(key string) {
 		v.settled = true
 	}
 	v.stick = false // the jump is not undone by rows growing below
+	v.pagingHeld = true
 	v.list.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
 	v.centreReveal(key)
 	v.clearHighlight()
@@ -661,8 +678,7 @@ func (v *ChatView) centreReveal(key string) {
 			return true
 		}
 		v.revealTick = 0
-		v.maybeLoadOlder()
-		v.maybeLoadNewer()
+		v.heldAt = v.adj.Value() // paging waits for the user to scroll
 		v.reportVisible()
 		v.updateLatest()
 		return false
@@ -905,16 +921,30 @@ func (v *ChatView) scrolled() {
 	if v.keepBottom() {
 		return // the nested scrolled (value-changed) did the rest
 	}
+	if v.pagingHeld && v.revealTick == 0 && math.Abs(v.adj.Value()-v.heldAt) > v.adj.PageSize()/2 {
+		v.pagingHeld = false // moved away from the revealed row (scrollbar, keys)
+	}
 	v.maybeLoadOlder()
 	v.maybeLoadNewer()
 	v.reportVisible()
 	v.updateLatest()
 }
 
+// userScrolled releases paging held at a revealed row and pages when the
+// view is near an end (a scroll gesture).
+func (v *ChatView) userScrolled() {
+	if !v.pagingHeld || v.revealTick != 0 {
+		return
+	}
+	v.pagingHeld = false
+	v.maybeLoadOlder()
+	v.maybeLoadNewer()
+}
+
 // maybeLoadNewer pages in newer history of a detached window when the
 // viewport nears the bottom.
 func (v *ChatView) maybeLoadNewer() {
-	if !v.detached || !v.settled || v.pinning > 0 || v.revealTick != 0 {
+	if !v.detached || !v.settled || v.pinning > 0 || v.revealTick != 0 || v.pagingHeld {
 		return
 	}
 	if g := v.geom(); g.upper-(g.value+g.page) < loadOlderPx {
@@ -924,7 +954,7 @@ func (v *ChatView) maybeLoadNewer() {
 
 // maybeLoadOlder pages in history when the viewport nears the top.
 func (v *ChatView) maybeLoadOlder() {
-	if !v.settled || v.pinning > 0 || v.revealTick != 0 {
+	if !v.settled || v.pinning > 0 || v.revealTick != 0 || v.pagingHeld {
 		return
 	}
 	if v.adj.Value() < loadOlderPx {

@@ -162,3 +162,44 @@ func TestReturnToLatestButton(t *testing.T) {
 		t.Fatalf("not at the bottom after return: %vpx", gap)
 	}
 }
+
+// shortWindowBackend answers windows of 3 messages each side: a window
+// that fits on screen, both of its ends in view.
+type shortWindowBackend struct{ windowExtBackend }
+
+func (b shortWindowBackend) MessagesAround(ctx context.Context, chatID, id string, _ int) ([]model.Message, bool, bool, error) {
+	return b.windowExtBackend.MessagesAround(ctx, chatID, id, 3)
+}
+
+// A revealed window does not page by itself, even with both ends in view
+// (plan §1: paging starts only after the user scrolls). A scroll gesture
+// starts it, at the edges too (nothing to scroll there).
+func TestRevealedWindowPagesOnlyAfterUserScroll(t *testing.T) {
+	testUI(t)
+	b := shortWindowBackend{windowExtBackend{newExtBackend()}}
+	c := &Context{Ctx: context.Background(), Backend: b, Now: func() time.Time { return extT0 },
+		Dark: func() bool { return false }, Post: func(f func()) { coreglib.IdleAdd(f) }}
+	v := NewChatView(c)
+	gtk.BaseWidget(v.Root).SetSizeRequest(500, 600)
+	win := showInWindow(t, v.Root)
+	t.Cleanup(win.Destroy)
+	v.Open(model.Chat{ID: "alice@s.whatsapp.net", Name: "Alice"})
+	pumpUntil(t, "alice settled", func() bool { return v.ctl.loaded && v.tickID == 0 && v.bound["m_"+aliceLast] != nil })
+	showWindowAt(t, v, "al0100")
+	pumpUntil(t, "reveal centred", func() bool { return v.revealTick == 0 })
+	pumpFor(300 * time.Millisecond)
+	if n := len(v.ctl.msgs); n != 7 || v.ctl.loadingOlder || v.ctl.loadingNewer {
+		t.Fatalf("the window paged without a scroll: %d messages", n)
+	}
+	// Content size changes (rows measured again) do not start it either.
+	v.scrolled()
+	pumpFor(100 * time.Millisecond)
+	if n := len(v.ctl.msgs); n != 7 {
+		t.Fatalf("paged on a layout change: %d messages", n)
+	}
+	// The user scrolls (wheel or touchpad): both ends page.
+	v.scrollCtl.Emit("scroll", 0.0, 1.0)
+	pumpUntil(t, "paged both ways", func() bool {
+		return v.ctl.has("al0096") && v.ctl.has("al0104")
+	})
+}
