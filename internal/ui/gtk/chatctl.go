@@ -89,7 +89,12 @@ type chatController struct {
 	hasNewer     bool
 	loadingNewer bool
 	newerBlocked time.Time
-	early        map[string]model.MessageStatus
+	// windowEnd is the newest message a detached window paged in (the
+	// window's end, then each newer page's): loadNewer continues after it.
+	// A row placed after it without paging (a window message retimed by
+	// its send's server time) does not move it, so no history is skipped.
+	windowEnd model.Cursor
+	early     map[string]model.MessageStatus
 
 	// after schedules main-thread timers (nil = time.AfterFunc + Post).
 	after afterFunc
@@ -436,10 +441,11 @@ func (k *chatController) liveWhileDetached(m model.Message) {
 	}
 }
 
-// afterWindow reports whether m is newer than the newest loaded message
-// (a message inside a window's range is inserted in place).
+// afterWindow reports whether m is not before the end of the detached
+// window (windowEnd): newer paging brings it in order. A message inside
+// the window's range is inserted in place.
 func (k *chatController) afterWindow(m model.Message) bool {
-	return len(k.msgs) == 0 || !model.CursorOf(m).Before(model.CursorOf(k.msgs[len(k.msgs)-1]))
+	return !model.CursorOf(m).Before(k.windowEnd)
 }
 
 // liveUpdate is upd for a live change: a detached window never follows the
@@ -521,6 +527,7 @@ func (k *chatController) windowLoaded(j *jumpRequest, msgs []model.Message, hasO
 	k.restart()
 	k.msgs = k.withEarly(msgs)
 	k.hasMore = hasOlder
+	k.windowEnd = model.CursorOf(msgs[len(msgs)-1])
 	k.setDetached(hasNewer)
 	k.learnNames(msgs)
 	k.publish(updWindow)
@@ -539,7 +546,7 @@ func (k *chatController) loadNewer() bool {
 	}
 	k.loadingNewer = true
 	gen, win, c, id := k.gen, k.window, k.c, k.chat.ID
-	cur := model.CursorOf(k.msgs[len(k.msgs)-1])
+	cur := k.windowEnd
 	go func() {
 		newer, more, err := mw.MessagesAfter(c.Ctx, id, chatPageSize, cur)
 		c.Post(func() { k.newerPage(gen, win, newer, more, err) })
@@ -561,6 +568,7 @@ func (k *chatController) newerPage(gen, win int, newer []model.Message, more boo
 	}
 	k.newerBlocked = time.Time{}
 	if len(newer) > 0 {
+		k.windowEnd = model.CursorOf(newer[len(newer)-1])
 		k.msgs = view.MergeMessages(k.msgs, k.withEarly(newer))
 		k.learnNames(newer)
 		k.publish(updNewer)
@@ -1062,8 +1070,14 @@ func (k *chatController) sent(gen int, chatID, text string, m model.Message, err
 	if gen != k.gen || m.ChatID != k.chat.ID {
 		return // the message is in its chat's history; not shown here
 	}
+	if k.hasNewer && !k.has(m.ID) && k.afterWindow(m) {
+		// A window opened while the send was in flight: the message is
+		// stored, newer paging (or returnToLatest) brings it in order.
+		k.liveWhileDetached(m)
+		return
+	}
 	k.msgs = view.AppendNew(k.msgs, k.withEarly([]model.Message{m})[0])
-	k.publishIfLoaded(updSent)
+	k.publishIfLoaded(k.liveUpdate(updSent))
 }
 
 // --- extension access (Host) ---
