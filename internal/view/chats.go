@@ -68,6 +68,7 @@ func ApplyNewMessage(chats []model.Chat, m model.Message, openChatID, chatName s
 	c.LastMessage = d.Text
 	c.LastEntities = d.Entities
 	c.LastKind = d.Kind
+	c.LastFileName, c.LastGIF = ChatMediaFields(m)
 	c.LastSender = m.SenderName
 	c.LastFromMe = m.FromMe
 	c.LastStatus = m.Status
@@ -76,6 +77,23 @@ func ApplyNewMessage(chats []model.Chat, m model.Message, openChatID, chatName s
 		c.Unread++ // a pin notice is a system row: never unread
 	}
 	return SortChats(out)
+}
+
+// ChatMediaFields are m's chat-list media fields (model.Chat.LastFileName,
+// LastGIF): a document's file name (from the message or its media) and a
+// video's GIF flag; empty for other kinds and revoked messages.
+func ChatMediaFields(m model.Message) (fileName string, gif bool) {
+	d := asDisplayed(m)
+	switch d.Kind {
+	case model.KindDocument:
+		fileName = d.FileName
+		if fileName == "" && d.Media != nil {
+			fileName = d.Media.FileName
+		}
+	case model.KindVideo:
+		gif = d.Media != nil && d.Media.GIF
+	}
+	return fileName, gif
 }
 
 func updateChat(chats []model.Chat, chatID string, f func(*model.Chat)) []model.Chat {
@@ -271,5 +289,6 @@ func SameChat(a, b model.Chat) bool {
 		a.Unread == b.Unread && a.Pinned == b.Pinned && a.Muted == b.Muted && a.Archived == b.Archived &&
 		a.ParentJID == b.ParentJID && a.IsParent == b.IsParent && a.IsDefaultSub == b.IsDefaultSub &&
 		a.PinnedAt.Equal(b.PinnedAt) && a.MutedUntil.Equal(b.MutedUntil) &&
-		slices.Equal(a.LastEntities, b.LastEntities) && a.MarkedUnread == b.MarkedUnread
+		slices.Equal(a.LastEntities, b.LastEntities) && a.MarkedUnread == b.MarkedUnread &&
+		a.LastFileName == b.LastFileName && a.LastGIF == b.LastGIF
 }

@@ -294,21 +294,100 @@ func PreviewRichWithNames(c model.Chat, name NameFunc) (string, []AttrSpan) {
 		return pinPreview(c), nil
 	}
 	text, spans := RichTextWithNames(c.LastMessage, c.LastEntities, name)
-	if ph := Placeholder(c.LastKind, ""); ph != "" {
-		prefix := ph
+	text, spans = singleLine(text, spans)
+	text, spans = collapseSpaces(text, spans)
+	if label, sep := previewLabel(c, text != ""); label != "" {
+		prefix := label
 		if text != "" {
-			prefix += ": "
+			prefix += sep
 		}
 		text = prefix + text
 		spans = shiftSpans(spans, len(prefix))
 	}
-	text, spans = singleLine(text, spans)
 	if c.Kind == model.ChatGroup && !c.LastFromMe && c.LastSender != "" {
 		prefix := c.LastSender + ": "
 		text = prefix + text
 		spans = shiftSpans(spans, len(prefix))
 	}
 	return text, textStyleOnly(spans)
+}
+
+// maxPreviewFileName caps a document's file name in the chat-list preview
+// (bytes, before the ellipsis): the row ellipsizes anyway.
+const maxPreviewFileName = 120
+
+// previewLabel is the chat-list label of the last message's kind and the
+// separator before its text (hasText): "📷 Photo" + ": ", "🎞 GIF" for a
+// GIF, "📄 <file name>" + " · " for a named document, "📊" + " " before a
+// poll's question. "" for text.
+func previewLabel(c model.Chat, hasText bool) (label, sep string) {
+	switch c.LastKind {
+	case model.KindDocument:
+		if n := previewFileName(c.LastFileName); n != "" {
+			return "📄 " + n, " · "
+		}
+	case model.KindVideo:
+		if c.LastGIF {
+			return "🎞 GIF", ": "
+		}
+	case model.KindPoll:
+		if hasText {
+			return "📊", " "
+		}
+	}
+	return Placeholder(c.LastKind, ""), ": "
+}
+
+// previewFileName is a document file name made safe for a one-line
+// preview: valid UTF-8, control characters as spaces, whitespace runs
+// joined and trimmed, capped at
+// maxPreviewFileName bytes, bidi controls removed and right-to-left names
+// isolated (isolateName) so a name cannot reorder the caption after it.
+func previewFileName(n string) string {
+	n = strings.ToValidUTF8(n, "\uFFFD")
+	n = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, n)
+	n = strings.Join(strings.Fields(n), " ")
+	if len(n) > maxPreviewFileName {
+		n = cutNameUTF8(n, maxPreviewFileName) + "…"
+	}
+	return isolateName(n)
+}
+
+// collapseSpaces trims ASCII whitespace from both ends of s and joins
+// inner runs into one space (strings.Fields, ASCII only so spans keep
+// byte offsets), moving the spans with the text.
+func collapseSpaces(s string, spans []AttrSpan) (string, []AttrSpan) {
+	isSpace := func(b byte) bool {
+		return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
+	}
+	drop := map[int]bool{}
+	prevSpace := true // drops leading whitespace
+	for i := 0; i < len(s); i++ {
+		sp := isSpace(s[i])
+		if sp && prevSpace {
+			drop[i] = true
+		}
+		prevSpace = sp
+	}
+	for i := len(s) - 1; i >= 0 && isSpace(s[i]); i-- {
+		drop[i] = true // trailing whitespace
+	}
+	if len(drop) == 0 && !strings.ContainsAny(s, "\t\n\r\v\f") {
+		return s, spans
+	}
+	out, shift := removeBytes(s, drop)
+	out = strings.Map(func(r rune) rune {
+		if r < 0x80 && isSpace(byte(r)) {
+			return ' '
+		}
+		return r
+	}, out)
+	return out, remapSpans(spans, shift)
 }
 
 // pinPreview is the preview of a chat whose last message is a pin notice:

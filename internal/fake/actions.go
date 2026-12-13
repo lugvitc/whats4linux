@@ -221,6 +221,7 @@ func (b *Backend) refreshSummaryLocked(chatID string) {
 		applyLast(chat, msgs[len(msgs)-1])
 	} else {
 		chat.LastMessage, chat.LastEntities, chat.LastKind = "", nil, model.KindText
+		chat.LastFileName, chat.LastGIF = "", false
 		chat.LastSender, chat.LastFromMe = "", false
 	}
 	cp := *chat
