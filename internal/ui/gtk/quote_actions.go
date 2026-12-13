@@ -59,7 +59,7 @@ func registerQuoteExtensions() {
 		Visible:  replyVisible,
 		Activate: func(a MessageActionCtx) { startReply(a.Host, a.Chat, a.Msg) },
 	})
-	registerShortcut(Shortcut{ID: "reply-cancel", Trigger: "Escape", Activate: cancelReply})
+	registerShortcut(Shortcut{ID: "reply-cancel", Trigger: "Escape", Activate: escapeReply})
 	registerEventHandler(model.EventMessageRemoved, "reply-cancel", dropRepliedMessage)
 	registerEventHandler(model.EventMessageDeleted, "reply-cancel", dropRepliedMessage)
 	registerScreenshotAction("m3-reply", quoteShotReplyBar)
@@ -204,8 +204,13 @@ func startReply(h *Host, chat model.Chat, m model.Message) bool {
 	return true
 }
 
-// cancelReply (Escape, after open pages and panels) clears an active
-// reply; false when there is none, so Escape goes on.
+// escapeReply (Escape, after open pages and panels) is cancelReply while
+// the chat shows: under a page that covers it (Host.chatCovered) Escape
+// is the page's.
+func escapeReply(h *Host) bool { return !h.chatCovered() && cancelReply(h) }
+
+// cancelReply clears an active reply; false when there is none, so
+// Escape goes on.
 func cancelReply(h *Host) bool {
 	rb := replyBarOf(h)
 	if rb == nil || !rb.active() {

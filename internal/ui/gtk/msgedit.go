@@ -54,7 +54,7 @@ func registerEditExtensions() {
 		Visible: editVisible, Activate: func(a MessageActionCtx) { startEdit(a.Host, a.Chat, a.Msg) }})
 	registerComposerAccessory(ComposerAccessorySpec{ID: "edit", Slot: ComposerAbove, Order: 5, New: newEditBar})
 	registerSendInterceptor(editInterceptPr, editIntercept)
-	registerShortcut(Shortcut{ID: "edit-cancel", Trigger: "Escape", Activate: cancelEdit})
+	registerShortcut(Shortcut{ID: "edit-cancel", Trigger: "Escape", Activate: escapeEdit})
 	registerEventHandler(model.EventMessageRemoved, "edit-cancel", dropEditedMessage)
 	registerEventHandler(model.EventMessageDeleted, "edit-cancel", dropEditedMessage)
 }
@@ -233,8 +233,12 @@ func startEdit(h *Host, chat model.Chat, m model.Message) bool {
 	return true
 }
 
-// cancelEdit (Escape) ends an active edit; false when there is none, so
-// Escape goes on.
+// escapeEdit (Escape) is cancelEdit while the chat shows: under a page
+// that covers it (Host.chatCovered) Escape is the page's.
+func escapeEdit(h *Host) bool { return !h.chatCovered() && cancelEdit(h) }
+
+// cancelEdit ends an active edit; false when there is none, so Escape
+// goes on.
 func cancelEdit(h *Host) bool {
 	eb := editBarOf(h)
 	if eb == nil || eb.chatID == "" {
