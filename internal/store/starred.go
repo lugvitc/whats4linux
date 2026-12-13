@@ -13,8 +13,10 @@ const MaxStarred = 500
 
 // SetStarred stars (at: when) or unstars message (chatJID, id). The
 // message need not be stored yet (a star synced from another device may
-// precede it). It reports whether the stored state changed; re-starring
-// keeps the first star time.
+// precede it); a revoked message is never starred (WhatsApp unstars
+// revoked messages, and a full sync may replay an older star). It reports
+// whether the stored state changed; re-starring keeps the first star
+// time.
 func (s *Store) SetStarred(chatJID, id string, starred bool, at time.Time) (bool, error) {
 	if err := validKey(chatJID, id); err != nil {
 		return false, err
@@ -24,7 +26,9 @@ func (s *Store) SetStarred(chatJID, id string, starred bool, at time.Time) (bool
 		var res sql.Result
 		var err error
 		if starred {
-			res, err = tx.Exec(`INSERT INTO starred_messages (chat_jid, message_id, starred_at) VALUES (?, ?, ?)
+			res, err = tx.Exec(`INSERT INTO starred_messages (chat_jid, message_id, starred_at)
+				SELECT ?1, ?2, ?3 WHERE NOT EXISTS
+				  (SELECT 1 FROM messages WHERE chat_jid = ?1 AND id = ?2 AND deleted = 1)
 				ON CONFLICT (chat_jid, message_id) DO NOTHING`, chatJID, id, at.Unix())
 		} else {
 			res, err = tx.Exec(`DELETE FROM starred_messages WHERE chat_jid = ? AND message_id = ?`, chatJID, id)

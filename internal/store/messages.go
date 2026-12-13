@@ -242,8 +242,9 @@ func (s *Store) EditMessage(chatJID, id, text string, ents []model.Entity) error
 	})
 }
 
-// MarkDeleted marks a message revoked: deleted=1, empty text, no entities.
-// ErrNotFound if missing.
+// MarkDeleted marks a message revoked: deleted=1, empty text, no entities,
+// and no star (WhatsApp unstars revoked messages; no app-state mutation is
+// needed, every device drops the star itself). ErrNotFound if missing.
 func (s *Store) MarkDeleted(chatJID, id string) error {
 	if err := validKey(chatJID, id); err != nil {
 		return err
@@ -256,7 +257,10 @@ func (s *Store) MarkDeleted(chatJID, id string) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotFound
 		}
-		_, err = tx.Exec(`DELETE FROM message_entities WHERE chat_jid = ? AND message_id = ?`, chatJID, id)
+		if _, err := tx.Exec(`DELETE FROM message_entities WHERE chat_jid = ? AND message_id = ?`, chatJID, id); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`DELETE FROM starred_messages WHERE chat_jid = ? AND message_id = ?`, chatJID, id)
 		return err
 	})
 }

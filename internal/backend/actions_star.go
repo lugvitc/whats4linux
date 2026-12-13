@@ -113,6 +113,11 @@ func (b *Backend) applyStar(chat, id string, star bool, at time.Time) error {
 // replayed by app-state full syncs). A star of a message we do not have
 // yet is kept and shows once the message is stored. Runs on whatsmeow's
 // event goroutine (local I/O only).
+//
+// Known limit: a full app-state sync only dispatches the stars that are
+// SET in the snapshot (whatsmeow emits no event for an index that is
+// absent), so a star removed on another device while we missed the patch
+// stays here until it is unstarred again.
 func (b *Backend) onStar(v *events.Star) {
 	if v.ChatJID.User == "" || validMessageID(v.MessageID) != nil || v.Action == nil {
 		return
