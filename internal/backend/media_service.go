@@ -55,7 +55,7 @@ func (b *Backend) FetchMedia(ctx context.Context, chatID, messageID string) (mod
 	if expired || !row.Summary().CanDownload {
 		return model.Media{}, fmt.Errorf("backend: media of %s: %w", messageID, model.ErrExpired)
 	}
-	return b.joinDownload(ctx, ms, k, row, msg.FileName)
+	return b.joinDownload(ctx, ms, k, row, msg.FileName, maxMediaBytes)
 }
 
 // SaveMediaAs copies the downloaded file (FetchMedia first) to destPath.
