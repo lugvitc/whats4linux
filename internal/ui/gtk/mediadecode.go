@@ -16,14 +16,19 @@ import (
 	"golang.org/x/image/draw"
 	"golang.org/x/image/webp"
 
+	"github.com/lugvitc/whats4linux/internal/imaging"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // Media decoding runs in worker goroutines only (medialoader.go): files
 // are read, checked against the limits from their headers before any
-// pixel buffer is allocated, decoded in pure Go, EXIF-oriented and scaled
-// to the device-pixel box the widget shows. The main thread only wraps
-// the finished premultiplied RGBA buffer in a GdkMemoryTexture.
+// pixel buffer is allocated, decoded, EXIF-oriented and scaled to the
+// device-pixel box the widget shows. JPEGs (camera photos) are decoded by
+// libjpeg at the smallest DCT scale (n/8) that still covers the box, so a
+// 12 MP photo shown in a bubble never exists at full resolution; other
+// formats decode in pure Go. Scaling streams rows (imaging.Scale). The
+// main thread only wraps the finished premultiplied RGBA buffer in a
+// GdkMemoryTexture.
 
 // fitMode is how a picture fills its box (CSS object-fit).
 type fitMode int
@@ -141,11 +146,69 @@ func decodeBytes(data []byte, boxW, boxH int, fit fitMode, lim decodeLimits) (ou
 			out, err = decodedImage{}, fmt.Errorf("%w: decoder panic: %v", ErrUnsupportedImage, r)
 		}
 	}()
+	if sniffFormat(data) == formatJPEG {
+		src, orient, err := decodeJPEGFor(data, boxW, boxH, fit, lim)
+		if err == nil {
+			return scaleInto(src, boxW, boxH, fit, orient), nil
+		}
+		if !errors.Is(err, imaging.ErrUnsupported) {
+			return decodedImage{}, err
+		}
+		// CMYK/YCCK: image/jpeg below.
+	}
 	src, orient, err := decodeSource(data, lim)
 	if err != nil {
 		return decodedImage{}, err
 	}
 	return scaleInto(src, boxW, boxH, fit, orient), nil
+}
+
+// decodeJPEGFor decodes a JPEG with libjpeg at the smallest DCT scale
+// whose result still covers what scaleInto needs for the box, and returns
+// it with its EXIF orientation. imaging.ErrUnsupported (CMYK/YCCK) asks
+// the caller to fall back to image/jpeg.
+func decodeJPEGFor(data []byte, boxW, boxH int, fit fitMode, lim decodeLimits) (image.Image, int, error) {
+	w, h, err := imaging.JPEGSize(data)
+	switch {
+	case errors.Is(err, imaging.ErrUnsupported):
+		return nil, 0, err
+	case err != nil:
+		return nil, 0, fmt.Errorf("%w: %v", ErrUnsupportedImage, err)
+	}
+	if err := checkSize(w, h, lim); err != nil {
+		return nil, 0, err
+	}
+	orient := jpegOrientation(data)
+	minW, minH := jpegNeed(w, h, boxW, boxH, fit, orient)
+	img, err := imaging.DecodeJPEGScaledLimit(data, minW, minH, lim.MaxSourcePixels)
+	switch {
+	case errors.Is(err, imaging.ErrUnsupported):
+		return nil, 0, err
+	case errors.Is(err, imaging.ErrTooLarge):
+		return nil, 0, fmt.Errorf("%w: %v", ErrTooLarge, err)
+	case err != nil:
+		return nil, 0, fmt.Errorf("%w: %v", ErrUnsupportedImage, err)
+	}
+	return img, orient, nil
+}
+
+// jpegNeed is the source-orientation size a w×h source must at least be
+// decoded at for scaleInto to fill the box without upscaling: the
+// contained size (fitContain, never upscaled) or the covering size
+// (fitCover), at most w×h.
+func jpegNeed(w, h, boxW, boxH int, fit fitMode, orient int) (int, int) {
+	bw, bh := boxW, boxH
+	if orient >= 5 && orient <= 8 {
+		bw, bh = boxH, boxW
+	}
+	if fit == fitContain {
+		return view.FitInto(w, h, bw, bh)
+	}
+	// Cover: scale by the larger of the two ratios.
+	if int64(bw)*int64(h) >= int64(bh)*int64(w) { // width decides
+		return min(bw, w), min(int((int64(h)*int64(bw)+int64(w)-1)/int64(w)), h)
+	}
+	return min(int((int64(w)*int64(bh)+int64(h)-1)/int64(h)), w), min(bh, h)
 }
 
 // decodeSource decodes data at full size (after the limit checks) and
@@ -237,14 +300,7 @@ func scaleInto(src image.Image, boxW, boxH int, fit fitMode, orient int) decoded
 		dw, dh = view.FitInto(sw, sh, bw, bh)
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
-	switch {
-	case srcRect.Dx() == dw && srcRect.Dy() == dh:
-		draw.Draw(dst, dst.Bounds(), src, srcRect.Min, draw.Src)
-	case fit == fitContain && sw <= 2*dw && sh <= 2*dh:
-		draw.CatmullRom.Scale(dst, dst.Bounds(), src, srcRect, draw.Src, nil)
-	default:
-		draw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, srcRect, draw.Src, nil)
-	}
+	imaging.Scale(dst, src, srcRect) // area average (streams rows), bilinear when upscaling
 	if orient > 1 && orient <= 8 {
 		dst = orientRGBA(dst, orient)
 	}

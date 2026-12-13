@@ -19,3 +19,8 @@ synthetic animations (blend/dispose/offset/limit cases).
 
 ImageMagick 7:
   magick -size 64x32 gradient:red-blue -interlace JPEG -quality 90 progressive.jpg   (64×32 progressive JPEG, SOF2)
+
+ImageMagick 7 (cd internal/ui/gtk/testdata/media):
+  magick -size 64x48 gradient:red-blue -colorspace CMYK -quality 90 cmyk.jpg
+cmyk.jpg: an Adobe CMYK JPEG; libjpeg has no RGB conversion for it, so the
+decoder falls back to image/jpeg.
