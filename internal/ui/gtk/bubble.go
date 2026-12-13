@@ -264,9 +264,11 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	w.placeSide(m.FromMe)
 
 	setClass(&w.row.Widget, "first-in-group", r.FirstInGroup)
+	setClass(&w.row.Widget, "last-in-group", r.LastInGroup)
 	setClass(&w.bubble.Widget, "out", m.FromMe)
 	setClass(&w.bubble.Widget, "in", !m.FromMe)
 	setClass(&w.bubble.Widget, "first", r.FirstInGroup)
+	setClass(&w.bubble.Widget, "last", r.LastInGroup)
 
 	if m.FromMe {
 		w.content.SetHAlign(gtk.AlignEnd)
