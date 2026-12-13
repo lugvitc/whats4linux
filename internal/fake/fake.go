@@ -40,7 +40,8 @@ type Options struct {
 	// in, never connects: connecting, then disconnected); "live" (default
 	// fixtures plus scripted typing/edit/delete/history events, see live.go);
 	// "m3".."m6" (default fixtures plus the milestone's chats, see
-	// fixtures_m*.go); "m6-call" (m6 with an incoming call ringing at start).
+	// fixtures_m*.go); "m6-call" (m6 with an incoming call ringing at start);
+	// "business" (default fixtures plus business cards, fixtures_business.go).
 	Scenario      string
 	Seed          int64            // fixture and simulation seed
 	Now           func() time.Time // default time.Now

@@ -68,11 +68,12 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 		return model.Message{}, fmt.Errorf("%w: %w", model.ErrInvalid, err)
 	}
 	m := &b.msgs[chatID][i]
-	m.Text, m.Entities, m.Edited, m.LinkPreview = text, ents, true, nil
+	// An edit drops the preview and the business card (like the store).
+	m.Text, m.Entities, m.Edited, m.LinkPreview, m.Card = text, ents, true, nil, nil
 	edited := *m
 	b.emitUpdateLocked(chatID, edited)
 	if b.editErr != nil && !errors.Is(b.editErr, model.ErrUnconfirmed) {
-		m.Text, m.Entities, m.Edited, m.LinkPreview = old.Text, old.Entities, old.Edited, old.LinkPreview
+		m.Text, m.Entities, m.Edited, m.LinkPreview, m.Card = old.Text, old.Entities, old.Edited, old.LinkPreview, old.Card
 		b.emitUpdateLocked(chatID, *m)
 		return old, fmt.Errorf("fake: edit: %w", b.editErr)
 	}
