@@ -25,9 +25,12 @@ import (
 // edit open and shows a toast, except when the edit window passed (the
 // edit is cancelled) or the outcome is unknown (the new text stays, so
 // the edit ends). The save has a generous deadline (editSaveTimeout):
-// whatsmeow can block a send for minutes (group and device lookups, its
-// send lock, a re-send waiting for a reconnect) while the composer is
-// held; the backend reports a save cut short as an unknown outcome.
+// whatsmeow's context-aware steps of a send (group and device lookups,
+// waiting for the server's answer, a re-send waiting for a reconnect) can
+// take minutes while the composer is held; the backend reports a save cut
+// short as an unknown outcome. The deadline does not bound the wait for
+// whatsmeow's send lock (messageSendLock.Lock ignores the context): a save
+// queued behind another send waits for it however long it takes.
 
 // editSaveTimeout bounds an edit save (a variable so tests can lower it).
 var editSaveTimeout = 3 * time.Minute
