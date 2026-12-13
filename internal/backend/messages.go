@@ -12,7 +12,6 @@ import (
 	"github.com/lugvitc/whats4linux/internal/store"
 	mtypes "github.com/lugvitc/whats4linux/internal/types"
 	"go.mau.fi/whatsmeow"
-	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -578,47 +577,6 @@ func (b *Backend) PinnedMessages(chatID string) ([]store.PinnedMessage, error) {
 	}
 	defer done()
 	return b.st().PinnedMessages(chatID)
-}
-
-// SetMessagePinned pins or unpins a message for everyone in the chat and
-// records it locally (EventPinsChanged follows).
-// Performs network and disk I/O; never call it on the GTK main thread.
-func (b *Backend) SetMessagePinned(ctx context.Context, chatID, senderJID, messageID string, fromMe, pin bool) error {
-	ctx, done, opErr := b.op(ctx)
-	if opErr != nil {
-		return opErr
-	}
-	defer done()
-	if _, err := b.loggedIn(); err != nil {
-		return err
-	}
-	chat, err := parseJID(chatID)
-	if err != nil {
-		return err
-	}
-	key := &waCommon.MessageKey{RemoteJID: proto.String(chatID), FromMe: proto.Bool(fromMe), ID: proto.String(messageID)}
-	if chat.Server == types.GroupServer && !fromMe && senderJID != "" {
-		key.Participant = proto.String(senderJID)
-	}
-	pinType := waE2E.PinInChatMessage_PIN_FOR_ALL
-	if !pin {
-		pinType = waE2E.PinInChatMessage_UNPIN_FOR_ALL
-	}
-	msg := &waE2E.Message{
-		PinInChatMessage: &waE2E.PinInChatMessage{Key: key, Type: &pinType, SenderTimestampMS: proto.Int64(time.Now().UnixMilli())},
-		MessageContextInfo: &waE2E.MessageContextInfo{
-			MessageAddOnDurationInSecs: proto.Uint32(uint32(PinDuration / time.Second)),
-		},
-	}
-	resp, err := b.sendMessage(ctx, chat, msg, whatsmeow.SendRequestExtra{})
-	if err != nil {
-		return err
-	}
-	if err := b.st().ApplyMessagePin(chatID, messageID, b.ownJID(), pin, resp.Timestamp, PinDuration); err != nil {
-		b.log.Warnf("store pin: %v", err)
-	}
-	b.publish(model.Event{Type: model.EventPinsChanged, ChatID: chatID})
-	return nil
 }
 
 // SendContact shares a contact card (pending first, like Send).

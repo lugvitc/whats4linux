@@ -150,13 +150,13 @@ func TestPairedOfflineSendsFailCleanly(t *testing.T) {
 	if err := b.SendReaction(ctx, "@@", "", "q1", "👍"); err == nil {
 		t.Error("SendReaction to a bad chat accepted")
 	}
-	if err := b.SetMessagePinned(ctx, group, dm, "q1", false, true); err == nil {
-		t.Error("SetMessagePinned offline succeeded")
+	if err := b.PinMessage(ctx, group, "q1", true); err == nil {
+		t.Error("PinMessage offline succeeded")
 	}
-	if err := b.SetMessagePinned(ctx, dm, "", "q1", true, false); err == nil {
+	if err := b.PinMessage(ctx, dm, "q1", false); err == nil {
 		t.Error("unpin offline succeeded")
 	}
-	if err := b.SetMessagePinned(ctx, "@@", "", "q1", true, false); err == nil {
+	if err := b.PinMessage(ctx, "@@", "q1", false); err == nil {
 		t.Error("pin in a bad chat accepted")
 	}
 	if _, err := b.SendContact(ctx, dm, "Bob", "+1 555"); err == nil {

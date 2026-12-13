@@ -526,7 +526,7 @@ func TestSendEarlyReceiptNotLost(t *testing.T) {
 	if err := b.SendReaction(context.Background(), dm, dm, "t1", "👍"); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SetMessagePinned(context.Background(), dm, "", "t1", false, true); err != nil {
+	if err := b.PinMessage(context.Background(), dm, "t1", true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := b.SendContact(context.Background(), dm, "Bob", "1"); err != nil {

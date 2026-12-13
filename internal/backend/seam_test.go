@@ -493,7 +493,7 @@ func TestSendPathsWithFakeClient(t *testing.T) {
 		t.Fatalf("stored reactions %+v %v", rs, err)
 	}
 	// Group pin of someone else's message names the participant.
-	if err := b.SetMessagePinned(ctx, group, dm, "g1", false, true); err != nil {
+	if err := b.PinMessage(ctx, group, "g1", true); err != nil {
 		t.Fatal(err)
 	}
 	if k := msgs[4].GetPinInChatMessage().GetKey(); k.GetParticipant() != dm || msgs[4].GetPinInChatMessage().GetType() != waE2E.PinInChatMessage_PIN_FOR_ALL {
@@ -509,7 +509,7 @@ func TestSendPathsWithFakeClient(t *testing.T) {
 	fk.send = func(context.Context, types.JID, *waE2E.Message, whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
 		return whatsmeow.SendResponse{}, errors.New("down")
 	}
-	if err := b.SetMessagePinned(ctx, group, dm, "g1", false, false); err == nil {
+	if err := b.PinMessage(ctx, group, "g1", false); err == nil {
 		t.Fatal("pin send error swallowed")
 	}
 	// Storing the outcome may fail after a successful send: logged only.
@@ -517,9 +517,6 @@ func TestSendPathsWithFakeClient(t *testing.T) {
 	breakStore(t, b)
 	if err := b.SendReaction(ctx, group, dm, "g1", "x"); err != nil {
 		t.Fatalf("reaction store failure surfaced: %v", err)
-	}
-	if err := b.SetMessagePinned(ctx, group, dm, "g1", false, true); err != nil {
-		t.Fatalf("pin store failure surfaced: %v", err)
 	}
 	if _, err := b.Send(ctx, dm, Outgoing{Text: "x"}); err != nil {
 		t.Fatalf("send with a broken store: %v", err)

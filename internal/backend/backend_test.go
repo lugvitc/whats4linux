@@ -244,8 +244,8 @@ func TestNotLoggedInErrors(t *testing.T) {
 	if err := b.SendReaction(ctx, dm, "", "x", "👍"); !errors.Is(err, ErrNotReady) {
 		t.Errorf("SendReaction: %v", err)
 	}
-	if err := b.SetMessagePinned(ctx, dm, "", "x", true, true); !errors.Is(err, ErrNotReady) {
-		t.Errorf("SetMessagePinned: %v", err)
+	if err := b.PinMessage(ctx, dm, "x", true); !errors.Is(err, ErrNotReady) {
+		t.Errorf("PinMessage: %v", err)
 	}
 	if err := b.SendPollVote(ctx, dm, "p", nil); !errors.Is(err, ErrNotReady) {
 		t.Errorf("SendPollVote: %v", err)

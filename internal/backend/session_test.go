@@ -1320,7 +1320,7 @@ func TestEveryOperationRefusesEndedSession(t *testing.T) {
 		"SendReaction":         b.SendReaction(ctx, dm, dm, "m", "👍"),
 		"Reactions":            errOf(b.Reactions(dm, []string{"m"})),
 		"PinnedMessages":       errOf(b.PinnedMessages(dm)),
-		"SetMessagePinned":     b.SetMessagePinned(ctx, dm, dm, "m", false, true),
+		"PinMessage":           b.PinMessage(ctx, dm, "m", true),
 		"SendContact":          errOf(b.SendContact(ctx, dm, "A", "+1")),
 		"AvatarPath":           errOf(b.AvatarPath(ctx, dm)),
 		"RefreshAvatar":        errOf(b.RefreshAvatar(ctx, dm)),
