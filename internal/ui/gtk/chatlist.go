@@ -120,6 +120,15 @@ func (l *chatList) replace(sorted []model.Chat) {
 	}
 }
 
+// drop removes chat id's row; it reports whether there was one.
+func (l *chatList) drop(id string) bool {
+	if _, ok := l.byID[id]; !ok {
+		return false
+	}
+	l.replace(slices.DeleteFunc(slices.Clone(l.chats), func(c model.Chat) bool { return c.ID == id }))
+	return true
+}
+
 // seenChat is the chat whose messages are seen as they arrive: the open
 // one while the window has focus (view.SeenChat).
 func (l *chatList) seenChat() string { return view.SeenChat(l.selected, !l.unfocused) }
@@ -139,6 +148,9 @@ func (l *chatList) apply(ev model.Event) bool {
 			return false
 		}
 		m := *ev.Message
+		if !view.ListedChatID(m.ChatID) {
+			return false // status updates and channel posts have their own tabs
+		}
 		delete(l.transient, m.ChatID) // a message makes it a real chat
 		l.replace(view.ApplyNewMessage(l.chats, m, l.seenChat(), newChatName(m)))
 	case model.EventMessageStatus:
@@ -159,6 +171,9 @@ func (l *chatList) apply(ev model.Event) bool {
 		}
 		if c.ID == "" {
 			return false
+		}
+		if !view.ListedChat(c) {
+			return l.drop(c.ID) // a stray row of a channel or status chat goes
 		}
 		if c.ID == l.seenChat() {
 			c.Unread = 0 // the user is looking at it
