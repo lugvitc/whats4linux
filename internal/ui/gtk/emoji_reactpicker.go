@@ -73,12 +73,13 @@ func messageActions(h *Host) (model.MessageActions, bool) {
 	return ma, ok
 }
 
-// canReactIn reports whether m can get a reaction from us here.
+// canReactIn reports whether m can get a reaction from us here (not in a
+// group we left or with a contact we blocked: view.CanReact).
 func canReactIn(h *Host, chat model.Chat, m model.Message) bool {
 	if _, ok := messageActions(h); !ok {
 		return false
 	}
-	return view.CanReact(m, chat)
+	return view.CanReact(m, chat, sendLockFor(h, chat.ID))
 }
 
 // sameReaction reports whether a and b are the same reaction, ignoring

@@ -121,3 +121,67 @@ func TestEditPinMenuHiddenAdminsOnly(t *testing.T) {
 		}},
 	)...)
 }
+
+// reactLockBackend is lockMenuBackend whose direct chats are all blocked
+// (model.Blocker).
+type reactLockBackend struct{ *lockMenuBackend }
+
+func (reactLockBackend) SetBlocked(context.Context, string, bool) error { return nil }
+func (reactLockBackend) IsBlocked(context.Context, string) (bool, error) {
+	return true, nil
+}
+func (reactLockBackend) ReportChat(context.Context, string) error { return nil }
+
+// Reactions follow the lock reason: kept in an admins-only group, hidden
+// in a group we left and with a contact we blocked, back on unblock.
+func TestReactMenuByLockReason(t *testing.T) {
+	isolateExtensions(t)
+	registerSendLock()
+	registerReactions()
+	const grp, bob = "grp@g.us", "bob@s.whatsapp.net"
+	lb, peer, _ := lockMenuFixture(model.GroupInfo{JID: grp, SelfIsMember: true, Announce: true})
+	b := reactLockBackend{lb}
+	lockIs := func(r sendLockReason) func(u *ui) bool {
+		return func(u *ui) bool { l := sendLockOf(u.c.host()); return l != nil && l.shown == r && !l.failed }
+	}
+	reactShown := func(u *ui, id string) bool { return slices.Contains(shownActions(u, id), reactActionID) }
+	bobMsg := lb.msgs[bob][len(lb.msgs[bob])-1].ID
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen(grp),
+		uiStep{"admins only", lockIs(lockAdminsOnly)},
+		uiStep{"react kept", func(u *ui) bool { return reactShown(u, peer.ID) }},
+		uiStep{"left", func(u *ui) bool {
+			info := model.GroupInfo{JID: grp}
+			b.events <- model.Event{Type: model.EventGroupUpdate, ChatID: grp, Group: &info}
+			return true
+		}},
+		uiStep{"left lock", lockIs(lockLeft)},
+		uiStep{"no react when left", func(u *ui) bool {
+			h := u.c.host()
+			chat, _ := h.OpenChat()
+			m, _ := h.Message(grp, peer.ID)
+			if reactShown(u, peer.ID) || canReactIn(h, chat, m) {
+				t.Fatal("react offered in a group we left")
+			}
+			if sendLockFor(h, grp) != lockLeft || sendLockFor(h, bob) != lockNone || sendLockFor(h, "") != lockNone || sendLockFor(nil, grp) != lockNone {
+				t.Fatal("sendLockFor")
+			}
+			return true
+		}},
+		stepOpen(bob),
+		uiStep{"blocked lock", lockIs(lockBlocked)},
+		uiStep{"no react when blocked", func(u *ui) bool {
+			if ids := shownActions(u, bobMsg); ids == nil || slices.Contains(ids, reactActionID) {
+				t.Fatalf("react offered to a blocked contact: %v", ids)
+			}
+			return true
+		}},
+		uiStep{"unblock", func(u *ui) bool {
+			b.events <- model.Event{Type: model.EventBlockChanged, JID: bob, Enabled: false}
+			return true
+		}},
+		uiStep{"unlocked", lockIs(lockNone)},
+		uiStep{"react back", func(u *ui) bool { return reactShown(u, bobMsg) }},
+	)...)
+}
