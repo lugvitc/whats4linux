@@ -782,3 +782,118 @@ func TestWindowEdgeCases(t *testing.T) {
 	close(gate)
 	h.pump(1)
 }
+
+// ---- review: detached windows and late results ----
+
+// A send's result that lands after a search window opened (the send began
+// while attached) is not appended to the detached window: newer paging
+// would start after it and the history between the window and the sent
+// message would never load. Paging brings it in order.
+func TestSentResultWhileDetachedWaitsForPaging(t *testing.T) {
+	h, _, b := windowSetup(t, 0)
+	gate := make(chan struct{})
+	b.send = func(chatID, text string) (model.Message, error) {
+		<-gate
+		m := model.Message{ID: "s1", ChatID: chatID, FromMe: true, At: h.now.Add(time.Hour), Kind: model.KindText, Text: text, Status: model.StatusFailed}
+		b.add(m)
+		return m, nil
+	}
+	if !h.k.send("hi") { // attached: nothing to return from
+		t.Fatal("send refused")
+	}
+	h.k.showWindow("a0100", nil2(t))
+	h.pump(1) // the window
+	if !h.k.hasNewer {
+		t.Fatal("not detached")
+	}
+	calls := len(h.s.rows)
+	close(gate)
+	h.pump(1) // the send result
+	if h.k.has("s1") || len(h.s.rows) != calls {
+		t.Fatalf("send result shown in the detached window: %v", msgIDs(h.s.last(t).rows)[50:])
+	}
+	if !h.k.hasNewer {
+		t.Fatal("send result reattached the window")
+	}
+	for h.k.hasNewer {
+		if !h.k.loadNewer() {
+			t.Fatal("newer paging stuck")
+		}
+		h.pump(1)
+	}
+	if h.k.refreshAgain {
+		h.pump(1) // the reconciling refresh
+	}
+	h.noPending()
+	ids := msgIDs(h.s.last(t).rows)
+	if len(ids) != 226 || ids[0] != "a0075" || ids[len(ids)-2] != "a0299" || ids[len(ids)-1] != "s1" {
+		t.Fatalf("timeline %d ids [%s..%s]", len(ids), ids[0], ids[len(ids)-1])
+	}
+	for i := 1; i < len(ids)-1; i++ {
+		if ids[i] != fmt.Sprintf("a%04d", 75+i) {
+			t.Fatalf("hole at %d: %s", i, ids[i])
+		}
+	}
+}
+
+// A send result for a message inside the window's range (or already
+// shown) is updated in place and does not pull the window to the bottom.
+func TestSentResultInsideWindowInPlace(t *testing.T) {
+	h, _, b := windowSetup(t, 0)
+	h.k.showWindow("a0100", nil2(t))
+	h.pump(1)
+	at := rowByID(t, h.s.last(t).rows, "a0110").At.Add(time.Second)
+	m := model.Message{ID: "s2", ChatID: chatA.ID, FromMe: true, At: at, Kind: model.KindText, Text: "x", Status: model.StatusSent}
+	b.add(m)
+	h.k.sent(h.k.gen, chatA.ID, "x", m, nil)
+	if got := h.s.last(t); !h.k.has("s2") || got.upd != updInPlace {
+		t.Fatalf("in-range send result: shown %v upd %v", h.k.has("s2"), got.upd)
+	}
+	// Attached: the result appends and follows the bottom.
+	h2, _, _ := windowSetup(t, 0)
+	m2 := model.Message{ID: "s3", ChatID: chatA.ID, FromMe: true, At: h2.now.Add(time.Hour), Kind: model.KindText, Status: model.StatusSent}
+	h2.k.sent(h2.k.gen, chatA.ID, "x", m2, nil)
+	if got := h2.s.last(t); got.upd != updSent || msgIDs(got.rows)[len(msgIDs(got.rows))-1] != "s3" {
+		t.Fatalf("attached send result upd %v", got.upd)
+	}
+}
+
+// A row that lands after the window's end without paging (a message of
+// the window retimed by its send's server time) does not move the newer
+// paging cursor: the messages between the window's end and it still load.
+func TestStrayRowKeepsNewerCursor(t *testing.T) {
+	h, _, b := windowSetup(t, 0)
+	h.k.showWindow("a0100", nil2(t))
+	h.pump(1)
+	re := rowByID(t, h.s.last(t).rows, "a0110")
+	re.At = h.now.Add(2 * time.Hour) // after every stored message
+	h.k.apply(model.Event{Type: model.EventMessageUpdate, Message: &re})
+	if ids := msgIDs(h.s.last(t).rows); ids[len(ids)-1] != "a0110" {
+		t.Fatalf("retimed row not at the end: %v", ids[len(ids)-2:])
+	}
+	// A live message between the window's end and the stray row is not
+	// shown either: it is after the window.
+	in := model.Message{ID: "live1", ChatID: chatA.ID, SenderID: chatA.ID, At: h.now.Add(time.Hour), Kind: model.KindText, Text: "x"}
+	b.add(in)
+	h.k.apply(model.Event{Type: model.EventNewMessage, Message: &in})
+	if h.k.has("live1") {
+		t.Fatal("live message after the window's end shown")
+	}
+	if !h.k.loadNewer() {
+		t.Fatal("no newer page")
+	}
+	h.pump(1)
+	if _, a, _ := b.counts(); a != 1 || b.afters[0].ID != "a0125" {
+		t.Fatalf("newer cursor %v, want after a0125", b.afters)
+	}
+	if !h.k.has("a0126") || !h.k.has("a0175") {
+		t.Fatal("history after the window's end not loaded")
+	}
+	if !h.k.loadNewer() {
+		t.Fatal("no second newer page")
+	}
+	h.pump(1)
+	if b.afters[1].ID != "a0175" {
+		t.Fatalf("second newer cursor %v", b.afters[1])
+	}
+}
