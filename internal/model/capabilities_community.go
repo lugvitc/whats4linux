@@ -7,8 +7,12 @@ import (
 
 // Community is an entry of the communities list.
 type Community struct {
-	JID, Name  string
-	GroupCount int // linked groups known locally
+	JID, Name string
+	// GroupCount is the number of groups linked to the community without
+	// its announcement group (WhatsApp's own count), the same groups the
+	// community home lists (CommunityDetails.Groups, joined and joinable)
+	// once they are known; until then the groups known locally.
+	GroupCount int
 }
 
 // CommunityGroup is a group linked to a community. IsJoined: we are a
@@ -24,7 +28,7 @@ type CommunityGroup struct {
 type CommunityDetails struct {
 	JID, Name, Topic string
 	CreatedAt        time.Time
-	MemberCount      int
+	MemberCount      int             // community members (its announcement group's size); 0 = unknown
 	Announcement     *CommunityGroup // nil = none known
 	Groups           []CommunityGroup
 }

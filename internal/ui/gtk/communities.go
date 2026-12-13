@@ -429,6 +429,20 @@ func (t *communitiesTab) pictureUpdated(jid string) {
 	}
 }
 
+// groupCountKnown shows n linked groups in community jid's row: the home's
+// live details (joined and joinable groups, not the announcement group),
+// so the row agrees with the home before the next list load brings the
+// backend's count. Unlisted communities are ignored.
+func (t *communitiesTab) groupCountKnown(jid string, n int) {
+	r := t.rows[jid]
+	if r == nil || r.c.GroupCount == n {
+		return
+	}
+	c := r.c
+	c.GroupCount = n
+	r.set(c)
+}
+
 // reset forgets the account's communities (logout).
 func (t *communitiesTab) reset() {
 	t.stopLoad()

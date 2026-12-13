@@ -22,7 +22,8 @@ func TestListCommunities(t *testing.T) {
 	b.storeGroup("s1@g.us", "Chess", jid("p1@g.us"), false, false)
 	b.storeGroup("s2@g.us", "", jid("p1@g.us"), false, true)
 	list, err := b.ListCommunities(ctx)
-	want := []model.Community{{JID: "p1@g.us", Name: "alpha", GroupCount: 2}, {JID: "p2@g.us", Name: "Zeta 🌍"}}
+	// The announcement group (s2) is not counted, as in WhatsApp.
+	want := []model.Community{{JID: "p1@g.us", Name: "alpha", GroupCount: 1}, {JID: "p2@g.us", Name: "Zeta 🌍"}}
 	if err != nil || len(list) != 2 || list[0] != want[0] || list[1] != want[1] {
 		t.Fatalf("list %+v %v", list, err)
 	}
@@ -41,8 +42,12 @@ func TestCommunityInfo(t *testing.T) {
 	b, fk := newPairedFake(t)
 	created := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
 	fk.groupInfo = func(_ context.Context, j types.JID) (*types.GroupInfo, error) {
+		if j.User == "a" { // the announcement group: every member is in it
+			return &types.GroupInfo{JID: j, ParticipantCount: 42}, nil
+		}
+		// The parent's participants are only its admins (or just us).
 		return &types.GroupInfo{JID: j, GroupName: types.GroupName{Name: "Club"}, GroupTopic: types.GroupTopic{Topic: "Chess \xff"},
-			GroupCreated: created, ParticipantCount: 42}, nil
+			GroupCreated: created, ParticipantCount: 1}, nil
 	}
 	fk.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
 		return []*types.GroupLinkTarget{

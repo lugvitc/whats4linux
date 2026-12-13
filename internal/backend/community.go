@@ -13,9 +13,13 @@ import (
 
 // CommunitySummary is an entry of the communities list.
 type CommunitySummary struct {
-	JID        string
-	Name       string
-	GroupCount int // linked groups known locally
+	JID  string
+	Name string
+	// GroupCount is the number of groups linked to the community, without
+	// its announcement group (as WhatsApp counts): the last live list
+	// (communityCounts, joined and joinable groups, as the home shows),
+	// else the stored rows (the groups we are in).
+	GroupCount int
 }
 
 // CommunityGroup is a group linked to a community.
@@ -42,13 +46,18 @@ const (
 	announcementsGroupLabel = "Announcements"
 )
 
-// summarizeCommunities derives the communities list from stored chats.
-func summarizeCommunities(chats []model.Chat) []CommunitySummary {
+// summarizeCommunities derives the communities list from stored chats;
+// live maps a community to its live group count (communityCounts), which
+// wins over the stored rows. Announcement groups are never counted.
+func summarizeCommunities(chats []model.Chat, live map[string]int) []CommunitySummary {
 	count := map[string]int{}
 	for _, c := range chats {
-		if c.ParentJID != "" {
+		if c.ParentJID != "" && !c.IsDefaultSub {
 			count[c.ParentJID]++
 		}
+	}
+	for id, n := range live {
+		count[id] = n
 	}
 	var out []CommunitySummary
 	for _, c := range chats {
@@ -96,7 +105,8 @@ func (b *Backend) Communities(ctx context.Context) ([]CommunitySummary, error) {
 	if err != nil {
 		return nil, err
 	}
-	list := summarizeCommunities(chats)
+	counts := communityCountsOf(b.cur())
+	list := summarizeCommunities(chats, counts.snapshot())
 	if len(list) > 0 {
 		return list, nil
 	}
@@ -109,7 +119,7 @@ func (b *Backend) Communities(ctx context.Context) ([]CommunitySummary, error) {
 	if chats, err = b.st().Chats(); err != nil {
 		return nil, err
 	}
-	return summarizeCommunities(chats), nil
+	return summarizeCommunities(chats, counts.snapshot()), nil
 }
 
 // CommunityDetails returns a community's info and linked groups, live from
@@ -138,7 +148,7 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 			if info.Name != "" {
 				d.Name = validUTF8(info.Name)
 			}
-			d.Topic, d.MemberCount, d.CreatedAt = validUTF8(info.Topic), info.ParticipantCount, info.GroupCreated
+			d.Topic, d.CreatedAt = validUTF8(info.Topic), info.GroupCreated
 		}
 		if subs, err := client.GetSubGroups(ctx, jid); err == nil {
 			joined := b.joinedLookup(d.JID)
@@ -148,15 +158,39 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 					d.add(communityGroup(id, validUTF8(sg.Name), d.Name, sg.IsDefaultSubGroup, joined(id, sg.IsDefaultSubGroup)))
 				}
 			}
-			if d.MemberCount == 0 {
-				if members, err := client.GetLinkedGroupsParticipants(ctx, jid); err == nil {
-					d.MemberCount = len(members)
-				}
-			}
+			communityCountsOf(b.cur()).set(d.JID, len(d.Groups))
+			d.MemberCount = communityMemberCount(ctx, client, d.Announcement)
 			return d, nil
 		}
 	}
 	return d, b.addStoredGroups(&d)
+}
+
+// communityMemberCount is a community's member count: the size of its
+// announcement group, which every member of the community is in (what
+// WhatsApp shows). The parent group's own participants are only its admins
+// (or just us), and the linked-groups participants query may only cover
+// the groups we are in, so neither is used. 0 (unknown, not shown) without
+// an announcement group, when its info fails, or when it hides its
+// participants (incognito) and gives no size.
+func communityMemberCount(ctx context.Context, client waClient, ann *CommunityGroup) int {
+	if ann == nil {
+		return 0
+	}
+	j, err := parseJID(ann.JID)
+	if err != nil {
+		return 0
+	}
+	info, err := client.GetGroupInfo(ctx, j)
+	switch {
+	case err != nil || info == nil:
+		return 0
+	case info.ParticipantCount > 0:
+		return info.ParticipantCount
+	case info.IsIncognito:
+		return 0
+	}
+	return len(info.Participants)
 }
 
 // addStoredGroups adds the stored groups linked to community d.JID to d.

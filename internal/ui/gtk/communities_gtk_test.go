@@ -308,7 +308,7 @@ func TestCommunityHome(t *testing.T) {
 			if got := visibleCommunities(tab); !slices.Equal(got, []string{"Green Valley Residents"}) {
 				failf("rows %v", got)
 			}
-			expectLabels("row", tab.list, "4 groups")
+			expectLabels("row", tab.list, "5 groups") // 3 joined + 2 to join, as the home lists; not announcements
 			tab.order[0].row.Activate()
 			homeOpened = tab.home
 			if homeOpened == nil || contentPage(u) != communityHomeID || tab.selected != fake.M5CommunityID ||

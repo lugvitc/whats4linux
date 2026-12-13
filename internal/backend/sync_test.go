@@ -110,7 +110,7 @@ func TestChatKindsAndGroups(t *testing.T) {
 
 	ctx := context.Background()
 	list, err := b.Communities(ctx)
-	if err != nil || len(list) != 1 || list[0].GroupCount != 2 || list[0].Name != "Club" {
+	if err != nil || len(list) != 1 || list[0].GroupCount != 1 || list[0].Name != "Club" { // announcements not counted
 		t.Fatalf("communities %+v %v", list, err)
 	}
 	d, err := b.CommunityDetails(ctx, "parent@g.us")

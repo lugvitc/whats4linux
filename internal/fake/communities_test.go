@@ -30,8 +30,9 @@ func TestFakeCommunityUnjoined(t *testing.T) {
 	if unjoined != len(M5UnjoinedNames) || len(d.Groups) != 3+unjoined {
 		t.Fatalf("groups %+v", d.Groups)
 	}
-	// A linked group without a fixture group keeps its fixture flag and
-	// is not counted in the list.
+	// A linked group without a fixture group keeps its fixture flag. The
+	// list counts every linked group but the announcement group, joined
+	// or not (what the home shows).
 	b.mu.Lock()
 	b.x.communities[0].Groups = append(b.x.communities[0].Groups,
 		model.CommunityGroup{JID: "open@g.us", Name: "Open"},
@@ -46,10 +47,10 @@ func TestFakeCommunityUnjoined(t *testing.T) {
 		t.Fatalf("fixture flags %v", flags)
 	}
 	cs, _ := b.ListCommunities(bg)
-	if cs[0].GroupCount != 5 {
-		t.Fatalf("joined count %d", cs[0].GroupCount)
+	if cs[0].GroupCount != len(d.Groups) || len(d.Groups) != 3+len(M5UnjoinedNames)+2 {
+		t.Fatalf("count %d, home %d", cs[0].GroupCount, len(d.Groups))
 	}
-	// Leaving a linked group makes it unjoined and uncounted.
+	// Leaving a linked group makes it unjoined; it is still linked.
 	left := d.Groups[0].JID
 	if err := b.LeaveGroup(bg, left); err != nil {
 		t.Fatal(err)
@@ -60,7 +61,7 @@ func TestFakeCommunityUnjoined(t *testing.T) {
 			t.Fatal("left group still joined")
 		}
 	}
-	if cs, _ := b.ListCommunities(bg); cs[0].GroupCount != 4 {
+	if cs, _ := b.ListCommunities(bg); cs[0].GroupCount != len(d.Groups) {
 		t.Fatalf("count after leave %d", cs[0].GroupCount)
 	}
 }

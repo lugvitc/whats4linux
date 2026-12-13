@@ -90,12 +90,19 @@ func TestCommunityHelpers(t *testing.T) {
 		{ID: "a@g.us", ParentJID: "p1@g.us"},
 		{ID: "b@g.us", ParentJID: "p1@g.us"},
 		{ID: "c@g.us", ParentJID: "p2@g.us"},
+		{ID: "ann@g.us", ParentJID: "p2@g.us", IsDefaultSub: true}, // announcements: not counted
 		{ID: "d@g.us"},
 	}
-	got := summarizeCommunities(chats)
+	got := summarizeCommunities(chats, nil)
 	want := []CommunitySummary{{JID: "p1@g.us", Name: "alpha", GroupCount: 2}, {JID: "p2@g.us", Name: "Community", GroupCount: 1}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("summarize = %+v", got)
+	}
+	// Live counts win (zero included); one for an unlisted community adds nothing.
+	got = summarizeCommunities(chats, map[string]int{"p1@g.us": 0, "p2@g.us": 5, "x@g.us": 3})
+	want = []CommunitySummary{{JID: "p1@g.us", Name: "alpha"}, {JID: "p2@g.us", Name: "Community", GroupCount: 5}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("summarize live = %+v", got)
 	}
 	if g := communityGroup("x", "", "C", true, false); g.Name != "Announcements" {
 		t.Error("unnamed announcement")
