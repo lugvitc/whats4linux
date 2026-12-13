@@ -376,7 +376,7 @@ func TestMemProfile(t *testing.T) {
 	}
 	settledFor := func(u *ui, since *time.Time, extra bool) bool {
 		h := u.c.host()
-		if !extra || !mediaLoaderFor(h).Idle() || !mediaDownloadsFor(h).Settled() {
+		if !extra || !mediaLoaderFor(h).Idle() || !mediaDownloadsFor(h).Settled() || !visiblePartsSettled(h) {
 			*since = time.Time{}
 			return false
 		}
