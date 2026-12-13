@@ -74,9 +74,11 @@ func closeOtherPopover(p *gtk.Popover) {
 }
 
 // guardPopover hides p when GDK refuses to map it, closes it when its
-// parent is unmapped and tracks it as the open popover. It returns p.
+// parent is unmapped and tracks it as the open popover; the menu items of
+// a popover menu get their labels as names (a11y_menu.go). It returns p.
 func guardPopover(p *gtk.Popover) *gtk.Popover {
 	if p != nil {
+		p.Connect("show", popoverNameItems)
 		p.ConnectAfter("show", popoverShown)
 		p.ConnectAfter("unmap", popoverUnmapped)
 		p.ConnectAfter("hide", popoverHidden)
