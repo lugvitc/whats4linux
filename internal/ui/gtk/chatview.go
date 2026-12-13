@@ -86,6 +86,8 @@ type ChatView struct {
 	highlight     string // row key highlighted by JumpToMessage
 	highlightStop func()
 
+	detached bool // the timeline is a window not reaching the newest message
+
 	pending map[string]*pendingSend // held sends in flight, by chat (sendflow.go)
 }
 
@@ -523,6 +525,10 @@ func (v *ChatView) setTyping(text string) {
 }
 
 func (v *ChatView) namesChanged() { v.restyle() }
+
+// setDetached records that the timeline is a window not reaching the
+// newest message.
+func (v *ChatView) setDetached(detached bool) { v.detached = detached }
 
 // rebind re-renders the row of key if it is on screen.
 func (v *ChatView) rebind(key string) {
