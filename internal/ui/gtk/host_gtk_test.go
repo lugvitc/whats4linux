@@ -7,6 +7,7 @@ package gtkui
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -124,6 +125,10 @@ func runUISteps(t *testing.T, b model.Backend, opts Options, steps ...uiStep) {
 	exit := 0
 	var failure string
 	app.ConnectActivate(func() {
+		w, h, forced := testWindowSize()
+		if forced {
+			opts.Width, opts.Height = w, h
+		}
 		u, err := newUI(app, b, opts, &exit)
 		if err != nil {
 			failure = err.Error()
@@ -131,6 +136,10 @@ func runUISteps(t *testing.T, b model.Backend, opts Options, steps ...uiStep) {
 			return
 		}
 		app.ConnectShutdown(u.shutdown)
+		if forced {
+			u.window.SetResizable(false)
+			u.pages.SetSizeRequest(w, h)
+		}
 		i := 0
 		deadline := time.Now().Add(10 * time.Second)
 		coreglib.TimeoutAdd(20, func() bool {
@@ -166,6 +175,18 @@ func runUISteps(t *testing.T, b model.Backend, opts Options, steps ...uiStep) {
 	if failure != "" {
 		t.Fatal(failure)
 	}
+}
+
+// testWindowSize is W4L_TEST_WINDOW ("975x700"): runUISteps then pins
+// its windows to that size whatever the compositor would grant (a
+// fixed-size, non-resizable window is floated by tiling WMs, as for
+// screenshots). Display tests must pass at any window size; this runs
+// them at chosen ones.
+func testWindowSize() (w, h int, ok bool) {
+	if _, err := fmt.Sscanf(os.Getenv("W4L_TEST_WINDOW"), "%dx%d", &w, &h); err != nil || w <= 0 || h <= 0 {
+		return 0, 0, false
+	}
+	return w, h, true
 }
 
 // testFailure is set by failf inside main-loop callbacks (t.Fatal must
