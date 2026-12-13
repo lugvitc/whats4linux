@@ -353,9 +353,10 @@ func TestGIFPlaysAndStops(t *testing.T) {
 	if v.pb.done || gifBudget.InUse() != before+1 {
 		t.Fatal("replay did not restart the count or take a slot")
 	}
-	// Recycling releases the stream (at the next idle) and the slot.
+	// Recycling releases the stream (at the next idle: wait for it, a
+	// frame can take longer than any fixed pump) and the slot.
 	v.Unbind()
-	pumpFor(50 * time.Millisecond)
+	pumpWithin(t, "unbound GIF released", 5*time.Second, func() bool { return s.released })
 	if !s.released || gifBudget.InUse() != before {
 		t.Fatalf("unbind: released %v, budget %d", s.released, gifBudget.InUse())
 	}
@@ -461,14 +462,26 @@ func TestGIFStopsAfterLoops(t *testing.T) {
 		t.Fatal("parked stream kept for expired media")
 	}
 
-	// Recycling everything: nothing left playing, every slot back.
+	// Recycling everything: nothing left playing, every slot back. Parked
+	// streams are dropped from an idle callback, which runs after pending
+	// redraws: one slow frame outlasted the fixed 50 ms pump this waited
+	// before (the remapped GIF's stream "survived"). Only this test's GIFs
+	// count: newPlayerStream is process-wide.
 	for _, v := range parts {
 		v.Unbind()
 	}
-	pumpFor(50 * time.Millisecond)
+	ours := func(s *mediaStream) bool { return s.Path() == "/g.webm" }
+	pumpWithin(t, "unbound streams released", 5*time.Second, func() bool {
+		for _, s := range *made {
+			if ours(s) && !s.released {
+				return false
+			}
+		}
+		return true
+	})
 	for _, s := range *made {
-		if !s.released {
-			t.Fatal("a stream survived unbind")
+		if !ours(s) {
+			t.Logf("a stream for %s started during the test (not ours)", s.Path())
 		}
 	}
 	if gifBudget.InUse() != before {
@@ -614,10 +627,7 @@ func TestAudioPartRecycle(t *testing.T) {
 	if s2.released {
 		t.Fatal("released before the idle")
 	}
-	pumpFor(30 * time.Millisecond)
-	if !s2.released {
-		t.Fatal("chat switch kept the stream")
-	}
+	pumpWithin(t, "chat switch released the stream", 5*time.Second, func() bool { return s2.released })
 	// Seeking before prepared keeps the position for later.
 	row.bind(msgRow(m), false)
 	a.seekTo(0.25)
