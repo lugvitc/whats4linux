@@ -118,11 +118,14 @@ func (p *businessCardPart) Root() gtk.Widgetter { return p.root }
 func (p *businessCardPart) Bind(b BubbleBinding) bool {
 	p.Unbind()
 	c := b.Msg.Card
-	if c == nil || b.Msg.Deleted || b.Msg.Kind == model.KindDeleted || (c.Footer == "" && len(c.Actions) == 0) {
+	if c == nil || b.Msg.Deleted || b.Msg.Kind == model.KindDeleted {
+		return false
+	}
+	footer := businessCardText(c.Footer, true)
+	if footer == "" && len(c.Actions) == 0 {
 		return false
 	}
 	p.bound, p.chat, p.msg = true, b.Chat, b.Msg
-	footer := businessCardText(c.Footer, true)
 	p.footer.SetText(footer)
 	p.footer.SetVisible(footer != "")
 	section := ""
