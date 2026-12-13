@@ -30,6 +30,7 @@ type chatList struct {
 	shown     []string              // IDs in the GTK model, in order
 	shownChat map[string]model.Chat // chat value each shown row was bound with
 	shownSel  string                // selection the shown rows were bound with
+	shownArch bool                  // view (archived or main) the shown rows were bound in
 
 	transient map[string]model.Chat // entries opened by Host.SelectChat, not from the backend (transient.go)
 }
@@ -296,23 +297,35 @@ func (l *chatList) endOp(id string, f chatField, seq int, failed bool) bool {
 
 // visible returns the IDs the list should show, in order: the main list
 // hides archived chats, the archived view shows only them (React
-// useChatStore.ts useFilteredChatIds(showArchived)).
+// useChatStore.ts useFilteredChatIds(showArchived)). Like WhatsApp, a
+// search in the main list also finds archived chats, listed after the
+// other matches and tagged (archivedTag).
 func (l *chatList) visible() []string {
 	filtered := view.FilterChats(l.chats, l.query)
 	ids := make([]string, 0, len(filtered))
 	seen := make(map[string]struct{}, len(filtered))
-	for _, c := range filtered {
-		if c.Archived != l.archived {
-			continue
+	add := func(archived bool) {
+		for _, c := range filtered {
+			if c.Archived != archived {
+				continue
+			}
+			if _, dup := seen[c.ID]; dup {
+				continue
+			}
+			seen[c.ID] = struct{}{}
+			ids = append(ids, c.ID)
 		}
-		if _, dup := seen[c.ID]; dup {
-			continue
-		}
-		seen[c.ID] = struct{}{}
-		ids = append(ids, c.ID)
+	}
+	add(l.archived)
+	if !l.archived && l.query != "" {
+		add(true)
 	}
 	return ids
 }
+
+// archivedTag reports whether c's row is tagged "Archived": an archived
+// chat found by a search of the main list.
+func (l *chatList) archivedTag(c model.Chat) bool { return c.Archived && !l.archived }
 
 // diff computes the splice turning the shown IDs into the visible ones and
 // records the new state as shown. Unchanged rows at both ends are kept;
@@ -320,7 +333,8 @@ func (l *chatList) visible() []string {
 func (l *chatList) diff() listSplice {
 	next := l.visible()
 	dirty := func(id string) bool {
-		return !view.SameChat(l.shownChat[id], l.byID[id]) || (id == l.selected) != (id == l.shownSel)
+		return !view.SameChat(l.shownChat[id], l.byID[id]) || (id == l.selected) != (id == l.shownSel) ||
+			l.archived != l.shownArch // the archived tag depends on the view
 	}
 	old := l.shown
 	pre := 0
@@ -342,7 +356,7 @@ func (l *chatList) diff() listSplice {
 	for _, id := range next {
 		l.shownChat[id] = l.byID[id]
 	}
-	l.shownSel = l.selected
+	l.shownSel, l.shownArch = l.selected, l.archived
 	return sp
 }
 

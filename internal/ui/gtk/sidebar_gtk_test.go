@@ -264,7 +264,7 @@ func TestChatRowBind(t *testing.T) {
 		LastMessage: "line one\nline two", LastAt: chatT0.Add(-time.Hour), Unread: 128,
 		Pinned: true, Muted: true,
 	}
-	r.bind(chat, true, chatT0)
+	r.bind(chat, true, false, chatT0)
 	if r.name.Text() != "Dev Team" || r.time.Text() != "11:00" {
 		t.Fatalf("name/time = %q %q", r.name.Text(), r.time.Text())
 	}
@@ -285,7 +285,7 @@ func TestChatRowBind(t *testing.T) {
 	}
 
 	// Rebinding to a read, unpinned, unmuted, unselected chat clears all of it.
-	r.bind(model.Chat{ID: "a@s", Name: "Alice", LastMessage: "hi"}, false, chatT0)
+	r.bind(model.Chat{ID: "a@s", Name: "Alice", LastMessage: "hi"}, false, false, chatT0)
 	if r.badge.IsVisible() || r.pin.IsVisible() || r.muted.IsVisible() {
 		t.Fatal("stale badge/pin/muted")
 	}
@@ -298,7 +298,7 @@ func TestChatRowBind(t *testing.T) {
 
 	// Same chat again keeps the avatar (no reload).
 	gen := r.avatar.gen
-	r.bind(model.Chat{ID: "a@s", Name: "Alice", Unread: 1}, false, chatT0)
+	r.bind(model.Chat{ID: "a@s", Name: "Alice", Unread: 1}, false, false, chatT0)
 	if r.avatar.gen != gen {
 		t.Fatal("avatar reloaded for unchanged chat")
 	}
