@@ -135,7 +135,7 @@ func TestChatKindsAndGroups(t *testing.T) {
 		t.Fatalf("chats %+v", chats)
 	}
 	channels, err := b.ListChannels(ctx)
-	if err != nil || len(channels) != 1 || channels[0].Name != "1" {
+	if err != nil || len(channels) != 1 || channels[0].Name != "Channel" { // unnamed: never the number
 		t.Fatalf("channels %+v %v", channels, err)
 	}
 	// Offline Communities returns what is stored, even when empty.

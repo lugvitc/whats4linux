@@ -297,7 +297,8 @@ func TestListChannelsFetchesNames(t *testing.T) {
 	for _, c := range list {
 		names[c.ID] = c.Name
 	}
-	if names["1@newsletter"] != "Fetched" || names["2@newsletter"] != "2" || names["3@newsletter"] != "Known" {
+	// An unknown name is "Channel", never the JID's number.
+	if names["1@newsletter"] != "Fetched" || names["2@newsletter"] != "Channel" || names["3@newsletter"] != "Known" {
 		t.Fatalf("names %v", names)
 	}
 	if c := mustChat(t, b, "1@newsletter"); c.Name != "Fetched" {

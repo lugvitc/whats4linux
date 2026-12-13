@@ -5,9 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
-	"github.com/lugvitc/whats4linux/internal/store"
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/types"
 )
@@ -67,13 +68,29 @@ func (b *Backend) displayName(jidStr string, names map[string]string) string {
 	return name
 }
 
-// resolveChat fills the UI-facing names of a stored chat: the contact name
-// of direct chats without one, a fallback for unnamed groups, and the
-// last sender's display name instead of its JID.
+// blankName reports whether name shows nothing: only white space, control
+// and format characters (zero-width, bidi marks) and variation selectors.
+func blankName(name string) bool {
+	for _, r := range name {
+		if !unicode.IsSpace(r) && !unicode.IsControl(r) && !unicode.Is(unicode.Cf, r) &&
+			!unicode.Is(unicode.Variation_Selector, r) {
+			return false
+		}
+	}
+	return true
+}
+
+// resolveChat fills the UI-facing names of a stored chat without a
+// (visible) one: the contact name of direct chats, "Channel" for channels
+// (never the JID's number: a suspended channel's metadata has no name), the
+// JID's user part for groups; and the last sender's display name instead of
+// its JID.
 func (b *Backend) resolveChat(c model.Chat, names map[string]string) model.Chat {
-	if c.Name == "" {
+	if blankName(c.Name) {
 		if c.Kind == model.ChatDirect {
 			c.Name = b.displayName(c.ID, names)
+		} else if c.Kind == model.ChatNewsletter {
+			c.Name = i18n.T("Channel")
 		} else if j, err := types.ParseJID(c.ID); err == nil && j.User != "" {
 			c.Name = j.User
 		} else {
@@ -171,15 +188,9 @@ func (b *Backend) ListChannels(ctx context.Context) ([]model.Chat, error) {
 		if c.Kind != model.ChatNewsletter || !st.shows(c.ID) {
 			continue
 		}
-		if wc := b.client(); c.Name == "" && wc != nil && wc.IsConnected() {
-			if j, err := types.ParseJID(c.ID); err == nil {
-				if info, err := wc.GetNewsletterInfo(ctx, j); err == nil && info != nil && info.ThreadMeta.Name.Text != "" {
-					name := validUTF8(info.ThreadMeta.Name.Text)
-					if err := b.st().UpsertChat(store.ChatPatch{JID: c.ID, Name: &name}); err != nil {
-						b.log.Warnf("store channel name %s: %v", c.ID, err)
-					}
-					c.Name = name
-				}
+		if wc := b.client(); blankName(c.Name) && wc != nil && wc.IsConnected() && st.nameDue(c.ID, b.clock()) {
+			if name := b.fetchChannelName(ctx, wc, c.ID); name != "" {
+				c.Name = name
 			}
 		}
 		out = append(out, b.resolveChat(c, nil))
