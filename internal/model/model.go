@@ -84,6 +84,11 @@ type Chat struct {
 	// MarkedUnread: marked unread on a device (chats.marked_unread); the UI
 	// shows a dot when Unread == 0.
 	MarkedUnread bool
+	// LastFileName is the last message's document file name and LastGIF
+	// whether it is a video played as a GIF (its media row; ""/false when
+	// none or revoked): chat-list preview labels.
+	LastFileName string
+	LastGIF      bool
 }
 
 // Message is a single chat message.

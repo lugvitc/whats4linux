@@ -227,9 +227,11 @@ func scanChats(ctx context.Context, q queryer, where string, args []any) ([]mode
 		c.unread_count, CASE WHEN c.hid THEN COALESCE(m.ts, 0) ELSE c.last_activity END AS activity,
 		COALESCE(c.marked_unread, 0),
 		COALESCE(m.text, ''), COALESCE(m.kind, 0), COALESCE(m.sender_jid, ''), COALESCE(m.from_me, 0),
-		COALESCE(m.status, 0), COALESCE(m.deleted, 0)
+		COALESCE(m.status, 0), COALESCE(m.deleted, 0),
+		COALESCE(mm.file_name, ''), COALESCE(mm.gif_playback, 0)
 		FROM `+previewChats(where)+`
 		LEFT JOIN messages m ON m.chat_jid = c.jid AND m.id = c.last_id
+		LEFT JOIN message_media mm ON mm.chat_jid = c.jid AND mm.message_id = c.last_id
 		ORDER BY c.archived ASC, c.pinned_at DESC, activity DESC, c.jid ASC`, args...)
 	if err != nil {
 		return nil, err
@@ -239,17 +241,23 @@ func scanChats(ctx context.Context, q queryer, where string, args []any) ([]mode
 	var out []model.Chat
 	for rows.Next() {
 		var c model.Chat
-		var isParent, isDefaultSub, archived, fromMe, deleted, marked int
+		var isParent, isDefaultSub, archived, fromMe, deleted, marked, gif int
 		var pinnedAt, mutedUntil, lastActivity int64
 		var sender string
 		if err := rows.Scan(&c.ID, &c.Kind, &c.Name, &c.ParentJID, &isParent, &isDefaultSub,
 			&pinnedAt, &archived, &mutedUntil, &c.Unread, &lastActivity, &marked,
-			&c.LastMessage, &c.LastKind, &sender, &fromMe, &c.LastStatus, &deleted); err != nil {
+			&c.LastMessage, &c.LastKind, &sender, &fromMe, &c.LastStatus, &deleted,
+			&c.LastFileName, &gif); err != nil {
 			return nil, err
 		}
 		if deleted != 0 {
 			c.LastKind, c.LastMessage = model.KindDeleted, ""
 		}
+		// Only a document's name and a video's GIF flag are preview labels.
+		if c.LastKind != model.KindDocument {
+			c.LastFileName = ""
+		}
+		c.LastGIF = gif != 0 && c.LastKind == model.KindVideo
 		c.IsParent, c.IsDefaultSub, c.Archived, c.LastFromMe = isParent != 0, isDefaultSub != 0, archived != 0, fromMe != 0
 		c.MarkedUnread = marked != 0
 		if pinnedAt != 0 {
