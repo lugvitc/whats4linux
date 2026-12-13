@@ -176,7 +176,7 @@ func (lb *lightbox) decodeFull(path string) {
 		return
 	}
 	vw, vh := lb.viewport()
-	bw, bh := lightboxDecodeBox(vw, vh, lb.scale())
+	bw, bh := lightboxDecodeBox(vw, vh, lb.scale(), lb.z.Scale)
 	req := imageRequest{Path: path, W: bw, H: bh, Scale: 1, Fit: fitContain}
 	if lb.tex == nil {
 		lb.setBusy(true, 0)
@@ -205,12 +205,12 @@ func (lb *lightbox) decodeFull(path string) {
 }
 
 // redecodeGrowth is how much larger the decode box must get (a larger
-// window or a higher scale factor) before the full picture is decoded
-// again: 25 % on a side the last decode filled.
+// window, a higher scale factor or zooming in) before the full picture is
+// decoded again: 25 % on a side the last decode filled.
 const redecodeGrowth = 1.25
 
 // maybeRedecode decodes the shown full picture again when the viewport
-// grew enough that the last decode, limited by its box, is now too
+// (or the zoom) grew enough that the last decode, limited by its box, is now too
 // small. Bounded: the box never exceeds maxLightboxDecode, the current
 // picture stays shown meanwhile, and only one decode runs at a time.
 func (lb *lightbox) maybeRedecode(vw, vh int) {
@@ -218,7 +218,7 @@ func (lb *lightbox) maybeRedecode(vw, vh int) {
 	if !lb.full || !lb.fullDone || lb.fullPath == "" || t == nil || lb.loader == nil {
 		return
 	}
-	bw, bh := lightboxDecodeBox(vw, vh, lb.scale())
+	bw, bh := lightboxDecodeBox(vw, vh, lb.scale(), lb.z.Scale)
 	old := lb.fullBox
 	limitedW, limitedH := t.W >= old[0], t.H >= old[1] // fitContain filled that side
 	grewW := float64(bw) >= float64(old[0])*redecodeGrowth

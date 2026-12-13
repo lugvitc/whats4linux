@@ -746,13 +746,13 @@ func TestLightboxRedecodesOnGrowth(t *testing.T) {
 	h := mediaContext(fb).host()
 	lb, _ := testLightboxWin(t, h, fake.M4ChatID, m4Message(t, fb, fake.M4ChatID, fake.M4MsgImage))
 	pumpUntil(t, "full picture", func() bool { return lb.full && lb.settled() })
-	// A tiny stage: decoded again (Retry) at a small box (4× the stage
-	// at the window's scale), the picture (640×360) is limited by it.
+	// A tiny stage: decoded again (Retry) at a small box (the stage at
+	// the window's scale), the picture (640×360) is limited by it.
 	lb.root.SetSizeRequest(40, 40)
 	waitStage(t, lb, 40, 40)
 	lb.reload()
 	pumpUntil(t, "small decode", func() bool { return lb.full && lb.settled() })
-	bw, bh := lightboxDecodeBox(40, 40, lb.scale())
+	bw, bh := lightboxDecodeBox(40, 40, lb.scale(), lb.z.Scale)
 	if bw >= 640 {
 		t.Skipf("scale %d: the smallest box does not limit the picture", lb.scale())
 	}
@@ -760,8 +760,8 @@ func TestLightboxRedecodesOnGrowth(t *testing.T) {
 		t.Fatalf("small decode %d×%d box %v want %d", lb.tex.W, lb.tex.H, lb.fullBox, bw)
 	}
 	// Grown a little (< 25 %): kept.
-	lb.root.SetSizeRequest(44, 44)
-	waitStage(t, lb, 44, 44)
+	lb.root.SetSizeRequest(48, 48)
+	waitStage(t, lb, 48, 48)
 	if !lb.fullDone || lb.fullBox != [2]int{bw, bh} {
 		t.Fatalf("redecoded on small growth: %v", lb.fullBox)
 	}
@@ -779,6 +779,33 @@ func TestLightboxRedecodesOnGrowth(t *testing.T) {
 	if !lb.fullDone || lb.fullBox != box {
 		t.Fatal("redecoded a picture its box did not limit")
 	}
+}
+
+// The full picture is decoded for the fitted view first; zooming in
+// decodes it again at the size the zoom shows (the fitted texture stays
+// shown meanwhile).
+func TestLightboxZoomRedecodes(t *testing.T) {
+	testUI(t)
+	registerLightboxForTest(t)
+	fb := lbFake(t)
+	h := mediaContext(fb).host()
+	lb, _ := testLightboxWin(t, h, fake.M4ChatID, m4Message(t, fb, fake.M4ChatID, fake.M4MsgImage))
+	pumpUntil(t, "full picture", func() bool { return lb.full && lb.settled() })
+	lb.root.SetSizeRequest(160, 160)
+	waitStage(t, lb, 160, 160)
+	lb.reload()
+	pumpUntil(t, "fitted decode", func() bool { return lb.full && lb.settled() })
+	if s := lb.scale(); 160*s >= 640 {
+		t.Skipf("scale %d: the fitted box does not limit the picture", s)
+	}
+	if fit := lb.tex.W; fit >= 640 {
+		t.Fatalf("fitted decode %d wide: decoded for the largest zoom up front", fit)
+	}
+	lb.zoomCentre(maxZoom)
+	if lb.tex == nil {
+		t.Fatal("picture dropped while zooming")
+	}
+	pumpUntil(t, "zoomed decode", func() bool { return lb.full && lb.settled() && lb.tex.W == 640 })
 }
 
 func TestLightboxVideoWithoutFile(t *testing.T) {
