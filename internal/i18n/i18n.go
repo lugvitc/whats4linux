@@ -129,6 +129,60 @@ func SetLanguage(tag string) error {
 	return nil
 }
 
+// DefaultTag is the built-in language (English), used when a setting is
+// empty or names no registered language.
+const DefaultTag = "en"
+
+// englishNames maps English language names (lower case) to their tags:
+// the old React app saved "English", "Spanish" or "French" as the
+// language setting, and a hand-edited file may hold a name too.
+var englishNames = map[string]string{
+	"english": "en", "spanish": "es", "french": "fr", "german": "de", "italian": "it",
+	"portuguese": "pt", "hindi": "hi", "arabic": "ar", "russian": "ru", "turkish": "tr",
+}
+
+// Normalize returns the language tag a saved setting means: a registered
+// tag in any letter case is that tag, a registered language's own name
+// or an English language name (any case) is its tag, and anything else
+// comes back unchanged. Surrounding spaces are trimmed; "" stays "".
+func Normalize(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ""
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if _, ok := langs[v]; ok {
+		return v
+	}
+	for tag, l := range langs {
+		if strings.EqualFold(tag, v) || strings.EqualFold(l.Name, v) {
+			return tag
+		}
+	}
+	if tag, ok := englishNames[strings.ToLower(v)]; ok {
+		return tag
+	}
+	return v
+}
+
+// Resolve returns the registered language a saved setting selects
+// (Normalize, then an exact registered tag). Empty selects DefaultTag;
+// a value naming no registered language returns DefaultTag and false.
+func Resolve(v string) (tag string, ok bool) {
+	tag = Normalize(v)
+	if tag == "" {
+		return DefaultTag, true
+	}
+	mu.Lock()
+	_, ok = langs[tag]
+	mu.Unlock()
+	if !ok {
+		return DefaultTag, false
+	}
+	return tag, true
+}
+
 // Current returns the tag of the current language.
 func Current() string { return current.Load().Tag }
 

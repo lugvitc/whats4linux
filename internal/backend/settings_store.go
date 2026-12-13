@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -61,7 +62,8 @@ func settingsSvcBools(s *model.Settings) map[string]*bool {
 // settingsFromMap decodes with per-field fallback to model.DefaultSettings():
 // wrong JSON types, out-of-range values and invalid colours fall back field by
 // field (a hand-edited file never fails a load). MessageNotifications is NOT
-// read here (the notifications_enabled switch owns it). Renderer "" or an
+// read here (the notifications_enabled switch owns it). Language is
+// normalised to a code (display names, any case). Renderer "" or an
 // unknown name is "auto". Theme colours keep every valid group/label/colour
 // and drop the rest; a palette over the model's size limits is dropped whole.
 // The result always passes Validate.
@@ -82,8 +84,12 @@ func settingsFromMap(m map[string]any) model.Settings {
 	if v, ok := m[keyTheme].(string); ok && valid(func(t *model.Settings) { t.Theme = v }) {
 		s.Theme = v
 	}
-	if v, ok := m[keyLanguage].(string); ok && valid(func(t *model.Settings) { t.Language = v }) {
-		s.Language = v
+	// The old React app saved a display name ("English"): it loads as its
+	// code (i18n.Normalize), so the next save migrates the file.
+	if v, ok := m[keyLanguage].(string); ok {
+		if v = i18n.Normalize(v); valid(func(t *model.Settings) { t.Language = v }) {
+			s.Language = v
+		}
 	}
 	if v, ok := m[keyRenderer].(string); ok && slices.Contains(model.Renderers, v) {
 		s.Renderer = v

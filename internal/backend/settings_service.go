@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
 	"go.mau.fi/whatsmeow/types"
@@ -110,6 +111,8 @@ func (b *Backend) LoadSettings(ctx context.Context) (model.Settings, error) {
 // EventNotificationsToggled when the switch changed). Disk and network
 // I/O; never call it on the GTK main thread. Callers that know the
 // settings they edited use SaveSettingsFrom (compare-and-set privacy).
+// Language is stored as a code: a display name ("English", any case) is
+// normalised first (i18n.Normalize).
 //
 // Plain SaveSettings has no base: it applies the privacy switches exactly
 // as given, so a caller holding a stale value (the default shown while
@@ -150,6 +153,7 @@ func (b *Backend) saveSettings(ctx context.Context, base *model.Settings, s mode
 	if err := ctx.Err(); err != nil {
 		return model.Settings{}, err
 	}
+	s.Language = i18n.Normalize(s.Language) // a display name is stored as its code
 	if err := s.Validate(); err != nil {
 		return model.Settings{}, err
 	}

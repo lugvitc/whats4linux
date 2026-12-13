@@ -224,3 +224,56 @@ func TestResetRestoresRegistry(t *testing.T) {
 		t.Fatalf("registry not restored: %v current %q", Languages(), Current())
 	}
 }
+
+func TestNormalize(t *testing.T) {
+	reset(t)
+	Register("de", "Deutsch", nil)
+	Register("pt-BR", "Português (Brasil)", nil)
+	for in, want := range map[string]string{
+		// Codes, in any case, become the registered tag.
+		"en": "en", "EN": "en", " de ": "de", "pt-br": "pt-BR", "PT-BR": "pt-BR",
+		// Display names (each language's own, case-insensitive).
+		"English": "en", "english": "en", "ENGLISH ": "en", "Deutsch": "de", "deutsch": "de",
+		"português (brasil)": "pt-BR",
+		// The old React app's English names map to their codes even when
+		// no catalog is registered (yet).
+		"Spanish": "es", "french": "fr", "German": "de",
+		// Unknown values come back trimmed and otherwise unchanged.
+		"Klingon": "Klingon", " xx-YY ": "xx-YY", "en US": "en US",
+		// Empty stays empty (= unset).
+		"": "", "   ": "",
+	} {
+		if got := Normalize(in); got != want {
+			t.Errorf("Normalize(%q) = %q; want %q", in, got, want)
+		}
+	}
+}
+
+func TestResolve(t *testing.T) {
+	reset(t)
+	Register("de", "Deutsch", nil)
+	for _, c := range []struct {
+		in, tag string
+		ok      bool
+	}{
+		{"en", "en", true},
+		{"English", "en", true},
+		{"ENGLISH", "en", true},
+		{"", "en", true}, // unset: the default, no warning
+		{"  ", "en", true},
+		{"de", "de", true},
+		{"Deutsch", "de", true},
+		{"german", "de", true},
+		{"Spanish", "en", false}, // known name, no catalog: the default
+		{"Klingon", "en", false},
+		{"xx", "en", false},
+	} {
+		tag, ok := Resolve(c.in)
+		if tag != c.tag || ok != c.ok {
+			t.Errorf("Resolve(%q) = %q, %v; want %q, %v", c.in, tag, ok, c.tag, c.ok)
+		}
+	}
+	if DefaultTag != "en" {
+		t.Fatalf("DefaultTag = %q", DefaultTag)
+	}
+}
