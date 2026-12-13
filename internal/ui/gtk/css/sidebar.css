@@ -227,8 +227,6 @@ listview.chat-list > row:focus-visible {
   color: @muted;
 }
 
-/* min-w-5 h-5 px-1.5 rounded-full text-xs font-semibold. GTK min sizes
- * exclude padding: 8px + 2×6px padding = 20px. */
 /* An archived chat found by a search of the main list (WhatsApp tags it). */
 .chat-archived-tag {
   padding: 0 6px;
@@ -243,6 +241,8 @@ listview.chat-list > row:focus-visible {
   color: #8696a0;
 }
 
+/* min-w-5 h-5 px-1.5 rounded-full text-xs font-semibold. GTK min sizes
+ * exclude padding: 8px + 2×6px padding = 20px. */
 .chat-badge {
   min-width: 8px;
   min-height: 20px;
