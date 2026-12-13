@@ -147,7 +147,11 @@ func (sp *senderPicker) render() {
 	}
 	for _, r := range sp.rows {
 		sp.list.Remove(r)
+		// The avatar's Go handlers would keep the dropped row alive
+		// (gobject_release.go).
+		releaseGoHandlers(r)
 	}
+	clear(sp.rows) // the backing array must not keep dropped rows either
 	sp.rows, sp.items = sp.rows[:0], sp.items[:0]
 	query := sp.field.Text()
 	matches, more := senderRows(sp.senders, query)
