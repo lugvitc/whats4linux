@@ -583,6 +583,47 @@ func TestSenderPickerFilterAndSelect(t *testing.T) {
 	)...)
 }
 
+// Rows the people search drops (re-rendering) are freed with every widget
+// in them: the avatars' Go handlers no longer keep those alive
+// (gobject_release.go), nor does the rows slice's backing array.
+func TestSenderPickerDroppedRowsFreed(t *testing.T) {
+	fastSearch(t)
+	stubPopups(t)
+	b := newSearchUIBackend()
+	var sp *senderPicker
+	var freed atomic.Int32
+	watched, polls := 0, 0
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepSearchOpen(),
+		uiStep{"open picker", func(u *ui) bool {
+			p := searchPanelIn(u)
+			p.senderBtn.Emit("clicked")
+			sp = p.senders
+			return sp.pop != nil
+		}},
+		uiStep{"rows", func(u *ui) bool { return sp.loaded && len(sp.rows) == 3 }},
+		uiStep{"drop them", func(u *ui) bool {
+			pumpFor(100 * time.Millisecond) // avatars bound
+			for _, r := range sp.rows {
+				watched += watchTree(r, &freed) // the avatars too
+			}
+			sp.field.SetText("nobody")
+			if len(sp.rows) != 0 {
+				failf("rows %d", len(sp.rows))
+			}
+			return true
+		}},
+		uiStep{"freed", func(u *ui) bool {
+			runtime.GC()
+			if polls++; polls > 200 {
+				failf("dropped sender rows kept: %d of %d freed", freed.Load(), watched)
+			}
+			return int(freed.Load()) == watched
+		}},
+	)...)
+}
+
 func TestSenderPickerLoadFailure(t *testing.T) {
 	fastSearch(t)
 	stubPopups(t)
