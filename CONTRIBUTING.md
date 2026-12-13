@@ -118,6 +118,28 @@ Before submitting a pull request, ensure:
 New code comes with unit tests. The manual checklist for a real account is
 [`docs/verification/m2-checklist.md`](docs/verification/m2-checklist.md).
 
+### Profiling memory and CPU
+
+Two environment variables, both off by default, help investigate memory:
+
+- `W4L_PPROF=127.0.0.1:6060` serves Go's `net/http/pprof` on that address
+  (loopback only: `localhost`, `127.0.0.0/8` or `[::1]`; any other host is
+  refused, since the profiles expose heap contents). For example:
+
+  ```bash
+  W4L_PPROF=127.0.0.1:6060 whats4linux
+  go tool pprof -sample_index=inuse_space http://127.0.0.1:6060/debug/pprof/heap
+  go tool pprof -sample_index=alloc_space http://127.0.0.1:6060/debug/pprof/heap
+  ```
+- `W4L_MEMLIMIT=400MiB` sets the Go runtime's soft memory limit
+  (`runtime/debug.SetMemoryLimit`; units B, KiB/K/KB, MiB/M/MB, GiB/G/GB,
+  TiB, at least 16 MiB). It bounds the Go heap only, not GTK's C memory.
+
+The offline memory bench (fake backend, generated 12 MP photos; no real
+account) is `W4L_MEM_BENCH=1 go test ./internal/ui/gtk/ -run TestMemProfile -v
+-timeout 30m`; it logs RSS and Go heap per stage and, with
+`W4L_MEM_BENCH_OUT=dir`, writes heap profiles there.
+
 ---
 
 ## 📦 Commits & Pull Requests
