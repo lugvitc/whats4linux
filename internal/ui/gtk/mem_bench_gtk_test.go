@@ -257,6 +257,24 @@ type memStage struct {
 	peakHeapInuse    int64
 	allocated        int64 // bytes allocated during the stage
 	texCache, lbHeld int64 // texture cache cost; the viewer's own cache
+	// Bubble parts: bound, of which mapped; pixel bytes shown by unmapped
+	// (off-screen but still bound) parts.
+	parts, mapped int
+	offscreen     int64
+}
+
+// partPixels counts the bound media parts and the pixels the unmapped
+// ones still show.
+func partPixels(h *Host) (bound, mapped int, offscreen int64) {
+	for p := range hostExt(h, "m4.media.parts", func() mediaParts { return mediaParts{} }) {
+		bound++
+		if p.root.Mapped() {
+			mapped++
+		} else if p.shown != nil {
+			offscreen += p.shown.Cost
+		}
+	}
+	return bound, mapped, offscreen
 }
 
 // TestMemProfile runs the memory bench (see the file comment).
@@ -296,6 +314,7 @@ func TestMemProfile(t *testing.T) {
 		cur.end = readMem()
 		cur.allocated = cur.end.totalAlloc - stageAlloc0
 		cur.texCache = mediaLoaderFor(h).cache.Cost()
+		cur.parts, cur.mapped, cur.offscreen = partPixels(h)
 		if lb := lightboxSlotOf(h).cur; lb != nil && lb.loader != nil {
 			cur.lbHeld = lb.loader.cache.Cost()
 		}
@@ -492,6 +511,9 @@ func TestMemProfile(t *testing.T) {
 		t.Logf("%-18s %9s %9s | %9s %9s %9s %9s | %9s %9s | %9s %9s %9s", s.name,
 			mb(s.end.rss), mb(s.end.hwm), mb(s.end.heapInuse), mb(s.peakHeapInuse), mb(s.end.heapResid), mb(s.end.nextGC),
 			mb(s.gc.heapInuse), mb(s.gc.rss), mb(s.allocated), mb(s.texCache), mb(s.lbHeld))
+	}
+	for _, s := range stages {
+		t.Logf("%-18s bubble parts: %d bound, %d mapped; off-screen parts hold %s of pixels", s.name, s.parts, s.mapped, mb(s.offscreen))
 	}
 }
 
