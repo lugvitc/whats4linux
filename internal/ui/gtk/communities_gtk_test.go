@@ -322,9 +322,9 @@ func TestCommunityHome(t *testing.T) {
 			home := homeOpened
 			expectLabels("home", home.root, "Green Valley Residents", "3 members",
 				"Official community of Green Valley Apartments, Phase 2.",
-				"Announcements", "Only admins can send messages", "Groups · 3",
+				"Announcements", "Only admins can send messages", "Groups you're in · 3", "Groups you can join · 2",
 				"Green Valley · Parents", "Green Valley · Gardening 🌱", "Green Valley · Marketplace")
-			if hasLabel(home.root, "Loading groups…") || home.ann == nil || len(home.groups) != 3 || home.emptyText != nil {
+			if hasLabel(home.root, "Loading groups…") || home.ann == nil || len(home.groups) != 5 || home.emptyText != nil {
 				failf("home rows: ann=%v groups=%d", home.ann != nil, len(home.groups))
 			}
 			if !home.concerns(fake.M5CommunityID) || !home.concerns(home.groups[1].g.JID) || home.concerns("x@g.us") {

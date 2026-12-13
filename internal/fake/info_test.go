@@ -240,7 +240,7 @@ func TestCommunities(t *testing.T) {
 		t.Fatalf("%+v %v", cs, err)
 	}
 	d, err := b.CommunityInfo(bg, M5CommunityID)
-	if err != nil || d.Announcement == nil || !d.Announcement.IsAnnouncement || len(d.Groups) != 3 || d.Topic == "" || d.MemberCount != 3 {
+	if err != nil || d.Announcement == nil || !d.Announcement.IsAnnouncement || len(d.Groups) != 3+len(M5UnjoinedNames) || d.Topic == "" || d.MemberCount != 3 {
 		t.Fatalf("%+v %v", d, err)
 	}
 	d.Groups[0].Name = "mutated"

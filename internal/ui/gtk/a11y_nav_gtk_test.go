@@ -119,7 +119,7 @@ while True:
 if o is None:
     print(json.dumps({'found': False}))
     sys.exit(0)
-out = {'found': True, 'states': states(o), 'name': o.get_name(), 'index': o.get_index_in_parent()}
+out = {'found': True, 'states': states(o), 'name': o.get_name(), 'description': o.get_description() or '', 'index': o.get_index_in_parent()}
 if cmd == 'select':
     parent = o.get_parent()
     sel = parent.get_selection_iface() if parent is not None else None
@@ -136,6 +136,8 @@ type atspiReply struct {
 	Actions []string `json:"actions"`
 	Name    string   `json:"name"`
 	Index   int      `json:"index"`
+	// Description is the accessible description.
+	Description string `json:"description"`
 }
 
 func (r atspiReply) has(state string) bool {

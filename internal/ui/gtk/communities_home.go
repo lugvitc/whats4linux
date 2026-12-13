@@ -6,6 +6,7 @@ import (
 	"log"
 	"strings"
 
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -16,7 +17,10 @@ import (
 // The community home content page (React Communities.tsx CommunityHome):
 // a top bar (back, 40 px avatar, name, member count), a hero card (80 px
 // avatar, name, topic), the announcement group ("Only admins can send
-// messages") and the linked groups; a row opens its chat.
+// messages") and the linked groups, split into "Groups you're in" and
+// "Groups you can join". A joined row opens its chat; a row of a group we
+// are not in is insensitive and never opens (we cannot read or send there,
+// and joining is out of scope).
 
 const (
 	communityHomeID = "community-home"
@@ -28,9 +32,11 @@ const (
 
 // communityGroupRow is one announcement or group row.
 type communityGroupRow struct {
-	button *gtk.Button
-	avatar *squareAvatar
-	g      model.CommunityGroup
+	button   *gtk.Button
+	avatar   *squareAvatar
+	g        model.CommunityGroup
+	a11yName string // accessible name and description (GTK has no getter)
+	a11yDesc string
 }
 
 // communityHome is one shown home. Main thread only.
@@ -49,22 +55,24 @@ type communityHome struct {
 	closed  bool
 	details model.CommunityDetails
 
-	root       *gtk.Box
-	back       *gtk.Button
-	topAvatar  *squareAvatar
-	heroAvatar *squareAvatar
-	topName    *gtk.Label
-	topMembers *gtk.Label
-	heroName   *gtk.Label
-	heroSub    *gtk.Label
-	status     *gtk.Label  // loading / error
-	retry      *gtk.Button // shown with a load error
-	sections   *gtk.Box
-	annHeader  *gtk.Label
-	grpHeader  *gtk.Label
-	emptyText  *gtk.Label
-	ann        *communityGroupRow
-	groups     []*communityGroupRow
+	root         *gtk.Box
+	back         *gtk.Button
+	topAvatar    *squareAvatar
+	heroAvatar   *squareAvatar
+	topName      *gtk.Label
+	topMembers   *gtk.Label
+	heroName     *gtk.Label
+	heroSub      *gtk.Label
+	status       *gtk.Label  // loading / error
+	retry        *gtk.Button // shown with a load error
+	sections     *gtk.Box
+	annHeader    *gtk.Label
+	grpHeader    *gtk.Label // "Groups" over the empty text; nil otherwise
+	joinedHeader *gtk.Label // "Groups you're in · N"; nil without joined groups
+	openHeader   *gtk.Label // "Groups you can join · N"; nil when all are joined
+	emptyText    *gtk.Label
+	ann          *communityGroupRow
+	groups       []*communityGroupRow // joined rows first, then the others
 }
 
 // showCommunityHome shows c's home in the content pane (replacing any
@@ -260,11 +268,12 @@ func (p *communityHome) fill(d model.CommunityDetails) {
 		sec.Append(p.ann.button)
 		p.sections.Append(sec)
 	}
-	sec := communitySection()
-	sec.AddCSSClass("community-groups")
-	p.grpHeader = communitySectionHeader(communityGroupsHeader(len(d.Groups)))
-	sec.Append(p.grpHeader)
+	p.grpHeader, p.joinedHeader, p.openHeader = nil, nil, nil
 	if text := communityEmptyText(d); text != "" {
+		sec := communitySection()
+		sec.AddCSSClass("community-groups")
+		p.grpHeader = communitySectionHeader(communityGroupsHeader(0))
+		sec.Append(p.grpHeader)
 		p.emptyText = gtk.NewLabel(text)
 		p.emptyText.AddCSSClass("community-empty")
 		if d.Announcement == nil {
@@ -274,18 +283,36 @@ func (p *communityHome) fill(d model.CommunityDetails) {
 		}
 		p.emptyText.SetWrap(true)
 		sec.Append(p.emptyText)
+		p.sections.Append(sec)
 	}
-	for _, g := range d.Groups {
-		r := p.newGroupRow(g, false)
-		p.groups = append(p.groups, r)
-		sec.Append(r.button)
+	joined, open := splitCommunityGroups(d.Groups)
+	if len(joined) > 0 {
+		p.joinedHeader = p.appendGroups(communityJoinedHeader(len(joined)), joined)
 	}
-	p.sections.Append(sec)
+	if len(open) > 0 {
+		p.openHeader = p.appendGroups(communityJoinableHeader(len(open)), open)
+	}
 	p.sections.SetVisible(true)
 
 	for _, r := range p.groupRows() {
 		r.avatar.hydrate(p.pool)
 	}
+}
+
+// appendGroups adds a section headed title with a row per group of gs
+// and returns its header.
+func (p *communityHome) appendGroups(title string, gs []model.CommunityGroup) *gtk.Label {
+	sec := communitySection()
+	sec.AddCSSClass("community-groups")
+	header := communitySectionHeader(title)
+	sec.Append(header)
+	for _, g := range gs {
+		r := p.newGroupRow(g, false)
+		p.groups = append(p.groups, r)
+		sec.Append(r.button)
+	}
+	p.sections.Append(sec)
+	return header
 }
 
 // groupRows is the announcement row (if any) then the group rows.
@@ -314,15 +341,15 @@ func communitySectionHeader(text string) *gtk.Label {
 }
 
 // newGroupRow builds an announcement (rounded-square avatar, "Only
-// admins can send messages") or group row (round avatar, "Group").
+// admins can send messages") or group row (round avatar, "Joined group");
+// the row of a group we are not in says "Not joined" and is insensitive.
 func (p *communityHome) newGroupRow(g model.CommunityGroup, announcement bool) *communityGroupRow {
 	r := &communityGroupRow{g: g}
 	title := communityGroupTitle(g)
-	sub := i18n.T("Group")
+	sub := communityGroupSubtitle(g, announcement)
 	if announcement {
 		r.avatar = newShapedAvatar(p.h, g.JID, title, communityGroupAvatar, squareRadius(communityGroupAvatar),
 			iconCommunityAnnouncement, 22)
-		sub = i18n.T("Only admins can send messages")
 	} else {
 		r.avatar = newRoundGroupAvatar(p.h, g.JID, title, communityGroupAvatar)
 	}
@@ -341,6 +368,13 @@ func (p *communityHome) newGroupRow(g model.CommunityGroup, announcement bool) *
 	r.button = gtk.NewButton()
 	r.button.AddCSSClass("community-group-row")
 	r.button.SetChild(box)
+	r.a11yName, r.a11yDesc = communityGroupA11y(g, announcement)
+	r.button.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel, gtk.AccessiblePropertyDescription},
+		[]coreglib.Value{*coreglib.NewValue(r.a11yName), *coreglib.NewValue(r.a11yDesc)})
+	if !g.IsJoined {
+		r.button.AddCSSClass("not-joined")
+		r.button.SetSensitive(false)
+	}
 	if announcement {
 		g.IsAnnouncement = true
 	}
@@ -350,9 +384,10 @@ func (p *communityHome) newGroupRow(g model.CommunityGroup, announcement bool) *
 
 // openGroup opens g's chat (it may not be in the chat list yet; the
 // sidebar switches to Chats, closing this home). Escape from that chat
-// returns to this community's home on the Communities tab.
+// returns to this community's home on the Communities tab. A group we are
+// not in is never opened.
 func (p *communityHome) openGroup(g model.CommunityGroup) {
-	if strings.TrimSpace(g.JID) == "" {
+	if strings.TrimSpace(g.JID) == "" || !g.IsJoined {
 		return
 	}
 	h, c := p.h, p.c
