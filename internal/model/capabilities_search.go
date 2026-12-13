@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
@@ -27,8 +28,20 @@ const (
 // decomposition, recomposed (NFC), so composed and decomposed accents
 // match each other while accents still count ("cafe" does not match
 // "café"). A term matches when FoldSearch(text) contains FoldSearch(term).
-// Invalid UTF-8 bytes pass through unchanged. Safe for concurrent use.
+// Invalid UTF-8 bytes pass through unchanged. All-ASCII input (most
+// names and terms) takes a fast path with the same result: lower-cased
+// A-Z, without copying when there is none. Safe for concurrent use.
 func FoldSearch(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return foldSearchSlow(s)
+		}
+	}
+	return strings.ToLower(s) // ASCII: Unicode folding and NFD/NFC are identities but for A-Z
+}
+
+// foldSearchSlow is FoldSearch for any input.
+func foldSearchSlow(s string) string {
 	return norm.NFC.String(cases.Fold().String(norm.NFD.String(s)))
 }
 
