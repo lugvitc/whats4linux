@@ -9,6 +9,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // Sending interactive replies from a business card (plan task 10): a
@@ -88,9 +89,11 @@ func refreshBusinessParts(st *businessState, key string) {
 
 // replyEnabled reports whether reply action a of the bound card may be
 // sent now (a reply in flight aside): a usable reply on someone else's
-// card, a backend that sends replies, a chat that takes messages.
+// card, a backend that sends replies, a direct chat or group (never a
+// channel, status, broadcast list or community parent:
+// view.InteractiveChat) that takes messages.
 func (p *businessCardPart) replyEnabled(a model.CardAction) bool {
-	if !a.Replyable() || p.msg.FromMe || p.h == nil {
+	if !a.Replyable() || p.msg.FromMe || p.h == nil || !view.InteractiveChat(p.chat) {
 		return false
 	}
 	if _, ok := p.h.Backend().(model.BusinessReplier); !ok {

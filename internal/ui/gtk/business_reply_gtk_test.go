@@ -198,6 +198,36 @@ func TestCardReplyDisabledWhenLocked(t *testing.T) {
 	}
 }
 
+// TestCardReplyDisabledInNonInteractiveChats pins M2: a card in a
+// channel, status, broadcast list or community parent offers no reply.
+func TestCardReplyDisabledInNonInteractiveChats(t *testing.T) {
+	rec, _, w, _, _ := bizReplyRows(t)
+	for _, chat := range []model.Chat{
+		{ID: "1@newsletter", Kind: model.ChatNewsletter},
+		{ID: "status@broadcast", Kind: model.ChatBroadcast},
+		{ID: "1700@broadcast", Kind: model.ChatBroadcast},
+		{ID: "9@g.us", Kind: model.ChatCommunity, IsParent: true},
+		{ID: "8@g.us", Kind: model.ChatGroup, IsParent: true},
+	} {
+		w.chat = func() model.Chat { return chat }
+		w.bind(msgRow(bizTestMsg("n", bizTestNative)), false)
+		p := bizTestPart(w)
+		if p.rows[0].btn.Sensitive() || !p.rows[1].btn.Sensitive() {
+			t.Fatalf("%s: reply enabled or link disabled", chat.ID)
+		}
+		p.reply(p.rows[0])
+		if rec.ncalls() != 0 {
+			t.Fatalf("%s: replied", chat.ID)
+		}
+	}
+	// Groups keep replies (plan §6).
+	w.chat = func() model.Chat { return model.Chat{ID: "7@g.us", Kind: model.ChatGroup} }
+	w.bind(msgRow(bizTestMsg("n", bizTestNative)), false)
+	if !bizTestPart(w).rows[0].btn.Sensitive() {
+		t.Fatal("group card reply disabled")
+	}
+}
+
 func TestCardReplyDisabledFromMe(t *testing.T) {
 	rec, _, w, _, _ := bizReplyRows(t)
 	own := bizTestMsg("o", bizTestNative)

@@ -251,3 +251,23 @@ func TestPinnedPreview(t *testing.T) {
 		}
 	}
 }
+
+func TestInteractiveChat(t *testing.T) {
+	for _, c := range []struct {
+		chat model.Chat
+		want bool
+	}{
+		{model.Chat{Kind: model.ChatDirect}, true},
+		{model.Chat{Kind: model.ChatGroup}, true},
+		{model.Chat{Kind: model.ChatGroup, IsDefaultSub: true}, true},
+		{model.Chat{Kind: model.ChatGroup, IsParent: true}, false},
+		{model.Chat{Kind: model.ChatCommunity}, false},
+		{model.Chat{Kind: model.ChatNewsletter}, false},
+		{model.Chat{Kind: model.ChatBroadcast, ID: "status@broadcast"}, false},
+		{model.Chat{Kind: model.ChatBroadcast}, false},
+	} {
+		if got := InteractiveChat(c.chat); got != c.want {
+			t.Errorf("%+v: %v, want %v", c.chat, got, c.want)
+		}
+	}
+}
