@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -80,18 +82,23 @@ func TestProgressFile(t *testing.T) {
 	if n, err := p.ReadAt(buf, 1); n != 5 || err != nil {
 		t.Fatal(n, err)
 	}
+	// Each limit check on its own: the first error sticks
+	// (TestProgressFileCapSticky), so it is cleared after each.
 	if _, err := p.WriteAt(buf, 96); !errors.Is(err, errMediaTooLarge) {
 		t.Fatal("WriteAt past the limit:", err)
 	}
+	p.capped = nil
 	if _, err := p.WriteAt(buf, -1); !errors.Is(err, errMediaTooLarge) {
 		t.Fatal("negative WriteAt:", err)
 	}
+	p.capped = nil
 	if n, err := p.WriteAt(buf, 95); n != 5 || err != nil {
 		t.Fatal(n, err)
 	}
 	if err := p.Truncate(101); !errors.Is(err, errMediaTooLarge) {
 		t.Fatal("Truncate past the limit:", err)
 	}
+	p.capped = nil
 	if err := p.Truncate(50); err != nil {
 		t.Fatal(err)
 	}
@@ -780,5 +787,173 @@ func TestJoinDownloadCreatorWindow(t *testing.T) {
 	}
 	if !errors.Is(bErr, context.Canceled) || fc.downloads.Load() != 1 {
 		t.Fatal(bErr, fc.downloads.Load())
+	}
+}
+
+// hostsClient mimics whatsmeow's DownloadMediaWithPathToFile host loop:
+// each of two hosts copies the data into file with Write from wherever the
+// file is (no seek back between hosts), and an error other than the
+// terminal ones (HMAC, 403/404/410, cancel) moves on to the next host;
+// after a full copy the file must hold exactly the data (the HMAC check)
+// or the download fails with ErrInvalidMediaHMAC. between runs once,
+// after the first host failed.
+type hostsClient struct {
+	*fakeWA
+	data      []byte
+	chunk     int
+	between   func()
+	downloads atomic.Int32
+}
+
+func (h *hostsClient) DownloadMediaWithPathToFile(ctx context.Context, _ string, _, _, _ []byte,
+	_ whatsmeow.MediaType, _ string, _ bool, file whatsmeow.File) error {
+	h.downloads.Add(1)
+	const hosts = 2
+	var err error
+	for i := range hosts {
+		err = h.copyAndValidate(file)
+		if err == nil || errors.Is(err, whatsmeow.ErrInvalidMediaHMAC) || errors.Is(err, context.Canceled) {
+			return err
+		}
+		if i == hosts-1 {
+			return fmt.Errorf("failed to download media from last host: %w", err)
+		}
+		if h.between != nil {
+			between := h.between
+			h.between = nil
+			between()
+		}
+	}
+	return err
+}
+
+func (h *hostsClient) copyAndValidate(file whatsmeow.File) error {
+	for off := 0; off < len(h.data); off += h.chunk {
+		if _, err := file.Write(h.data[off:min(off+h.chunk, len(h.data))]); err != nil {
+			return err
+		}
+	}
+	st, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	got := make([]byte, st.Size())
+	if _, err := file.ReadAt(got, 0); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if !bytes.Equal(got, h.data) {
+		return whatsmeow.ErrInvalidMediaHMAC
+	}
+	return file.Truncate(int64(len(h.data)))
+}
+
+var _ fileDownloader = (*hostsClient)(nil)
+
+// A capped download (a forward's) whose first host stops at the cap stays
+// capped on the next host even when a joiner (the bubble) raised the
+// shared limit in between: whatsmeow does not seek back between hosts, so
+// the next host would append after the partial copy and fail the HMAC
+// check (MediaFailed, bubble stuck). It ends too large instead, the media
+// is left Remote, and the joiner fetches it again with the full limit.
+func TestJoinDownloadCapStickyAcrossHosts(t *testing.T) {
+	fk := newFakeWA().pair()
+	fk.setConnected(true)
+	data := []byte("twenty bytes of data")
+	hc := &hostsClient{fakeWA: fk, data: data, chunk: 4}
+	b := newMediaBackendWith(t, hc)
+	seedMedia(t, b, "v", model.KindVideo, store.Media{FileSHA256: sha32(1), FileLength: int64(len(data))})
+	row, err := b.st().Media(mchat, "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, k := b.mediaFor(), mediaKey{mchat, "v"}
+	between, resume := make(chan struct{}), make(chan struct{})
+	hc.between = func() {
+		close(between)
+		<-resume
+	}
+	type result struct {
+		md  model.Media
+		err error
+	}
+	capped, full := make(chan result, 1), make(chan result, 1)
+	go func() {
+		md, err := b.joinDownload(context.Background(), ms, k, row, "", 8)
+		capped <- result{md, err}
+	}()
+	<-between
+	go func() {
+		md, err := b.FetchMedia(context.Background(), mchat, "v")
+		full <- result{md, err}
+	}()
+	d := waitWaiters(t, ms, k, 2)
+	if got := d.limit.Load(); got != maxMediaBytes {
+		t.Fatalf("joiner did not raise the limit: %d", got)
+	}
+	close(resume)
+	if r := <-capped; !errors.Is(r.err, model.ErrTooLarge) || errors.Is(r.err, whatsmeow.ErrInvalidMediaHMAC) {
+		t.Fatalf("capped waiter %v", r.err)
+	}
+	r := <-full
+	if r.err != nil || r.md.State != model.MediaReady || r.md.Size != int64(len(data)) {
+		t.Fatalf("joiner %+v %v", r.md, r.err)
+	}
+	if n := hc.downloads.Load(); n != 2 {
+		t.Fatalf("%d downloads, want 2 (capped, then a clean retry)", n)
+	}
+	for _, ev := range ofType(drain(b), model.EventMediaProgress) {
+		if ev.Media != nil && ev.Media.State == model.MediaFailed {
+			t.Fatalf("published MediaFailed: %+v", ev.Media)
+		}
+	}
+	ms.mu.Lock()
+	failed := ms.failed[k]
+	ms.mu.Unlock()
+	if failed {
+		t.Fatal("marked failed")
+	}
+	if got, err := os.ReadFile(r.md.LocalPath); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("content %q %v", got, err)
+	}
+}
+
+// The first too-large error of a progressFile sticks: raising the shared
+// limit afterwards does not let a later Write, WriteAt or Truncate through.
+func TestProgressFileCapSticky(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), ".part-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var shared atomic.Int64
+	shared.Store(8)
+	p := &progressFile{f: f, shared: &shared, now: time.Now}
+	if _, err := p.Write(make([]byte, 8)); err != nil {
+		t.Fatal(err)
+	}
+	_, first := p.Write([]byte{1})
+	var tl *tooLargeError
+	if !errors.As(first, &tl) || tl.limit != 8 {
+		t.Fatalf("first %v", first)
+	}
+	shared.Store(1000)
+	check := func(what string, err error) {
+		t.Helper()
+		if got := (*tooLargeError)(nil); !errors.As(err, &got) || got.limit != 8 {
+			t.Fatalf("%s after the cap: %v", what, err)
+		}
+	}
+	_, err = p.Write([]byte{1})
+	check("Write", err)
+	_, err = p.WriteAt([]byte{1}, 0)
+	check("WriteAt", err)
+	check("Truncate", p.Truncate(0))
+	if _, err := p.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.Write([]byte{1})
+	check("Write after a seek", err)
+	if st, err := p.Stat(); err != nil || st.Size() != 8 {
+		t.Fatalf("file changed after the cap: %v %v", st, err)
 	}
 }
