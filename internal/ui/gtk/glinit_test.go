@@ -23,7 +23,9 @@ func TestWillUseCairo(t *testing.T) {
 		{"GSK_RENDERER=gl", map[string]string{envGSKRenderer: "gl"}, auto, rendererCairo, false},
 		{"GSK_RENDERER=vulkan", map[string]string{envGSKRenderer: "vulkan"}, auto, rendererCairo, false},
 		{"GSK_RENDERER empty", map[string]string{envGSKRenderer: ""}, auto, rendererCairo, false},
-		{"GSK_RENDERER=CAIRO", map[string]string{envGSKRenderer: "CAIRO"}, auto, rendererCairo, false},
+		{"GSK_RENDERER=CAIRO", map[string]string{envGSKRenderer: "CAIRO"}, auto, rendererGL, true},
+		{"GSK_RENDERER=Cairo", map[string]string{envGSKRenderer: "Cairo"}, Options{}, "", true},
+		{"GSK_RENDERER=cairo2", map[string]string{envGSKRenderer: "cairo2"}, auto, rendererCairo, false},
 		{"auto, cairo hint", nil, auto, rendererCairo, true},
 		{"auto, gl hint", nil, auto, rendererGL, false},
 		{"auto, no hint", nil, auto, "", false},
@@ -222,6 +224,14 @@ func TestApplyAutoRendererGLDisabled(t *testing.T) {
 	o.applyAutoRenderer(fhd, set)
 	if env[envGSKRenderer] != rendererCairo {
 		t.Fatalf("GL off, 1080p: env %v", env)
+	}
+	// A large window (e.g. a --size screenshot) picks GL for this run but
+	// remembers what the screens want, so the next normal start keeps its
+	// Cairo guess.
+	o = Options{AutoRenderer: true, Width: autoMaxWidth + 1, Height: autoMaxHeight + 1, RendererHint: hint}
+	o.applyAutoRenderer(fhd, set)
+	if env[envGSKRenderer] != rendererGL || ReadRendererHint(hint) != rendererCairo {
+		t.Fatalf("large window: env %v hint %q", env, ReadRendererHint(hint))
 	}
 	// The user's GSK_RENDERER: nothing is remembered.
 	t.Setenv(envGSKRenderer, "vulkan")

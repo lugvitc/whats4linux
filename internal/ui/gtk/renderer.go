@@ -82,8 +82,12 @@ func (o *Options) applyAutoRenderer(monitors func() []monitorInfo, setenv func(k
 	if _, ok := os.LookupEnv(envGSKRenderer); ok {
 		return
 	}
-	r := autoRenderer(monitors(), o.Width, o.Height)
-	o.rememberRenderer(r)
+	mons := monitors()
+	r := autoRenderer(mons, o.Width, o.Height)
+	// Remember what the screens want, not this run's window size: a large
+	// --size (screenshots) must not cost the next normal start its Cairo
+	// guess; WillUseCairo checks the window size itself.
+	o.rememberRenderer(autoRenderer(mons, 0, 0))
 	if o.GLDisabled && r != rendererCairo {
 		log.Printf("renderer: the screens want %s but GL is off for this run; using %s until the next start", r, rendererCairo)
 		r = rendererCairo
