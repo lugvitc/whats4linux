@@ -75,7 +75,7 @@ func userVersion(t *testing.T, db *sql.DB) int {
 	return v
 }
 
-// checkV3 asserts the approved v2, v3, v4 and v5 additions exist on db.
+// checkV3 asserts the approved v2..v7 additions exist on db.
 func checkV3(t *testing.T, db *sql.DB) {
 	t.Helper()
 	cols := columns(t, db, "messages")
@@ -120,9 +120,7 @@ func checkV3(t *testing.T, db *sql.DB) {
 	}
 	checkV5(t, db)
 	checkV6(t, db)
-	if v := userVersion(t, db); v != 6 || schemaVersion != 6 {
-		t.Fatalf("user_version = %d (schemaVersion %d), want 6", v, schemaVersion)
-	}
+	checkV7(t, db)
 }
 
 // checkReceiptsFK asserts the rebuilt receipts table rejects orphans and

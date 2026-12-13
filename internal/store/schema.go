@@ -2,7 +2,7 @@ package store
 
 // schemaVersion is stored in PRAGMA user_version. Open refuses databases
 // written by a newer schema and upgrades older ones with migrations.
-const schemaVersion = 6
+const schemaVersion = 7
 
 // schemaSQL is the version 1 data.db schema (docs/specs/2026-12-11-gtk-rewrite-design.md,
 // "Storage schema"). Message-scoped auxiliary tables keep the columns of their
@@ -205,4 +205,21 @@ CREATE INDEX status_senders_at ON status_senders(received_at);`,
 CREATE INDEX starred_messages_at ON starred_messages(starred_at DESC);
 ALTER TABLE messages ADD COLUMN view_once INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE message_media ADD COLUMN media_key_timestamp INTEGER;`,
+	// 7 (business/community port, user-approved 2026-12-13): business
+	// cards and the video-note flag. business_cards holds the decoded,
+	// sanitized card of a business message (model.BusinessCard: format,
+	// header title, footer, actions as JSON), never the raw protobuf; it
+	// follows its message on delete and LID->PN merge (cascade) and is
+	// dropped by revokes and edits. message_media.ptv marks a video note
+	// (PTV, a round video message), so previews say "Video note" and a
+	// forward stays one.
+	`ALTER TABLE message_media ADD COLUMN ptv INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE business_cards (
+  chat_jid TEXT NOT NULL, message_id TEXT NOT NULL,
+  format INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', footer TEXT NOT NULL DEFAULT '',
+  actions_json TEXT NOT NULL,
+  PRIMARY KEY (chat_jid, message_id),
+  FOREIGN KEY (chat_jid, message_id) REFERENCES messages(chat_jid, id)
+    ON DELETE CASCADE ON UPDATE CASCADE
+) WITHOUT ROWID;`,
 }
