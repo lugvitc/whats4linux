@@ -165,12 +165,14 @@ func clipRich(text string, spans []view.AttrSpan, max int) (string, []view.AttrS
 // --- reply ---
 
 // replyVisible: replying is offered when the backend sends replies
-// (model.MessageActions) and view.CanReply allows it.
+// (model.MessageActions) and view.CanReply allows it: not while the
+// chat is send-locked (an admins-only group, a group we left, a blocked
+// contact), where reactions stay offered.
 func replyVisible(a MessageActionCtx) bool {
 	if _, ok := a.Host.Backend().(model.MessageActions); !ok {
 		return false
 	}
-	return view.CanReply(a.Msg, a.Chat)
+	return view.CanReply(a.Msg, a.Chat, sendLocked(a.Host, a.Chat.ID))
 }
 
 // replyBarOf is the reply bar of h's composer (nil without one).
@@ -189,13 +191,14 @@ func replyBarOf(h *Host) *replyBar {
 // startReply makes m the message the next send in chat replies to, shows
 // it in the reply bar and focuses the composer. It is the only entry
 // point that sets a reply; it reports whether it did (chat must be the
-// open chat and m one of its messages). Main thread.
+// open chat and m one of its messages, and the chat not send-locked).
+// Main thread.
 func startReply(h *Host, chat model.Chat, m model.Message) bool {
 	rb := replyBarOf(h)
 	if rb == nil || chat.ID == "" || m.ID == "" || (m.ChatID != "" && m.ChatID != chat.ID) {
 		return false
 	}
-	if open, ok := h.OpenChat(); !ok || open.ID != chat.ID {
+	if open, ok := h.OpenChat(); !ok || open.ID != chat.ID || sendLocked(h, chat.ID) {
 		return false
 	}
 	cancelEdit(h) // a reply is a new message: the edit (if any) ends

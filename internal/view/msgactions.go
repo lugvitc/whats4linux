@@ -41,11 +41,9 @@ func CanRevoke(m model.Message, chat model.Chat, selfAdmin bool, now time.Time) 
 	return now.Sub(m.At) < RevokeWindow
 }
 
-// CanReply: replying is offered unless the chat is read-only for us.
-func CanReply(m model.Message, chat model.Chat) bool {
-	if !actionable(m) {
-		return false
-	}
+// interactiveChat: chats whose messages can be replied and reacted to
+// (not broadcast lists, channels or a community's parent group).
+func interactiveChat(chat model.Chat) bool {
 	switch chat.Kind {
 	case model.ChatBroadcast, model.ChatNewsletter, model.ChatCommunity:
 		return false
@@ -53,9 +51,18 @@ func CanReply(m model.Message, chat model.Chat) bool {
 	return true
 }
 
-// CanReact is CanReply minus unsupported messages.
+// CanReply: replying is offered unless the chat is read-only for us or
+// send-locked (locked: an admins-only group where we are not an admin, a
+// group we left, a contact we blocked — the composer cannot send).
+func CanReply(m model.Message, chat model.Chat, locked bool) bool {
+	return !locked && actionable(m) && interactiveChat(chat)
+}
+
+// CanReact: reactions are offered on actionable, supported messages in
+// chats that take them. The send lock does not apply: WhatsApp lets
+// members react in admins-only groups (community announcements).
 func CanReact(m model.Message, chat model.Chat) bool {
-	return m.Kind != model.KindUnsupported && CanReply(m, chat)
+	return m.Kind != model.KindUnsupported && actionable(m) && interactiveChat(chat)
 }
 
 // CanPin: direct and group chats only; pending messages cannot be pinned.
