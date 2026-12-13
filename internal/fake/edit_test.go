@@ -3,6 +3,7 @@ package fake
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -56,6 +57,18 @@ func TestFakeEditMessageFailureRestores(t *testing.T) {
 	}
 	if m := msgOf(t, b, M3DirectID, M3MsgOwnRecent); m.Text != before.Text || m.Edited {
 		t.Fatalf("not restored %+v", m)
+	}
+	// An unknown outcome keeps the new text (no second update).
+	b.FailEdits(fmt.Errorf("timed out: %w", model.ErrUnconfirmed))
+	got, err := b.EditMessage(bg, M3DirectID, M3MsgOwnRecent, "maybe")
+	if !errors.Is(err, model.ErrUnconfirmed) || got.Text != "maybe" || !got.Edited {
+		t.Fatalf("unconfirmed: %+v %v", got, err)
+	}
+	if up := waitFor(t, b, isType(model.EventMessageUpdate)); up.Message.Text != "maybe" {
+		t.Fatalf("update %+v", up.Message)
+	}
+	if m := msgOf(t, b, M3DirectID, M3MsgOwnRecent); m.Text != "maybe" || !m.Edited {
+		t.Fatalf("unconfirmed edit not kept %+v", m)
 	}
 	b.FailEdits(nil)
 	if _, err := b.EditMessage(bg, M3DirectID, M3MsgOwnRecent, "ok now"); err != nil {

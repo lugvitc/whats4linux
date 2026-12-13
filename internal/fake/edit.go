@@ -2,6 +2,7 @@ package fake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -25,6 +26,8 @@ func (b *Backend) ServerNow() time.Time { return b.opts.Now() }
 
 // FailEdits makes every following EditMessage fail with err after its
 // optimistic update (nil = edits succeed again), like a send that fails.
+// An err matching model.ErrUnconfirmed keeps the new text (an unknown
+// outcome); any other restores the old one.
 func (b *Backend) FailEdits(err error) {
 	b.mu.Lock()
 	b.editErr = err
@@ -68,15 +71,19 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 	m.Text, m.Entities, m.Edited, m.LinkPreview = text, ents, true, nil
 	edited := *m
 	b.emitUpdateLocked(chatID, edited)
-	if b.editErr != nil {
+	if b.editErr != nil && !errors.Is(b.editErr, model.ErrUnconfirmed) {
 		m.Text, m.Entities, m.Edited, m.LinkPreview = old.Text, old.Entities, old.Edited, old.LinkPreview
 		b.emitUpdateLocked(chatID, *m)
 		return old, fmt.Errorf("fake: edit: %w", b.editErr)
 	}
+	editErr := b.editErr
 	if last := len(b.msgs[chatID]) - 1; last == i {
 		applyLast(chat, edited)
 		cp := *chat
 		b.emitLocked(model.Event{Type: model.EventChatUpdate, ChatID: chatID, Chat: &cp})
+	}
+	if editErr != nil {
+		return edited, fmt.Errorf("fake: edit: %w", editErr)
 	}
 	return edited, nil
 }

@@ -7,6 +7,7 @@ package gtkui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -165,6 +166,35 @@ func TestEditFlow(t *testing.T) {
 			}
 			if m := stored(fake.M3MsgOwnRecent); m.Text != "Edited text" {
 				failf("failed edit stored %q", m.Text)
+			}
+			// An unknown outcome keeps the new text: the edit ends.
+			fb.FailEdits(fmt.Errorf("timed out: %w", model.ErrUnconfirmed))
+			submit(u, "maybe sent")
+			return true
+		}},
+		uiStep{"unconfirmed", func(u *ui) bool {
+			return !u.chatView.input.held && toast(u) == "Your edit may not have reached everyone"
+		}},
+		uiStep{"unconfirmed ends the edit", func(u *ui) bool {
+			if eb.activeFor(fake.M3DirectID) || text(u) != "my draft" || stored(fake.M3MsgOwnRecent).Text != "maybe sent" {
+				failf("unconfirmed: active %v text %q stored %q", eb.activeFor(fake.M3DirectID), text(u), stored(fake.M3MsgOwnRecent).Text)
+			}
+			fb.FailEdits(nil)
+			return true
+		}},
+		// The window passed while editing: the edit is cancelled.
+		stepStartEdit(fake.M3MsgOwnRecent),
+		uiStep{"expire", func(u *ui) bool {
+			fb.FailEdits(fmt.Errorf("x: %w", model.ErrExpired))
+			submit(u, "too late")
+			return true
+		}},
+		uiStep{"expired", func(u *ui) bool {
+			return !u.chatView.input.held && toast(u) == "This message can no longer be edited" && !eb.activeFor(fake.M3DirectID)
+		}},
+		uiStep{"expired cancels the edit", func(u *ui) bool {
+			if text(u) != "my draft" || gtk.BaseWidget(eb.Root()).Visible() || stored(fake.M3MsgOwnRecent).Text != "maybe sent" {
+				failf("expired: text %q stored %q", text(u), stored(fake.M3MsgOwnRecent).Text)
 			}
 			fb.FailEdits(nil)
 			return true

@@ -296,7 +296,7 @@ func TestStarsClosedStore(t *testing.T) {
 	if _, err := s.StarredMessages("", 0); err == nil {
 		t.Fatal("list on a closed store")
 	}
-	if err := s.RestoreText("c@s.whatsapp.net", "1", "x", nil, false); err == nil {
+	if _, err := s.RestoreText("c@s.whatsapp.net", "1", "y", "x", nil, false); err == nil {
 		t.Fatal("restore on a closed store")
 	}
 }

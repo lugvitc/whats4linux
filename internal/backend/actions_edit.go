@@ -38,8 +38,12 @@ func (b *Backend) ServerNow() time.Time { return b.serverNow() }
 // (model.MessageEditor). The edit is stored and published
 // (EventMessageUpdate with the stored message, then EventChatUpdate for
 // the preview) before it is sent as a MESSAGE_EDIT protocol message; when
-// the send fails, the previous text, entities and edited flag are put
-// back, published again, and the error is returned. Errors:
+// the send provably never left (sendNeverLeft), the previous text,
+// entities and edited flag are put back unless another edit replaced
+// ours meanwhile, published again, and the error is returned with the
+// stored message. When the outcome is unknown (timed out or disconnected
+// after the write) the new text stays and is returned with an error
+// matching model.ErrUnconfirmed. Errors:
 // model.ErrInvalid (blank, oversized or invalid UTF-8 markup, malformed
 // IDs), model.ErrNotFound, model.ErrNotAllowed (not ours, unsent, deleted,
 // a notice, forwarded, view-once, not a text or captioned media, a chat
@@ -92,13 +96,49 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 	mentionMutator(b, id, content) // LID members of LID-addressed groups
 	msg := editMessage(chat, messageID, content, b.serverNow())
 	if _, err := b.sendMutated(ctx, chat, msg, whatsmeow.SendRequestExtra{}); err != nil {
-		if rerr := b.st().RestoreText(id, messageID, old.Text, old.Entities, old.Edited); rerr != nil {
+		if !sendNeverLeft(err) {
+			// The stanza may have reached the server: the others may see
+			// the new text, so it stays.
+			return edited, fmt.Errorf("backend: edit: %w: %w", model.ErrUnconfirmed, err)
+		}
+		restored, rerr := b.st().RestoreText(id, messageID, body.msg.Text, old.Text, old.Entities, old.Edited)
+		if rerr != nil {
 			b.log.Warnf("edit %s/%s: restore after failed send: %v", id, messageID, rerr)
 		}
-		b.publishEdited(id, messageID)
-		return old, fmt.Errorf("backend: edit: %w", err)
+		// Not restored: edited again (or revoked) meanwhile and already
+		// published; that state stands.
+		var cur model.Message
+		if restored {
+			cur = b.publishEdited(id, messageID)
+		} else {
+			cur, _ = b.storedEdited(id, messageID)
+		}
+		if cur.ID == "" {
+			cur = old
+		}
+		return cur, fmt.Errorf("backend: edit: %w", err)
 	}
 	return edited, nil
+}
+
+// sendNeverLeft reports whether a failed SendMessage certainly did not
+// reach the server: whatsmeow returns ErrMessageTimedOut or the context's
+// error while waiting for the server's answer after the stanza was
+// written, and a DisconnectedError when the socket dropped after it, so
+// those are unknown outcomes. Everything else (not connected or logged
+// in, device or encryption failures before the write, a server
+// rejection) means nobody got the message. nil is not a failure (false).
+func sendNeverLeft(err error) bool {
+	var disc *whatsmeow.DisconnectedError
+	switch {
+	case err == nil,
+		errors.Is(err, whatsmeow.ErrMessageTimedOut),
+		errors.Is(err, context.DeadlineExceeded),
+		errors.Is(err, context.Canceled),
+		errors.As(err, &disc):
+		return false
+	}
+	return true
 }
 
 // validEditMarkup rejects blank, oversized and invalid UTF-8 markup.
@@ -175,16 +215,25 @@ func editMessage(chat types.JID, id string, content *waE2E.Message, at time.Time
 // EventMessageUpdate and the chat's preview, and returns the message (with
 // its sender name). A message that cannot be read is not published.
 func (b *Backend) publishEdited(chat, id string) model.Message {
-	m, err := b.st().Message(chat, id)
-	if err != nil {
-		b.log.Warnf("edit %s/%s: read back: %v", chat, id, err)
+	m, ok := b.storedEdited(chat, id)
+	if !ok {
 		return model.Message{}
 	}
-	one := []model.Message{m}
-	b.fillSenderNames(one)
-	m = one[0]
 	pub := m
 	b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chat, MessageIDs: []string{id}, Message: &pub})
 	b.publishChatUpdate(chat)
 	return m
+}
+
+// storedEdited reads the stored message id of chat with its sender name;
+// false (logged) when it cannot be read.
+func (b *Backend) storedEdited(chat, id string) (model.Message, bool) {
+	m, err := b.st().Message(chat, id)
+	if err != nil {
+		b.log.Warnf("edit %s/%s: read back: %v", chat, id, err)
+		return model.Message{}, false
+	}
+	one := []model.Message{m}
+	b.fillSenderNames(one)
+	return one[0], true
 }
