@@ -87,6 +87,7 @@ type Backend struct {
 	inflight  map[msgKey]chan struct{} // running media downloads; closed when done
 	editErr   error                    // FailEdits: EditMessage fails after its update
 	starredAt map[msgKey]time.Time     // when each starred message was starred
+	search    searchState              // message search switches and sender aliases (search.go)
 }
 
 var _ model.Backend = (*Backend)(nil)
