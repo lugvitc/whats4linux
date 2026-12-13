@@ -3,7 +3,9 @@ package backend
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
@@ -85,4 +87,41 @@ func TestMarkLeftUpdatesJoined(t *testing.T) {
 		}
 		joinedState(t, b, rosterGroup, false)
 	})
+}
+
+// Concurrent GroupDetails calls sharing one fetch judge its answer by the
+// joined-set snapshot taken when the fetch started: a join recorded while
+// it was in flight is newer than the shared "not in group" answer, even
+// for a caller that arrived after the join.
+func TestGroupDetailsSharedFetchUsesFetchSnapshot(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	ctx := context.Background()
+	joinedOf(b.cur()).set(rosterGroup, false)
+	release, entered := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+		once.Do(func() { close(entered) })
+		<-release
+		return nil, whatsmeow.ErrNotInGroup
+	}
+	var wg sync.WaitGroup
+	details := func() {
+		defer wg.Done()
+		if _, err := b.GroupDetails(ctx, rosterGroup); err != nil {
+			t.Error(err)
+		}
+	}
+	wg.Add(1)
+	go details() // the leader: its fetch starts before the join
+	<-entered
+	joinedOf(b.cur()).set(rosterGroup, true) // a join event during the fetch
+	wg.Add(1)
+	go details() // a waiter that arrives after the join
+	time.Sleep(20 * time.Millisecond)
+	if n := g.count("GetGroupInfo"); n != 1 {
+		t.Fatalf("fetches %d, want one shared", n)
+	}
+	close(release)
+	wg.Wait()
+	joinedState(t, b, rosterGroup, true)
 }

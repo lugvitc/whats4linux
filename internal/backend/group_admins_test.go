@@ -212,10 +212,10 @@ func TestFetchOnce(t *testing.T) {
 	ctx := context.Background()
 	release := make(chan struct{})
 	var calls atomic.Int32
-	fetch := func(context.Context) (*types.GroupInfo, error) {
+	fetch := func(context.Context) (*types.GroupInfo, uint64, error) {
 		calls.Add(1)
 		<-release
-		return &types.GroupInfo{JID: jid(group)}, nil
+		return &types.GroupInfo{JID: jid(group)}, 7, nil
 	}
 	var wg sync.WaitGroup
 	results := make(chan *types.GroupInfo, 10)
@@ -223,9 +223,9 @@ func TestFetchOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			gi, err := c.fetchOnce(ctx, group, fetch)
-			if err != nil {
-				t.Error(err)
+			gi, snap, err := c.fetchOnce(ctx, group, fetch)
+			if err != nil || snap != 7 {
+				t.Error(snap, err) // every caller shares the leader's snapshot
 			}
 			results <- gi
 		}()
@@ -250,16 +250,16 @@ func TestFetchOnce(t *testing.T) {
 	started, finished := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(finished)
-		_, _ = c.fetchOnce(ctx, group, func(context.Context) (*types.GroupInfo, error) {
+		_, _, _ = c.fetchOnce(ctx, group, func(context.Context) (*types.GroupInfo, uint64, error) {
 			close(started)
 			<-block
-			return nil, nil
+			return nil, 0, nil
 		})
 	}()
 	<-started
 	short, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := c.fetchOnce(short, group, fetch); !errors.Is(err, context.Canceled) {
+	if _, _, err := c.fetchOnce(short, group, fetch); !errors.Is(err, context.Canceled) {
 		t.Fatalf("waiter ctx: %v", err)
 	}
 	close(block)
@@ -268,20 +268,20 @@ func TestFetchOnce(t *testing.T) {
 	leaderCtx, stopLeader := context.WithCancel(ctx)
 	inLeader := make(chan struct{})
 	go func() {
-		_, _ = c.fetchOnce(leaderCtx, group, func(ctx context.Context) (*types.GroupInfo, error) {
+		_, _, _ = c.fetchOnce(leaderCtx, group, func(ctx context.Context) (*types.GroupInfo, uint64, error) {
 			close(inLeader)
 			<-ctx.Done()
-			return nil, ctx.Err()
+			return nil, 0, ctx.Err()
 		})
 	}()
 	<-inLeader
 	done := make(chan error, 1)
 	go func() {
-		gi, err := c.fetchOnce(ctx, group, func(context.Context) (*types.GroupInfo, error) {
-			return &types.GroupInfo{JID: jid("retry@g.us")}, nil
+		gi, snap, err := c.fetchOnce(ctx, group, func(context.Context) (*types.GroupInfo, uint64, error) {
+			return &types.GroupInfo{JID: jid("retry@g.us")}, 9, nil
 		})
-		if err == nil && gi.JID.String() != "retry@g.us" {
-			err = fmt.Errorf("got %v", gi.JID)
+		if err == nil && (gi.JID.String() != "retry@g.us" || snap != 9) {
+			err = fmt.Errorf("got %v at %d", gi.JID, snap) // its own fetch's snapshot
 		}
 		done <- err
 	}()
@@ -293,9 +293,9 @@ func TestFetchOnce(t *testing.T) {
 	// A panicking fetch releases its waiters (and re-panics in the leader).
 	func() {
 		defer func() { _ = recover() }()
-		_, _ = c.fetchOnce(ctx, group, func(context.Context) (*types.GroupInfo, error) { panic("boom") })
+		_, _, _ = c.fetchOnce(ctx, group, func(context.Context) (*types.GroupInfo, uint64, error) { panic("boom") })
 	}()
-	if gi, err := c.fetchOnce(ctx, group, fetch); err != nil || gi == nil {
+	if gi, _, err := c.fetchOnce(ctx, group, fetch); err != nil || gi == nil {
 		t.Fatalf("after panic %v %v", gi, err)
 	}
 }

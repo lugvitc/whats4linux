@@ -29,10 +29,18 @@ type adminCache struct {
 
 // groupFlight is one GetGroupInfo round trip shared by concurrent callers.
 type groupFlight struct {
-	done chan struct{} // closed when gi/err are set
+	done chan struct{} // closed when gi/snap/err are set
 	gi   *types.GroupInfo
+	// snap is the joined-set snapshot the fetch took as it started: every
+	// caller sharing the answer judges it by when it was requested, not by
+	// when that caller arrived (a join/leave recorded meanwhile wins).
+	snap uint64
 	err  error
 }
+
+// groupFetch performs a flight's GetGroupInfo; it returns the joined-set
+// snapshot taken right before the request with the answer.
+type groupFetch func(context.Context) (*types.GroupInfo, uint64, error)
 
 // adminEntry is what is known about one group's admins. full: the whole
 // participant list was seen (setFromInfo), so a JID that is not listed is
@@ -269,8 +277,9 @@ func isCtxErr(err error) bool {
 // fetchOnce runs fetch for chatID unless a fetch of the same chat is in
 // flight, in which case it waits for that one's result (per-chat
 // singleflight). A waiter whose leader was cancelled while its own ctx is
-// still live fetches again itself.
-func (c *adminCache) fetchOnce(ctx context.Context, chatID string, fetch func(context.Context) (*types.GroupInfo, error)) (*types.GroupInfo, error) {
+// still live fetches again itself. snap is the snapshot fetch returned
+// for the answer (shared with the answer).
+func (c *adminCache) fetchOnce(ctx context.Context, chatID string, fetch groupFetch) (gi *types.GroupInfo, snap uint64, err error) {
 	for {
 		c.mu.Lock()
 		if f := c.flights[chatID]; f != nil {
@@ -280,21 +289,21 @@ func (c *adminCache) fetchOnce(ctx context.Context, chatID string, fetch func(co
 				if isCtxErr(f.err) && ctx.Err() == nil {
 					continue
 				}
-				return f.gi, f.err
+				return f.gi, f.snap, f.err
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, 0, ctx.Err()
 			}
 		}
 		f := &groupFlight{done: make(chan struct{})}
 		c.flights[chatID] = f
 		c.mu.Unlock()
 		c.lead(ctx, chatID, f, fetch)
-		return f.gi, f.err
+		return f.gi, f.snap, f.err
 	}
 }
 
 // lead performs the flight's fetch and always releases its waiters.
-func (c *adminCache) lead(ctx context.Context, chatID string, f *groupFlight, fetch func(context.Context) (*types.GroupInfo, error)) {
+func (c *adminCache) lead(ctx context.Context, chatID string, f *groupFlight, fetch groupFetch) {
 	defer func() {
 		c.mu.Lock()
 		delete(c.flights, chatID)
@@ -302,7 +311,7 @@ func (c *adminCache) lead(ctx context.Context, chatID string, f *groupFlight, fe
 		close(f.done)
 	}()
 	f.err = context.Canceled // if fetch panics, waiters retry
-	f.gi, f.err = fetch(ctx)
+	f.gi, f.snap, f.err = fetch(ctx)
 }
 
 // claim marks a deferred revoke check for (chatID, target) as started; it
