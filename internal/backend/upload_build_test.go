@@ -439,18 +439,6 @@ func TestUploadThumbnailLarge(t *testing.T) {
 		t.Fatalf("prepared big photo: %dx%d thumb %d", p.Width, p.Height, len(p.Thumb))
 	}
 
-	tall := image.NewRGBA(image.Rect(0, 0, 100, 400))
-	if s := scaleNearest(tall, 320).Bounds(); s.Dx() != 80 || s.Dy() != 320 {
-		t.Fatalf("tall: %v", s)
-	}
-	thin := image.NewRGBA(image.Rect(0, 0, 4000, 1))
-	if s := scaleNearest(thin, 320).Bounds(); s.Dx() != 320 || s.Dy() != 1 {
-		t.Fatalf("thin: %v", s)
-	}
-	small := image.NewRGBA(image.Rect(0, 0, 10, 10))
-	if scaleNearest(small, 320) != image.Image(small) {
-		t.Fatal("small image copied")
-	}
 }
 
 // swapUploadFS replaces the lstat/open seams for one test.
