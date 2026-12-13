@@ -2,7 +2,7 @@ package store
 
 // schemaVersion is stored in PRAGMA user_version. Open refuses databases
 // written by a newer schema and upgrades older ones with migrations.
-const schemaVersion = 5
+const schemaVersion = 6
 
 // schemaSQL is the version 1 data.db schema (docs/specs/2026-12-11-gtk-rewrite-design.md,
 // "Storage schema"). Message-scoped auxiliary tables keep the columns of their
@@ -187,4 +187,18 @@ CREATE TABLE status_senders (
   status_id TEXT PRIMARY KEY, sender_raw TEXT NOT NULL, received_at INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE INDEX status_senders_at ON status_senders(received_at);`,
+	// 6 (wave 3, 2026-12-13): starred messages and the view-once flag.
+	// starred_messages is keyed by message with no foreign key: a star
+	// synced from another device (app state) may arrive before history
+	// sync stores its message, and shows once the message is stored.
+	// starred_at is Unix seconds of the star (newest first in the starred
+	// list). messages.view_once marks view-once messages (never
+	// forwarded). messages.forwarded keeps holding 0/1 for old rows and
+	// now stores the forwarding score (0 = not forwarded) for new ones.
+	`CREATE TABLE starred_messages (
+  chat_jid TEXT NOT NULL, message_id TEXT NOT NULL, starred_at INTEGER NOT NULL,
+  PRIMARY KEY (chat_jid, message_id)
+) WITHOUT ROWID;
+CREATE INDEX starred_messages_at ON starred_messages(starred_at DESC);
+ALTER TABLE messages ADD COLUMN view_once INTEGER NOT NULL DEFAULT 0;`,
 }

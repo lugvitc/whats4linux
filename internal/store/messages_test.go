@@ -131,6 +131,7 @@ func TestSaveMessageRoundTrip(t *testing.T) {
 	want.SenderName = ""
 	want.FileName = "photo.jpg"
 	want.Seq = 1
+	want.ForwardingScore = 1 // a forward with no known score counts once
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("round trip\n got %+v\nwant %+v", got, want)
 	}

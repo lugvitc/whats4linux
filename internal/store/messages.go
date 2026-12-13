@@ -23,7 +23,8 @@ const (
 const messageCols = `m.chat_jid, m.id, m.sender_jid, m.ts, m.from_me, m.kind, m.text,
 	COALESCE(m.reply_to_id, ''), COALESCE(m.reply_to_sender, ''),
 	m.edited, m.forwarded, m.deleted, m.status, COALESCE(mm.file_name, ''),
-	m.reply_to_kind, m.reply_to_text, COALESCE(m.seq, 0)`
+	m.reply_to_kind, m.reply_to_text, COALESCE(m.seq, 0), m.view_once,
+	EXISTS (SELECT 1 FROM starred_messages s WHERE s.chat_jid = m.chat_jid AND s.message_id = m.id)`
 
 const messageFrom = `FROM messages m
 	LEFT JOIN message_media mm ON mm.chat_jid = m.chat_jid AND mm.message_id = m.id`
@@ -147,13 +148,13 @@ func (s *Store) SaveMessageSeq(m model.Message) (int64, error) {
 	}
 	q := `INSERT INTO messages
 		(chat_jid, id, sender_jid, ts, from_me, kind, text, reply_to_id, reply_to_sender,
-		 edited, forwarded, deleted, status, reply_to_kind, reply_to_text, seq)
-		VALUES (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?1, ?14, ?15, ?16)
+		 edited, forwarded, deleted, status, reply_to_kind, reply_to_text, seq, view_once)
+		VALUES (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?1, ?14, ?15, ?16, ?17)
 		ON CONFLICT (chat_jid, id) DO UPDATE SET
 		  sender_jid = excluded.sender_jid, ts = excluded.ts, from_me = excluded.from_me,
 		  kind = excluded.kind, text = excluded.text, reply_to_id = excluded.reply_to_id,
 		  reply_to_sender = excluded.reply_to_sender, edited = excluded.edited,
-		  forwarded = excluded.forwarded, deleted = excluded.deleted,
+		  forwarded = excluded.forwarded, deleted = excluded.deleted, view_once = excluded.view_once,
 		  reply_to_kind = CASE WHEN excluded.reply_to_id IS NULL THEN NULL
 		    ELSE COALESCE(excluded.reply_to_kind, messages.reply_to_kind) END,
 		  reply_to_text = CASE WHEN excluded.reply_to_id IS NULL THEN NULL
@@ -166,8 +167,8 @@ func (s *Store) SaveMessageSeq(m model.Message) (int64, error) {
 	err := s.write(func(tx *sql.Tx) error {
 		next := s.lastSeq + 1
 		res, err := tx.Exec(q, int(m.Status), m.ChatID, m.ID, m.SenderID, m.At.Unix(), boolInt(m.FromMe),
-			int(m.Kind), text, replyID, replySender, boolInt(m.Edited), boolInt(m.Forwarded), boolInt(m.Deleted),
-			replyKind, replyText, next)
+			int(m.Kind), text, replyID, replySender, boolInt(m.Edited), forwardedValue(m), boolInt(m.Deleted),
+			replyKind, replyText, next, boolInt(m.ViewOnce))
 		if err != nil {
 			return err
 		}
@@ -311,6 +312,18 @@ func (s *Store) AdvanceStatus(chatJID string, ids []string, st model.MessageStat
 	return changed, nil
 }
 
+// forwardedValue is the messages.forwarded value of m: its forwarding
+// score, 1 for a forward with no known score, 0 when not forwarded.
+func forwardedValue(m model.Message) int {
+	switch {
+	case m.ForwardingScore > 0:
+		return m.ForwardingScore
+	case m.Forwarded:
+		return 1
+	}
+	return 0
+}
+
 func placeholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
@@ -320,12 +333,14 @@ type rowScanner interface{ Scan(dest ...any) error }
 func scanMessage(r rowScanner) (model.Message, error) {
 	var m model.Message
 	var ts int64
-	var fromMe, edited, forwarded, deleted int
+	var fromMe, edited, forwarded, deleted, viewOnce, starred int
 	var replyKind sql.NullInt64
 	var replyText sql.NullString
 	err := r.Scan(&m.ChatID, &m.ID, &m.SenderID, &ts, &fromMe, &m.Kind, &m.Text,
 		&m.ReplyToID, &m.ReplyToSender, &edited, &forwarded, &deleted, &m.Status, &m.FileName,
-		&replyKind, &replyText, &m.Seq)
+		&replyKind, &replyText, &m.Seq, &viewOnce, &starred)
+	m.ForwardingScore = max(forwarded, 0)
+	m.ViewOnce, m.Starred = viewOnce != 0, starred != 0
 	if m.ReplyToID != "" && replyKind.Valid {
 		m.ReplyToKind, m.ReplyToText = model.MessageKind(replyKind.Int64), replyText.String
 	}

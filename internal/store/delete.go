@@ -254,6 +254,11 @@ func (s *Store) removeUnreferencedImages(names []string) {
 // deleteChunk deletes one chunk of message IDs and records the deleted
 // ones in gone.
 func deleteChunk(tx *sql.Tx, chatJID string, args []any, marks string, gone map[string]bool) error {
+	// Deleted for me: the star goes too (WhatsApp unstars it).
+	if _, err := tx.Exec(`DELETE FROM starred_messages WHERE chat_jid = ? AND message_id IN (`+marks+`)`,
+		append([]any{chatJID}, args...)...); err != nil {
+		return fmt.Errorf("store: delete stars: %w", err)
+	}
 	rows, err := tx.Query(`DELETE FROM messages WHERE chat_jid = ? AND id IN (`+marks+`) RETURNING id`,
 		append([]any{chatJID}, args...)...)
 	if err != nil {
@@ -311,11 +316,11 @@ func (s *Store) SaveMessageIfAbsent(m model.Message) (seq int64, inserted bool, 
 		next := s.lastSeq + 1
 		res, err := tx.Exec(`INSERT INTO messages
 			(chat_jid, id, sender_jid, ts, from_me, kind, text, reply_to_id, reply_to_sender,
-			 edited, forwarded, deleted, status, reply_to_kind, reply_to_text, seq)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+			 edited, forwarded, deleted, status, reply_to_kind, reply_to_text, seq, view_once)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
 			ON CONFLICT (chat_jid, id) DO NOTHING`,
 			m.ChatID, m.ID, m.SenderID, m.At.Unix(), boolInt(m.FromMe), int(m.Kind), m.Text, replyID, replySender,
-			boolInt(m.Edited), boolInt(m.Forwarded), int(m.Status), replyKind, replyText, next)
+			boolInt(m.Edited), forwardedValue(m), int(m.Status), replyKind, replyText, next, boolInt(m.ViewOnce))
 		if err != nil {
 			return err
 		}
