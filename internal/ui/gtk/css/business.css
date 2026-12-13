@@ -1,0 +1,97 @@
+/* Business message cards (plan task 7): footer, section titles, one
+ * button per action, reply status. Buttons follow WhatsApp's card
+ * buttons: full width, accent text, a hairline above each. */
+
+.business-card {
+  min-width: 240px;
+  margin-top: 4px;
+}
+
+.business-card-footer {
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.45);
+}
+
+.dark .business-card-footer {
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.business-card-section {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(0, 0, 0, 0.55);
+}
+
+.dark .business-card-section {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+button.business-card-action {
+  min-height: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  color: #027eb5;
+  font-weight: 500;
+  font-size: 14px;
+}
+
+.dark button.business-card-action {
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #53bdeb;
+}
+
+button.business-card-action:hover {
+  background-color: rgba(0, 0, 0, 0.05);
+  background-image: none;
+}
+
+.dark button.business-card-action:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+button.business-card-action:focus-visible {
+  outline: 2px solid rgba(33, 192, 99, 0.6);
+  outline-offset: -2px;
+}
+
+button.business-card-action:disabled {
+  color: rgba(0, 0, 0, 0.4);
+}
+
+.dark button.business-card-action:disabled {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+button.business-card-action.row {
+  font-weight: normal;
+  color: inherit;
+}
+
+.business-card-action-desc {
+  font-size: 12px;
+  font-weight: normal;
+  color: rgba(0, 0, 0, 0.5);
+}
+
+.dark .business-card-action-desc {
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.business-card-status {
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.55);
+}
+
+.dark .business-card-status {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.business-card-status.error,
+.dark .business-card-status.error {
+  color: #ef4444;
+}
