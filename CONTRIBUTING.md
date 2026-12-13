@@ -23,6 +23,8 @@ This document outlines how to get started and what we expect from contributors.
 - GTK **4.22+** development files and `pkg-config` (Arch: `gtk4`; Debian/Ubuntu:
   `libgtk-4-dev`; Fedora: `gtk4-devel`). GTK 4.22 ships with Arch, Fedora 44+
   and Ubuntu 26.04+; Ubuntu 24.04 and Debian 13 are too old.
+- libjpeg(-turbo) development files (Arch: `libjpeg-turbo`; Debian/Ubuntu:
+  `libjpeg-dev`; Fedora: `libjpeg-turbo-devel`)
 - For the tray helper (`systray/`): `libayatana-appindicator3-dev` (or your
   distribution's equivalent)
 
