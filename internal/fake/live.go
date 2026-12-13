@@ -78,12 +78,12 @@ func (b *Backend) liveEditDeleteLocked(chatID string) {
 			continue
 		}
 		if done == 0 {
-			m.Kind, m.Edited, m.Forwarded = model.KindText, true, false // forwards cannot be edited
+			m.Kind, m.Edited, m.Forwarded, m.Card = model.KindText, true, false, nil // forwards cannot be edited
 			m.Text, m.Entities = textfmt.Parse(liveEdited, nil)
 			cp := *m
 			b.emitLocked(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{m.ID}, Message: &cp})
 		} else {
-			m.Deleted, m.Text, m.Entities = true, "", nil
+			m.Deleted, m.Text, m.Entities, m.Card = true, "", nil, nil
 			b.emitLocked(model.Event{Type: model.EventMessageDeleted, ChatID: chatID, MessageIDs: []string{m.ID}})
 		}
 		done++
