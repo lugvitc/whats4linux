@@ -319,6 +319,38 @@ func TestSidePanelCloseBesideChatRefocuses(t *testing.T) {
 	p.close("")
 }
 
+// A panel replacing another (open while one is open) keeps the keyboard
+// focus in the panel area: the old panel's close does not hand it to the
+// composer.
+func TestSidePanelReplaceKeepsFocusOutOfComposer(t *testing.T) {
+	v, p, _, _, win := coverSetup(t)
+	refocused := 0
+	p.refocus = func() { refocused++; v.focusAfterPanel() }
+	inPanel := gtk.NewButtonWithLabel("in panel")
+	closed := 0
+	p.open(SidePanel{ID: "a", Title: "A", Body: inPanel, Width: 60, OnClose: func() { closed++ }})
+	pumpUntil(t, "beside the chat", func() bool { return gtk.BaseWidget(v.Root).Mapped() && p.root.Mapped() && !p.overlaid() })
+	inPanel.GrabFocus()
+	pumpUntil(t, "focus in the panel", func() bool { return focusOn(win, inPanel) })
+	inNew := gtk.NewButtonWithLabel("in new panel")
+	p.open(SidePanel{ID: "b", Title: "B", Body: inNew, Width: 60})
+	pumpFrames(t, win, 2)
+	if closed != 1 || p.id() != "b" {
+		t.Fatalf("replaced panel: OnClose ran %d times, open %q", closed, p.id())
+	}
+	if refocused != 0 || focusOn(win, v.input.view) {
+		t.Fatalf("replacing the panel moved the focus to the composer (refocus ran %d times)", refocused)
+	}
+	// Closing the new panel with the focus in it still refocuses.
+	inNew.GrabFocus()
+	pumpUntil(t, "focus in the new panel", func() bool { return focusOn(win, inNew) })
+	p.close("")
+	pumpUntil(t, "composer focused after close", func() bool { return focusOn(win, v.input.view) })
+	if refocused != 1 {
+		t.Fatalf("refocus ran %d times on close", refocused)
+	}
+}
+
 // Widgets outside any window: the focus helpers do nothing.
 func TestFocusHelpersWithoutWindow(t *testing.T) {
 	testUI(t)
