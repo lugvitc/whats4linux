@@ -2,7 +2,10 @@ package backend
 
 import (
 	"context"
+	"crypto/aes"
 	"errors"
+	"io"
+	"os"
 	"testing"
 	"time"
 
@@ -250,5 +253,35 @@ func TestTooLargeError(t *testing.T) {
 	ms.mu.Unlock()
 	if !failed || errors.Is(d.err, model.ErrTooLarge) {
 		t.Fatalf("failed %v err %v", failed, d.err)
+	}
+}
+
+// The forward download cap counts encrypted bytes: plaintext of up to
+// maxUploadBytes plus its CBC padding (1..16 bytes) and the 10-byte MAC
+// fits under it, so media that a send accepts is never cut short by the
+// download; one byte more than the largest such file is too large.
+func TestForwardDownloadLimitCoversEncryption(t *testing.T) {
+	enc := func(n int64) int64 { return (n/aes.BlockSize+1)*aes.BlockSize + 10 }
+	write := func(end int64) error {
+		t.Helper()
+		f, err := os.CreateTemp(t.TempDir(), ".part-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		p := &progressFile{f: f, limit: forwardDownloadLimit, now: time.Now}
+		if _, err := p.Seek(end-1, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		_, err = p.Write([]byte{1})
+		return err
+	}
+	for _, n := range []int64{maxUploadBytes - aes.BlockSize - 1, maxUploadBytes - 1, maxUploadBytes} {
+		if err := write(enc(n)); err != nil {
+			t.Fatalf("plaintext %d (encrypted %d): %v", n, enc(n), err)
+		}
+	}
+	if err := write(enc(maxUploadBytes) + 1); !errors.Is(err, errMediaTooLarge) {
+		t.Fatalf("past the encrypted maximum: %v", err)
 	}
 }

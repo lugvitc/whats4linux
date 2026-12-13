@@ -3,6 +3,7 @@ package backend
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -28,10 +29,17 @@ const forwardReuploadAge = 14 * 24 * time.Hour
 // forwardDownloadLimit caps the bytes a download started for a forward
 // writes (what a send accepts; a variable so tests can lower it), so a row
 // that understates the size cannot make a forward fetch up to
-// maxMediaBytes. A forward that joins a download already in flight (the
-// bubble's, up to maxMediaBytes) does not lower its limit; the size is then
-// checked after, by uploadCachedFile.
-var forwardDownloadLimit int64 = maxUploadBytes
+// maxMediaBytes. The download writes the encrypted file (plaintext, its
+// CBC padding of 1..aes.BlockSize bytes and the 10-byte MAC) before it is
+// decrypted in place, so the cap leaves room for both; the plaintext size
+// is checked after, by uploadCachedFile. A forward that joins a download
+// already in flight (the bubble's, up to maxMediaBytes) does not lower its
+// limit.
+var forwardDownloadLimit int64 = maxUploadBytes + aes.BlockSize + mediaMACLength
+
+// mediaMACLength is the HMAC suffix of an encrypted media file (whatsmeow's
+// mediaHMACLength).
+const mediaMACLength = 10
 
 // needsReupload reports whether a forward of m (with media md, nil = none)
 // at now must upload the media again: its key (media_key_timestamp, else
