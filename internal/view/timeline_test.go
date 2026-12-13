@@ -204,3 +204,24 @@ func TestReplaceMessageRetime(t *testing.T) {
 		t.Fatalf("zero time %+v %v", out, ok)
 	}
 }
+
+// The store keeps whole seconds: a copy whose time differs from the
+// entry's only below the second (the stored copy of a row shown with a
+// sub-second stamp) is no retime. It is merged in place and the entry
+// keeps its time, so its place in the order does not change.
+func TestReplaceMessageSubSecondIsNoRetime(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 16, 9, 8, 0, time.UTC)
+	cur := []model.Message{
+		{ID: "own", At: t0.Add(734 * time.Millisecond), Seq: 7},
+		{ID: "in", At: t0.Add(900 * time.Millisecond), Seq: 8},
+	}
+	out, ok := ReplaceMessage(cur, model.Message{ID: "own", At: t0, Starred: true, Status: model.StatusSent})
+	if !ok || len(out) != 2 || out[0].ID != "own" || !out[0].Starred || !out[0].At.Equal(cur[0].At) || out[0].Seq != 7 {
+		t.Fatalf("sub-second update %+v %v", out, ok)
+	}
+	// A different second is still a retime.
+	out, ok = ReplaceMessage(cur, model.Message{ID: "own", At: t0.Add(2 * time.Second)})
+	if !ok || out[1].ID != "own" || !out[1].At.Equal(t0.Add(2*time.Second)) {
+		t.Fatalf("whole-second retime %+v %v", out, ok)
+	}
+}

@@ -101,12 +101,17 @@ func AppendNew(cur []model.Message, m model.Message) []model.Message {
 // returns cur) when the ID is not in cur. A copy with another time (an own
 // message moved to the server's time once its send is acknowledged) is
 // re-placed in the timeline order, like AppendNew; a zero time keeps the
-// entry's time and place.
+// entry's time and place. Times compare at second precision (IsRetime):
+// the store keeps whole seconds, so a copy differing only below the second
+// keeps the entry's time and place too.
 func ReplaceMessage(cur []model.Message, m model.Message) ([]model.Message, bool) {
 	for i := range cur {
 		if cur[i].ID == m.ID {
-			if !m.At.IsZero() && !m.At.Equal(cur[i].At) {
+			if IsRetime(cur[i].At, m.At) {
 				return AppendNew(cur, m), true
+			}
+			if !m.At.IsZero() {
+				m.At = cur[i].At // same second: keep the place
 			}
 			out := slices.Clone(cur)
 			out[i] = mergeUpdate(cur[i], m)
@@ -114,6 +119,13 @@ func ReplaceMessage(cur []model.Message, m model.Message) ([]model.Message, bool
 		}
 	}
 	return cur, false
+}
+
+// IsRetime reports whether an update's time at moves a message shown at
+// old: at is set and falls in another second (the store keeps whole
+// seconds, so sub-second differences are noise).
+func IsRetime(old, at time.Time) bool {
+	return !at.IsZero() && at.Unix() != old.Unix()
 }
 
 // mergeUpdate is the newer copy m of message old: the status only advances

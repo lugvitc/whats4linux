@@ -294,9 +294,12 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 // estimated server time (serverNow), but never before the chat's newest
 // stored message, so a send lists last even while the estimate lags (no
 // fresh sample yet and a clock behind the server's). A newest message more
-// than maxClockSkew ahead is not trusted.
+// than maxClockSkew ahead is not trusted. It is whole seconds, like the
+// store: a sub-second stamp would order differently in an open timeline
+// than in the store (a message received in the same second, later in
+// arrival order, would list before it).
 func (b *Backend) sendStamp(chat string) time.Time {
-	at := b.serverNow()
+	at := b.serverNow().Truncate(time.Second)
 	newest, err := b.st().Messages(chat, 1, nil)
 	if err != nil || len(newest) == 0 {
 		return at
@@ -313,11 +316,13 @@ func (b *Backend) sendStamp(chat string) time.Time {
 // message (EventMessageUpdate: an open timeline re-places it, whoever sent
 // it; only the text composer applies a send's result) and the chat, so the
 // sidebar's time and order follow. It returns the message's time: the
-// server's, or m.At when the server gave none or the update failed.
+// server's (in whole seconds, like the store), or m.At when the server
+// gave none or the update failed.
 func (b *Backend) serverTime(m model.Message, ts time.Time, stored bool) time.Time {
 	if ts.IsZero() {
 		return m.At
 	}
+	ts = ts.Truncate(time.Second)
 	if stored && ts.Unix() != m.At.Unix() { // the store keeps seconds
 		if err := b.st().RetimeMessage(m.ChatID, m.ID, ts); err != nil {
 			b.log.Warnf("server time of %s/%s: %v", m.ChatID, m.ID, err)
