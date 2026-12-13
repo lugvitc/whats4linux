@@ -227,3 +227,127 @@ func BenchmarkGoJPEGDecode12MP(b *testing.B) {
 		}
 	}
 }
+
+func writeTemp(t testing.TB, data []byte) *os.File {
+	t.Helper()
+	p := t.TempDir() + "/f.jpg"
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+// Decoding from an open file streams it (64 KiB reads): the file is never
+// held in memory, so a 12 MP photo costs its scaled pixels only.
+func TestDecodeJPEGFileScaled(t *testing.T) {
+	data := quadJPEG(t, 4000, 3000)
+	f := writeTemp(t, data)
+	w, h, err := JPEGFileSize(f)
+	if err != nil || w != 4000 || h != 3000 {
+		t.Fatalf("JPEGFileSize = %d×%d %v", w, h, err)
+	}
+	var img *image.RGBA
+	var a, b runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&a)
+	img, err = DecodeJPEGFileScaledLimit(f, 330, 248, DefaultMaxPixels)
+	runtime.ReadMemStats(&b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bb := img.Bounds(); bb.Dx() != 500 || bb.Dy() != 375 {
+		t.Fatalf("decoded %v, want 500×375", bb)
+	}
+	if got, want := b.TotalAlloc-a.TotalAlloc, uint64(len(img.Pix))+64<<10; got > want {
+		t.Errorf("allocated %d bytes, want ≤ %d", got, want)
+	}
+	mem, _ := DecodeJPEGScaled(data, 330, 248)
+	for i := range img.Pix {
+		if img.Pix[i] != mem.Pix[i] {
+			t.Fatalf("file and memory decodes differ at byte %d", i)
+		}
+	}
+	// The file position does not matter (reads are positioned).
+	if _, err := f.Seek(1234, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeJPEGFileScaledLimit(f, 8, 8, DefaultMaxPixels); err != nil {
+		t.Errorf("after a seek: %v", err)
+	}
+	if _, err := DecodeJPEGFileScaledLimit(f, 8, 8, 1000); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("limit: %v", err)
+	}
+}
+
+func TestDecodeJPEGFileScaledBadInput(t *testing.T) {
+	good := quadJPEG(t, 640, 480)
+	cmyk, _ := os.ReadFile("testdata/cmyk.jpg")
+	for name, c := range map[string]struct {
+		data []byte
+		want error
+	}{
+		"empty":    {nil, ErrInvalid},
+		"not jpeg": {[]byte("GIF89a"), ErrInvalid},
+		"header":   {good[:20], ErrInvalid},
+		"cmyk":     {cmyk, ErrUnsupported},
+	} {
+		f := writeTemp(t, c.data)
+		if _, _, err := JPEGFileSize(f); !errors.Is(err, c.want) {
+			t.Errorf("%s: size %v, want %v", name, err, c.want)
+		}
+		if _, err := DecodeJPEGFileScaledLimit(f, 8, 8, DefaultMaxPixels); !errors.Is(err, c.want) {
+			t.Errorf("%s: decode %v, want %v", name, err, c.want)
+		}
+	}
+	// Truncated scan data decodes (grey rest).
+	f := writeTemp(t, good[:len(good)*2/3])
+	if img, err := DecodeJPEGFileScaledLimit(f, 80, 60, DefaultMaxPixels); err != nil || img.Bounds().Dx() != 80 {
+		t.Errorf("truncated: %v", err)
+	}
+	// A closed file.
+	cf := writeTemp(t, good)
+	cf.Close()
+	if _, _, err := JPEGFileSize(cf); err == nil {
+		t.Error("closed file")
+	}
+	if _, err := DecodeJPEGFileScaledLimit(cf, 8, 8, DefaultMaxPixels); err == nil {
+		t.Error("closed file decoded")
+	}
+}
+
+func TestJPEGSize(t *testing.T) {
+	if w, h, err := JPEGSize(quadJPEG(t, 64, 48)); err != nil || w != 64 || h != 48 {
+		t.Errorf("JPEGSize = %d×%d %v", w, h, err)
+	}
+	if _, _, err := JPEGSize(nil); !errors.Is(err, ErrInvalid) {
+		t.Errorf("empty: %v", err)
+	}
+}
+
+// An error past the header (a progressive file's later scan header is
+// read while decoding) is reported, not a crash or a half picture.
+func TestDecodeJPEGScaledErrorWhileDecoding(t *testing.T) {
+	data, err := os.ReadFile("testdata/progressive.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := bytes.Index(data, []byte{0xFF, 0xDA})
+	second := bytes.Index(data[first+2:], []byte{0xFF, 0xDA})
+	if first < 0 || second < 0 {
+		t.Fatal("fixture has no second scan")
+	}
+	bad := bytes.Clone(data)
+	at := first + 2 + second
+	bad[at+2], bad[at+3] = 0, 3 // bogus scan header length
+	if _, _, err := JPEGSize(bad); err != nil {
+		t.Fatalf("header: %v", err)
+	}
+	if _, err := DecodeJPEGScaled(bad, 16, 12); !errors.Is(err, ErrInvalid) {
+		t.Errorf("decode: %v, want ErrInvalid", err)
+	}
+}

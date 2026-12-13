@@ -121,7 +121,7 @@ func TestDecodeJPEGLimits(t *testing.T) {
 // (+ libjpeg's rows), plus the coefficients of a progressive file.
 func TestJPEGDecodeCostFollowsBox(t *testing.T) {
 	data := quadrantJPEG(t, 4000, 3000)
-	bubble, err := jpegDecodeCost(data, textureKey{W: 660, H: 496, Fit: fitCover})
+	bubble, err := jpegDecodeCost(jpegInput{data: data}, textureKey{W: 660, H: 496, Fit: fitCover})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,16 +129,20 @@ func TestJPEGDecodeCostFollowsBox(t *testing.T) {
 	if bubble < 1000*750*4 || bubble > 8<<20 {
 		t.Errorf("bubble estimate %d", bubble)
 	}
-	full, err := jpegDecodeCost(data, textureKey{W: 4096, H: 4096, Fit: fitContain})
+	full, err := jpegDecodeCost(jpegInput{data: data}, textureKey{W: 4096, H: 4096, Fit: fitContain})
 	if err != nil || full < 4000*3000*4 {
 		t.Errorf("full-size estimate %d %v", full, err)
 	}
-	prog, err := jpegDecodeCost(mediaTestdata(t, "progressive.jpg"), textureKey{W: 32, H: 16, Fit: fitCover})
+	prog, err := jpegDecodeCost(jpegInput{data: mediaTestdata(t, "progressive.jpg")}, textureKey{W: 32, H: 16, Fit: fitCover})
 	if err != nil || prog < 64*32*6 {
 		t.Errorf("progressive estimate %d %v", prog, err)
 	}
-	if _, err := jpegDecodeCost([]byte{0xFF, 0xD8, 0xFF}, textureKey{W: 8, H: 8}); !errors.Is(err, ErrUnsupportedImage) {
+	if _, err := jpegDecodeCost(jpegInput{data: []byte{0xFF, 0xD8, 0xFF}}, textureKey{W: 8, H: 8}); !errors.Is(err, ErrUnsupportedImage) {
 		t.Errorf("bad header: %v", err)
+	}
+	// CMYK (image/jpeg at full size): the full-size estimate.
+	if c, err := jpegDecodeCost(jpegInput{data: mediaTestdata(t, "cmyk.jpg")}, textureKey{W: 8, H: 8}); err != nil || c != 64*48*costJPEG {
+		t.Errorf("cmyk estimate %d %v", c, err)
 	}
 }
 
@@ -166,5 +170,73 @@ func TestReadMediaFileAllocatesItsSize(t *testing.T) {
 	}
 	if b, err := readMediaFile(e, 10); err != nil || len(b) != 0 {
 		t.Errorf("empty file: %d %v", len(b), err)
+	}
+}
+
+// noisyJPEG is a w×h JPEG that compresses like a photo (a few bytes per
+// pixel at q90).
+func noisyJPEG(t testing.TB, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	x := uint32(7)
+	for i := range img.Pix {
+		x ^= x << 13
+		x ^= x >> 17
+		x ^= x << 5
+		img.Pix[i] = uint8(x)
+		if i%4 == 3 {
+			img.Pix[i] = 255
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// The loader streams JPEG files through libjpeg: the file is never read
+// into memory (a 12 MP photo is several MB; every decode read it whole).
+func TestDecodeRequestStreamsJPEG(t *testing.T) {
+	data := noisyJPEG(t, 3000, 2000)
+	p := filepath.Join(t.TempDir(), "photo.jpg")
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var r decodeResult
+	var err error
+	n := allocated(func() { r, err = decodeRequest(textureKey{Path: p, W: 330, H: 220, Fit: fitCover}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Img.W != 330 || r.Img.H != 220 {
+		t.Fatalf("decoded %d×%d", r.Img.W, r.Img.H)
+	}
+	if n > uint64(len(data))/4 {
+		t.Errorf("decoding a %d KiB file allocated %d KiB", len(data)>>10, n>>10)
+	}
+}
+
+// Through the loader path: EXIF orientation (read from the file's head)
+// and the CMYK fallback (image/jpeg on the whole file).
+func TestDecodeRequestJPEGOrientationAndCMYK(t *testing.T) {
+	r, err := decodeRequest(textureKey{Path: filepath.Join("testdata", "media", "exif6.jpg"), W: 32, H: 64, Fit: fitContain})
+	if err != nil || r.Img.W != 32 || r.Img.H != 64 {
+		t.Fatalf("exif6: %v %d×%d", err, r.Img.W, r.Img.H)
+	}
+	if !near(px(r.Img, 16, 8), [4]byte{0xFF, 0, 0, 0xFF}, 40) {
+		t.Fatalf("exif6 not rotated: top %v", px(r.Img, 16, 8))
+	}
+	r, err = decodeRequest(textureKey{Path: filepath.Join("testdata", "media", "cmyk.jpg"), W: 32, H: 24, Fit: fitContain})
+	if err != nil || r.Img.W != 32 {
+		t.Fatalf("cmyk: %v %d×%d", err, r.Img.W, r.Img.H)
+	}
+	// A JPEG header with nothing decodable.
+	bad := filepath.Join(t.TempDir(), "bad.jpg")
+	if err := os.WriteFile(bad, []byte{0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeRequest(textureKey{Path: bad, W: 8, H: 8}); !errors.Is(err, ErrUnsupportedImage) {
+		t.Fatalf("bad jpeg: %v", err)
 	}
 }

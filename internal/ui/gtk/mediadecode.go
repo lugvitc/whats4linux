@@ -66,25 +66,41 @@ var (
 
 // readMediaFile reads a regular file of at most max bytes.
 func readMediaFile(path string, max int64) ([]byte, error) {
-	// O_NONBLOCK: opening a FIFO planted at the path must not wait for a
-	// writer (the regular-file check below refuses it).
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, fi, err := openMediaFile(path, max)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
+	return readOpenFile(f, fi, path, max)
+}
+
+// openMediaFile opens a regular file of at most max bytes.
+func openMediaFile(path string, max int64) (*os.File, os.FileInfo, error) {
+	// O_NONBLOCK: opening a FIFO planted at the path must not wait for a
+	// writer (the regular-file check below refuses it).
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: %s is not a regular file", ErrUnsupportedImage, path)
+	fi, err := f.Stat()
+	switch {
+	case err != nil:
+	case !fi.Mode().IsRegular():
+		err = fmt.Errorf("%w: %s is not a regular file", ErrUnsupportedImage, path)
+	case fi.Size() > max:
+		err = fmt.Errorf("%w: %s is %d bytes", ErrTooLarge, path, fi.Size())
 	}
-	if fi.Size() > max {
-		return nil, fmt.Errorf("%w: %s is %d bytes", ErrTooLarge, path, fi.Size())
+	if err != nil {
+		f.Close()
+		return nil, nil, err
 	}
-	// One buffer of the file's size (+1 byte to notice growth); a file
-	// that grew meanwhile is read on with append.
+	return f, fi, nil
+}
+
+// readOpenFile reads f (opened by openMediaFile) from its offset into one
+// buffer of its size (+1 byte to notice growth); a file that grew
+// meanwhile is read on with append, up to max.
+func readOpenFile(f *os.File, fi os.FileInfo, path string, max int64) ([]byte, error) {
 	buf := make([]byte, 0, fi.Size()+1)
 	for {
 		n, err := f.Read(buf[len(buf):cap(buf)])
@@ -102,6 +118,51 @@ func readMediaFile(path string, max int64) ([]byte, error) {
 			buf = append(buf, 0)[:len(buf)]
 		}
 	}
+}
+
+// mediaHeadBytes is how much of a file is read to sniff it and, for a
+// streamed JPEG, find its EXIF orientation and frame type (the EXIF
+// segment is at most 64 KiB and comes first in camera files).
+const mediaHeadBytes = 256 << 10
+
+// readMediaHead reads the first mediaHeadBytes of f (positioned: the offset is
+// kept).
+func readMediaHead(f *os.File, size int64) ([]byte, error) {
+	head := make([]byte, min(size, mediaHeadBytes))
+	n, err := f.ReadAt(head, 0)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	return head[:n], nil
+}
+
+// jpegInput is a JPEG to decode: data in memory, or the open file f
+// (streamed by libjpeg) whose first bytes are head.
+type jpegInput struct {
+	data, head []byte
+	f          *os.File
+}
+
+// meta is the bytes the EXIF and frame type are read from.
+func (in jpegInput) meta() []byte {
+	if in.f != nil {
+		return in.head
+	}
+	return in.data
+}
+
+func (in jpegInput) size() (int, int, error) {
+	if in.f != nil {
+		return imaging.JPEGFileSize(in.f)
+	}
+	return imaging.JPEGSize(in.data)
+}
+
+func (in jpegInput) decode(minW, minH int, maxPixels int64) (*image.RGBA, error) {
+	if in.f != nil {
+		return imaging.DecodeJPEGFileScaledLimit(in.f, minW, minH, maxPixels)
+	}
+	return imaging.DecodeJPEGScaledLimit(in.data, minW, minH, maxPixels)
 }
 
 // decodeFile decodes the image file at path into boxW×boxH device pixels;
@@ -158,7 +219,7 @@ func decodeBytes(data []byte, boxW, boxH int, fit fitMode, lim decodeLimits) (ou
 		}
 	}()
 	if sniffFormat(data) == formatJPEG {
-		src, orient, err := decodeJPEGFor(data, boxW, boxH, fit, lim)
+		src, orient, err := decodeJPEGFor(jpegInput{data: data}, boxW, boxH, fit, lim)
 		if err == nil {
 			return scaleInto(src, boxW, boxH, fit, orient), nil
 		}
@@ -178,8 +239,8 @@ func decodeBytes(data []byte, boxW, boxH int, fit fitMode, lim decodeLimits) (ou
 // whose result still covers what scaleInto needs for the box, and returns
 // it with its EXIF orientation. imaging.ErrUnsupported (CMYK/YCCK) asks
 // the caller to fall back to image/jpeg.
-func decodeJPEGFor(data []byte, boxW, boxH int, fit fitMode, lim decodeLimits) (image.Image, int, error) {
-	w, h, err := imaging.JPEGSize(data)
+func decodeJPEGFor(in jpegInput, boxW, boxH int, fit fitMode, lim decodeLimits) (image.Image, int, error) {
+	w, h, err := in.size()
 	switch {
 	case errors.Is(err, imaging.ErrUnsupported):
 		return nil, 0, err
@@ -189,9 +250,9 @@ func decodeJPEGFor(data []byte, boxW, boxH int, fit fitMode, lim decodeLimits) (
 	if err := checkSize(w, h, lim); err != nil {
 		return nil, 0, err
 	}
-	orient := jpegOrientation(data)
+	orient := jpegOrientation(in.meta())
 	minW, minH := jpegNeed(w, h, boxW, boxH, fit, orient)
-	img, err := imaging.DecodeJPEGScaledLimit(data, minW, minH, lim.MaxSourcePixels)
+	img, err := in.decode(minW, minH, lim.MaxSourcePixels)
 	switch {
 	case errors.Is(err, imaging.ErrUnsupported):
 		return nil, 0, err

@@ -3,11 +3,15 @@
 // (progressive files still keep their coefficients). Errors longjmp back
 // here instead of exit()ing; warnings (corrupt data) are ignored.
 
+#include <errno.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/types.h>
+#include <unistd.h>
 
 #include <jpeglib.h>
+#include <jerror.h>
 
 #include "jpeg_decode.h"
 
@@ -32,12 +36,82 @@ static void w4l_emit_message(j_common_ptr cinfo, int level) {
 
 static void w4l_output_message(j_common_ptr cinfo) { (void)cinfo; }
 
-/* w4l_open sets up cinfo on data and reads the header. Must be called
- * right after setjmp(err.jump). */
+/* A source manager reading a file descriptor with pread. */
+#define W4L_FD_BUF 65536
+
+struct w4l_fd_src {
+	struct jpeg_source_mgr pub;
+	int fd;
+	off_t off;
+	JOCTET buf[W4L_FD_BUF];
+};
+
+static void w4l_fd_init(j_decompress_ptr cinfo) { (void)cinfo; }
+
+static boolean w4l_fd_fill(j_decompress_ptr cinfo) {
+	struct w4l_fd_src *src = (struct w4l_fd_src *)cinfo->src;
+	ssize_t n;
+	do {
+		n = pread(src->fd, src->buf, W4L_FD_BUF, src->off);
+	} while (n < 0 && errno == EINTR);
+	if (n < 0) {
+		ERREXIT(cinfo, JERR_FILE_READ);
+	}
+	if (n == 0) { /* end of file: a fake EOI, like libjpeg's own sources */
+		WARNMS(cinfo, JWRN_JPEG_EOF);
+		src->buf[0] = (JOCTET)0xFF;
+		src->buf[1] = (JOCTET)JPEG_EOI;
+		n = 2;
+	} else {
+		src->off += n;
+	}
+	src->pub.next_input_byte = src->buf;
+	src->pub.bytes_in_buffer = (size_t)n;
+	return TRUE;
+}
+
+static void w4l_fd_skip(j_decompress_ptr cinfo, long num_bytes) {
+	struct w4l_fd_src *src = (struct w4l_fd_src *)cinfo->src;
+	if (num_bytes <= 0) {
+		return;
+	}
+	if ((size_t)num_bytes <= src->pub.bytes_in_buffer) {
+		src->pub.next_input_byte += num_bytes;
+		src->pub.bytes_in_buffer -= (size_t)num_bytes;
+		return;
+	}
+	src->off += (off_t)(num_bytes - (long)src->pub.bytes_in_buffer);
+	src->pub.bytes_in_buffer = 0;
+}
+
+static void w4l_fd_term(j_decompress_ptr cinfo) { (void)cinfo; }
+
+static void w4l_fd_src(j_decompress_ptr cinfo, int fd) {
+	struct w4l_fd_src *src = (struct w4l_fd_src *)(*cinfo->mem->alloc_small)(
+	    (j_common_ptr)cinfo, JPOOL_PERMANENT, sizeof(struct w4l_fd_src));
+	src->fd = fd;
+	src->off = 0;
+	src->pub.init_source = w4l_fd_init;
+	src->pub.fill_input_buffer = w4l_fd_fill;
+	src->pub.skip_input_data = w4l_fd_skip;
+	src->pub.resync_to_restart = jpeg_resync_to_restart;
+	src->pub.term_source = w4l_fd_term;
+	src->pub.bytes_in_buffer = 0;
+	src->pub.next_input_byte = NULL;
+	cinfo->src = &src->pub;
+}
+
+/* w4l_open sets up cinfo on data (or fd) and reads the header. Must be
+ * called right after setjmp(err.jump). */
 static void w4l_open(struct jpeg_decompress_struct *cinfo, struct w4l_jpeg_err *err,
-                     const unsigned char *data, size_t len) {
+                     const unsigned char *data, size_t len, int fd) {
+	(void)err;
 	jpeg_create_decompress(cinfo);
-	jpeg_mem_src(cinfo, (unsigned char *)data, (unsigned long)len);
+	if (fd >= 0) {
+		w4l_fd_src(cinfo, fd);
+	} else {
+		jpeg_mem_src(cinfo, (unsigned char *)data, (unsigned long)len);
+	}
 	jpeg_read_header(cinfo, TRUE);
 }
 
@@ -51,10 +125,10 @@ static void w4l_init_err(struct jpeg_decompress_struct *cinfo, struct w4l_jpeg_e
 	errbuf[0] = 0;
 }
 
-int w4l_jpeg_info(const unsigned char *data, size_t len, int *w, int *h, char *errbuf) {
+int w4l_jpeg_info(const unsigned char *data, size_t len, int fd, int *w, int *h, char *errbuf) {
 	struct jpeg_decompress_struct cinfo;
 	struct w4l_jpeg_err err;
-	if (len == 0) {
+	if (fd < 0 && len == 0) {
 		snprintf(errbuf, W4L_JPEG_ERRLEN, "empty input");
 		return W4L_JPEG_ERROR;
 	}
@@ -63,7 +137,7 @@ int w4l_jpeg_info(const unsigned char *data, size_t len, int *w, int *h, char *e
 		jpeg_destroy_decompress(&cinfo);
 		return W4L_JPEG_ERROR;
 	}
-	w4l_open(&cinfo, &err, data, len);
+	w4l_open(&cinfo, &err, data, len, fd);
 	*w = (int)cinfo.image_width;
 	*h = (int)cinfo.image_height;
 	int rc = W4L_JPEG_OK;
@@ -74,11 +148,11 @@ int w4l_jpeg_info(const unsigned char *data, size_t len, int *w, int *h, char *e
 	return rc;
 }
 
-int w4l_jpeg_decode(const unsigned char *data, size_t len, int scale_num,
+int w4l_jpeg_decode(const unsigned char *data, size_t len, int fd, int scale_num,
                     unsigned char *out, int out_w, int out_h, int stride, char *errbuf) {
 	struct jpeg_decompress_struct cinfo;
 	struct w4l_jpeg_err err;
-	if (len == 0) {
+	if (fd < 0 && len == 0) {
 		snprintf(errbuf, W4L_JPEG_ERRLEN, "empty input");
 		return W4L_JPEG_ERROR;
 	}
@@ -87,7 +161,7 @@ int w4l_jpeg_decode(const unsigned char *data, size_t len, int scale_num,
 		jpeg_destroy_decompress(&cinfo);
 		return W4L_JPEG_ERROR;
 	}
-	w4l_open(&cinfo, &err, data, len);
+	w4l_open(&cinfo, &err, data, len, fd);
 	if (cinfo.jpeg_color_space == JCS_CMYK || cinfo.jpeg_color_space == JCS_YCCK) {
 		jpeg_destroy_decompress(&cinfo);
 		return W4L_JPEG_UNSUPPORTED;

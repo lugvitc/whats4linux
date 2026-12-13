@@ -11,6 +11,8 @@ import (
 	"github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	glibv2 "github.com/diamondburned/gotk4/pkg/glib/v2"
+
+	"github.com/lugvitc/whats4linux/internal/imaging"
 )
 
 // imageRequest asks the loader for a picture of a file.
@@ -48,7 +50,23 @@ func decodeRequest(k textureKey) (decodeResult, error) {
 // decodeRequestCtx is decodeRequest whose wait for the memory budget ends
 // with ctx (the loader cancels it when nobody waits for the picture).
 func decodeRequestCtx(ctx context.Context, k textureKey) (decodeResult, error) {
-	data, err := readMediaFile(k.Path, defaultLimits.MaxFileBytes)
+	f, fi, err := openMediaFile(k.Path, defaultLimits.MaxFileBytes)
+	if err != nil {
+		return decodeResult{}, err
+	}
+	defer f.Close()
+	head, err := readMediaHead(f, fi.Size())
+	if err != nil {
+		return decodeResult{}, err
+	}
+	if sniffFormat(head) == formatJPEG {
+		r, err := decodeJPEGRequest(ctx, jpegInput{f: f, head: head}, k)
+		if !errors.Is(err, imaging.ErrUnsupported) {
+			return r, err
+		}
+		// CMYK/YCCK: image/jpeg on the whole file below.
+	}
+	data, err := readOpenFile(f, fi, k.Path, defaultLimits.MaxFileBytes)
 	if err != nil {
 		return decodeResult{}, err
 	}
@@ -60,12 +78,7 @@ func decodeRequestCtx(ctx context.Context, k textureKey) (decodeResult, error) {
 			return decodeResult{}, err
 		}
 	}
-	var cost int64
-	if sniffFormat(data) == formatJPEG {
-		cost, err = jpegDecodeCost(data, k)
-	} else {
-		cost, err = decodeCost(data, false, defaultLimits, defaultAnimLimits)
-	}
+	cost, err := decodeCost(data, false, defaultLimits, defaultAnimLimits)
 	if err != nil {
 		return decodeResult{}, err
 	}
@@ -78,6 +91,25 @@ func decodeRequestCtx(ctx context.Context, k textureKey) (decodeResult, error) {
 		return decodeResult{}, err
 	}
 	return decodeResult{Img: img}, nil
+}
+
+// decodeJPEGRequest decodes a JPEG streamed from its file (libjpeg reads
+// it in 64 KiB chunks) within the decode budget. imaging.ErrUnsupported
+// (CMYK/YCCK) asks for the image/jpeg fallback.
+func decodeJPEGRequest(ctx context.Context, in jpegInput, k textureKey) (decodeResult, error) {
+	cost, err := jpegDecodeCost(in, k)
+	if err != nil {
+		return decodeResult{}, err
+	}
+	if err := decodeMemBudget.acquireCtx(ctx, cost); err != nil {
+		return decodeResult{}, err
+	}
+	defer decodeMemBudget.release(cost)
+	src, orient, err := decodeJPEGFor(in, k.W, k.H, k.Fit, defaultLimits)
+	if err != nil {
+		return decodeResult{}, err
+	}
+	return decodeResult{Img: scaleInto(src, k.W, k.H, k.Fit, orient)}, nil
 }
 
 // minAnimBox is the smallest box an animation is retried at.
