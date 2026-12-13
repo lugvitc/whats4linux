@@ -228,7 +228,7 @@ func TestTabSwitchRefocusFallbacks(t *testing.T) {
 	}
 
 	// The old page held the focus: GtkStack moves it into the new page
-	// (here a focusable scrolled window, like a welcome pane's), which
+	// (here onto a focusable scrolled window), which
 	// is placed like a hidden focus: the pill that switched, else the
 	// tab's pill (its page has nothing else).
 	focusChatList := func() {
@@ -263,13 +263,15 @@ func TestTabSwitchRefocusFallbacks(t *testing.T) {
 	}
 }
 
-// scrollTab is a tab whose page is a focusable scrolled window around
-// a text (minsize.go's vScrollable welcome panes).
+// scrollTab is a tab whose page's first focusable widget is a plain
+// scrolled window (it takes the focus itself; minsize.go's wrappers no
+// longer do around text).
 type scrollTab struct{ root *gtk.ScrolledWindow }
 
 func (p *scrollTab) Root() gtk.Widgetter {
 	if p.root == nil {
-		p.root = vScrollable(gtk.NewLabel("welcome"))
+		p.root = gtk.NewScrolledWindow()
+		p.root.SetChild(gtk.NewLabel("text"))
 	}
 	return p.root
 }

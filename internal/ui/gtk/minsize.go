@@ -22,7 +22,8 @@ func hScrollable(child gtk.Widgetter) *gtk.ScrolledWindow {
 }
 
 // shrinkable wraps child in a scrolled window with the given policies
-// that reports child's natural size.
+// that reports child's natural size. It is no Tab stop of its own (see
+// tabThrough).
 func shrinkable(child gtk.Widgetter, h, v gtk.PolicyType) *gtk.ScrolledWindow {
 	sw := gtk.NewScrolledWindow()
 	sw.AddCSSClass("shrinkable")
@@ -30,7 +31,60 @@ func shrinkable(child gtk.Widgetter, h, v gtk.PolicyType) *gtk.ScrolledWindow {
 	sw.SetPropagateNaturalWidth(true)
 	sw.SetPropagateNaturalHeight(true)
 	sw.SetChild(child)
+	tabThrough(sw, child)
 	return sw
+}
+
+// tabThrough keeps sw out of the focus chain while nothing in child can
+// take the focus. A GtkScrolledWindow whose child takes no focus takes it
+// itself: around a text (a welcome pane, an empty state) it was a Tab
+// stop that screen readers read as an empty "scroll pane". Unsetting its
+// "focusable" does not help (GTK then ends the Tab there: the focus stays
+// where it was); "can-focus" false leaves the whole subtree out, so it is
+// set only while none of child's focusable widgets is visible (a Retry
+// button shows and hides).
+func tabThrough(sw *gtk.ScrolledWindow, child gtk.Widgetter) {
+	focusables := focusablesIn(gtk.BaseWidget(child))
+	sync := func() {
+		for _, f := range focusables {
+			if visibleWithin(f, gtk.BaseWidget(child)) {
+				sw.SetCanFocus(true)
+				return
+			}
+		}
+		sw.SetCanFocus(false)
+	}
+	for _, f := range focusables {
+		f.NotifyProperty("visible", sync)
+	}
+	sync()
+}
+
+// focusablesIn is w and its descendants that can take the focus.
+func focusablesIn(w *gtk.Widget) []*gtk.Widget {
+	var out []*gtk.Widget
+	if w.Focusable() {
+		out = append(out, w)
+	}
+	for c := w.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+		out = append(out, focusablesIn(gtk.BaseWidget(c))...)
+	}
+	return out
+}
+
+// visibleWithin reports whether w and its ancestors up to top are
+// visible.
+func visibleWithin(w, top *gtk.Widget) bool {
+	for {
+		if !w.Visible() {
+			return false
+		}
+		p := w.Parent()
+		if p == nil || sameObject(w, top) {
+			return true
+		}
+		w = gtk.BaseWidget(p)
+	}
 }
 
 // Room left around the default size for window decorations (server-side
