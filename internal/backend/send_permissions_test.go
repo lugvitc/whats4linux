@@ -9,6 +9,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
@@ -30,8 +31,9 @@ func seedPoll(t *testing.T, b *Backend, fk *fakeWA, id string) {
 
 // Every send asks whatsmeow to check the group's send permissions
 // (announcement groups, community announcement groups): texts, replies,
-// reactions, poll votes, pins, revokes, edits and polls; the message ID
-// a caller chose is kept.
+// reactions, poll votes, pins, edits and polls; the message ID a caller
+// chose is kept. A revoke of our own message is the exception (see
+// TestOwnRevokeSkipsCheckPermissions).
 func TestSendSetsCheckPermissions(t *testing.T) {
 	b, g, clk, sends := newActionFake(t)
 	ctx := context.Background()
@@ -57,7 +59,6 @@ func TestSendSetsCheckPermissions(t *testing.T) {
 		}},
 		{"pin", func() error { return b.PinMessage(ctx, actGroup, "peer", true) }},
 		{"edit", func() error { _, err := b.EditMessage(ctx, actGroup, "own", "changed"); return err }},
-		{"revoke", func() error { return b.Revoke(ctx, actGroup, "own") }},
 	}
 	for _, s := range steps {
 		before := len(sends.all())
@@ -88,6 +89,75 @@ func TestSendMutatedForcesCheckPermissions(t *testing.T) {
 	}
 	if ex := sends.last(t).extra; !ex.CheckPermissions || ex.ID != "fixed" {
 		t.Fatalf("extra %+v", ex)
+	}
+}
+
+// Deleting our own message for everyone must keep working in an
+// admins-only group where we are not an admin: whatsmeow's permission
+// check refuses every ProtocolMessage there, so an own revoke goes out
+// without CheckPermissions (WhatsApp decides). Other sends after it are
+// still checked, with or without a disappearing-messages timer.
+func TestOwnRevokeSkipsCheckPermissions(t *testing.T) {
+	for _, timer := range []uint32{0, 604800} {
+		t.Run(fmt.Sprint(timer), func(t *testing.T) {
+			b, g, clk, sends := newActionFake(t)
+			ctx := context.Background()
+			if timer > 0 {
+				b.recordTimer(actGroup, timer, 1)
+			}
+			seed(t, b, actGroup, actOwn, "own", clk.now().Add(-time.Minute), "mine")
+			readOnlyGroup(g.fakeWA)
+			if err := b.Revoke(ctx, actGroup, "own"); err != nil {
+				t.Fatalf("Revoke: %v", err)
+			}
+			if ex := sends.last(t).extra; ex.CheckPermissions {
+				t.Fatalf("own revoke checked: %+v", ex)
+			}
+			if !mustMsg(t, b, actGroup, "own").Deleted {
+				t.Fatal("own revoke not marked deleted")
+			}
+			if _, err := b.SendText(ctx, actGroup, "x"); !errors.Is(err, model.ErrNotAllowed) {
+				t.Fatalf("text after revoke: %v", err)
+			}
+		})
+	}
+}
+
+// Only a REVOKE of our own message skips the check: a revoke of someone
+// else's message (an admin's), other protocol messages and a revoke
+// without a key are still checked.
+func TestOwnRevokeDetection(t *testing.T) {
+	revoke := func(key *waCommon.MessageKey) *waE2E.Message {
+		return &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_REVOKE.Enum(), Key: key}}
+	}
+	own := revoke(&waCommon.MessageKey{FromMe: proto.Bool(true), ID: proto.String("x")})
+	cases := []struct {
+		name string
+		msg  *waE2E.Message
+		want bool
+	}{
+		{"own", own, true},
+		{"own wrapped", &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{Message: own}}, true},
+		{"peer", revoke(&waCommon.MessageKey{FromMe: proto.Bool(false), ID: proto.String("x")}), false},
+		{"no key", revoke(nil), false},
+		{"edit", &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(),
+			Key: &waCommon.MessageKey{FromMe: proto.Bool(true)}}}, false},
+		{"text", text("x"), false},
+		{"nil", nil, false},
+	}
+	for _, c := range cases {
+		if got := isOwnRevoke(c.msg); got != c.want {
+			t.Errorf("%s: isOwnRevoke = %v", c.name, got)
+		}
+	}
+	b, _, _, sends := newActionFake(t)
+	for _, c := range cases[:4] {
+		if _, err := b.sendMutated(context.Background(), jid(actGroup), c.msg, whatsmeow.SendRequestExtra{ID: "fixed"}); err != nil {
+			t.Fatal(err)
+		}
+		if ex := sends.last(t).extra; ex.CheckPermissions == c.want || ex.ID != "fixed" {
+			t.Errorf("%s: extra %+v", c.name, ex)
+		}
 	}
 }
 
