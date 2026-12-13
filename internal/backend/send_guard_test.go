@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,20 +69,26 @@ func TestBusinessReplyChatKinds(t *testing.T) {
 // business reply, a reaction, an edit, a pin and a plain send are refused
 // locally (ErrNotAllowed) and nothing is sent; unblocked, they go out.
 func TestActionsRefuseBlockedChat(t *testing.T) {
-	b, _, sends, _ := newBizFake(t)
+	b, g, sends, _ := newBizFake(t)
 	ctx := context.Background()
 	seed(t, b, actDM, actDM, "d1", time.Now().Add(-time.Hour), "theirs")
 	seedRow(t, b, ownRow(actDM, "o1", t0.Add(-time.Minute), "mine"))
 	drain(b)
 	blockLoaded(t, b, actDM, fake.BusinessChatID)
+	doc := upFile(t, t.TempDir(), "a.pdf", []byte("%PDF-1.4\n"))
 	try := func() map[string]error {
 		_, reply := b.SendBusinessReply(ctx, fake.BusinessChatID, fake.BizMsgButtons, 0, "yes")
 		_, edit := b.EditMessage(ctx, actDM, "o1", "edited")
 		_, send := b.SendText(ctx, actDM, "hi")
 		_, with := b.SendTextWith(ctx, actDM, "hi", model.SendOptions{QuotedID: "d1"})
+		_, fwd := b.ForwardMessage(ctx, actDM, "d1", []string{actDM})
+		_, media := b.SendMedia(ctx, actDM, model.Attachment{Kind: model.KindDocument, Path: doc}, model.SendOptions{})
+		_, card := b.SendContactCard(ctx, actDM, model.Contact{JID: "15550100@s.whatsapp.net", FullName: "Bob"})
+		_, contact := b.SendContact(ctx, actDM, "Bob", "+15550100")
 		return map[string]error{
 			"reply": reply, "react": b.React(ctx, actDM, "d1", "👍"), "edit": edit,
 			"pin": b.PinMessage(ctx, actDM, "d1", true), "send": send, "send with": with,
+			"forward": fwd, "media": media, "contact card": card, "contact": contact,
 		}
 	}
 	for name, err := range try() {
@@ -92,15 +99,20 @@ func TestActionsRefuseBlockedChat(t *testing.T) {
 	if n := len(sends.all()); n != 0 {
 		t.Fatalf("blocked chat got %d sends", n)
 	}
+	if n := g.count("Upload"); n != 0 {
+		t.Fatalf("blocked chat uploaded %d files", n)
+	}
 	if evs := drain(b); len(evs) != 0 {
 		t.Fatalf("refusals published %+v", evs)
 	}
 	// The LID form of a blocked contact is refused too.
-	if lid, ok := lidForPN(b.ctx, b.lidMap(), jid(actPeer)); ok {
-		blockLoaded(t, b, actPeer)
-		if err := b.React(ctx, lid.String(), "x", "👍"); !errors.Is(err, model.ErrNotAllowed) {
-			t.Errorf("blocked LID chat: %v", err)
-		}
+	lid, ok := lidForPN(b.ctx, b.lidMap(), jid(actPeer))
+	if !ok {
+		t.Fatal("no LID mapping for the peer")
+	}
+	blockLoaded(t, b, actPeer)
+	if err := b.React(ctx, lid.String(), "x", "👍"); !errors.Is(err, model.ErrNotAllowed) {
+		t.Errorf("blocked LID chat: %v", err)
 	}
 	blockLoaded(t, b)
 	for name, err := range try() {
@@ -110,21 +122,51 @@ func TestActionsRefuseBlockedChat(t *testing.T) {
 	}
 }
 
+// TestForwardSkipsRefusedTargets: a forward to a blocked contact and a
+// left group among other targets sends to the others; the refused ones
+// are named in the error (ErrNotAllowed) and nothing is stored for them.
+func TestForwardSkipsRefusedTargets(t *testing.T) {
+	b, _, sends, _ := newBizFake(t)
+	ctx := context.Background()
+	seed(t, b, actDM, actDM, "d1", time.Now().Add(-time.Hour), "theirs")
+	blockLoaded(t, b, fwdB)
+	joinedOf(b.cur()).set(actGroup, false)
+	out, err := b.ForwardMessage(ctx, actDM, "d1", []string{fwdB, actGroup, fwdC})
+	if !errors.Is(err, model.ErrNotAllowed) || !strings.Contains(err.Error(), fwdB) || !strings.Contains(err.Error(), actGroup) {
+		t.Fatalf("err = %v", err)
+	}
+	all := sends.all()
+	if len(out) != 1 || out[0].ChatID != fwdC || len(all) != 1 || all[0].to.String() != fwdC {
+		t.Fatalf("out %+v sends %+v", out, all)
+	}
+	for _, chat := range []string{fwdB, actGroup} {
+		if msgs, err := b.st().Messages(chat, 10, nil); err != nil || len(msgs) != 0 {
+			t.Fatalf("%s stored %d (%v)", chat, len(msgs), err)
+		}
+	}
+}
+
 // TestActionsRefuseLeftGroup pins M4 for groups: a group the joined set
 // knows we left refuses replies, reactions, edits, pins and sends.
 func TestActionsRefuseLeftGroup(t *testing.T) {
-	b, _, sends, _ := newBizFake(t)
+	b, g, sends, _ := newBizFake(t)
 	ctx := context.Background()
 	seedCard(t, b, actGroup, "g1")
 	seedRow(t, b, ownRow(actGroup, "o1", t0.Add(-time.Minute), "mine"))
 	drain(b)
 	joinedOf(b.cur()).set(actGroup, false)
+	doc := upFile(t, t.TempDir(), "a.pdf", []byte("%PDF-1.4\n"))
 	_, reply := b.SendBusinessReply(ctx, actGroup, "g1", 0, "yes")
 	_, edit := b.EditMessage(ctx, actGroup, "o1", "edited")
 	_, send := b.SendText(ctx, actGroup, "hi")
+	_, fwd := b.ForwardMessage(ctx, actGroup, "g1", []string{actGroup})
+	_, media := b.SendMedia(ctx, actGroup, model.Attachment{Kind: model.KindDocument, Path: doc}, model.SendOptions{})
+	_, card := b.SendContactCard(ctx, actGroup, model.Contact{JID: "15550100@s.whatsapp.net", FullName: "Bob"})
+	_, contact := b.SendContact(ctx, actGroup, "Bob", "+15550100")
 	for name, err := range map[string]error{
 		"reply": reply, "react": b.React(ctx, actGroup, "g1", "👍"), "edit": edit,
 		"pin": b.PinMessage(ctx, actGroup, "g1", true), "send": send,
+		"forward": fwd, "media": media, "contact card": card, "contact": contact,
 	} {
 		if !errors.Is(err, model.ErrNotAllowed) {
 			t.Errorf("left group %s: %v", name, err)
@@ -132,6 +174,9 @@ func TestActionsRefuseLeftGroup(t *testing.T) {
 	}
 	if n := len(sends.all()); n != 0 {
 		t.Fatalf("left group got %d sends", n)
+	}
+	if n := g.count("Upload"); n != 0 {
+		t.Fatalf("left group uploaded %d files", n)
 	}
 	// Back in the group: allowed again.
 	joinedOf(b.cur()).set(actGroup, true)

@@ -242,7 +242,9 @@ func isOwnRevoke(msg *waE2E.Message) bool {
 }
 
 // sendAndStore stores msg as a pending own message under a fresh ID,
-// publishes it, sends it with that ID and records the outcome. An uploaded
+// publishes it, sends it with that ID and records the outcome; a chat we
+// may not write to (writeRefused) is refused first, before anything is
+// stored or published. An uploaded
 // image is cached so the UI shows it without downloading it again. The
 // pending message is stamped with sendStamp (the estimated server time),
 // so a computer clock that is off does not show one time until the
@@ -250,6 +252,9 @@ func isOwnRevoke(msg *waE2E.Message) bool {
 // the move for every caller's timeline). The acknowledgement's time is a
 // server clock sample too.
 func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.JID, msg *waE2E.Message, data []byte, mime string) (model.Message, error) {
+	if err := b.writeRefused(ctx, client, chat); err != nil {
+		return model.Message{}, err
+	}
 	id := client.GenerateMessageID()
 	info := types.MessageInfo{
 		MessageSource: types.MessageSource{Chat: chat, Sender: client.DeviceStore().GetJID(), IsFromMe: true,

@@ -75,6 +75,9 @@ func (b *Backend) SendMedia(ctx context.Context, chatID string, att model.Attach
 	if err := ctx.Err(); err != nil {
 		return model.Message{}, err
 	}
+	if err := b.writeRefused(ctx, client, chat); err != nil {
+		return model.Message{}, err // before the upload
+	}
 	up, imageData, err := b.uploadAttachment(ctx, client, &p)
 	if err != nil {
 		return model.Message{}, fmt.Errorf("backend: upload: %w", err)

@@ -34,7 +34,9 @@ var _ model.MessageForwarder = (*Backend)(nil)
 // without its server reference, a target that is not a direct or group
 // chat, or more than one target for a message forwarded many times),
 // model.ErrExpired (old media the server no longer has). When
-// some targets fail, an error names them; every copy that was stored is
+// some targets fail, an error names them (a target we may not write to,
+// writeRefused: a blocked contact or a group we left, fails alone with
+// model.ErrNotAllowed and nothing is stored for it); every copy that was stored is
 // returned (those whose send failed with model.StatusFailed), so a caller
 // does not send them again. Performs network and disk I/O; never
 // call it on the GTK main thread.
