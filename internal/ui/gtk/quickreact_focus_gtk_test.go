@@ -7,6 +7,7 @@ package gtkui
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -93,6 +94,22 @@ func TestQuickReactFocusAfterPicker(t *testing.T) {
 		settle("composer focused", func() bool { return isFocus(win, composer) }, func() string { return focusName(win) }),
 		uiStep{"pointer click opens the picker", func(*ui) bool { pointerClick(p.btn); return true }},
 		settle("picker mapped", pickerMapped, func() string { return "not mapped" }),
+		// The open picker moves to another message's 🙂: its close gives
+		// the focus back from that anchor.
+		uiStep{"click another message's button", func(u *ui) bool {
+			for key := range u.chatView.bound {
+				if q, ok := quickPartOf(u, key); ok && key != reactKeyB && q.btn.Mapped() {
+					pointerClick(q.btn)
+					if !rp.focus.armed || rp.focus.anchor == nil || !sameObject(rp.focus.anchor, q.btn) {
+						failf("the focus capture still anchored to the first button")
+					}
+					return true
+				}
+			}
+			failf("no other message with a quick react button")
+			return true
+		}},
+		settle("picker moved", pickerMapped, func() string { return "not mapped" }),
 		uiStep{"close", func(u *ui) bool { closeReactionPicker(u.c.Host()); return true }},
 		settle("focus back on the composer", backOnComposer, focusDetail),
 		// GTK's own popdown (autohide: a click outside, Escape).
@@ -221,6 +238,68 @@ func TestFocusReturn(t *testing.T) {
 	win.SetFocus(anchor)
 	r.restoreSoon()
 	pumpUntil(t, "idle restore", func() bool { return isFocus(win, entry) })
+
+	// The picker moved to another message: the focus GTK leaves on the
+	// new anchor goes back too (prev is kept).
+	win.SetFocus(entry)
+	r.capture(anchor)
+	r.retarget(other)
+	win.SetFocus(other)
+	r.restore()
+	if !isFocus(win, entry) {
+		t.Fatalf("retargeted restore: focus %s", focusName(win))
+	}
+	r.retarget(anchor) // unarmed: nothing
+	if r.armed || r.anchor != nil {
+		t.Fatal("retarget armed a spent capture")
+	}
+	r.capture(anchor)
+	r.retarget(nil) // no anchor: the capture stays as it was
+	if !r.armed || r.anchor == nil || !sameObject(r.anchor, anchor) {
+		t.Fatal("retarget to nil changed the capture")
+	}
+
+	// A restore queued by a close does not consume the capture of an open
+	// in the same main-loop iteration.
+	win.SetFocus(entry)
+	r.capture(anchor)
+	win.SetFocus(anchor)
+	r.restoreSoon()
+	win.SetFocus(other)
+	r.capture(anchor) // the newer open (prev: other)
+	win.SetFocus(anchor)
+	pumpFor(100 * time.Millisecond)
+	if !r.armed || !isFocus(win, anchor) {
+		t.Fatalf("a stale idle restore ran: armed %v, focus %s", r.armed, focusName(win))
+	}
+	r.restore()
+	if !isFocus(win, other) {
+		t.Fatalf("newer capture: focus %s", focusName(win))
+	}
+
+	// A recycled prev (a hover button unbound for another message) is
+	// forgotten, also by a restore already queued.
+	win.SetFocus(anchor)
+	r.capture(anchor)
+	r.forget(other) // not prev: kept
+	if !r.armed {
+		t.Fatal("forget dropped a capture of another widget")
+	}
+	r.restoreSoon()
+	r.forget(anchor)
+	win.SetFocus(entry)
+	pumpFor(100 * time.Millisecond)
+	if r.armed || !isFocus(win, entry) {
+		t.Fatalf("forgotten capture restored: armed %v, focus %s", r.armed, focusName(win))
+	}
+	r.forget(anchor) // unarmed: nothing
+	win.SetFocus(nil)
+	r.capture(anchor) // nothing focused: prev nil
+	r.forget(anchor)
+	if !r.armed {
+		t.Fatal("forget dropped a capture without prev")
+	}
+	r.restore()
 
 	// A prev in another window is not taken back.
 	win2 := showInWindow(t, gtk.NewButton())

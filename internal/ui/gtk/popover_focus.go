@@ -20,12 +20,13 @@ type focusReturn struct {
 	prev   *gtk.Widget // nil: nothing had the focus
 	anchor *gtk.Widget // the popover's parent
 	armed  bool
+	gen    uint64 // bumps on every capture and drop: a queued restore of an older one does nothing
 }
 
 // capture records the window's focus before a popover anchored to anchor
 // opens.
 func (r *focusReturn) capture(anchor gtk.Widgetter) {
-	*r = focusReturn{}
+	r.drop()
 	if anchor == nil {
 		return
 	}
@@ -39,6 +40,27 @@ func (r *focusReturn) capture(anchor gtk.Widgetter) {
 	}
 }
 
+// drop forgets the capture (and the widgets it holds); a restore queued
+// for it does nothing.
+func (r *focusReturn) drop() { *r = focusReturn{gen: r.gen + 1} }
+
+// retarget moves an armed capture to the popover's new anchor (an open
+// popover moved to another widget): GTK's popdown focuses that one. The
+// recorded focus stays.
+func (r *focusReturn) retarget(anchor gtk.Widgetter) {
+	if r.armed && anchor != nil {
+		r.anchor = gtk.BaseWidget(anchor)
+	}
+}
+
+// forget drops the capture when its recorded focus is w (a widget being
+// recycled for other content: giving it the focus back would be wrong).
+func (r *focusReturn) forget(w gtk.Widgetter) {
+	if r.armed && r.prev != nil && w != nil && sameObject(r.prev, w) {
+		r.drop()
+	}
+}
+
 // restore puts the recorded focus back after the popover closed (once per
 // capture). The focus GTK gave the anchor (or a widget inside it, or none,
 // or one no longer shown) goes back to the recorded widget; a focus moved
@@ -48,7 +70,7 @@ func (r *focusReturn) restore() {
 		return
 	}
 	win, prev, anchor := r.win, r.prev, r.anchor
-	*r = focusReturn{}
+	r.drop()
 	if f := win.Focus(); f != nil {
 		fw := gtk.BaseWidget(f)
 		if inOpenPopover(fw) {
@@ -67,9 +89,16 @@ func (r *focusReturn) restore() {
 }
 
 // restoreSoon restores after the popdown under way: GTK moves the focus
-// to the parent after the "closed" and "hide" handlers ran.
+// to the parent after the "closed" and "hide" handlers ran. A capture
+// made (or dropped) before the idle runs, such as an open in the same
+// main-loop iteration, cancels it.
 func (r *focusReturn) restoreSoon() {
-	coreglib.IdleAddPriority(coreglib.PriorityHigh, r.restore)
+	gen := r.gen
+	coreglib.IdleAddPriority(coreglib.PriorityHigh, func() {
+		if r.gen == gen {
+			r.restore()
+		}
+	})
 }
 
 // focusable reports whether w can take the focus back in win.
