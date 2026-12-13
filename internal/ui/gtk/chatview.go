@@ -95,6 +95,10 @@ type ChatView struct {
 	pagingHeld bool
 	heldAt     float64
 	scrollCtl  *gtk.EventControllerScroll
+	// At an end that cannot scroll there, keys, a touch or scrollbar drag
+	// and an overshoot do not move the view: they release it too.
+	timelineKeys *gtk.EventControllerKey
+	timelineDrag *gtk.GestureDrag
 
 	detached bool // the timeline is a window not reaching the newest message
 
@@ -304,6 +308,23 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 		return false // the scrolled window still scrolls
 	})
 	v.scroll.AddController(v.scrollCtl)
+	v.timelineKeys = gtk.NewEventControllerKey()
+	v.timelineKeys.SetPropagationPhase(gtk.PhaseCapture)
+	v.timelineKeys.ConnectKeyPressed(func(keyval, _ uint, _ gdk.ModifierType) bool {
+		return v.timelineKey(keyval)
+	})
+	v.scroll.AddController(v.timelineKeys)
+	// Never claimed: list rows, the scrollbar and kinetic scrolling keep
+	// their own gestures.
+	v.timelineDrag = gtk.NewGestureDrag()
+	v.timelineDrag.SetPropagationPhase(gtk.PhaseCapture)
+	v.timelineDrag.ConnectDragUpdate(func(_, dy float64) {
+		if math.Abs(dy) >= dragReleasePx {
+			v.userScrolled()
+		}
+	})
+	v.scroll.AddController(v.timelineDrag)
+	v.scroll.ConnectEdgeOvershot(func(gtk.PositionType) { v.userScrolled() })
 
 	v.spinner = gtk.NewSpinner()
 	v.spinner.SetSizeRequest(32, 32)
@@ -930,8 +951,24 @@ func (v *ChatView) scrolled() {
 	v.updateLatest()
 }
 
+// dragReleasePx is how far a drag in the timeline moves before it counts
+// as the user scrolling (a click wobbles a few px).
+const dragReleasePx = 8
+
+// timelineKey releases held paging on a key that scrolls the timeline;
+// the key is never consumed (the list and the scrolled window scroll).
+func (v *ChatView) timelineKey(keyval uint) bool {
+	switch keyval {
+	case gdk.KEY_Page_Up, gdk.KEY_Page_Down, gdk.KEY_Home, gdk.KEY_End, gdk.KEY_Up, gdk.KEY_Down,
+		gdk.KEY_KP_Page_Up, gdk.KEY_KP_Page_Down, gdk.KEY_KP_Home, gdk.KEY_KP_End, gdk.KEY_KP_Up, gdk.KEY_KP_Down:
+		v.userScrolled()
+	}
+	return false
+}
+
 // userScrolled releases paging held at a revealed row and pages when the
-// view is near an end (a scroll gesture).
+// view is near an end (a scroll gesture, a scrolling key, a drag, an
+// overshoot).
 func (v *ChatView) userScrolled() {
 	if !v.pagingHeld || v.revealTick != 0 {
 		return
