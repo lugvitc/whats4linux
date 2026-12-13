@@ -236,12 +236,12 @@ const costJPEGCoefficients = 6
 // jpegDecodeCost estimates a JPEG decode for k's box (decodeJPEGFor): the
 // DCT-scaled RGBA, the box's RGBA, libjpeg's row buffers and, for a
 // progressive file, its coefficients. A CMYK/YCCK file (decoded by
-// image/jpeg at full size) costs what decodeCost says.
-func jpegDecodeCost(data []byte, k textureKey) (int64, error) {
-	w, h, err := imaging.JPEGSize(data)
+// image/jpeg at full size) costs what decodeCost says for a JPEG.
+func jpegDecodeCost(in jpegInput, k textureKey) (int64, error) {
+	w, h, err := in.size()
 	switch {
 	case errors.Is(err, imaging.ErrUnsupported):
-		return decodeCost(data, false, defaultLimits, defaultAnimLimits)
+		return int64(w) * int64(h) * costJPEG, checkSize(w, h, defaultLimits)
 	case err != nil:
 		return 0, fmt.Errorf("%w: %v", ErrUnsupportedImage, err)
 	}
@@ -249,10 +249,10 @@ func jpegDecodeCost(data []byte, k textureKey) (int64, error) {
 		return 0, err
 	}
 	bw, bh := max(k.W, 1), max(k.H, 1)
-	minW, minH := jpegNeed(w, h, bw, bh, k.Fit, jpegOrientation(data))
+	minW, minH := jpegNeed(w, h, bw, bh, k.Fit, jpegOrientation(in.meta()))
 	_, ow, oh := imaging.JPEGScaledSize(w, h, minW, minH)
 	cost := int64(ow)*int64(oh)*4 + int64(min(ow, bw))*int64(min(oh, bh))*4*2 + int64(w)*64
-	if jpegProgressive(data) {
+	if jpegProgressive(in.meta()) {
 		cost += int64(w) * int64(h) * costJPEGCoefficients
 	}
 	return cost, nil
