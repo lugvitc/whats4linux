@@ -91,6 +91,19 @@ func newComposer(c *Context) *composer {
 	k.scroll.SetChild(k.view)
 	k.scroll.SetHExpand(true)
 	k.scroll.SetVAlign(gtk.AlignCenter)
+	// The scrolled window is never shorter than its vertical scrollbar's
+	// minimum (46 px with the default theme), taller than one line of
+	// text with its margins (33 px): a filling text view drew the line at
+	// its top, 6.5 px above the pill's middle. Centred in the viewport it
+	// is only as tall as its text until it needs to scroll (then it fills
+	// the viewport and scrolls as before).
+	k.view.SetVAlign(gtk.AlignCenter)
+	// The strips around a short text view still focus it, with the text
+	// cursor.
+	k.scroll.SetCursorFromName("text")
+	strip := gtk.NewGestureClick()
+	strip.ConnectPressed(func(int, float64, float64) { k.view.GrabFocus() })
+	k.scroll.AddController(strip)
 	// Cap at 6 lines once the font is known.
 	k.view.ConnectRealize(func() {
 		layout := k.view.CreatePangoLayout("Xg")
@@ -101,17 +114,18 @@ func newComposer(c *Context) *composer {
 		k.scroll.SetMaxContentHeight(composerMaxLines*lh + 2*composerPad)
 	})
 
+	// The placeholder is a child of the text view at the first line's
+	// origin (buffer coordinates 0, 0, inside the margins): it sits
+	// exactly where typed text appears whatever the view's position (an
+	// overlay over the scrolled window centred it with its own rounding,
+	// 1 px off the text).
 	k.placeholder = gtk.NewLabel(i18n.T("Message"))
 	k.placeholder.AddCSSClass("composer-placeholder")
-	k.placeholder.SetHAlign(gtk.AlignStart)
-	k.placeholder.SetVAlign(gtk.AlignStart)
-	k.placeholder.SetMarginStart(composerPad)
-	k.placeholder.SetMarginTop(composerPad)
 	k.placeholder.SetCanTarget(false)
+	k.view.AddOverlay(k.placeholder, 0, 0)
 
 	field := gtk.NewOverlay()
 	field.SetChild(k.scroll)
-	field.AddOverlay(k.placeholder)
 	field.SetHExpand(true)
 	field.SetVAlign(gtk.AlignCenter)
 
