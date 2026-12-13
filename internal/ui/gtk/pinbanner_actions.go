@@ -59,7 +59,8 @@ func registerPinExtensions() {
 }
 
 // pinActionVisible: "Pin" (pin true) shows on pinnable messages that are
-// not pinned, "Unpin" on pinned ones; neither without MessageActions.
+// not pinned, "Unpin" on pinned ones; neither without MessageActions nor
+// while the chat is send-locked (view.CanPin).
 func pinActionVisible(a MessageActionCtx, pin bool) bool {
 	if _, ok := a.Host.Backend().(model.MessageActions); !ok {
 		return false
@@ -68,7 +69,7 @@ func pinActionVisible(a MessageActionCtx, pin bool) bool {
 	if chat.ID == "" {
 		chat.ID = a.Msg.ChatID
 	}
-	if !view.CanPin(a.Msg, chat) {
+	if !view.CanPin(a.Msg, chat, sendLocked(a.Host, chat.ID)) {
 		return false
 	}
 	return pinnedIDs(a.Host, chat.ID)[a.Msg.ID] != pin

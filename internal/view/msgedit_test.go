@@ -60,7 +60,7 @@ func TestCanEdit(t *testing.T) {
 		{"edited before", with(func(m *model.Message) { m.Edited = true }), dir, true},
 	}
 	for _, c := range cases {
-		if got := CanEdit(c.m, c.chat, now); got != c.want {
+		if got := CanEdit(c.m, c.chat, false, now); got != c.want {
 			t.Errorf("%s: got %v", c.name, got)
 		}
 	}

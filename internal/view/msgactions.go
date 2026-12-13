@@ -65,9 +65,12 @@ func CanReact(m model.Message, chat model.Chat) bool {
 	return m.Kind != model.KindUnsupported && actionable(m) && interactiveChat(chat)
 }
 
-// CanPin: direct and group chats only; pending messages cannot be pinned.
-func CanPin(m model.Message, chat model.Chat) bool {
-	if isDeleted(m) || isNotice(m) || unsent(m) {
+// CanPin: direct and group chats only; pending messages cannot be pinned,
+// and nothing is pinned or unpinned while the chat is send-locked (locked,
+// as for CanReply: WhatsApp takes pins only from admins in an admins-only
+// group, and none in a group we left or from a contact we blocked).
+func CanPin(m model.Message, chat model.Chat, locked bool) bool {
+	if locked || isDeleted(m) || isNotice(m) || unsent(m) {
 		return false
 	}
 	return chat.Kind == model.ChatDirect || chat.Kind == model.ChatGroup
@@ -117,12 +120,13 @@ func editableKind(k model.MessageKind) bool {
 	return false
 }
 
-// CanEdit: our own sent text (or caption) in a direct or group chat,
-// within EditWindow of sending by now (the server-time estimate). Forwards,
-// view-once, deleted, notices, unsent and captionless media cannot be
-// edited; a message edited before can be edited again.
-func CanEdit(m model.Message, chat model.Chat, now time.Time) bool {
-	if !m.FromMe || !actionable(m) || m.Forwarded || m.ForwardingScore > 0 || m.ViewOnce {
+// CanEdit: our own sent text (or caption) in a direct or group chat that
+// is not send-locked (locked, as for CanReply: an edit is sent like a
+// message), within EditWindow of sending by now (the server-time
+// estimate). Forwards, view-once, deleted, notices, unsent and captionless
+// media cannot be edited; a message edited before can be edited again.
+func CanEdit(m model.Message, chat model.Chat, locked bool, now time.Time) bool {
+	if locked || !m.FromMe || !actionable(m) || m.Forwarded || m.ForwardingScore > 0 || m.ViewOnce {
 		return false
 	}
 	if chat.Kind != model.ChatDirect && chat.Kind != model.ChatGroup {
