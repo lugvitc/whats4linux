@@ -31,6 +31,9 @@ const (
 	maxNames = 4096
 	// maxJumpPages bounds the older pages JumpToMessage loads.
 	maxJumpPages = 20
+	// jumpPagesBeforeWindow is how many older pages a jump loads before it
+	// asks a model.MessageWindower for a window around the message.
+	jumpPagesBeforeWindow = 2
 )
 
 // rowUpdate tells the surface why the rows changed, which decides scrolling.
@@ -1154,8 +1157,9 @@ func (k *chatController) continueJump() {
 	if j.windowing || (k.loadingOlder && !j.noPaging) {
 		return // windowLoaded / olderPage brings us back
 	}
-	if mw := k.windower(); mw != nil && !j.windowed && j.noPaging {
-		k.loadWindow(j, mw)
+	if mw := k.windower(); mw != nil && !j.windowed &&
+		(j.noPaging || j.pages >= jumpPagesBeforeWindow || !k.canLoadOlder()) {
+		k.loadWindow(j, mw) // not in the first pages: a window around it
 		return
 	}
 	if j.noPaging || j.pages >= maxJumpPages || !k.loadOlder() {
