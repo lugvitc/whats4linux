@@ -38,6 +38,7 @@ type chatRow struct {
 	dot     *gtk.Box // marked-unread dot (shown when Unread == 0)
 	pin     *gtk.DrawingArea
 	muted   *gtk.DrawingArea
+	archTag *gtk.Label // "Archived": an archived chat found by a search of the main list
 
 	id                   string        // chat bound to the row
 	avatarID, avatarName string        // what the avatar currently shows
@@ -71,6 +72,11 @@ func newChatRow(c *Context) *chatRow {
 	r.preview = newRowLabel("chat-preview")
 	r.preview.SetHExpand(true)
 
+	r.archTag = gtk.NewLabel(i18n.T("Archived"))
+	r.archTag.AddCSSClass("chat-archived-tag")
+	r.archTag.SetVAlign(gtk.AlignCenter)
+	r.archTag.SetVisible(false)
+
 	r.pin = newIcon(iconPin, rowIconSize, "chat-pin")
 	r.badge = gtk.NewLabel("")
 	r.badge.AddCSSClass("chat-badge")
@@ -85,6 +91,7 @@ func newChatRow(c *Context) *chatRow {
 	bottom := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	bottom.AddCSSClass("chat-row-bottom")
 	bottom.Append(r.preview)
+	bottom.Append(r.archTag)
 	bottom.Append(r.pin)
 	bottom.Append(r.badge)
 	bottom.Append(r.dot)
@@ -114,8 +121,8 @@ func newRowLabel(class string) *gtk.Label {
 	return l
 }
 
-// bind shows chat in the row.
-func (r *chatRow) bind(chat model.Chat, selected bool, now time.Time) {
+// bind shows chat in the row; archivedTag shows the "Archived" tag.
+func (r *chatRow) bind(chat model.Chat, selected, archivedTag bool, now time.Time) {
 	r.id = chat.ID
 	if r.avatarID != chat.ID || r.avatarName != chat.Name {
 		r.avatarID, r.avatarName = chat.ID, chat.Name
@@ -134,7 +141,11 @@ func (r *chatRow) bind(chat model.Chat, selected bool, now time.Time) {
 	if chat.Unread > 0 {
 		r.badge.SetText(badgeText(chat.Unread))
 	}
+	r.archTag.SetVisible(archivedTag)
 	r.a11y = rowAccessibleName(chat.Name, text, r.time.Text(), chat)
+	if archivedTag {
+		r.a11y += ", " + i18n.T("Archived")
+	}
 	setClass(&r.root.Widget, "selected", selected)
 }
 

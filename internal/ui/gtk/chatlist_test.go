@@ -364,10 +364,11 @@ func TestChatListHidesArchived(t *testing.T) {
 	if len(m.ids) != 4 {
 		t.Fatalf("ids = %v", m.ids)
 	}
+	// WhatsApp's search finds archived chats too (TestChatListSearchIncludesArchived).
 	l.setQuery("alice")
 	m.sync(t, l)
-	if len(m.ids) != 0 {
-		t.Fatalf("archived chat found by search: %v", m.ids)
+	if want := []string{"a@s.whatsapp.net"}; !sameIDs(m.ids, want) {
+		t.Fatalf("archived chat not found by search: %v", m.ids)
 	}
 	// Un-archiving on refresh brings it back.
 	l.setQuery("")
@@ -461,5 +462,52 @@ func TestOpenChatKeepsMarkUntilRead(t *testing.T) {
 	// Reopening it reads it.
 	if c, _ := l.selectChat("a@s.whatsapp.net"); c.MarkedUnread || c.Unread != 0 {
 		t.Fatalf("after select: %+v", c)
+	}
+}
+
+// Real account (2026-12-13): searching for an archived chat said "No chats
+// match your search". Like WhatsApp, the main list's search also finds
+// archived chats, after the other matches (each group in list order);
+// the archived view's search keeps to archived chats, and an empty query
+// keeps them out of the main list.
+func TestChatListSearchIncludesArchived(t *testing.T) {
+	chats := testChats()
+	chats[0].Archived = true // Alice
+	chats[4].Archived = true // Carol
+	l := newChatList()
+	l.set(chats)
+	var m fakeStringList
+	m.sync(t, l)
+	l.setQuery("a") // Alice, Pinned Pat, Carol (not Bob, not Group)
+	m.sync(t, l)
+	if want := []string{"p@s.whatsapp.net", "a@s.whatsapp.net", "c@s.whatsapp.net"}; !sameIDs(m.ids, want) {
+		t.Fatalf("main search %v, want %v", m.ids, want)
+	}
+	if !l.archivedTag(l.byID["a@s.whatsapp.net"]) || l.archivedTag(l.byID["p@s.whatsapp.net"]) {
+		t.Fatal("archived tag in the main list")
+	}
+	// The same rows in the archived view are rebound (no tag there).
+	l.setArchivedView(true)
+	sp := m.sync(t, l)
+	if want := []string{"a@s.whatsapp.net", "c@s.whatsapp.net"}; !sameIDs(m.ids, want) {
+		t.Fatalf("archived search %v", m.ids)
+	}
+	if sp.removed != 3 || len(sp.added) != 2 {
+		t.Fatalf("view switch kept bound rows: %+v", sp)
+	}
+	if l.archivedTag(l.byID["a@s.whatsapp.net"]) {
+		t.Fatal("archived tag in the archived view")
+	}
+	l.setArchivedView(false)
+	l.setQuery("")
+	m.sync(t, l)
+	if want := []string{"p@s.whatsapp.net", "b@s.whatsapp.net", "g@g.us"}; !sameIDs(m.ids, want) {
+		t.Fatalf("main list %v", m.ids)
+	}
+	// No match at all stays empty.
+	l.setQuery("zzz")
+	m.sync(t, l)
+	if len(m.ids) != 0 {
+		t.Fatalf("no-match search %v", m.ids)
 	}
 }

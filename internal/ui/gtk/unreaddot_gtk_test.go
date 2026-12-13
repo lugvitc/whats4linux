@@ -31,7 +31,7 @@ func TestUnreadDot(t *testing.T) {
 		{"negative count, marked", model.Chat{ID: "a", Unread: -1, MarkedUnread: true}, false, true},
 	}
 	for _, tc := range cases {
-		r.bind(tc.chat, false, chatT0)
+		r.bind(tc.chat, false, false, chatT0)
 		if r.badge.IsVisible() != tc.badge || r.dot.IsVisible() != tc.dot {
 			t.Errorf("%s: badge=%v dot=%v", tc.name, r.badge.IsVisible(), r.dot.IsVisible())
 		}
@@ -43,7 +43,7 @@ func TestUnreadDot(t *testing.T) {
 		t.Fatal("dot class missing")
 	}
 	// Dark theme: the dot keeps its geometry (10 px) and stays a plain box.
-	r.bind(model.Chat{ID: "a", MarkedUnread: true}, false, chatT0)
+	r.bind(model.Chat{ID: "a", MarkedUnread: true}, false, false, chatT0)
 	if _, nat, _, _ := r.dot.Measure(gtk.OrientationHorizontal, -1); nat < 0 {
 		t.Fatal("dot not measurable")
 	}

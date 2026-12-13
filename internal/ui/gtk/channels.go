@@ -307,7 +307,7 @@ func (t *channelsTab) render() {
 			r.jobs.add(c.ID)
 			r.jobID = c.ID
 		}
-		r.chat.bind(c, c.ID == open, now)
+		r.chat.bind(c, c.ID == open, false, now)
 		settingsA11yLabelC(r.row, r.chat.a11y) // the row is what AT sees
 		if rejoin {
 			r.chat.avatar.Reload()

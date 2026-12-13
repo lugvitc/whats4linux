@@ -467,7 +467,7 @@ func (s *Sidebar) bindRow(obj *coreglib.Object) {
 	if !ok {
 		return
 	}
-	r.bind(chat, id == s.list.selected, s.now())
+	r.bind(chat, id == s.list.selected, s.list.archivedTag(chat), s.now())
 	item.SetAccessibleLabel(r.a11y) // the list item is what AT sees as the row
 }
 
@@ -489,7 +489,7 @@ func (s *Sidebar) namesChanged() {
 		if !ok || !view.HasMention(chat.LastEntities) {
 			continue
 		}
-		r.bind(chat, r.id == s.list.selected, s.now())
+		r.bind(chat, r.id == s.list.selected, s.list.archivedTag(chat), s.now())
 		if r.item != nil {
 			r.item.SetAccessibleLabel(r.a11y)
 		}
