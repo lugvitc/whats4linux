@@ -262,10 +262,11 @@ type lightbox struct {
 }
 
 // Lightbox loader sizes: one decode at a time, the shown picture and the
-// previous one cached.
+// previous one cached (pictures are decoded at the size shown; a zoomed
+// 12 MP photo, 48 MB, is the largest that is cached).
 const (
 	lightboxCacheEntries = 2
-	lightboxCacheBytes   = 160 << 20
+	lightboxCacheBytes   = 64 << 20
 )
 
 func newLightbox(h *Host, chat model.Chat, msg model.Message) *lightbox {

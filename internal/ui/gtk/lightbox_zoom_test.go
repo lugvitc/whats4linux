@@ -182,17 +182,32 @@ func TestFitSize(t *testing.T) {
 	}
 }
 
+// The full picture is decoded for what the viewport shows at the current
+// zoom (not for the largest zoom up front): fit size first, more when
+// zoomed in, at most maxLightboxDecode a side.
 func TestLightboxDecodeBox(t *testing.T) {
-	if w, h := lightboxDecodeBox(800, 600, 1); w != 3200 || h != 2400 {
-		t.Fatalf("1×: %d×%d", w, h)
+	if w, h := lightboxDecodeBox(800, 600, 1, minZoom); w != 800 || h != 600 {
+		t.Fatalf("fit 1×: %d×%d", w, h)
 	}
-	if w, h := lightboxDecodeBox(1920, 1080, 2); w != maxLightboxDecode || h != maxLightboxDecode {
+	if w, h := lightboxDecodeBox(1280, 800, 2, minZoom); w != 2560 || h != 1600 {
+		t.Fatalf("fit at scale 2: %d×%d", w, h)
+	}
+	if w, h := lightboxDecodeBox(800, 600, 1, 2.5); w != 2000 || h != 1500 {
+		t.Fatalf("zoom 2.5: %d×%d", w, h)
+	}
+	if w, h := lightboxDecodeBox(800, 600, 1, 99); w != 3200 || h != 2400 {
+		t.Fatalf("zoom clamped to maxZoom: %d×%d", w, h)
+	}
+	if w, h := lightboxDecodeBox(800, 600, 1, math.NaN()); w != 800 || h != 600 {
+		t.Fatalf("NaN zoom: %d×%d", w, h)
+	}
+	if w, h := lightboxDecodeBox(1920, 1080, 2, maxZoom); w != maxLightboxDecode || h != maxLightboxDecode {
 		t.Fatalf("capped: %d×%d", w, h)
 	}
-	if w, h := lightboxDecodeBox(0, -1, 0); w != maxLightboxDecode || h != maxLightboxDecode {
+	if w, h := lightboxDecodeBox(0, -1, 0, minZoom); w != maxLightboxDecode || h != maxLightboxDecode {
 		t.Fatalf("unknown viewport: %d×%d", w, h)
 	}
-	if w, h := lightboxDecodeBox(100, 50, 0); w != 400 || h != 200 {
+	if w, h := lightboxDecodeBox(100, 50, 0, maxZoom); w != 400 || h != 200 {
 		t.Fatalf("scale 0 → 1: %d×%d", w, h)
 	}
 }
