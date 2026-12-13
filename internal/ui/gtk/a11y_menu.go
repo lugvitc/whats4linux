@@ -3,6 +3,7 @@ package gtkui
 import (
 	"strings"
 
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
@@ -56,5 +57,23 @@ func labelTextUnder(w *gtk.Widget) string {
 }
 
 // popoverNameItems is guardPopover's "show" handler (it takes the
-// instance: a closure over the popover would keep it alive).
-func popoverNameItems(w gtk.Widgetter) { nameMenuItems(w) }
+// instance: a closure over the popover would keep it alive). Only a
+// popover menu has unnamed items; other popovers (emoji and reaction
+// pickers, ...) are not walked.
+func popoverNameItems(w gtk.Widgetter) {
+	if isPopoverMenu(w) {
+		nameMenuItems(w)
+	}
+}
+
+// isPopoverMenu reports whether w is a GtkPopoverMenu (by GType: the Go
+// wrapper a signal hands over may be a plain *gtk.Popover).
+func isPopoverMenu(w gtk.Widgetter) bool {
+	if w == nil {
+		return false
+	}
+	if _, ok := w.(*gtk.PopoverMenu); ok {
+		return true
+	}
+	return coreglib.InternObject(w).Type().IsA(gtk.GTypePopoverMenu)
+}
