@@ -171,11 +171,13 @@ func (b *Backend) Send(ctx context.Context, chatID string, out Outgoing) (model.
 	if err != nil {
 		return model.Message{}, err
 	}
-	if err := b.writeRefused(ctx, client, chat); err != nil {
-		return model.Message{}, err
-	}
 	if len(out.Text) > maxTextBytes {
 		return model.Message{}, fmt.Errorf("backend: message too long (%d bytes, max %d)", len(out.Text), maxTextBytes)
+	}
+	// After the local checks (it may wait for the blocklist), before any
+	// upload.
+	if err := b.writeRefused(ctx, client, chat); err != nil {
+		return model.Message{}, err
 	}
 	ci, err := b.quotedContext(ctx, chat, out.QuotedID)
 	if err != nil {
