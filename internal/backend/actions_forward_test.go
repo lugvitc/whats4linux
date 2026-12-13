@@ -245,13 +245,31 @@ func TestForwardPartialFailure(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), fwdC) || strings.Contains(err.Error(), fwdB) {
 		t.Fatalf("err %v", err)
 	}
-	if len(out) != 2 || out[0].ChatID != fwdB || out[1].ChatID != fwdD || len(sends.all()) != 2 {
+	// Every stored copy is returned, the failed one as failed.
+	if len(out) != 3 || out[0].ChatID != fwdB || out[1].ChatID != fwdC || out[2].ChatID != fwdD || len(sends.all()) != 2 ||
+		out[0].Status != model.StatusSent || out[1].Status != model.StatusFailed || out[2].Status != model.StatusSent {
 		t.Fatalf("out %+v sends %d", out, len(sends.all()))
 	}
-	// The failed copy is stored as failed.
 	msgs, _ := b.st().Messages(fwdC, 10, nil)
-	if len(msgs) != 1 || msgs[0].Status != model.StatusFailed {
+	if len(msgs) != 1 || msgs[0].Status != model.StatusFailed || msgs[0].ID != out[1].ID {
 		t.Fatalf("failed copy %+v", msgs)
+	}
+}
+
+// A complete failure still returns the copies it stored (as failed), so
+// the UI does not offer to send them again.
+func TestForwardCompleteFailureReturnsStoredCopies(t *testing.T) {
+	b, _, _, sends := newActionFake(t)
+	seedRow(t, b, theirRow("t1", "x"))
+	sends.fail(errors.New("refused"))
+	out, err := b.ForwardMessage(context.Background(), actDM, "t1", []string{fwdB, fwdC})
+	if err == nil || len(out) != 2 || out[0].Status != model.StatusFailed || out[1].Status != model.StatusFailed {
+		t.Fatalf("out %+v err %v", out, err)
+	}
+	// A copy that could not be stored is not returned.
+	breakStore(t, b)
+	if out, err := b.ForwardMessage(context.Background(), actDM, "t1", []string{fwdB}); err == nil || len(out) != 0 {
+		t.Fatalf("broken store: out %+v err %v", out, err)
 	}
 }
 

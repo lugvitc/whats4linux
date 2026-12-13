@@ -7,6 +7,7 @@ package gtkui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -154,21 +155,42 @@ func TestForwardDialogFlow(t *testing.T) {
 			}
 			return true
 		}},
-		// Errors: a complete failure keeps the dialog with the error, a
-		// partial one closes it with a toast.
+		// Errors: a failure that stored nothing keeps the dialog with the
+		// error; one that stored copies closes it with a toast (sending
+		// again would duplicate them).
 		uiStep{"errors", func(u *ui) bool {
 			h := u.c.Host()
 			chat, _ := h.OpenChat()
 			m, _ := h.Message(chat.ID, fake.M3MsgQuoteTarget)
 			d = forwardOpen(h, chat, m, nil)
 			d.sending = true
-			d.done(0, errors.New("boom"))
+			d.done(nil, errors.New("boom"))
 			if d.closed || !d.errLabel.Visible() || d.errLabel.Text() != "Couldn't forward the message" || d.sending {
-				failf("complete failure: closed %v err %q", d.closed, d.errLabel.Text())
+				failf("nothing stored: closed %v err %q", d.closed, d.errLabel.Text())
 			}
-			d.done(1, errors.New("boom"))
+			d.done(nil, fmt.Errorf("x: %w", model.ErrExpired))
+			if d.closed || d.errLabel.Text() != "Media expired" {
+				failf("expired: closed %v err %q", d.closed, d.errLabel.Text())
+			}
+			sent := model.Message{ID: "a", Status: model.StatusSent}
+			failed := model.Message{ID: "b", Status: model.StatusFailed}
+			d.done([]model.Message{sent, failed}, errors.New("boom"))
 			if !d.closed || toast(u) != "Couldn't forward the message to every chat" {
 				failf("partial failure: closed %v toast %q", d.closed, toast(u))
+			}
+			// Every copy stored but none sent: closed, with the error.
+			d = forwardOpen(h, chat, m, nil)
+			d.sending = true
+			d.done([]model.Message{failed}, fmt.Errorf("x: %w", model.ErrOffline))
+			if !d.closed || toast(u) != "Couldn't forward the message. Check your connection." {
+				failf("complete failure: closed %v toast %q", d.closed, toast(u))
+			}
+			// A dialog closed meanwhile shows a toast instead.
+			d = forwardOpen(h, chat, m, nil)
+			d.close()
+			d.done(nil, errors.New("late"))
+			if toast(u) != "Couldn't forward the message" {
+				failf("closed dialog: toast %q", toast(u))
 			}
 			return true
 		}},

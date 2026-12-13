@@ -49,9 +49,9 @@ type MessageEditor interface {
 type MessageForwarder interface {
 	// ForwardMessage sends a copy of message messageID of chatID to each
 	// of toChatIDs (1..MaxForwardChats unique chats; one when the message
-	// was forwarded many times). It returns the messages sent (each also
-	// announced like a normal send) and, when some chats failed, an error
-	// naming them.
+	// was forwarded many times). It returns the copies stored (each also
+	// announced like a normal send; a copy whose send failed has
+	// StatusFailed) and, when some chats failed, an error naming them.
 	ForwardMessage(ctx context.Context, chatID, messageID string, toChatIDs []string) ([]Message, error)
 }
 
