@@ -560,3 +560,34 @@ func TestTrayTogglePublishesSettings(t *testing.T) {
 		t.Fatal("published after a failed toggle")
 	}
 }
+
+// TestSettingsLanguageMigrates: a display name saved by the old app loads
+// as its code and the next save stores the code; a save given a name
+// stores the code too.
+func TestSettingsLanguageMigrates(t *testing.T) {
+	file := m6sTestSettings(t)
+	m6sTestAutostart(t)
+	b, _ := newPairedFake(t)
+	ctx := context.Background()
+	if err := settings.Update(func(m map[string]any) { m[keyLanguage] = "English" }); err != nil {
+		t.Fatal(err)
+	}
+	s, err := b.LoadSettings(ctx)
+	if err != nil || s.Language != "en" {
+		t.Fatalf("loaded %q %v", s.Language, err)
+	}
+	if err := b.SaveSettings(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if got := settings.Snapshot()[keyLanguage]; got != "en" || !bytes.Contains(m6sTestFile(t, file), []byte(`"language":"en"`)) {
+		t.Fatalf("stored %v", got)
+	}
+	s.Language = "ENGLISH"
+	got, err := b.SaveSettingsFrom(ctx, s, s)
+	if err != nil || got.Language != "en" || settings.Snapshot()[keyLanguage] != "en" {
+		t.Fatalf("saved name: %q %v (stored %v)", got.Language, err, settings.Snapshot()[keyLanguage])
+	}
+	if evs := m6sTestSettingsEvents(b); len(evs) == 0 || evs[len(evs)-1].Language != "en" {
+		t.Fatalf("event %+v", evs)
+	}
+}

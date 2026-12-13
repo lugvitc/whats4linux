@@ -6,6 +6,7 @@ package gtkui
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -29,10 +30,8 @@ func newSettingsGeneral(sc *settingsCtx) gtk.Widgetter {
 		names[i] = l.Name
 	}
 	col.Append(sc.dropdown(i18n.T("Language"), names,
-		func(s model.Settings) int {
-			return slices.IndexFunc(langs, func(l i18n.Language) bool { return l.Tag == s.Language })
-		},
-		func(s *model.Settings, i int) { s.Language = langs[i].Tag }).Widget())
+		func(s model.Settings) int { return languageIndex(langs, s.Language) },
+		func(s *model.Settings, i int) { s.Language = langs[i].Tag }).Widget()) // always the code
 
 	scales := model.FontScales
 	labels := make([]string, len(scales))
@@ -55,4 +54,13 @@ func newSettingsGeneral(sc *settingsCtx) gtk.Widgetter {
 	hint.AddCSSClass("settings-row-desc")
 	col.Append(hint)
 	return col
+}
+
+// languageIndex is the entry of langs a saved language selects: a code or
+// a display name in any letter case (i18n.Normalize); -1 for none.
+func languageIndex(langs []i18n.Language, v string) int {
+	tag := i18n.Normalize(v)
+	return slices.IndexFunc(langs, func(l i18n.Language) bool {
+		return tag != "" && (strings.EqualFold(l.Tag, tag) || strings.EqualFold(l.Name, tag))
+	})
 }
