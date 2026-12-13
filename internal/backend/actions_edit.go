@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -13,6 +16,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/socket"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 )
@@ -41,9 +45,10 @@ func (b *Backend) ServerNow() time.Time { return b.serverNow() }
 // the send provably never left (sendNeverLeft), the previous text,
 // entities and edited flag are put back unless another edit replaced
 // ours meanwhile, published again, and the error is returned with the
-// stored message. When the outcome is unknown (timed out or disconnected
-// after the write) the new text stays and is returned with an error
-// matching model.ErrUnconfirmed. Errors:
+// stored message. When the outcome is unknown (timed out, not connected,
+// or the socket failed or dropped around the write) the new text stays,
+// is returned with an error matching model.ErrUnconfirmed, and the edit is
+// sent once more (queueEditResend). Errors:
 // model.ErrInvalid (blank, oversized or invalid UTF-8 markup, malformed
 // IDs), model.ErrNotFound, model.ErrNotAllowed (not ours, unsent, deleted,
 // a notice, forwarded, view-once, not a text or captioned media, a chat
@@ -92,13 +97,18 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 	if err := b.st().EditMessage(id, messageID, body.msg.Text, body.msg.Entities); err != nil {
 		return model.Message{}, err
 	}
+	// After the store: a re-send of an earlier edit that has not read the
+	// text yet sees ours and stops; one in flight is cancelled.
+	b.cancelEditResend(id, messageID)
 	edited := b.publishEdited(id, messageID)
 	mentionMutator(b, id, content) // LID members of LID-addressed groups
 	msg := editMessage(chat, messageID, content, b.serverNow())
 	if _, err := b.sendMutated(ctx, chat, msg, whatsmeow.SendRequestExtra{}); err != nil {
 		if !sendNeverLeft(err) {
 			// The stanza may have reached the server: the others may see
-			// the new text, so it stays.
+			// the new text, so it stays, and it is sent once more
+			// (idempotent) to settle it.
+			b.queueEditResend(queuedEdit{chat: chat, id: messageID, text: body.msg.Text, msg: msg})
 			return edited, fmt.Errorf("backend: edit: %w: %w", model.ErrUnconfirmed, err)
 		}
 		restored, rerr := b.st().RestoreText(id, messageID, body.msg.Text, old.Text, old.Entities, old.Edited)
@@ -121,24 +131,64 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 	return edited, nil
 }
 
-// sendNeverLeft reports whether a failed SendMessage certainly did not
-// reach the server: whatsmeow returns ErrMessageTimedOut or the context's
-// error while waiting for the server's answer after the stanza was
-// written, and a DisconnectedError when the socket dropped after it, so
-// those are unknown outcomes. Everything else (not connected or logged
-// in, device or encryption failures before the write, a server
-// rejection) means nobody got the message. nil is not a failure (false).
+// sendNeverLeft reports whether a failed edit send certainly did not
+// reach the server, so the edit can be reverted locally. Anything that
+// may have been written keeps the new text (model.ErrUnconfirmed) and is
+// sent once more (queueEditResend). nil is not a failure (false). Where
+// whatsmeow's SendMessage fails (send.go, request.go, client.go,
+// socket/), and what it means:
+//
+//	error                                      where                                outcome
+//	ErrNotReady (no client)                    before SendMessage                   never left
+//	ErrNotLoggedIn, ErrRecipientADJID,         SendMessage's own checks             never left
+//	  ErrUnknownServer
+//	ErrIQTimedOut, *IQError,                   group/device/LID lookups (IQs),      never left
+//	  ErrRecipientNotOnWhatsApp,               encryption and marshalling, all
+//	  ErrNoPermissionInGroup, encryption       before the message is written
+//	  and store errors
+//	ErrServerReturnedError                     the server answered with an error    never applied
+//	ErrNotConnected                            no socket at the first write, or at  unknown
+//	                                           the re-send after a reconnect
+//	                                           (retryFrame): indistinguishable
+//	socket.ErrSocketClosed, net/io/syscall     the write itself (possibly partial)  unknown
+//	  write errors, "failed to send message    or the re-send after a reconnect
+//	  node: …"
+//	ErrMessageTimedOut, context errors         waiting for the server's answer      unknown
+//	*DisconnectedError                         the socket dropped after the write   unknown
+//
+// Errors not listed count as never left unless they wrap one of the
+// unknown ones.
 func sendNeverLeft(err error) bool {
+	return err != nil && !sendMayHaveLeft(err)
+}
+
+// sendMayHaveLeft reports whether a send error leaves the outcome unknown
+// (the table at sendNeverLeft).
+func sendMayHaveLeft(err error) bool {
 	var disc *whatsmeow.DisconnectedError
-	switch {
-	case err == nil,
-		errors.Is(err, whatsmeow.ErrMessageTimedOut),
-		errors.Is(err, context.DeadlineExceeded),
-		errors.Is(err, context.Canceled),
-		errors.As(err, &disc):
-		return false
+	var netErr net.Error
+	for _, unknown := range unknownSendErrs {
+		if errors.Is(err, unknown) {
+			return true
+		}
 	}
-	return true
+	return errors.As(err, &disc) || errors.As(err, &netErr) ||
+		strings.Contains(err.Error(), "failed to send message node")
+}
+
+// unknownSendErrs are the sentinel errors of an unknown send outcome.
+var unknownSendErrs = []error{
+	whatsmeow.ErrMessageTimedOut,
+	context.DeadlineExceeded,
+	context.Canceled,
+	whatsmeow.ErrNotConnected,
+	socket.ErrSocketClosed,
+	net.ErrClosed,
+	io.EOF,
+	io.ErrUnexpectedEOF,
+	io.ErrClosedPipe,
+	syscall.EPIPE,
+	syscall.ECONNRESET,
 }
 
 // validEditMarkup rejects blank, oversized and invalid UTF-8 markup.

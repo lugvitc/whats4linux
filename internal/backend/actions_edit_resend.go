@@ -1,0 +1,130 @@
+package backend
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
+)
+
+// Re-sending edits whose outcome is unknown (wave 3). An edit is
+// idempotent (same message ID, same text), so one that may or may not
+// have reached the server (model.ErrUnconfirmed, see sendNeverLeft) is
+// sent once more: at once when the client is connected, else when it
+// connects again (onConnected). The re-send is bounded: one attempt, only
+// while the stored text is still the one the edit produced, the message
+// is not deleted and the server's edit window is open. A new edit of the
+// message, its revocation or deletion cancels it (queued or in flight),
+// and Logout drops the queue (per-session state) and cancels a re-send in
+// flight (op).
+
+// editResendTimeout bounds one re-send (like the UI's edit save).
+const editResendTimeout = 3 * time.Minute
+
+type editResendsKey struct{}
+
+// editResends is the per-session queue of edits to send again.
+type editResends struct {
+	mu      sync.Mutex
+	queued  map[string]queuedEdit // editKey → the edit to send again
+	running map[string]*resendRun // editKey → the re-send in flight
+}
+
+// queuedEdit is an edit to send again.
+type queuedEdit struct {
+	chat types.JID
+	id   string
+	text string         // the stored text the edit produced
+	msg  *waE2E.Message // the edit as sent (send mutators applied)
+}
+
+// resendRun is a re-send in flight; cancel ends its send.
+type resendRun struct{ cancel context.CancelFunc }
+
+func editKey(chat, id string) string { return chat + "/" + id }
+
+// editResends is the current session's re-send queue.
+func (b *Backend) editResends() *editResends {
+	return sessionValue(b.cur(), editResendsKey{}, func() *editResends {
+		return &editResends{queued: map[string]queuedEdit{}, running: map[string]*resendRun{}}
+	})
+}
+
+// cancelEditResend drops the queued re-send of message id of chat and
+// cancels one in flight.
+func (b *Backend) cancelEditResend(chat, id string) {
+	r := b.editResends()
+	k := editKey(chat, id)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.queued, k)
+	if run := r.running[k]; run != nil {
+		run.cancel()
+		delete(r.running, k)
+	}
+}
+
+// queueEditResend queues e (replacing an earlier one of the same message)
+// and, when the client is connected, sends the queue in the background at
+// once; otherwise the next connection does (onConnected).
+func (b *Backend) queueEditResend(e queuedEdit) {
+	e.msg = proto.Clone(e.msg).(*waE2E.Message)
+	r := b.editResends()
+	r.mu.Lock()
+	r.queued[editKey(e.chat.String(), e.id)] = e
+	r.mu.Unlock()
+	if connected(b.client()) {
+		b.startBackground(b.resendEdits)
+	}
+}
+
+// resendEdits sends every queued edit once, in turn. Network and disk I/O.
+func (b *Backend) resendEdits() {
+	r := b.editResends()
+	r.mu.Lock()
+	batch := r.queued
+	r.queued = map[string]queuedEdit{}
+	r.mu.Unlock()
+	for _, e := range batch {
+		b.resendEdit(r, e)
+	}
+}
+
+// resendEdit sends e again unless the stored message moved on (another
+// text, deleted, gone, or past the server's edit window). The send is
+// registered as running, so cancelEditResend can stop it; the outcome is
+// only logged (IDs, never the text).
+func (b *Backend) resendEdit(r *editResends, e queuedEdit) {
+	ctx, done, err := b.op(b.ctx)
+	if err != nil {
+		return
+	}
+	defer done()
+	ctx, cancel := context.WithTimeout(ctx, editResendTimeout)
+	defer cancel()
+	chat, k := e.chat.String(), editKey(e.chat.String(), e.id)
+	run := &resendRun{cancel: cancel}
+	r.mu.Lock()
+	r.running[k] = run
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		if r.running[k] == run {
+			delete(r.running, k)
+		}
+		r.mu.Unlock()
+	}()
+	m, err := b.st().Message(chat, e.id)
+	if err != nil || m.Deleted || m.Text != e.text || b.serverNow().Sub(m.At) >= editServerWindow {
+		return
+	}
+	if _, err := b.sendMutated(ctx, e.chat, e.msg, whatsmeow.SendRequestExtra{}); err != nil {
+		b.log.Warnf("edit %s/%s: re-send failed: %v", chat, e.id, err)
+		return
+	}
+	b.log.Infof("edit %s/%s: re-sent after an unconfirmed send", chat, e.id)
+}
