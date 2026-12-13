@@ -59,6 +59,17 @@ type Options struct {
 	// window (renderer.go): Cairo on scale-1 screens of normal size, GL
 	// otherwise. cmd sets it when the user did not set GSK_RENDERER.
 	AutoRenderer bool
+	// InitEnv names variables the launcher set only for GTK's
+	// initialization (GDK_DISABLE, glinit.go). They are unset as soon as
+	// GTK has initialized (application startup), before anything is
+	// launched.
+	InitEnv []string
+	// GLDisabled: the launcher turned GL (and Vulkan) off for this run
+	// (GDK_DISABLE, WillUseCairo), so the automatic pick stays on Cairo.
+	GLDisabled bool
+	// RendererHint is the file remembering the automatic renderer pick for
+	// the next start's guess (WillUseCairo; "" = none: fake and test runs).
+	RendererHint string
 	// Show names a registered screenshot action (registerScreenshotAction)
 	// run before the screenshot is taken ("" = none; needs Screenshot).
 	Show string
@@ -199,6 +210,7 @@ func RunOpen(open func() (model.Backend, error), opts Options) int {
 		opts.TransientEnv = append(opts.TransientEnv, envNotifyBackend)
 	}
 	app := gtk.NewApplication(AppID, appFlags(opts))
+	scrubInitEnvOnStartup(app, opts.InitEnv) // before Register, which starts it up
 	args := []string{os.Args[0]}
 	if appFlags(opts) != gio.ApplicationNonUnique {
 		if err := app.Register(context.Background()); err != nil {

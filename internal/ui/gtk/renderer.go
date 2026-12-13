@@ -70,8 +70,11 @@ func displayMonitors() []monitorInfo {
 // applyAutoRenderer sets GSK_RENDERER per autoRenderer before the first
 // window is realized (GTK reads it once, when it creates its first
 // renderer) and marks it transient (unset again once read, so programs we
-// launch get the user's environment). A no-op unless AutoRenderer is set,
-// or when GSK_RENDERER is set (the user's choice). Main thread.
+// launch get the user's environment). The pick is remembered for the next
+// start (rememberRenderer); with GL off for this run (GLDisabled, a Cairo
+// guess) a GL pick falls back to Cairo until then. A no-op unless
+// AutoRenderer is set, or when GSK_RENDERER is set (the user's choice).
+// Main thread.
 func (o *Options) applyAutoRenderer(monitors func() []monitorInfo, setenv func(k, v string) error) {
 	if !o.AutoRenderer {
 		return
@@ -80,6 +83,11 @@ func (o *Options) applyAutoRenderer(monitors func() []monitorInfo, setenv func(k
 		return
 	}
 	r := autoRenderer(monitors(), o.Width, o.Height)
+	o.rememberRenderer(r)
+	if o.GLDisabled && r != rendererCairo {
+		log.Printf("renderer: the screens want %s but GL is off for this run; using %s until the next start", r, rendererCairo)
+		r = rendererCairo
+	}
 	if err := setenv(envGSKRenderer, r); err != nil {
 		log.Printf("renderer: %v", err)
 		return
