@@ -134,8 +134,22 @@ func newSendLock(h *Host) ComposerAccessory {
 	return l
 }
 
-// sendLockOf is the Host's send lock (nil without a chat view).
+// sendLockOf is the Host's send lock (nil without one). The composer owns
+// it (one accessory per composer, built once with the chat view), so it
+// is found there first: Host.Ext is dropped at logout and would lose it
+// for the next account. A lone lock (no chat view, as in component
+// tests) is found through Ext.
 func sendLockOf(h *Host) *sendLock {
+	if h == nil {
+		return nil
+	}
+	if h.chat != nil && h.chat.input != nil {
+		for _, acc := range h.chat.input.acc.all {
+			if l, ok := acc.(*sendLock); ok {
+				return l
+			}
+		}
+	}
 	l, _ := h.Ext(sendLockExtKey, nil).(*sendLock)
 	return l
 }
@@ -183,15 +197,20 @@ func (l *sendLock) apply(r sendLockReason) {
 	l.label.SetVisible(text != "")
 	l.h.setComposerLocked(r != lockNone)
 	l.h.setComposerRowShown(!barred)
-	for _, f := range sendLockListeners {
-		f(l.h)
+	for _, f := range extensions.lockListeners {
+		safeCall("send lock listener "+f.id, func() { f.fn(l.h) })
 	}
 }
 
-// sendLockListeners run on the main thread after the open chat's lock
-// was applied (sendLocked may have changed), keyed by extension ID so a
-// re-registration replaces its listener.
-var sendLockListeners = map[string]func(h *Host){}
+// registerSendLockListener runs fn on the main thread after the open
+// chat's send lock was applied (sendLocked may have changed), in ID
+// order. It is part of the extension registry (isolateExtensions resets
+// it; duplicate IDs panic).
+func registerSendLockListener(id string, fn func(h *Host)) {
+	r := extensions
+	r.claim("send lock listener", id, fn != nil)
+	r.lockListeners = insertOrdered(r.lockListeners, startupHook{id, fn}, func(s startupHook) (int, string) { return 0, s.id })
+}
 
 // blockedBarOwned reports whether M5's blocked-contact bar is registered
 // (chatinfo_banner.go): it then owns the blocked case.
