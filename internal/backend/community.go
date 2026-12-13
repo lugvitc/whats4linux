@@ -145,7 +145,7 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 			for _, sg := range subs {
 				if sg != nil {
 					id := sg.JID.String()
-					d.add(communityGroup(id, validUTF8(sg.Name), d.Name, sg.IsDefaultSubGroup, joined(id)))
+					d.add(communityGroup(id, validUTF8(sg.Name), d.Name, sg.IsDefaultSubGroup, joined(id, sg.IsDefaultSubGroup)))
 				}
 			}
 			if d.MemberCount == 0 {
@@ -161,17 +161,17 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 
 // addStoredGroups adds the stored groups linked to community d.JID to d.
 // They count as joined (rows come from group syncs and join events) unless
-// the joined set knows otherwise.
+// the joined set knows otherwise (joinedLookup: an announcement group is
+// joined while the community's row is stored).
 func (b *Backend) addStoredGroups(d *CommunityDetails) error {
 	chats, err := b.st().Chats()
 	if err != nil {
 		return err
 	}
-	set := joinedOf(b.cur())
+	joined := b.joinedLookup(d.JID)
 	for _, c := range chats {
 		if c.ParentJID == d.JID {
-			member, known := set.state(c.ID)
-			d.add(communityGroup(c.ID, c.Name, d.Name, c.IsDefaultSub, member || !known))
+			d.add(communityGroup(c.ID, c.Name, d.Name, c.IsDefaultSub, joined(c.ID, c.IsDefaultSub)))
 		}
 	}
 	return nil
