@@ -278,6 +278,17 @@ monitor) took
 | `gl` | 1.0 s | 670 |
 
 (`W4L_SCROLL_BENCH=1 GSK_RENDERER=<renderer> go test ./internal/ui/gtk/ -run TestScrollBench -v`.)
+
+When Cairo draws the window, playing media (GIFs, voice notes, videos)
+would still make GTK load the GL or Vulkan drivers, though Cairo gains
+nothing from them. So when the renderer is known to be Cairo before GTK
+starts (`GSK_RENDERER=cairo`, the Cairo preference, or Auto that picked
+Cairo the last time; the pick is remembered in
+`$XDG_CACHE_HOME/whats4linux/renderer_hint`) the app starts GTK with
+`GDK_DISABLE=gl,vulkan`. It is unset again once GTK has started, so
+programs the app launches do not inherit it, and a `GDK_DISABLE` you set
+yourself is left alone. If Auto picked Cairo last time but the screens now
+call for GL, that run stays on Cairo and the next start uses GL.
 Cairo's cost grows with the number of pixels, so on a HiDPI screen (scale 2:
 four times the pixels) or a large window it would drop frames while
 scrolling; that is why Auto uses GL there. On a scale-1 screen, for smoother

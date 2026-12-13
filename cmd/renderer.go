@@ -46,6 +46,35 @@ func applyDefaultRenderer(opts *gtkui.Options, preferred string, lookup func(str
 	opts.AutoRenderer = true
 }
 
+// rendererHintFile is the file, in the cache dir, remembering the UI's
+// last automatic renderer pick (gtkui.Options.RendererHint).
+const rendererHintFile = "renderer_hint"
+
+// applyGLDisable turns GL and Vulkan off for GTK (GDK_DISABLE=gl,vulkan;
+// gtkui.GDKDisableGPU, listed in opts.InitEnv so it is unset once GTK has
+// initialized and programs we launch do not inherit it) when the Cairo
+// renderer is known to draw this run (gtkui.Options.WillUseCairo, after
+// applyDefaultRenderer): media then play without loading the GPU
+// drivers. hintPath is the file with the UI's last automatic pick ("" =
+// none). A GDK_DISABLE the user set, even to "", is left alone. Call
+// before gtkui.Run (GTK reads it at startup only).
+func applyGLDisable(opts *gtkui.Options, hintPath string, lookup func(string) (string, bool), setenv func(k, v string) error, debugf func(string, ...any)) {
+	opts.RendererHint = hintPath
+	if _, set := lookup(gtkui.EnvGDKDisable); set {
+		return
+	}
+	if !opts.WillUseCairo(lookup, gtkui.ReadRendererHint(hintPath)) {
+		return
+	}
+	if err := setenv(gtkui.EnvGDKDisable, gtkui.GDKDisableGPU); err != nil {
+		debugf("renderer: GPU APIs stay on: %v", err)
+		return
+	}
+	opts.GLDisabled = true
+	opts.InitEnv = append(opts.InitEnv, gtkui.EnvGDKDisable)
+	debugf("renderer: cairo; GPU APIs off for this run (%s=%s)", gtkui.EnvGDKDisable, gtkui.GDKDisableGPU)
+}
+
 // Seams for tests.
 var (
 	lookupEnv = os.LookupEnv

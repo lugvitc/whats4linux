@@ -9,6 +9,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/fake"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/settings"
 	gtkui "github.com/lugvitc/whats4linux/internal/ui/gtk"
 )
 
@@ -148,6 +150,7 @@ func runFake(cfg gtkConfig) int {
 		return exitUsage
 	}
 	defer b.Close()
+	applyGLDisable(&cfg.opts, "", lookupEnv, setEnv, newTextLogger(os.Stderr, "Main", settings.GetLogLevel()).Debugf)
 	return runFakeUI(b, cfg.opts)
 }
 

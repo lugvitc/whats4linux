@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/urfave/cli"
 
@@ -17,7 +18,9 @@ var startReal = func(cfg gtkConfig) int {
 		return 1
 	}
 	bootRealOptions(&cfg)
-	return runReal(cfg, dirs, newTextLogger(os.Stderr, "Main", settings.GetLogLevel()))
+	log := newTextLogger(os.Stderr, "Main", settings.GetLogLevel())
+	applyGLDisable(&cfg.opts, filepath.Join(dirs.cache, rendererHintFile), lookupEnv, setEnv, log.Debugf)
+	return runReal(cfg, dirs, log)
 }
 
 func run() cli.ActionFunc {
