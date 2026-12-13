@@ -230,6 +230,7 @@ func (b *Backend) Revoke(ctx context.Context, chatID, messageID string) error {
 	if err := b.mayRevoke(ctx, chat, m); err != nil || m.Deleted {
 		return err
 	}
+	b.cancelEditResend(id, messageID) // no edit after the revoke
 	key := &waCommon.MessageKey{RemoteJID: proto.String(id), FromMe: proto.Bool(m.FromMe), ID: proto.String(messageID)}
 	if !m.FromMe {
 		key.Participant = proto.String(b.targetParticipant(ctx, chat, m.SenderID))

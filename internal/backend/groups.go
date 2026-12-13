@@ -44,7 +44,8 @@ type GroupParticipant struct {
 }
 
 // onConnected runs the post-connect work in the background: group
-// metadata, app-state recovery, presence, own avatar, and the LID→PN pass.
+// metadata, app-state recovery, presence, own avatar, the LID→PN pass and
+// the re-send of edits whose outcome was unknown.
 func (b *Backend) onConnected() {
 	b.startBackground(func() {
 		if err := b.syncGroups(b.ctx); err != nil {
@@ -63,6 +64,7 @@ func (b *Backend) onConnected() {
 	})
 	b.requeueAvatars()
 	b.startBackground(b.runLIDPass)
+	b.startBackground(b.resendEdits) // edits whose outcome was unknown
 	// The server's privacy switches (read receipts above all) into
 	// app_settings.json: receipts fail closed until the value is known.
 	b.startPrivacySync()

@@ -84,6 +84,7 @@ func (b *Backend) DeleteForMe(ctx context.Context, chatID string, messageIDs []s
 	gone := make(map[string]bool, len(removed))
 	for _, r := range removed {
 		gone[r] = true
+		b.cancelEditResend(id, r)
 	}
 	var synced []model.Message
 	for _, m := range known {
