@@ -224,9 +224,10 @@ const (
 	// EventReaction: ChatID, MessageIDs[0] = reacted-to message, SenderID,
 	// Emoji ("" = the sender removed their reaction).
 	EventReaction
-	// EventMessageUpdate: a stored message changed in place. Message is set
-	// for edits; poll votes and other aux data carry ChatID + MessageIDs only
-	// (the UI re-reads them).
+	// EventMessageUpdate: a stored message changed. Message (the stored
+	// copy) is set for edits, stars and a send's server time (a retime: At
+	// moved, the timeline re-places it); poll votes and other aux data carry
+	// ChatID + MessageIDs only (the UI re-reads them).
 	EventMessageUpdate
 	EventPinsChanged          // ChatID: its pinned messages changed
 	EventCall                 // Call: voice call state changed
