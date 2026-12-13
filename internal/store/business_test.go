@@ -428,3 +428,24 @@ func TestBusinessCardStoreErrors(t *testing.T) {
 		}
 	}
 }
+
+// TestBusinessCardOldRowsFolded: rows stored before labels were folded
+// (bidi controls, line breaks) read back folded, so a reply's text equals
+// the button text.
+func TestBusinessCardOldRowsFolded(t *testing.T) {
+	s := newTestStore(t)
+	mustSave(t, s, msg("c", "old", 1, "old"))
+	mustExec(t, s, `INSERT INTO business_cards (chat_jid, message_id, format, actions_json) VALUES
+		('c', 'old', 2, '[{"k":1,"l":"‮Yes‬\nplease","i":"y","d":"\tsave⁩","s":"Plans‏\n2"}]')`)
+	c, err := s.BusinessCard("c", "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := model.CardAction{Kind: model.ActionReply, Label: "Yes please", ID: "y", Description: "save", Section: "Plans 2"}
+	if len(c.Actions) != 1 || c.Actions[0] != want {
+		t.Fatalf("old row %+v", c.Actions)
+	}
+	if got := model.ReplyText(c.Format, c.Actions[0]); got != "Yes please\nsave" {
+		t.Fatalf("reply text %q", got)
+	}
+}

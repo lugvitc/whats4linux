@@ -156,7 +156,7 @@ type flowSelectParams struct {
 // (single select) or InteractiveResponse (native flow quick_reply or
 // single_select). Its text is model.ReplyText's (what the chat shows).
 func businessResponse(f model.CardFormat, a model.CardAction, ci *waE2E.ContextInfo) (*waE2E.Message, error) {
-	label := strings.TrimSpace(a.Label)
+	label := model.CardDisplayText(a.Label, false)
 	switch f {
 	case model.CardButtons:
 		return &waE2E.Message{ButtonsResponseMessage: &waE2E.ButtonsResponseMessage{
@@ -176,7 +176,7 @@ func businessResponse(f model.CardFormat, a model.CardAction, ci *waE2E.ContextI
 			SingleSelectReply: &waE2E.ListResponseMessage_SingleSelectReply{SelectedRowID: proto.String(a.ID)},
 			ContextInfo:       ci,
 		}
-		if d := strings.TrimSpace(a.Description); d != "" {
+		if d := model.CardDisplayText(a.Description, false); d != "" {
 			lr.Description = proto.String(d)
 		}
 		return &waE2E.Message{ListResponseMessage: lr}, nil
@@ -186,7 +186,7 @@ func businessResponse(f model.CardFormat, a model.CardAction, ci *waE2E.ContextI
 		case model.FlowQuickReply:
 			params = flowReplyParams{ID: a.ID, DisplayText: label}
 		case model.FlowSingleSelect:
-			params = flowSelectParams{ID: a.ID, Title: label, Description: strings.TrimSpace(a.Description)}
+			params = flowSelectParams{ID: a.ID, Title: label, Description: model.CardDisplayText(a.Description, false)}
 		default:
 			return nil, fmt.Errorf("%w: interactive reply without a native flow", model.ErrInvalid)
 		}

@@ -294,3 +294,86 @@ func TestBusinessReplyAction(t *testing.T) {
 		}
 	}
 }
+
+func TestCardDisplayText(t *testing.T) {
+	for _, tc := range []struct {
+		in        string
+		multiline bool
+		want      string
+	}{
+		{"  Plain  ", false, "Plain"},
+		{"a\nb\tc\rd", false, "a b c d"},
+		{"a\nb", true, "a\nb"},
+		{"a\r\nb", true, "a \nb"},
+		{"a b c", false, "a b c"},
+		{"a b", true, "a b"},
+		{"‮evil‬ ⁦x⁩‎‏؜", false, "evil x"},
+		{"‪‫‭⁧⁨ok", false, "ok"},
+		{"bell\x07 nul\x00 c1\u0085", false, "bell nul c1"},
+		{"bad \xff utf8", false, "bad � utf8"},
+		{"👨‍👩‍👧 family", false, "👨‍👩‍👧 family"}, // joiners stay
+		{"<b>bold</b> &amp;", false, "<b>bold</b> &amp;"},
+		{"‮", false, ""},
+		{"", false, ""},
+	} {
+		if got := CardDisplayText(tc.in, tc.multiline); got != tc.want {
+			t.Errorf("CardDisplayText(%q, %v) = %q, want %q", tc.in, tc.multiline, got, tc.want)
+		}
+		if got := CardDisplayText(CardDisplayText(tc.in, tc.multiline), tc.multiline); got != CardDisplayText(tc.in, tc.multiline) {
+			t.Errorf("CardDisplayText(%q) not idempotent: %q", tc.in, got)
+		}
+	}
+	// A long text is cut to MaxCardField on a rune boundary, then trimmed.
+	long := strings.Repeat("é", MaxCardField) + "x"
+	if got := CardDisplayText(long, false); len(got) > MaxCardField || !utf8.ValidString(got) {
+		t.Fatalf("long text: %d bytes", len(got))
+	}
+	spaced := strings.Repeat("a", MaxCardField-1) + "  tail"
+	if got := CardDisplayText(spaced, false); got != strings.Repeat("a", MaxCardField-1) {
+		t.Fatalf("a cut ending in a space is trimmed: %q", got[len(got)-3:])
+	}
+}
+
+// TestReplyTextMatchesButton pins M1: the text a reply sends is exactly
+// the button text the card shows, for labels and descriptions holding
+// bidi overrides, isolates, LRM/RLM, newlines and tabs.
+func TestReplyTextMatchesButton(t *testing.T) {
+	labels := []string{"‮evil‬", "⁦iso⁩late", "‏r‎l", "two\nlines", "tab\there", " ‮ Yes ‏\n"}
+	for _, l := range labels {
+		raw := BusinessCard{Format: CardList, Actions: []CardAction{
+			{Kind: ActionReply, Label: l, ID: "id", Description: "d‮\n" + l, Section: "s⁦\nx"},
+		}}
+		for _, f := range []CardFormat{CardButtons, CardTemplate, CardList, CardInteractive} {
+			raw.Format = f
+			c := SanitizeCard(raw)
+			a := c.Actions[0]
+			if !a.Replyable() {
+				t.Fatalf("%q: not replyable: %+v", l, a)
+			}
+			shown := CardDisplayText(a.Label, false)
+			if a.Label != shown {
+				t.Errorf("%q: stored label %q, shown %q", l, a.Label, shown)
+			}
+			if strings.ContainsAny(a.Label+a.Description+a.Section, "\n\t‮‬⁦⁩‎‏") {
+				t.Errorf("%q: controls kept: %+v", l, a)
+			}
+			want := shown
+			if f == CardList {
+				want += "\n" + CardDisplayText(a.Description, false)
+			}
+			if got := ReplyText(f, a); got != want {
+				t.Errorf("%q format %d: reply %q, want %q", l, f, got, want)
+			}
+		}
+	}
+	// ReplyText folds an unsanitized action the same way (defence in depth).
+	a := CardAction{Kind: ActionReply, ID: "x", Label: "‮A\nB", Description: "\tC⁩"}
+	if got := ReplyText(CardList, a); got != "A B\nC" {
+		t.Fatalf("unsanitized reply %q", got)
+	}
+	// A label made only of controls leaves the action unsupported.
+	c := SanitizeCard(BusinessCard{Format: CardButtons, Actions: []CardAction{{Kind: ActionReply, Label: "‮‏\n", ID: "x"}}})
+	if c.Actions[0].Kind != ActionUnsupported || c.Actions[0].Label != "" {
+		t.Fatalf("control-only label %+v", c.Actions[0])
+	}
+}
