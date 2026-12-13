@@ -222,6 +222,10 @@ func TestCommunityDetailsLive(t *testing.T) {
 		gi.Participants = []types.GroupParticipant{{JID: jid("1@s.whatsapp.net")}}
 		return gi
 	}
+	// Each scenario starts after the cached member count expired.
+	now := t0
+	b.now = func() time.Time { return now }
+	expire := func() { now = now.Add(communityMembersTTL + time.Second) }
 	parentName := "Live"
 	fk.groupInfo = func(_ context.Context, j types.JID) (*types.GroupInfo, error) {
 		if j.User == "a-1" {
@@ -258,6 +262,7 @@ func TestCommunityDetailsLive(t *testing.T) {
 	// Without a size, its participant list counts; an unnamed parent info
 	// keeps the stored name.
 	parentName = ""
+	expire()
 	ann = func() (*types.GroupInfo, error) {
 		gi := groupInfo("a-1@g.us", "", jid("p-1@g.us"), false, true)
 		gi.Participants = make([]types.GroupParticipant, 7)
@@ -268,6 +273,7 @@ func TestCommunityDetailsLive(t *testing.T) {
 	}
 	// Hidden participants (incognito) without a size: unknown, never the
 	// few listed.
+	expire()
 	ann = func() (*types.GroupInfo, error) {
 		gi := groupInfo("a-1@g.us", "", jid("p-1@g.us"), false, true)
 		gi.IsIncognito = true
@@ -277,6 +283,7 @@ func TestCommunityDetailsLive(t *testing.T) {
 	if d, err := b.CommunityDetails(ctx, "p-1@g.us"); err != nil || d.MemberCount != 0 {
 		t.Fatalf("incognito: %+v %v", d, err)
 	}
+	expire()
 	ann = func() (*types.GroupInfo, error) {
 		gi := groupInfo("a-1@g.us", "", jid("p-1@g.us"), false, true)
 		gi.IsIncognito, gi.ParticipantCount = true, 50
@@ -285,19 +292,23 @@ func TestCommunityDetailsLive(t *testing.T) {
 	if d, err := b.CommunityDetails(ctx, "p-1@g.us"); err != nil || d.MemberCount != 50 {
 		t.Fatalf("incognito with size: %+v %v", d, err)
 	}
-	// The announcement group's info fails (or is empty): unknown.
+	// The announcement group's info fails (or is empty): the last count
+	// stays.
+	expire()
 	ann = func() (*types.GroupInfo, error) { return nil, errors.New("x") }
-	if d, err := b.CommunityDetails(ctx, "p-1@g.us"); err != nil || d.MemberCount != 0 || len(d.Groups) != 1 {
+	if d, err := b.CommunityDetails(ctx, "p-1@g.us"); err != nil || d.MemberCount != 50 || len(d.Groups) != 1 {
 		t.Fatalf("announcement info failed: %+v %v", d, err)
 	}
+	expire()
 	ann = func() (*types.GroupInfo, error) { return nil, nil }
-	if d, err := b.CommunityDetails(ctx, "p-1@g.us"); err != nil || d.MemberCount != 0 {
+	if d, err := b.CommunityDetails(ctx, "p-1@g.us"); err != nil || d.MemberCount != 50 {
 		t.Fatalf("no announcement info: %+v %v", d, err)
 	}
 	// No announcement group: unknown, and only the parent is queried.
 	fk.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
 		return []*types.GroupLinkTarget{{JID: jid("b-1@g.us"), GroupName: types.GroupName{Name: "General"}}}, nil
 	}
+	expire()
 	before := fk.count("GetGroupInfo")
 	if d, err := b.CommunityDetails(ctx, "p-1@g.us"); err != nil || d.MemberCount != 0 || fk.count("GetGroupInfo") != before+1 {
 		t.Fatalf("no announcement: %+v %v (%d info queries)", d, err, fk.count("GetGroupInfo")-before)

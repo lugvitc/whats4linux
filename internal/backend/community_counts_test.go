@@ -257,12 +257,12 @@ func TestCommunityCountsSnapshotIsACopy(t *testing.T) {
 func TestCommunityMemberCountBadJID(t *testing.T) {
 	_, fk := newPairedFake(t)
 	for _, j := range []string{"", "@"} {
-		if n := communityMemberCount(context.Background(), fk, &CommunityGroup{JID: j}); n != 0 {
-			t.Fatalf("%q: %d", j, n)
+		if n, ok := communityMemberCount(context.Background(), fk, &CommunityGroup{JID: j}); n != 0 || !ok {
+			t.Fatalf("%q: %d %v", j, n, ok)
 		}
 	}
-	if n := communityMemberCount(context.Background(), fk, nil); n != 0 || fk.count("GetGroupInfo") != 0 {
-		t.Fatalf("nil: %d", n)
+	if n, ok := communityMemberCount(context.Background(), fk, nil); n != 0 || !ok || fk.count("GetGroupInfo") != 0 {
+		t.Fatalf("nil: %d %v", n, ok)
 	}
 }
 

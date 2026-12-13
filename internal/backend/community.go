@@ -168,7 +168,7 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 				}
 			}
 			counts.setSince(d.JID, len(d.Groups), snap) // not over a count read after a link change
-			d.MemberCount = communityMemberCount(ctx, client, d.Announcement)
+			d.MemberCount = b.cachedMemberCount(ctx, client, d.JID, d.Announcement)
 			return d, nil
 		}
 	}
@@ -180,26 +180,27 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 // WhatsApp shows). The parent group's own participants are only its admins
 // (or just us), and the linked-groups participants query may only cover
 // the groups we are in, so neither is used. 0 (unknown, not shown) without
-// an announcement group, when its info fails, or when it hides its
-// participants (incognito) and gives no size.
-func communityMemberCount(ctx context.Context, client waClient, ann *CommunityGroup) int {
+// an announcement group, or when it hides its participants (incognito)
+// and gives no size; ok is false when the request failed (no answer).
+// CommunityDetails calls it through cachedMemberCount.
+func communityMemberCount(ctx context.Context, client waClient, ann *CommunityGroup) (n int, ok bool) {
 	if ann == nil {
-		return 0
+		return 0, true
 	}
 	j, err := parseJID(ann.JID)
 	if err != nil {
-		return 0
+		return 0, true
 	}
 	info, err := client.GetGroupInfo(ctx, j)
 	switch {
 	case err != nil || info == nil:
-		return 0
+		return 0, false
 	case info.ParticipantCount > 0:
-		return info.ParticipantCount
+		return info.ParticipantCount, true
 	case info.IsIncognito:
-		return 0
+		return 0, true
 	}
-	return len(info.Participants)
+	return len(info.Participants), true
 }
 
 // addStoredGroups adds the stored groups linked to community d.JID to d.
