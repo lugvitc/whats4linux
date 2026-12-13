@@ -37,6 +37,7 @@ func newImagePart(h *Host) BubblePart {
 	p.corner.SetChild(newIcon(iconMediaDownload, 20, "media-overlay-icon"))
 	p.corner.AddCSSClass("media-download-corner")
 	p.corner.SetTooltipText(i18n.T("Download image"))
+	p.corner.SetFocusOnClick(false) // hover-revealed: a click must not pin it (Tab still reaches it)
 	p.corner.SetHAlign(gtk.AlignEnd)
 	p.corner.SetVAlign(gtk.AlignStart)
 	p.corner.ConnectClicked(func() {

@@ -60,6 +60,7 @@ func registerReactions() {
 	registerEventHandler(model.EventLoggedOut, reactPickerKey, func(h *Host, _ model.Event) {
 		if p, ok := h.Ext(reactPickerKey, nil).(*reactionPicker); ok {
 			p.detach()
+			p.focus = focusReturn{} // drops the widgets it holds
 		}
 	})
 	registerScreenshotAction(shotReactQuick, func(h *Host, done func(error)) { shotReact(h, false, done) })
@@ -293,7 +294,8 @@ type reactionPicker struct {
 
 	chatID, msgID string
 	anchor        gtk.Widgetter
-	noAutohide    bool // screenshots: popovers without an input grab
+	noAutohide    bool        // screenshots: popovers without an input grab
+	focus         focusReturn // the focus before the picker opened
 }
 
 func reactionPickerOf(h *Host) *reactionPicker {
@@ -357,6 +359,9 @@ func closeReactionPicker(h *Host) {
 func (p *reactionPicker) isOpen() bool { return p.pop != nil && p.pop.IsVisible() }
 
 func (p *reactionPicker) open(anchor gtk.Widgetter, chatID string, m model.Message) {
+	if !p.isOpen() { // moving to another message keeps the first focus
+		p.focus.capture(anchor)
+	}
 	p.detach()
 	p.chatID, p.msgID, p.anchor = chatID, m.ID, anchor
 	p.refreshQuick(view.MyReaction(m.Reactions))
@@ -372,6 +377,9 @@ func (p *reactionPicker) open(anchor gtk.Widgetter, chatID string, m model.Messa
 	pop.SetChild(p.content)
 	pop.SetParent(anchor)
 	pop.ConnectClosed(func() {
+		if p.pop == pop { // not replaced by an open on another message
+			p.focus.restoreSoon()
+		}
 		coreglib.IdleAdd(func() {
 			if p.pop == pop && !pop.IsVisible() {
 				p.detach()
@@ -399,10 +407,11 @@ func (p *reactionPicker) detach() {
 	}
 }
 
-// close hides the picker.
+// close hides the picker and gives the focus back.
 func (p *reactionPicker) close() {
 	if p.isOpen() {
 		p.pop.Popdown()
+		p.focus.restore()
 	}
 }
 
@@ -474,6 +483,10 @@ func newQuickReactPart(h *Host) BubblePart {
 	q.btn.AddCSSClass("quick-react")
 	q.btn.SetVAlign(gtk.AlignEnd)
 	q.btn.SetTooltipText(i18n.T("React"))
+	// A click leaves the focus where it was (the composer): a focused
+	// button would keep its row's :focus-within and stay shown after the
+	// pointer left. Tab still reaches it (keyboard users).
+	q.btn.SetFocusOnClick(false)
 	l := gtk.NewLabel(quickReactGlyph)
 	l.AddCSSClass("quick-react-glyph")
 	q.btn.SetChild(l)
