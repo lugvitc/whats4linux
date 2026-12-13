@@ -405,12 +405,15 @@ func wrapTextures(d decodeResult) cachedTexture {
 	return cachedTexture{Tex: memoryTexture(d.Img), W: d.Img.W, H: d.Img.H, Cost: d.Img.Bytes()}
 }
 
-// memoryTexture wraps premultiplied RGBA pixels without copying them (the
-// slice is never written again).
+// memoryTexture makes a texture of premultiplied RGBA pixels, copied into
+// C memory (g_bytes_new): the Go buffer is garbage right away, so the
+// pictures GTK holds (shown, cached) stay out of the Go heap, whose GC
+// target is twice the live heap. A box-sized copy costs microseconds; the
+// viewer's largest (zoomed, 4096 px) a few milliseconds.
 func memoryTexture(img decodedImage) gdk.Texturer {
 	if img.W <= 0 || img.H <= 0 || len(img.Pix) < img.Stride*img.H || len(img.Pix) == 0 {
 		return nil
 	}
 	return gdk.NewMemoryTexture(img.W, img.H, gdk.MemoryR8G8B8A8Premultiplied,
-		glibv2.NewBytesWithGo(img.Pix), uint(img.Stride))
+		glibv2.NewBytes(img.Pix), uint(img.Stride))
 }

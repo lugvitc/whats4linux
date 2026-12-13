@@ -3,9 +3,15 @@
 package gtkui
 
 import (
+	"bytes"
 	"image/color"
+	"image/png"
+	"runtime"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -118,4 +124,42 @@ func TestVideoPosterKeepsThumbnailSize(t *testing.T) {
 		t.Errorf("poster decoded at %d×%d from a 96×54 preview", v.thumb.W, v.thumb.H)
 	}
 	v.Unbind()
+}
+
+// Texture pixels live in C memory (a copy): the decoded Go buffer is
+// garbage as soon as the texture exists, so cached and shown pictures do
+// not count towards the Go heap (whose GC target is twice the live heap).
+func TestMemoryTextureOwnsItsPixels(t *testing.T) {
+	testUI(t)
+	img := decodedImage{W: 64, H: 32, Stride: 256, Pix: make([]byte, 256*32)}
+	for i := range img.Pix {
+		img.Pix[i] = 0x7f
+		if i%4 == 3 {
+			img.Pix[i] = 0xff // opaque grey
+		}
+	}
+	var freed atomic.Bool
+	runtime.AddCleanup(&img.Pix[0], func(int) { freed.Store(true) }, 0)
+	tex := memoryTexture(img)
+	if tex == nil {
+		t.Fatal("no texture")
+	}
+	img.Pix = nil
+	for i := 0; i < 20 && !freed.Load(); i++ {
+		runtime.GC()
+		pumpFor(10 * time.Millisecond)
+	}
+	if !freed.Load() {
+		t.Fatal("a live texture keeps its Go pixel buffer")
+	}
+	var pngData []byte
+	gdk.BaseTexture(tex).SaveToPNGBytes().Use(func(b []byte) { pngData = append([]byte(nil), b...) })
+	got, err := png.Decode(bytes.NewReader(pngData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, g, b, a := got.At(63, 31).RGBA(); r>>8 != 0x7f || g>>8 != 0x7f || b>>8 != 0x7f || a>>8 != 0xff {
+		t.Fatalf("texture pixel %x %x %x %x, want opaque 0x7f grey", r>>8, g>>8, b>>8, a>>8)
+	}
+	runtime.KeepAlive(tex)
 }
