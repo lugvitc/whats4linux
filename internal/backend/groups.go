@@ -78,11 +78,13 @@ func (b *Backend) syncGroups(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	joined := joinedOf(b.cur())
+	snap := joined.snapshot()
 	groups, err := client.GetJoinedGroups(ctx)
 	if err != nil {
 		return fmt.Errorf("joined groups: %w", err)
 	}
-	joinedOf(b.cur()).replace(groups)
+	joined.replace(groups, snap)
 	seen := map[string]bool{}
 	for _, g := range groups {
 		seen[g.JID.String()] = true
@@ -195,11 +197,13 @@ func (b *Backend) Groups(ctx context.Context) ([]GroupSummary, error) {
 	if err != nil {
 		return nil, err
 	}
+	joined := joinedOf(b.cur())
+	snap := joined.snapshot()
 	groups, err := client.GetJoinedGroups(ctx)
 	if err != nil {
 		return nil, err
 	}
-	joinedOf(b.cur()).replace(groups)
+	joined.replace(groups, snap)
 	out := make([]GroupSummary, 0, len(groups))
 	for _, g := range groups {
 		b.storeGroup(g.JID.String(), g.Name, g.LinkedParentJID, g.IsParent, g.IsDefaultSubGroup)

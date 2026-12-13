@@ -196,7 +196,7 @@ func TestGroupLeft(t *testing.T) {
 	if b.groupLeft(s, other) {
 		t.Fatal("unknown group (no sync yet) counts as left")
 	}
-	joinedOf(s).replace([]*types.GroupInfo{{JID: jid(actGroup)}})
+	joinedOf(s).replace([]*types.GroupInfo{{JID: jid(actGroup)}}, joinedOf(s).snapshot())
 	if b.groupLeft(s, actGroup) || !b.groupLeft(s, other) {
 		t.Fatal("after a sync: listed = joined, absent = left")
 	}

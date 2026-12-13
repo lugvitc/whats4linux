@@ -14,16 +14,23 @@ type joinedKey struct{}
 
 // joinedGroups is which groups the account is in: the complete list of the
 // last group sync (GetJoinedGroups) plus the join/leave events seen since.
-// It lives in the session's values, so a logout drops it. A leave between
-// a GetJoinedGroups answer and replace is lost until the next sync. Safe for
-// concurrent use.
+// It lives in the session's values, so a logout drops it. Every set
+// bumps a generation counter; a caller takes a snapshot before a network
+// request and hands it back with the answer (replace, setSince), so a
+// change recorded while the request was in flight is not overwritten by
+// the older answer. Safe for concurrent use.
 type joinedGroups struct {
-	mu   sync.Mutex
-	full bool            // ids holds a complete joined list: absent = not joined
-	ids  map[string]bool // group JID -> member (false: left, removed or deleted)
+	mu     sync.Mutex
+	full   bool              // ids holds a complete joined list: absent = not joined
+	ids    map[string]bool   // group JID -> member (false: left, removed or deleted)
+	gen    uint64            // bumped by every set
+	at     map[string]uint64 // group JID -> generation of its last set
+	listAt uint64            // snapshot of the complete list in ids (full)
 }
 
-func newJoinedGroups() *joinedGroups { return &joinedGroups{ids: map[string]bool{}} }
+func newJoinedGroups() *joinedGroups {
+	return &joinedGroups{ids: map[string]bool{}, at: map[string]uint64{}}
+}
 
 // joinedOf is the joined set of session s; before the first session (or
 // for a nil s) a fresh set that is not kept.
@@ -34,8 +41,18 @@ func joinedOf(s *session) *joinedGroups {
 	return sessionValue(s, joinedKey{}, newJoinedGroups)
 }
 
-// replace makes groups the complete joined list.
-func (j *joinedGroups) replace(groups []*types.GroupInfo) {
+// snapshot is the current generation, taken before a request whose
+// answer goes to replace or setSince.
+func (j *joinedGroups) snapshot() uint64 {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.gen
+}
+
+// replace makes groups, requested at snapshot snap, the complete joined
+// list. Groups set after snap keep their recorded state; a list requested
+// before the one applied last is ignored.
+func (j *joinedGroups) replace(groups []*types.GroupInfo, snap uint64) {
 	ids := make(map[string]bool, len(groups))
 	for _, g := range groups {
 		if g != nil && g.JID.Server == types.GroupServer && g.JID.User != "" {
@@ -44,7 +61,15 @@ func (j *joinedGroups) replace(groups []*types.GroupInfo) {
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.ids, j.full = ids, true
+	if j.full && snap < j.listAt {
+		return
+	}
+	for id, g := range j.at {
+		if g > snap {
+			ids[id] = j.ids[id]
+		}
+	}
+	j.ids, j.full, j.listAt = ids, true, snap
 }
 
 // set records our membership of group id ("" is ignored).
@@ -54,7 +79,30 @@ func (j *joinedGroups) set(id string, member bool) {
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.ids[id] = member
+	j.record(id, member)
+}
+
+// setSince records our membership of group id as an answer requested at
+// snapshot snap says, unless id was set after snap or a complete list
+// requested after snap was applied (both newer). It reports whether it
+// recorded ("" is ignored).
+func (j *joinedGroups) setSince(id string, member bool, snap uint64) bool {
+	if id == "" {
+		return false
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.at[id] > snap || (j.full && j.listAt > snap) {
+		return false
+	}
+	j.record(id, member)
+	return true
+}
+
+// record sets id's membership under a new generation; j.mu is held.
+func (j *joinedGroups) record(id string, member bool) {
+	j.gen++
+	j.ids[id], j.at[id] = member, j.gen
 }
 
 // recorded reports our membership of id as a sync or an event recorded
