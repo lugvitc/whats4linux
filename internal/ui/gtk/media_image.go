@@ -75,7 +75,7 @@ type mediaPart struct {
 	thumbDone  bool           // the thumbnail lookup finished (found or not)
 	thumbAsked bool           // MediaThumbnail was asked (a missing ThumbPath file)
 	fullKey    textureKey     // key of the full picture shown (valid with shownFull)
-	retryLoad  bool           // a load was dropped from the full queue: reload when mapped
+	retryLoad  bool           // load when mapped (bound off screen, a load dropped from the full queue, or parked)
 	tickets    []func()
 	autoStop   func()
 
@@ -156,9 +156,11 @@ func (p *mediaPart) Bind(b BubbleBinding) bool {
 	p.act.SetSensitive(md.State != model.MediaExpired) // nothing to activate
 	trackPart(p.h, p, true)
 	mediaDownloadsFor(p.h).Hold(p.chat.ID, p.msg.ID)
-	p.load()
 	if p.root.Mapped() {
+		p.load()
 		p.mapped()
+	} else {
+		p.retryLoad = true // loaded when it comes on screen (mapped)
 	}
 	return true
 }
@@ -386,7 +388,34 @@ func (p *mediaPart) mapped() {
 	p.autoStop = mediaDownloadsFor(p.h).Auto(p.chat.ID, p.msg.ID)
 }
 
-func (p *mediaPart) unmapped() { p.stopAuto() }
+// unmapped stops the auto-download and parks the part: GtkListView keeps
+// ~200 rows bound but maps only those on screen, and each bound part
+// holding its picture kept every scrolled-past photo's pixels (65 MB for
+// 200 photos at scale 1). The texture cache keeps the recent ones, so
+// scrolling back shows them at once.
+func (p *mediaPart) unmapped() {
+	p.stopAuto()
+	p.park()
+}
+
+// park drops the picture and the pending loads of a bound part (loaded
+// again when mapped).
+func (p *mediaPart) park() {
+	if !p.bound {
+		return
+	}
+	p.gen++
+	for _, c := range p.tickets {
+		c()
+	}
+	p.tickets = nil
+	if p.onUnbind != nil {
+		p.onUnbind() // a sticker lets go of its frames (its playback stays in the Host)
+	}
+	p.show(nil, false)
+	p.fullDone, p.thumbDone, p.thumbAsked = false, false, false
+	p.retryLoad = true
+}
 
 func (p *mediaPart) stopAuto() {
 	if p.autoStop != nil {

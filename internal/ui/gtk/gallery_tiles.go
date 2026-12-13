@@ -130,8 +130,17 @@ func newGalleryTile(side int, activate func(m model.Message)) *galleryTile {
 			t.job.resume()
 		}
 	})
+	// Off screen a tile also lets go of its picture (the texture cache
+	// keeps the recent ones for scrolling back).
 	t.root.ConnectUnmap(func() {
-		if t.bound && t.job.busy() {
+		switch {
+		case !t.bound:
+		case t.hasThumb:
+			t.stopJob()
+			t.pic.SetPaintable(nil)
+			t.hasThumb, t.shown, t.retry = false, 0, true
+			t.setState(galleryThumbLoading)
+		case t.job.busy():
 			t.stopJob()
 			t.retry = true
 		}
