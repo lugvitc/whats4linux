@@ -47,14 +47,31 @@ func formatPhone(j types.JID) string {
 
 // contactFor builds a Contact for jid from the local contact store.
 func (b *Backend) contactFor(jid types.JID) Contact {
+	c, _ := b.contactRecord(jid)
+	return c
+}
+
+// contactRecord is contactFor with the stored record it was built from
+// (zero when none). PushName falls back to the business name
+// (contactPushName).
+func (b *Backend) contactRecord(jid types.JID) (Contact, types.ContactInfo) {
 	j := b.canon(jid)
 	c := Contact{JID: j.String(), Phone: formatPhone(j)}
+	var info types.ContactInfo
 	if cs := b.contactStore(); cs != nil && !j.IsEmpty() {
-		if info, err := cs.GetContact(b.ctx, j); err == nil {
-			c.FullName, c.FirstName, c.PushName = validUTF8(info.FullName), validUTF8(info.FirstName), validUTF8(info.PushName)
-			c.IsBusiness = info.BusinessName != ""
+		if got, err := cs.GetContact(b.ctx, j); err == nil {
+			info = got
+			c = contactOf(c, info)
 		}
 	}
+	return c, info
+}
+
+// contactOf fills c's names from a stored contact record.
+func contactOf(c Contact, info types.ContactInfo) Contact {
+	c.FullName, c.FirstName = validUTF8(info.FullName), validUTF8(info.FirstName)
+	c.PushName = contactPushName(info)
+	c.IsBusiness = info.BusinessName != ""
 	return c
 }
 
@@ -73,9 +90,10 @@ func (b *Backend) Contact(ctx context.Context, jidStr string) (Contact, error) {
 		if err != nil {
 			return Contact{}, err
 		}
-		c := b.contactFor(client.DeviceStore().GetJID())
-		if c.PushName == "" {
-			c.PushName = validUTF8(client.DeviceStore().PushName)
+		// Our stored push name, else the device's, else the business name.
+		c, info := b.contactRecord(client.DeviceStore().GetJID())
+		if dev := client.DeviceStore().PushName; blankName(info.PushName) && !blankName(dev) {
+			c.PushName = validUTF8(dev)
 		}
 		return c, nil
 	}
@@ -113,8 +131,7 @@ func (b *Backend) Contacts(ctx context.Context) ([]Contact, error) {
 		if j.Server != types.DefaultUserServer {
 			continue
 		}
-		out = append(out, Contact{JID: j.ToNonAD().String(), Phone: formatPhone(j), FullName: validUTF8(info.FullName),
-			FirstName: validUTF8(info.FirstName), PushName: validUTF8(info.PushName), IsBusiness: info.BusinessName != ""})
+		out = append(out, contactOf(Contact{JID: j.ToNonAD().String(), Phone: formatPhone(j)}, info))
 	}
 	sort.Slice(out, func(i, k int) bool {
 		return strings.ToLower(out[i].DisplayName()) < strings.ToLower(out[k].DisplayName())
