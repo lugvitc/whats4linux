@@ -1096,6 +1096,7 @@ func timelineMsgEqual(x, y model.Message) bool {
 		x.SenderName == y.SenderName && x.FromMe == y.FromMe && x.At.Equal(y.At) &&
 		x.Kind == y.Kind && x.Text == y.Text && x.FileName == y.FileName &&
 		x.Status == y.Status && x.Edited == y.Edited && x.Forwarded == y.Forwarded &&
+		x.ForwardingScore == y.ForwardingScore && x.Starred == y.Starred && x.ViewOnce == y.ViewOnce &&
 		x.Deleted == y.Deleted && x.ReplyToID == y.ReplyToID && x.ReplyToSender == y.ReplyToSender &&
 		slices.Equal(x.Entities, y.Entities) && x.AuxSame(y)
 }

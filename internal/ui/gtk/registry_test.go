@@ -636,6 +636,9 @@ func TestTimelineRowEqualAux(t *testing.T) {
 		func(x *model.Message) { x.Poll = &model.Poll{} },
 		func(x *model.Message) { x.Contact = &model.ContactCard{} },
 		func(x *model.Message) { x.LinkPreview = &model.LinkPreview{} },
+		func(x *model.Message) { x.ForwardingScore = 5 },
+		func(x *model.Message) { x.Starred = true },
+		func(x *model.Message) { x.ViewOnce = true },
 	} {
 		y := m
 		f(&y)
