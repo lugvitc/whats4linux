@@ -322,7 +322,7 @@ func (t *statusTab) newRow(g model.StatusGroup) (*gtk.ListBoxRow, *gtk.Box) {
 	row := gtk.NewListBoxRow()
 	row.SetChild(box)
 	row.SetTooltipText(g.Name)
-	settingsA11yLabelC(row, g.Name+", "+count.Text()) // the row is what AT sees
+	settingsA11yLabelC(row, joinNonEmpty(", ", g.Name, count.Text())) // the row is what AT sees
 	return row, ring
 }
 

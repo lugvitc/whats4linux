@@ -3,6 +3,7 @@ package gtkui
 import (
 	"strings"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
@@ -35,10 +36,9 @@ import (
 //   - the GtkListBox lists (atActivatableListBox) treat an AT selection as an
 //     activation and clear it again.
 //
-// Keyboard and pointer behave as before: list items are not selectable
-// (arrows only move the focus, Enter or a click activates), and a ListBox
-// selection made while the row has the focus (arrows, a click) is the
-// keyboard's or pointer's, which the list's own activation handles.
+// Keyboard and pointer behave as before: list items are not selectable,
+// and ListBox lists turn selection off while they handle input (arrows
+// only move the focus, Enter or a click activates).
 
 // newSearchText is a gtk.Text presented to assistive technologies as a
 // search box. The role must be set before the accessible is realized.
@@ -54,53 +54,99 @@ func setSearchHint(t *gtk.Text, hint string) {
 	settingsA11yLabelC(t, hint)
 }
 
-// atActivatableListBox lets assistive technologies open a row of list
-// through AT-SPI Selection.SelectChild (gtk_list_box_select_row): a row
-// selected on its own — not with the focus (arrow keys, a click) and not as
-// part of an activation (gtk_list_box_row_activate selects, then activates)
-// — is activated on the next idle, as Enter would, and unselected. Other
-// selections are dropped once their activation ran, so the list looks and
-// behaves as with no selection. Main thread.
-func atActivatableListBox(list *gtk.ListBox) {
+// atListBox makes AT-SPI Selection.SelectChild (gtk_list_box_select_row)
+// open a row of a GtkListBox: a row selected on its own is activated on
+// the next idle, as Enter would, and unselected. Keyboard and pointer input
+// never selects: a capture-phase controller switches the list to
+// SelectionNone while an input event is handled (arrows only move the
+// focus, Enter and clicks activate — as before, with no selection flash)
+// and back to SelectionSingle right after, at high priority so an AT-SPI
+// request (default priority) never finds it off. Unlike a focus test, this
+// lets a screen-reader user select the row the keyboard focus is on.
+// A selection made by an activation (GtkListBoxRow::activate selects, then
+// activates) is dropped, not activated again. Main thread.
+type atListBox struct {
+	list      *gtk.ListBox
+	pending   *gtk.ListBoxRow // selected on its own, not activated yet
+	restoring bool            // the switch back to SelectionSingle is queued
+}
+
+func atActivatableListBox(list *gtk.ListBox) *atListBox {
+	a := &atListBox{list: list}
 	list.SetSelectionMode(gtk.SelectionSingle)
-	var pending *gtk.ListBoxRow // selected on its own, not activated yet
-	list.ConnectRowSelected(func(row *gtk.ListBoxRow) {
-		if row == nil {
-			return
+	input := gtk.NewEventControllerLegacy()
+	input.SetPropagationPhase(gtk.PhaseCapture)
+	input.ConnectEvent(func(ev gdk.Eventer) bool {
+		if selectingInput(ev) {
+			a.input()
 		}
-		if focusWithin(&row.Widget) {
-			list.UnselectRow(row)
-			return
-		}
-		pending = row
-		// Not now: the AT-SPI request reads the row's selected state
-		// after the signal, an activation may follow at once, and
-		// activating may rebuild the list.
-		glib.IdleAdd(func() {
-			if pending == nil || !widgetIs(&pending.Widget, &row.Widget) {
-				return // activated, or another row selected, meanwhile
-			}
-			pending = nil
-			if !row.IsSelected() || !inListBox(row, list) {
-				return // unselected or removed meanwhile
-			}
-			// GtkListBoxRow::activate selects the row too, a no-op while
-			// it is still selected (no new signal); a non-activatable row
-			// is not activated.
-			row.Activate()
-			if row.IsSelected() && inListBox(row, list) {
-				list.UnselectRow(row)
-			}
-		})
+		return false
 	})
-	list.ConnectRowActivated(func(row *gtk.ListBoxRow) {
-		if pending != nil && widgetIs(&pending.Widget, &row.Widget) {
-			pending = nil // the selection was this activation's
+	list.AddController(input)
+	list.ConnectRowSelected(a.rowSelected)
+	list.ConnectRowActivated(a.rowActivated)
+	return a
+}
+
+// selectingInput reports whether ev (keys, buttons, touch) can select a
+// row. By type: gotk4's gdk.BaseEvent(ev).EventType() reads 0 (Delete)
+// for every event.
+func selectingInput(ev gdk.Eventer) bool {
+	switch ev.(type) {
+	case *gdk.KeyEvent, *gdk.ButtonEvent, *gdk.TouchEvent:
+		return true
+	}
+	return false
+}
+
+// input turns selection off until the event being handled is done.
+func (a *atListBox) input() {
+	if a.list.SelectionMode() != gtk.SelectionNone {
+		a.list.SetSelectionMode(gtk.SelectionNone)
+	}
+	if a.restoring {
+		return
+	}
+	a.restoring = true
+	glib.IdleAddPriority(glib.PriorityHigh, func() {
+		a.restoring = false
+		a.list.SetSelectionMode(gtk.SelectionSingle)
+	})
+}
+
+func (a *atListBox) rowSelected(row *gtk.ListBoxRow) {
+	if row == nil {
+		return
+	}
+	a.pending = row
+	// Not now: the AT-SPI request reads the row's selected state after
+	// the signal, an activation may follow at once, and activating may
+	// rebuild the list.
+	glib.IdleAdd(func() {
+		if a.pending == nil || !widgetIs(&a.pending.Widget, &row.Widget) {
+			return // activated, or another row selected, meanwhile
 		}
-		if row.IsSelected() {
-			list.UnselectRow(row)
+		a.pending = nil
+		if !row.IsSelected() || !inListBox(row, a.list) {
+			return // unselected or removed meanwhile
+		}
+		// GtkListBoxRow::activate selects the row too, a no-op while it
+		// is still selected (no new signal); a non-activatable row is
+		// not activated.
+		row.Activate()
+		if row.IsSelected() && inListBox(row, a.list) {
+			a.list.UnselectRow(row)
 		}
 	})
+}
+
+func (a *atListBox) rowActivated(row *gtk.ListBoxRow) {
+	if a.pending != nil && widgetIs(&a.pending.Widget, &row.Widget) {
+		a.pending = nil // the selection was this activation's
+	}
+	if row.IsSelected() {
+		a.list.UnselectRow(row)
+	}
 }
 
 // inListBox reports whether row is (still) a row of list.
@@ -141,18 +187,4 @@ func joinNonEmpty(sep string, parts ...string) string {
 		}
 	}
 	return strings.Join(out, sep)
-}
-
-// focusWithin reports whether w or a descendant has its window's focus.
-func focusWithin(w *gtk.Widget) bool {
-	root := w.Root()
-	if root == nil {
-		return false
-	}
-	f := root.Focus()
-	if f == nil {
-		return false
-	}
-	fw := gtk.BaseWidget(f)
-	return widgetIs(fw, w) || fw.IsAncestor(w)
 }

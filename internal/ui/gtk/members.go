@@ -124,6 +124,7 @@ type memberRow struct {
 	badge  *gtk.Label
 	jid    string
 	jobs   *avatarJobs
+	a11y   string // accessible name of the bound member: title, subtitle, badge
 }
 
 func newMemberRow(avatars *Context) *memberRow {
@@ -163,6 +164,7 @@ func (r *memberRow) bind(m model.Member, self string) {
 	badge := view.MemberBadge(m)
 	r.badge.SetText(badge)
 	r.badge.SetVisible(badge != "")
+	r.a11y = joinNonEmpty(", ", title, sub, badge)
 	if r.jid != m.JID {
 		r.jobs.remove(r.jid)
 		r.jobs.add(m.JID)
@@ -272,6 +274,7 @@ func (s *membersSection) Refresh() {
 		s.rows[i].bind(m, self)
 		if row := s.list.RowAtIndex(i); row != nil {
 			row.SetActivatable(m.JID != self)
+			settingsA11yLabelC(row, s.rows[i].a11y) // the row is what AT sees
 		}
 	}
 	s.more.SetLabel(i18n.Tf("View all (%d more)", more))

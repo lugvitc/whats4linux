@@ -69,15 +69,26 @@ func (b *Backend) displayName(jidStr string, names map[string]string) string {
 }
 
 // blankName reports whether name shows nothing: only white space, control
-// and format characters (zero-width, bidi marks) and variation selectors.
+// and format characters (zero-width, bidi marks), variation selectors and
+// the letters that render empty (Hangul fillers, the blank Braille
+// pattern — popular for "invisible" names).
 func blankName(name string) bool {
 	for _, r := range name {
 		if !unicode.IsSpace(r) && !unicode.IsControl(r) && !unicode.Is(unicode.Cf, r) &&
-			!unicode.Is(unicode.Variation_Selector, r) {
+			!unicode.Is(unicode.Variation_Selector, r) && !blankLetter(r) {
 			return false
 		}
 	}
 	return true
+}
+
+// blankLetter reports whether r is a letter or symbol that renders empty.
+func blankLetter(r rune) bool {
+	switch r {
+	case '\u115F', '\u1160', '\u3164', '\uFFA0', '\u2800':
+		return true
+	}
+	return false
 }
 
 // resolveChat fills the UI-facing names of a stored chat without a
@@ -183,15 +194,25 @@ func (b *Backend) ListChannels(ctx context.Context) ([]model.Chat, error) {
 		return nil, err
 	}
 	st := channelsOf(s)
-	var out []model.Chat
+	var cs []model.Chat
+	var unnamed []string
 	for _, c := range all {
 		if c.Kind != model.ChatNewsletter || !st.shows(c.ID) {
 			continue
 		}
-		if wc := b.client(); blankName(c.Name) && wc != nil && wc.IsConnected() && st.nameDue(c.ID, b.clock()) {
-			if name := b.fetchChannelName(ctx, wc, c.ID); name != "" {
-				c.Name = name
-			}
+		cs = append(cs, c)
+		if blankName(c.Name) {
+			unnamed = append(unnamed, c.ID)
+		}
+	}
+	var names map[string]string
+	if wc := b.client(); len(unnamed) > 0 && wc != nil && wc.IsConnected() {
+		names = b.fetchChannelNames(ctx, wc, st, unnamed)
+	}
+	out := make([]model.Chat, 0, len(cs))
+	for _, c := range cs {
+		if name := names[c.ID]; name != "" {
+			c.Name = name
 		}
 		out = append(out, b.resolveChat(c, nil))
 	}
