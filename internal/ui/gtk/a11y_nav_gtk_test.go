@@ -37,6 +37,7 @@ import (
 //	state TEXT ROLE   {"found", "states"} of that item
 //	exact NAME ROLE   like state, for the ROLE named exactly NAME
 //	focused           the showing node with the focused state
+//	named NAME        the showing node named NAME, whatever its role
 //
 // It retries until found (the tree fills in lazily) for up to 8 s. Exit
 // status 77: no Atspi bindings or no accessibility bus.
@@ -110,6 +111,8 @@ deadline = time.time() + 8
 while True:
     if cmd == 'entry':
         o = find(lambda o: o.get_role_name() == 'entry' and o.get_name() == args[0])
+    elif cmd == 'named':
+        o = find(lambda o: o.get_name() == args[0])
     elif cmd == 'focused':
         o = find(lambda o: o.get_state_set().contains(Atspi.StateType.FOCUSED))
     elif cmd == 'exact':
@@ -264,7 +267,59 @@ func TestSearchFieldATSPI(t *testing.T) {
 				failf("channels search entry not found")
 			}
 		}),
+		stepTab(communitiesTabID),
+		stepATSPI(probe, "communities search", func() []string { return []string{"entry", "Search communities"} }, func(u *ui, r atspiReply) {
+			if !r.Found {
+				failf("communities search entry not found")
+			}
+		}),
 	)...)
+}
+
+// The search fields are as much a search box over AT-SPI as GTK can
+// make one: GTK 4.24 maps the search-box role to the AT-SPI role
+// "entry", the role a GtkSearchEntry has too (AT-SPI has no search box
+// role; a GtkEntry is a "text"). Switching to GtkSearchEntry would not
+// change what screen readers see.
+func TestSearchFieldRoleIsSearchEntryRole(t *testing.T) {
+	testUI(t)
+	probe := newATSPIProbe(t)
+	ref := gtk.NewSearchEntry()
+	settingsA11yLabelC(ref, "Reference search entry")
+	plain := gtk.NewEntry()
+	settingsA11yLabelC(plain, "Reference plain entry")
+	ours := newSearchText()
+	setSearchHint(ours, "Our search field")
+	box := gtk.NewBox(gtk.OrientationVertical, 0)
+	box.Append(ref)
+	box.Append(plain)
+	box.Append(ours)
+	showInWindow(t, box)
+	role := func(name string) atspiReply {
+		probe.start("named", name)
+		var r atspiReply
+		pumpUntil(t, "AT-SPI "+name, func() bool {
+			var ok bool
+			r, ok = probe.finished()
+			return ok
+		})
+		if testFailure != "" {
+			msg := testFailure
+			testFailure = ""
+			t.Fatal(msg)
+		}
+		if !r.Found {
+			t.Fatalf("%q not on the accessibility bus", name)
+		}
+		return r
+	}
+	refRole, plainRole, our := role("Reference search entry"), role("Reference plain entry"), role("Our search field")
+	if our.Role != refRole.Role || our.Role != "entry" || plainRole.Role != "text" {
+		t.Fatalf("roles: ours %q, GtkSearchEntry %q, GtkEntry %q", our.Role, refRole.Role, plainRole.Role)
+	}
+	if !our.has("editable") || !our.has("focusable") {
+		t.Fatalf("our states %v", our.States)
+	}
 }
 
 func TestChatListATSPISelectOpensChat(t *testing.T) {
