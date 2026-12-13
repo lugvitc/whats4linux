@@ -128,3 +128,23 @@ func TestNameMenuItemsEdgeCases(t *testing.T) {
 	}
 	nameMenuItems(nil)
 }
+
+// Review (2026-12-13): the guards' "show" handler walked every guarded
+// popover (emoji picker, reaction picker, ...). Only a popover menu (whose
+// GtkModelButtons lack names) is walked.
+func TestPopoverNameItemsOnlyMenus(t *testing.T) {
+	testUI(t)
+	item := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	item.SetObjectProperty("accessible-role", gtk.AccessibleRoleMenuItem)
+	item.Append(gtk.NewLabel("Pick"))
+	p := gtk.NewPopover()
+	p.SetChild(item)
+	popoverNameItems(p)
+	if gtk.TestAccessibleHasProperty(item, gtk.AccessiblePropertyLabel) {
+		t.Fatal("a plain popover's tree was walked")
+	}
+	if isPopoverMenu(nil) || isPopoverMenu(p) || !isPopoverMenu(gtk.NewPopoverMenuFromModel(nil)) {
+		t.Fatal("isPopoverMenu")
+	}
+	popoverNameItems(nil)
+}
