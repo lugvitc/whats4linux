@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,8 +54,10 @@ func TestListChannelsSyncsFollowed(t *testing.T) {
 		{ID: jid(chanA)}, // duplicate without metadata: keeps the name
 	}, nil)
 	storeChannel(t, b, chanC, "Unfollowed")
-	now := t0.Add(time.Hour)
-	b.now = func() time.Time { return now }
+	// Read by background preview fetches too: keep it race-free.
+	var now atomic.Int64
+	now.Store(t0.Add(time.Hour).UnixNano())
+	b.now = func() time.Time { return time.Unix(0, now.Load()) }
 
 	cs, err := b.ListChannels(ctx)
 	if err != nil {
@@ -102,7 +105,7 @@ func TestListChannelsSyncsFollowed(t *testing.T) {
 			return []*types.NewsletterMetadata{channelMeta(chanA, "A", false), channelMeta(chanB, "B", false)}, nil
 		}
 	})
-	now = now.Add(channelListTTL + time.Second)
+	now.Add(int64(channelListTTL + time.Second))
 	cs, err = b.ListChannels(ctx)
 	if err != nil || cf.count("GetSubscribedNewsletters") != 2 {
 		t.Fatalf("after TTL: fetches %d %v", cf.count("GetSubscribedNewsletters"), err)
