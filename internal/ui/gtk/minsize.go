@@ -33,18 +33,41 @@ func shrinkable(child gtk.Widgetter, h, v gtk.PolicyType) *gtk.ScrolledWindow {
 	return sw
 }
 
-// fitToMonitors clamps a default window size to the smallest connected
-// monitor (logical pixels), so the first size we ask for never exceeds a
-// screen (1280×800 by default, on a 1366×768 laptop). No monitors known:
-// w×h unchanged.
+// Room left around the default size for window decorations (server-side
+// title bars are not part of our size) and the compositor's panels.
+const (
+	defaultSizeMarginW = 32
+	defaultSizeMarginH = 64
+)
+
+// fitToMonitors clamps a default window size to the monitor the window is
+// expected to open on, less defaultSizeMarginW×defaultSizeMarginH, so the
+// first size we ask for fits that screen (1280×800 by default, on a
+// 1366×768 laptop). The monitor is unknown before the window is mapped
+// (GDK4 has neither a primary monitor nor, on Wayland, the pointer
+// position), so it is the largest one: a small secondary screen does not
+// shrink the window on a big primary. A monitor smaller than twice the
+// margin keeps half of each side. No monitor geometry known: w×h unchanged.
 func fitToMonitors(w, h int, mons []monitorInfo) (int, int) {
+	target, ok := largestMonitor(mons)
+	if !ok {
+		return w, h
+	}
+	maxW := max(target.width-defaultSizeMarginW, target.width/2)
+	maxH := max(target.height-defaultSizeMarginH, target.height/2)
+	return min(w, maxW), min(h, maxH)
+}
+
+// largestMonitor is the monitor of mons with the largest logical area,
+// ignoring ones with unknown geometry (ok = false when none is left).
+func largestMonitor(mons []monitorInfo) (best monitorInfo, ok bool) {
 	for _, m := range mons {
-		if m.width > 0 {
-			w = min(w, m.width)
+		if m.width <= 0 || m.height <= 0 {
+			continue
 		}
-		if m.height > 0 {
-			h = min(h, m.height)
+		if !ok || m.width*m.height > best.width*best.height {
+			best, ok = m, true
 		}
 	}
-	return w, h
+	return best, ok
 }
