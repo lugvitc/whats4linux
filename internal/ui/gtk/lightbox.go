@@ -257,6 +257,7 @@ type lightbox struct {
 	dragZ    zoomState
 	pinchZ   zoomState
 	relayout coreglib.SourceHandle // pending idle relayout (0 = none)
+	redecode coreglib.SourceHandle // pending re-decode of the full picture (0 = none)
 
 	olderBusy, newerBusy bool // gallery requests in flight
 }
@@ -513,6 +514,7 @@ func (lb *lightbox) resetItem() {
 		lb.sw.SetVisible(true)
 	}
 	lb.cancelOwnDownload()
+	lb.cancelRedecode()
 	lb.setTexture(nil, false)
 	lb.fullDone, lb.thumbDone = false, false
 	lb.setBusy(false, 0)
@@ -697,6 +699,7 @@ func (lb *lightbox) release() {
 		coreglib.SourceRemove(lb.relayout)
 		lb.relayout = 0
 	}
+	lb.cancelRedecode()
 	lb.untrap()
 	lb.giveBackFocus()
 	if s := lightboxSlotOf(lb.h); s.cur == lb {
@@ -757,7 +760,7 @@ func (lb *lightbox) untrap() {
 // settled reports that the shown item shows what it will show for now
 // (screenshot readiness).
 func (lb *lightbox) settled() bool {
-	if lb.closed || lb.olderBusy || lb.newerBusy || (lb.loader != nil && !lb.loader.Idle()) {
+	if lb.closed || lb.olderBusy || lb.newerBusy || lb.redecode != 0 || (lb.loader != nil && !lb.loader.Idle()) {
 		return false
 	}
 	if lb.msg.Kind == model.KindVideo || lb.msg.Media == nil {

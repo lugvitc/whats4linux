@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log"
 	"math"
+	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
@@ -209,23 +210,89 @@ func (lb *lightbox) decodeFull(path string) {
 // decoded again: 25 % on a side the last decode filled.
 const redecodeGrowth = 1.25
 
-// maybeRedecode decodes the shown full picture again when the viewport
-// (or the zoom) grew enough that the last decode, limited by its box, is now too
-// small. Bounded: the box never exceeds maxLightboxDecode, the current
+// redecodeShrink is how much larger than needed the shown full picture
+// must be (on a side) before it is decoded again at the shown size: after
+// zooming out from 2× or more.
+const redecodeShrink = 2
+
+// Re-decodes wait for the view to rest: a zoom moves in 25 % steps (keys,
+// wheel notches, pinch), so decoding at each step decoded the same
+// picture several times. Shrinking waits longer (zooming out and back in
+// keeps the large picture).
+const (
+	redecodeGrowDelay   = 250 * time.Millisecond
+	redecodeShrinkDelay = 1500 * time.Millisecond
+)
+
+// maybeRedecode schedules a new decode of the shown full picture when the
+// viewport or the zoom grew enough that the last decode, limited by its
+// box, is now too small, or shrank enough that it is far larger than
+// shown. Bounded: the box never exceeds maxLightboxDecode, the current
 // picture stays shown meanwhile, and only one decode runs at a time.
 func (lb *lightbox) maybeRedecode(vw, vh int) {
+	switch lb.redecodeWanted(vw, vh) {
+	case redecodeGrow:
+		lb.scheduleRedecode(redecodeGrowDelay)
+	case redecodeShrinks:
+		lb.scheduleRedecode(redecodeShrinkDelay)
+	default:
+		lb.cancelRedecode()
+	}
+}
+
+type redecodeKind int
+
+const (
+	redecodeNone redecodeKind = iota
+	redecodeGrow
+	redecodeShrinks
+)
+
+// redecodeWanted reports whether the shown full picture should be decoded
+// again for a vw×vh viewport at the current zoom.
+func (lb *lightbox) redecodeWanted(vw, vh int) redecodeKind {
 	t := lb.tex
 	if !lb.full || !lb.fullDone || lb.fullPath == "" || t == nil || lb.loader == nil {
-		return
+		return redecodeNone
 	}
 	bw, bh := lightboxDecodeBox(vw, vh, lb.scale(), lb.z.Scale)
 	old := lb.fullBox
 	limitedW, limitedH := t.W >= old[0], t.H >= old[1] // fitContain filled that side
 	grewW := float64(bw) >= float64(old[0])*redecodeGrowth
 	grewH := float64(bh) >= float64(old[1])*redecodeGrowth
-	if (limitedW && grewW) || (limitedH && grewH) {
+	switch {
+	case (limitedW && grewW) || (limitedH && grewH):
+		return redecodeGrow
+	case t.W >= bw*redecodeShrink || t.H >= bh*redecodeShrink:
+		return redecodeShrinks
+	}
+	return redecodeNone
+}
+
+// scheduleRedecode (re)starts the re-decode timer: the last call wins.
+func (lb *lightbox) scheduleRedecode(d time.Duration) {
+	lb.cancelRedecode()
+	lb.redecode = coreglib.TimeoutAdd(uint(d/time.Millisecond), func() bool {
+		lb.redecode = 0
+		if lb.closed || lb.redecodeWanted(lb.vw, lb.vh) == redecodeNone {
+			return false
+		}
+		// The picture decoded for another box goes from the cache (a
+		// zoomed 12 MP photo is 48 MB).
+		if lb.loader != nil {
+			lb.loader.cache.Remove(imageRequest{Path: lb.fullPath, W: lb.fullBox[0], H: lb.fullBox[1], Scale: 1, Fit: fitContain}.key())
+		}
 		lb.fullDone = false
 		lb.decodeFull(lb.fullPath)
+		return false
+	})
+}
+
+// cancelRedecode stops a pending re-decode.
+func (lb *lightbox) cancelRedecode() {
+	if lb.redecode != 0 {
+		coreglib.SourceRemove(lb.redecode)
+		lb.redecode = 0
 	}
 }
 
