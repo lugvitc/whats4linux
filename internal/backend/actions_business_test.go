@@ -502,6 +502,34 @@ func TestBusinessResponseRefusesUnknown(t *testing.T) {
 	}
 }
 
+// TestBusinessResponseFoldsLabel pins M1: every response format sends the
+// label (and list description) exactly as the button shows it.
+func TestBusinessResponseFoldsLabel(t *testing.T) {
+	a := model.CardAction{Kind: model.ActionReply, ID: "x", Label: " \u202eYes\u202c\n\u2066now\u2069\t\u200f", Description: "\u200esave\n20%"}
+	want := model.CardDisplayText(a.Label, false)
+	if want != "Yes now" {
+		t.Fatalf("display %q", want)
+	}
+	m, _ := businessResponse(model.CardButtons, a, nil)
+	if got := m.GetButtonsResponseMessage().GetSelectedDisplayText(); got != want {
+		t.Errorf("buttons %q", got)
+	}
+	m, _ = businessResponse(model.CardTemplate, a, nil)
+	if got := m.GetTemplateButtonReplyMessage().GetSelectedDisplayText(); got != want {
+		t.Errorf("template %q", got)
+	}
+	m, _ = businessResponse(model.CardList, a, nil)
+	if lr := m.GetListResponseMessage(); lr.GetTitle() != want || lr.GetDescription() != "save 20%" {
+		t.Errorf("list %q %q", lr.GetTitle(), lr.GetDescription())
+	}
+	a.Flow = model.FlowSingleSelect
+	m, _ = businessResponse(model.CardInteractive, a, nil)
+	ir := m.GetInteractiveResponseMessage()
+	if p := params(t, ir.GetNativeFlowResponseMessage().GetParamsJSON()); ir.GetBody().GetText() != want || p["title"] != want || p["description"] != "save 20%" {
+		t.Errorf("interactive %q %v", ir.GetBody().GetText(), p)
+	}
+}
+
 func TestCardBody(t *testing.T) {
 	bold := func(off, n int) model.Entity { return model.Entity{Type: textfmt.Bold, Offset: off, Length: n} }
 	for _, tc := range []struct {

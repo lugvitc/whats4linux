@@ -1,9 +1,6 @@
 package gtkui
 
 import (
-	"strings"
-	"unicode"
-
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
@@ -121,7 +118,7 @@ func (p *businessCardPart) Bind(b BubbleBinding) bool {
 	if c == nil || b.Msg.Deleted || b.Msg.Kind == model.KindDeleted {
 		return false
 	}
-	footer := businessCardText(c.Footer, true)
+	footer := model.CardDisplayText(c.Footer, true)
 	if footer == "" && len(c.Actions) == 0 {
 		return false
 	}
@@ -130,7 +127,7 @@ func (p *businessCardPart) Bind(b BubbleBinding) bool {
 	p.footer.SetVisible(footer != "")
 	section := ""
 	for i, a := range c.Actions {
-		if s := businessCardText(a.Section, false); s != "" && s != section {
+		if s := model.CardDisplayText(a.Section, false); s != "" && s != section {
 			head := businessCardLabel("business-card-section")
 			head.SetText(s)
 			head.SetVisible(true)
@@ -177,7 +174,7 @@ func (p *businessCardPart) newRow(i int, a model.CardAction) *businessCardRow {
 	r.desc = businessCardLabel("business-card-action-desc")
 	r.desc.SetJustify(gtk.JustifyCenter)
 	r.desc.SetXAlign(0.5)
-	desc := businessCardText(a.Description, false)
+	desc := model.CardDisplayText(a.Description, false)
 	if a.Kind == model.ActionUnsupported {
 		desc = i18n.T("Use WhatsApp on your phone")
 	}
@@ -266,7 +263,7 @@ var businessActionClass = map[model.CardActionKind]string{
 // businessActionText is the button text of a: its label, else a fallback
 // for its kind (an unsupported action may have none).
 func businessActionText(a model.CardAction) string {
-	if l := businessCardText(a.Label, false); l != "" {
+	if l := model.CardDisplayText(a.Label, false); l != "" {
 		return l
 	}
 	switch a.Kind {
@@ -318,25 +315,5 @@ func businessActionA11y(a model.CardAction) (label, desc string) {
 	if a.Kind == model.ActionUnsupported {
 		hint = i18n.T("Use WhatsApp on your phone")
 	}
-	return label, joinNonEmpty(" · ", businessCardText(a.Description, false), businessCardText(a.Section, false), hint)
-}
-
-// businessCardText is sender text as a card shows it: valid UTF-8 without
-// bidi embedding/override/isolate marks or control characters (they could
-// disguise what a button says), trimmed; line breaks are kept only when
-// multiline, else they become spaces. Joiners stay (emoji sequences).
-func businessCardText(s string, multiline bool) string {
-	s = strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n' && multiline:
-			return r
-		case r == '\t' || r == '\n' || r == '\r':
-			return ' '
-		case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069,
-			r == 0x200E, r == 0x200F, r == 0x061C, unicode.IsControl(r):
-			return -1
-		}
-		return r
-	}, strings.ToValidUTF8(s, "�"))
-	return strings.TrimSpace(s)
+	return label, joinNonEmpty(" · ", model.CardDisplayText(a.Description, false), model.CardDisplayText(a.Section, false), hint)
 }

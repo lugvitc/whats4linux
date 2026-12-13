@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -152,13 +153,15 @@ func BusinessReplyAction(m Message, index int, actionID string) (CardAction, err
 }
 
 // ReplyText is the text of the reply message sent for action a of a card
-// of format f, as the chat shows it: the label, and for list rows the row
-// description on a second line.
+// of format f, as the chat shows it: the label as its button shows it
+// (CardDisplayText, single line), and for list rows the row description
+// on a second line.
 func ReplyText(f CardFormat, a CardAction) string {
-	if d := strings.TrimSpace(a.Description); f == CardList && d != "" {
-		return strings.TrimSpace(a.Label) + "\n" + d
+	label := CardDisplayText(a.Label, false)
+	if d := CardDisplayText(a.Description, false); f == CardList && d != "" {
+		return label + "\n" + d
 	}
-	return strings.TrimSpace(a.Label)
+	return label
 }
 
 // CheckBusinessReply validates the arguments of SendBusinessReply (sizes and
@@ -218,8 +221,10 @@ func CardPhone(s string) bool {
 }
 
 // SanitizeCard returns c made safe to store and show (a copy; c is not
-// modified; idempotent): text fields valid UTF-8 and cut to MaxCardField,
-// at most MaxCardActions actions, and every action that is unknown or
+// modified; idempotent): text fields valid UTF-8 and cut to MaxCardField
+// (labels, descriptions and section titles also folded to one line
+// without bidi or control characters: CardDisplayText), at most
+// MaxCardActions actions, and every action that is unknown or
 // fails its kind's rule demoted to ActionUnsupported with only its label.
 // Rules: a reply needs a label and a valid UTF-8 ID of at most
 // MaxCardActionID bytes (and a known Flow); a URL passes CardURL; a call
@@ -239,8 +244,8 @@ func SanitizeCard(c BusinessCard) BusinessCard {
 
 func sanitizeAction(a CardAction) CardAction {
 	out := CardAction{
-		Kind: a.Kind, Label: cardText(a.Label), Description: cardText(a.Description),
-		Section: cardText(a.Section), Index: a.Index,
+		Kind: a.Kind, Label: CardDisplayText(a.Label, false), Description: CardDisplayText(a.Description, false),
+		Section: CardDisplayText(a.Section, false), Index: a.Index,
 	}
 	ok := out.Label != ""
 	switch a.Kind {
@@ -267,6 +272,31 @@ func sanitizeAction(a CardAction) CardAction {
 			Section: out.Section, Index: out.Index}
 	}
 	return out
+}
+
+// CardDisplayText is sender text of a card as it is shown and sent: valid
+// UTF-8 without bidi embedding/override/isolate marks (U+202A..U+202E,
+// U+2066..U+2069), LRM, RLM, ALM or control characters (they could
+// disguise what a button says), cut to MaxCardField bytes and trimmed.
+// Line breaks (\n) are kept only when multiline; tabs, CR, other line
+// breaks and line/paragraph separators become spaces. Joiners stay (emoji
+// sequences). Idempotent. Labels, descriptions and section titles are
+// stored single line (SanitizeCard), so a reply's text (ReplyText) is the
+// button's text.
+func CardDisplayText(s string, multiline bool) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' && multiline:
+			return r
+		case r == '\t' || r == '\n' || r == '\r' || r == '\v' || r == '\f' || r == 0x85 || r == 0x2028 || r == 0x2029:
+			return ' '
+		case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069,
+			r == 0x200E, r == 0x200F, r == 0x061C, unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, "\uFFFD"))
+	return strings.TrimSpace(cardText(strings.TrimSpace(s)))
 }
 
 // cardText is s as valid UTF-8, cut to MaxCardField bytes on a rune

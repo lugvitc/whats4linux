@@ -7,23 +7,19 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-func TestBusinessCardText(t *testing.T) {
-	for _, tc := range []struct {
-		in        string
-		multiline bool
-		want      string
-	}{
-		{"  Plain  ", false, "Plain"},
-		{"a\nb\tc\rd", false, "a b c d"},
-		{"a\nb", true, "a\nb"},
-		{"‮evil‬ ⁦x⁩‎‏؜", false, "evil x"},
-		{"bell\x07 nul\x00", false, "bell nul"},
-		{"bad \xff utf8", false, "bad � utf8"},
-		{"👨‍👩‍👧 family", false, "👨‍👩‍👧 family"},           // joiners stay
-		{"<b>bold</b> &amp;", false, "<b>bold</b> &amp;"}, // shown literally (no markup)
-	} {
-		if got := businessCardText(tc.in, tc.multiline); got != tc.want {
-			t.Errorf("businessCardText(%q, %v) = %q, want %q", tc.in, tc.multiline, got, tc.want)
+// TestBusinessCardTextMatchesReply pins M1: the button shows exactly the
+// text a reply sends (one function, model.CardDisplayText, for both).
+func TestBusinessCardTextMatchesReply(t *testing.T) {
+	for _, l := range []string{"  Plain  ", "a\nb\tc\rd", "\u202eevil\u202c \u2066x\u2069\u200e\u200f\u061c", "bell\x07", "<b>b</b>"} {
+		c := model.SanitizeCard(model.BusinessCard{Format: model.CardButtons, Actions: []model.CardAction{{Kind: model.ActionReply, Label: l, ID: "i"}}})
+		a := c.Actions[0]
+		if got, want := businessActionText(a), model.ReplyText(c.Format, a); got != want {
+			t.Errorf("%q: button %q, reply %q", l, got, want)
+		}
+		// Unsanitized actions too (the UI folds what it shows).
+		raw := model.CardAction{Kind: model.ActionReply, Label: l, ID: "i"}
+		if got, want := businessActionText(raw), model.ReplyText(model.CardButtons, raw); got != want {
+			t.Errorf("raw %q: button %q, reply %q", l, got, want)
 		}
 	}
 }
