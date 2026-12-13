@@ -536,7 +536,7 @@ func (u *ui) build() {
 	u.content = gtk.NewStack()
 	u.content.AddCSSClass("content-pane")
 	u.content.SetSizeRequest(contentMinWidth, -1)
-	u.content.AddNamed(newWelcome(), contentEmpty)
+	u.content.AddNamed(vScrollable(newWelcome()), contentEmpty)
 	u.content.AddNamed(u.chatView.Root, contentChat)
 	u.content.SetVisibleChildName(contentEmpty)
 	u.content.SetHExpand(true)
@@ -563,8 +563,22 @@ func (u *ui) build() {
 	paned.SetResizeEndChild(true)
 	paned.SetShrinkEndChild(false)
 	paned.SetPosition(sidebarWidth)
+	// The pill strip no longer sets the sidebar's minimum (it scrolls), so
+	// the first shown width makes room for it, as its minimum did.
+	var widened bool
+	paned.ConnectMap(func() {
+		if !widened {
+			widened = true
+			paned.SetPosition(u.sidebarStartWidth())
+		}
+	})
 
+	// Sized by the shown page only: the login card must not set the main
+	// page's minimum (a 552 px minimum height clipped the composer in a
+	// 498 px tiled window).
 	u.pages = gtk.NewStack()
+	u.pages.SetHhomogeneous(false)
+	u.pages.SetVhomogeneous(false)
 	u.pages.AddNamed(u.login.Root, PageLogin)
 	paned.SetVExpand(true)
 	mainPage := gtk.NewBox(gtk.OrientationVertical, 0)
@@ -594,6 +608,21 @@ func (u *ui) build() {
 	u.surface = ov
 	u.window.SetChild(ov)
 }
+
+// sidebarStartWidth is the sidebar's first width: sidebarWidth, or the
+// pill strip's natural width when wider (the four pills need ~385 px),
+// plus tabStripSlack.
+func (u *ui) sidebarStartWidth() int {
+	if s := u.sidebar.tabStrip; s != nil {
+		_, nat, _, _ := s.Measure(gtk.OrientationHorizontal, -1)
+		return max(sidebarWidth, nat+tabStripSlack)
+	}
+	return sidebarWidth
+}
+
+// tabStripSlack is room for the active pill's bolder label (1-2 px wider):
+// the strip fits whichever tab is active.
+const tabStripSlack = 4
 
 // newWelcome copies ChatScreen.tsx WelcomeScreen.
 func newWelcome() gtk.Widgetter {

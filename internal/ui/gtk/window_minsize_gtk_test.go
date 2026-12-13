@@ -44,20 +44,31 @@ func minOf(w gtk.Widgetter, o gtk.Orientation, forSize int) int {
 }
 
 // minChain follows the largest minimum (orientation o) from w down to a
-// leaf: the widgets that force w's minimum, one line each.
+// leaf through shown children: the widgets that force w's minimum, one
+// line each.
 func minChain(w gtk.Widgetter, o gtk.Orientation) []string {
 	var out []string
 	cur := gtk.BaseWidget(w)
 	for cur != nil {
-		out = append(out, fmt.Sprintf("%s %d", widgetName(cur), minOf(cur, o, -1)))
 		var best *gtk.Widget
 		bestMin := -1
+		var kids []string
 		for c := cur.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
 			cw := gtk.BaseWidget(c)
-			if m := minOf(cw, o, -1); m > bestMin {
+			if !cw.Visible() || !cw.ChildVisible() {
+				continue
+			}
+			m := minOf(cw, o, -1)
+			kids = append(kids, fmt.Sprintf("%s %d", widgetName(cw), m))
+			if m > bestMin {
 				best, bestMin = cw, m
 			}
 		}
+		line := fmt.Sprintf("%s %d", widgetName(cur), minOf(cur, o, -1))
+		if len(kids) > 1 {
+			line += " = {" + strings.Join(kids, ", ") + "}"
+		}
+		out = append(out, line)
 		cur = best
 	}
 	return out
@@ -84,30 +95,35 @@ func measureMins(state string, target gtk.Widgetter, out *[]minReport) {
 func stepMeasure(state string, out *[]minReport) uiStep {
 	return uiStep{"measure " + state, func(u *ui) bool {
 		measureMins(state, u.window, out)
+		// Full pages are overlays: they never raise the window's minimum,
+		// so one larger than the window is clipped.
+		if u.fullPages.layer.Visible() {
+			measureMins(state+" (full page)", u.fullPages.layer, out)
+		}
+		if m := minOf(u.sidebar.Root, gtk.OrientationHorizontal, -1); m != sidebarMinWidth {
+			failf("%s: sidebar minimum width %d, want %d:\n  %s", state, m, sidebarMinWidth,
+				strings.Join(minChain(u.sidebar.Root, gtk.OrientationHorizontal), "\n  "))
+		}
 		return true
 	}}
 }
 
-// TestWindowFitsSmallSizes: in every main-window state (and on the login
-// screen) the window's minimum height is at most smallWindowMaxMinHeight and its minimum width
-// at most smallWindowMaxMinWidth; long content scrolls instead.
-func TestWindowFitsSmallSizes(t *testing.T) {
-	var got []minReport
-	fb := newM5(t)
-	runUISteps(t, fb, Options{Width: 975, Height: 700}, steps(
+// sizeStates drives the UI through the main-window states and runs at(state)
+// in each: the chats list, an open chat with the info and search panels,
+// the other sidebar tabs, a community home and the settings page.
+func sizeStates(at func(state string) []uiStep) []uiStep {
+	return steps(
 		patient(stepLoaded, 3),
-		// The login screen on its own (the window shows it before login).
-		uiStep{"measure login", func(u *ui) bool { measureMins("login screen", u.login.Root, &got); return true }},
-		stepMeasure("welcome", &got),
+		at("welcome"),
 		stepOpenSlow(fake.M5GroupID),
-		stepMeasure("chat", &got),
+		at("chat"),
 		uiStep{"open info", func(u *ui) bool {
 			chat, _ := u.c.Host().OpenChat()
 			toggleChatInfo(u.c.Host(), chat)
 			return true
 		}},
 		patient(stepInfoLoaded, 3),
-		stepMeasure("chat + info panel", &got),
+		at("chat + info panel"),
 		uiStep{"open search", func(u *ui) bool {
 			u.c.Host().CloseSidePanel("")
 			if !messageSearchShortcut(u.c.Host()) {
@@ -115,24 +131,54 @@ func TestWindowFitsSmallSizes(t *testing.T) {
 			}
 			return true
 		}},
-		stepMeasure("chat + search panel", &got),
+		at("chat + search panel"),
 		uiStep{"close search", func(u *ui) bool { u.c.Host().CloseSidePanel(""); return true }},
 		stepTab(communitiesTabID),
 		patient(stepCommState(tabStateList), 3),
-		stepMeasure("communities", &got),
+		at("communities"),
+		uiStep{"open community", func(u *ui) bool {
+			tab := commTab(u)
+			if len(tab.all) == 0 {
+				failf("no communities")
+				return true
+			}
+			tab.open(tab.all[0])
+			return tab.home != nil
+		}},
+		at("community home"),
 		stepTab(channelsTabID),
 		patient(stepChanState(tabStateList), 3),
-		stepMeasure("channels", &got),
+		at("channels"),
 		stepTab(statusTabID),
-		stepMeasure("status", &got),
+		at("status"),
 		uiStep{"open settings", func(u *ui) bool {
 			openSettings(u.c.host())
 			return true
 		}},
-		stepMeasure("settings", &got),
+		at("settings"),
 		uiStep{"settings general", func(u *ui) bool { return setTestPage(u).Select("general") }},
-		stepMeasure("settings general", &got),
-	)...)
+		at("settings general"),
+	)
+}
+
+// TestWindowFitsSmallSizes: in every main-window state (and on the login
+// screen) the window's minimum height is at most smallWindowMaxMinHeight
+// and its minimum width at most smallWindowMaxMinWidth; fixed blocks
+// scroll instead.
+func TestWindowFitsSmallSizes(t *testing.T) {
+	var got []minReport
+	login := uiStep{"measure login", func(u *ui) bool {
+		measureMins("login screen", u.login.Root, &got)
+		// Its natural size fits a normal window: the card does not scroll.
+		_, w, _, _ := gtk.BaseWidget(u.login.Root).Measure(gtk.OrientationHorizontal, -1)
+		_, h, _, _ := gtk.BaseWidget(u.login.Root).Measure(gtk.OrientationVertical, w)
+		if w > normalWindowW || h > normalWindowH {
+			failf("login natural size %dx%d", w, h)
+		}
+		return true
+	}}
+	runUISteps(t, newM5(t), Options{Width: 975, Height: 700}, steps(login,
+		sizeStates(func(state string) []uiStep { return []uiStep{stepMeasure(state, &got)} }))...)
 	for _, r := range got {
 		t.Logf("%s: window minimum %dx%d", r.state, r.w, r.h)
 		if r.h > smallWindowMaxMinHeight {
@@ -144,4 +190,56 @@ func TestWindowFitsSmallSizes(t *testing.T) {
 				strings.Join(r.wChain, "\n  "))
 		}
 	}
+}
+
+// A normal window size: the look there is unchanged by the scrolling
+// wrappers (they show everything, nothing scrolls).
+const normalWindowW, normalWindowH = 1100, 750
+
+// normalSizeProblem is what differs at the normal size ("" = nothing):
+// the sidebar is narrower than sidebarWidth or a shrinkable wrapper (the
+// pill strip among them) scrolls.
+func normalSizeProblem(u *ui) string {
+	if got := gtk.BaseWidget(u.sidebar.Root).Width(); got < sidebarWidth {
+		return fmt.Sprintf("sidebar %d px wide", got)
+	}
+	var problem string
+	var walk func(w *gtk.Widget)
+	walk = func(w *gtk.Widget) {
+		if !w.Mapped() || problem != "" {
+			return
+		}
+		if sw, ok := w.Cast().(*gtk.ScrolledWindow); ok && w.HasCSSClass("shrinkable") {
+			for _, a := range []*gtk.Adjustment{sw.HAdjustment(), sw.VAdjustment()} {
+				if a.Upper()-a.PageSize() > 0.5 {
+					problem = fmt.Sprintf("%s scrolls (%.0f in %.0f)", widgetName(w), a.Upper(), a.PageSize())
+				}
+			}
+		}
+		for c := w.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+			walk(gtk.BaseWidget(c))
+		}
+	}
+	walk(gtk.BaseWidget(u.surface))
+	return problem
+}
+
+// TestWindowNormalSizeLook: at a normal window size the wrappers that let
+// fixed blocks scroll in small windows show everything (nothing scrolls)
+// and the sidebar is wide enough for the whole pill strip, as before.
+func TestWindowNormalSizeLook(t *testing.T) {
+	t.Setenv("W4L_TEST_WINDOW", fmt.Sprintf("%dx%d", normalWindowW, normalWindowH))
+	var last string
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log("last problem: " + last)
+		}
+	})
+	runUISteps(t, newM5(t), Options{}, sizeStates(func(state string) []uiStep {
+		return []uiStep{{"normal look " + state, func(u *ui) bool {
+			// Allocation follows on the next frames: wait for it.
+			last = state + ": " + normalSizeProblem(u)
+			return u.window.Width() == normalWindowW && normalSizeProblem(u) == ""
+		}}}
+	})...)
 }

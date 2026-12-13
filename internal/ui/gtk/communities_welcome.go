@@ -14,7 +14,7 @@ const communitiesWelcomeID = "communities-welcome"
 // content page) and records it on the Communities tab of h.
 func showCommunitiesWelcome(h *Host) {
 	t := communitiesTabOf(h)
-	body := newCommunitiesWelcome()
+	body := vScrollable(newCommunitiesWelcome()) // scrolls in a short window (minsize.go)
 	h.ShowContent(ContentPage{ID: communitiesWelcomeID, Body: body, OnClose: func() {
 		if t != nil && t.page == communitiesWelcomeID {
 			t.page = ""

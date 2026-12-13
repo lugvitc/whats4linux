@@ -158,7 +158,7 @@ func NewSidebar(c *Context) *Sidebar {
 		chats.Append(s.body)
 		strip, stack := s.newTabStrip(specs, chats)
 		s.tabStrip = strip
-		box.Append(strip)
+		box.Append(hScrollable(strip)) // narrower than the pills: scrolls (minsize.go)
 		box.Append(s.newSearchBar())
 		box.Append(stack)
 		for _, t := range s.tabs {
