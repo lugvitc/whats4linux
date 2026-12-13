@@ -13,6 +13,7 @@ import (
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -134,6 +135,19 @@ func TestChatUncoverReportCancelled(t *testing.T) {
 
 // focusOn reports whether w is win's focus widget (whether or not the
 // compositor made the window active).
+// pumpFrames iterates the main loop until win painted n more frames.
+func pumpFrames(t *testing.T, win *gtk.Window, n int) {
+	t.Helper()
+	fc := gdk.BaseFrameClock(win.FrameClock())
+	frames := 0
+	h := fc.ConnectAfterPaint(func() { frames++ })
+	defer fc.HandlerDisconnect(h)
+	pumpUntil(t, "frames painted", func() bool {
+		fc.RequestPhase(gdk.FrameClockPhaseAfterPaint)
+		return frames >= n
+	})
+}
+
 func focusOn(win *gtk.Window, w gtk.Widgetter) bool {
 	f := win.Focus()
 	if f == nil {
@@ -287,6 +301,14 @@ func TestSidePanelCloseBesideChatRefocuses(t *testing.T) {
 	pumpUntil(t, "focus in the panel", func() bool { return focusOn(win, inPanel) })
 	p.close("")
 	pumpUntil(t, "composer focused after close", composer)
+	// GTK moves the focus out of a hidden widget once the next frame is
+	// painted (gtk_widget_hide defers it); that must not take the focus
+	// from the composer afterwards.
+	pumpFrames(t, win, 2)
+	pumpFor(200 * time.Millisecond)
+	if !composer() {
+		t.Fatal("the composer lost the focus after the panel closed")
+	}
 
 	// The focus outside the panel stays.
 	p.open(SidePanel{ID: "side", Title: "T", Body: gtk.NewButtonWithLabel("x"), Width: 60})
