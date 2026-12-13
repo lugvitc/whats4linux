@@ -68,7 +68,7 @@ func businessKey(chatID, msgID string) string { return chatID + "\x00" + msgID }
 // registerBusinessReplyExtensions refreshes the cards when the open
 // chat's send lock changes.
 func registerBusinessReplyExtensions() {
-	sendLockListeners[businessSendLockID] = refreshBusinessCards
+	registerSendLockListener(businessSendLockID, refreshBusinessCards)
 }
 
 // refreshBusinessCards re-renders every bound card (the lock changed).
