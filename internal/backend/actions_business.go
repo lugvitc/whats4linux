@@ -227,25 +227,16 @@ func businessResponse(f model.CardFormat, a model.CardAction, ci *waE2E.ContextI
 }
 
 // cardBody is the body of stored card message m as WhatsApp markup: its
-// text without the title line (convert's cardText put the title, bold,
-// first), entities shifted (any crossing the cut is dropped) and
-// formatted back to markup so the quote keeps the formatting.
+// text without the title (convert's cardText put the title, bold, first),
+// entities shifted (any crossing the cut is dropped) and formatted back to
+// markup so the quote keeps the formatting. The title is matched as
+// stored (plain text, possibly several lines), then as markup parsed the
+// way older rows stored it; failing both, the first line is cut.
 func cardBody(m model.Message) string {
 	text, cut := m.Text, 0
 	if t := m.Card.Title; strings.TrimSpace(t) != "" {
-		title, _ := textfmt.Parse(t, nil)
-		switch {
-		case strings.HasPrefix(text, title+"\n"):
-			cut = len(title) + 1
-		case text == title:
-			cut = len(title)
-		default:
-			if i := strings.IndexByte(text, '\n'); i >= 0 {
-				cut = i + 1
-			} else {
-				cut = len(text)
-			}
-		}
+		parsed, _ := textfmt.Parse(t, nil)
+		cut = titleCut(text, t, parsed)
 	}
 	var ents []model.Entity
 	for _, e := range m.Entities {
@@ -255,6 +246,25 @@ func cardBody(m model.Message) string {
 		}
 	}
 	return textfmt.Format(text[cut:], ents)
+}
+
+// titleCut is where the body of card text starts: after the first of
+// titles that text starts with as a whole line (or that is all of it),
+// else after the first line.
+func titleCut(text string, titles ...string) int {
+	for _, title := range titles {
+		switch {
+		case title == "":
+		case strings.HasPrefix(text, title+"\n"):
+			return len(title) + 1
+		case text == title:
+			return len(title)
+		}
+	}
+	if i := strings.IndexByte(text, '\n'); i >= 0 {
+		return i + 1
+	}
+	return len(text)
 }
 
 // headerOf is the header media of a stored card as a protobuf media

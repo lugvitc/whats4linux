@@ -540,13 +540,34 @@ func TestCardBody(t *testing.T) {
 		{"no title", model.Message{Text: "a b", Entities: []model.Entity{bold(2, 1)}, Card: &model.BusinessCard{}}, "a *b*"},
 		{"title line", model.Message{Text: "T\nbody", Entities: []model.Entity{bold(0, 1), bold(2, 4)}, Card: &model.BusinessCard{Title: "T"}}, "*body*"},
 		{"title only", model.Message{Text: "T", Entities: []model.Entity{bold(0, 1)}, Card: &model.BusinessCard{Title: "T"}}, ""},
-		{"title with markup", model.Message{Text: "Big\nx", Card: &model.BusinessCard{Title: "_Big_"}}, "x"},
+		{"title with markup (old row: parsed title in the text)", model.Message{Text: "Big\nx", Card: &model.BusinessCard{Title: "_Big_"}}, "x"},
+		{"raw title with markup and a newline", model.Message{Text: "*Sale*\n_now_ <b>\nbody x", Entities: []model.Entity{bold(0, 16), bold(22, 1)},
+			Card: &model.BusinessCard{Title: "*Sale*\n_now_ <b>"}}, "body *x*"},
+		{"raw title only", model.Message{Text: "*T*\nx", Entities: []model.Entity{bold(0, 6)}, Card: &model.BusinessCard{Title: "*T*\nx"}}, ""},
 		{"text differs: first line cut", model.Message{Text: "Other\nrest", Card: &model.BusinessCard{Title: "T"}}, "rest"},
 		{"text differs, one line", model.Message{Text: "Other", Card: &model.BusinessCard{Title: "T"}}, ""},
 		{"entity across the cut dropped", model.Message{Text: "T\nab", Entities: []model.Entity{bold(0, 3)}, Card: &model.BusinessCard{Title: "T"}}, "ab"},
 	} {
 		if got := cardBody(tc.m); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestTitleCut(t *testing.T) {
+	for _, tc := range []struct {
+		text   string
+		titles []string
+		want   int
+	}{
+		{"a\nb\nc", []string{"", "a\nb"}, 4},
+		{"a\nb", []string{"a\nb"}, 3},
+		{"ab\nc", []string{"a"}, 3},
+		{"abc", []string{"x"}, 3},
+		{"", nil, 0},
+	} {
+		if got := titleCut(tc.text, tc.titles...); got != tc.want {
+			t.Errorf("titleCut(%q, %q) = %d, want %d", tc.text, tc.titles, got, tc.want)
 		}
 	}
 }
