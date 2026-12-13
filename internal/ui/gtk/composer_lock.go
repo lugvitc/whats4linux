@@ -175,7 +175,15 @@ func (l *sendLock) apply(r sendLockReason) {
 	l.label.SetVisible(text != "")
 	l.h.setComposerLocked(r != lockNone)
 	l.h.setComposerRowShown(!barred)
+	for _, f := range sendLockListeners {
+		f(l.h)
+	}
 }
+
+// sendLockListeners run on the main thread after the open chat's lock
+// was applied (sendLocked may have changed), keyed by extension ID so a
+// re-registration replaces its listener.
+var sendLockListeners = map[string]func(h *Host){}
 
 // blockedBarOwned reports whether M5's blocked-contact bar is registered
 // (chatinfo_banner.go): it then owns the blocked case.

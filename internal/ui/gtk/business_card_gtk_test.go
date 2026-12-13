@@ -103,6 +103,10 @@ func TestCardPartBindsOnlyWithCard(t *testing.T) {
 	if bizTestShown(w) {
 		t.Fatal("empty card shown")
 	}
+	w.bind(msgRow(bizTestMsg("ws", model.BusinessCard{Format: model.CardButtons, Footer: " ‮\n "})), false)
+	if bizTestShown(w) {
+		t.Fatal("card with a blank footer only shown")
+	}
 	// Footer only: no actions box.
 	w.bind(msgRow(bizTestMsg("f", model.BusinessCard{Format: model.CardButtons, Footer: "only"})), false)
 	if !bizTestShown(w) || p.actions.Visible() || p.footer.Text() != "only" {
