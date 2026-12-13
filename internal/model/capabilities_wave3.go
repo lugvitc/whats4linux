@@ -2,10 +2,16 @@ package model
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
 // Edit, forward and star (wave 3).
+
+// ErrUnconfirmed: a request went out but its outcome is unknown (the
+// server's answer timed out or the connection dropped after the write);
+// the other side may have applied it.
+var ErrUnconfirmed = errors.New("outcome unknown")
 
 // ForwardedManyScore is the forwarding score from which WhatsApp labels a
 // message "Forwarded many times" and lets it be forwarded to one chat at a
@@ -28,9 +34,12 @@ type ServerClock interface {
 type MessageEditor interface {
 	// EditMessage replaces the text (or caption) of our message with
 	// markup and returns it as stored. The change is stored and announced
-	// (EventMessageUpdate) before it is sent; a failed send restores the
-	// previous text (announced again) and returns the error. ErrInvalid:
-	// blank or oversized markup; ErrNotAllowed: not editable (see
+	// (EventMessageUpdate) before it is sent. A send that provably never
+	// left restores the previous text (announced again, unless another
+	// edit replaced ours meanwhile) and returns the error with the stored
+	// message; a send whose outcome is unknown keeps the new text and
+	// returns it with an error matching ErrUnconfirmed. ErrInvalid: blank
+	// or oversized markup; ErrNotAllowed: not editable (see
 	// view.CanEdit); ErrExpired: the server's edit window passed.
 	EditMessage(ctx context.Context, chatID, messageID, markup string) (Message, error)
 }

@@ -60,9 +60,10 @@ func TestEditVisible(t *testing.T) {
 
 func TestEditErrorText(t *testing.T) {
 	cases := map[error]string{
-		fmt.Errorf("x: %w", model.ErrExpired): "This message can no longer be edited",
-		fmt.Errorf("x: %w", model.ErrOffline): "Couldn't edit the message. Check your connection.",
-		errors.New("boom"):                    "Couldn't edit the message",
+		fmt.Errorf("x: %w", model.ErrExpired):                           "This message can no longer be edited",
+		fmt.Errorf("x: %w: %w", model.ErrUnconfirmed, model.ErrOffline): "Your edit may not have reached everyone",
+		fmt.Errorf("x: %w", model.ErrOffline):                           "Couldn't edit the message. Check your connection.",
+		errors.New("boom"):                                              "Couldn't edit the message",
 	}
 	for err, want := range cases {
 		if got := editErrorText(err); got != want {

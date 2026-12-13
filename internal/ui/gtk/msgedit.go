@@ -1,7 +1,6 @@
 package gtkui
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -22,12 +21,14 @@ import (
 // edit off the main thread); Escape, the close button, a chat switch and
 // the message's deletion cancel it and put back what the composer held
 // before. An unchanged text just ends the edit; a failed save keeps the
-// edit open and shows a toast.
+// edit open and shows a toast, except when the edit window passed (the
+// edit is cancelled) or the outcome is unknown (the new text stays, so
+// the edit ends). Like a normal send, the save has no deadline of its
+// own: whatsmeow's send timeout bounds it.
 
 const (
 	actionEdit      = "edit"
 	orderEdit       = 15
-	editTimeout     = 30 * time.Second
 	editInterceptPr = attachInterceptPrio - 5 // before attachments: an edit never sends files
 )
 
@@ -246,8 +247,9 @@ func dropEditedMessage(h *Host, ev model.Event) {
 // editIntercept saves an edit: when req's chat is being edited it takes
 // the send. An unchanged text ends the edit without sending; otherwise
 // the edit is sent off the main thread and done reports the outcome (a
-// failure also shows a toast). Blank text is left to the default send,
-// which refuses it.
+// failure also shows a toast). An unknown outcome (model.ErrUnconfirmed)
+// counts as saved; an expired window (model.ErrExpired) cancels the
+// edit. Blank text is left to the default send, which refuses it.
 func editIntercept(h *Host, req SendRequest, done func(bool)) bool {
 	eb := editBarOf(h)
 	if eb == nil || !eb.activeFor(req.ChatID) || strings.TrimSpace(req.Text) == "" {
@@ -264,14 +266,17 @@ func editIntercept(h *Host, req SendRequest, done func(bool)) bool {
 	chatID, msgID, text := req.ChatID, eb.msgID, req.Text
 	parent := ctxOf(h.c)
 	go func() {
-		ctx, cancel := context.WithTimeout(parent, editTimeout)
-		defer cancel()
-		_, err := ed.EditMessage(ctx, chatID, msgID, text)
+		_, err := ed.EditMessage(parent, chatID, msgID, text)
+		saved := err == nil || errors.Is(err, model.ErrUnconfirmed)
+		done(saved) // posts first: the hold ends before the toast and a cancel
 		if err != nil {
-			post := h.c.Post
-			post(func() { h.Toast(editErrorText(err)) })
+			h.c.Post(func() {
+				if errors.Is(err, model.ErrExpired) && eb.activeFor(chatID) && eb.msgID == msgID {
+					eb.cancel()
+				}
+				h.Toast(editErrorText(err))
+			})
 		}
-		done(err == nil)
 	}()
 	return true
 }
@@ -279,6 +284,8 @@ func editIntercept(h *Host, req SendRequest, done func(bool)) bool {
 // editErrorText is the toast of a failed edit.
 func editErrorText(err error) string {
 	switch {
+	case errors.Is(err, model.ErrUnconfirmed):
+		return i18n.T("Your edit may not have reached everyone")
 	case errors.Is(err, model.ErrExpired):
 		return i18n.T("This message can no longer be edited")
 	case errors.Is(err, model.ErrOffline):
