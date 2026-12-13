@@ -157,6 +157,8 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 			}
 			d.Topic, d.CreatedAt = validUTF8(info.Topic), info.GroupCreated
 		}
+		counts := communityCountsOf(b.cur())
+		snap := counts.begin(d.JID)
 		if subs, err := client.GetSubGroups(ctx, jid); err == nil {
 			joined := b.joinedLookup(d.JID)
 			for _, sg := range subs {
@@ -165,7 +167,7 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 					d.add(communityGroup(id, validUTF8(sg.Name), d.Name, sg.IsDefaultSubGroup, joined(id, sg.IsDefaultSubGroup)))
 				}
 			}
-			communityCountsOf(b.cur()).set(d.JID, len(d.Groups))
+			counts.setSince(d.JID, len(d.Groups), snap) // not over a count read after a link change
 			d.MemberCount = communityMemberCount(ctx, client, d.Announcement)
 			return d, nil
 		}

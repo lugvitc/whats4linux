@@ -18,6 +18,10 @@ func init() { registerEventHook(communityCountsHook) }
 // sub-groups after a link change.
 const communityRefreshTimeout = 20 * time.Second
 
+// communityRefreshTries bounds the re-reads of one refresh overtaken by
+// further link changes.
+const communityRefreshTries = 3
+
 // communityCountsKey keys the per-session communityCounts (sessionValue).
 type communityCountsKey struct{}
 
@@ -35,15 +39,41 @@ type communityCountsKey struct{}
 // background refresh (refreshCommunityCount); a failed refresh is retried
 // by the next list load. It lives in the session's values, so a logout
 // drops it. Safe for concurrent use.
+//
+// Every link change bumps the community's generation: a sub-group read
+// takes it first (begin) and stores its answer only if no link change
+// came meanwhile (setSince), so an older fetch never overwrites a newer
+// count.
 type communityCounts struct {
 	mu      sync.Mutex
 	n       map[string]int
-	stale   map[string]bool // a link change since the count was read
-	running map[string]bool // a refresh is in flight
+	stale   map[string]bool   // a link change since the count was read
+	running map[string]bool   // a refresh is in flight
+	gen     map[string]uint64 // bumped by each link change (markStale)
 }
 
 func newCommunityCounts() *communityCounts {
-	return &communityCounts{n: map[string]int{}, stale: map[string]bool{}, running: map[string]bool{}}
+	return &communityCounts{n: map[string]int{}, stale: map[string]bool{}, running: map[string]bool{}, gen: map[string]uint64{}}
+}
+
+// begin is id's generation, taken before reading its sub-groups.
+func (c *communityCounts) begin(id string) uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gen[id]
+}
+
+// setSince records n linked groups for id, read after begin returned
+// snap, unless a link change came since; it reports whether it recorded.
+func (c *communityCounts) setSince(id string, n int, snap uint64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gen[id] != snap {
+		return false
+	}
+	c.n[id] = n
+	delete(c.stale, id)
+	return true
 }
 
 // communityCountsOf is the counts of session s; before the first session
@@ -63,13 +93,14 @@ func (c *communityCounts) set(id string, n int) {
 	delete(c.stale, id)
 }
 
-// markStale marks the known counts among ids stale (their values stay)
-// and returns those ids, in order.
+// markStale bumps the generation of ids, marks the known counts among
+// them stale (their values stay) and returns those ids, in order.
 func (c *communityCounts) markStale(ids ...string) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var out []string
 	for _, id := range ids {
+		c.gen[id]++
 		if _, ok := c.n[id]; ok {
 			c.stale[id] = true
 			out = append(out, id)
@@ -178,15 +209,22 @@ func (b *Backend) fetchCommunityCount(c *communityCounts, id string) {
 	defer done()
 	ctx, cancel := context.WithTimeout(ctx, communityRefreshTimeout)
 	defer cancel()
-	subs, err := client.GetSubGroups(ctx, j)
-	if err != nil {
-		b.log.Debugf("community count refresh: %v", err)
-		return
-	}
-	n := countLinked(subs)
 	old := c.snapshot()[id]
-	c.set(id, n)
-	if old != n {
-		b.publish(model.Event{Type: model.EventGroupUpdate, ChatID: id})
+	// A link change during the read makes its answer old: read again
+	// (a few times at most; the next list load retries a stale count).
+	for range communityRefreshTries {
+		snap := c.begin(id)
+		subs, err := client.GetSubGroups(ctx, j)
+		if err != nil {
+			b.log.Debugf("community count refresh: %v", err)
+			return
+		}
+		n := countLinked(subs)
+		if c.setSince(id, n, snap) {
+			if old != n {
+				b.publish(model.Event{Type: model.EventGroupUpdate, ChatID: id})
+			}
+			return
+		}
 	}
 }
