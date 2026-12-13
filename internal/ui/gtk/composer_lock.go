@@ -56,6 +56,15 @@ func groupLockReason(info model.GroupInfo) sendLockReason {
 	return lockNone
 }
 
+// sendLockTextFor is sendLockText for chat: in a community's announcement
+// group only community admins post.
+func sendLockTextFor(r sendLockReason, chat model.Chat) string {
+	if r == lockAdminsOnly && chat.IsDefaultSub {
+		return i18n.T("Only community admins can send messages.")
+	}
+	return sendLockText(r)
+}
+
 // sendLockText is the explanation shown above the disabled composer.
 func sendLockText(r sendLockReason) string {
 	switch r {
@@ -147,7 +156,7 @@ func (l *sendLock) SetChat(chat model.Chat) {
 // composer, so the input row is hidden instead.
 func (l *sendLock) apply(r sendLockReason) {
 	l.shown = r
-	text := sendLockText(r)
+	text := sendLockTextFor(r, l.chat)
 	barred := r == lockBlocked && blockedBarOwned()
 	if barred {
 		text = ""

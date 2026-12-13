@@ -67,6 +67,13 @@ type timelineRow struct {
 	systemShown *model.Message        // message the system pill renders
 	systemNames uint64                // names generation the pill was built with
 	first       bool                  // bound message starts a sender run
+
+	// Announcement header (community announcement group): avatar + sender
+	// name atop every received bubble; built on first need.
+	annHeader *gtk.Box
+	annAvatar *senderAvatar
+	annName   *gtk.Label
+	annShown  string // "name\x00id" the header shows
 }
 
 func newTimelineRow(c *Context) *timelineRow {
@@ -270,15 +277,23 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	setClass(&w.bubble.Widget, "first", r.FirstInGroup)
 	setClass(&w.bubble.Widget, "last", r.LastInGroup)
 
-	if m.FromMe {
+	// A community's announcement group: bubbles centred, every received
+	// one headed by its sender (no avatar column).
+	announcement := isGroup && w.boundChat().IsDefaultSub
+	setClass(&w.row.Widget, "announcement", announcement)
+	switch {
+	case announcement:
+		w.content.SetHAlign(gtk.AlignCenter)
+	case m.FromMe:
 		w.content.SetHAlign(gtk.AlignEnd)
-	} else {
+	default:
 		w.content.SetHAlign(gtk.AlignStart)
 	}
+	w.showAnnouncementHeader(announcement && !m.FromMe, m)
 
 	// Group received: avatar column (avatar on the first of a run, spacer
 	// after), sender name on the first bubble.
-	groupIn := isGroup && !m.FromMe
+	groupIn := isGroup && !m.FromMe && !announcement
 	w.avatarSlot.SetVisible(groupIn)
 	if groupIn {
 		w.bubble.SetMarginStart(senderBubbleGap)
@@ -377,6 +392,39 @@ func (w *timelineRow) showSenderAvatar(first bool, id string) {
 	}
 	w.avatar.set(id)
 	w.avatar.root.SetVisible(true)
+}
+
+// showAnnouncementHeader shows (on) or hides the announcement header with
+// m's sender: avatar and name (plain text, the sender's color).
+func (w *timelineRow) showAnnouncementHeader(on bool, m *model.Message) {
+	if !on {
+		if w.annHeader != nil {
+			w.annHeader.SetVisible(false)
+		}
+		return
+	}
+	if w.annHeader == nil {
+		w.annAvatar = newSenderAvatar(w.c)
+		w.annAvatar.root.SetVAlign(gtk.AlignCenter)
+		w.annName = gtk.NewLabel("")
+		w.annName.AddCSSClass("announcement-sender")
+		w.annName.SetXAlign(0)
+		w.annName.SetHExpand(true)
+		w.annName.SetEllipsize(pango.EllipsizeEnd)
+		w.annHeader = gtk.NewBox(gtk.OrientationHorizontal, 8)
+		w.annHeader.AddCSSClass("announcement-header")
+		w.annHeader.Append(w.annAvatar.root)
+		w.annHeader.Append(w.annName)
+		w.bubble.Prepend(w.annHeader)
+	}
+	w.annHeader.SetVisible(true)
+	w.annAvatar.set(m.SenderID)
+	name := senderName(m.SenderName)
+	if key := name + "\x00" + m.SenderID; key != w.annShown {
+		w.annShown = key
+		w.annName.SetText(name)
+		w.annName.SetAttributes(senderAttrs(m.SenderID))
+	}
 }
 
 // senderName is the group sender line text.
