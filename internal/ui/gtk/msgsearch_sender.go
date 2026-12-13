@@ -218,12 +218,15 @@ func (sp *senderPicker) activated(row *gtk.ListBoxRow) {
 	sp.p.filtersChanged()
 }
 
-// release pops the popover down and detaches it (panel closed).
-func (sp *senderPicker) release() {
+// release pops the popover down and detaches it (panel closed); it
+// returns the popover's content for releaseGoHandlers (nil = none).
+func (sp *senderPicker) release() gtk.Widgetter {
 	if sp.pop == nil {
-		return
+		return nil
 	}
+	content := sp.pop.Child()
 	sp.pop.Popdown()
 	sp.pop.Unparent()
 	sp.pop, sp.rows, sp.items = nil, nil, nil
+	return content
 }

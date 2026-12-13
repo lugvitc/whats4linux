@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -499,11 +500,19 @@ func (p *msgSearchPanel) close() {
 	p.stopDebounce()
 	p.stopSearch()
 	p.cancel()
-	p.senders.release()
-	p.dates.release()
+	// The Go handlers of the body and the popovers capture the panel, which
+	// holds them: break the cycles (gobject_release.go; it skips popovers,
+	// hence their contents) once the signal that closed the panel (a
+	// result's activation) has returned.
+	trees := []gtk.Widgetter{p.root, p.senders.release(), p.dates.release()}
 	if hub := msgSearchOf(p.h); hub.panel == p {
 		hub.panel = nil
 	}
+	glib.IdleAdd(func() {
+		for _, w := range trees {
+			releaseGoHandlers(w)
+		}
+	})
 }
 
 // schedulePost runs f on the main thread after d unless the returned stop

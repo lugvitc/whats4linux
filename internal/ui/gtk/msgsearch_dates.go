@@ -191,12 +191,15 @@ func (dp *datePicker) mark() {
 	}
 }
 
-// release pops the popover down and detaches it (panel closed).
-func (dp *datePicker) release() {
+// release pops the popover down and detaches it (panel closed); it
+// returns the popover's content for releaseGoHandlers (nil = none).
+func (dp *datePicker) release() gtk.Widgetter {
 	if dp.pop == nil {
-		return
+		return nil
 	}
+	content := dp.pop.Child()
 	dp.pop.Popdown()
 	dp.pop.Unparent()
 	dp.pop = nil
+	return content
 }

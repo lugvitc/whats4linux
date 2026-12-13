@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -778,7 +780,9 @@ func TestSearchA11yRolesAndNames(t *testing.T) {
 
 func TestSearchPanelReleasedOnClose(t *testing.T) {
 	fastSearch(t)
-	stubPopups(t)
+	popped := stubPopups(t)
+	var rootFreed, panelFreed atomic.Int32
+	polls := 0
 	b := newSearchUIBackend()
 	var p *msgSearchPanel
 	var tops uint
@@ -833,7 +837,19 @@ func TestSearchPanelReleasedOnClose(t *testing.T) {
 			if n2 := p.searches; n2 != 1 {
 				failf("searched after close (%d)", n2)
 			}
+			// Nothing keeps the dropped panel alive: its widgets and the Go
+			// panel are freed.
+			watchFinalize(p.root, &rootFreed)
+			runtime.AddCleanup(p, func(int) { panelFreed.Add(1) }, 0)
+			p, *popped = nil, nil
 			return true
+		}},
+		uiStep{"panel freed", func(u *ui) bool {
+			runtime.GC()
+			if polls++; polls > 200 {
+				failf("dropped panel kept: root freed %d, panel collected %d", rootFreed.Load(), panelFreed.Load())
+			}
+			return rootFreed.Load() == 1 && panelFreed.Load() == 1
 		}},
 	)...)
 }
