@@ -145,6 +145,7 @@ func newVideoPart(h *Host) BubblePart {
 		}
 	})
 	v.pic.AddController(click)
+	pointerCursor(v.pic)
 	// Keyboard and AT: the activator button (newMediaActivator).
 	v.root.ConnectMap(v.mapped)
 	v.root.ConnectUnmap(v.unmapped)

@@ -119,6 +119,7 @@ func newMediaPart(h *Host, kind model.MessageKind, fit fitMode, anim bool) *medi
 		}
 	})
 	p.pic.AddController(click)
+	pointerCursor(p.pic)
 	// Keyboard and AT: the activator button (newMediaActivator).
 	p.root.ConnectMap(p.mapped)
 	p.root.ConnectUnmap(p.unmapped)

@@ -140,6 +140,7 @@ func newDocumentPart(h *Host) BubblePart {
 		}
 	})
 	p.root.AddController(click)
+	pointerCursor(p.root)
 	keys := gtk.NewEventControllerKey()
 	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
 		if !activationKey(keyval, state) {
