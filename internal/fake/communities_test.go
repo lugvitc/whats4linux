@@ -1,6 +1,7 @@
 package fake
 
 import (
+	"context"
 	"testing"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -62,4 +63,42 @@ func TestFakeCommunityUnjoined(t *testing.T) {
 	if cs, _ := b.ListCommunities(bg); cs[0].GroupCount != 4 {
 		t.Fatalf("count after leave %d", cs[0].GroupCount)
 	}
+}
+
+func TestFakeCachedCommunityInfo(t *testing.T) {
+	b := newMB(t, "m5")
+	d, err := b.CachedCommunityInfo(bg, M5CommunityID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What a store knows: the name and the joined groups, nothing live.
+	if d.Name != "Green Valley Residents" || d.Topic != "" || d.MemberCount != 0 || !d.CreatedAt.IsZero() ||
+		d.Announcement == nil || len(d.Groups) != 3 {
+		t.Fatalf("cached %+v", d)
+	}
+	for _, g := range d.Groups {
+		if !g.IsJoined {
+			t.Fatalf("unjoined group %q cached", g.Name)
+		}
+	}
+	d.Groups[0].Name = "mutated"
+	if again, _ := b.CachedCommunityInfo(bg, M5CommunityID); again.Groups[0].Name == "mutated" {
+		t.Fatal("details shared")
+	}
+	_, err = b.CachedCommunityInfo(bg, "nope@g.us")
+	wantErr(t, err, model.ErrNotFound)
+	// Leaving the announcement group drops it from the cache.
+	if err := b.LeaveGroup(bg, d.Announcement.JID); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := b.CachedCommunityInfo(bg, M5CommunityID); d.Announcement != nil {
+		t.Fatal("left announcement cached")
+	}
+	ctx, cancel := context.WithCancel(bg)
+	cancel()
+	_, err = b.CachedCommunityInfo(ctx, M5CommunityID)
+	wantErr(t, err, context.Canceled)
+	b.Close()
+	_, err = b.CachedCommunityInfo(bg, M5CommunityID)
+	wantErr(t, err, ErrClosed)
 }

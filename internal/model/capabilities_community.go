@@ -36,6 +36,15 @@ type CommunityService interface {
 	CommunityInfo(ctx context.Context, communityJID string) (CommunityDetails, error)
 }
 
+// CommunityCache is an optional extension of CommunityService: the
+// locally stored details of a community (name and linked groups; no topic
+// or member count), without network I/O, to show while CommunityInfo
+// waits for WhatsApp. ErrNotFound when nothing is stored. Disk I/O; never
+// call it on the GTK main thread.
+type CommunityCache interface {
+	CachedCommunityInfo(ctx context.Context, communityJID string) (CommunityDetails, error)
+}
+
 // ChannelLister lists followed channels as chats (Kind ChatNewsletter).
 // *backend.Backend already implements it (chats.go). Never call on the GTK
 // main thread.

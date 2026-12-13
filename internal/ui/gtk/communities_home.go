@@ -48,12 +48,14 @@ type communityHome struct {
 	cancel context.CancelFunc
 	pool   *avatarPool
 
-	gen     int
-	loading bool
-	loaded  bool // details arrived
-	failed  bool // the last load failed with nothing shown
-	closed  bool
-	details model.CommunityDetails
+	gen        int
+	liveGen    int  // gen of the last live answer (CommunityInfo)
+	liveFailed bool // that answer was an error
+	loading    bool // the live load is in flight
+	loaded     bool // details arrived (live or stored)
+	failed     bool // the last load failed with nothing shown
+	closed     bool
+	details    model.CommunityDetails
 
 	root         *gtk.Box
 	back         *gtk.Button
@@ -183,7 +185,8 @@ func (p *communityHome) title(name string) string {
 
 // load fetches the details off the main thread. quiet (a live update):
 // the shown details stay until the new ones arrive, and a failure keeps
-// them.
+// them. A load with nothing shown also asks a model.CommunityCache for the
+// stored details and shows them until the live ones arrive (cachedResult).
 func (p *communityHome) load(quiet bool) {
 	if p.closed {
 		return
@@ -205,27 +208,79 @@ func (p *communityHome) load(quiet bool) {
 	p.loading = true
 	ctx, cancel := context.WithTimeout(p.ctx, tabLoadTimeout)
 	jid := p.c.JID
+	// The stored details have their own context: a failed live load must
+	// not cancel them; live details make them useless (cancelled).
+	cacheCancel := context.CancelFunc(func() {})
+	if cache, ok := svc.(model.CommunityCache); ok && !p.loaded {
+		var cctx context.Context
+		cctx, cacheCancel = context.WithTimeout(p.ctx, tabLoadTimeout)
+		go func() {
+			d, err := cache.CachedCommunityInfo(cctx, jid)
+			c.Post(func() {
+				cacheCancel()
+				p.cachedResult(gen, d, err)
+			})
+		}()
+	}
 	go func() {
 		d, err := svc.CommunityInfo(ctx, jid)
 		c.Post(func() {
 			cancel()
+			if err == nil {
+				cacheCancel()
+			}
 			if gen != p.gen || p.closed {
 				return
 			}
 			p.loading = false
+			p.liveGen, p.liveFailed = gen, err != nil
 			if err != nil {
 				if !errors.Is(err, context.Canceled) {
 					log.Printf("community %s: %v", jid, err)
 				}
-				if quiet && p.loaded {
-					return
+				switch {
+				case quiet && p.loaded:
+				case p.loaded:
+					p.showStale()
+				default:
+					p.showError(i18n.T("Could not load community details"), true)
 				}
-				p.showError(i18n.T("Could not load community details"), true)
 				return
 			}
 			p.fill(d)
 		})
 	}()
+}
+
+// cachedResult shows the stored details of load gen until the live ones
+// arrive: dropped once live details of gen are shown (or the home moved
+// on), and on error (the live load still runs). When the live load of gen
+// already failed they are shown with the "could not refresh" note.
+func (p *communityHome) cachedResult(gen int, d model.CommunityDetails, err error) {
+	if gen != p.gen || p.closed || (p.liveGen == gen && !p.liveFailed) {
+		return
+	}
+	if err != nil {
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, model.ErrNotFound) {
+			log.Printf("community %s (stored): %v", p.c.JID, err)
+		}
+		return
+	}
+	p.fill(d)
+	if p.liveGen == gen && p.liveFailed {
+		p.showStale()
+	}
+}
+
+// showStale keeps the shown details after a failed refresh, with a note
+// and Retry above them.
+func (p *communityHome) showStale() {
+	p.failed = false
+	p.retry.SetVisible(true)
+	p.status.SetText(i18n.T("Could not refresh community details"))
+	p.status.AddCSSClass("error")
+	p.status.SetVisible(true)
+	p.sections.SetVisible(true)
 }
 
 func (p *communityHome) showError(text string, retry bool) {
