@@ -1,23 +1,13 @@
 package gtkui
 
 import (
-	"bytes"
-	"errors"
-	"fmt"
-	"image"
-	"image/draw"
-	_ "image/gif"  // avatar decoders
-	_ "image/jpeg" // avatar decoders
-	_ "image/png"  // avatar decoders
 	"log"
 	"math"
-	"os"
 	"strconv"
 	"strings"
 
 	"github.com/diamondburned/gotk4/pkg/cairo"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
-	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 	"github.com/diamondburned/gotk4/pkg/pangocairo"
@@ -122,6 +112,7 @@ func (a *Avatar) load(gen int, reload bool) {
 	if c == nil || c.Backend == nil || c.Post == nil || id == "" {
 		return
 	}
+	px := avatarPx(a.size, a.box.ScaleFactor())
 	initials := func() {
 		if reload {
 			c.Post(func() {
@@ -142,7 +133,7 @@ func (a *Avatar) load(gen int, reload bool) {
 			}
 			return
 		}
-		img, err := decodeAvatar(path)
+		e, err := avatars.get(path, px)
 		if err != nil {
 			log.Printf("avatar %s: %v", id, err)
 			return
@@ -151,57 +142,9 @@ func (a *Avatar) load(gen int, reload bool) {
 			if gen != a.gen {
 				return
 			}
-			a.showTexture(rgbaTexture(img))
+			a.showTexture(texPaintable(e.texture()))
 		})
 	}()
-}
-
-// decodeAvatar reads and decodes an image file with size limits.
-func decodeAvatar(path string) (*image.RGBA, error) {
-	st, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !st.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
-	}
-	if st.Size() > maxAvatarBytes {
-		return nil, fmt.Errorf("file too large (%d bytes)", st.Size())
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxAvatarSide || cfg.Height > maxAvatarSide {
-		return nil, fmt.Errorf("bad dimensions %dx%d", cfg.Width, cfg.Height)
-	}
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	return squareCrop(src), nil
-}
-
-// squareCrop copies the centered square of src into a new RGBA image
-// (the CSS object-fit: cover equivalent for a circular avatar).
-func squareCrop(src image.Image) *image.RGBA {
-	b := src.Bounds()
-	side := min(b.Dx(), b.Dy())
-	origin := image.Pt(b.Min.X+(b.Dx()-side)/2, b.Min.Y+(b.Dy()-side)/2)
-	dst := image.NewRGBA(image.Rect(0, 0, side, side))
-	draw.Draw(dst, dst.Bounds(), src, origin, draw.Src)
-	return dst
-}
-
-func rgbaTexture(img *image.RGBA) *gdk.MemoryTexture {
-	b := img.Bounds()
-	// image.RGBA is premultiplied, 8 bits per channel, R G B A byte order.
-	return gdk.NewMemoryTexture(b.Dx(), b.Dy(), gdk.MemoryR8G8B8A8Premultiplied,
-		glib.NewBytesWithGo(img.Pix), uint(img.Stride))
 }
 
 // draw paints the initials fallback: a filled circle plus centered text whose

@@ -2,7 +2,6 @@ package gtkui
 
 import (
 	"context"
-	"image"
 	"log"
 	"math"
 
@@ -150,14 +149,14 @@ func roundedRect(cr *cairo.Context, x, y, w, h, r float64) {
 // hasPicture reports whether the loaded picture is shown.
 func (a *squareAvatar) hasPicture() bool { return a.image != nil && a.image.Visible() }
 
-// showPicture replaces the placeholder with img.
-func (a *squareAvatar) showPicture(img *image.RGBA) {
+// showPicture replaces the placeholder with e's picture.
+func (a *squareAvatar) showPicture(e *avatarEntry) {
 	if a.image == nil {
 		a.image = gtk.NewImage()
 		a.image.SetPixelSize(a.size)
 		a.root.Append(a.image)
 	}
-	a.image.SetFromPaintable(rgbaTexture(img))
+	a.image.SetFromPaintable(texPaintable(e.texture()))
 	a.image.SetVisible(true)
 	a.bg.SetVisible(false)
 }
@@ -177,7 +176,7 @@ func (a *squareAvatar) showPlaceholder() {
 func (a *squareAvatar) hydrate(pool *avatarPool) {
 	a.gen++
 	gen := a.gen
-	pool.load(a.jid, func(img *image.RGBA) {
+	pool.load(a.jid, avatarPx(a.size, a.root.ScaleFactor()), func(img *avatarEntry) {
 		if gen != a.gen {
 			return
 		}
@@ -205,10 +204,11 @@ func newAvatarPool(c *Context, ctx context.Context) *avatarPool {
 	return &avatarPool{c: c, ctx: ctx, sem: make(chan struct{}, maxAvatarWorkers)}
 }
 
-// load resolves and decodes jid's avatar off the main thread and passes
-// it to apply on the main thread (nil: the contact has no picture). Errors
+// load resolves and decodes jid's avatar (at px device pixels, shared
+// through the avatar cache) off the main thread and passes it to apply on
+// the main thread (nil: the contact has no picture). Errors
 // are logged and leave the avatar as it is.
-func (p *avatarPool) load(jid string, apply func(*image.RGBA)) {
+func (p *avatarPool) load(jid string, px int, apply func(*avatarEntry)) {
 	if p == nil || p.c == nil || p.c.Backend == nil || p.c.Post == nil || jid == "" || p.ctx.Err() != nil {
 		return
 	}
@@ -223,7 +223,7 @@ func (p *avatarPool) load(jid string, apply func(*image.RGBA)) {
 		if ctx.Err() != nil {
 			return
 		}
-		var img *image.RGBA
+		var img *avatarEntry
 		path, err := c.Backend.AvatarPath(ctx, jid)
 		switch {
 		case err != nil:
@@ -232,7 +232,7 @@ func (p *avatarPool) load(jid string, apply func(*image.RGBA)) {
 			}
 			return
 		case path != "":
-			if img, err = decodeAvatar(path); err != nil {
+			if img, err = avatars.get(path, px); err != nil {
 				log.Printf("community avatar %s: %v", jid, err)
 				return
 			}

@@ -38,15 +38,15 @@ func TestDecodeAvatarCropsCenterSquare(t *testing.T) {
 		}
 		return red
 	})
-	img, err := decodeAvatar(p)
+	img, err := decodeAvatar(p, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b := img.Bounds(); b.Dx() != 10 || b.Dy() != 10 {
-		t.Fatalf("bounds %v, want 10x10", b)
+	if img.W != 10 || img.H != 10 {
+		t.Fatalf("decoded %d×%d, want 10×10", img.W, img.H)
 	}
 	for _, pt := range []image.Point{{0, 0}, {9, 9}, {5, 5}} {
-		if got := img.RGBAAt(pt.X, pt.Y); got != blue {
+		if got := px(img, pt.X, pt.Y); got != [4]byte{blue.R, blue.G, blue.B, blue.A} {
 			t.Fatalf("pixel %v = %v, want blue", pt, got)
 		}
 	}
@@ -54,12 +54,12 @@ func TestDecodeAvatarCropsCenterSquare(t *testing.T) {
 
 func TestDecodeAvatarTallImage(t *testing.T) {
 	p := writePNG(t, 4, 12, func(int, int) color.Color { return color.White })
-	img, err := decodeAvatar(p)
+	img, err := decodeAvatar(p, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b := img.Bounds(); b.Dx() != 4 || b.Dy() != 4 {
-		t.Fatalf("bounds %v, want 4x4", b)
+	if img.W != 4 || img.H != 4 {
+		t.Fatalf("decoded %d×%d, want 4×4", img.W, img.H)
 	}
 }
 
@@ -81,7 +81,7 @@ func TestDecodeAvatarErrors(t *testing.T) {
 		"too large": huge,
 		"too wide":  wide,
 	} {
-		if _, err := decodeAvatar(p); err == nil {
+		if _, err := decodeAvatar(p, 40); err == nil {
 			t.Errorf("%s: want error", name)
 		}
 	}

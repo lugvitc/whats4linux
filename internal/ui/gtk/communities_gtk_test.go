@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"image"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -730,7 +729,7 @@ func TestCommunityAvatarsBounded(t *testing.T) {
 			calls := p.get(func(p *commProbe) int { return p.avCalls })
 			commTab(u).order[0].avatar.hydrate(commTab(u).pool)
 			var nilPool *avatarPool
-			nilPool.load("x", func(*image.RGBA) {})
+			nilPool.load("x", 40, func(*avatarEntry) {})
 			if p.get(func(p *commProbe) int { return p.avCalls }) != calls {
 				failf("hidden tab loaded avatars")
 			}
