@@ -116,3 +116,33 @@ visibility, edit banner flow, forward dialog limits, starred page).
 - Revoking a message deletes its star row locally (no mutation), and a
   replayed star does not star a revoked message. Known limit noted at
   `onStar`: a full app-state sync cannot clear stars removed elsewhere.
+
+## Review fixes, round 2 (REQUEST CHANGES on 3dbf680..387f159)
+
+- Forward re-upload: media declared larger than `maxUploadBytes` (100 MB,
+  the send limit) is refused up front with `model.ErrTooLarge` (toast
+  "File too large to forward"). The plaintext is no longer held in memory:
+  a cached file is used only when it matches the row's 32-byte plaintext
+  hash (streamed hash; rows without one are always downloaded), else the
+  shared media download (`joinDownload`/`fetchToCache`: deduped with the
+  bubble and other forwards, temp file, size limit) fills the cache, so a
+  later forward or view is a cache hit. The file is streamed to
+  `UploadReader` (optional `readerUploader`, like attachments) with an
+  encryption temp file in `<cache>/media` removed afterwards; uploaded
+  bytes must hash to the row's hash. A row with a URL but no direct path,
+  `ErrNoURLPresent` and media found expired this session are
+  `model.ErrExpired`.
+- Edit save: the UI deadline is back (`editSaveTimeout`, 3 min); a save
+  cut short is an unknown outcome (new text kept, "may not have reached
+  everyone").
+- Edit outcome table (comment at `sendNeverLeft`): `ErrNotConnected`
+  (first write and the post-reconnect re-send cannot be told apart),
+  `socket.ErrSocketClosed` and net/io/syscall write errors are unknown,
+  not "never left". An unknown outcome is re-sent once (idempotent):
+  at once when connected, else on the next connection; only while the
+  stored text is still ours, the message is not deleted and the edit
+  window is open. A new edit, a revoke, delete-for-me or Logout cancels
+  it (queued or in flight). Logs carry IDs only.
+- Forwarded LID mentions: the text's digits are sent as `<digits>@lid`
+  only when the LID store maps that LID to the entity's phone number;
+  otherwise the entity's JID is kept.
