@@ -119,19 +119,13 @@ func joinLines(parts ...string) string {
 	return strings.Join(kept, "\n")
 }
 
-// moreMarkup returns the WhatsApp-markup body of business and reply
-// message types: interactive messages, buttons with a header, the replies
+// moreMarkup returns the WhatsApp-markup body of reply message types (the
+// cards themselves are business cards, convert_business.go): the replies
 // to buttons, lists, templates and interactive messages, templated (HSM)
 // messages and question answers. ok is false when there is no text.
 func moreMarkup(msg *waE2E.Message) (string, bool) {
 	var s string
 	switch {
-	case msg.GetInteractiveMessage() != nil:
-		im := msg.GetInteractiveMessage()
-		s = joinLines(im.GetHeader().GetTitle(), im.GetBody().GetText(), im.GetFooter().GetText())
-	case msg.GetButtonsMessage() != nil:
-		bm := msg.GetButtonsMessage()
-		s = joinLines(bm.GetText(), bm.GetFooterText())
 	case msg.GetButtonsResponseMessage() != nil:
 		s = msg.GetButtonsResponseMessage().GetSelectedDisplayText()
 	case msg.GetListResponseMessage() != nil:

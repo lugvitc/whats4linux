@@ -352,7 +352,7 @@ func TestConvertText(t *testing.T) {
 			in:   &waE2E.Message{ButtonsMessage: &waE2E.ButtonsMessage{ContentText: proto.String("*Hi*")}},
 			want: converted{op: opSave, msg: with(base(dm, dm, false), func(m *model.Message) {
 				m.Text, m.Entities = "Hi", []model.Entity{ent(textfmt.Bold, 0, 2, "")}
-			})},
+			}), card: &model.BusinessCard{Format: model.CardButtons}},
 		},
 	}
 	for _, c := range cases {
@@ -443,11 +443,11 @@ func TestConvertSpecialMessages(t *testing.T) {
 			}
 		})
 	}
-	// A list without title or description and a template without text are
-	// unsupported rather than empty text messages.
+	// An empty list or buttons message is unsupported rather than an empty
+	// text message (an empty template asks to open it on the phone:
+	// TestConvertTemplateNoBody).
 	for _, m := range []*waE2E.Message{
 		{ListMessage: &waE2E.ListMessage{}},
-		{TemplateMessage: &waE2E.TemplateMessage{}},
 		{ButtonsMessage: &waE2E.ButtonsMessage{}},
 	} {
 		if got := convert(in, m, testCanon); got.msg.Kind != model.KindUnsupported {
