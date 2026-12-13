@@ -11,6 +11,7 @@ package gtkui
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -619,37 +620,52 @@ func TestListBoxRealKeysDoNotSelect(t *testing.T) {
 	)...)
 }
 
-// markReadCounter counts MarkRead calls per chat.
+// markReadCounter counts MarkRead calls per chat: all of them (n) and
+// those marking the whole chat read (whole: no IDs, the sidebar's).
 type markReadCounter struct {
 	*fake.Backend
-	mu sync.Mutex
-	n  map[string]int
+	mu    sync.Mutex
+	n     map[string]int
+	whole map[string]int
 }
 
 func (m *markReadCounter) MarkRead(ctx context.Context, chatID string, ids []string) error {
 	m.mu.Lock()
 	m.n[chatID]++
+	if len(ids) == 0 {
+		if m.whole == nil {
+			m.whole = map[string]int{}
+		}
+		m.whole[chatID]++
+	}
 	m.mu.Unlock()
 	return m.Backend.MarkRead(ctx, chatID, ids)
 }
 
-func (m *markReadCounter) total() int {
+// snapshot copies the per-chat counts.
+func (m *markReadCounter) snapshot() (n, whole map[string]int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	n := 0
-	for _, c := range m.n {
-		n += c
-	}
-	return n
+	return maps.Clone(m.n), maps.Clone(m.whole)
 }
 
 // Privacy: the selection mirrors the open chat, so rows moving around it
 // (new messages elsewhere) must neither open another chat nor mark one
 // read; the selection follows the open chat.
+//
+// Flake (2026-12-13, "reorder marked chats read: 1 -> 2"): opening the
+// chat also sends read receipts for its unread messages on screen, batched
+// readDelay (500 ms) after they are first seen with the window focused.
+// That batch landed ~440 ms after "opened" and the snapshot was taken at
+// 500 ms, so under load it slipped past the snapshot. The snapshot now
+// waits for the open chat's receipts to go out (or for none to be due),
+// and the check is per chat: no other chat gets any MarkRead and no chat
+// is marked read as a whole.
 func TestChatListReorderKeepsOpenChat(t *testing.T) {
 	b := &markReadCounter{Backend: newM5(t), n: map[string]int{}}
 	var open, other1, other2 string
-	selects, marks := 0, 0
+	selects := 0
+	var marks, wholes map[string]int
 	var settle time.Time
 	runUISteps(t, b, Options{}, steps(
 		patient(stepLoaded, 3),
@@ -673,10 +689,14 @@ func TestChatListReorderKeepsOpenChat(t *testing.T) {
 			return true
 		}},
 		uiStep{"settled", func(u *ui) bool {
-			if time.Since(settle) < 500*time.Millisecond {
-				return false
+			k := u.chatView.ctl
+			if time.Since(settle) < readDelay+200*time.Millisecond || k.readStop != nil || len(k.pendingRead) > 0 {
+				return false // the open chat's receipts are still due
 			}
-			marks = b.total()
+			if len(k.unread) > 0 && u.chatView.focused() {
+				return false // on screen soon: receipts follow
+			}
+			marks, wholes = b.snapshot()
 			return true
 		}},
 		uiStep{"reorder", func(u *ui) bool {
@@ -701,8 +721,14 @@ func TestChatListReorderKeepsOpenChat(t *testing.T) {
 			if selects != 0 {
 				failf("reorder opened a chat %d times", selects)
 			}
-			if got := b.total(); got != marks {
-				failf("reorder marked chats read: %d -> %d (%v)", marks, got, b.n)
+			n, whole := b.snapshot()
+			for chat, c := range n {
+				if chat != open && c != marks[chat] {
+					failf("reorder marked chat %s read: %d -> %d", chat, marks[chat], c)
+				}
+			}
+			if !maps.Equal(whole, wholes) {
+				failf("reorder marked chats read as a whole: %v -> %v", wholes, whole)
 			}
 			if u.chatView.ChatID() != open || u.sidebar.list.selected != open {
 				failf("open chat changed to %s", u.chatView.ChatID())
