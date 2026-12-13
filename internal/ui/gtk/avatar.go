@@ -27,6 +27,7 @@ type Avatar struct {
 	size     int
 	id, name string
 	gen      int // bumps on Update so stale async loads are discarded
+	px       int // device pixels of the last load (0: none)
 }
 
 // Limits for avatar files read from disk.
@@ -55,8 +56,16 @@ func NewAvatar(c *Context, id, name string, size int) *Avatar {
 	a.box.Append(a.initials)
 
 	a.Root = a.box
+	onScaleFactor(a.box, a.scaleChanged)
 	a.Update(id, name)
 	return a
+}
+
+// scaleChanged reloads the picture at the new device-pixel size.
+func (a *Avatar) scaleChanged() {
+	if a.id != "" && a.px != 0 && avatarPx(a.size, widgetScale(a.box)) != a.px {
+		a.Reload()
+	}
 }
 
 // Update re-targets the avatar (e.g. when a list row is rebound).
@@ -112,7 +121,8 @@ func (a *Avatar) load(gen int, reload bool) {
 	if c == nil || c.Backend == nil || c.Post == nil || id == "" {
 		return
 	}
-	px := avatarPx(a.size, a.box.ScaleFactor())
+	px := avatarPx(a.size, widgetScale(a.box))
+	a.px = px
 	initials := func() {
 		if reload {
 			c.Post(func() {

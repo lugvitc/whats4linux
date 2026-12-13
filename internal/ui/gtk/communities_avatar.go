@@ -63,7 +63,9 @@ type squareAvatar struct {
 	radius float64 // 0 < radius; size/2 = round
 	glyph  iconDef
 	ops    []pathOp
-	gen    int // bumps per load; stale pictures are dropped
+	gen    int         // bumps per load; stale pictures are dropped
+	pool   *avatarPool // of the last hydrate (reloads on a scale change)
+	px     int         // device pixels of the last hydrate (0: none)
 }
 
 // newSquareAvatar is a size px rounded-square avatar of jid (named name
@@ -106,6 +108,7 @@ func newShapedAvatar(h *Host, jid, name string, size int, radius float64, glyph 
 	a.root.SetVAlign(gtk.AlignCenter)
 	a.root.SetOverflow(gtk.OverflowHidden)
 	a.root.SetCanTarget(false) // decorative: the row's label names it
+	onScaleFactor(a.root, a.scaleChanged)
 	a.bg = gtk.NewDrawingArea()
 	a.bg.SetContentWidth(size)
 	a.bg.SetContentHeight(size)
@@ -176,7 +179,8 @@ func (a *squareAvatar) showPlaceholder() {
 func (a *squareAvatar) hydrate(pool *avatarPool) {
 	a.gen++
 	gen := a.gen
-	pool.load(a.jid, avatarPx(a.size, a.root.ScaleFactor()), func(img *avatarEntry) {
+	a.pool, a.px = pool, avatarPx(a.size, widgetScale(a.root))
+	pool.load(a.jid, a.px, func(img *avatarEntry) {
 		if gen != a.gen {
 			return
 		}
@@ -186,6 +190,13 @@ func (a *squareAvatar) hydrate(pool *avatarPool) {
 		}
 		a.showPicture(img)
 	})
+}
+
+// scaleChanged hydrates again at the new device-pixel size.
+func (a *squareAvatar) scaleChanged() {
+	if a.pool != nil && a.px != 0 && avatarPx(a.size, widgetScale(a.root)) != a.px {
+		a.hydrate(a.pool)
+	}
 }
 
 // avatarPool loads community avatars with at most maxAvatarWorkers

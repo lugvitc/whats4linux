@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
 // Avatar pictures (WhatsApp sends 640×640 JPEGs) are decoded at the
@@ -129,5 +130,14 @@ func decodeAvatar(path string, px int) (decodedImage, error) {
 	return decodeBytes(data, px, px, fitCover, avatarLimits)
 }
 
-// avatarPx is the device-pixel side of a size×size avatar shown by w.
+// avatarPx is the device-pixel side of a size×size avatar shown at scale.
 func avatarPx(size, scale int) int { return size * max(scale, 1) }
+
+// widgetScale is w's scale factor (at least 1); a variable for tests.
+var widgetScale = func(w gtk.Widgetter) int { return max(gtk.BaseWidget(w).ScaleFactor(), 1) }
+
+// onScaleFactor runs f when w's scale factor changes (the window moved to
+// a screen of another scale): avatars decoded at display size reload.
+func onScaleFactor(w gtk.Widgetter, f func()) {
+	gtk.BaseWidget(w).NotifyProperty("scale-factor", f)
+}
