@@ -32,7 +32,8 @@
   margin-bottom: 12px;
 }
 
-entry.contact-share-search {
+entry.contact-share-search,
+text.contact-share-search {
   min-height: 0;
   padding: 8px 12px;
   border-radius: 8px;
@@ -43,12 +44,15 @@ entry.contact-share-search {
   font-size: 14px;
 }
 
-.dark entry.contact-share-search {
+.dark entry.contact-share-search,
+text.contact-share-search {
   border-color: rgba(255, 255, 255, 0.1);
 }
 
 entry.contact-share-search:focus-within,
-.dark entry.contact-share-search:focus-within {
+.dark entry.contact-share-search:focus-within,
+text.contact-share-search:focus-within,
+.dark text.contact-share-search:focus-within {
   border-color: #21c063;
 }
 
@@ -92,6 +96,12 @@ listview.contact-share-list > row:hover {
 
 .dark listview.contact-share-list > row:hover {
   background-color: rgba(255, 255, 255, 0.05);
+}
+
+/* The keyboard focus on a row (the forward picker is a check list). */
+listview.contact-share-list > row:focus-visible {
+  outline: 2px solid alpha(@accent, 0.6);
+  outline-offset: -2px;
 }
 
 listview.contact-share-list:disabled {

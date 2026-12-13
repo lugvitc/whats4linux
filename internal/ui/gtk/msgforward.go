@@ -9,6 +9,7 @@ import (
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -131,7 +132,7 @@ type forwardDialog struct {
 	limit int
 	modal *pollModal
 
-	search   *gtk.Entry
+	search   *gtk.Text
 	hint     *gtk.Label
 	errLabel *gtk.Label
 	stack    *gtk.Stack
@@ -140,8 +141,11 @@ type forwardDialog struct {
 	keys     *gtk.StringList
 	list     *gtk.ListView
 	rows     map[uintptr]*forwardRow
-	summary  *gtk.Label
-	send     *gtk.Button
+	// spaceKeys toggles the focused row on Space (capture phase: before
+	// the list item's own Space binding, which selects in the model).
+	spaceKeys *gtk.EventControllerKey
+	summary   *gtk.Label
+	send      *gtk.Button
 
 	all, shown []model.Chat
 	selected   []string // chat IDs in selection order
@@ -155,10 +159,12 @@ type forwardDialog struct {
 
 // forwardRow is one list row.
 type forwardRow struct {
+	item  *gtk.ListItem
+	box   *gtk.Box
 	check *gtk.CheckButton
 	name  *gtk.Label
 	id    string
-	bound bool // check updates come from bind, not the user
+	pos   int // index in shown
 }
 
 // openForwardDialog opens the forward dialog for m of chat (one at a
@@ -199,9 +205,11 @@ func (d *forwardDialog) build() gtk.Widgetter {
 	title.AddCSSClass("contact-share-title")
 	title.SetXAlign(0)
 
-	d.search = gtk.NewEntry()
+	// A search box to assistive technologies (a bare GtkText inside a
+	// GtkEntry has no role: a11y_nav.go).
+	d.search = newSearchText()
 	d.search.AddCSSClass("contact-share-search")
-	d.search.SetPlaceholderText(i18n.T("Search chats"))
+	setSearchHint(d.search, i18n.T("Search chats"))
 	d.search.ConnectChanged(d.filter)
 
 	d.hint = gtk.NewLabel("")
@@ -239,6 +247,11 @@ func (d *forwardDialog) build() gtk.Widgetter {
 	d.list.AddCSSClass("forward-list")
 	d.list.SetSingleClickActivate(true)
 	d.list.ConnectActivate(func(pos uint) { d.toggle(int(pos)) })
+	d.list.SetTabBehavior(gtk.ListTabItem) // Tab leaves the list; arrows move between rows
+	d.spaceKeys = gtk.NewEventControllerKey()
+	d.spaceKeys.SetPropagationPhase(gtk.PhaseCapture)
+	d.spaceKeys.ConnectKeyPressed(d.spaceKey)
+	d.list.AddController(d.spaceKeys)
 	scroll := gtk.NewScrolledWindow()
 	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	scroll.SetChild(d.list)
@@ -281,7 +294,7 @@ func (d *forwardDialog) build() gtk.Widgetter {
 
 func (d *forwardDialog) setupRow(obj *coreglib.Object) {
 	li := chatListItem(obj)
-	r := &forwardRow{}
+	r := &forwardRow{item: li, pos: -1}
 	r.check = gtk.NewCheckButton()
 	r.check.AddCSSClass("forward-check")
 	r.check.SetCanTarget(false) // the row's activation toggles it
@@ -291,11 +304,11 @@ func (d *forwardDialog) setupRow(obj *coreglib.Object) {
 	r.name.SetXAlign(0)
 	r.name.SetHExpand(true)
 	r.name.SetEllipsize(pango.EllipsizeEnd)
-	box := gtk.NewBox(gtk.OrientationHorizontal, 12)
-	box.AddCSSClass("contact-share-row")
-	box.Append(r.check)
-	box.Append(r.name)
-	li.SetChild(box)
+	r.box = gtk.NewBox(gtk.OrientationHorizontal, 12)
+	r.box.AddCSSClass("contact-share-row")
+	r.box.Append(r.check)
+	r.box.Append(r.name)
+	li.SetChild(r.box)
 	d.rows[obj.Native()] = r
 }
 
@@ -310,8 +323,12 @@ func (d *forwardDialog) bindRow(obj *coreglib.Object) {
 		return
 	}
 	c := d.shown[i]
-	r.id = c.ID
-	r.name.SetText(forwardChatName(c))
+	r.id, r.pos = c.ID, i
+	name := forwardChatName(c)
+	r.name.SetText(name)
+	// Screen readers read the row and its checkbox by the chat's name.
+	r.item.SetAccessibleLabel(name)
+	setAccessibleLabel(r.check, name)
 	d.syncRow(r)
 }
 
@@ -363,6 +380,24 @@ func (d *forwardDialog) filter() {
 	}
 	d.keys.Splice(0, d.keys.NItems(), keys)
 	d.render()
+}
+
+// spaceKey toggles the focused row on a plain Space, like a check list
+// (the row's Return activation toggles too); it reports whether it did.
+func (d *forwardDialog) spaceKey(keyval, _ uint, state gdk.ModifierType) bool {
+	if keyval != gdk.KEY_space && keyval != gdk.KEY_KP_Space {
+		return false
+	}
+	if state&gtk.AcceleratorGetDefaultModMask() != 0 {
+		return false
+	}
+	for _, r := range d.rows {
+		if p := gtk.BaseWidget(r.box).Parent(); r.pos >= 0 && p != nil && gtk.BaseWidget(p).HasFocus() {
+			d.toggle(r.pos)
+			return true
+		}
+	}
+	return false
 }
 
 // toggle selects or deselects shown[i] (within the limit).

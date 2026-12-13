@@ -34,6 +34,7 @@ import (
 //	                  TEXT is selected through its parent's Selection
 //	                  interface: {"found", "ok", "actions"}
 //	state TEXT ROLE   {"found", "states"} of that item
+//	exact NAME ROLE   like state, for the ROLE named exactly NAME
 //
 // It retries until found (the tree fills in lazily) for up to 8 s. Exit
 // status 77: no Atspi bindings or no accessibility bus.
@@ -107,6 +108,8 @@ deadline = time.time() + 8
 while True:
     if cmd == 'entry':
         o = find(lambda o: o.get_role_name() == 'entry' and o.get_name() == args[0])
+    elif cmd == 'exact':
+        o = find(lambda o: o.get_role_name() == args[1] and o.get_name() == args[0])
     else:
         o = find(lambda o: o.get_role_name() == args[1] and args[0] in (o.get_name() or ''))
     if o is not None or time.time() > deadline:
