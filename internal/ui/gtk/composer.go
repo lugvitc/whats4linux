@@ -99,8 +99,9 @@ func newComposer(c *Context) *composer {
 	// the viewport and scrolls as before).
 	k.view.SetVAlign(gtk.AlignCenter)
 	// The strips around a short text view still focus it, with the text
-	// cursor.
+	// cursor; the scroll bar (past composerMaxLines) keeps the arrow.
 	k.scroll.SetCursorFromName("text")
+	gtk.BaseWidget(k.scroll.VScrollbar()).SetCursorFromName("default")
 	strip := gtk.NewGestureClick()
 	strip.ConnectPressed(func(int, float64, float64) { k.view.GrabFocus() })
 	k.scroll.AddController(strip)
@@ -114,20 +115,12 @@ func newComposer(c *Context) *composer {
 		k.scroll.SetMaxContentHeight(composerMaxLines*lh + 2*composerPad)
 	})
 
-	// The placeholder is a child of the text view at the first line's
-	// origin (buffer coordinates 0, 0, inside the margins): it sits
-	// exactly where typed text appears whatever the view's position (an
-	// overlay over the scrolled window centred it with its own rounding,
-	// 1 px off the text).
-	k.placeholder = gtk.NewLabel(i18n.T("Message"))
-	k.placeholder.AddCSSClass("composer-placeholder")
-	k.placeholder.SetCanTarget(false)
-	k.view.AddOverlay(k.placeholder, 0, 0)
-
 	field := gtk.NewOverlay()
 	field.SetChild(k.scroll)
 	field.SetHExpand(true)
 	field.SetVAlign(gtk.AlignCenter)
+	// The placeholder sits exactly where typed text appears.
+	k.addPlaceholder(field)
 
 	pill := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	pill.AddCSSClass("composer-pill")

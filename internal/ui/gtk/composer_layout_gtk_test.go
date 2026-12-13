@@ -10,38 +10,32 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/diamondburned/gotk4/pkg/graphene"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
 )
 
 // composerGeometry is the composer measured in pill coordinates.
 type composerGeometry struct {
-	pillH          float64
-	pillMid        float64
-	lineTop, lineH float64 // first text line (the caret rect)
-	lines          int     // display lines of the buffer
-	phTop, phH     float64 // placeholder's text line
-	phBaseline     float64
-	textBaseline   float64
-	icons          []float64 // centres of the pill's icons/buttons other than the field
-	sendMid        float64   // send button centre (pill coordinates)
-	scrollH        float64
+	pillH           float64
+	pillMid         float64
+	lineTop, lineH  float64 // first text line (the caret rect)
+	caretX          float64 // the first line's caret (start of the empty line)
+	lines           int     // display lines of the buffer
+	phTop, phH      float64 // placeholder's text line
+	phLeft, phRight float64 // placeholder's text (logical extents)
+	phBaseline      float64
+	textBaseline    float64
+	icons           []float64 // centres of the pill's icons/buttons other than the field
+	sendMid         float64   // send button centre (pill coordinates)
+	scrollH         float64
 }
 
 func (g composerGeometry) String() string {
-	return fmt.Sprintf("pill h %.1f mid %.1f | line top %.1f h %.1f mid %.1f baseline %.1f (%d lines) | placeholder top %.1f h %.1f mid %.1f baseline %.1f | icons %v | send mid %.1f | scroll h %.1f",
-		g.pillH, g.pillMid, g.lineTop, g.lineH, g.lineTop+g.lineH/2, g.textBaseline, g.lines,
-		g.phTop, g.phH, g.phTop+g.phH/2, g.phBaseline, g.icons, g.sendMid, g.scrollH)
-}
-
-// pointIn maps (x, y) of from into to.
-func pointIn(from, to gtk.Widgetter, x, y float64) (float64, float64, bool) {
-	p, ok := gtk.BaseWidget(from).ComputePoint(to, graphene.NewPointAlloc().Init(float32(x), float32(y)))
-	if !ok {
-		return 0, 0, false
-	}
-	return float64(p.X()), float64(p.Y()), true
+	return fmt.Sprintf("pill h %.1f mid %.1f | line top %.1f h %.1f mid %.1f baseline %.1f caret x %.1f (%d lines) | placeholder top %.1f h %.1f mid %.1f baseline %.1f x %.1f..%.1f | icons %v | send mid %.1f | scroll h %.1f",
+		g.pillH, g.pillMid, g.lineTop, g.lineH, g.lineTop+g.lineH/2, g.textBaseline, g.caretX, g.lines,
+		g.phTop, g.phH, g.phTop+g.phH/2, g.phBaseline, g.phLeft, g.phRight, g.icons, g.sendMid, g.scrollH)
 }
 
 // composerPill is the composer's rounded pill.
@@ -64,11 +58,11 @@ func measureComposer(k *composer) (composerGeometry, bool) {
 	it := k.buf.StartIter()
 	loc := k.view.IterLocation(it)
 	wx, wy := k.view.BufferToWindowCoords(gtk.TextWindowWidget, loc.X(), loc.Y())
-	_, top, ok := pointIn(k.view, pill, float64(wx), float64(wy))
+	left, top, ok := pointIn(k.view, pill, float64(wx), float64(wy))
 	if !ok {
 		return g, false
 	}
-	g.lineTop, g.lineH = top, float64(loc.Height())
+	g.lineTop, g.lineH, g.caretX = top, float64(loc.Height()), left
 	// Baseline: the line's top plus the first layout line's ascent.
 	layout := k.view.CreatePangoLayout("Xg")
 	g.textBaseline = g.lineTop + float64(layout.Baseline())/pango.SCALE
@@ -78,13 +72,15 @@ func measureComposer(k *composer) (composerGeometry, bool) {
 	}
 
 	lx, ly := k.placeholder.LayoutOffsets()
-	_, phTop, ok := pointIn(k.placeholder, pill, float64(lx), float64(ly))
+	pl := k.placeholder.Layout()
+	_, logical := pl.PixelExtents()
+	phLeft, phTop, ok := pointIn(k.placeholder, pill, float64(lx+logical.X()), float64(ly))
 	if !ok {
 		return g, false
 	}
-	pl := k.placeholder.Layout()
 	_, lh := pl.PixelSize()
 	g.phTop, g.phH = phTop, float64(lh)
+	g.phLeft, g.phRight = phLeft, phLeft+float64(logical.Width())
 	g.phBaseline = phTop + float64(pl.Baseline())/pango.SCALE
 
 	field := gtk.BaseWidget(k.scroll).Parent()
@@ -116,8 +112,9 @@ func nearPx(a, b, tol float64) bool { return math.Abs(a-b) <= tol }
 func TestComposerTextCentred(t *testing.T) {
 	b := newExtBackend()
 	var (
-		k   *composer
-		one composerGeometry
+		k    *composer
+		one  composerGeometry
+		minW int
 	)
 	measured := func(name string, check func(g composerGeometry) bool) uiStep {
 		n := 0
@@ -144,7 +141,48 @@ func TestComposerTextCentred(t *testing.T) {
 			return nearPx(g.lineTop+g.lineH/2, g.pillMid, 1) &&
 				nearPx(g.phTop+g.phH/2, g.pillMid, 1) &&
 				nearPx(g.phBaseline, g.textBaseline, 0.5) && nearPx(g.phTop, g.lineTop, 0.5) &&
-				iconsCentred(g)
+				nearPx(g.phLeft, g.caretX, 0.5) && iconsCentred(g)
+		}),
+		// A long translation is cut, never widens the composer.
+		uiStep{"long placeholder", func(*ui) bool {
+			_, minW, _, _ = composerPill(k).Measure(gtk.OrientationHorizontal, -1)
+			k.placeholder.SetText(strings.Repeat("A very long placeholder translation ", 20))
+			return true
+		}},
+		measured("long placeholder cut", func(g composerGeometry) bool {
+			if m, _, _, _ := composerPill(k).Measure(gtk.OrientationHorizontal, -1); m != minW {
+				failf("pill minimum width %d with a long placeholder, %d with %q", m, minW, i18n.T("Message"))
+			}
+			textRight := float64(k.view.Width() - k.view.RightMargin())
+			right, _, _ := pointIn(k.view, composerPill(k), textRight, 0)
+			return k.placeholder.Layout().IsEllipsized() && g.phRight <= right+0.5 && nearPx(g.phLeft, g.caretX, 0.5)
+		}),
+		uiStep{"short placeholder again", func(*ui) bool {
+			k.placeholder.SetText(i18n.T("Message"))
+			// Outside the composer's tree the caret cannot be located:
+			// GtkOverlay's default placement.
+			if _, ok := k.placeholderRect(gtk.NewBox(gtk.OrientationHorizontal, 0)); ok {
+				failf("placed against a widget outside the window")
+			}
+			return true
+		}},
+		// Right to left: the placeholder ends at the caret (the start of
+		// the line, on the right).
+		uiStep{"right to left", func(*ui) bool {
+			k.view.SetDirection(gtk.TextDirRTL)
+			k.placeholder.SetDirection(gtk.TextDirRTL)
+			return true
+		}},
+		measured("right to left: placeholder at the caret", func(g composerGeometry) bool {
+			return g.caretX > g.pillMid && nearPx(g.phRight, g.caretX, 0.5) && nearPx(g.phTop, g.lineTop, 0.5)
+		}),
+		uiStep{"left to right", func(*ui) bool {
+			k.view.SetDirection(gtk.TextDirLTR)
+			k.placeholder.SetDirection(gtk.TextDirLTR)
+			return true
+		}},
+		measured("left to right again", func(g composerGeometry) bool {
+			return nearPx(g.phLeft, g.caretX, 0.5) && nearPx(g.caretX, one.caretX, 0.5)
 		}),
 		uiStep{"type one line", func(*ui) bool { k.buf.SetText("Hello"); return true }},
 		measured("one line centred like the placeholder", func(g composerGeometry) bool {
@@ -159,6 +197,14 @@ func TestComposerTextCentred(t *testing.T) {
 		measured("many lines: capped", func(g composerGeometry) bool {
 			return nearPx(g.pillH, 2*composerPad+composerMaxLines*g.lineH, 1)
 		}),
+		uiStep{"the scroll bar keeps the arrow", func(*ui) bool {
+			// The text cursor is for the strips around the text, not
+			// for the scroll bar that shows past composerMaxLines.
+			if c := cursorName(k.scroll.VScrollbar()); c != "default" {
+				failf("scroll bar cursor %q", c)
+			}
+			return true
+		}},
 		uiStep{"a click beside the text focuses it", func(u *ui) bool {
 			if c := k.scroll.Cursor(); c == nil || c.Name() != "text" {
 				failf("no text cursor around the text view")
