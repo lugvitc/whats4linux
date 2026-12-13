@@ -58,6 +58,7 @@ func TestForwardErrorTextAndLabels(t *testing.T) {
 		fmt.Errorf("x: %w", model.ErrOffline):    "Couldn't forward the message. Check your connection.",
 		fmt.Errorf("x: %w", model.ErrNotAllowed): "This message can't be forwarded",
 		fmt.Errorf("x: %w", model.ErrExpired):    "Media expired",
+		fmt.Errorf("x: %w", model.ErrTooLarge):   "File too large to forward",
 		errors.New("boom"):                       "Couldn't forward the message",
 	}
 	for err, want := range cases {

@@ -243,15 +243,20 @@ func TestForwardOldMediaFromCache(t *testing.T) {
 	if d, u := io.counts(); d != 0 || u != 2 || string(io.uploads[1]) != string(doc) {
 		t.Fatalf("doc: downloads %d uploads %d", d, u)
 	}
-	// A cached file that does not match the hash is downloaded again.
+	// A cached file that does not match the hash is downloaded again
+	// (into the cache, replacing it).
 	if err := os.WriteFile(path, []byte("tampered"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	io2 := fakeMediaIO(g, doc, nil, nil)
 	if _, err := b.ForwardMessage(context.Background(), actDM, "doc", []string{fwdB}); err != nil {
 		t.Fatal(err)
 	}
-	if d, u := io.counts(); d != 1 || u != 3 || string(io.uploads[2]) != "cached image bytes" {
+	if d, u := io2.counts(); d != 1 || u != 1 || string(io2.uploads[0]) != string(doc) {
 		t.Fatalf("mismatch: downloads %d uploads %d", d, u)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != string(doc) {
+		t.Fatalf("cache after download %q %v", got, err)
 	}
 }
 

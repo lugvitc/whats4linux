@@ -13,6 +13,10 @@ import (
 // the other side may have applied it.
 var ErrUnconfirmed = errors.New("outcome unknown")
 
+// ErrTooLarge: a file is larger than WhatsApp accepts for sending (e.g.
+// old media a forward would have to upload again).
+var ErrTooLarge = errors.New("file too large")
+
 // ForwardedManyScore is the forwarding score from which WhatsApp labels a
 // message "Forwarded many times" and lets it be forwarded to one chat at a
 // time.
