@@ -167,7 +167,7 @@ func (s *Sidebar) ShowTab(id string) {
 	}
 	s.curTab = id
 	s.tabStack.SetVisibleChildName(id)
-	s.search.SetPlaceholderText(i18n.T(next.spec.SearchPlaceholder))
+	setSearchHint(s.search, i18n.T(next.spec.SearchPlaceholder))
 	s.searchBar.SetVisible(next.spec.SearchPlaceholder != "")
 	if next.tab != nil {
 		next.tab.Shown()

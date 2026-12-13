@@ -123,7 +123,7 @@ func (t *channelsTab) build() {
 
 	t.list = gtk.NewListBox()
 	t.list.AddCSSClass("channel-list")
-	t.list.SetSelectionMode(gtk.SelectionNone)
+	atActivatableListBox(t.list) // AT-SPI selection opens a row (a11y_nav.go)
 	t.list.ConnectRowActivated(func(row *gtk.ListBoxRow) {
 		if i := row.Index(); i >= 0 && i < len(t.shownCs) {
 			// Escape from the channel returns to this tab (React stays on it).
@@ -308,6 +308,7 @@ func (t *channelsTab) render() {
 			r.jobID = c.ID
 		}
 		r.chat.bind(c, c.ID == open, now)
+		settingsA11yLabelC(r.row, r.chat.a11y) // the row is what AT sees
 		if rejoin {
 			r.chat.avatar.Reload()
 		}

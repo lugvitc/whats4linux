@@ -54,6 +54,7 @@ type Sidebar struct {
 	c      *Context
 	list   *chatList
 	ids    *gtk.StringList
+	sel    *gtk.SingleSelection // over ids: the open chat (a11y_nav.go)
 	view   *gtk.ListView
 	rows   map[uintptr]*chatRow // keyed by GtkListItem pointer
 	body   *gtk.Stack
@@ -74,7 +75,8 @@ type Sidebar struct {
 	archivedCount  *gtk.Label
 	archivedHeader *gtk.Box // archived list: back button + title
 
-	selectedUnread int // unread count of the last selected chat before it was cleared (chat view receipts)
+	syncingSel     bool // syncSelection is moving the selection
+	selectedUnread int  // unread count of the last selected chat before it was cleared (chat view receipts)
 
 	// Extensions (sidebartabs.go): the tab strip exists only with ≥ 2 tabs.
 	searchBar *gtk.Box
@@ -106,7 +108,14 @@ func NewSidebar(c *Context) *Sidebar {
 	factory.ConnectBind(s.bindRow)
 	factory.ConnectTeardown(s.teardownRow)
 
-	s.view = gtk.NewListView(gtk.NewNoSelection(s.ids), &factory.ListItemFactory)
+	// The selection is the open chat, for assistive technologies: its
+	// items are not selectable (the keyboard and pointer activate), an
+	// AT-SPI selection opens the chat (a11y_nav.go).
+	s.sel = gtk.NewSingleSelection(s.ids)
+	s.sel.SetAutoselect(false)
+	s.sel.SetCanUnselect(true)
+	s.sel.ConnectSelectionChanged(func(uint, uint) { s.selectionChanged() })
+	s.view = gtk.NewListView(s.sel, &factory.ListItemFactory)
 	s.view.AddCSSClass("chat-list")
 	s.view.SetSingleClickActivate(true)
 	s.view.ConnectActivate(func(pos uint) {
@@ -332,9 +341,9 @@ func newHeaderButton(icon iconDef, tooltip string) *gtk.Button {
 // newSearchBar copies ChatScreen.tsx SearchBar: a rounded pill with an icon
 // and a borderless text field that filters the list live.
 func (s *Sidebar) newSearchBar() gtk.Widgetter {
-	s.search = gtk.NewText()
+	s.search = newSearchText()
 	s.search.AddCSSClass("search-text")
-	s.search.SetPlaceholderText(i18n.T(searchPlaceholder))
+	setSearchHint(s.search, i18n.T(searchPlaceholder))
 	s.search.SetHExpand(true)
 	s.search.SetVAlign(gtk.AlignCenter)
 	s.search.SetMaxLength(256)
@@ -427,6 +436,7 @@ func (s *Sidebar) setupRow(obj *coreglib.Object) {
 	r := newChatRow(s.c)
 	r.names = s.mentionName
 	r.item = item
+	item.SetSelectable(false) // arrows move the focus only; see s.sel
 	item.SetChild(r.root)
 	s.rows[obj.Native()] = r
 	click := gtk.NewGestureClick()
@@ -527,6 +537,7 @@ func (s *Sidebar) refresh() {
 	if !sp.empty() {
 		s.ids.Splice(uint(sp.pos), uint(sp.removed), sp.added)
 	}
+	s.syncSelection()
 	if len(s.list.shown) > 0 {
 		s.body.SetVisibleChildName(sidebarList)
 		return
@@ -629,6 +640,44 @@ func (s *Sidebar) Select(chatID string) {
 	if s.OnSelect != nil {
 		s.OnSelect(chat)
 	}
+}
+
+// syncSelection makes the list's selection the open chat's row (none
+// when it is not listed).
+func (s *Sidebar) syncSelection() {
+	want := uint(gtk.INVALID_LIST_POSITION)
+	if s.list.selected != "" {
+		if pos := s.list.position(s.list.selected); pos >= 0 {
+			want = uint(pos)
+		}
+	}
+	if s.sel.Selected() == want {
+		return
+	}
+	s.syncingSel = true
+	s.sel.SetSelected(want)
+	s.syncingSel = false
+}
+
+// selectionChanged opens the chat selected from outside (AT-SPI
+// Selection.SelectChild), on the next idle: the request is still running
+// and opening refreshes the model it reads. An unselection closes
+// nothing; the selection is put back.
+func (s *Sidebar) selectionChanged() {
+	if s.syncingSel {
+		return
+	}
+	id := ""
+	if pos := s.sel.Selected(); pos != gtk.INVALID_LIST_POSITION {
+		id = s.ids.String(pos)
+	}
+	glib.IdleAdd(func() {
+		if id != "" && id != s.list.selected {
+			s.Select(id)
+			return
+		}
+		s.syncSelection()
+	})
 }
 
 // markRead tells the backend the chat was read (off the main thread).

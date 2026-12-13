@@ -91,7 +91,7 @@ func newStatusTab(h *Host) *statusTab {
 
 	t.list = gtk.NewListBox()
 	t.list.AddCSSClass("status-list")
-	t.list.SetSelectionMode(gtk.SelectionNone)
+	atActivatableListBox(t.list) // AT-SPI selection opens a row (a11y_nav.go)
 	t.list.SetActivateOnSingleClick(true)
 	t.list.ConnectRowActivated(func(row *gtk.ListBoxRow) { t.activate(row.Index()) })
 
@@ -322,6 +322,7 @@ func (t *statusTab) newRow(g model.StatusGroup) (*gtk.ListBoxRow, *gtk.Box) {
 	row := gtk.NewListBoxRow()
 	row.SetChild(box)
 	row.SetTooltipText(g.Name)
+	settingsA11yLabelC(row, g.Name+", "+count.Text()) // the row is what AT sees
 	return row, ring
 }
 

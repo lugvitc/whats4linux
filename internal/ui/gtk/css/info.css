@@ -155,6 +155,13 @@ listview.members-list > row {
   margin: 2px 8px;
 }
 
+/* A selection is only an AT-SPI request to open the row (a11y_nav.go). */
+list.members-preview > row:selected,
+listview.members-list > row:selected {
+  background: none;
+  color: inherit;
+}
+
 list.members-preview > row:hover,
 listview.members-list > row:hover {
   background-color: #f3f4f6;

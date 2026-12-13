@@ -180,7 +180,7 @@ func (t *communitiesTab) build() {
 
 	t.list = gtk.NewListBox()
 	t.list.AddCSSClass("community-list")
-	t.list.SetSelectionMode(gtk.SelectionNone)
+	atActivatableListBox(t.list) // AT-SPI selection opens a row (a11y_nav.go)
 	t.list.SetFilterFunc(func(row *gtk.ListBoxRow) bool {
 		i := row.Index()
 		return i >= 0 && i < len(t.order) && t.visible[t.order[i].c.JID]
@@ -470,6 +470,7 @@ func (r *communityRow) set(c model.Community) {
 	}
 	r.name.SetText(name)
 	r.sub.SetText(communitySubtitle(c))
+	settingsA11yLabelC(r.row, joinNonEmpty(", ", name, r.sub.Text())) // the row is what AT sees
 }
 
 // --- shared tab widgets ---

@@ -222,7 +222,7 @@ func newMembersSection(p *chatInfoPanel) *membersSection {
 
 	s.list = gtk.NewListBox()
 	s.list.AddCSSClass("members-preview")
-	s.list.SetSelectionMode(gtk.SelectionNone)
+	atActivatableListBox(s.list) // AT-SPI selection opens a row (a11y_nav.go)
 	s.list.ConnectRowActivated(func(row *gtk.ListBoxRow) {
 		if i := row.Index(); i >= 0 && i < len(s.shown) {
 			openMember(p.h, s.shown[i])
