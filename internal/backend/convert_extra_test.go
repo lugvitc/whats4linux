@@ -215,13 +215,13 @@ func TestConvertMoreSpecialMessages(t *testing.T) {
 			Header: &waE2E.InteractiveMessage_Header{Title: proto.String("Menu")},
 			Body:   &waE2E.InteractiveMessage_Body{Text: proto.String("Pick *one*")},
 			Footer: &waE2E.InteractiveMessage_Footer{Text: proto.String("Ambrocias")},
-		}}, []string{"Menu", "Pick one", "Ambrocias"}},
+		}}, []string{"Menu", "Pick one"}}, // the footer is the card's (convert_business_test.go)
 		{"interactive body only", &waE2E.Message{InteractiveMessage: &waE2E.InteractiveMessage{
 			Body: &waE2E.InteractiveMessage_Body{Text: proto.String("Order now")},
 		}}, []string{"Order now"}},
 		{"buttons header text", &waE2E.Message{ButtonsMessage: &waE2E.ButtonsMessage{
 			Header: &waE2E.ButtonsMessage_Text{Text: "Title"}, FooterText: proto.String("foot"),
-		}}, []string{"Title", "foot"}},
+		}}, []string{"Title"}},
 		{"buttons response", &waE2E.Message{ButtonsResponseMessage: &waE2E.ButtonsResponseMessage{
 			Response: &waE2E.ButtonsResponseMessage_SelectedDisplayText{SelectedDisplayText: "Yes please"},
 		}}, []string{"Yes please"}},

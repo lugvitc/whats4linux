@@ -46,6 +46,7 @@ type converted struct {
 	media   *store.Media
 	preview *store.LinkPreview
 	poll    *store.Poll
+	card    *model.BusinessCard // business card (buttons, list, template, interactive)
 	// noBump: storing the message must not move its chat's preview or
 	// order when the chat already has activity (an orphan history edit
 	// stands for an older message; its time is the edit's).
@@ -330,14 +331,11 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 	case imageOf(msg) != nil:
 		img := imageOf(msg)
 		m.Kind, markup, ci = model.KindImage, img.GetCaption(), img.GetContextInfo()
-		c.media = mediaOf(mtypes.MediaTypeImage, img)
-		c.media.Width, c.media.Height, c.media.Thumbnail = int(img.GetWidth()), int(img.GetHeight()), img.GetJPEGThumbnail()
+		c.media = imageMedia(img)
 	case videoOf(msg) != nil:
 		vid := videoOf(msg)
 		m.Kind, markup, ci = model.KindVideo, vid.GetCaption(), vid.GetContextInfo()
-		c.media = mediaOf(mtypes.MediaTypeVideo, vid)
-		c.media.Width, c.media.Height, c.media.Thumbnail = int(vid.GetWidth()), int(vid.GetHeight()), vid.GetJPEGThumbnail()
-		c.media.GifPlayback, c.media.Seconds = vid.GetGifPlayback(), int(vid.GetSeconds())
+		c.media = videoMedia(vid)
 	case msg.GetAudioMessage() != nil:
 		aud := msg.GetAudioMessage()
 		m.Kind, ci = model.KindAudio, aud.GetContextInfo()
@@ -346,8 +344,7 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 	case msg.GetDocumentMessage() != nil:
 		doc := msg.GetDocumentMessage()
 		m.Kind, markup, ci, m.FileName = model.KindDocument, doc.GetCaption(), doc.GetContextInfo(), validUTF8(doc.GetFileName())
-		c.media = mediaOf(mtypes.MediaTypeDocument, doc)
-		c.media.FileName = m.FileName
+		c.media = documentMedia(doc, m.FileName)
 	case msg.GetStickerMessage() != nil:
 		st := msg.GetStickerMessage()
 		m.Kind, ci = model.KindSticker, st.GetContextInfo()
@@ -363,9 +360,13 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 		}
 		c.poll = &store.Poll{Name: m.Text, Options: opts, SelectableCount: int(poll.GetSelectableOptionsCount())}
 	default:
+		if cc, ok := businessCard(msg); ok {
+			fillCard(c, cc, canon)
+			return
+		}
 		ci = anyContextInfo(msg)
 		var ok bool
-		if markup, ok = specialMarkup(msg); !ok {
+		if markup, ok = moreMarkup(msg); !ok {
 			if !specialText(c, msg) && !moreText(c, msg) {
 				m.Kind = model.KindUnsupported
 				return
@@ -374,18 +375,48 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 	}
 	if markup != "" {
 		m.Text, m.Entities = textfmt.Parse(markup, ci.GetMentionedJID())
-		for i, e := range m.Entities {
-			if e.Type == textfmt.Mention {
-				m.Entities[i].Data = canonJIDString(canon, e.Data)
-			}
+		canonMentions(m.Entities, canon)
+	}
+	applyContext(m, ci, canon)
+}
+
+// canonMentions rewrites the JIDs of mention entities to their stored form.
+func canonMentions(ents []model.Entity, canon func(types.JID) types.JID) {
+	for i, e := range ents {
+		if e.Type == textfmt.Mention {
+			ents[i].Data = canonJIDString(canon, e.Data)
 		}
 	}
+}
+
+// applyContext sets the reply and forward fields of m from ci.
+func applyContext(m *model.Message, ci *waE2E.ContextInfo, canon func(types.JID) types.JID) {
 	m.ReplyToID = ci.GetStanzaID()
 	m.ReplyToSender = canonJIDString(canon, ci.GetParticipant())
 	m.Forwarded = ci.GetIsForwarded()
 	if m.Forwarded {
 		m.ForwardingScore = max(int(ci.GetForwardingScore()), 1)
 	}
+}
+
+func imageMedia(img *waE2E.ImageMessage) *store.Media {
+	md := mediaOf(mtypes.MediaTypeImage, img)
+	md.Width, md.Height, md.Thumbnail = int(img.GetWidth()), int(img.GetHeight()), img.GetJPEGThumbnail()
+	return md
+}
+
+func videoMedia(vid *waE2E.VideoMessage) *store.Media {
+	md := mediaOf(mtypes.MediaTypeVideo, vid)
+	md.Width, md.Height, md.Thumbnail = int(vid.GetWidth()), int(vid.GetHeight()), vid.GetJPEGThumbnail()
+	md.GifPlayback, md.Seconds = vid.GetGifPlayback(), int(vid.GetSeconds())
+	return md
+}
+
+// documentMedia is the media row of doc; name is its valid UTF-8 file name.
+func documentMedia(doc *waE2E.DocumentMessage, name string) *store.Media {
+	md := mediaOf(mtypes.MediaTypeDocument, doc)
+	md.FileName = name
+	return md
 }
 
 func canonJIDString(canon func(types.JID) types.JID, s string) string {
@@ -409,20 +440,6 @@ func linkPreviewOf(etm *waE2E.ExtendedTextMessage) *store.LinkPreview {
 		Thumbnail: etm.GetJPEGThumbnail(), DirectPath: etm.GetThumbnailDirectPath(),
 		MediaKey: etm.GetMediaKey(), FileSHA256: etm.GetThumbnailSHA256(), FileEncSHA256: etm.GetThumbnailEncSHA256(),
 	}
-}
-
-// specialMarkup returns the WhatsApp-markup body of business message types.
-func specialMarkup(msg *waE2E.Message) (string, bool) {
-	switch {
-	case msg.GetButtonsMessage().GetContentText() != "":
-		return msg.GetButtonsMessage().GetContentText(), true
-	case msg.GetListMessage().GetTitle() != "" || msg.GetListMessage().GetDescription() != "":
-		lst := msg.GetListMessage()
-		return strings.TrimSpace(lst.GetTitle() + "\n" + lst.GetDescription()), true
-	case msg.GetTemplateMessage().GetHydratedTemplate().GetHydratedContentText() != "":
-		return msg.GetTemplateMessage().GetHydratedTemplate().GetHydratedContentText(), true
-	}
-	return moreMarkup(msg)
 }
 
 // textBuilder assembles plain text for structured messages, recording URL
