@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -37,29 +39,37 @@ func needsReupload(m model.Message, md *store.Media, now time.Time) bool {
 	return now.Sub(at) >= forwardReuploadAge
 }
 
-// reuploadMedia returns md with a fresh server reference: the plaintext
-// (from the local cache when its hash matches, else downloaded and
-// decrypted) uploaded again, stamped with now. A download the CDN refuses
-// (403, 404, 410: the media expired) is model.ErrExpired. Network and
-// disk I/O.
+// reuploadMedia returns md with a fresh server reference: its plaintext
+// uploaded again, stamped with now. Media declared larger than
+// maxUploadBytes (what a send accepts) is refused up front with
+// model.ErrTooLarge. The plaintext comes from the media cache when the
+// cached file matches the row's 32-byte plaintext hash, else from the
+// shared media download (joinDownload: concurrent forwards and the bubble
+// share one fetch, streamed to a temp file and left in the cache, so a
+// later forward or view finds it). The file is streamed to the upload
+// (readerUploader, with an encryption temp file in the media directory
+// that is removed afterwards); a client that cannot stream gets its bytes
+// (at most maxUploadBytes). Media the CDN no longer has, or without a
+// download reference, is model.ErrExpired; uploaded bytes that do not hash
+// to the row's plaintext hash are refused. Network and disk I/O.
 func (b *Backend) reuploadMedia(ctx context.Context, client waClient, m model.Message, md store.Media, now time.Time) (store.Media, error) {
 	waType := mtypes.GeneralMediaMap[mtypes.MediaType(md.Type)]
 	if waType == "" {
 		return store.Media{}, fmt.Errorf("%w: forward media of type %d", model.ErrNotAllowed, md.Type)
 	}
-	data := b.cachedMediaBytes(m.ChatID, m.ID, md, m.FileName)
-	if data == nil {
-		var err error
-		if data, err = client.Download(ctx, waMedia(&md, m.FileName)); err != nil {
-			if mediaExpired(err) {
-				return store.Media{}, fmt.Errorf("%w: media of %s/%s is no longer on the server: %w", model.ErrExpired, m.ChatID, m.ID, err)
-			}
-			return store.Media{}, fmt.Errorf("backend: forward: download media: %w", markOffline(err))
-		}
+	if md.FileLength > maxUploadBytes {
+		return store.Media{}, fmt.Errorf("%w: forward media of %d bytes (max %d)", model.ErrTooLarge, md.FileLength, maxUploadBytes)
 	}
-	up, err := client.Upload(ctx, data, waType)
+	path, err := b.forwardSource(ctx, m, md)
+	if err != nil {
+		return store.Media{}, err
+	}
+	up, err := b.uploadCachedFile(ctx, client, path, waType)
 	if err != nil {
 		return store.Media{}, fmt.Errorf("backend: forward: upload media: %w", markOffline(err))
+	}
+	if len(md.FileSHA256) == sha256.Size && !bytes.Equal(up.FileSHA256, md.FileSHA256) {
+		return store.Media{}, fmt.Errorf("backend: forward: media of %s/%s does not match its hash", m.ChatID, m.ID)
 	}
 	md.URL, md.DirectPath, md.MediaKey = up.URL, up.DirectPath, up.MediaKey
 	md.FileEncSHA256, md.FileSHA256, md.FileLength = up.FileEncSHA256, up.FileSHA256, fileLength(up.FileLength)
@@ -67,12 +77,38 @@ func (b *Backend) reuploadMedia(ctx context.Context, client waClient, m model.Me
 	return md, nil
 }
 
-// mediaExpired reports whether a download failed because the CDN no
-// longer has the media.
+// forwardSource is a local file holding md's plaintext: the cached file
+// when it matches the row's plaintext hash (verifiedCacheFile; a row
+// without a 32-byte hash is never served from the cache), else the file
+// the shared download of the message leaves in the cache. Network and
+// disk I/O.
+func (b *Backend) forwardSource(ctx context.Context, m model.Message, md store.Media) (string, error) {
+	if path := b.cachedMediaFile(m.ChatID, m.ID, md, m.FileName); verifiedCacheFile(path, md.FileSHA256) {
+		return path, nil
+	}
+	ms, k := b.mediaFor(), mediaKey{m.ChatID, m.ID}
+	ms.mu.Lock()
+	expired := ms.expired[k]
+	ms.mu.Unlock()
+	if expired || !md.Summary().CanDownload {
+		return "", fmt.Errorf("%w: media of %s/%s is no longer on the server", model.ErrExpired, m.ChatID, m.ID)
+	}
+	got, err := b.joinDownload(ctx, ms, k, md, m.FileName)
+	switch {
+	case err == nil:
+		return got.LocalPath, nil
+	case mediaExpired(err):
+		return "", fmt.Errorf("%w: media of %s/%s is no longer on the server: %w", model.ErrExpired, m.ChatID, m.ID, err)
+	}
+	return "", fmt.Errorf("backend: forward: download media: %w", markOffline(err))
+}
+
+// mediaExpired reports whether a download failed because the server no
+// longer has the media (or it has no download reference): HTTP 403, 404
+// or 410, whatsmeow.ErrNoURLPresent, errNoMediaRef, or an error already
+// marked model.ErrExpired.
 func mediaExpired(err error) bool {
-	return errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith403) ||
-		errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith404) ||
-		errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith410)
+	return err != nil && (classifyDownloadErr(err) == model.MediaExpired || errors.Is(err, model.ErrExpired))
 }
 
 // cachedMediaFile is where a message's downloaded media is cached: the
@@ -87,23 +123,79 @@ func (b *Backend) cachedMediaFile(chatID, messageID string, row store.Media, fil
 	return b.mediaPathFor(chatID, messageID, row.FileSHA256, rowMime(row), baseMedia(row.Summary(), fileName).FileName)
 }
 
-// cachedMediaBytes is the cached plaintext of a message's media, nil when
-// it is not cached, not a regular file of 1..maxUploadBytes bytes, or not
-// the content the row's plaintext hash names.
-func (b *Backend) cachedMediaBytes(chatID, messageID string, row store.Media, fileName string) []byte {
-	path := b.cachedMediaFile(chatID, messageID, row, fileName)
+// verifiedCacheFile reports whether path is a regular file (not a
+// symlink) of 1..maxUploadBytes bytes whose content hashes to sum, which
+// must be a full SHA-256. The file is streamed, never read into memory.
+// Disk I/O.
+func verifiedCacheFile(path string, sum []byte) bool {
+	if len(sum) != sha256.Size {
+		return false
+	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxUploadBytes {
-		return nil
+		return false
 	}
-	data, err := os.ReadFile(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return nil
+		return false
 	}
-	if len(row.FileSHA256) == sha256.Size {
-		if sum := sha256.Sum256(data); !bytes.Equal(sum[:], row.FileSHA256) {
-			return nil
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, io.LimitReader(f, maxUploadBytes+1)); err != nil {
+		return false
+	}
+	return bytes.Equal(h.Sum(nil), sum)
+}
+
+// uploadCachedFile uploads the cached file at path as mt. The file must be
+// a regular file (not a symlink) of 1..maxUploadBytes bytes (larger:
+// model.ErrTooLarge). A streaming client (readerUploader) reads it through
+// UploadReader with an encryption temp file in <cache>/media (0600,
+// removed when done); another client gets its bytes. An upload that
+// reports another length than the file's fails. Network and disk I/O.
+func (b *Backend) uploadCachedFile(ctx context.Context, client waClient, path string, mt whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return whatsmeow.UploadResponse{}, fmt.Errorf("open cached media: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	switch {
+	case err != nil:
+		return whatsmeow.UploadResponse{}, fmt.Errorf("stat cached media: %w", err)
+	case !info.Mode().IsRegular() || info.Size() == 0:
+		return whatsmeow.UploadResponse{}, errors.New("cached media is not a regular, non-empty file")
+	case info.Size() > maxUploadBytes:
+		return whatsmeow.UploadResponse{}, fmt.Errorf("%w: media of %d bytes (max %d)", model.ErrTooLarge, info.Size(), maxUploadBytes)
+	}
+	var up whatsmeow.UploadResponse
+	if ru, ok := client.(readerUploader); ok {
+		up, err = b.streamCachedFile(ctx, ru, f, mt)
+	} else {
+		var data []byte
+		if data, err = io.ReadAll(io.LimitReader(f, maxUploadBytes+1)); err == nil {
+			up, err = client.Upload(ctx, data, mt)
 		}
 	}
-	return data
+	if err != nil {
+		return whatsmeow.UploadResponse{}, err
+	}
+	if up.FileLength != uint64(info.Size()) {
+		return whatsmeow.UploadResponse{}, fmt.Errorf("cached media changed while uploading it (%d of %d bytes)", up.FileLength, info.Size())
+	}
+	return up, nil
+}
+
+// streamCachedFile uploads f through UploadReader with an encryption temp
+// file in <cache>/media, removed afterwards.
+func (b *Backend) streamCachedFile(ctx context.Context, ru readerUploader, f *os.File, mt whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+	if err := os.MkdirAll(b.paths.media, 0o700); err != nil {
+		return whatsmeow.UploadResponse{}, fmt.Errorf("media dir: %w", err)
+	}
+	tmp, err := os.CreateTemp(b.paths.media, ".part-*")
+	if err != nil {
+		return whatsmeow.UploadResponse{}, fmt.Errorf("temp file: %w", err)
+	}
+	defer func() { _ = tmp.Close(); _ = os.Remove(tmp.Name()) }()
+	return ru.UploadReader(ctx, f, tmp, mt)
 }

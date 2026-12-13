@@ -106,6 +106,8 @@ func forwardErrorText(err error) string {
 	switch {
 	case errors.Is(err, model.ErrOffline):
 		return i18n.T("Couldn't forward the message. Check your connection.")
+	case errors.Is(err, model.ErrTooLarge):
+		return i18n.T("File too large to forward")
 	case errors.Is(err, model.ErrNotAllowed):
 		return i18n.T("This message can't be forwarded")
 	case errors.Is(err, model.ErrExpired):
