@@ -61,9 +61,7 @@ func TestMigrateFromV5(t *testing.T) {
 		t.Fatalf("Open v5: %v", err)
 	}
 	checkV6(t, s.db)
-	if v := userVersion(t, s.db); v != 6 {
-		t.Fatalf("user_version %d", v)
-	}
+	checkV7(t, s.db) // the upgrade continues to the current version
 	m, err := s.Message("g@g.us", "fw")
 	if err != nil || m.Text != "fwd text" || !m.Forwarded || m.ForwardingScore != 1 || !m.Edited || m.ViewOnce || m.Starred {
 		t.Fatalf("v5 message after upgrade %+v %v", m, err)

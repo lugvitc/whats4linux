@@ -213,8 +213,10 @@ func exists(tx *sql.Tx, chatJID, id string) (bool, error) {
 }
 
 // EditMessage replaces the text and entities of a message and marks it
-// edited. Edits of a deleted message are ignored. ErrNotFound if missing,
-// ErrInvalidEntity if an entity splits a UTF-8 sequence.
+// edited; an edited message keeps no business card (an edit never brings
+// actions, and the old ones no longer match the text). Edits of a deleted
+// message are ignored. ErrNotFound if missing, ErrInvalidEntity if an
+// entity splits a UTF-8 sequence.
 func (s *Store) EditMessage(chatJID, id, text string, ents []model.Entity) error {
 	if err := validKey(chatJID, id); err != nil {
 		return err
@@ -238,13 +240,17 @@ func (s *Store) EditMessage(chatJID, id, text string, ents []model.Entity) error
 			}
 			return nil
 		}
+		if err := dropCard(tx, chatJID, id); err != nil {
+			return err
+		}
 		return replaceEntities(tx, chatJID, id, text, ents)
 	})
 }
 
 // MarkDeleted marks a message revoked: deleted=1, empty text, no entities,
-// and no star (WhatsApp unstars revoked messages; no app-state mutation is
-// needed, every device drops the star itself). ErrNotFound if missing.
+// no business card and no star (WhatsApp unstars revoked messages; no
+// app-state mutation is needed, every device drops the star itself).
+// ErrNotFound if missing.
 func (s *Store) MarkDeleted(chatJID, id string) error {
 	if err := validKey(chatJID, id); err != nil {
 		return err
@@ -258,6 +264,9 @@ func (s *Store) MarkDeleted(chatJID, id string) error {
 			return ErrNotFound
 		}
 		if _, err := tx.Exec(`DELETE FROM message_entities WHERE chat_jid = ? AND message_id = ?`, chatJID, id); err != nil {
+			return err
+		}
+		if err := dropCard(tx, chatJID, id); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`DELETE FROM starred_messages WHERE chat_jid = ? AND message_id = ?`, chatJID, id)

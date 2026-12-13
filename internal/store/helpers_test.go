@@ -60,6 +60,7 @@ func addAux(t *testing.T, s *Store, chat, id string) {
 	mustExec(t, s, `INSERT INTO link_previews (chat_jid, message_id, url) VALUES (?, ?, 'https://x')`, chat, id)
 	mustExec(t, s, `INSERT INTO pinned_messages (chat_jid, message_id, sender_jid, pinned_at, expiry) VALUES (?, ?, 'p@s', 1, 0)`, chat, id)
 	mustExec(t, s, `INSERT INTO message_receipts (chat_jid, message_id, recipient_jid, read_at) VALUES (?, ?, 'r@s', 1)`, chat, id)
+	mustExec(t, s, `INSERT INTO business_cards (chat_jid, message_id, format, actions_json) VALUES (?, ?, 0, '[]')`, chat, id)
 }
 
 var auxTables = []struct{ table, idCol string }{
@@ -71,6 +72,7 @@ var auxTables = []struct{ table, idCol string }{
 	{"link_previews", "message_id"},
 	{"pinned_messages", "message_id"},
 	{"message_receipts", "message_id"},
+	{"business_cards", "message_id"},
 }
 
 func childCount(t *testing.T, s *Store, table, idCol, chat, id string) int {
