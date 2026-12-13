@@ -430,7 +430,11 @@ func (k *chatController) apply(ev model.Event) {
 // liveWhileDetached handles a new message that is not in a detached
 // window: it is not shown (loadNewer or returnToLatest bring it in order)
 // but an incoming one is unread, so its receipt goes out once it is seen.
+// The page that reattaches the timeline may have been read before the
+// message was stored, so attaching reconciles with the newest page
+// (refreshAgain: every attach path runs the deferred refresh).
 func (k *chatController) liveWhileDetached(m model.Message) {
+	k.refreshAgain = true
 	k.learnNames([]model.Message{m})
 	if m.FromMe {
 		return
@@ -531,6 +535,12 @@ func (k *chatController) windowLoaded(j *jumpRequest, msgs []model.Message, hasO
 	k.setDetached(hasNewer)
 	k.learnNames(msgs)
 	k.publish(updWindow)
+	if !hasNewer && k.refreshAgain {
+		// Attached: what was deferred while detached runs now (live
+		// messages stored after the window was read are merged).
+		k.refreshAgain = false
+		k.refresh()
+	}
 	k.continueJump()
 }
 
@@ -593,6 +603,8 @@ func (k *chatController) returnToLatest() {
 	k.flushRead()
 	k.restart()
 	k.msgs, k.loaded, k.hasMore = nil, false, false
+	// The newest page fetched now is what a deferred refresh would fetch.
+	k.refreshAgain = false
 	k.s.setLoading(true)
 	k.fetchFirstPage()
 }

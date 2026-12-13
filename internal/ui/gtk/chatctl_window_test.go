@@ -821,9 +821,7 @@ func TestSentResultWhileDetachedWaitsForPaging(t *testing.T) {
 		}
 		h.pump(1)
 	}
-	if h.k.refreshAgain {
-		h.pump(1) // the reconciling refresh
-	}
+	h.pump(1) // the reconciling refresh (the result was dropped while detached)
 	h.noPending()
 	ids := msgIDs(h.s.last(t).rows)
 	if len(ids) != 226 || ids[0] != "a0075" || ids[len(ids)-2] != "a0299" || ids[len(ids)-1] != "s1" {
@@ -895,5 +893,149 @@ func TestStrayRowKeepsNewerCursor(t *testing.T) {
 	h.pump(1)
 	if b.afters[1].ID != "a0175" {
 		t.Fatalf("second newer cursor %v", b.afters[1])
+	}
+}
+
+// waitAfters waits until the backend has read n newer pages.
+func waitAfters(t *testing.T, b *windowBackend, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, a, _ := b.counts(); a >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("newer page %d never read", n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// A live message stored after the last newer page was read, and applied
+// while the window was still detached, is not lost when that page
+// reattaches the timeline: the attach reconciles with the newest page.
+// It stays unread and its receipt goes out once it is seen.
+func TestLiveMessageNotLostAtReattach(t *testing.T) {
+	h, ft, b := windowSetup(t, 0)
+	h.k.showWindow("a0230", nil2(t))
+	h.pump(1)
+	if !h.k.hasNewer {
+		t.Fatal("not detached")
+	}
+	b.wmu.Lock()
+	b.afterGate = make(chan struct{})
+	gate := b.afterGate
+	b.wmu.Unlock()
+	if !h.k.loadNewer() {
+		t.Fatal("no newer page")
+	}
+	waitAfters(t, b, 1) // the page was read; its post is held
+	in := model.Message{ID: "live1", ChatID: chatA.ID, SenderID: chatA.ID, At: h.now.Add(time.Hour), Kind: model.KindText, Text: "x"}
+	b.add(in) // stored after the read
+	h.k.apply(model.Event{Type: model.EventNewMessage, Message: &in})
+	close(gate)
+	h.pump(1) // the last newer page: attached
+	if h.k.hasNewer {
+		t.Fatal("still detached")
+	}
+	h.pump(1) // the reconciling refresh
+	h.noPending()
+	if !h.k.has("live1") {
+		t.Fatalf("live1 lost: timeline ends at %s", h.k.msgs[len(h.k.msgs)-1].ID)
+	}
+	if got := unreadIDs(h.k); !slices.Equal(got, []string{"live1"}) {
+		t.Fatalf("unread %v", got)
+	}
+	h.k.markVisible([]string{"a0299", "live1"}, true)
+	ft.fire()
+	<-b.readDone
+	if calls := b.readCalls(); len(calls) != 1 || !slices.Equal(calls[0], []string{"live1"}) {
+		t.Fatalf("receipts %v", calls)
+	}
+	if h.k.refreshAgain || h.k.refreshing {
+		t.Fatal("refresh left pending")
+	}
+}
+
+// The same race on the other attach paths: a window that reaches the
+// newest message, and Return to latest.
+func TestLiveMessageNotLostOnOtherAttaches(t *testing.T) {
+	h, _, b := windowSetup(t, 0)
+	h.k.showWindow("a0100", nil2(t))
+	h.pump(1)
+	b.wmu.Lock()
+	b.aroundGate = make(chan struct{})
+	gate := b.aroundGate
+	b.wmu.Unlock()
+	h.k.showWindow("a0290", nil2(t)) // reaches the newest message
+	deadline := time.Now().Add(5 * time.Second)
+	for a, _, _ := b.counts(); a < 2; a, _, _ = b.counts() {
+		if time.Now().After(deadline) {
+			t.Fatal("window never read")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	in := model.Message{ID: "live1", ChatID: chatA.ID, SenderID: chatA.ID, At: h.now.Add(time.Hour), Kind: model.KindText, Text: "x"}
+	b.add(in) // stored after the window was read
+	h.k.apply(model.Event{Type: model.EventNewMessage, Message: &in})
+	close(gate)
+	h.pump(1) // the attached window
+	if h.k.hasNewer {
+		t.Fatal("detached")
+	}
+	h.pump(1) // the reconciling refresh
+	h.noPending()
+	if !h.k.has("live1") || !slices.Contains(unreadIDs(h.k), "live1") {
+		t.Fatalf("live1 shown %v, unread %v", h.k.has("live1"), unreadIDs(h.k))
+	}
+
+	// Return to latest fetches the newest page anyway: no second fetch.
+	b.wmu.Lock()
+	b.aroundGate = nil
+	b.wmu.Unlock()
+	h.k.showWindow("a0100", nil2(t))
+	h.pump(1)
+	in2 := model.Message{ID: "live2", ChatID: chatA.ID, SenderID: chatA.ID, At: h.now.Add(2 * time.Hour), Kind: model.KindText, Text: "y"}
+	b.add(in2)
+	h.k.apply(model.Event{Type: model.EventNewMessage, Message: &in2})
+	_, _, fetches := b.counts()
+	h.k.returnToLatest()
+	h.pump(1)
+	h.noPending()
+	if _, _, f := b.counts(); f != fetches+1 || !h.k.has("live2") || h.k.refreshAgain {
+		t.Fatalf("return: fetches %d→%d, live2 %v, again %v", fetches, f, h.k.has("live2"), h.k.refreshAgain)
+	}
+}
+
+// A refresh deferred while detached runs when a new window reaching the
+// newest message attaches the timeline.
+func TestDeferredRefreshRunsOnAttachedWindow(t *testing.T) {
+	h, _, b := windowSetup(t, 0)
+	h.k.showWindow("a0100", nil2(t))
+	h.pump(1)
+	h.k.refresh()
+	if !h.k.refreshAgain {
+		t.Fatal("not deferred")
+	}
+	_, _, fetches := b.counts()
+	h.k.showWindow("a0290", nil2(t))
+	h.pump(1)
+	if h.k.hasNewer {
+		t.Fatal("detached")
+	}
+	h.pump(1) // the deferred refresh
+	h.noPending()
+	if _, _, f := b.counts(); f != fetches+1 || h.k.refreshAgain {
+		t.Fatalf("deferred refresh: fetches %d→%d, again %v", fetches, f, h.k.refreshAgain)
+	}
+	// A detached window keeps it deferred.
+	h.k.showWindow("a0100", nil2(t))
+	h.pump(1)
+	h.k.refresh()
+	h.k.showWindow("a0150", nil2(t))
+	h.pump(1)
+	h.noPending()
+	if !h.k.refreshAgain {
+		t.Fatal("deferred refresh lost by a detached window")
 	}
 }
