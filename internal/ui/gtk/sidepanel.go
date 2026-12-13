@@ -74,9 +74,10 @@ func newSidePanelHost() *sidePanelHost {
 	return p
 }
 
-// open shows panel, closing the open one first (its OnClose runs).
+// open shows panel, closing the open one first (its OnClose runs; the
+// focus is not handed to the chat: it stays in the panel area).
 func (p *sidePanelHost) open(panel SidePanel) {
-	p.close("")
+	p.closeFor("", true)
 	p.cur = &panel
 	w := panel.Width
 	if w <= 0 {
@@ -90,11 +91,15 @@ func (p *sidePanelHost) open(panel SidePanel) {
 
 // close closes the open panel if its ID is id ("" = any); it reports
 // whether one closed. OnClose runs once, after the panel is gone.
-func (p *sidePanelHost) close(id string) bool {
+func (p *sidePanelHost) close(id string) bool { return p.closeFor(id, false) }
+
+// closeFor is close; replace (another panel opens in its place) keeps
+// the keyboard focus from moving to the chat.
+func (p *sidePanelHost) closeFor(id string, replace bool) bool {
 	if p.cur == nil || (id != "" && p.cur.ID != id) {
 		return false
 	}
-	refocus := !p.overlaid() && p.hasFocus()
+	refocus := !replace && !p.overlaid() && p.hasFocus()
 	cur := p.cur
 	p.cur = nil
 	p.root.SetVisible(false)
