@@ -46,6 +46,7 @@ type timelineRow struct {
 	fwdLabel    *gtk.Label
 	text        *gtk.Label
 	edited      *gtk.Label
+	star        *gtk.DrawingArea // starred (meta row)
 	time        *gtk.Label
 	ticks       *gtk.DrawingArea
 	status      model.MessageStatus
@@ -116,6 +117,10 @@ func newTimelineRow(c *Context) *timelineRow {
 	footer := gtk.NewBox(gtk.OrientationHorizontal, 4)
 	footer.AddCSSClass("bubble-footer")
 	footer.SetVAlign(gtk.AlignEnd)
+	w.star = newIcon(iconMsgStar, 12, "bubble-star")
+	w.star.SetVAlign(gtk.AlignCenter)
+	w.star.SetTooltipText(i18n.T("Starred"))
+	footer.Append(w.star)
 	footer.Append(w.edited)
 	footer.Append(w.time)
 	footer.Append(w.ticks)
@@ -331,6 +336,7 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	setRichText(w.text, text, spans, textStyle{dark: w.dark(), phLen: phLen, noHyphens: true})
 
 	w.edited.SetVisible(m.Edited && !m.Deleted)
+	w.star.SetVisible(m.Starred && !m.Deleted)
 	w.time.SetText(view.MessageTime(m.At))
 	w.ticks.SetVisible(m.FromMe)
 	if m.FromMe {
