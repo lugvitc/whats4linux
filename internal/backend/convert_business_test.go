@@ -75,7 +75,7 @@ func TestConvertButtonsCard(t *testing.T) {
 		},
 	}})
 	m := c.msg
-	title := "Order #42"
+	title := "Order _#42_" // plain text: markers kept
 	wantText := title + "\nYour order shipped <script>x</script> https://example.com/t?a=1&b=2"
 	if m.Kind != model.KindText || m.Text != wantText {
 		t.Fatalf("kind %d text %q", m.Kind, m.Text)
@@ -86,7 +86,7 @@ func TestConvertButtonsCard(t *testing.T) {
 	var italic, bold, url bool
 	for _, e := range m.Entities[1:] {
 		switch {
-		case e.Type == textfmt.Italic && m.Text[e.Offset:e.Offset+e.Length] == "#42":
+		case e.Type == textfmt.Italic:
 			italic = true
 		case e.Type == textfmt.Bold && m.Text[e.Offset:e.Offset+e.Length] == "order":
 			bold = true
@@ -94,8 +94,8 @@ func TestConvertButtonsCard(t *testing.T) {
 			url = true
 		}
 	}
-	if !italic || !bold || !url {
-		t.Fatalf("markup lost (italic %v bold %v url %v): %+v", italic, bold, url, m.Entities)
+	if italic || !bold || !url {
+		t.Fatalf("body markup lost or title parsed (italic %v bold %v url %v): %+v", italic, bold, url, m.Entities)
 	}
 	card := c.card
 	if card.Format != model.CardButtons || card.Footer != "Acme Ltd" || card.Title != "Order _#42_" {
@@ -128,8 +128,8 @@ func TestConvertCardTitleOptional(t *testing.T) {
 		t.Fatalf("%q %+v", c.msg.Text, c.msg.Entities)
 	}
 	c = convertCard(t, &waE2E.Message{ButtonsMessage: &waE2E.ButtonsMessage{Header: &waE2E.ButtonsMessage_Text{Text: "*Menu*"}}})
-	if c.msg.Text != "Menu" || len(c.msg.Entities) != 1 || c.msg.Entities[0] != ent(textfmt.Bold, 0, 4, "") {
-		t.Fatalf("bold title marked twice: %q %+v", c.msg.Text, c.msg.Entities)
+	if c.msg.Text != "*Menu*" || len(c.msg.Entities) != 1 || c.msg.Entities[0] != ent(textfmt.Bold, 0, 6, "") {
+		t.Fatalf("title markup parsed: %q %+v", c.msg.Text, c.msg.Entities)
 	}
 	c = convertCard(t, &waE2E.Message{ButtonsMessage: &waE2E.ButtonsMessage{FooterText: proto.String("only foot")}})
 	if c.msg.Text != "" || c.card.Footer != "only foot" || c.msg.Kind != model.KindText {
