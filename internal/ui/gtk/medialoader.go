@@ -60,7 +60,12 @@ func decodeRequestCtx(ctx context.Context, k textureKey) (decodeResult, error) {
 			return decodeResult{}, err
 		}
 	}
-	cost, err := decodeCost(data, false, defaultLimits, defaultAnimLimits)
+	var cost int64
+	if sniffFormat(data) == formatJPEG {
+		cost, err = jpegDecodeCost(data, k)
+	} else {
+		cost, err = decodeCost(data, false, defaultLimits, defaultAnimLimits)
+	}
 	if err != nil {
 		return decodeResult{}, err
 	}

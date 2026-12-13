@@ -1,0 +1,142 @@
+package gtkui
+
+import (
+	"bytes"
+	"errors"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/jpeg"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+// quadrantJPEG is a w×h JPEG with four coloured quadrants.
+func quadrantJPEG(t testing.TB, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	q := []color.RGBA{{220, 20, 20, 255}, {20, 220, 20, 255}, {20, 20, 220, 255}, {230, 230, 30, 255}}
+	rs := []image.Rectangle{image.Rect(0, 0, w/2, h/2), image.Rect(w/2, 0, w, h/2), image.Rect(0, h/2, w/2, h), image.Rect(w/2, h/2, w, h)}
+	for i, r := range rs {
+		draw.Draw(img, r, &image.Uniform{C: q[i]}, image.Point{}, draw.Src)
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// allocated is the bytes f allocates on the Go heap.
+func allocated(f func()) uint64 {
+	var a, b runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&a)
+	f()
+	runtime.ReadMemStats(&b)
+	return b.TotalAlloc - a.TotalAlloc
+}
+
+// A 12 MP photo decodes for a bubble at display size: the decoder
+// downsamples while decoding (no full-resolution pixels) and the result
+// shows the right quadrants.
+func TestDecodeJPEGAtBubbleSize(t *testing.T) {
+	data := quadrantJPEG(t, 4000, 3000)
+	var d decodedImage
+	var err error
+	n := allocated(func() { d, err = decodeBytes(data, 660, 496, fitCover, defaultLimits) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.W != 660 || d.H != 496 {
+		t.Fatalf("decoded %d×%d", d.W, d.H)
+	}
+	if n > 8<<20 {
+		t.Errorf("decoding a 12 MP JPEG for a 660×496 box allocated %d MiB", n>>20)
+	}
+	for _, c := range []struct {
+		x, y int
+		want [4]byte
+	}{{165, 124, [4]byte{220, 20, 20, 255}}, {495, 124, [4]byte{20, 220, 20, 255}}, {165, 372, [4]byte{20, 20, 220, 255}}, {495, 372, [4]byte{230, 230, 30, 255}}} {
+		if got := px(d, c.x, c.y); !near(got, c.want, 10) {
+			t.Errorf("(%d,%d) = %v, want %v", c.x, c.y, got, c.want)
+		}
+	}
+}
+
+// The viewer's old decode box (1280×800 × zoom 4): a portrait 12 MP photo
+// contained in 4096×3200. x/image/draw's Catmull-Rom scaler (used when
+// downscaling by less than 2) needed a 32-byte-per-pixel buffer of the
+// destination width × source height (300+ MB) for this.
+func TestDecodeJPEGViewerBoxAllocatesLittle(t *testing.T) {
+	data := quadrantJPEG(t, 3000, 4000)
+	var d decodedImage
+	var err error
+	n := allocated(func() { d, err = decodeBytes(data, 4096, 3200, fitContain, defaultLimits) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.W != 2400 || d.H != 3200 {
+		t.Fatalf("decoded %d×%d, want 2400×3200", d.W, d.H)
+	}
+	if out := uint64(len(d.Pix)); n > 3*out {
+		t.Errorf("allocated %d MiB for a %d MiB result", n>>20, out>>20)
+	}
+}
+
+// CMYK JPEGs (no libjpeg RGB conversion) still decode, through image/jpeg.
+func TestDecodeJPEGCMYKFallsBack(t *testing.T) {
+	d, err := decodeFile(filepath.Join("testdata", "media", "cmyk.jpg"), 32, 24, fitContain, defaultLimits)
+	if err != nil || d.W != 32 || d.H != 24 {
+		t.Fatalf("cmyk: %v %d×%d", err, d.W, d.H)
+	}
+	// magick's gradient runs top (red) to bottom (blue).
+	if p := px(d, 16, 1); p[0] < 150 || p[2] > 100 {
+		t.Errorf("cmyk top %v, want red", p)
+	}
+	if p := px(d, 16, 22); p[2] < 150 || p[0] > 100 {
+		t.Errorf("cmyk bottom %v, want blue", p)
+	}
+}
+
+// Size limits apply to JPEGs before decoding.
+func TestDecodeJPEGLimits(t *testing.T) {
+	data := quadrantJPEG(t, 640, 480)
+	small := decodeLimits{MaxFileBytes: 1 << 20, MaxSourcePixels: 100_000, MaxSide: 16384}
+	if _, err := decodeBytes(data, 64, 48, fitCover, small); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("pixels: %v", err)
+	}
+	narrow := decodeLimits{MaxFileBytes: 1 << 20, MaxSourcePixels: 1 << 30, MaxSide: 600}
+	if _, err := decodeBytes(data, 64, 48, fitCover, narrow); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("side: %v", err)
+	}
+	if _, err := decodeBytes(data[:40], 64, 48, fitCover, defaultLimits); !errors.Is(err, ErrUnsupportedImage) {
+		t.Errorf("truncated header: %v", err)
+	}
+}
+
+// The budget estimate of a JPEG decode follows the box: the scaled output
+// (+ libjpeg's rows), plus the coefficients of a progressive file.
+func TestJPEGDecodeCostFollowsBox(t *testing.T) {
+	data := quadrantJPEG(t, 4000, 3000)
+	bubble, err := jpegDecodeCost(data, textureKey{W: 660, H: 496, Fit: fitCover})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1000×750 (2/8) RGBA + the destination + row buffers.
+	if bubble < 1000*750*4 || bubble > 8<<20 {
+		t.Errorf("bubble estimate %d", bubble)
+	}
+	full, err := jpegDecodeCost(data, textureKey{W: 4096, H: 4096, Fit: fitContain})
+	if err != nil || full < 4000*3000*4 {
+		t.Errorf("full-size estimate %d %v", full, err)
+	}
+	prog, err := jpegDecodeCost(mediaTestdata(t, "progressive.jpg"), textureKey{W: 32, H: 16, Fit: fitCover})
+	if err != nil || prog < 64*32*6 {
+		t.Errorf("progressive estimate %d %v", prog, err)
+	}
+	if _, err := jpegDecodeCost([]byte{0xFF, 0xD8, 0xFF}, textureKey{W: 8, H: 8}); !errors.Is(err, ErrUnsupportedImage) {
+		t.Errorf("bad header: %v", err)
+	}
+}
