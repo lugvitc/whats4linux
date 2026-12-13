@@ -38,14 +38,7 @@ func (v *ChatView) unmapped() {
 }
 
 // window is the window holding the view (nil when it has none).
-func (v *ChatView) window() *gtk.Window {
-	root := gtk.BaseWidget(v.Root).Root()
-	if root == nil {
-		return nil
-	}
-	win, _ := root.Cast().(*gtk.Window)
-	return win
-}
+func (v *ChatView) window() *gtk.Window { return windowOf(v.Root) }
 
 // reportAfterLayout runs reportVisible once the list was laid out
 // (a tick callback for mapReportFrames frames; idle CPU stays ~0).
@@ -68,6 +61,21 @@ func (v *ChatView) stopMapReport() {
 	if v.mapTick != 0 {
 		v.list.RemoveTickCallback(v.mapTick)
 		v.mapTick = 0
+	}
+}
+
+// focusAfterPanel takes the keyboard focus a side panel beside the chat
+// had when it closed: the composer, or the chat's first focusable widget
+// (its header) when the composer cannot take it. Nothing happens while the
+// chat is not shown.
+func (v *ChatView) focusAfterPanel() {
+	win := v.window()
+	if win == nil || !gtk.BaseWidget(v.Root).Mapped() {
+		return
+	}
+	v.restoreFocus()
+	if f := win.Focus(); f == nil || !gtk.BaseWidget(f).Mapped() {
+		gtk.BaseWidget(v.Root).ChildFocus(gtk.DirTabForward)
 	}
 }
 

@@ -272,3 +272,49 @@ func TestChatUncoverFocus(t *testing.T) {
 		t.Fatal("composer took the focus from the entry")
 	}
 }
+
+// A panel beside the chat that closes with the keyboard focus inside it
+// gives the focus to the composer (it would be left on hidden widgets);
+// a focus outside the panel stays where it is.
+func TestSidePanelCloseBesideChatRefocuses(t *testing.T) {
+	v, p, _, outside, win := coverSetup(t)
+	p.refocus = v.focusAfterPanel
+	composer := func() bool { return focusOn(win, v.input.view) }
+	inPanel := gtk.NewButtonWithLabel("in panel")
+	p.open(SidePanel{ID: "side", Title: "T", Body: inPanel, Width: 60})
+	pumpUntil(t, "beside the chat", func() bool { return gtk.BaseWidget(v.Root).Mapped() && p.root.Mapped() && !p.overlaid() })
+	inPanel.GrabFocus()
+	pumpUntil(t, "focus in the panel", func() bool { return focusOn(win, inPanel) })
+	p.close("")
+	pumpUntil(t, "composer focused after close", composer)
+
+	// The focus outside the panel stays.
+	p.open(SidePanel{ID: "side", Title: "T", Body: gtk.NewButtonWithLabel("x"), Width: 60})
+	pumpUntil(t, "beside again", func() bool { return p.root.Mapped() && !p.overlaid() })
+	outside.GrabFocus()
+	pumpUntil(t, "focus outside", func() bool { return focusOn(win, outside) })
+	p.close("")
+	pumpFor(200 * time.Millisecond)
+	if !focusOn(win, outside) {
+		t.Fatal("closing the panel took the focus from outside it")
+	}
+
+	// A composer that cannot take the focus: the chat's first focusable
+	// widget (its header) gets it instead of nothing.
+	inPanel2 := gtk.NewButtonWithLabel("in panel")
+	p.open(SidePanel{ID: "side", Title: "T", Body: inPanel2, Width: 60})
+	pumpUntil(t, "beside (3)", func() bool { return p.root.Mapped() && !p.overlaid() })
+	inPanel2.GrabFocus()
+	pumpUntil(t, "focus in the panel (3)", func() bool { return focusOn(win, inPanel2) })
+	v.input.view.SetCanFocus(false)
+	t.Cleanup(func() { v.input.view.SetCanFocus(true) })
+	p.close("")
+	pumpUntil(t, "focus in the chat", func() bool {
+		f := win.Focus()
+		return f != nil && gtk.BaseWidget(f).Mapped() && gtk.BaseWidget(f).IsAncestor(v.Root)
+	})
+	// No hook: nothing moves (and nothing breaks).
+	p.refocus = nil
+	p.open(SidePanel{ID: "side", Title: "T", Body: gtk.NewLabel("x"), Width: 60})
+	p.close("")
+}
