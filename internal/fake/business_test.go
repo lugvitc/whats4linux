@@ -1,11 +1,14 @@
 package fake
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 )
 
 func TestFakeCardFixtures(t *testing.T) {
@@ -95,5 +98,81 @@ func TestFakeEditRevokeDropCard(t *testing.T) {
 	}
 	if m := msgOf(t, b3, BusinessChatID, BizMsgOwn); m.Card == nil || m.Edited {
 		t.Fatalf("failed edit lost the card: %+v", m)
+	}
+}
+
+// TestFakeBusinessReplyParity runs the shared reply table (the real
+// backend's tests run the same BusinessReplyCases against a store seeded
+// with BusinessFixtures).
+func TestFakeBusinessReplyParity(t *testing.T) {
+	cases := BusinessReplyCases()
+	if len(cases) < 15 {
+		t.Fatalf("only %d cases", len(cases))
+	}
+	senders := map[string]string{}
+	for _, f := range BusinessFixtures(time.Now()) {
+		senders[f.Msg.ID] = f.Msg.SenderID
+	}
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			b := newMB(t, "business")
+			drain(b)
+			got, err := b.SendBusinessReply(bg, c.ChatID, c.MessageID, c.Action, c.ActionID)
+			if c.Err != nil {
+				if !errors.Is(err, c.Err) {
+					t.Fatalf("err = %v, want %v", err, c.Err)
+				}
+				noEvent(t, b)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !got.FromMe || got.Kind != model.KindText || got.ChatID != c.ChatID || got.ReplyToID != c.MessageID ||
+				got.ReplyToSender != senders[c.MessageID] || got.Card != nil {
+				t.Fatalf("reply %+v", got)
+			}
+			if text, _ := textfmt.Parse(c.Text, nil); got.Text != text {
+				t.Fatalf("text %q, want %q", got.Text, text)
+			}
+			if got.Quote == nil || got.Quote.MessageID != c.MessageID {
+				t.Fatalf("quote %+v", got.Quote)
+			}
+			ev := waitFor(t, b, isType(model.EventNewMessage))
+			if ev.Message == nil || ev.Message.ID != got.ID {
+				t.Fatalf("echo %+v", ev)
+			}
+			if m := msgOf(t, b, c.ChatID, got.ID); m.Text != got.Text || m.ReplyToID != c.MessageID {
+				t.Fatalf("stored %+v", m)
+			}
+		})
+	}
+}
+
+func TestFakeBusinessReplyGuards(t *testing.T) {
+	b := newMB(t, "business")
+	if _, err := b.SendBusinessReply(cancelled(), BusinessChatID, BizMsgButtons, 0, "yes"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled: %v", err)
+	}
+	off := newMB(t, "offline")
+	if _, err := off.SendBusinessReply(bg, BusinessChatID, BizMsgButtons, 0, "yes"); !errors.Is(err, model.ErrOffline) {
+		t.Fatalf("offline: %v", err)
+	}
+	_ = b.Close()
+	if _, err := b.SendBusinessReply(bg, BusinessChatID, BizMsgButtons, 0, "yes"); !errors.Is(err, ErrClosed) {
+		t.Fatalf("closed: %v", err)
+	}
+	// Every case names fixtures that exist (or deliberately do not).
+	ids := map[string]bool{}
+	for _, f := range BusinessFixtures(time.Now()) {
+		ids[f.Msg.ChatID+"/"+f.Msg.ID] = true
+	}
+	for _, c := range BusinessReplyCases() {
+		if c.Err == nil && !ids[c.ChatID+"/"+c.MessageID] {
+			t.Errorf("%s: success case on a missing fixture", c.Name)
+		}
+		if (c.Err == nil) == (c.Text == "") {
+			t.Errorf("%s: Text must be set exactly for successes", c.Name)
+		}
 	}
 }

@@ -134,6 +134,23 @@ func (c *BusinessCard) ReplyAction(index int, actionID string) (CardAction, erro
 	return a, nil
 }
 
+// BusinessReplyAction is the reply action a SendBusinessReply may send for
+// stored message m (with its Card attached): ErrNotAllowed for our own or
+// a deleted message, ErrInvalid when m has no card (an edited message
+// never has one) or the action is not that reply (BusinessCard.ReplyAction).
+// The backend and the fake share it, so both refuse the same requests.
+func BusinessReplyAction(m Message, index int, actionID string) (CardAction, error) {
+	switch {
+	case m.FromMe:
+		return CardAction{}, fmt.Errorf("%w: reply to our own business card", ErrNotAllowed)
+	case m.Deleted || m.Kind == KindDeleted:
+		return CardAction{}, fmt.Errorf("%w: reply to a deleted business card", ErrNotAllowed)
+	case m.Edited:
+		return CardAction{}, fmt.Errorf("%w: an edited message has no business card", ErrInvalid)
+	}
+	return m.Card.ReplyAction(index, actionID)
+}
+
 // ReplyText is the text of the reply message sent for action a of a card
 // of format f, as the chat shows it: the label, and for list rows the row
 // description on a second line.
