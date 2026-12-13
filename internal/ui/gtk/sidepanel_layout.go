@@ -158,14 +158,21 @@ func newSidePanelArea(content gtk.Widgetter, p *sidePanelHost) *gtk.Box {
 	return area
 }
 
-// windowOf is the window holding w (nil when none).
+// windowOf is the window holding w (nil when none). The app's window is
+// a GtkApplicationWindow: gotk4 casts it to *gtk.ApplicationWindow, not
+// *gtk.Window.
 func windowOf(w gtk.Widgetter) *gtk.Window {
 	root := gtk.BaseWidget(w).Root()
 	if root == nil {
 		return nil
 	}
-	win, _ := root.Cast().(*gtk.Window)
-	return win
+	switch win := root.Cast().(type) {
+	case *gtk.Window:
+		return win
+	case *gtk.ApplicationWindow:
+		return &win.Window
+	}
+	return nil
 }
 
 // sameObject reports whether a and b are the same GObject.

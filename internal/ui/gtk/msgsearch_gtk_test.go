@@ -771,6 +771,44 @@ func gtkClick(t *testing.T, root gtk.Widgetter, label string) {
 	found.Emit("clicked")
 }
 
+// Closing the search panel with the focus in it (Escape, ×, the header
+// toggle) gives the focus to the composer, not to nothing.
+func TestSearchPanelCloseKeepsKeyboardFocus(t *testing.T) {
+	fastSearch(t)
+	composer := func(u *ui) bool {
+		f := u.window.Focus()
+		return f != nil && sameObject(f, u.chatView.input.view)
+	}
+	closeWith := func(name string, close func(u *ui)) []uiStep {
+		return []uiStep{
+			{"open for " + name, func(u *ui) bool {
+				if searchPanelIn(u) == nil && !messageSearchShortcut(u.c.Host()) {
+					return false
+				}
+				return searchPanelIn(u).field.IsFocus()
+			}},
+			{name, func(u *ui) bool { close(u); return true }},
+			{"composer focused after " + name, func(u *ui) bool { return searchPanelIn(u) == nil && composer(u) }},
+		}
+	}
+	runUISteps(t, newSearchUIBackend(), Options{}, steps(
+		stepLoaded,
+		stepOpen(searchChat),
+		closeWith("escape", func(u *ui) {
+			if !u.escape() {
+				failf("Escape closed nothing")
+			}
+		}),
+		closeWith("close button", func(u *ui) {
+			header := gtk.BaseWidget(u.panel.root.FirstChild())
+			if !gtk.BaseWidget(header.FirstChild()).Activate() {
+				failf("no close button")
+			}
+		}),
+		closeWith("header toggle", func(u *ui) { headerSearchButton(u).Emit("clicked") }),
+	)...)
+}
+
 func TestSearchEscapeOrder(t *testing.T) {
 	fastSearch(t)
 	runUISteps(t, newSearchUIBackend(), Options{}, steps(

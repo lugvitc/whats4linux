@@ -544,6 +544,7 @@ func (u *ui) build() {
 	// The side panel sits right of the chat view inside the content pane,
 	// or over its right edge when both do not fit (sidepanel_layout.go).
 	u.panel = newSidePanelHost()
+	u.panel.refocus = u.chatView.focusAfterPanel
 	contentArea := newSidePanelArea(u.content, u.panel)
 
 	gtk.BaseWidget(u.sidebar.Root).SetSizeRequest(sidebarMinWidth, -1)

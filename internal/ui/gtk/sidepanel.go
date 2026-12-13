@@ -29,6 +29,11 @@ type sidePanelHost struct {
 	// A cover moved the focus from prevFocus (in the content) to
 	// coverFocus (in the panel); both nil otherwise (sidepanel_layout.go).
 	prevFocus, coverFocus gtk.Widgetter
+	// refocus (nil = none) takes the keyboard focus when a panel beside
+	// the content closes with the focus inside it, which would otherwise
+	// be left on hidden widgets. A covering panel needs none: the content
+	// takes it back when it shows again (chatview_map.go).
+	refocus func()
 }
 
 // iconSidePanelClose is the header's close mark (×, WhatsApp Web's panel
@@ -89,6 +94,7 @@ func (p *sidePanelHost) close(id string) bool {
 	if p.cur == nil || (id != "" && p.cur.ID != id) {
 		return false
 	}
+	refocus := !p.overlaid() && p.hasFocus()
 	cur := p.cur
 	p.cur = nil
 	p.root.SetVisible(false)
@@ -96,7 +102,20 @@ func (p *sidePanelHost) close(id string) bool {
 	if cur.OnClose != nil {
 		cur.OnClose()
 	}
+	if refocus && p.refocus != nil {
+		p.refocus()
+	}
 	return true
+}
+
+// hasFocus reports whether the window's keyboard focus is in the panel.
+func (p *sidePanelHost) hasFocus() bool {
+	win := windowOf(p.root)
+	if win == nil {
+		return false
+	}
+	f := win.Focus()
+	return f != nil && (sameObject(f, p.root) || gtk.BaseWidget(f).IsAncestor(p.root))
 }
 
 // id is the open panel's ID ("" = none).
