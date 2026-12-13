@@ -171,8 +171,11 @@ func TestTabSwitchRefocusFallbacks(t *testing.T) {
 			return &probeTab{root: gtk.NewLabel(id)}
 		}})
 	}
+	registerSidebarTab(SidebarTabSpec{ID: "scroll", Label: "scroll", Order: 20, New: func(*Host) SidebarTab {
+		return &scrollTab{}
+	}})
 	lone, _ := newTestSidebar(t, newSidebarBackend())
-	lone.refocus(nil) // no window: nothing to do
+	lone.refocus(nil, 0) // no window: nothing to do
 
 	s, _ := newTestSidebar(t, newSidebarBackend())
 	s.SetChats([]model.Chat{{ID: "a@s.whatsapp.net", Name: "Alice"}, {ID: "b@s.whatsapp.net", Name: "Bob"}})
@@ -223,4 +226,53 @@ func TestTabSwitchRefocusFallbacks(t *testing.T) {
 	if !isFocus(win, pill("other")) {
 		t.Fatalf("focus on %s, want the other pill", focusName(win))
 	}
+
+	// The old page held the focus: GtkStack moves it into the new page
+	// (here a focusable scrolled window, like a welcome pane's), which
+	// is placed like a hidden focus: the pill that switched, else the
+	// tab's pill (its page has nothing else).
+	focusChatList := func() {
+		t.Helper()
+		s.ShowTab(tabChats)
+		pumpFor(20 * time.Millisecond)
+		s.view.GrabFocus()
+		pumpFor(20 * time.Millisecond)
+	}
+	focusChatList()
+	s.showTab("scroll", pill("scroll"))
+	if f := win.Focus(); f == nil || !gtk.BaseWidget(f).Mapped() || isFocus(win, pill("scroll")) {
+		t.Fatalf("the stack did not move the focus into the page: %s", focusName(win))
+	}
+	pumpFor(20 * time.Millisecond)
+	if !isFocus(win, pill("scroll")) {
+		t.Fatalf("focus on %s, want the scroll pill", focusName(win))
+	}
+	focusChatList()
+	s.ShowTab("scroll")
+	pumpFor(20 * time.Millisecond)
+	if !isFocus(win, pill("scroll")) {
+		t.Fatalf("focus on %s, want the scroll pill", focusName(win))
+	}
+	// A focus the caller set after the switch stays.
+	focusChatList()
+	s.ShowTab("scroll")
+	pill("bare").GrabFocus()
+	pumpFor(20 * time.Millisecond)
+	if !isFocus(win, pill("bare")) {
+		t.Fatalf("focus on %s, want the bare pill", focusName(win))
+	}
 }
+
+// scrollTab is a tab whose page is a focusable scrolled window around
+// a text (minsize.go's vScrollable welcome panes).
+type scrollTab struct{ root *gtk.ScrolledWindow }
+
+func (p *scrollTab) Root() gtk.Widgetter {
+	if p.root == nil {
+		p.root = vScrollable(gtk.NewLabel("welcome"))
+	}
+	return p.root
+}
+func (p *scrollTab) Shown()        {}
+func (p *scrollTab) Hidden()       {}
+func (p *scrollTab) Filter(string) {}
