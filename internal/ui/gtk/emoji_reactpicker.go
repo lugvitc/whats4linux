@@ -60,7 +60,7 @@ func registerReactions() {
 	registerEventHandler(model.EventLoggedOut, reactPickerKey, func(h *Host, _ model.Event) {
 		if p, ok := h.Ext(reactPickerKey, nil).(*reactionPicker); ok {
 			p.detach()
-			p.focus = focusReturn{} // drops the widgets it holds
+			p.focus.drop() // drops the widgets it holds
 		}
 	})
 	registerScreenshotAction(shotReactQuick, func(h *Host, done func(error)) { shotReact(h, false, done) })
@@ -359,7 +359,9 @@ func closeReactionPicker(h *Host) {
 func (p *reactionPicker) isOpen() bool { return p.pop != nil && p.pop.IsVisible() }
 
 func (p *reactionPicker) open(anchor gtk.Widgetter, chatID string, m model.Message) {
-	if !p.isOpen() { // moving to another message keeps the first focus
+	if p.isOpen() { // moving to another message keeps the first focus
+		p.focus.retarget(anchor)
+	} else {
 		p.focus.capture(anchor)
 	}
 	p.detach()
@@ -502,9 +504,13 @@ func (q *quickReactPart) Bind(b BubbleBinding) bool {
 }
 
 func (q *quickReactPart) Unbind() {
-	if p, ok := q.h.Ext(reactPickerKey, nil).(*reactionPicker); ok && p.anchor != nil &&
-		coreglib.InternObject(p.anchor).Native() == coreglib.InternObject(q.btn).Native() {
-		p.close()
+	if p, ok := q.h.Ext(reactPickerKey, nil).(*reactionPicker); ok {
+		// The button shows another message next: the focus does not go
+		// back to it.
+		p.focus.forget(q.btn)
+		if p.anchor != nil && coreglib.InternObject(p.anchor).Native() == coreglib.InternObject(q.btn).Native() {
+			p.close()
+		}
 	}
 	q.b, q.ok = BubbleBinding{}, false
 }
