@@ -88,7 +88,8 @@ func NewLoginView(c *Context) *LoginView {
 	outer.SetHAlign(gtk.AlignFill)
 	outer.SetVAlign(gtk.AlignFill)
 	outer.Append(card)
-	l.Root = outer
+	// The card scrolls in a window smaller than it (minsize.go).
+	l.Root = shrinkable(outer, gtk.PolicyAutomatic, gtk.PolicyAutomatic)
 	return l
 }
 

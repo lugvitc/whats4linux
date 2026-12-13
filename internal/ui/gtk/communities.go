@@ -508,8 +508,9 @@ func tabButton(label string, f func()) *gtk.Button {
 	return b
 }
 
-// tabStatusBox stacks children centred at the top of the tab.
-func tabStatusBox(children ...gtk.Widgetter) *gtk.Box {
+// tabStatusBox stacks children centred at the top of the tab; they scroll
+// in a short window (minsize.go).
+func tabStatusBox(children ...gtk.Widgetter) *gtk.ScrolledWindow {
 	box := gtk.NewBox(gtk.OrientationVertical, 12)
 	box.AddCSSClass("tab-status-box")
 	box.SetVAlign(gtk.AlignStart)
@@ -517,5 +518,5 @@ func tabStatusBox(children ...gtk.Widgetter) *gtk.Box {
 	for _, c := range children {
 		box.Append(c)
 	}
-	return box
+	return vScrollable(box)
 }

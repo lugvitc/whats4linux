@@ -203,10 +203,7 @@ func TestGalleryTabsLoad(t *testing.T) {
 			}
 			return true
 		}},
-		uiStep{"links bound", func(u *ui) bool {
-			return hasLabel(pageOf(u).views[model.GalleryLinks].root, "Recycling schedule 2026") &&
-				hasLabel(pageOf(u).views[model.GalleryLinks].root, "council.example.gov")
-		}},
+		linksBound(),
 		uiStep{"docs tab", func(u *ui) bool { pageOf(u).tabs[model.GalleryDocs].SetActive(true); return true }},
 		uiStep{"docs settled", func(u *ui) bool { return pageOf(u).settled(model.GalleryDocs) }},
 		uiStep{"docs", func(u *ui) bool {
@@ -1053,4 +1050,23 @@ func TestGalleryBackRow(t *testing.T) {
 			return true
 		}},
 	)...)
+}
+
+// linksBound waits until the rows of two links have been bound. Rows
+// below a short window (the compositor may grant less than the list) are
+// bound once scrolled to: the step scrolls down a page while waiting.
+func linksBound() uiStep {
+	seen := map[string]bool{}
+	return uiStep{"links bound", func(u *ui) bool {
+		v := pageOf(u).views[model.GalleryLinks]
+		for _, l := range []string{"Recycling schedule 2026", "council.example.gov"} {
+			seen[l] = seen[l] || hasLabel(v.root, l)
+		}
+		if seen["Recycling schedule 2026"] && seen["council.example.gov"] {
+			return true
+		}
+		a := v.scroll.VAdjustment()
+		a.SetValue(min(a.Value()+a.PageSize()/2, a.Upper()-a.PageSize()))
+		return false
+	}}
 }
