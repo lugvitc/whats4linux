@@ -229,31 +229,35 @@ func jpegProgressive(data []byte) bool {
 	return false
 }
 
-// Bytes per source pixel libjpeg keeps for a progressive JPEG: 16-bit
-// coefficients of every component (4:4:4 worst case).
-const costJPEGCoefficients = 6
+// jpegMemorySlack is libjpeg's fixed working memory on top of jpegCost
+// (tables, colour conversion, marker buffers) allowed in a decode.
+const jpegMemorySlack = 1 << 20
 
-// jpegDecodeCost estimates a JPEG decode for k's box (decodeJPEGFor): the
-// DCT-scaled RGBA, the box's RGBA, libjpeg's row buffers and, for a
-// progressive file, its coefficients. A CMYK/YCCK file (decoded by
-// image/jpeg at full size) costs what decodeCost says for a JPEG.
+// jpegDecodeCost estimates a JPEG decode for k's box (decodeJPEGFor); see
+// jpegCost. A CMYK/YCCK file (decoded by image/jpeg at full size) costs
+// what decodeCost says for a JPEG.
 func jpegDecodeCost(in jpegInput, k textureKey) (int64, error) {
-	w, h, err := in.size()
+	info, err := in.info()
 	switch {
 	case errors.Is(err, imaging.ErrUnsupported):
-		return int64(w) * int64(h) * costJPEG, checkSize(w, h, defaultLimits)
+		return int64(info.Width) * int64(info.Height) * costJPEG, checkSize(info.Width, info.Height, defaultLimits)
 	case err != nil:
 		return 0, fmt.Errorf("%w: %v", ErrUnsupportedImage, err)
 	}
-	if err := checkSize(w, h, defaultLimits); err != nil {
+	if err := checkSize(info.Width, info.Height, defaultLimits); err != nil {
 		return 0, err
 	}
-	bw, bh := max(k.W, 1), max(k.H, 1)
-	minW, minH := jpegNeed(w, h, bw, bh, k.Fit, jpegOrientation(in.meta()))
-	_, ow, oh := imaging.JPEGScaledSize(w, h, minW, minH)
-	cost := int64(ow)*int64(oh)*4 + int64(min(ow, bw))*int64(min(oh, bh))*4*2 + int64(w)*64
-	if jpegProgressive(in.meta()) {
-		cost += int64(w) * int64(h) * costJPEGCoefficients
-	}
-	return cost, nil
+	return jpegCost(info, jpegOrientation(in.meta()), k.W, k.H, k.Fit), nil
+}
+
+// jpegCost is the memory of decoding a JPEG for a box: the DCT-scaled RGBA
+// (full size for a lossless file), the box's RGBA (and an oriented copy),
+// libjpeg's row buffers and the whole-image coefficients a multi-scan
+// file keeps (read from the headers by libjpeg, wherever the frame header
+// is).
+func jpegCost(info imaging.JPEGInfo, orient, boxW, boxH int, fit fitMode) int64 {
+	bw, bh := max(boxW, 1), max(boxH, 1)
+	minW, minH := jpegNeed(info.Width, info.Height, bw, bh, fit, orient)
+	_, ow, oh := info.ScaledSize(minW, minH)
+	return int64(ow)*int64(oh)*4 + int64(min(ow, bw))*int64(min(oh, bh))*4*2 + int64(info.Width)*64 + info.CoefBytes
 }

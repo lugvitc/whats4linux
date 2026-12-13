@@ -21,6 +21,9 @@ const (
 	thumbnailMaxSourceBytes = 8 << 20
 	thumbnailMaxPixels      = 4096 * 4096
 	thumbnailJPEGQuality    = 60
+	// thumbnailMaxJPEGMemory bounds libjpeg's working memory: the
+	// coefficients of a 16 MP progressive 4:4:4 file are 96 MB.
+	thumbnailMaxJPEGMemory = 128 << 20
 )
 
 // thumbnailUnavailable is stored when generation failed so GetThumbnail
@@ -70,13 +73,16 @@ func thumbnailOf(data []byte, mime string) []byte {
 // decodeForThumbnail decodes data for a thumbnail (nil when it cannot).
 func decodeForThumbnail(data []byte) image.Image {
 	if bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}) {
-		w, h, err := imaging.JPEGSize(data)
+		info, err := imaging.JPEGInfoOf(data)
 		if err == nil {
-			if int64(w)*int64(h) > thumbnailMaxPixels {
+			if int64(info.Width)*int64(info.Height) > thumbnailMaxPixels {
 				return nil
 			}
-			tw, th := thumbnailFit(w, h)
-			img, err := imaging.DecodeJPEGScaledLimit(data, tw, th, thumbnailMaxPixels)
+			tw, th := thumbnailFit(info.Width, info.Height)
+			img, err := imaging.DecodeJPEGScaledLimit(data, tw, th, imaging.Limits{
+				MaxPixels: thumbnailMaxPixels,
+				MaxMemory: thumbnailMaxJPEGMemory,
+			})
 			if err == nil {
 				return img
 			}

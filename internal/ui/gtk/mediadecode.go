@@ -151,18 +151,20 @@ func (in jpegInput) meta() []byte {
 	return in.data
 }
 
-func (in jpegInput) size() (int, int, error) {
+// info reads the headers (libjpeg reads up to the first scan, from the
+// file when streaming: a frame header past the head is found too).
+func (in jpegInput) info() (imaging.JPEGInfo, error) {
 	if in.f != nil {
-		return imaging.JPEGFileSize(in.f)
+		return imaging.JPEGFileInfo(in.f)
 	}
-	return imaging.JPEGSize(in.data)
+	return imaging.JPEGInfoOf(in.data)
 }
 
-func (in jpegInput) decode(minW, minH int, maxPixels int64) (*image.RGBA, error) {
+func (in jpegInput) decode(minW, minH int, lim imaging.Limits) (*image.RGBA, error) {
 	if in.f != nil {
-		return imaging.DecodeJPEGFileScaledLimit(in.f, minW, minH, maxPixels)
+		return imaging.DecodeJPEGFileScaledLimit(in.f, minW, minH, lim)
 	}
-	return imaging.DecodeJPEGScaledLimit(in.data, minW, minH, maxPixels)
+	return imaging.DecodeJPEGScaledLimit(in.data, minW, minH, lim)
 }
 
 // decodeFile decodes the image file at path into boxW×boxH device pixels;
@@ -240,19 +242,24 @@ func decodeBytes(data []byte, boxW, boxH int, fit fitMode, lim decodeLimits) (ou
 // it with its EXIF orientation. imaging.ErrUnsupported (CMYK/YCCK) asks
 // the caller to fall back to image/jpeg.
 func decodeJPEGFor(in jpegInput, boxW, boxH int, fit fitMode, lim decodeLimits) (image.Image, int, error) {
-	w, h, err := in.size()
+	info, err := in.info()
 	switch {
 	case errors.Is(err, imaging.ErrUnsupported):
 		return nil, 0, err
 	case err != nil:
 		return nil, 0, fmt.Errorf("%w: %v", ErrUnsupportedImage, err)
 	}
-	if err := checkSize(w, h, lim); err != nil {
+	if err := checkSize(info.Width, info.Height, lim); err != nil {
 		return nil, 0, err
 	}
 	orient := jpegOrientation(in.meta())
-	minW, minH := jpegNeed(w, h, boxW, boxH, fit, orient)
-	img, err := in.decode(minW, minH, lim.MaxSourcePixels)
+	minW, minH := jpegNeed(info.Width, info.Height, boxW, boxH, fit, orient)
+	// libjpeg may use what the decode is costed at (and reserved in the
+	// budget), no more: headers claiming more than the data holds fail.
+	img, err := in.decode(minW, minH, imaging.Limits{
+		MaxPixels: lim.MaxSourcePixels,
+		MaxMemory: jpegCost(info, orient, boxW, boxH, fit) + jpegMemorySlack,
+	})
 	switch {
 	case errors.Is(err, imaging.ErrUnsupported):
 		return nil, 0, err

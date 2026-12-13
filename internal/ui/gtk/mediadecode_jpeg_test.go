@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/lugvitc/whats4linux/internal/imaging"
 )
 
 // quadrantJPEG is a w×h JPEG with four coloured quadrants.
@@ -133,9 +135,11 @@ func TestJPEGDecodeCostFollowsBox(t *testing.T) {
 	if err != nil || full < 4000*3000*4 {
 		t.Errorf("full-size estimate %d %v", full, err)
 	}
-	prog, err := jpegDecodeCost(jpegInput{data: mediaTestdata(t, "progressive.jpg")}, textureKey{W: 32, H: 16, Fit: fitCover})
-	if err != nil || prog < 64*32*6 {
-		t.Errorf("progressive estimate %d %v", prog, err)
+	progData := mediaTestdata(t, "progressive.jpg")
+	info, _ := imaging.JPEGInfoOf(progData)
+	prog, err := jpegDecodeCost(jpegInput{data: progData}, textureKey{W: 32, H: 16, Fit: fitCover})
+	if err != nil || info.CoefBytes == 0 || prog < info.CoefBytes {
+		t.Errorf("progressive estimate %d %v (coefficients %d)", prog, err, info.CoefBytes)
 	}
 	if _, err := jpegDecodeCost(jpegInput{data: []byte{0xFF, 0xD8, 0xFF}}, textureKey{W: 8, H: 8}); !errors.Is(err, ErrUnsupportedImage) {
 		t.Errorf("bad header: %v", err)
@@ -238,5 +242,66 @@ func TestDecodeRequestJPEGOrientationAndCMYK(t *testing.T) {
 	}
 	if _, err := decodeRequest(textureKey{Path: bad, W: 8, H: 8}); !errors.Is(err, ErrUnsupportedImage) {
 		t.Fatalf("bad jpeg: %v", err)
+	}
+}
+
+// withLateFrame puts five 64 KiB APP2 segments between SOI and the rest:
+// the frame header (SOF2 of a progressive file) lands past the 256 KiB
+// head the loader reads to sniff a file.
+func withLateFrame(t *testing.T, data []byte) []byte {
+	t.Helper()
+	out := append([]byte(nil), data[:2]...)
+	seg := make([]byte, 65533)
+	for range 5 {
+		out = append(out, 0xFF, 0xE2, 0xFF, 0xFF)
+		out = append(out, seg...)
+	}
+	return append(out, data[2:]...)
+}
+
+// A progressive file whose frame header comes late is still costed with
+// its coefficients (libjpeg reads the headers; a head-only scan for SOF2
+// missed it and under-reserved the budget).
+func TestJPEGDecodeCostLateFrame(t *testing.T) {
+	data := withLateFrame(t, mediaTestdata(t, "progressive.jpg"))
+	if len(data) <= mediaHeadBytes {
+		t.Fatal("frame header not past the head")
+	}
+	p := filepath.Join(t.TempDir(), "late.jpg")
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	info, err := imaging.JPEGFileInfo(f)
+	if err != nil || info.CoefBytes == 0 {
+		t.Fatalf("info %+v %v", info, err)
+	}
+	cost, err := jpegDecodeCost(jpegInput{f: f, head: data[:mediaHeadBytes]}, textureKey{W: 32, H: 16, Fit: fitCover})
+	if err != nil || cost < info.CoefBytes {
+		t.Errorf("cost %d %v, want ≥ the %d coefficient bytes", cost, err, info.CoefBytes)
+	}
+	if r, err := decodeRequest(textureKey{Path: p, W: 32, H: 16, Fit: fitCover}); err != nil || r.Img.W != 32 {
+		t.Errorf("decode: %v", err)
+	}
+}
+
+// libjpeg may not use more than the decode reserved: a file whose headers
+// claim far more than its data (3000×16383 progressive: ~150 MB of
+// coefficients) is refused within the budget instead of allocating it.
+func TestDecodeJPEGBombWithinBudget(t *testing.T) {
+	data := bytes.Clone(mediaTestdata(t, "progressive.jpg"))
+	i := bytes.Index(data, []byte{0xFF, 0xC2})
+	data[i+5], data[i+6], data[i+7], data[i+8] = 0x3F, 0xFF, 0x0B, 0xB8
+	p := filepath.Join(t.TempDir(), "bomb.jpg")
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withBudget(t, 64<<20)
+	if _, err := decodeRequest(textureKey{Path: p, W: 64, H: 64, Fit: fitCover}); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("bomb over the budget: %v", err)
 	}
 }
