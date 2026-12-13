@@ -50,6 +50,7 @@ func (a *senderAvatar) set(jid string) {
 	if c == nil || c.Backend == nil || c.Post == nil || jid == "" {
 		return
 	}
+	px := avatarPx(senderAvatarSize, a.root.ScaleFactor())
 	go func() {
 		path, err := c.Backend.AvatarPath(c.Ctx, jid)
 		if err != nil || path == "" {
@@ -58,7 +59,7 @@ func (a *senderAvatar) set(jid string) {
 			}
 			return
 		}
-		img, err := decodeAvatar(path)
+		e, err := avatars.get(path, px)
 		if err != nil {
 			log.Printf("sender avatar %s: %v", jid, err)
 			return
@@ -69,7 +70,7 @@ func (a *senderAvatar) set(jid string) {
 			}
 			a.image = gtk.NewImage()
 			a.image.SetPixelSize(senderAvatarSize)
-			a.image.SetFromPaintable(rgbaTexture(img))
+			a.image.SetFromPaintable(texPaintable(e.texture()))
 			a.icon.SetVisible(false)
 			a.root.Append(a.image)
 		})
