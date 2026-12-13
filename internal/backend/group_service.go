@@ -349,7 +349,7 @@ func (b *Backend) GroupDetails(ctx context.Context, chatID string) (model.GroupI
 		if info.SelfIsMember {
 			joined.setSince(id, true, snap) // back in (another device joined)
 		}
-		b.storeRename(id, gi)
+		b.storeGroupMeta(id, gi, true)
 		b.cacheGroup(cache, id, gi, info)
 		b.warmRoster(id, gi, info) // M3's roster shares the fetch
 		return info, nil
@@ -382,14 +382,43 @@ func (b *Backend) fetchGroupInfo(ctx context.Context, j types.JID) (*types.Group
 	return gi, err
 }
 
-// storeRename stores gi's name (and community links) when the stored chat
-// name differs, then publishes EventChatUpdate.
-func (b *Backend) storeRename(id string, gi *types.GroupInfo) {
-	name := validUTF8(gi.Name)
-	if name == "" || name == b.storedName(id) {
+// storeGroupMeta stores gi's name (unless withName is false) and community
+// links (parent, parent flag, announcement flag) when they add to the
+// stored chat row, then
+// publishes EventChatUpdate. Rows from history sync lack the links,
+// which the send guard needs for announcement groups
+// (storedAnnouncement). Links the fetch does not carry keep the stored
+// ones (a group sync stores the complete links), and an empty name keeps
+// the stored name. A group without a stored row is stored only with a
+// name.
+func (b *Backend) storeGroupMeta(id string, gi *types.GroupInfo, withName bool) {
+	name := ""
+	if withName {
+		name = validUTF8(gi.Name)
+	}
+	c, err := b.st().Chat(id)
+	if err != nil {
+		if name != "" && errors.Is(err, store.ErrNotFound) {
+			b.storeGroup(id, name, gi.LinkedParentJID, gi.IsParent, gi.IsDefaultSubGroup)
+			b.publishChatUpdate(id)
+		}
 		return
 	}
-	b.storeGroup(id, name, gi.LinkedParentJID, gi.IsParent, gi.IsDefaultSubGroup)
+	parent := gi.LinkedParentJID
+	if parent.IsEmpty() && c.ParentJID != "" {
+		if p, perr := types.ParseJID(c.ParentJID); perr == nil {
+			parent = p
+		}
+	}
+	isParent, isDefaultSub := c.IsParent || gi.IsParent, c.IsDefaultSub || gi.IsDefaultSubGroup
+	parentStr := ""
+	if !parent.IsEmpty() {
+		parentStr = parent.String()
+	}
+	if (name == "" || name == c.Name) && parentStr == c.ParentJID && isParent == c.IsParent && isDefaultSub == c.IsDefaultSub {
+		return
+	}
+	b.storeGroup(id, name, parent, isParent, isDefaultSub)
 	b.publishChatUpdate(id)
 }
 

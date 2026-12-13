@@ -260,6 +260,9 @@ func (b *Backend) fetchRoster(s *session, j types.JID) (groupRoster, error) {
 		if info.SelfIsMember {
 			joinedOf(s).setSince(id, true, snap)
 		}
+		if b.cur() == s {
+			b.storeGroupMeta(id, gi, false) // community links for the send guard
+		}
 		b.cacheGroup(adminsOf(s), id, gi, info) // admin keys + disappearing timer too
 		return rosterOf(gi, info, b.clock()), nil
 	case errors.Is(err, whatsmeow.ErrNotInGroup):
