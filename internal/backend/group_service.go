@@ -337,8 +337,13 @@ func (b *Backend) GroupDetails(ctx context.Context, chatID string) (model.GroupI
 		return info, nil
 	}
 	joined := joinedOf(s)
-	snap := joined.snapshot() // a join/leave event during the fetch wins
-	gi, err := cache.fetchOnce(ctx, id, func(ctx context.Context) (*types.GroupInfo, error) { return b.fetchGroupInfo(ctx, j) })
+	// The snapshot is the shared fetch's, taken as it starts: a join/leave
+	// event during the fetch wins for every caller sharing its answer.
+	gi, snap, err := cache.fetchOnce(ctx, id, func(ctx context.Context) (*types.GroupInfo, uint64, error) {
+		snap := joined.snapshot()
+		gi, err := b.fetchGroupInfo(ctx, j)
+		return gi, snap, err
+	})
 	switch {
 	case err == nil:
 		info := b.groupInfoFrom(gi)
