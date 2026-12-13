@@ -1,0 +1,205 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/lugvitc/whats4linux/internal/fake"
+	"github.com/lugvitc/whats4linux/internal/model"
+	"go.mau.fi/whatsmeow/types"
+)
+
+// blockLoaded installs a loaded blocklist holding the given PN JIDs.
+func blockLoaded(t *testing.T, b *Backend, pns ...string) {
+	t.Helper()
+	pairs := make([]string, 0, 2*len(pns))
+	for _, pn := range pns {
+		pairs = append(pairs, "", pn)
+	}
+	set, dhash := blockSet(blockList("h", pairs...), b.canon)
+	blocksOf(b.cur()).replace(set, dhash)
+}
+
+// seedCard stores a business card message (a reply button "yes") in chat.
+func seedCard(t *testing.T, b *Backend, chat, id string) {
+	t.Helper()
+	seedRow(t, b, model.Message{ID: id, ChatID: chat, SenderID: actPeer, At: t0, Kind: model.KindText, Text: "card", Status: model.StatusRead})
+	card := model.BusinessCard{Format: model.CardButtons, Actions: []model.CardAction{{Kind: model.ActionReply, Label: "Yes", ID: "yes"}}}
+	if err := b.st().SaveBusinessCard(chat, id, card); err != nil {
+		t.Fatal(err)
+	}
+	drain(b)
+}
+
+// TestBusinessReplyChatKinds pins M2: replies go only to direct chats
+// (phone number or LID) and groups; never to channels, status, broadcast
+// lists or a community's parent group.
+func TestBusinessReplyChatKinds(t *testing.T) {
+	b, _, sends, _ := newBizFake(t)
+	ctx := context.Background()
+	const parent = "120363000000000099@g.us"
+	b.storeGroup(parent, "Community", types.EmptyJID, true, false)
+	for _, chat := range []string{"123456@newsletter", "status@broadcast", "1700000000@broadcast", parent, "1@bot"} {
+		seedCard(t, b, chat, "m1")
+		if _, err := b.SendBusinessReply(ctx, chat, "m1", 0, "yes"); !errors.Is(err, model.ErrNotAllowed) {
+			t.Errorf("%s: %v, want ErrNotAllowed", chat, err)
+		}
+	}
+	if n := len(sends.all()); n != 0 {
+		t.Fatalf("refused replies sent %d messages", n)
+	}
+	// Groups (plan §6), direct and LID chats still take replies.
+	seedCard(t, b, actGroup, "g1")
+	if _, err := b.SendBusinessReply(ctx, actGroup, "g1", 0, "yes"); err != nil {
+		t.Fatalf("group reply: %v", err)
+	}
+	seedCard(t, b, "4242@lid", "l1")
+	if _, err := b.SendBusinessReply(ctx, "4242@lid", "l1", 0, "yes"); err != nil {
+		t.Fatalf("LID reply: %v", err)
+	}
+	if _, err := b.SendBusinessReply(ctx, fake.BusinessChatID, fake.BizMsgButtons, 0, "yes"); err != nil {
+		t.Fatalf("direct reply: %v", err)
+	}
+}
+
+// TestActionsRefuseBlockedChat pins M4: with the contact blocked, a
+// business reply, a reaction, an edit, a pin and a plain send are refused
+// locally (ErrNotAllowed) and nothing is sent; unblocked, they go out.
+func TestActionsRefuseBlockedChat(t *testing.T) {
+	b, _, sends, _ := newBizFake(t)
+	ctx := context.Background()
+	seed(t, b, actDM, actDM, "d1", time.Now().Add(-time.Hour), "theirs")
+	seedRow(t, b, ownRow(actDM, "o1", t0.Add(-time.Minute), "mine"))
+	drain(b)
+	blockLoaded(t, b, actDM, fake.BusinessChatID)
+	try := func() map[string]error {
+		_, reply := b.SendBusinessReply(ctx, fake.BusinessChatID, fake.BizMsgButtons, 0, "yes")
+		_, edit := b.EditMessage(ctx, actDM, "o1", "edited")
+		_, send := b.SendText(ctx, actDM, "hi")
+		_, with := b.SendTextWith(ctx, actDM, "hi", model.SendOptions{QuotedID: "d1"})
+		return map[string]error{
+			"reply": reply, "react": b.React(ctx, actDM, "d1", "👍"), "edit": edit,
+			"pin": b.PinMessage(ctx, actDM, "d1", true), "send": send, "send with": with,
+		}
+	}
+	for name, err := range try() {
+		if !errors.Is(err, model.ErrNotAllowed) {
+			t.Errorf("blocked %s: %v", name, err)
+		}
+	}
+	if n := len(sends.all()); n != 0 {
+		t.Fatalf("blocked chat got %d sends", n)
+	}
+	if evs := drain(b); len(evs) != 0 {
+		t.Fatalf("refusals published %+v", evs)
+	}
+	// The LID form of a blocked contact is refused too.
+	if lid, ok := lidForPN(b.ctx, b.lidMap(), jid(actPeer)); ok {
+		blockLoaded(t, b, actPeer)
+		if err := b.React(ctx, lid.String(), "x", "👍"); !errors.Is(err, model.ErrNotAllowed) {
+			t.Errorf("blocked LID chat: %v", err)
+		}
+	}
+	blockLoaded(t, b)
+	for name, err := range try() {
+		if err != nil {
+			t.Errorf("unblocked %s: %v", name, err)
+		}
+	}
+}
+
+// TestActionsRefuseLeftGroup pins M4 for groups: a group the joined set
+// knows we left refuses replies, reactions, edits, pins and sends.
+func TestActionsRefuseLeftGroup(t *testing.T) {
+	b, _, sends, _ := newBizFake(t)
+	ctx := context.Background()
+	seedCard(t, b, actGroup, "g1")
+	seedRow(t, b, ownRow(actGroup, "o1", t0.Add(-time.Minute), "mine"))
+	drain(b)
+	joinedOf(b.cur()).set(actGroup, false)
+	_, reply := b.SendBusinessReply(ctx, actGroup, "g1", 0, "yes")
+	_, edit := b.EditMessage(ctx, actGroup, "o1", "edited")
+	_, send := b.SendText(ctx, actGroup, "hi")
+	for name, err := range map[string]error{
+		"reply": reply, "react": b.React(ctx, actGroup, "g1", "👍"), "edit": edit,
+		"pin": b.PinMessage(ctx, actGroup, "g1", true), "send": send,
+	} {
+		if !errors.Is(err, model.ErrNotAllowed) {
+			t.Errorf("left group %s: %v", name, err)
+		}
+	}
+	if n := len(sends.all()); n != 0 {
+		t.Fatalf("left group got %d sends", n)
+	}
+	// Back in the group: allowed again.
+	joinedOf(b.cur()).set(actGroup, true)
+	if err := b.React(ctx, actGroup, "o1", "👍"); err != nil {
+		t.Fatalf("rejoined: %v", err)
+	}
+}
+
+func TestGroupLeft(t *testing.T) {
+	b, _, _, _ := newBizFake(t)
+	s := b.cur()
+	const (
+		parent = "120363000000000099@g.us"
+		ann    = "120363000000000098@g.us"
+		other  = "120363000000000097@g.us"
+	)
+	if b.groupLeft(s, other) {
+		t.Fatal("unknown group (no sync yet) counts as left")
+	}
+	joinedOf(s).replace([]*types.GroupInfo{{JID: jid(actGroup)}})
+	if b.groupLeft(s, actGroup) || !b.groupLeft(s, other) {
+		t.Fatal("after a sync: listed = joined, absent = left")
+	}
+	// A community's announcement group may be missing from the list
+	// (L3): joined while the community row exists.
+	b.storeGroup(parent, "Community", types.EmptyJID, true, false)
+	b.storeGroup(ann, "Announcements", jid(parent), false, true)
+	if b.groupLeft(s, ann) {
+		t.Fatal("announcement group of a stored community counts as left")
+	}
+	joinedOf(s).set(ann, false) // we left it (event)
+	if !b.groupLeft(s, ann) {
+		t.Fatal("an explicit leave is ignored")
+	}
+	// An announcement group of a community we have no row for.
+	const orphan = "120363000000000096@g.us"
+	b.storeGroup(orphan, "Ann", jid("120363000000000095@g.us"), false, true)
+	if !b.groupLeft(s, orphan) {
+		t.Fatal("announcement group without its community row counts as joined")
+	}
+	if b.groupLeft(noSession, actGroup) {
+		t.Fatal("no session: left")
+	}
+}
+
+// TestBlockedSendLoadsList: a send before the blocklist was loaded loads
+// it first (the UI's lookup may still run); a load failure lets the send
+// through (the server decides).
+func TestBlockedSendLoadsList(t *testing.T) {
+	b, bf := newBlockFake(t, blockList("h", "", actDM))
+	sends := recordSends(bf.fakeWA)
+	ctx := context.Background()
+	if _, err := b.SendText(ctx, actDM, "hi"); !errors.Is(err, model.ErrNotAllowed) {
+		t.Fatalf("send before load: %v", err)
+	}
+	if !b.blocks().isLoaded() || len(sends.all()) != 0 {
+		t.Fatal("list not loaded or message sent")
+	}
+	// A failing load: allowed.
+	b2, bf2 := newBlockFake(t, nil)
+	bf2.setGet(func(context.Context, string) (*types.Blocklist, error) { return nil, errors.New("boom") })
+	sends2 := recordSends(bf2.fakeWA)
+	if _, err := b2.SendText(ctx, actDM, "hi"); err != nil || len(sends2.all()) != 1 {
+		t.Fatalf("send after failed load: %v (%d sends)", err, len(sends2.all()))
+	}
+	// A client without blocklist support: allowed.
+	b3, _, _, sends3 := newActionFake(t)
+	if _, err := b3.SendText(ctx, actDM, "hi"); err != nil || len(sends3.all()) != 1 {
+		t.Fatalf("send without blocklist support: %v", err)
+	}
+}

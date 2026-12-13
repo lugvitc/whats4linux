@@ -152,7 +152,8 @@ func (b *Backend) SendText(ctx context.Context, chatID, markup string) (model.Me
 // with EventMessageStatus. Receipts that race the acknowledgement find the
 // stored row, and a status never moves backwards. "@<number>" tokens in
 // the markup are sent as mentions (merged with out.Mentions), so the
-// returned entities include Mention entities.
+// returned entities include Mention entities. A contact we blocked or a
+// group we left is refused first (model.ErrNotAllowed: writeRefused).
 //
 // Performs network and disk I/O (uploads, send, store); never call it on
 // the GTK main thread.
@@ -168,6 +169,9 @@ func (b *Backend) Send(ctx context.Context, chatID string, out Outgoing) (model.
 	}
 	chat, err := parseJID(chatID)
 	if err != nil {
+		return model.Message{}, err
+	}
+	if err := b.writeRefused(ctx, client, chat); err != nil {
 		return model.Message{}, err
 	}
 	if len(out.Text) > maxTextBytes {

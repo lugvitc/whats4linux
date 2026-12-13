@@ -377,3 +377,16 @@ func TestReplyTextMatchesButton(t *testing.T) {
 		t.Fatalf("control-only label %+v", c.Actions[0])
 	}
 }
+
+func TestBusinessReplyChat(t *testing.T) {
+	for _, ok := range []string{"1@s.whatsapp.net", "1@lid", "120363@g.us", "1:2@s.whatsapp.net"} {
+		if err := BusinessReplyChat(ok); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"1@newsletter", "status@broadcast", "1700@broadcast", "1@bot", "1@g.us.x", "@g.us", "g.us", "", "1@"} {
+		if err := BusinessReplyChat(bad); !errors.Is(err, ErrNotAllowed) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}

@@ -57,6 +57,15 @@ func (j *joinedGroups) set(id string, member bool) {
 	j.ids[id] = member
 }
 
+// recorded reports our membership of id as a sync or an event recorded
+// it; ok is false when neither did (absent from a complete list too).
+func (j *joinedGroups) recorded(id string) (member, ok bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	member, ok = j.ids[id]
+	return member, ok
+}
+
 // state reports our membership of id; known is false when neither a sync
 // nor an event told.
 func (j *joinedGroups) state(id string) (member, known bool) {

@@ -12,6 +12,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/store"
 	"github.com/lugvitc/whats4linux/internal/textfmt"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -67,7 +68,8 @@ func (b *Backend) claimBusinessReply(chat, id string) (release func(), ok bool) 
 // the card. Errors wrap model.ErrInvalid (bad arguments, no card, not that
 // reply action), model.ErrNotFound (no such message in that chat) or
 // model.ErrNotAllowed (our own or a deleted card, a reply to the card
-// already in flight, a chat we may not send to). The reply goes through
+// already in flight; a channel, status, broadcast list or community
+// parent; a contact we blocked or a group we left). The reply goes through
 // Send's pipeline (pending echo, status, server time); the result carries
 // ReplyToID, ReplyToSender and Quote.
 // Performs network and disk I/O; never call it on the GTK main thread.
@@ -89,6 +91,9 @@ func (b *Backend) SendBusinessReply(ctx context.Context, chatID, messageID strin
 		return model.Message{}, err
 	}
 	id := chat.String()
+	if err := b.businessReplyChat(ctx, client, chat); err != nil {
+		return model.Message{}, err
+	}
 	card, media, err := b.storedCard(id, messageID)
 	if err != nil {
 		return model.Message{}, err
@@ -115,6 +120,23 @@ func (b *Backend) SendBusinessReply(ctx context.Context, chatID, messageID strin
 		m.Quote = quoteOf(card)
 	}
 	return m, err
+}
+
+// businessReplyChat refuses (model.ErrNotAllowed) a business reply in
+// chat unless it is a direct chat or a group (model.BusinessReplyChat)
+// that is not a community's parent group and that we may write to
+// (writeRefused: not blocked, not left).
+func (b *Backend) businessReplyChat(ctx context.Context, client waClient, chat types.JID) error {
+	id := chat.String()
+	if err := model.BusinessReplyChat(id); err != nil {
+		return err
+	}
+	if chat.Server == types.GroupServer {
+		if c, err := b.st().Chat(id); err == nil && (c.IsParent || c.Kind == model.ChatCommunity) {
+			return fmt.Errorf("%w: business reply in a community's parent group", model.ErrNotAllowed)
+		}
+	}
+	return b.writeRefused(ctx, client, chat)
 }
 
 // storedCard reads message id of chat with its media and its business

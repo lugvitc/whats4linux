@@ -158,6 +158,14 @@ func TestFakeBusinessReplyGuards(t *testing.T) {
 	if _, err := off.SendBusinessReply(bg, BusinessChatID, BizMsgButtons, 0, "yes"); !errors.Is(err, model.ErrOffline) {
 		t.Fatalf("offline: %v", err)
 	}
+	// A community's parent group takes no replies (M2).
+	const parent = "120363000000000777@g.us"
+	b.mu.Lock()
+	b.chats[parent] = &model.Chat{ID: parent, Kind: model.ChatCommunity, IsParent: true}
+	b.mu.Unlock()
+	if _, err := b.SendBusinessReply(bg, parent, BizMsgButtons, 0, "yes"); !errors.Is(err, model.ErrNotAllowed) {
+		t.Fatalf("community parent: %v", err)
+	}
 	_ = b.Close()
 	if _, err := b.SendBusinessReply(bg, BusinessChatID, BizMsgButtons, 0, "yes"); !errors.Is(err, ErrClosed) {
 		t.Fatalf("closed: %v", err)
