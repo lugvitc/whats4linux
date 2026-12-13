@@ -109,7 +109,9 @@ func (b *Backend) senderAliases(ctx context.Context, chat, sender string) ([]str
 // contact whose display name (contactName: full, first, push or business
 // name) contains term (folded, see model.FoldSearch): the contact's JID,
 // its canonical form and, for a phone number, its LID — a mention is
-// stored with the JID canonical when it arrived. Without a contact store
+// stored with the JID canonical when it arrived. Each distinct name is
+// folded once per call (a person is often stored under both its number
+// and its LID); blank names are skipped unfolded. Without a contact store
 // it returns nil; a failing one is logged (never the term) and ignored.
 func (b *Backend) mentionedBy(ctx context.Context, term string) []string {
 	cs := b.contactStore()
@@ -132,9 +134,15 @@ func (b *Backend) mentionedBy(ctx context.Context, term string) []string {
 			out = append(out, s)
 		}
 	}
+	hits := make(map[string]bool, len(all)) // name -> matches ft
 	for j, info := range all {
 		name := contactName(info)
-		if blankName(name) || !strings.Contains(model.FoldSearch(name), ft) {
+		hit, known := hits[name]
+		if !known {
+			hit = !blankName(name) && strings.Contains(model.FoldSearch(name), ft)
+			hits[name] = hit
+		}
+		if !hit {
 			continue
 		}
 		j = j.ToNonAD()
