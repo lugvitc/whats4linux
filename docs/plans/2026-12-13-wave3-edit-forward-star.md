@@ -91,3 +91,28 @@ expired, forward 0/1/5/6 chats, media vs text, score, star twice, incoming
 star unknown message, full sync), store (v5 -> v6 migration keeps data,
 idempotent reopen, star round trip, delete/merge), fake, GTK (menu
 visibility, edit banner flow, forward dialog limits, starred page).
+
+## Review fixes (REQUEST CHANGES on 995ecad..23ca5e9)
+
+- Edit outcome: the old text is restored only when the send provably never
+  left (`sendNeverLeft`: not ErrMessageTimedOut, a context error or a
+  DisconnectedError, which whatsmeow returns after the stanza was
+  written). Unknown outcomes keep the new text and return
+  `model.ErrUnconfirmed` (UI: edit ends, toast "Your edit may not have
+  reached everyone"). `store.RestoreText` reverts only while the text still
+  is the optimistic one, so a phone edit that arrived meanwhile wins. The
+  UI edit save has no own deadline (whatsmeow's send timeout, like normal
+  sends); `ErrExpired` cancels edit mode with its toast.
+- Forward media: schema v6 also adds `message_media.media_key_timestamp`
+  (v6 had not shipped). Media whose key (else message) is >= 14 days old
+  is re-uploaded before forwarding (local cache when the hash matches,
+  else whatsmeow Download), once for all targets; a CDN 403/404/410 is
+  `model.ErrExpired` ("Media expired"). Dialog send deadline 5 minutes.
+- Forwarded mentions use the JID the text's digits name (LID digits from
+  LID-addressed groups are sent as `<digits>@lid`).
+- ForwardMessage returns every stored copy (failed ones as StatusFailed);
+  the dialog closes once any copy was stored (no per-message retry exists
+  yet: failed copies show "Not sent").
+- Revoking a message deletes its star row locally (no mutation), and a
+  replayed star does not star a revoked message. Known limit noted at
+  `onStar`: a full app-state sync cannot clear stars removed elsewhere.
