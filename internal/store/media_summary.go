@@ -17,6 +17,7 @@ type MediaSummary struct {
 	FileLength    int64  // bytes; 0 = unknown (file_length)
 	Seconds       int    // audio/video duration; 0 = unknown (seconds)
 	PTT           bool   // voice note (ptt)
+	PTV           bool   // video note (ptv)
 }
 
 // mediaSummaryCols selects a MediaSummary. The thumbnail is only measured
@@ -26,7 +27,7 @@ const mediaSummaryCols = `message_id, type, COALESCE(mimetype, ''), COALESCE(wid
 	CASE WHEN thumbnail IS NULL OR length(thumbnail) = 0 THEN 0
 	     WHEN length(thumbnail) = 1 AND thumbnail = X'00' THEN 0 ELSE 1 END,
 	CASE WHEN COALESCE(direct_path, '') != '' AND length(COALESCE(media_key, X'')) > 0 THEN 1 ELSE 0 END,
-	COALESCE(file_length, 0), COALESCE(seconds, 0), COALESCE(ptt, 0)`
+	COALESCE(file_length, 0), COALESCE(seconds, 0), COALESCE(ptt, 0), ptv`
 
 // MediaSummaries returns the media summaries of the listed messages of one
 // chat, keyed by message ID; IDs without a media row (or of another chat)
@@ -61,13 +62,14 @@ func (s *Store) MediaSummaries(chatJID string, ids []string) (map[string]MediaSu
 
 func scanMediaSummary(rows *sql.Rows) (string, MediaSummary, error) {
 	var (
-		id                   string
-		ms                   MediaSummary
-		gif, thumb, can, ptt int
+		id                        string
+		ms                        MediaSummary
+		gif, thumb, can, ptt, ptv int
 	)
 	err := rows.Scan(&id, &ms.Type, &ms.Mimetype, &ms.Width, &ms.Height, &ms.FileName, &gif,
-		&ms.FileSHA256, &thumb, &can, &ms.FileLength, &ms.Seconds, &ptt)
+		&ms.FileSHA256, &thumb, &can, &ms.FileLength, &ms.Seconds, &ptt, &ptv)
 	ms.GifPlayback, ms.HasThumb, ms.CanDownload, ms.PTT = gif != 0, thumb != 0, can != 0, ptt != 0
+	ms.PTV = ptv != 0
 	if len(ms.FileSHA256) == 0 {
 		ms.FileSHA256 = nil
 	}
@@ -86,6 +88,6 @@ func (m Media) Summary() MediaSummary {
 		GifPlayback: m.GifPlayback, FileSHA256: sha,
 		HasThumb:    len(m.Thumbnail) > 0 && !(len(m.Thumbnail) == 1 && m.Thumbnail[0] == 0),
 		CanDownload: m.DirectPath != "" && len(m.MediaKey) > 0,
-		FileLength:  max(m.FileLength, 0), Seconds: max(m.Seconds, 0), PTT: m.PTT,
+		FileLength:  max(m.FileLength, 0), Seconds: max(m.Seconds, 0), PTT: m.PTT, PTV: m.PTV,
 	}
 }

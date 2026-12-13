@@ -89,6 +89,9 @@ type Chat struct {
 	// none or revoked): chat-list preview labels.
 	LastFileName string
 	LastGIF      bool
+	// LastVideoNote: the last message is a video note (KindVideo with
+	// message_media.ptv); the preview says "Video note".
+	LastVideoNote bool
 }
 
 // Message is a single chat message.

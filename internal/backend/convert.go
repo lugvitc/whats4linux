@@ -336,6 +336,7 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 		vid := videoOf(msg)
 		m.Kind, markup, ci = model.KindVideo, vid.GetCaption(), vid.GetContextInfo()
 		c.media = videoMedia(vid)
+		c.media.PTV = vid == msg.GetPtvMessage() // the video shown is the note
 	case msg.GetAudioMessage() != nil:
 		aud := msg.GetAudioMessage()
 		m.Kind, ci = model.KindAudio, aud.GetContextInfo()

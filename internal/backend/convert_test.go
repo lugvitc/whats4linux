@@ -161,7 +161,7 @@ func TestConvertText(t *testing.T) {
 			info: info(dm, dm, false),
 			in:   &waE2E.Message{PtvMessage: &waE2E.VideoMessage{Mimetype: proto.String("video/mp4"), JPEGThumbnail: []byte{8}}},
 			want: converted{op: opSave, msg: with(base(dm, dm, false), func(m *model.Message) { m.Kind = model.KindVideo }),
-				media: &store.Media{Type: int(mtypes.MediaTypeVideo), Mimetype: "video/mp4", Thumbnail: []byte{8}}},
+				media: &store.Media{Type: int(mtypes.MediaTypeVideo), Mimetype: "video/mp4", Thumbnail: []byte{8}, PTV: true}},
 		},
 		{
 			name: "voice note",

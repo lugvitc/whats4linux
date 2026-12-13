@@ -330,6 +330,9 @@ func previewLabel(c model.Chat, hasText bool) (label, sep string) {
 		if c.LastGIF {
 			return "🎞 GIF", ": "
 		}
+		if c.LastVideoNote {
+			return "🎥 Video note", ": "
+		}
 	case model.KindPoll:
 		if hasText {
 			return "📊", " "

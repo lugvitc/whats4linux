@@ -290,5 +290,6 @@ func SameChat(a, b model.Chat) bool {
 		a.ParentJID == b.ParentJID && a.IsParent == b.IsParent && a.IsDefaultSub == b.IsDefaultSub &&
 		a.PinnedAt.Equal(b.PinnedAt) && a.MutedUntil.Equal(b.MutedUntil) &&
 		slices.Equal(a.LastEntities, b.LastEntities) && a.MarkedUnread == b.MarkedUnread &&
-		a.LastFileName == b.LastFileName && a.LastGIF == b.LastGIF
+		a.LastFileName == b.LastFileName && a.LastGIF == b.LastGIF &&
+		a.LastVideoNote == b.LastVideoNote
 }

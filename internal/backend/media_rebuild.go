@@ -11,7 +11,7 @@ import (
 // storedMediaMessage rebuilds the protobuf of a stored media message of
 // kind from its media row: the server reference (URL, direct path, media
 // key, hashes, length) so the file is not uploaded again, the metadata
-// (size, duration, voice note, GIF, file name), the media key timestamp
+// (size, duration, voice or video note, GIF, file name), the media key timestamp
 // and the thumbnail, with
 // caption (images, videos and documents) and ci (nil = none). A missing
 // media row (nil) gives the bare message of its kind. ok is false for
@@ -52,12 +52,16 @@ func storedMediaMessage(kind model.MessageKind, media *store.Media, caption stri
 			Width: u32(md.Width), Height: u32(md.Height), JPEGThumbnail: md.Thumbnail, Caption: capt, ContextInfo: ci,
 		}}, true
 	case model.KindVideo:
-		return &waE2E.Message{VideoMessage: &waE2E.VideoMessage{
+		vid := &waE2E.VideoMessage{
 			URL: str(md.URL), DirectPath: str(md.DirectPath), Mimetype: str(md.Mimetype), MediaKey: md.MediaKey,
 			FileSHA256: md.FileSHA256, FileEncSHA256: md.FileEncSHA256, FileLength: u64(md.FileLength), MediaKeyTimestamp: keyTS,
 			Width: u32(md.Width), Height: u32(md.Height), Seconds: u32(md.Seconds), GifPlayback: boolPtr(md.GifPlayback),
 			JPEGThumbnail: md.Thumbnail, Caption: capt, ContextInfo: ci,
-		}}, true
+		}
+		if md.PTV {
+			return &waE2E.Message{PtvMessage: vid}, true // a video note stays one
+		}
+		return &waE2E.Message{VideoMessage: vid}, true
 	case model.KindAudio:
 		return &waE2E.Message{AudioMessage: &waE2E.AudioMessage{
 			URL: str(md.URL), DirectPath: str(md.DirectPath), Mimetype: str(md.Mimetype), MediaKey: md.MediaKey,
