@@ -114,7 +114,7 @@ var ErrTrayHelper = errors.New("backend: tray helper did not start")
 // error and starts no helper. It can be called once; Close shuts the tray
 // down.
 // Performs process and socket I/O; never call it on the GTK main thread.
-func (b *Backend) StartTray() error {
+func (b *Backend) StartTray(env []string) error {
 	b.lifecycleMu.Lock()
 	defer b.lifecycleMu.Unlock()
 	if b.isClosing() {
@@ -145,7 +145,7 @@ func (b *Backend) StartTray() error {
 			b.log.Warnf("tray socket: %v", err)
 		}
 	}()
-	if err := startHelper(); err != nil {
+	if err := startHelper(env); err != nil {
 		// The socket stays (a second StartTray is ErrTrayStarted), but
 		// without a helper there is no tray to bring the window back:
 		// the UI must not hide the window to it.

@@ -207,8 +207,8 @@ func TestStartTrayNoRace(t *testing.T) {
 		b, _ := newTestBackend(t)
 		tr := &orderTray{}
 		b.newTraySocket = func() (traySocket, error) { return tr, nil }
-		b.startSystray = func() error { tr.step("helper"); return nil }
-		if err := b.StartTray(); err != nil {
+		b.startSystray = func([]string) error { tr.step("helper"); return nil }
+		if err := b.StartTray(nil); err != nil {
 			t.Fatal(err)
 		}
 		tr.mu.Lock()
@@ -221,8 +221,8 @@ func TestStartTrayNoRace(t *testing.T) {
 		b, _ := newTestBackend(t)
 		tr := &orderTray{listenErr: socket.ErrInUse}
 		b.newTraySocket = func() (traySocket, error) { return tr, nil }
-		b.startSystray = func() error { tr.step("helper"); return nil }
-		if err := b.StartTray(); !errors.Is(err, socket.ErrInUse) {
+		b.startSystray = func([]string) error { tr.step("helper"); return nil }
+		if err := b.StartTray(nil); !errors.Is(err, socket.ErrInUse) {
 			t.Fatalf("StartTray = %v", err)
 		}
 		tr.mu.Lock()
@@ -242,7 +242,7 @@ func TestStartTrayNoRace(t *testing.T) {
 			b, _ := newTestBackend(t)
 			replies := make(chan string, 1)
 			var helperErr error
-			b.startSystray = func() error {
+			b.startSystray = func([]string) error {
 				// The helper connects synchronously, right away.
 				c, err := net.Dial("unix", socket.UDSPath)
 				if err != nil {
@@ -264,7 +264,7 @@ func TestStartTrayNoRace(t *testing.T) {
 				}()
 				return nil
 			}
-			if err := b.StartTray(); err != nil {
+			if err := b.StartTray(nil); err != nil {
 				t.Fatal(err)
 			}
 			if helperErr != nil {
@@ -280,8 +280,8 @@ func TestStartTrayNoRace(t *testing.T) {
 			}
 			// A second instance must not steal the live socket.
 			b2, _ := newTestBackend(t)
-			b2.startSystray = func() error { t.Error("second helper started"); return nil }
-			if err := b2.StartTray(); !errors.Is(err, socket.ErrInUse) {
+			b2.startSystray = func([]string) error { t.Error("second helper started"); return nil }
+			if err := b2.StartTray(nil); !errors.Is(err, socket.ErrInUse) {
 				t.Fatalf("round %d: second StartTray = %v", i, err)
 			}
 			if _, err := os.Stat(socket.UDSPath); err != nil {
@@ -297,4 +297,21 @@ func TestStartTrayNoRace(t *testing.T) {
 			}
 		}
 	})
+}
+
+// StartTray hands the helper the environment it was given (the UI drops
+// the variables it set only for its own GTK).
+func TestStartTrayPassesEnv(t *testing.T) {
+	withSettings(t)
+	b, _ := newTestBackend(t)
+	tr := &orderTray{}
+	b.newTraySocket = func() (traySocket, error) { return tr, nil }
+	var got []string
+	b.startSystray = func(env []string) error { got = env; return nil }
+	if err := b.StartTray([]string{"HOME=/h"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "HOME=/h" {
+		t.Fatalf("helper env %v", got)
+	}
 }

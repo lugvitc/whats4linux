@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -412,11 +413,14 @@ func (u *ui) applyPrefs(s model.Settings) {
 // (*backend.Backend implements it).
 type windowHost interface {
 	SetWindowHandler(func(model.WindowCommand))
-	StartTray() error
+	StartTray(env []string) error // env: the helper's environment (nil = ours)
 }
 
 // startTray routes the tray's show/hide/quit to the window and starts the
-// tray helper off the main thread.
+// tray helper off the main thread. The helper gets an explicit environment
+// without the variables set only for this process's GTK (TransientEnv,
+// InitEnv): it would otherwise inherit them whenever it starts before
+// scrubEnv/scrubInitEnv unset them.
 func (u *ui) startTray() {
 	h, ok := u.b.(windowHost)
 	if !ok {
@@ -425,8 +429,9 @@ func (u *ui) startTray() {
 	h.SetWindowHandler(func(cmd model.WindowCommand) {
 		u.poster.post(func() { u.windowCommand(cmd) })
 	})
+	env := helperEnv(os.Environ(), append(slices.Clone(u.opts.TransientEnv), u.opts.InitEnv...))
 	go func() {
-		err := h.StartTray()
+		err := h.StartTray(env)
 		if err != nil {
 			if u.ctx.Err() == nil {
 				log.Printf("tray: %v", err)
@@ -436,6 +441,20 @@ func (u *ui) startTray() {
 		// Close-to-tray only hides the window once a tray can bring it back.
 		u.poster.post(func() { u.trayRunning = true })
 	}()
+}
+
+// helperEnv is env without the variables named in keys (a new, non-nil
+// slice; env is not modified).
+func helperEnv(env, keys []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if k != "" && slices.Contains(keys, k) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 // windowCommand applies a tray command. Main thread.

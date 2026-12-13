@@ -580,11 +580,11 @@ func TestStartTrayOnce(t *testing.T) {
 	tray := &fakeTray{}
 	helpers := 0
 	b.newTraySocket = func() (traySocket, error) { return tray, nil }
-	b.startSystray = func() error { helpers++; return errors.New("no helper binary") }
-	if err := b.StartTray(); !errors.Is(err, ErrTrayHelper) {
+	b.startSystray = func([]string) error { helpers++; return errors.New("no helper binary") }
+	if err := b.StartTray(nil); !errors.Is(err, ErrTrayHelper) {
 		t.Fatalf("helper failure: %v", err)
 	}
-	if err := b.StartTray(); !errors.Is(err, ErrTrayStarted) {
+	if err := b.StartTray(nil); !errors.Is(err, ErrTrayStarted) {
 		t.Fatalf("second StartTray: %v", err)
 	}
 	if helpers != 1 {
@@ -604,7 +604,7 @@ func TestStartTrayOnce(t *testing.T) {
 	}
 	b2, _ := newTestBackend(t)
 	b2.newTraySocket = func() (traySocket, error) { return nil, errors.New("in use") }
-	if err := b2.StartTray(); err == nil {
+	if err := b2.StartTray(nil); err == nil {
 		t.Fatal("socket error swallowed")
 	}
 }

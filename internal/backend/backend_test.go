@@ -224,7 +224,7 @@ func TestCloseIsIdempotentAndClosesEvents(t *testing.T) {
 	if b.startBackground(func() {}) {
 		t.Fatal("background task started after Close")
 	}
-	if err := b.StartTray(); !errors.Is(err, ErrClosed) {
+	if err := b.StartTray(nil); !errors.Is(err, ErrClosed) {
 		t.Fatalf("StartTray after Close: %v", err)
 	}
 }
