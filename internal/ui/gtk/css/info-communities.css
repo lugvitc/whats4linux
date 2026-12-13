@@ -334,7 +334,16 @@ button.community-group-row:hover {
   color: @muted;
 }
 
-/* A group we are not in (disabled:opacity-75): shown, never opened. */
-button.community-group-row.not-joined:disabled {
+/* A group we are not in (opacity-75): shown and focusable, never opened,
+   so hovering it does not highlight it like an openable row. */
+button.community-group-row.not-joined {
   opacity: 0.75;
+}
+
+button.community-group-row.not-joined:hover {
+  background-color: transparent;
+}
+
+.dark button.community-group-row.not-joined:hover {
+  background-color: transparent;
 }
