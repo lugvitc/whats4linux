@@ -39,6 +39,7 @@ import (
 )
 
 const (
+	memBenchChats     = 300 // extra direct chats, each with a 640×640 avatar
 	memBenchImages    = 200
 	memBenchViewerN   = 30  // photos paged through in the viewer
 	memBenchScrollPx  = 600 // per 50 ms poll
@@ -130,8 +131,46 @@ func clamp8(v int) uint8 { return uint8(max(0, min(v, 255))) }
 // (Ready, no embedded preview) and pages them in its media gallery.
 type memBenchBackend struct {
 	*fake.Backend
-	msgs  []model.Message // oldest first
-	media map[string]model.Media
+	msgs    []model.Message // oldest first
+	media   map[string]model.Media
+	chats   []model.Chat      // extra chats (older than the fixtures)
+	avatars map[string]string // their avatar files
+}
+
+// memBenchAvatars writes n distinct 640×640 JPEG avatars (WhatsApp's
+// size) into dir.
+func memBenchAvatars(t *testing.T, dir string, n int) []string {
+	t.Helper()
+	paths := make([]string, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		paths[i] = filepath.Join(dir, fmt.Sprintf("avatar-%03d.jpg", i))
+		if fi, err := os.Stat(paths[i]); err == nil && fi.Size() > 0 {
+			continue
+		}
+		wg.Go(func() {
+			if err := writePhotoJPEG(paths[i], 640, 640, uint32(1000+i)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	return paths
+}
+
+func (b *memBenchBackend) ListChats(ctx context.Context) ([]model.Chat, error) {
+	chats, err := b.Backend.ListChats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(chats, b.chats...), nil
+}
+
+func (b *memBenchBackend) AvatarPath(ctx context.Context, jid string) (string, error) {
+	if p, ok := b.avatars[jid]; ok {
+		return p, ctx.Err()
+	}
+	return b.Backend.AvatarPath(ctx, jid)
 }
 
 func newMemBenchBackend(t *testing.T, paths []string) *memBenchBackend {
@@ -146,7 +185,13 @@ func newMemBenchBackend(t *testing.T, paths []string) *memBenchBackend {
 		t.Fatalf("group template: %v", err)
 	}
 	start := time.Now().Add(-time.Duration(len(paths)+1) * time.Minute)
-	b := &memBenchBackend{Backend: fb, media: map[string]model.Media{}}
+	b := &memBenchBackend{Backend: fb, media: map[string]model.Media{}, avatars: map[string]string{}}
+	for i, p := range memBenchAvatars(t, filepath.Dir(paths[0]), memBenchChats) {
+		id := fmt.Sprintf("9100%06d@s.whatsapp.net", i)
+		b.chats = append(b.chats, model.Chat{ID: id, Name: fmt.Sprintf("Contact %03d", i), Kind: model.ChatDirect,
+			LastMessage: "hello", LastKind: model.KindText, LastAt: start.Add(-time.Duration(i+1) * time.Hour)})
+		b.avatars[id] = p
+	}
 	for i, p := range paths {
 		sz := memBenchSizes[i%len(memBenchSizes)]
 		fi, err := os.Stat(p)
@@ -382,7 +427,40 @@ func TestMemProfile(t *testing.T) {
 				return false
 			}
 			finish(u)
-			begin("2-scroll-timeline")
+			begin("2-chat-list")
+			return true
+		}, nil},
+		{"scroll the chat list to the end and back", func(u *ui) bool {
+			sample()
+			adj := u.sidebar.view.VAdjustment()
+			old := adj.Value()
+			if dir < 0 {
+				adj.SetValue(min(old+memBenchScrollPx, adj.Upper()-adj.PageSize()))
+			} else {
+				adj.SetValue(max(old-memBenchScrollPx, 0))
+			}
+			if adj.Value() == old {
+				still++
+			} else {
+				still = 0
+			}
+			if still < memBenchStillPoll {
+				return false
+			}
+			if dir < 0 {
+				dir, still = 1, 0
+				return false
+			}
+			dir, still = -1, 0
+			return true
+		}, nil},
+		{"chat list settled", func(u *ui) bool {
+			sample()
+			if !settledFor(u, &settle, true) {
+				return false
+			}
+			finish(u)
+			begin("3-scroll-timeline")
 			return true
 		}, nil},
 		{"scroll the timeline to the top and back", func(u *ui) bool { return scroll(u) }, nil},
@@ -392,7 +470,7 @@ func TestMemProfile(t *testing.T) {
 				return false
 			}
 			finish(u)
-			begin("3-gallery")
+			begin("4-gallery")
 			return true
 		}, nil},
 		{"open the media gallery", func(u *ui) bool {
@@ -449,7 +527,7 @@ func TestMemProfile(t *testing.T) {
 				return false
 			}
 			finish(u)
-			begin("4-viewer")
+			begin("5-viewer")
 			return true
 		}, nil},
 		{"page through the viewer", func(u *ui) bool {
@@ -489,7 +567,7 @@ func TestMemProfile(t *testing.T) {
 				return false
 			}
 			finish(u)
-			begin("5-viewer-closed")
+			begin("6-viewer-closed")
 			lb.close()
 			return true
 		}, nil},
