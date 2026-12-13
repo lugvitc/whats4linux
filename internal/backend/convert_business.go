@@ -261,8 +261,9 @@ func fillCard(c *converted, cc cardContent, canon func(types.JID) types.JID) {
 	c.card = &card
 }
 
-// cardText is the message text of a card: the title (markup parsed, bold
-// as a whole) on the first line, then the body (markup).
+// cardText is the message text of a card: the title (plain text, bold as
+// a whole: no markup is parsed in it) on the first line, then the body
+// (markup).
 func cardText(title, body string, mentions []string) (string, []model.Entity) {
 	bodyText, bodyEnts := "", []model.Entity(nil)
 	if strings.TrimSpace(body) != "" {
@@ -271,17 +272,10 @@ func cardText(title, body string, mentions []string) (string, []model.Entity) {
 	if strings.TrimSpace(title) == "" {
 		return bodyText, bodyEnts
 	}
-	titleText, titleEnts := textfmt.Parse(title, mentions)
-	whole := model.Entity{Type: textfmt.Bold, Offset: 0, Length: len(titleText)}
-	ents := []model.Entity{whole}
-	for _, e := range titleEnts {
-		if e != whole {
-			ents = append(ents, e)
-		}
-	}
-	text := titleText
+	ents := []model.Entity{{Type: textfmt.Bold, Offset: 0, Length: len(title)}}
+	text := title
 	if bodyText != "" {
-		shift := len(titleText) + 1
+		shift := len(title) + 1
 		text += "\n" + bodyText
 		for _, e := range bodyEnts {
 			e.Offset += shift
