@@ -563,7 +563,7 @@ func TestFetchMediaClosingBeforeStart(t *testing.T) {
 	row, _ := b.st().Media(mchat, "v")
 	markClosing(b)
 	ms := b.mediaFor()
-	if _, err := b.joinDownload(context.Background(), ms, mediaKey{mchat, "v"}, row, ""); !errors.Is(err, ErrClosed) {
+	if _, err := b.joinDownload(context.Background(), ms, mediaKey{mchat, "v"}, row, "", maxMediaBytes); !errors.Is(err, ErrClosed) {
 		t.Fatal(err)
 	}
 	b.taskMu.Lock()

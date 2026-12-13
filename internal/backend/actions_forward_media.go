@@ -25,6 +25,14 @@ import (
 // a wide margin.
 const forwardReuploadAge = 14 * 24 * time.Hour
 
+// forwardDownloadLimit caps the bytes a download started for a forward
+// writes (what a send accepts; a variable so tests can lower it), so a row
+// that understates the size cannot make a forward fetch up to
+// maxMediaBytes. A forward that joins a download already in flight (the
+// bubble's, up to maxMediaBytes) does not lower its limit; the size is then
+// checked after, by uploadCachedFile.
+var forwardDownloadLimit int64 = maxUploadBytes
+
 // needsReupload reports whether a forward of m (with media md, nil = none)
 // at now must upload the media again: its key (media_key_timestamp, else
 // the message's time) is at least forwardReuploadAge old.
@@ -46,7 +54,9 @@ func needsReupload(m model.Message, md *store.Media, now time.Time) bool {
 // cached file matches the row's 32-byte plaintext hash, else from the
 // shared media download (joinDownload: concurrent forwards and the bubble
 // share one fetch, streamed to a temp file and left in the cache, so a
-// later forward or view finds it). The file is streamed to the upload
+// later forward or view finds it), capped at forwardDownloadLimit
+// (model.ErrTooLarge past it); non-image media of unknown size
+// (FileLength 0) is not downloaded (model.ErrNotAllowed). The file is streamed to the upload
 // (readerUploader, with an encryption temp file in the media directory
 // that is removed afterwards); a client that cannot stream gets its bytes
 // (at most maxUploadBytes). Media the CDN no longer has, or without a
@@ -80,8 +90,9 @@ func (b *Backend) reuploadMedia(ctx context.Context, client waClient, m model.Me
 // forwardSource is a local file holding md's plaintext: the cached file
 // when it matches the row's plaintext hash (verifiedCacheFile; a row
 // without a 32-byte hash is never served from the cache), else the file
-// the shared download of the message leaves in the cache. Network and
-// disk I/O.
+// the shared download of the message leaves in the cache (at most
+// forwardDownloadLimit bytes; refused for non-image media of unknown
+// size). Network and disk I/O.
 func (b *Backend) forwardSource(ctx context.Context, m model.Message, md store.Media) (string, error) {
 	if path := b.cachedMediaFile(m.ChatID, m.ID, md, m.FileName); verifiedCacheFile(path, md.FileSHA256) {
 		return path, nil
@@ -93,7 +104,10 @@ func (b *Backend) forwardSource(ctx context.Context, m model.Message, md store.M
 	if expired || !md.Summary().CanDownload {
 		return "", fmt.Errorf("%w: media of %s/%s is no longer on the server", model.ErrExpired, m.ChatID, m.ID)
 	}
-	got, err := b.joinDownload(ctx, ms, k, md, m.FileName)
+	if md.FileLength <= 0 && !isImageMedia(&md) {
+		return "", fmt.Errorf("%w: forward media of %s/%s of unknown size", model.ErrNotAllowed, m.ChatID, m.ID)
+	}
+	got, err := b.joinDownload(ctx, ms, k, md, m.FileName, forwardDownloadLimit)
 	switch {
 	case err == nil:
 		return got.LocalPath, nil

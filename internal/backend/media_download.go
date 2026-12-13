@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -30,6 +31,17 @@ var (
 	errNoMediaRef    = errors.New("backend: media has no download reference")
 )
 
+// tooLargeError is a download stopped at its byte limit; it matches
+// errMediaTooLarge. A limit below maxMediaBytes is a forward's cap
+// (forwardDownloadLimit), not the media's: see finishDownload.
+type tooLargeError struct{ limit int64 }
+
+func (e *tooLargeError) Error() string {
+	return fmt.Sprintf("%v (limit %d bytes)", errMediaTooLarge, e.limit)
+}
+
+func (e *tooLargeError) Is(target error) bool { return target == errMediaTooLarge }
+
 // fileDownloader is implemented by waAdapter through the embedded
 // *whatsmeow.Client (whatsmeow download-to-file.go, DownloadMediaWithPathToFile):
 // it streams the encrypted file into file with Write (io.Copy of the HTTP
@@ -44,10 +56,14 @@ type fileDownloader interface {
 
 // download is one in-flight fetch shared by every waiter. waiters and
 // progress are guarded by the owning mediaState's mu; media and err are
-// written once before done is closed.
+// written once before done is closed. limit is the most bytes written: the
+// creator's, raised (under the mediaState's mu) by a waiter that accepts
+// more, never lowered, so a forward joining the bubble's download keeps
+// the bubble's limit (the forward checks the size afterwards).
 type download struct {
 	done     chan struct{}
 	waiters  int
+	limit    atomic.Int64
 	cancel   context.CancelFunc
 	base     model.Media // the media as published with Downloading
 	progress int
@@ -59,15 +75,17 @@ type download struct {
 // <cache>/media/.part-* temp file (0600). It counts the bytes passed to
 // Write — the network phase; decryption rewrites the file with WriteAt —
 // and calls report with a percentage (1..99) at most every
-// progressMinInterval while total is known. Writes past limit fail with
-// errMediaTooLarge. It deliberately has no ReadFrom/WriteTo, so io.Copy
+// progressMinInterval while total is known. Writes past the limit (shared
+// when set: the download's, which a joining waiter may raise; else limit)
+// fail with a *tooLargeError (errMediaTooLarge). It deliberately has no ReadFrom/WriteTo, so io.Copy
 // goes through Write. Not safe for concurrent use (whatsmeow uses it from
 // one goroutine).
 type progressFile struct {
 	f       *os.File
 	pos     int64 // offset of the next Write/Read
 	limit   int64
-	total   int64 // expected size; <= 0 = unknown (no progress)
+	shared  *atomic.Int64 // the download's limit; overrides limit when set
+	total   int64         // expected size; <= 0 = unknown (no progress)
 	last    time.Time
 	lastPct int
 	now     func() time.Time
@@ -80,9 +98,17 @@ func (p *progressFile) Read(b []byte) (int, error) {
 	return n, err
 }
 
+// max is the current byte limit.
+func (p *progressFile) max() int64 {
+	if p.shared != nil {
+		return p.shared.Load()
+	}
+	return p.limit
+}
+
 func (p *progressFile) Write(b []byte) (int, error) {
-	if p.pos+int64(len(b)) > p.limit {
-		return 0, errMediaTooLarge
+	if lim := p.max(); p.pos+int64(len(b)) > lim {
+		return 0, &tooLargeError{limit: lim}
 	}
 	n, err := p.f.Write(b)
 	p.pos += int64(n)
@@ -101,15 +127,15 @@ func (p *progressFile) Seek(off int64, whence int) (int64, error) {
 func (p *progressFile) ReadAt(b []byte, off int64) (int, error) { return p.f.ReadAt(b, off) }
 
 func (p *progressFile) WriteAt(b []byte, off int64) (int, error) {
-	if off < 0 || off+int64(len(b)) > p.limit {
-		return 0, errMediaTooLarge
+	if lim := p.max(); off < 0 || off+int64(len(b)) > lim {
+		return 0, &tooLargeError{limit: lim}
 	}
 	return p.f.WriteAt(b, off)
 }
 
 func (p *progressFile) Truncate(size int64) error {
-	if size > p.limit {
-		return errMediaTooLarge
+	if lim := p.max(); size > lim {
+		return &tooLargeError{limit: lim}
 	}
 	return p.f.Truncate(size)
 }
@@ -163,11 +189,23 @@ func classifyDownloadErr(err error) model.MediaState {
 }
 
 // joinDownload waits for the shared download of k, starting it when none
-// is in flight (publishing Downloading 0 first). Every caller is a waiter;
+// is in flight (publishing Downloading 0 first), writing at most limit
+// bytes (maxMediaBytes; a forward passes forwardDownloadLimit). Joining a
+// download with a lower limit raises it. Every caller is a waiter;
 // when the last waiter's ctx ends the download is cancelled (it publishes
 // MediaRemote and removes its temp file) and a later call starts afresh.
-// Blocks until the download ends or ctx is done.
-func (b *Backend) joinDownload(ctx context.Context, ms *mediaState, k mediaKey, row store.Media, fileName string) (model.Media, error) {
+// A download that stopped at a lower limit before this caller raised it
+// is fetched once more. Blocks until the download ends or ctx is done.
+func (b *Backend) joinDownload(ctx context.Context, ms *mediaState, k mediaKey, row store.Media, fileName string, limit int64) (model.Media, error) {
+	md, err := b.joinDownloadOnce(ctx, ms, k, row, fileName, limit)
+	if tl := (*tooLargeError)(nil); errors.As(err, &tl) && tl.limit < limit {
+		return b.joinDownloadOnce(ctx, ms, k, row, fileName, limit)
+	}
+	return md, err
+}
+
+// joinDownloadOnce is one wait of joinDownload.
+func (b *Backend) joinDownloadOnce(ctx context.Context, ms *mediaState, k mediaKey, row store.Media, fileName string, limit int64) (model.Media, error) {
 	ms.mu.Lock()
 	d := ms.inflight[k]
 	if d == nil {
@@ -177,6 +215,7 @@ func (b *Backend) joinDownload(ctx context.Context, ms *mediaState, k mediaKey, 
 		// The creator is a waiter from the start: a caller joining and
 		// leaving before the creator waits must not cancel the download.
 		d = &download{done: make(chan struct{}), cancel: cancel, base: base, waiters: 1}
+		d.limit.Store(limit)
 		ms.inflight[k] = d
 		delete(ms.failed, k)
 		ms.mu.Unlock()
@@ -189,6 +228,9 @@ func (b *Backend) joinDownload(ctx context.Context, ms *mediaState, k mediaKey, 
 		}
 	} else {
 		d.waiters++
+		if limit > d.limit.Load() {
+			d.limit.Store(limit)
+		}
 		ms.mu.Unlock()
 	}
 	select {
@@ -256,7 +298,7 @@ func (b *Backend) fetchToCache(ctx context.Context, ms *mediaState, k mediaKey, 
 			_ = os.Remove(tmp)
 		}
 	}()
-	pf := &progressFile{f: f, limit: maxMediaBytes, total: sum.FileLength, now: b.now, report: func(pct int) {
+	pf := &progressFile{f: f, shared: &d.limit, total: sum.FileLength, now: b.now, report: func(pct int) {
 		ms.mu.Lock()
 		d.progress = pct
 		ms.mu.Unlock()
@@ -343,9 +385,16 @@ func (b *Backend) saveDownloadedImage(k mediaKey, tmp, mime string, row store.Me
 
 // finishDownload records the outcome of d, wakes its waiters and publishes
 // the final state first: Ready always (then maybeEvictMedia); Remote,
-// Failed or Expired only while no newer download of k has started.
+// Failed or Expired only while no newer download of k has started. A
+// download stopped at a limit below maxMediaBytes (a forward's cap) is
+// model.ErrTooLarge for its waiters and leaves the media Remote, not
+// failed: viewing it downloads with the full limit.
 func (b *Backend) finishDownload(ms *mediaState, k mediaKey, d *download, md model.Media, err error) {
 	state := classifyDownloadErr(err)
+	if tl := (*tooLargeError)(nil); errors.As(err, &tl) && tl.limit < maxMediaBytes {
+		state = model.MediaRemote
+		err = fmt.Errorf("backend: media of %s: %w: %w", k.messageID, model.ErrTooLarge, err)
+	}
 	switch state {
 	case model.MediaExpired:
 		err = fmt.Errorf("backend: media of %s: %w: %w", k.messageID, model.ErrExpired, err)
