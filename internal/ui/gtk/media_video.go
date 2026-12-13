@@ -275,9 +275,11 @@ func (v *videoPart) refresh() {
 	v.play.SetVisible(!v.gif && !failed && (md.State == model.MediaReady || md.State == model.MediaRemote))
 }
 
-// thumbRequest is the loader request for a thumbnail file.
+// thumbRequest is the loader request for a thumbnail file: decoded at its
+// own size (never upscaled; GtkPicture covers the box with it), like an
+// image's thumbnail.
 func (v *videoPart) thumbRequest(path string) imageRequest {
-	return imageRequest{Path: path, W: v.boxW, H: v.boxH, Scale: 1, Fit: fitCover}
+	return imageRequest{Path: path, W: v.boxW, H: v.boxH, Scale: max(v.pic.ScaleFactor(), 1), Fit: fitContain}
 }
 
 // loadThumb shows the thumbnail (the embedded preview's file, recreated by
