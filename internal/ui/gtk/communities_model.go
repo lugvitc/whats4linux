@@ -66,6 +66,54 @@ func communityGroupsHeader(n int) string {
 	return i18n.T("Groups")
 }
 
+// communityJoinedHeader heads the groups we are in: "Groups you're in · 3".
+func communityJoinedHeader(n int) string { return i18n.Tf("Groups you're in · %d", n) }
+
+// communityJoinableHeader heads the linked groups we are not in: "Groups
+// you can join · 2".
+func communityJoinableHeader(n int) string { return i18n.Tf("Groups you can join · %d", n) }
+
+// splitCommunityGroups splits gs into the joined and the not joined
+// groups, each in gs order. gs is not modified.
+func splitCommunityGroups(gs []model.CommunityGroup) (joined, open []model.CommunityGroup) {
+	for _, g := range gs {
+		if g.IsJoined {
+			joined = append(joined, g)
+		} else {
+			open = append(open, g)
+		}
+	}
+	return joined, open
+}
+
+// communityGroupSubtitle is a group row's second line: "Not joined" for a
+// group we are not in, else "Only admins can send messages" for the
+// announcement group and "Joined group" for the others.
+func communityGroupSubtitle(g model.CommunityGroup, announcement bool) string {
+	switch {
+	case !g.IsJoined:
+		return i18n.T("Not joined")
+	case announcement:
+		return i18n.T("Only admins can send messages")
+	}
+	return i18n.T("Joined group")
+}
+
+// communityGroupA11y is a group row's accessible name (its title) and
+// description: what the row is and whether activating it opens the chat.
+func communityGroupA11y(g model.CommunityGroup, announcement bool) (name, description string) {
+	name = communityGroupTitle(g)
+	switch {
+	case !g.IsJoined:
+		description = i18n.T("Not joined. Join this group in WhatsApp on your phone to open it here.")
+	case announcement:
+		description = i18n.T("Announcement group. Only admins can send messages.")
+	default:
+		description = i18n.T("Joined group. Opens the chat.")
+	}
+	return name, description
+}
+
 // communityEmptyText explains an empty groups section: nothing linked at
 // all, or only the announcement group; "" when groups are listed.
 func communityEmptyText(d model.CommunityDetails) string {

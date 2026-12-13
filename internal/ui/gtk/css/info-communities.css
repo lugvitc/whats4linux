@@ -333,3 +333,8 @@ button.community-group-row:hover {
 .dark .community-empty {
   color: @muted;
 }
+
+/* A group we are not in (disabled:opacity-75): shown, never opened. */
+button.community-group-row.not-joined:disabled {
+  opacity: 0.75;
+}

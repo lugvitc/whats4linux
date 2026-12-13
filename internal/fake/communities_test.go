@@ -12,14 +12,22 @@ func TestFakeCommunityUnjoined(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The listed sub-groups are joined (we are a member).
+	// The listed sub-groups are joined (we are a member); the fixture's
+	// other linked groups are not.
 	if d.Announcement == nil || !d.Announcement.IsJoined {
 		t.Fatalf("announcement %+v", d.Announcement)
 	}
+	unjoined := 0
 	for _, g := range d.Groups {
 		if !g.IsJoined {
-			t.Fatalf("listed group %q not joined", g.JID)
+			unjoined++
+			if g.Name != M5UnjoinedNames[unjoined-1] {
+				t.Fatalf("unjoined group %q", g.Name)
+			}
 		}
+	}
+	if unjoined != len(M5UnjoinedNames) || len(d.Groups) != 3+unjoined {
+		t.Fatalf("groups %+v", d.Groups)
 	}
 	// A linked group without a fixture group keeps its fixture flag and
 	// is not counted in the list.

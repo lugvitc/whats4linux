@@ -21,11 +21,15 @@ const (
 	// M5BlockedID is a blocked contact (only a push name).
 	M5BlockedID = "919800050200@s.whatsapp.net"
 	// M5CommunityID is a community with an announcement group and 3 groups
-	// (all listed as chats with ParentJID set).
+	// we are in (all listed as chats with ParentJID set), plus the groups of
+	// M5UnjoinedNames we are not in (not chats).
 	M5CommunityID = "120363025550050100@g.us"
 	// M5UnnamedMemberJID is the member of M5GroupID without a name.
 	M5UnnamedMemberJID = "919800059999@s.whatsapp.net"
 )
+
+// M5UnjoinedNames are the M5 community's linked groups we are not in.
+var M5UnjoinedNames = []string{"Green Valley · Book Club \U0001F4DA", "Green Valley · Fitness"}
 
 // M5 gallery counts in M5GroupID.
 const (
@@ -181,6 +185,9 @@ func addM5Community(f *fx) {
 		} else {
 			details.Groups = append(details.Groups, cg)
 		}
+	}
+	for i, name := range M5UnjoinedNames {
+		details.Groups = append(details.Groups, model.CommunityGroup{JID: sub(10 + i), Name: name})
 	}
 	f.sc.x.communities = append(f.sc.x.communities, details)
 }

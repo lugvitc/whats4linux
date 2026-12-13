@@ -180,3 +180,54 @@ func TestGroupThousands(t *testing.T) {
 		}
 	}
 }
+
+func TestCommunityJoinedSplitAndLabels(t *testing.T) {
+	gs := []model.CommunityGroup{{JID: "a", IsJoined: true}, {JID: "b"}, {JID: "c", IsJoined: true}, {JID: "d"}}
+	joined, open := splitCommunityGroups(gs)
+	if len(joined) != 2 || joined[0].JID != "a" || joined[1].JID != "c" || len(open) != 2 || open[0].JID != "b" || open[1].JID != "d" {
+		t.Fatalf("split %+v / %+v", joined, open)
+	}
+	if j, o := splitCommunityGroups(nil); j != nil || o != nil {
+		t.Fatalf("nil split %v %v", j, o)
+	}
+	if got := communityJoinedHeader(3); got != "Groups you're in · 3" {
+		t.Errorf("joined header %q", got)
+	}
+	if got := communityJoinableHeader(1); got != "Groups you can join · 1" {
+		t.Errorf("joinable header %q", got)
+	}
+	subs := []struct {
+		g    model.CommunityGroup
+		ann  bool
+		want string
+	}{
+		{model.CommunityGroup{IsJoined: true}, false, "Joined group"},
+		{model.CommunityGroup{IsJoined: true}, true, "Only admins can send messages"},
+		{model.CommunityGroup{}, false, "Not joined"},
+		{model.CommunityGroup{IsAnnouncement: true}, true, "Not joined"},
+	}
+	for _, tc := range subs {
+		if got := communityGroupSubtitle(tc.g, tc.ann); got != tc.want {
+			t.Errorf("communityGroupSubtitle(%+v, %v) = %q, want %q", tc.g, tc.ann, got, tc.want)
+		}
+	}
+}
+
+func TestCommunityRowA11yDescription(t *testing.T) {
+	cases := []struct {
+		g          model.CommunityGroup
+		ann        bool
+		name, desc string
+	}{
+		{model.CommunityGroup{Name: "Parents", IsJoined: true}, false, "Parents", "Joined group. Opens the chat."},
+		{model.CommunityGroup{IsJoined: true, IsAnnouncement: true}, true, "Announcements", "Announcement group. Only admins can send messages."},
+		{model.CommunityGroup{Name: "Fitness"}, false, "Fitness", "Not joined. Join this group in WhatsApp on your phone to open it here."},
+		{model.CommunityGroup{}, true, "Group", "Not joined. Join this group in WhatsApp on your phone to open it here."},
+	}
+	for _, tc := range cases {
+		name, desc := communityGroupA11y(tc.g, tc.ann)
+		if name != tc.name || desc != tc.desc {
+			t.Errorf("communityGroupA11y(%+v, %v) = %q, %q", tc.g, tc.ann, name, desc)
+		}
+	}
+}
