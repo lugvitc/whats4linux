@@ -83,14 +83,25 @@ func readMediaFile(path string, max int64) ([]byte, error) {
 	if fi.Size() > max {
 		return nil, fmt.Errorf("%w: %s is %d bytes", ErrTooLarge, path, fi.Size())
 	}
-	data, err := io.ReadAll(io.LimitReader(f, max+1))
-	if err != nil {
-		return nil, err
+	// One buffer of the file's size (+1 byte to notice growth); a file
+	// that grew meanwhile is read on with append.
+	buf := make([]byte, 0, fi.Size()+1)
+	for {
+		n, err := f.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if int64(len(buf)) > max { // grew while reading
+			return nil, fmt.Errorf("%w: %s grew past %d bytes", ErrTooLarge, path, max)
+		}
+		if err == io.EOF {
+			return buf, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(buf) == cap(buf) {
+			buf = append(buf, 0)[:len(buf)]
+		}
 	}
-	if int64(len(data)) > max { // grew while reading
-		return nil, fmt.Errorf("%w: %s grew past %d bytes", ErrTooLarge, path, max)
-	}
-	return data, nil
 }
 
 // decodeFile decodes the image file at path into boxW×boxH device pixels;
