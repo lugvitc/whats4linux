@@ -319,6 +319,10 @@ listview.message-list > row:selected {
   border: 1px solid #e5e7eb;
   border-radius: 9999px;
   padding: 0 6px;
+  /* the one-line height: otherwise set by the text's scrolled window,
+     whose vertical scrollbar's minimum changes (44/46 px) as its overlay
+     indicator shows and hides, so the pill jumped by 2 px */
+  min-height: 46px;
 }
 
 .dark .composer-pill {
