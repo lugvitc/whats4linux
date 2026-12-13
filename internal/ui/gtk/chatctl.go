@@ -342,7 +342,7 @@ func (k *chatController) apply(ev model.Event) {
 		if msgs, ok := view.ReplaceMessage(k.msgs, *ev.Message); ok {
 			k.msgs = msgs
 			upd := updInPlace
-			if at := ev.Message.At; !at.IsZero() && !at.Equal(old.At) {
+			if view.IsRetime(old.At, ev.Message.At) {
 				upd = updNew // retimed (a send's server time) and re-placed: follow it at the bottom
 			}
 			k.publishIfLoaded(upd)

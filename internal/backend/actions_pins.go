@@ -78,7 +78,7 @@ func (b *Backend) PinMessage(ctx context.Context, chatID, messageID string, pin 
 	}
 	at := resp.Timestamp
 	if at.IsZero() {
-		at = b.serverNow() // listed among server-stamped messages
+		at = b.serverNow().Truncate(time.Second) // listed among server-stamped messages (whole seconds, like the store)
 	}
 	own := b.ownJID()
 	if err := b.st().ApplyMessagePin(id, messageID, own, pin, at, PinDuration); err != nil {

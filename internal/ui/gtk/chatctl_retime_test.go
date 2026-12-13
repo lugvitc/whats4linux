@@ -66,3 +66,28 @@ func TestControllerRetimeMovesOwnMessage(t *testing.T) {
 		t.Fatalf("zero-time update: upd %v last %s", got.upd, lastMessageID(got.rows))
 	}
 }
+
+// The store keeps whole seconds: an update whose time differs from the
+// row's only below the second (the stored copy of a row shown with a
+// sub-second stamp) is no retime: it applies in place and does not jump
+// the view to the bottom.
+func TestControllerSubSecondUpdateIsNoRetime(t *testing.T) {
+	end := time.Date(2026, 12, 13, 16, 9, 8, 0, time.UTC)
+	all := mkMsgs(chatA.ID, 4, end, "a")
+	h, _ := newLiveHarness(t, &stubBackend{fetch: pagedFetch(all)})
+	h.openLoaded(chatA)
+
+	own := model.Message{ID: "own", ChatID: chatA.ID, FromMe: true, SenderID: "me@s.whatsapp.net",
+		At: end.Add(10*time.Second + 734*time.Millisecond), Kind: model.KindText, Text: "x", Status: model.StatusSent, Seq: 9}
+	h.k.apply(model.Event{Type: model.EventNewMessage, ChatID: chatA.ID, Message: &own})
+	stored := own
+	stored.At, stored.Starred = own.At.Truncate(time.Second), true
+	h.k.apply(model.Event{Type: model.EventMessageUpdate, ChatID: chatA.ID, Message: &stored})
+	got := h.s.last(t)
+	if got.upd != updInPlace {
+		t.Fatalf("upd %v, want updInPlace", got.upd)
+	}
+	if m := rowByID(t, got.rows, "own"); !m.Starred || !m.At.Equal(own.At) {
+		t.Fatalf("row %+v", m)
+	}
+}
