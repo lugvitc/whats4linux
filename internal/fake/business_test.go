@@ -176,3 +176,15 @@ func TestFakeBusinessReplyGuards(t *testing.T) {
 		}
 	}
 }
+
+func TestFakeApplyLastVideoNote(t *testing.T) {
+	var c model.Chat
+	applyLast(&c, model.Message{Kind: model.KindVideo, Media: &model.Media{VideoNote: true}})
+	if !c.LastVideoNote {
+		t.Fatal("note not previewed")
+	}
+	applyLast(&c, model.Message{Kind: model.KindVideo})
+	if c.LastVideoNote {
+		t.Fatal("stale flag")
+	}
+}

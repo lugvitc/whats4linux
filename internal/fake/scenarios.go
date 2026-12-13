@@ -181,6 +181,7 @@ func applyLast(c *model.Chat, m model.Message) {
 	c.LastFromMe = m.FromMe
 	c.LastStatus = m.Status
 	c.LastAt = m.At
+	c.LastVideoNote = m.Kind == model.KindVideo && m.Media != nil && m.Media.VideoNote
 	c.LastSender = ""
 	if c.Kind == model.ChatGroup {
 		c.LastSender = m.SenderName

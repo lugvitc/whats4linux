@@ -64,6 +64,7 @@ type Media struct {
 	FileName      string        // documents
 	GIF           bool          // video shown as a looping GIF
 	Voice         bool          // voice note (message_media.ptt); false when unknown
+	VideoNote     bool          // round video note, PTV (message_media.ptv); false when unknown
 	ThumbPath     string        // cached thumbnail file; "" = none yet
 	LocalPath     string        // set iff State == MediaReady
 	State         MediaState
