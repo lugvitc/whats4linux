@@ -42,14 +42,19 @@ func CanRevoke(m model.Message, chat model.Chat, selfAdmin bool, now time.Time) 
 }
 
 // interactiveChat: chats whose messages can be replied and reacted to
-// (not broadcast lists, channels or a community's parent group).
+// (not broadcast lists, status, channels or a community's parent group).
 func interactiveChat(chat model.Chat) bool {
 	switch chat.Kind {
 	case model.ChatBroadcast, model.ChatNewsletter, model.ChatCommunity:
 		return false
 	}
-	return true
+	return !chat.IsParent
 }
+
+// InteractiveChat reports whether chat's messages can be replied and
+// reacted to, business card replies included: direct chats and groups,
+// not broadcast lists, status, channels or a community's parent group.
+func InteractiveChat(chat model.Chat) bool { return interactiveChat(chat) }
 
 // SendLock is why a chat cannot take messages from us (the composer's
 // send lock); SendLockNone: it can.
