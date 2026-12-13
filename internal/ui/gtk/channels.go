@@ -124,6 +124,7 @@ func (t *channelsTab) build() {
 	t.list = gtk.NewListBox()
 	t.list.AddCSSClass("channel-list")
 	atActivatableListBox(t.list) // AT-SPI selection opens a row (a11y_nav.go)
+	singleTabStop(t.list)        // Tab leaves the list, arrows move between rows (a11y_tabstop.go)
 	t.list.ConnectRowActivated(func(row *gtk.ListBoxRow) {
 		if i := row.Index(); i >= 0 && i < len(t.shownCs) {
 			// Escape from the channel returns to this tab (React stays on it).

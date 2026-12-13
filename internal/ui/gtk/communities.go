@@ -181,6 +181,7 @@ func (t *communitiesTab) build() {
 	t.list = gtk.NewListBox()
 	t.list.AddCSSClass("community-list")
 	atActivatableListBox(t.list) // AT-SPI selection opens a row (a11y_nav.go)
+	singleTabStop(t.list)        // Tab leaves the list, arrows move between rows (a11y_tabstop.go)
 	t.list.SetFilterFunc(func(row *gtk.ListBoxRow) bool {
 		i := row.Index()
 		return i >= 0 && i < len(t.order) && t.visible[t.order[i].c.JID]

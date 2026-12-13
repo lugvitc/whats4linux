@@ -225,6 +225,7 @@ func newMembersSection(p *chatInfoPanel) *membersSection {
 	s.list = gtk.NewListBox()
 	s.list.AddCSSClass("members-preview")
 	atActivatableListBox(s.list) // AT-SPI selection opens a row (a11y_nav.go)
+	singleTabStop(s.list)        // Tab leaves the list, arrows move between rows (a11y_tabstop.go)
 	s.list.ConnectRowActivated(func(row *gtk.ListBoxRow) {
 		if i := row.Index(); i >= 0 && i < len(s.shown) {
 			openMember(p.h, s.shown[i])

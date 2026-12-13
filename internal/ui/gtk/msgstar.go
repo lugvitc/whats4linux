@@ -185,6 +185,7 @@ func newStarredList(h *Host, chatID string) *starredList {
 	l.box.AddCSSClass("starred-rows")
 	l.box.SetSelectionMode(gtk.SelectionNone)
 	l.box.SetActivateOnSingleClick(true)
+	singleTabStop(l.box) // Tab leaves the list, arrows move between rows (a11y_tabstop.go)
 	l.box.ConnectRowActivated(func(row *gtk.ListBoxRow) { l.activate(row.Index()) })
 	l.stack = gtk.NewStack()
 	l.stack.AddNamed(spinner, "loading")
