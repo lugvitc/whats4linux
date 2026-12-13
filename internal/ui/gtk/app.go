@@ -310,6 +310,7 @@ type ui struct {
 func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	freezeExtensions() // registrations must come from init() or before Run
+	tuneHeap()
 	u := &ui{app: app, b: b, opts: opts, exit: exit, ctx: ctx, cancel: cancel, poster: newMainLoopPoster()}
 	u.c = &Context{
 		Ctx:     ctx,

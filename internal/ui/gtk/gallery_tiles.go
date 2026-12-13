@@ -140,6 +140,7 @@ func newGalleryTile(side int, activate func(m model.Message)) *galleryTile {
 			t.pic.SetPaintable(nil)
 			t.hasThumb, t.shown, t.retry = false, 0, true
 			t.setState(galleryThumbLoading)
+			noteHeapDrop()
 		case t.job != nil && !t.job.stopped && !t.job.finished:
 			// Still loading (a decode or a backend step): stop, resume
 			// when mapped.
