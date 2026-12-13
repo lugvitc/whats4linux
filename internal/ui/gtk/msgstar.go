@@ -55,6 +55,7 @@ func registerStarExtensions() {
 	registerSidebarMenuItem(SidebarMenuItem{ID: starredMenuID, Label: "Starred messages", Order: starredMenuOrd,
 		Activate: func(h *Host) { openStarredPage(h) }})
 	registerInfoSection(infoSectionSpec{ID: starredInfoID, Order: starredInfoOrd, New: newStarredInfoSection})
+	registerShortcut(Shortcut{ID: "starred-escape", Trigger: "Escape", Activate: starredEscape})
 	for _, t := range []model.EventType{model.EventMessageUpdate, model.EventMessageRemoved, model.EventMessageDeleted} {
 		registerEventHandler(t, "starred-refresh", refreshStarredLists)
 	}
@@ -132,8 +133,12 @@ func starErrorText(star bool, err error) string {
 
 // --- starred lists ---
 
-// starredHub tracks the open starred lists (Host.Ext), for refreshes.
-type starredHub struct{ lists []*starredList }
+// starredHub tracks the open starred lists (Host.Ext), for refreshes, and
+// the list of the open Starred messages page (Escape).
+type starredHub struct {
+	lists []*starredList
+	page  *starredList
+}
 
 func starredHubOf(h *Host) *starredHub {
 	return hostExt(h, starredExtKey, func() *starredHub { return &starredHub{} })
@@ -148,6 +153,7 @@ type starredList struct {
 	stack  *gtk.Stack
 	empty  *gtk.Label
 	box    *gtk.ListBox
+	back   *gtk.Button // the page's back arrow (nil in chat info)
 
 	msgs    []model.Message
 	names   map[string]string // chat names (every chat)
@@ -337,6 +343,9 @@ func (l *starredList) close() {
 	l.cancel()
 	hub := starredHubOf(l.h)
 	hub.lists = slices.DeleteFunc(hub.lists, func(o *starredList) bool { return o == l })
+	if hub.page == l {
+		hub.page = nil
+	}
 }
 
 // refreshStarredLists reloads the open lists an event changes.
@@ -412,19 +421,46 @@ func openStarredPage(h *Host) *starredList {
 		return nil
 	}
 	l := newStarredList(h, "")
+	// WhatsApp's header: a back arrow, then the title.
+	l.back = gtk.NewButton()
+	l.back.AddCSSClass("starred-back")
+	l.back.SetTooltipText(i18n.T("Back"))
+	setAccessibleLabel(l.back, i18n.T("Back"))
+	l.back.SetChild(newIcon(iconGoBack, backIconSize, ""))
+	l.back.ConnectClicked(func() { h.CloseContent(starredPageID) })
 	title := gtk.NewLabel(i18n.T("Starred messages"))
 	title.AddCSSClass("starred-title")
 	title.SetXAlign(0)
+	title.SetHExpand(true)
+	header := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	header.AddCSSClass("starred-header")
+	header.Append(l.back)
+	header.Append(title)
 	page := gtk.NewBox(gtk.OrientationVertical, 0)
 	page.AddCSSClass("starred-page")
-	page.Append(title)
+	page.Append(header)
 	scroll := gtk.NewScrolledWindow()
 	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	scroll.SetVExpand(true)
 	scroll.SetChild(l.root)
 	page.Append(scroll)
 	h.ShowContent(ContentPage{ID: starredPageID, Body: page, OnClose: l.close})
+	starredHubOf(h).page = l
+	// Keyboard users start in the page (the menu that opened it is gone).
+	l.back.GrabFocus()
 	return l
+}
+
+// starredEscape closes the open Starred messages page (a registered
+// Escape shortcut: after full pages and the side panel). It reports
+// whether it did.
+func starredEscape(h *Host) bool {
+	hub, ok := h.Ext(starredExtKey, nil).(*starredHub)
+	if !ok || hub.page == nil || hub.page.closed {
+		return false
+	}
+	h.CloseContent(starredPageID)
+	return true
 }
 
 // starredInfoSection is the chat info row "Starred messages" opening the
