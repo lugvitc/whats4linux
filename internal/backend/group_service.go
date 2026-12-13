@@ -106,10 +106,14 @@ func absDur(d time.Duration) time.Duration {
 	return d
 }
 
+// memberNamer returns the Name and Phone of participant p, whose
+// canonical JID is j.
+type memberNamer func(j types.JID, p types.GroupParticipant) model.Member
+
 // toGroupInfo converts whatsmeow's group metadata. canon maps JIDs to
-// their stored form; name returns the Name and Phone of a member's
-// canonical JID. Pure: no I/O beyond what canon and name do.
-func toGroupInfo(gi *types.GroupInfo, self selfIDs, canon func(types.JID) types.JID, name func(types.JID) model.Member) model.GroupInfo {
+// their stored form; name names a member (nil: no names). Pure: no I/O
+// beyond what canon and name do.
+func toGroupInfo(gi *types.GroupInfo, self selfIDs, canon func(types.JID) types.JID, name memberNamer) model.GroupInfo {
 	if gi == nil {
 		return model.GroupInfo{}
 	}
@@ -145,11 +149,14 @@ func toGroupInfo(gi *types.GroupInfo, self selfIDs, canon func(types.JID) types.
 		if i, dup := seen[j.String()]; dup { // the same person listed twice (LID and PN)
 			members[i].IsAdmin = members[i].IsAdmin || p.IsAdmin || p.IsSuperAdmin
 			members[i].IsSuperAdmin = members[i].IsSuperAdmin || p.IsSuperAdmin
+			if members[i].Name == "" && name != nil { // the other entry may carry a name
+				members[i].Name = validUTF8(name(j, p).Name)
+			}
 			continue
 		}
 		m := model.Member{JID: j.String()}
 		if name != nil {
-			n := name(j)
+			n := name(j, p)
 			m.Name, m.Phone = validUTF8(n.Name), n.Phone
 		}
 		m.IsAdmin, m.IsSuperAdmin = p.IsAdmin || p.IsSuperAdmin, p.IsSuperAdmin
@@ -219,9 +226,44 @@ func (b *Backend) memberName(j types.JID) model.Member {
 	return model.Member{JID: c.JID, Name: n, Phone: c.Phone}
 }
 
+// participantName names participant p (canonical JID j): the contact
+// under j (the phone number when known: the address book), else the
+// contact stored under the participant's LID (whatsmeow keeps names
+// received from LID-addressed messages there), else the DisplayName the
+// group lists (members of announcement groups). Blank names are skipped.
+func (b *Backend) participantName(j types.JID, p types.GroupParticipant) model.Member {
+	m := b.memberName(j)
+	if m.Name != "" {
+		return m
+	}
+	if lid := participantLID(p); !lid.IsEmpty() && lid != j {
+		if cs := b.contactStore(); cs != nil {
+			if info, err := cs.GetContact(b.ctx, lid); err == nil {
+				m.Name = contactName(info)
+			}
+		}
+	}
+	if m.Name == "" && !blankName(p.DisplayName) {
+		m.Name = validUTF8(p.DisplayName)
+	}
+	return m
+}
+
+// participantLID is p's LID (without device): its LID field, else its JID
+// when that is a LID; empty when unknown.
+func participantLID(p types.GroupParticipant) types.JID {
+	switch {
+	case !p.LID.IsEmpty():
+		return p.LID.ToNonAD()
+	case isLID(p.JID):
+		return p.JID.ToNonAD()
+	}
+	return types.EmptyJID
+}
+
 // groupInfoFrom converts gi with the current session's names and JIDs.
 func (b *Backend) groupInfoFrom(gi *types.GroupInfo) model.GroupInfo {
-	return toGroupInfo(gi, b.self(), b.canon, b.memberName)
+	return toGroupInfo(gi, b.self(), b.canon, b.participantName)
 }
 
 // storedName is the stored chat name of jid ("" when unknown).
