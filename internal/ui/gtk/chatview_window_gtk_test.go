@@ -185,6 +185,10 @@ func TestRevealedWindowPagesOnlyAfterUserScroll(t *testing.T) {
 	t.Cleanup(win.Destroy)
 	v.Open(model.Chat{ID: "alice@s.whatsapp.net", Name: "Alice"})
 	pumpUntil(t, "alice settled", func() bool { return v.ctl.loaded && v.tickID == 0 && v.bound["m_"+aliceLast] != nil })
+	v.userScrolled() // nothing held: nothing to release
+	if v.pagingHeld {
+		t.Fatal("paging held before any reveal")
+	}
 	showWindowAt(t, v, "al0100")
 	pumpUntil(t, "reveal centred", func() bool { return v.revealTick == 0 })
 	pumpFor(300 * time.Millisecond)

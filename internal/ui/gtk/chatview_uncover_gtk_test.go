@@ -318,3 +318,22 @@ func TestSidePanelCloseBesideChatRefocuses(t *testing.T) {
 	p.open(SidePanel{ID: "side", Title: "T", Body: gtk.NewLabel("x"), Width: 60})
 	p.close("")
 }
+
+// Widgets outside any window: the focus helpers do nothing.
+func TestFocusHelpersWithoutWindow(t *testing.T) {
+	testUI(t)
+	if windowOf(gtk.NewLabel("x")) != nil {
+		t.Fatal("a window for an unparented widget")
+	}
+	p := newSidePanelHost()
+	if p.hasFocus() {
+		t.Fatal("focus in a panel without a window")
+	}
+	c := &Context{Ctx: context.Background(), Backend: newExtBackend(), Now: func() time.Time { return extT0 },
+		Dark: func() bool { return false }, Post: func(f func()) { coreglib.IdleAdd(f) }}
+	v := NewChatView(c)
+	v.focusAfterPanel() // no window: nothing to focus
+	if v.window() != nil {
+		t.Fatal("a window for an unshown chat view")
+	}
+}
