@@ -25,12 +25,14 @@ import (
 // of the widget tree per GC cycle (a forced GC freed ~4 MB a round), so
 // the trim follows the GC cycles after a drop instead of forcing them:
 // within heapTrimWindow of the last drop, every drop and every GC cycle
-// pushes the trim heapTrimDelay further (at most heapTrimMaxWait), and
-// trims start at most once per heapTrimGap, off the main thread.
+// pushes the trim heapTrimDelay further, and trims start at most once per
+// heapTrimGap, off the main thread. There is no upper bound on the wait:
+// malloc_trim holds the main arena's lock (which the GTK thread allocates
+// from) for up to ~10 ms, so it must not run while drops keep coming
+// (scrolling, which frees little anyway).
 const (
 	heapMmapThreshold = 128 << 10 // glibc's default, pinned
 	heapTrimDelay     = 2 * time.Second
-	heapTrimMaxWait   = 10 * time.Second
 	heapTrimGap       = 5 * time.Second
 	heapTrimWindow    = time.Minute
 )
@@ -38,9 +40,24 @@ const (
 var (
 	heapTuneOnce  sync.Once
 	heapTrimmer   atomic.Pointer[memtrim.Trimmer] // nil off glibc and before tuneHeap
-	heapDropUntil atomic.Int64                    // end of the current window (UnixNano)
+	heapDropUntil atomic.Int64                    // end of the current window (heapClock)
 	heapTrimNanos atomic.Int64                    // duration of the last trim (bench)
+	// heapGCHook is what the process-wide GC watch calls (heapAfterGC;
+	// tests swap in a no-op so it does not note on their trimmers).
+	heapGCHook atomic.Pointer[func()]
 )
+
+// heapClockStart anchors heapClock.
+var heapClockStart = time.Now()
+
+// heapClock is monotonic time since process start, in nanoseconds: the
+// drop window is immune to wall-clock changes.
+func heapClock() int64 { return int64(time.Since(heapClockStart)) }
+
+func init() {
+	f := heapAfterGC
+	heapGCHook.Store(&f)
+}
 
 // tuneHeap pins the mmap threshold (unless the user tuned malloc through
 // the environment) and starts the trimmer. Idempotent; a no-op off glibc.
@@ -53,9 +70,9 @@ func tuneHeap() {
 			memtrim.SetMmapThreshold(heapMmapThreshold)
 		}
 		heapTrimmer.Store(memtrim.NewTrimmer(memtrim.TrimmerConfig{
-			Delay: heapTrimDelay, MaxWait: heapTrimMaxWait, Gap: heapTrimGap, Trim: heapTrim,
+			Delay: heapTrimDelay, Gap: heapTrimGap, Trim: heapTrim,
 		}))
-		memtrim.AfterGC(heapAfterGC) // for the life of the process
+		memtrim.AfterGC(func() { (*heapGCHook.Load())() }) // for the life of the process
 	})
 }
 
@@ -68,7 +85,8 @@ func heapTrim() {
 
 // mallocTunedByEnv reports whether the environment already sets glibc's
 // mmap threshold (MALLOC_MMAP_THRESHOLD_, or the GLIBC_TUNABLES
-// glibc.malloc.mmap_threshold): the user's choice is kept.
+// glibc.malloc.mmap_threshold): the user's choice is kept. An empty
+// MALLOC_MMAP_THRESHOLD_ counts as unset.
 func mallocTunedByEnv(getenv func(string) string) bool {
 	return getenv("MALLOC_MMAP_THRESHOLD_") != "" ||
 		strings.Contains(getenv("GLIBC_TUNABLES"), "glibc.malloc.mmap_threshold")
@@ -82,15 +100,15 @@ func noteHeapDrop() {
 	if t == nil {
 		return
 	}
-	heapDropUntil.Store(time.Now().Add(heapTrimWindow).UnixNano())
+	heapDropUntil.Store(heapClock() + int64(heapTrimWindow))
 	t.Note()
 }
 
-// heapAfterGC runs after each GC cycle (cleanup goroutine): within the
+// heapAfterGC runs after GC cycles (cleanup goroutine): within the
 // window, the objects the cycle finalized are freed now, so the trim waits
 // for them.
 func heapAfterGC() {
-	if time.Now().UnixNano() < heapDropUntil.Load() {
+	if heapClock() < heapDropUntil.Load() {
 		heapTrimmer.Load().Note()
 	}
 }

@@ -6,31 +6,32 @@ import (
 )
 
 // Trimmer runs a trim once drops have stopped for a while: Note marks a
-// drop (cheap, any thread); the trim runs Delay after the last Note (or
-// MaxWait after the first of a steady stream of them), on a timer
-// goroutine (never the caller's thread), and at most once per Gap. A nil
-// *Trimmer, or one made off glibc, does nothing.
+// drop (cheap, any thread); the trim runs Delay after the last Note, on a
+// timer goroutine (never the caller's thread), and at most once per Gap.
+// A steady stream of Notes (scrolling) postpones it until the stream
+// stops: malloc_trim holds the main arena's lock for up to ~10 ms, which
+// would stall the GTK thread mid-scroll, and scrolling leaves little free
+// memory to give back anyway. A nil *Trimmer, or one made off glibc, does
+// nothing.
 type Trimmer struct {
 	cfg   TrimmerConfig
 	clock clock
 
-	mu        sync.Mutex
-	firstNote time.Time // first Note since the last trim started
-	lastNote  time.Time
-	lastTrim  time.Time // start of the last trim (zero: none yet)
-	armed     bool      // a timer is pending
-	running   bool      // the trim is running
-	pending   bool      // a Note came since the last trim started
-	stopped   bool
-	runs      int
+	mu       sync.Mutex
+	lastNote time.Time
+	lastTrim time.Time // start of the last trim (zero: none yet)
+	armed    bool      // a timer is pending
+	running  bool      // the trim is running
+	pending  bool      // a Note came since the last trim started
+	stopped  bool
+	runs     int
 }
 
 // TrimmerConfig configures a Trimmer. Negative durations count as zero.
 type TrimmerConfig struct {
-	Delay   time.Duration // quiet time after the last Note
-	MaxWait time.Duration // longest wait after the first Note (0: no limit)
-	Gap     time.Duration // shortest time between two trims' starts
-	Trim    func()        // the job (nil: Trim)
+	Delay time.Duration // quiet time after the last Note
+	Gap   time.Duration // shortest time between two trims' starts
+	Trim  func()        // the job (nil: Trim)
 }
 
 // clock is the time source (fake in tests).
@@ -59,7 +60,7 @@ func newTrimmer(supported bool, cfg TrimmerConfig, c clock) *Trimmer {
 	if cfg.Trim == nil {
 		cfg.Trim = func() { Trim() }
 	}
-	cfg.Delay, cfg.MaxWait, cfg.Gap = max(cfg.Delay, 0), max(cfg.MaxWait, 0), max(cfg.Gap, 0)
+	cfg.Delay, cfg.Gap = max(cfg.Delay, 0), max(cfg.Gap, 0)
 	return &Trimmer{cfg: cfg, clock: c}
 }
 
@@ -74,10 +75,7 @@ func (t *Trimmer) Note() {
 		return
 	}
 	now := t.clock.Now()
-	t.lastNote = now
-	if !t.pending {
-		t.pending, t.firstNote = true, now
-	}
+	t.lastNote, t.pending = now, true
 	t.armLocked(max(t.waitLocked(now), 0))
 }
 
@@ -93,10 +91,7 @@ func (t *Trimmer) armLocked(d time.Duration) {
 
 // waitLocked is how long the pending trim must still wait at now.
 func (t *Trimmer) waitLocked(now time.Time) time.Duration {
-	wait := t.lastNote.Add(t.cfg.Delay).Sub(now) // debounce
-	if t.cfg.MaxWait > 0 {
-		wait = min(wait, t.firstNote.Add(t.cfg.MaxWait).Sub(now)) // a steady stream of Notes
-	}
+	wait := t.lastNote.Add(t.cfg.Delay).Sub(now) // debounce: only once quiet
 	if !t.lastTrim.IsZero() {
 		wait = max(wait, t.lastTrim.Add(t.cfg.Gap).Sub(now)) // rate limit
 	}

@@ -139,7 +139,7 @@ func TestTrimmerRateLimit(t *testing.T) {
 
 func TestTrimmerZeroDurations(t *testing.T) {
 	tr, c, n := newTest(t, -time.Second, -time.Second) // clamped to 0
-	if tr.cfg.Delay != 0 || tr.cfg.Gap != 0 || tr.cfg.MaxWait != 0 {
+	if tr.cfg.Delay != 0 || tr.cfg.Gap != 0 {
 		t.Fatalf("negative durations not clamped: %+v", tr.cfg)
 	}
 	tr.Note()
@@ -151,52 +151,31 @@ func TestTrimmerZeroDurations(t *testing.T) {
 	}
 }
 
-func TestTrimmerMaxWait(t *testing.T) {
-	c := newFakeClock()
-	var n atomic.Int32
-	tr := newTrimmer(true, TrimmerConfig{Delay: 2 * time.Second, MaxWait: 5 * time.Second, Gap: 3 * time.Second,
-		Trim: func() { n.Add(1) }}, c)
-	// A Note every second: the debounce alone would never fire.
-	for range 4 {
+// A steady stream of Notes (scrolling) never trims mid-stream: the trim
+// waits until the stream has been quiet for Delay, however long it runs.
+func TestTrimmerSteadyStreamWaitsForQuiet(t *testing.T) {
+	tr, c, n := newTest(t, 2*time.Second, 3*time.Second)
+	for range 120 { // a Note every 500 ms for a minute
 		tr.Note()
-		c.advance(time.Second)
+		c.advance(500 * time.Millisecond)
 	}
 	if n.Load() != 0 {
-		t.Fatalf("trims = %d before MaxWait, want 0", n.Load())
+		t.Fatalf("trims = %d during a steady stream, want 0", n.Load())
 	}
-	tr.Note()
-	c.advance(time.Second) // t=5: MaxWait after the first Note
-	if n.Load() != 1 {
-		t.Fatalf("trims = %d at MaxWait, want 1", n.Load())
+	if c.pending() != 1 {
+		t.Fatalf("%d timers armed during the stream, want 1", c.pending())
 	}
-	// The stream goes on: the next trim waits for the gap, then MaxWait
-	// again counts from the first Note after the trim.
-	for range 5 {
-		tr.Note()
-		c.advance(time.Second)
-	}
-	if n.Load() != 2 {
-		t.Fatalf("trims = %d during a steady stream, want 2", n.Load())
-	}
-	c.advance(time.Minute)
-	if n.Load() != 2 {
-		t.Fatalf("trims = %d once quiet (nothing new), want 2", n.Load())
-	}
-}
-
-// MaxWait shorter than Delay: MaxWait wins.
-func TestTrimmerMaxWaitBelowDelay(t *testing.T) {
-	c := newFakeClock()
-	var n atomic.Int32
-	tr := newTrimmer(true, TrimmerConfig{Delay: 10 * time.Second, MaxWait: time.Second, Trim: func() { n.Add(1) }}, c)
-	tr.Note()
-	c.advance(999 * time.Millisecond)
+	c.advance(1499 * time.Millisecond) // 1999 ms after the last Note
 	if n.Load() != 0 {
-		t.Fatal("trimmed before MaxWait")
+		t.Fatal("trimmed before the stream was quiet for the delay")
 	}
 	c.advance(time.Millisecond)
 	if n.Load() != 1 {
-		t.Fatalf("trims = %d at MaxWait, want 1", n.Load())
+		t.Fatalf("trims = %d once quiet, want 1", n.Load())
+	}
+	c.advance(time.Minute)
+	if n.Load() != 1 || c.pending() != 0 {
+		t.Fatalf("trims = %d, %d timers left once idle; want 1, 0", n.Load(), c.pending())
 	}
 }
 
@@ -209,6 +188,54 @@ func TestTrimmerStop(t *testing.T) {
 	c.advance(time.Minute)
 	if n.Load() != 0 {
 		t.Fatalf("trims = %d after Stop, want 0", n.Load())
+	}
+}
+
+// Stop while a trim runs: that trim finishes, nothing runs after it, and
+// a Note that came during it is dropped.
+func TestTrimmerStopWhileTrimming(t *testing.T) {
+	c := newFakeClock()
+	var runs atomic.Int32
+	inTrim := make(chan struct{})
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	tr := newTrimmer(true, TrimmerConfig{Delay: time.Second, Trim: func() {
+		if runs.Add(1) == 1 {
+			close(inTrim)
+			<-release
+			close(finished)
+		}
+	}}, c)
+	tr.Note()
+	done := make(chan struct{})
+	go func() {
+		c.advance(time.Second) // starts the trim, which blocks
+		close(done)
+	}()
+	<-inTrim
+	tr.Note() // arms a timer for after the running trim
+	tr.Stop()
+	close(release)
+	<-done
+	select {
+	case <-finished:
+	default:
+		t.Fatal("the running trim did not finish")
+	}
+	tr.mu.Lock()
+	running := tr.running
+	tr.mu.Unlock()
+	if running {
+		t.Fatal("trim still marked running after it returned")
+	}
+	c.advance(time.Minute)
+	tr.Note()
+	c.advance(time.Minute)
+	if runs.Load() != 1 || tr.Runs() != 1 {
+		t.Fatalf("runs = %d (Runs %d) after Stop, want 1", runs.Load(), tr.Runs())
+	}
+	if c.pending() != 0 {
+		t.Fatalf("%d timers armed after Stop", c.pending())
 	}
 }
 

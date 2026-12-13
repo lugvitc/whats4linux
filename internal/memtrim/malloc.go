@@ -29,8 +29,16 @@ package memtrim
 // #endif
 // }
 //
-// static int w4l_mallinfo2(w4l_mallinfo *out) {
 // #if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+// #define W4L_MALLINFO2 1
+// #else
+// #define W4L_MALLINFO2 0
+// #endif
+//
+// static int w4l_mallinfo2_supported(void) { return W4L_MALLINFO2; }
+//
+// static int w4l_mallinfo2(w4l_mallinfo *out) {
+// #if W4L_MALLINFO2
 // 	struct mallinfo2 m = mallinfo2();
 // 	out->arena = m.arena;
 // 	out->ordblks = m.ordblks;
@@ -64,9 +72,15 @@ package memtrim
 // }
 import "C"
 
+import "strconv"
+
 // Glibc reports whether the program is linked against glibc (the only C
 // library whose malloc this package tunes).
 var Glibc = C.w4l_glibc() != 0
+
+// MallinfoSupported reports whether Stats works: glibc 2.33 or later
+// (mallinfo2), as built against.
+var MallinfoSupported = C.w4l_mallinfo2_supported() != 0
 
 // MallocInfo is glibc's mallinfo2: totals over all arenas, in bytes.
 type MallocInfo struct {
@@ -79,8 +93,8 @@ type MallocInfo struct {
 	Trimable int64 // releasable top of the main heap
 }
 
-// Stats returns glibc's malloc totals; ok is false on other C libraries
-// (or glibc before 2.33). It takes every arena's lock: for diagnostics,
+// Stats returns glibc's malloc totals; ok is false when not
+// MallinfoSupported (other C libraries, glibc before 2.33). It takes every arena's lock: for diagnostics,
 // not hot paths.
 func Stats() (info MallocInfo, ok bool) {
 	var m C.w4l_mallinfo
@@ -102,7 +116,7 @@ func Trim() bool { return C.w4l_malloc_trim() != 0 }
 // SetMmapThreshold pins glibc's mmap threshold to n bytes: blocks of at
 // least n are mmapped and unmapped on free. Pinning also turns off the
 // dynamic threshold. It reports whether glibc accepted n (glibc refuses
-// values above 32 MiB on 64-bit; always false off glibc).
+// values above maxMmapThreshold; always false off glibc).
 func SetMmapThreshold(n int) bool {
 	if n < 0 || n > maxMmapThreshold {
 		return false
@@ -110,5 +124,7 @@ func SetMmapThreshold(n int) bool {
 	return C.w4l_mmap_threshold(C.int(n)) != 0
 }
 
-// maxMmapThreshold is glibc's HEAP_MAX_SIZE/2 on 64-bit (DEFAULT_MMAP_THRESHOLD_MAX).
-const maxMmapThreshold = 32 << 20
+// maxMmapThreshold is glibc's DEFAULT_MMAP_THRESHOLD_MAX, 4 MiB per byte
+// of a long: 32 MiB on 64-bit, 16 MiB on 32-bit (Linux longs are word
+// sized, like Go's int).
+const maxMmapThreshold = 4 << 20 * (strconv.IntSize / 8)

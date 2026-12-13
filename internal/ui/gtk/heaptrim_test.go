@@ -1,6 +1,7 @@
 package gtkui
 
 import (
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +16,8 @@ func TestMallocTunedByEnv(t *testing.T) {
 	}{
 		{nil, false},
 		{map[string]string{"MALLOC_MMAP_THRESHOLD_": "65536"}, true},
+		{map[string]string{"MALLOC_MMAP_THRESHOLD_": ""}, false}, // empty = unset
+		{map[string]string{"MALLOC_MMAP_THRESHOLD_": "", "GLIBC_TUNABLES": ""}, false},
 		{map[string]string{"GLIBC_TUNABLES": "glibc.malloc.mmap_threshold=65536"}, true},
 		{map[string]string{"GLIBC_TUNABLES": "glibc.malloc.arena_max=2:glibc.malloc.mmap_threshold=1"}, true},
 		{map[string]string{"GLIBC_TUNABLES": "glibc.malloc.arena_max=2"}, false},
@@ -28,12 +31,15 @@ func TestMallocTunedByEnv(t *testing.T) {
 }
 
 // withTestTrimmer installs a trimmer counting its trims (1 ms delay, no
-// gap) for the test, and a closed drop window.
+// gap) for the test, and a closed drop window. The process-wide GC watch
+// (installed by tuneHeap in other tests) is muted meanwhile, so only the
+// test's own calls note on the trimmer.
 func withTestTrimmer(t *testing.T) *atomic.Int32 {
 	t.Helper()
 	if !memtrim.Glibc {
 		t.Skip("glibc only")
 	}
+	muteGCHook(t)
 	var n atomic.Int32
 	old, oldUntil := heapTrimmer.Load(), heapDropUntil.Load()
 	tr := memtrim.NewTrimmer(memtrim.TrimmerConfig{Delay: time.Millisecond, Trim: func() { n.Add(1) }})
@@ -45,6 +51,14 @@ func withTestTrimmer(t *testing.T) *atomic.Int32 {
 		heapDropUntil.Store(oldUntil)
 	})
 	return &n
+}
+
+// muteGCHook makes the process-wide GC watch a no-op for the test.
+func muteGCHook(t *testing.T) {
+	t.Helper()
+	noop := func() {}
+	old := heapGCHook.Swap(&noop)
+	t.Cleanup(func() { heapGCHook.Store(old) })
 }
 
 // eventually waits up to 5 s for cond.
@@ -61,10 +75,10 @@ func eventually(cond func() bool) bool {
 
 func TestNoteHeapDropTrims(t *testing.T) {
 	n := withTestTrimmer(t)
-	before := time.Now()
+	before := heapClock()
 	noteHeapDrop()
-	if until := time.Unix(0, heapDropUntil.Load()); until.Before(before.Add(heapTrimWindow)) {
-		t.Fatalf("drop window ends %v, want ≥ %v", until, before.Add(heapTrimWindow))
+	if until := heapDropUntil.Load(); until < before+int64(heapTrimWindow) || until > heapClock()+int64(heapTrimWindow) {
+		t.Fatalf("drop window ends at %v, want %v after the drop", time.Duration(until), heapTrimWindow)
 	}
 	if !eventually(func() bool { return n.Load() == 1 }) {
 		t.Fatalf("trims = %d after a drop, want 1", n.Load())
@@ -78,12 +92,12 @@ func TestHeapAfterGCWindow(t *testing.T) {
 	if n.Load() != 0 {
 		t.Fatalf("trims = %d for a GC outside the window, want 0", n.Load())
 	}
-	heapDropUntil.Store(time.Now().Add(time.Minute).UnixNano())
+	heapDropUntil.Store(heapClock() + int64(time.Minute))
 	heapAfterGC() // within the window: the cycle's frees get trimmed
 	if !eventually(func() bool { return n.Load() == 1 }) {
 		t.Fatalf("trims = %d for a GC inside the window, want 1", n.Load())
 	}
-	heapDropUntil.Store(time.Now().Add(-time.Millisecond).UnixNano()) // expired
+	heapDropUntil.Store(heapClock() - int64(time.Millisecond)) // expired
 	heapAfterGC()
 	time.Sleep(20 * time.Millisecond)
 	if n.Load() != 1 {
@@ -102,7 +116,7 @@ func TestHeapTrimNoTrimmer(t *testing.T) {
 	if heapDropUntil.Load() != 0 {
 		t.Fatal("drop window opened without a trimmer")
 	}
-	heapDropUntil.Store(time.Now().Add(time.Minute).UnixNano())
+	heapDropUntil.Store(heapClock() + int64(time.Minute))
 	heapAfterGC() // nil trimmer: must not panic
 }
 
@@ -116,5 +130,35 @@ func TestTuneHeap(t *testing.T) {
 	heapTrim()
 	if heapTrimNanos.Load() < 0 {
 		t.Fatal("heapTrim did not record its duration")
+	}
+}
+
+// heapClock is monotonic: it never goes back and starts near zero.
+func TestHeapClock(t *testing.T) {
+	a := heapClock()
+	b := heapClock()
+	if a < 0 || b < a {
+		t.Fatalf("heapClock went %d then %d", a, b)
+	}
+}
+
+// The GC watch goes through heapGCHook: a muted hook keeps it off the
+// trimmer; the default hook is heapAfterGC.
+func TestHeapGCHook(t *testing.T) {
+	n := withTestTrimmer(t) // mutes the hook
+	heapDropUntil.Store(heapClock() + int64(time.Minute))
+	for range 3 {
+		runtime.GC()
+	}
+	time.Sleep(20 * time.Millisecond)
+	if n.Load() != 0 {
+		t.Fatalf("trims = %d from a muted GC hook, want 0", n.Load())
+	}
+	// Restore the default hook: GCs inside the window now note.
+	f := heapAfterGC
+	heapGCHook.Store(&f)
+	tuneHeap() // installs the watch if no test did yet
+	if !eventually(func() bool { runtime.GC(); return n.Load() >= 1 }) {
+		t.Fatal("GC hook did not note inside the window")
 	}
 }

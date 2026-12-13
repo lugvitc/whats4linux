@@ -58,7 +58,7 @@ const (
 	memBenchQuiet = 5 * time.Second
 	// memBenchSwitchQuiet is the idle time after switching chats: the
 	// freed rows are released over the GC cycles that follow, and the
-	// heap trim waits for them (heapTrimMaxWait at most).
+	// heap trim waits until they (and the GC cycles) go quiet.
 	memBenchSwitchQuiet = 15 * time.Second
 )
 
