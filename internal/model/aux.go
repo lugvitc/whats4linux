@@ -3,7 +3,7 @@ package model
 import "time"
 
 // Aux data attached to a Message through pointers (Message.Quote, Media,
-// Poll, Contact, LinkPreview, Reactions). A value reached through such a
+// Poll, Contact, LinkPreview, Reactions, Card). A value reached through such a
 // pointer is never mutated once attached: a change attaches a new pointer,
 // and the UI uses pointer identity (Message.AuxSame) to decide what to
 // rebind. Slices inside these values are shared and must not be modified.
@@ -104,5 +104,6 @@ type SharedContact struct {
 // not. The UI rebinds a row's aux parts only when this is false.
 func (m Message) AuxSame(o Message) bool {
 	return m.Quote == o.Quote && m.Media == o.Media && m.Poll == o.Poll &&
-		m.Contact == o.Contact && m.LinkPreview == o.LinkPreview && m.Reactions == o.Reactions
+		m.Contact == o.Contact && m.LinkPreview == o.LinkPreview && m.Reactions == o.Reactions &&
+		m.Card == o.Card
 }
