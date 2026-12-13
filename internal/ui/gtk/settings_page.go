@@ -215,7 +215,7 @@ func (p *settingsPage) buildColumn() gtk.Widgetter {
 	search := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	search.AddCSSClass("settings-search")
 	search.Append(newIcon(iconSearch, 16, "settings-search-icon"))
-	p.search = gtk.NewText()
+	p.search = newSearchText()
 	p.search.AddCSSClass("settings-search-text")
 	p.search.SetMaxLength(256)
 	p.search.SetVAlign(gtk.AlignCenter)

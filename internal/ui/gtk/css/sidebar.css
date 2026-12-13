@@ -125,6 +125,13 @@ listview.chat-list > row {
   box-shadow: none;
 }
 
+/* The list's selection is the open chat, kept for assistive technologies
+   (a11y_nav.go); the row draws its own highlight (.chat-row.selected). */
+listview.chat-list > row:selected {
+  background: none;
+  color: inherit;
+}
+
 /* hover:bg-gray-100 */
 listview.chat-list > row:hover {
   background-color: #f3f4f6;

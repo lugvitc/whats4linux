@@ -23,6 +23,12 @@
   padding: 12px;
 }
 
+/* A selection is only an AT-SPI request to open the row (a11y_nav.go). */
+.status-list > row:selected {
+  background: none;
+  color: inherit;
+}
+
 .status-list > row:hover {
   background-color: #f3f4f6;
 }

@@ -62,11 +62,15 @@ func buildMembersPage(h *Host, avatars *Context, ms []model.Member, selfJID stri
 		delete(p.rows, obj.Native())
 		delete(p.rowItems, obj.Native())
 	})
-	p.list = gtk.NewListView(gtk.NewNoSelection(p.ids), &factory.ListItemFactory)
+	sel := gtk.NewSingleSelection(p.ids)
+	p.list = gtk.NewListView(sel, &factory.ListItemFactory)
+	atActivatableListView(p.list, sel) // AT-SPI selection opens a row (a11y_nav.go)
 	p.list.AddCSSClass("members-list")
 	p.list.SetSingleClickActivate(true)
 	p.list.ConnectActivate(func(pos uint) {
-		if i := int(pos); i < len(p.shown) {
+		// A list activation (AT-SPI) may name our own row, which input
+		// cannot activate.
+		if i := int(pos); i < len(p.shown) && p.shown[i].JID != p.self {
 			openMember(p.h, p.shown[i])
 		}
 	})
@@ -115,6 +119,7 @@ func (p *membersPage) setupRow(obj *coreglib.Object) {
 		return
 	}
 	r := newMemberRow(p.avatars)
+	item.SetSelectable(false) // arrows move the focus only (atActivatableListView)
 	item.SetChild(r.root)
 	p.rows[obj.Native()] = r
 }
