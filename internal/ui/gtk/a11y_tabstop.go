@@ -1,6 +1,47 @@
 package gtkui
 
+// #cgo pkg-config: gtk4
+// #include <stdint.h>
+// #include <gtk/gtk.h>
+//
+// /* A weak reference to the row a tab stop returns to: cleared when the
+//    row is finalized, so a later row at the same address never matches. */
+// static GWeakRef *w4l_weak_new(uintptr_t obj) {
+// 	GWeakRef *r = g_new0(GWeakRef, 1);
+// 	g_weak_ref_init(r, (gpointer)obj);
+// 	return r;
+// }
+// static void w4l_weak_free(GWeakRef *r) {
+// 	g_weak_ref_clear(r);
+// 	g_free(r);
+// }
+// /* Whether r still points at obj (a live object). */
+// static gboolean w4l_weak_is(GWeakRef *r, uintptr_t obj) {
+// 	GObject *o = g_weak_ref_get(r);
+// 	gboolean same = o != NULL && (uintptr_t)o == obj;
+// 	if (o) g_object_unref(o);
+// 	return same;
+// }
+// static gboolean w4l_weak_alive(GWeakRef *r) {
+// 	GObject *o = g_weak_ref_get(r);
+// 	if (o) g_object_unref(o);
+// 	return o != NULL;
+// }
+// /* Focuses r's widget when it is alive, shown and still in container. */
+// static gboolean w4l_weak_focus(GWeakRef *r, uintptr_t container) {
+// 	GtkWidget *w = g_weak_ref_get(r);
+// 	gboolean ok = FALSE;
+// 	if (w == NULL) return FALSE;
+// 	if (gtk_widget_is_ancestor(w, GTK_WIDGET((gpointer)container)) && gtk_widget_get_mapped(w))
+// 		ok = gtk_widget_grab_focus(w);
+// 	g_object_unref(w);
+// 	return ok;
+// }
+import "C"
+
 import (
+	"runtime"
+
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
@@ -27,12 +68,41 @@ import (
 // tabStop is one registered container.
 type tabStop struct {
 	w *gtk.Widget
-	// last is the native pointer of the widget in w that last had the
-	// focus (0 = none): a pointer, not a wrapper, so that a removed row is
-	// not kept alive. It is looked up among w's descendants before use.
-	last   uintptr
+	// last weakly refers to the widget in w that last had the focus (nil
+	// = none): a removed row is neither kept alive nor, once freed,
+	// mistaken for a new row at its address.
+	last   *lastFocus
 	inside bool      // the focus is in w
 	t      *tabStops // where it is registered (nil = nowhere)
+}
+
+// lastFocus is a weak reference (C memory, freed by a cleanup).
+type lastFocus struct{ ref *C.GWeakRef }
+
+func newLastFocus(w gtk.Widgetter) *lastFocus {
+	l := &lastFocus{ref: C.w4l_weak_new(C.uintptr_t(nativeOf(w)))}
+	runtime.AddCleanup(l, func(r *C.GWeakRef) { C.w4l_weak_free(r) }, l.ref)
+	return l
+}
+
+// is reports whether l refers to w (alive).
+func (l *lastFocus) is(w gtk.Widgetter) bool {
+	return l != nil && C.w4l_weak_is(l.ref, C.uintptr_t(nativeOf(w))) != 0
+}
+
+// alive reports whether l's widget still exists.
+func (l *lastFocus) alive() bool { return l != nil && C.w4l_weak_alive(l.ref) != 0 }
+
+// focusIn focuses l's widget if it is alive, shown and in container.
+func (l *lastFocus) focusIn(container gtk.Widgetter) bool {
+	return l != nil && C.w4l_weak_focus(l.ref, C.uintptr_t(nativeOf(container))) != 0
+}
+
+// remember makes f the widget s returns to.
+func (s *tabStop) remember(f gtk.Widgetter) {
+	if !s.last.is(f) {
+		s.last = newLastFocus(f)
+	}
 }
 
 // tabStops is a window's mapped tab stops.
@@ -223,18 +293,18 @@ func (t *tabStops) focusChanged() {
 		s.inside = in
 		switch {
 		case !in:
-		case entered && t.tabbing && s.last != 0 && s.last != nativeOf(f):
-			s.returnFocus(s.last)
+		case entered && t.tabbing && s.last.alive() && !s.last.is(f):
+			s.returnFocus()
 		default:
-			s.last = nativeOf(f)
+			s.remember(f)
 		}
 	}
 }
 
-// returnFocus gives the focus to the widget last (a native pointer) in
-// s once the Tab is handled (not from within the focus change), if it
-// is still there and shown and the focus is still in s.
-func (s *tabStop) returnFocus(last uintptr) {
+// returnFocus gives the focus to s's last widget once the Tab is
+// handled (not from within the focus change), if it is still there and
+// shown and the focus is still in s.
+func (s *tabStop) returnFocus() {
 	glib.IdleAddPriority(glib.PriorityHigh, func() {
 		win := windowOf(s.w)
 		if win == nil {
@@ -244,24 +314,8 @@ func (s *tabStop) returnFocus(last uintptr) {
 		if f == nil || !s.contains(f) {
 			return
 		}
-		if w := findDescendant(s.w, last); w != nil && w.Mapped() && w.GrabFocus() {
-			return
+		if !s.last.focusIn(s.w) {
+			s.remember(f) // gone: stay where GTK put it
 		}
-		s.last = nativeOf(f) // gone: stay where GTK put it
 	})
-}
-
-// findDescendant is the descendant of w whose native pointer is p (nil
-// when none is).
-func findDescendant(w *gtk.Widget, p uintptr) *gtk.Widget {
-	for c := w.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
-		cw := gtk.BaseWidget(c)
-		if nativeOf(c) == p {
-			return cw
-		}
-		if d := findDescendant(cw, p); d != nil {
-			return d
-		}
-	}
-	return nil
 }
