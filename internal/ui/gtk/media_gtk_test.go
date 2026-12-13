@@ -138,6 +138,9 @@ func TestImageBoxReserved(t *testing.T) {
 	registerMediaForTest(t)
 	c := mediaContext(&stubBackend{})
 	p := newImagePart(c.host()).(*mediaPart)
+	if p.corner.FocusOnClick() {
+		t.Fatal("the hover download button takes the focus on click")
+	}
 	showInWindow(t, p.Root())
 	m := readyImage("big", absTestdata(t, "still.webp"), 1600, 1200)
 	if !p.Bind(BubbleBinding{Host: c.host(), Msg: m}) {
