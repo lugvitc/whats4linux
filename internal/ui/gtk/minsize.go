@@ -32,3 +32,19 @@ func shrinkable(child gtk.Widgetter, h, v gtk.PolicyType) *gtk.ScrolledWindow {
 	sw.SetChild(child)
 	return sw
 }
+
+// fitToMonitors clamps a default window size to the smallest connected
+// monitor (logical pixels), so the first size we ask for never exceeds a
+// screen (1280×800 by default, on a 1366×768 laptop). No monitors known:
+// w×h unchanged.
+func fitToMonitors(w, h int, mons []monitorInfo) (int, int) {
+	for _, m := range mons {
+		if m.width > 0 {
+			w = min(w, m.width)
+		}
+		if m.height > 0 {
+			h = min(h, m.height)
+		}
+	}
+	return w, h
+}
