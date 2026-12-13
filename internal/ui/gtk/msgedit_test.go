@@ -78,8 +78,11 @@ func TestEditInterceptWithoutBar(t *testing.T) {
 	if editIntercept(h, SendRequest{ChatID: "c", Text: "x"}, func(bool) { t.Fatal("done called") }) {
 		t.Fatal("intercepted without an edit bar")
 	}
-	if editBarOf(nil) != nil || cancelEdit(nil) {
+	if editBarOf(nil) != nil || cancelEdit(nil) || escapeEdit(nil) || escapeReply(nil) {
 		t.Fatal("nil host")
+	}
+	if (*Host)(nil).chatCovered() || h.chatCovered() || escapeEdit(h) || escapeReply(h) {
+		t.Fatal("a host without a window covers its chat")
 	}
 	dropEditedMessage(nil, model.Event{})
 }

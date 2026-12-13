@@ -267,3 +267,58 @@ func TestStarredPageBack(t *testing.T) {
 		}},
 	)...)
 }
+
+// Review (2026-12-13): Escape shortcuts run in ID order (edit-cancel and
+// reply-cancel before starred-escape), so with a reply or an edit active
+// in the chat under the Starred page, Escape cancelled it unseen and left
+// the page up. A reply or edit takes Escape only while its chat shows.
+func TestStarredPageEscapeBeforeReplyAndEdit(t *testing.T) {
+	setupStar(t)
+	registerQuoteExtensions()
+	registerEditExtensions()
+	fb := newM3(t)
+	runUISteps(t, fb, Options{}, steps(
+		patient(stepLoaded, 3),
+		stepOpen(fake.M3DirectID),
+		stepReply(fake.M3MsgQuoteTarget),
+		uiStep{"reply under the page", func(u *ui) bool {
+			h := u.c.Host()
+			if openStarredPage(h) == nil || contentPage(u) != starredPageID {
+				failf("page did not open")
+			}
+			if escapeReply(h) {
+				failf("escapeReply took Escape under the page")
+			}
+			if !pressShortcut(u.window, "Escape") || contentPage(u) != "" {
+				failf("Escape did not close the page (content %q)", contentPage(u))
+			}
+			if rb := replyBarOf(h); !rb.active() {
+				failf("the hidden reply was cancelled")
+			}
+			if !pressShortcut(u.window, "Escape") || replyBarOf(h).active() {
+				failf("the second Escape did not cancel the shown reply")
+			}
+			return true
+		}},
+		stepStartEdit(fake.M3MsgOwnRecent),
+		uiStep{"edit under the page", func(u *ui) bool {
+			h := u.c.Host()
+			if openStarredPage(h) == nil || contentPage(u) != starredPageID {
+				failf("page did not open")
+			}
+			if escapeEdit(h) {
+				failf("escapeEdit took Escape under the page")
+			}
+			if !pressShortcut(u.window, "Escape") || contentPage(u) != "" {
+				failf("Escape did not close the page (content %q)", contentPage(u))
+			}
+			if !editBarOf(h).activeFor(fake.M3DirectID) {
+				failf("the hidden edit was cancelled")
+			}
+			if !pressShortcut(u.window, "Escape") || editBarOf(h).activeFor(fake.M3DirectID) {
+				failf("the second Escape did not cancel the shown edit")
+			}
+			return true
+		}},
+	)...)
+}

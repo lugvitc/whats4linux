@@ -320,6 +320,22 @@ func (h *Host) ShowContent(p ContentPage) {
 	}
 }
 
+// chatCovered reports whether the open chat is hidden: a full page is up
+// or the content pane shows something else (a content page such as the
+// Starred messages list or a community home). Escape for the chat's
+// composer (cancel a reply or an edit) must not act unseen then: the
+// page's own Escape runs after it (shortcuts run in ID order). Without a
+// window nothing covers the chat.
+func (h *Host) chatCovered() bool {
+	if h == nil || h.u == nil {
+		return false
+	}
+	if h.u.fullPages != nil && h.u.fullPages.top() != "" {
+		return true
+	}
+	return h.u.content != nil && h.u.content.VisibleChildName() != contentChat
+}
+
 // CloseContent closes content page id ("" = any).
 func (h *Host) CloseContent(id string) {
 	if h != nil && h.u != nil {
