@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -208,6 +209,13 @@ func TestStarredMessages(t *testing.T) {
 	if got, _ := s.StarredMessages(b, 0); len(got) != 1 || got[0].ID != "b1" {
 		t.Fatalf("after revoke %+v", got)
 	}
+	// Revoking unstars (WhatsApp drops the star of a revoked message).
+	if n := count(t, s, `SELECT COUNT(*) FROM starred_messages WHERE chat_jid = ? AND message_id = 'b2'`, b); n != 0 {
+		t.Fatalf("star row of a revoked message kept (%d)", n)
+	}
+	if m, _ := s.Message(b, "b2"); m.Starred {
+		t.Fatalf("revoked message still starred %+v", m)
+	}
 	if none, _ := s.StarredMessages("nobody@s.whatsapp.net", 0); len(none) != 0 {
 		t.Fatalf("unknown chat %+v", none)
 	}
@@ -298,5 +306,47 @@ func TestStarsClosedStore(t *testing.T) {
 	}
 	if _, err := s.RestoreText("c@s.whatsapp.net", "1", "y", "x", nil, false); err == nil {
 		t.Fatal("restore on a closed store")
+	}
+}
+
+// Revoking a message drops only its own star row.
+func TestMarkDeletedUnstarsOnlyThatMessage(t *testing.T) {
+	s := newTestStore(t)
+	a, b := "a@s.whatsapp.net", "b@s.whatsapp.net"
+	mustSave(t, s, msg(a, "1", 1, "x"))
+	mustSave(t, s, msg(a, "2", 2, "y"))
+	mustSave(t, s, msg(b, "1", 3, "z"))
+	at := time.Unix(100, 0)
+	for _, k := range [][2]string{{a, "1"}, {a, "2"}, {b, "1"}} {
+		if _, err := s.SetStarred(k[0], k[1], true, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.MarkDeleted(a, "1"); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT COUNT(*) FROM starred_messages`); n != 2 {
+		t.Fatalf("%d star rows left, want 2", n)
+	}
+	if n := count(t, s, `SELECT COUNT(*) FROM starred_messages WHERE chat_jid = ? AND message_id = '1'`, a); n != 0 {
+		t.Fatal("revoked message's star kept")
+	}
+	// Revoking an unstarred message and a missing one.
+	if err := s.MarkDeleted(a, "1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkDeleted(a, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+	// A star replayed later (app-state full sync) does not come back on
+	// the revoked message; a star of an unknown message still records.
+	if changed, err := s.SetStarred(a, "1", true, at); err != nil || changed {
+		t.Fatalf("star of a revoked message = %v, %v", changed, err)
+	}
+	if n := count(t, s, `SELECT COUNT(*) FROM starred_messages WHERE chat_jid = ? AND message_id = '1'`, a); n != 0 {
+		t.Fatal("revoked message starred again")
+	}
+	if changed, err := s.SetStarred(a, "later", true, at); err != nil || !changed {
+		t.Fatalf("star of an unknown message = %v, %v", changed, err)
 	}
 }

@@ -272,3 +272,33 @@ func TestStarredMessagesList(t *testing.T) {
 		t.Fatalf("lid %+v %v", lid, err)
 	}
 }
+
+// A revoked message loses its star locally, with no star mutation synced
+// (every device unstars a revoked message itself), and a star replayed
+// later does not come back.
+func TestRevokeUnstars(t *testing.T) {
+	b, g, _, _ := newActionFake(t)
+	patches := recordDFMPatches(g.fakeWA, nil)
+	g.setConnected(true)
+	seedRow(t, b, theirRow("t1", "star me"))
+	b.handleEvent(starEvent(jid(actDM), "t1", true, t0))
+	if m, _ := b.st().Message(actDM, "t1"); !m.Starred {
+		t.Fatal("not starred")
+	}
+	ev := msgEvent(actDM, actDM, "r1", false, t0, revokeOf("t1"))
+	b.handleEvent(ev)
+	m, _ := b.st().Message(actDM, "t1")
+	if !m.Deleted || m.Starred {
+		t.Fatalf("after revoke %+v", m)
+	}
+	b.handleEvent(starEvent(jid(actDM), "t1", true, t0))
+	if m, _ := b.st().Message(actDM, "t1"); m.Starred {
+		t.Fatal("star replayed onto a revoked message")
+	}
+	if list, err := b.StarredMessages(context.Background(), ""); err != nil || len(list) != 0 {
+		t.Fatalf("starred %+v %v", list, err)
+	}
+	if n := len(patches.all()); n != 0 {
+		t.Fatalf("%d star patches synced", n)
+	}
+}
