@@ -80,11 +80,12 @@ type Backend struct {
 
 	liveStarted map[string]bool // "live" scenario: chats whose script runs
 
-	x        extras                   // capability state seeded by the fixtures
-	call     model.Call               // current (or last) voice call
-	nextCall int                      // call ID counter
-	inflight map[msgKey]chan struct{} // running media downloads; closed when done
-	editErr  error                    // FailEdits: EditMessage fails after its update
+	x         extras                   // capability state seeded by the fixtures
+	call      model.Call               // current (or last) voice call
+	nextCall  int                      // call ID counter
+	inflight  map[msgKey]chan struct{} // running media downloads; closed when done
+	editErr   error                    // FailEdits: EditMessage fails after its update
+	starredAt map[msgKey]time.Time     // when each starred message was starred
 }
 
 var _ model.Backend = (*Backend)(nil)

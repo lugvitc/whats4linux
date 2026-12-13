@@ -1,5 +1,5 @@
 /* Wave 3: forward dialog (reuses the contact-share card, search and list
- * styles). */
+ * styles), the starred-message icon and the starred messages page. */
 
 .forward-hint {
   margin-top: 8px;
@@ -35,4 +35,53 @@ button.forward-send {
 
 button.forward-send:disabled {
   opacity: 0.5;
+}
+
+/* ---------- stars ---------- */
+
+.bubble-star {
+  color: #8696a0;
+  margin-right: 2px;
+}
+
+.starred-page {
+  background-color: #ffffff;
+}
+
+.dark .starred-page {
+  background-color: @dark_bg;
+}
+
+.starred-title {
+  font-size: 19px;
+  font-weight: 500;
+  padding: 18px 20px 12px 20px;
+}
+
+.starred-rows {
+  background: none;
+}
+
+.starred-row {
+  padding: 10px 20px;
+}
+
+.starred-who {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.starred-time,
+.starred-icon {
+  font-size: 12px;
+  color: #667781;
+}
+
+.dark .starred-time,
+.dark .starred-icon {
+  color: #8696a0;
+}
+
+.starred-snippet {
+  font-size: 14px;
 }
