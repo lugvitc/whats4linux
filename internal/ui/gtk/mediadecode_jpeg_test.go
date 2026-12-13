@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/jpeg"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -138,5 +139,32 @@ func TestJPEGDecodeCostFollowsBox(t *testing.T) {
 	}
 	if _, err := jpegDecodeCost([]byte{0xFF, 0xD8, 0xFF}, textureKey{W: 8, H: 8}); !errors.Is(err, ErrUnsupportedImage) {
 		t.Errorf("bad header: %v", err)
+	}
+}
+
+// A media file is read into one buffer of its size (io.ReadAll grew a
+// buffer by doubling: about twice the file per decode).
+func TestReadMediaFileAllocatesItsSize(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "photo.jpg")
+	const size = 5<<20 + 123
+	if err := os.WriteFile(p, make([]byte, size), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var data []byte
+	var err error
+	n := allocated(func() { data, err = readMediaFile(p, 64<<20) })
+	if err != nil || len(data) != size {
+		t.Fatalf("read %d bytes, %v", len(data), err)
+	}
+	if n > size+64<<10 {
+		t.Errorf("reading a %d-byte file allocated %d bytes", size, n)
+	}
+	// An empty file reads as empty.
+	e := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(e, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := readMediaFile(e, 10); err != nil || len(b) != 0 {
+		t.Errorf("empty file: %d %v", len(b), err)
 	}
 }
