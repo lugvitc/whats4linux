@@ -149,8 +149,14 @@ func toGroupInfo(gi *types.GroupInfo, self selfIDs, canon func(types.JID) types.
 		if i, dup := seen[j.String()]; dup { // the same person listed twice (LID and PN)
 			members[i].IsAdmin = members[i].IsAdmin || p.IsAdmin || p.IsSuperAdmin
 			members[i].IsSuperAdmin = members[i].IsSuperAdmin || p.IsSuperAdmin
-			if members[i].Name == "" && name != nil { // the other entry may carry a name
-				members[i].Name = validUTF8(name(j, p).Name)
+			if name != nil && (members[i].Name == "" || members[i].Phone == "") { // the other entry may carry them
+				n := name(j, p)
+				if members[i].Name == "" {
+					members[i].Name = validUTF8(n.Name)
+				}
+				if members[i].Phone == "" {
+					members[i].Phone = n.Phone
+				}
 			}
 			continue
 		}
@@ -226,13 +232,24 @@ func (b *Backend) memberName(j types.JID) model.Member {
 	return model.Member{JID: c.JID, Name: n, Phone: c.Phone}
 }
 
+// maxMaskedPhone bounds a participant's DisplayName used as its number
+// (bytes): an obfuscated phone number is far shorter; a longer one is
+// not a number and is dropped.
+const maxMaskedPhone = 64
+
 // participantName names participant p (canonical JID j): the contact
 // under j (the phone number when known: the address book), else the
 // contact stored under the participant's LID (whatsmeow keeps names
-// received from LID-addressed messages there), else the DisplayName the
-// group lists (members of announcement groups). Blank names are skipped.
+// received from LID-addressed messages there). Blank names are skipped.
+// The DisplayName the group lists is no name: whatsmeow documents it as
+// the obfuscated phone number of an anonymous member of an announcement
+// group, so it only fills an unknown Phone (shown, sorted and matched as
+// a number, like any other).
 func (b *Backend) participantName(j types.JID, p types.GroupParticipant) model.Member {
 	m := b.memberName(j)
+	if m.Phone == "" {
+		m.Phone = maskedPhone(p.DisplayName)
+	}
 	if m.Name != "" {
 		return m
 	}
@@ -243,10 +260,17 @@ func (b *Backend) participantName(j types.JID, p types.GroupParticipant) model.M
 			}
 		}
 	}
-	if m.Name == "" && !blankName(p.DisplayName) {
-		m.Name = validUTF8(p.DisplayName)
-	}
 	return m
+}
+
+// maskedPhone is a participant's DisplayName as a number: trimmed, valid
+// UTF-8; "" when blank or longer than maxMaskedPhone.
+func maskedPhone(display string) string {
+	d := strings.TrimSpace(validUTF8(display))
+	if blankName(d) || len(d) > maxMaskedPhone {
+		return ""
+	}
+	return d
 }
 
 // participantLID is p's LID (without device): its LID field, else its JID
