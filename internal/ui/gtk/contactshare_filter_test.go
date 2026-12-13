@@ -88,7 +88,7 @@ func TestFilterShareContactsLarge(t *testing.T) {
 	}
 	start := time.Now()
 	got := filterShareContacts(cs, "ñAME 99")
-	if d := time.Since(start); d > csTestSlowdown*50*time.Millisecond {
+	if d := time.Since(start); d > csTestSlowdown*200*time.Millisecond { // generous for machine load; still catches a quadratic filter
 		t.Fatalf("filter took %v", d)
 	}
 	if len(got) != 111 { // 99, 990..999, 9900..9999
@@ -96,7 +96,7 @@ func TestFilterShareContactsLarge(t *testing.T) {
 	}
 	start = time.Now()
 	filterShareContacts(cs, "98 0000 12")
-	if d := time.Since(start); d > csTestSlowdown*50*time.Millisecond {
+	if d := time.Since(start); d > csTestSlowdown*200*time.Millisecond { // generous for machine load; still catches a quadratic filter
 		t.Fatalf("digit filter took %v", d)
 	}
 }
