@@ -104,7 +104,7 @@ type Backend struct {
 	unreadMarks map[string]unreadMark // per chat, this session: who owns the unread count
 
 	newTraySocket func() (traySocket, error) // test override of socket.NewUnixSocket
-	startSystray  func() error               // test override of misc.StartSystray
+	startSystray  func(env []string) error   // test override of misc.StartSystray
 
 	avatarMu       sync.Mutex
 	avatarFetching map[string]bool      // queued or being fetched
