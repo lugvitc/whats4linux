@@ -3,8 +3,10 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -261,5 +263,104 @@ func TestCommunityMemberCountBadJID(t *testing.T) {
 	}
 	if n := communityMemberCount(context.Background(), fk, nil); n != 0 || fk.count("GetGroupInfo") != 0 {
 		t.Fatalf("nil: %d", n)
+	}
+}
+
+// TestCommunityCountOlderFetchLoses: a details fetch that started before a
+// link change must not overwrite the count the refresh read after it.
+func TestCommunityCountOlderFetchLoses(t *testing.T) {
+	b, fk := newPairedFake(t)
+	ctx := context.Background()
+	b.storeGroup("p@g.us", "Club", types.EmptyJID, true, false)
+	var calls atomic.Int32
+	entered := make(chan struct{})
+	held := make(chan struct{})
+	targets := func(n int) []*types.GroupLinkTarget {
+		out := make([]*types.GroupLinkTarget, n)
+		for i := range out {
+			out[i] = &types.GroupLinkTarget{JID: jid(fmt.Sprintf("g%d@g.us", i))}
+		}
+		return out
+	}
+	fk.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+		switch calls.Add(1) {
+		case 1:
+			return targets(4), nil
+		case 2: // the details fetch that the link change overtakes
+			close(entered)
+			<-held
+			return targets(4), nil
+		}
+		return targets(5), nil
+	}
+	c := communityCountsOf(b.cur())
+	if _, err := b.CommunityDetails(ctx, "p@g.us"); err != nil || c.snapshot()["p@g.us"] != 4 {
+		t.Fatalf("first fetch: %v %v", err, c.snapshot())
+	}
+	done := make(chan error)
+	go func() {
+		_, err := b.CommunityDetails(ctx, "p@g.us")
+		done <- err
+	}()
+	<-entered
+	b.handleEvent(&events.GroupInfo{JID: jid("p@g.us"), Link: &types.GroupLinkChange{
+		Type: types.GroupLinkChangeTypeSub, Group: types.GroupLinkTarget{JID: jid("g4@g.us")}}})
+	b.tasks.Wait()
+	if n := c.snapshot()["p@g.us"]; n != 5 {
+		t.Fatalf("refreshed count %d", n)
+	}
+	close(held)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := c.snapshot()["p@g.us"]; n != 5 {
+		t.Fatalf("the older fetch overwrote the count: %d", n)
+	}
+}
+
+func TestCommunityCountsGenerations(t *testing.T) {
+	c := newCommunityCounts()
+	snap := c.begin("p@g.us")
+	c.markStale("p@g.us") // unknown count: still a newer generation
+	if c.setSince("p@g.us", 2, snap) {
+		t.Fatal("set after a newer link change")
+	}
+	if !c.setSince("p@g.us", 3, c.begin("p@g.us")) || c.snapshot()["p@g.us"] != 3 {
+		t.Fatalf("fresh set %v", c.snapshot())
+	}
+	// A refresh overtaken by another link change tries again.
+	c.markStale("p@g.us")
+	if got := c.staleIDs(); len(got) != 1 {
+		t.Fatalf("stale %v", got)
+	}
+}
+
+// TestCommunityRefreshOvertaken: a refresh whose read is overtaken by
+// another link change reads again; one overtaken every time gives up and
+// leaves the count stale for the next list load.
+func TestCommunityRefreshOvertaken(t *testing.T) {
+	b, fk := newPairedFake(t)
+	c := communityCountsOf(b.cur())
+	c.set("p@g.us", 2)
+	var overtake atomic.Int32
+	fk.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+		if overtake.Add(-1) >= 0 {
+			c.markStale("p@g.us") // another link change while reading
+		}
+		return []*types.GroupLinkTarget{{JID: jid("a@g.us")}, {JID: jid("b@g.us")}, {JID: jid("c@g.us")}}, nil
+	}
+	overtake.Store(1)
+	c.markStale("p@g.us")
+	b.refreshCommunityCount(b.cur(), "p@g.us")
+	b.tasks.Wait()
+	if c.snapshot()["p@g.us"] != 3 || len(c.staleIDs()) != 0 || fk.count("GetSubGroups") != 2 {
+		t.Fatalf("re-read: %v stale %v (%d reads)", c.snapshot(), c.staleIDs(), fk.count("GetSubGroups"))
+	}
+	overtake.Store(communityRefreshTries)
+	c.markStale("p@g.us")
+	b.refreshCommunityCount(b.cur(), "p@g.us")
+	b.tasks.Wait()
+	if len(c.staleIDs()) != 1 || fk.count("GetSubGroups") != 2+communityRefreshTries {
+		t.Fatalf("gave up: stale %v (%d reads)", c.staleIDs(), fk.count("GetSubGroups"))
 	}
 }
