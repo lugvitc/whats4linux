@@ -12,6 +12,7 @@ import (
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -206,4 +207,72 @@ func TestRevealedWindowPagesOnlyAfterUserScroll(t *testing.T) {
 	pumpUntil(t, "paged both ways", func() bool {
 		return v.ctl.has("al0096") && v.ctl.has("al0104")
 	})
+}
+
+// At an end of a revealed window that cannot scroll there, the keyboard
+// (Page Up, Home, arrows), a touch or scrollbar drag and an overshoot do
+// not move the view: each releases the held paging like a wheel scroll.
+// Other keys do not.
+func TestRevealedWindowPagesAfterKeysAndDrags(t *testing.T) {
+	testUI(t)
+	b := shortWindowBackend{windowExtBackend{newExtBackend()}}
+	c := &Context{Ctx: context.Background(), Backend: b, Now: func() time.Time { return extT0 },
+		Dark: func() bool { return false }, Post: func(f func()) { coreglib.IdleAdd(f) }}
+	v := NewChatView(c)
+	gtk.BaseWidget(v.Root).SetSizeRequest(500, 600)
+	win := showInWindow(t, v.Root)
+	t.Cleanup(win.Destroy)
+	v.Open(model.Chat{ID: "alice@s.whatsapp.net", Name: "Alice"})
+	pumpUntil(t, "alice settled", func() bool { return v.ctl.loaded && v.tickID == 0 && v.bound["m_"+aliceLast] != nil })
+	hold := func(id string) {
+		t.Helper()
+		showWindowAt(t, v, id)
+		pumpUntil(t, "reveal centred", func() bool { return v.revealTick == 0 })
+		pumpFor(100 * time.Millisecond)
+		if !v.pagingHeld {
+			t.Fatal("paging not held after a reveal")
+		}
+	}
+	hold("al0100")
+	t.Logf("upper %.0f page %.0f", v.adj.Upper(), v.adj.PageSize())
+	n := len(v.ctl.msgs)
+	if v.timelineKey(gdk.KEY_a) || v.timelineKey(gdk.KEY_Escape) {
+		t.Fatal("a timeline key handler consumed the key")
+	}
+	pumpFor(100 * time.Millisecond)
+	if !v.pagingHeld || len(v.ctl.msgs) != n {
+		t.Fatal("a non-scrolling key released the paging")
+	}
+	v.timelineKeys.Emit("key-pressed", uint(gdk.KEY_Page_Up), uint(0), gdk.NoModifierMask)
+	if v.pagingHeld {
+		t.Fatal("Page Up did not release the paging")
+	}
+	pumpUntil(t, "paged both ways after Page Up", func() bool {
+		return v.ctl.has("al0096") && v.ctl.has("al0104")
+	})
+	for _, k := range []uint{gdk.KEY_Home, gdk.KEY_End, gdk.KEY_Up, gdk.KEY_Down, gdk.KEY_Page_Down, gdk.KEY_KP_Page_Up} {
+		hold("al0200")
+		if v.timelineKey(k) {
+			t.Fatalf("key %#x consumed", k)
+		}
+		if v.pagingHeld {
+			t.Fatalf("key %#x did not release the paging", k)
+		}
+	}
+	// A drag (touch swipe, scrollbar) releases once it moves.
+	hold("al0150")
+	v.timelineDrag.Emit("drag-update", 0.0, 2.0)
+	if !v.pagingHeld {
+		t.Fatal("a click without a move released the paging")
+	}
+	v.timelineDrag.Emit("drag-update", 0.0, -40.0)
+	if v.pagingHeld {
+		t.Fatal("a drag did not release the paging")
+	}
+	// An overshoot past an end releases too.
+	hold("al0050")
+	v.scroll.Emit("edge-overshot", gtk.PosTop)
+	if v.pagingHeld {
+		t.Fatal("an overshoot did not release the paging")
+	}
 }
