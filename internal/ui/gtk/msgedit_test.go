@@ -83,3 +83,45 @@ func TestEditInterceptWithoutBar(t *testing.T) {
 	}
 	dropEditedMessage(nil, model.Event{})
 }
+
+// deadlineEditor records the context EditMessage got and, when block is
+// set, waits for it to end.
+type deadlineEditor struct {
+	block    bool
+	deadline time.Time
+	ok       bool
+}
+
+func (e *deadlineEditor) EditMessage(ctx context.Context, _, _, _ string) (model.Message, error) {
+	e.deadline, e.ok = ctx.Deadline()
+	if e.block {
+		<-ctx.Done()
+		return model.Message{}, fmt.Errorf("edit: %w: %w", model.ErrUnconfirmed, ctx.Err())
+	}
+	return model.Message{}, nil
+}
+
+// An edit save has a generous deadline of its own: whatsmeow can block a
+// send for minutes while the composer is held.
+func TestSaveEditDeadline(t *testing.T) {
+	if editSaveTimeout != 3*time.Minute {
+		t.Fatalf("editSaveTimeout %v", editSaveTimeout)
+	}
+	ed := &deadlineEditor{}
+	start := time.Now()
+	if err := saveEdit(context.Background(), ed, "c", "m", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if !ed.ok || ed.deadline.Before(start.Add(editSaveTimeout)) || ed.deadline.After(time.Now().Add(editSaveTimeout)) {
+		t.Fatalf("deadline %v ok %v", ed.deadline, ed.ok)
+	}
+	// A save that outlives it returns (an unknown outcome from the backend).
+	old := editSaveTimeout
+	editSaveTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { editSaveTimeout = old })
+	ed = &deadlineEditor{block: true}
+	err := saveEdit(context.Background(), ed, "c", "m", "x")
+	if !errors.Is(err, model.ErrUnconfirmed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err %v", err)
+	}
+}
