@@ -70,6 +70,8 @@ func TestConvertButtonsCard(t *testing.T) {
 			{Type: waE2E.ButtonsMessage_Button_NATIVE_FLOW.Enum(), NativeFlowInfo: &waE2E.ButtonsMessage_Button_NativeFlowInfo{
 				Name: proto.String("quick_reply"), ParamsJSON: proto.String(`{"display_text":"Quick","id":"q"}`)}},
 			replyButton("", "No ID"),
+			{Type: waE2E.ButtonsMessage_Button_NATIVE_FLOW.Enum(), ButtonText: &waE2E.ButtonsMessage_Button_ButtonText{DisplayText: proto.String("Shop")},
+				NativeFlowInfo: &waE2E.ButtonsMessage_Button_NativeFlowInfo{Name: proto.String("cta_url"), ParamsJSON: proto.String(`{bad`)}},
 		},
 	}})
 	m := c.msg
@@ -99,9 +101,13 @@ func TestConvertButtonsCard(t *testing.T) {
 	if card.Format != model.CardButtons || card.Footer != "Acme Ltd" || card.Title != "Order _#42_" {
 		t.Fatalf("card %+v", card)
 	}
-	want := []model.CardActionKind{model.ActionReply, model.ActionUnsupported, model.ActionURL, model.ActionUnsupported, model.ActionUnsupported}
+	want := []model.CardActionKind{model.ActionReply, model.ActionUnsupported, model.ActionURL, model.ActionUnsupported, model.ActionUnsupported,
+		model.ActionUnsupported}
 	if !reflect.DeepEqual(kinds(card), want) {
 		t.Fatalf("kinds %v", kinds(card))
+	}
+	if card.Actions[5].Label != "Shop" {
+		t.Fatalf("bad native flow JSON lost the button text: %+v", card.Actions[5])
 	}
 	if a := card.Actions[0]; a.ID != "track" || a.Label != "Track" || a.Flow != "" {
 		t.Fatalf("reply %+v", a)

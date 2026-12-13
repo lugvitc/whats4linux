@@ -83,12 +83,12 @@ func buttonsCard(bm *waE2E.ButtonsMessage) cardContent {
 			// Links, calls and codes work; a native flow reply has no
 			// buttons response to send.
 			info := b.GetNativeFlowInfo()
-			switch fa := flowActions(info.GetName(), info.GetParamsJSON()); {
-			case len(fa) == 1 && fa[0].Kind != model.ActionReply:
+			fa := flowActions(info.GetName(), info.GetParamsJSON())
+			label := cmpOr(a.Label, fa[0].Label)
+			if len(fa) == 1 && fa[0].Kind != model.ActionReply {
 				a = fa[0]
-			case a.Label == "":
-				a.Label = fa[0].Label
 			}
+			a.Label = cmpOr(a.Label, label)
 		}
 		cc.card.Actions = append(cc.card.Actions, a)
 	}
