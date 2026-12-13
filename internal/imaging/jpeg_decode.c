@@ -19,6 +19,7 @@ struct w4l_jpeg_err {
 	struct jpeg_error_mgr pub;
 	jmp_buf jump;
 	char *msg;
+	int limit; /* the error is a limit (memory, scans) */
 };
 
 static void w4l_error_exit(j_common_ptr cinfo) {
@@ -26,7 +27,29 @@ static void w4l_error_exit(j_common_ptr cinfo) {
 	char buf[JMSG_LENGTH_MAX];
 	(*cinfo->err->format_message)(cinfo, buf);
 	snprintf(e->msg, W4L_JPEG_ERRLEN, "%s", buf);
+	if (cinfo->err->msg_code == JERR_OUT_OF_MEMORY || cinfo->err->msg_code == JERR_NO_BACKING_STORE) {
+		e->limit = 1; /* over max_memory_to_use */
+	}
 	longjmp(e->jump, 1);
+}
+
+/* A progress monitor that stops a file with more than max_scans scans
+ * (each scan of a progressive file is another pass over the
+ * coefficients). */
+struct w4l_progress {
+	struct jpeg_progress_mgr pub;
+	int max_scans;
+};
+
+static void w4l_progress_monitor(j_common_ptr cinfo) {
+	struct w4l_progress *p = (struct w4l_progress *)cinfo->progress;
+	j_decompress_ptr d = (j_decompress_ptr)cinfo;
+	if (d->input_scan_number > p->max_scans) {
+		struct w4l_jpeg_err *e = (struct w4l_jpeg_err *)cinfo->err;
+		snprintf(e->msg, W4L_JPEG_ERRLEN, "more than %d scans", p->max_scans);
+		e->limit = 1;
+		longjmp(e->jump, 1);
+	}
 }
 
 static void w4l_emit_message(j_common_ptr cinfo, int level) {
@@ -104,9 +127,12 @@ static void w4l_fd_src(j_decompress_ptr cinfo, int fd) {
 /* w4l_open sets up cinfo on data (or fd) and reads the header. Must be
  * called right after setjmp(err.jump). */
 static void w4l_open(struct jpeg_decompress_struct *cinfo, struct w4l_jpeg_err *err,
-                     const unsigned char *data, size_t len, int fd) {
+                     const unsigned char *data, size_t len, int fd, long max_memory) {
 	(void)err;
 	jpeg_create_decompress(cinfo);
+	if (max_memory > 0) {
+		cinfo->mem->max_memory_to_use = max_memory;
+	}
 	if (fd >= 0) {
 		w4l_fd_src(cinfo, fd);
 	} else {
@@ -122,10 +148,11 @@ static void w4l_init_err(struct jpeg_decompress_struct *cinfo, struct w4l_jpeg_e
 	err->pub.emit_message = w4l_emit_message;
 	err->pub.output_message = w4l_output_message;
 	err->msg = errbuf;
+	err->limit = 0;
 	errbuf[0] = 0;
 }
 
-int w4l_jpeg_info(const unsigned char *data, size_t len, int fd, int *w, int *h, char *errbuf) {
+int w4l_jpeg_info(const unsigned char *data, size_t len, int fd, struct w4l_jpeg_info *info, char *errbuf) {
 	struct jpeg_decompress_struct cinfo;
 	struct w4l_jpeg_err err;
 	if (fd < 0 && len == 0) {
@@ -137,9 +164,25 @@ int w4l_jpeg_info(const unsigned char *data, size_t len, int fd, int *w, int *h,
 		jpeg_destroy_decompress(&cinfo);
 		return W4L_JPEG_ERROR;
 	}
-	w4l_open(&cinfo, &err, data, len, fd);
-	*w = (int)cinfo.image_width;
-	*h = (int)cinfo.image_height;
+	w4l_open(&cinfo, &err, data, len, fd, 0);
+	info->w = (int)cinfo.image_width;
+	info->h = (int)cinfo.image_height;
+	/* A multi-scan file (progressive, or sequential non-interleaved) keeps
+	 * a coefficient buffer of the whole image: 64 16-bit values a block. */
+	info->coef_bytes = 0;
+	if (jpeg_has_multiple_scans(&cinfo)) {
+		for (int i = 0; i < cinfo.num_components; i++) {
+			jpeg_component_info *c = &cinfo.comp_info[i];
+			info->coef_bytes += (long long)c->width_in_blocks * (long long)c->height_in_blocks *
+			                    (long long)(DCTSIZE2 * sizeof(JCOEF));
+		}
+	}
+	/* Lossless files have no DCT to scale: 1/8 leaves the size unchanged. */
+	cinfo.scale_num = 1;
+	cinfo.scale_denom = 8;
+	jpeg_calc_output_dimensions(&cinfo);
+	info->full_only = cinfo.output_width != (cinfo.image_width + 7) / 8 ||
+	                  cinfo.output_height != (cinfo.image_height + 7) / 8;
 	int rc = W4L_JPEG_OK;
 	if (cinfo.jpeg_color_space == JCS_CMYK || cinfo.jpeg_color_space == JCS_YCCK) {
 		rc = W4L_JPEG_UNSUPPORTED;
@@ -149,9 +192,11 @@ int w4l_jpeg_info(const unsigned char *data, size_t len, int fd, int *w, int *h,
 }
 
 int w4l_jpeg_decode(const unsigned char *data, size_t len, int fd, int scale_num,
+                    long max_memory, int max_scans,
                     unsigned char *out, int out_w, int out_h, int stride, char *errbuf) {
 	struct jpeg_decompress_struct cinfo;
 	struct w4l_jpeg_err err;
+	struct w4l_progress progress;
 	if (fd < 0 && len == 0) {
 		snprintf(errbuf, W4L_JPEG_ERRLEN, "empty input");
 		return W4L_JPEG_ERROR;
@@ -159,9 +204,12 @@ int w4l_jpeg_decode(const unsigned char *data, size_t len, int fd, int scale_num
 	w4l_init_err(&cinfo, &err, errbuf);
 	if (setjmp(err.jump)) {
 		jpeg_destroy_decompress(&cinfo);
-		return W4L_JPEG_ERROR;
+		return err.limit ? W4L_JPEG_LIMIT : W4L_JPEG_ERROR;
 	}
-	w4l_open(&cinfo, &err, data, len, fd);
+	w4l_open(&cinfo, &err, data, len, fd, max_memory);
+	progress.pub.progress_monitor = w4l_progress_monitor;
+	progress.max_scans = max_scans;
+	cinfo.progress = &progress.pub;
 	if (cinfo.jpeg_color_space == JCS_CMYK || cinfo.jpeg_color_space == JCS_YCCK) {
 		jpeg_destroy_decompress(&cinfo);
 		return W4L_JPEG_UNSUPPORTED;

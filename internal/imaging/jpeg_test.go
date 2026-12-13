@@ -3,12 +3,14 @@ package imaging
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/jpeg"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -153,10 +155,10 @@ func zeroSizeJPEG(t *testing.T, good []byte) []byte {
 
 func TestDecodeJPEGScaledLimits(t *testing.T) {
 	data := quadJPEG(t, 640, 480)
-	if _, err := DecodeJPEGScaledLimit(data, 8, 8, 100_000); !errors.Is(err, ErrTooLarge) {
+	if _, err := DecodeJPEGScaledLimit(data, 8, 8, Limits{MaxPixels: 100_000}); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("over the pixel limit: %v, want ErrTooLarge", err)
 	}
-	if _, err := DecodeJPEGScaledLimit(data, 8, 8, 640*480); err != nil {
+	if _, err := DecodeJPEGScaledLimit(data, 8, 8, Limits{MaxPixels: 640 * 480}); err != nil {
 		t.Errorf("at the limit: %v", err)
 	}
 }
@@ -201,7 +203,7 @@ func FuzzDecodeJPEGScaled(f *testing.F) {
 		}
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		img, err := DecodeJPEGScaledLimit(data, 16, 16, 1<<20)
+		img, err := DecodeJPEGScaledLimit(data, 16, 16, Limits{MaxPixels: 1 << 20})
 		if err == nil && (img.Bounds().Empty() || len(img.Pix) < img.Stride*img.Bounds().Dy()) {
 			t.Fatalf("bad image %v", img.Bounds())
 		}
@@ -255,7 +257,7 @@ func TestDecodeJPEGFileScaled(t *testing.T) {
 	var a, b runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&a)
-	img, err = DecodeJPEGFileScaledLimit(f, 330, 248, DefaultMaxPixels)
+	img, err = DecodeJPEGFileScaledLimit(f, 330, 248, Limits{MaxPixels: DefaultMaxPixels})
 	runtime.ReadMemStats(&b)
 	if err != nil {
 		t.Fatal(err)
@@ -276,10 +278,10 @@ func TestDecodeJPEGFileScaled(t *testing.T) {
 	if _, err := f.Seek(1234, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DecodeJPEGFileScaledLimit(f, 8, 8, DefaultMaxPixels); err != nil {
+	if _, err := DecodeJPEGFileScaledLimit(f, 8, 8, Limits{MaxPixels: DefaultMaxPixels}); err != nil {
 		t.Errorf("after a seek: %v", err)
 	}
-	if _, err := DecodeJPEGFileScaledLimit(f, 8, 8, 1000); !errors.Is(err, ErrTooLarge) {
+	if _, err := DecodeJPEGFileScaledLimit(f, 8, 8, Limits{MaxPixels: 1000}); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("limit: %v", err)
 	}
 }
@@ -300,13 +302,13 @@ func TestDecodeJPEGFileScaledBadInput(t *testing.T) {
 		if _, _, err := JPEGFileSize(f); !errors.Is(err, c.want) {
 			t.Errorf("%s: size %v, want %v", name, err, c.want)
 		}
-		if _, err := DecodeJPEGFileScaledLimit(f, 8, 8, DefaultMaxPixels); !errors.Is(err, c.want) {
+		if _, err := DecodeJPEGFileScaledLimit(f, 8, 8, Limits{MaxPixels: DefaultMaxPixels}); !errors.Is(err, c.want) {
 			t.Errorf("%s: decode %v, want %v", name, err, c.want)
 		}
 	}
 	// Truncated scan data decodes (grey rest).
 	f := writeTemp(t, good[:len(good)*2/3])
-	if img, err := DecodeJPEGFileScaledLimit(f, 80, 60, DefaultMaxPixels); err != nil || img.Bounds().Dx() != 80 {
+	if img, err := DecodeJPEGFileScaledLimit(f, 80, 60, Limits{MaxPixels: DefaultMaxPixels}); err != nil || img.Bounds().Dx() != 80 {
 		t.Errorf("truncated: %v", err)
 	}
 	// A closed file.
@@ -315,7 +317,7 @@ func TestDecodeJPEGFileScaledBadInput(t *testing.T) {
 	if _, _, err := JPEGFileSize(cf); err == nil {
 		t.Error("closed file")
 	}
-	if _, err := DecodeJPEGFileScaledLimit(cf, 8, 8, DefaultMaxPixels); err == nil {
+	if _, err := DecodeJPEGFileScaledLimit(cf, 8, 8, Limits{MaxPixels: DefaultMaxPixels}); err == nil {
 		t.Error("closed file decoded")
 	}
 }
@@ -349,5 +351,128 @@ func TestDecodeJPEGScaledErrorWhileDecoding(t *testing.T) {
 	}
 	if _, err := DecodeJPEGScaled(bad, 16, 12); !errors.Is(err, ErrInvalid) {
 		t.Errorf("decode: %v, want ErrInvalid", err)
+	}
+}
+
+func TestJPEGInfo(t *testing.T) {
+	base, err := JPEGInfoOf(quadJPEG(t, 64, 48))
+	if err != nil || base.Width != 64 || base.Height != 48 || base.CoefBytes != 0 || base.FullSizeOnly {
+		t.Errorf("baseline: %+v %v", base, err)
+	}
+	prog, err := JPEGInfoOf(mustRead(t, "progressive.jpg"))
+	// 64×48: at least the 8×6 luma blocks of 64 16-bit coefficients.
+	if err != nil || prog.CoefBytes < 8*6*128 || prog.FullSizeOnly {
+		t.Errorf("progressive: %+v %v", prog, err)
+	}
+	ll, err := JPEGInfoOf(mustRead(t, "lossless.jpg"))
+	if err != nil || ll.Width != 32 || ll.Height != 24 || !ll.FullSizeOnly {
+		t.Errorf("lossless: %+v %v", ll, err)
+	}
+	if n, w, h := ll.ScaledSize(4, 3); n != 8 || w != 32 || h != 24 {
+		t.Errorf("lossless scaled size %d %d×%d, want full size", n, w, h)
+	}
+	if n, w, h := base.ScaledSize(8, 6); n != 1 || w != 8 || h != 6 {
+		t.Errorf("baseline scaled size %d %d×%d", n, w, h)
+	}
+	f := writeTemp(t, mustRead(t, "progressive.jpg"))
+	if fi, err := JPEGFileInfo(f); err != nil || fi != prog {
+		t.Errorf("file info %+v %v, want %+v", fi, err, prog)
+	}
+}
+
+func mustRead(t testing.TB, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// Lossless JPEGs (SOF3) cannot be DCT-scaled: they decode at full size
+// instead of failing on the unexpected size.
+func TestDecodeJPEGLossless(t *testing.T) {
+	img, err := DecodeJPEGScaled(mustRead(t, "lossless.jpg"), 4, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := img.Bounds(); b.Dx() != 32 || b.Dy() != 24 {
+		t.Fatalf("decoded %v, want 32×24", b)
+	}
+	if c := img.RGBAAt(16, 0); c.R < 200 || c.B > 60 {
+		t.Errorf("top %v, want red", c)
+	}
+}
+
+// A progressive file with more scans than allowed is refused while
+// decoding (each scan is another pass over the coefficients: a CPU bomb).
+func TestDecodeJPEGScanLimit(t *testing.T) {
+	data := mustRead(t, "manyscans.jpg") // 97 scans
+	if _, err := DecodeJPEGScaledLimit(data, 8, 8, Limits{MaxScans: 50}); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("50-scan limit: %v, want ErrTooLarge", err)
+	}
+	if img, err := DecodeJPEGScaled(data, 32, 24); err != nil || img.Bounds().Dx() != 32 {
+		t.Errorf("default limit: %v", err)
+	}
+	f := writeTemp(t, data)
+	if _, err := DecodeJPEGFileScaledLimit(f, 8, 8, Limits{MaxScans: 10}); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("file, 10-scan limit: %v", err)
+	}
+}
+
+// bombJPEG is the 64×48 progressive fixture claiming 3000×16383 pixels:
+// libjpeg allocates the coefficients of the claimed size (~150 MB) before
+// it finds there is no data for them.
+func bombJPEG(t testing.TB) []byte {
+	data := bytes.Clone(mustRead(t, "progressive.jpg"))
+	i := bytes.Index(data, []byte{0xFF, 0xC2})
+	if i < 0 {
+		t.Fatal("no SOF2")
+	}
+	data[i+5], data[i+6] = 0x3F, 0xFF // height 16383
+	data[i+7], data[i+8] = 0x0B, 0xB8 // width 3000
+	return data
+}
+
+func peakRSS(t *testing.T) int64 {
+	t.Helper()
+	data, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		t.Skip("no /proc")
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if rest, ok := strings.CutPrefix(line, "VmHWM:"); ok {
+			var kb int64
+			fmt.Sscan(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), "kB")), &kb)
+			return kb << 10
+		}
+	}
+	t.Skip("no VmHWM")
+	return 0
+}
+
+// libjpeg's working memory is capped (max_memory_to_use): the bomb is
+// refused instead of allocating its claimed coefficients.
+func TestDecodeJPEGMemoryLimit(t *testing.T) {
+	bomb := bombJPEG(t)
+	info, err := JPEGInfoOf(bomb)
+	if err != nil || info.CoefBytes < 100<<20 {
+		t.Fatalf("bomb info %+v %v: the coefficients are not counted", info, err)
+	}
+	_ = os.WriteFile("/proc/self/clear_refs", []byte("5"), 0)
+	before := peakRSS(t)
+	if _, err := DecodeJPEGScaledLimit(bomb, 8, 8, Limits{MaxMemory: 16 << 20}); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("16 MiB cap: %v, want ErrTooLarge", err)
+	}
+	if grew := peakRSS(t) - before; grew > 64<<20 {
+		t.Errorf("peak RSS grew %d MiB decoding a capped bomb", grew>>20)
+	}
+	f := writeTemp(t, bomb)
+	if _, err := DecodeJPEGFileScaledLimit(f, 8, 8, Limits{MaxMemory: 16 << 20}); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("file, 16 MiB cap: %v", err)
+	}
+	// Within the cap a normal progressive file decodes.
+	if _, err := DecodeJPEGScaledLimit(mustRead(t, "progressive.jpg"), 8, 8, Limits{MaxMemory: 4 << 20}); err != nil {
+		t.Errorf("progressive within 4 MiB: %v", err)
 	}
 }
