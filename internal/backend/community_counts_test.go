@@ -2,7 +2,12 @@ package backend
 
 import (
 	"context"
+	"errors"
+	"slices"
+	"sync"
 	"testing"
+
+	"github.com/lugvitc/whats4linux/internal/model"
 
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -11,7 +16,7 @@ import (
 // TestCommunityGroupCountLive: the list counts a community's linked groups
 // without its announcement group: the stored rows (groups we are in) until
 // a live CommunityDetails lists them all (joined and joinable, as the home
-// shows); a link change on WhatsApp drops the live count.
+// shows).
 func TestCommunityGroupCountLive(t *testing.T) {
 	b, fk := newPairedFake(t)
 	ctx := context.Background()
@@ -60,31 +65,164 @@ func TestCommunityGroupCountLive(t *testing.T) {
 	if _, err := b.CommunityDetails(ctx, "q@g.us"); err != nil || count("q@g.us") != 0 {
 		t.Fatalf("empty live list: %v", err)
 	}
-	// Events without a link change keep it; a link change (on the parent
-	// or on the linked group) drops it.
+	// Events without a link change keep it.
 	b.handleEvent(&events.GroupInfo{JID: jid("p@g.us"), Name: &types.GroupName{Name: "Club"}})
 	if n := count("p@g.us"); n != 4 {
 		t.Fatalf("rename dropped the count: %d", n)
 	}
+	b.tasks.Wait()
+	if n := fk.count("GetSubGroups"); n != 2 {
+		t.Fatalf("rename refreshed the count: %d sub-group queries", n)
+	}
+}
+
+// TestCommunityGroupCountLinkChange: a link change never drops a known
+// count to the joined-only stored number: the old count stays (stale)
+// until a background refresh of the sub-groups replaces it and an
+// EventGroupUpdate makes the list reload; a failed refresh keeps the old
+// count and the next list load retries.
+func TestCommunityGroupCountLinkChange(t *testing.T) {
+	b, fk := newPairedFake(t)
+	ctx := context.Background()
+	b.storeGroup("p@g.us", "Club", types.EmptyJID, true, false)
+	b.storeGroup("s1@g.us", "One", jid("p@g.us"), false, false)
+	var mu sync.Mutex
+	linked := []string{"s1", "o1", "o2", "o3"}
+	var subErr error
+	gate := make(chan struct{})
+	close(gate)
+	fk.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+		mu.Lock()
+		g, ids, err := gate, slices.Clone(linked), subErr
+		mu.Unlock()
+		<-g
+		if err != nil {
+			return nil, err
+		}
+		out := []*types.GroupLinkTarget{{JID: jid("ann@g.us"), GroupIsDefaultSub: types.GroupIsDefaultSub{IsDefaultSubGroup: true}}}
+		for _, id := range ids {
+			out = append(out, &types.GroupLinkTarget{JID: jid(id + "@g.us")})
+		}
+		return out, nil
+	}
+	count := func() int {
+		t.Helper()
+		list, err := b.ListCommunities(ctx)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("list %+v %v", list, err)
+		}
+		return list[0].GroupCount
+	}
+	if _, err := b.CommunityDetails(ctx, "p@g.us"); err != nil || count() != 4 {
+		t.Fatalf("live count: %v", err)
+	}
+	drain(b)
+	// A group is linked: the refresh is held; the list keeps 4 (never the
+	// stored 1).
+	mu.Lock()
+	gate = make(chan struct{})
+	linked = append(linked, "o4")
+	held := gate
+	mu.Unlock()
+	queries := fk.count("GetSubGroups")
 	b.handleEvent(&events.GroupInfo{JID: jid("p@g.us"), Link: &types.GroupLinkChange{
-		Type: types.GroupLinkChangeTypeSub, Group: types.GroupLinkTarget{JID: jid("o3@g.us")}}})
-	if n := count("p@g.us"); n != 2 {
-		t.Fatalf("after link: %d; want the stored 2", n)
+		Type: types.GroupLinkChangeTypeSub, Group: types.GroupLinkTarget{JID: jid("o4@g.us")}}})
+	if n := count(); n != 4 {
+		t.Fatalf("after link, before the refresh: %d", n)
 	}
-	if _, err := b.CommunityDetails(ctx, "p@g.us"); err != nil || count("p@g.us") != 4 {
-		t.Fatalf("refetch: %v", err)
+	close(held)
+	b.tasks.Wait()
+	if n := count(); n != 5 {
+		t.Fatalf("after the refresh: %d", n)
 	}
-	b.handleEvent(&events.GroupInfo{JID: jid("o1@g.us"), Unlink: &types.GroupLinkChange{
+	if fk.count("GetSubGroups") != queries+1 {
+		t.Fatalf("%d refreshes", fk.count("GetSubGroups")-queries)
+	}
+	updates := 0
+	for _, e := range ofType(drain(b), model.EventGroupUpdate) {
+		if e.ChatID == "p@g.us" {
+			updates++
+		}
+	}
+	if updates < 2 { // the event's own, then the refreshed count's
+		t.Fatalf("%d group updates for the community", updates)
+	}
+	// The unlink arrives on the linked group (Link.Group is the community);
+	// the refresh fails: the old count stays, and a list load retries.
+	mu.Lock()
+	linked, subErr = linked[:len(linked)-1], errors.New("offline")
+	mu.Unlock()
+	b.handleEvent(&events.GroupInfo{JID: jid("o4@g.us"), Unlink: &types.GroupLinkChange{
 		Type: types.GroupLinkChangeTypeParent, Group: types.GroupLinkTarget{JID: jid("p@g.us")}}})
-	if n := count("p@g.us"); n != 2 {
-		t.Fatalf("after unlink: %d", n)
+	b.tasks.Wait()
+	if n := count(); n != 5 {
+		t.Fatalf("failed refresh: %d", n)
 	}
-	// Non-group events are ignored.
-	b.handleEvent(&events.GroupInfo{JID: jid("1@s.whatsapp.net"), Link: &types.GroupLinkChange{}})
+	b.tasks.Wait()
+	mu.Lock()
+	subErr = nil
+	mu.Unlock()
+	queries = fk.count("GetSubGroups")
+	if n := count(); n != 5 { // this load starts the retry
+		t.Fatalf("retrying: %d", n)
+	}
+	b.tasks.Wait()
+	if n := count(); n != 4 || fk.count("GetSubGroups") != queries+1 {
+		t.Fatalf("retried: %d (%d queries)", n, fk.count("GetSubGroups")-queries)
+	}
+	// Fresh again: list loads do not query.
+	b.tasks.Wait()
+	queries = fk.count("GetSubGroups")
+	count()
+	b.tasks.Wait()
+	if fk.count("GetSubGroups") != queries {
+		t.Fatal("fresh count refreshed")
+	}
+	// A link change of a group whose community count is unknown queries nothing.
+	b.handleEvent(&events.GroupInfo{JID: jid("x@g.us"), Link: &types.GroupLinkChange{
+		Type: types.GroupLinkChangeTypeSub, Group: types.GroupLinkTarget{JID: jid("y@g.us")}}})
+	b.tasks.Wait()
+	if fk.count("GetSubGroups") != queries {
+		t.Fatal("unknown community refreshed")
+	}
+}
+
+func TestCommunityGroupCountRefreshOffline(t *testing.T) {
+	b, fk := newPairedFake(t)
+	c := communityCountsOf(b.cur())
+	c.set("p@g.us", 3)
+	c.markStale("p@g.us")
+	fk.dev.ID = nil // logged out: nothing to ask
+	b.refreshCommunityCount(b.cur(), "p@g.us")
+	b.tasks.Wait()
+	if fk.count("GetSubGroups") != 0 || c.snapshot()["p@g.us"] != 3 {
+		t.Fatalf("offline refresh: %d queries, %v", fk.count("GetSubGroups"), c.snapshot())
+	}
+	// Bad JIDs are never asked about.
+	c.set("@", 1)
+	c.markStale("@")
+	b.refreshCommunityCount(b.cur(), "@")
+	b.tasks.Wait()
+	if fk.count("GetSubGroups") != 0 {
+		t.Fatal("asked about a bad JID")
+	}
+	// A refresh already running is not started twice.
+	if !c.claim("p@g.us") || c.claim("p@g.us") {
+		t.Fatal("claim not single-flight")
+	}
+	b.refreshCommunityCount(b.cur(), "p@g.us")
+	c.release("p@g.us")
+	_ = b.Close()
+	b.refreshCommunityCount(b.cur(), "p@g.us") // closing: not started
+	if c.claim("p@g.us") == false {
+		t.Fatal("claim kept after a refused start")
+	}
+}
+
+func TestCommunityCountsSession(t *testing.T) {
+	b, _ := newPairedFake(t)
+	b.handleEvent(&events.GroupInfo{JID: jid("1@s.whatsapp.net"), Link: &types.GroupLinkChange{}}) // not a group: ignored
 	// The counts belong to the session (none kept without one).
-	if _, err := b.CommunityDetails(ctx, "p@g.us"); err != nil || count("p@g.us") != 4 {
-		t.Fatalf("refetch: %v", err)
-	}
 	if got := communityCountsOf(noSession).snapshot(); len(got) != 0 {
 		t.Fatalf("no session kept %v", got)
 	}
@@ -101,9 +239,16 @@ func TestCommunityCountsSnapshotIsACopy(t *testing.T) {
 	if c.snapshot()["p@g.us"] != 3 {
 		t.Fatal("snapshot shares the map")
 	}
-	c.forget("p@g.us", "")
-	if len(c.snapshot()) != 0 {
-		t.Fatal("forget kept the entry")
+	// Marking stale keeps the value; unknown ids stay unknown.
+	if got := c.markStale("p@g.us", "", "x@g.us"); !slices.Equal(got, []string{"p@g.us"}) || c.snapshot()["p@g.us"] != 3 {
+		t.Fatalf("markStale %v %v", got, c.snapshot())
+	}
+	if got := c.staleIDs(); !slices.Equal(got, []string{"p@g.us"}) {
+		t.Fatalf("stale %v", got)
+	}
+	c.set("p@g.us", 4)
+	if len(c.staleIDs()) != 0 {
+		t.Fatal("set kept it stale")
 	}
 }
 
