@@ -77,8 +77,11 @@ func TestCanReplyReactPinInfo(t *testing.T) {
 	)
 	for _, r := range rows {
 		c := model.Chat{Kind: r.kind}
-		if CanReply(r.m, c) != r.reply || CanReact(r.m, c) != r.react || CanPin(r.m, c) != r.pin {
-			t.Errorf("%s kind %d: reply=%v react=%v pin=%v", r.name, r.kind, CanReply(r.m, c), CanReact(r.m, c), CanPin(r.m, c))
+		if CanReply(r.m, c, false) != r.reply || CanReact(r.m, c) != r.react || CanPin(r.m, c) != r.pin {
+			t.Errorf("%s kind %d: reply=%v react=%v pin=%v", r.name, r.kind, CanReply(r.m, c, false), CanReact(r.m, c), CanPin(r.m, c))
+		}
+		if CanReply(r.m, c, true) {
+			t.Errorf("%s kind %d: reply offered in a send-locked chat", r.name, r.kind)
 		}
 		own := r.m
 		own.FromMe = true
@@ -88,6 +91,56 @@ func TestCanReplyReactPinInfo(t *testing.T) {
 		}
 		if CanInfo(r.m) {
 			t.Errorf("%s: info for incoming", r.name)
+		}
+	}
+}
+
+// A send-locked chat (admins-only group, left group, blocked contact)
+// offers no Reply: the composer cannot send it.
+func TestCanReplyLocked(t *testing.T) {
+	m := model.Message{ID: "1", Kind: model.KindText, Status: model.StatusRead}
+	for _, chat := range []model.Chat{
+		{Kind: model.ChatGroup},
+		{Kind: model.ChatGroup, IsDefaultSub: true, ParentJID: "p@g.us"},
+		{Kind: model.ChatDirect},
+	} {
+		if !CanReply(m, chat, false) {
+			t.Errorf("%+v: reply hidden when unlocked", chat)
+		}
+		if CanReply(m, chat, true) {
+			t.Errorf("%+v: reply offered when locked", chat)
+		}
+	}
+}
+
+// Reactions do not depend on the send lock: members react to posts in a
+// community's announcement group where only admins send, and WhatsApp
+// lets reactions through admins-only groups.
+func TestCanReactInLockedAnnouncement(t *testing.T) {
+	m := model.Message{ID: "1", SenderID: "a@s.whatsapp.net", Kind: model.KindText, Status: model.StatusRead}
+	announce := model.Chat{ID: "ann@g.us", Kind: model.ChatGroup, IsDefaultSub: true, ParentJID: "p@g.us"}
+	if CanReply(m, announce, true) || !CanReact(m, announce) {
+		t.Fatalf("announcement: reply=%v react=%v", CanReply(m, announce, true), CanReact(m, announce))
+	}
+	own := m
+	own.FromMe = true
+	if !CanReact(own, announce) {
+		t.Fatal("own post not reactable")
+	}
+	// Still no reactions where there were none.
+	for _, k := range []model.ChatKind{model.ChatCommunity, model.ChatNewsletter, model.ChatBroadcast} {
+		if CanReact(m, model.Chat{Kind: k}) {
+			t.Errorf("kind %d reactable", k)
+		}
+	}
+	for name, bad := range map[string]model.Message{
+		"deleted":     {ID: "1", Deleted: true},
+		"unsupported": {ID: "1", Kind: model.KindUnsupported},
+		"notice":      {ID: "1", Kind: model.KindPinNotice},
+		"unsent":      {ID: "1", FromMe: true, Status: model.StatusPending},
+	} {
+		if CanReact(bad, announce) {
+			t.Errorf("%s reactable", name)
 		}
 	}
 }

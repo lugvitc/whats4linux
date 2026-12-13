@@ -138,6 +138,16 @@ func sendLockOf(h *Host) *sendLock {
 	return l
 }
 
+// sendLocked reports whether chatID is the open chat and cannot take
+// messages (any lock reason). Unknown while its lookup runs: false.
+func sendLocked(h *Host, chatID string) bool {
+	if h == nil || chatID == "" {
+		return false
+	}
+	l := sendLockOf(h)
+	return l != nil && l.chat.ID == chatID && l.shown != lockNone
+}
+
 func (l *sendLock) Root() gtk.Widgetter { return l.label }
 
 // SetChat resets the lock for the newly opened chat and starts its lookup.
