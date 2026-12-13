@@ -18,7 +18,8 @@ type CommunitySummary struct {
 	// GroupCount is the number of groups linked to the community, without
 	// its announcement group (as WhatsApp counts): the last live list
 	// (communityCounts, joined and joinable groups, as the home shows),
-	// else the stored rows (the groups we are in).
+	// else the stored rows (the groups we are in; a community whose home
+	// was not opened this session shows only those, a known limitation).
 	GroupCount int
 }
 
@@ -105,7 +106,13 @@ func (b *Backend) Communities(ctx context.Context) ([]CommunitySummary, error) {
 	if err != nil {
 		return nil, err
 	}
-	counts := communityCountsOf(b.cur())
+	s := b.cur()
+	counts := communityCountsOf(s)
+	if _, err := b.loggedIn(); err == nil {
+		for _, id := range counts.staleIDs() { // a refresh after a link change failed: retry
+			b.refreshCommunityCount(s, id)
+		}
+	}
 	list := summarizeCommunities(chats, counts.snapshot())
 	if len(list) > 0 {
 		return list, nil
