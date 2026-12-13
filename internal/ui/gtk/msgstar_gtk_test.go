@@ -200,3 +200,70 @@ func TestStarFailureReverts(t *testing.T) {
 		}},
 	)...)
 }
+
+// Real account (2026-12-13): the main menu's Starred messages page had no
+// way back and Escape did nothing. Its header now has a back arrow before
+// the title (WhatsApp; like the community home), Escape closes it (after
+// full pages and the side panel), and a row still jumps to its message.
+func TestStarredPageBack(t *testing.T) {
+	setupStar(t)
+	fb := newM3(t)
+	var page *starredList
+	runUISteps(t, fb, Options{}, steps(
+		patient(stepLoaded, 3),
+		uiStep{"star", func(u *ui) bool {
+			go func() { _ = fb.StarMessage(context.Background(), fake.M3DirectID, fake.M3MsgQuoteTarget, true) }()
+			return true
+		}},
+		uiStep{"stored", func(u *ui) bool {
+			list, _ := fb.StarredMessages(context.Background(), fake.M3DirectID)
+			return len(list) == 1
+		}},
+		uiStep{"open", func(u *ui) bool {
+			page = openStarredPage(u.c.Host())
+			return page != nil && contentPage(u) == starredPageID
+		}},
+		uiStep{"header", func(u *ui) bool {
+			if page.back == nil || page.back.TooltipText() != "Back" || !gtk.BaseWidget(page.back).IsAncestor(u.window) {
+				failf("no back button in the page")
+			}
+			if !page.back.HasFocus() {
+				failf("the back button should take the focus (Escape and Tab start in the page)")
+			}
+			page.back.Emit("clicked")
+			if contentPage(u) != "" || !page.closed || starredHubOf(u.c.Host()).page != nil {
+				failf("back did not close the page (content %q)", contentPage(u))
+			}
+			return true
+		}},
+		uiStep{"escape", func(u *ui) bool {
+			page = openStarredPage(u.c.Host())
+			if !pressShortcut(u.window, "Escape") || contentPage(u) != "" || !page.closed {
+				failf("Escape did not close the page (content %q)", contentPage(u))
+			}
+			if pressShortcut(u.window, "Escape") {
+				failf("Escape without the page was handled")
+			}
+			return true
+		}},
+		uiStep{"reopen", func(u *ui) bool {
+			page = openStarredPage(u.c.Host())
+			return page != nil
+		}},
+		uiStep{"loaded", func(u *ui) bool { return !page.loading && len(page.msgs) == 1 }},
+		uiStep{"jump", func(u *ui) bool {
+			page.activate(0)
+			return true
+		}},
+		uiStep{"jumped", func(u *ui) bool {
+			return u.chatView.ChatID() == fake.M3DirectID && page.closed && starredHubOf(u.c.Host()).page == nil
+		}},
+		uiStep{"escape after jump", func(u *ui) bool {
+			// The page is gone: Escape is not the starred page's.
+			if starredEscape(u.c.Host()) {
+				failf("starredEscape handled Escape without the page")
+			}
+			return true
+		}},
+	)...)
+}
