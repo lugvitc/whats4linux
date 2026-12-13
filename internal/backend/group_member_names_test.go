@@ -59,36 +59,49 @@ func TestMemberNameFromLIDContact(t *testing.T) {
 	}
 }
 
-// With no contact at all, the participant's DisplayName (what WhatsApp
-// shows for members in announcement groups) names it; blank display
-// names do not.
-func TestMemberNameDisplayNameFallback(t *testing.T) {
+// With no contact at all, the participant's DisplayName (an obfuscated
+// phone number WhatsApp lists for anonymous members of announcement
+// groups) is the member's number, never its name: it shows, sorts and
+// matches as a number. Blank, over-long and already-known numbers are not
+// replaced.
+func TestMemberDisplayNameIsNumber(t *testing.T) {
 	b, _ := newTestBackend(t)
-	b.contacts = fakeContacts{"444@lid": {PushName: "  "}, "999@s.whatsapp.net": {FullName: "Nine Nine"}}
-	long := strings.Repeat("Ann ", 500)
+	b.contacts = fakeContacts{"444@lid": {PushName: "  "}, "999@s.whatsapp.net": {FullName: "Nine Nine"},
+		"777@lid": {PushName: "Seven"}}
+	long := strings.Repeat("+1 ••• ", 20)
 	gi := &types.GroupInfo{JID: jid(group), GroupIsDefaultSub: types.GroupIsDefaultSub{IsDefaultSubGroup: true},
 		GroupAnnounce: types.GroupAnnounce{IsAnnounce: true}, Participants: []types.GroupParticipant{
-			lidParticipant("222@lid", "", "+1 ••• ••• ••34"),
-			lidParticipant("333@lid", "", "  ​"),
-			lidParticipant("444@lid", "", "Disp \xff"), // blank LID contact name: display name
+			lidParticipant("222@lid", "", " +1 ••• ••• ••34 "),
+			lidParticipant("333@lid", "", "  \u200b"),
+			lidParticipant("444@lid", "", "+9 \xff"), // blank LID contact name: the display number
 			lidParticipant("555@lid", "", long),
-			lidParticipant("111@lid", "999@s.whatsapp.net", "Masked"), // PN contact wins
+			lidParticipant("111@lid", "999@s.whatsapp.net", "+9 ••• 99"), // PN contact: name and real number
+			lidParticipant("777@lid", "", "+7 ••• 77"),                   // LID contact name, display number
+			lidParticipant("666@lid", "", ""),
+			lidParticipant("666@lid", "", "+6 ••• 66"), // a duplicate fills the number
 		}}
 	info := b.groupInfoFrom(gi)
-	for j, want := range map[string]string{
-		"222@lid":            "+1 ••• ••• ••34",
-		"333@lid":            "",
-		"444@lid":            "Disp �",
-		"555@lid":            long,
-		"999@s.whatsapp.net": "Nine Nine",
+	for j, want := range map[string][2]string{ // name, phone
+		"222@lid":            {"", "+1 ••• ••• ••34"},
+		"333@lid":            {"", ""},
+		"444@lid":            {"", "+9 \ufffd"},
+		"555@lid":            {"", ""},
+		"999@s.whatsapp.net": {"Nine Nine", "+999"},
+		"777@lid":            {"Seven", "+7 ••• 77"},
+		"666@lid":            {"", "+6 ••• 66"},
 	} {
-		if m := memberByJID(t, info, j); m.Name != want {
-			t.Errorf("%s: name %.40q, want %.40q", j, m.Name, want)
+		if m := memberByJID(t, info, j); m.Name != want[0] || m.Phone != want[1] {
+			t.Errorf("%s: %.40q %.40q, want %q %q", j, m.Name, m.Phone, want[0], want[1])
 		}
 	}
-	// Unnamed members sort last.
-	if last := info.Members[len(info.Members)-1]; last.JID != "333@lid" {
+	// Named members first; the display numbers never sort as names.
+	if first := info.Members[0]; first.Name == "" {
 		t.Fatalf("order %+v", info.Members)
+	}
+	for _, m := range info.Members[2:] {
+		if m.Name != "" {
+			t.Fatalf("an unnamed member sorted before a named one: %+v", info.Members)
+		}
 	}
 }
 
@@ -101,12 +114,13 @@ func TestMemberNamePrefersPNContact(t *testing.T) {
 		"999@s.whatsapp.net": {FullName: "Nine Nine"},
 		"111@lid":            {PushName: "Lid Nine", FullName: "Lid Book"},
 		"555@s.whatsapp.net": {PushName: " "},
+		"556@lid":            {PushName: "Five Lid"},
 	}
 	gi := &types.GroupInfo{JID: jid(group), Participants: []types.GroupParticipant{
 		lidParticipant("111@lid", "999@s.whatsapp.net", "Masked"),
-		{JID: jid("999@s.whatsapp.net"), IsAdmin: true}, // the same person by PN: merged
-		{JID: jid("555@s.whatsapp.net")},                // no name at all
-		{JID: jid("555@s.whatsapp.net"), DisplayName: "Five Display"},
+		{JID: jid("999@s.whatsapp.net"), IsAdmin: true},                                // the same person by PN: merged
+		{JID: jid("555@s.whatsapp.net")},                                               // no name at all
+		{JID: jid("555@s.whatsapp.net"), LID: jid("556@lid"), DisplayName: "+5 •• 55"}, // name under its LID
 	}}
 	info := b.groupInfoFrom(gi)
 	if len(info.Members) != 2 {
@@ -115,7 +129,7 @@ func TestMemberNamePrefersPNContact(t *testing.T) {
 	if m := memberByJID(t, info, "999@s.whatsapp.net"); m.Name != "Nine Nine" || !m.IsAdmin {
 		t.Fatalf("PN contact name: %+v", m)
 	}
-	if m := memberByJID(t, info, "555@s.whatsapp.net"); m.Name != "Five Display" || m.Phone != "+555" {
+	if m := memberByJID(t, info, "555@s.whatsapp.net"); m.Name != "Five Lid" || m.Phone != "+555" {
 		t.Fatalf("duplicate fills the name: %+v", m)
 	}
 }
