@@ -177,3 +177,46 @@ func TestSameChatMediaFields(t *testing.T) {
 		t.Fatal("gif ignored")
 	}
 }
+
+func TestApplyNewMessageVideoNote(t *testing.T) {
+	now := time.Unix(100, 0)
+	note := model.Message{ID: "1", ChatID: "c@s.whatsapp.net", Kind: model.KindVideo, Media: &model.Media{VideoNote: true}, At: now}
+	plain := model.Message{ID: "2", ChatID: note.ChatID, Kind: model.KindVideo, Media: &model.Media{}, At: now.Add(time.Second)}
+	// video note, then a plain video: the flag is cleared
+	out := ApplyNewMessage(nil, note, "", "C")
+	if !out[0].LastVideoNote || out[0].LastGIF {
+		t.Fatalf("note: %+v", out[0])
+	}
+	out = ApplyNewMessage(out, plain, "", "C")
+	if out[0].LastVideoNote {
+		t.Fatalf("plain after note kept the flag: %+v", out[0])
+	}
+	// plain video, then a video note: the flag is set
+	note2 := note
+	note2.ID, note2.At = "3", now.Add(2*time.Second)
+	out = ApplyNewMessage(ApplyNewMessage(nil, plain, "", "C"), note2, "", "C")
+	if !out[0].LastVideoNote {
+		t.Fatalf("note after plain: %+v", out[0])
+	}
+	// a video without media, a text with a video-note media and a revoked
+	// video note are not video notes
+	for _, m := range []model.Message{
+		{ID: "4", ChatID: note.ChatID, Kind: model.KindVideo, At: now.Add(3 * time.Second)},
+		{ID: "5", ChatID: note.ChatID, Kind: model.KindText, Text: "x", Media: &model.Media{VideoNote: true}, At: now.Add(4 * time.Second)},
+		{ID: "6", ChatID: note.ChatID, Kind: model.KindVideo, Deleted: true, Media: &model.Media{VideoNote: true}, At: now.Add(5 * time.Second)},
+	} {
+		out = ApplyNewMessage(ApplyNewMessage(nil, note, "", "C"), m, "", "C")
+		if out[0].LastVideoNote {
+			t.Fatalf("%s: %+v", m.ID, out[0])
+		}
+	}
+}
+
+func TestChatMediaFieldsVideoNote(t *testing.T) {
+	if _, gif, vn := ChatMediaFields(model.Message{Kind: model.KindVideo, Media: &model.Media{VideoNote: true}}); gif || !vn {
+		t.Fatalf("note: gif=%v vn=%v", gif, vn)
+	}
+	if _, gif, vn := ChatMediaFields(model.Message{Kind: model.KindVideo, Media: &model.Media{GIF: true}}); !gif || vn {
+		t.Fatalf("gif: gif=%v vn=%v", gif, vn)
+	}
+}
