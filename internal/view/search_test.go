@@ -3,10 +3,12 @@ package view
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -158,7 +160,7 @@ func TestDateRangeLabel(t *testing.T) {
 		want          string
 	}{
 		{CivilDate{}, CivilDate{}, ""},
-		{a, CivilDate{}, "From 5/3/2026"},
+		{a, CivilDate{}, "Since 5/3/2026"},
 		{CivilDate{}, b, "Through 13/12/2026"},
 		{a, b, "5/3/2026 – 13/12/2026"},
 		{a, a, "5/3/2026"},
@@ -167,6 +169,24 @@ func TestDateRangeLabel(t *testing.T) {
 		if got := DateRangeLabel(c.from, c.through); got != c.want {
 			t.Errorf("DateRangeLabel(%v, %v) = %q, want %q", c.from, c.through, got, c.want)
 		}
+	}
+}
+
+// The date chip's open-ended label has its own msgid: the sender chip's
+// "From %s" may be translated differently (a person, not a day).
+var datesCatalog sync.Once
+
+func TestDateRangeLabelOwnMsgid(t *testing.T) {
+	datesCatalog.Do(func() {
+		i18n.Register("x-dates", "Dates test", map[string]string{"From %s": "Von %s", "Since %s": "Seit %s"})
+	})
+	prev := i18n.Current()
+	if err := i18n.SetLanguage("x-dates"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = i18n.SetLanguage(prev) })
+	if got := DateRangeLabel(CivilDate{2026, time.March, 5}, CivilDate{}); got != "Seit 5/3/2026" {
+		t.Fatalf("translated date label %q", got)
 	}
 }
 
