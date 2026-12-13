@@ -72,17 +72,24 @@ func (b *Backend) editResends() *editResends {
 }
 
 // cancelEditResend drops the queued re-send of message id of chat and
-// cancels one in flight.
-func (b *Backend) cancelEditResend(chat, id string) {
+// cancels one in flight. It returns the dropped edit (the queued one, else
+// the one in flight; ok false when there was none), so an edit that never
+// left and puts the dropped edit's text back can queue it again.
+func (b *Backend) cancelEditResend(chat, id string) (dropped queuedEdit, ok bool) {
 	r := b.editResends()
 	k := editKey(chat, id)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.queued, k)
 	if run := r.running[k]; run != nil {
 		run.cancel()
 		delete(r.running, k)
+		dropped, ok = run.e, true
 	}
+	if e, queued := r.queued[k]; queued {
+		delete(r.queued, k)
+		dropped, ok = e, true
+	}
+	return dropped, ok
 }
 
 // queueEditResend queues e (replacing an earlier one of the same message)

@@ -45,7 +45,8 @@ func (b *Backend) ServerNow() time.Time { return b.serverNow() }
 // the send provably never left (sendNeverLeft), the previous text,
 // entities and edited flag are put back unless another edit replaced
 // ours meanwhile, published again, and the error is returned with the
-// stored message. When the outcome is unknown (timed out, not connected,
+// stored message (an unconfirmed earlier edit whose text is put back is
+// queued for its re-send again). When the outcome is unknown (timed out, not connected,
 // or the socket failed or dropped around the write) the new text stays,
 // is returned with an error matching model.ErrUnconfirmed, and the edit is
 // sent once more (queueEditResend). Errors:
@@ -99,7 +100,7 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 	}
 	// After the store: a re-send of an earlier edit that has not read the
 	// text yet sees ours and stops; one in flight is cancelled.
-	b.cancelEditResend(id, messageID)
+	dropped, hadResend := b.cancelEditResend(id, messageID)
 	edited := b.publishEdited(id, messageID)
 	mentionMutator(b, id, content) // LID members of LID-addressed groups
 	msg := editMessage(chat, messageID, content, b.serverNow())
@@ -120,6 +121,11 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 		var cur model.Message
 		if restored {
 			cur = b.publishEdited(id, messageID)
+			// The text put back is that of an unconfirmed edit whose
+			// re-send ours dropped: it still needs settling.
+			if hadResend && dropped.text == old.Text && dropped.attempts < editResendAttempts {
+				b.queueEditResend(dropped)
+			}
 		} else {
 			cur, _ = b.storedEdited(id, messageID)
 		}

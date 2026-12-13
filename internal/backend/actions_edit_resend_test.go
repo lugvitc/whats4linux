@@ -359,3 +359,113 @@ func TestEditResendCancelledBySessionEnd(t *testing.T) {
 		t.Fatalf("queued again: %d", len(r.queued))
 	}
 }
+
+// queuedText is the text of the queued re-send of m1 ("" = none).
+func queuedText(b *Backend) string {
+	r := b.editResends()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.queued[editKey(actDM, "m1")].text
+}
+
+// A later edit cancels the queued re-send of an unconfirmed one; when the
+// later edit provably never left and its text is put back to the
+// unconfirmed edit's, that re-send is queued again (and sent on the next
+// connection).
+func TestEditResendRequeuedAfterNeverLeftEdit(t *testing.T) {
+	b, g, _, sends := newActionFake(t)
+	unconfirmedOffline(t, b, g, sends)
+	sends.fail(errors.New("boom")) // never left
+	if _, err := b.EditMessage(context.Background(), actDM, "m1", "later"); err == nil || errors.Is(err, model.ErrUnconfirmed) {
+		t.Fatalf("err %v", err)
+	}
+	sends.fail(nil)
+	if m, _ := b.st().Message(actDM, "m1"); m.Text != "new" || queuedText(b) != "new" {
+		t.Fatalf("stored %q queued %q", m.Text, queuedText(b))
+	}
+	g.setConnected(true)
+	b.handleEvent(&events.Connected{})
+	waitFor(t, func() bool { return len(editSends(sends, "m1")) == 1 })
+	if got := editSends(sends, "m1"); got[0] != "new" {
+		t.Fatalf("re-sent %q", got)
+	}
+}
+
+// A re-send in flight that a later edit cancelled is queued again too when
+// that edit never left (connected: it goes out at once).
+func TestEditResendInFlightRequeuedAfterNeverLeftEdit(t *testing.T) {
+	b, g, _, sends := newActionFake(t)
+	unconfirmedOffline(t, b, g, sends)
+	record := g.fakeWA.send
+	started := make(chan struct{})
+	var mu sync.Mutex
+	calls := 0
+	g.fakeWA.send = func(ctx context.Context, to types.JID, msg *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		switch n {
+		case 1: // the first re-send: blocks until cancelled
+			close(started)
+			<-ctx.Done()
+			return whatsmeow.SendResponse{}, ctx.Err()
+		case 2: // the later edit: never left
+			return whatsmeow.SendResponse{}, errors.New("boom")
+		}
+		return record(ctx, to, msg, extra)
+	}
+	g.setConnected(true)
+	done := make(chan struct{})
+	go func() {
+		b.resendEdits()
+		close(done)
+	}()
+	<-started
+	if _, err := b.EditMessage(context.Background(), actDM, "m1", "later"); err == nil {
+		t.Fatal("later edit succeeded")
+	}
+	<-done
+	waitFor(t, func() bool { return len(editSends(sends, "m1")) == 1 })
+	if got := editSends(sends, "m1"); got[0] != "new" {
+		t.Fatalf("re-sent %q", got)
+	}
+	b.resendEdits() // both attempts used: nothing more
+	if got := editSends(sends, "m1"); len(got) != 1 || queuedEdits(b) != 0 {
+		t.Fatalf("sent %q queued %d", got, queuedEdits(b))
+	}
+}
+
+// The dropped re-send is not queued again when the text put back is not
+// its text (edited on another device meanwhile) or its attempts are used up.
+func TestEditResendNotRequeuedAfterNeverLeftEdit(t *testing.T) {
+	cases := map[string]func(t *testing.T, b *Backend){
+		"edited elsewhere": func(t *testing.T, b *Backend) {
+			if err := b.st().EditMessage(actDM, "m1", "phone", nil); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"attempts used": func(_ *testing.T, b *Backend) {
+			r := b.editResends()
+			r.mu.Lock()
+			e := r.queued[editKey(actDM, "m1")]
+			e.attempts = editResendAttempts
+			r.queued[editKey(actDM, "m1")] = e
+			r.mu.Unlock()
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			b, g, _, sends := newActionFake(t)
+			unconfirmedOffline(t, b, g, sends)
+			change(t, b)
+			sends.fail(errors.New("boom"))
+			if _, err := b.EditMessage(context.Background(), actDM, "m1", "later"); err == nil {
+				t.Fatal("later edit succeeded")
+			}
+			if queuedEdits(b) != 0 {
+				t.Fatalf("queued %q", queuedText(b))
+			}
+		})
+	}
+}
