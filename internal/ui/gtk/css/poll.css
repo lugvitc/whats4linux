@@ -1,0 +1,451 @@
+/* Polls (M6 T3). Sources: PollCard.tsx (card), PollDialog.tsx (dialog),
+ * PollVotesSidebar.tsx (votes panel). Accent #21c063, winner #005c4b. */
+
+/* ---------- card ---------- */
+
+.poll-card {
+  min-width: 240px;
+  padding-top: 2px;
+}
+
+.poll-question {
+  font-size: 14px;
+  font-weight: 500;
+  margin-bottom: 2px;
+}
+
+.poll-subtitle {
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.4);
+  margin-bottom: 6px;
+}
+
+.dark .poll-subtitle {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+button.poll-option {
+  min-height: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  font-weight: normal;
+  font-size: 14px;
+  color: inherit;
+}
+
+button.poll-option:hover {
+  background-color: rgba(0, 0, 0, 0.05);
+  background-image: none;
+}
+
+button.poll-option:active {
+  background-color: rgba(0, 0, 0, 0.1);
+  background-image: none;
+}
+
+.dark button.poll-option {
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.dark button.poll-option:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+  background-image: none;
+}
+
+.dark button.poll-option:active {
+  background-color: rgba(255, 255, 255, 0.1);
+  background-image: none;
+}
+
+button.poll-option.selected,
+.dark button.poll-option.selected {
+  border-color: rgba(33, 192, 99, 0.6);
+}
+
+button.poll-option:disabled {
+  opacity: 1;
+  color: inherit;
+}
+
+button.poll-option:focus-visible {
+  outline: 2px solid rgba(33, 192, 99, 0.6);
+  outline-offset: -2px;
+}
+
+/* the round (single) / rounded-square (multi) indicator */
+.poll-indicator {
+  min-width: 14px;
+  min-height: 14px;
+  border: 2px solid #8696a0;
+  border-radius: 9999px;
+}
+
+.dark .poll-indicator {
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.poll-indicator.multi {
+  border-radius: 5px;
+}
+
+.poll-indicator.checked,
+.dark .poll-indicator.checked {
+  border-color: #21c063;
+}
+
+.poll-indicator.multi.checked {
+  background-color: #21c063;
+}
+
+.poll-check {
+  color: #ffffff;
+}
+
+.poll-dot {
+  min-width: 8px;
+  min-height: 8px;
+  border-radius: 9999px;
+  background-color: #21c063;
+}
+
+.poll-option-text {
+  font-size: 14px;
+}
+
+.poll-voters > * {
+  margin-left: -6px;
+  border-radius: 9999px;
+  box-shadow: 0 0 0 2px rgba(31, 45, 54, 0.85);
+}
+
+.dark .poll-voters > * {
+  box-shadow: 0 0 0 2px #0b141a;
+}
+
+.poll-voters > :first-child {
+  margin-left: 0;
+}
+
+.poll-more,
+.poll-count {
+  font-size: 12px;
+  font-feature-settings: "tnum";
+  color: rgba(0, 0, 0, 0.4);
+}
+
+.poll-more {
+  color: rgba(0, 0, 0, 0.5);
+}
+
+.dark .poll-more,
+.dark .poll-count {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+progressbar.poll-bar > trough {
+  min-height: 6px;
+  border-radius: 9999px;
+  background-color: rgba(0, 0, 0, 0.1);
+}
+
+.dark progressbar.poll-bar > trough {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+progressbar.poll-bar > trough > progress {
+  min-height: 6px;
+  border-radius: 9999px;
+  background-color: #21c063;
+}
+
+.poll-error {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #ef4444;
+}
+
+button.poll-view-votes {
+  margin-top: 8px;
+  min-height: 0;
+  padding: 6px 0;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: #21c063;
+}
+
+button.poll-view-votes:hover {
+  background-color: rgba(0, 0, 0, 0.05);
+  background-image: none;
+}
+
+.dark button.poll-view-votes:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+  background-image: none;
+}
+
+button.poll-view-votes:disabled {
+  color: rgba(0, 0, 0, 0.25);
+}
+
+.dark button.poll-view-votes:disabled {
+  color: rgba(255, 255, 255, 0.25);
+}
+
+/* ---------- votes panel ---------- */
+
+.poll-votes {
+  padding: 16px;
+}
+
+.poll-votes-question {
+  font-size: 16px;
+  font-weight: 500;
+  color: #000000;
+  margin-bottom: 4px;
+}
+
+.dark .poll-votes-question {
+  color: #ffffff;
+}
+
+.poll-votes-summary {
+  font-size: 14px;
+  color: rgba(0, 0, 0, 0.4);
+  margin-bottom: 16px;
+}
+
+.dark .poll-votes-summary {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.poll-votes-option {
+  font-size: 14px;
+  font-weight: 500;
+  color: #000000;
+}
+
+.dark .poll-votes-option {
+  color: #ffffff;
+}
+
+.poll-votes-pill {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background-color: rgba(0, 0, 0, 0.1);
+  color: rgba(0, 0, 0, 0.6);
+}
+
+.dark .poll-votes-pill {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.poll-votes-pill.winner,
+.dark .poll-votes-pill.winner {
+  background-color: #005c4b;
+  color: #ffffff;
+}
+
+.poll-votes-none,
+.poll-votes-empty {
+  font-size: 12px;
+  padding-left: 4px;
+  color: rgba(0, 0, 0, 0.3);
+}
+
+.dark .poll-votes-none,
+.dark .poll-votes-empty {
+  color: rgba(255, 255, 255, 0.3);
+}
+
+.poll-voter-row {
+  padding: 4px;
+}
+
+.poll-voter-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: #000000;
+}
+
+.dark .poll-voter-name {
+  color: #ffffff;
+}
+
+.poll-voter-time {
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.4);
+}
+
+.dark .poll-voter-time {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+/* ---------- create-poll dialog (also the modal scrim) ---------- */
+
+/* Same dimming as the app's other in-window dialogs (info.css): light
+ * on the light theme, deeper on the dark one. */
+.poll-modal-scrim.poll-dialog-scrim {
+  background-color: rgba(0, 0, 0, 0.4);
+}
+
+.dark .poll-modal-scrim.poll-dialog-scrim {
+  background-color: rgba(0, 0, 0, 0.7);
+}
+
+.poll-dialog {
+  padding: 16px;
+  border-radius: 12px;
+  background-color: #ffffff;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+  color: #111b21;
+}
+
+.dark .poll-dialog {
+  background-color: @dark_secondary;
+  color: @dark_text;
+}
+
+.poll-dialog-title {
+  font-size: 18px;
+  font-weight: 500;
+  margin-bottom: 12px;
+}
+
+entry.poll-dialog-entry {
+  min-height: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid #d1d5db;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  font-size: 14px;
+}
+
+.dark entry.poll-dialog-entry {
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+entry.poll-dialog-entry:focus-within,
+.dark entry.poll-dialog-entry:focus-within {
+  border-color: #21c063;
+}
+
+.poll-dialog-options {
+  margin-top: 12px;
+}
+
+button.poll-dialog-remove {
+  min-width: 0;
+  min-height: 0;
+  padding: 0 4px;
+  border: none;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  font-size: 18px;
+  color: #9ca3af;
+}
+
+button.poll-dialog-remove:hover {
+  color: #ef4444;
+}
+
+button.poll-dialog-add {
+  margin-top: 8px;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: normal;
+  color: #1b9a58;
+}
+
+.dark button.poll-dialog-add {
+  color: #21c063;
+}
+
+button.poll-dialog-add:hover label {
+  text-decoration: underline;
+}
+
+checkbutton.poll-dialog-multiple {
+  margin-top: 12px;
+  font-size: 14px;
+  color: #4b5563;
+}
+
+.dark checkbutton.poll-dialog-multiple {
+  color: #d1d5db;
+}
+
+checkbutton.poll-dialog-multiple check:checked {
+  background-color: #21c063;
+  background-image: none;
+  border-color: #21c063;
+  color: #ffffff;
+}
+
+.poll-dialog-buttons {
+  margin-top: 16px;
+}
+
+button.poll-dialog-cancel,
+button.poll-dialog-send {
+  min-height: 0;
+  padding: 8px 16px;
+  border: none;
+  border-radius: 8px;
+  box-shadow: none;
+  font-size: 14px;
+}
+
+button.poll-dialog-cancel {
+  background: none;
+  background-image: none;
+  color: #4b5563;
+  font-weight: normal;
+}
+
+button.poll-dialog-cancel:hover {
+  background-color: #f3f4f6;
+  background-image: none;
+}
+
+.dark button.poll-dialog-cancel {
+  color: #d1d5db;
+}
+
+.dark button.poll-dialog-cancel:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+  background-image: none;
+}
+
+button.poll-dialog-send {
+  background-color: #21c063;
+  background-image: none;
+  color: #0a1014;
+  font-weight: 500;
+}
+
+button.poll-dialog-send:disabled {
+  opacity: 0.5;
+  background-color: #21c063;
+  background-image: none;
+  color: #0a1014;
+}

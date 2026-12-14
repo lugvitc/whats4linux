@@ -1,0 +1,101 @@
+
+CREATE TABLE IF NOT EXISTS chats (
+  jid TEXT PRIMARY KEY, kind INTEGER NOT NULL,
+  name TEXT, parent_jid TEXT, is_parent INTEGER DEFAULT 0, is_default_sub INTEGER DEFAULT 0,
+  pinned_at INTEGER, archived INTEGER DEFAULT 0, muted_until INTEGER DEFAULT 0,
+  unread_count INTEGER DEFAULT 0, last_message_id TEXT, last_activity INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS chats_activity ON chats(archived, pinned_at DESC, last_activity DESC);
+
+CREATE TABLE IF NOT EXISTS messages (
+  chat_jid TEXT NOT NULL, id TEXT NOT NULL, sender_jid TEXT NOT NULL,
+  ts INTEGER NOT NULL, from_me INTEGER NOT NULL, kind INTEGER NOT NULL,
+  text TEXT NOT NULL DEFAULT '',
+  reply_to_id TEXT, reply_to_sender TEXT,
+  edited INTEGER DEFAULT 0, forwarded INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0,
+  status INTEGER DEFAULT 0,
+  PRIMARY KEY (chat_jid, id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS messages_cursor ON messages(chat_jid, ts DESC, id DESC);
+CREATE INDEX IF NOT EXISTS messages_sender ON messages(sender_jid);
+
+CREATE TABLE IF NOT EXISTS message_entities (
+  chat_jid TEXT NOT NULL, message_id TEXT NOT NULL, idx INTEGER NOT NULL,
+  type INTEGER NOT NULL, offset INTEGER NOT NULL, length INTEGER NOT NULL, data TEXT,
+  PRIMARY KEY (chat_jid, message_id, idx),
+  FOREIGN KEY (chat_jid, message_id) REFERENCES messages(chat_jid, id) ON DELETE CASCADE
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS message_media (
+  chat_jid TEXT NOT NULL, message_id TEXT NOT NULL,
+  type INTEGER NOT NULL, url TEXT, mimetype TEXT, direct_path TEXT, media_key BLOB,
+  file_sha256 BLOB, file_enc_sha256 BLOB, width INTEGER, height INTEGER, file_name TEXT,
+  gif_playback INTEGER DEFAULT 0, thumbnail BLOB,
+  PRIMARY KEY (chat_jid, message_id),
+  FOREIGN KEY (chat_jid, message_id) REFERENCES messages(chat_jid, id)
+    ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS reactions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_jid TEXT NOT NULL, message_id TEXT NOT NULL,
+  sender_id TEXT NOT NULL, emoji TEXT NOT NULL,
+  FOREIGN KEY (chat_jid, message_id) REFERENCES messages(chat_jid, id)
+    ON DELETE CASCADE ON UPDATE CASCADE
+);
+CREATE INDEX IF NOT EXISTS reactions_message ON reactions(chat_jid, message_id);
+CREATE INDEX IF NOT EXISTS reactions_sender ON reactions(sender_id);
+
+CREATE TABLE IF NOT EXISTS polls (
+  chat_jid TEXT NOT NULL, message_id TEXT NOT NULL,
+  name TEXT NOT NULL, options_json TEXT NOT NULL, selectable_count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (chat_jid, message_id),
+  FOREIGN KEY (chat_jid, message_id) REFERENCES messages(chat_jid, id)
+    ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS poll_votes (
+  chat_jid TEXT NOT NULL, poll_message_id TEXT NOT NULL,
+  sender_jid TEXT NOT NULL, options_json TEXT NOT NULL, updated_at INTEGER NOT NULL,
+  PRIMARY KEY (chat_jid, poll_message_id, sender_jid),
+  FOREIGN KEY (chat_jid, poll_message_id) REFERENCES messages(chat_jid, id)
+    ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS link_previews (
+  chat_jid TEXT NOT NULL, message_id TEXT NOT NULL,
+  url TEXT, title TEXT, description TEXT, thumbnail BLOB,
+  direct_path TEXT, media_key BLOB, file_sha256 BLOB, file_enc_sha256 BLOB,
+  PRIMARY KEY (chat_jid, message_id),
+  FOREIGN KEY (chat_jid, message_id) REFERENCES messages(chat_jid, id)
+    ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS pinned_messages (
+  chat_jid TEXT NOT NULL, message_id TEXT NOT NULL,
+  sender_jid TEXT NOT NULL, pinned_at INTEGER NOT NULL, expiry INTEGER NOT NULL,
+  PRIMARY KEY (chat_jid, message_id),
+  FOREIGN KEY (chat_jid, message_id) REFERENCES messages(chat_jid, id)
+    ON DELETE CASCADE ON UPDATE CASCADE
+);
+CREATE INDEX IF NOT EXISTS pinned_messages_sender ON pinned_messages(sender_jid);
+CREATE INDEX IF NOT EXISTS pinned_messages_pinned_at ON pinned_messages(pinned_at DESC);
+
+CREATE TABLE IF NOT EXISTS call_history (
+  call_id TEXT PRIMARY KEY,
+  peer_jid TEXT NOT NULL, chat_jid TEXT NOT NULL,
+  direction TEXT NOT NULL, state TEXT NOT NULL, reason TEXT DEFAULT '',
+  started_at INTEGER NOT NULL, ended_at INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS call_history_started ON call_history(started_at DESC);
+CREATE INDEX IF NOT EXISTS call_history_chat ON call_history(chat_jid, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS image_index (
+  message_id TEXT PRIMARY KEY,
+  sha256 TEXT NOT NULL, mime TEXT, width INTEGER, height INTEGER, created_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS image_index_sha ON image_index(sha256);
+
+CREATE TABLE IF NOT EXISTS avatars (
+  jid TEXT PRIMARY KEY, path TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0
+);

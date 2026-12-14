@@ -15,16 +15,20 @@ type _settings struct {
 
 var s _settings
 
-func init() {
+func init() { s.load(misc.ConfigDir) }
+
+// load reads <dir>/settings.json (a missing or invalid file is ignored),
+// then applies environment overrides.
+func (s *_settings) load(dir string) {
 	defer s.setupEnvVars()
 	b, err := os.ReadFile(
-		filepath.Join(misc.ConfigDir, "settings.json"),
+		filepath.Join(dir, "settings.json"),
 	)
 	if err != nil {
 		return
 	}
 	// fail silently
-	_ = json.Unmarshal(b, &s)
+	_ = json.Unmarshal(b, s)
 }
 
 func (s *_settings) GetDebug() bool {
@@ -51,28 +55,15 @@ func GetCustomCSS() string {
 	return string(b)
 }
 
+// SetCustomCSS writes custom.css, private to the user (0600; an existing
+// file written earlier with wider permissions is narrowed too).
 func SetCustomCSS(css string) error {
-	return os.WriteFile(
-		filepath.Join(misc.ConfigDir, "custom.css"),
-		[]byte(css),
-		0644,
-	)
-}
-
-func GetCustomJS() string {
-	b, err := os.ReadFile(
-		filepath.Join(misc.ConfigDir, "custom.js"),
-	)
-	if err != nil {
-		return ""
+	if err := misc.EnsurePrivateDir(misc.ConfigDir); err != nil {
+		return err
 	}
-	return string(b)
-}
-
-func SetCustomJS(js string) error {
-	return os.WriteFile(
-		filepath.Join(misc.ConfigDir, "custom.js"),
-		[]byte(js),
-		0644,
-	)
+	path := filepath.Join(misc.ConfigDir, "custom.css")
+	if err := os.WriteFile(path, []byte(css), 0o600); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o600)
 }

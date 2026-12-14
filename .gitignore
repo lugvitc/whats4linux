@@ -1,7 +1,6 @@
 build/bin
 **/node_modules
 **/dist
-frontend/wailsjs
 .DS_Store
 .env
 whats4linux
@@ -15,5 +14,8 @@ result
 .pkg-config-wrapped
 .wails-wrapped
 *.AppImage
-docs/
+docs/*
+!docs/specs/
+!docs/plans/
+!docs/verification/
 .agent/

@@ -1,0 +1,941 @@
+// GTK display tests (see sidebar_gtk_test.go for why they skip -race).
+
+//go:build !race
+
+package gtkui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
+)
+
+// setTestBackend records SaveSettings calls (and emits
+// EventSettingsChanged like the real backends); a save can be held
+// (hold) or failed (fail).
+type setTestBackend struct {
+	*extBackend
+	smu     sync.Mutex
+	cur     model.Settings
+	saves   []model.Settings
+	fail    error
+	hold    chan struct{} // non-nil: saves wait for it
+	logouts int
+}
+
+func newSetTestBackend() *setTestBackend {
+	return &setTestBackend{extBackend: newExtBackend(), cur: model.DefaultSettings()}
+}
+
+func (b *setTestBackend) LoadSettings(context.Context) (model.Settings, error) {
+	b.smu.Lock()
+	defer b.smu.Unlock()
+	return b.cur, nil
+}
+
+func (b *setTestBackend) SaveSettings(ctx context.Context, s model.Settings) error {
+	b.smu.Lock()
+	hold, fail := b.hold, b.fail
+	b.smu.Unlock()
+	if hold != nil {
+		<-hold
+	}
+	if err := s.Validate(); err != nil {
+		return err
+	}
+	b.smu.Lock()
+	b.saves = append(b.saves, s)
+	if fail != nil {
+		b.smu.Unlock()
+		return fail
+	}
+	b.cur = s
+	b.smu.Unlock()
+	cp := s
+	b.events <- model.Event{Type: model.EventSettingsChanged, Settings: &cp}
+	return nil
+}
+
+func (b *setTestBackend) CustomCSS(context.Context) (string, error)  { return "", nil }
+func (b *setTestBackend) SetCustomCSS(context.Context, string) error { return nil }
+func (b *setTestBackend) Logout(context.Context) error {
+	b.smu.Lock()
+	b.logouts++
+	b.smu.Unlock()
+	return nil
+}
+
+func (b *setTestBackend) saveCount() int {
+	b.smu.Lock()
+	defer b.smu.Unlock()
+	return len(b.saves)
+}
+
+func (b *setTestBackend) lastSave() model.Settings {
+	b.smu.Lock()
+	defer b.smu.Unlock()
+	if len(b.saves) == 0 {
+		return model.Settings{}
+	}
+	return b.saves[len(b.saves)-1]
+}
+
+// setTestIsolate gives the test its own registries with the settings
+// extensions and screens registered, and a recorded openLinkFn.
+func setTestIsolate(t *testing.T) *[]string {
+	t.Helper()
+	testUI(t)
+	isolateExtensions(t)
+	settingsRegisterExtensions()
+	setTestIsolateScreens(t, true)
+	var links []string
+	prev := openLinkFn
+	openLinkFn = func(l string) { links = append(links, l) }
+	t.Cleanup(func() { openLinkFn = prev })
+	return &links
+}
+
+// setTestFind returns the widgets under root having class, in tree order.
+func setTestFind(root gtk.Widgetter, class string) []*gtk.Widget {
+	var out []*gtk.Widget
+	var walk func(w *gtk.Widget)
+	walk = func(w *gtk.Widget) {
+		if w.HasCSSClass(class) {
+			out = append(out, w)
+		}
+		for c := w.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+			walk(gtk.BaseWidget(c))
+		}
+	}
+	walk(gtk.BaseWidget(root))
+	return out
+}
+
+// setTestAs casts a found widget to its concrete type.
+func setTestAs[T any](w *gtk.Widget) T {
+	v, _ := w.Cast().(T)
+	return v
+}
+
+// setTestSwitches returns the switches of the shown screen.
+func setTestSwitches(p *settingsPage) []*gtk.Switch {
+	var out []*gtk.Switch
+	for _, w := range setTestFind(p.body, "settings-switch") {
+		out = append(out, setTestAs[*gtk.Switch](w))
+	}
+	return out
+}
+
+// setTestDropdowns returns the dropdowns of the shown screen.
+func setTestDropdowns(p *settingsPage) []*gtk.DropDown {
+	var out []*gtk.DropDown
+	for _, w := range setTestFind(p.body, "settings-dropdown-button") {
+		out = append(out, setTestAs[*gtk.DropDown](w))
+	}
+	return out
+}
+
+// setTestPage is the open settings page of u.
+func setTestPage(u *ui) *settingsPage { return openSettingsPage(u.c.host()) }
+
+func stepOpenSettings(u *ui) bool {
+	if len(extensions.menuItems) != 1 {
+		failf("menu items %+v", extensions.menuItems)
+		return true
+	}
+	extensions.menuItems[0].Activate(u.c.host())
+	return setTestPage(u) != nil && u.fullPages.top() == settingsPageID
+}
+
+func TestSettingsPageNav(t *testing.T) {
+	links := setTestIsolate(t)
+	b := newSetTestBackend()
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"open from menu", stepOpenSettings},
+		uiStep{"profile + empty pane", func(u *ui) bool {
+			p := setTestPage(u)
+			if !p.profileDone {
+				return false
+			}
+			if p.selfName.Text() != "Me" || p.content.VisibleChildName() != "empty" || p.Selected() != "" {
+				failf("profile %q pane %q", p.selfName.Text(), p.content.VisibleChildName())
+			}
+			if len(p.visibleItems()) != 8 {
+				failf("items %v", p.visibleItems())
+			}
+			return true
+		}},
+		uiStep{"search filters", func(u *ui) bool {
+			p := setTestPage(u)
+			p.search.SetText("PRIV")
+			if got := p.visibleItems(); !slices.Equal(got, []string{"privacy"}) {
+				failf("search priv: %v", got)
+			}
+			p.search.SetText("o")
+			if got := p.visibleItems(); !slices.Equal(got, []string{"account", "notifications", "shortcuts", "logout"}) {
+				failf("search o: %v", got)
+			}
+			if !p.focusFirstItem() || p.noResults.Visible() {
+				failf("down arrow into the list")
+			}
+			p.search.SetText("nothing here")
+			if len(p.visibleItems()) != 0 || !p.noResults.Visible() || p.focusFirstItem() {
+				failf("search none: %v", p.visibleItems())
+			}
+			p.search.SetText("")
+			if p.noResults.Visible() {
+				failf("no results still shown")
+			}
+			return true
+		}},
+		uiStep{"select every screen", func(u *ui) bool {
+			p := setTestPage(u)
+			for _, s := range settingsScreens.specs {
+				if !p.Select(s.ID) || p.Selected() != s.ID || p.body.FirstChild() == nil || p.title.Text() != s.Label {
+					failf("select %s: title %q", s.ID, p.title.Text())
+				}
+				if r := p.list.SelectedRow(); r == nil || r.Index() != p.rows[s.ID].Index() {
+					failf("%s row not selected", s.ID)
+				}
+			}
+			if p.Select("nope") {
+				failf("unknown screen selected")
+			}
+			// Row activation selects too.
+			p.rows["help"].Emit("activate")
+			if p.Selected() != "help" {
+				failf("row activation: %q", p.Selected())
+			}
+			links := setTestFind(p.body, "settings-link")
+			if len(links) != 4 {
+				failf("help links %d", len(links))
+				return true
+			}
+			setTestAs[*gtk.Button](links[1]).Emit("clicked")
+			return true
+		}},
+		uiStep{"nested security screen", func(u *ui) bool {
+			p := setTestPage(u)
+			if !slices.Equal(*links, []string{settingsIssuesURL}) {
+				failf("links %v", *links)
+			}
+			p.Select("account")
+			btns := setTestFind(p.body, "settings-link")
+			if len(btns) != 2 {
+				failf("account links %d", len(btns))
+				return true
+			}
+			setTestAs[*gtk.Button](btns[0]).Emit("clicked")
+			setTestAs[*gtk.Button](btns[1]).Emit("clicked")
+			if !p.Nested() || !p.back.Visible() || p.title.Visible() {
+				failf("not nested")
+			}
+			if len(setTestSwitches(p)) != 1 || len(setTestFind(p.body, "settings-learn-more")) != 1 {
+				failf("security screen content")
+			}
+			if (*links)[1] != settingsDeleteAccountURL {
+				failf("delete link %v", *links)
+			}
+			return true
+		}},
+		uiStep{"escape pops, then closes", func(u *ui) bool {
+			p := setTestPage(u)
+			if !p.escape() || p.Nested() || p.Selected() != "account" || p.back.Visible() {
+				failf("escape did not pop")
+			}
+			if p.Pop() {
+				failf("pop without nested")
+			}
+			p.escape()
+			if u.fullPages.top() != "" || setTestPage(u) != nil || !p.closed {
+				failf("escape did not close")
+			}
+			// Nothing happens on a closed page.
+			if p.Select("general") {
+				failf("select on a closed page")
+			}
+			p.push("x", gtk.NewLabel("x"))
+			return true
+		}},
+		uiStep{"back arrow closes; shortcut reopens", func(u *ui) bool {
+			if !settingsOpenShortcut(u.c.host()) {
+				failf("open shortcut not handled")
+			}
+			if settingsOpenShortcut(u.c.host()) {
+				failf("open shortcut handled while open")
+			}
+			p := setTestPage(u)
+			p.Select("general")
+			p.close()
+			return u.fullPages.top() == ""
+		}},
+	)...)
+}
+
+// setTestScreenToggles lists, per screen, the fields its switches edit.
+var setTestScreenToggles = map[string][]func(model.Settings) bool{
+	"general": {
+		func(s model.Settings) bool { return s.StartAtLogin },
+		func(s model.Settings) bool { return s.MinimizeToTray },
+	},
+	"chats": {
+		func(s model.Settings) bool { return s.ReplaceTextWithEmojis },
+		func(s model.Settings) bool { return s.EnterIsSend },
+	},
+	"notifications": {
+		func(s model.Settings) bool { return s.MessageNotifications },
+		func(s model.Settings) bool { return s.ShowPreviews },
+		func(s model.Settings) bool { return s.ShowReactionNotifications },
+		func(s model.Settings) bool { return s.StatusReactions },
+		func(s model.Settings) bool { return s.CallNotifications },
+		func(s model.Settings) bool { return s.IncomingCallSounds },
+		func(s model.Settings) bool { return s.IncomingSounds },
+		func(s model.Settings) bool { return s.OutgoingSounds },
+	},
+	"privacy": {
+		func(s model.Settings) bool { return s.ReadReceipts },
+		func(s model.Settings) bool { return s.BlockUnknown },
+		func(s model.Settings) bool { return s.DisableLinkPreviews },
+	},
+}
+
+func TestSettingsToggles(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	var all []uiStep
+	all = append(all, stepLoaded, uiStep{"open", stepOpenSettings})
+	for _, screen := range []string{"general", "chats", "notifications", "privacy"} {
+		getters := setTestScreenToggles[screen]
+		for i, get := range getters {
+			var before model.Settings
+			var n int
+			all = append(all, uiStep{screen + " flip", func(u *ui) bool {
+				p := setTestPage(u)
+				if p.Selected() != screen {
+					p.Select(screen)
+				}
+				sws := setTestSwitches(p)
+				if len(sws) != len(getters) {
+					failf("%s: %d switches, want %d", screen, len(sws), len(getters))
+					return true
+				}
+				before = p.prefs.Current()
+				n = b.saveCount()
+				if sws[i].Active() != get(before) {
+					failf("%s #%d shows %v, setting %v", screen, i, sws[i].Active(), get(before))
+				}
+				sws[i].SetActive(!get(before))
+				if get(p.prefs.Current()) == get(before) {
+					failf("%s #%d not applied at once", screen, i)
+				}
+				return true
+			}}, uiStep{screen + " saved", func(u *ui) bool {
+				if b.saveCount() <= n || setTestPage(u).prefs.Busy() {
+					return false
+				}
+				saved := b.lastSave()
+				if get(saved) == get(before) {
+					failf("%s #%d: saved field unchanged", screen, i)
+				}
+				// Only that field changed.
+				for j, g := range getters {
+					if j != i && g(saved) != g(before) {
+						failf("%s #%d also changed #%d", screen, i, j)
+					}
+				}
+				return true
+			}})
+		}
+	}
+	// Security notifications (nested).
+	all = append(all, uiStep{"security toggle", func(u *ui) bool {
+		p := setTestPage(u)
+		p.Select("account")
+		p.push(settingsSecurityTitle(), newSettingsSecurity(p.ctx()))
+		setTestSwitches(p)[0].SetActive(true)
+		return p.prefs.Current().SecurityNotifications
+	}}, uiStep{"security saved", func(u *ui) bool { return b.lastSave().SecurityNotifications }})
+
+	// Privacy busy state: the switch is inert while the save runs.
+	all = append(all, uiStep{"hold privacy save", func(u *ui) bool {
+		p := setTestPage(u)
+		p.Select("privacy")
+		b.smu.Lock()
+		b.hold = make(chan struct{})
+		b.smu.Unlock()
+		sw := setTestSwitches(p)[0]
+		sw.SetActive(!sw.Active())
+		if sw.Sensitive() || !p.prefs.Busy() {
+			failf("privacy switch not busy")
+		}
+		// A flip while busy is refused.
+		before := p.prefs.Current().ReadReceipts
+		sw.SetActive(!sw.Active())
+		if p.prefs.Current().ReadReceipts != before {
+			failf("busy switch flipped the setting")
+		}
+		b.smu.Lock()
+		close(b.hold)
+		b.hold = nil
+		b.smu.Unlock()
+		return true
+	}}, uiStep{"privacy save done", func(u *ui) bool {
+		p := setTestPage(u)
+		return !p.prefs.Busy() && setTestSwitches(p)[0].Sensitive()
+	}})
+
+	// A failing save reverts the switch and toasts; block unknown has its
+	// own text.
+	all = append(all, uiStep{"failing save", func(u *ui) bool {
+		p := setTestPage(u)
+		b.smu.Lock()
+		b.fail = fmt.Errorf("backend: blocking unknown accounts is not available: %w", model.ErrUnsupported)
+		b.smu.Unlock()
+		sw := setTestSwitches(p)[1]
+		sw.SetActive(!sw.Active())
+		return true
+	}}, uiStep{"reverted", func(u *ui) bool {
+		p := setTestPage(u)
+		if p.prefs.Busy() {
+			return false
+		}
+		sw := setTestSwitches(p)[1]
+		if sw.Active() != p.prefs.Saved().BlockUnknown || p.prefs.Current().BlockUnknown != p.prefs.Saved().BlockUnknown {
+			failf("not reverted")
+		}
+		if u.toastLabel.Text() != settingsErrBlockUnknwn {
+			failf("toast %q", u.toastLabel.Text())
+		}
+		b.smu.Lock()
+		b.fail = nil
+		b.smu.Unlock()
+		return true
+	}})
+	runUISteps(t, b, Options{}, all...)
+}
+
+var setTestCatalog sync.Once
+
+func TestSettingsDropdowns(t *testing.T) {
+	setTestIsolate(t)
+	setTestCatalog.Do(func() { i18n.Register("x-settest", "Settings test", map[string]string{}) })
+	b := newSetTestBackend()
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"open general", func(u *ui) bool {
+			if !stepOpenSettings(u) {
+				return false
+			}
+			setTestPage(u).Select("general")
+			return true
+		}},
+		uiStep{"language", func(u *ui) bool {
+			p := setTestPage(u)
+			dds := setTestDropdowns(p)
+			if len(dds) != 3 {
+				failf("%d dropdowns", len(dds))
+				return true
+			}
+			langs := i18n.Languages()
+			idx := slices.IndexFunc(langs, func(l i18n.Language) bool { return l.Tag == "x-settest" })
+			if dds[0].Selected() != 0 {
+				failf("language shows %d", dds[0].Selected())
+			}
+			dds[0].SetSelected(uint(idx))
+			if p.prefs.Current().Language != "x-settest" {
+				failf("language %q", p.prefs.Current().Language)
+			}
+			if u.toastLabel.Text() == settingsToastLanguage {
+				failf("restart toast before the save")
+			}
+			if i18n.Current() != "en" {
+				failf("language switched live")
+			}
+			return true
+		}},
+		uiStep{"language toast after the save", func(u *ui) bool {
+			return u.toastLabel.Text() == settingsToastLanguage && !setTestPage(u).prefs.Busy()
+		}},
+		uiStep{"font scale", func(u *ui) bool {
+			p := setTestPage(u)
+			dds := setTestDropdowns(p)
+			if dds[1].Selected() != 2 { // 100%
+				failf("font scale shows %d", dds[1].Selected())
+			}
+			dds[1].SetSelected(5) // 130%
+			if p.prefs.Current().FontScale != 130 || u.css.layers[fontScaleLayer] == nil {
+				failf("font scale not applied: %d", p.prefs.Current().FontScale)
+			}
+			return true
+		}},
+		uiStep{"renderer", func(u *ui) bool {
+			p := setTestPage(u)
+			dds := setTestDropdowns(p)
+			dds[2].SetSelected(2) // gl
+			if p.prefs.Current().Renderer != "gl" {
+				failf("renderer %q", p.prefs.Current().Renderer)
+			}
+			return true
+		}},
+		uiStep{"renderer toast after the save", func(u *ui) bool {
+			return u.toastLabel.Text() == settingsToastRenderer
+		}},
+		uiStep{"theme", func(u *ui) bool {
+			p := setTestPage(u)
+			p.Select("chats")
+			dds := setTestDropdowns(p)
+			if len(dds) != 1 || dds[0].Selected() != 0 {
+				failf("theme dropdown")
+				return true
+			}
+			// An unknown value (-1) never fires and selects nothing new.
+			d := newSettingsDropdown("x", []string{"a", "b"}, -1, func(int) { failf("fired") })
+			d.Set(1)
+			if d.Selected() != 1 {
+				failf("set: %d", d.Selected())
+			}
+			dds[0].SetSelected(2)
+			if u.c.host().Prefs().Theme != "dark" {
+				failf("theme not applied")
+			}
+			return true
+		}},
+		uiStep{"saved", func(u *ui) bool {
+			s := b.lastSave()
+			return s.Theme == "dark" && s.FontScale == 130 && s.Renderer == "gl" && s.Language == "x-settest"
+		}},
+		uiStep{"external change moves a dropdown", func(u *ui) bool {
+			p := setTestPage(u)
+			s := p.prefs.Current()
+			s.Theme = "light"
+			p.prefs.external(s)
+			return setTestDropdowns(p)[0].Selected() == 1
+		}},
+	)...)
+}
+
+func TestSettingsShortcutsList(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	labels := func(p *settingsPage) []string {
+		var out []string
+		for _, w := range setTestFind(p.body, "settings-shortcut-label") {
+			out = append(out, setTestAs[*gtk.Label](w).Text())
+		}
+		return out
+	}
+	sendCaps := func(p *settingsPage) string {
+		for _, row := range setTestFind(p.body, "settings-shortcut") {
+			l := setTestFind(row, "settings-shortcut-label")
+			if setTestAs[*gtk.Label](l[0]).Text() != "Send message" {
+				continue
+			}
+			var caps []string
+			for _, k := range setTestFind(row, "shortcut-key") {
+				caps = append(caps, setTestAs[*gtk.Label](k).Text())
+			}
+			return strings.Join(caps, "+")
+		}
+		return ""
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"open", stepOpenSettings},
+		uiStep{"list", func(u *ui) bool {
+			p := setTestPage(u)
+			p.Select("shortcuts")
+			got := labels(p)
+			for _, w := range []string{"Send message", "New line", "Settings", "Zoom in", "Zoom out", "Zoom reset", "Close page or panel"} {
+				if !slices.Contains(got, w) {
+					failf("missing %q in %v", w, got)
+				}
+			}
+			if !slices.IsSortedFunc(got, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }) {
+				failf("not sorted: %v", got)
+			}
+			if sendCaps(p) != "Enter" {
+				failf("send caps %q", sendCaps(p))
+			}
+			s := p.prefs.Current()
+			s.EnterIsSend = false
+			u.c.host().ApplyPrefs(s)
+			if sendCaps(p) != "Ctrl+Enter" {
+				failf("ctrl+enter caps %q", sendCaps(p))
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestSettingsLogoutConfirm(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	var asked int
+	answer := false
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"open logout", func(u *ui) bool {
+			u.askLogout = func(done func(bool)) { asked++; done(answer) }
+			if !stepOpenSettings(u) {
+				return false
+			}
+			setTestPage(u).Select("logout")
+			return true
+		}},
+		uiStep{"cancel", func(u *ui) bool {
+			p := setTestPage(u)
+			btns := setTestFind(p.body, "settings-logout-button")
+			if len(btns) != 1 {
+				failf("logout buttons %d", len(btns))
+				return true
+			}
+			setTestAs[*gtk.Button](btns[0]).Emit("clicked")
+			if asked != 1 || setTestPage(u) == nil {
+				failf("cancel: asked %d", asked)
+			}
+			answer = true
+			setTestAs[*gtk.Button](btns[0]).Emit("clicked")
+			return true
+		}},
+		uiStep{"confirm logs out", func(u *ui) bool {
+			b.smu.Lock()
+			n := b.logouts
+			b.smu.Unlock()
+			return n == 1 && asked == 2
+		}},
+	)...)
+	if settingsActivateLogout(nil) {
+		t.Fatal("nil host activated")
+	}
+}
+
+func TestSettingsExternalChange(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"open privacy", func(u *ui) bool {
+			if !stepOpenSettings(u) {
+				return false
+			}
+			setTestPage(u).Select("privacy")
+			return true
+		}},
+		uiStep{"event", func(u *ui) bool {
+			s := model.DefaultSettings()
+			s.ReadReceipts = false
+			b.events <- model.Event{Type: model.EventSettingsChanged, Settings: &s}
+			b.events <- model.Event{Type: model.EventSettingsChanged} // no payload: ignored
+			return true
+		}},
+		uiStep{"switch follows without saving", func(u *ui) bool {
+			p := setTestPage(u)
+			if setTestSwitches(p)[0].Active() {
+				return false
+			}
+			if b.saveCount() != 0 || p.prefs.Saved().ReadReceipts {
+				failf("saved %d", b.saveCount())
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestZoomShortcuts(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	act := func(u *ui, id string) {
+		for _, s := range extensions.shortcuts {
+			if s.ID == id {
+				if !s.Activate(u.c.host()) {
+					failf("%s not handled", id)
+				}
+				return
+			}
+		}
+		failf("no shortcut %s", id)
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"triggers parse", func(u *ui) bool {
+			for _, s := range extensions.shortcuts {
+				if gtk.NewShortcutTriggerParseString(s.Trigger) == nil {
+					failf("%s: %q does not parse", s.ID, s.Trigger)
+				}
+			}
+			return true
+		}},
+		uiStep{"zoom in", func(u *ui) bool {
+			act(u, "zoom-in")
+			act(u, "zoom-in")
+			if u.c.host().Prefs().FontScale != 120 || u.css.layers[fontScaleLayer] == nil {
+				failf("zoom in: %d", u.c.host().Prefs().FontScale)
+			}
+			return true
+		}},
+		uiStep{"zoom out", func(u *ui) bool {
+			act(u, "zoom-out")
+			return u.c.host().Prefs().FontScale == 110
+		}},
+		uiStep{"zoom reset", func(u *ui) bool {
+			act(u, "zoom-reset")
+			// 100 %: the layer stays (empty) to keep its place below custom CSS.
+			if u.c.host().Prefs().FontScale != 100 || u.css.layers[fontScaleLayer] == nil || u.css.layerOrder[0] != fontScaleLayer {
+				failf("reset: %d %v", u.c.host().Prefs().FontScale, u.css.layerOrder)
+			}
+			return true
+		}},
+		uiStep{"saved", func(u *ui) bool { return b.lastSave().FontScale == 100 && !settingsPrefsOf(u.c.host()).Busy() }},
+		uiStep{"screenshot zoom action", func(u *ui) bool {
+			var err error = errors.New("not called")
+			extensions.shots["settings-zoom-130"](u.c.host(), func(e error) { err = e })
+			if err != nil || u.c.host().Prefs().FontScale != 130 {
+				failf("zoom-130: %v", err)
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestSettingsScreenshotActions(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	var all []uiStep
+	all = append(all, stepLoaded)
+	for _, name := range []string{"settings", "settings-general", "settings-account", "settings-privacy", "settings-chats",
+		"settings-notifications", "settings-shortcuts", "settings-help", "settings-logout", "settings-security"} {
+		var done bool
+		var err error
+		all = append(all, uiStep{name, func(u *ui) bool {
+			extensions.shots[name](u.c.host(), func(e error) { done, err = true, e })
+			return true
+		}}, uiStep{name + " done", func(u *ui) bool {
+			if !done {
+				return false
+			}
+			p := setTestPage(u)
+			if err != nil || p == nil {
+				failf("%s: %v", name, err)
+				return true
+			}
+			want := strings.TrimPrefix(strings.TrimPrefix(name, "settings"), "-")
+			if want == "security" {
+				if p.Selected() != "account" || !p.Nested() {
+					failf("security not nested")
+				}
+			} else if p.Selected() != want {
+				failf("%s selected %q", name, p.Selected())
+			}
+			return true
+		}})
+	}
+	runUISteps(t, b, Options{}, all...)
+}
+
+func TestSettingsWithoutService(t *testing.T) {
+	setTestIsolate(t)
+	b := newExtBackend() // no SettingsService
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"open", func(u *ui) bool {
+			if !stepOpenSettings(u) {
+				return false
+			}
+			setTestPage(u).Select("chats")
+			return true
+		}},
+		uiStep{"change applies for the session", func(u *ui) bool {
+			p := setTestPage(u)
+			sws := setTestSwitches(p)
+			sws[1].SetActive(false) // Enter is send
+			if u.c.host().Prefs().EnterIsSend {
+				failf("not applied")
+			}
+			if u.toastLabel.Text() != settingsToastNoService {
+				failf("toast %q", u.toastLabel.Text())
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestFontScaleLayerParses(t *testing.T) {
+	testUI(t)
+	app, err := embeddedCSS("file:///assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []int{80, 90, 110, 120, 130} {
+		errs, warns := loadCSSChecked(gtk.NewCSSProvider(), fontScaleCSS(app, p))
+		if len(errs) > 0 || len(warns) > 0 {
+			t.Fatalf("%d%%: errors %v warnings %v", p, errs, warns)
+		}
+	}
+	// The whole app stylesheet (settings.css included) parses cleanly.
+	errs, warns := loadCSSChecked(gtk.NewCSSProvider(), app)
+	if len(errs) > 0 || len(warns) > 0 {
+		t.Fatalf("app css: errors %v warnings %v", errs, warns)
+	}
+}
+
+func TestFontScaleLayerOrder(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"installed at startup", func(u *ui) bool {
+			if u.css.layers[fontScaleLayer] == nil {
+				failf("no font-scale layer at 100%%")
+			}
+			return true
+		}},
+		uiStep{"custom css stays above", func(u *ui) bool {
+			h := u.c.host()
+			// A layer added before the font scale (T7's startup hook runs
+			// first): the font scale moves below it.
+			u.css.setLayer(fontScaleLayer, "")
+			if err := h.SetCSSLayer("custom", ".x { font-size: 30px; }"); err != nil {
+				failf("custom: %v", err)
+			}
+			applyFontScale(h, 130)
+			if !slices.Equal(u.css.layerOrder, []string{fontScaleLayer, "custom"}) {
+				failf("order %v", u.css.layerOrder)
+			}
+			applyFontScale(h, 100)
+			if err := h.SetCSSLayer("custom", ".x { font-size: 31px; }"); err != nil {
+				failf("custom: %v", err)
+			}
+			if !slices.Equal(u.css.layerOrder, []string{fontScaleLayer, "custom"}) {
+				failf("order after updates %v", u.css.layerOrder)
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestSettingsA11y(t *testing.T) {
+	setTestIsolate(t)
+	var labels []string
+	labelled := 0
+	prevL, prevB := settingsA11yLabel, settingsA11yLabelledBy
+	settingsA11yLabel = func(w gtk.Widgetter, l string) { labels = append(labels, l); prevL(w, l) }
+	settingsA11yLabelledBy = func(w, l gtk.Widgetter) { labelled++; prevB(w, l) }
+	t.Cleanup(func() { settingsA11yLabel, settingsA11yLabelledBy = prevL, prevB })
+	b := newSetTestBackend()
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"general", func(u *ui) bool {
+			if !stepOpenSettings(u) {
+				return false
+			}
+			if !slices.Contains(labels, "Back") || !slices.Contains(labels, "Search settings") {
+				failf("labels %v", labels)
+			}
+			labelled = 0
+			setTestPage(u).Select("general")
+			if labelled != 5 { // 2 switches + 3 dropdowns
+				failf("labelled-by %d", labelled)
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestThemeToggleSaves(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	runUISteps(t, b, Options{Theme: "system"}, steps(
+		stepLoaded,
+		uiStep{"open chats screen", func(u *ui) bool {
+			if !stepOpenSettings(u) {
+				return false
+			}
+			setTestPage(u).Select("chats")
+			return true
+		}},
+		uiStep{"ctrl+shift+d", func(u *ui) bool {
+			u.theme.toggle()
+			want := u.theme.mode
+			if u.c.host().Prefs().Theme != want {
+				failf("prefs theme %q, theme %q", u.c.host().Prefs().Theme, want)
+			}
+			if got := setTestDropdowns(setTestPage(u))[0].Selected(); view.ThemeModes[got] != want {
+				failf("dropdown shows %q", view.ThemeModes[got])
+			}
+			return true
+		}},
+		uiStep{"saved", func(u *ui) bool { return b.lastSave().Theme == u.theme.mode }},
+	)...)
+	// A forced --theme keeps the toggle local.
+	setTestIsolate(t)
+	b2 := newSetTestBackend()
+	runUISteps(t, b2, Options{Theme: "light"}, steps(
+		stepLoaded,
+		uiStep{"forced", func(u *ui) bool {
+			if u.theme.onToggled != nil {
+				failf("hooked with a forced theme")
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestSettingsNarrowWindow(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	runUISteps(t, b, Options{Width: 800, Height: 600}, steps(
+		stepLoaded,
+		uiStep{"open general", func(u *ui) bool {
+			if !stepOpenSettings(u) {
+				return false
+			}
+			setTestPage(u).Select("general")
+			return true
+		}},
+		uiStep{"column shrinks", func(u *ui) bool {
+			p := setTestPage(u)
+			if p.list.Width() == 0 || p.root.Width() == 0 {
+				return false // not allocated yet
+			}
+			// The window's size is the window manager's (Hyprland tiles
+			// it), so the page itself is allocated narrow and wide here:
+			// the column gives way first, down to its minimum, and never
+			// grows past React's 480 px.
+			h := p.root.Height()
+			minW, natW, _, _ := p.root.Measure(gtk.OrientationHorizontal, h)
+			if minW <= 0 || natW < minW {
+				failf("page min %d nat %d", minW, natW)
+			}
+			alloc := func(w int) int {
+				r := gdk.NewRectangle(0, 0, w, h)
+				p.root.SizeAllocate(&r, -1)
+				return p.list.Width()
+			}
+			col := gtk.BaseWidget(p.root.FirstChild())
+			cm, cn, _, _ := col.Measure(gtk.OrientationHorizontal, h)
+			t.Logf("page min %d nat %d; column min %d nat %d; window %d", minW, natW, cm, cn, u.window.Width())
+			narrow := alloc(minW)
+			wide := alloc(minW + 2000)
+			p.root.QueueResize() // hand the page back to the window
+			if narrow > settingsColumnMin || narrow < settingsColumnMin-40 {
+				failf("narrow page %d: column %d, want %d-%d", minW, narrow, settingsColumnMin-40, settingsColumnMin)
+			}
+			if wide > settingsColumnWidth || wide <= settingsColumnMin {
+				failf("wide page: column %d, want (%d, %d]", wide, settingsColumnMin, settingsColumnWidth)
+			}
+			return true
+		}},
+	)...)
+}

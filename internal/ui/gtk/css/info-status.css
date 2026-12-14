@@ -1,0 +1,121 @@
+/* Status tab and story viewer (M5 U4). Source: React Status.tsx
+ * (StatusList: p-3 gap-3 rows, h-12 w-12 border-2 border-green-500 ring,
+ * text-xs text-gray-500 count, p-6 text-sm empty/loading line;
+ * StoryViewer: fixed inset-0 bg-black, h-0.5 bars, text-2xl white text,
+ * bottom-6 caption). */
+
+.status-state {
+  padding: 24px;
+  font-size: 14px;
+  color: #6b7280;
+}
+
+.dark .status-state {
+  color: #9ca3af;
+}
+
+.status-list,
+.dark .status-list {
+  background-color: transparent;
+}
+
+.status-row {
+  padding: 12px;
+}
+
+/* A selection is only an AT-SPI request to open the row (a11y_nav.go). */
+.status-list > row:selected {
+  background: none;
+  color: inherit;
+}
+
+.status-list > row:hover {
+  background-color: #f3f4f6;
+}
+
+.dark .status-list > row:hover {
+  background-color: @dark_tertiary;
+}
+
+.status-ring {
+  border: 2px solid #22c55e;
+  border-radius: 9999px;
+  padding: 2px;
+}
+
+/* every update viewed (WhatsApp greys the ring) */
+.status-ring.seen {
+  border-color: @muted;
+}
+
+.status-name {
+  font-size: 16px;
+  font-weight: 500;
+  color: #111827;
+}
+
+.dark .status-name {
+  color: @dark_text;
+}
+
+.status-count {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+/* ---------- story viewer ---------- */
+
+.story-viewer,
+.dark .story-viewer {
+  background-color: #000000;
+  color: #ffffff;
+}
+
+.story-bars {
+  margin: 8px 8px 0 8px;
+}
+
+.story-header {
+  padding: 8px 16px;
+}
+
+.story-name {
+  font-weight: 500;
+  color: #ffffff;
+}
+
+.story-close,
+.dark .story-close {
+  font-size: 24px;
+  color: #ffffff;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.story-close:hover {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.story-text {
+  padding: 0 32px;
+  font-size: 24px;
+  color: #ffffff;
+}
+
+.story-notice {
+  font-size: 15px;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.story-caption {
+  margin: 0 32px 24px 32px;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.story-spinner {
+  color: #ffffff;
+}

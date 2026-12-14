@@ -1,0 +1,959 @@
+package gtkui
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"math"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/diamondburned/gotk4/pkg/cairo"
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/gio/v2"
+	"github.com/diamondburned/gotk4/pkg/glib/v2"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// AppID is the GApplication identifier (single instance per session).
+const AppID = "net.lugvitc.whats4linux"
+
+// Page names of the top-level stack and the content stack.
+const (
+	PageLogin = "login"
+	PageMain  = "main"
+
+	contentEmpty = "empty"
+	contentChat  = "chat"
+)
+
+// Layout constants copied from ChatScreen.tsx.
+const (
+	sidebarWidth    = 380
+	sidebarMinWidth = 300
+	contentMinWidth = 400
+)
+
+// Options configures Run.
+type Options struct {
+	Theme         string // "system" | "light" | "dark"
+	CSSDevDir     string // "" = embedded CSS; else load dir/*.css and live-reload
+	Screenshot    string // "" = interactive; else write PNG and exit
+	Width, Height int    // default 1280x800
+	SelectChat    string // open this chat ID after chats load
+	Page          string // "" (auto) | "login" | "main"
+	// Unique makes the app single-instance: a second launch presents the
+	// running window and exits. Screenshot runs are never unique.
+	Unique bool
+	// TransientEnv names variables the launcher set only to configure GTK
+	// in this process (cmd's default GSK_RENDERER). They are unset once the
+	// first window is realized, so apps launched from ours do not inherit
+	// them.
+	TransientEnv []string
+	// AutoRenderer picks GSK_RENDERER from the screens before the first
+	// window (renderer.go): Cairo on scale-1 screens of normal size, GL
+	// otherwise. cmd sets it when the user did not set GSK_RENDERER.
+	AutoRenderer bool
+	// InitEnv names variables the launcher set only for GTK's
+	// initialization (GDK_DISABLE, glinit.go). They are unset as soon as
+	// GTK has initialized (application startup), before anything is
+	// launched.
+	InitEnv []string
+	// GLDisabled: the launcher turned GL (and Vulkan) off for this run
+	// (GDK_DISABLE, WillUseCairo), so the automatic pick stays on Cairo.
+	GLDisabled bool
+	// RendererHint is the file remembering the automatic renderer pick for
+	// the next start's guess (WillUseCairo; "" = none: fake and test runs).
+	RendererHint string
+	// Show names a registered screenshot action (registerScreenshotAction)
+	// run before the screenshot is taken ("" = none; needs Screenshot).
+	Show string
+
+	// prefs are the saved settings loaded by RunOpen (nil = defaults).
+	prefs *model.Settings
+}
+
+// settingsLoadTimeout bounds loading the saved settings at startup.
+const settingsLoadTimeout = 3 * time.Second
+
+// loadSavedSettings reads the saved settings when the backend has a
+// settings service (nil otherwise or on error) and switches the UI
+// language to the saved one before any widget is built (a language change
+// applies at the next start). The returned Language is a registered tag.
+func loadSavedSettings(b model.Backend) *model.Settings {
+	ss, ok := b.(model.SettingsService)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), settingsLoadTimeout)
+	defer cancel()
+	s, err := ss.LoadSettings(ctx)
+	if err != nil {
+		log.Printf("gtkui: load settings: %v", err)
+		return nil
+	}
+	// A code or a display name (the old app saved "English"); a language
+	// without a catalog keeps the default with one warning.
+	tag, ok := i18n.Resolve(s.Language)
+	if !ok {
+		log.Printf("gtkui: language %.40q is not available, using %s", s.Language, tag)
+	}
+	s.Language = tag
+	if err := s.Validate(); err != nil {
+		log.Printf("gtkui: saved settings: %v", err)
+		return nil
+	}
+	if tag != i18n.Current() {
+		_ = i18n.SetLanguage(tag) // cannot fail: Resolve returns registered tags
+	}
+	return &s
+}
+
+// ValidShowFor reports why show is not accepted with screenshot ("" or
+// nil = fine): it must name a registered screenshot action and needs a
+// screenshot path.
+func ValidShowFor(show, screenshot string) error {
+	if show == "" {
+		return nil
+	}
+	if screenshot == "" {
+		return fmt.Errorf("--show %q needs --screenshot", show)
+	}
+	if !ValidShow(show) {
+		names := ScreenshotActions()
+		if len(names) == 0 {
+			return fmt.Errorf("unknown --show %q (no screenshot actions are registered)", show)
+		}
+		return fmt.Errorf("unknown --show %q (registered: %s)", show, strings.Join(names, ", "))
+	}
+	return nil
+}
+
+// ValidPage reports whether s is an accepted Options.Page value.
+func ValidPage(s string) bool {
+	return s == "" || s == PageLogin || s == PageMain
+}
+
+func (o Options) withDefaults() Options {
+	if o.Theme == "" {
+		o.Theme = "system"
+	}
+	if o.Width <= 0 {
+		o.Width = 1280
+	}
+	if o.Height <= 0 {
+		o.Height = 800
+	}
+	return o
+}
+
+// pageAfterStatus picks the top-level page after a login status change.
+// A forced page (Options.Page) never changes.
+func pageAfterStatus(forced, current string, s model.LoginStatus) string {
+	if forced != "" {
+		return forced
+	}
+	switch s {
+	case model.LoginLoggedIn:
+		return PageMain
+	case model.LoginLoggedOut, model.LoginQR, model.LoginError:
+		// LoginError on the main page means the session could not be
+		// reopened (Logout reset failure): the login page offers a retry.
+		return PageLogin
+	}
+	return current
+}
+
+// eventChatID is the chat an event refers to ("" if none).
+func eventChatID(ev model.Event) string {
+	if ev.Message != nil {
+		return ev.Message.ChatID
+	}
+	return ev.ChatID
+}
+
+// Run shows the UI for b until the window closes (or, in screenshot mode, the
+// PNG is written) and returns the process exit code.
+func Run(b model.Backend, opts Options) int {
+	if b == nil {
+		log.Printf("gtkui: nil backend")
+		return 2
+	}
+	return RunOpen(func() (model.Backend, error) { return b, nil }, opts)
+}
+
+// RunOpen is Run with the backend opened by open, which is called only in
+// the primary instance: with Options.Unique, a second launch hands over to
+// the running window without opening anything (open's caller-owned data,
+// such as databases, stays untouched). open runs before the main loop
+// starts, so its I/O does not stall a visible window.
+func RunOpen(open func() (model.Backend, error), opts Options) int {
+	opts = opts.withDefaults()
+	if !ValidTheme(opts.Theme) {
+		log.Printf("gtkui: invalid theme %q", opts.Theme)
+		return 2
+	}
+	if !ValidPage(opts.Page) {
+		log.Printf("gtkui: invalid page %q", opts.Page)
+		return 2
+	}
+	if open == nil {
+		log.Printf("gtkui: nil backend")
+		return 2
+	}
+	if err := ValidShowFor(opts.Show, opts.Screenshot); err != nil {
+		log.Printf("gtkui: %v", err)
+		return 2
+	}
+
+	if setupNotificationBackend() {
+		opts.TransientEnv = append(opts.TransientEnv, envNotifyBackend)
+	}
+	app := gtk.NewApplication(AppID, appFlags(opts))
+	scrubInitEnvOnStartup(app, opts.InitEnv) // before Register, which starts it up
+	args := []string{os.Args[0]}
+	if appFlags(opts) != gio.ApplicationNonUnique {
+		if err := app.Register(context.Background()); err != nil {
+			log.Printf("gtkui: register application: %v", err)
+			return 1
+		}
+		if app.IsRemote() {
+			// Another instance owns the window: Run forwards "activate"
+			// (which presents it there) and returns.
+			log.Printf("gtkui: already running; presenting the existing window")
+			return app.Run(args)
+		}
+	}
+	b, err := open()
+	if err != nil {
+		log.Printf("gtkui: %v", err)
+		return 1
+	}
+	if b == nil {
+		log.Printf("gtkui: nil backend")
+		return 2
+	}
+	opts.prefs = loadSavedSettings(b)
+
+	exit := 0
+	var u *ui
+	app.ConnectActivate(func() {
+		if u != nil { // re-activation (second launch): raise the window
+			u.window.Present()
+			return
+		}
+		var err error
+		u, err = newUI(app, b, opts, &exit)
+		if err != nil {
+			log.Printf("gtkui: %v", err)
+			exit = 1
+			app.Quit()
+		}
+	})
+	app.ConnectShutdown(func() {
+		if u != nil {
+			u.shutdown()
+		}
+	})
+	if status := app.Run(args); status != 0 {
+		return status
+	}
+	return exit
+}
+
+// appFlags: unique unless asked otherwise or taking a screenshot.
+func appFlags(opts Options) gio.ApplicationFlags {
+	if opts.Unique && opts.Screenshot == "" {
+		return gio.ApplicationDefaultFlags
+	}
+	return gio.ApplicationNonUnique
+}
+
+// ui is the application window and its routing state. Main-thread only.
+type ui struct {
+	app    *gtk.Application
+	b      model.Backend
+	opts   Options
+	exit   *int
+	ctx    context.Context
+	cancel context.CancelFunc
+	poster *poster
+	c      *Context
+	theme  *theme
+	css    *cssManager
+
+	window   *gtk.ApplicationWindow
+	pages    *gtk.Stack
+	content  *gtk.Stack
+	sidebar  *Sidebar
+	chatView *ChatView
+	login    *LoginView
+	banner   *ConnBanner
+	surface  *gtk.Overlay // window child: pages, full pages, toast
+
+	// Extension surfaces (sidepanel.go, pages.go).
+	panel       *sidePanelHost
+	fullPages   *pageHost
+	contentPage *contentHost
+	closeToTray bool // Settings.MinimizeToTray: closing hides to the tray
+	trayRunning bool // the tray helper was started
+
+	// Screenshot action (Options.Show): started once the UI is ready.
+	showStarted, showDone bool
+	showErr               error
+
+	logoutAction *gio.SimpleAction
+	loggingOut   logoutGuard
+	askLogout    func(done func(ok bool)) // logout confirmation (nil = dialog; tests replace it)
+
+	toastLabel *gtk.Label
+	toastBox   *gtk.Revealer
+	toastTimer coreglib.SourceHandle
+	focus      latest            // SetWindowFocused calls
+	notified   map[string]string // chat ID -> message ID of the notification shown
+	logouts    int               // EventLoggedOut count: notifications prepared before one are dropped
+
+	loadSeq     int  // ListChats generation; stale results are dropped
+	chatsLoaded bool // first ListChats finished (ok or error)
+	gotQR       bool
+	selected    bool // Options.SelectChat already applied
+}
+
+func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	freezeExtensions() // registrations must come from init() or before Run
+	tuneHeap()
+	u := &ui{app: app, b: b, opts: opts, exit: exit, ctx: ctx, cancel: cancel, poster: newMainLoopPoster()}
+	u.c = &Context{
+		Ctx:     ctx,
+		Backend: b,
+		Now:     time.Now,
+		Dark:    func() bool { return u.theme != nil && u.theme.isDark() },
+		Post:    u.poster.post,
+		Toast:   func(text string) { u.chatToast(text) },
+	}
+	u.c.host().u = u
+	prefs := model.DefaultSettings()
+	if opts.prefs != nil {
+		prefs = *opts.prefs
+	}
+	u.c.prefsState().cur = prefs
+	u.closeToTray = prefs.MinimizeToTray
+
+	assets, err := prepareAssets()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+
+	u.opts.applyAutoRenderer(displayMonitors, os.Setenv) // before the first window is realized
+	installPointerCursors()                              // hand cursor on clickable widgets (cursor.go)
+	u.window = gtk.NewApplicationWindow(app)
+	u.window.SetTitle(i18n.T("WhatsApp"))
+	u.window.AddCSSClass("main-window")
+	if opts.Screenshot == "" { // screenshots are exactly Width×Height
+		u.window.SetDefaultSize(fitToMonitors(opts.Width, opts.Height, displayMonitors()))
+	} else {
+		u.window.SetDefaultSize(opts.Width, opts.Height)
+	}
+
+	u.css = newCSSManager(gdk.DisplayGetDefault(), assets, opts.CSSDevDir)
+	if err := u.css.start(); err != nil {
+		cancel()
+		return nil, fmt.Errorf("css: %w", err)
+	}
+	u.theme = newTheme(effectiveTheme(opts.Theme, prefs.Theme), u.window, u.poster.post)
+
+	u.build()
+	u.theme.onChange = u.chatView.restyle // link colors follow the theme
+	u.installShortcuts()
+	u.installActions(app)
+	u.installNotificationActions(app)
+	u.trackFocus()
+	u.window.ConnectCloseRequest(u.closeRequested)
+
+	if opts.Screenshot != "" {
+		// A fixed-size, undecorated window: tiling compositors float it and
+		// the capture is exactly Width×Height.
+		u.window.SetDecorated(false)
+		u.window.SetResizable(false)
+		u.pages.SetSizeRequest(opts.Width, opts.Height)
+		u.startScreenshot()
+	}
+
+	u.startEvents()
+	if opts.Screenshot == "" {
+		u.startTray()
+	}
+	runStartup(extensions, u.c.host())
+	u.window.Present()
+	u.scrubEnv()
+	return u, nil
+}
+
+// closeRequested hides the window to the tray instead of quitting when
+// Settings.MinimizeToTray is on and the tray runs (closing quits by
+// default, ruling R6).
+func (u *ui) closeRequested() bool {
+	if u.closeToTray && u.trayRunning {
+		u.window.SetVisible(false)
+		return true
+	}
+	return false
+}
+
+// applyPrefs applies the window-level effects of s (Host.ApplyPrefs):
+// the theme (unless --theme forced light/dark) and close-to-tray. Enter
+// to send is read by the composer; the language applies at the next
+// start.
+func (u *ui) applyPrefs(s model.Settings) {
+	u.closeToTray = s.MinimizeToTray
+	if u.theme != nil {
+		u.theme.setMode(effectiveTheme(u.opts.Theme, s.Theme))
+	}
+}
+
+// windowHost is the optional backend side of the system tray
+// (*backend.Backend implements it).
+type windowHost interface {
+	SetWindowHandler(func(model.WindowCommand))
+	StartTray(env []string) error // env: the helper's environment (nil = ours)
+}
+
+// startTray routes the tray's show/hide/quit to the window and starts the
+// tray helper off the main thread. The helper gets an explicit environment
+// without the variables set only for this process's GTK (TransientEnv,
+// InitEnv): it would otherwise inherit them whenever it starts before
+// scrubEnv/scrubInitEnv unset them.
+func (u *ui) startTray() {
+	h, ok := u.b.(windowHost)
+	if !ok {
+		return
+	}
+	h.SetWindowHandler(func(cmd model.WindowCommand) {
+		u.poster.post(func() { u.windowCommand(cmd) })
+	})
+	env := helperEnv(os.Environ(), append(slices.Clone(u.opts.TransientEnv), u.opts.InitEnv...))
+	go func() {
+		err := h.StartTray(env)
+		if err != nil {
+			if u.ctx.Err() == nil {
+				log.Printf("tray: %v", err)
+			}
+			return
+		}
+		// Close-to-tray only hides the window once a tray can bring it back.
+		u.poster.post(func() { u.trayRunning = true })
+	}()
+}
+
+// helperEnv is env without the variables named in keys (a new, non-nil
+// slice; env is not modified).
+func helperEnv(env, keys []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if k != "" && slices.Contains(keys, k) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// windowCommand applies a tray command. Main thread.
+func (u *ui) windowCommand(cmd model.WindowCommand) {
+	switch cmd {
+	case model.WindowShow:
+		u.window.SetVisible(true)
+		u.window.Present()
+	case model.WindowHide:
+		// The hidden window stays registered, so the application keeps
+		// running (in the tray) until Quit.
+		u.window.SetVisible(false)
+	case model.WindowQuit:
+		u.app.Quit()
+	}
+}
+
+// focusReporter is the optional backend hook for notification gating.
+type focusReporter interface{ SetWindowFocused(bool) }
+
+// trackFocus reports window focus changes to the backend, off the main
+// thread (newest wins).
+func (u *ui) trackFocus() {
+	f, ok := u.b.(focusReporter)
+	if !ok {
+		return
+	}
+	u.window.NotifyProperty("is-active", func() {
+		active := u.window.IsActive()
+		u.focus.run(func() { f.SetWindowFocused(active) })
+		u.focusChanged(active)
+	})
+}
+
+// toast shows text in a small overlay at the bottom of the window for a few
+// seconds (a newer toast replaces it). Main thread.
+func (u *ui) toast(text string) {
+	if u.toastLabel == nil {
+		return
+	}
+	u.toastLabel.SetText(text)
+	u.toastBox.SetRevealChild(true)
+	if u.toastTimer != 0 {
+		coreglib.SourceRemove(u.toastTimer)
+	}
+	u.toastTimer = coreglib.TimeoutSecondsAdd(toastSeconds, func() {
+		u.toastTimer = 0
+		u.toastBox.SetRevealChild(false)
+	})
+}
+
+// toastSeconds is how long a toast stays up.
+const toastSeconds = 4
+
+func (u *ui) build() {
+	u.login = NewLoginView(u.c)
+	u.login.OnRetry = u.startLogin
+	u.banner = NewConnBanner()
+	u.sidebar = NewSidebar(u.c)
+	u.chatView = NewChatView(u.c)
+	u.sidebar.OnSelect = func(chat model.Chat) {
+		chat.Unread = u.sidebar.selectedUnread // the chat view acknowledges these
+		u.withdrawNotification(chat.ID)
+		if chat.ID != u.chatView.ChatID() {
+			u.panel.close("") // panels belong to the chat they were opened for
+		}
+		u.contentPage.close("")
+		u.chatView.Open(chat)
+		u.content.SetVisibleChildName(contentChat)
+	}
+	u.sidebar.OnRename = u.chatView.Rename
+
+	u.content = gtk.NewStack()
+	u.content.AddCSSClass("content-pane")
+	u.content.SetSizeRequest(contentMinWidth, -1)
+	u.content.AddNamed(vScrollable(newWelcome()), contentEmpty)
+	u.content.AddNamed(u.chatView.Root, contentChat)
+	u.content.SetVisibleChildName(contentEmpty)
+	u.content.SetHExpand(true)
+	u.contentPage = &contentHost{stack: u.content, fallback: func() string {
+		if u.chatView.ChatID() != "" {
+			return contentChat
+		}
+		return contentEmpty
+	}}
+
+	// The side panel sits right of the chat view inside the content pane,
+	// or over its right edge when both do not fit (sidepanel_layout.go).
+	u.panel = newSidePanelHost()
+	u.panel.refocus = u.chatView.focusAfterPanel
+	contentArea := newSidePanelArea(u.content, u.panel)
+
+	gtk.BaseWidget(u.sidebar.Root).SetSizeRequest(sidebarMinWidth, -1)
+	paned := gtk.NewPaned(gtk.OrientationHorizontal)
+	paned.AddCSSClass("main-paned")
+	paned.SetStartChild(u.sidebar.Root)
+	paned.SetResizeStartChild(false)
+	paned.SetShrinkStartChild(false)
+	paned.SetEndChild(contentArea)
+	paned.SetResizeEndChild(true)
+	paned.SetShrinkEndChild(false)
+	paned.SetPosition(sidebarWidth)
+	// The pill strip no longer sets the sidebar's minimum (it scrolls), so
+	// the first shown width makes room for it, as its minimum did.
+	var widened bool
+	paned.ConnectMap(func() {
+		if !widened {
+			widened = true
+			paned.SetPosition(u.sidebarStartWidth())
+		}
+	})
+
+	// Sized by the shown page only: the login card must not set the main
+	// page's minimum (a 552 px minimum height clipped the composer in a
+	// 498 px tiled window).
+	u.pages = gtk.NewStack()
+	u.pages.SetHhomogeneous(false)
+	u.pages.SetVhomogeneous(false)
+	u.pages.AddNamed(u.login.Root, PageLogin)
+	paned.SetVExpand(true)
+	mainPage := gtk.NewBox(gtk.OrientationVertical, 0)
+	mainPage.Append(u.banner.Root)
+	mainPage.Append(paned)
+	u.pages.AddNamed(mainPage, PageMain)
+	start := u.opts.Page
+	if start == "" {
+		start = PageLogin
+	}
+	u.pages.SetVisibleChildName(start)
+
+	u.toastLabel = gtk.NewLabel("")
+	u.toastLabel.AddCSSClass("toast")
+	u.toastLabel.SetWrap(true)
+	u.toastBox = gtk.NewRevealer()
+	u.toastBox.SetTransitionType(gtk.RevealerTransitionTypeCrossfade)
+	u.toastBox.SetHAlign(gtk.AlignCenter)
+	u.toastBox.SetVAlign(gtk.AlignEnd)
+	u.toastBox.SetCanTarget(false)
+	u.toastBox.SetChild(u.toastLabel)
+	u.fullPages = newPageHost()
+	ov := gtk.NewOverlay()
+	ov.SetChild(u.pages)
+	ov.AddOverlay(u.fullPages.layer)
+	ov.AddOverlay(u.toastBox)
+	u.surface = ov
+	u.window.SetChild(ov)
+}
+
+// sidebarStartWidth is the sidebar's first width: sidebarWidth, or the
+// pill strip's natural width when wider (the four pills need ~385 px),
+// plus tabStripSlack.
+func (u *ui) sidebarStartWidth() int {
+	if s := u.sidebar.tabStrip; s != nil {
+		_, nat, _, _ := s.Measure(gtk.OrientationHorizontal, -1)
+		return max(sidebarWidth, nat+tabStripSlack)
+	}
+	return sidebarWidth
+}
+
+// tabStripSlack is room for the active pill's bolder label (1-2 px wider):
+// the strip fits whichever tab is active.
+const tabStripSlack = 4
+
+// newWelcome copies ChatScreen.tsx WelcomeScreen.
+func newWelcome() gtk.Widgetter {
+	icon := gtk.NewDrawingArea()
+	icon.AddCSSClass("welcome-icon")
+	icon.SetContentWidth(120)
+	icon.SetContentHeight(120)
+	icon.SetHAlign(gtk.AlignCenter)
+	icon.SetDrawFunc(drawChatBubbleIcon)
+
+	title := gtk.NewLabel(i18n.T("WhatsApp for Linux"))
+	title.AddCSSClass("welcome-title")
+
+	text := gtk.NewLabel(i18n.T("Send and receive messages without keeping your phone online.\n" +
+		"Use WhatsApp on up to 4 linked devices and 1 phone."))
+	text.AddCSSClass("welcome-text")
+	text.SetJustify(gtk.JustifyCenter)
+	text.SetWrap(true)
+
+	inner := gtk.NewBox(gtk.OrientationVertical, 0)
+	inner.SetVAlign(gtk.AlignCenter)
+	inner.SetHAlign(gtk.AlignCenter)
+	inner.SetVExpand(true)
+	inner.Append(icon)
+	inner.Append(title)
+	inner.Append(text)
+
+	outer := gtk.NewBox(gtk.OrientationVertical, 0)
+	outer.AddCSSClass("welcome")
+	outer.SetHExpand(true)
+	outer.SetVExpand(true)
+	outer.Append(inner)
+	return outer
+}
+
+// drawChatBubbleIcon renders the EmptyStateIcon SVG path
+// "M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"
+// (24×24 viewBox) in the widget's CSS color.
+func drawChatBubbleIcon(da *gtk.DrawingArea, cr *cairo.Context, w, h int) {
+	s := math.Min(float64(w), float64(h)) / 24
+	fg := da.Color()
+	cr.SetSourceRGBA(float64(fg.Red()), float64(fg.Green()), float64(fg.Blue()), float64(fg.Alpha()))
+	cr.Scale(s, s)
+	cr.MoveTo(20, 2)
+	cr.LineTo(4, 2)
+	cr.CurveTo(2.9, 2, 2, 2.9, 2, 4)
+	cr.LineTo(2, 22)
+	cr.LineTo(6, 18)
+	cr.LineTo(20, 18)
+	cr.CurveTo(21.1, 18, 22, 17.1, 22, 16)
+	cr.LineTo(22, 4)
+	cr.CurveTo(22, 2.9, 21.1, 2, 20, 2)
+	cr.ClosePath()
+	cr.Fill()
+}
+
+func (u *ui) installShortcuts() {
+	ctrl := gtk.NewShortcutController()
+	ctrl.SetScope(gtk.ShortcutScopeManaged)
+	ctrl.AddShortcut(gtk.NewShortcut(
+		gtk.NewShortcutTriggerParseString("<Control><Shift>d"),
+		gtk.NewCallbackAction(func(gtk.Widgetter, *glib.Variant) bool {
+			u.theme.toggle()
+			return true
+		}),
+	))
+	// Escape closes the top full page, else the side panel (a widget with
+	// focus inside them handles it first).
+	ctrl.AddShortcut(gtk.NewShortcut(
+		gtk.NewShortcutTriggerParseString("Escape"),
+		gtk.NewCallbackAction(func(gtk.Widgetter, *glib.Variant) bool { return u.escape() }),
+	))
+	addExtensionShortcuts(ctrl, extensions, u.c.host())
+	// Last of all: Escape leaves a chat opened from a community home or
+	// the Channels tab back to it (Host.RegisterChatBack, chatback.go).
+	ctrl.AddShortcut(gtk.NewShortcut(
+		gtk.NewShortcutTriggerParseString("Escape"),
+		gtk.NewCallbackAction(func(gtk.Widgetter, *glib.Variant) bool { return u.c.host().runChatBack() }),
+	))
+	u.window.AddController(ctrl)
+}
+
+// escape closes the top full page or the side panel; it reports whether
+// one closed.
+func (u *ui) escape() bool {
+	if u.fullPages.close("") {
+		return true
+	}
+	return u.panel.close("")
+}
+
+// startEvents pumps backend events onto the main loop and starts login.
+func (u *ui) startEvents() {
+	events := u.b.Events()
+	go func() {
+		for {
+			select {
+			case <-u.ctx.Done():
+				return
+			case ev, ok := <-events:
+				if !ok {
+					return
+				}
+				u.poster.post(func() { u.handle(ev) })
+			}
+		}
+	}()
+	u.startLogin()
+}
+
+// startLogin calls Backend.Login off the main thread. A failure the backend
+// did not report as an event (ErrNotReady) still ends in the error state
+// with a retry, never in a dead "Logged out" screen.
+func (u *ui) startLogin() {
+	go func() {
+		if err := u.b.Login(u.ctx); err != nil && u.ctx.Err() == nil {
+			log.Printf("login: %v", err)
+			u.poster.post(func() { u.login.SetStatus(model.LoginError) })
+		}
+	}()
+}
+
+// installActions registers app.logout for menus (the sidebar menu).
+func (u *ui) installActions(app *gtk.Application) {
+	u.logoutAction = gio.NewSimpleAction("logout", nil)
+	u.logoutAction.ConnectActivate(func(*glib.Variant) { u.confirmLogout() })
+	app.AddAction(u.logoutAction)
+}
+
+// logout unlinks the account off the main thread (the backend wipes its
+// data and publishes EventLoggedOut, which shows a fresh QR).
+// The unlink can take a few seconds: the action is disabled and the banner
+// says "Logging out…" meanwhile; a second activation is ignored. Main
+// thread.
+func (u *ui) logout() {
+	if !u.loggingOut.begin() {
+		return
+	}
+	u.logoutAction.SetEnabled(false)
+	u.banner.Show(bannerLoggingOut)
+	go func() {
+		err := u.b.Logout(u.ctx)
+		u.poster.post(func() {
+			u.loggingOut.end()
+			u.logoutAction.SetEnabled(true)
+			if err != nil && u.ctx.Err() == nil {
+				log.Printf("logout: %v", err)
+				u.banner.Show("")
+				u.toast(i18n.T(logoutFailureToast(err)))
+			}
+		})
+	}()
+}
+
+// handle routes one backend event: the built-in routing, then the
+// registered event handlers. After EventLoggedOut (once its handlers saw
+// the old state) the extension state (Host.Ext) is dropped. Main thread.
+func (u *ui) handle(ev model.Event) {
+	u.route(ev)
+	u.dispatchExtensions(ev)
+	if ev.Type == model.EventLoggedOut {
+		u.c.host().resetExt()
+	}
+}
+
+// route is the built-in routing of one backend event.
+func (u *ui) route(ev model.Event) {
+	u.withdrawStale(ev)
+	switch ev.Type {
+	case model.EventQR:
+		u.gotQR = true
+		u.login.SetQR(ev.QR)
+		u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), model.LoginQR))
+	case model.EventStatus:
+		if ev.Status.IsConnection() {
+			if !u.loggingOut.busy { // "Logging out…" stays until the outcome
+				u.banner.SetStatus(ev.Status)
+			}
+			return
+		}
+		if ev.Status == model.LoginError && ev.Error != "" {
+			u.login.SetError(ev.Error)
+		} else {
+			u.login.SetStatus(ev.Status)
+		}
+		if ev.Status != model.LoginLoggedIn && !u.loggingOut.busy {
+			u.banner.SetStatus(ev.Status) // hides it
+		}
+		u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), ev.Status))
+		if ev.Status == model.LoginLoggedIn {
+			u.sidebar.loadSelf()
+			u.loadChats()
+		}
+	case model.EventNewMessage, model.EventMessageStatus, model.EventChatMuted:
+		u.sidebar.Apply(ev)
+		if id := eventChatID(ev); id != "" && id == u.chatView.ChatID() {
+			u.chatView.Apply(ev)
+		}
+	case model.EventMessageUpdate, model.EventMessageDeleted, model.EventTyping:
+		if id := eventChatID(ev); id != "" && id == u.chatView.ChatID() {
+			u.chatView.Apply(ev)
+		}
+	case model.EventMessageRemoved:
+		// Deleted for me: the rows disappear and the chat summary changes.
+		if id := eventChatID(ev); id != "" && id == u.chatView.ChatID() {
+			u.chatView.Apply(ev)
+		}
+		u.loadChats()
+	case model.EventGroupUpdate:
+		u.groupUpdated(ev)
+	case model.EventHistorySync:
+		u.chatView.SetHistoryProgress(ev.Progress)
+	case model.EventChatListRefresh:
+		u.sidebar.Apply(ev)
+		u.loadChats()
+		u.chatView.Refresh()
+	case model.EventChatUpdate:
+		u.sidebar.Apply(ev)
+		u.chatView.chatChanged(ev.Chat)
+	case model.EventPictureUpdate:
+		u.sidebar.RefreshAvatar(ev.JID)
+		u.chatView.pictureChanged(ev.JID)
+	case model.EventNotify:
+		u.notify(ev.Notification)
+	case model.EventLoggedOut:
+		u.loggedOut()
+	}
+}
+
+// loggedOut shows a fresh QR flow after EventLoggedOut. Nothing of the old
+// account stays on screen or in flight: the chat list, the open chat (its
+// timeline, typing line, composer, drafts and pending fetches), the self
+// avatar, and notifications still being prepared. Main thread.
+func (u *ui) loggedOut() {
+	u.logouts++ // notifications in preparation belong to the old account
+	u.login.SetStatus(model.LoginLoggedOut)
+	u.banner.SetStatus(model.LoginLoggedOut)
+	u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), model.LoginLoggedOut))
+	u.loadSeq++ // drop a chat list load still in flight
+	u.panel.close("")
+	u.fullPages.closeAll()
+	u.contentPage.close("")
+	u.chatView.Close()
+	u.sidebar.Reset()
+	u.content.SetVisibleChildName(contentEmpty)
+	u.startLogin() // a fresh QR flow
+}
+
+// groupUpdated applies the chat-level part of EventGroupUpdate: the new
+// chat summary (ev.Chat) or, from the group metadata, a new name; the
+// sidebar row and the open chat's header follow.
+func (u *ui) groupUpdated(ev model.Event) {
+	id := ev.ChatID
+	var chat model.Chat
+	switch {
+	case ev.Chat != nil:
+		chat = *ev.Chat
+		if chat.ID == "" {
+			chat.ID = id
+		}
+	case ev.Group != nil && strings.TrimSpace(ev.Group.Name) != "":
+		cur, ok := u.sidebar.list.chat(id)
+		if !ok || cur.Name == ev.Group.Name {
+			return
+		}
+		cur.Name = ev.Group.Name
+		chat = cur
+	default:
+		return
+	}
+	if chat.ID == "" {
+		return
+	}
+	u.sidebar.Apply(model.Event{Type: model.EventChatUpdate, ChatID: chat.ID, Chat: &chat})
+	u.chatView.Rename(chat)
+}
+
+// loadChats fetches the chat list off the main thread.
+func (u *ui) loadChats() {
+	u.loadSeq++
+	seq := u.loadSeq
+	go func() {
+		chats, err := u.b.ListChats(u.ctx)
+		u.poster.post(func() {
+			if seq != u.loadSeq {
+				return
+			}
+			u.chatsLoaded = true
+			if err != nil {
+				log.Printf("list chats: %v", err)
+				return
+			}
+			u.sidebar.SetChats(chats)
+			if u.opts.SelectChat != "" && !u.selected {
+				u.selected = true
+				u.sidebar.Select(u.opts.SelectChat)
+			}
+		})
+	}()
+}
+
+func (u *ui) shutdown() {
+	if h, ok := u.b.(windowHost); ok {
+		h.SetWindowHandler(nil)
+	}
+	if u.toastTimer != 0 {
+		coreglib.SourceRemove(u.toastTimer)
+		u.toastTimer = 0
+	}
+	u.withdrawAllNotifications()
+	u.poster.shutdown()
+	if u.theme != nil {
+		u.theme.stop()
+	}
+	u.cancel()
+	// The display outlives the application: drop the stylesheet and the
+	// window so nothing of this UI keeps restyling and repainting with
+	// whatever runs on the display next (each display test starts a UI).
+	if u.css != nil {
+		u.css.stop()
+	}
+	if u.window != nil {
+		u.window.Destroy()
+	}
+	var h *Host
+	if u.c != nil {
+		h = u.c.host()
+	}
+	shutdownMedia(h)
+}

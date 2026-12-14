@@ -1,0 +1,129 @@
+/* Base styles and color tokens (owned by the app shell, Task 2).
+ * Tokens mirror frontend/src/style.css @theme; see the spec "Look" section.
+ * Files are concatenated in name order: base, chat, login, sidebar.
+ * @ASSETS@ is replaced with the directory holding the extracted images. */
+
+@define-color accent #21c063;
+@define-color muted #8696a0;
+@define-color light_secondary #f0f2f5;
+@define-color dark_bg #0c0c0c;
+@define-color dark_secondary #111111;
+@define-color dark_tertiary #2e2f2f;
+@define-color dark_text #e9edef;
+@define-color sent_bg #d9fdd3;
+@define-color sent_bg_dark #144d37;
+@define-color recv_bg #ffffff;
+@define-color recv_bg_dark #242626;
+@define-color wallpaper #efeae2;
+@define-color wallpaper_dark #0a0a0a;
+@define-color badge_text #0a1014;
+@define-color welcome_border #43d187;
+
+/* ---------- window ---------- */
+
+window.main-window {
+  background-color: @light_secondary;
+  color: #000000;
+  font-size: 14px;
+}
+
+window.main-window.dark {
+  background-color: #000000;
+  color: #ffffff;
+}
+
+/* ---------- split pane ---------- */
+
+.main-paned > separator {
+  min-width: 1px;
+  background-color: #e5e7eb;
+  background-image: none;
+}
+
+.dark .main-paned > separator {
+  background-color: @dark_tertiary;
+}
+
+.sidebar {
+  background-color: #ffffff;
+}
+
+.dark .sidebar {
+  background-color: @dark_bg;
+}
+
+.content-pane {
+  background-color: @wallpaper;
+}
+
+.dark .content-pane {
+  background-color: @wallpaper_dark;
+}
+
+.placeholder {
+  color: @muted;
+}
+
+/* ---------- empty state (ChatScreen.tsx WelcomeScreen) ---------- */
+
+.welcome {
+  border-bottom: 6px solid @welcome_border;
+  padding: 0 40px;
+}
+
+.welcome-icon {
+  color: #d1d5db;
+  margin-bottom: 32px;
+}
+
+.dark .welcome-icon {
+  color: #4b5563;
+}
+
+.welcome-title {
+  font-size: 30px;
+  font-weight: 300;
+  color: #4b5563;
+  margin-bottom: 16px;
+}
+
+.dark .welcome-title {
+  color: #d1d5db;
+}
+
+.welcome-text {
+  color: #6a7282;
+}
+
+.dark .welcome-text {
+  color: #99a1af;
+}
+
+/* ---------- avatar (NewAvatar) ---------- */
+
+/* Circular clip for image avatars; the initials fallback draws its own
+ * circle. The text color differs per theme so a theme switch redraws it. */
+.avatar {
+  border-radius: 9999px;
+  color: #111b21;
+}
+
+.dark .avatar {
+  color: @badge_text;
+}
+
+/* ---------- toast (in-app notices) ---------- */
+
+.toast {
+  margin-bottom: 24px;
+  padding: 10px 18px;
+  border-radius: 8px;
+  background-color: #3b4a54;
+  color: #ffffff;
+  font-size: 14px;
+}
+
+.dark .toast {
+  background-color: @dark_tertiary;
+  color: @dark_text;
+}

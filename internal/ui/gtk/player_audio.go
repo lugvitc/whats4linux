@@ -1,0 +1,419 @@
+package gtkui
+
+import (
+	"context"
+	"errors"
+	"log"
+	"time"
+
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
+)
+
+// Audio and voice-note bubbles (React MediaContent.tsx type "audio": a
+// w-75 h-14 gray pill; native player instead of <audio controls>): the
+// play/pause button (or the download state), a seek bar, the time and a
+// microphone glyph for voice notes. The stream is created on the first
+// play or seek, follows notifications only (no timer) and is released
+// when the row is recycled or the chat switches.
+
+func init() { registerAudioPart() }
+
+// registerAudioPart registers the audio bubble part (init; tests call it
+// after isolateExtensions).
+func registerAudioPart() {
+	registerBubblePart(BubblePartSpec{
+		ID: "media.audio", Slot: SlotContent, Kinds: []model.MessageKind{model.KindAudio},
+		Caption: CaptionHidden, New: newAudioPart,
+	})
+}
+
+type audioPart struct {
+	h *Host
+
+	root      *gtk.Box
+	ctrl      *gtk.Overlay
+	play      *gtk.Button
+	playIcon  *gtk.DrawingArea
+	pauseIcon *gtk.DrawingArea
+	ov        *mediaOverlay
+	seek      *gtk.Scale
+	time      *gtk.Label
+	mic       *gtk.DrawingArea
+	open      *gtk.Button
+
+	bound    bool
+	chat     model.Chat
+	msg      model.Message
+	key      string
+	stream   *mediaStream
+	keep     *streamKeeper[*mediaStream]
+	pending  float64 // seek fraction to apply once prepared (-1: none)
+	failed   string  // path of a stream that could not play ("" = fine)
+	sawEnd   bool
+	lastFrac float64
+	dragging bool    // a pointer holds the seek bar: no notification moves it
+	dragTo   float64 // where the drag is now (-1: not moved)
+}
+
+func newAudioPart(h *Host) BubblePart {
+	a := &audioPart{h: h, pending: -1, lastFrac: -1, dragTo: -1}
+	a.keep = newStreamKeeper(func(s *mediaStream) { s.Release() })
+
+	a.playIcon = newIcon(iconPlay, 24, "audio-play-icon")
+	a.pauseIcon = newIcon(iconPause, 24, "audio-play-icon")
+	a.pauseIcon.SetVisible(false)
+	icons := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	icons.Append(a.playIcon)
+	icons.Append(a.pauseIcon)
+	a.play = gtk.NewButton()
+	a.play.SetChild(icons)
+	a.play.AddCSSClass("audio-play")
+	a.play.SetVAlign(gtk.AlignCenter)
+	a.setPlayLabel(false)
+	a.play.ConnectClicked(a.toggle)
+
+	a.ov = newMediaOverlay(a.download, a.cancel)
+	a.ctrl = gtk.NewOverlay()
+	a.ctrl.AddCSSClass("audio-ctrl")
+	a.ctrl.SetChild(a.play)
+	a.ctrl.AddOverlay(a.ov.Root())
+	a.ctrl.SetVAlign(gtk.AlignCenter)
+
+	a.seek = gtk.NewScaleWithRange(gtk.OrientationHorizontal, 0, 1, 0.001)
+	a.seek.SetDrawValue(false)
+	a.seek.SetHExpand(true)
+	a.seek.AddCSSClass("audio-seek")
+	setAccessibleLabel(a.seek, i18n.T("Playback position"))
+	a.seek.ConnectChangeValue(func(_ gtk.ScrollType, v float64) bool {
+		a.changeValue(v)
+		return false // the scale moves its knob
+	})
+	// A drag only moves the knob; the stream seeks once on release.
+	press := gtk.NewEventControllerLegacy()
+	press.SetPropagationPhase(gtk.PhaseCapture)
+	press.ConnectEvent(func(ev gdk.Eventer) bool {
+		switch gdk.BaseEvent(ev).EventType() {
+		case gdk.ButtonPress, gdk.TouchBegin:
+			a.dragStart()
+		case gdk.ButtonRelease, gdk.TouchEnd, gdk.TouchCancel:
+			a.dragEnd()
+		}
+		return false
+	})
+	a.seek.AddController(press)
+
+	a.time = gtk.NewLabel("--:--")
+	a.time.AddCSSClass("audio-time")
+	a.time.SetXAlign(0)
+	a.open = newOpenExternallyButton(a.openExternally)
+
+	mid := gtk.NewBox(gtk.OrientationVertical, 0)
+	mid.SetHExpand(true)
+	mid.SetVAlign(gtk.AlignCenter)
+	mid.Append(a.seek)
+	mid.Append(a.time)
+	mid.Append(a.open)
+
+	a.mic = newIcon(iconMic, 20, "voice-mic")
+	a.mic.SetVisible(false)
+
+	a.root = gtk.NewBox(gtk.OrientationHorizontal, 8)
+	a.root.AddCSSClass("audio-player")
+	a.root.SetHAlign(gtk.AlignStart)
+	a.root.SetSizeRequest(view.AudioW, view.AudioH)
+	a.root.Append(a.ctrl)
+	a.root.Append(mid)
+	a.root.Append(a.mic)
+	return a
+}
+
+// Root is the part's widget.
+func (a *audioPart) Root() gtk.Widgetter { return a.root }
+
+// Bind shows b.Msg; a message without Media falls back to the placeholder
+// text. A stream parked by the Unbind just before (same message) is kept.
+func (a *audioPart) Bind(b BubbleBinding) bool {
+	a.Unbind()
+	md := b.Msg.Media
+	if md == nil {
+		a.keep.flush()
+		return false
+	}
+	a.bound, a.chat, a.msg = true, b.Chat, b.Msg
+	if a.chat.ID == "" {
+		a.chat.ID = b.Msg.ChatID
+	}
+	a.key = a.chat.ID + "\x00" + a.msg.ID
+	if s, ok := a.keep.take(a.key); ok {
+		if md.State == model.MediaReady {
+			a.adopt(s)
+		} else {
+			s.Release()
+		}
+	}
+	a.mic.SetVisible(md.Voice)
+	if md.Voice {
+		a.root.AddCSSClass("voice")
+	} else {
+		a.root.RemoveCSSClass("voice")
+	}
+	playerPartsFor(a.h).audio[a] = struct{}{}
+	a.refresh()
+	return true
+}
+
+// Unbind parks the stream (a rebind of the same message takes it back,
+// otherwise it is released at the next idle) and forgets the binding.
+func (a *audioPart) Unbind() {
+	if a.stream != nil {
+		a.stream.OnChange(nil)
+		a.keep.park(a.key, a.stream)
+		a.stream = nil
+	}
+	if a.bound {
+		delete(playerPartsFor(a.h).audio, a)
+	}
+	a.bound, a.chat, a.msg, a.key = false, model.Chat{}, model.Message{}, ""
+	a.pending, a.failed, a.sawEnd, a.lastFrac = -1, "", false, -1
+	a.dragging, a.dragTo = false, -1
+}
+
+// setPlayLabel names the play button for its state (tooltip and
+// accessible label).
+func (a *audioPart) setPlayLabel(playing bool) {
+	label := i18n.T("Play")
+	if playing {
+		label = i18n.T("Pause")
+	}
+	if a.play.TooltipText() != label {
+		a.play.SetTooltipText(label)
+		setAccessibleLabel(a.play, label)
+	}
+}
+
+// changeValue is a user change of the seek bar: while dragging only the
+// knob moves (seek once on release); a key or click seeks at once.
+func (a *audioPart) changeValue(v float64) {
+	if a.dragging {
+		a.dragTo = clampFraction(v)
+		return
+	}
+	a.seekTo(v)
+}
+
+// dragStart: a pointer pressed the seek bar.
+func (a *audioPart) dragStart() {
+	if a.bound {
+		a.dragging, a.dragTo = true, -1
+	}
+}
+
+// dragEnd: the pointer let go; the stream seeks once to the knob.
+func (a *audioPart) dragEnd() {
+	if !a.dragging {
+		return
+	}
+	to := a.dragTo
+	a.dragging, a.dragTo = false, -1
+	if to >= 0 {
+		a.lastFrac = to
+		a.seekTo(to)
+	}
+}
+
+// adopt makes s the part's stream.
+func (a *audioPart) adopt(s *mediaStream) {
+	a.stream = s
+	a.sawEnd = s.Ended()
+	s.OnChange(a.refresh)
+}
+
+func (a *audioPart) media() *model.Media {
+	if !a.bound {
+		return nil
+	}
+	return a.msg.Media
+}
+
+// refresh shows the state: download overlay or play/pause, seek position,
+// time label, fallback.
+func (a *audioPart) refresh() {
+	md := a.media()
+	if md == nil {
+		return
+	}
+	s := a.stream
+	if s != nil && s.Error() != nil {
+		log.Printf("audio %s/%s: %v", a.chat.ID, a.msg.ID, s.Error())
+		a.failed = s.Path()
+		a.stream = nil
+		s.Release()
+		s = nil
+	}
+	if s != nil {
+		if s.Ended() && !a.sawEnd {
+			a.sawEnd = true // back to 0, paused (WhatsApp)
+			s.Pause()
+			s.Seek(0)
+		} else if !s.Ended() {
+			a.sawEnd = false
+		}
+		if a.pending >= 0 && s.Prepared() {
+			s.Seek(a.pending)
+			a.pending = -1
+		}
+	}
+	ready := md.State == model.MediaReady
+	a.ov.Set(view.MediaOverlayOf(md))
+	a.play.SetVisible(ready && a.failed == "")
+	a.open.SetVisible(ready && a.failed != "")
+	a.seek.SetVisible(a.failed == "")
+	a.time.SetVisible(a.failed == "")
+	a.seek.SetSensitive(ready)
+
+	pos, dur, playing := time.Duration(0), md.Duration, false
+	if s != nil {
+		var sdur time.Duration
+		pos, sdur = s.Position()
+		if sdur > 0 {
+			dur = sdur
+		}
+		playing = s.Playing()
+		if s.Ended() {
+			pos = 0
+		}
+	}
+	a.playIcon.SetVisible(!playing)
+	a.pauseIcon.SetVisible(playing)
+	a.setPlayLabel(playing)
+	frac := 0.0
+	if a.pending >= 0 {
+		frac = a.pending
+	} else if dur > 0 {
+		frac = clampFraction(float64(pos) / float64(dur))
+	}
+	if frac != a.lastFrac && !a.dragging {
+		a.lastFrac = frac
+		a.seek.SetValue(frac)
+	}
+	if t := playerLabel(pos, dur, playing); a.time.Text() != t {
+		a.time.SetText(t)
+	}
+}
+
+// withStream runs f with the stream, opening it first (after FetchMedia
+// confirmed the file). f does not run when the part was rebound to another
+// message meanwhile.
+func (a *audioPart) withStream(f func(s *mediaStream)) {
+	if a.stream != nil {
+		f(a.stream)
+		a.refresh()
+		return
+	}
+	md := a.media()
+	if md == nil || md.State != model.MediaReady || a.failed != "" {
+		return
+	}
+	a.fetchThen(f)
+}
+
+// fetchThen fetches the file (downloading it when needed) and then opens
+// the stream and runs f, unless the part shows another message by then.
+func (a *audioPart) fetchThen(f func(s *mediaStream)) {
+	key := a.key
+	open := func(path string) {
+		if !a.bound || a.key != key || path == "" {
+			return
+		}
+		if a.stream == nil {
+			s := newPlayerStream(path, false, false)
+			s.exclusive = true
+			a.adopt(s)
+			if s.Error() != nil {
+				a.refresh()
+				return
+			}
+		}
+		f(a.stream)
+		a.refresh()
+	}
+	d := mediaDownloadsFor(a.h)
+	if !d.Available() {
+		open(a.msg.Media.LocalPath)
+		return
+	}
+	chatID, msgID := a.chat.ID, a.msg.ID
+	d.Fetch(chatID, msgID, func(got model.Media, err error) {
+		if err != nil {
+			if !errors.Is(err, context.Canceled) {
+				log.Printf("audio %s/%s: %v", chatID, msgID, err)
+			}
+			return
+		}
+		open(got.LocalPath)
+	})
+}
+
+// toggle plays or pauses (one audio plays at a time).
+func (a *audioPart) toggle() {
+	if a.stream != nil && a.stream.Playing() {
+		a.stream.Pause()
+		return
+	}
+	a.withStream(startPlayback)
+}
+
+func startPlayback(s *mediaStream) {
+	claimPlayback(s)
+	s.Play()
+}
+
+// seekTo seeks to frac (user drag); before the stream is prepared the
+// position is applied once it is.
+func (a *audioPart) seekTo(frac float64) {
+	frac = clampFraction(frac)
+	a.withStream(func(s *mediaStream) {
+		if s.Prepared() {
+			s.Seek(frac)
+			a.pending = -1
+			return
+		}
+		a.pending = frac
+	})
+}
+
+// download starts (or retries) the download; a first download plays the
+// note once it is ready.
+func (a *audioPart) download() {
+	md := a.media()
+	if md == nil {
+		return
+	}
+	if md.State == model.MediaFailed {
+		mediaDownloadsFor(a.h).Retry(a.chat.ID, a.msg.ID)
+		return
+	}
+	a.fetchThen(startPlayback)
+}
+
+func (a *audioPart) cancel() {
+	if a.bound {
+		mediaDownloadsFor(a.h).Cancel(a.chat.ID, a.msg.ID)
+	}
+}
+
+// openExternally launches the file that could not play here.
+func (a *audioPart) openExternally() {
+	if a.bound && a.failed != "" {
+		launchMediaFile(a.h, a.chat, a.msg, a.failed)
+	}
+}
+
+// prepareAt opens the stream without playing and seeks to frac
+// (screenshot action).
+func (a *audioPart) prepareAt(frac float64) { a.seekTo(frac) }

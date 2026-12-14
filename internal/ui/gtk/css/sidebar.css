@@ -1,0 +1,400 @@
+/* Sidebar / chat list styles — owned by Task 5.
+ * Copied from ChatScreen.tsx Header, SearchBar and ChatListItemContent. */
+
+/* ---------- header (h-16 px-4, border-b) ---------- */
+
+.sidebar-header {
+  min-height: 64px;
+  padding: 0 16px;
+  background-color: @light_secondary;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.dark .sidebar-header {
+  background-color: @dark_bg;
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+}
+
+.sidebar-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: #000000;
+}
+
+.dark .sidebar-title {
+  color: #ffffff;
+}
+
+/* p-2 rounded-full icon buttons, gray-500 / dark gray-400 */
+button.header-button,
+menubutton.header-button > button {
+  min-width: 0;
+  min-height: 0;
+  padding: 8px;
+  border: none;
+  border-radius: 9999px;
+  background: none;
+  box-shadow: none;
+  outline-offset: 0;
+  color: #6a7282;
+}
+
+button.header-button:hover,
+menubutton.header-button > button:hover,
+menubutton.header-button > button:checked {
+  background-color: #f3f4f6;
+}
+
+.dark button.header-button,
+.dark menubutton.header-button > button {
+  color: #99a1af;
+}
+
+.dark button.header-button:hover,
+.dark menubutton.header-button > button:hover,
+.dark menubutton.header-button > button:checked {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.self-avatar {
+  margin-left: 8px;
+}
+
+/* ---------- search (px-3 py-2, pill px-4 py-2 rounded-full) ---------- */
+
+.search-bar {
+  padding: 8px 12px;
+  background-color: #ffffff;
+}
+
+.dark .search-bar {
+  background-color: @dark_bg;
+}
+
+.search-pill {
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  background-color: @light_secondary;
+}
+
+.dark .search-pill {
+  background-color: #242626;
+}
+
+.search-icon {
+  color: #6a7282;
+}
+
+.dark .search-icon {
+  color: #99a1af;
+}
+
+text.search-text {
+  font-size: 14px;
+  color: #000000;
+  caret-color: @accent;
+  background: none;
+}
+
+.dark text.search-text {
+  color: @dark_text;
+}
+
+text.search-text > placeholder {
+  color: #6a7282;
+  opacity: 1;
+}
+
+text.search-text > selection {
+  background-color: alpha(@accent, 0.3);
+}
+
+/* ---------- list ---------- */
+
+listview.chat-list {
+  background-color: transparent;
+}
+
+listview.chat-list > row {
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+/* The list's selection is the open chat, kept for assistive technologies
+   (a11y_nav.go); the row draws its own highlight (.chat-row.selected). */
+listview.chat-list > row:selected {
+  background: none;
+  color: inherit;
+}
+
+/* hover:bg-gray-100 */
+listview.chat-list > row:hover {
+  background-color: #f3f4f6;
+}
+
+.dark listview.chat-list > row:hover {
+  background-color: #1a1a1a;
+}
+
+listview.chat-list > row:focus-visible {
+  outline: 2px solid alpha(@accent, 0.6);
+  outline-offset: -2px;
+}
+
+.chat-list-empty {
+  padding: 32px;
+  color: #6a7282;
+}
+
+.dark .chat-list-empty {
+  color: #99a1af;
+}
+
+/* ---------- row (px-4 py-3, 48px avatar + mr-4) ---------- */
+
+.chat-row {
+  min-height: 48px;
+  padding: 12px 16px;
+}
+
+/* bg-gray-200 */
+.chat-row.selected {
+  background-color: #e5e7eb;
+}
+
+.dark .chat-row.selected {
+  background-color: #242626;
+}
+
+.chat-row-top {
+  margin-bottom: 4px;
+}
+
+.chat-name {
+  font-size: 16px;
+  font-weight: 500;
+  color: #000000;
+}
+
+.dark .chat-name {
+  color: @dark_text;
+}
+
+/* text-gray-500 / dark #8696a0 */
+.chat-time {
+  font-size: 12px;
+  color: #6a7282;
+}
+
+.dark .chat-time {
+  color: @muted;
+}
+
+.chat-time.unread {
+  font-weight: 500;
+  color: #1b9a58;
+}
+
+.dark .chat-time.unread {
+  color: @accent;
+}
+
+.chat-preview {
+  font-size: 14px;
+  color: #6a7282;
+}
+
+.dark .chat-preview {
+  color: @muted;
+}
+
+/* muted bell: text-gray-500; pin: text-gray-400; both dark #8696a0 */
+.chat-muted {
+  color: #6a7282;
+}
+
+.chat-pin {
+  color: #99a1af;
+}
+
+.dark .chat-muted,
+.dark .chat-pin {
+  color: @muted;
+}
+
+/* An archived chat found by a search of the main list (WhatsApp tags it). */
+.chat-archived-tag {
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid #d1d7db;
+  color: #667781;
+  font-size: 11px;
+}
+
+.dark .chat-archived-tag {
+  border-color: #3b4a54;
+  color: #8696a0;
+}
+
+/* min-w-5 h-5 px-1.5 rounded-full text-xs font-semibold. GTK min sizes
+ * exclude padding: 8px + 2×6px padding = 20px. */
+.chat-badge {
+  min-width: 8px;
+  min-height: 20px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background-color: @accent;
+  color: @badge_text;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Marked unread with no count (WhatsApp Web): a 10 px dot in the badge
+ * colour where the badge goes. */
+.unread-dot {
+  min-width: 10px;
+  min-height: 10px;
+  border-radius: 9999px;
+  background-color: @accent;
+}
+
+/* ---------- archived entry / header (ChatScreen.tsx) ---------- */
+
+/* flex w-full items-center gap-4 px-4 py-3 hover:bg-gray-100 */
+button.archived-entry {
+  min-height: 0;
+  padding: 12px 16px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  outline-offset: -2px;
+}
+
+button.archived-entry:hover {
+  background-color: #f3f4f6;
+}
+
+.dark button.archived-entry:hover {
+  background-color: #1a1a1a;
+}
+
+/* w-12 centered, text-[#1b9a58] / dark #21c063 */
+.archived-icon {
+  color: #1b9a58;
+}
+
+.dark .archived-icon {
+  color: @accent;
+}
+
+/* font-medium */
+.archived-title {
+  font-size: 16px;
+  font-weight: 500;
+  color: #000000;
+}
+
+.dark .archived-title {
+  color: @dark_text;
+}
+
+/* text-xs text-gray-500 / dark #8696a0 */
+.archived-count {
+  font-size: 12px;
+  color: #6a7282;
+}
+
+.dark .archived-count {
+  color: @muted;
+}
+
+/* flex items-center gap-4 border-b px-4 py-3 */
+.archived-header {
+  padding: 12px 16px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.dark .archived-header {
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+}
+
+/* GoBackIcon: text-gray-600 / dark gray-300, hover gray-700 / gray-200 */
+button.archived-back {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  background: none;
+  box-shadow: none;
+  color: #4a5565;
+}
+
+button.archived-back:hover {
+  color: #364153;
+}
+
+.dark button.archived-back {
+  color: #d1d5dc;
+}
+
+.dark button.archived-back:hover {
+  color: #e5e7eb;
+}
+
+/* ---------- chat context menu ----------
+ * min-w-36 rounded-lg border bg-white py-1 shadow-lg; items px-4 py-2
+ * text-sm text-gray-800 hover:bg-gray-100 (dark #242626, gray-100 text,
+ * hover white/5). */
+
+popover.chat-menu > contents {
+  min-width: 144px;
+  padding: 4px 0;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background-color: #ffffff;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+}
+
+.dark popover.chat-menu > contents {
+  border-color: rgba(255, 255, 255, 0.1);
+  background-color: #242626;
+}
+
+popover.chat-menu modelbutton {
+  min-height: 0;
+  padding: 8px 16px;
+  border-radius: 0;
+  font-size: 14px;
+  color: #1e2939;
+}
+
+popover.chat-menu modelbutton:hover,
+popover.chat-menu modelbutton:focus-visible,
+popover.chat-menu modelbutton:selected {
+  background-color: #f3f4f6;
+}
+
+.dark popover.chat-menu modelbutton {
+  color: #f3f4f6;
+}
+
+.dark popover.chat-menu modelbutton:hover,
+.dark popover.chat-menu modelbutton:focus-visible,
+.dark popover.chat-menu modelbutton:selected {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+
+/* The menu's overlay scrollbar would otherwise give a one-item menu (the
+ * header menu) the scrollbar's minimum length as its height. */
+popover.chat-menu scrollbar slider {
+  min-height: 0;
+  min-width: 0;
+}

@@ -1,0 +1,536 @@
+// GTK display tests (see sidebar_gtk_test.go for why they skip -race).
+
+//go:build !race
+
+package gtkui
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/gio/v2"
+	glibv2 "github.com/diamondburned/gotk4/pkg/glib/v2"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+// attachBackend is a stub backend that also sends media.
+type attachBackend struct {
+	*stubBackend
+	*recSender
+}
+
+// attachEnv is a lone chat view with the attachment extensions.
+type attachEnv struct {
+	c      *Context
+	v      *ChatView
+	h      *Host
+	b      *attachBackend
+	toasts []string
+}
+
+func newAttachEnv(t *testing.T, withMedia bool, extra ...func()) *attachEnv {
+	t.Helper()
+	testUI(t)
+	withCacheDir(t)
+	isolateExtensions(t)
+	registerAttachExtensions()
+	for _, f := range extra {
+		f()
+	}
+	e := &attachEnv{b: &attachBackend{stubBackend: &stubBackend{}, recSender: &recSender{}}}
+	var b model.Backend = e.b.stubBackend
+	if withMedia {
+		b = e.b
+	}
+	e.c = mediaContext(b)
+	e.c.Toast = func(s string) { e.toasts = append(e.toasts, s) }
+	e.v = NewChatView(e.c)
+	e.h = e.c.host()
+	showInWindow(t, e.v.Root)
+	t.Cleanup(func() { // leave nothing pending for attachPendingAny
+		if c := e.ctl(); c != nil {
+			c.Reset()
+			c.SetChat("")
+		}
+	})
+	return e
+}
+
+func (e *attachEnv) ctl() *attachCtl { return attachCtlOf(e.h) }
+
+func (e *attachEnv) staged() (stagedItem, bool) {
+	it, _, _, ok := e.ctl().Staged(e.ctl().Open())
+	return it, ok
+}
+
+// attachMenuLabels lists the attach menu's visible entries.
+func attachMenuLabels(k *composer) []string {
+	var out []string
+	for _, en := range k.attachItems {
+		if en.button.Visible() {
+			l := gtk.BaseWidget(gtk.BaseWidget(en.button.Child()).LastChild()).Cast().(*gtk.Label)
+			out = append(out, l.Text())
+		}
+	}
+	return out
+}
+
+func TestAttachMenu(t *testing.T) {
+	// M6 registers Poll and Contact; they follow ours.
+	e := newAttachEnv(t, true, registerPollExtensions, registerContactShareExtensions)
+	k := e.v.input
+	if k.attach == nil || k.attach.Visible() {
+		t.Fatal("attach button visible without a chat")
+	}
+	var ids []string
+	for _, en := range k.attachItems {
+		ids = append(ids, en.item.ID)
+	}
+	if !slices.Equal(ids, []string{"photos", "document", "poll", "contact"}) {
+		t.Fatalf("order %v", ids)
+	}
+	e.v.Open(chatA)
+	if !k.attach.Visible() {
+		t.Fatal("attach button hidden")
+	}
+	// The stub backend has no polls or contact sharing.
+	if got := attachMenuLabels(k); !slices.Equal(got, []string{"Photos & videos", "Document"}) {
+		t.Fatalf("items %v", got)
+	}
+	e.v.Open(model.Chat{ID: "1@newsletter", Kind: model.ChatNewsletter})
+	if k.attach.Visible() {
+		t.Fatalf("channel shows %v", attachMenuLabels(k))
+	}
+
+	// No media service: the entries hide.
+	e2 := newAttachEnv(t, false)
+	e2.v.Open(chatA)
+	if e2.v.input.attach.Visible() {
+		t.Fatal("attach without a media service")
+	}
+}
+
+func TestFileDialogStages(t *testing.T) {
+	e := newAttachEnv(t, true)
+	dir := t.TempDir()
+	img := writeFile(t, dir, "photo.png", pngBytes(t, 4, 3))
+	prev := attachChooseFile
+	t.Cleanup(func() { attachChooseFile = prev })
+	var asked []bool
+	pick, chosen := img, true
+	attachChooseFile = func(h *Host, document bool, cb func(*gio.File)) {
+		asked = append(asked, document)
+		if !chosen {
+			cb(nil)
+			return
+		}
+		cb(gfiles(pick)[0])
+	}
+	e.v.Open(chatA)
+	click := func(id string) {
+		for _, en := range e.v.input.attachItems {
+			if en.item.ID == id {
+				en.button.Emit("clicked")
+			}
+		}
+	}
+	click("photos")
+	pumpUntil(t, "staged", func() bool { _, ok := e.staged(); return ok })
+	it, _ := e.staged()
+	if it.Att.Kind != model.KindImage || it.Att.Path != img || !slices.Equal(asked, []bool{false}) {
+		t.Fatalf("staged %+v asked %v", it, asked)
+	}
+	if !e.v.input.send.Sensitive() {
+		t.Fatal("Send disabled with a staged attachment")
+	}
+	p := e.ctl().preview
+	pumpUntil(t, "thumbnail", func() bool { return p.thumbOK })
+	if !p.root.Visible() || !p.thumbBox.Visible() || p.emoji.Visible() || p.name.Text() != "photo.png" {
+		t.Fatal("card does not show the picture")
+	}
+	click("document")
+	pumpUntil(t, "document", func() bool { it, _ := e.staged(); return it.Att.Kind == model.KindDocument })
+	if p.thumbBox.Visible() || !p.emoji.Visible() || p.emoji.Text() != "📄" || p.size.Text() == "" || !p.remove.Visible() {
+		t.Fatal("document card")
+	}
+	// Cancelled: nothing changes; a non-local pick toasts.
+	chosen = false
+	click("photos")
+	pumpFor(50 * time.Millisecond)
+	if it, _ := e.staged(); it.Att.Kind != model.KindDocument {
+		t.Fatal("cancel changed the staged item")
+	}
+	pick, chosen = "", true
+	click("photos")
+	pumpUntil(t, "toast", func() bool { return len(e.toasts) == 1 })
+	if e.toasts[0] != "Only local files can be attached" {
+		t.Fatalf("toast %q", e.toasts[0])
+	}
+	// ✕ removes it.
+	p.remove.Emit("clicked")
+	if _, ok := e.staged(); ok || p.root.Visible() || e.v.input.send.Sensitive() {
+		t.Fatal("remove")
+	}
+}
+
+// memTexture is a w×h texture of one premultiplied colour.
+func memTexture(w, h int, px [4]byte) gdk.Texturer {
+	pix := make([]byte, w*h*4)
+	for i := 0; i < len(pix); i += 4 {
+		copy(pix[i:], px[:])
+	}
+	return gdk.NewMemoryTexture(w, h, gdk.MemoryR8G8B8A8Premultiplied, glibv2.NewBytes(pix), uint(w*4))
+}
+
+// textureValue is a GValue of type GdkTexture holding tex.
+func textureValue(tex gdk.Texturer) *coreglib.Value {
+	v := coreglib.InitValue(gdk.GTypeTexture)
+	v.SetObject(coreglib.BaseObject(tex))
+	return v
+}
+
+// pasteUntil puts content on the (system-wide) clipboard and pastes until
+// cond holds: another process on the same display may take the clipboard
+// in between, so a few attempts are allowed (the composer text is cleared
+// before each).
+func pasteUntil(t *testing.T, e *attachEnv, what string, content func() *gdk.ContentProvider, cond func() bool) {
+	t.Helper()
+	view := e.v.input.view
+	for i := 0; i < 5; i++ {
+		e.v.input.setText("")
+		view.Clipboard().SetContent(content())
+		view.Emit("paste-clipboard")
+		end := time.Now().Add(1500 * time.Millisecond)
+		for time.Now().Before(end) && !cond() {
+			pumpFor(10 * time.Millisecond)
+		}
+		if cond() {
+			return
+		}
+	}
+	t.Fatalf("paste never reached: %s", what)
+}
+
+func TestPasteImageWins(t *testing.T) {
+	e := newAttachEnv(t, true)
+	attachPasteStartup(e.h)
+	e.v.Open(chatA)
+	view := e.v.input.view
+	clip := view.Clipboard()
+
+	// Text and a picture: the picture is staged, the text not inserted.
+	tex := memTexture(6, 4, [4]byte{0, 0, 255, 255})
+	pasteUntil(t, e, "pasted image", func() *gdk.ContentProvider {
+		return gdk.NewContentProviderUnion([]*gdk.ContentProvider{
+			gdk.NewContentProviderForValue(coreglib.NewValue("pasted words")),
+			gdk.NewContentProviderForValue(textureValue(tex)),
+		})
+	}, func() bool { it, ok := e.staged(); return ok && it.Temp })
+	it, _ := e.staged()
+	if !it.Temp || it.Att.Mime != "image/png" || it.Att.Kind != model.KindImage || !isOutboxFile(it.Att.Path) {
+		t.Fatalf("staged %+v", it)
+	}
+	pumpFor(100 * time.Millisecond)
+	if got := e.v.input.text(); got != "" {
+		t.Fatalf("text inserted too: %q", got)
+	}
+	p := e.ctl().preview
+	pumpUntil(t, "thumbnail", func() bool { return p.thumbOK })
+
+	// Text only: a normal paste.
+	e.ctl().Remove(chatA.ID)
+	pumpUntil(t, "temp removed", func() bool { _, err := os.Stat(it.Att.Path); return os.IsNotExist(err) })
+	pasteUntil(t, e, "text pasted", func() *gdk.ContentProvider {
+		return gdk.NewContentProviderForValue(coreglib.NewValue("just text"))
+	}, func() bool { return e.v.input.text() == "just text" })
+	if _, ok := e.staged(); ok {
+		t.Fatal("text paste staged something")
+	}
+
+	// Copied files are staged like a drop.
+	dir := t.TempDir()
+	doc := writeFile(t, dir, "notes.pdf", []byte("%PDF-1.4\nx"))
+	uriList := func(uris string) *gdk.ContentProvider {
+		return gdk.NewContentProviderForBytes("text/uri-list", glibv2.NewBytes([]byte(uris)))
+	}
+	pasteUntil(t, e, "pasted file", func() *gdk.ContentProvider {
+		return uriList(gio.NewFileForPath(doc).URI() + "\r\n")
+	}, func() bool { it, _ := e.staged(); return it.Att.Path == doc })
+	if it, _ := e.staged(); it.Att.Kind != model.KindDocument || e.v.input.text() != "" {
+		t.Fatalf("pasted file %+v text %q", it.Att, e.v.input.text())
+	}
+	// Links on a uri-list paste as text.
+	pasteUntil(t, e, "link pasted", func() *gdk.ContentProvider {
+		return gdk.NewContentProviderUnion([]*gdk.ContentProvider{
+			uriList("https://example.com/a\r\n"),
+			gdk.NewContentProviderForValue(coreglib.NewValue("https://example.com/a")),
+		})
+	}, func() bool { return e.v.input.text() == "https://example.com/a" })
+	if it, _ := e.staged(); it.Att.Path != doc {
+		t.Fatal("a link replaced the staged file")
+	}
+	fl := gdk.NewFileListFromArray([]gio.Filer{gio.NewFileForPath(doc), gio.NewFileForURI("https://example.com/a")})
+	if got := gfilePaths(fileListFiles(fl)); !slices.Equal(got, []string{doc, ""}) {
+		t.Fatalf("file list %v", got)
+	}
+	if fileListFiles(nil) != nil || len(gfilePaths([]*gio.File{nil})) != 1 {
+		t.Fatal("nil file list")
+	}
+
+	// A too-large texture is refused before downloading.
+	attachStageTexture(e.h, chatA.ID, memTexture(1, 1, [4]byte{}))
+	pumpUntil(t, "tiny texture", func() bool { _, ok := e.staged(); return ok })
+	attachStageTexture(e.h, chatA.ID, nil)
+	if attachPaste(e.h, nil) || attachHasImage(nil) {
+		t.Fatal("nil clipboard")
+	}
+
+	// No chat open: the paste is left alone.
+	e.v.Open(chatB)
+	e.v.Close()
+	clip.SetContent(gdk.NewContentProviderForValue(textureValue(tex)))
+	if attachPaste(e.h, clip) {
+		t.Fatal("paste taken without a chat")
+	}
+}
+
+func TestDropRules(t *testing.T) {
+	e := newAttachEnv(t, true)
+	dir := t.TempDir()
+	img := writeFile(t, dir, "a.png", pngBytes(t, 2, 2))
+	pdf := writeFile(t, dir, "b.pdf", []byte("%PDF-1.4\nx"))
+	sub := filepath.Join(dir, "folder")
+	os.Mkdir(sub, 0o755)
+
+	// No chat open: nothing accepted.
+	if attachDropAllowed(e.h) || attachDropFiles(e.h, gfiles(img)) || attachDropTexture(e.h, memTexture(1, 1, [4]byte{})) {
+		t.Fatal("drop accepted without a chat")
+	}
+	e.v.Open(chatA)
+	if !attachDropAllowed(e.h) {
+		t.Fatal("drop refused")
+	}
+	// The highlight.
+	setDropActive(e.h, true)
+	if !e.h.ChatArea().HasCSSClass(dropActiveClass) {
+		t.Fatal("no highlight")
+	}
+	setDropActive(e.h, false)
+	if e.h.ChatArea().HasCSSClass(dropActiveClass) {
+		t.Fatal("highlight stuck")
+	}
+	// One file.
+	if !attachDropFiles(e.h, gfiles(pdf)) {
+		t.Fatal("file refused")
+	}
+	pumpUntil(t, "pdf", func() bool { it, _ := e.staged(); return it.Att.Path == pdf })
+	if it, _ := e.staged(); it.Att.Kind != model.KindDocument || it.Att.FileName != "b.pdf" {
+		t.Fatalf("pdf %+v", it.Att)
+	}
+	// Several: the first sendable one, with a toast.
+	attachDropFiles(e.h, gfiles(sub, img, pdf))
+	pumpUntil(t, "img", func() bool { it, _ := e.staged(); return it.Att.Path == img })
+	// A folder alone.
+	attachDropFiles(e.h, gfiles(sub))
+	pumpUntil(t, "folder toast", func() bool { return len(e.toasts) == 2 })
+	if !slices.Equal(e.toasts, []string{"Only one file can be attached at a time", "Folders can't be sent"}) {
+		t.Fatalf("toasts %v", e.toasts)
+	}
+	if attachDropFiles(e.h, nil) {
+		t.Fatal("empty drop accepted")
+	}
+	// A picture.
+	if !attachDropTexture(e.h, memTexture(3, 3, [4]byte{255, 0, 0, 255})) {
+		t.Fatal("texture refused")
+	}
+	pumpUntil(t, "texture", func() bool { it, _ := e.staged(); return it.Temp })
+	if !attachDropValue(e.h, textureValue(memTexture(2, 2, [4]byte{}))) {
+		t.Fatal("texture value refused")
+	}
+	if !attachDropValue(e.h, coreglib.NewValue(memTexture(2, 2, [4]byte{}))) {
+		t.Fatal("GObject-typed texture value refused")
+	}
+	if attachDropValue(e.h, nil) || attachDropValue(e.h, coreglib.NewValue("text")) {
+		t.Fatal("odd values accepted")
+	}
+	// Startup adds the controllers to the chat area and the composer.
+	attachDropStartup(e.h)
+	attachDropStartup(&Host{})
+	attachPasteStartup(&Host{c: e.c})
+}
+
+func TestChatSwitchDropsStaged(t *testing.T) {
+	e := newAttachEnv(t, true)
+	e.v.Open(chatA)
+	attachStageTexture(e.h, chatA.ID, memTexture(2, 2, [4]byte{0, 0, 0, 255}))
+	pumpUntil(t, "staged", func() bool { _, ok := e.staged(); return ok })
+	it, _ := e.staged()
+	e.v.Open(chatB)
+	if _, ok := e.staged(); ok || e.ctl().preview.root.Visible() {
+		t.Fatal("staged item followed the chat switch")
+	}
+	pumpUntil(t, "temp deleted", func() bool { _, err := os.Stat(it.Att.Path); return os.IsNotExist(err) })
+	e.v.Open(chatA)
+	if _, ok := e.staged(); ok {
+		t.Fatal("staged item came back")
+	}
+	// Logout resets.
+	attachStageTexture(e.h, chatA.ID, memTexture(2, 2, [4]byte{0, 0, 0, 255}))
+	pumpUntil(t, "staged again", func() bool { _, ok := e.staged(); return ok })
+	setDropActive(e.h, true)
+	for _, eh := range extensions.events[model.EventLoggedOut] {
+		eh.fn(e.h, model.Event{Type: model.EventLoggedOut})
+	}
+	if _, ok := e.staged(); ok || e.h.ChatArea().HasCSSClass(dropActiveClass) {
+		t.Fatal("logout kept the attachment")
+	}
+}
+
+func TestWebpStickerToggle(t *testing.T) {
+	e := newAttachEnv(t, true)
+	e.v.Open(chatA)
+	attachDropFiles(e.h, gfiles(absTestdata(t, "still.webp")))
+	pumpUntil(t, "webp", func() bool { _, ok := e.staged(); return ok })
+	p := e.ctl().preview
+	pumpUntil(t, "thumbnail", func() bool { return p.thumbOK })
+	if !p.toggle.Visible() || p.toggle.Label() != "Send as sticker" {
+		t.Fatalf("toggle %v %q", p.toggle.Visible(), p.toggle.Label())
+	}
+	p.toggle.Emit("clicked")
+	if it, _ := e.staged(); it.Att.Kind != model.KindSticker || p.toggle.Label() != "Send as image" || p.emoji.Visible() {
+		t.Fatalf("sticker %+v %q", it.Att, p.toggle.Label())
+	}
+	p.toggle.Emit("clicked")
+	if it, _ := e.staged(); it.Att.Kind != model.KindImage {
+		t.Fatal("back to image")
+	}
+	// A PNG has no toggle; clicking a hidden toggle does nothing.
+	attachDropFiles(e.h, gfiles(writeFile(t, t.TempDir(), "a.png", pngBytes(t, 2, 2))))
+	pumpUntil(t, "png", func() bool { it, _ := e.staged(); return it.Att.Mime == "image/png" })
+	if p.toggle.Visible() {
+		t.Fatal("png toggle")
+	}
+	p.onToggle()
+	if it, _ := e.staged(); it.Att.Kind != model.KindImage {
+		t.Fatal("png toggled")
+	}
+	// An undecodable picture keeps the file row.
+	bad := writeFile(t, t.TempDir(), "bad.png", append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 40)...))
+	attachDropFiles(e.h, gfiles(bad))
+	pumpUntil(t, "bad", func() bool { it, _ := e.staged(); return it.Att.Path == bad })
+	pumpFor(200 * time.Millisecond)
+	if p.thumbOK || !p.emoji.Visible() || !p.remove.Visible() {
+		t.Fatal("broken picture card")
+	}
+}
+
+func TestSendClearsComposer(t *testing.T) {
+	e := newAttachEnv(t, true)
+	e.v.Open(chatA)
+	k := e.v.input
+	attachDropFiles(e.h, gfiles(writeFile(t, t.TempDir(), "a.png", pngBytes(t, 2, 2))))
+	pumpUntil(t, "staged", func() bool { _, ok := e.staged(); return ok })
+	k.buf.SetText("Look at this")
+	e.b.recSender.gate = make(chan struct{})
+	k.submit()
+	p := e.ctl().preview
+	if !k.held || k.view.Editable() || k.send.Sensitive() {
+		t.Fatal("composer not held while sending")
+	}
+	if !p.busy.Visible() || !p.spinner.Spinning() || p.remove.Visible() || p.thumbX.Visible() || !p.root.HasCSSClass("sending") {
+		t.Fatal("card not in the sending state")
+	}
+	close(e.b.recSender.gate)
+	pumpUntil(t, "sent", func() bool { return !k.held })
+	if k.text() != "" || p.root.Visible() || p.spinner.Spinning() {
+		t.Fatalf("composer %q card %v", k.text(), p.root.Visible())
+	}
+	if s := e.b.recSender.all(); len(s) != 1 || s[0].att.Caption != "Look at this" || s[0].chatID != chatA.ID {
+		t.Fatalf("sent %+v", s)
+	}
+	// Failure: the text and the attachment stay; "Send as document" when
+	// the backend asks for it.
+	attachDropFiles(e.h, gfiles(writeFile(t, t.TempDir(), "b.png", pngBytes(t, 2, 2))))
+	pumpUntil(t, "staged", func() bool { _, ok := e.staged(); return ok })
+	k.buf.SetText("again")
+	e.b.recSender.gate = nil
+	e.b.recSender.err = context.DeadlineExceeded
+	k.submit()
+	pumpUntil(t, "failed", func() bool { return !k.held })
+	if _, ok := e.staged(); !ok || k.text() != "again" || !k.send.Sensitive() || p.asDoc.Visible() {
+		t.Fatal("failure lost the attachment or the text")
+	}
+	e.b.recSender.err = &suggestErr{}
+	k.submit()
+	pumpUntil(t, "suggestion", func() bool { return !k.held && p.asDoc.Visible() })
+	p.asDoc.Emit("clicked")
+	if it, _ := e.staged(); it.Att.Kind != model.KindDocument || p.asDoc.Visible() {
+		t.Fatal("send as document")
+	}
+
+	// A sticker has no caption: the text follows as its own message.
+	e.b.recSender.err = nil
+	e.b.stubBackend.send = func(chatID, text string) (model.Message, error) {
+		return model.Message{ID: "t1", ChatID: chatID, FromMe: true, Text: text, At: time.Now()}, nil
+	}
+	attachDropFiles(e.h, gfiles(absTestdata(t, "still.webp")))
+	pumpUntil(t, "webp", func() bool { it, _ := e.staged(); return it.Att.Mime == "image/webp" })
+	p.toggle.Emit("clicked")
+	k.buf.SetText("after the sticker")
+	k.submit()
+	pumpUntil(t, "sticker and text", func() bool { return !k.held && k.text() == "" })
+	s := e.b.recSender.all()
+	if last := s[len(s)-1]; last.att.Kind != model.KindSticker || last.att.Caption != "" {
+		t.Fatalf("sticker %+v", last.att)
+	}
+	e.b.stubBackend.mu.Lock()
+	texts := slices.Clone(e.b.stubBackend.sends)
+	e.b.stubBackend.mu.Unlock()
+	if !slices.Equal(texts, []string{"after the sticker"}) {
+		t.Fatalf("texts %v", texts)
+	}
+	// Switched away meanwhile: the text stays a draft.
+	attachDropFiles(e.h, gfiles(absTestdata(t, "still.webp")))
+	pumpUntil(t, "webp again", func() bool { _, ok := e.staged(); return ok })
+	p.toggle.Emit("clicked")
+	k.buf.SetText("draft text")
+	e.b.recSender.gate = make(chan struct{})
+	k.submit()
+	e.v.Open(chatB)
+	close(e.b.recSender.gate)
+	pumpUntil(t, "sticker sent", func() bool { return len(e.b.recSender.all()) == len(s)+1 })
+	pumpFor(100 * time.Millisecond)
+	e.v.Open(chatA)
+	if k.text() != "draft text" {
+		t.Fatalf("draft lost: %q", k.text())
+	}
+}
+
+// suggestErr is the backend asking for a document.
+type suggestErr struct{}
+
+func (*suggestErr) Error() string { return "backend: invalid input: x (send it as a document)" }
+func (*suggestErr) Is(err error) bool {
+	return err == model.ErrInvalid
+}
+
+// gfiles are GFiles for paths ("" = a non-local file).
+func gfiles(paths ...string) []*gio.File {
+	files := make([]*gio.File, 0, len(paths))
+	for _, p := range paths {
+		if p == "" {
+			files = append(files, gio.NewFileForURI("https://example.com/not-local"))
+			continue
+		}
+		files = append(files, gio.NewFileForPath(p))
+	}
+	return files
+}

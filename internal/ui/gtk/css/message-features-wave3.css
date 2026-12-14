@@ -1,0 +1,113 @@
+/* Wave 3: forward dialog (reuses the contact-share card, search and list
+ * styles), the starred-message icon and the starred messages page. */
+
+.forward-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #667781;
+}
+
+.dark .forward-hint {
+  color: #8696a0;
+}
+
+.forward-footer {
+  margin-top: 12px;
+}
+
+.forward-summary {
+  font-size: 13px;
+  color: #667781;
+}
+
+.dark .forward-summary {
+  color: #8696a0;
+}
+
+button.forward-send {
+  padding: 6px 18px;
+  border-radius: 18px;
+  background: #21c063;
+  color: #ffffff;
+  border: none;
+  box-shadow: none;
+}
+
+button.forward-send:disabled {
+  opacity: 0.5;
+}
+
+/* ---------- stars ---------- */
+
+.bubble-star {
+  color: #8696a0;
+  margin-right: 2px;
+}
+
+.starred-page {
+  background-color: #ffffff;
+}
+
+.dark .starred-page {
+  background-color: @dark_bg;
+}
+
+.starred-header {
+  padding: 10px 16px 6px 12px;
+}
+
+button.starred-back {
+  min-width: 0;
+  min-height: 0;
+  padding: 8px;
+  border: none;
+  border-radius: 9999px;
+  background: none;
+  box-shadow: none;
+  color: #54656f;
+}
+
+button.starred-back:hover {
+  background-color: #e5e7eb;
+}
+
+.dark button.starred-back {
+  color: #aebac1;
+}
+
+.dark button.starred-back:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.starred-title {
+  font-size: 19px;
+  font-weight: 500;
+}
+
+.starred-rows {
+  background: none;
+}
+
+.starred-row {
+  padding: 10px 20px;
+}
+
+.starred-who {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.starred-time,
+.starred-icon {
+  font-size: 12px;
+  color: #667781;
+}
+
+.dark .starred-time,
+.dark .starred-icon {
+  color: #8696a0;
+}
+
+.starred-snippet {
+  font-size: 14px;
+}

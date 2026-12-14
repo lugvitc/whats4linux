@@ -1,0 +1,550 @@
+package gtkui
+
+import (
+	"strings"
+
+	"github.com/diamondburned/gotk4/pkg/cairo"
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
+)
+
+// Horizontal geometry copied from MessageItem.tsx: bubbles have "mx-5"
+// (20px each side); group received bubbles have a 28px sender avatar column
+// with "ml-3" (12px) and the bubble "ml-2 mr-5".
+const (
+	bubbleMargin       = 20
+	senderAvatarSize   = 28
+	senderAvatarMargin = 12
+	senderAvatarIcon   = 20 // [&_svg]:w-5
+	senderBubbleGap    = 8
+)
+
+// timelineRow renders one timeline row: a date separator or a message bubble.
+// Instances are recycled by the list view; bind re-targets them.
+type timelineRow struct {
+	c    *Context
+	root *gtk.Box // stack of the two variants
+	key  string
+
+	// separator
+	sep      *gtk.Box
+	sepLabel *gtk.Label
+
+	// message
+	row         *gtk.Box // custom row layout (65% cap)
+	content     *gtk.Box // [avatar column] bubble
+	avatarSlot  *gtk.Box
+	avatar      *senderAvatar
+	bubble      *gtk.Box
+	sender      *gtk.Label
+	forwarded   *gtk.Box
+	fwdLabel    *gtk.Label
+	text        *gtk.Label
+	edited      *gtk.Label
+	star        *gtk.DrawingArea // starred (meta row)
+	time        *gtk.Label
+	ticks       *gtk.DrawingArea
+	status      model.MessageStatus
+	senderShown string // "name\x00id" the sender label shows
+	spans       []view.AttrSpan
+	menuLinks   string        // links in the text's context menu, "\x00"-joined
+	names       view.NameFunc // mention names; nil shows mentions as sent
+
+	// Extensions (nil when none is registered: the M2 row).
+	parts       *rowParts             // bubble parts by slot
+	menu        *rowMenu              // message-menu triggers
+	chat        func() model.Chat     // the open chat (BubbleBinding.Chat)
+	highlighted func(key string) bool // JumpToMessage highlight
+	msg         *model.Message        // bound message (nil: separator)
+	bubbleWrap  *gtk.Overlay          // bubble + menu chevron (message actions)
+	bubbleSide  *gtk.Box              // bubble column + side slot
+	system      *gtk.Box              // system/notice pill (registerSystemRow)
+	systemShown *model.Message        // message the system pill renders
+	systemNames uint64                // names generation the pill was built with
+	first       bool                  // bound message starts a sender run
+
+	// Announcement header (community announcement group): avatar + sender
+	// name atop every received bubble; built on first need.
+	annHeader *gtk.Box
+	annAvatar *senderAvatar
+	annName   *gtk.Label
+	annShown  string // "name\x00id" the header shows
+}
+
+func newTimelineRow(c *Context) *timelineRow {
+	w := &timelineRow{c: c}
+	w.root = gtk.NewBox(gtk.OrientationVertical, 0)
+	w.root.AddCSSClass("timeline-row")
+
+	// Date separator (MessageList.tsx DateSeparator).
+	w.sepLabel = gtk.NewLabel("")
+	w.sepLabel.AddCSSClass("date-pill")
+	w.sepLabel.SetHAlign(gtk.AlignCenter)
+	w.sep = gtk.NewBox(gtk.OrientationVertical, 0)
+	w.sep.AddCSSClass("date-separator")
+	w.sep.Append(w.sepLabel)
+	w.root.Append(w.sep)
+
+	// Message bubble (MessageItem.tsx).
+	w.sender = gtk.NewLabel("")
+	w.sender.AddCSSClass("bubble-sender")
+	w.sender.SetXAlign(0)
+	w.sender.SetEllipsize(pango.EllipsizeEnd)
+
+	w.text = gtk.NewLabel("")
+	w.text.AddCSSClass("bubble-text")
+	w.text.SetXAlign(0)
+	w.text.SetYAlign(0)
+	w.text.SetWrap(true)
+	w.text.SetWrapMode(pango.WrapWordChar)
+	w.text.SetSelectable(true)
+	w.text.SetHAlign(gtk.AlignFill)
+	linkLabel(w.text, func() []view.AttrSpan { return w.spans })
+	linkKeys(w.text, func() []view.AttrSpan { return w.spans })
+
+	w.edited = gtk.NewLabel(i18n.T("Edited"))
+	w.edited.AddCSSClass("bubble-meta")
+	w.time = gtk.NewLabel("")
+	w.time.AddCSSClass("bubble-meta")
+	w.ticks = gtk.NewDrawingArea()
+	w.ticks.AddCSSClass("msg-ticks")
+	w.ticks.SetContentWidth(16)
+	w.ticks.SetContentHeight(15)
+	w.ticks.SetVAlign(gtk.AlignCenter)
+	w.ticks.SetDrawFunc(func(da *gtk.DrawingArea, cr *cairo.Context, width, height int) {
+		fg := da.Color()
+		drawStatusIcon(cr, w.status, width, height,
+			[4]float64{float64(fg.Red()), float64(fg.Green()), float64(fg.Blue()), float64(fg.Alpha())})
+	})
+	footer := gtk.NewBox(gtk.OrientationHorizontal, 4)
+	footer.AddCSSClass("bubble-footer")
+	footer.SetVAlign(gtk.AlignEnd)
+	w.star = newIcon(iconMsgStar, 12, "bubble-star")
+	w.star.SetVAlign(gtk.AlignCenter)
+	w.star.SetTooltipText(i18n.T("Starred"))
+	footer.Append(w.star)
+	footer.Append(w.edited)
+	footer.Append(w.time)
+	footer.Append(w.ticks)
+
+	body := newBubbleBody()
+	body.Append(w.text)
+	body.Append(footer)
+
+	w.bubble = gtk.NewBox(gtk.OrientationVertical, 0)
+	w.bubble.AddCSSClass("bubble")
+	w.bubble.SetHExpand(false)
+	w.fwdLabel = gtk.NewLabel(i18n.T("Forwarded"))
+	w.forwarded = gtk.NewBox(gtk.OrientationHorizontal, 4)
+	w.forwarded.AddCSSClass("bubble-forwarded")
+	w.forwarded.Append(newIcon(iconChatForwarded, 16, ""))
+	w.forwarded.Append(w.fwdLabel)
+
+	w.parts = newRowParts(c.host(), extensions)
+	w.bubble.Append(w.sender)
+	w.bubble.Append(w.forwarded)
+	appendIf(w.bubble, w.parts.box(SlotQuote))
+	appendIf(w.bubble, w.parts.box(SlotContent))
+	w.bubble.Append(body)
+	appendIf(w.bubble, w.parts.box(SlotBelowText))
+
+	w.avatarSlot = gtk.NewBox(gtk.OrientationVertical, 0)
+	w.avatarSlot.SetSizeRequest(senderAvatarSize, senderAvatarSize)
+	w.avatarSlot.SetVAlign(gtk.AlignStart)
+	w.avatarSlot.SetMarginStart(senderAvatarMargin)
+
+	w.content = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	w.content.Append(w.avatarSlot)
+	w.content.Append(w.buildBubbleColumn())
+
+	w.row = newRowContainer(2 * bubbleMargin)
+	w.row.AddCSSClass("message-row")
+	w.row.Append(w.content)
+	w.root.Append(w.row)
+	w.menu = newRowMenu(c.host(), extensions, w.actionCtx)
+	if w.menu != nil {
+		w.menu.attach(w.bubbleWrap, w.bubble, w.row, w.text)
+	}
+	return w
+}
+
+// appendIf appends child to box unless it is nil.
+func appendIf(box *gtk.Box, child *gtk.Box) {
+	if child != nil {
+		box.Append(child)
+	}
+}
+
+// buildBubbleColumn returns what sits right of the avatar column: the
+// bubble itself (M2), or, with extensions, the bubble wrapped for the
+// menu chevron, the overhang slot under it and the side slot beside it.
+func (w *timelineRow) buildBubbleColumn() gtk.Widgetter {
+	over, side := w.parts.box(SlotOverhang), w.parts.box(SlotSide)
+	hasMenu := len(extensions.msgActions) > 0
+	if over == nil && side == nil && !hasMenu {
+		return w.bubble
+	}
+	var top gtk.Widgetter = w.bubble
+	if hasMenu {
+		w.bubbleWrap = gtk.NewOverlay()
+		w.bubbleWrap.SetChild(w.bubble)
+		top = w.bubbleWrap
+	}
+	col := gtk.NewBox(gtk.OrientationVertical, 0)
+	col.AddCSSClass("bubble-column")
+	col.Append(top)
+	appendIf(col, over)
+	if side == nil {
+		return col
+	}
+	side.SetVAlign(gtk.AlignCenter)
+	w.bubbleSide = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	w.bubbleSide.Append(col)
+	w.bubbleSide.Append(side)
+	return w.bubbleSide
+}
+
+// placeSide puts the side slot left of outgoing bubbles and right of
+// incoming ones (MessageItem.tsx hover actions face the chat).
+func (w *timelineRow) placeSide(fromMe bool) {
+	side := w.parts.box(SlotSide)
+	if side == nil || w.bubbleSide == nil {
+		return
+	}
+	col := gtk.BaseWidget(side).PrevSibling()
+	if fromMe {
+		if col != nil { // side is last: move it first
+			w.bubbleSide.ReorderChildAfter(side, nil)
+		}
+	} else if col == nil { // side is first: move it last
+		w.bubbleSide.ReorderChildAfter(side, w.bubbleSide.LastChild())
+	}
+}
+
+// actionCtx is the message-action context of the bound message.
+func (w *timelineRow) actionCtx() (MessageActionCtx, bool) {
+	if w.msg == nil {
+		return MessageActionCtx{}, false
+	}
+	return MessageActionCtx{Host: w.c.host(), Chat: w.boundChat(), Msg: *w.msg}, true
+}
+
+func (w *timelineRow) boundChat() model.Chat {
+	if w.chat == nil {
+		return model.Chat{}
+	}
+	return w.chat()
+}
+
+// bind shows r. isGroup selects the group layout (sender names, avatars).
+func (w *timelineRow) bind(r view.Row, isGroup bool) {
+	w.key = r.Key
+	if w.highlighted != nil {
+		setClass(&w.row.Widget, "highlight", w.highlighted(r.Key))
+	}
+	if f, ok := extensions.systemRowFor(r.Msg); ok && r.Kind != view.RowSeparator {
+		w.bindSystem(r.Msg, f)
+		return
+	}
+	if w.system != nil {
+		w.system.SetVisible(false)
+		w.systemShown = nil
+	}
+	if r.Kind == view.RowSeparator || r.Msg == nil {
+		w.msg = nil
+		w.menu.close()
+		w.parts.unbindAll(w.bubble)
+		w.row.SetVisible(false)
+		w.sep.SetVisible(true)
+		w.sepLabel.SetText(r.Label)
+		return
+	}
+	w.sep.SetVisible(false)
+	w.row.SetVisible(true)
+	m := r.Msg
+	w.msg, w.first = m, r.FirstInGroup
+	w.placeSide(m.FromMe)
+
+	setClass(&w.row.Widget, "first-in-group", r.FirstInGroup)
+	setClass(&w.row.Widget, "last-in-group", r.LastInGroup)
+	setClass(&w.bubble.Widget, "out", m.FromMe)
+	setClass(&w.bubble.Widget, "in", !m.FromMe)
+	setClass(&w.bubble.Widget, "first", r.FirstInGroup)
+	setClass(&w.bubble.Widget, "last", r.LastInGroup)
+
+	// A community's announcement group: bubbles centred, every received
+	// one headed by its sender (no avatar column).
+	announcement := isGroup && w.boundChat().IsDefaultSub
+	setClass(&w.row.Widget, "announcement", announcement)
+	switch {
+	case announcement:
+		w.content.SetHAlign(gtk.AlignCenter)
+	case m.FromMe:
+		w.content.SetHAlign(gtk.AlignEnd)
+	default:
+		w.content.SetHAlign(gtk.AlignStart)
+	}
+	w.showAnnouncementHeader(announcement && !m.FromMe, m)
+
+	// Group received: avatar column (avatar on the first of a run, spacer
+	// after), sender name on the first bubble.
+	groupIn := isGroup && !m.FromMe && !announcement
+	w.avatarSlot.SetVisible(groupIn)
+	if groupIn {
+		w.bubble.SetMarginStart(senderBubbleGap)
+		setRowExtra(w.row, senderAvatarMargin+senderAvatarSize+senderBubbleGap+bubbleMargin)
+		w.showSenderAvatar(r.FirstInGroup, m.SenderID)
+	} else {
+		w.bubble.SetMarginStart(bubbleMargin)
+		setRowExtra(w.row, 2*bubbleMargin)
+	}
+	w.bubble.SetMarginEnd(bubbleMargin)
+
+	showSender := groupIn && r.FirstInGroup
+	w.sender.SetVisible(showSender)
+	if showSender {
+		name := senderName(m.SenderName)
+		if key := name + "\x00" + m.SenderID; key != w.senderShown {
+			w.senderShown = key
+			w.sender.SetText(name)
+			w.sender.SetAttributes(senderAttrs(m.SenderID))
+		}
+	}
+
+	fwd := forwardedText(view.ForwardedLabel(*m))
+	w.forwarded.SetVisible(fwd != "")
+	if fwd != "" && w.fwdLabel.Text() != fwd {
+		w.fwdLabel.SetText(fwd)
+	}
+
+	content := w.parts.bind(w.bubble, BubbleBinding{Host: w.c.host(), Chat: w.boundChat(), Msg: *m, First: r.FirstInGroup, Dark: w.dark(), Names: w.c.host().namesGen()})
+	text, spans, phLen := view.BubbleRichWithNames(*m, w.names)
+	showText := true
+	if content != nil {
+		// The part renders the kind: the text is the caption (or hidden).
+		switch content.Caption {
+		case CaptionHidden:
+			showText = false
+		default:
+			text, spans = view.CaptionRichWithNames(*m, w.names)
+			phLen = 0
+			showText = text != ""
+		}
+	}
+	if !showText {
+		text, spans, phLen = "", nil, 0 // the body layout measures the label's text
+	}
+	w.text.SetVisible(showText)
+	w.spans = spans
+	if w.menu != nil {
+		w.menu.close()
+		w.menu.bound(w.text, spans)
+	} else if key := strings.Join(uniqueLinks(spans), "\x00"); key != w.menuLinks {
+		w.menuLinks = key
+		setLinkMenu(w.text, spans)
+	}
+	// Breaking inside long words (URLs) must not add hyphens, like the web
+	// UI's break-words.
+	setRichText(w.text, text, spans, textStyle{dark: w.dark(), phLen: phLen, noHyphens: true})
+
+	w.edited.SetVisible(m.Edited && !m.Deleted)
+	w.star.SetVisible(m.Starred && !m.Deleted)
+	w.time.SetText(view.MessageTime(m.At))
+	w.ticks.SetVisible(m.FromMe)
+	if m.FromMe {
+		w.setStatus(m.Status)
+	}
+}
+
+// setStatus shows the delivery state: blue ticks once read or played, a red
+// mark with a tooltip when sending failed.
+func (w *timelineRow) setStatus(st model.MessageStatus) {
+	setClass(&w.ticks.Widget, "read", st == model.StatusRead || st == model.StatusPlayed)
+	setClass(&w.ticks.Widget, "failed", st == model.StatusFailed)
+	if st == model.StatusFailed {
+		w.ticks.SetTooltipText(i18n.T("Not sent"))
+	} else {
+		w.ticks.SetTooltipText("")
+	}
+	if w.status != st {
+		w.status = st
+		w.ticks.QueueDraw()
+	}
+}
+
+func (w *timelineRow) dark() bool { return w.c != nil && w.c.Dark != nil && w.c.Dark() }
+
+func (w *timelineRow) showSenderAvatar(first bool, id string) {
+	if !first {
+		if w.avatar != nil {
+			w.avatar.root.SetVisible(false)
+		}
+		return
+	}
+	if w.avatar == nil {
+		w.avatar = newSenderAvatar(w.c)
+		w.avatarSlot.Append(w.avatar.root)
+	}
+	w.avatar.set(id)
+	w.avatar.root.SetVisible(true)
+}
+
+// showAnnouncementHeader shows (on) or hides the announcement header with
+// m's sender: avatar and name (plain text, the sender's color).
+func (w *timelineRow) showAnnouncementHeader(on bool, m *model.Message) {
+	if !on {
+		if w.annHeader != nil {
+			w.annHeader.SetVisible(false)
+		}
+		return
+	}
+	if w.annHeader == nil {
+		w.annAvatar = newSenderAvatar(w.c)
+		w.annAvatar.root.SetVAlign(gtk.AlignCenter)
+		w.annName = gtk.NewLabel("")
+		w.annName.AddCSSClass("announcement-sender")
+		w.annName.SetXAlign(0)
+		w.annName.SetHExpand(true)
+		w.annName.SetEllipsize(pango.EllipsizeEnd)
+		w.annHeader = gtk.NewBox(gtk.OrientationHorizontal, 8)
+		w.annHeader.AddCSSClass("announcement-header")
+		w.annHeader.Append(w.annAvatar.root)
+		w.annHeader.Append(w.annName)
+		w.bubble.Prepend(w.annHeader)
+	}
+	w.annHeader.SetVisible(true)
+	w.annAvatar.set(m.SenderID)
+	name := senderName(m.SenderName)
+	if key := name + "\x00" + m.SenderID; key != w.annShown {
+		w.annShown = key
+		w.annName.SetText(name)
+		w.annName.SetAttributes(senderAttrs(m.SenderID))
+	}
+}
+
+// senderName is the group sender line text.
+func senderName(name string) string {
+	if name == "" {
+		return i18n.T("~ Unknown")
+	}
+	return name
+}
+
+// senderAttrs colors the sender line with the sender's profile color
+// (view.SenderColor, the web UI's GetProfileColor), same in both themes.
+func senderAttrs(id string) *pango.AttrList {
+	list := pango.NewAttrList()
+	list.Insert(pango.NewAttrForeground(rgb16(view.SenderColor(id))))
+	return list
+}
+
+// bindSystem shows m as a centred notice pill rendered by f (system rows,
+// e.g. "X pinned a message"); the pill content is rebuilt only when the
+// message changed.
+func (w *timelineRow) bindSystem(m *model.Message, f SystemRowFactory) {
+	w.msg = nil
+	w.menu.close()
+	w.parts.unbindAll(w.bubble)
+	w.row.SetVisible(false)
+	w.sep.SetVisible(false)
+	if w.system == nil {
+		w.system = gtk.NewBox(gtk.OrientationVertical, 0)
+		w.system.AddCSSClass("date-separator")
+		w.system.AddCSSClass("system-row")
+		w.root.Append(w.system)
+	}
+	w.system.SetVisible(true)
+	names := w.c.host().namesGen()
+	if w.systemShown != nil && timelineMsgEqual(*w.systemShown, *m) && w.systemNames == names {
+		return // a name resolved since (names generation) rebuilds the pill
+	}
+	if old := w.system.FirstChild(); old != nil {
+		w.system.Remove(old)
+	}
+	var child gtk.Widgetter
+	safeCall("system row", func() { child = f(w.c.host(), *m) })
+	if child != nil {
+		cw := gtk.BaseWidget(child)
+		cw.SetHAlign(gtk.AlignCenter)
+		cw.AddCSSClass("system-pill")
+		w.system.Append(child)
+	}
+	mm := *m
+	w.systemShown, w.systemNames = &mm, names
+}
+
+// release drops everything the row holds for its bound message (list item
+// unbound or torn down, chat switched, logout): parts are unbound, an
+// open message menu closes and a system pill is removed.
+func (w *timelineRow) release() {
+	w.msg = nil
+	w.menu.close()
+	w.parts.unbindAll(w.bubble)
+	if w.system != nil {
+		if old := w.system.FirstChild(); old != nil {
+			w.system.Remove(old)
+		}
+		w.system.SetVisible(false)
+	}
+	w.systemShown = nil
+}
+
+// teardown ends the row's life (list factory teardown): release, then
+// break the cycles through the row's callbacks so its widgets and Go state
+// can be freed (gobject_release.go). The row is not used again.
+func (w *timelineRow) teardown() {
+	w.release()
+	w.dropHostPopovers()
+	w.menu.detach()
+	releaseGoHandlers(w.root)
+}
+
+// dropHostPopovers takes the Host's shared popovers out of the row before
+// it is released, synchronously: the reaction picker (its content is
+// reused by every row) and the reactor list, when anchored inside the
+// row, and the open popover the guard tracks when it lives in the row
+// (otherwise it would keep pointing at a dead row's popover).
+func (w *timelineRow) dropHostPopovers() {
+	if w.root == nil {
+		return
+	}
+	inRow := func(x gtk.Widgetter) bool {
+		if x == nil {
+			return false
+		}
+		bw := gtk.BaseWidget(x)
+		return widgetIs(bw, &w.root.Widget) || bw.IsAncestor(w.root)
+	}
+	if popCur != nil && inRow(popCur) { // before the owners unparent it
+		closeOtherPopover(nil)
+	}
+	if h := w.c.host(); h != nil {
+		if p, ok := h.Ext(reactPickerKey, nil).(*reactionPicker); ok && inRow(p.anchor) {
+			p.detach()
+		}
+		if d := openDetails(h); d != nil && inRow(d.anchor) {
+			d.close()
+		}
+	}
+}
+
+// widgetIs reports whether a and b are the same (non-nil) widget.
+func widgetIs(a, b *gtk.Widget) bool {
+	return a != nil && b != nil && coreglib.InternObject(a).Native() == coreglib.InternObject(b).Native()
+}
+
+// forwardedText translates view.ForwardedLabel's msgids.
+func forwardedText(label string) string {
+	switch label {
+	case "Forwarded":
+		return i18n.T("Forwarded")
+	case "Forwarded many times":
+		return i18n.T("Forwarded many times")
+	}
+	return label
+}

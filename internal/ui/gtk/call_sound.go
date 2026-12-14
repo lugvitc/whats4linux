@@ -1,0 +1,366 @@
+package gtkui
+
+// Sound player (M6 T5; T8 uses it for message sounds): the ringtone and
+// the incoming/outgoing message sounds are short WAV files synthesised in
+// pure Go, written once to the user's cache directory and played through
+// GtkMediaFile (GTK's GStreamer media backend, already needed for voice
+// notes). Without a working media backend the display beeps once instead.
+// Nothing runs while nothing plays: a looping ringtone is released (its
+// pipeline freed) when stopped.
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"log"
+	"math"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+)
+
+// soundKind names one of the app's sounds.
+type soundKind int
+
+const (
+	soundRing     soundKind = iota // incoming call ringtone (looped)
+	soundIncoming                  // a message arrived
+	soundOutgoing                  // a message was sent
+)
+
+// soundRate is the sample rate of the synthesised sounds (16-bit mono).
+const soundRate = 22050
+
+// soundFileName is the cache file of k ("" for an unknown kind).
+func soundFileName(k soundKind) string {
+	switch k {
+	case soundRing:
+		return "ring.wav"
+	case soundIncoming:
+		return "incoming.wav"
+	case soundOutgoing:
+		return "outgoing.wav"
+	}
+	return ""
+}
+
+// soundSegment is a stretch of a sound: the sum of sines at freqs (Hz),
+// or silence when freqs is empty. decay > 0 fades the amplitude
+// exponentially (time constant decay seconds).
+type soundSegment struct {
+	ms    int
+	freqs []float64
+	decay float64
+}
+
+// soundSegments is k's score.
+func soundSegments(k soundKind) []soundSegment {
+	switch k {
+	case soundRing: // North American ring: 440 + 480 Hz, two bursts per 2 s.
+		dual := []float64{440, 480}
+		return []soundSegment{{400, dual, 0}, {200, nil, 0}, {400, dual, 0}, {1000, nil, 0}}
+	case soundIncoming: // two-note chime, 180 ms
+		return []soundSegment{{80, []float64{880}, 0.08}, {100, []float64{1318.5}, 0.06}}
+	case soundOutgoing: // one short blip, 120 ms
+		return []soundSegment{{120, []float64{660}, 0.05}}
+	}
+	return nil
+}
+
+// soundFadeSamples is the linear fade at both ends of every tone (5 ms),
+// so segments start and end at zero (no clicks).
+const soundFadeSamples = soundRate * 5 / 1000
+
+// synthTone renders k as a 16-bit mono 22 050 Hz PCM WAV (nil for an
+// unknown kind). Deterministic: the same bytes on every call.
+func synthTone(k soundKind) []byte {
+	segs := soundSegments(k)
+	if segs == nil {
+		return nil
+	}
+	n := 0
+	for _, s := range segs {
+		n += soundRate * s.ms / 1000
+	}
+	var buf bytes.Buffer
+	buf.Grow(44 + 2*n)
+	le := binary.LittleEndian
+	w32 := func(v uint32) { _ = binary.Write(&buf, le, v) }
+	w16 := func(v uint16) { _ = binary.Write(&buf, le, v) }
+	buf.WriteString("RIFF")
+	w32(uint32(36 + 2*n))
+	buf.WriteString("WAVEfmt ")
+	w32(16)            // fmt chunk size
+	w16(1)             // PCM
+	w16(1)             // mono
+	w32(soundRate)     // sample rate
+	w32(soundRate * 2) // byte rate
+	w16(2)             // block align
+	w16(16)            // bits per sample
+	buf.WriteString("data")
+	w32(uint32(2 * n))
+	const amp = 0.32 * 32767
+	for _, s := range segs {
+		count := soundRate * s.ms / 1000
+		for i := range count {
+			v := 0.0
+			if len(s.freqs) > 0 {
+				t := float64(i) / soundRate
+				for _, f := range s.freqs {
+					v += math.Sin(2 * math.Pi * f * t)
+				}
+				v /= float64(len(s.freqs))
+				env := min(1, float64(i)/soundFadeSamples, float64(count-1-i)/soundFadeSamples)
+				if s.decay > 0 {
+					env *= math.Exp(-t / s.decay)
+				}
+				v *= amp * env
+			}
+			w16(uint16(int16(math.Round(v))))
+		}
+	}
+	return buf.Bytes()
+}
+
+// soundCacheDir is <user cache>/whats4linux/sounds, created 0700. A
+// symlink (or non-directory) at either level is refused, so the files are
+// never written somewhere an attacker chose.
+func soundCacheDir() (string, error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return "", fmt.Errorf("sound cache: %w", err)
+	}
+	app := filepath.Join(base, "whats4linux")
+	dir := filepath.Join(app, "sounds")
+	for _, d := range []string{app, dir} {
+		st, err := os.Lstat(d)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			if err := os.Mkdir(d, 0o700); err != nil {
+				return "", fmt.Errorf("sound cache: %w", err)
+			}
+		case err != nil:
+			return "", fmt.Errorf("sound cache: %w", err)
+		case !st.IsDir(): // a symlink's Lstat mode is not a directory
+			return "", fmt.Errorf("sound cache: %s is not a plain directory", d)
+		}
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", fmt.Errorf("sound cache: %w", err)
+	}
+	return dir, nil
+}
+
+// soundFileMu serialises soundFile (concurrent callers would only race
+// to write identical bytes, but one write is enough).
+var soundFileMu sync.Mutex
+
+// soundFile writes k's WAV into dir once and returns its path. The file
+// is (re)written, 0600, through a temporary file and a rename, when it is
+// missing or its size or mode differs; a symlinked dir or file is
+// refused. Disk I/O: never on the main thread.
+func soundFile(dir string, k soundKind) (string, error) {
+	name := soundFileName(k)
+	if name == "" {
+		return "", fmt.Errorf("sound: unknown kind %d", k)
+	}
+	if dir == "" {
+		return "", errors.New("sound: no directory")
+	}
+	soundFileMu.Lock()
+	defer soundFileMu.Unlock()
+	st, err := os.Lstat(dir)
+	if err != nil {
+		return "", fmt.Errorf("sound: %w", err)
+	}
+	if !st.IsDir() {
+		return "", fmt.Errorf("sound: %s is not a plain directory", dir)
+	}
+	data := synthTone(k)
+	path := filepath.Join(dir, name)
+	switch st, err := os.Lstat(path); {
+	case err == nil && !st.Mode().IsRegular():
+		return "", fmt.Errorf("sound: %s is not a regular file", path)
+	case err == nil && st.Size() == int64(len(data)) && st.Mode().Perm() == 0o600:
+		return path, nil
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return "", fmt.Errorf("sound: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, "."+name+"-*")
+	if err != nil {
+		return "", fmt.Errorf("sound: %w", err)
+	}
+	_, werr := tmp.Write(data)
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Rename(tmp.Name(), path)
+	}
+	if werr != nil {
+		_ = os.Remove(tmp.Name())
+		return "", fmt.Errorf("sound: %w", werr)
+	}
+	return path, nil
+}
+
+// soundPlayer is the process's sound state. Main thread only.
+type soundPlayer struct {
+	files     map[soundKind]string         // prepared files
+	waiting   map[soundKind][]func(string) // callbacks while preparing ("" = failed)
+	streams   map[soundKind]*mediaStream   // one per kind, restarted
+	failedLog bool                         // the preparation failure was logged
+}
+
+var sounds = &soundPlayer{
+	files:   map[soundKind]string{},
+	waiting: map[soundKind][]func(string){},
+	streams: map[soundKind]*mediaStream{},
+}
+
+// Seams (tests replace them).
+var (
+	soundNewStream = newMediaStream
+	soundBeep      = func() {
+		if d := gdk.DisplayGetDefault(); d != nil {
+			d.Beep()
+		}
+	}
+	soundPrepare = func(k soundKind) (string, error) {
+		dir, err := soundCacheDir()
+		if err != nil {
+			return "", err
+		}
+		return soundFile(dir, k)
+	}
+)
+
+// soundsMuted reports whether h must stay silent (screenshot runs).
+func soundsMuted(h *Host) bool {
+	return h != nil && h.u != nil && h.u.opts.Screenshot != ""
+}
+
+// prepare runs then with k's file path once it exists (at once when it
+// does; "" when it cannot be written). The file is written off the main
+// thread. Main thread.
+func (p *soundPlayer) prepare(h *Host, k soundKind, then func(path string)) {
+	if path, ok := p.files[k]; ok {
+		then(path)
+		return
+	}
+	busy := len(p.waiting[k]) > 0
+	p.waiting[k] = append(p.waiting[k], then)
+	if busy {
+		return
+	}
+	go func() {
+		path, err := soundPrepare(k)
+		hostPost(h)(func() {
+			if err != nil {
+				if !p.failedLog {
+					p.failedLog = true
+					log.Printf("sound: %v", err)
+				}
+				path = ""
+			} else {
+				p.files[k] = path
+			}
+			cbs := p.waiting[k]
+			delete(p.waiting, k)
+			for _, f := range cbs {
+				f(path)
+			}
+		})
+	}()
+}
+
+// start (re)starts k's stream from the beginning, looping or not; it
+// beeps (once) and gives nil when the media backend cannot play. Main
+// thread.
+func (p *soundPlayer) start(k soundKind, path string, loop bool) *mediaStream {
+	if path == "" {
+		soundBeep()
+		return nil
+	}
+	s := p.streams[k]
+	if s == nil || !s.live() {
+		s = soundNewStream(path, false, loop)
+		p.streams[k] = s
+	}
+	if s.Error() != nil {
+		p.drop(k, s)
+		soundBeep()
+		return nil
+	}
+	beeped := false
+	s.OnChange(func() {
+		switch {
+		case s.Error() != nil && !beeped:
+			beeped = true
+			p.drop(k, s)
+			soundBeep()
+		case !loop && s.Ended():
+			p.drop(k, s) // played out: free the pipeline (idle costs nothing)
+		}
+	})
+	if s.live() {
+		s.mf.SetLoop(loop)
+		s.mf.Pause()
+		if s.mf.IsPrepared() && s.mf.IsSeekable() {
+			s.mf.Seek(0)
+		}
+	}
+	s.Play()
+	return s
+}
+
+// drop releases k's stream s (if it is still k's).
+func (p *soundPlayer) drop(k soundKind, s *mediaStream) {
+	if p.streams[k] == s {
+		delete(p.streams, k)
+	}
+	s.Release()
+}
+
+// stopAll releases every stream (shutdown, logout).
+func (p *soundPlayer) stopAll() {
+	for k, s := range p.streams {
+		p.drop(k, s)
+	}
+}
+
+// playSound plays k once (restarting it if it still plays). The file is
+// prepared off the main thread on first use. Main thread.
+func playSound(h *Host, k soundKind) {
+	if soundsMuted(h) {
+		return
+	}
+	sounds.prepare(h, k, func(path string) { sounds.start(k, path, false) })
+}
+
+// loopSound plays k in a loop until stop is called (stop is idempotent
+// and also cancels a start still waiting for the file). Main thread.
+func loopSound(h *Host, k soundKind) (stop func()) {
+	if soundsMuted(h) {
+		return func() {}
+	}
+	stopped := false
+	var s *mediaStream
+	sounds.prepare(h, k, func(path string) {
+		if !stopped {
+			s = sounds.start(k, path, true)
+		}
+	})
+	return func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		if s != nil {
+			sounds.drop(k, s)
+		}
+	}
+}

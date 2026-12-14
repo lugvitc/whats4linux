@@ -1,0 +1,119 @@
+/* Media bubbles (M4 Task 2). Sources: MediaContent.tsx (rounded-lg
+ * pictures, bg-gray-200 / dark:bg-gray-800 placeholders, black/50 overlay
+ * buttons, black/70 hover download corner), MessageItem.tsx (transparent
+ * sticker bubbles). */
+
+.media-frame {
+  border-radius: 8px;
+  margin-top: 2px;
+}
+
+.media-frame.media-sticker {
+  border-radius: 0;
+}
+
+.media-placeholder {
+  background-color: #e5e7eb;
+  border-radius: 8px;
+}
+
+.dark .media-placeholder {
+  background-color: #1e2939;
+}
+
+.media-placeholder.loaded,
+.media-sticker .media-placeholder.loaded {
+  background-color: transparent;
+}
+
+.media-picture {
+  border-radius: 8px;
+}
+
+button.media-overlay-button {
+  min-width: 0;
+  min-height: 0;
+  padding: 12px;
+  border: none;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.5);
+  box-shadow: none;
+  color: #ffffff;
+}
+
+button.media-overlay-button:hover {
+  background: rgba(0, 0, 0, 0.7);
+}
+
+button.media-busy {
+  min-width: 0;
+  min-height: 0;
+  border: none;
+  box-shadow: none;
+  padding: 8px;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.4);
+  color: #ffffff;
+}
+
+button.media-busy .media-progress {
+  margin: -8px;
+}
+
+button.media-busy:hover {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+button.media-download-corner {
+  min-width: 0;
+  min-height: 0;
+  margin: 8px;
+  padding: 8px;
+  border: none;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.7);
+  box-shadow: none;
+  color: #ffffff;
+  opacity: 0;
+}
+
+.media-frame:hover > button.media-download-corner,
+button.media-download-corner:focus-visible {
+  opacity: 1;
+}
+
+button.media-download-corner:hover {
+  background: rgba(0, 0, 0, 0.9);
+}
+
+.media-expired {
+  padding: 6px 12px;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #ffffff;
+  font-size: 13px;
+}
+
+/* Stickers sit on a transparent bubble (bg-transparent shadow-none). */
+.bubble.sticker,
+.dark .bubble.sticker {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+/* The invisible keyboard/AT activator over a media picture (see
+ * newMediaActivator): no theme paint in any state, only the focus ring. */
+button.media-activator,
+button.media-activator:hover,
+button.media-activator:active,
+button.media-activator:checked,
+button.media-activator:disabled,
+button.media-activator.keyboard-activating {
+  background: none;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+}

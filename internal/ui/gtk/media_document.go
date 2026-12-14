@@ -1,0 +1,342 @@
+package gtkui
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
+)
+
+// Document bubbles (MessageItem.tsx documentMessage): a card with the red
+// extension tile (folded corner), the file name (middle ellipsis, full
+// name in the tooltip), the size (known before download from FileLength)
+// or "Document", and the round download button that saves to Downloads.
+// A click on the card opens a ready document (openDocument) or downloads
+// it and opens it when ready if its chat is still open.
+
+func init() { registerDocumentPart() }
+
+// registerDocumentPart registers the document bubble part (init; tests
+// call it after isolateExtensions).
+func registerDocumentPart() {
+	registerBubblePart(BubblePartSpec{
+		ID: "media.document", Slot: SlotContent, Kinds: []model.MessageKind{model.KindDocument},
+		Caption: CaptionBelow, New: newDocumentPart,
+	})
+}
+
+// docDisplayName is the name shown on the card: the document's name
+// (last path element, control/format characters replaced so bidi tricks
+// cannot disguise the extension), else "Document". Pure.
+func docDisplayName(m model.Message) string {
+	if s := sanitizeSaveName(lastPathElem(mediaFileName(m))); s != "" {
+		return s
+	}
+	return i18n.T("Document")
+}
+
+// docMeta is the card's subtitle: the size when known, else "Document",
+// then " · " and the extension badge when the name has one. Pure.
+func docMeta(md *model.Media, badge string) string {
+	s := i18n.T("Document")
+	if md != nil && md.Size > 0 {
+		s = view.FormatFileSize(md.Size)
+	}
+	if badge != "" && badge != "FILE" {
+		s += " · " + badge
+	}
+	return s
+}
+
+// documentPart is one document card. Main thread only.
+type documentPart struct {
+	h *Host
+
+	root   *gtk.Box // the card
+	badge  *gtk.Label
+	name   *gtk.Label
+	meta   *gtk.Label
+	button *gtk.Button // save to Downloads (Remote and Ready)
+	ov     *mediaOverlay
+
+	bound bool
+	chat  model.Chat
+	msg   model.Message
+}
+
+func newDocumentPart(h *Host) BubblePart {
+	p := &documentPart{h: h}
+	p.root = newDocCardBox(12) // accessible role: button
+	p.root.AddCSSClass("doc-card")
+	p.root.SetSizeRequest(240, -1)
+	p.root.SetHAlign(gtk.AlignStart)
+	p.root.SetFocusable(true)
+
+	tile := gtk.NewBox(gtk.OrientationVertical, 0)
+	tile.AddCSSClass("doc-badge")
+	tile.SetSizeRequest(40, 48)
+	tile.SetVAlign(gtk.AlignCenter)
+	p.badge = gtk.NewLabel("")
+	p.badge.AddCSSClass("doc-badge-label")
+	p.badge.SetVExpand(true)
+	p.badge.SetHExpand(true)
+	tile.Append(p.badge)
+	corner := gtk.NewBox(gtk.OrientationVertical, 0)
+	corner.AddCSSClass("doc-badge-corner")
+	corner.SetHAlign(gtk.AlignEnd)
+	corner.SetVAlign(gtk.AlignStart)
+	corner.SetCanTarget(false)
+	badge := gtk.NewOverlay()
+	badge.SetChild(tile)
+	badge.AddOverlay(corner)
+	badge.SetVAlign(gtk.AlignCenter)
+	p.root.Append(badge)
+
+	text := gtk.NewBox(gtk.OrientationVertical, 2)
+	text.SetHExpand(true)
+	text.SetVAlign(gtk.AlignCenter)
+	p.name = gtk.NewLabel("")
+	p.name.AddCSSClass("doc-name")
+	p.name.SetXAlign(0)
+	p.name.SetEllipsize(pango.EllipsizeMiddle)
+	p.name.SetSingleLineMode(true)
+	p.meta = gtk.NewLabel("")
+	p.meta.AddCSSClass("doc-meta")
+	p.meta.SetXAlign(0)
+	p.meta.SetEllipsize(pango.EllipsizeEnd)
+	text.Append(p.name)
+	text.Append(p.meta)
+	p.root.Append(text)
+
+	p.button = gtk.NewButton()
+	p.button.SetChild(newIcon(iconMediaDownload, 20, "doc-button-icon"))
+	p.button.AddCSSClass("doc-button")
+	p.button.SetTooltipText(i18n.T("Download"))
+	p.button.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel},
+		[]coreglib.Value{*coreglib.NewValue(i18n.T("Download"))}) // icon-only
+	p.button.SetVAlign(gtk.AlignCenter)
+	p.button.ConnectClicked(p.save)
+	p.ov = newMediaOverlay(p.download, p.cancel)
+	action := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	action.AddCSSClass("doc-action")
+	action.SetVAlign(gtk.AlignCenter)
+	action.Append(p.button)
+	action.Append(p.ov.Root())
+	p.root.Append(action)
+
+	click := gtk.NewGestureClick()
+	click.SetButton(gdk.BUTTON_PRIMARY)
+	click.ConnectReleased(func(n int, _, _ float64) {
+		if n == 1 {
+			p.activate()
+		}
+	})
+	p.root.AddController(click)
+	pointerCursor(p.root)
+	keys := gtk.NewEventControllerKey()
+	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
+		if !activationKey(keyval, state) {
+			return false
+		}
+		p.activate()
+		return true
+	})
+	p.root.AddController(keys)
+	return p
+}
+
+// Root is the card.
+func (p *documentPart) Root() gtk.Widgetter { return p.root }
+
+// Bind shows b.Msg; false without Media (placeholder text).
+func (p *documentPart) Bind(b BubbleBinding) bool {
+	p.Unbind()
+	md := b.Msg.Media
+	if md == nil {
+		return false
+	}
+	p.bound, p.chat, p.msg = true, b.Chat, b.Msg
+	if p.chat.ID == "" {
+		p.chat.ID = b.Msg.ChatID
+	}
+	name := docDisplayName(b.Msg)
+	badge := view.DocBadge(name)
+	p.badge.SetText(badge)
+	p.name.SetText(name)
+	p.name.SetTooltipText(name)
+	p.meta.SetText(docMeta(md, badge))
+	p.root.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel},
+		[]coreglib.Value{*coreglib.NewValue(i18n.Tf("Document %s, %s", name, p.meta.Text()))})
+	p.setState(md)
+	trackDocPart(p.h, p, true)
+	return true
+}
+
+// setState shows the download state: the save button while Remote or
+// Ready, the spinner/ring while downloading, retry after a failure, the
+// expired label.
+func (p *documentPart) setState(md *model.Media) {
+	ov, progress := view.MediaOverlayOf(md)
+	if ov == view.OverlayDownload {
+		ov = view.OverlayNone // the card's own button downloads
+	}
+	p.ov.Set(ov, progress)
+	can := mediaDownloadsFor(p.h).Available()
+	p.button.SetVisible(can && (md.State == model.MediaRemote || md.State == model.MediaReady))
+}
+
+// Unbind drops the message.
+func (p *documentPart) Unbind() {
+	if p.bound {
+		trackDocPart(p.h, p, false)
+	}
+	p.bound, p.chat, p.msg = false, model.Chat{}, model.Message{}
+}
+
+func (p *documentPart) media() *model.Media {
+	if !p.bound {
+		return nil
+	}
+	return p.msg.Media
+}
+
+// save is the round button: save to Downloads (downloading first).
+func (p *documentPart) save() {
+	if p.media() != nil {
+		saveMediaToDownloads(p.h, p.chat, p.msg)
+	}
+}
+
+// download is the overlay's retry button.
+func (p *documentPart) download() {
+	md := p.media()
+	if md == nil {
+		return
+	}
+	d := mediaDownloadsFor(p.h)
+	if md.State == model.MediaFailed {
+		d.Retry(p.chat.ID, p.msg.ID)
+		return
+	}
+	d.Start(p.chat.ID, p.msg.ID)
+}
+
+// cancel is a click on the spinner or ring.
+func (p *documentPart) cancel() {
+	if p.bound {
+		mediaDownloadsFor(p.h).Cancel(p.chat.ID, p.msg.ID)
+	}
+}
+
+// activate is a click (or Enter/Space) on the card: open a ready
+// document; download a remote or failed one and open it once ready.
+func (p *documentPart) activate() {
+	md := p.media()
+	if md == nil {
+		return
+	}
+	switch md.State {
+	case model.MediaReady:
+		openDocument(p.h, p.chat, p.msg)
+	case model.MediaRemote, model.MediaFailed:
+		if md.State == model.MediaFailed {
+			mediaDownloadsFor(p.h).Retry(p.chat.ID, p.msg.ID)
+		}
+		openWhenReady(p.h, p.chat, p.msg)
+	}
+}
+
+// openWhenReady downloads msg's document and opens it when the download
+// finishes, if its chat is still the open one (one shot; a cancel or an
+// error drops it).
+func openWhenReady(h *Host, chat model.Chat, msg model.Message) {
+	mediaDownloadsFor(h).Fetch(chat.ID, msg.ID, func(got model.Media, err error) {
+		if err != nil || got.State != model.MediaReady {
+			return
+		}
+		if open, ok := h.OpenChat(); !ok || open.ID != chat.ID {
+			return
+		}
+		m := msg
+		if cur, ok := h.Message(chat.ID, msg.ID); ok {
+			m = cur
+		}
+		md := got
+		m.Media = &md
+		openDocument(h, chat, m)
+	})
+}
+
+// --- bound cards (screenshot action) ---
+
+type docParts map[*documentPart]struct{}
+
+func trackDocPart(h *Host, p *documentPart, bound bool) {
+	parts := hostExt(h, "m4.doc.parts", func() docParts { return docParts{} })
+	if bound {
+		parts[p] = struct{}{}
+	} else {
+		delete(parts, p)
+	}
+}
+
+// readyDocument is the newest bound ready document of the open chat.
+func readyDocument(h *Host) (model.Chat, model.Message, bool) {
+	var best *documentPart
+	for p := range hostExt(h, "m4.doc.parts", func() docParts { return docParts{} }) {
+		md := p.media()
+		if md == nil || md.State != model.MediaReady {
+			continue
+		}
+		if best == nil || p.msg.At.After(best.msg.At) || (p.msg.At.Equal(best.msg.At) && p.msg.ID < best.msg.ID) {
+			best = p
+		}
+	}
+	if best == nil {
+		return model.Chat{}, model.Message{}, false
+	}
+	return best.chat, best.msg, true
+}
+
+// downloadToastShot is the "download-toast" screenshot action: it saves
+// the newest ready document shown into a temporary folder (removed
+// afterwards) and finishes once the "Downloaded: <name>" toast shows:
+//
+//	whats4linux --fake m4 --select <M4ChatID> --show download-toast --screenshot out.png
+func downloadToastShot(h *Host, done func(error)) {
+	chat, msg, ok := readyDocument(h)
+	if !ok {
+		done(errors.New("download-toast: no ready document on screen"))
+		return
+	}
+	r, ok := newSaveRequest(h, chat, msg, downloadedToast)
+	if !ok {
+		done(errors.New("download-toast: the backend cannot save media"))
+		return
+	}
+	post := hostPost(h)
+	go func() { // file system work stays off the main thread
+		dir, err := os.MkdirTemp("", "w4l-download-toast-")
+		post(func() {
+			if err != nil {
+				done(err)
+				return
+			}
+			r.s.dir = filepath.Clean(dir)
+			r.after = func(err error) {
+				r.s.dir = ""
+				go os.RemoveAll(dir)
+				done(err)
+			}
+			r.toDownloads()
+		})
+	}()
+}

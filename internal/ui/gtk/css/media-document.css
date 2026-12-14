@@ -1,0 +1,111 @@
+/* Document bubbles (M4 Task 5). Source: MessageItem.tsx documentMessage:
+ * bg-black/5 dark:bg-white/5 p-2 rounded-lg min-w-60 card, w-10 h-12
+ * bg-red-500 tile with a white/20 folded corner and the extension in
+ * white bold 10 px, text-sm font-medium name, text-xs opacity-60 meta,
+ * p-2 rounded-full border-gray-300 / dark:border-gray-600 button. */
+
+.doc-card {
+  margin-top: 2px;
+  padding: 8px;
+  border-radius: 8px;
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+.dark .doc-card {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.doc-card:focus-visible {
+  outline: 2px solid #21c063;
+  outline-offset: -2px;
+}
+
+.doc-badge {
+  min-width: 40px;
+  min-height: 48px;
+  border-radius: 4px;
+  background-color: #fb2c36;
+}
+
+.doc-badge-label {
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 10px;
+}
+
+.doc-badge-corner {
+  min-width: 0;
+  min-height: 0;
+  border-top: 10px solid rgba(255, 255, 255, 0.2);
+  border-right: 10px solid transparent;
+  border-top-right-radius: 4px;
+}
+
+.doc-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: #101828;
+}
+
+.dark .doc-name {
+  color: #f3f4f6;
+}
+
+.doc-meta {
+  font-size: 12px;
+  color: #6a7282;
+  opacity: 0.6;
+}
+
+.dark .doc-meta {
+  color: #99a1af;
+}
+
+button.doc-button {
+  min-width: 0;
+  min-height: 0;
+  padding: 8px;
+  border: 1px solid #d1d5dc;
+  border-radius: 9999px;
+  background: none;
+  box-shadow: none;
+  color: #4a5565;
+}
+
+button.doc-button:hover {
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+.dark button.doc-button {
+  border-color: #4a5565;
+  color: #d1d5dc;
+}
+
+.dark button.doc-button:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+/* The download states sit where the button is: a smaller ring/spinner,
+ * a retry button and the expired label in the card's colours. */
+.doc-action button.media-busy {
+  padding: 4px;
+}
+
+.doc-action button.media-busy .media-progress {
+  margin: -4px;
+}
+
+.doc-action button.media-overlay-button {
+  padding: 8px;
+}
+
+.doc-action .media-expired {
+  padding: 0;
+  background: none;
+  color: #6a7282;
+  font-size: 12px;
+}
+
+.dark .doc-action .media-expired {
+  color: #99a1af;
+}

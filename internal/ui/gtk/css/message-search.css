@@ -1,0 +1,137 @@
+/* ---------- in-chat message search panel (msgsearch.go) ---------- */
+
+.msg-search {
+  padding: 12px;
+}
+
+.msg-search-top {
+  margin-bottom: 8px;
+}
+
+.msg-search-pill {
+  background: @light_secondary;
+  border-radius: 9999px;
+  padding: 6px 8px 6px 12px;
+  min-height: 24px;
+}
+
+.dark .msg-search-pill {
+  background: @dark_tertiary;
+}
+
+.msg-search-icon,
+.msg-search-anyone {
+  color: @muted;
+}
+
+text.msg-search-text,
+text.msg-search-people {
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+
+text.msg-search-text > placeholder,
+text.msg-search-people > placeholder {
+  color: @muted;
+}
+
+button.msg-search-clear,
+button.msg-search-filter,
+button.msg-search-chip-clear {
+  background: none;
+  border: none;
+  box-shadow: none;
+  border-radius: 9999px;
+  padding: 6px;
+  min-width: 0;
+  min-height: 0;
+  color: #54656f;
+}
+
+.dark button.msg-search-clear,
+.dark button.msg-search-filter,
+.dark button.msg-search-chip-clear {
+  color: @dark_text;
+}
+
+button.msg-search-filter:hover,
+button.msg-search-clear:hover,
+button.msg-search-chip-clear:hover {
+  background: alpha(@muted, 0.15);
+}
+
+button.msg-search-filter.active {
+  color: @accent;
+}
+
+.msg-search-chips {
+  margin-bottom: 8px;
+}
+
+.msg-search-chip {
+  background: alpha(@accent, 0.15);
+  border-radius: 9999px;
+  padding: 0 2px 0 4px;
+}
+
+button.msg-search-chip-body {
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 2px 6px;
+  min-height: 0;
+}
+
+.msg-search-status,
+.msg-search-footer,
+.msg-search-pop-note {
+  color: @muted;
+  padding: 16px 8px;
+}
+
+list.msg-search-results,
+list.msg-search-senders {
+  background: none;
+}
+
+row.msg-search-row {
+  padding: 8px;
+  border-bottom: 1px solid alpha(@muted, 0.2);
+}
+
+.msg-search-when {
+  color: @muted;
+  font-size: 0.85em;
+}
+
+row.msg-search-sender {
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+
+.msg-search-check {
+  color: @accent;
+}
+
+.msg-search-pop {
+  padding: 8px;
+}
+
+.msg-search-pop-title {
+  font-weight: bold;
+}
+
+button.msg-search-end:checked {
+  background: alpha(@accent, 0.2);
+}
+
+.msg-search-end-name {
+  font-size: 0.85em;
+  color: @muted;
+}
+
+calendar.msg-search-calendar > grid > label.day-number:checked {
+  background: @accent;
+  color: white;
+}

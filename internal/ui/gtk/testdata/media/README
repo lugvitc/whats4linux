@@ -1,0 +1,26 @@
+Media decoder test files (internal/ui/gtk mediadecode*_test.go).
+
+Go-generated (cd internal/ui/gtk/testdata/media && go run ./gen):
+  exif6.jpg   64×32 JPEG, left red / right blue, EXIF orientation 6
+  alpha.png   16×16 NRGBA PNG, (0,0) red at alpha 128, green alpha ramp
+  bomb.png    PNG header claiming 100000×100000 RGBA, tiny IDAT
+
+ffmpeg 8 with libwebp (cd internal/ui/gtk/testdata/media):
+  ffmpeg -f lavfi -i testsrc=size=96x96 -frames:v 1 -c:v libwebp still.webp
+  ffmpeg -f lavfi -i "testsrc=size=96x96:rate=4,format=rgba,colorchannelmixer=aa=0.6" -t 0.75 -loop 0 -c:v libwebp_anim -lossless 0 anim.webp
+  ffmpeg -f lavfi -i testsrc=size=96x96:rate=4 -t 0.75 -loop 0 -c:v libwebp_anim -lossless 1 anim_lossless.webp
+  ffmpeg -f lavfi -i "color=c=red:s=4x4" -frames:v 1 -c:v libwebp -lossless 1 red4.webp
+  ffmpeg -f lavfi -i "color=c=blue@0.5:s=4x4,format=rgba" -frames:v 1 -c:v libwebp -lossless 1 blue4a.webp
+
+anim.webp: 3 ANMF frames (VP8 + ALPH, no-blend, 250 ms, sub-rectangles);
+anim_lossless.webp: 3 ANMF frames (VP8L, no-blend then blend, 250 ms).
+red4/blue4a are 4×4 VP8L stills whose bitstreams the tests re-wrap into
+synthetic animations (blend/dispose/offset/limit cases).
+
+ImageMagick 7:
+  magick -size 64x32 gradient:red-blue -interlace JPEG -quality 90 progressive.jpg   (64×32 progressive JPEG, SOF2)
+
+ImageMagick 7 (cd internal/ui/gtk/testdata/media):
+  magick -size 64x48 gradient:red-blue -colorspace CMYK -quality 90 cmyk.jpg
+cmyk.jpg: an Adobe CMYK JPEG; libjpeg has no RGB conversion for it, so the
+decoder falls back to image/jpeg.

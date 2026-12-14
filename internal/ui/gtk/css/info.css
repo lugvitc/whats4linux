@@ -1,0 +1,408 @@
+/* Chat info panel (M5 U1). Source: React ChatInfo.tsx (bg-white /
+ * dark-secondary, mx-3 border-b blocks, red action rows, admin pill
+ * bg-green-100 text-green-800 / dark green-900/30 #C8ECC5). */
+
+.info-page {
+  padding-bottom: 16px;
+}
+
+.info-profile {
+  padding: 24px;
+  background-color: @light_secondary;
+}
+
+.dark .info-profile {
+  background-color: @dark_secondary;
+}
+
+.info-avatar {
+  margin-bottom: 16px;
+}
+
+.info-name {
+  font-size: 20px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.dark .info-name {
+  color: #f3f4f6;
+}
+
+.info-subtitle,
+.info-muted,
+.info-caption {
+  font-size: 14px;
+  color: #4b5563;
+}
+
+.dark .info-subtitle,
+.dark .info-muted,
+.dark .info-caption {
+  color: #9ca3af;
+}
+
+.info-created {
+  font-size: 12px;
+  margin-top: 8px;
+}
+
+.info-block {
+  margin: 0 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.dark .info-block {
+  border-bottom-color: @dark_tertiary;
+}
+
+.info-block > label.info-caption,
+.info-block > label.info-text,
+.info-block > label.info-muted {
+  margin: 0 16px;
+}
+
+.info-description > label.info-topic {
+  margin-top: 8px;
+}
+
+.info-text,
+.info-row-title,
+.member-title {
+  font-size: 15px;
+  color: #111827;
+}
+
+.dark .info-text,
+.dark .info-row-title,
+.dark .member-title {
+  color: #f3f4f6;
+}
+
+.info-icon {
+  color: #4b5563;
+}
+
+.dark .info-icon {
+  color: #9ca3af;
+}
+
+.info-row {
+  padding: 12px 16px;
+}
+
+.info-media-empty {
+  padding: 8px 16px 12px 16px;
+}
+
+button.info-row-button {
+  min-height: 0;
+  padding: 14px 16px;
+  border: none;
+  border-radius: 12px;
+  background: none;
+  box-shadow: none;
+}
+
+button.info-row-button:hover,
+button.info-row-button:focus-visible {
+  background-color: #f3f4f6;
+}
+
+.dark button.info-row-button:hover,
+.dark button.info-row-button:focus-visible {
+  background-color: @dark_tertiary;
+}
+
+button.info-row-button.danger,
+button.info-row-button.danger .info-row-title,
+button.info-row-button.danger .info-icon {
+  color: #dc2626;
+}
+
+.dark button.info-row-button.danger,
+.dark button.info-row-button.danger .info-row-title,
+.dark button.info-row-button.danger .info-icon {
+  color: #f87171;
+}
+
+switch.info-mute-switch:checked {
+  background-color: @accent;
+}
+
+/* members */
+
+button.members-search {
+  min-width: 0;
+  min-height: 0;
+  padding: 4px;
+  border: none;
+  border-radius: 9999px;
+  background: none;
+  box-shadow: none;
+}
+
+list.members-preview,
+listview.members-list {
+  background: none;
+}
+
+list.members-preview > row,
+listview.members-list > row {
+  padding: 0;
+  border-radius: 12px;
+  margin: 2px 8px;
+}
+
+/* A selection is only an AT-SPI request to open the row (a11y_nav.go). */
+list.members-preview > row:selected,
+listview.members-list > row:selected {
+  background: none;
+  color: inherit;
+}
+
+list.members-preview > row:hover,
+listview.members-list > row:hover {
+  background-color: #f3f4f6;
+}
+
+.dark list.members-preview > row:hover,
+.dark listview.members-list > row:hover {
+  background-color: @dark_tertiary;
+}
+
+.member-row {
+  padding: 10px 12px;
+}
+
+.member-subtitle {
+  font-size: 13px;
+  color: #4b5563;
+}
+
+.dark .member-subtitle {
+  color: #9ca3af;
+}
+
+.admin-pill {
+  font-size: 12px;
+  padding: 4px 12px;
+  border-radius: 9999px;
+  background-color: #dcfce7;
+  color: #166534;
+}
+
+.dark .admin-pill {
+  background-color: rgba(20, 83, 45, 0.3);
+  color: #c8ecc5;
+}
+
+button.members-more {
+  min-height: 0;
+  padding: 12px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: #2563eb;
+}
+
+.dark button.members-more {
+  color: @accent;
+}
+
+
+.members-empty {
+  margin: 24px;
+}
+
+/* sub-pages */
+
+.info-nav-row {
+  padding: 8px 16px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.dark .info-nav-row {
+  border-bottom-color: @dark_tertiary;
+}
+
+button.info-nav-back {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: #6b7280;
+}
+
+.info-nav-title {
+  font-size: 15px;
+  font-weight: 500;
+  color: #1f2937;
+}
+
+.dark .info-nav-title {
+  color: #f3f4f6;
+}
+
+.info-timer-page {
+  padding: 16px;
+}
+
+.info-timer-option {
+  padding: 8px 0;
+  color: #111827;
+}
+
+.dark .info-timer-option {
+  color: #f3f4f6;
+}
+
+.info-error {
+  color: #4b5563;
+}
+
+.dark .info-error {
+  color: #9ca3af;
+}
+
+/* chat notice banner */
+
+.info-banner {
+  padding: 8px 16px;
+  background-color: @light_secondary;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.dark .info-banner {
+  background-color: @dark_secondary;
+  border-bottom-color: @dark_tertiary;
+}
+
+/* the blocked bar sits in the composer area in place of the input row */
+.composer-above .info-banner {
+  padding: 10px 16px;
+  border-bottom: none;
+  border-radius: 12px;
+}
+
+.info-banner-text {
+  font-size: 14px;
+  color: #4b5563;
+}
+
+.dark .info-banner-text {
+  color: #9ca3af;
+}
+
+button.info-banner-unblock {
+  min-height: 0;
+  padding: 4px 12px;
+  border-radius: 9999px;
+  border: none;
+  box-shadow: none;
+  background-image: none;
+  background-color: @accent;
+  color: #ffffff;
+  font-weight: 500;
+}
+
+button.info-banner-unblock:hover {
+  background-color: #1da851;
+}
+
+/* confirmation dialog (in-window, like React modals) */
+
+.full-page-layer.info-dialog-layer,
+.dark .full-page-layer.info-dialog-layer {
+  background-color: transparent;
+}
+
+.info-dialog-backdrop {
+  background-color: rgba(0, 0, 0, 0.4);
+}
+
+.dark .info-dialog-backdrop {
+  background-color: rgba(0, 0, 0, 0.7);
+}
+
+.info-dialog {
+  padding: 24px;
+  border-radius: 12px;
+  background-color: #ffffff;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
+}
+
+.dark .info-dialog {
+  background-color: #202c33;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.8);
+}
+
+.info-dialog-title {
+  font-size: 17px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.dark .info-dialog-title {
+  color: #f3f4f6;
+}
+
+.info-dialog-body,
+.info-dialog-check {
+  font-size: 14px;
+  color: #4b5563;
+}
+
+.dark .info-dialog-body,
+.dark .info-dialog-check {
+  color: #9ca3af;
+}
+
+.info-dialog-buttons > button {
+  min-height: 0;
+  padding: 8px 18px;
+  border-radius: 9999px;
+  border: 1px solid #d1d5db;
+  box-shadow: none;
+  background: none;
+  background-image: none;
+  color: @accent;
+}
+
+.dark .info-dialog-buttons > button {
+  border-color: @dark_tertiary;
+}
+
+.info-dialog-buttons > button.info-dialog-default {
+  border-color: @accent;
+  background-color: @accent;
+  color: #ffffff;
+}
+
+.info-dialog-buttons > button.info-dialog-confirm {
+  border-color: @accent;
+  background-color: @accent;
+  color: #ffffff;
+}
+
+.info-dialog-buttons > button.info-dialog-confirm.danger {
+  border-color: #dc2626;
+  background-color: #dc2626;
+}
+
+.info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger {
+  background-color: transparent;
+  color: #dc2626;
+}
+
+.dark .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger {
+  color: #f87171;
+  border-color: #f87171;
+}

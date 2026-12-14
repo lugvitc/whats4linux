@@ -20,15 +20,15 @@ This document outlines how to get started and what we expect from contributors.
 ### Prerequisites
 
 - Go **1.26+**
-- Node.js **20.19.6+**
-- Wails v2
-- Platform dependencies:
-  - **Linux**: `gtk3`, `webkit2gtk`, and `gst-plugins-good` (runtime — required for
-    audio/video playback; WebKitGTK's media pipeline needs it, and without it the
-    web process crashes when a message with media is opened)
-  - **Windows / macOS**: follow Wails platform setup
+- GTK **4.22+** development files and `pkg-config` (Arch: `gtk4`; Debian/Ubuntu:
+  `libgtk-4-dev`; Fedora: `gtk4-devel`). GTK 4.22 ships with Arch, Fedora 44+
+  and Ubuntu 26.04+; Ubuntu 24.04 and Debian 13 are too old.
+- libjpeg(-turbo) development files (Arch: `libjpeg-turbo`; Debian/Ubuntu:
+  `libjpeg-dev`; Fedora: `libjpeg-turbo-devel`)
+- For the tray helper (`systray/`): `libayatana-appindicator3-dev` (or your
+  distribution's equivalent)
 
-Refer to the official Wails documentation for platform-specific setup.
+The first build compiles the gotk4 bindings and takes several minutes.
 
 ---
 
@@ -39,56 +39,53 @@ git clone https://github.com/lugvitc/whats4linux.git
 cd whats4linux
 ```
 
-### Install Frontend Dependencies
-
-The frontend is a web-based UI rendered using WebKit via Wails.
+### Build and run
 
 ```bash
-cd frontend
-npm install
+./scripts/build.sh                      # build/bin/whats4linux + tray helper
+./build/bin/whats4linux                 # real account (QR login)
+./scripts/run.sh --fake default         # build, then run on demo data
 ```
 
-### Run in Development Mode
-
-To start Whats4Linux in development mode:
-
-```bash
-wails dev
-```
-
-This will:
-- Start the native Go backend
-- Launch the WebKit-based UI
-- Enable hot-reloading for changes
+`--fake <scenario>` runs the UI against an in-memory backend, no account
+needed (`default`, `empty`, `huge`, `login`, `login-timeout`, `offline`,
+`live`). `--css-dev <dir>` live-reloads the CSS from a directory.
 
 **Notes**
-- Ensure you have the required platform dependencies installed.
-- If you encounter issues, refer to the Wails documentation.
+- Do not pair a personal account to test unfinished changes; the fake
+  backend covers most UI work.
+- `GSK_RENDERER` picks GTK's renderer (the app defaults to `cairo`; see the
+  README's "Rendering and memory").
 
---- 
+---
 ## 🧠 Project Structure Overview
 
 ```
 |
-├── api/ # Go APIs exposed to the frontend via Wails
-├── internal/ # Core application logic (storage, sync, utils)
-├── frontend/ # Web UI (HTML / CSS / JS)
-├── build/ # Build artifacts and scripts
-├── main.go # Application entry point
-└── wails.json # Wails configuration
+├── cmd/            # command line, backend selection, renderer default
+├── internal/
+│   ├── backend/    # whatsmeow client, events, notifications rules
+│   ├── store/      # SQLite storage (messages, chats)
+│   ├── model/      # types shared by the backend and the UI
+│   ├── view/       # GTK-free UI logic (sorting, rows, previews)
+│   ├── textfmt/    # WhatsApp formatting and mentions
+│   ├── fake/       # in-memory backend for demos and tests
+│   └── ui/gtk/     # GTK 4 widgets (gotk4)
+├── shared/socket/  # IPC with the tray helper
+├── systray/        # tray helper (separate binary)
+├── packaging/      # AppImage
+└── main.go         # entry point
 ```
-
 
 ### Structure Guidelines
 
-- **Business logic lives in Go**, not in frontend JavaScript.
-- Keep the frontend **thin and state-light**.
-- Avoid duplicating caches in both Go and JS. (Cache only in Go)
-- Use Wails bindings to call Go functions from the frontend.
+- **Business logic lives in the backend and in `internal/view`**, not in
+  widget code; widgets render what they are given.
+- GTK calls happen on the GTK main thread only; network and database I/O
+  never do.
+- Cache in one place (the backend), not in both the backend and the UI.
 - Prefer streaming or pagination over loading large datasets.
 - Platform-specific behavior should be handled in the backend wherever possible.
-
-This structure is designed to keep performance-critical logic native, while maintaining a clean separation between UI and core application logic.
 
 ---
 
@@ -97,30 +94,57 @@ This structure is designed to keep performance-critical logic native, while main
 ### **Go**
 - Prefer clear, explicit code over clever abstractions
 - Follow Go idioms and best practices
-- Use api struct for global states
 - Optimize for read-heavy workloads (chat history)
 - Be mindful of memory allocations in hot paths
 
-### **Frontend**
-- Keep components small and composable
-- Avoid excessive frontend-side caching
-- Delegate data-heavy work to the Go backend
-- Be mindful of DOM size and re-render frequency
+### **UI (GTK)**
+- Keep widgets small; put testable logic in `internal/view` or GTK-free
+  helpers
+- Recycle rows (`GtkListView`) for long lists; avoid rebuilding widgets
+- Be mindful of redraws: idle CPU must stay near zero
 
 ---
 
 ## 🧪 Testing & Validation
 
 Before submitting a pull request, ensure:
-- The project builds successfully
-- Basic flows work as expected:
+- `go vet ./...` and `go test -race ./...` pass
+- `go test ./internal/ui/gtk/` passes on a desktop session (GTK display
+  tests skip without a display and are excluded from `-race` builds)
+- Basic flows work as expected (`--fake default`, `--fake live`):
     - Application startup
     - Chat list loading
     - Message pagination
-    - Media loading (where applicable)
 - No unnecessary debug logs are left behind
 
-Automated tests are encouraged but not mandatory.
+New code comes with unit tests. The manual checklist for a real account is
+[`docs/verification/m2-checklist.md`](docs/verification/m2-checklist.md).
+
+### Profiling memory and CPU
+
+Two environment variables help investigate memory:
+
+- `W4L_PPROF=127.0.0.1:6060` (off by default) serves Go's `net/http/pprof`
+  on that address. It listens on loopback only (`localhost`, `127.0.0.0/8`
+  or `[::1]`; any other address is refused) and answers only requests
+  addressed to a loopback name, which stops DNS-rebinding web pages. The
+  profiles show goroutine stacks, allocation sites and the command line
+  (not message contents), but any program of yours can read them while it
+  is on; the app logs a warning. For example:
+
+  ```bash
+  W4L_PPROF=127.0.0.1:6060 whats4linux
+  go tool pprof -sample_index=inuse_space http://127.0.0.1:6060/debug/pprof/heap
+  go tool pprof -sample_index=alloc_space http://127.0.0.1:6060/debug/pprof/heap
+  ```
+- `GOMEMLIMIT=400MiB` is the Go runtime's own soft memory limit
+  (`runtime/debug.SetMemoryLimit`). It bounds the Go heap only, not GTK's C
+  memory.
+
+The offline memory bench (fake backend, generated 12 MP photos; no real
+account) is `W4L_MEM_BENCH=1 go test ./internal/ui/gtk/ -run TestMemProfile -v
+-timeout 30m`; it logs RSS and Go heap per stage and, with
+`W4L_MEM_BENCH_OUT=dir`, writes heap profiles there.
 
 ---
 
@@ -162,6 +186,6 @@ chore: update dependencies
 - Do not introduce Electron, Chromium, or Node-based runtimes
 - Do not add analytics or telemetry
 - Do not rely on WhatsApp Web or browser automation
-- Do not introduce heavy frontend frameworks without prior discussion
+- Do not introduce web views or heavy UI frameworks without prior discussion
 
 ---

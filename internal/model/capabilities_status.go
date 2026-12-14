@@ -1,0 +1,35 @@
+package model
+
+import (
+	"context"
+	"time"
+)
+
+// StatusBroadcastJID is the chat of status updates.
+const StatusBroadcastJID = "status@broadcast"
+
+// StatusGroup is one sender's status updates.
+type StatusGroup struct {
+	SenderID, Name string
+	Updates        []Message // oldest→newest, last 24 h; Media set for media updates
+	LastAt         time.Time
+	// Viewed holds the IDs of Updates shown in the story viewer this
+	// session (MarkStatusViewed); the list's ring greys when every update
+	// is viewed.
+	Viewed []string
+}
+
+// StatusService reads status updates (EventStatusUpdate announces new
+// ones). Disk I/O; never call on the GTK main thread.
+type StatusService interface {
+	// StatusUpdates groups the last 24 h of status updates by sender, newest group first.
+	StatusUpdates(ctx context.Context) ([]StatusGroup, error)
+	// MarkStatusViewed records that status statusID of posterJID was
+	// displayed and sends its receipt once per update and session: type
+	// "read" (the poster sees us as a viewer) when the local read-receipt
+	// setting is on, else "read-self" (only our own devices learn it).
+	// Our own statuses are recorded but never get a receipt. A failed send
+	// is returned and may be retried by a later call. Network I/O; never
+	// call it on the GTK main thread.
+	MarkStatusViewed(ctx context.Context, posterJID, statusID string) error
+}

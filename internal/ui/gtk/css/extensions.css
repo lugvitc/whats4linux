@@ -1,0 +1,232 @@
+/* Extension-point styles (C3). Only classes that exist when milestones
+ * register extensions; nothing here applies to the M2 widget tree.
+ * Sources: MessageItem.tsx / MessageMenu.tsx (chevron, menu), ChatInfo.tsx
+ * (side panel header), ChatScreen.tsx (tab pills), SettingsScreen.tsx
+ * (full pages), ChatInput.tsx (attach menu, reply bar). */
+
+/* ---------- system / notice rows (centred pill like the date separator) */
+
+.system-pill {
+  background-color: rgba(255, 255, 255, 0.8);
+  color: #6b7280;
+  font-size: 12px;
+  padding: 4px 12px;
+  border-radius: 9999px;
+  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px -1px rgba(0, 0, 0, 0.1);
+}
+
+.dark .system-pill {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: #9ca3af;
+}
+
+/* ---------- JumpToMessage highlight (1.5 s) ---------- */
+
+.message-row.highlight {
+  background-color: rgba(33, 192, 99, 0.15);
+}
+
+/* ---------- message menu trigger (MessageMenu.tsx hover chevron) ---------- */
+
+.bubble-chevron {
+  min-width: 0;
+  min-height: 0;
+  padding: 0 2px;
+  margin: 2px 2px 0 0;
+  border: none;
+  border-radius: 9999px;
+  background: none;
+  box-shadow: none;
+  color: #6b7280;
+  opacity: 0;
+}
+
+.bubble-wrap:hover > .bubble-chevron,
+.bubble-chevron:focus-visible {
+  opacity: 1;
+}
+
+.dark .bubble-chevron {
+  color: #d1d5db;
+}
+
+/* the hover side slot (quick react) */
+.bubble-slot-side {
+  margin: 0 8px;
+  opacity: 0;
+}
+
+.message-row:hover .bubble-slot-side {
+  opacity: 1;
+}
+
+/* ---------- action popovers (message menu, attach menu) ---------- */
+
+popover.chat-menu button.msg-action {
+  min-height: 0;
+  padding: 8px 16px;
+  border-radius: 0;
+  font-size: 14px;
+  font-weight: normal;
+  color: #1e2939;
+}
+
+popover.chat-menu button.msg-action:hover,
+popover.chat-menu button.msg-action:focus-visible {
+  background-color: #f3f4f6;
+}
+
+.dark popover.chat-menu button.msg-action {
+  color: #f3f4f6;
+}
+
+.dark popover.chat-menu button.msg-action:hover,
+.dark popover.chat-menu button.msg-action:focus-visible {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+popover.chat-menu button.msg-action.danger,
+.dark popover.chat-menu button.msg-action.danger {
+  color: #ef4444;
+}
+
+.msg-action-icon {
+  color: #6b7280;
+}
+
+/* ---------- chat header actions (ChatHeader.tsx buttons) ---------- */
+
+.header-action {
+  min-width: 0;
+  min-height: 0;
+  padding: 4px;
+  border: none;
+  border-radius: 9999px;
+  background: none;
+  box-shadow: none;
+}
+
+.header-action:hover {
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+.dark .header-action:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+/* ---------- composer accessories ---------- */
+
+.composer-attach {
+  min-width: 0;
+  min-height: 0;
+}
+
+.composer-attach > button {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+}
+
+/* ---------- side panel (ChatInfo.tsx: back arrow + title header) ---------- */
+
+.side-panel {
+  background-color: #ffffff;
+  border-left: 1px solid #d1d5db;
+}
+
+.dark .side-panel {
+  background-color: @dark_bg;
+  border-left-color: rgba(255, 255, 255, 0.05);
+}
+
+.side-panel-header {
+  min-height: 40px;
+  padding: 12px 16px;
+  background-color: @light_secondary;
+  border-bottom: 1px solid #d1d5db;
+}
+
+.dark .side-panel-header {
+  background-color: @dark_bg;
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+}
+
+.side-panel-close {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: #6b7280;
+}
+
+.dark .side-panel-close {
+  color: #9ca3af;
+}
+
+.side-panel-title {
+  font-size: 16px;
+  font-weight: 500;
+  color: #1f2937;
+}
+
+.dark .side-panel-title {
+  color: #f3f4f6;
+}
+
+/* ---------- full pages (SettingsScreen.tsx covers the window) ---------- */
+
+.full-page-layer {
+  background-color: #ffffff;
+}
+
+.dark .full-page-layer {
+  background-color: @dark_bg;
+}
+
+/* ---------- sidebar tab pills (ChatScreen.tsx: px-3 pb-2 pt-1 gap-2) ---------- */
+
+.sidebar-tabs {
+  padding: 4px 12px 8px 12px;
+}
+
+.sidebar-tab {
+  min-height: 0;
+  padding: 4px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 9999px;
+  background: none;
+  box-shadow: none;
+  font-size: 14px;
+  color: #6b7280;
+}
+
+.sidebar-tab:hover {
+  background-color: #f3f4f6;
+}
+
+.sidebar-tab.active {
+  border-color: transparent;
+  background-color: @sent_bg;
+  font-weight: 500;
+  color: #0a1014;
+}
+
+.dark .sidebar-tab {
+  border-color: rgba(255, 255, 255, 0.1);
+  color: @muted;
+}
+
+.dark .sidebar-tab:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.dark .sidebar-tab.active {
+  border-color: transparent;
+  background-color: @dark_text;
+  color: #0b141a;
+}

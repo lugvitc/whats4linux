@@ -1,0 +1,187 @@
+/* Contact sharing (M6 T4). Sources: ContactShareDialog.tsx (dialog); the
+ * card follows WhatsApp Web (avatar initials, name, phone). */
+
+/* ---------- dialog ---------- */
+
+/* Same dimming as the app's other in-window dialogs (info.css): light
+ * on the light theme, deeper on the dark one. */
+.poll-modal-scrim.contact-share-scrim {
+  background-color: rgba(0, 0, 0, 0.4);
+}
+
+.dark .poll-modal-scrim.contact-share-scrim {
+  background-color: rgba(0, 0, 0, 0.7);
+}
+
+.contact-share {
+  padding: 16px;
+  border-radius: 12px;
+  background-color: #ffffff;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+  color: #111b21;
+}
+
+.dark .contact-share {
+  background-color: @dark_secondary;
+  color: @dark_text;
+}
+
+.contact-share-title {
+  font-size: 18px;
+  font-weight: 500;
+  margin-bottom: 12px;
+}
+
+entry.contact-share-search,
+text.contact-share-search {
+  min-height: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid #d1d5db;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  font-size: 14px;
+}
+
+.dark entry.contact-share-search,
+.dark text.contact-share-search {
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+entry.contact-share-search:focus-within,
+.dark entry.contact-share-search:focus-within,
+text.contact-share-search:focus-within,
+.dark text.contact-share-search:focus-within {
+  border-color: #21c063;
+}
+
+.contact-share-error {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #ef4444;
+}
+
+.contact-share-body {
+  margin-top: 12px;
+}
+
+.contact-share-spinner,
+.contact-share-row-spinner {
+  color: #21c063;
+}
+
+.contact-share-empty {
+  font-size: 14px;
+  color: #6b7280;
+}
+
+.dark .contact-share-empty {
+  color: #8696a0;
+}
+
+listview.contact-share-list,
+.dark listview.contact-share-list {
+  background: none;
+}
+
+listview.contact-share-list > row {
+  padding: 0;
+  border-radius: 8px;
+}
+
+listview.contact-share-list > row:hover {
+  background-color: #f3f4f6;
+}
+
+.dark listview.contact-share-list > row:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+/* The keyboard focus on a row (the forward picker is a check list). */
+listview.contact-share-list > row:focus-visible {
+  outline: 2px solid alpha(@accent, 0.6);
+  outline-offset: -2px;
+}
+
+listview.contact-share-list:disabled {
+  opacity: 0.5;
+}
+
+.contact-share-row {
+  padding: 8px;
+}
+
+.contact-share-name {
+  font-size: 14px;
+}
+
+.contact-share-phone {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.dark .contact-share-phone {
+  color: #8696a0;
+}
+
+/* ---------- card ---------- */
+
+.contact-card {
+  padding-top: 2px;
+}
+
+.contact-card-title {
+  font-size: 14px;
+  font-weight: 500;
+  margin-bottom: 2px;
+}
+
+.contact-card-row {
+  padding: 4px 0;
+}
+
+.contact-card-name {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.contact-card-phone {
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.5);
+}
+
+.dark .contact-card-phone {
+  color: rgba(255, 255, 255, 0.5);
+}
+
+button.contact-card-copy {
+  min-width: 0;
+  min-height: 0;
+  padding: 6px;
+  border: none;
+  border-radius: 9999px;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  color: #21c063;
+}
+
+button.contact-card-copy:hover {
+  background-color: rgba(0, 0, 0, 0.05);
+  background-image: none;
+}
+
+.dark button.contact-card-copy:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+  background-image: none;
+}
+
+.contact-card-more {
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.5);
+}
+
+.dark .contact-card-more {
+  color: rgba(255, 255, 255, 0.5);
+}

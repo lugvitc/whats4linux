@@ -1,0 +1,250 @@
+/* Chat info gallery (M5 U2): "Media, links and docs" strip and page.
+ * WhatsApp Web layout (React only has the placeholder): square media
+ * tiles, pill tabs, month headers, link and document rows. */
+
+.gallery-section > button.gallery-head {
+  margin: 0;
+}
+
+.gallery-strip {
+  padding: 0 16px 12px 16px;
+}
+
+button.gallery-tile {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  box-shadow: none;
+  background-color: #e5e7eb;
+}
+
+.dark button.gallery-tile {
+  background-color: @dark_tertiary;
+}
+
+button.gallery-tile:hover,
+button.gallery-tile:focus-visible {
+  box-shadow: inset 0 0 0 2px @accent;
+}
+
+.gallery-tile-icon {
+  color: #9ca3af;
+}
+
+.dark .gallery-tile-icon {
+  color: #6b7280;
+}
+
+.gallery-badge {
+  margin: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: rgba(0, 0, 0, 0.6);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.gallery-badge-icon {
+  color: #ffffff;
+}
+
+.gallery-inline-error {
+  padding: 4px 16px 12px 16px;
+}
+
+button.gallery-retry {
+  min-height: 0;
+  padding: 4px 14px;
+  border-radius: 999px;
+  color: #008069;
+}
+
+.dark button.gallery-retry {
+  color: @accent;
+}
+
+/* page */
+
+.gallery-page {
+  background-color: #ffffff;
+}
+
+.dark .gallery-page {
+  background-color: @dark_secondary;
+}
+
+.gallery-tabs {
+  padding: 8px 16px 12px 16px;
+}
+
+togglebutton.gallery-tab,
+button.gallery-tab {
+  min-height: 0;
+  padding: 5px 14px;
+  border: 1px solid #d1d5db;
+  border-radius: 999px;
+  background: none;
+  box-shadow: none;
+  color: #4b5563;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.dark togglebutton.gallery-tab,
+.dark button.gallery-tab {
+  border-color: @dark_tertiary;
+  color: #9ca3af;
+}
+
+togglebutton.gallery-tab:checked,
+button.gallery-tab:checked {
+  border-color: transparent;
+  background-color: @sent_bg;
+  color: #008069;
+}
+
+.dark togglebutton.gallery-tab:checked,
+.dark button.gallery-tab:checked {
+  background-color: @sent_bg_dark;
+  color: #d9fdd3;
+}
+
+.gallery-content {
+  padding: 0 16px 16px 16px;
+}
+
+.gallery-month {
+  padding: 12px 0 8px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #6b7280;
+}
+
+.dark .gallery-month {
+  color: #9ca3af;
+}
+
+flowbox.gallery-grid > flowboxchild {
+  padding: 0;
+}
+
+.gallery-empty {
+  font-size: 14px;
+}
+
+.gallery-footer {
+  padding: 8px 0 16px 0;
+}
+
+button.gallery-row {
+  min-height: 0;
+  padding: 10px 8px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  box-shadow: none;
+}
+
+button.gallery-row:hover,
+button.gallery-row:focus-visible {
+  background-color: #f3f4f6;
+}
+
+.dark button.gallery-row:hover,
+.dark button.gallery-row:focus-visible {
+  background-color: @dark_tertiary;
+}
+
+.gallery-row-lead {
+  border-radius: 8px;
+  background-color: #e5e7eb;
+}
+
+.dark .gallery-row-lead {
+  background-color: @dark_tertiary;
+}
+
+.gallery-row-icon {
+  color: #4b5563;
+}
+
+.dark .gallery-row-icon {
+  color: #9ca3af;
+}
+
+.gallery-doc-badge {
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: 8px;
+  background-color: #fee2e2;
+}
+
+.gallery-doc-badge .gallery-row-icon,
+.gallery-doc-ext {
+  color: #b91c1c;
+}
+
+.dark .gallery-doc-badge {
+  background-color: rgba(127, 29, 29, 0.35);
+}
+
+.dark .gallery-doc-badge .gallery-row-icon,
+.dark .gallery-doc-ext {
+  color: #fca5a5;
+}
+
+.gallery-doc-ext {
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.gallery-row-title {
+  font-size: 15px;
+  color: #111827;
+}
+
+.dark .gallery-row-title {
+  color: #f3f4f6;
+}
+
+.gallery-row-subtitle {
+  font-size: 13px;
+  color: #6b7280;
+}
+
+.dark .gallery-row-subtitle {
+  color: #9ca3af;
+}
+
+.gallery-row-body {
+  font-size: 13px;
+  color: #4b5563;
+}
+
+.dark .gallery-row-body {
+  color: #d1d5db;
+}
+
+/* The grid fits its tiles to the list's width (galleryGridFit): rows add
+   no padding of their own. */
+listview.gallery-list > row {
+  padding: 0;
+}
+
+/* Tiles without a picture: dimmed kind icon while loading, the
+   broken-image icon when the preview failed or expired. */
+button.gallery-tile.loading .gallery-tile-icon {
+  opacity: 0.5;
+}
+
+button.gallery-tile.failed .gallery-tile-icon {
+  color: #b91c1c;
+  opacity: 0.7;
+}
+
+.dark button.gallery-tile.failed .gallery-tile-icon {
+  color: #fca5a5;
+}
