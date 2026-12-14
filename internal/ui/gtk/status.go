@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"log"
+	"math"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/cairo"
 	"github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -50,6 +53,7 @@ func registerStatus() {
 	// duplicates for it; the EventNewMessage of status@broadcast is
 	// unfiltered (a blocked contact's status would show).
 	registerEventHandler(model.EventStatusUpdate, "status", onStatusEvent)
+	registerEventHandler(model.EventStatusViewed, "status", onStatusViewed)
 	registerEventHandler(model.EventMessageDeleted, "status", onStatusRemoved)
 	registerEventHandler(model.EventMessageRemoved, "status", onStatusRemoved)
 	registerEventHandler(model.EventLoggedOut, "status", onStatusLoggedOut)
@@ -63,19 +67,22 @@ type statusTab struct {
 	state *gtk.Label
 	list  *gtk.ListBox
 
-	groups  []model.StatusGroup // shown, newest first
-	rows    []*gtk.ListBoxRow
-	rings   []*gtk.Box // the avatar ring of each row (grey when all viewed)
-	loaded  bool       // a load finished (groups are meaningful)
-	loading bool
-	failed  bool // the last load failed
-	shown   bool
-	gen     int                // bumps per load and reset: late results are dropped
-	pending []model.Message    // live updates that arrived during a load
-	cancel  context.CancelFunc // the load in flight
-	prune   glib.SourceHandle  // minute timer while shown; 0 = none
-	now     func() time.Time   // clock (tests)
-	svc     func() model.StatusService
+	groups    []model.StatusGroup // loaded, newest first
+	display   []model.StatusGroup // Recent followed by Viewed
+	rows      []*gtk.ListBoxRow
+	headings  []*gtk.ListBoxRow
+	rings     []*gtk.Box // the avatar ring of each row (grey when all viewed)
+	ringDraws []*gtk.DrawingArea
+	loaded    bool // a load finished (groups are meaningful)
+	loading   bool
+	failed    bool // the last load failed
+	shown     bool
+	gen       int                // bumps per load and reset: late results are dropped
+	pending   []model.Message    // live updates that arrived during a load
+	cancel    context.CancelFunc // the load in flight
+	prune     glib.SourceHandle  // minute timer while shown; 0 = none
+	now       func() time.Time   // clock (tests)
+	svc       func() model.StatusService
 }
 
 func newStatusTab(h *Host) *statusTab {
@@ -94,7 +101,14 @@ func newStatusTab(h *Host) *statusTab {
 	atActivatableListBox(t.list) // AT-SPI selection opens a row (a11y_nav.go)
 	singleTabStop(t.list)        // Tab leaves the list, arrows move between rows (a11y_tabstop.go)
 	t.list.SetActivateOnSingleClick(true)
-	t.list.ConnectRowActivated(func(row *gtk.ListBoxRow) { t.activate(row.Index()) })
+	t.list.ConnectRowActivated(func(row *gtk.ListBoxRow) {
+		for i, r := range t.rows {
+			if r.Object.Native() == row.Object.Native() {
+				t.activate(i)
+				return
+			}
+		}
+	})
 
 	box := gtk.NewBox(gtk.OrientationVertical, 0)
 	box.AddCSSClass("status-tab")
@@ -262,7 +276,10 @@ func (t *statusTab) render() {
 	for _, r := range t.rows {
 		t.list.Remove(r)
 	}
-	t.rows, t.rings = nil, nil
+	for _, r := range t.headings {
+		t.list.Remove(r)
+	}
+	t.rows, t.headings, t.rings, t.ringDraws = nil, nil, nil, nil
 	switch {
 	case t.svc() == nil:
 		t.state.SetText(i18n.T(statusNoService))
@@ -275,46 +292,90 @@ func (t *statusTab) render() {
 	}
 	t.state.SetVisible(len(t.groups) == 0)
 	t.list.SetVisible(len(t.groups) > 0)
-	for _, g := range t.groups {
-		row, ring := t.newRow(g)
-		t.list.Append(row)
-		t.rows = append(t.rows, row)
-		t.rings = append(t.rings, ring)
+	viewed := statusViewedOf(t.h).ids
+	t.display = statusDisplayOrder(t.groups, viewed)
+	for _, seen := range []bool{false, true} {
+		section := false
+		for _, g := range t.display {
+			if statusAllViewed(g, viewed) != seen {
+				continue
+			}
+			if !section {
+				t.addHeading(seen)
+				section = true
+			}
+			row, ring, draw := t.newRow(g, seen)
+			t.list.Append(row)
+			t.rows = append(t.rows, row)
+			t.rings = append(t.rings, ring)
+			t.ringDraws = append(t.ringDraws, draw)
+		}
 	}
-	t.refreshSeen()
 }
 
-// refreshSeen greys the rings of the senders whose updates were all
-// viewed (in place: the rows stay).
+func (t *statusTab) addHeading(seen bool) {
+	label := "Recent"
+	if seen {
+		label = "Viewed"
+	}
+	text := gtk.NewLabel(i18n.T(label))
+	text.AddCSSClass("status-section")
+	text.SetXAlign(0)
+	row := gtk.NewListBoxRow()
+	row.AddCSSClass("status-heading")
+	row.SetSelectable(false)
+	row.SetActivatable(false)
+	row.SetChild(text)
+	t.list.Append(row)
+	t.headings = append(t.headings, row)
+}
+
+// refreshSeen moves a fully viewed sender to Viewed and redraws its ring.
 func (t *statusTab) refreshSeen() {
 	viewed := statusViewedOf(t.h).ids
 	for i, ring := range t.rings {
-		setClass(&ring.Widget, "seen", i < len(t.groups) && statusAllViewed(t.groups[i], viewed))
+		seen := i < len(t.display) && statusAllViewed(t.display[i], viewed)
+		if ring.HasCSSClass("seen") != seen {
+			t.render()
+			return
+		}
+		t.ringDraws[i].QueueDraw()
 	}
 }
 
-// newRow is one sender: avatar in a green ring, name, "3 updates".
-func (t *statusTab) newRow(g model.StatusGroup) (*gtk.ListBoxRow, *gtk.Box) {
+// newRow is one sender: avatar with one ring segment per update and upload time.
+func (t *statusTab) newRow(g model.StatusGroup, seen bool) (*gtk.ListBoxRow, *gtk.Box, *gtk.DrawingArea) {
 	av := NewAvatar(t.h.Context(), g.SenderID, g.Name, statusAvatarSize)
 	ring := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	ring.AddCSSClass("status-ring")
+	setClass(&ring.Widget, "seen", seen)
 	ring.SetSizeRequest(statusRingSize, statusRingSize)
 	ring.SetHAlign(gtk.AlignCenter)
 	ring.SetVAlign(gtk.AlignCenter)
-	ring.Append(av.Root)
+	canvas := gtk.NewDrawingArea()
+	canvas.SetContentWidth(statusRingSize)
+	canvas.SetContentHeight(statusRingSize)
+	canvas.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
+		statusRingDraw(cr, w, h, len(g.Updates), ring.Color())
+	})
+	layer := gtk.NewOverlay()
+	layer.SetChild(canvas)
+	layer.AddOverlay(av.Root)
+	ring.Append(layer)
 
 	name := gtk.NewLabel(g.Name)
 	name.AddCSSClass("status-name")
 	name.SetXAlign(0)
 	name.SetEllipsize(pango.EllipsizeEnd)
-	count := gtk.NewLabel(view.StatusCountLabel(len(g.Updates)))
-	count.AddCSSClass("status-count")
-	count.SetXAlign(0)
+	now := t.now()
+	when := gtk.NewLabel(view.VoteTimeLabel(g.LastAt.In(now.Location()), now))
+	when.AddCSSClass("status-time")
+	when.SetXAlign(0)
 	text := gtk.NewBox(gtk.OrientationVertical, 2)
 	text.SetHExpand(true)
 	text.SetVAlign(gtk.AlignCenter)
 	text.Append(name)
-	text.Append(count)
+	text.Append(when)
 
 	box := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	box.AddCSSClass("status-row")
@@ -323,25 +384,44 @@ func (t *statusTab) newRow(g model.StatusGroup) (*gtk.ListBoxRow, *gtk.Box) {
 	row := gtk.NewListBoxRow()
 	row.SetChild(box)
 	row.SetTooltipText(g.Name)
-	settingsA11yLabelC(row, joinNonEmpty(", ", g.Name, count.Text())) // the row is what AT sees
-	return row, ring
+	settingsA11yLabelC(row, joinNonEmpty(", ", g.Name, when.Text())) // the row is what AT sees
+	return row, ring, canvas
+}
+
+func statusRingDraw(cr *cairo.Context, w, h, n int, color *gdk.RGBA) {
+	if n < 1 {
+		return
+	}
+	cr.SetSourceRGBA(float64(color.Red()), float64(color.Green()), float64(color.Blue()), float64(color.Alpha()))
+	cr.SetLineWidth(2.5)
+	radius := math.Min(float64(w), float64(h))/2 - 1.5
+	step := 2 * math.Pi / float64(n)
+	gap := 0.0
+	if n > 1 {
+		gap = math.Min(0.13, step/4)
+	}
+	for i := 0; i < n; i++ {
+		start := -math.Pi/2 + float64(i)*step + gap/2
+		cr.Arc(float64(w)/2, float64(h)/2, radius, start, start+step-gap)
+		cr.Stroke()
+	}
 }
 
 // activate opens the story viewer of row i; closing it gives the focus
 // back to that sender's row (rows may have been rebuilt meanwhile).
 func (t *statusTab) activate(i int) {
-	if i < 0 || i >= len(t.groups) {
+	if i < 0 || i >= len(t.display) {
 		return
 	}
-	sender := t.groups[i].SenderID
-	if v := openStoryViewer(t.h, t.groups[i]); v != nil {
+	sender := t.display[i].SenderID
+	if v := openStoryViewer(t.h, t.display[i]); v != nil {
 		v.restore = func() { t.focusSender(sender) }
 	}
 }
 
 // focusSender focuses the row of sender, if it is still listed and shown.
 func (t *statusTab) focusSender(sender string) {
-	for i, g := range t.groups {
+	for i, g := range t.display {
 		if g.SenderID == sender && i < len(t.rows) && t.rows[i].Mapped() {
 			t.rows[i].GrabFocus()
 			return
@@ -372,6 +452,19 @@ func onStatusEvent(h *Host, ev model.Event) {
 	}
 	if t := statusTabOf(h); t != nil {
 		t.merge(m)
+	}
+}
+
+func onStatusViewed(h *Host, ev model.Event) {
+	set := statusViewedOf(h)
+	for _, id := range ev.MessageIDs {
+		if id != "" {
+			set.ids[id] = true
+			set.reported[id] = true
+		}
+	}
+	if t := statusTabOf(h); t != nil {
+		t.refreshSeen()
 	}
 }
 

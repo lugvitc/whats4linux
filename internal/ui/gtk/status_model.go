@@ -138,6 +138,19 @@ func statusAllViewed(g model.StatusGroup, viewed map[string]bool) bool {
 	return true
 }
 
+// statusDisplayOrder keeps each section in newest-first order.
+func statusDisplayOrder(gs []model.StatusGroup, viewed map[string]bool) []model.StatusGroup {
+	out := make([]model.StatusGroup, 0, len(gs))
+	for _, seen := range []bool{false, true} {
+		for _, g := range gs {
+			if statusAllViewed(g, viewed) == seen {
+				out = append(out, g)
+			}
+		}
+	}
+	return out
+}
+
 // removeStatusUpdates drops the updates with the given IDs (revoked
 // statuses) and groups left empty; changed reports whether any went. gs
 // is never modified.

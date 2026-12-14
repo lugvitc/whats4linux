@@ -292,6 +292,10 @@ func (b *Backend) handleReceipt(v *events.Receipt) {
 	handled := b.runReceiptHooks(v)
 	chat := b.canon(v.Chat).String()
 	if readElsewhere(v) {
+		if chat == model.StatusBroadcastJID {
+			b.statusReadElsewhere(v.MessageIDs)
+			return
+		}
 		// Read on another of our devices: the chat is no longer unread here
 		// (nor marked unread; that device syncs the mark itself).
 		if err := b.clearUnread(chat); err != nil {

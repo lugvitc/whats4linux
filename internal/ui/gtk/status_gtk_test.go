@@ -19,6 +19,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/fake"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // statusStub is a backend with a scripted StatusService.
@@ -80,6 +81,33 @@ func rowTexts(tab *statusTab) [][]string {
 	return out
 }
 
+func TestStatusSectionsAndLinkedView(t *testing.T) {
+	testUI(t)
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.Local)
+	stub := &statusStub{sidebarBackend: newSidebarBackend(), updates: func(context.Context) ([]model.StatusGroup, error) { return nil, nil }}
+	h, _ := loneHost(stub)
+	tab := newStatusTab(h)
+	tab.now = func() time.Time { return now }
+	tab.groups = []model.StatusGroup{
+		{SenderID: "a", Name: "Ann", LastAt: now.Add(-time.Hour), Updates: []model.Message{{ID: "a1"}}},
+		{SenderID: "b", Name: "Bo", LastAt: now.Add(-2 * time.Hour), Updates: []model.Message{{ID: "b1"}, {ID: "b2"}}, Viewed: []string{"b1", "b2"}},
+		{SenderID: "c", Name: "Cy", LastAt: now.Add(-25 * time.Hour), Updates: []model.Message{{ID: "c1"}}},
+	}
+	tab.loaded = true
+	tab.render()
+	if len(tab.headings) != 2 || !slices.Equal([]string{tab.display[0].SenderID, tab.display[1].SenderID, tab.display[2].SenderID}, []string{"a", "c", "b"}) {
+		t.Fatalf("sections: headings %d, order %+v", len(tab.headings), tab.display)
+	}
+	if got := rowTexts(tab); !slices.Equal(got[0], []string{"Ann", "Today at 09:00"}) || !slices.Equal(got[1], []string{"Cy", "Yesterday at 09:00"}) || !tab.rings[2].HasCSSClass("seen") {
+		t.Fatalf("rows %v, viewed ring %v", got, tab.rings[2].HasCSSClass("seen"))
+	}
+	statusViewedOf(h).ids["a1"] = true
+	tab.refreshSeen()
+	if tab.display[0].SenderID != "c" || !tab.rings[1].HasCSSClass("seen") || len(tab.headings) != 2 {
+		t.Fatalf("viewed row did not move: %+v", tab.display)
+	}
+}
+
 func TestStatusTabStates(t *testing.T) {
 	testUI(t)
 	now := time.Now()
@@ -128,7 +156,7 @@ func TestStatusTabStates(t *testing.T) {
 	drainUntil(t, q, func() bool { return tab.loaded })
 	// c1 is 25 h old: pruned; d1 merged first.
 	got := rowTexts(tab)
-	want := [][]string{{"Dee", "1 update"}, {"Ann", "1 update"}, {"Bo", "2 updates"}}
+	want := [][]string{{"Dee", view.VoteTimeLabel(now, tab.now())}, {"Ann", view.VoteTimeLabel(now.Add(-time.Hour), tab.now())}, {"Bo", view.VoteTimeLabel(now.Add(-2*time.Hour), tab.now())}}
 	if !slices.EqualFunc(got, want, slices.Equal[[]string]) || tab.state.Visible() || !tab.list.Visible() {
 		t.Fatalf("rows %v", got)
 	}
@@ -148,7 +176,7 @@ func TestStatusTabStates(t *testing.T) {
 	}
 	b3 := stMsgAt("b3", "b@s.whatsapp.net", now)
 	onStatusEventTab(tab, model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID, Message: &b3})
-	if got := rowTexts(tab); !slices.Equal(got[0], []string{"Bo", "3 updates"}) {
+	if got := rowTexts(tab); !slices.Equal(got[0], []string{"Bo", view.VoteTimeLabel(now, tab.now())}) {
 		t.Fatalf("after b3 %v", got)
 	}
 	// Revoked updates disappear.
@@ -160,7 +188,7 @@ func TestStatusTabStates(t *testing.T) {
 	// Minute pruning.
 	tab.now = func() time.Time { return now.Add(21*time.Hour + 30*time.Minute) }
 	tab.pruneNow() // Bo's b1 (3 h old) expires
-	if got := rowTexts(tab); !slices.Equal(got[0], []string{"Bo", "2 updates"}) {
+	if got := rowTexts(tab); !slices.Equal(got[0], []string{"Bo", view.VoteTimeLabel(now, tab.now())}) {
 		t.Fatalf("after prune %v", got)
 	}
 	tab.pruneNow() // nothing more
@@ -280,7 +308,7 @@ func TestStatusTab(t *testing.T) {
 		uiStep{"loaded", func(u *ui) bool { return tab.loaded && !tab.loading }},
 		uiStep{"rows", func(u *ui) bool {
 			got := rowTexts(tab)
-			want := [][]string{{"Maya Kapoor", "1 update"}, {"Jonah Reed", "1 update"}, {"Sofia Lindqvist", "2 updates"}}
+			want := [][]string{{"Maya Kapoor", view.VoteTimeLabel(tab.groups[0].LastAt, tab.now())}, {"Jonah Reed", view.VoteTimeLabel(tab.groups[1].LastAt, tab.now())}, {"Sofia Lindqvist", view.VoteTimeLabel(tab.groups[2].LastAt, tab.now())}}
 			if !slices.EqualFunc(got, want, slices.Equal[[]string]) {
 				failf("rows %v", got)
 			}
@@ -292,7 +320,7 @@ func TestStatusTab(t *testing.T) {
 			m.SenderName = "Live Sender"
 			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID, Message: &m})
 			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID, Message: &m})
-			if got := rowTexts(tab); len(got) != 4 || !slices.Equal(got[0], []string{"Live Sender", "1 update"}) {
+			if got := rowTexts(tab); len(got) != 4 || !slices.Equal(got[0], []string{"Live Sender", view.VoteTimeLabel(m.At, tab.now())}) {
 				failf("live %v", got)
 			}
 			// A sender the backend filters (blocked) only reaches the
@@ -454,7 +482,17 @@ func TestStatusViewerModal(t *testing.T) {
 }
 
 // ringSeen reports whether row i's ring is grey.
-func ringSeen(tab *statusTab, i int) bool { return tab.rings[i].HasCSSClass("seen") }
+func ringSeen(tab *statusTab, i int) bool {
+	if i >= len(tab.groups) {
+		return false
+	}
+	for j, g := range tab.display {
+		if g.SenderID == tab.groups[i].SenderID {
+			return tab.rings[j].HasCSSClass("seen")
+		}
+	}
+	return false
+}
 
 // Viewing marks updates seen: one backend call per displayed update, the
 // ring greys when all of a sender's updates are seen (from this session
