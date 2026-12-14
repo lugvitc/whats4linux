@@ -124,10 +124,13 @@ func newRowLabel(class string) *gtk.Label {
 // bind shows chat in the row; archivedTag shows the "Archived" tag.
 func (r *chatRow) bind(chat model.Chat, selected, archivedTag bool, now time.Time) {
 	r.id = chat.ID
-	if r.avatarID != chat.ID || r.avatarName != chat.Name {
+	if r.avatarID != chat.ID {
 		r.avatarID, r.avatarName = chat.ID, chat.Name
 		r.avatar.Update(chat.ID, chat.Name)
 		gtk.BaseWidget(r.avatar.Root).SetVisible(true)
+	} else if r.avatarName != chat.Name {
+		r.avatarName = chat.Name
+		r.avatar.UpdateName(chat.Name)
 	}
 	r.name.SetText(chat.Name)
 	r.time.SetText(view.ChatTimeLabel(chat.LastAt, now))
