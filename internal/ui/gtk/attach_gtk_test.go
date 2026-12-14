@@ -126,13 +126,13 @@ func TestFileDialogStages(t *testing.T) {
 	t.Cleanup(func() { attachChooseFile = prev })
 	var asked []bool
 	pick, chosen := img, true
-	attachChooseFile = func(h *Host, document bool, cb func(*gio.File)) {
+	attachChooseFile = func(h *Host, document bool, cb func([]*gio.File)) {
 		asked = append(asked, document)
 		if !chosen {
 			cb(nil)
 			return
 		}
-		cb(gfiles(pick)[0])
+		cb(gfiles(pick))
 	}
 	e.v.Open(chatA)
 	click := func(id string) {
@@ -143,30 +143,26 @@ func TestFileDialogStages(t *testing.T) {
 		}
 	}
 	click("photos")
-	pumpUntil(t, "staged", func() bool { _, ok := e.staged(); return ok })
-	it, _ := e.staged()
-	if it.Att.Kind != model.KindImage || it.Att.Path != img || !slices.Equal(asked, []bool{false}) {
-		t.Fatalf("staged %+v asked %v", it, asked)
+	pumpUntil(t, "batch", func() bool { b := attachmentBatchOf(e.h).cur; return b != nil && len(b.files) == 1 })
+	b := attachmentBatchOf(e.h).cur
+	if b.files[0].item.Att.Kind != model.KindImage || b.files[0].item.Att.Path != img ||
+		b.count.Text() != "1" || !slices.Equal(asked, []bool{false}) {
+		t.Fatalf("batch %+v asked %v", b.files, asked)
 	}
-	if !e.v.input.send.Sensitive() {
-		t.Fatal("Send disabled with a staged attachment")
-	}
-	p := e.ctl().preview
-	pumpUntil(t, "thumbnail", func() bool { return p.thumbOK })
-	if !p.root.Visible() || !p.thumbBox.Visible() || p.emoji.Visible() || p.name.Text() != "photo.png" {
-		t.Fatal("card does not show the picture")
+	if e.ctl().preview.root.Visible() {
+		t.Fatal("old preview card still shown")
 	}
 	click("document")
-	pumpUntil(t, "document", func() bool { it, _ := e.staged(); return it.Att.Kind == model.KindDocument })
-	if p.thumbBox.Visible() || !p.emoji.Visible() || p.emoji.Text() != "📄" || p.size.Text() == "" || !p.remove.Visible() {
-		t.Fatal("document card")
+	pumpUntil(t, "document", func() bool { return len(b.files) == 2 })
+	if b.files[1].item.Att.Kind != model.KindDocument || b.count.Text() != "2" {
+		t.Fatal("document was not added to the batch")
 	}
 	// Cancelled: nothing changes; a non-local pick toasts.
 	chosen = false
 	click("photos")
 	pumpFor(50 * time.Millisecond)
-	if it, _ := e.staged(); it.Att.Kind != model.KindDocument {
-		t.Fatal("cancel changed the staged item")
+	if len(b.files) != 2 {
+		t.Fatal("cancel changed the batch")
 	}
 	pick, chosen = "", true
 	click("photos")
@@ -174,11 +170,75 @@ func TestFileDialogStages(t *testing.T) {
 	if e.toasts[0] != "Only local files can be attached" {
 		t.Fatalf("toast %q", e.toasts[0])
 	}
-	// ✕ removes it.
-	p.remove.Emit("clicked")
-	if _, ok := e.staged(); ok || p.root.Visible() || e.v.input.send.Sensitive() {
-		t.Fatal("remove")
+	b.closedByHost() // this isolated ChatView has no full-page host
+}
+
+func TestAttachmentBatchCaptionsAndSend(t *testing.T) {
+	testUI(t)
+	e := newAttachEnv(t, true)
+	e.v.Open(chatA)
+	dir := t.TempDir()
+	first := writeFile(t, dir, "one.png", pngBytes(t, 3, 3))
+	second := writeFile(t, dir, "two.png", pngBytes(t, 3, 3))
+	openAttachmentBatch(e.ctl(), chatA.ID, []stagedItem{
+		imageItem(first, false), imageItem(second, false),
+	})
+	b := attachmentBatchOf(e.h).cur
+	if b == nil || len(b.files) != 2 || b.count.Text() != "2" {
+		t.Fatal("batch preview missing files")
 	}
+	if b.send != e.v.input.send {
+		t.Fatal("batch did not reuse the chat send button")
+	}
+	b.selected = 0
+	b.render()
+	b.caption.SetText("first caption")
+	b.selected = 1
+	b.render()
+	b.caption.SetText("second caption")
+	b.selected = 0
+	b.render()
+	if b.caption.Text() != "first caption" {
+		t.Fatal("caption did not follow its file")
+	}
+	if !b.key(gdk.KEY_Return, 0) {
+		t.Fatal("Enter did not send attachments")
+	}
+	pumpUntil(t, "batch send", func() bool { return len(e.b.all()) == 2 && !b.sending })
+	sends := e.b.all()
+	if sends[0].att.Path != first || sends[0].att.Caption != "first caption" ||
+		sends[1].att.Path != second || sends[1].att.Caption != "second caption" {
+		t.Fatalf("sends %+v", sends)
+	}
+	b.closedByHost()
+}
+
+func TestAttachmentBatchPasteAddsFiles(t *testing.T) {
+	e := newAttachEnv(t, true)
+	e.v.Open(chatA)
+	dir := t.TempDir()
+	first := writeFile(t, dir, "first.png", pngBytes(t, 2, 2))
+	doc := writeFile(t, dir, "notes.pdf", []byte("%PDF-1.4\n"))
+	openAttachmentBatch(e.ctl(), chatA.ID, []stagedItem{imageItem(first, false)})
+	b := attachmentBatchOf(e.h).cur
+	clip := b.root.Clipboard()
+	clip.SetContent(gdk.NewContentProviderForValue(textureValue(memTexture(2, 2, [4]byte{255, 0, 0, 255}))))
+	if !attachPaste(e.h, clip) {
+		t.Fatal("image paste ignored")
+	}
+	pumpUntil(t, "pasted image added", func() bool { return len(b.files) == 2 })
+	if !b.files[1].item.Temp {
+		t.Fatal("pasted image missing from batch")
+	}
+	clip.SetContent(gdk.NewContentProviderForBytes("text/uri-list", glibv2.NewBytes([]byte(gio.NewFileForPath(doc).URI()+"\r\n"))))
+	if !attachPaste(e.h, clip) {
+		t.Fatal("file paste ignored")
+	}
+	pumpUntil(t, "pasted file added", func() bool { return len(b.files) == 3 })
+	if b.files[2].item.Att.Path != doc {
+		t.Fatal("pasted file missing from batch")
+	}
+	b.close()
 }
 
 // memTexture is a w×h texture of one premultiplied colour.
@@ -335,13 +395,18 @@ func TestDropRules(t *testing.T) {
 	if it, _ := e.staged(); it.Att.Kind != model.KindDocument || it.Att.FileName != "b.pdf" {
 		t.Fatalf("pdf %+v", it.Att)
 	}
-	// Several: the first sendable one, with a toast.
+	// Several: all valid files open together, while the folder is reported.
 	attachDropFiles(e.h, gfiles(sub, img, pdf))
-	pumpUntil(t, "img", func() bool { it, _ := e.staged(); return it.Att.Path == img })
+	pumpUntil(t, "batch", func() bool { b := attachmentBatchOf(e.h).cur; return b != nil && len(b.files) == 3 })
+	b := attachmentBatchOf(e.h).cur
+	if b.files[0].item.Att.Path != pdf || b.files[1].item.Att.Path != img || b.files[2].item.Att.Path != pdf {
+		t.Fatalf("batch files: %+v", b.files)
+	}
+	b.closedByHost() // this isolated ChatView has no full-page host
 	// A folder alone.
 	attachDropFiles(e.h, gfiles(sub))
 	pumpUntil(t, "folder toast", func() bool { return len(e.toasts) == 2 })
-	if !slices.Equal(e.toasts, []string{"Only one file can be attached at a time", "Folders can't be sent"}) {
+	if !slices.Equal(e.toasts, []string{"Folders can't be sent", "Folders can't be sent"}) {
 		t.Fatalf("toasts %v", e.toasts)
 	}
 	if attachDropFiles(e.h, nil) {

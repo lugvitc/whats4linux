@@ -37,11 +37,27 @@ func attachPasteStartup(h *Host) {
 	if v == nil {
 		return
 	}
+	if win := h.Window(); win != nil {
+		keys := gtk.NewEventControllerKey()
+		keys.SetPropagationPhase(gtk.PhaseCapture)
+		keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
+			if !attachPasteShortcut(keyval, state) || h.chatCovered() {
+				return false
+			}
+			return attachPaste(h, win.Clipboard())
+		})
+		win.AddController(keys)
+	}
 	v.ConnectPasteClipboard(func() {
 		if attachPaste(h, attachClipboardOf(v)) {
 			v.StopEmission("paste-clipboard")
 		}
 	})
+}
+
+func attachPasteShortcut(keyval uint, state gdk.ModifierType) bool {
+	return ((keyval == gdk.KEY_v || keyval == gdk.KEY_V) && state&gdk.ControlMask != 0 && state&gdk.ShiftMask == 0) ||
+		(keyval == gdk.KEY_Insert && state&gdk.ShiftMask != 0)
 }
 
 // attachClipboardOf is the clipboard a paste reads (a seam for tests).
@@ -103,7 +119,11 @@ func attachPrefetchText(h *Host, clip *gdk.Clipboard) (insert func()) {
 	read, wanted := false, false
 	put := func() {
 		if read && wanted && text != "" {
-			h.ComposerInsert(text)
+			if b := attachmentBatchOf(h).cur; b != nil && !b.closed && !b.sending {
+				b.caption.SetText(b.caption.Text() + text)
+			} else {
+				h.ComposerInsert(text)
+			}
 			text = ""
 		}
 	}

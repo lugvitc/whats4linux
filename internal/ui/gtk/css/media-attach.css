@@ -99,3 +99,83 @@ button.attach-remove.attach-thumb-remove:hover {
   outline: 2px dashed #25d366;
   outline-offset: -6px;
 }
+
+.attach-batch {
+  background: #f7f8fa;
+  color: #202c33;
+}
+
+.dark .attach-batch {
+  background: #151717;
+  color: #e9edef;
+}
+
+.attach-batch-header {
+  padding: 10px 18px;
+  border-bottom: 1px solid alpha(currentColor, .12);
+}
+
+.attach-batch-preview {
+  padding: 24px;
+}
+
+.attach-batch-file {
+  font-size: 18px;
+}
+
+.attach-batch-caption {
+  margin: 0 16px 14px;
+  min-height: 46px;
+  border-radius: 9px;
+  background: alpha(currentColor, .07);
+}
+
+.attach-batch-footer {
+  padding: 14px 18px;
+  border-top: 1px solid alpha(currentColor, .12);
+}
+
+button.attach-batch-tile {
+  min-width: 58px;
+  min-height: 58px;
+  padding: 2px;
+  border: 1px solid alpha(currentColor, .15);
+  border-radius: 6px;
+  background: transparent;
+}
+
+button.attach-batch-tile.selected {
+  border: 3px solid #25d366;
+}
+
+button.attach-batch-tile-remove {
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #303638;
+  color: #fff;
+  font-size: 14px;
+  opacity: 0;
+}
+
+.attach-batch-tile-wrap:hover button.attach-batch-tile-remove {
+  opacity: 1;
+}
+
+.attach-batch-send-wrap {
+  min-width: 48px;
+  min-height: 48px;
+}
+
+.attach-batch-count {
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  background: #fff;
+  color: #202c33;
+  font-size: 12px;
+  font-weight: bold;
+}

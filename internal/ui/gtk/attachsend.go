@@ -197,6 +197,11 @@ func (c *attachCtl) SetChat(chatID string) {
 	if chatID == c.open {
 		return
 	}
+	if c.h != nil && c.h.u != nil {
+		if b := attachmentBatchOf(c.h).cur; b != nil && b.chatID == c.open {
+			b.close()
+		}
+	}
 	if st := c.states[c.open]; st != nil && !st.Sending() {
 		c.drop(st.Remove())
 		delete(c.states, c.open)
@@ -217,6 +222,11 @@ func (c *attachCtl) CanStage(chatID string) bool {
 	if !c.accepts(chatID) {
 		return false
 	}
+	if c.h != nil {
+		if b := attachmentBatchOf(c.h).cur; b != nil && !b.closed && b.chatID == chatID && b.sending {
+			return false
+		}
+	}
 	st := c.states[chatID]
 	return st == nil || !st.Sending()
 }
@@ -232,6 +242,22 @@ func (c *attachCtl) Stage(chatID string, it stagedItem) bool {
 	if !c.accepts(chatID) {
 		c.drop(tempOf(it))
 		return false
+	}
+	if c.h != nil {
+		if b := attachmentBatchOf(c.h).cur; b != nil && !b.closed && b.chatID == chatID {
+			if b.sending {
+				c.drop(tempOf(it))
+				return false
+			}
+			b.files = append(b.files, batchFile{item: it})
+			b.selected = len(b.files) - 1
+			b.render()
+			return true
+		}
+		if c.h.u != nil {
+			openAttachmentBatch(c, chatID, []stagedItem{it})
+			return true
+		}
 	}
 	st := c.states[chatID]
 	if st == nil {
@@ -407,6 +433,11 @@ func sendMediaErrorText(err error) string {
 // only then (sendDone), never while the upload may still read it.
 func (c *attachCtl) Reset() {
 	c.gen++
+	if c.h != nil {
+		if b := attachmentBatchOf(c.h).cur; b != nil {
+			b.close()
+		}
+	}
 	for id, st := range c.states {
 		c.drop(st.Remove()) // "" while sending
 		delete(c.states, id)
@@ -415,9 +446,9 @@ func (c *attachCtl) Reset() {
 	c.changed()
 }
 
-// StagePaths sniffs paths off the main thread and stages the first one
-// that can be sent in chatID: as a document when asDocument, else by its
-// mime (classifyAttachment). Several paths toast that only one is taken.
+// StagePaths sniffs paths off the main thread and stages valid files in
+// chatID: as documents when asDocument, else by MIME. Multiple files
+// open the batch editor.
 func (c *attachCtl) StagePaths(chatID string, paths []string, asDocument bool) {
 	c.stageResolvedOr(chatID, func() []string { return paths }, asDocument, nil)
 }
@@ -427,6 +458,12 @@ func (c *attachCtl) StagePaths(chatID string, paths []string, asDocument bool) {
 // so it never runs on the main thread. "" paths are non-local files.
 func (c *attachCtl) StageResolved(chatID string, resolve func() []string, asDocument bool) {
 	c.stageResolvedOr(chatID, resolve, asDocument, nil)
+}
+
+// StageResolvedBatch opens the full attachment editor even for one picked
+// file, so more files can be added with the + tile before sending.
+func (c *attachCtl) StageResolvedBatch(chatID string, resolve func() []string, asDocument bool) {
+	c.stageResolvedWithMode(chatID, resolve, asDocument, nil, true)
 }
 
 // gfilePaths resolves files' local paths ("" for a non-local file). It
@@ -447,6 +484,10 @@ func gfilePaths(files []*gio.File) []string {
 // noLocal is set, noLocal runs on the main thread instead of the error
 // toast (a pasted list of links becomes text).
 func (c *attachCtl) stageResolvedOr(chatID string, resolve func() []string, asDocument bool, noLocal func()) {
+	c.stageResolvedWithMode(chatID, resolve, asDocument, noLocal, false)
+}
+
+func (c *attachCtl) stageResolvedWithMode(chatID string, resolve func() []string, asDocument bool, noLocal func(), forceBatch bool) {
 	if resolve == nil {
 		return
 	}
@@ -460,8 +501,18 @@ func (c *attachCtl) stageResolvedOr(chatID string, resolve func() []string, asDo
 	c.deps.run(func() {
 		paths := resolve()
 		local := slices.ContainsFunc(paths, func(p string) bool { return p != "" })
-		several := len(paths) > 1
-		cand, err := pickFirstAttachable(paths)
+		items := make([]stagedItem, 0, len(paths))
+		var firstErr error
+		for _, path := range paths {
+			mime, size, err := sniffFile(path)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			items = append(items, fileItem(attachCandidate{Path: path, Mime: mime, Size: size}, asDocument))
+		}
 		c.deps.post(func() {
 			if gen != c.gen {
 				return
@@ -470,14 +521,22 @@ func (c *attachCtl) stageResolvedOr(chatID string, resolve func() []string, asDo
 				noLocal()
 				return
 			}
-			if err != nil {
-				c.deps.toast(attachErrorText(err))
+			if len(items) == 0 {
+				c.deps.toast(attachErrorText(firstErr))
 				return
 			}
-			if several {
-				c.deps.toast(i18n.T("Only one file can be attached at a time"))
+			if firstErr != nil {
+				c.deps.toast(attachErrorText(firstErr))
 			}
-			c.Stage(chatID, fileItem(cand, asDocument))
+			if c.h == nil || c.preview == nil {
+				c.Stage(chatID, items[0]) // controller-only tests have no page host
+				return
+			}
+			if len(items) == 1 && !forceBatch && c.h.u == nil && attachmentBatchOf(c.h).cur == nil {
+				c.Stage(chatID, items[0])
+				return
+			}
+			openAttachmentBatch(c, chatID, items)
 		})
 	})
 }

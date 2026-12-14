@@ -409,14 +409,14 @@ func TestAttachStagePaths(t *testing.T) {
 	if !ok || it.Att.Kind != model.KindImage || it.Att.Mime != "image/png" || it.Name != "photo.png" || it.Temp || it.Att.FileName != "" {
 		t.Fatalf("staged %+v", it)
 	}
-	// As document; several files → the first sendable one + a toast.
+	// Controller-only staging has no page host; it keeps the first valid file.
 	a.ctl.StagePaths(chatX, []string{sub, img, pdf}, true)
 	a.runOne(t)
 	it, _, _, _ = a.ctl.Staged(chatX)
 	if it.Att.Kind != model.KindDocument || it.Att.FileName != "photo.png" || it.Att.Path != img {
 		t.Fatalf("document %+v", it.Att)
 	}
-	if !slices.Equal(a.toasts, []string{"Only one file can be attached at a time"}) {
+	if !slices.Equal(a.toasts, []string{"Folders can't be sent"}) {
 		t.Fatalf("toasts %v", a.toasts)
 	}
 	// Errors toast and keep the staged item.

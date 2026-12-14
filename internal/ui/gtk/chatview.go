@@ -40,7 +40,10 @@ const (
 // ChatView shows the open conversation: header, message history and
 // composer. Main-thread only.
 type ChatView struct {
-	Root gtk.Widgetter
+	Root        gtk.Widgetter
+	rootBox     *gtk.Box
+	batchRoot   *gtk.Box
+	batchHidden []batchHiddenWidget
 
 	c   *Context
 	ctl *chatController
@@ -105,6 +108,46 @@ type ChatView struct {
 	pending map[string]*pendingSend // held sends in flight, by chat (sendflow.go)
 }
 
+type batchHiddenWidget struct {
+	widget  gtk.Widgetter
+	visible bool
+}
+
+// showAttachmentBatch replaces the chat body while keeping its header.
+func (v *ChatView) showAttachmentBatch(body *gtk.Box) {
+	if v == nil || v.rootBox == nil || body == nil {
+		return
+	}
+	if v.batchRoot != nil {
+		v.hideAttachmentBatch(v.batchRoot)
+	}
+	v.batchRoot = body
+	v.batchHidden = nil
+	first := true
+	for child := v.rootBox.FirstChild(); child != nil; child = gtk.BaseWidget(child).NextSibling() {
+		if first {
+			first = false
+			continue
+		} // chat header
+		w := gtk.BaseWidget(child)
+		v.batchHidden = append(v.batchHidden, batchHiddenWidget{widget: child, visible: w.Visible()})
+		w.SetVisible(false)
+	}
+	v.rootBox.Append(body)
+}
+
+func (v *ChatView) hideAttachmentBatch(body *gtk.Box) {
+	if v == nil || v.batchRoot != body {
+		return
+	}
+	v.rootBox.Remove(body)
+	v.batchRoot = nil
+	for _, hidden := range v.batchHidden {
+		gtk.BaseWidget(hidden.widget).SetVisible(hidden.visible)
+	}
+	v.batchHidden = nil
+}
+
 // NewChatView creates the conversation pane.
 func NewChatView(c *Context) *ChatView {
 	v := &ChatView{
@@ -141,6 +184,7 @@ func NewChatView(c *Context) *ChatView {
 	root.Append(v.input.root)
 
 	v.Root = root
+	v.rootBox = root
 	return v
 }
 
