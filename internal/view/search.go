@@ -11,7 +11,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-// In-chat message search helpers (docs/plans/2026-12-13-port-message-search.md §3.5).
+// In-chat message search helpers.
 
 const (
 	// SnippetRunes is the default length of a search result snippet.

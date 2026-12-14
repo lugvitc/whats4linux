@@ -117,8 +117,7 @@ Before submitting a pull request, ensure:
     - Message pagination
 - No unnecessary debug logs are left behind
 
-New code comes with unit tests. The manual checklist for a real account is
-[`docs/verification/m2-checklist.md`](docs/verification/m2-checklist.md).
+New code comes with unit tests.
 
 ### Profiling memory and CPU
 

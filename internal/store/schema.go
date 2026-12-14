@@ -4,10 +4,10 @@ package store
 // written by a newer schema and upgrades older ones with migrations.
 const schemaVersion = 7
 
-// schemaSQL is the version 1 data.db schema (docs/specs/2026-12-11-gtk-rewrite-design.md,
-// "Storage schema"). Message-scoped auxiliary tables keep the columns of their
-// predecessors in internal/query, re-keyed on (chat_jid, message_id) with
-// cascading foreign keys so deletes and LID->PN merges carry child rows.
+// schemaSQL is the version 1 data.db schema. Message-scoped auxiliary tables
+// keep the columns of their predecessors in internal/query, re-keyed on
+// (chat_jid, message_id) with cascading foreign keys so deletes and LID->PN
+// merges carry child rows.
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS chats (
   jid TEXT PRIMARY KEY, kind INTEGER NOT NULL,

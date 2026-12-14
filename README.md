@@ -311,12 +311,6 @@ go test ./internal/ui/gtk/          # GTK display tests (need a Wayland/X11 disp
 - `W4L_SHOTS_DIR=<dir> go test ./internal/ui/gtk/ -run TestSidebarShots`
   writes a screenshot gallery of interactive states (menus, mention popup).
 - `--css-dev <dir>` loads the CSS from a directory and live-reloads it.
-- Before a release, follow the manual checklist with a real account:
-  [`docs/verification/m2-checklist.md`](docs/verification/m2-checklist.md).
-- Chat info and groups (milestone 5):
-  [`docs/verification/m5-checklist.md`](docs/verification/m5-checklist.md).
-- Polls, contact sharing, calls and settings (milestone 6):
-  [`docs/verification/m6-checklist.md`](docs/verification/m6-checklist.md).
 
 ---
 

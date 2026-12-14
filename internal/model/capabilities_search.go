@@ -10,7 +10,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// In-chat message search (docs/plans/2026-12-13-port-message-search.md).
+// In-chat message search.
 
 const (
 	// MaxSearchResults caps the hits of one search (newest first).

@@ -12,8 +12,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 )
 
-// In-chat message search and history windows
-// (docs/plans/2026-12-13-port-message-search.md). Privacy: search terms,
+// In-chat message search and history windows. Privacy: search terms,
 // message texts and resolved names are never logged.
 
 var (

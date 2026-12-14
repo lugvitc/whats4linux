@@ -16,10 +16,9 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// In-chat message search (docs/plans/2026-12-13-port-message-search.md
-// §3.7; master #134 ChatSearch.tsx): a header button and Ctrl+F open a
-// side panel searching the open chat's stored messages by text, sender
-// and date. A result opens a window of history around its message
+// In-chat message search (master #134 ChatSearch.tsx): a header button and
+// Ctrl+F open a side panel searching the open chat's stored messages by text,
+// sender and date. A result opens a window of history around its message
 // (ChatView.showWindow). Search terms and message texts are never logged.
 
 const (
