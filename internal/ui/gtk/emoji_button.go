@@ -32,11 +32,12 @@ func registerEmojiComposer() {
 // emojiButton is the composer accessory: an icon button toggling a
 // popover with a lazily built emojiTray. Main thread only.
 type emojiButton struct {
-	h      *Host
-	btn    *gtk.Button
-	pop    *gtk.Popover
-	tray   *emojiTray
-	chatID string
+	h        *Host
+	btn      *gtk.Button
+	pop      *gtk.Popover
+	tray     *emojiTray
+	stickers *stickerTray
+	chatID   string
 }
 
 func newEmojiButton(h *Host) ComposerAccessory {
@@ -44,10 +45,14 @@ func newEmojiButton(h *Host) ComposerAccessory {
 	b.btn = gtk.NewButton()
 	b.btn.AddCSSClass("composer-emoji")
 	b.btn.SetVAlign(gtk.AlignCenter)
-	b.btn.SetTooltipText(i18n.T("Emoji"))
+	label := i18n.T("Emoji")
+	if _, ok := h.Backend().(model.StickerLibrary); ok {
+		label = i18n.T("Emoji and stickers")
+	}
+	b.btn.SetTooltipText(label)
 	// Without a label the button is named after its content, which includes
 	// the parented popover: every glyph of the tray concatenated.
-	setAccessibleLabel(b.btn, i18n.T("Emoji"))
+	setAccessibleLabel(b.btn, label)
 	b.btn.SetChild(newIcon(iconChatEmoji, 24, "composer-icon"))
 	b.btn.ConnectClicked(b.toggle)
 	return b
@@ -58,8 +63,11 @@ func (b *emojiButton) Root() gtk.Widgetter { return b.btn }
 
 // SetChat implements ComposerAccessory: a chat switch closes the pickers.
 func (b *emojiButton) SetChat(chat model.Chat) {
-	b.chatID = chat.ID
 	b.close()
+	if b.stickers != nil {
+		b.stickers.stop()
+	}
+	b.chatID = chat.ID
 	closeReactionPicker(b.h)
 }
 
@@ -92,6 +100,9 @@ func (b *emojiButton) open() bool {
 		at = gdk.NewRectangle(0, 0, max(b.btn.Width(), 1), 1)
 	}
 	b.tray.prepare(width)
+	if b.stickers != nil {
+		b.stickers.prepare(width)
+	}
 	b.pop.SetPointingTo(&at)
 	showPopover(b.pop)
 	return true
@@ -109,10 +120,21 @@ func (b *emojiButton) ensure() {
 	b.pop.SetHasArrow(false)
 	b.pop.SetPosition(gtk.PosTop)
 	b.pop.SetOffset(0, -8)
-	b.pop.SetChild(b.tray.Root())
-	setAccessibleLabel(b.pop, i18n.T("Emoji picker"))
+	if lib, ok := b.h.Backend().(model.StickerLibrary); ok {
+		b.stickers = newStickerTray(b, lib)
+		b.pop.SetChild(b.stickers.root)
+		setAccessibleLabel(b.pop, i18n.T("Emoji and stickers"))
+	} else {
+		b.pop.SetChild(b.tray.Root())
+		setAccessibleLabel(b.pop, i18n.T("Emoji picker"))
+	}
 	b.pop.SetParent(b.btn)
-	b.pop.ConnectClosed(func() { b.tray.Reset() })
+	b.pop.ConnectClosed(func() {
+		b.tray.Reset()
+		if b.stickers != nil {
+			b.stickers.stop()
+		}
+	})
 }
 
 // close hides the picker.

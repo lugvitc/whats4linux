@@ -49,6 +49,10 @@ The GTK rewrite is in progress. Working today (milestone 2):
 - Text chats (one-to-one and groups) with WhatsApp formatting, links and
   @mentions (with autocomplete), live edits and deletions, typing
   indicators, delivery and read ticks, read receipts
+- Open **Emoji → Stickers** to send a static or animated WebP from chat
+  history or from the recent and favorite stickers synced by WhatsApp.
+  Click a star to change favorites on this desktop. To send a local WebP,
+  choose **+** and select **Send as sticker** in the preview.
 - Older history is paged in while scrolling; when local history runs out
   the app asks the linked phone for more
 - Desktop notifications and a tray icon

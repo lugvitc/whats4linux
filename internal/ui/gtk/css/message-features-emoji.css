@@ -276,3 +276,67 @@ button.quick-react {
 label.quick-react-glyph {
   font-size: 14px;
 }
+
+/* Composer picker and sticker library */
+.picker-shell {
+  background-color: #ffffff;
+  color: #54656f;
+  border: 1px solid #e9edef;
+  border-radius: 14px;
+}
+.dark .picker-shell {
+  background-color: #202c33;
+  color: #d1d7db;
+  border-color: #374248;
+}
+.picker-shell .emoji-tray {
+  border: none;
+  box-shadow: none;
+}
+.picker-tabs {
+  padding: 5px 10px;
+  border-top: 1px solid alpha(currentColor, 0.12);
+}
+.sticker-tools {
+  padding: 7px 10px 4px;
+}
+button.picker-tab {
+  padding: 5px 10px;
+  min-height: 20px;
+  min-width: 16px;
+  font-size: 14px;
+  font-weight: 500;
+  border-radius: 16px;
+  color: inherit;
+  border: none;
+  box-shadow: none;
+  background: none;
+}
+button.picker-tab:hover, button.picker-tab:focus-visible {
+  background-color: alpha(currentColor, 0.09);
+}
+button.picker-tab.active {
+  color: #007d68;
+  background-color: rgba(0, 168, 132, 0.12);
+}
+.dark button.picker-tab.active {
+  color: @accent;
+  background-color: rgba(0, 168, 132, 0.14);
+}
+button.picker-tab.sticker-tile {
+  padding: 5px;
+  border-radius: 10px;
+}
+button.picker-tab.sticker-star {
+  font-size: 15px;
+  min-height: 20px;
+  min-width: 20px;
+  padding: 1px;
+  border-radius: 50%;
+  background-color: alpha(#fff, 0.86);
+}
+.dark button.picker-tab.sticker-star {
+  background-color: alpha(#202c33, 0.87);
+}
+button.picker-tab.sticker-star.active { color: #af7500; }
+.dark button.picker-tab.sticker-star.active { color: #ffd279; }

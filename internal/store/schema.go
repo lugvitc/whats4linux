@@ -2,7 +2,7 @@ package store
 
 // schemaVersion is stored in PRAGMA user_version. Open refuses databases
 // written by a newer schema and upgrades older ones with migrations.
-const schemaVersion = 9
+const schemaVersion = 10
 
 // schemaSQL is the version 1 data.db schema. Message-scoped auxiliary tables
 // keep the columns of their predecessors in internal/query, re-keyed on
@@ -231,4 +231,13 @@ CREATE TABLE business_cards (
   from_me INTEGER NOT NULL, ts INTEGER NOT NULL,
   UNIQUE (chat_jid, message_id)
 );`,
+	// 10: phone-synced sticker references and desktop favorites. Stickers
+	// already in chat history are queried in place, without copying files.
+	`CREATE TABLE IF NOT EXISTS sticker_library (
+  sha BLOB PRIMARY KEY CHECK(length(sha) = 32),
+  direct_path TEXT, media_key BLOB, enc_sha BLOB, file_length INTEGER,
+  favorite INTEGER NOT NULL DEFAULT 0, local_favorite INTEGER,
+  sent_at INTEGER NOT NULL DEFAULT 0, removed_at INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS sticker_sources ON message_media(file_sha256) WHERE type = 5;`,
 }

@@ -26,6 +26,7 @@ var historyTimeout = 15 * time.Second
 // EventHistorySync; a stored batch ends with EventChatListRefresh.
 func (b *Backend) handleHistorySync(v *events.HistorySync) {
 	data := v.Data
+	b.importStickers(data)
 	if p := data.GetProgress(); p > 0 {
 		b.publish(model.Event{Type: model.EventHistorySync, Progress: int(min(p, 100))})
 	}

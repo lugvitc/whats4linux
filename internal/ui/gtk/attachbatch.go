@@ -8,6 +8,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
 )
 
 // The batch editor owns a draft while its full-page preview is open.
@@ -37,6 +38,7 @@ type attachmentBatch struct {
 	preview  *gtk.Box
 	strip    *gtk.Box
 	caption  *gtk.Entry
+	sticker  *gtk.CheckButton
 	send     *gtk.Button
 	sendWrap *gtk.Overlay
 	count    *gtk.Label
@@ -110,6 +112,23 @@ func (b *attachmentBatch) build() {
 	label.SetXAlign(0)
 	label.SetHExpand(true)
 	header.Append(label)
+	b.sticker = gtk.NewCheckButtonWithLabel(i18n.T("Send as sticker"))
+	b.sticker.ConnectToggled(func() {
+		if b.closed || b.selected >= len(b.files) {
+			return
+		}
+		att := &b.files[b.selected].item.Att
+		if !canToggleSticker(att.Mime) || (att.Kind != model.KindImage && att.Kind != model.KindSticker) {
+			return
+		}
+		if b.sticker.Active() {
+			att.Kind = model.KindSticker
+		} else {
+			att.Kind = model.KindImage
+		}
+		b.caption.SetVisible(!b.sticker.Active())
+	})
+	header.Append(b.sticker)
 	b.root.Append(header)
 	if rb := replyBarOf(b.ctl.h); rb != nil && rb.active() {
 		q := newQuoteView(b.ctl.h)
@@ -219,6 +238,8 @@ func (b *attachmentBatch) render() {
 		file.SetVExpand(true)
 		b.preview.Append(file)
 	}
+	b.sticker.SetVisible(canToggleSticker(it.Att.Mime) && (it.Att.Kind == model.KindImage || it.Att.Kind == model.KindSticker))
+	b.sticker.SetActive(it.Att.Kind == model.KindSticker)
 	b.caption.SetText(b.files[b.selected].caption)
 	b.caption.SetVisible(!captionless(it.Att.Kind))
 	b.send.SetSensitive(true)
