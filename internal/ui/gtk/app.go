@@ -34,9 +34,9 @@ const (
 	contentChat  = "chat"
 )
 
-// Layout constants copied from ChatScreen.tsx.
+// Sidebar widths include the navigation rail.
 const (
-	sidebarWidth    = 380
+	sidebarWidth    = 400
 	sidebarMinWidth = 300
 	contentMinWidth = 400
 )
@@ -567,16 +567,7 @@ func (u *ui) build() {
 	paned.SetEndChild(contentArea)
 	paned.SetResizeEndChild(true)
 	paned.SetShrinkEndChild(false)
-	// Tiling window managers can allocate a different width than requested.
-	// Size once on the first allocation, then leave the divider to the user.
-	paned.SetPosition(clampSidebarWidth(u.opts.Width))
-	paned.AddTickCallback(func(gtk.Widgetter, gdk.FrameClocker) bool {
-		if paned.Width() <= 0 {
-			return true
-		}
-		paned.SetPosition(clampSidebarWidth(paned.Width()))
-		return false
-	})
+	sizeChatList(paned, u.opts.Width)
 
 	// Sized by the shown page only: the login card must not set the main
 	// page's minimum (a 552 px minimum height clipped the composer in a
@@ -614,8 +605,44 @@ func (u *ui) build() {
 	u.window.SetChild(ov)
 }
 
+// sizeChatList follows the allocated window width, including after tiling or
+// maximizing. A manually moved divider keeps the chosen pixel width whenever
+// the two panes fit. GTK still enforces both minimums in a narrow window.
+func sizeChatList(paned *gtk.Paned, initialWidth int) {
+	paned.SetPosition(clampSidebarWidth(initialWidth))
+	var width, manual int
+	pending := false
+	paned.NotifyProperty("position", func() {
+		// A resize can also move the divider when GTK clamps either pane.
+		if !pending && width > 0 && width == paned.Width() {
+			manual = paned.Position()
+		}
+	})
+	// GtkPaned's maximum position changes during allocation. Apply the new
+	// split on the following frame, outside GTK's layout pass.
+	paned.NotifyProperty("max-position", func() {
+		if pending {
+			return
+		}
+		pending = true
+		paned.AddTickCallback(func(gtk.Widgetter, gdk.FrameClocker) bool {
+			width = paned.Width()
+			target := manual
+			if target == 0 {
+				target = clampSidebarWidth(width)
+			}
+			if limit, ok := paned.ObjectProperty("max-position").(int); ok {
+				target = min(target, limit)
+			}
+			paned.SetPosition(target)
+			pending = false
+			return false
+		})
+	})
+}
+
 func clampSidebarWidth(width int) int {
-	return min(630, max(sidebarWidth, width/3))
+	return max(sidebarWidth, width/3)
 }
 
 // newWelcome copies ChatScreen.tsx WelcomeScreen.

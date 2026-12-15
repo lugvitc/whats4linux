@@ -243,3 +243,36 @@ func TestWindowNormalSizeLook(t *testing.T) {
 		}}}
 	})...)
 }
+
+// A fixed container lets the test vary the allocation independently of a
+// tiling window manager or a fixed-size screenshot harness.
+func TestChatListResizes(t *testing.T) {
+	testUI(t)
+	paned := gtk.NewPaned(gtk.OrientationHorizontal)
+	left, right := gtk.NewBox(gtk.OrientationVertical, 0), gtk.NewBox(gtk.OrientationVertical, 0)
+	left.SetSizeRequest(sidebarMinWidth, -1)
+	right.SetSizeRequest(contentMinWidth, -1)
+	paned.SetStartChild(left)
+	paned.SetResizeStartChild(false)
+	paned.SetShrinkStartChild(false)
+	paned.SetEndChild(right)
+	paned.SetShrinkEndChild(false)
+	sizeChatList(paned, 1280)
+	box := gtk.NewFixed()
+	box.Put(paned, 0, 0)
+	paned.SetSizeRequest(900, 120)
+	showInWindow(t, box)
+	check := func(width, want int) {
+		t.Helper()
+		paned.SetSizeRequest(width, 120)
+		pumpUntil(t, fmt.Sprintf("chat list at %d", width), func() bool {
+			return paned.Width() == width && left.Width() == want
+		})
+	}
+	check(900, sidebarWidth)
+	check(1896, 632)
+	check(1350, 450)
+	paned.SetPosition(506)
+	check(1350, 506)
+	check(1600, 506)
+}
