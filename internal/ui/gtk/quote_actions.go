@@ -69,14 +69,15 @@ func registerQuoteExtensions() {
 // --- pure helpers ---
 
 // quoteAccent is q's accent ("#RRGGBB"): the left border and the name
-// line. Our own messages, and quotes whose sender is unknown, use
-// view.QuoteSelfColor (React: isSelf || !senderColor); others the
-// sender's profile colour.
-func quoteAccent(q model.Quote) string {
+// line. Keep the accent in sync with the sender label in both themes.
+func quoteAccent(q model.Quote, dark bool) string {
 	if q.FromMe || strings.TrimSpace(q.SenderID) == "" {
+		if dark {
+			return "#71df9f"
+		}
 		return view.QuoteSelfColor
 	}
-	return view.SenderColor(q.SenderID)
+	return view.SenderTextColor(q.SenderID, dark)
 }
 
 // replyLabel is the translated sender line of q: "You", the contact name,

@@ -96,12 +96,12 @@ var themeSelRules = []themeSelRule{
 
 	{"Chat Bubble", "sent bubble bg", themeSelSent, "background-color", themeSelScopeLight, "#d9fdd3"},
 	{"Chat Bubble", "sent bubble dark bg", themeSelSent, "background-color", themeSelScopeDark, "#144d37"},
-	{"Chat Bubble", "sent bubble text", themeSelSent, "color", themeSelScopeLight, "#101828"},
-	{"Chat Bubble", "sent bubble dark text", themeSelSent, "color", themeSelScopeDark, "#ffffff"},
+	{"Chat Bubble", "sent bubble text", themeSelSent, "color", themeSelScopeLight, "#111b21"},
+	{"Chat Bubble", "sent bubble dark text", themeSelSent, "color", themeSelScopeDark, "#f1f4f3"},
 	{"Chat Bubble", "received bubble bg", themeSelReceived, "background-color", themeSelScopeLight, "#ffffff"},
 	{"Chat Bubble", "received bubble dark bg", themeSelReceived, "background-color", themeSelScopeDark, "#242626"},
-	{"Chat Bubble", "received bubble text", themeSelReceived, "color", themeSelScopeLight, "#101828"},
-	{"Chat Bubble", "received bubble dark text", themeSelReceived, "color", themeSelScopeDark, "#ffffff"},
+	{"Chat Bubble", "received bubble text", themeSelReceived, "color", themeSelScopeLight, "#111b21"},
+	{"Chat Bubble", "received bubble dark text", themeSelReceived, "color", themeSelScopeDark, "#f1f4f3"},
 }
 
 // themeSelGroupLabels are the msgids of the group names (React's keys).
@@ -157,9 +157,27 @@ func themeSelLabels(group string, dark bool) []string {
 	return out
 }
 
+// Older clients saved every default, making an untouched palette look
+// like eight custom overrides. Recognize only the complete original set.
+var legacyBubbleColors = map[string]string{
+	"sent bubble bg": "#d9fdd3", "received bubble bg": "#ffffff",
+	"sent bubble dark bg": "#005c4b", "received bubble dark bg": "#202c33",
+	"sent bubble text": "#101828", "received bubble text": "#101828",
+	"sent bubble dark text": "#ffffff", "received bubble dark text": "#ffffff",
+}
+
+func themeSelOverrides(saved model.ThemeColors) model.ThemeColors {
+	if maps.Equal(saved["Chat Bubble"], legacyBubbleColors) {
+		saved = maps.Clone(saved)
+		delete(saved, "Chat Bubble")
+	}
+	return saved
+}
+
 // themeSelGroupValues is every label of group with its saved value, or
 // the default (a fresh map; nil for an unknown group).
 func themeSelGroupValues(saved model.ThemeColors, group string) map[string]string {
+	saved = themeSelOverrides(saved)
 	var out map[string]string
 	for _, r := range themeSelRules {
 		if r.Group != group {
@@ -218,6 +236,7 @@ func themeSelMerge(saved model.ThemeColors, group string, draft map[string]strin
 // from the default, groups in React order and labels in table order. ""
 // when nothing differs.
 func themeSelCSS(tc model.ThemeColors) string {
+	tc = themeSelOverrides(tc)
 	var b strings.Builder
 	for _, r := range themeSelRules {
 		v, ok := tc[r.Group][r.Label]
@@ -234,6 +253,7 @@ func themeSelCSS(tc model.ThemeColors) string {
 // (the draft layer sits above the saved one, so a value reset to the
 // default must be written out). Other groups are left to the saved layer.
 func themeSelDraftCSS(saved model.ThemeColors, group string, draft map[string]string) string {
+	saved = themeSelOverrides(saved)
 	var b strings.Builder
 	for _, r := range themeSelRules {
 		if r.Group != group {

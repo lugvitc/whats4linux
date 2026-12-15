@@ -31,7 +31,7 @@ button.quote:active {
 }
 
 .dark button.quote {
-  background-color: rgba(0, 0, 0, 0.25);
+  background-color: rgba(0, 0, 0, 0.21);
 }
 
 .dark button.quote:hover {
@@ -47,23 +47,23 @@ button.quote:active {
 }
 
 .quote-body {
-  padding: 8px;
+  padding: 6px 9px;
 }
 
 .quote-name {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   min-height: 16px;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
 .quote-snippet {
-  font-size: 12px;
-  color: #4b5563;
+  font-size: 13px;
+  color: #475650;
 }
 
 .dark .quote-snippet {
-  color: #d1d5db;
+  color: #ced6d3;
 }
 
 .quote-thumb {

@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -19,23 +20,41 @@ func TestQuoteAccent(t *testing.T) {
 		want string
 	}{
 		{"own", model.Quote{FromMe: true, SenderID: other}, view.QuoteSelfColor},
-		{"other", model.Quote{SenderID: other}, view.SenderColor(other)},
-		{"lid", model.Quote{SenderID: "2371@lid"}, view.SenderColor("2371@lid")},
+		{"other", model.Quote{SenderID: other}, view.SenderTextColor(other, false)},
+		{"lid", model.Quote{SenderID: "2371@lid"}, view.SenderTextColor("2371@lid", false)},
 		{"unknown sender", model.Quote{}, view.QuoteSelfColor},
 		{"blank sender", model.Quote{SenderID: "  "}, view.QuoteSelfColor},
 	}
 	for _, c := range cases {
-		if got := quoteAccent(c.q); got != c.want {
+		if got := quoteAccent(c.q, false); got != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}
 	}
 	// Stable for one sender, and always a "#RRGGBB" colour.
-	if quoteAccent(model.Quote{SenderID: other}) != quoteAccent(model.Quote{SenderID: other, Missing: true}) {
+	if quoteAccent(model.Quote{SenderID: other}, true) != quoteAccent(model.Quote{SenderID: other, Missing: true}, true) {
 		t.Fatal("accent depends on more than the sender")
 	}
 	for _, id := range []string{"a@s.whatsapp.net", "b@s.whatsapp.net", strings.Repeat("9", 4096) + "@s.whatsapp.net", "\xff@lid"} {
-		if c := quoteAccent(model.Quote{SenderID: id}); len(c) != 7 || c[0] != '#' {
+		if c := quoteAccent(model.Quote{SenderID: id}, true); len(c) != 7 || c[0] != '#' {
 			t.Fatalf("accent %q", c)
+		}
+	}
+}
+
+func TestChatAccentContrast(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		// The green quote inset and the reply preview are the most
+		// demanding default backgrounds in their respective themes.
+		bg := "#cef0c8"
+		if dark {
+			bg = "#144d37"
+		}
+		for i := 0; i < 512; i++ {
+			q := model.Quote{SenderID: strconv.Itoa(i) + "@lid", FromMe: i == 0}
+			color := quoteAccent(q, dark)
+			if ratio := themeSelContrast(color, bg, dark); ratio < themeSelMinContrast {
+				t.Fatalf("%s on %s = %.2f", color, bg, ratio)
+			}
 		}
 	}
 }

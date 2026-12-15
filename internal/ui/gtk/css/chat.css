@@ -166,18 +166,18 @@ listview.message-list > row:selected {
 }
 
 .date-pill {
-  background-color: rgba(255, 255, 255, 0.8);
-  color: #6b7280;
-  font-size: 11px;
+  background-color: @recv_bg;
+  color: #54656f;
+  font-size: 12px;
   font-weight: 500;
-  padding: 2px 12px;
-  border-radius: 9999px;
+  padding: 4px 12px;
+  border-radius: 8px;
   box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px -1px rgba(0, 0, 0, 0.1);
 }
 
 .dark .date-pill {
-  background-color: rgba(255, 255, 255, 0.1);
-  color: #9ca3af;
+  background-color: #1d1f1f;
+  color: #b9c2c0;
 }
 
 /* ---------- bubbles (MessageItem.tsx) ---------- */
@@ -193,14 +193,16 @@ listview.message-list > row:selected {
 }
 
 .bubble {
-  border-radius: 12px;
-  padding: 4px 8px 6px 8px;
+  border-radius: 11px;
+  padding: 5px 9px 6px;
+  box-shadow: 0 1px 1px rgba(11, 20, 26, 0.14);
   font-size: 14px;
-  color: #101828;
+  color: #111b21;
 }
 
 .dark .bubble {
-  color: #ffffff;
+  color: #f1f4f3;
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.22);
 }
 
 .bubble.out {
@@ -219,7 +221,7 @@ listview.message-list > row:selected {
   background-color: @recv_bg_dark;
 }
 
-/* The corner facing the sender is sharp on the first bubble of a run. */
+/* The corner facing the sender marks the start of a run. */
 .bubble.in.first {
   border-top-left-radius: 4px;
 }
@@ -228,19 +230,10 @@ listview.message-list > row:selected {
   border-top-right-radius: 4px;
 }
 
-/* ... and the bottom corner on the last bubble of a run (rounded-b?-sm). */
-.bubble.in.last {
-  border-bottom-left-radius: 4px;
-}
-
-.bubble.out.last {
-  border-bottom-right-radius: 4px;
-}
-
 .bubble-sender {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  padding-top: 2px;
+  padding-top: 1px;
   margin-bottom: 2px;
 }
 
@@ -297,7 +290,7 @@ listview.message-list > row:selected {
 
 .bubble-meta {
   font-size: 11px;
-  opacity: 0.6;
+  opacity: 0.70;
 }
 
 /* Delivery ticks: gray for sent/delivered, blue once read. */
@@ -306,7 +299,7 @@ listview.message-list > row:selected {
 }
 
 .dark .msg-ticks {
-  color: @muted;
+  color: #b2c7bd;
 }
 
 .msg-ticks.read {
@@ -372,6 +365,10 @@ textview.composer-input {
   color: #6b7280;
 }
 
+.dark .composer-placeholder {
+  color: #a0aaa8;
+}
+
 button.send-button {
   min-width: 44px;
   min-height: 44px;
@@ -379,19 +376,40 @@ button.send-button {
   margin-bottom: 2px;
   border: none;
   border-radius: 9999px;
-  box-shadow: none;
-  background-image: none;
-  background-color: #1b9a58;
-  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+  background: #008069;
+  color: white;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 button.send-button:hover {
-  background-color: rgba(27, 154, 88, 0.8);
+  background-color: #006f5b;
+}
+
+button.send-button:active { background-color: #005a49; }
+
+.dark button.send-button {
+  background-color: @accent;
+  color: @badge_text;
+}
+
+.dark button.send-button:hover { background-color: #3ed57c; }
+.dark button.send-button:active { background-color: #1aaa58; }
+
+button.send-button:focus-visible {
+  outline: 2px solid @accent;
+  outline-offset: 2px;
 }
 
 button.send-button:disabled {
-  background-color: rgba(27, 154, 88, 0.5);
-  color: #ffffff;
+  background-color: #e1e6e5;
+  color: #697874;
+  box-shadow: none;
+}
+
+.dark button.send-button:disabled {
+  background-color: @recv_bg_dark;
+  color: #909b99;
 }
 
 button.send-button:disabled > * {

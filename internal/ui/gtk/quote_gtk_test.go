@@ -75,7 +75,7 @@ func TestQuotePartBind(t *testing.T) {
 	if quoteTestPart(w) != p {
 		t.Fatal("part not reused")
 	}
-	if p.view.name.Text() != "+919800030199" || p.view.color != view.SenderColor(other.SenderID) || p.view.snippet.Text() != "hello" {
+	if p.view.name.Text() != "+919800030199" || p.view.color != view.SenderTextColor(other.SenderID, false) || p.view.snippet.Text() != "hello" {
 		t.Fatalf("other: %q %s %q", p.view.name.Text(), p.view.color, p.view.snippet.Text())
 	}
 

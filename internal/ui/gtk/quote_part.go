@@ -89,7 +89,7 @@ func (v *quoteView) show(q model.Quote, dark bool) {
 	if v.h != nil {
 		name = v.h.Name
 	}
-	if c := quoteAccent(q); c != v.color {
+	if c := quoteAccent(q, dark); c != v.color {
 		v.color = c
 		v.accent.QueueDraw()
 	}

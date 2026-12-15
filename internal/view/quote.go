@@ -7,8 +7,8 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-// QuoteSelfColor is the accent for quotes of our own messages (React).
-const QuoteSelfColor = "#21c063"
+// QuoteSelfColor is the light theme accent for quotes of our own messages.
+const QuoteSelfColor = "#006647"
 
 // QuoteSnippet is the one-line description of a quoted message: its text
 // (never truncated here), else a placeholder for its kind. Text-less quotes

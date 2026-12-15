@@ -52,6 +52,7 @@ type timelineRow struct {
 	ticks       *gtk.DrawingArea
 	status      model.MessageStatus
 	senderShown string // "name\x00id" the sender label shows
+	senderDark  bool
 	spans       []view.AttrSpan
 	menuLinks   string        // links in the text's context menu, "\x00"-joined
 	names       view.NameFunc // sender and mention names
@@ -75,6 +76,7 @@ type timelineRow struct {
 	annAvatar *senderAvatar
 	annName   *gtk.Label
 	annShown  string // "name\x00id" the header shows
+	annDark   bool
 }
 
 func newTimelineRow(c *Context) *timelineRow {
@@ -341,10 +343,10 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	w.sender.SetVisible(showSender)
 	if showSender {
 		name := senderName(w.profileName(m.SenderID))
-		if key := name + "\x00" + m.SenderID; key != w.senderShown {
-			w.senderShown = key
+		if key := name + "\x00" + m.SenderID; key != w.senderShown || w.senderDark != w.dark() {
+			w.senderShown, w.senderDark = key, w.dark()
 			w.sender.SetText(name)
-			w.sender.SetAttributes(senderAttrs(m.SenderID))
+			w.sender.SetAttributes(senderAttrs(m.SenderID, w.senderDark))
 		}
 	}
 
@@ -518,10 +520,10 @@ func (w *timelineRow) showAnnouncementHeader(on bool, m *model.Message) {
 	w.annHeader.SetVisible(true)
 	w.annAvatar.set(m.SenderID)
 	name := senderName(w.profileName(m.SenderID))
-	if key := name + "\x00" + m.SenderID; key != w.annShown {
-		w.annShown = key
+	if key := name + "\x00" + m.SenderID; key != w.annShown || w.annDark != w.dark() {
+		w.annShown, w.annDark = key, w.dark()
 		w.annName.SetText(name)
-		w.annName.SetAttributes(senderAttrs(m.SenderID))
+		w.annName.SetAttributes(senderAttrs(m.SenderID, w.annDark))
 	}
 }
 
@@ -533,11 +535,9 @@ func senderName(name string) string {
 	return name
 }
 
-// senderAttrs colors the sender line with the sender's profile color
-// (view.SenderColor, the web UI's GetProfileColor), same in both themes.
-func senderAttrs(id string) *pango.AttrList {
+func senderAttrs(id string, dark bool) *pango.AttrList {
 	list := pango.NewAttrList()
-	list.Insert(pango.NewAttrForeground(rgb16(view.SenderColor(id))))
+	list.Insert(pango.NewAttrForeground(rgb16(view.SenderTextColor(id, dark))))
 	return list
 }
 

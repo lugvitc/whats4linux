@@ -1,6 +1,7 @@
 package gtkui
 
 import (
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -24,6 +25,19 @@ func advTestDefineColors(t *testing.T, file string) map[string]string {
 		out[m[1]] = strings.ToLower(m[2])
 	}
 	return out
+}
+
+func TestThemeSelLegacyBubblePalette(t *testing.T) {
+	bubble := maps.Clone(legacyBubbleColors)
+	saved := model.ThemeColors{"Chat Bubble": bubble}
+	if themeSelCSS(saved) != "" || !maps.Equal(themeSelGroupValues(saved, "Chat Bubble"), themeSelDefaults()["Chat Bubble"]) {
+		t.Fatal("old defaults still override chat colors")
+	}
+	bubble["sent bubble bg"] = "#eeeccc"
+	css := themeSelCSS(saved)
+	if !strings.Contains(css, "#eeeccc") || !strings.Contains(css, "#005c4b") {
+		t.Fatalf("custom colors lost: %s", css)
+	}
 }
 
 func TestThemeSelDefaultsMatchCSS(t *testing.T) {
