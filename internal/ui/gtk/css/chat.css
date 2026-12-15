@@ -398,62 +398,76 @@ button.send-button:disabled > * {
   opacity: 1;
 }
 
-/* @mention suggestions (ChatInput.tsx: absolute bottom-full list, rounded-lg,
-   border gray-300/600, shadow-lg, rows p-2 gap-2 with a 32px avatar). */
+/* Mention suggestions share the composer's palette. Use inset rows
+ * so keyboard selection stays visible inside the rounded corners. */
 popover.mention-popup > contents {
-  padding: 4px 0;
-  border-radius: 8px;
-  border: 1px solid #d1d5dc;
-  background-color: #ffffff;
-  color: #101828;
-  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+  padding: 5px;
+  border-radius: 16px;
+  border: 1px solid rgba(11, 20, 26, 0.10);
+  background: @recv_bg;
+  color: #111b21;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
 }
 
 .dark popover.mention-popup > contents {
-  border-color: #4a5565;
-  background-color: #1e2939;
-  color: #ffffff;
+  background: @recv_bg_dark;
+  border-color: rgba(255, 255, 255, 0.08);
+  color: @dark_text;
 }
 
 list.mention-list {
-  min-width: 260px;
+  min-width: 288px;
   background: none;
-}
-
-list.mention-list > row {
-  padding: 8px;
-  border-radius: 0;
-  background: none;
-}
-
-list.mention-list > row:hover,
-list.mention-list > row:selected {
-  background-color: #f3f4f6;
   color: inherit;
 }
 
-.dark list.mention-list > row:hover,
-.dark list.mention-list > row:selected {
-  background-color: #364153;
+list.mention-list > row {
+  padding: 8px 12px;
+  border-radius: 11px;
+  background: none;
+  color: inherit;
+  box-shadow: none;
 }
 
-/* Explicit colors: the system GTK theme may be dark while the app is light. */
+list.mention-list > row:hover {
+  background-color: alpha(currentColor, 0.07);
+}
+
+list.mention-list > row:selected {
+  background-color: alpha(@accent, 0.12);
+  color: inherit;
+}
+
 .mention-name {
   font-size: 14px;
-  color: #101828;
+  font-weight: 500;
+  color: #111b21;
 }
 
 .dark .mention-name {
-  color: #ffffff;
+  color: @dark_text;
 }
 
 .mention-number {
   font-size: 12px;
-  color: #6b7280;
+  color: #606b70;
 }
 
 .dark .mention-number {
-  color: #99a1af;
+  color: #adb6b5;
+}
+
+.mention-enter {
+  opacity: 0;
+  color: #087843;
+}
+
+.dark .mention-enter {
+  color: @accent;
+}
+
+list.mention-list > row:selected .mention-enter {
+  opacity: 1;
 }
 
 /* end composer */

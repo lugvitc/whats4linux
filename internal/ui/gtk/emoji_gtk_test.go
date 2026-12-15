@@ -402,6 +402,9 @@ func TestSkinTone(t *testing.T) {
 	if tray.toneRow.IsVisible() || emojiState(h).State().Tone != emoji.ToneMedium {
 		t.Fatal("tone not applied")
 	}
+	if got := tray.toneBtn.Label(); got != "👋🏽" {
+		t.Fatalf("skin tone preview: %q", got)
+	}
 	got := emojisOf(tray.grid.rows)
 	if !slices.Contains(got, "👍🏽") || slices.Contains(got, "👍") || !slices.Contains(got, "😂") {
 		t.Fatal("tone not applied to the grid (or applied to non-toneable)")

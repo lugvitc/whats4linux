@@ -8,11 +8,15 @@ import (
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
 type stickerFilter int
+
+// A rounded sticker with the bottom-right corner peeled up.
+var iconPickerSticker = iconDef{24, "M8 2h8a6 6 0 0 1 6 6v5a4 4 0 0 1-1.17 2.83l-5 5A4 4 0 0 1 13 22H8a6 6 0 0 1-6-6V8a6 6 0 0 1 6-6zM8 4a4 4 0 0 0-4 4v8a4 4 0 0 0 4 4h4v-3a5 5 0 0 1 5-5h3V8a4 4 0 0 0-4-4zM14 17v2.17L19.17 14H17a3 3 0 0 0-3 3z"}
 
 const (
 	stickersAll stickerFilter = iota
@@ -25,6 +29,7 @@ type stickerTray struct {
 	owner                       *emojiButton
 	lib                         model.StickerLibrary
 	root, panel, tabs           *gtk.Box
+	pages                       *gtk.Box
 	emoji, stickers, prev, next *gtk.Button
 	filters                     [3]*gtk.Button
 	grid                        *gtk.Grid
@@ -52,21 +57,37 @@ func pickerButton(label string, click func()) *gtk.Button {
 	return b
 }
 
+func pickerMode(icon iconDef, label string, click func()) *gtk.Button {
+	b := pickerButton("", click)
+	b.AddCSSClass("picker-mode")
+	line := gtk.NewBox(gtk.OrientationHorizontal, 7)
+	line.SetHAlign(gtk.AlignCenter)
+	line.Append(newIcon(icon, 20, ""))
+	line.Append(gtk.NewLabel(label))
+	b.SetChild(line)
+	setAccessibleLabel(b, label)
+	return b
+}
+
 func newStickerTray(owner *emojiButton, lib model.StickerLibrary) *stickerTray {
 	t := &stickerTray{owner: owner, lib: lib}
 	t.root = gtk.NewBox(gtk.OrientationVertical, 0)
 	t.root.AddCSSClass("picker-shell")
-	t.tabs = gtk.NewBox(gtk.OrientationHorizontal, 4)
+	t.tabs = gtk.NewBox(gtk.OrientationHorizontal, 0)
 	t.tabs.AddCSSClass("picker-tabs")
-	t.tabs.SetHomogeneous(true)
-	t.emoji = pickerButton(i18n.T("Emoji"), func() { t.selectTab(false) })
-	t.stickers = pickerButton(i18n.T("Stickers"), func() { t.selectTab(true) })
-	t.tabs.Append(t.emoji)
-	t.tabs.Append(t.stickers)
+	modes := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	modes.SetHExpand(true)
+	modes.SetHAlign(gtk.AlignCenter)
+	modes.SetHomogeneous(true)
+	t.emoji = pickerMode(iconChatEmoji, i18n.T("Emoji"), func() { t.selectTab(false) })
+	t.stickers = pickerMode(iconPickerSticker, i18n.T("Stickers"), func() { t.selectTab(true) })
+	modes.Append(t.emoji)
+	modes.Append(t.stickers)
+	t.tabs.Append(modes)
 	t.panel = gtk.NewBox(gtk.OrientationVertical, 0)
 	t.panel.AddCSSClass("sticker-tray")
 	t.panel.SetVisible(false)
-	bar := gtk.NewBox(gtk.OrientationHorizontal, 3)
+	bar := gtk.NewBox(gtk.OrientationHorizontal, 6)
 	bar.AddCSSClass("sticker-tools")
 	for i, label := range []string{i18n.T("All"), i18n.T("Recent"), i18n.T("Favorites")} {
 		t.filters[i] = pickerButton(label, func() {
@@ -79,11 +100,13 @@ func newStickerTray(owner *emojiButton, lib model.StickerLibrary) *stickerTray {
 	space := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	space.SetHExpand(true)
 	bar.Append(space)
-	add := pickerButton("+", func() {
+	add := pickerButton("", func() {
 		h, id := owner.h, owner.chatID
 		owner.close()
 		attachPick(h, id, false)
 	})
+	add.SetChild(newIcon(iconEmojiMore, 20, ""))
+	add.AddCSSClass("sticker-add")
 	add.SetTooltipText(i18n.T("Choose a WebP image and select Send as sticker"))
 	setAccessibleLabel(add, i18n.T("Add sticker from file"))
 	bar.Append(add)
@@ -96,26 +119,30 @@ func newStickerTray(owner *emojiButton, lib model.StickerLibrary) *stickerTray {
 	t.grid.SetMarginEnd(8)
 	t.panel.Append(t.grid)
 	t.status = gtk.NewLabel("")
+	t.status.AddCSSClass("sticker-status")
 	t.status.SetVExpand(true)
 	t.status.SetWrap(true)
 	t.status.SetJustify(gtk.JustifyCenter)
 	t.panel.Append(t.status)
-	nav := gtk.NewBox(gtk.OrientationHorizontal, 10)
-	nav.SetHAlign(gtk.AlignCenter)
-	t.prev = pickerButton("‹", func() {
+	t.pages = gtk.NewBox(gtk.OrientationHorizontal, 10)
+	t.pages.AddCSSClass("sticker-pages")
+	t.pages.SetHAlign(gtk.AlignCenter)
+	t.prev = pickerButton("", func() {
 		if t.page > 0 {
 			t.page--
 			t.render()
 		}
 	})
-	t.next = pickerButton("›", func() { t.page++; t.render() })
+	t.next = pickerButton("", func() { t.page++; t.render() })
+	t.prev.SetChild(newIcon(iconLightboxPrev, 20, ""))
+	t.next.SetChild(newIcon(iconLightboxNext, 20, ""))
 	setAccessibleLabel(t.prev, i18n.T("Previous sticker page"))
 	setAccessibleLabel(t.next, i18n.T("Next sticker page"))
 	t.counter = gtk.NewLabel("")
-	nav.Append(t.prev)
-	nav.Append(t.counter)
-	nav.Append(t.next)
-	t.panel.Append(nav)
+	t.pages.Append(t.prev)
+	t.pages.Append(t.counter)
+	t.pages.Append(t.next)
+	t.panel.Append(t.pages)
 	t.root.Append(owner.tray.Root())
 	t.root.Append(t.panel)
 	t.root.Append(t.tabs)
@@ -191,9 +218,7 @@ func (t *stickerTray) message(text string) {
 	t.status.SetText(text)
 	t.status.SetVisible(true)
 	t.grid.SetVisible(false)
-	t.prev.SetSensitive(false)
-	t.next.SetSensitive(false)
-	t.counter.SetText("")
+	t.pages.SetVisible(false)
 }
 
 func (t *stickerTray) render() {
@@ -226,6 +251,7 @@ func (t *stickerTray) render() {
 	t.grid.SetVisible(true)
 	size := t.cols * 3
 	pages := (len(filtered) + size - 1) / size
+	t.pages.SetVisible(pages > 1)
 	t.page = min(t.page, pages-1)
 	t.prev.SetSensitive(t.page > 0)
 	t.next.SetSensitive(t.page+1 < pages)
@@ -271,7 +297,7 @@ func (t *stickerTray) render() {
 						}
 						tile.picture.SetPaintable(texPaintable(img.Tex))
 						tile.path = path
-						tile.send.SetChild(tile.picture)
+						tile.send.SetLabel("")
 						tile.send.SetSensitive(true)
 					})
 				})
@@ -284,6 +310,8 @@ func (t *stickerTray) addTile(ctx context.Context, st model.Sticker, i int) {
 	tile := &stickerTile{st: st, picture: gtk.NewPicture()}
 	tile.picture.SetCanShrink(true)
 	tile.picture.SetContentFit(gtk.ContentFitContain)
+	tile.picture.SetCanTarget(false)
+	tile.picture.AddCSSClass("sticker-preview")
 	tile.send = pickerButton("…", func() {
 		if ctx.Err() == nil && tile.path != "" {
 			t.send(tile.path)
@@ -325,23 +353,28 @@ func (t *stickerTray) addTile(ctx context.Context, st model.Sticker, i int) {
 	tile.star.SetVAlign(gtk.AlignStart)
 	tile.star.AddCSSClass("sticker-star")
 	if st.Favorite {
-		tile.star.SetLabel("★")
+		tile.star.SetChild(newIcon(iconMsgStar, 16, ""))
 		tile.star.SetTooltipText(i18n.T("Remove from desktop favorites"))
 		tile.star.AddCSSClass("active")
 	} else {
-		tile.star.SetLabel("☆")
+		tile.star.SetChild(newIcon(iconMsgUnstar, 16, ""))
 		tile.star.SetTooltipText(i18n.T("Add to desktop favorites"))
 	}
 	setAccessibleLabel(tile.star, tile.star.TooltipText())
 	wrap := gtk.NewOverlay()
+	wrap.AddCSSClass("sticker-cell")
 	wrap.SetChild(tile.send)
+	// Let the grid size each cell. A loaded image's aspect ratio must
+	// never resize the popover or move the button under the pointer.
+	wrap.AddOverlay(tile.picture)
 	wrap.AddOverlay(tile.star)
 	t.grid.Attach(wrap, i%t.cols, i/t.cols, 1, 1)
 	t.tiles = append(t.tiles, tile)
 }
 
 func (tile *stickerTile) failed() {
-	tile.send.SetLabel("×")
+	tile.send.AddCSSClass("sticker-unavailable")
+	tile.send.SetChild(gtk.NewImageFromIconName("image-missing-symbolic"))
 	setAccessibleLabel(tile.send, i18n.T("Sticker unavailable"))
 	tile.send.SetTooltipText(i18n.T("Sticker unavailable"))
 }

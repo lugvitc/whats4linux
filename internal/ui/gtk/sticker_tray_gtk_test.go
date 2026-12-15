@@ -44,6 +44,11 @@ func TestStickerTray(t *testing.T) {
 	b := &stickerBackend{e.b, absTestdata(t, "anim.webp"), make(chan string, 1)}
 	e.c.Backend = b
 	win := gtk.BaseWidget(e.v.Root).Root().Cast().(*gtk.Window)
+	css := newCSSManager(gtk.BaseWidget(win).Display(), "", "")
+	if err := css.start(); err != nil {
+		t.Fatal(err)
+	}
+	defer css.stop()
 	win.SetDefaultSize(850, 620)
 	e.v.Open(chatA)
 	pumpUntil(t, "chat loaded", e.v.Loaded)
@@ -54,10 +59,16 @@ func TestStickerTray(t *testing.T) {
 	if tray == nil {
 		t.Fatal("missing sticker tab")
 	}
+	pumpUntil(t, "emoji tab", func() bool { return tray.root.Height() >= emojiTrayHeight })
+	emojiHeight := tray.root.Height()
 	tray.stickers.Emit("clicked")
 	pumpUntil(t, "sticker thumbnails", func() bool {
-		return len(tray.tiles) > 2 && tray.tiles[0].path != "" && tray.tiles[1].send.Label() == "×"
+		return len(tray.tiles) > 2 && tray.tiles[0].path != "" && tray.tiles[1].send.HasCSSClass("sticker-unavailable")
 	})
+	pumpFor(50 * time.Millisecond)
+	if tray.root.Height() != emojiHeight || !tray.pages.Visible() {
+		t.Fatalf("sticker height %d, emoji height %d, paging visible %v", tray.root.Height(), emojiHeight, tray.pages.Visible())
+	}
 	if len(tray.tiles) > 21 || !tray.next.Sensitive() || tray.tiles[1].send.Sensitive() {
 		t.Fatal("unbounded page or unavailable tile")
 	}
@@ -76,6 +87,9 @@ func TestStickerTray(t *testing.T) {
 	}
 	tray.filters[stickersFavorites].Emit("clicked")
 	pumpUntil(t, "favorites", func() bool { return len(tray.tiles) == 2 && tray.tiles[0].path != "" })
+	if tray.pages.Visible() {
+		t.Fatal("pagination shown for a single page")
+	}
 	tray.tiles[0].send.Emit("clicked")
 	pumpUntil(t, "sticker delivered", func() bool { return len(e.b.recSender.all()) == 1 && len(e.v.ctl.uploads) == 0 })
 	sent := e.b.recSender.all()[0]

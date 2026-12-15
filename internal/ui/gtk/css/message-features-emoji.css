@@ -34,52 +34,64 @@ popover.reaction-popover > contents {
   box-shadow: none;
 }
 
-/* ---------- the tray (.wa-emoji-picker) ---------- */
-
-.emoji-tray {
-  background-color: #ffffff;
-  border: 1px solid #e9edef;
-  border-radius: 12px;
-  box-shadow: 0 8px 24px rgba(11, 20, 26, 0.18);
-  color: #54656f;
+/* The emoji-only reaction picker and the composer picker share a surface. */
+.emoji-tray,
+.picker-shell {
+  background-color: @recv_bg;
+  color: #17221d;
+  border: 1px solid rgba(11, 20, 26, 0.10);
+  border-radius: 18px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
 }
 
-.dark .emoji-tray {
-  background-color: #202c33;
-  border-color: #374248;
-  color: #d1d7db;
+.dark .emoji-tray,
+.dark .picker-shell {
+  background-color: @recv_bg_dark;
+  color: @dark_text;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.picker-shell .emoji-tray {
+  background: none;
+  border: none;
+  box-shadow: none;
 }
 
 .emoji-tray-top {
-  padding: 10px 16px 4px 16px;
+  padding: 12px 14px 6px;
 }
 
 entry.emoji-search {
-  min-height: 34px;
-  padding: 0 12px 0 10px;
+  min-height: 36px;
+  padding: 0 14px;
   border: none;
-  border-radius: 8px;
-  background-color: #f0f2f5;
+  border-radius: 999px;
+  background: @light_secondary;
   box-shadow: none;
   color: #111b21;
-}
-
-entry.emoji-search > text > placeholder {
-  color: #667781;
-}
-
-entry.emoji-search > image {
-  color: #667781;
+  caret-color: @accent;
+  font-size: 14px;
 }
 
 .dark entry.emoji-search {
-  background-color: #2a3942;
-  color: #e9edef;
+  background: shade(@dark_tertiary, 1.12);
+  color: @dark_text;
+}
+
+entry.emoji-search:focus-within {
+  box-shadow: inset 0 0 0 1px alpha(@accent, 0.75);
+  outline: none;
+}
+
+entry.emoji-search > text > placeholder,
+entry.emoji-search > image {
+  color: #606b70;
+  opacity: 1;
 }
 
 .dark entry.emoji-search > text > placeholder,
 .dark entry.emoji-search > image {
-  color: #8696a0;
+  color: #b1b8b7;
 }
 
 button.emoji-tone {
@@ -87,21 +99,24 @@ button.emoji-tone {
   min-height: 0;
   padding: 6px;
   border: none;
-  border-radius: 9999px;
+  border-radius: 50%;
   background: none;
   box-shadow: none;
 }
 
 button.emoji-tone:hover,
-button.emoji-tone:focus-visible,
-button.emoji-tone.selected {
-  background-color: #e9edef;
+button.emoji-tone:focus-visible {
+  background-color: alpha(currentColor, 0.09);
 }
 
-.dark button.emoji-tone:hover,
-.dark button.emoji-tone:focus-visible,
-.dark button.emoji-tone.selected {
-  background-color: #374248;
+button.emoji-tone.selected {
+  box-shadow: inset 0 0 0 2px @accent;
+}
+
+button.emoji-tone-current {
+  min-width: 34px;
+  padding: 0;
+  font-size: 21px;
 }
 
 /* the virtualised grid: fixed row heights, no list chrome */
@@ -109,6 +124,10 @@ button.emoji-tone.selected {
 scrolledwindow.emoji-viewport,
 listview.emoji-grid {
   background: none;
+}
+
+scrolledwindow.emoji-viewport {
+  margin-bottom: 7px;
 }
 
 listview.emoji-grid > row {
@@ -131,13 +150,22 @@ listview.emoji-grid > row {
 }
 
 .emoji-row.emoji-label-row {
-  color: #667781;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
 }
 
-.dark .emoji-row.emoji-label-row {
-  color: #8696a0;
+.emoji-row.emoji-label-row,
+label.emoji-empty,
+label.sticker-status,
+.sticker-pages {
+  color: #59666c;
+}
+
+.dark .emoji-row.emoji-label-row,
+.dark label.emoji-empty,
+.dark label.sticker-status,
+.dark .sticker-pages {
+  color: #adb6b5;
 }
 
 .emoji-row:focus-visible {
@@ -152,49 +180,54 @@ label.emoji-row-glyphs {
   font-size: 28px;
 }
 
-label.emoji-empty {
-  color: #667781;
-  font-size: 14px;
-}
-
-.dark label.emoji-empty {
-  color: #8696a0;
-}
-
-/* category nav: 24 px icons, active #00a884 with a 3 px underline */
-
 .emoji-nav {
-  border-top: 1px solid #e9edef;
-  padding: 6px 24px;
+  padding: 0 12px 6px;
+  border-bottom: 1px solid alpha(currentColor, 0.09);
 }
 
-.dark .emoji-nav {
-  border-top-color: #374248;
+button.emoji-nav-tab,
+button.picker-tab {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: #57656a;
+  border-radius: 999px;
+}
+
+.dark button.emoji-nav-tab,
+.dark button.picker-tab {
+  color: #bac2c1;
 }
 
 button.emoji-nav-tab {
-  min-width: 0;
-  min-height: 0;
-  padding: 2px 0 4px 0;
-  border: none;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-  color: #8696a0;
+  min-height: 32px;
 }
 
-button.emoji-nav-tab:hover {
-  color: #54656f;
+button.emoji-nav-tab:hover,
+button.picker-tab:hover {
+  background-color: alpha(currentColor, 0.08);
 }
 
-.dark button.emoji-nav-tab:hover {
-  color: #d1d7db;
+button.emoji-nav-tab:focus-visible,
+button.picker-tab:focus-visible,
+button.emoji-tone:focus-visible {
+  outline: 2px solid @accent;
+  outline-offset: -2px;
 }
 
 button.emoji-nav-tab.active,
-.dark button.emoji-nav-tab.active {
-  color: #00a884;
-  box-shadow: inset 0 -3px 0 0 #00a884;
+button.picker-tab.active {
+  color: #087843;
+  background-color: alpha(@accent, 0.14);
+}
+
+.dark button.emoji-nav-tab.active,
+.dark button.picker-tab.active {
+  color: @accent;
+  background-color: alpha(@accent, 0.15);
 }
 
 /* ---------- reaction picker (.wa-reaction-picker) ---------- */
@@ -208,7 +241,7 @@ button.emoji-nav-tab.active,
 }
 
 .dark .reaction-bar {
-  background-color: rgba(32, 44, 51, 0.96);
+  background-color: alpha(@recv_bg_dark, 0.97);
 }
 
 button.reaction-quick,
@@ -232,12 +265,12 @@ button.reaction-quick.selected {
 .dark button.reaction-quick:hover,
 .dark button.reaction-quick:focus-visible,
 .dark button.reaction-quick.selected {
-  background-color: #374248;
+  background-color: @dark_tertiary;
 }
 
 button.reaction-quick:focus-visible,
 button.reaction-more:focus-visible {
-  outline: 2px solid #00a884;
+  outline: 2px solid @accent;
   outline-offset: 1px;
 }
 
@@ -247,8 +280,8 @@ button.reaction-more {
 }
 
 .dark button.reaction-more {
-  background-color: #2a3942;
-  color: #d1d7db;
+  background-color: @dark_tertiary;
+  color: @dark_text;
 }
 
 /* ---------- hover quick-react button beside the bubble ---------- */
@@ -278,65 +311,92 @@ label.quick-react-glyph {
 }
 
 /* Composer picker and sticker library */
-.picker-shell {
-  background-color: #ffffff;
-  color: #54656f;
-  border: 1px solid #e9edef;
-  border-radius: 14px;
-}
-.dark .picker-shell {
-  background-color: #202c33;
-  color: #d1d7db;
-  border-color: #374248;
-}
-.picker-shell .emoji-tray {
-  border: none;
-  box-shadow: none;
-}
 .picker-tabs {
-  padding: 5px 10px;
-  border-top: 1px solid alpha(currentColor, 0.12);
+  border-top: 1px solid alpha(currentColor, 0.10);
 }
-.sticker-tools {
-  padding: 7px 10px 4px;
-}
-button.picker-tab {
-  padding: 5px 10px;
-  min-height: 20px;
-  min-width: 16px;
+
+button.picker-tab.picker-mode {
+  padding: 0 16px;
+  min-height: 44px;
+  border-radius: 0;
   font-size: 14px;
   font-weight: 500;
-  border-radius: 16px;
-  color: inherit;
-  border: none;
-  box-shadow: none;
+}
+
+button.picker-tab.picker-mode.active {
   background: none;
+  box-shadow: inset 0 -3px @accent;
 }
-button.picker-tab:hover, button.picker-tab:focus-visible {
-  background-color: alpha(currentColor, 0.09);
+
+.sticker-tools {
+  padding: 12px 14px 8px;
 }
-button.picker-tab.active {
-  color: #007d68;
-  background-color: rgba(0, 168, 132, 0.12);
+
+.sticker-tools > button.picker-tab {
+  min-height: 32px;
+  padding: 0 13px;
+  font-size: 14px;
+  font-weight: 500;
 }
-.dark button.picker-tab.active {
-  color: @accent;
-  background-color: rgba(0, 168, 132, 0.14);
+
+.sticker-tools > button.picker-tab:not(.active):not(:hover) {
+  background-color: alpha(currentColor, 0.08);
 }
+
+.sticker-tools > button.sticker-add {
+  min-width: 32px;
+  padding: 0;
+}
+
+.sticker-pages {
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+.sticker-pages button.picker-tab {
+  min-width: 32px;
+  min-height: 32px;
+}
+
+.sticker-pages button:disabled {
+  opacity: 0.35;
+}
+
 button.picker-tab.sticker-tile {
-  padding: 5px;
-  border-radius: 10px;
+  border-radius: 12px;
 }
+
+.sticker-preview {
+  margin: 6px;
+}
+
+button.picker-tab.sticker-unavailable:disabled,
+button.picker-tab.sticker-unavailable:disabled > image {
+  opacity: 1;
+  color: @muted;
+  -gtk-icon-filter: none;
+  -gtk-icon-size: 22px;
+}
+
 button.picker-tab.sticker-star {
-  font-size: 15px;
-  min-height: 20px;
-  min-width: 20px;
-  padding: 1px;
+  min-height: 24px;
+  min-width: 24px;
+  margin: 2px;
   border-radius: 50%;
-  background-color: alpha(#fff, 0.86);
+  background-color: alpha(@recv_bg, 0.95);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+  opacity: 0;
 }
+
 .dark button.picker-tab.sticker-star {
-  background-color: alpha(#202c33, 0.87);
+  background-color: alpha(@dark_tertiary, 0.95);
 }
-button.picker-tab.sticker-star.active { color: #af7500; }
+
+.sticker-cell:hover button.sticker-star,
+.sticker-cell:focus-within button.sticker-star,
+button.picker-tab.sticker-star.active {
+  opacity: 1;
+}
+
+button.picker-tab.sticker-star.active { color: #b27b00; }
 .dark button.picker-tab.sticker-star.active { color: #ffd279; }

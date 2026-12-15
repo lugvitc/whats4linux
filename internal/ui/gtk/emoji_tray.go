@@ -9,12 +9,12 @@ import (
 
 // The emoji tray (React EmojiPickerLazy.tsx FullPicker with the
 // emoji-picker-react WhatsApp look): search row with the skin-tone
-// button, the virtualised grid (or "No emoji found"), and the category
-// nav at the bottom. The composer popover and the reaction picker each
+// button, category shortcuts and the virtualised grid (or "No emoji
+// found"). The composer popover and the reaction picker each
 // own one; both share the Host's emojiStateHolder.
 
-// emojiTrayHeight is the tray height (emojiPicker.css: 300 px).
-const emojiTrayHeight = 300
+// Leave room for the search, shortcuts, heading and five rows of emoji.
+const emojiTrayHeight = 328
 
 // emojiTray is the full picker. Main thread only.
 type emojiTray struct {
@@ -91,6 +91,7 @@ func newEmojiTray(h *Host, onPick func(seq string)) *emojiTray {
 	t.toneBtn.AddCSSClass("emoji-tone")
 	t.toneBtn.AddCSSClass("emoji-tone-current")
 	t.toneBtn.SetTooltipText(i18n.T("Skin tone"))
+	setAccessibleLabel(t.toneBtn, i18n.T("Skin tone"))
 	t.toneBtn.ConnectClicked(func() { t.showTones(!t.toneRow.IsVisible()) })
 	top.Append(t.toneBtn)
 	t.root.Append(top)
@@ -102,9 +103,6 @@ func newEmojiTray(h *Host, onPick func(seq string)) *emojiTray {
 	t.empty.AddCSSClass("emoji-empty")
 	t.empty.SetVExpand(true)
 	t.empty.SetVisible(false)
-	t.root.Append(t.grid.scroll)
-	t.root.Append(t.empty)
-
 	t.nav = gtk.NewBox(gtk.OrientationHorizontal, 0)
 	t.nav.AddCSSClass("emoji-nav")
 	t.nav.SetHomogeneous(true)
@@ -112,14 +110,17 @@ func newEmojiTray(h *Host, onPick func(seq string)) *emojiTray {
 		b := gtk.NewButton()
 		b.AddCSSClass("flat")
 		b.AddCSSClass("emoji-nav-tab")
-		b.SetChild(newIcon(categoryIcon(ci.ID), 24, "emoji-nav-icon"))
+		b.SetChild(newIcon(categoryIcon(ci.ID), 21, "emoji-nav-icon"))
 		b.SetTooltipText(i18n.T(ci.Label))
+		setAccessibleLabel(b, i18n.T(ci.Label))
 		c := ci.ID
 		b.ConnectClicked(func() { t.scrollToCategory(c) })
 		t.navTabs[c] = b
 		t.nav.Append(b)
 	}
 	t.root.Append(t.nav)
+	t.root.Append(t.grid.scroll)
+	t.root.Append(t.empty)
 
 	t.state.onChange(t.stateChanged)
 	t.updateToneButton()
@@ -156,6 +157,9 @@ func (t *emojiTray) prepare(width int) {
 	}
 	t.root.SetSizeRequest(t.width, emojiTrayHeight)
 	cols := trayColumns(t.width - 2*emojiHPad)
+	// The grid uses fixed-width cells. Split the spare space equally
+	// without changing the cell coordinates used for clicks and hover.
+	t.grid.scroll.SetMarginStart(max(0, (t.width-2*emojiHPad-cols*emojiCellSize)/2))
 	if !t.laidOut || cols != t.cols || t.version != t.state.Version() {
 		t.cols = cols
 		t.relayout()
@@ -292,7 +296,8 @@ func (t *emojiTray) setTone(tone emoji.Tone) {
 	t.toneBtn.GrabFocus()
 }
 
-// updateToneButton paints the current tone on the tone button.
+// Show the chosen tone on an emoji while the palette is collapsed.
 func (t *emojiTray) updateToneButton() {
-	t.toneBtn.SetChild(newToneSwatch(t.state.State().Tone, 18))
+	hand, _ := emoji.Lookup("👋")
+	t.toneBtn.SetLabel(hand.WithTone(t.state.State().Tone))
 }

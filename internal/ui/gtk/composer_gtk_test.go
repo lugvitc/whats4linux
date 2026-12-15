@@ -141,11 +141,21 @@ func TestComposerMentionsGTK(t *testing.T) {
 	}
 
 	// Keyboard: Down/Up wrap and move the selection.
+	waitFor("scrollable mention results", func() bool {
+		adj := k.popup.scroll.VAdjustment()
+		return adj.PageSize() > 0 && adj.Upper() > adj.PageSize()
+	})
 	k.key(gdk.KEY_Up, 0)
 	if k.popup.selected() != len(want)-1 {
 		t.Fatalf("Up from the top selected %d", k.popup.selected())
 	}
+	if k.popup.scroll.VAdjustment().Value() == 0 {
+		t.Fatal("last mention is off screen after wrapping up")
+	}
 	k.key(gdk.KEY_Down, 0)
+	if k.popup.scroll.VAdjustment().Value() != 0 {
+		t.Fatal("first mention is off screen after wrapping down")
+	}
 	k.key(gdk.KEY_Down, 0)
 	if k.popup.selected() != 1 {
 		t.Fatalf("Down selected %d", k.popup.selected())

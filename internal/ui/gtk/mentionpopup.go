@@ -8,8 +8,10 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// mentionAvatarSize is the suggestion row avatar (ChatInput.tsx "w-8 h-8").
-const mentionAvatarSize = 32
+const mentionAvatarSize = 36
+
+// Shown on the keyboard selection to hint that Enter inserts the name.
+var iconMentionEnter = iconDef{24, "M19 5v8H6.83l3.58-3.59L9 8l-6 6 6 6 1.41-1.41L6.83 15H21V5z"}
 
 // mentionPopup is the @mention suggestion list: a popover above the caret
 // that never takes the keyboard focus from the composer (the composer
@@ -17,6 +19,7 @@ const mentionAvatarSize = 32
 type mentionPopup struct {
 	c       *Context
 	popover *gtk.Popover
+	scroll  *gtk.ScrolledWindow
 	list    *gtk.ListBox
 	members []view.Member
 	shown   bool
@@ -36,13 +39,21 @@ func newMentionPopup(c *Context, parent gtk.Widgetter) *mentionPopup {
 	p.list.SetCanFocus(false)
 	p.list.ConnectRowActivated(func(row *gtk.ListBoxRow) { p.pick(row.Index()) })
 
+	// Keep enough of the conversation visible even for a full result set.
+	p.scroll = gtk.NewScrolledWindow()
+	p.scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
+	p.scroll.SetPropagateNaturalHeight(true)
+	p.scroll.SetMaxContentHeight(5 * (mentionAvatarSize + 16))
+	p.scroll.SetChild(p.list)
+
 	p.popover = gtk.NewPopover()
 	p.popover.AddCSSClass("mention-popup")
-	p.popover.SetChild(p.list)
+	p.popover.SetChild(p.scroll)
 	p.popover.SetAutohide(false) // typing continues in the composer
 	p.popover.SetHasArrow(false)
 	p.popover.SetCanFocus(false)
 	p.popover.SetPosition(gtk.PosTop)
+	p.popover.SetOffset(0, -8)
 	p.popover.SetHAlign(gtk.AlignStart)
 	p.popover.SetParent(parent)
 	gtk.BaseWidget(parent).ConnectDestroy(p.popover.Unparent)
@@ -60,6 +71,7 @@ func (p *mentionPopup) show(members []view.Member, rect gdk.Rectangle) {
 		}
 	}
 	p.list.SelectRow(p.list.RowAtIndex(0))
+	p.scroll.VAdjustment().SetValue(0)
 	p.popover.SetPointingTo(&rect)
 	if !p.shown {
 		p.shown = true
@@ -84,11 +96,12 @@ func sameMembers(a, b []view.Member) bool {
 // row is one suggestion: avatar, name and, when the name is known, the
 // number below it.
 func (p *mentionPopup) row(m view.Member) *gtk.ListBoxRow {
-	box := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	box := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	box.AddCSSClass("mention-row")
 	box.Append(NewAvatar(p.c, m.JID, m.Label(), mentionAvatarSize).Root)
 
-	text := gtk.NewBox(gtk.OrientationVertical, 0)
+	text := gtk.NewBox(gtk.OrientationVertical, 1)
+	text.SetHExpand(true)
 	text.SetVAlign(gtk.AlignCenter)
 	name := gtk.NewLabel(m.Label())
 	name.AddCSSClass("mention-name")
@@ -103,6 +116,7 @@ func (p *mentionPopup) row(m view.Member) *gtk.ListBoxRow {
 		text.Append(sub)
 	}
 	box.Append(text)
+	box.Append(newIcon(iconMentionEnter, 17, "mention-enter"))
 
 	row := gtk.NewListBoxRow()
 	row.SetChild(box)
@@ -139,7 +153,12 @@ func (p *mentionPopup) move(delta int) {
 		return
 	}
 	i := (max(p.selected(), 0) + delta%n + n) % n
-	p.list.SelectRow(p.list.RowAtIndex(i))
+	row := p.list.RowAtIndex(i)
+	p.list.SelectRow(row)
+	// Keyboard focus stays in the composer, so GTK won't reveal the
+	// selection automatically when it wraps past either end.
+	a := row.Allocation()
+	p.scroll.VAdjustment().ClampPage(float64(a.Y()), float64(a.Y()+a.Height()))
 }
 
 // pickSelected chooses the highlighted member; false when nothing is shown.

@@ -389,7 +389,7 @@ func (g *emojiGrid) fill(r *gridRow, pos int) {
 	g.bound[pos] = r
 	if row.Kind == emoji.RowLabel {
 		r.emojis = nil
-		r.label = strings.ToUpper(categoryTitle(row.Category))
+		r.label = categoryTitle(row.Category)
 	} else {
 		r.emojis, r.label = row.Emojis, ""
 	}
