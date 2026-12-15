@@ -11,6 +11,7 @@ import (
 	"image/color"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -39,6 +40,34 @@ func quoteTestShown(p *quotePart) bool {
 func quoteTestMsg(id string, q *model.Quote) model.Message {
 	return model.Message{ID: id, ChatID: "grp@g.us", SenderID: "919800030101@s.whatsapp.net", Kind: model.KindText,
 		Text: "reply " + id, At: extT0, Quote: q}
+}
+
+func TestStickerReplyLayout(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	registerQuoteExtensions()
+	registerStickerPart()
+	row := newTimelineRow(mediaContext(&stubBackend{}))
+	defer row.release()
+	q := &model.Quote{MessageID: "source", Kind: model.KindText, Text: strings.Repeat("long quote ", 18)}
+	m := quoteTestMsg("sticker", q)
+	m.Kind, m.Text, m.Media = model.KindSticker, "", &model.Media{State: model.MediaRemote}
+	row.bind(msgRow(m), false)
+	s := row.parts.slots[SlotContent].parts["media.sticker"].(*stickerPart)
+	preview := quoteTestPart(row).view.snippet
+	if !row.bubble.HasCSSClass("quoted") || !row.bubble.HasCSSClass("sticker") ||
+		s.root.HAlign() != gtk.AlignCenter || preview.MaxWidthChars() != stickerQuoteMaxChars {
+		t.Fatal("sticker reply must be centered under a compact quote")
+	}
+	m.ID, m.Quote = "plain", nil
+	row.bind(msgRow(m), false)
+	if row.bubble.HasCSSClass("quoted") || !row.bubble.HasCSSClass("sticker") {
+		t.Fatal("standalone sticker retained the quoted background")
+	}
+	row.bind(msgRow(quoteTestMsg("reply", q)), false)
+	if row.bubble.HasCSSClass("sticker") || preview.MaxWidthChars() != quoteMaxChars {
+		t.Fatal("text reply retained sticker layout")
+	}
 }
 
 func TestQuotePartBind(t *testing.T) {

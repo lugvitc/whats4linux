@@ -15,8 +15,10 @@ import (
 // most two lines, and a 48 px thumbnail on the right for quoted media.
 
 const (
-	quoteAccentWidth = 4
-	quoteThumbSize   = 48
+	quoteAccentWidth     = 4
+	quoteThumbSize       = 48
+	quoteMaxChars        = 60
+	stickerQuoteMaxChars = 36
 )
 
 // quoteView is the quote box shared by the bubble part and the reply bar.
@@ -67,7 +69,7 @@ func newQuoteView(h *Host) *quoteView {
 	v.snippet.SetWrapMode(pango.WrapWordChar)
 	v.snippet.SetLines(2)
 	v.snippet.SetEllipsize(pango.EllipsizeEnd)
-	v.snippet.SetMaxWidthChars(60)
+	v.snippet.SetMaxWidthChars(quoteMaxChars)
 	col.Append(v.snippet)
 	v.box.Append(col)
 
@@ -171,6 +173,13 @@ func (p *quotePart) Bind(b BubbleBinding) bool {
 	if p.chatID == "" {
 		p.chatID = b.Msg.ChatID
 	}
+	// A sticker has no caption to size the bubble. Keep the quote close
+	// to a media card's width and reset the limit when the row is reused.
+	limit := quoteMaxChars
+	if b.Msg.Kind == model.KindSticker {
+		limit = stickerQuoteMaxChars
+	}
+	p.view.snippet.SetMaxWidthChars(limit)
 	p.view.show(p.q, b.Dark)
 	p.root.SetTooltipText("")
 	return true

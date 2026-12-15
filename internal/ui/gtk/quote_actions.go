@@ -52,7 +52,7 @@ func init() { registerQuoteExtensions() }
 // registerQuoteExtensions registers every quote extension (init; tests
 // call it after isolateExtensions).
 func registerQuoteExtensions() {
-	registerBubblePart(BubblePartSpec{ID: "quote", Slot: SlotQuote, UsesNames: true, New: newQuotePart})
+	registerBubblePart(BubblePartSpec{ID: "quote", Slot: SlotQuote, BubbleClass: "quoted", UsesNames: true, New: newQuotePart})
 	registerComposerAccessory(ComposerAccessorySpec{ID: "reply", Slot: ComposerAbove, New: newReplyBar})
 	registerMessageAction(MessageAction{
 		ID: "reply", Label: "Reply", Icon: &iconQuoteReply, Order: 10, DoubleClick: true,

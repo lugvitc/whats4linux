@@ -12,7 +12,7 @@ import (
 )
 
 // Sticker bubbles (MediaContent.tsx type "sticker"): a fixed 195 px square,
-// contain-fit on a transparent bubble, auto-downloaded. Animated WebP
+// contain-fit and centered under any quote, auto-downloaded. Animated WebP
 // stickers play while mapped for at most 3 loops (ruling R-M4-1; the
 // file's own loop count when smaller), then rest on the first frame; a
 // click replays. At most 4 stickers animate at once; the others show their
@@ -155,6 +155,7 @@ func stickerPlayFor(h *Host, k stickerPlayKey) *stickerPlay {
 func newStickerPart(h *Host) BubblePart {
 	s := &stickerPart{mediaPart: newMediaPart(h, model.KindSticker, fitContain, true)}
 	s.root.AddCSSClass("media-sticker")
+	s.root.SetHAlign(gtk.AlignCenter)
 	s.pic.SetAlternativeText(i18n.T("Sticker"))
 	setActivatorLabel(s.act, i18n.T("Sticker"))
 	s.onTexture = s.setTexture
