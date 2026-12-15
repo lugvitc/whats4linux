@@ -11,6 +11,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -19,7 +20,7 @@ import (
 
 // Header geometry copied from ChatScreen.tsx Header.
 const (
-	headerAvatarSize = 32
+	headerAvatarSize = 28
 	headerIconSize   = 24
 	searchIconSize   = 20
 	archiveIconSize  = 20 // ChatScreen.tsx archived entry svg
@@ -36,7 +37,7 @@ var (
 
 // Placeholder copy for the search field and empty states.
 const (
-	searchPlaceholder = "Search or start new chat" // ChatScreen.tsx SearchBar
+	searchPlaceholder = "Search or start a new chat" // ChatScreen.tsx SearchBar
 	emptyNoChats      = "No chats available. Start a conversation!"
 	emptyNoMatches    = "No chats match your search."
 	archivedTitle     = "Archived"
@@ -64,7 +65,10 @@ type Sidebar struct {
 	self   *Avatar
 	menu   *chatMenu
 
-	headerMenu *gtk.MenuButton // the ⋮ button: Log out
+	headerMenu         *gtk.MenuButton
+	newChat            *gtk.MenuButton
+	title, unreadBadge *gtk.Label
+	profile            *gtk.Button
 
 	selfJID, selfLID, selfName string
 	selfGen                    int // bumps on Reset: a profile of the previous account is dropped
@@ -155,39 +159,36 @@ func NewSidebar(c *Context) *Sidebar {
 	s.body.AddNamed(s.empty, sidebarEmpty)
 	s.body.SetVisibleChildName(sidebarEmpty)
 
+	root := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	box := gtk.NewBox(gtk.OrientationVertical, 0)
+	box.SetHExpand(true)
 	box.AddCSSClass("sidebar")
 	box.Append(s.newHeader())
+	box.Append(s.newSearchBar())
+	chats := gtk.NewBox(gtk.OrientationVertical, 0)
+	chats.AddCSSClass("sidebar-chats")
+	chats.Append(s.newArchivedEntry())
+	chats.Append(s.newArchivedHeader())
+	chats.Append(s.body)
 	if specs := tabSpecs(extensions.tabs); len(specs) >= 2 {
-		// ChatScreen.tsx: header, pill strip, search bar, tab content.
-		chats := gtk.NewBox(gtk.OrientationVertical, 0)
-		chats.AddCSSClass("sidebar-chats")
-		chats.Append(s.newArchivedEntry())
-		chats.Append(s.newArchivedHeader())
-		chats.Append(s.body)
 		strip, stack := s.newTabStrip(specs, chats)
 		s.tabStrip = strip
-		box.Append(hScrollable(strip)) // narrower than the pills: scrolls (minsize.go)
-		box.Append(s.newSearchBar())
+		root.Append(s.newRail(strip))
 		box.Append(stack)
-		for _, t := range s.tabs {
-			setClass(&t.button.Widget, "active", t.spec.ID == tabChats)
-		}
 	} else {
-		box.Append(s.newSearchBar())
-		box.Append(s.newArchivedEntry())
-		box.Append(s.newArchivedHeader())
-		box.Append(s.body)
+		root.Append(s.newRail(nil))
+		box.Append(chats)
 	}
+	root.Append(box)
 	for _, f := range extensions.footers {
 		box.Append(f.New(c.host()))
 	}
-	s.installMenuItems(box, extensions.menuItems)
+	s.installMenuItems(root, extensions.menuItems)
 	// Escape leaves the archived list (React ChatScreen.tsx); it only
 	// reaches the sidebar while focus is inside it.
-	box.AddController(newShortcuts("Escape", s.escape))
-	s.Root = box
-	s.menu = newChatMenu(s, box)
+	root.AddController(newShortcuts("Escape", s.escape))
+	s.Root = root
+	s.menu = newChatMenu(s, root)
 	s.updateArchived()
 	return s
 }
@@ -291,25 +292,18 @@ func (s *Sidebar) updateArchived() {
 	s.archivedHeader.SetVisible(s.list.archived)
 }
 
-// newHeader copies ChatScreen.tsx Header: title, new-chat and menu buttons,
-// self avatar.
 func (s *Sidebar) newHeader() gtk.Widgetter {
-	title := gtk.NewLabel(i18n.T("WhatsApp"))
-	title.AddCSSClass("sidebar-title")
-	title.SetXAlign(0)
-	title.SetHExpand(true)
-
-	s.self = NewAvatar(s.c, "", "", headerAvatarSize)
-	self := gtk.BaseWidget(s.self.Root)
-	self.AddCSSClass("self-avatar")
-	self.SetVisible(false) // until Backend.Self answers
-
-	header := gtk.NewBox(gtk.OrientationHorizontal, 4)
+	s.title = gtk.NewLabel(i18n.T("WhatsApp"))
+	s.title.AddCSSClass("sidebar-title")
+	s.title.SetXAlign(0)
+	s.title.SetHExpand(true)
+	s.title.SetEllipsize(pango.EllipsizeEnd)
+	header := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	header.AddCSSClass("sidebar-header")
-	header.Append(title)
-	header.Append(newHeaderButton(iconNewChat, i18n.T("New chat")))
+	header.Append(s.title)
 	header.Append(s.newHeaderMenu())
-	header.Append(s.self.Root)
+	s.newChat = s.newChatButton()
+	header.Append(s.newChat)
 	return header
 }
 
@@ -337,17 +331,6 @@ func (s *Sidebar) newHeaderMenu() gtk.Widgetter {
 	guardMenuButton(mb)
 	s.headerMenu = mb
 	return mb
-}
-
-// newHeaderButton is a round icon button. The actions (new chat, settings
-// menu) are not implemented in the native UI yet.
-func newHeaderButton(icon iconDef, tooltip string) *gtk.Button {
-	b := gtk.NewButton()
-	b.AddCSSClass("header-button")
-	b.SetTooltipText(tooltip)
-	b.SetVAlign(gtk.AlignCenter)
-	b.SetChild(newIcon(icon, headerIconSize, ""))
-	return b
 }
 
 // newSearchBar copies ChatScreen.tsx SearchBar: a rounded pill with an icon
@@ -419,6 +402,7 @@ func (s *Sidebar) loadSelf() {
 			w := gtk.BaseWidget(s.self.Root)
 			w.SetTooltipText(p.Name)
 			w.SetVisible(true)
+			s.profile.SetVisible(true)
 		})
 	}()
 }
@@ -543,6 +527,8 @@ func (s *Sidebar) Reset() {
 	s.menu.popover.Popdown()
 	s.menu.chatID = ""
 	s.headerMenu.Popdown()
+	s.newChat.Popdown()
+	s.profile.SetVisible(false)
 	s.selfGen++
 	s.selfJID, s.selfLID, s.selfName = "", "", ""
 	s.self.Update("", "")
@@ -561,6 +547,7 @@ func (s *Sidebar) refresh() {
 	s.list.expireMutes(s.now()) // their rows rebind below
 	s.armMuteTimer()
 	s.updateArchived()
+	s.updateBadge()
 	sp := s.list.diff()
 	if !sp.empty() {
 		// A selection or chat-data change can dirty several rows without

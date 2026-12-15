@@ -52,7 +52,7 @@ func TestSidebarTabsStrip(t *testing.T) {
 	}
 	var labels []string
 	for c := s.tabStrip.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
-		labels = append(labels, c.(*gtk.Button).Label())
+		labels = append(labels, c.(*gtk.Button).TooltipText())
 	}
 	if !slices.Equal(labels, []string{"Chats", "communities", "channels", "status"}) {
 		t.Fatalf("pills %v", labels)
@@ -111,16 +111,52 @@ func TestSidebarFooterAndMenu(t *testing.T) {
 	isolateExtensions(t)
 	registerSidebarFooter(SidebarFooterSpec{ID: "call", New: func(*Host) gtk.Widgetter { return gtk.NewLabel("call bar") }})
 	s, _ := newTestSidebar(t, newSidebarBackend())
-	last := gtk.BaseWidget(s.Root).LastChild()
+	column := gtk.BaseWidget(gtk.BaseWidget(s.Root).FirstChild()).NextSibling()
+	last := gtk.BaseWidget(column).LastChild()
 	// The chat menu popover is appended to the sidebar box after the
 	// footers; find the footer among the children.
 	found := false
-	for c := gtk.BaseWidget(s.Root).FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+	for c := gtk.BaseWidget(column).FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
 		if l, ok := gtk.BaseWidget(c).Cast().(*gtk.Label); ok && l.Text() == "call bar" {
 			found = true
 		}
 	}
 	if !found || last == nil {
 		t.Fatal("footer missing")
+	}
+}
+
+func TestSidebarRailAndDirectory(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	registerCallExtensions()
+	s, _ := newTestSidebar(t, newSidebarBackend())
+	s.SetChats([]model.Chat{{ID: "1@s.whatsapp.net", Unread: 3}, {ID: "2@s.whatsapp.net", MarkedUnread: true, Muted: true}, {ID: "3@s.whatsapp.net", Unread: 1, Archived: true}})
+	if s.unreadBadge.Text() != "1" || !s.unreadBadge.Visible() {
+		t.Fatal("badge should count unmuted, unread inbox chats")
+	}
+	s.ShowTab(callsTabID)
+	if s.newChat.Visible() || s.title.Text() != "Calls" {
+		t.Fatal("calls header")
+	}
+	s.ShowTab(tabChats)
+	if !s.newChat.Visible() {
+		t.Fatal("new chat missing")
+	}
+	d := newDirectory(s.c.host(), false)
+	d.all = []model.Contact{{FullName: "Alex", JID: "4@s.whatsapp.net"}, {FullName: "Bob", JID: "5@s.whatsapp.net"}}
+	d.Filter("bo")
+	if d.ids.NItems() != 1 {
+		t.Fatal("directory filter")
+	}
+	var opened model.Chat
+	s.OnSelect = func(c model.Chat) { opened = c }
+	d.activate(0)
+	if opened.ID != "5@s.whatsapp.net" || opened.Name != "Bob" {
+		t.Fatalf("new chat: %+v", opened)
+	}
+	d.Hidden()
+	if d.ids.NItems() != 0 || d.all != nil {
+		t.Fatal("retained address book")
 	}
 }

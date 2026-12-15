@@ -51,7 +51,7 @@ func init() { registerCommunities() }
 // shortcut (community home → welcome) and the screenshot actions (init;
 // tests call it after isolateExtensions).
 func registerCommunities() {
-	registerSidebarTab(SidebarTabSpec{ID: communitiesTabID, Label: "Communities", Order: 10,
+	registerSidebarTab(SidebarTabSpec{ID: communitiesTabID, Label: "Communities", Order: 30,
 		SearchPlaceholder: "Search communities", New: newCommunitiesTab})
 	registerEventHandler(model.EventChatListRefresh, "communities", func(h *Host, _ model.Event) {
 		if t := communitiesTabOf(h); t != nil {

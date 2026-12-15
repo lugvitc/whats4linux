@@ -365,9 +365,9 @@ func TestSidebarTabsM5All(t *testing.T) {
 		uiStep{"strip", func(u *ui) bool {
 			var got []string
 			for c := u.sidebar.tabStrip.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
-				got = append(got, c.(*gtk.Button).Label())
+				got = append(got, c.(*gtk.Button).TooltipText())
 			}
-			if !slices.Equal(got, []string{"Chats", "Communities", "Channels", "Status"}) {
+			if !slices.Equal(got, []string{"Chats", "Status", "Channels", "Communities"}) {
 				failf("strip %v", got)
 			}
 			return true

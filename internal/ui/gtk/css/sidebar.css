@@ -1,22 +1,11 @@
-/* Sidebar / chat list styles — owned by Task 5.
- * Copied from ChatScreen.tsx Header, SearchBar and ChatListItemContent. */
-
-/* ---------- header (h-16 px-4, border-b) ---------- */
-
 .sidebar-header {
   min-height: 64px;
-  padding: 0 16px;
-  background-color: @light_secondary;
-  border-bottom: 1px solid #e5e7eb;
+  padding: 0 20px;
 }
-
-.dark .sidebar-header {
-  background-color: @dark_bg;
-  border-bottom-color: rgba(255, 255, 255, 0.05);
-}
+.dark .sidebar { background-color: #161717; }
 
 .sidebar-title {
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 700;
   color: #000000;
 }
@@ -47,17 +36,13 @@ menubutton.header-button > button:checked {
 
 .dark button.header-button,
 .dark menubutton.header-button > button {
-  color: #99a1af;
+  color: #fafafa;
 }
 
 .dark button.header-button:hover,
 .dark menubutton.header-button > button:hover,
 .dark menubutton.header-button > button:checked {
   background-color: rgba(255, 255, 255, 0.1);
-}
-
-.self-avatar {
-  margin-left: 8px;
 }
 
 /* ---------- search (px-3 py-2, pill px-4 py-2 rounded-full) ---------- */
@@ -68,7 +53,7 @@ menubutton.header-button > button:checked {
 }
 
 .dark .search-bar {
-  background-color: @dark_bg;
+  background-color: transparent;
 }
 
 .search-pill {
@@ -394,3 +379,51 @@ popover.chat-menu scrollbar slider {
   min-height: 0;
   min-width: 0;
 }
+
+.sidebar-rail {
+  padding: 16px 10px 12px;
+  background-color: #f7f8f9;
+  border-right: 1px solid rgba(0,0,0,0.09);
+}
+
+.dark .sidebar-rail {
+  background-color: #202121;
+  border-color: #323333;
+}
+
+button.sidebar-tab, menubutton.new-chat > button {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: #59666c;
+  box-shadow: none;
+}
+
+.dark button.sidebar-tab { color: #a5a7a7; }
+button.sidebar-tab:hover { background-color: rgba(0,0,0,0.06); }
+.dark button.sidebar-tab:hover { background-color: rgba(255,255,255,0.07); }
+button.sidebar-tab.active { color: #131919; background-color: #e5e7e7; }
+.dark button.sidebar-tab.active { color: #fafafa; background-color: #383939; }
+.rail-badge {
+  margin-top: -4px;
+  margin-right: -4px;
+  min-width: 14px;
+  min-height: 19px;
+  padding: 0 3px;
+  border-radius: 99px;
+  border: 2px solid #f7f8f9;
+  font-size: 11px;
+  font-weight: 600;
+  background-color: @accent;
+  color: @badge_text;
+}
+.dark .rail-badge { border-color: #202121; }
+menubutton.new-chat > button { background-color: @accent; color: #071c13; }
+menubutton.new-chat > button:hover { background-color: #35d578; }
+menubutton.new-chat > button:checked { background-color: #1ca858; }
+.directory-picker { padding: 8px; }
+.directory-row { padding: 12px 16px; font-size: 15px; }
+.dark .directory-row { color: @dark_text; }

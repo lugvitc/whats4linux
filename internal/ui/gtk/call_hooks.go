@@ -32,6 +32,8 @@ func registerCallExtensions() {
 		Visible:  func(chat model.Chat) bool { return chat.Kind == model.ChatDirect && !callOwnChat(chat.ID) },
 		Activate: placeCall,
 	})
+	registerSidebarTab(SidebarTabSpec{ID: callsTabID, Label: "Calls", Order: 5, SearchPlaceholder: "Search contacts",
+		New: func(h *Host) SidebarTab { return newDirectory(h, true) }})
 	registerSidebarFooter(SidebarFooterSpec{ID: "call-overlay", New: newCallOverlay})
 	// Events never create a controller: the overlay and the startup hook
 	// do, and a closed window's controller must stay gone.

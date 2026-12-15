@@ -239,8 +239,8 @@ func TestRenderTimeI18n(t *testing.T) {
 		}
 	}
 	s, _ := newTestSidebar(t, newSidebarBackend())
-	if s.tabs[0].button.Label() != "Plaudern" || s.tabs[1].button.Label() != "Zustand" {
-		t.Fatalf("tabs %q %q", s.tabs[0].button.Label(), s.tabs[1].button.Label())
+	if s.tabs[0].button.TooltipText() != "Plaudern" || s.tabs[1].button.TooltipText() != "Zustand" {
+		t.Fatalf("tabs %q %q", s.tabs[0].button.TooltipText(), s.tabs[1].button.TooltipText())
 	}
 	s.ShowTab("status")
 	if s.search.PlaceholderText() != "Zustand suchen" {

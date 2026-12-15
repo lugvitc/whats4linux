@@ -118,10 +118,10 @@ func (s *Sidebar) installMenuItems(parent *gtk.Box, items []SidebarMenuItem) {
 	parent.InsertActionGroup(sidebarExtGroup, group)
 }
 
-// newTabStrip builds the pill strip and the tab stack; chatsPage is the
+// newTabStrip builds the vertical navigation and the tab stack; chatsPage is the
 // built-in tab's content.
 func (s *Sidebar) newTabStrip(specs []SidebarTabSpec, chatsPage gtk.Widgetter) (strip *gtk.Box, stack *gtk.Stack) {
-	strip = gtk.NewBox(gtk.OrientationHorizontal, 8)
+	strip = gtk.NewBox(gtk.OrientationVertical, 4)
 	strip.AddCSSClass("sidebar-tabs")
 	stack = gtk.NewStack()
 	stack.SetVExpand(true)
@@ -135,7 +135,12 @@ func (s *Sidebar) newTabStrip(specs []SidebarTabSpec, chatsPage gtk.Widgetter) (
 			stack.AddNamed(t.tab.Root(), spec.ID)
 		}
 		t.button = gtk.NewButton()
-		t.button.SetLabel(i18n.T(spec.Label))
+		label := i18n.T(spec.Label)
+		t.button.SetTooltipText(label)
+		setAccessibleLabel(t.button, label)
+		t.button.SetChild(s.railIcon(spec.ID))
+		t.button.SetCursorFromName("pointer")
+		setClass(&t.button.Widget, "active", spec.ID == tabChats)
 		t.button.AddCSSClass("sidebar-tab")
 		id, pill := spec.ID, t.button
 		t.button.ConnectClicked(func() { s.showTab(id, pill) })
@@ -176,6 +181,12 @@ func (s *Sidebar) showTab(id string, pill *gtk.Button) {
 		setClass(&t.button.Widget, "active", t == next)
 	}
 	s.curTab = id
+	title := next.button.TooltipText()
+	if id == tabChats {
+		title = i18n.T("WhatsApp")
+	}
+	s.title.SetText(title)
+	s.newChat.SetVisible(id == tabChats)
 	s.tabStack.SetVisibleChildName(id)
 	setSearchHint(s.search, i18n.T(next.spec.SearchPlaceholder))
 	s.searchBar.SetVisible(next.spec.SearchPlaceholder != "")

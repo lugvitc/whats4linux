@@ -47,7 +47,7 @@ func init() { registerStatus() }
 // registerStatus registers the tab, its live event handlers and the
 // screenshot actions (init; tests call it after isolateExtensions).
 func registerStatus() {
-	registerSidebarTab(SidebarTabSpec{ID: statusTabID, Label: "Status", Order: 30, SearchPlaceholder: "",
+	registerSidebarTab(SidebarTabSpec{ID: statusTabID, Label: "Status", Order: 10, SearchPlaceholder: "",
 		New: func(h *Host) SidebarTab { return newStatusTab(h) }})
 	// Only EventStatusUpdate: the backend filters blocked senders and
 	// duplicates for it; the EventNewMessage of status@broadcast is

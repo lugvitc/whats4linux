@@ -568,13 +568,17 @@ func (u *ui) build() {
 	paned.SetResizeEndChild(true)
 	paned.SetShrinkEndChild(false)
 	paned.SetPosition(sidebarWidth)
-	// The pill strip no longer sets the sidebar's minimum (it scrolls), so
-	// the first shown width makes room for it, as its minimum did.
-	var widened bool
+	// Leave room for the conversation on smaller windows. Respect manual
+	// resizing after the first allocation.
+	var sized bool
 	paned.ConnectMap(func() {
-		if !widened {
-			widened = true
-			paned.SetPosition(u.sidebarStartWidth())
+		if !sized {
+			sized = true
+			width := paned.Width()
+			if width <= 0 {
+				width = u.opts.Width
+			}
+			paned.SetPosition(clampSidebarWidth(width))
 		}
 	})
 
@@ -614,20 +618,9 @@ func (u *ui) build() {
 	u.window.SetChild(ov)
 }
 
-// sidebarStartWidth is the sidebar's first width: sidebarWidth, or the
-// pill strip's natural width when wider (the four pills need ~385 px),
-// plus tabStripSlack.
-func (u *ui) sidebarStartWidth() int {
-	if s := u.sidebar.tabStrip; s != nil {
-		_, nat, _, _ := s.Measure(gtk.OrientationHorizontal, -1)
-		return max(sidebarWidth, nat+tabStripSlack)
-	}
-	return sidebarWidth
+func clampSidebarWidth(width int) int {
+	return min(630, max(sidebarWidth, width/3))
 }
-
-// tabStripSlack is room for the active pill's bolder label (1-2 px wider):
-// the strip fits whichever tab is active.
-const tabStripSlack = 4
 
 // newWelcome copies ChatScreen.tsx WelcomeScreen.
 func newWelcome() gtk.Widgetter {

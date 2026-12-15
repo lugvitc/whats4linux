@@ -1,0 +1,84 @@
+package gtkui
+
+import (
+	"strconv"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/view"
+)
+
+var (
+	railChats    = iconDef{24, "M2 4h17a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7L1 5Z M7 9v2h11V9Z M7 13v2h8v-2Z"}
+	railStatus   = iconDef{24, "M11 2v2a8 8 0 0 0-6.4 11l-1.8.9A10 10 0 0 1 11 2ZM13 2a10 10 0 0 1 8.2 13.9l-1.8-.9A8 8 0 0 0 13 4ZM4 18l1.6-1.2a8 8 0 0 0 12.8 0L20 18a10 10 0 0 1-16 0ZM12 6a6 6 0 1 0 0 12a6 6 0 1 0 0-12ZM12 8a4 4 0 1 1 0 8a4 4 0 1 1 0-8Z"}
+	railChannels = iconDef{24, "M12 2a10 10 0 1 1-5 18.66L2 22l1.34-5A10 10 0 0 1 12 2ZM12 4a8 8 0 0 0-6.5 12.66L4.8 19.2l2.54-.7A8 8 0 1 0 12 4ZM11 8h2v8h-2ZM7 10h2v4H7ZM15 10h2v4h-2Z"}
+	railNew      = iconDef{24, "M2 4h17a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7L1 5Z M11.5 8v3h-3v2h3v3h2v-3h3v-2h-3V8Z"}
+)
+
+func (s *Sidebar) railIcon(id string) gtk.Widgetter {
+	icon := iconNewChat
+	switch id {
+	case callsTabID:
+		icon = iconChatPhone
+	case communitiesTabID:
+		icon = iconCommunityPeople
+	case channelsTabID:
+		icon = railChannels
+	case statusTabID:
+		icon = railStatus
+	case tabChats:
+		overlay := gtk.NewOverlay()
+		overlay.SetChild(newIcon(railChats, 24, ""))
+		s.unreadBadge = gtk.NewLabel("")
+		s.unreadBadge.AddCSSClass("rail-badge")
+		s.unreadBadge.SetCanTarget(false)
+		s.unreadBadge.SetHAlign(gtk.AlignEnd)
+		s.unreadBadge.SetVAlign(gtk.AlignStart)
+		s.unreadBadge.SetVisible(false)
+		overlay.AddOverlay(s.unreadBadge)
+		return overlay
+	}
+	return newIcon(icon, 24, "")
+}
+
+func (s *Sidebar) newRail(tabs *gtk.Box) gtk.Widgetter {
+	rail := gtk.NewBox(gtk.OrientationVertical, 0)
+	rail.AddCSSClass("sidebar-rail")
+	if tabs != nil {
+		rail.Append(tabs)
+	}
+	spacer := gtk.NewBox(gtk.OrientationVertical, 0)
+	spacer.SetVExpand(true)
+	rail.Append(spacer)
+	s.self = NewAvatar(s.c, "", "", headerAvatarSize)
+	gtk.BaseWidget(s.self.Root).SetVisible(false)
+	s.profile = gtk.NewButton()
+	s.profile.AddCSSClass("sidebar-tab")
+	s.profile.SetChild(s.self.Root)
+	s.profile.SetTooltipText(i18n.T("Profile"))
+	setAccessibleLabel(s.profile, i18n.T("Profile"))
+	s.profile.SetCursorFromName("pointer")
+	s.profile.SetVisible(false)
+	s.profile.ConnectClicked(func() { openSettings(s.c.host()) })
+	rail.Append(s.profile)
+	return rail
+}
+
+func (s *Sidebar) updateBadge() {
+	if s.unreadBadge == nil {
+		return
+	}
+	n := 0
+	for _, chat := range s.list.chats {
+		if !chat.Archived && !chat.Muted && view.ShowsUnread(chat) {
+			n++
+		}
+	}
+	label := strconv.Itoa(n)
+	if n > 99 {
+		label = "99+"
+	}
+	s.unreadBadge.SetText(label)
+	s.unreadBadge.SetVisible(n > 0)
+}
