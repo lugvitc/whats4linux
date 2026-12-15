@@ -498,14 +498,21 @@ func TestWebpStickerToggle(t *testing.T) {
 }
 
 func TestSendClearsComposer(t *testing.T) {
-	e := newAttachEnv(t, true)
+	e := newAttachEnv(t, true, registerQuoteExtensions)
 	e.v.Open(chatA)
 	k := e.v.input
 	attachDropFiles(e.h, gfiles(writeFile(t, t.TempDir(), "a.png", pngBytes(t, 2, 2))))
 	pumpUntil(t, "staged", func() bool { _, ok := e.staged(); return ok })
 	k.buf.SetText("Look at this")
+	rb := replyBarOf(e.h)
+	q := model.Quote{MessageID: "quoted", Text: "original"}
+	rb.set(chatA.ID, q)
 	e.b.recSender.gate = make(chan struct{})
 	k.submit()
+	if rb.active() || rb.root.Visible() {
+		t.Fatal("reply still visible while uploading")
+	}
+	rb.set(chatA.ID, q)
 	p := e.ctl().preview
 	if !k.held || k.view.Editable() || k.send.Sensitive() {
 		t.Fatal("composer not held while sending")
@@ -518,8 +525,11 @@ func TestSendClearsComposer(t *testing.T) {
 	if k.text() != "" || p.root.Visible() || p.spinner.Spinning() {
 		t.Fatalf("composer %q card %v", k.text(), p.root.Visible())
 	}
-	if s := e.b.recSender.all(); len(s) != 1 || s[0].att.Caption != "Look at this" || s[0].chatID != chatA.ID {
+	if s := e.b.recSender.all(); len(s) != 1 || s[0].att.Caption != "Look at this" || s[0].chatID != chatA.ID || s[0].opts.QuotedID != q.MessageID {
 		t.Fatalf("sent %+v", s)
+	}
+	if !rb.active() {
+		t.Fatal("upload completion cleared a newer reply to the same message")
 	}
 	// Failure: the text and the attachment stay; "Send as document" when
 	// the backend asks for it.
@@ -530,8 +540,8 @@ func TestSendClearsComposer(t *testing.T) {
 	e.b.recSender.err = context.DeadlineExceeded
 	k.submit()
 	pumpUntil(t, "failed", func() bool { return !k.held })
-	if _, ok := e.staged(); !ok || k.text() != "again" || !k.send.Sensitive() || p.asDoc.Visible() {
-		t.Fatal("failure lost the attachment or the text")
+	if _, ok := e.staged(); !ok || k.text() != "again" || !k.send.Sensitive() || p.asDoc.Visible() || rb.active() {
+		t.Fatal("failure should retain the attachment and text only")
 	}
 	e.b.recSender.err = &suggestErr{}
 	k.submit()

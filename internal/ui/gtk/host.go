@@ -256,7 +256,7 @@ func (h *Host) SendOptions(chatID string) model.SendOptions {
 	return h.chat.sendOptionsOf(chatID)
 }
 
-// MarkSent tells the sources a send with their options succeeded.
+// MarkSent tells the sources the outgoing message took their options.
 func (h *Host) MarkSent(chatID string) {
 	if h == nil || h.chat == nil {
 		return

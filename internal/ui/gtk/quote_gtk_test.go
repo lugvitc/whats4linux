@@ -399,19 +399,35 @@ func TestReplyBarLifecycle(t *testing.T) {
 				failf("startReply accepted a foreign message")
 			}
 			b.setFail(true)
-			submit(u, "nope")
+			k := u.chatView.input
+			k.buf.SetText("nope")
+			k.send.Emit("clicked")
+			if rb.active() || rb.root.Visible() || !h.SendOptions(quoteAlice).IsZero() || k.held || k.text() != "" {
+				failf("Send left the reply in the composer")
+			}
 			return true
 		}},
-		uiStep{"failure keeps the reply", func(u *ui) bool { return !u.chatView.input.held && len(b.sent()) == 1 }},
+		uiStep{"failure restores only text", func(u *ui) bool { return u.chatView.input.text() == "nope" && len(b.sent()) == 1 }},
 		uiStep{"after failure", func(u *ui) bool {
-			if !rb.active() || b.sent()[0].QuotedID != target.ID || u.chatView.input.text() != "nope" {
+			if rb.active() || rb.root.Visible() || b.sent()[0].QuotedID != target.ID {
 				failf("failure: active %v sent %+v text %q", rb.active(), b.sent(), u.chatView.input.text())
 			}
 			b.setFail(false)
-			submit(u, "yes")
 			return true
 		}},
-		uiStep{"success clears", func(u *ui) bool { return !u.chatView.input.held && len(b.sent()) == 2 }},
+		stepReply(target.ID),
+		uiStep{"send another reply", func(u *ui) bool {
+			submit(u, "yes")
+			if rb.active() || rb.root.Visible() || u.chatView.input.text() != "" {
+				failf("reply still visible after submit")
+			}
+			return true
+		}},
+		uiStep{"reply in timeline", func(u *ui) bool {
+			msgs := u.chatView.ctl.msgs
+			last := msgs[len(msgs)-1]
+			return last.Text == "yes" && last.ReplyToID == target.ID
+		}},
 		uiStep{"after success", func(u *ui) bool {
 			if rb.active() || gtk.BaseWidget(rb.Root()).Visible() || b.sent()[1].QuotedID != target.ID {
 				failf("success: active %v sent %+v", rb.active(), b.sent())

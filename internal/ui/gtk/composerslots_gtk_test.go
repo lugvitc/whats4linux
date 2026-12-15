@@ -309,7 +309,7 @@ func TestSendInterceptorAsync(t *testing.T) {
 	r.pumpUntil(t, "draft dropped", func() bool { return r.v.drafts[chatA.ID] == "" })
 }
 
-func TestSendWithOptionsHolds(t *testing.T) {
+func TestSendWithOptionsClearsImmediately(t *testing.T) {
 	testUI(t)
 	isolateExtensions(t)
 	r := newSendRig(t)
@@ -320,36 +320,42 @@ func TestSendWithOptionsHolds(t *testing.T) {
 	r.ab.mu.Unlock()
 	r.ab.before = func() { <-block }
 
-	// Failure keeps the text and the quote.
+	// The backend can't finish yet, but the composer is already free.
 	r.reply.quoted = "q1"
 	k.buf.SetText("reply text")
 	k.submit()
-	if !k.held || k.text() != "reply text" {
-		t.Fatal("send with options not held")
+	if k.held || !k.view.Editable() || k.text() != "" || r.reply.quoted != "" || !slices.Equal(r.reply.sent, []string{chatA.ID}) {
+		close(block)
+		t.Fatal("composer did not clear before the send completed")
 	}
-	k.submit() // blocked
+	k.submit() // empty composer can't send the reply twice
 	close(block)
-	r.pumpUntil(t, "failure", func() bool { return !k.held })
-	if k.text() != "reply text" || r.reply.quoted != "q1" || len(r.reply.sent) != 0 || !k.send.Sensitive() {
+	r.pumpUntil(t, "failure", func() bool { return k.text() == "reply text" })
+	if r.reply.quoted != "" || len(r.reply.sent) != 1 || !k.send.Sensitive() {
 		t.Fatalf("failure: %q %q %v", k.text(), r.reply.quoted, r.reply.sent)
 	}
 	r.ab.mu.Lock()
-	calls := len(r.ab.withOpts)
+	opts := slices.Clone(r.ab.withOpts)
 	r.ab.withErr = nil
 	r.ab.mu.Unlock()
-	if calls != 1 {
-		t.Fatalf("SendTextWith called %d times (second send not blocked)", calls)
+	if len(opts) != 1 || opts[0].QuotedID != "q1" {
+		t.Fatalf("sent options: %+v", opts)
 	}
 	r.ab.before = nil
 
-	// Success clears and tells the source.
+	// A late result must not clear the next draft, even when both the
+	// text and the reply target are identical.
+	r.reply.quoted = "q1"
 	k.submit()
-	r.pumpUntil(t, "success", func() bool { return !k.held })
-	if k.text() != "" || !slices.Equal(r.reply.sent, []string{chatA.ID}) {
+	r.reply.quoted = "q1"
+	k.buf.SetText("reply text")
+	r.pumpUntil(t, "success", func() bool { return r.v.ctl.has("w1") })
+	if k.text() != "reply text" || r.reply.quoted != "q1" || len(r.reply.sent) != 2 {
 		t.Fatalf("success: %q %v", k.text(), r.reply.sent)
 	}
 
 	// No options: cleared at once, nothing held (M2 path).
+	r.reply.quoted = ""
 	k.buf.SetText("plain")
 	k.submit()
 	if k.held || k.text() != "" {
@@ -484,7 +490,7 @@ func TestSendStoredFailureClears(t *testing.T) {
 	r.reply.quoted = "q1"
 	k.buf.SetText("reply")
 	k.submit()
-	r.pumpUntil(t, "stored failure", func() bool { return !k.held })
+	r.pumpUntil(t, "stored failure", func() bool { return r.v.ctl.has("f1") })
 	if k.text() != "" || !slices.Equal(r.reply.sent, []string{chatA.ID}) {
 		t.Fatalf("stored failure: text %q sent %v", k.text(), r.reply.sent)
 	}

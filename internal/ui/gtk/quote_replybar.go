@@ -10,9 +10,8 @@ import (
 
 // replyBar is the "reply" composer accessory (React ChatInput.tsx reply
 // preview): a card above the input row with the quoted message and a
-// close button. While it shows, sends in its chat carry QuotedID. A
-// successful send, the close button, Escape, a chat switch and the
-// message's deletion clear it; a failed send keeps it.
+// close button. A send takes QuotedID and dismisses the preview immediately,
+// even if delivery later fails.
 type replyBar struct {
 	h     *Host
 	root  *gtk.Box
@@ -63,7 +62,7 @@ func (r *replyBar) SendOptions(chatID string) model.SendOptions {
 	return model.SendOptions{QuotedID: r.quote.MessageID}
 }
 
-// Sent clears the reply after a successful send with its options.
+// Sent clears the reply once the outgoing message has its own quote.
 func (r *replyBar) Sent(chatID string) {
 	if chatID == r.chatID {
 		r.clear()

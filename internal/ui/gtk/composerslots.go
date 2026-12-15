@@ -49,10 +49,10 @@ type SendRequest struct {
 
 // SendInterceptor may take over a send (attachments with a caption). It
 // reports whether it handled req. When it did, the composer keeps the
-// text, the accessories' state and Send disabled until done is called:
-// done(true) clears the text and tells the option sources (MarkSent),
-// like a successful default send; done(false) keeps everything and
-// re-enables Send. done may be called from any goroutine (it posts to
+// text and disables Send until done is called. An attachment can consume
+// its quote immediately. done(true) clears the text and notifies unchanged
+// option sources; done(false) keeps the text and re-enables Send.
+// done may be called from any goroutine (it posts to
 // the main thread) and only its first call counts. When no interceptor
 // handles the request, the default text send runs.
 type SendInterceptor func(h *Host, req SendRequest, done func(sent bool)) (handled bool)

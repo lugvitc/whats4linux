@@ -12,16 +12,16 @@ import (
 // upload with its caption), then the default text send with the
 // accessories' options (a reply's quote).
 //
-//   - Interceptor handled, or default send with options: the send is
+//   - Interceptor handled: the send is
 //     pending for its chat until it ends. While that chat is open the
 //     composer is held (text read-only, Send and attach disabled), also
 //     after switching away and back. Success clears the composer only if
 //     that chat is open and its text still is the sent text (or deletes
 //     the chat's stored draft only if it still is the sent text), and
 //     tells the option sources (Sent) only if their options are still the
-//     snapshot that was sent. Failure only releases the hold.
-//   - Default send without options: the text clears at once (M2); a
-//     rejected send restores it as a draft.
+//     snapshot left by the interceptor. Failure only releases the hold.
+//   - Text, including a reply: clear the composer as soon as the controller
+//     accepts it. An unstored failure can restore the text, never the quote.
 
 // pendingSend is a held send in flight for one chat.
 type pendingSend struct {
@@ -38,10 +38,13 @@ func (v *ChatView) submit(text string) sendOutcome {
 	h := v.c.host()
 	req := SendRequest{ChatID: id, Text: text, Opts: mergeSendOptions(id, v.input.acc.sources)}
 	for _, si := range extensions.interceptors {
-		hs := &heldSend{v: v, p: &pendingSend{chatID: id, text: text, opts: req.Opts}}
+		hs := &heldSend{v: v, p: &pendingSend{chatID: id, text: text}}
 		handled := false
 		safeCall("send interceptor", func() { handled = si.f(h, req, hs.done()) })
 		if handled {
+			// An upload consumes its quote immediately. Don't clear a new
+			// reply to the same message when the upload finishes.
+			hs.p.opts = mergeSendOptions(id, v.input.acc.sources)
 			v.beginPending(hs.p)
 			hs.start()
 			return sendHeld
@@ -50,19 +53,13 @@ func (v *ChatView) submit(text string) sendOutcome {
 	if strings.TrimSpace(text) == "" {
 		return sendRejected
 	}
-	if req.Opts.IsZero() {
-		if !v.ctl.sendWith(text, req.Opts, nil) {
-			return sendRejected
-		}
-		return sendCleared
-	}
-	p := &pendingSend{chatID: id, text: text, opts: req.Opts}
-	v.beginPending(p)
-	if !v.ctl.sendWith(text, req.Opts, func(sent bool) { v.finishSend(p, sent) }) {
-		v.finishSend(p, false)
+	if !v.ctl.sendWith(text, req.Opts, nil) {
 		return sendRejected
 	}
-	return sendHeld
+	if !req.Opts.IsZero() {
+		h.MarkSent(id)
+	}
+	return sendCleared
 }
 
 // beginPending records p and holds the composer (its chat is open).

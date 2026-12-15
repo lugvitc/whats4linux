@@ -343,6 +343,9 @@ func (c *attachCtl) InterceptSend(chatID, markup string, opts model.SendOptions,
 	if !ok {
 		return false
 	}
+	if opts.QuotedID != "" {
+		c.h.MarkSent(chatID)
+	}
 	follow := ""
 	if captionless(att.Kind) {
 		if strings.TrimSpace(markup) != "" {
