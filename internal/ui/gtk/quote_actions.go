@@ -139,6 +139,37 @@ func quoteSnippetRich(q model.Quote, name view.NameFunc) (string, []view.AttrSpa
 	return clipRich(s, spans, quoteSnippetMax)
 }
 
+// Pango's line limit applies per paragraph. Use a line separator inside
+// one paragraph so wrapping and explicit newlines share the two-line budget.
+// Clip before measuring so hidden lines cannot widen the bubble. The spans
+// belong to the rendered snippet, not to the original quote.
+func quotePreview(text string, spans []view.AttrSpan) (string, []view.AttrSpan) {
+	const breaks = "\r\n\u2028\u2029"
+	first := strings.IndexAny(text, breaks)
+	if first < 0 {
+		return text, spans
+	}
+	_, size := utf8.DecodeRuneInString(text[first:])
+	if strings.HasPrefix(text[first:], "\r\n") {
+		size = 2
+	}
+	rest := first + size
+	if next := strings.IndexAny(text[rest:], breaks); next >= 0 {
+		text, spans = clipRich(text, spans, rest+next)
+	}
+	const lineBreak = "\u2028"
+	// Pango attribute offsets are in UTF-8 bytes.
+	for i := range spans {
+		if spans[i].Start >= rest {
+			spans[i].Start += len(lineBreak) - size
+		}
+		if spans[i].End >= rest {
+			spans[i].End += len(lineBreak) - size
+		}
+	}
+	return text[:first] + lineBreak + text[rest:], spans
+}
+
 // clipRich cuts text to at most max bytes on a rune boundary (appending
 // "…" when cut) and clips spans to the kept text.
 func clipRich(text string, spans []view.AttrSpan, max int) (string, []view.AttrSpan) {

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -632,4 +633,26 @@ func TestQuoteScreenshotActions(t *testing.T) {
 			return true
 		}},
 	)...)
+}
+
+func TestQuotePreviewLineBudget(t *testing.T) {
+	testUI(t)
+	ctx := testRowContext()
+	part := newQuotePart(ctx.host()).(*quotePart)
+	bar := newReplyBar(ctx.host()).(*replyBar)
+	for _, text := range []string{"First\nSecond\nThird\nFourth", "A first line that has to wrap more than once in a small width\nSecond\nThird"} {
+		q := model.Quote{MessageID: "original", Kind: model.KindText, FromMe: true, Text: text}
+		part.Bind(BubbleBinding{Msg: quoteTestMsg("reply", &q)})
+		bar.set("grp@g.us", q)
+		for _, v := range []*quoteView{part.view, bar.view} {
+			layout := v.snippet.Layout()
+			layout.SetWidth(94 * pango.SCALE)
+			if got := layout.LineCount(); got != 2 {
+				t.Errorf("preview of %q rendered %d lines", text, got)
+			}
+		}
+		if bar.quote.Text != text || part.q.Text != text || bar.SendOptions("grp@g.us").QuotedID != "original" {
+			t.Fatal("preview altered the reply source")
+		}
+	}
 }

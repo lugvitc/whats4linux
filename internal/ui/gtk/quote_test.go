@@ -173,3 +173,15 @@ func TestClipRich(t *testing.T) {
 		t.Fatalf("empty: %q %+v", text, got)
 	}
 }
+
+func TestQuotePreviewExplicitLines(t *testing.T) {
+	for _, sep := range []string{"\n", "\r", "\r\n", "\u2028", "\u2029"} {
+		first := "☕ café" + sep
+		text := first + "second" + sep + "hidden"
+		got, attrs := quotePreview(text, []view.AttrSpan{{Start: 0, End: len(text)}, {Start: len(first), End: len(first) + 6}, {Start: len(text) - 6, End: len(text)}})
+		want := "☕ café\u2028second"
+		if got != want+"…" || len(attrs) != 2 || attrs[0].End != len(want) || got[attrs[1].Start:attrs[1].End] != "second" {
+			t.Fatalf("%q: %q, %+v", sep, got, attrs)
+		}
+	}
+}

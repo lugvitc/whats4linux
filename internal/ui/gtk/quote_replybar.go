@@ -35,12 +35,12 @@ func newReplyBar(h *Host) ComposerAccessory {
 	r.close.SetTooltipText(i18n.T("Cancel reply"))
 	r.close.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel},
 		[]coreglib.Value{*coreglib.NewValue(i18n.T("Cancel reply"))})
-	r.close.SetVAlign(gtk.AlignStart)
+	r.close.SetVAlign(gtk.AlignCenter)
 	r.close.ConnectClicked(func() {
 		r.clear()
 		r.h.ComposerFocus()
 	})
-	r.root.Append(r.close)
+	r.view.box.Append(r.close)
 	return r
 }
 
@@ -80,12 +80,19 @@ func (r *replyBar) set(chatID string, q model.Quote) {
 		dark = c.Dark()
 	}
 	r.view.show(q, dark)
-	r.root.SetVisible(true)
+	r.setVisible(true)
 }
 
 // clear hides the bar and drops the reply.
 func (r *replyBar) clear() {
 	r.chatID, r.quote = "", model.Quote{}
 	r.view.dropThumb()
-	r.root.SetVisible(false)
+	r.setVisible(false)
+}
+
+func (r *replyBar) setVisible(on bool) {
+	r.root.SetVisible(on)
+	if r.h != nil && r.h.chat != nil && r.h.chat.input != nil {
+		setClass(&r.h.chat.input.row.Widget, "replying", on)
+	}
 }

@@ -1,9 +1,4 @@
-/* Quoted messages and the reply bar (M3 T8). Sources: QuotedMessage.tsx
- * (bubble quote: bg black/5, dark black/25, hover /10 and /35, rounded-lg,
- * 4 px left border, p-2, text-xs, name h-4), ChatInput.tsx (reply preview
- * card: rounded-xl, border gray-200, dark #242626). */
-
-/* ---------- bubble quote ---------- */
+/* Reply previews in the conversation and composer. */
 
 button.quote {
   min-height: 0;
@@ -63,7 +58,7 @@ button.quote:active {
 }
 
 .dark .quote-snippet {
-  color: #ced6d3;
+  color: #afbdb8;
 }
 
 .quote-thumb {
@@ -74,36 +69,25 @@ button.quote:active {
 /* ---------- reply bar ---------- */
 
 .reply-bar {
-  margin-bottom: 8px;
-  padding: 8px;
-  border-radius: 12px;
-  border: 1px solid #e5e7eb;
-  background-color: #ffffff;
+  padding-top: 8px;
+  border-radius: 16px 16px 0 0;
+  background-color: #fff;
 }
 
-.dark .reply-bar {
-  border-color: transparent;
-  background-color: @recv_bg_dark;
-}
+.dark .reply-bar { background-color: #242525; }
 
-.reply-bar .quote-box {
-  border-radius: 6px;
-  background-color: rgba(0, 0, 0, 0.05);
-}
-
-.dark .reply-bar .quote-box {
-  background-color: rgba(255, 255, 255, 0.1);
-}
-
-.reply-bar .quote-snippet {
-  color: inherit;
-  opacity: 0.8;
-}
+.composer-pill.replying { border-radius: 0 0 20px 20px; }
+.reply-bar .quote-box { background-color: #f0f2f5; }
+.dark .reply-bar .quote-box { background-color: #1d1e1e; }
+.reply-bar .quote-body { padding: 8px 10px; }
+.reply-bar .quote-snippet { line-height: 1.4; }
+.dark .reply-bar .quote-snippet { color: #ababab; }
 
 button.reply-bar-close {
   min-height: 0;
   min-width: 0;
-  padding: 4px;
+  padding: 8px;
+  margin: 0 6px;
   border: none;
   border-radius: 9999px;
   box-shadow: none;
@@ -118,7 +102,7 @@ button.reply-bar-close:hover {
 }
 
 .dark button.reply-bar-close {
-  color: #9ca3af;
+  color: #edefef;
 }
 
 .dark button.reply-bar-close:hover {

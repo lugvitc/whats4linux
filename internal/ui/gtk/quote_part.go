@@ -97,7 +97,7 @@ func (v *quoteView) show(q model.Quote, dark bool) {
 	attrs := pango.NewAttrList()
 	attrs.Insert(pango.NewAttrForeground(rgb16(v.color)))
 	v.name.SetAttributes(attrs)
-	text, spans := quoteSnippetRich(q, name)
+	text, spans := quotePreview(quoteSnippetRich(q, name))
 	setRichText(v.snippet, text, spans, textStyle{dark: dark, noHyphens: true})
 	v.showThumb(q.ThumbPath)
 }
