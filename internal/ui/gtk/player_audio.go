@@ -14,12 +14,10 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// Audio and voice-note bubbles (React MediaContent.tsx type "audio": a
-// w-75 h-14 gray pill; native player instead of <audio controls>): the
-// play/pause button (or the download state), a seek bar, the time and a
-// microphone glyph for voice notes. The stream is created on the first
-// play or seek, follows notifications only (no timer) and is released
-// when the row is recycled or the chat switches.
+// Audio files use a compact player. Voice notes share the bubble's
+// background and show the sender beside playback controls.
+// The stream starts on first play or seek, follows notifications only
+// (no timer) and is released on row recycling or a chat switch.
 
 func init() { registerAudioPart() }
 
@@ -36,6 +34,10 @@ type audioPart struct {
 	h *Host
 
 	root      *gtk.Box
+	avatar    *senderAvatar
+	portrait  *gtk.Overlay
+	mid       *gtk.Box
+	details   *gtk.Box
 	ctrl      *gtk.Overlay
 	play      *gtk.Button
 	playIcon  *gtk.DrawingArea
@@ -72,6 +74,7 @@ func newAudioPart(h *Host) BubblePart {
 	icons.Append(a.pauseIcon)
 	a.play = gtk.NewButton()
 	a.play.SetChild(icons)
+	setPointerCursor(a.play, true)
 	a.play.AddCSSClass("audio-play")
 	a.play.SetVAlign(gtk.AlignCenter)
 	a.setPlayLabel(false)
@@ -82,6 +85,7 @@ func newAudioPart(h *Host) BubblePart {
 	a.ctrl.AddCSSClass("audio-ctrl")
 	a.ctrl.SetChild(a.play)
 	a.ctrl.AddOverlay(a.ov.Root())
+	a.ctrl.SetMeasureOverlay(a.ov.Root(), true)
 	a.ctrl.SetVAlign(gtk.AlignCenter)
 
 	a.seek = gtk.NewScaleWithRange(gtk.OrientationHorizontal, 0, 1, 0.001)
@@ -108,14 +112,24 @@ func newAudioPart(h *Host) BubblePart {
 	a.time.SetXAlign(0)
 	a.open = newOpenExternallyButton(a.openExternally)
 
-	mid := gtk.NewBox(gtk.OrientationVertical, 0)
-	mid.SetHExpand(true)
-	mid.SetVAlign(gtk.AlignCenter)
-	mid.Append(a.seek)
-	mid.Append(a.time)
-	mid.Append(a.open)
+	a.mid = gtk.NewBox(gtk.OrientationVertical, 0)
+	a.mid.SetHExpand(true)
+	a.mid.SetVAlign(gtk.AlignCenter)
+	a.mid.Append(a.seek)
+	a.details = gtk.NewBox(gtk.OrientationHorizontal, 6)
+	a.time.SetHExpand(true)
+	a.details.Append(a.time)
+	a.mid.Append(a.details)
+	a.mid.Append(a.open)
 
-	a.mic = newIcon(iconMic, 20, "voice-mic")
+	a.avatar = newSizedSenderAvatar(h.Context(), 54, 52)
+	a.portrait = gtk.NewOverlay()
+	a.portrait.SetVAlign(gtk.AlignCenter)
+	a.portrait.SetChild(a.avatar.root)
+	a.mic = newIcon(iconMic, 16, "voice-mic")
+	a.mic.SetHAlign(gtk.AlignEnd)
+	a.mic.SetVAlign(gtk.AlignEnd)
+	a.portrait.AddOverlay(a.mic)
 	a.mic.SetVisible(false)
 
 	a.root = gtk.NewBox(gtk.OrientationHorizontal, 8)
@@ -123,8 +137,8 @@ func newAudioPart(h *Host) BubblePart {
 	a.root.SetHAlign(gtk.AlignStart)
 	a.root.SetSizeRequest(view.AudioW, view.AudioH)
 	a.root.Append(a.ctrl)
-	a.root.Append(mid)
-	a.root.Append(a.mic)
+	a.root.Append(a.mid)
+	a.root.Append(a.portrait)
 	return a
 }
 
@@ -152,9 +166,23 @@ func (a *audioPart) Bind(b BubbleBinding) bool {
 			s.Release()
 		}
 	}
+	a.portrait.SetVisible(md.Voice)
 	a.mic.SetVisible(md.Voice)
 	if md.Voice {
 		a.root.AddCSSClass("voice")
+		sender := a.msg.SenderID
+		if a.msg.FromMe {
+			if me := a.h.SelfJID(); me != "" {
+				sender = me
+			}
+			a.root.ReorderChildAfter(a.portrait, nil)
+		} else {
+			if sender == "" && a.chat.Kind != model.ChatGroup {
+				sender = a.chat.ID
+			}
+			a.root.ReorderChildAfter(a.portrait, a.mid)
+		}
+		a.avatar.set(sender)
 	} else {
 		a.root.RemoveCSSClass("voice")
 	}
@@ -172,6 +200,7 @@ func (a *audioPart) Unbind() {
 		a.stream = nil
 	}
 	if a.bound {
+		a.avatar.set("")
 		delete(playerPartsFor(a.h).audio, a)
 	}
 	a.bound, a.chat, a.msg, a.key = false, model.Chat{}, model.Message{}, ""

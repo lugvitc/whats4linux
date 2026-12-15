@@ -87,8 +87,83 @@ scale.audio-seek:disabled > trough > slider {
   color: #99a1af;
 }
 
-.voice-mic {
-  color: #00a884;
+/* Voice notes sit directly on the message surface. */
+.audio-player.voice {
+  min-width: 312px;
+  margin-top: 0;
+  padding: 0 5px 0 1px;
+  background: transparent;
+  color: inherit;
+}
+
+.voice .audio-ctrl {
+  min-width: 40px;
+  min-height: 40px;
+  margin-bottom: 12px;
+}
+
+.voice button.audio-play {
+  padding: 8px;
+  color: inherit;
+  background: transparent;
+}
+
+.voice button.audio-play:hover {
+  background: alpha(currentColor, 0.10);
+}
+
+.voice .sender-avatar {
+  background: #c0e4d1;
+}
+
+.dark .voice .sender-avatar {
+  background: #0e382d;
+}
+
+.voice .sender-avatar-icon { color: #008069; }
+.dark .voice .sender-avatar-icon { color: #23d366; }
+
+.voice .voice-mic {
+  border-radius: 50%;
+  background: @recv_bg;
+  color: #497869;
+}
+
+.bubble.out .voice-mic { background: @sent_bg; }
+.dark .voice .voice-mic { background: @recv_bg_dark; color: #91b4aa; }
+.dark .bubble.out .voice-mic { background: @sent_bg_dark; }
+
+.voice scale.audio-seek {
+  padding: 10px 0;
+}
+
+.voice scale.audio-seek > trough {
+  min-height: 3px;
+  border: none;
+  box-shadow: none;
+  background: alpha(currentColor, 0.23);
+}
+
+.bubble.out .voice scale.audio-seek > trough {
+  background: alpha(#00a884, 0.35);
+}
+
+.voice scale.audio-seek > trough > highlight,
+.voice scale.audio-seek > trough > slider {
+  border: none;
+  background: #1683a8;
+  box-shadow: none;
+}
+
+.dark .voice scale.audio-seek > trough > highlight,
+.dark .voice scale.audio-seek > trough > slider {
+  background: #43adcc;
+}
+
+.voice .audio-time {
+  font-size: 11px;
+  color: inherit;
+  opacity: 0.70;
 }
 
 .video-play {

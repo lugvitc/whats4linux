@@ -6,9 +6,8 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
-// senderAvatar is the 28px avatar next to a group sender's first bubble
-// (MessageItem.tsx SenderAvatar): the contact picture when the backend has
-// one, else a white silhouette (UserAvatar) on a gray circle. Main-thread
+// senderAvatar shows a contact picture or a silhouette, in the group
+// sender gutter or inside a voice note. Main-thread
 // only; recycled by the list view through set.
 type senderAvatar struct {
 	c     *Context
@@ -17,18 +16,23 @@ type senderAvatar struct {
 	image *gtk.Image
 	id    string
 	gen   int // bumps on set so stale loads are discarded
+	size  int // logical pixels
 	px    int // device pixels of the last load (0: none)
 }
 
 func newSenderAvatar(c *Context) *senderAvatar {
-	a := &senderAvatar{c: c}
+	return newSizedSenderAvatar(c, senderAvatarSize, senderAvatarIcon)
+}
+
+func newSizedSenderAvatar(c *Context, size, iconSize int) *senderAvatar {
+	a := &senderAvatar{c: c, size: size}
 	a.root = gtk.NewBox(gtk.OrientationVertical, 0)
 	a.root.AddCSSClass("sender-avatar")
-	a.root.SetSizeRequest(senderAvatarSize, senderAvatarSize)
+	a.root.SetSizeRequest(size, size)
 	a.root.SetHAlign(gtk.AlignCenter)
 	a.root.SetVAlign(gtk.AlignStart)
 	a.root.SetOverflow(gtk.OverflowHidden)
-	a.icon = newIcon(iconChatUser, senderAvatarIcon, "sender-avatar-icon")
+	a.icon = newIcon(iconChatUser, iconSize, "sender-avatar-icon")
 	a.icon.SetVExpand(true)
 	a.root.Append(a.icon)
 	onScaleFactor(a.root, a.scaleChanged)
@@ -38,7 +42,7 @@ func newSenderAvatar(c *Context) *senderAvatar {
 // scaleChanged reloads the picture at the new device-pixel size (the
 // current one stays until it arrives).
 func (a *senderAvatar) scaleChanged() {
-	if a.id != "" && a.px != 0 && avatarPx(senderAvatarSize, widgetScale(a.root)) != a.px {
+	if a.id != "" && a.px != 0 && avatarPx(a.size, widgetScale(a.root)) != a.px {
 		a.gen++
 		a.load()
 	}
@@ -67,7 +71,7 @@ func (a *senderAvatar) load() {
 	if c == nil || c.Backend == nil || c.Post == nil || jid == "" {
 		return
 	}
-	px := avatarPx(senderAvatarSize, widgetScale(a.root))
+	px := avatarPx(a.size, widgetScale(a.root))
 	a.px = px
 	go func() {
 		path, err := c.Backend.AvatarPath(c.Ctx, jid)
@@ -88,7 +92,7 @@ func (a *senderAvatar) load() {
 			}
 			if a.image == nil {
 				a.image = gtk.NewImage()
-				a.image.SetPixelSize(senderAvatarSize)
+				a.image.SetPixelSize(a.size)
 				a.root.Append(a.image)
 			}
 			a.image.SetFromPaintable(texPaintable(e.texture()))

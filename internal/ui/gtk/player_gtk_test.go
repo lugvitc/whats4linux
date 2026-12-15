@@ -201,6 +201,32 @@ func TestPlayerPartsInTimeline(t *testing.T) {
 	}
 }
 
+func TestVoiceNoteLayoutRecycles(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	row := newTimelineRow(mediaContext(&stubBackend{}))
+	defer row.release()
+	m := audioMsg("sent", "/a.wav", true, 4*time.Second, model.MediaReady)
+	m.FromMe, m.SenderID, m.Starred = true, "me@s.whatsapp.net", true
+	row.bind(msgRow(m), false)
+	a := row.parts.slots[SlotContent].parts["media.audio"].(*audioPart)
+	if !a.portrait.Visible() || a.avatar.id != m.SenderID || !sameObject(a.root.FirstChild(), a.portrait) {
+		t.Fatal("sent voice note should start with the sender portrait")
+	}
+	if row.metaParent != a.details || row.body.Visible() || !row.star.Visible() || !row.ticks.Visible() {
+		t.Fatal("voice note should share the duration row with the message metadata")
+	}
+	m.ID, m.FromMe, m.SenderID = "received", false, "other@s.whatsapp.net"
+	row.bind(msgRow(m), true)
+	if a.avatar.id != m.SenderID || !sameObject(a.root.LastChild(), a.portrait) || row.ticks.Visible() {
+		t.Fatal("received voice note should end with the new sender portrait")
+	}
+	row.bind(msgRow(audioMsg("file", "/b.wav", false, time.Second, model.MediaReady)), false)
+	if a.portrait.Visible() || a.avatar.id != "" || row.metaParent != row.body || !row.body.Visible() {
+		t.Fatal("ordinary audio must restore the normal footer and clear the portrait")
+	}
+}
+
 func TestVideoPartOpensViewer(t *testing.T) {
 	testUI(t)
 	registerPlayerForTest(t)

@@ -42,6 +42,10 @@ type timelineRow struct {
 	avatarSlot  *gtk.Box
 	avatar      *senderAvatar
 	bubble      *gtk.Box
+	body        *gtk.Box
+	footer      *gtk.Box
+	metaParent  *gtk.Box
+	voiceAvatar *gtk.Overlay
 	sender      *gtk.Label
 	forwarded   *gtk.Box
 	fwdLabel    *gtk.Label
@@ -158,6 +162,7 @@ func newTimelineRow(c *Context) *timelineRow {
 	body := newBubbleBody()
 	body.Append(w.text)
 	body.Append(footer)
+	w.body, w.footer, w.metaParent = body, footer, body
 
 	w.bubble = gtk.NewBox(gtk.OrientationVertical, 0)
 	w.bubble.AddCSSClass("bubble")
@@ -332,7 +337,6 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	if groupIn {
 		outer.SetMarginStart(senderBubbleGap)
 		setRowExtra(w.row, senderAvatarMargin+senderAvatarSize+senderBubbleGap+bubbleMargin)
-		w.showSenderAvatar(r.FirstInGroup, m.SenderID)
 	} else {
 		outer.SetMarginStart(bubbleMargin)
 		setRowExtra(w.row, 2*bubbleMargin)
@@ -378,6 +382,10 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 		}
 	}
 	w.text.SetVisible(showText)
+	inline := w.placeFooter(content)
+	if groupIn {
+		w.showSenderAvatar(r.FirstInGroup && !inline, m.SenderID)
+	}
 	w.spans = spans
 	if w.menu != nil {
 		w.menu.close()
@@ -403,6 +411,29 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	if m.FromMe {
 		w.setStatus(status)
 	}
+}
+
+// placeFooter lets a voice note use the real timestamp, star and interactive
+// delivery status beside its duration. Restore them when the row is reused.
+func (w *timelineRow) placeFooter(content *BubblePartSpec) bool {
+	parent := w.body
+	if content != nil && content.Caption == CaptionHidden {
+		part := w.parts.slots[SlotContent].parts[content.ID]
+		if a, ok := part.(*audioPart); ok && a.msg.Media.Voice {
+			parent = a.details
+			if w.voiceAvatar != a.portrait {
+				w.voiceAvatar = a.portrait
+				w.senderProfile(a.portrait)
+			}
+		}
+	}
+	if parent != w.metaParent {
+		w.metaParent.Remove(w.footer)
+		parent.Append(w.footer)
+		w.metaParent = parent
+		w.body.SetVisible(parent == w.body)
+	}
+	return parent != w.body
 }
 
 // setStatus shows the delivery state: blue ticks once read or played, a red
