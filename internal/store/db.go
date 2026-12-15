@@ -159,6 +159,32 @@ func migrate(tx *sql.Tx, from, to int) error {
 	if from > to {
 		return fmt.Errorf("%w: %d -> %d", errDowngrade, from, to)
 	}
+	if from == 8 && to >= 9 {
+		rows, err := tx.Query(`PRAGMA table_info(message_media)`)
+		if err != nil {
+			return err
+		}
+		album := false
+		for rows.Next() {
+			var cid, notNull, pk int
+			var name, typ string
+			var defaultValue sql.NullString
+			if err := rows.Scan(&cid, &name, &typ, &notNull, &defaultValue, &pk); err != nil {
+				rows.Close()
+				return err
+			}
+			album = album || name == "album_id"
+		}
+		err = errors.Join(rows.Err(), rows.Close())
+		if err != nil {
+			return err
+		}
+		if !album {
+			if _, err := tx.Exec(migrations[6]); err != nil {
+				return fmt.Errorf("migrate to version 9: %w", err)
+			}
+		}
+	}
 	for v := from; v < to; v++ {
 		if _, err := tx.Exec(migrations[v-1]); err != nil {
 			return fmt.Errorf("migrate to version %d: %w", v+1, err)

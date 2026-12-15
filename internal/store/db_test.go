@@ -45,7 +45,7 @@ func TestOpenPragmasAndSchema(t *testing.T) {
 
 	want := []string{
 		"avatars", "business_cards", "call_history", "chats", "image_index", "link_previews", "message_entities",
-		"message_media", "message_receipts", "messages", "pinned_messages", "poll_votes", "polls", "reactions", "starred_messages",
+		"message_media", "message_receipts", "messages", "pending_delete_for_me", "pinned_messages", "poll_votes", "polls", "reactions", "starred_messages",
 		"status_senders", "status_views",
 	}
 	rows, err := s.db.Query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)

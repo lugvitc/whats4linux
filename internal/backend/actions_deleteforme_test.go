@@ -171,8 +171,18 @@ func TestDeleteForMeOffline(t *testing.T) {
 	if ok, _ := b.st().HasMessage(actDM, "d1"); ok || len(patches.all()) != 0 || g.count("SendAppState") != 0 {
 		t.Fatalf("offline: stored=%v patches %d", ok, len(patches.all()))
 	}
-	// Disconnected between the delete and the background send: nothing sent.
+	if b.appQ.len() != 1 {
+		t.Fatal("offline delete was not queued")
+	}
+	b.appQ.reset() // a restarted backend has an empty in-memory queue
 	g.setConnected(true)
+	g.emit(&events.Connected{})
+	waitTasks(b)
+	if len(patches.all()) != 1 || b.appQ.len() != 0 {
+		t.Fatalf("reconnect: sent %d, queued %d", len(patches.all()), b.appQ.len())
+	}
+	// Disconnected between the delete and the background send: nothing sent.
+	before := len(patches.all())
 	seed(t, b, actDM, actDM, "d2", t0, "y")
 	gate := make(chan struct{})
 	b.appQ.flush.Lock()
@@ -186,7 +196,7 @@ func TestDeleteForMeOffline(t *testing.T) {
 	}
 	close(gate)
 	waitTasks(b)
-	if len(patches.all()) != 0 {
+	if len(patches.all()) != before || b.appQ.len() != 1 {
 		t.Fatalf("sent after disconnect: %+v", patches.all())
 	}
 	// Unpaired: a local delete only.

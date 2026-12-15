@@ -188,11 +188,21 @@ func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 		return m, false
 	}
 	if exists {
+		if c.media != nil {
+			if _, err := b.st().Media(m.ChatID, m.ID); errors.Is(err, store.ErrNotFound) {
+				b.warnIf(b.st().SaveMedia(m.ChatID, m.ID, *c.media), "restore media", m)
+			}
+		}
 		return m, false
 	}
 	b.runSaveHooks(&m, c.content, c.raw, live || c.sent)
 	b.prepareChat(m.ChatID)
-	seq, err := b.st().SaveMessageSeq(m)
+	var seq int64
+	if c.media != nil {
+		seq, err = b.st().SaveMessageSeqWithMedia(m, *c.media)
+	} else {
+		seq, err = b.st().SaveMessageSeq(m)
+	}
 	if err != nil {
 		b.log.Warnf("save message %s/%s: %v", m.ChatID, m.ID, err)
 		return m, false
@@ -201,9 +211,6 @@ func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 	if m.Kind == model.KindUnsupported {
 		// Field names only (never content): identifies the type to support.
 		b.log.Infof("unsupported message %s in %s: %v", m.ID, m.ChatID, contentFields(c.content))
-	}
-	if c.media != nil {
-		b.warnIf(b.st().SaveMedia(m.ChatID, m.ID, *c.media), "save media", m)
 	}
 	if c.preview != nil {
 		b.warnIf(b.st().SaveLinkPreview(m.ChatID, m.ID, *c.preview), "save link preview", m)

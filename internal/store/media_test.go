@@ -15,6 +15,25 @@ func sampleMedia() Media {
 	}
 }
 
+func TestSaveMessageSeqWithMediaRollsBackTogether(t *testing.T) {
+	s := newTestStore(t)
+	mustExec(t, s, `CREATE TRIGGER fail_media BEFORE INSERT ON message_media BEGIN SELECT RAISE(ABORT, 'disk failure'); END`)
+	m := msg("c", "atomic", 1, "photo")
+	if _, err := s.SaveMessageSeqWithMedia(m, sampleMedia()); err == nil {
+		t.Fatal("media failure did not fail the message save")
+	}
+	if ok, err := s.HasMessage("c", "atomic"); err != nil || ok {
+		t.Fatalf("message survived failed media write: %v, %v", ok, err)
+	}
+	mustExec(t, s, `DROP TRIGGER fail_media`)
+	if _, err := s.SaveMessageSeqWithMedia(m, sampleMedia()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Media("c", "atomic"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMediaRoundTrip(t *testing.T) {
 	s := newTestStore(t)
 	mustSave(t, s, msg("c", "1", 1, "caption"))

@@ -8,9 +8,39 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
+
+// PendingDeletes lists local deletions awaiting sync to linked devices.
+func (s *Store) PendingDeletes() ([]model.Message, error) {
+	rows, err := s.db.Query(`SELECT chat_jid, message_id, sender_jid, from_me, ts FROM pending_delete_for_me ORDER BY seq`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Message
+	for rows.Next() {
+		var m model.Message
+		var fromMe int
+		var ts int64
+		if err := rows.Scan(&m.ChatID, &m.ID, &m.SenderID, &fromMe, &ts); err != nil {
+			return nil, err
+		}
+		m.FromMe, m.At = fromMe != 0, time.Unix(ts, 0)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ClearPendingDelete marks one linked-device deletion as sent.
+func (s *Store) ClearPendingDelete(chatID, id string) error {
+	return s.write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DELETE FROM pending_delete_for_me WHERE chat_jid = ? AND message_id = ?`, chatID, id)
+		return err
+	})
+}
 
 // DeletedMedia is the media of a message DeleteMessagesFull removed, so
 // the caller can delete the cached download.
@@ -58,6 +88,15 @@ func (s *Store) DeleteMessages(chatJID string, ids []string) ([]string, error) {
 // number of IDs is accepted (bound in chunks of 500); the database changes
 // happen in one transaction.
 func (s *Store) DeleteMessagesFull(chatJID string, ids []string) (DeleteResult, error) {
+	return s.deleteMessagesFull(chatJID, ids, false)
+}
+
+// DeleteMessagesForMe also records the remote deletes in the same transaction.
+func (s *Store) DeleteMessagesForMe(chatJID string, ids []string) (DeleteResult, error) {
+	return s.deleteMessagesFull(chatJID, ids, true)
+}
+
+func (s *Store) deleteMessagesFull(chatJID string, ids []string, sync bool) (DeleteResult, error) {
 	if chatJID == "" {
 		return DeleteResult{}, errors.New("store: empty chat JID")
 	}
@@ -86,6 +125,15 @@ func (s *Store) DeleteMessagesFull(chatJID string, ids []string) (DeleteResult, 
 		}
 		gone := map[string]bool{}
 		if err := inChunks(uniq, func(args []any, marks string) error {
+			if sync {
+				for _, id := range args {
+					_, err := tx.Exec(`INSERT OR IGNORE INTO pending_delete_for_me (chat_jid, message_id, sender_jid, from_me, ts)
+						SELECT chat_jid, id, sender_jid, from_me, ts FROM messages WHERE chat_jid = ? AND id = ?`, chatJID, id)
+					if err != nil {
+						return err
+					}
+				}
+			}
 			return deleteChunk(tx, chatJID, args, marks, gone)
 		}); err != nil {
 			return err

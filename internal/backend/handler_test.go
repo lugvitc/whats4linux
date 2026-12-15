@@ -66,6 +66,21 @@ func TestIncomingMessageStoredAndPublished(t *testing.T) {
 	}
 }
 
+func TestDuplicateMessageRestoresMissingMedia(t *testing.T) {
+	b, _ := newTestBackend(t)
+	m := model.Message{ChatID: dm, ID: "missing-media", Kind: model.KindImage, At: t0}
+	if err := b.st().SaveMessage(m); err != nil {
+		t.Fatal(err)
+	}
+	md := store.Media{Type: 1, DirectPath: "/media"}
+	if _, saved := b.saveNewMsg(converted{msg: m, media: &md}, false); saved {
+		t.Fatal("duplicate message saved again")
+	}
+	if got, err := b.st().Media(dm, m.ID); err != nil || got.DirectPath != md.DirectPath {
+		t.Fatalf("missing media was not restored: %+v, %v", got, err)
+	}
+}
+
 func TestUnreadRules(t *testing.T) {
 	b, _ := newTestBackend(t)
 	b.SetActiveChat(dm)
