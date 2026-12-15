@@ -7,6 +7,7 @@ package gtkui
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
@@ -143,6 +144,37 @@ func TestMessageMenuTriggers(t *testing.T) {
 	w.menu.run("reply")
 	if len(ran) != 0 {
 		t.Fatal("action ran for a separator")
+	}
+}
+
+func TestMessageMenuInsideBubble(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	registerMessageAction(MessageAction{ID: "reply", Label: "Reply", Activate: func(MessageActionCtx) {}})
+	w := newTimelineRow(testRowContext())
+	win := gtk.NewWindow()
+	css := newCSSManager(gtk.BaseWidget(win).Display(), "", "")
+	if err := css.start(); err != nil {
+		t.Fatal(err)
+	}
+	defer css.stop()
+	win.SetChild(w.root)
+	win.SetDefaultSize(480, 180)
+	win.Present()
+	defer win.Destroy()
+	for _, tc := range []struct{ outgoing, group bool }{{false, false}, {true, false}, {false, true}} {
+		m := model.Message{ID: "m", Kind: model.KindText, Text: "see go.dev", FromMe: tc.outgoing, SenderName: "Sam"}
+		w.bind(msgRow(m), tc.group)
+		pumpFor(60 * time.Millisecond)
+		b, ok := w.bubble.ComputeBounds(w.row)
+		c, placed := w.menu.chevron.ComputeBounds(w.row)
+		if !ok || !placed || c.Width() <= 0 || c.X() < b.X() || c.Y() < b.Y() ||
+			c.X()+c.Width() > b.X()+b.Width() || c.Y()+c.Height() > b.Y()+b.Height() {
+			t.Fatalf("%+v: menu outside bubble", tc)
+		}
+		if body, ok := w.text.ComputeBounds(w.row); !ok || body.X()+body.Width() > c.X() {
+			t.Fatalf("%+v: menu overlaps selectable text", tc)
+		}
 	}
 }
 

@@ -212,6 +212,7 @@ func (m *rowMenu) bound(_ *gtk.Label, _ []view.AttrSpan) {
 	}
 	if m.chevron != nil { // nil once detached
 		m.chevron.SetVisible(len(vis) > 0)
+		setClass(&m.bubble.Widget, "has-menu", len(vis) > 0)
 	}
 }
 

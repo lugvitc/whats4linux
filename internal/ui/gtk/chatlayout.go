@@ -4,7 +4,7 @@ package gtkui
 // gotk4 (v0.3.1, v0.4.1) has no constructor for GtkCustomLayout and GTK CSS has no
 // percentage widths or floats.
 //
-//  - row layout: the single child (a message's content) is at most a
+//  - row layout: the first child (a message's content) is at most a
 //    fraction of the row width plus a per-row fixed extra (margins, avatar
 //    column), and is placed by its halign. Copies the web UI's
 //    "max-w-[85%] lg:max-w-[65%]" bubble: 85% while the window is narrower
@@ -23,6 +23,7 @@ package gtkui
 // #define W4L_FOOTER_GAP 8
 // #define W4L_FOOTER_DROP 0
 // #define W4L_EXTRA_KEY "w4l-row-extra"
+// #define W4L_SWIPE_KEY "w4l-row-swipe"
 //
 // static GtkSizeRequestMode w4l_hfw_mode(GtkWidget *w) {
 // 	return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH;
@@ -78,8 +79,23 @@ package gtkui
 // 	case GTK_ALIGN_CENTER: x = (width - cw) / 2; break;
 // 	default: break;
 // 	}
-// 	GtkAllocation a = { x, 0, cw, height };
+// 	// Swiping moves the content without changing the row's measurements.
+// 	int dx = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), W4L_SWIPE_KEY));
+// 	GtkAllocation a = { x + dx, 0, cw, height };
 // 	gtk_widget_size_allocate(child, &a, -1);
+// 	GtkWidget *arrow = gtk_widget_get_next_sibling(child);
+// 	if (arrow && gtk_widget_should_layout(arrow)) {
+// 		int size = 32;
+// 		int center = x + dx / 2 + (dx < 0 ? cw : 0);
+// 		GtkAllocation icon = { center - size/2, (height-size)/2, size, size };
+// 		gtk_widget_size_allocate(arrow, &icon, -1);
+// 	}
+// }
+//
+// static void w4l_set_row_swipe(uintptr_t widget_ptr, int dx) {
+// 	GtkWidget *w = GTK_WIDGET((gpointer)widget_ptr);
+// 	g_object_set_data(G_OBJECT(w), W4L_SWIPE_KEY, GINT_TO_POINTER(dx));
+// 	gtk_widget_queue_allocate(w);
 // }
 //
 // /* Width in px of the last line of label's text laid out at width px
@@ -192,8 +208,8 @@ func chatWidgetPtr(w gtk.Widgetter) C.uintptr_t {
 	return C.uintptr_t(coreglib.InternObject(w).Native())
 }
 
-// newRowContainer returns an empty widget whose single child is laid out
-// as a chat bubble row (see the file comment). extra is fixed horizontal
+// newRowContainer lays out a chat bubble row and an optional swipe arrow.
+// extra is fixed horizontal
 // space (margins, avatar column) not counted against the 65% cap.
 func newRowContainer(extra int) *gtk.Box {
 	b := gtk.NewBox(gtk.OrientationHorizontal, 0)
@@ -205,6 +221,11 @@ func newRowContainer(extra int) *gtk.Box {
 // setRowExtra changes a row container's fixed extra width.
 func setRowExtra(row *gtk.Box, extra int) {
 	C.w4l_set_row_extra(chatWidgetPtr(row), C.int(extra))
+	runtime.KeepAlive(row)
+}
+
+func setRowSwipe(row *gtk.Box, dx int) {
+	C.w4l_set_row_swipe(chatWidgetPtr(row), C.int(dx))
 	runtime.KeepAlive(row)
 }
 

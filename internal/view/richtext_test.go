@@ -355,3 +355,47 @@ func TestSameChatCoversEveryField(t *testing.T) {
 		}
 	}
 }
+
+func TestMessageLinksWithoutMetadata(t *testing.T) {
+	text := "🙂 @42 go.dev/a_(b). code.io https://example.org www.test.com"
+	at := func(part string) int { return strings.Index(text, part) }
+	m := model.Message{Kind: model.KindText, Text: text, Entities: []model.Entity{
+		ent(textfmt.Mention, at("@42"), 3, "42@s.whatsapp.net"),
+		ent(textfmt.Bold, at("go.dev"), 6),
+		ent(textfmt.Code, at("code.io"), 7),
+		ent(textfmt.URL, at("https://"), len("https://example.org"), "https://example.org"),
+	}}
+	resolve := func(string) (string, bool) { return "name.com", true }
+	body, spans, _ := BubbleRichWithNames(m, resolve)
+	lookup := func(part string) AttrSpan {
+		i := strings.Index(body, part)
+		for _, s := range spans {
+			if i >= s.Start && i < s.End {
+				return s
+			}
+		}
+		return AttrSpan{}
+	}
+	if s := lookup("go.dev"); s.Link != "https://go.dev/a_(b)" || !s.Bold || lookup("/a_").Link != s.Link || lookup(". code").Link != "" {
+		t.Fatalf("bare domain or punctuation in %q: %+v", body, spans)
+	}
+	if lookup("name.com").Link != "" || lookup("code.io").Link != "" || lookup("https://").Link != "https://example.org" || lookup("www.test.com").Link != "http://www.test.com" {
+		t.Fatalf("unexpected spans in %q: %+v", body, spans)
+	}
+	m.Kind = model.KindImage
+	if caption, attrs := CaptionRichWithNames(m, resolve); caption != body || !reflect.DeepEqual(attrs, spans) {
+		t.Fatal("caption differs from message")
+	}
+	if len(m.Entities) != 4 || m.Text != text {
+		t.Fatal("changed original message")
+	}
+}
+
+func TestBubbleIgnoresInvalidLinks(t *testing.T) {
+	for _, text := range []string{"ftp://example.com", "file:///example.org", "https://user@example.org", "https://example.org/%zz"} {
+		m := model.Message{Kind: model.KindText, Text: text, Entities: []model.Entity{ent(textfmt.URL, 0, len(text), text)}}
+		if _, spans, _ := BubbleRich(m); len(spans) != 0 {
+			t.Errorf("%q: %+v", text, spans)
+		}
+	}
+}

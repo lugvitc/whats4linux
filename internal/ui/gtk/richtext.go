@@ -162,6 +162,12 @@ func linkAt(spans []view.AttrSpan, i int) string {
 	return targetAt(spans, i).url
 }
 
+func labelIndexAt(label *gtk.Label, x, y float64) (int, bool) {
+	ox, oy := label.LayoutOffsets()
+	idx, _, inside := label.Layout().XYToIndex(int((x-float64(ox))*pango.SCALE), int((y-float64(oy))*pango.SCALE))
+	return idx, inside
+}
+
 // linkLabel leaves ordinary text selectable and activates only the target
 // under both the press and release. Rows may be recycled between events.
 func linkLabel(label *gtk.Label, spans func() []view.AttrSpan, profile func(string)) {
@@ -171,8 +177,7 @@ func linkLabel(label *gtk.Label, spans func() []view.AttrSpan, profile func(stri
 		if len(current) == 0 {
 			return textTarget{}
 		}
-		ox, oy := label.LayoutOffsets()
-		idx, _, inside := label.Layout().XYToIndex(int((x-float64(ox))*pango.SCALE), int((y-float64(oy))*pango.SCALE))
+		idx, inside := labelIndexAt(label, x, y)
 		if !inside {
 			return textTarget{}
 		}
@@ -188,6 +193,8 @@ func linkLabel(label *gtk.Label, spans func() []view.AttrSpan, profile func(stri
 	// selection gesture) only when it lands on a link.
 	click.SetPropagationPhase(gtk.PhaseCapture)
 	var pressed textTarget
+	var startX, startY float64
+	click.ConnectCancel(func(*gdk.EventSequence) { pressed = textTarget{} })
 	click.ConnectPressed(func(n int, x, y float64) {
 		pressed = textTarget{}
 		if n != 1 {
@@ -195,13 +202,14 @@ func linkLabel(label *gtk.Label, spans func() []view.AttrSpan, profile func(stri
 		}
 		if link := under(x, y); link != (textTarget{}) {
 			pressed = link
+			startX, startY = x, y
 			click.SetState(gtk.EventSequenceClaimed)
 		}
 	})
 	click.ConnectReleased(func(n int, x, y float64) {
 		link := pressed
 		pressed = textTarget{}
-		if link == (textTarget{}) || under(x, y) != link {
+		if link == (textTarget{}) || label.DragCheckThreshold(int(startX), int(startY), int(x), int(y)) || under(x, y) != link {
 			return
 		}
 		if link.jid != "" {
@@ -212,26 +220,33 @@ func linkLabel(label *gtk.Label, spans func() []view.AttrSpan, profile func(stri
 	})
 	label.AddController(click)
 
+	// Use the I-beam for selectable text. Keep the hand over links and
+	// mentions even when GtkLabel resets the cursor on focus or selection.
+	// The blinking insertion caret is controlled separately by bubble CSS.
+	cursor := "text"
+	label.SetCursorFromName(cursor)
+	label.NotifyProperty("cursor", func() {
+		if c := label.Cursor(); c == nil || c.Name() != cursor {
+			label.SetCursorFromName(cursor)
+		}
+	})
+	setCursor := func(next string) {
+		if next != cursor {
+			cursor = next
+			label.SetCursorFromName(next)
+		}
+	}
 	motion := gtk.NewEventControllerMotion()
-	over := false
-	motion.ConnectMotion(func(x, y float64) {
-		on := under(x, y) != (textTarget{})
-		if on == over {
-			return
-		}
-		over = on
-		if on {
-			label.SetCursorFromName("pointer")
+	update := func(x, y float64) {
+		if under(x, y) != (textTarget{}) {
+			setCursor("pointer")
 		} else {
-			label.SetCursorFromName("text")
+			setCursor("text")
 		}
-	})
-	motion.ConnectLeave(func() {
-		if over {
-			over = false
-			label.SetCursorFromName("text")
-		}
-	})
+	}
+	motion.ConnectEnter(update)
+	motion.ConnectMotion(update)
+	motion.ConnectLeave(func() { setCursor("text") })
 	label.AddController(motion)
 }
 

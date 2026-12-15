@@ -37,6 +37,7 @@ type timelineRow struct {
 
 	// message
 	row         *gtk.Box // custom row layout (65% cap)
+	swipe       *replySwipe
 	content     *gtk.Box // [avatar column] bubble
 	avatarSlot  *gtk.Box
 	avatar      *senderAvatar
@@ -190,6 +191,7 @@ func newTimelineRow(c *Context) *timelineRow {
 	if w.menu != nil {
 		w.menu.albumItemAt = w.albumItemAt
 		w.menu.attach(w.bubbleWrap, w.bubble, w.row, w.text)
+		w.installReplySwipe()
 	}
 	return w
 }
@@ -264,6 +266,9 @@ func (w *timelineRow) boundChat() model.Chat {
 
 // bind shows r. isGroup selects the group layout (sender names, avatars).
 func (w *timelineRow) bind(r view.Row, isGroup bool) {
+	if w.key != r.Key || r.Msg == nil || w.msg == nil || r.Msg.ID != w.msg.ID || r.Msg.ChatID != w.msg.ChatID {
+		w.swipe.reset()
+	}
 	w.key = r.Key
 	if w.highlighted != nil {
 		setClass(&w.row.Widget, "highlight", w.highlighted(r.Key))
@@ -316,15 +321,21 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	// after), sender name on the first bubble.
 	groupIn := isGroup && !m.FromMe && !announcement
 	w.avatarSlot.SetVisible(groupIn)
+	// Keep the row gutters outside the menu overlay so its top-right
+	// corner coincides with the painted bubble, including in group chats.
+	outer := &w.bubble.Widget
+	if w.bubbleWrap != nil {
+		outer = &w.bubbleWrap.Widget
+	}
 	if groupIn {
-		w.bubble.SetMarginStart(senderBubbleGap)
+		outer.SetMarginStart(senderBubbleGap)
 		setRowExtra(w.row, senderAvatarMargin+senderAvatarSize+senderBubbleGap+bubbleMargin)
 		w.showSenderAvatar(r.FirstInGroup, m.SenderID)
 	} else {
-		w.bubble.SetMarginStart(bubbleMargin)
+		outer.SetMarginStart(bubbleMargin)
 		setRowExtra(w.row, 2*bubbleMargin)
 	}
-	w.bubble.SetMarginEnd(bubbleMargin)
+	outer.SetMarginEnd(bubbleMargin)
 
 	showSender := groupIn && r.FirstInGroup
 	w.sender.SetVisible(showSender)
@@ -344,9 +355,13 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	}
 
 	content := w.parts.bind(w.bubble, BubbleBinding{Album: r.Album, Host: w.c.host(), Chat: w.boundChat(), Msg: *m, First: r.FirstInGroup, Dark: w.dark(), Names: w.c.host().namesGen()})
-	text, spans, phLen := view.BubbleRichWithNames(*m, w.names)
+	var text string
+	var spans []view.AttrSpan
+	var phLen int
 	showText := true
-	if content != nil {
+	if content == nil {
+		text, spans, phLen = view.BubbleRichWithNames(*m, w.names)
+	} else {
 		// The part renders the kind: the text is the caption (or hidden).
 		switch content.Caption {
 		case CaptionHidden:
@@ -357,12 +372,8 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 			} else {
 				text, spans = view.CaptionRichWithNames(*m, w.names)
 			}
-			phLen = 0
 			showText = text != ""
 		}
-	}
-	if !showText {
-		text, spans, phLen = "", nil, 0 // the body layout measures the label's text
 	}
 	w.text.SetVisible(showText)
 	w.spans = spans
@@ -569,6 +580,7 @@ func (w *timelineRow) bindSystem(m *model.Message, f SystemRowFactory) {
 // unbound or torn down, chat switched, logout): parts are unbound, an
 // open message menu closes and a system pill is removed.
 func (w *timelineRow) release() {
+	w.swipe.reset()
 	w.msg = nil
 	w.menu.close()
 	w.parts.unbindAll(w.bubble)

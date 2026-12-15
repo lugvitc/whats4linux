@@ -5,12 +5,14 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/net/publicsuffix"
 )
 
-// urlRE finds URL candidates: an http(s) scheme or a "www." host followed by
-// anything up to whitespace (ASCII or Unicode) or a character that cannot
-// appear unescaped in a URL in running text.
-var urlRE = regexp.MustCompile(`(?i)(?:https?://|www\.)[^\s\pZ\pC<>"]+`)
+// Explicit web URLs and bare domains with optional port, path, query or fragment.
+const urlChar = `[^\s\pZ\pC<>"]`
+
+var urlRE = regexp.MustCompile(`(?i)(?:https?://|www\.)` + urlChar + `+|(?:[\pL\pN][\pL\pN-]*\.)+[a-z]{2,}(?::[0-9]{1,5})?(?:[/?#]` + urlChar + `*)?`)
 
 // urlTrailing are characters that end a sentence or close markup rather than
 // belong to a URL when they appear at its end (WhatsApp, like most linkifiers,
@@ -25,22 +27,41 @@ type urlMatch struct {
 // findURLs returns the URLs in seg keyed by their absolute start (seg begins
 // at base in the markup).
 func findURLs(seg string, base int, into map[int]urlMatch) {
+	for _, e := range URLs(seg) {
+		into[base+e.Offset] = urlMatch{end: base + e.Offset + e.Length, data: e.Data}
+	}
+}
+
+// URLs finds web links in plain text without interpreting markup a second
+// time. Older stored messages may have only some of their URL entities.
+func URLs(seg string) []Entity {
+	if !strings.ContainsAny(seg, ".:") {
+		return nil
+	}
+	var links []Entity
 	for _, loc := range urlRE.FindAllStringIndex(seg, -1) {
 		start := loc[0]
 		if start > 0 {
-			// Must not be glued to a preceding word ("xhttps://", "awww.").
+			// Avoid fragments of email addresses, paths and non-web schemes.
 			prev, _ := utf8.DecodeLastRuneInString(seg[:start])
-			if unicode.IsLetter(prev) || unicode.IsDigit(prev) {
+			if unicode.IsLetter(prev) || unicode.IsDigit(prev) || strings.ContainsRune("@/\\.", prev) {
 				continue
 			}
 		}
 		u := trimURL(seg[start:loc[1]])
+		if end := start + len(u); end < len(seg) {
+			next, _ := utf8.DecodeRuneInString(seg[end:])
+			if unicode.IsLetter(next) || unicode.IsDigit(next) || next == '@' || next == '-' {
+				continue
+			}
+		}
 		data, ok := normalizeURL(u)
 		if !ok {
 			continue
 		}
-		into[base+start] = urlMatch{end: base + start + len(u), data: data}
+		links = append(links, Entity{Type: URL, Offset: start, Length: len(u), Data: data})
 	}
+	return links
 }
 
 // trimURL drops trailing punctuation and unbalanced closing brackets, so
@@ -65,9 +86,8 @@ func trimURL(u string) string {
 	return u
 }
 
-// normalizeURL validates a trimmed candidate and returns it with a lower-case
-// scheme. Scheme-less "www." hosts get "http://" (what WhatsApp opens them
-// with); the rest of the URL is kept as written.
+// normalizeURL keeps explicit schemes and the existing www. behavior.
+// Bare domains default to HTTPS.
 func normalizeURL(u string) (string, bool) {
 	if len(u) >= 4 && strings.EqualFold(u[:4], "www.") {
 		host := hostOf(u[4:])
@@ -76,12 +96,23 @@ func normalizeURL(u string) (string, bool) {
 		}
 		return "http://" + u, true
 	}
-	// Trimming can eat into the prefix ("www.!" -> "www"): no scheme, no URL.
-	i := strings.Index(u, "://")
-	if i < 0 || hostOf(u[i+3:]) == "" {
+	scheme, rest, explicit := strings.Cut(u, "://")
+	if explicit && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")) {
+		if hostOf(rest) == "" {
+			return "", false
+		}
+		return strings.ToLower(scheme) + "://" + rest, true
+	}
+	host, _, _ := strings.Cut(hostOf(u), ":")
+	dot := strings.LastIndexByte(host, '.')
+	if dot <= 0 || len(host) > 253 || strings.Contains(host, "-.") {
 		return "", false
 	}
-	return strings.ToLower(u[:i]) + u[i:], true // scheme is case-insensitive
+	// Requiring a recognized TLD avoids linking versions and most file names.
+	if _, icann := publicsuffix.PublicSuffix(strings.ToLower(host[dot+1:])); !icann {
+		return "", false
+	}
+	return "https://" + u, true
 }
 
 // hostOf returns the authority part of a scheme-less URL.

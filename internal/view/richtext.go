@@ -551,7 +551,7 @@ func mapMentionOffset(reps []mentionRepl, x int, isEnd bool) int {
 // RichTextWithNames).
 func BubbleRichWithNames(m model.Message, name NameFunc) (text string, spans []AttrSpan, phLen int) {
 	m = asDisplayed(m)
-	body, spans := RichTextWithNames(m.Text, m.Entities, name)
+	body, spans := RichTextWithNames(m.Text, messageEntities(m), name)
 	if m.Kind == model.KindText {
 		return body, spans, 0
 	}
@@ -569,7 +569,57 @@ func BubbleRichWithNames(m model.Message, name NameFunc) (text string, spans []A
 // (the bubble shows the deleted placeholder instead).
 func CaptionRichWithNames(m model.Message, name NameFunc) (text string, spans []AttrSpan) {
 	m = asDisplayed(m)
-	return RichTextWithNames(m.Text, m.Entities, name)
+	return RichTextWithNames(m.Text, messageEntities(m), name)
+}
+
+// messageEntities fills gaps in older messages without changing stored text or
+// reinterpreting formatting. Scan before expanding mentions so a contact name
+// that looks like a domain never becomes a link.
+func messageEntities(m model.Message) []model.Entity {
+	links := textfmt.URLs(m.Text)
+	if len(links) == 0 {
+		hasURL := false
+		for _, e := range m.Entities {
+			if e.Type == textfmt.URL {
+				hasURL = true
+				break
+			}
+		}
+		if !hasURL {
+			return m.Entities
+		}
+	}
+	ents := validEntities(m.Text, m.Entities)
+	// Sorted intervals let us skip existing links and literal code in one pass.
+	sort.SliceStable(ents, func(i, j int) bool { return ents[i].Offset < ents[j].Offset })
+	out := make([]model.Entity, 0, len(ents)+len(links))
+	i := 0
+	for _, e := range ents {
+		switch e.Type {
+		case textfmt.URL, textfmt.Code, textfmt.Pre, textfmt.Mention:
+			for i < len(links) && links[i].Offset < e.Offset+e.Length {
+				if links[i].Offset+links[i].Length <= e.Offset {
+					out = append(out, links[i])
+				}
+				i++
+			}
+		}
+		out = append(out, e)
+	}
+	out = append(out, links[i:]...)
+	valid := out[:0]
+	for _, e := range out {
+		if e.Type == textfmt.URL {
+			if e.Data == "" {
+				e.Data = m.Text[e.Offset : e.Offset+e.Length]
+			}
+			if _, ok := OpenableLink(e.Data); !ok {
+				continue
+			}
+		}
+		valid = append(valid, e)
+	}
+	return valid
 }
 
 // HasMention reports whether ents mention someone (a Mention with a JID).
