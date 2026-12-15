@@ -239,7 +239,7 @@ func galleryFailedOf(h *Host) *lru[mediaKey, struct{}] {
 }
 
 func (j *galleryThumbJob) request(path string) imageRequest {
-	return imageRequest{Path: path, W: j.side, H: j.side, Scale: 1, Fit: fitCover}
+	return imageRequest{ChatID: j.chatID, Path: path, W: j.side, H: j.side, Scale: 1, Fit: fitCover}
 }
 
 // show shows a picture: the job is done.

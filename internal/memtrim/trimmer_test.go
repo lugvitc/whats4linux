@@ -364,3 +364,36 @@ func TestRealClock(t *testing.T) {
 		t.Fatal("AfterFunc never fired")
 	}
 }
+
+func TestAfterGCDoesNotPostponeQuietTrim(t *testing.T) {
+	tr, c, n := newTest(t, 2*time.Second, 5*time.Second)
+	tr.Note()
+	for range 4 {
+		c.advance(500 * time.Millisecond)
+		tr.AfterGC()
+	}
+	if n.Load() != 1 {
+		t.Fatal("frequent GC postponed the trim after a drop")
+	}
+	// GC requests a follow-up but must respect the gap and a real drop.
+	c.advance(4 * time.Second)
+	if n.Load() != 1 {
+		t.Fatal("follow-up bypassed the rate limit")
+	}
+	tr.Note()
+	c.advance(time.Second)
+	tr.AfterGC()
+	if n.Load() != 1 {
+		t.Fatal("trimmed during UI activity")
+	}
+	c.advance(time.Second)
+	if n.Load() != 2 {
+		t.Fatal("missed follow-up")
+	}
+	tr.Stop()
+	tr.AfterGC()
+	(*Trimmer)(nil).AfterGC()
+	if c.pending() != 0 {
+		t.Fatal("timer armed after stop")
+	}
+}

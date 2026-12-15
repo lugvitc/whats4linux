@@ -129,10 +129,11 @@ func (c *lru[K, V]) pushFront(it *lruItem[K, V]) {
 // textureKey identifies a decoded texture: the file, the device-pixel box,
 // the fit and whether animation frames were wanted.
 type textureKey struct {
-	Path string
-	W, H int // device pixels
-	Fit  fitMode
-	Anim bool
+	ChatID string // scope cache eviction to the chat that owns the texture
+	Path   string
+	W, H   int // device pixels
+	Fit    fitMode
+	Anim   bool
 }
 
 // Texture cache caps (chat media).

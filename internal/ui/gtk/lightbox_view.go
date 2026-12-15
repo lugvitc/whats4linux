@@ -97,7 +97,7 @@ func (lb *lightbox) askThumb() {
 func (lb *lightbox) fetchThumb(path string, asked bool) {
 	md := lb.msg.Media
 	bw, bh := view.MediaBox(lb.msg.Kind, md.GIF, md.Width, md.Height)
-	req := imageRequest{Path: path, W: bw, H: bh, Scale: lb.scale(), Fit: fitContain}
+	req := imageRequest{ChatID: lb.chat.ID, Path: path, W: bw, H: bh, Scale: lb.scale(), Fit: fitContain}
 	gen := lb.gen
 	lb.tickets = append(lb.tickets, mediaLoaderFor(lb.h).Load(req, func(t cachedTexture, err error) {
 		if gen != lb.gen {
@@ -113,7 +113,7 @@ func (lb *lightbox) fetchThumb(path string, asked bool) {
 		}
 		lb.thumbDone = true
 		if err == nil && !lb.full {
-			lb.setTexture(&t, false)
+			lb.setThumbnail(&t)
 		}
 	}))
 }
@@ -201,7 +201,14 @@ func (lb *lightbox) decodeFull(path string) {
 			}
 			return
 		}
-		lb.setTexture(&t, true)
+		// installPicture has already replaced the paintable. Keep only
+		// metadata here, so a close can release its pixels without GC.
+		if t.W == 0 {
+			lb.setStatus(i18n.T("Couldn't open this picture"), false)
+			return
+		}
+		lb.tex, lb.full = &t, true
+		lb.layout()
 	}))
 }
 
@@ -277,11 +284,6 @@ func (lb *lightbox) scheduleRedecode(d time.Duration) {
 		if lb.closed || lb.redecodeWanted(lb.vw, lb.vh) == redecodeNone {
 			return false
 		}
-		// The picture decoded for another box goes from the cache (a
-		// zoomed 12 MP photo is 48 MB).
-		if lb.loader != nil {
-			lb.loader.cache.Remove(imageRequest{Path: lb.fullPath, W: lb.fullBox[0], H: lb.fullBox[1], Scale: 1, Fit: fitContain}.key())
-		}
 		lb.fullDone = false
 		lb.decodeFull(lb.fullPath)
 		return false
@@ -296,14 +298,18 @@ func (lb *lightbox) cancelRedecode() {
 	}
 }
 
-// setTexture shows t (nil: nothing) and lays the picture out again.
-func (lb *lightbox) setTexture(t *cachedTexture, full bool) {
+// setThumbnail shows a shared texture, or detaches the picture on reset.
+func (lb *lightbox) setThumbnail(t *cachedTexture) {
+	dropped := lb.full
 	if t == nil || t.Tex == nil {
 		lb.tex, lb.full = nil, false
 		lb.pic.SetPaintable(nil)
 	} else {
-		lb.tex, lb.full = t, full
+		lb.tex, lb.full = t, false
 		lb.pic.SetPaintable(texPaintable(t.Tex))
+	}
+	if dropped {
+		noteHeapDrop()
 	}
 	lb.layout()
 }

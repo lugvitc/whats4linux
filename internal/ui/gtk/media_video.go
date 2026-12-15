@@ -281,7 +281,7 @@ func (v *videoPart) refresh() {
 // own size (never upscaled; GtkPicture covers the box with it), like an
 // image's thumbnail.
 func (v *videoPart) thumbRequest(path string) imageRequest {
-	return imageRequest{Path: path, W: v.boxW, H: v.boxH, Scale: max(v.pic.ScaleFactor(), 1), Fit: fitContain}
+	return imageRequest{ChatID: v.chat.ID, Path: path, W: v.boxW, H: v.boxH, Scale: max(v.pic.ScaleFactor(), 1), Fit: fitContain}
 }
 
 // loadThumb shows the thumbnail (the embedded preview's file, recreated by

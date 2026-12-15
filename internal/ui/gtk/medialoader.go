@@ -17,17 +17,18 @@ import (
 
 // imageRequest asks the loader for a picture of a file.
 type imageRequest struct {
-	Path  string
-	W, H  int // logical box; multiplied by Scale (the widget's scale factor)
-	Scale int
-	Fit   fitMode
-	Anim  bool // try decodeAnimatedWebP first
+	ChatID string // empty for media outside a chat
+	Path   string
+	W, H   int // logical box; multiplied by Scale (the widget's scale factor)
+	Scale  int
+	Fit    fitMode
+	Anim   bool // try decodeAnimatedWebP first
 }
 
 // key is the texture cache key of r (device pixels).
 func (r imageRequest) key() textureKey {
 	s := max(r.Scale, 1)
-	return textureKey{Path: r.Path, W: r.W * s, H: r.H * s, Fit: r.Fit, Anim: r.Anim}
+	return textureKey{ChatID: r.ChatID, Path: r.Path, W: r.W * s, H: r.H * s, Fit: r.Fit, Anim: r.Anim}
 }
 
 // decodeResult is what a worker hands to the main thread.
@@ -145,6 +146,7 @@ type loadJob struct {
 	key     textureKey
 	waiters map[uint64]func(cachedTexture, error)
 	running bool
+	evicted bool               // chat left while this job was pending
 	stop    context.CancelFunc // ends a running job's wait for the decode budget
 }
 
@@ -167,7 +169,7 @@ type mediaLoader struct {
 	wrap                func(decodeResult) cachedTexture                        // main thread
 	post                func(func())
 
-	cache *lru[textureKey, cachedTexture] // main thread only
+	cache *lru[textureKey, cachedTexture] // main thread only, nil for uncached full-size previews
 
 	// Decode failures by key, valid while the file keeps its size and
 	// mtime (guarded by mu): a corrupt file is not decoded again on every
@@ -226,7 +228,31 @@ func hostPost(h *Host) func(func()) {
 
 // Cached returns the cached texture for r (main thread).
 func (l *mediaLoader) Cached(r imageRequest) (cachedTexture, bool) {
+	if l.cache == nil {
+		return cachedTexture{}, false
+	}
 	return l.cache.Get(r.key())
+}
+
+// dropChat removes the outgoing chat's cached pixels on the main thread.
+// A still-visible widget may keep a reference or finish a pending request,
+// but a late result must not repopulate the cache after the switch.
+func (l *mediaLoader) dropChat(chatID string) {
+	if chatID == "" || l.cache == nil {
+		return
+	}
+	for k := range l.cache.items {
+		if k.ChatID == chatID {
+			l.cache.Remove(k)
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for k, j := range l.jobs {
+		if k.ChatID == chatID {
+			j.evicted = true
+		}
+	}
 }
 
 // Load delivers the texture for r to cb on the main thread. A cached
@@ -236,7 +262,7 @@ func (l *mediaLoader) Cached(r imageRequest) (cachedTexture, bool) {
 // result (if it was already decoding) is neither delivered nor cached.
 func (l *mediaLoader) Load(r imageRequest, cb func(t cachedTexture, err error)) (cancel func()) {
 	k := r.key()
-	if t, ok := l.cache.Get(k); ok {
+	if t, ok := l.Cached(r); ok {
 		cb(t, nil)
 		return func() {}
 	}
@@ -369,7 +395,9 @@ func (l *mediaLoader) finish(j *loadJob, res decodeResult, err error) {
 	var t cachedTexture
 	if err == nil {
 		t = l.wrap(res)
-		l.cache.Add(j.key, t, t.Cost)
+		if l.cache != nil && !j.evicted {
+			l.cache.Add(j.key, t, t.Cost)
+		}
 		noteHeapDrop() // a decode's work buffers were freed; the cache may have evicted
 	}
 	ids := make([]uint64, 0, len(waiters))

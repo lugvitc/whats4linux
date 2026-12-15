@@ -58,7 +58,7 @@ const (
 	memBenchQuiet = 5 * time.Second
 	// memBenchSwitchQuiet is the idle time after switching chats: the
 	// freed rows are released over the GC cycles that follow, and the
-	// heap trim waits until they (and the GC cycles) go quiet.
+	// heap trim waits for a pause in UI drops.
 	memBenchSwitchQuiet = 15 * time.Second
 )
 
@@ -322,7 +322,7 @@ type memStage struct {
 	end, gc          memSnap // at the end of the stage, then after a GC
 	peakHeapInuse    int64
 	allocated        int64 // bytes allocated during the stage
-	texCache, lbHeld int64 // texture cache cost; the viewer's own cache
+	texCache, lbHeld int64 // texture cache cost; full image currently displayed
 	// Bubble parts: bound, of which mapped; pixel bytes shown by unmapped
 	// (off-screen but still bound) parts.
 	parts, mapped int
@@ -388,8 +388,8 @@ func TestMemProfile(t *testing.T) {
 		cur.allocated = cur.end.totalAlloc - stageAlloc0
 		cur.texCache = mediaLoaderFor(h).cache.Cost()
 		cur.parts, cur.mapped, cur.offscreen = partPixels(h)
-		if lb := lightboxSlotOf(h).cur; lb != nil && lb.loader != nil {
-			cur.lbHeld = lb.loader.cache.Cost()
+		if lb := lightboxSlotOf(h).cur; lb != nil && lb.full && lb.tex != nil {
+			cur.lbHeld = lb.tex.Cost
 		}
 		runtime.GC()
 		runtime.GC()

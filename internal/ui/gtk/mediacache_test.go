@@ -98,7 +98,7 @@ func TestLRU(t *testing.T) {
 
 func TestTextureKeyScale(t *testing.T) {
 	r := imageRequest{Path: "/p", W: 100, H: 50, Scale: 2, Fit: fitContain, Anim: true}
-	if k := r.key(); k != (textureKey{"/p", 200, 100, fitContain, true}) {
+	if k := r.key(); k != (textureKey{Path: "/p", W: 200, H: 100, Fit: fitContain, Anim: true}) {
 		t.Fatalf("key %+v", k)
 	}
 	r.Scale = 0

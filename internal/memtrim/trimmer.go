@@ -65,13 +65,20 @@ func newTrimmer(supported bool, cfg TrimmerConfig, c clock) *Trimmer {
 }
 
 // Note records a drop of freed memory: a trim is due Delay from now.
-func (t *Trimmer) Note() {
+func (t *Trimmer) Note() { t.note(true) }
+
+// AfterGC schedules a follow-up for objects released by finalizers. A GC
+// is not evidence of UI activity: it must not move a pending deadline.
+// Real drops during scrolling still restart the quiet period.
+func (t *Trimmer) AfterGC() { t.note(false) }
+
+func (t *Trimmer) note(restart bool) {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.stopped {
+	if t.stopped || (t.pending && !restart) {
 		return
 	}
 	now := t.clock.Now()

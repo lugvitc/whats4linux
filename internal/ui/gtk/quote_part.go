@@ -115,7 +115,8 @@ func (v *quoteView) showThumb(path string) {
 	}
 	v.thumb.SetVisible(true)
 	scale := max(v.thumb.ScaleFactor(), 1)
-	req := imageRequest{Path: path, W: quoteThumbSize, H: quoteThumbSize, Scale: scale, Fit: fitCover}
+	chat, _ := v.h.OpenChat()
+	req := imageRequest{ChatID: chat.ID, Path: path, W: quoteThumbSize, H: quoteThumbSize, Scale: scale, Fit: fitCover}
 	v.cancel = mediaLoaderFor(v.h).Load(req, func(t cachedTexture, err error) {
 		v.cancel = nil
 		if err != nil || t.Tex == nil {

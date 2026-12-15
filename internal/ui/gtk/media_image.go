@@ -195,9 +195,9 @@ func (p *mediaPart) request(path string, full bool) imageRequest {
 	if !full {
 		// Thumbnails (~96 px previews) decode at their own size, never
 		// upscaled; GtkPicture scales them smoothly into the box.
-		return imageRequest{Path: path, W: p.boxW, H: p.boxH, Scale: scale, Fit: fitContain}
+		return imageRequest{ChatID: p.chat.ID, Path: path, W: p.boxW, H: p.boxH, Scale: scale, Fit: fitContain}
 	}
-	return imageRequest{Path: path, W: p.boxW, H: p.boxH, Scale: scale, Fit: p.fit, Anim: p.anim}
+	return imageRequest{ChatID: p.chat.ID, Path: path, W: p.boxW, H: p.boxH, Scale: scale, Fit: p.fit, Anim: p.anim}
 }
 
 // load shows the best picture available now and requests the rest. A

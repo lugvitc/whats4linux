@@ -504,6 +504,9 @@ func (v *ChatView) releaseRows() {
 	for _, w := range v.items {
 		w.release()
 	}
+	if id := v.ctl.chatID(); id != "" {
+		mediaLoaderFor(v.c.host()).dropChat(id)
+	}
 	noteHeapDrop()
 }
 
