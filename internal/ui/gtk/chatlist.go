@@ -18,6 +18,8 @@ type chatList struct {
 	chats    []model.Chat // sorted (view.SortChats)
 	byID     map[string]model.Chat
 	query    string
+	filter   string
+	folders  model.ChatFolders
 	selected string
 	archived bool // showing the archived list instead of the main one
 	// unfocused: the window lost focus, so the open chat's new messages
@@ -66,6 +68,8 @@ func (l *chatList) set(chats []model.Chat) {
 // diff removes them.
 func (l *chatList) reset() {
 	l.replace(nil)
+	l.filter = ""
+	l.folders = model.ChatFolders{}
 	l.query, l.selected, l.archived = "", "", false
 	l.ops = map[chatOp]*opChain{}
 	l.transient = nil
@@ -321,7 +325,7 @@ func (l *chatList) visible() []string {
 	seen := make(map[string]struct{}, len(filtered))
 	add := func(archived bool) {
 		for _, c := range filtered {
-			if c.Archived != archived {
+			if c.Archived != archived || (!l.archived && !l.inFolder(c)) {
 				continue
 			}
 			if _, dup := seen[c.ID]; dup {
@@ -383,4 +387,30 @@ func (l *chatList) position(id string) int {
 		}
 	}
 	return -1
+}
+
+const (
+	folderAll       = ""
+	folderUnread    = "unread"
+	folderFavorites = "favorites"
+	folderGroups    = "groups"
+)
+
+func (l *chatList) inFolder(c model.Chat) bool {
+	switch l.filter {
+	case folderAll:
+		return true
+	case folderUnread:
+		return view.ShowsUnread(c)
+	case folderGroups:
+		return c.Kind == model.ChatGroup
+	case folderFavorites:
+		return l.folders.Favorites[c.ID]
+	}
+	for _, f := range l.folders.Custom {
+		if l.filter == "list:"+f.ID {
+			return f.Chats[c.ID]
+		}
+	}
+	return false
 }

@@ -56,6 +56,7 @@ func (b *Backend) onConnected() {
 	b.startBackground(func() {
 		b.queuePendingDeletes()
 		b.recoverAppState()
+		b.loadChatFolders()
 	})
 	b.startBackground(func() {
 		if client, err := b.loggedIn(); err == nil {

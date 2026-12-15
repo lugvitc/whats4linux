@@ -255,6 +255,7 @@ const (
 	EventStatusUpdate    // Message: a new status update (ChatID == StatusBroadcastJID)
 	EventSettingsChanged // Settings: saved settings changed (any source)
 	EventStatusViewed    // MessageIDs: status updates viewed on another linked device
+	EventChatFolders     // a fresh in-memory ChatFolders snapshot is available
 )
 
 // Event is an asynchronous notification from the backend.

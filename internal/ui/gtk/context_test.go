@@ -146,7 +146,7 @@ func TestEmbeddedCSSBuilds(t *testing.T) {
 		"@define-color dark_secondary #111111;", "@define-color sent_bg #d9fdd3;",
 		"@define-color sent_bg_dark #144d37;", "@define-color recv_bg #ffffff;",
 		"@define-color recv_bg_dark #242626;", "@define-color wallpaper #efeae2;",
-		"@define-color wallpaper_dark #0a0a0a;", "@define-color badge_text #0a1014;",
+		"@define-color wallpaper_dark #161717;", "@define-color badge_text #0a1014;",
 	} {
 		if !strings.Contains(got, tok) {
 			t.Errorf("base.css missing %q", tok)

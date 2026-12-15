@@ -567,19 +567,15 @@ func (u *ui) build() {
 	paned.SetEndChild(contentArea)
 	paned.SetResizeEndChild(true)
 	paned.SetShrinkEndChild(false)
-	paned.SetPosition(sidebarWidth)
-	// Leave room for the conversation on smaller windows. Respect manual
-	// resizing after the first allocation.
-	var sized bool
-	paned.ConnectMap(func() {
-		if !sized {
-			sized = true
-			width := paned.Width()
-			if width <= 0 {
-				width = u.opts.Width
-			}
-			paned.SetPosition(clampSidebarWidth(width))
+	// Tiling window managers can allocate a different width than requested.
+	// Size once on the first allocation, then leave the divider to the user.
+	paned.SetPosition(clampSidebarWidth(u.opts.Width))
+	paned.AddTickCallback(func(gtk.Widgetter, gdk.FrameClocker) bool {
+		if paned.Width() <= 0 {
+			return true
 		}
+		paned.SetPosition(clampSidebarWidth(paned.Width()))
+		return false
 	})
 
 	// Sized by the shown page only: the login card must not set the main
@@ -833,6 +829,9 @@ func (u *ui) route(ev model.Event) {
 		u.groupUpdated(ev)
 	case model.EventHistorySync:
 		u.chatView.SetHistoryProgress(ev.Progress)
+	case model.EventChatFolders:
+		u.sidebar.loadFolders()
+		u.sidebar.refresh()
 	case model.EventChatListRefresh:
 		u.sidebar.Apply(ev)
 		u.loadChats()

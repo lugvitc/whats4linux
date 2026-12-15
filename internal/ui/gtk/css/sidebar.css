@@ -48,31 +48,28 @@ menubutton.header-button > button:checked {
 /* ---------- search (px-3 py-2, pill px-4 py-2 rounded-full) ---------- */
 
 .search-bar {
-  padding: 8px 12px;
-  background-color: #ffffff;
-}
-
-.dark .search-bar {
+  padding: 2px 20px 10px;
   background-color: transparent;
 }
 
 .search-pill {
-  min-height: 36px;
+  min-height: 40px;
   padding: 0 16px;
   border-radius: 9999px;
   background-color: @light_secondary;
 }
 
 .dark .search-pill {
-  background-color: #242626;
+  background-color: #2e2f2f;
 }
 
 .search-icon {
   color: #6a7282;
 }
 
+.dark text.search-text > placeholder,
 .dark .search-icon {
-  color: #99a1af;
+  color: #ababab;
 }
 
 text.search-text {
@@ -103,9 +100,9 @@ listview.chat-list {
 
 listview.chat-list > row {
   padding: 0;
-  margin: 0;
+  margin: 2px 10px;
   border: none;
-  border-radius: 0;
+  border-radius: 12px;
   background: none;
   box-shadow: none;
 }
@@ -123,7 +120,7 @@ listview.chat-list > row:hover {
 }
 
 .dark listview.chat-list > row:hover {
-  background-color: #1a1a1a;
+  background-color: #232424;
 }
 
 listview.chat-list > row:focus-visible {
@@ -144,7 +141,8 @@ listview.chat-list > row:focus-visible {
 
 .chat-row {
   min-height: 48px;
-  padding: 12px 16px;
+  padding: 12px 12px;
+  border-radius: 12px;
 }
 
 /* bg-gray-200 */
@@ -153,7 +151,7 @@ listview.chat-list > row:focus-visible {
 }
 
 .dark .chat-row.selected {
-  background-color: #242626;
+  background-color: #2e2f2f;
 }
 
 .chat-row-top {
@@ -162,7 +160,7 @@ listview.chat-list > row:focus-visible {
 
 .chat-name {
   font-size: 16px;
-  font-weight: 500;
+  font-weight: 400;
   color: #000000;
 }
 
@@ -177,7 +175,7 @@ listview.chat-list > row:focus-visible {
 }
 
 .dark .chat-time {
-  color: @muted;
+  color: #a5a7a7;
 }
 
 .chat-time.unread {
@@ -195,7 +193,7 @@ listview.chat-list > row:focus-visible {
 }
 
 .dark .chat-preview {
-  color: @muted;
+  color: #a5a7a7;
 }
 
 .chat-preview.typing {
@@ -218,7 +216,7 @@ listview.chat-list > row:focus-visible {
 
 .dark .chat-muted,
 .dark .chat-pin {
-  color: @muted;
+  color: #a5a7a7;
 }
 
 /* An archived chat found by a search of the main list (WhatsApp tags it). */
@@ -271,6 +269,12 @@ button.archived-header {
   outline-offset: -2px;
 }
 
+button.archived-entry {
+  margin: 0 10px 8px;
+  padding: 14px 12px;
+  border-radius: 12px;
+}
+
 button.archived-entry:hover,
 button.archived-header:hover {
   background-color: #f3f4f6;
@@ -278,7 +282,7 @@ button.archived-header:hover {
 
 .dark button.archived-entry:hover,
 .dark button.archived-header:hover {
-  background-color: #1a1a1a;
+  background-color: #232424;
 }
 
 /* w-12 centered, text-[#1b9a58] / dark #21c063 */
@@ -286,14 +290,15 @@ button.archived-header:hover {
   color: #1b9a58;
 }
 
-.dark .archived-icon {
-  color: @accent;
+.dark .archived-icon,
+.dark .archived-entry .archived-title {
+  color: #aaa;
 }
 
 /* font-medium */
 .archived-title {
   font-size: 16px;
-  font-weight: 500;
+  font-weight: 400;
   color: #000000;
 }
 
@@ -308,7 +313,7 @@ button.archived-header:hover {
 }
 
 .dark .archived-count {
-  color: @muted;
+  color: #a5a7a7;
 }
 
 button.archived-header {
@@ -427,3 +432,46 @@ menubutton.new-chat > button:checked { background-color: #1ca858; }
 .directory-picker { padding: 8px; }
 .directory-row { padding: 12px 16px; font-size: 15px; }
 .dark .directory-row { color: @dark_text; }
+
+/* The overflow button stays in the visible row at every pane width. */
+.folder-strip { margin: 0 20px 8px; }
+button.folder-chip, menubutton.folder-more > button {
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 16px;
+  background: none;
+  border: 1px solid #d9dfdd;
+  color: #535e5c;
+  font-size: 14px;
+  font-weight: 500;
+  box-shadow: none;
+}
+menubutton.folder-more > button { padding: 0 9px; }
+button.folder-chip:hover, menubutton.folder-more > button:hover,
+button.folder-option:hover { background-color: rgba(0,0,0,0.05); }
+button.folder-chip.active, button.folder-option.active {
+  background-color: #d9fdd3;
+  border-color: #c4ebc0;
+  color: #0b542d;
+}
+.dark button.folder-chip, .dark menubutton.folder-more > button {
+  border-color: #333535;
+  color: #aaa;
+}
+.dark button.folder-chip:hover, .dark menubutton.folder-more > button:hover,
+.dark button.folder-option:hover { background-color: rgba(255,255,255,0.07); }
+.dark button.folder-chip.active, .dark button.folder-option.active {
+  background-color: #103629;
+  border-color: #285143;
+  color: #d9fdd3;
+}
+button.folder-option {
+  padding: 8px 14px;
+  margin: 0 5px;
+  background: none;
+  box-shadow: none;
+  border: none;
+  border-radius: 8px;
+}
+.dark button.folder-option { color: #eee; }

@@ -48,6 +48,9 @@ func (b *Backend) handleBuiltin(evt any) {
 		b.handleHistorySync(v)
 	case *events.AppState:
 		b.stickerAction(v)
+		b.folderAction(v)
+	case *events.LabelEdit, *events.LabelAssociationChat, *events.AppStateSyncComplete:
+		b.folderEvent(v)
 	case *events.ChatPresence:
 		if v.IsFromMe {
 			return // composing on another linked device

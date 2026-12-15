@@ -141,6 +141,8 @@ func (d *directory) activate(pos uint) {
 	}
 	s := d.h.sidebar
 	s.newChat.Popdown()
+	s.list.filter = folderAll
+	s.filters.queueFit()
 	s.search.SetText("")
 	s.ShowArchived(false)
 	d.h.SelectChatWith(chat)

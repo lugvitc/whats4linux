@@ -160,3 +160,59 @@ func TestSidebarRailAndDirectory(t *testing.T) {
 		t.Fatal("retained address book")
 	}
 }
+
+type folderBackend struct {
+	*sidebarBackend
+	lists model.ChatFolders
+}
+
+func (b *folderBackend) ChatFolders() model.ChatFolders { return b.lists }
+
+func TestSidebarFilters(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	b := &folderBackend{newSidebarBackend(), model.ChatFolders{
+		Favorites: map[string]bool{"alice": true},
+		Custom:    []model.ChatFolder{{ID: "4", Name: "Family", Chats: map[string]bool{"group": true}}},
+	}}
+	s, _ := newTestSidebar(t, b)
+	chats := []model.Chat{{ID: "alice", Name: "Alice"}, {ID: "group", Name: "Book group", Kind: model.ChatGroup, Unread: 3}, {ID: "archive", Name: "Archive", Archived: true}}
+	s.SetChats(chats)
+	items := s.filters.chips
+	if len(items) != 5 || items[1].label.Text() != "Unread 1" || items[4].label.Text() != "Groups 1" {
+		t.Fatal("missing folders or incorrect counts")
+	}
+	check := func(want ...string) {
+		t.Helper()
+		if !slices.Equal(s.list.shown, want) {
+			t.Fatalf("%s: got %v want %v", s.list.filter, s.list.shown, want)
+		}
+	}
+	items[1].button.Emit("clicked")
+	check("group")
+	s.Select("group")
+	check()
+	items[2].button.Emit("clicked")
+	check("alice")
+	items[3].option.Emit("clicked")
+	check("group")
+	s.search.SetText("alice")
+	check()
+	s.search.SetText("")
+	s.ShowArchived(true)
+	check("archive")
+	if s.filters.root.Visible() {
+		t.Fatal("filters shown in archive")
+	}
+	s.ShowArchived(false)
+	check("group")
+	b.lists = model.ChatFolders{}
+	s.SetChats(chats)
+	if s.list.filter != "" || len(s.list.shown) != 2 {
+		t.Fatal("removed list stayed selected")
+	}
+	s.Reset()
+	if len(s.filters.chips) != 4 || len(s.list.folders.Favorites) != 0 {
+		t.Fatal("account state retained")
+	}
+}

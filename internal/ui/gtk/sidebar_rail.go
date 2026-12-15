@@ -1,12 +1,9 @@
 package gtkui
 
 import (
-	"strconv"
-
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
-	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 var (
@@ -63,22 +60,4 @@ func (s *Sidebar) newRail(tabs *gtk.Box) gtk.Widgetter {
 	s.profile.ConnectClicked(func() { openSettings(s.c.host()) })
 	rail.Append(s.profile)
 	return rail
-}
-
-func (s *Sidebar) updateBadge() {
-	if s.unreadBadge == nil {
-		return
-	}
-	n := 0
-	for _, chat := range s.list.chats {
-		if !chat.Archived && !chat.Muted && view.ShowsUnread(chat) {
-			n++
-		}
-	}
-	label := strconv.Itoa(n)
-	if n > 99 {
-		label = "99+"
-	}
-	s.unreadBadge.SetText(label)
-	s.unreadBadge.SetVisible(n > 0)
 }

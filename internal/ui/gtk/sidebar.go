@@ -23,7 +23,7 @@ const (
 	headerAvatarSize = 28
 	headerIconSize   = 24
 	searchIconSize   = 20
-	archiveIconSize  = 20 // ChatScreen.tsx archived entry svg
+	archiveIconSize  = 24 // ChatScreen.tsx archived entry svg
 	backIconSize     = 24 // header_icons.tsx GoBackIcon
 )
 
@@ -68,6 +68,7 @@ type Sidebar struct {
 	headerMenu         *gtk.MenuButton
 	newChat            *gtk.MenuButton
 	title, unreadBadge *gtk.Label
+	filters            *folderStrip
 	profile            *gtk.Button
 
 	selfJID, selfLID, selfName string
@@ -167,6 +168,8 @@ func NewSidebar(c *Context) *Sidebar {
 	box.Append(s.newSearchBar())
 	chats := gtk.NewBox(gtk.OrientationVertical, 0)
 	chats.AddCSSClass("sidebar-chats")
+	s.filters = newFolderStrip(s)
+	chats.Append(s.filters.root)
 	chats.Append(s.newArchivedEntry())
 	chats.Append(s.newArchivedHeader())
 	chats.Append(s.body)
@@ -344,7 +347,7 @@ func (s *Sidebar) newSearchBar() gtk.Widgetter {
 	s.search.SetMaxLength(256)
 	s.search.ConnectChanged(s.searchChanged)
 
-	pill := gtk.NewBox(gtk.OrientationHorizontal, 16)
+	pill := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	pill.AddCSSClass("search-pill")
 	pill.Append(newIcon(iconSearch, searchIconSize, "search-icon"))
 	pill.Append(s.search)
@@ -537,6 +540,7 @@ func (s *Sidebar) Reset() {
 	self.SetVisible(false)
 	s.selectedUnread = 0
 	s.list.reset()
+	s.filters.rebuild()
 	s.ShowTab(tabChats)
 	s.search.SetText("") // its changed handler refreshes when it had text
 	s.refresh()
@@ -547,7 +551,7 @@ func (s *Sidebar) refresh() {
 	s.list.expireMutes(s.now()) // their rows rebind below
 	s.armMuteTimer()
 	s.updateArchived()
-	s.updateBadge()
+	s.updateFilters()
 	sp := s.list.diff()
 	if !sp.empty() {
 		// A selection or chat-data change can dirty several rows without
@@ -574,7 +578,9 @@ func (s *Sidebar) refresh() {
 		s.body.SetVisibleChildName(sidebarList)
 		return
 	}
-	if s.list.query != "" && (len(s.list.chats) > 0 || s.list.archived) {
+	if s.list.filter != folderAll && !s.list.archived && s.list.query == "" {
+		s.empty.SetText(i18n.T("No chats in this list"))
+	} else if s.list.query != "" && (len(s.list.chats) > 0 || s.list.archived) {
 		s.empty.SetText(i18n.T(emptyNoMatches))
 	} else {
 		s.empty.SetText(i18n.T(emptyNoChats))
@@ -634,6 +640,7 @@ func muteWaitMillis(d time.Duration) uint {
 // SetChats replaces the chat list.
 func (s *Sidebar) SetChats(chats []model.Chat) {
 	s.list.set(chats)
+	s.loadFolders()
 	s.refresh()
 }
 

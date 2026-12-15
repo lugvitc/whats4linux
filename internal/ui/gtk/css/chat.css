@@ -12,7 +12,7 @@
 }
 
 .dark .chat-header {
-  background-color: @dark_bg;
+  background-color: #161717;
   border-bottom-color: rgba(255, 255, 255, 0.05);
 }
 
@@ -121,7 +121,7 @@
 .dark .chat-wallpaper-tile {
   background-color: @wallpaper_dark;
   background-image: url("@ASSETS@/bg-chat-tile-dark.png");
-  opacity: 0.09;
+  opacity: 0.075;
 }
 
 /* ---------- message list ---------- */
