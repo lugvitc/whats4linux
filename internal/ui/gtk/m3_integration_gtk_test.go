@@ -108,6 +108,49 @@ func TestChatListPreviewMentionNames(t *testing.T) {
 	)...)
 }
 
+type selfMentionBackend struct {
+	*extBackend
+	profile model.Profile
+}
+
+func (b *selfMentionBackend) Self(context.Context) (model.Profile, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.profile, nil
+}
+
+func TestOwnMentionProfileName(t *testing.T) {
+	isolateExtensions(t)
+	const group = "grp@g.us"
+	b := &selfMentionBackend{newExtBackend(), model.Profile{JID: "123@s.whatsapp.net", LID: "456@lid", Name: "Sam Lee"}}
+	m := model.Message{ID: "ping", ChatID: group, SenderID: lateJID, Kind: model.KindText, At: extT0,
+		Text: "@123 @456", Entities: []model.Entity{
+			{Type: textfmt.Mention, Offset: 0, Length: 4, Data: "123:2@s.whatsapp.net"},
+			{Type: textfmt.Mention, Offset: 5, Length: 4, Data: "456@lid"},
+		}}
+	b.msgs[group] = []model.Message{m}
+	b.names["456@lid"] = "Old contact"
+	shown := func(u *ui, name string) bool {
+		row := u.chatView.bound["m_ping"]
+		preview, ok := u.sidebar.mentionName("456@lid")
+		return ok && preview == name && row != nil && row.text.Text() == "@"+name+" @"+name
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded, stepOpen(group),
+		uiStep{"profile name in both mentions", func(u *ui) bool {
+			if !shown(u, "Sam Lee") {
+				return false
+			}
+			b.mu.Lock()
+			b.profile.Name = "Sam"
+			b.mu.Unlock()
+			u.sidebar.RefreshAvatar("123@s.whatsapp.net")
+			return true
+		}},
+		uiStep{"renamed without switching chats", func(u *ui) bool { return shown(u, "Sam") }},
+	)...)
+}
+
 // lockBackend adds a model.Blocker and a model.GroupService.
 type lockBackend struct {
 	*extBackend

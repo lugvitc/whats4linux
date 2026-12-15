@@ -678,12 +678,17 @@ func isRealName(name string) bool {
 	return strings.Trim(name, "+0123456789 -()") != ""
 }
 
-// nameOf resolves jid for mentions and the typing line: a contact name, a
+// nameOf resolves jid for mentions and the typing line: our profile, a contact name, a
 // sender name seen in messages, or the direct chat's name. Unknown JIDs are
 // looked up once in the background; namesChanged follows a hit.
 func (k *chatController) nameOf(jid string) (string, bool) {
 	if jid == "" {
 		return "", false
+	}
+	if h := k.c.host(); h != nil {
+		if name := h.sidebar.ownMentionName(jid); name != "" {
+			return name, true
+		}
 	}
 	if n := k.contactNames[jid]; n != "" {
 		return n, true

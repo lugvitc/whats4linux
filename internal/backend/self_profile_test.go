@@ -53,9 +53,10 @@ func TestSelfNameFallsBackToOwnContact(t *testing.T) {
 	}
 	// The device's push name wins once known.
 	fk.dev.PushName = "Me"
+	fk.dev.LID = types.JID{User: "456", Server: types.HiddenUserServer, Device: 2}
 	b.contacts = fakeContacts{"777@s.whatsapp.net": {PushName: "Old"}}
-	if p, _ := b.Self(ctx); p.Name != "Me" {
-		t.Fatalf("name %q", p.Name)
+	if p, _ := b.Self(ctx); p.Name != "Me" || p.LID != "456@lid" {
+		t.Fatalf("profile %+v", p)
 	}
 	// Invalid UTF-8 in a contact name is repaired.
 	fk.dev.PushName = ""

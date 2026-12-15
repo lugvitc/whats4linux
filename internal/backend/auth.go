@@ -337,7 +337,11 @@ func (b *Backend) Self(ctx context.Context) (model.Profile, error) {
 	if name == "" {
 		name = b.ownContactName(dev.GetJID())
 	}
-	return model.Profile{JID: b.canon(dev.GetJID()).String(), Name: validUTF8(name)}, nil
+	return model.Profile{
+		JID:  b.canon(dev.GetJID()).String(),
+		LID:  dev.GetLID().ToNonAD().String(),
+		Name: validUTF8(name),
+	}, nil
 }
 
 // ownContactName is the name the contact store has for our own account

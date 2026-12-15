@@ -189,8 +189,9 @@ func (c Cursor) Compare(other Cursor) int {
 // Before reports whether c sorts strictly before other (see Compare).
 func (c Cursor) Before(other Cursor) bool { return c.Compare(other) < 0 }
 
-// Profile identifies the logged-in account.
-type Profile struct{ JID, Name string }
+// Profile identifies the logged-in account. Groups can address the same
+// account by its LID even before a phone-number mapping is available.
+type Profile struct{ JID, Name, LID string }
 
 // LoginStatus is the login flow state.
 type LoginStatus string

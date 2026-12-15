@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"strconv"
+	"strings"
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
@@ -65,8 +66,8 @@ type Sidebar struct {
 
 	headerMenu *gtk.MenuButton // the ⋮ button: Log out
 
-	selfJID, selfName string
-	selfGen           int // bumps on Reset: a profile of the previous account is dropped
+	selfJID, selfLID, selfName string
+	selfGen                    int // bumps on Reset: a profile of the previous account is dropped
 
 	typing      map[string]*view.TypingState
 	typingTimer coreglib.SourceHandle
@@ -398,7 +399,15 @@ func (s *Sidebar) loadSelf() {
 				return // logged out meanwhile
 			}
 			same := p.JID == s.selfJID && s.selfJID != ""
-			s.selfJID, s.selfName = p.JID, p.Name
+			changed := !same || p.LID != s.selfLID || p.Name != s.selfName
+			s.selfJID, s.selfLID, s.selfName = p.JID, p.LID, p.Name
+			if changed {
+				if v := c.host().chat; v != nil {
+					v.ctl.queueNamesRestyle()
+				} else {
+					s.namesChanged()
+				}
+			}
 			if same {
 				// Same account (the push name or picture arrived): keep
 				// the shown picture while the new one loads.
@@ -478,10 +487,21 @@ func (s *Sidebar) bindRow(obj *coreglib.Object) {
 	s.bindChatRow(r, chat)
 }
 
+// Prefer our current WhatsApp profile over a saved self-contact or phone number.
+func (s *Sidebar) ownMentionName(jid string) string {
+	if s != nil && s.selfJID != "" && (sameUser(jid, s.selfJID) || sameUser(jid, s.selfLID)) {
+		return strings.TrimSpace(s.selfName)
+	}
+	return ""
+}
+
 // mentionName resolves a mentioned JID for the chat-list previews: the
 // name of its direct chat, else the open chat view's names (contacts,
 // senders; an unknown JID is looked up once and namesChanged follows).
 func (s *Sidebar) mentionName(jid string) (string, bool) {
+	if name := s.ownMentionName(jid); name != "" {
+		return name, true
+	}
 	if c, ok := s.list.chat(jid); ok && c.Kind != model.ChatGroup && isRealName(c.Name) {
 		return c.Name, true
 	}
@@ -524,7 +544,7 @@ func (s *Sidebar) Reset() {
 	s.menu.chatID = ""
 	s.headerMenu.Popdown()
 	s.selfGen++
-	s.selfJID, s.selfName = "", ""
+	s.selfJID, s.selfLID, s.selfName = "", "", ""
 	s.self.Update("", "")
 	self := gtk.BaseWidget(s.self.Root)
 	self.SetTooltipText("")
