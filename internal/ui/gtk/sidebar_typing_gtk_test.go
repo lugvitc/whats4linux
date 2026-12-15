@@ -49,10 +49,25 @@ func TestIncomingTyping(t *testing.T) {
 				}
 			}
 			check("Alice is typing…")
+			v := u.chatView
+			if !v.typingBubble.Visible() || v.typingAvatar.id != alice {
+				failf("expected Alice's typing bubble")
+			}
+			v.setDetached(true)
+			if v.typingBubble.Visible() {
+				failf("typing shown in detached history")
+			}
+			v.setDetached(false)
 			typing(u, group, bob, true, false)
 			check("Alice and Bob are typing…")
 			typing(u, group, alice, false, false)
+			if !v.typingBubble.Visible() || v.typingAvatar.id != bob {
+				failf("expected Bob after Alice stopped")
+			}
 			typing(u, group, bob, true, true)
+			if v.typingBubble.Visible() {
+				failf("recording showed typing dots")
+			}
 			check("Bob is recording audio…")
 			typing(u, group, bob, false, false)
 			typing(u, alice, alice, false, false)
@@ -63,7 +78,7 @@ func TestIncomingTyping(t *testing.T) {
 			u.chatView.input.members.show(u.chatView.input, []view.Member{{JID: unknown, Name: "Morgan"}})
 			check("Morgan is typing…")
 			u.handle(model.Event{Type: model.EventNewMessage, Message: &model.Message{ID: "reply", ChatID: group, Kind: model.KindText, Text: "new", SenderID: unknown, SenderName: "Morgan", At: time.Now()}})
-			if u.chatView.Subtitle() != "" || preview(u, group) == "Morgan is typing…" || len(u.sidebar.typing) != 0 || u.sidebar.typingTimer != 0 {
+			if v.typingBubble.Visible() || u.chatView.Subtitle() != "" || preview(u, group) == "Morgan is typing…" || len(u.sidebar.typing) != 0 || u.sidebar.typingTimer != 0 {
 				failf("message did not clear typing")
 			}
 			return true

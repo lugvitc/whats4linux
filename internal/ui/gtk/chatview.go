@@ -48,12 +48,14 @@ type ChatView struct {
 	c   *Context
 	ctl *chatController
 
-	avatar   *Avatar
-	name     *gtk.Label
-	subtitle *gtk.Label
-	header   []headerEntry // built-in icons and registered actions, in order
-	banners  []ChatBanner
-	area     gtk.Widgetter // timeline overlay (Host.ChatArea)
+	avatar       *Avatar
+	name         *gtk.Label
+	subtitle     *gtk.Label
+	typingBubble *gtk.Box
+	typingAvatar *Avatar
+	header       []headerEntry // built-in icons and registered actions, in order
+	banners      []ChatBanner
+	area         gtk.Widgetter // timeline overlay (Host.ChatArea)
 
 	history      *gtk.Revealer // history-sync progress row
 	historyLabel *gtk.Label
@@ -174,6 +176,7 @@ func NewChatView(c *Context) *ChatView {
 	root.Append(v.buildHistorySync())
 	body := gtk.NewBox(gtk.OrientationVertical, 0)
 	body.Append(v.buildHistory())
+	body.Append(v.buildTypingBubble())
 	root.ConnectMap(v.mapped)
 	root.ConnectUnmap(v.unmapped)
 	// Unrealize, not destroy: Go keeps a reference to the root, so it is not
@@ -676,6 +679,51 @@ func (v *ChatView) restoreDraft(text string) { v.input.restore(text) }
 func (v *ChatView) setTyping(text string) {
 	setClass(&v.subtitle.Widget, "typing", text != "")
 	v.setSubtitle(text)
+	v.updateTypingBubble()
+}
+
+// Keep presence outside the message model so it cannot be selected, marked
+// read or used as a paging cursor. GTK only animates the dots while mapped.
+func (v *ChatView) buildTypingBubble() gtk.Widgetter {
+	v.typingBubble = gtk.NewBox(gtk.OrientationHorizontal, 8)
+	v.typingBubble.AddCSSClass("typing-bubble")
+	v.typingBubble.SetHAlign(gtk.AlignStart)
+	v.typingBubble.SetVisible(false)
+	v.typingAvatar = NewAvatar(v.c, "", "", 28)
+	v.typingBubble.Append(v.typingAvatar.Root)
+	dots := gtk.NewBox(gtk.OrientationHorizontal, 4)
+	dots.SetVAlign(gtk.AlignCenter)
+	dots.AddCSSClass("typing-dots")
+	for range 3 {
+		dot := gtk.NewBox(gtk.OrientationHorizontal, 0)
+		dot.AddCSSClass("typing-dot")
+		dot.SetVAlign(gtk.AlignCenter)
+		dots.Append(dot)
+	}
+	v.typingBubble.Append(dots)
+	return v.typingBubble
+}
+
+func (v *ChatView) updateTypingBubble() {
+	state := &v.ctl.typing
+	id := state.FirstTyping(v.ctl.now())
+	show := id != "" && !v.detached
+	v.typingBubble.SetVisible(show)
+	avatar := v.typingAvatar
+	if !show || !state.Group {
+		gtk.BaseWidget(avatar.Root).SetVisible(false)
+		if avatar.id != "" {
+			avatar.Update("", "")
+		}
+		return
+	}
+	gtk.BaseWidget(avatar.Root).SetVisible(true)
+	name := v.ctl.typerName(id)
+	if id != avatar.id {
+		avatar.Update(id, name)
+	} else if name != avatar.name {
+		avatar.UpdateName(name)
+	}
 }
 
 func (v *ChatView) namesChanged() { v.restyle() }
@@ -685,6 +733,7 @@ func (v *ChatView) namesChanged() { v.restyle() }
 // return-to-latest button shows.
 func (v *ChatView) setDetached(detached bool) {
 	v.detached = detached
+	v.updateTypingBubble()
 	if detached {
 		v.stick = false
 	}

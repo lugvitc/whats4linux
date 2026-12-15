@@ -520,3 +520,27 @@ button.return-latest:hover {
 .dark button.return-latest:hover {
   background: shade(@dark_tertiary, 1.2);
 }
+
+.typing-bubble { margin: 4px 12px 2px; }
+.typing-dots {
+  background-color: @recv_bg;
+  border-radius: 2px 9px 9px 9px;
+  padding: 11px;
+  box-shadow: 0 1px 1px rgba(0,0,0,0.12);
+}
+.dark .typing-dots { background-color: @recv_bg_dark; }
+
+@keyframes typing-pulse {
+  0%, 55%, 100% { opacity: 0.48; transform: translateY(1px); }
+  25% { opacity: 1; transform: translateY(-2px); }
+}
+.typing-dot {
+  min-width: 4px;
+  min-height: 4px;
+  border-radius: 50%;
+  background-color: #008069;
+  animation: typing-pulse 1.05s ease-in-out infinite;
+}
+.dark .typing-dot { background-color: #41d3ba; }
+.typing-dot:nth-child(2) { animation-delay: 140ms; }
+.typing-dot:nth-child(3) { animation-delay: 280ms; }

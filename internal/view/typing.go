@@ -189,3 +189,14 @@ func phoneOfUserJID(jid string) string {
 	}
 	return user
 }
+
+// FirstTyping returns the earliest active text composer. Audio recording
+// presence has its own header text and should not animate the typing dots.
+func (s *TypingState) FirstTyping(now time.Time) string {
+	for _, t := range s.typers {
+		if !t.audio && now.Before(t.until) {
+			return t.id
+		}
+	}
+	return ""
+}
