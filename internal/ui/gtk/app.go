@@ -19,6 +19,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // AppID is the GApplication identifier (single instance per session).
@@ -887,7 +888,11 @@ func (u *ui) groupUpdated(ev model.Event) {
 		if ev.Group == nil {
 			k.members.get(k)
 		} else if ev.Group.SelfIsMember {
-			k.members.show(k, mentionMembers(ev.Group.Members, u.c.host().SelfJID()))
+			members := mentionMembers(ev.Group.Members, u.c.host().SelfJID())
+			if model.CanMentionAll(max(len(members), ev.Group.ParticipantCount), ev.Group.SelfIsAdmin) {
+				members = append([]view.Member{{All: true}}, members...)
+			}
+			k.members.show(k, members)
 		}
 	}
 	var chat model.Chat

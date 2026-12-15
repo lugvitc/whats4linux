@@ -8,6 +8,26 @@ import (
 	"unicode/utf8"
 )
 
+func TestMentionAll(t *testing.T) {
+	for _, input := range []string{"@all", "Hi @all!", "*@all*", "🎉 @all and @123"} {
+		if !HasMentionAll(input) {
+			t.Errorf("missed %q", input)
+		}
+	}
+	for _, input := range []string{"foo@all.example", "@allison", "@all2", "@all_name", "https://example.com/@all", "`@all`", "```@all```"} {
+		if HasMentionAll(input) {
+			t.Errorf("false group mention in %q", input)
+		}
+	}
+	if _, ents := Parse("@all", nil); len(ents) != 0 {
+		t.Fatalf("unflagged message notified the group: %+v", ents)
+	}
+	text, ents := ParseWithAll("Hi @all and @123", []string{"123@lid"}, true)
+	if text != "Hi @all and @123" || len(ents) != 2 || ents[0] != (Entity{Type: Mention, Offset: 3, Length: 4}) || ents[1].Data != "123@lid" {
+		t.Fatalf("mixed mentions %q %+v", text, ents)
+	}
+}
+
 type parseCase struct {
 	name     string
 	in       string

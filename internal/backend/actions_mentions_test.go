@@ -154,6 +154,54 @@ func (f *mentionFake) send(t *testing.T, chat string, out Outgoing) ([]string, m
 	return anyContextInfo(last).GetMentionedJID(), m
 }
 
+func TestMentionAllWireAndEcho(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		count       int
+		admin, want bool
+	}{
+		{"small group", 32, false, true},
+		{"large group member", 33, false, false},
+		{"large group admin", 33, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMentionFake(t)
+			f.setInfo(func() (*types.GroupInfo, error) {
+				info := lidGroupInfo(tc.admin)
+				info.ParticipantCount = tc.count
+				return info, nil
+			})
+			ids, m := f.send(t, rosterGroup, Outgoing{Text: "Hi @all and @4242"})
+			f.mu.Lock()
+			ci := anyContextInfo(f.sent[0])
+			f.mu.Unlock()
+			if (ci.GetNonJIDMentions() == 1) != tc.want || !reflect.DeepEqual(ids, []string{"4242@lid"}) {
+				t.Fatalf("flags %d, individual mentions %v", ci.GetNonJIDMentions(), ids)
+			}
+			all := false
+			for _, e := range m.Entities {
+				if e.Type == textfmt.Mention && e.Data == "" && m.Text[e.Offset:e.Offset+e.Length] == "@all" {
+					all = true
+				}
+			}
+			if all != tc.want {
+				t.Fatalf("echo %+v", m.Entities)
+			}
+		})
+	}
+	f := newMentionFake(t)
+	for _, chat := range []string{"999@s.whatsapp.net", rosterGroup} {
+		_, m := f.send(t, chat, Outgoing{Text: "@all"})
+		f.mu.Lock()
+		msg := f.sent[len(f.sent)-1]
+		f.mu.Unlock()
+		group := chat == rosterGroup
+		if (anyContextInfo(msg).GetNonJIDMentions() == 1) != group || (len(m.Entities) == 1) != group {
+			t.Fatalf("standalone @all in %q: %+v", chat, m.Entities)
+		}
+	}
+}
+
 func TestMentionResolverRosterFallback(t *testing.T) {
 	f := newMentionFake(t)
 	b := f.b

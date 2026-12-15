@@ -413,7 +413,7 @@ func (b *Backend) sendText(ctx context.Context, chatID, markup string, opts mode
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	text, ents, err := parseMarkupWith(markup, false, b.mentionJIDsLocked(chatID, markup))
+	text, ents, err := b.parseChatMarkupLocked(chatID, markup, false)
 	if err != nil {
 		return model.Message{}, err
 	}
@@ -422,14 +422,7 @@ func (b *Backend) sendText(ctx context.Context, chatID, markup string, opts mode
 	})
 }
 
-// parseMarkup validates and parses message markup; empty is allowed only
-// when allowEmpty (media captions).
-func parseMarkup(markup string, allowEmpty bool) (string, []model.Entity, error) {
-	return parseMarkupWith(markup, allowEmpty, mentionJIDs(markup))
-}
-
-// parseMarkupWith is parseMarkup with the message's MentionedJID list.
-func parseMarkupWith(markup string, allowEmpty bool, mentions []string) (string, []model.Entity, error) {
+func (b *Backend) parseChatMarkupLocked(chatID, markup string, allowEmpty bool) (string, []model.Entity, error) {
 	markup = strings.TrimSpace(markup)
 	if markup == "" {
 		if allowEmpty {
@@ -440,7 +433,8 @@ func parseMarkupWith(markup string, allowEmpty bool, mentions []string) (string,
 	if len(markup) > maxTextBytes {
 		return "", nil, fmt.Errorf("fake: message too long (%d bytes, max %d)", len(markup), maxTextBytes)
 	}
-	text, ents := textfmt.Parse(markup, mentions)
+	all := model.CanMentionAll(len(b.members[chatID]), b.selfAdminLocked(chatID))
+	text, ents := textfmt.ParseWithAll(markup, b.mentionJIDsLocked(chatID, markup), all)
 	if strings.TrimSpace(text) == "" && !allowEmpty {
 		return "", nil, errors.New("fake: empty message")
 	}

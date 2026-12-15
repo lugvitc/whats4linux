@@ -159,6 +159,22 @@ func TestSerialQueueOrderAndBound(t *testing.T) {
 	}
 }
 
+func TestMentionAllEligibility(t *testing.T) {
+	group := make([]model.Member, 33)
+	group[0] = model.Member{JID: "321@lid"}
+	hasAll := func(ms []model.Member) bool {
+		choices := view.MentionCandidates(groupSuggestions(ms, "123@s.whatsapp.net", "321@lid"), "all", 8)
+		return len(choices) == 1 && choices[0].All
+	}
+	if !hasAll(group[:32]) || hasAll(group) || hasAll(group[1:]) {
+		t.Fatal("incorrect @all availability for a member or a missing self")
+	}
+	group[0].IsAdmin = true
+	if !hasAll(group) {
+		t.Fatal("admin cannot mention the group")
+	}
+}
+
 func TestMentionMembers(t *testing.T) {
 	g := []model.Member{
 		{JID: "919876543210@s.whatsapp.net", Phone: "+91 98765 43210", Name: "Me"},

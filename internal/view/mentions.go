@@ -29,12 +29,17 @@ type Member struct {
 	Name  string // best known name; "" when the member has none
 	Phone string // formatted number; "" falls back to "+<digits>"
 	Self  bool   // the logged-in account (never suggested)
+	All   bool   // group-wide mention, with no individual JID
 }
 
-// User is the digits the member is mentioned by (MentionUser): the phone
-// number, or the LID user for a LID-only member; "" when the member cannot
-// be mentioned (a group, an invalid JID).
-func (m Member) User() string { return MentionUser(m.JID) }
+// User is the outgoing token without @, either "all" or a participant's
+// phone or LID digits. An empty token cannot be mentioned.
+func (m Member) User() string {
+	if m.All {
+		return "all"
+	}
+	return MentionUser(m.JID)
+}
 
 // Number is the member's phone number for display: Phone, else
 // "+<digits>" of a phone-number JID; "" for LID-only members.
@@ -56,6 +61,9 @@ const UnknownMember = "Unknown"
 // name), else the number, else the translated "Unknown" for a LID-only
 // member (its LID digits are not a phone number), else the JID.
 func (m Member) Label() string {
+	if m.All {
+		return "@all"
+	}
 	if n := strings.TrimSpace(m.Name); n != "" {
 		return n
 	}
@@ -70,6 +78,9 @@ func (m Member) Label() string {
 
 // MentionLabel uses the same name isolation and length limits as messages.
 func (m Member) MentionLabel() string {
+	if m.All {
+		return "@all"
+	}
 	return mentionShown(m.JID, func(string) (string, bool) { return m.Label(), true })
 }
 
@@ -129,6 +140,12 @@ func MentionCandidates(members []Member, query string, limit int) []Member {
 			continue
 		}
 		seen[u] = true
+		if m.All {
+			if strings.HasPrefix("all", q) {
+				tiers[0] = append(tiers[0], m)
+			}
+			continue
+		}
 		name := fold(strings.TrimSpace(m.Name))
 		switch {
 		case q == "":

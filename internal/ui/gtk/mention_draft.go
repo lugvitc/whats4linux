@@ -133,8 +133,12 @@ func (k *composer) showDraftMentions() {
 			continue
 		}
 		end := i + 1
-		for end < len(rs) && rs[end] >= '0' && rs[end] <= '9' {
-			end++
+		if end+3 <= len(rs) && string(rs[end:end+3]) == "all" {
+			end += 3
+		} else {
+			for end < len(rs) && rs[end] >= '0' && rs[end] <= '9' {
+				end++
+			}
 		}
 		if end < len(rs) && word(rs[end]) {
 			continue

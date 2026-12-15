@@ -15,6 +15,11 @@ type Member struct {
 	IsSuperAdmin bool // group creator/owner
 }
 
+// CanMentionAll follows WhatsApp's group size and admin rule.
+func CanMentionAll(count int, admin bool) bool {
+	return count > 0 && (count <= 32 || admin)
+}
+
 // GroupMembers lists a group's participants (performs network I/O).
 type GroupMembers interface {
 	GroupMembers(ctx context.Context, chatID string) ([]Member, error)

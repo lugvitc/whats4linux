@@ -63,7 +63,7 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 	if b.opts.Now().Sub(old.At) >= editServerWindow {
 		return model.Message{}, fmt.Errorf("fake: edit %s: %w", messageID, model.ErrExpired)
 	}
-	text, ents, err := parseMarkupWith(markup, false, b.mentionJIDsLocked(chatID, markup))
+	text, ents, err := b.parseChatMarkupLocked(chatID, markup, false)
 	if err != nil {
 		return model.Message{}, fmt.Errorf("%w: %w", model.ErrInvalid, err)
 	}

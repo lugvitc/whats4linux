@@ -386,7 +386,7 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 		}
 	}
 	if markup != "" {
-		m.Text, m.Entities = textfmt.Parse(markup, ci.GetMentionedJID())
+		m.Text, m.Entities = textfmt.ParseWithAll(markup, ci.GetMentionedJID(), ci.GetNonJIDMentions()&mentionEveryoneFlag != 0)
 		canonMentions(m.Entities, canon)
 	}
 	applyContext(m, ci, canon)
@@ -395,7 +395,7 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 // canonMentions rewrites the JIDs of mention entities to their stored form.
 func canonMentions(ents []model.Entity, canon func(types.JID) types.JID) {
 	for i, e := range ents {
-		if e.Type == textfmt.Mention {
+		if e.Type == textfmt.Mention && e.Data != "" {
 			ents[i].Data = canonJIDString(canon, e.Data)
 		}
 	}

@@ -35,7 +35,7 @@ type Entity struct {
 	Type   EntityType
 	Offset int    // UTF-8 byte offset into the text
 	Length int    // UTF-8 byte length
-	Data   string // URL: normalized URL; Mention: full JID; otherwise empty
+	Data   string // URL: normalized URL; Mention: full JID (empty for @all); otherwise empty
 }
 
 const preFence = "```"
@@ -79,6 +79,27 @@ func markerOf(t EntityType) string {
 // Invalid UTF-8 is replaced with U+FFFD first, so the returned text is always
 // valid (Pango requires it). Entities are sorted by Offset, outer before inner.
 func Parse(markup string, mentions []string) (string, []Entity) {
+	return ParseWithAll(markup, mentions, false)
+}
+
+// HasMentionAll uses the same token boundaries and code/URL exclusions
+// as the renderer. A literal example in code must never notify a group.
+func HasMentionAll(markup string) bool {
+	if !strings.Contains(markup, "@all") {
+		return false
+	}
+	_, entities := ParseWithAll(markup, nil, true)
+	for _, e := range entities {
+		if e.Type == Mention {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseWithAll also recognizes @all when the message carries WhatsApp's
+// group-wide mention flag. It has no contact JID or profile to open.
+func ParseWithAll(markup string, mentions []string, all bool) (string, []Entity) {
 	if markup == "" {
 		return "", nil
 	}
@@ -86,6 +107,7 @@ func Parse(markup string, mentions []string) (string, []Entity) {
 		markup = strings.ToValidUTF8(markup, "�")
 	}
 	p := newParser(markup, mentions)
+	p.all = all
 	p.run()
 	if len(p.ents) == 0 {
 		return p.out.String(), nil
@@ -107,6 +129,7 @@ type span struct{ start, end int }
 
 type parser struct {
 	src      string
+	all      bool
 	mentions map[string]string // user part -> JID
 	pres     []span
 	urls     map[int]urlMatch // keyed by start offset in src
@@ -393,11 +416,10 @@ func (p *parser) inline(lo, hi int, active uint8) {
 	}
 }
 
-// mention matches "@<digits>" at i: not glued to a preceding word, digits not
-// running on into a word, digits equal to a mentioned JID's user part.
-// It returns the end of the token and the JID, or 0.
+// mention returns the end of a standalone mention and its JID (empty
+// for @all), or zero when no token matches the message's metadata.
 func (p *parser) mention(i, hi int) (int, string) {
-	if len(p.mentions) == 0 {
+	if !p.all && len(p.mentions) == 0 {
 		return 0, ""
 	}
 	if i > 0 {
@@ -406,6 +428,14 @@ func (p *parser) mention(i, hi int) (int, string) {
 		}
 	}
 	j := i + 1
+	if p.all && strings.HasPrefix(p.src[i:hi], "@all") {
+		end := i + len("@all")
+		next, _ := utf8.DecodeRuneInString(p.src[end:])
+		if !unicode.IsLetter(next) && !unicode.IsDigit(next) && next != '_' && next != '@' {
+			return end, ""
+		}
+		return 0, ""
+	}
 	for j < hi && isDigit(p.src[j]) {
 		j++
 	}

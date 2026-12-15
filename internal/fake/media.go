@@ -336,7 +336,10 @@ func (b *Backend) SendMedia(ctx context.Context, chatID string, att model.Attach
 	var text string
 	var ents []model.Entity
 	if att.Kind != model.KindAudio && att.Kind != model.KindSticker {
-		if text, ents, err = parseMarkup(att.Caption, true); err != nil {
+		b.mu.Lock()
+		text, ents, err = b.parseChatMarkupLocked(chatID, att.Caption, true)
+		b.mu.Unlock()
+		if err != nil {
 			return model.Message{}, fmt.Errorf("%w: %w", model.ErrInvalid, err)
 		}
 	}

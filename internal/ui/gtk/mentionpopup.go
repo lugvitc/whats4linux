@@ -98,7 +98,15 @@ func sameMembers(a, b []view.Member) bool {
 func (p *mentionPopup) row(m view.Member) *gtk.ListBoxRow {
 	box := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	box.AddCSSClass("mention-row")
-	box.Append(NewAvatar(p.c, m.JID, m.Label(), mentionAvatarSize).Root)
+	if m.All {
+		icon := gtk.NewImageFromIconName("system-users-symbolic")
+		icon.SetPixelSize(23)
+		icon.SetSizeRequest(mentionAvatarSize, mentionAvatarSize)
+		icon.AddCSSClass("mention-name")
+		box.Append(icon)
+	} else {
+		box.Append(NewAvatar(p.c, m.JID, m.Label(), mentionAvatarSize).Root)
+	}
 
 	text := gtk.NewBox(gtk.OrientationVertical, 1)
 	text.SetHExpand(true)

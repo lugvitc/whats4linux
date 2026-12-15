@@ -123,7 +123,7 @@ func TestComposerMentionsGTK(t *testing.T) {
 	// "@" opens the member list: everyone but me, the unnamed member by number.
 	typeText("Hi @")
 	waitFor("suggestions", k.popup.visible)
-	want := []string{"Dad", "Meera Aunty", "Rohit Bhaiya", "Sneha", "Dadi \U0001F64F", "+91 98000 99999"}
+	want := []string{"@all", "Dad", "Meera Aunty", "Rohit Bhaiya", "Sneha", "Dadi \U0001F64F", "+91 98000 99999"}
 	if got := labels(); !equalStrings(got, want) {
 		t.Fatalf("suggestions %v, want %v", got, want)
 	}
@@ -225,13 +225,17 @@ func TestComposerMentionsGTK(t *testing.T) {
 		t.Fatalf("number suggestions %v", got)
 	}
 	k.key(gdk.KEY_Tab, 0)
-	typeText("ok")
+	typeText("ok @al")
+	waitFor("group-wide mention", k.popup.visible)
+	if !k.popup.members[0].All || !k.key(gdk.KEY_Return, 0) || k.popup.visible() {
+		t.Fatal("could not select @all")
+	}
 	text := k.text()
-	if text != "Hi @919800100101 and @sn @zzz @919800099999 ok" {
+	if text != "Hi @919800100101 and @sn @zzz @919800099999 ok @all " {
 		t.Fatalf("text %q", text)
 	}
 
-	// Enter (popup closed) sends; both tokens arrive as mentions and typing
+	// Enter (popup closed) sends; all three tokens arrive as mentions and typing
 	// ends with "paused".
 	if !k.key(gdk.KEY_Return, 0) {
 		t.Fatal("Enter did not send")
@@ -247,7 +251,7 @@ func TestComposerMentionsGTK(t *testing.T) {
 			mentioned = append(mentioned, e.Data)
 		}
 	}
-	if !equalStrings(mentioned, []string{"919800100101@s.whatsapp.net", fake.UnnamedMemberJID}) {
+	if !equalStrings(mentioned, []string{"919800100101@s.whatsapp.net", fake.UnnamedMemberJID, ""}) {
 		t.Fatalf("mentions %v in %q", mentioned, page[0].Text)
 	}
 	waitFor("paused after send", func() bool { return lastPresence(fake.GroupChatID) == "paused" })

@@ -93,7 +93,7 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 	if b.serverNow().Sub(old.At) >= editServerWindow {
 		return model.Message{}, fmt.Errorf("%w: edit window of %s/%s", model.ErrExpired, id, messageID)
 	}
-	content := editContent(old, media, markup)
+	content := editContent(old, media, markup, b.mentionContext(ctx, chat, markup, nil, nil))
 	var body converted
 	fillContent(&body, content, b.canon)
 	if strings.TrimSpace(body.msg.Text) == "" {
@@ -241,11 +241,7 @@ func editable(chat types.JID, m model.Message) error {
 // editContent is the new content of an edit of m: the markup as a text
 // message, or m's media message (rebuilt from its media row) with the
 // markup as caption. "@<number>" tokens are sent as mentions.
-func editContent(m model.Message, media *store.Media, markup string) *waE2E.Message {
-	var ci *waE2E.ContextInfo
-	if mentions := mentionJIDs(markup); len(mentions) > 0 {
-		ci = &waE2E.ContextInfo{MentionedJID: mentions}
-	}
+func editContent(m model.Message, media *store.Media, markup string, ci *waE2E.ContextInfo) *waE2E.Message {
 	if m.Kind != model.KindText {
 		if msg, ok := storedMediaMessage(m.Kind, media, markup, ci); ok {
 			return msg

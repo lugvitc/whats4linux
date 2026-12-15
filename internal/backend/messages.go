@@ -183,11 +183,8 @@ func (b *Backend) Send(ctx context.Context, chatID string, out Outgoing) (model.
 	if err != nil {
 		return model.Message{}, err
 	}
-	if mentions := mergeMentions(out.Mentions, mentionJIDs(out.Text)); len(mentions) > 0 && out.Kind != OutPoll {
-		if ci == nil {
-			ci = &waE2E.ContextInfo{}
-		}
-		ci.MentionedJID = mentions
+	if out.Kind != OutPoll {
+		ci = b.mentionContext(ctx, chat, out.Text, out.Mentions, ci)
 	}
 	msg, data, err := b.buildOutgoing(ctx, client, out, ci)
 	if err != nil {

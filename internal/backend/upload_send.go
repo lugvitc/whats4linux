@@ -77,12 +77,7 @@ func (b *Backend) uploadMessage(ctx context.Context, client waClient, chat types
 		return nil, nil, "", err
 	}
 	defer p.close()
-	if mentions := mentionJIDs(caption); len(mentions) > 0 {
-		if ci == nil {
-			ci = &waE2E.ContextInfo{}
-		}
-		ci.MentionedJID = mentions
-	}
+	ci = b.mentionContext(ctx, chat, caption, nil, ci)
 	if err := ctx.Err(); err != nil {
 		return nil, nil, "", err
 	}

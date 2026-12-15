@@ -35,12 +35,13 @@ const rosterRetryAfter = 30 * time.Second
 // by every caller and by the cache: treat it as read-only (never modify
 // Members or LIDUsers).
 type groupRoster struct {
-	Members      []model.Member    // canonical JIDs, self included (admins first, as GroupDetails)
-	LIDUsers     map[string]string // LID user digits → "<digits>@lid" for members with a known LID
-	SelfAdmin    bool              // we are admin or super admin
-	SelfMember   bool              // we are a participant (false: left or removed; Members is then empty)
-	LIDAddressed bool              // GroupInfo.AddressingMode == types.AddressingModeLID
-	FetchedAt    time.Time         // zero after a group change notification (stale)
+	Members          []model.Member    // canonical JIDs, self included (admins first, as GroupDetails)
+	LIDUsers         map[string]string // LID user digits → "<digits>@lid" for members with a known LID
+	SelfAdmin        bool              // we are admin or super admin
+	ParticipantCount int               // a partial participant list may be smaller
+	SelfMember       bool              // we are a participant (false: left or removed; Members is then empty)
+	LIDAddressed     bool              // GroupInfo.AddressingMode == types.AddressingModeLID
+	FetchedAt        time.Time         // zero after a group change notification (stale)
 
 	pnLID map[string]string // phone-number JID → LID JID, from the participant list
 }
@@ -329,13 +330,14 @@ func (b *Backend) warmRoster(chatID string, gi *types.GroupInfo, info model.Grou
 // converted details info (groupInfoFrom), as of at. Pure.
 func rosterOf(gi *types.GroupInfo, info model.GroupInfo, at time.Time) groupRoster {
 	r := groupRoster{
-		Members:      info.Members,
-		LIDUsers:     map[string]string{},
-		SelfAdmin:    info.SelfIsAdmin,
-		SelfMember:   info.SelfIsMember,
-		LIDAddressed: gi.AddressingMode == types.AddressingModeLID,
-		FetchedAt:    at,
-		pnLID:        map[string]string{},
+		Members:          info.Members,
+		LIDUsers:         map[string]string{},
+		SelfAdmin:        info.SelfIsAdmin,
+		ParticipantCount: info.ParticipantCount,
+		SelfMember:       info.SelfIsMember,
+		LIDAddressed:     gi.AddressingMode == types.AddressingModeLID,
+		FetchedAt:        at,
+		pnLID:            map[string]string{},
 	}
 	for _, p := range gi.Participants {
 		lid := p.LID

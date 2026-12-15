@@ -547,16 +547,20 @@ func (m *memberCache) get(k *composer) ([]view.Member, bool) {
 	m.loading = true
 	gen, id := m.gen, m.chatID
 	self := c.host().SelfJID()
+	var lid string
+	if s := c.host().sidebar; s != nil {
+		lid = s.selfLID
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(ctxOf(c), membersTimeout)
 		defer cancel()
 		if self == "" {
 			p, _ := c.Backend.Self(ctx)
-			self = p.JID
+			self, lid = p.JID, p.LID
 		}
 		if cached, ok := c.Backend.(model.CachedGroupMembers); ok {
 			if ms := cached.CachedGroupMembers(ctx, id); len(ms) > 0 {
-				suggestions := mentionMembers(ms, self)
+				suggestions := groupSuggestions(ms, self, lid)
 				c.Post(func() {
 					if gen == m.gen && m.loading {
 						m.show(k, suggestions)
@@ -565,7 +569,7 @@ func (m *memberCache) get(k *composer) ([]view.Member, bool) {
 			}
 		}
 		ms, err := gm.GroupMembers(ctx, id)
-		suggestions := mentionMembers(ms, self)
+		suggestions := groupSuggestions(ms, self, lid)
 		c.Post(func() { m.arrived(k, gen, suggestions, err, now) })
 	}()
 	return m.members, m.loaded
@@ -593,7 +597,7 @@ func (m *memberCache) show(k *composer, members []view.Member) {
 	}
 	var selected string
 	if i := k.popup.selected(); i >= 0 && i < len(k.popup.members) {
-		selected = k.popup.members[i].JID
+		selected = k.popup.members[i].User()
 	}
 	m.members, m.loaded = members, true
 	if h := k.c.host(); h != nil && h.chat != nil && h.chat.input == k {
@@ -606,12 +610,27 @@ func (m *memberCache) show(k *composer, members []view.Member) {
 	k.updateMentions()
 	if selected != "" && k.popup.visible() {
 		for i, candidate := range k.popup.members {
-			if candidate.JID == selected {
+			if candidate.User() == selected {
 				k.popup.list.SelectRow(k.popup.list.RowAtIndex(i))
 				break
 			}
 		}
 	}
+}
+
+// groupSuggestions derives picker choices only. The backend independently
+// checks the current roster before setting the group notification flag.
+func groupSuggestions(ms []model.Member, self, lid string) []view.Member {
+	members := mentionMembers(ms, self)
+	for i, m := range ms {
+		if members[i].Self || (lid != "" && sameUser(m.JID, lid)) {
+			members[i].Self = true
+			if model.CanMentionAll(len(ms), m.IsAdmin || m.IsSuperAdmin) {
+				return append([]view.Member{{All: true}}, members...)
+			}
+		}
+	}
+	return members
 }
 
 // mentionMembers converts group members into mention members; selfJID

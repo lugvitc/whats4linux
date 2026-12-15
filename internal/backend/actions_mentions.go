@@ -1,11 +1,39 @@
 package backend
 
 import (
+	"context"
 	"strings"
 
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
 )
+
+const mentionEveryoneFlag = 1
+
+// mentionContext adds individual and group-wide mentions to the existing
+// quote context. Only a live roster can authorize a group notification.
+func (b *Backend) mentionContext(ctx context.Context, chat types.JID, markup string, explicit []string, ci *waE2E.ContextInfo) *waE2E.ContextInfo {
+	mentions := mergeMentions(explicit, mentionJIDs(markup))
+	all := false
+	if chat.Server == types.GroupServer && textfmt.HasMentionAll(markup) {
+		r, err := b.roster(ctx, chat.ToNonAD().String(), rosterMaxAge)
+		all = err == nil && r.SelfMember && model.CanMentionAll(max(len(r.Members), r.ParticipantCount), r.SelfAdmin)
+	}
+	if !all && len(mentions) == 0 {
+		return ci
+	}
+	if ci == nil {
+		ci = &waE2E.ContextInfo{}
+	}
+	ci.MentionedJID = mentions
+	if all {
+		ci.NonJIDMentions = proto.Uint32(ci.GetNonJIDMentions() | mentionEveryoneFlag)
+	}
+	return ci
+}
 
 // @lid mentions (M3): in a LID-addressed group, a member known only by LID
 // is mentioned as "@<lid digits>" (view.MentionUser) and must be sent with
