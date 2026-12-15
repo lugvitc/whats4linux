@@ -141,24 +141,40 @@ func (d *confirmDialog) build() {
 		d.close(d.confirm != nil && !d.spec.SafeDefault)
 		return true
 	}))
-	// Clicks on the card must not reach the backdrop.
-	cardClick := gtk.NewGestureClick()
-	cardClick.ConnectPressed(func(int, float64, float64) { cardClick.SetState(gtk.EventSequenceClaimed) })
-	d.card.AddController(cardClick)
 
-	d.root = gtk.NewBox(gtk.OrientationVertical, 0)
-	d.root.AddCSSClass("info-dialog-backdrop")
-	d.root.SetHExpand(true)
-	d.root.SetVExpand(true)
-	d.root.Append(d.card)
-	gtk.BaseWidget(d.card).SetVExpand(true)
-	backdrop := gtk.NewGestureClick()
-	backdrop.ConnectReleased(func(int, float64, float64) { d.close(false) })
-	d.root.AddController(backdrop)
+	d.root = newDialogBackdrop(d.card, func() { d.close(false) })
 	d.root.ConnectMap(func() {
 		d.trap()
 		d.defaultButton().GrabFocus() // focus can only move once mapped
 	})
+}
+
+// newDialogBackdrop leaves gestures on the card to its buttons and checkboxes.
+// Claiming a press on the card cancels the button's own click sequence.
+func newDialogBackdrop(card *gtk.Box, dismiss func()) *gtk.Box {
+	root := gtk.NewBox(gtk.OrientationVertical, 0)
+	root.AddCSSClass("info-dialog-backdrop")
+	root.SetHExpand(true)
+	root.SetVExpand(true)
+	card.SetVExpand(true)
+	root.Append(card)
+
+	outside := func(x, y float64) bool {
+		cx, cy, ok := pointIn(root, card, x, y)
+		return ok && root.Contains(x, y) && !card.Contains(cx, cy)
+	}
+	click := gtk.NewGestureClick()
+	var startedOutside bool
+	click.ConnectPressed(func(_ int, x, y float64) {
+		startedOutside = outside(x, y)
+	})
+	click.ConnectReleased(func(_ int, x, y float64) {
+		if startedOutside && outside(x, y) {
+			dismiss()
+		}
+	})
+	root.AddController(click)
+	return root
 }
 
 // defaultButton is the button Enter activates and that starts focused.
