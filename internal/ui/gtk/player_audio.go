@@ -94,18 +94,14 @@ func newAudioPart(h *Host) BubblePart {
 		return false // the scale moves its knob
 	})
 	// A drag only moves the knob; the stream seeks once on release.
-	press := gtk.NewEventControllerLegacy()
-	press.SetPropagationPhase(gtk.PhaseCapture)
-	press.ConnectEvent(func(ev gdk.Eventer) bool {
-		switch gdk.BaseEvent(ev).EventType() {
+	captureInput(a.seek, func(kind gdk.EventType) {
+		switch kind {
 		case gdk.ButtonPress, gdk.TouchBegin:
 			a.dragStart()
 		case gdk.ButtonRelease, gdk.TouchEnd, gdk.TouchCancel:
 			a.dragEnd()
 		}
-		return false
 	})
-	a.seek.AddController(press)
 
 	a.time = gtk.NewLabel("--:--")
 	a.time.AddCSSClass("audio-time")

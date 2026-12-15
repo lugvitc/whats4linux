@@ -77,15 +77,7 @@ type atListBox struct {
 func atActivatableListBox(list *gtk.ListBox) *atListBox {
 	a := &atListBox{list: list}
 	list.SetSelectionMode(gtk.SelectionSingle)
-	input := gtk.NewEventControllerLegacy()
-	input.SetPropagationPhase(gtk.PhaseCapture)
-	input.ConnectEvent(func(ev gdk.Eventer) bool {
-		if selectingInput(ev) {
-			a.input()
-		}
-		return false
-	})
-	list.AddController(input)
+	captureInput(list, func(gdk.EventType) { a.input() })
 	// GTK selects the row the focus enters (Tab into the list), which is
 	// no AT-SPI request either: selection is off for that move too.
 	focus := gtk.NewEventControllerFocus()
@@ -94,17 +86,6 @@ func atActivatableListBox(list *gtk.ListBox) *atListBox {
 	list.ConnectRowSelected(a.rowSelected)
 	list.ConnectRowActivated(a.rowActivated)
 	return a
-}
-
-// selectingInput reports whether ev (keys, buttons, touch) can select a
-// row. By type: gotk4's gdk.BaseEvent(ev).EventType() reads 0 (Delete)
-// for every event.
-func selectingInput(ev gdk.Eventer) bool {
-	switch ev.(type) {
-	case *gdk.KeyEvent, *gdk.ButtonEvent, *gdk.TouchEvent:
-		return true
-	}
-	return false
 }
 
 // input turns selection off until the event being handled is done.

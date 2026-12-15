@@ -455,7 +455,11 @@ func TestReactionDetails(t *testing.T) {
 				failf("not reopened with a scroll watch")
 				return true
 			}
-			d.scrollCtl.Emit("scroll", 0.0, 1.0)
+			// Generic Emit supplies an untyped return GValue for this
+			// boolean signal. Exercise the typed callback directly.
+			if d.timelineScroll(0, 1) {
+				failf("timeline scroll was consumed")
+			}
 			return true
 		}},
 		uiStep{"closed by scroll", func(u *ui) bool {

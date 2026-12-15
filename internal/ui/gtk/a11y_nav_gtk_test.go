@@ -463,14 +463,14 @@ func TestListBoxATSelectActivates(t *testing.T) {
 	}
 	activated = activated[:1]
 
-	for _, ev := range []gdk.Eventer{(*gdk.KeyEvent)(nil), (*gdk.ButtonEvent)(nil), (*gdk.TouchEvent)(nil)} {
+	for _, ev := range []gdk.EventType{gdk.KeyPress, gdk.KeyRelease, gdk.ButtonPress, gdk.ButtonRelease, gdk.TouchBegin, gdk.TouchUpdate, gdk.TouchEnd, gdk.TouchCancel} {
 		if !selectingInput(ev) {
-			t.Errorf("%T not treated as input", ev)
+			t.Errorf("%v not treated as input", ev)
 		}
 	}
-	for _, ev := range []gdk.Eventer{nil, (*gdk.MotionEvent)(nil), (*gdk.ScrollEvent)(nil), (*gdk.CrossingEvent)(nil), (*gdk.FocusEvent)(nil)} {
+	for _, ev := range []gdk.EventType{gdk.Delete, gdk.MotionNotify, gdk.Scroll, gdk.EnterNotify, gdk.LeaveNotify, gdk.FocusChange} {
 		if selectingInput(ev) {
-			t.Errorf("%T treated as input", ev)
+			t.Errorf("%v treated as input", ev)
 		}
 	}
 

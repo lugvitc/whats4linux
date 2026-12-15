@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -491,18 +490,19 @@ func (d *reactionDetails) watchTimelineScroll() {
 	}
 	ctl := gtk.NewEventControllerScroll(gtk.EventControllerScrollBothAxes)
 	ctl.SetPropagationPhase(gtk.PhaseCapture)
-	ctl.ConnectScroll(func(dx, dy float64) bool {
-		// The popover is parented inside the timeline, so scrolling the
-		// list itself propagates here too: only the timeline's own
-		// surface closes the list.
-		if eventFromPopover(ctl, d.h.chat.scroll) {
-			return false
-		}
-		coreglib.IdleAdd(func() { d.close() })
-		return false
-	})
-	d.h.chat.scroll.AddController(ctl)
+	ctl.ConnectScroll(d.timelineScroll)
 	d.scrollOn, d.scrollCtl = d.h.chat.scroll, ctl
+	d.scrollOn.AddController(ctl)
+}
+
+func (d *reactionDetails) timelineScroll(_, _ float64) bool {
+	// The popover is parented inside the timeline, so scrolling the
+	// list itself propagates here too. Only the timeline's own surface
+	// closes the list.
+	if d.scrollCtl != nil && !eventFromPopover(d.scrollCtl, d.scrollOn) {
+		coreglib.IdleAdd(func() { d.close() })
+	}
+	return false
 }
 
 // eventFromPopover reports whether ctl's current event happened on
@@ -514,12 +514,7 @@ func eventFromPopover(ctl gtk.EventControllerer, w gtk.Widgetter) bool {
 	if ctl == nil || w == nil {
 		return false
 	}
-	var evSurface uintptr
-	if ev := gtk.BaseEventController(ctl).CurrentEvent(); ev != nil {
-		if s := gdk.BaseEvent(ev).Surface(); s != nil {
-			evSurface = coreglib.InternObject(s).Native()
-		}
-	}
+	evSurface := currentEventSurface(ctl)
 	var own uintptr
 	if n := gtk.BaseWidget(w).Native(); n != nil {
 		if s := n.Surface(); s != nil {
