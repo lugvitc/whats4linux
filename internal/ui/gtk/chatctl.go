@@ -229,6 +229,11 @@ func (k *chatController) open(chat model.Chat) {
 	k.refreshing, k.refreshAgain = false, false
 	k.resetRead()
 	k.typing.Reset(chat.Kind == model.ChatGroup)
+	if h := k.c.host(); h != nil && h.sidebar != nil {
+		if state := h.sidebar.typing[chat.ID]; state != nil {
+			k.typing = state.Clone()
+		}
+	}
 	k.typingChanged()
 	k.loadSelf()
 	k.s.setRows(nil, updReset)
@@ -694,8 +699,31 @@ func (k *chatController) nameOf(jid string) (string, bool) {
 }
 
 func (k *chatController) typerName(jid string) string {
-	n, _ := k.nameOf(jid)
-	return n
+	return k.typingName(k.chat.ID, jid)
+}
+
+func (k *chatController) typingName(chatID, jid string) string {
+	h := k.c.host()
+	if h != nil && h.sidebar != nil {
+		if chat, ok := h.sidebar.list.chat(jid); ok && isRealName(chat.Name) {
+			return chat.Name
+		}
+	}
+	if n, ok := k.nameOf(jid); ok {
+		return n
+	}
+	// A group participant need not have a saved contact or a recent message.
+	if h != nil && h.chat != nil && h.chat.input != nil {
+		cache := &h.chat.input.members
+		if cache.chatID == chatID {
+			for _, m := range cache.members {
+				if m.JID == jid && isRealName(m.Name) {
+					return m.Name
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // lookup starts one background contact lookup per JID.

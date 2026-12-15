@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +31,12 @@ type typer struct {
 type TypingState struct {
 	Group  bool
 	typers []typer // in the order they started typing
+}
+
+// Clone copies the active chat's presence without extending any deadlines.
+func (s TypingState) Clone() TypingState {
+	s.typers = slices.Clone(s.typers)
+	return s
 }
 
 // Apply handles an EventTyping (other events are ignored) and reports

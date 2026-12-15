@@ -596,6 +596,12 @@ func (m *memberCache) show(k *composer, members []view.Member) {
 		selected = k.popup.members[i].JID
 	}
 	m.members, m.loaded = members, true
+	if h := k.c.host(); h != nil && h.chat != nil && h.chat.input == k {
+		h.chat.ctl.typingChanged()
+		if h.sidebar != nil && h.sidebar.typing[m.chatID] != nil {
+			h.sidebar.refreshTyping(m.chatID, h.sidebar.now())
+		}
+	}
 	k.showDraftMentions()
 	k.updateMentions()
 	if selected != "" && k.popup.visible() {

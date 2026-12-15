@@ -123,6 +123,10 @@ func newRowLabel(class string) *gtk.Label {
 
 // bind shows chat in the row; archivedTag shows the "Archived" tag.
 func (r *chatRow) bind(chat model.Chat, selected, archivedTag bool, now time.Time) {
+	r.bindWithActivity(chat, selected, archivedTag, now, "")
+}
+
+func (r *chatRow) bindWithActivity(chat model.Chat, selected, archivedTag bool, now time.Time, activity string) {
 	r.id = chat.ID
 	if r.avatarID != chat.ID {
 		r.avatarID, r.avatarName = chat.ID, chat.Name
@@ -135,7 +139,12 @@ func (r *chatRow) bind(chat model.Chat, selected, archivedTag bool, now time.Tim
 	r.name.SetText(chat.Name)
 	r.time.SetText(view.ChatTimeLabel(chat.LastAt, now))
 	setClass(&r.time.Widget, "unread", view.ShowsUnread(chat))
-	text, spans := view.PreviewRichWithNames(chat, r.names)
+	text := activity
+	var spans []view.AttrSpan
+	if text == "" {
+		text, spans = view.PreviewRichWithNames(chat, r.names)
+	}
+	setClass(&r.preview.Widget, "typing", activity != "")
 	setRichText(r.preview, text, spans, textStyle{})
 	r.muted.SetVisible(view.IsMuted(chat, now))
 	r.pin.SetVisible(chat.Pinned)

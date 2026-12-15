@@ -820,12 +820,12 @@ func (u *ui) route(ev model.Event) {
 			u.sidebar.loadSelf()
 			u.loadChats()
 		}
-	case model.EventNewMessage, model.EventMessageStatus, model.EventChatMuted:
+	case model.EventNewMessage, model.EventMessageStatus, model.EventChatMuted, model.EventTyping:
 		u.sidebar.Apply(ev)
 		if id := eventChatID(ev); id != "" && id == u.chatView.ChatID() {
 			u.chatView.Apply(ev)
 		}
-	case model.EventMessageUpdate, model.EventMessageDeleted, model.EventTyping:
+	case model.EventMessageUpdate, model.EventMessageDeleted:
 		if id := eventChatID(ev); id != "" && id == u.chatView.ChatID() {
 			u.chatView.Apply(ev)
 		}

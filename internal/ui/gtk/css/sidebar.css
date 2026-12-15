@@ -213,6 +213,15 @@ listview.chat-list > row:focus-visible {
   color: @muted;
 }
 
+.chat-preview.typing {
+  color: #1b9a58;
+  font-weight: 500;
+}
+
+.dark .chat-preview.typing {
+  color: @accent;
+}
+
 /* muted bell: text-gray-500; pin: text-gray-400; both dark #8696a0 */
 .chat-muted {
   color: #6a7282;

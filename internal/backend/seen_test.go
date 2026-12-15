@@ -163,6 +163,9 @@ func TestRecordingPresence(t *testing.T) {
 		State: "composing", Media: "audio"})
 	b.handleEvent(&events.ChatPresence{MessageSource: msgEvent(dm, dm, "x", false, t0, nil).Info.MessageSource,
 		State: "composing"})
+	own := msgEvent(dm, dm, "linked", true, t0, nil).Info.MessageSource
+	own.IsFromMe = true
+	b.handleEvent(&events.ChatPresence{MessageSource: own, State: "composing"})
 	evs := drain(b)
 	if len(evs) != 2 || !evs[0].Typing || !evs[0].Recording || !evs[1].Typing || evs[1].Recording {
 		t.Fatalf("presence events %+v", evs)

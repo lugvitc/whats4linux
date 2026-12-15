@@ -68,6 +68,9 @@ type Sidebar struct {
 	selfJID, selfName string
 	selfGen           int // bumps on Reset: a profile of the previous account is dropped
 
+	typing      map[string]*view.TypingState
+	typingTimer coreglib.SourceHandle
+
 	muteTimer coreglib.SourceHandle // fires when the soonest timed mute ends
 	muteAt    time.Time             // what muteTimer is armed for
 
@@ -472,8 +475,7 @@ func (s *Sidebar) bindRow(obj *coreglib.Object) {
 	if !ok {
 		return
 	}
-	r.bind(chat, id == s.list.selected, s.list.archivedTag(chat), s.now())
-	item.SetAccessibleLabel(r.a11y) // the list item is what AT sees as the row
+	s.bindChatRow(r, chat)
 }
 
 // mentionName resolves a mentioned JID for the chat-list previews: the
@@ -491,13 +493,10 @@ func (s *Sidebar) mentionName(jid string) (string, bool) {
 func (s *Sidebar) namesChanged() {
 	for _, r := range s.rows {
 		chat, ok := s.list.chat(r.id)
-		if !ok || !view.HasMention(chat.LastEntities) {
+		if !ok || (s.typing[r.id] == nil && !view.HasMention(chat.LastEntities)) {
 			continue
 		}
-		r.bind(chat, r.id == s.list.selected, s.list.archivedTag(chat), s.now())
-		if r.item != nil {
-			r.item.SetAccessibleLabel(r.a11y)
-		}
+		s.bindChatRow(r, chat)
 	}
 }
 
@@ -520,6 +519,7 @@ func (s *Sidebar) now() time.Time {
 // Reset empties the sidebar after a logout: no chats, no search, the main
 // list, no selection, no pending menu changes and no self avatar.
 func (s *Sidebar) Reset() {
+	s.clearTyping()
 	s.menu.popover.Popdown()
 	s.menu.chatID = ""
 	s.headerMenu.Popdown()
@@ -554,8 +554,7 @@ func (s *Sidebar) refresh() {
 			for _, r := range s.rows {
 				if dirty[r.id] {
 					if chat, ok := s.list.chat(r.id); ok {
-						r.bind(chat, r.id == s.list.selected, s.list.archivedTag(chat), s.now())
-						r.item.SetAccessibleLabel(r.a11y)
+						s.bindChatRow(r, chat)
 					}
 				}
 			}
@@ -635,6 +634,13 @@ func (s *Sidebar) SetChats(chats []model.Chat) {
 // ChatUpdate events. ChatListRefresh needs no work here: the shell reloads
 // and calls SetChats.
 func (s *Sidebar) Apply(ev model.Event) {
+	if ev.Type == model.EventTyping {
+		s.applyTyping(ev)
+		return
+	}
+	if ev.Type == model.EventNewMessage && len(s.typing) > 0 {
+		s.applyTyping(ev)
+	}
 	if s.list.apply(ev) {
 		s.refresh()
 	}

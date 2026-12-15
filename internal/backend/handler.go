@@ -47,6 +47,9 @@ func (b *Backend) handleBuiltin(evt any) {
 	case *events.HistorySync:
 		b.handleHistorySync(v)
 	case *events.ChatPresence:
+		if v.IsFromMe {
+			return // composing on another linked device
+		}
 		b.publish(model.Event{Type: model.EventTyping, ChatID: b.canon(v.Chat).String(),
 			SenderID: b.canon(v.Sender).String(), Typing: v.State == types.ChatPresenceComposing,
 			Recording: v.State == types.ChatPresenceComposing && v.Media == types.ChatPresenceMediaAudio})
