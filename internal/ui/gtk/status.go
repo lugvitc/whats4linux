@@ -314,11 +314,11 @@ func (t *statusTab) render() {
 }
 
 func (t *statusTab) addHeading(seen bool) {
-	label := "Recent"
+	label := i18n.T("Recent")
 	if seen {
-		label = "Viewed"
+		label = i18n.T("Viewed")
 	}
-	text := gtk.NewLabel(i18n.T(label))
+	text := gtk.NewLabel(label)
 	text.AddCSSClass("status-section")
 	text.SetXAlign(0)
 	row := gtk.NewListBoxRow()
