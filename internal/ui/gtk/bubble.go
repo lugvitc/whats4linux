@@ -53,7 +53,7 @@ type timelineRow struct {
 	senderShown string // "name\x00id" the sender label shows
 	spans       []view.AttrSpan
 	menuLinks   string        // links in the text's context menu, "\x00"-joined
-	names       view.NameFunc // mention names; nil shows mentions as sent
+	names       view.NameFunc // sender and mention names
 
 	// Extensions (nil when none is registered: the M2 row).
 	parts       *rowParts             // bubble parts by slot
@@ -329,7 +329,7 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	showSender := groupIn && r.FirstInGroup
 	w.sender.SetVisible(showSender)
 	if showSender {
-		name := senderName(m.SenderName)
+		name := senderName(w.profileName(m.SenderID))
 		if key := name + "\x00" + m.SenderID; key != w.senderShown {
 			w.senderShown = key
 			w.sender.SetText(name)
@@ -418,6 +418,18 @@ func (w *timelineRow) setStatus(st model.MessageStatus) {
 
 func (w *timelineRow) dark() bool { return w.c != nil && w.c.Dark != nil && w.c.Dark() }
 
+// Recheck the shared name cache on every bind, including the redraw
+// after an asynchronous contact lookup finishes.
+func (w *timelineRow) profileName(jid string) string {
+	if name := w.names.Sender(jid); name != "" {
+		return name
+	}
+	if w.msg != nil && w.msg.SenderID == jid {
+		return w.msg.SenderName
+	}
+	return ""
+}
+
 func (w *timelineRow) openProfile(jid string) {
 	if w.msg == nil || view.MentionUser(jid) == "" {
 		return
@@ -426,14 +438,7 @@ func (w *timelineRow) openProfile(jid string) {
 	if h == nil {
 		return
 	}
-	name := ""
-	if w.msg.SenderID == jid {
-		name = w.msg.SenderName
-	}
-	if name == "" && w.names != nil {
-		name, _ = w.names(jid)
-	}
-	openChatInfo(h, model.Chat{ID: jid, Name: name, Kind: model.ChatDirect})
+	openChatInfo(h, model.Chat{ID: jid, Name: w.profileName(jid), Kind: model.ChatDirect})
 }
 
 func (w *timelineRow) senderProfile(widget gtk.Widgetter) {
@@ -501,7 +506,7 @@ func (w *timelineRow) showAnnouncementHeader(on bool, m *model.Message) {
 	}
 	w.annHeader.SetVisible(true)
 	w.annAvatar.set(m.SenderID)
-	name := senderName(m.SenderName)
+	name := senderName(w.profileName(m.SenderID))
 	if key := name + "\x00" + m.SenderID; key != w.annShown {
 		w.annShown = key
 		w.annName.SetText(name)

@@ -172,6 +172,21 @@ func TestListChatsNames(t *testing.T) {
 	}
 }
 
+func TestLiveGroupSenderName(t *testing.T) {
+	b, _ := newTestBackend(t)
+	for _, tt := range []struct{ sender, want string }{
+		{"999@s.whatsapp.net", "Nine Nine"},
+		{"111@lid", "Nine Nine"},         // the same contact addressed by its LID
+		{"888@s.whatsapp.net", "Pusher"}, // unsaved, keep the profile name
+	} {
+		b.handleEvent(msgEvent(group, tt.sender, tt.sender, false, t0, text("hi")))
+		evs := ofType(drain(b), model.EventNewMessage)
+		if len(evs) != 1 || evs[0].Message == nil || evs[0].Message.SenderName != tt.want {
+			t.Fatalf("sender %s: want %q, events %+v", tt.sender, tt.want, evs)
+		}
+	}
+}
+
 func TestFetchMessagesFillsSenderNames(t *testing.T) {
 	b, _ := newTestBackend(t)
 	e := msgEvent(group, "999@s.whatsapp.net", "1", false, t0, text("a"))

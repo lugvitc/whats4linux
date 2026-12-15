@@ -71,6 +71,40 @@ func TestAnnouncementBubblesCentred(t *testing.T) {
 	}
 }
 
+func TestGroupSenderMatchesQuoteAfterContactLookup(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	w := annRow(groupChat)
+	m := model.Message{ID: "1", SenderID: dadJID, SenderName: "Sam", Kind: model.KindText, Text: "hello"}
+	r := msgRow(m)
+	r.FirstInGroup = true
+	names := map[string]string{}
+	w.names = func(jid string) (string, bool) { name, ok := names[jid]; return name, ok }
+	w.bind(r, true)
+	if got := w.sender.Text(); got != "Sam" {
+		t.Fatalf("before lookup: %q", got)
+	}
+	names[dadJID] = "Sam & Co\nTeam"
+	w.bind(r, true)
+	want := replyLabel(model.Quote{SenderID: dadJID}, w.names)
+	if got := w.sender.Text(); got != "Sam & Co Team" || got != want {
+		t.Fatalf("sender %q, quote %q", got, want)
+	}
+	w.chat = func() model.Chat { return annChat }
+	w.bind(r, true)
+	if got := w.annName.Text(); got != want {
+		t.Fatalf("announcement %q, quote %q", got, want)
+	}
+	w.chat = func() model.Chat { return groupChat }
+	m.ID, m.SenderID, m.SenderName = "2", momJID, "Alex"
+	r = msgRow(m)
+	r.FirstInGroup = true
+	w.bind(r, true)
+	if got := w.sender.Text(); got != "Alex" {
+		t.Fatalf("recycled sender: %q", got)
+	}
+}
+
 // TestAnnouncementSenderHeaderEveryBubble: each received announcement
 // bubble starts with the sender's avatar and name, also inside a run
 // (not only on its first bubble); our own bubbles have none, and the

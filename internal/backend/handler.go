@@ -93,6 +93,15 @@ func (b *Backend) handleMessage(v *events.Message) {
 		b.handlePollVote(v, c)
 		return
 	}
+	if c.op == opSave && v.Info.IsGroup && !c.msg.FromMe {
+		// A live message carries the sender's profile name. Prefer the
+		// saved contact immediately, before the first bubble is drawn.
+		_, info := b.contactRecord(v.Info.Sender)
+		if !blankName(c.msg.SenderName) {
+			info.PushName = c.msg.SenderName
+		}
+		c.msg.SenderName = contactName(info)
+	}
 	b.apply(c, true)
 }
 

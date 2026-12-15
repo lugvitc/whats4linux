@@ -91,6 +91,17 @@ func QuoteOf(m model.Message) model.Quote {
 	return q
 }
 
+// Sender resolves a single-line contact label for both headers and quotes.
+// The caller supplies its own fallback when the contact is unknown.
+func (name NameFunc) Sender(jid string) string {
+	if name != nil && jid != "" {
+		if n, ok := name(jid); ok {
+			return cleanLine(n)
+		}
+	}
+	return ""
+}
+
 // QuoteSender is the sender label of a quote: "You" for our own messages,
 // else the resolved name, else "+<digits>" (phone) or "~<digits>" (LID).
 // self reports FromMe so the UI can use QuoteSelfColor. An unknown sender
@@ -102,12 +113,8 @@ func QuoteSender(q model.Quote, name NameFunc) (label string, self bool) {
 	if q.SenderID == "" {
 		return "Unknown", false
 	}
-	if name != nil {
-		if n, ok := name(q.SenderID); ok {
-			if n = cleanLine(n); n != "" {
-				return n, false
-			}
-		}
+	if n := name.Sender(q.SenderID); n != "" {
+		return n, false
 	}
 	user, server, _ := strings.Cut(q.SenderID, "@")
 	user, _, _ = strings.Cut(user, ":")
