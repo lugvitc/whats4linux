@@ -178,6 +178,9 @@ func (v *videoPart) Bind(b BubbleBinding) bool {
 	v.key = v.chat.ID + "\x00" + v.msg.ID
 	v.gif = md.GIF
 	v.boxW, v.boxH = view.MediaBox(model.KindVideo, md.GIF, md.Width, md.Height)
+	if b.tileW > 0 {
+		v.boxW, v.boxH = b.tileW, b.tileH
+	}
 	v.frame.SetSizeRequest(v.boxW, v.boxH)
 	if v.restedKey != v.key {
 		v.restFrame = nil

@@ -20,9 +20,9 @@ const (
 
 // paths are the resolved on-disk locations of one backend instance.
 type paths struct {
-	config, cache string
-	session, data string
-	thumbs, media string // backend-owned cache subdirectories; store owns images/ and avatars/
+	config, cache           string
+	session, data           string
+	thumbs, media, mentions string // backend-owned cache subdirectories; store owns images/ and avatars/
 }
 
 // resolvePaths validates opts and returns absolute paths for every file the
@@ -42,7 +42,8 @@ func resolvePaths(opts Options) (paths, error) {
 	return paths{
 		config: cfg, cache: cache,
 		session: filepath.Join(cfg, sessionDBName), data: filepath.Join(cfg, dataDBName),
-		thumbs: filepath.Join(cache, thumbsDir), media: filepath.Join(cache, mediaDir),
+		mentions: filepath.Join(cache, mentionCacheDir),
+		thumbs:   filepath.Join(cache, thumbsDir), media: filepath.Join(cache, mediaDir),
 	}, nil
 }
 
@@ -87,7 +88,7 @@ func sessionDSN(path string) string {
 // Logout deletes only these: a new cache directory with account data MUST
 // be added here, or it survives a logout into the next account.
 // TestAccountCacheDirsCoverEveryWriter fails when one is missing.
-var accountCacheDirs = []string{"images", "avatars", thumbsDir, mediaDir}
+var accountCacheDirs = []string{"images", "avatars", thumbsDir, mediaDir, mentionCacheDir}
 
 // accountDBPrefixes match the databases and their SQLite companions
 // (-wal, -shm, -journal) in the config directory.

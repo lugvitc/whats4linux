@@ -66,7 +66,8 @@ type thumbWait struct {
 type mediaDownloads struct {
 	mu       sync.Mutex
 	inflight map[mediaKey]*download
-	holds    map[mediaKey]int // bound bubbles per message (main thread)
+	stopped  map[mediaKey]bool // explicit stops survive row recycling until a click or logout
+	holds    map[mediaKey]int  // bound bubbles per message (main thread)
 	thumbs   map[mediaKey]*thumbWait
 	posted   int // results posted, not yet applied
 	nextID   uint64
@@ -88,6 +89,7 @@ func newMediaDownloads(svc model.MediaService, ctx context.Context, post func(fu
 	}
 	return &mediaDownloads{
 		inflight: map[mediaKey]*download{},
+		stopped:  map[mediaKey]bool{},
 		holds:    map[mediaKey]int{},
 		thumbs:   map[mediaKey]*thumbWait{},
 		memo:     newLRU[mediaKey, string](thumbMemoEntries, thumbMemoEntries),
@@ -179,6 +181,16 @@ func (d *mediaDownloads) start(chatID, msgID string, mode startMode, cb func(mod
 	}
 	k := mediaKey{chatID, msgID}
 	d.mu.Lock()
+	if mode == startAuto && d.stopped[k] {
+		d.mu.Unlock()
+		if cb != nil {
+			cb(model.Media{}, context.Canceled)
+		}
+		return func() {}
+	}
+	if mode != startAuto {
+		delete(d.stopped, k)
+	}
 	defer d.mu.Unlock()
 	dl := d.inflight[k]
 	if dl != nil {
@@ -294,11 +306,18 @@ func (d *mediaDownloads) setMedia(k mediaKey, f func(*model.Media) *model.Media)
 
 // Cancel cancels the download this coordinator owns for the message.
 func (d *mediaDownloads) Cancel(chatID, msgID string) {
+	d.stopDownload(chatID, msgID, true)
+}
+
+func (d *mediaDownloads) stopDownload(chatID, msgID string, explicit bool) {
 	if d == nil {
 		return
 	}
 	d.mu.Lock()
 	k := mediaKey{chatID, msgID}
+	if explicit {
+		d.stopped[k] = true
+	}
 	dl := d.inflight[k]
 	delete(d.inflight, k)
 	d.mu.Unlock()
@@ -314,6 +333,7 @@ func (d *mediaDownloads) CancelAll() {
 		return
 	}
 	d.mu.Lock()
+	clear(d.stopped)
 	all := d.inflight
 	d.inflight = map[mediaKey]*download{}
 	d.mu.Unlock()

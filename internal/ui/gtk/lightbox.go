@@ -246,6 +246,8 @@ type lightbox struct {
 	prev      *gtk.Button // older
 	next      *gtk.Button // newer
 	busy      *gtk.Box
+	transfer  *mediaOverlay
+	fetching  bool
 	spinner   *gtk.Spinner
 	progress  *gtk.Label
 	status    *gtk.Box
@@ -397,11 +399,17 @@ func (lb *lightbox) build() {
 	lb.progress.AddCSSClass("lightbox-progress")
 	lb.busy = gtk.NewBox(gtk.OrientationVertical, 8)
 	lb.busy.AddCSSClass("lightbox-busy")
+	lb.transfer = newMediaOverlay(nil, func() {
+		if lb.fetching {
+			mediaDownloadsFor(lb.h).Cancel(lb.chat.ID, lb.msg.ID)
+		}
+	})
+	lb.busy.Append(lb.transfer.Root())
 	lb.busy.Append(lb.spinner)
 	lb.busy.Append(lb.progress)
 	lb.busy.SetHAlign(gtk.AlignCenter)
 	lb.busy.SetVAlign(gtk.AlignCenter)
-	lb.busy.SetCanTarget(false)
+	lb.busy.SetCanTarget(true)
 	lb.busy.SetVisible(false)
 
 	lb.statusMsg = gtk.NewLabel("")
@@ -547,6 +555,7 @@ func (lb *lightbox) resetItem() {
 		}
 		lb.sw.SetVisible(true)
 	}
+	lb.fetching = false
 	lb.cancelOwnDownload()
 	lb.cancelRedecode()
 	lb.setThumbnail(nil)
@@ -567,7 +576,7 @@ func (lb *lightbox) cancelOwnDownload() {
 	d := mediaDownloadsFor(lb.h)
 	k := mediaKey{lb.chat.ID, lb.msg.ID}
 	if d.Downloading(k.chat, k.msg) && !d.Held(k.chat, k.msg) {
-		d.Cancel(k.chat, k.msg)
+		d.stopDownload(k.chat, k.msg, false)
 	}
 }
 

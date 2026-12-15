@@ -36,11 +36,13 @@ const (
 
 // BubbleBinding is what a part is bound to.
 type BubbleBinding struct {
-	Host  *Host
-	Chat  model.Chat
-	Msg   model.Message
-	First bool // first bubble of a sender run
-	Dark  bool
+	Album        []model.Message
+	tileW, tileH int
+	Host         *Host
+	Chat         model.Chat
+	Msg          model.Message
+	First        bool // first bubble of a sender run
+	Dark         bool
 	// Names is the names generation: it changes when looked-up display
 	// names arrive (Host.Name). Only parts registered with UsesNames rebind
 	// for it; the others keep their binding.
@@ -163,7 +165,7 @@ func (rp *rowParts) unbindAll(bubble *gtk.Box) {
 func sameBinding(a, b BubbleBinding) bool {
 	return a.Host == b.Host && a.Chat.ID == b.Chat.ID && a.Chat.Name == b.Chat.Name && a.Chat.Kind == b.Chat.Kind &&
 		a.First == b.First && a.Dark == b.Dark &&
-		timelineMsgEqual(a.Msg, b.Msg)
+		timelineMsgEqual(a.Msg, b.Msg) && slices.EqualFunc(a.Album, b.Album, timelineMsgEqual)
 }
 
 // bind binds the parts that apply to b.Msg and hides the others. It
@@ -184,12 +186,23 @@ func (rp *rowParts) bind(bubble *gtk.Box, b BubbleBinding) (content *BubblePartS
 			continue
 		}
 		any := false
+		target := b.Msg
+		if BubbleSlot(slot) == SlotContent && len(b.Album) > 1 {
+			target.Kind = kindAlbum
+		}
 		for i, spec := range ps.specs {
 			if ps.bound[spec.ID] {
+				if a, ok := ps.parts[spec.ID].(*albumPart); ok && rp.last != nil && a.update(*rp.last, b) {
+					content, any = &ps.specs[i], true
+					if spec.BubbleClass != "" {
+						classes = append(classes, spec.BubbleClass)
+					}
+					continue
+				}
 				safeCall("bubble part "+spec.ID+" Unbind", ps.parts[spec.ID].Unbind) // message changed or row recycled
 				delete(ps.bound, spec.ID)
 			}
-			if !spec.appliesTo(b.Msg) || (BubbleSlot(slot) == SlotContent && content != nil) {
+			if !spec.appliesTo(target) || (BubbleSlot(slot) == SlotContent && content != nil) {
 				if p := ps.parts[spec.ID]; p != nil {
 					gtk.BaseWidget(p.Root()).SetVisible(false)
 				}

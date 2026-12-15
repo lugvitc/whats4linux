@@ -258,6 +258,16 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 		return model.Message{}, err
 	}
 	id := client.GenerateMessageID()
+	// This is the last point at which a cancelled upload can be discarded.
+	// After the handoff the ordinary pending echo owns the delivery state.
+	if hook := model.UploadFrom(ctx); hook != nil && !hook.BeginSend(id) {
+		return model.Message{}, context.Canceled
+	}
+	return b.sendWithID(ctx, client, chat, msg, id, data, mime)
+}
+
+// sendWithID takes ownership once the upload has been committed to delivery.
+func (b *Backend) sendWithID(ctx context.Context, client waClient, chat types.JID, msg *waE2E.Message, id string, data []byte, mime string) (model.Message, error) {
 	info := types.MessageInfo{
 		MessageSource: types.MessageSource{Chat: chat, Sender: client.DeviceStore().GetJID(), IsFromMe: true,
 			IsGroup: chat.Server == types.GroupServer},
@@ -294,6 +304,11 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 		pending := m
 		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &pending})
 	}
+	return b.deliverStored(ctx, chat, msg, m, stored)
+}
+
+func (b *Backend) deliverStored(ctx context.Context, chat types.JID, msg *waE2E.Message, m model.Message, stored bool) (model.Message, error) {
+	id := m.ID
 	resp, sendErr := b.sendMutated(ctx, chat, msg, whatsmeow.SendRequestExtra{ID: id})
 	st := model.StatusSent
 	if sendErr != nil {

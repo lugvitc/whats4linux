@@ -68,6 +68,11 @@ func (m Member) Label() string {
 	return m.JID
 }
 
+// MentionLabel uses the same name isolation and length limits as messages.
+func (m Member) MentionLabel() string {
+	return mentionShown(m.JID, func(string) (string, bool) { return m.Label(), true })
+}
+
 // JIDUser returns the user digits of a phone-number JID, without agent or
 // device suffixes ("9198:7@s.whatsapp.net" → "9198"); "" for any other JID.
 func JIDUser(jid string) string { return serverUser(jid, pnServer) }
@@ -208,15 +213,20 @@ func MentionQuery(text string, cursor int) (query string, start int, ok bool) {
 // newCursor is just past the mention (and its space). A member without
 // mention digits leaves text unchanged.
 func InsertMention(text string, cursor int, member Member) (newText string, newCursor int) {
-	rs := []rune(text)
-	cursor = min(max(cursor, 0), len(rs))
-	user := member.User()
-	if user == "" {
-		return text, cursor
+	if member.User() == "" {
+		return text, min(max(cursor, 0), len([]rune(text)))
 	}
-	token := "@" + user
-	start, end := cursor, cursor
-	if _, s, ok := MentionQuery(text, cursor); ok {
+	rs := []rune(text)
+	start, end, insert, caret := MentionEdit(rs, cursor, "@"+member.User())
+	return string(rs[:start]) + insert + string(rs[end:]), caret
+}
+
+// MentionEdit computes a replacement in rune offsets. The editor inserts a
+// display name, while plain markup callers insert the numeric token.
+func MentionEdit(rs []rune, cursor int, token string) (start, end int, insert string, caret int) {
+	cursor = min(max(cursor, 0), len(rs))
+	start, end = cursor, cursor
+	if _, s, ok := MentionQuery(string(rs), cursor); ok {
 		start = s
 		for end < len(rs) && isWordRune(rs[end]) {
 			end++
@@ -224,18 +234,14 @@ func InsertMention(text string, cursor int, member Member) (newText string, newC
 	} else if start > 0 && (unicode.IsLetter(rs[start-1]) || unicode.IsDigit(rs[start-1])) {
 		token = " " + token
 	}
-	var b strings.Builder
-	b.WriteString(string(rs[:start]))
-	b.WriteString(token)
-	newCursor = start + len([]rune(token))
+	caret = start + len([]rune(token))
 	switch {
 	case end < len(rs) && unicode.IsSpace(rs[end]):
-		newCursor++ // step over the existing space
+		caret++
 	case end < len(rs) && unicode.IsPunct(rs[end]):
 	default:
-		b.WriteByte(' ')
-		newCursor++
+		token += " "
+		caret++
 	}
-	b.WriteString(string(rs[end:]))
-	return b.String(), newCursor
+	return start, end, token, caret
 }

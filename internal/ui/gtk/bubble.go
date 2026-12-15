@@ -94,6 +94,7 @@ func newTimelineRow(c *Context) *timelineRow {
 	w.sender = gtk.NewLabel("")
 	w.sender.AddCSSClass("bubble-sender")
 	w.sender.SetXAlign(0)
+	w.senderProfile(w.sender)
 	w.sender.SetEllipsize(pango.EllipsizeEnd)
 
 	w.text = gtk.NewLabel("")
@@ -104,8 +105,7 @@ func newTimelineRow(c *Context) *timelineRow {
 	w.text.SetWrapMode(pango.WrapWordChar)
 	w.text.SetSelectable(true)
 	w.text.SetHAlign(gtk.AlignFill)
-	linkLabel(w.text, func() []view.AttrSpan { return w.spans })
-	linkKeys(w.text, func() []view.AttrSpan { return w.spans })
+	linkLabel(w.text, func() []view.AttrSpan { return w.spans }, w.openProfile)
 
 	w.edited = gtk.NewLabel(i18n.T("Edited"))
 	w.edited.AddCSSClass("bubble-meta")
@@ -113,6 +113,26 @@ func newTimelineRow(c *Context) *timelineRow {
 	w.time.AddCSSClass("bubble-meta")
 	w.ticks = gtk.NewDrawingArea()
 	w.ticks.AddCSSClass("msg-ticks")
+	click := gtk.NewGestureClick()
+	click.SetButton(1)
+	click.ConnectReleased(func(n int, _, _ float64) {
+		if n != 1 || w.msg == nil || w.msg.Status != model.StatusFailed {
+			return
+		}
+		if w.msg.Kind == kindUpload {
+			if h := w.c.host(); h != nil && h.chat != nil {
+				for _, j := range h.chat.ctl.uploads {
+					if j.msg.ID == w.msg.ID {
+						j.retry()
+						return
+					}
+				}
+			}
+		} else if a, ok := w.actionCtx(); ok && retryVisible(a) {
+			retryFailed(a)
+		}
+	})
+	w.ticks.AddController(click)
 	w.ticks.SetContentWidth(16)
 	w.ticks.SetContentHeight(15)
 	w.ticks.SetVAlign(gtk.AlignCenter)
@@ -168,6 +188,7 @@ func newTimelineRow(c *Context) *timelineRow {
 	w.root.Append(w.row)
 	w.menu = newRowMenu(c.host(), extensions, w.actionCtx)
 	if w.menu != nil {
+		w.menu.albumItemAt = w.albumItemAt
 		w.menu.attach(w.bubbleWrap, w.bubble, w.row, w.text)
 	}
 	return w
@@ -228,7 +249,7 @@ func (w *timelineRow) placeSide(fromMe bool) {
 
 // actionCtx is the message-action context of the bound message.
 func (w *timelineRow) actionCtx() (MessageActionCtx, bool) {
-	if w.msg == nil {
+	if w.msg == nil || w.msg.Kind == kindUpload {
 		return MessageActionCtx{}, false
 	}
 	return MessageActionCtx{Host: w.c.host(), Chat: w.boundChat(), Msg: *w.msg}, true
@@ -322,7 +343,7 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 		w.fwdLabel.SetText(fwd)
 	}
 
-	content := w.parts.bind(w.bubble, BubbleBinding{Host: w.c.host(), Chat: w.boundChat(), Msg: *m, First: r.FirstInGroup, Dark: w.dark(), Names: w.c.host().namesGen()})
+	content := w.parts.bind(w.bubble, BubbleBinding{Album: r.Album, Host: w.c.host(), Chat: w.boundChat(), Msg: *m, First: r.FirstInGroup, Dark: w.dark(), Names: w.c.host().namesGen()})
 	text, spans, phLen := view.BubbleRichWithNames(*m, w.names)
 	showText := true
 	if content != nil {
@@ -331,7 +352,11 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 		case CaptionHidden:
 			showText = false
 		default:
-			text, spans = view.CaptionRichWithNames(*m, w.names)
+			if len(r.Album) > 0 {
+				text, spans = view.AlbumCaptions(r.Album, w.names)
+			} else {
+				text, spans = view.CaptionRichWithNames(*m, w.names)
+			}
 			phLen = 0
 			showText = text != ""
 		}
@@ -354,10 +379,16 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 
 	w.edited.SetVisible(m.Edited && !m.Deleted)
 	w.star.SetVisible(m.Starred && !m.Deleted)
-	w.time.SetText(view.MessageTime(m.At))
+	at, status := m.At, m.Status
+	// The shared tick advances only once every item has reached that state.
+	for _, child := range r.Album {
+		at = child.At
+		status = min(status, child.Status)
+	}
+	w.time.SetText(view.MessageTime(at))
 	w.ticks.SetVisible(m.FromMe)
 	if m.FromMe {
-		w.setStatus(m.Status)
+		w.setStatus(status)
 	}
 }
 
@@ -366,7 +397,15 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 func (w *timelineRow) setStatus(st model.MessageStatus) {
 	setClass(&w.ticks.Widget, "read", st == model.StatusRead || st == model.StatusPlayed)
 	setClass(&w.ticks.Widget, "failed", st == model.StatusFailed)
-	if st == model.StatusFailed {
+	retryable := false
+	if st == model.StatusFailed && w.msg != nil {
+		a, ok := w.actionCtx()
+		retryable = w.msg.Kind == kindUpload || (ok && retryVisible(a))
+	}
+	setPointerCursor(w.ticks, retryable)
+	if retryable {
+		w.ticks.SetTooltipText(i18n.T("Send again"))
+	} else if st == model.StatusFailed {
 		w.ticks.SetTooltipText(i18n.T("Not sent"))
 	} else {
 		w.ticks.SetTooltipText("")
@@ -379,6 +418,47 @@ func (w *timelineRow) setStatus(st model.MessageStatus) {
 
 func (w *timelineRow) dark() bool { return w.c != nil && w.c.Dark != nil && w.c.Dark() }
 
+func (w *timelineRow) openProfile(jid string) {
+	if w.msg == nil || view.MentionUser(jid) == "" {
+		return
+	}
+	h := w.c.host()
+	if h == nil {
+		return
+	}
+	name := ""
+	if w.msg.SenderID == jid {
+		name = w.msg.SenderName
+	}
+	if name == "" && w.names != nil {
+		name, _ = w.names(jid)
+	}
+	openChatInfo(h, model.Chat{ID: jid, Name: name, Kind: model.ChatDirect})
+}
+
+func (w *timelineRow) senderProfile(widget gtk.Widgetter) {
+	target := gtk.BaseWidget(widget)
+	target.SetCursorFromName("pointer")
+	click := gtk.NewGestureClick()
+	click.SetButton(1)
+	var pressed *model.Message
+	click.ConnectPressed(func(n int, _, _ float64) {
+		pressed = nil
+		if n == 1 {
+			pressed = w.msg
+			click.SetState(gtk.EventSequenceClaimed)
+		}
+	})
+	click.ConnectReleased(func(_ int, x, y float64) {
+		m := pressed
+		pressed = nil
+		if m != nil && m == w.msg && target.Contains(x, y) {
+			w.openProfile(m.SenderID)
+		}
+	})
+	target.AddController(click)
+}
+
 func (w *timelineRow) showSenderAvatar(first bool, id string) {
 	if !first {
 		if w.avatar != nil {
@@ -389,6 +469,7 @@ func (w *timelineRow) showSenderAvatar(first bool, id string) {
 	if w.avatar == nil {
 		w.avatar = newSenderAvatar(w.c)
 		w.avatarSlot.Append(w.avatar.root)
+		w.senderProfile(w.avatar.root)
 	}
 	w.avatar.set(id)
 	w.avatar.root.SetVisible(true)
@@ -415,6 +496,7 @@ func (w *timelineRow) showAnnouncementHeader(on bool, m *model.Message) {
 		w.annHeader.AddCSSClass("announcement-header")
 		w.annHeader.Append(w.annAvatar.root)
 		w.annHeader.Append(w.annName)
+		w.senderProfile(w.annHeader)
 		w.bubble.Prepend(w.annHeader)
 	}
 	w.annHeader.SetVisible(true)

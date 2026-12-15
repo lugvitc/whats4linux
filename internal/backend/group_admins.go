@@ -239,6 +239,7 @@ func (c *adminCache) markLeft(chatID, name string, at time.Time) model.GroupInfo
 // (adminCache.markLeft, returned) and the joined set agree.
 func (b *Backend) markGroupLeft(s *session, id string) model.GroupInfo {
 	joinedOf(s).set(id, false)
+	b.forgetSuggestions(s, id)
 	return adminsOf(s).markLeft(id, b.storedName(id), b.clock())
 }
 

@@ -56,9 +56,11 @@ func TestAttachShotActions(t *testing.T) {
 		}}
 	}
 	staged := func(u *ui) (stagedItem, bool) {
-		c := attachCtlOf(u.c.host())
-		it, _, _, ok := c.Staged(c.Open())
-		return it, ok
+		b := attachmentBatchOf(u.c.host()).cur
+		if b == nil || len(b.files) == 0 {
+			return stagedItem{}, false
+		}
+		return b.files[b.selected].item, true
 	}
 	runUISteps(t, fb, Options{}, steps(
 		stepLoaded,
@@ -81,10 +83,10 @@ func TestAttachShotActions(t *testing.T) {
 		run("attach-drop"),
 		wait("attach-drop", func(u *ui) bool { return u.c.host().ChatArea().HasCSSClass(dropActiveClass) }),
 		// Sending the staged document through the fake echoes a bubble.
-		uiStep{"send", func(u *ui) bool { u.chatView.input.submit(); return true }},
+		uiStep{"send", func(u *ui) bool { attachmentBatchOf(u.c.host()).cur.sendAll(); return true }},
 		uiStep{"sent", func(u *ui) bool {
 			_, ok := staged(u)
-			return !ok && !u.chatView.input.held
+			return !ok && !u.chatView.input.held && len(u.chatView.ctl.uploads) == 0
 		}},
 	)...)
 }

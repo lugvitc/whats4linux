@@ -138,6 +138,7 @@ func (lb *lightbox) withFile(f func(path string), idle func()) {
 		return
 	}
 	if md.State != model.MediaReady {
+		lb.fetching = true
 		lb.startedDL = lb.startedDL || !d.Downloading(lb.chat.ID, lb.msg.ID)
 		lb.setBusy(true, md.Progress)
 	}
@@ -146,6 +147,7 @@ func (lb *lightbox) withFile(f func(path string), idle func()) {
 		if gen != lb.gen {
 			return
 		}
+		lb.fetching = false
 		lb.startedDL = false
 		lb.setBusy(false, 0)
 		switch {
@@ -159,7 +161,11 @@ func (lb *lightbox) withFile(f func(path string), idle func()) {
 			lb.setStatus(i18n.T("Media expired"), false)
 		case errors.Is(err, context.Canceled):
 			lb.fullDone = true
-			callIf(idle)
+			if idle != nil {
+				idle()
+			} else {
+				lb.setStatus(i18n.T("Download cancelled"), true)
+			}
 		default:
 			if err != nil {
 				log.Printf("lightbox %s/%s: %v", lb.chat.ID, lb.msg.ID, err)
@@ -318,7 +324,16 @@ func (lb *lightbox) setThumbnail(t *cachedTexture) {
 // percentage when known (1–99).
 func (lb *lightbox) setBusy(on bool, progress int) {
 	lb.busy.SetVisible(on)
-	lb.spinner.SetSpinning(on)
+	switch {
+	case on && lb.fetching && progress > 0:
+		lb.transfer.Set(view.OverlayProgress, min(progress, 99))
+	case on && lb.fetching:
+		lb.transfer.Set(view.OverlaySpinner, 0)
+	default:
+		lb.transfer.Set(view.OverlayNone, 0)
+	}
+	lb.spinner.SetVisible(!lb.fetching)
+	lb.spinner.SetSpinning(on && !lb.fetching)
 	text := ""
 	if on && progress > 0 && progress < 100 {
 		text = fmt.Sprintf("%d %%", progress)

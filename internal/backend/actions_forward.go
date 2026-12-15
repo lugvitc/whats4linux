@@ -176,9 +176,17 @@ func boolInt(v bool) int {
 // pnOf mapping a LID to its phone number) or its media rebuilt from the
 // media row with the caption, and the forwarding context.
 func forwardContent(m model.Message, media *store.Media, pnOf func(types.JID) types.JID) *waE2E.Message {
-	var ci *waE2E.ContextInfo
-	if score := forwardScore(m); score > 0 {
-		ci = &waE2E.ContextInfo{IsForwarded: proto.Bool(true), ForwardingScore: proto.Uint32(uint32(score))}
+	return outgoingContent(m, media, pnOf, forwardScore(m), nil)
+}
+
+// Retries keep the original score and quoted context. Forwarding increments
+// the score and starts a new context.
+func outgoingContent(m model.Message, media *store.Media, pnOf func(types.JID) types.JID, score int, ci *waE2E.ContextInfo) *waE2E.Message {
+	if score > 0 {
+		if ci == nil {
+			ci = &waE2E.ContextInfo{}
+		}
+		ci.IsForwarded, ci.ForwardingScore = proto.Bool(true), proto.Uint32(uint32(score))
 	}
 	var mentions []string
 	for _, e := range m.Entities {

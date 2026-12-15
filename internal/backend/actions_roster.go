@@ -50,10 +50,11 @@ type rosterKey struct{}
 
 // rosterCache holds the rosters of one session and the fetches in flight.
 type rosterCache struct {
-	mu      sync.Mutex
-	m       map[string]groupRoster
-	flights map[string]*rosterFlight
-	failed  map[string]rosterFailure // last failed fetch per chat (backoff)
+	mentionHints map[string]map[string]string // LID suggestions until a live result arrives
+	mu           sync.Mutex
+	m            map[string]groupRoster
+	flights      map[string]*rosterFlight
+	failed       map[string]rosterFailure // last failed fetch per chat (backoff)
 }
 
 // rosterFailure is a failed fetch: roster calls within rosterRetryAfter
@@ -99,6 +100,7 @@ func init() {
 func (c *rosterCache) markStale(chatID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	delete(c.mentionHints, chatID)
 	delete(c.failed, chatID)
 	if r, ok := c.m[chatID]; ok {
 		r.FetchedAt = time.Time{}
@@ -133,6 +135,7 @@ func (c *rosterCache) put(chatID string, r groupRoster) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.m[chatID] = r
+	delete(c.mentionHints, chatID)
 	delete(c.failed, chatID)
 }
 
@@ -283,12 +286,14 @@ func (b *Backend) finishRoster(c *rosterCache, id string, f *rosterFlight, r gro
 	switch {
 	case err == nil:
 		c.m[id] = r
+		delete(c.mentionHints, id)
 		delete(c.failed, id)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded) && b.ctxDone(),
 		errors.Is(err, ErrClosed), errors.Is(err, errSessionEnded):
 		// the session or backend ended: nothing to remember
 	default:
 		if errors.Is(err, model.ErrNotFound) {
+			delete(c.mentionHints, id)
 			delete(c.m, id)
 		}
 		c.failed[id] = rosterFailure{at: b.clock(), err: err}

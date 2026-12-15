@@ -92,3 +92,33 @@ func TestForwardVisible(t *testing.T) {
 		t.Fatal("dialog without host or forwarder")
 	}
 }
+
+type recordingRetry struct {
+	retried, forwarded []string
+}
+
+func (r *recordingRetry) ForwardMessage(_ context.Context, _ string, _ string, to []string) ([]model.Message, error) {
+	r.forwarded = append(r.forwarded, to...)
+	return nil, nil
+}
+func (r *recordingRetry) RetryMessage(_ context.Context, chat, id string) error {
+	r.retried = append(r.retried, chat+"/"+id)
+	return nil
+}
+
+func TestForwardRetryFailedDestinationsOnly(t *testing.T) {
+	d := &forwardDialog{selected: []string{"ok", "failed", "unattempted"}, all: []model.Chat{{ID: "ok"}, {ID: "failed"}, {ID: "unattempted"}}}
+	if !d.keepFailures([]model.Message{{ChatID: "ok", ID: "sent", Status: model.StatusSent}, {ChatID: "failed", ID: "reuse", Status: model.StatusFailed}}) {
+		t.Fatal("lost failures")
+	}
+	if len(d.all) != 2 || len(d.selected) != 2 {
+		t.Fatal("successful chat still selected")
+	}
+	svc := new(recordingRetry)
+	if _, err := forwardSelected(context.Background(), svc, "origin", "original", d.selected, d.retryIDs); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(svc.retried) != "[failed/reuse]" || fmt.Sprint(svc.forwarded) != "[unattempted]" {
+		t.Fatalf("duplicate or missing copies %+v", svc)
+	}
+}

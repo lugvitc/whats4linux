@@ -82,3 +82,17 @@ func TestHistorySyncText(t *testing.T) {
 		}
 	}
 }
+
+func TestMentionTargets(t *testing.T) {
+	text, ents := textfmt.Parse("👋 @123 and @456", []string{"123@s.whatsapp.net", "456@lid"})
+	shown, spans := view.RichTextWithNames(text, ents, func(string) (string, bool) { return "Sam Lee", true })
+	for _, tc := range []struct {
+		offset int
+		want   string
+	}{{0, ""}, {strings.Index(shown, "Lee"), "123@s.whatsapp.net"}, {strings.Index(shown, "and"), ""}, {strings.LastIndex(shown, "Sam"), "456@lid"}} {
+		target := targetAt(spans, tc.offset)
+		if target.jid != tc.want || target.url != "" {
+			t.Errorf("target %d in %q: %+v", tc.offset, shown, target)
+		}
+	}
+}

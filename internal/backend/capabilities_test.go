@@ -18,6 +18,7 @@ func TestCapabilitiesSatisfied(t *testing.T) {
 	_, checks["LinkPreviewer"] = b.(model.LinkPreviewer)
 	_, checks["ChannelLister"] = b.(model.ChannelLister)
 	_, checks["GroupMembers"] = b.(model.GroupMembers)
+	_, checks["CachedGroupMembers"] = b.(model.CachedGroupMembers)
 	_, checks["TypingSender"] = b.(model.TypingSender)
 	_, checks["ContactNamer"] = b.(model.ContactNamer)
 	_, checks["TimedMuter"] = b.(model.TimedMuter)
@@ -30,13 +31,19 @@ func TestCapabilitiesSatisfied(t *testing.T) {
 }
 
 func TestCapabilitiesModelMembers(t *testing.T) {
-	got := modelMembers([]GroupParticipant{
+	participants := []GroupParticipant{
 		{Contact: Contact{JID: "1@s.whatsapp.net", Phone: "+1", FullName: "Ann"}, IsAdmin: true},
 		{Contact: Contact{JID: "2@s.whatsapp.net", Phone: "+2", PushName: "Bo"}},
 		{Contact: Contact{JID: "3@s.whatsapp.net", Phone: "+3"}},
 		{Contact: Contact{JID: "4@lid"}},
 		{Contact: Contact{JID: "5@s.whatsapp.net", FirstName: "Cy", PushName: "cy"}},
-	})
+	}
+	var got []model.Member
+	for _, p := range participants {
+		m := contactMember(p.Contact)
+		m.IsAdmin = p.IsAdmin
+		got = append(got, m)
+	}
 	want := []model.Member{
 		{JID: "1@s.whatsapp.net", Name: "Ann", Phone: "+1", IsAdmin: true},
 		{JID: "2@s.whatsapp.net", Name: "Bo", Phone: "+2"},
@@ -46,9 +53,6 @@ func TestCapabilitiesModelMembers(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got  %+v\nwant %+v", got, want)
-	}
-	if got := modelMembers(nil); got == nil || len(got) != 0 {
-		t.Fatalf("nil participants: %#v", got)
 	}
 }
 

@@ -22,9 +22,8 @@ import (
 // Send). The "forward" message action opens a dialog listing the direct
 // and group chats with a search; rows are checked to select, at most
 // view.ForwardLimit of the message (one for a message forwarded many
-// times). Send forwards off the main thread; the dialog closes once any
-// copy was stored (a failure also shows a toast), and a failure that
-// stored nothing keeps it open with the error.
+// times). On partial failure the picker keeps only the unsent chats
+// when the backend supports retrying the original message IDs.
 
 const (
 	actionForward  = "forward"
@@ -148,7 +147,8 @@ type forwardDialog struct {
 	send      *gtk.Button
 
 	all, shown []model.Chat
-	selected   []string // chat IDs in selection order
+	selected   []string          // chat IDs in selection order
+	retryIDs   map[string]string // failed destination -> original message ID
 	names      map[string]string
 	loaded     bool
 	loadErr    bool
@@ -469,19 +469,17 @@ func (d *forwardDialog) submit() {
 	d.errLabel.SetVisible(false)
 	d.render()
 	c, chatID, msgID, to := d.h.Context(), d.chat.ID, d.msg.ID, slices.Clone(d.selected)
+	retryIDs := d.retryIDs
 	go func() {
 		ctx, cancel := context.WithTimeout(ctxOf(c), forwardSendTimeout)
 		defer cancel()
-		stored, err := f.ForwardMessage(ctx, chatID, msgID, to)
+		stored, err := forwardSelected(ctx, f, chatID, msgID, to, retryIDs)
 		c.Post(func() { d.done(stored, err) })
 	}()
 }
 
-// done ends a forward with the copies it stored: success closes the
-// dialog. A failure that stored copies closes it too, with a toast:
-// sending again would duplicate them (failed ones stay in their chats
-// marked "Not sent"). A failure that stored nothing keeps it open with the
-// error (a dialog closed meanwhile shows a toast instead).
+// After partial success only failed destinations remain selectable.
+// Backends without same-ID retry close the dialog to avoid duplicates.
 func (d *forwardDialog) done(stored []model.Message, err error) {
 	if err == nil {
 		if !d.closed {
@@ -492,6 +490,17 @@ func (d *forwardDialog) done(stored []model.Message, err error) {
 	text := forwardErrorText(err)
 	if slices.ContainsFunc(stored, func(m model.Message) bool { return m.Status != model.StatusFailed }) {
 		text = i18n.T("Couldn't forward the message to every chat")
+	}
+	if !d.closed && len(stored) > 0 && len(d.selected) > 0 {
+		if _, ok := forwarderOf(d.h).(model.MessageRetrier); ok && d.keepFailures(stored) {
+			d.sending = false
+			d.send.SetLabel(i18n.T("Retry"))
+			d.search.SetText("")
+			d.errLabel.SetText(text)
+			d.errLabel.SetVisible(true)
+			d.filter()
+			return
+		}
 	}
 	if d.closed || len(stored) > 0 {
 		if !d.closed {

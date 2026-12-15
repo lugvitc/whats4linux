@@ -132,8 +132,8 @@ func TestAttachStageResolvedRunsOffThread(t *testing.T) {
 	if !ok || it.Att.Path != img {
 		t.Fatalf("staged %+v", it)
 	}
-	// Two paths (one non-local) toast that only one is taken.
-	if !slices.Equal(a.toasts, []string{"Only one file can be attached at a time"}) {
+	// Keep the valid item and explain why the non-local item was skipped.
+	if !slices.Equal(a.toasts, []string{"Only local files can be attached"}) {
 		t.Fatalf("toasts %v", a.toasts)
 	}
 	// Nothing resolved: the empty callback decides (paste falls back to text).

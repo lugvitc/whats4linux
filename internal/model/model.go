@@ -265,6 +265,7 @@ type Event struct {
 	ChatID     string
 	MessageIDs []string
 	NewStatus  MessageStatus
+	Retry      bool // explicit retry of a failed outgoing message, the only failed -> pending transition
 	Muted      bool
 	Chat       *Chat
 	SenderID   string

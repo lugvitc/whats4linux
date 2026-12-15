@@ -78,6 +78,7 @@ type chatController struct {
 	isOpen bool
 	gen    int // bumps on open; async results from older generations are dropped
 
+	uploads      []*uploadJob // local, never used for paging, read receipts or storage
 	msgs         []model.Message
 	loaded       bool // first page arrived (ok or error)
 	loadingOlder bool
@@ -166,6 +167,7 @@ func (k *chatController) close() {
 	k.endJump(false)
 	k.gen++
 	k.restart()
+	k.clearUploads()
 	k.session.Add(1)
 	k.chat, k.isOpen = model.Chat{}, false
 	k.msgs, k.early = nil, nil
@@ -383,6 +385,17 @@ func (k *chatController) apply(ev model.Event) {
 	case model.EventMessageStatus:
 		if ev.ChatID != k.chat.ID || len(ev.MessageIDs) == 0 {
 			return
+		}
+		if ev.Retry && ev.NewStatus == model.StatusPending {
+			k.msgs = slices.Clone(k.msgs)
+			for i, m := range k.msgs {
+				if m.FromMe && m.Status == model.StatusFailed && slices.Contains(ev.MessageIDs, m.ID) {
+					k.msgs[i].Status = model.StatusPending
+				}
+			}
+			for _, id := range ev.MessageIDs {
+				delete(k.early, id)
+			}
 		}
 		k.rememberEarly(ev.MessageIDs, ev.NewStatus)
 		k.msgs = view.UpdateStatus(k.msgs, ev.MessageIDs, ev.NewStatus)
@@ -1279,7 +1292,7 @@ func (k *chatController) publishIfLoaded(upd rowUpdate) {
 }
 
 func (k *chatController) publish(upd rowUpdate) {
-	k.s.setRows(breakSystemGroups(view.BuildRows(k.msgs, k.now()), extensions), upd)
+	k.s.setRows(breakSystemGroups(view.AlbumRows(view.BuildRows(k.withUploads(), k.now())), extensions), upd)
 }
 
 // breakSystemGroups ends sender runs at system rows (registerSystemRow):
@@ -1368,7 +1381,7 @@ func timelineRowEqual(a, b view.Row) bool {
 	if a.Msg == nil || b.Msg == nil {
 		return a.Msg == b.Msg
 	}
-	return timelineMsgEqual(*a.Msg, *b.Msg)
+	return timelineMsgEqual(*a.Msg, *b.Msg) && slices.EqualFunc(a.Album, b.Album, timelineMsgEqual)
 }
 
 // timelineMsgEqual reports whether two messages render identically.

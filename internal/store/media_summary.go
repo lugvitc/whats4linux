@@ -6,6 +6,7 @@ import "database/sql"
 // messages: everything the UI needs to lay out a media bubble before the
 // file is downloaded.
 type MediaSummary struct {
+	AlbumID       string
 	Type          int    // backend media type code (mtypes.MediaType)
 	Mimetype      string // "" = unknown
 	Width, Height int    // pixels; 0 = unknown
@@ -27,7 +28,7 @@ const mediaSummaryCols = `message_id, type, COALESCE(mimetype, ''), COALESCE(wid
 	CASE WHEN thumbnail IS NULL OR length(thumbnail) = 0 THEN 0
 	     WHEN length(thumbnail) = 1 AND thumbnail = X'00' THEN 0 ELSE 1 END,
 	CASE WHEN COALESCE(direct_path, '') != '' AND length(COALESCE(media_key, X'')) > 0 THEN 1 ELSE 0 END,
-	COALESCE(file_length, 0), COALESCE(seconds, 0), COALESCE(ptt, 0), ptv`
+	COALESCE(file_length, 0), COALESCE(seconds, 0), COALESCE(ptt, 0), ptv, COALESCE(album_id, '')`
 
 // MediaSummaries returns the media summaries of the listed messages of one
 // chat, keyed by message ID; IDs without a media row (or of another chat)
@@ -67,7 +68,7 @@ func scanMediaSummary(rows *sql.Rows) (string, MediaSummary, error) {
 		gif, thumb, can, ptt, ptv int
 	)
 	err := rows.Scan(&id, &ms.Type, &ms.Mimetype, &ms.Width, &ms.Height, &ms.FileName, &gif,
-		&ms.FileSHA256, &thumb, &can, &ms.FileLength, &ms.Seconds, &ptt, &ptv)
+		&ms.FileSHA256, &thumb, &can, &ms.FileLength, &ms.Seconds, &ptt, &ptv, &ms.AlbumID)
 	ms.GifPlayback, ms.HasThumb, ms.CanDownload, ms.PTT = gif != 0, thumb != 0, can != 0, ptt != 0
 	ms.PTV = ptv != 0
 	if len(ms.FileSHA256) == 0 {
@@ -84,7 +85,7 @@ func (m Media) Summary() MediaSummary {
 		sha = nil
 	}
 	return MediaSummary{
-		Type: m.Type, Mimetype: m.Mimetype, Width: m.Width, Height: m.Height, FileName: m.FileName,
+		AlbumID: m.AlbumID, Type: m.Type, Mimetype: m.Mimetype, Width: m.Width, Height: m.Height, FileName: m.FileName,
 		GifPlayback: m.GifPlayback, FileSHA256: sha,
 		HasThumb:    len(m.Thumbnail) > 0 && !(len(m.Thumbnail) == 1 && m.Thumbnail[0] == 0),
 		CanDownload: m.DirectPath != "" && len(m.MediaKey) > 0,

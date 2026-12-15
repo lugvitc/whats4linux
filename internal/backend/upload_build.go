@@ -46,7 +46,7 @@ type preparedUpload struct {
 	Size          int64
 	Width, Height int           // images/stickers (DecodeConfig), videos (probeVideoSize)
 	Duration      time.Duration // audio/video (probeDuration); 0 = unknown
-	Thumb         []byte        // JPEG preview: images via generateThumbnail; nil otherwise
+	Thumb         []byte        // JPEG photo preview or video poster
 	Animated      bool          // stickers: isAnimatedWebP
 
 	file *os.File // the opened, checked file; uploads read from it
@@ -74,6 +74,9 @@ func (p *preparedUpload) reader() io.Reader {
 // probes dims/duration and builds the thumbnail. Every failure wraps
 // model.ErrInvalid. On success the caller must call close. Disk I/O only.
 func prepareUpload(att model.Attachment) (preparedUpload, error) {
+	return prepareUploadContext(context.Background(), att)
+}
+func prepareUploadContext(ctx context.Context, att model.Attachment) (preparedUpload, error) {
 	if strings.TrimSpace(att.Path) == "" {
 		return preparedUpload{}, invalidf("no file to send")
 	}
@@ -85,7 +88,7 @@ func prepareUpload(att model.Attachment) (preparedUpload, error) {
 		return preparedUpload{}, err
 	}
 	p := preparedUpload{Kind: att.Kind, Path: f.Name(), Size: info.Size(), file: f}
-	if err := p.load(att); err != nil {
+	if err := p.load(ctx, att); err != nil {
 		p.close()
 		return preparedUpload{}, err
 	}
@@ -140,7 +143,7 @@ func checkUploadInfo(path string, info os.FileInfo) error {
 
 // load reads the head (or the whole small file), picks the mime type and
 // fills the kind's metadata.
-func (p *preparedUpload) load(att model.Attachment) error {
+func (p *preparedUpload) load(ctx context.Context, att model.Attachment) error {
 	n := min(p.Size, uploadHeadBytes)
 	if p.Size <= streamUploadThreshold {
 		n = p.Size
@@ -185,11 +188,15 @@ func (p *preparedUpload) load(att model.Attachment) error {
 		if p.data != nil {
 			p.Thumb = uploadThumbnail(p.data, p.Mime)
 		}
+		if len(p.Thumb) == 0 {
+			p.Thumb = p.largePhotoPreview(ctx, head)
+		}
 	case model.KindVideo:
 		if w, h, err := probeVideoSize(p.file, p.Size); err == nil {
 			p.Width, p.Height = w, h
 		}
 		p.Duration, _ = probeDuration(p.file, p.Size, p.Mime)
+		p.Thumb = p.framePreview(ctx, "mov")
 	case model.KindAudio:
 		p.Duration, _ = probeDuration(p.file, p.Size, p.Mime)
 	case model.KindDocument:
@@ -225,7 +232,7 @@ func checkSticker(w, h int, size int64, animated bool) error {
 
 // uploadThumbnail is the JPEG preview of a photo held in memory (at most
 // streamUploadThreshold bytes; thumbnailOf, its pixel cap applies); nil
-// when the image is larger or cannot be decoded. Streamed photos get none.
+// when the image is larger or cannot be decoded. Larger photos use largePhotoPreview.
 func uploadThumbnail(data []byte, mime string) []byte {
 	if len(data) == 0 || len(data) > streamUploadThreshold {
 		return nil
@@ -295,7 +302,7 @@ func buildMediaMessage(p preparedUpload, up whatsmeow.UploadResponse, caption st
 	}
 	var thumb []byte
 	if len(p.Thumb) > 0 {
-		thumb = p.Thumb
+		thumb = inlinePreview(p.Thumb)
 	}
 	url, dp, fl := proto.String(up.URL), proto.String(up.DirectPath), proto.Uint64(up.FileLength)
 	ts := proto.Int64(time.Now().Unix())

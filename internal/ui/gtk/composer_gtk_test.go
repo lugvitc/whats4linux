@@ -21,6 +21,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/fake"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/textfmt"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // TestComposerMentionsGTK drives the composer against the fake backend: the
@@ -117,6 +118,7 @@ func TestComposerMentionsGTK(t *testing.T) {
 	family := model.Chat{ID: fake.GroupChatID, Name: "Family \U0001F46A\U0001F3E1", Kind: model.ChatGroup}
 	v.Open(family)
 	waitFor("group page", v.Loaded)
+	waitFor("members before first @", func() bool { return k.members.loaded })
 
 	// "@" opens the member list: everyone but me, the unnamed member by number.
 	typeText("Hi @")
@@ -154,25 +156,25 @@ func TestComposerMentionsGTK(t *testing.T) {
 	if got := labels(); !equalStrings(got, []string{"Meera Aunty"}) {
 		t.Fatalf("filtered %v", got)
 	}
-	// Enter picks: the token becomes "@<digits> " and the popup closes.
+	// Picking shows a name while preserving the numeric outgoing token.
 	if !k.key(gdk.KEY_Return, 0) {
 		t.Fatal("Enter not consumed by the popup")
 	}
-	if got := k.text(); got != "Hi @919800100101 " || k.cursor() != len([]rune(got)) {
+	if got := k.displayText(); got != "Hi @Meera Aunty " || k.text() != "Hi @919800100101 " || k.cursor() != len([]rune(got)) {
 		t.Fatalf("after pick %q cursor %d", got, k.cursor())
 	}
 	if k.popup.visible() {
 		t.Fatal("popup still open after pick")
 	}
 
-	// Picking right before punctuation leaves the caret after the digits
+	// Picking right before punctuation leaves the caret after the name
 	// without reopening the list.
 	k.buf.SetText("x ,")
 	k.buf.PlaceCursor(k.buf.IterAtOffset(2))
 	typeText("@ro")
 	waitFor("suggestions for ro", k.popup.visible)
 	k.key(gdk.KEY_Return, 0)
-	if got := k.text(); got != "x @919800100102," || k.popup.visible() {
+	if got := k.displayText(); got != "x @Rohit Bhaiya," || k.text() != "x @919800100102," || k.popup.visible() {
 		t.Fatalf("pick before punctuation: %q visible %v", got, k.popup.visible())
 	}
 	spin(50 * time.Millisecond)
@@ -180,7 +182,12 @@ func TestComposerMentionsGTK(t *testing.T) {
 		t.Fatal("list reopened after the pick")
 	}
 	before := len(presences())
-	k.buf.SetText("Hi @919800100101 ") // an edit: empties (paused), then refills (composing)
+	k.buf.SetText("Hi @me") // an edit empties (paused), then refills (composing)
+	waitFor("Meera before sending", k.popup.visible)
+	k.key(gdk.KEY_Return, 0)
+	if k.displayText() != "Hi @Meera Aunty " {
+		t.Fatalf("draft: %q", k.displayText())
+	}
 	waitFor("paused+composing", func() bool {
 		return len(presences()) >= before+2 && lastPresence(fake.GroupChatID) == "composing"
 	})
@@ -331,4 +338,89 @@ func readPNG(path string) (image.Image, error) {
 	}
 	defer f.Close()
 	return png.Decode(f)
+}
+
+func TestMentionDraftIdentities(t *testing.T) {
+	testUI(t)
+	k := newComposer(testRowContext())
+	a := view.Member{JID: "123@s.whatsapp.net", Name: "Sam 😄"}
+	b := view.Member{JID: "456@lid", Name: a.Name}
+	k.setText("☀ @s")
+	k.insertMention(a)
+	k.buf.InsertAtCursor("and @s")
+	k.insertMention(b)
+	if k.displayText() != "☀ @Sam 😄 and @Sam 😄 " || k.text() != "☀ @123 and @456 " {
+		t.Fatalf("visible %q outgoing %q", k.displayText(), k.text())
+	}
+	k.buf.Insert(k.buf.StartIter(), "hi ")
+	if k.text() != "hi ☀ @123 and @456 " {
+		t.Fatalf("shift: %q", k.text())
+	}
+	k.buf.Delete(k.buf.IterAtOffset(6), k.buf.IterAtOffset(7))
+	if k.text() != "hi ☀ @am 😄 and @456 " {
+		t.Fatalf("edited: %q", k.text())
+	}
+	k.chat = model.Chat{ID: "123@g.us", Kind: model.ChatGroup}
+	k.members.loaded = true
+	k.members.members = []view.Member{a, b}
+	k.setText("@456 and @123")
+	if k.displayText() != "@Sam 😄 and @Sam 😄" || k.text() != "@456 and @123" {
+		t.Fatalf("restored: %q outgoing %q", k.displayText(), k.text())
+	}
+	k.clear()
+	if len(k.mentions) != 0 {
+		t.Fatal("mentions leaked into next draft")
+	}
+}
+
+// A blocked refresh must not keep the picker waiting for the network.
+type slowMentionBackend struct {
+	*extBackend
+	release chan struct{}
+}
+
+func (b slowMentionBackend) CachedGroupMembers(context.Context, string) []model.Member {
+	return []model.Member{{JID: "100@s.whatsapp.net", Name: "Ari"}, {JID: "200@s.whatsapp.net", Name: "Arun"}}
+}
+func (b slowMentionBackend) GroupMembers(ctx context.Context, _ string) ([]model.Member, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-b.release:
+		return []model.Member{{JID: "200@s.whatsapp.net", Name: "Arun"}, {JID: "300@s.whatsapp.net", Name: "Arti"}}, nil
+	}
+}
+func TestMentionPickerDuringRefresh(t *testing.T) {
+	testUI(t)
+	p := newMainLoopPoster()
+	defer p.shutdown()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b := slowMentionBackend{newExtBackend(), make(chan struct{})}
+	k := newComposer(&Context{Ctx: ctx, Backend: b, Post: p.post, Now: time.Now, Dark: func() bool { return false }})
+	win := gtk.NewWindow()
+	win.SetChild(k.root)
+	win.SetDefaultSize(450, 90)
+	win.Present()
+	defer win.Destroy()
+	k.setChat(model.Chat{ID: "1@g.us", Kind: model.ChatGroup})
+	if !iterate(func() bool { return k.members.loaded && k.members.loading }) {
+		t.Fatal("no cached result on open")
+	}
+	k.buf.InsertAtCursor("Hey @ar")
+	if !k.popup.visible() || len(k.popup.members) != 2 {
+		t.Fatal("cached suggestions missing")
+	}
+	k.key(gdk.KEY_Down, 0)
+	close(b.release)
+	if !iterate(func() bool { return !k.members.loading }) {
+		t.Fatal("refresh did not complete")
+	}
+	if k.popup.members[1].Name != "Arti" || k.popup.selected() != 0 {
+		t.Fatal("fresh order/selection")
+	}
+	k.key(gdk.KEY_Return, 0)
+	if k.displayText() != "Hey @Arun " || k.text() != "Hey @200 " {
+		t.Fatalf("picked %q / %q", k.displayText(), k.text())
+	}
 }

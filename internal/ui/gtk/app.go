@@ -880,6 +880,16 @@ func (u *ui) loggedOut() {
 // sidebar row and the open chat's header follow.
 func (u *ui) groupUpdated(ev model.Event) {
 	id := ev.ChatID
+	if v := u.chatView; v != nil && v.input != nil && id != "" && v.input.chat.ID == id {
+		k := v.input
+		k.members.reset(id)
+		k.popup.hide()
+		if ev.Group == nil {
+			k.members.get(k)
+		} else if ev.Group.SelfIsMember {
+			k.members.show(k, mentionMembers(ev.Group.Members, u.c.host().SelfJID()))
+		}
+	}
 	var chat model.Chat
 	switch {
 	case ev.Chat != nil:

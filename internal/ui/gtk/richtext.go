@@ -143,64 +143,79 @@ func setRichText(label *gtk.Label, text string, spans []view.AttrSpan, st textSt
 	label.SetAttributes(newAttrList(spans, st))
 }
 
-// linkAt returns the link of the span holding byte index i, or "".
-func linkAt(spans []view.AttrSpan, i int) string {
+// A profile target is a WhatsApp identity, never a URL to open externally.
+type textTarget struct{ url, jid string }
+
+func targetAt(spans []view.AttrSpan, i int) textTarget {
 	for _, sp := range spans {
 		if i >= sp.Start && i < sp.End {
-			return sp.Link
+			if view.MentionUser(sp.Mention) != "" {
+				return textTarget{jid: sp.Mention}
+			}
+			return textTarget{url: sp.Link}
 		}
 	}
-	return ""
+	return textTarget{}
 }
 
-// linkUnder returns the link under widget coordinates (x, y) of label.
-func linkUnder(label *gtk.Label, spans []view.AttrSpan, x, y float64) string {
-	if len(spans) == 0 {
-		return ""
-	}
-	ox, oy := label.LayoutOffsets()
-	idx, _, inside := label.Layout().XYToIndex(int((x-float64(ox))*pango.SCALE), int((y-float64(oy))*pango.SCALE))
-	if !inside {
-		return ""
-	}
-	return linkAt(spans, idx)
+func linkAt(spans []view.AttrSpan, i int) string {
+	return targetAt(spans, i).url
 }
 
-// linkLabel makes links in a (selectable) label clickable: a primary click
-// on a link opens it with the desktop's URI handler (http/https only); any
-// other press is left to the label (text selection). The pointer turns into
-// a hand over links. spans returns the label's current spans.
-func linkLabel(label *gtk.Label, spans func() []view.AttrSpan) {
+// linkLabel leaves ordinary text selectable and activates only the target
+// under both the press and release. Rows may be recycled between events.
+func linkLabel(label *gtk.Label, spans func() []view.AttrSpan, profile func(string)) {
+	linkKeys(label, spans, profile)
+	under := func(x, y float64) textTarget {
+		current := spans()
+		if len(current) == 0 {
+			return textTarget{}
+		}
+		ox, oy := label.LayoutOffsets()
+		idx, _, inside := label.Layout().XYToIndex(int((x-float64(ox))*pango.SCALE), int((y-float64(oy))*pango.SCALE))
+		if !inside {
+			return textTarget{}
+		}
+		target := targetAt(current, idx)
+		if target.jid != "" && profile == nil {
+			return textTarget{}
+		}
+		return target
+	}
 	click := gtk.NewGestureClick()
 	click.SetButton(1)
 	// Capture phase: the press is claimed (taking it from the label's own
 	// selection gesture) only when it lands on a link.
 	click.SetPropagationPhase(gtk.PhaseCapture)
-	pressed := ""
+	var pressed textTarget
 	click.ConnectPressed(func(n int, x, y float64) {
-		pressed = ""
+		pressed = textTarget{}
 		if n != 1 {
 			return
 		}
-		if link := linkUnder(label, spans(), x, y); link != "" {
+		if link := under(x, y); link != (textTarget{}) {
 			pressed = link
 			click.SetState(gtk.EventSequenceClaimed)
 		}
 	})
 	click.ConnectReleased(func(n int, x, y float64) {
 		link := pressed
-		pressed = ""
-		if link == "" || linkUnder(label, spans(), x, y) != link {
+		pressed = textTarget{}
+		if link == (textTarget{}) || under(x, y) != link {
 			return
 		}
-		openLinkFn(link)
+		if link.jid != "" {
+			profile(link.jid)
+		} else {
+			openLinkFn(link.url)
+		}
 	})
 	label.AddController(click)
 
 	motion := gtk.NewEventControllerMotion()
 	over := false
 	motion.ConnectMotion(func(x, y float64) {
-		on := linkUnder(label, spans(), x, y) != ""
+		on := under(x, y) != (textTarget{})
 		if on == over {
 			return
 		}
@@ -236,7 +251,7 @@ const (
 
 // linkKeys installs the open-link action and the Enter key on label. spans
 // returns the label's current spans.
-func linkKeys(label *gtk.Label, spans func() []view.AttrSpan) {
+func linkKeys(label *gtk.Label, spans func() []view.AttrSpan, profile func(string)) {
 	act := gio.NewSimpleAction(linkAction, glib.NewVariantType("s"))
 	act.ConnectActivate(func(p *glib.Variant) {
 		if p != nil {
@@ -256,6 +271,10 @@ func linkKeys(label *gtk.Label, spans func() []view.AttrSpan) {
 			return false
 		}
 		start, _, _ := label.SelectionBounds()
+		if t := targetAt(spans(), charToByte(label.Text(), start)); t.jid != "" && profile != nil {
+			profile(t.jid)
+			return true
+		}
 		link := keyLink(label.Text(), spans(), start)
 		if link == "" {
 			return false

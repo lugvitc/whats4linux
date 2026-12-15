@@ -204,7 +204,7 @@ func TestAttachmentBatchCaptionsAndSend(t *testing.T) {
 	if !b.key(gdk.KEY_Return, 0) {
 		t.Fatal("Enter did not send attachments")
 	}
-	pumpUntil(t, "batch send", func() bool { return len(e.b.all()) == 2 && !b.sending })
+	pumpUntil(t, "batch send", func() bool { return len(e.b.all()) == 2 && b.closed && len(e.v.ctl.uploads) == 0 })
 	sends := e.b.all()
 	if sends[0].att.Path != first || sends[0].att.Caption != "first caption" ||
 		sends[1].att.Path != second || sends[1].att.Caption != "second caption" {
@@ -598,4 +598,88 @@ func gfiles(paths ...string) []*gio.File {
 		files = append(files, gio.NewFileForPath(p))
 	}
 	return files
+}
+
+func TestUploadBubbleProgressCancelAndQuote(t *testing.T) {
+	e := newAttachEnv(t, true, registerQuoteExtensions)
+	e.v.Open(chatA)
+	pumpUntil(t, "loaded", e.v.Loaded)
+	gate := make(chan struct{})
+	e.b.gate = gate
+	first := writeFile(t, t.TempDir(), "one.png", pngBytes(t, 32, 32))
+	rb := replyBarOf(e.h)
+	rb.set(chatA.ID, model.Quote{MessageID: "quoted", Text: "original"})
+	openAttachmentBatch(e.ctl(), chatA.ID, []stagedItem{imageItem(first, false), imageItem(first, false)})
+	b := attachmentBatchOf(e.h).cur
+	b.caption.SetText("first")
+	b.sendAll()
+	k := e.v.ctl
+	if !b.closed || e.v.input.held || rb.active() || len(k.uploads) != 2 {
+		t.Fatal("upload did not take ownership")
+	}
+	j := k.uploads[0]
+	if j.msg.Status != model.StatusPending || j.msg.Text != "first" || j.msg.Quote == nil {
+		t.Fatalf("bad pending row %+v", j.msg)
+	}
+	j.attempt.Progress(47)
+	var part *uploadPart
+	pumpUntil(t, "visible ring", func() bool {
+		for p := range j.bound {
+			part = p
+			return p.overlay.progress == 47 && p.overlay.busy.Visible() && p.overlay.ring.Visible()
+		}
+		return false
+	})
+	if !part.overlay.busy.Activate() {
+		t.Fatal("cancel button inactive")
+	}
+	pumpUntil(t, "cancel and advance", func() bool { return len(k.uploads) == 1 && len(e.b.all()) == 2 })
+	if k.uploads[0] == j || len(k.msgs) != 0 {
+		t.Fatal("cancel left a stored row")
+	}
+	for _, s := range e.b.all() {
+		if s.opts.QuotedID != "quoted" {
+			t.Fatal("lost quote")
+		}
+	}
+	close(gate)
+	pumpUntil(t, "finished", func() bool { return len(k.uploads) == 0 })
+}
+
+func TestUploadBubbleRetryAndHandoff(t *testing.T) {
+	e := newAttachEnv(t, true)
+	e.v.Open(chatA)
+	pumpUntil(t, "loaded", e.v.Loaded)
+	e.b.err = os.ErrInvalid
+	it := imageItem(writeFile(t, t.TempDir(), "failed.png", pngBytes(t, 12, 12)), false)
+	k := e.v.ctl
+	k.queueUploads(e.ctl(), []batchFile{{item: it}}, model.SendOptions{})
+	j := k.uploads[0]
+	pumpUntil(t, "retryable", func() bool { return j.msg.Status == model.StatusFailed })
+	gate := make(chan struct{})
+	e.b.recSender.mu.Lock()
+	e.b.gate = gate
+	e.b.err = nil
+	e.b.recSender.mu.Unlock()
+	j.retry()
+	j.retry()
+	a := j.attempt
+	if !a.BeginSend("real-id") {
+		t.Fatal("handoff rejected")
+	}
+	pumpUntil(t, "delivery handoff", func() bool { return j.remoteID == "real-id" })
+	j.stop()
+	if len(k.uploads) != 1 {
+		t.Fatal("cancel after send")
+	}
+	m := model.Message{ID: "real-id", ChatID: chatA.ID, FromMe: true, Status: model.StatusPending}
+	k.apply(model.Event{Type: model.EventNewMessage, ChatID: chatA.ID, Message: &m})
+	if len(k.withUploads()) != 1 {
+		t.Fatal("pending echo duplicated")
+	}
+	close(gate)
+	pumpUntil(t, "ack", func() bool { return len(k.uploads) == 0 })
+	if len(e.b.all()) != 2 {
+		t.Fatal("duplicate retry")
+	}
 }

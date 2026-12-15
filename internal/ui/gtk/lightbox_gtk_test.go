@@ -1009,3 +1009,21 @@ func TestLightboxDropsFullTextures(t *testing.T) {
 	}
 	pumpUntil(t, "full-size pixels freed", func() bool { return livePictureBuffers() == before })
 }
+
+func TestLightboxCancelDownloadFromSpinner(t *testing.T) {
+	testUI(t)
+	registerLightboxForTest(t)
+	fb := m4Fake(t, 2*time.Second)
+	h := mediaContext(fb).host()
+	msg := m4Message(t, fb, fake.M4GroupID, fake.M4MsgRemote)
+	lb := testLightbox(t, h, fake.M4GroupID, msg)
+	defer lb.close()
+	pumpUntil(t, "cancel button", func() bool { return lb.fetching && lb.transfer.busy.Visible() })
+	if !lb.transfer.ring.Visible() || !lb.transfer.busy.Activate() {
+		t.Fatal("missing transfer control")
+	}
+	pumpUntil(t, "cancelled", func() bool { return !lb.fetching && lb.retry.Visible() && lb.status.Visible() })
+	if lb.full || mediaDownloadsFor(h).Downloading(fake.M4GroupID, msg.ID) {
+		t.Fatal("download continued")
+	}
+}

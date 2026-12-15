@@ -69,3 +69,8 @@ type MessageActions interface {
 type LinkPreviewer interface {
 	LinkPreviewImagePath(ctx context.Context, chatID, messageID string) (string, error)
 }
+
+// MessageRetrier resubmits one failed outgoing row with its original ID.
+type MessageRetrier interface {
+	RetryMessage(ctx context.Context, chatID, messageID string) error
+}

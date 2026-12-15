@@ -487,7 +487,7 @@ func summaryMime(s store.MediaSummary) string {
 // the message's file name, used when the row has none. Pure.
 func baseMedia(s store.MediaSummary, fileName string) model.Media {
 	md := model.Media{
-		Mime: summaryMime(s), Width: max(s.Width, 0), Height: max(s.Height, 0), Size: s.FileLength,
+		AlbumID: s.AlbumID, Mime: summaryMime(s), Width: max(s.Width, 0), Height: max(s.Height, 0), Size: s.FileLength,
 		Duration: time.Duration(s.Seconds) * time.Second, FileName: s.FileName,
 		GIF: s.GifPlayback, Voice: s.PTT, VideoNote: s.PTV, State: model.MediaRemote,
 	}

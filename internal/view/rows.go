@@ -21,6 +21,7 @@ type Row struct {
 	Key                       string // "d_YYYY-MM-DD" or "m_<id>"
 	Label                     string // separator label
 	Msg                       *model.Message
+	Album                     []model.Message // all displayed children, including Msg
 	FirstInGroup, LastInGroup bool
 }
 

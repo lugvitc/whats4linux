@@ -1,0 +1,117 @@
+//go:build !race
+
+package gtkui
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
+)
+
+func TestAlbumGrid(t *testing.T) {
+	testUI(t)
+	registerMediaForTest(t)
+	c := mediaContext(&stubBackend{})
+	w := newTimelineRow(c)
+	var msgs []model.Message
+	for i, name := range []string{"still.webp", "progressive.jpg", "alpha.png"} {
+		m := readyImage(name, absTestdata(t, name), 680, 460)
+		m.Media.AlbumID = "parent"
+		m.FromMe = true
+		m.At = time.Now()
+		m.Status = model.StatusSent
+		if i == 2 {
+			m.Text = "test"
+		}
+		msgs = append(msgs, m)
+	}
+	row := view.AlbumRows(view.BuildRows(msgs, time.Now()))[1]
+	w.bind(row, false)
+	win := showInWindow(t, w.root)
+	win.SetDefaultSize(650, 490)
+	a := w.parts.slots[SlotContent].parts["media.album"].(*albumPart)
+	if len(a.tiles) != 3 || w.text.Text() != "test" {
+		t.Fatalf("album: %d, caption %q", len(a.tiles), w.text.Text())
+	}
+	pumpUntil(t, "all album tiles", func() bool {
+		for _, tile := range a.tiles {
+			p := tile.(*mediaPart)
+			if p.shown == nil || !p.root.Mapped() {
+				return false
+			}
+		}
+		return true
+	})
+	for i, tile := range a.tiles {
+		root := gtk.BaseWidget(tile.Root())
+		x, y, ok := pointIn(root, w.bubble, float64(root.Width())/2, float64(root.Height())/2)
+		m := w.albumItemAt(x, y)
+		if !ok || m == nil || m.ID != msgs[i].ID {
+			t.Fatalf("wrong target for tile %d", i)
+		}
+	}
+	changed := msgs[2]
+	changed.Status = model.StatusRead
+	msgs[2] = changed
+	if timelineRowEqual(row, view.AlbumRows(view.BuildRows(msgs, time.Now()))[1]) {
+		t.Fatal("child update missed")
+	}
+	first := a.tiles[0].(*mediaPart)
+	gen := first.gen
+	msgs[0].Status = model.StatusRead
+	w.bind(view.AlbumRows(view.BuildRows(msgs, time.Now()))[1], false)
+	if w.status != model.StatusSent {
+		t.Fatal("album marked read while one item is still sent")
+	}
+	msgs[1].Status = model.StatusRead
+	w.bind(view.AlbumRows(view.BuildRows(msgs, time.Now()))[1], false)
+	if w.status != model.StatusRead || a.tiles[0] != first || first.gen != gen {
+		t.Fatal("receipt update missed or caused a reload")
+	}
+	w.bind(msgRow(msgs[0]), false)
+	if len(a.tiles) != 0 || a.root.Visible() {
+		t.Fatal("album tiles survived row recycling")
+	}
+}
+
+type testAlbumSender struct {
+	*attachBackend
+	sent chan []model.AlbumItem
+}
+
+func (s *testAlbumSender) SendAlbum(_ context.Context, _ string, items []model.AlbumItem, _ model.SendOptions) []model.AlbumResult {
+	s.sent <- items
+	out := make([]model.AlbumResult, len(items))
+	for i, it := range items {
+		id := it.Attachment.Path
+		if model.UploadFrom(it.Context).BeginSend(id) {
+			out[i].Message.ID = id
+		}
+	}
+	return out
+}
+
+func TestAlbumQueue(t *testing.T) {
+	e := newAttachEnv(t, true)
+	sender := &testAlbumSender{e.b, make(chan []model.AlbumItem, 2)}
+	e.ctl().deps.service = func() model.MediaService { return sender }
+	e.v.Open(chatA)
+	pumpUntil(t, "loaded", e.v.Loaded)
+	files := []batchFile{{item: imageItem("one", false)}, {item: imageItem("two", false), caption: "two"}}
+	e.v.ctl.queueUploads(e.ctl(), files, model.SendOptions{})
+	e.v.ctl.queueUploads(e.ctl(), files, model.SendOptions{})
+	pumpUntil(t, "two batches", func() bool { return len(e.v.ctl.uploads) == 0 })
+	if len(sender.sent) != 2 {
+		t.Fatal("separate batches combined")
+	}
+	for range 2 {
+		items := <-sender.sent
+		if len(items) != 2 || items[0].Attachment.Path != "one" || items[1].Attachment.Caption != "two" {
+			t.Fatalf("bad batch %#v", items)
+		}
+	}
+}

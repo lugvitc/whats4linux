@@ -77,15 +77,17 @@ func doubleClickAction(all []MessageAction, a MessageActionCtx) (MessageAction, 
 // click and the menu keys open only the message menu. Rows get one only
 // when message actions are registered.
 type rowMenu struct {
-	host    *Host
-	actions []MessageAction
-	ctx     func() (MessageActionCtx, bool) // the bound message
-	bubble  *gtk.Box
-	row     gtk.Widgetter
-	chevron *gtk.Button
-	right   *gtk.GestureClick // secondary click on the bubble
-	popover *gtk.Popover
-	shown   bool // open was called and close not since
+	albumItemAt func(x, y float64) *model.Message
+	child       *model.Message
+	host        *Host
+	actions     []MessageAction
+	ctx         func() (MessageActionCtx, bool) // the bound message
+	bubble      *gtk.Box
+	row         gtk.Widgetter
+	chevron     *gtk.Button
+	right       *gtk.GestureClick // secondary click on the bubble
+	popover     *gtk.Popover
+	shown       bool // open was called and close not since
 }
 
 func newRowMenu(h *Host, reg *extensionRegistry, ctx func() (MessageActionCtx, bool)) *rowMenu {
@@ -233,6 +235,10 @@ func (m *rowMenu) run(id string) {
 // right corner). It reports whether a menu opened (no visible action:
 // none).
 func (m *rowMenu) open(at *gdk.Rectangle) bool {
+	m.child = nil
+	if at != nil && m.albumItemAt != nil {
+		m.child = m.albumItemAt(float64(at.X()), float64(at.Y()))
+	}
 	a, ok := m.message()
 	if !ok {
 		return false
@@ -295,6 +301,7 @@ func (m *rowMenu) detach() {
 		return
 	}
 	m.close()
+	m.albumItemAt = nil
 	m.ctx, m.bubble, m.row, m.chevron, m.right, m.popover = nil, nil, nil, nil, nil, nil
 }
 
@@ -303,12 +310,19 @@ func (m *rowMenu) message() (MessageActionCtx, bool) {
 	if m.ctx == nil {
 		return MessageActionCtx{}, false
 	}
-	return m.ctx()
+	a, ok := m.ctx()
+	if ok && m.child != nil {
+		a.Msg = *m.child
+	}
+	return a, ok
 }
 
 // close pops the menu down (row rebound or recycled) and drops a pending
 // retry of a refused open: its entries were built for the old message.
 func (m *rowMenu) close() {
+	if m != nil {
+		m.child = nil
+	}
 	if m != nil && m.popover != nil {
 		m.shown = false
 		cancelPopoverRetry(m.popover)

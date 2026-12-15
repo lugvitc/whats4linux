@@ -417,10 +417,10 @@ func TestMenuRegistrations(t *testing.T) {
 			t.Errorf("%s: no icon or label", a.ID)
 		}
 	}
-	if strings.Join(ids, ",") != "copy,info,delete" {
+	if strings.Join(ids, ",") != "message.retry,copy,info,delete" {
 		t.Fatalf("actions %v", ids)
 	}
-	if !extensions.msgActions[2].Danger || extensions.msgActions[0].Danger {
+	if !extensions.msgActions[3].Danger || extensions.msgActions[0].Danger || extensions.msgActions[1].Danger {
 		t.Fatal("danger flags")
 	}
 	for _, name := range []string{"m3-menu", "m3-delete", "m3-msginfo", "m3-msginfo-direct"} {

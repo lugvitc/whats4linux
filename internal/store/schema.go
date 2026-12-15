@@ -2,7 +2,7 @@ package store
 
 // schemaVersion is stored in PRAGMA user_version. Open refuses databases
 // written by a newer schema and upgrades older ones with migrations.
-const schemaVersion = 7
+const schemaVersion = 8
 
 // schemaSQL is the version 1 data.db schema. Message-scoped auxiliary tables
 // keep the columns of their predecessors in internal/query, re-keyed on
@@ -222,4 +222,6 @@ CREATE TABLE business_cards (
   FOREIGN KEY (chat_jid, message_id) REFERENCES messages(chat_jid, id)
     ON DELETE CASCADE ON UPDATE CASCADE
 ) WITHOUT ROWID;`,
+	// 8: preserve the parent message ID of WhatsApp album items.
+	`ALTER TABLE message_media ADD COLUMN album_id TEXT;`,
 }

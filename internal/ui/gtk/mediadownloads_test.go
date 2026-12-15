@@ -942,3 +942,25 @@ func TestLoaderDropChat(t *testing.T) {
 		t.Fatal("returning to the chat did not reload the texture")
 	}
 }
+
+func TestExplicitDownloadStopSurvivesRebind(t *testing.T) {
+	svc := newRecMedia()
+	d, q, timers, _, _ := newTestDownloads(svc)
+	svc.setGate(make(chan struct{}))
+	d.Start("chat", "file")
+	d.Cancel("chat", "file")
+	q.run(t)
+	d.Auto("chat", "file")
+	var cancelled bool
+	d.AutoFetch("chat", "file", func(_ model.Media, err error) { cancelled = errors.Is(err, context.Canceled) })
+	timers.fire()
+	if n, _ := svc.counts(); n != 1 || !cancelled || d.Downloading("chat", "file") {
+		t.Fatal("cancelled download restarted after bind")
+	}
+	svc.setGate(nil)
+	d.Start("chat", "file")
+	q.run(t)
+	if n, _ := svc.counts(); n != 2 {
+		t.Fatal("explicit download should resume")
+	}
+}

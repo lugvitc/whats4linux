@@ -50,20 +50,31 @@ func (b *Backend) SendMedia(ctx context.Context, chatID string, att model.Attach
 	if chat.Server == types.NewsletterServer {
 		return model.Message{}, fmt.Errorf("backend: media in channels: %w", model.ErrUnsupported)
 	}
+	msg, data, mime, err := b.uploadMessage(ctx, client, chat, att, opts, false)
+	if err != nil {
+		return model.Message{}, err
+	}
+	return b.sendAndStore(ctx, client, chat, msg, data, mime)
+}
+
+func (b *Backend) uploadMessage(ctx context.Context, client waClient, chat types.JID, att model.Attachment, opts model.SendOptions, album bool) (*waE2E.Message, []byte, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, "", err
+	}
 	caption := att.Caption
 	if !captionKind(att.Kind) || strings.TrimSpace(caption) == "" {
 		caption = ""
 	}
 	if len(caption) > maxTextBytes {
-		return model.Message{}, invalidf("caption too long (%d bytes, max %d)", len(caption), maxTextBytes)
+		return nil, nil, "", invalidf("caption too long (%d bytes, max %d)", len(caption), maxTextBytes)
 	}
 	ci, err := b.quotedContext(ctx, chat, opts.QuotedID)
 	if err != nil {
-		return model.Message{}, err
+		return nil, nil, "", err
 	}
-	p, err := prepareUpload(att)
+	p, err := prepareUploadContext(ctx, att)
 	if err != nil {
-		return model.Message{}, err
+		return nil, nil, "", err
 	}
 	defer p.close()
 	if mentions := mentionJIDs(caption); len(mentions) > 0 {
@@ -73,17 +84,32 @@ func (b *Backend) SendMedia(ctx context.Context, chatID string, att model.Attach
 		ci.MentionedJID = mentions
 	}
 	if err := ctx.Err(); err != nil {
-		return model.Message{}, err
+		return nil, nil, "", err
 	}
 	if err := b.writeRefused(ctx, client, chat); err != nil {
-		return model.Message{}, err // before the upload
+		return nil, nil, "", err // before the upload
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, "", err
+	}
+	if hook := model.UploadFrom(ctx); hook != nil && len(p.Thumb) > 0 {
+		hook.Preview(p.Thumb)
 	}
 	up, imageData, err := b.uploadAttachment(ctx, client, &p)
 	if err != nil {
-		return model.Message{}, fmt.Errorf("backend: upload: %w", err)
+		return nil, nil, "", fmt.Errorf("backend: upload: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, "", err
 	}
 	msg := buildMediaMessage(p, up, caption, ci, att)
-	return b.sendAndStore(ctx, client, chat, msg, imageData, p.Mime)
+	// Album staging must not retain the full contents of every photo.
+	if album && len(imageData) > 0 {
+		sum := sha256.Sum256(imageData)
+		b.cacheUploaded(up, &p, sum[:], func(w io.Writer) error { _, err := w.Write(imageData); return err })
+		imageData = nil
+	}
+	return msg, imageData, p.Mime, nil
 }
 
 // uploadAttachment uploads p and places the plaintext in the media cache.
@@ -145,7 +171,7 @@ func (b *Backend) uploadStream(ctx context.Context, ru readerUploader, p *prepar
 	if enc != nil {
 		tmp = enc
 	}
-	up, err := ru.UploadReader(ctx, io.TeeReader(p.reader(), plain), tmp, mt)
+	up, err := ru.UploadReader(ctx, io.TeeReader(cancelReader{ctx, p.reader()}, plain), tmp, mt)
 	if err != nil {
 		return up, err
 	}

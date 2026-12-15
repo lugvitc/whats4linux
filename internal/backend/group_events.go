@@ -102,6 +102,9 @@ func (b *Backend) onGroupInfo(s *session, v *events.GroupInfo) {
 		info := b.markGroupLeft(s, id)
 		ev.Group = &info
 	} else {
+		if len(v.Join) > 0 || len(v.Leave) > 0 {
+			b.forgetSuggestions(s, id)
+		}
 		cache.invalidate(id)
 	}
 	b.publish(ev)
@@ -127,6 +130,7 @@ func (b *Backend) onJoinedGroup(s *session, v *events.JoinedGroup) {
 	info.JID = id
 	info.SelfIsMember = true // we just joined, even if the list omits us
 	b.cacheGroup(adminsOf(s), id, &v.GroupInfo, info)
+	rosterCacheOf(s).put(id, rosterOf(&v.GroupInfo, info, b.clock()))
 	b.publish(model.Event{Type: model.EventGroupUpdate, ChatID: id, Group: &info})
 	b.publish(model.Event{Type: model.EventChatListRefresh})
 }

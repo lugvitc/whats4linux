@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -195,10 +196,10 @@ func TestPrepareUpload(t *testing.T) {
 			t.Fatalf("big: data=%v size=%d mime=%s", p.data != nil, p.Size, p.Mime)
 		}
 	})
-	t.Run("large image has no thumbnail", func(t *testing.T) {
+	t.Run("streamed image includes a thumbnail", func(t *testing.T) {
 		big := sizedFile(t, dir, "big.png", encodePNG(t, image.NewRGBA(image.Rect(0, 0, 8, 4))), streamUploadThreshold+10)
 		p := mustPrepare(t, model.Attachment{Kind: model.KindImage, Path: big})
-		if p.Thumb != nil || p.Width != 8 || p.data != nil {
+		if len(p.Thumb) == 0 || p.Width != 8 || p.data != nil {
 			t.Fatalf("big image: %+v", p)
 		}
 	})
@@ -496,4 +497,35 @@ func TestOpenUploadSeams(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+func TestUploadPreviewHighResolutionJPEG(t *testing.T) {
+	// Just over the ordinary 16 MP decoder limit. The scaled JPEG path
+	// should still produce a bounded preview with the right aspect ratio.
+	img := image.NewGray(image.Rect(0, 0, 6000, 3000))
+	p := mustPrepare(t, model.Attachment{Kind: model.KindImage, Path: upFile(t, t.TempDir(), "large.jpg", encodeJPEG(t, img))})
+	m := buildMediaMessage(p, whatsmeow.UploadResponse{}, "", nil, model.Attachment{})
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(m.GetImageMessage().GetJPEGThumbnail()))
+	if err != nil || cfg.Width != 80 || cfg.Height != 40 {
+		t.Fatalf("large JPEG preview %v %v", cfg, err)
+	}
+}
+
+func TestUploadVideoPoster(t *testing.T) {
+	bin, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("optional video thumbnailer is not installed")
+	}
+	path := filepath.Join(t.TempDir(), "clip.mp4")
+	cmd := exec.Command(bin, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "color=blue:s=480x270", "-frames:v", "1", "-c:v", "mpeg4", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("no synthetic video encoder: %v %s", err, out)
+	}
+	p := mustPrepare(t, model.Attachment{Kind: model.KindVideo, Path: path})
+	m := buildMediaMessage(p, whatsmeow.UploadResponse{}, "", nil, model.Attachment{GIF: true})
+	v := m.GetVideoMessage()
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(v.GetJPEGThumbnail()))
+	if err != nil || !v.GetGifPlayback() || cfg.Width != 71 || cfg.Height != 40 {
+		t.Fatalf("video preview %v %v", cfg, err)
+	}
 }

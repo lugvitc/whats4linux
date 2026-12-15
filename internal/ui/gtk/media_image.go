@@ -23,6 +23,7 @@ func init() { registerImagePart() }
 // registerImagePart registers the image bubble part (init; tests call it
 // after isolateExtensions).
 func registerImagePart() {
+	registerBubblePart(BubblePartSpec{ID: "media.album", Slot: SlotContent, Kinds: []model.MessageKind{kindAlbum}, New: newAlbumPart})
 	registerBubblePart(BubblePartSpec{
 		ID: "media.image", Slot: SlotContent, Kinds: []model.MessageKind{model.KindImage},
 		Caption: CaptionBelow, New: newImagePart,
@@ -150,6 +151,9 @@ func (p *mediaPart) Bind(b BubbleBinding) bool {
 		p.chat.ID = b.Msg.ChatID
 	}
 	p.boxW, p.boxH = view.MediaBox(p.kind, md.GIF, md.Width, md.Height)
+	if b.tileW > 0 {
+		p.boxW, p.boxH = b.tileW, b.tileH
+	}
 	p.frame.SetSizeRequest(p.boxW, p.boxH) // the row keeps its height when pixels arrive
 	p.ov.Set(view.MediaOverlayOf(md))
 	if p.corner != nil {

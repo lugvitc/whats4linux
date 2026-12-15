@@ -224,7 +224,10 @@ func cmpChain(cs ...int) int {
 // memberName returns the Name (blank when only a number or JID is known)
 // and Phone of a member's canonical JID from the local contact store.
 func (b *Backend) memberName(j types.JID) model.Member {
-	c := b.contactFor(j)
+	return contactMember(b.contactFor(j))
+}
+
+func contactMember(c Contact) model.Member {
 	n := c.DisplayName()
 	if n == c.Phone || n == c.JID {
 		n = ""

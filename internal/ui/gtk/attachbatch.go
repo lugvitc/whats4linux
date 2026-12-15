@@ -3,13 +3,11 @@ package gtkui
 import (
 	"context"
 	"fmt"
-	"log"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/lugvitc/whats4linux/internal/i18n"
-	"github.com/lugvitc/whats4linux/internal/model"
 )
 
 // The batch editor owns a draft while its full-page preview is open.
@@ -29,10 +27,10 @@ func attachmentBatchOf(h *Host) *attachmentBatchSlot {
 
 type attachmentBatch struct {
 	ctl      *attachCtl
+	reply    *quoteView
 	chatID   string
 	files    []batchFile
 	selected int
-	sending  bool
 	closed   bool
 	asking   bool
 	root     *gtk.Box
@@ -42,7 +40,6 @@ type attachmentBatch struct {
 	send     *gtk.Button
 	sendWrap *gtk.Overlay
 	count    *gtk.Label
-	busy     *gtk.Spinner
 	cancel   []func()
 	keys     *gtk.EventControllerKey
 	keyOwner *gtk.Widget
@@ -54,13 +51,11 @@ func openAttachmentBatch(c *attachCtl, chatID string, items []stagedItem) {
 	}
 	slot := attachmentBatchOf(c.h)
 	if b := slot.cur; b != nil && !b.closed && b.chatID == chatID {
-		if !b.sending {
-			for _, it := range items {
-				b.files = append(b.files, batchFile{item: it})
-			}
-			b.selected = len(b.files) - len(items)
-			b.render()
+		for _, it := range items {
+			b.files = append(b.files, batchFile{item: it})
 		}
+		b.selected = len(b.files) - len(items)
+		b.render()
 		return
 	}
 	b := &attachmentBatch{ctl: c, chatID: chatID}
@@ -116,6 +111,12 @@ func (b *attachmentBatch) build() {
 	label.SetHExpand(true)
 	header.Append(label)
 	b.root.Append(header)
+	if rb := replyBarOf(b.ctl.h); rb != nil && rb.active() {
+		q := newQuoteView(b.ctl.h)
+		q.show(rb.quote, b.ctl.h.Context().Dark != nil && b.ctl.h.Context().Dark())
+		b.root.Append(q.box)
+		b.reply = q
+	}
 	b.preview = gtk.NewBox(gtk.OrientationVertical, 8)
 	b.preview.AddCSSClass("attach-batch-preview")
 	b.preview.SetHExpand(true)
@@ -127,7 +128,7 @@ func (b *attachmentBatch) build() {
 	b.caption.SetHAlign(gtk.AlignCenter)
 	b.caption.SetWidthChars(50)
 	b.caption.ConnectChanged(func() {
-		if !b.closed && !b.sending && b.selected < len(b.files) {
+		if !b.closed && b.selected < len(b.files) {
 			b.files[b.selected].caption = b.caption.Text()
 		}
 	})
@@ -142,8 +143,6 @@ func (b *attachmentBatch) build() {
 	b.strip.SetHAlign(gtk.AlignCenter)
 	stripScroll.SetChild(b.strip)
 	footer.Append(stripScroll)
-	b.busy = gtk.NewSpinner()
-	footer.Append(b.busy)
 	b.send = b.ctl.h.chat.input.borrowSend(b.sendAll)
 	b.send.SetTooltipText(i18n.T("Send attachments"))
 	sendWrap := gtk.NewOverlay()
@@ -222,9 +221,7 @@ func (b *attachmentBatch) render() {
 	}
 	b.caption.SetText(b.files[b.selected].caption)
 	b.caption.SetVisible(!captionless(it.Att.Kind))
-	b.caption.SetSensitive(!b.sending)
-	b.send.SetSensitive(!b.sending)
-	b.busy.SetSpinning(b.sending)
+	b.send.SetSensitive(true)
 	b.count.SetText(fmt.Sprintf("%d", len(b.files)))
 	for i, file := range b.files {
 		index := i
@@ -236,7 +233,6 @@ func (b *attachmentBatch) render() {
 			button.AddCSSClass("selected")
 		}
 		button.SetTooltipText(file.item.Name)
-		button.SetSensitive(!b.sending)
 		button.ConnectClicked(func() { b.selected = index; b.render() })
 		if pictureKind(file.item.Att.Kind) {
 			pic := gtk.NewPicture()
@@ -257,7 +253,6 @@ func (b *attachmentBatch) render() {
 		remove.SetHAlign(gtk.AlignEnd)
 		remove.SetVAlign(gtk.AlignStart)
 		remove.SetTooltipText(i18n.T("Remove file"))
-		remove.SetSensitive(!b.sending)
 		remove.ConnectClicked(func() { b.removeAt(index) })
 		wrap.AddOverlay(remove)
 		b.strip.Append(wrap)
@@ -265,7 +260,6 @@ func (b *attachmentBatch) render() {
 	add := gtk.NewButtonWithLabel("+")
 	add.AddCSSClass("attach-batch-tile")
 	add.SetTooltipText(i18n.T("Add files"))
-	add.SetSensitive(!b.sending)
 	add.ConnectClicked(func() {
 		attachChooseFile(b.ctl.h, true, func(files []*gio.File) {
 			if len(files) > 0 && !b.closed {
@@ -277,7 +271,7 @@ func (b *attachmentBatch) render() {
 }
 
 func (b *attachmentBatch) removeAt(index int) {
-	if b.sending || len(b.files) == 0 {
+	if b.closed || len(b.files) == 0 {
 		return
 	}
 	if index < 0 || index >= len(b.files) {
@@ -296,7 +290,7 @@ func (b *attachmentBatch) removeAt(index int) {
 }
 
 func (b *attachmentBatch) sendAll() {
-	if b.sending || len(b.files) == 0 {
+	if b.closed || len(b.files) == 0 {
 		return
 	}
 	for _, f := range b.files {
@@ -305,58 +299,27 @@ func (b *attachmentBatch) sendAll() {
 			return
 		}
 	}
-	svc := b.ctl.service()
-	if svc == nil {
+	v := b.ctl.h.chat
+	if v == nil || v.ctl.chatID() != b.chatID || b.ctl.service() == nil {
 		return
 	}
-	files := append([]batchFile(nil), b.files...)
-	ctx := b.ctl.deps.ctx()
-	b.sending = true
-	b.render()
-	b.ctl.deps.run(func() {
-		sent := 0
-		var failure error
-		for _, f := range files {
-			att := f.item.Att
-			if !captionless(att.Kind) {
-				att.Caption = f.caption
-			}
-			msg, err := svc.SendMedia(ctx, b.chatID, att, model.SendOptions{})
-			if err != nil && msg.ID == "" {
-				failure = err
-				break
-			}
-			if err != nil {
-				log.Printf("attach %s: send: %v", b.chatID, err)
-			}
-			sent++
+	opts := v.sendOptionsOf(b.chatID)
+	files := b.files
+	b.files = nil // transfer ownership, including pasted temp files
+	b.close()
+	v.ctl.queueUploads(b.ctl, files, opts)
+	if !opts.IsZero() {
+		for _, source := range v.input.acc.sources {
+			source.Sent(b.chatID)
 		}
-		b.ctl.deps.post(func() { b.sent(sent, failure) })
-	})
-}
-
-func (b *attachmentBatch) sent(sent int, failure error) {
-	for _, file := range b.files[:sent] {
-		b.ctl.drop(tempOf(file.item))
 	}
-	b.files = b.files[sent:]
-	b.sending = false
-	if failure != nil && !b.closed {
-		b.ctl.deps.toast(sendMediaErrorText(failure))
-	}
-	if b.closed {
-		b.release()
-		return
-	}
-	if len(b.files) == 0 {
-		b.close()
-		return
-	}
-	b.selected = 0
-	b.render()
 }
 
 func (b *attachmentBatch) closedByHost() {
+	if b.reply != nil {
+		b.reply.dropThumb()
+		b.reply = nil
+	}
 	if b.keyOwner != nil && b.keys != nil {
 		b.keyOwner.RemoveController(b.keys)
 		b.keyOwner, b.keys = nil, nil
@@ -374,9 +337,7 @@ func (b *attachmentBatch) closedByHost() {
 	if attachmentBatchOf(b.ctl.h).cur == b {
 		attachmentBatchOf(b.ctl.h).cur = nil
 	}
-	if !b.sending {
-		b.release()
-	}
+	b.release()
 }
 
 func (b *attachmentBatch) close() {

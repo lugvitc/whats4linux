@@ -94,6 +94,8 @@ Prerequisites:
   `libjpeg-dev`, Fedora `libjpeg-turbo-devel`, Arch `libjpeg-turbo`): photos
   are decoded at display size with libjpeg's DCT scaling (GTK already links
   the library at run time);
+- Optional FFmpeg with the `fd` protocol on `PATH` for outgoing video thumbnails
+  and very large non-JPEG image previews. Sending works without FFmpeg.
 - the GTK 3 and Ayatana AppIndicator development files for the tray helper
   (`whats4linux_tray`): Debian/Ubuntu `libgtk-3-dev libayatana-appindicator3-dev`,
   Fedora `gtk3-devel libayatana-appindicator-gtk3-devel`, Arch `gtk3
