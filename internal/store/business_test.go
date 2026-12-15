@@ -33,8 +33,8 @@ func checkV7(t *testing.T, db *sql.DB) {
 	if c := columns(t, db, "message_media"); c["ptv"] != "INTEGER" {
 		t.Fatalf("message_media lacks ptv: %v", c)
 	}
-	if v := userVersion(t, db); v != 7 || schemaVersion != 7 {
-		t.Fatalf("user_version = %d (schemaVersion %d), want 7", v, schemaVersion)
+	if v := userVersion(t, db); v != schemaVersion {
+		t.Fatalf("user_version = %d, want %d", v, schemaVersion)
 	}
 }
 
@@ -149,11 +149,11 @@ func TestMigrateV7StrayTableFails(t *testing.T) {
 	}
 }
 
-func TestMigrateRefusesV8(t *testing.T) {
+func TestMigrateRefusesV9(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.db")
 	v6Fixture(t, path)
 	raw := openRaw(t, path)
-	if _, err := raw.Exec(`PRAGMA user_version = 8`); err != nil {
+	if _, err := raw.Exec(`PRAGMA user_version = 9`); err != nil {
 		t.Fatal(err)
 	}
 	_ = raw.Close()

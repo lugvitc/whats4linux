@@ -126,6 +126,15 @@ func (s *Store) SaveMessage(m model.Message) error {
 // (model.Message.Seq): a new one for a first insert, the stored one for a
 // re-save (m.Seq is ignored; the sequence never changes).
 func (s *Store) SaveMessageSeq(m model.Message) (int64, error) {
+	return s.saveMessageSeq(m, nil)
+}
+
+// SaveMessageSeqWithMedia stores a message and its download details together.
+func (s *Store) SaveMessageSeqWithMedia(m model.Message, media Media) (int64, error) {
+	return s.saveMessageSeq(m, &media)
+}
+
+func (s *Store) saveMessageSeq(m model.Message, media *Media) (int64, error) {
 	if err := validKey(m.ChatID, m.ID); err != nil {
 		return 0, err
 	}
@@ -183,7 +192,13 @@ func (s *Store) SaveMessageSeq(m model.Message) (int64, error) {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return nil // already deleted: keep it that way
 		}
-		return replaceEntities(tx, m.ChatID, m.ID, text, ents)
+		if err := replaceEntities(tx, m.ChatID, m.ID, text, ents); err != nil {
+			return err
+		}
+		if media != nil {
+			return saveMediaTx(tx, m.ChatID, m.ID, *media)
+		}
+		return nil
 	})
 	if err != nil {
 		return 0, err

@@ -44,7 +44,12 @@ func (s *Store) SaveMedia(chatJID, id string, m Media) error {
 		if err := requireMessage(tx, chatJID, id); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO message_media (chat_jid, message_id, type, url, mimetype,
+		return saveMediaTx(tx, chatJID, id, m)
+	})
+}
+
+func saveMediaTx(tx *sql.Tx, chatJID, id string, m Media) error {
+	_, err := tx.Exec(`INSERT INTO message_media (chat_jid, message_id, type, url, mimetype,
 			direct_path, media_key, file_sha256, file_enc_sha256, width, height, file_name,
 			gif_playback, thumbnail, file_length, seconds, ptt, media_key_timestamp, ptv)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -57,12 +62,11 @@ func (s *Store) SaveMedia(chatJID, id string, m Media) error {
 			  seconds = excluded.seconds, ptt = excluded.ptt, ptv = excluded.ptv,
 			  media_key_timestamp = excluded.media_key_timestamp,
 			  thumbnail = COALESCE(excluded.thumbnail, message_media.thumbnail)`,
-			chatJID, id, m.Type, nullString(m.URL), nullString(m.Mimetype), nullString(m.DirectPath),
-			nullBytes(m.MediaKey), nullBytes(m.FileSHA256), nullBytes(m.FileEncSHA256),
-			m.Width, m.Height, nullString(m.FileName), boolInt(m.GifPlayback), nullBytes(m.Thumbnail),
-			nullPositive(m.FileLength), nullPositive(int64(m.Seconds)), boolInt(m.PTT), nullPositive(m.MediaKeyTimestamp), boolInt(m.PTV))
-		return err
-	})
+		chatJID, id, m.Type, nullString(m.URL), nullString(m.Mimetype), nullString(m.DirectPath),
+		nullBytes(m.MediaKey), nullBytes(m.FileSHA256), nullBytes(m.FileEncSHA256),
+		m.Width, m.Height, nullString(m.FileName), boolInt(m.GifPlayback), nullBytes(m.Thumbnail),
+		nullPositive(m.FileLength), nullPositive(int64(m.Seconds)), boolInt(m.PTT), nullPositive(m.MediaKeyTimestamp), boolInt(m.PTV))
+	return err
 }
 
 // Media returns the media row of message (chatJID, id), or ErrNotFound.

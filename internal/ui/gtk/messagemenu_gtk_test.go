@@ -230,6 +230,16 @@ func TestDeleteDialogButtons(t *testing.T) {
 		// Delete for me removes the row through the backend's event.
 		openDialogStep(fake.M3MsgOwnRecent),
 		uiStep{"delete for me", func(u *ui) bool {
+			card := dialogOf(u).card
+			foundTargetGesture := false
+			for i := uint(0); i < card.ObserveControllers().NItems(); i++ {
+				if g, ok := card.ObserveControllers().Item(i).Cast().(*gtk.GestureClick); ok && g.PropagationPhase() == gtk.PhaseTarget {
+					foundTargetGesture = true
+				}
+			}
+			if !foundTargetGesture {
+				failf("card click gesture can intercept delete buttons")
+			}
 			dialogOf(u).forMe.Emit("clicked")
 			return true
 		}},

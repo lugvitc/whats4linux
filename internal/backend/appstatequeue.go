@@ -20,6 +20,7 @@ type queuedPatch struct {
 	what    string // for logs
 	patch   appstate.PatchInfo
 	reapply func() error // writes the change to the local store again
+	onSent  func() error // clears a durable pending change after send
 	seq     uint64
 }
 
@@ -117,6 +118,12 @@ func (b *Backend) flushAppState(ctx context.Context) bool {
 		if err := client.SendAppState(ctx, p.patch); err != nil {
 			b.log.Warnf("%s: app state sync failed (kept local, queued): %v", p.what, err)
 			return false
+		}
+		if p.onSent != nil {
+			if err := p.onSent(); err != nil {
+				b.log.Warnf("%s: clear pending change: %v", p.what, err)
+				return false
+			}
 		}
 		b.appQ.done(p)
 	}

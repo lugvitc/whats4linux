@@ -187,6 +187,7 @@ func (d *deleteDialog) build() {
 
 	// Clicks on the card must not reach the backdrop.
 	cardClick := gtk.NewGestureClick()
+	cardClick.SetPropagationPhase(gtk.PhaseTarget)
 	cardClick.ConnectPressed(func(int, float64, float64) { cardClick.SetState(gtk.EventSequenceClaimed) })
 	d.card.AddController(cardClick)
 

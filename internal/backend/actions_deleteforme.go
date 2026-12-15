@@ -44,9 +44,8 @@ func init() {
 // EventChatUpdate (the preview may fall back to an older message) and,
 // when a removed message was pinned, EventPinsChanged follow. Then, when
 // connected, one deleteMessageForMe app-state patch (a mutation per
-// message) is sent in the background, best effort: a refused patch is
-// retried once after an app-state resync, a second failure is logged, and
-// offline nothing is sent (the local delete stands). Cached media of the
+// message) is sent in the background; offline or failed sends stay queued
+// until the next connection. Cached media of the
 // deleted messages is removed and the unread count drops by the unread
 // ones deleted.
 // Performs disk I/O (and background network I/O); never call it on the
@@ -77,7 +76,8 @@ func (b *Backend) DeleteForMe(ctx context.Context, chatID string, messageIDs []s
 	if len(known) == 0 {
 		return fmt.Errorf("%w: messages of %s", model.ErrNotFound, id)
 	}
-	removed := b.deleteLocal(id, idsOf(known))
+	_, paired := b.loggedIn()
+	removed := b.deleteLocalWithSync(id, idsOf(known), paired == nil)
 	if len(removed) == 0 {
 		return fmt.Errorf("%w: messages of %s", model.ErrNotFound, id)
 	}
@@ -129,6 +129,10 @@ func idsOf(msgs []model.Message) []string {
 // pin went with them) EventPinsChanged. It returns the IDs actually
 // removed. Local I/O.
 func (b *Backend) deleteLocal(chat string, ids []string) []string {
+	return b.deleteLocalWithSync(chat, ids, false)
+}
+
+func (b *Backend) deleteLocalWithSync(chat string, ids []string, sync bool) []string {
 	pinned := false
 	if pins, err := b.st().PinnedMessages(chat); err == nil {
 		want := make(map[string]bool, len(ids))
@@ -139,7 +143,13 @@ func (b *Backend) deleteLocal(chat string, ids []string) []string {
 			pinned = pinned || want[p.MessageID]
 		}
 	}
-	res, err := b.st().DeleteMessagesFull(chat, ids)
+	var res store.DeleteResult
+	var err error
+	if sync {
+		res, err = b.st().DeleteMessagesForMe(chat, ids)
+	} else {
+		res, err = b.st().DeleteMessagesFull(chat, ids)
+	}
 	if err != nil {
 		b.log.Warnf("delete for me %s: %v", chat, err)
 		return nil
@@ -207,44 +217,52 @@ func (b *Backend) deleteForMePatch(ctx context.Context, chat types.JID, msgs []m
 	return appstate.PatchInfo{Type: appstate.WAPatchRegularHigh, Mutations: muts}
 }
 
-// syncDeleteForMe sends the deleteMessageForMe patch of msgs in the
-// background when connected, serialised with the app-state queue so the
-// hash chain is not raced. A refused patch repairs the hash chain (full
-// resync, like syncChatState) and is sent once more; a second failure is
-// logged (the message stays deleted here only).
+// syncDeleteForMe queues the deleteMessageForMe patch of msgs and flushes
+// it when connected, sharing the app-state queue with other chat changes.
 func (b *Backend) syncDeleteForMe(chat types.JID, msgs []model.Message) {
 	if len(msgs) == 0 {
 		return
 	}
-	client, err := b.loggedIn()
-	if err != nil || !client.IsConnected() {
-		b.log.Debugf("delete for me %s: offline, not synced", chat)
+	if _, err := b.loggedIn(); err != nil {
 		return
 	}
 	b.startBackground(func() {
-		patch := b.deleteForMePatch(b.ctx, chat, msgs)
-		err := b.sendDeleteForMe(patch)
-		if err == nil || errors.Is(err, ErrNotReady) {
-			return
-		}
-		b.log.Warnf("delete for me %s: app state sync failed, resyncing: %v", chat, err)
-		b.resyncAppState()
-		if err := b.sendDeleteForMe(patch); err != nil && !errors.Is(err, ErrNotReady) {
-			b.log.Warnf("delete for me %s: app state sync failed (deleted here only): %v", chat, err)
+		b.queuePendingDeletes()
+		if client, err := b.loggedIn(); err == nil && client.IsConnected() && !b.flushAppState(b.ctx) {
+			b.resyncAppState()
+			b.flushAppState(b.ctx)
 		}
 	})
 }
 
-// sendDeleteForMe sends patch under the app-state flush lock;
-// ErrNotReady when not (or no longer) connected.
-func (b *Backend) sendDeleteForMe(patch appstate.PatchInfo) error {
-	b.appQ.flush.Lock()
-	defer b.appQ.flush.Unlock()
-	c, err := b.loggedIn()
-	if err != nil || !c.IsConnected() {
-		return ErrNotReady
+func (b *Backend) queuePendingDeletes() {
+	msgs, err := b.st().PendingDeletes()
+	if err != nil {
+		b.log.Warnf("delete for me: load pending: %v", err)
+		return
 	}
-	return c.SendAppState(b.ctx, patch)
+	byChat := map[string][]model.Message{}
+	for _, m := range msgs {
+		byChat[m.ChatID] = append(byChat[m.ChatID], m)
+	}
+	for chatID, batch := range byChat {
+		chat, err := types.ParseJID(chatID)
+		if err != nil {
+			b.log.Warnf("delete for me: invalid pending chat %s: %v", chatID, err)
+			continue
+		}
+		b.appQ.put(queuedPatch{key: "delete for me|" + chatID,
+			what: "delete for me", patch: b.deleteForMePatch(b.ctx, chat, batch),
+			reapply: func() error { return nil },
+			onSent: func() error {
+				for _, m := range batch {
+					if err := b.st().ClearPendingDelete(m.ChatID, m.ID); err != nil {
+						return err
+					}
+				}
+				return nil
+			}})
+	}
 }
 
 // onDeleteForMe applies a delete-for-me made on another of our devices
