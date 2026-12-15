@@ -829,7 +829,7 @@ func TestStatusRowAccessibleNameWithoutName(t *testing.T) {
 	testUI(t)
 	h, _ := loneHost(newSidebarBackend())
 	tab := &statusTab{h: h}
-	row, _ := tab.newRow(model.StatusGroup{SenderID: "a@s.whatsapp.net", Updates: []model.Message{{ID: "1"}}})
+	row, _, _ := tab.newRow(model.StatusGroup{SenderID: "a@s.whatsapp.net", Updates: []model.Message{{ID: "1"}}}, false)
 	if !gtk.TestAccessibleHasProperty(row, gtk.AccessiblePropertyLabel) {
 		t.Fatal("no label")
 	}

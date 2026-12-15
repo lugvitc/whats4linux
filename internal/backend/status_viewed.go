@@ -150,6 +150,26 @@ func (b *Backend) persistStatusView(statusID string) {
 	}
 }
 
+// statusReadElsewhere records status views reported by another linked device.
+// Receipts can arrive before the corresponding status history, so the IDs
+// are stored independently of the messages and picked up by StatusUpdates.
+func (b *Backend) statusReadElsewhere(ids []string) {
+	var changed []string
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if err := b.st().MarkStatusViewed(id, b.now()); err != nil {
+			b.log.Warnf("status %s: record linked-device view: %v", id, err)
+			continue
+		}
+		changed = append(changed, id)
+	}
+	if len(changed) > 0 {
+		b.publish(model.Event{Type: model.EventStatusViewed, ChatID: model.StatusBroadcastJID, MessageIDs: changed})
+	}
+}
+
 // sameAccount reports whether JIDs a and b canonicalise to the same
 // account (unparsable: only when equal).
 func (b *Backend) sameAccount(a, c string) bool {

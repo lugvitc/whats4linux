@@ -55,6 +55,34 @@ func receiptSummary(rs []fakeReceipt) []string {
 	return out
 }
 
+func TestStatusViewFromLinkedDevice(t *testing.T) {
+	b, fk := newStatusViewedBackend(t)
+	defer b.Close()
+	ctx := context.Background()
+	drain(b)
+	b.handleEvent(&events.Receipt{MessageSource: types.MessageSource{Chat: types.StatusBroadcastJID, IsFromMe: true},
+		MessageIDs: []string{"s1"}, Type: types.ReceiptTypeReadSelf})
+	if evs := drain(b); len(evs) != 1 || evs[0].Type != model.EventStatusViewed || !slices.Equal(evs[0].MessageIDs, []string{"s1"}) {
+		t.Fatalf("linked-device status event %+v", evs)
+	}
+	gs, err := b.StatusUpdates(ctx)
+	if err != nil || len(gs) != 1 || !slices.Equal(gs[0].Viewed, []string{"s1"}) {
+		t.Fatalf("linked-device views %+v: %v", gs, err)
+	}
+	if err := b.MarkStatusViewed(ctx, "", "s1"); err != nil || len(fk.sentReceipts()) != 0 {
+		t.Fatalf("viewed status sent another receipt: %v", err)
+	}
+
+	// A receipt can arrive before the matching status history.
+	b.handleEvent(&events.Receipt{MessageSource: types.MessageSource{Chat: types.StatusBroadcastJID},
+		MessageIDs: []string{"s3"}, Type: types.ReceiptTypeReadSelf})
+	b.handleEvent(msgEvent(statusChatJID, "555@s.whatsapp.net", "s3", false, t0.Add(2*time.Minute), text("three")))
+	gs, err = b.StatusUpdates(ctx)
+	if err != nil || len(gs) != 1 || !slices.Equal(gs[0].Viewed, []string{"s1", "s3"}) {
+		t.Fatalf("early linked-device view %+v: %v", gs, err)
+	}
+}
+
 // The type is explicit and fails closed: "read" only when the stored
 // setting is true. The fake MarkRead consults GetPrivacySettings like
 // whatsmeow and gets the zero value of a failed fetch, so an implicit

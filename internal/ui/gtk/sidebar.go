@@ -543,7 +543,25 @@ func (s *Sidebar) refresh() {
 	s.updateArchived()
 	sp := s.list.diff()
 	if !sp.empty() {
-		s.ids.Splice(uint(sp.pos), uint(sp.removed), sp.added)
+		// A selection or chat-data change can dirty several rows without
+		// changing their IDs or order. Rebind those rows in place: splicing
+		// them makes GtkListView recycle widgets and flashes their avatars.
+		if s.sameIDs(sp) {
+			dirty := make(map[string]bool, len(sp.added))
+			for _, id := range sp.added {
+				dirty[id] = true
+			}
+			for _, r := range s.rows {
+				if dirty[r.id] {
+					if chat, ok := s.list.chat(r.id); ok {
+						r.bind(chat, r.id == s.list.selected, s.list.archivedTag(chat), s.now())
+						r.item.SetAccessibleLabel(r.a11y)
+					}
+				}
+			}
+		} else {
+			s.ids.Splice(uint(sp.pos), uint(sp.removed), sp.added)
+		}
 	}
 	s.syncSelection()
 	if len(s.list.shown) > 0 {
@@ -556,6 +574,19 @@ func (s *Sidebar) refresh() {
 		s.empty.SetText(i18n.T(emptyNoChats))
 	}
 	s.body.SetVisibleChildName(sidebarEmpty)
+}
+
+// sameIDs reports that the splice only changes data bound to existing rows.
+func (s *Sidebar) sameIDs(sp listSplice) bool {
+	if sp.removed != len(sp.added) || sp.pos+sp.removed > int(s.ids.NItems()) {
+		return false
+	}
+	for i, id := range sp.added {
+		if s.ids.String(uint(sp.pos+i)) != id {
+			return false
+		}
+	}
+	return true
 }
 
 // maxMuteWait caps one wait of the mute-expiry timer (a far-future end

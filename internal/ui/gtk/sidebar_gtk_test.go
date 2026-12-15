@@ -401,3 +401,35 @@ func TestObjectWrappers(t *testing.T) {
 		t.Fatal("string object wrapped as list item")
 	}
 }
+
+func TestSidebarSelectionKeepsAvatarWidgets(t *testing.T) {
+	testUI(t)
+	s := NewSidebar(&Context{})
+	s.SetChats(testChats())
+	defer shownSidebar(t, s, 5)()
+	rows := boundRows(s)
+	gens := make(map[string]int, len(rows))
+	for id, row := range rows {
+		gens[id] = row.avatar.gen
+	}
+
+	for _, id := range []string{"b@s.whatsapp.net", "c@s.whatsapp.net", "a@s.whatsapp.net"} {
+		s.Select(id)
+		for chatID, row := range rows {
+			if boundRows(s)[chatID] != row || row.avatar.gen != gens[chatID] {
+				t.Fatalf("select %s replaced or reloaded %s's avatar", id, chatID)
+			}
+		}
+	}
+
+	chats := testChats()
+	for i := range chats {
+		if chats[i].ID == "a@s.whatsapp.net" {
+			chats[i].Name = "Alice renamed"
+		}
+	}
+	s.SetChats(chats)
+	if row := boundRows(s)["a@s.whatsapp.net"]; row != rows["a@s.whatsapp.net"] || row.avatar.gen != gens["a@s.whatsapp.net"] {
+		t.Fatal("name update replaced or reloaded the avatar")
+	}
+}

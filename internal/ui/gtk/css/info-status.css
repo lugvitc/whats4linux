@@ -38,14 +38,28 @@
 }
 
 .status-ring {
-  border: 2px solid #22c55e;
-  border-radius: 9999px;
-  padding: 2px;
+  color: #22c55e;
 }
 
 /* every update viewed (WhatsApp greys the ring) */
 .status-ring.seen {
-  border-color: @muted;
+  color: @muted;
+}
+
+.status-section {
+  padding: 16px 12px 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #6b7280;
+}
+
+.dark .status-section {
+  color: #9ca3af;
+}
+
+.status-list > row.status-heading,
+.status-list > row.status-heading:hover {
+  background: none;
 }
 
 .status-name {
@@ -58,7 +72,7 @@
   color: @dark_text;
 }
 
-.status-count {
+.status-time {
   font-size: 12px;
   color: #6b7280;
 }

@@ -31,6 +31,31 @@ func groupIDs(gs []model.StatusGroup) []string {
 	return out
 }
 
+func TestStatusDisplayOrder(t *testing.T) {
+	gs := []model.StatusGroup{
+		{SenderID: "a", Updates: []model.Message{{ID: "a1"}}, Viewed: []string{"a1"}},
+		{SenderID: "b", Updates: []model.Message{{ID: "b1"}, {ID: "b2"}}, Viewed: []string{"b1"}},
+		{SenderID: "c", Updates: []model.Message{{ID: "c1"}}},
+		{SenderID: "d", Updates: []model.Message{{ID: "d1"}}, Viewed: []string{"d1"}},
+	}
+	ids := func(groups []model.StatusGroup) []string {
+		var out []string
+		for _, g := range groups {
+			out = append(out, g.SenderID)
+		}
+		return out
+	}
+	if got := ids(statusDisplayOrder(gs, nil)); !slices.Equal(got, []string{"b", "c", "a", "d"}) {
+		t.Fatalf("sections %v", got)
+	}
+	if got := ids(statusDisplayOrder(gs, map[string]bool{"b2": true})); !slices.Equal(got, []string{"c", "a", "b", "d"}) {
+		t.Fatalf("viewed section %v", got)
+	}
+	if got := ids(gs); !slices.Equal(got, []string{"a", "b", "c", "d"}) {
+		t.Fatalf("input reordered %v", got)
+	}
+}
+
 func TestMergeStatusEvent(t *testing.T) {
 	a1, a2 := stMsg("a1", "a@s.whatsapp.net", 3*time.Hour), stMsg("a2", "a@s.whatsapp.net", 2*time.Hour)
 	b1 := stMsg("b1", "b@s.whatsapp.net", time.Hour)

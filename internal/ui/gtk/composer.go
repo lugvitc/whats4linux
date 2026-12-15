@@ -50,6 +50,7 @@ type composer struct {
 	scroll      *gtk.ScrolledWindow
 	placeholder *gtk.Label
 	send        *gtk.Button
+	batchSend   func() // attachment editor temporarily owns the send button
 	popup       *mentionPopup
 	preedit     bool
 	quiet       int // > 0 while the composer itself rewrites the buffer
@@ -142,7 +143,13 @@ func newComposer(c *Context) *composer {
 	k.send.SetChild(newIcon(iconChatSend, 24, ""))
 	k.send.SetVAlign(gtk.AlignEnd)
 	k.send.SetTooltipText(i18n.T("Send"))
-	k.send.ConnectClicked(k.submit)
+	k.send.ConnectClicked(func() {
+		if k.batchSend != nil {
+			k.batchSend()
+			return
+		}
+		k.submit()
+	})
 
 	row := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	row.Append(pill)
@@ -314,7 +321,25 @@ func (k *composer) setText(text string) {
 func (k *composer) sync() {
 	t := k.text()
 	k.placeholder.SetVisible(t == "")
+	if k.batchSend != nil {
+		return
+	}
 	k.send.SetSensitive(!k.held && k.sendEnabled(t))
+}
+
+// borrowSend moves the existing chat send control into the attachment
+// editor, with its click routed to the batch until returnSend.
+func (k *composer) borrowSend(send func()) *gtk.Button {
+	k.row.Remove(k.send)
+	k.batchSend = send
+	k.send.SetSensitive(true)
+	return k.send
+}
+
+func (k *composer) returnSend() {
+	k.batchSend = nil
+	k.row.Append(k.send)
+	k.sync()
 }
 
 // edited runs after every buffer change: user edits drive typing presence.
