@@ -261,9 +261,7 @@ func (b *Backend) fetchRoster(s *session, j types.JID) (groupRoster, error) {
 		// The same fetch answers M5's group details (admin checks).
 		info := b.groupInfoFrom(gi)
 		info.JID = id
-		if info.SelfIsMember {
-			joinedOf(s).setSince(id, true, snap)
-		}
+		joinedOf(s).reconcileMembership(id, &info, snap)
 		if b.cur() == s {
 			b.storeGroupMeta(id, gi, false) // community links for the send guard
 		}

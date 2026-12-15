@@ -140,12 +140,12 @@ func toGroupInfo(gi *types.GroupInfo, self selfIDs, canon func(types.JID) types.
 		if p.JID.IsEmpty() {
 			continue
 		}
-		mine := self.has(p.JID) || self.has(p.PhoneNumber) || self.has(p.LID)
+		j := memberJID(p, canon)
+		mine := self.has(p.JID) || self.has(p.PhoneNumber) || self.has(p.LID) || self.has(j)
 		if mine {
 			info.SelfIsMember = true
 			info.SelfIsAdmin = info.SelfIsAdmin || p.IsAdmin || p.IsSuperAdmin
 		}
-		j := memberJID(p, canon)
 		if i, dup := seen[j.String()]; dup { // the same person listed twice (LID and PN)
 			members[i].IsAdmin = members[i].IsAdmin || p.IsAdmin || p.IsSuperAdmin
 			members[i].IsSuperAdmin = members[i].IsSuperAdmin || p.IsSuperAdmin
@@ -293,6 +293,21 @@ func (b *Backend) groupInfoFrom(gi *types.GroupInfo) model.GroupInfo {
 	return toGroupInfo(gi, b.self(), b.canon, b.participantName)
 }
 
+// A successful details fetch can omit our participant (or its phone/LID
+// mapping). Keep confirmed membership in that case, without inferring admin
+// rights. Explicit not-in-group errors are handled separately.
+func (j *joinedGroups) reconcileMembership(id string, info *model.GroupInfo, snap uint64) {
+	if info.SelfIsMember && j.setSince(id, true, snap) {
+		return
+	}
+	if member, known := j.recorded(id); known {
+		info.SelfIsMember = member
+		if !member {
+			info.SelfIsAdmin = false
+		}
+	}
+}
+
 // storedName is the stored chat name of jid ("" when unknown).
 func (b *Backend) storedName(jid string) string {
 	if st := b.st(); st != nil {
@@ -354,9 +369,7 @@ func (b *Backend) GroupDetails(ctx context.Context, chatID string) (model.GroupI
 		if b.cur() != s {
 			return info, nil // logged out during the fetch: store and cache nothing
 		}
-		if info.SelfIsMember {
-			joined.setSince(id, true, snap) // back in (another device joined)
-		}
+		joined.reconcileMembership(id, &info, snap)
 		b.storeGroupMeta(id, gi, true)
 		b.cacheGroup(cache, id, gi, info)
 		b.warmRoster(id, gi, info) // M3's roster shares the fetch

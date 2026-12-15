@@ -81,20 +81,48 @@ func (b *Backend) syncGroups(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	joined := joinedOf(b.cur())
+	s := b.cur()
+	joined := joinedOf(s)
 	snap := joined.snapshot()
 	groups, err := client.GetJoinedGroups(ctx)
 	if err != nil {
 		return fmt.Errorf("joined groups: %w", err)
 	}
 	joined.replace(groups, snap)
+	cache := adminsOf(s)
 	seen := map[string]bool{}
 	for _, g := range groups {
+		if g == nil {
+			continue
+		}
 		seen[g.JID.String()] = true
 		b.storeGroup(g.JID.String(), g.Name, g.LinkedParentJID, g.IsParent, g.IsDefaultSubGroup)
-		b.cacheGroup(b.admins(), g.JID.ToNonAD().String(), g, b.groupInfoFrom(g))
+		id := g.JID.ToNonAD().String()
+		if member, _ := joined.recorded(id); !member {
+			continue // a newer leave won over this list
+		}
+		info := b.groupInfoFrom(g)
+		wasMember, _, known := cache.selfState(id)
+		if !info.SelfIsMember {
+			// GetJoinedGroups confirms membership even with a partial list.
+			// Preserve more complete details, or fetch roles when opened.
+			if !known || !wasMember {
+				info.SelfIsMember = true
+				b.cacheGroup(cache, id, g, info)
+				cache.invalidate(id)
+			}
+		} else {
+			b.cacheGroup(cache, id, g, info)
+		}
+		if known && !wasMember {
+			// Recheck an already open chat that was locked before sync.
+			b.publish(model.Event{Type: model.EventGroupUpdate, ChatID: id})
+		}
 	}
 	for _, g := range groups {
+		if g == nil {
+			continue
+		}
 		parent := g.LinkedParentJID
 		if parent.IsEmpty() || seen[parent.String()] {
 			continue

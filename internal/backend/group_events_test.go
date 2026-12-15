@@ -121,6 +121,38 @@ func TestJoinedGroupHook(t *testing.T) {
 	}
 }
 
+func TestJoinedGroupMissingOwnParticipant(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	ctx := context.Background()
+	partial := &types.GroupInfo{JID: jid(group), ParticipantCount: 42,
+		Participants: []types.GroupParticipant{participant("555@s.whatsapp.net", "", true, false)}}
+	g.joinedGroups = func(context.Context) ([]*types.GroupInfo, error) { return []*types.GroupInfo{partial}, nil }
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return partial, nil }
+	// A lookup can finish before the initial joined list arrives.
+	b.admins().markLeft(group, "Team", b.clock())
+	drain(b)
+	if err := b.RefreshGroups(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if updates := ofType(drain(b), model.EventGroupUpdate); len(updates) != 1 || updates[0].ChatID != group {
+		t.Fatalf("open chat did not get a membership refresh: %+v", updates)
+	}
+	info, err := b.GroupDetails(ctx, group)
+	if err != nil || !info.SelfIsMember || info.SelfIsAdmin || g.count("GetGroupInfo") != 1 {
+		t.Fatalf("partial details: %+v, %v", info, err)
+	}
+	r, err := b.roster(ctx, group, 0)
+	if err != nil || !r.SelfMember || r.SelfAdmin {
+		t.Fatalf("roster replaced confirmed membership: %+v, %v", r, err)
+	}
+	// An explicit removal still supersedes the earlier positive result.
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, whatsmeow.ErrNotInGroup }
+	b.admins().invalidate(group)
+	if left, err := b.GroupDetails(ctx, group); err != nil || left.SelfIsMember || !b.groupLeft(b.cur(), group) {
+		t.Fatalf("explicit removal ignored: %+v, %v", left, err)
+	}
+}
+
 func TestSyncGroupsFillsAdmins(t *testing.T) {
 	b, g, _ := newGroupFake(t)
 	g.joinedGroups = func(context.Context) ([]*types.GroupInfo, error) {

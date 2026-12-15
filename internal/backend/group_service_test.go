@@ -34,6 +34,14 @@ func participant(j, pn string, admin, super bool) types.GroupParticipant {
 	return p
 }
 
+func TestGroupSelfByMappedPhone(t *testing.T) {
+	gi := &types.GroupInfo{JID: jid(group), Participants: []types.GroupParticipant{participant("111@lid", "", true, false)}}
+	info := toGroupInfo(gi, selfIDs{PN: jid("999@s.whatsapp.net")}, lidCanon, nil)
+	if !info.SelfIsMember || !info.SelfIsAdmin {
+		t.Fatalf("missed mapped self: %+v", info)
+	}
+}
+
 func TestToGroupInfo(t *testing.T) {
 	if got := toGroupInfo(nil, testSelf, lidCanon, testNames); !reflect.DeepEqual(got, model.GroupInfo{}) {
 		t.Fatalf("nil info %+v", got)
