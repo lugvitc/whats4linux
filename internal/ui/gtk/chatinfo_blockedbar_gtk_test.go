@@ -41,8 +41,8 @@ func stepComposer(name string, want composerState) uiStep {
 // M5 integration (controller decision): a blocked contact gets ONE bar in
 // place of the composer ("You blocked this contact." + Unblock), never the
 // send lock's line as well; unblocking brings the composer back live and
-// blocking again replaces it again. Left and admins-only groups keep the
-// send lock's line with the input row shown but disabled, and no bar.
+// blocking again replaces it again. Left and admins-only groups show just
+// the send lock's line.
 func TestBlockedBarReplacesComposer(t *testing.T) {
 	setupChatInfo(t)
 	registerSendLock()
@@ -81,12 +81,12 @@ func TestBlockedBarReplacesComposer(t *testing.T) {
 				Group: &model.GroupInfo{JID: fake.M5GroupID, SelfIsMember: true, Announce: true}})
 			return true
 		}},
-		stepComposer("admins only: send lock line", composerState{lockText: sendLockText(lockAdminsOnly), row: true, locked: true}),
+		stepComposer("admins only: send lock line", composerState{lockText: sendLockText(lockAdminsOnly), locked: true}),
 		uiStep{"leave on the phone", func(u *ui) bool {
 			go fb.LeaveGroup(ctx, fake.M5GroupID)
 			return true
 		}},
-		patient(stepComposer("left: send lock line, no bar", composerState{lockText: sendLockText(lockLeft), row: true, locked: true}), 2),
+		patient(stepComposer("left: send lock line, no bar", composerState{lockText: sendLockText(lockLeft), locked: true}), 2),
 		stepOpenSlow(fake.M5BlockedID),
 		patient(stepComposer("back to the blocked contact", blocked), 2),
 		stepOpenSlow(fake.M5ContactID),

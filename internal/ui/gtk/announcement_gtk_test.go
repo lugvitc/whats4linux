@@ -205,7 +205,8 @@ func TestAnnouncementTimelineGTK(t *testing.T) {
 		stepOpen(annChat.ID),
 		uiStep{"lock text", func(u *ui) bool {
 			l := sendLockOf(u.c.host())
-			return l != nil && l.label.Visible() && l.label.Text() == communityLockText && u.c.host().composerLocked()
+			return l != nil && l.label.Visible() && l.label.Text() == communityLockText &&
+				u.c.host().composerLocked() && !u.chatView.input.row.Visible()
 		}},
 		uiStep{"bubbles", func(u *ui) bool {
 			for _, id := range []string{"an0", "an1", "an2"} {

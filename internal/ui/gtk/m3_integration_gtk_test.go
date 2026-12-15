@@ -202,7 +202,8 @@ func TestSendLockGTK(t *testing.T) {
 	is := func(locked bool, text string) func(u *ui) bool {
 		return func(u *ui) bool {
 			l, tx := state(u)
-			return l == locked && tx == text && u.chatView.input.row.Sensitive() == !locked
+			row := u.chatView.input.row
+			return l == locked && tx == text && row.Sensitive() == !locked && row.Visible() == !locked
 		}
 	}
 	runUISteps(t, b, Options{}, steps(
@@ -227,6 +228,12 @@ func TestSendLockGTK(t *testing.T) {
 			return true
 		}},
 		uiStep{"admins only", is(true, sendLockText(lockAdminsOnly))},
+		uiStep{"promoted", func(u *ui) bool {
+			b.events <- model.Event{Type: model.EventGroupUpdate, ChatID: "grp@g.us",
+				Group: &model.GroupInfo{JID: "grp@g.us", SelfIsMember: true, Announce: true, SelfIsAdmin: true}}
+			return true
+		}},
+		uiStep{"admin can send", is(false, "")},
 		stepOpen("bob@s.whatsapp.net"),
 		uiStep{"bob writable", is(false, "")},
 		// Offline lookup: enabled, retried when the connection is back.

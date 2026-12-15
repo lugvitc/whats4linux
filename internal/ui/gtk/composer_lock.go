@@ -15,7 +15,7 @@ import (
 )
 
 // Send lock (M3 integration; WhatsApp parity): while the open chat cannot
-// take messages the composer's input row is disabled and a line above it
+// take messages a notice replaces the composer's input row and
 // says why — a contact we blocked, a group we are no longer in, or an
 // announcement group where only admins send. For a blocked contact M5's
 // bar (chatinfo_banner.go) replaces the whole composer when registered. The state comes from
@@ -184,19 +184,17 @@ func (l *sendLock) SetChat(chat model.Chat) {
 
 // apply shows reason (lockNone: the composer works again). A blocked
 // contact with M5's blocked bar registered (blockedBarOwned) gets no line
-// here: the bar ("You blocked this contact." + Unblock) replaces the
-// composer, so the input row is hidden instead.
+// here: the bar ("You blocked this contact." + Unblock) supplies the notice.
 func (l *sendLock) apply(r sendLockReason) {
 	l.shown = r
 	text := sendLockTextFor(r, l.chat)
-	barred := r == lockBlocked && blockedBarOwned()
-	if barred {
+	if r == lockBlocked && blockedBarOwned() {
 		text = ""
 	}
 	l.label.SetText(text)
 	l.label.SetVisible(text != "")
 	l.h.setComposerLocked(r != lockNone)
-	l.h.setComposerRowShown(!barred)
+	l.h.setComposerRowShown(r == lockNone)
 	for _, f := range extensions.lockListeners {
 		safeCall("send lock listener "+f.id, func() { f.fn(l.h) })
 	}
@@ -220,8 +218,7 @@ func blockedBarOwned() bool {
 	})
 }
 
-// setComposerRowShown shows or hides the composer's input row (a blocked
-// contact's bar takes its place).
+// setComposerRowShown keeps the draft intact while a notice replaces the row.
 func (h *Host) setComposerRowShown(on bool) {
 	if h != nil && h.chat != nil && h.chat.input != nil && h.chat.input.row != nil {
 		h.chat.input.row.SetVisible(on)
