@@ -393,10 +393,9 @@ func TestSidebarArchivedView(t *testing.T) {
 	if !s.Archived() {
 		t.Fatal("archived view")
 	}
-	back := s.archivedHeader.FirstChild()
-	gtk.BaseWidget(back).Emit("clicked")
+	s.archivedHeader.Emit("clicked")
 	if s.Archived() {
-		t.Fatal("back button")
+		t.Fatal("archived header did not return to chats")
 	}
 	s.ShowArchived(true)
 	s.ShowArchived(false)
