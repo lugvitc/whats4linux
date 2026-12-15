@@ -166,6 +166,17 @@ func convert(info types.MessageInfo, raw *waE2E.Message, canon func(types.JID) t
 	}
 	if c.op == opSave {
 		c.msg.ViewOnce = isViewOnce(raw, msg)
+		if c.media != nil && !c.msg.ViewOnce && (c.msg.Kind == model.KindImage || c.msg.Kind == model.KindVideo) {
+			for layer := raw; layer != nil; layer = unwrapOnce(layer) {
+				a := layer.GetMessageContextInfo().GetMessageAssociation()
+				if a.GetAssociationType() == waE2E.MessageAssociation_MEDIA_ALBUM {
+					if id := a.GetParentMessageKey().GetID(); validMessageID(id) == nil {
+						c.media.AlbumID = id
+					}
+					break
+				}
+			}
+		}
 	}
 	return c
 }

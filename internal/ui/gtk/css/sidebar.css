@@ -266,7 +266,8 @@ listview.chat-list > row:focus-visible {
 /* ---------- archived entry / header (ChatScreen.tsx) ---------- */
 
 /* flex w-full items-center gap-4 px-4 py-3 hover:bg-gray-100 */
-button.archived-entry {
+button.archived-entry,
+button.archived-header {
   min-height: 0;
   padding: 12px 16px;
   border: none;
@@ -276,11 +277,13 @@ button.archived-entry {
   outline-offset: -2px;
 }
 
-button.archived-entry:hover {
+button.archived-entry:hover,
+button.archived-header:hover {
   background-color: #f3f4f6;
 }
 
-.dark button.archived-entry:hover {
+.dark button.archived-entry:hover,
+.dark button.archived-header:hover {
   background-color: #1a1a1a;
 }
 
@@ -314,37 +317,21 @@ button.archived-entry:hover {
   color: @muted;
 }
 
-/* flex items-center gap-4 border-b px-4 py-3 */
-.archived-header {
-  padding: 12px 16px;
+button.archived-header {
   border-bottom: 1px solid #e5e7eb;
-}
-
-.dark .archived-header {
-  border-bottom-color: rgba(255, 255, 255, 0.05);
-}
-
-/* GoBackIcon: text-gray-600 / dark gray-300, hover gray-700 / gray-200 */
-button.archived-back {
-  min-width: 0;
-  min-height: 0;
-  padding: 0;
-  border: none;
-  border-radius: 9999px;
-  background: none;
-  box-shadow: none;
   color: #4a5565;
 }
 
-button.archived-back:hover {
+button.archived-header:hover {
   color: #364153;
 }
 
-.dark button.archived-back {
+.dark button.archived-header {
+  border-bottom-color: rgba(255, 255, 255, 0.05);
   color: #d1d5dc;
 }
 
-.dark button.archived-back:hover {
+.dark button.archived-header:hover {
   color: #e5e7eb;
 }
 

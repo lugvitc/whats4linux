@@ -34,6 +34,7 @@ type mediaOverlay struct {
 	ring     *gtk.DrawingArea
 	expired  *gtk.Label
 
+	upload   bool // use upload labels on the shared progress control
 	ov       view.MediaOverlay
 	progress int
 }
@@ -59,7 +60,7 @@ func newMediaOverlay(onDownload, onCancel func()) *mediaOverlay {
 	o.retry.ConnectClicked(func() { callIf(onDownload) })
 
 	o.spinner = gtk.NewSpinner()
-	o.spinner.SetSizeRequest(32, 32)
+	o.spinner.SetSizeRequest(progressRingSize, progressRingSize)
 	o.ring = gtk.NewDrawingArea()
 	o.ring.SetContentWidth(progressRingSize)
 	o.ring.SetContentHeight(progressRingSize)
@@ -67,9 +68,11 @@ func newMediaOverlay(onDownload, onCancel func()) *mediaOverlay {
 	o.ring.SetDrawFunc(func(da *gtk.DrawingArea, cr *cairo.Context, w, h int) {
 		drawProgressRing(cr, w, h, o.progress)
 	})
-	stack := gtk.NewBox(gtk.OrientationVertical, 0)
-	stack.Append(o.spinner)
-	stack.Append(o.ring)
+	// The cross remains visible even while the server has not supplied a size.
+	stack := gtk.NewOverlay()
+	stack.SetChild(o.ring)
+	o.spinner.SetCanTarget(false)
+	stack.AddOverlay(o.spinner)
 	o.busy = gtk.NewButton()
 	o.busy.SetChild(stack)
 	o.busy.AddCSSClass("media-busy")
@@ -101,24 +104,32 @@ func (o *mediaOverlay) Set(ov view.MediaOverlay, progress int) {
 	if ov == o.ov && progress == o.progress {
 		return
 	}
-	redraw := ov == view.OverlayProgress && progress != o.progress
+	redraw := (ov == view.OverlayProgress || ov == view.OverlaySpinner) && progress != o.progress
 	o.ov, o.progress = ov, progress
 	o.download.SetVisible(ov == view.OverlayDownload)
 	o.retry.SetVisible(ov == view.OverlayRetry)
 	o.busy.SetVisible(ov == view.OverlaySpinner || ov == view.OverlayProgress)
 	o.spinner.SetVisible(ov == view.OverlaySpinner)
 	o.spinner.SetSpinning(ov == view.OverlaySpinner) // no animation while hidden
-	o.ring.SetVisible(ov == view.OverlayProgress)
+	o.ring.SetVisible(ov == view.OverlayProgress || ov == view.OverlaySpinner)
 	o.expired.SetVisible(ov == view.OverlayExpired)
 	o.root.SetVisible(ov != view.OverlayNone)
 	if redraw {
 		o.ring.QueueDraw()
-		setAccessibleValue(o.ring, progress, i18n.Tf("Downloading, %d %%", progress))
 	}
-	// The focusable busy button is what a screen reader announces: it
-	// carries the progress (the ring inside it is not focusable).
+	// The focusable busy button carries the progress for screen readers.
+	if ov == view.OverlayProgress && o.upload {
+		label := i18n.Tf("Cancel upload, %d %%", progress)
+		o.busy.SetTooltipText(label)
+		setAccessibleLabel(o.busy, label)
+		setAccessibleValue(o.ring, progress, label)
+		return
+	}
 	if label := busyLabel(ov, progress); label != "" {
 		setAccessibleLabel(o.busy, label)
+		if redraw {
+			setAccessibleValue(o.ring, progress, i18n.Tf("Downloading, %d %%", progress))
+		}
 	}
 }
 

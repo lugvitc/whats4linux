@@ -40,10 +40,10 @@ GtkBox .sidebar.vertical
       GtkDrawingArea .archived-icon
       GtkLabel .archived-title "Archived"
       GtkLabel .archived-count "0"
-  GtkBox .archived-header.horizontal [hidden]
-    GtkButton .archived-back
+  GtkButton .archived-header [hidden]
+    GtkBox .horizontal
       GtkDrawingArea
-    GtkLabel .archived-title "Archived"
+      GtkLabel .archived-title "Archived"
   GtkStack
     GtkScrolledWindow .chat-list-scroll
       GtkListView .chat-list.view

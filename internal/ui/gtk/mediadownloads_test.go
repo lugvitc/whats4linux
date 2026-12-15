@@ -905,3 +905,62 @@ func TestLoaderSkipsCacheWithoutWaiters(t *testing.T) {
 		t.Fatal("delivered result not cached")
 	}
 }
+
+func TestLoaderDropChat(t *testing.T) {
+	q := make(mediaQueue, 8)
+	dec := &fakeDecoder{}
+	l := newMediaLoader(q.post, dec.decode, fakeWrap)
+	a := imageRequest{ChatID: "a", Path: "same", W: 4, H: 4}
+	b, shared, pending := a, a, a
+	b.ChatID, shared.ChatID, pending.Path = "b", "", "pending"
+	delivered := 0
+	cb := func(tx cachedTexture, err error) {
+		if err != nil || tx.W != 4 {
+			t.Fatalf("load: %v, width %d", err, tx.W)
+		}
+		delivered++
+	}
+	for _, r := range []imageRequest{a, b, shared} {
+		l.Load(r, cb)
+		q.run(t)
+	}
+	l.Load(pending, cb)
+	l.dropChat("")
+	l.dropChat("a")
+	q.run(t)
+	if delivered != 4 || !l.Idle() || l.cache.Cost() != 2*4*4*4 {
+		t.Fatalf("delivered %d, idle %t, cache cost %d", delivered, l.Idle(), l.cache.Cost())
+	}
+	for r, want := range map[imageRequest]bool{a: false, pending: false, b: true, shared: true} {
+		if _, ok := l.Cached(r); ok != want {
+			t.Errorf("%+v cached %t, want %t", r, ok, want)
+		}
+	}
+	l.Load(a, cb)
+	q.run(t)
+	if _, ok := l.Cached(a); !ok || delivered != 5 {
+		t.Fatal("returning to the chat did not reload the texture")
+	}
+}
+
+func TestExplicitDownloadStopSurvivesRebind(t *testing.T) {
+	svc := newRecMedia()
+	d, q, timers, _, _ := newTestDownloads(svc)
+	svc.setGate(make(chan struct{}))
+	d.Start("chat", "file")
+	d.Cancel("chat", "file")
+	q.run(t)
+	d.Auto("chat", "file")
+	var cancelled bool
+	d.AutoFetch("chat", "file", func(_ model.Media, err error) { cancelled = errors.Is(err, context.Canceled) })
+	timers.fire()
+	if n, _ := svc.counts(); n != 1 || !cancelled || d.Downloading("chat", "file") {
+		t.Fatal("cancelled download restarted after bind")
+	}
+	svc.setGate(nil)
+	d.Start("chat", "file")
+	q.run(t)
+	if n, _ := svc.counts(); n != 2 {
+		t.Fatal("explicit download should resume")
+	}
+}

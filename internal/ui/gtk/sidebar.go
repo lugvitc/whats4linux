@@ -73,7 +73,7 @@ type Sidebar struct {
 
 	archivedEntry  *gtk.Button // main list: opens the archived list
 	archivedCount  *gtk.Label
-	archivedHeader *gtk.Box // archived list: back button + title
+	archivedHeader *gtk.Button // archived list: the whole row returns to chats
 
 	syncingSel     bool // syncSelection is moving the selection
 	selectedUnread int  // unread count of the last selected chat before it was cleared (chat view receipts)
@@ -226,23 +226,23 @@ func (s *Sidebar) newArchivedEntry() gtk.Widgetter {
 	return s.archivedEntry
 }
 
-// newArchivedHeader copies the ChatScreen.tsx archived-view header: a back
-// button and the "Archived" title.
+// newArchivedHeader keeps the arrow, title and trailing space in one button.
 func (s *Sidebar) newArchivedHeader() gtk.Widgetter {
-	back := gtk.NewButton()
-	back.AddCSSClass("archived-back")
-	back.SetTooltipText(i18n.T(archivedBack))
-	back.SetChild(newIcon(iconGoBack, backIconSize, ""))
-	back.ConnectClicked(func() { s.ShowArchived(false) })
-
 	title := gtk.NewLabel(i18n.T(archivedTitle))
 	title.AddCSSClass("archived-title")
 	title.SetXAlign(0)
+	title.SetHExpand(true)
 
-	s.archivedHeader = gtk.NewBox(gtk.OrientationHorizontal, 16)
+	row := gtk.NewBox(gtk.OrientationHorizontal, 16)
+	row.Append(newIcon(iconGoBack, backIconSize, ""))
+	row.Append(title)
+
+	s.archivedHeader = gtk.NewButton()
 	s.archivedHeader.AddCSSClass("archived-header")
-	s.archivedHeader.Append(back)
-	s.archivedHeader.Append(title)
+	s.archivedHeader.SetChild(row)
+	s.archivedHeader.SetTooltipText(i18n.T(archivedBack))
+	setAccessibleLabel(s.archivedHeader, i18n.T(archivedBack))
+	s.archivedHeader.ConnectClicked(func() { s.ShowArchived(false) })
 	return s.archivedHeader
 }
 

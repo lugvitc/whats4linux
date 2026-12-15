@@ -405,7 +405,7 @@ func (p *linkPreviewPart) bindPoster(lp *model.LinkPreview) {
 func (p *linkPreviewPart) loadPoster(path string) {
 	p.path, p.waiting = path, true
 	gen := p.gen
-	req := imageRequest{Path: path, W: posterDecodeW, H: linkPreviewImageH, Scale: max(p.pic.ScaleFactor(), 1), Fit: fitCover}
+	req := imageRequest{ChatID: p.chatID, Path: path, W: posterDecodeW, H: linkPreviewImageH, Scale: max(p.pic.ScaleFactor(), 1), Fit: fitCover}
 	p.stop = append(p.stop, mediaLoaderFor(p.h).Load(req, func(t cachedTexture, err error) {
 		if gen != p.gen {
 			return

@@ -23,6 +23,7 @@ func init() { registerImagePart() }
 // registerImagePart registers the image bubble part (init; tests call it
 // after isolateExtensions).
 func registerImagePart() {
+	registerBubblePart(BubblePartSpec{ID: "media.album", Slot: SlotContent, Kinds: []model.MessageKind{kindAlbum}, New: newAlbumPart})
 	registerBubblePart(BubblePartSpec{
 		ID: "media.image", Slot: SlotContent, Kinds: []model.MessageKind{model.KindImage},
 		Caption: CaptionBelow, New: newImagePart,
@@ -150,6 +151,9 @@ func (p *mediaPart) Bind(b BubbleBinding) bool {
 		p.chat.ID = b.Msg.ChatID
 	}
 	p.boxW, p.boxH = view.MediaBox(p.kind, md.GIF, md.Width, md.Height)
+	if b.tileW > 0 {
+		p.boxW, p.boxH = b.tileW, b.tileH
+	}
 	p.frame.SetSizeRequest(p.boxW, p.boxH) // the row keeps its height when pixels arrive
 	p.ov.Set(view.MediaOverlayOf(md))
 	if p.corner != nil {
@@ -195,9 +199,9 @@ func (p *mediaPart) request(path string, full bool) imageRequest {
 	if !full {
 		// Thumbnails (~96 px previews) decode at their own size, never
 		// upscaled; GtkPicture scales them smoothly into the box.
-		return imageRequest{Path: path, W: p.boxW, H: p.boxH, Scale: scale, Fit: fitContain}
+		return imageRequest{ChatID: p.chat.ID, Path: path, W: p.boxW, H: p.boxH, Scale: scale, Fit: fitContain}
 	}
-	return imageRequest{Path: path, W: p.boxW, H: p.boxH, Scale: scale, Fit: p.fit, Anim: p.anim}
+	return imageRequest{ChatID: p.chat.ID, Path: path, W: p.boxW, H: p.boxH, Scale: scale, Fit: p.fit, Anim: p.anim}
 }
 
 // load shows the best picture available now and requests the rest. A

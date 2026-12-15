@@ -11,10 +11,9 @@ import (
 // is mentioned as "@<lid digits>" (view.MentionUser) and must be sent with
 // MentionedJID "<digits>@lid". Send derives phone-number JIDs from every
 // "@<digits>" token (mentionJIDs); the send mutator below rewrites the ones
-// whose digits are a LID member of the group, using the cached roster only
-// (mutators have no ctx and may not use the network). With no roster
-// cached, the phone-number JIDs are sent (the M2 behaviour) and a refresh
-// is started so the next send resolves; a stale roster is used as is.
+// whose digits are a LID member of the group. During an initial refresh,
+// the picker may already have supplied a LID from local suggestions.
+// Mutators must never wait for a network fetch.
 
 func init() { registerSendMutator(mentionMutator) }
 
@@ -30,14 +29,23 @@ func mentionMutator(b *Backend, chatID string, msg *waE2E.Message) {
 	if err != nil || j.Server != types.GroupServer {
 		return
 	}
-	r, ok := b.cachedRoster(chatID)
+	// Read both under one lock so a finishing refresh cannot remove the
+	// hints between the roster lookup and the fallback.
+	c, _ := b.rosters()
+	id := j.ToNonAD().String()
+	c.mu.Lock()
+	r, ok := c.m[id]
+	lids := c.mentionHints[id]
+	c.mu.Unlock()
 	if !ok || r.FetchedAt.IsZero() || b.clock().Sub(r.FetchedAt) >= rosterMaxAge {
-		b.refreshRosterAsync(chatID, nil) // for the next send; no-op while one is fresh
+		b.refreshRosterAsync(id, nil)
 	}
-	if !ok || !r.SelfMember || !r.LIDAddressed {
-		return
+	if ok {
+		if !r.SelfMember || !r.LIDAddressed {
+			return
+		}
+		lids = mentionLIDs(r)
 	}
-	lids := mentionLIDs(r)
 	if len(lids) == 0 {
 		return
 	}

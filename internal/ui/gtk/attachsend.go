@@ -222,11 +222,6 @@ func (c *attachCtl) CanStage(chatID string) bool {
 	if !c.accepts(chatID) {
 		return false
 	}
-	if c.h != nil {
-		if b := attachmentBatchOf(c.h).cur; b != nil && !b.closed && b.chatID == chatID && b.sending {
-			return false
-		}
-	}
 	st := c.states[chatID]
 	return st == nil || !st.Sending()
 }
@@ -245,10 +240,6 @@ func (c *attachCtl) Stage(chatID string, it stagedItem) bool {
 	}
 	if c.h != nil {
 		if b := attachmentBatchOf(c.h).cur; b != nil && !b.closed && b.chatID == chatID {
-			if b.sending {
-				c.drop(tempOf(it))
-				return false
-			}
 			b.files = append(b.files, batchFile{item: it})
 			b.selected = len(b.files) - 1
 			b.render()
@@ -433,6 +424,9 @@ func sendMediaErrorText(err error) string {
 // only then (sendDone), never while the upload may still read it.
 func (c *attachCtl) Reset() {
 	c.gen++
+	if c.h != nil && c.h.chat != nil {
+		c.h.chat.ctl.clearUploads()
+	}
 	if c.h != nil {
 		if b := attachmentBatchOf(c.h).cur; b != nil {
 			b.close()

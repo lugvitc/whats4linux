@@ -63,11 +63,15 @@ func thumbnailOf(data []byte, mime string) []byte {
 	if img == nil {
 		return nil
 	}
+	return previewJPEG(img, jpegOrientation(data))
+}
+
+func previewJPEG(img image.Image, orientation int) []byte {
 	b := img.Bounds()
 	dw, dh := thumbnailFit(b.Dx(), b.Dy())
 	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
 	imaging.Scale(dst, img, b)
-	return encodeThumbnailJPEG(flattenOnWhite(applyOrientation(dst, jpegOrientation(data))))
+	return encodeThumbnailJPEG(flattenOnWhite(applyOrientation(dst, orientation)))
 }
 
 // decodeForThumbnail decodes data for a thumbnail (nil when it cannot).

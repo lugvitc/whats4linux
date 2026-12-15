@@ -57,6 +57,7 @@ const (
 // Media describes the attachment of an image, video, audio, document or
 // sticker message. Paths are files in the on-disk cache (never base64).
 type Media struct {
+	AlbumID       string // WhatsApp parent message ID for photos and videos of one album
 	Mime          string
 	Width, Height int           // pixels; 0 = unknown
 	Size          int64         // bytes; 0 = unknown (message_media.file_length)

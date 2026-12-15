@@ -20,6 +20,12 @@ type GroupMembers interface {
 	GroupMembers(ctx context.Context, chatID string) ([]Member, error)
 }
 
+// CachedGroupMembers provides immediate suggestions while GroupMembers loads.
+// The result may be stale and is only for use in the mention picker.
+type CachedGroupMembers interface {
+	CachedGroupMembers(ctx context.Context, chatID string) []Member
+}
+
 // TypingSender sends our typing state for a chat: typing=true is
 // "composing", false is "paused" (performs network I/O).
 type TypingSender interface {

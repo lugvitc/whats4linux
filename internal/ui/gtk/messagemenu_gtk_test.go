@@ -230,16 +230,6 @@ func TestDeleteDialogButtons(t *testing.T) {
 		// Delete for me removes the row through the backend's event.
 		openDialogStep(fake.M3MsgOwnRecent),
 		uiStep{"delete for me", func(u *ui) bool {
-			card := dialogOf(u).card
-			foundTargetGesture := false
-			for i := uint(0); i < card.ObserveControllers().NItems(); i++ {
-				if g, ok := card.ObserveControllers().Item(i).Cast().(*gtk.GestureClick); ok && g.PropagationPhase() == gtk.PhaseTarget {
-					foundTargetGesture = true
-				}
-			}
-			if !foundTargetGesture {
-				failf("card click gesture can intercept delete buttons")
-			}
 			dialogOf(u).forMe.Emit("clicked")
 			return true
 		}},
@@ -302,10 +292,51 @@ func TestDeleteDialogEscape(t *testing.T) {
 			_, ok := u.c.Host().Message(fake.M3DirectID, fake.M3MsgOwnRecent)
 			return ok
 		}},
-		// The backdrop cancels too.
+		// Card controls must keep their own click sequences. Only a click
+		// that both starts and ends on the backdrop should cancel.
 		openDialogStep(fake.M3MsgOwnRecent),
 		uiStep{"backdrop", func(u *ui) bool {
-			dialogOf(u).dismiss()
+			d := dialogOf(u)
+			if !d.cancel.Mapped() || d.cancel.Width() == 0 {
+				return false
+			}
+			clickOn := func(box *gtk.Box) *gtk.GestureClick {
+				ctrls := box.ObserveControllers()
+				for i := uint(0); i < ctrls.NItems(); i++ {
+					if g, ok := ctrls.Item(i).Cast().(*gtk.GestureClick); ok {
+						return g
+					}
+				}
+				return nil
+			}
+			if clickOn(d.card) != nil {
+				failf("card intercepts child button clicks")
+				return true
+			}
+			g := clickOn(d.root)
+			if g == nil {
+				failf("missing backdrop gesture")
+				return true
+			}
+			for _, b := range []*gtk.Button{d.cancel, d.forMe, d.everyone} {
+				x, y, ok := pointIn(b, d.root, float64(b.Width())/2, float64(b.Height())/2)
+				if !ok || !b.Visible() {
+					failf("missing button %q", b.Label())
+					return true
+				}
+				g.Emit("pressed", 1, x, y)
+				g.Emit("released", 1, x, y)
+				g.Emit("pressed", 1, x, y)
+				g.Emit("released", 1, 2.0, 2.0)
+				g.Emit("pressed", 1, 2.0, 2.0)
+				g.Emit("released", 1, x, y)
+				if d.finished {
+					failf("backdrop intercepted %q", b.Label())
+					return true
+				}
+			}
+			g.Emit("pressed", 1, 2.0, 2.0)
+			g.Emit("released", 1, 2.0, 2.0)
 			return dialogOf(u) == nil && u.fullPages.top() == ""
 		}},
 		// The message deleted from another device closes the dialog; a

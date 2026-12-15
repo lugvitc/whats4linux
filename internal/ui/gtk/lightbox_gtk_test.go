@@ -821,12 +821,11 @@ func TestLightboxZoomRedecodes(t *testing.T) {
 	if n := decodes.Load(); n != 1 {
 		t.Errorf("zooming 1× → 4× decoded %d times, want once", n)
 	}
-	zoomBox := lb.fullBox
 	// Zoomed back out, the picture is decoded at the shown size again (after
 	// a pause): the full-resolution one is not kept.
 	lb.setZoom(fitZoom())
 	pumpUntil(t, "fitted again", func() bool { return lb.full && lb.settled() && lb.tex.W < 640 })
-	if _, ok := lb.loader.cache.Peek(imageRequest{Path: lb.fullPath, W: zoomBox[0], H: zoomBox[1], Scale: 1, Fit: fitContain}.key()); ok {
+	if lb.loader.cache != nil && lb.loader.cache.Len() != 0 {
 		t.Error("the zoomed decode stays cached after zooming out")
 	}
 }
@@ -979,5 +978,52 @@ func TestLightboxGestureSignals(t *testing.T) {
 	emit("GtkGestureZoom", "scale-changed", 2.0) // no touch points: no centre, ignored
 	if !lb.z.Zoomed() || lb.closed {
 		t.Fatal("pinch without points changed the zoom")
+	}
+}
+
+func TestLightboxDropsFullTextures(t *testing.T) {
+	testUI(t)
+	registerLightboxForTest(t)
+	fb := lbFake(t)
+	h := mediaContext(fb).host()
+	msg := m4Message(t, fb, fake.M4ChatID, fake.M4MsgImage)
+	before := livePictureBuffers()
+	lb := testLightbox(t, h, fake.M4ChatID, msg)
+	waitPicture := func() {
+		t.Helper()
+		pumpUntil(t, "one full picture", func() bool {
+			return lb.full && lb.settled() && livePictureBuffers() == before+1
+		})
+		if lb.loader.cache != nil {
+			t.Fatal("full-size pictures should not be cached")
+		}
+	}
+	waitPicture()
+	// Keep the viewer alive while replacing the first picture. The frame
+	// clock may keep the old texture through the next paint.
+	lb.show(m4Message(t, fb, fake.M4ChatID, fake.M4MsgImagePortrait))
+	waitPicture()
+	lb.close()
+	if lb.tex != nil || lb.pic.Paintable() != nil || lb.loader != nil {
+		t.Fatal("viewer retained display or decoder after close")
+	}
+	pumpUntil(t, "full-size pixels freed", func() bool { return livePictureBuffers() == before })
+}
+
+func TestLightboxCancelDownloadFromSpinner(t *testing.T) {
+	testUI(t)
+	registerLightboxForTest(t)
+	fb := m4Fake(t, 2*time.Second)
+	h := mediaContext(fb).host()
+	msg := m4Message(t, fb, fake.M4GroupID, fake.M4MsgRemote)
+	lb := testLightbox(t, h, fake.M4GroupID, msg)
+	defer lb.close()
+	pumpUntil(t, "cancel button", func() bool { return lb.fetching && lb.transfer.busy.Visible() })
+	if !lb.transfer.ring.Visible() || !lb.transfer.busy.Activate() {
+		t.Fatal("missing transfer control")
+	}
+	pumpUntil(t, "cancelled", func() bool { return !lb.fetching && lb.retry.Visible() && lb.status.Visible() })
+	if lb.full || mediaDownloadsFor(h).Downloading(fake.M4GroupID, msg.ID) {
+		t.Fatal("download continued")
 	}
 }

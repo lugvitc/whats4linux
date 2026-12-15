@@ -13,6 +13,7 @@ import (
 // small preview JPEG shipped with the message (or cached later), never
 // base64.
 type Media struct {
+	AlbumID       string
 	Type          int
 	URL           string
 	Mimetype      string
@@ -51,8 +52,8 @@ func (s *Store) SaveMedia(chatJID, id string, m Media) error {
 func saveMediaTx(tx *sql.Tx, chatJID, id string, m Media) error {
 	_, err := tx.Exec(`INSERT INTO message_media (chat_jid, message_id, type, url, mimetype,
 			direct_path, media_key, file_sha256, file_enc_sha256, width, height, file_name,
-			gif_playback, thumbnail, file_length, seconds, ptt, media_key_timestamp, ptv)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			gif_playback, thumbnail, file_length, seconds, ptt, media_key_timestamp, ptv, album_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (chat_jid, message_id) DO UPDATE SET
 			  type = excluded.type, url = excluded.url, mimetype = excluded.mimetype,
 			  direct_path = excluded.direct_path, media_key = excluded.media_key,
@@ -61,11 +62,12 @@ func saveMediaTx(tx *sql.Tx, chatJID, id string, m Media) error {
 			  gif_playback = excluded.gif_playback, file_length = excluded.file_length,
 			  seconds = excluded.seconds, ptt = excluded.ptt, ptv = excluded.ptv,
 			  media_key_timestamp = excluded.media_key_timestamp,
+			  album_id = COALESCE(excluded.album_id, message_media.album_id),
 			  thumbnail = COALESCE(excluded.thumbnail, message_media.thumbnail)`,
 		chatJID, id, m.Type, nullString(m.URL), nullString(m.Mimetype), nullString(m.DirectPath),
 		nullBytes(m.MediaKey), nullBytes(m.FileSHA256), nullBytes(m.FileEncSHA256),
 		m.Width, m.Height, nullString(m.FileName), boolInt(m.GifPlayback), nullBytes(m.Thumbnail),
-		nullPositive(m.FileLength), nullPositive(int64(m.Seconds)), boolInt(m.PTT), nullPositive(m.MediaKeyTimestamp), boolInt(m.PTV))
+		nullPositive(m.FileLength), nullPositive(int64(m.Seconds)), boolInt(m.PTT), nullPositive(m.MediaKeyTimestamp), boolInt(m.PTV), nullString(m.AlbumID))
 	return err
 }
 
@@ -77,11 +79,11 @@ func (s *Store) Media(chatJID, id string) (Media, error) {
 		COALESCE(direct_path, ''), media_key, file_sha256, file_enc_sha256,
 		COALESCE(width, 0), COALESCE(height, 0), COALESCE(file_name, ''),
 		COALESCE(gif_playback, 0), thumbnail, COALESCE(file_length, 0), COALESCE(seconds, 0),
-		COALESCE(ptt, 0), COALESCE(media_key_timestamp, 0), ptv
+		COALESCE(ptt, 0), COALESCE(media_key_timestamp, 0), ptv, COALESCE(album_id, '')
 		FROM message_media WHERE chat_jid = ? AND message_id = ?`, chatJID, id).
 		Scan(&m.Type, &m.URL, &m.Mimetype, &m.DirectPath, &m.MediaKey, &m.FileSHA256,
 			&m.FileEncSHA256, &m.Width, &m.Height, &m.FileName, &gif, &m.Thumbnail,
-			&m.FileLength, &m.Seconds, &ptt, &m.MediaKeyTimestamp, &ptv)
+			&m.FileLength, &m.Seconds, &ptt, &m.MediaKeyTimestamp, &ptv, &m.AlbumID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Media{}, ErrNotFound
 	}

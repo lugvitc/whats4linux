@@ -159,7 +159,6 @@ func (d *deleteDialog) build() {
 	d.card.AddCSSClass("msg-delete-dialog")
 	d.card.SetHAlign(gtk.AlignCenter)
 	d.card.SetVAlign(gtk.AlignCenter)
-	d.card.SetVExpand(true)
 	d.card.SetSizeRequest(360, -1)
 	d.card.Append(d.title)
 
@@ -185,20 +184,7 @@ func (d *deleteDialog) build() {
 	buttons.Append(d.cancel)
 	d.card.Append(buttons)
 
-	// Clicks on the card must not reach the backdrop.
-	cardClick := gtk.NewGestureClick()
-	cardClick.SetPropagationPhase(gtk.PhaseTarget)
-	cardClick.ConnectPressed(func(int, float64, float64) { cardClick.SetState(gtk.EventSequenceClaimed) })
-	d.card.AddController(cardClick)
-
-	d.root = gtk.NewBox(gtk.OrientationVertical, 0)
-	d.root.AddCSSClass("info-dialog-backdrop")
-	d.root.SetHExpand(true)
-	d.root.SetVExpand(true)
-	d.root.Append(d.card)
-	backdrop := gtk.NewGestureClick()
-	backdrop.ConnectReleased(func(int, float64, float64) { d.dismiss() })
-	d.root.AddController(backdrop)
+	d.root = newDialogBackdrop(d.card, d.dismiss)
 	d.root.ConnectMap(func() {
 		if p := gtk.BaseWidget(d.root).Parent(); p != nil {
 			d.layer = gtk.BaseWidget(p)

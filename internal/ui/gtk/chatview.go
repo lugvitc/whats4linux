@@ -504,6 +504,9 @@ func (v *ChatView) releaseRows() {
 	for _, w := range v.items {
 		w.release()
 	}
+	if id := v.ctl.chatID(); id != "" {
+		mediaLoaderFor(v.c.host()).dropChat(id)
+	}
 	noteHeapDrop()
 }
 
@@ -707,7 +710,8 @@ func (v *ChatView) rebind(key string) {
 func (v *ChatView) reveal(key string) {
 	pos := -1
 	for i, r := range v.rows {
-		if r.Key == key {
+		if r.ContainsKey(key) {
+			key = r.Key
 			pos = i
 			break
 		}
@@ -858,7 +862,13 @@ func (v *ChatView) reportVisible() {
 			continue
 		}
 		if y := b.Y(); y+b.Height() > 0 && y < height {
-			ids = append(ids, id)
+			if album := v.byKey[key].Album; len(album) > 0 {
+				for _, m := range album {
+					ids = append(ids, m.ID)
+				}
+			} else {
+				ids = append(ids, id)
+			}
 		}
 	}
 	v.ctl.markVisible(ids, true)

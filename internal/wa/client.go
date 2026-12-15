@@ -3,6 +3,7 @@ package wa
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	"github.com/lugvitc/whats4linux/internal/settings"
 	_ "github.com/mattn/go-sqlite3"
@@ -45,6 +46,7 @@ func NewClient(ctx context.Context, container *sqlstore.Container, log waLog.Log
 		log = waLog.Stdout("Client", settings.GetLogLevel(), true)
 	}
 	cli := whatsmeow.NewClient(deviceStore, log)
+	cli.SetMediaHTTPClient(&http.Client{Transport: uploadTransport{http.DefaultTransport.(*http.Transport).Clone()}})
 	// Without this, a full app state sync applies patches but dispatches NO
 	// events (whatsmeow drops them unless the flag is set), so archive/pin/
 	// mute state synced from the phone would never reach our handlers.

@@ -583,3 +583,19 @@ func cutUTF8(s string, n int) string {
 	}
 	return s[:end]
 }
+
+// BeginRetry claims one failed outgoing row. Ordinary status updates cannot
+// reverse a failure. Only the caller winning this conditional write may send.
+func (s *Store) BeginRetry(chatID, id string) (bool, error) {
+	var claimed bool
+	err := s.write(func(tx *sql.Tx) error {
+		res, err := tx.Exec("UPDATE messages SET status=? WHERE chat_jid=? AND id=? AND from_me=1 AND deleted=0 AND status=?", model.StatusPending, chatID, id, model.StatusFailed)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		claimed = n == 1
+		return err
+	})
+	return claimed, err
+}

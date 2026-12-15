@@ -43,6 +43,7 @@ func init() { registerMessageMenuCore() }
 // message info event handlers and the screenshot actions (init; tests
 // call it after isolateExtensions).
 func registerMessageMenuCore() {
+	registerMessageAction(MessageAction{ID: "message.retry", Label: "Send again", Icon: &iconMediaRetry, Order: 5, Visible: retryVisible, Activate: retryFailed})
 	registerMessageAction(MessageAction{ID: actionCopy, Label: "Copy", Icon: &iconMsgCopy, Order: orderCopy,
 		Visible: copyVisible, Activate: func(a MessageActionCtx) { copyMessage(a.Host, a.Msg) }})
 	registerMessageAction(MessageAction{ID: actionInfo, Label: "Message info", Icon: &iconMsgInfo, Order: orderInfo,

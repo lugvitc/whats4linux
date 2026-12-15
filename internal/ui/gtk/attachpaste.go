@@ -119,7 +119,7 @@ func attachPrefetchText(h *Host, clip *gdk.Clipboard) (insert func()) {
 	read, wanted := false, false
 	put := func() {
 		if read && wanted && text != "" {
-			if b := attachmentBatchOf(h).cur; b != nil && !b.closed && !b.sending {
+			if b := attachmentBatchOf(h).cur; b != nil && !b.closed {
 				b.caption.SetText(b.caption.Text() + text)
 			} else {
 				h.ComposerInsert(text)

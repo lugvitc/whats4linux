@@ -2,6 +2,8 @@ package backend
 
 import (
 	"context"
+	"errors"
+	"slices"
 
 	"go.mau.fi/whatsmeow/types"
 
@@ -15,34 +17,30 @@ var (
 	_ model.ChannelLister = (*Backend)(nil) // chats.go
 )
 
-// GroupMembers returns a group's participants as model members (GroupInfo).
-// Performs network I/O; never call it on the GTK main thread.
+// GroupMembers shares a live roster with mentions, receipts and group actions.
 func (b *Backend) GroupMembers(ctx context.Context, chatID string) ([]model.Member, error) {
-	ctx, done, opErr := b.op(ctx)
-	if opErr != nil {
-		return nil, opErr
-	}
-	defer done()
-	g, err := b.GroupInfo(ctx, chatID)
+	ctx, done, err := b.op(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return modelMembers(g.Participants), nil
-}
-
-// modelMembers converts participants; Name stays "" when only the number
-// (or JID) is known.
-func modelMembers(ps []GroupParticipant) []model.Member {
-	out := make([]model.Member, 0, len(ps))
-	for _, p := range ps {
-		c := p.Contact
-		name := c.DisplayName()
-		if name == c.Phone || name == c.JID {
-			name = ""
-		}
-		out = append(out, model.Member{JID: c.JID, Name: name, Phone: c.Phone, IsAdmin: p.IsAdmin})
+	defer done()
+	j, err := parseGroupJID(chatID)
+	if err != nil {
+		return nil, err
 	}
-	return out
+	id := j.String()
+	s := b.cur()
+	prev, had := b.cachedRoster(id)
+	r, err := b.roster(ctx, id, rosterMaxAge)
+	if ctx.Err() == nil && b.cur() == s {
+		if errors.Is(err, model.ErrNotFound) || (err == nil && (!had || !prev.FetchedAt.Equal(r.FetchedAt))) {
+			b.saveSuggestions(id, r)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(r.Members), nil
 }
 
 // SetTyping sends "composing" (typing) or "paused" text presence for a chat.

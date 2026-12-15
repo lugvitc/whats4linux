@@ -24,8 +24,8 @@ import (
 // GObjects are freed only as the Go GC finalizes their wrappers, a level
 // of the widget tree per GC cycle (a forced GC freed ~4 MB a round), so
 // the trim follows the GC cycles after a drop instead of forcing them:
-// within heapTrimWindow of the last drop, every drop and every GC cycle
-// pushes the trim heapTrimDelay further, and trims start at most once per
+// within heapTrimWindow of the last drop, a GC can schedule another trim
+// without delaying one already pending. Trims start at most once per
 // heapTrimGap, off the main thread. There is no upper bound on the wait:
 // malloc_trim holds the main arena's lock (which the GTK thread allocates
 // from) for up to ~10 ms, so it must not run while drops keep coming
@@ -109,6 +109,6 @@ func noteHeapDrop() {
 // for them.
 func heapAfterGC() {
 	if heapClock() < heapDropUntil.Load() {
-		heapTrimmer.Load().Note()
+		heapTrimmer.Load().AfterGC()
 	}
 }

@@ -1008,3 +1008,21 @@ func TestConfirmDialogAccessibility(t *testing.T) {
 		}},
 	)...)
 }
+
+func TestBubbleContactProfile(t *testing.T) {
+	setupChatInfo(t)
+	runUISteps(t, newM5(t), Options{}, steps(patient(stepLoaded, 3), stepOpenSlow(fake.M5GroupID),
+		uiStep{"open group sender profile", func(u *ui) bool {
+			w := newTimelineRow(u.c)
+			w.msg = &model.Message{SenderID: fake.M5ContactID, SenderName: "Ananya"}
+			w.openProfile(w.msg.SenderID)
+			return true
+		}}, stepInfoLoaded,
+		uiStep{"group stays open", func(u *ui) bool {
+			chat, _ := u.c.Host().OpenChat()
+			if p := panelOf(u); p.kind != infoContact || p.chat.ID != fake.M5ContactID || chat.ID != fake.M5GroupID {
+				failf("profile %s, chat %s", p.chat.ID, chat.ID)
+			}
+			return true
+		}})...)
+}

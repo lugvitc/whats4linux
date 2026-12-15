@@ -55,10 +55,13 @@ type composer struct {
 	preedit     bool
 	quiet       int // > 0 while the composer itself rewrites the buffer
 
-	chat      model.Chat
-	members   memberCache
-	dismissed int // "@" offset whose suggestions Escape closed; -1 = none
-	typing    *typingNotifier
+	chat            model.Chat
+	members         memberCache
+	mentions        []draftMention
+	mentionTag      *gtk.TextTag
+	restoreMentions bool
+	dismissed       int // "@" offset whose suggestions Escape closed; -1 = none
+	typing          *typingNotifier
 
 	// onSend receives the text: sendRejected keeps it, sendCleared clears
 	// it now, sendHeld keeps it with the composer locked (see hold).
@@ -173,6 +176,7 @@ func newComposer(c *Context) *composer {
 	k.popup.onPick = k.insertMention
 	k.typing = newTypingNotifier(k.presenceFunc(), afterMain)
 
+	k.trackMentions()
 	k.buf.ConnectChanged(k.edited)
 	k.buf.NotifyProperty("cursor-position", k.updateMentions)
 	k.view.ConnectPreeditChanged(func(s string) { k.preedit = s != "" })
@@ -301,7 +305,7 @@ func (k *composer) setHeld(on bool) {
 	k.sync()
 }
 
-func (k *composer) text() string {
+func (k *composer) displayText() string {
 	start, end := k.buf.Bounds()
 	return k.buf.Text(start, end, false)
 }
@@ -313,13 +317,15 @@ func (k *composer) cursor() int { return k.buf.IterAtMark(k.buf.GetInsert()).Off
 func (k *composer) setText(text string) {
 	k.quiet++
 	k.buf.SetText(text)
+	k.restoreMentions = k.chat.Kind == model.ChatGroup && strings.Contains(text, "@")
+	k.showDraftMentions()
 	k.quiet--
 	k.popup.hide()
 }
 
 // sync updates the placeholder and send button after an edit.
 func (k *composer) sync() {
-	t := k.text()
+	t := k.displayText()
 	k.placeholder.SetVisible(t == "")
 	if k.batchSend != nil {
 		return
@@ -344,11 +350,14 @@ func (k *composer) returnSend() {
 
 // edited runs after every buffer change: user edits drive typing presence.
 func (k *composer) edited() {
+	if k.quiet == 0 {
+		k.restoreMentions = false
+	}
 	k.sync()
 	if k.quiet > 0 {
 		return
 	}
-	if strings.TrimSpace(k.text()) == "" {
+	if strings.TrimSpace(k.displayText()) == "" {
 		k.typing.stop()
 	} else {
 		k.typing.keystroke(k.presenceChat())
@@ -405,6 +414,9 @@ func (k *composer) setChat(chat model.Chat) {
 	k.popup.hide()
 	k.chat = chat
 	k.members.reset(chat.ID)
+	if chat.Kind == model.ChatGroup && chat.ID != "" && !chat.IsParent {
+		k.members.get(k)
+	}
 	k.dismissed = -1
 	k.acc.setChat(chat)
 	k.updateAttach()
@@ -452,11 +464,17 @@ func (k *composer) updateMentions() {
 	if k.quiet > 0 {
 		return
 	}
-	q, start, ok := view.MentionQuery(k.text(), k.cursor())
+	q, start, ok := view.MentionQuery(k.displayText(), k.cursor())
 	if !ok || k.chat.Kind != model.ChatGroup {
 		k.dismissed = -1
 		k.popup.hide()
 		return
+	}
+	for _, m := range k.mentions {
+		if start >= m.start && start < m.end {
+			k.popup.hide()
+			return
+		}
 	}
 	if start == k.dismissed {
 		k.popup.hide()
@@ -484,26 +502,14 @@ func (k *composer) caretRect(offset int) gdk.Rectangle {
 }
 
 func (k *composer) dismissMentions() {
-	if _, start, ok := view.MentionQuery(k.text(), k.cursor()); ok {
+	if _, start, ok := view.MentionQuery(k.displayText(), k.cursor()); ok {
 		k.dismissed = start
 	}
 	k.popup.hide()
 }
 
-// insertMention replaces the "@query" at the caret with "@<digits> ".
-func (k *composer) insertMention(m view.Member) {
-	text, cur := view.InsertMention(k.text(), k.cursor(), m)
-	k.quiet++ // the caret right after "@<digits>" must not reopen the list
-	k.buf.SetText(text)
-	k.buf.PlaceCursor(k.buf.IterAtOffset(cur))
-	k.quiet--
-	k.sync()
-	k.typing.keystroke(k.presenceChat())
-	k.view.GrabFocus()
-}
-
-// memberCache holds the open group's mentionable members, loaded once per
-// open chat (lazily, on the first "@") off the main thread.
+// memberCache loads local suggestions on group open and refreshes them off
+// the main thread. The generation keeps late results out of other chats.
 type memberCache struct {
 	chatID   string
 	gen      int
@@ -517,40 +523,52 @@ func (m *memberCache) reset(chatID string) {
 	*m = memberCache{chatID: chatID, gen: m.gen + 1}
 }
 
-// get returns the members once loaded; otherwise it starts a lookup (unless
-// one is running or the last failed moments ago) and reports false.
+// get returns the best available suggestions while a refresh is pending.
+// Back off after a failed refresh without losing local suggestions.
 func (m *memberCache) get(k *composer) ([]view.Member, bool) {
-	if m.loaded {
+	if m.loaded && m.failedAt.IsZero() {
 		return m.members, true
 	}
 	c := k.c
-	if c == nil || m.loading || m.chatID == "" {
-		return nil, false
+	if c == nil || c.Post == nil || m.loading || m.chatID == "" {
+		return m.members, m.loaded
 	}
 	gm, ok := c.Backend.(model.GroupMembers)
 	if !ok {
-		return nil, false
+		return m.members, m.loaded
 	}
 	now := time.Now()
 	if c.Now != nil {
 		now = c.Now()
 	}
 	if !m.failedAt.IsZero() && now.Sub(m.failedAt) < membersRetry {
-		return nil, false
+		return m.members, m.loaded
 	}
 	m.loading = true
 	gen, id := m.gen, m.chatID
+	self := c.host().SelfJID()
 	go func() {
-		ctx, cancel := context.WithTimeout(c.Ctx, membersTimeout)
+		ctx, cancel := context.WithTimeout(ctxOf(c), membersTimeout)
 		defer cancel()
-		ms, err := gm.GroupMembers(ctx, id)
-		var self model.Profile
-		if err == nil {
-			self, _ = c.Backend.Self(ctx) // without it, self is simply not excluded
+		if self == "" {
+			p, _ := c.Backend.Self(ctx)
+			self = p.JID
 		}
-		c.Post(func() { m.arrived(k, gen, mentionMembers(ms, self.JID), err, now) })
+		if cached, ok := c.Backend.(model.CachedGroupMembers); ok {
+			if ms := cached.CachedGroupMembers(ctx, id); len(ms) > 0 {
+				suggestions := mentionMembers(ms, self)
+				c.Post(func() {
+					if gen == m.gen && m.loading {
+						m.show(k, suggestions)
+					}
+				})
+			}
+		}
+		ms, err := gm.GroupMembers(ctx, id)
+		suggestions := mentionMembers(ms, self)
+		c.Post(func() { m.arrived(k, gen, suggestions, err, now) })
 	}()
-	return nil, false
+	return m.members, m.loaded
 }
 
 func (m *memberCache) arrived(k *composer, gen int, members []view.Member, err error, at time.Time) {
@@ -559,14 +577,35 @@ func (m *memberCache) arrived(k *composer, gen int, members []view.Member, err e
 	}
 	m.loading = false
 	if err != nil {
-		if k.c.Ctx.Err() == nil {
+		if ctxOf(k.c).Err() == nil {
 			log.Printf("chat %s: group members: %v", m.chatID, err)
 		}
 		m.failedAt = at
 		return
 	}
+	m.failedAt = time.Time{}
+	m.show(k, members)
+}
+
+func (m *memberCache) show(k *composer, members []view.Member) {
+	if m.loaded && sameMembers(m.members, members) {
+		return
+	}
+	var selected string
+	if i := k.popup.selected(); i >= 0 && i < len(k.popup.members) {
+		selected = k.popup.members[i].JID
+	}
 	m.members, m.loaded = members, true
+	k.showDraftMentions()
 	k.updateMentions()
+	if selected != "" && k.popup.visible() {
+		for i, candidate := range k.popup.members {
+			if candidate.JID == selected {
+				k.popup.list.SelectRow(k.popup.list.RowAtIndex(i))
+				break
+			}
+		}
+	}
 }
 
 // mentionMembers converts group members into mention members; selfJID
@@ -576,7 +615,7 @@ func mentionMembers(ms []model.Member, selfJID string) []view.Member {
 	out := make([]view.Member, 0, len(ms))
 	for _, m := range ms {
 		user := view.JIDUser(m.JID)
-		out = append(out, view.Member{JID: m.JID, Name: m.Name, Phone: m.Phone, Self: self != "" && user == self})
+		out = append(out, view.Member{JID: m.JID, Name: m.Name, Phone: m.Phone, Self: (self != "" && user == self) || (selfJID != "" && selfJID == m.JID)})
 	}
 	return out
 }

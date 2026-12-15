@@ -6,6 +6,28 @@ package gtkui
 
 // #cgo pkg-config: gtk4
 // #include <gtk/gtk.h>
+// #include <stdint.h>
+//
+// // Keep the viewer's pixel allocation entirely under GTK ownership.
+// // Count actual backing buffers, including those still held by a frame.
+// static gint w4l_picture_buffers;
+// static void w4l_free_picture(gpointer pixels) {
+//     g_free(pixels);
+//     g_atomic_int_dec_and_test(&w4l_picture_buffers);
+// }
+// static int w4l_live_pictures(void) {
+//     return g_atomic_int_get(&w4l_picture_buffers);
+// }
+// static void w4l_show_picture(uintptr_t picture, int w, int h, int stride, const void *src) {
+//     gsize size = (gsize)stride * h;
+//     gpointer pixels = g_memdup2(src, size);
+//     g_atomic_int_inc(&w4l_picture_buffers);
+//     GBytes *bytes = g_bytes_new_with_free_func(pixels, size, w4l_free_picture, pixels);
+//     GdkTexture *tex = gdk_memory_texture_new(w, h, GDK_MEMORY_R8G8B8A8_PREMULTIPLIED, bytes, stride);
+//     g_bytes_unref(bytes);
+//     gtk_picture_set_paintable(GTK_PICTURE((gpointer)picture), GDK_PAINTABLE(tex));
+//     g_object_unref(tex);
+// }
 //
 // static gpointer w4l_lightbox_root(void) {
 // 	return g_object_new(GTK_TYPE_OVERLAY, "accessible-role", GTK_ACCESSIBLE_ROLE_DIALOG, NULL);
@@ -15,6 +37,7 @@ import "C"
 import (
 	"context"
 	"log"
+	"runtime"
 	"slices"
 	"time"
 	"unsafe"
@@ -205,7 +228,7 @@ type lightbox struct {
 	ctx      context.Context // cancelled on release
 	cancel   context.CancelFunc
 	post     func(func())
-	loader   *mediaLoader // full pictures, its own small cache; nil after release
+	loader   *mediaLoader // uncached full pictures; nil after release
 	page     bool         // shown with Host.ShowPage
 	closed   bool
 	onClosed func() // tests
@@ -223,6 +246,8 @@ type lightbox struct {
 	prev      *gtk.Button // older
 	next      *gtk.Button // newer
 	busy      *gtk.Box
+	transfer  *mediaOverlay
+	fetching  bool
 	spinner   *gtk.Spinner
 	progress  *gtk.Label
 	status    *gtk.Box
@@ -240,13 +265,13 @@ type lightbox struct {
 	// the shown item
 	gen       uint64
 	tickets   []func()
-	tex       *cachedTexture
-	full      bool   // tex is the full picture
-	fullDone  bool   // the full picture is shown or failed for good
-	fullPath  string // the file the full picture was decoded from
-	fullBox   [2]int // the decode box of the full picture (0: none)
-	thumbDone bool   // the thumbnail lookup finished
-	startedDL bool   // this lightbox started the download of the item
+	tex       *cachedTexture // metadata only for full pictures; GTK owns the pixels
+	full      bool           // tex is the full picture
+	fullDone  bool           // the full picture is shown or failed for good
+	fullPath  string         // the file the full picture was decoded from
+	fullBox   [2]int         // the decode box of the full picture (0: none)
+	thumbDone bool           // the thumbnail lookup finished
+	startedDL bool           // this lightbox started the download of the item
 	video     lightboxVideo
 
 	// layout and zoom
@@ -262,13 +287,22 @@ type lightbox struct {
 	olderBusy, newerBusy bool // gallery requests in flight
 }
 
-// Lightbox loader sizes: one decode at a time, the shown picture and the
-// previous one cached (pictures are decoded at the size shown; a zoomed
-// 12 MP photo, 48 MB, is the largest that is cached).
-const (
-	lightboxCacheEntries = 2
-	lightboxCacheBytes   = 64 << 20
-)
+// installPicture runs on the GTK thread only for a decode with a live ticket.
+// Let GtkPicture and the renderer hold the only references to the full
+// texture. Wrapping it or its GBytes in Go would postpone release until GC.
+// The loader returns only the dimensions and cost for zoom and diagnostics.
+func (lb *lightbox) installPicture(d decodeResult) cachedTexture {
+	img := d.Img // full-resolution requests are always stills
+	if img.W <= 0 || img.H <= 0 || img.Stride < 4*img.W || len(img.Pix)/img.Stride < img.H {
+		return cachedTexture{}
+	}
+	C.w4l_show_picture(C.uintptr_t(nativeOf(lb.pic)), C.int(img.W), C.int(img.H),
+		C.int(img.Stride), unsafe.Pointer(&img.Pix[0]))
+	runtime.KeepAlive(lb.pic)
+	return cachedTexture{W: img.W, H: img.H, Cost: img.Bytes()}
+}
+
+func livePictureBuffers() int { return int(C.w4l_live_pictures()) }
 
 func newLightbox(h *Host, chat model.Chat, msg model.Message) *lightbox {
 	lb := &lightbox{h: h, chat: chat, msg: msg, nav: newMediaNav(msg), post: hostPost(h), z: fitZoom()}
@@ -279,9 +313,11 @@ func newLightbox(h *Host, chat model.Chat, msg model.Message) *lightbox {
 		lb.gal = g
 	}
 	lb.ctx, lb.cancel = context.WithCancel(lightboxCtx(h))
-	lb.loader = newMediaLoaderCtx(lb.post, decodeRequestCtx, wrapTextures)
+	lb.loader = newMediaLoaderCtx(lb.post, decodeRequestCtx, lb.installPicture)
 	lb.loader.workers, lb.loader.maxPending = 1, 2
-	lb.loader.cache = newLRU[textureKey, cachedTexture](lightboxCacheEntries, lightboxCacheBytes)
+	// Only the displayed picture owns the full decode. Navigating or
+	// replacing it on zoom drops that reference, even before close.
+	lb.loader.cache = nil
 	lb.build()
 	lb.show(msg)
 	lb.pageNav()
@@ -363,11 +399,17 @@ func (lb *lightbox) build() {
 	lb.progress.AddCSSClass("lightbox-progress")
 	lb.busy = gtk.NewBox(gtk.OrientationVertical, 8)
 	lb.busy.AddCSSClass("lightbox-busy")
+	lb.transfer = newMediaOverlay(nil, func() {
+		if lb.fetching {
+			mediaDownloadsFor(lb.h).Cancel(lb.chat.ID, lb.msg.ID)
+		}
+	})
+	lb.busy.Append(lb.transfer.Root())
 	lb.busy.Append(lb.spinner)
 	lb.busy.Append(lb.progress)
 	lb.busy.SetHAlign(gtk.AlignCenter)
 	lb.busy.SetVAlign(gtk.AlignCenter)
-	lb.busy.SetCanTarget(false)
+	lb.busy.SetCanTarget(true)
 	lb.busy.SetVisible(false)
 
 	lb.statusMsg = gtk.NewLabel("")
@@ -513,9 +555,10 @@ func (lb *lightbox) resetItem() {
 		}
 		lb.sw.SetVisible(true)
 	}
+	lb.fetching = false
 	lb.cancelOwnDownload()
 	lb.cancelRedecode()
-	lb.setTexture(nil, false)
+	lb.setThumbnail(nil)
 	lb.fullDone, lb.thumbDone = false, false
 	lb.setBusy(false, 0)
 	lb.status.SetVisible(false)
@@ -533,7 +576,7 @@ func (lb *lightbox) cancelOwnDownload() {
 	d := mediaDownloadsFor(lb.h)
 	k := mediaKey{lb.chat.ID, lb.msg.ID}
 	if d.Downloading(k.chat, k.msg) && !d.Held(k.chat, k.msg) {
-		d.Cancel(k.chat, k.msg)
+		d.stopDownload(k.chat, k.msg, false)
 	}
 }
 
@@ -691,10 +734,7 @@ func (lb *lightbox) release() {
 	lb.resetItem()
 	lb.closed = true
 	lb.cancel()
-	if lb.loader != nil {
-		lb.loader.cache.Clear()
-		lb.loader = nil
-	}
+	lb.loader = nil
 	noteHeapDrop()
 	if lb.relayout != 0 {
 		coreglib.SourceRemove(lb.relayout)
