@@ -113,9 +113,10 @@ func toggleChatInfo(h *Host, chat model.Chat) {
 
 // chatInfoPanel is one open info panel. Main thread only.
 type chatInfoPanel struct {
-	h    *Host
-	chat model.Chat
-	kind infoKind
+	timerRequested bool
+	h              *Host
+	chat           model.Chat
+	kind           infoKind
 
 	ctx        context.Context // cancelled on close
 	cancel     context.CancelFunc
@@ -361,6 +362,19 @@ func (p *chatInfoPanel) show(name string) {
 func (p *chatInfoPanel) refresh() {
 	for i, s := range p.sections {
 		safeCall("info section "+p.ids[i]+" Refresh", s.Refresh)
+	}
+	p.showRequestedTimer()
+}
+
+func (p *chatInfoPanel) showRequestedTimer() {
+	if !p.timerRequested || !p.loaded || p.closed {
+		return
+	}
+	p.timerRequested = false
+	if p.mute != nil && p.mute.timerRow.Visible() && p.mute.timerRow.Sensitive() {
+		p.mute.openTimerPage()
+	} else {
+		p.h.Toast(i18n.T("Disappearing messages are unavailable in this chat"))
 	}
 }
 

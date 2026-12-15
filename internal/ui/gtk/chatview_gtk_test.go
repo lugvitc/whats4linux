@@ -121,7 +121,7 @@ func TestChatViewGTK(t *testing.T) {
 	if len(v.bound) == 0 {
 		t.Fatal("no rows bound")
 	}
-	if v.subtitle.Visible() || v.input.placeholder.Label() != "Message" {
+	if v.subtitle.Visible() || v.input.placeholder.Label() != "Type a message" {
 		t.Fatalf("subtitle visible %v, placeholder %q", v.subtitle.Visible(), v.input.placeholder.Label())
 	}
 	// Bubbles use at most 85% of the list (65% on a window past the lg

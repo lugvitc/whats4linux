@@ -94,7 +94,11 @@ func measureComposer(k *composer) (composerGeometry, bool) {
 		}
 		g.icons = append(g.icons, float64(b.Y())+float64(b.Height())/2)
 	}
-	sb, ok := gtk.BaseWidget(k.send).ComputeBounds(pill)
+	action := k.send
+	if !action.Visible() {
+		action = k.mic
+	}
+	sb, ok := gtk.BaseWidget(action).ComputeBounds(pill)
 	if !ok {
 		return g, false
 	}
@@ -151,14 +155,14 @@ func TestComposerTextCentred(t *testing.T) {
 		}},
 		measured("long placeholder cut", func(g composerGeometry) bool {
 			if m, _, _, _ := composerPill(k).Measure(gtk.OrientationHorizontal, -1); m != minW {
-				failf("pill minimum width %d with a long placeholder, %d with %q", m, minW, i18n.T("Message"))
+				failf("pill minimum width %d with a long placeholder, %d with %q", m, minW, i18n.T("Type a message"))
 			}
 			textRight := float64(k.view.Width() - k.view.RightMargin())
 			right, _, _ := pointIn(k.view, composerPill(k), textRight, 0)
 			return k.placeholder.Layout().IsEllipsized() && g.phRight <= right+0.5 && nearPx(g.phLeft, g.caretX, 0.5)
 		}),
 		uiStep{"short placeholder again", func(*ui) bool {
-			k.placeholder.SetText(i18n.T("Message"))
+			k.placeholder.SetText(i18n.T("Type a message"))
 			// Outside the composer's tree the caret cannot be located:
 			// GtkOverlay's default placement.
 			if _, ok := k.placeholderRect(gtk.NewBox(gtk.OrientationHorizontal, 0)); ok {

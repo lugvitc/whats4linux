@@ -172,7 +172,8 @@ func NewChatView(c *Context) *ChatView {
 		root.Append(b.Root())
 	}
 	root.Append(v.buildHistorySync())
-	root.Append(v.buildHistory())
+	body := gtk.NewBox(gtk.OrientationVertical, 0)
+	body.Append(v.buildHistory())
 	root.ConnectMap(v.mapped)
 	root.ConnectUnmap(v.unmapped)
 	// Unrealize, not destroy: Go keeps a reference to the root, so it is not
@@ -181,7 +182,18 @@ func NewChatView(c *Context) *ChatView {
 
 	v.input = newComposer(c)
 	v.input.onSend = v.submit
-	root.Append(v.input.root)
+	body.Append(v.input.root)
+	// Paint the wallpaper continuously behind the conversation and composer.
+	tile := gtk.NewBox(gtk.OrientationVertical, 0)
+	tile.AddCSSClass("chat-wallpaper-tile")
+	tile.SetCanTarget(false)
+	wallpaper := gtk.NewOverlay()
+	wallpaper.AddCSSClass("chat-wallpaper")
+	wallpaper.SetVExpand(true)
+	wallpaper.SetChild(tile)
+	wallpaper.AddOverlay(body)
+	wallpaper.SetMeasureOverlay(body, true)
+	root.Append(wallpaper)
 
 	v.Root = root
 	v.rootBox = root
@@ -316,15 +328,7 @@ func (v *ChatView) SetHistoryProgress(progress int) {
 // HistoryVisible reports whether the history-sync row is shown.
 func (v *ChatView) HistoryVisible() bool { return v.history.RevealChild() }
 
-// buildHistory: the static wallpaper (color + tile at low opacity, like the
-// web UI's .chat-wallpaper::after) under the scrolling message list.
 func (v *ChatView) buildHistory() gtk.Widgetter {
-	tile := gtk.NewBox(gtk.OrientationVertical, 0)
-	tile.AddCSSClass("chat-wallpaper-tile")
-	tile.SetHExpand(true)
-	tile.SetVExpand(true)
-	tile.SetCanTarget(false)
-
 	v.keys = gtk.NewStringList(nil)
 	factory := gtk.NewSignalListItemFactory()
 	factory.ConnectSetup(v.setupItem)
@@ -378,9 +382,9 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	v.spinner.SetVisible(false)
 
 	ov := gtk.NewOverlay()
-	ov.AddCSSClass("chat-wallpaper")
+
 	ov.SetVExpand(true)
-	ov.SetChild(tile)
+	ov.SetChild(gtk.NewBox(gtk.OrientationVertical, 0))
 	ov.AddOverlay(v.scroll)
 	ov.AddOverlay(v.spinner)
 	ov.AddOverlay(v.buildLatestButton())

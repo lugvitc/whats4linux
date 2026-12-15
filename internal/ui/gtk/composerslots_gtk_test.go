@@ -56,7 +56,7 @@ func TestComposerSlots(t *testing.T) {
 	// Defaults present without registrations.
 	k := newComposer(testRowContext())
 	pill := gtk.BaseWidget(k.root).FirstChild().(*gtk.Box)
-	if got := childNames(pill); !slices.Equal(got, []string{"GtkDrawingArea", "GtkOverlay", "GtkDrawingArea"}) {
+	if got := childNames(pill); !slices.Equal(got, []string{"GtkDrawingArea", "GtkDrawingArea", "GtkOverlay"}) {
 		t.Fatalf("default pill %v", got)
 	}
 	if k.attach != nil || len(k.acc.all) != 0 {
@@ -96,7 +96,7 @@ func TestComposerSlots(t *testing.T) {
 	pill = row.FirstChild().(*gtk.Box)
 	// "emoji" replaces the decorative icon; the attach icon became the
 	// menu button (attach items) and "camera" follows it.
-	if got := childNames(pill); !slices.Equal(got, []string{"emoji-picker", "sticker", "GtkOverlay", "GtkMenuButton", "camera"}) {
+	if got := childNames(pill); !slices.Equal(got, []string{"GtkMenuButton", "camera", "emoji-picker", "sticker", "GtkOverlay"}) {
 		t.Fatalf("pill %v", got)
 	}
 	if k.attach == nil {

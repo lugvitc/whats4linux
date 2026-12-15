@@ -21,7 +21,7 @@ import (
 // the width left on the caret's line and ellipsizes past it, and is
 // placed on every allocation of field (width or direction changes).
 func (k *composer) addPlaceholder(field *gtk.Overlay) {
-	k.placeholder = gtk.NewLabel(i18n.T("Message"))
+	k.placeholder = gtk.NewLabel(i18n.T("Type a message"))
 	k.placeholder.AddCSSClass("composer-placeholder")
 	k.placeholder.SetCanTarget(false)
 	k.placeholder.SetXAlign(0)

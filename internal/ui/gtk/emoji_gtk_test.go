@@ -470,7 +470,7 @@ func TestComposerEmojiInsert(t *testing.T) {
 	h := c.host()
 	k := v.input
 	pill := gtk.BaseWidget(k.root).FirstChild().(*gtk.Box)
-	if got := childNames(pill); got[0] != "GtkButton" {
+	if got := childNames(pill); got[1] != "GtkButton" {
 		t.Fatalf("emoji button did not replace the icon: %v", got)
 	}
 	b := composerEmojiButton(h)

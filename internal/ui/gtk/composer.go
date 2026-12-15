@@ -71,6 +71,10 @@ type composer struct {
 	locked bool     // the open chat cannot take messages (setLocked)
 	row    *gtk.Box // the input row (accessories, text, Send)
 
+	controls   *gtk.Box
+	mic, clock *gtk.Button
+	recorder   *voiceRecording
+
 	acc         composerAccessories // registered accessories (composerslots.go)
 	attach      *gtk.MenuButton     // attach menu (registered attach items)
 	attachItems []attachEntry
@@ -127,35 +131,62 @@ func newComposer(c *Context) *composer {
 	k.addPlaceholder(field)
 
 	pill := gtk.NewBox(gtk.OrientationHorizontal, 0)
-	pill.AddCSSClass("composer-pill")
+	k.controls = pill
 	pill.SetHExpand(true)
-	pill.SetVAlign(gtk.AlignEnd)
+	pill.SetVAlign(gtk.AlignFill)
 	// The emoji and attach icons are decorative until accessories with
 	// their IDs replace them (attach items turn the attach icon into a
 	// menu button).
-	k.buildSlot(pill, extensions, ComposerLeft, accessoryEmoji, newIcon(iconChatEmoji, 24, "composer-icon"))
-	pill.Append(field)
 	var attach gtk.Widgetter = k.newAttachButton(extensions.attachItems)
 	if attach == nil {
 		attach = newIcon(iconChatAttach, 24, "composer-icon")
 	}
 	k.buildSlot(pill, extensions, ComposerAttach, accessoryAttach, attach)
+	k.buildSlot(pill, extensions, ComposerLeft, accessoryEmoji, newIcon(iconChatEmoji, 24, "composer-icon"))
+	pill.Append(field)
 
 	k.send = gtk.NewButton()
 	k.send.AddCSSClass("send-button")
 	k.send.SetChild(newIcon(iconChatSend, 24, ""))
-	k.send.SetVAlign(gtk.AlignEnd)
+	k.send.SetVAlign(gtk.AlignCenter)
+	k.send.SetCursorFromName("pointer")
 	k.send.SetTooltipText(i18n.T("Send"))
 	k.send.ConnectClicked(func() {
 		if k.batchSend != nil {
 			k.batchSend()
 			return
 		}
+		if k.recorder != nil {
+			k.finishRecording()
+			return
+		}
 		k.submit()
 	})
 
-	row := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	row := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	row.AddCSSClass("composer-pill")
 	row.Append(pill)
+	k.mic = composerAction(iconMic, i18n.T("Record voice message"), k.startRecording)
+	k.clock = composerAction(iconComposerClock, i18n.T("Disappearing messages"), func() {
+		if p := openChatInfo(k.c.host(), k.chat); p != nil {
+			p.timerRequested = true
+			if p.loaded {
+				p.showRequestedTimer()
+			}
+		}
+	})
+	row.Append(k.mic)
+	k.clock.AddCSSClass("timer-action")
+	row.Append(k.clock)
+	row.ConnectUnmap(k.cancelRecording)
+	row.AddController(newShortcuts("Escape", func() bool {
+		if k.recorder == nil {
+			return false
+		}
+		k.cancelRecording()
+		k.focus()
+		return true
+	}))
 	row.Append(k.send)
 	k.row = row
 	if above := extensions.composerFor(ComposerAbove); len(above) > 0 {
@@ -330,13 +361,22 @@ func (k *composer) sync() {
 	if k.batchSend != nil {
 		return
 	}
-	k.send.SetSensitive(!k.held && k.sendEnabled(t))
+	ready := k.sendEnabled(t)
+	recording := k.recorder != nil
+	k.send.SetVisible(ready || recording)
+	k.send.SetSensitive(!k.held && (ready || recording) && (!recording || !k.recorder.finishing))
+	k.mic.SetVisible(!ready && !recording)
+	k.mic.SetSensitive(!k.held)
+	_, timer := k.c.host().Backend().(model.DisappearingSetter)
+	k.clock.SetVisible(timer && strings.TrimSpace(t) != "" && !recording && hasChatInfo(k.chat))
 }
 
 // borrowSend moves the existing chat send control into the attachment
 // editor, with its click routed to the batch until returnSend.
 func (k *composer) borrowSend(send func()) *gtk.Button {
+	k.cancelRecording()
 	k.row.Remove(k.send)
+	k.send.SetVisible(true)
 	k.batchSend = send
 	k.send.SetSensitive(true)
 	return k.send
@@ -384,6 +424,9 @@ func (k *composer) setLocked(on bool) {
 		return
 	}
 	k.locked = on
+	if on {
+		k.cancelRecording()
+	}
 	k.row.SetSensitive(!on)
 	if on {
 		k.popup.hide()
@@ -412,6 +455,7 @@ func (k *composer) setChat(chat model.Chat) {
 	}
 	k.typing.stop()
 	k.popup.hide()
+	k.cancelRecording()
 	k.chat = chat
 	k.members.reset(chat.ID)
 	if chat.Kind == model.ChatGroup && chat.ID != "" && !chat.IsParent {
