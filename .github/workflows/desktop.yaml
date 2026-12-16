@@ -32,16 +32,30 @@ jobs:
             mingw-w64-ucrt-x86_64-gobject-introspection
             mingw-w64-ucrt-x86_64-libjpeg-turbo
             mingw-w64-ucrt-x86_64-adwaita-icon-theme
-      - name: Build and smoke test
+      - name: Build portable app
         shell: msys2 {0}
         run: |
           set -eu
-          export CGO_ENABLED=1 CC=gcc
-          pkg-config --modversion gtk4 gobject-introspection-1.0 libjpeg
-          go build -o whats4linux.exe .
-          go test ./internal/imaging ./internal/fileopen
-          ./whats4linux.exe --fake default --screenshot smoke.png --select alice@s.whatsapp.net
-          test -s smoke.png
+          ./scripts/build.sh
+          CGO_ENABLED=1 CC=gcc go test ./internal/imaging ./internal/fileopen
+      - name: Launch outside MSYS2
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path build/bin/Whats4Linux/bin/Whats4Linux.exe
+          Set-Location $env:RUNNER_TEMP
+          $app = Start-Process -FilePath $exe -ArgumentList '--fake','default','--screenshot','smoke.png','--select','alice@s.whatsapp.net' -PassThru
+          if (!$app.WaitForExit(60000)) {
+            $app.Kill()
+            throw "Timed out launching the Windows app"
+          }
+          if ($app.ExitCode -ne 0 -or !(Get-Item smoke.png).Length) {
+            throw "Windows smoke test failed with exit code $($app.ExitCode)"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Whats4Linux-Windows-x64
+          path: build/bin/Whats4Linux/
+          if-no-files-found: error
 
   macos:
     runs-on: macos-latest
@@ -55,8 +69,14 @@ jobs:
       - name: Build and smoke test
         run: |
           export PKG_CONFIG_PATH="$(brew --prefix jpeg-turbo)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-          pkg-config --modversion gtk4 gobject-introspection-1.0 libjpeg
-          go build -o whats4linux .
+          ./scripts/build.sh
           go test ./internal/imaging ./internal/fileopen
-          ./whats4linux --fake default --screenshot smoke.png --select alice@s.whatsapp.net
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/build/bin/Whats4Linux.app/Contents/MacOS/Whats4Linux" --fake default --screenshot smoke.png --select alice@s.whatsapp.net
           test -s smoke.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Whats4Linux-macOS-arm64
+          path: build/bin/Whats4Linux-macOS-arm64.zip
+          if-no-files-found: error
+          compression-level: 0

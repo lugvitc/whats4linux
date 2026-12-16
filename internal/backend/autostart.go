@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 
@@ -38,6 +39,9 @@ type autostart struct {
 // $XDG_CONFIG_HOME (a relative one is invalid per the XDG spec), else
 // $HOME/.config.
 func newAutostart(getenv func(string) string, exe func() (string, error)) autostart {
+	if runtime.GOOS != "linux" {
+		return autostart{}
+	}
 	base := getenv("XDG_CONFIG_HOME")
 	if !filepath.IsAbs(base) {
 		base = ""

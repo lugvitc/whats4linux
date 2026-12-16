@@ -7,10 +7,8 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
-	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -92,7 +90,7 @@ func newCSSManager(display *gdk.Display, assetsDir, devDir string) *cssManager {
 
 // dirURI returns the escaped file:// URI of an absolute directory path.
 func dirURI(dir string) string {
-	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(dir)}).String()
+	return gio.NewFileForPath(dir).URI()
 }
 
 // start loads the stylesheet and, in dev mode, begins watching for changes.

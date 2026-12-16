@@ -33,9 +33,7 @@ const (
 // the check and the open).
 var (
 	uploadLstat = os.Lstat
-	uploadOpen  = func(name string) (*os.File, error) {
-		return fileopen.NoFollow(name)
-	}
+	uploadOpen  = fileopen.NoFollow
 )
 
 // preparedUpload is what we know about the file before uploading.
