@@ -105,23 +105,18 @@
   background-color: @wallpaper_dark;
 }
 
-/* GTK CSS cannot fade a background image alone, so the tile lives on its
- * own widget under the list with the web UI's opacity. The tile widget also
- * paints the wallpaper color: without a background color GTK 4.24 (Vulkan
- * renderer) skipped the opacity for an image-only background. Color under
- * the same color at any opacity is unchanged, so the result is identical. */
+/* The generated tiles already include the wallpaper color and 7.5% tint.
+ * Keep this layer opaque so Cairo can paint it directly while scrolling. */
 .chat-wallpaper-tile {
   background-color: @wallpaper;
   background-image: url("@ASSETS@/bg-chat-tile.png");
   background-size: 550px 999px;
   background-repeat: repeat;
-  opacity: 0.075;
 }
 
 .dark .chat-wallpaper-tile {
   background-color: @wallpaper_dark;
   background-image: url("@ASSETS@/bg-chat-tile-dark.png");
-  opacity: 0.075;
 }
 
 /* ---------- message list ---------- */
@@ -148,7 +143,12 @@ scrolledwindow.chat-scroll > overshoot.bottom {
 
 listview.message-list {
   padding-bottom: 8px;
+  transition: margin-bottom 190ms cubic-bezier(0.25, 0.65, 0.6, 0.85);
 }
+
+/* Reserve the 30px typing pill and its 5px/8px margins inside the list.
+ * The scrolled window itself still meets the composer. */
+listview.message-list.with-typing { margin-bottom: 43px; }
 
 listview.message-list > row {
   padding: 0;

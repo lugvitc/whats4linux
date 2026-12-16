@@ -3,7 +3,7 @@
 ![Downloads](https://img.shields.io/github/downloads/lugvitc/whats4linux/total?style=flat-square) ![Contributors](https://img.shields.io/github/contributors/lugvitc/whats4linux?color=dark-green&style=flat-square) ![Issues](https://img.shields.io/github/issues/lugvitc/whats4linux?style=flat-square) ![License](https://img.shields.io/badge/License-AGPL%20v3-blue.svg) [![CI](https://github.com/lugvitc/whats4linux/actions/workflows/format.yaml/badge.svg)](https://github.com/lugvitc/whats4linux/actions/workflows/format.yaml) [![Release](https://github.com/lugvitc/whats4linux/actions/workflows/build.yaml/badge.svg)](https://github.com/lugvitc/whats4linux/actions/workflows/build.yaml)
 
 
-**Whats4Linux** is an unofficial WhatsApp client for Linux with a **native Go backend** and a **native GTK 4 UI**.
+**Whats4Linux** is an unofficial WhatsApp client for Linux, Windows and macOS with a **native Go backend** and a **native GTK 4 UI**.
 
 It is **not a wrapper around WhatsApp Web**.
 Instead, it directly connects to WhatsApp using the official multi-device protocol via [`whatsmeow`](https://github.com/tulir/whatsmeow).
@@ -55,7 +55,7 @@ The GTK rewrite is in progress. Working today (milestone 2):
   choose **+** and select **Send as sticker** in the preview.
 - Older history is paged in while scrolling; when local history runs out
   the app asks the linked phone for more
-- Desktop notifications and a tray icon
+- Desktop notifications where supported, plus a tray icon on Linux
 - A "Connecting…" banner while the connection is down
 
 Chat info and groups (milestone 5):
@@ -86,6 +86,57 @@ in later milestones.
 ## 📦 Building and running
 
 > ⚠️ Project is under active development
+
+### Windows and macOS preview builds
+
+Download the artifact for your platform from a successful
+[Desktop ports workflow run](https://github.com/lugvitc/whats4linux/actions/workflows/desktop.yaml).
+GitHub requires sign-in for artifact downloads. These are development builds.
+The Windows executable is unsigned and the macOS bundle is ad-hoc signed
+without notarization. You can also build locally using the steps below.
+
+- **Windows x64** — Extract the entire archive into a folder and run
+  `bin/Whats4Linux.exe`. Keep `bin`, `lib` and `share` together. GTK and FFmpeg are included.
+- **macOS on Apple Silicon** — Install the runtime using
+  `brew install gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme`
+  with Homebrew under `/opt/homebrew`. Extract the workflow archive, then
+  open the ZIP inside and move `Whats4Linux.app` to Applications. If your
+  Homebrew prefix differs, build the app locally.
+
+Link your phone using the QR code. The configuration and chat databases live
+under `%APPDATA%\whats4linux` on Windows and
+`~/Library/Application Support/whats4linux` on macOS.
+The Linux tray helper and start-at-login option are unavailable in these
+builds. Media playback depends on GTK's installed media backend and codecs.
+Voice notes require FFmpeg with libopus. On macOS use `brew install ffmpeg`. Allow microphone access for recording and calls.
+
+#### Building on Windows
+
+Install Windows Go (see `go.mod` for the minimum version) and MSYS2.
+In the MSYS2 **UCRT64** shell, from the repository root, run
+
+```bash
+export PATH="$PATH:/c/Program Files/Go/bin"
+pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,pkgconf,gtk4,gobject-introspection,libjpeg-turbo,adwaita-icon-theme,gst-plugins-good,gst-libav,ffmpeg}
+./scripts/build.sh
+./build/bin/Whats4Linux/bin/Whats4Linux.exe --fake default
+```
+
+#### Building on macOS
+
+From the repository root, with the Xcode Command Line Tools installed, run
+
+```bash
+brew install go pkgconf gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme
+./scripts/build.sh
+open build/bin/Whats4Linux.app
+```
+
+The build also writes a ZIP alongside the app. The bundled executable
+links to your Homebrew installation. Use `./scripts/run.sh --fake default`
+on either platform to build and open sample chats without an account.
+
+### Linux
 
 Prerequisites:
 

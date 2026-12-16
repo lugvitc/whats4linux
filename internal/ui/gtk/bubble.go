@@ -45,6 +45,7 @@ type timelineRow struct {
 	body        *gtk.Box
 	footer      *gtk.Box
 	metaParent  *gtk.Box
+	pollTail    *gtk.Box
 	voiceAvatar *gtk.Overlay
 	placeholder *mediaIcon
 	sender      *gtk.Label
@@ -341,12 +342,12 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	if w.bubbleWrap != nil {
 		outer = &w.bubbleWrap.Widget
 	}
+	extra := 2 * bubbleMargin
 	if groupIn {
 		outer.SetMarginStart(senderBubbleGap)
-		setRowExtra(w.row, senderAvatarMargin+senderAvatarSize+senderBubbleGap+bubbleMargin)
+		extra = senderAvatarMargin + senderAvatarSize + senderBubbleGap + bubbleMargin
 	} else {
 		outer.SetMarginStart(bubbleMargin)
-		setRowExtra(w.row, 2*bubbleMargin)
 	}
 	outer.SetMarginEnd(bubbleMargin)
 
@@ -399,6 +400,9 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	}
 	w.text.SetVisible(showText)
 	setClass(&w.row.Widget, "photo-row", content != nil && content.BubbleClass == "photo")
+	isPoll := content != nil && content.BubbleClass == "poll"
+	extra += w.layoutPoll(isPoll, m.FromMe, r.FirstInGroup && !announcement)
+	setRowExtra(w.row, extra)
 	voice := w.placeFooter(content, showText)
 	if groupIn {
 		w.showSenderAvatar(r.FirstInGroup && !voice, m.SenderID)
@@ -423,7 +427,11 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 		at = child.At
 		status = min(status, child.Status)
 	}
-	w.time.SetText(view.MessageTime(at))
+	if isPoll {
+		w.time.SetText(at.Format("3:04 pm"))
+	} else {
+		w.time.SetText(view.MessageTime(at))
+	}
 	w.ticks.SetVisible(m.FromMe && !m.Kind.IsNotice())
 	if w.menu != nil {
 		setClass(&w.menu.chevron.Widget, "retry-visible", m.FromMe && status == model.StatusFailed)
@@ -459,11 +467,14 @@ func (w *timelineRow) placeholderText(kind model.MessageKind, text string, n int
 }
 
 // placeFooter shares the timestamp and interactive status between text,
-// photo and voice layouts. Only a voice note already includes the avatar.
+// photo, poll and voice layouts. Only a voice note already includes the avatar.
 func (w *timelineRow) placeFooter(content *BubblePartSpec, showText bool) (hasAvatar bool) {
 	parent := w.body
 	if content != nil && !showText {
 		part := w.parts.slots[SlotContent].parts[content.ID]
+		if poll, ok := part.(*pollPart); ok {
+			parent = poll.meta
+		}
 		if photo, ok := part.(*mediaPart); ok && photo.kind == model.KindImage {
 			parent = photo.photoFooter()
 		}

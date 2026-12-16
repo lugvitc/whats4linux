@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/fileopen"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -33,9 +33,7 @@ const (
 // the check and the open).
 var (
 	uploadLstat = os.Lstat
-	uploadOpen  = func(name string) (*os.File, error) {
-		return os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	}
+	uploadOpen  = fileopen.NoFollow
 )
 
 // preparedUpload is what we know about the file before uploading.

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"syscall"
 
+	"github.com/lugvitc/whats4linux/internal/fileopen"
 	"github.com/lugvitc/whats4linux/internal/misc"
 )
 
@@ -127,7 +128,7 @@ func ReadCustomCSS() (string, error) {
 	defer cssMu.Unlock()
 	// O_NOFOLLOW refuses a symlink at open (no Lstat/Open race);
 	// O_NONBLOCK keeps a FIFO planted there from blocking the open.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := fileopen.NoFollow(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return "", nil

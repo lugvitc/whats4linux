@@ -53,7 +53,6 @@ type ChatView struct {
 	name          *gtk.Label
 	subtitle      *gtk.Label
 	typingBubble  *gtk.Revealer
-	typingSpace   *gtk.Revealer // reserves space only while following the latest messages
 	typingStack   *gtk.Overlay
 	typingAvatars [3]*Avatar
 	typingMore    *gtk.Label
@@ -392,11 +391,7 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	ov.SetVExpand(true)
 	ov.SetChild(gtk.NewBox(gtk.OrientationVertical, 0))
 	v.buildTypingBubble()
-	history := gtk.NewBox(gtk.OrientationVertical, 0)
-	v.scroll.SetVExpand(true)
-	history.Append(v.scroll)
-	history.Append(v.typingSpace)
-	ov.AddOverlay(history)
+	ov.AddOverlay(v.scroll)
 	ov.AddOverlay(v.spinner)
 	ov.AddOverlay(v.typingBubble)
 	ov.AddOverlay(v.buildLatestButton())
@@ -447,8 +442,8 @@ func (v *ChatView) updateLatest() {
 	}
 	// Float over history without changing the reader's viewport. At the
 	// live edge, reserve the bubble's height so the last message slides up.
-	reserve := v.stick || g.atBottom()
-	if v.typingBubble.RevealChild() && reserve != v.typingSpace.RevealChild() {
+	reserve := v.stick || v.followAt(g)
+	if v.typingBubble.RevealChild() && reserve != v.list.HasCSSClass("with-typing") {
 		v.setTypingSpace(reserve)
 	}
 }
@@ -524,10 +519,9 @@ func (v *ChatView) teardownItem(obj *coreglib.Object) {
 // switch, logout) without waiting for the list view to unbind them.
 func (v *ChatView) releaseRows() {
 	// Never animate the previous chat's participants over the next chat.
-	for _, r := range []*gtk.Revealer{v.typingBubble, v.typingSpace} {
-		r.SetVisible(false)
-		r.SetRevealChild(false)
-	}
+	v.typingBubble.SetVisible(false)
+	v.typingBubble.SetRevealChild(false)
+	v.list.RemoveCSSClass("with-typing")
 	for _, w := range v.items {
 		w.release()
 	}
@@ -740,23 +734,11 @@ func (v *ChatView) buildTypingBubble() {
 	}
 	row.Append(dots)
 
-	// The indicator paints above the list. A matching empty row controls
-	// the viewport independently, so changing scroll position never reparents
-	// the animated dots or restarts their animation.
-	space := gtk.NewBox(gtk.OrientationVertical, 0)
-	height := gtk.NewSizeGroup(gtk.SizeGroupVertical)
-	height.AddWidget(row)
-	height.AddWidget(space)
-	slide := func(child gtk.Widgetter) *gtk.Revealer {
-		r := gtk.NewRevealer()
-		r.SetTransitionType(gtk.RevealerTransitionTypeSlideUp)
-		r.SetTransitionDuration(190)
-		r.SetChild(child)
-		r.SetCanTarget(false)
-		return r
-	}
-	v.typingSpace = slide(space)
-	v.typingBubble = slide(row)
+	v.typingBubble = gtk.NewRevealer()
+	v.typingBubble.SetTransitionType(gtk.RevealerTransitionTypeSlideUp)
+	v.typingBubble.SetTransitionDuration(190)
+	v.typingBubble.SetChild(row)
+	v.typingBubble.SetCanTarget(false)
 	v.typingBubble.SetHAlign(gtk.AlignStart)
 	v.typingBubble.SetVAlign(gtk.AlignEnd)
 	v.typingBubble.NotifyProperty("child-revealed", func() {
@@ -767,7 +749,9 @@ func (v *ChatView) buildTypingBubble() {
 }
 
 func (v *ChatView) setTypingSpace(reserve bool) {
-	v.typingSpace.SetRevealChild(reserve)
+	// Keep the scrolled window full height so GTK paints the overshoot
+	// behind the typing overlay, all the way down to the composer.
+	setClass(&v.list.Widget, "with-typing", reserve)
 	setClass(&v.typingBubble.Widget, "floating", !reserve)
 }
 
@@ -777,7 +761,7 @@ func (v *ChatView) updateTypingBubble() {
 	if v.detached || len(ids) == 0 {
 		// Keep the avatars beside the dots until the slide finishes.
 		v.typingBubble.SetRevealChild(false)
-		v.typingSpace.SetRevealChild(false)
+		v.list.RemoveCSSClass("with-typing")
 		return
 	}
 	if !state.Group {
@@ -785,7 +769,6 @@ func (v *ChatView) updateTypingBubble() {
 	}
 	v.setTypingAvatars(ids)
 	v.typingBubble.SetVisible(true)
-	v.typingSpace.SetVisible(true)
 	v.typingBubble.SetRevealChild(true)
 	v.setTypingSpace(v.stick || v.atBottom())
 }
@@ -852,24 +835,17 @@ func (v *ChatView) rebind(key string) {
 // reveal scrolls to the row of key and highlights it for highlightTime
 // (JumpToMessage). A running pin-to-bottom stops.
 func (v *ChatView) reveal(key string) {
-	pos := -1
-	for i, r := range v.rows {
-		if r.ContainsKey(key) {
-			key = r.Key
-			pos = i
-			break
-		}
-	}
+	pos := slices.IndexFunc(v.rows, func(r view.Row) bool { return r.ContainsKey(key) })
 	if pos < 0 {
 		return
 	}
+	key = v.rows[pos].Key
 	v.stopPin()
 	if v.ctl.loaded {
 		v.settled = true
 	}
 	v.stick = false // the jump is not undone by rows growing below
 	v.pagingHeld = true
-	v.list.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
 	v.centreReveal(key)
 	v.clearHighlight()
 	v.highlight = key
@@ -907,28 +883,34 @@ func (v *ChatView) stopReveal() {
 	}
 }
 
+// Stop the scrolled window's deceleration tick before a jump. Otherwise
+// the edge glow can pull the adjustment back to the old end on every frame.
+// Restore kinetic scrolling immediately for the next gesture.
+func (v *ChatView) stopMomentum() {
+	if v.scroll.KineticScrolling() {
+		v.scroll.SetKineticScrolling(false)
+		v.scroll.SetKineticScrolling(true)
+	}
+}
+
 // centreRow scrolls the row of key to the middle of the viewport once it is
 // on screen and measured, else into view.
 func (v *ChatView) centreRow(key string) {
-	pos := slices.IndexFunc(v.rows, func(r view.Row) bool { return r.Key == key })
-	if pos < 0 {
-		return
+	if w := v.bound[key]; w != nil && w.root.Mapped() {
+		if b, ok := w.root.ComputeBounds(v.scroll); ok && b.Height() > 0 {
+			g := v.geom()
+			target := g.value + float64(b.Y()) - (g.page-float64(b.Height()))/2
+			target = max(0, min(target, g.upper-g.page))
+			if math.Abs(target-g.value) > 0.5 {
+				v.stopMomentum()
+				v.adj.SetValue(target)
+			}
+			return
+		}
 	}
-	w := v.bound[key]
-	if w == nil || !w.root.Mapped() {
+	if pos := slices.IndexFunc(v.rows, func(r view.Row) bool { return r.Key == key }); pos >= 0 {
+		v.stopMomentum()
 		v.list.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
-		return
-	}
-	b, ok := w.root.ComputeBounds(v.scroll)
-	if !ok || b.Height() <= 0 {
-		v.list.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
-		return
-	}
-	g := v.geom()
-	target := g.value + float64(b.Y()) - (g.page-float64(b.Height()))/2
-	target = max(0, min(target, g.upper-g.page))
-	if math.Abs(target-g.value) > 0.5 {
-		v.adj.SetValue(target)
 	}
 }
 
@@ -1020,7 +1002,20 @@ func (v *ChatView) reportVisible() {
 
 // --- scrolling ---
 
-func (v *ChatView) atBottom() bool { return v.geom().atBottom() }
+func (v *ChatView) atBottom() bool { return v.followAt(v.geom()) }
+
+// The typing margin changes the page size as it slides. Once the pill
+// floats over history, that resize can bring the gap back under atBottomPx.
+// Only resume following at the actual end, or the margin will keep reversing.
+func (v *ChatView) followAt(g viewGeom) bool {
+	if !g.atBottom() {
+		return false
+	}
+	if v.typingBubble.RevealChild() && !v.list.HasCSSClass("with-typing") {
+		return g.upper-(g.value+g.page) <= 1
+	}
+	return true
+}
 
 // viewGeom is the scroll adjustment's state.
 type viewGeom struct{ value, upper, page float64 }
@@ -1038,8 +1033,8 @@ func (g viewGeom) atBottom() bool {
 // a quote resolving) or the viewport shrinks: the content's end would
 // otherwise slide out of view. It runs on every adjustment change. A
 // change of value alone is a scroll (the user's, a jump, or ours) and
-// decides whether the view follows: it does while within atBottomPx of
-// the end. A change of the content or viewport size leaves that decision
+// decides whether the view follows (see followAt). A change of the
+// content or viewport size leaves that decision
 // alone, even when the list moved the value with it (GtkListView
 // re-anchors on relayout, often upwards), and scrolls a following view
 // back to the end. reveal (a jump) stops following explicitly. It
@@ -1050,9 +1045,14 @@ func (v *ChatView) keepBottom() bool {
 	v.seen = g
 	switch {
 	case g.upper == prev.upper && g.page == prev.page:
-		v.stick = g.atBottom() && !v.detached // a detached window has no bottom to follow
+		v.stick = !v.detached && v.followAt(g) // a detached window has no bottom to follow
 	case v.stick && g.upper-(g.value+g.page) > 0.5:
-		v.adj.SetValue(g.upper - g.page) // re-enters scrolled: a scroll that keeps stick
+		if g.page != prev.page {
+			// Keep GTK's row anchor at the end during a viewport resize.
+			v.scrollEnd()
+		} else {
+			v.adj.SetValue(g.upper - g.page)
+		}
 		return true
 	}
 	return false

@@ -45,7 +45,11 @@
  */
 
 #define _GNU_SOURCE
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 #include <gtk/gtk.h>
 
 #include "media_teardown.h"
@@ -72,15 +76,28 @@ static int w4l_layout_skew; /* tests: added to the expected instance size */
 static gboolean w4l_unguarded_logged;
 static int w4l_unguarded_log_count;
 
+/* Resolve only libraries already loaded by the GTK media backend. */
+#ifdef _WIN32
+static void *w4l_loaded(const char *name) {
+	HMODULE module = NULL;
+	return GetModuleHandleExA(0, name, &module) ? module : NULL;
+}
+#define w4l_symbol(handle, name) ((gpointer)GetProcAddress((HMODULE)(handle), name))
+#define w4l_close(handle) FreeLibrary((HMODULE)(handle))
+#else
+#define w4l_symbol dlsym
+#define w4l_close dlclose
+#endif
+
 /* Assigns the gst functions found through play_lib (libgstplay) and
  * gst_lib (libgstreamer); all or nothing. */
 static gboolean w4l_gst_resolve_with(void *play_lib, void *gst_lib) {
-	gpointer get_bus = dlsym(play_lib, "gst_play_get_message_bus");
-	gpointer get_pipeline = dlsym(play_lib, "gst_play_get_pipeline");
-	gpointer set_flushing = dlsym(gst_lib, "gst_bus_set_flushing");
-	gpointer have_pending = dlsym(gst_lib, "gst_bus_have_pending");
-	gpointer create_watch = dlsym(gst_lib, "gst_bus_create_watch");
-	gpointer get_state = dlsym(gst_lib, "gst_element_get_state");
+	gpointer get_bus = w4l_symbol(play_lib, "gst_play_get_message_bus");
+	gpointer get_pipeline = w4l_symbol(play_lib, "gst_play_get_pipeline");
+	gpointer set_flushing = w4l_symbol(gst_lib, "gst_bus_set_flushing");
+	gpointer have_pending = w4l_symbol(gst_lib, "gst_bus_have_pending");
+	gpointer create_watch = w4l_symbol(gst_lib, "gst_bus_create_watch");
+	gpointer get_state = w4l_symbol(gst_lib, "gst_element_get_state");
 	if (!get_bus || !get_pipeline || !set_flushing || !have_pending || !create_watch || !get_state) return FALSE;
 	w4l_gst_play_get_message_bus = get_bus;
 	w4l_gst_play_get_pipeline = get_pipeline;
@@ -96,20 +113,30 @@ static gboolean w4l_gst_resolve_with(void *play_lib, void *gst_lib) {
 static gboolean w4l_gst_resolved(void) {
 	if (w4l_lookup_path != W4L_GST_UNRESOLVED) return TRUE;
 	if (w4l_lookup_mode == W4L_LOOKUP_NONE) return FALSE;
+#ifdef _WIN32
+	void *play_lib = w4l_loaded("libgstplay-1.0-0.dll");
+	void *gst_lib = w4l_loaded("libgstreamer-1.0-0.dll");
+#else
 	if (w4l_lookup_mode == W4L_LOOKUP_NORMAL && w4l_gst_resolve_with(RTLD_DEFAULT, RTLD_DEFAULT)) {
 		w4l_lookup_path = W4L_GST_GLOBAL;
 		return TRUE;
 	}
+#ifdef __APPLE__
+	void *play_lib = dlopen("libgstplay-1.0.0.dylib", RTLD_NOLOAD | RTLD_LAZY);
+	void *gst_lib = dlopen("libgstreamer-1.0.0.dylib", RTLD_NOLOAD | RTLD_LAZY);
+#else
 	void *play_lib = dlopen("libgstplay-1.0.so.0", RTLD_NOLOAD | RTLD_LAZY);
 	void *gst_lib = dlopen("libgstreamer-1.0.so.0", RTLD_NOLOAD | RTLD_LAZY);
+#endif
+#endif
 	if (play_lib && gst_lib && w4l_gst_resolve_with(play_lib, gst_lib)) {
 		w4l_lookup_path = W4L_GST_LIBRARIES; /* the handles stay open */
 		w4l_play_lib = play_lib;
 		w4l_gst_lib = gst_lib;
 		return TRUE;
 	}
-	if (play_lib) dlclose(play_lib);
-	if (gst_lib) dlclose(gst_lib);
+	if (play_lib) w4l_close(play_lib);
+	if (gst_lib) w4l_close(gst_lib);
 	return FALSE;
 }
 
@@ -279,8 +306,8 @@ void w4l_play_drain_states(guint stuck_polls, int *settling, int *stuck, int *qu
  * the gst functions are looked up, layout_skew offsets the expected
  * GtkGstMediaFile instance size. */
 void w4l_gst_lookup_reset(int mode, int layout_skew) {
-	if (w4l_play_lib) dlclose(w4l_play_lib);
-	if (w4l_gst_lib) dlclose(w4l_gst_lib);
+	if (w4l_play_lib) w4l_close(w4l_play_lib);
+	if (w4l_gst_lib) w4l_close(w4l_gst_lib);
 	w4l_play_lib = w4l_gst_lib = NULL;
 	w4l_lookup_mode = mode;
 	w4l_lookup_path = W4L_GST_UNRESOLVED;

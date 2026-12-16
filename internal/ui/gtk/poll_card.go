@@ -17,19 +17,16 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// The poll card (React PollCard.tsx): question, "Select one" hint, one
-// button per option (indicator, text, ≤ 2 voter avatars + "+N", count,
-// progress bar), an error line and "View votes".
-
+// All poll variants share a card. The timeline places its usual timestamp
+// and delivery controls between the last option and the results action.
 const (
 	pollMaxShownOptions = 12 // WhatsApp's limit; more (a remote poll) collapse into "N more options"
 	pollMaxVoterAvatars = 2
-	pollVoterAvatarSize = 22
+	pollVoterAvatarSize = 16
 	pollVoteTimeout     = 30 * time.Second
 )
 
-// iconPollCheck is the multi-choice check mark (Material "check"; React
-// draws the same tick as a stroked "M20 6 9 17l-5-5").
+var iconPollSingle = iconDef{24, "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Zm-1.5 13.5-4-4L8 11l2.5 2.5L16 8l1.5 1.5Z"}
 var iconPollCheck = iconDef{24, "M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"}
 var iconPollMulti = iconDef{24, "M7.88 6.11a5.9 5.9 0 0 1 3.17.93A7.07 7.07 0 0 0 9.1 11l-2.05 2.05-1.26-1.25a.6.6 0 0 0-.85.85l1.68 1.68a.6.6 0 0 0 .85 0l1.6-1.6a7.01 7.01 0 0 0 1.98 4.23A5.89 5.89 0 1 1 7.87 6.11ZM16.12 6.11a5.89 5.89 0 1 1 0 11.78 5.89 5.89 0 0 1 0-11.78Zm2.92 4.03a.6.6 0 0 0-.85 0l-2.9 2.9-1.26-1.25a.6.6 0 0 0-.84.85l1.68 1.68a.6.6 0 0 0 .84 0l3.33-3.33a.6.6 0 0 0 0-.85Z"}
 var iconPollHidden = iconDef{24, "m19.8 22.6-4.2-4.15A12 12 0 0 1 12 19c-2.52 0-4.76-.7-6.72-2.09A11.9 11.9 0 0 1 1 11.5 11.85 11.85 0 0 1 4.15 7L1.4 4.2l1.4-1.4 18.4 18.4-1.4 1.4ZM12 16a4.9 4.9 0 0 0 1.03-.13l-5.4-5.4a3.25 3.25 0 0 0-.13 1.03c0 1.25.44 2.31 1.31 3.19A4.34 4.34 0 0 0 12 16Zm7.3.45-3.18-3.15a4.2 4.2 0 0 0 .38-1.8c0-1.25-.44-2.31-1.31-3.19a4.34 4.34 0 0 0-4.13-1.21c-.29.07-.58.17-.86.3L7.65 4.85A11.08 11.08 0 0 1 12 4c2.52 0 4.76.7 6.73 2.09A11.9 11.9 0 0 1 23 11.5a11.7 11.7 0 0 1-3.7 4.95Zm-4.63-4.6-3-3c.47-.08.9-.05 1.3.11a2.84 2.84 0 0 1 1.62 1.73c.12.39.15.78.09 1.16Z"}
@@ -73,7 +70,8 @@ type pollPart struct {
 	root                   *gtk.Box
 	question               *gtk.Label
 	subtitle               *gtk.Label
-	multiIcon, hiddenIcon  *gtk.DrawingArea
+	singleIcon, multiIcon  *gtk.DrawingArea
+	hiddenIcon             *gtk.DrawingArea
 	hiddenLabel, separator *gtk.Label
 	endRow                 *gtk.Box
 	endLabel               *gtk.Label
@@ -81,6 +79,7 @@ type pollPart struct {
 	moreOpts               *gtk.Label // "N more options" beyond pollMaxShownOptions
 	rows                   []*pollOptionRow
 	errLabel               *gtk.Label
+	meta                   *gtk.Box
 	viewBtn                *gtk.Button
 
 	bound     bool
@@ -95,13 +94,45 @@ type pollOptionRow struct {
 	btn       *gtk.Button
 	indicator *gtk.Box
 	check     *gtk.DrawingArea
-	dot       *gtk.Box
 	label     *gtk.Label
 	avatars   *gtk.Box
-	avs       []*Avatar
+	avs       []*senderAvatar
 	more      *gtk.Label
 	count     *gtk.Label
 	bar       *gtk.ProgressBar
+}
+
+// layoutPoll lets the row layout size short and long questions alike. The
+// quick reaction button and the tail live outside the card's measured width.
+func (w *timelineRow) layoutPoll(poll, outgoing, first bool) int {
+	setClass(&w.row.Widget, "poll-row", poll)
+	setClass(&w.row.Widget, "poll-out", poll && outgoing)
+	w.bubble.SetHExpand(poll)
+	if poll && first && w.bubbleWrap != nil {
+		if w.pollTail == nil {
+			w.pollTail = gtk.NewBox(gtk.OrientationHorizontal, 0)
+			w.pollTail.AddCSSClass("poll-tail")
+			w.pollTail.SetCanTarget(false)
+			w.pollTail.SetVAlign(gtk.AlignStart)
+			w.bubbleWrap.AddOverlay(w.pollTail)
+		}
+		w.pollTail.SetVisible(true)
+		if outgoing {
+			w.pollTail.SetHAlign(gtk.AlignEnd)
+		} else {
+			w.pollTail.SetHAlign(gtk.AlignStart)
+		}
+	} else if w.pollTail != nil {
+		w.pollTail.SetVisible(false)
+	}
+	if poll {
+		w.content.SetHAlign(gtk.AlignFill)
+		if side := w.parts.box(SlotSide); side != nil && side.Visible() {
+			_, width, _, _ := side.Measure(gtk.OrientationHorizontal, -1)
+			return width
+		}
+	}
+	return 0
 }
 
 func newPollPart(h *Host) BubblePart {
@@ -114,12 +145,14 @@ func newPollPart(h *Host) BubblePart {
 
 	p.subtitle = gtk.NewLabel("")
 	p.subtitle.SetXAlign(0)
+	p.singleIcon = newIcon(iconPollSingle, 16, "poll-subtitle-icon")
 	p.multiIcon = newIcon(iconPollMulti, 20, "poll-subtitle-icon")
 	p.hiddenIcon = newIcon(iconPollHidden, 12, "poll-subtitle-icon")
 	p.hiddenLabel = gtk.NewLabel(i18n.T("Names hidden"))
 	p.separator = gtk.NewLabel("·")
 	subtitleRow := gtk.NewBox(gtk.OrientationHorizontal, 4)
 	subtitleRow.AddCSSClass("poll-subtitle")
+	subtitleRow.Append(p.singleIcon)
 	subtitleRow.Append(p.multiIcon)
 	subtitleRow.Append(p.subtitle)
 	subtitleRow.Append(p.separator)
@@ -132,7 +165,7 @@ func newPollPart(h *Host) BubblePart {
 	p.endRow.Append(newIcon(iconPollSchedule, 12, "poll-end-icon"))
 	p.endRow.Append(p.endLabel)
 
-	p.options = gtk.NewBox(gtk.OrientationVertical, 6)
+	p.options = gtk.NewBox(gtk.OrientationVertical, 0)
 	p.options.AddCSSClass("poll-options")
 
 	p.errLabel = gtk.NewLabel("")
@@ -141,6 +174,10 @@ func newPollPart(h *Host) BubblePart {
 	p.errLabel.SetWrap(true)
 	p.errLabel.SetWrapMode(pango.WrapWordChar)
 	p.errLabel.SetVisible(false)
+
+	p.meta = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	p.meta.AddCSSClass("poll-meta")
+	p.meta.SetHAlign(gtk.AlignEnd)
 
 	p.viewBtn = gtk.NewButtonWithLabel(i18n.T("View votes"))
 	p.viewBtn.AddCSSClass("poll-view-votes")
@@ -152,7 +189,6 @@ func newPollPart(h *Host) BubblePart {
 
 	p.root = gtk.NewBox(gtk.OrientationVertical, 0)
 	p.root.AddCSSClass("poll-card")
-	p.root.SetSizeRequest(240, -1)
 	p.root.Append(p.question)
 	p.root.Append(subtitleRow)
 	p.root.Append(p.endRow)
@@ -163,6 +199,7 @@ func newPollPart(h *Host) BubblePart {
 	p.moreOpts.SetVisible(false)
 	p.root.Append(p.moreOpts)
 	p.root.Append(p.errLabel)
+	p.root.Append(p.meta)
 	p.root.Append(p.viewBtn)
 	return p
 }
@@ -230,6 +267,7 @@ func (p *pollPart) render() {
 	p.question.SetText(poll.Question)
 	subtitle := view.PollSubtitle(poll.SelectableCount)
 	p.subtitle.SetText(subtitle)
+	p.singleIcon.SetVisible(!multi)
 	p.multiIcon.SetVisible(multi)
 	p.separator.SetVisible(poll.HideVoterNames)
 	p.hiddenIcon.SetVisible(poll.HideVoterNames)
@@ -239,7 +277,9 @@ func (p *pollPart) render() {
 		p.cancelEnd = nil
 	}
 	now := time.Now()
+	ended := !poll.EndTime.IsZero() && !poll.EndTime.After(now)
 	p.endRow.SetVisible(!poll.EndTime.IsZero())
+	setClass(&p.endRow.Widget, "ended", ended)
 	if !poll.EndTime.IsZero() {
 		p.endLabel.SetText(pollEndStatus(poll.EndTime, now))
 		if remaining := poll.EndTime.Sub(now); remaining > 0 {
@@ -259,8 +299,8 @@ func (p *pollPart) render() {
 		if i >= shown {
 			continue
 		}
-		p.renderOption(r, poll.Options[i], slices.Contains(sel, i), multi, tally, i)
-		r.btn.SetSensitive(!sending && (poll.EndTime.IsZero() || poll.EndTime.After(time.Now())))
+		p.renderOption(r, poll.Options[i], slices.Contains(sel, i), tally, i)
+		r.btn.SetSensitive(!sending && !ended)
 	}
 	more := len(poll.Options) - shown
 	p.moreOpts.SetText(fmt.Sprintf(i18n.N("%d more option", "%d more options", more), more))
@@ -289,13 +329,11 @@ func pollEndStatus(end, now time.Time) string {
 	return i18n.T("Ends on ") + end.Local().Format("2 Jan 2006, 15:04")
 }
 
-func (p *pollPart) renderOption(r *pollOptionRow, text string, checked, multi bool, tally view.PollTally, i int) {
+func (p *pollPart) renderOption(r *pollOptionRow, text string, checked bool, tally view.PollTally, i int) {
 	r.label.SetText(text)
 	setClass(gtk.BaseWidget(r.btn), "selected", checked)
-	setClass(gtk.BaseWidget(r.indicator), "multi", multi)
 	setClass(gtk.BaseWidget(r.indicator), "checked", checked)
-	r.check.SetVisible(multi && checked)
-	r.dot.SetVisible(!multi && checked)
+	r.check.SetVisible(checked)
 
 	results := tally.Total > 0
 	voters := tally.Voters[i]
@@ -304,17 +342,17 @@ func (p *pollPart) renderOption(r *pollOptionRow, text string, checked, multi bo
 	}
 	shown := min(len(voters), pollMaxVoterAvatars)
 	for len(r.avs) < shown {
-		a := NewAvatar(p.h.Context(), "", "", pollVoterAvatarSize)
-		gtk.BaseWidget(a.Root).AddCSSClass("poll-voter-avatar")
-		r.avatars.Append(a.Root)
+		a := newSizedSenderAvatar(p.h.Context(), pollVoterAvatarSize, pollVoterAvatarSize)
+		a.root.AddCSSClass("poll-voter-avatar")
+		r.avatars.Append(a.root)
 		r.avs = append(r.avs, a)
 	}
 	for j, a := range r.avs {
-		gtk.BaseWidget(a.Root).SetVisible(j < shown)
+		a.root.SetVisible(j < shown)
 		if j < shown {
-			if v := voters[j]; a.id != v.VoterID {
-				a.Update(v.VoterID, pollVoterName(p.h, v))
-			}
+			a.set(voters[j].VoterID)
+		} else {
+			a.set("")
 		}
 	}
 	r.avatars.SetVisible(shown > 0)
@@ -323,9 +361,7 @@ func (p *pollPart) renderOption(r *pollOptionRow, text string, checked, multi bo
 	r.more.SetVisible(more > 0)
 	count := tally.Counts[i]
 	r.count.SetText(strconv.Itoa(count))
-	r.count.SetVisible(results && count > 0)
 	r.bar.SetFraction(float64(tally.Percent[i]) / 100)
-	r.bar.SetVisible(results)
 
 	tip := text
 	if results {
@@ -343,15 +379,9 @@ func (p *pollPart) newOptionRow(i int) *pollOptionRow {
 	r.indicator.AddCSSClass("poll-indicator")
 	r.indicator.SetVAlign(gtk.AlignCenter)
 	r.indicator.SetHAlign(gtk.AlignCenter)
-	r.check = newIcon(iconPollCheck, 13, "poll-check")
-	r.check.SetHExpand(true)
-	r.dot = gtk.NewBox(gtk.OrientationHorizontal, 0)
-	r.dot.AddCSSClass("poll-dot")
-	r.dot.SetHAlign(gtk.AlignCenter)
-	r.dot.SetVAlign(gtk.AlignCenter)
-	r.dot.SetHExpand(true)
+	r.check = newIcon(iconPollCheck, 14, "poll-check")
+	r.indicator.SetHExpand(false)
 	r.indicator.Append(r.check)
-	r.indicator.Append(r.dot)
 
 	r.label = gtk.NewLabel("")
 	r.label.AddCSSClass("poll-option-text")
@@ -368,7 +398,8 @@ func (p *pollPart) newOptionRow(i int) *pollOptionRow {
 	r.count = gtk.NewLabel("")
 	r.count.AddCSSClass("poll-count")
 
-	top := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	top := gtk.NewBox(gtk.OrientationHorizontal, 6)
+	r.indicator.SetMarginEnd(5)
 	top.Append(r.indicator)
 	top.Append(r.label)
 	top.Append(r.avatars)
@@ -377,7 +408,7 @@ func (p *pollPart) newOptionRow(i int) *pollOptionRow {
 
 	r.bar = gtk.NewProgressBar()
 	r.bar.AddCSSClass("poll-bar")
-	r.bar.SetMarginStart(26) // React ml-6 under the indicator
+	r.bar.SetMarginStart(29) // align the track with the option text
 
 	col := gtk.NewBox(gtk.OrientationVertical, 6)
 	col.Append(top)

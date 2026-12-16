@@ -2,6 +2,7 @@
 #define W4L_JPEG_DECODE_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 /* Results of w4l_jpeg_info / w4l_jpeg_decode. */
 enum {
@@ -23,10 +24,10 @@ struct w4l_jpeg_info {
 
 /* The input is data[0:len], or, when fd >= 0, the file fd read from offset
  * 0 with pread (64 KiB at a time; the file offset is not used). */
-int w4l_jpeg_info(const unsigned char *data, size_t len, int fd, struct w4l_jpeg_info *info, char *errbuf);
+int w4l_jpeg_info(const unsigned char *data, size_t len, intptr_t fd, struct w4l_jpeg_info *info, char *errbuf);
 /* max_memory bounds libjpeg's working memory (max_memory_to_use), max_scans
  * the scans of a multi-scan file. */
-int w4l_jpeg_decode(const unsigned char *data, size_t len, int fd, int scale_num,
+int w4l_jpeg_decode(const unsigned char *data, size_t len, intptr_t fd, int scale_num,
                     long max_memory, int max_scans,
                     unsigned char *out, int out_w, int out_h, int stride, char *errbuf);
 

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 )
 
+//go:generate go run ./testdata/wallpaper
+
 //go:embed assets/*.png
 var assetFS embed.FS
 

@@ -114,10 +114,10 @@ func TestPollCardBind(t *testing.T) {
 	if !slices.Equal(p.shown, []int{1}) || !p.rows[1].btn.HasCSSClass("selected") || p.rows[0].btn.HasCSSClass("selected") {
 		t.Fatalf("selection %v", p.shown)
 	}
-	if p.rows[1].indicator.HasCSSClass("multi") || !p.rows[1].dot.Visible() || p.rows[1].check.Visible() {
+	if !p.singleIcon.Visible() || p.multiIcon.Visible() || !p.rows[1].check.Visible() {
 		t.Fatal("single-choice indicator")
 	}
-	if p.rows[0].count.Text() != "2" || !p.rows[0].count.Visible() || p.rows[2].count.Visible() || !p.rows[2].bar.Visible() {
+	if p.rows[0].count.Text() != "2" || !p.rows[0].count.Visible() || p.rows[2].count.Text() != "0" || !p.rows[2].bar.Visible() {
 		t.Fatal("counts")
 	}
 	if got := p.rows[0].bar.Fraction(); got != 0.5 {
@@ -138,17 +138,17 @@ func TestPollCardBind(t *testing.T) {
 	if pollTestPart(w) != p {
 		t.Fatal("part not reused")
 	}
-	if p.subtitle.Text() != "Select one or more" || !p.rows[0].indicator.HasCSSClass("multi") || len(p.shown) != 0 {
+	if p.subtitle.Text() != "Select one or more" || !p.multiIcon.Visible() || p.singleIcon.Visible() || len(p.shown) != 0 {
 		t.Fatal("multi header")
 	}
 	if p.rows[0].more.Text() != "+1" || !p.rows[0].more.Visible() || !p.viewBtn.Sensitive() { // others voted: results viewable (as the message action)
 		t.Fatal("more / view votes before voting")
 	}
 
-	// No votes: no bars, no counts.
+	// Empty tracks and counts keep the layout stable before the first vote.
 	w.bind(msgRow(pollTestMsg("p3", 1)), true)
 	for _, r := range p.rows {
-		if r.bar.Visible() || r.count.Visible() || r.avatars.Visible() {
+		if !r.bar.Visible() || r.bar.Fraction() != 0 || r.count.Text() != "0" || r.avatars.Visible() {
 			t.Fatal("results shown without votes")
 		}
 	}
@@ -294,6 +294,56 @@ func TestPollMultiLimit(t *testing.T) {
 	}
 }
 
+func TestPollCardLayout(t *testing.T) {
+	testUI(t)
+	c := testRowContext()
+	c.Backend = newPollTestFake(t)
+	w := newTimelineRow(c)
+	useAppCSS(t, w.root)
+	m := pollTestMsg("layout", 0, pollTestVote("me@s.whatsapp.net", true, "Goa", "Manali"))
+	m.FromMe = true
+	m.Poll.Options = []string{"Goa", "Manali"}
+	w.bind(msgRow(m), false)
+	win := showInWindow(t, w.root)
+	win.SetDefaultSize(580, 500)
+	p := pollTestPart(w)
+	pumpUntil(t, "poll allocated", func() bool { return p.viewBtn.Width() > 0 && w.row.Width() >= 500 })
+	check := func() {
+		t.Helper()
+		if width := w.bubble.Width(); width != 336 || p.viewBtn.Width() != width {
+			t.Fatalf("card width %d, results action %d", width, p.viewBtn.Width())
+		}
+		if w.metaParent != p.meta || w.body.Visible() {
+			t.Fatal("poll timestamp outside the card")
+		}
+		footer, _ := w.footer.ComputeBounds(w.bubble)
+		action, _ := p.viewBtn.ComputeBounds(w.bubble)
+		if footer.Y()+footer.Height() > action.Y() {
+			t.Fatal("poll timestamp must precede the results divider")
+		}
+		for _, r := range p.rows {
+			label, _ := r.label.ComputeBounds(w.bubble)
+			bar, _ := r.bar.ComputeBounds(w.bubble)
+			if label.X() != bar.X() || bar.Height() != 8 {
+				t.Fatalf("option at %v, track at %v height %v", label.X(), bar.X(), bar.Height())
+			}
+		}
+	}
+	check()
+	end := time.Now().Add(-time.Minute)
+	hidden := pollTestMsg("hidden", 1, pollTestVote("alice@s.whatsapp.net", false, "Goa"))
+	hidden.Poll.HideVoterNames = true
+	hidden.Poll.EndTime = end
+	hidden.Poll.Question = "A longer question that should wrap without widening the results card"
+	w.bind(msgRow(hidden), false)
+	pumpFor(80 * time.Millisecond)
+	check()
+	if !p.hiddenLabel.Visible() || !p.endRow.Visible() || p.rows[0].btn.Sensitive() ||
+		p.rows[0].avatars.Visible() || p.rows[0].count.Text() != "1" || !p.viewBtn.Sensitive() {
+		t.Fatal("ended hidden poll must show totals without identities or voting controls")
+	}
+}
+
 func TestPollCardRecycle(t *testing.T) {
 	testUI(t)
 	isolateExtensions(t)
@@ -306,11 +356,12 @@ func TestPollCardRecycle(t *testing.T) {
 	for range 3 {
 		w.bind(msgRow(poll), true)
 		p := pollTestPart(w)
-		if !gtk.BaseWidget(p.Root()).Visible() || w.text.Visible() || !p.bound {
+		if !gtk.BaseWidget(p.Root()).Visible() || w.text.Visible() || !p.bound || w.metaParent != p.meta || !w.pollTail.Visible() {
 			t.Fatal("poll not shown")
 		}
 		w.bind(msgRow(text), true)
-		if gtk.BaseWidget(p.Root()).Visible() || !w.text.Visible() || w.text.Text() != "hello" || p.bound {
+		if gtk.BaseWidget(p.Root()).Visible() || !w.text.Visible() || w.text.Text() != "hello" || p.bound ||
+			w.metaParent != w.body || w.pollTail.Visible() || w.row.HasCSSClass("poll-row") {
 			t.Fatal("text row shows the poll")
 		}
 		if len(pollStateOf(c.Host()).parts) != 0 {

@@ -103,9 +103,12 @@ var appNameOnce sync.Once
 func setupNotificationBackend() bool {
 	// Learn the backend's markup handling off the main thread now, so the
 	// first notification does not wait for D-Bus (notifyPrefMarkup).
-	defer func() { go notifyPrefMarkup() }()
 	// g_set_application_name may only be called once per process.
 	appNameOnce.Do(func() { glib.SetApplicationName(appName) })
+	if !linuxDesktop {
+		return false // let GIO select the platform backend
+	}
+	defer func() { go notifyPrefMarkup() }()
 	be := notificationBackend(os.Getenv, fileExists, AppID)
 	if be == "" {
 		return false
@@ -356,7 +359,7 @@ var notifyPrefForcedFdo atomic.Bool
 // bodies may be read as markup (notifyPrefBodyMarkup). The first call
 // may query D-Bus: make it off the main thread.
 var notifyPrefMarkup = sync.OnceValue(func() bool {
-	return notifyPrefBodyMarkup(notifyPrefForcedFdo.Load(), os.Getenv, fileExists, notifyPrefGtkOwned)
+	return linuxDesktop && notifyPrefBodyMarkup(notifyPrefForcedFdo.Load(), os.Getenv, fileExists, notifyPrefGtkOwned)
 })
 
 // notifyPrefBodyMarkup reports whether GLib sends notifications through

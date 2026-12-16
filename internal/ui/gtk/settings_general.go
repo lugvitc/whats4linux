@@ -17,12 +17,14 @@ import (
 
 func newSettingsGeneral(sc *settingsCtx) gtk.Widgetter {
 	col := newSettingsColumn("settings-general")
-	col.Append(sc.toggle(i18n.T("Start Whatsapp at login"), "",
-		func(s model.Settings) bool { return s.StartAtLogin },
-		func(s *model.Settings, on bool) { s.StartAtLogin = on }, settingsToggleOpts{errText: startAtLoginSaveError}).Widget())
-	col.Append(sc.toggle(i18n.T("Minimize to system tray"), i18n.T("Keep Whatsapp running after closing the application window"),
-		func(s model.Settings) bool { return s.MinimizeToTray },
-		func(s *model.Settings, on bool) { s.MinimizeToTray = on }, settingsToggleOpts{}).Widget())
+	if linuxDesktop {
+		col.Append(sc.toggle(i18n.T("Start Whatsapp at login"), "",
+			func(s model.Settings) bool { return s.StartAtLogin },
+			func(s *model.Settings, on bool) { s.StartAtLogin = on }, settingsToggleOpts{errText: startAtLoginSaveError}).Widget())
+		col.Append(sc.toggle(i18n.T("Minimize to system tray"), i18n.T("Keep Whatsapp running after closing the application window"),
+			func(s model.Settings) bool { return s.MinimizeToTray },
+			func(s *model.Settings, on bool) { s.MinimizeToTray = on }, settingsToggleOpts{}).Widget())
+	}
 
 	langs := i18n.Languages()
 	names := make([]string, len(langs))

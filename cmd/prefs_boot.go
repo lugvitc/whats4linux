@@ -12,8 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"syscall"
 
+	"github.com/lugvitc/whats4linux/internal/fileopen"
 	"github.com/lugvitc/whats4linux/internal/misc"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -40,7 +40,7 @@ func readBootPrefs(path string) bootPrefs {
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > bootPrefsMax {
 		return bootPrefs{}
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := fileopen.NoFollow(path)
 	if err != nil {
 		return bootPrefs{}
 	}

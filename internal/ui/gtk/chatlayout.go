@@ -51,6 +51,8 @@ package gtkui
 // 	/* Keep captions and quoted text within the reserved photo width. */
 // 	if (gtk_widget_has_css_class(row, "photo-row")) return cmin;
 // 	int extra = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), W4L_EXTRA_KEY));
+// 	/* Polls prefer a consistent card width, subject to the normal row cap. */
+// 	if (gtk_widget_has_css_class(row, "poll-row")) cnat = 336 + extra;
 // 	int cap = (int)(width * w4l_bubble_fraction(w4l_window_width(row))) + extra;
 // 	int cw = cnat < cap ? cnat : cap;
 // 	if (cw > width) cw = width;
@@ -76,7 +78,12 @@ package gtkui
 // 	if (child == NULL || !gtk_widget_should_layout(child)) return;
 // 	int cw = w4l_row_child_width(w, child, width);
 // 	int x = 0;
-// 	switch (gtk_widget_get_halign(child)) {
+// 	GtkAlign align = gtk_widget_get_halign(child);
+// 	if (align == GTK_ALIGN_FILL && gtk_widget_has_css_class(w, "poll-row")) {
+// 		if (gtk_widget_has_css_class(w, "announcement")) align = GTK_ALIGN_CENTER;
+// 		else if (gtk_widget_has_css_class(w, "poll-out")) align = GTK_ALIGN_END;
+// 	}
+// 	switch (align) {
 // 	case GTK_ALIGN_END: x = width - cw; break;
 // 	case GTK_ALIGN_CENTER: x = (width - cw) / 2; break;
 // 	default: break;

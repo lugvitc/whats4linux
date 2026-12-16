@@ -7,10 +7,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"syscall"
 	"unicode/utf8"
 
+	"github.com/lugvitc/whats4linux/internal/fileopen"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
 )
@@ -38,6 +39,9 @@ type autostart struct {
 // $XDG_CONFIG_HOME (a relative one is invalid per the XDG spec), else
 // $HOME/.config.
 func newAutostart(getenv func(string) string, exe func() (string, error)) autostart {
+	if runtime.GOOS != "linux" {
+		return autostart{}
+	}
 	base := getenv("XDG_CONFIG_HOME")
 	if !filepath.IsAbs(base) {
 		base = ""
@@ -90,7 +94,7 @@ func (a autostart) entry() (autostartEntry, error) {
 	case !fi.Mode().IsRegular():
 		return entryForeign, nil
 	}
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := fileopen.NoFollow(p)
 	if err != nil {
 		return entryAbsent, fmt.Errorf("autostart: %w", err)
 	}

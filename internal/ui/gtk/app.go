@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +22,9 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
+
+// The separate AppIndicator process and XDG login entry are Linux integrations.
+const linuxDesktop = runtime.GOOS == "linux"
 
 // AppID is the GApplication identifier (single instance per session).
 const AppID = "net.lugvitc.whats4linux"
@@ -392,7 +396,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	}
 
 	u.startEvents()
-	if opts.Screenshot == "" {
+	if linuxDesktop && opts.Screenshot == "" {
 		u.startTray()
 	}
 	runStartup(extensions, u.c.host())

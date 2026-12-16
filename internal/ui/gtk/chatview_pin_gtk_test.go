@@ -11,6 +11,7 @@ import (
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -278,7 +279,7 @@ func TestChatViewTypingSlide(t *testing.T) {
 		v.updateTypingBubble()
 	}
 
-	full := v.scroll.Height()
+	full, page := v.scroll.Height(), v.adj.PageSize()
 	if b, ok := v.input.root.ComputeBounds(v.scroll); !ok || math.Abs(float64(b.Y())-float64(full)) > 0.5 {
 		t.Fatal("the bottom scroll effect should meet the composer")
 	}
@@ -294,7 +295,7 @@ func TestChatViewTypingSlide(t *testing.T) {
 			if h > 0 && v.typingAvatars[0].id == "" && v.typingBubble.ChildRevealed() {
 				t.Fatal("avatar removed before the typing row collapsed")
 			}
-			return v.typingBubble.ChildRevealed() == active && (h > 0) == active && v.scroll.Height()+h == full
+			return v.typingBubble.ChildRevealed() == active && (h > 0) == active && v.scroll.Height() == full && v.adj.PageSize()+float64(h) == page
 		})
 	}
 	if v.typingAvatars[0].id != "" {
@@ -305,7 +306,7 @@ func TestChatViewTypingSlide(t *testing.T) {
 	r := steadyRow(t, v)
 	typing(true)
 	pumpUntil(t, "typing above history", v.typingBubble.ChildRevealed)
-	if !v.typingBubble.HasCSSClass("floating") || v.typingSpace.RevealChild() || v.scroll.Height() != full {
+	if !v.typingBubble.HasCSSClass("floating") || v.list.HasCSSClass("with-typing") || v.scroll.Height() != full {
 		t.Fatal("typing did not float above history")
 	}
 	if b, ok := v.typingBubble.ComputeBounds(v.scroll); !ok || b.Y() >= float32(full) || v.typingBubble.CanTarget() {
@@ -313,8 +314,8 @@ func TestChatViewTypingSlide(t *testing.T) {
 	}
 	notPinned(t, v, r, "typing in history")
 	v.returnToLatest()
-	pumpUntil(t, "typing after returning to latest", v.typingSpace.ChildRevealed)
-	if v.typingBubble.HasCSSClass("floating") || v.scroll.Height() >= full {
+	pumpUntil(t, "typing after returning to latest", func() bool { return v.adj.PageSize() < page })
+	if v.typingBubble.HasCSSClass("floating") || v.scroll.Height() != full {
 		t.Fatal("typing did not make room for the last message")
 	}
 	typing(false)
@@ -322,5 +323,107 @@ func TestChatViewTypingSlide(t *testing.T) {
 	pumpUntil(t, "typing resumed", v.typingBubble.ChildRevealed)
 	if v.typingAvatars[0].id == "" || math.Abs(bottomGap(v)) > 1 {
 		t.Fatal("resuming typing lost the avatar or bottom position")
+	}
+}
+
+// Moving just outside the follow distance collapses the typing margin.
+// GTK re-anchors the list while the margin animates, which can take the
+// gap back inside the follow distance without a scroll back to the end.
+func TestChatViewTypingNearBottom(t *testing.T) {
+	v := newPinnedChatView(t)
+	v.ctl.typing.Group = true
+	page := v.adj.PageSize()
+	v.ctl.typing.Apply(model.Event{Type: model.EventTyping, SenderID: "alice@s.whatsapp.net", Typing: true}, v.ctl.now())
+	v.updateTypingBubble()
+	ready := func() bool {
+		return v.typingBubble.ChildRevealed() && v.adj.PageSize() < page &&
+			v.adj.PageSize()+float64(v.typingBubble.Height()) == page && bottomGap(v) <= 1
+	}
+	pumpUntil(t, "typing at the bottom", ready)
+
+	// Once floating, the pill must stay floating through every frame of
+	// the transition, even if another presence update arrives.
+	resumed := false
+	v.list.NotifyProperty("css-classes", func() {
+		if v.list.HasCSSClass("with-typing") {
+			resumed = true
+		}
+	})
+	checkFloat := func() {
+		t.Helper()
+		pumpFor(300 * time.Millisecond)
+		if resumed || v.list.HasCSSClass("with-typing") || v.stick || v.adj.PageSize() != page {
+			t.Fatalf("typing resumed following above the end: gap=%v page=%v", bottomGap(v), v.adj.PageSize())
+		}
+	}
+	v.adj.SetValue(v.adj.Upper() - v.adj.PageSize() - atBottomPx - 1)
+	v.adj.SetValue(v.adj.Upper() - v.adj.PageSize() - atBottomPx + 1)
+	v.updateTypingBubble()
+	checkFloat()
+	v.adj.SetValue(v.adj.Upper() - v.adj.PageSize())
+	pumpUntil(t, "typing after scrolling to the end", ready)
+
+	// Jump to a message that centres just beyond the follow distance.
+	// Pick by geometry so this exercises different font and window sizes.
+	var key string
+	best := math.MaxFloat64
+	for k, w := range v.bound {
+		b, ok := w.root.ComputeBounds(v.scroll)
+		if !ok || !w.root.Mapped() || b.Height() <= 0 {
+			continue
+		}
+		gap := v.adj.PageSize()/2 - float64(b.Y()+b.Height()/2)
+		if gap > atBottomPx && gap < best {
+			key, best = k, gap
+		}
+	}
+	if key == "" {
+		t.Fatal("no visible row for quote jump")
+	}
+	resumed = false
+	v.reveal(key)
+	pumpUntil(t, "quote centred", func() bool { return v.revealTick == 0 })
+	checkFloat()
+	if v.Highlighted() != key {
+		t.Fatal("quote lost its highlight")
+	}
+	v.returnToLatest()
+	pumpUntil(t, "typing after returning to latest", ready)
+}
+
+// A swipe past the bottom starts the same GTK deceleration as a wheel
+// overshoot. A quote jump must take over even while the glow is fading.
+func TestChatViewRevealDuringOvershoot(t *testing.T) {
+	v := newPinnedChatView(t)
+	controllers := v.scroll.ObserveControllers()
+	var swipe *gtk.GestureSwipe
+	for i := uint(0); i < controllers.NItems(); i++ {
+		if s, ok := controllers.Item(i).Cast().(*gtk.GestureSwipe); ok {
+			swipe = s
+			break
+		}
+	}
+	if swipe == nil {
+		t.Fatal("missing scrolled window swipe gesture")
+	}
+	swipe.Emit("swipe", 0.0, -2800.0)
+	pumpFor(45 * time.Millisecond)
+	left, bounced := false, false
+	v.adj.ConnectValueChanged(func() {
+		if bottomGap(v) > atBottomPx {
+			left = true
+		} else if left {
+			bounced = true
+		}
+	})
+	key := v.rows[len(v.rows)/2].Key
+	v.reveal(key)
+	pumpUntil(t, "jump to quote", func() bool { return v.revealTick == 0 })
+	pumpFor(300 * time.Millisecond)
+	if !left || bounced || bottomGap(v) <= atBottomPx || v.Highlighted() != key {
+		t.Fatalf("quote jump during overshoot: left=%v bounced=%v gap=%v highlight=%q", left, bounced, bottomGap(v), v.Highlighted())
+	}
+	if !v.scroll.KineticScrolling() {
+		t.Fatal("jump disabled kinetic scrolling")
 	}
 }

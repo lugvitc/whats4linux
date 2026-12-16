@@ -6,12 +6,11 @@ import (
 	"image"
 	"image/jpeg"
 	"io"
-	"os"
-	"os/exec"
 	"strconv"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/imaging"
+	"github.com/lugvitc/whats4linux/internal/misc"
 )
 
 type cancelReader struct {
@@ -79,12 +78,14 @@ func (p *preparedUpload) framePreview(ctx context.Context, format string) []byte
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-loglevel", "error",
+	cmd := misc.FFmpegCommand(ctx, "-nostdin", "-loglevel", "error",
 		"-threads", "1", "-max_pixels", strconv.Itoa(maxUploadImagePixels),
-		"-protocol_whitelist", "fd", "-f", format, "-fd", "3", "-i", "fd:",
+		"-protocol_whitelist", "fd", "-f", format, "-fd", "0", "-i", "fd:",
 		"-map", "0:v:0", "-frames:v", "1", "-an", "-filter_threads", "1", "-vf", "scale=320:320:force_original_aspect_ratio=decrease",
 		"-threads", "1", "-c:v", "mjpeg", "-q:v", "6", "-f", "image2pipe", "pipe:1")
-	cmd.ExtraFiles = []*os.File{p.file}
+	// Standard input is a seekable, inherited file on all platforms.
+	// ExtraFiles is unsupported on Windows. Upload reads use ReadAt.
+	cmd.Stdin = p.file
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return nil
