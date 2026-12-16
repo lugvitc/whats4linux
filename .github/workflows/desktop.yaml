@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-desktop-${{ github.ref }}
+  group: desktop-packages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -37,7 +37,9 @@ jobs:
         run: |
           set -eu
           ./scripts/build.sh
-          CGO_ENABLED=1 CC=gcc go test ./internal/imaging ./internal/fileopen
+          export CGO_ENABLED=1 CC=gcc
+          go test ./internal/imaging ./internal/fileopen
+          go test ./internal/store -run "^TestOpen(PragmasAndSchema|TwiceIsIdempotent)$"
       - name: Launch outside MSYS2
         shell: pwsh
         run: |
@@ -71,6 +73,7 @@ jobs:
           export PKG_CONFIG_PATH="$(brew --prefix jpeg-turbo)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
           ./scripts/build.sh
           go test ./internal/imaging ./internal/fileopen
+          go test ./internal/store -run "^TestOpen(PragmasAndSchema|TwiceIsIdempotent)$"
           cd "$RUNNER_TEMP"
           "$GITHUB_WORKSPACE/build/bin/Whats4Linux.app/Contents/MacOS/Whats4Linux" --fake default --screenshot smoke.png --select alice@s.whatsapp.net
           test -s smoke.png
