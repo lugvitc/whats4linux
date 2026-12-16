@@ -57,7 +57,7 @@ func (b *Backend) StarMessage(ctx context.Context, chatID, messageID string, sta
 	if err != nil {
 		return err
 	}
-	if star && (m.Deleted || m.Kind == model.KindDeleted || m.Kind == model.KindPinNotice) {
+	if star && (m.Deleted || m.Kind == model.KindDeleted || m.Kind.IsNotice()) {
 		return fmt.Errorf("%w: star a deleted message or notice", model.ErrNotAllowed)
 	}
 	at := b.serverNow()

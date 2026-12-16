@@ -32,6 +32,8 @@ func Placeholder(kind model.MessageKind, fileName string) string {
 		return "Unsupported message"
 	case model.KindPinNotice:
 		return "pinned a message"
+	case model.KindGroupNotice, model.KindCall:
+		return ""
 	}
 	return ""
 }
@@ -44,7 +46,7 @@ func PreviewText(c model.Chat) string {
 
 // BubbleText is the text shown inside a message bubble.
 func BubbleText(m model.Message) string {
-	if m = asDisplayed(m); m.Kind == model.KindText {
+	if m = asDisplayed(m); m.Kind == model.KindText || m.Kind == model.KindCall || m.Kind == model.KindGroupNotice {
 		return m.Text
 	}
 	ph := Placeholder(m.Kind, m.FileName)

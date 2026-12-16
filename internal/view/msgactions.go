@@ -18,7 +18,7 @@ const maxNoticeName = 128
 
 func isDeleted(m model.Message) bool { return m.Deleted || m.Kind == model.KindDeleted }
 
-func isNotice(m model.Message) bool { return m.Kind == model.KindPinNotice }
+func isNotice(m model.Message) bool { return m.Kind.IsNotice() }
 
 func unsent(m model.Message) bool {
 	// Only our own messages can be unsent; an incoming message's status

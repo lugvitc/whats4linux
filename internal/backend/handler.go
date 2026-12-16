@@ -49,6 +49,7 @@ func (b *Backend) handleBuiltin(evt any) {
 	case *events.AppState:
 		b.stickerAction(v)
 		b.folderAction(v)
+		b.callLogNotice(v)
 	case *events.LabelEdit, *events.LabelAssociationChat, *events.AppStateSyncComplete:
 		b.folderEvent(v)
 	case *events.ChatPresence:
@@ -90,6 +91,21 @@ func (b *Backend) handleBuiltin(evt any) {
 // handleMessage stores a live message (or applies the operation it carries)
 // and publishes the matching event.
 func (b *Backend) handleMessage(v *events.Message) {
+	if v != nil && v.SourceWebMsg != nil {
+		if m, ok := b.historyNotice(v.Info.Chat, v.SourceWebMsg); ok {
+			b.prepareChat(m.ChatID)
+			seq, inserted, err := b.st().SaveMessageIfAbsent(m)
+			if err != nil {
+				b.log.Warnf("save live notice %s/%s: %v", m.ChatID, m.ID, err)
+			} else if inserted {
+				m.Seq = seq
+				b.warnIf(b.touchChat(m, false), "touch live notice", m)
+				b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &m})
+				b.publishChatUpdate(m.ChatID)
+			}
+			return
+		}
+	}
 	c := convert(v.Info, v.Message, b.canon)
 	c.raw = v
 	if c.op == opPollVote {

@@ -32,6 +32,15 @@ func blocklistHook(b *Backend, s *session, evt any) {
 	}
 	changes, mismatch := c.applyChanges(b, v)
 	b.publishBlockChanges(changes)
+	if c.isLoaded() {
+		for _, ch := range changes {
+			text := "You unblocked this contact"
+			if ch.Blocked {
+				text = "You blocked this contact"
+			}
+			b.groupNotice(ch.JID, "block", b.ownJID(), b.serverNow(), text)
+		}
+	}
 	if mismatch {
 		b.refetchBlocklist(s, c)
 	}

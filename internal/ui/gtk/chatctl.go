@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -374,7 +375,7 @@ func (k *chatController) apply(ev model.Event) {
 		}
 		k.msgs = view.AppendNew(k.msgs, k.withEarly([]model.Message{m})[0])
 		k.learnNames([]model.Message{m})
-		if !m.FromMe {
+		if !m.FromMe && !m.Kind.IsNotice() {
 			if !known {
 				k.markUnread(m.ID) // a repeated event is not a new unread message
 			}
@@ -454,7 +455,7 @@ func (k *chatController) apply(ev model.Event) {
 func (k *chatController) liveWhileDetached(m model.Message) {
 	k.refreshAgain = true
 	k.learnNames([]model.Message{m})
-	if m.FromMe {
+	if m.FromMe || m.Kind.IsNotice() {
 		return
 	}
 	k.markUnread(m.ID)
@@ -821,7 +822,7 @@ func (k *chatController) has(id string) bool {
 func (k *chatController) seedUnread(page []model.Message, n int) {
 	k.seeded = true
 	for i := len(page) - 1; i >= 0 && n > 0; i-- {
-		if !page[i].FromMe {
+		if !page[i].FromMe && !page[i].Kind.IsNotice() {
 			k.markUnread(page[i].ID)
 			n--
 		}
@@ -1055,7 +1056,7 @@ func (k *chatController) mergeNewest(page []model.Message) {
 	// that were missing (a history batch) are not.
 	readPoint := model.CursorOf(k.msgs[n-1])
 	for _, m := range page {
-		if !m.FromMe && readPoint.Before(model.CursorOf(m)) {
+		if !m.FromMe && !m.Kind.IsNotice() && readPoint.Before(model.CursorOf(m)) {
 			k.markUnread(m.ID) // newer than the newest loaded: not in the timeline
 		}
 	}
@@ -1325,7 +1326,20 @@ func (k *chatController) publishIfLoaded(upd rowUpdate) {
 }
 
 func (k *chatController) publish(upd rowUpdate) {
-	k.s.setRows(breakSystemGroups(view.AlbumRows(view.BuildRows(k.withUploads(), k.now())), extensions), upd)
+	rows := view.AlbumRows(view.BuildRows(k.withUploads(), k.now()))
+	if len(k.unread) > 0 {
+		for i, row := range rows {
+			if row.Msg == nil {
+				continue
+			}
+			if _, ok := k.unread[row.Msg.ID]; ok {
+				rows = slices.Insert(rows, i, view.Row{Kind: view.RowSeparator, Key: "u_" + row.Msg.ID,
+					Label: fmt.Sprintf("%d unread messages", len(k.unread))})
+				break
+			}
+		}
+	}
+	k.s.setRows(breakSystemGroups(rows, extensions), upd)
 }
 
 // breakSystemGroups ends sender runs at system rows (registerSystemRow):

@@ -222,7 +222,7 @@ func editable(chat types.JID, m model.Message) error {
 		return fmt.Errorf("%w: edits in %s", model.ErrNotAllowed, chat.Server)
 	case !m.FromMe:
 		return fmt.Errorf("%w: edit someone else's message", model.ErrNotAllowed)
-	case m.Deleted || m.Kind == model.KindDeleted || m.Kind == model.KindPinNotice || unsent(m):
+	case m.Deleted || m.Kind == model.KindDeleted || m.Kind.IsNotice() || unsent(m):
 		return fmt.Errorf("%w: edit a deleted, unsent or notice message", model.ErrNotAllowed)
 	case m.Forwarded || m.ForwardingScore > 0 || m.ViewOnce:
 		return fmt.Errorf("%w: edit a forwarded or view-once message", model.ErrNotAllowed)

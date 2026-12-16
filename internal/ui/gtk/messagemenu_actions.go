@@ -61,7 +61,7 @@ func registerMessageMenuCore() {
 // nor a system notice.
 func copyVisible(a MessageActionCtx) bool {
 	m := a.Msg
-	return m.Text != "" && !m.Deleted && m.Kind != model.KindDeleted && m.Kind != model.KindPinNotice
+	return m.Text != "" && !m.Deleted && m.Kind != model.KindDeleted && !m.Kind.IsNotice()
 }
 
 // infoVisible is view.CanInfo on a backend that can report delivery.

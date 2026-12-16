@@ -206,7 +206,7 @@ func (b *Backend) openSession() (*session, error) {
 	client.DisableLoginAutoReconnect = true
 	sess.voip = voip.Attach(client)
 	sess.voip.SetOnChange(b.emitCall)
-	sess.voip.SetHistory(callHistory{s: sess.store, log: b.log})
+	sess.voip.SetHistory(&callHistory{s: sess.store, log: b.log, b: b})
 	// Both databases are open in WAL mode now: tighten any -wal/-shm left
 	// with a broader mode by an earlier run.
 	if err := b.paths.securePrivateFiles(); err != nil {

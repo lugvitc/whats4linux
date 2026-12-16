@@ -1,0 +1,8 @@
+.bubble.call-bubble { padding: 5px 5px 5px; }
+.call-card { min-width: 300px; min-height: 54px; padding: 10px 12px; border-radius: 8px; background: alpha(black, .16); }
+.call-card-icon { min-width: 40px; min-height: 40px; border-radius: 20px; background: alpha(currentColor, .08); }
+.call-card.missed .call-card-icon { color: #e94f68; }
+.call-card-title { font-size: 16px; font-weight: 500; }
+.call-card-detail { font-size: 14px; opacity: .65; }
+.call-card.call-back:hover { background: alpha(black, .25); }
+.bubble.call-bubble .bubble-body { padding: 2px 2px 0; }

@@ -21,7 +21,7 @@ func init() { registerSaveHook(saveReplyContext) }
 // our own sends; content without a quote (or quoting another message than
 // m.ReplyToID) leaves m alone. No I/O.
 func saveReplyContext(_ *Backend, _ *session, m *model.Message, content *waE2E.Message, _ *events.Message, _ bool) {
-	if m.ReplyToID == "" || m.HasReplySnippet() || m.Kind == model.KindPinNotice {
+	if m.ReplyToID == "" || m.HasReplySnippet() || m.Kind.IsNotice() {
 		return
 	}
 	ci := anyContextInfo(content)

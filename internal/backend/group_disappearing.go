@@ -123,6 +123,13 @@ func (b *Backend) SetDisappearingTimer(ctx context.Context, chatID string, d tim
 		return disappearingError(id, err)
 	}
 	b.recordTimer(id, uint32(d/time.Second), b.serverNow().Unix()) // ordered against server stamps
+	if isDirect(j) {
+		text := "You set disappearing messages to " + disappearingLabel(uint32(d/time.Second))
+		if d == 0 {
+			text = "You turned off disappearing messages"
+		}
+		b.groupNotice(id, "timer", b.ownJID(), b.serverNow(), text)
+	}
 	if j.Server != types.GroupServer {
 		b.publishChatUpdate(id)
 		return nil

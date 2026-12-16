@@ -305,6 +305,9 @@ listview.message-list > row:selected {
 }
 
 /* Delivery ticks: gray for sent/delivered, blue once read. */
+.chat-call-icon { color: @secondary; }
+.dark .chat-call-icon { color: @secondary_dark; }
+.chat-call-icon.missed { color: #f15b6c; }
 .msg-ticks {
   color: #667781;
 }

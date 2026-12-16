@@ -306,6 +306,15 @@ func previewRich(c model.Chat, name NameFunc, formatLabel func(string) string) (
 	if c.LastKind == model.KindPinNotice {
 		return pinPreview(c), nil
 	}
+	if c.LastKind == model.KindCall {
+		if title, detail, ok := strings.Cut(c.LastMessage, "\n"); ok && detail == "Click to call back" {
+			return title, nil
+		}
+		return strings.ReplaceAll(c.LastMessage, "\n", " · "), nil
+	}
+	if c.LastKind == model.KindGroupNotice {
+		return strings.ReplaceAll(c.LastMessage, "\n", " · "), nil
+	}
 	text, spans := RichTextWithNames(c.LastMessage, c.LastEntities, name)
 	text, spans = singleLine(text, spans)
 	text, spans = collapseSpaces(text, spans)
@@ -573,7 +582,7 @@ func mapMentionOffset(reps []mentionRepl, x int, isEnd bool) int {
 func BubbleRichWithNames(m model.Message, name NameFunc) (text string, spans []AttrSpan, phLen int) {
 	m = asDisplayed(m)
 	body, spans := RichTextWithNames(m.Text, messageEntities(m), name)
-	if m.Kind == model.KindText {
+	if m.Kind == model.KindText || m.Kind == model.KindCall || m.Kind == model.KindGroupNotice {
 		return body, spans, 0
 	}
 	ph := Placeholder(m.Kind, m.FileName)

@@ -72,7 +72,7 @@ func starrerOf(h *Host) model.MessageStarrer {
 
 // canStar: a message that is not revoked, a notice or still unsent.
 func canStar(m model.Message) bool {
-	if m.Deleted || m.Kind == model.KindDeleted || m.Kind == model.KindPinNotice {
+	if m.Deleted || m.Kind == model.KindDeleted || m.Kind.IsNotice() {
 		return false
 	}
 	return !(m.FromMe && (m.Status == model.StatusPending || m.Status == model.StatusFailed))

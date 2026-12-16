@@ -421,6 +421,9 @@ func (r *extensionRegistry) systemRowFor(m *model.Message) (SystemRowFactory, bo
 	if m == nil || len(r.systemRows) == 0 || m.Deleted || m.Kind == model.KindDeleted {
 		return nil, false
 	}
+	if m.Kind == model.KindCall {
+		return nil, false
+	}
 	f, ok := r.systemRows[m.Kind]
 	return f, ok
 }

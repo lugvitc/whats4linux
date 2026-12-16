@@ -24,7 +24,7 @@ type Info struct {
 }
 
 type History interface {
-	CallStarted(id, peer, chatJID, direction, state string, startedAt int64)
+	CallStarted(id, peer, chatJID, direction, state string, startedAt int64, video bool)
 	CallEnded(id, state, reason string, endedAt int64)
 }
 
@@ -239,7 +239,7 @@ func (m *Manager) adopt(call *meowcaller.Call, direction, chatJID string) error 
 	m.mu.Unlock()
 	m.watch(call, direction)
 	if hist != nil {
-		hist.CallStarted(call.ID(), call.Peer().String(), chatJID, direction, phaseName(call.State()), time.Now().Unix())
+		hist.CallStarted(call.ID(), call.Peer().String(), chatJID, direction, phaseName(call.State()), time.Now().Unix(), call.IsVideo())
 	}
 	m.notify()
 	return nil
