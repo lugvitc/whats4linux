@@ -438,3 +438,25 @@ func TestMentionPickerDuringRefresh(t *testing.T) {
 		t.Fatalf("picked %q / %q", k.displayText(), k.text())
 	}
 }
+
+func TestComposerRapidEdits(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	k := newComposer(&Context{})
+	for range 4 {
+		for _, s := range []string{"t", "yping ", "quickly", " 🙂"} {
+			k.buf.InsertAtCursor(s)
+			if k.placeholder.Visible() || !k.send.Visible() || k.mic.Visible() || k.hasAt {
+				t.Fatalf("incorrect controls for %q", k.displayText())
+			}
+		}
+		k.buf.SetText("  ")
+		if k.placeholder.Visible() || k.send.Visible() || !k.mic.Visible() {
+			t.Fatal("whitespace should only hide the placeholder")
+		}
+		k.clear()
+		if !k.placeholder.Visible() || k.send.Visible() {
+			t.Fatal("placeholder not restored")
+		}
+	}
+}

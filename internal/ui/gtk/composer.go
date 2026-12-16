@@ -62,6 +62,8 @@ type composer struct {
 	restoreMentions bool
 	dismissed       int // "@" offset whose suggestions Escape closed; -1 = none
 	typing          *typingNotifier
+	hasAt           bool // skip mention lookups on ordinary cursor movement
+	hasText         bool // non-whitespace text at the last control update
 
 	// onSend receives the text: sendRejected keeps it, sendCleared clears
 	// it now, sendHeld keeps it with the composer locked (see hold).
@@ -356,8 +358,17 @@ func (k *composer) setText(text string) {
 
 // sync updates the placeholder and send button after an edit.
 func (k *composer) sync() {
-	t := k.displayText()
-	k.placeholder.SetVisible(t == "")
+	k.syncControls(k.displayText())
+}
+
+func (k *composer) syncControls(t string) {
+	k.hasText = strings.TrimSpace(t) != ""
+	if k.placeholder.Visible() != (t == "") {
+		k.placeholder.SetVisible(t == "")
+		// Invalidate the whole field when swapping the overlay for text.
+		// The placeholder extends above and beyond the first typed glyph.
+		k.controls.QueueDraw()
+	}
 	if k.batchSend != nil {
 		return
 	}
@@ -368,7 +379,7 @@ func (k *composer) sync() {
 	k.mic.SetVisible(!ready && !recording)
 	k.mic.SetSensitive(!k.held)
 	_, timer := k.c.host().Backend().(model.DisappearingSetter)
-	k.clock.SetVisible(timer && strings.TrimSpace(t) != "" && !recording && hasChatInfo(k.chat))
+	k.clock.SetVisible(timer && k.hasText && !recording && hasChatInfo(k.chat))
 }
 
 // borrowSend moves the existing chat send control into the attachment
@@ -393,16 +404,22 @@ func (k *composer) edited() {
 	if k.quiet == 0 {
 		k.restoreMentions = false
 	}
-	k.sync()
+	// Only crossing empty/whitespace boundaries changes the controls.
+	// Other state changes (recording, lock, attachments) call sync directly.
+	t := k.displayText()
+	k.hasAt = strings.Contains(t, "@")
+	if (t == "") != k.placeholder.Visible() || (strings.TrimSpace(t) != "") != k.hasText {
+		k.syncControls(t)
+	}
 	if k.quiet > 0 {
 		return
 	}
-	if strings.TrimSpace(k.displayText()) == "" {
+	if !k.hasText {
 		k.typing.stop()
 	} else {
 		k.typing.keystroke(k.presenceChat())
 	}
-	k.updateMentions()
+	k.refreshMentions(t)
 }
 
 func (k *composer) submit() {
@@ -508,8 +525,19 @@ func (k *composer) updateMentions() {
 	if k.quiet > 0 {
 		return
 	}
-	q, start, ok := view.MentionQuery(k.displayText(), k.cursor())
-	if !ok || k.chat.Kind != model.ChatGroup {
+	if k.hasAt && k.chat.Kind == model.ChatGroup {
+		k.refreshMentions(k.displayText())
+	}
+}
+
+func (k *composer) refreshMentions(t string) {
+	if !k.hasAt || k.chat.Kind != model.ChatGroup {
+		k.dismissed = -1
+		k.popup.hide()
+		return
+	}
+	q, start, ok := view.MentionQuery(t, k.cursor())
+	if !ok {
 		k.dismissed = -1
 		k.popup.hide()
 		return

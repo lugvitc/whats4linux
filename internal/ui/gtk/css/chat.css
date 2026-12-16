@@ -327,7 +327,7 @@ listview.message-list > row:selected {
   box-shadow: 0 1px 3px rgba(0,0,0,0.10);
 }
 
-.dark .composer-pill { background-color: #242525; }
+.dark .composer-pill, .dark textview.composer-input > text { background-color: #242525; }
 .composer-icon { color: #41494c; margin: 8px; }
 .dark .composer-icon { color: #f4f5f5; }
 
@@ -349,10 +349,12 @@ button.composer-action:hover { background-color: rgba(0,0,0,0.07); }
 .dark .voice-elapsed { color: #ff7878; }
 
 .composer-pill scrolledwindow,
-textview.composer-input,
-textview.composer-input > text {
+textview.composer-input {
   background: none;
 }
+
+/* Repaint the pixels beneath the placeholder as the first glyph appears. */
+textview.composer-input > text { background-color: #ffffff; }
 
 textview.composer-input {
   font-size: 14px;
