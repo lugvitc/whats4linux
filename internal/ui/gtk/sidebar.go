@@ -67,6 +67,7 @@ type Sidebar struct {
 	headerMenu         *gtk.MenuButton
 	newChat            *gtk.MenuButton
 	title, unreadBadge *gtk.Label
+	statusDot          *gtk.Box
 	filters            *folderStrip
 	profile            *gtk.Button
 

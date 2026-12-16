@@ -23,7 +23,16 @@ func (s *Sidebar) railIcon(id string) gtk.Widgetter {
 	case channelsTabID:
 		icon = railChannels
 	case statusTabID:
-		icon = railStatus
+		overlay := gtk.NewOverlay()
+		overlay.SetChild(newIcon(railStatus, 24, ""))
+		s.statusDot = gtk.NewBox(gtk.OrientationHorizontal, 0)
+		s.statusDot.SetHAlign(gtk.AlignEnd)
+		s.statusDot.SetVAlign(gtk.AlignStart)
+		s.statusDot.AddCSSClass("status-dot")
+		s.statusDot.SetVisible(false)
+		s.statusDot.SetCanTarget(false)
+		overlay.AddOverlay(s.statusDot)
+		return overlay
 	case tabChats:
 		overlay := gtk.NewOverlay()
 		overlay.SetChild(newIcon(railChats, 24, ""))

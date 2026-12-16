@@ -63,6 +63,7 @@ func registerStatus() {
 
 // statusTab is the tab's content. Main thread only.
 type statusTab struct {
+	statusHome
 	hidden     map[string]bool
 	hiddenList *gtk.Expander
 	h          *Host
@@ -124,7 +125,7 @@ func newStatusTab(h *Host) *statusTab {
 	t.root = gtk.NewScrolledWindow()
 	t.root.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	t.root.SetVExpand(true)
-	t.root.SetChild(box)
+	t.buildHome(box)
 	t.render()
 	return t
 }
@@ -136,6 +137,7 @@ func (t *statusTab) Root() gtk.Widgetter { return t.root }
 func (t *statusTab) Shown() {
 	t.shown = true
 	t.load()
+	t.showHome()
 	if t.prune == 0 {
 		t.prune = glib.TimeoutAdd(uint(statusPruneEvery/time.Millisecond), func() bool {
 			t.pruneNow()
@@ -147,6 +149,7 @@ func (t *statusTab) Shown() {
 // Hidden stops the prune timer (no timers while the tab is not shown).
 func (t *statusTab) Hidden() {
 	t.shown = false
+	t.hideHome()
 	t.stopPrune()
 }
 
@@ -240,6 +243,14 @@ func (t *statusTab) merge(m model.Message) {
 
 // remove drops revoked updates.
 func (t *statusTab) remove(ids []string) {
+	if gs, changed := removeStatusUpdates([]model.StatusGroup{t.own}, ids); changed {
+		t.own = model.StatusGroup{}
+		if len(gs) > 0 {
+			t.own = gs[0]
+		}
+		t.updateOwn()
+	}
+	t.pending = slices.DeleteFunc(t.pending, func(m model.Message) bool { return slices.Contains(ids, m.ID) })
 	if gs, changed := removeStatusUpdates(t.groups, ids); changed {
 		t.groups = gs
 		t.render()
@@ -248,6 +259,15 @@ func (t *statusTab) remove(ids []string) {
 
 // pruneNow drops expired updates.
 func (t *statusTab) pruneNow() {
+	if len(t.own.Updates) > 0 {
+		own := view.PruneStatuses([]model.StatusGroup{t.own}, t.now())
+		if len(own) > 0 {
+			t.own = own[0]
+		} else {
+			t.own = model.StatusGroup{}
+		}
+		t.updateOwn()
+	}
 	if !t.loaded {
 		return
 	}
@@ -274,12 +294,22 @@ func (t *statusTab) reset() {
 		t.cancel = nil
 	}
 	t.hidden = nil
+	if t.editor != nil {
+		t.editor.close()
+	}
+	t.own = model.StatusGroup{}
+	t.updateOwn()
+	t.self.Update("", "")
 	t.groups, t.pending, t.loaded, t.loading, t.failed = nil, nil, false, false, false
 	t.render()
 }
 
 // render rebuilds the rows (a handful) and the state line.
 func (t *statusTab) render() {
+	for _, stop := range t.previewStops {
+		stop()
+	}
+	t.previewStops = nil
 	for _, r := range t.rows {
 		t.list.Remove(r)
 	}
@@ -322,6 +352,9 @@ func (t *statusTab) render() {
 	t.hiddenList.SetChild(hidden)
 	t.hiddenList.SetVisible(len(visible) != len(t.groups))
 	t.display = statusDisplayOrder(visible, viewed)
+	if s := t.h.sidebar; s != nil && s.statusDot != nil {
+		s.statusDot.SetVisible(len(t.display) > 0 && !statusAllViewed(t.display[0], viewed))
+	}
 	for _, seen := range []bool{false, true} {
 		section := false
 		for _, g := range t.display {
@@ -389,6 +422,7 @@ func (t *statusTab) newRow(g model.StatusGroup, seen bool) (*gtk.ListBoxRow, *gt
 	layer := gtk.NewOverlay()
 	layer.SetChild(canvas)
 	layer.AddOverlay(av.Root)
+	t.preview(layer, g)
 	ring.Append(layer)
 
 	name := gtk.NewLabel(g.Name)
@@ -500,6 +534,9 @@ func onStatusEvent(h *Host, ev model.Event) {
 		return
 	}
 	if t := statusTabOf(h); t != nil {
+		if !t.loaded && h.sidebar.statusDot != nil && !statusViewedOf(h).ids[m.ID] && statusShown(m) {
+			h.sidebar.statusDot.SetVisible(true)
+		}
 		t.merge(m)
 	}
 }

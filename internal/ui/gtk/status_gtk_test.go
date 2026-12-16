@@ -565,3 +565,81 @@ func TestStatusSeenRing(t *testing.T) {
 		}},
 	)...)
 }
+
+type statusPostStub struct{ posts chan model.StatusPost }
+
+func (s statusPostStub) StatusPrivacy(context.Context) (model.StatusAudience, error) {
+	return model.StatusAudience{Mode: "contacts"}, nil
+}
+func (s statusPostStub) OwnStatus(context.Context) (model.StatusGroup, error) {
+	return model.StatusGroup{}, nil
+}
+func (s statusPostStub) PostStatus(_ context.Context, p model.StatusPost) error {
+	s.posts <- p
+	return nil
+}
+
+func TestStatusEditor(t *testing.T) {
+	setupStatus(t)
+	var tab *statusTab
+	publisher := statusPostStub{make(chan model.StatusPost, 2)}
+	runUISteps(t, newM5(t), Options{}, steps(patient(stepLoaded, 3),
+		uiStep{"open status", func(u *ui) bool {
+			u.sidebar.ShowTab(statusTabID)
+			tab = statusTabIn(u)
+			return true
+		}},
+		uiStep{"open text status", func(u *ui) bool {
+			if !tab.loaded {
+				return false
+			}
+			tab.publisher = publisher
+			tab.compose(nil)
+			return true
+		}},
+		uiStep{"confirm audience", func(u *ui) bool {
+			e := tab.editor
+			if e.audience.Mode == "" || !e.input.Mapped() {
+				return false
+			}
+			if e.send.Sensitive() {
+				failf("empty text status enabled")
+			}
+			e.input.Buffer().SetText("hello")
+			e.audience = model.StatusAudience{Mode: "whitelist"}
+			e.refresh()
+			if e.send.Sensitive() {
+				failf("empty audience enabled")
+			}
+			e.audience = model.StatusAudience{Mode: "contacts"}
+			e.refresh()
+			e.submit()
+			e.submit()
+			return true
+		}},
+		uiStep{"check one submission", func(u *ui) bool {
+			if tab.editor != nil {
+				return false
+			}
+			if len(publisher.posts) != 1 {
+				failf("posted %d times", len(publisher.posts))
+				return true
+			}
+			if p := <-publisher.posts; p.Text != "hello" || p.Background != statusColors[0] || p.Audience.Mode != "contacts" {
+				failf("unexpected status %+v", p)
+			}
+			tab.compose(&model.Attachment{Kind: model.KindImage, Path: testPNG()})
+			return true
+		}},
+		uiStep{"cancel image", func(u *ui) bool {
+			e := tab.editor
+			if !e.ready || !e.send.Sensitive() {
+				return false
+			}
+			e.close()
+			if e.photo.Paintable() != nil || tab.editor != nil || len(publisher.posts) != 0 {
+				failf("image not discarded")
+			}
+			return true
+		}})...)
+}
