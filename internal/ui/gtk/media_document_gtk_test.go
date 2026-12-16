@@ -87,7 +87,7 @@ func TestDocumentPartStates(t *testing.T) {
 			name string
 			v    bool
 		}{
-			{"button", p.button.Visible()}, {"spinner", p.ov.spinner.Visible() && p.ov.busy.Visible()},
+			{"button", p.button.Visible()},
 			{"ring", p.ov.ring.Visible() && p.ov.busy.Visible()}, {"retry", p.ov.retry.Visible()},
 			{"expired", p.ov.expired.Visible()}, {"download", p.ov.download.Visible()},
 		} {
@@ -110,15 +110,15 @@ func TestDocumentPartStates(t *testing.T) {
 		t.Fatalf("remote: %q %q %q", p.meta.Text(), p.badge.Text(), vis())
 	}
 	state(model.Media{State: model.MediaDownloading, Progress: 40, FileName: "a.zip", Size: 3 << 20})
-	if vis() != "ring" || p.ov.progress != 40 || p.meta.Text() != "3 MB · ZIP" {
+	if vis() != "ring" || p.ov.progress != 40 || p.ov.ring.HasCSSClass("indeterminate") || p.meta.Text() != "3 MB · ZIP" {
 		t.Fatalf("downloading: %q %d", vis(), p.ov.progress)
 	}
 	state(model.Media{State: model.MediaDownloading, FileName: "a.zip"})
-	if vis() != "spinner" || !p.ov.spinner.Spinning() {
+	if vis() != "ring" || !p.ov.ring.HasCSSClass("indeterminate") {
 		t.Fatalf("downloading 0: %q", vis())
 	}
 	state(model.Media{State: model.MediaFailed, FileName: "a.zip"})
-	if vis() != "retry" || p.ov.spinner.Spinning() {
+	if vis() != "retry" || p.ov.ring.HasCSSClass("indeterminate") {
 		t.Fatalf("failed: %q", vis())
 	}
 	state(model.Media{State: model.MediaExpired, FileName: "a.zip"})

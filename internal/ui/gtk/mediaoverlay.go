@@ -19,18 +19,13 @@ var (
 
 const progressRingSize = 44
 
-// mediaOverlay draws the download state on top of media: the download
-// button (React's 24 px arrow in a black/50 circle), a GtkSpinner that
-// only spins while shown, a progress ring (redrawn only when the value
-// changes), a retry button and the "Media expired" label. A click on the
-// download or retry button calls onDownload; on the spinner or the ring
-// onCancel.
+// mediaOverlay shares a single cancel button and progress ring across
+// transfers. Until progress arrives, only the arc rotates around the cross.
 type mediaOverlay struct {
 	root     *gtk.Box
 	download *gtk.Button
 	retry    *gtk.Button
-	busy     *gtk.Button // spinner or ring; activating it cancels
-	spinner  *gtk.Spinner
+	busy     *gtk.Button
 	ring     *gtk.DrawingArea
 	expired  *gtk.Label
 
@@ -59,20 +54,21 @@ func newMediaOverlay(onDownload, onCancel func()) *mediaOverlay {
 	o.retry.SetTooltipText(i18n.T("Retry"))
 	o.retry.ConnectClicked(func() { callIf(onDownload) })
 
-	o.spinner = gtk.NewSpinner()
-	o.spinner.SetSizeRequest(progressRingSize, progressRingSize)
 	o.ring = gtk.NewDrawingArea()
 	o.ring.SetContentWidth(progressRingSize)
 	o.ring.SetContentHeight(progressRingSize)
 	o.ring.AddCSSClass("media-progress")
 	o.ring.SetDrawFunc(func(da *gtk.DrawingArea, cr *cairo.Context, w, h int) {
-		drawProgressRing(cr, w, h, o.progress)
+		progress := o.progress
+		if o.indeterminate() {
+			progress = 25 // fixed-length arc while waiting for progress
+		}
+		drawProgressRing(cr, w, h, progress)
 	})
 	// The cross remains visible even while the server has not supplied a size.
 	stack := gtk.NewOverlay()
 	stack.SetChild(o.ring)
-	o.spinner.SetCanTarget(false)
-	stack.AddOverlay(o.spinner)
+	stack.AddOverlay(newIcon(iconSidePanelClose, 20, "media-overlay-icon"))
 	o.busy = gtk.NewButton()
 	o.busy.SetChild(stack)
 	o.busy.AddCSSClass("media-busy")
@@ -99,22 +95,24 @@ func callIf(f func()) {
 // Root is the overlay widget.
 func (o *mediaOverlay) Root() gtk.Widgetter { return o.root }
 
+func (o *mediaOverlay) indeterminate() bool {
+	return o.ov == view.OverlaySpinner || (o.ov == view.OverlayProgress && o.progress == 0)
+}
+
 // Set shows the state; nothing changes when it is already shown.
 func (o *mediaOverlay) Set(ov view.MediaOverlay, progress int) {
 	if ov == o.ov && progress == o.progress {
 		return
 	}
-	redraw := (ov == view.OverlayProgress || ov == view.OverlaySpinner) && progress != o.progress
+	busy := ov == view.OverlayProgress || ov == view.OverlaySpinner
 	o.ov, o.progress = ov, progress
 	o.download.SetVisible(ov == view.OverlayDownload)
 	o.retry.SetVisible(ov == view.OverlayRetry)
-	o.busy.SetVisible(ov == view.OverlaySpinner || ov == view.OverlayProgress)
-	o.spinner.SetVisible(ov == view.OverlaySpinner)
-	o.spinner.SetSpinning(ov == view.OverlaySpinner) // no animation while hidden
-	o.ring.SetVisible(ov == view.OverlayProgress || ov == view.OverlaySpinner)
+	o.busy.SetVisible(busy)
+	setClass(&o.ring.Widget, "indeterminate", o.indeterminate())
 	o.expired.SetVisible(ov == view.OverlayExpired)
 	o.root.SetVisible(ov != view.OverlayNone)
-	if redraw {
+	if busy {
 		o.ring.QueueDraw()
 	}
 	// The focusable busy button carries the progress for screen readers.
@@ -127,7 +125,7 @@ func (o *mediaOverlay) Set(ov view.MediaOverlay, progress int) {
 	}
 	if label := busyLabel(ov, progress); label != "" {
 		setAccessibleLabel(o.busy, label)
-		if redraw {
+		if ov == view.OverlayProgress {
 			setAccessibleValue(o.ring, progress, i18n.Tf("Downloading, %d %%", progress))
 		}
 	}
@@ -144,14 +142,9 @@ func busyLabel(ov view.MediaOverlay, progress int) string {
 	return ""
 }
 
-// drawProgressRing paints a white arc for progress (0..100) over a dark
-// disc, with a cancel cross in the middle (WhatsApp Web).
 func drawProgressRing(cr *cairo.Context, w, h, progress int) {
 	cx, cy := float64(w)/2, float64(h)/2
 	r := math.Min(cx, cy)
-	cr.SetSourceRGBA(0, 0, 0, 0.5)
-	cr.Arc(cx, cy, r, 0, 2*math.Pi)
-	cr.Fill()
 	cr.SetLineWidth(3)
 	cr.SetSourceRGBA(1, 1, 1, 0.3)
 	cr.Arc(cx, cy, r-5, 0, 2*math.Pi)
@@ -159,12 +152,5 @@ func drawProgressRing(cr *cairo.Context, w, h, progress int) {
 	cr.SetSourceRGBA(1, 1, 1, 1)
 	start := -math.Pi / 2
 	cr.Arc(cx, cy, r-5, start, start+2*math.Pi*float64(clampInt(progress, 0, 100))/100)
-	cr.Stroke()
-	cr.SetLineWidth(2)
-	d := r / 4
-	cr.MoveTo(cx-d, cy-d)
-	cr.LineTo(cx+d, cy+d)
-	cr.MoveTo(cx+d, cy-d)
-	cr.LineTo(cx-d, cy+d)
 	cr.Stroke()
 }

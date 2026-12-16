@@ -36,10 +36,6 @@ button.audio-play:hover {
   padding: 8px;
 }
 
-.audio-player .media-busy {
-  padding: 4px;
-}
-
 .audio-player .media-expired {
   font-size: 0.8em;
 }

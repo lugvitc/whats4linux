@@ -85,16 +85,6 @@ button.doc-button:hover {
   background-color: rgba(255, 255, 255, 0.08);
 }
 
-/* The download states sit where the button is: a smaller ring/spinner,
- * a retry button and the expired label in the card's colours. */
-.doc-action button.media-busy {
-  padding: 4px;
-}
-
-.doc-action button.media-busy .media-progress {
-  margin: -4px;
-}
-
 .doc-action button.media-overlay-button {
   padding: 8px;
 }

@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -522,6 +523,48 @@ func TestMediaProgressEventRebinds(t *testing.T) {
 	want := []state{{view.OverlayDownload, 0}, {view.OverlaySpinner, 0}, {view.OverlayProgress, 40}, {view.OverlayProgress, 80}, {view.OverlayNone, 0}}
 	if fmt.Sprint(seen) != fmt.Sprint(want) {
 		t.Fatalf("states %v, want %v", seen, want)
+	}
+}
+
+// Use the actual stylesheet so padding, margins and transforms participate
+// in the widget allocations.
+func useAppCSS(t *testing.T, w gtk.Widgetter) {
+	t.Helper()
+	css, err := embeddedCSS("file:///assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := gtk.NewCSSProvider()
+	if errs, _ := loadCSSChecked(provider, css); len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	display := gtk.BaseWidget(w).Display()
+	gtk.StyleContextAddProviderForDisplay(display, provider, gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+	t.Cleanup(func() { gtk.StyleContextRemoveProviderForDisplay(display, provider) })
+}
+
+func TestMediaOverlayCentered(t *testing.T) {
+	testUI(t)
+	o := newMediaOverlay(nil, nil)
+	useAppCSS(t, o.Root())
+	o.Set(view.OverlaySpinner, 0)
+	showInWindow(t, o.Root())
+	for _, progress := range []int{0, 40} {
+		if progress > 0 {
+			o.Set(view.OverlayProgress, progress)
+		}
+		pumpFor(80 * time.Millisecond)
+		if o.busy.Width() != progressRingSize || o.busy.Height() != progressRingSize ||
+			o.ring.HasCSSClass("indeterminate") != (progress == 0) {
+			t.Fatalf("progress %d: unexpected ring state or size %dx%d", progress, o.busy.Width(), o.busy.Height())
+		}
+		for _, w := range []gtk.Widgetter{o.ring, o.ring.NextSibling()} {
+			b, ok := gtk.BaseWidget(w).ComputeBounds(o.busy)
+			if !ok || math.Abs(float64(b.X()+b.Width()/2)-progressRingSize/2) > 0.5 ||
+				math.Abs(float64(b.Y()+b.Height()/2)-progressRingSize/2) > 0.5 {
+				t.Fatalf("progress %d: %T off center", progress, w)
+			}
+		}
 	}
 }
 

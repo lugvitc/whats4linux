@@ -50,18 +50,23 @@ button.media-busy {
   min-height: 0;
   border: none;
   box-shadow: none;
-  padding: 8px;
+  padding: 0;
   border-radius: 9999px;
-  background: rgba(0, 0, 0, 0.4);
+  background: rgba(0, 0, 0, 0.55);
   color: #ffffff;
 }
 
-button.media-busy .media-progress {
-  margin: -8px;
+@keyframes media-ring-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+button.media-busy .media-progress.indeterminate {
+  animation: media-ring-spin 950ms linear infinite;
 }
 
 button.media-busy:hover {
-  background: rgba(0, 0, 0, 0.55);
+  background: rgba(0, 0, 0, 0.7);
 }
 
 button.media-download-corner {
