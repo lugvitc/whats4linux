@@ -8,6 +8,7 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 "$image" --appimage-extract >/dev/null
 export APPDIR="$work/squashfs-root"
+export FONTCONFIG_FILE="$APPDIR/usr/share/fonts.conf"
 cd "$APPDIR"
 test -f .DirIcon
 test -f net.lugvitc.whats4linux.desktop
@@ -19,7 +20,7 @@ for plugin in avdec_h264 opusdec; do
     usr/bin/gst-inspect-1.0 "$plugin" >/dev/null
 done
 usr/lib/ld-linux-x86-64.so.2 --inhibit-cache --library-path "$APPDIR/usr/lib" --list usr/libexec/whats4linux_tray
-unset APPDIR GST_PLUGIN_SCANNER GST_PLUGIN_SYSTEM_PATH_1_0
+unset APPDIR FONTCONFIG_FILE GST_PLUGIN_SCANNER GST_PLUGIN_SYSTEM_PATH_1_0
 cd "$work"
 # The static runtime's extract-and-run path works without a FUSE device.
 export APPIMAGE_EXTRACT_AND_RUN=1

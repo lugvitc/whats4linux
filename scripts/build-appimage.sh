@@ -37,7 +37,16 @@ done
 
 # Include the dynamic loader and the transitive libraries of every program
 # and loadable module. Resolve sonames to files before flattening the tree.
-cp -L "$arch/ld-linux-x86-64.so.2" "$lib/"
+# Older hosts still have a separate libpthread. Some dependencies load it
+# with dlopen, so ldd misses it on newer glibc. Keep the whole libc runtime
+# (including the loader and compatibility libraries) at the same version.
+dpkg-query -L libc6:amd64 | while read -r path; do
+    case "$path" in
+        "$arch"/*.so.*) cp -L "$path" "$lib/" ;;
+    esac
+done
+test -f "$lib/ld-linux-x86-64.so.2"
+test -f "$lib/libpthread.so.0"
 find "$usr/libexec" "$lib" -type f \( -executable -o -name '*.so*' \) ! -name ld-linux-x86-64.so.2 -print0 |
     xargs -0 ldd > "$stage/dependencies"
 if grep '=> not found' "$stage/dependencies"; then
