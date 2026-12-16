@@ -40,3 +40,24 @@ func TestNoFollow(t *testing.T) {
 		}
 	})
 }
+
+func TestLock(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "instance.lock")
+	first, err := Lock(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second, err := Lock(name); err == nil {
+		second.Close()
+		first.Close()
+		t.Fatal("two instances acquired the same lock")
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := Lock(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.Close()
+}

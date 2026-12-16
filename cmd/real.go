@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	waLog "go.mau.fi/whatsmeow/util/log"
 
 	"github.com/lugvitc/whats4linux/internal/backend"
+	"github.com/lugvitc/whats4linux/internal/fileopen"
 	"github.com/lugvitc/whats4linux/internal/misc"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
@@ -46,9 +48,21 @@ var (
 // presents the running window), after the one-time legacy data cleanup.
 func runReal(cfg gtkConfig, dirs dataDirs, log waLog.Logger) int {
 	cfg.opts.Unique = true
+	// GApplication normally delegates to the session bus. Desktop ports
+	// without D-Bus must still keep two processes out of one account.
+	var lock *os.File
 	var b model.Backend
 	code := runGTK(func() (model.Backend, error) {
 		var err error
+		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+			if err := misc.EnsurePrivateDir(dirs.config); err != nil {
+				return nil, err
+			}
+			lock, err = fileopen.Lock(filepath.Join(dirs.config, "instance.lock"))
+			if err != nil {
+				return nil, fmt.Errorf("cannot lock account directory (is Whats4Linux already running?): %w", err)
+			}
+		}
 		b, err = openReal(dirs, log)
 		return b, err
 	}, cfg.opts)
@@ -56,6 +70,9 @@ func runReal(cfg gtkConfig, dirs dataDirs, log waLog.Logger) int {
 		if err := b.Close(); err != nil {
 			log.Warnf("close backend: %v", err)
 		}
+	}
+	if lock != nil {
+		lock.Close()
 	}
 	return code
 }
