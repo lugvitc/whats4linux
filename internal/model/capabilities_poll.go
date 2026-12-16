@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -20,6 +21,8 @@ type NewPoll struct {
 	Question        string
 	Options         []string // 2..12 unique non-empty options
 	SelectableCount int      // 1 = single choice, 0 = any number
+	HideVoterNames  bool
+	EndTime         time.Time // zero = no end time
 }
 
 // Validate checks p against WhatsApp's limits and wraps ErrInvalid: the
@@ -45,6 +48,9 @@ func (p NewPoll) Validate() error {
 	}
 	if p.SelectableCount < 0 || p.SelectableCount > len(p.Options) {
 		return fmt.Errorf("%w: selectable count %d outside 0..%d", ErrInvalid, p.SelectableCount, len(p.Options))
+	}
+	if !p.EndTime.IsZero() && !p.EndTime.After(time.Now()) {
+		return fmt.Errorf("%w: poll end time must be in the future", ErrInvalid)
 	}
 	return nil
 }

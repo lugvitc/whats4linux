@@ -5,9 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	glibv2 "github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -25,6 +30,8 @@ const (
 	pollQuestionMaxChars = 255
 	pollOptionMaxChars   = 100
 )
+
+var iconPollEmoji = iconDef{24, "M12 2a10 10 0 1 0 0 20a10 10 0 0 0 0-20zM12 4a8 8 0 1 1 0 16a8 8 0 0 1 0-16zM8 8a1.3 1.3 0 1 0 0 2.6A1.3 1.3 0 0 0 8 8zM16 8a1.3 1.3 0 1 0 0 2.6A1.3 1.3 0 0 0 16 8zM7 13h2a3 3 0 0 0 6 0h2a5 5 0 0 1-10 0z"}
 
 // --- modal overlay ---
 
@@ -209,18 +216,25 @@ func pollSameWidget(a, b gtk.Widgetter) bool {
 
 // pollDialog is the open create-poll dialog.
 type pollDialog struct {
-	h        *Host
-	chat     model.Chat
-	modal    *pollModal
-	question *gtk.Entry
-	optBox   *gtk.Box
-	count    *gtk.Label
-	opts     []*pollDialogOption
-	addBtn   *gtk.Button
-	multiple *gtk.CheckButton
-	errLabel *gtk.Label
-	cancel   *gtk.Button
-	send     *gtk.Button
+	h                             *Host
+	chat                          model.Chat
+	modal                         *pollModal
+	question                      *gtk.Entry
+	questionEmoji                 *gtk.Button
+	optBox                        *gtk.Box
+	count                         *gtk.Label
+	opts                          []*pollDialogOption
+	addBtn                        *gtk.Button
+	multiple                      *gtk.CheckButton
+	hideNames                     *gtk.CheckButton
+	endEnabled                    *gtk.CheckButton
+	endBox                        *gtk.Box
+	endCalendar                   *gtk.Calendar
+	endYear, endMonth, endDay     *gtk.Entry
+	endHour, endMinute, endPeriod *gtk.Entry
+	errLabel                      *gtk.Label
+	cancel                        *gtk.Button
+	send                          *gtk.Button
 
 	typed   bool   // the user changed something (errors show only then)
 	sending bool   // SendPoll in flight
@@ -231,6 +245,7 @@ type pollDialog struct {
 type pollDialogOption struct {
 	row    *gtk.Box
 	entry  *gtk.Entry
+	emoji  *gtk.Button
 	remove *gtk.Button
 }
 
@@ -289,6 +304,12 @@ func (d *pollDialog) build() gtk.Widgetter {
 			d.opts[0].entry.GrabFocus()
 		}
 	})
+	d.questionEmoji = d.emojiButton(d.question)
+	questionRow := gtk.NewBox(gtk.OrientationHorizontal, 6)
+	questionRow.AddCSSClass("poll-dialog-question")
+	questionRow.Append(d.question)
+	d.question.SetHExpand(true)
+	questionRow.Append(d.questionEmoji)
 
 	d.optBox = gtk.NewBox(gtk.OrientationVertical, 8)
 	d.optBox.AddCSSClass("poll-dialog-options")
@@ -314,6 +335,150 @@ func (d *pollDialog) build() gtk.Widgetter {
 	d.multiple = gtk.NewCheckButtonWithLabel(i18n.T("Allow multiple answers"))
 	d.multiple.AddCSSClass("poll-dialog-multiple")
 	d.multiple.ConnectToggled(d.edited)
+	d.hideNames = gtk.NewCheckButtonWithLabel(i18n.T("Hide voter names"))
+	d.hideNames.AddCSSClass("poll-dialog-multiple")
+	d.hideNames.ConnectToggled(d.edited)
+	d.endEnabled = gtk.NewCheckButtonWithLabel(i18n.T("Set end time"))
+	d.endEnabled.AddCSSClass("poll-dialog-multiple")
+	d.endEnabled.ConnectToggled(d.edited)
+	next := time.Now().Add(time.Hour)
+	d.endYear, d.endMonth, d.endDay = gtk.NewEntry(), gtk.NewEntry(), gtk.NewEntry()
+	d.endHour, d.endMinute, d.endPeriod = gtk.NewEntry(), gtk.NewEntry(), gtk.NewEntry()
+	for _, entry := range []*gtk.Entry{d.endDay, d.endHour, d.endMinute, d.endPeriod} {
+		entry.SetMaxLength(2)
+	}
+	d.endMonth.SetMaxLength(9)
+	d.endYear.SetMaxLength(4)
+	for _, field := range []struct {
+		entry *gtk.Entry
+		label string
+	}{
+		{d.endDay, i18n.T("Day")}, {d.endMonth, i18n.T("Month")}, {d.endYear, i18n.T("Year")},
+		{d.endHour, i18n.T("Hour")}, {d.endMinute, i18n.T("Minute")}, {d.endPeriod, i18n.T("AM or PM")},
+	} {
+		setAccessibleLabel(field.entry, field.label)
+	}
+	d.endYear.SetText(strconv.Itoa(next.Year()))
+	d.endMonth.SetText(next.Month().String())
+	d.endDay.SetText(strconv.Itoa(next.Day()))
+	d.endHour.SetText(next.Format("03"))
+	d.endMinute.SetText(next.Format("04"))
+	d.endPeriod.SetText(next.Format("PM"))
+	d.endCalendar = gtk.NewCalendar()
+	d.endCalendar.SelectDay(glibv2.NewDateTimeLocal(next.Year(), int(next.Month()), next.Day(), 12, 0, 0))
+	d.endCalendar.ConnectDaySelected(func() {
+		d.endYear.SetText(strconv.Itoa(d.endCalendar.Year()))
+		d.endMonth.SetText(time.Month(d.endCalendar.Month() + 1).String())
+		d.endDay.SetText(strconv.Itoa(d.endCalendar.Day()))
+		d.edited()
+	})
+	for _, entry := range []*gtk.Entry{d.endYear, d.endMonth, d.endDay, d.endHour, d.endMinute, d.endPeriod} {
+		entry.SetHExpand(false)
+		resize := func() {
+			n := max(2, utf8.RuneCountInString(entry.Text())) + 1
+			entry.SetWidthChars(n)
+			entry.SetMaxWidthChars(n)
+		}
+		resize()
+		entry.ConnectChanged(func() { resize(); d.edited() })
+	}
+	dateFields := gtk.NewBox(gtk.OrientationHorizontal, 4)
+	dateFields.AddCSSClass("poll-end-fields")
+	for _, w := range []gtk.Widgetter{d.endDay, d.endMonth, d.endYear} {
+		dateFields.Append(w)
+	}
+	calendarBtn := gtk.NewButton()
+	calendarBtn.SetChild(newIcon(iconSearchCalendar, 18, ""))
+	setAccessibleLabel(calendarBtn, i18n.T("Choose end date"))
+	calendarPop := guardPopover(gtk.NewPopover())
+	calendarPop.SetChild(d.endCalendar)
+	calendarPop.SetParent(calendarBtn)
+	calendarBtn.ConnectClicked(func() {
+		if d.validEndDate() {
+			y, _ := strconv.Atoi(d.endYear.Text())
+			m := d.endMonthNumber()
+			day, _ := strconv.Atoi(d.endDay.Text())
+			d.endCalendar.SelectDay(glibv2.NewDateTimeLocal(y, m, day, 12, 0, 0))
+		}
+		showPopover(calendarPop)
+	})
+	timeFields := gtk.NewBox(gtk.OrientationHorizontal, 4)
+	timeFields.AddCSSClass("poll-end-fields")
+	timeFields.Append(d.endHour)
+	timeFields.Append(gtk.NewLabel(":"))
+	timeFields.Append(d.endMinute)
+	timeFields.Append(d.endPeriod)
+	pickerHour, pickerMinute := gtk.NewListBox(), gtk.NewListBox()
+	for _, cfg := range []struct {
+		list *gtk.ListBox
+		n    int
+	}{{pickerHour, 24}, {pickerMinute, 60}} {
+		cfg.list.AddCSSClass("poll-time-list")
+		for i := range cfg.n {
+			row := gtk.NewListBoxRow()
+			row.SetChild(gtk.NewLabel(fmt.Sprintf("%02d", i)))
+			cfg.list.Append(row)
+		}
+	}
+	hourScroll, minuteScroll := gtk.NewScrolledWindow(), gtk.NewScrolledWindow()
+	hourScroll.SetChild(pickerHour)
+	minuteScroll.SetChild(pickerMinute)
+	hourScroll.SetSizeRequest(84, 220)
+	minuteScroll.SetSizeRequest(84, 220)
+	pickerRow := gtk.NewBox(gtk.OrientationHorizontal, 4)
+	for _, cfg := range []struct {
+		title  string
+		scroll *gtk.ScrolledWindow
+	}{{i18n.T("Hour"), hourScroll}, {i18n.T("Minute"), minuteScroll}} {
+		col := gtk.NewBox(gtk.OrientationVertical, 4)
+		col.Append(gtk.NewLabel(cfg.title))
+		col.Append(cfg.scroll)
+		pickerRow.Append(col)
+	}
+	timePop := guardPopover(gtk.NewPopover())
+	timePop.SetChild(pickerRow)
+	pickerHour.ConnectRowSelected(func(row *gtk.ListBoxRow) {
+		if row == nil {
+			return
+		}
+		hour := row.Index()
+		d.endHour.SetText(fmt.Sprintf("%02d", (hour+11)%12+1))
+		if hour < 12 {
+			d.endPeriod.SetText("AM")
+		} else {
+			d.endPeriod.SetText("PM")
+		}
+	})
+	pickerMinute.ConnectRowSelected(func(row *gtk.ListBoxRow) {
+		if row != nil {
+			d.endMinute.SetText(fmt.Sprintf("%02d", row.Index()))
+		}
+	})
+	clockBtn := gtk.NewButton()
+	clockBtn.SetChild(newIcon(iconComposerClock, 18, ""))
+	setAccessibleLabel(clockBtn, i18n.T("Choose end time"))
+	timePop.SetParent(clockBtn)
+	clockBtn.ConnectClicked(func() {
+		hour, minute := 12, 0
+		if end := d.endTime(); !end.IsZero() {
+			hour, minute = end.Hour(), end.Minute()
+		}
+		pickerHour.SelectRow(pickerHour.RowAtIndex(hour))
+		pickerMinute.SelectRow(pickerMinute.RowAtIndex(minute))
+		showPopover(timePop)
+		afterMain(0, func() {
+			if timePop.IsVisible() {
+				hourScroll.VAdjustment().SetValue(float64(max(0, hour*36-90)))
+				minuteScroll.VAdjustment().SetValue(float64(max(0, minute*36-90)))
+			}
+		})
+	})
+	d.endBox = gtk.NewBox(gtk.OrientationHorizontal, 4)
+	d.endBox.AddCSSClass("poll-end-row")
+	d.endBox.Append(dateFields)
+	d.endBox.Append(calendarBtn)
+	d.endBox.Append(timeFields)
+	d.endBox.Append(clockBtn)
 
 	d.errLabel = gtk.NewLabel("")
 	d.errLabel.AddCSSClass("poll-error")
@@ -340,11 +505,14 @@ func (d *pollDialog) build() gtk.Widgetter {
 	card.SetSizeRequest(448, -1)
 	card.Append(title)
 	card.Append(questionLabel)
-	card.Append(d.question)
+	card.Append(questionRow)
 	card.Append(options)
 	card.Append(scroll)
 	card.Append(d.addBtn)
 	card.Append(d.multiple)
+	card.Append(d.hideNames)
+	card.Append(d.endEnabled)
+	card.Append(d.endBox)
 	card.Append(d.errLabel)
 	card.Append(buttons)
 	return card
@@ -362,6 +530,7 @@ func (d *pollDialog) addOption(focus bool) {
 	o.entry.SetMaxLength(pollOptionMaxChars)
 	o.entry.ConnectChanged(d.edited)
 	o.entry.ConnectActivate(func() { d.optionActivated(o) })
+	o.emoji = d.emojiButton(o.entry)
 	o.remove = gtk.NewButton()
 	o.remove.SetChild(newIcon(iconSidePanelClose, 18, ""))
 	o.remove.SetVAlign(gtk.AlignCenter)
@@ -371,6 +540,7 @@ func (d *pollDialog) addOption(focus bool) {
 	o.remove.ConnectClicked(func() { d.removeOption(o) })
 	o.row = gtk.NewBox(gtk.OrientationHorizontal, 8)
 	o.row.Append(o.entry)
+	o.row.Append(o.emoji)
 	o.row.Append(o.remove)
 	d.optBox.Append(o.row)
 	d.opts = append(d.opts, o)
@@ -424,20 +594,29 @@ func (d *pollDialog) fields() (string, []string, bool) {
 
 // update syncs placeholders, buttons and the error line with the fields.
 func (d *pollDialog) update() {
-	q, opts, multiple := d.fields()
+	_, opts, _ := d.fields()
 	editable := !d.sending
 	d.count.SetText(fmt.Sprintf("%d / %d", len(d.opts), pollDialogMaxOptions))
 	for i, o := range d.opts {
 		o.entry.SetPlaceholderText(i18n.Tf("Option %d", i+1))
 		o.entry.SetSensitive(editable)
+		o.emoji.SetSensitive(editable)
 		o.remove.SetVisible(len(d.opts) > pollDialogMinOptions)
 		o.remove.SetSensitive(editable)
 	}
 	d.question.SetSensitive(editable)
+	d.questionEmoji.SetSensitive(editable)
 	d.multiple.SetSensitive(editable)
+	d.hideNames.SetSensitive(editable)
+	d.endEnabled.SetSensitive(editable)
+	d.endBox.SetVisible(d.endEnabled.Active())
+	d.endBox.SetSensitive(editable)
+	d.endCalendar.SetSensitive(editable)
+	d.endHour.SetSensitive(editable)
+	d.endMinute.SetSensitive(editable)
 	d.addBtn.SetSensitive(editable)
 	d.addBtn.SetVisible(len(d.opts) < pollDialogMaxOptions)
-	_, err := view.PollDraft(q, opts, multiple)
+	_, err := d.draft()
 	d.send.SetSensitive(err == nil && !d.sending)
 	if d.sending {
 		d.send.SetLabel(i18n.T("Sending…"))
@@ -445,6 +624,9 @@ func (d *pollDialog) update() {
 		d.send.SetLabel(i18n.T("Send poll"))
 	}
 	msg := d.sendErr
+	if msg == "" && d.typed && d.endEnabled.Active() && err != nil {
+		msg = i18n.T("Choose a valid future end time")
+	}
 	if msg == "" && d.typed && view.PollDuplicateOptions(opts) {
 		msg = i18n.T("Options must be different")
 	}
@@ -452,12 +634,107 @@ func (d *pollDialog) update() {
 	d.errLabel.SetVisible(msg != "")
 }
 
+func (d *pollDialog) draft() (model.NewPoll, error) {
+	p, err := view.PollDraft(d.fields())
+	if err != nil {
+		return p, err
+	}
+	p.HideVoterNames = d.hideNames.Active()
+	if d.endEnabled.Active() {
+		p.EndTime = d.endTime()
+		if p.EndTime.IsZero() {
+			return p, fmt.Errorf("%w: invalid end time", model.ErrInvalid)
+		}
+	}
+	return p, p.Validate()
+}
+
+func (d *pollDialog) validEndDate() bool {
+	y, ey := strconv.Atoi(d.endYear.Text())
+	m := d.endMonthNumber()
+	day, ed := strconv.Atoi(d.endDay.Text())
+	if ey != nil || ed != nil || y < 1 || y > 9999 || m < 1 || day < 1 || day > 31 {
+		return false
+	}
+	t := time.Date(y, time.Month(m), day, 12, 0, 0, 0, time.Local)
+	return t.Year() == y && int(t.Month()) == m && t.Day() == day
+}
+
+func (d *pollDialog) endMonthNumber() int {
+	for m := time.January; m <= time.December; m++ {
+		if strings.EqualFold(strings.TrimSpace(d.endMonth.Text()), m.String()) {
+			return int(m)
+		}
+	}
+	return 0
+}
+
+func (d *pollDialog) endTime() time.Time {
+	if !d.validEndDate() {
+		return time.Time{}
+	}
+	h, eh := strconv.Atoi(d.endHour.Text())
+	minute, em := strconv.Atoi(d.endMinute.Text())
+	period := strings.ToUpper(strings.TrimSpace(d.endPeriod.Text()))
+	if eh != nil || em != nil || h < 1 || h > 12 || minute < 0 || minute > 59 || (period != "AM" && period != "PM") {
+		return time.Time{}
+	}
+	h %= 12
+	if period == "PM" {
+		h += 12
+	}
+	y, _ := strconv.Atoi(d.endYear.Text())
+	m := d.endMonthNumber()
+	day, _ := strconv.Atoi(d.endDay.Text())
+	return time.Date(y, time.Month(m), day, h, minute, 0, 0, time.Local)
+}
+
+func (d *pollDialog) emojiButton(entry *gtk.Entry) *gtk.Button {
+	btn := gtk.NewButton()
+	btn.AddCSSClass("poll-dialog-emoji")
+	btn.SetChild(newIcon(iconPollEmoji, 20, ""))
+	btn.SetTooltipText(i18n.T("Insert emoji"))
+	setAccessibleLabel(btn, i18n.T("Insert emoji"))
+	var pop *gtk.Popover
+	var tray *emojiTray
+	btn.ConnectClicked(func() {
+		if pop == nil {
+			tray = newEmojiTray(d.h, func(seq string) {
+				pop.Popdown()
+				if d.closed || d.sending {
+					return
+				}
+				pos := entry.Position()
+				if start, end, ok := entry.SelectionBounds(); ok {
+					entry.Buffer().DeleteText(uint(start), end-start)
+					pos = start
+				}
+				inserted := entry.Buffer().InsertText(uint(pos), seq, utf8.RuneCountInString(seq))
+				entry.SetPosition(pos + int(inserted))
+				entry.GrabFocus()
+			})
+			pop = guardPopover(gtk.NewPopover())
+			pop.SetChild(tray.Root())
+			pop.SetParent(btn)
+			tray.onEscape = pop.Popdown
+			pop.ConnectClosed(tray.Reset)
+		}
+		if pop.IsVisible() {
+			pop.Popdown()
+			return
+		}
+		tray.prepare(360)
+		showPopover(pop)
+	})
+	return btn
+}
+
 // submit sends the poll off the main thread; the dialog closes on success.
 func (d *pollDialog) submit() {
 	if d.sending || d.closed {
 		return
 	}
-	p, err := view.PollDraft(d.fields())
+	p, err := d.draft()
 	if err != nil {
 		return
 	}

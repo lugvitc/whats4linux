@@ -12,7 +12,9 @@ import (
 type Poll struct {
 	Name            string
 	Options         []string
-	SelectableCount int        // 0 = any number of options
+	SelectableCount int // 0 = any number of options
+	HideVoterNames  bool
+	EndTime         time.Time
 	Votes           []PollVote // filled by reads, ignored by SavePoll
 }
 
@@ -48,15 +50,20 @@ func (s *Store) SavePoll(chatJID, id string, p Poll) error {
 	if err := validKey(chatJID, id); err != nil {
 		return err
 	}
+	var endMS int64
+	if !p.EndTime.IsZero() {
+		endMS = p.EndTime.UnixMilli()
+	}
 	return s.write(func(tx *sql.Tx) error {
 		if err := requireMessage(tx, chatJID, id); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO polls (chat_jid, message_id, name, options_json, selectable_count)
-			VALUES (?, ?, ?, ?, ?) ON CONFLICT (chat_jid, message_id) DO UPDATE SET
+		_, err := tx.Exec(`INSERT INTO polls (chat_jid, message_id, name, options_json, selectable_count, hide_voter_names, end_time)
+			VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_jid, message_id) DO UPDATE SET
 			name = excluded.name, options_json = excluded.options_json,
-			selectable_count = excluded.selectable_count`,
-			chatJID, id, p.Name, encodeOptions(p.Options), p.SelectableCount)
+			selectable_count = excluded.selectable_count, hide_voter_names = excluded.hide_voter_names,
+			end_time = excluded.end_time`,
+			chatJID, id, p.Name, encodeOptions(p.Options), p.SelectableCount, p.HideVoterNames, endMS)
 		return err
 	})
 }
@@ -80,7 +87,7 @@ func (s *Store) Poll(chatJID, id string) (Poll, error) {
 func (s *Store) PollsFor(chatJID string, ids []string) (map[string]Poll, error) {
 	out := make(map[string]Poll)
 	err := inChunks(ids, func(args []any, marks string) error {
-		rows, err := s.db.Query(`SELECT message_id, name, options_json, selectable_count FROM polls
+		rows, err := s.db.Query(`SELECT message_id, name, options_json, selectable_count, hide_voter_names, end_time FROM polls
 			WHERE chat_jid = ? AND message_id IN (`+marks+`)`, append([]any{chatJID}, args...)...)
 		if err != nil {
 			return err
@@ -88,9 +95,15 @@ func (s *Store) PollsFor(chatJID string, ids []string) (map[string]Poll, error) 
 		defer rows.Close()
 		for rows.Next() {
 			var id, opts string
+			var endMS int64
+			var hidden bool
 			var p Poll
-			if err := rows.Scan(&id, &p.Name, &opts, &p.SelectableCount); err != nil {
+			if err := rows.Scan(&id, &p.Name, &opts, &p.SelectableCount, &hidden, &endMS); err != nil {
 				return err
+			}
+			p.HideVoterNames = hidden
+			if endMS != 0 {
+				p.EndTime = time.UnixMilli(endMS)
 			}
 			if p.Options, err = decodeOptions(opts); err != nil {
 				return err

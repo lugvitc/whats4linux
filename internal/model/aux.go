@@ -77,6 +77,8 @@ type Poll struct {
 	Question        string
 	Options         []string
 	SelectableCount int // 0 = any number, 1 = single choice, n = up to n
+	HideVoterNames  bool
+	EndTime         time.Time
 	Votes           []PollVote
 }
 

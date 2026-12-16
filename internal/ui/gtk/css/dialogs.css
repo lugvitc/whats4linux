@@ -45,6 +45,17 @@ entry.poll-dialog-entry {
 }
 .dark entry.poll-dialog-entry { background-color: @hover_dark; }
 .poll-dialog > entry.poll-dialog-entry, .poll-dialog-options { margin-top: 8px; }
+.poll-dialog-question { margin-top: 8px; }
+button.poll-dialog-emoji { min-width: 36px; min-height: 36px; padding: 0; border: none; background: none; color: @secondary; }
+.dark button.poll-dialog-emoji { color: @secondary_dark; }
+.poll-end-row { margin-top: 4px; }
+.poll-end-row > button { min-height: 38px; padding: 0 4px; border: none; border-bottom: 1px solid @secondary; border-radius: 0; background: none; color: inherit; }
+.poll-end-row .poll-end-fields { border-bottom: 1px solid @secondary; }
+.poll-end-row .poll-end-fields:focus-within { border-color: @accent; }
+.poll-end-row .poll-end-fields entry { min-width: 0; padding: 0; border: none; background: none; box-shadow: none; }
+.poll-end-fields label { align-self: center; }
+.poll-time-list row { min-height: 36px; padding: 8px; border-radius: 8px; }
+.poll-time-list row:selected { background: @accent; color: @on_accent; }
 .poll-dialog placeholder, .dialog-search placeholder { color: @secondary; opacity: 1; }
 .dark .poll-dialog placeholder, .dark .dialog-search placeholder { color: @secondary_dark; }
 .poll-dialog selection, .dialog-search selection { background-color: alpha(@accent,0.3); color: inherit; }

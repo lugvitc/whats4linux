@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/graphene"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -536,6 +537,16 @@ func TestPollDialogSend(t *testing.T) {
 			d.opts[1].entry.SetText("Sushi")
 			d.addOption(false) // an empty third option is dropped
 			d.multiple.SetActive(true)
+			d.hideNames.SetActive(true)
+			d.endEnabled.SetActive(true)
+			end := time.Now().Add(2 * time.Hour)
+			d.endCalendar.SelectDay(glib.NewDateTimeLocal(end.Year(), int(end.Month()), end.Day(), 12, 0, 0))
+			d.endHour.SetText(end.Format("03"))
+			d.endMinute.SetText(end.Format("04"))
+			d.endPeriod.SetText(end.Format("PM"))
+			if !d.endBox.Visible() || !d.endDay.Visible() || !d.endHour.Visible() {
+				failf("end time controls not visible")
+			}
 			d.send.Emit("clicked")
 			if d.send.Sensitive() || d.send.Label() != "Sending…" {
 				failf("sending state %q", d.send.Label())
@@ -553,7 +564,7 @@ func TestPollDialogSend(t *testing.T) {
 			got := b.polls[0]
 			b.sendErr = nil
 			b.mu.Unlock()
-			if n != 1 || got.Question != "Lunch?" || !slices.Equal(got.Options, []string{"Pizza", "Sushi"}) || got.SelectableCount != 0 {
+			if n != 1 || got.Question != "Lunch?" || !slices.Equal(got.Options, []string{"Pizza", "Sushi"}) || got.SelectableCount != 0 || !got.HideVoterNames || got.EndTime.IsZero() {
 				failf("args %d %+v", n, got)
 			}
 			d.send.Emit("clicked")
@@ -574,6 +585,36 @@ func TestPollDialogSend(t *testing.T) {
 			return d.closed
 		}},
 	)...)
+}
+
+func TestPollEndDateValidation(t *testing.T) {
+	testUI(t)
+	d := &pollDialog{endYear: gtk.NewEntry(), endMonth: gtk.NewEntry(), endDay: gtk.NewEntry(), endHour: gtk.NewEntry(), endMinute: gtk.NewEntry(), endPeriod: gtk.NewEntry()}
+	d.endYear.SetText("2027")
+	d.endMonth.SetText("February")
+	d.endDay.SetText("29")
+	if d.validEndDate() {
+		t.Fatal("accepted 29 February in a non-leap year")
+	}
+	d.endYear.SetText("2028")
+	if !d.validEndDate() {
+		t.Fatal("rejected leap day")
+	}
+	d.endHour.SetText("24")
+	d.endMinute.SetText("00")
+	d.endPeriod.SetText("PM")
+	if !d.endTime().IsZero() {
+		t.Fatal("accepted hour 24")
+	}
+	d.endHour.SetText("12")
+	d.endPeriod.SetText("AM")
+	if d.endTime().Hour() != 0 {
+		t.Fatal("12 AM should be midnight")
+	}
+	d.endPeriod.SetText("PM")
+	if d.endTime().Hour() != 12 {
+		t.Fatal("12 PM should be noon")
+	}
 }
 
 func TestPollAttachAndScreenshotActions(t *testing.T) {

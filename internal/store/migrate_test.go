@@ -75,6 +75,37 @@ func userVersion(t *testing.T, db *sql.DB) int {
 	return v
 }
 
+func TestUpgradePollColumnsAlreadyPresent(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), "poll.db")
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		raw := openRaw(t, path)
+		if partial {
+			if _, err := raw.Exec(`ALTER TABLE polls DROP COLUMN end_time`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := raw.Exec(`PRAGMA user_version = 11`); err != nil {
+			t.Fatal(err)
+		}
+		raw.Close()
+		s, err = Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if userVersion(t, s.db) != schemaVersion || columns(t, s.db, "polls")["end_time"] == "" {
+			t.Fatal("poll migration incomplete")
+		}
+		s.Close()
+	}
+}
+
 // checkV3 asserts the approved v2..v7 additions exist on db.
 func checkV3(t *testing.T, db *sql.DB) {
 	t.Helper()

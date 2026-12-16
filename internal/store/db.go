@@ -186,6 +186,23 @@ func migrate(tx *sql.Tx, from, to int) error {
 		}
 	}
 	for v := from; v < to; v++ {
+		if v == 11 {
+			for _, col := range []struct{ name, ddl string }{
+				{"hide_voter_names", "ALTER TABLE polls ADD COLUMN hide_voter_names INTEGER NOT NULL DEFAULT 0"},
+				{"end_time", "ALTER TABLE polls ADD COLUMN end_time INTEGER NOT NULL DEFAULT 0"},
+			} {
+				var n int
+				if err := tx.QueryRow(`SELECT count(*) FROM pragma_table_info('polls') WHERE name = ?`, col.name).Scan(&n); err != nil {
+					return fmt.Errorf("migrate to version 12: %w", err)
+				}
+				if n == 0 {
+					if _, err := tx.Exec(col.ddl); err != nil {
+						return fmt.Errorf("migrate to version 12: %w", err)
+					}
+				}
+			}
+			continue
+		}
 		if _, err := tx.Exec(migrations[v-1]); err != nil {
 			return fmt.Errorf("migrate to version %d: %w", v+1, err)
 		}

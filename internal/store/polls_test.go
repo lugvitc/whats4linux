@@ -14,7 +14,7 @@ func TestPollRoundTrip(t *testing.T) {
 	if _, err := s.Poll("c", "p"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("no poll: %v", err)
 	}
-	in := Poll{Name: "Lunch?", Options: []string{"pizza", "sushi", `"quoted", ünïcode`}, SelectableCount: 1}
+	in := Poll{Name: "Lunch?", Options: []string{"pizza", "sushi", `"quoted", ünïcode`}, SelectableCount: 1, HideVoterNames: true, EndTime: time.UnixMilli(1800000000000)}
 	if err := s.SavePoll("c", "p", in); err != nil {
 		t.Fatal(err)
 	}

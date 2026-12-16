@@ -138,6 +138,23 @@ func TestSendPollStoresAndEnriches(t *testing.T) {
 	}
 }
 
+func TestSendExtendedPoll(t *testing.T) {
+	b, _, sent := m6pTestPaired(t)
+	end := time.Now().Add(time.Hour).Truncate(time.Millisecond)
+	m, err := b.SendPoll(context.Background(), group, model.NewPoll{Question: "Q?", Options: []string{"a", "b"}, SelectableCount: 1, HideVoterNames: true, EndTime: end})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := sent.last(t)
+	if msg.GetPollCreationMessage() != nil || msg.GetPollCreationMessageV6().GetEndTime() != end.UnixMilli() || !msg.GetPollCreationMessageV6().GetHideParticipantName() {
+		t.Fatalf("sent poll: %+v", msg)
+	}
+	stored, err := b.st().Poll(group, m.ID)
+	if err != nil || !stored.HideVoterNames || !stored.EndTime.Equal(end) || m.Poll == nil || !m.Poll.HideVoterNames {
+		t.Fatalf("stored poll: %+v %+v %v", stored, m.Poll, err)
+	}
+}
+
 func TestSendPollSingleVsMulti(t *testing.T) {
 	b, _, sent := m6pTestPaired(t)
 	for _, n := range []int{1, 0, 2} {

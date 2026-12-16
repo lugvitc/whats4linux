@@ -52,6 +52,9 @@ func TestUpgradeEarlierPendingDeleteV8(t *testing.T) {
 	if _, err := raw.Exec(`ALTER TABLE message_media DROP COLUMN album_id`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := raw.Exec(`ALTER TABLE polls DROP COLUMN hide_voter_names; ALTER TABLE polls DROP COLUMN end_time`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := raw.Exec(`PRAGMA user_version = 8`); err != nil {
 		t.Fatal(err)
 	}

@@ -40,6 +40,7 @@ func TestNewPollValidate(t *testing.T) {
 		"selectable > opts":   {Question: "q", Options: opts(3), SelectableCount: 4},
 		"invalid utf8":        {Question: "q\xff", Options: opts(2), SelectableCount: 1},
 		"invalid utf8 option": {Question: "q", Options: []string{"a", "\xfe"}, SelectableCount: 1},
+		"past end time":      {Question: "q", Options: opts(2), SelectableCount: 1, EndTime: time.Now().Add(-time.Minute)},
 	}
 	for name, p := range bad {
 		if err := p.Validate(); !errors.Is(err, ErrInvalid) {
@@ -54,6 +55,7 @@ func TestNewPollValidate(t *testing.T) {
 		"255-rune multibyte": {Question: strings.Repeat("😀", 255), Options: opts(2), SelectableCount: 1},
 		"100-rune multibyte": {Question: "q", Options: []string{strings.Repeat("न", 100), "b"}, SelectableCount: 1},
 		"case differs":       {Question: "q", Options: []string{"Yes", "yes"}, SelectableCount: 1},
+		"future end time":    {Question: "q", Options: opts(2), SelectableCount: 1, HideVoterNames: true, EndTime: time.Now().Add(time.Hour)},
 	}
 	for name, p := range good {
 		if err := p.Validate(); err != nil {

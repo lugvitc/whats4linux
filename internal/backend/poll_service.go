@@ -35,9 +35,9 @@ func (b *Backend) SendPoll(ctx context.Context, chatID string, p model.NewPoll) 
 		return model.Message{}, err
 	}
 	m, err := b.Send(ctx, chatID, Outgoing{Kind: OutPoll, Text: p.Question,
-		PollOptions: slices.Clone(p.Options), SelectableCount: p.SelectableCount})
+		PollOptions: slices.Clone(p.Options), SelectableCount: p.SelectableCount, HideVoterNames: p.HideVoterNames, EndTime: p.EndTime})
 	if m.Kind == model.KindPoll && m.Poll == nil { // the poll row could not be stored
-		m.Poll = &model.Poll{Question: p.Question, Options: slices.Clone(p.Options), SelectableCount: p.SelectableCount}
+		m.Poll = &model.Poll{Question: p.Question, Options: slices.Clone(p.Options), SelectableCount: p.SelectableCount, HideVoterNames: p.HideVoterNames, EndTime: p.EndTime}
 	}
 	return m, markOffline(err)
 }
@@ -47,7 +47,7 @@ func (b *Backend) SendPoll(ctx context.Context, chatID string, p model.NewPoll) 
 // follows: fewer than 2 options left, duplicates or a SelectableCount above
 // what is left are invalid).
 func pollTrimmed(p model.NewPoll) model.NewPoll {
-	out := model.NewPoll{Question: strings.TrimSpace(p.Question), SelectableCount: p.SelectableCount}
+	out := model.NewPoll{Question: strings.TrimSpace(p.Question), SelectableCount: p.SelectableCount, HideVoterNames: p.HideVoterNames, EndTime: p.EndTime}
 	if p.Options != nil {
 		out.Options = make([]string, 0, len(p.Options))
 		for _, o := range p.Options {
@@ -90,7 +90,7 @@ func (b *Backend) PollDetails(ctx context.Context, chatID, pollID string) (model
 // is its (already canonical) sender, FromMe when it is ownJID ("" = no
 // vote is ours) and At = the vote's update time. Slices are copied.
 func pollFromStore(p store.Poll, ownJID string) model.Poll {
-	out := model.Poll{Question: p.Name, Options: slices.Clone(p.Options), SelectableCount: p.SelectableCount}
+	out := model.Poll{Question: p.Name, Options: slices.Clone(p.Options), SelectableCount: p.SelectableCount, HideVoterNames: p.HideVoterNames, EndTime: p.EndTime}
 	if len(p.Votes) > 0 {
 		out.Votes = make([]model.PollVote, len(p.Votes))
 		for i, v := range p.Votes {

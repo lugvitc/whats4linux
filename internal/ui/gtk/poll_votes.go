@@ -190,9 +190,11 @@ func (v *pollVotesView) render() {
 		sec.box.SetVisible(true)
 		v.list.ReorderChildAfter(sec.box, prev)
 		prev = sec.box
-		v.renderSection(sec, p.Options[i], tally.Counts[i], tally.Winners[i], tally.Voters[i], now)
+		v.renderSection(sec, p.Options[i], tally.Counts[i], tally.Winners[i], tally.Voters[i], now, p.HideVoterNames)
 	}
-	v.lookupNames(p)
+	if !p.HideVoterNames {
+		v.lookupNames(p)
+	}
 }
 
 // pollVotesSection is one option of the panel.
@@ -241,7 +243,7 @@ func newPollVotesSection() *pollVotesSection {
 // renderSection updates sec: name, count pill, and its voter rows in
 // order (rows of voters who left the option are removed; the others keep
 // their widgets and avatars).
-func (v *pollVotesView) renderSection(sec *pollVotesSection, opt string, count int, winner bool, voters []model.PollVote, now time.Time) {
+func (v *pollVotesView) renderSection(sec *pollVotesSection, opt string, count int, winner bool, voters []model.PollVote, now time.Time, hidden bool) {
 	sec.name.SetText(opt)
 	text := view.PollVoteCount(count)
 	if winner {
@@ -251,7 +253,10 @@ func (v *pollVotesView) renderSection(sec *pollVotesSection, opt string, count i
 	sec.pill.SetVisible(count > 0)
 	setClass(gtk.BaseWidget(sec.pill), "winner", winner)
 	sec.none.SetVisible(len(voters) == 0)
-	sec.rows.SetVisible(len(voters) > 0)
+	sec.rows.SetVisible(len(voters) > 0 && !hidden)
+	if hidden {
+		voters = nil
+	}
 
 	keep := make(map[string]bool, len(voters))
 	var prev gtk.Widgetter
