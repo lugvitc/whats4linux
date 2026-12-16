@@ -28,33 +28,56 @@
 
 /* ---------- message menu trigger (MessageMenu.tsx hover chevron) ---------- */
 
-/* Keep the button clear of links, timestamps and media controls. Only
- * opacity changes on hover, so the message never reflows under the mouse. */
-.bubble.has-menu {
-  padding-right: 23px;
-}
-
-.bubble-chevron {
+/* The button is an unmeasured overlay. Only its glyph moves, so its
+ * target stays still and the timestamp never has to make room for it. */
+button.bubble-chevron {
   min-width: 0;
   min-height: 0;
-  padding: 1px;
-  margin: 3px 3px 0 0;
+  padding: 5px 2px 1px 8px;
+  margin: 0;
   border: none;
-  border-radius: 9999px;
-  background: none;
+  border-radius: 0 10px 10px 0;
+  background: radial-gradient(ellipse 32px 28px at 85% 45%,
+                              currentColor 54%, alpha(currentColor, 0) 92%);
   box-shadow: none;
-  color: @secondary;
   opacity: 0;
+  transition: opacity 100ms cubic-bezier(0.13, 0.87, 0.5, 1);
 }
+
+.bubble.in + .bubble-chevron { color: @recv_bg; }
+.bubble.out + .bubble-chevron { color: @sent_bg; }
+.dark .bubble.in + .bubble-chevron { color: @recv_bg_dark; }
+.dark .bubble.out + .bubble-chevron { color: @sent_bg_dark; }
+
+.bubble-chevron .menu-arrow {
+  color: @secondary;
+  transform: translateX(32px);
+  transition: transform 100ms cubic-bezier(0.13, 0.87, 0.5, 1);
+}
+.dark .bubble-chevron .menu-arrow { color: @secondary_dark; }
+.dark .bubble.out + .bubble-chevron .menu-arrow { color: #a7c4b9; }
+
+/* Quotes and media can have artwork directly beneath the arrow. */
+.bubble.quoted + .bubble-chevron,
+.bubble.photo + .bubble-chevron,
+.bubble.sticker + .bubble-chevron {
+  background: radial-gradient(ellipse 32px 28px at 62% 54%,
+                              rgba(0,0,0,0.48), transparent 76%);
+}
+.bubble-wrap .bubble.quoted + .bubble-chevron .menu-arrow,
+.bubble-wrap .bubble.photo + .bubble-chevron .menu-arrow,
+.bubble-wrap .bubble.sticker + .bubble-chevron .menu-arrow { color: white; }
 
 .bubble-wrap:hover > .bubble-chevron,
-.bubble-chevron:focus-visible {
-  opacity: 1;
-}
+.bubble-chevron:focus-visible,
+.bubble-chevron.open { opacity: 1; }
 
-.dark .bubble-chevron {
-  color: @dark_text;
-}
+.bubble-wrap:hover > .bubble-chevron .menu-arrow,
+.bubble-chevron:focus-visible .menu-arrow,
+.bubble-chevron.open .menu-arrow { transform: translateX(0); }
+
+/* Keep the failed-send retry target clickable. */
+button.bubble-chevron.retry-visible { margin-right: 26px; }
 
 /* the hover side slot (quick react) */
 .bubble-slot-side {

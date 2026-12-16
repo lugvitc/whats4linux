@@ -162,8 +162,13 @@ func TestMessageMenuInsideBubble(t *testing.T) {
 	win.SetDefaultSize(480, 180)
 	win.Present()
 	defer win.Destroy()
-	for _, tc := range []struct{ outgoing, group bool }{{false, false}, {true, false}, {false, true}} {
-		m := model.Message{ID: "m", Kind: model.KindText, Text: "see go.dev", FromMe: tc.outgoing, SenderName: "Sam"}
+	for _, tc := range []struct{ outgoing, group, failed bool }{
+		{}, {outgoing: true, failed: true}, {outgoing: true}, {group: true},
+	} {
+		m := model.Message{ID: "m", Kind: model.KindText, Text: "see go.dev", FromMe: tc.outgoing, SenderName: "Sam", Status: model.StatusSent}
+		if tc.failed {
+			m.Status = model.StatusFailed
+		}
 		w.bind(msgRow(m), tc.group)
 		pumpFor(60 * time.Millisecond)
 		b, ok := w.bubble.ComputeBounds(w.row)
@@ -172,8 +177,22 @@ func TestMessageMenuInsideBubble(t *testing.T) {
 			c.X()+c.Width() > b.X()+b.Width() || c.Y()+c.Height() > b.Y()+b.Height() {
 			t.Fatalf("%+v: menu outside bubble", tc)
 		}
-		if body, ok := w.text.ComputeBounds(w.row); !ok || body.X()+body.Width() > c.X() {
-			t.Fatalf("%+v: menu overlaps selectable text", tc)
+		footer, ok := w.footer.ComputeBounds(w.row)
+		if !ok || b.X()+b.Width()-footer.X()-footer.Width() != 9 {
+			t.Fatalf("%+v: menu added a gutter beside the footer", tc)
+		}
+		w.bubbleWrap.SetStateFlags(gtk.StateFlagPrelight, false)
+		pumpFor(150 * time.Millisecond)
+		hovered, ok := w.footer.ComputeBounds(w.row)
+		if !ok || hovered.X() != footer.X() || hovered.Y() != footer.Y() || hovered.Width() != footer.Width() {
+			t.Fatalf("%+v: hover moved the timestamp", tc)
+		}
+		w.bubbleWrap.UnsetStateFlags(gtk.StateFlagPrelight)
+		if tc.outgoing {
+			ticks, ok := w.ticks.ComputeBounds(w.row)
+			if !ok || (c.X()+c.Width() <= ticks.X()) != tc.failed {
+				t.Fatalf("%+v: expected the chevron to cover normal ticks and leave the retry button clear", tc)
+			}
 		}
 	}
 }

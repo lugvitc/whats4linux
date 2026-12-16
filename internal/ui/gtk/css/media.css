@@ -119,7 +119,7 @@ button.media-activator.keyboard-activating {
 }
 
 /* Photos keep a narrow rim. Only captions and headers need text insets. */
-.bubble.photo, .bubble.photo.has-menu {
+.bubble.photo {
   padding: 3px;
   border-radius: 8px;
 }
@@ -132,10 +132,6 @@ button.media-activator.keyboard-activating {
 .bubble.photo .bubble-body { padding: 5px 6px 3px; }
 .bubble.photo button.quote { margin: 0 0 3px; }
 .bubble.photo.has-menu button.media-download-corner { margin-right: 30px; }
-.photo-row .bubble-chevron {
-  background: rgba(0,0,0,0.48);
-  color: white;
-}
 .photo-meta {
   padding: 20px 7px 3px;
   background: linear-gradient(to bottom, transparent, rgba(0,0,0,0.54));

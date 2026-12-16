@@ -103,10 +103,11 @@ func (m *rowMenu) attach(wrap *gtk.Overlay, bubble *gtk.Box, row gtk.Widgetter, 
 	m.bubble = bubble
 	m.chevron = gtk.NewButton()
 	m.chevron.AddCSSClass("bubble-chevron")
-	m.chevron.SetChild(newIcon(iconChevronDown, 18, ""))
+	m.chevron.SetChild(newIcon(iconChevronDown, 24, "menu-arrow"))
 	m.chevron.SetHAlign(gtk.AlignEnd)
 	m.chevron.SetVAlign(gtk.AlignStart)
 	m.chevron.SetTooltipText(i18n.T("Menu"))
+	m.chevron.SetCursorFromName("pointer")
 	m.chevron.SetFocusOnClick(false) // hover-revealed: a click must not pin it (Tab still reaches it)
 	m.chevron.ConnectClicked(func() { m.open(nil) })
 	wrap.AddCSSClass("bubble-wrap")
@@ -289,6 +290,10 @@ func (m *rowMenu) ensurePopover() *gtk.Popover {
 		m.popover.SetHasArrow(false)
 		m.popover.SetPosition(gtk.PosBottom)
 		m.popover.SetParent(m.bubble)
+		// Keep the trigger visible while the pointer is over the menu.
+		chevron := m.chevron
+		m.popover.ConnectMap(func() { chevron.AddCSSClass("open") })
+		m.popover.ConnectUnmap(func() { chevron.RemoveCSSClass("open") })
 	}
 	return m.popover
 }

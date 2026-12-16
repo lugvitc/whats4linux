@@ -229,7 +229,16 @@ func themeSelMerge(saved model.ThemeColors, group string, draft map[string]strin
 	return out
 }
 
-// themeSelCSS emits one rule per label whose value is valid and differs
+func (r themeSelRule) writeCSS(b *strings.Builder, v string) {
+	selector, color := themeSelScoped(r.Selector, r.Scope), themeSelGTKColor(v)
+	fmt.Fprintf(b, "%s { %s: %s; }\n", selector, r.Property, color)
+	if (r.Selector == themeSelSent || r.Selector == themeSelReceived) && r.Property == "background-color" {
+		// The adjacent hover gradient fades from the bubble's actual surface.
+		fmt.Fprintf(b, "%s + .bubble-chevron { color: %s; }\n", selector, color)
+	}
+}
+
+// themeSelCSS emits rules for each label whose value is valid and differs
 // from the default, groups in React order and labels in table order. ""
 // when nothing differs.
 func themeSelCSS(tc model.ThemeColors) string {
@@ -240,7 +249,7 @@ func themeSelCSS(tc model.ThemeColors) string {
 		if !ok || !themeSelHex.MatchString(v) || themeSelSame(v, r.Default) {
 			continue
 		}
-		fmt.Fprintf(&b, "%s { %s: %s; }\n", themeSelScoped(r.Selector, r.Scope), r.Property, themeSelGTKColor(v))
+		r.writeCSS(&b, v)
 	}
 	return b.String()
 }
@@ -265,7 +274,7 @@ func themeSelDraftCSS(saved model.ThemeColors, group string, draft map[string]st
 		if themeSelSame(v, r.Default) && !savedDiffers {
 			continue
 		}
-		fmt.Fprintf(&b, "%s { %s: %s; }\n", themeSelScoped(r.Selector, r.Scope), r.Property, themeSelGTKColor(v))
+		r.writeCSS(&b, v)
 	}
 	return b.String()
 }
