@@ -117,3 +117,29 @@ button.media-activator.keyboard-activating {
   min-width: 0;
   min-height: 0;
 }
+
+/* Photos keep a narrow rim. Only captions and headers need text insets. */
+.bubble.photo, .bubble.photo.has-menu {
+  padding: 3px;
+  border-radius: 8px;
+}
+.bubble.photo .media-frame {
+  margin-top: 0;
+  border-radius: 6px;
+}
+.bubble.photo .bubble-sender,
+.bubble.photo .bubble-forwarded { margin: 4px 6px 6px; }
+.bubble.photo .bubble-body { padding: 5px 6px 3px; }
+.bubble.photo button.quote { margin: 0 0 3px; }
+.bubble.photo.has-menu button.media-download-corner { margin-right: 30px; }
+.photo-row .bubble-chevron {
+  background: rgba(0,0,0,0.48);
+  color: white;
+}
+.photo-meta {
+  padding: 20px 7px 3px;
+  background: linear-gradient(to bottom, transparent, rgba(0,0,0,0.54));
+  color: white;
+}
+.photo-meta .bubble-meta { opacity: 1; }
+.photo-meta .msg-ticks:not(.read):not(.failed) { color: white; }

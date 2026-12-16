@@ -26,7 +26,7 @@ func registerImagePart() {
 	registerBubblePart(BubblePartSpec{ID: "media.album", Slot: SlotContent, Kinds: []model.MessageKind{kindAlbum}, New: newAlbumPart})
 	registerBubblePart(BubblePartSpec{
 		ID: "media.image", Slot: SlotContent, Kinds: []model.MessageKind{model.KindImage},
-		Caption: CaptionBelow, New: newImagePart,
+		Caption: CaptionBelow, BubbleClass: "photo", New: newImagePart,
 	})
 }
 
@@ -62,6 +62,7 @@ type mediaPart struct {
 	frame  *gtk.Box // reserves the box; gray until a picture shows
 	pic    *gtk.Picture
 	ov     *mediaOverlay
+	meta   *gtk.Box    // bottom gradient for uncaptioned photos
 	corner *gtk.Button // images: hover "download" (save) button
 	act    *gtk.Button // keyboard/AT activation (see newMediaActivator)
 
@@ -130,6 +131,24 @@ func newMediaPart(h *Host, kind model.MessageKind, fit fitMode, anim bool) *medi
 // Root is the part's widget.
 func (p *mediaPart) Root() gtk.Widgetter { return p.root }
 
+// photoFooter is an unmeasured overlay, so the timestamp never changes
+// the crop. Leave clicks to the photo except when the failed tick can retry.
+func (p *mediaPart) photoFooter() *gtk.Box {
+	if p.meta == nil {
+		p.meta = gtk.NewBox(gtk.OrientationHorizontal, 0)
+		p.meta.AddCSSClass("photo-meta")
+		p.meta.SetVAlign(gtk.AlignEnd)
+		space := gtk.NewBox(gtk.OrientationHorizontal, 0)
+		space.SetHExpand(true)
+		space.SetCanTarget(false)
+		p.meta.Append(space)
+		p.root.AddOverlay(p.meta)
+	}
+	p.meta.SetCanTarget(p.msg.Status == model.StatusFailed)
+	p.meta.SetVisible(true)
+	return p.meta
+}
+
 // media is the bound message's media (nil when unbound).
 func (p *mediaPart) media() *model.Media {
 	if !p.bound {
@@ -142,6 +161,9 @@ func (p *mediaPart) media() *model.Media {
 // text (false).
 func (p *mediaPart) Bind(b BubbleBinding) bool {
 	p.Unbind()
+	if p.meta != nil {
+		p.meta.SetVisible(false)
+	}
 	md := b.Msg.Media
 	if md == nil {
 		return false

@@ -12,36 +12,38 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-// Media bubble geometry in logical pixels (React MediaContent.tsx /
-// MessageItem.tsx Tailwind classes).
+// Media bubble geometry in logical pixels.
 const (
-	MediaMinW, MediaMaxW, MediaMaxH = 300, 330, 400 // image / GIF bounds: min-w-75 max-w-82.5 max-h-100
-	ImageFallbackW, ImageFallbackH  = 300, 256      // IMAGE_FALLBACK_BOX
-	GIFFallbackSize                 = 256           // GIF_FALLBACK_BOX
-	VideoBoxSize                    = 256           // regular video placeholder (w-64 h-64)
-	StickerSize                     = 195           // w-48.75 h-48.75
-	AudioW, AudioH                  = 300, 56       // w-75 h-14
-	DocumentMinW                    = 240           // min-w-60
+	MediaMinW, MediaMaxW, MediaMaxH = 300, 330, 400 // GIF bounds
+	PhotoPortraitW, PhotoMinH       = 240, 82
+	ImageFallbackW, ImageFallbackH  = MediaMaxW, 256
+	GIFFallbackSize                 = 256     // GIF_FALLBACK_BOX
+	VideoBoxSize                    = 256     // regular video placeholder (w-64 h-64)
+	StickerSize                     = 195     // w-48.75 h-48.75
+	AudioW, AudioH                  = 300, 56 // w-75 h-14
+	DocumentMinW                    = 240     // min-w-60
 )
 
-// MediaBox is the box a media bubble reserves before its pixels arrive
-// (React mediaBox plus the fallbacks), so the row never changes height
-// when they do. Images and GIFs scale (w, h) into MediaMaxW×MediaMaxH
-// without upscaling, then widen to MediaMinW (the height grows by the
-// same factor, clamped to MediaMaxH: the picture is cropped); unknown
-// dimensions use the fallbacks. Stickers are a fixed square, regular
-// videos a VideoBoxSize square, audio AudioW×AudioH and documents
-// DocumentMinW wide (height from their content, 0). Other kinds: 0, 0.
+// MediaBox reserves the preview before pixels arrive. Photos use a narrower
+// column in portrait orientation. Limit extreme aspect ratios here so that
+// the thumbnail decoder center-crops while the viewer keeps the full frame.
 func MediaBox(kind model.MessageKind, gif bool, w, h int) (bw, bh int) {
 	switch {
 	case kind == model.KindSticker:
 		return StickerSize, StickerSize
-	case kind == model.KindImage || kind == model.KindVideo && gif:
+	case kind == model.KindImage:
+		if w <= 0 || h <= 0 {
+			return ImageFallbackW, ImageFallbackH
+		}
+		width := MediaMaxW
+		if h > w {
+			width = PhotoPortraitW
+		}
+		height := float64(h) * float64(width) / float64(w)
+		return width, jsRound(min(MediaMaxH, max(PhotoMinH, height)))
+	case kind == model.KindVideo && gif:
 		if bw, bh, ok := mediaBox(w, h); ok {
 			return bw, bh
-		}
-		if kind == model.KindImage {
-			return ImageFallbackW, ImageFallbackH
 		}
 		return GIFFallbackSize, GIFFallbackSize
 	case kind == model.KindVideo:

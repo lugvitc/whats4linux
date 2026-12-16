@@ -215,6 +215,17 @@ func TestImagePartRecycle(t *testing.T) {
 		t.Fatal("tickets not kept while bound")
 	}
 
+	if row.metaParent != img().meta || row.body.Visible() || !row.bubble.HasCSSClass("photo") {
+		t.Fatal("uncaptioned photo must overlay the message status")
+	}
+	caption := b
+	caption.ID, caption.Text = "with-caption", "photo caption"
+	row.bind(msgRow(caption), false)
+	if row.metaParent != row.body || !row.body.Visible() || img().meta.Visible() {
+		t.Fatal("caption must restore the footer below the picture")
+	}
+	row.bind(msgRow(b), false)
+
 	// Sticker: the image part is unbound (no texture kept), the sticker
 	// part bound with the transparent bubble class.
 	row.bind(msgRow(sticker), false)

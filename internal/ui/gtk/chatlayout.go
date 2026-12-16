@@ -48,6 +48,8 @@ package gtkui
 // static int w4l_row_child_width(GtkWidget *row, GtkWidget *child, int width) {
 // 	int cmin = 0, cnat = 0;
 // 	gtk_widget_measure(child, GTK_ORIENTATION_HORIZONTAL, -1, &cmin, &cnat, NULL, NULL);
+// 	/* Keep captions and quoted text within the reserved photo width. */
+// 	if (gtk_widget_has_css_class(row, "photo-row")) return cmin;
 // 	int extra = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), W4L_EXTRA_KEY));
 // 	int cap = (int)(width * w4l_bubble_fraction(w4l_window_width(row))) + extra;
 // 	int cw = cnat < cap ? cnat : cap;

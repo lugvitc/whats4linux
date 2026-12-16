@@ -160,6 +160,7 @@ func newTimelineRow(c *Context) *timelineRow {
 	footer.Append(w.ticks)
 
 	body := newBubbleBody()
+	body.AddCSSClass("bubble-body")
 	body.Append(w.text)
 	body.Append(footer)
 	w.body, w.footer, w.metaParent = body, footer, body
@@ -382,9 +383,10 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 		}
 	}
 	w.text.SetVisible(showText)
-	inline := w.placeFooter(content)
+	setClass(&w.row.Widget, "photo-row", content != nil && content.BubbleClass == "photo")
+	voice := w.placeFooter(content, showText)
 	if groupIn {
-		w.showSenderAvatar(r.FirstInGroup && !inline, m.SenderID)
+		w.showSenderAvatar(r.FirstInGroup && !voice, m.SenderID)
 	}
 	w.spans = spans
 	if w.menu != nil {
@@ -413,13 +415,17 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	}
 }
 
-// placeFooter lets a voice note use the real timestamp, star and interactive
-// delivery status beside its duration. Restore them when the row is reused.
-func (w *timelineRow) placeFooter(content *BubblePartSpec) bool {
+// placeFooter shares the timestamp and interactive status between text,
+// photo and voice layouts. Only a voice note already includes the avatar.
+func (w *timelineRow) placeFooter(content *BubblePartSpec, showText bool) (hasAvatar bool) {
 	parent := w.body
-	if content != nil && content.Caption == CaptionHidden {
+	if content != nil && !showText {
 		part := w.parts.slots[SlotContent].parts[content.ID]
+		if photo, ok := part.(*mediaPart); ok && photo.kind == model.KindImage {
+			parent = photo.photoFooter()
+		}
 		if a, ok := part.(*audioPart); ok && a.msg.Media.Voice {
+			hasAvatar = true
 			parent = a.details
 			if w.voiceAvatar != a.portrait {
 				w.voiceAvatar = a.portrait
@@ -433,7 +439,7 @@ func (w *timelineRow) placeFooter(content *BubblePartSpec) bool {
 		w.metaParent = parent
 		w.body.SetVisible(parent == w.body)
 	}
-	return parent != w.body
+	return hasAvatar
 }
 
 // setStatus shows the delivery state: blue ticks once read or played, a red
