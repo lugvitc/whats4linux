@@ -442,3 +442,14 @@ func TestStatusViewedCap(t *testing.T) {
 		t.Fatalf("viewedOf %v", got)
 	}
 }
+
+func TestOwnStatusViewerReceipts(t *testing.T) {
+	b, _ := newStatusViewedBackend(t)
+	defer b.Close()
+	who := types.NewJID("555", types.DefaultUserServer)
+	b.handleEvent(&events.Receipt{MessageSource: types.MessageSource{Chat: types.StatusBroadcastJID, Sender: who}, Type: types.ReceiptTypeRead, Timestamp: t0.Add(time.Minute), MessageIDs: []string{"mine"}})
+	info, err := b.MessageInfoOf(context.Background(), statusChatJID, "mine")
+	if err != nil || len(info.Recipients) != 1 || info.Recipients[0].JID != who.String() || info.Recipients[0].ReadAt.IsZero() {
+		t.Fatalf("viewers %v: %v", info.Recipients, err)
+	}
+}

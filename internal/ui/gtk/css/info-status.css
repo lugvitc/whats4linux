@@ -151,3 +151,5 @@ list.status-list > row.status-heading:hover,
 .story-text.font3 { font-family: serif; }
 .story-text.long-text { font-size: 18px; }
 .story-voice { background-color: #144d37; color: #ffffff; padding: 18px 24px; border-radius: 32px; font-size: 16px; }
+.story-viewers > button { color: white; background: none; box-shadow: none; border: none; padding: 12px; }
+.story-viewers > button:hover { background: rgba(255,255,255,.1); }

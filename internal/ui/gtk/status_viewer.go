@@ -258,6 +258,9 @@ func (v *storyViewer) windowKey(keyval uint, state gdk.ModifierType) bool {
 	if v.closed {
 		return false
 	}
+	if v.confirming {
+		return false
+	}
 	inside := v.focusInside()
 	if inside && v.editing() {
 		if keyval == gdk.KEY_Escape {
@@ -266,7 +269,7 @@ func (v *storyViewer) windowKey(keyval uint, state gdk.ModifierType) bool {
 		}
 		return false
 	}
-	if v.menu.Active() || v.emoji.Active() {
+	if v.menu.Active() || v.emoji.Active() || v.remove.Active() || v.viewers.Active() {
 		return false
 	}
 	switch keyval {

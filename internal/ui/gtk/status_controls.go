@@ -26,6 +26,7 @@ var (
 )
 
 type storyControls struct {
+	storyOwner
 	avatar                                                 *Avatar
 	age                                                    *gtk.Label
 	playBtn, volume, previous, forward, retry, heart, send *gtk.Button
@@ -183,6 +184,7 @@ func (v *storyViewer) buildCard() {
 	footer.Append(v.caption)
 	v.buildResponses()
 	footer.Append(v.actions)
+	v.buildOwner(header, footer)
 	card.AddOverlay(footer)
 	v.retry = gtk.NewButtonWithLabel(i18n.T("Retry"))
 	v.retry.SetHAlign(gtk.AlignCenter)
@@ -311,6 +313,14 @@ func (v *storyViewer) updateCard(m model.Message, kind view.StoryKind) {
 	v.quick.SetVisible(!v.send.Visible())
 	v.actions.SetVisible(!m.FromMe)
 	v.menu.SetVisible(!m.FromMe)
+	_, canManage := v.h.Backend().(model.MessageActions)
+	v.remove.SetVisible(m.FromMe && canManage)
+	v.remove.SetSensitive(true)
+	v.viewers.SetVisible(m.FromMe && canManage)
+	if m.FromMe && canManage {
+		v.viewers.SetLabel(i18n.T("Views"))
+		v.loadViewers()
+	}
 	v.age.SetText(statusAge(v.now().Sub(m.At)))
 	v.volume.SetVisible((kind == view.StoryVideo || kind == view.StoryAudio) && m.Media != nil && !m.Media.GIF)
 	v.retry.SetVisible(false)

@@ -96,11 +96,16 @@ func (b *Backend) onReceipt(s *session, v *events.Receipt) bool {
 		recipient = chatJ // the only recipient besides ourselves
 	case model.ChatGroup:
 		recipient = b.canon(v.Sender)
+	case model.ChatBroadcast:
+		if chatJ != types.StatusBroadcastJID || !isDirect(v.Sender) {
+			return false
+		}
+		recipient = b.canon(v.Sender.ToNonAD())
 	}
 	if chatJ.IsEmpty() || recipient.IsEmpty() {
 		return false
 	}
-	if kind == model.ChatGroup {
+	if kind == model.ChatGroup || chatJ == types.StatusBroadcastJID {
 		if b.selfJIDs()[recipient.String()] {
 			return true // our own account is no recipient (it marks snapshots)
 		}
@@ -116,6 +121,11 @@ func (b *Backend) onReceipt(s *session, v *events.Receipt) bool {
 	} else if len(changed) > 0 {
 		b.publish(model.Event{Type: model.EventReceipt, ChatID: chat, MessageIDs: changed,
 			SenderID: rcpt, NewStatus: st, At: at})
+	}
+	if chatJ == types.StatusBroadcastJID {
+		// Keep the ordinary broadcast status advance. There is no group
+		// roster to load or aggregate for a story.
+		return false
 	}
 	if kind == model.ChatDirect {
 		b.advanceStatus(chat, v.MessageIDs, st)
@@ -437,7 +447,7 @@ func (b *Backend) importHistoryReceipts(s *session, conv *waHistorySync.Conversa
 	}
 	chatJ := b.canon(raw)
 	kind := chatKindFor(chatJ)
-	if kind != model.ChatDirect && kind != model.ChatGroup {
+	if kind != model.ChatDirect && kind != model.ChatGroup && chatJ != types.StatusBroadcastJID {
 		return
 	}
 	var self map[string]bool

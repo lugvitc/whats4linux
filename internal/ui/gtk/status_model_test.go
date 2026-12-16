@@ -322,3 +322,15 @@ func TestStatusModelEdges(t *testing.T) {
 		t.Fatalf("LastAt %v", got[0].LastAt)
 	}
 }
+
+func TestStatusViewersSkipDeliveredOnly(t *testing.T) {
+	now := time.Now()
+	rs := statusViewers(model.MessageInfo{Recipients: []model.RecipientStatus{
+		{JID: "a", DeliveredAt: now},
+		{JID: "b", ReadAt: now},
+		{JID: "c", PlayedAt: now},
+	}})
+	if len(rs) != 2 || rs[0].JID != "b" || rs[1].JID != "c" {
+		t.Fatalf("viewers: %+v", rs)
+	}
+}
