@@ -279,6 +279,9 @@ func TestChatViewTypingSlide(t *testing.T) {
 	}
 
 	full := v.scroll.Height()
+	if b, ok := v.input.root.ComputeBounds(v.scroll); !ok || math.Abs(float64(b.Y())-float64(full)) > 0.5 {
+		t.Fatal("the bottom scroll effect should meet the composer")
+	}
 	// Check the viewport through the transition, including on desktops
 	// where GTK is configured to finish animations immediately.
 	for _, active := range []bool{true, false} {
@@ -301,12 +304,19 @@ func TestChatViewTypingSlide(t *testing.T) {
 	v.adj.SetValue(math.Floor((v.adj.Upper() - v.adj.PageSize()) / 2))
 	r := steadyRow(t, v)
 	typing(true)
-	if v.typingBubble.RevealChild() {
-		t.Fatal("typing resized the viewport while reading history")
+	pumpUntil(t, "typing above history", v.typingBubble.ChildRevealed)
+	if !v.typingBubble.HasCSSClass("floating") || v.typingSpace.RevealChild() || v.scroll.Height() != full {
+		t.Fatal("typing did not float above history")
+	}
+	if b, ok := v.typingBubble.ComputeBounds(v.scroll); !ok || b.Y() >= float32(full) || v.typingBubble.CanTarget() {
+		t.Fatal("typing must overlay the messages and let input through")
 	}
 	notPinned(t, v, r, "typing in history")
 	v.returnToLatest()
-	pumpUntil(t, "typing after returning to latest", v.typingBubble.ChildRevealed)
+	pumpUntil(t, "typing after returning to latest", v.typingSpace.ChildRevealed)
+	if v.typingBubble.HasCSSClass("floating") || v.scroll.Height() >= full {
+		t.Fatal("typing did not make room for the last message")
+	}
 	typing(false)
 	typing(true)
 	pumpUntil(t, "typing resumed", v.typingBubble.ChildRevealed)

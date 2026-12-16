@@ -135,8 +135,19 @@ listview.message-list > row {
   border: none;
 }
 
+/* Keep the end glow, without the theme's solid stripe against the composer. */
+scrolledwindow.chat-scroll > overshoot.bottom {
+  background: radial-gradient(farthest-side at bottom, rgba(0,0,0,0.08), transparent) no-repeat bottom / 100% 50%;
+  box-shadow: none;
+  border: none;
+}
+
+.dark scrolledwindow.chat-scroll > overshoot.bottom {
+  background-image: radial-gradient(farthest-side at bottom, rgba(255,255,255,0.08), rgba(255,255,255,0));
+}
+
 listview.message-list {
-  padding-bottom: 8px; /* MessageList Footer h-2 */
+  padding-bottom: 8px;
 }
 
 listview.message-list > row {
@@ -316,7 +327,7 @@ listview.message-list > row:selected {
 /* ---------- composer (ChatInput.tsx) ---------- */
 
 .composer {
-  margin: 6px 12px 12px;
+  margin: 0 12px 12px;
 }
 
 .composer-pill {
@@ -523,7 +534,7 @@ button.return-latest:hover {
   background: shade(@dark_tertiary, 1.2);
 }
 
-.typing-bubble { margin: 4px 12px 2px; }
+.typing-bubble { margin: 5px 12px 8px; }
 .typing-stack > * {
   border-radius: 50%;
   box-shadow: 0 0 0 1.5px @wallpaper;
@@ -546,6 +557,18 @@ button.return-latest:hover {
   box-shadow: 0 1px 1px rgba(0,0,0,0.12);
 }
 .dark .typing-dots { background-color: @recv_bg_dark; }
+
+revealer.floating .typing-dots {
+  box-shadow: 0 2px 5px rgba(0,0,0,0.32), 0 0 1px rgba(0,0,0,0.18);
+}
+.dark revealer.floating .typing-dots {
+  background-color: #303434;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.55), inset 0 0 0 1px rgba(255,255,255,0.07);
+}
+revealer.floating .typing-stack {
+  border-radius: 16px;
+  box-shadow: 0 2px 5px rgba(0,0,0,0.32);
+}
 
 @keyframes typing-pulse {
   0%, 55%, 100% { opacity: 0.48; transform: translateY(1px); }
