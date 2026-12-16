@@ -3,6 +3,7 @@ package gtkui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/diamondburned/gotk4/pkg/core/glib"
@@ -213,6 +214,7 @@ type pollDialog struct {
 	modal    *pollModal
 	question *gtk.Entry
 	optBox   *gtk.Box
+	count    *gtk.Label
 	opts     []*pollDialogOption
 	addBtn   *gtk.Button
 	multiple *gtk.CheckButton
@@ -261,13 +263,25 @@ func pollOpenDialog(h *Host, chat model.Chat) *pollDialog {
 }
 
 func (d *pollDialog) build() gtk.Widgetter {
-	title := gtk.NewLabel(i18n.T("Create poll"))
-	title.AddCSSClass("poll-dialog-title")
-	title.SetXAlign(0)
+	title := composerDialogHeader(i18n.T("Create poll"), d.close)
+	questionLabel := gtk.NewLabel(i18n.T("Question"))
+	questionLabel.AddCSSClass("dialog-label")
+	questionLabel.SetXAlign(0)
+	options := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	options.AddCSSClass("poll-options-header")
+	optionsLabel := gtk.NewLabel(i18n.T("Options"))
+	optionsLabel.AddCSSClass("dialog-label")
+	optionsLabel.SetXAlign(0)
+	optionsLabel.SetHExpand(true)
+	d.count = gtk.NewLabel("")
+	d.count.AddCSSClass("poll-option-count")
+	options.Append(optionsLabel)
+	options.Append(d.count)
 
 	d.question = gtk.NewEntry()
 	d.question.AddCSSClass("poll-dialog-entry")
 	d.question.SetPlaceholderText(i18n.T("Ask a question"))
+	setAccessibleLabel(d.question, i18n.T("Question"))
 	d.question.SetMaxLength(pollQuestionMaxChars)
 	d.question.ConnectChanged(d.edited)
 	d.question.ConnectActivate(func() {
@@ -281,13 +295,18 @@ func (d *pollDialog) build() gtk.Widgetter {
 	scroll := gtk.NewScrolledWindow()
 	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	scroll.SetPropagateNaturalHeight(true)
-	scroll.SetMaxContentHeight(256) // React max-h-64
+	scroll.SetMaxContentHeight(240)
 	scroll.SetChild(d.optBox)
 	for range pollDialogMinOptions {
 		d.addOption(false)
 	}
 
-	d.addBtn = gtk.NewButtonWithLabel(i18n.T("+ Add option"))
+	d.addBtn = gtk.NewButton()
+	add := gtk.NewBox(gtk.OrientationHorizontal, 6)
+	add.Append(newIcon(iconEmojiMore, 20, ""))
+	add.Append(gtk.NewLabel(i18n.T("Add option")))
+	d.addBtn.SetChild(add)
+	setAccessibleLabel(d.addBtn, i18n.T("Add option"))
 	d.addBtn.AddCSSClass("poll-dialog-add")
 	d.addBtn.SetHAlign(gtk.AlignStart)
 	d.addBtn.ConnectClicked(func() { d.addOption(true) })
@@ -310,16 +329,19 @@ func (d *pollDialog) build() gtk.Widgetter {
 	d.send.ConnectClicked(d.submit)
 	buttons := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	buttons.AddCSSClass("poll-dialog-buttons")
-	buttons.SetHAlign(gtk.AlignEnd)
+	d.cancel.SetHExpand(true)
+	d.cancel.SetHAlign(gtk.AlignEnd)
 	buttons.Append(d.cancel)
 	buttons.Append(d.send)
 
 	card := pollNewDialogBox()
 	card.AddCSSClass("poll-dialog")
 	pollA11yLabel(card, i18n.T("Create poll"))
-	card.SetSizeRequest(420, -1)
+	card.SetSizeRequest(448, -1)
 	card.Append(title)
+	card.Append(questionLabel)
 	card.Append(d.question)
+	card.Append(options)
 	card.Append(scroll)
 	card.Append(d.addBtn)
 	card.Append(d.multiple)
@@ -340,7 +362,9 @@ func (d *pollDialog) addOption(focus bool) {
 	o.entry.SetMaxLength(pollOptionMaxChars)
 	o.entry.ConnectChanged(d.edited)
 	o.entry.ConnectActivate(func() { d.optionActivated(o) })
-	o.remove = gtk.NewButtonWithLabel("×")
+	o.remove = gtk.NewButton()
+	o.remove.SetChild(newIcon(iconSidePanelClose, 18, ""))
+	o.remove.SetVAlign(gtk.AlignCenter)
 	o.remove.AddCSSClass("poll-dialog-remove")
 	o.remove.SetTooltipText(i18n.T("Remove option"))
 	pollA11yLabel(o.remove, i18n.T("Remove option"))
@@ -402,6 +426,7 @@ func (d *pollDialog) fields() (string, []string, bool) {
 func (d *pollDialog) update() {
 	q, opts, multiple := d.fields()
 	editable := !d.sending
+	d.count.SetText(fmt.Sprintf("%d / %d", len(d.opts), pollDialogMaxOptions))
 	for i, o := range d.opts {
 		o.entry.SetPlaceholderText(i18n.Tf("Option %d", i+1))
 		o.entry.SetSensitive(editable)

@@ -57,38 +57,19 @@ popover.message-menu button.msg-action.danger .msg-action-icon,
 
 /* delete dialog */
 
-.msg-delete-dialog {
-  padding: 24px 24px 20px 24px;
-}
-
-.msg-delete-buttons {
-  margin-top: 12px;
-}
-
 .msg-delete-buttons > button.msg-delete-button {
-  min-height: 0;
-  padding: 9px 24px;
-  border-radius: 9999px;
-  border: 1px solid #d1d7db;
+  min-height: 40px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: none;
+  background: @light_secondary;
   box-shadow: none;
-  background: none;
-  background-image: none;
   font-size: 14px;
   font-weight: 500;
-  color: #008069;
+  color: @primary;
 }
-
-.msg-delete-buttons > button.msg-delete-button:hover,
-.msg-delete-buttons > button.msg-delete-button:focus-visible {
-  background-color: #f5f6f6;
-}
-
-.dark .msg-delete-buttons > button.msg-delete-button {
-  border-color: @dark_tertiary;
-  color: @accent;
-}
-
-.dark .msg-delete-buttons > button.msg-delete-button:hover,
-.dark .msg-delete-buttons > button.msg-delete-button:focus-visible {
-  background-color: rgba(255, 255, 255, 0.05);
-}
+.dark .msg-delete-buttons > button.msg-delete-button { background: @hover_dark; color: @dark_text; }
+.msg-delete-buttons > button.msg-delete-button:hover { background-color: alpha(currentColor,0.12); }
+.msg-delete-buttons > button.msg-delete-button.danger { color: @destructive; background: alpha(@destructive,0.08); }
+.dark .msg-delete-buttons > button.msg-delete-button.danger { color: @destructive_dark; background: alpha(@destructive_dark,0.1); }
+.msg-delete-buttons > button.msg-delete-button.danger:hover { background: alpha(currentColor,0.17); }

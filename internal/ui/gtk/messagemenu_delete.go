@@ -174,11 +174,12 @@ func (d *deleteDialog) build() {
 	d.card.Append(d.body)
 
 	d.everyone = deleteButton(i18n.T("Delete for everyone"), func() { d.run(true) })
+	d.everyone.AddCSSClass("danger")
 	d.forMe = deleteButton(i18n.T("Delete for me"), func() { d.run(false) })
+	d.forMe.AddCSSClass("danger")
 	d.cancel = deleteButton(i18n.T("Cancel"), func() { d.dismiss() })
 	buttons := gtk.NewBox(gtk.OrientationVertical, 8)
 	buttons.AddCSSClass("msg-delete-buttons")
-	buttons.SetHAlign(gtk.AlignEnd)
 	buttons.Append(d.everyone)
 	buttons.Append(d.forMe)
 	buttons.Append(d.cancel)
@@ -196,7 +197,6 @@ func (d *deleteDialog) build() {
 func deleteButton(label string, onClick func()) *gtk.Button {
 	b := gtk.NewButtonWithLabel(label)
 	b.AddCSSClass("msg-delete-button")
-	b.SetHAlign(gtk.AlignEnd)
 	b.ConnectClicked(onClick)
 	return b
 }

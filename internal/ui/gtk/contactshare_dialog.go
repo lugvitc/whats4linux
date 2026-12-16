@@ -56,6 +56,7 @@ type contactShareDialog struct {
 
 // contactShareRow is one list row.
 type contactShareRow struct {
+	avatar      *Avatar
 	name, phone *gtk.Label
 	spinner     *gtk.Spinner
 	jid         string
@@ -92,9 +93,7 @@ func contactShareOpen(h *Host, chat model.Chat, ready func(*contactShareDialog))
 }
 
 func (d *contactShareDialog) build() gtk.Widgetter {
-	title := gtk.NewLabel(i18n.T("Share contact"))
-	title.AddCSSClass("contact-share-title")
-	title.SetXAlign(0)
+	title := composerDialogHeader(i18n.T("Share contact"), d.close)
 
 	d.search = gtk.NewEntry()
 	d.search.AddCSSClass("contact-share-search")
@@ -142,7 +141,8 @@ func (d *contactShareDialog) build() gtk.Widgetter {
 
 	d.stack = gtk.NewStack()
 	d.stack.AddCSSClass("contact-share-body")
-	d.stack.SetSizeRequest(-1, contactShareListHeight)
+	scroll.SetPropagateNaturalHeight(true)
+	scroll.SetMaxContentHeight(contactShareListHeight)
 	d.stack.AddNamed(d.spinner, "loading")
 	d.stack.AddNamed(d.empty, "empty")
 	d.stack.AddNamed(scroll, "list")
@@ -150,9 +150,9 @@ func (d *contactShareDialog) build() gtk.Widgetter {
 	card := pollNewDialogBox()
 	card.AddCSSClass("contact-share")
 	pollA11yLabel(card, i18n.T("Share contact"))
-	card.SetSizeRequest(420, -1)
+	card.SetSizeRequest(448, -1)
 	card.Append(title)
-	card.Append(d.search)
+	card.Append(dialogSearch(d.search))
 	card.Append(d.errLabel)
 	card.Append(d.stack)
 	return card
@@ -169,7 +169,7 @@ func (d *contactShareDialog) setupRow(obj *coreglib.Object) {
 	r.phone.AddCSSClass("contact-share-phone")
 	r.phone.SetXAlign(0)
 	r.phone.SetEllipsize(pango.EllipsizeEnd)
-	col := gtk.NewBox(gtk.OrientationVertical, 0)
+	col := gtk.NewBox(gtk.OrientationVertical, 2)
 	col.SetHExpand(true)
 	col.Append(r.name)
 	col.Append(r.phone)
@@ -178,6 +178,8 @@ func (d *contactShareDialog) setupRow(obj *coreglib.Object) {
 	r.spinner.SetVisible(false)
 	box := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	box.AddCSSClass("contact-share-row")
+	r.avatar = NewAvatar(d.h.Context(), "", "", 40)
+	box.Append(r.avatar.Root)
 	box.Append(col)
 	box.Append(r.spinner)
 	li.SetChild(box)
@@ -196,6 +198,7 @@ func (d *contactShareDialog) bindRow(obj *coreglib.Object) {
 	}
 	c := d.shown[i]
 	r.jid = c.JID
+	r.avatar.Update(c.JID, c.DisplayName())
 	r.name.SetText(c.DisplayName())
 	phone := c.Phone
 	if phone == "" {

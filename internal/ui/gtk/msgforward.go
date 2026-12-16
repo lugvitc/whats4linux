@@ -159,12 +159,13 @@ type forwardDialog struct {
 
 // forwardRow is one list row.
 type forwardRow struct {
-	item  *gtk.ListItem
-	box   *gtk.Box
-	check *gtk.CheckButton
-	name  *gtk.Label
-	id    string
-	pos   int // index in shown
+	avatar *Avatar
+	item   *gtk.ListItem
+	box    *gtk.Box
+	check  *gtk.CheckButton
+	name   *gtk.Label
+	id     string
+	pos    int // index in shown
 }
 
 // openForwardDialog opens the forward dialog for m of chat (one at a
@@ -201,9 +202,7 @@ func forwardOpen(h *Host, chat model.Chat, m model.Message, ready func(*forwardD
 }
 
 func (d *forwardDialog) build() gtk.Widgetter {
-	title := gtk.NewLabel(i18n.T("Forward message to"))
-	title.AddCSSClass("contact-share-title")
-	title.SetXAlign(0)
+	title := composerDialogHeader(i18n.T("Forward message to"), d.close)
 
 	// A search box to assistive technologies (a bare GtkText inside a
 	// GtkEntry has no role: a11y_nav.go).
@@ -258,7 +257,8 @@ func (d *forwardDialog) build() gtk.Widgetter {
 
 	d.stack = gtk.NewStack()
 	d.stack.AddCSSClass("contact-share-body")
-	d.stack.SetSizeRequest(-1, forwardListHeight)
+	scroll.SetPropagateNaturalHeight(true)
+	scroll.SetMaxContentHeight(forwardListHeight)
 	d.stack.AddNamed(d.spinner, "loading")
 	d.stack.AddNamed(d.empty, "empty")
 	d.stack.AddNamed(scroll, "list")
@@ -270,7 +270,7 @@ func (d *forwardDialog) build() gtk.Widgetter {
 	d.summary.SetEllipsize(pango.EllipsizeEnd)
 	d.send = gtk.NewButton()
 	d.send.AddCSSClass("forward-send")
-	d.send.AddCSSClass("suggested-action")
+
 	d.send.SetLabel(i18n.T("Send"))
 	d.send.ConnectClicked(d.submit)
 	footer := gtk.NewBox(gtk.OrientationHorizontal, 12)
@@ -282,9 +282,9 @@ func (d *forwardDialog) build() gtk.Widgetter {
 	card.AddCSSClass("contact-share")
 	card.AddCSSClass("forward-dialog")
 	pollA11yLabel(card, i18n.T("Forward message to"))
-	card.SetSizeRequest(420, -1)
+	card.SetSizeRequest(448, -1)
 	card.Append(title)
-	card.Append(d.search)
+	card.Append(dialogSearch(d.search))
 	card.Append(d.hint)
 	card.Append(d.errLabel)
 	card.Append(d.stack)
@@ -307,6 +307,8 @@ func (d *forwardDialog) setupRow(obj *coreglib.Object) {
 	r.box = gtk.NewBox(gtk.OrientationHorizontal, 12)
 	r.box.AddCSSClass("contact-share-row")
 	r.box.Append(r.check)
+	r.avatar = NewAvatar(d.h.Context(), "", "", 40)
+	r.box.Append(r.avatar.Root)
 	r.box.Append(r.name)
 	li.SetChild(r.box)
 	d.rows[obj.Native()] = r
@@ -325,6 +327,7 @@ func (d *forwardDialog) bindRow(obj *coreglib.Object) {
 	c := d.shown[i]
 	r.id, r.pos = c.ID, i
 	name := forwardChatName(c)
+	r.avatar.Update(c.ID, name)
 	r.name.SetText(name)
 	// Screen readers read the row and its checkbox by the chat's name.
 	r.item.SetAccessibleLabel(name)

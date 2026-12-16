@@ -33,13 +33,13 @@
 .info-muted,
 .info-caption {
   font-size: 14px;
-  color: #4b5563;
+  color: @secondary;
 }
 
 .dark .info-subtitle,
 .dark .info-muted,
 .dark .info-caption {
-  color: #9ca3af;
+  color: @secondary_dark;
 }
 
 .info-created {
@@ -81,11 +81,11 @@
 }
 
 .info-icon {
-  color: #4b5563;
+  color: @secondary;
 }
 
 .dark .info-icon {
-  color: #9ca3af;
+  color: @secondary_dark;
 }
 
 .info-row {
@@ -118,13 +118,13 @@ button.info-row-button:focus-visible {
 button.info-row-button.danger,
 button.info-row-button.danger .info-row-title,
 button.info-row-button.danger .info-icon {
-  color: #dc2626;
+  color: @destructive;
 }
 
 .dark button.info-row-button.danger,
 .dark button.info-row-button.danger .info-row-title,
 .dark button.info-row-button.danger .info-icon {
-  color: #f87171;
+  color: @destructive_dark;
 }
 
 switch.info-mute-switch:checked {
@@ -178,11 +178,11 @@ listview.members-list > row:hover {
 
 .member-subtitle {
   font-size: 13px;
-  color: #4b5563;
+  color: @secondary;
 }
 
 .dark .member-subtitle {
-  color: #9ca3af;
+  color: @secondary_dark;
 }
 
 .admin-pill {
@@ -264,11 +264,11 @@ button.info-nav-back {
 }
 
 .info-error {
-  color: #4b5563;
+  color: @secondary;
 }
 
 .dark .info-error {
-  color: #9ca3af;
+  color: @secondary_dark;
 }
 
 /* chat notice banner */
@@ -293,11 +293,11 @@ button.info-nav-back {
 
 .info-banner-text {
   font-size: 14px;
-  color: #4b5563;
+  color: @secondary;
 }
 
 .dark .info-banner-text {
-  color: #9ca3af;
+  color: @secondary_dark;
 }
 
 button.info-banner-unblock {
@@ -308,7 +308,7 @@ button.info-banner-unblock {
   box-shadow: none;
   background-image: none;
   background-color: @accent;
-  color: #ffffff;
+  color: @on_accent;
   font-weight: 500;
 }
 
@@ -323,86 +323,59 @@ button.info-banner-unblock:hover {
   background-color: transparent;
 }
 
-.info-dialog-backdrop {
-  background-color: rgba(0, 0, 0, 0.4);
-}
-
-.dark .info-dialog-backdrop {
-  background-color: rgba(0, 0, 0, 0.7);
-}
-
-.info-dialog {
-  padding: 24px;
-  border-radius: 12px;
-  background-color: #ffffff;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
-}
-
-.dark .info-dialog {
-  background-color: #202c33;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.8);
-}
-
-.info-dialog-title {
-  font-size: 17px;
-  font-weight: 600;
-  color: #111827;
-}
-
-.dark .info-dialog-title {
-  color: #f3f4f6;
-}
-
 .info-dialog-body,
 .info-dialog-check {
   font-size: 14px;
-  color: #4b5563;
+  color: @secondary;
 }
 
 .dark .info-dialog-body,
 .dark .info-dialog-check {
-  color: #9ca3af;
+  color: @secondary_dark;
 }
 
 .info-dialog-buttons > button {
-  min-height: 0;
-  padding: 8px 18px;
+  min-height: 38px;
+  padding: 0 18px;
   border-radius: 9999px;
   border: 1px solid #d1d5db;
   box-shadow: none;
   background: none;
   background-image: none;
-  color: @accent;
+  color: @action;
 }
 
 .dark .info-dialog-buttons > button {
+  color: @accent;
   border-color: @dark_tertiary;
 }
+
+.info-dialog-buttons > button:hover { background-color: alpha(@accent,0.1); }
 
 .info-dialog-buttons > button.info-dialog-default {
   border-color: @accent;
   background-color: @accent;
-  color: #ffffff;
+  color: @on_accent;
 }
 
 .info-dialog-buttons > button.info-dialog-confirm {
   border-color: @accent;
   background-color: @accent;
-  color: #ffffff;
+  color: @on_accent;
 }
 
 .info-dialog-buttons > button.info-dialog-confirm.danger {
-  border-color: #dc2626;
-  background-color: #dc2626;
+  border-color: @destructive;
+  background-color: @destructive;
+  color: white;
 }
 
 .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger {
   background-color: transparent;
-  color: #dc2626;
+  color: @destructive;
 }
 
 .dark .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger {
-  color: #f87171;
-  border-color: #f87171;
+  color: @destructive_dark;
+  border-color: @destructive_dark;
 }

@@ -486,14 +486,14 @@ func TestPollDialogValidation(t *testing.T) {
 				d.addBtn.Emit("clicked")
 			}
 			d.addOption(true)
-			if len(d.opts) != 12 || d.addBtn.Visible() || d.opts[11].entry.PlaceholderText() != "Option 12" {
+			if d.count.Text() != "12 / 12" || len(d.opts) != 12 || d.addBtn.Visible() || d.opts[11].entry.PlaceholderText() != "Option 12" {
 				failf("12 options: %d", len(d.opts))
 			}
 			for len(d.opts) > 2 {
 				d.opts[0].remove.Emit("clicked")
 			}
 			d.removeOption(d.opts[0])
-			if len(d.opts) != 2 || d.opts[0].remove.Visible() || !d.addBtn.Visible() || d.opts[0].entry.PlaceholderText() != "Option 1" {
+			if d.count.Text() != "2 / 12" || len(d.opts) != 2 || d.opts[0].remove.Visible() || !d.addBtn.Visible() || d.opts[0].entry.PlaceholderText() != "Option 1" {
 				failf("removing: %d", len(d.opts))
 			}
 			// The scrim keeps focus out of the window beneath.

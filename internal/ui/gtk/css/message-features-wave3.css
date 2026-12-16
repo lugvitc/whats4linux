@@ -24,19 +24,6 @@
   color: #8696a0;
 }
 
-button.forward-send {
-  padding: 6px 18px;
-  border-radius: 18px;
-  background: #21c063;
-  color: #ffffff;
-  border: none;
-  box-shadow: none;
-}
-
-button.forward-send:disabled {
-  opacity: 0.5;
-}
-
 /* ---------- stars ---------- */
 
 .bubble-star {
