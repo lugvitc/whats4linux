@@ -12,7 +12,7 @@ on:
         required: true
         default: nightly
       dry_run:
-        description: Build, test and verify all files without publishing
+        description: Dry run (verify all files without publishing)
         type: boolean
         default: false
 

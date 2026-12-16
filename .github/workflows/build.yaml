@@ -61,7 +61,7 @@ jobs:
             exit 1
           fi
       - name: Run Go tests
-        run: go test ./...
+        run: go test -trimpath ./...
       - name: Package Linux x86-64
         run: ./scripts/build-appimage.sh
       - uses: actions/upload-artifact@v7

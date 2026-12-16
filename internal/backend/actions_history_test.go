@@ -149,10 +149,11 @@ func TestHistoryPollVotes(t *testing.T) {
 		pollUpdate("555@s.whatsapp.net", false, 1000, 0, "Pizza"),
 		pollUpdate("555@s.whatsapp.net", false, 3000, 0, "Sushi", "Tacos"), // newest wins
 		pollUpdate("555@s.whatsapp.net", false, 2000, 0, "Pizza"),
-		pollUpdate("", true, 0, 1500, "Tacos"),                                                                                         // ours, server time only
-		pollUpdate("111@lid", false, 1000, 0, "Nope"),                                                                                  // unknown hash only: ignored
-		pollUpdate("2@s.whatsapp.net", false, 0, 0, "Pizza"),                                                                           // no time: ignored
-		pollUpdate("", false, 1000, 0, "Pizza"),                                                                                        // no voter: ignored
+		pollUpdate("", true, 0, 1500, "Tacos"),               // ours, server time only
+		pollUpdate("111@lid", false, 1000, 0, "Nope"),        // unknown hash only: ignored
+		pollUpdate("2@s.whatsapp.net", false, 0, 0, "Pizza"), // no time: ignored
+		pollUpdate("", false, 1000, 0, "Pizza"),              // no voter: ignored
+
 		{PollUpdateMessageKey: &waCommon.MessageKey{Participant: proto.String("3@s.whatsapp.net")}, SenderTimestampMS: proto.Int64(5)}, // no vote
 		empty, // withdrawn
 		pollUpdate("5@s.whatsapp.net", false, 100, 0, "Pizza", "Nope"), // known options kept
