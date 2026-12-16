@@ -29,7 +29,7 @@ type stickerTray struct {
 	owner                       *emojiButton
 	lib                         model.StickerLibrary
 	root, panel, tabs           *gtk.Box
-	pages                       *gtk.Box
+	pages, empty                *gtk.Box
 	emoji, stickers, prev, next *gtk.Button
 	filters                     [3]*gtk.Button
 	grid                        *gtk.Grid
@@ -49,16 +49,16 @@ type stickerTile struct {
 	cancel     func()
 }
 
-func pickerButton(label string, click func()) *gtk.Button {
+func pickerButton(class, label string, click func()) *gtk.Button {
 	b := gtk.NewButtonWithLabel(label)
 	b.AddCSSClass("flat")
-	b.AddCSSClass("picker-tab")
+	b.AddCSSClass(class)
 	b.ConnectClicked(click)
 	return b
 }
 
 func pickerMode(icon iconDef, label string, click func()) *gtk.Button {
-	b := pickerButton("", click)
+	b := pickerButton("folder-chip", "", click)
 	b.AddCSSClass("picker-mode")
 	line := gtk.NewBox(gtk.OrientationHorizontal, 7)
 	line.SetHAlign(gtk.AlignCenter)
@@ -75,7 +75,7 @@ func newStickerTray(owner *emojiButton, lib model.StickerLibrary) *stickerTray {
 	t.root.AddCSSClass("picker-shell")
 	t.tabs = gtk.NewBox(gtk.OrientationHorizontal, 0)
 	t.tabs.AddCSSClass("picker-tabs")
-	modes := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	modes := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	modes.SetHExpand(true)
 	modes.SetHAlign(gtk.AlignCenter)
 	modes.SetHomogeneous(true)
@@ -90,7 +90,7 @@ func newStickerTray(owner *emojiButton, lib model.StickerLibrary) *stickerTray {
 	bar := gtk.NewBox(gtk.OrientationHorizontal, 6)
 	bar.AddCSSClass("sticker-tools")
 	for i, label := range []string{i18n.T("All"), i18n.T("Recent"), i18n.T("Favorites")} {
-		t.filters[i] = pickerButton(label, func() {
+		t.filters[i] = pickerButton("folder-chip", label, func() {
 			t.filter = stickerFilter(i)
 			t.page = 0
 			t.render()
@@ -100,7 +100,7 @@ func newStickerTray(owner *emojiButton, lib model.StickerLibrary) *stickerTray {
 	space := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	space.SetHExpand(true)
 	bar.Append(space)
-	add := pickerButton("", func() {
+	add := pickerButton("picker-tab", "", func() {
 		h, id := owner.h, owner.chatID
 		owner.close()
 		attachPick(h, id, false)
@@ -115,29 +115,39 @@ func newStickerTray(owner *emojiButton, lib model.StickerLibrary) *stickerTray {
 	t.grid.SetColumnHomogeneous(true)
 	t.grid.SetRowHomogeneous(true)
 	t.grid.SetVExpand(true)
+	t.grid.SetColumnSpacing(4)
+	t.grid.SetRowSpacing(4)
 	t.grid.SetMarginStart(8)
 	t.grid.SetMarginEnd(8)
 	t.panel.Append(t.grid)
 	t.status = gtk.NewLabel("")
 	t.status.AddCSSClass("sticker-status")
-	t.status.SetVExpand(true)
+	t.status.SetMaxWidthChars(30)
 	t.status.SetWrap(true)
 	t.status.SetJustify(gtk.JustifyCenter)
-	t.panel.Append(t.status)
+	t.empty = gtk.NewBox(gtk.OrientationVertical, 12)
+	t.empty.AddCSSClass("sticker-empty")
+	t.empty.SetVExpand(true)
+	t.empty.SetVAlign(gtk.AlignCenter)
+	t.empty.Append(newIcon(iconPickerSticker, 42, ""))
+	t.empty.Append(t.status)
+	t.panel.Append(t.empty)
 	t.pages = gtk.NewBox(gtk.OrientationHorizontal, 10)
 	t.pages.AddCSSClass("sticker-pages")
 	t.pages.SetHAlign(gtk.AlignCenter)
-	t.prev = pickerButton("", func() {
+	t.prev = pickerButton("picker-tab", "", func() {
 		if t.page > 0 {
 			t.page--
 			t.render()
 		}
 	})
-	t.next = pickerButton("", func() { t.page++; t.render() })
+	t.next = pickerButton("picker-tab", "", func() { t.page++; t.render() })
 	t.prev.SetChild(newIcon(iconLightboxPrev, 20, ""))
 	t.next.SetChild(newIcon(iconLightboxNext, 20, ""))
-	setAccessibleLabel(t.prev, i18n.T("Previous sticker page"))
-	setAccessibleLabel(t.next, i18n.T("Next sticker page"))
+	t.prev.SetTooltipText(i18n.T("Previous sticker page"))
+	setAccessibleLabel(t.prev, t.prev.TooltipText())
+	t.next.SetTooltipText(i18n.T("Next sticker page"))
+	setAccessibleLabel(t.next, t.next.TooltipText())
 	t.counter = gtk.NewLabel("")
 	t.pages.Append(t.prev)
 	t.pages.Append(t.counter)
@@ -151,6 +161,7 @@ func newStickerTray(owner *emojiButton, lib model.StickerLibrary) *stickerTray {
 
 func (t *stickerTray) prepare(width int) {
 	t.panel.SetSizeRequest(width, emojiTrayHeight)
+	setClass(&t.root.Widget, "compact", width < 340)
 	t.cols = max(2, (width-16)/78)
 	enabled := attachMenuVisible(t.owner.h, t.owner.chatID)
 	t.tabs.SetVisible(enabled)
@@ -216,7 +227,7 @@ func (t *stickerTray) stop() {
 
 func (t *stickerTray) message(text string) {
 	t.status.SetText(text)
-	t.status.SetVisible(true)
+	t.empty.SetVisible(true)
 	t.grid.SetVisible(false)
 	t.pages.SetVisible(false)
 }
@@ -247,7 +258,7 @@ func (t *stickerTray) render() {
 		}
 		return
 	}
-	t.status.SetVisible(false)
+	t.empty.SetVisible(false)
 	t.grid.SetVisible(true)
 	size := t.cols * 3
 	pages := (len(filtered) + size - 1) / size
@@ -312,7 +323,7 @@ func (t *stickerTray) addTile(ctx context.Context, st model.Sticker, i int) {
 	tile.picture.SetContentFit(gtk.ContentFitContain)
 	tile.picture.SetCanTarget(false)
 	tile.picture.AddCSSClass("sticker-preview")
-	tile.send = pickerButton("…", func() {
+	tile.send = pickerButton("picker-tab", "…", func() {
 		if ctx.Err() == nil && tile.path != "" {
 			t.send(tile.path)
 		}
@@ -320,7 +331,7 @@ func (t *stickerTray) addTile(ctx context.Context, st model.Sticker, i int) {
 	tile.send.AddCSSClass("sticker-tile")
 	tile.send.SetSensitive(false)
 	setAccessibleLabel(tile.send, i18n.Tf("Send sticker %d", i+1))
-	tile.star = pickerButton("", func() {
+	tile.star = pickerButton("picker-tab", "", func() {
 		if ctx.Err() != nil {
 			return
 		}

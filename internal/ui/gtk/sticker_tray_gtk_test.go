@@ -72,6 +72,9 @@ func TestStickerTray(t *testing.T) {
 	if len(tray.tiles) > 21 || !tray.next.Sensitive() || tray.tiles[1].send.Sensitive() {
 		t.Fatal("unbounded page or unavailable tile")
 	}
+	if tray.empty.Visible() || !tray.filters[stickersAll].HasCSSClass("active") {
+		t.Fatal("expected the populated All filter")
+	}
 	tray.next.Emit("clicked")
 	if tray.page != 1 {
 		t.Fatal("not paged")
@@ -90,6 +93,16 @@ func TestStickerTray(t *testing.T) {
 	if tray.pages.Visible() {
 		t.Fatal("pagination shown for a single page")
 	}
+	for len(tray.tiles) > 0 {
+		n := len(tray.tiles)
+		tray.tiles[0].star.Emit("clicked")
+		pumpUntil(t, "remove favorite", func() bool { return len(tray.tiles) < n })
+	}
+	if !tray.empty.Visible() || tray.status.Text() == "" || tray.grid.Visible() || tray.pages.Visible() {
+		t.Fatal("expected the empty favorites hint without the grid or pager")
+	}
+	tray.filters[stickersAll].Emit("clicked")
+	pumpUntil(t, "return to all", func() bool { return len(tray.tiles) > 0 && tray.tiles[0].path != "" })
 	tray.tiles[0].send.Emit("clicked")
 	pumpUntil(t, "sticker delivered", func() bool { return len(e.b.recSender.all()) == 1 && len(e.v.ctl.uploads) == 0 })
 	sent := e.b.recSender.all()[0]
