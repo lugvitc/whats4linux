@@ -35,11 +35,14 @@ func settingsVersion() string {
 
 func newSettingsHelp(sc *settingsCtx) gtk.Widgetter {
 	col := newSettingsColumn("settings-help")
-	for _, l := range []struct{ icon, title, url string }{
-		{"❓", i18n.T("Help centre"), settingsHelpURL},
-		{"🐞", i18n.T("Report a problem"), settingsIssuesURL},
-		{"🔒", i18n.T("Privacy policy"), settingsPrivacyURL},
-		{"📦", i18n.T("Source code"), settingsSourceURL},
+	for _, l := range []struct {
+		icon       iconDef
+		title, url string
+	}{
+		{iconSettingsHelp, i18n.T("Help centre"), settingsHelpURL},
+		{iconInfoReport, i18n.T("Report a problem"), settingsIssuesURL},
+		{iconSettingsLock, i18n.T("Privacy policy"), settingsPrivacyURL},
+		{iconSettingsCode, i18n.T("Source code"), settingsSourceURL},
 	} {
 		col.Append(newSettingsLink(l.icon, l.title, func() { openLinkFn(l.url) }))
 	}

@@ -1,663 +1,192 @@
-/* Settings page (M6 T6). Sources: SettingsScreen.tsx (layout, list,
- * profile card, search), components/settings/{SettingButtonDesc,
- * ToggleButton,DropDown,SimpleIconTitle}.tsx, KeyBoardShortCuts.tsx and
- * theme.config.ts (THEME Button / DropDown / "Keyboard Shortcut"). */
-
-/* ---------- page (flex h-screen bg-light-secondary dark:bg-black) ---------- */
-
-.settings-page {
-  background-color: @light_secondary;
-  color: #000000;
-}
-
-.dark .settings-page {
-  background-color: #000000;
-  color: #ffffff;
-}
-
-.settings-separator {
-  min-width: 1px;
-  background-color: #e5e7eb;
-}
-
-.dark .settings-separator {
-  background-color: @dark_tertiary;
-}
-
-/* ---------- left column (w-120 bg-white dark:bg-dark-bg) ---------- */
-
-.settings-sidebar {
-  background-color: #ffffff;
-}
-
-.dark .settings-sidebar {
-  background-color: @dark_bg;
-}
-
-.settings-header {
-  padding: 40px 16px 8px 16px;
-}
-
-.settings-title {
-  font-size: 24px;
-  font-weight: 600;
-}
-
-button.settings-back,
-button.settings-nested-back {
-  min-width: 0;
-  min-height: 0;
-  padding: 4px;
-  border: none;
-  background: none;
-  box-shadow: none;
-  color: #6a7282;
-}
-
-button.settings-back:hover,
-button.settings-nested-back:hover {
-  color: #364153;
-}
-
-.dark button.settings-back,
-.dark button.settings-nested-back {
-  color: #99a1af;
-}
-
-.dark button.settings-back:hover,
-.dark button.settings-nested-back:hover {
-  color: #e5e7eb;
-}
-
-button.settings-nested-back {
-  margin-bottom: 16px;
-}
-
-/* search (bg-light-secondary dark:bg-dark-tertiary rounded-lg px-3 py-1.5) */
-.settings-search {
-  min-height: 32px;
-  padding: 0 12px;
-  border-radius: 8px;
-  background-color: @light_secondary;
-}
-
-.dark .settings-search {
-  background-color: @dark_tertiary;
-}
-
-.settings-search-icon {
-  color: #6a7282;
-}
-
-.dark .settings-search-icon {
-  color: #99a1af;
-}
-
-text.settings-search-text {
+/* Settings shares the navigation, search pill and header buttons with Chats. */
+.settings-page, .settings-content { background-color: @canvas; color: @primary; }
+.dark .settings-page, .dark .settings-content { background-color: @canvas_dark; color: @dark_text; }
+.settings-sidebar { background-color: @panel; }
+.dark .settings-sidebar { background-color: @panel_dark; }
+.settings-separator { min-width: 1px; background-color: @divider; }
+.dark .settings-separator { background-color: @divider_dark; }
+.settings-header { padding: 0 20px 8px; }
+.settings-top { min-height: 64px; }
+.settings-back { margin-left: -8px; }
+.settings-title { font-size: 22px; font-weight: 700; }
+button.settings-nested-back { margin-bottom: 12px; }
+.settings-profile { padding: 12px 20px; }
+.settings-profile-name, .settings-item-label { font-size: 16px; font-weight: 500; }
+.settings-profile-phone, .settings-item-desc, .settings-no-results,
+.settings-item-icon, .settings-link-icon, .settings-row-desc {
   font-size: 14px;
-  background: none;
-  caret-color: @accent;
+  color: @secondary;
 }
-
-text.settings-search-text > placeholder {
-  color: #6a7282;
-  opacity: 1;
+.dark .settings-profile-phone, .dark .settings-item-desc, .dark .settings-no-results,
+.dark .settings-item-icon, .dark .settings-link-icon, .dark .settings-row-desc {
+  color: @secondary_dark;
 }
-
-/* profile card (px-4 py-3, 48 px avatar, name + phone) */
-.settings-profile {
-  padding: 12px 16px;
-}
-
-.settings-profile:hover {
-  background-color: #f3f4f6;
-}
-
-.dark .settings-profile:hover {
-  background-color: @dark_tertiary;
-}
-
-.settings-profile-name {
-  font-size: 16px;
-  font-weight: 500;
-}
-
-.settings-profile-phone {
-  font-size: 14px;
-  color: #6a7282;
-}
-
-.dark .settings-profile-phone {
-  color: #99a1af;
-}
-
-/* items (flex px-4 py-3 rounded-xl m-3, selected bg-gray-200 / #2a2a2a) */
-list.settings-list {
-  background: none;
-}
-
+list.settings-list { background: none; }
 list.settings-list > row.settings-item-row {
-  margin: 4px 12px;
-  padding: 12px 16px;
+  margin: 2px 10px;
+  padding: 10px 14px;
   border-radius: 12px;
   background: none;
-}
-
-list.settings-list > row.settings-item-row:hover {
-  background-color: #f3f4f6;
-}
-
-.dark list.settings-list > row.settings-item-row:hover {
-  background-color: @dark_tertiary;
-}
-
-list.settings-list > row.settings-item-row:selected {
-  background-color: #e5e7eb;
   color: inherit;
 }
-
-.dark list.settings-list > row.settings-item-row:selected {
-  background-color: #2a2a2a;
+list.settings-list > row.settings-item-row:hover { background-color: @hover; }
+.dark list.settings-list > row.settings-item-row:hover { background-color: @sheet_dark; }
+list.settings-list > row.settings-item-row:selected { background-color: #ebebeb; }
+.dark list.settings-list > row.settings-item-row:selected { background-color: @dark_tertiary; }
+row.settings-item-row:selected .settings-item-icon { color: @action; }
+.dark row.settings-item-row:selected .settings-item-icon { color: @accent; }
+row.settings-item-row.danger .settings-item-icon, row.settings-item-row.danger .settings-item-label { color: @destructive; }
+.dark row.settings-item-row.danger .settings-item-icon, .dark row.settings-item-row.danger .settings-item-label { color: @destructive_dark; }
+.settings-no-results { padding: 24px 16px; }
+.settings-empty-icon { color: @accent; }
+.settings-empty-title, .settings-screen-title { font-size: 22px; font-weight: 500; }
+.settings-screen-box { padding: 20px 24px 24px; }
+.settings-screen-title { margin-bottom: 20px; }
+.settings-body {
+  padding: 18px 20px;
+  border-radius: 20px;
+  background-color: @panel;
 }
+.dark .settings-body { background-color: @panel_dark; }
 
-.settings-item-icon {
-  color: #6a7282;
+.settings-toggle { padding: 6px 0; }
+.settings-row-title, .settings-dropdown-title, .settings-link-title,
+.settings-shortcut-label { font-size: 16px; font-weight: 500; }
+.settings-paragraph { font-size: 15px; }
+.settings-paragraph.settings-row-desc { font-size: 14px; }
+.settings-heading { font-size: 18px; font-weight: 600; }
+.settings-version { margin-top: 12px; font-weight: 500; }
+.settings-link { padding: 12px; border-radius: 12px; }
+.settings-link.static { padding: 8px 0; }
+.settings-link.static .settings-link-title { font-size: 14px; font-weight: 400; }
+.settings-link.static .settings-link-icon { color: @action; }
+.dark .settings-link.static .settings-link-icon { color: @accent; }
+button.settings-link, button.settings-learn-more {
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: inherit;
 }
+button.settings-link:hover { background-color: @hover; }
+.dark button.settings-link:hover { background-color: @sheet_dark; }
+button.settings-learn-more { color: @action; padding: 0; }
+.dark button.settings-learn-more { color: @accent; }
+button.settings-learn-more:hover { text-decoration: underline; }
 
-.dark .settings-item-icon {
-  color: #99a1af;
+/* Colour defaults for these controls are mirrored in theme_selector_css.go. */
+switch.settings-switch {
+  min-width: 40px;
+  min-height: 24px;
+  padding: 0 3px;
+  border: none;
+  border-radius: 999px;
+  background: #4a5565;
+  box-shadow: none;
 }
-
-.settings-item-label {
-  font-size: 16px;
-  font-weight: 500;
+.dark switch.settings-switch:not(:checked) { background-color: #494b4b; }
+switch.settings-switch:checked { background-color: #21c063; }
+switch.settings-switch > slider {
+  min-width: 18px;
+  min-height: 18px;
+  margin: 3px 0;
+  border: none;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.15);
 }
-
-.settings-item-desc {
-  font-size: 14px;
-  color: #6a7282;
+switch.settings-switch > image { color: transparent; }
+.settings-toggle.busy switch.settings-switch { opacity: 0.6; }
+dropdown.settings-dropdown-button > button {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  box-shadow: none;
+  background: @light_secondary;
+  color: @primary;
 }
-
-.dark .settings-item-desc {
-  color: #99a1af;
+dropdown.settings-dropdown-button > button:hover { background: #e6eaea; }
+.dark dropdown.settings-dropdown-button > button { background: #2e2f2f; color: @dark_text; }
+.dark dropdown.settings-dropdown-button > button:hover { background: #393b3b; }
+dropdown.settings-dropdown-button > popover > contents {
+  border-radius: 16px;
+  background: @panel;
+  padding: 6px;
 }
-
-row.settings-item-row.danger .settings-item-icon,
-row.settings-item-row.danger .settings-item-label {
-  color: #fb2c36;
+.dark dropdown.settings-dropdown-button > popover > contents { background: @sheet_dark; }
+dropdown.settings-dropdown-button > popover listview { background: none; }
+dropdown.settings-dropdown-button > popover listview > row {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: none;
+  color: @primary;
 }
-
-/* ---------- right pane (bg-light-secondary dark:bg-dark-secondary) ---------- */
-
-.settings-content {
-  background-color: @light_secondary;
-  color: #6a7282;
-}
-
-.dark .settings-content {
-  background-color: @dark_secondary;
-  color: #99a1af;
-}
-
-.settings-empty-icon {
-  color: #d1d5db;
-}
-
-.dark .settings-empty-icon {
-  color: #2a2a2a;
-}
-
-.settings-empty-title {
-  font-size: 24px;
-  font-weight: 300;
-}
-
-.settings-screen-box {
-  padding: 24px 32px;
-}
-
-.settings-screen-title {
-  font-size: 24px;
-  font-weight: 300;
+.dark dropdown.settings-dropdown-button > popover listview > row { color: @dark_text; }
+dropdown.settings-dropdown-button > popover listview > row:hover { background: @hover; }
+.dark dropdown.settings-dropdown-button > popover listview > row:hover { background: @hover_dark; }
+.shortcut-key {
+  padding: 4px 9px;
+  font-size: 13px;
+  border: 1px solid #585a5c;
+  border-radius: 8px;
+  background: #ffffff;
   color: #000000;
-  margin-bottom: 24px;
 }
+.dark .shortcut-key { background: #323232; color: #ffffff; }
+.settings-shortcut { padding: 4px 0; }
 
-.dark .settings-screen-title {
+/* Primary, secondary and destructive actions use the same geometry. */
+button.settings-logout-button, button.themesel-save, button.themesel-reset,
+button.customcss-save, button.customcss-revert, button.advanced-reload, button.advanced-reconnect {
+  min-height: 38px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 500;
+  background: @light_secondary;
+  color: @primary;
+  box-shadow: none;
+}
+.dark button.themesel-reset, .dark button.customcss-revert, .dark button.advanced-reconnect {
+  background: @dark_tertiary;
   color: @dark_text;
 }
+button.themesel-reset:hover, button.customcss-revert:hover, button.advanced-reconnect:hover { background: #e6eaea; }
+.dark button.themesel-reset:hover, .dark button.customcss-revert:hover,
+.dark button.advanced-reconnect:hover { background: @hover_dark; }
+button.themesel-save, button.customcss-save, button.advanced-reload { background: @accent; color: @on_accent; }
+button.themesel-save:hover, button.customcss-save:hover, button.advanced-reload:hover { background: #28d571; }
+button.settings-logout-button { background: @destructive; color: white; }
+button.settings-logout-button:hover { background: #ae2136; }
+button.themesel-save:disabled, button.customcss-save:disabled, button.customcss-revert:disabled,
+button.advanced-reload:disabled, button.advanced-reconnect:disabled { opacity: 0.5; }
 
-/* ---------- rows (SettingButtonDesc: py-4, text-lg title, text-sm desc) ---------- */
-
-.settings-toggle {
-  padding: 16px 0;
-}
-
-.settings-row-title,
-.settings-dropdown-title {
-  font-size: 18px;
-  font-weight: 500;
-  color: #000000;
-}
-
-.dark .settings-row-title,
-.dark .settings-dropdown-title {
-  color: #ffffff;
-}
-
-.settings-dropdown-title {
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.settings-row-desc {
+/* Appearance preview and CSS editor. */
+.themesel { padding: 16px; border-radius: 16px; background-color: @canvas; }
+.dark .themesel { background-color: @sheet_dark; }
+.themesel-left, .themesel-middle { padding-right: 12px; }
+.themesel-middle { padding-left: 12px; border-left: 1px solid @divider; border-right: 1px solid @divider; }
+.dark .themesel-middle { border-color: @divider_dark; }
+.themesel-heading, .themesel-label, .themesel-live { font-size: 12px; font-weight: 600; }
+.themesel-title { font-size: 16px; font-weight: 500; }
+.themesel-hint, .themesel-live, .customcss-status, .customcss-size { color: @secondary; font-size: 13px; }
+.dark .themesel-hint, .dark .themesel-live, .dark .customcss-status, .dark .customcss-size { color: @secondary_dark; }
+entry.themesel-entry { font-family: monospace; font-size: 14px; border-radius: 10px; }
+entry.themesel-entry.error, .themesel-warning, .customcss-status.error, .customcss-size.error { color: @destructive; }
+.dark entry.themesel-entry.error, .dark .themesel-warning, .dark .customcss-status.error, .dark .customcss-size.error { color: @destructive_dark; }
+.themesel-warning { font-size: 13px; }
+.themesel-preview { margin-left: 12px; padding: 12px; border-radius: 12px; background-color: @panel; }
+.dark .themesel-preview { background-color: @panel_dark; }
+.themesel-bubble { padding: 8px 12px; border-radius: 8px; }
+.customcss-scroll { border: 1px solid @divider; border-radius: 12px; background-color: @canvas; }
+.dark .customcss-scroll { border-color: @divider_dark; background-color: @sheet_dark; }
+textview.customcss-text, textview.customcss-text > text {
+  background: transparent;
+  color: inherit;
   font-size: 14px;
-  color: #4a5565;
-}
-
-.dark .settings-row-desc {
-  color: #99a1af;
-}
-
-.settings-paragraph {
-  font-size: 16px;
-  color: #000000;
-}
-
-.dark .settings-paragraph {
-  color: #ffffff;
-}
-
-.settings-paragraph.settings-row-desc {
-  font-size: 14px;
-  color: #4a5565;
-}
-
-.dark .settings-paragraph.settings-row-desc {
-  color: #99a1af;
-}
-
-.settings-heading {
-  font-size: 20px;
-  font-weight: 600;
-  color: #000000;
-}
-
-.dark .settings-heading {
-  color: #ffffff;
-}
-
-/* ToggleButton: h-7 w-12 rounded-full px-1, size-5 white knob */
-switch.settings-switch {
-  min-width: 48px;
-  min-height: 28px;
-  padding: 0 4px;
-  border: none;
-  border-radius: 9999px;
-  background-color: #4a5565;
-  background-image: none;
-  box-shadow: none;
-}
-
-switch.settings-switch:checked {
-  background-color: #21c063;
-}
-
-switch.settings-switch > slider {
-  min-width: 20px;
-  min-height: 20px;
-  margin: 4px 0;
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: 9999px;
-  background-color: #ffffff;
-  background-image: none;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
-}
-
-.dark switch.settings-switch > slider {
-  border-color: transparent;
-}
-
-switch.settings-switch > image {
-  color: transparent;
-}
-
-.settings-toggle.busy switch.settings-switch {
-  opacity: 0.6;
-}
-
-/* DropDown: bordered, rounded-md, p-2 */
-dropdown.settings-dropdown-button > button {
-  padding: 8px;
-  border: 1px solid rgba(220, 220, 220, 0.31);
-  border-radius: 6px;
-  background-color: #ffffff;
-  background-image: none;
-  box-shadow: none;
-  color: #000000;
-}
-
-dropdown.settings-dropdown-button > button:hover {
-  background-color: #f5f5f5;
-}
-
-.dark dropdown.settings-dropdown-button > button {
-  background-color: #0d0d0d;
-  color: #ffffff;
-}
-
-.dark dropdown.settings-dropdown-button > button:hover {
-  background-color: #3a3a3a;
-}
-
-/* SimpleIconTitle: flex gap-4 p-4 rounded-xl, text-xl font-semibold */
-.settings-link {
-  padding: 16px;
-  border-radius: 12px;
-  color: #000000;
-}
-
-button.settings-link {
-  border: none;
-  background: none;
-  box-shadow: none;
-}
-
-button.settings-link:hover {
-  background-color: #f3f4f6;
-}
-
-.dark .settings-link {
-  color: #ffffff;
-}
-
-.dark button.settings-link:hover {
-  background-color: #242626;
-}
-
-.settings-link-title {
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.settings-link-icon {
-  font-size: 18px;
-}
-
-button.settings-learn-more {
-  padding: 0;
-  border: none;
-  background: none;
-  box-shadow: none;
-  color: @accent;
-}
-
-.settings-version {
-  margin-top: 16px;
-  font-size: 16px;
-  font-weight: 500;
-}
-
-/* Log out: red button */
-button.settings-logout-button {
-  padding: 8px 24px;
-  border: none;
-  border-radius: 9999px;
-  background-color: #fb2c36;
-  background-image: none;
-  box-shadow: none;
-  color: #ffffff;
-  font-weight: 600;
-}
-
-button.settings-logout-button:hover {
-  background-color: #e7000b;
-}
-
-/* ---------- keyboard shortcuts (SingleShortcut, THEME "Keyboard Shortcut") ---------- */
-
-.settings-shortcut-label {
-  font-size: 20px;
-  color: #000000;
-}
-
-.dark .settings-shortcut-label {
-  color: #ffffff;
-}
-
-.shortcut-key {
-  padding: 4px 8px;
-  border: 1px solid #585a5c;
-  border-radius: 12px;
-  background-color: #ffffff;
-  color: #000000;
-}
-
-.dark .shortcut-key {
-  background-color: #323232;
-  color: #ffffff;
-}
-
-/* search without matches */
-.settings-no-results {
-  padding: 24px 16px;
-  font-size: 14px;
-  color: #6a7282;
-}
-
-.dark .settings-no-results {
-  color: #99a1af;
-}
-
-/* ===================== Advanced (M6 T7) =====================
- * AdvancedScreen.tsx and ComponentColorSelector.tsx. Owned by T7; the
- * theme colours and custom CSS are separate layers above this sheet. */
-
-/* colour selector card (flex gap-8 border p-6 rounded-xl bg-white dark:bg-zinc-900) */
-.themesel {
-  padding: 24px;
-  border: 1px solid #e4e4e7;
-  border-radius: 12px;
-  background-color: #ffffff;
-}
-
-.dark .themesel {
-  border-color: #27272a;
-  background-color: #18181b;
-}
-
-.themesel-left,
-.themesel-middle {
-  padding-right: 16px;
-}
-
-.themesel-middle {
-  padding-left: 16px;
-  border-left: 1px solid #f4f4f5;
-  border-right: 1px solid #f4f4f5;
-}
-
-.dark .themesel-middle {
-  border-color: #27272a;
-}
-
-/* text-sm font-bold opacity-50 uppercase tracking-wider */
-.themesel-heading,
-.themesel-label {
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  opacity: 0.5;
-}
-
-.themesel-title {
-  font-size: 20px;
-  font-weight: 700;
-}
-
-.themesel-hint,
-.themesel-live {
-  font-size: 12px;
-  opacity: 0.4;
-}
-
-.themesel-live {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 2px;
-  opacity: 0.3;
-}
-
-/* Save Settings (bg-emerald-600 text-white) / Reset (bg-zinc-100) */
-button.themesel-save,
-button.themesel-reset,
-button.customcss-save,
-button.customcss-revert,
-button.advanced-reload,
-button.advanced-reconnect {
-  padding: 8px 16px;
-  border: none;
-  border-radius: 8px;
-  background-image: none;
-  box-shadow: none;
-}
-
-button.themesel-save,
-button.customcss-save {
-  background-color: #059669;
-  color: #ffffff;
-  font-weight: 500;
-}
-
-button.themesel-save:hover,
-button.customcss-save:hover {
-  background-color: #10b981;
-}
-
-button.themesel-reset,
-button.customcss-revert {
-  background-color: #f4f4f5;
-  color: #000000;
-}
-
-.dark button.themesel-reset,
-.dark button.customcss-revert {
-  background-color: #27272a;
-  color: #ffffff;
-}
-
-entry.themesel-entry {
-  font-family: monospace;
-  font-size: 14px;
-}
-
-entry.themesel-entry.error {
-  border-color: #fb2c36;
-  color: #fb2c36;
-}
-
-.themesel-warning,
-.customcss-status.error,
-.customcss-size.error {
-  color: #e7000b;
-}
-
-.dark .themesel-warning,
-.dark .customcss-status.error,
-.dark .customcss-size.error {
-  color: #ff6467;
-}
-
-.themesel-warning {
-  font-size: 13px;
-}
-
-/* live preview pane (bg-zinc-50 dark:bg-zinc-950/50 rounded-lg p-4) */
-.themesel-preview {
-  margin-left: 16px;
-  padding: 16px;
-  border-radius: 8px;
-  background-color: #fafafa;
-}
-
-.dark .themesel-preview {
-  background-color: rgba(9, 9, 11, 0.5);
-}
-
-.themesel-bubble {
-  padding: 8px 12px;
-  border-radius: 8px;
-}
-
-/* custom CSS editor (textarea h-40 p-3 border rounded-lg font-mono text-sm) */
-.customcss-scroll {
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  background-color: #ffffff;
-}
-
-.dark .customcss-scroll {
-  border-color: #364153;
-  background-color: @dark_tertiary;
-}
-
-textview.customcss-text,
-textview.customcss-text > text {
-  background-color: transparent;
-  font-size: 14px;
-}
-
-.customcss-placeholder {
-  margin: 12px;
-  font-family: monospace;
-  font-size: 14px;
-  opacity: 0.45;
-}
-
-.customcss-status,
-.customcss-size {
-  font-size: 13px;
-  color: #4a5565;
-}
-
-.dark .customcss-status,
-.dark .customcss-size {
-  color: #99a1af;
-}
-
-/* Reload (bg-blue-500 text-white) and Session (bg-gray-200 dark:bg-gray-700) */
-.advanced-section {
-  padding-top: 24px;
-  border-top: 1px solid #e5e7eb;
-}
-
-.dark .advanced-section {
-  border-top-color: #364153;
-}
-
-button.advanced-reload {
-  background-color: #3b82f6;
-  color: #ffffff;
-}
-
-button.advanced-reload:hover {
-  background-color: #2563eb;
-}
-
-button.advanced-reconnect {
-  background-color: #e5e7eb;
-  color: #1f2937;
-}
-
-button.advanced-reconnect:hover {
-  background-color: #d1d5db;
-}
-
-.dark button.advanced-reconnect {
-  background-color: #364153;
-  color: #ffffff;
-}
-
-.dark button.advanced-reconnect:hover {
-  background-color: #4a5565;
-}
+  caret-color: @accent;
+}
+.customcss-placeholder { margin: 12px; font-family: monospace; font-size: 14px; opacity: 0.65; }
+.advanced-section { padding-top: 20px; border-top: 1px solid @divider; }
+.dark .advanced-section { border-top-color: @divider_dark; }

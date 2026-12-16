@@ -2,7 +2,7 @@
   min-height: 64px;
   padding: 0 20px;
 }
-.dark .sidebar { background-color: #161717; }
+
 
 .sidebar-title {
   font-size: 22px;
@@ -60,7 +60,7 @@ menubutton.header-button > button:checked {
 }
 
 .dark .search-pill {
-  background-color: #2e2f2f;
+  background-color: @dark_tertiary;
 }
 
 .search-icon {
@@ -69,7 +69,7 @@ menubutton.header-button > button:checked {
 
 .dark text.search-text > placeholder,
 .dark .search-icon {
-  color: #ababab;
+  color: @secondary_dark;
 }
 
 text.search-text {
@@ -151,7 +151,7 @@ listview.chat-list > row:focus-visible {
 }
 
 .dark .chat-row.selected {
-  background-color: #2e2f2f;
+  background-color: @dark_tertiary;
 }
 
 .chat-row-top {

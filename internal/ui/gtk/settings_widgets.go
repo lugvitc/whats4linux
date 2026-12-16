@@ -49,7 +49,7 @@ func newSettingsToggle(title, desc string, on bool, toggled func(on bool)) *sett
 
 	t.sw = gtk.NewSwitch()
 	t.sw.AddCSSClass("settings-switch")
-	t.sw.SetVAlign(gtk.AlignStart)
+	t.sw.SetVAlign(gtk.AlignCenter)
 	t.sw.SetActive(on)
 	t.sw.SetTooltipText(title)
 	settingsA11yLabelledBy(t.sw, t.title)
@@ -160,16 +160,10 @@ func (d *settingsDropdown) Selected() int {
 // Widget is the row.
 func (d *settingsDropdown) Widget() gtk.Widgetter { return d.root }
 
-// newSettingsLink builds a clickable "icon title" row (SimpleIconTitle);
-// activate nil makes it a plain, non-clickable row. icon is an emoji or
-// short text ("" = none).
-func newSettingsLink(icon, title string, activate func()) gtk.Widgetter {
-	row := gtk.NewBox(gtk.OrientationHorizontal, 16)
-	if icon != "" {
-		i := gtk.NewLabel(icon)
-		i.AddCSSClass("settings-link-icon")
-		row.Append(i)
-	}
+// A nil action makes the row informational, with no navigation affordance.
+func newSettingsLink(icon iconDef, title string, activate func()) gtk.Widgetter {
+	row := gtk.NewBox(gtk.OrientationHorizontal, 14)
+	row.Append(newIcon(icon, 22, "settings-link-icon"))
 	l := gtk.NewLabel(title)
 	l.AddCSSClass("settings-link-title")
 	l.SetXAlign(0)
@@ -182,6 +176,7 @@ func newSettingsLink(icon, title string, activate func()) gtk.Widgetter {
 		return row
 	}
 	b := gtk.NewButton()
+	row.Append(newIcon(iconLightboxNext, 18, "settings-link-icon"))
 	b.AddCSSClass("settings-link")
 	b.AddCSSClass("flat")
 	b.SetChild(row)

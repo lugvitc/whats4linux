@@ -34,7 +34,7 @@ const (
 	settingsSearchHint  = "Search settings"
 	settingsBack        = "Back"
 	settingsSelfTimeout = 5 * time.Second
-	settingsColumnWidth = 480 // React w-120
+	settingsColumnWidth = 416 // keep the navigation near one third of a laptop window
 	settingsColumnMin   = 320 // narrow windows shrink the column to this
 	// settingsSearchNatChars is the search box's natural width in
 	// characters: wide enough at any font size that the column's natural
@@ -168,7 +168,7 @@ func newSettingsPage(h *Host) *settingsPage {
 	p.root.SetHExpand(true)
 	p.root.SetVExpand(true)
 	// GTK has no max-width: a scrolled window caps the column's natural
-	// width at 480 px; narrow windows shrink it down to 320 px.
+	// width at settingsColumnWidth; narrow windows shrink it down to 320 px.
 	colBox := gtk.NewScrolledWindow()
 	colBox.SetHExpand(false) // children's hexpand must not propagate
 	// Horizontally EXTERNAL, not NEVER: with NEVER the scrolled window
@@ -195,12 +195,13 @@ func (p *settingsPage) buildColumn() gtk.Widgetter {
 	col.AddCSSClass("settings-sidebar")
 	col.SetSizeRequest(settingsColumnMin, -1)
 
-	head := gtk.NewBox(gtk.OrientationVertical, 16)
+	head := gtk.NewBox(gtk.OrientationVertical, 4)
 	head.AddCSSClass("settings-header")
-	top := gtk.NewBox(gtk.OrientationHorizontal, 16)
+	top := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	top.AddCSSClass("settings-top")
 	backBtn := gtk.NewButton()
 	backBtn.AddCSSClass("settings-back")
-	backBtn.AddCSSClass("flat")
+	backBtn.AddCSSClass("header-button")
 	backBtn.SetChild(newIcon(iconSettingsBack, 24, ""))
 	backBtn.SetTooltipText(i18n.T(settingsBack))
 	settingsA11yLabel(backBtn, i18n.T(settingsBack))
@@ -212,17 +213,17 @@ func (p *settingsPage) buildColumn() gtk.Widgetter {
 	top.Append(title)
 	head.Append(top)
 
-	search := gtk.NewBox(gtk.OrientationHorizontal, 8)
-	search.AddCSSClass("settings-search")
-	search.Append(newIcon(iconSearch, 16, "settings-search-icon"))
+	search := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	search.AddCSSClass("search-pill")
+	search.Append(newIcon(iconSearch, searchIconSize, "search-icon"))
 	p.search = newSearchText()
-	p.search.AddCSSClass("settings-search-text")
+	p.search.AddCSSClass("search-text")
 	p.search.SetMaxLength(256)
 	p.search.SetVAlign(gtk.AlignCenter)
 	p.search.SetPlaceholderText(i18n.T(settingsSearchHint))
 	p.search.SetHExpand(true)
 	// The search box asks for a wide natural width, so the column's
-	// scrolled window (natural width clamped to 320–480 px) is 480 px
+	// scrolled window (natural width clamped to 320–416 px) is 416 px
 	// wide when there is room; its minimum stays small.
 	p.search.SetMaxWidthChars(settingsSearchNatChars)
 	p.search.ConnectChanged(func() { p.filter(p.search.Text()) })
@@ -236,6 +237,9 @@ func (p *settingsPage) buildColumn() gtk.Widgetter {
 	})
 	p.search.AddController(keys)
 	search.Append(p.search)
+	click := gtk.NewGestureClick()
+	click.ConnectPressed(func(int, float64, float64) { p.search.GrabFocus() })
+	search.AddController(click)
 	head.Append(search)
 	col.Append(head)
 
@@ -268,7 +272,7 @@ func (p *settingsPage) buildColumn() gtk.Widgetter {
 
 // buildItem is one list entry (React SettingsMenuItem).
 func (p *settingsPage) buildItem(s settingsScreenSpec) *gtk.ListBoxRow {
-	box := gtk.NewBox(gtk.OrientationHorizontal, 24)
+	box := gtk.NewBox(gtk.OrientationHorizontal, 16)
 	box.AddCSSClass("settings-item")
 	icon := newIcon(s.Icon, 24, "settings-item-icon")
 	box.Append(icon)
@@ -374,11 +378,11 @@ func (p *settingsPage) buildContent() gtk.Widgetter {
 	p.content.SetHExpand(true)
 	p.content.SetVExpand(true)
 
-	empty := gtk.NewBox(gtk.OrientationVertical, 32)
+	empty := gtk.NewBox(gtk.OrientationVertical, 16)
 	empty.AddCSSClass("settings-empty")
 	empty.SetHAlign(gtk.AlignCenter)
 	empty.SetVAlign(gtk.AlignCenter)
-	empty.Append(newIcon(iconSettingsGear, 128, "settings-empty-icon"))
+	empty.Append(newIcon(iconSettingsGear, 80, "settings-empty-icon"))
 	l := gtk.NewLabel(i18n.T(settingsTitle))
 	l.AddCSSClass("settings-empty-title")
 	empty.Append(l)
@@ -388,7 +392,7 @@ func (p *settingsPage) buildContent() gtk.Widgetter {
 	inner.AddCSSClass("settings-screen-box")
 	p.back = gtk.NewButton()
 	p.back.AddCSSClass("settings-nested-back")
-	p.back.AddCSSClass("flat")
+	p.back.AddCSSClass("header-button")
 	bb := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	bb.Append(newIcon(iconSettingsBack, 24, ""))
 	bb.Append(gtk.NewLabel(i18n.T(settingsBack)))
@@ -402,6 +406,7 @@ func (p *settingsPage) buildContent() gtk.Widgetter {
 	p.title.SetXAlign(0)
 	inner.Append(p.title)
 	p.body = gtk.NewBox(gtk.OrientationVertical, 0)
+	p.body.AddCSSClass("settings-body")
 	inner.Append(p.body)
 	p.scroll = gtk.NewScrolledWindow()
 	p.scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)

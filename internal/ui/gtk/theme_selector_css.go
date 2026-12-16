@@ -61,30 +61,27 @@ const (
 	themeSelReceived   = ".bubble.in"
 )
 
-// themeSelRules is React's THEME, one rule per label, groups in React
-// order. Light/dark defaults come from base.css, chat.css and
-// settings.css; the dropdown popup ("element") and its border keep
-// React's values (the app does not style them).
+// The selector defaults match the built-in controls and chat bubbles.
 var themeSelRules = []themeSelRule{
-	{"DropDown", "dropdown text", themeSelDDButton, "color", themeSelScopeLight, "#000000"},
-	{"DropDown", "dropdown dark text", themeSelDDButton, "color", themeSelScopeDark, "#ffffff"},
-	{"DropDown", "dropdown bg", themeSelDDIdle, "background-color", themeSelScopeLight, "#ffffff"},
-	{"DropDown", "dropdown dark bg", themeSelDDIdle, "background-color", themeSelScopeDark, "#0d0d0d"},
-	{"DropDown", "dropdown hover bg", themeSelDDHover, "background-color", themeSelScopeLight, "#f5f5f5"},
-	{"DropDown", "dropdown dark hover bg", themeSelDDHover, "background-color", themeSelScopeDark, "#3a3a3a"},
-	{"DropDown", "dropdown element text", themeSelDDRow, "color", themeSelScopeLight, "#000000"},
-	{"DropDown", "dropdown element dark text", themeSelDDRow, "color", themeSelScopeDark, "#ffffff"},
+	{"DropDown", "dropdown text", themeSelDDButton, "color", themeSelScopeLight, "#111b21"},
+	{"DropDown", "dropdown dark text", themeSelDDButton, "color", themeSelScopeDark, "#e9edef"},
+	{"DropDown", "dropdown bg", themeSelDDIdle, "background-color", themeSelScopeLight, "#f0f2f5"},
+	{"DropDown", "dropdown dark bg", themeSelDDIdle, "background-color", themeSelScopeDark, "#2e2f2f"},
+	{"DropDown", "dropdown hover bg", themeSelDDHover, "background-color", themeSelScopeLight, "#e6eaea"},
+	{"DropDown", "dropdown dark hover bg", themeSelDDHover, "background-color", themeSelScopeDark, "#393b3b"},
+	{"DropDown", "dropdown element text", themeSelDDRow, "color", themeSelScopeLight, "#111b21"},
+	{"DropDown", "dropdown element dark text", themeSelDDRow, "color", themeSelScopeDark, "#e9edef"},
 	{"DropDown", "dropdown element bg", themeSelDDPopup + ", " + themeSelDDRowIdle, "background-color", themeSelScopeLight, "#ffffff"},
-	{"DropDown", "dropdown element dark bg", themeSelDDPopup + ", " + themeSelDDRowIdle, "background-color", themeSelScopeDark, "#0d0d0d"},
-	{"DropDown", "dropdown element hover bg", themeSelDDRowHover, "background-color", themeSelScopeLight, "#f5f5f5"},
-	{"DropDown", "dropdown element dark hover bg", themeSelDDRowHover, "background-color", themeSelScopeDark, "#3a3a3a"},
-	{"DropDown", "dropdown border", themeSelDDButton, "border-color", themeSelScopeLight, "#dcdcdc50"},
-	{"DropDown", "dropdown dark border", themeSelDDButton, "border-color", themeSelScopeDark, "#dcdcdc50"},
+	{"DropDown", "dropdown element dark bg", themeSelDDPopup + ", " + themeSelDDRowIdle, "background-color", themeSelScopeDark, "#242525"},
+	{"DropDown", "dropdown element hover bg", themeSelDDRowHover, "background-color", themeSelScopeLight, "#f3f5f5"},
+	{"DropDown", "dropdown element dark hover bg", themeSelDDRowHover, "background-color", themeSelScopeDark, "#343535"},
+	{"DropDown", "dropdown border", themeSelDDButton, "border-color", themeSelScopeLight, "#00000000"},
+	{"DropDown", "dropdown dark border", themeSelDDButton, "border-color", themeSelScopeDark, "#00000000"},
 
 	{"Button", "toggle bg", themeSelSwitchOn, "background-color", themeSelScopeLight, "#21c063"},
 	{"Button", "toggle dark bg", themeSelSwitchOn, "background-color", themeSelScopeDark, "#21c063"},
 	{"Button", "toggle closed", themeSelSwitchOff, "background-color", themeSelScopeLight, "#4a5565"},
-	{"Button", "toggle dark closed", themeSelSwitchOff, "background-color", themeSelScopeDark, "#4a5565"},
+	{"Button", "toggle dark closed", themeSelSwitchOff, "background-color", themeSelScopeDark, "#494b4b"},
 	{"Button", "toggle circle", themeSelKnob, "background-color", themeSelScopeLight, "#ffffff"},
 	{"Button", "toggle dark circle", themeSelKnob, "background-color", themeSelScopeDark, "#ffffff"},
 

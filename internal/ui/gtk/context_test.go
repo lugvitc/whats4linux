@@ -142,8 +142,10 @@ func TestEmbeddedCSSBuilds(t *testing.T) {
 	}
 	for _, tok := range []string{
 		"@define-color accent #21c063;", "@define-color muted #8696a0;",
-		"@define-color light_secondary #f0f2f5;", "@define-color dark_bg #0c0c0c;",
-		"@define-color dark_secondary #111111;", "@define-color sent_bg #d9fdd3;",
+		"@define-color panel_dark #161717;", "@define-color canvas_dark #1d1e1e;",
+		"@define-color sheet_dark #242525;", "@define-color dark_tertiary #2e2f2f;",
+		"@define-color light_secondary #f0f2f5;", "@define-color dark_bg @panel_dark;",
+		"@define-color dark_secondary @canvas_dark;", "@define-color sent_bg #d9fdd3;",
 		"@define-color sent_bg_dark #144d37;", "@define-color recv_bg #ffffff;",
 		"@define-color recv_bg_dark #242626;", "@define-color wallpaper #efeae2;",
 		"@define-color wallpaper_dark #161717;", "@define-color badge_text #0a1014;",

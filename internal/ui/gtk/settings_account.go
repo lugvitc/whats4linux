@@ -20,8 +20,8 @@ const (
 
 func newSettingsAccount(sc *settingsCtx) gtk.Widgetter {
 	col := newSettingsColumn("settings-account")
-	col.Append(newSettingsLink("⚙️", i18n.T("How to Delete my account"), func() { openLinkFn(settingsDeleteAccountURL) }))
-	col.Append(newSettingsLink("⚙️", i18n.T("Security Notifications"), func() {
+	col.Append(newSettingsLink(iconMsgDelete, i18n.T("How to Delete my account"), func() { openLinkFn(settingsDeleteAccountURL) }))
+	col.Append(newSettingsLink(iconSettingsBell, i18n.T("Security Notifications"), func() {
 		sc.Push(settingsSecurityTitle(), newSettingsSecurity(sc))
 	}))
 	return col
@@ -40,7 +40,7 @@ func newSettingsSecurity(sc *settingsCtx) gtk.Widgetter {
 		i18n.T("Location Sharing"),
 		i18n.T("Status updates"),
 	} {
-		list.Append(newSettingsLink("💬", item, nil))
+		list.Append(newSettingsLink(iconCallCheck, item, nil))
 	}
 	col.Append(list)
 	learn := gtk.NewButton()

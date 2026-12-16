@@ -1,13 +1,25 @@
-/* Base styles and color tokens (owned by the app shell, Task 2).
- * Tokens mirror frontend/src/style.css @theme; see the spec "Look" section.
- * Files are concatenated in name order: base, chat, login, sidebar.
- * @ASSETS@ is replaced with the directory holding the extracted images. */
-
+/* Shared surfaces from the chat list, composer and conversation. */
+@define-color canvas #f7f8fa;
+@define-color canvas_dark #1d1e1e;
+@define-color panel #ffffff;
+@define-color panel_dark #161717;
+@define-color sheet_dark #242525;
+@define-color primary #111b21;
+@define-color secondary #54656f;
+@define-color secondary_dark #ababab;
+@define-color divider #e5e7e7;
+@define-color divider_dark #333535;
+@define-color hover #f3f5f5;
+@define-color hover_dark #343535;
+@define-color action #087843;
+@define-color on_accent #071c13;
+@define-color destructive #c62941;
+@define-color destructive_dark #ff6375;
 @define-color accent #21c063;
 @define-color muted #8696a0;
 @define-color light_secondary #f0f2f5;
-@define-color dark_bg #0c0c0c;
-@define-color dark_secondary #111111;
+@define-color dark_bg @panel_dark;
+@define-color dark_secondary @canvas_dark;
 @define-color dark_tertiary #2e2f2f;
 @define-color dark_text #e9edef;
 @define-color sent_bg #d9fdd3;
@@ -28,7 +40,7 @@ window.main-window {
 }
 
 window.main-window.dark {
-  background-color: #000000;
+  background-color: @panel_dark;
   color: #ffffff;
 }
 

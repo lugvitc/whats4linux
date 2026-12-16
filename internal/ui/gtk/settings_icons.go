@@ -25,3 +25,5 @@ var (
 	// settings_icons.tsx BackIcon.
 	iconSettingsBack = iconDef{24, "M21 11H6.414l5.293-5.293-1.414-1.414L2.586 12l7.707 7.707 1.414-1.414L6.414 13H21z"}
 )
+
+var iconSettingsCode = iconDef{24, "M8 5 1 12l7 7 1.5-1.5L4 12l5.5-5.5zM16 5l7 7-7 7-1.5-1.5L20 12l-5.5-5.5z"}
