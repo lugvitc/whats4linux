@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	meowcaller "github.com/purpshell/meowcaller"
@@ -236,7 +237,7 @@ func (m *Manager) adopt(call *meowcaller.Call, direction, chatJID string) error 
 	m.chatJID = chatJID
 	hist := m.history
 	m.mu.Unlock()
-	m.watch(call)
+	m.watch(call, direction)
 	if hist != nil {
 		hist.CallStarted(call.ID(), call.Peer().String(), chatJID, direction, phaseName(call.State()), time.Now().Unix())
 	}
@@ -257,8 +258,14 @@ func (m *Manager) current() (*meowcaller.Call, error) {
 	return call, nil
 }
 
-func (m *Manager) watch(call *meowcaller.Call) {
+func (m *Manager) watch(call *meowcaller.Call, direction string) {
+	// The peer can hang up both before and after an answer. The final reason
+	// alone cannot distinguish those calls.
+	var answered atomic.Bool
 	call.OnStateChange(func(phase meowcaller.CallPhase) {
+		if phase == meowcaller.CallPhaseConnecting || phase == meowcaller.CallPhaseActive {
+			answered.Store(true)
+		}
 		log.Printf("voip: call %s state %s", call.ID(), phaseName(phase))
 		m.notify()
 	})
@@ -270,7 +277,11 @@ func (m *Manager) watch(call *meowcaller.Call) {
 		log.Printf("voip: call %s ended: %s", call.ID(), reason)
 		hist := m.endCall(call)
 		if hist != nil {
-			hist.CallEnded(call.ID(), "ended", reason, time.Now().Unix())
+			state := "ended"
+			if direction == "incoming" && !answered.Load() {
+				state = "missed"
+			}
+			hist.CallEnded(call.ID(), state, reason, time.Now().Unix())
 		}
 		m.notify()
 	})

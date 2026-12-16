@@ -5,19 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/lugvitc/whats4linux/internal/model"
 )
 
 // Call is a call_history row. EndedAt is zero while the call is ongoing.
-type Call struct {
-	ID        string
-	PeerJID   string
-	ChatJID   string
-	Direction string // e.g. "incoming", "outgoing"
-	State     string
-	Reason    string
-	StartedAt time.Time
-	EndedAt   time.Time
-}
+type Call = model.CallRecord
 
 // CallStarted records a call; a call ID seen before is reset (empty reason,
 // not ended), as the old INSERT OR REPLACE did.
@@ -81,4 +74,52 @@ func (s *Store) Calls(chatJID string, limit int) ([]Call, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// DeleteCalls leaves pending records intact so CallEnded can still update them.
+// An empty selection never implies "clear all".
+func (s *Store) DeleteCalls(ids []string, all bool) error {
+	return s.write(func(tx *sql.Tx) error {
+		if all {
+			_, err := tx.Exec("DELETE FROM call_history WHERE ended_at > 0")
+			return err
+		}
+		for _, id := range ids {
+			if _, err := tx.Exec("DELETE FROM call_history WHERE ended_at > 0 AND call_id = ?", id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Store) CallFavorites() ([]string, error) {
+	rows, err := s.db.Query("SELECT jid FROM call_favorites ORDER BY jid")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var jid string
+		if err := rows.Scan(&jid); err != nil {
+			return nil, err
+		}
+		ids = append(ids, jid)
+	}
+	return ids, rows.Err()
+}
+
+func (s *Store) SetCallFavorite(jid string, favorite bool) error {
+	if jid == "" {
+		return errors.New("store: empty favorite JID")
+	}
+	return s.write(func(tx *sql.Tx) error {
+		q := "DELETE FROM call_favorites WHERE jid = ?"
+		if favorite {
+			q = "INSERT OR IGNORE INTO call_favorites(jid) VALUES (?)"
+		}
+		_, err := tx.Exec(q, jid)
+		return err
+	})
 }

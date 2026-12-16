@@ -1,0 +1,68 @@
+/* Calls uses the same sidebar width and search field as Chats. */
+.sidebar-header.calls-header { padding-left: 16px; }
+.calls-header .sidebar-title { font-size: 22px; font-weight: 400; }
+.search-bar.calls-search { padding: 4px 20px 10px 16px; }
+.calls-home, .calls-pane { color: #111b21; }
+.dark .calls-home, .dark .calls-pane { color: #fafafa; }
+.calls-pane { background-color: #f7f8fa; }
+.dark .calls-pane { background-color: #1d1e1e; }
+
+.calls-banner {
+  min-height: 60px;
+  margin: 4px 12px 10px 8px;
+  padding: 0 12px;
+  background-color: #d9fdd3;
+  border-radius: 16px;
+  font-size: 14px;
+}
+.dark .calls-banner { background-color: #10342a; }
+.calls-banner button.flat { padding: 0 6px; color: inherit; }
+.calls-accent { color: #21c063; }
+.calls-heading { margin: 23px 16px 12px; font-size: 16px; font-weight: 600; }
+.calls-heading.calls-recent { margin-bottom: 21px; }
+.calls-name { font-size: 16px; }
+.calls-row { padding: 0 34px 0 20px; min-height: 76px; }
+
+.calls-muted, .calls-stamp { color: #54656f; font-size: 14px; font-weight: 400; }
+.dark .calls-muted, .dark .calls-stamp { color: #ababab; }
+.calls-stamp, .dark .calls-stamp { font-size: 12px; margin-top: 22px; }
+.calls-muted.calls-missed { color: #d31e40; }
+.dark .calls-muted.calls-missed { color: #ff445d; }
+.calls-center { margin: 20px 12px; }
+.calls-card {
+  padding: 26px 24px 24px;
+  border-radius: 24px;
+  background-color: #ffffff;
+  min-width: 304px;
+}
+.dark .calls-card { background-color: #161717; }
+.calls-title { font-size: 22px; margin: 25px 0 9px; }
+.calls-card .calls-muted { line-height: 1.2; }
+.calls-action { min-width: 88px; }
+.calls-caption { font-size: 12px; }
+button.calls-action-button, button.calls-green, .calls-plus, button.calls-digit {
+  border-radius: 999px;
+  border: none;
+  box-shadow: none;
+  background: #e5e7e8;
+  color: #111b21;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+}
+.dark button.calls-action-button, .dark button.calls-digit { background: #343535; color: #fafafa; }
+button.calls-action-button { min-width: 60px; min-height: 48px; }
+button.calls-action-button:hover, button.calls-digit:hover { background: #d3d6d6; }
+.dark button.calls-action-button:hover, .dark button.calls-digit:hover { background: #464747; }
+button.calls-green, .dark button.calls-green, .calls-plus, .dark .calls-plus { background: #21c063; color: #071711; }
+button.calls-green:hover, .dark button.calls-green:hover { background: #28d571; }
+button.calls-green:disabled { opacity: 0.45; }
+.calls-footer { margin: 12px 16px 34px; }
+listview.calls-list.chat-list > row { margin: 0; }
+.calls-plus { min-height: 24px; min-width: 24px; padding: 8px; margin-left: -4px; }
+
+.calls-picker { padding: 10px; }
+.calls-link { padding: 12px 16px; }
+.calls-link-label { font-size: 16px; }
+.dark .calls-link-label { color: #ababab; }
+.calls-header .sidebar-title.picking { font-size: 16px; }

@@ -1,6 +1,9 @@
 package model
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 const ( // Call.State values (voip phase names)
 	CallStateIdle        = "idle"
@@ -41,4 +44,24 @@ type CallService interface {
 	ListAudioDevices(ctx context.Context) (AudioDevices, error)
 	SetAudioInput(id string) error
 	SetAudioOutput(id string) error
+}
+
+// CallRecord is a locally logged call. EndedAt is zero while it is in progress.
+type CallRecord struct {
+	ID        string
+	PeerJID   string
+	ChatJID   string
+	Direction string // e.g. "incoming", "outgoing"
+	State     string
+	Reason    string
+	StartedAt time.Time
+	EndedAt   time.Time
+}
+
+// CallLog is the desktop call history and local shortcuts. Methods do disk I/O.
+type CallLog interface {
+	CallHistory(chatID string, limit int) ([]CallRecord, error)
+	DeleteCalls(ids []string, all bool) error
+	CallFavorites() ([]string, error)
+	SetCallFavorite(jid string, favorite bool) error
 }

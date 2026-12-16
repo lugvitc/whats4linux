@@ -26,11 +26,14 @@ type directory struct {
 	query      string
 	cancel     context.CancelFunc
 	generation int
+	onPick     func(model.Contact)
+	onLoaded   func()
 }
 
 func newDirectory(h *Host, calls bool) *directory {
 	d := &directory{h: h, calls: calls, ids: gtk.NewStringList(nil), root: gtk.NewStack(), status: gtk.NewLabel("")}
 	factory := gtk.NewSignalListItemFactory()
+	avatars := make(map[uintptr]*Avatar)
 	factory.ConnectSetup(func(obj *coreglib.Object) {
 		name := gtk.NewLabel("")
 		name.SetEllipsize(pango.EllipsizeEnd)
@@ -40,6 +43,10 @@ func newDirectory(h *Host, calls bool) *directory {
 		row.AddCSSClass("directory-row")
 		row.Append(name)
 		if calls {
+			row.AddCSSClass("calls-picker")
+			avatar := NewAvatar(h.Context(), "", "", 48)
+			avatars[obj.Native()] = avatar
+			row.Prepend(avatar.Root)
 			row.Append(newIcon(iconChatPhone, 20, ""))
 		}
 		listItem(obj).SetChild(row)
@@ -49,10 +56,16 @@ func newDirectory(h *Host, calls bool) *directory {
 		if i := int(item.Position()); i < len(d.shown) {
 			row := gtk.BaseWidget(item.Child())
 			contact := d.shown[i]
-			row.FirstChild().(*gtk.Label).SetText(contact.DisplayName())
+			label := row.FirstChild()
+			if avatar := avatars[obj.Native()]; avatar != nil {
+				avatar.Update(contact.JID, contact.DisplayName())
+				label = gtk.BaseWidget(label).NextSibling()
+			}
+			label.(*gtk.Label).SetText(contact.DisplayName())
 			row.SetTooltipText(contact.Phone)
 		}
 	})
+	factory.ConnectTeardown(func(obj *coreglib.Object) { delete(avatars, obj.Native()) })
 	list := gtk.NewListView(gtk.NewNoSelection(d.ids), &factory.ListItemFactory)
 	list.AddCSSClass("chat-list")
 	list.SetSingleClickActivate(true)
@@ -108,6 +121,9 @@ func (d *directory) Shown() {
 			d.all = contacts
 			d.status.SetText(i18n.T("No contacts found"))
 			d.Filter(d.query)
+			if d.onLoaded != nil {
+				d.onLoaded()
+			}
 		})
 	}()
 }
@@ -135,6 +151,10 @@ func (d *directory) activate(pos uint) {
 	}
 	c := d.shown[pos]
 	chat := model.Chat{ID: c.JID, Name: c.DisplayName(), Kind: model.ChatDirect}
+	if d.onPick != nil {
+		d.onPick(c)
+		return
+	}
 	if d.calls {
 		placeCall(d.h, chat)
 		return

@@ -65,6 +65,7 @@ type Sidebar struct {
 	self   *Avatar
 	menu   *chatMenu
 
+	header             *gtk.Box
 	headerMenu         *gtk.MenuButton
 	newChat            *gtk.MenuButton
 	title, unreadBadge *gtk.Label
@@ -302,6 +303,7 @@ func (s *Sidebar) newHeader() gtk.Widgetter {
 	s.title.SetHExpand(true)
 	s.title.SetEllipsize(pango.EllipsizeEnd)
 	header := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	s.header = header
 	header.AddCSSClass("sidebar-header")
 	header.Append(s.title)
 	header.Append(s.newHeaderMenu())

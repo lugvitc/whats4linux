@@ -85,3 +85,44 @@ func TestCallErrors(t *testing.T) {
 		t.Fatal("Calls must fail")
 	}
 }
+
+func TestCallLogEdits(t *testing.T) {
+	s := newTestStore(t)
+	for _, id := range []string{"first", "second", "live"} {
+		if err := s.CallStarted(id, "user", "user", "incoming", "ringing", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if id != "live" {
+			if err := s.CallEnded(id, "ended", "hangup", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := s.DeleteCalls(nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteCalls([]string{"second", "live"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Calls("", 10); err != nil || len(got) != 2 {
+		t.Fatalf("%v: %v", got, err)
+	}
+	if err := s.SetCallFavorite("user", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteCalls(nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Calls("", 10); err != nil || len(got) != 1 || got[0].ID != "live" {
+		t.Fatalf("%v: %v", got, err)
+	}
+	if got, err := s.CallFavorites(); err != nil || len(got) != 1 || got[0] != "user" {
+		t.Fatalf("%v: %v", got, err)
+	}
+	if err := s.SetCallFavorite("user", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.CallFavorites(); err != nil || len(got) != 0 {
+		t.Fatalf("%v: %v", got, err)
+	}
+}

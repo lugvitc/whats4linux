@@ -36,6 +36,7 @@ func (s *Store) RewriteSender(lidJID, pnJID string) error {
 			WHERE p.chat_jid = message_receipts.chat_jid AND p.message_id = message_receipts.message_id
 			AND p.recipient_jid = ?2)`,
 		`UPDATE message_receipts SET recipient_jid = ?2 WHERE recipient_jid = ?1`,
+		`UPDATE OR REPLACE call_favorites SET jid = ?2 WHERE jid = ?1`,
 		`UPDATE call_history SET peer_jid = ?2 WHERE peer_jid = ?1`,
 		`UPDATE call_history SET chat_jid = ?2 WHERE chat_jid = ?1`,
 	}
@@ -59,6 +60,7 @@ func (s *Store) LIDParticipants() ([]string, error) {
 		UNION SELECT sender_jid FROM pinned_messages WHERE sender_jid LIKE '%@lid'
 		UNION SELECT sender_jid FROM poll_votes WHERE sender_jid LIKE '%@lid'
 		UNION SELECT recipient_jid FROM message_receipts WHERE recipient_jid LIKE '%@lid'
+        UNION SELECT jid FROM call_favorites WHERE jid LIKE '%@lid'
 		UNION SELECT peer_jid FROM call_history WHERE peer_jid LIKE '%@lid'
 		UNION SELECT chat_jid FROM call_history WHERE chat_jid LIKE '%@lid'
 		ORDER BY 1`)

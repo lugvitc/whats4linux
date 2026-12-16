@@ -210,3 +210,32 @@ func (b *Backend) CallHistory(chatID string, limit int) ([]store.Call, error) {
 	defer done()
 	return b.st().Calls(chatID, limit)
 }
+
+var _ model.CallLog = (*Backend)(nil)
+
+func (b *Backend) DeleteCalls(ids []string, all bool) error {
+	done, err := b.op0()
+	if err != nil {
+		return err
+	}
+	defer done()
+	return b.st().DeleteCalls(ids, all)
+}
+
+func (b *Backend) CallFavorites() ([]string, error) {
+	done, err := b.op0()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	return b.st().CallFavorites()
+}
+
+func (b *Backend) SetCallFavorite(jid string, favorite bool) error {
+	done, err := b.op0()
+	if err != nil {
+		return err
+	}
+	defer done()
+	return b.st().SetCallFavorite(jid, favorite)
+}
