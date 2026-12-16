@@ -12,6 +12,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -76,17 +77,19 @@ type storyViewer struct {
 	g model.StatusGroup
 	p *view.StoryPlayer
 
-	root    *gtk.Box
-	bars    *storyBars
-	name    *gtk.Label
-	stage   *gtk.Overlay
-	text    *gtk.Label   // a text update
-	pic     *gtk.Picture // a picture or a video thumbnail
-	notice  *gtk.Label   // unsupported update
-	failure *gtk.Label   // media failed to load
-	spinner *gtk.Spinner
-	play    *gtk.DrawingArea // play hint over a video thumbnail
-	caption *gtk.Label
+	root       *gtk.Box
+	bars       *storyBars
+	name       *gtk.Label
+	background *gtk.DrawingArea
+	voice      *gtk.Box
+	stage      *gtk.Overlay
+	text       *gtk.Label   // a text update
+	pic        *gtk.Picture // a picture or a video thumbnail
+	notice     *gtk.Label   // unsupported update
+	failure    *gtk.Label   // media failed to load
+	spinner    *gtk.Spinner
+	play       *gtk.DrawingArea // play hint over a video thumbnail
+	caption    *gtk.Label
 
 	gen       int          // bumps per shown update: late media results are dropped
 	tickets   []func()     // cancel the current update's loads
@@ -150,6 +153,7 @@ func newStoryViewer(h *Host, g model.StatusGroup) *storyViewer {
 	v.text = gtk.NewLabel("")
 	v.text.AddCSSClass("story-text")
 	v.text.SetWrap(true)
+	v.text.SetWrapMode(pango.WrapWordChar)
 	v.text.SetJustify(gtk.JustifyCenter)
 	v.text.SetMaxWidthChars(36)
 	v.text.SetHAlign(gtk.AlignCenter)
@@ -204,6 +208,13 @@ func newStoryViewer(h *Host, g model.StatusGroup) *storyViewer {
 	v.stage.SetVExpand(true)
 	v.stage.SetHExpand(true)
 	v.stage.SetChild(content)
+	v.voice = gtk.NewBox(gtk.OrientationHorizontal, 12)
+	v.voice.SetHAlign(gtk.AlignCenter)
+	v.voice.SetVAlign(gtk.AlignCenter)
+	v.voice.AddCSSClass("story-voice")
+	v.voice.Append(newIcon(storySound, 28, ""))
+	v.voice.Append(gtk.NewLabel(i18n.T("Voice message")))
+	v.stage.AddOverlay(v.voice)
 	for _, w := range []gtk.Widgetter{v.spinner, v.play, v.failure} {
 		v.stage.AddOverlay(w)
 	}
@@ -363,6 +374,7 @@ func (v *storyViewer) showItem() {
 	kind := view.StoryKindOf(m)
 	v.updateCard(m, kind)
 
+	v.voice.SetVisible(kind == view.StoryAudio)
 	v.text.SetVisible(kind == view.StoryText)
 	v.pic.SetPaintable(nil)
 	v.pic.SetVisible(kind == view.StoryImage || kind == view.StoryVideo)
@@ -377,6 +389,9 @@ func (v *storyViewer) showItem() {
 	case view.StoryText:
 		setRichText(v.text, text, spans, textStyle{dark: true, noHyphens: true})
 		v.displayed()
+	case view.StoryAudio:
+		v.setLoading(true)
+		v.withFile(m, func(path string) { v.startVideo(path, false) })
 	case view.StoryImage, view.StoryVideo:
 		if text != "" {
 			setRichText(v.caption, text, spans, textStyle{dark: true, noHyphens: true})
@@ -416,6 +431,7 @@ func (v *storyViewer) setLoading(on bool) {
 
 // fail shows "Couldn't load this update"; the clock runs on.
 func (v *storyViewer) fail() {
+	v.voice.SetVisible(false)
 	v.failure.SetVisible(true)
 	v.retry.SetVisible(true)
 	v.pic.SetVisible(false)
@@ -538,7 +554,9 @@ func (v *storyViewer) videoChanged() {
 	}
 	if s.Prepared() && !v.fullShown {
 		v.fullShown = true
-		v.pic.SetPaintable(s.Paintable())
+		if v.current().Kind == model.KindVideo {
+			v.pic.SetPaintable(s.Paintable())
+		}
 		v.play.SetVisible(false)
 		v.setLoading(false)
 		v.displayed()
@@ -834,4 +852,13 @@ func (v *storyViewer) teardown() {
 	if holder := hostExt(v.h, "m5.status.viewer", func() *storyViewerHolder { return &storyViewerHolder{} }); holder.v == v {
 		holder.v = nil
 	}
+}
+
+func paintStatusBackground(cr *cairo.Context, m model.Message) {
+	if m.StatusStyle == nil || m.StatusStyle.Background == 0 {
+		return
+	}
+	c := m.StatusStyle.Background
+	cr.SetSourceRGB(float64((c>>16)&255)/255, float64((c>>8)&255)/255, float64(c&255)/255)
+	cr.Paint()
 }

@@ -2,7 +2,7 @@ package store
 
 // schemaVersion is stored in PRAGMA user_version. Open refuses databases
 // written by a newer schema and upgrades older ones with migrations.
-const schemaVersion = 11
+const schemaVersion = 12
 
 // schemaSQL is the version 1 data.db schema. Message-scoped auxiliary tables
 // keep the columns of their predecessors in internal/query, re-keyed on
@@ -242,4 +242,10 @@ CREATE TABLE business_cards (
 CREATE INDEX IF NOT EXISTS sticker_sources ON message_media(file_sha256) WHERE type = 5;`,
 	// 11: desktop call shortcuts, separate from WhatsApp's synced favourites.
 	`CREATE TABLE IF NOT EXISTS call_favorites (jid TEXT PRIMARY KEY) WITHOUT ROWID;`,
+	// 12: ephemeral status styling and per-account hidden status senders.
+	`CREATE TABLE IF NOT EXISTS status_styles (
+ status_id TEXT PRIMARY KEY, background INTEGER NOT NULL,
+ font INTEGER NOT NULL, posted_at INTEGER NOT NULL
+ ) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS status_hidden (jid TEXT PRIMARY KEY) WITHOUT ROWID;`,
 }

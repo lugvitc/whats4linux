@@ -146,3 +146,8 @@ list.status-list > row.status-heading:hover,
 .story-editor button.story-send:hover { background: #38d579; }
 .status-dot { min-width: 8px; min-height: 8px; border-radius: 50%; background: @accent; box-shadow: 0 0 0 2px @panel; }
 .dark .status-dot { box-shadow: 0 0 0 2px @panel_dark; }
+.story-text.font1 { font-weight: bold; }
+.story-text.font2 { font-family: cursive; font-style: italic; }
+.story-text.font3 { font-family: serif; }
+.story-text.long-text { font-size: 18px; }
+.story-voice { background-color: #144d37; color: #ffffff; padding: 18px 24px; border-radius: 32px; font-size: 16px; }

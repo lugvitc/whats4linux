@@ -158,3 +158,28 @@ func TestHistoryStatusAlreadyViewed(t *testing.T) {
 		t.Fatalf("synced views %v, err %v", gs, err)
 	}
 }
+
+func TestHistoryStatusStylesAndHiding(t *testing.T) {
+	b, _ := newPairedFake(t)
+	b.now = func() time.Time { return t0.Add(time.Hour) }
+	msg := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String("styled"), BackgroundArgb: proto.Uint32(0xff0b6844), Font: waE2E.ExtendedTextMessage_SYSTEM_BOLD.Enum()}}
+	b.importStatusV3([]*waWeb.WebMessageInfo{statusV3("color", dm, false, t0, msg)})
+	ctx := context.Background()
+	gs, err := b.StatusUpdates(ctx)
+	if err != nil || len(gs) != 1 {
+		t.Fatalf("statuses: %v %v", gs, err)
+	}
+	style := gs[0].Updates[0].StatusStyle
+	if style == nil || style.Background != 0xff0b6844 || style.Font != 6 {
+		t.Fatalf("style %v", style)
+	}
+	for _, hide := range []bool{true, false} {
+		if err := b.SetStatusHidden(ctx, dm, hide); err != nil {
+			t.Fatal(err)
+		}
+		hidden, err := b.HiddenStatusSenders(ctx)
+		if err != nil || hidden[dm] != hide {
+			t.Fatalf("hidden %v %v", hidden, err)
+		}
+	}
+}

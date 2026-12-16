@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/lugvitc/whats4linux/internal/model"
 )
 
 // Status metadata (schema v5): which status updates the user viewed
@@ -129,6 +131,7 @@ func (s *Store) PruneStatusMeta(cutoff time.Time) (int64, error) {
 		for _, q := range []string{
 			`DELETE FROM status_views WHERE viewed_at < ?`,
 			`DELETE FROM status_senders WHERE received_at < ?`,
+			`DELETE FROM status_styles WHERE posted_at < ?`,
 		} {
 			res, err := tx.Exec(q, cutoff.Unix())
 			if err != nil {
@@ -143,4 +146,84 @@ func (s *Store) PruneStatusMeta(cutoff time.Time) (int64, error) {
 		return nil
 	})
 	return n, err
+}
+
+func (s *Store) SaveStatusStyle(id string, style model.StatusStyle, at time.Time) error {
+	if err := checkStatusKey("status id", id); err != nil {
+		return err
+	}
+	return s.write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT OR REPLACE INTO status_styles (status_id,background,font,posted_at) VALUES (?,?,?,?)`, id, style.Background, style.Font, at.Unix())
+		return err
+	})
+}
+
+// LoadStatusStyles populates just the current batch, also used for a single live event.
+func (s *Store) LoadStatusStyles(msgs []model.Message) error {
+	for len(msgs) > 0 {
+		n := min(len(msgs), statusViewedChunk)
+		batch := msgs[:n]
+		msgs = msgs[n:]
+		positions := make(map[string]int)
+		var ids []any
+		for i, m := range batch {
+			if m.Kind == model.KindText {
+				positions[m.ID] = i
+				ids = append(ids, m.ID)
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		rows, err := s.db.Query(`SELECT status_id,background,font FROM status_styles WHERE status_id IN (?`+strings.Repeat(",?", len(ids)-1)+")", ids...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var style model.StatusStyle
+			var id string
+			if err := rows.Scan(&id, &style.Background, &style.Font); err != nil {
+				rows.Close()
+				return err
+			}
+			batch[positions[id]].StatusStyle = &style
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+	}
+	return nil
+}
+
+func (s *Store) SetStatusHidden(jid string, hidden bool) error {
+	if err := checkStatusKey("sender", jid); err != nil {
+		return err
+	}
+	return s.write(func(tx *sql.Tx) error {
+		query := "DELETE FROM status_hidden WHERE jid=?"
+		if hidden {
+			query = "INSERT OR IGNORE INTO status_hidden(jid) VALUES (?)"
+		}
+		_, err := tx.Exec(query, jid)
+		return err
+	})
+}
+
+func (s *Store) HiddenStatusSenders() (map[string]bool, error) {
+	rows, err := s.db.Query("SELECT jid FROM status_hidden")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	return ids, rows.Err()
 }

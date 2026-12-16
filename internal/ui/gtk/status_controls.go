@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/cairo"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -40,7 +41,7 @@ type storyControls struct {
 }
 
 func statusButton(icon iconDef, label string, run func()) *gtk.Button {
-	return callsButton(icon, i18n.T(label), "story-control", run)
+	return callsButton(icon, label, "story-control", run)
 }
 
 func statusMenu(icon iconDef, label, class string) *gtk.MenuButton {
@@ -49,8 +50,8 @@ func statusMenu(icon iconDef, label, class string) *gtk.MenuButton {
 	b.SetAlwaysShowArrow(false)
 	b.AddCSSClass(class)
 	b.SetVAlign(gtk.AlignCenter)
-	b.SetTooltipText(i18n.T(label))
-	setAccessibleLabel(b, i18n.T(label))
+	b.SetTooltipText(label)
+	setAccessibleLabel(b, label)
 	guardMenuButton(b)
 	return b
 }
@@ -65,7 +66,7 @@ func statusPopup(b *gtk.MenuButton, options ...statusOption) {
 		item.AddCSSClass("flat")
 		row := gtk.NewBox(gtk.OrientationHorizontal, 12)
 		row.Append(gtk.NewImageFromIconName(o.icon))
-		row.Append(gtk.NewLabel(i18n.T(o.label)))
+		row.Append(gtk.NewLabel(o.label))
 		item.SetChild(row)
 		item.ConnectClicked(func() { b.Popdown(); o.run() })
 		col.Append(item)
@@ -80,7 +81,7 @@ type statusOption struct {
 }
 
 func statusEmoji(h *Host, pick func(string)) *gtk.MenuButton {
-	b := statusMenu(iconChatEmoji, "Emoji", "story-control")
+	b := statusMenu(iconChatEmoji, i18n.T("Emoji"), "story-control")
 	pop := gtk.NewPopover()
 	pop.SetHasArrow(false)
 	pop.SetPosition(gtk.PosTop)
@@ -105,8 +106,8 @@ func statusEmoji(h *Host, pick func(string)) *gtk.MenuButton {
 
 func setStoryIcon(btn *gtk.Button, icon iconDef, label string) {
 	btn.SetChild(newIcon(icon, 22, ""))
-	btn.SetTooltipText(i18n.T(label))
-	setAccessibleLabel(btn, i18n.T(label))
+	btn.SetTooltipText(label)
+	setAccessibleLabel(btn, label)
 }
 
 func (v *storyViewer) buildCard() {
@@ -120,7 +121,13 @@ func (v *storyViewer) buildCard() {
 	card := gtk.NewOverlay()
 	card.SetOverflow(gtk.OverflowHidden)
 	card.AddCSSClass("story-card")
-	card.SetChild(gtk.NewBox(gtk.OrientationVertical, 0))
+	v.background = gtk.NewDrawingArea()
+	v.background.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, _, _ int) {
+		if !v.closed && !v.p.Done() {
+			paintStatusBackground(cr, v.current())
+		}
+	})
+	card.SetChild(v.background)
 	frame.SetChild(card)
 	outer.SetChild(frame)
 	v.root.Append(outer)
@@ -143,24 +150,24 @@ func (v *storyViewer) buildCard() {
 	v.age.AddCSSClass("story-age")
 	labels.Append(v.age)
 	header.Append(labels)
-	v.playBtn = statusButton(storyPause, "Pause", func() { v.root.GrabFocus(); v.togglePause() })
+	v.playBtn = statusButton(storyPause, i18n.T("Pause"), func() { v.root.GrabFocus(); v.togglePause() })
 	header.Append(v.playBtn)
-	v.volume = statusButton(storySound, "Mute", func() {
+	v.volume = statusButton(storySound, i18n.T("Mute"), func() {
 		v.muted = !v.muted
 		if v.video.live() {
 			v.video.mf.SetMuted(v.muted)
 		}
 		if v.muted {
-			setStoryIcon(v.volume, storyQuiet, "Unmute")
+			setStoryIcon(v.volume, storyQuiet, i18n.T("Unmute"))
 		} else {
-			setStoryIcon(v.volume, storySound, "Mute")
+			setStoryIcon(v.volume, storySound, i18n.T("Mute"))
 		}
 	})
 	header.Append(v.volume)
-	v.menu = statusMenu(iconMenu, "Menu", "story-control")
-	statusPopup(v.menu, statusOption{"dialog-warning-symbolic", "Report", func() { v.h.Toast(i18n.T("To report this status, open it in WhatsApp on your phone.")) }}, statusOption{"view-conceal-symbolic", "Hide", func() {
+	v.menu = statusMenu(iconMenu, i18n.T("Menu"), "story-control")
+	statusPopup(v.menu, statusOption{"dialog-warning-symbolic", i18n.T("Report"), func() { v.h.Toast(i18n.T("To report this status, open it in WhatsApp on your phone.")) }}, statusOption{"view-conceal-symbolic", i18n.T("Hide"), func() {
 		if t := statusTabOf(v.h); t != nil {
-			t.hideSender(v.g.SenderID)
+			t.setHidden(v.g.SenderID, true)
 		}
 		v.close()
 	}})
@@ -184,13 +191,13 @@ func (v *storyViewer) buildCard() {
 	v.retry.SetVisible(false)
 	v.retry.ConnectClicked(v.showItem)
 	card.AddOverlay(v.retry)
-	closeBtn := statusButton(iconSidePanelClose, storyCloseTip, v.close)
+	closeBtn := statusButton(iconSidePanelClose, i18n.T(storyCloseTip), v.close)
 	closeBtn.SetHAlign(gtk.AlignEnd)
 	closeBtn.SetVAlign(gtk.AlignStart)
 	closeBtn.AddCSSClass("story-close")
 	outer.AddOverlay(closeBtn)
-	v.previous = statusButton(storyLeft, "Previous", v.prev)
-	v.forward = statusButton(storyRight, "Next", v.next)
+	v.previous = statusButton(storyLeft, i18n.T("Previous"), v.prev)
+	v.forward = statusButton(storyRight, i18n.T("Next"), v.next)
 	v.previous.SetHAlign(gtk.AlignStart)
 	v.forward.SetHAlign(gtk.AlignEnd)
 	for _, b := range []*gtk.Button{v.previous, v.forward} {
@@ -223,8 +230,8 @@ func (v *storyViewer) buildResponses() {
 	}
 	field.Append(v.quick)
 	v.actions.Append(field)
-	v.heart = statusButton(storyHeart, "Like", func() { v.respond("", true) })
-	v.send = statusButton(iconChatSend, "Send", func() { v.respond(v.reply.Text(), false) })
+	v.heart = statusButton(storyHeart, i18n.T("Like"), func() { v.respond("", true) })
+	v.send = statusButton(iconChatSend, i18n.T("Send"), func() { v.respond(v.reply.Text(), false) })
 	v.send.AddCSSClass("story-send")
 	v.actions.Append(v.heart)
 	v.actions.Append(v.send)
@@ -267,9 +274,9 @@ func (v *storyViewer) updatePlayback() {
 	}
 	v.playState, v.playingSet = paused, true
 	if paused {
-		setStoryIcon(v.playBtn, storyPlay, "Play")
+		setStoryIcon(v.playBtn, storyPlay, i18n.T("Play"))
 	} else {
-		setStoryIcon(v.playBtn, storyPause, "Pause")
+		setStoryIcon(v.playBtn, storyPause, i18n.T("Pause"))
 	}
 }
 
@@ -289,6 +296,15 @@ func (v *storyViewer) updateCard(m model.Message, kind view.StoryKind) {
 		v.drafts[v.itemID] = v.reply.Text()
 	}
 	v.itemID = m.ID
+	v.background.QueueDraw()
+	font := int32(0)
+	if m.StatusStyle != nil {
+		font = m.StatusStyle.Font
+	}
+	for i, f := range statusFonts {
+		setClass(&v.text.Widget, fmt.Sprint("font", i), f == font)
+	}
+	setClass(&v.text.Widget, "long-text", len([]rune(m.Text)) > 100)
 	v.reply.SetText(v.drafts[m.ID])
 	v.send.SetVisible(strings.TrimSpace(v.reply.Text()) != "")
 	v.heart.SetVisible(!v.send.Visible())
@@ -296,7 +312,7 @@ func (v *storyViewer) updateCard(m model.Message, kind view.StoryKind) {
 	v.actions.SetVisible(!m.FromMe)
 	v.menu.SetVisible(!m.FromMe)
 	v.age.SetText(statusAge(v.now().Sub(m.At)))
-	v.volume.SetVisible(kind == view.StoryVideo && m.Media != nil && !m.Media.GIF)
+	v.volume.SetVisible((kind == view.StoryVideo || kind == view.StoryAudio) && m.Media != nil && !m.Media.GIF)
 	v.retry.SetVisible(false)
 	v.reply.SetSensitive(true)
 	v.heart.SetSensitive(true)
@@ -317,9 +333,9 @@ func (v *storyViewer) updateHeart() {
 	v.liked = v.likes[v.itemID]
 	setClass(&v.heart.Widget, "liked", v.liked)
 	if v.liked {
-		setStoryIcon(v.heart, storyLiked, "Unlike")
+		setStoryIcon(v.heart, storyLiked, i18n.T("Unlike"))
 	} else {
-		setStoryIcon(v.heart, storyHeart, "Like")
+		setStoryIcon(v.heart, storyHeart, i18n.T("Like"))
 	}
 }
 

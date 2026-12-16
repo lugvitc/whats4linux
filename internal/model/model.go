@@ -96,6 +96,7 @@ type Chat struct {
 
 // Message is a single chat message.
 type Message struct {
+	StatusStyle          *StatusStyle // set for coloured text updates in status@broadcast
 	ID, ChatID           string
 	SenderID, SenderName string
 	FromMe               bool

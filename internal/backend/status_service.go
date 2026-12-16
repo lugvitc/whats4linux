@@ -58,7 +58,7 @@ func (b *Backend) StatusUpdates(ctx context.Context) ([]model.StatusGroup, error
 			visible = append(visible, m)
 		}
 	}
-	b.enrich(model.StatusBroadcastJID, visible)
+	b.enrichStatuses(visible)
 	names := map[string]string{}
 	gs := groupStatuses(visible, now, func(jid string) string { return b.displayName(jid, names) })
 	b.statusViewedOf(gs)
@@ -200,7 +200,7 @@ func (b *Backend) announceStatus(s *session, id string) {
 	}
 	msgs := []model.Message{m}
 	b.fillSenderNames(msgs)
-	b.enrich(model.StatusBroadcastJID, msgs)
+	b.enrichStatuses(msgs)
 	b.publish(model.Event{Type: model.EventStatusUpdate, ChatID: model.StatusBroadcastJID, Message: &msgs[0]})
 }
 

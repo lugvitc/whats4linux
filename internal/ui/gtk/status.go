@@ -187,8 +187,17 @@ func (t *statusTab) load() {
 	post := hostPost(t.h)
 	go func() {
 		gs, err := svc.StatusUpdates(ctx)
+		var hidden map[string]bool
+		if vis, ok := svc.(model.StatusVisibility); ok && err == nil {
+			hidden, err = vis.HiddenStatusSenders(ctx)
+		}
 		cancel()
-		post(func() { t.loadDone(gen, gs, err) })
+		post(func() {
+			if gen == t.gen && hidden != nil {
+				t.hidden = hidden
+			}
+			t.loadDone(gen, gs, err)
+		})
 	}()
 }
 
@@ -345,7 +354,7 @@ func (t *statusTab) render() {
 		row.Append(watch)
 		undo := gtk.NewButtonWithLabel(i18n.T("Unhide"))
 		undo.AddCSSClass("flat")
-		undo.ConnectClicked(func() { delete(t.hidden, g.SenderID); t.render() })
+		undo.ConnectClicked(func() { t.setHidden(g.SenderID, false) })
 		row.Append(undo)
 		hidden.Append(row)
 	}
@@ -647,10 +656,35 @@ func markStatusViewed(h *Host, m model.Message) {
 	}()
 }
 
-func (t *statusTab) hideSender(id string) {
+func (t *statusTab) setHidden(id string, hidden bool) {
 	if t.hidden == nil {
 		t.hidden = make(map[string]bool)
 	}
-	t.hidden[id] = true
-	t.render()
+	apply := func() {
+		if hidden {
+			t.hidden[id] = true
+		} else {
+			delete(t.hidden, id)
+		}
+		t.render()
+	}
+	vis, ok := t.svc().(model.StatusVisibility)
+	if !ok {
+		apply()
+		return
+	}
+	ctx, post, gen := statusContext(t.h), hostPost(t.h), t.gen
+	go func() {
+		err := vis.SetStatusHidden(ctx, id, hidden)
+		post(func() {
+			if gen != t.gen {
+				return
+			}
+			if err != nil {
+				t.h.Toast(i18n.T("Couldn’t update hidden statuses."))
+				return
+			}
+			apply()
+		})
+	}()
 }

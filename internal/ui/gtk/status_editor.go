@@ -28,7 +28,7 @@ type statusEditor struct {
 	audience               model.StatusAudience
 	media                  *model.Attachment
 	photo                  *gtk.Picture
-	stream                 *mediaStream
+	video                  *mediaStream
 	stop                   func()
 	cancel                 context.CancelFunc
 	color, font            int
@@ -92,7 +92,7 @@ func (e *statusEditor) build() {
 	e.root.SetHExpand(true)
 	bar := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	bar.AddCSSClass("status-editor-bar")
-	bar.Append(statusButton(iconSidePanelClose, "Close", e.close))
+	bar.Append(statusButton(iconSidePanelClose, i18n.T("Close"), e.close))
 	spacer := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	spacer.SetHExpand(true)
 	bar.Append(spacer)
@@ -110,7 +110,7 @@ func (e *statusEditor) build() {
 		font.AddCSSClass("story-control")
 		font.ConnectClicked(func() { cycleStatusStyle(e.root, "font", &e.font, len(statusFonts)); e.input.GrabFocus() })
 		bar.Append(font)
-		bar.Append(statusButton(statusPalette, "Background colour", func() { cycleStatusStyle(e.root, "color", &e.color, len(statusColors)); e.input.GrabFocus() }))
+		bar.Append(statusButton(statusPalette, i18n.T("Background colour"), func() { cycleStatusStyle(e.root, "color", &e.color, len(statusColors)); e.input.GrabFocus() }))
 	} else {
 		e.root.AddCSSClass("media-post")
 		e.preview()
@@ -140,7 +140,7 @@ func (e *statusEditor) build() {
 	e.audienceLabel.SetWrap(true)
 	e.audienceLabel.AddCSSClass("status-audience")
 	foot.Append(e.audienceLabel)
-	e.send = statusButton(iconChatSend, "Share status", e.submit)
+	e.send = statusButton(iconChatSend, i18n.T("Share status"), e.submit)
 	e.send.AddCSSClass("story-send")
 	foot.Append(e.send)
 	e.root.Append(foot)
@@ -170,25 +170,25 @@ func (e *statusEditor) preview() {
 	e.photo.SetVExpand(true)
 	e.root.Append(e.photo)
 	if e.media.Kind == model.KindVideo {
-		e.stream = newPlayerStream(e.media.Path, true, true)
+		e.video = newPlayerStream(e.media.Path, true, true)
 		show := func() {
 			if e.closed || e.ready {
 				return
 			}
-			if e.stream.Error() != nil {
+			if e.video.Error() != nil {
 				e.tab.h.Toast(i18n.T(storyLoadFailed))
 				return
 			}
-			if e.stream.Prepared() {
+			if e.video.Prepared() {
 				e.ready = true
-				e.photo.SetPaintable(e.stream.Paintable())
+				e.photo.SetPaintable(e.video.Paintable())
 				if e.send != nil {
 					e.refresh()
 				}
 			}
 		}
-		e.stream.OnChange(show)
-		e.stream.Play()
+		e.video.OnChange(show)
+		e.video.Play()
 		show()
 		return
 	}
@@ -292,8 +292,8 @@ func (e *statusEditor) release() {
 	if e.cancel != nil {
 		e.cancel()
 	}
-	if e.stream != nil {
-		e.stream.Release()
+	if e.video != nil {
+		e.video.Release()
 	}
 	if e.photo != nil {
 		e.photo.SetPaintable(nil)

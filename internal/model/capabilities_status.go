@@ -60,3 +60,15 @@ type StatusPublisher interface {
 	PostStatus(context.Context, StatusPost) error
 	OwnStatus(context.Context) (StatusGroup, error)
 }
+
+// StatusStyle is WhatsApp's background ARGB and font preset for a text update.
+type StatusStyle struct {
+	Background uint32
+	Font       int32
+}
+
+// StatusVisibility hides updates on this device without blocking the sender.
+type StatusVisibility interface {
+	HiddenStatusSenders(context.Context) (map[string]bool, error)
+	SetStatusHidden(ctx context.Context, jid string, hidden bool) error
+}

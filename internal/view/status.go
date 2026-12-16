@@ -25,11 +25,12 @@ const (
 	StoryText        StoryKind = iota // centred rich text
 	StoryImage                        // picture with the caption over it
 	StoryVideo                        // video (or its thumbnail) with the caption over it
+	StoryAudio                        // playable voice status
 	StoryUnsupported                  // a notice that it cannot be shown
 )
 
 // StoryKindOf classifies m for the viewer: deleted updates and kinds a
-// status cannot be shown as (audio, documents, stickers…) are
+// status cannot be shown as (documents, stickers…) are
 // StoryUnsupported.
 func StoryKindOf(m model.Message) StoryKind {
 	if m.Deleted {
@@ -42,6 +43,10 @@ func StoryKindOf(m model.Message) StoryKind {
 		return StoryImage
 	case model.KindVideo:
 		return StoryVideo
+	case model.KindAudio:
+		if m.Media != nil {
+			return StoryAudio
+		}
 	}
 	return StoryUnsupported
 }

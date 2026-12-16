@@ -207,7 +207,7 @@ func (b *Backend) OwnStatus(ctx context.Context) (model.StatusGroup, error) {
 	slices.SortFunc(group.Updates, func(a, c model.Message) int { return model.CursorOf(a).Compare(model.CursorOf(c)) })
 	if n := len(group.Updates); n > 0 {
 		group.LastAt = group.Updates[n-1].At
-		b.enrich(model.StatusBroadcastJID, group.Updates)
+		b.enrichStatuses(group.Updates)
 	}
 	return group, nil
 }

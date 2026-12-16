@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/cairo"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -42,11 +43,11 @@ func (t *statusTab) buildHome(list *gtk.Box) {
 	t.root.SetChild(t.stack)
 	t.controls = gtk.NewBox(gtk.OrientationHorizontal, 8)
 	t.controls.SetVisible(false)
-	t.menu = statusMenu(iconMenu, "Menu", "header-button")
-	statusPopup(t.menu, statusOption{"changes-prevent-symbolic", "Status privacy", t.showPrivacy})
+	t.menu = statusMenu(iconMenu, i18n.T("Menu"), "header-button")
+	statusPopup(t.menu, statusOption{"changes-prevent-symbolic", i18n.T("Status privacy"), t.showPrivacy})
 	t.controls.Append(t.menu)
-	addActions := []statusOption{{"image-x-generic-symbolic", "Photos & videos", t.chooseMedia}, {"document-edit-symbolic", "Text", func() { t.compose(nil) }}}
-	t.add = statusMenu(statusPlus, "Add status", "header-button")
+	addActions := []statusOption{{"image-x-generic-symbolic", i18n.T("Photos & videos"), t.chooseMedia}, {"document-edit-symbolic", i18n.T("Text"), func() { t.compose(nil) }}}
+	t.add = statusMenu(statusPlus, i18n.T("Add status"), "header-button")
 	statusPopup(t.add, addActions...)
 	t.controls.Append(t.add)
 	t.back = callsButton(storyLeft, i18n.T("Back"), "header-button", t.showList)
@@ -203,14 +204,14 @@ func (t *statusTab) welcome() gtk.Widgetter {
 		label string
 		run   func()
 	}{
-		{iconMsgEdit, "Text status", func() { t.compose(nil) }},
-		{statusCamera, "Photo and video", t.chooseMedia},
+		{iconMsgEdit, i18n.T("Text status"), func() { t.compose(nil) }},
+		{statusCamera, i18n.T("Photo and video"), t.chooseMedia},
 	} {
 		col := gtk.NewBox(gtk.OrientationVertical, 8)
-		btn := callsButton(o.icon, i18n.T(o.label), "status-new", o.run)
+		btn := callsButton(o.icon, o.label, "status-new", o.run)
 		btn.SetHAlign(gtk.AlignCenter)
 		col.Append(btn)
-		col.Append(callsLabel(i18n.T(o.label), "status-action-name"))
+		col.Append(callsLabel(o.label, "status-action-name"))
 		actions.Append(col)
 	}
 	box.Append(actions)
@@ -287,6 +288,19 @@ func (t *statusTab) preview(layer *gtk.Overlay, g model.StatusGroup) {
 		return
 	}
 	m := g.Updates[len(g.Updates)-1]
+	if m.Kind == model.KindText && m.StatusStyle != nil && m.StatusStyle.Background != 0 {
+		thumb := gtk.NewDrawingArea()
+		thumb.SetSizeRequest(40, 40)
+		thumb.SetHAlign(gtk.AlignCenter)
+		thumb.SetVAlign(gtk.AlignCenter)
+		thumb.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
+			cr.Arc(float64(w)/2, float64(h)/2, 20, 0, 6.284)
+			cr.Clip()
+			paintStatusBackground(cr, m)
+		})
+		layer.AddOverlay(thumb)
+		return
+	}
 	if m.Media == nil {
 		return
 	}
