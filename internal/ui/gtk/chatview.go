@@ -835,24 +835,17 @@ func (v *ChatView) rebind(key string) {
 // reveal scrolls to the row of key and highlights it for highlightTime
 // (JumpToMessage). A running pin-to-bottom stops.
 func (v *ChatView) reveal(key string) {
-	pos := -1
-	for i, r := range v.rows {
-		if r.ContainsKey(key) {
-			key = r.Key
-			pos = i
-			break
-		}
-	}
+	pos := slices.IndexFunc(v.rows, func(r view.Row) bool { return r.ContainsKey(key) })
 	if pos < 0 {
 		return
 	}
+	key = v.rows[pos].Key
 	v.stopPin()
 	if v.ctl.loaded {
 		v.settled = true
 	}
 	v.stick = false // the jump is not undone by rows growing below
 	v.pagingHeld = true
-	v.list.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
 	v.centreReveal(key)
 	v.clearHighlight()
 	v.highlight = key
@@ -890,28 +883,34 @@ func (v *ChatView) stopReveal() {
 	}
 }
 
+// Stop the scrolled window's deceleration tick before a jump. Otherwise
+// the edge glow can pull the adjustment back to the old end on every frame.
+// Restore kinetic scrolling immediately for the next gesture.
+func (v *ChatView) stopMomentum() {
+	if v.scroll.KineticScrolling() {
+		v.scroll.SetKineticScrolling(false)
+		v.scroll.SetKineticScrolling(true)
+	}
+}
+
 // centreRow scrolls the row of key to the middle of the viewport once it is
 // on screen and measured, else into view.
 func (v *ChatView) centreRow(key string) {
-	pos := slices.IndexFunc(v.rows, func(r view.Row) bool { return r.Key == key })
-	if pos < 0 {
-		return
+	if w := v.bound[key]; w != nil && w.root.Mapped() {
+		if b, ok := w.root.ComputeBounds(v.scroll); ok && b.Height() > 0 {
+			g := v.geom()
+			target := g.value + float64(b.Y()) - (g.page-float64(b.Height()))/2
+			target = max(0, min(target, g.upper-g.page))
+			if math.Abs(target-g.value) > 0.5 {
+				v.stopMomentum()
+				v.adj.SetValue(target)
+			}
+			return
+		}
 	}
-	w := v.bound[key]
-	if w == nil || !w.root.Mapped() {
+	if pos := slices.IndexFunc(v.rows, func(r view.Row) bool { return r.Key == key }); pos >= 0 {
+		v.stopMomentum()
 		v.list.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
-		return
-	}
-	b, ok := w.root.ComputeBounds(v.scroll)
-	if !ok || b.Height() <= 0 {
-		v.list.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
-		return
-	}
-	g := v.geom()
-	target := g.value + float64(b.Y()) - (g.page-float64(b.Height()))/2
-	target = max(0, min(target, g.upper-g.page))
-	if math.Abs(target-g.value) > 0.5 {
-		v.adj.SetValue(target)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -388,4 +389,41 @@ func TestChatViewTypingNearBottom(t *testing.T) {
 	}
 	v.returnToLatest()
 	pumpUntil(t, "typing after returning to latest", ready)
+}
+
+// A swipe past the bottom starts the same GTK deceleration as a wheel
+// overshoot. A quote jump must take over even while the glow is fading.
+func TestChatViewRevealDuringOvershoot(t *testing.T) {
+	v := newPinnedChatView(t)
+	controllers := v.scroll.ObserveControllers()
+	var swipe *gtk.GestureSwipe
+	for i := uint(0); i < controllers.NItems(); i++ {
+		if s, ok := controllers.Item(i).Cast().(*gtk.GestureSwipe); ok {
+			swipe = s
+			break
+		}
+	}
+	if swipe == nil {
+		t.Fatal("missing scrolled window swipe gesture")
+	}
+	swipe.Emit("swipe", 0.0, -2800.0)
+	pumpFor(45 * time.Millisecond)
+	left, bounced := false, false
+	v.adj.ConnectValueChanged(func() {
+		if bottomGap(v) > atBottomPx {
+			left = true
+		} else if left {
+			bounced = true
+		}
+	})
+	key := v.rows[len(v.rows)/2].Key
+	v.reveal(key)
+	pumpUntil(t, "jump to quote", func() bool { return v.revealTick == 0 })
+	pumpFor(300 * time.Millisecond)
+	if !left || bounced || bottomGap(v) <= atBottomPx || v.Highlighted() != key {
+		t.Fatalf("quote jump during overshoot: left=%v bounced=%v gap=%v highlight=%q", left, bounced, bottomGap(v), v.Highlighted())
+	}
+	if !v.scroll.KineticScrolling() {
+		t.Fatal("jump disabled kinetic scrolling")
+	}
 }
