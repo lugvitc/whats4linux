@@ -278,7 +278,7 @@ func TestChatViewTypingSlide(t *testing.T) {
 		v.updateTypingBubble()
 	}
 
-	full := v.scroll.Height()
+	full, page := v.scroll.Height(), v.adj.PageSize()
 	if b, ok := v.input.root.ComputeBounds(v.scroll); !ok || math.Abs(float64(b.Y())-float64(full)) > 0.5 {
 		t.Fatal("the bottom scroll effect should meet the composer")
 	}
@@ -294,7 +294,7 @@ func TestChatViewTypingSlide(t *testing.T) {
 			if h > 0 && v.typingAvatars[0].id == "" && v.typingBubble.ChildRevealed() {
 				t.Fatal("avatar removed before the typing row collapsed")
 			}
-			return v.typingBubble.ChildRevealed() == active && (h > 0) == active && v.scroll.Height()+h == full
+			return v.typingBubble.ChildRevealed() == active && (h > 0) == active && v.scroll.Height() == full && v.adj.PageSize()+float64(h) == page
 		})
 	}
 	if v.typingAvatars[0].id != "" {
@@ -305,7 +305,7 @@ func TestChatViewTypingSlide(t *testing.T) {
 	r := steadyRow(t, v)
 	typing(true)
 	pumpUntil(t, "typing above history", v.typingBubble.ChildRevealed)
-	if !v.typingBubble.HasCSSClass("floating") || v.typingSpace.RevealChild() || v.scroll.Height() != full {
+	if !v.typingBubble.HasCSSClass("floating") || v.list.HasCSSClass("with-typing") || v.scroll.Height() != full {
 		t.Fatal("typing did not float above history")
 	}
 	if b, ok := v.typingBubble.ComputeBounds(v.scroll); !ok || b.Y() >= float32(full) || v.typingBubble.CanTarget() {
@@ -313,8 +313,8 @@ func TestChatViewTypingSlide(t *testing.T) {
 	}
 	notPinned(t, v, r, "typing in history")
 	v.returnToLatest()
-	pumpUntil(t, "typing after returning to latest", v.typingSpace.ChildRevealed)
-	if v.typingBubble.HasCSSClass("floating") || v.scroll.Height() >= full {
+	pumpUntil(t, "typing after returning to latest", func() bool { return v.adj.PageSize() < page })
+	if v.typingBubble.HasCSSClass("floating") || v.scroll.Height() != full {
 		t.Fatal("typing did not make room for the last message")
 	}
 	typing(false)

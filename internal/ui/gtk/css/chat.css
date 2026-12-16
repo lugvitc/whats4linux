@@ -148,7 +148,12 @@ scrolledwindow.chat-scroll > overshoot.bottom {
 
 listview.message-list {
   padding-bottom: 8px;
+  transition: margin-bottom 190ms cubic-bezier(0.25, 0.65, 0.6, 0.85);
 }
+
+/* Reserve the 30px typing pill and its 5px/8px margins inside the list.
+ * The scrolled window itself still meets the composer. */
+listview.message-list.with-typing { margin-bottom: 43px; }
 
 listview.message-list > row {
   padding: 0;
