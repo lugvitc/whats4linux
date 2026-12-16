@@ -145,3 +145,16 @@ func TestHistoryStatusV3NoClient(t *testing.T) {
 		t.Fatalf("imported %d without a client", n)
 	}
 }
+
+func TestHistoryStatusAlreadyViewed(t *testing.T) {
+	b, _ := newPairedFake(t)
+	b.now = func() time.Time { return t0.Add(time.Hour) }
+	m := statusV3("seen", dm, false, t0, text("linked"))
+	b.importStatusV3([]*waWeb.WebMessageInfo{m})
+	m.StatusAlreadyViewed = proto.Bool(true)
+	b.importStatusV3([]*waWeb.WebMessageInfo{m, statusV3("new", dm, false, t0.Add(time.Minute), text("fresh"))})
+	gs, err := b.StatusUpdates(context.Background())
+	if err != nil || len(gs) != 1 || !slices.Equal(gs[0].Viewed, []string{"seen"}) {
+		t.Fatalf("synced views %v, err %v", gs, err)
+	}
+}

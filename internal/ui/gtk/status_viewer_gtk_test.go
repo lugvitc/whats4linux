@@ -673,3 +673,22 @@ func TestStatusViewerSeenVideo(t *testing.T) {
 	waitCalls(t, st, sender+"/v1")
 	v.close()
 }
+
+func TestStatusViewerResumesAtFirstUnseen(t *testing.T) {
+	testUI(t)
+	h, _ := loneHost(newSidebarBackend())
+	now := time.Now()
+	g := storyGroup(stMsgAt("1", "s", now), stMsgAt("2", "s", now), stMsgAt("3", "s", now))
+	g.Viewed = []string{"1"}
+	statusViewedOf(h).ids["2"] = true
+	v := openStoryViewer(h, g)
+	if v.current().ID != "3" {
+		t.Fatal("replayed an already viewed update")
+	}
+	v.close()
+	v = openStoryViewer(h, g)
+	defer v.close()
+	if v.current().ID != "1" {
+		t.Fatal("fully viewed group should replay from the start")
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/cairo"
@@ -356,7 +357,7 @@ func (t *statusTab) newRow(g model.StatusGroup, seen bool) (*gtk.ListBoxRow, *gt
 	canvas.SetContentWidth(statusRingSize)
 	canvas.SetContentHeight(statusRingSize)
 	canvas.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
-		statusRingDraw(cr, w, h, len(g.Updates), ring.Color())
+		statusRingDraw(cr, w, h, g, statusViewedOf(t.h).ids, ring.Color())
 	})
 	layer := gtk.NewOverlay()
 	layer.SetChild(canvas)
@@ -388,19 +389,24 @@ func (t *statusTab) newRow(g model.StatusGroup, seen bool) (*gtk.ListBoxRow, *gt
 	return row, ring, canvas
 }
 
-func statusRingDraw(cr *cairo.Context, w, h, n int, color *gdk.RGBA) {
+func statusRingDraw(cr *cairo.Context, w, h int, g model.StatusGroup, viewed map[string]bool, color *gdk.RGBA) {
+	n := len(g.Updates)
 	if n < 1 {
 		return
 	}
-	cr.SetSourceRGBA(float64(color.Red()), float64(color.Green()), float64(color.Blue()), float64(color.Alpha()))
-	cr.SetLineWidth(2.5)
+	cr.SetLineWidth(2)
 	radius := math.Min(float64(w), float64(h))/2 - 1.5
 	step := 2 * math.Pi / float64(n)
 	gap := 0.0
 	if n > 1 {
 		gap = math.Min(0.13, step/4)
 	}
-	for i := 0; i < n; i++ {
+	for i, m := range g.Updates {
+		if viewed[m.ID] || slices.Contains(g.Viewed, m.ID) {
+			cr.SetSourceRGBA(.51, .55, .56, .48)
+		} else {
+			cr.SetSourceRGBA(float64(color.Red()), float64(color.Green()), float64(color.Blue()), float64(color.Alpha()))
+		}
 		start := -math.Pi/2 + float64(i)*step + gap/2
 		cr.Arc(float64(w)/2, float64(h)/2, radius, start, start+step-gap)
 		cr.Stroke()

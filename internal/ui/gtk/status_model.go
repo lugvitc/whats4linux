@@ -123,19 +123,19 @@ func mergeStatusEvent(gs []model.StatusGroup, m model.Message, name string, now 
 	return out
 }
 
-// statusAllViewed reports whether every update of g was viewed: listed
-// in g.Viewed (the backend's record) or in viewed (this UI session's).
-// A group without updates is not.
-func statusAllViewed(g model.StatusGroup, viewed map[string]bool) bool {
-	if len(g.Updates) == 0 {
-		return false
-	}
-	for _, u := range g.Updates {
-		if !viewed[u.ID] && !slices.Contains(g.Viewed, u.ID) {
-			return false
+// firstUnseenStatus combines the linked-device and local view records.
+// It returns -1 when there is nothing left to view.
+func firstUnseenStatus(g model.StatusGroup, viewed map[string]bool) int {
+	for i, m := range g.Updates {
+		if !viewed[m.ID] && !slices.Contains(g.Viewed, m.ID) {
+			return i
 		}
 	}
-	return true
+	return -1
+}
+
+func statusAllViewed(g model.StatusGroup, viewed map[string]bool) bool {
+	return len(g.Updates) > 0 && firstUnseenStatus(g, viewed) < 0
 }
 
 // statusDisplayOrder keeps each section in newest-first order.

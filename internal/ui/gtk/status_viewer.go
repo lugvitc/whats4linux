@@ -115,13 +115,16 @@ func storyViewerOf(h *Host) *storyViewer {
 	return hostExt(h, "m5.status.viewer", func() *storyViewerHolder { return &storyViewerHolder{} }).v
 }
 
-// openStoryViewer shows g's updates from the first one as a full page.
+// openStoryViewer shows g's updates from the first unseen one, or replays a viewed group.
 // An empty group opens nothing.
 func openStoryViewer(h *Host, g model.StatusGroup) *storyViewer {
 	if len(g.Updates) == 0 {
 		return nil
 	}
 	v := newStoryViewer(h, g)
+	for i := firstUnseenStatus(g, statusViewedOf(h).ids); i > 0; i-- {
+		v.p.Next()
+	}
 	if win := h.Window(); win != nil {
 		if f := win.Focus(); f != nil {
 			v.prevFocus = gtk.BaseWidget(f)

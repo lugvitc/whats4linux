@@ -232,12 +232,18 @@ func statusHistorySenders(b *Backend, s *session, conv *waHistorySync.Conversati
 	}
 	now := b.now()
 	cutoff := now.Add(-statusWindow)
+	var viewed []string
 	for _, hm := range conv.GetMessages() {
 		web := hm.GetMessage()
 		k := web.GetKey()
 		ts := int64(web.GetMessageTimestamp())
 		if k == nil || k.GetFromMe() || k.GetID() == "" || ts <= 0 || !time.Unix(ts, 0).After(cutoff) {
 			continue
+		}
+		// A linked phone can sync a view long after we have stored the
+		// sender. Import it independently of sender deduplication.
+		if web.GetStatusAlreadyViewed() {
+			viewed = append(viewed, k.GetID())
 		}
 		raw := k.GetParticipant()
 		if raw == "" {
@@ -251,6 +257,9 @@ func statusHistorySenders(b *Backend, s *session, conv *waHistorySync.Conversati
 			continue
 		}
 		b.recordStatusSender(s.store, k.GetID(), p, now)
+	}
+	if len(viewed) > 0 && s == b.cur() {
+		b.statusReadElsewhere(viewed)
 	}
 	b.pruneStatusMeta(s, now)
 }
