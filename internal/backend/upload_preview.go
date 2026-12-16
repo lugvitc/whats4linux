@@ -6,11 +6,11 @@ import (
 	"image"
 	"image/jpeg"
 	"io"
-	"os/exec"
 	"strconv"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/imaging"
+	"github.com/lugvitc/whats4linux/internal/misc"
 )
 
 type cancelReader struct {
@@ -78,7 +78,7 @@ func (p *preparedUpload) framePreview(ctx context.Context, format string) []byte
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-loglevel", "error",
+	cmd := misc.FFmpegCommand(ctx, "-nostdin", "-loglevel", "error",
 		"-threads", "1", "-max_pixels", strconv.Itoa(maxUploadImagePixels),
 		"-protocol_whitelist", "fd", "-f", format, "-fd", "0", "-i", "fd:",
 		"-map", "0:v:0", "-frames:v", "1", "-an", "-filter_threads", "1", "-vf", "scale=320:320:force_original_aspect_ratio=decrease",

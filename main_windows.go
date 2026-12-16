@@ -18,6 +18,8 @@ func init() {
 	if _, err := os.Stat(filepath.Join(schemas, "gschemas.compiled")); err != nil {
 		return // developer build using the installed GTK runtime
 	}
+	// FFmpeg and the GStreamer plugin scanner also need the bundled DLLs.
+	os.Setenv("PATH", filepath.Dir(exe)+";"+os.Getenv("PATH"))
 	os.Setenv("XDG_DATA_DIRS", share)
 	os.Setenv("GSETTINGS_SCHEMA_DIR", schemas)
 }

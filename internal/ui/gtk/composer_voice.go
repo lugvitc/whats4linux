@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/gen2brain/malgo"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/misc"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -98,7 +98,7 @@ func captureVoice(ctx context.Context, finish <-chan struct{}, frames <-chan []b
 	}
 	args := append([]string{"-hide_banner", "-loglevel", "error", "-y"}, input...)
 	args = append(args, "-vn", "-ac", "1", "-ar", "48000", "-c:a", "libopus", "-b:a", "32k", "-application", "voip", "-f", "ogg", path)
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	cmd := misc.FFmpegCommand(ctx, args...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return stagedItem{}, err

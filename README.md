@@ -96,7 +96,7 @@ The Windows executable is unsigned and the macOS bundle is ad-hoc signed
 without notarization. You can also build locally using the steps below.
 
 - **Windows x64** — Extract the entire archive into a folder and run
-  `bin/Whats4Linux.exe`. Keep `bin`, `lib` and `share` together. GTK is included.
+  `bin/Whats4Linux.exe`. Keep `bin`, `lib` and `share` together. GTK and FFmpeg are included.
 - **macOS on Apple Silicon** — Install the runtime using
   `brew install gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme`
   with Homebrew under `/opt/homebrew`. Extract the workflow archive, then
@@ -108,8 +108,7 @@ under `%APPDATA%\whats4linux` on Windows and
 `~/Library/Application Support/whats4linux` on macOS.
 The Linux tray helper and start-at-login option are unavailable in these
 builds. Media playback depends on GTK's installed media backend and codecs.
-For voice notes install FFmpeg with libopus on your PATH. On macOS use
-`brew install ffmpeg`. Allow microphone access for recording and calls.
+Voice notes require FFmpeg with libopus. On macOS use `brew install ffmpeg`. Allow microphone access for recording and calls.
 
 #### Building on Windows
 
@@ -118,7 +117,7 @@ In the MSYS2 **UCRT64** shell, from the repository root, run
 
 ```bash
 export PATH="$PATH:/c/Program Files/Go/bin"
-pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,pkgconf,gtk4,gobject-introspection,libjpeg-turbo,adwaita-icon-theme}
+pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,pkgconf,gtk4,gobject-introspection,libjpeg-turbo,adwaita-icon-theme,gst-plugins-good,gst-libav,ffmpeg}
 ./scripts/build.sh
 ./build/bin/Whats4Linux/bin/Whats4Linux.exe --fake default
 ```

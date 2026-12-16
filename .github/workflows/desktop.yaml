@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   pull_request:
   push:
-    branches: [master, desktop-ports]
+    branches: [master]
 
 permissions:
   contents: read
@@ -32,17 +32,26 @@ jobs:
             mingw-w64-ucrt-x86_64-gobject-introspection
             mingw-w64-ucrt-x86_64-libjpeg-turbo
             mingw-w64-ucrt-x86_64-adwaita-icon-theme
+            mingw-w64-ucrt-x86_64-gst-plugins-good
+            mingw-w64-ucrt-x86_64-gst-libav
+            mingw-w64-ucrt-x86_64-ffmpeg
       - name: Build portable app
         shell: msys2 {0}
         run: |
           set -eu
           ./scripts/build.sh
+      - name: Test native file access, imaging and storage
+        shell: msys2 {0}
+        run: |
+          set -eu
           export CGO_ENABLED=1 CC=gcc
           go test ./internal/imaging ./internal/fileopen
           go test ./internal/store -run "^TestOpen(PragmasAndSchema|TwiceIsIdempotent)$"
       - name: Launch outside MSYS2
         shell: pwsh
         run: |
+          & ./build/bin/Whats4Linux/bin/ffmpeg.exe -version
+          if ($LASTEXITCODE -ne 0) { throw "Bundled FFmpeg failed to start" }
           $exe = Resolve-Path build/bin/Whats4Linux/bin/Whats4Linux.exe
           Set-Location $env:RUNNER_TEMP
           $app = Start-Process -FilePath $exe -ArgumentList '--fake','default','--screenshot','smoke.png','--select','alice@s.whatsapp.net' -PassThru

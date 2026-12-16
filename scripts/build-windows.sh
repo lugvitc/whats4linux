@@ -16,6 +16,9 @@ root="$stage/Whats4Linux"
 mkdir -p "$root/bin"
 go build -ldflags '-H windowsgui -X main.buildType=windows' -o "$root/bin/Whats4Linux.exe" "$@" .
 cp LICENSE "$root/"
+if [[ -f "$MINGW_PREFIX/bin/ffmpeg.exe" ]]; then
+    cp "$MINGW_PREFIX/bin/ffmpeg.exe" "$root/bin/"
+fi
 
 # Keep the normal GTK prefix layout relative to bin/. These modules are
 # discovered at runtime and do not appear in the executable's import table.
