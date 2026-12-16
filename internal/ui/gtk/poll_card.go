@@ -31,6 +31,9 @@ const (
 // iconPollCheck is the multi-choice check mark (Material "check"; React
 // draws the same tick as a stroked "M20 6 9 17l-5-5").
 var iconPollCheck = iconDef{24, "M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"}
+var iconPollMulti = iconDef{24, "M7.88 6.11a5.9 5.9 0 0 1 3.17.93A7.07 7.07 0 0 0 9.1 11l-2.05 2.05-1.26-1.25a.6.6 0 0 0-.85.85l1.68 1.68a.6.6 0 0 0 .85 0l1.6-1.6a7.01 7.01 0 0 0 1.98 4.23A5.89 5.89 0 1 1 7.87 6.11ZM16.12 6.11a5.89 5.89 0 1 1 0 11.78 5.89 5.89 0 0 1 0-11.78Zm2.92 4.03a.6.6 0 0 0-.85 0l-2.9 2.9-1.26-1.25a.6.6 0 0 0-.84.85l1.68 1.68a.6.6 0 0 0 .84 0l3.33-3.33a.6.6 0 0 0 0-.85Z"}
+var iconPollHidden = iconDef{24, "m19.8 22.6-4.2-4.15A12 12 0 0 1 12 19c-2.52 0-4.76-.7-6.72-2.09A11.9 11.9 0 0 1 1 11.5 11.85 11.85 0 0 1 4.15 7L1.4 4.2l1.4-1.4 18.4 18.4-1.4 1.4ZM12 16a4.9 4.9 0 0 0 1.03-.13l-5.4-5.4a3.25 3.25 0 0 0-.13 1.03c0 1.25.44 2.31 1.31 3.19A4.34 4.34 0 0 0 12 16Zm7.3.45-3.18-3.15a4.2 4.2 0 0 0 .38-1.8c0-1.25-.44-2.31-1.31-3.19a4.34 4.34 0 0 0-4.13-1.21c-.29.07-.58.17-.86.3L7.65 4.85A11.08 11.08 0 0 1 12 4c2.52 0 4.76.7 6.73 2.09A11.9 11.9 0 0 1 23 11.5a11.7 11.7 0 0 1-3.7 4.95Zm-4.63-4.6-3-3c.47-.08.9-.05 1.3.11a2.84 2.84 0 0 1 1.62 1.73c.12.39.15.78.09 1.16Z"}
+var iconPollSchedule = iconDef{24, "M13 11.6V8c0-.28-.1-.52-.29-.71A.97.97 0 0 0 12 7c-.28 0-.52.1-.71.29A.94.94 0 0 0 11 8v3.97a1.03 1.03 0 0 0 .3.73l3.3 3.3c.18.18.42.27.7.27.28 0 .52-.09.7-.27a.95.95 0 0 0 .27-.7.96.96 0 0 0-.27-.7l-3-3ZM12 22a10.1 10.1 0 0 1-9.21-6.1A9.74 9.74 0 0 1 2 12a10.1 10.1 0 0 1 6.1-9.21A9.74 9.74 0 0 1 12 2a10.1 10.1 0 0 1 9.21 6.1c.53 1.22.79 2.52.79 3.9s-.26 2.68-.79 3.9a10.1 10.1 0 0 1-5.31 5.31A9.74 9.74 0 0 1 12 22Z"}
 
 // pollState is the per-account poll UI state (Host.Ext "m6.poll"): votes
 // in flight and their errors live here, keyed by message, so a rebind or
@@ -66,20 +69,25 @@ func pollKey(chatID, msgID string) string { return chatID + "\x00" + msgID }
 
 // pollPart is the poll bubble part of one timeline row.
 type pollPart struct {
-	h        *Host
-	root     *gtk.Box
-	question *gtk.Label
-	subtitle *gtk.Label
-	options  *gtk.Box
-	moreOpts *gtk.Label // "N more options" beyond pollMaxShownOptions
-	rows     []*pollOptionRow
-	errLabel *gtk.Label
-	viewBtn  *gtk.Button
+	h                      *Host
+	root                   *gtk.Box
+	question               *gtk.Label
+	subtitle               *gtk.Label
+	multiIcon, hiddenIcon  *gtk.DrawingArea
+	hiddenLabel, separator *gtk.Label
+	endRow                 *gtk.Box
+	endLabel               *gtk.Label
+	options                *gtk.Box
+	moreOpts               *gtk.Label // "N more options" beyond pollMaxShownOptions
+	rows                   []*pollOptionRow
+	errLabel               *gtk.Label
+	viewBtn                *gtk.Button
 
-	bound bool
-	chat  model.Chat
-	msg   model.Message
-	shown []int // selection on screen
+	bound     bool
+	chat      model.Chat
+	msg       model.Message
+	shown     []int // selection on screen
+	cancelEnd func()
 }
 
 // pollOptionRow is one option button of a card.
@@ -105,8 +113,24 @@ func newPollPart(h *Host) BubblePart {
 	p.question.SetWrapMode(pango.WrapWordChar)
 
 	p.subtitle = gtk.NewLabel("")
-	p.subtitle.AddCSSClass("poll-subtitle")
 	p.subtitle.SetXAlign(0)
+	p.multiIcon = newIcon(iconPollMulti, 20, "poll-subtitle-icon")
+	p.hiddenIcon = newIcon(iconPollHidden, 12, "poll-subtitle-icon")
+	p.hiddenLabel = gtk.NewLabel(i18n.T("Names hidden"))
+	p.separator = gtk.NewLabel("·")
+	subtitleRow := gtk.NewBox(gtk.OrientationHorizontal, 4)
+	subtitleRow.AddCSSClass("poll-subtitle")
+	subtitleRow.Append(p.multiIcon)
+	subtitleRow.Append(p.subtitle)
+	subtitleRow.Append(p.separator)
+	subtitleRow.Append(p.hiddenIcon)
+	subtitleRow.Append(p.hiddenLabel)
+	p.endLabel = gtk.NewLabel("")
+	p.endLabel.SetXAlign(0)
+	p.endRow = gtk.NewBox(gtk.OrientationHorizontal, 4)
+	p.endRow.AddCSSClass("poll-end-status")
+	p.endRow.Append(newIcon(iconPollSchedule, 12, "poll-end-icon"))
+	p.endRow.Append(p.endLabel)
 
 	p.options = gtk.NewBox(gtk.OrientationVertical, 6)
 	p.options.AddCSSClass("poll-options")
@@ -130,7 +154,8 @@ func newPollPart(h *Host) BubblePart {
 	p.root.AddCSSClass("poll-card")
 	p.root.SetSizeRequest(240, -1)
 	p.root.Append(p.question)
-	p.root.Append(p.subtitle)
+	p.root.Append(subtitleRow)
+	p.root.Append(p.endRow)
 	p.root.Append(p.options)
 	p.moreOpts = gtk.NewLabel("")
 	p.moreOpts.AddCSSClass("poll-more-options")
@@ -162,6 +187,10 @@ func (p *pollPart) Bind(b BubbleBinding) bool {
 // Unbind drops the message (row recycled or message changed). Votes in
 // flight stay in the per-account state.
 func (p *pollPart) Unbind() {
+	if p.cancelEnd != nil {
+		p.cancelEnd()
+		p.cancelEnd = nil
+	}
 	if p.h != nil && p.bound {
 		delete(pollStateOf(p.h).parts, p)
 	}
@@ -199,7 +228,28 @@ func (p *pollPart) render() {
 	multi := poll.SelectableCount != 1
 
 	p.question.SetText(poll.Question)
-	p.subtitle.SetText(view.PollSubtitle(poll.SelectableCount))
+	subtitle := view.PollSubtitle(poll.SelectableCount)
+	p.subtitle.SetText(subtitle)
+	p.multiIcon.SetVisible(multi)
+	p.separator.SetVisible(poll.HideVoterNames)
+	p.hiddenIcon.SetVisible(poll.HideVoterNames)
+	p.hiddenLabel.SetVisible(poll.HideVoterNames)
+	if p.cancelEnd != nil {
+		p.cancelEnd()
+		p.cancelEnd = nil
+	}
+	now := time.Now()
+	p.endRow.SetVisible(!poll.EndTime.IsZero())
+	if !poll.EndTime.IsZero() {
+		p.endLabel.SetText(pollEndStatus(poll.EndTime, now))
+		if remaining := poll.EndTime.Sub(now); remaining > 0 {
+			wait := min(remaining, 24*time.Hour)
+			if remaining > time.Hour {
+				wait = min(remaining-time.Hour, 24*time.Hour)
+			}
+			p.cancelEnd = afterMain(wait, p.render)
+		}
+	}
 	shown := min(len(poll.Options), pollMaxShownOptions) // a remote poll may have more than WhatsApp allows
 	for len(p.rows) < shown {
 		p.rows = append(p.rows, p.newOptionRow(len(p.rows)))
@@ -210,7 +260,7 @@ func (p *pollPart) render() {
 			continue
 		}
 		p.renderOption(r, poll.Options[i], slices.Contains(sel, i), multi, tally, i)
-		r.btn.SetSensitive(!sending)
+		r.btn.SetSensitive(!sending && (poll.EndTime.IsZero() || poll.EndTime.After(time.Now())))
 	}
 	more := len(poll.Options) - shown
 	p.moreOpts.SetText(fmt.Sprintf(i18n.N("%d more option", "%d more options", more), more))
@@ -228,6 +278,17 @@ func (p *pollPart) render() {
 	}
 }
 
+func pollEndStatus(end, now time.Time) string {
+	remaining := end.Sub(now)
+	if remaining <= 0 {
+		return i18n.T("Poll ended")
+	}
+	if remaining <= time.Hour {
+		return i18n.T("Ends in less than 1h")
+	}
+	return i18n.T("Ends on ") + end.Local().Format("2 Jan 2006, 15:04")
+}
+
 func (p *pollPart) renderOption(r *pollOptionRow, text string, checked, multi bool, tally view.PollTally, i int) {
 	r.label.SetText(text)
 	setClass(gtk.BaseWidget(r.btn), "selected", checked)
@@ -238,7 +299,7 @@ func (p *pollPart) renderOption(r *pollOptionRow, text string, checked, multi bo
 
 	results := tally.Total > 0
 	voters := tally.Voters[i]
-	if !results {
+	if !results || p.msg.Poll.HideVoterNames {
 		voters = nil
 	}
 	shown := min(len(voters), pollMaxVoterAvatars)
@@ -334,6 +395,9 @@ func (p *pollPart) newOptionRow(i int) *pollOptionRow {
 // this poll is in flight or when the selection limit is reached.
 func (p *pollPart) click(i int) {
 	if !p.bound || p.msg.Poll == nil || i >= len(p.msg.Poll.Options) {
+		return
+	}
+	if !p.msg.Poll.EndTime.IsZero() && !p.msg.Poll.EndTime.After(time.Now()) {
 		return
 	}
 	st := pollStateOf(p.h)

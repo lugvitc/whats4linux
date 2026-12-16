@@ -19,6 +19,7 @@
   color: @secondary;
   margin-bottom: 6px;
 }
+.poll-end-status { color: @destructive; font-size: 12px; margin-bottom: 6px; }
 
 .dark .poll-subtitle {
   color: @secondary_dark;

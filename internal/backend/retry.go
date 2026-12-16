@@ -46,6 +46,15 @@ func (b *Backend) RetryMessage(ctx context.Context, chatID, id string) error {
 			return err
 		}
 		msg = client.BuildPollCreation(p.Name, p.Options, p.SelectableCount)
+		if p.HideVoterNames || !p.EndTime.IsZero() {
+			msg.PollCreationMessageV6 = msg.PollCreationMessage
+			msg.PollCreationMessage = nil
+			msg.PollCreationMessageV6.HideParticipantName = &p.HideVoterNames
+			if !p.EndTime.IsZero() {
+				end := p.EndTime.UnixMilli()
+				msg.PollCreationMessageV6.EndTime = &end
+			}
+		}
 	case model.KindContact:
 		name, phone, found := strings.Cut(m.Text, "\n")
 		if !found {

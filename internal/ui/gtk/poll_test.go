@@ -6,12 +6,34 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
+
+func TestPollEndStatus(t *testing.T) {
+	now := time.Date(2026, 12, 16, 14, 0, 0, 0, time.Local)
+	if got := pollEndStatus(now.Add(30*time.Minute), now); got != "Ends in less than 1h" {
+		t.Fatal(got)
+	}
+	if got := pollEndStatus(now, now); got != "Poll ended" {
+		t.Fatal(got)
+	}
+	if got := pollEndStatus(now.Add(2*time.Hour), now); got != "Ends on 16 Dec 2026, 16:00" {
+		t.Fatal(got)
+	}
+}
+
+func TestPollStatusIconsParse(t *testing.T) {
+	for _, icon := range []iconDef{iconPollMulti, iconPollHidden, iconPollSchedule} {
+		if _, err := parseSVGPath(icon.d); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 // pollTestBackend is a stub backend with optional poll and group
 // capabilities for the pure poll tests.

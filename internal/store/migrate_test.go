@@ -75,6 +75,40 @@ func userVersion(t *testing.T, db *sql.DB) int {
 	return v
 }
 
+func TestUpgradePollColumnsAlreadyPresent(t *testing.T) {
+	for _, setup := range []string{
+		"PRAGMA user_version = 11",
+		"ALTER TABLE polls DROP COLUMN end_time; PRAGMA user_version = 11",
+		// The released v12 has status tables, the early poll v12 has poll columns.
+		"ALTER TABLE polls DROP COLUMN hide_voter_names; ALTER TABLE polls DROP COLUMN end_time; PRAGMA user_version = 12",
+		"DROP TABLE status_styles; DROP TABLE status_hidden; PRAGMA user_version = 12",
+	} {
+		path := filepath.Join(t.TempDir(), "poll.db")
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		raw := openRaw(t, path)
+		if _, err := raw.Exec(setup); err != nil {
+			t.Fatal(err)
+		}
+		raw.Close()
+		s, err = Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		polls := columns(t, s.db, "polls")
+		if userVersion(t, s.db) != schemaVersion || polls["end_time"] == "" || polls["hide_voter_names"] == "" ||
+			columns(t, s.db, "status_styles")["status_id"] == "" || columns(t, s.db, "status_hidden")["jid"] == "" {
+			t.Fatalf("incomplete migration after %s", setup)
+		}
+		s.Close()
+	}
+}
+
 // checkV3 asserts the approved v2..v7 additions exist on db.
 func checkV3(t *testing.T, db *sql.DB) {
 	t.Helper()

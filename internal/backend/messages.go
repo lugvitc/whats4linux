@@ -129,6 +129,8 @@ type Outgoing struct {
 	Mentions        []string // mentioned JIDs ("@<number>" in Text)
 	PollOptions     []string // OutPoll
 	SelectableCount int      // OutPoll: 1 = single choice, 0 = any number
+	HideVoterNames  bool
+	EndTime         time.Time
 }
 
 // SendText sends WhatsApp markup as a text message ("@<number>" tokens
@@ -409,7 +411,16 @@ func (b *Backend) buildOutgoing(ctx context.Context, client waClient, out Outgoi
 		if name == "" || len(opts) < 2 {
 			return nil, nil, errors.New("backend: a poll needs a question and at least two options")
 		}
-		return client.BuildPollCreation(name, opts, out.SelectableCount), nil, nil
+		msg := client.BuildPollCreation(name, opts, out.SelectableCount)
+		if out.HideVoterNames || !out.EndTime.IsZero() {
+			msg.PollCreationMessageV6 = msg.PollCreationMessage
+			msg.PollCreationMessage = nil
+			msg.PollCreationMessageV6.HideParticipantName = proto.Bool(out.HideVoterNames)
+			if !out.EndTime.IsZero() {
+				msg.PollCreationMessageV6.EndTime = proto.Int64(out.EndTime.UnixMilli())
+			}
+		}
+		return msg, nil, nil
 	case OutImage, OutVideo, OutAudio, OutDocument, OutSticker:
 		return b.buildMedia(ctx, client, out, ci)
 	}

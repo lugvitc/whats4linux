@@ -23,7 +23,7 @@ func (b *Backend) SendPoll(ctx context.Context, chatID string, p model.NewPoll) 
 	if err := p.Validate(); err != nil {
 		return model.Message{}, err
 	}
-	poll := &model.Poll{Question: p.Question, Options: slices.Clone(p.Options), SelectableCount: p.SelectableCount}
+	poll := &model.Poll{Question: p.Question, Options: slices.Clone(p.Options), SelectableCount: p.SelectableCount, HideVoterNames: p.HideVoterNames, EndTime: p.EndTime}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.netLocked(); err != nil {
@@ -74,7 +74,7 @@ func (b *Backend) SendPollVote(ctx context.Context, chatID, pollID string, selec
 	}
 	vote := model.PollVote{VoterID: selfJID, Options: slices.Clone(selected), At: b.opts.Now(), FromMe: true}
 	votes := slices.DeleteFunc(slices.Clone(old.Votes), func(v model.PollVote) bool { return v.VoterID == selfJID })
-	m.Poll = &model.Poll{Question: old.Question, Options: old.Options, SelectableCount: old.SelectableCount, Votes: append(votes, vote)}
+	m.Poll = &model.Poll{Question: old.Question, Options: old.Options, SelectableCount: old.SelectableCount, HideVoterNames: old.HideVoterNames, EndTime: old.EndTime, Votes: append(votes, vote)}
 	cp := *m
 	b.emitLocked(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{pollID}, Message: &cp})
 	return nil
@@ -106,7 +106,7 @@ func (b *Backend) PollDetails(ctx context.Context, chatID, pollID string) (model
 // follows: fewer than 2 options left, duplicates or a SelectableCount above
 // what is left are invalid).
 func pollTrimmed(p model.NewPoll) model.NewPoll {
-	out := model.NewPoll{Question: strings.TrimSpace(p.Question), SelectableCount: p.SelectableCount}
+	out := model.NewPoll{Question: strings.TrimSpace(p.Question), SelectableCount: p.SelectableCount, HideVoterNames: p.HideVoterNames, EndTime: p.EndTime}
 	if p.Options != nil {
 		out.Options = make([]string, 0, len(p.Options))
 		for _, o := range p.Options {

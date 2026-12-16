@@ -370,7 +370,10 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 		for _, o := range poll.GetOptions() {
 			opts = append(opts, validUTF8(o.GetOptionName()))
 		}
-		c.poll = &store.Poll{Name: m.Text, Options: opts, SelectableCount: int(poll.GetSelectableOptionsCount())}
+		c.poll = &store.Poll{Name: m.Text, Options: opts, SelectableCount: int(poll.GetSelectableOptionsCount()), HideVoterNames: poll.GetHideParticipantName()}
+		if poll.GetEndTime() > 0 {
+			c.poll.EndTime = time.UnixMilli(poll.GetEndTime())
+		}
 	default:
 		if cc, ok := businessCard(msg); ok {
 			fillCard(c, cc, canon)

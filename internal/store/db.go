@@ -185,7 +185,29 @@ func migrate(tx *sql.Tx, from, to int) error {
 			}
 		}
 	}
+	// Early poll builds also used version 12. Replay the idempotent
+	// status migration for those databases before completing the polls.
+	if from == 12 && to >= 13 {
+		from = 11
+	}
 	for v := from; v < to; v++ {
+		if v == 12 {
+			for _, col := range []struct{ name, ddl string }{
+				{"hide_voter_names", addPollHideNames},
+				{"end_time", addPollEndTime},
+			} {
+				var n int
+				if err := tx.QueryRow(`SELECT count(*) FROM pragma_table_info('polls') WHERE name = ?`, col.name).Scan(&n); err != nil {
+					return fmt.Errorf("migrate to version 13: %w", err)
+				}
+				if n == 0 {
+					if _, err := tx.Exec(col.ddl); err != nil {
+						return fmt.Errorf("migrate to version 13: %w", err)
+					}
+				}
+			}
+			continue
+		}
 		if _, err := tx.Exec(migrations[v-1]); err != nil {
 			return fmt.Errorf("migrate to version %d: %w", v+1, err)
 		}

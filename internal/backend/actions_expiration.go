@@ -67,6 +67,8 @@ func ensureContextInfo(msg *waE2E.Message) *waE2E.ContextInfo {
 		c, set = msg.PollCreationMessageV2, func(ci *waE2E.ContextInfo) { msg.PollCreationMessageV2.ContextInfo = ci }
 	case msg.PollCreationMessageV3 != nil:
 		c, set = msg.PollCreationMessageV3, func(ci *waE2E.ContextInfo) { msg.PollCreationMessageV3.ContextInfo = ci }
+	case msg.PollCreationMessageV6 != nil:
+		c, set = msg.PollCreationMessageV6, func(ci *waE2E.ContextInfo) { msg.PollCreationMessageV6.ContextInfo = ci }
 	default:
 		return nil
 	}
