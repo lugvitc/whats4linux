@@ -13,7 +13,7 @@ import (
 // filled white up to the current progress).
 
 const (
-	storyBarHeight = 2
+	storyBarHeight = 4
 	storyBarGap    = 4
 	storyBarTrack  = 0.3 // track alpha (bg-white/30)
 )

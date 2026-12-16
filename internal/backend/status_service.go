@@ -47,22 +47,9 @@ func (b *Backend) StatusUpdates(ctx context.Context) ([]model.StatusGroup, error
 	defer done()
 	now := b.now()
 	cutoff := now.Add(-statusWindow)
-	var all []model.Message
-	var before *model.Cursor
-	for range statusMaxPages {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		page, err := b.st().Messages(model.StatusBroadcastJID, statusPage, before)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, page...)
-		if len(page) < statusPage || !page[0].At.After(cutoff) {
-			break
-		}
-		c := model.CursorOf(page[0]) // pages are oldest first
-		before = &c
+	all, err := b.statusMessages(ctx, cutoff)
+	if err != nil {
+		return nil, err
 	}
 	visible := all[:0:0]
 	blocks := blocksOf(b.cur())
@@ -262,4 +249,25 @@ func statusHistorySenders(b *Backend, s *session, conv *waHistorySync.Conversati
 		b.statusReadElsewhere(viewed)
 	}
 	b.pruneStatusMeta(s, now)
+}
+
+func (b *Backend) statusMessages(ctx context.Context, cutoff time.Time) ([]model.Message, error) {
+	var all []model.Message
+	var before *model.Cursor
+	for range statusMaxPages {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		page, err := b.st().Messages(model.StatusBroadcastJID, statusPage, before)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		if len(page) < statusPage || !page[0].At.After(cutoff) {
+			break
+		}
+		c := model.CursorOf(page[0]) // pages are oldest first
+		before = &c
+	}
+	return all, nil
 }

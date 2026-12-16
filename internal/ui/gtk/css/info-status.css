@@ -1,8 +1,3 @@
-/* Status tab and story viewer (M5 U4). Source: React Status.tsx
- * (StatusList: p-3 gap-3 rows, h-12 w-12 border-2 border-green-500 ring,
- * text-xs text-gray-500 count, p-6 text-sm empty/loading line;
- * StoryViewer: fixed inset-0 bg-black, h-0.5 bars, text-2xl white text,
- * bottom-6 caption). */
 
 .status-state {
   padding: 24px;
@@ -62,59 +57,46 @@ list.status-list > row.status-heading:hover,
 
 .dark .status-time { color: @secondary_dark; }
 
-/* ---------- story viewer ---------- */
-
-.story-viewer,
-.dark .story-viewer {
-  background-color: #000000;
-  color: #ffffff;
+/* The player always uses a dark surround, including in light theme. */
+.story-viewer, .dark .story-viewer { background: #242626; color: white; }
+.story-card { background: #202020; border-radius: 8px; }
+.story-top { background: linear-gradient(to bottom,rgba(0,0,0,.65),transparent); }
+.story-bars { margin: 8px 10px 0; }
+.story-header { padding: 12px 8px 4px; }
+.story-name { font-size: 16px; color: white; }
+.story-age { font-size: 14px; color: white; }
+.story-viewer button.story-control, .story-viewer .story-control > button,
+.story-editor button.story-control, .story-editor .story-control > button {
+  background: none; box-shadow: none; border: none; border-radius: 50%;
+  padding: 0; min-height: 40px; min-width: 40px; color: white;
 }
-
-.story-bars {
-  margin: 8px 8px 0 8px;
+.story-viewer button.story-control:hover, .story-viewer .story-control > button:hover,
+.story-editor button.story-control:hover, .story-editor .story-control > button:hover {
+  background: rgba(255,255,255,.12);
 }
-
-.story-header {
-  padding: 8px 16px;
+.story-viewer button.story-close { margin: 8px 16px; }
+.story-viewer button.story-nav { margin: 0 42px; background: rgba(0,0,0,.56); box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+.story-viewer button.story-nav:hover { background: rgba(0,0,0,.8); }
+.story-text { padding: 0 26px; font-size: 28px; color: white; }
+.story-notice { font-size: 15px; color: rgba(255,255,255,.85); }
+.story-footer { background-color: rgba(0,0,0,.42); }
+.story-caption { margin: 14px 18px 4px; color: white; font-size: 18px; text-shadow: 0 1px 2px rgba(0,0,0,.8); }
+.story-spinner { color: white; }
+.story-actions { padding: 12px 4px; }
+.story-actions button.story-control, .story-actions .story-control > button,
+.story-field { background: rgba(0,0,0,.32); }
+.story-field { padding: 0 6px 0 12px; border-radius: 8px; }
+.story-field entry, .story-field entry:focus-within {
+  background: transparent; color: white; font-size: 16px; padding: 0;
+  box-shadow: none; border: none; outline: none; min-height: 40px;
 }
-
-.story-name {
-  font-weight: 500;
-  color: #ffffff;
+.story-field entry placeholder { color: #f5f5f5; }
+.story-field button.story-quick {
+  padding: 0; min-width: 36px; min-height: 36px; font-size: 18px;
+  background: none; border: none; box-shadow: none;
 }
-
-.story-close,
-.dark .story-close {
-  font-size: 24px;
-  color: #ffffff;
-  min-width: 32px;
-  min-height: 32px;
-  padding: 0;
-  background: none;
-  box-shadow: none;
-}
-
-.story-close:hover {
-  color: rgba(255, 255, 255, 0.7);
-}
-
-.story-text {
-  padding: 0 32px;
-  font-size: 24px;
-  color: #ffffff;
-}
-
-.story-notice {
-  font-size: 15px;
-  color: rgba(255, 255, 255, 0.8);
-}
-
-.story-caption {
-  margin: 0 32px 24px 32px;
-  color: #ffffff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
-}
-
-.story-spinner {
-  color: #ffffff;
+.story-field button.story-quick:hover { background: rgba(255,255,255,.12); }
+.story-actions button.liked { color: #21c063; }
+.story-actions button.story-send, .story-editor button.story-send {
+  background: @accent; color: @on_accent;
 }

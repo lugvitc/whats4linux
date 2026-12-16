@@ -63,10 +63,12 @@ func registerStatus() {
 
 // statusTab is the tab's content. Main thread only.
 type statusTab struct {
-	h     *Host
-	root  *gtk.ScrolledWindow
-	state *gtk.Label
-	list  *gtk.ListBox
+	hidden     map[string]bool
+	hiddenList *gtk.Expander
+	h          *Host
+	root       *gtk.ScrolledWindow
+	state      *gtk.Label
+	list       *gtk.ListBox
 
 	groups    []model.StatusGroup // loaded, newest first
 	display   []model.StatusGroup // Recent followed by Viewed
@@ -115,6 +117,9 @@ func newStatusTab(h *Host) *statusTab {
 	box.AddCSSClass("status-tab")
 	box.Append(t.state)
 	box.Append(t.list)
+	t.hiddenList = gtk.NewExpander(i18n.T("Hidden updates"))
+	t.hiddenList.AddCSSClass("status-section")
+	box.Append(t.hiddenList)
 
 	t.root = gtk.NewScrolledWindow()
 	t.root.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
@@ -268,6 +273,7 @@ func (t *statusTab) reset() {
 		t.cancel()
 		t.cancel = nil
 	}
+	t.hidden = nil
 	t.groups, t.pending, t.loaded, t.loading, t.failed = nil, nil, false, false, false
 	t.render()
 }
@@ -294,7 +300,28 @@ func (t *statusTab) render() {
 	t.state.SetVisible(len(t.groups) == 0)
 	t.list.SetVisible(len(t.groups) > 0)
 	viewed := statusViewedOf(t.h).ids
-	t.display = statusDisplayOrder(t.groups, viewed)
+	var visible []model.StatusGroup
+	hidden := gtk.NewBox(gtk.OrientationVertical, 4)
+	for _, g := range t.groups {
+		if !t.hidden[g.SenderID] {
+			visible = append(visible, g)
+			continue
+		}
+		row := gtk.NewBox(gtk.OrientationHorizontal, 8)
+		watch := gtk.NewButtonWithLabel(g.Name)
+		watch.SetHExpand(true)
+		watch.AddCSSClass("flat")
+		watch.ConnectClicked(func() { openStoryViewer(t.h, g) })
+		row.Append(watch)
+		undo := gtk.NewButtonWithLabel(i18n.T("Unhide"))
+		undo.AddCSSClass("flat")
+		undo.ConnectClicked(func() { delete(t.hidden, g.SenderID); t.render() })
+		row.Append(undo)
+		hidden.Append(row)
+	}
+	t.hiddenList.SetChild(hidden)
+	t.hiddenList.SetVisible(len(visible) != len(t.groups))
+	t.display = statusDisplayOrder(visible, viewed)
 	for _, seen := range []bool{false, true} {
 		section := false
 		for _, g := range t.display {
@@ -420,8 +447,24 @@ func (t *statusTab) activate(i int) {
 		return
 	}
 	sender := t.display[i].SenderID
+	// Snapshot the section before showing the first update moves its row.
+	seen := statusViewedOf(t.h).ids
+	replay := statusAllViewed(t.display[i], seen)
+	var queue []model.StatusGroup
+	idx := 0
+	for _, g := range t.display {
+		if statusAllViewed(g, seen) != replay {
+			continue
+		}
+		if g.SenderID == sender {
+			idx = len(queue)
+		}
+		queue = append(queue, g)
+	}
 	if v := openStoryViewer(t.h, t.display[i]); v != nil {
-		v.restore = func() { t.focusSender(sender) }
+		v.queue, v.groupIndex = queue, idx
+		v.navigation()
+		v.restore = func() { t.focusSender(v.g.SenderID) }
 	}
 }
 
@@ -489,6 +532,9 @@ func onStatusRemoved(h *Host, ev model.Event) {
 
 // onStatusLoggedOut forgets the old account's updates and what was viewed.
 func onStatusLoggedOut(h *Host, _ model.Event) {
+	if v := storyViewerOf(h); v != nil {
+		v.close()
+	}
 	statusViewedOf(h).reset()
 	if t := statusTabOf(h); t != nil {
 		t.reset()
@@ -499,16 +545,18 @@ func onStatusLoggedOut(h *Host, _ model.Event) {
 // ids greys the rings; reported holds the updates whose MarkStatusViewed
 // succeeded or is in flight (a retryable failure takes the ID out again,
 // so the next display retries). Main thread only.
-type statusViewedSet struct{ ids, reported map[string]bool }
+type statusViewedSet struct{ ids, reported, likes map[string]bool }
 
 func statusViewedOf(h *Host) *statusViewedSet {
 	return hostExt(h, "m5.status.viewed", func() *statusViewedSet {
-		return &statusViewedSet{ids: map[string]bool{}, reported: map[string]bool{}}
+		return &statusViewedSet{ids: map[string]bool{}, reported: map[string]bool{}, likes: map[string]bool{}}
 	})
 }
 
 // reset forgets the session (logout).
-func (s *statusViewedSet) reset() { s.ids, s.reported = map[string]bool{}, map[string]bool{} }
+func (s *statusViewedSet) reset() {
+	s.ids, s.reported, s.likes = map[string]bool{}, map[string]bool{}, map[string]bool{}
+}
 
 // statusViewRetryable reports whether a failed MarkStatusViewed may succeed
 // on a later display (offline, send failures), unlike an unsupported
@@ -560,4 +608,12 @@ func markStatusViewed(h *Host, m model.Message) {
 			post(func() { delete(reported, m.ID) })
 		}
 	}()
+}
+
+func (t *statusTab) hideSender(id string) {
+	if t.hidden == nil {
+		t.hidden = make(map[string]bool)
+	}
+	t.hidden[id] = true
+	t.render()
 }

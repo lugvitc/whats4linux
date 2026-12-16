@@ -692,3 +692,37 @@ func TestStatusViewerResumesAtFirstUnseen(t *testing.T) {
 		t.Fatal("fully viewed group should replay from the start")
 	}
 }
+
+func TestStatusViewerQueueAndReplyDraft(t *testing.T) {
+	testUI(t)
+	h, _ := loneHost(newSidebarBackend())
+	now := time.Now()
+	a := storyGroup(stMsgAt("a", "s", now))
+	b := storyGroup(stMsgAt("b", "t", now))
+	b.SenderID = "t"
+	b.Name = "Taylor"
+	v := openStoryViewer(h, a)
+	defer v.close()
+	v.queue = []model.StatusGroup{a, b}
+	v.navigation()
+	if !v.forward.Visible() || v.previous.Visible() {
+		t.Fatal("initial navigation")
+	}
+	v.reply.SetText("a draft")
+	if !v.send.Visible() || v.heart.Visible() {
+		t.Fatal("send should replace like")
+	}
+	v.next()
+	if v.current().ID != "b" || v.reply.Text() != "" || !v.previous.Visible() || v.name.Text() != "Taylor" {
+		t.Fatal("wrong contact or draft leaked")
+	}
+	v.prev()
+	if v.reply.Text() != "a draft" {
+		t.Fatal("lost draft")
+	}
+	v.next()
+	v.next()
+	if !v.closed {
+		t.Fatal("queue did not end")
+	}
+}

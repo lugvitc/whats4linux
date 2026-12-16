@@ -18,7 +18,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// The story viewer (React Status.tsx StoryViewer): a black full page with
+// The story viewer (React Status.tsx StoryViewer): a portrait card with
 // progress bars, the sender's name and ×, the update (rich text, picture
 // or video) and its caption; the left and right thirds go back and
 // forward; Esc, ←, → and Space (pause). Text and image updates advance
@@ -71,6 +71,7 @@ const (
 
 // storyViewer is one open viewer. Main thread only.
 type storyViewer struct {
+	storyControls
 	h *Host
 	g model.StatusGroup
 	p *view.StoryPlayer
@@ -146,19 +147,6 @@ func newStoryViewer(h *Host, g model.StatusGroup) *storyViewer {
 	v.name.AddCSSClass("story-name")
 	v.name.SetXAlign(0)
 	v.name.SetHExpand(true)
-	closeBtn := gtk.NewButtonWithLabel("×")
-	closeBtn.AddCSSClass("story-close")
-	closeBtn.AddCSSClass("flat")
-	closeBtn.SetTooltipText(i18n.T(storyCloseTip))
-	closeBtn.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel},
-		[]glib.Value{*glib.NewValue(i18n.T(storyCloseLabel))})
-	closeBtn.SetFocusOnClick(false)
-	closeBtn.ConnectClicked(v.close)
-	header := gtk.NewBox(gtk.OrientationHorizontal, 8)
-	header.AddCSSClass("story-header")
-	header.Append(v.name)
-	header.Append(closeBtn)
-
 	v.text = gtk.NewLabel("")
 	v.text.AddCSSClass("story-text")
 	v.text.SetWrap(true)
@@ -216,7 +204,7 @@ func newStoryViewer(h *Host, g model.StatusGroup) *storyViewer {
 	v.stage.SetVExpand(true)
 	v.stage.SetHExpand(true)
 	v.stage.SetChild(content)
-	for _, w := range []gtk.Widgetter{v.spinner, v.play, v.failure, v.caption} {
+	for _, w := range []gtk.Widgetter{v.spinner, v.play, v.failure} {
 		v.stage.AddOverlay(w)
 	}
 	click := gtk.NewGestureClick()
@@ -231,9 +219,7 @@ func newStoryViewer(h *Host, g model.StatusGroup) *storyViewer {
 	v.root.SetFocusable(true)
 	v.root.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel, gtk.AccessiblePropertyModal},
 		[]glib.Value{*glib.NewValue(i18n.T(storyViewerLabel)), *glib.NewValue(true)})
-	v.root.Append(v.bars.area)
-	v.root.Append(header)
-	v.root.Append(v.stage)
+	v.buildCard()
 
 	v.keys = gtk.NewEventControllerKey()
 	v.keys.SetPropagationPhase(gtk.PhaseCapture)
@@ -262,6 +248,16 @@ func (v *storyViewer) windowKey(keyval uint, state gdk.ModifierType) bool {
 		return false
 	}
 	inside := v.focusInside()
+	if inside && v.editing() {
+		if keyval == gdk.KEY_Escape {
+			v.root.GrabFocus()
+			return true
+		}
+		return false
+	}
+	if v.menu.Active() || v.emoji.Active() {
+		return false
+	}
 	switch keyval {
 	case gdk.KEY_Tab, gdk.KEY_ISO_Left_Tab, gdk.KEY_KP_Tab:
 		if inside {
@@ -365,6 +361,7 @@ func (v *storyViewer) showItem() {
 	v.fullShown = false
 	m := v.current()
 	kind := view.StoryKindOf(m)
+	v.updateCard(m, kind)
 
 	v.text.SetVisible(kind == view.StoryText)
 	v.pic.SetPaintable(nil)
@@ -420,6 +417,7 @@ func (v *storyViewer) setLoading(on bool) {
 // fail shows "Couldn't load this update"; the clock runs on.
 func (v *storyViewer) fail() {
 	v.failure.SetVisible(true)
+	v.retry.SetVisible(true)
 	v.pic.SetVisible(false)
 	v.play.SetVisible(false)
 	v.setLoading(false)
@@ -509,7 +507,7 @@ func (v *storyViewer) loadVideo(m model.Message) {
 
 // startVideo opens the stream (GIFs muted); the player's clock follows it.
 func (v *storyViewer) startVideo(path string, muted bool) {
-	s := newPlayerStream(path, muted, false)
+	s := newPlayerStream(path, muted || v.muted, false)
 	if err := s.Error(); err != nil {
 		log.Printf("status video %s: %v", path, err)
 		s.Release()
@@ -618,6 +616,10 @@ func (v *storyViewer) removeUpdates(ids []string) {
 	if v.closed {
 		return
 	}
+	for i, g := range v.queue {
+		g.Updates = slices.DeleteFunc(slices.Clone(g.Updates), func(m model.Message) bool { return slices.Contains(ids, m.ID) })
+		v.queue[i] = g
+	}
 	ups := slices.Clone(v.g.Updates)
 	current := false
 	for i := len(ups) - 1; i >= 0; i-- {
@@ -636,10 +638,13 @@ func (v *storyViewer) removeUpdates(ids []string) {
 	v.g.Updates = ups
 	switch {
 	case v.p.Done():
-		v.close()
+		if !v.moveGroup(1) {
+			v.close()
+		}
 	case current:
 		v.showItem()
 	default:
+		v.navigation()
 		v.bars.redraw()
 	}
 }
@@ -677,6 +682,9 @@ func (v *storyViewer) next() {
 	}
 	v.p.Next()
 	if v.p.Done() {
+		if v.moveGroup(1) {
+			return
+		}
 		v.close()
 		return
 	}
@@ -685,6 +693,9 @@ func (v *storyViewer) next() {
 
 func (v *storyViewer) prev() {
 	if v.closed {
+		return
+	}
+	if v.p.Index() == 0 && v.moveGroup(-1) {
 		return
 	}
 	i := v.p.Index()
@@ -720,6 +731,9 @@ func (v *storyViewer) advance(dt time.Duration) {
 		return
 	}
 	if v.p.Done() {
+		if v.moveGroup(1) {
+			return
+		}
 		v.close()
 		return
 	}
@@ -741,6 +755,7 @@ func (v *storyViewer) onTick() {
 // sync keeps the timer iff the page is mapped and the player runs, and
 // plays the video iff the page is mapped and not paused.
 func (v *storyViewer) sync() {
+	v.updatePlayback()
 	v.syncVideo()
 	want := !v.closed && v.mapped && v.p.Running()
 	switch {
@@ -802,6 +817,7 @@ func (v *storyViewer) teardown() {
 	v.gen++
 	v.cancelLoads()
 	v.releaseVideo()
+	v.pic.SetPaintable(nil)
 	v.setSpinning(false)
 	v.sync()
 	v.untrap()

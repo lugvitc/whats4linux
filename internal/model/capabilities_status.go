@@ -33,3 +33,30 @@ type StatusService interface {
 	// call it on the GTK main thread.
 	MarkStatusViewed(ctx context.Context, posterJID, statusID string) error
 }
+
+// StatusResponses sends only to the author of an incoming update.
+type StatusResponses interface {
+	ReplyStatus(ctx context.Context, id, text string) error
+	LikeStatus(ctx context.Context, id string, like bool) error
+}
+
+// StatusAudience is the current account setting. List holds the selected
+// contacts (whitelist) or exceptions (blacklist), sorted by JID.
+type StatusAudience struct {
+	Mode string
+	List []string
+}
+
+type StatusPost struct {
+	Text       string
+	Background uint32
+	Font       int32
+	Media      *Attachment
+	Audience   StatusAudience
+}
+
+type StatusPublisher interface {
+	StatusPrivacy(context.Context) (StatusAudience, error)
+	PostStatus(context.Context, StatusPost) error
+	OwnStatus(context.Context) (StatusGroup, error)
+}
