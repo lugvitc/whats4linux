@@ -1,3 +1,37 @@
 #!/bin/sh
-HERE="$(dirname "$(readlink -f "$0")")"
-exec "$HERE/usr/bin/whats4linux" "$@" 
+# One entry point for the AppImage and its bundled helper programs. Scope
+# the loader's search path to each process, including the GTK 3 tray, so
+# opening a URL or document does not force our libc on another application.
+set -eu
+program=${0##*/}
+if [ "$program" = AppRun ]; then
+    APPDIR=$(dirname "$(readlink -f "$0")")
+    export APPDIR
+    program=whats4linux
+    export PATH="$APPDIR/usr/bin:$PATH"
+    export XDG_DATA_DIRS="$APPDIR/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+    export GSETTINGS_SCHEMA_DIR="$APPDIR/usr/share/glib-2.0/schemas"
+    export GIO_MODULE_DIR="$APPDIR/usr/lib/gio/modules"
+    export GTK_EXE_PREFIX="$APPDIR/usr" GTK_DATA_PREFIX="$APPDIR/usr"
+    export XKB_CONFIG_ROOT="$APPDIR/usr/share/X11/xkb"
+    export GST_PLUGIN_SYSTEM_PATH_1_0="$APPDIR/usr/lib/gstreamer-1.0"
+    export GST_PLUGIN_SCANNER="$APPDIR/usr/bin/gst-plugin-scanner"
+    export GST_PLUGIN_PATH_1_0=""
+    if [ ! -r /etc/ssl/certs/ca-certificates.crt ] && [ -z "${SSL_CERT_FILE:-}" ]; then
+        export SSL_CERT_FILE="$APPDIR/usr/share/ca-certificates.crt"
+    fi
+    # Use host fonts as well as the portable fallback fonts.
+    export FONTCONFIG_FILE="$APPDIR/usr/share/fonts.conf"
+    if [ -x "$APPDIR/usr/bin/gdk-pixbuf-query-loaders" ]; then
+        export GDK_PIXBUF_MODULEDIR="$APPDIR/usr/lib/pixbuf-loaders"
+        # Loader cache entries include the randomized AppImage mount point.
+        cache=$(mktemp -d "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/whats4linux.XXXXXXXX")
+        trap 'rm -rf "$cache"' EXIT
+        export GDK_PIXBUF_MODULE_FILE="$cache/loaders.cache"
+        gdk-pixbuf-query-loaders > "$GDK_PIXBUF_MODULE_FILE"
+        "$APPDIR/usr/bin/whats4linux" "$@"
+        exit $?
+    fi
+fi
+exec "$APPDIR/usr/lib/ld-linux-x86-64.so.2" --inhibit-cache \
+    --library-path "$APPDIR/usr/lib" "$APPDIR/usr/libexec/$program" "$@"

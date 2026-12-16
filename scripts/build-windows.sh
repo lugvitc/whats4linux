@@ -14,7 +14,8 @@ stage=$(mktemp -d build/bin/win.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
 root="$stage/Whats4Linux"
 mkdir -p "$root/bin"
-go build -ldflags '-H windowsgui -X main.buildType=windows' -o "$root/bin/Whats4Linux.exe" "$@" .
+source scripts/build-flags.sh windows
+go build -ldflags "-H windowsgui $build_flags" -o "$root/bin/Whats4Linux.exe" "$@" .
 cp LICENSE "$root/"
 if [[ -f "$MINGW_PREFIX/bin/ffmpeg.exe" ]]; then
     cp "$MINGW_PREFIX/bin/ffmpeg.exe" "$root/bin/"

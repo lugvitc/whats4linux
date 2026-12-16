@@ -1,42 +1,175 @@
 name: Build
 
 on:
-  workflow_dispatch:
   pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Packages to build and test
+        type: choice
+        options: [all, linux, windows, macos]
+        default: all
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      variant:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BUILD_VERSION: ${{ inputs.version || format('0.0.{0}', github.run_number) }}
+  BUILD_TYPE: ${{ inputs.variant || 'snapshot' }}
 
 jobs:
-  build:
-    runs-on: ubuntu-26.04
-
+  linux:
+    if: ${{ !inputs.platform || inputs.platform == 'all' || inputs.platform == 'linux' }}
+    runs-on: ubuntu-latest
+    container: debian:forky-slim
+    timeout-minutes: 40
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Install Linux dependencies
+      - name: Install checkout tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libgtk-4-dev \
-            libgtk-3-dev \
-            libgirepository1.0-dev \
-            libjpeg-dev \
-            libayatana-appindicator3-dev \
-            libgstreamer1.0-dev \
-            pkg-config
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git
+      - uses: actions/checkout@v6
+      - name: Install GTK and media dependencies
+        run: ./scripts/install-linux-deps.sh
+      - uses: actions/setup-go@v6
         with:
-          go-version: "1.26"
-
-      - name: Build
-        run: go build ./...
-
-      - name: Test
+          go-version: '1.26'
+          cache-dependency-path: |
+            go.sum
+            systray/go.sum
+      - name: Check formatting
+        shell: bash
+        run: |
+          files=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
+          if [[ -n "$files" ]]; then
+            echo "$files"
+            exit 1
+          fi
+      - name: Run Go tests
         run: go test ./...
+      - name: Package Linux x86-64
+        run: ./scripts/build-appimage.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          path: build/bin/Whats4Linux-Linux-x86_64.AppImage
+          archive: false
+          if-no-files-found: error
 
-      - name: Build systray
-        working-directory: systray
-        run: go build ./...
+  portable:
+    name: AppImage on Ubuntu 20.04
+    needs: linux
+    runs-on: ubuntu-latest
+    container: ubuntu:20.04
+    timeout-minutes: 15
+    steps:
+      - name: Install virtual display
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git xvfb xauth dbus
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: Whats4Linux-Linux-x86_64.AppImage
+          skip-decompress: true
+      - name: Test extracted helpers and launch the AppImage
+        run: ./scripts/test-appimage.sh Whats4Linux-Linux-x86_64.AppImage
+
+  windows:
+    if: ${{ !inputs.platform || inputs.platform == 'all' || inputs.platform == 'windows' }}
+    timeout-minutes: 45
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-gobject-introspection
+            mingw-w64-ucrt-x86_64-libjpeg-turbo
+            mingw-w64-ucrt-x86_64-adwaita-icon-theme
+            mingw-w64-ucrt-x86_64-gst-plugins-good
+            mingw-w64-ucrt-x86_64-gst-libav
+            mingw-w64-ucrt-x86_64-ffmpeg
+      - name: Build portable app
+        shell: msys2 {0}
+        run: |
+          set -eu
+          ./scripts/build.sh
+      - name: Test native file access, imaging and storage
+        shell: msys2 {0}
+        run: |
+          set -eu
+          export CGO_ENABLED=1 CC=gcc
+          go test ./internal/imaging ./internal/fileopen
+          go test ./internal/store -run "^TestOpen(PragmasAndSchema|TwiceIsIdempotent)$"
+      - name: Launch outside MSYS2
+        shell: pwsh
+        run: |
+          & ./build/bin/Whats4Linux/bin/ffmpeg.exe -version
+          if ($LASTEXITCODE -ne 0) { throw "Bundled FFmpeg failed to start" }
+          $exe = Resolve-Path build/bin/Whats4Linux/bin/Whats4Linux.exe
+          Set-Location $env:RUNNER_TEMP
+          $app = Start-Process -FilePath $exe -ArgumentList '--fake','default','--screenshot','smoke.png','--select','alice@s.whatsapp.net' -PassThru
+          if (!$app.WaitForExit(60000)) {
+            $app.Kill()
+            throw "Timed out launching the Windows app"
+          }
+          if ($app.ExitCode -ne 0 -or !(Get-Item smoke.png).Length) {
+            throw "Windows smoke test failed with exit code $($app.ExitCode)"
+          }
+      - name: Archive the portable runtime
+        working-directory: build/bin/Whats4Linux
+        run: 7z a -tzip ../Whats4Linux-Windows-x64.zip .
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: build/bin/Whats4Linux-Windows-x64.zip
+          if-no-files-found: error
+
+  macos:
+    if: ${{ !inputs.platform || inputs.platform == 'all' || inputs.platform == 'macos' }}
+    timeout-minutes: 45
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+      - name: Install GTK
+        run: brew install pkgconf gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme
+      - name: Build and smoke test
+        run: |
+          export PKG_CONFIG_PATH="$(brew --prefix jpeg-turbo)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+          ./scripts/build.sh
+          go test ./internal/imaging ./internal/fileopen
+          go test ./internal/store -run "^TestOpen(PragmasAndSchema|TwiceIsIdempotent)$"
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/build/bin/Whats4Linux.app/Contents/MacOS/Whats4Linux" --fake default --screenshot smoke.png --select alice@s.whatsapp.net
+          test -s smoke.png
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: build/bin/Whats4Linux-macOS-arm64.zip
+          if-no-files-found: error

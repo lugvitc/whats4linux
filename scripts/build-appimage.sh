@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Build in a clean Debian amd64 container with scripts/install-linux-deps.sh.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/build-flags.sh appimage
+export CGO_ENABLED=1 GOAMD64=v1
+mkdir -p build/bin
+stage=$(mktemp -d build/bin/linux.XXXXXXXX)
+trap 'rm -rf "$stage"' EXIT
+app="$stage/AppDir"
+usr="$app/usr"
+lib="$usr/lib"
+arch=/usr/lib/x86_64-linux-gnu
+cp -a packaging/AppImage/AppDir "$app"
+mkdir -p "$lib" "$usr/libexec" "$usr/share/doc/whats4linux"
+cp LICENSE "$usr/share/doc/whats4linux/"
+go build -trimpath -ldflags "$build_flags" -o "$usr/libexec/whats4linux" .
+(cd systray && go build -trimpath -ldflags '-s -w' -o "../$usr/libexec/whats4linux_tray" .)
+cp /usr/bin/{ffmpeg,gst-inspect-1.0} "$usr/libexec/"
+cp "$(find /usr/lib -name gst-plugin-scanner -print -quit)" "$usr/libexec/"
+cp -a "$arch/gstreamer-1.0" "$lib/"
+mkdir -p "$lib/gio"
+cp -a "$arch/gio/modules" "$lib/gio/"
+for gtk in gtk-3.0 gtk-4.0; do
+    if [[ -d "$arch/$gtk" ]]; then
+        cp -a "$arch/$gtk" "$lib/"
+    fi
+done
+pixbuf=$(find "$arch" -name gdk-pixbuf-query-loaders -print -quit)
+if [[ -n "$pixbuf" && -d "$(dirname "$pixbuf")/loaders" ]]; then
+    cp "$pixbuf" "$usr/libexec/"
+    cp -a "$(dirname "$pixbuf")/loaders" "$lib/pixbuf-loaders"
+fi
+for exe in "$usr/libexec/"*; do
+    ln -s ../../AppRun "$usr/bin/${exe##*/}"
+done
+
+# Include the dynamic loader and the transitive libraries of every program
+# and loadable module. Resolve sonames to files before flattening the tree.
+cp -L "$arch/ld-linux-x86-64.so.2" "$lib/"
+find "$usr/libexec" "$lib" -type f \( -executable -o -name '*.so*' \) ! -name ld-linux-x86-64.so.2 -print0 |
+    xargs -0 ldd > "$stage/dependencies"
+if grep '=> not found' "$stage/dependencies"; then
+    exit 1
+fi
+awk '$2 == "=>" && $3 ~ /^\// {print $1, $3}' "$stage/dependencies" | sort -u |
+    while read -r name path; do
+        cp -L "$path" "$lib/$name"
+    done
+
+# GTK, GIO and media plugins also load non-ELF data at runtime.
+for data in glib-2.0/schemas icons/Adwaita icons/hicolor mime X11/xkb \
+            fonts/truetype/dejavu fonts/truetype/noto; do
+    mkdir -p "$usr/share/$(dirname "$data")"
+    cp -aL "/usr/share/$data" "$usr/share/$data"
+done
+glib-compile-schemas "$usr/share/glib-2.0/schemas"
+cp /etc/ssl/certs/ca-certificates.crt "$usr/share/"
+# Preserve distribution license notices for bundled dependencies.
+(cd /usr/share && find doc -name copyright -type f -print0 |
+    xargs -0 -r cp --parents -t "$OLDPWD/$usr/share")
+
+# Type 2 AppImages are a static runtime followed by a SquashFS filesystem.
+# Pin the runtime and verify the actual bytes before assembling the image.
+out=build/bin/Whats4Linux-Linux-x86_64.AppImage
+curl --retry 4 -fsSL https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 -o "$stage/runtime"
+echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $stage/runtime" | sha256sum --check
+mksquashfs "$app" "$stage/root.squashfs" -noappend -no-progress -all-root -comp zstd -b 1M
+cat "$stage/runtime" "$stage/root.squashfs" > "$stage/image"
+chmod +x "$stage/image"
+mv "$stage/image" "$out"

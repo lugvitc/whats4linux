@@ -21,8 +21,15 @@ for size in 16 32 128 256 512; do
     sips -z "$double" "$double" build/appicon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/Whats4Linux.icns"
+source scripts/build-flags.sh macos
+if [[ ${BUILD_VERSION:-} =~ ^([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+    plutil -replace CFBundleShortVersionString -string "${BASH_REMATCH[1]}" "$app/Contents/Info.plist"
+fi
+if [[ -n ${GITHUB_RUN_NUMBER:-} ]]; then
+    plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" "$app/Contents/Info.plist"
+fi
 CGO_ENABLED=1 go build -o "$app/Contents/MacOS/Whats4Linux" \
-    -ldflags "-X main.brewPrefix=$prefix -X main.buildType=macos" "$@" .
+    -ldflags "-X main.brewPrefix=$prefix $build_flags" "$@" .
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

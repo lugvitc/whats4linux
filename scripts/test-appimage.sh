@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Run in a clean, older Ubuntu userspace with only Xvfb and D-Bus installed.
+set -euo pipefail
+image=$(realpath "$1")
+chmod +x "$image"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+"$image" --appimage-extract >/dev/null
+export APPDIR="$work/squashfs-root"
+cd "$APPDIR"
+test -f .DirIcon
+test -f net.lugvitc.whats4linux.desktop
+usr/bin/ffmpeg -v error -f lavfi -i sine=duration=0.1 -c:a libopus test.ogg
+test -s test.ogg
+export GST_PLUGIN_SCANNER="$APPDIR/usr/bin/gst-plugin-scanner"
+export GST_PLUGIN_SYSTEM_PATH_1_0="$APPDIR/usr/lib/gstreamer-1.0"
+for plugin in avdec_h264 opusdec; do
+    usr/bin/gst-inspect-1.0 "$plugin" >/dev/null
+done
+usr/lib/ld-linux-x86-64.so.2 --inhibit-cache --library-path "$APPDIR/usr/lib" --list usr/libexec/whats4linux_tray
+unset APPDIR GST_PLUGIN_SCANNER GST_PLUGIN_SYSTEM_PATH_1_0
+cd "$work"
+# The static runtime's extract-and-run path works without a FUSE device.
+export APPIMAGE_EXTRACT_AND_RUN=1
+"$image" version | tee version.txt
+grep -F "$GITHUB_SHA" version.txt
+timeout 90 xvfb-run -a dbus-run-session -- "$image" \
+    --fake default --screenshot "$work/smoke.png" --select alice@s.whatsapp.net
+test -s smoke.png
