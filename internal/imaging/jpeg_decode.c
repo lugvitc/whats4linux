@@ -59,13 +59,17 @@ static void w4l_emit_message(j_common_ptr cinfo, int level) {
 
 static void w4l_output_message(j_common_ptr cinfo) { (void)cinfo; }
 
-/* A source manager reading a file descriptor with pread. */
+/* Positional reads keep the caller's file offset intact. Windows uses
+ * os.File.ReadAt via a runtime/cgo handle, not a C runtime descriptor. */
+#ifdef _WIN32
+extern int w4l_jpeg_read_at(intptr_t handle, void *dst, int length, int64_t offset);
+#endif
 #define W4L_FD_BUF 65536
 
 struct w4l_fd_src {
 	struct jpeg_source_mgr pub;
-	int fd;
-	off_t off;
+	intptr_t fd;
+	int64_t off;
 	JOCTET buf[W4L_FD_BUF];
 };
 
@@ -73,10 +77,14 @@ static void w4l_fd_init(j_decompress_ptr cinfo) { (void)cinfo; }
 
 static boolean w4l_fd_fill(j_decompress_ptr cinfo) {
 	struct w4l_fd_src *src = (struct w4l_fd_src *)cinfo->src;
+#ifdef _WIN32
+	int n = w4l_jpeg_read_at(src->fd, src->buf, W4L_FD_BUF, src->off);
+#else
 	ssize_t n;
 	do {
 		n = pread(src->fd, src->buf, W4L_FD_BUF, src->off);
 	} while (n < 0 && errno == EINTR);
+#endif
 	if (n < 0) {
 		ERREXIT(cinfo, JERR_FILE_READ);
 	}
@@ -103,13 +111,13 @@ static void w4l_fd_skip(j_decompress_ptr cinfo, long num_bytes) {
 		src->pub.bytes_in_buffer -= (size_t)num_bytes;
 		return;
 	}
-	src->off += (off_t)(num_bytes - (long)src->pub.bytes_in_buffer);
+	src->off += (int64_t)(num_bytes - (long)src->pub.bytes_in_buffer);
 	src->pub.bytes_in_buffer = 0;
 }
 
 static void w4l_fd_term(j_decompress_ptr cinfo) { (void)cinfo; }
 
-static void w4l_fd_src(j_decompress_ptr cinfo, int fd) {
+static void w4l_fd_src(j_decompress_ptr cinfo, intptr_t fd) {
 	struct w4l_fd_src *src = (struct w4l_fd_src *)(*cinfo->mem->alloc_small)(
 	    (j_common_ptr)cinfo, JPOOL_PERMANENT, sizeof(struct w4l_fd_src));
 	src->fd = fd;
@@ -127,7 +135,7 @@ static void w4l_fd_src(j_decompress_ptr cinfo, int fd) {
 /* w4l_open sets up cinfo on data (or fd) and reads the header. Must be
  * called right after setjmp(err.jump). */
 static void w4l_open(struct jpeg_decompress_struct *cinfo, struct w4l_jpeg_err *err,
-                     const unsigned char *data, size_t len, int fd, long max_memory) {
+                     const unsigned char *data, size_t len, intptr_t fd, long max_memory) {
 	(void)err;
 	jpeg_create_decompress(cinfo);
 	if (max_memory > 0) {
@@ -152,7 +160,7 @@ static void w4l_init_err(struct jpeg_decompress_struct *cinfo, struct w4l_jpeg_e
 	errbuf[0] = 0;
 }
 
-int w4l_jpeg_info(const unsigned char *data, size_t len, int fd, struct w4l_jpeg_info *info, char *errbuf) {
+int w4l_jpeg_info(const unsigned char *data, size_t len, intptr_t fd, struct w4l_jpeg_info *info, char *errbuf) {
 	struct jpeg_decompress_struct cinfo;
 	struct w4l_jpeg_err err;
 	if (fd < 0 && len == 0) {
@@ -191,7 +199,7 @@ int w4l_jpeg_info(const unsigned char *data, size_t len, int fd, struct w4l_jpeg
 	return rc;
 }
 
-int w4l_jpeg_decode(const unsigned char *data, size_t len, int fd, int scale_num,
+int w4l_jpeg_decode(const unsigned char *data, size_t len, intptr_t fd, int scale_num,
                     long max_memory, int max_scans,
                     unsigned char *out, int out_w, int out_h, int stride, char *errbuf) {
 	struct jpeg_decompress_struct cinfo;

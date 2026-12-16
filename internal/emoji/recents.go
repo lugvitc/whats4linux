@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/lugvitc/whats4linux/internal/fileopen"
 )
 
 // MaxRecents is the number of recently used emojis kept (three rows of nine).
@@ -78,7 +80,7 @@ func normalize(recents []string, tone int) State {
 // out. Only real I/O failures (e.g. permission denied) return an error, again
 // with the zero State, which is always safe to use.
 func LoadState(path string) (State, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := fileopen.NoFollow(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ELOOP) {
 			return State{}, nil

@@ -247,7 +247,7 @@ var outboxExt = regexp.MustCompile(`^\.[a-z0-9]{1,8}$`)
 
 // outboxCreate creates a new outbox file (a seam for tests).
 var outboxCreate = func(p string) (*os.File, error) {
-	return os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	return os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 }
 
 // outboxPrefix starts every outbox file name.

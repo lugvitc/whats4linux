@@ -11,6 +11,7 @@ import (
 	"image"
 	"os"
 	"runtime"
+	"runtime/cgo"
 	"unsafe"
 )
 
@@ -47,19 +48,22 @@ func JPEGScaledSize(w, h, minW, minH int) (n, ow, oh int) {
 func scaledSide(v, n int) int { return (v*n + 7) / 8 }
 
 // jpegSource is the input of a decode: data, or the open file f (read
-// with pread, so its offset does not matter).
+// at explicit offsets).
 type jpegSource struct {
 	data []byte
 	f    *os.File
 }
 
 // args are the C arguments of src (data pointer, length, fd).
-func (src jpegSource) args() (*C.uchar, C.size_t, C.int, error) {
+func (src jpegSource) args() (*C.uchar, C.size_t, C.intptr_t, error) {
 	if src.f != nil {
 		if src.f.Fd() == ^uintptr(0) {
 			return nil, 0, -1, fmt.Errorf("%w: file closed", ErrInvalid)
 		}
-		return nil, 0, C.int(src.f.Fd()), nil
+		if runtime.GOOS == "windows" {
+			return nil, 0, C.intptr_t(cgo.NewHandle(src.f)), nil
+		}
+		return nil, 0, C.intptr_t(src.f.Fd()), nil
 	}
 	if len(src.data) == 0 {
 		return nil, 0, -1, fmt.Errorf("%w: empty", ErrInvalid)
@@ -114,12 +118,15 @@ func jpegInfo(src jpegSource) (JPEGInfo, error) {
 	if err != nil {
 		return JPEGInfo{}, err
 	}
+	if runtime.GOOS == "windows" && src.f != nil {
+		defer cgo.Handle(fd).Delete()
+	}
 	return cJPEGInfo(src, p, n, fd)
 }
 
 // cJPEGInfo reads the headers of src (its C arguments p, n, fd). libjpeg
 // refuses an empty image itself (JERR_EMPTY_IMAGE).
-func cJPEGInfo(src jpegSource, p *C.uchar, n C.size_t, fd C.int) (JPEGInfo, error) {
+func cJPEGInfo(src jpegSource, p *C.uchar, n C.size_t, fd C.intptr_t) (JPEGInfo, error) {
 	var errbuf [C.W4L_JPEG_ERRLEN]C.char
 	var ci C.struct_w4l_jpeg_info
 	rc := C.w4l_jpeg_info(p, n, fd, &ci, &errbuf[0])
@@ -192,6 +199,9 @@ func decodeScaled(src jpegSource, minW, minH int, lim Limits) (*image.RGBA, erro
 	p, ln, fd, err := src.args()
 	if err != nil {
 		return nil, err
+	}
+	if runtime.GOOS == "windows" && src.f != nil {
+		defer cgo.Handle(fd).Delete()
 	}
 	info, err := cJPEGInfo(src, p, ln, fd)
 	if err != nil {

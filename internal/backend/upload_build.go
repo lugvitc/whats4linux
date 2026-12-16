@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/fileopen"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -34,7 +34,7 @@ const (
 var (
 	uploadLstat = os.Lstat
 	uploadOpen  = func(name string) (*os.File, error) {
-		return os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		return fileopen.NoFollow(name)
 	}
 )
 

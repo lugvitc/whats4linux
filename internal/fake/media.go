@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -390,7 +389,7 @@ func copySent(mediaDir, src string, limit int64) (string, error) {
 	var rnd [12]byte
 	crand.Read(rnd[:])
 	dst := filepath.Join(dir, "sent-"+hex.EncodeToString(rnd[:])+fileExt(src))
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
 	}

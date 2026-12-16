@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"syscall"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/fileopen"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/store"
 	mtypes "github.com/lugvitc/whats4linux/internal/types"
@@ -157,7 +157,7 @@ func verifiedCacheFile(path string, sum []byte) bool {
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxUploadBytes {
 		return false
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := fileopen.NoFollow(path)
 	if err != nil {
 		return false
 	}
@@ -176,7 +176,7 @@ func verifiedCacheFile(path string, sum []byte) bool {
 // removed when done); another client gets its bytes. An upload that
 // reports another length than the file's fails. Network and disk I/O.
 func (b *Backend) uploadCachedFile(ctx context.Context, client waClient, path string, mt whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := fileopen.NoFollow(path)
 	if err != nil {
 		return whatsmeow.UploadResponse{}, fmt.Errorf("open cached media: %w", err)
 	}

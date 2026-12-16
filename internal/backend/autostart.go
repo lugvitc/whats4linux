@@ -8,9 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"unicode/utf8"
 
+	"github.com/lugvitc/whats4linux/internal/fileopen"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
 )
@@ -90,7 +90,7 @@ func (a autostart) entry() (autostartEntry, error) {
 	case !fi.Mode().IsRegular():
 		return entryForeign, nil
 	}
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := fileopen.NoFollow(p)
 	if err != nil {
 		return entryAbsent, fmt.Errorf("autostart: %w", err)
 	}

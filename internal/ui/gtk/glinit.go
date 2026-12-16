@@ -6,10 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/lugvitc/whats4linux/internal/fileopen"
 	"github.com/lugvitc/whats4linux/internal/misc"
 )
 
@@ -72,7 +72,7 @@ func ReadRendererHint(path string) string {
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > rendererHintMx {
 		return ""
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := fileopen.NoFollow(path)
 	if err != nil {
 		return ""
 	}
