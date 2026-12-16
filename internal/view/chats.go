@@ -68,8 +68,11 @@ func ListedChat(c model.Chat) bool {
 
 // ApplyNewMessage folds m into the chat list: updates (or creates) the chat's
 // last-message fields, bumps Unread unless m is ours, its chat is open or it
-// is a pin notice (KindPinNotice), and returns the sorted list.
+// is a notice, and returns the sorted list. Timeline notices don't move chats.
 func ApplyNewMessage(chats []model.Chat, m model.Message, openChatID, chatName string) []model.Chat {
+	if m.Kind == model.KindGroupNotice {
+		return chats
+	}
 	out := cloneChats(chats)
 	idx := -1
 	for i := range out {
@@ -87,6 +90,10 @@ func ApplyNewMessage(chats []model.Chat, m model.Message, openChatID, chatName s
 		idx = len(out) - 1
 	}
 	c := &out[idx]
+	// Linked devices can replay old call records after newer messages.
+	if m.Kind == model.KindCall && m.At.Before(c.LastAt) {
+		return chats
+	}
 	d := asDisplayed(m)
 	c.LastMessage = d.Text
 	c.LastEntities = d.Entities
@@ -96,8 +103,8 @@ func ApplyNewMessage(chats []model.Chat, m model.Message, openChatID, chatName s
 	c.LastFromMe = m.FromMe
 	c.LastStatus = m.Status
 	c.LastAt = m.At
-	if !m.FromMe && m.ChatID != openChatID && m.Kind != model.KindPinNotice {
-		c.Unread++ // a pin notice is a system row: never unread
+	if !m.FromMe && m.ChatID != openChatID && !m.Kind.IsNotice() {
+		c.Unread++
 	}
 	return SortChats(out)
 }

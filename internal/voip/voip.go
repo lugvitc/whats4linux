@@ -24,8 +24,8 @@ type Info struct {
 }
 
 type History interface {
-	CallStarted(id, peer, chatJID, direction, state string, startedAt int64)
-	CallEnded(id, state, reason string, endedAt int64)
+	CallStarted(id, peer, chatJID, direction, state string, startedAt int64, video bool)
+	CallEnded(id, state, reason string, connectedAt, endedAt int64)
 }
 
 type Manager struct {
@@ -237,10 +237,14 @@ func (m *Manager) adopt(call *meowcaller.Call, direction, chatJID string) error 
 	m.chatJID = chatJID
 	hist := m.history
 	m.mu.Unlock()
-	m.watch(call, direction)
+	// Install callbacks before doing disk I/O, but serialize the history
+	// writes if the remote side hangs up while CallStarted is running.
+	started := make(chan struct{})
+	m.watch(call, direction, started)
 	if hist != nil {
-		hist.CallStarted(call.ID(), call.Peer().String(), chatJID, direction, phaseName(call.State()), time.Now().Unix())
+		hist.CallStarted(call.ID(), call.Peer().String(), chatJID, direction, phaseName(call.State()), time.Now().Unix(), call.IsVideo())
 	}
+	close(started)
 	m.notify()
 	return nil
 }
@@ -258,18 +262,29 @@ func (m *Manager) current() (*meowcaller.Call, error) {
 	return call, nil
 }
 
-func (m *Manager) watch(call *meowcaller.Call, direction string) {
+func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan struct{}) {
 	// The peer can hang up both before and after an answer. The final reason
 	// alone cannot distinguish those calls.
 	var answered atomic.Bool
+	var connectedAt atomic.Int64
+	connected := func() {
+		answered.Store(true)
+		connectedAt.CompareAndSwap(0, time.Now().Unix())
+	}
+	if call.State() == meowcaller.CallPhaseActive {
+		connected()
+	}
 	call.OnStateChange(func(phase meowcaller.CallPhase) {
-		if phase == meowcaller.CallPhaseConnecting || phase == meowcaller.CallPhaseActive {
+		if phase == meowcaller.CallPhaseActive {
+			connected()
+		} else if phase == meowcaller.CallPhaseConnecting {
 			answered.Store(true)
 		}
 		log.Printf("voip: call %s state %s", call.ID(), phaseName(phase))
 		m.notify()
 	})
 	call.OnReady(func() {
+		connected()
 		log.Printf("voip: call %s media flowing", call.ID())
 		m.notify()
 	})
@@ -281,7 +296,9 @@ func (m *Manager) watch(call *meowcaller.Call, direction string) {
 			if direction == "incoming" && !answered.Load() {
 				state = "missed"
 			}
-			hist.CallEnded(call.ID(), state, reason, time.Now().Unix())
+			endedAt := time.Now().Unix()
+			<-started
+			hist.CallEnded(call.ID(), state, reason, connectedAt.Load(), endedAt)
 		}
 		m.notify()
 	})

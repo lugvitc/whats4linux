@@ -121,7 +121,7 @@ func pollFromMessage(msg *waE2E.Message) *waE2E.PollCreationMessage {
 // bundles and status notifications.
 func isNoise(msg *waE2E.Message) bool {
 	return msg.GetEncReactionMessage() != nil || msg.GetEncCommentMessage() != nil ||
-		msg.GetEncEventResponseMessage() != nil || msg.GetCallLogMesssage() != nil ||
+		msg.GetEncEventResponseMessage() != nil ||
 		msg.GetPlaceholderMessage() != nil || msg.GetSecretEncryptedMessage() != nil ||
 		msg.GetMessageHistoryBundle() != nil ||
 		msg.GetStatusNotificationMessage() != nil
@@ -215,7 +215,54 @@ func convertContent(info types.MessageInfo, msg *waE2E.Message, canon func(types
 		return targeted(head, opPollVote, msg.GetPollUpdateMessage().GetPollCreationMessageKey().GetID(), nil)
 	case msg.GetPinInChatMessage() != nil:
 		return convertPin(head, msg)
-	case msg.GetKeepInChatMessage() != nil, isNoise(msg), isHidden(msg), isEmptyContent(msg):
+	case msg.GetCallLogMesssage() != nil:
+		head.Kind = model.KindCall
+		call := msg.GetCallLogMesssage()
+		// The protobuf getter defaults to CONNECTED even for an empty stub.
+		if call.CallOutcome == nil {
+			return converted{}
+		}
+		title := "Voice call"
+		if call.GetIsVideo() {
+			title = "Video call"
+		}
+		if !info.IsFromMe && call.GetCallOutcome() == waE2E.CallLogMessage_MISSED {
+			title = "Missed " + strings.ToLower(title)
+		}
+		detail := "No answer"
+		switch call.GetCallOutcome() {
+		case waE2E.CallLogMessage_CONNECTED:
+			if secs := call.GetDurationSecs(); secs > 0 {
+				detail = callDuration(secs)
+			} else {
+				detail = "Connected"
+			}
+		case waE2E.CallLogMessage_ACCEPTED_ELSEWHERE:
+			detail = "Answered on another device"
+		case waE2E.CallLogMessage_MISSED:
+			if !info.IsFromMe {
+				detail = "Click to call back"
+			}
+		case waE2E.CallLogMessage_REJECTED:
+			detail = "Declined"
+		case waE2E.CallLogMessage_FAILED:
+			detail = "Failed"
+		}
+		head.Text = title + "\n" + detail
+		return converted{op: opSave, msg: head}
+	case msg.GetKeepInChatMessage() != nil:
+		k := msg.GetKeepInChatMessage()
+		head.Kind = model.KindGroupNotice
+		switch k.GetKeepType() {
+		case waE2E.KeepType_KEEP_FOR_ALL:
+			head.Text = "kept a message"
+		case waE2E.KeepType_UNDO_KEEP_FOR_ALL:
+			head.Text = "stopped keeping a message"
+		default:
+			return converted{}
+		}
+		return converted{op: opSave, msg: head}
+	case isNoise(msg), isHidden(msg), isEmptyContent(msg):
 		return converted{}
 	}
 	c := converted{op: opSave, msg: head}

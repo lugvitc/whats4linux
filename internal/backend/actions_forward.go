@@ -106,7 +106,7 @@ func (b *Backend) ForwardMessage(ctx context.Context, chatID, messageID string, 
 // plus media must still have its server reference.
 func forwardable(m model.Message, media *store.Media) error {
 	switch {
-	case m.Deleted || m.Kind == model.KindDeleted || m.Kind == model.KindPinNotice || (m.FromMe && unsent(m)):
+	case m.Deleted || m.Kind == model.KindDeleted || m.Kind.IsNotice() || (m.FromMe && unsent(m)):
 		return fmt.Errorf("%w: forward a deleted, unsent or notice message", model.ErrNotAllowed)
 	case m.ViewOnce:
 		return fmt.Errorf("%w: forward a view-once message", model.ErrNotAllowed)

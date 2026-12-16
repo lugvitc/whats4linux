@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -211,7 +212,7 @@ func (s *Store) queryChats(where string, args ...any) (out []model.Chat, err err
 func previewChats(where string) string {
 	return `(SELECT c.*, h.id IS NOT NULL AS hid,
 		CASE WHEN h.id IS NULL THEN c.last_message_id ELSE
-			(SELECT v.id FROM messages v WHERE v.chat_jid = c.jid AND ` + visibleRow("v") + `
+			(SELECT v.id FROM messages v WHERE v.chat_jid = c.jid AND ` + visibleRow("v") + ` AND v.kind <> ` + strconv.Itoa(int(model.KindGroupNotice)) + `
 			ORDER BY v.ts DESC, v.seq DESC, v.id DESC LIMIT 1) END AS last_id
 		FROM chats c
 		LEFT JOIN messages h ON h.chat_jid = c.jid AND h.id = c.last_message_id AND NOT ` + visibleRow("h") + `

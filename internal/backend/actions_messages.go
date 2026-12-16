@@ -99,7 +99,7 @@ func (b *Backend) SendTextWith(ctx context.Context, chatID, markup string, opts 
 		if quoted, err = b.storedMessage(id, opts.QuotedID); err != nil {
 			return model.Message{}, err
 		}
-		if quoted.Deleted || quoted.Kind == model.KindPinNotice {
+		if quoted.Deleted || quoted.Kind.IsNotice() {
 			return model.Message{}, fmt.Errorf("%w: reply to a deleted message or notice", model.ErrNotAllowed)
 		}
 	}
@@ -172,7 +172,7 @@ func (b *Backend) React(ctx context.Context, chatID, messageID, emoji string) er
 	if err != nil {
 		return err
 	}
-	if m.Deleted || m.Kind == model.KindPinNotice || unsent(m) {
+	if m.Deleted || m.Kind.IsNotice() || unsent(m) {
 		return fmt.Errorf("%w: react to a deleted, unsent or notice message", model.ErrNotAllowed)
 	}
 	sender := types.EmptyJID
@@ -263,7 +263,7 @@ func (b *Backend) mayRevoke(ctx context.Context, chat types.JID, m model.Message
 	switch {
 	case m.Deleted:
 		return nil
-	case m.Kind == model.KindPinNotice || unsent(m):
+	case m.Kind.IsNotice() || unsent(m):
 		return fmt.Errorf("%w: revoke a notice or unsent message", model.ErrNotAllowed)
 	case !m.FromMe && chat.Server != types.GroupServer:
 		return fmt.Errorf("%w: revoke someone else's message", model.ErrNotAllowed)

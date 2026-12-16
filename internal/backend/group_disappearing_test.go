@@ -33,7 +33,9 @@ func TestSetDisappearingTimerDirect(t *testing.T) {
 	if got := g.timers(); len(got) != 1 || got[0] != "999@s.whatsapp.net="+(7*day).String() {
 		t.Fatalf("sent %v", got)
 	}
-	if evs := drain(b); len(evs) != 1 || evs[0].Type != model.EventChatUpdate || evs[0].ChatID != "999@s.whatsapp.net" {
+	if evs := drain(b); len(evs) != 2 || evs[0].Type != model.EventNewMessage ||
+		evs[0].Message.Kind != model.KindGroupNotice || evs[0].Message.Text != "You set disappearing messages to 7 days" ||
+		evs[1].Type != model.EventChatUpdate || evs[1].ChatID != "999@s.whatsapp.net" {
 		t.Fatalf("events %+v", evs)
 	}
 	if info, err := b.ContactDetails(ctx, "999@s.whatsapp.net"); err != nil || info.DisappearingTimer != 7*day {

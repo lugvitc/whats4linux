@@ -30,7 +30,7 @@ type notifyState struct {
 // Settings.IncomingSounds either way. Pure.
 func notifyRule(m model.Message, c model.Chat, s notifyState) bool {
 	switch {
-	case !s.Live, m.FromMe:
+	case !s.Live, m.FromMe, m.Kind.IsNotice():
 		return false
 	case m.Kind == model.KindPoll, m.Kind == model.KindUnsupported, m.Kind == model.KindDeleted, m.Deleted:
 		return false

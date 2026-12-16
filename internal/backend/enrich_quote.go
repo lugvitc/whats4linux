@@ -24,7 +24,7 @@ var (
 // not a pin notice (whose ReplyToID is the pinned message).
 func quoted(m model.Message) bool {
 	return m.ReplyToID != "" && m.Quote == nil && !m.Deleted &&
-		m.Kind != model.KindDeleted && m.Kind != model.KindPinNotice
+		m.Kind != model.KindDeleted && !m.Kind.IsNotice()
 }
 
 // hasQuoteThumb reports the kinds whose quote shows a thumbnail.

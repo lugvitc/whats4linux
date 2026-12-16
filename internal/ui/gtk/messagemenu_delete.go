@@ -46,7 +46,7 @@ func menuStateOf(h *Host) *menuState {
 // message's status is not a send state); everyone per view.CanRevoke
 // (admin: we administer the group).
 func deleteChoices(m model.Message, chat model.Chat, admin bool, now time.Time) (everyone, forMe bool) {
-	if m.Kind == model.KindPinNotice || (m.FromMe && m.Status == model.StatusPending) {
+	if m.Kind.IsNotice() || (m.FromMe && m.Status == model.StatusPending) {
 		return false, false
 	}
 	return view.CanRevoke(m, chat, admin, now), true

@@ -33,6 +33,20 @@ func groupEventHook(b *Backend, s *session, evt any) {
 		b.onGroupInfo(s, v)
 	case *events.JoinedGroup:
 		b.onJoinedGroup(s, v)
+	case *events.Picture:
+		if v.JID.Server == types.GroupServer {
+			by := b.groupNoticeName(v.Author)
+			text := by + " changed this group's icon"
+			if v.Remove {
+				text = by + " removed this group's icon"
+			}
+			b.groupNotice(v.JID.ToNonAD().String(), "icon", b.canon(v.Author).String(), v.Timestamp, text)
+		}
+	case *events.IdentityChange:
+		if !v.Implicit && isDirect(v.JID) {
+			chat := b.canon(v.JID).String()
+			b.groupNotice(chat, "security-code", chat, v.Timestamp, "Your security code with "+b.groupNoticeName(v.JID)+" changed")
+		}
 	case *events.HistorySync:
 		for _, conv := range v.Data.GetConversations() {
 			b.disappearingFromHistory(conv)
@@ -40,6 +54,7 @@ func groupEventHook(b *Backend, s *session, evt any) {
 	case *events.Message:
 		if chat := b.canon(v.Info.Chat); b.trackDisappearing(chat, v.Message, v.Info.Timestamp) {
 			b.publishChatUpdate(chat.String())
+			b.directTimerNotice(v)
 		}
 		b.deferAdminRevoke(s, v)
 	}
@@ -84,6 +99,8 @@ func (b *Backend) onGroupInfo(s *session, v *events.GroupInfo) {
 	selfStrs := append(self.strings(), b.canonStrings([]types.JID{self.PN, self.LID})...)
 	cache.applyChange(id, b.jidForms(v.Promote), b.jidForms(v.Demote), b.jidForms(v.Join),
 		b.jidForms(v.Leave), selfStrs...)
+	_, selfAdmin, _ := cache.selfState(id)
+	b.groupInfoNotices(v, selfAdmin)
 	if e := v.Ephemeral; e != nil {
 		secs := e.DisappearingTimer
 		if !e.IsEphemeral {
@@ -133,6 +150,31 @@ func (b *Backend) onJoinedGroup(s *session, v *events.JoinedGroup) {
 	rosterCacheOf(s).put(id, rosterOf(&v.GroupInfo, info, b.clock()))
 	b.publish(model.Event{Type: model.EventGroupUpdate, ChatID: id, Group: &info})
 	b.publish(model.Event{Type: model.EventChatListRefresh})
+	if v.Type == "new" {
+		if v.IsParent && b.self().has(v.OwnerJID) {
+			b.groupNotice(id, "created", "", v.GroupCreated, "You created this community")
+			return
+		}
+		by := "Someone"
+		if !v.OwnerJID.IsEmpty() {
+			by = b.groupNoticeName(v.OwnerJID)
+		}
+		if v.OwnerJID.IsEmpty() && v.Sender != nil {
+			by = b.groupNoticeName(*v.Sender)
+		}
+		b.groupNotice(id, "created", "", v.GroupCreated, by+" created this group")
+	} else {
+		text := "You joined the group"
+		if v.IsParent {
+			text = "You joined the community"
+		}
+		if v.Reason == "invite" {
+			text = "You joined using this group's invite link"
+		} else if v.Sender != nil && !b.self().has(*v.Sender) {
+			text = b.groupNoticeName(*v.Sender) + " added you"
+		}
+		b.groupNotice(id, "joined", b.ownJID(), b.serverNow(), text)
+	}
 }
 
 // adminMayRevoke is the revoke authorizer for groups: a revoke of someone

@@ -54,7 +54,7 @@ func (b *Backend) MessageInfoOf(ctx context.Context, chatID, messageID string) (
 	if err != nil {
 		return model.MessageInfo{}, err
 	}
-	if !m.FromMe || m.Kind == model.KindPinNotice {
+	if !m.FromMe || m.Kind.IsNotice() {
 		return model.MessageInfo{}, fmt.Errorf("%w: message info of %s", model.ErrNotAllowed, messageID)
 	}
 	rs, err := st.Receipts(chat, m.ID)

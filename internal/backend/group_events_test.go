@@ -112,8 +112,10 @@ func TestJoinedGroupHook(t *testing.T) {
 		t.Fatalf("joined chat %+v", c)
 	}
 	evs := drain(b)
-	if len(evs) != 2 || evs[0].Type != model.EventGroupUpdate || evs[0].Group == nil || !evs[0].Group.SelfIsMember ||
-		evs[0].Group.Name != "Joined" || evs[1].Type != model.EventChatListRefresh {
+	if len(evs) != 3 || evs[0].Type != model.EventGroupUpdate || evs[0].Group == nil || !evs[0].Group.SelfIsMember ||
+		evs[0].Group.Name != "Joined" || evs[1].Type != model.EventChatListRefresh ||
+		evs[2].Type != model.EventNewMessage || evs[2].Message.Kind != model.KindGroupNotice ||
+		evs[2].Message.Text != "You joined using this group's invite link" {
 		t.Fatalf("joined events %+v", evs)
 	}
 	if admin, known := b.admins().isAdmin(group, "555@s.whatsapp.net"); !admin || !known {

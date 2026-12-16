@@ -327,7 +327,7 @@ func expectedOf(rows []store.Receipt, self, members map[string]bool, known bool)
 // the cached roster — no network; nothing without a current one. A failed
 // write is logged (the message keeps the current-roster rule).
 func (b *Backend) snapshotOnStored(s *session, m model.Message, live bool) {
-	if !live || s == nil || s.store == nil || !m.FromMe || m.Kind == model.KindPinNotice || m.ID == "" {
+	if !live || s == nil || s.store == nil || !m.FromMe || m.Kind.IsNotice() || m.ID == "" {
 		return
 	}
 	j, err := parseJID(m.ChatID)

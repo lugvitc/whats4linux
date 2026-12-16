@@ -29,20 +29,21 @@ const (
 // with no count shows a small dot instead (.unread-dot). Either turns the
 // time green.
 type chatRow struct {
-	root    *gtk.Box
-	avatar  *Avatar
-	name    *gtk.Label
-	time    *gtk.Label
-	preview *gtk.Label
-	sender  *gtk.Label
-	media   *mediaIcon
-	ticks   *gtk.DrawingArea
-	status  model.MessageStatus
-	badge   *gtk.Label
-	dot     *gtk.Box // marked-unread dot (shown when Unread == 0)
-	pin     *gtk.DrawingArea
-	muted   *gtk.DrawingArea
-	archTag *gtk.Label // "Archived": an archived chat found by a search of the main list
+	root                 *gtk.Box
+	avatar               *Avatar
+	name                 *gtk.Label
+	time                 *gtk.Label
+	preview              *gtk.Label
+	sender               *gtk.Label
+	media                *mediaIcon
+	ticks                *gtk.DrawingArea
+	callVoice, callVideo *gtk.DrawingArea
+	status               model.MessageStatus
+	badge                *gtk.Label
+	dot                  *gtk.Box // marked-unread dot (shown when Unread == 0)
+	pin                  *gtk.DrawingArea
+	muted                *gtk.DrawingArea
+	archTag              *gtk.Label // "Archived": an archived chat found by a search of the main list
 
 	id                   string        // chat bound to the row
 	avatarID, avatarName string        // what the avatar currently shows
@@ -100,7 +101,11 @@ func newChatRow(c *Context) *chatRow {
 	r.media = newMediaIcon(16, "chat-preview")
 	r.ticks = newStatusTicks(&r.status)
 	r.ticks.SetCanTarget(false)
+	r.callVoice = newIcon(callVoiceIcon, 16, "chat-call-icon")
+	r.callVideo = newIcon(callVideoIcon, 16, "chat-call-icon")
 	line.Append(r.ticks)
+	line.Append(r.callVoice)
+	line.Append(r.callVideo)
 	line.Append(r.sender)
 	line.Append(r.media.Box)
 	line.Append(r.preview)
@@ -174,7 +179,12 @@ func (r *chatRow) bindWithActivity(chat model.Chat, selected, archivedTag bool, 
 	}
 	r.sender.SetVisible(sender != "")
 	r.sender.SetText(sender)
-	r.ticks.SetVisible(activity == "" && chat.LastFromMe && chat.LastKind != model.KindPinNotice)
+	r.ticks.SetVisible(activity == "" && chat.LastFromMe && !chat.LastKind.IsNotice())
+	callVisible := activity == "" && chat.LastKind == model.KindCall
+	r.callVoice.SetVisible(callVisible && !strings.Contains(strings.ToLower(chat.LastMessage), "video"))
+	r.callVideo.SetVisible(callVisible && strings.Contains(strings.ToLower(chat.LastMessage), "video"))
+	setClass(&r.callVoice.Widget, "missed", strings.HasPrefix(chat.LastMessage, "Missed"))
+	setClass(&r.callVideo.Widget, "missed", strings.HasPrefix(chat.LastMessage, "Missed"))
 	if r.status != chat.LastStatus {
 		r.status = chat.LastStatus
 		setClass(&r.ticks.Widget, "read", r.status == model.StatusRead || r.status == model.StatusPlayed)

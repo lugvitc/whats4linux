@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -374,7 +375,7 @@ func (k *chatController) apply(ev model.Event) {
 		}
 		k.msgs = view.AppendNew(k.msgs, k.withEarly([]model.Message{m})[0])
 		k.learnNames([]model.Message{m})
-		if !m.FromMe {
+		if !m.FromMe && !m.Kind.IsNotice() {
 			if !known {
 				k.markUnread(m.ID) // a repeated event is not a new unread message
 			}
@@ -454,7 +455,7 @@ func (k *chatController) apply(ev model.Event) {
 func (k *chatController) liveWhileDetached(m model.Message) {
 	k.refreshAgain = true
 	k.learnNames([]model.Message{m})
-	if m.FromMe {
+	if m.FromMe || m.Kind.IsNotice() {
 		return
 	}
 	k.markUnread(m.ID)
@@ -821,7 +822,7 @@ func (k *chatController) has(id string) bool {
 func (k *chatController) seedUnread(page []model.Message, n int) {
 	k.seeded = true
 	for i := len(page) - 1; i >= 0 && n > 0; i-- {
-		if !page[i].FromMe {
+		if !page[i].FromMe && !page[i].Kind.IsNotice() {
 			k.markUnread(page[i].ID)
 			n--
 		}
@@ -1055,7 +1056,7 @@ func (k *chatController) mergeNewest(page []model.Message) {
 	// that were missing (a history batch) are not.
 	readPoint := model.CursorOf(k.msgs[n-1])
 	for _, m := range page {
-		if !m.FromMe && readPoint.Before(model.CursorOf(m)) {
+		if !m.FromMe && !m.Kind.IsNotice() && readPoint.Before(model.CursorOf(m)) {
 			k.markUnread(m.ID) // newer than the newest loaded: not in the timeline
 		}
 	}
@@ -1325,7 +1326,37 @@ func (k *chatController) publishIfLoaded(upd rowUpdate) {
 }
 
 func (k *chatController) publish(upd rowUpdate) {
-	k.s.setRows(breakSystemGroups(view.AlbumRows(view.BuildRows(k.withUploads(), k.now())), extensions), upd)
+	rows := view.AlbumRows(view.BuildRows(k.withUploads(), k.now()))
+	rows = insertUnreadSeparator(rows, k.unread)
+	k.s.setRows(breakSystemGroups(rows, extensions), upd)
+}
+
+// The separator belongs above the entire album even if only a later child
+// is unread. Close the sender run on both sides of the inserted row.
+func insertUnreadSeparator(rows []view.Row, unread map[string]struct{}) []view.Row {
+	if len(unread) == 0 {
+		return rows
+	}
+	for i, row := range rows {
+		if row.Msg == nil {
+			continue
+		}
+		_, found := unread[row.Msg.ID]
+		if !found && !slices.ContainsFunc(row.Album, func(m model.Message) bool {
+			_, ok := unread[m.ID]
+			return ok
+		}) {
+			continue
+		}
+		if i > 0 && rows[i-1].Kind == view.RowMessage {
+			rows[i-1].LastInGroup = true
+		}
+		rows[i].FirstInGroup = true
+		n := len(unread)
+		label := fmt.Sprintf(i18n.N("%d unread message", "%d unread messages", n), n)
+		return slices.Insert(rows, i, view.Row{Kind: view.RowSeparator, Key: "u_" + row.Msg.ID, Label: label})
+	}
+	return rows
 }
 
 // breakSystemGroups ends sender runs at system rows (registerSystemRow):

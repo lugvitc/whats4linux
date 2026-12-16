@@ -432,7 +432,7 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	} else {
 		w.time.SetText(view.MessageTime(at))
 	}
-	w.ticks.SetVisible(m.FromMe)
+	w.ticks.SetVisible(m.FromMe && !m.Kind.IsNotice())
 	if w.menu != nil {
 		setClass(&w.menu.chevron.Widget, "retry-visible", m.FromMe && status == model.StatusFailed)
 	}

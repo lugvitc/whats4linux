@@ -282,7 +282,7 @@ func (b *Backend) sendReadReceipts(ctx context.Context, chatID string, messageID
 	var order []string
 	for _, id := range messageIDs {
 		m, err := b.st().Message(chatID, id)
-		if err != nil || m.FromMe {
+		if err != nil || m.FromMe || m.Kind.IsNotice() {
 			continue
 		}
 		if _, ok := bySender[m.SenderID]; !ok {

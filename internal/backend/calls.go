@@ -3,6 +3,8 @@ package backend
 import (
 	"context"
 	"fmt"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -15,20 +17,90 @@ import (
 // callHistory adapts the store to voip.History (which has no error
 // returns and uses unix seconds): failures are logged.
 type callHistory struct {
-	s   *store.Store
-	log waLog.Logger
+	s      *store.Store
+	log    waLog.Logger
+	b      *Backend
+	active sync.Map // call ID -> started chat row; callbacks may arrive on different goroutines
 }
 
-func (h callHistory) CallStarted(id, peer, chatJID, direction, state string, startedAt int64) {
+func (h *callHistory) CallStarted(id, peer, chatJID, direction, state string, startedAt int64, video bool) {
 	if err := h.s.CallStarted(id, peer, chatJID, direction, state, time.Unix(startedAt, 0)); err != nil {
 		h.log.Warnf("call history start %s: %v", id, err)
+		return
+	}
+	if h.b != nil && h.b.st() == h.s && chatJID != "" {
+		if j, err := types.ParseJID(chatJID); err == nil {
+			chatJID = h.b.canon(j).String()
+		}
+		title := "Voice call"
+		if video {
+			title = "Video call"
+		}
+		m := model.Message{ID: "call-log:" + id, ChatID: chatJID, At: time.Unix(startedAt, 0),
+			Kind: model.KindCall, FromMe: direction == model.CallOutgoing, Status: model.StatusSent,
+			Text: title + "\nCalling"}
+		if direction == model.CallIncoming {
+			m.Text = title + "\nRinging"
+		}
+		if h.saveLocalCall(m, true) {
+			h.active.Store(id, m)
+		}
 	}
 }
 
-func (h callHistory) CallEnded(id, state, reason string, endedAt int64) {
+func (h *callHistory) CallEnded(id, state, reason string, connectedAt, endedAt int64) {
 	if err := h.s.CallEnded(id, state, reason, time.Unix(endedAt, 0)); err != nil {
 		h.log.Warnf("call history end %s: %v", id, err)
+		return
 	}
+	if v, ok := h.active.LoadAndDelete(id); ok && h.b != nil && h.b.st() == h.s {
+		m := v.(model.Message)
+		title, _, _ := strings.Cut(m.Text, "\n")
+		if state == "missed" {
+			m.Text = "Missed " + strings.ToLower(title) + "\nClick to call back"
+		} else if connectedAt > 0 {
+			m.Text = title + "\n" + callDuration(max(1, endedAt-connectedAt))
+		} else {
+			m.Text = title + "\nNo answer"
+		}
+		h.saveLocalCall(m, false)
+	}
+}
+
+func (h *callHistory) saveLocalCall(m model.Message, started bool) bool {
+	b := h.b
+	done, err := b.op0()
+	if err != nil {
+		return false
+	}
+	defer done()
+	if b.st() != h.s || m.ChatID == "" || m.At.IsZero() {
+		return false
+	}
+	b.prepareChat(m.ChatID)
+	if started {
+		var inserted bool
+		m.Seq, inserted, err = b.st().SaveMessageIfAbsent(m)
+		if !inserted && err == nil {
+			return false
+		}
+	} else {
+		m.Seq, err = b.st().SaveMessageSeq(m)
+	}
+	if err != nil {
+		b.log.Warnf("save local call %s/%s: %v", m.ChatID, m.ID, err)
+		return false
+	}
+	if started {
+		// Finishing a call only edits the row. Touching the chat again can
+		// replace the preview of a newer message sent in the same second.
+		b.warnIf(b.touchChat(m, false), "touch local call", m)
+		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &m})
+	} else {
+		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: m.ChatID, MessageIDs: []string{m.ID}, Message: &m})
+	}
+	b.publishChatUpdate(m.ChatID)
+	return true
 }
 
 // callFrom resolves a voip state into the UI's model.Call: the chat is the

@@ -29,6 +29,9 @@ func init() {
 		if op.Kind == opPin && op.Pin {
 			b.savePinNotice(op.ChatID, op.Msg.ID, op.Msg.SenderID, op.TargetID, op.Msg.At, op.Live)
 			b.trimPins(op.ChatID)
+		} else if op.Kind == opPin && op.Live {
+			by := b.groupNoticeName(jidOrEmpty(op.Msg.SenderID))
+			b.saveGroupNotice(op.ChatID, op.Msg.ID, op.Msg.SenderID, op.Msg.At, by+" unpinned a message")
 		}
 	})
 }
@@ -67,7 +70,7 @@ func (b *Backend) PinMessage(ctx context.Context, chatID, messageID string, pin 
 	if err != nil {
 		return err
 	}
-	if m.Kind == model.KindPinNotice || (pin && (m.Deleted || unsent(m))) {
+	if m.Kind.IsNotice() || (pin && (m.Deleted || unsent(m))) {
 		return fmt.Errorf("%w: pin a notice, deleted or unsent message", model.ErrNotAllowed)
 	}
 	participant := ""
@@ -90,6 +93,8 @@ func (b *Backend) PinMessage(ctx context.Context, chatID, messageID string, pin 
 	} else if pin {
 		b.savePinNotice(id, noticeID, own, messageID, at, true)
 		b.trimPins(id)
+	} else {
+		b.saveGroupNotice(id, noticeID, own, at, "You unpinned a message")
 	}
 	b.publish(model.Event{Type: model.EventPinsChanged, ChatID: id})
 	return nil

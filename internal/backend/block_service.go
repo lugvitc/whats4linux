@@ -367,7 +367,15 @@ func (b *Backend) SetBlocked(ctx context.Context, jid string, blocked bool) erro
 	if err != nil {
 		return fmt.Errorf("backend: update blocklist: %w", err)
 	}
-	b.publishBlockChanges(c.applyUpdate(list, b.canon, canonical, forms, blocked))
+	changes := c.applyUpdate(list, b.canon, canonical, forms, blocked)
+	b.publishBlockChanges(changes)
+	for _, ch := range changes {
+		text := "You unblocked this contact"
+		if ch.Blocked {
+			text = "You blocked this contact"
+		}
+		b.groupNotice(ch.JID, "block", b.ownJID(), b.serverNow(), text)
+	}
 	return nil
 }
 

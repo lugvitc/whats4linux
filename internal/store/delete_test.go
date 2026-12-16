@@ -379,3 +379,23 @@ func TestDeleteMessagesImageRemoveFailure(t *testing.T) {
 		t.Fatalf("directory gone: %v", err)
 	}
 }
+
+func TestTimelineNoticesDoNotDisplaceUnreadOrPreview(t *testing.T) {
+	s := newTestStore(t)
+	const chat = "555@s.whatsapp.net"
+	for i, k := range []model.MessageKind{model.KindText, model.KindGroupNotice, model.KindText, model.KindCall, model.KindGroupNotice} {
+		id := fmt.Sprint(i)
+		m := msg(chat, id, int64(i+1), id)
+		m.Kind, m.FromMe = k, false
+		mustSave(t, s, m)
+		if k != model.KindGroupNotice {
+			if err := s.TouchChat(chat, id, m.At, i == 2); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	res, err := s.DeleteMessagesFull(chat, []string{"2", "3"})
+	if err != nil || res.UnreadDropped != 1 || lastID(t, s, chat) != "0" {
+		t.Fatalf("wrong unread count or fallback preview: %+v %v", res, err)
+	}
+}

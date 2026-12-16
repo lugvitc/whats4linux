@@ -181,9 +181,9 @@ func unreadSet(tx *sql.Tx, chatJID string) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(`SELECT id FROM messages WHERE chat_jid = ? AND from_me = 0 AND kind NOT IN (?, ?)
+	rows, err := tx.Query(`SELECT id FROM messages WHERE chat_jid = ? AND from_me = 0 AND kind NOT IN (?, ?, ?, ?)
 		ORDER BY ts DESC, COALESCE(seq, 0) DESC, id DESC LIMIT ?`,
-		chatJID, int(model.KindUnsupported), int(model.KindPinNotice), n)
+		chatJID, int(model.KindUnsupported), int(model.KindPinNotice), int(model.KindGroupNotice), int(model.KindCall), n)
 	if err != nil {
 		return nil, err
 	}
@@ -334,8 +334,8 @@ func repointPreview(tx *sql.Tx, chatJID string, gone map[string]bool) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(`UPDATE chats SET last_message_id = (SELECT id FROM messages WHERE chat_jid = ?1
-		ORDER BY ts DESC, COALESCE(seq, 0) DESC, id DESC LIMIT 1) WHERE jid = ?1`, chatJID)
+	_, err = tx.Exec(`UPDATE chats SET last_message_id = (SELECT id FROM messages WHERE chat_jid = ?1 AND kind <> ?2
+		ORDER BY ts DESC, COALESCE(seq, 0) DESC, id DESC LIMIT 1) WHERE jid = ?1`, chatJID, int(model.KindGroupNotice))
 	return err
 }
 

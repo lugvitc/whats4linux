@@ -59,7 +59,13 @@ const (
 	// pinned, ReplyToID = the pinned message, Text "". It never counts as
 	// unread.
 	KindPinNotice
+	KindGroupNotice
+	KindCall
 )
+
+func (k MessageKind) IsNotice() bool {
+	return k == KindPinNotice || k == KindGroupNotice || k == KindCall
+}
 
 // Chat is a conversation list entry.
 type Chat struct {

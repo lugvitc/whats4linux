@@ -86,6 +86,17 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 		if web == nil {
 			continue
 		}
+		if m, ok := b.historyNotice(chatJID, web); ok {
+			b.prepareChat(m.ChatID)
+			if seq, inserted, err := b.st().SaveMessageIfAbsent(m); err == nil && inserted {
+				m.Seq = seq
+				b.warnIf(b.touchChat(m, false), "touch history notice", m)
+				stored++
+			} else if err != nil {
+				b.log.Warnf("history notice %s/%s: %v", m.ChatID, m.ID, err)
+			}
+			continue
+		}
 		evt, err := wc.ParseWebMessage(chatJID, web)
 		if err != nil || evt.Message == nil {
 			continue
@@ -194,6 +205,9 @@ const (
 // touchChat records a stored message in its chat (TouchChat); a live
 // unread one marks the chat's count as live-owned for seedUnread.
 func (b *Backend) touchChat(m model.Message, unread bool) error {
+	if m.Kind == model.KindGroupNotice {
+		return nil
+	}
 	if !unread {
 		return b.st().TouchChat(m.ChatID, m.ID, m.At, false)
 	}
