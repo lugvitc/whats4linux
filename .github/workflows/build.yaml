@@ -54,6 +54,7 @@ jobs:
       - name: Check formatting
         shell: bash
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           files=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
           if [[ -n "$files" ]]; then
             echo "$files"
