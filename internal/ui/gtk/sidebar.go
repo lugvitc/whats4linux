@@ -3,6 +3,7 @@ package gtkui
 import (
 	"context"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,17 +54,14 @@ type Sidebar struct {
 	Root     gtk.Widgetter
 	OnSelect func(chat model.Chat)
 
-	c      *Context
-	list   *chatList
-	ids    *gtk.StringList
-	sel    *gtk.SingleSelection // over ids: the open chat (a11y_nav.go)
-	view   *gtk.ListView
-	rows   map[uintptr]*chatRow // keyed by GtkListItem pointer
-	body   *gtk.Stack
-	empty  *gtk.Label
-	search *gtk.Text
-	self   *Avatar
-	menu   *chatMenu
+	c              *Context
+	*sidebarPage   // active page, also used for keyboard navigation and menus
+	inbox, archive *sidebarPage
+	body           *gtk.Stack
+	empty          *gtk.Label
+	search         *gtk.Text
+	self           *Avatar
+	menu           *chatMenu
 
 	header             *gtk.Box
 	headerMenu         *gtk.MenuButton
@@ -85,8 +83,7 @@ type Sidebar struct {
 	archivedCount  *gtk.Label
 	archivedHeader *gtk.Button // archived list: the whole row returns to chats
 
-	syncingSel     bool // syncSelection is moving the selection
-	selectedUnread int  // unread count of the last selected chat before it was cleared (chat view receipts)
+	selectedUnread int // unread count of the last selected chat before it was cleared (chat view receipts)
 
 	// Extensions (sidebartabs.go): the tab strip exists only with ≥ 2 tabs.
 	searchBar *gtk.Box
@@ -104,50 +101,32 @@ type Sidebar struct {
 	OnRename func(chat model.Chat)
 }
 
+// Each page owns its scroller and row factory. GTK can bind or tear down
+// items on a hidden page, so those callbacks must use the owning page.
+type sidebarPage struct {
+	owner      *Sidebar
+	name       string
+	list       *chatList
+	ids        *gtk.StringList
+	sel        *gtk.SingleSelection // over ids: the open chat (a11y_nav.go)
+	view       *gtk.ListView
+	rows       map[uintptr]*chatRow // keyed by GtkListItem pointer
+	syncingSel bool
+}
+
 // Body stack pages.
 const (
-	sidebarList  = "list"
-	sidebarEmpty = "empty"
+	sidebarList    = "list"
+	sidebarArchive = "archive"
+	sidebarEmpty   = "empty"
 )
 
 // NewSidebar creates the chat list.
 func NewSidebar(c *Context) *Sidebar {
-	s := &Sidebar{c: c, list: newChatList(), rows: map[uintptr]*chatRow{}, curTab: tabChats}
+	s := &Sidebar{c: c, curTab: tabChats}
 	if h := c.host(); h != nil && h.sidebar == nil {
 		h.sidebar = s
 	}
-
-	s.ids = gtk.NewStringList(nil)
-	factory := gtk.NewSignalListItemFactory()
-	factory.ConnectSetup(s.setupRow)
-	factory.ConnectBind(s.bindRow)
-	factory.ConnectTeardown(s.teardownRow)
-
-	// The selection is the open chat, for assistive technologies: its
-	// items are not selectable (the keyboard and pointer activate), an
-	// AT-SPI selection opens the chat (a11y_nav.go).
-	s.sel = gtk.NewSingleSelection(s.ids)
-	s.sel.SetAutoselect(false)
-	s.sel.SetCanUnselect(true)
-	s.sel.ConnectSelectionChanged(func(uint, uint) { s.selectionChanged() })
-	s.view = gtk.NewListView(s.sel, &factory.ListItemFactory)
-	s.view.AddCSSClass("chat-list")
-	s.view.SetSingleClickActivate(true)
-	// Tab leaves the list, the arrows move between chats (GTK's list
-	// convention; ListTabAll took 50+ Tabs to get past the chats).
-	s.view.SetTabBehavior(gtk.ListTabItem)
-	s.view.ConnectActivate(func(pos uint) {
-		if id := s.ids.String(pos); id != "" {
-			s.Select(id)
-		}
-	})
-	s.view.AddController(newShortcuts("<Shift>F10|Menu", s.openMenuForFocused))
-
-	scroll := gtk.NewScrolledWindow()
-	scroll.AddCSSClass("chat-list-scroll")
-	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
-	scroll.SetVExpand(true)
-	scroll.SetChild(s.view)
 
 	s.empty = gtk.NewLabel(i18n.T(emptyNoChats))
 	s.empty.AddCSSClass("chat-list-empty")
@@ -157,7 +136,8 @@ func NewSidebar(c *Context) *Sidebar {
 
 	s.body = gtk.NewStack()
 	s.body.SetVExpand(true)
-	s.body.AddNamed(scroll, sidebarList)
+	s.inbox = s.newPage(sidebarList, newChatList())
+	s.sidebarPage = s.inbox
 	s.body.AddNamed(s.empty, sidebarEmpty)
 	s.body.SetVisibleChildName(sidebarEmpty)
 
@@ -195,6 +175,44 @@ func NewSidebar(c *Context) *Sidebar {
 	s.menu = newChatMenu(s, root)
 	s.updateArchived()
 	return s
+}
+
+func (s *Sidebar) newPage(name string, list *chatList) *sidebarPage {
+	p := &sidebarPage{owner: s, name: name, list: list, rows: make(map[uintptr]*chatRow)}
+	p.ids = gtk.NewStringList(nil)
+	factory := gtk.NewSignalListItemFactory()
+	factory.ConnectSetup(p.setupRow)
+	factory.ConnectBind(p.bindRow)
+	factory.ConnectTeardown(p.teardownRow)
+
+	// The selection is the open chat, for assistive technologies: its
+	// items are not selectable (the keyboard and pointer activate), an
+	// AT-SPI selection opens the chat (a11y_nav.go).
+	p.sel = gtk.NewSingleSelection(p.ids)
+	p.sel.SetAutoselect(false)
+	p.sel.SetCanUnselect(true)
+	p.sel.ConnectSelectionChanged(func(uint, uint) { p.selectionChanged() })
+	p.view = gtk.NewListView(p.sel, &factory.ListItemFactory)
+	p.view.AddCSSClass("chat-list")
+	p.view.SetSingleClickActivate(true)
+	// Tab leaves the list, the arrows move between chats (GTK's list
+	// convention; ListTabAll took 50+ Tabs to get past the chats).
+	p.view.SetTabBehavior(gtk.ListTabItem)
+	p.view.ConnectActivate(func(pos uint) {
+		if id := p.ids.String(pos); s.sidebarPage == p && id != "" {
+			s.Select(id)
+		}
+	})
+	p.view.AddController(newShortcuts("<Shift>F10|Menu", s.openMenuForFocused))
+
+	scroll := gtk.NewScrolledWindow()
+	scroll.AddCSSClass("chat-list-scroll")
+	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
+	scroll.SetVExpand(true)
+	scroll.SetChild(p.view)
+
+	s.body.AddNamed(scroll, name)
+	return p
 }
 
 // newShortcuts is a bubble-phase shortcut controller running f for trigger
@@ -274,11 +292,15 @@ func (s *Sidebar) ShowArchived(on bool) {
 		return
 	}
 	s.menu.popover.Popdown()
-	s.list.setArchivedView(on)
-	s.refresh()
-	if len(s.list.shown) > 0 {
-		s.view.ScrollTo(0, gtk.ListScrollNone, nil)
+	if on {
+		if s.archive == nil {
+			s.archive = s.newPage(sidebarArchive, &chatList{chatListData: s.list.chatListData, archived: true})
+		}
+		s.sidebarPage = s.archive
+	} else {
+		s.sidebarPage = s.inbox
 	}
+	s.refresh()
 }
 
 // Archived reports whether the archived list is shown.
@@ -288,8 +310,12 @@ func (s *Sidebar) Archived() bool { return s.list.archived }
 // archived list closes itself once its last chat is unarchived (React).
 func (s *Sidebar) updateArchived() {
 	n := s.list.archivedCount()
-	if s.list.archived && n == 0 {
-		s.list.setArchivedView(false)
+	if n == 0 && s.archive != nil {
+		s.sidebarPage = s.inbox
+		// Drop the archived IDs and rows after logout or the last unarchive.
+		if len(s.archive.list.shown) > 0 {
+			s.archive.syncRows()
+		}
 	}
 	s.archivedCount.SetText(strconv.Itoa(n))
 	s.archivedEntry.SetVisible(!s.list.archived && n > 0)
@@ -437,13 +463,13 @@ func stringObject(obj *coreglib.Object) *gtk.StringObject {
 	return &gtk.StringObject{Object: obj}
 }
 
-func (s *Sidebar) setupRow(obj *coreglib.Object) {
+func (s *sidebarPage) setupRow(obj *coreglib.Object) {
 	item := listItem(obj)
 	if item == nil {
 		return
 	}
-	r := newChatRow(s.c)
-	r.names = s.mentionName
+	r := newChatRow(s.owner.c)
+	r.names = s.owner.mentionName
 	r.item = item
 	item.SetSelectable(false) // arrows move the focus only; see s.sel
 	item.SetChild(r.root)
@@ -451,14 +477,14 @@ func (s *Sidebar) setupRow(obj *coreglib.Object) {
 	click := gtk.NewGestureClick()
 	click.SetButton(3) // right click opens the chat menu
 	click.ConnectPressed(func(_ int, x, y float64) {
-		if s.openMenuAt(r, x, y) {
+		if s.owner.openMenuAt(r, x, y) {
 			click.SetState(gtk.EventSequenceClaimed)
 		}
 	})
 	r.root.AddController(click)
 }
 
-func (s *Sidebar) bindRow(obj *coreglib.Object) {
+func (s *sidebarPage) bindRow(obj *coreglib.Object) {
 	item := listItem(obj)
 	r := s.rows[obj.Native()]
 	if item == nil || r == nil {
@@ -497,21 +523,33 @@ func (s *Sidebar) mentionName(jid string) (string, bool) {
 	return s.c.host().Name(jid)
 }
 
+// Avatar, typing and contact-name changes aren't part of the chat diff.
+// Keep those up to date even for rows that remain bound behind Archived.
+func (s *Sidebar) eachRow(fn func(*sidebarPage, *chatRow)) {
+	for _, p := range []*sidebarPage{s.inbox, s.archive} {
+		if p != nil {
+			for _, r := range p.rows {
+				fn(p, r)
+			}
+		}
+	}
+}
+
 // namesChanged rebinds the visible rows whose preview mentions someone (a
 // display name arrived).
 func (s *Sidebar) namesChanged() {
-	for _, r := range s.rows {
+	s.eachRow(func(p *sidebarPage, r *chatRow) {
 		chat, ok := s.list.chat(r.id)
 		if !ok || (s.typing[r.id] == nil && !view.HasMention(chat.LastEntities)) {
-			continue
+			return
 		}
-		s.bindChatRow(r, chat)
-	}
+		p.bindChatRow(r, chat)
+	})
 }
 
 // teardownRow drops a row for good; its callbacks (the right-click
 // gesture captures the row) would keep it alive (gobject_release.go).
-func (s *Sidebar) teardownRow(obj *coreglib.Object) {
+func (s *sidebarPage) teardownRow(obj *coreglib.Object) {
 	if r := s.rows[obj.Native()]; r != nil {
 		releaseGoHandlers(r.root)
 	}
@@ -541,6 +579,7 @@ func (s *Sidebar) Reset() {
 	self.SetTooltipText("")
 	self.SetVisible(false)
 	s.selectedUnread = 0
+	s.sidebarPage = s.inbox
 	s.list.reset()
 	s.filters.rebuild()
 	s.ShowTab(tabChats)
@@ -554,30 +593,14 @@ func (s *Sidebar) refresh() {
 	s.armMuteTimer()
 	s.updateArchived()
 	s.updateFilters()
-	sp := s.list.diff()
-	if !sp.empty() {
-		// A selection or chat-data change can dirty several rows without
-		// changing their IDs or order. Rebind those rows in place: splicing
-		// them makes GtkListView recycle widgets and flashes their avatars.
-		if s.sameIDs(sp) {
-			dirty := make(map[string]bool, len(sp.added))
-			for _, id := range sp.added {
-				dirty[id] = true
-			}
-			for _, r := range s.rows {
-				if dirty[r.id] {
-					if chat, ok := s.list.chat(r.id); ok {
-						s.bindChatRow(r, chat)
-					}
-				}
-			}
-		} else {
-			s.ids.Splice(uint(sp.pos), uint(sp.removed), sp.added)
-		}
+	// Apply arrivals to the retained inbox as they happen. An archive search
+	// should not rebuild the hidden inbox on every keystroke.
+	if s.Archived() && s.list.query == "" {
+		s.inbox.syncRows()
 	}
-	s.syncSelection()
+	s.syncRows()
 	if len(s.list.shown) > 0 {
-		s.body.SetVisibleChildName(sidebarList)
+		s.body.SetVisibleChildName(s.name)
 		return
 	}
 	if s.list.filter != folderAll && !s.list.archived && s.list.query == "" {
@@ -590,17 +613,26 @@ func (s *Sidebar) refresh() {
 	s.body.SetVisibleChildName(sidebarEmpty)
 }
 
-// sameIDs reports that the splice only changes data bound to existing rows.
-func (s *Sidebar) sameIDs(sp listSplice) bool {
-	if sp.removed != len(sp.added) || sp.pos+sp.removed > int(s.ids.NItems()) {
-		return false
-	}
-	for i, id := range sp.added {
-		if s.ids.String(uint(sp.pos+i)) != id {
-			return false
+// syncRows applies only changes since this page was last displayed.
+func (s *sidebarPage) syncRows() {
+	// diff replaces the shown slices and map. Keep their old references
+	// so a data-only change rebinds just the affected widgets.
+	before := *s.list
+	sp := s.list.diff()
+	if !sp.empty() {
+		if slices.Equal(before.shown[sp.pos:sp.pos+sp.removed], sp.added) {
+			for _, r := range s.rows {
+				if before.dirty(r.id) {
+					if chat, ok := s.list.chat(r.id); ok {
+						s.bindChatRow(r, chat)
+					}
+				}
+			}
+		} else {
+			s.ids.Splice(uint(sp.pos), uint(sp.removed), sp.added)
 		}
 	}
-	return true
+	s.syncSelection()
 }
 
 // maxMuteWait caps one wait of the mute-expiry timer (a far-future end
@@ -668,11 +700,11 @@ func (s *Sidebar) RefreshAvatar(jid string) {
 	if jid == "" {
 		return
 	}
-	for _, r := range s.rows {
+	s.eachRow(func(_ *sidebarPage, r *chatRow) {
 		if r.avatarID == jid {
 			r.avatar.Reload()
 		}
-	}
+	})
 	if jid == s.selfJID {
 		// Our own picture event also marks the push name arriving, so
 		// refetch the profile (name + picture), not just the picture.
@@ -705,7 +737,7 @@ func (s *Sidebar) Select(chatID string) {
 
 // syncSelection makes the list's selection the open chat's row (none
 // when it is not listed).
-func (s *Sidebar) syncSelection() {
+func (s *sidebarPage) syncSelection() {
 	want := uint(gtk.INVALID_LIST_POSITION)
 	if s.list.selected != "" {
 		if pos := s.list.position(s.list.selected); pos >= 0 {
@@ -724,8 +756,8 @@ func (s *Sidebar) syncSelection() {
 // Selection.SelectChild), on the next idle: the request is still running
 // and opening refreshes the model it reads. An unselection closes
 // nothing; the selection is put back.
-func (s *Sidebar) selectionChanged() {
-	if s.syncingSel {
+func (s *sidebarPage) selectionChanged() {
+	if s.syncingSel || s != s.owner.sidebarPage {
 		return
 	}
 	id := ""
@@ -733,8 +765,11 @@ func (s *Sidebar) selectionChanged() {
 		id = s.ids.String(pos)
 	}
 	glib.IdleAdd(func() {
+		if s != s.owner.sidebarPage {
+			return
+		}
 		if id != "" && id != s.list.selected {
-			s.Select(id)
+			s.owner.Select(id)
 			return
 		}
 		s.syncSelection()

@@ -15,6 +15,7 @@ package gtkui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"runtime"
 	"sync"
@@ -455,5 +456,67 @@ func TestChatRowMediaIcon(t *testing.T) {
 	r.bind(c, false, false, chatT0)
 	if r.media.Visible() || r.preview.Text() != "Sam: 📷 Beach day" {
 		t.Fatal("user emoji must be preserved")
+	}
+}
+
+// Switching to Archived must not replace the inbox model or its bound rows.
+// Count structural changes rather than depending on machine-specific timings.
+func TestSidebarArchiveKeepsInbox(t *testing.T) {
+	testUI(t)
+	s := NewSidebar(&Context{})
+	chats := make([]model.Chat, 61)
+	for i := range chats {
+		chats[i] = model.Chat{ID: fmt.Sprintf("555%04d@s.whatsapp.net", i), Name: fmt.Sprintf("Chat %d", i), LastAt: chatT0.Add(-time.Duration(i) * time.Minute)}
+	}
+	chats[60].Archived = true
+	s.SetChats(chats)
+	defer shownSidebar(t, s, 60)()
+	if s.archive != nil {
+		t.Fatal("archive was built before first use")
+	}
+	inbox := s.view
+	adj := inbox.VAdjustment()
+	adj.SetValue(1200)
+	pumpUntil(t, "scroll inbox", func() bool { return adj.Value() > 1000 })
+	pumpFor(80 * time.Millisecond)
+	offset := adj.Value()
+	id := chats[17].ID
+	row := boundRows(s)[id]
+	gen := row.avatar.gen
+	var changes int
+	s.ids.ConnectItemsChanged(func(_, _, _ uint) { changes++ })
+	s.archivedEntry.Emit("clicked")
+	pumpUntil(t, "show archive", func() bool { return s.view.Mapped() && len(boundRows(s)) == 1 })
+	if s.view == inbox || s.body.VisibleChildName() != sidebarArchive {
+		t.Fatal("archive did not get its own list")
+	}
+	archive := s.view
+	// Hidden rows still receive data updates, without changing their identities.
+	changed := chats[17]
+	changed.Name = "Updated"
+	s.Apply(model.Event{Type: model.EventChatUpdate, Chat: &changed})
+	if row.name.Text() != changed.Name {
+		t.Fatal("inbox missed an update while archived")
+	}
+	s.Select(chats[60].ID)
+	s.archivedHeader.Emit("clicked")
+	pumpUntil(t, "return to inbox", func() bool { return inbox.Mapped() })
+	pumpFor(80 * time.Millisecond)
+	if s.view != inbox || changes != 0 || boundRows(s)[id] != row || row.avatar.gen != gen {
+		t.Fatalf("inbox rows rebuilt, model changed %d times", changes)
+	}
+	if got := adj.Value(); got < offset-1 || got > offset+1 {
+		t.Fatalf("scroll offset changed from %.1f to %.1f", offset, got)
+	}
+	if s.sel.Selected() != gtk.INVALID_LIST_POSITION {
+		t.Fatal("archive selection leaked into inbox")
+	}
+	s.ShowArchived(true)
+	if s.view != archive || s.sel.Selected() != 0 {
+		t.Fatal("archive or its selection was not retained")
+	}
+	s.Reset()
+	if s.Archived() || s.inbox.ids.NItems() != 0 || s.archive.ids.NItems() != 0 || len(s.archive.list.shownChat) > 0 || len(s.inbox.list.shownChat) > 0 {
+		t.Fatal("logout retained chat data")
 	}
 }

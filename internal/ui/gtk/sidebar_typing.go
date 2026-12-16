@@ -55,11 +55,11 @@ func (s *Sidebar) refreshTyping(id string, now time.Time) {
 	if !ok {
 		return
 	}
-	for _, r := range s.rows {
+	s.eachRow(func(p *sidebarPage, r *chatRow) {
 		if r.id == id {
-			s.bindChatRow(r, chat)
+			p.bindChatRow(r, chat)
 		}
-	}
+	})
 }
 
 func (s *Sidebar) armTypingTimer(now time.Time) {
@@ -98,7 +98,8 @@ func (s *Sidebar) clearTyping() {
 	s.typing = nil
 }
 
-func (s *Sidebar) bindChatRow(r *chatRow, chat model.Chat) {
+func (p *sidebarPage) bindChatRow(r *chatRow, chat model.Chat) {
+	s := p.owner
 	now := s.now()
 	var activity string
 	if state := s.typing[chat.ID]; state != nil {
@@ -110,7 +111,7 @@ func (s *Sidebar) bindChatRow(r *chatRow, chat model.Chat) {
 			return name
 		}, now)
 	}
-	r.bindWithActivity(chat, chat.ID == s.list.selected, s.list.archivedTag(chat), now, activity)
+	r.bindWithActivity(chat, chat.ID == s.list.selected, p.list.archivedTag(chat), now, activity)
 	if r.item != nil {
 		r.item.SetAccessibleLabel(r.a11y)
 	}

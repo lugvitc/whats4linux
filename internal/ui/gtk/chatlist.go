@@ -9,19 +9,15 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// chatList is the GTK-free state behind the Sidebar: the sorted chats, the
-// search query, the selected chat and what the GTK list model currently
-// shows. Every mutation is followed by diff, which yields the single
-// StringList splice that brings the widget up to date (rebinding only rows
-// whose chat or selection state changed).
-type chatList struct {
+// Both sidebar pages read and update the same chats, folder state and
+// pending operations. Only their GTK models and last rendered rows differ.
+type chatListData struct {
 	chats    []model.Chat // sorted (view.SortChats)
 	byID     map[string]model.Chat
 	query    string
 	filter   string
 	folders  model.ChatFolders
 	selected string
-	archived bool // showing the archived list instead of the main one
 	// unfocused: the window lost focus, so the open chat's new messages
 	// are not seen and count as unread (view.SeenChat).
 	unfocused bool
@@ -29,12 +25,17 @@ type chatList struct {
 	ops   map[chatOp]*opChain // pending optimistic changes per chat and field
 	opSeq int
 
+	transient map[string]model.Chat // entries opened by Host.SelectChat, not from the backend (transient.go)
+}
+
+// chatList tracks the IDs and chat values rendered in one list model.
+type chatList struct {
+	*chatListData
+	archived  bool
 	shown     []string              // IDs in the GTK model, in order
 	shownChat map[string]model.Chat // chat value each shown row was bound with
 	shownSel  string                // selection the shown rows were bound with
 	shownArch bool                  // view (archived or main) the shown rows were bound in
-
-	transient map[string]model.Chat // entries opened by Host.SelectChat, not from the backend (transient.go)
 }
 
 // listSplice is a gtk.StringList.Splice call.
@@ -46,7 +47,9 @@ type listSplice struct {
 func (s listSplice) empty() bool { return s.removed == 0 && len(s.added) == 0 }
 
 func newChatList() *chatList {
-	return &chatList{byID: map[string]model.Chat{}, shownChat: map[string]model.Chat{}, ops: map[chatOp]*opChain{}}
+	return &chatList{chatListData: &chatListData{
+		byID: map[string]model.Chat{}, ops: map[chatOp]*opChain{},
+	}}
 }
 
 // set replaces all chats. The open (selected) chat keeps Unread at 0 even
@@ -346,23 +349,26 @@ func (l *chatList) visible() []string {
 // chat found by a search of the main list.
 func (l *chatList) archivedTag(c model.Chat) bool { return c.Archived && !l.archived }
 
+// dirty compares the latest chat data with the last render of this page.
+func (l *chatList) dirty(id string) bool {
+	return !view.SameChat(l.shownChat[id], l.byID[id]) ||
+		(id == l.selected) != (id == l.shownSel) ||
+		l.archived != l.shownArch
+}
+
 // diff computes the splice turning the shown IDs into the visible ones and
 // records the new state as shown. Unchanged rows at both ends are kept;
 // everything between the first and last changed row is replaced.
 func (l *chatList) diff() listSplice {
 	next := l.visible()
-	dirty := func(id string) bool {
-		return !view.SameChat(l.shownChat[id], l.byID[id]) || (id == l.selected) != (id == l.shownSel) ||
-			l.archived != l.shownArch // the archived tag depends on the view
-	}
 	old := l.shown
 	pre := 0
-	for pre < len(old) && pre < len(next) && old[pre] == next[pre] && !dirty(next[pre]) {
+	for pre < len(old) && pre < len(next) && old[pre] == next[pre] && !l.dirty(next[pre]) {
 		pre++
 	}
 	suf := 0
 	for suf < len(old)-pre && suf < len(next)-pre &&
-		old[len(old)-1-suf] == next[len(next)-1-suf] && !dirty(next[len(next)-1-suf]) {
+		old[len(old)-1-suf] == next[len(next)-1-suf] && !l.dirty(next[len(next)-1-suf]) {
 		suf++
 	}
 	sp := listSplice{pos: pre, removed: len(old) - pre - suf}
@@ -370,6 +376,9 @@ func (l *chatList) diff() listSplice {
 		sp.added = append([]string(nil), added...)
 	}
 
+	if sp.empty() {
+		return sp
+	}
 	l.shown = next
 	l.shownChat = make(map[string]model.Chat, len(next))
 	for _, id := range next {
