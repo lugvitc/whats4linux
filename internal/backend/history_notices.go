@@ -14,7 +14,11 @@ import (
 // waE2E.Message and are therefore skipped by ParseWebMessage.
 func (b *Backend) historyNotice(chat types.JID, web *waWeb.WebMessageInfo) (model.Message, bool) {
 	key := web.GetKey()
-	if key.GetID() == "" || web.GetMessageTimestamp() == 0 || web.GetMessageStubType() == waWeb.WebMessageInfo_UNKNOWN {
+	if web.GetMessage() != nil || validMessageID(key.GetID()) != nil || web.GetMessageTimestamp() == 0 || web.GetMessageStubType() == waWeb.WebMessageInfo_UNKNOWN {
+		return model.Message{}, false
+	}
+	chat = b.canon(chat)
+	if chat.IsEmpty() || (!isDirect(chat) && chat.Server != types.GroupServer) {
 		return model.Message{}, false
 	}
 	params := web.GetMessageStubParameters()
@@ -47,9 +51,20 @@ func (b *Backend) historyNotice(chat types.JID, web *waWeb.WebMessageInfo) (mode
 		}
 		return strings.Join(members[:len(members)-1], ", ") + " and " + members[len(members)-1]
 	}
+	// Display names (including a contact literally named "You") are
+	// not identities. Use the participant JID for self-only notices.
+	firstIsSelf := func() bool {
+		j, err := types.ParseJID(param(0))
+		return err == nil && !j.IsEmpty() && b.self().has(j)
+	}
 	actor := key.GetParticipant()
+	if actor == "" {
+		actor = web.GetParticipant()
+	}
 	by := name(actor)
-	if actor == "" && chat.Server != types.GroupServer {
+	if key.GetFromMe() {
+		actor, by = b.ownJID(), "You"
+	} else if actor == "" && chat.Server != types.GroupServer {
 		by = name(chat.String())
 	}
 	text := ""
@@ -60,12 +75,12 @@ func (b *Backend) historyNotice(chat types.JID, web *waWeb.WebMessageInfo) (mode
 		text = by + " created this group"
 	case waWeb.WebMessageInfo_GROUP_PARTICIPANT_ADD:
 		text = by + " added " + names()
-		if len(params) == 1 && name(param(0)) == "You" {
+		if len(params) == 1 && firstIsSelf() {
 			text = by + " added you"
 		}
 	case waWeb.WebMessageInfo_GROUP_PARTICIPANT_INVITE:
 		text = name(param(0)) + " joined using this group's invite link"
-		if name(param(0)) == "You" {
+		if firstIsSelf() {
 			text = "You joined using this group's invite link"
 		}
 	case waWeb.WebMessageInfo_GROUP_PARTICIPANT_ADD_REQUEST_JOIN:
@@ -80,11 +95,11 @@ func (b *Backend) historyNotice(chat types.JID, web *waWeb.WebMessageInfo) (mode
 		text = name(param(0)) + " left"
 	case waWeb.WebMessageInfo_GROUP_PARTICIPANT_REMOVE:
 		text = by + " removed " + name(param(0))
-		if name(param(0)) == "You" {
+		if firstIsSelf() {
 			text = "You were removed"
 		}
 	case waWeb.WebMessageInfo_GROUP_PARTICIPANT_PROMOTE, waWeb.WebMessageInfo_GROUP_PARTICIPANT_DEMOTE:
-		if name(param(0)) == "You" {
+		if firstIsSelf() {
 			if web.GetMessageStubType() == waWeb.WebMessageInfo_GROUP_PARTICIPANT_PROMOTE {
 				text = "You're now an admin"
 			} else {
@@ -159,7 +174,7 @@ func (b *Backend) historyNotice(chat types.JID, web *waWeb.WebMessageInfo) (mode
 			text = by + " changed this group's settings to allow all members to send message history to new members"
 		}
 	case waWeb.WebMessageInfo_COMMUNITY_CREATE:
-		text = "You created this community"
+		text = by + " created this community"
 	case waWeb.WebMessageInfo_COMMUNITY_LINK_PARENT_GROUP, waWeb.WebMessageInfo_COMMUNITY_LINK_SUB_GROUP, waWeb.WebMessageInfo_COMMUNITY_LINK_SIBLING_GROUP:
 		text = by + " added this group to the community"
 	case waWeb.WebMessageInfo_COMMUNITY_UNLINK_PARENT_GROUP, waWeb.WebMessageInfo_COMMUNITY_UNLINK_SUB_GROUP, waWeb.WebMessageInfo_COMMUNITY_UNLINK_SIBLING_GROUP:
@@ -213,6 +228,13 @@ func (b *Backend) historyNotice(chat types.JID, web *waWeb.WebMessageInfo) (mode
 		text = "This business uses a secure service from Meta to manage this chat"
 	case waWeb.WebMessageInfo_CALL_MISSED_VOICE, waWeb.WebMessageInfo_CALL_MISSED_VIDEO:
 		kind = model.KindCall
+		if key.GetFromMe() {
+			text = "Voice call\nNo answer"
+			if web.GetMessageStubType() == waWeb.WebMessageInfo_CALL_MISSED_VIDEO {
+				text = "Video call\nNo answer"
+			}
+			break
+		}
 		title := "Missed voice call"
 		if web.GetMessageStubType() == waWeb.WebMessageInfo_CALL_MISSED_VIDEO {
 			title = "Missed video call"
@@ -228,7 +250,7 @@ func (b *Backend) historyNotice(chat types.JID, web *waWeb.WebMessageInfo) (mode
 		return model.Message{}, false
 	}
 	sender := ""
-	if j, err := types.ParseJID(actor); err == nil {
+	if j, err := types.ParseJID(actor); err == nil && !j.IsEmpty() {
 		sender = b.canon(j).String()
 	}
 	m := model.Message{ID: key.GetID(), ChatID: chat.String(), SenderID: sender, FromMe: key.GetFromMe(),

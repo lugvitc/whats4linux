@@ -11,6 +11,9 @@ import (
 )
 
 func callDuration(secs int64) string {
+	if secs == 1 {
+		return "1 second"
+	}
 	if secs < 60 {
 		return fmt.Sprintf("%d seconds", secs)
 	}
@@ -20,12 +23,23 @@ func callDuration(secs int64) string {
 	if secs < 3600 {
 		return fmt.Sprintf("%d minutes", secs/60)
 	}
-	return fmt.Sprintf("%d hours, %d minutes", secs/3600, secs%3600/60)
+	hours := fmt.Sprintf("%d hours", secs/3600)
+	if secs < 7200 {
+		hours = "1 hour"
+	}
+	switch minutes := secs % 3600 / 60; minutes {
+	case 0:
+		return hours
+	case 1:
+		return hours + ", 1 minute"
+	default:
+		return fmt.Sprintf("%s, %d minutes", hours, minutes)
+	}
 }
 
 func (b *Backend) callLogNotice(v *events.AppState) {
 	r := v.GetCallLogAction().GetCallLogRecord()
-	if r == nil || r.GetStartTime() <= 0 || r.GetCallType() != waSyncAction.CallLogRecord_REGULAR || r.GetIsCallLink() {
+	if r == nil || r.CallResult == nil || r.GetStartTime() <= 0 || r.GetCallType() != waSyncAction.CallLogRecord_REGULAR || r.GetIsCallLink() {
 		return
 	}
 	chat := r.GetGroupJID()

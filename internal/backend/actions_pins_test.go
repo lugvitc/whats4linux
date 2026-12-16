@@ -83,7 +83,7 @@ func TestPinMessage(t *testing.T) {
 		t.Fatalf("ListPinned %+v %v", pins, err)
 	}
 
-	// Unpin: no duration, no notice.
+	// Unpin has no duration and adds a timeline row, not another pin.
 	if err := b.PinMessage(ctx, actDM, "m1", false); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,9 @@ func TestPinMessage(t *testing.T) {
 	if sent.msg.GetPinInChatMessage().GetType() != waE2E.PinInChatMessage_UNPIN_FOR_ALL || sent.msg.MessageContextInfo != nil {
 		t.Fatalf("unpin message %v", sent.msg)
 	}
-	if evs := drain(b); len(evs) != 1 || evs[0].Type != model.EventPinsChanged {
+	if evs := drain(b); len(evs) != 2 || evs[0].Type != model.EventNewMessage ||
+		evs[0].Message.Kind != model.KindGroupNotice || evs[0].Message.Text != "You unpinned a message" ||
+		evs[1].Type != model.EventPinsChanged {
 		t.Fatalf("unpin events %+v", evs)
 	}
 	if len(notices(t, b, actDM)) != 1 {
@@ -228,9 +230,11 @@ func TestPinNoticeOpHook(t *testing.T) {
 	if evs := ofType(drain(b), model.EventNewMessage); len(evs) != 0 || len(notices(t, b, actGroup)) != 1 {
 		t.Fatalf("duplicate notice %+v", evs)
 	}
-	// Unpin: no notice.
+	// Unpin adds a timeline row while leaving the original pin notice intact.
 	b.handleEvent(msgEvent(actGroup, actPeer, "u1", false, now, pinEvent("m1", false)))
-	if evs := ofType(drain(b), model.EventNewMessage); len(evs) != 0 || len(notices(t, b, actGroup)) != 1 {
+	if evs := ofType(drain(b), model.EventNewMessage); len(evs) != 1 ||
+		evs[0].Message.Kind != model.KindGroupNotice || !strings.HasSuffix(evs[0].Message.Text, " unpinned a message") ||
+		len(notices(t, b, actGroup)) != 1 {
 		t.Fatalf("unpin notice %+v", evs)
 	}
 	// Unstored target: nothing.

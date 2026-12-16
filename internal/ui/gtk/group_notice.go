@@ -1,10 +1,12 @@
 package gtkui
 
 import (
+	"strings"
+
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
+
 	"github.com/lugvitc/whats4linux/internal/model"
-	"strings"
 )
 
 func init() {

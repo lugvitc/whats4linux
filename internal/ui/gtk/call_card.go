@@ -65,7 +65,6 @@ func (p *callCard) Root() gtk.Widgetter { return p.root }
 func (p *callCard) Bind(b BubbleBinding) bool {
 	title, detail, _ := strings.Cut(b.Msg.Text, "\n")
 	p.title.SetText(title)
-	p.detail.SetText(detail)
 	video := strings.Contains(strings.ToLower(title), "video")
 	p.voice.SetVisible(!video)
 	p.video.SetVisible(video)
@@ -73,7 +72,17 @@ func (p *callCard) Bind(b BubbleBinding) bool {
 	if p.chat.ID == "" {
 		p.chat.ID = b.Msg.ChatID
 	}
-	p.callback = detail == "Click to call back" && p.chat.Kind == model.ChatDirect
+	p.callback = detail == "Click to call back" && p.chat.Kind == model.ChatDirect && callService(p.h) != nil
+	if detail == "Click to call back" {
+		switch {
+		case !p.callback:
+			detail = "Missed"
+		case video:
+			// PlaceCall currently places a voice call, even for a missed video call.
+			detail = "Call back by voice"
+		}
+	}
+	p.detail.SetText(detail)
 	setClass(&p.root.Widget, "call-back", p.callback)
 	if p.callback {
 		p.root.SetTooltipText("Call back")

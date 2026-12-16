@@ -13,10 +13,15 @@ import (
 )
 
 func (b *Backend) groupNotice(chat, action, actor string, at time.Time, text string) {
-	if chat == "" || at.IsZero() || text == "" {
+	id := fmt.Sprintf("group-notice:%d:%s:%s", at.UnixNano(), action, actor)
+	b.saveGroupNotice(chat, id, actor, at, text)
+}
+
+func (b *Backend) saveGroupNotice(chat, id, actor string, at time.Time, text string) {
+	if chat == "" || id == "" || at.IsZero() || text == "" {
 		return
 	}
-	m := model.Message{ID: fmt.Sprintf("group-notice:%d:%s:%s", at.UnixNano(), action, actor), ChatID: chat,
+	m := model.Message{ID: id, ChatID: chat,
 		SenderID: actor, At: at, Kind: model.KindGroupNotice, Text: text, Status: model.StatusSent}
 	b.prepareChat(chat)
 	seq, inserted, err := b.st().SaveMessageIfAbsent(m)

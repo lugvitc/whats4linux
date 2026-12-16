@@ -218,6 +218,10 @@ func convertContent(info types.MessageInfo, msg *waE2E.Message, canon func(types
 	case msg.GetCallLogMesssage() != nil:
 		head.Kind = model.KindCall
 		call := msg.GetCallLogMesssage()
+		// The protobuf getter defaults to CONNECTED even for an empty stub.
+		if call.CallOutcome == nil {
+			return converted{}
+		}
 		title := "Voice call"
 		if call.GetIsVideo() {
 			title = "Video call"

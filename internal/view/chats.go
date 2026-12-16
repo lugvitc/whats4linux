@@ -90,6 +90,10 @@ func ApplyNewMessage(chats []model.Chat, m model.Message, openChatID, chatName s
 		idx = len(out) - 1
 	}
 	c := &out[idx]
+	// Linked devices can replay old call records after newer messages.
+	if m.Kind == model.KindCall && m.At.Before(c.LastAt) {
+		return chats
+	}
 	d := asDisplayed(m)
 	c.LastMessage = d.Text
 	c.LastEntities = d.Entities

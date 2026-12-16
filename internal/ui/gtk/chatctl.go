@@ -1327,19 +1327,36 @@ func (k *chatController) publishIfLoaded(upd rowUpdate) {
 
 func (k *chatController) publish(upd rowUpdate) {
 	rows := view.AlbumRows(view.BuildRows(k.withUploads(), k.now()))
-	if len(k.unread) > 0 {
-		for i, row := range rows {
-			if row.Msg == nil {
-				continue
-			}
-			if _, ok := k.unread[row.Msg.ID]; ok {
-				rows = slices.Insert(rows, i, view.Row{Kind: view.RowSeparator, Key: "u_" + row.Msg.ID,
-					Label: fmt.Sprintf("%d unread messages", len(k.unread))})
-				break
-			}
-		}
-	}
+	rows = insertUnreadSeparator(rows, k.unread)
 	k.s.setRows(breakSystemGroups(rows, extensions), upd)
+}
+
+// The separator belongs above the entire album even if only a later child
+// is unread. Close the sender run on both sides of the inserted row.
+func insertUnreadSeparator(rows []view.Row, unread map[string]struct{}) []view.Row {
+	if len(unread) == 0 {
+		return rows
+	}
+	for i, row := range rows {
+		if row.Msg == nil {
+			continue
+		}
+		_, found := unread[row.Msg.ID]
+		if !found && !slices.ContainsFunc(row.Album, func(m model.Message) bool {
+			_, ok := unread[m.ID]
+			return ok
+		}) {
+			continue
+		}
+		if i > 0 && rows[i-1].Kind == view.RowMessage {
+			rows[i-1].LastInGroup = true
+		}
+		rows[i].FirstInGroup = true
+		n := len(unread)
+		label := fmt.Sprintf(i18n.N("%d unread message", "%d unread messages", n), n)
+		return slices.Insert(rows, i, view.Row{Kind: view.RowSeparator, Key: "u_" + row.Msg.ID, Label: label})
+	}
+	return rows
 }
 
 // breakSystemGroups ends sender runs at system rows (registerSystemRow):

@@ -2,6 +2,7 @@ package view
 
 import (
 	"testing"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -93,5 +94,13 @@ func TestZeroUnreadKeepsMark(t *testing.T) {
 	out := ZeroUnread(chats, "a")
 	if out[0].Unread != 0 || !out[0].MarkedUnread || chats[0].Unread != 3 {
 		t.Fatalf("ZeroUnread: %+v (input %+v)", out, chats)
+	}
+}
+
+func TestOldCallDoesNotReplaceChatPreview(t *testing.T) {
+	c := model.Chat{ID: "a", LastAt: time.Unix(12, 0), LastMessage: "newer", Unread: 2}
+	rows := ApplyNewMessage([]model.Chat{c}, model.Message{ID: "call", ChatID: "a", At: time.Unix(10, 0), Kind: model.KindCall}, "", "")
+	if rows[0].LastMessage != c.LastMessage || rows[0].Unread != 2 {
+		t.Fatalf("old call replaced preview: %+v", rows)
 	}
 }

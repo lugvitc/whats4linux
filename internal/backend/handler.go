@@ -261,7 +261,7 @@ func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 	// unless it is seen (window focused with its chat open), the same
 	// predicate that suppresses its notification.
 	hidden := store.Hidden(m)
-	unread := live && !m.FromMe && !hidden && !b.seen(m.ChatID)
+	unread := live && !m.FromMe && !m.Kind.IsNotice() && !hidden && !b.seen(m.ChatID)
 	if !c.noBump || !b.chatHasActivity(m.ChatID) {
 		b.warnIf(b.touchChat(m, unread), "touch chat", m)
 	}

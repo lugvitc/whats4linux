@@ -42,12 +42,13 @@ func (h *callHistory) CallStarted(id, peer, chatJID, direction, state string, st
 		if direction == model.CallIncoming {
 			m.Text = title + "\nRinging"
 		}
-		h.active.Store(id, m)
-		h.b.saveLocalCall(m, true)
+		if h.saveLocalCall(m, true) {
+			h.active.Store(id, m)
+		}
 	}
 }
 
-func (h *callHistory) CallEnded(id, state, reason string, endedAt int64) {
+func (h *callHistory) CallEnded(id, state, reason string, connectedAt, endedAt int64) {
 	if err := h.s.CallEnded(id, state, reason, time.Unix(endedAt, 0)); err != nil {
 		h.log.Warnf("call history end %s: %v", id, err)
 		return
@@ -57,41 +58,49 @@ func (h *callHistory) CallEnded(id, state, reason string, endedAt int64) {
 		title, _, _ := strings.Cut(m.Text, "\n")
 		if state == "missed" {
 			m.Text = "Missed " + strings.ToLower(title) + "\nClick to call back"
-		} else if secs := endedAt - m.At.Unix(); secs > 0 && state == "ended" {
-			m.Text = title + "\n" + callDuration(secs)
+		} else if connectedAt > 0 {
+			m.Text = title + "\n" + callDuration(max(1, endedAt-connectedAt))
 		} else {
 			m.Text = title + "\nNo answer"
 		}
-		h.b.saveLocalCall(m, false)
+		h.saveLocalCall(m, false)
 	}
 }
 
-func (b *Backend) saveLocalCall(m model.Message, started bool) {
-	if b.st() == nil || m.ChatID == "" || m.At.IsZero() {
-		return
+func (h *callHistory) saveLocalCall(m model.Message, started bool) bool {
+	b := h.b
+	done, err := b.op0()
+	if err != nil {
+		return false
+	}
+	defer done()
+	if b.st() != h.s || m.ChatID == "" || m.At.IsZero() {
+		return false
 	}
 	b.prepareChat(m.ChatID)
-	var err error
 	if started {
 		var inserted bool
 		m.Seq, inserted, err = b.st().SaveMessageIfAbsent(m)
 		if !inserted && err == nil {
-			return
+			return false
 		}
 	} else {
 		m.Seq, err = b.st().SaveMessageSeq(m)
 	}
 	if err != nil {
 		b.log.Warnf("save local call %s/%s: %v", m.ChatID, m.ID, err)
-		return
+		return false
 	}
-	b.warnIf(b.touchChat(m, false), "touch local call", m)
 	if started {
+		// Finishing a call only edits the row. Touching the chat again can
+		// replace the preview of a newer message sent in the same second.
+		b.warnIf(b.touchChat(m, false), "touch local call", m)
 		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &m})
 	} else {
 		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: m.ChatID, MessageIDs: []string{m.ID}, Message: &m})
 	}
 	b.publishChatUpdate(m.ChatID)
+	return true
 }
 
 // callFrom resolves a voip state into the UI's model.Call: the chat is the

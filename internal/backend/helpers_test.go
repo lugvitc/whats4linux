@@ -155,8 +155,8 @@ func TestCallsOffline(t *testing.T) {
 
 	h := callHistory{s: b.st(), log: b.log}
 	h.CallStarted("c1", dm, dm, "incoming", "ringing", t0.Unix(), false)
-	h.CallEnded("c1", "ended", "hangup", t0.Add(time.Minute).Unix())
-	h.CallEnded("unknown", "ended", "", t0.Unix()) // logged
+	h.CallEnded("c1", "ended", "hangup", t0.Unix(), t0.Add(time.Minute).Unix())
+	h.CallEnded("unknown", "ended", "", 0, t0.Unix()) // logged
 	calls, err := b.CallHistory(dm, 10)
 	if err != nil || len(calls) != 1 || calls[0].Reason != "hangup" || !calls[0].EndedAt.Equal(t0.Add(time.Minute)) {
 		t.Fatalf("call history %+v %v", calls, err)
