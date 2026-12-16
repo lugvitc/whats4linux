@@ -1,6 +1,6 @@
 <img width="1100" height="560" alt="gh-poster-chatscreen" src="https://github.com/user-attachments/assets/b9088f8b-b462-4aa5-b7a1-68cf03ad4211" />
 
-![Downloads](https://img.shields.io/github/downloads/lugvitc/whats4linux/total?style=flat-square) ![Contributors](https://img.shields.io/github/contributors/lugvitc/whats4linux?color=dark-green&style=flat-square) ![Issues](https://img.shields.io/github/issues/lugvitc/whats4linux?style=flat-square) ![License](https://img.shields.io/badge/License-AGPL%20v3-blue.svg) [![CI](https://github.com/lugvitc/whats4linux/actions/workflows/format.yaml/badge.svg)](https://github.com/lugvitc/whats4linux/actions/workflows/format.yaml) [![Release](https://github.com/lugvitc/whats4linux/actions/workflows/build.yaml/badge.svg)](https://github.com/lugvitc/whats4linux/actions/workflows/build.yaml)
+![Downloads](https://img.shields.io/github/downloads/lugvitc/whats4linux/total?style=flat-square) ![Contributors](https://img.shields.io/github/contributors/lugvitc/whats4linux?color=dark-green&style=flat-square) ![Issues](https://img.shields.io/github/issues/lugvitc/whats4linux?style=flat-square) ![License](https://img.shields.io/badge/License-AGPL%20v3-blue.svg) [![CI](https://github.com/lugvitc/whats4linux/actions/workflows/build.yaml/badge.svg)](https://github.com/lugvitc/whats4linux/actions/workflows/build.yaml) [![Release](https://github.com/lugvitc/whats4linux/actions/workflows/release.yaml/badge.svg)](https://github.com/lugvitc/whats4linux/actions/workflows/release.yaml)
 
 
 **Whats4Linux** is an unofficial WhatsApp client for Linux, Windows and macOS with a **native Go backend** and a **native GTK 4 UI**.
@@ -87,28 +87,54 @@ in later milestones.
 
 > ⚠️ Project is under active development
 
-### Windows and macOS preview builds
+### Download a desktop build
 
-Download the artifact for your platform from a successful
-[Desktop ports workflow run](https://github.com/lugvitc/whats4linux/actions/workflows/desktop.yaml).
-GitHub requires sign-in for artifact downloads. These are development builds.
-The Windows executable is unsigned and the macOS bundle is ad-hoc signed
-without notarization. You can also build locally using the steps below.
+The [nightly release](https://github.com/lugvitc/whats4linux/releases/tag/nightly)
+gets a new build every day at **02:00 UTC** after all three platforms pass
+their checks. [Versioned releases](https://github.com/lugvitc/whats4linux/releases)
+use the same packaging steps. Each release includes a `SHA256SUMS` file.
 
-- **Windows x64** — Extract the entire archive into a folder and run
-  `bin/Whats4Linux.exe`. Keep `bin`, `lib` and `share` together. GTK and FFmpeg are included.
-- **macOS on Apple Silicon** — Install the runtime using
+- **Linux x86-64** — Download `Whats4Linux-Linux-x86_64.AppImage`. Make it
+  executable with `chmod +x Whats4Linux-Linux-x86_64.AppImage`, then run
+  `./Whats4Linux-Linux-x86_64.AppImage`. If FUSE is unavailable, use
+  `APPIMAGE_EXTRACT_AND_RUN=1 ./Whats4Linux-Linux-x86_64.AppImage`.
+  The AppImage includes GTK, the tray helper, FFmpeg, GStreamer plugins,
+  fonts, icons, a dynamic loader and its libraries. It targets baseline
+  x86-64. CI launches it on Ubuntu 20.04 userspace with a virtual display.
+  You still need a compatible Linux kernel, a graphical session and working
+  host audio and graphics drivers.
+- **Windows x64** — Extract `Whats4Linux-Windows-x64.zip` into a folder and
+  run `bin/Whats4Linux.exe`. Keep `bin`, `lib` and `share` together. GTK
+  and FFmpeg are included. The executable is unsigned.
+- **macOS on Apple Silicon** — Install the runtime with
   `brew install gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme`
-  with Homebrew under `/opt/homebrew`. Extract the workflow archive, then
-  open the ZIP inside and move `Whats4Linux.app` to Applications. If your
-  Homebrew prefix differs, build the app locally.
+  under `/opt/homebrew`. Extract `Whats4Linux-macOS-arm64.zip` and move
+  `Whats4Linux.app` to Applications. The app is ad-hoc signed without
+  notarization. If your Homebrew prefix differs, build locally.
 
-Link your phone using the QR code. The configuration and chat databases live
+Link your phone using the QR code. Configuration and chat databases live
 under `%APPDATA%\whats4linux` on Windows and
-`~/Library/Application Support/whats4linux` on macOS.
-The Linux tray helper and start-at-login option are unavailable in these
-builds. Media playback depends on GTK's installed media backend and codecs.
-Voice notes require FFmpeg with libopus. On macOS use `brew install ffmpeg`. Allow microphone access for recording and calls.
+`~/Library/Application Support/whats4linux` on macOS. The tray helper and
+start-at-login option are Linux-only. Media playback depends on GTK's media
+backend and codecs. Voice notes require FFmpeg with libopus. On macOS use
+`brew install ffmpeg`. Allow microphone access for recording and calls.
+
+### Running builds and releases
+
+Maintainers can use **Run workflow** on either Actions page.
+
+- [Build](https://github.com/lugvitc/whats4linux/actions/workflows/build.yaml)
+  lets you choose a branch and one platform or all three. Download the
+  packages from the run's Artifacts section while signed in to GitHub.
+  Pull requests and pushes to `master` also run the checks.
+- [Release](https://github.com/lugvitc/whats4linux/actions/workflows/release.yaml)
+  builds all three platforms from the selected ref. Leave the tag as
+  `nightly` to refresh the rolling prerelease, or enter a new tag such as
+  `v1.2.3` for a stable release or `v1.2.3-rc.1` for a prerelease.
+  Select **Dry run** to test packaging and checksums without publishing
+  or moving any tags.
+
+### Building from source
 
 #### Building on Windows
 
@@ -136,15 +162,20 @@ The build also writes a ZIP alongside the app. The bundled executable
 links to your Homebrew installation. Use `./scripts/run.sh --fake default`
 on either platform to build and open sample chats without an account.
 
-### Linux
+#### Building on Linux
 
-Prerequisites:
+To reproduce the AppImage, use a clean Debian forky amd64 container with
+Go installed. Run `./scripts/install-linux-deps.sh` as root inside the
+container, then `./scripts/build-appimage.sh` from the checkout. The
+result is `build/bin/Whats4Linux-Linux-x86_64.AppImage`.
+
+For a native build, install the following prerequisites.
 
 - Go and `pkg-config`;
 - the GTK 4 development files, **GTK 4.22 or newer** (`gtk4`; Debian/Ubuntu
   `libgtk-4-dev`, Fedora `gtk4-devel`, Arch `gtk4`) for the app. Distributions
   that ship GTK 4.22: Arch, Fedora 44+, Ubuntu 26.04+. Ubuntu 24.04 and
-  Debian 13 are no longer supported (their GTK is too old);
+  Debian 13 users can use the AppImage with its bundled GTK.
 - the libjpeg(-turbo) development files (`libjpeg`; Debian/Ubuntu
   `libjpeg-dev`, Fedora `libjpeg-turbo-devel`, Arch `libjpeg-turbo`): photos
   are decoded at display size with libjpeg's DCT scaling (GTK already links

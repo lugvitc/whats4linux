@@ -18,7 +18,7 @@ go build -trimpath -ldflags "$build_flags" -o "$usr/libexec/whats4linux" .
 (cd systray && go build -trimpath -ldflags '-s -w' -o "../$usr/libexec/whats4linux_tray" .)
 cp /usr/bin/{ffmpeg,gst-inspect-1.0} "$usr/libexec/"
 cp "$(find /usr/lib -name gst-plugin-scanner -print -quit)" "$usr/libexec/"
-cp -a "$arch/gstreamer-1.0" "$lib/"
+cp -a "$arch/gstreamer-1.0" "$arch/girepository-1.0" "$lib/"
 mkdir -p "$lib/gio"
 cp -a "$arch/gio/modules" "$lib/gio/"
 for gtk in gtk-3.0 gtk-4.0; do

@@ -12,11 +12,15 @@ if [ "$program" = AppRun ]; then
     export XDG_DATA_DIRS="$APPDIR/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
     export GSETTINGS_SCHEMA_DIR="$APPDIR/usr/share/glib-2.0/schemas"
     export GIO_MODULE_DIR="$APPDIR/usr/lib/gio/modules"
+    export GI_TYPELIB_PATH="$APPDIR/usr/lib/girepository-1.0"
     export GTK_EXE_PREFIX="$APPDIR/usr" GTK_DATA_PREFIX="$APPDIR/usr"
     export XKB_CONFIG_ROOT="$APPDIR/usr/share/X11/xkb"
     export GST_PLUGIN_SYSTEM_PATH_1_0="$APPDIR/usr/lib/gstreamer-1.0"
     export GST_PLUGIN_SCANNER="$APPDIR/usr/bin/gst-plugin-scanner"
     export GST_PLUGIN_PATH_1_0=""
+    # The registry stores absolute paths, which change with each mount.
+    # Keep it separate from the desktop's GStreamer plugins.
+    export GST_REGISTRY_1_0="${XDG_CACHE_HOME:-$HOME/.cache}/whats4linux/gstreamer/registry.bin"
     if [ ! -r /etc/ssl/certs/ca-certificates.crt ] && [ -z "${SSL_CERT_FILE:-}" ]; then
         export SSL_CERT_FILE="$APPDIR/usr/share/ca-certificates.crt"
     fi
