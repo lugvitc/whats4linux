@@ -68,6 +68,20 @@ window.main-window.dark {
   background-color: @wallpaper;
 }
 
+@keyframes panel-slide-in {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes panel-slide-in-again {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.full-page-layer.motion-in {
+  animation: panel-slide-in 180ms ease-out;
+}
+.full-page-layer.motion-again { animation: panel-slide-in-again 180ms ease-out; }
+
 .dark .content-pane {
   background-color: @wallpaper_dark;
 }

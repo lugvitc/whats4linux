@@ -42,6 +42,7 @@ func newPageHost() *pageHost {
 	h.layer.SetHExpand(true)
 	h.layer.SetVExpand(true)
 	h.layer.SetVisible(false)
+	repeatEntrance(h.layer)
 	return h
 }
 
@@ -51,6 +52,8 @@ func (h *pageHost) show(p FullPage) {
 	h.seq++
 	name := fmt.Sprintf("page-%d", h.seq)
 	h.layer.AddNamed(p.Body, name)
+	h.layer.SetTransitionType(gtk.StackTransitionTypeSlideLeft)
+	h.layer.SetTransitionDuration(180)
 	h.layer.SetVisibleChildName(name)
 	h.pages = append(h.pages, shownPage{p, name})
 	h.layer.SetVisible(true)
@@ -72,6 +75,7 @@ func (h *pageHost) close(id string) bool {
 	h.pages = append(h.pages[:i:i], h.pages[i+1:]...)
 	h.layer.Remove(sp.page.Body)
 	if n := len(h.pages); n > 0 {
+		h.layer.SetTransitionType(gtk.StackTransitionTypeSlideRight)
 		h.layer.SetVisibleChildName(h.pages[n-1].name)
 	} else {
 		h.layer.SetVisible(false)

@@ -34,6 +34,8 @@ type statusHome struct {
 func (t *statusTab) buildHome(list *gtk.Box) {
 	t.publisher, _ = t.h.Backend().(model.StatusPublisher)
 	t.stack = gtk.NewStack()
+	t.stack.SetTransitionType(gtk.StackTransitionTypeSlideRight)
+	t.stack.SetTransitionDuration(160)
 	t.stack.SetVhomogeneous(false)
 	t.stack.SetHhomogeneous(false)
 	t.stack.AddNamed(list, "list")

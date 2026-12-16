@@ -164,7 +164,15 @@ listview.message-list > row:selected {
 /* Row spacing: 8px above the first bubble of a run, 2px otherwise. */
 .message-row {
   padding-top: 2px;
+  transition: background-color 180ms ease-out;
 }
+
+@keyframes message-slide-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.message-row.arriving { animation: message-slide-in 180ms ease-out; }
 
 .message-row.first-in-group {
   padding-top: 8px;
@@ -310,6 +318,7 @@ listview.message-list > row:selected {
 .chat-call-icon.missed { color: #f15b6c; }
 .msg-ticks {
   color: #667781;
+  transition: color 160ms ease-out;
 }
 
 .dark .msg-ticks {
@@ -399,14 +408,15 @@ button.send-button {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
   background: #008069;
   color: white;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
 }
 
 button.send-button:hover {
   background-color: #006f5b;
+  transform: scale(1.06);
 }
 
-button.send-button:active { background-color: #005a49; }
+button.send-button:active { background-color: #005a49; transform: scale(0.94); }
 
 .dark button.send-button {
   background-color: @accent;
@@ -522,10 +532,12 @@ button.return-latest {
   background: #ffffff;
   color: #54656f;
   box-shadow: 0 1px 3px alpha(black, 0.25);
+  transition: background-color 140ms ease-out, transform 140ms ease-out;
 }
 
 button.return-latest:hover {
   background: @light_secondary;
+  transform: translateY(-3px);
 }
 
 .dark button.return-latest {

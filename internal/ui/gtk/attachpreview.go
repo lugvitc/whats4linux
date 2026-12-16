@@ -57,6 +57,7 @@ func newAttachPreview(h *Host) ComposerAccessory {
 	p.root = gtk.NewBox(gtk.OrientationVertical, 4)
 	p.root.AddCSSClass("attach-card")
 	p.root.SetVisible(false)
+	repeatEntrance(p.root)
 
 	p.picture = gtk.NewPicture()
 	p.picture.AddCSSClass("attach-thumb")

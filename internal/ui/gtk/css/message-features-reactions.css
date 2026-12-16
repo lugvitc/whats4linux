@@ -22,10 +22,12 @@ button.reaction-pill {
   color: @primary;
   font-size: 12px;
   font-weight: normal;
+  transition: background-color 140ms ease-out, transform 140ms ease-out;
 }
 
 button.reaction-pill:hover {
   background: #f5f6f6;
+  transform: scale(1.04);
 }
 
 button.reaction-pill:focus-visible {

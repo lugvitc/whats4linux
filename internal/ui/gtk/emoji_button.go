@@ -117,6 +117,7 @@ func (b *emojiButton) ensure() {
 	b.tray.onEscape = b.close
 	b.pop = guardPopover(gtk.NewPopover())
 	b.pop.AddCSSClass("emoji-popover")
+	repeatEntrance(b.pop)
 	b.pop.SetHasArrow(false)
 	b.pop.SetPosition(gtk.PosTop)
 	b.pop.SetOffset(0, -8)

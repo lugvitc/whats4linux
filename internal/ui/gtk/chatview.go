@@ -79,12 +79,14 @@ type ChatView struct {
 	latest  *gtk.Button // "Return to latest messages" over the timeline
 	input   *composer
 
-	rows    []view.Row
-	byKey   map[string]view.Row
-	items   map[uintptr]*timelineRow // list item → its widget
-	bound   map[string]*timelineRow  // row key → widget currently showing it
-	isGroup bool
-	drafts  map[string]string
+	rows       []view.Row
+	byKey      map[string]view.Row
+	items      map[uintptr]*timelineRow // list item → its widget
+	bound      map[string]*timelineRow  // row key → widget currently showing it
+	arriving   map[string]bool          // live rows awaiting their entrance animation
+	arrivalGen uint
+	isGroup    bool
+	drafts     map[string]string
 
 	settled bool     // initial jump to bottom finished; paging allowed
 	stick   bool     // the view follows the bottom when rows grow (keepBottom)
@@ -156,11 +158,12 @@ func (v *ChatView) hideAttachmentBatch(body *gtk.Box) {
 // NewChatView creates the conversation pane.
 func NewChatView(c *Context) *ChatView {
 	v := &ChatView{
-		c:      c,
-		byKey:  map[string]view.Row{},
-		items:  map[uintptr]*timelineRow{},
-		bound:  map[string]*timelineRow{},
-		drafts: map[string]string{},
+		c:        c,
+		byKey:    map[string]view.Row{},
+		items:    map[uintptr]*timelineRow{},
+		bound:    map[string]*timelineRow{},
+		arriving: map[string]bool{},
+		drafts:   map[string]string{},
 	}
 	v.ctl = newChatController(c, v)
 	v.focused = v.windowFocused
@@ -487,6 +490,7 @@ func (v *ChatView) bindItem(obj *coreglib.Object) {
 		return
 	}
 	w.bind(r, v.isGroup)
+	setClass(&w.row.Widget, "arriving", v.arriving[key] && r.Msg != nil)
 	v.bound[key] = w
 }
 
@@ -646,6 +650,29 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 	follow := upd == updSent || upd == updReset || (upd == updNew && v.atBottom())
 
 	d := diffTimeline(v.rows, rows)
+	if upd == updReset {
+		v.arrivalGen++
+		clear(v.arriving)
+	}
+	if upd == updNew || upd == updSent {
+		for _, key := range d.added {
+			v.arriving[key] = true
+		}
+		if len(d.added) > 0 {
+			gen, added := v.arrivalGen, d.added
+			coreglib.TimeoutAdd(220, func() bool {
+				if gen == v.arrivalGen {
+					for _, key := range added {
+						delete(v.arriving, key)
+						if w := v.bound[key]; w != nil {
+							w.row.RemoveCSSClass("arriving")
+						}
+					}
+				}
+				return false
+			})
+		}
+	}
 	v.rows = rows
 	v.byKey = make(map[string]view.Row, len(rows))
 	for _, r := range rows {
@@ -835,6 +862,14 @@ func (v *ChatView) rebind(key string) {
 // reveal scrolls to the row of key and highlights it for highlightTime
 // (JumpToMessage). A running pin-to-bottom stops.
 func (v *ChatView) reveal(key string) {
+	v.revealWithMotion(key, false)
+}
+
+func (v *ChatView) revealAnimated(key string) {
+	v.revealWithMotion(key, true)
+}
+
+func (v *ChatView) revealWithMotion(key string, smooth bool) {
 	pos := slices.IndexFunc(v.rows, func(r view.Row) bool { return r.ContainsKey(key) })
 	if pos < 0 {
 		return
@@ -846,7 +881,7 @@ func (v *ChatView) reveal(key string) {
 	}
 	v.stick = false // the jump is not undone by rows growing below
 	v.pagingHeld = true
-	v.centreReveal(key)
+	v.centreReveal(key, pos, smooth)
 	v.clearHighlight()
 	v.highlight = key
 	v.rebind(key)
@@ -859,10 +894,50 @@ func (v *ChatView) reveal(key string) {
 // centreReveal centres the row of key for pinFrames frames: rows around a
 // jump target (a whole new window, a page of older history) have
 // estimated heights until they are measured, which moves the target.
-func (v *ChatView) centreReveal(key string) {
+func (v *ChatView) centreReveal(key string, pos int, smooth bool) {
 	v.stopReveal()
+	start, target := v.adj.Value(), 0.0
+	if settings := gtk.SettingsGetDefault(); settings != nil {
+		if enabled, ok := settings.ObjectProperty("gtk-enable-animations").(bool); ok && !enabled {
+			smooth = false
+		}
+	}
+	if smooth {
+		g := v.geom()
+		known := false
+		if w := v.bound[key]; w != nil && w.root.Mapped() {
+			if b, ok := w.root.ComputeBounds(v.scroll); ok && b.Height() > 0 {
+				target = g.value + float64(b.Y()) - (g.page-float64(b.Height()))/2
+				known = true
+			}
+		}
+		if !known && len(v.rows) > 1 {
+			// shortcut: virtual rows have estimated heights, centreRow corrects them after the scroll.
+			target = float64(pos) / float64(len(v.rows)-1) * (g.upper - g.page)
+			known = true
+		}
+		target = max(0, min(target, g.upper-g.page))
+		smooth = known && g.upper > g.page && math.Abs(target-start) > 24
+		if smooth {
+			v.stopMomentum()
+		}
+	}
 	frames := pinFrames
-	v.revealTick = v.list.AddTickCallback(func(gtk.Widgetter, gdk.FrameClocker) bool {
+	var began int64
+	v.revealTick = v.list.AddTickCallback(func(_ gtk.Widgetter, fc gdk.FrameClocker) bool {
+		if smooth {
+			now := gdk.BaseFrameClock(fc).FrameTime()
+			if began == 0 {
+				began = now
+			}
+			t := min(float64(now-began)/300000, 1)
+			ease := 1 - (1-t)*(1-t)*(1-t)
+			v.adj.SetValue(start + (target-start)*ease)
+			if t < 1 {
+				return true
+			}
+			smooth = false
+		}
 		v.centreRow(key)
 		if frames--; frames > 0 {
 			return true
@@ -930,7 +1005,9 @@ func (v *ChatView) clearHighlight() {
 func (v *ChatView) Highlighted() string { return v.highlight }
 
 // jumpTo is Host.JumpToMessage for the open chat.
-func (v *ChatView) jumpTo(id string, done func(bool)) { v.ctl.jump(id, done) }
+func (v *ChatView) jumpTo(id string, done func(bool), animate ...bool) {
+	v.ctl.jump(id, done, animate...)
+}
 
 // --- read receipts ---
 
@@ -1169,7 +1246,11 @@ func (v *ChatView) timelineKey(keyval uint) bool {
 // view is near an end (a scroll gesture, a scrolling key, a drag, an
 // overshoot).
 func (v *ChatView) userScrolled() {
-	if !v.pagingHeld || v.revealTick != 0 {
+	if v.revealTick != 0 {
+		v.stopReveal()
+		v.pagingHeld = false
+	}
+	if !v.pagingHeld {
 		return
 	}
 	v.pagingHeld = false

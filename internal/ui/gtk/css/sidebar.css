@@ -176,6 +176,7 @@ list.status-list > row:focus-visible {
   min-height: 48px;
   padding: 12px 12px;
   border-radius: 12px;
+  transition: background-color 150ms ease-out;
 }
 
 /* bg-gray-200 */
@@ -277,6 +278,20 @@ list.status-list > row:focus-visible {
   color: @badge_text;
   font-size: 12px;
   font-weight: 600;
+}
+
+.chat-badge.motion-in,
+.unread-dot.motion-in { animation: badge-pop 170ms ease-out; }
+.chat-badge.motion-again,
+.unread-dot.motion-again { animation: badge-pop-again 170ms ease-out; }
+
+@keyframes badge-pop {
+  from { opacity: 0; transform: scale(0.75); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes badge-pop-again {
+  from { opacity: 0; transform: scale(0.75); }
+  to { opacity: 1; transform: scale(1); }
 }
 
 /* Marked unread with no count (WhatsApp Web): a 10 px dot in the badge
@@ -394,6 +409,7 @@ button.sidebar-tab, menubutton.new-chat > button {
   background: none;
   color: #59666c;
   box-shadow: none;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
 }
 
 .dark button.sidebar-tab { color: #a5a7a7; }

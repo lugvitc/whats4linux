@@ -44,6 +44,9 @@ popover.reaction-popover > contents {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
 }
 
+popover.emoji-popover.motion-in > contents { animation: menu-open 140ms ease-out; }
+popover.emoji-popover.motion-again > contents { animation: menu-open-again 140ms ease-out; }
+
 .dark .emoji-tray,
 .dark .picker-shell {
   background-color: @recv_bg_dark;
@@ -195,6 +198,7 @@ button.picker-tab {
   box-shadow: none;
   color: @secondary;
   border-radius: 999px;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
 }
 
 .dark button.emoji-nav-tab,
@@ -256,6 +260,39 @@ button.reaction-more {
   background: none;
   box-shadow: none;
 }
+
+@keyframes reaction-spring {
+  0% { opacity: 0; transform: scale(0.55); }
+  55% { opacity: 1; transform: scale(1.16); }
+  78% { transform: scale(0.94); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes reaction-spring-again {
+  0% { opacity: 0; transform: scale(0.55); }
+  55% { opacity: 1; transform: scale(1.16); }
+  78% { transform: scale(0.94); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+popover.reaction-popover.motion-in .reaction-bar > button {
+  animation: reaction-spring 380ms ease-out both;
+}
+popover.reaction-popover.motion-again .reaction-bar > button {
+  animation: reaction-spring-again 380ms ease-out both;
+}
+
+popover.reaction-popover.motion-in .reaction-bar > button:nth-child(2),
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(2) { animation-delay: 30ms; }
+popover.reaction-popover.motion-in .reaction-bar > button:nth-child(3),
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(3) { animation-delay: 60ms; }
+popover.reaction-popover.motion-in .reaction-bar > button:nth-child(4),
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(4) { animation-delay: 90ms; }
+popover.reaction-popover.motion-in .reaction-bar > button:nth-child(5),
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(5) { animation-delay: 120ms; }
+popover.reaction-popover.motion-in .reaction-bar > button:nth-child(6),
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(6) { animation-delay: 150ms; }
+popover.reaction-popover.motion-in .reaction-bar > button:nth-child(7),
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(7) { animation-delay: 180ms; }
 
 button.reaction-quick:hover,
 button.reaction-quick:focus-visible,

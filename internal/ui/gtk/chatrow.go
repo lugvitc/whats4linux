@@ -40,6 +40,8 @@ type chatRow struct {
 	callVoice, callVideo *gtk.DrawingArea
 	status               model.MessageStatus
 	badge                *gtk.Label
+	replayBadge          func()
+	unread               int
 	dot                  *gtk.Box // marked-unread dot (shown when Unread == 0)
 	pin                  *gtk.DrawingArea
 	muted                *gtk.DrawingArea
@@ -85,10 +87,12 @@ func newChatRow(c *Context) *chatRow {
 	r.pin = newIcon(iconPin, rowIconSize, "chat-pin")
 	r.badge = gtk.NewLabel("")
 	r.badge.AddCSSClass("chat-badge")
+	r.replayBadge = repeatEntrance(r.badge)
 	r.badge.SetVAlign(gtk.AlignCenter)
 	r.badge.SetJustify(gtk.JustifyCenter)
 	r.dot = gtk.NewBox(gtk.OrientationHorizontal, 0)
 	r.dot.AddCSSClass("unread-dot")
+	repeatEntrance(r.dot)
 	r.dot.SetVAlign(gtk.AlignCenter)
 	r.dot.SetHAlign(gtk.AlignCenter)
 	r.dot.SetVisible(false)
@@ -146,7 +150,9 @@ func (r *chatRow) bind(chat model.Chat, selected, archivedTag bool, now time.Tim
 }
 
 func (r *chatRow) bindWithActivity(chat model.Chat, selected, archivedTag bool, now time.Time, activity string) {
+	oldID, oldUnread := r.id, r.unread
 	r.id = chat.ID
+	r.unread = chat.Unread
 	if r.avatarID != chat.ID {
 		r.avatarID, r.avatarName = chat.ID, chat.Name
 		r.avatar.Update(chat.ID, chat.Name)
@@ -196,6 +202,9 @@ func (r *chatRow) bindWithActivity(chat model.Chat, selected, archivedTag bool, 
 	r.muted.SetVisible(view.IsMuted(chat, now))
 	r.pin.SetVisible(chat.Pinned)
 	r.badge.SetVisible(chat.Unread > 0)
+	if oldID == chat.ID && oldUnread > 0 && oldUnread != chat.Unread && chat.Unread > 0 {
+		r.replayBadge()
+	}
 	r.dot.SetVisible(chat.Unread <= 0 && chat.MarkedUnread)
 	if chat.Unread > 0 {
 		r.badge.SetText(badgeText(chat.Unread))

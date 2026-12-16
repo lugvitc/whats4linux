@@ -144,14 +144,14 @@ func sidePanelSplit(width, cmin, pmin int, shown bool) sideSplit {
 	return sideSplit{ContentW: int(cw), PanelX: int(px), PanelW: int(pw), Overlay: ov != 0}
 }
 
-// newSidePanelArea lays content and the side panel host's root out as
+// newSidePanelArea lays content and the side panel host's revealer out as
 // described above (content first: the panel is drawn and picked on top).
 func newSidePanelArea(content gtk.Widgetter, p *sidePanelHost) *gtk.Box {
 	area := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	area.AddCSSClass("content-area")
 	C.w4l_set_side_layout(chatWidgetPtr(area))
 	area.Append(content)
-	area.Append(p.root)
+	area.Append(p.revealer)
 	p.area = area
 	gtk.BaseWidget(content).ConnectUnmap(func() { p.coveredContent(content) })
 	gtk.BaseWidget(content).ConnectMap(func() { p.uncoveredContent(content) })

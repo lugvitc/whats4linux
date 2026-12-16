@@ -287,6 +287,7 @@ func (m *rowMenu) ensurePopover() *gtk.Popover {
 		m.popover = guardPopover(gtk.NewPopover())
 		m.popover.AddCSSClass("chat-menu")
 		m.popover.AddCSSClass("message-menu")
+		repeatEntrance(m.popover)
 		m.popover.SetHasArrow(false)
 		m.popover.SetPosition(gtk.PosBottom)
 		m.popover.SetParent(m.bubble)

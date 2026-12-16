@@ -181,6 +181,10 @@ func (h *Host) RefreshOpenChat() {
 // if needed), paging in older history (at most maxJumpPages pages), and
 // highlights it for 1.5 s. done (optional) reports whether it was found.
 func (h *Host) JumpToMessage(chatID, id string, done func(found bool)) {
+	h.jumpToMessage(chatID, id, done, false)
+}
+
+func (h *Host) jumpToMessage(chatID, id string, done func(found bool), animate bool) {
 	if done == nil {
 		done = func(bool) {}
 	}
@@ -198,7 +202,7 @@ func (h *Host) JumpToMessage(chatID, id string, done func(found bool)) {
 			return
 		}
 	}
-	h.chat.jumpTo(id, done)
+	h.chat.jumpTo(id, done, animate)
 }
 
 // ChatArea is the timeline widget (for drop targets).

@@ -9,6 +9,20 @@ popover.message-menu > contents {
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.16);
 }
 
+popover.chat-menu.motion-in > contents,
+popover.message-menu.motion-in > contents { animation: menu-open 140ms ease-out; }
+popover.chat-menu.motion-again > contents,
+popover.message-menu.motion-again > contents { animation: menu-open-again 140ms ease-out; }
+
+@keyframes menu-open {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes menu-open-again {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+
 popover.message-menu > contents { min-width: 224px; }
 .dark popover.chat-menu > contents,
 .dark popover.message-menu > contents {
@@ -25,6 +39,7 @@ popover.message-menu button.msg-action {
   font-size: 14px;
   font-weight: normal;
   color: @primary;
+  transition: background-color 140ms ease-out;
 }
 
 .dark popover.chat-menu modelbutton,

@@ -56,10 +56,11 @@ type chatSurface interface {
 	setRows(rows []view.Row, upd rowUpdate)
 	setLoading(loading bool)
 	restoreDraft(text string)
-	setTyping(text string) // header subtitle; "" hides it
-	namesChanged()         // a display name arrived: rebind visible rows
-	rebind(key string)     // re-render one row although its value compares equal
-	reveal(key string)     // scroll to a row and highlight it (JumpToMessage)
+	setTyping(text string)     // header subtitle; "" hides it
+	namesChanged()             // a display name arrived: rebind visible rows
+	rebind(key string)         // re-render one row although its value compares equal
+	reveal(key string)         // scroll to a row and highlight it (JumpToMessage)
+	revealAnimated(key string) // animate a quoted-message jump
 	// setDetached tells whether the timeline is a window that does not
 	// reach the newest message (live messages are not shown meanwhile).
 	setDetached(detached bool)
@@ -139,10 +140,11 @@ type chatController struct {
 
 // jumpRequest is a JumpToMessage waiting for its message to be loaded.
 type jumpRequest struct {
-	id    string
-	gen   int
-	pages int // older pages requested so far
-	done  func(found bool)
+	id      string
+	gen     int
+	pages   int // older pages requested so far
+	done    func(found bool)
+	animate bool
 	// windowed: a window around the message was asked for (it is not asked
 	// twice); windowing: that request is in flight.
 	windowed, windowing bool
@@ -1205,13 +1207,13 @@ func removeMessages(msgs []model.Message, ids []string) ([]model.Message, bool) 
 // (at most maxJumpPages pages); done reports whether it was found and
 // revealed. A newer jump, a chat switch or logout ends the previous one
 // with false.
-func (k *chatController) jump(id string, done func(found bool)) {
+func (k *chatController) jump(id string, done func(found bool), animate ...bool) {
 	if !k.isOpen {
 		done(false)
 		return
 	}
 	k.endJump(false)
-	k.jumping = &jumpRequest{id: id, gen: k.gen, done: done}
+	k.jumping = &jumpRequest{id: id, gen: k.gen, done: done, animate: len(animate) > 0 && animate[0]}
 	k.continueJump()
 }
 
@@ -1227,7 +1229,11 @@ func (k *chatController) continueJump() {
 	}
 	if k.has(j.id) {
 		k.jumping = nil
-		k.s.reveal("m_" + j.id)
+		if j.animate {
+			k.s.revealAnimated("m_" + j.id)
+		} else {
+			k.s.reveal("m_" + j.id)
+		}
 		j.done(true)
 		return
 	}
