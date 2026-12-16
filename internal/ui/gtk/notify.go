@@ -359,7 +359,7 @@ var notifyPrefForcedFdo atomic.Bool
 // bodies may be read as markup (notifyPrefBodyMarkup). The first call
 // may query D-Bus: make it off the main thread.
 var notifyPrefMarkup = sync.OnceValue(func() bool {
-	return notifyPrefBodyMarkup(notifyPrefForcedFdo.Load(), os.Getenv, fileExists, notifyPrefGtkOwned)
+	return linuxDesktop && notifyPrefBodyMarkup(notifyPrefForcedFdo.Load(), os.Getenv, fileExists, notifyPrefGtkOwned)
 })
 
 // notifyPrefBodyMarkup reports whether GLib sends notifications through

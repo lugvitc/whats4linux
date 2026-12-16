@@ -1,6 +1,7 @@
 package gtkui
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/gen2brain/malgo"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -37,9 +39,50 @@ type voiceRecording struct {
 	finishing bool
 }
 
+// Use the OS default microphone on Windows and macOS. FFmpeg receives
+// PCM on stdin, so no platform-specific device names need to be parsed.
+func recordVoice(ctx context.Context, finish <-chan struct{}) (stagedItem, error) {
+	if linuxDesktop {
+		return captureVoice(ctx, finish, nil, "-f", "pulse", "-i", "default")
+	}
+	audio, err := malgo.InitContext(nil, malgo.ContextConfig{}, nil)
+	if err != nil {
+		return stagedItem{}, err
+	}
+	defer audio.Free()
+	defer audio.Uninit()
+	cfg := malgo.DefaultDeviceConfig(malgo.Capture)
+	cfg.Capture.Format = malgo.FormatS16
+	cfg.Capture.Channels = 1
+	cfg.SampleRate = 48000
+	// The device owns the sample buffer. Don't block its audio thread on
+	// the encoder, and fail the recording if it falls behind.
+	frames := make(chan []byte, 64)
+	recording, cancel := context.WithCancel(ctx)
+	defer cancel()
+	dev, err := malgo.InitDevice(audio.Context, cfg, malgo.DeviceCallbacks{
+		Data: func(_, in []byte, _ uint32) {
+			select {
+			case frames <- bytes.Clone(in):
+			default:
+				cancel()
+			}
+		},
+		Stop: func() { cancel() },
+	})
+	if err != nil {
+		return stagedItem{}, err
+	}
+	defer dev.Uninit()
+	if err := dev.Start(); err != nil {
+		return stagedItem{}, err
+	}
+	return captureVoice(recording, finish, frames)
+}
+
 // Only a user click on Send asks ffmpeg to finalize the Ogg stream.
 // Cancellation, failure or a device disconnect never sends a partial note.
-func captureVoice(ctx context.Context, finish <-chan struct{}, input ...string) (stagedItem, error) {
+func captureVoice(ctx context.Context, finish <-chan struct{}, frames <-chan []byte, input ...string) (stagedItem, error) {
 	path, err := writeOutbox(nil, ".ogg")
 	if err != nil {
 		return stagedItem{}, err
@@ -50,6 +93,9 @@ func captureVoice(ctx context.Context, finish <-chan struct{}, input ...string) 
 			os.Remove(path)
 		}
 	}()
+	if frames != nil {
+		input = []string{"-f", "s16le", "-ar", "48000", "-ac", "1", "-i", "pipe:0"}
+	}
 	args := append([]string{"-hide_banner", "-loglevel", "error", "-y"}, input...)
 	args = append(args, "-vn", "-ac", "1", "-ar", "48000", "-c:a", "libopus", "-b:a", "32k", "-application", "voip", "-f", "ogg", path)
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
@@ -63,11 +109,25 @@ func captureVoice(ctx context.Context, finish <-chan struct{}, input ...string) 
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	select {
-	case err = <-done:
-		return stagedItem{}, fmt.Errorf("audio input stopped: %v", err)
-	case <-finish:
-		_, _ = io.WriteString(stdin, "q\n")
+record:
+	for {
+		select {
+		case err = <-done:
+			return stagedItem{}, fmt.Errorf("audio input stopped: %v", err)
+		case frame := <-frames:
+			if _, err := stdin.Write(frame); err != nil {
+				_ = cmd.Process.Kill()
+				<-done
+				return stagedItem{}, err
+			}
+		case <-finish:
+			if frames != nil {
+				stdin.Close() // EOF finalizes the PCM stream
+			} else {
+				_, _ = io.WriteString(stdin, "q\n")
+			}
+			break record
+		}
 	}
 	select {
 	case err = <-done:
@@ -124,7 +184,7 @@ func (k *composer) startRecording() {
 	tick()
 	post := hostPost(h)
 	go func() {
-		item, err := captureVoice(ctx, r.finish, "-f", "pulse", "-i", "default")
+		item, err := recordVoice(ctx, r.finish)
 		post(func() {
 			if k.recorder != r {
 				ctl.drop(tempOf(item))
