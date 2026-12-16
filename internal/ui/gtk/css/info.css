@@ -22,11 +22,11 @@
 .info-name {
   font-size: 20px;
   font-weight: 600;
-  color: #111827;
+  color: @primary;
 }
 
 .dark .info-name {
-  color: #f3f4f6;
+  color: @dark_text;
 }
 
 .info-subtitle,
@@ -50,11 +50,11 @@
 .info-block {
   margin: 0 12px;
   padding: 8px 0;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid @divider;
 }
 
 .dark .info-block {
-  border-bottom-color: @dark_tertiary;
+  border-bottom-color: @divider_dark;
 }
 
 .info-block > label.info-caption,
@@ -71,13 +71,13 @@
 .info-row-title,
 .member-title {
   font-size: 15px;
-  color: #111827;
+  color: @primary;
 }
 
 .dark .info-text,
 .dark .info-row-title,
 .dark .member-title {
-  color: #f3f4f6;
+  color: @dark_text;
 }
 
 .info-icon {
@@ -107,7 +107,7 @@ button.info-row-button {
 
 button.info-row-button:hover,
 button.info-row-button:focus-visible {
-  background-color: #f3f4f6;
+  background-color: @hover;
 }
 
 .dark button.info-row-button:hover,
@@ -125,10 +125,6 @@ button.info-row-button.danger .info-icon {
 .dark button.info-row-button.danger .info-row-title,
 .dark button.info-row-button.danger .info-icon {
   color: @destructive_dark;
-}
-
-switch.info-mute-switch:checked {
-  background-color: @accent;
 }
 
 /* members */
@@ -164,7 +160,7 @@ listview.members-list > row:selected {
 
 list.members-preview > row:hover,
 listview.members-list > row:hover {
-  background-color: #f3f4f6;
+  background-color: @hover;
 }
 
 .dark list.members-preview > row:hover,
@@ -202,12 +198,12 @@ button.members-more {
   min-height: 0;
   padding: 12px;
   border: none;
-  border-radius: 0;
+  border-radius: 12px;
   background: none;
   box-shadow: none;
   font-size: 14px;
   font-weight: 500;
-  color: #2563eb;
+  color: @action;
 }
 
 .dark button.members-more {
@@ -219,35 +215,46 @@ button.members-more {
   margin: 24px;
 }
 
+checkbutton.info-timer-option radio:checked {
+  background-color: @accent;
+  border-color: @accent;
+  color: @on_accent;
+}
+
 /* sub-pages */
 
 .info-nav-row {
   padding: 8px 16px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid @divider;
 }
 
 .dark .info-nav-row {
-  border-bottom-color: @dark_tertiary;
+  border-bottom-color: @divider_dark;
 }
 
 button.info-nav-back {
   min-width: 0;
   min-height: 0;
-  padding: 0;
+  padding: 6px;
+  border-radius: 50%;
   border: none;
   background: none;
   box-shadow: none;
-  color: #6b7280;
+  color: @secondary;
 }
+
+.dark button.info-nav-back { color: @secondary_dark; }
+button.info-nav-back:hover, button.members-search:hover, button.members-more:hover { background-color: @hover; }
+.dark button.info-nav-back:hover, .dark button.members-search:hover, .dark button.members-more:hover { background-color: @hover_dark; }
 
 .info-nav-title {
   font-size: 15px;
   font-weight: 500;
-  color: #1f2937;
+  color: @primary;
 }
 
 .dark .info-nav-title {
-  color: #f3f4f6;
+  color: @dark_text;
 }
 
 .info-timer-page {
@@ -256,11 +263,11 @@ button.info-nav-back {
 
 .info-timer-option {
   padding: 8px 0;
-  color: #111827;
+  color: @primary;
 }
 
 .dark .info-timer-option {
-  color: #f3f4f6;
+  color: @dark_text;
 }
 
 .info-error {
@@ -276,12 +283,12 @@ button.info-nav-back {
 .info-banner {
   padding: 8px 16px;
   background-color: @light_secondary;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid @divider;
 }
 
 .dark .info-banner {
   background-color: @dark_secondary;
-  border-bottom-color: @dark_tertiary;
+  border-bottom-color: @divider_dark;
 }
 
 /* the blocked bar sits in the composer area in place of the input row */
@@ -338,7 +345,7 @@ button.info-banner-unblock:hover {
   min-height: 38px;
   padding: 0 18px;
   border-radius: 9999px;
-  border: 1px solid #d1d5db;
+  border: 1px solid @divider;
   box-shadow: none;
   background: none;
   background-image: none;

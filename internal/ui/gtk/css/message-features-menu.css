@@ -1,59 +1,57 @@
-/* Message menu and delete dialog (M3 T7). Menu: React MessageMenu.tsx
- * (w-56 bg-white dark:bg-dark-secondary rounded-xl shadow-lg p-2; rows
- * rounded-xl px-4 py-2.5 gap-3 text-sm text-gray-800 dark:text-gray-200,
- * hover gray-100 / dark-tertiary; icons fill-current opacity-60). Delete
- * dialog: WhatsApp Web (pill buttons stacked right-aligned, green text). */
-
+/* Context menus use both GtkPopoverMenu model buttons and custom action rows. */
+popover.chat-menu > contents,
 popover.message-menu > contents {
-  min-width: 224px;
-  padding: 8px;
-  border: none;
-  border-radius: 12px;
-  background-color: #ffffff;
-  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+  min-width: 144px;
+  padding: 6px;
+  border: 1px solid @divider;
+  border-radius: 16px;
+  background-color: @panel;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.16);
 }
 
+popover.message-menu > contents { min-width: 224px; }
+.dark popover.chat-menu > contents,
 .dark popover.message-menu > contents {
-  border: none;
-  background-color: @dark_secondary;
+  background-color: @sheet_dark;
+  border-color: @divider_dark;
 }
 
+popover.chat-menu modelbutton,
+popover.chat-menu button.msg-action,
 popover.message-menu button.msg-action {
-  padding: 10px 16px;
-  border-radius: 12px;
+  padding: 10px 14px;
+  min-height: 0;
+  border-radius: 10px;
   font-size: 14px;
-  color: #1e2939;
+  font-weight: normal;
+  color: @primary;
 }
 
+.dark popover.chat-menu modelbutton,
+.dark popover.chat-menu button.msg-action,
+.dark popover.message-menu button.msg-action { color: @dark_text; }
+
+popover.chat-menu modelbutton:hover,
+popover.chat-menu modelbutton:focus-visible,
+popover.chat-menu modelbutton:selected,
+popover.chat-menu button.msg-action:hover,
+popover.chat-menu button.msg-action:focus-visible,
 popover.message-menu button.msg-action:hover,
-popover.message-menu button.msg-action:focus-visible {
-  background-color: #f3f4f6;
-}
+popover.message-menu button.msg-action:focus-visible { background-color: @hover; }
 
-.dark popover.message-menu button.msg-action {
-  color: #e5e7eb;
-}
-
+.dark popover.chat-menu modelbutton:hover,
+.dark popover.chat-menu modelbutton:focus-visible,
+.dark popover.chat-menu modelbutton:selected,
+.dark popover.chat-menu button.msg-action:hover,
+.dark popover.chat-menu button.msg-action:focus-visible,
 .dark popover.message-menu button.msg-action:hover,
-.dark popover.message-menu button.msg-action:focus-visible {
-  background-color: @dark_tertiary;
-}
+.dark popover.message-menu button.msg-action:focus-visible { background-color: @hover_dark; }
 
-popover.message-menu button.msg-action .msg-action-icon {
-  color: #1e2939;
-  opacity: 0.6;
-}
-
-.dark popover.message-menu button.msg-action .msg-action-icon {
-  color: #e5e7eb;
-}
-
-popover.message-menu button.msg-action.danger,
-popover.message-menu button.msg-action.danger .msg-action-icon,
-.dark popover.message-menu button.msg-action.danger,
-.dark popover.message-menu button.msg-action.danger .msg-action-icon {
-  color: #ef4444;
-}
+.msg-action-icon { color: inherit; opacity: 0.8; }
+popover.chat-menu button.msg-action.danger,
+popover.message-menu button.msg-action.danger { color: @destructive; }
+.dark popover.chat-menu button.msg-action.danger,
+.dark popover.message-menu button.msg-action.danger { color: @destructive_dark; }
 
 /* delete dialog */
 

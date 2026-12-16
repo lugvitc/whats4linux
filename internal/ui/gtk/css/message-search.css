@@ -11,8 +11,8 @@
 .msg-search-pill {
   background: @light_secondary;
   border-radius: 9999px;
-  padding: 6px 8px 6px 12px;
-  min-height: 24px;
+  padding: 0 8px 0 16px;
+  min-height: 40px;
 }
 
 .dark .msg-search-pill {
@@ -21,11 +21,14 @@
 
 .msg-search-icon,
 .msg-search-anyone {
-  color: @muted;
+  color: @secondary;
 }
 
 text.msg-search-text,
 text.msg-search-people {
+  font-size: 14px;
+  color: @primary;
+  caret-color: @accent;
   background: none;
   border: none;
   box-shadow: none;
@@ -33,7 +36,7 @@ text.msg-search-people {
 
 text.msg-search-text > placeholder,
 text.msg-search-people > placeholder {
-  color: @muted;
+  color: @secondary;
 }
 
 button.msg-search-clear,
@@ -46,7 +49,7 @@ button.msg-search-chip-clear {
   padding: 6px;
   min-width: 0;
   min-height: 0;
-  color: #54656f;
+  color: @secondary;
 }
 
 .dark button.msg-search-clear,
@@ -62,7 +65,7 @@ button.msg-search-chip-clear:hover {
 }
 
 button.msg-search-filter.active {
-  color: @accent;
+  color: @action;
 }
 
 .msg-search-chips {
@@ -86,7 +89,7 @@ button.msg-search-chip-body {
 .msg-search-status,
 .msg-search-footer,
 .msg-search-pop-note {
-  color: @muted;
+  color: @secondary;
   padding: 16px 8px;
 }
 
@@ -97,11 +100,12 @@ list.msg-search-senders {
 
 row.msg-search-row {
   padding: 8px;
-  border-bottom: 1px solid alpha(@muted, 0.2);
+  border-radius: 12px;
+  margin: 2px 0;
 }
 
 .msg-search-when {
-  color: @muted;
+  color: @secondary;
   font-size: 0.85em;
 }
 
@@ -128,10 +132,19 @@ button.msg-search-end:checked {
 
 .msg-search-end-name {
   font-size: 0.85em;
-  color: @muted;
+  color: @secondary;
 }
 
 calendar.msg-search-calendar > grid > label.day-number:checked {
   background: @accent;
-  color: white;
+  color: @on_accent;
 }
+
+.dark text.msg-search-text, .dark text.msg-search-people { color: @dark_text; }
+.dark text.msg-search-text > placeholder, .dark text.msg-search-people > placeholder,
+.dark .msg-search-icon, .dark .msg-search-anyone, .dark .msg-search-status,
+.dark .msg-search-footer, .dark .msg-search-pop-note, .dark .msg-search-when,
+.dark .msg-search-end-name { color: @secondary_dark; }
+.dark button.msg-search-filter.active { color: @accent; }
+row.msg-search-row:hover, row.msg-search-sender:hover { background-color: @hover; }
+.dark row.msg-search-row:hover, .dark row.msg-search-sender:hover { background-color: @hover_dark; }

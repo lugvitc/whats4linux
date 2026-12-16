@@ -8,7 +8,7 @@
 
 .system-pill {
   background-color: rgba(255, 255, 255, 0.8);
-  color: #6b7280;
+  color: @secondary;
   font-size: 12px;
   padding: 4px 12px;
   border-radius: 9999px;
@@ -17,7 +17,7 @@
 
 .dark .system-pill {
   background-color: rgba(255, 255, 255, 0.1);
-  color: #9ca3af;
+  color: @secondary_dark;
 }
 
 /* ---------- JumpToMessage highlight (1.5 s) ---------- */
@@ -43,7 +43,7 @@
   border-radius: 9999px;
   background: none;
   box-shadow: none;
-  color: #6b7280;
+  color: @secondary;
   opacity: 0;
 }
 
@@ -53,7 +53,7 @@
 }
 
 .dark .bubble-chevron {
-  color: #d1d5db;
+  color: @dark_text;
 }
 
 /* the hover side slot (quick react) */
@@ -64,40 +64,6 @@
 
 .message-row:hover .bubble-slot-side {
   opacity: 1;
-}
-
-/* ---------- action popovers (message menu, attach menu) ---------- */
-
-popover.chat-menu button.msg-action {
-  min-height: 0;
-  padding: 8px 16px;
-  border-radius: 0;
-  font-size: 14px;
-  font-weight: normal;
-  color: #1e2939;
-}
-
-popover.chat-menu button.msg-action:hover,
-popover.chat-menu button.msg-action:focus-visible {
-  background-color: #f3f4f6;
-}
-
-.dark popover.chat-menu button.msg-action {
-  color: #f3f4f6;
-}
-
-.dark popover.chat-menu button.msg-action:hover,
-.dark popover.chat-menu button.msg-action:focus-visible {
-  background-color: rgba(255, 255, 255, 0.05);
-}
-
-popover.chat-menu button.msg-action.danger,
-.dark popover.chat-menu button.msg-action.danger {
-  color: #ef4444;
-}
-
-.msg-action-icon {
-  color: #6b7280;
 }
 
 /* ---------- chat header actions (ChatHeader.tsx buttons) ---------- */
@@ -139,55 +105,41 @@ popover.chat-menu button.msg-action.danger,
 /* ---------- side panel (ChatInfo.tsx: back arrow + title header) ---------- */
 
 .side-panel {
-  background-color: #ffffff;
-  border-left: 1px solid #d1d5db;
+  background-color: @panel;
+  border-left: 1px solid @divider;
 }
 
 .dark .side-panel {
   background-color: @dark_bg;
-  border-left-color: rgba(255, 255, 255, 0.05);
+  border-left-color: @divider_dark;
 }
 
 .side-panel-header {
   min-height: 40px;
-  padding: 12px 16px;
-  background-color: @light_secondary;
-  border-bottom: 1px solid #d1d5db;
+  padding: 12px;
+  background-color: @panel;
+  border-bottom: 1px solid @divider;
 }
 
 .dark .side-panel-header {
   background-color: @dark_bg;
-  border-bottom-color: rgba(255, 255, 255, 0.05);
-}
-
-.side-panel-close {
-  min-width: 0;
-  min-height: 0;
-  padding: 0;
-  border: none;
-  background: none;
-  box-shadow: none;
-  color: #6b7280;
-}
-
-.dark .side-panel-close {
-  color: #9ca3af;
+  border-bottom-color: @divider_dark;
 }
 
 .side-panel-title {
   font-size: 16px;
   font-weight: 500;
-  color: #1f2937;
+  color: @primary;
 }
 
 .dark .side-panel-title {
-  color: #f3f4f6;
+  color: @dark_text;
 }
 
 /* ---------- full pages (SettingsScreen.tsx covers the window) ---------- */
 
 .full-page-layer {
-  background-color: #ffffff;
+  background-color: @panel;
 }
 
 .dark .full-page-layer {

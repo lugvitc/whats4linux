@@ -1,7 +1,7 @@
 /* Login screen styles (LoginScreen.tsx). */
 
 .login {
-  background-color: @light_secondary;
+  background-color: @canvas;
   padding: 16px;
 }
 
@@ -10,15 +10,15 @@
 }
 
 .login-card {
-  background-color: #ffffff;
-  border: 1px solid #f3f4f6;
-  border-radius: 8px;
+  background-color: @panel;
+  border: 1px solid @divider;
+  border-radius: 18px;
   box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
 }
 
 .dark .login-card {
-  background-color: #111827;
-  border-color: #1f2937;
+  background-color: @sheet_dark;
+  border-color: @divider_dark;
 }
 
 .login-left {
@@ -27,11 +27,11 @@
 
 .login-right {
   padding: 16px 48px;
-  border-left: 1px solid #f3f4f6;
+  border-left: 1px solid @divider;
 }
 
 .dark .login-right {
-  border-left-color: #1f2937;
+  border-left-color: @divider_dark;
 }
 
 .login-head {
@@ -48,30 +48,30 @@
 
 .login-title {
   font-size: 24px;
-  font-weight: 300;
-  color: #374151;
+  font-weight: 500;
+  color: @primary;
 }
 
 .dark .login-title {
-  color: #e5e7eb;
+  color: @dark_text;
 }
 
 .login-step {
   font-size: 18px;
-  color: #4b5563;
+  color: @secondary;
 }
 
 .dark .login-step {
-  color: #9ca3af;
+  color: @secondary_dark;
 }
 
 .login-step b {
   font-weight: 600;
-  color: #1f2937;
+  color: @primary;
 }
 
 .dark .login-step b {
-  color: #e5e7eb;
+  color: @dark_text;
 }
 
 /* QR stays white with a quiet zone in both themes. */
@@ -88,38 +88,43 @@
 }
 
 .login-loading {
-  color: #6b7280;
+  color: @secondary;
 }
 
+.dark .login-loading { color: @secondary_dark; }
+
 .login-caption {
-  color: #6b7280;
+  color: @secondary;
   margin-bottom: 16px;
 }
 
 .dark .login-caption {
-  color: #9ca3af;
+  color: @secondary_dark;
 }
 
 .login-status {
   font-size: 14px;
   font-weight: 500;
+  color: @action;
+}
+
+.dark .login-status {
   color: @accent;
-  letter-spacing: 0.5px;
 }
 
 .login-status.failed {
-  color: #ea0038;
+  color: @destructive;
 }
 
 .dark .login-status.failed {
-  color: #f15c6d;
+  color: @destructive_dark;
 }
 
 /* Try again after a timeout or error, centred in the QR area. */
 button.login-retry {
   background-image: none;
   background-color: @accent;
-  color: #ffffff;
+  color: @on_accent;
   border: none;
   border-radius: 20px;
   padding: 8px 24px;
@@ -128,7 +133,7 @@ button.login-retry {
 }
 
 button.login-retry:hover {
-  background-color: #1da851;
+  background-color: shade(@accent, 1.08);
 }
 
 /* Terminal state: no code, so no white QR panel around the button. */

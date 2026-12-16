@@ -108,11 +108,11 @@ button.reply-bar-close {
   box-shadow: none;
   background: none;
   background-image: none;
-  color: #6b7280;
+  color: @secondary;
 }
 
 button.reply-bar-close:hover {
-  color: #374151;
+  color: @primary;
   background-color: rgba(0, 0, 0, 0.05);
 }
 
@@ -121,6 +121,6 @@ button.reply-bar-close:hover {
 }
 
 .dark button.reply-bar-close:hover {
-  color: #e5e7eb;
+  color: @dark_text;
   background-color: rgba(255, 255, 255, 0.08);
 }

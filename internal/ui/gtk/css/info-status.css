@@ -7,38 +7,19 @@
 .status-state {
   padding: 24px;
   font-size: 14px;
-  color: #6b7280;
+  color: @secondary;
 }
 
 .dark .status-state {
-  color: #9ca3af;
-}
-
-.status-list,
-.dark .status-list {
-  background-color: transparent;
+  color: @secondary_dark;
 }
 
 .status-row {
   padding: 12px;
 }
 
-/* A selection is only an AT-SPI request to open the row (a11y_nav.go). */
-.status-list > row:selected {
-  background: none;
-  color: inherit;
-}
-
-.status-list > row:hover {
-  background-color: #f3f4f6;
-}
-
-.dark .status-list > row:hover {
-  background-color: @dark_tertiary;
-}
-
 .status-ring {
-  color: #22c55e;
+  color: @accent;
 }
 
 /* every update viewed (WhatsApp greys the ring) */
@@ -50,22 +31,24 @@
   padding: 16px 12px 4px;
   font-size: 13px;
   font-weight: 600;
-  color: #6b7280;
+  color: @secondary;
 }
 
 .dark .status-section {
-  color: #9ca3af;
+  color: @secondary_dark;
 }
 
-.status-list > row.status-heading,
-.status-list > row.status-heading:hover {
+list.status-list > row.status-heading,
+list.status-list > row.status-heading:hover,
+.dark list.status-list > row.status-heading,
+.dark list.status-list > row.status-heading:hover {
   background: none;
 }
 
 .status-name {
   font-size: 16px;
   font-weight: 500;
-  color: #111827;
+  color: @primary;
 }
 
 .dark .status-name {
@@ -74,8 +57,10 @@
 
 .status-time {
   font-size: 12px;
-  color: #6b7280;
+  color: @secondary;
 }
+
+.dark .status-time { color: @secondary_dark; }
 
 /* ---------- story viewer ---------- */
 

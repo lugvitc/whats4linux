@@ -26,7 +26,7 @@ func composerDialogHeader(title string, dismiss func()) *gtk.Box {
 	return box
 }
 
-// Both GtkEntry (contacts) and GtkText (forwarding) sit in the chat search pill.
+// Contact sharing, forwarding and New chat use the same search pill.
 func dialogSearch(field gtk.Widgetter) *gtk.Box {
 	bar := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	bar.AddCSSClass("search-pill")

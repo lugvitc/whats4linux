@@ -17,9 +17,9 @@ button.reaction-pill {
   padding: 3px 8px;
   border: none;
   border-radius: 9999px;
-  background: #ffffff;
+  background: @panel;
   box-shadow: 0 1px 2px rgba(11, 20, 26, 0.16);
-  color: #111b21;
+  color: @primary;
   font-size: 12px;
   font-weight: normal;
 }
@@ -50,11 +50,11 @@ button.reaction-pill:focus-visible {
 .reaction-pill-count {
   font-size: 11px;
   font-weight: 600;
-  color: #4a5565;
+  color: @secondary;
 }
 
 .dark .reaction-pill-count {
-  color: #d1d5dc;
+  color: @dark_text;
 }
 
 /* ---------- the reactor list ---------- */
@@ -63,7 +63,7 @@ popover.reaction-details-popover > contents {
   padding: 0;
   border: 1px solid rgba(0, 0, 0, 0.05);
   border-radius: 12px;
-  background-color: #ffffff;
+  background-color: @panel;
   box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
 }
 
@@ -74,30 +74,30 @@ popover.reaction-details-popover > contents {
 
 .reaction-details-header {
   padding: 12px 16px 8px 16px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid @divider;
 }
 
 .dark .reaction-details-header {
-  border-bottom-color: @dark_tertiary;
+  border-bottom-color: @divider_dark;
 }
 
 .reaction-details-title {
   font-size: 14px;
   font-weight: 600;
-  color: #101828;
+  color: @primary;
 }
 
 .dark .reaction-details-title {
-  color: #f3f4f6;
+  color: @dark_text;
 }
 
 .reaction-details-text {
   font-size: 12px;
-  color: #4a5565;
+  color: @secondary;
 }
 
 .dark .reaction-details-text {
-  color: #99a1af;
+  color: @secondary_dark;
 }
 
 listview.reaction-details-list {
@@ -120,11 +120,11 @@ listview.reaction-details-list > row:focus-visible {
   padding: 4px 8px;
   font-size: 12px;
   font-weight: 600;
-  color: #4a5565;
+  color: @secondary;
 }
 
 .dark .reaction-details-group {
-  color: #d1d5dc;
+  color: @dark_text;
 }
 
 .reaction-details-group-emoji {
@@ -137,7 +137,7 @@ listview.reaction-details-list > row:focus-visible {
 }
 
 listview.reaction-details-list > row:hover .reaction-details-person {
-  background-color: #f3f4f6;
+  background-color: @hover;
 }
 
 .dark listview.reaction-details-list > row:hover .reaction-details-person {
@@ -146,20 +146,20 @@ listview.reaction-details-list > row:hover .reaction-details-person {
 
 .reaction-details-name {
   font-size: 14px;
-  color: #101828;
+  color: @primary;
 }
 
 .dark .reaction-details-name {
-  color: #f3f4f6;
+  color: @dark_text;
 }
 
 .reaction-details-sub {
   font-size: 12px;
-  color: #667781;
+  color: @secondary;
 }
 
 .dark .reaction-details-sub {
-  color: #8696a0;
+  color: @secondary_dark;
 }
 
 .reaction-details-emoji {

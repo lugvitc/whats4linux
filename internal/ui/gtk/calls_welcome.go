@@ -118,6 +118,7 @@ func (t *callsTab) dial() {
 	head.Append(callsButton(iconSidePanelClose, i18n.T("Close"), "header-button", closeDial))
 	card.Append(head)
 	entry := gtk.NewEntry()
+	entry.AddCSSClass("calls-number")
 	entry.SetInputPurpose(gtk.InputPurposePhone)
 	entry.SetPlaceholderText(i18n.T("Number with country code"))
 	entry.SetMaxLength(32)

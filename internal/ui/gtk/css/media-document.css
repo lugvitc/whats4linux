@@ -44,32 +44,32 @@
 .doc-name {
   font-size: 14px;
   font-weight: 500;
-  color: #101828;
+  color: @primary;
 }
 
 .dark .doc-name {
-  color: #f3f4f6;
+  color: @dark_text;
 }
 
 .doc-meta {
   font-size: 12px;
-  color: #6a7282;
+  color: @secondary;
   opacity: 0.6;
 }
 
 .dark .doc-meta {
-  color: #99a1af;
+  color: @secondary_dark;
 }
 
 button.doc-button {
   min-width: 0;
   min-height: 0;
   padding: 8px;
-  border: 1px solid #d1d5dc;
+  border: 1px solid @divider;
   border-radius: 9999px;
   background: none;
   box-shadow: none;
-  color: #4a5565;
+  color: @secondary;
 }
 
 button.doc-button:hover {
@@ -77,8 +77,8 @@ button.doc-button:hover {
 }
 
 .dark button.doc-button {
-  border-color: #4a5565;
-  color: #d1d5dc;
+  border-color: @divider_dark;
+  color: @dark_text;
 }
 
 .dark button.doc-button:hover {
@@ -102,10 +102,10 @@ button.doc-button:hover {
 .doc-action .media-expired {
   padding: 0;
   background: none;
-  color: #6a7282;
+  color: @secondary;
   font-size: 12px;
 }
 
 .dark .doc-action .media-expired {
-  color: #99a1af;
+  color: @secondary_dark;
 }

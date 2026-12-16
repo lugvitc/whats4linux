@@ -11,6 +11,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/fake"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // newDefaultFake is the fake default scenario (no channels, no statuses).
@@ -66,6 +67,8 @@ func TestChannelsAppearAfterSync(t *testing.T) {
 func TestStatusAppearsAfterImport(t *testing.T) {
 	setupStatus(t)
 	fb := newDefaultFake(t)
+	now := time.Now()
+	at := now.Add(-time.Hour)
 	var tab *statusTab
 	runUISteps(t, fb, Options{}, steps(
 		patient(stepLoaded, 3),
@@ -79,8 +82,9 @@ func TestStatusAppearsAfterImport(t *testing.T) {
 			if len(tab.rows) != 0 || !hasLabel(tab.root, statusEmptyText) {
 				failf("not empty: %v", rowTexts(tab))
 			}
+			tab.now = func() time.Time { return now }
 			m := model.Message{ID: "imported-1", SenderID: "919800050377@s.whatsapp.net", SenderName: "Imported Sender",
-				At: time.Now().Add(-time.Hour), Kind: model.KindText, Text: "from history"}
+				At: at, Kind: model.KindText, Text: "from history"}
 			if err := fb.AddStatus(m); err != nil {
 				failf("add: %v", err)
 			}
@@ -91,7 +95,7 @@ func TestStatusAppearsAfterImport(t *testing.T) {
 			if len(got) == 0 {
 				return false
 			}
-			if len(got) != 1 || !slices.Equal(got[0], []string{"Imported Sender", "1 update"}) {
+			if len(got) != 1 || !slices.Equal(got[0], []string{"Imported Sender", view.VoteTimeLabel(at, now)}) {
 				failf("rows %v", got)
 			}
 			return true

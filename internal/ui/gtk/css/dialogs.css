@@ -23,7 +23,7 @@
 .dialog-search:focus-within, entry.poll-dialog-entry:focus-within {
   box-shadow: inset 0 0 0 1px @accent;
 }
-entry.contact-share-search, text.contact-share-search, entry.poll-dialog-entry {
+.dialog-search entry, .dialog-search text, entry.poll-dialog-entry {
   min-height: 0;
   padding: 0;
   border: none;
@@ -34,7 +34,7 @@ entry.contact-share-search, text.contact-share-search, entry.poll-dialog-entry {
   color: @primary;
   caret-color: @accent;
 }
-.dark entry.contact-share-search, .dark text.contact-share-search, .dark entry.poll-dialog-entry {
+.dark .dialog-search entry, .dark .dialog-search text, .dark entry.poll-dialog-entry {
   color: @dark_text;
 }
 entry.poll-dialog-entry {
@@ -45,9 +45,9 @@ entry.poll-dialog-entry {
 }
 .dark entry.poll-dialog-entry { background-color: @hover_dark; }
 .poll-dialog > entry.poll-dialog-entry, .poll-dialog-options { margin-top: 8px; }
-.poll-dialog placeholder, .contact-share placeholder { color: @secondary; opacity: 1; }
-.dark .poll-dialog placeholder, .dark .contact-share placeholder { color: @secondary_dark; }
-.poll-dialog selection, .contact-share selection { background-color: alpha(@accent,0.3); color: inherit; }
+.poll-dialog placeholder, .dialog-search placeholder { color: @secondary; opacity: 1; }
+.dark .poll-dialog placeholder, .dark .dialog-search placeholder { color: @secondary_dark; }
+.poll-dialog selection, .dialog-search selection { background-color: alpha(@accent,0.3); color: inherit; }
 
 button.poll-dialog-remove, button.poll-dialog-add,
 button.poll-dialog-cancel, button.poll-dialog-send, button.forward-send {
@@ -74,7 +74,7 @@ button.poll-dialog-add { margin: 6px 0 4px -6px; min-height: 34px; padding: 0 10
 .dark button.poll-dialog-add { color: @accent; }
 button.poll-dialog-add:hover { background-color: alpha(@accent,0.12); }
 checkbutton.poll-dialog-multiple { min-height: 36px; color: inherit; }
-.poll-dialog-multiple check, .forward-check check, .info-dialog-check check {
+.poll-dialog-multiple check, .forward-check check, .info-dialog-check check, .attach-batch-header check {
   min-width: 16px;
   min-height: 16px;
   margin-right: 8px;
@@ -83,7 +83,7 @@ checkbutton.poll-dialog-multiple { min-height: 36px; color: inherit; }
   background: none;
   box-shadow: none;
 }
-.poll-dialog-multiple check:checked, .forward-check check:checked, .info-dialog-check check:checked {
+.poll-dialog-multiple check:checked, .forward-check check:checked, .info-dialog-check check:checked, .attach-batch-header check:checked {
   background: @accent;
   border-color: @accent;
   color: @on_accent;

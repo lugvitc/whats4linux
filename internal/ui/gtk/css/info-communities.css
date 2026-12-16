@@ -1,50 +1,6 @@
-/* Communities and Channels tabs (M5 U3). Source: React Communities.tsx
- * (CommunityList, CommunityHome, CommunitiesWelcome) and ChatScreen.tsx
- * (channels use the chat rows). Section headers #008069 / dark #21c063. */
-
-/* ---------- tab lists (hover:bg-gray-100 / dark #202121) ---------- */
-
-listbox.community-list,
-listbox.channel-list {
-  background-color: transparent;
-}
-
-listbox.community-list > row,
-listbox.channel-list > row {
-  padding: 0;
-  margin: 0;
-  border: none;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-}
-
-/* A selection is only an AT-SPI request to open the row (a11y_nav.go). */
-list.community-list > row:selected,
-list.channel-list > row:selected {
-  background: none;
-  color: inherit;
-}
-
-listbox.community-list > row:hover,
-listbox.channel-list > row:hover {
-  background-color: #f3f4f6;
-}
-
-.dark listbox.community-list > row:hover,
-.dark listbox.channel-list > row:hover {
-  background-color: #202121;
-}
-
-listbox.community-list > row:focus-visible,
-listbox.channel-list > row:focus-visible {
-  outline: 2px solid alpha(@accent, 0.6);
-  outline-offset: -2px;
-}
-
-/* selected: bg-gray-200 / dark #2e2f2f */
+/* Sidebar rows share the chat list styles in sidebar.css. */
 .community-row.selected {
-  background-color: #e5e7eb;
+  background-color: @light_secondary;
 }
 
 .dark .community-row.selected {
@@ -60,7 +16,7 @@ listbox.channel-list > row:focus-visible {
 label.tab-status {
   padding: 24px 16px;
   font-size: 14px;
-  color: #6a7282;
+  color: @secondary;
 }
 
 .tab-status-box label.tab-status {
@@ -68,17 +24,16 @@ label.tab-status {
 }
 
 .dark label.tab-status {
-  color: #99a1af;
+  color: @secondary_dark;
 }
 
-/* text-xs text-gray-400 / dark #8696a0, max-w-[240px] */
 label.tab-status.tab-empty-hint {
   font-size: 12px;
-  color: #99a1af;
+  color: @secondary;
 }
 
 .dark label.tab-status.tab-empty-hint {
-  color: @muted;
+  color: @secondary_dark;
 }
 
 .tab-empty-icon {
@@ -86,29 +41,28 @@ label.tab-status.tab-empty-hint {
 }
 
 .dark .tab-empty-icon {
-  color: #4b5563;
+  color: @secondary_dark;
 }
 
-/* px-4 py-2 bg-green-500 text-white rounded-lg hover:bg-green-600 text-sm */
 button.tab-action {
   min-height: 0;
   padding: 8px 16px;
   border: none;
-  border-radius: 8px;
-  background: #22c55e;
+  border-radius: 999px;
+  background: @accent;
   box-shadow: none;
-  color: #ffffff;
+  color: @on_accent;
   font-size: 14px;
 }
 
 button.tab-action:hover {
-  background: #16a34a;
+  background: shade(@accent, 1.08);
 }
 
 /* ---------- community avatars (rounded squares) ---------- */
 
 .square-avatar {
-  color: #111b21; /* AVATAR_ICON_COLOR; the dark value differs so a theme switch redraws */
+  color: @primary; /* AVATAR_ICON_COLOR; the dark value differs so a theme switch redraws */
 }
 
 .dark .square-avatar {
@@ -138,39 +92,39 @@ button.tab-action:hover {
 }
 
 .dark .communities-welcome-icon {
-  color: #4b5563;
+  color: @secondary_dark;
 }
 
-/* mt-4 text-sm text-gray-400 / dark #8696a0 */
 .communities-welcome-hint {
   margin-top: 16px;
   font-size: 14px;
-  color: #99a1af;
+  color: @secondary;
 }
 
 .dark .communities-welcome-hint {
-  color: @muted;
+  color: @secondary_dark;
 }
 
 /* ---------- community home (bg-light-secondary / dark-bg) ---------- */
 
 .community-home {
-  background-color: @light_secondary;
+  background-color: @canvas;
 }
 
 .dark .community-home {
-  background-color: @dark_bg;
+  background-color: @canvas_dark;
 }
 
-/* h-16 px-4 gap-3 border-b border-gray-200 / white/5 */
 .community-topbar {
+  background-color: @panel;
   min-height: 64px;
   padding: 0 16px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid @divider;
 }
 
 .dark .community-topbar {
-  border-bottom-color: rgba(255, 255, 255, 0.05);
+  background-color: @panel_dark;
+  border-bottom-color: @divider_dark;
 }
 
 button.community-back {
@@ -181,15 +135,15 @@ button.community-back {
   border-radius: 9999px;
   background: none;
   box-shadow: none;
-  color: #54656f;
+  color: @secondary;
 }
 
 button.community-back:hover {
-  background-color: #e5e7eb;
+  background-color: @light_secondary;
 }
 
 .dark button.community-back {
-  color: #aebac1;
+  color: @secondary_dark;
 }
 
 .dark button.community-back:hover {
@@ -199,7 +153,7 @@ button.community-back:hover {
 .community-top-name {
   font-size: 16px;
   font-weight: 500;
-  color: #111b21;
+  color: @primary;
 }
 
 .dark .community-top-name {
@@ -208,122 +162,116 @@ button.community-back:hover {
 
 .community-top-members {
   font-size: 12px;
-  color: #6a7282;
+  color: @secondary;
 }
 
 .dark .community-top-members {
-  color: @muted;
+  color: @secondary_dark;
 }
 
-/* px-6 pt-8 pb-6 bg-white / dark-secondary */
 .community-hero {
+  margin: 12px 12px 0;
+  border-radius: 16px;
   padding: 32px 24px 24px;
-  background-color: #ffffff;
+  background-color: @panel;
 }
 
 .dark .community-hero {
-  background-color: @dark_secondary;
+  background-color: @panel_dark;
 }
 
-/* mt-4 text-xl font-medium */
 .community-hero-name {
   margin-top: 16px;
   font-size: 20px;
   font-weight: 500;
-  color: #111b21;
+  color: @primary;
 }
 
 .dark .community-hero-name {
   color: @dark_text;
 }
 
-/* mt-2 text-sm text-gray-400 (topic: text-gray-500) / dark #8696a0 */
 .community-hero-subtitle {
   margin-top: 8px;
   font-size: 14px;
-  color: #99a1af;
+  color: @secondary;
 }
 
 .community-hero-subtitle.topic {
-  color: #6a7282;
+  color: @secondary;
 }
 
 .dark .community-hero-subtitle,
 .dark .community-hero-subtitle.topic {
-  color: @muted;
+  color: @secondary_dark;
 }
 
-/* p-6 text-center text-sm text-gray-500; error text-red-500 / red-400 */
 .community-status {
   padding: 24px;
   font-size: 14px;
-  color: #6a7282;
+  color: @secondary;
 }
 
 .community-status.error {
-  color: #ef4444;
+  color: @destructive;
 }
 
 .dark .community-status {
-  color: #99a1af;
+  color: @secondary_dark;
 }
 
 .dark .community-status.error {
-  color: #f87171;
+  color: @destructive_dark;
 }
 
-/* mt-2 bg-white / dark-secondary */
 .community-section {
-  margin-top: 8px;
-  background-color: #ffffff;
+  margin: 12px 12px 0;
+  border-radius: 16px;
+  padding: 8px;
+  background-color: @panel;
 }
 
 .dark .community-section {
-  background-color: @dark_secondary;
+  background-color: @panel_dark;
 }
 
 .community-section.community-groups {
   padding-bottom: 16px;
 }
 
-/* px-4 py-2 text-xs font-medium uppercase tracking-wide */
 .community-section-header {
-  padding: 8px 16px;
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: #008069;
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: @action;
 }
 
 .dark .community-section-header {
   color: @accent;
 }
 
-/* flex w-full items-center px-4 py-3 hover:bg-gray-100 / #202121 */
 button.community-group-row {
   min-height: 0;
-  padding: 12px 16px;
+  padding: 12px;
   border: none;
-  border-radius: 0;
+  border-radius: 12px;
   background: none;
   box-shadow: none;
   outline-offset: -2px;
 }
 
 button.community-group-row:hover {
-  background-color: #f3f4f6;
+  background-color: @hover;
 }
 
 .dark button.community-group-row:hover {
-  background-color: #202121;
+  background-color: @hover_dark;
 }
 
-/* px-4 py-4 (py-6 centred) text-sm text-gray-500 / #8696a0 */
 .community-empty {
   padding: 16px;
   font-size: 14px;
-  color: #6a7282;
+  color: @secondary;
 }
 
 .community-empty.centered {
@@ -331,7 +279,7 @@ button.community-group-row:hover {
 }
 
 .dark .community-empty {
-  color: @muted;
+  color: @secondary_dark;
 }
 
 /* A group we are not in (opacity-75): shown and focusable, never opened,

@@ -108,7 +108,7 @@ func newGalleryPage(h *Host, chat model.Chat, start model.GalleryKind) *galleryP
 	var first *gtk.ToggleButton
 	for _, k := range galleryKinds {
 		b := gtk.NewToggleButtonWithLabel(galleryTabLabel(k))
-		b.AddCSSClass("gallery-tab")
+		b.AddCSSClass("folder-chip")
 		if first == nil {
 			first = b
 		} else {

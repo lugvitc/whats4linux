@@ -8,11 +8,11 @@
   margin: 0 0 8px 0;
   padding: 8px;
   border-radius: 12px;
-  background-color: #f3f4f6;
+  background-color: @hover;
 }
 
 .dark .attach-card {
-  background-color: #364153;
+  background-color: @sheet_dark;
 }
 
 .attach-thumb {
@@ -21,16 +21,16 @@
 
 .attach-name {
   font-size: 14px;
-  color: #364153;
+  color: @primary;
 }
 
 .dark .attach-name {
-  color: #d1d5dc;
+  color: @dark_text;
 }
 
 .attach-meta {
   font-size: 12px;
-  color: #6a7282;
+  color: @secondary;
 }
 
 button.attach-toggle {
@@ -42,7 +42,7 @@ button.attach-toggle {
   background: none;
   box-shadow: none;
   font-size: 12px;
-  color: #00a63e;
+  color: @action;
 }
 
 button.attach-toggle:hover {
@@ -51,7 +51,7 @@ button.attach-toggle:hover {
 }
 
 .dark button.attach-toggle {
-  color: #05df72;
+  color: @accent;
 }
 
 button.attach-remove {
@@ -62,13 +62,15 @@ button.attach-remove {
   background: none;
   box-shadow: none;
   font-size: 18px;
-  color: #fb2c36;
+  color: @destructive;
 }
 
 button.attach-remove:hover {
-  color: #e7000b;
-  background: none;
+  background-color: alpha(@destructive, 0.12);
+  border-radius: 50%;
 }
+
+.dark button.attach-remove { color: @destructive_dark; }
 
 button.attach-remove.attach-thumb-remove {
   margin: 4px;
@@ -76,13 +78,13 @@ button.attach-remove.attach-thumb-remove {
   min-height: 24px;
   padding: 0;
   border-radius: 9999px;
-  background-color: #fb2c36;
+  background-color: @destructive;
   color: #ffffff;
   font-size: 14px;
 }
 
 button.attach-remove.attach-thumb-remove:hover {
-  background-color: #e7000b;
+  background-color: shade(@destructive, 0.92);
   color: #ffffff;
 }
 
@@ -92,18 +94,18 @@ button.attach-remove.attach-thumb-remove:hover {
 }
 
 .drop-active {
-  outline: 2px dashed #25d366;
+  outline: 2px dashed @accent;
   outline-offset: -6px;
 }
 
 .attach-batch {
-  background: #f7f8fa;
-  color: #202c33;
+  background: @canvas;
+  color: @primary;
 }
 
 .dark .attach-batch {
-  background: #151717;
-  color: #e9edef;
+  background: @canvas_dark;
+  color: @dark_text;
 }
 
 .attach-batch-header {
@@ -122,9 +124,19 @@ button.attach-remove.attach-thumb-remove:hover {
 .attach-batch-caption {
   margin: 0 16px 14px;
   min-height: 46px;
-  border-radius: 9px;
-  background: alpha(currentColor, .07);
+  padding: 0 18px;
+  border: none;
+  border-radius: 999px;
+  background: @panel;
+  color: @primary;
+  caret-color: @accent;
+  box-shadow: none;
 }
+
+.dark .attach-batch-caption { background: @dark_tertiary; color: @dark_text; }
+.attach-batch-caption placeholder { color: @secondary; opacity: 1; }
+.dark .attach-batch-caption placeholder, .dark .attach-meta { color: @secondary_dark; }
+.attach-batch-caption:focus-within { outline: none; box-shadow: inset 0 0 0 1px @accent; }
 
 .attach-batch-footer {
   padding: 14px 18px;
@@ -136,12 +148,12 @@ button.attach-batch-tile {
   min-height: 58px;
   padding: 2px;
   border: 1px solid alpha(currentColor, .15);
-  border-radius: 6px;
+  border-radius: 10px;
   background: transparent;
 }
 
 button.attach-batch-tile.selected {
-  border: 3px solid #25d366;
+  border: 3px solid @accent;
 }
 
 button.attach-batch-tile-remove {
@@ -171,7 +183,7 @@ button.attach-batch-tile-remove {
   padding: 0;
   border-radius: 50%;
   background: #fff;
-  color: #202c33;
+  color: @primary;
   font-size: 12px;
   font-weight: bold;
 }

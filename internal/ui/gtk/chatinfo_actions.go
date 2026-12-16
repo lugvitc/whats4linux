@@ -78,7 +78,7 @@ func newMuteSection(p *chatInfoPanel) *muteSection {
 	label.SetXAlign(0)
 	label.SetHExpand(true)
 	s.sw = gtk.NewSwitch()
-	s.sw.AddCSSClass("info-mute-switch")
+	s.sw.AddCSSClass("settings-switch")
 	s.sw.SetVAlign(gtk.AlignCenter)
 	s.sw.ConnectStateSet(func(on bool) bool {
 		s.toggled(on)

@@ -6,15 +6,15 @@
   margin: 8px;
   padding: 12px;
   border-radius: 16px;
-  border: 1px solid #e5e7eb;
-  background-color: #ffffff;
+  border: 1px solid @divider;
+  background-color: @panel;
   box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
-  color: #111b21;
+  color: @primary;
 }
 
 .dark .call-overlay {
   border-color: rgba(255, 255, 255, 0.1);
-  background-color: #1a1a1a;
+  background-color: @sheet_dark;
   color: @dark_text;
 }
 
@@ -26,12 +26,12 @@
 .call-status,
 .call-duration {
   font-size: 12px;
-  color: #1b9a58;
+  color: @action;
 }
 
 .dark .call-status,
 .dark .call-duration {
-  color: #21c063;
+  color: @accent;
 }
 
 .call-duration {
@@ -49,15 +49,15 @@ button.call-chevron {
   background: none;
   background-image: none;
   box-shadow: none;
-  color: #6b7280;
+  color: @secondary;
 }
 
 button.call-chevron:hover {
-  background-color: #f3f4f6;
+  background-color: @hover;
 }
 
 .dark button.call-chevron {
-  color: #9ca3af;
+  color: @secondary_dark;
 }
 
 .dark button.call-chevron:hover {
@@ -90,7 +90,7 @@ button.call-button {
 }
 
 button.call-button.call-answer {
-  background-color: #21c063;
+  background-color: @accent;
   color: #0a1014;
 }
 
@@ -118,7 +118,7 @@ button.call-button:disabled {
 .call-devices {
   margin-bottom: 8px;
   padding-bottom: 4px;
-  border-bottom: 1px solid #f3f4f6;
+  border-bottom: 1px solid @divider;
 }
 
 .dark .call-devices {
@@ -131,46 +131,44 @@ button.call-button:disabled {
 
 .call-device-title {
   padding: 0 4px 4px 4px;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
-  color: #6b7280;
+  color: @secondary;
 }
 
 .dark .call-device-title {
-  color: #8696a0;
+  color: @secondary_dark;
 }
 
 .call-device-status {
   padding: 8px 4px 0 4px;
   font-size: 12px;
-  color: #6b7280;
+  color: @secondary;
 }
 
 .dark .call-device-status {
-  color: #8696a0;
+  color: @secondary_dark;
 }
 
 button.call-device {
   min-height: 0;
-  padding: 6px 8px;
-  border-radius: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
   border: none;
   background: none;
   background-image: none;
   box-shadow: none;
   font-size: 12px;
   font-weight: normal;
-  color: #374151;
+  color: @primary;
 }
 
 button.call-device:hover {
-  background-color: #f3f4f6;
+  background-color: @hover;
 }
 
 .dark button.call-device {
-  color: #e5e7eb;
+  color: @dark_text;
 }
 
 .dark button.call-device:hover {
@@ -183,8 +181,8 @@ button.call-device.active {
 }
 
 .dark button.call-device.active {
-  background-color: #005c4b;
-  color: #ffffff;
+  background-color: #103629;
+  color: #d9fdd3;
 }
 
 .call-device-check {

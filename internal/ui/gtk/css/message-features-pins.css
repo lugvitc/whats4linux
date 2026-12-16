@@ -10,7 +10,7 @@ button.pin-banner {
   min-width: 0;
   padding: 8px 16px;
   border: none;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid @divider;
   border-radius: 0;
   background-color: @light_secondary;
   background-image: none;
@@ -33,24 +33,24 @@ button.pin-banner:hover {
 }
 
 .pin-banner-icon {
-  color: #1b9a58;
+  color: @action;
 }
 
 .dark .pin-banner-icon {
-  color: #21c063;
+  color: @accent;
 }
 
 .pin-banner-text {
-  color: #374151;
+  color: @primary;
 }
 
 .dark .pin-banner-text {
-  color: #e5e7eb;
+  color: @dark_text;
 }
 
 .pin-banner-count {
   font-size: 12px;
-  color: #6b7280;
+  color: @secondary;
 }
 
 .dark .pin-banner-count {
@@ -68,7 +68,7 @@ button.system-pill.pin-notice {
   background-color: rgba(255, 255, 255, 0.8);
   background-image: none;
   box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px -1px rgba(0, 0, 0, 0.1);
-  color: #6b7280;
+  color: @secondary;
   font-size: 12px;
   font-weight: normal;
 }
@@ -79,7 +79,7 @@ button.system-pill.pin-notice:hover {
 
 .dark button.system-pill.pin-notice {
   background-color: rgba(255, 255, 255, 0.1);
-  color: #9ca3af;
+  color: @secondary_dark;
 }
 
 .dark button.system-pill.pin-notice:hover {

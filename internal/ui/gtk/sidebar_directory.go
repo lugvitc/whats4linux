@@ -188,7 +188,7 @@ func (s *Sidebar) newChatButton() *gtk.MenuButton {
 	search.SetPlaceholderText(i18n.T("Search contacts"))
 	search.ConnectChanged(func() { d.Filter(search.Text()) })
 	search.ConnectActivate(func() { d.activate(0) })
-	box.Append(search)
+	box.Append(dialogSearch(search))
 	d.root.SetVExpand(true)
 	box.Append(d.root)
 	pop.SetChild(box)

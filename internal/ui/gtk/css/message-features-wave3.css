@@ -4,11 +4,11 @@
 .forward-hint {
   margin-top: 8px;
   font-size: 12px;
-  color: #667781;
+  color: @secondary;
 }
 
 .dark .forward-hint {
-  color: #8696a0;
+  color: @secondary_dark;
 }
 
 .forward-footer {
@@ -17,11 +17,11 @@
 
 .forward-summary {
   font-size: 13px;
-  color: #667781;
+  color: @secondary;
 }
 
 .dark .forward-summary {
-  color: #8696a0;
+  color: @secondary_dark;
 }
 
 /* ---------- stars ---------- */
@@ -32,7 +32,7 @@
 }
 
 .starred-page {
-  background-color: #ffffff;
+  background-color: @panel;
 }
 
 .dark .starred-page {
@@ -51,15 +51,15 @@ button.starred-back {
   border-radius: 9999px;
   background: none;
   box-shadow: none;
-  color: #54656f;
+  color: @secondary;
 }
 
 button.starred-back:hover {
-  background-color: #e5e7eb;
+  background-color: @divider;
 }
 
 .dark button.starred-back {
-  color: #aebac1;
+  color: @secondary_dark;
 }
 
 .dark button.starred-back:hover {
@@ -87,12 +87,12 @@ button.starred-back:hover {
 .starred-time,
 .starred-icon {
   font-size: 12px;
-  color: #667781;
+  color: @secondary;
 }
 
 .dark .starred-time,
 .dark .starred-icon {
-  color: #8696a0;
+  color: @secondary_dark;
 }
 
 .starred-snippet {

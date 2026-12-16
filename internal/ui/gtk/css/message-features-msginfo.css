@@ -22,7 +22,7 @@
 .msginfo-section {
   margin-top: 10px;
   padding: 12px 0 8px 0;
-  background-color: #ffffff;
+  background-color: @panel;
 }
 
 .dark .msginfo-section {
@@ -43,7 +43,7 @@
 
 .msginfo-section-title {
   font-size: 15px;
-  color: #111b21;
+  color: @primary;
 }
 
 .dark .msginfo-section-title {
@@ -64,7 +64,7 @@
 
 .msginfo-name {
   font-size: 16px;
-  color: #111b21;
+  color: @primary;
 }
 
 .dark .msginfo-name {
@@ -73,7 +73,7 @@
 
 .msginfo-time {
   font-size: 13px;
-  color: #667781;
+  color: @secondary;
 }
 
 .dark .msginfo-time {
@@ -88,7 +88,7 @@
 .msginfo-error {
   margin: 24px 30px;
   font-size: 14px;
-  color: #667781;
+  color: @secondary;
 }
 
 .dark .msginfo-empty,

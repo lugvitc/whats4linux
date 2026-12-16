@@ -7,14 +7,14 @@
   min-height: 56px;
   margin-top: 2px;
   padding: 0 12px 0 8px;
-  border-radius: 8px;
-  background-color: #e5e7eb;
-  color: #364153;
+  border-radius: 12px;
+  background-color: alpha(black, 0.06);
+  color: @primary;
 }
 
 .dark .audio-player {
-  background-color: #1e2939;
-  color: #d1d5dc;
+  background-color: alpha(black, 0.18);
+  color: @dark_text;
 }
 
 button.audio-play {
@@ -59,6 +59,12 @@ scale.audio-seek > trough {
 }
 
 scale.audio-seek > trough > highlight {
+  /* The native highlight overlaps a 1px trough border. Ours has no border. */
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
+  border: none;
+  box-shadow: none;
   border-radius: 9999px;
   background-color: #00a884;
 }
@@ -80,11 +86,11 @@ scale.audio-seek:disabled > trough > slider {
 .audio-time {
   font-size: 0.75em;
   font-feature-settings: "tnum";
-  color: #6a7282;
+  color: @secondary;
 }
 
 .dark .audio-time {
-  color: #99a1af;
+  color: @secondary_dark;
 }
 
 /* Voice notes sit directly on the message surface. */
