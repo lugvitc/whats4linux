@@ -52,7 +52,8 @@ type ChatView struct {
 	avatar        *Avatar
 	name          *gtk.Label
 	subtitle      *gtk.Label
-	typingBubble  *gtk.Box
+	typingBubble  *gtk.Revealer
+	typingAway    bool // the header alone shows typing while reading history
 	typingStack   *gtk.Overlay
 	typingAvatars [3]*Avatar
 	typingMore    *gtk.Label
@@ -439,6 +440,12 @@ func (v *ChatView) updateLatest() {
 	if v.latest.Visible() != show {
 		v.latest.SetVisible(show)
 	}
+	// Resizing the list while reading older messages can shift GTK's scroll
+	// anchor. Recheck presence only when crossing into or out of history.
+	if away := v.detached || (!v.stick && !g.atBottom()); away != v.typingAway {
+		v.typingAway = away
+		v.updateTypingBubble()
+	}
 }
 
 // LatestVisible reports whether the return-to-latest button is shown.
@@ -511,6 +518,9 @@ func (v *ChatView) teardownItem(obj *coreglib.Object) {
 // releaseRows releases every row's parts, menus and system pills (chat
 // switch, logout) without waiting for the list view to unbind them.
 func (v *ChatView) releaseRows() {
+	// Never animate the previous chat's participants over the next chat.
+	v.typingBubble.SetVisible(false)
+	v.typingBubble.SetRevealChild(false)
 	for _, w := range v.items {
 		w.release()
 	}
@@ -688,10 +698,9 @@ func (v *ChatView) setTyping(text string) {
 // Keep presence outside the message model so it cannot be selected, marked
 // read or used as a paging cursor. GTK only animates the dots while mapped.
 func (v *ChatView) buildTypingBubble() gtk.Widgetter {
-	v.typingBubble = gtk.NewBox(gtk.OrientationHorizontal, 8)
-	v.typingBubble.AddCSSClass("typing-bubble")
-	v.typingBubble.SetHAlign(gtk.AlignStart)
-	v.typingBubble.SetVisible(false)
+	row := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	row.AddCSSClass("typing-bubble")
+	row.SetHAlign(gtk.AlignStart)
 	// Measure the overlapping circles as one group. Paint the first
 	// participant last so the leading photo is fully visible.
 	const size, stride = 28, 22
@@ -712,7 +721,7 @@ func (v *ChatView) buildTypingBubble() gtk.Widgetter {
 		v.typingStack.SetMeasureOverlay(a.Root, true)
 		v.typingAvatars[i] = a
 	}
-	v.typingBubble.Append(v.typingStack)
+	row.Append(v.typingStack)
 	dots := gtk.NewBox(gtk.OrientationHorizontal, 4)
 	dots.SetVAlign(gtk.AlignCenter)
 	dots.AddCSSClass("typing-dots")
@@ -722,18 +731,39 @@ func (v *ChatView) buildTypingBubble() gtk.Widgetter {
 		dot.SetVAlign(gtk.AlignCenter)
 		dots.Append(dot)
 	}
-	v.typingBubble.Append(dots)
+	row.Append(dots)
+
+	// Animate the space above the composer. keepBottom follows the changing
+	// viewport only for readers already at the end of the conversation.
+	v.typingBubble = gtk.NewRevealer()
+	v.typingBubble.SetTransitionType(gtk.RevealerTransitionTypeSlideUp)
+	v.typingBubble.SetTransitionDuration(190)
+	v.typingBubble.SetChild(row)
+	v.typingBubble.NotifyProperty("child-revealed", func() {
+		if !v.typingBubble.RevealChild() {
+			v.setTypingAvatars(nil)
+		}
+	})
 	return v.typingBubble
 }
 
 func (v *ChatView) updateTypingBubble() {
 	state := &v.ctl.typing
 	ids := state.TextTypers(v.ctl.now())
-	show := !v.detached && len(ids) > 0
-	v.typingBubble.SetVisible(show)
-	if !show || !state.Group {
+	if v.typingAway || len(ids) == 0 {
+		// Keep the avatars beside the dots until the slide finishes.
+		v.typingBubble.SetRevealChild(false)
+		return
+	}
+	if !state.Group {
 		ids = nil
 	}
+	v.setTypingAvatars(ids)
+	v.typingBubble.SetVisible(true)
+	v.typingBubble.SetRevealChild(true)
+}
+
+func (v *ChatView) setTypingAvatars(ids []string) {
 	v.typingStack.SetVisible(len(ids) > 0)
 	for i, avatar := range v.typingAvatars {
 		if i >= len(ids) {
@@ -767,7 +797,6 @@ func (v *ChatView) namesChanged() { v.restyle() }
 // return-to-latest button shows.
 func (v *ChatView) setDetached(detached bool) {
 	v.detached = detached
-	v.updateTypingBubble()
 	if detached {
 		v.stick = false
 	}

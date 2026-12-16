@@ -28,6 +28,7 @@ func newPinnedChatView(t *testing.T) *ChatView {
 	c := &Context{Ctx: context.Background(), Backend: newExtBackend(), Now: func() time.Time { return extT0 },
 		Dark: func() bool { return false }, Post: func(f func()) { coreglib.IdleAdd(f) }}
 	v := NewChatView(c)
+	useAppCSS(t, v.Root)
 	win := showInWindow(t, v.Root)
 	t.Cleanup(win.Destroy)
 	v.Open(model.Chat{ID: "alice@s.whatsapp.net", Name: "Alice"})
@@ -266,5 +267,50 @@ func TestChatViewFollowsAfterSwitchFromScrolledUpChat(t *testing.T) {
 	pumpFor(150 * time.Millisecond)
 	if gap := bottomGap(v); gap > 1 {
 		t.Fatalf("switched chat left the bottom when its last row grew: %vpx below", gap)
+	}
+}
+
+func TestChatViewTypingSlide(t *testing.T) {
+	v := newPinnedChatView(t)
+	v.ctl.typing.Group = true
+	typing := func(active bool) {
+		v.ctl.typing.Apply(model.Event{Type: model.EventTyping, SenderID: "alice@s.whatsapp.net", Typing: active}, v.ctl.now())
+		v.updateTypingBubble()
+	}
+
+	full := v.scroll.Height()
+	// Check the viewport through the transition, including on desktops
+	// where GTK is configured to finish animations immediately.
+	for _, active := range []bool{true, false} {
+		typing(active)
+		pumpUntil(t, "typing row to settle", func() bool {
+			if gap := bottomGap(v); math.Abs(gap) > 1 {
+				t.Fatalf("typing=%v: gap below last message %v", active, gap)
+			}
+			h := v.typingBubble.Height()
+			if h > 0 && v.typingAvatars[0].id == "" && v.typingBubble.ChildRevealed() {
+				t.Fatal("avatar removed before the typing row collapsed")
+			}
+			return v.typingBubble.ChildRevealed() == active && (h > 0) == active && v.scroll.Height()+h == full
+		})
+	}
+	if v.typingAvatars[0].id != "" {
+		t.Fatal("hidden avatar still bound")
+	}
+
+	v.adj.SetValue(math.Floor((v.adj.Upper() - v.adj.PageSize()) / 2))
+	r := steadyRow(t, v)
+	typing(true)
+	if v.typingBubble.RevealChild() {
+		t.Fatal("typing resized the viewport while reading history")
+	}
+	notPinned(t, v, r, "typing in history")
+	v.returnToLatest()
+	pumpUntil(t, "typing after returning to latest", v.typingBubble.ChildRevealed)
+	typing(false)
+	typing(true)
+	pumpUntil(t, "typing resumed", v.typingBubble.ChildRevealed)
+	if v.typingAvatars[0].id == "" || math.Abs(bottomGap(v)) > 1 {
+		t.Fatal("resuming typing lost the avatar or bottom position")
 	}
 }
