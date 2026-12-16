@@ -2,6 +2,10 @@ package imaging
 
 // #cgo pkg-config: libjpeg
 // #include <stdlib.h>
+// #include <jconfig.h>
+// #ifndef LIBJPEG_TURBO_VERSION_NUMBER
+// #define LIBJPEG_TURBO_VERSION_NUMBER 0
+// #endif
 // #include "jpeg_decode.h"
 import "C"
 
@@ -14,6 +18,9 @@ import (
 	"runtime/cgo"
 	"unsafe"
 )
+
+// Zero for a non-turbo libjpeg build.
+const jpegTurboVersion = C.LIBJPEG_TURBO_VERSION_NUMBER
 
 var (
 	// ErrUnsupported: a JPEG this decoder does not convert (CMYK/YCCK);

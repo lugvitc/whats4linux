@@ -364,13 +364,6 @@ func TestJPEGInfo(t *testing.T) {
 	if err != nil || prog.CoefBytes < 8*6*128 || prog.FullSizeOnly {
 		t.Errorf("progressive: %+v %v", prog, err)
 	}
-	ll, err := JPEGInfoOf(mustRead(t, "lossless.jpg"))
-	if err != nil || ll.Width != 32 || ll.Height != 24 || !ll.FullSizeOnly {
-		t.Errorf("lossless: %+v %v", ll, err)
-	}
-	if n, w, h := ll.ScaledSize(4, 3); n != 8 || w != 32 || h != 24 {
-		t.Errorf("lossless scaled size %d %d×%d, want full size", n, w, h)
-	}
 	if n, w, h := base.ScaledSize(8, 6); n != 1 || w != 8 || h != 6 {
 		t.Errorf("baseline scaled size %d %d×%d", n, w, h)
 	}
@@ -392,7 +385,28 @@ func mustRead(t testing.TB, name string) []byte {
 // Lossless JPEGs (SOF3) cannot be DCT-scaled: they decode at full size
 // instead of failing on the unexpected size.
 func TestDecodeJPEGLossless(t *testing.T) {
-	img, err := DecodeJPEGScaled(mustRead(t, "lossless.jpg"), 4, 3)
+	data := mustRead(t, "lossless.jpg")
+	ll, err := JPEGInfoOf(data)
+	// Ubuntu's libjpeg-turbo 2.x rejects the SOF3 marker before it
+	// knows the dimensions. Check the specific failure and ensure neither
+	// API returns partial data. Backports that can decode run the full test.
+	if jpegTurboVersion > 0 && jpegTurboVersion < 3000000 && err != nil {
+		if ll != (JPEGInfo{}) || !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "SOF type 0xc3") {
+			t.Fatalf("unexpected SOF3 header result: %+v %v", ll, err)
+		}
+		img, decodeErr := DecodeJPEGScaled(data, 4, 3)
+		if img != nil || !errors.Is(decodeErr, ErrInvalid) || !strings.Contains(decodeErr.Error(), "SOF type 0xc3") {
+			t.Fatalf("unexpected SOF3 decode result: %v %v", img, decodeErr)
+		}
+		return
+	}
+	if err != nil || ll.Width != 32 || ll.Height != 24 || !ll.FullSizeOnly {
+		t.Errorf("lossless: %+v %v", ll, err)
+	}
+	if n, w, h := ll.ScaledSize(4, 3); n != 8 || w != 32 || h != 24 {
+		t.Errorf("lossless scaled size %d %d×%d, want full size", n, w, h)
+	}
+	img, err := DecodeJPEGScaled(data, 4, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
