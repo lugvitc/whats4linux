@@ -69,3 +69,30 @@ func TestApplyAutoRenderer(t *testing.T) {
 		t.Fatal("failed setenv marked transient")
 	}
 }
+
+func TestWaylandCairoRedraw(t *testing.T) {
+	for _, tc := range []struct {
+		display, renderer string
+		override          bool
+		want              bool
+	}{
+		{"GdkWaylandDisplay", "cairo", false, true},
+		{"GdkWaylandDisplay", "Cairo", false, true},
+		{"GdkWaylandDisplay", "cairo", true, false},
+		{"GdkWaylandDisplay", "gl", false, false},
+		{"GdkWaylandDisplay", "vulkan", false, false},
+		{"GdkWaylandDisplay", "", false, false},
+		{"GdkX11Display", "cairo", false, false},
+	} {
+		opts := Options{TransientEnv: []string{envGSKRenderer}}
+		env := map[string]string{envGSKRenderer: tc.renderer}
+		if tc.override {
+			env[envGSKDebug] = ""
+		}
+		lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+		opts.configureRedraw(tc.display, lookup, func(k, v string) error { env[k] = v; return nil })
+		if (env[envGSKDebug] == "full-redraw") != tc.want || slices.Contains(opts.TransientEnv, envGSKDebug) != tc.want {
+			t.Fatalf("case %+v: environment %v, transient %v", tc, env, opts.TransientEnv)
+		}
+	}
+}

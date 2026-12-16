@@ -3,6 +3,7 @@ package gtkui
 import (
 	"log"
 	"os"
+	"strings"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 )
@@ -18,6 +19,7 @@ import (
 // screens get the GL renderer.
 const (
 	envGSKRenderer = "GSK_RENDERER"
+	envGSKDebug    = "GSK_DEBUG"
 	rendererCairo  = "cairo"
 	rendererGL     = "gl"
 	autoMaxWidth   = 1920
@@ -97,4 +99,26 @@ func (o *Options) applyAutoRenderer(monitors func() []monitorInfo, setenv func(k
 		return
 	}
 	o.TransientEnv = append(o.TransientEnv, envGSKRenderer)
+}
+
+// On Wayland, incremental Cairo paints can leave thin fragments of old
+// glyphs during text changes. Repaint the surface on each requested frame
+// across the app, without a timer or a switch to a GPU renderer. GTK reads
+// this flag when it creates its first renderer.
+func (o *Options) configureRedraw(displayType string, lookup func(string) (string, bool), setenv func(string, string) error) {
+	if displayType != "GdkWaylandDisplay" {
+		return
+	}
+	renderer, _ := lookup(envGSKRenderer)
+	if !strings.EqualFold(renderer, rendererCairo) {
+		return
+	}
+	if _, set := lookup(envGSKDebug); set {
+		return
+	}
+	if err := setenv(envGSKDebug, "full-redraw"); err != nil {
+		log.Printf("renderer: could not enable full redraw: %v", err)
+		return
+	}
+	o.TransientEnv = append(o.TransientEnv, envGSKDebug)
 }
