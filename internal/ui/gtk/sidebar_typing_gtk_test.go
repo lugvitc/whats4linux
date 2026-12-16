@@ -50,7 +50,7 @@ func TestIncomingTyping(t *testing.T) {
 			}
 			check("Alice is typing…")
 			v := u.chatView
-			if !v.typingBubble.Visible() || v.typingAvatar.id != alice {
+			if !v.typingBubble.Visible() || v.typingAvatars[0].id != alice {
 				failf("expected Alice's typing bubble")
 			}
 			v.setDetached(true)
@@ -60,8 +60,20 @@ func TestIncomingTyping(t *testing.T) {
 			v.setDetached(false)
 			typing(u, group, bob, true, false)
 			check("Alice and Bob are typing…")
+			if !v.typingStack.Visible() || v.typingAvatars[0].id != alice || v.typingAvatars[1].id != bob ||
+				!v.typingAvatars[1].box.Visible() || v.typingAvatars[2].box.Visible() || v.typingMore.Visible() {
+				failf("expected Alice and Bob together")
+			}
+			typing(u, group, unknown, true, false)
+			typing(u, group, "fourth@lid", true, false)
+			if v.typingAvatars[2].id != unknown || !v.typingMore.Visible() || v.typingMore.Text() != "+1" {
+				failf("expected three avatars and an overflow count")
+			}
+			typing(u, group, "fourth@lid", false, false)
+			typing(u, group, unknown, false, false)
 			typing(u, group, alice, false, false)
-			if !v.typingBubble.Visible() || v.typingAvatar.id != bob {
+			if !v.typingBubble.Visible() || v.typingAvatars[0].id != bob ||
+				v.typingAvatars[1].box.Visible() || v.typingAvatars[1].id != "" || v.typingMore.Visible() {
 				failf("expected Bob after Alice stopped")
 			}
 			typing(u, group, bob, true, true)
@@ -80,6 +92,13 @@ func TestIncomingTyping(t *testing.T) {
 			u.handle(model.Event{Type: model.EventNewMessage, Message: &model.Message{ID: "reply", ChatID: group, Kind: model.KindText, Text: "new", SenderID: unknown, SenderName: "Morgan", At: time.Now()}})
 			if v.typingBubble.Visible() || u.chatView.Subtitle() != "" || preview(u, group) == "Morgan is typing…" || len(u.sidebar.typing) != 0 || u.sidebar.typingTimer != 0 {
 				failf("message did not clear typing")
+			}
+			return true
+		}}, stepOpen(alice),
+		uiStep{"direct chat has dots only", func(u *ui) bool {
+			typing(u, alice, alice, true, false)
+			if !u.chatView.typingBubble.Visible() || u.chatView.typingStack.Visible() {
+				failf("expected typing dots without group avatars")
 			}
 			return true
 		}})...)

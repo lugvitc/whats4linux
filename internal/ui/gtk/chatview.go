@@ -3,6 +3,7 @@ package gtkui
 import (
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,14 +49,16 @@ type ChatView struct {
 	c   *Context
 	ctl *chatController
 
-	avatar       *Avatar
-	name         *gtk.Label
-	subtitle     *gtk.Label
-	typingBubble *gtk.Box
-	typingAvatar *Avatar
-	header       []headerEntry // built-in icons and registered actions, in order
-	banners      []ChatBanner
-	area         gtk.Widgetter // timeline overlay (Host.ChatArea)
+	avatar        *Avatar
+	name          *gtk.Label
+	subtitle      *gtk.Label
+	typingBubble  *gtk.Box
+	typingStack   *gtk.Overlay
+	typingAvatars [3]*Avatar
+	typingMore    *gtk.Label
+	header        []headerEntry // built-in icons and registered actions, in order
+	banners       []ChatBanner
+	area          gtk.Widgetter // timeline overlay (Host.ChatArea)
 
 	history      *gtk.Revealer // history-sync progress row
 	historyLabel *gtk.Label
@@ -689,8 +692,27 @@ func (v *ChatView) buildTypingBubble() gtk.Widgetter {
 	v.typingBubble.AddCSSClass("typing-bubble")
 	v.typingBubble.SetHAlign(gtk.AlignStart)
 	v.typingBubble.SetVisible(false)
-	v.typingAvatar = NewAvatar(v.c, "", "", 28)
-	v.typingBubble.Append(v.typingAvatar.Root)
+	// Measure the overlapping circles as one group. Paint the first
+	// participant last so the leading photo is fully visible.
+	const size, stride = 28, 22
+	v.typingStack = gtk.NewOverlay()
+	v.typingStack.AddCSSClass("typing-stack")
+	v.typingMore = gtk.NewLabel("")
+	v.typingMore.SetMarginStart(len(v.typingAvatars) * stride)
+	v.typingMore.SetSizeRequest(size, size)
+	v.typingMore.SetVAlign(gtk.AlignCenter)
+	v.typingMore.SetVisible(false)
+	v.typingStack.SetChild(v.typingMore)
+	for i := len(v.typingAvatars) - 1; i >= 0; i-- {
+		a := NewAvatar(v.c, "", "", size)
+		a.box.SetHAlign(gtk.AlignStart)
+		a.box.SetMarginStart(i * stride)
+		a.box.SetVisible(false)
+		v.typingStack.AddOverlay(a.Root)
+		v.typingStack.SetMeasureOverlay(a.Root, true)
+		v.typingAvatars[i] = a
+	}
+	v.typingBubble.Append(v.typingStack)
 	dots := gtk.NewBox(gtk.OrientationHorizontal, 4)
 	dots.SetVAlign(gtk.AlignCenter)
 	dots.AddCSSClass("typing-dots")
@@ -706,23 +728,35 @@ func (v *ChatView) buildTypingBubble() gtk.Widgetter {
 
 func (v *ChatView) updateTypingBubble() {
 	state := &v.ctl.typing
-	id := state.FirstTyping(v.ctl.now())
-	show := id != "" && !v.detached
+	ids := state.TextTypers(v.ctl.now())
+	show := !v.detached && len(ids) > 0
 	v.typingBubble.SetVisible(show)
-	avatar := v.typingAvatar
 	if !show || !state.Group {
-		gtk.BaseWidget(avatar.Root).SetVisible(false)
-		if avatar.id != "" {
-			avatar.Update("", "")
-		}
-		return
+		ids = nil
 	}
-	gtk.BaseWidget(avatar.Root).SetVisible(true)
-	name := v.ctl.typerName(id)
-	if id != avatar.id {
-		avatar.Update(id, name)
-	} else if name != avatar.name {
-		avatar.UpdateName(name)
+	v.typingStack.SetVisible(len(ids) > 0)
+	for i, avatar := range v.typingAvatars {
+		if i >= len(ids) {
+			if avatar.id != "" {
+				avatar.box.SetVisible(false)
+				avatar.Update("", "")
+			}
+			continue
+		}
+		id := ids[i]
+		name := v.ctl.typerName(id)
+		if id != avatar.id {
+			avatar.Update(id, name)
+		} else if name != avatar.name {
+			avatar.UpdateName(name)
+		}
+		avatar.box.SetTooltipText(name)
+		avatar.box.SetVisible(true)
+	}
+	extra := len(ids) - len(v.typingAvatars)
+	v.typingMore.SetVisible(extra > 0)
+	if extra > 0 {
+		v.typingMore.SetText("+" + strconv.Itoa(extra))
 	}
 }
 

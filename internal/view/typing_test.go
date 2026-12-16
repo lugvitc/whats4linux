@@ -225,3 +225,20 @@ func TestTypingRecordingAudio(t *testing.T) {
 		t.Fatal("nobody active counts as recording")
 	}
 }
+
+func TestTypingBubbleParticipants(t *testing.T) {
+	var s TypingState
+	now := time.Unix(100, 0)
+	s.Apply(typingEv(typAlice, true), now)
+	voice := typingEv(typBob, true)
+	voice.Recording = true
+	s.Apply(voice, now)
+	s.Apply(typingEv(typCarol, true), now.Add(time.Second))
+	s.Apply(typingEv(typCarol, true), now.Add(2*time.Second))
+	if got := s.TextTypers(now.Add(2 * time.Second)); !slices.Equal(got, []string{typAlice, typCarol}) {
+		t.Fatalf("typing alongside a voice recording: %v", got)
+	}
+	if got := s.TextTypers(now.Add(TypingTimeout)); !slices.Equal(got, []string{typCarol}) {
+		t.Fatalf("after Alice expires: %v", got)
+	}
+}

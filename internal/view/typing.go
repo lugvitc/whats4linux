@@ -98,11 +98,21 @@ func (s *TypingState) prune(now time.Time) bool {
 	return dropped
 }
 
-// Active lists the senders typing at now, in the order they started.
+// Active lists everyone typing or recording, in the order they started.
 func (s *TypingState) Active(now time.Time) []string {
+	return s.active(now, false)
+}
+
+// TextTypers lists active text senders for the animated typing bubble.
+// Voice recording presence belongs only in the header and sidebar.
+func (s *TypingState) TextTypers(now time.Time) []string {
+	return s.active(now, true)
+}
+
+func (s *TypingState) active(now time.Time, textOnly bool) []string {
 	var out []string
 	for _, t := range s.typers {
-		if now.Before(t.until) {
+		if (!textOnly || !t.audio) && now.Before(t.until) {
 			out = append(out, t.id)
 		}
 	}
@@ -188,15 +198,4 @@ func phoneOfUserJID(jid string) string {
 		return ""
 	}
 	return user
-}
-
-// FirstTyping returns the earliest active text composer. Audio recording
-// presence has its own header text and should not animate the typing dots.
-func (s *TypingState) FirstTyping(now time.Time) string {
-	for _, t := range s.typers {
-		if !t.audio && now.Before(t.until) {
-			return t.id
-		}
-	}
-	return ""
 }
