@@ -324,3 +324,68 @@ func TestChatViewTypingSlide(t *testing.T) {
 		t.Fatal("resuming typing lost the avatar or bottom position")
 	}
 }
+
+// Moving just outside the follow distance collapses the typing margin.
+// GTK re-anchors the list while the margin animates, which can take the
+// gap back inside the follow distance without a scroll back to the end.
+func TestChatViewTypingNearBottom(t *testing.T) {
+	v := newPinnedChatView(t)
+	v.ctl.typing.Group = true
+	page := v.adj.PageSize()
+	v.ctl.typing.Apply(model.Event{Type: model.EventTyping, SenderID: "alice@s.whatsapp.net", Typing: true}, v.ctl.now())
+	v.updateTypingBubble()
+	ready := func() bool {
+		return v.typingBubble.ChildRevealed() && v.adj.PageSize() < page &&
+			v.adj.PageSize()+float64(v.typingBubble.Height()) == page && bottomGap(v) <= 1
+	}
+	pumpUntil(t, "typing at the bottom", ready)
+
+	// Once floating, the pill must stay floating through every frame of
+	// the transition, even if another presence update arrives.
+	resumed := false
+	v.list.NotifyProperty("css-classes", func() {
+		if v.list.HasCSSClass("with-typing") {
+			resumed = true
+		}
+	})
+	checkFloat := func() {
+		t.Helper()
+		pumpFor(300 * time.Millisecond)
+		if resumed || v.list.HasCSSClass("with-typing") || v.stick || v.adj.PageSize() != page {
+			t.Fatalf("typing resumed following above the end: gap=%v page=%v", bottomGap(v), v.adj.PageSize())
+		}
+	}
+	v.adj.SetValue(v.adj.Upper() - v.adj.PageSize() - atBottomPx - 1)
+	v.adj.SetValue(v.adj.Upper() - v.adj.PageSize() - atBottomPx + 1)
+	v.updateTypingBubble()
+	checkFloat()
+	v.adj.SetValue(v.adj.Upper() - v.adj.PageSize())
+	pumpUntil(t, "typing after scrolling to the end", ready)
+
+	// Jump to a message that centres just beyond the follow distance.
+	// Pick by geometry so this exercises different font and window sizes.
+	var key string
+	best := math.MaxFloat64
+	for k, w := range v.bound {
+		b, ok := w.root.ComputeBounds(v.scroll)
+		if !ok || !w.root.Mapped() || b.Height() <= 0 {
+			continue
+		}
+		gap := v.adj.PageSize()/2 - float64(b.Y()+b.Height()/2)
+		if gap > atBottomPx && gap < best {
+			key, best = k, gap
+		}
+	}
+	if key == "" {
+		t.Fatal("no visible row for quote jump")
+	}
+	resumed = false
+	v.reveal(key)
+	pumpUntil(t, "quote centred", func() bool { return v.revealTick == 0 })
+	checkFloat()
+	if v.Highlighted() != key {
+		t.Fatal("quote lost its highlight")
+	}
+	v.returnToLatest()
+	pumpUntil(t, "typing after returning to latest", ready)
+}

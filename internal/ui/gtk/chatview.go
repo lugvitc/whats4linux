@@ -442,7 +442,7 @@ func (v *ChatView) updateLatest() {
 	}
 	// Float over history without changing the reader's viewport. At the
 	// live edge, reserve the bubble's height so the last message slides up.
-	reserve := v.stick || g.atBottom()
+	reserve := v.stick || v.followAt(g)
 	if v.typingBubble.RevealChild() && reserve != v.list.HasCSSClass("with-typing") {
 		v.setTypingSpace(reserve)
 	}
@@ -1003,7 +1003,20 @@ func (v *ChatView) reportVisible() {
 
 // --- scrolling ---
 
-func (v *ChatView) atBottom() bool { return v.geom().atBottom() }
+func (v *ChatView) atBottom() bool { return v.followAt(v.geom()) }
+
+// The typing margin changes the page size as it slides. Once the pill
+// floats over history, that resize can bring the gap back under atBottomPx.
+// Only resume following at the actual end, or the margin will keep reversing.
+func (v *ChatView) followAt(g viewGeom) bool {
+	if !g.atBottom() {
+		return false
+	}
+	if v.typingBubble.RevealChild() && !v.list.HasCSSClass("with-typing") {
+		return g.upper-(g.value+g.page) <= 1
+	}
+	return true
+}
 
 // viewGeom is the scroll adjustment's state.
 type viewGeom struct{ value, upper, page float64 }
@@ -1021,8 +1034,8 @@ func (g viewGeom) atBottom() bool {
 // a quote resolving) or the viewport shrinks: the content's end would
 // otherwise slide out of view. It runs on every adjustment change. A
 // change of value alone is a scroll (the user's, a jump, or ours) and
-// decides whether the view follows: it does while within atBottomPx of
-// the end. A change of the content or viewport size leaves that decision
+// decides whether the view follows (see followAt). A change of the
+// content or viewport size leaves that decision
 // alone, even when the list moved the value with it (GtkListView
 // re-anchors on relayout, often upwards), and scrolls a following view
 // back to the end. reveal (a jump) stops following explicitly. It
@@ -1033,9 +1046,14 @@ func (v *ChatView) keepBottom() bool {
 	v.seen = g
 	switch {
 	case g.upper == prev.upper && g.page == prev.page:
-		v.stick = g.atBottom() && !v.detached // a detached window has no bottom to follow
+		v.stick = !v.detached && v.followAt(g) // a detached window has no bottom to follow
 	case v.stick && g.upper-(g.value+g.page) > 0.5:
-		v.adj.SetValue(g.upper - g.page) // re-enters scrolled: a scroll that keeps stick
+		if g.page != prev.page {
+			// Keep GTK's row anchor at the end during a viewport resize.
+			v.scrollEnd()
+		} else {
+			v.adj.SetValue(g.upper - g.page)
+		}
 		return true
 	}
 	return false
