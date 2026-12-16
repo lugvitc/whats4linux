@@ -1,5 +1,20 @@
 /* Reply previews in the conversation and composer. */
 
+/* Keep the quote near the bubble edge. Inset only the sender and reply
+ * text, so a hover menu never leaves a permanent gutter on the right. */
+.bubble.quoted:not(.photo) {
+  padding: 4px 4px 6px;
+}
+
+.bubble.quoted:not(.photo) .bubble-sender,
+.bubble.quoted:not(.photo) .bubble-forwarded {
+  margin: 3px 5px 6px;
+}
+
+.bubble.quoted:not(.photo) .bubble-body {
+  padding: 0 5px;
+}
+
 button.quote {
   min-height: 0;
   min-width: 0;
@@ -42,14 +57,14 @@ button.quote:active {
 }
 
 .quote-body {
-  padding: 6px 9px;
+  padding: 8px 9px;
 }
 
 .quote-name {
   font-size: 12px;
   font-weight: 600;
   min-height: 16px;
-  margin-bottom: 2px;
+  margin-bottom: 3px;
 }
 
 .quote-snippet {
@@ -58,7 +73,7 @@ button.quote:active {
 }
 
 .dark .quote-snippet {
-  color: #afbdb8;
+  color: #b2b3b3;
 }
 
 .quote-thumb {
@@ -69,7 +84,7 @@ button.quote:active {
 /* ---------- reply bar ---------- */
 
 .reply-bar {
-  padding-top: 8px;
+  padding: 8px 12px 0;
   border-radius: 16px 16px 0 0;
   background-color: #fff;
 }
@@ -79,7 +94,7 @@ button.quote:active {
 .composer-pill.replying { border-radius: 0 0 20px 20px; }
 .reply-bar .quote-box { background-color: #f0f2f5; }
 .dark .reply-bar .quote-box { background-color: #1d1e1e; }
-.reply-bar .quote-body { padding: 8px 10px; }
+.reply-bar .quote-body { padding: 10px 9px; }
 .reply-bar .quote-snippet { line-height: 1.4; }
 .dark .reply-bar .quote-snippet { color: #ababab; }
 
