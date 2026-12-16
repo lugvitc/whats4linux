@@ -620,6 +620,9 @@ func TestQuickReact(t *testing.T) {
 			if !ok {
 				return false
 			}
+			if _, ok := gtk.BaseWidget(p.btn.Child()).Cast().(*gtk.DrawingArea); !ok {
+				failf("quick react must use a theme-colored icon")
+			}
 			side := gtk.BaseWidget(p.Root()).Parent()
 			if side == nil || !gtk.BaseWidget(side).HasCSSClass("bubble-slot-side") {
 				failf("quick react not in the hover side slot")

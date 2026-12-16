@@ -71,8 +71,10 @@ func TestBuildSearchHitsTranslatesOnlyPlaceholders(t *testing.T) {
 		{ID: "d", Kind: model.KindText, At: now},
 		{ID: "e", Kind: model.KindDocument, FileName: "Message", At: now},
 		{ID: "f", Kind: model.KindDocument, At: now},
+		{ID: "g", Kind: model.KindDocument, FileName: "📄 report.pdf", Text: "📷 Photo", At: now},
+		{ID: "h", Kind: model.KindImage, Text: "📷 Photo", At: now},
 	}
-	want := []string{"📷 Foto", "📷 Photo", "Message", "Nachricht", "📄 Message", "📄 Dokument"}
+	want := []string{"Foto", "📷 Photo", "Message", "Nachricht", "Message", "Dokument", "📄 report.pdf · 📷 Photo", "📷 Photo"}
 	for i, h := range buildSearchHits(msgs, "", now, nil) {
 		if h.snippet != want[i] {
 			t.Errorf("%s: %q, want %q", h.id, h.snippet, want[i])
@@ -109,7 +111,7 @@ func TestBuildSearchHits(t *testing.T) {
 	if !strings.HasPrefix(hits[1].snippet, "…") || !strings.Contains(hits[1].snippet, "needle") || hits[1].when != "Yesterday at 18:00" {
 		t.Fatalf("hit b %+v", hits[1])
 	}
-	if hits[2].snippet != "📷 Photo" {
+	if hits[2].snippet != "Photo" || hits[2].kind != model.KindImage {
 		t.Fatalf("media placeholder %q", hits[2].snippet)
 	}
 	if hits[3].snippet != "@Dad said hi" {

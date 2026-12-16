@@ -582,11 +582,9 @@ func TestAttachStateMachine(t *testing.T) {
 }
 
 func TestAttachSmallHelpers(t *testing.T) {
-	for k, want := range map[model.MessageKind]string{
-		model.KindImage: "📷", model.KindVideo: "🎥", model.KindAudio: "🎵", model.KindSticker: "🏷️", model.KindDocument: "📄", model.KindText: "📄",
-	} {
-		if got := kindEmoji(k); got != want {
-			t.Errorf("kindEmoji(%v) = %q", k, got)
+	for _, kind := range []model.MessageKind{model.KindImage, model.KindVideo, model.KindAudio, model.KindSticker, model.KindDocument, model.KindPoll, model.KindContact, model.KindLocation, model.KindDeleted} {
+		if ops, err := parseSVGPath(mediaIconDef(kind).d); err != nil || len(ops) == 0 {
+			t.Errorf("kind %v: invalid icon %v", kind, err)
 		}
 	}
 	for n, want := range map[int64]string{0: "0.00 KB", -5: "0.00 KB", 1536: "1.50 KB", 1: "0.00 KB", 104857600: "102400.00 KB"} {

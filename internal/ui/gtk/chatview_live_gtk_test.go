@@ -82,7 +82,7 @@ func checkLiveGroup(t *testing.T, v *ChatView, spin func(time.Duration)) {
 	}
 	v.Apply(model.Event{Type: model.EventMessageDeleted, ChatID: v.ChatID(), MessageIDs: []string{edited.ID}})
 	spin(50 * time.Millisecond)
-	if w = v.bound[target.Key]; w == nil || w.text.Text() != "🚫 This message was deleted" || w.edited.Visible() {
+	if w = v.bound[target.Key]; w == nil || w.text.Text() != "This message was deleted" || w.placeholder == nil || !w.placeholder.Visible() || w.edited.Visible() {
 		t.Fatalf("deleted bubble %q", w.text.Text())
 	}
 
@@ -213,5 +213,24 @@ func checkLinkKeys(t *testing.T, v *ChatView) {
 	w.bind(view.Row{Kind: view.RowMessage, Key: "m_l2", Msg: &plain}, false)
 	if w.text.ExtraMenu() != nil {
 		t.Fatal("menu kept for a message without links")
+	}
+}
+
+func TestBubblePlaceholderIcon(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	w := newTimelineRow(testRowContext())
+	defer w.release()
+	m := model.Message{ID: "pic", Kind: model.KindImage}
+	m.Text, m.Entities = textfmt.Parse("📷 *Photo*", nil)
+	w.bind(msgRow(m), false)
+	text := w.text.Text()
+	if text != "Photo\n📷 Photo" || len(w.spans) != 1 || text[w.spans[0].Start:w.spans[0].End] != "Photo" || !w.spans[0].Bold {
+		t.Fatalf("caption %q, spans %+v", text, w.spans)
+	}
+	m.ID, m.Kind = "text", model.KindText
+	w.bind(msgRow(m), false)
+	if w.placeholder.Visible() || w.text.Text() != "📷 Photo" {
+		t.Fatal("recycled row changed the user's emoji")
 	}
 }

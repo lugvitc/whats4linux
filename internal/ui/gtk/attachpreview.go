@@ -11,7 +11,7 @@ import (
 // The attachment preview card above the input row (React ChatInput.tsx
 // ImagePreview / FilePreview): pictures show a thumbnail (max-h 160,
 // decoded off the main thread by the media loader) with a red ✕ in the
-// corner; other files show the kind emoji (FILE_TYPE_ICONS), the name and
+// corner; other files show the file type icon, the name and
 // "(size/1024).toFixed(2) KB" with a red ✕. WebP files get the "Send as
 // sticker" / "Send as image" toggle. While sending, a spinner and
 // "Sending…" replace the actions and the card is inert.
@@ -33,7 +33,7 @@ type attachPreview struct {
 	picture  *gtk.Picture
 	thumbX   *gtk.Button
 	fileRow  *gtk.Box
-	emoji    *gtk.Label
+	icon     *mediaIcon
 	name     *gtk.Label
 	size     *gtk.Label
 	toggle   *gtk.Button // Send as sticker / Send as image
@@ -75,15 +75,14 @@ func newAttachPreview(h *Host) ComposerAccessory {
 	p.thumbBox.AddOverlay(p.picture) // overlays are not measured: the slot sets the size
 	p.thumbBox.AddOverlay(p.thumbX)
 
-	p.emoji = gtk.NewLabel("")
-	p.emoji.AddCSSClass("attach-emoji")
+	p.icon = newMediaIcon(18, "attach-name")
 	p.name = gtk.NewLabel("")
 	p.name.AddCSSClass("attach-name")
 	p.name.SetEllipsize(pango.EllipsizeMiddle)
 	p.name.SetXAlign(0)
 	p.name.SetHExpand(true)
 	top := gtk.NewBox(gtk.OrientationHorizontal, 8)
-	top.Append(p.emoji)
+	top.Append(p.icon.Box)
 	top.Append(p.name)
 	p.size = gtk.NewLabel("")
 	p.size.AddCSSClass("attach-meta")
@@ -194,8 +193,8 @@ func (p *attachPreview) render() {
 	thumb := pictureKind(it.Att.Kind) && p.thumbOK
 	p.thumbBox.SetVisible(thumb)
 	p.thumbX.SetVisible(thumb && !sending)
-	p.emoji.SetText(kindEmoji(it.Att.Kind))
-	p.emoji.SetVisible(!thumb)
+	p.icon.show(it.Att.Kind)
+	p.icon.SetVisible(!thumb)
 	p.name.SetText(it.Name)
 	p.size.SetText(formatKB(it.Size))
 	switch {
@@ -232,7 +231,7 @@ func (p *attachPreview) dropThumb() {
 }
 
 // loadThumb decodes path in the media loader's workers; a picture that
-// cannot be decoded keeps the file row (emoji, name, size).
+// cannot be decoded keeps the file row (icon, name, size).
 func (p *attachPreview) loadThumb(path string) {
 	p.shown = path
 	scale := max(p.root.ScaleFactor(), 1)

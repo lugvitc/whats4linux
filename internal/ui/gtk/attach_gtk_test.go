@@ -470,7 +470,7 @@ func TestWebpStickerToggle(t *testing.T) {
 		t.Fatalf("toggle %v %q", p.toggle.Visible(), p.toggle.Label())
 	}
 	p.toggle.Emit("clicked")
-	if it, _ := e.staged(); it.Att.Kind != model.KindSticker || p.toggle.Label() != "Send as image" || p.emoji.Visible() {
+	if it, _ := e.staged(); it.Att.Kind != model.KindSticker || p.toggle.Label() != "Send as image" || p.icon.Visible() {
 		t.Fatalf("sticker %+v %q", it.Att, p.toggle.Label())
 	}
 	p.toggle.Emit("clicked")
@@ -492,7 +492,7 @@ func TestWebpStickerToggle(t *testing.T) {
 	attachDropFiles(e.h, gfiles(bad))
 	pumpUntil(t, "bad", func() bool { it, _ := e.staged(); return it.Att.Path == bad })
 	pumpFor(200 * time.Millisecond)
-	if p.thumbOK || !p.emoji.Visible() || !p.remove.Visible() {
+	if p.thumbOK || !p.icon.Visible() || !p.remove.Visible() {
 		t.Fatal("broken picture card")
 	}
 }

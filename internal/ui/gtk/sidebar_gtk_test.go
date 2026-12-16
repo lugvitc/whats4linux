@@ -433,3 +433,27 @@ func TestSidebarSelectionKeepsAvatarWidgets(t *testing.T) {
 		t.Fatal("name update replaced or reloaded the avatar")
 	}
 }
+
+func TestChatRowMediaIcon(t *testing.T) {
+	testUI(t)
+	r := newChatRow(&Context{Now: time.Now})
+	c := model.Chat{ID: "group@g.us", Name: "Weekend plans", Kind: model.ChatGroup, LastFromMe: true, LastStatus: model.StatusSent, LastKind: model.KindImage}
+	r.bind(c, false, false, chatT0)
+	if !r.media.Visible() || !r.ticks.Visible() || r.sender.Text() != "You:" || r.preview.Text() != "Photo" {
+		t.Fatalf("photo preview %q", r.a11y)
+	}
+	c.LastKind, c.LastFromMe, c.LastSender, c.LastMessage = model.KindVideo, false, "Sam", "📷 Beach day"
+	r.bind(c, false, false, chatT0)
+	if r.media.kind != model.KindVideo || r.sender.Text() != "Sam:" || r.ticks.Visible() || r.preview.Text() != c.LastMessage {
+		t.Fatalf("caption preview %q", r.a11y)
+	}
+	r.bindWithActivity(c, false, false, chatT0, "typing…")
+	if r.media.Visible() || r.sender.Visible() || r.ticks.Visible() {
+		t.Fatal("typing kept media metadata")
+	}
+	c.LastKind = model.KindText
+	r.bind(c, false, false, chatT0)
+	if r.media.Visible() || r.preview.Text() != "Sam: 📷 Beach day" {
+		t.Fatal("user emoji must be preserved")
+	}
+}

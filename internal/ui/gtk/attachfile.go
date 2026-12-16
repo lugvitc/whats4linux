@@ -464,22 +464,6 @@ func (s *attachState) Staged() (stagedItem, bool) {
 // Sending reports whether the item is being sent.
 func (s *attachState) Sending() bool { return s.phase == attachSending }
 
-// kindEmoji is React's FILE_TYPE_ICONS.
-func kindEmoji(k model.MessageKind) string {
-	switch k {
-	case model.KindImage:
-		return "📷"
-	case model.KindVideo:
-		return "🎥"
-	case model.KindAudio:
-		return "🎵"
-	case model.KindSticker:
-		return "🏷️"
-	default:
-		return "📄"
-	}
-}
-
 // formatKB is React's `(size / 1024).toFixed(2) KB`.
 func formatKB(size int64) string {
 	return fmt.Sprintf("%.2f KB", float64(max(size, 0))/1024)

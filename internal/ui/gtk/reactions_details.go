@@ -274,6 +274,7 @@ type reactionDetails struct {
 	pop       *gtk.Popover
 	root      *gtk.Box
 	text      *gtk.Label
+	media     *mediaIcon
 	scroll    *gtk.ScrolledWindow
 	list      *gtk.ListView
 	keys      *gtk.StringList
@@ -352,7 +353,8 @@ func newReactionDetails(h *Host, chat model.Chat, m model.Message) *reactionDeta
 	head := gtk.NewBox(gtk.OrientationVertical, 4)
 	head.AddCSSClass("reaction-details-header")
 	head.Append(title)
-	head.Append(d.text)
+	d.media = newMediaIcon(16, "reaction-details-text")
+	head.Append(mediaLine(d.media, d.text))
 
 	d.keys = gtk.NewStringList(nil)
 	factory := gtk.NewSignalListItemFactory()
@@ -430,7 +432,7 @@ func (d *reactionDetails) refresh(m model.Message) {
 		return
 	}
 	d.msg = m
-	if t := detailsText(m); t != d.text.Text() {
+	if t := d.media.snippet(m.Kind, m.Text, detailsText(m)); t != d.text.Text() {
 		d.text.SetText(t)
 		d.text.SetVisible(t != "")
 	}

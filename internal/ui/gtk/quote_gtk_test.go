@@ -128,7 +128,7 @@ func TestQuotePartBind(t *testing.T) {
 	// Quoted photo with a thumbnail: decoded off-thread, then shown.
 	thumb := writePNG(t, 64, 64, func(x, y int) color.Color { return color.RGBA{200, 30, 30, 255} })
 	w.bind(msgRow(quoteTestMsg("r6", &model.Quote{MessageID: "i", SenderID: other.SenderID, Kind: model.KindImage, ThumbPath: thumb})), true)
-	if p.view.snippet.Text() != "📷 Photo" || !p.view.thumb.Visible() {
+	if p.view.snippet.Text() != "Photo" || !p.view.media.Visible() || p.view.media.kind != model.KindImage || !p.view.thumb.Visible() {
 		t.Fatalf("image: %q thumb %v", p.view.snippet.Text(), p.view.thumb.Visible())
 	}
 	q.runOne(t)
@@ -138,7 +138,7 @@ func TestQuotePartBind(t *testing.T) {
 	// A broken thumbnail hides.
 	w.bind(msgRow(quoteTestMsg("r7", &model.Quote{MessageID: "v", SenderID: other.SenderID, Kind: model.KindVideo, ThumbPath: t.TempDir() + "/none.jpg"})), true)
 	q.runOne(t)
-	if p.view.thumb.Visible() || p.view.snippet.Text() != "🎥 Video" {
+	if p.view.thumb.Visible() || p.view.snippet.Text() != "Video" || p.view.media.kind != model.KindVideo {
 		t.Fatal("broken thumbnail shown")
 	}
 	// Recycled to a message without a quote: hidden, thumbnail dropped.

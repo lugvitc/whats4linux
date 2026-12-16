@@ -287,16 +287,37 @@ func PreviewRich(c model.Chat) (string, []AttrSpan) {
 	return PreviewRichWithNames(c, nil)
 }
 
+// MediaPreviewRich is the chat-list preview for a row that renders its
+// sender and media icon separately. Prefer a caption to the generic label,
+// but keep the file name for documents. The label formatter receives only
+// generated labels, never a caption.
+func MediaPreviewRich(c model.Chat, name NameFunc, formatLabel func(string) string) (string, []AttrSpan) {
+	c.LastSender = ""
+	return previewRich(c, name, formatLabel)
+}
+
 // PreviewRichWithNames is PreviewRich with mentions shown as "@Name"
 // (resolved through name, as in the bubble; nil keeps "@<digits>").
 func PreviewRichWithNames(c model.Chat, name NameFunc) (string, []AttrSpan) {
+	return previewRich(c, name, nil)
+}
+
+func previewRich(c model.Chat, name NameFunc, formatLabel func(string) string) (string, []AttrSpan) {
 	if c.LastKind == model.KindPinNotice {
 		return pinPreview(c), nil
 	}
 	text, spans := RichTextWithNames(c.LastMessage, c.LastEntities, name)
 	text, spans = singleLine(text, spans)
 	text, spans = collapseSpaces(text, spans)
-	if label, sep := previewLabel(c, text != ""); label != "" {
+	label, sep := previewLabel(c, text != "")
+	if formatLabel != nil {
+		if text != "" && !(c.LastKind == model.KindDocument && previewFileName(c.LastFileName) != "") {
+			label = ""
+		} else {
+			label = formatLabel(label)
+		}
+	}
+	if label != "" {
 		prefix := label
 		if text != "" {
 			prefix += sep

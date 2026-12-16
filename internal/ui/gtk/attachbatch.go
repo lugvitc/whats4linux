@@ -232,7 +232,10 @@ func (b *attachmentBatch) render() {
 			}
 		}))
 	} else {
-		file := gtk.NewLabel(kindEmoji(it.Att.Kind) + "\n" + it.Name + "\n" + formatKB(it.Size))
+		file := gtk.NewBox(gtk.OrientationVertical, 10)
+		file.SetVAlign(gtk.AlignCenter)
+		file.Append(newIcon(mediaIconDef(it.Att.Kind), 40, ""))
+		file.Append(gtk.NewLabel(it.Name + "\n" + formatKB(it.Size)))
 		file.AddCSSClass("attach-batch-file")
 		file.SetHExpand(true)
 		file.SetVExpand(true)
@@ -266,7 +269,8 @@ func (b *attachmentBatch) render() {
 				}
 			}))
 		} else {
-			button.SetLabel(kindEmoji(file.item.Att.Kind))
+			button.SetChild(newIcon(mediaIconDef(file.item.Att.Kind), 22, ""))
+			setAccessibleLabel(button, file.item.Name)
 		}
 		wrap.SetChild(button)
 		remove := gtk.NewButtonWithLabel("×")

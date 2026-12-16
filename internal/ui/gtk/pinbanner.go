@@ -20,6 +20,7 @@ type pinBanner struct {
 	h     *Host
 	root  *gtk.Button
 	text  *gtk.Label
+	media *mediaIcon
 	count *gtk.Label
 	chat  string // open chat ("" = none)
 	cycle int    // pinCycle position of the next click
@@ -42,6 +43,8 @@ func newPinBanner(h *Host) ChatBanner {
 
 	box := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	box.Append(newIcon(iconPin, 16, "pin-banner-icon"))
+	b.media = newMediaIcon(16, "pin-banner-text")
+	box.Append(b.media.Box)
 	box.Append(b.text)
 	box.Append(b.count)
 
@@ -78,7 +81,8 @@ func (b *pinBanner) render() {
 		b.root.SetVisible(false)
 		return
 	}
-	b.text.SetText(pinBannerText(pins[len(pins)-1], b.h.Name))
+	pin := pins[len(pins)-1]
+	b.text.SetText(b.media.snippet(pin.Kind, pin.Text, pinBannerText(pin, b.h.Name)))
 	b.count.SetText(strconv.Itoa(len(pins)))
 	b.count.SetVisible(len(pins) > 1)
 	b.root.SetVisible(true)

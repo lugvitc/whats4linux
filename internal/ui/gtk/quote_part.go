@@ -28,6 +28,7 @@ type quoteView struct {
 	accent  *gtk.DrawingArea
 	name    *gtk.Label
 	snippet *gtk.Label
+	media   *mediaIcon
 	thumb   *gtk.Picture
 
 	color     string // accent shown now ("#RRGGBB")
@@ -70,7 +71,8 @@ func newQuoteView(h *Host) *quoteView {
 	v.snippet.SetLines(2)
 	v.snippet.SetEllipsize(pango.EllipsizeEnd)
 	v.snippet.SetMaxWidthChars(quoteMaxChars)
-	col.Append(v.snippet)
+	v.media = newMediaIcon(15, "quote-snippet")
+	col.Append(mediaLine(v.media, v.snippet))
 	v.box.Append(col)
 
 	v.thumb = gtk.NewPicture()
@@ -100,6 +102,7 @@ func (v *quoteView) show(q model.Quote, dark bool) {
 	attrs.Insert(pango.NewAttrForeground(rgb16(v.color)))
 	v.name.SetAttributes(attrs)
 	text, spans := quotePreview(quoteSnippetRich(q, name))
+	text = v.media.snippet(q.Kind, q.Text, text)
 	setRichText(v.snippet, text, spans, textStyle{dark: dark, noHyphens: true})
 	v.showThumb(q.ThumbPath)
 }

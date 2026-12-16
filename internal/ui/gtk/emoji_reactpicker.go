@@ -15,8 +15,10 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
+var iconReactFace = iconDef{24, "M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20ZM12 4a8 8 0 1 0 0 16 8 8 0 1 0 0-16ZM10 10a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 1 1 2.5 0ZM16.5 10a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 1 1 2.5 0ZM7 14h10a5.5 5.5 0 0 1-10 0Z"}
+
 // Reactions (React MessageItem.tsx + EmojiPickerLazy reactions mode): the
-// message-menu "React" entry and the hover 🙂 button beside the bubble
+// message-menu "React" entry and the hover button beside the bubble
 // open a quick bar of WhatsApp's six reactions (our current one
 // highlighted) with a "+" that expands the full emoji tray. A pick toggles
 // (picking our current reaction removes it), shows optimistically and is
@@ -33,7 +35,7 @@ const (
 	reactTrayWidth   = 420 // .wa-reaction-picker width
 	reactTimeout     = 20 * time.Second
 	reactFailedToast = "Couldn't send reaction"
-	quickReactGlyph  = "🙂"
+
 	reactActionOrder = 30
 	quickReactPartID = "quickreact"
 	reactActionID    = "react"
@@ -48,7 +50,7 @@ func init() { registerReactions() }
 // after isolateExtensions).
 func registerReactions() {
 	registerMessageAction(MessageAction{
-		ID: reactActionID, Label: "React", Icon: &iconChatEmoji, Order: reactActionOrder,
+		ID: reactActionID, Label: "React", Icon: &iconReactFace, Order: reactActionOrder,
 		Visible: func(a MessageActionCtx) bool { return canReactIn(a.Host, a.Chat, a.Msg) },
 		Activate: func(a MessageActionCtx) {
 			openReactionPicker(a.Host, a.Anchor, a.Chat, a.Msg)
@@ -470,7 +472,7 @@ func (p *reactionPicker) picked(seq string) {
 
 // --- hover quick-react button (SlotSide) ---
 
-// quickReactPart is the 🙂 button beside the bubble (visible on row
+// quickReactPart is the reaction button beside the bubble (visible on row
 // hover through the side slot's CSS).
 type quickReactPart struct {
 	h   *Host
@@ -489,9 +491,7 @@ func newQuickReactPart(h *Host) BubblePart {
 	// button would keep its row's :focus-within and stay shown after the
 	// pointer left. Tab still reaches it (keyboard users).
 	q.btn.SetFocusOnClick(false)
-	l := gtk.NewLabel(quickReactGlyph)
-	l.AddCSSClass("quick-react-glyph")
-	q.btn.SetChild(l)
+	q.btn.SetChild(newIcon(iconReactFace, 20, "quick-react-glyph"))
 	q.btn.ConnectClicked(q.activate)
 	return q
 }

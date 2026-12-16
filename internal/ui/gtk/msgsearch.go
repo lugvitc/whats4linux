@@ -446,7 +446,12 @@ func newSearchResultRow(hit msgSearchHit) *gtk.ListBoxRow {
 	text.SetEllipsize(pango.EllipsizeEnd)
 	box := gtk.NewBox(gtk.OrientationVertical, 2)
 	box.Append(when)
-	box.Append(text)
+	media := newMediaIcon(16, "msg-search-snippet")
+	if media.show(hit.kind) {
+		box.Append(mediaLine(media, text))
+	} else {
+		box.Append(text)
+	}
 	row := gtk.NewListBoxRow()
 	row.AddCSSClass("msg-search-row")
 	row.SetChild(box)

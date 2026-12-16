@@ -18,6 +18,8 @@ type uploadPart struct {
 	frame        *gtk.Overlay
 	pic          *gtk.Picture
 	name, status *gtk.Label
+	heading      *gtk.Box
+	icon         *mediaIcon
 	remove       *gtk.Button
 	overlay      *mediaOverlay
 	job          *uploadJob
@@ -31,7 +33,13 @@ func newUploadPart(_ *Host) BubblePart {
 	p.name.SetEllipsize(pango.EllipsizeMiddle)
 	p.name.SetMaxWidthChars(32)
 	p.name.SetVAlign(gtk.AlignStart)
-	p.frame.SetChild(p.name)
+	p.heading = gtk.NewBox(gtk.OrientationHorizontal, 4)
+	p.heading.SetHAlign(gtk.AlignCenter)
+	p.heading.SetVAlign(gtk.AlignStart)
+	p.icon = newMediaIcon(16, "")
+	p.heading.Append(p.icon.Box)
+	p.heading.Append(p.name)
+	p.frame.SetChild(p.heading)
 	p.frame.AddCSSClass("media-placeholder")
 	p.frame.AddCSSClass("media-frame")
 	p.frame.SetOverflow(gtk.OverflowHidden)
@@ -77,8 +85,9 @@ func (p *uploadPart) Bind(b BubbleBinding) bool {
 		p.job = j
 		j.bound[p] = true
 		it := j.item
-		p.name.SetText(kindEmoji(it.Att.Kind) + " " + it.Name)
-		p.name.SetVisible(true)
+		p.name.SetText(it.Name)
+		p.icon.show(it.Att.Kind)
+		p.heading.SetVisible(true)
 		p.pic.SetAlternativeText(it.Name)
 		h := 88
 		if pictureKind(it.Att.Kind) || it.Att.Kind == model.KindVideo {
@@ -90,7 +99,7 @@ func (p *uploadPart) Bind(b BubbleBinding) bool {
 			p.cancel = mediaLoaderFor(b.Host).Load(req, func(t cachedTexture, err error) {
 				if p.job == j && !p.hasPreview && err == nil && t.Tex != nil {
 					p.pic.SetPaintable(texPaintable(t.Tex))
-					p.name.SetVisible(false)
+					p.heading.SetVisible(false)
 				}
 			})
 		}
@@ -105,7 +114,7 @@ func (p *uploadPart) render() {
 	if !p.hasPreview && j.preview.Pix != nil {
 		p.pic.SetPaintable(texPaintable(memoryTexture(j.preview)))
 		p.hasPreview = true
-		p.name.SetVisible(false)
+		p.heading.SetVisible(false)
 	}
 	failed := j.msg.Status == model.StatusFailed
 	p.remove.SetVisible(failed)

@@ -46,6 +46,7 @@ type timelineRow struct {
 	footer      *gtk.Box
 	metaParent  *gtk.Box
 	voiceAvatar *gtk.Overlay
+	placeholder *mediaIcon
 	sender      *gtk.Label
 	forwarded   *gtk.Box
 	fwdLabel    *gtk.Label
@@ -83,6 +84,20 @@ type timelineRow struct {
 	annDark   bool
 }
 
+func newStatusTicks(status *model.MessageStatus) *gtk.DrawingArea {
+	ticks := gtk.NewDrawingArea()
+	ticks.AddCSSClass("msg-ticks")
+	ticks.SetContentWidth(16)
+	ticks.SetContentHeight(15)
+	ticks.SetVAlign(gtk.AlignCenter)
+	ticks.SetDrawFunc(func(da *gtk.DrawingArea, cr *cairo.Context, width, height int) {
+		fg := da.Color()
+		drawStatusIcon(cr, *status, width, height,
+			[4]float64{float64(fg.Red()), float64(fg.Green()), float64(fg.Blue()), float64(fg.Alpha())})
+	})
+	return ticks
+}
+
 func newTimelineRow(c *Context) *timelineRow {
 	w := &timelineRow{c: c}
 	w.root = gtk.NewBox(gtk.OrientationVertical, 0)
@@ -118,8 +133,7 @@ func newTimelineRow(c *Context) *timelineRow {
 	w.edited.AddCSSClass("bubble-meta")
 	w.time = gtk.NewLabel("")
 	w.time.AddCSSClass("bubble-meta")
-	w.ticks = gtk.NewDrawingArea()
-	w.ticks.AddCSSClass("msg-ticks")
+	w.ticks = newStatusTicks(&w.status)
 	click := gtk.NewGestureClick()
 	click.SetButton(1)
 	click.ConnectReleased(func(n int, _, _ float64) {
@@ -140,14 +154,6 @@ func newTimelineRow(c *Context) *timelineRow {
 		}
 	})
 	w.ticks.AddController(click)
-	w.ticks.SetContentWidth(16)
-	w.ticks.SetContentHeight(15)
-	w.ticks.SetVAlign(gtk.AlignCenter)
-	w.ticks.SetDrawFunc(func(da *gtk.DrawingArea, cr *cairo.Context, width, height int) {
-		fg := da.Color()
-		drawStatusIcon(cr, w.status, width, height,
-			[4]float64{float64(fg.Red()), float64(fg.Green()), float64(fg.Blue()), float64(fg.Alpha())})
-	})
 	footer := gtk.NewBox(gtk.OrientationHorizontal, 4)
 	footer.AddCSSClass("bubble-footer")
 	footer.SetVAlign(gtk.AlignEnd)
@@ -382,6 +388,15 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 			showText = text != ""
 		}
 	}
+	if phLen > 0 {
+		kind := m.Kind
+		if m.Deleted {
+			kind = model.KindDeleted
+		}
+		text, phLen = w.placeholderText(kind, text, phLen, spans)
+	} else if w.placeholder != nil {
+		w.placeholder.SetVisible(false)
+	}
 	w.text.SetVisible(showText)
 	setClass(&w.row.Widget, "photo-row", content != nil && content.BubbleClass == "photo")
 	voice := w.placeFooter(content, showText)
@@ -413,6 +428,31 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	if m.FromMe {
 		w.setStatus(status)
 	}
+}
+
+// A missing media part or a deleted message uses the fallback label.
+// Only its generated prefix may change. Caption spans use UTF-8 byte offsets.
+func (w *timelineRow) placeholderText(kind model.MessageKind, text string, n int, spans []view.AttrSpan) (string, int) {
+	if w.placeholder == nil {
+		w.placeholder = newMediaIcon(16, "bubble-meta")
+		w.placeholder.SetVAlign(gtk.AlignStart)
+		line := gtk.NewBox(gtk.OrientationHorizontal, 4)
+		w.bubble.InsertChildAfter(line, w.body)
+		w.bubble.Remove(w.body)
+		line.Append(w.placeholder.Box)
+		w.body.SetHExpand(true)
+		line.Append(w.body)
+	}
+	if !w.placeholder.show(kind) {
+		return text, n
+	}
+	label := mediaLabel(text[:n])
+	delta := len(label) - n
+	for i := range spans {
+		spans[i].Start += delta
+		spans[i].End += delta
+	}
+	return label + text[n:], len(label)
 }
 
 // placeFooter shares the timestamp and interactive status between text,

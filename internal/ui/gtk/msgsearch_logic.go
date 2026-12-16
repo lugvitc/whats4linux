@@ -41,6 +41,7 @@ func (f msgSearchFilters) query(chatID string, loc *time.Location) model.SearchQ
 // one-line snippet.
 type msgSearchHit struct {
 	id, when, snippet string
+	kind              model.MessageKind
 }
 
 // buildSearchHits turns search results into rows: mentions show as names
@@ -59,7 +60,13 @@ func buildSearchHits(msgs []model.Message, term string, now time.Time, name view
 		if placeholder {
 			text = quotePlaceholderT(text) // composed ones ("📄 name") stay as they are
 		}
+		// A document with a name and caption has a generated prefix
+		// even though its combined label is not a translation key.
+		if placeholder || (m.Kind == model.KindDocument && text != m.Text) {
+			text = mediaLabel(text)
+		}
 		out = append(out, msgSearchHit{
+			kind:    m.Kind,
 			id:      m.ID,
 			when:    view.VoteTimeLabel(m.At.In(now.Location()), now),
 			snippet: view.SearchSnippet(text, term, 0),

@@ -34,6 +34,10 @@ type chatRow struct {
 	name    *gtk.Label
 	time    *gtk.Label
 	preview *gtk.Label
+	sender  *gtk.Label
+	media   *mediaIcon
+	ticks   *gtk.DrawingArea
+	status  model.MessageStatus
 	badge   *gtk.Label
 	dot     *gtk.Box // marked-unread dot (shown when Unread == 0)
 	pin     *gtk.DrawingArea
@@ -90,7 +94,17 @@ func newChatRow(c *Context) *chatRow {
 
 	bottom := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	bottom.AddCSSClass("chat-row-bottom")
-	bottom.Append(r.preview)
+	line := gtk.NewBox(gtk.OrientationHorizontal, 4)
+	r.sender = newRowLabel("chat-preview")
+	r.sender.SetMaxWidthChars(16)
+	r.media = newMediaIcon(16, "chat-preview")
+	r.ticks = newStatusTicks(&r.status)
+	r.ticks.SetCanTarget(false)
+	line.Append(r.ticks)
+	line.Append(r.sender)
+	line.Append(r.media.Box)
+	line.Append(r.preview)
+	bottom.Append(line)
 	bottom.Append(r.archTag)
 	bottom.Append(r.pin)
 	bottom.Append(r.badge)
@@ -141,8 +155,31 @@ func (r *chatRow) bindWithActivity(chat model.Chat, selected, archivedTag bool, 
 	setClass(&r.time.Widget, "unread", view.ShowsUnread(chat))
 	text := activity
 	var spans []view.AttrSpan
-	if text == "" {
+	var sender string
+	if activity != "" {
+		r.media.SetVisible(false)
+	} else if r.media.show(chat.LastKind) {
+		if chat.Kind == model.ChatGroup {
+			sender = chat.LastSender
+			if chat.LastFromMe {
+				sender = i18n.T("You")
+			}
+			if sender != "" {
+				sender += ":"
+			}
+		}
+		text, spans = view.MediaPreviewRich(chat, r.names, mediaLabel)
+	} else {
 		text, spans = view.PreviewRichWithNames(chat, r.names)
+	}
+	r.sender.SetVisible(sender != "")
+	r.sender.SetText(sender)
+	r.ticks.SetVisible(activity == "" && chat.LastFromMe && chat.LastKind != model.KindPinNotice)
+	if r.status != chat.LastStatus {
+		r.status = chat.LastStatus
+		setClass(&r.ticks.Widget, "read", r.status == model.StatusRead || r.status == model.StatusPlayed)
+		setClass(&r.ticks.Widget, "failed", r.status == model.StatusFailed)
+		r.ticks.QueueDraw()
 	}
 	setClass(&r.preview.Widget, "typing", activity != "")
 	setRichText(r.preview, text, spans, textStyle{})
@@ -154,6 +191,9 @@ func (r *chatRow) bindWithActivity(chat model.Chat, selected, archivedTag bool, 
 		r.badge.SetText(badgeText(chat.Unread))
 	}
 	r.archTag.SetVisible(archivedTag)
+	if sender != "" {
+		text = sender + " " + text
+	}
 	r.a11y = rowAccessibleName(chat.Name, text, r.time.Text(), chat)
 	if archivedTag {
 		r.a11y += ", " + i18n.T("Archived")
