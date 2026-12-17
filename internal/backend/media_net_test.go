@@ -1,7 +1,9 @@
 package backend
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -202,6 +204,39 @@ func TestDownloadMediaLive(t *testing.T) {
 	nb.handleEvent(msgEvent(dm, dm, "doc", false, t0, mediaMsg("document")))
 	if _, err := nb.DownloadMedia(ctx, dm, "doc"); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("unpaired download: %v", err)
+	}
+}
+
+func TestLinkPreviewUpgradesInlineThumbnailOnce(t *testing.T) {
+	b, fk := newPairedFake(t)
+	thumb, poster := testPNG(t, 8, 4), testPNG(t, 330, 173)
+	hash := sha256.Sum256(poster)
+	b.handleEvent(msgEvent(dm, dm, "upgrade", false, t0, &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text: proto.String("https://example.com"), JPEGThumbnail: thumb,
+		ThumbnailDirectPath: proto.String("/poster"), MediaKey: []byte{2}, ThumbnailSHA256: hash[:],
+	}}))
+	fk.downloadPath = func(context.Context, string) ([]byte, error) { return poster, nil }
+	check := func(want []byte, upgrade bool) {
+		t.Helper()
+		msgs := []model.Message{{ID: "upgrade", ChatID: dm, Kind: model.KindText}}
+		enrichLinkPreviews(b, dm, msgs)
+		lp := msgs[0].LinkPreview
+		if lp == nil || !lp.HasPoster || lp.HasLargerPoster != upgrade {
+			t.Fatalf("unexpected preview %+v", lp)
+		}
+		if data, err := os.ReadFile(lp.ThumbPath); err != nil || !bytes.Equal(data, want) {
+			t.Fatalf("wrong cached image (upgrade pending %v): %v", upgrade, err)
+		}
+	}
+	check(thumb, true)
+	for range 2 {
+		if _, err := b.LinkPreviewImagePath(context.Background(), dm, "upgrade"); err != nil {
+			t.Fatal(err)
+		}
+		check(poster, false)
+	}
+	if n := fk.count("DownloadMediaWithPath"); n != 1 {
+		t.Fatalf("got %d poster downloads, want 1", n)
 	}
 }
 

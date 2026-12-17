@@ -28,9 +28,10 @@ const (
 
 // textStyle is what the Pango attributes of a text need besides its spans.
 type textStyle struct {
-	dark      bool
-	phLen     int  // leading placeholder bytes drawn italic and muted
-	noHyphens bool // breaking inside long words (URLs) adds no hyphens
+	linkPreview bool // use the preview card accent for hyperlinks
+	dark        bool
+	phLen       int  // leading placeholder bytes drawn italic and muted
+	noHyphens   bool // breaking inside long words (URLs) adds no hyphens
 }
 
 // rgb16 converts "#rrggbb" into Pango's 16-bit channels.
@@ -93,7 +94,14 @@ func attrSpecs(spans []view.AttrSpan, st textStyle) []attrSpec {
 			add(attrMono)
 		}
 		if sp.Link != "" || sp.Mention != "" {
-			out = append(out, attrSpec{kind: attrForeground, start: sp.Start, end: sp.End, color: accent})
+			color := accent
+			if st.linkPreview && sp.Link != "" {
+				color = "#087843"
+				if st.dark {
+					color = "#21c063"
+				}
+			}
+			out = append(out, attrSpec{kind: attrForeground, start: sp.Start, end: sp.End, color: color})
 		}
 		if sp.Link != "" {
 			add(attrUnderline)

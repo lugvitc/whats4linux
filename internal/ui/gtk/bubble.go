@@ -424,7 +424,10 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	}
 	// Breaking inside long words (URLs) must not add hyphens, like the web
 	// UI's break-words.
-	setRichText(w.text, text, spans, textStyle{dark: w.dark(), phLen: phLen, noHyphens: true})
+	setRichText(w.text, text, spans, textStyle{
+		dark: w.dark(), phLen: phLen, noHyphens: true,
+		linkPreview: content != nil && content.ID == "linkpreview",
+	})
 
 	w.edited.SetVisible(m.Edited && !m.Deleted)
 	w.star.SetVisible(m.Starred && !m.Deleted)

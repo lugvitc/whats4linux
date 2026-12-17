@@ -483,8 +483,8 @@ func TestPinActionLabel(t *testing.T) {
 func TestLinkPreviewRegistered(t *testing.T) {
 	isolateExtensions(t)
 	registerLinkPreviewExtensions()
-	specs := extensions.bubblePartsFor(SlotBelowText)
-	if len(specs) != 1 || specs[0].ID != "linkpreview" || len(specs[0].Kinds) != 0 {
+	specs := extensions.bubblePartsFor(SlotContent)
+	if len(specs) != 1 || specs[0].ID != "linkpreview" || len(specs[0].Kinds) != 1 || specs[0].Kinds[0] != model.KindText {
 		t.Fatalf("parts %+v", specs)
 	}
 	if !ValidShow("m3-linkpreview") {

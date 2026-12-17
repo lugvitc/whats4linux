@@ -140,6 +140,7 @@ func TestPosterWanted(t *testing.T) {
 		{&model.LinkPreview{}, false},
 		{&model.LinkPreview{HasPoster: true}, true},
 		{&model.LinkPreview{HasPoster: true, ThumbPath: "/p.jpg"}, false},
+		{&model.LinkPreview{HasPoster: true, ThumbPath: "/small.jpg", HasLargerPoster: true}, true},
 		{&model.LinkPreview{ThumbPath: "/p.jpg"}, false},
 	}
 	for i, c := range cases {
@@ -162,6 +163,10 @@ func TestWithPoster(t *testing.T) {
 	none := withPoster(m, "")
 	if none.LinkPreview.HasPoster || none.LinkPreview.ThumbPath != "" || !orig.HasPoster {
 		t.Fatalf("no poster %+v", none.LinkPreview)
+	}
+	m.LinkPreview = &model.LinkPreview{ThumbPath: "/small.jpg", HasPoster: true, HasLargerPoster: true}
+	if fallback := withPoster(m, "").LinkPreview; !fallback.HasPoster || fallback.ThumbPath != "/small.jpg" || posterWanted(fallback) {
+		t.Fatalf("lost embedded thumbnail or retried empty poster: %+v", fallback)
 	}
 	if plain := withPoster(model.Message{ID: "y"}, "/p"); plain.LinkPreview != nil {
 		t.Fatal("a message without a preview got one")

@@ -475,7 +475,7 @@ func (b *Backend) LinkPreviewImagePath(ctx context.Context, chatID, messageID st
 	if err != nil {
 		return "", err
 	}
-	if len(lp.Thumbnail) == 0 {
+	if len(lp.Thumbnail) == 0 || hasLargerPoster(lp) {
 		if lp.DirectPath == "" || len(lp.MediaKey) == 0 {
 			return "", nil
 		}
