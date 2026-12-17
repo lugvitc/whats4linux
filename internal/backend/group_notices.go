@@ -44,11 +44,14 @@ func (b *Backend) groupNoticeName(j types.JID) string {
 	if b.self().has(j) {
 		return "You"
 	}
-	name := b.participantName(j, types.GroupParticipant{}).Name
-	if name == "" {
-		return j.User
+	m := b.participantName(b.canon(j), types.GroupParticipant{LID: j})
+	if m.Name != "" {
+		return strings.ToValidUTF8(m.Name, "�")
 	}
-	return strings.ToValidUTF8(name, "�")
+	if m.Phone != "" {
+		return m.Phone
+	}
+	return "Someone"
 }
 
 func disappearingLabel(seconds uint32) string {

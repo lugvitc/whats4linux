@@ -50,6 +50,26 @@ func TestHistoryNoticeIdentityAndContent(t *testing.T) {
 	}
 }
 
+func TestGroupNoticeNameDoesNotExposeLID(t *testing.T) {
+	b, _ := newTestBackend(t)
+	b.lids = newFakeLIDs("111", "999", "333", "444")
+	for _, tc := range []struct{ jid, want string }{
+		{"111@lid", "Nine Nine"},
+		{"333@lid", "+444"},
+		{"555@s.whatsapp.net", "Five"},
+		{"444@s.whatsapp.net", "+444"},
+		{"222@lid", "Someone"},
+	} {
+		if got := b.groupNoticeName(jid(tc.jid)); got != tc.want {
+			t.Errorf("groupNoticeName(%s) = %q, want %q", tc.jid, got, tc.want)
+		}
+	}
+	b.contacts = fakeContacts{"222@lid": {PushName: "LID Contact"}}
+	if got := b.groupNoticeName(jid("222@lid")); got != "LID Contact" {
+		t.Fatalf("LID contact name = %q", got)
+	}
+}
+
 func TestLocalCallTimeline(t *testing.T) {
 	b, _ := newTestBackend(t)
 	h := callHistory{b: b, s: b.st(), log: b.log}
