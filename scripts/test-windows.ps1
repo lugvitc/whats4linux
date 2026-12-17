@@ -15,6 +15,8 @@ public static class DesktopCheck {
     public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")]
     public static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmGetWindowAttribute(IntPtr hwnd, uint attribute, out uint value, uint size);
     [DllImport("user32.dll")]
     public static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
     [DllImport("user32.dll")]
@@ -24,7 +26,7 @@ public static class DesktopCheck {
 }
 '@
 
-$app = Start-Process -FilePath $exe -ArgumentList '--fake','default' -PassThru -RedirectStandardError desktop.log
+$app = Start-Process -FilePath $exe -ArgumentList '--fake','default','--theme','dark' -PassThru -RedirectStandardError desktop.log
 try {
     for ($i=0; $i -lt 120 -and !$app.HasExited; $i++) {
         Start-Sleep -Milliseconds 250
@@ -40,6 +42,15 @@ try {
     # GWL_STYLE includes the native WS_CAPTION.
     if (([DesktopCheck]::GetWindowLong($window, -16) -band 0xc00000) -ne 0xc00000) {
         throw 'Missing Windows title bar'
+    }
+    # DWMWA_CAPTION_COLOR is a COLORREF (0x00BBGGRR). Older hosts may
+    # support dark frames without exposing per-window caption colors.
+    [uint32]$caption = 0
+    if ([DesktopCheck]::DwmGetWindowAttribute($window, 35, [ref]$caption, 4) -eq 0) {
+        if ($caption -ne 0x171716) { throw "Unexpected dark title bar color $caption" }
+        Write-Host 'Verified native dark title bar'
+    } else {
+        Write-Host 'Caption color readback unavailable on this host'
     }
     # Minimize via the window system, then deliver a left-click notification
     # to our own Shell_NotifyIcon callback and verify GTK restores the app.

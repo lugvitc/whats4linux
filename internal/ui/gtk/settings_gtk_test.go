@@ -854,6 +854,30 @@ func TestSettingsA11y(t *testing.T) {
 	)...)
 }
 
+func TestNativeTitleBarFollowsTheme(t *testing.T) {
+	setTestIsolate(t)
+	previous := setNativeTitleBarTheme
+	t.Cleanup(func() { setNativeTitleBarTheme = previous })
+	var applied []bool
+	setNativeTitleBarTheme = func(window *gtk.ApplicationWindow, dark bool) {
+		if !window.Realized() {
+			failf("title bar updated before the native window existed")
+		}
+		applied = append(applied, dark)
+	}
+	runUISteps(t, newSetTestBackend(), Options{Theme: "dark"}, steps(
+		stepLoaded,
+		uiStep{"switch the realized window to light and back", func(u *ui) bool {
+			u.theme.setMode("light")
+			u.theme.toggle()
+			if !slices.Equal(applied, []bool{true, false, true}) {
+				failf("title bar themes %v, want dark, light, dark", applied)
+			}
+			return true
+		}},
+	)...)
+}
+
 func TestThemeToggleSaves(t *testing.T) {
 	setTestIsolate(t)
 	b := newSetTestBackend()

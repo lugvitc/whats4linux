@@ -26,8 +26,9 @@ import (
 // The separate AppIndicator process and XDG login entry are Linux integrations.
 const linuxDesktop = runtime.GOOS == "linux"
 
-// Windows registers its in-process notification icon at startup.
+// Windows registers its native desktop integrations at startup.
 var startNativeTray func(*ui) func()
+var setNativeTitleBarTheme func(*gtk.ApplicationWindow, bool)
 
 // AppID is the GApplication identifier (single instance per session).
 const AppID = "net.lugvitc.whats4linux"
@@ -381,9 +382,21 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 		return nil, fmt.Errorf("css: %w", err)
 	}
 	u.theme = newTheme(effectiveTheme(opts.Theme, prefs.Theme), u.window, u.poster.post)
+	syncTitleBar := func() {
+		if setNativeTitleBarTheme != nil && u.window.Realized() && u.window.Decorated() {
+			setNativeTitleBarTheme(u.window, u.theme.isDark())
+		}
+	}
+	if setNativeTitleBarTheme != nil {
+		// The native window handle first exists at realize, before the first paint.
+		u.window.ConnectRealize(syncTitleBar)
+	}
 
 	u.build()
-	u.theme.onChange = u.chatView.restyle // link colors follow the theme
+	u.theme.onChange = func() {
+		syncTitleBar()
+		u.chatView.restyle() // link colors follow the theme
+	}
 	u.installShortcuts()
 	u.installActions(app)
 	u.installNotificationActions(app)
