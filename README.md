@@ -59,7 +59,7 @@ The GTK rewrite is in progress. Working today (milestone 2):
   choose **+** and select **Send as sticker** in the preview.
 - Older history is paged in while scrolling; when local history runs out
   the app asks the linked phone for more
-- Desktop notifications where supported, plus a tray icon on Linux
+- Desktop notifications where supported, plus a tray icon on Linux and Windows
 - A "Connecting…" banner while the connection is down
 
 Chat info and groups (milestone 5):
@@ -124,8 +124,11 @@ use the same packaging steps. Each release includes a `SHA256SUMS` file.
 
 Link your phone using the QR code. Configuration and chat databases live
 under `%APPDATA%\whats4linux` on Windows and
-`~/Library/Application Support/whats4linux` on macOS. The tray helper and
-start-at-login option are Linux-only. Media playback depends on GTK's media
+`~/Library/Application Support/whats4linux` on macOS. Windows uses native title bars and a
+notification area icon. Click the icon to restore the window or right-click
+for Show, Hide and Quit. Enable **Settings → General → Minimize to system
+tray** to keep the app running when you close the window. The separate
+tray helper and start-at-login option are Linux-only. Media playback depends on GTK's media
 backend and codecs. Voice notes require FFmpeg with libopus. On macOS use
 `brew install ffmpeg`. Allow microphone access for recording and calls.
 

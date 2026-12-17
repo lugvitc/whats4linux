@@ -8,6 +8,12 @@ import (
 // Resolve the portable GTK runtime relative to the executable, including
 // when launched from Explorer with an unrelated working directory.
 func init() {
+	// Let Windows draw the non-client area (caption, system menu, resize
+	// borders and standard minimize/maximize/close buttons).
+	if _, set := os.LookupEnv("GTK_CSD"); !set {
+		os.Setenv("GTK_CSD", "0")
+	}
+
 	exe, err := os.Executable()
 	if err != nil {
 		return

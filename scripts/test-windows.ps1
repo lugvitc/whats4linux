@@ -1,0 +1,73 @@
+# Exercise the extracted package without a development GTK on PATH.
+$ErrorActionPreference = 'Stop'
+$exe = (Resolve-Path build/bin/Whats4Linux/bin/Whats4Linux.exe).Path
+& ./build/bin/Whats4Linux/bin/ffmpeg.exe -version
+if ($LASTEXITCODE -ne 0) { throw 'Bundled FFmpeg failed to start' }
+Set-Location $env:RUNNER_TEMP
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class DesktopCheck {
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")]
+    public static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
+    [DllImport("user32.dll")]
+    public static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
+}
+'@
+
+$app = Start-Process -FilePath $exe -ArgumentList '--fake','default' -PassThru -RedirectStandardError desktop.log
+try {
+    for ($i=0; $i -lt 120 -and !$app.HasExited; $i++) {
+        Start-Sleep -Milliseconds 250
+        $app.Refresh()
+        $window = $app.MainWindowHandle
+        $tray = [DesktopCheck]::FindWindow('Whats4LinuxTray', $null)
+        if ($window -ne [IntPtr]::Zero -and $tray -ne [IntPtr]::Zero) { break }
+    }
+    if ($window -eq [IntPtr]::Zero -or $tray -eq [IntPtr]::Zero) { throw 'Missing Windows app or tray window' }
+    [uint32]$owner = 0
+    [void][DesktopCheck]::GetWindowThreadProcessId($tray, [ref]$owner)
+    if ($owner -ne $app.Id) { throw 'Unexpected tray process' }
+    # GWL_STYLE includes the native WS_CAPTION.
+    if (([DesktopCheck]::GetWindowLong($window, -16) -band 0xc00000) -ne 0xc00000) {
+        throw 'Missing Windows title bar'
+    }
+    # Minimize via the window system, then deliver a left-click notification
+    # to our own Shell_NotifyIcon callback and verify GTK restores the app.
+    [void][DesktopCheck]::ShowWindowAsync($window, 6)
+    for ($i=0; $i -lt 40 -and ![DesktopCheck]::IsIconic($window); $i++) {
+        Start-Sleep -Milliseconds 100
+    }
+    if (![DesktopCheck]::IsIconic($window)) { throw 'Window did not minimize' }
+    [void][DesktopCheck]::PostMessage($tray, 0x8001, [IntPtr]1, [IntPtr]0x202)
+    for ($i=0; $i -lt 80 -and [DesktopCheck]::IsIconic($window); $i++) {
+        Start-Sleep -Milliseconds 100
+    }
+    if ([DesktopCheck]::IsIconic($window)) { throw 'Tray did not restore the window' }
+} finally {
+    if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+    Get-Content desktop.log
+}
+
+foreach ($state in 'chat','m3-emoji') {
+    $params = @('--fake','default','--screenshot',"$state.png",'--select','alice@s.whatsapp.net')
+    if ($state -ne 'chat') { $params += @('--show',$state) }
+    $app = Start-Process -FilePath $exe -ArgumentList $params -PassThru -RedirectStandardError "$state.log"
+    if (!$app.WaitForExit(60000)) {
+        $app.Kill()
+        throw "Timed out launching $state"
+    }
+    Get-Content "$state.log"
+    if ($app.ExitCode -ne 0 -or !(Get-Item "$state.png").Length) {
+        throw "Windows smoke test failed for $state with exit code $($app.ExitCode)"
+    }
+}

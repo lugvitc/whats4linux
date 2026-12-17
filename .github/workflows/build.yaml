@@ -125,21 +125,9 @@ jobs:
           export CGO_ENABLED=1 CC=gcc
           go test ./internal/imaging ./internal/fileopen
           go test ./internal/store -run "^TestOpen(PragmasAndSchema|TwiceIsIdempotent)$"
-      - name: Launch outside MSYS2
+      - name: Test the native window, tray and picker outside MSYS2
         shell: pwsh
-        run: |
-          & ./build/bin/Whats4Linux/bin/ffmpeg.exe -version
-          if ($LASTEXITCODE -ne 0) { throw "Bundled FFmpeg failed to start" }
-          $exe = Resolve-Path build/bin/Whats4Linux/bin/Whats4Linux.exe
-          Set-Location $env:RUNNER_TEMP
-          $app = Start-Process -FilePath $exe -ArgumentList '--fake','default','--screenshot','smoke.png','--select','alice@s.whatsapp.net' -PassThru
-          if (!$app.WaitForExit(60000)) {
-            $app.Kill()
-            throw "Timed out launching the Windows app"
-          }
-          if ($app.ExitCode -ne 0 -or !(Get-Item smoke.png).Length) {
-            throw "Windows smoke test failed with exit code $($app.ExitCode)"
-          }
+        run: ./scripts/test-windows.ps1
       - name: Archive the portable runtime
         working-directory: build/bin/Whats4Linux
         run: 7z a -tzip ../Whats4Linux-Windows-x64.zip .

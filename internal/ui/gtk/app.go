@@ -26,6 +26,9 @@ import (
 // The separate AppIndicator process and XDG login entry are Linux integrations.
 const linuxDesktop = runtime.GOOS == "linux"
 
+// Windows registers its in-process notification icon at startup.
+var startNativeTray func(*ui) func()
+
 // AppID is the GApplication identifier (single instance per session).
 const AppID = "net.lugvitc.whats4linux"
 
@@ -303,11 +306,12 @@ type ui struct {
 	surface  *gtk.Overlay // window child: pages, full pages, toast
 
 	// Extension surfaces (sidepanel.go, pages.go).
-	panel       *sidePanelHost
-	fullPages   *pageHost
-	contentPage *contentHost
-	closeToTray bool // Settings.MinimizeToTray: closing hides to the tray
-	trayRunning bool // the tray helper was started
+	panel          *sidePanelHost
+	fullPages      *pageHost
+	contentPage    *contentHost
+	closeToTray    bool // Settings.MinimizeToTray: closing hides to the tray
+	trayRunning    bool // a tray is available to restore the window
+	stopNativeTray func()
 
 	// Screenshot action (Options.Show): started once the UI is ready.
 	showStarted, showDone bool
@@ -396,8 +400,12 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	}
 
 	u.startEvents()
-	if linuxDesktop && opts.Screenshot == "" {
-		u.startTray()
+	if opts.Screenshot == "" {
+		if linuxDesktop {
+			u.startTray()
+		} else if startNativeTray != nil {
+			u.stopNativeTray = startNativeTray(u)
+		}
 	}
 	runStartup(extensions, u.c.host())
 	u.window.Present()
@@ -480,6 +488,9 @@ func (u *ui) windowCommand(cmd model.WindowCommand) {
 	switch cmd {
 	case model.WindowShow:
 		u.window.SetVisible(true)
+		if runtime.GOOS == "windows" {
+			u.window.Unminimize()
+		}
 		u.window.Present()
 	case model.WindowHide:
 		// The hidden window stays registered, so the application keeps
@@ -970,6 +981,11 @@ func (u *ui) loadChats() {
 }
 
 func (u *ui) shutdown() {
+	if u.stopNativeTray != nil {
+		u.stopNativeTray()
+		u.stopNativeTray = nil
+		u.trayRunning = false
+	}
 	if h, ok := u.b.(windowHost); ok {
 		h.SetWindowHandler(nil)
 	}

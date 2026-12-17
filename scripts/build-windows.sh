@@ -11,7 +11,13 @@ pkg-config --atleast-version=4.22 gtk4
 pkg-config --modversion gtk4 gobject-introspection-1.0 libjpeg
 mkdir -p build/bin
 stage=$(mktemp -d build/bin/win.XXXXXXXX)
-trap 'rm -rf "$stage"' EXIT
+# Go links the resource into the executable. GTK uses its first icon as
+# the Win32 window icon, and Explorer uses it for files and shortcuts.
+resource="appicon_${BASHPID}_windows_amd64.syso"
+trap 'rm -f "$resource"; rm -rf "$stage"' EXIT
+go run scripts/windows-icon.go "$stage/app.ico"
+printf '1 ICON "%s/app.ico"\n' "$stage" > "$stage/app.rc"
+windres -i "$stage/app.rc" -O coff -o "$resource"
 root="$stage/Whats4Linux"
 mkdir -p "$root/bin"
 source scripts/build-flags.sh windows

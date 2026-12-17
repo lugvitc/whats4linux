@@ -21,6 +21,8 @@ func newSettingsGeneral(sc *settingsCtx) gtk.Widgetter {
 		col.Append(sc.toggle(i18n.T("Start Whatsapp at login"), "",
 			func(s model.Settings) bool { return s.StartAtLogin },
 			func(s *model.Settings, on bool) { s.StartAtLogin = on }, settingsToggleOpts{errText: startAtLoginSaveError}).Widget())
+	}
+	if linuxDesktop || startNativeTray != nil {
 		col.Append(sc.toggle(i18n.T("Minimize to system tray"), i18n.T("Keep Whatsapp running after closing the application window"),
 			func(s model.Settings) bool { return s.MinimizeToTray },
 			func(s *model.Settings, on bool) { s.MinimizeToTray = on }, settingsToggleOpts{}).Widget())
