@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 )
 
@@ -155,15 +154,9 @@ func TestLoadStateIgnoresBadFiles(t *testing.T) {
 		}
 	}
 
-	// A directory or FIFO at the path is ignored.
+	// A directory at the path is ignored.
 	if s, err := LoadState(dir); err != nil || s.Recents != nil {
 		t.Errorf("dir: %+v %v", s, err)
-	}
-	fifo := filepath.Join(dir, "fifo")
-	if err := syscall.Mkfifo(fifo, 0o600); err == nil {
-		if s, err := LoadState(fifo); err != nil || s.Recents != nil {
-			t.Errorf("fifo: %+v %v", s, err)
-		}
 	}
 }
 

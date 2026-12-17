@@ -2,6 +2,7 @@ package emoji
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -78,6 +79,21 @@ func TestDataIntegrity(t *testing.T) {
 		if e, ok := Lookup(q); !ok || e.Char != q {
 			t.Errorf("quick reaction %q is not a base emoji", q)
 		}
+	}
+}
+
+func TestParseWindowsLineEndings(t *testing.T) {
+	lf := strings.ReplaceAll(rawData, "\r\n", "\n")
+	want, err := parse(lf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := parse(strings.ReplaceAll(lf, "\n", "\r\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal("CRLF changed emoji, search or skin-tone data")
 	}
 }
 

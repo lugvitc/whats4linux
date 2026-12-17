@@ -112,7 +112,10 @@ var errData = errors.New("malformed emoji data")
 func parse(s string) (*dataset, error) {
 	d := &dataset{byKey: make(map[string]int, 2048)}
 	last := Recent
-	for n, line := range strings.Split(strings.TrimSuffix(s, "\n"), "\n") {
+	for n, line := range strings.Split(s, "\n") {
+		// Windows checkouts may embed CRLF. Keep the final tab, which
+		// denotes an empty skin-tone field for most emoji.
+		line = strings.TrimSuffix(line, "\r")
 		if line == "" {
 			continue
 		}

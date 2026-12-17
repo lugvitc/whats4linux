@@ -118,12 +118,13 @@ jobs:
         run: |
           set -eu
           ./scripts/build.sh
-      - name: Test native file access, imaging and storage
+      - name: Test native file access, imaging, emoji and storage
         shell: msys2 {0}
         run: |
           set -eu
           export CGO_ENABLED=1 CC=gcc
           go test ./internal/imaging ./internal/fileopen
+          go test ./internal/emoji -run '^Test(DataIntegrity|Parse|Tone)'
           go test ./internal/store -run "^TestOpen(PragmasAndSchema|TwiceIsIdempotent)$"
       - name: Test the native window, tray and picker outside MSYS2
         shell: pwsh
