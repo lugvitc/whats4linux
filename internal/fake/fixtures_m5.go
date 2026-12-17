@@ -175,7 +175,7 @@ func addM5Community(f *fx) {
 		if g.ann {
 			from = admin
 		}
-		f.group(model.Chat{ID: g.id, Name: g.name, ParentJID: c, IsDefaultSub: g.ann}, model.GroupInfo{
+		f.group(model.Chat{ID: g.id, Name: g.name, ParentJID: c, ParentName: details.Name, IsDefaultSub: g.ann}, model.GroupInfo{
 			OwnerJID: admin.jid, CreatedAt: details.CreatedAt, Announce: g.ann, Locked: g.ann,
 			ParentJID: c, IsDefaultSub: g.ann,
 		}, members, []model.Message{f.msg(fmt.Sprintf("m5-cg-%d", i), from, time.Duration(i+1)*7*hour, g.text)})

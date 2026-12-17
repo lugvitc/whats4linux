@@ -172,13 +172,18 @@ func (l *chatList) dropTransientExcept(keep string) {
 // transient entry (see transient.go) whose name is looked up in the
 // background when the caller gave none.
 func (s *Sidebar) SelectOrAdd(chat model.Chat) {
-	s.ShowTab(tabChats) // the chat list shows the opened chat
+	s.ShowTab(tabChats)
+	s.openInPlace(chat)
+}
+
+// openInPlace keeps the current sidebar, e.g. when browsing a community.
+func (s *Sidebar) openInPlace(chat model.Chat) {
 	if _, ok := s.list.chat(chat.ID); ok {
 		s.Select(chat.ID)
 		return
 	}
 	named := strings.TrimSpace(chat.Name) != ""
-	if s.list.archived {
+	if s.list.archived && s.curTab == tabChats {
 		s.ShowArchived(false) // the entry lives in the main list
 	}
 	s.list.addTransient(chat)

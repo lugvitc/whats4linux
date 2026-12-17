@@ -79,12 +79,15 @@ type ChatView struct {
 	latest  *gtk.Button // "Return to latest messages" over the timeline
 	input   *composer
 
-	rows    []view.Row
-	byKey   map[string]view.Row
-	items   map[uintptr]*timelineRow // list item → its widget
-	bound   map[string]*timelineRow  // row key → widget currently showing it
-	isGroup bool
-	drafts  map[string]string
+	rows            []view.Row
+	byKey           map[string]view.Row
+	items           map[uintptr]*timelineRow // list item → its widget
+	bound           map[string]*timelineRow  // row key → widget currently showing it
+	communityButton *gtk.Button
+	communityAvatar *squareAvatar
+	communityName   string
+	isGroup         bool
+	drafts          map[string]string
 
 	settled bool     // initial jump to bottom finished; paging allowed
 	stick   bool     // the view follows the bottom when rows grow (keepBottom)
@@ -246,6 +249,17 @@ func (v *ChatView) buildHeader() gtk.Widgetter {
 			pointerCursor(w)
 		}
 	}
+	v.communityButton = gtk.NewButton()
+	v.communityButton.AddCSSClass("header-action")
+	v.communityButton.SetVAlign(gtk.AlignCenter)
+	v.communityButton.SetVisible(false)
+	v.communityButton.ConnectClicked(func() {
+		host := v.c.host()
+		if c, ok := host.OpenChat(); ok && hasCommunitySection(c) {
+			returnToCommunity(host, model.Community{JID: c.ParentJID, Name: c.ParentName})
+		}
+	})
+	h.Append(v.communityButton)
 	v.header = headerEntries(extensions.headerActions)
 	for i := range v.header {
 		e := &v.header[i]
@@ -270,6 +284,22 @@ func (v *ChatView) buildHeader() gtk.Widgetter {
 // updateHeader shows the header entries that apply to chat: the built-in
 // phone icon only for direct chats (M2), registered actions per Visible.
 func (v *ChatView) updateHeader(chat model.Chat) {
+	host := v.c.host()
+	linked := hasCommunitySection(chat) && communitiesTabOf(host) != nil
+	v.communityButton.SetVisible(linked)
+	v.communityName = ""
+	if linked {
+		v.communityName = chat.ParentName
+		if v.communityAvatar == nil {
+			v.communityAvatar = newSquareAvatar(host, "", "", 24)
+			box := gtk.NewBox(gtk.OrientationHorizontal, 4)
+			box.Append(v.communityAvatar.root)
+			box.Append(newIcon(iconChevronDown, 18, ""))
+			v.communityButton.SetChild(box)
+		}
+		v.communityAvatar.bindTo(chat.ParentJID, chat.ParentName, host.communityPool())
+		v.communityButton.SetTooltipText(joinNonEmpty(" · ", i18n.T("Community"), chat.ParentName))
+	}
 	for _, e := range v.header {
 		vis := true
 		switch {
@@ -540,13 +570,14 @@ func (v *ChatView) Open(chat model.Chat) {
 			delete(v.drafts, prev)
 		}
 	}
+	if chat.IsDefaultSub && hasCommunitySection(chat) && chat.Name == chat.ParentName {
+		chat.Name = i18n.T("Announcements")
+	}
 	v.name.SetText(chat.Name)
 	v.isGroup = chat.Kind == model.ChatGroup
-	// The web UI shows no subtitle for direct chats, and for groups a
-	// participant list the backend cannot supply yet (rulings R8/R9), so the
-	// line only shows who is typing (WhatsApp Web behaviour; React gap,
-	// ruling R7) and otherwise the name centers vertically.
+	// Show the parent community between typing updates.
 	v.updateHeader(chat)
+	v.setSubtitle(v.communityName)
 	v.avatar.Update(chat.ID, chat.Name)
 
 	v.input.setChat(chat)
@@ -589,6 +620,9 @@ func (v *ChatView) Close() {
 	v.SetHistoryProgress(0)
 	v.clearHighlight()
 	v.name.SetText("")
+	v.communityName = ""
+	v.communityButton.SetVisible(false)
+	v.setSubtitle("")
 	v.avatar.Update("", "")
 	v.input.setChat(model.Chat{})
 	v.pending = nil // sends of the old account no longer touch the composer
@@ -692,6 +726,9 @@ func (v *ChatView) restoreDraft(text string) { v.input.restore(text) }
 
 func (v *ChatView) setTyping(text string) {
 	setClass(&v.subtitle.Widget, "typing", text != "")
+	if text == "" {
+		text = v.communityName
+	}
 	v.setSubtitle(text)
 	v.updateTypingBubble()
 }

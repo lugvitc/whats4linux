@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,13 +16,8 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-// The Communities sidebar tab (React Communities.tsx CommunityList and
-// ChatScreen.tsx): the communities the account belongs to, searchable;
-// selecting one shows its home (communities_home.go) in the content
-// pane, and the welcome page (communities_welcome.go) while none is
-// selected. Joining community groups is out of scope (React has no such
-// action).
-
+// Communities and their groups share the sidebar. The welcome page
+// occupies the conversation area only when no chat is open.
 const (
 	communitiesTabID = "communities"
 
@@ -48,7 +44,7 @@ const (
 func init() { registerCommunities() }
 
 // registerCommunities registers the tab, its event handlers, the Escape
-// shortcut (community home → welcome) and the screenshot actions (init;
+// shortcut (community home → overview) and the screenshot actions (init;
 // tests call it after isolateExtensions).
 func registerCommunities() {
 	registerSidebarTab(SidebarTabSpec{ID: communitiesTabID, Label: "Communities", Order: 30,
@@ -93,12 +89,24 @@ func communitiesTabOf(h *Host) *communitiesTab {
 	return communityTabs[h]
 }
 
-// communitiesEscape leaves an open community home for the welcome page
-// (React: Escape with no chat open clears the selected community). It
+// communitiesEscape steps back within the community sidebar. It
 // runs after the built-in Escape (full pages, side panel).
 func communitiesEscape(h *Host) bool {
 	t := communitiesTabOf(h)
-	if t == nil || t.home == nil || t.page != communityHomeID {
+	if t == nil || !t.shown {
+		return false
+	}
+	if t.extra != nil {
+		t.closeExtra()
+		return true
+	}
+	if t.home == nil && t.h.sidebar != nil && t.h.sidebar.searchBar.Visible() {
+		t.h.sidebar.search.SetText("")
+		t.h.sidebar.searchBar.SetVisible(false)
+		t.Filter("")
+		return true
+	}
+	if t.home == nil {
 		return false
 	}
 	t.back()
@@ -107,12 +115,14 @@ func communitiesEscape(h *Host) bool {
 
 // communityRow is one list entry.
 type communityRow struct {
-	row    *gtk.ListBoxRow
-	box    *gtk.Box
-	avatar *squareAvatar
-	name   *gtk.Label
-	sub    *gtk.Label
-	c      model.Community
+	row      *gtk.ListBoxRow
+	body     *gtk.Box
+	previews []*communityGroupRow
+	box      *gtk.Box
+	avatar   *squareAvatar
+	name     *gtk.Label
+	sub      *gtk.Label
+	c        model.Community
 }
 
 // communitiesTab is the tab's content (SidebarTab). Main thread only.
@@ -144,8 +154,12 @@ type communitiesTab struct {
 	poolEnd context.CancelFunc
 	timer   glib.SourceHandle
 
-	page string         // our content page on screen ("" none)
-	home *communityHome // the open home, if any
+	overview *gtk.Box
+	create   *gtk.Button
+	extra    *gtk.Box
+	saving   bool
+	page     string
+	home     *communityHome // the open home, if any
 }
 
 // newCommunitiesTab builds the tab (SidebarTabSpec.New).
@@ -194,43 +208,85 @@ func (t *communitiesTab) build() {
 	scroll := gtk.NewScrolledWindow()
 	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	scroll.SetVExpand(true)
-	scroll.SetChild(t.list)
+	feed := gtk.NewBox(gtk.OrientationVertical, 0)
+	t.create = communityShortcut(i18n.T("New community"), iconCommunityPeople, true, func() { t.createForm("") })
+	feed.Append(t.create)
+	feed.Append(t.list)
+	scroll.SetChild(feed)
 	t.stack.AddNamed(scroll, tabStateList)
 
 	t.root = gtk.NewBox(gtk.OrientationVertical, 0)
 	t.root.AddCSSClass("communities-tab")
-	t.root.Append(t.stack)
+	t.overview = gtk.NewBox(gtk.OrientationVertical, 0)
+	header := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	header.AddCSSClass("community-overview-header")
+	title := newRowLabel("community-title")
+	title.SetText(i18n.T("Communities"))
+	title.SetHExpand(true)
+	header.Append(title)
+	add := gtk.NewButton()
+	add.AddCSSClass("header-button")
+	add.SetVAlign(gtk.AlignCenter)
+	add.SetTooltipText(i18n.T("New community"))
+	add.SetChild(newIcon(iconNewCommunity, 24, ""))
+	add.ConnectClicked(func() { t.createForm("") })
+	header.Append(add)
+	t.overview.Append(header)
+	t.overview.Append(t.stack)
+	t.root.Append(t.overview)
+	t.root.AddController(newShortcuts("<Control>f", t.search))
 	t.setState(tabStateLoading)
 }
 
 // Root is the tab's widget.
 func (t *communitiesTab) Root() gtk.Widgetter { return t.root }
 
-// Shown loads the list (React mounts CommunityList on every tab switch)
-// and shows the welcome page in the content pane.
+// Browsing communities changes only the sidebar. Leave the chat, its draft
+// and the info panel in place, including when entered via Group info.
 func (t *communitiesTab) Shown() {
 	t.shown = true
-	t.h.CloseSidePanel("") // the side panel belongs to the chat the welcome page replaces
-	showCommunitiesWelcome(t.h)
+	if s := t.h.sidebar; s != nil {
+		s.header.SetVisible(false)
+		s.searchBar.SetVisible(s.search.Text() != "")
+	}
+	if _, ok := t.h.OpenChat(); !ok {
+		showCommunitiesWelcome(t.h)
+	}
 	t.load()
 }
 
-// Hidden cancels loads and closes this tab's content pages.
+func (t *communitiesTab) search() bool {
+	if t.home != nil || t.extra != nil || t.h.sidebar == nil {
+		return false
+	}
+	s := t.h.sidebar
+	s.searchBar.SetVisible(true)
+	t.Filter(s.search.Text())
+	s.search.GrabFocus()
+	return true
+}
+
 func (t *communitiesTab) Hidden() {
 	t.shown = false
 	t.stopLoad()
 	t.stopTimer()
 	t.stopAvatars()
-	if t.page != "" {
-		t.h.CloseContent(t.page)
+	t.closeExtra()
+	if t.home != nil {
+		t.home.close()
 	}
-	t.page, t.home = "", nil
-	t.highlight("")
+	t.h.CloseContent(communitiesWelcomeID)
+	t.page = ""
+	if s := t.h.sidebar; s != nil {
+		s.header.SetVisible(true)
+	}
 }
 
-// Filter filters the list live.
 func (t *communitiesTab) Filter(term string) {
 	t.query = term
+	searching := t.h.sidebar != nil && t.h.sidebar.searchBar.Visible() && t.shown
+	t.create.SetVisible(!searching)
+	gtk.BaseWidget(t.overview.FirstChild()).SetVisible(!searching)
 	t.render()
 }
 
@@ -318,6 +374,11 @@ func (t *communitiesTab) scheduleReload() {
 // picture stays until its reload finishes) and every row hydrates
 // through a fresh pool.
 func (t *communitiesTab) setCommunities(cs []model.Community) {
+	recent := t.recent()
+	cs = slices.Clone(cs)
+	slices.SortStableFunc(cs, func(a, b model.Community) int {
+		return recent[b.JID].activity().Compare(recent[a.JID].activity())
+	})
 	t.all = cs
 	t.stopAvatars()
 	ctx, end := context.WithCancel(ctxOf(t.h.Context()))
@@ -335,6 +396,7 @@ func (t *communitiesTab) setCommunities(cs []model.Community) {
 			r = newCommunityRow(t.h, c)
 		}
 		r.set(c)
+		t.previewRows(r, recent[c.JID])
 		keep[c.JID] = r
 		t.order = append(t.order, r)
 		t.list.Append(r.row)
@@ -396,15 +458,12 @@ func (t *communitiesTab) highlight(jid string) {
 
 // back closes the home: the welcome page while the tab is shown.
 func (t *communitiesTab) back() {
-	if t.shown {
-		showCommunitiesWelcome(t.h) // closes the home (its OnClose clears the selection)
-		return
+	if t.home != nil {
+		t.home.close()
 	}
-	t.h.CloseContent(communityHomeID)
+	t.refreshActivity()
 }
 
-// groupUpdated reloads the open home when the community or one of its
-// groups changed, and the list when a listed community changed.
 func (t *communitiesTab) groupUpdated(chatID string) {
 	if chatID == "" {
 		return
@@ -424,6 +483,13 @@ func (t *communitiesTab) pictureUpdated(jid string) {
 	}
 	if r := t.rows[jid]; r != nil && t.pool != nil {
 		r.avatar.hydrate(t.pool)
+	}
+	for _, r := range t.order {
+		for _, pr := range r.previews {
+			if pr.g.JID == jid {
+				pr.avatar.hydrate(t.pool)
+			}
+		}
 	}
 	if t.home != nil {
 		t.home.pictureUpdated(jid)
@@ -446,6 +512,10 @@ func (t *communitiesTab) groupCountKnown(jid string, n int) {
 
 // reset forgets the account's communities (logout).
 func (t *communitiesTab) reset() {
+	t.closeExtra()
+	if t.home != nil {
+		t.home.close()
+	}
 	t.stopLoad()
 	t.stopTimer()
 	t.stopAvatars()
@@ -472,7 +542,19 @@ func newCommunityRow(h *Host, c model.Community) *communityRow {
 	r.box.Append(r.avatar.root)
 	r.box.Append(text)
 	r.row = gtk.NewListBoxRow()
-	r.row.SetChild(r.box)
+	col := gtk.NewBox(gtk.OrientationVertical, 0)
+	col.Append(r.box)
+	r.sub.SetVisible(false) // counts are announced by the row and shown in Group info
+	r.body = gtk.NewBox(gtk.OrientationVertical, 0)
+	col.Append(r.body)
+	more := gtk.NewButtonWithLabel(i18n.T("View all"))
+	more.AddCSSClass("community-more")
+	more.SetFocusable(false) // Activating the parent list row already opens this community.
+	more.Child().(*gtk.Label).SetXAlign(0)
+	more.ConnectClicked(func() { communitiesTabOf(h).open(r.c) })
+	col.Append(more)
+	col.AddCSSClass("community-card")
+	r.row.SetChild(col)
 	return r
 }
 

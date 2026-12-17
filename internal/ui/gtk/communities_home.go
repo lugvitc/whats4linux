@@ -14,31 +14,25 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-// The community home content page (React Communities.tsx CommunityHome):
-// a top bar (back, 40 px avatar, name, member count), a hero card (80 px
-// avatar, name, topic), the announcement group ("Only admins can send
-// messages") and the linked groups, split into "Groups you're in" and
-// "Groups you can join". A joined row opens its chat; a row of a group we
-// are not in never opens (we cannot read or send there, and joining is out
-// of scope): it stays focusable so keyboard and screen reader users reach
-// it, is marked disabled for assistive technologies, and activating it
-// says to join the group on the phone.
-
+// The selected community occupies the left sidebar. Its metadata is
+// available separately through Community info in the overflow menu.
 const (
 	communityHomeID = "community-home"
 
-	communityTopAvatar   = 40
 	communityHeroAvatar  = 80
-	communityGroupAvatar = 48
+	communityGroupAvatar = 40
 )
 
 // communityGroupRow is one announcement or group row.
 type communityGroupRow struct {
-	button   *gtk.Button
-	avatar   *squareAvatar
-	g        model.CommunityGroup
-	a11yName string // accessible name and description (GTK has no getter)
-	a11yDesc string
+	button    *gtk.Button
+	summary   *chatRow
+	avatar    *squareAvatar
+	g         model.CommunityGroup
+	last      model.Chat
+	lastMuted bool
+	a11yName  string // accessible name and description (GTK has no getter)
+	a11yDesc  string
 }
 
 // communityHome is one shown home. Main thread only.
@@ -59,18 +53,19 @@ type communityHome struct {
 	closed     bool
 	details    model.CommunityDetails
 
-	root         *gtk.Box
-	back         *gtk.Button
-	topAvatar    *squareAvatar
-	heroAvatar   *squareAvatar
-	topName      *gtk.Label
-	topMembers   *gtk.Label
-	heroName     *gtk.Label
-	heroSub      *gtk.Label
-	status       *gtk.Label  // loading / error
-	retry        *gtk.Button // shown with a load error
-	sections     *gtk.Box
-	annHeader    *gtk.Label
+	root       *gtk.Box
+	back       *gtk.Button
+	hero       *gtk.Box
+	heroScroll *gtk.ScrolledWindow
+	heroAvatar *squareAvatar
+	topName    *gtk.Label
+	topMembers *gtk.Label
+	heroName   *gtk.Label
+	heroSub    *gtk.Label
+	status     *gtk.Label  // loading / error
+	retry      *gtk.Button // shown with a load error
+	sections   *gtk.Box
+
 	grpHeader    *gtk.Label // "Groups" over the empty text; nil otherwise
 	joinedHeader *gtk.Label // "Groups you're in · N"; nil without joined groups
 	openHeader   *gtk.Label // "Groups you can join · N"; nil when all are joined
@@ -79,8 +74,7 @@ type communityHome struct {
 	groups       []*communityGroupRow // joined rows first, then the others
 }
 
-// showCommunityHome shows c's home in the content pane (replacing any
-// content page) and loads its details.
+// showCommunityHome replaces the community list and starts the cached and live loads.
 func showCommunityHome(h *Host, c model.Community) *communityHome {
 	if h == nil || strings.TrimSpace(c.JID) == "" {
 		return nil
@@ -89,13 +83,19 @@ func showCommunityHome(h *Host, c model.Community) *communityHome {
 	home := &communityHome{h: h, t: communitiesTabOf(h), c: c, ctx: ctx, cancel: cancel}
 	home.pool = newAvatarPool(h.Context(), ctx)
 	home.build()
-	h.ShowContent(ContentPage{ID: communityHomeID, Body: home.root, OnClose: home.close})
 	if t := home.t; t != nil {
-		// After ShowContent: closing the previous home cleared the highlight.
+		t.closeExtra()
+		if t.home != nil {
+			t.home.close()
+		}
+		t.overview.SetVisible(false)
+		t.h.sidebar.searchBar.SetVisible(false)
+		t.root.Append(home.root)
 		t.page, t.home = communityHomeID, home
 		t.highlight(c.JID)
+	} else {
+		h.ShowContent(ContentPage{ID: communityHomeID, Body: home.root, OnClose: home.close})
 	}
-	home.topAvatar.hydrate(home.pool)
 	home.heroAvatar.hydrate(home.pool)
 	home.load(false)
 	return home
@@ -110,7 +110,6 @@ func (p *communityHome) build() {
 	p.back.SetChild(newIcon(iconGoBack, backIconSize, ""))
 	p.back.ConnectClicked(p.goBack)
 
-	p.topAvatar = newSquareAvatar(p.h, p.c.JID, name, communityTopAvatar)
 	p.topName = gtk.NewLabel(name)
 	p.topName.AddCSSClass("community-top-name")
 	p.topName.SetXAlign(0)
@@ -123,13 +122,12 @@ func (p *communityHome) build() {
 	titles.SetHExpand(true)
 	titles.SetVAlign(gtk.AlignCenter)
 	titles.Append(p.topName)
-	titles.Append(p.topMembers)
 
 	top := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	top.AddCSSClass("community-topbar")
 	top.Append(p.back)
-	top.Append(p.topAvatar.root)
 	top.Append(titles)
+	top.Append(p.moreMenu())
 
 	p.heroAvatar = newSquareAvatar(p.h, p.c.JID, name, communityHeroAvatar)
 	p.heroName = gtk.NewLabel(name)
@@ -148,7 +146,9 @@ func (p *communityHome) build() {
 	hero.AddCSSClass("community-hero")
 	hero.Append(p.heroAvatar.root)
 	hero.Append(p.heroName)
+	hero.Append(p.topMembers)
 	hero.Append(p.heroSub)
+	p.hero = hero
 
 	p.status = gtk.NewLabel(i18n.T("Loading groups…"))
 	p.status.AddCSSClass("community-status")
@@ -161,7 +161,7 @@ func (p *communityHome) build() {
 	singleTabStop(p.sections) // one Tab stop for the group rows, arrows move between them (a11y_tabstop.go)
 
 	page := gtk.NewBox(gtk.OrientationVertical, 0)
-	page.Append(hero)
+
 	page.Append(p.status)
 	page.Append(p.retry)
 	page.Append(p.sections)
@@ -320,12 +320,11 @@ func (p *communityHome) fill(d model.CommunityDetails) {
 		p.sections.Remove(c)
 	}
 	p.ann, p.groups = nil, nil
-	p.annHeader, p.emptyText = nil, nil
+	p.emptyText = nil
 
 	if d.Announcement != nil {
 		sec := communitySection()
-		p.annHeader = communitySectionHeader(i18n.T("Announcements"))
-		sec.Append(p.annHeader)
+
 		p.ann = p.newGroupRow(*d.Announcement, true)
 		sec.Append(p.ann.button)
 		p.sections.Append(sec)
@@ -348,11 +347,11 @@ func (p *communityHome) fill(d model.CommunityDetails) {
 		p.sections.Append(sec)
 	}
 	joined, open := splitCommunityGroups(d.Groups)
-	if len(joined) > 0 {
-		p.joinedHeader = p.appendGroups(communityJoinedHeader(len(joined)), joined)
+	if len(joined) > 0 || (d.Announcement != nil && d.Announcement.IsJoined) || (d.Announcement == nil && len(d.Groups) == 0) {
+		p.joinedHeader = p.appendGroups(i18n.T("Groups you're in"), joined, true)
 	}
 	if len(open) > 0 {
-		p.openHeader = p.appendGroups(communityJoinableHeader(len(open)), open)
+		p.openHeader = p.appendGroups(i18n.T("Groups you can join"), open, false)
 	}
 	p.sections.SetVisible(true)
 
@@ -378,11 +377,14 @@ func (p *communityHome) focusedRow() string {
 
 // appendGroups adds a section headed title with a row per group of gs
 // and returns its header.
-func (p *communityHome) appendGroups(title string, gs []model.CommunityGroup) *gtk.Label {
+func (p *communityHome) appendGroups(title string, gs []model.CommunityGroup, joined bool) *gtk.Label {
 	sec := communitySection()
 	sec.AddCSSClass("community-groups")
 	header := communitySectionHeader(title)
 	sec.Append(header)
+	if joined && p.t != nil {
+		sec.Append(communityShortcut(i18n.T("Add group"), iconCallPerson, false, p.addGroups))
+	}
 	for _, g := range gs {
 		r := p.newGroupRow(g, false)
 		p.groups = append(p.groups, r)
@@ -417,63 +419,56 @@ func communitySectionHeader(text string) *gtk.Label {
 	return l
 }
 
-// newGroupRow builds an announcement (rounded-square avatar, "Only
-// admins can send messages") or group row (round avatar, "Joined group");
-// the row of a group we are not in says "Not joined", is disabled for
-// assistive technologies (still focusable) and only explains on
-// activation.
+// Detail and preview rows share the chat summary and avatar treatment.
 func (p *communityHome) newGroupRow(g model.CommunityGroup, announcement bool) *communityGroupRow {
-	r := &communityGroupRow{g: g}
+	g.IsAnnouncement = announcement
+	return newCommunityGroupRow(p.h, g, true, func() { p.openGroup(g) })
+}
+
+func newCommunityGroupRow(h *Host, g model.CommunityGroup, detail bool, open func()) *communityGroupRow {
+	r := &communityGroupRow{g: g, summary: newChatSummary()}
+	announcement := g.IsAnnouncement
 	title := communityGroupTitle(g)
-	sub := communityGroupSubtitle(g, announcement)
 	if announcement {
-		r.avatar = newShapedAvatar(p.h, g.JID, title, communityGroupAvatar, squareRadius(communityGroupAvatar),
-			iconCommunityAnnouncement, 22)
+		r.avatar = newShapedAvatar(h, g.JID, title, 48, 10, iconCommunityAnnouncement, 22)
 	} else {
-		r.avatar = newRoundGroupAvatar(p.h, g.JID, title, communityGroupAvatar)
+		r.avatar = newRoundGroupAvatar(h, g.JID, title, communityGroupAvatar)
 	}
-	name := newRowLabel("chat-name")
-	name.SetText(title)
-	subtitle := newRowLabel("chat-preview")
-	subtitle.SetText(sub)
-	text := gtk.NewBox(gtk.OrientationVertical, 2)
-	text.SetHExpand(true)
-	text.SetVAlign(gtk.AlignCenter)
-	text.Append(name)
-	text.Append(subtitle)
-	box := gtk.NewBox(gtk.OrientationHorizontal, 16)
-	box.Append(r.avatar.root)
-	box.Append(text)
+	r.summary.root.Prepend(r.avatar.root)
 	r.button = gtk.NewButton()
 	r.button.AddCSSClass("community-group-row")
-	r.button.SetChild(box)
+	if announcement {
+		r.button.AddCSSClass("announcement")
+	}
+	r.button.SetChild(r.summary.root)
+	r.summary.root.RemoveCSSClass("chat-row")
+	r.update(h, detail)
 	r.a11yName, r.a11yDesc = communityGroupA11y(g, announcement)
 	r.button.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel, gtk.AccessiblePropertyDescription},
 		[]coreglib.Value{*coreglib.NewValue(r.a11yName), *coreglib.NewValue(r.a11yDesc)})
 	if !g.IsJoined {
 		r.button.AddCSSClass("not-joined")
+		r.button.SetTooltipText(i18n.T(communityJoinToast))
 		r.button.UpdateState([]gtk.AccessibleState{gtk.AccessibleStateDisabled}, []coreglib.Value{*coreglib.NewValue(true)})
 	}
-	if announcement {
-		g.IsAnnouncement = true
-	}
-	r.button.ConnectClicked(func() { p.openGroup(g) })
+	r.button.ConnectClicked(open)
 	return r
 }
 
 // communityJoinToast is said when a group we are not in is activated.
 const communityJoinToast = "Join this group in WhatsApp on your phone"
 
-// openGroup opens g's chat (it may not be in the chat list yet; the
-// sidebar switches to Chats, closing this home). Escape from that chat
-// returns to this community's home on the Communities tab. A group we are
-// not in is never opened: a toast says to join it on the phone.
+// Keep unjoined chats out of the timeline, even on keyboard activation.
 func (p *communityHome) openGroup(g model.CommunityGroup) {
 	if strings.TrimSpace(g.JID) == "" {
 		return
 	}
 	if !g.IsJoined {
 		p.h.Toast(i18n.T(communityJoinToast))
+		return
+	}
+	if p.t != nil {
+		p.t.selectGroup(p.c, g)
 		return
 	}
 	h, c := p.h, p.c
@@ -492,7 +487,7 @@ func returnToCommunity(h *Host, c model.Community) bool {
 	return true
 }
 
-// goBack returns to the welcome page (React onBack).
+// goBack restores the community list without closing the open conversation.
 func (p *communityHome) goBack() {
 	if p.t != nil && p.t.home == p {
 		p.t.back()
@@ -518,7 +513,7 @@ func (p *communityHome) concerns(chatID string) bool {
 // pictureUpdated reloads the avatars showing jid.
 func (p *communityHome) pictureUpdated(jid string) {
 	if jid == p.c.JID {
-		p.topAvatar.hydrate(p.pool)
+
 		p.heroAvatar.hydrate(p.pool)
 	}
 	for _, r := range p.groupRows() {
@@ -538,6 +533,12 @@ func (p *communityHome) close() {
 	p.cancel()
 	if t := p.t; t != nil && t.home == p {
 		t.home = nil
+		t.root.Remove(p.root)
+		t.overview.SetVisible(true)
+		if t.shown && t.h.sidebar != nil {
+			t.h.sidebar.searchBar.SetVisible(t.query != "")
+			t.Filter(t.query)
+		}
 		if t.page == communityHomeID {
 			t.page = ""
 		}

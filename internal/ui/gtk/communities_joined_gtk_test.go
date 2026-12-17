@@ -36,8 +36,8 @@ func TestCommunityHomeJoinedSections(t *testing.T) {
 	runUISteps(t, newM5(t), Options{}, steps(
 		stepOpenM5Home(&home),
 		uiStep{"sections", func(u *ui) bool {
-			expectLabels("home", home.root, "Groups you're in · 3", "Groups you can join · 2",
-				"Green Valley · Parents", fake.M5UnjoinedNames[0], fake.M5UnjoinedNames[1], "Not joined", "Joined group")
+			expectLabels("home", home.root, "Groups you're in", "Groups you can join",
+				"Green Valley · Parents", fake.M5UnjoinedNames[0], fake.M5UnjoinedNames[1], "Request to join")
 			if hasLabel(home.root, "Groups · 5") || home.joinedHeader == nil || home.openHeader == nil {
 				failf("headers")
 			}
@@ -84,7 +84,7 @@ func TestUnjoinedRowNotOpenable(t *testing.T) {
 		}},
 		uiStep{"loaded", func(u *ui) bool { return home.loaded }},
 		uiStep{"click unjoined", func(u *ui) bool {
-			expectLabels("home", home.root, "Groups you can join · 1", "Not joined")
+			expectLabels("home", home.root, "Groups you can join", "Request to join")
 			if hasLabel(home.root, "Groups you're in · 0") || home.joinedHeader != nil {
 				failf("empty joined section shown")
 			}
@@ -113,7 +113,7 @@ func TestUnjoinedRowNotOpenable(t *testing.T) {
 			if chat, ok := u.c.Host().OpenChat(); ok {
 				failf("unjoined group opened: %q", chat.ID)
 			}
-			if contentPage(u) != communityHomeID || home.closed {
+			if commTab(u).home != home || home.closed {
 				failf("home left: %q", contentPage(u))
 			}
 			return true

@@ -27,7 +27,7 @@ func (b *Backend) ListCommunities(ctx context.Context) ([]model.Community, error
 	}
 	out := make([]model.Community, len(list))
 	for i, c := range list {
-		out[i] = model.Community{JID: c.JID, Name: c.Name, GroupCount: c.GroupCount}
+		out[i] = model.Community{JID: c.JID, Name: c.Name, GroupCount: c.GroupCount, AnnouncementJID: c.AnnouncementJID}
 	}
 	return out, nil
 }

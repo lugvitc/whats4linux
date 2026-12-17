@@ -159,7 +159,11 @@ func openChatInfo(h *Host, chat model.Chat) *chatInfoPanel {
 	p := &chatInfoPanel{h: h, chat: chat, kind: kind, ctx: ctx, cancel: cancel}
 	p.avatars = limitedAvatarContext(h.c, ctx)
 	p.build()
-	h.OpenSidePanel(SidePanel{ID: chatInfoPanelID, Title: infoTitle(kind), Body: p.nav.stack, OnClose: p.close})
+	panel := SidePanel{ID: chatInfoPanelID, Title: infoTitle(kind), Body: p.nav.stack, OnClose: p.close}
+	if hasCommunitySection(chat) && h.Window() != nil {
+		panel.Width = min(560, max(sidePanelWidth, h.Window().Width()*30/100))
+	}
+	h.OpenSidePanel(panel)
 	hubOf(h).panel = p
 	p.load(false)
 	return p
@@ -539,9 +543,14 @@ func newProfileSection(p *chatInfoPanel) *profileSection {
 	s.name.SetSelectable(true)
 	s.sub = gtk.NewLabel("")
 	s.sub.AddCSSClass("info-subtitle")
+	s.sub.SetWrap(true)
+	s.sub.SetJustify(gtk.JustifyCenter)
 	s.sub.SetSelectable(true)
 	s.root = gtk.NewBox(gtk.OrientationVertical, 4)
 	s.root.AddCSSClass("info-profile")
+	if hasCommunitySection(p.chat) {
+		s.root.AddCSSClass("linked-profile")
+	}
 	s.root.Append(s.avatar.Root)
 	s.root.Append(s.name)
 	s.root.Append(s.sub)
@@ -562,6 +571,9 @@ func (s *profileSection) Refresh() {
 			n = len(p.group.Members)
 		}
 		sub = view.ParticipantsLabel(n)
+		if name := p.chat.ParentName; name != "" {
+			sub = i18n.Tf("Group in %s", name) + " · " + communityMembersLabel(n)
+		}
 	case p.kind == infoContact:
 		ci := model.ContactInfo{}
 		if p.contact != nil {

@@ -87,7 +87,7 @@ func TestCommunitySectionOnlyForSubgroups(t *testing.T) {
 		}}, 3),
 		uiStep{"section", func(u *ui) bool {
 			s := communitySectionOf(u)
-			expectLabels("section", s.root, d.Name, "Community · View groups")
+			expectLabels("section", s.root, d.Name, "Community · 5 groups")
 			if s.note.Visible() {
 				failf("announcement note in a plain sub-group")
 			}
@@ -95,7 +95,7 @@ func TestCommunitySectionOnlyForSubgroups(t *testing.T) {
 				failf("a11y name %q", s.a11yName)
 			}
 			ids := panelOf(u).ids
-			if i, j := slices.Index(ids, infoSecCommunity), slices.Index(ids, infoSecAbout); i < 0 || i <= j {
+			if i, j := slices.Index(ids, infoSecCommunity), slices.Index(ids, infoSecAbout); i < 0 || i >= j {
 				failf("section order %v", ids)
 			}
 			return true
@@ -124,12 +124,12 @@ func TestCommunitySectionOpensHome(t *testing.T) {
 		}},
 		uiStep{"home", func(u *ui) bool {
 			t := commTab(u)
-			if contentPage(u) != communityHomeID || t.home == nil || t.home.c.JID != fake.M5CommunityID ||
+			if contentPage(u) != "" || u.chatView.ChatID() != sub || t.home == nil || t.home.c.JID != fake.M5CommunityID ||
 				u.sidebar.CurrentTab() != communitiesTabID {
 				failf("home not shown: page %q tab %q", contentPage(u), u.sidebar.CurrentTab())
 			}
-			if u.c.Host().SidePanelID() == chatInfoPanelID {
-				failf("info panel left open")
+			if u.c.Host().SidePanelID() != chatInfoPanelID {
+				failf("community unexpectedly closed group info")
 			}
 			return true
 		}},
@@ -182,8 +182,8 @@ func TestCommunitySectionNameLookup(t *testing.T) {
 		stepInfo(d.Groups[0].JID),
 		uiStep{"lookup pending", func(u *ui) bool {
 			first = communitySectionOf(u)
-			if first == nil || first.name.Text() != "Community" || first.a11yName != "View groups of Community" {
-				failf("placeholder name")
+			if first == nil || first.name.Text() != d.Name || first.a11yName != "View groups of "+d.Name {
+				failf("expected cached parent while looking up group count")
 			}
 			// Closing the panel cancels the lookup; its answer is dropped.
 			u.c.Host().CloseSidePanel(chatInfoPanelID)
@@ -199,7 +199,7 @@ func TestCommunitySectionNameLookup(t *testing.T) {
 		stepSettle("lookup failed", 200*time.Millisecond),
 		uiStep{"name kept", func(u *ui) bool {
 			s := communitySectionOf(u)
-			if s == nil || s == first || s.name.Text() != "Community" {
+			if s == nil || s == first || s.name.Text() != d.Name {
 				failf("failed lookup changed the name")
 			}
 			return true

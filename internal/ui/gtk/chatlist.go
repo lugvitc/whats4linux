@@ -179,6 +179,9 @@ func (l *chatList) apply(ev model.Event) bool {
 		if c.ID == "" {
 			return false
 		}
+		if old, ok := l.byID[c.ID]; ok && c.ParentJID == old.ParentJID && c.ParentName == "" {
+			c.ParentName = old.ParentName
+		}
 		if !view.ListedChat(c) {
 			return l.drop(c.ID) // a stray row of a channel or status chat goes
 		}

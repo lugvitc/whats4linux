@@ -12,7 +12,8 @@ type Community struct {
 	// its announcement group (WhatsApp's own count), the same groups the
 	// community home lists (CommunityDetails.Groups, joined and joinable)
 	// once they are known; until then the groups known locally.
-	GroupCount int
+	GroupCount      int
+	AnnouncementJID string // default subgroup, even before its first message
 }
 
 // CommunityGroup is a group linked to a community. IsJoined: we are a
@@ -54,4 +55,11 @@ type CommunityCache interface {
 // main thread.
 type ChannelLister interface {
 	ListChannels(ctx context.Context) ([]Chat, error)
+}
+
+// CommunityManager changes community membership only after an explicit user action.
+type CommunityManager interface {
+	CreateCommunity(ctx context.Context, name string) (Community, error)
+	CreateCommunityGroup(ctx context.Context, parent, name string) error
+	LinkCommunityGroup(ctx context.Context, parent, group string) error
 }

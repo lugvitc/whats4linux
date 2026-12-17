@@ -81,6 +81,7 @@ type Chat struct {
 	Pinned       bool
 	Muted        bool
 	Archived     bool
+	ParentName   string    // resolved from local community metadata
 	ParentJID    string    // community parent of a sub-group; "" otherwise
 	IsParent     bool      // community parent group
 	IsDefaultSub bool      // the community's announcement sub-group

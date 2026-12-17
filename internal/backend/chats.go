@@ -152,9 +152,18 @@ func (b *Backend) ListChats(ctx context.Context) ([]model.Chat, error) {
 		return nil, err
 	}
 	names := map[string]string{}
+	// Parents usually have no messages and are omitted from the list.
+	// Resolve names from this same snapshot, including for archived groups.
+	parents := make(map[string]string)
+	for _, c := range all {
+		if c.IsParent {
+			parents[c.ID] = c.Name
+		}
+	}
 	out := make([]model.Chat, 0, len(all))
 	for _, c := range all {
 		if listed(c) {
+			c.ParentName = parents[c.ParentJID]
 			out = append(out, b.resolveChat(c, names))
 		}
 	}
@@ -175,6 +184,11 @@ func (b *Backend) Chat(ctx context.Context, chatID string) (model.Chat, error) {
 	c, err := b.st().Chat(chatID)
 	if err != nil {
 		return model.Chat{}, err
+	}
+	if c.ParentJID != "" {
+		if parent, err := b.st().Chat(c.ParentJID); err == nil {
+			c.ParentName = parent.Name
+		}
 	}
 	return b.resolveChat(c, map[string]string{}), nil
 }

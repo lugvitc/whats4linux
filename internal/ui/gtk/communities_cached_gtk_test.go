@@ -79,7 +79,7 @@ func TestHomeCachedThenLive(t *testing.T) {
 		stepOpenProbeHome(&home),
 		uiStep{"cached shown", func(u *ui) bool { return home.loaded }},
 		uiStep{"cached", func(u *ui) bool {
-			expectLabels("cached", home.root, "Club", "Cached group", "Groups you're in · 1")
+			expectLabels("cached", home.root, "Club", "Cached group", "Groups you're in")
 			if !home.loading || hasLabel(home.root, "Loading groups…") || home.status.Visible() || !home.sections.Visible() {
 				failf("cached state: loading %v status %v", home.loading, home.status.Visible())
 			}
@@ -88,7 +88,8 @@ func TestHomeCachedThenLive(t *testing.T) {
 		}},
 		uiStep{"live", func(u *ui) bool { return !home.loading }},
 		uiStep{"live shown", func(u *ui) bool {
-			expectLabels("live", home.root, "Live group", "Live topic", "9 members", "Groups you can join · 1")
+			expectLabels("live", home.root, "Live group", "Groups you can join")
+			expectLabels("info", home.hero, "Live topic", "9 members")
 			if hasLabel(home.root, "Cached group") || home.status.Visible() {
 				failf("cached details left")
 			}

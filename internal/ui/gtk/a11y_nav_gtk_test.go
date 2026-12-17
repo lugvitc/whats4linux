@@ -547,7 +547,7 @@ func TestChannelsStatusCommunitiesATSPISelect(t *testing.T) {
 			}
 			return ok
 		}},
-		uiStep{"community home", func(u *ui) bool { return contentPage(u) == communityHomeID }},
+		uiStep{"community home", func(u *ui) bool { return commTab(u).home != nil && commTab(u).home.root.Visible() }},
 	)...)
 }
 

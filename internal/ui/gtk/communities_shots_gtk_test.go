@@ -50,7 +50,7 @@ func TestCommunitiesShots(t *testing.T) {
 							failf("welcome not shown")
 						}
 					case "m5-community-home":
-						if contentPage(u) != communityHomeID || commTab(u).home.c.JID != fake.M5CommunityID {
+						if commTab(u).home == nil || !commTab(u).home.root.Visible() || commTab(u).home.c.JID != fake.M5CommunityID {
 							failf("home not shown")
 						}
 					case "m5-channels":

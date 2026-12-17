@@ -16,7 +16,7 @@ import (
 )
 
 // openCommunityGroup opens the community home and then its first group
-// (the sidebar switches to Chats); it returns that group's JID via *jid.
+// then switches to Chats; it returns that group's JID via *jid.
 func openCommunityGroupSteps(home **communityHome, jid *string) []uiStep {
 	return steps(
 		stepTab(communitiesTabID),
@@ -35,9 +35,10 @@ func openCommunityGroupSteps(home **communityHome, jid *string) []uiStep {
 			*jid = (*home).groups[0].g.JID
 			(*home).groups[0].button.Emit("clicked")
 			chat, ok := u.c.Host().OpenChat()
-			if !ok || chat.ID != *jid || u.sidebar.CurrentTab() != tabChats {
+			if !ok || chat.ID != *jid || u.sidebar.CurrentTab() != communitiesTabID {
 				failf("group not opened: %q tab %q", chat.ID, u.sidebar.CurrentTab())
 			}
+			u.sidebar.ShowTab(tabChats)
 			return true
 		}},
 	)
@@ -65,7 +66,7 @@ func TestChatBackToCommunityHome(t *testing.T) {
 				failf("escape not handled")
 			}
 			tab := commTab(u)
-			if u.sidebar.CurrentTab() != communitiesTabID || contentPage(u) != communityHomeID || tab.selected != fake.M5CommunityID {
+			if u.sidebar.CurrentTab() != communitiesTabID || tab.home == nil || contentPage(u) != "" || tab.selected != fake.M5CommunityID {
 				failf("not back on the home: tab %q page %q selected %q", u.sidebar.CurrentTab(), contentPage(u), tab.selected)
 			}
 			home = tab.home
@@ -73,7 +74,7 @@ func TestChatBackToCommunityHome(t *testing.T) {
 		}},
 		// Escape on the home is the community's own (back to the welcome).
 		uiStep{"home escape", func(u *ui) bool {
-			if !pressShortcut(u.window, "Escape") || contentPage(u) != communitiesWelcomeID {
+			if !pressShortcut(u.window, "Escape") || commTab(u).home != nil || u.chatView.ChatID() != group {
 				failf("home escape: page %q", contentPage(u))
 			}
 			if pressShortcut(u.window, "Escape") {

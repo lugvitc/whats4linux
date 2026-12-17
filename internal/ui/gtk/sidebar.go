@@ -51,8 +51,9 @@ const (
 // Rows live in a gtk.ListView over a gtk.StringList of chat IDs; the chat
 // data stays in Go (chatList) and rows rebind when it changes. Main-thread only.
 type Sidebar struct {
-	Root     gtk.Widgetter
-	OnSelect func(chat model.Chat)
+	Root            gtk.Widgetter
+	OnSelect        func(chat model.Chat)
+	communityPhotos *avatarPool
 
 	c              *Context
 	*sidebarPage   // active page, also used for keyboard navigation and menus
@@ -592,6 +593,9 @@ func (s *Sidebar) Reset() {
 func (s *Sidebar) refresh() {
 	s.list.expireMutes(s.now()) // their rows rebind below
 	s.armMuteTimer()
+	if t := communitiesTabOf(s.c.host()); t != nil {
+		t.refreshActivity()
+	}
 	s.updateArchived()
 	s.updateFilters()
 	// Apply arrivals to the retained inbox as they happen. An archive search
@@ -702,6 +706,9 @@ func (s *Sidebar) RefreshAvatar(jid string) {
 		return
 	}
 	s.eachRow(func(_ *sidebarPage, r *chatRow) {
+		if r.pair != nil && r.pair.root.Visible() {
+			r.pair.reload(jid)
+		}
 		if r.avatarID == jid {
 			r.avatar.Reload()
 		}

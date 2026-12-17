@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -20,7 +21,8 @@ type CommunitySummary struct {
 	// (communityCounts, joined and joinable groups, as the home shows),
 	// else the stored rows (the groups we are in; a community whose home
 	// was not opened this session shows only those, a known limitation).
-	GroupCount int
+	GroupCount      int
+	AnnouncementJID string // default subgroup, even before its first message
 }
 
 // CommunityGroup is a group linked to a community.
@@ -52,8 +54,11 @@ const (
 // wins over the stored rows. Announcement groups are never counted.
 func summarizeCommunities(chats []model.Chat, live map[string]int) []CommunitySummary {
 	count := map[string]int{}
+	announcements := map[string]string{}
 	for _, c := range chats {
-		if c.ParentJID != "" && !c.IsDefaultSub {
+		if c.IsDefaultSub {
+			announcements[c.ParentJID] = c.ID
+		} else if c.ParentJID != "" {
 			count[c.ParentJID]++
 		}
 	}
@@ -69,7 +74,7 @@ func summarizeCommunities(chats []model.Chat, live map[string]int) []CommunitySu
 		if name == "" {
 			name = defaultCommunityName
 		}
-		out = append(out, CommunitySummary{JID: c.ID, Name: name, GroupCount: count[c.ID]})
+		out = append(out, CommunitySummary{JID: c.ID, Name: name, GroupCount: count[c.ID], AnnouncementJID: announcements[c.ID]})
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	return out
@@ -113,9 +118,18 @@ func (b *Backend) Communities(ctx context.Context) ([]CommunitySummary, error) {
 			b.refreshCommunityCount(s, id)
 		}
 	}
+	// Leaving keeps local chat history. Only an explicit membership change
+	// should hide a parent, since a joined-groups response can be incomplete.
+	joined := joinedOf(s)
+	visible := func(list []CommunitySummary) []CommunitySummary {
+		return slices.DeleteFunc(list, func(c CommunitySummary) bool {
+			member, known := joined.recorded(c.JID)
+			return known && !member
+		})
+	}
 	list := summarizeCommunities(chats, counts.snapshot())
 	if len(list) > 0 {
-		return list, nil
+		return visible(list), nil
 	}
 	if _, err := b.loggedIn(); err != nil {
 		return list, nil //nolint:nilerr // offline: what is stored
@@ -126,7 +140,7 @@ func (b *Backend) Communities(ctx context.Context) ([]CommunitySummary, error) {
 	if chats, err = b.st().Chats(); err != nil {
 		return nil, err
 	}
-	return summarizeCommunities(chats, counts.snapshot()), nil
+	return visible(summarizeCommunities(chats, counts.snapshot())), nil
 }
 
 // CommunityDetails returns a community's info and linked groups, live from

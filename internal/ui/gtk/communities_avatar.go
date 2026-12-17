@@ -21,7 +21,7 @@ var (
 	// CommunityPeopleIcon / CommunitiesEmptyIcon.
 	iconCommunityPeople = iconDef{24, "M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"}
 	// The announcement group's glyph.
-	iconCommunityAnnouncement = iconDef{24, "M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"}
+	iconCommunityAnnouncement = iconDef{24, "M3 9h4v6H3a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2zm5 0 6-4v14l-6-4zM4 15h3l1 5H5zM17 11h5v2h-5zM16 6l4-3 1 2-4 3zm1 10 4 3-1 2-4-3z"}
 )
 
 // squareRadius is the corner radius of a size px community avatar
@@ -45,6 +45,8 @@ func squareGlyphSize(size int) int {
 		return 36
 	case size >= 48:
 		return 24
+	case size <= 30:
+		return 16
 	default:
 		return 20
 	}
@@ -78,7 +80,7 @@ func newSquareAvatar(h *Host, jid, name string, size int) *squareAvatar {
 // newRoundGroupAvatar is a round size px group avatar (React community
 // home group rows: w-12 rounded-full, 26 px glyph).
 func newRoundGroupAvatar(h *Host, jid, name string, size int) *squareAvatar {
-	return newShapedAvatar(h, jid, name, size, float64(size)/2, iconCommunityPeople, size*26/48)
+	return newShapedAvatar(h, jid, name, size, float64(size)/2, iconCommunityPeople, size/2)
 }
 
 func newShapedAvatar(h *Host, jid, name string, size int, radius float64, glyph iconDef, glyphSize int) *squareAvatar {
@@ -125,15 +127,26 @@ func newShapedAvatar(h *Host, jid, name string, size int, radius float64, glyph 
 func (a *squareAvatar) draw(da *gtk.DrawingArea, cr *cairo.Context, w, h int, glyph float64) {
 	dark := a.c != nil && a.c.Dark != nil && a.c.Dark()
 	r, g, b := hexRGB(view.AvatarColor(a.jid, dark))
-	cr.SetSourceRGB(r, g, b)
+	color := da.Color()
+	fg := [4]float64{float64(color.Red()), float64(color.Green()), float64(color.Blue()), float64(color.Alpha())}
+	if dark {
+		// Use a tinted surface with a high-contrast glyph, including on
+		// recycled rows that have no contact photo.
+		fg = [4]float64{r, g, b, 1}
+		if a.glyph == iconCommunityAnnouncement {
+			fg = [4]float64{.31, .76, .92, 1}
+		}
+		cr.SetSourceRGB(.035+.17*fg[0], .045+.19*fg[1], .05+.21*fg[2])
+	} else {
+		cr.SetSourceRGB(r, g, b)
+	}
 	roundedRect(cr, 0, 0, float64(w), float64(h), a.radius)
 	cr.Fill()
-	fg := da.Color()
+
 	side := min(glyph, float64(min(w, h)))
 	cr.Save()
 	cr.Translate((float64(w)-side)/2, (float64(h)-side)/2)
-	paintIcon(cr, a.ops, a.glyph.viewBox, int(side), int(side),
-		[4]float64{float64(fg.Red()), float64(fg.Green()), float64(fg.Blue()), float64(fg.Alpha())})
+	paintIcon(cr, a.ops, a.glyph.viewBox, int(side), int(side), fg)
 	cr.Restore()
 }
 

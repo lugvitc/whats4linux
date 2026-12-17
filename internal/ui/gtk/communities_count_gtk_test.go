@@ -37,7 +37,7 @@ func TestCommunityRowCountFollowsHome(t *testing.T) {
 		uiStep{"live", func(u *ui) bool { return !home.loading }},
 		uiStep{"live count", func(u *ui) bool {
 			tab := commTab(u)
-			expectLabels("home", home.root, "Groups you're in · 1", "Groups you can join · 1")
+			expectLabels("home", home.root, "Groups you're in", "Groups you can join")
 			if got := tab.order[0].sub.Text(); got != "2 groups" || tab.order[0].c.GroupCount != 2 {
 				failf("row after live details: %q", got)
 			}

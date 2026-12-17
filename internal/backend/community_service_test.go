@@ -23,7 +23,7 @@ func TestListCommunities(t *testing.T) {
 	b.storeGroup("s2@g.us", "", jid("p1@g.us"), false, true)
 	list, err := b.ListCommunities(ctx)
 	// The announcement group (s2) is not counted, as in WhatsApp.
-	want := []model.Community{{JID: "p1@g.us", Name: "alpha", GroupCount: 1}, {JID: "p2@g.us", Name: "Zeta 🌍"}}
+	want := []model.Community{{JID: "p1@g.us", Name: "alpha", GroupCount: 1, AnnouncementJID: "s2@g.us"}, {JID: "p2@g.us", Name: "Zeta 🌍"}}
 	if err != nil || len(list) != 2 || list[0] != want[0] || list[1] != want[1] {
 		t.Fatalf("list %+v %v", list, err)
 	}

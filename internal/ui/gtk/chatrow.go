@@ -30,6 +30,12 @@ const (
 // time green.
 type chatRow struct {
 	root                 *gtk.Box
+	text                 *gtk.Box
+	top                  *gtk.Box
+	parentLine           *gtk.Box
+	parent               *gtk.Label
+	pair                 *communityPair
+	host                 *Host
 	avatar               *Avatar
 	name                 *gtk.Label
 	time                 *gtk.Label
@@ -53,12 +59,20 @@ type chatRow struct {
 }
 
 func newChatRow(c *Context) *chatRow {
-	r := &chatRow{}
+	r := newChatSummary()
+	r.host = c.host()
 	r.avatar = NewAvatar(c, "", "", rowAvatarSize)
 	av := gtk.BaseWidget(r.avatar.Root)
 	av.SetVAlign(gtk.AlignCenter)
 	av.SetVisible(false) // shown on first bind
 
+	r.root.Prepend(r.avatar.Root)
+	return r
+}
+
+// Shared by the inbox and community lists. The caller provides the avatar.
+func newChatSummary() *chatRow {
+	r := &chatRow{}
 	r.name = newRowLabel("chat-name")
 	r.name.SetHExpand(true)
 	r.name.SetVAlign(gtk.AlignBaseline)
@@ -71,7 +85,7 @@ func newChatRow(c *Context) *chatRow {
 	top := gtk.NewBox(gtk.OrientationHorizontal, 4)
 	top.AddCSSClass("chat-row-top")
 	top.Append(r.name)
-	top.Append(r.muted)
+	r.top = top
 	top.Append(r.time)
 
 	r.preview = newRowLabel("chat-preview")
@@ -111,6 +125,7 @@ func newChatRow(c *Context) *chatRow {
 	line.Append(r.preview)
 	bottom.Append(line)
 	bottom.Append(r.archTag)
+	bottom.Append(r.muted)
 	bottom.Append(r.pin)
 	bottom.Append(r.badge)
 	bottom.Append(r.dot)
@@ -124,7 +139,7 @@ func newChatRow(c *Context) *chatRow {
 
 	r.root = gtk.NewBox(gtk.OrientationHorizontal, 16)
 	r.root.AddCSSClass("chat-row")
-	r.root.Append(r.avatar.Root)
+	r.text = text
 	r.root.Append(text)
 	return r
 }
@@ -147,13 +162,29 @@ func (r *chatRow) bind(chat model.Chat, selected, archivedTag bool, now time.Tim
 
 func (r *chatRow) bindWithActivity(chat model.Chat, selected, archivedTag bool, now time.Time, activity string) {
 	r.id = chat.ID
-	if r.avatarID != chat.ID {
-		r.avatarID, r.avatarName = chat.ID, chat.Name
-		r.avatar.Update(chat.ID, chat.Name)
-		gtk.BaseWidget(r.avatar.Root).SetVisible(true)
-	} else if r.avatarName != chat.Name {
-		r.avatarName = chat.Name
-		r.avatar.UpdateName(chat.Name)
+	if r.avatar != nil {
+		if hasCommunitySection(chat) && r.host != nil {
+			r.bindCommunity(chat)
+		} else {
+			if r.parentLine != nil && r.parentLine.Visible() {
+				r.parentLine.SetVisible(false)
+				r.parentLine.Remove(r.time)
+				r.top.Append(r.time)
+				r.pair.root.SetVisible(false)
+				r.root.RemoveCSSClass("linked-chat")
+			}
+			gtk.BaseWidget(r.avatar.Root).SetVisible(true)
+			if r.avatarID != chat.ID {
+				r.avatarID, r.avatarName = chat.ID, chat.Name
+				r.avatar.Update(chat.ID, chat.Name)
+			} else if r.avatarName != chat.Name {
+				r.avatarName = chat.Name
+				r.avatar.UpdateName(chat.Name)
+			}
+		}
+	}
+	if chat.IsDefaultSub && hasCommunitySection(chat) && chat.Name == chat.ParentName {
+		chat.Name = i18n.T("Announcements")
 	}
 	r.name.SetText(chat.Name)
 	r.time.SetText(view.ChatTimeLabel(chat.LastAt, now))
@@ -205,6 +236,9 @@ func (r *chatRow) bindWithActivity(chat model.Chat, selected, archivedTag bool, 
 		text = sender + " " + text
 	}
 	r.a11y = rowAccessibleName(chat.Name, text, r.time.Text(), chat)
+	if r.parentLine != nil && r.parentLine.Visible() {
+		r.a11y = r.parent.Text() + ", " + r.a11y
+	}
 	if archivedTag {
 		r.a11y += ", " + i18n.T("Archived")
 	}

@@ -318,7 +318,7 @@ func TestCommunitiesSearchTabCycle(t *testing.T) {
 	cycle := func(name string, entry func(u *ui) gtk.Widgetter) []uiStep {
 		return []uiStep{
 			{name + ": focus the search", func(u *ui) bool {
-				u.sidebar.search.GrabFocus()
+				commTab(u).search()
 				return isFocus(win(u), u.sidebar.search)
 			}},
 			press(name+": Tab", false),
@@ -420,7 +420,7 @@ func TestCommunitiesSearchTabCycleRealKeys(t *testing.T) {
 		stepTab(communitiesTabID),
 		patient(stepCommState(tabStateList), 3),
 		uiStep{"focus the search", func(u *ui) bool {
-			u.sidebar.search.GrabFocus()
+			commTab(u).search()
 			if !isFocus(win(u), u.sidebar.search) {
 				return false
 			}

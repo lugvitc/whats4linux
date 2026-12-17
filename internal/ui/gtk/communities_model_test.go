@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -229,5 +230,19 @@ func TestCommunityRowA11yDescription(t *testing.T) {
 		if name != tc.name || desc != tc.desc {
 			t.Errorf("communityGroupA11y(%+v, %v) = %q, %q", tc.g, tc.ann, name, desc)
 		}
+	}
+}
+
+func TestRecentCommunities(t *testing.T) {
+	chats := []model.Chat{
+		{Kind: model.ChatGroup, ID: "old", ParentJID: "p", LastAt: time.Unix(1, 0), Pinned: true},
+		{Kind: model.ChatGroup, ID: "ann", ParentJID: "p", IsDefaultSub: true, LastAt: time.Unix(4, 0)},
+		{Kind: model.ChatGroup, ID: "other", ParentJID: "q", LastAt: time.Unix(6, 0)},
+		{Kind: model.ChatGroup, ID: "regular", ParentJID: "p", LastAt: time.Unix(2, 0)},
+		{Kind: model.ChatGroup, ID: "archived", ParentJID: "p", Archived: true, LastAt: time.Unix(3, 0)},
+	}
+	got := recentCommunities(chats)["p"]
+	if got.announcement != "ann" || len(got.groups) != 2 || got.groups[0].ID != "archived" || got.groups[1].ID != "regular" || got.latest.Unix() != 4 {
+		t.Fatalf("incorrect previews %+v", got)
 	}
 }

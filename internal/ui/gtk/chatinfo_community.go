@@ -22,7 +22,7 @@ import (
 
 const (
 	infoSecCommunity   = "community"
-	infoCommunityOrder = 15 // after the description (10), before media (20)
+	infoCommunityOrder = 5 // between the profile and the description
 
 	// communityNameTimeout bounds the background community-name lookup.
 	communityNameTimeout = 10 * time.Second
@@ -50,6 +50,8 @@ type communityInfoSection struct {
 	root     *gtk.Box
 	button   *gtk.Button
 	name     *gtk.Label
+	sub      *gtk.Label
+	avatar   *squareAvatar
 	note     *gtk.Label // announcement group only
 	a11yName string     // the button's accessible name (GTK has no getter)
 	cancel   context.CancelFunc
@@ -68,6 +70,7 @@ func newCommunityInfoSection(h *Host, chat model.Chat, _ infoNav) infoSection {
 	s.name.SetXAlign(0)
 	s.name.SetEllipsize(pango.EllipsizeEnd)
 	sub := gtk.NewLabel(i18n.T("Community · View groups"))
+	s.sub = sub
 	sub.AddCSSClass("info-muted")
 	sub.SetXAlign(0)
 	text := gtk.NewBox(gtk.OrientationVertical, 2)
@@ -75,7 +78,9 @@ func newCommunityInfoSection(h *Host, chat model.Chat, _ infoNav) infoSection {
 	text.Append(s.name)
 	text.Append(sub)
 	box := gtk.NewBox(gtk.OrientationHorizontal, 12)
-	box.Append(newIcon(iconCommunityPeople, 20, "info-icon"))
+	s.avatar = newSquareAvatar(h, s.c.JID, chat.ParentName, 48)
+	s.avatar.hydrate(h.communityPool())
+	box.Append(s.avatar.root)
 	box.Append(text)
 	s.button = gtk.NewButton()
 	s.button.AddCSSClass("info-row-button")
@@ -91,7 +96,7 @@ func newCommunityInfoSection(h *Host, chat model.Chat, _ infoNav) infoSection {
 	s.root.AddCSSClass("info-community-block")
 	s.root.Append(s.button)
 	s.root.Append(s.note)
-	s.setName("")
+	s.setName(chat.ParentName)
 	s.resolveName()
 	return s
 }
@@ -115,6 +120,15 @@ func (s *communityInfoSection) setName(name string) {
 		shown = i18n.T("Community")
 	}
 	s.name.SetText(shown)
+	if s.c.GroupCount > 0 {
+		s.sub.SetText(i18n.T("Community") + " · " + communitySubtitle(s.c))
+	}
+	if p := hubOf(s.h).panel; p != nil && p.chat.ParentJID == s.c.JID && s.c.Name != "" {
+		p.chat.ParentName = s.c.Name
+		if p.profile != nil {
+			p.profile.Refresh()
+		}
+	}
 	s.a11yName = i18n.Tf("View groups of %s", shown)
 	s.button.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel, gtk.AccessiblePropertyDescription},
 		[]coreglib.Value{*coreglib.NewValue(s.a11yName), *coreglib.NewValue(i18n.T("Opens the community's home"))})
@@ -125,6 +139,7 @@ func (s *communityInfoSection) setName(name string) {
 func (s *communityInfoSection) resolveName() {
 	if t := communitiesTabOf(s.h); t != nil {
 		if r := t.rows[s.c.JID]; r != nil && strings.TrimSpace(r.c.Name) != "" {
+			s.c.GroupCount = r.c.GroupCount
 			s.setName(r.c.Name)
 			return
 		}
@@ -141,6 +156,13 @@ func (s *communityInfoSection) resolveName() {
 		defer cancel()
 		list, err := svc.ListCommunities(ctx)
 		name := communityNameIn(list, jid)
+		count := 0
+		for _, c := range list {
+			if c.JID == jid {
+				count = c.GroupCount
+				break
+			}
+		}
 		c.Post(func() {
 			if s.closed {
 				return
@@ -152,6 +174,7 @@ func (s *communityInfoSection) resolveName() {
 				return
 			}
 			if name != "" {
+				s.c.GroupCount = count
 				s.setName(name)
 			}
 		})
@@ -168,10 +191,8 @@ func communityNameIn(list []model.Community, jid string) string {
 	return ""
 }
 
-// open shows the community's home on the Communities tab (the info panel
-// closes: the home replaces the chat in the content pane).
+// Keep the current chat and Group info open when browsing its parent.
 func (s *communityInfoSection) open() {
 	h, c := s.h, s.c
-	h.CloseSidePanel(chatInfoPanelID)
 	returnToCommunity(h, c)
 }

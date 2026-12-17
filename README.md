@@ -71,8 +71,10 @@ Chat info and groups (milestone 5):
   group, and a notice that reporting chats is not supported
 - Group admins can delete other members' messages for everyone; removal,
   leaving and block changes from the phone show up live
-- Communities tab (community home with announcements and groups), Channels
-  tab and Status tab with a story viewer (text, images, video, keyboard);
+- Communities shows announcements and recent groups. Choose **View all** to
+  browse a community alongside the current chat, or open it from a group's
+  header or **Group info**. Joining a new group still requires your phone.
+- Channels tab and Status tab with a story viewer (text, images, video, keyboard);
   viewed statuses stay grey across restarts and their "seen" receipts
   follow the read-receipt setting
 

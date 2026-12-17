@@ -107,24 +107,87 @@ button.tab-action:hover {
 
 /* ---------- community home (bg-light-secondary / dark-bg) ---------- */
 
-.community-home {
-  background-color: @canvas;
+.community-overview-header {
+  min-height: 60px;
+  padding: 0 20px;
 }
 
-.dark .community-home {
-  background-color: @canvas_dark;
+.community-title {
+  font-size: 22px;
+  font-weight: 400;
 }
 
 .community-topbar {
-  background-color: @panel;
-  min-height: 64px;
-  padding: 0 16px;
+  min-height: 60px;
+  padding: 0 10px;
+}
+
+.community-form {
+  padding: 24px;
+}
+
+.community-existing {
+  padding: 16px 40px;
+}
+
+.sidebar list.community-list > row,
+.sidebar list.community-list > row:hover {
+  margin: 0 10px;
+  background: transparent;
+}
+
+.community-card {
+  padding-bottom: 10px;
+  margin: 0 10px;
   border-bottom: 1px solid @divider;
 }
 
-.dark .community-topbar {
-  background-color: @panel_dark;
-  border-bottom-color: @divider_dark;
+.dark .community-card { border-color: @divider_dark; }
+.community-card .community-row {
+  min-height: 76px;
+  padding: 0 4px;
+}
+.community-row .chat-name { font-weight: 600; }
+.community-card .community-row:hover { background: @hover; }
+.dark .community-card .community-row:hover { background: @hover_dark; }
+
+button.community-more, button.community-shortcut {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  border: none;
+  border-radius: 12px;
+  outline-offset: -2px;
+}
+button.community-more {
+  min-height: 56px;
+  padding-left: 68px;
+  color: @action;
+  font-weight: 400;
+  font-size: 16px;
+}
+.dark button.community-more { color: @accent; }
+button.community-shortcut {
+  min-height: 64px;
+  padding: 0 20px;
+}
+button.community-shortcut.community-create {
+  margin: 6px 10px 0;
+  padding: 0 14px;
+  min-height: 76px;
+}
+button.community-shortcut:hover, button.community-more:hover { background-color: @hover; }
+.dark button.community-shortcut:hover, .dark button.community-more:hover { background-color: @hover_dark; }
+.community-action-icon {
+  border-radius: 999px;
+  padding: 9px;
+  color: #071c13;
+  background-color: @accent;
+}
+.community-create .community-action-icon {
+  padding: 10px;
+  border-radius: 12px;
+  color: white;
 }
 
 button.community-back {
@@ -224,49 +287,37 @@ button.community-back:hover {
   color: @destructive_dark;
 }
 
-.community-section {
-  margin: 12px 12px 0;
-  border-radius: 16px;
-  padding: 8px;
-  background-color: @panel;
-}
-
-.dark .community-section {
-  background-color: @panel_dark;
-}
-
-.community-section.community-groups {
-  padding-bottom: 16px;
-}
-
+.community-section { margin: 0 20px; }
 .community-section-header {
-  padding: 8px 12px;
+  padding: 14px 0 8px;
   font-size: 14px;
   font-weight: 600;
-  color: @action;
+  color: @secondary;
 }
-
-.dark .community-section-header {
-  color: @accent;
-}
-
+.dark .community-section-header { color: @secondary_dark; }
 button.community-group-row {
-  min-height: 0;
-  padding: 12px;
+  min-height: 65px;
+  padding: 0 20px;
   border: none;
   border-radius: 12px;
   background: none;
   box-shadow: none;
   outline-offset: -2px;
 }
-
-button.community-group-row:hover {
-  background-color: @hover;
+button.community-group-row.announcement {
+  min-height: 80px;
+  padding-right: 48px;
 }
-
-.dark button.community-group-row:hover {
-  background-color: @hover_dark;
+button.community-group-row.community-preview {
+  min-height: 76px;
+  padding: 0 16px 0 8px;
 }
+.community-group-row .chat-name { font-weight: 400; }
+.community-group-row .chat-preview { font-weight: 400; }
+button.community-group-row:hover { background-color: @hover; }
+.dark button.community-group-row:hover { background-color: @hover_dark; }
+button.community-group-row.selected { background-color: #e5e7eb; }
+.dark button.community-group-row.selected { background-color: @dark_tertiary; }
 
 .community-empty {
   padding: 16px;
@@ -295,3 +346,20 @@ button.community-group-row.not-joined:hover {
 .dark button.community-group-row.not-joined:hover {
   background-color: transparent;
 }
+
+.info-profile.linked-profile {
+  background-color: transparent;
+  padding: 8px 20px 22px;
+}
+.info-profile.linked-profile .info-name {
+  font-size: 24px;
+  font-weight: 400;
+}
+.info-community-block {
+  margin: 0 20px;
+  border-top: 1px solid @divider;
+  padding: 10px 0;
+}
+.dark .info-community-block { border-top-color: @divider_dark; }
+button.info-community .info-row-title { font-size: 16px; }
+button.info-community .info-muted { font-size: 14px; }

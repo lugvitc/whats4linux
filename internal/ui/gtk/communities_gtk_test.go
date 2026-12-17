@@ -260,7 +260,7 @@ func TestCommunitiesTabStates(t *testing.T) {
 			if got := visibleCommunities(tab); !slices.Equal(got, []string{"Alpha", "Beta"}) {
 				failf("rows %v", got)
 			}
-			expectLabels("rows", tab.list, "Alpha", "2 groups", "Beta", "Community")
+			expectLabels("rows", tab.list, "Alpha", "View all", "Beta")
 			if p.get(func(p *commProbe) int { return p.listCalls }) != 3 {
 				failf("list calls %d", p.listCalls)
 			}
@@ -308,10 +308,13 @@ func TestCommunityHome(t *testing.T) {
 			if got := visibleCommunities(tab); !slices.Equal(got, []string{"Green Valley Residents"}) {
 				failf("rows %v", got)
 			}
-			expectLabels("row", tab.list, "5 groups") // 3 joined + 2 to join, as the home lists; not announcements
+			expectLabels("row", tab.list, "Announcements", "View all")
+			if len(tab.order[0].previews) != 3 || !tab.order[0].previews[0].g.IsAnnouncement {
+				failf("want announcements and two recent groups")
+			}
 			tab.order[0].row.Activate()
 			homeOpened = tab.home
-			if homeOpened == nil || contentPage(u) != communityHomeID || tab.selected != fake.M5CommunityID ||
+			if homeOpened == nil || homeOpened.root.Parent() == nil || tab.overview.Visible() || contentPage(u) != communitiesWelcomeID || tab.selected != fake.M5CommunityID ||
 				!tab.order[0].box.HasCSSClass("selected") {
 				failf("home not shown")
 			}
@@ -320,9 +323,8 @@ func TestCommunityHome(t *testing.T) {
 		patient(uiStep{"home loaded", func(u *ui) bool { return homeOpened.loaded && !homeOpened.loading }}, 3),
 		uiStep{"home", func(u *ui) bool {
 			home := homeOpened
-			expectLabels("home", home.root, "Green Valley Residents", "3 members",
-				"Official community of Green Valley Apartments, Phase 2.",
-				"Announcements", "Only admins can send messages", "Groups you're in · 3", "Groups you can join · 2",
+			expectLabels("info", home.hero, "3 members", "Official community of Green Valley Apartments, Phase 2.")
+			expectLabels("home", home.root, "Green Valley Residents", "Announcements", "Add group", "Groups you're in", "Groups you can join",
 				"Green Valley · Parents", "Green Valley · Gardening 🌱", "Green Valley · Marketplace")
 			if hasLabel(home.root, "Loading groups…") || home.ann == nil || len(home.groups) != 5 || home.emptyText != nil {
 				failf("home rows: ann=%v groups=%d", home.ann != nil, len(home.groups))
@@ -354,19 +356,19 @@ func TestCommunityHome(t *testing.T) {
 			g := homeOpened.groups[0].g
 			homeOpened.groups[0].button.Emit("clicked")
 			chat, ok := u.c.Host().OpenChat()
-			if !ok || chat.ID != g.JID || u.sidebar.CurrentTab() != tabChats || contentPage(u) != "" || !homeOpened.closed {
+			if !ok || chat.ID != g.JID || u.sidebar.CurrentTab() != communitiesTabID || contentPage(u) != "" || homeOpened.closed {
 				failf("open group: %v %q tab %q page %q", ok, chat.ID, u.sidebar.CurrentTab(), contentPage(u))
 			}
-			if commTab(u).home != nil || commTab(u).page != "" {
-				failf("tab still holds the home")
+			if commTab(u).home != homeOpened || !homeOpened.root.Visible() {
+				failf("group replaced its community sidebar")
 			}
 			return true
 		}},
 		uiStep{"announcement", func(u *ui) bool {
 			tab := commTab(u)
-			u.sidebar.ShowTab(communitiesTabID)
-			if contentPage(u) != communitiesWelcomeID {
-				failf("welcome not shown again")
+			tab.back()
+			if contentPage(u) != "" || !tab.overview.Visible() || u.chatView.ChatID() != homeOpened.groups[0].g.JID {
+				failf("back did not preserve the group chat")
 			}
 			if len(tab.order) == 0 {
 				return false
@@ -423,7 +425,7 @@ func TestCommunityHomeStates(t *testing.T) {
 		}},
 		open(0), loaded,
 		uiStep{"only announcement", func(u *ui) bool {
-			expectLabels("ann", home.root, "Only Ann", "1 member", "Announcements", "Groups", "No other groups linked.")
+			expectLabels("ann", home.root, "Only Ann", "Announcements", "Groups", "No other groups linked.")
 			if !commTab(u).order[0].box.HasCSSClass("selected") {
 				failf("first community not highlighted")
 			}
@@ -431,7 +433,7 @@ func TestCommunityHomeStates(t *testing.T) {
 		}},
 		open(1), loaded,
 		uiStep{"nothing", func(u *ui) bool {
-			expectLabels("nothing", home.root, "Community", "Community · Groups", "Groups", "No groups in this community yet.")
+			expectLabels("nothing", home.root, "Community", "Groups", "No groups in this community yet.")
 			// Opening a second community while one is open moves the highlight.
 			tab := commTab(u)
 			if tab.selected != "c2@g.us" || !tab.order[1].box.HasCSSClass("selected") || tab.order[0].box.HasCSSClass("selected") {
@@ -648,8 +650,8 @@ func TestCommunitiesLiveUpdates(t *testing.T) {
 			return true
 		}},
 		uiStep{"pictures reloaded", func(u *ui) bool {
-			// row + top + hero + group row
-			return p.get(func(p *commProbe) int { return p.avCalls }) >= calls+4
+			// row + info avatar + group row
+			return p.get(func(p *commProbe) int { return p.avCalls }) >= calls+3
 		}},
 		uiStep{"logout", func(u *ui) bool {
 			dispatchEvent(extensions, h(u), model.Event{Type: model.EventLoggedOut})
@@ -767,6 +769,67 @@ func TestCommunityPicturesReloadOnShow(t *testing.T) {
 				}
 			}
 			return calls() == 4
+		}},
+	)...)
+}
+
+func TestCommunitySidebarNavigation(t *testing.T) {
+	setupCommunities(t)
+	fb := newM5(t)
+	var target string
+	runUISteps(t, fb, Options{}, steps(
+		patient(stepLoaded, 3),
+		stepTab(communitiesTabID),
+		patient(stepCommState(tabStateList), 3),
+		uiStep{"open a group directly from its preview", func(u *ui) bool {
+			tab := commTab(u)
+			preview := tab.order[0].previews[1]
+			target = preview.g.JID
+			preview.button.Emit("clicked")
+			if u.chatView.ChatID() != target || !tab.overview.Visible() || tab.home != nil || u.sidebar.CurrentTab() != communitiesTabID || !u.chatView.communityButton.Visible() {
+				failf("preview changed sidebar or failed to open the chat")
+			}
+			u.chatView.input.buf.SetText("unsent draft")
+			u.chatView.communityButton.Emit("clicked")
+			return true
+		}},
+		patient(uiStep{"header opens community", func(u *ui) bool { home := commTab(u).home; return home != nil && home.loaded && !home.loading }}, 3),
+		uiStep{"back retains the group and its draft", func(u *ui) bool {
+			tab := commTab(u)
+			for range 2 {
+				tab.home.info()
+				if tab.extra == nil || !tab.extra.Visible() || tab.home.root.Visible() {
+					failf("community info not visible")
+				}
+				tab.closeExtra()
+			}
+			tab.home.back.Emit("clicked")
+			if !tab.overview.Visible() || u.chatView.ChatID() != target || u.chatView.input.text() != "unsent draft" {
+				failf("back lost chat or draft")
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestCommunityChatRowReuse(t *testing.T) {
+	setupCommunities(t)
+	runUISteps(t, newM5(t), Options{}, steps(
+		patient(stepLoaded, 3),
+		uiStep{"recycle a community row", func(u *ui) bool {
+			r := newChatRow(u.c)
+			linked := model.Chat{Kind: model.ChatGroup, ID: "g@g.us", ParentJID: "p@g.us", ParentName: "Parent", Name: "Subgroup", Archived: true}
+			for range 2 {
+				r.bind(linked, true, false, u.sidebar.now())
+				if r.parent.Text() != "Parent" || !r.parentLine.Visible() || r.pair.group.jid != linked.ID || r.pair.parent.jid != linked.ParentJID || !r.time.IsAncestor(r.parentLine) || gtk.BaseWidget(r.avatar.Root).Visible() {
+					failf("missing community row metadata")
+				}
+				r.bind(model.Chat{ID: fake.M5ContactID, Name: "Contact"}, false, false, u.sidebar.now())
+				if r.parentLine.Visible() || r.pair.root.Visible() || !gtk.BaseWidget(r.avatar.Root).Visible() || !r.time.IsAncestor(r.top) {
+					failf("community row leaked into contact")
+				}
+			}
+			return true
 		}},
 	)...)
 }
