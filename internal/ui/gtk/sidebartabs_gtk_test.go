@@ -50,6 +50,9 @@ func TestSidebarTabsStrip(t *testing.T) {
 	if !s.TabStripVisible() || s.CurrentTab() != tabChats {
 		t.Fatal("strip hidden with 4 tabs")
 	}
+	if s.tabStack.TransitionType() != gtk.StackTransitionTypeNone {
+		t.Fatal("tab switches should be immediate")
+	}
 	var labels []string
 	for c := s.tabStrip.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
 		labels = append(labels, c.(*gtk.Button).TooltipText())

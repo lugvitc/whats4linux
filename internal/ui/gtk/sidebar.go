@@ -137,7 +137,6 @@ func NewSidebar(c *Context) *Sidebar {
 	s.empty.SetVAlign(gtk.AlignCenter)
 
 	s.body = gtk.NewStack()
-	s.body.SetTransitionType(gtk.StackTransitionTypeSlideRight)
 	s.body.SetTransitionDuration(160)
 	s.body.SetVExpand(true)
 	s.inbox = s.newPage(sidebarList, newChatList())
@@ -606,18 +605,23 @@ func (s *Sidebar) refresh() {
 		s.inbox.syncRows()
 	}
 	s.syncRows()
+	name := sidebarEmpty
 	if len(s.list.shown) > 0 {
-		s.body.SetVisibleChildName(s.name)
-		return
-	}
-	if s.list.filter != folderAll && !s.list.archived && s.list.query == "" {
+		name = s.name
+	} else if s.list.filter != folderAll && !s.list.archived && s.list.query == "" {
 		s.empty.SetText(i18n.T("No chats in this list"))
 	} else if s.list.query != "" && (len(s.list.chats) > 0 || s.list.archived) {
 		s.empty.SetText(i18n.T(emptyNoMatches))
 	} else {
 		s.empty.SetText(i18n.T(emptyNoChats))
 	}
-	s.body.SetVisibleChildName(sidebarEmpty)
+	s.body.SetTransitionType(gtk.StackTransitionTypeNone)
+	if s.body.VisibleChildName() != sidebarArchive && name == sidebarArchive {
+		s.body.SetTransitionType(gtk.StackTransitionTypeSlideRight)
+	} else if s.body.VisibleChildName() == sidebarArchive && name != sidebarArchive {
+		s.body.SetTransitionType(gtk.StackTransitionTypeSlideLeft)
+	}
+	s.body.SetVisibleChildName(name)
 }
 
 // syncRows applies only changes since this page was last displayed.
