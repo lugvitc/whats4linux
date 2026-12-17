@@ -393,22 +393,6 @@ func TestSpliceRange(t *testing.T) {
 	}
 }
 
-func TestDetailsText(t *testing.T) {
-	if got := detailsText(model.Message{Text: "hello\nworld"}); got != "hello world" {
-		t.Fatalf("text: %q", got)
-	}
-	if got := detailsText(model.Message{Kind: model.KindImage}); got != "📷 Photo" {
-		t.Fatalf("photo: %q", got)
-	}
-	long := strings.Repeat("x", 10000)
-	if got := detailsText(model.Message{Text: long}); len(got) > detailsTextMax+len("…") {
-		t.Fatalf("long text not capped: %d", len(got))
-	}
-	if got := detailsText(model.Message{Text: "a\xffb"}); !strings.Contains(got, "a") || strings.Contains(got, "\xff") {
-		t.Fatalf("invalid UTF-8: %q", got)
-	}
-}
-
 func TestReactorA11yLabels(t *testing.T) {
 	if got := reactorRowA11y(reactorItem{jid: rtAlice, emoji: "👍"}, "Alice", false); got != "Alice reacted with 👍" {
 		t.Fatalf("other: %q", got)
@@ -465,11 +449,11 @@ func TestDetailsOffset(t *testing.T) {
 
 func TestDetailsHeight(t *testing.T) {
 	base := detailsHeaderHeight + detailsListPadding
-	if got := detailsHeight(nil, 1000); got != base {
+	if got := detailsHeight(nil, 1000); got != base+150 {
 		t.Fatalf("empty: %d", got)
 	}
 	items := reactorItems(rset(rr(rtAlice, "👍"), rr(rtBob, "👍"), rr(rtCy, "😂")))
-	want := base + 2*detailsGroupRowHeight + 3*detailsPersonHeight
+	want := base + 3*detailsPersonHeight
 	if got := detailsHeight(items, 1000); got != want {
 		t.Fatalf("got %d, want %d", got, want)
 	}
@@ -528,12 +512,6 @@ func TestDetailsListCap(t *testing.T) {
 }
 
 func TestPureEdges(t *testing.T) {
-	// The cap falls inside a multi-byte rune: cut back to its start.
-	s := strings.Repeat("x", detailsTextMax-1) + "é" + "tail"
-	got := detailsText(model.Message{Text: s})
-	if !strings.HasSuffix(got, "…") || !utf8Valid(got) || len(got) != detailsTextMax-1+len("…") {
-		t.Fatalf("cut inside a rune: %d %q", len(got), got[len(got)-8:])
-	}
 	if userOf("garbage") != "garbage" || userOf("1:2") != "1" || userOf("1:2@lid") != "1@lid" {
 		t.Fatal("userOf")
 	}
@@ -549,8 +527,6 @@ func TestPureEdges(t *testing.T) {
 		t.Fatal("containsID")
 	}
 }
-
-func utf8Valid(s string) bool { return strings.ToValidUTF8(s, "") == s }
 
 func TestIsSelfReactorAliasesLazy(t *testing.T) {
 	calls := 0

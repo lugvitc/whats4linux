@@ -45,6 +45,7 @@ button.bubble-chevron {
 }
 
 .bubble.in + .bubble-chevron { color: @recv_bg; }
+window:not(.dark) .bubble.in:not(.quoted):not(.photo):not(.sticker) + .bubble-chevron { color: @secondary; background: none; }
 .bubble.out + .bubble-chevron { color: @sent_bg; }
 .dark .bubble.in + .bubble-chevron { color: @recv_bg_dark; }
 .dark .bubble.out + .bubble-chevron { color: @sent_bg_dark; }

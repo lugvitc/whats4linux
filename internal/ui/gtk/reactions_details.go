@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -19,11 +17,9 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// Reactor list (React Reactions.tsx ReactionDetails): a 320 px popover
-// under the pill, at most 60 % of the window high, with a sticky header
-// ("Reactions" and two lines of the message) over a virtualised list:
-// per emoji a header (emoji and count), then its reactors (32 px avatar,
-// name, the emoji). Our own row reads "You" / "Click to remove" and
+// Reactor list: a 400 px popover under the pill, at most 60 % of the
+// window high, with a count and reaction buttons above a virtualised
+// reactor list. Our own row reads "You" / "Click to remove" and
 // removes our reaction through T10's react path (sendReaction).
 //
 // Names come from the chat's name cache (Host.Name) and, when unknown,
@@ -38,18 +34,18 @@ import (
 
 const (
 	reactDetailsKey       = "m3.reactdetails"
-	detailsWidth          = 320
+	detailsWidth          = 400
 	detailsMinHeight      = 160 // floor of the 60 % rule on tiny windows
 	detailsFallbackHeight = 400 // window height unknown
-	detailsHeaderHeight   = 64  // "Reactions" + two text lines (sticky)
-	detailsTextMax        = 300 // bytes of message text in the header
-	detailsGroupRowHeight = 28  // estimated group header row
-	detailsPersonHeight   = 44  // estimated reactor row (32 px avatar + padding)
+	detailsHeaderHeight   = 98  // count and emoji filters (sticky)
+	detailsPersonHeight   = 60  // estimated reactor row (44 px avatar + padding)
 	detailsListPadding    = 16  // list padding (top + bottom)
 	detailsGap            = 8   // pill to popover (React gap)
-	reactorAvatarSize     = 32
+	reactorAvatarSize     = 44
 	maxNameWorkers        = 4
 )
+
+var iconReactionAdd = iconDef{24, "M20.98 10.47c.53.02.97.41 1 .94L22 12a10.1 10.1 0 0 1-6.1 9.21c-1.23.53-2.56.8-3.9.79a10.1 10.1 0 0 1-9.21-6.1A9.74 9.74 0 0 1 2 12a10.1 10.1 0 0 1 6.1-9.21 9.74 9.74 0 0 1 4.68-.76c.7.05 1.07.8.78 1.43a1 1 0 0 1-.98.56L12 4c-2.23 0-4.12.77-5.67 2.32A7.72 7.72 0 0 0 4 12c0 2.23.78 4.13 2.33 5.68A7.72 7.72 0 0 0 12 20c2.23 0 4.13-.77 5.68-2.32a7.72 7.72 0 0 0 2.31-6.13c-.03-.58.41-1.1.99-1.08ZM16.56 10.56a1.45 1.45 0 0 1-1.06.44c-.42 0-.77-.15-1.06-.44A1.45 1.45 0 0 1 14 9.5c0-.42.15-.77.44-1.06A1.45 1.45 0 0 1 15.5 8c.42 0 .77.15 1.06.44.3.29.44.64.44 1.06 0 .42-.14.77-.44 1.06Zm-7 0A1.45 1.45 0 0 1 8.5 11c-.42 0-.77-.15-1.06-.44A1.45 1.45 0 0 1 7 9.5c0-.42.15-.77.44-1.06A1.45 1.45 0 0 1 8.5 8c.42 0 .77.15 1.06.44.3.29.44.64.44 1.06 0 .42-.15.77-.44 1.06Zm5.12 6.24c-.82.47-1.71.7-2.68.7a5.5 5.5 0 0 1-4.65-2.6.6.6 0 0 1 .02-.6.57.57 0 0 1 .53-.3h8.2c.23 0 .4.1.52.3.12.2.13.4.03.6a5.6 5.6 0 0 1-1.97 1.9Zm.6-12.26a.98.98 0 0 0 1 1h2v2a.98.98 0 0 0 1 1 .98.98 0 0 0 1-1v-2h2a.98.98 0 0 0 1-.99.98.98 0 0 0-1-1h-2v-2a.98.98 0 0 0-1-1 .98.98 0 0 0-1 1v2h-2a.98.98 0 0 0-1 1Z"}
 
 // --- pure helpers ---
 
@@ -145,21 +141,18 @@ func detailsMaxHeight(windowH int) int {
 	return max(windowH*3/5, detailsMinHeight)
 }
 
-// detailsHeight estimates the popover's height for items, capped at
-// maxH: sticky header, list padding and the rows.
+// detailsHeight estimates the popover's height for items, capped at maxH.
 func detailsHeight(items []reactorItem, maxH int) int {
 	h := detailsHeaderHeight + detailsListPadding
 	for _, it := range items {
-		if it.header {
-			h += detailsGroupRowHeight
-		} else {
+		if !it.header {
 			h += detailsPersonHeight
 		}
 		if h >= maxH {
 			return maxH
 		}
 	}
-	return h
+	return min(maxH, max(h, detailsHeaderHeight+detailsListPadding+150))
 }
 
 // detailsPosition puts the list under the pill (React: anchor.bottom +
@@ -202,23 +195,6 @@ func detailsOffset(pillWidth int, fromMe bool) int {
 		return -dx
 	}
 	return dx
-}
-
-// detailsText is the header's message line: the text, or the kind's
-// snippet for media, on one line and capped.
-func detailsText(m model.Message) string {
-	s := strings.Join(strings.Fields(view.QuoteSnippet(view.QuoteOf(m))), " ")
-	if !utf8.ValidString(s) {
-		s = strings.ToValidUTF8(s, "�")
-	}
-	if len(s) <= detailsTextMax {
-		return s
-	}
-	cut := detailsTextMax
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + "…"
 }
 
 // reactorRowA11y is a row's accessible label.
@@ -273,8 +249,9 @@ type reactionDetails struct {
 	anchor    gtk.Widgetter
 	pop       *gtk.Popover
 	root      *gtk.Box
-	text      *gtk.Label
-	media     *mediaIcon
+	title     *gtk.Label
+	tabs      *gtk.Box
+	shown     []reactorItem
 	scroll    *gtk.ScrolledWindow
 	list      *gtk.ListView
 	keys      *gtk.StringList
@@ -339,22 +316,15 @@ func newReactionDetails(h *Host, chat model.Chat, m model.Message) *reactionDeta
 		d.queue.post = c.Post
 	}
 
-	title := gtk.NewLabel(i18n.T("Reactions"))
-	title.AddCSSClass("reaction-details-title")
-	title.SetXAlign(0)
-	d.text = gtk.NewLabel("")
-	d.text.AddCSSClass("reaction-details-text")
-	d.text.SetXAlign(0)
-	d.text.SetWrap(true)
-	d.text.SetWrapMode(pango.WrapWordChar)
-	d.text.SetLines(2)
-	d.text.SetEllipsize(pango.EllipsizeEnd)
-	d.text.SetMaxWidthChars(1) // wrap at the popover width, not the text's
-	head := gtk.NewBox(gtk.OrientationVertical, 4)
+	d.title = gtk.NewLabel("")
+	d.title.AddCSSClass("reaction-details-title")
+	d.title.SetXAlign(0)
+	d.tabs = gtk.NewBox(gtk.OrientationHorizontal, 8)
+	d.tabs.AddCSSClass("reaction-details-tabs")
+	head := gtk.NewBox(gtk.OrientationVertical, 8)
 	head.AddCSSClass("reaction-details-header")
-	head.Append(title)
-	d.media = newMediaIcon(16, "reaction-details-text")
-	head.Append(mediaLine(d.media, d.text))
+	head.Append(d.title)
+	head.Append(d.tabs)
 
 	d.keys = gtk.NewStringList(nil)
 	factory := gtk.NewSignalListItemFactory()
@@ -382,6 +352,7 @@ func newReactionDetails(h *Host, chat model.Chat, m model.Message) *reactionDeta
 	d.scroll = gtk.NewScrolledWindow()
 	d.scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	d.scroll.SetPropagateNaturalHeight(true)
+	d.scroll.SetMinContentHeight(150)
 	d.scroll.SetChild(d.list)
 
 	d.root = gtk.NewBox(gtk.OrientationVertical, 0)
@@ -410,7 +381,9 @@ func (d *reactionDetails) place() {
 			pos, room = detailsPosition(int(b.Y()), int(b.Height()), winH, detailsHeight(d.items, maxH))
 		}
 	}
-	d.scroll.SetMaxContentHeight(detailsListCap(maxH, room))
+	cap := detailsListCap(maxH, room)
+	d.scroll.SetMinContentHeight(min(150, cap))
+	d.scroll.SetMaxContentHeight(cap)
 	d.pop.SetPosition(pos)
 }
 
@@ -432,28 +405,73 @@ func (d *reactionDetails) refresh(m model.Message) {
 		return
 	}
 	d.msg = m
-	if t := d.media.snippet(m.Kind, m.Text, detailsText(m)); t != d.text.Text() {
-		d.text.SetText(t)
-		d.text.SetVisible(t != "")
-	}
 	items := reactorItems(m.Reactions)
 	if len(items) == 0 {
 		d.close()
-		return
-	}
-	pos, removed, added := spliceRange(d.items, items)
-	if removed == 0 && added == 0 {
 		return
 	}
 	byKey := make(map[string]reactorItem, len(items))
 	for _, it := range items {
 		byKey[it.key()] = it
 	}
+	d.items, d.byKey = items, byKey
+	d.updateTabs(m.Reactions)
+	d.showPeople()
+}
+
+func (d *reactionDetails) updateTabs(set *model.ReactionSet) {
+	groups := pillGroups(set)
+	total := 0
+	for _, g := range groups {
+		total += len(g.Senders)
+	}
+	d.title.SetText(fmt.Sprintf(i18n.N("%d reaction", "%d reactions", total), total))
+	for child := d.tabs.FirstChild(); child != nil; child = d.tabs.FirstChild() {
+		d.tabs.Remove(child)
+	}
+	add := gtk.NewButton()
+	add.AddCSSClass("reaction-details-chip")
+	add.AddCSSClass("reaction-details-add")
+	add.SetChild(newIcon(iconReactionAdd, 20, ""))
+	add.SetTooltipText(i18n.T("More reactions"))
+	setAccessibleLabel(add, i18n.T("More reactions"))
+	add.SetSensitive(d.removable())
+	add.ConnectClicked(func() {
+		anchor := d.anchor
+		openReactionPicker(d.h, anchor, d.chat, d.msg)
+		reactionPickerOf(d.h).expand()
+	})
+	d.tabs.Append(add)
+	for _, g := range groups {
+		emoji := g.Emoji
+		b := gtk.NewButton()
+		b.AddCSSClass("reaction-details-chip")
+		setClass(&b.Widget, "active", g.Mine)
+		b.SetLabel(fmt.Sprintf("%s %d", emoji, len(g.Senders)))
+		b.ConnectClicked(func() {
+			d.close()
+			sendReaction(d.h, d.chatID, d.msgID, emoji)
+		})
+		d.tabs.Append(b)
+	}
+}
+
+func (d *reactionDetails) showPeople() {
+	shown := make([]reactorItem, 0, len(d.items))
+	for _, it := range d.items {
+		if !it.header {
+			shown = append(shown, it)
+		}
+	}
+	pos, removed, added := spliceRange(d.shown, shown)
+	d.shown = shown
+	if removed == 0 && added == 0 {
+		return
+	}
 	keys := make([]string, added)
 	for i := range keys {
-		keys[i] = items[pos+i].key()
+		keys[i] = shown[pos+i].key()
 	}
-	d.items, d.byKey = items, byKey
 	d.keys.Splice(uint(pos), uint(removed), keys)
 }
 
@@ -469,7 +487,7 @@ func (d *reactionDetails) close() {
 	}
 	d.scrollOn, d.scrollCtl = nil, nil
 	d.keys.Splice(0, d.keys.NItems(), nil) // unbinds rows: avatar jobs go
-	d.items, d.byKey = nil, map[string]reactorItem{}
+	d.items, d.shown, d.byKey = nil, nil, map[string]reactorItem{}
 	if d.pop != nil {
 		pop := d.pop
 		if pop.IsVisible() {
@@ -532,10 +550,10 @@ func otherSurface(ev, own uintptr) bool { return ev != 0 && own != 0 && ev != ow
 
 // activate runs a row's action: our own row removes our reaction.
 func (d *reactionDetails) activate(pos uint) {
-	if d.closed || int(pos) >= len(d.items) {
+	if d.closed || int(pos) >= len(d.shown) {
 		return
 	}
-	it := d.items[pos]
+	it := d.shown[pos]
 	if it.header || !it.self || !d.removable() {
 		return
 	}
@@ -645,12 +663,9 @@ func (q *nameQueue) work() {
 
 // --- rows ---
 
-// reactorRow is one recycled list row: a group header or a reactor.
+// reactorRow is one recycled person row.
 type reactorRow struct {
 	root   *gtk.Box
-	header *gtk.Box
-	hEmoji *gtk.Label
-	hCount *gtk.Label
 	person *gtk.Box
 	avatar *Avatar
 	name   *gtk.Label
@@ -670,15 +685,6 @@ func (d *reactionDetails) setupRow(obj *coreglib.Object) {
 		return
 	}
 	r := &reactorRow{jobs: jobsOf(d.avatars)}
-	r.hEmoji = gtk.NewLabel("")
-	r.hEmoji.AddCSSClass("reaction-details-group-emoji")
-	r.hCount = gtk.NewLabel("")
-	r.hCount.AddCSSClass("reaction-details-group-count")
-	r.header = gtk.NewBox(gtk.OrientationHorizontal, 8)
-	r.header.AddCSSClass("reaction-details-group")
-	r.header.Append(r.hEmoji)
-	r.header.Append(r.hCount)
-
 	r.avatar = NewAvatar(d.avatars, "", "", reactorAvatarSize)
 	r.name = gtk.NewLabel("")
 	r.name.AddCSSClass("reaction-details-name")
@@ -702,7 +708,6 @@ func (d *reactionDetails) setupRow(obj *coreglib.Object) {
 
 	r.root = gtk.NewBox(gtk.OrientationVertical, 0)
 	r.root.AddCSSClass("reaction-details-row")
-	r.root.Append(r.header)
 	r.root.Append(r.person)
 	item.SetChild(r.root)
 	d.rows[obj.Native()] = r
@@ -723,17 +728,7 @@ func (d *reactionDetails) bindRow(obj *coreglib.Object) {
 		return
 	}
 	r.it, r.bound = it, true
-	r.header.SetVisible(it.header)
-	r.person.SetVisible(!it.header)
 	setListItemActivatable(item, it.self && d.removable())
-	if it.header {
-		r.release()
-		r.bound = true
-		r.hEmoji.SetText(it.emoji)
-		r.hCount.SetText(strconv.Itoa(it.count))
-		r.setA11y(reactorRowA11y(it, "", false))
-		return
-	}
 	r.setPerson(d, it)
 }
 
