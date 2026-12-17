@@ -189,6 +189,13 @@ func (s *Sidebar) newChatButton() *gtk.MenuButton {
 	search.ConnectChanged(func() { d.Filter(search.Text()) })
 	search.ConnectActivate(func() { d.activate(0) })
 	box.Append(dialogSearch(search))
+	h := s.c.host()
+	if _, ok := h.Backend().(model.GroupJoinService); ok {
+		box.Append(communityShortcut(i18n.T("Join via link"), iconGalleryLink, false, func() {
+			pop.Popdown()
+			showGroupJoin(h, model.GroupInvite{}, nil)
+		}))
+	}
 	d.root.SetVExpand(true)
 	box.Append(d.root)
 	pop.SetChild(box)

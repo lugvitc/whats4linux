@@ -28,7 +28,7 @@ func newGroupAboutSection(p *chatInfoPanel) *groupAboutSection {
 	s := &groupAboutSection{p: p}
 	s.topic = infoLabel("", "info-text")
 	s.topic.AddCSSClass("info-topic")
-	linkLabel(s.topic, func() []view.AttrSpan { return s.spans }, nil)
+	linkLabel(p.h, s.topic, func() []view.AttrSpan { return s.spans }, nil)
 	s.created = infoLabel("", "info-muted")
 	s.created.AddCSSClass("info-created")
 	s.root = infoBlock()

@@ -649,7 +649,7 @@ func (v *galleryTabView) setupCell(obj *coreglib.Object) {
 	} else {
 		c.row = newGalleryRow(v.kind, func(r *galleryRow) {
 			if r.kind == model.GalleryLinks {
-				galleryOpenURI(r.link)
+				openChatLink(p.h, r.link, galleryOpenURI)
 				return
 			}
 			p.openDoc(r.m)

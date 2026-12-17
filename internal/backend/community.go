@@ -26,12 +26,7 @@ type CommunitySummary struct {
 }
 
 // CommunityGroup is a group linked to a community.
-type CommunityGroup struct {
-	JID            string
-	Name           string
-	IsAnnouncement bool // the community's default (announcement) sub-group
-	IsJoined       bool // we are a participant (only joined groups may be opened)
-}
+type CommunityGroup = model.CommunityGroup
 
 // CommunityDetails is the community home view.
 type CommunityDetails struct {
@@ -83,10 +78,15 @@ func summarizeCommunities(chats []model.Chat, live map[string]int) []CommunitySu
 // communityGroup labels a linked group; an unnamed (or parent-named)
 // announcement group is called "Announcements".
 func communityGroup(jid, name, communityName string, announcement, joined bool) CommunityGroup {
-	if announcement && (name == "" || name == communityName) {
-		name = announcementsGroupLabel
+	g := CommunityGroup{JID: jid, Name: name, IsAnnouncement: announcement, IsJoined: joined}
+	return labelCommunityGroup(g, communityName)
+}
+
+func labelCommunityGroup(g CommunityGroup, communityName string) CommunityGroup {
+	if g.IsAnnouncement && (g.Name == "" || g.Name == communityName) {
+		g.Name = announcementsGroupLabel
 	}
-	return CommunityGroup{JID: jid, Name: name, IsAnnouncement: announcement, IsJoined: joined}
+	return g
 }
 
 func (d *CommunityDetails) add(g CommunityGroup) {
@@ -173,13 +173,19 @@ func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (Co
 		}
 		counts := communityCountsOf(b.cur())
 		snap := counts.begin(d.JID)
-		if subs, err := client.GetSubGroups(ctx, jid); err == nil {
+		if subs, err := communitySubgroups(ctx, client, jid); err == nil {
 			joined := b.joinedLookup(d.JID)
-			for _, sg := range subs {
-				if sg != nil {
-					id := sg.JID.String()
-					d.add(communityGroup(id, validUTF8(sg.Name), d.Name, sg.IsDefaultSubGroup, joined(id, sg.IsDefaultSubGroup)))
+			set := joinedOf(b.cur())
+			for _, g := range subs {
+				g.IsJoined = joined(g.JID, g.IsAnnouncement)
+				g.Pending = g.Pending || set.pendingRequest(g.JID)
+				if g.Pending {
+					// A stored chat (including the announcements fallback) isn't
+					// evidence of membership while approval is pending.
+					g.IsJoined, _ = set.recorded(g.JID)
+					g.Pending = !g.IsJoined
 				}
+				d.add(labelCommunityGroup(g, d.Name))
 			}
 			counts.setSince(d.JID, len(d.Groups), snap) // not over a count read after a link change
 			d.MemberCount = b.cachedMemberCount(ctx, client, d.JID, d.Announcement)

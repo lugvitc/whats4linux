@@ -86,18 +86,9 @@ func validCommunityJID(communityJID string) (types.JID, error) {
 func toModelCommunity(d CommunityDetails) model.CommunityDetails {
 	out := model.CommunityDetails{JID: d.JID, Name: d.Name, Topic: d.Topic, CreatedAt: d.CreatedAt, MemberCount: d.MemberCount}
 	if d.Announcement != nil {
-		a := toModelCommunityGroup(*d.Announcement)
+		a := *d.Announcement
 		out.Announcement = &a
 	}
-	if len(d.Groups) > 0 {
-		out.Groups = make([]model.CommunityGroup, len(d.Groups))
-		for i, g := range d.Groups {
-			out.Groups[i] = toModelCommunityGroup(g)
-		}
-	}
+	out.Groups = append([]model.CommunityGroup(nil), d.Groups...)
 	return out
-}
-
-func toModelCommunityGroup(g CommunityGroup) model.CommunityGroup {
-	return model.CommunityGroup{JID: g.JID, Name: g.Name, IsAnnouncement: g.IsAnnouncement, IsJoined: g.IsJoined}
 }

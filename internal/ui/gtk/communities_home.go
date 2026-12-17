@@ -444,9 +444,14 @@ func newCommunityGroupRow(h *Host, g model.CommunityGroup, detail bool, open fun
 	r.summary.root.RemoveCSSClass("chat-row")
 	r.update(h, detail)
 	r.a11yName, r.a11yDesc = communityGroupA11y(g, announcement)
+	_, canJoin := h.Backend().(model.GroupJoinService)
+	if !g.IsJoined && canJoin {
+		r.a11yDesc = groupJoinAction(model.GroupInvite{Group: g})
+		r.button.SetTooltipText(r.a11yDesc)
+	}
 	r.button.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel, gtk.AccessiblePropertyDescription},
 		[]coreglib.Value{*coreglib.NewValue(r.a11yName), *coreglib.NewValue(r.a11yDesc)})
-	if !g.IsJoined {
+	if !g.IsJoined && !canJoin {
 		r.button.AddCSSClass("not-joined")
 		r.button.SetTooltipText(i18n.T(communityJoinToast))
 		r.button.UpdateState([]gtk.AccessibleState{gtk.AccessibleStateDisabled}, []coreglib.Value{*coreglib.NewValue(true)})
@@ -464,7 +469,7 @@ func (p *communityHome) openGroup(g model.CommunityGroup) {
 		return
 	}
 	if !g.IsJoined {
-		p.h.Toast(i18n.T(communityJoinToast))
+		showGroupJoin(p.h, model.GroupInvite{ParentJID: p.c.JID, Group: g}, p)
 		return
 	}
 	if p.t != nil {

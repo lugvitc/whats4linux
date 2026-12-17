@@ -2,6 +2,7 @@ package backend
 
 import (
 	"sync"
+	"time"
 
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -20,12 +21,13 @@ type joinedKey struct{}
 // change recorded while the request was in flight is not overwritten by
 // the older answer. Safe for concurrent use.
 type joinedGroups struct {
-	mu     sync.Mutex
-	full   bool              // ids holds a complete joined list: absent = not joined
-	ids    map[string]bool   // group JID -> member (false: left, removed or deleted)
-	gen    uint64            // bumped by every set
-	at     map[string]uint64 // group JID -> generation of its last set
-	listAt uint64            // snapshot of the complete list in ids (full)
+	mu      sync.Mutex
+	pending map[string]time.Time
+	full    bool              // ids holds a complete joined list: absent = not joined
+	ids     map[string]bool   // group JID -> member (false: left, removed or deleted)
+	gen     uint64            // bumped by every set
+	at      map[string]uint64 // group JID -> generation of its last set
+	listAt  uint64            // snapshot of the complete list in ids (full)
 }
 
 func newJoinedGroups() *joinedGroups {
@@ -69,6 +71,11 @@ func (j *joinedGroups) replace(groups []*types.GroupInfo, snap uint64) {
 			ids[id] = j.ids[id]
 		}
 	}
+	for id, until := range j.pending {
+		if ids[id] || time.Now().After(until) {
+			delete(j.pending, id)
+		}
+	}
 	j.ids, j.full, j.listAt = ids, true, snap
 }
 
@@ -101,6 +108,7 @@ func (j *joinedGroups) setSince(id string, member bool, snap uint64) bool {
 
 // record sets id's membership under a new generation; j.mu is held.
 func (j *joinedGroups) record(id string, member bool) {
+	delete(j.pending, id)
 	j.gen++
 	j.ids[id], j.at[id] = member, j.gen
 }
@@ -194,4 +202,31 @@ func joinedEventHook(b *Backend, s *session, evt any) {
 		return
 	}
 	joinedOf(s).set(jid.ToNonAD().String(), member)
+}
+
+// Bridge the delay until WhatsApp reflects the request in group metadata.
+// Never infer membership from a pending approval.
+func (j *joinedGroups) requestSince(id string, snap uint64) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.at[id] > snap || j.ids[id] {
+		return false
+	}
+	if j.pending == nil {
+		j.pending = make(map[string]time.Time)
+	}
+	j.pending[id] = time.Now().Add(5 * time.Minute)
+	return true
+}
+
+func (j *joinedGroups) pendingRequest(id string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return time.Now().Before(j.pending[id])
+}
+
+func (j *joinedGroups) clearPending(id string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	delete(j.pending, id)
 }

@@ -20,9 +20,12 @@ type Community struct {
 // participant; a group we are not in must not be opened (we cannot read or
 // send there).
 type CommunityGroup struct {
-	JID, Name      string
-	IsAnnouncement bool
-	IsJoined       bool
+	JID, Name        string
+	IsAnnouncement   bool
+	IsJoined         bool
+	MemberCount      int
+	ApprovalRequired bool
+	Pending          bool
 }
 
 // CommunityDetails is a community with its linked groups.

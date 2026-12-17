@@ -170,8 +170,8 @@ func labelIndexAt(label *gtk.Label, x, y float64) (int, bool) {
 
 // linkLabel leaves ordinary text selectable and activates only the target
 // under both the press and release. Rows may be recycled between events.
-func linkLabel(label *gtk.Label, spans func() []view.AttrSpan, profile func(string)) {
-	linkKeys(label, spans, profile)
+func linkLabel(h *Host, label *gtk.Label, spans func() []view.AttrSpan, profile func(string)) {
+	linkKeys(h, label, spans, profile)
 	under := func(x, y float64) textTarget {
 		current := spans()
 		if len(current) == 0 {
@@ -215,7 +215,7 @@ func linkLabel(label *gtk.Label, spans func() []view.AttrSpan, profile func(stri
 		if link.jid != "" {
 			profile(link.jid)
 		} else {
-			openLinkFn(link.url)
+			openChatLink(h, link.url, openLinkFn)
 		}
 	})
 	label.AddController(click)
@@ -266,11 +266,11 @@ const (
 
 // linkKeys installs the open-link action and the Enter key on label. spans
 // returns the label's current spans.
-func linkKeys(label *gtk.Label, spans func() []view.AttrSpan, profile func(string)) {
+func linkKeys(h *Host, label *gtk.Label, spans func() []view.AttrSpan, profile func(string)) {
 	act := gio.NewSimpleAction(linkAction, glib.NewVariantType("s"))
 	act.ConnectActivate(func(p *glib.Variant) {
 		if p != nil {
-			openLinkFn(p.String())
+			openChatLink(h, p.String(), openLinkFn)
 		}
 	})
 	group := gio.NewSimpleActionGroup()
@@ -294,7 +294,7 @@ func linkKeys(label *gtk.Label, spans func() []view.AttrSpan, profile func(strin
 		if link == "" {
 			return false
 		}
-		openLinkFn(link)
+		openChatLink(h, link, openLinkFn)
 		return true
 	})
 	label.AddController(keys)

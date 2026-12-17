@@ -128,7 +128,7 @@ func newTimelineRow(c *Context) *timelineRow {
 	w.text.SetWrapMode(pango.WrapWordChar)
 	w.text.SetSelectable(true)
 	w.text.SetHAlign(gtk.AlignFill)
-	linkLabel(w.text, func() []view.AttrSpan { return w.spans }, w.openProfile)
+	linkLabel(w.c.host(), w.text, func() []view.AttrSpan { return w.spans }, w.openProfile)
 
 	w.edited = gtk.NewLabel(i18n.T("Edited"))
 	w.edited.AddCSSClass("bubble-meta")

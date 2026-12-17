@@ -219,7 +219,11 @@ func (r *communityGroupRow) update(h *Host, detail bool) {
 
 	r.summary.time.SetVisible(!chat.LastAt.IsZero())
 	if !g.IsJoined {
-		r.summary.preview.SetText(i18n.T("Request to join"))
+		label := i18n.T("Request to join")
+		if _, ok := h.Backend().(model.GroupJoinService); ok {
+			label = joinRowLabel(g)
+		}
+		r.summary.preview.SetText(label)
 	}
 
 }

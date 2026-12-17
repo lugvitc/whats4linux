@@ -224,6 +224,16 @@ func (t *communitiesTab) build() {
 	title.SetText(i18n.T("Communities"))
 	title.SetHExpand(true)
 	header.Append(title)
+	if _, ok := t.h.Backend().(model.GroupJoinService); ok {
+		link := gtk.NewButton()
+		link.AddCSSClass("header-button")
+		link.SetVAlign(gtk.AlignCenter)
+		link.SetTooltipText(i18n.T("Join via link"))
+		setAccessibleLabel(link, i18n.T("Join via link"))
+		link.SetChild(newIcon(iconGalleryLink, 24, ""))
+		link.ConnectClicked(func() { showGroupJoin(t.h, model.GroupInvite{}, nil) })
+		header.Append(link)
+	}
 	add := gtk.NewButton()
 	add.AddCSSClass("header-button")
 	add.SetVAlign(gtk.AlignCenter)

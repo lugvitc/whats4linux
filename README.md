@@ -73,7 +73,11 @@ Chat info and groups (milestone 5):
   leaving and block changes from the phone show up live
 - Communities shows announcements and recent groups. Choose **View all** to
   browse a community alongside the current chat, or open it from a group's
-  header or **Group info**. Joining a new group still requires your phone.
+  header or **Group info**. Select a group under **Groups you can join**
+  to join or request approval. Reopen a pending request to cancel it.
+- Open a WhatsApp invite in a chat or choose **Join via link** under
+  **New chat** or **Communities** to paste a link or code. Preview the
+  group before confirming. Chats open only after membership is confirmed.
 - Channels tab and Status tab with a story viewer (text, images, video, keyboard);
   viewed statuses stay grey across restarts and their "seen" receipts
   follow the read-receipt setting

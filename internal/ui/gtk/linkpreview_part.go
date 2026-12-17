@@ -441,7 +441,7 @@ func (p *linkPreviewPart) Unbind() {
 // activate opens the card's URL.
 func (p *linkPreviewPart) activate() {
 	if p.bound && p.url != "" {
-		linkPreviewOpen(previewOpenURL(p.url))
+		openChatLink(p.h, previewOpenURL(p.url), linkPreviewOpen)
 	}
 }
 
