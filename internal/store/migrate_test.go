@@ -92,7 +92,11 @@ func TestUpgradePollColumnsAlreadyPresent(t *testing.T) {
 			t.Fatal(err)
 		}
 		raw := openRaw(t, path)
-		if _, err := raw.Exec("ALTER TABLE messages DROP COLUMN reply_selection; " + setup); err != nil {
+		if _, err := raw.Exec("ALTER TABLE messages DROP COLUMN reply_selection; ALTER TABLE call_history DROP COLUMN video; " + setup); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := raw.Exec(`INSERT INTO call_history (call_id, peer_jid, chat_jid, direction, state, started_at, ended_at)
+			VALUES ('legacy', 'p@s', 'p@s', 'incoming', 'ended', 1, 2)`); err != nil {
 			t.Fatal(err)
 		}
 		raw.Close()
@@ -104,6 +108,13 @@ func TestUpgradePollColumnsAlreadyPresent(t *testing.T) {
 		if userVersion(t, s.db) != schemaVersion || polls["end_time"] == "" || polls["hide_voter_names"] == "" ||
 			columns(t, s.db, "status_styles")["status_id"] == "" || columns(t, s.db, "status_hidden")["jid"] == "" {
 			t.Fatalf("incomplete migration after %s", setup)
+		}
+		if columns(t, s.db, "call_history")["video"] != "INTEGER" {
+			t.Fatalf("call_history.video missing after %s", setup)
+		}
+		calls, err := s.Calls("", 10)
+		if err != nil || len(calls) != 1 || calls[0].ID != "legacy" || calls[0].Video {
+			t.Fatalf("legacy call after %s: %+v, %v", setup, calls, err)
 		}
 		s.Close()
 	}
