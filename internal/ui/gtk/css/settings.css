@@ -9,6 +9,12 @@
 .settings-top { min-height: 64px; }
 .settings-back { margin-left: -8px; }
 .settings-title { font-size: 22px; font-weight: 700; }
+.settings-title, .settings-empty-title, .settings-screen-title, .settings-heading,
+.settings-profile-name, .settings-item-label, .settings-row-title, .settings-dropdown-title,
+.settings-link-title, .settings-shortcut-label, .settings-paragraph, .settings-version { color: #000000; }
+.dark .settings-title, .dark .settings-empty-title, .dark .settings-screen-title, .dark .settings-heading,
+.dark .settings-profile-name, .dark .settings-item-label, .dark .settings-row-title, .dark .settings-dropdown-title,
+.dark .settings-link-title, .dark .settings-shortcut-label, .dark .settings-paragraph, .dark .settings-version { color: @dark_text; }
 button.settings-nested-back { margin-bottom: 12px; }
 .settings-profile { padding: 12px 20px; }
 .settings-profile-name, .settings-item-label { font-size: 16px; font-weight: 500; }
@@ -54,6 +60,8 @@ row.settings-item-row.danger .settings-item-icon, row.settings-item-row.danger .
 .settings-shortcut-label { font-size: 16px; font-weight: 500; }
 .settings-paragraph { font-size: 15px; }
 .settings-paragraph.settings-row-desc { font-size: 14px; }
+.settings-paragraph.settings-row-desc { color: @secondary; }
+.dark .settings-paragraph.settings-row-desc { color: @secondary_dark; }
 .settings-heading { font-size: 18px; font-weight: 600; }
 .settings-version { margin-top: 12px; font-weight: 500; }
 .settings-link { padding: 12px; border-radius: 12px; }

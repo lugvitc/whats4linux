@@ -275,10 +275,11 @@ list.status-list > row:focus-visible {
   padding: 0 6px;
   border-radius: 9999px;
   background-color: @accent;
-  color: @badge_text;
+  color: #ffffff;
   font-size: 12px;
   font-weight: 600;
 }
+.dark .chat-badge { color: @badge_text; }
 
 .chat-badge.motion-in,
 .unread-dot.motion-in { animation: badge-pop 170ms ease-out; }
@@ -428,10 +429,11 @@ button.sidebar-tab.active { color: #131919; background-color: #e5e7e7; }
   font-size: 11px;
   font-weight: 600;
   background-color: @accent;
-  color: @badge_text;
+  color: #ffffff;
 }
-.dark .rail-badge { border-color: #202121; }
-menubutton.new-chat > button { background-color: @accent; color: #071c13; }
+.dark .rail-badge { border-color: #202121; color: @badge_text; }
+menubutton.new-chat > button { background-color: @accent; color: #ffffff; }
+.dark menubutton.new-chat > button { color: #071c13; }
 menubutton.new-chat > button:hover { background-color: #35d578; }
 menubutton.new-chat > button:checked { background-color: #1ca858; }
 .directory-picker { padding: 8px; }

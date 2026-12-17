@@ -368,8 +368,8 @@ func TestReactionDetails(t *testing.T) {
 			if len(d.items) != 3+20 || d.items[0].emoji != "👍" || !d.items[1].self {
 				failf("items %v", d.items)
 			}
-			if d.text.Text() != "m2" {
-				failf("header text %q", d.text.Text())
+			if d.title.Text() != "20 reactions" || len(d.shown) != 20 {
+				failf("header %q, shown %d", d.title.Text(), len(d.shown))
 			}
 			win = detailsInWindow(d, 500)
 			return true
@@ -415,7 +415,7 @@ func TestReactionDetails(t *testing.T) {
 			return openDetails(u.c.Host()) == d && d.anchoredTo(p.btn)
 		}},
 		uiStep{"own row removes our reaction", func(u *ui) bool {
-			pos := slices.IndexFunc(d.items, func(it reactorItem) bool { return it.self })
+			pos := slices.IndexFunc(d.shown, func(it reactorItem) bool { return it.self })
 			d.activate(uint(pos))
 			if myReactionOf(u) != "" || slices.ContainsFunc(d.items, func(it reactorItem) bool { return it.self }) {
 				failf("own reaction not removed")
@@ -464,6 +464,24 @@ func TestReactionDetails(t *testing.T) {
 		}},
 		uiStep{"closed by scroll", func(u *ui) bool {
 			return openDetails(u.c.Host()) == nil && d.closed && d.scrollOn == nil
+		}},
+		uiStep{"emoji chip reacts", func(u *ui) bool {
+			w := u.chatView.bound[reactKeyB]
+			if w == nil || !pillShown(w) {
+				return false
+			}
+			pillOf(w).btn.Emit("clicked")
+			d = openDetails(u.c.Host())
+			if d == nil {
+				failf("details did not reopen")
+				return true
+			}
+			chip := gtk.BaseWidget(d.tabs.FirstChild()).NextSibling()
+			chip.(*gtk.Button).Emit("clicked")
+			if openDetails(u.c.Host()) != nil || myReactionOf(u) != "👍" {
+				failf("chip did not react")
+			}
+			return true
 		}},
 		uiStep{"deletion closes", func(u *ui) bool {
 			p.btn.Emit("clicked")
