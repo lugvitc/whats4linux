@@ -293,6 +293,7 @@ var setTestScreenToggles = map[string][]func(model.Settings) bool{
 	"chats": {
 		func(s model.Settings) bool { return s.ReplaceTextWithEmojis },
 		func(s model.Settings) bool { return s.EnterIsSend },
+		func(s model.Settings) bool { return s.ReplyToSelection },
 	},
 	"notifications": {
 		func(s model.Settings) bool { return s.MessageNotifications },

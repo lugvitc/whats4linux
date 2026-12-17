@@ -270,7 +270,7 @@ func (w *timelineRow) actionCtx() (MessageActionCtx, bool) {
 		return MessageActionCtx{}, false
 	}
 	a := MessageActionCtx{Host: w.c.host(), Chat: w.boundChat(), Msg: *w.msg}
-	if w.text != nil && w.text.Visible() {
+	if w.text != nil && w.text.Visible() && a.Host.Prefs().ReplyToSelection {
 		if start, end, ok := w.text.SelectionBounds(); ok {
 			text := w.text.Text()
 			a.Selection = view.QuoteSelection(a.Msg, text, charToByte(text, start), charToByte(text, end), w.names)

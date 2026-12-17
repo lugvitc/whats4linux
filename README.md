@@ -49,7 +49,8 @@ The GTK rewrite is in progress. Working today (milestone 2):
 - Text chats (one-to-one and groups) with WhatsApp formatting, links and
   @mentions (with autocomplete), live edits and deletions, typing
   indicators, delivery and read ticks, read receipts
-- Select part of a message or caption, right-click and choose **Reply to selection**.
+- Enable **Settings → Chats → Reply to selection (experimental)** to quote
+  part of a message or caption. Select text, right-click and choose **Reply to selection**.
   Whats4Linux shows the excerpt and lets you click it to jump to the original.
   WhatsApp Web may show the full message even when you send only an excerpt.
 - Open **Emoji → Stickers** to send a static or animated WebP from chat

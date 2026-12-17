@@ -20,6 +20,7 @@ func m6sTestCustom() model.Settings {
 	s.CallNotifications, s.IncomingCallSounds, s.IncomingSounds, s.OutgoingSounds = false, false, false, false
 	s.StartAtLogin, s.MinimizeToTray = true, true
 	s.SpellCheck, s.ReplaceTextWithEmojis, s.EnterIsSend = false, false, false
+	s.ReplyToSelection = true
 	s.SecurityNotifications = true
 	return s
 }
@@ -55,12 +56,12 @@ func TestSettingsMapRoundTrip(t *testing.T) {
 	for _, k := range []string{keyTheme, keyThemeColors, keyReadReceipts, keyBlockUnknown, keyDisableLinkPreviews,
 		keyShowPreviews, keyShowReactionNotifications, keyStatusReactions, keyCallNotifications, keyIncomingCallSounds,
 		keyIncomingSounds, keyOutgoingSounds, keyStartAtLogin, keyMinimizeToTray, keyLanguage, keyFontScale,
-		keySpellCheck, keyReplaceTextWithEmojis, keyEnterIsSend, keyRenderer, keySecurityNotifications} {
+		keySpellCheck, keyReplaceTextWithEmojis, keyEnterIsSend, keyReplyToSelection, keyRenderer, keySecurityNotifications} {
 		if _, ok := m[k]; !ok {
 			t.Errorf("key %s not written", k)
 		}
 	}
-	if len(m) != 21 {
+	if len(m) != 22 {
 		t.Errorf("%d keys written", len(m))
 	}
 	// MessageNotifications off is not read back from the map.

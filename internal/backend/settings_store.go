@@ -33,6 +33,7 @@ const (
 	keySpellCheck                = "spellCheck"
 	keyReplaceTextWithEmojis     = "replaceTextWithEmojis"
 	keyEnterIsSend               = "enterIsSend"
+	keyReplyToSelection          = "replyToSelection"
 	keyRenderer                  = "renderer"
 	keySecurityNotifications     = "securityNotifications"
 )
@@ -55,6 +56,7 @@ func settingsSvcBools(s *model.Settings) map[string]*bool {
 		keySpellCheck:                &s.SpellCheck,
 		keyReplaceTextWithEmojis:     &s.ReplaceTextWithEmojis,
 		keyEnterIsSend:               &s.EnterIsSend,
+		keyReplyToSelection:          &s.ReplyToSelection,
 		keySecurityNotifications:     &s.SecurityNotifications,
 	}
 }

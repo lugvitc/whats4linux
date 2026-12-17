@@ -2,7 +2,8 @@ package gtkui
 
 // Settings → Chats (React ChatsSettingsScreen.tsx): the theme (three-way:
 // the app follows the desktop by default), "Replace text with emojis"
-// (applied by the composer, T8) and "Enter is send". Spell check is
+// (applied by the composer, T8), "Enter is send" and experimental replies
+// to selected text. Spell check is
 // hidden: GTK 4 has no spell checker for a plain GtkTextView (gspell is
 // GTK 3 only; libspelling needs GtkSourceView, which gotk4 does not
 // bind).
@@ -32,5 +33,9 @@ func newSettingsChats(sc *settingsCtx) gtk.Widgetter {
 	col.Append(sc.toggle(i18n.T("Enter is send"), i18n.T("Pressing Enter will send the message instead of creating a new line"),
 		func(s model.Settings) bool { return s.EnterIsSend },
 		func(s *model.Settings, on bool) { s.EnterIsSend = on }, settingsToggleOpts{}).Widget())
+	col.Append(sc.toggle(i18n.T("Reply to selection (experimental)"),
+		i18n.T("Select text in a message or caption and right-click to quote it. Some clients may show the full message."),
+		func(s model.Settings) bool { return s.ReplyToSelection },
+		func(s *model.Settings, on bool) { s.ReplyToSelection = on }, settingsToggleOpts{}).Widget())
 	return col
 }

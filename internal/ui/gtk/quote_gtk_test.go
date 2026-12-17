@@ -697,11 +697,27 @@ func TestReplyToSelectionMenu(t *testing.T) {
 	popupPopover = func(*gtk.Popover) {}
 	defer func() { popupPopover = orig }()
 	runUISteps(t, b, Options{}, steps(stepLoaded, stepOpen(quoteAlice),
-		uiStep{"select and reply", func(u *ui) bool {
+		uiStep{"selection leaves ordinary replies unchanged by default", func(u *ui) bool {
 			w := quoteRow(u, target.ID)
 			if w == nil || w.text.Text() != target.Text {
 				return false
 			}
+			w.text.SelectRegion(12, 18)
+			if !w.menu.open(nil) || !slices.Contains(popoverLabels(w.menu.popover), "Reply") {
+				failf("missing ordinary reply action")
+				return true
+			}
+			w.menu.popover.Child().(*gtk.Box).FirstChild().(*gtk.Button).Emit("clicked")
+			rb := replyBarOf(u.c.Host())
+			if !rb.active() || rb.quote.Partial || rb.quote.Text != target.Text {
+				failf("expected full quote, got %+v", rb.quote)
+			}
+			cancelReply(u.c.Host())
+			return true
+		}},
+		uiStep{"enable and reply to selection", func(u *ui) bool {
+			prefTestApply(u, func(s *model.Settings) { s.ReplyToSelection = true })
+			w := quoteRow(u, target.ID)
 			w.text.SelectRegion(12, 18)
 			if !w.menu.open(nil) || !slices.Contains(popoverLabels(w.menu.popover), "Reply to selection") {
 				failf("missing reply action for %q", w.text.Text())
@@ -727,6 +743,12 @@ func TestReplyToSelectionMenu(t *testing.T) {
 			}
 			if sent[0].QuotedID != target.ID || sent[0].QuoteSelection != "café 🌿" {
 				failf("options %+v", sent[0])
+			}
+			prefTestApply(u, func(s *model.Settings) { s.ReplyToSelection = false })
+			w := quoteRow(u, target.ID)
+			w.text.SelectRegion(12, 18)
+			if !w.menu.open(nil) || !slices.Contains(popoverLabels(w.menu.popover), "Reply") {
+				failf("ordinary reply action did not return after disabling")
 			}
 			return true
 		}},

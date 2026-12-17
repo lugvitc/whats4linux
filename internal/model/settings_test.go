@@ -30,6 +30,7 @@ func TestSettingsDefaults(t *testing.T) {
 		"BlockUnknown": d.BlockUnknown, "DisableLinkPreviews": d.DisableLinkPreviews,
 		"StartAtLogin": d.StartAtLogin, "MinimizeToTray": d.MinimizeToTray,
 		"SecurityNotifications": d.SecurityNotifications,
+		"ReplyToSelection":      d.ReplyToSelection,
 	}
 	for k, v := range off {
 		if v {

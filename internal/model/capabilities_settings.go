@@ -28,6 +28,7 @@ type Settings struct {
 	FontScale                    int    // percent: 80, 90, 100, 110, 120, 130
 	// Chats
 	SpellCheck, ReplaceTextWithEmojis, EnterIsSend bool
+	ReplyToSelection                               bool // Experimental: offer partial quotes for selected text and captions.
 	// Renderer is the GSK renderer used from the next start: one of
 	// Renderers ("auto" = the app's default). The GSK_RENDERER environment
 	// variable overrides it.
