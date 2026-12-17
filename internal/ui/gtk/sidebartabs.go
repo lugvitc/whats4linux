@@ -124,6 +124,8 @@ func (s *Sidebar) newTabStrip(specs []SidebarTabSpec, chatsPage gtk.Widgetter) (
 	strip = gtk.NewBox(gtk.OrientationVertical, 4)
 	strip.AddCSSClass("sidebar-tabs")
 	stack = gtk.NewStack()
+	stack.SetTransitionType(gtk.StackTransitionTypeSlideRight)
+	stack.SetTransitionDuration(160)
 	stack.SetVExpand(true)
 	stack.SetVhomogeneous(false) // hidden tabs do not set the minimum height
 	for _, spec := range specs {

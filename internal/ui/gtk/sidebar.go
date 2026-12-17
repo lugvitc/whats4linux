@@ -137,6 +137,8 @@ func NewSidebar(c *Context) *Sidebar {
 	s.empty.SetVAlign(gtk.AlignCenter)
 
 	s.body = gtk.NewStack()
+	s.body.SetTransitionType(gtk.StackTransitionTypeSlideRight)
+	s.body.SetTransitionDuration(160)
 	s.body.SetVExpand(true)
 	s.inbox = s.newPage(sidebarList, newChatList())
 	s.sidebarPage = s.inbox

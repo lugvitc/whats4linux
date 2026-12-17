@@ -13,10 +13,11 @@ import (
 // close button. A send takes QuotedID and dismisses the preview immediately,
 // even if delivery later fails.
 type replyBar struct {
-	h     *Host
-	root  *gtk.Box
-	view  *quoteView
-	close *gtk.Button
+	h      *Host
+	root   *gtk.Box
+	view   *quoteView
+	close  *gtk.Button
+	replay func()
 
 	chatID string      // chat the reply belongs to; "" = no reply
 	quote  model.Quote // the message replied to (value copy)
@@ -27,6 +28,7 @@ func newReplyBar(h *Host) ComposerAccessory {
 	r.root = gtk.NewBox(gtk.OrientationHorizontal, 8)
 	r.root.AddCSSClass("reply-bar")
 	r.root.SetVisible(false)
+	r.replay = entranceReplay(r.root)
 	r.view.box.SetHExpand(true)
 	r.root.Append(r.view.box)
 	r.close = gtk.NewButton()
@@ -96,6 +98,9 @@ func (r *replyBar) clear() {
 
 func (r *replyBar) setVisible(on bool) {
 	r.root.SetVisible(on)
+	if on {
+		r.replay()
+	}
 	if r.h != nil && r.h.chat != nil && r.h.chat.input != nil {
 		setClass(&r.h.chat.input.row.Widget, "replying", on)
 	}

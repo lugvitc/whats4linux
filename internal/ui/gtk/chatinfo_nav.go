@@ -108,7 +108,8 @@ func newInfoNavStack(root gtk.Widgetter) *infoNavStack {
 	n.stack.AddCSSClass("info-nav")
 	n.stack.SetVExpand(true)
 	n.stack.SetHExpand(true)
-	n.stack.SetTransitionType(gtk.StackTransitionTypeNone)
+	n.stack.SetTransitionType(gtk.StackTransitionTypeSlideLeft)
+	n.stack.SetTransitionDuration(160)
 	n.stack.AddNamed(root, "info")
 	n.pages = []infoNavPage{{name: "info", widget: root}}
 	n.stack.AddController(newShortcuts("Escape", func() bool {
@@ -153,6 +154,7 @@ func (n *infoNavStack) Push(title string, body gtk.Widgetter, onPop func()) {
 	n.seq++
 	name := fmt.Sprintf("sub-%d", n.seq)
 	n.stack.AddNamed(page, name)
+	n.stack.SetTransitionType(gtk.StackTransitionTypeSlideLeft)
 	n.stack.SetVisibleChildName(name)
 	n.pages = append(n.pages, infoNavPage{name: name, widget: page, onPop: onPop})
 	n.title = append(n.title, title)
@@ -167,6 +169,7 @@ func (n *infoNavStack) Pop() {
 	top := n.pages[len(n.pages)-1]
 	n.pages = n.pages[:len(n.pages)-1]
 	n.title = n.title[:len(n.title)-1]
+	n.stack.SetTransitionType(gtk.StackTransitionTypeSlideRight)
 	n.stack.SetVisibleChildName(n.pages[len(n.pages)-1].name)
 	n.stack.Remove(top.widget)
 	if top.onPop != nil {

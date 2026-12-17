@@ -46,6 +46,7 @@ button.poll-option {
   font-weight: normal;
   font-size: 14px;
   color: inherit;
+  transition: background-color 140ms ease-out;
 }
 
 button.poll-option:hover, button.poll-view-votes:hover {
@@ -71,6 +72,7 @@ button.poll-option:focus-visible, button.poll-view-votes:focus-visible {
   min-height: 14px;
   border: 2px solid @secondary;
   border-radius: 50%;
+  transition: background-color 160ms ease-out, border-color 160ms ease-out;
 }
 .dark .poll-indicator { border-color: @secondary_dark; }
 .poll-indicator.checked {

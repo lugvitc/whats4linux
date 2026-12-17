@@ -294,7 +294,7 @@ func jumpToQuote(h *Host, chatID string, q model.Quote) {
 		notAvailable()
 		return
 	}
-	jumpOrToast(h, chatID, q.MessageID)
+	jumpOrToast(h, chatID, q.MessageID, true)
 }
 
 // --- screenshots ---

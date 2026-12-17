@@ -38,7 +38,9 @@ func TestSidePanelFitsNarrowWindows(t *testing.T) {
 	runUISteps(t, newM5(t), Options{Width: 975, Height: 700}, steps(
 		stepLoaded,
 		stepInfo(fake.M5GroupID),
-		uiStep{"panel laid out", func(u *ui) bool { return u.panel.root.Mapped() && u.panel.root.Width() > 0 }},
+		uiStep{"panel laid out", func(u *ui) bool {
+			return u.panel.revealer.ChildRevealed() && u.panel.root.Mapped() && u.panel.root.Width() > 0
+		}},
 		uiStep{"never needs both widths", func(u *ui) bool {
 			area := u.panel.area
 			cmin, pmin := hMin(u.content), hMin(u.panel.root)
@@ -93,8 +95,13 @@ func TestSidePanelFitsNarrowWindows(t *testing.T) {
 			if h.SidePanelID() != "" {
 				failf("panel over the chat stayed open")
 			}
-			// Closed: the chat takes the whole area.
-			u.c.Host().CloseSidePanel("")
+			return true
+		}},
+		uiStep{"chat fills the area after the slide out", func(u *ui) bool {
+			if u.panel.root.Visible() {
+				return false
+			}
+			area := u.panel.area
 			area.Allocate(700, 600, -1, nil)
 			if _, cw, _ := boundsIn(u.content, area); cw != 700 || u.panel.overlaid() || !u.content.ChildVisible() {
 				failf("closed panel: content %d", cw)

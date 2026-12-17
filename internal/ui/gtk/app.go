@@ -561,7 +561,7 @@ func (u *ui) build() {
 		chat.Unread = u.sidebar.selectedUnread // the chat view acknowledges these
 		u.withdrawNotification(chat.ID)
 		if chat.ID != u.chatView.ChatID() {
-			u.panel.close("") // panels belong to the chat they were opened for
+			u.panel.closeNow() // panels belong to the chat they were opened for
 		}
 		u.contentPage.close("")
 		u.chatView.Open(chat)
@@ -604,6 +604,8 @@ func (u *ui) build() {
 	// page's minimum (a 552 px minimum height clipped the composer in a
 	// 498 px tiled window).
 	u.pages = gtk.NewStack()
+	u.pages.SetTransitionType(gtk.StackTransitionTypeSlideLeftRight)
+	u.pages.SetTransitionDuration(180)
 	u.pages.SetHhomogeneous(false)
 	u.pages.SetVhomogeneous(false)
 	u.pages.AddNamed(u.login.Root, PageLogin)
@@ -917,7 +919,7 @@ func (u *ui) loggedOut() {
 	u.banner.SetStatus(model.LoginLoggedOut)
 	u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), model.LoginLoggedOut))
 	u.loadSeq++ // drop a chat list load still in flight
-	u.panel.close("")
+	u.panel.closeNow()
 	u.fullPages.closeAll()
 	u.contentPage.close("")
 	u.chatView.Close()

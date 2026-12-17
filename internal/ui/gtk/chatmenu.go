@@ -124,6 +124,7 @@ func newChatMenu(s *Sidebar, parent *gtk.Box) *chatMenu {
 
 	m.popover = gtk.NewPopoverMenuFromModel(gio.NewMenu())
 	m.popover.AddCSSClass("chat-menu")
+	repeatEntrance(m.popover)
 	m.popover.SetHasArrow(false)
 	m.popover.SetPosition(gtk.PosBottom)
 	m.popover.SetHAlign(gtk.AlignStart)

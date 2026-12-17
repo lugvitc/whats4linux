@@ -183,11 +183,12 @@ func TestChatInfoContact(t *testing.T) {
 			if !pressShortcut(u.panel.root, "Escape") {
 				failf("escape not handled")
 			}
-			if u.c.Host().SidePanelID() != "" || panelOf(u) != nil {
-				failf("panel still open")
+			if u.c.Host().SidePanelID() != "" {
+				failf("panel did not start closing")
 			}
 			return true
 		}},
+		uiStep{"panel closed", func(u *ui) bool { return panelOf(u) == nil && !u.panel.root.Visible() }},
 	)...)
 }
 

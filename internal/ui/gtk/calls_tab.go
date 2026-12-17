@@ -65,6 +65,8 @@ func visibleCalls(h *Host) *callsTab {
 
 func newCallsTab(h *Host) SidebarTab {
 	t := &callsTab{h: h, root: gtk.NewStack(), picker: newDirectory(h, true), list: gtk.NewStringList(nil)}
+	t.root.SetTransitionType(gtk.StackTransitionTypeSlideRight)
+	t.root.SetTransitionDuration(160)
 	t.log, _ = h.Backend().(model.CallLog)
 	t.root.SetVhomogeneous(false)
 	t.header()

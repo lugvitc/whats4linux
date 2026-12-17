@@ -107,6 +107,7 @@ func (s *recSurface) setTyping(text string)      { s.typing = append(s.typing, t
 func (s *recSurface) namesChanged()              { s.renames++ }
 func (s *recSurface) rebind(key string)          { s.rebinds = append(s.rebinds, key) }
 func (s *recSurface) reveal(key string)          { s.reveals = append(s.reveals, key) }
+func (s *recSurface) revealAnimated(key string)  { s.reveal(key) }
 func (s *recSurface) setDetached(d bool)         { s.detached = append(s.detached, d) }
 func (s *recSurface) last(t *testing.T) rowsCall { t.Helper(); return s.lastN(t, 1) }
 func (s *recSurface) lastN(t *testing.T, n int) rowsCall {

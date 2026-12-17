@@ -21,11 +21,12 @@ const sidePanelWidth = 400
 
 // sidePanelHost renders the open side panel. Main-thread only.
 type sidePanelHost struct {
-	root   *gtk.Box
-	title  *gtk.Label
-	scroll *gtk.ScrolledWindow
-	cur    *SidePanel
-	area   *gtk.Box // the content area laying the panel out (sidepanel_layout.go)
+	root     *gtk.Box
+	revealer *gtk.Revealer
+	title    *gtk.Label
+	scroll   *gtk.ScrolledWindow
+	cur      *SidePanel
+	area     *gtk.Box // the content area laying the panel out (sidepanel_layout.go)
 	// A cover moved the focus from prevFocus (in the content) to
 	// coverFocus (in the panel); both nil otherwise (sidepanel_layout.go).
 	prevFocus, coverFocus gtk.Widgetter
@@ -33,7 +34,9 @@ type sidePanelHost struct {
 	// the content closes with the focus inside it, which would otherwise
 	// be left on hidden widgets. A covering panel needs none: the content
 	// takes it back when it shows again (chatview_map.go).
-	refocus func()
+	refocus      func()
+	closing      *SidePanel
+	closeRefocus bool
 }
 
 // iconSidePanelClose is the header's close mark (×, WhatsApp Web's panel
@@ -70,6 +73,15 @@ func newSidePanelHost() *sidePanelHost {
 	p.root.Append(header)
 	p.root.Append(p.scroll)
 	p.root.SetVisible(false)
+	p.revealer = gtk.NewRevealer()
+	p.revealer.SetTransitionType(gtk.RevealerTransitionTypeSlideLeft)
+	p.revealer.SetTransitionDuration(180)
+	p.revealer.SetChild(p.root)
+	p.revealer.NotifyProperty("child-revealed", func() {
+		if p.closing != nil && !p.revealer.ChildRevealed() {
+			p.finishClose(true)
+		}
+	})
 	p.root.AddController(newShortcuts("Escape", func() bool { return p.close("") }))
 	return p
 }
@@ -77,6 +89,7 @@ func newSidePanelHost() *sidePanelHost {
 // open shows panel, closing the open one first (its OnClose runs; the
 // focus is not handed to the chat: it stays in the panel area).
 func (p *sidePanelHost) open(panel SidePanel) {
+	p.finishClose(false)
 	p.closeFor("", true)
 	p.cur = &panel
 	w := panel.Width
@@ -86,7 +99,9 @@ func (p *sidePanelHost) open(panel SidePanel) {
 	p.root.SetSizeRequest(w, -1)
 	p.title.SetText(i18n.T(panel.Title)) // a msgid; names pass through
 	p.scroll.SetChild(panel.Body)
+	p.root.SetCanTarget(true)
 	p.root.SetVisible(true)
+	p.revealer.SetRevealChild(true)
 }
 
 // close closes the open panel if its ID is id ("" = any); it reports
@@ -102,15 +117,37 @@ func (p *sidePanelHost) closeFor(id string, replace bool) bool {
 	refocus := !replace && !p.overlaid() && p.hasFocus()
 	cur := p.cur
 	p.cur = nil
+	p.closing, p.closeRefocus = cur, refocus
+	if replace {
+		p.finishClose(false)
+		return true
+	}
+	p.root.SetCanTarget(false)
+	p.revealer.SetRevealChild(false)
+	return true
+}
+
+func (p *sidePanelHost) finishClose(refocus bool) {
+	if p.closing == nil {
+		return
+	}
 	p.root.SetVisible(false)
 	p.scroll.SetChild(nil)
+	p.revealer.SetRevealChild(false)
+	cur := p.closing
+	p.closing = nil
 	if cur.OnClose != nil {
 		cur.OnClose()
 	}
-	if refocus && p.refocus != nil {
+	if refocus && p.closeRefocus && p.refocus != nil {
 		p.refocus()
 	}
-	return true
+	p.closeRefocus = false
+}
+
+func (p *sidePanelHost) closeNow() {
+	p.finishClose(false)
+	p.closeFor("", true)
 }
 
 // hasFocus reports whether the window's keyboard focus is in the panel.
