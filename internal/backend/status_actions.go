@@ -49,7 +49,7 @@ func (b *Backend) ReplyStatus(ctx context.Context, id, text string) error {
 	if err != nil {
 		return err
 	}
-	ci, err := b.quotedContext(ctx, types.StatusBroadcastJID, id)
+	ci, err := b.quotedContext(ctx, types.StatusBroadcastJID, id, "")
 	if err != nil {
 		return err
 	}

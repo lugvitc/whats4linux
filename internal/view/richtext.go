@@ -456,8 +456,13 @@ type mentionRepl struct{ a, b, n int }
 // around a mention move with the new text; an entity boundary inside a
 // replaced mention snaps to its edge. A nil name leaves the text as sent.
 func RichTextWithNames(text string, ents []model.Entity, name NameFunc) (string, []AttrSpan) {
+	body, moved, _ := expandMentions(text, ents, name)
+	return RichText(body, moved)
+}
+
+func expandMentions(text string, ents []model.Entity, name NameFunc) (string, []model.Entity, []mentionRepl) {
 	if name == nil {
-		return RichText(text, ents)
+		return text, ents, nil
 	}
 	ents = validEntities(text, ents)
 	var mentions []model.Entity
@@ -467,7 +472,7 @@ func RichTextWithNames(text string, ents []model.Entity, name NameFunc) (string,
 		}
 	}
 	if len(mentions) == 0 {
-		return RichText(text, ents)
+		return text, ents, nil
 	}
 	sort.SliceStable(mentions, func(i, j int) bool { return mentions[i].Offset < mentions[j].Offset })
 
@@ -498,7 +503,7 @@ func RichTextWithNames(text string, ents []model.Entity, name NameFunc) (string,
 			moved = append(moved, model.Entity{Type: e.Type, Offset: s, Length: en - s, Data: e.Data})
 		}
 	}
-	return RichText(out, moved)
+	return out, moved, reps
 }
 
 // isolateName removes explicit bidi controls from a display name and,

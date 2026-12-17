@@ -68,7 +68,7 @@ func (b *Backend) uploadMessage(ctx context.Context, client waClient, chat types
 	if len(caption) > maxTextBytes {
 		return nil, nil, "", invalidf("caption too long (%d bytes, max %d)", len(caption), maxTextBytes)
 	}
-	ci, err := b.quotedContext(ctx, chat, opts.QuotedID)
+	ci, err := b.quotedContext(ctx, chat, opts.QuotedID, opts.QuoteSelection)
 	if err != nil {
 		return nil, nil, "", err
 	}

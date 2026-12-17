@@ -685,3 +685,50 @@ func TestQuotePreviewLineBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestReplyToSelectionMenu(t *testing.T) {
+	isolateExtensions(t)
+	registerQuoteExtensions()
+	b, all := newQuoteBackend()
+	target := &all[len(all)-6]
+	target.Text = "🐧 here is a café 🌿 and more"
+	target.Entities = nil
+	orig := popupPopover
+	popupPopover = func(*gtk.Popover) {}
+	defer func() { popupPopover = orig }()
+	runUISteps(t, b, Options{}, steps(stepLoaded, stepOpen(quoteAlice),
+		uiStep{"select and reply", func(u *ui) bool {
+			w := quoteRow(u, target.ID)
+			if w == nil || w.text.Text() != target.Text {
+				return false
+			}
+			w.text.SelectRegion(12, 18)
+			if !w.menu.open(nil) || !slices.Contains(popoverLabels(w.menu.popover), "Reply to selection") {
+				failf("missing reply action for %q", w.text.Text())
+			}
+			// A popover can take focus and clear the GTK selection.
+			w.text.SelectRegion(0, 0)
+			w.menu.popover.Child().(*gtk.Box).FirstChild().(*gtk.Button).Emit("clicked")
+			rb := replyBarOf(u.c.Host())
+			if !rb.active() || rb.view.snippet.Text() != "café 🌿" {
+				failf("reply preview %q", rb.view.snippet.Text())
+			}
+			u.chatView.input.buf.SetText("yes")
+			u.chatView.input.submit()
+			if rb.active() {
+				failf("reply bar remained open")
+			}
+			return true
+		}},
+		uiStep{"sent selection", func(u *ui) bool {
+			sent := b.sent()
+			if len(sent) == 0 {
+				return false
+			}
+			if sent[0].QuotedID != target.ID || sent[0].QuoteSelection != "café 🌿" {
+				failf("options %+v", sent[0])
+			}
+			return true
+		}},
+	)...)
+}

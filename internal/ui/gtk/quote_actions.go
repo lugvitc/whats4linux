@@ -57,7 +57,7 @@ func registerQuoteExtensions() {
 	registerMessageAction(MessageAction{
 		ID: "reply", Label: "Reply", Icon: &iconQuoteReply, Order: 10, DoubleClick: true,
 		Visible:  replyVisible,
-		Activate: func(a MessageActionCtx) { startReply(a.Host, a.Chat, a.Msg) },
+		Activate: func(a MessageActionCtx) { startReplySelection(a.Host, a.Chat, a.Msg, a.Selection) },
 	})
 	registerShortcut(Shortcut{ID: "reply-cancel", Trigger: "Escape", Activate: escapeReply})
 	registerEventHandler(model.EventMessageRemoved, "reply-cancel", dropRepliedMessage)
@@ -227,6 +227,10 @@ func replyBarOf(h *Host) *replyBar {
 // open chat and m one of its messages, and the chat not send-locked).
 // Main thread.
 func startReply(h *Host, chat model.Chat, m model.Message) bool {
+	return startReplySelection(h, chat, m, "")
+}
+
+func startReplySelection(h *Host, chat model.Chat, m model.Message, selection string) bool {
 	rb := replyBarOf(h)
 	if rb == nil || chat.ID == "" || m.ID == "" || (m.ChatID != "" && m.ChatID != chat.ID) {
 		return false
@@ -234,8 +238,12 @@ func startReply(h *Host, chat model.Chat, m model.Message) bool {
 	if open, ok := h.OpenChat(); !ok || open.ID != chat.ID || sendLocked(h, chat.ID) {
 		return false
 	}
+	q := view.QuoteOf(m).WithSelection(selection)
+	if selection != "" && !q.Partial {
+		return false
+	}
 	cancelEdit(h) // a reply is a new message: the edit (if any) ends
-	rb.set(chat.ID, view.QuoteOf(m))
+	rb.set(chat.ID, q)
 	h.ComposerFocus()
 	return true
 }

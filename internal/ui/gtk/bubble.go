@@ -269,7 +269,14 @@ func (w *timelineRow) actionCtx() (MessageActionCtx, bool) {
 	if w.msg == nil || w.msg.Kind == kindUpload {
 		return MessageActionCtx{}, false
 	}
-	return MessageActionCtx{Host: w.c.host(), Chat: w.boundChat(), Msg: *w.msg}, true
+	a := MessageActionCtx{Host: w.c.host(), Chat: w.boundChat(), Msg: *w.msg}
+	if w.text != nil && w.text.Visible() {
+		if start, end, ok := w.text.SelectionBounds(); ok {
+			text := w.text.Text()
+			a.Selection = view.QuoteSelection(a.Msg, text, charToByte(text, start), charToByte(text, end), w.names)
+		}
+	}
+	return a, true
 }
 
 func (w *timelineRow) boundChat() model.Chat {

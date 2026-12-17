@@ -7,7 +7,8 @@ import (
 
 // SendOptions modifies how a message is sent.
 type SendOptions struct {
-	QuotedID string // message being replied to; "" = none
+	QuoteSelection string // exact substring of the original plain text or caption
+	QuotedID       string // message being replied to; "" = none
 }
 
 // IsZero reports whether o requests a plain send.

@@ -519,3 +519,60 @@ func TestQuoteOf(t *testing.T) {
 		t.Fatalf("quote %+v", q)
 	}
 }
+
+func TestReplyToSelection(t *testing.T) {
+	b, _, _, sends := newActionFake(t)
+	ctx := context.Background()
+	const original = "before 🌿 café and after"
+	seed(t, b, actDM, actDM, "source", t0, original)
+	var batch []model.Message
+	for _, part := range []string{"", "🌿 café", "after", ""} {
+		m, err := b.SendTextWith(ctx, actDM, "answer", model.SendOptions{QuotedID: "source", QuoteSelection: part})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ci := sends.last(t).msg.GetExtendedTextMessage().GetContextInfo()
+		if ci.GetStanzaID() != "source" || ci.GetParticipant() != actDM || ci.GetQuotedMessage().GetConversation() != original ||
+			ci.GetPartiallySelectedContent().GetText() != part || (ci.GetPartiallySelectedContent() == nil) != (part == "") {
+			t.Fatalf("wire context for %q: %v", part, ci)
+		}
+		if m.Quote == nil || m.Quote.Partial != (part != "") || (part != "" && m.Quote.Text != part) {
+			t.Fatalf("immediate preview: %+v", m.Quote)
+		}
+		batch = append(batch, mustMsg(t, b, actDM, m.ID))
+	}
+	enrichQuotes(b, actDM, batch)
+	for i, want := range []string{original, "🌿 café", "after", original} {
+		if q := batch[i].Quote; q == nil || q.Text != want || q.MessageID != "source" {
+			t.Fatalf("reloaded reply %d: %+v", i, q)
+		}
+	}
+	for _, invalid := range []string{"   ", "never said that", "before after"} {
+		_, err := b.SendTextWith(ctx, actDM, "invalid", model.SendOptions{QuotedID: "source", QuoteSelection: invalid})
+		if !errors.Is(err, model.ErrInvalid) {
+			t.Fatalf("selection %q: %v", invalid, err)
+		}
+	}
+	if len(sends.all()) != 4 {
+		t.Fatal("sent a quote that did not match its source")
+	}
+}
+
+func TestRetryReplyToSelection(t *testing.T) {
+	b, _, _, sends := newActionFake(t)
+	seed(t, b, actDM, actDM, "source", t0, "before selected after")
+	ctx := context.Background()
+	sends.fail(errors.New("offline"))
+	m, err := b.SendTextWith(ctx, actDM, "answer", model.SendOptions{QuotedID: "source", QuoteSelection: "selected"})
+	if err == nil || m.Status != model.StatusFailed {
+		t.Fatalf("expected failed reply: %v", err)
+	}
+	sends.fail(nil)
+	if err := b.RetryMessage(ctx, actDM, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	ci := sends.last(t).msg.GetExtendedTextMessage().GetContextInfo()
+	if ci.GetStanzaID() != "source" || ci.GetPartiallySelectedContent().GetText() != "selected" {
+		t.Fatalf("retried reply: %v", ci)
+	}
+}

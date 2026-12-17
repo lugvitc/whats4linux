@@ -16,10 +16,11 @@ import (
 
 // MessageActionCtx is what an action sees.
 type MessageActionCtx struct {
-	Host   *Host
-	Chat   model.Chat
-	Msg    model.Message
-	Anchor gtk.Widgetter // the bubble, for popovers
+	Host      *Host
+	Chat      model.Chat
+	Msg       model.Message
+	Anchor    gtk.Widgetter // the bubble, for popovers
+	Selection string        // selected message text in its original form
 }
 
 // MessageAction registers one menu entry (registerMessageAction).
@@ -219,9 +220,18 @@ func (m *rowMenu) bound(_ *gtk.Label, _ []view.AttrSpan) {
 
 // run activates action id for the bound message.
 func (m *rowMenu) run(id string) {
+	m.runSelected(id, "", "")
+}
+
+// Opening the popover can clear the label selection. Use the snapshot from
+// before focus moved, but recheck the row and action permissions on click.
+func (m *rowMenu) runSelected(id, msgID, selected string) {
 	a, ok := m.message()
-	if !ok {
+	if !ok || (msgID != "" && a.Msg.ID != msgID) {
 		return
+	}
+	if msgID != "" {
+		a.Selection = selected
 	}
 	a = m.withAnchor(a)
 	for _, act := range visibleMessageActions(m.actions, a) {
@@ -251,7 +261,11 @@ func (m *rowMenu) open(at *gdk.Rectangle) bool {
 	}
 	m.ensurePopover()
 	box := gtk.NewBox(gtk.OrientationVertical, 0)
+	msgID, selected := a.Msg.ID, a.Selection
 	for _, act := range vis {
+		if act.ID == "reply" && selected != "" {
+			act.Label = "Reply to selection"
+		}
 		b := gtk.NewButton()
 		b.AddCSSClass("flat")
 		b.AddCSSClass("msg-action")
@@ -267,7 +281,7 @@ func (m *rowMenu) open(at *gdk.Rectangle) bool {
 		row.Append(l)
 		b.SetChild(row)
 		id := act.ID
-		b.ConnectClicked(func() { m.run(id) })
+		b.ConnectClicked(func() { m.runSelected(id, msgID, selected) })
 		box.Append(b)
 	}
 	m.popover.SetChild(box)
@@ -319,6 +333,7 @@ func (m *rowMenu) message() (MessageActionCtx, bool) {
 	a, ok := m.ctx()
 	if ok && m.child != nil {
 		a.Msg = *m.child
+		a.Selection = ""
 	}
 	return a, ok
 }

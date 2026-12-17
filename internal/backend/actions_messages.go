@@ -103,9 +103,10 @@ func (b *Backend) SendTextWith(ctx context.Context, chatID, markup string, opts 
 			return model.Message{}, fmt.Errorf("%w: reply to a deleted message or notice", model.ErrNotAllowed)
 		}
 	}
-	m, err := b.Send(ctx, id, Outgoing{Kind: OutText, Text: markup, QuotedID: opts.QuotedID})
+	m, err := b.Send(ctx, id, Outgoing{Kind: OutText, Text: markup, QuotedID: opts.QuotedID, QuoteSelection: opts.QuoteSelection})
 	if opts.QuotedID != "" && m.ID != "" && m.Quote == nil {
-		m.Quote = quoteOf(quoted)
+		q := quoteOf(quoted).WithSelection(opts.QuoteSelection)
+		m.Quote = &q
 	}
 	return m, err
 }

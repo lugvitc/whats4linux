@@ -59,7 +59,11 @@ func (r *replyBar) SendOptions(chatID string) model.SendOptions {
 	if r.chatID == "" || chatID != r.chatID {
 		return model.SendOptions{}
 	}
-	return model.SendOptions{QuotedID: r.quote.MessageID}
+	opts := model.SendOptions{QuotedID: r.quote.MessageID}
+	if r.quote.Partial {
+		opts.QuoteSelection = r.quote.Text
+	}
+	return opts
 }
 
 // Sent clears the reply once the outgoing message has its own quote.

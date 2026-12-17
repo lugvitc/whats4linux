@@ -23,7 +23,7 @@ const (
 const messageCols = `m.chat_jid, m.id, m.sender_jid, m.ts, m.from_me, m.kind, m.text,
 	COALESCE(m.reply_to_id, ''), COALESCE(m.reply_to_sender, ''),
 	m.edited, m.forwarded, m.deleted, m.status, COALESCE(mm.file_name, ''),
-	m.reply_to_kind, m.reply_to_text, COALESCE(m.seq, 0), m.view_once,
+	m.reply_to_kind, m.reply_to_text, COALESCE(m.reply_selection, ''), COALESCE(m.seq, 0), m.view_once,
 	EXISTS (SELECT 1 FROM starred_messages s WHERE s.chat_jid = m.chat_jid AND s.message_id = m.id)`
 
 const messageFrom = `FROM messages m
@@ -157,13 +157,16 @@ func (s *Store) saveMessageSeq(m model.Message, media *Media) (int64, error) {
 	}
 	q := `INSERT INTO messages
 		(chat_jid, id, sender_jid, ts, from_me, kind, text, reply_to_id, reply_to_sender,
-		 edited, forwarded, deleted, status, reply_to_kind, reply_to_text, seq, view_once)
-		VALUES (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?1, ?14, ?15, ?16, ?17)
+		 edited, forwarded, deleted, status, reply_to_kind, reply_to_text, seq, view_once, reply_selection)
+		VALUES (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?1, ?14, ?15, ?16, ?17, NULLIF(?18, ''))
 		ON CONFLICT (chat_jid, id) DO UPDATE SET
 		  sender_jid = excluded.sender_jid, ts = excluded.ts, from_me = excluded.from_me,
 		  kind = excluded.kind, text = excluded.text, reply_to_id = excluded.reply_to_id,
 		  reply_to_sender = excluded.reply_to_sender, edited = excluded.edited,
 		  forwarded = excluded.forwarded, deleted = excluded.deleted, view_once = excluded.view_once,
+		  reply_selection = CASE WHEN excluded.reply_to_id IS NULL THEN NULL
+		    WHEN messages.reply_to_id = excluded.reply_to_id THEN COALESCE(excluded.reply_selection, messages.reply_selection)
+		    ELSE excluded.reply_selection END,
 		  reply_to_kind = CASE WHEN excluded.reply_to_id IS NULL THEN NULL
 		    ELSE COALESCE(excluded.reply_to_kind, messages.reply_to_kind) END,
 		  reply_to_text = CASE WHEN excluded.reply_to_id IS NULL THEN NULL
@@ -177,7 +180,7 @@ func (s *Store) saveMessageSeq(m model.Message, media *Media) (int64, error) {
 		next := s.lastSeq + 1
 		res, err := tx.Exec(q, int(m.Status), m.ChatID, m.ID, m.SenderID, m.At.Unix(), boolInt(m.FromMe),
 			int(m.Kind), text, replyID, replySender, boolInt(m.Edited), forwardedValue(m), boolInt(m.Deleted),
-			replyKind, replyText, next, boolInt(m.ViewOnce))
+			replyKind, replyText, next, boolInt(m.ViewOnce), m.ReplySelection)
 		if err != nil {
 			return err
 		}
@@ -366,7 +369,7 @@ func scanMessage(r rowScanner) (model.Message, error) {
 	var replyText sql.NullString
 	err := r.Scan(&m.ChatID, &m.ID, &m.SenderID, &ts, &fromMe, &m.Kind, &m.Text,
 		&m.ReplyToID, &m.ReplyToSender, &edited, &forwarded, &deleted, &m.Status, &m.FileName,
-		&replyKind, &replyText, &m.Seq, &viewOnce, &starred)
+		&replyKind, &replyText, &m.ReplySelection, &m.Seq, &viewOnce, &starred)
 	m.ForwardingScore = max(forwarded, 0)
 	m.ViewOnce, m.Starred = viewOnce != 0, starred != 0
 	if m.ReplyToID != "" && replyKind.Valid {

@@ -1,6 +1,12 @@
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/lugvitc/whats4linux/internal/textfmt"
+)
 
 // Aux data attached to a Message through pointers (Message.Quote, Media,
 // Poll, Contact, LinkPreview, Reactions, Card). A value reached through such a
@@ -18,7 +24,42 @@ type Quote struct {
 	Entities  []Entity // formatting of Text
 	FileName  string
 	ThumbPath string // cached thumbnail of quoted image/video/sticker; "" = none
+	Partial   bool   // Text holds just the selected excerpt
 	Missing   bool   // the quoted message is not stored locally
+}
+
+// WithSelection restricts a quote to a verbatim excerpt. Never substitute
+// unverified text for the original, including when a peer sent the selection.
+// WhatsApp supplies text without an offset, so repeated matches use the first.
+func (q Quote) WithSelection(s string) Quote {
+	if s == "" || s == q.Text || !utf8.ValidString(s) || strings.TrimSpace(s) == "" {
+		return q
+	}
+	switch q.Kind {
+	case KindText, KindImage, KindVideo, KindDocument:
+	default:
+		return q
+	}
+	start := strings.Index(q.Text, s)
+	if start < 0 {
+		return q
+	}
+	end := start + len(s)
+	var entities []Entity
+	for _, e := range q.Entities {
+		lo, hi := max(start, e.Offset), min(end, e.Offset+e.Length)
+		if lo >= hi {
+			continue
+		}
+		// A fragment of a link or mention must not activate the whole thing.
+		if (e.Type == textfmt.Mention || e.Type == textfmt.URL) && hi-lo != e.Length {
+			continue
+		}
+		e.Offset, e.Length = lo-start, hi-lo
+		entities = append(entities, e)
+	}
+	q.Text, q.Entities, q.Partial = s, entities, true
+	return q
 }
 
 // Reaction is one sender's reaction to a message.

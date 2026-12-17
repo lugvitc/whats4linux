@@ -455,7 +455,11 @@ func (b *Backend) sendLocked(chatID string, opts model.SendOptions, echo bool, f
 		if err != nil {
 			return model.Message{}, err
 		}
-		quote = quoteOf(b.msgs[chatID][i])
+		q := quoteOf(b.msgs[chatID][i]).WithSelection(opts.QuoteSelection)
+		if opts.QuoteSelection != "" && !q.Partial {
+			return model.Message{}, model.ErrInvalid
+		}
+		quote = &q
 	}
 	b.nextID++
 	m := model.Message{
@@ -465,6 +469,7 @@ func (b *Backend) sendLocked(chatID string, opts model.SendOptions, echo bool, f
 	}
 	fill(&m)
 	if quote != nil {
+		m.ReplySelection = opts.QuoteSelection
 		m.ReplyToID, m.ReplyToSender, m.Quote = quote.MessageID, quote.SenderID, quote
 	}
 	b.appendLocked(chat, m)

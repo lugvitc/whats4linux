@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 )
 
 func TestQuoteSnippet(t *testing.T) {
@@ -95,5 +96,29 @@ func TestQuoteSender(t *testing.T) {
 		if got != c.want || self != c.self {
 			t.Errorf("%+v: got %q,%v want %q,%v", c.q, got, self, c.want, c.self)
 		}
+	}
+}
+
+func TestQuoteSelection(t *testing.T) {
+	m := model.Message{Kind: model.KindText, Text: "é @123 hello world", Entities: []model.Entity{
+		{Type: textfmt.Mention, Offset: 3, Length: 4, Data: "123@s.whatsapp.net"},
+		{Type: textfmt.Bold, Offset: 8, Length: 11},
+	}}
+	name := func(string) (string, bool) { return "My local name", true }
+	shown, _ := RichTextWithNames(m.Text, m.Entities, name)
+	end := strings.Index(shown, "hello") + 3
+	got := QuoteSelection(m, shown, 5, end, name)
+	if got != "@123 hel" {
+		t.Fatalf("excerpt %q from %q", got, shown)
+	}
+	q := QuoteOf(m).WithSelection(got)
+	if !q.Partial || len(q.Entities) != 2 || q.Entities[0].Offset != 0 || q.Entities[1].Offset != 5 || q.Entities[1].Length != 3 || m.Entities[1].Length != 11 {
+		t.Fatalf("styles changed: %+v", q)
+	}
+	if s, _ := RichTextWithNames(q.Text, q.Entities, name); !strings.Contains(s, "My local name") {
+		t.Fatalf("mention lost: %q", s)
+	}
+	if got := QuoteSelection(m, shown, 0, len(shown), name); got != "" {
+		t.Fatalf("whole-message selection: %q", got)
 	}
 }

@@ -98,7 +98,7 @@ func (k *chatController) queueUploads(ctl *attachCtl, files []batchFile, opts mo
 			it.Att.Caption = f.caption
 		}
 		m := model.Message{ID: fmt.Sprintf("upload-%d", uploadSequence.Add(1)), ChatID: chat, Kind: kindUpload,
-			FromMe: true, Status: model.StatusPending, At: k.now(), FileName: it.Name, Text: it.Att.Caption, ReplyToID: opts.QuotedID}
+			FromMe: true, Status: model.StatusPending, At: k.now(), FileName: it.Name, Text: it.Att.Caption, ReplyToID: opts.QuotedID, ReplySelection: opts.QuoteSelection}
 		if rb := replyBarOf(ctl.h); rb != nil && opts.QuotedID != "" && rb.quote.MessageID == opts.QuotedID {
 			q := rb.quote
 			m.Quote = &q

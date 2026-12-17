@@ -81,7 +81,7 @@ func mergeSendOptions(chatID string, srcs []SendOptionSource) model.SendOptions 
 	for _, s := range srcs {
 		o := s.SendOptions(chatID)
 		if out.QuotedID == "" && o.QuotedID != "" {
-			out.QuotedID = o.QuotedID
+			out = o
 		}
 	}
 	return out

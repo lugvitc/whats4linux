@@ -125,6 +125,7 @@ type Outgoing struct {
 	Path            string   // media file to upload
 	Mime            string   // "" = a default for Kind
 	FileName        string   // documents; "" = base name of Path
+	QuoteSelection  string   // exact excerpt for a partial reply
 	QuotedID        string   // message being replied to ("" = none)
 	Mentions        []string // mentioned JIDs ("@<number>" in Text)
 	PollOptions     []string // OutPoll
@@ -181,7 +182,7 @@ func (b *Backend) Send(ctx context.Context, chatID string, out Outgoing) (model.
 	if err := b.writeRefused(ctx, client, chat); err != nil {
 		return model.Message{}, err
 	}
-	ci, err := b.quotedContext(ctx, chat, out.QuotedID)
+	ci, err := b.quotedContext(ctx, chat, out.QuotedID, out.QuoteSelection)
 	if err != nil {
 		return model.Message{}, err
 	}
@@ -522,7 +523,10 @@ func fileBase(p string) string {
 // members by (targetParticipant: the LID in LID-addressed groups, as in
 // the keys of reactions, pins and revokes), so it may fetch the group's
 // roster: network I/O, never on the GTK main thread.
-func (b *Backend) quotedContext(ctx context.Context, chat types.JID, quotedID string) (*waE2E.ContextInfo, error) {
+func (b *Backend) quotedContext(ctx context.Context, chat types.JID, quotedID, selection string) (*waE2E.ContextInfo, error) {
+	if selection != "" && (quotedID == "" || len(selection) > maxTextBytes) {
+		return nil, model.ErrInvalid
+	}
 	if quotedID == "" {
 		return nil, nil
 	}
@@ -531,6 +535,15 @@ func (b *Backend) quotedContext(ctx context.Context, chat types.JID, quotedID st
 		return nil, fmt.Errorf("backend: quoted message: %w", err)
 	}
 	ci := &waE2E.ContextInfo{StanzaID: proto.String(quotedID), QuotedMessage: quotedMessage(m, media)}
+	if selection != "" {
+		// Validate against the stored original again in case it changed
+		// while the reply was being composed. Keep the full quote for
+		// clients that don't understand partiallySelectedContent.
+		if m.Deleted || !quoteOf(m).WithSelection(selection).Partial {
+			return nil, fmt.Errorf("%w: selected text no longer matches the quoted message", model.ErrInvalid)
+		}
+		ci.PartiallySelectedContent = &waE2E.ContextInfo_PartiallySelectedContent{Text: proto.String(selection)}
+	}
 	if m.SenderID != "" {
 		ci.Participant = proto.String(b.targetParticipant(ctx, chat, m.SenderID))
 	}

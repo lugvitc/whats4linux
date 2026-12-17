@@ -67,6 +67,31 @@ func cleanLine(s string) string {
 	return strings.TrimSpace(s)
 }
 
+// QuoteSelection maps a selection in the rendered label back to the original
+// plain text. Expand endpoints inside a mention to its whole token so local
+// contact names never become part of the transmitted excerpt.
+func QuoteSelection(m model.Message, shown string, start, end int, name NameFunc) string {
+	if start < 0 || end > len(shown) || start >= end || m.Deleted || m.Text == "" {
+		return ""
+	}
+	selection := shown[start:end]
+	if shown != m.Text && HasMention(m.Entities) {
+		expanded, _, reps := expandMentions(m.Text, m.Entities, name)
+		if expanded == shown {
+			delta := 0
+			for i, r := range reps {
+				reps[i] = mentionRepl{a: r.a + delta, b: r.a + delta + r.n, n: r.b - r.a}
+				delta += r.n - (r.b - r.a)
+			}
+			selection = m.Text[mapMentionOffset(reps, start, false):mapMentionOffset(reps, end, true)]
+		}
+	}
+	if !QuoteOf(m).WithSelection(selection).Partial {
+		return ""
+	}
+	return strings.Clone(selection)
+}
+
 // QuoteOf is the reply-bar quote of a loaded message.
 func QuoteOf(m model.Message) model.Quote {
 	m = asDisplayed(m)

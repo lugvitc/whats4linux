@@ -69,7 +69,7 @@ func enrichQuotes(b *Backend, chatID string, msgs []model.Message) {
 			continue
 		}
 		if q, ok := quotes[m.ReplyToID]; ok {
-			m.Quote = q
+			m.Quote = selectedQuote(q, m.ReplySelection)
 			continue
 		}
 		orig, ok := found[m.ReplyToID]
@@ -83,8 +83,19 @@ func enrichQuotes(b *Backend, chatID string, msgs []model.Message) {
 			ThumbPath: thumbs[orig.ID],
 		}
 		quotes[m.ReplyToID] = q
-		m.Quote = q
+		m.Quote = selectedQuote(q, m.ReplySelection)
 	}
+}
+
+// Replies to the same message may quote different excerpts. The cached
+// full quote is shared, so never mutate it.
+func selectedQuote(full *model.Quote, selection string) *model.Quote {
+	if selection != "" {
+		if q := full.WithSelection(selection); q.Partial {
+			return &q
+		}
+	}
+	return full
 }
 
 // missingQuote is the quote of reply m whose original is not stored.

@@ -28,8 +28,16 @@ func saveReplyContext(_ *Backend, _ *session, m *model.Message, content *waE2E.M
 	if ci == nil || ci.GetStanzaID() != m.ReplyToID {
 		return
 	}
+	if selection := ci.GetPartiallySelectedContent().GetText(); len(selection) <= maxTextBytes {
+		m.ReplySelection = selection
+	}
 	if kind, text, ok := quotedSnippet(ci.GetQuotedMessage()); ok {
 		m.ReplyToKind, m.ReplyToText = kind, text
+		// Preserve a valid excerpt even when it occurs past the store's
+		// fallback snippet limit and the original is missing.
+		if (model.Quote{Kind: kind, Text: text}).WithSelection(m.ReplySelection).Partial {
+			m.ReplyToText = m.ReplySelection
+		}
 	}
 }
 

@@ -478,15 +478,16 @@ func TestSoftTee(t *testing.T) {
 
 func TestSendMediaReply(t *testing.T) {
 	b, _, c := newUploadBackend(t)
-	seedMessage(t, b, model.Message{ID: "Q1", ChatID: mchat, SenderID: "5@s.whatsapp.net", At: t0, Kind: model.KindText, Text: "question"})
+	seedMessage(t, b, model.Message{ID: "Q1", ChatID: mchat, SenderID: "5@s.whatsapp.net", At: t0, Kind: model.KindText, Text: "original question"})
 	p := upFile(t, t.TempDir(), "a.jpg", encodeJPEG(t, image.NewRGBA(image.Rect(0, 0, 4, 4))))
 	got, err := b.SendMedia(context.Background(), mchat, model.Attachment{Kind: model.KindImage, Path: p, Caption: "hey @5"},
-		model.SendOptions{QuotedID: "Q1"})
+		model.SendOptions{QuotedID: "Q1", QuoteSelection: "question"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ci := c.lastSent().GetImageMessage().GetContextInfo()
-	if ci.GetStanzaID() != "Q1" || ci.GetParticipant() != "5@s.whatsapp.net" || ci.GetQuotedMessage().GetConversation() != "question" ||
+	if ci.GetStanzaID() != "Q1" || ci.GetParticipant() != "5@s.whatsapp.net" || ci.GetQuotedMessage().GetConversation() != "original question" ||
+		ci.GetPartiallySelectedContent().GetText() != "question" ||
 		len(ci.GetMentionedJID()) != 1 || ci.GetMentionedJID()[0] != "5@s.whatsapp.net" {
 		t.Fatalf("context: %v", ci)
 	}

@@ -92,7 +92,7 @@ func TestUpgradePollColumnsAlreadyPresent(t *testing.T) {
 			t.Fatal(err)
 		}
 		raw := openRaw(t, path)
-		if _, err := raw.Exec(setup); err != nil {
+		if _, err := raw.Exec("ALTER TABLE messages DROP COLUMN reply_selection; " + setup); err != nil {
 			t.Fatal(err)
 		}
 		raw.Close()

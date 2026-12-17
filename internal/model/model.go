@@ -144,8 +144,9 @@ type Message struct {
 	// only when ReplyToID != ""; ReplyToKind == KindText with ReplyToText ==
 	// "" means unknown (nothing is stored). Set by save hooks before the
 	// message is stored; the store caps ReplyToText at MaxReplyText bytes.
-	ReplyToKind MessageKind
-	ReplyToText string
+	ReplyToKind    MessageKind
+	ReplyToText    string
+	ReplySelection string // partial reply, separate from the fallback snippet
 
 	// Seq is the store's arrival sequence (messages.seq): assigned when the
 	// row is first stored, never changed by edits or re-saves, increasing

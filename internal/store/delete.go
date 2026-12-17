@@ -364,11 +364,11 @@ func (s *Store) SaveMessageIfAbsent(m model.Message) (seq int64, inserted bool, 
 		next := s.lastSeq + 1
 		res, err := tx.Exec(`INSERT INTO messages
 			(chat_jid, id, sender_jid, ts, from_me, kind, text, reply_to_id, reply_to_sender,
-			 edited, forwarded, deleted, status, reply_to_kind, reply_to_text, seq, view_once)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
+			 edited, forwarded, deleted, status, reply_to_kind, reply_to_text, seq, view_once, reply_selection)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, NULLIF(?, ''))
 			ON CONFLICT (chat_jid, id) DO NOTHING`,
 			m.ChatID, m.ID, m.SenderID, m.At.Unix(), boolInt(m.FromMe), int(m.Kind), m.Text, replyID, replySender,
-			boolInt(m.Edited), forwardedValue(m), int(m.Status), replyKind, replyText, next, boolInt(m.ViewOnce))
+			boolInt(m.Edited), forwardedValue(m), int(m.Status), replyKind, replyText, next, boolInt(m.ViewOnce), m.ReplySelection)
 		if err != nil {
 			return err
 		}

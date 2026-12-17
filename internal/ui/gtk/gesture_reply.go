@@ -165,6 +165,7 @@ func (s *replySwipe) finish() {
 		for _, child := range w.parts.last.Album {
 			if child.ID == s.id {
 				a.Msg = child
+				a.Selection = ""
 				break
 			}
 		}

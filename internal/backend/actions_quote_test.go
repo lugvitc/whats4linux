@@ -205,3 +205,23 @@ func TestReplyContextWithoutQuotedMessage(t *testing.T) {
 		t.Fatalf("reply without quoted content: %+v", got)
 	}
 }
+
+func TestIncomingPartialQuote(t *testing.T) {
+	b, _ := newPairedFake(t)
+	caption := strings.Repeat("a", model.MaxReplyText+1) + " café after"
+	send := func(id, source, selection string) model.Message {
+		ci := &waE2E.ContextInfo{StanzaID: proto.String(source), Participant: proto.String(dm),
+			QuotedMessage:            &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String(caption)}},
+			PartiallySelectedContent: &waE2E.ContextInfo_PartiallySelectedContent{Text: proto.String(selection)}}
+		b.handleEvent(msgEvent(dm, dm, id, false, t0, &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String("nice"), ContextInfo: ci}}))
+		return mustMsg(t, b, dm, id)
+	}
+	saveMsg(t, b, model.Message{ID: "pic", ChatID: dm, SenderID: dm, At: t0, Kind: model.KindImage, Text: caption})
+	batch := []model.Message{send("first", "pic", "café"), send("second", "pic", "bogus"), send("third", "missing", "café")}
+	enrichQuotes(b, dm, batch)
+	for i, want := range []string{"café", caption, "café"} {
+		if q := batch[i].Quote; q == nil || q.Text != want || q.Missing != (i == 2) || q.Kind != model.KindImage {
+			t.Fatalf("caption %d: %+v", i, q)
+		}
+	}
+}

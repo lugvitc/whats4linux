@@ -68,7 +68,7 @@ func (b *Backend) RetryMessage(ctx context.Context, chatID, id string) error {
 		if m.Kind != model.KindText && (md == nil || len(md.MediaKey) == 0 || (md.URL == "" && md.DirectPath == "")) {
 			return model.ErrExpired
 		}
-		ci, err := b.quotedContext(ctx, chat, m.ReplyToID)
+		ci, err := b.quotedContext(ctx, chat, m.ReplyToID, m.ReplySelection)
 		if err != nil {
 			return err
 		}

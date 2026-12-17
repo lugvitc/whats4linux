@@ -2,7 +2,7 @@ package store
 
 // schemaVersion is stored in PRAGMA user_version. Open refuses databases
 // written by a newer schema and upgrades older ones with migrations.
-const schemaVersion = 13
+const schemaVersion = 14
 
 // schemaSQL is the version 1 data.db schema. Message-scoped auxiliary tables
 // keep the columns of their predecessors in internal/query, re-keyed on
@@ -250,6 +250,8 @@ CREATE INDEX IF NOT EXISTS sticker_sources ON message_media(file_sha256) WHERE t
  CREATE TABLE IF NOT EXISTS status_hidden (jid TEXT PRIMARY KEY) WITHOUT ROWID;`,
 	// 13: extended poll settings, retained for display and failed-send retry.
 	addPollHideNames + addPollEndTime,
+	// 14: selected text belongs to the reply, not the quoted message.
+	`ALTER TABLE messages ADD COLUMN reply_selection TEXT;`,
 }
 
 const (
