@@ -207,11 +207,13 @@ func TestDocLabels(t *testing.T) {
 		badge string
 		want  string
 	}{
-		{&model.Media{Size: 2 << 20}, "PDF", "2 MB · PDF"},
-		{&model.Media{Size: 1536}, "FILE", "1.5 KB"},
-		{&model.Media{}, "DOCX", "Document · DOCX"},
+		{&model.Media{Size: 2 << 20}, "PDF", "PDF · 2 MB"},
+		{&model.Media{Size: 1536}, "FILE", "2 KB"},
+		{&model.Media{}, "DOCX", "DOCX"},
 		{&model.Media{Size: -5}, "", "Document"},
-		{nil, "ZIP", "Document · ZIP"},
+		{&model.Media{Size: 3277}, "SVG", "SVG · 3 KB"},
+		{&model.Media{Size: 7475}, "SVG", "SVG · 7 KB"},
+		{nil, "ZIP", "ZIP"},
 	}
 	for _, c := range cases {
 		if got := docMeta(c.md, c.badge); got != c.want {

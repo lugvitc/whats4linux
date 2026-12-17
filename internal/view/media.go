@@ -21,7 +21,7 @@ const (
 	VideoBoxSize                    = 256     // regular video placeholder (w-64 h-64)
 	StickerSize                     = 195     // w-48.75 h-48.75
 	AudioW, AudioH                  = 300, 56 // w-75 h-14
-	DocumentMinW                    = 240     // min-w-60
+	DocumentMinW                    = MediaMaxW
 )
 
 // MediaBox reserves the preview before pixels arrive. Photos use a narrower

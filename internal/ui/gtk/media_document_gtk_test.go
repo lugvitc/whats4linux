@@ -99,7 +99,7 @@ func TestDocumentPartStates(t *testing.T) {
 	}
 
 	state(model.Media{State: model.MediaReady, FileName: "Quarterly_Report_Q3_2026.pdf", Size: 245_760, Mime: "application/pdf"})
-	if p.name.Text() != "Quarterly_Report_Q3_2026.pdf" || p.badge.Text() != "PDF" || p.meta.Text() != "240 KB · PDF" {
+	if p.name.Text() != "Quarterly_Report_Q3_2026.pdf" || p.badge.Text() != "PDF" || p.meta.Text() != "PDF · 240 KB" {
 		t.Fatalf("labels %q %q %q", p.name.Text(), p.badge.Text(), p.meta.Text())
 	}
 	if p.name.TooltipText() != p.name.Text() || vis() != "button" {
@@ -110,7 +110,7 @@ func TestDocumentPartStates(t *testing.T) {
 		t.Fatalf("remote: %q %q %q", p.meta.Text(), p.badge.Text(), vis())
 	}
 	state(model.Media{State: model.MediaDownloading, Progress: 40, FileName: "a.zip", Size: 3 << 20})
-	if vis() != "ring" || p.ov.progress != 40 || p.ov.ring.HasCSSClass("indeterminate") || p.meta.Text() != "3 MB · ZIP" {
+	if vis() != "ring" || p.ov.progress != 40 || p.ov.ring.HasCSSClass("indeterminate") || p.meta.Text() != "ZIP · 3 MB" {
 		t.Fatalf("downloading: %q %d", vis(), p.ov.progress)
 	}
 	state(model.Media{State: model.MediaDownloading, FileName: "a.zip"})
@@ -170,7 +170,7 @@ func TestDocumentRecycle(t *testing.T) {
 		t.Fatal("a not shown")
 	}
 	row.bind(msgRow(b), false)
-	if doc().name.Text() != "second.docx" || doc().meta.Text() != "1 KB · DOCX" || doc().msg.ID != "b" {
+	if doc().name.Text() != "second.docx" || doc().meta.Text() != "DOCX · 1 KB" || doc().msg.ID != "b" {
 		t.Fatalf("b: %q %q", doc().name.Text(), doc().meta.Text())
 	}
 	if n := len(hostExt(e.h, "m4.doc.parts", func() docParts { return docParts{} })); n != 1 {
