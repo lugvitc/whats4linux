@@ -1,0 +1,388 @@
+# Whats4Linux desktop guide
+
+[Back to the README](README.md) · [Downloads](#download-a-desktop-build) · [Build from source](#building-from-source) · [Demo mode](#demo-chats-and-screenshots) · [Linux integration](#linux-desktop-integration) · [Chat features](#chat-features) · [Settings](#settings) · [Rendering and memory](#rendering-and-memory) · [Development](#development-and-verification) · [Releases](#running-builds-and-releases)
+
+## Download a desktop build
+
+The [nightly release](https://github.com/lugvitc/whats4linux/releases/tag/nightly)
+build starts daily at **02:00 UTC**. Packages are published after all three
+platforms pass their checks. [Versioned releases](https://github.com/lugvitc/whats4linux/releases)
+use the same packaging steps. Each release includes a `SHA256SUMS` file.
+
+- **Linux x86-64** — Download `Whats4Linux-Linux-x86_64.AppImage`. Make it
+  executable with `chmod +x Whats4Linux-Linux-x86_64.AppImage`, then run
+  `./Whats4Linux-Linux-x86_64.AppImage`. If FUSE is unavailable, use
+  `APPIMAGE_EXTRACT_AND_RUN=1 ./Whats4Linux-Linux-x86_64.AppImage`.
+  The AppImage includes GTK, the tray helper, FFmpeg, GStreamer plugins,
+  fonts, icons, a dynamic loader and its libraries. It targets baseline
+  x86-64. CI launches it on Ubuntu 20.04 userspace with a virtual display.
+  You still need a compatible Linux kernel, a graphical session and working
+  host audio and graphics drivers.
+- **Windows x64** — Extract `Whats4Linux-Windows-x64.zip` into a folder and
+  run `bin/Whats4Linux.exe`. Keep `bin`, `lib` and `share` together. GTK
+  and FFmpeg are included. The executable is unsigned.
+- **macOS on Apple Silicon** — Install the runtime with
+  `brew install gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme`
+  under `/opt/homebrew`. Extract `Whats4Linux-macOS-arm64.zip` and move
+  `Whats4Linux.app` to Applications. The app is ad-hoc signed without
+  notarization. If your Homebrew prefix differs, build locally.
+
+Link your phone using the QR code. Configuration and chat databases live
+under `%APPDATA%\whats4linux` on Windows and
+`~/Library/Application Support/whats4linux` on macOS. Windows uses native title bars and a
+notification area icon. Click the icon to restore the window or right-click
+for Show, Hide and Quit. Enable **Settings → General → Minimize to system
+tray** to keep the app running when you close the window. The separate
+tray helper and start-at-login option are Linux-only. Media playback depends on GTK's media
+backend and codecs. Voice notes require FFmpeg with libopus. On macOS use
+`brew install ffmpeg`. Allow microphone access for recording and calls.
+
+## Building from source
+
+### Building on Windows
+
+Install Windows Go (see `go.mod` for the minimum version) and MSYS2.
+In the MSYS2 **UCRT64** shell, from the repository root, run
+
+```bash
+export PATH="$PATH:/c/Program Files/Go/bin"
+pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,pkgconf,gtk4,gobject-introspection,libjpeg-turbo,adwaita-icon-theme,gst-plugins-good,gst-libav,ffmpeg}
+./scripts/build.sh
+./build/bin/Whats4Linux/bin/Whats4Linux.exe --fake default
+```
+
+### Building on macOS
+
+From the repository root, with the Xcode Command Line Tools installed, run
+
+```bash
+brew install go pkgconf gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme
+./scripts/build.sh
+open build/bin/Whats4Linux.app
+```
+
+The build also writes a ZIP alongside the app. The bundled executable
+links to your Homebrew installation. Use `./scripts/run.sh --fake default`
+on either platform to build and open sample chats without an account.
+
+### Building on Linux
+
+To reproduce the AppImage, use a clean Debian forky amd64 container with
+Go installed. Run `./scripts/install-linux-deps.sh` as root inside the
+container, then `./scripts/build-appimage.sh` from the checkout. The
+result is `build/bin/Whats4Linux-Linux-x86_64.AppImage`.
+
+For a native build, install Go, `pkg-config` and the development packages for
+**GTK 4.22 or newer** and **libjpeg**. The tray helper also needs GTK 3 and
+Ayatana AppIndicator.
+
+| Distribution | App | Tray helper |
+| --- | --- | --- |
+| Debian / Ubuntu | `libgtk-4-dev libjpeg-dev` | `libgtk-3-dev libayatana-appindicator3-dev` |
+| Fedora | `gtk4-devel libjpeg-turbo-devel` | `gtk3-devel libayatana-appindicator-gtk3-devel` |
+| Arch | `gtk4 libjpeg-turbo` | `gtk3 libayatana-appindicator` |
+
+Check your GTK version with `pkg-config --modversion gtk4`. On distributions
+with an older GTK, including Ubuntu 24.04 and Debian 13, use the AppImage.
+
+The app uses libjpeg's DCT scaling to decode photos at display size. For
+outgoing video thumbnails and very large non-JPEG image previews, install
+FFmpeg with the `fd` protocol on `PATH`. You can still send those files
+without FFmpeg.
+
+The first build compiles the gotk4 bindings and can take several minutes.
+
+```bash
+git clone https://github.com/lugvitc/whats4linux
+cd whats4linux
+./scripts/build.sh          # build/bin/whats4linux and the tray helper
+./build/bin/whats4linux
+```
+
+To build just the app, run `go build -o whats4linux .`. The Linux tray icon
+requires the `whats4linux_tray` helper alongside the binary.
+
+### First launch and data migration
+
+Scan the QR code from WhatsApp on your phone under **Linked devices → Link a device**.
+Launching a second instance brings the open window to the front. Log out
+from the ⋮ menu above the chat list. Logs go to stderr. Set `LOG_LEVEL=DEBUG`
+or `"debug": true` in `settings.json` for more detail.
+
+Data lives in `$XDG_CONFIG_HOME/whats4linux/` (`session.db`, `data.db`,
+`app_settings.json`, `settings.json`, `custom.css`) and the cache in
+`$XDG_CACHE_HOME/whats4linux/`. On its first start this version deletes the
+old app's `messages.db`, `session.wa` and `app.db` (and their `-wal`/`-shm`
+files), its image index (`idxdb`), its WebKit caches and the cached images
+that the new database does not reference. Your settings files are kept.
+Symlinks are never followed or removed.
+
+## Demo chats and screenshots
+
+Run these examples from the directory containing the binary. Replace
+`./whats4linux` with the path to your executable or AppImage.
+
+```bash
+./whats4linux --theme dark                 # system | light | dark
+./whats4linux --fake default               # demo data, no account needed
+./whats4linux --fake live                  # demo data with typing, edits, history sync
+./whats4linux --fake default --screenshot out.png --size 1280x800 \
+    --select alice@s.whatsapp.net          # render one frame to a PNG
+./whats4linux --help
+```
+
+Choose a scenario with `--fake`. Add `--screenshot` to save a PNG and
+`--show` to open a particular view before the capture.
+
+| Scenario | What opens |
+| --- | --- |
+| `default`, `empty`, `huge` | Sample chats, an empty account or a 5,000-message conversation |
+| `login`, `login-timeout`, `offline` | Login and connection states |
+| `live` | A simulation with typing, edits and history sync |
+| `m3` | Group conversations with replies, mentions and reactions |
+| `m4` | Photos, videos, voice notes and documents |
+| `m5` | Groups, communities, channels and statuses |
+| `m6`, `m6-call` | Polls, contact cards, settings and a test call. The second scenario starts with a ringing phone. |
+
+To recreate the group, community and media views in the [README](README.md), run
+
+```bash
+./whats4linux --fake m3 --theme dark --select 120363025550030001@g.us \
+  --size 1280x800 --screenshot group-chat.png
+./whats4linux --fake m5 --theme dark --select 120363025550050001@g.us \
+  --show m5-community-home --size 1280x800 --screenshot communities.png
+./whats4linux --fake m4 --theme light --select 919800040001@s.whatsapp.net \
+  --show media-ready --size 1240x892 --screenshot media.png
+```
+
+For the emoji picker, run the GTK screenshot test from the repository root
+with a display available. Use `m3-emoji-tray-light.png` from its output.
+
+```bash
+W4L_SHOTS_DIR="$(mktemp -d)" go test ./internal/ui/gtk/ -run '^TestEmojiShots$' -count=1 -v
+```
+
+Other `m5` views include `m5-info-group` and `m5-status-list`.
+The `m6` and `m6-call` scenarios support `poll-dialog`, `poll-votes`, `contact-share`, `call-devices`,
+`call-active`, `settings`, `settings-general`, `settings-account`,
+`settings-security`, `settings-privacy`, `settings-chats`,
+`settings-notifications`, `settings-shortcuts`, `settings-help`,
+`settings-logout`, `settings-advanced`, `settings-colors` and
+`settings-zoom-130`.
+
+```bash
+./whats4linux --fake m6 --theme dark --show poll-votes --screenshot votes.png
+./whats4linux --fake m6-call --show call-devices --screenshot devices.png
+```
+
+## Linux desktop integration
+
+The application ID is `net.lugvitc.whats4linux`. The AppImage ships
+`net.lugvitc.whats4linux.desktop` and the icon `net.lugvitc.whats4linux`
+(`packaging/AppImage/AppDir`). Installing that desktop file lets the desktop
+match the window to it (Wayland app ID).
+
+### Notifications
+
+New messages raise a desktop notification (GNotification) unless the chat is
+muted or archived, the message is your own (sent from another device), it is
+history being synced, the window is focused on that very chat, or
+notifications are switched off (tray menu). Clicking it opens the chat.
+Notifications appear without an installed `.desktop` file. When
+`net.lugvitc.whats4linux.desktop` is not installed, the app talks to
+`org.freedesktop.Notifications` directly (GLib's `freedesktop` backend), which
+every notification daemon serves. Set `GNOTIFICATION_BACKEND` (`gtk`,
+`portal`, `freedesktop`) to override.
+
+## Chat features
+
+- **Keep chats organized.** Pin a conversation, archive it or mute it for
+  eight hours, a week or indefinitely. Scroll back to load older messages.
+  When local history runs out, the app asks your linked phone for more.
+- **Follow a conversation.** Use mentions, formatting, links, polls and
+  reactions in chats. See typing indicators, edits, deletions and receipts
+  as they arrive. A Connecting… banner indicates a lost connection.
+- **Manage a group.** Open chat info to search members, see admins,
+  set disappearing messages or leave. Admins can delete other members'
+  messages for everyone. Contact info includes blocking and unblocking.
+  Reporting chats is unsupported.
+- **Browse updates.** Open Channels or view text, photo and video updates
+  in Status. Viewed updates stay grey after a restart. Status view receipts
+  follow your read receipt setting.
+
+### Reply to part of a message
+
+Turn on **Settings → Chats → Reply to selection (experimental)**.
+Select part of a message or caption, right-click and choose **Reply to selection**.
+Click the quote to jump to the original. WhatsApp Web may display the entire
+message even when you send an excerpt.
+
+### Send a sticker
+
+Open **Emoji → Stickers** to choose a static or animated WebP from your
+history or from recent and favourite stickers synced by WhatsApp. Click the
+star to update favourites on this desktop. To use a local WebP, choose
+**+** and select **Send as sticker** in the preview.
+
+### Join a community group
+
+Open **Communities → View all** or pick the community in a group's header
+or **Group info**. Under **Groups you can join**, choose a group to join
+or request approval. Reopen a pending request to cancel it.
+
+Open an invite in a chat or choose **Join via link** under **New chat** or
+**Communities** to paste a link or code. Preview the group before confirming.
+The chat opens once membership is confirmed.
+
+## Settings
+
+Open Settings from the ⋮ menu above the chat list, with `Alt+S` or with
+`Ctrl+,`. Changes take effect immediately unless a restart is indicated.
+On Linux, settings are stored in `$XDG_CONFIG_HOME/whats4linux/app_settings.json`.
+If a change cannot be saved, the switch reverts and the app shows an error.
+
+- **General** includes language, font size, start at login, close to tray,
+  theme and [renderer](#rendering-and-memory). Change text size with
+  `Ctrl++` and `Ctrl+-`, reset with `Ctrl+0` and switch themes with
+  `Ctrl+Shift+D`. Only translated languages appear. Restart to apply
+  language or renderer changes. The `GSK_RENDERER` environment variable
+  overrides the saved renderer.
+- **Account** lets you turn on notifications when a contact's security code changes.
+- **Privacy** controls read receipts and **Block unknown account messages**.
+  Both settings need a connection to sync with WhatsApp and your phone.
+- **Chats** controls Enter to send, emoji replacement, [partial replies](#reply-to-part-of-a-message)
+  and link previews. The app saves the link preview setting but does not
+  generate outgoing previews. Spell checking is unavailable.
+- **Notifications** controls message, reaction, status reaction and call
+  alerts, previews and sounds. Disable previews to display “New message”
+  in place of the text. GNOME's Do Not Disturb also silences sounds.
+  Other desktops may hide banners while sounds still play.
+- **Advanced** includes theme colours, custom CSS and **Reload customizations**.
+  **Re-initialize connection** disconnects and reconnects without deleting data.
+- Settings also provides **Keyboard shortcuts**, **Help** and **Log out**.
+
+**Start at login** writes the XDG autostart entry
+`$XDG_CONFIG_HOME/autostart/net.lugvitc.whats4linux.desktop` (default
+`~/.config/autostart/`), marked with `X-Whats4Linux-Autostart=true`.
+Switching it off removes only that file. An entry with the same name that
+the app did not write is left alone and the switch reports an error.
+Its `Exec` line is the running binary (or `$APPIMAGE` for the AppImage,
+`flatpak run net.lugvitc.whats4linux` inside Flatpak), quoted per the
+Desktop Entry spec. Temporary binaries (`go run`, anything under `$TMPDIR`
+or `/tmp`) are refused, since they are gone at the next login. Inside
+Flatpak the entry is written to the sandbox's config directory, which the
+desktop does not read. Start at login does not work there yet (it needs
+the Background portal).
+
+**Custom CSS** (Settings → Advanced) is a GTK stylesheet applied on top of
+the app's own, saved in `$XDG_CONFIG_HOME/whats4linux/custom.css` (at most
+1 MiB). `@import` and `url()` pointing at files or the network are refused
+(only `data:` URLs are allowed), because GTK would read them while it
+parses, on the UI thread. A stylesheet that fails to parse keeps the
+previous one in effect and shows the error. If a stylesheet makes the
+window unusable, start once with
+
+```bash
+WHATS4LINUX_SAFE_CSS=1 whats4linux
+```
+
+(also `true`, `yes`, `on`) to start without it, then fix or revert it in
+Settings → Advanced, or delete `custom.css`.
+
+## Rendering and memory
+
+If scrolling stutters or uses a lot of CPU, try the GL renderer.
+
+```bash
+GSK_RENDERER=gl whats4linux
+```
+
+With **Auto**, Whats4Linux picks Cairo (software rendering) when every monitor
+uses scale 1, each is at most 1920×1200 and the window fits those dimensions.
+It picks GL for larger windows or HiDPI displays. Setting `GSK_RENDERER`
+overrides Auto. An empty value leaves the choice to GTK.
+
+The measurements below are from two runs with a fake chat open at 1280×800
+on GTK 4.24, Wayland and NVIDIA hardware after 30 seconds idle. Memory use
+varies with hardware, drivers and chat contents.
+
+| `GSK_RENDERER` | RSS | PSS |
+|---|---|---|
+| empty (GTK chose Vulkan) | 323 / 325 MB | 203 / 206 MB |
+| `vulkan` | 324 / 320 MB | 204 / 201 MB |
+| `gl` (Auto on HiDPI or large screens) | 363 / 359 MB | 194 / 190 MB |
+| `ngl` (alias of `gl` since GTK 4.18) | 428 / 368 MB | 259 / 198 MB |
+| `cairo` (Auto on scale-1 screens) | **148 / 146 MB** | **113 / 111 MB** |
+
+The open chat used 0.01–0.02 seconds of CPU time per five seconds at idle.
+The QR page used zero. To measure scrolling, the test moved through a
+5,000-message fake chat for five seconds at 20 pixels per frame on a
+144 Hz monitor at 1280×800 and scale 1.
+
+| `GSK_RENDERER` | CPU for 5 s of scrolling | frames drawn |
+|---|---|---|
+| `cairo` (Auto on scale-1 screens) | 4.8–5.1 s (one core busy) | 627–669 |
+| `vulkan` | 2.0–2.2 s | 480–658 |
+| `gl` | 1.0 s | 670 |
+
+Run the scrolling benchmark with your choice of renderer.
+
+```bash
+W4L_SCROLL_BENCH=1 GSK_RENDERER=gl go test ./internal/ui/gtk/ -run TestScrollBench -v
+```
+
+When the app expects Cairo at startup, it sets `GDK_DISABLE=gl,vulkan`
+during GTK initialization to avoid loading GPU drivers for media playback.
+It preserves any user override and removes its own setting before launching
+other programs. Auto remembers its last choice in
+`$XDG_CACHE_HOME/whats4linux/renderer_hint`. If you switch from a smaller
+screen to a HiDPI display, Auto may need a second launch to switch to GL.
+
+Cairo's CPU cost grows with pixel count. A scale of 2 quadruples the pixels.
+On a scale-1 screen, GL or Vulkan can also improve scrolling at the cost
+of roughly 150–200 MB more resident memory in these measurements.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["GTK 4 UI (Go, gotk4)"] -->|typed events / calls| Go[Native Go Backend]
+    Go -->|Multi-Device Protocol| WA[WhatsApp Servers]
+    Go --> DB["(SQLite)"]
+    Go --> Media[Media Cache]
+```
+
+The UI and the backend run in one process. The backend publishes typed
+events (new message, edit, delete, typing, receipts, chat changes). The UI
+applies them on the GTK main thread and never does network or database I/O
+there.
+
+## Development and verification
+
+```bash
+go vet ./...
+go test -race ./...                 # GTK display tests are skipped under -race
+go test ./internal/ui/gtk/          # GTK display tests (need a Wayland/X11 display)
+```
+
+- GTK display tests open real windows and skip without a display. They are
+  excluded from `-race` builds because gotk4's object map trips the race
+  detector's pointer checks.
+- `W4L_SHOTS_DIR=<dir> go test ./internal/ui/gtk/ -run TestSidebarShots`
+  writes a screenshot gallery of interactive states (menus, mention popup).
+- `--css-dev <dir>` loads the CSS from a directory and live-reloads it.
+
+## Running builds and releases
+
+Maintainers can use **Run workflow** on either Actions page.
+
+- [Build](https://github.com/lugvitc/whats4linux/actions/workflows/build.yaml)
+  lets you choose a branch and one platform or all three. Download the
+  packages from the run's Artifacts section while signed in to GitHub.
+  Pull requests and pushes to `master` also run the checks.
+- [Release](https://github.com/lugvitc/whats4linux/actions/workflows/release.yaml)
+  builds all three platforms from the selected ref. Leave the tag as
+  `nightly` to refresh the rolling prerelease, or enter a new tag such as
+  `v1.2.3` for a stable release or `v1.2.3-rc.1` for a prerelease.
+  Select **Dry run** to test packaging and checksums without publishing
+  or moving any tags.
