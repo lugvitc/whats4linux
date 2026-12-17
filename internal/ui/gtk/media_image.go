@@ -23,7 +23,10 @@ func init() { registerImagePart() }
 // registerImagePart registers the image bubble part (init; tests call it
 // after isolateExtensions).
 func registerImagePart() {
-	registerBubblePart(BubblePartSpec{ID: "media.album", Slot: SlotContent, Kinds: []model.MessageKind{kindAlbum}, New: newAlbumPart})
+	registerBubblePart(BubblePartSpec{
+		ID: "media.album", Slot: SlotContent, Kinds: []model.MessageKind{kindAlbum},
+		Caption: CaptionBelow, BubbleClass: "photo", New: newAlbumPart,
+	})
 	registerBubblePart(BubblePartSpec{
 		ID: "media.image", Slot: SlotContent, Kinds: []model.MessageKind{model.KindImage},
 		Caption: CaptionBelow, BubbleClass: "photo", New: newImagePart,

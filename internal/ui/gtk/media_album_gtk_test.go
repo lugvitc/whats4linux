@@ -12,6 +12,40 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
+func TestAlbumPair(t *testing.T) {
+	testUI(t)
+	registerMediaForTest(t)
+	w := newTimelineRow(mediaContext(&stubBackend{}))
+	now := time.Now()
+	var msgs []model.Message
+	for _, name := range []string{"progressive.jpg", "alpha.png"} {
+		m := readyImage(name, absTestdata(t, name), 400, 400)
+		m.Media.AlbumID = "pair"
+		m.FromMe, m.At, m.Status = true, now, model.StatusSent
+		msgs = append(msgs, m)
+	}
+	msgs[1].Text = "This caption should wrap inside the photo column even on a very wide screen."
+	w.bind(view.AlbumRows(view.BuildRows(msgs, now))[1], false)
+	win := showInWindow(t, w.root)
+	win.SetDefaultSize(1000, 600)
+	a := w.parts.slots[SlotContent].parts["media.album"].(*albumPart)
+	pumpUntil(t, "wide album row", func() bool { return w.row.Width() >= 800 && a.root.Width() > 0 })
+	if len(a.tiles) != 2 || a.root.Width() != view.MediaMaxW || w.text.Width() > view.MediaMaxW || w.text.Text() != msgs[1].Text {
+		t.Fatalf("album width %d, caption %q width %d", a.root.Width(), w.text.Text(), w.text.Width())
+	}
+	for i, tile := range a.tiles {
+		root := gtk.BaseWidget(tile.Root())
+		if root.Width() != view.MediaMaxW || root.Height() != view.MediaMaxW/2 {
+			t.Fatalf("tile %d has size %dx%d", i, root.Width(), root.Height())
+		}
+		centerY := float64(a.root.Height()) * float64(2*i+1) / 4
+		x, y, ok := pointIn(a.root, w.bubble, float64(a.root.Width())/2, centerY)
+		if m := w.albumItemAt(x, y); !ok || m == nil || m.ID != msgs[i].ID {
+			t.Fatalf("wrong target for stacked tile %d", i)
+		}
+	}
+}
+
 func TestAlbumGrid(t *testing.T) {
 	testUI(t)
 	registerMediaForTest(t)
