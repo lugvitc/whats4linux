@@ -7,16 +7,17 @@ package gtkui
 import (
 	"testing"
 
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// TestBubbleLastInGroupClass: the last bubble of a sender run gets the
-// "last" class (small bottom corner on the sender's side); a recycled row
-// drops it, and separators and system rows leave the bubble alone.
+// Check run boundaries and tail placement as one row is reused in both directions.
 func TestBubbleLastInGroupClass(t *testing.T) {
 	testUI(t)
 	isolateExtensions(t)
+	registerMessageAction(MessageAction{ID: "reply", Label: "Reply", Activate: func(MessageActionCtx) {}})
 	w := newTimelineRow(testRowContext())
 	row := func(m model.Message, first, last bool) view.Row {
 		r := msgRow(m)
@@ -38,6 +39,12 @@ func TestBubbleLastInGroupClass(t *testing.T) {
 	}
 	for _, c := range cases {
 		w.bind(c.r, true)
+		if tailed := w.tail != nil && w.tail.Visible(); tailed != c.first || w.bubble.HasCSSClass("tailed") != c.first {
+			t.Fatalf("%s: unexpected tail visibility %v", c.name, tailed)
+		}
+		if c.first && (w.tail.CanTarget() || (w.tail.HAlign() == gtk.AlignEnd) != c.r.Msg.FromMe) {
+			t.Fatalf("%s: tail faces the wrong side or intercepts clicks", c.name)
+		}
 		if got := w.bubble.HasCSSClass("first"); got != c.first {
 			t.Errorf("%s: first=%v", c.name, got)
 		}

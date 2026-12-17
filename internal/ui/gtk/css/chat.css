@@ -204,8 +204,8 @@ listview.message-list > row:selected {
 }
 
 .bubble {
-  border-radius: 11px;
-  padding: 5px 9px 6px;
+  border-radius: 8px;
+  padding: 6px 9px 7px;
   box-shadow: 0 1px 1px rgba(11, 20, 26, 0.14);
   font-size: 14px;
   color: #111b21;
@@ -232,14 +232,22 @@ listview.message-list > row:selected {
   background-color: @recv_bg_dark;
 }
 
-/* The corner facing the sender marks the start of a run. */
-.bubble.in.first {
-  border-top-left-radius: 4px;
+/* Only the first message in a sender run joins the tail. */
+.bubble.in.tailed { border-top-left-radius: 0; }
+.bubble.out.tailed { border-top-right-radius: 0; }
+
+.bubble.in ~ .bubble-tail {
+  color: @recv_bg;
+  transform: translateX(-8px);
 }
 
-.bubble.out.first {
-  border-top-right-radius: 4px;
+.bubble.out ~ .bubble-tail {
+  color: @sent_bg;
+  transform: translateX(8px) scaleX(-1);
 }
+
+.dark .bubble.in ~ .bubble-tail { color: @recv_bg_dark; }
+.dark .bubble.out ~ .bubble-tail { color: @sent_bg_dark; }
 
 .bubble-sender {
   font-size: 12px;
@@ -300,7 +308,7 @@ listview.message-list > row:selected {
 }
 
 .bubble-meta {
-  font-size: 11px;
+  font-size: 12px;
   opacity: 0.70;
 }
 

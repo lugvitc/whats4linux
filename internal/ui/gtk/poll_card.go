@@ -103,28 +103,11 @@ type pollOptionRow struct {
 }
 
 // layoutPoll lets the row layout size short and long questions alike. The
-// quick reaction button and the tail live outside the card's measured width.
-func (w *timelineRow) layoutPoll(poll, outgoing, first bool) int {
+// quick reaction button sits outside the card’s measured width.
+func (w *timelineRow) layoutPoll(poll, outgoing bool) int {
 	setClass(&w.row.Widget, "poll-row", poll)
 	setClass(&w.row.Widget, "poll-out", poll && outgoing)
 	w.bubble.SetHExpand(poll)
-	if poll && first && w.bubbleWrap != nil {
-		if w.pollTail == nil {
-			w.pollTail = gtk.NewBox(gtk.OrientationHorizontal, 0)
-			w.pollTail.AddCSSClass("poll-tail")
-			w.pollTail.SetCanTarget(false)
-			w.pollTail.SetVAlign(gtk.AlignStart)
-			w.bubbleWrap.AddOverlay(w.pollTail)
-		}
-		w.pollTail.SetVisible(true)
-		if outgoing {
-			w.pollTail.SetHAlign(gtk.AlignEnd)
-		} else {
-			w.pollTail.SetHAlign(gtk.AlignStart)
-		}
-	} else if w.pollTail != nil {
-		w.pollTail.SetVisible(false)
-	}
 	if poll {
 		w.content.SetHAlign(gtk.AlignFill)
 		if side := w.parts.box(SlotSide); side != nil && side.Visible() {

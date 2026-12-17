@@ -51,7 +51,7 @@ func TestChatTimeLabelUsesTLocation(t *testing.T) {
 }
 
 func TestMessageTime(t *testing.T) {
-	if got := MessageTime(time.Date(2026, 1, 5, 7, 3, 9, 0, time.UTC)); got != "07:03" {
+	if got := MessageTime(time.Date(2026, 1, 5, 7, 3, 9, 0, time.UTC)); got != "7:03 am" {
 		t.Fatalf("got %q", got)
 	}
 }

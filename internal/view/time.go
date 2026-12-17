@@ -33,8 +33,8 @@ func ChatTimeLabel(t, now time.Time) string {
 	return t.Format(dateLayout)
 }
 
-// MessageTime formats a message timestamp as "15:04".
-func MessageTime(t time.Time) string { return t.Format("15:04") }
+// MessageTime formats a message timestamp as "3:04 pm".
+func MessageTime(t time.Time) string { return t.Format("3:04 pm") }
 
 // DaySeparatorLabel labels a day separator: "Today", "Yesterday", a weekday
 // name when less than 7 days ago, else "2/1/2006".
