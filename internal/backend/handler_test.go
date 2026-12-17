@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"image"
 	"os"
 	"reflect"
@@ -167,6 +168,32 @@ func TestEditRevokeReactionPin(t *testing.T) {
 	}
 	if c := mustChat(t, b, group); c.Kind != model.ChatGroup {
 		t.Fatalf("group kind %v", c.Kind)
+	}
+}
+
+func TestSecretEncryptedEditFromOtherClient(t *testing.T) {
+	b, g, _, _ := newActionFake(t)
+	seed(t, b, actDM, actOwn, "m1", t0, "original")
+	g.decryptSecret = func(context.Context, *events.Message) (*waE2E.Message, error) { return text("fixed"), nil }
+	enc := &waE2E.Message{SecretEncryptedMessage: &waE2E.SecretEncryptedMessage{
+		SecretEncType: waE2E.SecretEncryptedMessage_MESSAGE_EDIT.Enum(), TargetMessageKey: mkey("m1"),
+	}}
+	b.handleEvent(msgEvent(actDM, actOwn, "e1", true, t0.Add(time.Second), enc))
+	if m := mustMsg(t, b, actDM, "m1"); m.Text != "fixed" || !m.Edited {
+		t.Fatalf("stored edit %+v", m)
+	}
+	if evs := drain(b); len(evs) != 2 || evs[0].Type != model.EventMessageUpdate || evs[0].Message.Text != "fixed" || evs[1].Type != model.EventChatUpdate {
+		t.Fatalf("edit events %+v", evs)
+	}
+	g.decryptSecret = func(context.Context, *events.Message) (*waE2E.Message, error) {
+		return nil, errors.New("missing secret")
+	}
+	b.handleEvent(msgEvent(actDM, actOwn, "e2", true, t0.Add(2*time.Second), enc))
+	if m := mustMsg(t, b, actDM, "m1"); m.Text != "fixed" {
+		t.Fatalf("failed decrypt changed message %+v", m)
+	}
+	if evs := drain(b); len(evs) != 0 {
+		t.Fatalf("failed decrypt published %+v", evs)
 	}
 }
 

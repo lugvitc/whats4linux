@@ -6,6 +6,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/store"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
@@ -105,6 +106,23 @@ func (b *Backend) handleMessage(v *events.Message) {
 			}
 			return
 		}
+	}
+	if enc := v.Message.GetSecretEncryptedMessage(); enc.GetSecretEncType() == waE2E.SecretEncryptedMessage_MESSAGE_EDIT {
+		wc := b.client()
+		if wc == nil || enc.GetTargetMessageKey().GetID() == "" {
+			return
+		}
+		content, err := wc.DecryptSecretEncryptedMessage(b.ctx, v)
+		if err != nil {
+			b.log.Warnf("decrypt message edit %s: %v", v.Info.ID, err)
+			return
+		}
+		info := v.Info
+		info.ID = enc.GetTargetMessageKey().GetID()
+		c := asEdit(convert(info, content, b.canon))
+		c.raw = v
+		b.apply(c, true)
+		return
 	}
 	c := convert(v.Info, v.Message, b.canon)
 	c.raw = v
