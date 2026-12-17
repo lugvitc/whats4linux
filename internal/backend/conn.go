@@ -16,10 +16,9 @@ import (
 const (
 	reconnectMin = time.Second
 	reconnectMax = 60 * time.Second
-	// keepAliveMaxFail is how long keepalives may fail before the socket
-	// is considered dead and redialled (whatsmeow's KeepAliveMaxFailTime,
-	// which only applies to its own auto-reconnect, disabled here).
-	keepAliveMaxFail = 3 * time.Minute
+	// whatsmeow waits 20–30s between probes and up to 10s for a reply.
+	// Allow one missed probe, but bound the wait even if the next send stalls.
+	keepAliveMaxFail = 75 * time.Second
 )
 
 // backoff yields the reconnect delays. The zero value starts at
@@ -43,6 +42,8 @@ type connState struct {
 	cancel context.CancelFunc // stops the running supervisor (nil = none)
 	done   chan struct{}      // closed when the running supervisor returns
 	drops  chan struct{}      // a lost connection to redial (capacity 1)
+	watch  *time.Timer        // armed only while a keepalive is overdue
+	dialed time.Time          // reject delayed timeout events from previous sockets
 	halted bool               // WhatsApp refused the link (ban, outdated): no redial until Login
 	bo     backoff
 }
@@ -63,6 +64,13 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 func (b *Backend) setConn(s model.LoginStatus) {
 	b.conn.mu.Lock()
 	defer b.conn.mu.Unlock()
+	b.setConnLocked(s)
+}
+
+func (b *Backend) setConnLocked(s model.LoginStatus) {
+	if s == model.LoginDisconnected && b.conn.watch != nil {
+		b.conn.watch.Stop()
+	}
 	if b.conn.status == s {
 		return
 	}
@@ -106,12 +114,17 @@ func (b *Backend) startSupervisor(sess *session, dial bool) bool {
 	c := sess.wa
 	ctx, cancel := context.WithCancel(b.ctx)
 	drops, done := make(chan struct{}, 1), make(chan struct{})
+	watch := time.NewTimer(0)
+	watch.Stop()
+	b.conn.watch = watch
+	b.conn.dialed = time.Time{}
 	b.conn.cancel, b.conn.drops, b.conn.done = cancel, drops, done
 	b.connWG.Add(1)
 	go func() {
 		defer b.connWG.Done()
 		defer close(done)
-		b.supervise(ctx, c, drops, dial)
+		defer watch.Stop()
+		b.supervise(ctx, c, drops, watch.C, dial)
 	}()
 	return true
 }
@@ -122,6 +135,7 @@ func (b *Backend) stopSupervisor() {
 	b.conn.mu.Lock()
 	cancel, done := b.conn.cancel, b.conn.done
 	b.conn.cancel, b.conn.done, b.conn.drops = nil, nil, nil
+	b.conn.watch = nil
 	b.conn.status, b.conn.bo, b.conn.halted = "", backoff{}, false
 	b.conn.mu.Unlock()
 	if cancel != nil {
@@ -137,6 +151,7 @@ func (b *Backend) connectionLost() {
 	if b.conn.drops == nil {
 		return
 	}
+	b.conn.watch.Stop()
 	select {
 	case b.conn.drops <- struct{}{}:
 	default: // a redial is already pending
@@ -148,7 +163,7 @@ func (b *Backend) connectionLost() {
 // Connecting before a dial and Disconnected when one fails or the link
 // drops; Connected comes from events.Connected, which also resets the
 // backoff.
-func (b *Backend) supervise(ctx context.Context, c waClient, drops <-chan struct{}, dial bool) {
+func (b *Backend) supervise(ctx context.Context, c waClient, drops <-chan struct{}, expired <-chan time.Time, dial bool) {
 	var wait time.Duration
 	for {
 		if wait > 0 && !b.sleep(ctx, wait) {
@@ -158,7 +173,10 @@ func (b *Backend) supervise(ctx context.Context, c waClient, drops <-chan struct
 			return
 		}
 		if dial && !c.IsConnected() {
-			b.setConn(model.LoginConnecting)
+			b.conn.mu.Lock()
+			b.conn.dialed = b.now()
+			b.setConnLocked(model.LoginConnecting)
+			b.conn.mu.Unlock()
 			err := c.ConnectContext(ctx)
 			if ctx.Err() != nil {
 				return
@@ -174,6 +192,14 @@ func (b *Backend) supervise(ctx context.Context, c waClient, drops <-chan struct
 		case <-ctx.Done():
 			return
 		case <-drops:
+		case <-expired:
+			// A half-open socket still reports IsConnected. Close it on
+			// the supervisor, outside whatsmeow's event handler. A local
+			// Disconnect doesn't deliver a Disconnected event.
+			b.log.Warnf("keepalive lost, closing unresponsive connection")
+			b.setConn(model.LoginDisconnected)
+			c.Disconnect()
+			b.endOfflineSync()
 		}
 		dial = true
 		wait = b.nextDelay()
@@ -189,8 +215,11 @@ func (b *Backend) handleConnEvent(evt any) bool {
 	case *events.Connected:
 		b.conn.mu.Lock()
 		b.conn.bo = backoff{}
+		if b.conn.watch != nil {
+			b.conn.watch.Stop()
+		}
+		b.setConnLocked(model.LoginConnected)
 		b.conn.mu.Unlock()
-		b.setConn(model.LoginConnected)
 		// After pairing the client is connected by whatsmeow itself: the
 		// supervisor takes over from here.
 		b.startSupervisor(b.cur(), false)
@@ -203,16 +232,25 @@ func (b *Backend) handleConnEvent(evt any) bool {
 		b.log.Warnf("connect failure %d: %s", int(v.Reason), v.Message)
 		b.connectionLost()
 	case *events.KeepAliveTimeout:
-		b.setConn(model.LoginConnecting)
-		if b.now().Sub(v.LastSuccess) > keepAliveMaxFail {
-			b.log.Warnf("keepalive failing since %v: redialling", v.LastSuccess)
-			if c := b.client(); c != nil {
-				c.Disconnect() // expected: no Disconnected event follows
+		b.conn.mu.Lock()
+		if b.conn.watch != nil && !b.conn.halted && b.conn.status != model.LoginDisconnected &&
+			!v.LastSuccess.Before(b.conn.dialed) {
+			b.setConnLocked(model.LoginConnecting)
+			delay := keepAliveMaxFail - b.now().Sub(v.LastSuccess)
+			if v.ErrorCount >= 2 {
+				delay = 0
 			}
-			b.connectionLost()
+			b.conn.watch.Reset(delay)
 		}
+		b.conn.mu.Unlock()
 	case *events.KeepAliveRestored:
-		b.setConn(model.LoginConnected)
+		b.conn.mu.Lock()
+		// A late restoration from a socket already being replaced must
+		// not hide the banner for the new dial.
+		if b.conn.watch != nil && b.conn.watch.Stop() {
+			b.setConnLocked(model.LoginConnected)
+		}
+		b.conn.mu.Unlock()
 	case *events.TemporaryBan:
 		b.connRefused(v.String() + ".")
 	case *events.ClientOutdated:
@@ -240,6 +278,9 @@ func (b *Backend) connRefused(msg string) {
 	b.conn.mu.Lock()
 	defer b.conn.mu.Unlock()
 	b.conn.halted = true
+	if b.conn.watch != nil {
+		b.conn.watch.Stop()
+	}
 	b.conn.status = "" // the next connection state is published again
 	b.publish(model.Event{Type: model.EventStatus, Status: model.LoginError, Error: msg})
 }

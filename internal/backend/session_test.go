@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -249,14 +250,19 @@ func TestConnectionEvents(t *testing.T) {
 	if fk.count("Disconnect") != 0 {
 		t.Fatal("short keepalive failure redialled")
 	}
-	// Failing for longer than keepAliveMaxFail: the dead socket is dropped
-	// and redialled.
-	fk.emit(&events.KeepAliveTimeout{ErrorCount: 9, LastSuccess: now.Add(-keepAliveMaxFail - time.Second)})
-	if fk.count("Disconnect") != 1 {
-		t.Fatal("dead socket kept")
-	}
+	// Two consecutive misses on a socket that still claims to be up.
+	last := now.Add(-65 * time.Second)
+	fk.emit(&events.KeepAliveTimeout{ErrorCount: 1, LastSuccess: last})
+	fk.emit(&events.KeepAliveTimeout{ErrorCount: 2, LastSuccess: last})
 	if d := sl.next(t); d != time.Second {
 		t.Fatalf("redial wait %v", d)
+	}
+	if fk.count("Disconnect") != 1 || fk.IsConnected() {
+		t.Fatal("dead socket kept")
+	}
+	fk.emit(&events.KeepAliveRestored{})
+	if b.connStatus() != model.LoginDisconnected {
+		t.Fatal("stale keepalive restored a disconnected socket")
 	}
 	sl.release <- struct{}{}
 	waitFor(t, fk.IsConnected)
@@ -284,6 +290,54 @@ func TestConnectionEvents(t *testing.T) {
 	if b.handleConnEvent(&events.PushNameSetting{}) {
 		t.Fatal("push name taken for a connection event")
 	}
+}
+
+func TestKeepAliveDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, fk := newPairedFake(t)
+		fk.emit(&events.Connected{})
+		waitStatus(t, b, model.LoginConnected)
+
+		// A reply to the next ping cancels the pending redial.
+		miss := func() {
+			fk.emit(&events.KeepAliveTimeout{ErrorCount: 1, LastSuccess: time.Now().Add(-35 * time.Second)})
+		}
+		miss()
+		time.Sleep(25 * time.Second)
+		fk.emit(&events.KeepAliveRestored{})
+		time.Sleep(keepAliveMaxFail)
+		if fk.count("Disconnect") != 0 || b.connStatus() != model.LoginConnected {
+			t.Fatal("restored connection dropped")
+		}
+
+		// No second event arrives. The deadline is measured from the
+		// last success, not from the first timeout.
+		last := time.Now().Add(-35 * time.Second)
+		miss()
+		time.Sleep(keepAliveMaxFail - 35*time.Second + reconnectMin)
+		synctest.Wait()
+		if fk.count("Disconnect") != 1 || fk.count("ConnectContext") != 1 {
+			t.Fatal("stalled connection was not replaced exactly once")
+		}
+		fk.emit(&events.Connected{})
+		waitStatus(t, b, model.LoginConnected)
+
+		// A delayed failure for the old socket cannot drop the new one.
+		fk.emit(&events.KeepAliveTimeout{ErrorCount: 2, LastSuccess: last})
+		synctest.Wait()
+		if fk.count("Disconnect") != 1 || b.connStatus() != model.LoginConnected {
+			t.Fatal("stale timeout replaced a healthy socket")
+		}
+
+		// Losing the session to another client must cancel the timer.
+		time.Sleep(35 * time.Second)
+		miss()
+		fk.emit(&events.StreamReplaced{})
+		time.Sleep(keepAliveMaxFail)
+		if fk.count("ConnectContext") != 1 || fk.count("Disconnect") != 1 {
+			t.Fatal("redialled after the session was replaced")
+		}
+	})
 }
 
 func TestSupervisorEdges(t *testing.T) {
