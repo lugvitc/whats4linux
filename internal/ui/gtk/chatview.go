@@ -57,6 +57,7 @@ type ChatView struct {
 	typingAvatars [3]*Avatar
 	typingMore    *gtk.Label
 	header        []headerEntry // built-in icons and registered actions, in order
+	headerMenu    *gtk.Popover
 	banners       []ChatBanner
 	area          gtk.Widgetter // timeline overlay (Host.ChatArea)
 
@@ -567,6 +568,9 @@ func (v *ChatView) releaseRows() {
 
 // Open shows chat.
 func (v *ChatView) Open(chat model.Chat) {
+	if v.headerMenu != nil {
+		v.headerMenu.Popdown()
+	}
 	if prev := v.ctl.chatID(); prev != "" {
 		if t := v.input.text(); t != "" {
 			v.drafts[prev] = t
@@ -616,6 +620,9 @@ func (v *ChatView) Rename(chat model.Chat) {
 // account, and the header, history-sync row, composer and per-chat drafts
 // are cleared, so nothing of the old account is shown after a new login.
 func (v *ChatView) Close() {
+	if v.headerMenu != nil {
+		v.headerMenu.Popdown()
+	}
 	v.releaseRows()
 	v.ctl.close()
 	v.stopPin()

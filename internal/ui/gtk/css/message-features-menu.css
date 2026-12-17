@@ -24,6 +24,9 @@ popover.message-menu.motion-again > contents { animation: menu-open-again 140ms 
 }
 
 popover.message-menu > contents { min-width: 224px; }
+popover.header-chat-menu > contents { min-width: 236px; }
+popover.header-chat-menu separator { margin: 6px 8px; background: @divider; }
+.dark popover.header-chat-menu separator { background: @divider_dark; }
 .dark popover.chat-menu > contents,
 .dark popover.message-menu > contents {
   background-color: @sheet_dark;

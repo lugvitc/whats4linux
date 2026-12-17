@@ -34,8 +34,8 @@ func init() { registerChatInfo() }
 // registerChatInfo registers the panel's extension points (init; tests
 // call it after isolateExtensions).
 func registerChatInfo() {
-	registerHeaderAction(HeaderAction{ID: headerInfo, Order: 20, Icon: iconChatInfo, Tooltip: "Chat info",
-		Visible: hasChatInfo, Activate: toggleChatInfo})
+	registerHeaderAction(HeaderAction{ID: headerInfo, Order: 20, Icon: iconMenu, Tooltip: "Chat menu",
+		Visible: hasChatInfo, Activate: toggleChatHeaderMenu})
 	registerHeaderTitleActivate(func(h *Host, chat model.Chat) {
 		if hasChatInfo(chat) {
 			toggleChatInfo(h, chat)

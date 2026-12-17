@@ -258,7 +258,7 @@ func TestChatInfoToggle(t *testing.T) {
 	runUISteps(t, newM5(t), Options{}, steps(
 		patient(stepLoaded, 3),
 		stepOpenSlow(fake.M5ContactID),
-		uiStep{"header icon", func(u *ui) bool {
+		uiStep{"header menu info", func(u *ui) bool {
 			for _, e := range u.chatView.header {
 				if e.id == headerInfo {
 					b, ok := e.widget.(*gtk.Button)
@@ -269,11 +269,16 @@ func TestChatInfoToggle(t *testing.T) {
 				}
 			}
 			infoButton.Emit("clicked")
+			if u.chatView.headerMenu == nil {
+				failf("chat menu did not open")
+			}
+			gtk.BaseWidget(u.chatView.headerMenu.Child()).FirstChild().(*gtk.Button).Emit("clicked")
 			return u.c.Host().SidePanelID() == chatInfoPanelID
 		}},
 		stepInfoLoaded,
-		uiStep{"icon closes", func(u *ui) bool {
+		uiStep{"menu info closes", func(u *ui) bool {
 			infoButton.Emit("clicked")
+			gtk.BaseWidget(u.chatView.headerMenu.Child()).FirstChild().(*gtk.Button).Emit("clicked")
 			if u.c.Host().SidePanelID() != "" {
 				failf("second click did not close")
 			}
