@@ -30,26 +30,26 @@ type chatHeaderMenuItem struct {
 func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 	items := make([]chatHeaderMenuItem, 0, 7)
 	add := func(label string, icon iconDef, run func()) {
-		items = append(items, chatHeaderMenuItem{i18n.T(label), icon, run, false})
+		items = append(items, chatHeaderMenuItem{label, icon, run, false})
 	}
 	if hasChatInfo(chat) {
-		label := "Contact info"
+		label := i18n.T("Contact info")
 		if chat.Kind == model.ChatGroup {
-			label = "Group info"
+			label = i18n.T("Group info")
 			if chat.IsDefaultSub {
-				label = "Announcements info"
+				label = i18n.T("Announcements info")
 			}
 		}
 		add(label, iconHeaderInfo, func() { toggleChatInfo(h, chat) })
 	}
 	if messageSearchVisible(chat) {
-		add("Search", iconHeaderSearch, func() { toggleMessageSearch(h, chat) })
+		add(i18n.T("Search"), iconHeaderSearch, func() { toggleMessageSearch(h, chat) })
 	}
 	if a, ok := h.Backend().(chatActions); ok {
 		muted := view.IsMuted(chat, time.Now())
-		label, icon := "Mute notifications", iconHeaderMute
+		label, icon := i18n.T("Mute notifications"), iconHeaderMute
 		if muted {
-			label, icon = "Unmute notifications", iconInfoMute
+			label, icon = i18n.T("Unmute notifications"), iconInfoMute
 		}
 		add(label, icon, func() {
 			runInfoCall(h, func(ctx context.Context) error { return a.ToggleChatMute(ctx, chat.ID, !muted) }, func(err error) {
@@ -60,7 +60,7 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 		})
 	}
 	if _, ok := h.Backend().(model.DisappearingSetter); ok && hasChatInfo(chat) {
-		add("Disappearing messages", iconHeaderTimer, func() {
+		add(i18n.T("Disappearing messages"), iconHeaderTimer, func() {
 			if p := openChatInfo(h, chat); p != nil {
 				p.timerRequested = true
 				p.showRequestedTimer()
@@ -69,12 +69,12 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 	}
 	cut := len(items)
 	if chat.Kind == model.ChatDirect {
-		add("Report", iconInfoReport, func() { showConfirm(h, reportNotice(infoContact, chat.Name, false), func(bool, bool) {}) })
+		add(i18n.T("Report"), iconInfoReport, func() { showConfirm(h, reportNotice(infoContact, chat.Name, false), func(bool, bool) {}) })
 		if _, ok := h.Backend().(model.Blocker); ok {
 			blocked := infoStateOf(h).blocked[chat.ID]
-			label := "Block"
+			label := i18n.T("Block")
 			if blocked {
-				label = "Unblock"
+				label = i18n.T("Unblock")
 			}
 			add(label, iconInfoBlock, func() {
 				showConfirm(h, blockConfirm(chat.Name, blocked), func(ok, _ bool) {
@@ -87,7 +87,7 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 	} else if chat.Kind == model.ChatGroup {
 		if _, ok := h.Backend().(model.GroupService); ok {
 			if chat.IsDefaultSub && chat.ParentJID != "" {
-				add("Exit community", iconHeaderExit, func() {
+				add(i18n.T("Exit community"), iconHeaderExit, func() {
 					showConfirm(h, confirmSpec{Title: i18n.T("Exit community"), Body: i18n.Tf("Exit %s and its linked groups?", chat.ParentName), Confirm: i18n.T("Exit"), Danger: true, SafeDefault: true}, func(ok, _ bool) {
 						if ok {
 							leaveGroup(h, chat.ParentJID)
@@ -95,7 +95,7 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 					})
 				})
 			} else {
-				add("Exit group", iconHeaderExit, func() {
+				add(i18n.T("Exit group"), iconHeaderExit, func() {
 					showConfirm(h, exitConfirm(chat.Name), func(ok, _ bool) {
 						if ok {
 							leaveGroup(h, chat.ID)
