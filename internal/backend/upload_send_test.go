@@ -486,7 +486,7 @@ func TestSendMediaReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	ci := c.lastSent().GetImageMessage().GetContextInfo()
-	if ci.GetStanzaID() != "Q1" || ci.GetParticipant() != "5@s.whatsapp.net" || ci.GetQuotedMessage().GetConversation() != "original question" ||
+	if ci.GetStanzaID() != "Q1" || ci.GetParticipant() != "5@s.whatsapp.net" || ci.GetQuotedMessage().GetConversation() != "question" ||
 		ci.GetPartiallySelectedContent().GetText() != "question" ||
 		len(ci.GetMentionedJID()) != 1 || ci.GetMentionedJID()[0] != "5@s.whatsapp.net" {
 		t.Fatalf("context: %v", ci)

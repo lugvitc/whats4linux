@@ -534,16 +534,19 @@ func (b *Backend) quotedContext(ctx context.Context, chat types.JID, quotedID, s
 	if err != nil {
 		return nil, fmt.Errorf("backend: quoted message: %w", err)
 	}
-	ci := &waE2E.ContextInfo{StanzaID: proto.String(quotedID), QuotedMessage: quotedMessage(m, media)}
+	ci := &waE2E.ContextInfo{StanzaID: proto.String(quotedID)}
 	if selection != "" {
-		// Validate against the stored original again in case it changed
-		// while the reply was being composed. Keep the full quote for
-		// clients that don't understand partiallySelectedContent.
+		// Validate against the stored original in case it changed while
+		// the reply was being composed.
 		if m.Deleted || !quoteOf(m).WithSelection(selection).Partial {
 			return nil, fmt.Errorf("%w: selected text no longer matches the quoted message", model.ErrInvalid)
 		}
+		// Clients that ignore the selection field may render the embedded
+		// message instead. Shorten only this copy's text or media caption.
+		m.Text = selection
 		ci.PartiallySelectedContent = &waE2E.ContextInfo_PartiallySelectedContent{Text: proto.String(selection)}
 	}
+	ci.QuotedMessage = quotedMessage(m, media)
 	if m.SenderID != "" {
 		ci.Participant = proto.String(b.targetParticipant(ctx, chat, m.SenderID))
 	}

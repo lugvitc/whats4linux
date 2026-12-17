@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	mtypes "github.com/lugvitc/whats4linux/internal/types"
 	"github.com/lugvitc/whats4linux/internal/view"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -532,7 +533,11 @@ func TestReplyToSelection(t *testing.T) {
 			t.Fatal(err)
 		}
 		ci := sends.last(t).msg.GetExtendedTextMessage().GetContextInfo()
-		if ci.GetStanzaID() != "source" || ci.GetParticipant() != actDM || ci.GetQuotedMessage().GetConversation() != original ||
+		want := original
+		if part != "" {
+			want = part
+		}
+		if ci.GetStanzaID() != "source" || ci.GetParticipant() != actDM || ci.GetQuotedMessage().GetConversation() != want ||
 			ci.GetPartiallySelectedContent().GetText() != part || (ci.GetPartiallySelectedContent() == nil) != (part == "") {
 			t.Fatalf("wire context for %q: %v", part, ci)
 		}
@@ -558,6 +563,26 @@ func TestReplyToSelection(t *testing.T) {
 	}
 }
 
+func TestReplyToCaptionSelection(t *testing.T) {
+	b, _, _, sends := newActionFake(t)
+	const caption = "before 🌿 café after"
+	saveMsg(t, b, model.Message{ChatID: actDM, ID: "photo", SenderID: actDM, Kind: model.KindImage, Text: caption})
+	saveMediaRow(t, b, actDM, "photo", mtypes.MediaTypeImage, nil)
+	_, err := b.SendTextWith(context.Background(), actDM, "answer", model.SendOptions{QuotedID: "photo", QuoteSelection: "🌿 café"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ci := sends.last(t).msg.GetExtendedTextMessage().GetContextInfo()
+	image := ci.GetQuotedMessage().GetImageMessage()
+	if ci.GetStanzaID() != "photo" || ci.GetParticipant() != actDM || image.GetCaption() != "🌿 café" ||
+		image.GetMimetype() != "image/jpeg" || ci.GetPartiallySelectedContent().GetText() != image.GetCaption() {
+		t.Fatalf("quoted photo: %v", ci)
+	}
+	if got := mustMsg(t, b, actDM, "photo").Text; got != caption {
+		t.Fatalf("original caption changed to %q", got)
+	}
+}
+
 func TestRetryReplyToSelection(t *testing.T) {
 	b, _, _, sends := newActionFake(t)
 	seed(t, b, actDM, actDM, "source", t0, "before selected after")
@@ -572,7 +597,8 @@ func TestRetryReplyToSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	ci := sends.last(t).msg.GetExtendedTextMessage().GetContextInfo()
-	if ci.GetStanzaID() != "source" || ci.GetPartiallySelectedContent().GetText() != "selected" {
+	if ci.GetStanzaID() != "source" || ci.GetPartiallySelectedContent().GetText() != "selected" ||
+		ci.GetQuotedMessage().GetConversation() != "selected" {
 		t.Fatalf("retried reply: %v", ci)
 	}
 }

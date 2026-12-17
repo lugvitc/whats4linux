@@ -50,7 +50,8 @@ The GTK rewrite is in progress. Working today (milestone 2):
   @mentions (with autocomplete), live edits and deletions, typing
   indicators, delivery and read ticks, read receipts
 - Select part of a message or caption, right-click and choose **Reply to selection**.
-  Click the quote to jump to the original message. Other clients may show the full quote.
+  Whats4Linux shows the excerpt and lets you click it to jump to the original.
+  WhatsApp Web may show the full message even when you send only an excerpt.
 - Open **Emoji → Stickers** to send a static or animated WebP from chat
   history or from the recent and favorite stickers synced by WhatsApp.
   Click a star to change favorites on this desktop. To send a local WebP,
