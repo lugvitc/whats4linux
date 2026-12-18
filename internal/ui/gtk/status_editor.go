@@ -70,7 +70,7 @@ func (t *statusTab) compose(media *model.Attachment) {
 	e := &statusEditor{tab: t, media: media, ready: media == nil}
 	t.editor = e
 	e.build()
-	t.h.ShowPage(FullPage{ID: statusEditorID, Body: e.root, OnClose: e.release})
+	t.h.ShowPage(FullPage{ID: statusEditorID, Body: e.root, Fade: true, OnClose: e.release})
 	e.input.GrabFocus()
 	t.audience(func(a model.StatusAudience) {
 		if e.closed {

@@ -124,7 +124,7 @@ func openLightbox(h *Host, chat model.Chat, msg model.Message) {
 	if win := h.Window(); win != nil {
 		lb.restoreFocus = win.Focus() // given back on close
 	}
-	h.ShowPage(FullPage{ID: lightboxPageID, Body: lb.root, OnClose: lb.release})
+	h.ShowPage(FullPage{ID: lightboxPageID, Body: lb.root, Fade: true, OnClose: lb.release})
 	lb.page = h.u != nil
 	slot.cur = lb
 }

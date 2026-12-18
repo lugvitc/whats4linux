@@ -17,6 +17,10 @@ type FullPage struct {
 	ID      string
 	Body    gtk.Widgetter
 	OnClose func() // Escape closes the top page unless the page consumed it
+	// Fade crossfades the page in and out instead of sliding it: for
+	// overlays (dialogs, the media and status viewers) rather than pages
+	// one navigates to.
+	Fade bool
 }
 
 // ContentPage replaces the chat/welcome pane.
@@ -26,10 +30,10 @@ type ContentPage struct {
 	OnClose func() // runs when a chat opens, another content page is shown, or logout
 }
 
-// pageHost stacks full pages above the main page. Every page opens and
-// closes with the same motion: it slides in from the right over what is
-// below (the page under it, or the window: the layer's bottom page is an
-// empty, clear base) and slides back out to the right. The layer hides
+// pageHost stacks full pages above the main page. A page slides in from
+// the right over what is below (the page under it, or the window: the
+// layer's bottom page is an empty, clear base) and slides back out to the
+// right; an overlay page (FullPage.Fade) crossfades instead. The layer hides
 // once the last page has slid out. Main-thread only.
 type pageHost struct {
 	layer   *gtk.Stack
@@ -69,8 +73,9 @@ func (h *pageHost) show(p FullPage) {
 	// Visible (and mapped) before the switch, or the stack does not animate.
 	h.layer.SetCanTarget(true)
 	h.layer.SetVisible(true)
-	h.layer.SetTransitionType(gtk.StackTransitionTypeOverLeft)
-	h.layer.SetTransitionDuration(motionPage)
+	kind, ms := pageMotion(p.Fade, true)
+	h.layer.SetTransitionType(kind)
+	h.layer.SetTransitionDuration(ms)
 	h.layer.SetVisibleChildName(name)
 	h.leavers.check()
 }
@@ -92,7 +97,7 @@ func (h *pageHost) close(id string) bool {
 	top := i == len(h.pages)-1
 	h.pages = append(h.pages[:i:i], h.pages[i+1:]...)
 	if top {
-		h.uncover()
+		h.uncover(sp.page.Fade)
 	}
 	h.leavers.leave(sp.page.Body)
 	if sp.page.OnClose != nil {
@@ -102,18 +107,36 @@ func (h *pageHost) close(id string) bool {
 	return true
 }
 
-// uncover slides the top page out to the right, showing the page below
-// it or the clear base (clicks then pass through the layer to the window).
-func (h *pageHost) uncover() {
+// uncover slides (or fades) the closed top page out, showing the page
+// below it or the clear base (clicks then pass through the layer to the
+// window).
+func (h *pageHost) uncover(fade bool) {
 	below := pageBase
 	if n := len(h.pages); n > 0 {
 		below = h.pages[n-1].name
 	} else {
 		h.layer.SetCanTarget(false)
 	}
-	h.layer.SetTransitionType(gtk.StackTransitionTypeUnderRight)
-	h.layer.SetTransitionDuration(motionExit(motionPage))
+	kind, ms := pageMotion(fade, false)
+	h.layer.SetTransitionType(kind)
+	h.layer.SetTransitionDuration(ms)
 	h.layer.SetVisibleChildName(below)
+}
+
+// pageMotion is the transition of a full page opening (or closing): a
+// page slides in from the right over what is below and back out; an
+// overlay page crossfades, quicker.
+func pageMotion(fade, opening bool) (gtk.StackTransitionType, uint) {
+	switch {
+	case fade && opening:
+		return gtk.StackTransitionTypeCrossfade, motionBase
+	case fade:
+		return gtk.StackTransitionTypeCrossfade, motionExit(motionBase)
+	case opening:
+		return gtk.StackTransitionTypeOverLeft, motionPage
+	default:
+		return gtk.StackTransitionTypeUnderRight, motionExit(motionPage)
+	}
 }
 
 // dropFocus takes the keyboard focus off a closed page sliding out (its

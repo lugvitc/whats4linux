@@ -135,7 +135,7 @@ func openStoryViewer(h *Host, g model.StatusGroup) *storyViewer {
 		}
 	}
 	hostExt(h, "m5.status.viewer", func() *storyViewerHolder { return &storyViewerHolder{} }).v = v
-	h.ShowPage(FullPage{ID: storyViewerID, Body: v.root, OnClose: v.teardown})
+	h.ShowPage(FullPage{ID: storyViewerID, Body: v.root, Fade: true, OnClose: v.teardown})
 	v.root.GrabFocus()
 	v.showItem()
 	return v

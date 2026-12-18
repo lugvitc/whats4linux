@@ -122,7 +122,7 @@ func openDeleteDialog(h *Host, chat model.Chat, m model.Message) *deleteDialog {
 	d.everyone.SetVisible(everyone)
 	st := menuStateOf(h)
 	st.dialog = d
-	h.ShowPage(FullPage{ID: deletePageID, Body: d.root, OnClose: func() {
+	h.ShowPage(FullPage{ID: deletePageID, Body: d.root, Fade: true, OnClose: func() {
 		if d.layer != nil {
 			d.layer.RemoveCSSClass("info-dialog-layer")
 		}

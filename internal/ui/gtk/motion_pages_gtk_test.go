@@ -23,14 +23,8 @@ func setAnimations(on bool) bool {
 	return old
 }
 
-// withoutAnimations turns animations off for the test.
-func withoutAnimations(t *testing.T) {
-	old := setAnimations(false)
-	t.Cleanup(func() { setAnimations(old) })
-}
-
-// stackMotion reports whether s is set to transition kind for ms.
-func stackMotion(s *gtk.Stack, kind gtk.StackTransitionType, ms uint) bool {
+// stackSetTo reports whether s is set to transition kind for ms.
+func stackSetTo(s *gtk.Stack, kind gtk.StackTransitionType, ms uint) bool {
 	return s.TransitionType() == kind && s.TransitionDuration() == ms
 }
 
@@ -95,13 +89,13 @@ func TestInfoNavPopSlidesOut(t *testing.T) {
 	colorCSS(t, win)
 	sub := colorBox("motion-test-red")
 	n.Push("Sub", sub, nil)
-	if !stackMotion(n.stack, gtk.StackTransitionTypeOverLeft, motionPage) || !n.stack.TransitionRunning() {
+	if !stackSetTo(n.stack, gtk.StackTransitionTypeOverLeft, motionPage) || !n.stack.TransitionRunning() {
 		t.Fatalf("push: %v %d running %v", n.stack.TransitionType(), n.stack.TransitionDuration(), n.stack.TransitionRunning())
 	}
 	pumpUntil(t, "pushed", func() bool { return !n.stack.TransitionRunning() })
 	page := n.pages[1].widget
 	n.Pop()
-	if !stackMotion(n.stack, gtk.StackTransitionTypeUnderRight, motionExit(motionPage)) || !n.stack.TransitionRunning() {
+	if !stackSetTo(n.stack, gtk.StackTransitionTypeUnderRight, motionExit(motionPage)) || !n.stack.TransitionRunning() {
 		t.Fatalf("pop: %v %d running %v", n.stack.TransitionType(), n.stack.TransitionDuration(), n.stack.TransitionRunning())
 	}
 	if !inStack(n.stack, page) || !paintedCenterRed(t, win, n.stack) {
@@ -262,14 +256,14 @@ func TestFullPageMotion(t *testing.T) {
 	settled := func(u *ui) bool { return !layer(u).TransitionRunning() && len(u.fullPages.leavers.widgets) == 0 }
 	opening := func(u *ui, what string) {
 		if !layer(u).Visible() || !layer(u).CanTarget() || !layer(u).TransitionRunning() ||
-			!stackMotion(layer(u), gtk.StackTransitionTypeOverLeft, motionPage) {
+			!stackSetTo(layer(u), gtk.StackTransitionTypeOverLeft, motionPage) {
 			failf("%s: visible %v target %v running %v %v %d", what, layer(u).Visible(), layer(u).CanTarget(),
 				layer(u).TransitionRunning(), layer(u).TransitionType(), layer(u).TransitionDuration())
 		}
 	}
 	closing := func(u *ui, what string) {
 		if !layer(u).Visible() || !layer(u).TransitionRunning() ||
-			!stackMotion(layer(u), gtk.StackTransitionTypeUnderRight, motionExit(motionPage)) {
+			!stackSetTo(layer(u), gtk.StackTransitionTypeUnderRight, motionExit(motionPage)) {
 			failf("%s: visible %v running %v %v %d", what, layer(u).Visible(), layer(u).TransitionRunning(),
 				layer(u).TransitionType(), layer(u).TransitionDuration())
 		}
@@ -381,12 +375,53 @@ func TestFullPageMotion(t *testing.T) {
 
 // TestAppMotion: login and the main page crossfade; each new toast
 // replays its rise; the call overlay's device list uses the page pace.
+// TestFullPageFadeMotion: an overlay page crossfades in and out, and a
+// page pushed over it still slides; closing each uses its own motion.
+func TestFullPageFadeMotion(t *testing.T) {
+	isolateExtensions(t)
+	dialog, page := gtk.NewButtonWithLabel("dialog"), gtk.NewButtonWithLabel("page")
+	layer := func(u *ui) *gtk.Stack { return u.fullPages.layer }
+	settled := func(u *ui) bool { return !layer(u).TransitionRunning() && len(u.fullPages.leavers.widgets) == 0 }
+	want := func(u *ui, what string, kind gtk.StackTransitionType, ms uint) {
+		if !stackSetTo(layer(u), kind, ms) {
+			failf("%s: %v %d, want %v %d", what, layer(u).TransitionType(), layer(u).TransitionDuration(), kind, ms)
+		}
+	}
+	runUISteps(t, newExtBackend(), Options{}, steps(
+		stepLoaded,
+		uiStep{"overlay fades in", func(u *ui) bool {
+			u.c.Host().ShowPage(FullPage{ID: "dlg", Body: dialog, Fade: true})
+			want(u, "open overlay", gtk.StackTransitionTypeCrossfade, motionBase)
+			return true
+		}},
+		patient(uiStep{"overlay open", settled}, 3),
+		uiStep{"page over it slides", func(u *ui) bool {
+			u.c.Host().ShowPage(FullPage{ID: "pg", Body: page})
+			want(u, "open page", gtk.StackTransitionTypeOverLeft, motionPage)
+			return true
+		}},
+		patient(uiStep{"page open", settled}, 3),
+		uiStep{"page slides out", func(u *ui) bool {
+			u.c.Host().ClosePage("pg")
+			want(u, "close page", gtk.StackTransitionTypeUnderRight, motionExit(motionPage))
+			return true
+		}},
+		patient(uiStep{"page gone", settled}, 3),
+		uiStep{"overlay fades out", func(u *ui) bool {
+			u.c.Host().ClosePage("dlg")
+			want(u, "close overlay", gtk.StackTransitionTypeCrossfade, motionExit(motionBase))
+			return true
+		}},
+		patient(uiStep{"layer hidden", func(u *ui) bool { return settled(u) && !layer(u).Visible() }}, 3),
+	)...)
+}
+
 func TestAppMotion(t *testing.T) {
 	isolateExtensions(t)
 	runUISteps(t, newExtBackend(), Options{}, steps(
 		stepLoaded,
 		uiStep{"motion", func(u *ui) bool {
-			if !stackMotion(u.pages, gtk.StackTransitionTypeCrossfade, motionPage) {
+			if !stackSetTo(u.pages, gtk.StackTransitionTypeCrossfade, motionPage) {
 				failf("login/main: %v %d", u.pages.TransitionType(), u.pages.TransitionDuration())
 			}
 			if u.toastBox.TransitionType() != gtk.RevealerTransitionTypeCrossfade || u.toastBox.TransitionDuration() != motionBase {

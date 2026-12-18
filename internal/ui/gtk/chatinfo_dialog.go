@@ -62,7 +62,7 @@ func showConfirm(h *Host, s confirmSpec, done func(ok, checked bool)) {
 	d.build()
 	hub := hubOf(h)
 	hub.confirm = d
-	h.ShowPage(FullPage{ID: confirmPageID, Body: d.root, OnClose: func() {
+	h.ShowPage(FullPage{ID: confirmPageID, Body: d.root, Fade: true, OnClose: func() {
 		d.release()
 		if hub.confirm == d {
 			hub.confirm = nil
