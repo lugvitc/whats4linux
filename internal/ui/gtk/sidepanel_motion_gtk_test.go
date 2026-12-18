@@ -74,6 +74,9 @@ func (pr *panelMotionProbe) report(t *testing.T, what string) {
 // re-wrapping every visible message).
 func TestSidePanelSlidesOverChat(t *testing.T) {
 	setupChatInfo(t)
+	// A fixed window wide enough for the panel beside the chat (a tiling
+	// WM may otherwise resize it mid-test).
+	t.Setenv("W4L_TEST_WINDOW", "1400x800")
 	var pr *panelMotionProbe
 	var full int
 	runUISteps(t, newM5(t), Options{Width: 1300, Height: 750}, steps(
@@ -128,6 +131,7 @@ func TestSidePanelSlidesOverChat(t *testing.T) {
 // back at full width), and a panel opened meanwhile is unaffected.
 func TestSidePanelCloseNowMidSlide(t *testing.T) {
 	setupChatInfo(t)
+	t.Setenv("W4L_TEST_WINDOW", "1400x800")
 	closes := map[string]int{}
 	panel := func(id string) SidePanel {
 		return SidePanel{ID: id, Title: id, Body: gtk.NewLabel(id), OnClose: func() { closes[id]++ }}
@@ -179,4 +183,32 @@ func TestSidePanelCloseNowMidSlide(t *testing.T) {
 			return true
 		}},
 	)...)
+}
+
+// TestSidePanelUnmappedReplace: replacing or closing a panel that is not
+// on screen (window hidden to the tray) finishes at once and runs each
+// OnClose once (hiding the unmapped revealer re-entered finishClose and
+// crashed on the cleared panel).
+func TestSidePanelUnmappedReplace(t *testing.T) {
+	testUI(t)
+	closes := map[string]int{}
+	panel := func(id string) SidePanel {
+		return SidePanel{ID: id, Title: id, Body: gtk.NewLabel(id), OnClose: func() { closes[id]++ }}
+	}
+	p := newSidePanelHost()
+	p.open(panel("a"))
+	p.open(panel("b"))
+	if closes["a"] != 1 || p.id() != "b" {
+		t.Fatalf("replace: %v open %q", closes, p.id())
+	}
+	p.close("")
+	if closes["b"] != 1 || p.id() != "" || p.root.Visible() {
+		t.Fatalf("close: %v", closes)
+	}
+	p.open(panel("c"))
+	p.closeNow()
+	p.closeNow()
+	if closes["c"] != 1 || p.closing != nil {
+		t.Fatalf("closeNow: %v", closes)
+	}
 }

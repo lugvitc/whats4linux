@@ -133,14 +133,17 @@ func (p *sidePanelHost) closeFor(id string, replace bool) bool {
 }
 
 func (p *sidePanelHost) finishClose(refocus bool) {
-	if p.closing == nil {
+	cur := p.closing
+	if cur == nil {
 		return
 	}
+	// Cleared first: hiding an unmapped revealer (window hidden to the
+	// tray, a panel not in a window) notifies child-revealed at once,
+	// which re-enters here.
+	p.closing = nil
 	p.root.SetVisible(false)
 	p.scroll.SetChild(nil)
 	p.revealer.SetRevealChild(false)
-	cur := p.closing
-	p.closing = nil
 	if cur.OnClose != nil {
 		cur.OnClose()
 	}
