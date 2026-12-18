@@ -175,7 +175,8 @@ listview.message-list > row:selected {
 }
 
 /* A few live messages arriving at the end (chatview.go animateArrivals);
- * the timeout that removes .arriving runs for the same motionBase. */
+ * the timeout that removes .arriving runs for motionBase plus a little
+ * slack (arrivalMillis), so the animation is not cut short. */
 .message-row.arriving { animation: message-slide-in 160ms ease-out; }
 
 .message-row.first-in-group {

@@ -96,6 +96,13 @@ func TestChatViewArrivalAnimationRule(t *testing.T) {
 		return w != nil && w.row.HasCSSClass("arriving")
 	})
 	start := time.Now()
+	// The class outlives message-slide-in (motionBase), which starts a
+	// frame or more after the row is marked: removed at motionBase it
+	// cut the animation's end off.
+	pumpFor(time.Duration(motionBase+arrivalSlack/2) * time.Millisecond)
+	if w := v.bound[one[0]]; w == nil || !w.row.HasCSSClass("arriving") || !v.arriving[one[0]] {
+		t.Fatalf("arriving class removed after %v, before the slide-in could end", time.Since(start))
+	}
 	arrivalsDone(t, v)
 	if w := v.bound[one[0]]; w != nil && w.row.HasCSSClass("arriving") {
 		t.Fatal("arriving class kept after the animation")

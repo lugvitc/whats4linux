@@ -751,15 +751,24 @@ func animateArrivals(upd rowUpdate, added int, atEnd bool) bool {
 		atEnd && animationsEnabled()
 }
 
-// markArriving gives keys the entrance animation for motionBase, the
-// length of message-slide-in. A reset meanwhile (arrivalGen) has
-// already cleared them.
+// arrivalSlack is how much longer than message-slide-in (motionBase) a
+// row keeps .arriving: the animation starts with the first frame that
+// paints the row, a frame or more after markArriving, and removing the
+// class ends it at once, cutting off its last steps.
+const arrivalSlack = 40
+
+// arrivalMillis is how long a row keeps .arriving.
+const arrivalMillis = motionBase + arrivalSlack
+
+// markArriving gives keys the entrance animation for arrivalMillis (the
+// length of message-slide-in, plus slack). A reset meanwhile
+// (arrivalGen) has already cleared them.
 func (v *ChatView) markArriving(keys []string) {
 	for _, key := range keys {
 		v.arriving[key] = true
 	}
 	gen := v.arrivalGen
-	coreglib.TimeoutAdd(motionBase, func() bool {
+	coreglib.TimeoutAdd(arrivalMillis, func() bool {
 		if gen == v.arrivalGen {
 			for _, key := range keys {
 				delete(v.arriving, key)

@@ -187,3 +187,16 @@ func TestChatCSSMotionDurations(t *testing.T) {
 		}
 	}
 }
+
+// .arriving outlives message-slide-in (motionBase): the animation starts
+// a frame or more after the row is marked, and removing the class cuts
+// it off. The slack stays short: a few frames, not a second animation.
+func TestArrivalClassOutlivesSlideIn(t *testing.T) {
+	body := cssRuleBody(t, cssText(t, "chat.css"), ".message-row.arriving")
+	if !strings.Contains(body, "animation: message-slide-in "+strconv.Itoa(motionBase)+"ms") {
+		t.Fatalf(".message-row.arriving: %s", body)
+	}
+	if arrivalMillis != motionBase+arrivalSlack || arrivalSlack < 17 || arrivalSlack > 100 {
+		t.Fatalf("arrival class kept %dms for a %dms animation", arrivalMillis, motionBase)
+	}
+}
