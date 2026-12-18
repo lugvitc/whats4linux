@@ -31,12 +31,11 @@ type sidePanelHost struct {
 	// coverFocus (in the panel); both nil otherwise (sidepanel_layout.go).
 	prevFocus, coverFocus gtk.Widgetter
 	// refocus (nil = none) takes the keyboard focus when a panel beside
-	// the content closes with the focus inside it, which would otherwise
-	// be left on hidden widgets. A covering panel needs none: the content
-	// takes it back when it shows again (chatview_map.go).
-	refocus      func()
-	closing      *SidePanel
-	closeRefocus bool
+	// the content starts to close with the focus inside it (see
+	// releaseBesideFocus). A covering panel needs none: the content takes
+	// it back when it shows again (chatview_map.go).
+	refocus func()
+	closing *SidePanel
 }
 
 // iconSidePanelClose is the header's close mark (×, WhatsApp Web's panel
@@ -79,7 +78,7 @@ func newSidePanelHost() *sidePanelHost {
 	p.revealer.SetChild(p.root)
 	p.revealer.NotifyProperty("child-revealed", func() {
 		if p.closing != nil && !p.revealer.ChildRevealed() {
-			p.finishClose(true)
+			p.finishClose()
 		}
 	})
 	p.root.AddController(newShortcuts("Escape", func() bool { return p.close("") }))
@@ -89,7 +88,7 @@ func newSidePanelHost() *sidePanelHost {
 // open shows panel, closing the open one first (its OnClose runs; the
 // focus is not handed to the chat: it stays in the panel area).
 func (p *sidePanelHost) open(panel SidePanel) {
-	p.finishClose(false)
+	p.finishClose()
 	p.closeFor("", true)
 	p.cur = &panel
 	w := panel.Width
@@ -115,15 +114,15 @@ func (p *sidePanelHost) closeFor(id string, replace bool) bool {
 	if p.cur == nil || (id != "" && p.cur.ID != id) {
 		return false
 	}
-	refocus := !replace && !p.overlaid() && p.hasFocus()
 	if !replace {
 		p.releaseCoverFocus()
+		p.releaseBesideFocus()
 	}
 	cur := p.cur
 	p.cur = nil
-	p.closing, p.closeRefocus = cur, refocus
+	p.closing = cur
 	if replace {
-		p.finishClose(false)
+		p.finishClose()
 		return true
 	}
 	p.root.SetCanTarget(false)
@@ -132,7 +131,7 @@ func (p *sidePanelHost) closeFor(id string, replace bool) bool {
 	return true
 }
 
-func (p *sidePanelHost) finishClose(refocus bool) {
+func (p *sidePanelHost) finishClose() {
 	cur := p.closing
 	if cur == nil {
 		return
@@ -147,10 +146,6 @@ func (p *sidePanelHost) finishClose(refocus bool) {
 	if cur.OnClose != nil {
 		cur.OnClose()
 	}
-	if refocus && p.closeRefocus && p.refocus != nil {
-		p.refocus()
-	}
-	p.closeRefocus = false
 }
 
 // releaseCoverFocus runs as a covering panel starts to close. The content
@@ -170,8 +165,23 @@ func (p *sidePanelHost) releaseCoverFocus() {
 	win.SetFocus(nil)
 }
 
+// releaseBesideFocus runs as a panel beside the content starts to close
+// with the keyboard focus inside it. The panel slides out for a while and
+// its OnClose runs only then: keys must not reach it meanwhile, nor the
+// focus stay on its widgets once hidden. The focus leaves it at once and
+// refocus (when set) gives it to the content.
+func (p *sidePanelHost) releaseBesideFocus() {
+	if p.overlaid() || !p.hasFocus() {
+		return
+	}
+	windowOf(p.root).SetFocus(nil)
+	if p.refocus != nil {
+		p.refocus()
+	}
+}
+
 func (p *sidePanelHost) closeNow() {
-	p.finishClose(false)
+	p.finishClose()
 	p.closeFor("", true)
 }
 
