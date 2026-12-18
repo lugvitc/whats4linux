@@ -48,7 +48,8 @@ type chatRow struct {
 	badge                *gtk.Label
 	replayBadge          func()
 	unread               int
-	dot                  *gtk.Box // marked-unread dot (shown when Unread == 0)
+	seen                 *unreadMemory // the list's per-chat unread memory (nil: compare with the row's last chat)
+	dot                  *gtk.Box      // marked-unread dot (shown when Unread == 0)
 	replayDot            func()
 	pin                  *gtk.DrawingArea
 	muted                *gtk.DrawingArea
@@ -235,7 +236,7 @@ func (r *chatRow) bindWithActivity(chat model.Chat, selected, archivedTag bool, 
 	setRichText(r.preview, text, spans, textStyle{})
 	r.muted.SetVisible(view.IsMuted(chat, now))
 	r.pin.SetVisible(chat.Pinned)
-	cur := unreadState{chat.ID, chat.Unread, chat.Unread <= 0 && chat.MarkedUnread}
+	cur := unreadStateOf(chat)
 	r.badge.SetVisible(chat.Unread > 0)
 	r.dot.SetVisible(cur.dot)
 	r.popUnread(old, cur)
@@ -274,11 +275,18 @@ func unreadPops(old, cur unreadState) (badge, dot bool) {
 	return cur.unread > 0 && cur.unread != old.unread, cur.dot && !old.dot
 }
 
-// popUnread replays the badge or dot entrance for a change from old to
-// cur. A row recycled for another chat drops a pop left from its previous
-// chat, so a reshown badge does not restart it.
+// popUnread replays the badge or dot entrance for a change from old (the
+// row's previous binding) to cur. A row in a list with an unread memory
+// asks it whether cur changed for its chat; a lone row compares with its
+// previous binding. A row recycled for another chat drops a pop left from
+// its previous chat, so a reshown badge does not restart it.
 func (r *chatRow) popUnread(old, cur unreadState) {
-	badge, dot := unreadPops(old, cur)
+	var badge, dot bool
+	if r.seen != nil {
+		badge, dot = r.seen.shown(cur)
+	} else {
+		badge, dot = unreadPops(old, cur)
+	}
 	if old.id != cur.id {
 		clearEntrance(&r.badge.Widget)
 		clearEntrance(&r.dot.Widget)

@@ -92,6 +92,7 @@ type channelsTab struct {
 	all     []model.Chat
 	shownCs []model.Chat // rows in order
 	rows    []*channelRowW
+	unread  *unreadMemory // what each channel's badge last showed (chatrow_unread.go)
 	query   string
 	state   string
 
@@ -104,7 +105,7 @@ type channelsTab struct {
 }
 
 func newChannelsTab(h *Host) SidebarTab {
-	t := &channelsTab{h: h}
+	t := &channelsTab{h: h, unread: newUnreadMemory()}
 	t.build()
 	channelTabs[h] = t
 	return t
@@ -270,6 +271,7 @@ func (t *channelsTab) render() {
 		return
 	}
 	t.shownCs = channelRows(t.all, t.query)
+	t.unread.sync(t.all)
 	if len(t.shownCs) == 0 {
 		searching := strings.TrimSpace(t.query) != ""
 		if searching {
@@ -284,6 +286,7 @@ func (t *channelsTab) render() {
 	}
 	for len(t.rows) < len(t.shownCs) {
 		r := &channelRowW{chat: newChatRow(t.avatars), jobs: jobsOf(t.avatars)}
+		r.chat.seen = t.unread
 		r.row = gtk.NewListBoxRow()
 		r.row.SetChild(r.chat.root)
 		t.rows = append(t.rows, r)
@@ -382,6 +385,7 @@ func (t *channelsTab) reset() {
 	t.stopLoad()
 	t.stopTimer()
 	t.all, t.shownCs, t.loaded = nil, nil, false
+	t.unread.reset()
 	t.dropRows()
 	t.setState(tabStateLoading)
 }

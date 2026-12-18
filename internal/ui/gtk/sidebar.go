@@ -84,7 +84,8 @@ type Sidebar struct {
 	archivedCount  *gtk.Label
 	archivedHeader *gtk.Button // archived list: the whole row returns to chats
 
-	selectedUnread int // unread count of the last selected chat before it was cleared (chat view receipts)
+	selectedUnread int           // unread count of the last selected chat before it was cleared (chat view receipts)
+	unread         *unreadMemory // what each chat's badge last showed, in either page (chatrow_unread.go)
 
 	// Extensions (sidebartabs.go): the tab strip exists only with ≥ 2 tabs.
 	searchBar *gtk.Box
@@ -129,7 +130,7 @@ const (
 
 // NewSidebar creates the chat list.
 func NewSidebar(c *Context) *Sidebar {
-	s := &Sidebar{c: c, curTab: tabChats}
+	s := &Sidebar{c: c, curTab: tabChats, unread: newUnreadMemory()}
 	if h := c.host(); h != nil && h.sidebar == nil {
 		h.sidebar = s
 	}
@@ -494,6 +495,7 @@ func (s *sidebarPage) setupRow(obj *coreglib.Object) {
 	}
 	r := newChatRow(s.owner.c)
 	r.names = s.owner.mentionName
+	r.seen = s.owner.unread
 	r.item = item
 	item.SetSelectable(false) // arrows move the focus only; see s.sel
 	item.SetChild(r.root)
@@ -603,6 +605,7 @@ func (s *Sidebar) Reset() {
 	self.SetTooltipText("")
 	self.SetVisible(false)
 	s.selectedUnread = 0
+	s.unread.reset()
 	s.sidebarPage = s.inbox
 	jumpDrawerPage(s.drawer, sidebarList)
 	s.list.reset()
@@ -621,6 +624,7 @@ func (s *Sidebar) refresh() {
 	}
 	s.updateArchived()
 	s.updateFilters()
+	s.unread.sync(s.list.chats) // before any row rebinds
 	// Apply arrivals to the retained inbox as they happen. An archive search
 	// should not rebuild the hidden inbox on every keystroke.
 	if s.Archived() && s.list.query == "" {
