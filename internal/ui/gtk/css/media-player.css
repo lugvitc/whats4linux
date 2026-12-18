@@ -114,6 +114,17 @@ scale.audio-seek:disabled > trough > slider {
   background: alpha(currentColor, 0.10);
 }
 
+.voice button.audio-speed {
+  min-width: 42px;
+  min-height: 30px;
+  padding: 2px 4px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: bold;
+  color: inherit;
+  background: alpha(currentColor, 0.10);
+}
+
 .voice .sender-avatar {
   background: #c0e4d1;
 }

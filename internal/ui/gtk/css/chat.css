@@ -378,6 +378,38 @@ button.composer-action:hover { background-color: rgba(0,0,0,0.07); }
 .composer-pill button.timer-action { margin-right: 6px; }
 .voice-elapsed { font-size: 14px; color: #cf3545; font-weight: 600; }
 .dark .voice-elapsed { color: #ff7878; }
+.voice-waveform { color: #7b8588; font-size: 18px; letter-spacing: 2px; }
+.dark .voice-waveform { color: #a8b2b5; }
+.voice-recording-bar { min-height: 48px; }
+.voice-recording-bar menubutton.voice-source { margin: 4px 0; }
+.voice-recording-bar menubutton.voice-source > button {
+  border: 1px solid @divider_dark;
+  border-radius: 9999px;
+  padding: 0 7px;
+  min-height: 28px;
+  font-size: 12px;
+  color: @dark_text;
+  background: @sheet_dark;
+  box-shadow: none;
+}
+.voice-recording-bar menubutton.voice-source > button:hover { background: @hover_dark; }
+.voice-recording-bar button.voice-recording-mic { color: @destructive_dark; }
+.voice-source-popover > contents { background: @sheet_dark; color: @dark_text; border-radius: 16px; border: 1px solid @divider_dark; }
+.voice-source-panel { padding: 2px; min-width: 250px; }
+.voice-source-popover button.voice-source-row {
+  min-height: 34px;
+  padding: 0 7px;
+  border-radius: 9999px;
+  color: @dark_text;
+  background: transparent;
+  box-shadow: none;
+  border: none;
+}
+.voice-source-popover button.voice-source-row:hover { background: @hover_dark; }
+.voice-source-popover button.voice-source-row.active { background: @hover_dark; color: @accent; }
+.voice-source-icon { color: @secondary_dark; }
+.voice-source-row.active .voice-source-icon,
+.voice-source-check { color: @accent; }
 
 .composer-pill scrolledwindow,
 textview.composer-input {

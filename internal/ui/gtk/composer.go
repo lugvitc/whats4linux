@@ -73,9 +73,12 @@ type composer struct {
 	locked bool     // the open chat cannot take messages (setLocked)
 	row    *gtk.Box // the input row (accessories, text, Send)
 
-	controls   *gtk.Box
-	mic, clock *gtk.Button
-	recorder   *voiceRecording
+	controls       *gtk.Box
+	mic, clock     *gtk.Button
+	micDevice      string
+	micPicker      *gtk.MenuButton
+	micPickerLabel *gtk.Label
+	recorder       *voiceRecording
 
 	acc         composerAccessories // registered accessories (composerslots.go)
 	attach      *gtk.MenuButton     // attach menu (registered attach items)
@@ -178,6 +181,7 @@ func newComposer(c *Context) *composer {
 		}
 	})
 	row.Append(k.mic)
+	k.micPicker = k.newMicDeviceButton()
 	k.clock.AddCSSClass("timer-action")
 	row.Append(k.clock)
 	row.ConnectUnmap(k.cancelRecording)
