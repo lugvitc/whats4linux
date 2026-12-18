@@ -26,6 +26,18 @@ func entranceOf(w gtk.Widgetter) string {
 	return ""
 }
 
+// noAnimations turns gtk-enable-animations off for the test.
+func noAnimations(t *testing.T) {
+	t.Helper()
+	settings := gtk.SettingsGetDefault()
+	was := animationsEnabled()
+	settings.SetObjectProperty("gtk-enable-animations", false)
+	t.Cleanup(func() { settings.SetObjectProperty("gtk-enable-animations", was) })
+	if animationsEnabled() {
+		t.Fatal("animations still enabled")
+	}
+}
+
 // The unread badge pops when its chat's count changes, never because the
 // row was mapped again or recycled for another chat.
 func TestChatRowBadgePop(t *testing.T) {
@@ -130,14 +142,17 @@ func TestSidebarBadgesStillOnReturn(t *testing.T) {
 	}
 	s.SetChats(chats)
 	defer shownSidebar(t, s, 4)()
+	// Without animations the drawer switches at once, so the inbox unmaps
+	// and maps again without waiting for frames.
+	noAnimations(t)
 	before := map[*chatRow]string{}
 	for _, r := range boundRows(s) {
 		before[r] = entranceOf(r.badge)
 	}
 	s.ShowArchived(true)
-	pumpUntil(t, "archive shown", func() bool { return !s.drawer.TransitionRunning() && !s.inbox.view.Mapped() })
+	pumpUntil(t, "archive shown", func() bool { return !s.inbox.view.Mapped() && s.archive.view.Mapped() })
 	s.ShowArchived(false)
-	pumpUntil(t, "inbox shown", func() bool { return !s.drawer.TransitionRunning() && s.inbox.view.Mapped() })
+	pumpUntil(t, "inbox shown", func() bool { return s.inbox.view.Mapped() && !s.archive.view.Mapped() })
 	for r, cls := range before {
 		if got := entranceOf(r.badge); got != cls {
 			t.Fatalf("badge of %s replayed: %q -> %q", r.id, cls, got)

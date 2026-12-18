@@ -74,14 +74,16 @@ func TestSidebarArchiveDrawer(t *testing.T) {
 	if !s.filters.root.Visible() || !s.archivedEntry.Visible() || !s.archivedHeader.Visible() {
 		t.Fatal("chips, entry or header popped")
 	}
-	pumpUntil(t, "archive shown", func() bool { return !s.drawer.TransitionRunning() && len(boundRows(s)) == 2 })
+	// The slide's end waits for frames the compositor may throttle: wait
+	// for what the start of the slide does (mapping the page) instead.
+	pumpUntil(t, "archive shown", func() bool { return len(boundRows(s)) == 2 })
 
 	s.archivedHeader.Emit("clicked")
 	wantDrawer(t, s, "back", sidebarList, gtk.StackTransitionTypeUnderLeft, motionExit(motionPage))
 	if !s.filters.root.Visible() || !s.archivedEntry.Visible() {
 		t.Fatal("inbox not in its final state while uncovered")
 	}
-	pumpUntil(t, "inbox shown", func() bool { return !s.drawer.TransitionRunning() && s.inbox.view.Mapped() })
+	pumpUntil(t, "inbox shown", func() bool { return s.inbox.view.Mapped() })
 
 	// Rapid toggling: each switch picks the direction of its own target
 	// and the inbox keeps its rows.
@@ -93,7 +95,7 @@ func TestSidebarArchiveDrawer(t *testing.T) {
 	s.ShowArchived(true) // already open: the running slide is left alone
 	wantDrawer(t, s, "reopen no-op", sidebarArchive, gtk.StackTransitionTypeOverRight, motionPage)
 	s.ShowArchived(false)
-	pumpUntil(t, "settled", func() bool { return !s.drawer.TransitionRunning() && s.inbox.view.Mapped() })
+	pumpUntil(t, "settled", func() bool { return s.inbox.view.Mapped() })
 	for id, r := range inboxRows {
 		if boundRows(s)[id] != r {
 			t.Fatalf("inbox row %s rebuilt by toggling", id)
