@@ -172,7 +172,9 @@ listview.message-list > row:selected {
   to { opacity: 1; transform: translateY(0); }
 }
 
-.message-row.arriving { animation: message-slide-in 180ms ease-out; }
+/* A few live messages arriving at the end (chatview.go animateArrivals);
+ * the timeout that removes .arriving runs for the same motionBase. */
+.message-row.arriving { animation: message-slide-in 160ms ease-out; }
 
 .message-row.first-in-group {
   padding-top: 8px;

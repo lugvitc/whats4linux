@@ -688,6 +688,7 @@ func (v *ChatView) Loaded() bool { return v.ctl.loaded && v.settled }
 // --- chatSurface ---
 
 func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
+	atEnd := !v.detached && (v.stick || v.atBottom())
 	follow := upd == updSent || upd == updReset || (upd == updNew && v.atBottom())
 
 	d := diffTimeline(v.rows, rows)
@@ -695,24 +696,8 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 		v.arrivalGen++
 		clear(v.arriving)
 	}
-	if upd == updNew || upd == updSent {
-		for _, key := range d.added {
-			v.arriving[key] = true
-		}
-		if len(d.added) > 0 {
-			gen, added := v.arrivalGen, d.added
-			coreglib.TimeoutAdd(220, func() bool {
-				if gen == v.arrivalGen {
-					for _, key := range added {
-						delete(v.arriving, key)
-						if w := v.bound[key]; w != nil {
-							w.row.RemoveCSSClass("arriving")
-						}
-					}
-				}
-				return false
-			})
-		}
+	if animateArrivals(upd, len(d.added), atEnd) {
+		v.markArriving(d.added)
 	}
 	v.rows = rows
 	v.byKey = make(map[string]view.Row, len(rows))
@@ -747,6 +732,39 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 		v.pinToBottom()
 	}
 	v.updateLatest()
+}
+
+// maxArrivals: an update adding more rows than this (a reconnect backlog,
+// an album, a forwarded batch) adds them without the entrance animation.
+const maxArrivals = 3
+
+// animateArrivals reports whether the added rows of a live update play the
+// entrance animation (css message-slide-in): only a few rows, landing at
+// the end the user is looking at, and only with animations enabled.
+func animateArrivals(upd rowUpdate, added int, atEnd bool) bool {
+	return (upd == updNew || upd == updSent) && added > 0 && added <= maxArrivals &&
+		atEnd && animationsEnabled()
+}
+
+// markArriving gives keys the entrance animation for motionBase, the
+// length of message-slide-in. A reset meanwhile (arrivalGen) has
+// already cleared them.
+func (v *ChatView) markArriving(keys []string) {
+	for _, key := range keys {
+		v.arriving[key] = true
+	}
+	gen := v.arrivalGen
+	coreglib.TimeoutAdd(motionBase, func() bool {
+		if gen == v.arrivalGen {
+			for _, key := range keys {
+				delete(v.arriving, key)
+				if w := v.bound[key]; w != nil {
+					w.row.RemoveCSSClass("arriving")
+				}
+			}
+		}
+		return false
+	})
 }
 
 func (v *ChatView) setLoading(loading bool) {
