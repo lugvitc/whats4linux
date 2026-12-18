@@ -405,7 +405,7 @@ func TestReplyBarLifecycle(t *testing.T) {
 		stepOpen(quoteAlice),
 		uiStep{"bar hidden", func(u *ui) bool {
 			rb = replyBarOf(u.c.Host())
-			if rb == nil || gtk.BaseWidget(rb.Root()).Visible() || rb.active() {
+			if rb == nil || rb.root.Visible() || rb.card.open() || rb.active() {
 				failf("reply bar %v", rb)
 			}
 			return true
@@ -413,7 +413,7 @@ func TestReplyBarLifecycle(t *testing.T) {
 		stepReply(target.ID),
 		uiStep{"bar shown", func(u *ui) bool {
 			h := u.c.Host()
-			if !gtk.BaseWidget(rb.Root()).Visible() || rb.view.snippet.Text() != target.Text || rb.view.name.Text() != "Alice" {
+			if !rb.root.Visible() || !rb.card.open() || rb.view.snippet.Text() != target.Text || rb.view.name.Text() != "Alice" {
 				failf("bar: %q %q", rb.view.name.Text(), rb.view.snippet.Text())
 			}
 			if h.SendOptions(quoteAlice).QuotedID != target.ID || !h.SendOptions("bob@s.whatsapp.net").IsZero() {
@@ -432,7 +432,7 @@ func TestReplyBarLifecycle(t *testing.T) {
 			k := u.chatView.input
 			k.buf.SetText("nope")
 			k.send.Emit("clicked")
-			if rb.active() || rb.root.Visible() || !h.SendOptions(quoteAlice).IsZero() || k.held || k.text() != "" {
+			if rb.active() || rb.root.Visible() || rb.card.open() || !h.SendOptions(quoteAlice).IsZero() || k.held || k.text() != "" {
 				failf("Send left the reply in the composer")
 			}
 			return true
@@ -459,7 +459,7 @@ func TestReplyBarLifecycle(t *testing.T) {
 			return last.Text == "yes" && last.ReplyToID == target.ID
 		}},
 		uiStep{"after success", func(u *ui) bool {
-			if rb.active() || gtk.BaseWidget(rb.Root()).Visible() || b.sent()[1].QuotedID != target.ID {
+			if rb.active() || rb.root.Visible() || rb.card.open() || b.sent()[1].QuotedID != target.ID {
 				failf("success: active %v sent %+v", rb.active(), b.sent())
 			}
 			// Plain send afterwards: no options.
@@ -532,7 +532,7 @@ func TestReplyBarLifecycle(t *testing.T) {
 		uiStep{"switch chat", func(u *ui) bool { u.sidebar.Select("bob@s.whatsapp.net"); return true }},
 		uiStep{"switched", func(u *ui) bool { return u.chatView.ChatID() == "bob@s.whatsapp.net" }},
 		uiStep{"cleared by switch", func(u *ui) bool {
-			if rb.active() || gtk.BaseWidget(rb.Root()).Visible() {
+			if rb.active() || rb.root.Visible() || rb.card.open() {
 				failf("chat switch kept the reply")
 			}
 			return true

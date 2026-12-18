@@ -132,3 +132,21 @@ func TestComposerButtonHoverCSS(t *testing.T) {
 		}
 	}
 }
+
+// Composer cards fade their content in over motionBase; the revealer
+// around them (composer_card.go) does the sliding, so no translate.
+func TestComposerCardFadeCSS(t *testing.T) {
+	for _, name := range []string{"composer-slide-in", "composer-slide-in-again"} {
+		if kf := cssKeyframes(t, cssText(t, "media-attach.css"), name); strings.Contains(kf, "transform") || !strings.Contains(kf, "opacity: 0") {
+			t.Errorf("%s: %s", name, kf)
+		}
+	}
+	for file, card := range map[string]string{"media-attach.css": ".attach-card", "message-features-quote.css": ".reply-bar"} {
+		css := cssText(t, file)
+		for cls, name := range map[string]string{"motion-in": "composer-slide-in", "motion-again": "composer-slide-in-again"} {
+			if body := cssRuleBody(t, css, card+"."+cls); !strings.Contains(body, "animation: "+name+" 160ms ease-out") {
+				t.Errorf("%s.%s: %s", card, cls, body)
+			}
+		}
+	}
+}

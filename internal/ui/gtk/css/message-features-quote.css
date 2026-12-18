@@ -89,8 +89,8 @@ button.quote:active {
   background-color: #fff;
 }
 
-.reply-bar.motion-in { animation: composer-slide-in 180ms ease-out; }
-.reply-bar.motion-again { animation: composer-slide-in-again 180ms ease-out; }
+.reply-bar.motion-in { animation: composer-slide-in 160ms ease-out; }
+.reply-bar.motion-again { animation: composer-slide-in-again 160ms ease-out; }
 
 .dark .reply-bar { background-color: #242525; }
 

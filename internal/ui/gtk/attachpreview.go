@@ -27,7 +27,9 @@ type attachPreview struct {
 	h   *Host
 	ctl *attachCtl
 
-	root     *gtk.Box // hidden while nothing is staged
+	root     *gtk.Box      // the card; hidden while nothing is staged
+	card     *composerCard // slides the card in and out
+	leaving  bool          // the remove button: the card slides away
 	thumbBox *gtk.Overlay
 	slot     *gtk.Box // sized to the fitted picture (the picture is not measured)
 	picture  *gtk.Picture
@@ -56,8 +58,12 @@ func newAttachPreview(h *Host) ComposerAccessory {
 
 	p.root = gtk.NewBox(gtk.OrientationVertical, 4)
 	p.root.AddCSSClass("attach-card")
-	p.root.SetVisible(false)
-	repeatEntrance(p.root)
+	p.card = newComposerCard(p.root)
+	p.card.onHidden = func() {
+		if !p.card.open() {
+			p.dropThumb() // kept while the card slid away
+		}
+	}
 
 	p.picture = gtk.NewPicture()
 	p.picture.AddCSSClass("attach-thumb")
@@ -144,12 +150,18 @@ func attachLinkButton(f func()) *gtk.Button {
 	return b
 }
 
-func (p *attachPreview) Root() gtk.Widgetter { return p.root }
+func (p *attachPreview) Root() gtk.Widgetter { return p.card.rev }
 
 // SetChat follows the composer (leaving a chat drops its staged item).
 func (p *attachPreview) SetChat(chat model.Chat) { p.ctl.SetChat(chat.ID) }
 
-func (p *attachPreview) onRemove() { p.ctl.Remove(p.ctl.Open()) }
+// onRemove drops the staged item; its card slides away (other ways out,
+// a send or a chat switch, hide it at once).
+func (p *attachPreview) onRemove() {
+	p.leaving = true
+	defer func() { p.leaving = false }()
+	p.ctl.Remove(p.ctl.Open())
+}
 
 func (p *attachPreview) onToggle() {
 	it, sending, _, ok := p.ctl.Staged(p.ctl.Open())
@@ -179,11 +191,13 @@ func pictureKind(k model.MessageKind) bool { return k == model.KindImage || k ==
 // render shows the open chat's staged item.
 func (p *attachPreview) render() {
 	it, sending, suggestDoc, ok := p.ctl.Staged(p.ctl.Open())
-	p.root.SetVisible(ok)
 	p.spinner.SetSpinning(ok && sending)
 	if !ok {
-		p.dropThumb()
+		p.card.hide(p.leaving) // the thumbnail goes once the card is hidden
 		return
+	}
+	if !p.card.open() {
+		p.card.show()
 	}
 	if !pictureKind(it.Att.Kind) || it.Att.Path != p.shown {
 		p.dropThumb()

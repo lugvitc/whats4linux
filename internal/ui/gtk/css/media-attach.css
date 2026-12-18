@@ -4,13 +4,16 @@
  * text-xs text-green-600 sticker toggle, text-red-500 ×) and ImagePreview
  * (max-h-40 rounded-lg, w-6 h-6 bg-red-500 round ×). */
 
+/* Composer cards (this one, the reply bar) slide in inside a revealer
+ * (composer_card.go) that moves the composer's height; their content only
+ * fades in over the same motionBase. */
 @keyframes composer-slide-in {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 @keyframes composer-slide-in-again {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .attach-card {
@@ -20,8 +23,8 @@
   background-color: @hover;
 }
 
-.attach-card.motion-in { animation: composer-slide-in 180ms ease-out; }
-.attach-card.motion-again { animation: composer-slide-in-again 180ms ease-out; }
+.attach-card.motion-in { animation: composer-slide-in 160ms ease-out; }
+.attach-card.motion-again { animation: composer-slide-in-again 160ms ease-out; }
 
 .dark .attach-card {
   background-color: @sheet_dark;
