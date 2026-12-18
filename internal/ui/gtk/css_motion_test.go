@@ -1,0 +1,101 @@
+package gtkui
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// The CSS motion values that mirror motion.go (motionFast 120ms,
+// motionBase 160ms, motionPage 220ms; exits at 75%).
+
+// cssText is an embedded stylesheet.
+func cssText(t *testing.T, file string) string {
+	t.Helper()
+	data, err := cssFS.ReadFile("css/" + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// cssRuleBody is the declaration block of the rule whose selector list is
+// exactly selector (one or more selectors on their own lines, as written).
+func cssRuleBody(t *testing.T, css, selector string) string {
+	t.Helper()
+	re := regexp.MustCompile(`(?m)(?:^|\n)` + regexp.QuoteMeta(selector) + `\s*\{([^}]*)\}`)
+	m := re.FindStringSubmatch(css)
+	if m == nil {
+		t.Fatalf("no rule %q", selector)
+	}
+	return m[1]
+}
+
+// cssKeyframes is the body of @keyframes name.
+func cssKeyframes(t *testing.T, css, name string) string {
+	t.Helper()
+	start := strings.Index(css, "@keyframes "+name+" {")
+	if start < 0 {
+		t.Fatalf("no @keyframes %s", name)
+	}
+	depth, body := 0, css[start:]
+	for i, r := range body {
+		switch r {
+		case '{':
+			depth++
+		case '}':
+			if depth--; depth == 0 {
+				return body[:i+1]
+			}
+		}
+	}
+	t.Fatalf("@keyframes %s not closed", name)
+	return ""
+}
+
+var cssScale = regexp.MustCompile(`scale\(([0-9.]+)\)`)
+
+// maxScale is the largest scale() in css.
+func maxScale(t *testing.T, css string) float64 {
+	t.Helper()
+	best := 0.0
+	for _, m := range cssScale.FindAllStringSubmatch(css, -1) {
+		f, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		best = max(best, f)
+	}
+	return best
+}
+
+func TestReactionPickerMotionCSS(t *testing.T) {
+	css := cssText(t, "message-features-emoji.css")
+	for _, name := range []string{"reaction-spring", "reaction-spring-again"} {
+		kf := cssKeyframes(t, css, name)
+		if s := maxScale(t, kf); s > 1.04 {
+			t.Errorf("%s overshoots to scale %v", name, s)
+		}
+		if strings.Contains(kf, "scale(0.9") {
+			t.Errorf("%s bounces back below 1: %s", name, kf)
+		}
+	}
+	for cls, name := range map[string]string{"motion-in": "reaction-spring", "motion-again": "reaction-spring-again"} {
+		body := cssRuleBody(t, css, "popover.reaction-popover."+cls+" .reaction-bar > button")
+		if !strings.Contains(body, "animation: "+name+" 160ms ease-out both") {
+			t.Errorf("%s: %s", cls, body)
+		}
+	}
+	delays := regexp.MustCompile(`nth-child\((\d+)\) \{ animation-delay: (\d+)ms; \}`).FindAllStringSubmatch(css, -1)
+	if len(delays) != 6 {
+		t.Fatalf("want delays for buttons 2..7, got %d", len(delays))
+	}
+	for _, d := range delays {
+		n, _ := strconv.Atoi(d[1])
+		ms, _ := strconv.Atoi(d[2])
+		if ms != (n-1)*15 || ms > 90 {
+			t.Errorf("button %d delayed %dms, want %d", n, ms, (n-1)*15)
+		}
+	}
+}

@@ -261,38 +261,39 @@ button.reaction-more {
   box-shadow: none;
 }
 
+/* Each emoji pops in over motionBase with a slight overshoot (≤ 1.04),
+ * staggered by 15ms: the last of the 7 buttons starts 90ms in. The two
+ * names let a reopen in the same frame restart the animation. */
 @keyframes reaction-spring {
-  0% { opacity: 0; transform: scale(0.55); }
-  55% { opacity: 1; transform: scale(1.16); }
-  78% { transform: scale(0.94); }
+  0% { opacity: 0; transform: scale(0.8); }
+  70% { opacity: 1; transform: scale(1.04); }
   100% { opacity: 1; transform: scale(1); }
 }
 @keyframes reaction-spring-again {
-  0% { opacity: 0; transform: scale(0.55); }
-  55% { opacity: 1; transform: scale(1.16); }
-  78% { transform: scale(0.94); }
+  0% { opacity: 0; transform: scale(0.8); }
+  70% { opacity: 1; transform: scale(1.04); }
   100% { opacity: 1; transform: scale(1); }
 }
 
 popover.reaction-popover.motion-in .reaction-bar > button {
-  animation: reaction-spring 380ms ease-out both;
+  animation: reaction-spring 160ms ease-out both;
 }
 popover.reaction-popover.motion-again .reaction-bar > button {
-  animation: reaction-spring-again 380ms ease-out both;
+  animation: reaction-spring-again 160ms ease-out both;
 }
 
 popover.reaction-popover.motion-in .reaction-bar > button:nth-child(2),
-popover.reaction-popover.motion-again .reaction-bar > button:nth-child(2) { animation-delay: 30ms; }
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(2) { animation-delay: 15ms; }
 popover.reaction-popover.motion-in .reaction-bar > button:nth-child(3),
-popover.reaction-popover.motion-again .reaction-bar > button:nth-child(3) { animation-delay: 60ms; }
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(3) { animation-delay: 30ms; }
 popover.reaction-popover.motion-in .reaction-bar > button:nth-child(4),
-popover.reaction-popover.motion-again .reaction-bar > button:nth-child(4) { animation-delay: 90ms; }
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(4) { animation-delay: 45ms; }
 popover.reaction-popover.motion-in .reaction-bar > button:nth-child(5),
-popover.reaction-popover.motion-again .reaction-bar > button:nth-child(5) { animation-delay: 120ms; }
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(5) { animation-delay: 60ms; }
 popover.reaction-popover.motion-in .reaction-bar > button:nth-child(6),
-popover.reaction-popover.motion-again .reaction-bar > button:nth-child(6) { animation-delay: 150ms; }
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(6) { animation-delay: 75ms; }
 popover.reaction-popover.motion-in .reaction-bar > button:nth-child(7),
-popover.reaction-popover.motion-again .reaction-bar > button:nth-child(7) { animation-delay: 180ms; }
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(7) { animation-delay: 90ms; }
 
 button.reaction-quick:hover,
 button.reaction-quick:focus-visible,
