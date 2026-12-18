@@ -52,6 +52,19 @@ type voiceRecording struct {
 	deviceNames  map[string]string
 }
 
+// voiceMenuOpening sets the recording-source menu's revealer to slide
+// in over motionBase.
+func voiceMenuOpening(r *gtk.Revealer) {
+	r.SetTransitionType(gtk.RevealerTransitionTypeSlideUp)
+	r.SetTransitionDuration(motionBase)
+}
+
+// voiceMenuClosing sets it to slide out, faster than it came.
+func voiceMenuClosing(r *gtk.Revealer) {
+	r.SetTransitionType(gtk.RevealerTransitionTypeSlideDown)
+	r.SetTransitionDuration(motionExit(motionBase))
+}
+
 func (k *composer) newMicDeviceButton() *gtk.MenuButton {
 	b := gtk.NewMenuButton()
 	b.AddCSSClass("voice-source")
@@ -76,9 +89,9 @@ func (k *composer) newMicDeviceButton() *gtk.MenuButton {
 	list.AddCSSClass("voice-source-list")
 	panel.Append(list)
 	revealer := gtk.NewRevealer()
-	revealer.SetTransitionType(gtk.RevealerTransitionTypeSlideUp)
-	revealer.SetTransitionDuration(300)
+	voiceMenuOpening(revealer)
 	revealer.SetSizeRequest(250, -1)
+	k.micReveal = revealer
 	revealer.SetChild(panel)
 	pop.SetChild(revealer)
 	b.SetPopover(pop)
@@ -97,8 +110,7 @@ func (k *composer) newMicDeviceButton() *gtk.MenuButton {
 			return
 		}
 		closing = true
-		revealer.SetTransitionType(gtk.RevealerTransitionTypeSlideDown)
-		revealer.SetTransitionDuration(220)
+		voiceMenuClosing(revealer)
 		revealer.SetRevealChild(false)
 	}
 	click := gtk.NewGestureClick()
@@ -130,8 +142,7 @@ func (k *composer) newMicDeviceButton() *gtk.MenuButton {
 		generation++
 		closing = false
 		thisLoad := generation
-		revealer.SetTransitionType(gtk.RevealerTransitionTypeSlideUp)
-		revealer.SetTransitionDuration(300)
+		voiceMenuOpening(revealer)
 		afterMain(0, func() {
 			if pop.Mapped() && thisLoad == generation {
 				revealer.SetRevealChild(true)

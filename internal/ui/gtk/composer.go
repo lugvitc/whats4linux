@@ -78,6 +78,7 @@ type composer struct {
 	micDevice      string
 	micPicker      *gtk.MenuButton
 	micPickerLabel *gtk.Label
+	micReveal      *gtk.Revealer // the recording-source menu's slide
 	recorder       *voiceRecording
 
 	acc         composerAccessories // registered accessories (composerslots.go)
