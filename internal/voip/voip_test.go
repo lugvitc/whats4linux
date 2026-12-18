@@ -17,6 +17,7 @@ type voipTestDev struct {
 	id     string
 	mu     sync.Mutex
 	closed bool
+	muted  bool
 }
 
 func (d *voipTestDev) ReadFrame() ([]float32, error) { return nil, io.EOF }
@@ -26,6 +27,16 @@ func (d *voipTestDev) Close() error {
 	d.closed = true
 	d.mu.Unlock()
 	return nil
+}
+func (d *voipTestDev) SetMuted(muted bool) {
+	d.mu.Lock()
+	d.muted = muted
+	d.mu.Unlock()
+}
+func (d *voipTestDev) isMuted() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.muted
 }
 func (d *voipTestDev) isClosed() bool {
 	d.mu.Lock()
