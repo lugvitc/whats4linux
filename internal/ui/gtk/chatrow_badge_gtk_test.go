@@ -46,6 +46,7 @@ func TestChatRowBadgePop(t *testing.T) {
 	testUI(t)
 	r := newChatRow(&Context{Now: time.Now})
 	win := gtk.NewWindow()
+	appCSS(t, win)
 	win.SetChild(r.root)
 	win.Present()
 	defer win.Destroy()
@@ -68,18 +69,28 @@ func TestChatRowBadgePop(t *testing.T) {
 	bind(a)
 	cls = popped("same count", r.badge, cls, false)
 	a.Unread = 3
+	pumpUntil(t, "row mapped", func() bool { return r.badge.Mapped() })
 	bind(a)
 	cls = popped("2 to 3", r.badge, cls, true)
+	// The pop paints: the badge fades in. (The control for the remap
+	// checks below: a replayed entrance would show the same way.)
+	if !fadesWithin(t, win, r.badge, 120*time.Millisecond) {
+		t.Fatal("the pop did not paint a fade")
+	}
+	pumpFor(300 * time.Millisecond) // past the 170ms pop
 
 	// Remapping (Archived and back, a tab switch, the window restored
-	// from the tray, scrolling) replays nothing.
-	pumpUntil(t, "row mapped", func() bool { return r.badge.Mapped() })
+	// from the tray, scrolling) replays nothing: the classes stay, and
+	// GTK does not restart their CSS animation either.
 	for i := 0; i < 2; i++ {
 		r.root.SetVisible(false)
 		pumpFor(20 * time.Millisecond)
 		r.root.SetVisible(true)
 		pumpUntil(t, "row remapped", func() bool { return r.badge.Mapped() })
 		cls = popped("remap", r.badge, cls, false)
+		if fadesWithin(t, win, r.badge, 120*time.Millisecond) {
+			t.Fatal("remapping replayed the pop")
+		}
 	}
 
 	a.Unread = 0

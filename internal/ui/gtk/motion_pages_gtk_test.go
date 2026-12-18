@@ -7,11 +7,9 @@
 package gtkui
 
 import (
-	"image/png"
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
@@ -38,27 +36,8 @@ func inStack(s *gtk.Stack, w gtk.Widgetter) bool {
 // painted frame is mostly red (false when w paints nothing at all).
 func paintedCenterRed(t *testing.T, win *gtk.Window, w gtk.Widgetter) bool {
 	t.Helper()
-	pumpFrames(t, win, 1)
-	bw := gtk.BaseWidget(w)
-	path := filepath.Join(t.TempDir(), "w.png")
-	if err := saveWidgetPNG(w, bw.Width(), bw.Height(), path); err != nil {
-		if strings.Contains(err.Error(), "empty render node") {
-			return false
-		}
-		t.Fatal(err)
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	img, err := png.Decode(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := img.Bounds()
-	r, g, bl, _ := img.At(b.Min.X+b.Dx()/2, b.Min.Y+b.Dy()/2).RGBA()
-	return r > 0xc000 && g < 0x4000 && bl < 0x4000
+	r, g, b, _, painted := paintedCenter(t, win, w)
+	return painted && r > 0xc000 && g < 0x4000 && b < 0x4000
 }
 
 // colorCSS paints .motion-test-red red and .motion-test-blue blue.
@@ -373,8 +352,6 @@ func TestFullPageMotion(t *testing.T) {
 	)...)
 }
 
-// TestAppMotion: login and the main page crossfade; each new toast
-// replays its rise; the call overlay's device list uses the page pace.
 // TestFullPageFadeMotion: an overlay page crossfades in and out, and a
 // page pushed over it still slides; closing each uses its own motion.
 func TestFullPageFadeMotion(t *testing.T) {
@@ -416,8 +393,14 @@ func TestFullPageFadeMotion(t *testing.T) {
 	)...)
 }
 
+// TestAppMotion: login and the main page crossfade; each new toast
+// replays its rise; the call overlay's device list uses the page pace.
 func TestAppMotion(t *testing.T) {
 	isolateExtensions(t)
+	dir := t.TempDir()
+	label := func(u *ui) gtk.Widgetter { return u.toastLabel }
+	var rose, replayed bool
+	var first bool
 	runUISteps(t, newExtBackend(), Options{}, steps(
 		stepLoaded,
 		uiStep{"motion", func(u *ui) bool {
@@ -431,19 +414,9 @@ func TestAppMotion(t *testing.T) {
 				failf("toast animated before any toast")
 			}
 			u.toast("one")
-			first := u.toastLabel.HasCSSClass("motion-in")
+			first = u.toastLabel.HasCSSClass("motion-in")
 			if first == u.toastLabel.HasCSSClass("motion-again") {
 				failf("first toast: no single entrance class")
-			}
-			u.toast("two")
-			if u.toastLabel.HasCSSClass("motion-in") == first || !u.toastBox.RevealChild() {
-				failf("second toast did not replay its rise")
-			}
-			// Remapping the toast does not replay it (only a new toast does).
-			u.toastLabel.SetVisible(false)
-			u.toastLabel.SetVisible(true)
-			if u.toastLabel.HasCSSClass("motion-in") == first {
-				failf("a remap replayed the toast")
 			}
 			newCallOverlay(u.c.host())
 			if o := callCtlOf(u.c.host()).overlay; o == nil || o.revealer.TransitionDuration() != motionPage {
@@ -451,5 +424,67 @@ func TestAppMotion(t *testing.T) {
 			}
 			return true
 		}},
+		uiStep{"toast shown", func(u *ui) bool { return u.toastLabel.Mapped() }},
+		stepSettle("first rise", 300*time.Millisecond),
+		uiStep{"second toast", func(u *ui) bool {
+			u.toast("two")
+			if u.toastLabel.HasCSSClass("motion-in") == first || !u.toastBox.RevealChild() {
+				failf("second toast did not replay its rise")
+			}
+			return true
+		}},
+		// The control for the remap check below: the replayed rise paints.
+		fadeWatch("second rise", label, 150*time.Millisecond, dir, &rose),
+		uiStep{"second rise painted", func(*ui) bool {
+			if !rose {
+				failf("the second toast's rise did not paint a fade")
+			}
+			return true
+		}},
+		stepSettle("second rise", 300*time.Millisecond),
+		// Remapping the toast (its label hidden and shown, the revealer
+		// closed and opened again) does not replay the rise: only a new
+		// toast does. The classes stay, and GTK does not restart their CSS
+		// animation either.
+		uiStep{"remap the label", func(u *ui) bool {
+			u.toastLabel.SetVisible(false)
+			u.toastLabel.SetVisible(true)
+			u.toastBox.SetRevealChild(false)
+			return true
+		}},
+		uiStep{"toast hidden", func(u *ui) bool { return !u.toastLabel.Mapped() }},
+		uiStep{"reveal again", func(u *ui) bool {
+			u.toastBox.SetRevealChild(true)
+			return true
+		}},
+		uiStep{"toast remapped", func(u *ui) bool { return u.toastLabel.Mapped() }},
+		fadeWatch("after the remap", label, 150*time.Millisecond, dir, &replayed),
+		uiStep{"remap kept still", func(u *ui) bool {
+			if u.toastLabel.HasCSSClass("motion-in") == first || replayed {
+				failf("a remap replayed the toast (painted fade %v)", replayed)
+			}
+			return true
+		}},
 	)...)
+}
+
+// fadeWatch is a step sampling w's last painted center alpha on each
+// call (each 20ms step) for d; it sets *faded when one was translucent:
+// an entrance fading w in from opacity 0 was running.
+func fadeWatch(name string, w func(u *ui) gtk.Widgetter, d time.Duration, dir string, faded *bool) uiStep {
+	var start time.Time
+	return uiStep{"watch " + name, func(u *ui) bool {
+		if start.IsZero() {
+			start = time.Now()
+		}
+		_, _, _, a, _, err := centerPixel(w(u), filepath.Join(dir, "w.png"))
+		if err != nil {
+			failf("%s: %v", name, err)
+			return true
+		}
+		if a < 0xffff {
+			*faded = true
+		}
+		return time.Since(start) >= d
+	}}
 }
