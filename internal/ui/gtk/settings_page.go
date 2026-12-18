@@ -374,8 +374,10 @@ func (p *settingsPage) whenProfile(f func()) {
 // buildContent is the right pane.
 func (p *settingsPage) buildContent() gtk.Widgetter {
 	p.content = gtk.NewStack()
-	p.content.SetTransitionType(gtk.StackTransitionTypeSlideLeftRight)
-	p.content.SetTransitionDuration(160)
+	// Sibling categories switch almost at once (WhatsApp Web): a quick
+	// crossfade, no sideways slide.
+	p.content.SetTransitionType(gtk.StackTransitionTypeCrossfade)
+	p.content.SetTransitionDuration(motionFast)
 	p.content.AddCSSClass("settings-content")
 	p.content.SetHExpand(true)
 	p.content.SetVExpand(true)

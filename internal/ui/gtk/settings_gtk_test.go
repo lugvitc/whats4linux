@@ -172,6 +172,10 @@ func TestSettingsPageNav(t *testing.T) {
 			if p.selfName.Text() != "Me" || p.content.VisibleChildName() != "empty" || p.Selected() != "" {
 				failf("profile %q pane %q", p.selfName.Text(), p.content.VisibleChildName())
 			}
+			// Sibling categories switch with a quick crossfade, not a slide.
+			if p.content.TransitionType() != gtk.StackTransitionTypeCrossfade || p.content.TransitionDuration() != motionFast {
+				failf("category transition %v %d", p.content.TransitionType(), p.content.TransitionDuration())
+			}
 			if len(p.visibleItems()) != 8 {
 				failf("items %v", p.visibleItems())
 			}

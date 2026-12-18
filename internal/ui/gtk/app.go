@@ -604,8 +604,9 @@ func (u *ui) build() {
 	// page's minimum (a 552 px minimum height clipped the composer in a
 	// 498 px tiled window).
 	u.pages = gtk.NewStack()
-	u.pages.SetTransitionType(gtk.StackTransitionTypeSlideLeftRight)
-	u.pages.SetTransitionDuration(180)
+	// Login and the main page are not siblings in a sequence: crossfade.
+	u.pages.SetTransitionType(gtk.StackTransitionTypeCrossfade)
+	u.pages.SetTransitionDuration(motionPage)
 	u.pages.SetHhomogeneous(false)
 	u.pages.SetVhomogeneous(false)
 	u.pages.AddNamed(u.login.Root, PageLogin)
