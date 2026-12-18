@@ -15,6 +15,10 @@ func TestDrawerMotion(t *testing.T) {
 	}{
 		{sidebarList, sidebarArchive, sidebarList, over, motionPage},
 		{sidebarArchive, sidebarList, sidebarList, under, motionExit(motionPage)},
+		{callsHomePage, callsPick, callsHomePage, over, motionPage},
+		{callsPick, callsHomePage, callsHomePage, under, motionExit(motionPage)},
+		{statusListPage, statusPrivacyPage, statusListPage, over, motionPage},
+		{statusPrivacyPage, statusListPage, statusListPage, under, motionExit(motionPage)},
 		// Staying put, or nothing shown yet: no animation.
 		{sidebarList, sidebarList, sidebarList, none, 0},
 		{sidebarArchive, sidebarArchive, sidebarList, none, 0},

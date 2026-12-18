@@ -63,10 +63,14 @@ func visibleCalls(h *Host) *callsTab {
 	return nil
 }
 
+// Calls stack pages: the log, and the contact picker that slides over it.
+const (
+	callsHomePage = "home"
+	callsPick     = "pick"
+)
+
 func newCallsTab(h *Host) SidebarTab {
 	t := &callsTab{h: h, root: gtk.NewStack(), picker: newDirectory(h, true), list: gtk.NewStringList(nil)}
-	t.root.SetTransitionType(gtk.StackTransitionTypeSlideRight)
-	t.root.SetTransitionDuration(160)
 	t.log, _ = h.Backend().(model.CallLog)
 	t.root.SetVhomogeneous(false)
 	t.header()
@@ -95,7 +99,7 @@ func newCallsTab(h *Host) SidebarTab {
 	scroll.SetVExpand(true)
 	scroll.SetChild(list)
 	home.Append(scroll)
-	t.root.AddNamed(home, "home")
+	t.root.AddNamed(home, callsHomePage)
 	pick := gtk.NewBox(gtk.OrientationVertical, 0)
 	t.link = gtk.NewBox(gtk.OrientationHorizontal, 14)
 	t.link.AddCSSClass("calls-link")
@@ -107,7 +111,7 @@ func newCallsTab(h *Host) SidebarTab {
 	t.picker.root.SetVExpand(true)
 	pick.Append(t.picker.root)
 	t.link.SetVisible(false)
-	t.root.AddNamed(pick, "pick")
+	t.root.AddNamed(pick, callsPick)
 	t.picker.onPick = func(c model.Contact) {
 		if t.mode == callsAdd {
 			if h.sidebar.list.folders.Favorites[c.JID] || slices.Contains(t.favorites, c.JID) {
@@ -167,6 +171,8 @@ func (t *callsTab) Hidden() {
 	s.searchBar.RemoveCSSClass("calls-search")
 	s.headerMenu.SetVisible(true)
 	t.h.CloseContent(callsTabID)
+	// Shown starts at home: no picker sliding away as the tab reappears.
+	jumpDrawerPage(t.root, callsHomePage)
 }
 
 func (t *callsTab) Filter(q string) {
@@ -174,9 +180,9 @@ func (t *callsTab) Filter(q string) {
 	t.link.SetVisible(t.mode == callsNew && q == "")
 	if t.mode == callsNew || t.mode == callsAdd || q != "" {
 		t.picker.Filter(strings.TrimPrefix(q, "@"))
-		t.root.SetVisibleChildName("pick")
+		showDrawerPage(t.root, callsPick, callsHomePage)
 	} else {
-		t.root.SetVisibleChildName("home")
+		showDrawerPage(t.root, callsHomePage, callsHomePage)
 	}
 }
 
