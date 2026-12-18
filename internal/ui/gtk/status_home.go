@@ -45,6 +45,7 @@ func (t *statusTab) buildHome(list *gtk.Box) {
 	t.stack.AddNamed(list, statusListPage)
 	t.privacy = gtk.NewBox(gtk.OrientationVertical, 10)
 	t.privacy.AddCSSClass("status-privacy")
+	t.privacy.AddCSSClass(drawerPageClass) // slides over the list
 	t.stack.AddNamed(t.privacy, statusPrivacyPage)
 	t.root.SetChild(t.stack)
 	t.controls = gtk.NewBox(gtk.OrientationHorizontal, 8)

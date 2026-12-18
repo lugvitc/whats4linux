@@ -7,6 +7,13 @@ import "github.com/diamondburned/gotk4/pkg/gtk/v4"
 // left over the page it leaves, and going back slides it out to the left,
 // uncovering the page underneath.
 
+// drawerPageClass is carried by every page that slides in over another
+// page which stays in place (Over/Under transitions: these drawers and
+// the chat info sub-pages). The covered page shows through a transparent
+// one, so the class paints the panel background it normally sits on
+// (css/sidebar.css).
+const drawerPageClass = "drawer-page"
+
 // drawerMotion is the transition and duration of a drawer stack moving
 // from page from to page to; home is the stack's main page. Staying on a
 // page, or a stack that showed no page yet, does not animate.

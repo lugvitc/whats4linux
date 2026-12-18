@@ -64,7 +64,7 @@ func TestSidebarArchiveDrawer(t *testing.T) {
 	if !sameObject(s.drawer.ChildByName(sidebarArchive), s.archive.root) || !s.archivedHeader.IsAncestor(s.archive.root) || !s.archive.body.IsAncestor(s.archive.root) {
 		t.Fatal("archive header and list are not one sliding page")
 	}
-	if !s.archive.root.HasCSSClass("archive-drawer") {
+	if !s.archive.root.HasCSSClass(drawerPageClass) {
 		t.Fatal("archive page is not opaque")
 	}
 	if animationsEnabled() && !s.drawer.TransitionRunning() {

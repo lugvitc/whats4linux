@@ -306,12 +306,14 @@ list.status-list > row:focus-visible {
 
 /* ---------- archived entry / header (ChatScreen.tsx) ---------- */
 
-/* The archive slides over the inbox like a drawer: it must hide it. */
-.archive-drawer {
-  background-color: #ffffff;
+/* A page sliding in over another that stays put (the archive, the Calls
+   picker, Status privacy, chat info sub-pages) must hide it: it paints the
+   sidebar's and side panel's background (drawerPageClass). */
+.drawer-page {
+  background-color: @panel;
 }
 
-.dark .archive-drawer {
+.dark .drawer-page {
   background-color: @dark_bg;
 }
 

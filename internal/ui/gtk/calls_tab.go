@@ -101,6 +101,7 @@ func newCallsTab(h *Host) SidebarTab {
 	home.Append(scroll)
 	t.root.AddNamed(home, callsHomePage)
 	pick := gtk.NewBox(gtk.OrientationVertical, 0)
+	pick.AddCSSClass(drawerPageClass) // slides over the log
 	t.link = gtk.NewBox(gtk.OrientationHorizontal, 14)
 	t.link.AddCSSClass("calls-link")
 	t.link.Append(newIcon(iconGalleryLink, 24, "calls-plus"))

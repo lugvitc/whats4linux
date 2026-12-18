@@ -147,6 +147,7 @@ func (n *infoNavStack) Push(title string, body gtk.Widgetter, onPop func()) {
 
 	page := gtk.NewBox(gtk.OrientationVertical, 0)
 	page.AddCSSClass("info-subpage")
+	page.AddCSSClass(drawerPageClass) // slides over the page below
 	page.Append(row)
 	gtk.BaseWidget(body).SetVExpand(true)
 	page.Append(body)

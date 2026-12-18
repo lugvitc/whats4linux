@@ -73,6 +73,9 @@ func TestInfoNavPopSlidesOut(t *testing.T) {
 	}
 	pumpUntil(t, "pushed", func() bool { return !n.stack.TransitionRunning() })
 	page := n.pages[1].widget
+	if !gtk.BaseWidget(page).HasCSSClass(drawerPageClass) {
+		t.Fatal("the sub-page slides over the info page without a background")
+	}
 	n.Pop()
 	if !stackSetTo(n.stack, gtk.StackTransitionTypeUnderRight, motionExit(motionPage)) || !n.stack.TransitionRunning() {
 		t.Fatalf("pop: %v %d running %v", n.stack.TransitionType(), n.stack.TransitionDuration(), n.stack.TransitionRunning())

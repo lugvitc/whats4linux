@@ -34,6 +34,9 @@ func TestCallsTabDrawer(t *testing.T) {
 			if tab.root.VisibleChildName() != callsHomePage {
 				failf("calls opened on %s", tab.root.VisibleChildName())
 			}
+			if !gtk.BaseWidget(tab.root.ChildByName(callsPick)).HasCSSClass(drawerPageClass) {
+				failf("the picker slides over the log without a background")
+			}
 			tab.setMode(callsNew)
 			if m := stackMotion(tab.root, callsPick, over, motionPage); m != "" {
 				failf("new call: %s", m)
@@ -91,6 +94,9 @@ func TestStatusPrivacyDrawer(t *testing.T) {
 	}
 	if tab.stack.VisibleChildName() != statusListPage {
 		t.Fatal("status opened off its list")
+	}
+	if !tab.privacy.HasCSSClass(drawerPageClass) || !sameObject(tab.stack.ChildByName(statusPrivacyPage), tab.privacy) {
+		t.Fatal("the privacy page slides over the list without a background")
 	}
 	tab.showPrivacy()
 	check("privacy", statusPrivacyPage, over, motionPage)

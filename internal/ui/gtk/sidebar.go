@@ -231,10 +231,10 @@ func (s *Sidebar) newPage(name string, list *chatList) *sidebarPage {
 }
 
 // newArchivePage builds the archived list, with its back row on top. The
-// page is opaque: it slides over the inbox.
+// page is opaque (drawerPageClass): it slides over the inbox.
 func (s *Sidebar) newArchivePage() *sidebarPage {
 	p := s.newPage(sidebarArchive, &chatList{chatListData: s.list.chatListData, archived: true})
-	p.root.AddCSSClass("archive-drawer")
+	p.root.AddCSSClass(drawerPageClass)
 	p.root.Prepend(s.archivedHeader)
 	return p
 }

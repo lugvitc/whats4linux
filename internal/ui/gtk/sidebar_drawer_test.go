@@ -1,6 +1,7 @@
 package gtkui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -35,5 +36,45 @@ func TestDrawerMotion(t *testing.T) {
 	// Going back is faster than coming in.
 	if motionExit(motionPage) >= motionPage {
 		t.Fatal("exit not shorter than entrance")
+	}
+}
+
+// A drawer page paints the background of what it slides over: the
+// sidebar (Archived, Calls picker, Status privacy) and the side panel
+// (chat info sub-pages), in light and dark.
+func TestDrawerPageCSS(t *testing.T) {
+	sidebar := cssText(t, "sidebar.css")
+	base := cssText(t, "base.css")
+	ext := cssText(t, "extensions.css")
+	bg := func(css, selector string) string {
+		t.Helper()
+		for _, decl := range strings.Split(cssRuleBody(t, css, selector), ";") {
+			if k, v, ok := strings.Cut(decl, ":"); ok && strings.TrimSpace(k) == "background-color" {
+				return strings.TrimSpace(v)
+			}
+		}
+		t.Fatalf("%s has no background-color", selector)
+		return ""
+	}
+	color := func(c string) string { // @panel and the sidebar's #ffffff are one color
+		if c == "#ffffff" {
+			return "@panel"
+		}
+		return c
+	}
+	light, dark := bg(sidebar, "."+drawerPageClass), bg(sidebar, ".dark ."+drawerPageClass)
+	if light != "@panel" || dark != "@dark_bg" {
+		t.Fatalf("drawer page background %q / %q", light, dark)
+	}
+	for _, under := range []struct{ css, light, dark string }{
+		{base, ".sidebar", ".dark .sidebar"},
+		{ext, ".side-panel", ".dark .side-panel"},
+	} {
+		if l, d := color(bg(under.css, under.light)), bg(under.css, under.dark); l != light || d != dark {
+			t.Errorf("%s paints %q / %q, drawer pages %q / %q", under.light, l, d, light, dark)
+		}
+	}
+	if !strings.Contains(base, "@define-color panel #ffffff;") {
+		t.Fatal("@panel is no longer the sidebar's #ffffff")
 	}
 }
