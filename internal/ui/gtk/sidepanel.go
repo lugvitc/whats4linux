@@ -75,7 +75,7 @@ func newSidePanelHost() *sidePanelHost {
 	p.root.SetVisible(false)
 	p.revealer = gtk.NewRevealer()
 	p.revealer.SetTransitionType(gtk.RevealerTransitionTypeSlideLeft)
-	p.revealer.SetTransitionDuration(180)
+	p.revealer.SetTransitionDuration(motionPage)
 	p.revealer.SetChild(p.root)
 	p.revealer.NotifyProperty("child-revealed", func() {
 		if p.closing != nil && !p.revealer.ChildRevealed() {
@@ -101,6 +101,7 @@ func (p *sidePanelHost) open(panel SidePanel) {
 	p.scroll.SetChild(panel.Body)
 	p.root.SetCanTarget(true)
 	p.root.SetVisible(true)
+	p.revealer.SetTransitionDuration(motionPage)
 	p.revealer.SetRevealChild(true)
 }
 
@@ -115,6 +116,9 @@ func (p *sidePanelHost) closeFor(id string, replace bool) bool {
 		return false
 	}
 	refocus := !replace && !p.overlaid() && p.hasFocus()
+	if !replace {
+		p.releaseCoverFocus()
+	}
 	cur := p.cur
 	p.cur = nil
 	p.closing, p.closeRefocus = cur, refocus
@@ -123,6 +127,7 @@ func (p *sidePanelHost) closeFor(id string, replace bool) bool {
 		return true
 	}
 	p.root.SetCanTarget(false)
+	p.revealer.SetTransitionDuration(motionExit(motionPage))
 	p.revealer.SetRevealChild(false)
 	return true
 }
@@ -143,6 +148,23 @@ func (p *sidePanelHost) finishClose(refocus bool) {
 		p.refocus()
 	}
 	p.closeRefocus = false
+}
+
+// releaseCoverFocus runs as a covering panel starts to close. The content
+// shows again at once (sidepanel_layout.go: the panel slides out over
+// it), while the panel is still on screen, so a focus the user moved into
+// the panel would stay there: it is dropped, and the content takes it back
+// as it maps (chatview_map.go). The focus the cover itself moved in is
+// left: the content gives it back to where it was (uncoveredContent).
+func (p *sidePanelHost) releaseCoverFocus() {
+	if !p.overlaid() || !p.hasFocus() {
+		return
+	}
+	win := windowOf(p.root)
+	if p.coverFocus != nil && sameObject(win.Focus(), p.coverFocus) {
+		return
+	}
+	win.SetFocus(nil)
 }
 
 func (p *sidePanelHost) closeNow() {
