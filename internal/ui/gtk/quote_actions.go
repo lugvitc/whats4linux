@@ -253,14 +253,14 @@ func startReplySelection(h *Host, chat model.Chat, m model.Message, selection st
 // is the page's.
 func escapeReply(h *Host) bool { return !h.chatCovered() && cancelReply(h) }
 
-// cancelReply clears an active reply; false when there is none, so
-// Escape goes on.
+// cancelReply drops an active reply and slides its bar away like the
+// close button; false when there is none, so Escape goes on.
 func cancelReply(h *Host) bool {
 	rb := replyBarOf(h)
 	if rb == nil || !rb.active() {
 		return false
 	}
-	rb.clear()
+	rb.dismiss()
 	return true
 }
 
