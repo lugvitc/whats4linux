@@ -10,7 +10,9 @@ import (
 // story viewer, the lightbox); content pages replace the chat/welcome
 // pane (React Communities.tsx CommunityHome) until a chat opens.
 
-// FullPage is a window-sized page above the main page.
+// FullPage is a window-sized page above the main page. Body paints its
+// own background: the page layer is clear, so a page slides in over the
+// window (and the lightbox and dialogs let the window show through).
 type FullPage struct {
 	ID      string
 	Body    gtk.Widgetter
@@ -24,11 +26,16 @@ type ContentPage struct {
 	OnClose func() // runs when a chat opens, another content page is shown, or logout
 }
 
-// pageHost stacks full pages above the main page. Main-thread only.
+// pageHost stacks full pages above the main page. Every page opens and
+// closes with the same motion: it slides in from the right over what is
+// below (the page under it, or the window: the layer's bottom page is an
+// empty, clear base) and slides back out to the right. The layer hides
+// once the last page has slid out. Main-thread only.
 type pageHost struct {
-	layer *gtk.Stack
-	pages []shownPage // bottom to top
-	seq   int
+	layer   *gtk.Stack
+	pages   []shownPage // bottom to top
+	leavers *stackLeavers
+	seq     int
 }
 
 type shownPage struct {
@@ -36,31 +43,41 @@ type shownPage struct {
 	name string
 }
 
+// pageBase is the layer's clear bottom page.
+const pageBase = "base"
+
 func newPageHost() *pageHost {
 	h := &pageHost{layer: gtk.NewStack()}
 	h.layer.AddCSSClass("full-page-layer")
 	h.layer.SetHExpand(true)
 	h.layer.SetVExpand(true)
+	h.layer.AddNamed(gtk.NewBox(gtk.OrientationVertical, 0), pageBase)
+	h.layer.SetVisibleChildName(pageBase)
 	h.layer.SetVisible(false)
-	repeatEntrance(h.layer)
+	h.leavers = newStackLeavers(h.layer, h.settled)
 	return h
 }
 
 // show pushes p (a page with the same ID is closed first).
 func (h *pageHost) show(p FullPage) {
 	h.close(p.ID)
+	h.leavers.reclaim(p.Body)
 	h.seq++
 	name := fmt.Sprintf("page-%d", h.seq)
 	h.layer.AddNamed(p.Body, name)
-	h.layer.SetTransitionType(gtk.StackTransitionTypeSlideLeft)
-	h.layer.SetTransitionDuration(180)
-	h.layer.SetVisibleChildName(name)
 	h.pages = append(h.pages, shownPage{p, name})
+	// Visible (and mapped) before the switch, or the stack does not animate.
+	h.layer.SetCanTarget(true)
 	h.layer.SetVisible(true)
+	h.layer.SetTransitionType(gtk.StackTransitionTypeOverLeft)
+	h.layer.SetTransitionDuration(motionPage)
+	h.layer.SetVisibleChildName(name)
+	h.leavers.check()
 }
 
-// close removes page id ("" = the top page); it reports whether one
-// closed. Its OnClose runs once, after it is gone.
+// close closes page id ("" = the top page); it reports whether one
+// closed. Its OnClose runs once, at once; the top page's widget stays
+// until it has slid out (stackLeavers).
 func (h *pageHost) close(id string) bool {
 	i := len(h.pages) - 1
 	if id != "" {
@@ -72,18 +89,54 @@ func (h *pageHost) close(id string) bool {
 		return false
 	}
 	sp := h.pages[i]
+	top := i == len(h.pages)-1
 	h.pages = append(h.pages[:i:i], h.pages[i+1:]...)
-	h.layer.Remove(sp.page.Body)
-	if n := len(h.pages); n > 0 {
-		h.layer.SetTransitionType(gtk.StackTransitionTypeSlideRight)
-		h.layer.SetVisibleChildName(h.pages[n-1].name)
-	} else {
-		h.layer.SetVisible(false)
+	if top {
+		h.uncover()
 	}
+	h.leavers.leave(sp.page.Body)
 	if sp.page.OnClose != nil {
 		sp.page.OnClose()
 	}
+	h.dropFocus(sp.page.Body)
 	return true
+}
+
+// uncover slides the top page out to the right, showing the page below
+// it or the clear base (clicks then pass through the layer to the window).
+func (h *pageHost) uncover() {
+	below := pageBase
+	if n := len(h.pages); n > 0 {
+		below = h.pages[n-1].name
+	} else {
+		h.layer.SetCanTarget(false)
+	}
+	h.layer.SetTransitionType(gtk.StackTransitionTypeUnderRight)
+	h.layer.SetTransitionDuration(motionExit(motionPage))
+	h.layer.SetVisibleChildName(below)
+}
+
+// dropFocus takes the keyboard focus off a closed page sliding out (its
+// OnClose did not move it): keys must not reach a closed page. As when a
+// focused widget is removed, the focus is left on nothing.
+func (h *pageHost) dropFocus(body gtk.Widgetter) {
+	win := windowOf(h.layer)
+	if win == nil {
+		return
+	}
+	f := win.Focus()
+	if f == nil || !(sameObject(f, body) || gtk.BaseWidget(f).IsAncestor(body)) {
+		return
+	}
+	win.SetFocus(nil)
+}
+
+// settled runs when no transition runs and the closed pages are gone:
+// with no page left the layer hides.
+func (h *pageHost) settled() {
+	if len(h.pages) == 0 && h.layer.VisibleChildName() == pageBase {
+		h.layer.SetVisible(false)
+	}
 }
 
 // closeAll closes every page, top first (logout).
@@ -98,6 +151,65 @@ func (h *pageHost) top() string {
 		return ""
 	}
 	return h.pages[len(h.pages)-1].page.ID
+}
+
+// stackLeavers removes pages that left a stack once its transition has
+// ended: removed at once, a page would vanish instead of sliding out (the
+// stack draws the old page during the transition). Main-thread only.
+type stackLeavers struct {
+	stack   *gtk.Stack
+	widgets []gtk.Widgetter
+	settled func() // after the leavers are removed (nil = nothing)
+}
+
+func newStackLeavers(stack *gtk.Stack, settled func()) *stackLeavers {
+	l := &stackLeavers{stack: stack, settled: settled}
+	stack.NotifyProperty("transition-running", l.check)
+	return l
+}
+
+// leave queues w (a page no longer shown) for removal; pointer input
+// passes through it meanwhile. Call it after switching the stack's page.
+func (l *stackLeavers) leave(w gtk.Widgetter) {
+	gtk.BaseWidget(w).SetCanTarget(false)
+	l.widgets = append(l.widgets, w)
+	l.check()
+}
+
+// check removes the leavers unless a transition runs: with animations
+// off or the stack unmapped, a switch has no transition and they go at
+// once.
+func (l *stackLeavers) check() {
+	if l.stack.TransitionRunning() {
+		return
+	}
+	ws := l.widgets
+	l.widgets = nil
+	for _, w := range ws {
+		l.remove(w)
+	}
+	if l.settled != nil {
+		l.settled()
+	}
+}
+
+// reclaim removes w now if it is still sliding out (it is shown again).
+func (l *stackLeavers) reclaim(w gtk.Widgetter) {
+	for i, o := range l.widgets {
+		if sameObject(o, w) {
+			l.widgets = append(l.widgets[:i:i], l.widgets[i+1:]...)
+			l.remove(w)
+			return
+		}
+	}
+}
+
+func (l *stackLeavers) remove(w gtk.Widgetter) {
+	base := gtk.BaseWidget(w)
+	base.SetCanTarget(true)
+	if p := base.Parent(); p != nil && sameObject(p, l.stack) {
+		l.stack.Remove(w)
+	}
 }
 
 // contentHost shows a content page in the content stack. Main-thread

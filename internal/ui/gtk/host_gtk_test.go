@@ -416,10 +416,15 @@ func TestFullPageAndContentPage(t *testing.T) {
 				failf("ClosePage(\"\") closed a page")
 			}
 			h.ClosePage("settings")
-			if closes["settings"] != 1 || u.fullPages.layer.Visible() {
+			if closes["settings"] != 1 || u.fullPages.top() != "" {
 				failf("close settings: %v", closes)
 			}
-
+			return true
+		}},
+		// The layer hides once the last page has slid out.
+		patient(uiStep{"layer hidden", func(u *ui) bool { return !u.fullPages.layer.Visible() }}, 3),
+		uiStep{"content pages", func(u *ui) bool {
+			h := u.c.Host()
 			// Content page: replaces the welcome pane until a chat opens.
 			h.ShowContent(ContentPage{ID: "community", Body: gtk.NewLabel("c"), OnClose: func() { closes["community"]++ }})
 			if u.content.VisibleChildName() != contentExt {

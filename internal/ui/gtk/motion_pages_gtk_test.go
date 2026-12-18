@@ -1,0 +1,275 @@
+// GTK display tests of page and panel motion: full pages, the chat info
+// navigation, the login/main switch, the toast and the call overlay (see
+// sidebar_gtk_test.go for why they skip -race).
+
+//go:build !race
+
+package gtkui
+
+import (
+	"testing"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+)
+
+// setAnimations sets gtk-enable-animations and returns the old value.
+func setAnimations(on bool) bool {
+	old := animationsEnabled()
+	gtk.SettingsGetDefault().SetObjectProperty("gtk-enable-animations", on)
+	return old
+}
+
+// withoutAnimations turns animations off for the test.
+func withoutAnimations(t *testing.T) {
+	old := setAnimations(false)
+	t.Cleanup(func() { setAnimations(old) })
+}
+
+// stackMotion reports whether s is set to transition kind for ms.
+func stackMotion(s *gtk.Stack, kind gtk.StackTransitionType, ms uint) bool {
+	return s.TransitionType() == kind && s.TransitionDuration() == ms
+}
+
+// inStack reports whether w is a child of s.
+func inStack(s *gtk.Stack, w gtk.Widgetter) bool {
+	p := gtk.BaseWidget(w).Parent()
+	return p != nil && sameObject(p, s)
+}
+
+func stackChildren(s *gtk.Stack) int {
+	n := 0
+	for c := s.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+		n++
+	}
+	return n
+}
+
+// TestStackLeavers: removal waits for the transition, goes at once on an
+// unmapped stack, and a reclaimed widget is removed and targetable again.
+func TestStackLeavers(t *testing.T) {
+	testUI(t)
+	// Unmapped: no transition, removed at once.
+	s := gtk.NewStack()
+	settles := 0
+	l := newStackLeavers(s, func() { settles++ })
+	a, b := gtk.NewLabel("a"), gtk.NewLabel("b")
+	s.AddNamed(a, "a")
+	s.AddNamed(b, "b")
+	s.SetTransitionType(gtk.StackTransitionTypeUnderRight)
+	s.SetVisibleChildName("a")
+	l.leave(b)
+	if inStack(s, b) || settles != 1 || !b.CanTarget() {
+		t.Fatalf("unmapped: in stack %v settles %d", inStack(s, b), settles)
+	}
+
+	// Mapped: removed when the transition ends; not targetable meanwhile.
+	s2 := gtk.NewStack()
+	l2 := newStackLeavers(s2, nil)
+	c, d := gtk.NewLabel("c"), gtk.NewLabel("d")
+	s2.AddNamed(c, "c")
+	s2.AddNamed(d, "d")
+	s2.SetVisibleChildName("d")
+	showInWindow(t, s2)
+	s2.SetTransitionType(gtk.StackTransitionTypeUnderRight)
+	s2.SetTransitionDuration(motionPage)
+	s2.SetVisibleChildName("c")
+	l2.leave(d)
+	if !inStack(s2, d) || d.CanTarget() {
+		t.Fatal("removed during the transition")
+	}
+	// Shown again before it went: removed now, targetable.
+	l2.reclaim(d)
+	if inStack(s2, d) || !d.CanTarget() || len(l2.widgets) != 0 {
+		t.Fatal("reclaim")
+	}
+	l2.reclaim(d) // not leaving: nothing
+	// Removed by someone else meanwhile: no error.
+	e := gtk.NewLabel("e")
+	s2.AddNamed(e, "e")
+	s2.SetVisibleChildName("e")
+	s2.SetVisibleChildName("c")
+	l2.leave(e)
+	s2.Remove(e)
+	pumpUntil(t, "settled", func() bool { return len(l2.widgets) == 0 })
+}
+
+// layerReplays reports whether the page layer carries an entrance
+// animation class (the old CSS slide replayed on every map).
+func layerReplays(u *ui) bool {
+	return u.fullPages.layer.HasCSSClass("motion-in") || u.fullPages.layer.HasCSSClass("motion-again")
+}
+
+// TestFullPageMotion: every page opens sliding in from the right over
+// what is below and closes sliding back out; the last page's close
+// animates too and the layer hides only afterwards; a closed page's widget
+// stays until it has slid out, and OnClose runs once, at the close.
+func TestFullPageMotion(t *testing.T) {
+	isolateExtensions(t)
+	closes := map[string]int{}
+	bodies := map[string]*gtk.Button{}
+	page := func(id string) FullPage {
+		if bodies[id] == nil {
+			bodies[id] = gtk.NewButtonWithLabel(id)
+		}
+		return FullPage{ID: id, Body: bodies[id], OnClose: func() { closes[id]++ }}
+	}
+	layer := func(u *ui) *gtk.Stack { return u.fullPages.layer }
+	settled := func(u *ui) bool { return !layer(u).TransitionRunning() && len(u.fullPages.leavers.widgets) == 0 }
+	opening := func(u *ui, what string) {
+		if !layer(u).Visible() || !layer(u).CanTarget() || !layer(u).TransitionRunning() ||
+			!stackMotion(layer(u), gtk.StackTransitionTypeOverLeft, motionPage) {
+			failf("%s: visible %v target %v running %v %v %d", what, layer(u).Visible(), layer(u).CanTarget(),
+				layer(u).TransitionRunning(), layer(u).TransitionType(), layer(u).TransitionDuration())
+		}
+	}
+	closing := func(u *ui, what string) {
+		if !layer(u).Visible() || !layer(u).TransitionRunning() ||
+			!stackMotion(layer(u), gtk.StackTransitionTypeUnderRight, motionExit(motionPage)) {
+			failf("%s: visible %v running %v %v %d", what, layer(u).Visible(), layer(u).TransitionRunning(),
+				layer(u).TransitionType(), layer(u).TransitionDuration())
+		}
+	}
+	runUISteps(t, newExtBackend(), Options{}, steps(
+		stepLoaded,
+		uiStep{"first page slides in", func(u *ui) bool {
+			if layer(u).Visible() || layer(u).VisibleChildName() != pageBase {
+				failf("layer shown with no page")
+			}
+			u.c.Host().ShowPage(page("a"))
+			opening(u, "first page")
+			if layerReplays(u) {
+				failf("CSS entrance on the layer")
+			}
+			return true
+		}},
+		patient(uiStep{"a open", settled}, 3),
+		uiStep{"second page slides in; closed during its open", func(u *ui) bool {
+			u.c.Host().ShowPage(page("b"))
+			opening(u, "second page")
+			u.c.Host().ClosePage("b")
+			closing(u, "close b")
+			if closes["b"] != 1 || u.fullPages.top() != "a" || !inStack(layer(u), bodies["b"]) || bodies["b"].CanTarget() {
+				failf("close b: %v top %q", closes, u.fullPages.top())
+			}
+			return true
+		}},
+		patient(uiStep{"b removed after its slide", func(u *ui) bool { return settled(u) && !inStack(layer(u), bodies["b"]) }}, 3),
+		uiStep{"last page slides out", func(u *ui) bool {
+			bodies["a"].GrabFocus()
+			u.c.Host().ClosePage("a")
+			closing(u, "close a")
+			if closes["a"] != 1 || layer(u).CanTarget() || !inStack(layer(u), bodies["a"]) {
+				failf("close a: %v target %v", closes, layer(u).CanTarget())
+			}
+			// Keys no longer reach the closed page.
+			if f := u.window.Focus(); f != nil && (sameObject(f, bodies["a"]) || gtk.BaseWidget(f).IsAncestor(bodies["a"])) {
+				failf("focus left on the closed page")
+			}
+			return true
+		}},
+		patient(uiStep{"layer hidden after the slide", func(u *ui) bool { return !layer(u).Visible() }}, 3),
+		uiStep{"a removed", func(u *ui) bool {
+			if inStack(layer(u), bodies["a"]) || layer(u).VisibleChildName() != pageBase || len(u.fullPages.leavers.widgets) != 0 {
+				failf("after the last close: visible %q", layer(u).VisibleChildName())
+			}
+			// Opening while the last page slides out keeps the layer up.
+			u.c.Host().ShowPage(page("c"))
+			return true
+		}},
+		patient(uiStep{"c open", settled}, 3),
+		uiStep{"open while the last closes", func(u *ui) bool {
+			u.c.Host().ClosePage("c")
+			u.c.Host().ShowPage(page("d"))
+			opening(u, "d over closing c")
+			return true
+		}},
+		patient(uiStep{"d settled", settled}, 3),
+		uiStep{"layer kept for d; same page again while it slides out", func(u *ui) bool {
+			if !layer(u).Visible() || u.fullPages.top() != "d" || inStack(layer(u), bodies["c"]) {
+				failf("d: visible %v top %q", layer(u).Visible(), u.fullPages.top())
+			}
+			u.c.Host().ClosePage("d")
+			u.c.Host().ShowPage(page("d")) // its body is still sliding out
+			if closes["d"] != 1 || u.fullPages.top() != "d" || !inStack(layer(u), bodies["d"]) || !bodies["d"].CanTarget() {
+				failf("d again: %v", closes)
+			}
+			return true
+		}},
+		patient(uiStep{"d again settled", settled}, 3),
+		uiStep{"d shown; no entrance on remap", func(u *ui) bool {
+			if !inStack(layer(u), bodies["d"]) || layer(u).VisibleChildName() == pageBase {
+				failf("re-shown page removed")
+			}
+			layer(u).SetVisible(false)
+			layer(u).SetVisible(true)
+			if layerReplays(u) || layer(u).TransitionRunning() {
+				failf("the remap replayed an entrance")
+			}
+			u.fullPages.closeAll()
+			return true
+		}},
+		patient(uiStep{"closeAll hides the layer", func(u *ui) bool { return !layer(u).Visible() && settled(u) }}, 3),
+		uiStep{"animations off: no slide, removed at once", func(u *ui) bool {
+			old := setAnimations(false)
+			defer setAnimations(old)
+			u.c.Host().ShowPage(page("e"))
+			if layer(u).TransitionRunning() || !layer(u).Visible() || u.fullPages.top() != "e" {
+				failf("open without animations")
+			}
+			u.c.Host().ClosePage("e")
+			if layer(u).Visible() || inStack(layer(u), bodies["e"]) || closes["e"] != 1 {
+				failf("close without animations: visible %v", layer(u).Visible())
+			}
+			return true
+		}},
+		uiStep{"OnClose once each", func(u *ui) bool {
+			want := map[string]int{"a": 1, "b": 1, "c": 1, "d": 2, "e": 1}
+			for id, n := range want {
+				if closes[id] != n {
+					failf("OnClose of %s ran %d times, want %d", id, closes[id], n)
+				}
+			}
+			return true
+		}},
+	)...)
+}
+
+// TestAppMotion: login and the main page crossfade; each new toast
+// replays its rise; the call overlay's device list uses the page pace.
+func TestAppMotion(t *testing.T) {
+	isolateExtensions(t)
+	runUISteps(t, newExtBackend(), Options{}, steps(
+		stepLoaded,
+		uiStep{"motion", func(u *ui) bool {
+			if !stackMotion(u.pages, gtk.StackTransitionTypeCrossfade, motionPage) {
+				failf("login/main: %v %d", u.pages.TransitionType(), u.pages.TransitionDuration())
+			}
+			if u.toastBox.TransitionType() != gtk.RevealerTransitionTypeCrossfade || u.toastBox.TransitionDuration() != motionBase {
+				failf("toast revealer %v %d", u.toastBox.TransitionType(), u.toastBox.TransitionDuration())
+			}
+			if u.toastLabel.HasCSSClass("motion-in") || u.toastLabel.HasCSSClass("motion-again") {
+				failf("toast animated before any toast")
+			}
+			u.toast("one")
+			first := u.toastLabel.HasCSSClass("motion-in")
+			if first == u.toastLabel.HasCSSClass("motion-again") {
+				failf("first toast: no single entrance class")
+			}
+			u.toast("two")
+			if u.toastLabel.HasCSSClass("motion-in") == first || !u.toastBox.RevealChild() {
+				failf("second toast did not replay its rise")
+			}
+			// Remapping the toast does not replay it (only a new toast does).
+			u.toastLabel.SetVisible(false)
+			u.toastLabel.SetVisible(true)
+			if u.toastLabel.HasCSSClass("motion-in") == first {
+				failf("a remap replayed the toast")
+			}
+			newCallOverlay(u.c.host())
+			if o := callCtlOf(u.c.host()).overlay; o == nil || o.revealer.TransitionDuration() != motionPage {
+				failf("call overlay devices duration")
+			}
+			return true
+		}},
+	)...)
+}

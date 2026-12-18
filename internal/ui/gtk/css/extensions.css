@@ -162,10 +162,8 @@ button.bubble-chevron.retry-visible { margin-right: 26px; }
 
 /* ---------- full pages (SettingsScreen.tsx covers the window) ---------- */
 
+/* The layer is clear: each page paints its own background and slides in
+ * over the window (pages.go). */
 .full-page-layer {
-  background-color: @panel;
-}
-
-.dark .full-page-layer {
-  background-color: @dark_bg;
+  background-color: transparent;
 }
