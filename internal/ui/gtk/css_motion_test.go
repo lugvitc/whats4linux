@@ -99,3 +99,36 @@ func TestReactionPickerMotionCSS(t *testing.T) {
 		}
 	}
 }
+
+// Buttons do not move under the pointer: hover changes colour and shadow
+// only; a press sinks them to 0.96.
+func TestComposerButtonHoverCSS(t *testing.T) {
+	css := cssText(t, "chat.css")
+	for _, sel := range []string{"button.send-button:hover", ".dark button.send-button:hover",
+		"button.return-latest:hover", ".dark button.return-latest:hover"} {
+		body := cssRuleBody(t, css, sel)
+		if strings.Contains(body, "transform") {
+			t.Errorf("%s moves the button: %s", sel, body)
+		}
+		if !strings.Contains(body, "box-shadow") {
+			t.Errorf("%s has no hover shadow: %s", sel, body)
+		}
+	}
+	for _, sel := range []string{"button.send-button:active", "button.return-latest:active"} {
+		if body := cssRuleBody(t, css, sel); !strings.Contains(body, "transform: scale(0.96)") {
+			t.Errorf("%s: %s", sel, body)
+		}
+	}
+	for _, sel := range []string{"button.send-button", "button.return-latest"} {
+		body := cssRuleBody(t, css, sel)
+		m := regexp.MustCompile(`transition: ([^;]*);`).FindStringSubmatch(body)
+		if m == nil {
+			t.Fatalf("%s has no transition", sel)
+		}
+		for _, part := range strings.Split(m[1], ",") {
+			if !strings.HasSuffix(strings.TrimSpace(part), "120ms ease-out") {
+				t.Errorf("%s transition %q is not motionFast ease-out", sel, part)
+			}
+		}
+	}
+}
