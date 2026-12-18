@@ -324,6 +324,7 @@ type ui struct {
 
 	toastLabel *gtk.Label
 	toastBox   *gtk.Revealer
+	toastRise  func() // replays the toast's rise (css/base.css)
 	toastTimer coreglib.SourceHandle
 	focus      latest            // SetWindowFocused calls
 	notified   map[string]string // chat ID -> message ID of the notification shown
@@ -538,6 +539,7 @@ func (u *ui) toast(text string) {
 		return
 	}
 	u.toastLabel.SetText(text)
+	u.toastRise()
 	u.toastBox.SetRevealChild(true)
 	if u.toastTimer != 0 {
 		coreglib.SourceRemove(u.toastTimer)
@@ -626,6 +628,8 @@ func (u *ui) build() {
 	u.toastLabel.SetWrap(true)
 	u.toastBox = gtk.NewRevealer()
 	u.toastBox.SetTransitionType(gtk.RevealerTransitionTypeCrossfade)
+	u.toastBox.SetTransitionDuration(motionBase)
+	u.toastRise = entranceReplay(u.toastLabel)
 	u.toastBox.SetHAlign(gtk.AlignCenter)
 	u.toastBox.SetVAlign(gtk.AlignEnd)
 	u.toastBox.SetCanTarget(false)
