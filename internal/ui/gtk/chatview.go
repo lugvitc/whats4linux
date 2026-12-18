@@ -183,7 +183,6 @@ func NewChatView(c *Context) *ChatView {
 		v.banners = append(v.banners, b)
 		root.Append(b.Root())
 	}
-	root.Append(v.buildHistorySync())
 	body := gtk.NewBox(gtk.OrientationVertical, 0)
 	body.Append(v.buildHistory())
 	root.ConnectMap(v.mapped)
@@ -317,8 +316,10 @@ func (v *ChatView) updateHeader(chat model.Chat) {
 	}
 }
 
-// buildHistorySync is the slim "Syncing chat history" row under the header,
-// shown while a history sync reports progress below 100%.
+// buildHistorySync is the slim "Syncing chat history" row at the top of
+// the timeline, shown while a history sync reports progress below 100%.
+// It floats over the messages and fades: showing it never moves what the
+// user is reading, and pointer input goes through to the messages.
 func (v *ChatView) buildHistorySync() gtk.Widgetter {
 	v.historyLabel = gtk.NewLabel("")
 	v.historyLabel.AddCSSClass("history-sync-label")
@@ -330,7 +331,10 @@ func (v *ChatView) buildHistorySync() gtk.Widgetter {
 	box.Append(v.historyLabel)
 	box.Append(v.historyBar)
 	v.history = gtk.NewRevealer()
-	v.history.SetTransitionType(gtk.RevealerTransitionTypeSlideDown)
+	v.history.SetTransitionType(gtk.RevealerTransitionTypeCrossfade)
+	v.history.SetTransitionDuration(motionBase)
+	v.history.SetVAlign(gtk.AlignStart)
+	v.history.SetCanTarget(false)
 	v.history.SetChild(box)
 	v.history.SetRevealChild(false)
 	return v.history
@@ -429,6 +433,7 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	ov.AddOverlay(v.spinner)
 	ov.AddOverlay(v.typingBubble)
 	ov.AddOverlay(v.buildLatestButton())
+	ov.AddOverlay(v.buildHistorySync())
 	v.area = ov
 	return ov
 }

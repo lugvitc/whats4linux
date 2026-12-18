@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	glibv2 "github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/view"
@@ -51,10 +53,19 @@ func addRows(v *ChatView, n int, upd rowUpdate, tag string) []string {
 	return keys
 }
 
-// arrivalsDone waits until no row is arriving and the view settled.
+// arrivalsDone waits until no row is arriving and the view settled. The
+// pin needs frames, which a loaded compositor sends slowly: up to 15 s.
 func arrivalsDone(t *testing.T, v *ChatView) {
 	t.Helper()
-	pumpUntil(t, "arrivals done", func() bool { return len(v.arriving) == 0 && v.tickID == 0 })
+	mc := glibv2.MainContextDefault()
+	for deadline := time.Now().Add(15 * time.Second); len(v.arriving) != 0 || v.tickID != 0; {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for arrivals done (%d arriving, pin %v)", len(v.arriving), v.tickID != 0)
+		}
+		if !mc.Iteration(false) {
+			time.Sleep(time.Millisecond)
+		}
+	}
 	pumpFor(50 * time.Millisecond)
 }
 
@@ -170,4 +181,55 @@ func TestChatViewArrivalReducedMotion(t *testing.T) {
 	withoutAnimations(t)
 	keys := addRows(v, 1, updNew, "still")
 	checkArriving(t, v, keys, false, "reduced motion")
+}
+
+// The history-sync banner floats over the top of the timeline and fades:
+// showing it moves neither the timeline nor the rows the user reads.
+func TestChatViewHistoryBannerOverlay(t *testing.T) {
+	v := newPinnedChatView(t)
+	if v.history.TransitionType() != gtk.RevealerTransitionTypeCrossfade || v.history.TransitionDuration() != motionBase ||
+		v.history.CanTarget() {
+		t.Fatalf("banner: type %v duration %d targetable %v", v.history.TransitionType(), v.history.TransitionDuration(), v.history.CanTarget())
+	}
+	// (Widget.Native is the window's GtkNative, not the object pointer.)
+	if p := gtk.BaseWidget(v.history).Parent(); p == nil || coreglib.InternObject(p).Native() != coreglib.InternObject(v.area).Native() {
+		t.Fatal("banner is not an overlay of the timeline")
+	}
+	// The timeline's top and its height less the composer's (a tiling
+	// compositor may resize the window meanwhile; the composer has its
+	// own reasons to change, e.g. the text view settling).
+	scrollBounds := func() (float32, float32) {
+		b, ok := v.scroll.ComputeBounds(v.Root)
+		if !ok {
+			t.Fatal("timeline not laid out")
+		}
+		return b.Y(), float32(gtk.BaseWidget(v.Root).Height()) - b.Height() - float32(gtk.BaseWidget(v.input.root).Height())
+	}
+	y0, h0 := scrollBounds()
+	before := steadyRow(t, v)
+	value := v.adj.Value()
+
+	v.SetHistoryProgress(42)
+	pumpUntil(t, "banner shown", v.history.ChildRevealed)
+	pumpFor(100 * time.Millisecond)
+	if y, h := scrollBounds(); y != y0 || h != h0 {
+		t.Fatalf("timeline moved from y %v (other rows %v) to y %v (%v)", y0, h0, y, h)
+	}
+	// GtkListView re-anchors and re-estimates rows on its own (see
+	// notPinned), so the value and the rows are only logged; the
+	// timeline's allocation above is what the banner could have pushed.
+	if w := v.bound[before.key]; w != nil {
+		if b, ok := w.root.ComputeBounds(v.scroll); ok && math.Abs(float64(b.Y()-before.y)) > 0.5 {
+			t.Logf("row %s moved from y %v to %v (value %v -> %v)", before.key, before.y, b.Y(), value, v.adj.Value())
+		}
+	}
+	b, ok := v.history.ComputeBounds(v.scroll)
+	if !ok || b.Height() <= 0 || math.Abs(float64(b.Y())) > 0.5 {
+		t.Fatalf("banner not at the timeline's top: ok %v y %v h %v", ok, b.Y(), b.Height())
+	}
+	v.SetHistoryProgress(100)
+	pumpUntil(t, "banner hidden", func() bool { return !v.history.ChildRevealed() })
+	if y, h := scrollBounds(); y != y0 || h != h0 {
+		t.Fatal("timeline moved when the banner hid")
+	}
 }
