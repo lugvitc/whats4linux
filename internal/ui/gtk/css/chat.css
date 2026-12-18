@@ -166,7 +166,7 @@ listview.message-list > row:selected {
 /* Row spacing: 8px above the first bubble of a run, 2px otherwise. */
 .message-row {
   padding-top: 2px;
-  transition: background-color 180ms ease-out;
+  transition: background-color 160ms ease-out;
 }
 
 @keyframes message-slide-in {

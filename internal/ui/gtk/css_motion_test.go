@@ -150,3 +150,40 @@ func TestComposerCardFadeCSS(t *testing.T) {
 		}
 	}
 }
+
+// The chat view's and composer's stylesheets use only the shared motion
+// durations (120 / 160 / 220ms, exits 90 / 120 / 165ms). The continuous
+// loops are the exceptions: the media spinner's turn and the typing pulse.
+func TestChatCSSMotionDurations(t *testing.T) {
+	files := []string{"chat.css", "media-attach.css", "media.css", "extensions.css"}
+	entries, err := cssFS.ReadDir("css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "message-features-") {
+			files = append(files, e.Name())
+		}
+	}
+	allowed := map[string]bool{"90ms": true, "120ms": true, "160ms": true, "165ms": true, "220ms": true}
+	loops := map[string]string{"media-ring-spin": "950ms", "typing-pulse": "1.05s"}
+	decl := regexp.MustCompile(`(?m)^\s*(transition|animation):\s*([^;]*);`)
+	dur := regexp.MustCompile(`\b[0-9.]+m?s\b`)
+	for _, f := range files {
+		for _, m := range decl.FindAllStringSubmatch(cssText(t, f), -1) {
+			for _, part := range strings.Split(m[2], ",") {
+				d := dur.FindString(part) // the first time is the duration
+				if d == "" || allowed[d] {
+					continue
+				}
+				loop := false
+				for name, want := range loops {
+					loop = loop || (strings.Contains(part, name) && d == want && strings.Contains(part, "infinite"))
+				}
+				if !loop {
+					t.Errorf("%s: %s %q uses %s", f, m[1], strings.TrimSpace(part), d)
+				}
+			}
+		}
+	}
+}

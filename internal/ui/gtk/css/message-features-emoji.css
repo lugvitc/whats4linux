@@ -44,8 +44,8 @@ popover.reaction-popover > contents {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
 }
 
-popover.emoji-popover.motion-in > contents { animation: menu-open 140ms ease-out; }
-popover.emoji-popover.motion-again > contents { animation: menu-open-again 140ms ease-out; }
+popover.emoji-popover.motion-in > contents { animation: menu-open 160ms ease-out; }
+popover.emoji-popover.motion-again > contents { animation: menu-open-again 160ms ease-out; }
 
 .dark .emoji-tray,
 .dark .picker-shell {
@@ -198,7 +198,7 @@ button.picker-tab {
   box-shadow: none;
   color: @secondary;
   border-radius: 999px;
-  transition: background-color 140ms ease-out, color 140ms ease-out;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
 .dark button.emoji-nav-tab,
