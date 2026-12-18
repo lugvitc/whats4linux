@@ -308,16 +308,19 @@ type Notification struct {
 	Title, Body       string
 }
 
-// Call is the state of the current (or last) voice call.
+// Call is the state of the current (or last) voice or video call.
 type Call struct {
-	ID        string
-	PeerJID   string
-	ChatJID   string // canonical chat of the peer
-	Name      string // peer display name; "" when unknown
-	Direction string // "incoming" | "outgoing"
-	State     string // voip state name ("idle", "ringing", "active", ...)
-	InputID   string // selected audio input device
-	OutputID  string // selected audio output device
+	ID          string
+	PeerJID     string
+	ChatJID     string // canonical chat of the peer
+	Name        string // peer display name; "" when unknown
+	Direction   string // "incoming" | "outgoing"
+	State       string // voip state name ("idle", "ringing", "active", ...)
+	InputID     string // selected audio input device
+	OutputID    string // selected audio output device
+	Video       bool   // call is a video call (or was upgraded to one)
+	VideoActive bool   // the peer's camera is currently on
+	Muted       bool   // our microphone is muted
 }
 
 // WindowCommand is a request from outside the UI (the system tray) to show,
