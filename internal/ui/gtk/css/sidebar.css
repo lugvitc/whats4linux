@@ -306,6 +306,15 @@ list.status-list > row:focus-visible {
 
 /* ---------- archived entry / header (ChatScreen.tsx) ---------- */
 
+/* The archive slides over the inbox like a drawer: it must hide it. */
+.archive-drawer {
+  background-color: #ffffff;
+}
+
+.dark .archive-drawer {
+  background-color: @dark_bg;
+}
+
 /* flex w-full items-center gap-4 px-4 py-3 hover:bg-gray-100 */
 button.archived-entry,
 button.archived-header {

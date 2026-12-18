@@ -486,8 +486,8 @@ func TestSidebarArchiveKeepsInbox(t *testing.T) {
 	var changes int
 	s.ids.ConnectItemsChanged(func(_, _, _ uint) { changes++ })
 	s.archivedEntry.Emit("clicked")
-	if s.body.TransitionType() != gtk.StackTransitionTypeSlideRight {
-		t.Fatal("opening archive should keep its slide")
+	if s.drawer.TransitionType() != gtk.StackTransitionTypeOverRight || s.drawer.TransitionDuration() != motionPage {
+		t.Fatal("opening archive should slide it over the inbox")
 	}
 	pumpUntil(t, "show archive", func() bool { return s.view.Mapped() && len(boundRows(s)) == 1 })
 	if s.view == inbox || s.body.VisibleChildName() != sidebarArchive {
@@ -503,8 +503,8 @@ func TestSidebarArchiveKeepsInbox(t *testing.T) {
 	}
 	s.Select(chats[60].ID)
 	s.archivedHeader.Emit("clicked")
-	if s.body.TransitionType() != gtk.StackTransitionTypeSlideLeft {
-		t.Fatal("leaving archive should slide right to left")
+	if s.drawer.TransitionType() != gtk.StackTransitionTypeUnderLeft || s.drawer.TransitionDuration() != motionExit(motionPage) {
+		t.Fatal("leaving archive should slide it out to the left")
 	}
 	pumpUntil(t, "return to inbox", func() bool { return inbox.Mapped() })
 	pumpFor(80 * time.Millisecond)

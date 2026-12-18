@@ -204,7 +204,8 @@ func TestSidebarFilters(t *testing.T) {
 	s.search.SetText("")
 	s.ShowArchived(true)
 	check("archive")
-	if s.filters.root.Visible() {
+	// The chips stay in the inbox page, which the archive drawer covers.
+	if !s.filters.root.IsAncestor(s.inbox.root) || s.drawer.VisibleChildName() != sidebarArchive {
 		t.Fatal("filters shown in archive")
 	}
 	s.ShowArchived(false)
