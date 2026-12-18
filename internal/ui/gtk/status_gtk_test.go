@@ -582,6 +582,7 @@ func (s statusPostStub) PostStatus(_ context.Context, p model.StatusPost) error 
 func TestStatusEditor(t *testing.T) {
 	setupStatus(t)
 	var tab *statusTab
+	var closed *statusEditor
 	publisher := statusPostStub{make(chan model.StatusPost, 2)}
 	runUISteps(t, newM5(t), Options{}, steps(patient(stepLoaded, 3),
 		uiStep{"open status", func(u *ui) bool {
@@ -636,10 +637,74 @@ func TestStatusEditor(t *testing.T) {
 			if !e.ready || !e.send.Sensitive() {
 				return false
 			}
+			closed = e
 			e.close()
-			if e.photo.Paintable() != nil || tab.editor != nil || len(publisher.posts) != 0 {
-				failf("image not discarded")
+			// The photo stays while the page fades out.
+			if tab.editor != nil || len(publisher.posts) != 0 || (animationsEnabled() && e.photo.Paintable() == nil) {
+				failf("image not discarded, or blanked before the fade")
 			}
 			return true
-		}})...)
+		}},
+		patient(uiStep{"image page gone", func(u *ui) bool {
+			if inStack(u.fullPages.layer, closed.root) {
+				return false
+			}
+			if closed.photo.Paintable() != nil {
+				failf("photo kept after the page left")
+			}
+			return true
+		}}, 3))...)
+}
+
+// The story viewer keeps its picture while its page fades out and drops
+// it once the page has left; without animations at once.
+func TestStoryViewerFadesWithPicture(t *testing.T) {
+	setupStatus(t)
+	var tab *statusTab
+	var v *storyViewer
+	layer := func(u *ui) *gtk.Stack { return u.fullPages.layer }
+	openSofia := uiStep{"open Sofia", func(u *ui) bool {
+		statusViewedOf(u.c.Host()).ids = map[string]bool{} // opens on the picture again
+		v = openStoryViewer(u.c.Host(), tab.groups[2])     // a picture, then text
+		return true
+	}}
+	shown := uiStep{"picture shown", func(u *ui) bool {
+		return v.fullShown && v.pic.Paintable() != nil && !layer(u).TransitionRunning()
+	}}
+	runUISteps(t, newM5(t), Options{}, steps(
+		patient(stepLoaded, 3),
+		uiStep{"show tab", func(u *ui) bool {
+			u.sidebar.ShowTab(statusTabID)
+			tab = statusTabIn(u)
+			return true
+		}},
+		uiStep{"loaded", func(u *ui) bool { return tab.loaded && len(tab.rows) == 3 }},
+		openSofia, patient(shown, 3),
+		uiStep{"close", func(u *ui) bool {
+			v.close()
+			if !v.closed || v.tick != 0 || v.pic.Paintable() == nil || !inStack(layer(u), v.root) || !layer(u).TransitionRunning() {
+				failf("closing: timer %v picture %v in layer %v", v.tick != 0, v.pic.Paintable() != nil, inStack(layer(u), v.root))
+			}
+			return true
+		}},
+		patient(uiStep{"faded out", func(u *ui) bool {
+			if inStack(layer(u), v.root) {
+				return false
+			}
+			if v.pic.Paintable() != nil {
+				failf("picture kept after the page left")
+			}
+			return true
+		}}, 3),
+		openSofia, patient(shown, 3),
+		uiStep{"no animations", func(u *ui) bool {
+			was := setAnimations(false)
+			defer setAnimations(was)
+			v.close()
+			if inStack(layer(u), v.root) || v.pic.Paintable() != nil {
+				failf("without animations: in layer %v picture %v", inStack(layer(u), v.root), v.pic.Paintable() != nil)
+			}
+			return true
+		}},
+	)...)
 }

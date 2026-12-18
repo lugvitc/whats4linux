@@ -124,7 +124,7 @@ func openLightbox(h *Host, chat model.Chat, msg model.Message) {
 	if win := h.Window(); win != nil {
 		lb.restoreFocus = win.Focus() // given back on close
 	}
-	h.ShowPage(FullPage{ID: lightboxPageID, Body: lb.root, Fade: true, OnClose: lb.release})
+	h.ShowPage(FullPage{ID: lightboxPageID, Body: lb.root, Fade: true, OnClose: lb.release, OnRemoved: lb.clearItem})
 	lb.page = h.u != nil
 	slot.cur = lb
 }
@@ -540,6 +540,13 @@ func (lb *lightbox) now() time.Time {
 
 // resetItem cancels everything the shown item started and clears it.
 func (lb *lightbox) resetItem() {
+	lb.stopItem()
+	lb.clearItem()
+}
+
+// stopItem cancels everything the shown item started: loads, downloads,
+// the player (its poster shows again in its place). What it shows stays.
+func (lb *lightbox) stopItem() {
 	lb.gen++
 	for _, c := range lb.tickets {
 		c()
@@ -558,9 +565,14 @@ func (lb *lightbox) resetItem() {
 	lb.fetching = false
 	lb.cancelOwnDownload()
 	lb.cancelRedecode()
+	lb.setBusy(false, 0)
+}
+
+// clearItem clears what the shown item shows (the page's OnRemoved: a
+// closed lightbox keeps its picture while it fades out).
+func (lb *lightbox) clearItem() {
 	lb.setThumbnail(nil)
 	lb.fullDone, lb.thumbDone = false, false
-	lb.setBusy(false, 0)
 	lb.status.SetVisible(false)
 	lb.setShown(&lb.play.Widget, false)
 	lb.fullPath, lb.fullBox = "", [2]int{}
@@ -725,13 +737,17 @@ func (lb *lightbox) close() {
 }
 
 // release frees everything (idempotent): tickets, the video, the
-// downloads it started, pending gallery requests, the full-size textures
-// and the focus trap.
+// downloads it started, pending gallery requests and the focus trap. The
+// shown picture goes when the page has faded out (clearItem, OnRemoved),
+// at once without a page.
 func (lb *lightbox) release() {
 	if lb.closed {
 		return
 	}
-	lb.resetItem()
+	lb.stopItem()
+	if !lb.page {
+		lb.clearItem()
+	}
 	lb.closed = true
 	lb.cancel()
 	lb.loader = nil

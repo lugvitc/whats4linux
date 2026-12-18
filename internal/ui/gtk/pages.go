@@ -17,6 +17,13 @@ type FullPage struct {
 	ID      string
 	Body    gtk.Widgetter
 	OnClose func() // Escape closes the top page unless the page consumed it
+	// OnRemoved (optional) runs once the closed page's Body has left the
+	// layer: after it has slid or faded out, at once when nothing animates
+	// (animations off, the layer unmapped). Clear what the page shows here
+	// rather than in OnClose, or the page blanks while it fades; release
+	// players, downloads and timers in OnClose. It does not run when the
+	// Body is shown again before it left.
+	OnRemoved func()
 	// Fade crossfades the page in and out instead of sliding it: for
 	// overlays (dialogs, the media and status viewers) rather than pages
 	// one navigates to.
@@ -82,7 +89,7 @@ func (h *pageHost) show(p FullPage) {
 
 // close closes page id ("" = the top page); it reports whether one
 // closed. Its OnClose runs once, at once; the top page's widget stays
-// until it has slid out (stackLeavers).
+// until it has slid out (stackLeavers), then OnRemoved runs.
 func (h *pageHost) close(id string) bool {
 	i := len(h.pages) - 1
 	if id != "" {
@@ -99,10 +106,10 @@ func (h *pageHost) close(id string) bool {
 	if top {
 		h.uncover(sp.page.Fade)
 	}
-	h.leavers.leave(sp.page.Body)
 	if sp.page.OnClose != nil {
 		sp.page.OnClose()
 	}
+	h.leavers.leaveThen(sp.page.Body, sp.page.OnRemoved)
 	h.dropFocus(sp.page.Body)
 	return true
 }
@@ -181,8 +188,14 @@ func (h *pageHost) top() string {
 // stack draws the old page during the transition). Main-thread only.
 type stackLeavers struct {
 	stack   *gtk.Stack
-	widgets []gtk.Widgetter
+	widgets []leaver
 	settled func() // after the leavers are removed (nil = nothing)
+}
+
+// leaver is a widget waiting to leave the stack.
+type leaver struct {
+	w       gtk.Widgetter
+	removed func() // after w has left the stack (nil = nothing)
 }
 
 func newStackLeavers(stack *gtk.Stack, settled func()) *stackLeavers {
@@ -193,9 +206,13 @@ func newStackLeavers(stack *gtk.Stack, settled func()) *stackLeavers {
 
 // leave queues w (a page no longer shown) for removal; pointer input
 // passes through it meanwhile. Call it after switching the stack's page.
-func (l *stackLeavers) leave(w gtk.Widgetter) {
+func (l *stackLeavers) leave(w gtk.Widgetter) { l.leaveThen(w, nil) }
+
+// leaveThen is leave, running removed (when not nil) once w has left the
+// stack; not when w is reclaimed first.
+func (l *stackLeavers) leaveThen(w gtk.Widgetter, removed func()) {
 	gtk.BaseWidget(w).SetCanTarget(false)
-	l.widgets = append(l.widgets, w)
+	l.widgets = append(l.widgets, leaver{w, removed})
 	l.check()
 }
 
@@ -208,18 +225,22 @@ func (l *stackLeavers) check() {
 	}
 	ws := l.widgets
 	l.widgets = nil
-	for _, w := range ws {
-		l.remove(w)
+	for _, lv := range ws {
+		l.remove(lv.w)
+		if lv.removed != nil {
+			safeCall("page removed", lv.removed)
+		}
 	}
 	if l.settled != nil {
 		l.settled()
 	}
 }
 
-// reclaim removes w now if it is still sliding out (it is shown again).
+// reclaim removes w now if it is still sliding out (it is shown again):
+// its removed callback is dropped, the widget being in use again.
 func (l *stackLeavers) reclaim(w gtk.Widgetter) {
 	for i, o := range l.widgets {
-		if sameObject(o, w) {
+		if sameObject(o.w, w) {
 			l.widgets = append(l.widgets[:i:i], l.widgets[i+1:]...)
 			l.remove(w)
 			return

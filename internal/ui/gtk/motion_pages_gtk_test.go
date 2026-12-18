@@ -8,6 +8,7 @@ package gtkui
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -212,6 +213,84 @@ func TestStackLeavers(t *testing.T) {
 	l2.leave(e)
 	s2.Remove(e)
 	pumpUntil(t, "settled", func() bool { return len(l2.widgets) == 0 })
+}
+
+// TestFullPageOnRemoved: a closed page's OnRemoved runs once its body has
+// left the layer (after OnClose, after the fade), at once when nothing
+// animates (animations off, the layer unmapped), and never for a body
+// shown again before it left.
+func TestFullPageOnRemoved(t *testing.T) {
+	testUI(t)
+	var log []string
+	page := func(id string, body gtk.Widgetter) FullPage {
+		return FullPage{ID: id, Body: body, Fade: true,
+			OnClose:   func() { log = append(log, "close "+id) },
+			OnRemoved: func() { log = append(log, "removed "+id) }}
+	}
+	want := func(what string, entries ...string) {
+		t.Helper()
+		if !slices.Equal(log, entries) {
+			t.Fatalf("%s: %q, want %q", what, log, entries)
+		}
+		log = nil
+	}
+
+	// Unmapped layer: no transition, removed at once.
+	h := newPageHost()
+	body := gtk.NewLabel("a")
+	h.show(page("a", body))
+	h.close("a")
+	want("unmapped", "close a", "removed a")
+	if inStack(h.layer, body) {
+		t.Fatal("unmapped: body kept")
+	}
+
+	// Mapped: removed after the fade; OnRemoved runs then, once.
+	h = newPageHost()
+	h.layer.SetVisible(true) // as show does; hidden layers do not map
+	showInWindow(t, h.layer)
+	b := gtk.NewLabel("b")
+	h.show(page("b", b))
+	pumpUntil(t, "b shown", func() bool { return !h.layer.TransitionRunning() })
+	h.close("b")
+	want("closing", "close b")
+	if animationsEnabled() && (!inStack(h.layer, b) || !h.layer.TransitionRunning()) {
+		t.Fatal("b not fading out")
+	}
+	pumpUntil(t, "b removed", func() bool { return !inStack(h.layer, b) })
+	want("faded", "removed b")
+	pumpFor(50 * time.Millisecond)
+	want("once")
+
+	// Shown again while fading out: reclaimed, OnRemoved dropped; closing
+	// it again runs only the new page's.
+	h.layer.SetVisible(true)
+	h.show(page("c", b))
+	pumpUntil(t, "c shown", func() bool { return !h.layer.TransitionRunning() })
+	h.close("c")
+	h.show(page("c", b))
+	if !inStack(h.layer, b) {
+		t.Fatal("reclaimed body not shown")
+	}
+	pumpUntil(t, "c settled", func() bool { return !h.layer.TransitionRunning() && len(h.leavers.widgets) == 0 })
+	want("reclaimed", "close c")
+	h.close("c")
+	pumpUntil(t, "c removed", func() bool { return !inStack(h.layer, b) })
+	want("closed again", "close c", "removed c")
+
+	// Animations off: removed at once.
+	old := setAnimations(false)
+	defer setAnimations(old)
+	h.show(page("d", gtk.NewLabel("d")))
+	h.close("d")
+	want("no animations", "close d", "removed d")
+
+	// A page without OnRemoved closes as before.
+	h.show(FullPage{ID: "e", Body: gtk.NewLabel("e")})
+	h.close("e")
+	if len(h.leavers.widgets) != 0 {
+		t.Fatal("e kept")
+	}
 }
 
 // layerReplays reports whether the page layer carries an entrance
