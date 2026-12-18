@@ -7,6 +7,10 @@
 package gtkui
 
 import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -34,6 +38,147 @@ func stackMotion(s *gtk.Stack, kind gtk.StackTransitionType, ms uint) bool {
 func inStack(s *gtk.Stack, w gtk.Widgetter) bool {
 	p := gtk.BaseWidget(w).Parent()
 	return p != nil && sameObject(p, s)
+}
+
+// paintedCenterRed reports whether w's center pixel in win's next
+// painted frame is mostly red (false when w paints nothing at all).
+func paintedCenterRed(t *testing.T, win *gtk.Window, w gtk.Widgetter) bool {
+	t.Helper()
+	pumpFrames(t, win, 1)
+	bw := gtk.BaseWidget(w)
+	path := filepath.Join(t.TempDir(), "w.png")
+	if err := saveWidgetPNG(w, bw.Width(), bw.Height(), path); err != nil {
+		if strings.Contains(err.Error(), "empty render node") {
+			return false
+		}
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	img, err := png.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := img.Bounds()
+	r, g, bl, _ := img.At(b.Min.X+b.Dx()/2, b.Min.Y+b.Dy()/2).RGBA()
+	return r > 0xc000 && g < 0x4000 && bl < 0x4000
+}
+
+// colorCSS paints .motion-test-red red and .motion-test-blue blue.
+func colorCSS(t *testing.T, w gtk.Widgetter) {
+	prov := gtk.NewCSSProvider()
+	prov.LoadFromString(".motion-test-red { background: #ff0000; } .motion-test-blue { background: #0000ff; }")
+	d := gtk.BaseWidget(w).Display()
+	gtk.StyleContextAddProviderForDisplay(d, prov, gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+	t.Cleanup(func() { gtk.StyleContextRemoveProviderForDisplay(d, prov) })
+}
+
+func colorBox(class string) *gtk.Box {
+	b := gtk.NewBox(gtk.OrientationVertical, 0)
+	b.AddCSSClass(class)
+	b.SetHExpand(true)
+	b.SetVExpand(true)
+	return b
+}
+
+// TestInfoNavPopSlidesOut: a popped sub-page is still painted as the pop
+// starts (it slides out over the info page) and removed once it has.
+// The control shows what removing it right after the switch did: the
+// stack had no old page left to draw, so it vanished at once.
+func TestInfoNavPopSlidesOut(t *testing.T) {
+	testUI(t)
+	n := newInfoNavStack(colorBox("motion-test-blue"))
+	win := showInWindow(t, n.stack)
+	colorCSS(t, win)
+	sub := colorBox("motion-test-red")
+	n.Push("Sub", sub, nil)
+	if !stackMotion(n.stack, gtk.StackTransitionTypeOverLeft, motionPage) || !n.stack.TransitionRunning() {
+		t.Fatalf("push: %v %d running %v", n.stack.TransitionType(), n.stack.TransitionDuration(), n.stack.TransitionRunning())
+	}
+	pumpUntil(t, "pushed", func() bool { return !n.stack.TransitionRunning() })
+	page := n.pages[1].widget
+	n.Pop()
+	if !stackMotion(n.stack, gtk.StackTransitionTypeUnderRight, motionExit(motionPage)) || !n.stack.TransitionRunning() {
+		t.Fatalf("pop: %v %d running %v", n.stack.TransitionType(), n.stack.TransitionDuration(), n.stack.TransitionRunning())
+	}
+	if !inStack(n.stack, page) || !paintedCenterRed(t, win, n.stack) {
+		t.Fatal("the popped page is not painted as the pop starts")
+	}
+	pumpUntil(t, "popped page removed", func() bool { return !inStack(n.stack, page) })
+	if n.stack.TransitionRunning() || n.stack.VisibleChildName() != "info" || len(n.leavers.widgets) != 0 {
+		t.Fatalf("after the pop: running %v visible %q", n.stack.TransitionRunning(), n.stack.VisibleChildName())
+	}
+
+	// Control: the old Pop (SlideRight, Remove right after the switch).
+	s := gtk.NewStack()
+	s.AddNamed(colorBox("motion-test-blue"), "info")
+	old := colorBox("motion-test-red")
+	s.AddNamed(old, "sub")
+	s.SetVisibleChildName("sub")
+	ctl := showInWindow(t, s)
+	colorCSS(t, ctl)
+	s.SetTransitionType(gtk.StackTransitionTypeSlideRight)
+	s.SetTransitionDuration(160)
+	s.SetVisibleChildName("info")
+	s.Remove(old)
+	if !s.TransitionRunning() {
+		t.Fatal("control: no transition")
+	}
+	if paintedCenterRed(t, ctl, s) {
+		t.Fatal("control: a removed page still painted")
+	}
+}
+
+// TestInfoNavRapidPushPop: pushes and pops faster than the slides leave
+// only the shown pages in the stack once they settle, each onPop runs
+// once, and popAll empties the stack.
+func TestInfoNavRapidPushPop(t *testing.T) {
+	testUI(t)
+	n := newInfoNavStack(gtk.NewLabel("info"))
+	showInWindow(t, n.stack)
+	pops := map[string]int{}
+	push := func(name string) { n.Push(name, gtk.NewLabel(name), func() { pops[name]++ }) }
+	push("a")
+	n.Pop() // during the push
+	push("b")
+	push("c")
+	n.Pop()
+	push("d")
+	if n.depth() != 2 || n.title[1] != "d" || pops["a"] != 1 || pops["c"] != 1 {
+		t.Fatalf("depth %d titles %v pops %v", n.depth(), n.title, pops)
+	}
+	pumpUntil(t, "settled", func() bool { return !n.stack.TransitionRunning() && len(n.leavers.widgets) == 0 })
+	if got := stackChildren(n.stack); got != 3 {
+		t.Fatalf("%d stack pages, want 3", got)
+	}
+	n.popAll()
+	if n.depth() != 0 || pops["b"] != 1 || pops["d"] != 1 {
+		t.Fatalf("popAll: depth %d pops %v", n.depth(), pops)
+	}
+	pumpUntil(t, "popAll settled", func() bool { return stackChildren(n.stack) == 1 })
+	for name, c := range pops {
+		if c != 1 {
+			t.Fatalf("onPop of %s ran %d times", name, c)
+		}
+	}
+}
+
+// TestInfoNavPopWithoutAnimations: with animations off a pop has no
+// transition and the page goes at once.
+func TestInfoNavPopWithoutAnimations(t *testing.T) {
+	testUI(t)
+	withoutAnimations(t)
+	n := newInfoNavStack(gtk.NewLabel("info"))
+	showInWindow(t, n.stack)
+	n.Push("Sub", gtk.NewLabel("sub"), nil)
+	page := n.pages[1].widget
+	n.Pop()
+	if inStack(n.stack, page) || n.stack.TransitionRunning() || len(n.leavers.widgets) != 0 {
+		t.Fatal("popped page kept without animations")
+	}
 }
 
 func stackChildren(s *gtk.Stack) int {
