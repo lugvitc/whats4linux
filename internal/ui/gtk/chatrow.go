@@ -49,6 +49,7 @@ type chatRow struct {
 	replayBadge          func()
 	unread               int
 	dot                  *gtk.Box // marked-unread dot (shown when Unread == 0)
+	replayDot            func()
 	pin                  *gtk.DrawingArea
 	muted                *gtk.DrawingArea
 	archTag              *gtk.Label // "Archived": an archived chat found by a search of the main list
@@ -101,12 +102,14 @@ func newChatSummary() *chatRow {
 	r.pin = newIcon(iconPin, rowIconSize, "chat-pin")
 	r.badge = gtk.NewLabel("")
 	r.badge.AddCSSClass("chat-badge")
-	r.replayBadge = repeatEntrance(r.badge)
+	// The badge and dot pop when the chat's count changes, not on every
+	// map (returning from Archived, a tab switch, scrolling): see bind.
+	r.replayBadge = entranceReplay(r.badge)
 	r.badge.SetVAlign(gtk.AlignCenter)
 	r.badge.SetJustify(gtk.JustifyCenter)
 	r.dot = gtk.NewBox(gtk.OrientationHorizontal, 0)
 	r.dot.AddCSSClass("unread-dot")
-	repeatEntrance(r.dot)
+	r.replayDot = entranceReplay(r.dot)
 	r.dot.SetVAlign(gtk.AlignCenter)
 	r.dot.SetHAlign(gtk.AlignCenter)
 	r.dot.SetVisible(false)
@@ -165,7 +168,7 @@ func (r *chatRow) bind(chat model.Chat, selected, archivedTag bool, now time.Tim
 }
 
 func (r *chatRow) bindWithActivity(chat model.Chat, selected, archivedTag bool, now time.Time, activity string) {
-	oldID, oldUnread := r.id, r.unread
+	old := unreadState{r.id, r.unread, r.dot.Visible()}
 	r.id = chat.ID
 	r.unread = chat.Unread
 	if r.avatar != nil {
@@ -232,11 +235,10 @@ func (r *chatRow) bindWithActivity(chat model.Chat, selected, archivedTag bool, 
 	setRichText(r.preview, text, spans, textStyle{})
 	r.muted.SetVisible(view.IsMuted(chat, now))
 	r.pin.SetVisible(chat.Pinned)
+	cur := unreadState{chat.ID, chat.Unread, chat.Unread <= 0 && chat.MarkedUnread}
 	r.badge.SetVisible(chat.Unread > 0)
-	if oldID == chat.ID && oldUnread > 0 && oldUnread != chat.Unread && chat.Unread > 0 {
-		r.replayBadge()
-	}
-	r.dot.SetVisible(chat.Unread <= 0 && chat.MarkedUnread)
+	r.dot.SetVisible(cur.dot)
+	r.popUnread(old, cur)
 	if chat.Unread > 0 {
 		r.badge.SetText(badgeText(chat.Unread))
 	}
@@ -252,6 +254,47 @@ func (r *chatRow) bindWithActivity(chat model.Chat, selected, archivedTag bool, 
 		r.a11y += ", " + i18n.T("Archived")
 	}
 	setClass(&r.root.Widget, "selected", selected)
+}
+
+// unreadState is what a row's unread indicators showed for its chat.
+type unreadState struct {
+	id     string
+	unread int  // the badge's count (shown when > 0)
+	dot    bool // the marked-unread dot
+}
+
+// unreadPops reports which indicator replays its entrance after a bind
+// moved from old to cur: the badge when the same chat's count rose from
+// 0 or changed while shown, the dot when it appeared. A row rebound to
+// another chat (list recycling, scrolling) does not pop. Pure.
+func unreadPops(old, cur unreadState) (badge, dot bool) {
+	if old.id != cur.id {
+		return false, false
+	}
+	return cur.unread > 0 && cur.unread != old.unread, cur.dot && !old.dot
+}
+
+// popUnread replays the badge or dot entrance for a change from old to
+// cur. A row recycled for another chat drops a pop left from its previous
+// chat, so a reshown badge does not restart it.
+func (r *chatRow) popUnread(old, cur unreadState) {
+	badge, dot := unreadPops(old, cur)
+	if old.id != cur.id {
+		clearEntrance(&r.badge.Widget)
+		clearEntrance(&r.dot.Widget)
+	}
+	if badge {
+		r.replayBadge()
+	}
+	if dot {
+		r.replayDot()
+	}
+}
+
+// clearEntrance removes entranceReplay's animation classes.
+func clearEntrance(w *gtk.Widget) {
+	w.RemoveCSSClass("motion-in")
+	w.RemoveCSSClass("motion-again")
 }
 
 // rowAccessibleName is what a screen reader says for a chat-list row:
