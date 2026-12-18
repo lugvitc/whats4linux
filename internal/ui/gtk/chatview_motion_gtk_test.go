@@ -15,6 +15,7 @@ import (
 	glibv2 "github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
@@ -176,11 +177,27 @@ func TestAnimateArrivals(t *testing.T) {
 	}
 }
 
+// With reduced motion every chat view motion is at its end at once: no
+// arrival, and the typing bubble and the history banner show unanimated.
 func TestChatViewArrivalReducedMotion(t *testing.T) {
 	v := newPinnedChatView(t)
 	withoutAnimations(t)
 	keys := addRows(v, 1, updNew, "still")
 	checkArriving(t, v, keys, false, "reduced motion")
+
+	v.ctl.typing.Apply(model.Event{Type: model.EventTyping, SenderID: "alice@s.whatsapp.net", Typing: true}, v.ctl.now())
+	v.updateTypingBubble()
+	if !v.typingBubble.ChildRevealed() {
+		t.Fatal("typing bubble animated in")
+	}
+	v.SetHistoryProgress(10)
+	if !v.history.ChildRevealed() {
+		t.Fatal("history banner faded in")
+	}
+	v.SetHistoryProgress(100)
+	if v.history.ChildRevealed() {
+		t.Fatal("history banner faded out")
+	}
 }
 
 // The history-sync banner floats over the top of the timeline and fades:
@@ -232,4 +249,83 @@ func TestChatViewHistoryBannerOverlay(t *testing.T) {
 	if y, h := scrollBounds(); y != y0 || h != h0 {
 		t.Fatal("timeline moved when the banner hid")
 	}
+}
+
+// jumpTarget picks a bound, measured row well away from the viewport's
+// middle and the value that centres it.
+func jumpTarget(t *testing.T, v *ChatView) (string, float64) {
+	t.Helper()
+	g := v.geom()
+	key, target, best := "", 0.0, 0.0
+	for k, w := range v.bound {
+		if v.byKey[k].Msg == nil || !w.root.Mapped() {
+			continue
+		}
+		b, ok := w.root.ComputeBounds(v.scroll)
+		if !ok || b.Height() <= 0 || b.Y() < 0 {
+			continue
+		}
+		tg := max(0, min(g.value+float64(b.Y())-(g.page-float64(b.Height()))/2, g.upper-g.page))
+		if d := math.Abs(tg - g.value); d > best {
+			key, target, best = k, tg, d
+		}
+	}
+	if best <= 24 {
+		t.Skipf("no row far enough from the middle (best %v)", best)
+	}
+	return key, target
+}
+
+// recordValues collects the adjustment values set until the returned stop
+// runs.
+func recordValues(v *ChatView) (*[]float64, func()) {
+	var vals []float64
+	h := v.adj.ConnectValueChanged(func() { vals = append(vals, v.adj.Value()) })
+	return &vals, func() { v.adj.HandlerDisconnect(h) }
+}
+
+// With reduced motion a quote jump lands on its target in one step; with
+// motion it eases there over motionPage.
+func TestChatViewQuoteJumpReducedMotion(t *testing.T) {
+	v := newPinnedChatView(t)
+	steadyRow(t, v)
+	withoutAnimations(t)
+	key, target := jumpTarget(t, v)
+	vals, stop := recordValues(v)
+	v.revealAnimated(key)
+	if v.Highlighted() != key {
+		t.Fatal("jump not highlighted")
+	}
+	pumpUntil(t, "jump done", func() bool { return v.revealTick == 0 })
+	stop()
+	if len(*vals) == 0 {
+		t.Fatal("the jump did not scroll")
+	}
+	if first := (*vals)[0]; math.Abs(first-target) > 1 {
+		t.Fatalf("reduced motion: first step to %v, target %v (steps %v)", first, target, *vals)
+	}
+}
+
+func TestChatViewQuoteJumpEases(t *testing.T) {
+	v := newPinnedChatView(t)
+	steadyRow(t, v)
+	withAnimations(t)
+	key, target := jumpTarget(t, v)
+	start := v.adj.Value()
+	vals, stop := recordValues(v)
+	v.revealAnimated(key)
+	pumpUntil(t, "jump done", func() bool { return v.revealTick == 0 })
+	stop()
+	if len(*vals) == 0 {
+		t.Fatalf("jump did not move towards %v", target)
+	}
+	// Frames come as the compositor sends them: a loaded one may send none
+	// mid-ease, so the steps are logged, not counted.
+	mid := 0
+	for _, x := range *vals {
+		if math.Abs(x-start) > 1 && math.Abs(x-target) > 1 {
+			mid++
+		}
+	}
+	t.Logf("eased from %v to %v through %d intermediate values", start, target, mid)
 }

@@ -830,7 +830,7 @@ func (v *ChatView) buildTypingBubble() {
 
 	v.typingBubble = gtk.NewRevealer()
 	v.typingBubble.SetTransitionType(gtk.RevealerTransitionTypeSlideUp)
-	v.typingBubble.SetTransitionDuration(190)
+	v.typingBubble.SetTransitionDuration(motionBase) // css: the list's margin-bottom transition
 	v.typingBubble.SetChild(row)
 	v.typingBubble.SetCanTarget(false)
 	v.typingBubble.SetHAlign(gtk.AlignStart)
@@ -964,10 +964,8 @@ func (v *ChatView) revealWithMotion(key string, smooth bool) {
 func (v *ChatView) centreReveal(key string, pos int, smooth bool) {
 	v.stopReveal()
 	start, target := v.adj.Value(), 0.0
-	if settings := gtk.SettingsGetDefault(); settings != nil {
-		if enabled, ok := settings.ObjectProperty("gtk-enable-animations").(bool); ok && !enabled {
-			smooth = false
-		}
+	if !animationsEnabled() {
+		smooth = false // reduced motion: the jump lands at once
 	}
 	if smooth {
 		g := v.geom()
@@ -997,7 +995,7 @@ func (v *ChatView) centreReveal(key string, pos int, smooth bool) {
 			if began == 0 {
 				began = now
 			}
-			t := min(float64(now-began)/300000, 1)
+			t := min(float64(now-began)/(motionPage*1000), 1) // frame times are µs
 			ease := 1 - (1-t)*(1-t)*(1-t)
 			v.adj.SetValue(start + (target-start)*ease)
 			if t < 1 {
