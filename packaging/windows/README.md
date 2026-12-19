@@ -4,7 +4,7 @@ The Windows build produces one staged runtime and, from it, two downloads:
 
 | Output | Built by | Use |
 | --- | --- | --- |
-| `build/bin/Whats4Linux-Windows-x64.zip` | `scripts/build-windows.sh` + `7z` | Portable: extract and run `bin/Whats4Linux.exe` |
+| `build/bin/Whats4Linux-Windows-x64.zip` | `scripts/build-windows.sh` stages the tree; CI zips it with `7z a -tzip ../Whats4Linux-Windows-x64.zip .` from `build/bin/Whats4Linux` | Portable: extract and run `bin/Whats4Linux.exe` |
 | `build/bin/Whats4Linux-Setup-x64.exe` | `scripts/build-installer.ps1` | Per-user installer with shortcuts and an uninstaller |
 
 ## The staged runtime
@@ -15,14 +15,15 @@ The Windows build produces one staged runtime and, from it, two downloads:
 ```
 Whats4Linux/
   LICENSE
-  bin/   Whats4Linux.exe, ffmpeg.exe (when available), every redistributed DLL
-  lib/   girepository, gtk-4.0, gdk-pixbuf, gio modules, gstreamer plugins
-  share/ icons, glib schemas (compiled), licenses
+  bin/     Whats4Linux.exe, ffmpeg.exe (when available), every redistributed DLL
+  lib/     girepository, gtk-4.0, gdk-pixbuf, gio modules, gstreamer plugins
+  libexec/ gstreamer plugin scanner
+  share/   icons, glib schemas (compiled), licenses
 ```
 
-The executable discovers `lib/` and `share/` relative to `bin/`, so the three
-directories must stay together. The installer ships this whole tree; it is not
-a single-exe installer.
+The executable discovers its runtime relative to `bin/`, so the whole tree
+must stay together. The installer ships it as-is; it is not a single-exe
+installer.
 
 ## Building the installer
 
@@ -64,8 +65,14 @@ makensis packaging/windows/installer.nsi
 
   Answering No keeps the data for a future reinstall.
 
+Silent install and uninstall (`/S`) are supported. A silent uninstall never
+deletes account data and skips both prompts (close-the-app warning and the
+data question); remove `%APPDATA%\whats4linux` and
+`%LOCALAPPDATA%\whats4linux` yourself if that is what you want.
+
 The installer is unsigned, like the portable executable. Windows SmartScreen
-may warn on first run.
+may warn on first run. The payload is x64: native on x64 Windows, emulated on
+Windows 11 ARM64.
 
 ## CI
 
