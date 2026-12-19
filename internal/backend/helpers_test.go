@@ -168,6 +168,7 @@ func TestCallsOffline(t *testing.T) {
 		t.Fatal("voip-less backend")
 	}
 	for _, err := range []error{nb.AnswerCall(), nb.RejectCall(), nb.PlaceCall(context.Background(), dm),
+		nb.PlaceVideoCall(context.Background(), dm), nb.SetCallMuted(true),
 		nb.SetAudioInput("x"), nb.SetAudioOutput("x")} {
 		if err != ErrNotReady {
 			t.Fatalf("voip-less call op: %v", err)
