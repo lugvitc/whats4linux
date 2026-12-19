@@ -18,9 +18,11 @@ use the same packaging steps. Each release includes a `SHA256SUMS` file.
   x86-64. CI launches it on Ubuntu 20.04 userspace with a virtual display.
   You still need a compatible Linux kernel, a graphical session and working
   host audio and graphics drivers.
-- **Windows x64** — Extract `Whats4Linux-Windows-x64.zip` into a folder and
-  run `bin/Whats4Linux.exe`. Keep `bin`, `lib` and `share` together. GTK
-  and FFmpeg are included. The executable is unsigned.
+- **Windows x64** — Run `Whats4Linux-Setup-x64.exe` for a per-user install
+  with a Start Menu shortcut and an uninstaller (Settings → Apps), or extract
+  `Whats4Linux-Windows-x64.zip` into a folder and run `bin/Whats4Linux.exe`.
+  Keep `bin`, `lib` and `share` together in the ZIP. GTK and FFmpeg are
+  included. The executables are unsigned.
 - **macOS on Apple Silicon** — Install the runtime with
   `brew install gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme`
   under `/opt/homebrew`. Extract `Whats4Linux-macOS-arm64.zip` and move
@@ -50,6 +52,16 @@ pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,pkgconf,gtk4,gobject-introspection
 ./scripts/build.sh
 ./build/bin/Whats4Linux/bin/Whats4Linux.exe --fake default
 ```
+
+To also build the installer, install NSIS (`choco install nsis` or
+`winget install NSIS.NSIS`) and run from a Windows PowerShell prompt:
+
+```powershell
+./scripts/build-installer.ps1
+```
+
+The result is `build/bin/Whats4Linux-Setup-x64.exe`; see
+[`packaging/windows/README.md`](packaging/windows/README.md) for details.
 
 ### Building on macOS
 
