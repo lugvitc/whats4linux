@@ -132,10 +132,20 @@ jobs:
       - name: Archive the portable runtime
         working-directory: build/bin/Whats4Linux
         run: 7z a -tzip ../Whats4Linux-Windows-x64.zip .
+      - name: Build the Windows installer
+        shell: pwsh
+        run: |
+          choco install nsis --no-progress -y
+          ./scripts/build-installer.ps1 -Version $env:BUILD_VERSION
       - uses: actions/upload-artifact@v7
         with:
           archive: false
           path: build/bin/Whats4Linux-Windows-x64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: build/bin/Whats4Linux-Setup-x64.exe
           if-no-files-found: error
 
   macos:
