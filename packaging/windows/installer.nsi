@@ -16,7 +16,8 @@
 
 Unicode true
 
-!include "MUI.nsh"
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
 !include "Sections.nsh"
 !include "FileFunc.nsh"
 !include "x64.nsh"
@@ -29,6 +30,9 @@ Unicode true
 !define PUBLISHER    "lugvitc"
 !define APP_EXE_NAME "Whats4Linux.exe"
 !define APP_DIR_NAME "Whats4Linux"
+# Must match misc.APP_NAME in internal/misc/misc.go: the config dir is
+# %APPDATA%\<name> and the cache dir is %LOCALAPPDATA%\<name>.
+!define APP_DATA_NAME "whats4linux"
 
 # APP_VERSION feeds VIProductVersion and must be four numeric components;
 # scripts/build-installer.ps1 normalizes it. DISPLAY_VERSION is what users see.
@@ -105,9 +109,19 @@ Section "!${PRODUCT_NAME} (required)" SEC_MAIN
 
   DetailPrint "Installing ${PRODUCT_NAME} ${DISPLAY_VERSION} to $INSTDIR"
 
+  # Remove the previous bundle first: File /r overwrites but never deletes,
+  # and stale GTK DLLs or plugins from an older version can break startup.
+  # Account data lives outside $INSTDIR, so this is safe for upgrades.
+  RMDir /r "$INSTDIR\bin"
+  RMDir /r "$INSTDIR\lib"
+  RMDir /r "$INSTDIR\libexec"
+  RMDir /r "$INSTDIR\share"
+
   # bin/Whats4Linux.exe plus the GTK runtime it discovers relative to it
   # (lib/, share/, ffmpeg.exe when the toolchain had one) and LICENSE.
   File /r "${PAYLOAD_DIR}\*"
+
+  WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
   CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" \
@@ -126,7 +140,6 @@ Section "!${PRODUCT_NAME} (required)" SEC_MAIN
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" "$0"
 
-  WriteUninstaller "$INSTDIR\uninstall.exe"
   DetailPrint "Installed executable: $INSTDIR\bin\${APP_EXE_NAME}"
 SectionEnd
 
@@ -144,9 +157,12 @@ Function .onInit
     MessageBox MB_OK|MB_ICONSTOP "${PRODUCT_NAME} requires Windows 10 or later."
     Abort
   ${EndIf}
+  # The payload is x64: native on x64 Windows, emulated on Windows 11 ARM64.
   ${IfNot} ${RunningX64}
-    MessageBox MB_OK|MB_ICONSTOP "${PRODUCT_NAME} requires 64-bit Windows."
-    Abort
+    ${IfNot} ${IsNativeARM64}
+      MessageBox MB_OK|MB_ICONSTOP "${PRODUCT_NAME} requires 64-bit Windows (x64 or ARM64)."
+      Abort
+    ${EndIf}
   ${EndIf}
 
   # Core install is mandatory; only the desktop shortcut is optional.
@@ -160,6 +176,22 @@ FunctionEnd
 # ---------------------------------------------------------------------------
 Function un.onInit
   SetShellVarContext current
+
+  # $INSTDIR in an uninstaller is just where uninstall.exe happens to lie, so
+  # a copied uninstaller could delete an arbitrary tree. Trust only the
+  # registered install location, and only if it holds our executable.
+  ReadRegStr $0 HKCU "${UNINST_KEY}" "InstallLocation"
+  ${If} $0 == ""
+  ${OrIfNot} ${FileExists} "$0\bin\${APP_EXE_NAME}"
+    IfSilent un_abort 0
+    MessageBox MB_OK|MB_ICONSTOP \
+      "${PRODUCT_NAME} is not registered as installed for this user. Aborting."
+    un_abort:
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+  StrCpy $INSTDIR $0
+
   IfSilent un_skip_warning 0
   MessageBox MB_YESNO|MB_ICONEXCLAMATION \
     "Close ${PRODUCT_NAME} before uninstalling.$\r$\n$\r$\nContinue?" \
@@ -187,13 +219,13 @@ Section "Uninstall"
 
   IfSilent keep_data
   MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 \
-    "Also delete your WhatsApp session and message history?$\r$\n$\r$\nThis permanently removes:$\r$\n  $APPDATA\whats4linux (session, messages, settings)$\r$\n  $LOCALAPPDATA\whats4linux (media and thumbnail cache)$\r$\n$\r$\nChoose No to keep them for a future reinstall." \
+    "Also delete your WhatsApp session and message history?$\r$\n$\r$\nThis permanently removes:$\r$\n  $APPDATA\${APP_DATA_NAME} (session, messages, settings)$\r$\n  $LOCALAPPDATA\${APP_DATA_NAME} (media and thumbnail cache)$\r$\n$\r$\nChoose No to keep them for a future reinstall." \
     IDNO keep_data
 
-  DetailPrint "Removing account data: $APPDATA\whats4linux"
-  RMDir /r /REBOOTOK "$APPDATA\whats4linux"
-  DetailPrint "Removing account cache: $LOCALAPPDATA\whats4linux"
-  RMDir /r /REBOOTOK "$LOCALAPPDATA\whats4linux"
+  DetailPrint "Removing account data: $APPDATA\${APP_DATA_NAME}"
+  RMDir /r /REBOOTOK "$APPDATA\${APP_DATA_NAME}"
+  DetailPrint "Removing account cache: $LOCALAPPDATA\${APP_DATA_NAME}"
+  RMDir /r /REBOOTOK "$LOCALAPPDATA\${APP_DATA_NAME}"
 
   keep_data:
   DetailPrint "Uninstall complete."
