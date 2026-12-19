@@ -74,9 +74,13 @@ func callNotify(h *Host, c model.Call) {
 	if chat == "" {
 		chat = c.PeerJID
 	}
+	title := i18n.T("Incoming voice call")
+	if c.Video {
+		title = i18n.T("Incoming video call")
+	}
 	callSendNotification(app, callNotice{
 		ID:      callNotificationID(c.ID),
-		Title:   i18n.T("Incoming voice call"),
+		Title:   title,
 		Body:    callDisplayName(c, callChatName(h, c)),
 		CallID:  c.ID,
 		ChatJID: chat,

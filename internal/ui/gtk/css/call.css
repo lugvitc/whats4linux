@@ -18,6 +18,30 @@
   color: @dark_text;
 }
 
+.call-video {
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background-color: #0a1014;
+}
+
+.call-video-picture {
+  min-height: 140px;
+}
+
+.call-video-hint {
+  padding: 6px 8px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.call-video-badge {
+  color: @action;
+}
+
+.dark .call-video-badge {
+  color: @accent;
+}
+
 .call-name {
   font-size: 14px;
   font-weight: 500;
@@ -96,6 +120,15 @@ button.call-button.call-answer {
 
 button.call-button.call-answer:hover {
   background-color: #1daa57;
+}
+
+button.call-button.call-mute {
+  background-color: alpha(currentColor, 0.12);
+  color: inherit;
+}
+
+button.call-button.call-mute:hover {
+  background-color: alpha(currentColor, 0.2);
 }
 
 button.call-button.call-reject,
