@@ -67,11 +67,22 @@ finally {
     Pop-Location
 }
 
-# VIProductVersion needs exactly four numeric components.
+# VIProductVersion needs exactly four numeric components, each a 16-bit field.
 $parts = @($Version -split '[^0-9]+' | Where-Object { $_ -ne '' })
 if ($parts.Count -eq 0) { throw "Version '$Version' has no numeric component." }
 while ($parts.Count -lt 4) { $parts += '0' }
-$numericVersion = ($parts[0..3] -join '.')
+$numericParts = $parts[0..3]
+foreach ($part in $numericParts) {
+    if ([uint64]$part -gt 65535) {
+        throw "Version component '$part' exceeds 65535; VIProductVersion holds four 16-bit fields."
+    }
+}
+$numericVersion = $numericParts -join '.'
+
+$outDir = Split-Path -Parent $OutFile
+if ($outDir -and -not (Test-Path -LiteralPath $outDir)) {
+    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+}
 
 & $makensis `
     "/DPAYLOAD_DIR=$PayloadDir" `
