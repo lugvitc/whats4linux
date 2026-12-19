@@ -35,7 +35,7 @@ func init() { registerChatInfo() }
 // call it after isolateExtensions).
 func registerChatInfo() {
 	registerHeaderAction(HeaderAction{ID: headerInfo, Order: 20, Icon: iconChatInfo, Tooltip: "Chat info",
-		Visible: hasChatInfo, Activate: toggleChatInfo})
+		Visible: func(_ *Host, chat model.Chat) bool { return hasChatInfo(chat) }, Activate: toggleChatInfo})
 	registerHeaderTitleActivate(func(h *Host, chat model.Chat) {
 		if hasChatInfo(chat) {
 			toggleChatInfo(h, chat)

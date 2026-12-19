@@ -24,12 +24,23 @@ func callCtx(h *Host) context.Context {
 	return context.Background()
 }
 
-// placeCall calls chat's peer. It refuses while a call is in progress
-// (or being placed); PlaceCall runs off the main thread and a failure is
-// toasted. The call's progress then arrives as EventCall. Main thread.
+// placeCall calls chat's peer with voice. It refuses while a call is in
+// progress (or being placed); PlaceCall runs off the main thread and a
+// failure is toasted. The call's progress then arrives as EventCall. Main
+// thread.
 func placeCall(h *Host, chat model.Chat) {
+	placeCallKind(h, chat, false)
+}
+
+// placeVideoCall calls chat's peer with video. Same rules as placeCall.
+func placeVideoCall(h *Host, chat model.Chat) {
+	placeCallKind(h, chat, true)
+}
+
+func placeCallKind(h *Host, chat model.Chat, video bool) {
 	cs := callService(h)
-	if cs == nil || chat.ID == "" {
+	vs := callVideoService(h)
+	if cs == nil || chat.ID == "" || video && vs == nil {
 		h.Toast(i18n.T("Calls aren't available"))
 		return
 	}
@@ -44,9 +55,13 @@ func placeCall(h *Host, chat model.Chat) {
 	}
 	ctl.placing = true
 	gen := ctl.gen
+	place := cs.PlaceCall
+	if video {
+		place = vs.PlaceVideoCall
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(callCtx(h), callPlaceTimeout)
-		err := cs.PlaceCall(ctx, chat.ID)
+		err := place(ctx, chat.ID)
 		cancel()
 		hostPost(h)(func() {
 			if gen != ctl.gen {

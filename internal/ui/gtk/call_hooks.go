@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	callEndedHold = 2 * time.Second  // "Ended" stays this long
-	callRingMax   = 90 * time.Second // the ringtone never outlives this
+	callEndedHold   = 2 * time.Second  // "Ended" stays this long
+	callRingMax     = 90 * time.Second // the ringtone never outlives this
+	headerVideoCall = "video-call"
 )
 
 func init() { registerCallExtensions() }
@@ -29,8 +30,17 @@ func init() { registerCallExtensions() }
 func registerCallExtensions() {
 	registerHeaderAction(HeaderAction{
 		ID: headerCall, Order: 10, Icon: iconChatPhone, Tooltip: "Voice call",
-		Visible:  func(chat model.Chat) bool { return chat.Kind == model.ChatDirect && !callOwnChat(chat.ID) },
+		Visible: func(_ *Host, chat model.Chat) bool {
+			return chat.Kind == model.ChatDirect && !callOwnChat(chat.ID)
+		},
 		Activate: placeCall,
+	})
+	registerHeaderAction(HeaderAction{
+		ID: headerVideoCall, Order: 11, Icon: callVideoIcon, Tooltip: "Video call",
+		Visible: func(h *Host, chat model.Chat) bool {
+			return chat.Kind == model.ChatDirect && !callOwnChat(chat.ID) && callVideoService(h) != nil
+		},
+		Activate: placeVideoCall,
 	})
 	registerSidebarTab(SidebarTabSpec{ID: callsTabID, Label: "Calls", Order: 5, SearchPlaceholder: "Search name, number or @username",
 		New: newCallsTab})
@@ -88,7 +98,7 @@ var (
 	// callEvery runs f every d on the main loop until cancel.
 	callEvery = func(d time.Duration, f func()) (cancel func()) {
 		stopped := false
-		id := coreglib.TimeoutSecondsAdd(uint(max(d/time.Second, 1)), func() bool {
+		id := coreglib.TimeoutAdd(uint(max(d/time.Millisecond, 1)), func() bool {
 			f()
 			return true
 		})
@@ -107,6 +117,12 @@ func callService(h *Host) model.CallService {
 	return cs
 }
 
+// callVideoService is the backend's optional video and mute capability.
+func callVideoService(h *Host) model.CallVideoService {
+	vs, _ := h.Backend().(model.CallVideoService)
+	return vs
+}
+
 // callCtl is one UI's call state. It outlives logouts (the overlay keeps
 // its pointer), so it is kept here rather than in Host.Ext, which a
 // logout drops. Main thread only.
@@ -120,9 +136,11 @@ type callCtl struct {
 	gen   uint64     // bumps on logout/shutdown: in-flight results are dropped
 	down  bool       // the app shut down
 
-	busy    bool   // Answer/Reject/Hang up in flight
-	busyID  string // ... for this call
-	handled string // the ringing call answered or rejected (no ring, no notification until its state moves on)
+	busy     bool   // Answer/Reject/Hang up in flight
+	busyID   string // ... for this call
+	handled  string // the ringing call answered or rejected (no ring, no notification until its state moves on)
+	muteBusy bool   // SetCallMuted in flight
+	muteID   string // ... for this call
 
 	// Device picks made while pendID rang: applied once it is answered
 	// (nothing opens a microphone or speaker before that).
@@ -161,7 +179,7 @@ func (ctl *callCtl) apply(c model.Call) {
 	}
 	ctl.seq++
 	if c.ID != ctl.call.ID {
-		ctl.busy, ctl.busyID = false, ""
+		ctl.busy, ctl.busyID, ctl.muteBusy, ctl.muteID = false, "", false, ""
 	}
 	if ctl.pendID != "" && ctl.pendID != c.ID {
 		ctl.clearPending()
@@ -193,6 +211,9 @@ func (ctl *callCtl) apply(c model.Call) {
 	}
 	if c.State == model.CallStateActive && ctl.activeID != c.ID {
 		ctl.activeID, ctl.activeAt = c.ID, callNow()
+	}
+	if !callInProgress(c) && ctl.muteBusy {
+		ctl.muteBusy, ctl.muteID = false, ""
 	}
 	ctl.maybeApplyPending()
 	ctl.updateRing()
@@ -274,7 +295,7 @@ func (ctl *callCtl) reset() {
 	ctl.stopRing()
 	ctl.cancelHold()
 	ctl.withdrawNotification()
-	ctl.busy, ctl.busyID, ctl.placing, ctl.handled = false, "", false, ""
+	ctl.busy, ctl.busyID, ctl.muteBusy, ctl.muteID, ctl.placing, ctl.handled = false, "", false, "", false, ""
 	ctl.clearPending()
 	ctl.call = model.Call{State: model.CallStateIdle}
 	ctl.shown = ctl.call
@@ -387,6 +408,55 @@ func (ctl *callCtl) act(b callButton) {
 	}()
 }
 
+// toggleMute mutes or unmutes the current call's microphone off the main
+// thread; the backend's EventCall carries the new Muted state.
+func (ctl *callCtl) toggleMute() {
+	if ctl.down || ctl.busy || ctl.muteBusy || !callMuteVisible(ctl.call) {
+		return
+	}
+	vs := callVideoService(ctl.h)
+	if vs == nil {
+		ctl.h.Toast(i18n.T("Calls aren't available"))
+		return
+	}
+	id, gen := ctl.call.ID, ctl.gen
+	want := !ctl.call.Muted
+	ctl.muteBusy, ctl.muteID = true, id
+	ctl.render()
+	go func() {
+		err := vs.SetCallMuted(want)
+		hostPost(ctl.h)(func() {
+			if gen != ctl.gen {
+				return
+			}
+			ctl.finishMute(id)
+			if err != nil {
+				log.Printf("call: mute: %v", err)
+				if ctl.call.ID == id && callInProgress(ctl.call) {
+					switch {
+					case errors.Is(err, model.ErrUnsupported):
+						ctl.h.Toast(i18n.T("Calls aren't available"))
+					case isOffline(err):
+						ctl.h.Toast(i18n.T("You're offline"))
+					default:
+						ctl.h.Toast(i18n.T("Couldn't mute the call"))
+					}
+				}
+			}
+			ctl.render()
+		})
+	}()
+}
+
+// finishMute clears the mute-in-flight state only if id is still the call
+// being muted, so a late result from an earlier call cannot re-enable a
+// newer call's mute button.
+func (ctl *callCtl) finishMute(id string) {
+	if ctl.muteID == id {
+		ctl.muteBusy, ctl.muteID = false, ""
+	}
+}
+
 // pend records a device pick for the ringing call id (applied on answer).
 func (ctl *callCtl) pend(input bool, id, callID string) {
 	if ctl.pendID != callID {
@@ -480,8 +550,7 @@ func (ctl *callCtl) applyPending(id string) {
 }
 
 // callOwnChat reports whether chatID is our own chat with ourselves (no
-// call button there). HeaderAction.Visible gets no Host, so every live UI
-// is asked (there is one per process).
+// call button there). Every live UI is asked (there is one per process).
 func callOwnChat(chatID string) bool {
 	for h := range callCtls {
 		if self := h.SelfJID(); self != "" && callSameUser(self, chatID) {

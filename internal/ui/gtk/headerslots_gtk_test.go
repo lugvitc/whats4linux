@@ -20,7 +20,7 @@ func TestHeaderActionReplacesDefault(t *testing.T) {
 	registerHeaderAction(HeaderAction{ID: "info", Order: 20, Icon: iconChatInfo, Tooltip: "Info",
 		Activate: func(h *Host, chat model.Chat) { ran = append(ran, "info:"+chat.ID) }})
 	registerHeaderAction(HeaderAction{ID: "search", Order: 15, Icon: iconSearch, Tooltip: "Search",
-		Visible:  func(chat model.Chat) bool { return chat.Kind == model.ChatGroup },
+		Visible:  func(_ *Host, chat model.Chat) bool { return chat.Kind == model.ChatGroup },
 		Activate: func(h *Host, chat model.Chat) { ran = append(ran, "search:"+chat.ID) }})
 	registerHeaderTitleActivate(func(h *Host, chat model.Chat) { ran = append(ran, "title:"+chat.ID) })
 

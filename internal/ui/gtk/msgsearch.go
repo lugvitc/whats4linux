@@ -45,7 +45,7 @@ func init() { registerMessageSearch() }
 // tests call it after isolateExtensions).
 func registerMessageSearch() {
 	registerHeaderAction(HeaderAction{ID: msgSearchActionID, Order: 15, Icon: iconSearch, Tooltip: "Search messages",
-		Visible: messageSearchVisible, Activate: toggleMessageSearch})
+		Visible: func(_ *Host, chat model.Chat) bool { return messageSearchVisible(chat) }, Activate: toggleMessageSearch})
 	registerShortcut(Shortcut{ID: "message-search", Trigger: "<Control>f", Activate: messageSearchShortcut})
 }
 
