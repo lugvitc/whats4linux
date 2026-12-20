@@ -23,7 +23,8 @@ const fontScaleLayer = "font-scale"
 // type, spacing and box metrics grow together with the text. Properties left
 // out keep their exact geometry on purpose: border/outline widths stay
 // hairlines, shadows keep their depth, and transforms/transitions keep their
-// motion.
+// motion. A shorthand is listed with all its longhands: the layer has to
+// repeat every declaration that can override a scaled one (fontScaleCSS).
 var uiScaleProps = map[string]bool{
 	"font-size": true, "line-height": true, "letter-spacing": true,
 	"padding": true, "padding-top": true, "padding-right": true,
@@ -33,16 +34,21 @@ var uiScaleProps = map[string]bool{
 	"gap": true, "row-gap": true, "column-gap": true, "border-spacing": true,
 	"min-width": true, "min-height": true, "max-width": true, "max-height": true,
 	"width": true, "height": true,
-	"border-radius": true, "outline-offset": true, "-gtk-icon-size": true,
+	"border-radius": true, "border-top-left-radius": true, "border-top-right-radius": true,
+	"border-bottom-right-radius": true, "border-bottom-left-radius": true,
+	"outline-offset": true, "-gtk-icon-size": true,
 }
 
 // fontScaleCSS scales the type and layout declarations of appCSS by percent
-// (px values rounded to 0.5 px), keeping each rule's selector. Font sizes are
-// always repeated unchanged when they do not scale (em, %, keywords) so they
-// keep their place in the cascade; layout lengths are repeated only when they
-// change. A root rule "window { font-size: <percent>%; }" scales the text of
-// windows without app CSS (dialogs). Comments, strings and at-rules are
-// skipped. percent 100 (or ≤ 0) → "". Pure.
+// (px values rounded to 0.5 px), keeping each rule's selector. Every
+// declaration of a scalable property is repeated, also when its value does
+// not scale (0, 1px, em, %, keywords): the layer sits above the app CSS, so
+// a scaled rule beats every app rule whatever its specificity, and a rule
+// that resets a length ("padding: 0" on a more specific selector) keeps its
+// place in the cascade only if the layer carries it too. A root rule
+// "window { font-size: <percent>%; }" scales the text of windows without app
+// CSS (dialogs). Comments, strings and at-rules are skipped. percent 100
+// (or ≤ 0) → "". Pure.
 func fontScaleCSS(appCSS string, percent int) string {
 	if percent == 100 || percent <= 0 {
 		return ""
@@ -60,23 +66,26 @@ func fontScaleCSS(appCSS string, percent int) string {
 			if !uiScaleProps[prop] {
 				continue
 			}
-			value = strings.TrimSpace(value)
-			if prop == "font-size" {
-				if v, ok := scalePx(value, percent); ok {
-					value = v
-				}
-				decls = append(decls, "font-size: "+value+";")
-				continue
-			}
-			if scaled := scalePxList(value, percent); scaled != value {
-				decls = append(decls, prop+": "+scaled+";")
-			}
+			decls = append(decls, prop+": "+scaleDeclValue(prop, strings.TrimSpace(value), percent)+";")
 		}
 		if len(decls) > 0 {
 			fmt.Fprintf(&b, "%s { %s }\n", r.selector, strings.Join(decls, " "))
 		}
 	}
 	return b.String()
+}
+
+// scaleDeclValue is the value of a scalable declaration at percent: a font
+// size scales whole, a layout value scales each of its px lengths above 1 px;
+// a value without such lengths comes back unchanged. Pure.
+func scaleDeclValue(prop, value string, percent int) string {
+	if prop != "font-size" {
+		return scalePxList(value, percent)
+	}
+	if v, ok := scalePx(value, percent); ok {
+		return v
+	}
+	return value
 }
 
 // scalePxList scales every px length token in a CSS value ("8px 12px",
