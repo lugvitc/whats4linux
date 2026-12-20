@@ -215,6 +215,8 @@ func addM5Channels(f *fx) {
 		applyLast(&c, msgs[len(msgs)-1])
 		f.sc.msgs[id] = msgs
 		f.sc.x.channels = append(f.sc.x.channels, c)
+		// Channel icons come from the avatar map like other chats'.
+		f.sc.avatar[id] = len(f.sc.avatar)
 	}
 }
 
