@@ -3,6 +3,8 @@ package backend
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -452,5 +454,52 @@ func TestChannelNotifications(t *testing.T) {
 	b.handleEvent(&events.NewsletterMuteChange{ID: jid(chanB), Mute: types.NewsletterMuteOff})
 	if c, err := b.st().Chat(chanB); err != nil || c.Muted {
 		t.Fatalf("unmute %+v %v", c, err)
+	}
+}
+
+// A channel's metadata picture is cached and announced; the same image is
+// not announced again, a new one replaces it. Name and mute are unchanged.
+func TestStoreChannelMetaPicture(t *testing.T) {
+	b, _ := newChannelFake(t, nil, nil)
+	png, other := testPNG(t, 4, 4), testPNG(t, 5, 5)
+	images := map[string][]byte{"/one": png, "/two": other}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(images[r.URL.Path])
+	}))
+	defer srv.Close()
+	meta := channelMeta(chanA, "A", false)
+	meta.ThreadMeta.Picture = &types.ProfilePictureInfo{URL: srv.URL + "/one"}
+	if id := b.storeChannelMeta(meta); id != chanA {
+		t.Fatalf("id %q", id)
+	}
+	waitTasks(b)
+	p, _, err := b.st().Avatar(chanA)
+	if err != nil || p == "" {
+		t.Fatalf("picture %q %v", p, err)
+	}
+	if evs := ofType(drain(b), model.EventPictureUpdate); len(evs) != 1 || evs[0].JID != chanA {
+		t.Fatalf("picture events %+v", evs)
+	}
+	// The same picture again: not rewritten, not announced.
+	b.storeChannelMeta(meta)
+	waitTasks(b)
+	if p2, _, _ := b.st().Avatar(chanA); p2 != p {
+		t.Fatalf("same picture rewritten %q -> %q", p, p2)
+	}
+	if evs := ofType(drain(b), model.EventPictureUpdate); len(evs) != 0 {
+		t.Fatalf("unchanged picture announced %+v", evs)
+	}
+	// A new picture replaces it and is announced.
+	meta.ThreadMeta.Picture = &types.ProfilePictureInfo{URL: srv.URL + "/two"}
+	b.storeChannelMeta(meta)
+	waitTasks(b)
+	if p3, _, _ := b.st().Avatar(chanA); p3 == p {
+		t.Fatalf("picture not replaced: %q", p3)
+	}
+	if evs := ofType(drain(b), model.EventPictureUpdate); len(evs) != 1 || evs[0].JID != chanA {
+		t.Fatalf("changed picture events %+v", evs)
+	}
+	if c := mustChat(t, b, chanA); c.Name != "A" || c.Muted {
+		t.Fatalf("chat %+v", c)
 	}
 }

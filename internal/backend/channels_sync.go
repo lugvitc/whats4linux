@@ -1,9 +1,11 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"sync"
@@ -311,7 +313,34 @@ func (b *Backend) storeChannelMeta(meta *types.NewsletterMetadata) string {
 	b.chatMu.Lock()
 	b.kindKnown[id] = true
 	b.chatMu.Unlock()
+	if pic := meta.ThreadMeta.Picture; pic != nil && pic.URL != "" {
+		url := pic.URL
+		// Backgrounded: storeChannelMeta also runs on the event goroutine,
+		// which never does network I/O.
+		b.startBackground(func() { b.syncChannelPicture(id, url) })
+	}
 	return id
+}
+
+// syncChannelPicture caches a channel's metadata picture, announcing it
+// when the image differs from the cached one so open rows and the header
+// reload. Background task; network and disk I/O.
+func (b *Backend) syncChannelPicture(id, url string) {
+	data, mime, err := fetchURL(b.sessCtx(b.cur()), url, maxAvatarBytes)
+	if err != nil {
+		b.log.Debugf("channel picture %s: %v", id, err)
+		return
+	}
+	if old, _, err := b.st().Avatar(id); err == nil {
+		if cached, err := os.ReadFile(old); err == nil && bytes.Equal(cached, data) {
+			return
+		}
+	}
+	if _, err := b.st().SaveAvatar(id, data, mime); err != nil {
+		b.log.Warnf("store channel picture %s: %v", id, err)
+		return
+	}
+	b.publish(model.Event{Type: model.EventPictureUpdate, JID: id})
 }
 
 // nameDue reports whether unnamed channel id may be looked up now (at
