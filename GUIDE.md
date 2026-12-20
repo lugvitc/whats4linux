@@ -22,9 +22,9 @@ use the same packaging steps. Each release includes a `SHA256SUMS` file.
   with a Start Menu shortcut and an uninstaller (Settings → Apps), or extract
   `Whats4Linux-Windows-x64.zip` into a folder and run `bin/Whats4Linux.exe`.
   Keep the whole extracted folder together (`bin`, `lib`, `libexec` and
-  `share`): the executable finds its GTK runtime relative to `bin`. GTK is
-  included, and FFmpeg when the build toolchain provided it. The executables
-  are unsigned. On Windows 11 ARM64 the x64 build runs under emulation.
+  `share`): the executable finds its GTK runtime relative to `bin`. GTK and
+  FFmpeg are included. The executables are unsigned. On Windows 11 ARM64 the
+  x64 build runs under emulation.
 - **macOS on Apple Silicon** — Install the runtime with
   `brew install gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme`
   under `/opt/homebrew`. Extract `Whats4Linux-macOS-arm64.zip` and move
