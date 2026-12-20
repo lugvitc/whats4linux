@@ -438,7 +438,9 @@ func TestFullPageMotion(t *testing.T) {
 // page pushed over it still slides; closing each uses its own motion.
 func TestFullPageFadeMotion(t *testing.T) {
 	isolateExtensions(t)
-	dialog, page := gtk.NewButtonWithLabel("dialog"), gtk.NewButtonWithLabel("page")
+	// Widgets are made in the steps: GTK is up only once runUISteps runs
+	// (without a display it skips, and nothing may call GTK before that).
+	var dialog, page *gtk.Button
 	layer := func(u *ui) *gtk.Stack { return u.fullPages.layer }
 	settled := func(u *ui) bool { return !layer(u).TransitionRunning() && len(u.fullPages.leavers.widgets) == 0 }
 	want := func(u *ui, what string, kind gtk.StackTransitionType, ms uint) {
@@ -449,6 +451,7 @@ func TestFullPageFadeMotion(t *testing.T) {
 	runUISteps(t, newExtBackend(), Options{}, steps(
 		stepLoaded,
 		uiStep{"overlay fades in", func(u *ui) bool {
+			dialog, page = gtk.NewButtonWithLabel("dialog"), gtk.NewButtonWithLabel("page")
 			u.c.Host().ShowPage(FullPage{ID: "dlg", Body: dialog, Fade: true})
 			want(u, "open overlay", gtk.StackTransitionTypeCrossfade, motionBase)
 			return true

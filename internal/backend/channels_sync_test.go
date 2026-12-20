@@ -316,6 +316,7 @@ func TestOpenChannelFetchesRecentPosts(t *testing.T) {
 	if msgs, err := b.FetchMessages(ctx, chanA, 50, nil); err != nil || len(msgs) != 50 {
 		t.Fatalf("after failed fetch %d %v", len(msgs), err)
 	}
+	waitTasks(b) // with posts stored the fetch runs in the background
 	// Not a channel, or offline: no fetch.
 	cf.setConnected(false)
 	if _, err := b.FetchMessages(ctx, chanB, 50, nil); err != nil {
