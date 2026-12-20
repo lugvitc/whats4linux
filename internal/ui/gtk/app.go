@@ -651,8 +651,10 @@ func (u *ui) build() {
 // The returned func re-applies the split outside a resize (UI scale changes).
 func sizeChatList(paned *gtk.Paned, initialWidth int) func() {
 	paned.SetPosition(clampSidebarWidth(initialWidth))
-	applied := -1 // the last position this code set; -1: no pass yet
-	var width, manual int
+	// width is the paned width of the last pass (0: none yet) and manual the
+	// position the user dragged the divider to (0: none). settled is where
+	// this code or GTK's allocation last left the divider.
+	var width, manual, settled int
 	pending := false
 	paned.NotifyProperty("position", func() {
 		// A resize can also move the divider when GTK clamps either pane.
@@ -662,41 +664,49 @@ func sizeChatList(paned *gtk.Paned, initialWidth int) func() {
 	})
 	apply := func() {
 		width = paned.Width()
-		// A drag can land between scheduling this pass and running it: the
-		// user's position wins over the split we were about to restore. The
-		// first pass only records, since allocation may have clamped the
-		// position instead.
-		if pos := paned.Position(); applied >= 0 && pos != applied {
-			manual = pos
+		span := width
+		if span == 0 {
+			span = initialWidth // not allocated yet: the width the window asks for
 		}
 		target := manual
 		if target == 0 {
-			target = clampSidebarWidth(width)
+			target = clampSidebarWidth(span)
 		}
 		if limit, ok := paned.ObjectProperty("max-position").(int); ok {
 			target = min(target, limit)
 		}
 		paned.SetPosition(target)
-		applied = target
+		settled = paned.Position()
 	}
 	// GtkPaned's maximum position changes during allocation. Apply the new
 	// split on the following frame, outside GTK's layout pass.
 	paned.NotifyProperty("max-position", func() {
+		// The same allocation may have clamped the divider to keep a pane's
+		// minimum (a tiling compositor made the window narrow). That move
+		// is GTK's, never a drag: the split comes back with the room.
+		settled = paned.Position()
 		if pending {
 			return
 		}
 		pending = true
 		paned.AddTickCallback(func(gtk.Widgetter, gdk.FrameClocker) bool {
+			// A drag can land between the allocation and this pass: the
+			// user's position wins over the split about to be restored.
+			if pos := paned.Position(); pos != settled {
+				manual = pos
+			}
 			apply()
 			pending = false
 			return false
 		})
 	})
 	return func() {
-		// Guard the position handler: this move is ours, not the user's.
+		// Guard the position handler: this move is ours, not the user's. A
+		// pass that is still to run stays pending.
+		was := pending
 		pending = true
 		apply()
-		pending = false
+		pending = was
 	}
 }
 
