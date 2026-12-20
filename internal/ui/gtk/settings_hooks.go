@@ -131,6 +131,12 @@ func settingsStartup(h *Host) {
 	p := settingsPrefsOf(h)
 	last := h.Prefs().FontScale
 	applyFontScale(h, last)
+	// The monitor's real DPI is only known once the window exists: reapply
+	// when it is mapped and when the scale factor changes (another monitor).
+	if w := h.Window(); w != nil {
+		w.ConnectMap(func() { applyFontScale(h, h.Prefs().FontScale) })
+		onScaleFactor(w, func() { applyFontScale(h, h.Prefs().FontScale) })
+	}
 	h.OnPrefsChanged(func(s model.Settings) {
 		if s.FontScale != last {
 			last = s.FontScale

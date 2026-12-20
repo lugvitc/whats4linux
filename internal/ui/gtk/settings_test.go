@@ -128,6 +128,18 @@ func TestFontScaleCSSLayout(t *testing.T) {
 	}
 }
 
+func TestCombineUIScale(t *testing.T) {
+	cases := []struct{ percent, system, want int }{
+		{100, 100, 100}, {100, 150, 150}, {130, 150, 195}, {80, 150, 120},
+		{100, 200, 200}, {150, 150, 225}, {100, 0, 100}, {0, 150, 0},
+	}
+	for _, c := range cases {
+		if got := combineUIScale(c.percent, c.system); got != c.want {
+			t.Errorf("combineUIScale(%d, %d) = %d, want %d", c.percent, c.system, got, c.want)
+		}
+	}
+}
+
 func TestScalePx(t *testing.T) {
 	cases := map[string]string{"14px": "15.5px", "0px": "0px", "1.5px": "1.5px", "13 px": "14.5px", "14PX !important": "15.5px !important"}
 	for in, w := range cases {

@@ -301,9 +301,20 @@ const fontScaleIdle = "/* font-scale: 100% */\n"
 // below every other user layer, so custom CSS (T7) always wins over it.
 const fontScaleRank = -100
 
-// applyFontScale installs the font-scale layer for percent as the lowest
+// combineUIScale multiplies the app's font scale by the platform scale GDK
+// did not apply, rounded to the nearest percent. Pure.
+func combineUIScale(percent, system int) int {
+	if percent <= 0 || system <= 100 {
+		return percent
+	}
+	return (percent*system + 50) / 100
+}
+
+// applyFontScale installs the UI-scale layer for percent (the Font size
+// setting, multiplied by the platform scale GDK did not apply) as the lowest
 // user layer. Main thread.
 func applyFontScale(h *Host, percent int) {
+	percent = combineUIScale(percent, systemUIScalePercent(h))
 	css := fontScaleSheet(percent)
 	if css == "" {
 		css = fontScaleIdle
