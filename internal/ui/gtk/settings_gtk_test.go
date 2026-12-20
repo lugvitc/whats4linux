@@ -721,6 +721,108 @@ func TestUIScaleNotReappliedOnMap(t *testing.T) {
 	)...)
 }
 
+// TestFontScaleEnds: the Font size dropdown lists every size and Ctrl + / -
+// stop at 150% and 80%. Each size on the way installs its layer (GTK takes
+// it: SetCSSLayerAt rejects a sheet with a parser error, leaving the old
+// one) and is what the Go-sized widgets see; 100% leaves the layer empty.
+func TestFontScaleEnds(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	zoom := func(u *ui, id string) int {
+		for _, s := range extensions.shortcuts {
+			if s.ID == id {
+				s.Activate(u.c.host())
+			}
+		}
+		return u.c.host().Prefs().FontScale
+	}
+	// applied: the layer of percent is the installed one.
+	applied := func(u *ui, percent int) bool {
+		layer := u.css.layers[fontScaleLayer]
+		if layer == nil || uiScalePercent != percent {
+			return false
+		}
+		css := layer.String()
+		if percent == 100 {
+			return css == ""
+		}
+		return strings.Contains(css, fmt.Sprintf("font-size: %d%%", percent))
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"open general", func(u *ui) bool {
+			if !stepOpenSettings(u) {
+				return false
+			}
+			setTestPage(u).Select("general")
+			return true
+		}},
+		uiStep{"dropdown lists every size", func(u *ui) bool {
+			dd := setTestDropdowns(setTestPage(u))[1]
+			labels, ok := dd.Model().Cast().(*gtk.StringList)
+			if !ok || int(labels.NItems()) != len(model.FontScales) {
+				failf("font size dropdown: %T", dd.Model().Cast())
+				return true
+			}
+			for i, p := range model.FontScales {
+				want := fmt.Sprintf("%d%%", p)
+				if p == 100 {
+					want = "100% (Default)"
+				}
+				if got := labels.String(uint(i)); got != want {
+					failf("font size %d reads %q, want %q", i, got, want)
+				}
+			}
+			if dd.Selected() != 2 || !applied(u, 100) {
+				failf("starts at entry %d, UI scale %d", dd.Selected(), uiScalePercent)
+			}
+			return true
+		}},
+		uiStep{"zoom in to the top", func(u *ui) bool {
+			dd := setTestDropdowns(setTestPage(u))[1]
+			for _, want := range []int{110, 120, 130, 140, 150, 150, 150} {
+				if got := zoom(u, "zoom-in"); got != want || !applied(u, want) {
+					failf("zoom in: font scale %d (UI scale %d), want %d applied", got, uiScalePercent, want)
+					return true
+				}
+				if int(dd.Selected()) != slices.Index(model.FontScales, want) {
+					failf("at %d%% the dropdown shows entry %d", want, dd.Selected())
+				}
+			}
+			return true
+		}},
+		uiStep{"saved at the top", func(u *ui) bool { return b.lastSave().FontScale == 150 && !settingsPrefsOf(u.c.host()).Busy() }},
+		uiStep{"zoom out to the bottom", func(u *ui) bool {
+			dd := setTestDropdowns(setTestPage(u))[1]
+			for _, want := range []int{140, 130, 120, 110, 100, 90, 80, 80, 80} {
+				if got := zoom(u, "zoom-out"); got != want || !applied(u, want) {
+					failf("zoom out: font scale %d (UI scale %d), want %d applied", got, uiScalePercent, want)
+					return true
+				}
+				if int(dd.Selected()) != slices.Index(model.FontScales, want) {
+					failf("at %d%% the dropdown shows entry %d", want, dd.Selected())
+				}
+			}
+			return true
+		}},
+		uiStep{"saved at the bottom", func(u *ui) bool { return b.lastSave().FontScale == 80 && !settingsPrefsOf(u.c.host()).Busy() }},
+		uiStep{"the last entry is 150%", func(u *ui) bool {
+			dd := setTestDropdowns(setTestPage(u))[1]
+			dd.SetSelected(uint(len(model.FontScales) - 1))
+			if got := u.c.host().Prefs().FontScale; got != 150 || !applied(u, 150) {
+				failf("last entry: font scale %d, UI scale %d", got, uiScalePercent)
+			}
+			return true
+		}},
+		uiStep{"reset", func(u *ui) bool {
+			if got := zoom(u, "zoom-reset"); got != 100 || !applied(u, 100) {
+				failf("reset: font scale %d, UI scale %d", got, uiScalePercent)
+			}
+			return true
+		}},
+	)...)
+}
+
 func TestZoomShortcuts(t *testing.T) {
 	setTestIsolate(t)
 	b := newSetTestBackend()
