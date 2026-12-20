@@ -60,24 +60,24 @@ func TestFilterSettingsItems(t *testing.T) {
 
 func TestNextFontScale(t *testing.T) {
 	cases := []struct{ cur, dir, want int }{
-		{100, 1, 110}, {100, -1, 90}, {130, 1, 130}, {80, -1, 80},
+		{100, 1, 110}, {100, -1, 90}, {130, 1, 140}, {150, 1, 150}, {80, -1, 80},
 		{80, 1, 90}, {130, -1, 120}, {120, 5, 130}, {90, -7, 80},
 		{100, 0, 100}, {130, 0, 100}, {0, 0, 100},
 		{105, 1, 110}, {105, -1, 100}, // unknown: nearest in the direction
 		{0, 1, 80}, {0, -1, 80}, {-50, 1, 80},
-		{1000, 1, 130}, {1000, -1, 130},
+		{1000, 1, 150}, {1000, -1, 150},
 	}
 	for _, c := range cases {
 		if got := NextFontScale(c.cur, c.dir); got != c.want {
 			t.Errorf("NextFontScale(%d, %d) = %d, want %d", c.cur, c.dir, got, c.want)
 		}
 	}
-	// Three zoom-ins from 100 reach the top.
+	// Five zoom-ins from 100 reach the top.
 	p := 100
-	for range 3 {
+	for range 5 {
 		p = NextFontScale(p, 1)
 	}
-	if p != 130 {
+	if p != 150 {
 		t.Fatalf("got %d", p)
 	}
 	for _, s := range model.FontScales {

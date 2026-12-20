@@ -306,6 +306,8 @@ type ui struct {
 	banner   *ConnBanner
 	surface  *gtk.Overlay // window child: pages, full pages, toast
 
+	chatRelayout func() // re-applies the chat-list split (UI scale changes)
+
 	// Extension surfaces (sidepanel.go, pages.go).
 	panel          *sidePanelHost
 	fullPages      *pageHost
@@ -600,7 +602,7 @@ func (u *ui) build() {
 	paned.SetEndChild(contentArea)
 	paned.SetResizeEndChild(true)
 	paned.SetShrinkEndChild(false)
-	sizeChatList(paned, u.opts.Width)
+	u.chatRelayout = sizeChatList(paned, u.opts.Width)
 
 	// Sized by the shown page only: the login card must not set the main
 	// page's minimum (a 552 px minimum height clipped the composer in a
@@ -646,8 +648,10 @@ func (u *ui) build() {
 // sizeChatList follows the allocated window width, including after tiling or
 // maximizing. A manually moved divider keeps the chosen pixel width whenever
 // the two panes fit. GTK still enforces both minimums in a narrow window.
-func sizeChatList(paned *gtk.Paned, initialWidth int) {
+// The returned func re-applies the split outside a resize (UI scale changes).
+func sizeChatList(paned *gtk.Paned, initialWidth int) func() {
 	paned.SetPosition(clampSidebarWidth(initialWidth))
+	applied := -1 // the last position this code set; -1: no pass yet
 	var width, manual int
 	pending := false
 	paned.NotifyProperty("position", func() {
@@ -656,6 +660,25 @@ func sizeChatList(paned *gtk.Paned, initialWidth int) {
 			manual = paned.Position()
 		}
 	})
+	apply := func() {
+		width = paned.Width()
+		// A drag can land between scheduling this pass and running it: the
+		// user's position wins over the split we were about to restore. The
+		// first pass only records, since allocation may have clamped the
+		// position instead.
+		if pos := paned.Position(); applied >= 0 && pos != applied {
+			manual = pos
+		}
+		target := manual
+		if target == 0 {
+			target = clampSidebarWidth(width)
+		}
+		if limit, ok := paned.ObjectProperty("max-position").(int); ok {
+			target = min(target, limit)
+		}
+		paned.SetPosition(target)
+		applied = target
+	}
 	// GtkPaned's maximum position changes during allocation. Apply the new
 	// split on the following frame, outside GTK's layout pass.
 	paned.NotifyProperty("max-position", func() {
@@ -664,23 +687,24 @@ func sizeChatList(paned *gtk.Paned, initialWidth int) {
 		}
 		pending = true
 		paned.AddTickCallback(func(gtk.Widgetter, gdk.FrameClocker) bool {
-			width = paned.Width()
-			target := manual
-			if target == 0 {
-				target = clampSidebarWidth(width)
-			}
-			if limit, ok := paned.ObjectProperty("max-position").(int); ok {
-				target = min(target, limit)
-			}
-			paned.SetPosition(target)
+			apply()
 			pending = false
 			return false
 		})
 	})
+	return func() {
+		// Guard the position handler: this move is ours, not the user's.
+		pending = true
+		apply()
+		pending = false
+	}
 }
 
+// clampSidebarWidth is the chat-list width for a window width: a third of it,
+// at least the sidebar's default. The default follows the UI scale; the split
+// is not capped, so the sidebar keeps growing with the window.
 func clampSidebarWidth(width int) int {
-	return max(sidebarWidth, width/3)
+	return max(scaleSize(sidebarWidth, uiScalePercent), width/3)
 }
 
 // newWelcome copies ChatScreen.tsx WelcomeScreen.

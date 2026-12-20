@@ -43,7 +43,7 @@ func TestSettingsDefaults(t *testing.T) {
 	if len(Renderers) != 4 || Renderers[0] != "auto" {
 		t.Fatalf("Renderers %v", Renderers)
 	}
-	if len(FontScales) != 6 || FontScales[0] != 80 || FontScales[5] != 130 || MaxCustomCSS != 1<<20 {
+	if len(FontScales) != 8 || FontScales[0] != 80 || FontScales[7] != 150 || MaxCustomCSS != 1<<20 {
 		t.Fatalf("FontScales %v MaxCustomCSS %d", FontScales, MaxCustomCSS)
 	}
 }
@@ -72,7 +72,7 @@ func TestSettingsValidate(t *testing.T) {
 		"theme case":       with(func(s *Settings) { s.Theme = "Dark" }),
 		"font 85":          with(func(s *Settings) { s.FontScale = 85 }),
 		"font 0":           with(func(s *Settings) { s.FontScale = 0 }),
-		"font 140":         with(func(s *Settings) { s.FontScale = 140 }),
+		"font 160":         with(func(s *Settings) { s.FontScale = 160 }),
 		"font negative":    with(func(s *Settings) { s.FontScale = -100 }),
 		"language empty":   with(func(s *Settings) { s.Language = "" }),
 		"language 36":      with(func(s *Settings) { s.Language = strings.Repeat("a", 36) }),
@@ -121,6 +121,7 @@ func TestSettingsValidate(t *testing.T) {
 		"dark":           with(func(s *Settings) { s.Theme = "dark" }),
 		"font 80":        with(func(s *Settings) { s.FontScale = 80 }),
 		"font 130":       with(func(s *Settings) { s.FontScale = 130 }),
+		"font 150":       with(func(s *Settings) { s.FontScale = 150 }),
 		"language 35":    with(func(s *Settings) { s.Language = strings.Repeat("a", 35) }),
 		"language tag":   with(func(s *Settings) { s.Language = "zh-Hant-TW" }),
 		"language num":   with(func(s *Settings) { s.Language = "es-419" }),

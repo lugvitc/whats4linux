@@ -84,7 +84,7 @@ window.main-window { background: red; font-size: 14px; color: black; }
 	if got := fontScaleCSS(".x { font-size: 12px", 150); !strings.Contains(got, ".x { font-size: 18px; }") {
 		t.Fatalf("unterminated rule: %q", got)
 	}
-	// The real stylesheet: every px size is scaled.
+	// The real stylesheet: every font-size declaration is re-emitted.
 	app, err := embeddedCSS("")
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +95,60 @@ window.main-window { background: red; font-size: 14px; color: black; }
 	}
 	if fontScaleSheet(130) != scaled || fontScaleSheet(130) != fontScaleCache[130] {
 		t.Fatal("cache")
+	}
+}
+
+func TestFontScaleCSSLayout(t *testing.T) {
+	css := `
+.pad { padding: 8px 12px; margin: -4px 0 6px; }
+.hairline { min-width: 1px; }
+.edge { border: 2px solid red; border-radius: 10px; box-shadow: 0 2px 6px #000; }
+.icon { -gtk-icon-size: 16px; }
+.calc { padding: calc(4px + 2px); }
+.sci { margin: 1e400px; }
+.imp { padding: 8px !important; }
+`
+	got := fontScaleCSS(css, 110)
+	want := []string{
+		".pad { padding: 9px 13px; margin: -4.5px 0 6.5px; }",
+		".edge { border-radius: 11px; }",
+		".icon { -gtk-icon-size: 17.5px; }",
+		".calc { padding: calc(4.5px + 2px); }",
+		".imp { padding: 9px !important; }",
+	}
+	for _, w := range want {
+		if !strings.Contains(got, w+"\n") {
+			t.Errorf("missing %q in\n%s", w, got)
+		}
+	}
+	for _, bad := range []string{"hairline", "border:", "box-shadow", "1e440px"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("unexpected %q in\n%s", bad, got)
+		}
+	}
+}
+
+func TestScaleSize(t *testing.T) {
+	cases := []struct{ n, percent, want int }{
+		{24, 100, 24}, {24, 150, 36}, {14, 150, 21}, {20, 110, 22},
+		{0, 150, 0}, {1, 150, 2}, {24, 0, 24},
+	}
+	for _, c := range cases {
+		if got := scaleSize(c.n, c.percent); got != c.want {
+			t.Errorf("scaleSize(%d, %d) = %d, want %d", c.n, c.percent, got, c.want)
+		}
+	}
+}
+
+func TestCombineUIScale(t *testing.T) {
+	cases := []struct{ percent, system, want int }{
+		{100, 100, 100}, {100, 150, 150}, {130, 150, 195}, {80, 150, 120},
+		{100, 200, 200}, {150, 150, 225}, {100, 0, 100}, {0, 150, 0},
+	}
+	for _, c := range cases {
+		if got := combineUIScale(c.percent, c.system); got != c.want {
+			t.Errorf("combineUIScale(%d, %d) = %d, want %d", c.percent, c.system, got, c.want)
+		}
 	}
 }
 

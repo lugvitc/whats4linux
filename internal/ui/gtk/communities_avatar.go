@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"math"
+	"weak"
 
 	"github.com/diamondburned/gotk4/pkg/cairo"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -61,9 +62,13 @@ type squareAvatar struct {
 	c      *Context
 	jid    string
 	name   string
-	size   int
+	base   int // unscaled side from the constructor
+	size   int // shown side, follows the UI scale
 	radius float64 // 0 < radius; size/2 = round
-	glyph  iconDef
+	baseRadius float64
+	glyph      iconDef
+	glyphSize  float64 // drawn glyph side, follows the UI scale
+	baseGlyph  float64
 	ops    []pathOp
 	gen    int         // bumps per load; stale pictures are dropped
 	pool   *avatarPool // of the last hydrate (reloads on a scale change)
@@ -87,7 +92,14 @@ func newShapedAvatar(h *Host, jid, name string, size int, radius float64, glyph 
 	if size <= 0 {
 		size = 48
 	}
-	a := &squareAvatar{c: h.Context(), jid: jid, name: name, size: size, radius: radius, glyph: glyph}
+	ratio := float64(scaleSize(size, uiScalePercent)) / float64(size)
+	a := &squareAvatar{
+		c: h.Context(), jid: jid, name: name,
+		base: size, size: scaleSize(size, uiScalePercent),
+		baseRadius: radius, radius: radius * ratio,
+		glyph: glyph, baseGlyph: float64(max(glyphSize, 1)),
+	}
+	a.glyphSize = a.baseGlyph * ratio
 	ops, err := parseSVGPath(glyph.d)
 	if err != nil {
 		log.Printf("community avatar glyph: %v", err)
@@ -105,21 +117,47 @@ func newShapedAvatar(h *Host, jid, name string, size int, radius float64, glyph 
 	default:
 		a.root.AddCSSClass("square-avatar-40")
 	}
-	a.root.SetSizeRequest(size, size)
+	a.root.SetSizeRequest(a.size, a.size)
 	a.root.SetHAlign(gtk.AlignCenter)
 	a.root.SetVAlign(gtk.AlignCenter)
 	a.root.SetOverflow(gtk.OverflowHidden)
 	a.root.SetCanTarget(false) // decorative: the row's label names it
 	onScaleFactor(a.root, a.scaleChanged)
 	a.bg = gtk.NewDrawingArea()
-	a.bg.SetContentWidth(size)
-	a.bg.SetContentHeight(size)
-	gs := float64(max(glyphSize, 1))
+	a.bg.SetContentWidth(a.size)
+	a.bg.SetContentHeight(a.size)
 	a.bg.SetDrawFunc(func(da *gtk.DrawingArea, cr *cairo.Context, w, hgt int) {
-		a.draw(da, cr, w, hgt, gs)
+		a.draw(da, cr, w, hgt, a.glyphSize)
 	})
 	a.root.Append(a.bg)
+	wp := weak.Make(a)
+	followUIScale(a.root, func(percent int) {
+		if a := wp.Value(); a != nil {
+			a.applyScale(percent)
+		}
+	})
 	return a
+}
+
+// applyScale resizes the avatar for percent (radius and glyph keep their
+// proportions) and reloads its picture at the new device-pixel size.
+func (a *squareAvatar) applyScale(percent int) {
+	size := scaleSize(a.base, percent)
+	if size == a.size {
+		return
+	}
+	ratio := float64(size) / float64(a.base)
+	a.size = size
+	a.radius = a.baseRadius * ratio
+	a.glyphSize = a.baseGlyph * ratio
+	a.root.SetSizeRequest(size, size)
+	a.bg.SetContentWidth(size)
+	a.bg.SetContentHeight(size)
+	a.bg.QueueDraw()
+	if a.image != nil {
+		a.image.SetPixelSize(size)
+	}
+	a.scaleChanged()
 }
 
 // draw paints the placeholder: a rounded square (or circle) in the JID's

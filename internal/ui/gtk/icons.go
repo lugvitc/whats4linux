@@ -27,16 +27,42 @@ var (
 	iconMenu = iconDef{24, "M12 7a2 2 0 1 0-.001-4.001A2 2 0 0 0 12 7zm0 2a2 2 0 1 0-.001 3.999A2 2 0 0 0 12 9zm0 6a2 2 0 1 0-.001 3.999A2 2 0 0 0 12 15z"}
 )
 
+// scaledIcons maps drawn icons to their unscaled size so a UI scale change
+// can resize them in place. It is capped: an icon created after the cap is
+// already drawn at the current scale, it just will not follow a later one.
+// The destroy handler drops entries of widgets that are gone. Main thread
+// only.
+var scaledIcons = map[*gtk.DrawingArea]int{}
+
+// maxScaledIcons bounds scaledIcons: gotk4 lets the Go wrapper die before its
+// C widget, so an entry cannot be recovered once lost - but holding a wrapper
+// keeps the widget alive, so the map must stay bounded.
+const maxScaledIcons = 4096
+
+// resizeIcons applies percent to every live drawn icon.
+func resizeIcons(percent int) {
+	for da, base := range scaledIcons {
+		size := scaleSize(base, percent)
+		da.SetContentWidth(size)
+		da.SetContentHeight(size)
+	}
+}
+
 // newIcon returns a size×size widget painting def in its CSS color, so
-// theme switches restyle it. An unparsable path draws nothing (logged).
+// theme switches restyle it. The size follows the UI scale. An unparsable
+// path draws nothing (logged).
 func newIcon(def iconDef, size int, class string) *gtk.DrawingArea {
 	ops, err := parseSVGPath(def.d)
 	if err != nil {
 		log.Printf("icon %s: %v", class, err)
 	}
 	da := gtk.NewDrawingArea()
-	da.SetContentWidth(size)
-	da.SetContentHeight(size)
+	da.SetContentWidth(scaleSize(size, uiScalePercent))
+	da.SetContentHeight(scaleSize(size, uiScalePercent))
+	if len(scaledIcons) < maxScaledIcons {
+		scaledIcons[da] = size
+		da.ConnectDestroy(func() { delete(scaledIcons, da) })
+	}
 	da.SetHAlign(gtk.AlignCenter)
 	da.SetVAlign(gtk.AlignCenter)
 	da.SetCanTarget(false)

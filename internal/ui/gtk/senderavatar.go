@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"log"
+	"weak"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
@@ -16,7 +17,8 @@ type senderAvatar struct {
 	image *gtk.Image
 	id    string
 	gen   int // bumps on set so stale loads are discarded
-	size  int // logical pixels
+	base  int // unscaled side from the constructor
+	size  int // shown side, follows the UI scale
 	px    int // device pixels of the last load (0: none)
 }
 
@@ -25,18 +27,39 @@ func newSenderAvatar(c *Context) *senderAvatar {
 }
 
 func newSizedSenderAvatar(c *Context, size, iconSize int) *senderAvatar {
-	a := &senderAvatar{c: c, size: size}
+	a := &senderAvatar{c: c, base: size, size: scaleSize(size, uiScalePercent)}
 	a.root = gtk.NewBox(gtk.OrientationVertical, 0)
 	a.root.AddCSSClass("sender-avatar")
-	a.root.SetSizeRequest(size, size)
+	a.root.SetSizeRequest(a.size, a.size)
 	a.root.SetHAlign(gtk.AlignCenter)
 	a.root.SetVAlign(gtk.AlignStart)
 	a.root.SetOverflow(gtk.OverflowHidden)
 	a.icon = newIcon(iconChatUser, iconSize, "sender-avatar-icon")
 	a.icon.SetVExpand(true)
 	a.root.Append(a.icon)
+	wp := weak.Make(a)
+	followUIScale(a.root, func(percent int) {
+		if a := wp.Value(); a != nil {
+			a.applyScale(percent)
+		}
+	})
 	onScaleFactor(a.root, a.scaleChanged)
 	return a
+}
+
+// applyScale resizes the avatar for percent and reloads its picture at the
+// new device-pixel size.
+func (a *senderAvatar) applyScale(percent int) {
+	size := scaleSize(a.base, percent)
+	if size == a.size {
+		return
+	}
+	a.size = size
+	a.root.SetSizeRequest(size, size)
+	if a.image != nil {
+		a.image.SetPixelSize(size)
+	}
+	a.scaleChanged()
 }
 
 // scaleChanged reloads the picture at the new device-pixel size (the

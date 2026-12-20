@@ -84,6 +84,8 @@ func testUI(t *testing.T) {
 	}
 	runtime.LockOSThread()
 	t.Cleanup(runtime.UnlockOSThread)
+	prevScale := uiScalePercent
+	t.Cleanup(func() { uiScalePercent = prevScale })
 	if !gtk.InitCheck() {
 		t.Skip("gtk init failed")
 	}
