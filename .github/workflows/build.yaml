@@ -141,7 +141,14 @@ jobs:
       - name: Build the Windows installer
         shell: pwsh
         run: |
-          choco install nsis --no-progress -y
+          # windows-latest ships no NSIS, so every run downloads it. Retry: a
+          # Chocolatey hiccup must not fail the build and block a release.
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            choco install nsis --no-progress -y
+            if ($LASTEXITCODE -eq 0 -or (Test-Path -LiteralPath $nsis)) { break }
+            if ($attempt -lt 3) { Start-Sleep -Seconds (30 * $attempt) }
+          }
           ./scripts/build-installer.ps1 -Version $env:BUILD_VERSION
       - name: Smoke test the installer
         shell: pwsh
