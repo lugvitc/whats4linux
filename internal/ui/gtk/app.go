@@ -42,10 +42,13 @@ const (
 	contentChat  = "chat"
 )
 
-// Sidebar widths include the navigation rail.
+// Sidebar widths include the navigation rail. The sidebar follows the window
+// up to sidebarMaxWidth: a chat list a third of a maximized 1440p screen wide
+// is wasted space that the conversation needs more.
 const (
 	sidebarWidth    = 400
 	sidebarMinWidth = 300
+	sidebarMaxWidth = 480
 	contentMinWidth = 400
 )
 
@@ -680,7 +683,7 @@ func sizeChatList(paned *gtk.Paned, initialWidth int) {
 }
 
 func clampSidebarWidth(width int) int {
-	return max(sidebarWidth, width/3)
+	return min(max(sidebarWidth, width/3), sidebarMaxWidth)
 }
 
 // newWelcome copies ChatScreen.tsx WelcomeScreen.
