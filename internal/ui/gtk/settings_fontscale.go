@@ -335,6 +335,7 @@ func applyFontScale(h *Host, percent int) {
 	percent = combineUIScale(percent, systemUIScalePercent(h))
 	uiScalePercent = percent
 	resizeIcons(percent)
+	rescaleWidgets(percent)
 	if h != nil && h.u != nil && h.u.chatRelayout != nil {
 		h.u.chatRelayout()
 	}

@@ -6,16 +6,16 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
-// uiScaler re-applies the UI scale to one Go-sized widget (drawn icons,
-// avatars). Main thread only.
+// uiScaler re-applies the UI scale to one Go-sized widget (avatars). Main
+// thread only.
 type uiScaler struct {
 	apply func(percent int)
 }
 
-// uiScalers holds every live scaler weakly: the widget's destroy handler
-// owns the node, so it lives exactly as long as the widget, and entries whose
-// widget is gone are pruned on each pass. A strong reference here would keep
-// the GTK widget alive forever (gotk4's toggle ref never fires).
+// uiScalers holds every live scaler weakly: the widget's own signal handlers
+// keep the scaler alive, so a destroyed widget's entry reads nil and is pruned
+// on each pass. A strong reference here would keep the GTK widget alive
+// forever (gotk4's toggle ref never fires).
 var uiScalers []weak.Pointer[uiScaler]
 
 // followUIScale runs apply now and on every UI scale change while anchor
