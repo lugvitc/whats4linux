@@ -227,8 +227,13 @@ func (p *chatInfoPanel) builtinSections() []infoSectionSpec {
 			return p.profile
 		}},
 		{ID: infoSecAbout, Order: 10, New: func(*Host, model.Chat, infoNav) infoSection {
-			if p.kind == infoGroup {
+			switch p.kind {
+			case infoGroup:
 				return newGroupAboutSection(p)
+			case infoChannel:
+				// Channel details (description, subscribers) have no backend
+				// capability yet; the profile and mute rows still apply.
+				return nil
 			}
 			return newContactAboutSection(p)
 		}},
@@ -424,7 +429,7 @@ func (p *chatInfoPanel) displayName() string {
 
 // actionName names the chat in action rows and dialogs.
 func (p *chatInfoPanel) actionName() string {
-	if p.kind == infoGroup {
+	if p.kind != infoContact {
 		return p.displayName()
 	}
 	ci := model.ContactInfo{}

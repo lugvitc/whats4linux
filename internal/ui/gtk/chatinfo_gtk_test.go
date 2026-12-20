@@ -307,9 +307,9 @@ func TestChatInfoToggle(t *testing.T) {
 			if p := panelOf(u); p == nil || p.kind != infoGroup {
 				failf("group panel not open")
 			}
-			toggleChatInfo(u.c.Host(), model.Chat{ID: "x@newsletter", Kind: model.ChatNewsletter})
-			if panelOf(u) == nil {
-				failf("a channel toggled the panel")
+			toggleChatInfo(u.c.Host(), model.Chat{ID: fake.M5ChannelIDs[0], Kind: model.ChatNewsletter})
+			if p := panelOf(u); p == nil || p.kind != infoChannel {
+				failf("channel panel not open")
 			}
 			return true
 		}},

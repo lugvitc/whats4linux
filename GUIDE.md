@@ -176,7 +176,7 @@ with a display available. Use `m3-emoji-tray-light.png` from its output.
 W4L_SHOTS_DIR="$(mktemp -d)" go test ./internal/ui/gtk/ -run '^TestEmojiShots$' -count=1 -v
 ```
 
-Other `m5` views include `m5-info-group` and `m5-status-list`.
+Other `m5` views include `m5-info-group`, `m5-info-channel` and `m5-status-list`.
 The `m6` and `m6-call` scenarios support `poll-dialog`, `poll-votes`, `contact-share`, `call-devices`,
 `call-active`, `settings`, `settings-general`, `settings-account`,
 `settings-security`, `settings-privacy`, `settings-chats`,

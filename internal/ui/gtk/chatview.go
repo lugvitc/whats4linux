@@ -59,7 +59,8 @@ type ChatView struct {
 	typingStack   *gtk.Overlay
 	typingAvatars [3]*Avatar
 	typingMore    *gtk.Label
-	header        []headerEntry // built-in icons and registered actions, in order
+	header        []headerEntry   // built-in icons and registered actions, in order
+	titleTargets  []gtk.Widgetter // avatar and title text: activatable only with chat info
 	headerMenu    *gtk.Popover
 	banners       []ChatBanner
 	area          gtk.Widgetter // timeline overlay (Host.ChatArea)
@@ -252,8 +253,7 @@ func (v *ChatView) buildHeader() gtk.Widgetter {
 				}
 			})
 			gtk.BaseWidget(w).AddController(click)
-			gtk.BaseWidget(w).AddCSSClass("header-title-activatable")
-			pointerCursor(w)
+			v.titleTargets = append(v.titleTargets, w)
 		}
 	}
 	v.communityButton = gtk.NewButton()
@@ -307,11 +307,22 @@ func (v *ChatView) updateHeader(chat model.Chat) {
 		v.communityAvatar.bindTo(chat.ParentJID, chat.ParentName, host.communityPool())
 		v.communityButton.SetTooltipText(joinNonEmpty(" · ", i18n.T("Community"), chat.ParentName))
 	}
+	// The title looks (and points) clickable only when a click does something.
+	activatable := hasChatInfo(chat)
+	for _, w := range v.titleTargets {
+		if activatable {
+			gtk.BaseWidget(w).AddCSSClass("header-title-activatable")
+			pointerCursor(w)
+		} else {
+			gtk.BaseWidget(w).RemoveCSSClass("header-title-activatable")
+			setPointerCursor(w, false)
+		}
+	}
 	for _, e := range v.header {
 		vis := true
 		switch {
 		case e.builtin && e.id == headerCall:
-			vis = chat.Kind != model.ChatGroup
+			vis = chat.Kind != model.ChatGroup && !isChannelID(chat.ID)
 		case !e.builtin && e.action.Visible != nil:
 			vis = false
 			safeCall("header action "+e.id+" Visible", func() { vis = e.action.Visible(chat) })

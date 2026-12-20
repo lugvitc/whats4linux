@@ -46,9 +46,10 @@ type LinkPreview struct {
 // It only reads the local cache (a little disk I/O): a missing avatar is
 // queued for a background fetch (4 workers, deduplicated) and announced
 // with EventPictureUpdate. JIDs found to have no avatar are not asked
-// again this session (until their picture changes); fetches that failed
-// for lack of a connection are retried after the next Connected, other
-// failures not before 10 minutes have passed.
+// again this session (until their picture changes); channels are the
+// exception; their picture may appear later, so they are asked again.
+// Fetches that failed for lack of a connection are retried after the next
+// Connected, other failures not before 10 minutes have passed.
 // Performs disk I/O (a cache lookup; never network); never call it on the
 // GTK main thread.
 func (b *Backend) AvatarPath(ctx context.Context, jid string) (string, error) {
@@ -150,7 +151,10 @@ func (b *Backend) fetchAvatarNow(jid string) {
 		b.avatarRetry[jid] = true
 	case err != nil:
 		b.avatarFailed[jid] = b.now()
-	case path == "":
+	case path == "" && !isChannelChat(jid):
+		// A channel without a picture is not written off for the session:
+		// its metadata may gain one later (channels have no profile
+		// picture query to notify a change).
 		b.avatarNone[jid] = true
 	}
 	b.avatarMu.Unlock()
@@ -243,6 +247,9 @@ func (b *Backend) RefreshAvatar(ctx context.Context, jidStr string) (string, err
 	if err != nil || jid.IsEmpty() {
 		return "", fmt.Errorf("backend: invalid JID %q", jidStr)
 	}
+	if jid.Server == types.NewsletterServer {
+		return b.refreshChannelAvatar(ctx, client, jidStr, jid)
+	}
 	pic, err := client.GetProfilePictureInfo(ctx, jid, &whatsmeow.GetProfilePictureParams{})
 	if (err != nil || pic == nil) && jid.Server == types.GroupServer {
 		// Community parent groups need IsCommunity.
@@ -255,11 +262,44 @@ func (b *Backend) RefreshAvatar(ctx context.Context, jidStr string) (string, err
 		}
 		return "", err
 	}
-	data, mime, err := fetchURL(ctx, pic.URL, maxAvatarBytes)
+	return b.saveAvatarURL(ctx, jidStr, pic.URL)
+}
+
+// refreshChannelAvatar fetches a channel's picture from its newsletter
+// metadata: whatsmeow's profile picture query has no newsletter support.
+// An empty picture drops the cached one, like a user without a picture.
+func (b *Backend) refreshChannelAvatar(ctx context.Context, client waClient, jidStr string, jid types.JID) (string, error) {
+	info, err := client.GetNewsletterInfo(ctx, jid)
 	if err != nil {
 		return "", err
 	}
-	return b.st().SaveAvatar(jidStr, data, mime)
+	url := newsletterPictureURL(info)
+	if url == "" {
+		_ = b.st().DeleteAvatar(jidStr)
+		return "", nil
+	}
+	return b.saveAvatarURL(ctx, jidStr, url)
+}
+
+// saveAvatarURL downloads url and caches it as jid's avatar.
+func (b *Backend) saveAvatarURL(ctx context.Context, jid, url string) (string, error) {
+	data, mime, err := fetchURL(ctx, url, maxAvatarBytes)
+	if err != nil {
+		return "", err
+	}
+	return b.st().SaveAvatar(jid, data, mime)
+}
+
+// newsletterPictureURL is a channel's picture URL: its profile picture,
+// else the preview thumbnail; "" when neither is set.
+func newsletterPictureURL(info *types.NewsletterMetadata) string {
+	if info == nil {
+		return ""
+	}
+	if p := info.ThreadMeta.Picture; p != nil && p.URL != "" {
+		return p.URL
+	}
+	return info.ThreadMeta.Preview.URL
 }
 
 // fetchURL downloads at most limit bytes over HTTP(S).

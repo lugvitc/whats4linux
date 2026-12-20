@@ -34,7 +34,10 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 	}
 	if hasChatInfo(chat) {
 		label := i18n.T("Contact info")
-		if chat.Kind == model.ChatGroup {
+		switch {
+		case isChannelID(chat.ID):
+			label = i18n.T("Channel info")
+		case chat.Kind == model.ChatGroup:
 			label = i18n.T("Group info")
 			if chat.IsDefaultSub {
 				label = i18n.T("Announcements info")
