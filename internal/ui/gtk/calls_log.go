@@ -10,6 +10,7 @@ import (
 
 type recentCall struct {
 	jid, status string
+	video       bool
 	at          time.Time
 	ids         []string
 }
@@ -37,12 +38,12 @@ func recentCalls(history []model.CallRecord) []recentCall {
 		at := c.StartedAt.Local()
 		if len(rows) > 0 {
 			last := &rows[len(rows)-1]
-			if last.jid == jid && last.status == status && last.at.Year() == at.Year() && last.at.YearDay() == at.YearDay() {
+			if last.jid == jid && last.status == status && last.video == c.Video && last.at.Year() == at.Year() && last.at.YearDay() == at.YearDay() {
 				last.ids = append(last.ids, c.ID)
 				continue
 			}
 		}
-		rows = append(rows, recentCall{jid, status, at, []string{c.ID}})
+		rows = append(rows, recentCall{jid, status, c.Video, at, []string{c.ID}})
 	}
 	return rows
 }
