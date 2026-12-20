@@ -313,11 +313,11 @@ func (b *Backend) storeChannelMeta(meta *types.NewsletterMetadata) string {
 	b.chatMu.Lock()
 	b.kindKnown[id] = true
 	b.chatMu.Unlock()
-	if pic := meta.ThreadMeta.Picture; pic != nil && pic.URL != "" {
-		url := pic.URL
+	if pic := meta.ThreadMeta.Picture; pictureDownloadable(pic) {
+		pic := *pic
 		// Backgrounded: storeChannelMeta also runs on the event goroutine,
 		// which never does network I/O.
-		b.startBackground(func() { b.syncChannelPicture(id, url) })
+		b.startBackground(func() { b.syncChannelPicture(id, &pic) })
 	}
 	return id
 }
@@ -325,8 +325,8 @@ func (b *Backend) storeChannelMeta(meta *types.NewsletterMetadata) string {
 // syncChannelPicture caches a channel's metadata picture, announcing it
 // when the image differs from the cached one so open rows and the header
 // reload. Background task; network and disk I/O.
-func (b *Backend) syncChannelPicture(id, url string) {
-	data, mime, err := fetchURL(b.sessCtx(b.cur()), url, maxAvatarBytes)
+func (b *Backend) syncChannelPicture(id string, pic *types.ProfilePictureInfo) {
+	data, mime, err := fetchPicture(b.sessCtx(b.cur()), b.client(), pic)
 	if err != nil {
 		b.log.Debugf("channel picture %s: %v", id, err)
 		return

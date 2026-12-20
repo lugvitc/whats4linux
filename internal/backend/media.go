@@ -273,18 +273,22 @@ func (b *Backend) RefreshAvatar(ctx context.Context, jidStr string) (string, err
 
 // refreshChannelAvatar fetches a channel's picture from its newsletter
 // metadata: whatsmeow's profile picture query has no newsletter support.
-// An empty picture drops the cached one, like a user without a picture.
+// No picture drops the cached one, like a user without a picture.
 func (b *Backend) refreshChannelAvatar(ctx context.Context, client waClient, jidStr string, jid types.JID) (string, error) {
 	info, err := client.GetNewsletterInfo(ctx, jid)
 	if err != nil {
 		return "", err
 	}
-	url := newsletterPictureURL(info)
-	if url == "" {
+	pic := newsletterPicture(info)
+	if pic == nil {
 		_ = b.st().DeleteAvatar(jidStr)
 		return "", nil
 	}
-	return b.saveAvatarURL(ctx, jidStr, url)
+	data, mime, err := fetchPicture(ctx, client, pic)
+	if err != nil {
+		return "", err
+	}
+	return b.st().SaveAvatar(jidStr, data, mime)
 }
 
 // saveAvatarURL downloads url and caches it as jid's avatar.
@@ -296,16 +300,66 @@ func (b *Backend) saveAvatarURL(ctx context.Context, jid, url string) (string, e
 	return b.st().SaveAvatar(jid, data, mime)
 }
 
-// newsletterPictureURL is a channel's picture URL: its profile picture,
-// else the preview thumbnail; "" when neither is set.
-func newsletterPictureURL(info *types.NewsletterMetadata) string {
+// newsletterPicture is a channel's picture: its profile picture, else the
+// preview thumbnail; nil when neither can be downloaded.
+func newsletterPicture(info *types.NewsletterMetadata) *types.ProfilePictureInfo {
 	if info == nil {
-		return ""
+		return nil
 	}
-	if p := info.ThreadMeta.Picture; p != nil && p.URL != "" {
-		return p.URL
+	if p := info.ThreadMeta.Picture; pictureDownloadable(p) {
+		return p
 	}
-	return info.ThreadMeta.Preview.URL
+	if p := &info.ThreadMeta.Preview; pictureDownloadable(p) {
+		return p
+	}
+	return nil
+}
+
+// pictureDownloadable reports whether p names a picture fetchPicture can
+// download: by URL or by direct path.
+func pictureDownloadable(p *types.ProfilePictureInfo) bool {
+	return p != nil && (p.URL != "" || strings.HasPrefix(p.DirectPath, "/"))
+}
+
+// fetchPicture downloads the picture pic names (pictureDownloadable): over
+// HTTP(S) when it has a URL, else by its direct path from the client's
+// media hosts. Newsletter metadata names a channel's picture by direct
+// path only (the profile picture query, which channels do not have, is
+// what returns a URL), so that is how channel pictures arrive. At most
+// maxAvatarBytes are accepted, within avatarTimeout.
+func fetchPicture(ctx context.Context, client waClient, pic *types.ProfilePictureInfo) ([]byte, string, error) {
+	if pic.URL != "" {
+		return fetchURL(ctx, pic.URL, maxAvatarBytes)
+	}
+	// Errors never include the path: like a CDN URL it carries access tokens.
+	if client == nil || !strings.HasPrefix(pic.DirectPath, "/") {
+		return nil, "", errors.New("backend: picture without a download URL or path")
+	}
+	ctx, cancel := context.WithTimeout(ctx, avatarTimeout)
+	defer cancel()
+	// Unencrypted media: no keys or hashes (whatsmeow's
+	// DownloadMediaWithOnlyPath).
+	data, err := client.DownloadMediaWithPath(ctx, pic.DirectPath, nil, nil, nil, "", "", true)
+	if err != nil {
+		return nil, "", fmt.Errorf("backend: download: %w", withoutURL(err))
+	}
+	if len(data) == 0 {
+		return nil, "", errors.New("backend: download: empty picture")
+	}
+	if int64(len(data)) > maxAvatarBytes {
+		return nil, "", fmt.Errorf("backend: download larger than %d bytes", maxAvatarBytes)
+	}
+	return data, sniffImageMime("", data), nil
+}
+
+// withoutURL returns the cause of an HTTP client error without the request
+// URL it names (CDN URLs carry access tokens); other errors unchanged.
+func withoutURL(err error) error {
+	var ue *neturl.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
 }
 
 // fetchURL downloads at most limit bytes over HTTP(S).
@@ -322,11 +376,7 @@ func fetchURL(ctx context.Context, url string, limit int64) ([]byte, string, err
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		var ue *neturl.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return nil, "", fmt.Errorf("backend: download: %w", err)
+		return nil, "", fmt.Errorf("backend: download: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
