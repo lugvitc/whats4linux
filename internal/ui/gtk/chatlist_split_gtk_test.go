@@ -180,7 +180,7 @@ func TestChatListSplitRelayout(t *testing.T) {
 	uiScalePercent = 150
 	s.relayout()
 	s.settle(1500, 600)
-	s.resize(2100, 700) // still a third: the relayout was not a drag
+	s.resize(1890, 630) // still a third: the relayout was not a drag
 	s.resize(1500, 600)
 	uiScalePercent = 100
 	s.relayout()
@@ -199,17 +199,17 @@ func TestChatListSplitRelayout(t *testing.T) {
 	})
 	rescale = true
 	s.resize(1500, 600)
-	s.resize(2100, 700)
+	s.resize(1890, 630)
 	uiScalePercent = 100
 	s.relayout()
-	s.settle(2100, 700)
+	s.settle(1890, 630)
 
 	// A dragged divider keeps its width whatever the scale.
 	s.paned.SetPosition(506)
-	s.settle(2100, 506)
+	s.settle(1890, 506)
 	uiScalePercent = 150
 	s.relayout()
-	s.settle(2100, 506)
+	s.settle(1890, 506)
 	uiScalePercent = 100
 	s.relayout()
 	s.resize(1500, 506)
