@@ -8,7 +8,8 @@ package gtkui
 // sends produce: text, attachments, polls and contact cards). Both follow the
 // settings live, are throttled to one per second per kind, and stay silent
 // while the desktop is in do-not-disturb mode. The player is T5's
-// (call_sound.go): one stream per kind, released once played out.
+// (call_sound.go): one persistent stream per kind, reused for every chime
+// and released at shutdown.
 
 import (
 	"time"

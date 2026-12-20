@@ -5,8 +5,10 @@ package gtkui
 // pure Go, written once to the user's cache directory and played through
 // GtkMediaFile (GTK's GStreamer media backend, already needed for voice
 // notes). Without a working media backend the display beeps once instead.
-// Nothing runs while nothing plays: a looping ringtone is released (its
-// pipeline freed) when stopped.
+// One-shot message chimes keep their stream alive after playing out and
+// replay it by seeking to 0: creating a fresh GtkMediaFile/pipeline per
+// notification makes PipeWire/WirePlumber continually register and drop
+// clients during sync. A looping ringtone is released when stopped.
 
 import (
 	"bytes"
@@ -211,7 +213,7 @@ func soundFile(dir string, k soundKind) (string, error) {
 type soundPlayer struct {
 	files     map[soundKind]string         // prepared files
 	waiting   map[soundKind][]func(string) // callbacks while preparing ("" = failed)
-	streams   map[soundKind]*mediaStream   // one per kind, restarted
+	streams   map[soundKind]*mediaStream   // one per kind, kept for message sounds
 	failedLog bool                         // the preparation failure was logged
 }
 
@@ -297,14 +299,14 @@ func (p *soundPlayer) start(k soundKind, path string, loop bool) *mediaStream {
 	}
 	beeped := false
 	s.OnChange(func() {
-		switch {
-		case s.Error() != nil && !beeped:
+		if s.Error() != nil && !beeped {
 			beeped = true
 			p.drop(k, s)
 			soundBeep()
-		case !loop && s.Ended():
-			p.drop(k, s) // played out: free the pipeline (idle costs nothing)
 		}
+		// A played-out message chime stays live and is reused (seek 0 and
+		// play); releasing it here would open a new pipeline for the next
+		// notification.
 	})
 	if s.live() {
 		s.mf.SetLoop(loop)
