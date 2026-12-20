@@ -20,8 +20,8 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
-var chatInfoShotNames = []string{"m5-info-contact", "m5-info-group", "m5-info-members", "m5-info-blocked",
-	"m5-info-exit-dialog", "m5-info-report-dialog"}
+var chatInfoShotNames = []string{"m5-info-contact", "m5-info-group", "m5-info-channel", "m5-info-members",
+	"m5-info-blocked", "m5-info-exit-dialog", "m5-info-report-dialog"}
 
 func TestChatInfoShotActions(t *testing.T) {
 	setupChatInfo(t)
@@ -51,6 +51,14 @@ func TestChatInfoShotActions(t *testing.T) {
 						return true
 					}
 					switch name {
+					case "m5-info-channel":
+						if p.kind != infoChannel || p.chat.ID != shotChannelID || u.panel.title.Text() != "Channel info" {
+							failf("channel panel: kind %v of %s, title %q", p.kind, p.chat.ID, u.panel.title.Text())
+						}
+						// Opened by JID: the capture waits for the channel's name.
+						if got := p.profile.name.Text(); got != "Tech Daily \U0001F4F0" {
+							failf("channel panel named %q", got)
+						}
 					case "m5-info-members":
 						if p.members.page == nil || p.members.page.entry.Text() != "a" {
 							failf("members page")

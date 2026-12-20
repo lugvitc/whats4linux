@@ -258,7 +258,8 @@ func (p *chatInfoPanel) builtinSections() []infoSectionSpec {
 
 // load fetches the group or contact details off the main thread. silent
 // keeps the shown info while reloading (events); otherwise the spinner
-// shows until the first result.
+// shows until the first result. A channel has no details to wait for: its
+// page shows at once, and only a missing name is looked up.
 func (p *chatInfoPanel) load(silent bool) {
 	if p.closed {
 		return
@@ -275,6 +276,11 @@ func (p *chatInfoPanel) load(silent bool) {
 		p.show("info")
 		p.refresh()
 		return
+	}
+	if p.kind == infoChannel {
+		p.loaded, silent = true, true
+		p.show("info")
+		p.refresh()
 	}
 	if !silent || !p.loaded {
 		p.show("loading")
@@ -303,9 +309,22 @@ func (p *chatInfoPanel) fetcher() func(context.Context) (any, error) {
 		if cs, ok := b.(model.ContactInfoService); ok {
 			return func(ctx context.Context) (any, error) { return cs.ContactDetails(ctx, id) }
 		}
+	case infoChannel:
+		// A channel opened by JID alone is listed under a stand-in name
+		// until the list entry's lookup returns, which this panel would
+		// never hear of: it asks for the name itself.
+		if n := strings.TrimSpace(p.chat.Name); n == "" || n == jidFallbackName(id) {
+			return func(ctx context.Context) (any, error) {
+				name, _ := resolveChatName(ctx, b, id)
+				return channelName(name), nil
+			}
+		}
 	}
 	return nil
 }
+
+// channelName is the result of a channel panel's name lookup ("": unknown).
+type channelName string
 
 // loadResult applies a finished load (main thread).
 func (p *chatInfoPanel) loadResult(gen int, v any, err error) {
@@ -336,6 +355,10 @@ func (p *chatInfoPanel) loadResult(gen int, v any, err error) {
 		p.contact = &info
 		if infoStateOf(p.h).setBlocked(p.chat.ID, info.Blocked) {
 			refreshBanners(p.h, p.chat.ID)
+		}
+	case channelName:
+		if info != "" {
+			p.chat.Name = string(info)
 		}
 	}
 	p.loaded = true
@@ -511,7 +534,10 @@ func onInfoEvent(h *Host, ev model.Event) {
 		if p.mute != nil {
 			p.mute.syncMuted()
 		}
-		if ev.Type == model.EventChatUpdate && p.kind == infoContact && p.loaded && !p.loading {
+		switch {
+		case p.kind == infoChannel:
+			p.refresh() // a channel has no details to reload: its name is the chat's
+		case ev.Type == model.EventChatUpdate && p.kind == infoContact && p.loaded && !p.loading:
 			p.load(true) // a direct chat's disappearing timer changes this way
 		}
 	case model.EventPictureUpdate:
