@@ -29,7 +29,7 @@ func init() { registerCallExtensions() }
 func registerCallExtensions() {
 	registerHeaderAction(HeaderAction{
 		ID: headerCall, Order: 10, Icon: iconChatPhone, Tooltip: "Voice call",
-		Visible:  func(chat model.Chat) bool { return chat.Kind == model.ChatDirect && !callOwnChat(chat.ID) },
+		Visible:  callHeaderVisible,
 		Activate: placeCall,
 	})
 	registerSidebarTab(SidebarTabSpec{ID: callsTabID, Label: "Calls", Order: 5, SearchPlaceholder: "Search name, number or @username",
@@ -63,6 +63,13 @@ func registerCallExtensions() {
 	registerStartup("call-state", callStartup)
 	registerScreenshotAction("call-devices", callShotDevices)
 	registerScreenshotAction("call-active", callShotActive)
+}
+
+// callHeaderVisible: the header's call button is for direct chats with
+// someone else; a channel is never called, whatever kind its chat record
+// has (one learnt by JID only may still say direct).
+func callHeaderVisible(chat model.Chat) bool {
+	return chat.Kind == model.ChatDirect && !isChannelID(chat.ID) && !callOwnChat(chat.ID)
 }
 
 // Seams (tests replace them).

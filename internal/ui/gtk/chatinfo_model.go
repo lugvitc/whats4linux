@@ -48,6 +48,14 @@ func infoKindOf(chat model.Chat) (infoKind, bool) {
 	return 0, false
 }
 
+// hasDisappearingTimer reports whether chat can have a disappearing-
+// messages timer: the direct chats and groups with an info panel, never a
+// channel (its info panel has no timer row).
+func hasDisappearingTimer(chat model.Chat) bool {
+	k, ok := infoKindOf(chat)
+	return ok && k != infoChannel
+}
+
 // infoTitle is the side panel title (a msgid).
 func infoTitle(k infoKind) string {
 	switch k {

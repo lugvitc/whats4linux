@@ -32,10 +32,12 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 	add := func(label string, icon iconDef, run func()) {
 		items = append(items, chatHeaderMenuItem{label, icon, run, false})
 	}
-	if hasChatInfo(chat) {
+	kind, hasInfo := infoKindOf(chat)
+	channel := hasInfo && kind == infoChannel
+	if hasInfo {
 		label := i18n.T("Contact info")
 		switch {
-		case isChannelID(chat.ID):
+		case channel:
 			label = i18n.T("Channel info")
 		case chat.Kind == model.ChatGroup:
 			label = i18n.T("Group info")
@@ -62,7 +64,7 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 			})
 		})
 	}
-	if _, ok := h.Backend().(model.DisappearingSetter); ok && hasChatInfo(chat) {
+	if _, ok := h.Backend().(model.DisappearingSetter); ok && hasDisappearingTimer(chat) {
 		add(i18n.T("Disappearing messages"), iconHeaderTimer, func() {
 			if p := openChatInfo(h, chat); p != nil {
 				p.timerRequested = true
@@ -71,7 +73,11 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 		})
 	}
 	cut := len(items)
-	if chat.Kind == model.ChatDirect {
+	switch {
+	case channel:
+		// A channel is neither blocked nor exited, whatever kind its chat
+		// record has (one learnt by JID only may still say direct).
+	case chat.Kind == model.ChatDirect:
 		add(i18n.T("Report"), iconInfoReport, func() { showConfirm(h, reportNotice(infoContact, chat.Name, false), func(bool, bool) {}) })
 		if _, ok := h.Backend().(model.Blocker); ok {
 			blocked := infoStateOf(h).blocked[chat.ID]
@@ -87,7 +93,7 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 				})
 			})
 		}
-	} else if chat.Kind == model.ChatGroup {
+	case chat.Kind == model.ChatGroup:
 		if _, ok := h.Backend().(model.GroupService); ok {
 			if chat.IsDefaultSub && chat.ParentJID != "" {
 				add(i18n.T("Exit community"), iconHeaderExit, func() {

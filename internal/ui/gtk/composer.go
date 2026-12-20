@@ -384,7 +384,7 @@ func (k *composer) syncControls(t string) {
 	k.mic.SetVisible(!ready && !recording)
 	k.mic.SetSensitive(!k.held)
 	_, timer := k.c.host().Backend().(model.DisappearingSetter)
-	k.clock.SetVisible(timer && k.hasText && !recording && hasChatInfo(k.chat))
+	k.clock.SetVisible(timer && k.hasText && !recording && hasDisappearingTimer(k.chat))
 }
 
 // borrowSend moves the existing chat send control into the attachment
