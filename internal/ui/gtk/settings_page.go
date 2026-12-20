@@ -501,11 +501,10 @@ func (p *settingsPage) addEntry(e view.SettingsEntry, w gtk.Widgetter) {
 
 // buildHit is one search result: the row title, its screen and description.
 func (p *settingsPage) buildHit(e view.SettingsEntry) *gtk.ListBoxRow {
-	box := gtk.NewBox(gtk.OrientationHorizontal, 12)
-	box.AddCSSClass("settings-hit")
+	box := gtk.NewBox(gtk.OrientationHorizontal, 16)
 	spec, hasSpec := settingsScreens.spec(e.Screen)
 	if hasSpec && spec.Icon.d != "" {
-		box.Append(newIcon(spec.Icon, 20, "settings-hit-icon"))
+		box.Append(newIcon(spec.Icon, 24, "settings-item-icon"))
 	}
 	text := gtk.NewBox(gtk.OrientationVertical, 2)
 	l := gtk.NewLabel(e.Label)
@@ -529,6 +528,7 @@ func (p *settingsPage) buildHit(e view.SettingsEntry) *gtk.ListBoxRow {
 	}
 	box.Append(text)
 	row := gtk.NewListBoxRow()
+	row.AddCSSClass("settings-item-row") // same margin, padding and hover as the screen rows
 	row.SetName(e.Key)
 	row.SetChild(box)
 	return row

@@ -206,6 +206,4 @@ textview.customcss-text, textview.customcss-text > text {
   border-radius: 12px;
 }
 
-.settings-hit { padding: 4px 0; }
-.settings-hit-icon { color: @secondary; }
-.dark .settings-hit-icon { color: @secondary_dark; }
+
