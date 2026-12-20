@@ -132,10 +132,56 @@ jobs:
       - name: Archive the portable runtime
         working-directory: build/bin/Whats4Linux
         run: 7z a -tzip ../Whats4Linux-Windows-x64.zip .
+      - name: Build the Windows installer
+        shell: pwsh
+        run: |
+          choco install nsis --no-progress -y
+          ./scripts/build-installer.ps1 -Version $env:BUILD_VERSION
+      - name: Smoke test the installer
+        shell: pwsh
+        run: |
+          $setup = 'build\bin\Whats4Linux-Setup-x64.exe'
+          $prog = Join-Path $env:LOCALAPPDATA 'Programs\Whats4Linux'
+          $data = Join-Path $env:APPDATA 'whats4linux'
+          $cache = Join-Path $env:LOCALAPPDATA 'whats4linux'
+          $shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Whats4Linux\Whats4Linux.lnk'
+          $arp = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Whats4Linux'
+
+          # Sentinels prove the silent uninstaller keeps account data.
+          New-Item -ItemType Directory -Force $data, $cache | Out-Null
+          'keep' | Out-File (Join-Path $data 'sentinel.txt')
+          'keep' | Out-File (Join-Path $cache 'sentinel.txt')
+
+          Start-Process -FilePath $setup -ArgumentList '/S' -Wait
+          foreach ($p in @((Join-Path $prog 'bin\Whats4Linux.exe'), (Join-Path $prog 'uninstall.exe'), $shortcut)) {
+            if (-not (Test-Path -LiteralPath $p)) { throw "installer did not create $p" }
+          }
+          if (-not (Test-Path $arp)) { throw 'installer did not write the Add/Remove Programs entry' }
+
+          # The installed layout (bin + lib + share under $prog) must start.
+          $shot = Join-Path $env:RUNNER_TEMP 'installed.png'
+          $app = Start-Process -FilePath (Join-Path $prog 'bin\Whats4Linux.exe') `
+            -ArgumentList '--fake','default','--screenshot',$shot,'--select','alice@s.whatsapp.net' -PassThru
+          if (-not $app.WaitForExit(60000)) { $app.Kill(); throw 'installed app timed out' }
+          if ($app.ExitCode -ne 0 -or -not (Test-Path $shot)) { throw "installed app failed with exit code $($app.ExitCode)" }
+
+          # Silent uninstall keeps data; the install tree and ARP entry go away.
+          Start-Process -FilePath (Join-Path $prog 'uninstall.exe') -ArgumentList '/S' -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path -LiteralPath $prog); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path -LiteralPath $prog) { throw 'uninstall left the install directory' }
+          if (Test-Path $arp) { throw 'uninstall left the Add/Remove Programs entry' }
+          if (-not (Test-Path (Join-Path $data 'sentinel.txt'))) { throw 'silent uninstall deleted account data' }
+          if (-not (Test-Path (Join-Path $cache 'sentinel.txt'))) { throw 'silent uninstall deleted the cache' }
+          Write-Host 'Installer smoke test passed'
       - uses: actions/upload-artifact@v7
         with:
           archive: false
           path: build/bin/Whats4Linux-Windows-x64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: build/bin/Whats4Linux-Setup-x64.exe
           if-no-files-found: error
 
   macos:

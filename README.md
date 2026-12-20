@@ -30,7 +30,7 @@ The [nightly builds](https://github.com/lugvitc/whats4linux/releases/tag/nightly
 | Platform | Download | First run |
 | --- | --- | --- |
 | Linux · x86-64 | [**AppImage**](https://github.com/lugvitc/whats4linux/releases/download/nightly/Whats4Linux-Linux-x86_64.AppImage) | Make the file executable and open it. GTK, FFmpeg and the tray helper are bundled. |
-| Windows · x64 | [**Windows ZIP**](https://github.com/lugvitc/whats4linux/releases/download/nightly/Whats4Linux-Windows-x64.zip) | Extract the whole ZIP and run `bin/Whats4Linux.exe`. The executable is unsigned. |
+| Windows · x64 | [**Windows installer**](https://github.com/lugvitc/whats4linux/releases/download/nightly/Whats4Linux-Setup-x64.exe) or [**Windows ZIP**](https://github.com/lugvitc/whats4linux/releases/download/nightly/Whats4Linux-Windows-x64.zip) | Run the installer for a per-user install, or extract the whole ZIP and run `bin/Whats4Linux.exe`. The executables are unsigned. |
 | macOS · Apple Silicon | [**macOS ZIP**](https://github.com/lugvitc/whats4linux/releases/download/nightly/Whats4Linux-macOS-arm64.zip) | [Install the Homebrew dependencies](GUIDE.md#download-a-desktop-build), then move the app to Applications. The app is ad-hoc signed and unnotarized. |
 
 **Upgrading from the old Linux client?** Back up your data first. The first launch
