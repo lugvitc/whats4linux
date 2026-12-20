@@ -323,10 +323,11 @@ func pictureDownloadable(p *types.ProfilePictureInfo) bool {
 
 // fetchPicture downloads the picture pic names (pictureDownloadable): over
 // HTTP(S) when it has a URL, else by its direct path from the client's
-// media hosts. Newsletter metadata names a channel's picture by direct
-// path only (the profile picture query, which channels do not have, is
-// what returns a URL), so that is how channel pictures arrive. At most
-// maxAvatarBytes are accepted, within avatarTimeout.
+// media hosts. The second way is for channels: a URL comes with the
+// profile picture query, which channels do not have, while newsletter
+// metadata carries the picture's direct path (whatsmeow's path-only
+// download exists for it; not verified here against a live account). At
+// most maxAvatarBytes are accepted, within avatarTimeout.
 func fetchPicture(ctx context.Context, client waClient, pic *types.ProfilePictureInfo) ([]byte, string, error) {
 	if pic.URL != "" {
 		return fetchURL(ctx, pic.URL, maxAvatarBytes)
