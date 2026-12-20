@@ -56,23 +56,23 @@ func squareGlyphSize(size int) int {
 // squareAvatar is one community (or community group) avatar. Main
 // thread only.
 type squareAvatar struct {
-	root   *gtk.Box
-	bg     *gtk.DrawingArea // placeholder: colour + glyph
-	image  *gtk.Image       // the picture, once loaded
-	c      *Context
-	jid    string
-	name   string
-	base   int // unscaled side from the constructor
-	size   int // shown side, follows the UI scale
-	radius float64 // 0 < radius; size/2 = round
+	root       *gtk.Box
+	bg         *gtk.DrawingArea // placeholder: colour + glyph
+	image      *gtk.Image       // the picture, once loaded
+	c          *Context
+	jid        string
+	name       string
+	base       int     // unscaled side from the constructor
+	size       int     // shown side, follows the UI scale
+	radius     float64 // 0 < radius; size/2 = round
 	baseRadius float64
 	glyph      iconDef
 	glyphSize  float64 // drawn glyph side, follows the UI scale
 	baseGlyph  float64
-	ops    []pathOp
-	gen    int         // bumps per load; stale pictures are dropped
-	pool   *avatarPool // of the last hydrate (reloads on a scale change)
-	px     int         // device pixels of the last hydrate (0: none)
+	ops        []pathOp
+	gen        int         // bumps per load; stale pictures are dropped
+	pool       *avatarPool // of the last hydrate (reloads on a scale change)
+	px         int         // device pixels of the last hydrate (0: none)
 }
 
 // newSquareAvatar is a size px rounded-square avatar of jid (named name
