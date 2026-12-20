@@ -198,3 +198,14 @@ textview.customcss-text, textview.customcss-text > text {
 .customcss-placeholder { margin: 12px; font-family: monospace; font-size: 14px; opacity: 0.65; }
 .advanced-section { padding-top: 20px; border-top: 1px solid @divider; }
 .dark .advanced-section { border-top-color: @divider_dark; }
+
+/* The row a settings search result opened (settings_page.go reveal). */
+.settings-search-hit {
+  outline: 2px solid @accent;
+  outline-offset: 2px;
+  border-radius: 12px;
+}
+
+.settings-hit { padding: 4px 0; }
+.settings-hit-icon { color: @secondary; }
+.dark .settings-hit-icon { color: @secondary_dark; }

@@ -167,8 +167,8 @@ The `m6` and `m6-call` scenarios support `poll-dialog`, `poll-votes`, `contact-s
 `call-active`, `settings`, `settings-general`, `settings-account`,
 `settings-security`, `settings-privacy`, `settings-chats`,
 `settings-notifications`, `settings-shortcuts`, `settings-help`,
-`settings-logout`, `settings-advanced`, `settings-colors` and
-`settings-zoom-130`.
+`settings-logout`, `settings-advanced`, `settings-colors`,
+`settings-search` and `settings-zoom-130`.
 
 ```bash
 ./whats4linux --fake m6 --theme dark --show poll-votes --screenshot votes.png
