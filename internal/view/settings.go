@@ -22,6 +22,37 @@ type SettingsItem struct {
 	Danger                 bool
 }
 
+// SettingsEntry is one searchable setting row: the screen it lives on and
+// its (translated) title and description, plus extra keywords (choice
+// labels, synonyms). Key is unique within a settings page.
+type SettingsEntry struct {
+	Key      string
+	Screen   string
+	Label    string
+	Desc     string
+	Keywords string
+}
+
+// FilterSettingsEntries keeps the entries matching query, ignoring case:
+// the query is contained in the label, the description or the keywords.
+// A blank query matches nothing (the caller shows the screen list instead).
+// The result is a new slice.
+func FilterSettingsEntries(entries []SettingsEntry, query string) []SettingsEntry {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return nil
+	}
+	out := make([]SettingsEntry, 0, len(entries))
+	for _, e := range entries {
+		if strings.Contains(strings.ToLower(e.Label), q) ||
+			strings.Contains(strings.ToLower(e.Desc), q) ||
+			strings.Contains(strings.ToLower(e.Keywords), q) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // FilterSettingsItems keeps the items whose label contains query, ignoring
 // case (React: label.toLowerCase().includes(term.toLowerCase())). A blank
 // query keeps everything. The result is a new slice.

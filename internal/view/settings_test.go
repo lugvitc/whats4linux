@@ -58,6 +58,37 @@ func TestFilterSettingsItems(t *testing.T) {
 	}
 }
 
+func TestFilterSettingsEntries(t *testing.T) {
+	entries := []SettingsEntry{
+		{Key: "n:mute", Screen: "notifications", Label: "Mute notifications", Desc: "Silence chats", Keywords: "sound"},
+		{Key: "g:font", Screen: "general", Label: "Font Size", Desc: "", Keywords: "text 130"},
+		{Key: "c:theme", Screen: "chats", Label: "Theme", Desc: "Dark or light", Keywords: ""},
+	}
+	cases := []struct {
+		q    string
+		want []string
+	}{
+		{"", nil},
+		{"   ", nil},
+		{"MUTE", []string{"n:mute"}},
+		{"silence", []string{"n:mute"}},      // description
+		{"sound", []string{"n:mute"}},        // keywords
+		{"dark", []string{"c:theme"}},        // description
+		{"130", []string{"g:font"}},          // keyword
+		{"a", []string{"n:mute", "c:theme"}}, // substring in label, description or keywords
+		{"zzz", []string{}},
+	}
+	for _, c := range cases {
+		var got []string
+		for _, e := range FilterSettingsEntries(entries, c.q) {
+			got = append(got, e.Key)
+		}
+		if strings.Join(got, ",") != strings.Join(c.want, ",") {
+			t.Errorf("FilterSettingsEntries(%q) = %v, want %v", c.q, got, c.want)
+		}
+	}
+}
+
 func TestNextFontScale(t *testing.T) {
 	cases := []struct{ cur, dir, want int }{
 		{100, 1, 110}, {100, -1, 90}, {130, 1, 130}, {80, -1, 80},
