@@ -5,9 +5,11 @@
 package gtkui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image/png"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -35,8 +38,11 @@ type callTestBackend struct {
 	errs    map[string]error // op name → error
 	ops     []string
 	gate    chan struct{} // ops (but CurrentCall) wait for it when set
+	opGates map[string]chan struct{}
 	curGate chan struct{} // CurrentCall waits for it when set
 	answer  bool          // AnswerCall moves the call to active
+	frame   model.VideoFrame
+	seq     uint64
 }
 
 func newCallTestBackend() *callTestBackend {
@@ -44,6 +50,7 @@ func newCallTestBackend() *callTestBackend {
 		extBackend: newExtBackend(),
 		cur:        model.Call{State: model.CallStateIdle},
 		errs:       map[string]error{},
+		opGates:    map[string]chan struct{}{},
 		devs: model.AudioDevices{
 			Inputs:  []model.AudioDevice{{ID: "mic", Name: "Built-in Mic", Default: true}, {ID: "headset", Name: "Headset Mic"}},
 			Outputs: []model.AudioDevice{{ID: "spk", Name: "Speakers", Default: true}, {ID: "hdmi", Name: "HDMI"}},
@@ -55,6 +62,9 @@ func (b *callTestBackend) op(name string) error {
 	b.cmu.Lock()
 	b.ops = append(b.ops, name)
 	gate, err := b.gate, b.errs[name]
+	if g := b.opGates[name]; g != nil {
+		gate = g
+	}
 	b.cmu.Unlock()
 	if gate != nil {
 		<-gate
@@ -84,6 +94,16 @@ func (b *callTestBackend) setErr(name string, err error) {
 	b.cmu.Unlock()
 }
 
+func (b *callTestBackend) setGate(name string, gate chan struct{}) {
+	b.cmu.Lock()
+	if gate == nil {
+		delete(b.opGates, name)
+	} else {
+		b.opGates[name] = gate
+	}
+	b.cmu.Unlock()
+}
+
 // emit makes c the current call and sends EventCall.
 func (b *callTestBackend) emit(c model.Call) {
 	b.cmu.Lock()
@@ -94,6 +114,35 @@ func (b *callTestBackend) emit(c model.Call) {
 
 func (b *callTestBackend) PlaceCall(_ context.Context, target string) error {
 	return b.op("place:" + target)
+}
+func (b *callTestBackend) PlaceVideoCall(_ context.Context, target string) error {
+	return b.op("video:" + target)
+}
+func (b *callTestBackend) SetCallMuted(muted bool) error {
+	name := "mute:false"
+	if muted {
+		name = "mute:true"
+	}
+	err := b.op(name)
+	if err == nil {
+		b.cmu.Lock()
+		b.cur.Muted = muted
+		c := b.cur
+		b.cmu.Unlock()
+		b.events <- model.Event{Type: model.EventCall, Call: &c}
+	}
+	return err
+}
+func (b *callTestBackend) CallVideo() (model.VideoFrame, uint64) {
+	b.cmu.Lock()
+	defer b.cmu.Unlock()
+	return b.frame, b.seq
+}
+func (b *callTestBackend) setFrame(f model.VideoFrame) {
+	b.cmu.Lock()
+	b.frame = f
+	b.seq++
+	b.cmu.Unlock()
 }
 func (b *callTestBackend) AnswerCall() error {
 	err := b.op("answer")
@@ -155,12 +204,32 @@ type callTestTimer struct {
 	cancelled, fired bool
 }
 
+type callTestEvery struct {
+	d       time.Duration
+	f       func()
+	stopped bool
+}
+
+// every runs the active callEvery callbacks of interval d and returns how
+// many ran.
+func (s *callTestSeams) every(d time.Duration) int {
+	n := 0
+	for _, tm := range s.everies {
+		if tm.d == d && !tm.stopped {
+			tm.f()
+			n++
+		}
+	}
+	return n
+}
+
 // callTestSeams replaces the clock, ringtone and notification seams.
 type callTestSeams struct {
 	now       time.Time
 	timers    []*callTestTimer
 	tickers   int // running callEvery timers
 	tickFns   []func()
+	everies   []*callTestEvery
 	rings     int
 	stops     int
 	ringing   bool
@@ -192,13 +261,14 @@ func callTestInstall(t *testing.T) *callTestSeams {
 		s.timers = append(s.timers, tm)
 		return func() { tm.cancelled = true }
 	}
-	callEvery = func(_ time.Duration, f func()) func() {
+	callEvery = func(d time.Duration, f func()) func() {
+		tm := &callTestEvery{d: d, f: f}
 		s.tickers++
 		s.tickFns = append(s.tickFns, f)
-		stopped := false
+		s.everies = append(s.everies, tm)
 		return func() {
-			if !stopped {
-				stopped = true
+			if !tm.stopped {
+				tm.stopped = true
 				s.tickers--
 			}
 		}
@@ -1262,18 +1332,30 @@ func TestSoundPlayer(t *testing.T) {
 	if prepares.Load() != 1 || len(created) != 1 {
 		t.Fatalf("replay prepared %d / created %d", prepares.Load(), len(created))
 	}
-	// Played out (or failed): the stream is released.
 	mc := glib.MainContextDefault()
-	for deadline := time.Now().Add(5 * time.Second); sounds.streams[soundIncoming] != nil; {
-		if time.Now().After(deadline) {
-			t.Fatal("played-out stream kept")
+	pump := func(what string, cond func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !cond(); {
+			if time.Now().After(deadline) {
+				t.Fatal(what)
+			}
+			mc.Iteration(false)
+			time.Sleep(2 * time.Millisecond)
 		}
-		mc.Iteration(false)
-		time.Sleep(2 * time.Millisecond)
 	}
-	if created[0].live() {
-		t.Fatal("played-out stream not released")
+	// Played out: the stream stays alive so the next notification reuses
+	// the same GStreamer/PipeWire pipeline instead of creating a new one.
+	pump("chime did not play out", created[0].Ended)
+	if !created[0].live() || sounds.streams[soundIncoming] != created[0] {
+		t.Fatal("played-out notification stream was released")
 	}
+	playSound(h, soundIncoming)
+	if len(created) != 1 {
+		t.Fatalf("replay created %d streams, want reuse", len(created))
+	}
+	pump("reused stream did not restart", func() bool {
+		return created[0].Playing() || !created[0].Ended()
+	})
 
 	// A loop stopped before its file exists never starts.
 	stop := loopSound(h, soundRing)
@@ -1327,6 +1409,9 @@ func TestSoundPlayer(t *testing.T) {
 	if len(sounds.streams) != 0 {
 		t.Fatal("stopAll kept streams")
 	}
+	if created[0].live() {
+		t.Fatal("stopAll did not release persistent stream")
+	}
 }
 
 func TestCallTimers(t *testing.T) {
@@ -1364,6 +1449,13 @@ func TestCallTimers(t *testing.T) {
 	if !pump(func() bool { return ticks >= 1 }, 3*time.Second) {
 		t.Fatal("callEvery did not tick")
 	}
+	fast := 0
+	stopFast := callEvery(15*time.Millisecond, func() { fast++ })
+	if !pump(func() bool { return fast >= 2 }, 2*time.Second) {
+		stopFast()
+		t.Fatal("callEvery ignored sub-second intervals")
+	}
+	stopFast()
 	stop()
 	stop()
 	n := ticks
@@ -1958,4 +2050,390 @@ func TestCallWindowDestroyedTwice(t *testing.T) {
 	if _, ok := callCtls[h]; ok {
 		t.Fatal("controller back after shutdown")
 	}
+}
+
+func TestCallVideoOverlayAndMute(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	s := callTestInstall(t)
+	var said []string
+	prevAnnounce := callA11yAnnounce
+	t.Cleanup(func() { callA11yAnnounce = prevAnnounce })
+	callA11yAnnounce = func(_ gtk.Widgetter, msg string) { said = append(said, msg) }
+	b := newCallTestBackend()
+	ring := callTestRinging("v1", callTestAlice)
+	ring.Video = true
+	ring.VideoActive = true
+	frame := make([]byte, 16*16*4)
+	for y := range 16 {
+		for x := range 16 {
+			i := (y*16 + x) * 4
+			frame[i], frame[i+1], frame[i+2], frame[i+3] = byte(x*16), byte(y*16), 64, 255
+		}
+	}
+	var o *callOverlay
+	var ctl *callCtl
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"ring", func(u *ui) bool {
+			o, ctl = callTestOverlay(u), callCtlOf(u.c.host())
+			b.setFrame(model.VideoFrame{Data: frame, Width: 16, Height: 16})
+			b.emit(ring)
+			return true
+		}},
+		uiStep{"ringing video", func(u *ui) bool {
+			if !o.root.Visible() || len(s.notes) == 0 || len(said) == 0 {
+				return false
+			}
+			if o.status.Text() != "Incoming video call" || !o.videoBadge.Visible() {
+				failf("status %q badge %v", o.status.Text(), o.videoBadge.Visible())
+			}
+			if got := callTestButtons(o); !slices.Equal(got, []string{"Answer", "Reject"}) {
+				failf("buttons %q", got)
+			}
+			if o.videoBox.Visible() || o.mute.Visible() {
+				failf("video box %v mute %v while ringing", o.videoBox.Visible(), o.mute.Visible())
+			}
+			if s.notes[0].Title != "Incoming video call" || !slices.Equal(said, []string{"Incoming video call from Alice"}) {
+				failf("note %+v said %q", s.notes[0], said)
+			}
+			b.emit(model.Call{ID: "v1", PeerJID: callTestAlice, ChatJID: callTestAlice,
+				Direction: model.CallIncoming, State: model.CallStateActive, Video: true, VideoActive: true})
+			return true
+		}},
+		uiStep{"active video frame", func(u *ui) bool {
+			if ctl.shown.State != model.CallStateActive || !o.videoBox.Visible() || !o.videoPic.Visible() || o.frameSeq != 1 {
+				return false
+			}
+			if o.status.Text() != "Active" || !o.mute.Visible() || o.mute.Label() != "Mute" || o.videoHint.Visible() {
+				failf("active: status %q mute %v %q hint %v", o.status.Text(), o.mute.Visible(), o.mute.Label(), o.videoHint.Visible())
+			}
+			if s.tickers != 2 { // duration + video polling
+				failf("tickers %d", s.tickers)
+			}
+			if s.every(callVideoPoll) != 1 {
+				failf("video polling timer missing")
+			}
+			tex, ok := o.frame.(*gdk.MemoryTexture)
+			if !ok || tex.Format() != gdk.MemoryR8G8B8A8 || tex.Width() != 16 || tex.Height() != 16 {
+				failf("texture %T format/size not RGBA 16x16", o.frame)
+			}
+			// Decode the saved PNG to verify stride and pixel order.
+			img, err := png.Decode(bytes.NewReader(tex.SaveToPNGBytes().Data()))
+			if err != nil {
+				failf("decode rendered texture: %v", err)
+			} else if r, g, bl, _ := img.At(5, 2).RGBA(); uint8(r>>8) != 80 || uint8(g>>8) != 32 || uint8(bl>>8) != 64 {
+				failf("pixel (5,2) = %d,%d,%d, want 80,32,64", r>>8, g>>8, bl>>8)
+			}
+			// A newer frame is picked up by the polling timer.
+			b.setFrame(model.VideoFrame{Data: make([]byte, 8*8*4), Width: 8, Height: 8})
+			if n := s.every(callVideoPoll); n != 1 {
+				failf("polling timer fired %d times", n)
+			}
+			if o.frameSeq != 2 || !o.videoPic.Visible() {
+				failf("new frame: seq %d visible %v", o.frameSeq, o.videoPic.Visible())
+			}
+			tex, ok = o.frame.(*gdk.MemoryTexture)
+			if !ok || tex.Width() != 8 || tex.Height() != 8 || tex.Format() != gdk.MemoryR8G8B8A8 {
+				failf("updated texture not 8x8 RGBA")
+			}
+			o.mute.Emit("clicked")
+			return true
+		}},
+		uiStep{"muted", func(u *ui) bool {
+			if ctl.muteBusy || !ctl.call.Muted {
+				return false
+			}
+			if b.count("mute:true") != 1 || o.mute.Label() != "Unmute" {
+				failf("mute ops %v label %q", b.opList(), o.mute.Label())
+			}
+			b.setErr("mute:false", errors.New("boom"))
+			o.mute.Emit("clicked")
+			return true
+		}},
+		uiStep{"mute failed", func(u *ui) bool {
+			if ctl.muteBusy {
+				return false
+			}
+			if callTestToast(u) != "Couldn't mute the call" || b.count("mute:false") != 1 || o.mute.Label() != "Unmute" {
+				failf("toast %q ops %v label %q", callTestToast(u), b.opList(), o.mute.Label())
+			}
+			b.setErr("mute:false", nil)
+			b.emit(model.Call{ID: "v1", PeerJID: callTestAlice, ChatJID: callTestAlice,
+				Direction: model.CallIncoming, State: model.CallStateActive, Video: true, VideoActive: false, Muted: true})
+			return true
+		}},
+		uiStep{"camera off", func(u *ui) bool {
+			if o.call.VideoActive {
+				return false
+			}
+			if !o.videoBox.Visible() || !o.videoPic.Visible() || !o.videoHint.Visible() || o.videoHint.Text() != "Camera off" {
+				failf("camera off: box %v pic %v hint %v %q", o.videoBox.Visible(), o.videoPic.Visible(), o.videoHint.Visible(), o.videoHint.Text())
+			}
+			if s.tickers != 1 { // video polling stopped, duration timer stays
+				failf("tickers %d", s.tickers)
+			}
+			b.emit(model.Call{ID: "v1", PeerJID: callTestAlice, ChatJID: callTestAlice,
+				Direction: model.CallIncoming, State: model.CallStateEnded, Video: true, Muted: true})
+			return true
+		}},
+		uiStep{"ended", func(u *ui) bool {
+			if ctl.call.State != model.CallStateEnded {
+				return false
+			}
+			if o.videoBox.Visible() || s.tickers != 0 {
+				failf("ended: video box %v tickers %d", o.videoBox.Visible(), s.tickers)
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestCallHeaderVideoAction(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	callTestInstall(t)
+	b := newCallTestBackend()
+	videoBtn := func(u *ui) *gtk.Button {
+		for _, e := range u.chatView.header {
+			if e.id == headerVideoCall {
+				btn, _ := e.widget.(*gtk.Button)
+				return btn
+			}
+		}
+		return nil
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen("grp@g.us"),
+		uiStep{"group: hidden", func(u *ui) bool {
+			if btn := videoBtn(u); btn == nil || btn.Visible() {
+				failf("video call button on a group")
+			}
+			return true
+		}},
+		stepOpen(callTestAlice),
+		uiStep{"direct: shown, places video", func(u *ui) bool {
+			btn := videoBtn(u)
+			if btn == nil || !btn.Visible() || btn.TooltipText() != "Video call" {
+				failf("video call button missing: %v", btn)
+				return true
+			}
+			btn.Emit("clicked")
+			return true
+		}},
+		uiStep{"placed", func(u *ui) bool {
+			if callCtlOf(u.c.host()).placing {
+				return false
+			}
+			if b.count("video:"+callTestAlice) != 1 || b.count("place:"+callTestAlice) != 0 {
+				failf("ops %v", b.opList())
+			}
+			return true
+		}},
+	)...)
+}
+
+type callServiceOnly struct {
+	*extBackend
+	model.CallService
+}
+
+func TestCallCardVideoCallbackNeedsVideoService(t *testing.T) {
+	testUI(t)
+	for _, tc := range []struct {
+		name    string
+		backend model.Backend
+		want    bool
+	}{
+		{"service-only backend", &callServiceOnly{extBackend: newExtBackend(), CallService: newCallTestBackend()}, true},
+		{"video backend", newCallTestBackend(), true},
+	} {
+		h := &Host{c: &Context{Backend: tc.backend}}
+		p := &callCard{
+			root: gtk.NewBox(gtk.OrientationHorizontal, 0), h: h,
+			voice: newIcon(callVoiceIcon, 22, ""), video: newIcon(callVideoIcon, 22, ""),
+			title: gtk.NewLabel(""), detail: gtk.NewLabel(""),
+		}
+		if !p.Bind(BubbleBinding{Host: h, Chat: model.Chat{ID: callTestAlice, Kind: model.ChatDirect},
+			Msg: model.Message{ChatID: callTestAlice, Text: "Missed video call\nClick to call back"}}) {
+			t.Fatalf("%s: Bind returned false", tc.name)
+		}
+		if p.callback != tc.want || p.callbackVideo != (tc.name == "video backend") {
+			t.Fatalf("%s: callback %v video %v, want %v (detail %q)", tc.name, p.callback, p.callbackVideo, tc.want, p.detail.Text())
+		}
+		wantDetail := "Click to call back"
+		if tc.name == "service-only backend" {
+			wantDetail = "Call back by voice"
+		}
+		if p.detail.Text() != wantDetail {
+			t.Fatalf("%s: detail %q, want %q", tc.name, p.detail.Text(), wantDetail)
+		}
+	}
+}
+
+func TestCallMuteKeepsFocusWhileBusy(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	callTestInstall(t)
+	b := newCallTestBackend()
+	gate := make(chan struct{})
+	focusOn := func(u *ui, w gtk.Widgetter) bool {
+		f := u.window.Focus()
+		return f != nil && (gtk.BaseWidget(f).IsAncestor(w) || sameWidget(f, w))
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"active call", func(u *ui) bool {
+			b.emit(model.Call{ID: "m1", PeerJID: callTestAlice, ChatJID: callTestAlice,
+				Direction: model.CallOutgoing, State: model.CallStateActive})
+			return true
+		}},
+		uiStep{"focus mute", func(u *ui) bool {
+			o := callTestOverlay(u)
+			if !o.root.Visible() || !o.mute.Visible() {
+				return false
+			}
+			o.mute.GrabFocus()
+			return focusOn(u, &o.mute.Widget)
+		}},
+		uiStep{"click mute", func(u *ui) bool {
+			o := callTestOverlay(u)
+			ctl := callCtlOf(u.c.host())
+			if !focusOn(u, &o.mute.Widget) {
+				return false
+			}
+			b.setGate("mute:true", gate)
+			o.mute.Emit("clicked")
+			if !ctl.muteBusy {
+				failf("mute not marked busy")
+			}
+			if !focusOn(u, &o.mute.Widget) {
+				failf("focus moved off Mute while busy")
+			}
+			close(gate)
+			b.setGate("mute:true", nil)
+			return true
+		}},
+		uiStep{"mute settled", func(u *ui) bool {
+			ctl := callCtlOf(u.c.host())
+			if ctl.muteBusy {
+				return false
+			}
+			if !callTestOverlay(u).mute.Sensitive() {
+				failf("mute disabled after settling")
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestCallVideoPaneNeedsVideoService(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	s := callTestInstall(t)
+	b := &callServiceOnly{extBackend: newExtBackend(), CallService: newCallTestBackend()}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"video call on voice-only backend", func(u *ui) bool {
+			b.events <- model.Event{Type: model.EventCall, Call: &model.Call{ID: "v1", PeerJID: callTestAlice,
+				ChatJID: callTestAlice, Direction: model.CallIncoming, State: model.CallStateActive,
+				Video: true, VideoActive: true}}
+			return true
+		}},
+		uiStep{"pane hidden", func(u *ui) bool {
+			o := callTestOverlay(u)
+			if !o.root.Visible() || o.call.ID != "v1" {
+				return false
+			}
+			if o.videoBox.Visible() || o.videoBadge.Visible() {
+				failf("video pane/badge shown without CallVideoService")
+			}
+			if s.tickers != 1 { // only the duration timer
+				failf("tickers %d", s.tickers)
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestCallHeaderVideoActionVoiceOnly(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	callTestInstall(t)
+	b := &callServiceOnly{extBackend: newExtBackend(), CallService: newCallTestBackend()}
+	btnFor := func(u *ui, id string) *gtk.Button {
+		for _, e := range u.chatView.header {
+			if e.id == id {
+				btn, _ := e.widget.(*gtk.Button)
+				return btn
+			}
+		}
+		return nil
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen(callTestAlice),
+		uiStep{"voice shown, video hidden", func(u *ui) bool {
+			voice, video := btnFor(u, headerCall), btnFor(u, headerVideoCall)
+			if voice == nil || !voice.Visible() {
+				failf("voice call action missing on voice-only backend")
+			}
+			if video == nil || video.Visible() {
+				failf("video call action shown without CallVideoService")
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestCallOverlayHiddenSameIDClearsVideo(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	s := callTestInstall(t)
+	b := newCallTestBackend()
+	frame := make([]byte, 4*4*4)
+	var o *callOverlay
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"ring", func(u *ui) bool {
+			o = callTestOverlay(u)
+			b.setFrame(model.VideoFrame{Data: frame, Width: 4, Height: 4})
+			ring := callTestRinging("same", callTestAlice)
+			ring.Video, ring.VideoActive = true, true
+			b.emit(ring)
+			return true
+		}},
+		uiStep{"active video", func(u *ui) bool {
+			b.emit(model.Call{ID: "same", PeerJID: callTestAlice, ChatJID: callTestAlice,
+				Direction: model.CallIncoming, State: model.CallStateActive, Video: true, VideoActive: true})
+			return true
+		}},
+		uiStep{"frame shown", func(u *ui) bool {
+			return o.frameSeq == 1 && o.videoPic.Visible() && o.mute.Visible() && o.videoBadge.Visible()
+		}},
+		uiStep{"hide same ID", func(u *ui) bool {
+			b.emit(model.Call{ID: "same", PeerJID: callTestAlice, ChatJID: callTestAlice,
+				Direction: model.CallIncoming, State: model.CallStateIdle})
+			return true
+		}},
+		uiStep{"cleared while hidden", func(u *ui) bool {
+			if o.root.Visible() || o.call.State != model.CallStateIdle {
+				return false
+			}
+			if o.frame != nil || o.frameSeq != 0 || o.videoPic.Paintable() != nil {
+				failf("retained video frame after hide: frame %v seq %d", o.frame, o.frameSeq)
+			}
+			if o.videoBox.Visible() || o.videoPic.Visible() || o.videoHint.Visible() ||
+				o.videoBadge.Visible() || o.mute.Visible() {
+				failf("stale video UI after hide: box %v pic %v hint %v badge %v mute %v",
+					o.videoBox.Visible(), o.videoPic.Visible(), o.videoHint.Visible(),
+					o.videoBadge.Visible(), o.mute.Visible())
+			}
+			if s.tickers != 0 {
+				failf("timers left running: %d", s.tickers)
+			}
+			return true
+		}},
+	)...)
 }
