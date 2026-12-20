@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"weak"
 
 	"github.com/diamondburned/gotk4/pkg/cairo"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
@@ -24,7 +25,8 @@ type Avatar struct {
 	box      *gtk.Box
 	initials *gtk.DrawingArea
 	image    *gtk.Image
-	size     int
+	base     int // unscaled side from the constructor
+	size     int // shown side, follows the UI scale
 	id, name string
 	gen      int // bumps on Update so stale async loads are discarded
 	px       int // device pixels of the last load (0: none)
@@ -41,24 +43,48 @@ func NewAvatar(c *Context, id, name string, size int) *Avatar {
 	if size <= 0 {
 		size = 40
 	}
-	a := &Avatar{c: c, size: size}
+	a := &Avatar{c: c, base: size, size: scaleSize(size, uiScalePercent)}
 	a.box = gtk.NewBox(gtk.OrientationHorizontal, 0)
 	a.box.AddCSSClass("avatar")
-	a.box.SetSizeRequest(size, size)
+	a.box.SetSizeRequest(a.size, a.size)
 	a.box.SetHAlign(gtk.AlignCenter)
 	a.box.SetVAlign(gtk.AlignCenter)
 	a.box.SetOverflow(gtk.OverflowHidden)
 
 	a.initials = gtk.NewDrawingArea()
-	a.initials.SetContentWidth(size)
-	a.initials.SetContentHeight(size)
+	a.initials.SetContentWidth(a.size)
+	a.initials.SetContentHeight(a.size)
 	a.initials.SetDrawFunc(a.draw)
 	a.box.Append(a.initials)
 
 	a.Root = a.box
+	wp := weak.Make(a)
+	followUIScale(a.box, func(percent int) {
+		if a := wp.Value(); a != nil {
+			a.applyScale(percent)
+		}
+	})
 	onScaleFactor(a.box, a.scaleChanged)
 	a.Update(id, name)
 	return a
+}
+
+// applyScale resizes the avatar for percent and reloads its picture at the
+// new device-pixel size.
+func (a *Avatar) applyScale(percent int) {
+	size := scaleSize(a.base, percent)
+	if size == a.size {
+		return
+	}
+	a.size = size
+	a.box.SetSizeRequest(size, size)
+	a.initials.SetContentWidth(size)
+	a.initials.SetContentHeight(size)
+	a.initials.QueueDraw()
+	if a.image != nil {
+		a.image.SetPixelSize(size)
+	}
+	a.scaleChanged()
 }
 
 // scaleChanged reloads the picture at the new device-pixel size.

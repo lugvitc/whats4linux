@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"log"
+	"weak"
 
 	"github.com/diamondburned/gotk4/pkg/cairo"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -27,20 +28,6 @@ var (
 	iconMenu = iconDef{24, "M12 7a2 2 0 1 0-.001-4.001A2 2 0 0 0 12 7zm0 2a2 2 0 1 0-.001 3.999A2 2 0 0 0 12 9zm0 6a2 2 0 1 0-.001 3.999A2 2 0 0 0 12 15z"}
 )
 
-// scaledIcons maps every live drawn icon to its unscaled size, so a UI scale
-// change can resize it in place. The destroy handler drops entries of
-// widgets that are gone. Main thread only.
-var scaledIcons = map[*gtk.DrawingArea]int{}
-
-// resizeIcons applies percent to every live drawn icon.
-func resizeIcons(percent int) {
-	for da, base := range scaledIcons {
-		size := scaleSize(base, percent)
-		da.SetContentWidth(size)
-		da.SetContentHeight(size)
-	}
-}
-
 // newIcon returns a size×size widget painting def in its CSS color, so
 // theme switches restyle it. The size follows the UI scale. An unparsable
 // path draws nothing (logged).
@@ -50,10 +37,14 @@ func newIcon(def iconDef, size int, class string) *gtk.DrawingArea {
 		log.Printf("icon %s: %v", class, err)
 	}
 	da := gtk.NewDrawingArea()
-	da.SetContentWidth(scaleSize(size, uiScalePercent))
-	da.SetContentHeight(scaleSize(size, uiScalePercent))
-	scaledIcons[da] = size
-	da.ConnectDestroy(func() { delete(scaledIcons, da) })
+	wp := weak.Make(da)
+	followUIScale(da, func(percent int) {
+		if da := wp.Value(); da != nil {
+			s := scaleSize(size, percent)
+			da.SetContentWidth(s)
+			da.SetContentHeight(s)
+		}
+	})
 	da.SetHAlign(gtk.AlignCenter)
 	da.SetVAlign(gtk.AlignCenter)
 	da.SetCanTarget(false)
