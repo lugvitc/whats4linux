@@ -301,6 +301,24 @@ const fontScaleIdle = "/* font-scale: 100% */\n"
 // below every other user layer, so custom CSS (T7) always wins over it.
 const fontScaleRank = -100
 
+// uiScalePercent is the effective UI scale of the installed layer (the Font
+// size setting × the platform scale GDK did not apply). Main thread only;
+// Go-drawn widgets (icons, sidebar) read it so they follow the CSS layer.
+var uiScalePercent = 100
+
+// scaleSize returns n scaled by percent (rounded), at least 1 for a positive
+// n. Pure.
+func scaleSize(n, percent int) int {
+	if n <= 0 || percent <= 0 || percent == 100 {
+		return n
+	}
+	v := (n*percent + 50) / 100
+	if v < 1 {
+		v = 1
+	}
+	return v
+}
+
 // combineUIScale multiplies the app's font scale by the platform scale GDK
 // did not apply, rounded to the nearest percent. Pure.
 func combineUIScale(percent, system int) int {
@@ -315,6 +333,11 @@ func combineUIScale(percent, system int) int {
 // user layer. Main thread.
 func applyFontScale(h *Host, percent int) {
 	percent = combineUIScale(percent, systemUIScalePercent(h))
+	uiScalePercent = percent
+	resizeIcons(percent)
+	if h != nil && h.u != nil && h.u.chatRelayout != nil {
+		h.u.chatRelayout()
+	}
 	css := fontScaleSheet(percent)
 	if css == "" {
 		css = fontScaleIdle
