@@ -6,18 +6,17 @@ import (
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
-
-	"github.com/lugvitc/whats4linux/internal/fake"
 )
 
 // Screenshot actions of the chat info panel (--show). They target the
-// "--fake m5" fixtures (the IDs are fake.M5GroupID, M5ContactID and
-// M5BlockedID; a test keeps them in step) unless --select opened a chat
-// of the right kind.
+// "--fake m5" fixtures (the IDs are fake.M5GroupID, M5ContactID,
+// M5BlockedID and the first of M5ChannelIDs; a test keeps them in step)
+// unless --select opened a chat of the right kind.
 const (
 	shotGroupID   = "120363025550050001@g.us"
 	shotContactID = "919800050100@s.whatsapp.net"
 	shotBlockedID = "919800050200@s.whatsapp.net"
+	shotChannelID = "120363400000000001@newsletter"
 )
 
 // shotWait bounds how long an action waits for its state.
@@ -31,7 +30,7 @@ func registerChatInfoShots() {
 		shotInfo(h, shotGroupID, infoGroup, nil, done)
 	})
 	registerScreenshotAction("m5-info-channel", func(h *Host, done func(error)) {
-		shotInfo(h, fake.M5ChannelIDs[0], infoChannel, nil, done)
+		shotInfo(h, shotChannelID, infoChannel, nil, done)
 	})
 	registerScreenshotAction("m5-info-members", func(h *Host, done func(error)) {
 		shotInfo(h, shotGroupID, infoGroup, func(p *chatInfoPanel) error {

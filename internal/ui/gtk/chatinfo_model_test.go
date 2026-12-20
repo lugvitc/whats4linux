@@ -210,7 +210,8 @@ func TestInfoStateApply(t *testing.T) {
 }
 
 func TestShotFixtureIDs(t *testing.T) {
-	if shotGroupID != fake.M5GroupID || shotContactID != fake.M5ContactID || shotBlockedID != fake.M5BlockedID {
+	if shotGroupID != fake.M5GroupID || shotContactID != fake.M5ContactID || shotBlockedID != fake.M5BlockedID ||
+		shotChannelID != fake.M5ChannelIDs[0] {
 		t.Fatal("screenshot fixture IDs differ from the fake m5 scenario")
 	}
 }
