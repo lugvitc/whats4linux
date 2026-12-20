@@ -153,7 +153,7 @@ jobs:
       - name: Smoke test the installer
         shell: pwsh
         run: |
-          $setup = 'build\bin\Whats4Linux-Setup-x64.exe'
+          $setup = (Resolve-Path build/bin/Whats4Linux-Setup-x64.exe).Path
           $prog = Join-Path $env:LOCALAPPDATA 'Programs\Whats4Linux'
           $data = Join-Path $env:APPDATA 'whats4linux'
           $cache = Join-Path $env:LOCALAPPDATA 'whats4linux'
