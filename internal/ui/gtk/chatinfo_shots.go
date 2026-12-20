@@ -91,8 +91,11 @@ func shotUntil(ready func() bool) error {
 }
 
 // shotInfo opens chatID (or the open chat of the right kind), its info
-// panel, waits for the first load, runs then (polled while it returns
-// errShotPending) and reports done.
+// panel, waits for the chat's first page, the panel's first load and the
+// end of the panel's slide-in (a panel with nothing to load, a channel's,
+// is otherwise captured while the chat beside it is still being laid out
+// at its old width), runs then (polled while it returns errShotPending)
+// and reports done.
 func shotInfo(h *Host, chatID string, kind infoKind, then func(p *chatInfoPanel) error, done func(error)) {
 	if chat, ok := h.OpenChat(); ok {
 		if k, ok := infoKindOf(chat); ok && k == kind {
@@ -120,7 +123,7 @@ func shotInfo(h *Host, chatID string, kind infoKind, then func(p *chatInfoPanel)
 				return false
 			}
 		}
-		if !p.loaded || p.loading {
+		if !p.loaded || p.loading || !shotSettled(h) {
 			return true
 		}
 		if !thenDone {
@@ -136,4 +139,16 @@ func shotInfo(h *Host, chatID string, kind infoKind, then func(p *chatInfoPanel)
 		done(nil)
 		return false
 	})
+}
+
+// shotSettled reports whether the open chat has its first page and the
+// side panel has finished sliding in (true for what h does not have).
+func shotSettled(h *Host) bool {
+	if h.chat != nil && h.chat.ctl.isOpen && !h.chat.Loaded() {
+		return false
+	}
+	if h.u == nil || h.u.panel == nil || h.u.panel.cur == nil {
+		return true
+	}
+	return h.u.panel.revealer.ChildRevealed()
 }
