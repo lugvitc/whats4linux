@@ -36,6 +36,9 @@ const (
 	historyStale = 60 * time.Second
 	// highlightTime is how long JumpToMessage highlights the row.
 	highlightTime = 1500 * time.Millisecond
+	// leaveIdle: after the user scrolled up, the view does not follow the
+	// bottom until it has been still for this long (see leaving).
+	leaveIdle = 250 * time.Millisecond
 )
 
 // ChatView shows the open conversation: header, message history and
@@ -113,6 +116,7 @@ type ChatView struct {
 	// and an overshoot do not move the view: they release it too.
 	timelineKeys *gtk.EventControllerKey
 	timelineDrag *gtk.GestureDrag
+	userScroll   userScroll // the user's own scrolling (chatview_userscroll.go)
 
 	detached bool // the timeline is a window not reaching the newest message
 
@@ -395,8 +399,10 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	// the view cannot move (a revealed window that fits on screen).
 	v.scrollCtl = gtk.NewEventControllerScroll(gtk.EventControllerScrollVertical)
 	v.scrollCtl.SetPropagationPhase(gtk.PhaseCapture)
-	v.scrollCtl.ConnectScroll(func(_, _ float64) bool {
-		v.userScrolled()
+	v.scrollCtl.ConnectScrollBegin(v.fingersDown)
+	v.scrollCtl.ConnectScrollEnd(v.fingersUp)
+	v.scrollCtl.ConnectScroll(func(_, dy float64) bool {
+		v.userScrollBy(dy)
 		return false // the scrolled window still scrolls
 	})
 	v.scroll.AddController(v.scrollCtl)
@@ -410,8 +416,12 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	// their own gestures.
 	v.timelineDrag = gtk.NewGestureDrag()
 	v.timelineDrag.SetPropagationPhase(gtk.PhaseCapture)
+	v.timelineDrag.ConnectDragBegin(func(_, _ float64) { v.userScroll.dragging = true })
+	v.timelineDrag.ConnectDragEnd(func(_, _ float64) { v.userScroll.dragging = false })
+	v.timelineDrag.ConnectCancel(func(*gdk.EventSequence) { v.userScroll.dragging = false })
 	v.timelineDrag.ConnectDragUpdate(func(_, dy float64) {
 		if math.Abs(dy) >= dragReleasePx {
+			v.stopCarry()
 			v.userScrolled()
 		}
 	})
@@ -481,7 +491,7 @@ func (v *ChatView) updateLatest() {
 	}
 	// Float over history without changing the reader's viewport. At the
 	// live edge, reserve the bubble's height so the last message slides up.
-	reserve := v.stick || v.followAt(g)
+	reserve := v.follows(g)
 	if v.typingBubble.RevealChild() && reserve != v.list.HasCSSClass("with-typing") {
 		v.setTypingSpace(reserve)
 	}
@@ -632,6 +642,7 @@ func (v *ChatView) Close() {
 	v.ctl.close()
 	v.stopPin()
 	v.stopReveal()
+	v.resetUserScroll()
 	v.settled = false
 	v.SetHistoryProgress(0)
 	v.clearHighlight()
@@ -693,8 +704,8 @@ func (v *ChatView) Loaded() bool { return v.ctl.loaded && v.settled }
 // --- chatSurface ---
 
 func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
-	atEnd := !v.detached && (v.stick || v.atBottom())
-	follow := upd == updSent || upd == updReset || (upd == updNew && v.atBottom())
+	atEnd := !v.detached && v.follows(v.geom())
+	follow := upd == updSent || upd == updReset || (upd == updNew && !v.isLeaving() && v.atBottom())
 
 	d := diffTimeline(v.rows, rows)
 	if upd == updReset {
@@ -709,6 +720,9 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 	for _, r := range rows {
 		v.byKey[r.Key] = r
 	}
+	if upd == updOlder && len(d.added) > 0 {
+		v.holdPlace()
+	}
 	if d.removed > 0 || len(d.added) > 0 {
 		v.keys.Splice(uint(d.pos), uint(d.removed), d.added)
 	}
@@ -721,10 +735,12 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 	switch upd {
 	case updReset:
 		v.stopReveal()
+		v.resetUserScroll()
 		v.settled = false
 		v.pagingHeld = false
 	case updWindow:
 		v.stopReveal()
+		v.resetUserScroll()
 		// reveal (which follows) settles the view at the target; a pin
 		// still running from the previous timeline must not pull it down.
 		v.stopPin()
@@ -873,7 +889,7 @@ func (v *ChatView) updateTypingBubble() {
 	v.setTypingAvatars(ids)
 	v.typingBubble.SetVisible(true)
 	v.typingBubble.SetRevealChild(true)
-	v.setTypingSpace(v.stick || v.atBottom())
+	v.setTypingSpace(v.follows(v.geom()))
 }
 
 func (v *ChatView) setTypingAvatars(ids []string) {
@@ -1036,6 +1052,7 @@ func (v *ChatView) stopReveal() {
 // the edge glow can pull the adjustment back to the old end on every frame.
 // Restore kinetic scrolling immediately for the next gesture.
 func (v *ChatView) stopMomentum() {
+	v.stopCarry()
 	if v.scroll.KineticScrolling() {
 		v.scroll.SetKineticScrolling(false)
 		v.scroll.SetKineticScrolling(true)
@@ -1192,8 +1209,13 @@ func (g viewGeom) atBottom() bool {
 // reports whether it scrolled: the value-changed it caused has run
 // scrolled already.
 func (v *ChatView) keepBottom() bool {
+	leaving := v.isLeaving() // before seen moves on: a lapse reads the view at rest
 	prev, g := v.seen, v.geom()
 	v.seen = g
+	if leaving {
+		v.stillLeaving(prev, g)
+		return false
+	}
 	switch {
 	case g.upper == prev.upper && g.page == prev.page:
 		v.stick = !v.detached && v.followAt(g) // a detached window has no bottom to follow
@@ -1279,6 +1301,7 @@ func (v *ChatView) stopPin() {
 
 func (v *ChatView) scrollEnd() {
 	v.stick = true
+	v.userScroll.leaving = false
 	if n := v.keys.NItems(); n > 0 {
 		v.list.ScrollTo(n-1, gtk.ListScrollNone, nil)
 	}
@@ -1289,6 +1312,7 @@ func (v *ChatView) scrollEnd() {
 
 // scrolled runs when the viewport moves or the content size changes.
 func (v *ChatView) scrolled() {
+	v.noteMotion()
 	if v.keepBottom() {
 		return // the nested scrolled (value-changed) did the rest
 	}
@@ -1309,9 +1333,10 @@ const dragReleasePx = 8
 // the key is never consumed (the list and the scrolled window scroll).
 func (v *ChatView) timelineKey(keyval uint) bool {
 	switch keyval {
-	case gdk.KEY_Page_Up, gdk.KEY_Page_Down, gdk.KEY_Home, gdk.KEY_End, gdk.KEY_Up, gdk.KEY_Down,
-		gdk.KEY_KP_Page_Up, gdk.KEY_KP_Page_Down, gdk.KEY_KP_Home, gdk.KEY_KP_End, gdk.KEY_KP_Up, gdk.KEY_KP_Down:
-		v.userScrolled()
+	case gdk.KEY_Page_Up, gdk.KEY_Home, gdk.KEY_Up, gdk.KEY_KP_Page_Up, gdk.KEY_KP_Home, gdk.KEY_KP_Up:
+		v.userScrollBy(-1)
+	case gdk.KEY_Page_Down, gdk.KEY_End, gdk.KEY_Down, gdk.KEY_KP_Page_Down, gdk.KEY_KP_End, gdk.KEY_KP_Down:
+		v.userScrollBy(1)
 	}
 	return false
 }
@@ -1345,10 +1370,10 @@ func (v *ChatView) maybeLoadNewer() {
 
 // maybeLoadOlder pages in history when the viewport nears the top.
 func (v *ChatView) maybeLoadOlder() {
-	if !v.settled || v.pinning > 0 || v.revealTick != 0 || v.pagingHeld {
+	if !v.settled || v.pinning > 0 || v.revealTick != 0 || v.pagingHeld || v.olderSettling() {
 		return
 	}
-	if v.adj.Value() < loadOlderPx {
-		v.ctl.loadOlder()
+	if v.adj.Value() < loadOlderPx && v.ctl.loadOlder() {
+		v.flingStarted()
 	}
 }
