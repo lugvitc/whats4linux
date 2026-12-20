@@ -132,6 +132,12 @@ jobs:
       - name: Archive the portable runtime
         working-directory: build/bin/Whats4Linux
         run: 7z a -tzip ../Whats4Linux-Windows-x64.zip .
+      # Upload the portable ZIP first: an installer failure must not withhold it.
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: build/bin/Whats4Linux-Windows-x64.zip
+          if-no-files-found: error
       - name: Build the Windows installer
         shell: pwsh
         run: |
@@ -173,11 +179,6 @@ jobs:
           if (-not (Test-Path (Join-Path $data 'sentinel.txt'))) { throw 'silent uninstall deleted account data' }
           if (-not (Test-Path (Join-Path $cache 'sentinel.txt'))) { throw 'silent uninstall deleted the cache' }
           Write-Host 'Installer smoke test passed'
-      - uses: actions/upload-artifact@v7
-        with:
-          archive: false
-          path: build/bin/Whats4Linux-Windows-x64.zip
-          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           archive: false
