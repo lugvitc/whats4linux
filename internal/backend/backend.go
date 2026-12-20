@@ -110,7 +110,7 @@ type Backend struct {
 	avatarFetching map[string]bool      // queued or being fetched
 	avatarRetry    map[string]bool      // failed while offline: retried after Connected
 	avatarNone     map[string]bool      // checked: no avatar (until a picture change)
-	avatarFailed   map[string]time.Time // last failure while online (backoff)
+	avatarFailed   map[string]time.Time // last failure while online, or a channel found without a picture (backoff)
 	now            func() time.Time     // clock (tests override)
 	avatarQueue    chan string
 	avatarOnce     sync.Once

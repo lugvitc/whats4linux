@@ -47,9 +47,11 @@ type LinkPreview struct {
 // queued for a background fetch (4 workers, deduplicated) and announced
 // with EventPictureUpdate. JIDs found to have no avatar are not asked
 // again this session (until their picture changes); channels are the
-// exception; their picture may appear later, so they are asked again.
-// Fetches that failed for lack of a connection are retried after the next
-// Connected, other failures not before 10 minutes have passed.
+// exception: nothing announces a channel's new picture, so one without a
+// picture is asked again, but not before 10 minutes have passed (rows ask
+// on every bind). Fetches that failed for lack of a connection are retried
+// after the next Connected, other failures not before 10 minutes have
+// passed.
 // Performs disk I/O (a cache lookup; never network); never call it on the
 // GTK main thread.
 func (b *Backend) AvatarPath(ctx context.Context, jid string) (string, error) {
@@ -151,10 +153,13 @@ func (b *Backend) fetchAvatarNow(jid string) {
 		b.avatarRetry[jid] = true
 	case err != nil:
 		b.avatarFailed[jid] = b.now()
-	case path == "" && !isChannelChat(jid):
+	case path == "" && isChannelChat(jid):
 		// A channel without a picture is not written off for the session:
-		// its metadata may gain one later (channels have no profile
-		// picture query to notify a change).
+		// its metadata may gain one later and nothing announces that. It
+		// is asked again after avatarBackoff, not on the next bind: every
+		// ask is a metadata query to the server.
+		b.avatarFailed[jid] = b.now()
+	case path == "":
 		b.avatarNone[jid] = true
 	}
 	b.avatarMu.Unlock()
@@ -176,13 +181,14 @@ func (b *Backend) offline(err error) bool {
 	return c == nil || !c.IsConnected()
 }
 
-// avatarBackoff is how long a JID whose fetch failed while online is not
-// fetched again (offline failures are retried after Connected instead).
+// avatarBackoff is how long a JID whose fetch failed while online, or a
+// channel found without a picture, is not fetched again (offline failures
+// are retried after Connected instead).
 const avatarBackoff = 10 * time.Minute
 
 // avatarSkip reports whether jid must not be fetched now: it has no avatar
-// this session, or failed while online less than avatarBackoff ago. The
-// caller holds avatarMu.
+// this session, or failed while online (a channel: had no picture) less
+// than avatarBackoff ago. The caller holds avatarMu.
 func (b *Backend) avatarSkip(jid string) bool {
 	if b.avatarNone[jid] {
 		return true

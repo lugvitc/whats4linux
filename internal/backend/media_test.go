@@ -81,20 +81,29 @@ func TestRefreshAvatarChannel(t *testing.T) {
 
 // The avatar worker announces a channel picture, and a channel without one
 // is not written off for the session: a picture appearing later is fetched.
+// Until avatarBackoff has passed it is not asked again, however often its
+// rows are bound: every ask is a metadata query.
 func TestChannelAvatarWorkerRetries(t *testing.T) {
 	b, fk := newPairedFake(t)
 	ctx := context.Background()
 	srv := avatarServer(t, testPNG(t, 2, 2))
 	fk.picture = noProfilePicture(t)
 	const id = "120363000000000002@newsletter"
+	now := t0
+	b.now = func() time.Time { return now }
 
 	fk.newsletter = func(_ context.Context, j types.JID) (*types.NewsletterMetadata, error) {
 		return &types.NewsletterMetadata{ID: j}, nil
 	}
-	if _, err := b.AvatarPath(ctx, id); err != nil {
-		t.Fatal(err)
+	for range 5 { // five binds of the channel's row
+		if p, err := b.AvatarPath(ctx, id); err != nil || p != "" {
+			t.Fatalf("no picture: %q %v", p, err)
+		}
+		waitTasks(b)
 	}
-	waitTasks(b)
+	if n := fk.count("GetNewsletterInfo"); n != 1 {
+		t.Fatalf("%d metadata queries for five binds of a channel without a picture, want 1", n)
+	}
 	b.avatarMu.Lock()
 	none := b.avatarNone[id]
 	b.avatarMu.Unlock()
@@ -106,10 +115,23 @@ func TestChannelAvatarWorkerRetries(t *testing.T) {
 		return &types.NewsletterMetadata{ID: j, ThreadMeta: types.NewsletterThreadMetadata{
 			Picture: &types.ProfilePictureInfo{URL: srv.URL}}}, nil
 	}
+	// Just before the backoff ends: still not asked.
+	now = now.Add(avatarBackoff - time.Second)
 	if _, err := b.AvatarPath(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	waitTasks(b)
+	if n := fk.count("GetNewsletterInfo"); n != 1 {
+		t.Fatalf("asked again within the backoff: %d queries", n)
+	}
+	now = now.Add(2 * time.Second)
+	if _, err := b.AvatarPath(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	waitTasks(b)
+	if n := fk.count("GetNewsletterInfo"); n != 2 {
+		t.Fatalf("not asked again after the backoff: %d queries", n)
+	}
 	if p, err := b.AvatarPath(ctx, id); err != nil || p == "" {
 		t.Fatalf("late picture %q %v", p, err)
 	}
