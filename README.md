@@ -78,9 +78,18 @@ Chat info and groups (milestone 5):
 - Open a WhatsApp invite in a chat or choose **Join via link** under
   **New chat** or **Communities** to paste a link or code. Preview the
   group before confirming. Chats open only after membership is confirmed.
-- Channels tab and Status tab with a story viewer (text, images, video, keyboard);
-  viewed statuses stay grey across restarts and their "seen" receipts
-  follow the read-receipt setting
+ - Channels tab and Status tab with a story viewer (text, images, video, keyboard);
+   viewed statuses stay grey across restarts and their "seen" receipts
+   follow the read-receipt setting
+
+Calls (1:1 only; group calls are not supported yet):
+
+- Voice calls with mute and audio device selection, plus video calls with
+  inbound video playback (receive-only: there is no local camera capture or
+  outbound video encoding yet). Inbound call video needs `ffmpeg` on `PATH`
+  to decode H.264; without it the video pane stays on "Starting video…".
+  An inbound audio→video upgrade is accepted automatically so the remote
+  camera can be shown.
 
 Media, settings and the other features of the previous web-based UI follow
 in later milestones.
@@ -193,8 +202,10 @@ For a native build, install the following prerequisites.
   `libjpeg-dev`, Fedora `libjpeg-turbo-devel`, Arch `libjpeg-turbo`): photos
   are decoded at display size with libjpeg's DCT scaling (GTK already links
   the library at run time);
-- Optional FFmpeg with the `fd` protocol on `PATH` for outgoing video thumbnails
-  and very large non-JPEG image previews. Sending works without FFmpeg.
+- FFmpeg on `PATH`: required for inbound call video playback (H.264 decoding)
+  and optional for outgoing video thumbnails and very large non-JPEG image
+  previews (those need the `fd` protocol). Voice calls and sending without
+  call video work without FFmpeg.
 - the GTK 3 and Ayatana AppIndicator development files for the tray helper
   (`whats4linux_tray`): Debian/Ubuntu `libgtk-3-dev libayatana-appindicator3-dev`,
   Fedora `gtk3-devel libayatana-appindicator-gtk3-devel`, Arch `gtk3
