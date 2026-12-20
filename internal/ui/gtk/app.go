@@ -654,6 +654,7 @@ func (u *ui) build() {
 // The returned func re-applies the split outside a resize (UI scale changes).
 func sizeChatList(paned *gtk.Paned, initialWidth int) func() {
 	paned.SetPosition(clampSidebarWidth(initialWidth))
+	applied := -1 // the last position this code set; -1: no pass yet
 	var width, manual int
 	pending := false
 	paned.NotifyProperty("position", func() {
@@ -664,6 +665,13 @@ func sizeChatList(paned *gtk.Paned, initialWidth int) func() {
 	})
 	apply := func() {
 		width = paned.Width()
+		// A drag can land between scheduling this pass and running it: the
+		// user's position wins over the split we were about to restore. The
+		// first pass only records, since allocation may have clamped the
+		// position instead.
+		if pos := paned.Position(); applied >= 0 && pos != applied {
+			manual = pos
+		}
 		target := manual
 		if target == 0 {
 			target = clampSidebarWidth(width)
@@ -672,6 +680,7 @@ func sizeChatList(paned *gtk.Paned, initialWidth int) func() {
 			target = min(target, limit)
 		}
 		paned.SetPosition(target)
+		applied = target
 	}
 	// GtkPaned's maximum position changes during allocation. Apply the new
 	// split on the following frame, outside GTK's layout pass.
