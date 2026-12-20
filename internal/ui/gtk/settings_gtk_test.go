@@ -658,6 +658,69 @@ func TestSettingsExternalChange(t *testing.T) {
 	)...)
 }
 
+// TestUIScaleNotReappliedOnMap: where the toolkit applies the display scale
+// itself (Linux, macOS) the platform adds nothing to the Font size setting,
+// so showing the window again (back from the tray, a workspace switch)
+// leaves the installed layer alone. Reinstalling it restyles the whole
+// window, takes every user layer above it (theme, custom CSS) out and back
+// in, and re-applies the chat-list split, all for the same scale.
+func TestUIScaleNotReappliedOnMap(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	var layer *gtk.CSSProvider
+	// splitSettled: the chat list has the width its window asks for.
+	splitSettled := func(u *ui) bool {
+		list := gtk.BaseWidget(u.sidebar.Root)
+		paned, ok := list.Parent().(*gtk.Paned)
+		if !ok {
+			failf("the chat list is in a %T", list.Parent())
+			return false
+		}
+		limit, _ := paned.ObjectProperty("max-position").(int)
+		return paned.Width() > 0 && list.Width() == min(clampSidebarWidth(paned.Width()), limit)
+	}
+	reshow := func(percent int) []uiStep {
+		name := func(s string) string { return fmt.Sprintf("%s at %d%%", s, percent) }
+		return []uiStep{
+			{name("split settled"), splitSettled},
+			{name("hide"), func(u *ui) bool {
+				layer = u.css.layers[fontScaleLayer]
+				if layer == nil || uiScalePercent != percent || (layer.String() == "") != (percent == 100) {
+					failf("%d%%: layer %v, UI scale %d", percent, layer != nil, uiScalePercent)
+				}
+				u.window.SetVisible(false)
+				return true
+			}},
+			{name("hidden"), func(u *ui) bool { return !u.window.Mapped() }},
+			{name("show"), func(u *ui) bool {
+				u.window.SetVisible(true)
+				return true
+			}},
+			{name("shown"), func(u *ui) bool { return u.window.Mapped() }},
+			{name("layer kept"), func(u *ui) bool {
+				if u.css.layers[fontScaleLayer] != layer || uiScalePercent != percent {
+					failf("%d%%: the layer was installed again when the window was mapped (UI scale %d)", percent, uiScalePercent)
+				}
+				return true
+			}},
+			{name("split still right"), splitSettled},
+		}
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		reshow(100),
+		uiStep{"130%", func(u *ui) bool {
+			settingsPrefsOf(u.c.host()).Update(func(s model.Settings) model.Settings {
+				s.FontScale = 130
+				return s
+			}, nil)
+			return true
+		}},
+		uiStep{"130% applied", func(u *ui) bool { return uiScalePercent == 130 }},
+		reshow(130),
+	)...)
+}
+
 func TestZoomShortcuts(t *testing.T) {
 	setTestIsolate(t)
 	b := newSetTestBackend()

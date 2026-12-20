@@ -131,11 +131,20 @@ func settingsStartup(h *Host) {
 	p := settingsPrefsOf(h)
 	last := h.Prefs().FontScale
 	applyFontScale(h, last)
-	// The monitor's real DPI is only known once the window exists: reapply
-	// when it is mapped and when the scale factor changes (another monitor).
+	// The monitor's real DPI is only known once the window exists: look
+	// again when it is mapped and when the scale factor changes (another
+	// monitor), and reapply if the platform scale makes the UI scale another
+	// one. Where the toolkit applies the display scale itself (Linux, macOS)
+	// it never does: the installed layer, the chat-list split and the
+	// Go-sized widgets are then left alone.
 	if w := h.Window(); w != nil {
-		w.ConnectMap(func() { applyFontScale(h, h.Prefs().FontScale) })
-		onScaleFactor(w, func() { applyFontScale(h, h.Prefs().FontScale) })
+		follow := func() {
+			if combineUIScale(last, systemUIScalePercent(h)) != uiScalePercent {
+				applyFontScale(h, last)
+			}
+		}
+		w.ConnectMap(follow)
+		onScaleFactor(w, follow)
 	}
 	h.OnPrefsChanged(func(s model.Settings) {
 		if s.FontScale != last {
