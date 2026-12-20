@@ -55,6 +55,10 @@ makensis packaging/windows/installer.nsi
 ## What the installer does
 
 - Per-user install in `%LOCALAPPDATA%\Programs\Whats4Linux`; no UAC prompt.
+- Another folder is accepted only when it is new, empty or holds an earlier
+  Whats4Linux installation (`bin\Whats4Linux.exe`). An upgrade replaces
+  `bin`, `lib`, `libexec` and `share` there and the uninstaller removes the
+  whole folder, so it must not hold anything else.
 - Start Menu shortcut (and an optional desktop shortcut) pointing at
   `bin\Whats4Linux.exe`.
 - Add/Remove Programs entry under `HKCU`.

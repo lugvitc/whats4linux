@@ -87,6 +87,8 @@ ShowUninstDetails show
 !endif
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_NOAUTOCLOSE
+# Say which folders .onVerifyInstDir accepts, or a greyed-out Next is a riddle.
+!define MUI_DIRECTORYPAGE_TEXT_TOP "Setup will install $(^NameDA) in the following folder. Choose a new or empty folder, or the folder of an earlier ${PRODUCT_NAME} installation: uninstalling removes the whole folder. $_CLICK"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "..\..\LICENSE"
@@ -105,6 +107,14 @@ ShowUninstDetails show
 # ---------------------------------------------------------------------------
 Section "!${PRODUCT_NAME} (required)" SEC_MAIN
   SetShellVarContext current
+
+  # The folder page already refuses such a folder (.onVerifyInstDir); this
+  # also covers an install that never shows that page (/S, /D=...).
+  Call CheckInstallDir
+  ${If} $R9 == 0
+    Abort "$INSTDIR holds other files. Choose a new or empty folder."
+  ${EndIf}
+
   SetOutPath "$INSTDIR"
 
   DetailPrint "Installing ${PRODUCT_NAME} ${DISPLAY_VERSION} to $INSTDIR"
@@ -168,6 +178,30 @@ Function .onInit
   # Core install is mandatory; only the desktop shortcut is optional.
   IntOp $0 ${SF_SELECTED} | ${SF_RO}
   SectionSetFlags ${SEC_MAIN} $0
+FunctionEnd
+
+# The install wipes bin/, lib/, libexec/ and share/ under $INSTDIR and the
+# uninstaller removes $INSTDIR as a whole, so the folder must be ours alone.
+# Sets $R9 to 1 when $INSTDIR is new, empty or an earlier install, else to 0.
+Function CheckInstallDir
+  StrCpy $R9 1
+  ${IfNot} ${FileExists} "$INSTDIR\bin\${APP_EXE_NAME}"
+    # DirState: 0 = empty, 1 = holds files, -1 = does not exist.
+    ${DirState} "$INSTDIR" $R9
+    ${If} $R9 == 1
+      StrCpy $R9 0
+    ${Else}
+      StrCpy $R9 1
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+# Called for every change on the folder page: Abort greys out Next.
+Function .onVerifyInstDir
+  Call CheckInstallDir
+  ${If} $R9 == 0
+    Abort
+  ${EndIf}
 FunctionEnd
 
 # ---------------------------------------------------------------------------
