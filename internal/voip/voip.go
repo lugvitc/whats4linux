@@ -609,7 +609,7 @@ func (m *Manager) onVideoState(call *meowcaller.Call, st meowcaller.VideoState) 
 		}()
 	}
 	if sink != nil {
-		sink.SetOrientation(st.Orientation)
+		sink.SetSignalingOrientation(st.Orientation)
 	}
 	m.notify()
 }

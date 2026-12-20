@@ -179,27 +179,52 @@ func (d *ffmpegDecoder) Close() error {
 // starts lazily on the first access unit, so voice calls never spawn
 // ffmpeg. It also receives the RTP display orientation.
 type videoReceiver struct {
-	mu     sync.Mutex
-	dec    videoDecoder
-	gen    uint64 // bumped when a decoder is flushed or replaced
-	failed bool
-	closed atomic.Bool
-	orient atomic.Int32
-	emit   func(VideoFrame)
-	newDec func(func([]byte)) (videoDecoder, error)
+	mu             sync.Mutex
+	dec            videoDecoder
+	gen            uint64 // bumped when a decoder is flushed or replaced
+	failed         bool
+	closed         atomic.Bool
+	orient         atomic.Int32 // clockwise quarter turns to render upright
+	rtpOrientation bool         // RTP frame metadata is authoritative
+	emit           func(VideoFrame)
+	newDec         func(func([]byte)) (videoDecoder, error)
 }
 
 func newVideoReceiver(emit func(VideoFrame)) *videoReceiver {
 	return &videoReceiver{emit: emit, newDec: newVideoDecoderFn}
 }
 
-// SetOrientation implements meowcaller.VideoOrientationSink: clockwise
-// quarter turns to rotate the decoded picture upright. A change flushes
-// the decoder so access units already queued with the previous orientation
-// cannot be rendered with the new one.
+// displayRotation converts WhatsApp's frame-info and device_orientation
+// bits to clockwise quarter turns for rendering. WhatsApp Web applies the
+// inverse of the raw bits (1 -> 270° clockwise, 3 -> 90° clockwise).
+func displayRotation(orientation int) int {
+	o := ((orientation % 4) + 4) % 4
+	return (4 - o) % 4
+}
+
+// SetOrientation implements meowcaller.VideoOrientationSink with the
+// orientation carried in RTP frame metadata. A change flushes the decoder
+// so access units already queued with the previous orientation cannot be
+// rendered with the new one.
 func (r *videoReceiver) SetOrientation(orientation int) {
-	next := int32(((orientation % 4) + 4) % 4)
+	r.setOrientation(orientation, true)
+}
+
+// SetSignalingOrientation applies the peer's device_orientation as a
+// fallback only when RTP frame metadata has not supplied an orientation.
+func (r *videoReceiver) SetSignalingOrientation(orientation int) {
+	r.setOrientation(orientation, false)
+}
+
+func (r *videoReceiver) setOrientation(orientation int, fromRTP bool) {
+	next := int32(displayRotation(orientation))
 	r.mu.Lock()
+	if fromRTP {
+		r.rtpOrientation = true
+	} else if r.rtpOrientation {
+		r.mu.Unlock()
+		return
+	}
 	if r.orient.Load() == next {
 		r.mu.Unlock()
 		return

@@ -61,6 +61,91 @@ func TestRotateFrame(t *testing.T) {
 	}
 }
 
+func TestDisplayRotation(t *testing.T) {
+	for bits, want := range []int{0, 3, 2, 1} {
+		if got := displayRotation(bits); got != want {
+			t.Errorf("displayRotation(%d) = %d, want %d clockwise turns", bits, got, want)
+		}
+	}
+	if got := displayRotation(-1); got != 1 {
+		t.Errorf("displayRotation(-1) = %d, want 1", got)
+	}
+}
+
+func TestVideoReceiverRotatesInWhatsAppDirection(t *testing.T) {
+	var dec *fakeVideoDecoder
+	prev := newVideoDecoderFn
+	t.Cleanup(func() { newVideoDecoderFn = prev })
+	newVideoDecoderFn = func(onFrame func([]byte)) (videoDecoder, error) {
+		dec = &fakeVideoDecoder{onFrame: onFrame}
+		return dec, nil
+	}
+	var got VideoFrame
+	r := newVideoReceiver(func(f VideoFrame) { got = f })
+	// Frame-info bit 1 means 270° clockwise (90° counter-clockwise): the
+	// top-left source pixel lands at the bottom-left of the 240x320 frame.
+	r.SetOrientation(1)
+	if err := r.WriteVideo([]byte{0, 0, 0, 1}); err != nil {
+		t.Fatal(err)
+	}
+	raw := make([]byte, videoDecodeW*videoDecodeH*4)
+	raw[0], raw[1], raw[2], raw[3] = 10, 20, 30, 255
+	dec.onFrame(raw)
+	if got.Width != videoDecodeH || got.Height != videoDecodeW {
+		t.Fatalf("rotated size %dx%d", got.Width, got.Height)
+	}
+	off := ((videoDecodeW - 1) * videoDecodeH) * 4
+	if got.Data[off] != 10 || got.Data[off+1] != 20 || got.Data[off+2] != 30 {
+		t.Fatalf("top-left pixel rotated to %v, want bottom-left", got.Data[off:off+4])
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVideoReceiverRTPOrientationBeatsSignaling(t *testing.T) {
+	var created []*fakeVideoDecoder
+	prev := newVideoDecoderFn
+	t.Cleanup(func() { newVideoDecoderFn = prev })
+	newVideoDecoderFn = func(onFrame func([]byte)) (videoDecoder, error) {
+		d := &fakeVideoDecoder{onFrame: onFrame}
+		created = append(created, d)
+		return d, nil
+	}
+	r := newVideoReceiver(func(VideoFrame) {})
+	defer r.Close()
+	// Signaling fills in before any RTP frame metadata arrived.
+	r.SetSignalingOrientation(1)
+	if got := r.orient.Load(); got != 3 {
+		t.Fatalf("signaling orientation = %d, want 3", got)
+	}
+	if err := r.WriteVideo([]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	if len(created) != 1 {
+		t.Fatalf("decoders %d", len(created))
+	}
+	// Once RTP metadata supplies the orientation, later signaling updates
+	// cannot flip it back.
+	r.SetOrientation(0)
+	if got := r.orient.Load(); got != 0 {
+		t.Fatalf("RTP orientation = %d, want 0", got)
+	}
+	if !created[0].closed {
+		t.Fatal("RTP orientation change did not flush decoder")
+	}
+	r.SetSignalingOrientation(3)
+	if got := r.orient.Load(); got != 0 {
+		t.Fatalf("signaling overwrote RTP orientation: %d", got)
+	}
+	if err := r.WriteVideo([]byte{2}); err != nil {
+		t.Fatal(err)
+	}
+	if len(created) != 2 {
+		t.Fatalf("decoders after RTP orientation change %d", len(created))
+	}
+}
+
 type fakeVideoDecoder struct {
 	mu      sync.Mutex
 	onFrame func([]byte)
