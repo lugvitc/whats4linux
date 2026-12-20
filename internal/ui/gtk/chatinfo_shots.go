@@ -6,6 +6,8 @@ import (
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+
+	"github.com/lugvitc/whats4linux/internal/fake"
 )
 
 // Screenshot actions of the chat info panel (--show). They target the
@@ -27,6 +29,9 @@ func registerChatInfoShots() {
 	})
 	registerScreenshotAction("m5-info-group", func(h *Host, done func(error)) {
 		shotInfo(h, shotGroupID, infoGroup, nil, done)
+	})
+	registerScreenshotAction("m5-info-channel", func(h *Host, done func(error)) {
+		shotInfo(h, fake.M5ChannelIDs[0], infoChannel, nil, done)
 	})
 	registerScreenshotAction("m5-info-members", func(h *Host, done func(error)) {
 		shotInfo(h, shotGroupID, infoGroup, func(p *chatInfoPanel) error {

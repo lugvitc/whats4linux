@@ -24,8 +24,8 @@ func TestInfoKindOf(t *testing.T) {
 		{model.Chat{ID: "g@g.us", Kind: model.ChatGroup, ParentJID: "c@g.us", IsDefaultSub: true}, infoGroup, true},
 		{model.Chat{ID: "c@g.us", Kind: model.ChatGroup, IsParent: true}, 0, false},
 		{model.Chat{ID: "c@g.us", Kind: model.ChatCommunity}, 0, false},
-		{model.Chat{ID: "1@newsletter", Kind: model.ChatNewsletter}, 0, false},
-		{model.Chat{ID: "1@newsletter", Kind: model.ChatDirect}, 0, false},
+		{model.Chat{ID: "1@newsletter", Kind: model.ChatNewsletter}, infoChannel, true},
+		{model.Chat{ID: "1@newsletter", Kind: model.ChatDirect}, infoChannel, true},
 		{model.Chat{ID: "status@broadcast", Kind: model.ChatBroadcast}, 0, false},
 		{model.Chat{ID: "status@broadcast", Kind: model.ChatDirect}, 0, false},
 		{model.Chat{ID: "", Kind: model.ChatDirect}, 0, false},
@@ -41,10 +41,10 @@ func TestInfoKindOf(t *testing.T) {
 			t.Errorf("hasChatInfo(%q)", c.chat.ID)
 		}
 	}
-	if infoTitle(infoContact) != "Contact info" || infoTitle(infoGroup) != "Group info" {
+	if infoTitle(infoContact) != "Contact info" || infoTitle(infoGroup) != "Group info" || infoTitle(infoChannel) != "Channel info" {
 		t.Error("titles")
 	}
-	if reportLabel(infoContact) != "Report contact" || reportLabel(infoGroup) != "Report group" {
+	if reportLabel(infoContact) != "Report contact" || reportLabel(infoGroup) != "Report group" || reportLabel(infoChannel) != "Report channel" {
 		t.Error("report labels")
 	}
 }
