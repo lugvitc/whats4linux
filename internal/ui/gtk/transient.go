@@ -170,9 +170,12 @@ func (l *chatList) dropTransientExcept(keep string) {
 
 // SelectOrAdd opens chat like Select; a chat not in the list first gets a
 // transient entry (see transient.go) whose name is looked up in the
-// background when the caller gave none.
+// background when the caller gave none. Channels are opened in place: they
+// live only in the Channels tab and never get a chat-list entry.
 func (s *Sidebar) SelectOrAdd(chat model.Chat) {
-	s.ShowTab(tabChats)
+	if chatKindOf(chat.ID) != model.ChatNewsletter {
+		s.ShowTab(tabChats)
+	}
 	s.openInPlace(chat)
 }
 
@@ -180,6 +183,18 @@ func (s *Sidebar) SelectOrAdd(chat model.Chat) {
 func (s *Sidebar) openInPlace(chat model.Chat) {
 	if _, ok := s.list.chat(chat.ID); ok {
 		s.Select(chat.ID)
+		return
+	}
+	if chatKindOf(chat.ID) == model.ChatNewsletter {
+		// A channel is not a chat-list row: open its conversation directly.
+		// The Channels tab owns its list and unread badges.
+		if view.ShowsUnread(chat) {
+			s.markRead(chat.ID)
+		}
+		s.selectedUnread = chat.Unread
+		if s.OnSelect != nil {
+			s.OnSelect(transientChat(chat))
+		}
 		return
 	}
 	named := strings.TrimSpace(chat.Name) != ""
