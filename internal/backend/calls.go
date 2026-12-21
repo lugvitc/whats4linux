@@ -25,7 +25,34 @@ type callHistory struct {
 
 	mu           sync.Mutex // serializes per-call history transitions
 	pendingVideo map[string]bool
-	ended        map[string]bool
+	ended        map[string]uint64
+	endedSeq     uint64
+	endedOrder   []endedCall
+}
+
+const maxEndedCalls = 1024
+
+type endedCall struct {
+	id  string
+	seq uint64
+}
+
+// markEndedLocked remembers that a call ended so late SetCallVideo callbacks
+// cannot resurrect or rewrite it. The ring bounds memory in long sessions.
+func (h *callHistory) markEndedLocked(id string) {
+	if h.ended == nil {
+		h.ended = map[string]uint64{}
+	}
+	h.endedSeq++
+	h.ended[id] = h.endedSeq
+	h.endedOrder = append(h.endedOrder, endedCall{id: id, seq: h.endedSeq})
+	if len(h.endedOrder) > maxEndedCalls {
+		old := h.endedOrder[0]
+		h.endedOrder = h.endedOrder[1:]
+		if h.ended[old.id] == old.seq {
+			delete(h.ended, old.id)
+		}
+	}
 }
 
 func (h *callHistory) CallStarted(id, peer, chatJID, direction, state string, startedAt int64, video bool) {
@@ -33,6 +60,7 @@ func (h *callHistory) CallStarted(id, peer, chatJID, direction, state string, st
 	defer h.mu.Unlock()
 	if err := h.s.CallStarted(id, peer, chatJID, direction, state, time.Unix(startedAt, 0), video); err != nil {
 		h.log.Warnf("call history start %s: %v", id, err)
+		delete(h.pendingVideo, id)
 		return
 	}
 	delete(h.ended, id)
@@ -72,7 +100,7 @@ func (h *callHistory) CallStarted(id, peer, chatJID, direction, state string, st
 func (h *callHistory) SetCallVideo(id string, video bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.ended[id] {
+	if _, ended := h.ended[id]; ended {
 		return // the call already ended: keep the log and timeline consistent
 	}
 	if err := h.s.SetCallVideo(id, video); err != nil {
@@ -119,12 +147,11 @@ func (h *callHistory) CallEnded(id, state, reason string, connectedAt, endedAt i
 	defer h.mu.Unlock()
 	if err := h.s.CallEnded(id, state, reason, time.Unix(endedAt, 0)); err != nil {
 		h.log.Warnf("call history end %s: %v", id, err)
+		delete(h.pendingVideo, id)
+		h.markEndedLocked(id)
 		return
 	}
-	if h.ended == nil {
-		h.ended = map[string]bool{}
-	}
-	h.ended[id] = true
+	h.markEndedLocked(id)
 	delete(h.pendingVideo, id)
 	if v, ok := h.active.LoadAndDelete(id); ok && h.b != nil && h.b.st() == h.s {
 		m := v.(model.Message)

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	meowcaller "github.com/purpshell/meowcaller"
 
@@ -31,9 +32,10 @@ type VideoFrame struct {
 }
 
 // videoDecoder decodes Annex-B H.264 bytes streamed through Write and
-// hands raw RGBA frames (videoDecodeW x videoDecodeH) to onFrame.
+// hands raw RGBA frames (videoDecodeW x videoDecodeH) to onFrame along with
+// the orientation captured when the access unit arrived.
 type videoDecoder interface {
-	WriteVideo(accessUnit []byte) error
+	WriteVideo(accessUnit []byte, orientation int) error
 	Close() error
 }
 
@@ -42,7 +44,7 @@ var newVideoDecoderFn = newFFmpegDecoder
 
 // newFFmpegDecoder starts ffmpeg reading H.264 from stdin and writing raw
 // RGBA frames at videoDecodeW x videoDecodeH (letterboxed) on stdout.
-func newFFmpegDecoder(onFrame func([]byte)) (videoDecoder, error) {
+func newFFmpegDecoder(onFrame func([]byte, int)) (videoDecoder, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	vf := fmt.Sprintf(
 		"scale=%d:%d:flags=fast_bilinear:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2",
@@ -80,7 +82,7 @@ func newFFmpegDecoder(onFrame func([]byte)) (videoDecoder, error) {
 		cmd:       cmd,
 		cancel:    cancel,
 		stdin:     stdin,
-		frames:    make(chan []byte, 1),
+		frames:    make(chan queuedAccessUnit, 1),
 		done:      make(chan struct{}),
 		writeDone: make(chan struct{}),
 		exited:    make(chan struct{}),
@@ -97,15 +99,46 @@ func newFFmpegDecoder(onFrame func([]byte)) (videoDecoder, error) {
 	return d, nil
 }
 
+type queuedAccessUnit struct {
+	data        []byte
+	orientation int
+	idr         bool
+}
+
 type ffmpegDecoder struct {
 	cmd       *exec.Cmd
 	cancel    context.CancelFunc
 	stdin     io.WriteCloser
-	frames    chan []byte
+	frames    chan queuedAccessUnit
 	done      chan struct{}
 	writeDone chan struct{}
 	exited    chan struct{}
 	once      sync.Once
+
+	inflightMu      sync.Mutex
+	inflight        []int
+	lastOrientation int
+}
+
+// noteWritten records the orientation of an access unit handed to ffmpeg so
+// the matching decoded frame is rotated with its arrival-time orientation.
+func (d *ffmpegDecoder) noteWritten(orientation int) {
+	d.inflightMu.Lock()
+	d.inflight = append(d.inflight, orientation)
+	d.lastOrientation = orientation
+	d.inflightMu.Unlock()
+}
+
+func (d *ffmpegDecoder) nextOrientation() int {
+	d.inflightMu.Lock()
+	defer d.inflightMu.Unlock()
+	if len(d.inflight) > 0 {
+		orientation := d.inflight[0]
+		d.inflight = d.inflight[1:]
+		d.lastOrientation = orientation
+		return orientation
+	}
+	return d.lastOrientation
 }
 
 // auHasIDR reports whether an Annex-B access unit contains an IDR slice.
@@ -127,7 +160,7 @@ func auHasIDR(au []byte) bool {
 // non-keyframe is dropped instead of stalling the call's audio receive loop
 // or letting video latency grow with a permanently full queue. A queued
 // keyframe is kept (dropping it would freeze decoding until the next IDR).
-func (d *ffmpegDecoder) WriteVideo(accessUnit []byte) error {
+func (d *ffmpegDecoder) WriteVideo(accessUnit []byte, orientation int) error {
 	select {
 	case <-d.done:
 		return io.ErrClosedPipe
@@ -136,15 +169,17 @@ func (d *ffmpegDecoder) WriteVideo(accessUnit []byte) error {
 	if len(accessUnit) == 0 {
 		return nil
 	}
+	item := queuedAccessUnit{data: accessUnit, orientation: orientation}
+	item.idr = auHasIDR(accessUnit)
 	select {
-	case d.frames <- accessUnit:
+	case d.frames <- item:
 		return nil
 	default:
 	}
 	// Queue full: keep a keyframe over a delta frame.
 	select {
 	case queued := <-d.frames:
-		if auHasIDR(queued) && !auHasIDR(accessUnit) {
+		if queued.idr && !item.idr {
 			select {
 			case d.frames <- queued:
 			default:
@@ -154,7 +189,7 @@ func (d *ffmpegDecoder) WriteVideo(accessUnit []byte) error {
 	default:
 	}
 	select {
-	case d.frames <- accessUnit:
+	case d.frames <- item:
 	default:
 	}
 	return nil
@@ -167,15 +202,16 @@ func (d *ffmpegDecoder) writeLoop() {
 		select {
 		case <-d.done:
 			return
-		case au := <-d.frames:
-			if _, err := d.stdin.Write(au); err != nil {
+		case item := <-d.frames:
+			d.noteWritten(item.orientation)
+			if _, err := d.stdin.Write(item.data); err != nil {
 				return
 			}
 		}
 	}
 }
 
-func (d *ffmpegDecoder) readLoop(stdout io.Reader, onFrame func([]byte)) {
+func (d *ffmpegDecoder) readLoop(stdout io.Reader, onFrame func([]byte, int)) {
 	defer d.stop()
 	frameBytes := videoDecodeW * videoDecodeH * 4
 	for {
@@ -184,7 +220,7 @@ func (d *ffmpegDecoder) readLoop(stdout io.Reader, onFrame func([]byte)) {
 			return
 		}
 		if onFrame != nil {
-			onFrame(buf)
+			onFrame(buf, d.nextOrientation())
 		}
 	}
 }
@@ -208,18 +244,22 @@ func (d *ffmpegDecoder) Close() error {
 // ffmpeg. It also receives the RTP display orientation.
 type videoReceiver struct {
 	mu             sync.Mutex
+	emitMu         sync.Mutex // held while emitting so Close waits for in-flight frames
 	dec            videoDecoder
-	gen            uint64 // bumped when a decoder is flushed or replaced
+	gen            uint64 // bumped when a decoder is detached or replaced
 	failed         bool
+	failedAt       time.Time
+	retryAfter     time.Duration
+	failLogged     bool
 	closed         atomic.Bool
 	orient         atomic.Int32 // clockwise quarter turns to render upright
 	rtpOrientation bool         // RTP frame metadata is authoritative
 	emit           func(VideoFrame)
-	newDec         func(func([]byte)) (videoDecoder, error)
+	newDec         func(func([]byte, int)) (videoDecoder, error)
 }
 
 func newVideoReceiver(emit func(VideoFrame)) *videoReceiver {
-	return &videoReceiver{emit: emit, newDec: newVideoDecoderFn}
+	return &videoReceiver{emit: emit, newDec: newVideoDecoderFn, retryAfter: time.Second}
 }
 
 // displayRotation converts WhatsApp's RTP media-frame-info rotation bits to
@@ -239,9 +279,9 @@ func signalingRotation(orientation int) int {
 }
 
 // SetOrientation implements meowcaller.VideoOrientationSink with the
-// standardized receiver rotation carried in RTP frame metadata. A change
-// flushes the decoder so access units already queued with the previous
-// orientation cannot be rendered with the new one.
+// standardized receiver rotation carried in RTP frame metadata. Orientation
+// is snapshotted per access unit, so changing it never flushes the decoder
+// or waits for a keyframe.
 func (r *videoReceiver) SetOrientation(orientation int) {
 	r.setOrientation(orientation, true)
 }
@@ -266,28 +306,12 @@ func (r *videoReceiver) setOrientation(orientation int, fromRTP bool) {
 		r.mu.Unlock()
 		return
 	}
-	if r.orient.Load() == next {
-		r.mu.Unlock()
-		return
-	}
 	r.orient.Store(next)
-	if r.closed.Load() {
-		r.mu.Unlock()
-		return
-	}
-	var old videoDecoder
-	if r.dec != nil {
-		old = r.dec
-		r.dec = nil
-		r.gen++
-	}
 	r.mu.Unlock()
-	if old != nil {
-		_ = old.Close()
-	}
 }
 
-// WriteVideo feeds one Annex-B access unit to the decoder.
+// WriteVideo feeds one Annex-B access unit to the decoder, snapshotting the
+// current orientation with it so orientation changes apply in arrival order.
 func (r *videoReceiver) WriteVideo(accessUnit []byte) error {
 	if r.closed.Load() {
 		return nil
@@ -298,13 +322,17 @@ func (r *videoReceiver) WriteVideo(accessUnit []byte) error {
 		return nil
 	}
 	if r.failed {
-		r.mu.Unlock()
-		return nil
+		if r.retryAfter > 0 && time.Since(r.failedAt) < r.retryAfter {
+			r.mu.Unlock()
+			return nil
+		}
+		r.failed = false
 	}
 	if r.dec == nil {
-		orient := int(r.orient.Load())
 		gen := r.gen
-		dec, err := r.newDec(func(raw []byte) {
+		dec, err := r.newDec(func(raw []byte, orient int) {
+			r.emitMu.Lock()
+			defer r.emitMu.Unlock()
 			r.mu.Lock()
 			if r.closed.Load() || r.gen != gen || r.emit == nil {
 				r.mu.Unlock()
@@ -313,32 +341,45 @@ func (r *videoReceiver) WriteVideo(accessUnit []byte) error {
 			emit := r.emit
 			r.mu.Unlock()
 			data, w, h := rotateFrame(raw, videoDecodeW, videoDecodeH, orient)
-			r.mu.Lock()
-			stale := r.closed.Load() || r.gen != gen
-			r.mu.Unlock()
-			if stale {
-				return
-			}
 			emit(VideoFrame{Data: data, Width: w, Height: h})
 		})
 		if err != nil {
 			r.failed = true
+			r.failedAt = time.Now()
+			if !r.failLogged {
+				r.failLogged = true
+				log.Printf("voip: video decoder unavailable: %v", err)
+			}
 			r.mu.Unlock()
-			log.Printf("voip: video decoder unavailable: %v", err)
 			return nil
 		}
 		r.dec = dec
+		r.failed = false
+		r.failLogged = false
 	}
 	dec := r.dec
+	orient := int(r.orient.Load())
 	r.mu.Unlock()
-	if err := dec.WriteVideo(accessUnit); err != nil {
+	if err := dec.WriteVideo(accessUnit, orient); err != nil {
+		closeDec := false
 		r.mu.Lock()
-		// An error from a decoder flushed by an orientation change or
-		// Close must not disable the current decoder.
+		// A decoder detached by Close or replaced after an earlier failure
+		// must not disable the current one.
 		if r.dec == dec {
+			r.dec = nil
+			r.gen++
 			r.failed = true
+			r.failedAt = time.Now()
+			closeDec = true
+			if !r.failLogged {
+				r.failLogged = true
+				log.Printf("voip: video decoder failed: %v", err)
+			}
 		}
 		r.mu.Unlock()
+		if closeDec {
+			_ = dec.Close()
+		}
 	}
 	return nil
 }
@@ -347,11 +388,15 @@ func (r *videoReceiver) Close() error {
 	if !r.closed.CompareAndSwap(false, true) {
 		return nil
 	}
+	// Wait for any in-flight emit before returning so no frame is delivered
+	// after Close (or after the call's sink is detached).
+	r.emitMu.Lock()
 	r.mu.Lock()
 	dec := r.dec
 	r.dec = nil
 	r.gen++
 	r.mu.Unlock()
+	r.emitMu.Unlock()
 	if dec != nil {
 		return dec.Close()
 	}

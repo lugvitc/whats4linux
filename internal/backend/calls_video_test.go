@@ -135,6 +135,37 @@ func TestCallHistoryVideoUpgradeOrderingAndResurrection(t *testing.T) {
 	}
 }
 
+func TestCallHistoryCleansPendingAndBoundsEnded(t *testing.T) {
+	b, _ := newTestBackend(t)
+	h := callHistory{b: b, s: b.st(), log: b.log}
+	// A video update before start is pending; ending a call with no stored
+	// row must drop it and block later updates instead of re-adding it.
+	h.SetCallVideo("never-started", true)
+	h.CallEnded("never-started", "ended", "hangup", 0, t0.Unix())
+	if len(h.pendingVideo) != 0 {
+		t.Fatalf("pending video kept after end: %v", h.pendingVideo)
+	}
+	h.SetCallVideo("never-started", true)
+	if _, ok := h.pendingVideo["never-started"]; ok {
+		t.Fatal("late upgrade re-added pending video for ended call")
+	}
+	// Ended-call memory is bounded; old entries are evicted first.
+	h2 := callHistory{}
+	total := maxEndedCalls + 64
+	for i := range total {
+		h2.markEndedLocked(fmt.Sprintf("call-%d", i))
+	}
+	if len(h2.ended) != maxEndedCalls || len(h2.endedOrder) != maxEndedCalls {
+		t.Fatalf("ended tracking size %d/%d, want %d", len(h2.ended), len(h2.endedOrder), maxEndedCalls)
+	}
+	if _, ok := h2.ended["call-0"]; ok {
+		t.Fatal("oldest ended call was not evicted")
+	}
+	if _, ok := h2.ended[fmt.Sprintf("call-%d", total-1)]; !ok {
+		t.Fatal("newest ended call was evicted")
+	}
+}
+
 func TestCallHistoryConcurrentVideoAndEnd(t *testing.T) {
 	b, _ := newTestBackend(t)
 	h := callHistory{b: b, s: b.st(), log: b.log}

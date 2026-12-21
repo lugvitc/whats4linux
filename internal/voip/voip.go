@@ -637,7 +637,10 @@ func (m *Manager) onVideoState(call *meowcaller.Call, st meowcaller.VideoState) 
 			m.notify()
 		}()
 	}
-	if sink != nil {
+	// Only camera-on stanzas carry a trustworthy device_orientation; state
+	// stanzas such as stopped/upgrade often omit it, which meowcaller parses
+	// as 0 and would otherwise reset a learned rotation.
+	if sink != nil && (st.Active || (st.Upgrade && st.Orientation != 0)) {
 		sink.SetSignalingOrientation(st.Orientation)
 	}
 	m.notify()
@@ -737,8 +740,10 @@ func (m *Manager) startAudio(call *meowcaller.Call, hangupOnFail bool) {
 			log.Printf("voip: microphone: %v", err)
 			if hangupOnFail {
 				_ = call.Hangup()
+				return
 			}
-			return
+			// Answered calls can still receive audio even without a
+			// microphone; open the speaker and let a later input pick retry.
 		}
 		if err := m.rewireSpeaker(call); err != nil {
 			log.Printf("voip: speaker: %v", err)

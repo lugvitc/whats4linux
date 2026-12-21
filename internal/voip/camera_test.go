@@ -173,6 +173,47 @@ func TestManagerLocalVideoSendsFramesAndStopsOnEnd(t *testing.T) {
 	}
 }
 
+func TestCameraFailureClearsSessionAndAllowsRestart(t *testing.T) {
+	s := voipTestInstall(t)
+	m, call, _ := voipTestRinging(t)
+	s.sending = true
+	m.mu.Lock()
+	m.media = call
+	m.mu.Unlock()
+	m.startLocalVideo(call, false)
+	voipTestWait(t, "camera opened", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.cameras) == 1
+	})
+	s.mu.Lock()
+	cam := s.cameras[0]
+	s.mu.Unlock()
+	cam.fail(errors.New("camera unplugged"))
+	voipTestWait(t, "dead camera detached", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.camera == nil
+	})
+	if !cam.isClosed() {
+		t.Fatal("dead camera capture not closed")
+	}
+	// A dead session must not permanently block starting the camera again.
+	m.startLocalVideo(call, false)
+	voipTestWait(t, "camera restarted", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.cameras) == 2
+	})
+	m.mu.Lock()
+	second := m.camera
+	m.mu.Unlock()
+	if second == nil {
+		t.Fatal("restarted camera session not installed")
+	}
+	m.endCall(call)
+}
+
 func TestLocalVideoNeedsStartedMediaAndSendingFlag(t *testing.T) {
 	s := voipTestInstall(t)
 	m, call, _ := voipTestRinging(t)

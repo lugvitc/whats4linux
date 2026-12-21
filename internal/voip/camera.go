@@ -192,8 +192,23 @@ func (m *Manager) stopLocalVideo(call *meowcaller.Call, disable bool) {
 	}
 }
 
+// cameraStopped detaches a camera session that exited on its own (device
+// unplugged or ffmpeg died) and releases it, so a later start can reopen the
+// camera instead of being blocked by a dead session.
+func (m *Manager) cameraStopped(call *meowcaller.Call, sess *localVideoSession) {
+	m.mu.Lock()
+	if m.call == call && m.camera == sess {
+		m.camera = nil
+		m.cameraGen++
+	}
+	m.mu.Unlock()
+	sess.close()
+	m.notify()
+}
+
 // pumpCamera forwards encoded access units from the camera to meowcaller.
 func (m *Manager) pumpCamera(call *meowcaller.Call, sess *localVideoSession) {
+	defer m.cameraStopped(call, sess)
 	defer close(sess.done)
 	frames := sess.cam.Frames()
 	sent := false
@@ -352,6 +367,9 @@ func openCamera() (cameraCapture, error) {
 			if err != nil {
 				if !errors.Is(err, io.EOF) && !c.closed.Load() {
 					c.setErr(fmt.Errorf("read camera video: %w", err))
+					// Stop ffmpeg now; waiting for Close would leave the
+					// process and its FDs alive if it does not exit by itself.
+					c.cancel()
 				}
 				return
 			}

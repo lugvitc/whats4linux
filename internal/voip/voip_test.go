@@ -68,10 +68,16 @@ type voipTestCamera struct {
 	frames chan []byte
 	once   sync.Once
 	closed atomic.Bool
+	mu     sync.Mutex
+	err    error
 }
 
 func (c *voipTestCamera) Frames() <-chan []byte { return c.frames }
-func (c *voipTestCamera) Err() error            { return nil }
+func (c *voipTestCamera) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
 func (c *voipTestCamera) Close() error {
 	c.closed.Store(true)
 	c.once.Do(func() { close(c.frames) })
@@ -83,6 +89,12 @@ func (c *voipTestCamera) push(au []byte) {
 	case c.frames <- au:
 	default:
 	}
+}
+func (c *voipTestCamera) fail(err error) {
+	c.mu.Lock()
+	c.err = err
+	c.mu.Unlock()
+	c.once.Do(func() { close(c.frames) })
 }
 
 func voipTestInstall(t *testing.T) *voipTestSeams {
@@ -310,15 +322,44 @@ func TestStartAudioForAnotherCall(t *testing.T) {
 	}
 }
 
-func TestMicFailureOnPlaceHangsUpPath(t *testing.T) {
+func TestMicFailureOnAnswerStillOpensSpeaker(t *testing.T) {
 	s := voipTestInstall(t)
 	s.openErr = errors.New("permission denied")
 	m, call, _ := voipTestRinging(t)
 	m.startAudio(call, false) // answer path: no hang up, logged
-	time.Sleep(50 * time.Millisecond)
-	if _, spk := s.opened(); len(spk) != 0 || m.mic != nil {
-		t.Fatalf("speaker opened after the mic failed: %v", spk)
+	voipTestWait(t, "speaker despite mic failure", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.speaker != nil
+	})
+	m.mu.Lock()
+	mic, speaker := m.mic, m.speaker
+	m.mu.Unlock()
+	if mic != nil {
+		t.Fatalf("microphone opened despite failure: %v", mic)
 	}
+	if _, spk := s.opened(); len(spk) != 1 {
+		t.Fatalf("speakers opened %v, want 1", spk)
+	}
+	// Picking a working input later recovers capture and keeps the speaker.
+	s.mu.Lock()
+	s.openErr = nil
+	s.mu.Unlock()
+	if err := m.SetInput("mic-2"); err != nil {
+		t.Fatal(err)
+	}
+	m.bg.Wait()
+	voipTestWait(t, "microphone after pick", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.mic != nil
+	})
+	m.mu.Lock()
+	if m.speaker != speaker {
+		t.Fatal("speaker changed while recovering the microphone")
+	}
+	m.mu.Unlock()
+	m.endCall(call)
 }
 
 func TestPickWithoutCall(t *testing.T) {

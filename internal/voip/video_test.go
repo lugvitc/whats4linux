@@ -81,7 +81,7 @@ func TestVideoReceiverRotatesInWhatsAppDirection(t *testing.T) {
 	var dec *fakeVideoDecoder
 	prev := newVideoDecoderFn
 	t.Cleanup(func() { newVideoDecoderFn = prev })
-	newVideoDecoderFn = func(onFrame func([]byte)) (videoDecoder, error) {
+	newVideoDecoderFn = func(onFrame func([]byte, int)) (videoDecoder, error) {
 		dec = &fakeVideoDecoder{onFrame: onFrame}
 		return dec, nil
 	}
@@ -95,7 +95,7 @@ func TestVideoReceiverRotatesInWhatsAppDirection(t *testing.T) {
 	}
 	raw := make([]byte, videoDecodeW*videoDecodeH*4)
 	raw[0], raw[1], raw[2], raw[3] = 10, 20, 30, 255
-	dec.onFrame(raw)
+	dec.emit(raw)
 	if got.Width != videoDecodeH || got.Height != videoDecodeW {
 		t.Fatalf("rotated size %dx%d", got.Width, got.Height)
 	}
@@ -112,7 +112,7 @@ func TestVideoReceiverRTPOrientationBeatsSignaling(t *testing.T) {
 	var created []*fakeVideoDecoder
 	prev := newVideoDecoderFn
 	t.Cleanup(func() { newVideoDecoderFn = prev })
-	newVideoDecoderFn = func(onFrame func([]byte)) (videoDecoder, error) {
+	newVideoDecoderFn = func(onFrame func([]byte, int)) (videoDecoder, error) {
 		d := &fakeVideoDecoder{onFrame: onFrame}
 		created = append(created, d)
 		return d, nil
@@ -146,13 +146,13 @@ func TestVideoReceiverRTPOrientationBeatsSignaling(t *testing.T) {
 		t.Fatalf("decoders %d", len(created))
 	}
 	// Once RTP metadata supplies the orientation, later signaling updates
-	// cannot flip it back.
+	// cannot flip it back; orientation changes no longer flush the decoder.
 	r.SetOrientation(0)
 	if got := r.orient.Load(); got != 0 {
 		t.Fatalf("RTP orientation = %d, want 0", got)
 	}
-	if !created[0].closed {
-		t.Fatal("RTP orientation change did not flush decoder")
+	if created[0].closed {
+		t.Fatal("orientation change flushed the decoder")
 	}
 	r.SetSignalingOrientation(3)
 	if got := r.orient.Load(); got != 0 {
@@ -161,26 +161,54 @@ func TestVideoReceiverRTPOrientationBeatsSignaling(t *testing.T) {
 	if err := r.WriteVideo([]byte{2}); err != nil {
 		t.Fatal(err)
 	}
-	if len(created) != 2 {
-		t.Fatalf("decoders after RTP orientation change %d", len(created))
+	if len(created) != 1 {
+		t.Fatalf("decoders after orientation change %d, want 1", len(created))
+	}
+	if got := created[0].orientations; len(got) != 2 || got[0] != 1 || got[1] != 0 {
+		t.Fatalf("per-unit orientations %v, want [1 0]", got)
 	}
 }
 
 type fakeVideoDecoder struct {
-	mu      sync.Mutex
-	onFrame func([]byte)
-	written [][]byte
-	closed  bool
+	mu           sync.Mutex
+	onFrame      func([]byte, int)
+	written      [][]byte
+	orientations []int
+	closed       bool
+	writeErr     error
 }
 
-func (d *fakeVideoDecoder) WriteVideo(au []byte) error {
+func (d *fakeVideoDecoder) WriteVideo(au []byte, orientation int) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
 		return errors.New("closed")
 	}
 	d.written = append(d.written, append([]byte(nil), au...))
-	return nil
+	d.orientations = append(d.orientations, orientation)
+	return d.writeErr
+}
+
+func (d *fakeVideoDecoder) emit(raw []byte) {
+	d.mu.Lock()
+	fn := d.onFrame
+	orientation := 0
+	if len(d.orientations) > 0 {
+		orientation = d.orientations[len(d.orientations)-1]
+	}
+	d.mu.Unlock()
+	if fn != nil {
+		fn(raw, orientation)
+	}
+}
+
+func (d *fakeVideoDecoder) emitWithOrientation(raw []byte, orientation int) {
+	d.mu.Lock()
+	fn := d.onFrame
+	d.mu.Unlock()
+	if fn != nil {
+		fn(raw, orientation)
+	}
 }
 
 func (d *fakeVideoDecoder) Close() error {
@@ -194,7 +222,7 @@ func TestVideoReceiverDecodesAndRotates(t *testing.T) {
 	var dec *fakeVideoDecoder
 	prev := newVideoDecoderFn
 	t.Cleanup(func() { newVideoDecoderFn = prev })
-	newVideoDecoderFn = func(onFrame func([]byte)) (videoDecoder, error) {
+	newVideoDecoderFn = func(onFrame func([]byte, int)) (videoDecoder, error) {
 		dec = &fakeVideoDecoder{onFrame: onFrame}
 		return dec, nil
 	}
@@ -212,41 +240,40 @@ func TestVideoReceiverDecodesAndRotates(t *testing.T) {
 	if dec == nil {
 		t.Fatal("decoder not created on first access unit")
 	}
+	first := dec
+	// Orientation changes after this access unit are snapshotted with
+	// later units without flushing the decoder.
+	r.SetOrientation(1)
+	if dec != first || first.closed {
+		t.Fatal("orientation change flushed the decoder")
+	}
+	if err := r.WriteVideo([]byte{0, 0, 0, 1, 0x41}); err != nil {
+		t.Fatal(err)
+	}
+	dec.mu.Lock()
+	orients := append([]int(nil), dec.orientations...)
+	dec.mu.Unlock()
+	if len(orients) != 2 || orients[0] != 0 || orients[1] != 3 {
+		t.Fatalf("access unit orientations %v, want [0 3]", orients)
+	}
 	raw := make([]byte, videoDecodeW*videoDecodeH*4)
 	raw[0], raw[1], raw[2], raw[3] = 10, 20, 30, 255
-	dec.onFrame(raw)
+	// A queued frame from before the rotation still renders upright.
+	dec.emitWithOrientation(raw, orients[0])
 	if len(frames) != 1 || frames[0].Width != videoDecodeW || frames[0].Height != videoDecodeH ||
 		len(frames[0].Data) != len(raw) || frames[0].Data[0] != 10 {
 		t.Fatalf("frame 0: %+v", frames)
 	}
-	// An orientation change flushes the old decoder so queued frames with
-	// the old orientation cannot be emitted late.
-	first := dec
-	r.SetOrientation(1)
-	if !first.closed {
-		t.Fatal("orientation change did not flush the old decoder")
-	}
-	first.onFrame(raw)
-	if len(frames) != 1 {
-		t.Fatalf("stale decoder frame emitted: %d", len(frames))
-	}
-	// The next access unit starts a decoder that rotates with the new
-	// orientation.
-	if err := r.WriteVideo([]byte{0, 0, 0, 1, 0x65}); err != nil {
-		t.Fatal(err)
-	}
-	if dec == first {
-		t.Fatal("decoder not recreated after orientation change")
-	}
-	dec.onFrame(raw)
+	// The next frame arrived after the rotation and renders rotated.
+	dec.emitWithOrientation(raw, orients[1])
 	if len(frames) != 2 || frames[1].Width != videoDecodeH || frames[1].Height != videoDecodeW {
 		t.Fatalf("rotated frame: %+v", frames[1])
 	}
-	// Repeating the same orientation does not flush the decoder.
+	// Repeating the same orientation changes nothing.
 	same := dec
 	r.SetOrientation(5)
 	if dec != same || same.closed {
-		t.Fatal("unchanged orientation flushed the decoder")
+		t.Fatal("repeated orientation flushed the decoder")
 	}
 	// Close closes the decoder; later frames do nothing.
 	if err := r.Close(); err != nil {
@@ -255,7 +282,7 @@ func TestVideoReceiverDecodesAndRotates(t *testing.T) {
 	if !dec.closed {
 		t.Fatal("decoder not closed")
 	}
-	dec.onFrame(make([]byte, len(raw)))
+	dec.emitWithOrientation(make([]byte, len(raw)), 0)
 	if len(frames) != 2 {
 		t.Fatalf("frame after close: %d", len(frames))
 	}
@@ -265,62 +292,72 @@ func TestVideoReceiverDecodesAndRotates(t *testing.T) {
 }
 
 func TestFFmpegDecoderKeepsNewestAccessUnit(t *testing.T) {
-	d := &ffmpegDecoder{frames: make(chan []byte, 2), done: make(chan struct{})}
+	d := &ffmpegDecoder{frames: make(chan queuedAccessUnit, 2), done: make(chan struct{})}
 	defer close(d.done)
 	for i := byte(1); i <= 3; i++ {
-		if err := d.WriteVideo([]byte{i}); err != nil {
+		if err := d.WriteVideo([]byte{i}, int(i)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := <-d.frames; len(got) != 1 || got[0] != 2 {
-		t.Fatalf("oldest queued unit = %v, want [2]", got)
+	got := <-d.frames
+	if len(got.data) != 1 || got.data[0] != 2 || got.orientation != 2 {
+		t.Fatalf("oldest queued unit = %+v, want data [2] orientation 2", got)
 	}
-	if got := <-d.frames; len(got) != 1 || got[0] != 3 {
-		t.Fatalf("newest queued unit = %v, want [3]", got)
+	got = <-d.frames
+	if len(got.data) != 1 || got.data[0] != 3 || got.orientation != 3 {
+		t.Fatalf("newest queued unit = %+v, want data [3] orientation 3", got)
 	}
-	closed := &ffmpegDecoder{frames: make(chan []byte, 1), done: make(chan struct{})}
+	closed := &ffmpegDecoder{frames: make(chan queuedAccessUnit, 1), done: make(chan struct{})}
 	close(closed.done)
-	if err := closed.WriteVideo([]byte{1}); !errors.Is(err, io.ErrClosedPipe) {
+	if err := closed.WriteVideo([]byte{1}, 0); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("closed decoder: %v", err)
 	}
 }
 
 func TestFFmpegDecoderPreservesQueuedKeyframe(t *testing.T) {
-	d := &ffmpegDecoder{frames: make(chan []byte, 1), done: make(chan struct{})}
+	d := &ffmpegDecoder{frames: make(chan queuedAccessUnit, 1), done: make(chan struct{})}
 	defer close(d.done)
 	idr := []byte{0, 0, 0, 1, 0x65, 0xaa}
 	delta := []byte{0, 0, 0, 1, 0x41, 0xbb}
-	if err := d.WriteVideo(idr); err != nil {
+	if err := d.WriteVideo(idr, 1); err != nil {
 		t.Fatal(err)
 	}
 	// A delta frame arriving while the IDR is still queued must not evict it.
-	if err := d.WriteVideo(delta); err != nil {
+	if err := d.WriteVideo(delta, 2); err != nil {
 		t.Fatal(err)
 	}
-	if got := <-d.frames; !bytes.Equal(got, idr) {
-		t.Fatalf("queued %x, want the keyframe %x", got, idr)
+	if got := <-d.frames; !bytes.Equal(got.data, idr) || got.orientation != 1 {
+		t.Fatalf("queued %+v, want the keyframe with orientation 1", got)
 	}
 	// A newer IDR replaces a queued delta frame.
-	if err := d.WriteVideo(delta); err != nil {
+	if err := d.WriteVideo(delta, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.WriteVideo(idr); err != nil {
+	if err := d.WriteVideo(idr, 2); err != nil {
 		t.Fatal(err)
 	}
-	if got := <-d.frames; !bytes.Equal(got, idr) {
-		t.Fatalf("queued %x, want the newer keyframe", got)
+	if got := <-d.frames; !bytes.Equal(got.data, idr) || got.orientation != 2 {
+		t.Fatalf("queued %+v, want the newer keyframe with orientation 2", got)
 	}
 }
 
-func TestVideoReceiverDecoderFailureLoggedOnce(t *testing.T) {
+func TestVideoReceiverDecoderRetriesAfterFailure(t *testing.T) {
 	prev := newVideoDecoderFn
 	t.Cleanup(func() { newVideoDecoderFn = prev })
 	calls := 0
-	newVideoDecoderFn = func(func([]byte)) (videoDecoder, error) {
+	fail := true
+	var dec *fakeVideoDecoder
+	newVideoDecoderFn = func(onFrame func([]byte, int)) (videoDecoder, error) {
 		calls++
-		return nil, errors.New("ffmpeg missing")
+		if fail {
+			return nil, errors.New("ffmpeg temporarily unavailable")
+		}
+		dec = &fakeVideoDecoder{onFrame: onFrame}
+		return dec, nil
 	}
-	r := newVideoReceiver(func(VideoFrame) { t.Error("frame emitted without decoder") })
+	var got VideoFrame
+	r := newVideoReceiver(func(f VideoFrame) { got = f })
+	defer r.Close()
 	if err := r.WriteVideo([]byte{1}); err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +365,108 @@ func TestVideoReceiverDecoderFailureLoggedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if calls != 1 {
-		t.Fatalf("decoder attempts %d", calls)
+		t.Fatalf("decoder retried inside backoff: attempts %d", calls)
+	}
+	fail = false
+	r.mu.Lock()
+	r.retryAfter = 0
+	r.mu.Unlock()
+	if err := r.WriteVideo([]byte{3}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || dec == nil {
+		t.Fatalf("decoder did not retry after failure: calls %d dec %v", calls, dec)
+	}
+	raw := make([]byte, videoDecodeW*videoDecodeH*4)
+	raw[0] = 9
+	dec.emit(raw)
+	if got.Width != videoDecodeW || len(got.Data) != len(raw) || got.Data[0] != 9 {
+		t.Fatalf("frame after recovery: %+v", got)
+	}
+}
+
+func TestVideoReceiverRecoversFromWriteFailure(t *testing.T) {
+	prev := newVideoDecoderFn
+	t.Cleanup(func() { newVideoDecoderFn = prev })
+	var decs []*fakeVideoDecoder
+	newVideoDecoderFn = func(onFrame func([]byte, int)) (videoDecoder, error) {
+		d := &fakeVideoDecoder{onFrame: onFrame}
+		if len(decs) == 0 {
+			d.writeErr = errors.New("broken pipe")
+		}
+		decs = append(decs, d)
+		return d, nil
+	}
+	var got VideoFrame
+	r := newVideoReceiver(func(f VideoFrame) { got = f })
+	defer r.Close()
+	r.mu.Lock()
+	r.retryAfter = 0
+	r.mu.Unlock()
+	if err := r.WriteVideo([]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	if len(decs) != 1 || !decs[0].closed {
+		t.Fatalf("failed decoder not detached/closed: %+v", decs)
+	}
+	if err := r.WriteVideo([]byte{2}); err != nil {
+		t.Fatal(err)
+	}
+	if len(decs) != 2 || decs[1].closed {
+		t.Fatalf("decoder not recreated after write failure: %+v", decs)
+	}
+	raw := make([]byte, videoDecodeW*videoDecodeH*4)
+	raw[0] = 11
+	decs[1].emit(raw)
+	if got.Width != videoDecodeW || len(got.Data) != len(raw) || got.Data[0] != 11 {
+		t.Fatalf("frame after write failure recovery: %+v", got)
+	}
+}
+
+func TestVideoReceiverCloseWaitsForInFlightEmit(t *testing.T) {
+	prev := newVideoDecoderFn
+	t.Cleanup(func() { newVideoDecoderFn = prev })
+	var dec *fakeVideoDecoder
+	newVideoDecoderFn = func(onFrame func([]byte, int)) (videoDecoder, error) {
+		dec = &fakeVideoDecoder{onFrame: onFrame}
+		return dec, nil
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	emitted := 0
+	r := newVideoReceiver(func(VideoFrame) {
+		emitted++
+		close(started)
+		<-release
+	})
+	if err := r.WriteVideo([]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	emitDone := make(chan struct{})
+	go func() {
+		dec.emitWithOrientation(make([]byte, videoDecodeW*videoDecodeH*4), 0)
+		close(emitDone)
+	}()
+	<-started
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- r.Close() }()
+	select {
+	case <-closeDone:
+		t.Fatal("Close returned while a frame was still being emitted")
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Close did not finish after emit")
+	}
+	<-emitDone
+	if emitted != 1 {
+		t.Fatalf("emitted %d frames", emitted)
 	}
 }
 
@@ -440,8 +578,8 @@ func TestManagerVideoFrameAndEndClears(t *testing.T) {
 	prevDec := newVideoDecoderFn
 	t.Cleanup(func() { newVideoDecoderFn = prevDec })
 	var lock sync.Mutex
-	var onFrame func([]byte)
-	newVideoDecoderFn = func(f func([]byte)) (videoDecoder, error) {
+	var onFrame func([]byte, int)
+	newVideoDecoderFn = func(f func([]byte, int)) (videoDecoder, error) {
 		lock.Lock()
 		onFrame = f
 		lock.Unlock()
@@ -468,7 +606,7 @@ func TestManagerVideoFrameAndEndClears(t *testing.T) {
 	lock.Unlock()
 	raw := make([]byte, videoDecodeW*videoDecodeH*4)
 	raw[0] = 7
-	fn(raw)
+	fn(raw, 0)
 	f, seq := m.Frame()
 	if seq != 1 || f.Width != videoDecodeW || f.Data[0] != 7 {
 		t.Fatalf("frame %+v seq %d", f, seq)
@@ -478,7 +616,7 @@ func TestManagerVideoFrameAndEndClears(t *testing.T) {
 	if f, seq := m.Frame(); f.Data != nil || seq != 0 {
 		t.Fatalf("frame kept after end: %+v seq %d", f, seq)
 	}
-	fn(raw)
+	fn(raw, 0)
 	if f, seq := m.Frame(); f.Data != nil || seq != 0 {
 		t.Fatalf("stale frame accepted: %+v seq %d", f, seq)
 	}
@@ -693,7 +831,7 @@ func TestEndedCallReplacementClosesOldVideo(t *testing.T) {
 	callEndedFn = func(c *meowcaller.Call) bool { return ended[c] }
 	var mu sync.Mutex
 	var decs []*fakeVideoDecoder
-	newVideoDecoderFn = func(onFrame func([]byte)) (videoDecoder, error) {
+	newVideoDecoderFn = func(onFrame func([]byte, int)) (videoDecoder, error) {
 		d := &fakeVideoDecoder{onFrame: onFrame}
 		mu.Lock()
 		decs = append(decs, d)
@@ -766,10 +904,38 @@ func TestStaleVideoStateIgnoresNewCallSink(t *testing.T) {
 	if info := m.Info(); info.Video || info.VideoActive {
 		t.Fatalf("stale callback changed new call: %+v", info)
 	}
-	m.onVideoState(newCall, meowcaller.VideoState{Orientation: 2})
+	m.onVideoState(newCall, meowcaller.VideoState{Active: true, Orientation: 2})
 	if sink.orient.Load() != 2 {
 		t.Fatalf("current callback orientation %d", sink.orient.Load())
 	}
+}
+
+func TestVideoStateWithoutOrientationKeepsLearnedRotation(t *testing.T) {
+	prevVideo, prevAccept := callIsVideoFn, acceptVideoFn
+	t.Cleanup(func() { callIsVideoFn, acceptVideoFn = prevVideo, prevAccept })
+	callIsVideoFn = func(*meowcaller.Call) bool { return true }
+	acceptVideoFn = func(*meowcaller.Call) error { return nil }
+	m := &Manager{}
+	call := &meowcaller.Call{}
+	if err := m.adopt(call, "incoming", "a@s.whatsapp.net"); err != nil {
+		t.Fatal(err)
+	}
+	sink := m.videoSink
+	m.onVideoState(call, meowcaller.VideoState{Active: true, Orientation: 3})
+	if got := sink.orient.Load(); got != 3 {
+		t.Fatalf("active orientation %d, want 3", got)
+	}
+	// State-only stanzas omit device_orientation (parsed as 0); they must
+	// not reset the learned rotation.
+	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateStopped})
+	if got := sink.orient.Load(); got != 3 {
+		t.Fatalf("stopped stanza reset orientation to %d", got)
+	}
+	m.onVideoState(call, meowcaller.VideoState{Upgrade: true, Raw: signaling.VideoStateUpgradeRequestV2})
+	if got := sink.orient.Load(); got != 3 {
+		t.Fatalf("upgrade stanza reset orientation to %d", got)
+	}
+	m.endCall(call)
 }
 
 type videoHistoryStub struct {
