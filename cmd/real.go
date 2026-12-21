@@ -77,7 +77,9 @@ func runReal(cfg gtkConfig, dirs dataDirs, log waLog.Logger) int {
 // openReal loads app_settings.json, deletes the Wails app's data once
 // (before the new databases are opened) and opens the backend.
 func openReal(dirs dataDirs, log waLog.Logger) (model.Backend, error) {
-	loadAppSettings()
+	if err := loadAppSettings(); err != nil {
+		return nil, fmt.Errorf("load app settings: %w", err)
+	}
 	removed, err := backend.RemoveLegacyData(dirs.config, dirs.cache)
 	for _, p := range removed {
 		log.Infof("removed legacy data: %s", p)

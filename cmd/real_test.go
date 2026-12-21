@@ -23,7 +23,7 @@ func stubSeams(t *testing.T, code int) *[]gtkui.Options {
 	var runs []gtkui.Options
 	prevRun, prevLoad, prevNew := runGTK, loadAppSettings, newBackend
 	t.Cleanup(func() { runGTK, loadAppSettings, newBackend = prevRun, prevLoad, prevNew })
-	loadAppSettings = func() {}
+	loadAppSettings = func() error { return nil }
 	runGTK = func(open func() (model.Backend, error), opts gtkui.Options) int {
 		runs = append(runs, opts)
 		if _, err := open(); err != nil {
@@ -104,6 +104,19 @@ func TestRunRealOpenError(t *testing.T) {
 		t.Fatalf("symlink refusal not logged at INFO:\n%s", logs.String())
 	}
 	if _, err := openReal(dataDirs{config: filepath.Join(root, "c"), cache: filepath.Join(root, "k")}, newTextLogger(&logs, "Main", "INFO")); err == nil || !strings.Contains(err.Error(), "open backend: boom") {
+		t.Fatalf("openReal error = %v", err)
+	}
+}
+
+func TestOpenRealSettingsError(t *testing.T) {
+	stubSeams(t, 0)
+	loadAppSettings = func() error { return errors.New("unreadable settings") }
+	newBackend = func(backend.Options) (model.Backend, error) {
+		t.Fatal("opened backend after settings read failed")
+		return nil, nil
+	}
+	_, err := openReal(dataDirs{config: t.TempDir(), cache: t.TempDir()}, newTextLogger(&strings.Builder{}, "Main", "INFO"))
+	if err == nil || !strings.Contains(err.Error(), "unreadable settings") {
 		t.Fatalf("openReal error = %v", err)
 	}
 }

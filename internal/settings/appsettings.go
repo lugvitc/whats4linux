@@ -36,20 +36,20 @@ var settingsInstance = &settings{
 }
 
 // LoadSettings reads app_settings.json from the config dir (a missing or
-// unparsable file means defaults). It panics when the file exists but
-// cannot be read, as before.
-func LoadSettings() {
+// unparsable file means defaults). A read error leaves the current settings intact.
+func LoadSettings() error {
 	settingsInstance.mu.Lock()
 	defer settingsInstance.mu.Unlock()
 	path := filepath.Join(misc.ConfigDir, "app_settings.json")
 	raw, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		panic(err)
+		return err
 	}
 	data := map[string]any{}
 	_ = json.Unmarshal(raw, &data) // fail silently: defaults
 	settingsInstance.path, settingsInstance.data = path, data
 	refreshCaches(data)
+	return nil
 }
 
 func GetSettings() map[string]any {

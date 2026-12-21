@@ -66,6 +66,21 @@ func TestAppSettingsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestLoadSettingsReadError(t *testing.T) {
+	dir := withConfigDir(t)
+	LoadSettings()
+	settingsInstance.data["theme"] = "dark"
+	if err := os.Mkdir(filepath.Join(dir, "app_settings.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := LoadSettings(); err == nil {
+		t.Fatal("directory in place of settings file was accepted")
+	}
+	if GetSettings()["theme"] != "dark" {
+		t.Fatal("read error changed the current settings")
+	}
+}
+
 func TestNotificationsEnabledFrom(t *testing.T) {
 	cases := []struct {
 		in   map[string]any
