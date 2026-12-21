@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/backend"
+	"github.com/lugvitc/whats4linux/internal/fileopen"
 	"github.com/lugvitc/whats4linux/internal/misc"
 	"github.com/lugvitc/whats4linux/internal/model"
 	gtkui "github.com/lugvitc/whats4linux/internal/ui/gtk"
@@ -104,6 +105,27 @@ func TestRunRealOpenError(t *testing.T) {
 	}
 	if _, err := openReal(dataDirs{config: filepath.Join(root, "c"), cache: filepath.Join(root, "k")}, newTextLogger(&logs, "Main", "INFO")); err == nil || !strings.Contains(err.Error(), "open backend: boom") {
 		t.Fatalf("openReal error = %v", err)
+	}
+}
+
+func TestRunRealRefusesLockedAccount(t *testing.T) {
+	stubSeams(t, 0)
+	root := t.TempDir()
+	dirs := dataDirs{config: filepath.Join(root, "config"), cache: filepath.Join(root, "cache")}
+	if err := os.MkdirAll(dirs.config, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := fileopen.Lock(filepath.Join(dirs.config, "instance.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	newBackend = func(backend.Options) (model.Backend, error) {
+		t.Fatal("opened backend while another instance held the account lock")
+		return nil, nil
+	}
+	if code := runReal(gtkConfig{}, dirs, newTextLogger(&strings.Builder{}, "Main", "INFO")); code != 1 {
+		t.Fatalf("code = %d, want lock failure", code)
 	}
 }
 

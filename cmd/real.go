@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -54,14 +53,12 @@ func runReal(cfg gtkConfig, dirs dataDirs, log waLog.Logger) int {
 	var b model.Backend
 	code := runGTK(func() (model.Backend, error) {
 		var err error
-		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-			if err := misc.EnsurePrivateDir(dirs.config); err != nil {
-				return nil, err
-			}
-			lock, err = fileopen.Lock(filepath.Join(dirs.config, "instance.lock"))
-			if err != nil {
-				return nil, fmt.Errorf("cannot lock account directory (is Whats4Linux already running?): %w", err)
-			}
+		if err := misc.EnsurePrivateDir(dirs.config); err != nil {
+			return nil, err
+		}
+		lock, err = fileopen.Lock(filepath.Join(dirs.config, "instance.lock"))
+		if err != nil {
+			return nil, fmt.Errorf("cannot lock account directory (is Whats4Linux already running?): %w", err)
 		}
 		b, err = openReal(dirs, log)
 		return b, err
