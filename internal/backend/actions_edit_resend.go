@@ -1,11 +1,13 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"sync"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -26,8 +28,8 @@ import (
 // still the one the edit produced, the message is not deleted and the
 // server's edit window is open. A new edit of the
 // message, its revocation or deletion cancels it (queued or in flight),
-// and Logout drops the queue (per-session state) and cancels a re-send in
-// flight (op).
+// and Logout drops the in-memory queue and cancels a re-send in flight
+// (op). A persisted intent is reloaded on the next open of this account.
 
 // editResendTimeout bounds one re-send (like the UI's edit save); a
 // variable so tests can lower it.
@@ -49,12 +51,64 @@ type editResends struct {
 
 // queuedEdit is an edit to send again.
 type queuedEdit struct {
-	chat types.JID
-	id   string
-	text string         // the stored text the edit produced
-	msg  *waE2E.Message // the edit as sent (send mutators applied)
+	chat     types.JID
+	id       string
+	text     string         // the text the edit produced
+	msg      *waE2E.Message // the edit as sent (send mutators applied)
+	payload  []byte
+	oldText  string
+	entities []model.Entity
+	restored bool // startup showed the original text until this edit is confirmed
 	// attempts is how many re-sends were started (editResendAttempts).
 	attempts int
+}
+
+// loadPendingEdits restores the last confirmed local text, then queues the
+// persisted edit for the next connection. It runs before the UI reads chats.
+func (b *Backend) loadPendingEdits() {
+	pending, err := b.st().PendingEdits()
+	if err != nil {
+		b.log.Warnf("load pending edits: %v", err)
+		return
+	}
+	r := b.editResends()
+	for _, p := range pending {
+		m, err := b.st().Message(p.ChatID, p.ID)
+		if err != nil || m.Deleted || m.Text != p.NewText {
+			b.warnIf(b.st().ClearPendingEdit(p.ChatID, p.ID, p.Payload), "clear obsolete edit", m)
+			continue
+		}
+		restored, err := b.st().RestoreText(p.ChatID, p.ID, p.NewText, p.OriginalText, p.OriginalEntities, p.OriginalEdited)
+		if err != nil {
+			b.log.Warnf("restore interrupted edit %s/%s: %v", p.ChatID, p.ID, err)
+			continue
+		}
+		if !restored {
+			b.warnIf(b.st().ClearPendingEdit(p.ChatID, p.ID, p.Payload), "clear obsolete edit", m)
+			continue
+		}
+		if b.serverNow().Sub(m.At) >= editServerWindow {
+			b.warnIf(b.st().ClearPendingEdit(p.ChatID, p.ID, p.Payload), "clear expired edit", m)
+			continue
+		}
+		chat, err := types.ParseJID(p.ChatID)
+		if err != nil {
+			b.log.Warnf("pending edit chat %s: %v", p.ChatID, err)
+			b.warnIf(b.st().ClearPendingEdit(p.ChatID, p.ID, p.Payload), "clear invalid edit", m)
+			continue
+		}
+		msg := new(waE2E.Message)
+		if err := proto.Unmarshal(p.Payload, msg); err != nil {
+			b.log.Warnf("pending edit %s/%s: %v", p.ChatID, p.ID, err)
+			b.warnIf(b.st().ClearPendingEdit(p.ChatID, p.ID, p.Payload), "clear invalid edit", m)
+			continue
+		}
+		r.queued[editKey(p.ChatID, p.ID)] = queuedEdit{chat: chat, id: p.ID, text: p.NewText, msg: msg,
+			payload: p.Payload, oldText: p.OriginalText, entities: p.NewEntities, restored: true}
+	}
+	if connected(b.client()) && len(r.queued) > 0 {
+		b.startBackground(b.resendEdits)
+	}
 }
 
 // resendRun is a re-send in flight of e; cancel ends its send.
@@ -145,7 +199,12 @@ func (b *Backend) resendEdit(r *editResends, e queuedEdit) {
 		r.mu.Unlock()
 	}()
 	m, err := b.st().Message(chat, e.id)
-	if err != nil || m.Deleted || m.Text != e.text || b.serverNow().Sub(m.At) >= editServerWindow {
+	if err != nil || m.Deleted || m.Text != e.text && (!e.restored || m.Text != e.oldText) {
+		b.clearPendingEdit(e)
+		return
+	}
+	if b.serverNow().Sub(m.At) >= editServerWindow {
+		b.restorePendingEdit(e)
 		return
 	}
 	if _, err := b.sendMutated(ctx, e.chat, e.msg, whatsmeow.SendRequestExtra{}); err != nil {
@@ -153,7 +212,35 @@ func (b *Backend) resendEdit(r *editResends, e queuedEdit) {
 		b.requeueEditResend(ctx, r, k, run, e, err)
 		return
 	}
+	if e.restored && m.Text == e.oldText {
+		if err := b.st().EditMessage(chat, e.id, e.text, e.entities); err != nil {
+			b.log.Warnf("store re-sent edit %s/%s: %v", chat, e.id, err)
+			return
+		}
+		b.publishEdited(chat, e.id)
+	}
+	b.clearPendingEdit(e)
 	b.log.Infof("edit %s/%s: re-sent after an unconfirmed send", chat, e.id)
+}
+
+func (b *Backend) clearPendingEdit(e queuedEdit) {
+	if len(e.payload) > 0 {
+		b.warnIf(b.st().ClearPendingEdit(e.chat.String(), e.id, e.payload), "clear pending edit", model.Message{ChatID: e.chat.String(), ID: e.id})
+	}
+}
+
+func (b *Backend) restorePendingEdit(e queuedEdit) {
+	p, err := b.st().PendingEdit(e.chat.String(), e.id)
+	if err != nil || !bytes.Equal(p.Payload, e.payload) {
+		return
+	}
+	if restored, err := b.st().RestoreText(p.ChatID, p.ID, p.NewText, p.OriginalText, p.OriginalEntities, p.OriginalEdited); err == nil && restored {
+		b.publishEdited(p.ChatID, p.ID)
+	} else if err != nil {
+		b.log.Warnf("restore expired edit %s/%s: %v", p.ChatID, p.ID, err)
+		return
+	}
+	b.clearPendingEdit(e)
 }
 
 // requeueEditResend queues e (whose re-send run with ctx failed with err)

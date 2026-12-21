@@ -252,26 +252,31 @@ func (s *Store) EditMessage(chatJID, id, text string, ents []model.Entity) error
 		return err
 	}
 	return s.write(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`UPDATE messages SET text = ?, edited = 1
-			WHERE chat_jid = ? AND id = ? AND deleted = 0`, text, chatJID, id)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			ok, err := exists(tx, chatJID, id)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return ErrNotFound
-			}
-			return nil
-		}
-		if err := dropCard(tx, chatJID, id); err != nil {
-			return err
-		}
-		return replaceEntities(tx, chatJID, id, text, ents)
+		_, err := editMessageTx(tx, chatJID, id, text, ents)
+		return err
 	})
+}
+
+func editMessageTx(tx *sql.Tx, chatJID, id, text string, ents []model.Entity) (bool, error) {
+	res, err := tx.Exec(`UPDATE messages SET text = ?, edited = 1
+			WHERE chat_jid = ? AND id = ? AND deleted = 0`, text, chatJID, id)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		ok, err := exists(tx, chatJID, id)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			return false, ErrNotFound
+		}
+		return false, nil
+	}
+	if err := dropCard(tx, chatJID, id); err != nil {
+		return false, err
+	}
+	return true, replaceEntities(tx, chatJID, id, text, ents)
 }
 
 // MarkDeleted marks a message revoked: deleted=1, empty text, no entities,

@@ -240,6 +240,7 @@ func (b *Backend) attach(sess *session) {
 	b.handlerID = sess.wa.AddEventHandler(func(evt any) { b.handleSessionEvent(sess, evt) })
 	b.hasClient = true
 	b.lifecycleMu.Unlock()
+	b.loadPendingEdits()
 }
 
 // newBackendWithClient builds a Backend like New around a given client
