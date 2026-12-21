@@ -487,6 +487,18 @@ func TestSendPendingThenSent(t *testing.T) {
 	}
 }
 
+func TestSendDoesNotReachNetworkAfterStoreFailure(t *testing.T) {
+	b, fk := newPairedFake(t)
+	breakStore(t, b)
+	fk.send = func(context.Context, types.JID, *waE2E.Message, whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		t.Fatal("sent message without a local copy")
+		return whatsmeow.SendResponse{}, nil
+	}
+	if _, err := b.sendWithID(context.Background(), fk, jid(dm), text("hello"), "store-failed", nil, ""); err == nil {
+		t.Fatal("store failure was not reported")
+	}
+}
+
 func TestSendFailureMarksFailed(t *testing.T) {
 	b, fk := newPairedFake(t)
 	fk.send = func(context.Context, types.JID, *waE2E.Message, whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {

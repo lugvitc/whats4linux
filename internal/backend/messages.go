@@ -287,6 +287,9 @@ func (b *Backend) sendWithID(ctx context.Context, client waClient, chat types.JI
 		if saved, stored = b.saveNewMsg(c, false); stored {
 			m = saved
 		}
+		if !stored {
+			return m, fmt.Errorf("backend: outgoing message %s was not stored", id)
+		}
 	}
 	if stored {
 		if img := msg.GetImageMessage(); img != nil && len(data) > 0 {
