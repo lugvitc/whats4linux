@@ -11,6 +11,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/lugvitc/whats4linux/internal/emoji"
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
@@ -52,6 +53,7 @@ type composer struct {
 	send        *gtk.Button
 	batchSend   func() // attachment editor temporarily owns the send button
 	popup       *mentionPopup
+	emojiPop    *emojiPopup
 	preedit     bool
 	quiet       int // > 0 while the composer itself rewrites the buffer
 
@@ -61,8 +63,10 @@ type composer struct {
 	mentionTag      *gtk.TextTag
 	restoreMentions bool
 	dismissed       int // "@" offset whose suggestions Escape closed; -1 = none
+	emojiClosed     int // ":" offset whose suggestions Escape closed; -1 = none
 	typing          *typingNotifier
 	hasAt           bool // skip mention lookups on ordinary cursor movement
+	hasColon        bool // skip emoji lookups on ordinary edits
 	hasText         bool // non-whitespace text at the last control update
 
 	// onSend receives the text: sendRejected keeps it, sendCleared clears
@@ -212,11 +216,15 @@ func newComposer(c *Context) *composer {
 
 	k.popup = newMentionPopup(c, k.view)
 	k.popup.onPick = k.insertMention
+	k.emojiPop = newEmojiPopup(k.view)
+	k.emojiPop.onPick = k.insertEmoji
+	k.emojiClosed, k.dismissed = -1, -1
 	k.typing = newTypingNotifier(k.presenceFunc(), afterMain)
 
 	k.trackMentions()
 	k.buf.ConnectChanged(k.edited)
 	k.buf.NotifyProperty("cursor-position", k.updateMentions)
+	k.buf.NotifyProperty("cursor-position", k.updateEmojiSuggest)
 	k.view.ConnectPreeditChanged(func(s string) { k.preedit = s != "" })
 
 	keys := gtk.NewEventControllerKey()
@@ -238,6 +246,21 @@ func newComposer(c *Context) *composer {
 
 // key handles a key press in the text view; true consumes it.
 func (k *composer) key(keyval uint, state gdk.ModifierType) bool {
+	if k.emojiPop.visible() {
+		switch mentionKeyAction(keyval, state) {
+		case mentionUp:
+			k.emojiPop.move(-1)
+			return true
+		case mentionDown:
+			k.emojiPop.move(1)
+			return true
+		case mentionPick:
+			return k.emojiPop.pickSelected()
+		case mentionDismiss:
+			k.dismissEmoji()
+			return true
+		}
+	}
 	if k.popup.visible() {
 		switch mentionKeyAction(keyval, state) {
 		case mentionUp:
@@ -413,6 +436,7 @@ func (k *composer) edited() {
 	// Other state changes (recording, lock, attachments) call sync directly.
 	t := k.displayText()
 	k.hasAt = strings.Contains(t, "@")
+	k.hasColon = strings.Contains(t, ":")
 	if (t == "") != k.placeholder.Visible() || (strings.TrimSpace(t) != "") != k.hasText {
 		k.syncControls(t)
 	}
@@ -425,6 +449,7 @@ func (k *composer) edited() {
 		k.typing.keystroke(k.presenceChat())
 	}
 	k.refreshMentions(t)
+	k.refreshEmoji(k.text())
 }
 
 func (k *composer) submit() {
@@ -583,6 +608,80 @@ func (k *composer) dismissMentions() {
 		k.dismissed = start
 	}
 	k.popup.hide()
+}
+
+// --- ":" emoji suggestions ---
+
+// updateEmojiSuggest follows cursor moves (the popup points at the token).
+func (k *composer) updateEmojiSuggest() {
+	if k.quiet > 0 || !k.hasColon {
+		return
+	}
+	k.refreshEmoji(k.text())
+}
+
+// refreshEmoji shows or hides the ":query" suggestions at the caret.
+func (k *composer) refreshEmoji(t string) {
+	if !k.hasColon {
+		k.emojiClosed = -1
+		k.emojiPop.hide()
+		return
+	}
+	q, start, ok := view.EmojiQuery(t, k.cursor())
+	if !ok {
+		k.emojiClosed = -1
+		k.emojiPop.hide()
+		return
+	}
+	if start == k.emojiClosed {
+		k.emojiPop.hide()
+		return
+	}
+	matches := emoji.Search(q, emojiSuggestMax)
+	if len(matches) == 0 {
+		k.emojiPop.hide()
+		return
+	}
+	k.emojiPop.show(matches, k.caretRect(start))
+}
+
+// dismissEmoji hides the suggestions of the token at the caret until it is
+// edited again.
+func (k *composer) dismissEmoji() {
+	if _, start, ok := view.EmojiQuery(k.text(), k.cursor()); ok {
+		k.emojiClosed = start
+	}
+	k.emojiPop.hide()
+}
+
+// insertEmoji replaces the ":query" token at the caret with e, carrying the
+// picker's skin tone.
+func (k *composer) insertEmoji(e emoji.Emoji) {
+	rs := []rune(k.text())
+	cur := k.cursor()
+	_, start, ok := view.EmojiQuery(string(rs), cur)
+	if !ok {
+		return
+	}
+	end := cur
+	for end < len(rs) && view.IsEmojiQueryRune(rs[end]) {
+		end++
+	}
+	seq := e.Char
+	if h := k.c.host(); h != nil {
+		if st := emojiState(h); st != nil {
+			seq = e.WithTone(st.State().Tone)
+		}
+	}
+	k.quiet++
+	k.buf.Delete(k.buf.IterAtOffset(start), k.buf.IterAtOffset(end))
+	k.buf.Insert(k.buf.IterAtMark(k.buf.GetInsert()), seq)
+	k.quiet--
+	k.hasColon = strings.Contains(k.text(), ":")
+	k.emojiClosed = -1
+	k.emojiPop.hide()
+	k.sync()
+	k.focus()
 }
 
 // memberCache loads local suggestions on group open and refreshes them off
