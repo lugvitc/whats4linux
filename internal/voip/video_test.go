@@ -62,13 +62,18 @@ func TestRotateFrame(t *testing.T) {
 }
 
 func TestDisplayRotation(t *testing.T) {
-	for bits, want := range []int{0, 1, 2, 3} {
+	for bits, want := range []int{0, 3, 2, 1} {
 		if got := displayRotation(bits); got != want {
 			t.Errorf("displayRotation(%d) = %d, want %d clockwise turns", bits, got, want)
 		}
 	}
-	if got := displayRotation(-1); got != 3 {
-		t.Errorf("displayRotation(-1) = %d, want 3", got)
+	if got := displayRotation(-1); got != 1 {
+		t.Errorf("displayRotation(-1) = %d, want 1", got)
+	}
+	for signaling, want := range []int{0, 1, 2, 3} {
+		if got := signalingRotation(signaling); got != want {
+			t.Errorf("signalingRotation(%d) = %d, want %d", signaling, got, want)
+		}
 	}
 }
 
@@ -82,9 +87,8 @@ func TestVideoReceiverRotatesInWhatsAppDirection(t *testing.T) {
 	}
 	var got VideoFrame
 	r := newVideoReceiver(func(f VideoFrame) { got = f })
-	// Meowcaller's DisplayOrientation is already the standardized receiver
-	// rotation: bit 1 means 90° clockwise, so the top-left source pixel lands
-	// at the top-right of the 240x320 frame.
+	// Frame-info bit 1 is rendered as 270° clockwise (90° counter-clockwise):
+	// the top-left source pixel lands at the bottom-left of the 240x320 frame.
 	r.SetOrientation(1)
 	if err := r.WriteVideo([]byte{0, 0, 0, 1}); err != nil {
 		t.Fatal(err)
@@ -95,9 +99,9 @@ func TestVideoReceiverRotatesInWhatsAppDirection(t *testing.T) {
 	if got.Width != videoDecodeH || got.Height != videoDecodeW {
 		t.Fatalf("rotated size %dx%d", got.Width, got.Height)
 	}
-	off := (videoDecodeH - 1) * 4
+	off := ((videoDecodeW - 1) * videoDecodeH) * 4
 	if got.Data[off] != 10 || got.Data[off+1] != 20 || got.Data[off+2] != 30 {
-		t.Fatalf("top-left pixel rotated to %v, want top-right", got.Data[off:off+4])
+		t.Fatalf("top-left pixel rotated to %v, want bottom-left", got.Data[off:off+4])
 	}
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
@@ -120,6 +124,21 @@ func TestVideoReceiverRTPOrientationBeatsSignaling(t *testing.T) {
 	if got := r.orient.Load(); got != 1 {
 		t.Fatalf("signaling orientation = %d, want 1", got)
 	}
+	// Signaling 3 and RTP bit 1 are the same physical rotation (270° CW).
+	r2 := newVideoReceiver(func(VideoFrame) {})
+	r2.SetSignalingOrientation(3)
+	if got := r2.orient.Load(); got != 3 {
+		t.Fatalf("signaling orientation 3 = %d, want 3", got)
+	}
+	r2.SetOrientation(1)
+	if got := r2.orient.Load(); got != 3 {
+		t.Fatalf("RTP orientation bit 1 = %d, want 3", got)
+	}
+	r2.SetSignalingOrientation(0)
+	if got := r2.orient.Load(); got != 3 {
+		t.Fatalf("signaling overwrote RTP orientation: %d", got)
+	}
+	r2.Close()
 	if err := r.WriteVideo([]byte{1}); err != nil {
 		t.Fatal(err)
 	}

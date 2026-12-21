@@ -222,10 +222,19 @@ func newVideoReceiver(emit func(VideoFrame)) *videoReceiver {
 	return &videoReceiver{emit: emit, newDec: newVideoDecoderFn}
 }
 
-// displayRotation normalizes meowcaller's CVO receiver rotation. Meowcaller
-// already converts the RTP media-frame-info bits to standardized clockwise
-// quarter turns, so values 0..3 are applied directly.
+// displayRotation converts WhatsApp's RTP media-frame-info rotation bits to
+// clockwise quarter turns for rendering. The wire bits count the opposite
+// direction from device_orientation: bits 1 render as 270° clockwise and
+// bits 3 as 90° clockwise (matching WhatsApp Web's Rotate270/Rotate90).
 func displayRotation(orientation int) int {
+	o := ((orientation % 4) + 4) % 4
+	return (4 - o) % 4
+}
+
+// signalingRotation converts a <video device_orientation> value to clockwise
+// quarter turns. Signaling counts in the rendering direction directly
+// (signaling 1 is 90° clockwise, 3 is 270° clockwise).
+func signalingRotation(orientation int) int {
 	return ((orientation % 4) + 4) % 4
 }
 
@@ -244,7 +253,12 @@ func (r *videoReceiver) SetSignalingOrientation(orientation int) {
 }
 
 func (r *videoReceiver) setOrientation(orientation int, fromRTP bool) {
-	next := int32(displayRotation(orientation))
+	var next int32
+	if fromRTP {
+		next = int32(displayRotation(orientation))
+	} else {
+		next = int32(signalingRotation(orientation))
+	}
 	r.mu.Lock()
 	if fromRTP {
 		r.rtpOrientation = true
