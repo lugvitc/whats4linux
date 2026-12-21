@@ -63,7 +63,8 @@ type Manager struct {
 	// media is the call whose audio was started (answered or placed).
 	// The microphone and speaker are opened only for it: a device picked
 	// while a call still rings is stored and used when it is answered.
-	media *meowcaller.Call
+	media      *meowcaller.Call
+	mediaReady bool // OnReady fired for the current call
 	// micMu and speakerMu serialise the rewires of each device: two picks
 	// racing would otherwise both install a device and leak one of them.
 	micMu, speakerMu sync.Mutex
@@ -85,6 +86,11 @@ type Manager struct {
 	muted           bool
 	frame           VideoFrame
 	frameSeq        uint64
+
+	// camera is the current call's outbound video session.
+	camera         *localVideoSession
+	cameraStarting bool
+	cameraGen      uint64
 }
 
 // Seams (tests replace them): opening the audio devices, answering,
@@ -358,11 +364,15 @@ type callMedia struct {
 	mic     meowcaller.AudioSource
 	speaker meowcaller.AudioSink
 	video   *videoReceiver
+	camera  *localVideoSession
 }
 
 func (c *callMedia) close() {
 	if c == nil {
 		return
+	}
+	if c.camera != nil {
+		c.camera.close()
 	}
 	if c.call != nil {
 		c.call.ReceiveVideo(nil)
@@ -391,13 +401,18 @@ func (m *Manager) clearLocked() *callMedia {
 		mic:     m.mic,
 		speaker: m.speaker,
 		video:   m.videoSink,
+		camera:  m.camera,
 	}
 	m.call = nil
 	m.media = nil
+	m.mediaReady = false
 	m.player = nil
 	m.mic = nil
 	m.speaker = nil
 	m.videoSink = nil
+	m.camera = nil
+	m.cameraStarting = false
+	m.cameraGen++
 	m.video = false
 	m.videoBase = false
 	m.videoActive = false
@@ -497,6 +512,12 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 	call.OnReady(func() {
 		connected()
 		log.Printf("voip: call %s media flowing", call.ID())
+		m.mu.Lock()
+		if m.call == call {
+			m.mediaReady = true
+		}
+		m.mu.Unlock()
+		go m.startLocalVideo(call, false)
 		m.notify()
 	})
 	call.OnVideoState(func(st meowcaller.VideoState) {
@@ -520,10 +541,10 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 }
 
 // onVideoState follows the peer's video state. A mid-call upgrade is
-// accepted automatically (there is no local camera, so inbound video is
-// receive-only) and the call is marked as video only once acceptance
-// succeeds. Reject/cancel rolls a voice call back to voice and resets the
-// acceptance gate so a later upgrade request can be handled.
+// accepted automatically and then the local camera is enabled too, so both
+// sides exchange video. The call is marked video only once acceptance
+// succeeds; reject/cancel rolls a voice call back to voice, stops the local
+// camera, and resets the acceptance gate.
 func (m *Manager) onVideoState(call *meowcaller.Call, st meowcaller.VideoState) {
 	log.Printf("voip: call %s video state active=%v upgrade=%v orientation=%d", call.ID(), st.Active, st.Upgrade, st.Orientation)
 	cancelUpgrade := st.Raw == signaling.VideoStateUpgradeReject || st.Raw == signaling.VideoStateUpgradeCancel
@@ -540,6 +561,7 @@ func (m *Manager) onVideoState(call *meowcaller.Call, st meowcaller.VideoState) 
 	accept := false
 	var acceptGen uint64
 	persist := 0 // +1 mark video, -1 roll back to voice, 0 unchanged
+	stopCamera := false
 	if cancelUpgrade {
 		m.videoAccepting = false
 		m.videoUpgradeGen++
@@ -547,6 +569,7 @@ func (m *Manager) onVideoState(call *meowcaller.Call, st meowcaller.VideoState) 
 		if m.video && !m.videoBase {
 			m.video = false
 			persist = -1
+			stopCamera = !m.videoBase
 		}
 	} else {
 		if st.Upgrade && !m.videoAccepting && !m.video {
@@ -572,6 +595,9 @@ func (m *Manager) onVideoState(call *meowcaller.Call, st meowcaller.VideoState) 
 		}
 	}
 	m.histMu.Unlock()
+	if stopCamera {
+		m.stopLocalVideo(call, true)
+	}
 	if accept {
 		go func() {
 			if err := acceptVideoFn(call); err != nil {
@@ -605,6 +631,9 @@ func (m *Manager) onVideoState(call *meowcaller.Call, st meowcaller.VideoState) 
 				}
 			}
 			m.histMu.Unlock()
+			// startLocalVideo checks that the call is still current and
+			// video was not rolled back in the meantime.
+			go m.startLocalVideo(call, true)
 			m.notify()
 		}()
 	}
@@ -698,7 +727,11 @@ func (m *Manager) startAudio(call *meowcaller.Call, hangupOnFail bool) {
 		return
 	}
 	m.media = call
+	ready := m.mediaReady
 	m.mu.Unlock()
+	if ready {
+		go m.startLocalVideo(call, false)
+	}
 	go func() {
 		if err := m.rewireMic(call); err != nil {
 			log.Printf("voip: microphone: %v", err)

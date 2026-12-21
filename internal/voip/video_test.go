@@ -62,13 +62,13 @@ func TestRotateFrame(t *testing.T) {
 }
 
 func TestDisplayRotation(t *testing.T) {
-	for bits, want := range []int{0, 3, 2, 1} {
+	for bits, want := range []int{0, 1, 2, 3} {
 		if got := displayRotation(bits); got != want {
 			t.Errorf("displayRotation(%d) = %d, want %d clockwise turns", bits, got, want)
 		}
 	}
-	if got := displayRotation(-1); got != 1 {
-		t.Errorf("displayRotation(-1) = %d, want 1", got)
+	if got := displayRotation(-1); got != 3 {
+		t.Errorf("displayRotation(-1) = %d, want 3", got)
 	}
 }
 
@@ -82,8 +82,9 @@ func TestVideoReceiverRotatesInWhatsAppDirection(t *testing.T) {
 	}
 	var got VideoFrame
 	r := newVideoReceiver(func(f VideoFrame) { got = f })
-	// Frame-info bit 1 means 270° clockwise (90° counter-clockwise): the
-	// top-left source pixel lands at the bottom-left of the 240x320 frame.
+	// Meowcaller's DisplayOrientation is already the standardized receiver
+	// rotation: bit 1 means 90° clockwise, so the top-left source pixel lands
+	// at the top-right of the 240x320 frame.
 	r.SetOrientation(1)
 	if err := r.WriteVideo([]byte{0, 0, 0, 1}); err != nil {
 		t.Fatal(err)
@@ -94,9 +95,9 @@ func TestVideoReceiverRotatesInWhatsAppDirection(t *testing.T) {
 	if got.Width != videoDecodeH || got.Height != videoDecodeW {
 		t.Fatalf("rotated size %dx%d", got.Width, got.Height)
 	}
-	off := ((videoDecodeW - 1) * videoDecodeH) * 4
+	off := (videoDecodeH - 1) * 4
 	if got.Data[off] != 10 || got.Data[off+1] != 20 || got.Data[off+2] != 30 {
-		t.Fatalf("top-left pixel rotated to %v, want bottom-left", got.Data[off:off+4])
+		t.Fatalf("top-left pixel rotated to %v, want top-right", got.Data[off:off+4])
 	}
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
@@ -116,8 +117,8 @@ func TestVideoReceiverRTPOrientationBeatsSignaling(t *testing.T) {
 	defer r.Close()
 	// Signaling fills in before any RTP frame metadata arrived.
 	r.SetSignalingOrientation(1)
-	if got := r.orient.Load(); got != 3 {
-		t.Fatalf("signaling orientation = %d, want 3", got)
+	if got := r.orient.Load(); got != 1 {
+		t.Fatalf("signaling orientation = %d, want 1", got)
 	}
 	if err := r.WriteVideo([]byte{1}); err != nil {
 		t.Fatal(err)
@@ -265,6 +266,33 @@ func TestFFmpegDecoderKeepsNewestAccessUnit(t *testing.T) {
 	}
 }
 
+func TestFFmpegDecoderPreservesQueuedKeyframe(t *testing.T) {
+	d := &ffmpegDecoder{frames: make(chan []byte, 1), done: make(chan struct{})}
+	defer close(d.done)
+	idr := []byte{0, 0, 0, 1, 0x65, 0xaa}
+	delta := []byte{0, 0, 0, 1, 0x41, 0xbb}
+	if err := d.WriteVideo(idr); err != nil {
+		t.Fatal(err)
+	}
+	// A delta frame arriving while the IDR is still queued must not evict it.
+	if err := d.WriteVideo(delta); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-d.frames; !bytes.Equal(got, idr) {
+		t.Fatalf("queued %x, want the keyframe %x", got, idr)
+	}
+	// A newer IDR replaces a queued delta frame.
+	if err := d.WriteVideo(delta); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.WriteVideo(idr); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-d.frames; !bytes.Equal(got, idr) {
+		t.Fatalf("queued %x, want the newer keyframe", got)
+	}
+}
+
 func TestVideoReceiverDecoderFailureLoggedOnce(t *testing.T) {
 	prev := newVideoDecoderFn
 	t.Cleanup(func() { newVideoDecoderFn = prev })
@@ -374,6 +402,13 @@ func TestManagerVideoStateAndMute(t *testing.T) {
 	if i := m.Info(); !i.Video || i.VideoActive {
 		t.Fatalf("stopped video info %+v", i)
 	}
+	// The upgrade enabled the local camera for the active call.
+	voipTestWait(t, "local video enabled", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.camera != nil
+	})
+	m.endCall(call)
 }
 
 func TestManagerVideoFrameAndEndClears(t *testing.T) {

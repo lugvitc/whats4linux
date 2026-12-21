@@ -17,9 +17,8 @@ import (
 // Inbound video arrives from meowcaller as Annex-B H.264 access units (one
 // per RTP frame). The screen needs RGBA pixels, so each call's video sink
 // pipes the access units through ffmpeg (already a media dependency of the
-// app) and keeps the newest decoded frame upright (RTP orientation applied).
-// Video is receive-only in this milestone: there is no local camera capture,
-// encoder, or SendVideo path.
+// app) and keeps the newest decoded frame upright (CVO orientation applied).
+// Outbound camera video is captured and encoded in camera.go.
 const (
 	videoDecodeW = 320
 	videoDecodeH = 240
@@ -46,12 +45,17 @@ var newVideoDecoderFn = newFFmpegDecoder
 func newFFmpegDecoder(onFrame func([]byte)) (videoDecoder, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	vf := fmt.Sprintf(
-		"scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2",
+		"scale=%d:%d:flags=fast_bilinear:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2",
 		videoDecodeW, videoDecodeH, videoDecodeW, videoDecodeH,
 	)
+	// Frame threading and large packet queues add hundreds of milliseconds of
+	// latency at 30 fps: decode on one thread, avoid input buffering, and use
+	// a cheap scaler.
 	cmd := misc.FFmpegCommand(ctx,
 		"-nostdin", "-hide_banner", "-loglevel", "error",
-		"-flags", "low_delay", "-probesize", "32", "-analyzeduration", "0",
+		"-flags", "low_delay", "-flags2", "fast",
+		"-threads", "1",
+		"-probesize", "32", "-analyzeduration", "0",
 		"-f", "h264", "-i", "pipe:0",
 		"-an", "-vf", vf, "-pix_fmt", "rgba",
 		"-f", "rawvideo", "-flush_packets", "1", "pipe:1",
@@ -76,7 +80,7 @@ func newFFmpegDecoder(onFrame func([]byte)) (videoDecoder, error) {
 		cmd:       cmd,
 		cancel:    cancel,
 		stdin:     stdin,
-		frames:    make(chan []byte, 16),
+		frames:    make(chan []byte, 1),
 		done:      make(chan struct{}),
 		writeDone: make(chan struct{}),
 		exited:    make(chan struct{}),
@@ -104,9 +108,25 @@ type ffmpegDecoder struct {
 	once      sync.Once
 }
 
+// auHasIDR reports whether an Annex-B access unit contains an IDR slice.
+func auHasIDR(au []byte) bool {
+	for off := 0; off < len(au); {
+		idx, n := startCode(au, off)
+		if idx < 0 || idx+n >= len(au) {
+			return false
+		}
+		if au[idx+n]&0x1f == 5 {
+			return true
+		}
+		off = idx + n + 1
+	}
+	return false
+}
+
 // WriteVideo queues one access unit; when ffmpeg falls behind, the oldest
-// queued frame is dropped instead of stalling the call's audio receive
-// loop or letting video latency grow with a permanently full queue.
+// non-keyframe is dropped instead of stalling the call's audio receive loop
+// or letting video latency grow with a permanently full queue. A queued
+// keyframe is kept (dropping it would freeze decoding until the next IDR).
 func (d *ffmpegDecoder) WriteVideo(accessUnit []byte) error {
 	select {
 	case <-d.done:
@@ -121,8 +141,16 @@ func (d *ffmpegDecoder) WriteVideo(accessUnit []byte) error {
 		return nil
 	default:
 	}
+	// Queue full: keep a keyframe over a delta frame.
 	select {
-	case <-d.frames:
+	case queued := <-d.frames:
+		if auHasIDR(queued) && !auHasIDR(accessUnit) {
+			select {
+			case d.frames <- queued:
+			default:
+			}
+			return nil
+		}
 	default:
 	}
 	select {
@@ -194,18 +222,17 @@ func newVideoReceiver(emit func(VideoFrame)) *videoReceiver {
 	return &videoReceiver{emit: emit, newDec: newVideoDecoderFn}
 }
 
-// displayRotation converts WhatsApp's frame-info and device_orientation
-// bits to clockwise quarter turns for rendering. WhatsApp Web applies the
-// inverse of the raw bits (1 -> 270° clockwise, 3 -> 90° clockwise).
+// displayRotation normalizes meowcaller's CVO receiver rotation. Meowcaller
+// already converts the RTP media-frame-info bits to standardized clockwise
+// quarter turns, so values 0..3 are applied directly.
 func displayRotation(orientation int) int {
-	o := ((orientation % 4) + 4) % 4
-	return (4 - o) % 4
+	return ((orientation % 4) + 4) % 4
 }
 
 // SetOrientation implements meowcaller.VideoOrientationSink with the
-// orientation carried in RTP frame metadata. A change flushes the decoder
-// so access units already queued with the previous orientation cannot be
-// rendered with the new one.
+// standardized receiver rotation carried in RTP frame metadata. A change
+// flushes the decoder so access units already queued with the previous
+// orientation cannot be rendered with the new one.
 func (r *videoReceiver) SetOrientation(orientation int) {
 	r.setOrientation(orientation, true)
 }
@@ -332,7 +359,7 @@ func rotateFrame(src []byte, w, h, orientation int) ([]byte, int, int) {
 			for x := range w {
 				si := (y*w + x) * 4
 				di := ((h-1-y)*w + (w - 1 - x)) * 4
-				copy(dst[di:di+4], src[si:si+4])
+				dst[di], dst[di+1], dst[di+2], dst[di+3] = src[si], src[si+1], src[si+2], src[si+3]
 			}
 		}
 		return dst, w, h
@@ -342,7 +369,7 @@ func rotateFrame(src []byte, w, h, orientation int) ([]byte, int, int) {
 			for x := range w {
 				si := (y*w + x) * 4
 				di := (x*dw + (h - 1 - y)) * 4
-				copy(dst[di:di+4], src[si:si+4])
+				dst[di], dst[di+1], dst[di+2], dst[di+3] = src[si], src[si+1], src[si+2], src[si+3]
 			}
 		}
 		return dst, dw, dh
@@ -352,7 +379,7 @@ func rotateFrame(src []byte, w, h, orientation int) ([]byte, int, int) {
 			for x := range w {
 				si := (y*w + x) * 4
 				di := ((w-1-x)*dw + y) * 4
-				copy(dst[di:di+4], src[si:si+4])
+				dst[di], dst[di+1], dst[di+2], dst[di+3] = src[si], src[si+1], src[si+2], src[si+3]
 			}
 		}
 		return dst, dw, dh

@@ -84,12 +84,15 @@ Chat info and groups (milestone 5):
 
 Calls (1:1 only; group calls are not supported yet):
 
-- Voice calls with mute and audio device selection, plus video calls with
-  inbound video playback (receive-only: there is no local camera capture or
-  outbound video encoding yet). Inbound call video needs `ffmpeg` on `PATH`
-  to decode H.264; without it the video pane stays on "Starting video…".
-  An inbound audio→video upgrade is accepted automatically so the remote
-  camera can be shown.
+- Voice calls with mute and audio device selection, plus two-way video
+  calls: the local camera is captured and encoded to H.264 with FFmpeg
+  (`libx264`) and sent through the call, while inbound H.264 is decoded with
+  FFmpeg for display. On Linux the first V4L2 capture node is used (override
+  with `W4L_CAMERA_DEVICE=/dev/videoN`). If the camera cannot be opened, the
+  call continues with inbound video only. Inbound call video needs `ffmpeg` on
+  `PATH`; without it the video pane stays on "Starting video…". An inbound
+  audio→video upgrade is accepted automatically and enables the local camera
+  so both sides exchange video.
 
 Media, settings and the other features of the previous web-based UI follow
 in later milestones.
@@ -202,10 +205,10 @@ For a native build, install the following prerequisites.
   `libjpeg-dev`, Fedora `libjpeg-turbo-devel`, Arch `libjpeg-turbo`): photos
   are decoded at display size with libjpeg's DCT scaling (GTK already links
   the library at run time);
-- FFmpeg on `PATH`: required for inbound call video playback (H.264 decoding)
-  and optional for outgoing video thumbnails and very large non-JPEG image
-  previews (those need the `fd` protocol). Voice calls and sending without
-  call video work without FFmpeg.
+- FFmpeg on `PATH`: required for call video (H.264 decoding and local camera
+  encoding via `libx264`) and optional for outgoing video thumbnails and very
+  large non-JPEG image previews (those need the `fd` protocol). Voice calls
+  work without FFmpeg.
 - the GTK 3 and Ayatana AppIndicator development files for the tray helper
   (`whats4linux_tray`): Debian/Ubuntu `libgtk-3-dev libayatana-appindicator3-dev`,
   Fedora `gtk3-devel libayatana-appindicator-gtk3-devel`, Arch `gtk3

@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -49,16 +50,92 @@ type voipTestSeams struct {
 	mu        sync.Mutex
 	mics      []*voipTestDev
 	speakers  []*voipTestDev
+	cameras   []*voipTestCamera
+	sent      [][]byte
+	sentDur   []time.Duration
 	answerErr error
 	answers   int
 	openErr   error
+	cameraErr error
+	enableErr error
+	sendErr   error
+	sending   bool
+	enables   int
+	disables  int
+}
+
+type voipTestCamera struct {
+	frames chan []byte
+	once   sync.Once
+	closed atomic.Bool
+}
+
+func (c *voipTestCamera) Frames() <-chan []byte { return c.frames }
+func (c *voipTestCamera) Err() error            { return nil }
+func (c *voipTestCamera) Close() error {
+	c.closed.Store(true)
+	c.once.Do(func() { close(c.frames) })
+	return nil
+}
+func (c *voipTestCamera) isClosed() bool { return c.closed.Load() }
+func (c *voipTestCamera) push(au []byte) {
+	select {
+	case c.frames <- au:
+	default:
+	}
 }
 
 func voipTestInstall(t *testing.T) *voipTestSeams {
 	t.Helper()
 	s := &voipTestSeams{}
 	pMic, pSpk, pAns := openMicFn, openSpeakerFn, answerFn
-	t.Cleanup(func() { openMicFn, openSpeakerFn, answerFn = pMic, pSpk, pAns })
+	pCam, pEnable, pDisable, pSend, pSending := openCameraFn, enableVideoFn, disableVideoFn, sendVideoFn, callSendingFn
+	t.Cleanup(func() {
+		openMicFn, openSpeakerFn, answerFn = pMic, pSpk, pAns
+		openCameraFn, enableVideoFn, disableVideoFn, sendVideoFn, callSendingFn = pCam, pEnable, pDisable, pSend, pSending
+	})
+	openCameraFn = func() (cameraCapture, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.cameraErr != nil {
+			return nil, s.cameraErr
+		}
+		cam := &voipTestCamera{frames: make(chan []byte, 4)}
+		s.cameras = append(s.cameras, cam)
+		return cam, nil
+	}
+	callSendingFn = func(*meowcaller.Call) bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.sending
+	}
+	enableVideoFn = func(*meowcaller.Call) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.enableErr != nil {
+			return s.enableErr
+		}
+		s.enables++
+		s.sending = true
+		return nil
+	}
+	disableVideoFn = func(*meowcaller.Call) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.disables++
+		s.sending = false
+		return nil
+	}
+	sendVideoFn = func(_ *meowcaller.Call, au []byte, d time.Duration) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.sendErr != nil {
+			return s.sendErr
+		}
+		s.sent = append(s.sent, append([]byte(nil), au...))
+		s.sentDur = append(s.sentDur, d)
+		return nil
+	}
 	openMicFn = func(id string) (meowcaller.AudioSource, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
