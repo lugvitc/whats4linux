@@ -3,7 +3,6 @@ package gtkui
 import (
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
-	"github.com/diamondburned/gotk4/pkg/pango"
 
 	"github.com/lugvitc/whats4linux/internal/emoji"
 )
@@ -90,24 +89,20 @@ func sameEmojis(a, b []emoji.Emoji) bool {
 	return true
 }
 
-// row is one suggestion: the emoji and its CLDR name.
+// row is one suggestion: just the emoji (the name is its tooltip and
+// accessible label; a truncated name label only added an ellipsis).
 func (p *emojiPopup) row(e emoji.Emoji) *gtk.ListBoxRow {
 	box := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	box.AddCSSClass("emoji-suggest-row")
 	ch := gtk.NewLabel(e.Char)
 	ch.AddCSSClass("emoji-suggest-char")
 	box.Append(ch)
-	name := gtk.NewLabel(e.Name)
-	name.AddCSSClass("emoji-suggest-name")
-	name.SetXAlign(0)
-	name.SetEllipsize(pango.EllipsizeEnd)
-	name.SetMaxWidthChars(24)
-	box.Append(name)
 
 	row := gtk.NewListBoxRow()
 	row.SetChild(box)
 	row.SetCanFocus(false)
 	row.SetTooltipText(e.Name)
+	setAccessibleLabel(row, e.Name)
 	return row
 }
 
