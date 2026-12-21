@@ -23,7 +23,7 @@ func isNotice(m model.Message) bool { return m.Kind.IsNotice() }
 func unsent(m model.Message) bool {
 	// Only our own messages can be unsent; an incoming message's status
 	// carries no send state (history imports may leave it unset/failed).
-	return m.FromMe && (m.Status == model.StatusPending || m.Status == model.StatusFailed)
+	return m.FromMe && (m.Status == model.StatusPending || m.Status == model.StatusFailed || m.Status == model.StatusUnconfirmed)
 }
 
 // actionable: a real, delivered-or-received, not revoked message.

@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 var (
@@ -247,7 +248,7 @@ func (b *Backend) Revoke(ctx context.Context, chatID, messageID string) error {
 	if m.Deleted {
 		return nil
 	}
-	if m.Kind == model.KindPinNotice || m.Status == model.StatusPending || m.Status == model.StatusFailed {
+	if m.Kind == model.KindPinNotice || m.Status == model.StatusPending || m.Status == model.StatusFailed || m.Status == model.StatusUnconfirmed {
 		return fmt.Errorf("fake: revoke a notice or unsent message: %w", model.ErrNotAllowed)
 	}
 	if !m.FromMe && !b.selfAdminLocked(chatID) {
@@ -314,7 +315,7 @@ func (b *Backend) recipientsLocked(chatID string, m model.Message) []model.Recip
 	}
 	derive := func(jid, name string) model.RecipientStatus {
 		r := model.RecipientStatus{JID: jid, Name: name, Status: m.Status}
-		if m.Status >= model.StatusDelivered && m.Status != model.StatusFailed {
+		if m.Status >= model.StatusDelivered && m.Status != model.StatusFailed && m.Status != model.StatusUnconfirmed {
 			r.DeliveredAt = m.At.Add(time.Minute)
 		}
 		if m.Status == model.StatusRead || m.Status == model.StatusPlayed {
@@ -478,7 +479,7 @@ func (b *Backend) recipientSetLocked(chatID string) map[string]bool {
 // caller, as the real backend does).
 func (b *Backend) advanceLocked(chatID string, i int, st model.MessageStatus) {
 	m := &b.msgs[chatID][i]
-	if st <= m.Status || m.Status == model.StatusFailed {
+	if !view.StatusAdvances(m.Status, st) {
 		return
 	}
 	m.Status = st
@@ -503,10 +504,10 @@ func aggregateAmong(rows []model.RecipientStatus, members map[string]bool, voice
 		if members != nil && !members[r.JID] {
 			continue
 		}
-		if r.Status >= model.StatusDelivered && r.Status != model.StatusFailed {
+		if r.Status >= model.StatusDelivered && r.Status != model.StatusFailed && r.Status != model.StatusUnconfirmed {
 			delivered++
 		}
-		if r.Status >= model.StatusRead && r.Status != model.StatusFailed {
+		if r.Status >= model.StatusRead && r.Status != model.StatusFailed && r.Status != model.StatusUnconfirmed {
 			read++
 		}
 		if r.Status == model.StatusPlayed {

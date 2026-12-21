@@ -29,7 +29,7 @@ var _ model.MediaService = (*Backend)(nil)
 // image cache inside sendAndStore) so our own bubble is Ready without
 // downloading → sendAndStore, whose pending echo (EventNewMessage) and
 // result carry the enriched Media. Returns the message with its final
-// status (StatusFailed + error when the send failed after storing); an
+// status (StatusFailed or StatusUnconfirmed + error when the send failed after storing); an
 // upload failure stores nothing. Caption is ignored for audio and stickers;
 // a blank caption is none. Validation failures wrap model.ErrInvalid.
 // Network and disk I/O; never call it on the GTK main thread.

@@ -237,7 +237,7 @@ func (p *msgInfoPanel) buildPreview() gtk.Widgetter {
 func (p *msgInfoPanel) setStatus(st model.MessageStatus) {
 	p.status = st
 	setClass(&p.ticks.Widget, "read", st == model.StatusRead || st == model.StatusPlayed)
-	setClass(&p.ticks.Widget, "failed", st == model.StatusFailed)
+	setClass(&p.ticks.Widget, "failed", st == model.StatusFailed || st == model.StatusUnconfirmed)
 	p.ticks.QueueDraw()
 }
 

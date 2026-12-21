@@ -185,6 +185,9 @@ func (b *Backend) openSession() (*session, error) {
 	if sess.store, err = b.openStore(); err != nil {
 		return sess, err
 	}
+	if err = sess.store.MarkInterruptedSends(); err != nil {
+		return sess, fmt.Errorf("backend: recover interrupted sends: %w", err)
+	}
 	db, err := sql.Open("sqlite3", sessionDSN(b.paths.session))
 	if err != nil {
 		return sess, fmt.Errorf("backend: open session database: %w", err)

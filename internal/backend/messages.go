@@ -233,7 +233,11 @@ func (b *Backend) sendMutated(ctx context.Context, chat types.JID, msg *waE2E.Me
 	extra.CheckPermissions = !isOwnRevoke(msg)
 	resp, err := c.SendMessage(ctx, chat, msg, extra)
 	// not connected / timed out → model.ErrOffline; no permission → model.ErrNotAllowed
-	return resp, markNotAllowed(markOffline(err))
+	err = markNotAllowed(markOffline(err))
+	if sendMayHaveLeft(err) {
+		err = fmt.Errorf("%w: %w", model.ErrUnconfirmed, err)
+	}
+	return resp, err
 }
 
 // isOwnRevoke reports whether msg (possibly wrapped) is a REVOKE of one of
@@ -316,6 +320,9 @@ func (b *Backend) deliverStored(ctx context.Context, chat types.JID, msg *waE2E.
 	st := model.StatusSent
 	if sendErr != nil {
 		st = model.StatusFailed
+		if sendMayHaveLeft(sendErr) {
+			st = model.StatusUnconfirmed
+		}
 	}
 	m.Status = st
 	if stored {
@@ -620,8 +627,8 @@ func (b *Backend) SendReaction(ctx context.Context, chatID, senderJID, messageID
 	if _, err := b.sendMessage(ctx, chat, client.BuildReaction(chat, sender, messageID, emoji), whatsmeow.SendRequestExtra{}); err != nil {
 		return err
 	}
-	if err := b.st().AddReaction(chatID, messageID, b.ownJID(), emoji); err != nil && !errors.Is(err, store.ErrNotFound) {
-		b.log.Warnf("store own reaction: %v", err)
+	if err := b.st().AddReaction(chatID, messageID, b.ownJID(), emoji); err != nil {
+		return fmt.Errorf("backend: store own reaction: %w", err)
 	}
 	return nil
 }

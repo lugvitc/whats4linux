@@ -397,7 +397,7 @@ func (k *chatController) apply(ev model.Event) {
 		if ev.Retry && ev.NewStatus == model.StatusPending {
 			k.msgs = slices.Clone(k.msgs)
 			for i, m := range k.msgs {
-				if m.FromMe && m.Status == model.StatusFailed && slices.Contains(ev.MessageIDs, m.ID) {
+				if m.FromMe && (m.Status == model.StatusFailed || m.Status == model.StatusUnconfirmed) && slices.Contains(ev.MessageIDs, m.ID) {
 					k.msgs[i].Status = model.StatusPending
 				}
 			}

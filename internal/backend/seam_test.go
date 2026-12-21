@@ -512,14 +512,14 @@ func TestSendPathsWithFakeClient(t *testing.T) {
 	if err := b.PinMessage(ctx, group, "g1", false); err == nil {
 		t.Fatal("pin send error swallowed")
 	}
-	// Storing the outcome may fail after a successful send: logged only.
+	// Storing an action after a successful send may fail, and is reported.
 	fk.send = nil
 	breakStore(t, b)
-	if err := b.SendReaction(ctx, group, dm, "g1", "x"); err != nil {
-		t.Fatalf("reaction store failure surfaced: %v", err)
+	if err := b.SendReaction(ctx, group, dm, "g1", "x"); err == nil {
+		t.Fatal("reaction store failure hidden")
 	}
-	if _, err := b.Send(ctx, dm, Outgoing{Text: "x"}); err != nil {
-		t.Fatalf("send with a broken store: %v", err)
+	if _, err := b.Send(ctx, dm, Outgoing{Text: "x"}); err == nil {
+		t.Fatal("sent without a local copy")
 	}
 }
 

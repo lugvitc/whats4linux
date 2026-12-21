@@ -147,7 +147,7 @@ func (p *mediaPart) photoFooter() *gtk.Box {
 		p.meta.Append(space)
 		p.root.AddOverlay(p.meta)
 	}
-	p.meta.SetCanTarget(p.msg.Status == model.StatusFailed)
+	p.meta.SetCanTarget(p.msg.Status == model.StatusFailed || p.msg.Status == model.StatusUnconfirmed)
 	p.meta.SetVisible(true)
 	return p.meta
 }

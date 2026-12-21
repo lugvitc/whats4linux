@@ -88,7 +88,7 @@ func (b *Backend) LikeStatus(ctx context.Context, id string, like bool) error {
 	own, at := b.ownJID(), reactionTime(msg, b.serverNow())
 	b.reactTimes().record(reactionTimeKey(model.StatusBroadcastJID, id, own), unixMS(at))
 	if err := b.st().AddReaction(model.StatusBroadcastJID, id, own, emoji); err != nil {
-		b.log.Warnf("store status like: %v", err)
+		return fmt.Errorf("backend: store status like: %w", err)
 	}
 	b.publish(model.Event{Type: model.EventReaction, ChatID: model.StatusBroadcastJID, MessageIDs: []string{id}, SenderID: own, Emoji: emoji, At: at})
 	return nil

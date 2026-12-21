@@ -19,6 +19,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
+	wasocket "go.mau.fi/whatsmeow/socket"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
@@ -514,6 +515,47 @@ func TestSendFailureMarksFailed(t *testing.T) {
 	evs := drain(b)
 	if len(evs) != 2 || evs[1].NewStatus != model.StatusFailed {
 		t.Fatalf("events %+v", evs)
+	}
+}
+
+func TestInterruptedSendCanBeConfirmedAndRetried(t *testing.T) {
+	b, fk := newPairedFake(t)
+	fk.send = func(context.Context, types.JID, *waE2E.Message, whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		return whatsmeow.SendResponse{}, wasocket.ErrSocketClosed
+	}
+	m, err := b.SendText(context.Background(), dm, "x")
+	if !errors.Is(err, model.ErrUnconfirmed) || m.Status != model.StatusUnconfirmed {
+		t.Fatalf("uncertain send: %+v %v", m, err)
+	}
+	if got := mustMsg(t, b, dm, m.ID); got.Status != model.StatusUnconfirmed {
+		t.Fatalf("stored status %v", got.Status)
+	}
+	b.handleEvent(&events.Receipt{MessageSource: types.MessageSource{Chat: jid(dm)}, MessageIDs: []string{m.ID}, Type: types.ReceiptTypeDelivered})
+	if got := mustMsg(t, b, dm, m.ID); got.Status != model.StatusDelivered {
+		t.Fatalf("receipt did not settle send: %v", got.Status)
+	}
+	if err := b.RetryMessage(context.Background(), dm, m.ID); !errors.Is(err, model.ErrNotAllowed) {
+		t.Fatalf("allowed resend after delivery: %v", err)
+	}
+}
+
+func TestHistoryEchoSettlesInterruptedSend(t *testing.T) {
+	b, _ := newPairedFake(t)
+	seedRow(t, b, model.Message{ID: "interrupted", ChatID: dm, SenderID: "777@s.whatsapp.net", FromMe: true, At: t0, Kind: model.KindText, Text: "old", Status: model.StatusUnconfirmed})
+	b.handleEvent(&events.HistorySync{Data: &waHistorySync.HistorySync{SyncType: waHistorySync.HistorySync_RECENT.Enum(), Conversations: []*waHistorySync.Conversation{{ID: proto.String(dm), Messages: []*waHistorySync.HistorySyncMsg{webMsg("interrupted", dm, true, t0.Unix(), text("old"))}}}}})
+	if got := mustMsg(t, b, dm, "interrupted"); got.Status != model.StatusRead {
+		t.Fatalf("history did not settle send: %v", got.Status)
+	}
+}
+
+func TestUnconfirmedReactionReturnsDistinctError(t *testing.T) {
+	b, fk := newPairedFake(t)
+	b.handleEvent(msgEvent(dm, dm, "target", false, t0, text("x")))
+	fk.send = func(context.Context, types.JID, *waE2E.Message, whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		return whatsmeow.SendResponse{}, wasocket.ErrSocketClosed
+	}
+	if err := b.SendReaction(context.Background(), dm, dm, "target", "👍"); !errors.Is(err, model.ErrUnconfirmed) {
+		t.Fatalf("reaction outcome: %v", err)
 	}
 }
 

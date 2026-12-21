@@ -229,7 +229,7 @@ func (r *chatRow) bindWithActivity(chat model.Chat, selected, archivedTag bool, 
 	if r.status != chat.LastStatus {
 		r.status = chat.LastStatus
 		setClass(&r.ticks.Widget, "read", r.status == model.StatusRead || r.status == model.StatusPlayed)
-		setClass(&r.ticks.Widget, "failed", r.status == model.StatusFailed)
+		setClass(&r.ticks.Widget, "failed", r.status == model.StatusFailed || r.status == model.StatusUnconfirmed)
 		r.ticks.QueueDraw()
 	}
 	setClass(&r.preview.Widget, "typing", activity != "")

@@ -54,7 +54,7 @@ func ReceiptSections(info model.MessageInfo) []ReceiptSection {
 	group := strings.HasSuffix(info.ChatID, "@g.us")
 	var rows [4][]model.RecipientStatus
 	for _, r := range info.Recipients {
-		if r.Status == model.StatusPending || r.Status == model.StatusFailed {
+		if r.Status == model.StatusPending || r.Status == model.StatusFailed || r.Status == model.StatusUnconfirmed {
 			continue
 		}
 		for _, k := range receiptKinds(r, group) {

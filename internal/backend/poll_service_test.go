@@ -194,11 +194,14 @@ func TestSendPollErrors(t *testing.T) {
 	if err == nil || m.Status != model.StatusFailed || m.Poll == nil {
 		t.Fatalf("send failure %+v %v", m, err)
 	}
-	// A poll row that cannot be stored still yields a Poll on the result.
+	// A poll row that cannot be stored must never be sent.
 	breakStore(t, b)
-	fk.send = nil
+	fk.send = func(context.Context, types.JID, *waE2E.Message, whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		t.Fatal("sent poll without a local copy")
+		return whatsmeow.SendResponse{}, nil
+	}
 	m, err = b.SendPoll(context.Background(), group, p)
-	if err != nil || m.Poll == nil || m.Poll.Question != "q" || len(m.Poll.Options) != 2 {
+	if err == nil || m.Poll == nil || m.Poll.Question != "q" || len(m.Poll.Options) != 2 {
 		t.Fatalf("unstored %+v %v", m, err)
 	}
 	_ = b.Close() // the broken store may report its second close

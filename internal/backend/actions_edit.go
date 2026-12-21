@@ -114,7 +114,7 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 			// the new text, so it stays, and it is sent once more
 			// (idempotent) to settle it.
 			b.queueEditResend(queuedEdit{chat: chat, id: messageID, text: body.msg.Text, msg: msg})
-			return edited, fmt.Errorf("backend: edit: %w: %w", model.ErrUnconfirmed, err)
+			return edited, fmt.Errorf("backend: edit: %w", err)
 		}
 		restored, rerr := b.st().RestoreText(id, messageID, body.msg.Text, old.Text, old.Entities, old.Edited)
 		if rerr != nil {
@@ -175,6 +175,9 @@ func sendNeverLeft(err error) bool {
 // sendMayHaveLeft reports whether a send error leaves the outcome unknown
 // (the table at sendNeverLeft).
 func sendMayHaveLeft(err error) bool {
+	if err == nil {
+		return false
+	}
 	var disc *whatsmeow.DisconnectedError
 	var netErr net.Error
 	for _, unknown := range unknownSendErrs {

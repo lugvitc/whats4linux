@@ -2,11 +2,13 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	wasocket "go.mau.fi/whatsmeow/socket"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -45,6 +47,19 @@ func TestStatusResponsesArePrivate(t *testing.T) {
 		if r.GetKey().GetRemoteJID() != statusChatJID || r.GetKey().GetID() != "s2" || r.GetText() != emoji {
 			t.Fatalf("like %v", r)
 		}
+	}
+}
+
+func TestStatusResponsesReportUnconfirmedDelivery(t *testing.T) {
+	b, f := newStatusViewedBackend(t)
+	f.send = func(context.Context, types.JID, *waE2E.Message, whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		return whatsmeow.SendResponse{}, wasocket.ErrSocketClosed
+	}
+	if err := b.ReplyStatus(context.Background(), "s1", "hello"); !errors.Is(err, model.ErrUnconfirmed) {
+		t.Fatalf("status reply: %v", err)
+	}
+	if err := b.LikeStatus(context.Background(), "s2", true); !errors.Is(err, model.ErrUnconfirmed) {
+		t.Fatalf("status like: %v", err)
 	}
 }
 

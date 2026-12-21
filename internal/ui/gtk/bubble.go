@@ -136,7 +136,7 @@ func newTimelineRow(c *Context) *timelineRow {
 	click := gtk.NewGestureClick()
 	click.SetButton(1)
 	click.ConnectReleased(func(n int, _, _ float64) {
-		if n != 1 || w.msg == nil || w.msg.Status != model.StatusFailed {
+		if n != 1 || w.msg == nil || (w.msg.Status != model.StatusFailed && w.msg.Status != model.StatusUnconfirmed) {
 			return
 		}
 		if w.msg.Kind == kindUpload {
@@ -435,12 +435,14 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	// The shared tick advances only once every item has reached that state.
 	for _, child := range r.Album {
 		at = child.At
-		status = min(status, child.Status)
+		if child.Status == model.StatusUnconfirmed || status != model.StatusUnconfirmed && child.Status < status {
+			status = child.Status
+		}
 	}
 	w.time.SetText(view.MessageTime(at))
 	w.ticks.SetVisible(m.FromMe && !m.Kind.IsNotice())
 	if w.menu != nil {
-		setClass(&w.menu.chevron.Widget, "retry-visible", m.FromMe && status == model.StatusFailed)
+		setClass(&w.menu.chevron.Widget, "retry-visible", m.FromMe && (status == model.StatusFailed || status == model.StatusUnconfirmed))
 	}
 	if m.FromMe {
 		w.setStatus(status)
@@ -546,14 +548,16 @@ func (w *timelineRow) placeFooter(content *BubblePartSpec, showText bool) (hasAv
 // mark with a tooltip when sending failed.
 func (w *timelineRow) setStatus(st model.MessageStatus) {
 	setClass(&w.ticks.Widget, "read", st == model.StatusRead || st == model.StatusPlayed)
-	setClass(&w.ticks.Widget, "failed", st == model.StatusFailed)
+	setClass(&w.ticks.Widget, "failed", st == model.StatusFailed || st == model.StatusUnconfirmed)
 	retryable := false
-	if st == model.StatusFailed && w.msg != nil {
+	if (st == model.StatusFailed || st == model.StatusUnconfirmed) && w.msg != nil {
 		a, ok := w.actionCtx()
 		retryable = w.msg.Kind == kindUpload || (ok && retryVisible(a))
 	}
 	setPointerCursor(w.ticks, retryable)
-	if retryable {
+	if st == model.StatusUnconfirmed {
+		w.ticks.SetTooltipText(i18n.T("Delivery unconfirmed; check your phone before sending again"))
+	} else if retryable {
 		w.ticks.SetTooltipText(i18n.T("Send again"))
 	} else if st == model.StatusFailed {
 		w.ticks.SetTooltipText(i18n.T("Not sent"))

@@ -9,8 +9,34 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	wasocket "go.mau.fi/whatsmeow/socket"
 	"go.mau.fi/whatsmeow/types"
 )
+
+func TestRetryUnconfirmedUsesSameID(t *testing.T) {
+	b, fk := newPairedFake(t)
+	var firstID string
+	fk.send = func(_ context.Context, _ types.JID, _ *waE2E.Message, extra whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		if firstID == "" {
+			firstID = extra.ID
+			return whatsmeow.SendResponse{}, wasocket.ErrSocketClosed
+		}
+		if extra.ID != firstID {
+			t.Fatalf("retry changed ID: %s to %s", firstID, extra.ID)
+		}
+		return whatsmeow.SendResponse{ID: extra.ID, Timestamp: t0}, nil
+	}
+	m, err := b.SendText(context.Background(), dm, "hello")
+	if !errors.Is(err, model.ErrUnconfirmed) || m.Status != model.StatusUnconfirmed {
+		t.Fatalf("initial send: %+v %v", m, err)
+	}
+	if err := b.RetryMessage(context.Background(), dm, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustMsg(t, b, dm, m.ID); got.Status != model.StatusSent {
+		t.Fatalf("retry status: %v", got.Status)
+	}
+}
 
 func TestRetryFailedForwardSameID(t *testing.T) {
 	b, g, _, _ := newActionFake(t)

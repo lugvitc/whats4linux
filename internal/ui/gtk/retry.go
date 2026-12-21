@@ -12,7 +12,7 @@ import (
 
 func retryVisible(a MessageActionCtx) bool {
 	m := a.Msg
-	if a.Host == nil || !m.FromMe || m.Deleted || m.Status != model.StatusFailed || m.ViewOnce {
+	if a.Host == nil || !m.FromMe || m.Deleted || (m.Status != model.StatusFailed && m.Status != model.StatusUnconfirmed) || m.ViewOnce {
 		return false
 	}
 	_, ok := a.Host.Backend().(model.MessageRetrier)
@@ -24,6 +24,18 @@ func retryVisible(a MessageActionCtx) bool {
 }
 
 func retryFailed(a MessageActionCtx) {
+	if a.Msg.Status == model.StatusUnconfirmed {
+		showConfirm(a.Host, confirmSpec{Title: i18n.T("Send again?"), Body: i18n.T("This message may already have been sent. Check your phone before sending it again."), Confirm: i18n.T("Send again"), SafeDefault: true}, func(ok, _ bool) {
+			if ok {
+				retryMessage(a)
+			}
+		})
+		return
+	}
+	retryMessage(a)
+}
+
+func retryMessage(a MessageActionCtx) {
 	svc, ok := a.Host.Backend().(model.MessageRetrier)
 	if !ok {
 		return
@@ -42,7 +54,11 @@ func retryFailed(a MessageActionCtx) {
 		c.Post(func() {
 			delete(pending, key)
 			if err != nil && ctxOf(c).Err() == nil {
-				h.Toast(i18n.T("Message not sent"))
+				if errors.Is(err, model.ErrUnconfirmed) {
+					h.Toast(i18n.T("Delivery unconfirmed"))
+				} else {
+					h.Toast(i18n.T("Message not sent"))
+				}
 			}
 		})
 	}()
@@ -71,6 +87,9 @@ func forwardSelected(ctx context.Context, f model.MessageForwarder, chat, id str
 		status := model.StatusSent
 		if err != nil {
 			status = model.StatusFailed
+			if errors.Is(err, model.ErrUnconfirmed) {
+				status = model.StatusUnconfirmed
+			}
 			failures = append(failures, err)
 		}
 		out = append(out, model.Message{ChatID: target, ID: mid, Status: status})
@@ -87,6 +106,8 @@ func (d *forwardDialog) keepFailures(stored []model.Message) bool {
 	ids := map[string]string{}
 	remaining := slices.Clone(d.selected)
 	for _, m := range stored {
+		// An uncertain copy stays in the chat; retrying here would bypass
+		// the warning shown by the message's Send again action.
 		if m.Status == model.StatusFailed && m.ID != "" {
 			ids[m.ChatID] = m.ID
 			continue
