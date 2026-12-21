@@ -5,14 +5,17 @@ import (
 	"errors"
 	"log"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"weak"
 
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/misc"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -508,10 +511,27 @@ func (c *attachCtl) stageResolvedWithMode(chatID string, resolve func() []string
 				}
 				continue
 			}
-			items = append(items, fileItem(attachCandidate{Path: path, Mime: mime, Size: size}, asDocument))
+			it := fileItem(attachCandidate{Path: path, Mime: mime, Size: size}, asDocument)
+			if !asDocument && mime == "image/gif" {
+				// A GIF goes as a video flagged for GIF playback (the only
+				// form WhatsApp animates); a failed conversion keeps it as
+				// an image.
+				if gifItem, err := c.gifAttachment(path); err == nil {
+					it = gifItem
+				} else {
+					log.Printf("gif %s: %v", path, err)
+				}
+			}
+			items = append(items, it)
 		}
 		c.deps.post(func() {
 			if gen != c.gen {
+				// The chat switched: drop the temp files made for it.
+				for _, it := range items {
+					if tmp := tempOf(it); tmp != "" {
+						c.drop(tmp)
+					}
+				}
 				return
 			}
 			if !local && noLocal != nil {
@@ -550,6 +570,41 @@ func fileItem(cand attachCandidate, asDocument bool) stagedItem {
 		att.FileName = name
 	}
 	return stagedItem{Att: att, Name: name, Size: cand.Size}
+}
+
+// gifConvertTimeout bounds one GIF to MP4 conversion.
+const gifConvertTimeout = time.Minute
+
+// gifAttachment stages a GIF as a video played back as a GIF (the backend
+// sets gif_playback on it): WhatsApp only animates that form. The converted
+// MP4 is an outbox temp file. Worker goroutine (FFmpeg).
+func (c *attachCtl) gifAttachment(path string) (stagedItem, error) {
+	dst, err := writeOutbox(nil, ".mp4")
+	if err != nil {
+		return stagedItem{}, err
+	}
+	parent := context.Background()
+	if c.deps.ctx != nil {
+		parent = c.deps.ctx()
+	}
+	ctx, cancel := context.WithTimeout(parent, gifConvertTimeout)
+	defer cancel()
+	if err := misc.GIFToMP4(ctx, path, dst); err != nil {
+		os.Remove(dst)
+		return stagedItem{}, err
+	}
+	fi, err := os.Stat(dst)
+	if err != nil {
+		os.Remove(dst)
+		return stagedItem{}, err
+	}
+	name := strings.TrimSuffix(attachDisplayName(path), filepath.Ext(path)) + ".mp4"
+	return stagedItem{
+		Att:  model.Attachment{Kind: model.KindVideo, Path: dst, Mime: "video/mp4", GIF: true},
+		Temp: true,
+		Name: name,
+		Size: fi.Size(),
+	}, nil
 }
 
 // StagePixels encodes downloaded clipboard/drop pixels (R8G8B8A8
