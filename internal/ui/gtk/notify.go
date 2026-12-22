@@ -20,6 +20,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/notify"
 )
 
 const (
@@ -147,7 +148,8 @@ func (u *ui) scrubEnv() {
 	u.opts.TransientEnv = nil
 }
 
-// installNotificationActions registers app.open-chat. Main thread.
+// installNotificationActions registers app.open-chat and the native toast
+// activation handler. Main thread.
 func (u *ui) installNotificationActions(app *gtk.Application) {
 	open := gio.NewSimpleAction(actionOpenChat, glib.NewVariantType("s"))
 	open.ConnectActivate(func(p *glib.Variant) {
@@ -157,6 +159,35 @@ func (u *ui) installNotificationActions(app *gtk.Application) {
 		u.openChatFromNotification(p.String())
 	})
 	app.AddAction(open)
+	if notify.Available {
+		// Toast activations arrive on a COM thread: post to the main loop.
+		notify.SetActionHandler(func(a notify.Action) {
+			u.poster.post(func() { u.notificationAction(a) })
+		})
+	}
+}
+
+// notificationAction runs a native toast activation on the main thread.
+func (u *ui) notificationAction(a notify.Action) {
+	switch a.Kind {
+	case notify.Open:
+		u.openChatFromNotification(a.ChatID)
+	case notify.Reply:
+		go func() {
+			ctx := u.ctx
+			if _, err := u.b.SendText(ctx, a.ChatID, a.Text); err != nil && ctx.Err() == nil {
+				log.Printf("notification reply %s: %v", a.ChatID, err)
+			}
+		}()
+	case notify.AcceptCall:
+		if ctl := callCtlOf(u.c.host()); ctl != nil {
+			ctl.fromNotification(callAnswer, a.CallID)
+		}
+	case notify.DeclineCall:
+		if ctl := callCtlOf(u.c.host()); ctl != nil {
+			ctl.fromNotification(callReject, a.CallID)
+		}
+	}
 }
 
 // openChatFromNotification presents the window (also from the tray) and
@@ -205,6 +236,10 @@ func (u *ui) sendNotification(n model.Notification, avatar string, epoch int) {
 	if u.ctx.Err() != nil || epoch != u.logouts {
 		return
 	}
+	if notify.Available {
+		u.showNativeNotification(n, avatar)
+		return
+	}
 	title, body := notifyPrefText(n.Title, n.Body, notifyPrefMarkup())
 	gn := gio.NewNotification(title)
 	gn.SetBody(body)
@@ -214,6 +249,38 @@ func (u *ui) sendNotification(n model.Notification, avatar string, epoch int) {
 		gn.SetIcon(gio.NewFileIcon(gio.NewFileForPath(avatar)))
 	}
 	notifyPrefSend(u.app, notificationID(n.ChatID), gn)
+	if u.notified == nil {
+		u.notified = map[string]string{}
+	}
+	u.notified[n.ChatID] = n.MessageID
+}
+
+// notifyAppID is the Windows AppUserModelID of the app's toasts.
+const notifyAppID = "Whats4Linux"
+
+// notifyAppIcon is the app identity icon of Windows toasts: the executable
+// carries it.
+func notifyAppIcon() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return exe
+}
+
+// showNativeNotification shows n as a native Windows toast: the chat avatar,
+// the text, and Open/Reply actions. The toast is silent (the app plays its
+// own sound). Main thread.
+func (u *ui) showNativeNotification(n model.Notification, avatar string) {
+	// Toast text is CDATA, not markup: no escaping.
+	title, body := notifyPrefText(n.Title, n.Body, false)
+	if err := notify.Show(notify.Options{
+		AppID: notifyAppID, IconPath: notifyAppIcon(),
+		Title: title, Body: body, AvatarPath: avatar,
+		ChatID: n.ChatID, MessageID: n.MessageID, Actions: true,
+	}); err != nil {
+		log.Printf("notify: %v", err)
+	}
 	if u.notified == nil {
 		u.notified = map[string]string{}
 	}

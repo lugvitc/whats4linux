@@ -9,12 +9,15 @@ package gtkui
 // logout and at shutdown.
 
 import (
+	"log"
+
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/notify"
 )
 
 const (
@@ -36,6 +39,17 @@ type callNotice struct {
 // Seams: tests record notifications instead of talking to D-Bus.
 var (
 	callSendNotification = func(app *gtk.Application, n callNotice) {
+		if notify.Available {
+			title, body := notifyPrefText(n.Title, n.Body, false) // the caller's name is theirs
+			if err := notify.Show(notify.Options{
+				AppID: notifyAppID, IconPath: notifyAppIcon(),
+				Title: title, Body: body,
+				ChatID: n.ChatJID, CallID: n.CallID,
+			}); err != nil {
+				log.Printf("call notify: %v", err)
+			}
+			return
+		}
 		title, body := notifyPrefText(n.Title, n.Body, notifyPrefMarkup()) // the caller's name is theirs
 		gn := gio.NewNotification(title)
 		gn.SetBody(body)
