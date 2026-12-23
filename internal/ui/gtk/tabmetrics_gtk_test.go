@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"math"
 	"path/filepath"
+	"sort"
 	"testing"
 	"time"
 
@@ -298,4 +299,69 @@ func sbPaintedContrast(img image.Image, r sbRect) (fg, bg color.NRGBA, ratio flo
 		}
 	}
 	return fg, bg, ratio
+}
+
+// sbReading is the contrast one text or icon was painted with.
+type sbReading struct {
+	what   string
+	fg, bg color.NRGBA
+	ratio  float64
+	want   float64 // WCAG: 4.5 for body-size text, 3 for large text and icons
+}
+
+// sbReadings collects readings from frames of the window.
+type sbReadings struct {
+	dir   string
+	run   string
+	frame image.Image
+	list  []sbReading
+	n     int
+}
+
+// shoot renders the window as painted; the readings that follow are taken
+// from this frame.
+func (r *sbReadings) shoot(u *ui) bool {
+	r.n++
+	img, err := sbPainted(u.window, r.dir, fmt.Sprintf("%s-%d", r.run, r.n))
+	if err != nil {
+		return false
+	}
+	r.frame = img
+	return true
+}
+
+// read measures w in the last frame. core samples only the middle of w
+// (a digit in a round badge: the corners belong to what is behind it);
+// width > 0 samples only the first width pixels (the plain-text start of
+// a preview that may end in an emoji).
+func (r *sbReadings) read(u *ui, what string, w gtk.Widgetter, want float64, core bool, width int) {
+	if w == nil || r.frame == nil {
+		failf("%s: %s is not on screen", r.run, what)
+		return
+	}
+	box, ok := sbRectIn(w, u.window)
+	if !ok {
+		failf("%s: %s is not laid out", r.run, what)
+		return
+	}
+	if core {
+		box = sbRect{box.x + box.w/4, box.y + box.h/5, box.w - 2*(box.w/4), box.h - 2*(box.h/5)}
+	}
+	if width > 0 && box.w > width {
+		box.w = width
+	}
+	fg, bg, ratio := sbPaintedContrast(r.frame, box)
+	r.list = append(r.list, sbReading{what, fg, bg, ratio, want})
+}
+
+// report logs every reading and fails the ones below their minimum.
+func (r *sbReadings) report(t *testing.T) {
+	t.Helper()
+	sort.SliceStable(r.list, func(i, j int) bool { return r.list[i].what < r.list[j].what })
+	for _, m := range r.list {
+		t.Logf("%s: %s: %s on %s = %.2f:1 (minimum %.1f:1)", r.run, m.what, sbHex(m.fg), sbHex(m.bg), m.ratio, m.want)
+		if m.ratio < m.want {
+			t.Errorf("%s: %s is %s on %s = %.2f:1, want at least %.1f:1", r.run, m.what, sbHex(m.fg), sbHex(m.bg), m.ratio, m.want)
+		}
+	}
 }
