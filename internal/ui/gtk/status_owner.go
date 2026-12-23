@@ -37,7 +37,6 @@ func (v *storyViewer) buildOwner(header, footer *gtk.Box) {
 	v.viewers.SetAlwaysShowArrow(false)
 	pop := gtk.NewPopover()
 	pop.AddCSSClass("chat-menu")
-	pop.SetPosition(gtk.PosTop)
 	pop.SetHasArrow(false)
 	scroll := gtk.NewScrolledWindow()
 	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
@@ -48,6 +47,7 @@ func (v *storyViewer) buildOwner(header, footer *gtk.Box) {
 	scroll.SetChild(v.people)
 	pop.SetChild(scroll)
 	v.viewers.SetPopover(pop)
+	opensUpwards(v.viewers)
 	guardMenuButton(v.viewers)
 	v.viewers.Connect("notify::active", func() {
 		if v.viewers.Active() {

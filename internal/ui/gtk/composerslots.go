@@ -145,7 +145,6 @@ func (k *composer) newAttachButton(items []AttachMenuItem) gtk.Widgetter {
 	pop.AddCSSClass("chat-menu")
 	pop.AddCSSClass("attach-menu")
 	pop.SetHasArrow(false)
-	pop.SetPosition(gtk.PosTop)
 	box := gtk.NewBox(gtk.OrientationVertical, 0)
 	k.attachItems = nil
 	for _, it := range items {
@@ -172,6 +171,7 @@ func (k *composer) newAttachButton(items []AttachMenuItem) gtk.Widgetter {
 	}
 	pop.SetChild(box)
 	mb.SetPopover(pop)
+	opensUpwards(mb)
 	guardMenuButton(mb)
 	k.attach = mb
 	return mb

@@ -82,7 +82,6 @@ func statusEmoji(h *Host, pick func(string)) *gtk.MenuButton {
 	b := statusMenu(iconChatEmoji, i18n.T("Emoji"), "story-control")
 	pop := gtk.NewPopover()
 	pop.SetHasArrow(false)
-	pop.SetPosition(gtk.PosTop)
 	pop.AddCSSClass("emoji-popover")
 	var tray *emojiTray
 	pop.ConnectShow(func() {
@@ -99,6 +98,7 @@ func statusEmoji(h *Host, pick func(string)) *gtk.MenuButton {
 		}
 	})
 	b.SetPopover(pop)
+	opensUpwards(b)
 	return b
 }
 

@@ -81,7 +81,6 @@ func (k *composer) newMicDeviceButton() *gtk.MenuButton {
 	pop := guardPopover(gtk.NewPopover())
 	pop.SetAutohide(false)
 	pop.AddCSSClass("voice-source-popover")
-	pop.SetPosition(gtk.PosTop)
 	pop.SetHasArrow(false)
 	panel := gtk.NewBox(gtk.OrientationVertical, 2)
 	panel.AddCSSClass("voice-source-panel")
@@ -95,6 +94,7 @@ func (k *composer) newMicDeviceButton() *gtk.MenuButton {
 	revealer.SetChild(panel)
 	pop.SetChild(revealer)
 	b.SetPopover(pop)
+	opensUpwards(b)
 	var generation uint64
 	closing := false
 	revealer.NotifyProperty("child-revealed", func() {

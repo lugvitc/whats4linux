@@ -126,7 +126,14 @@ func popProbe(t *testing.T, name string, open func(u *ui) *gtk.Popover, check fu
 			}
 			return time.Since(since) > 400*time.Millisecond // entrance animations are over
 		}},
-		{name + ": check", func(u *ui) bool { check(u, p); return true }},
+		{name + ": check", func(u *ui) bool {
+			// A popover between two layouts has nothing to paint: wait.
+			if _, err := popRender(p, t.TempDir()); err != nil {
+				return false
+			}
+			check(u, p)
+			return true
+		}},
 		{name + ": picture", func(u *ui) bool {
 			if !popSave(t, &u.window.Window, p, name) {
 				return false
