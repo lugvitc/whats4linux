@@ -94,7 +94,7 @@ type mediaPart struct {
 
 func newMediaPart(h *Host, kind model.MessageKind, fit fitMode, anim bool) *mediaPart {
 	p := &mediaPart{h: h, kind: kind, fit: fit, anim: anim}
-	p.frame = gtk.NewBox(gtk.OrientationVertical, 0)
+	p.frame = newDesignBox()
 	p.frame.AddCSSClass("media-placeholder")
 	p.pic = gtk.NewPicture()
 	p.pic.SetCanShrink(true)
@@ -179,7 +179,10 @@ func (p *mediaPart) Bind(b BubbleBinding) bool {
 	if b.tileW > 0 {
 		p.boxW, p.boxH = b.tileW, b.tileH
 	}
-	p.frame.SetSizeRequest(p.boxW, p.boxH) // the row keeps its height when pixels arrive
+	// The row keeps its height when pixels arrive. The frame is made for
+	// boxW×boxH and gets narrower, at that ratio, in a chat too narrow for it.
+	setDesignBox(p.frame, p.boxW, p.boxH, designBoxMinWidth)
+	setDesignWidth(p.root, p.boxW)
 	p.ov.Set(view.MediaOverlayOf(md))
 	if p.corner != nil {
 		p.corner.SetVisible(mediaSaver != nil && md.State != model.MediaExpired)

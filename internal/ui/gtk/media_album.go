@@ -52,6 +52,7 @@ func (a *albumPart) Bind(b BubbleBinding) bool {
 		return false
 	}
 	const width = view.MediaMaxW
+	setDesignWidth(a.root, width) // the tiles get narrower together in a narrow chat
 	for _, cols := range albumColumns(len(b.Album)) {
 		row := gtk.NewBox(gtk.OrientationHorizontal, 3)
 		a.root.Append(row)

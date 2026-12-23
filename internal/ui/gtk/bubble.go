@@ -208,6 +208,9 @@ func newTimelineRow(c *Context) *timelineRow {
 	if side := w.parts.box(SlotSide); side != nil && w.bubbleSide != nil {
 		setRowSide(w.row, side)
 	}
+	if slot := w.parts.box(SlotContent); slot != nil {
+		setDesignParts(w.row, w.bubbleSide, slot, w.bubble)
+	}
 	w.root.Append(w.row)
 	w.menu = newRowMenu(c.host(), extensions, w.actionCtx)
 	if w.menu != nil {

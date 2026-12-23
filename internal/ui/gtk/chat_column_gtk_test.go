@@ -188,30 +188,25 @@ func TestMessageColumnFitsPane(t *testing.T) {
 	}
 }
 
-// TestMessageColumnFitsWideContent: rows whose content cannot get as narrow
-// as the pane are drawn scaled down to it instead of being cut, and take
-// clicks where they are drawn: received documents in a group (card, avatar
-// column and margins need 416 px) and, at 150%, the audio players of a
-// direct chat.
+// TestMessageColumnFitsWideContent: rows whose content is wider, as made,
+// than the pane fit it without being cut and without being drawn scaled
+// down: received documents in a group (card, avatar column and margins
+// need 416 px of 400) and, at 150%, the audio players and document cards
+// of a direct chat (546 px of 496). Their parts get narrower instead
+// (TestNoRowScaledInNarrowChats walks whole chats).
 func TestMessageColumnFitsWideContent(t *testing.T) {
-	for _, tc := range []struct {
-		sc     chatScene
-		scaled bool // a bubble on screen is drawn scaled down
-	}{
-		{chatScene{"m5", fake.M5GroupID, 701, 700, 100, true}, true},
-		{chatScene{"m4", fake.M4ChatID, 701, 900, 100, false}, false},
-		{chatScene{"m4", fake.M4ChatID, 701, 900, 150, true}, true},
-		{chatScene{"m4", fake.M4GroupID, 701, 900, 150, false}, false},
+	for _, sc := range []chatScene{
+		{"m5", fake.M5GroupID, 701, 700, 100, true},
+		{"m4", fake.M4ChatID, 701, 900, 100, false},
+		{"m4", fake.M4ChatID, 701, 900, 150, true},
+		{"m4", fake.M4GroupID, 701, 900, 150, false},
 	} {
-		t.Run(tc.sc.String()+"-"+strings.SplitN(tc.sc.chat, "@", 2)[0], func(t *testing.T) {
-			runChatScene(t, tc.sc, stepColumnFits("column", func(st columnState) string {
+		t.Run(sc.String()+"-"+strings.SplitN(sc.chat, "@", 2)[0], func(t *testing.T) {
+			runChatScene(t, sc, stepColumnFits("column", func(st columnState) string {
 				for _, b := range st.bubbles {
 					if b.fit {
-						return ""
+						return fmt.Sprintf("a bubble %s is drawn scaled down", widgetName(b.w))
 					}
-				}
-				if tc.scaled {
-					return "no bubble is scaled down"
 				}
 				return ""
 			})...)

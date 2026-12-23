@@ -316,7 +316,9 @@ func newLinkPreviewPart(h *Host) BubblePart {
 
 	p.root = gtk.NewButton()
 	p.root.AddCSSClass("link-preview")
-	p.root.SetSizeRequest(view.MediaMaxW, -1)
+	// Made for the width of a photo; its text wraps sooner in a chat too
+	// narrow for that.
+	setDesignWidth(p.root, view.MediaMaxW)
 	p.root.SetOverflow(gtk.OverflowHidden)
 	p.root.SetChild(card)
 	p.root.ConnectClicked(p.activate)

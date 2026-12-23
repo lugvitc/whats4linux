@@ -242,7 +242,7 @@ func TestVideoPartOpensViewer(t *testing.T) {
 	if !v.Bind(BubbleBinding{Host: h, Msg: m}) {
 		t.Fatal("bind refused")
 	}
-	if w, hh := v.frame.SizeRequest(); w != view.VideoBoxSize || hh != view.VideoBoxSize {
+	if w, hh := designBoxSize(v.frame); w != view.VideoBoxSize || hh != view.VideoBoxSize {
 		t.Fatalf("video box %d×%d", w, hh)
 	}
 	if !v.play.Visible() || !v.dur.Visible() || v.dur.Text() != "0:07" || v.ov.ov != view.OverlayNone {
@@ -343,7 +343,7 @@ func TestGIFPlaysAndStops(t *testing.T) {
 	before := gifBudget.InUse()
 	m := videoMsg("g", sample, true, model.MediaReady)
 	v.Bind(BubbleBinding{Host: h, Msg: m})
-	if w, hh := v.frame.SizeRequest(); w != 320 || hh != 240 {
+	if w, hh := designBoxSize(v.frame); w != 320 || hh != 240 {
 		t.Fatalf("GIF box %d×%d", w, hh)
 	}
 	if v.play.Visible() || v.dur.Visible() {
@@ -565,8 +565,12 @@ func TestAudioPartStates(t *testing.T) {
 	h := c.host()
 	a := newAudioPart(h).(*audioPart)
 	showInWindow(t, a.Root())
-	if w, hh := a.root.SizeRequest(); w != view.AudioW || hh != view.AudioH {
-		t.Fatalf("audio box %d×%d", w, hh)
+	// Made for the width of the pill with its padding; only the height is
+	// a minimum (the seek bar gets shorter in a narrow chat).
+	_, hh := a.root.SizeRequest()
+	minW, natW, _, _ := gtk.BaseWidget(a.Root()).Measure(gtk.OrientationHorizontal, -1)
+	if designWidth(a.Root()) != view.AudioW+20 || natW != view.AudioW+20 || minW >= natW || hh != view.AudioH {
+		t.Fatalf("audio box made for %d px, asks for %d..%d px, %d px high at least", designWidth(a.Root()), minW, natW, hh)
 	}
 	cases := []struct {
 		st       model.MediaState

@@ -102,7 +102,7 @@ type videoPart struct {
 func newVideoPart(h *Host) BubblePart {
 	v := &videoPart{h: h}
 	v.keep = newStreamKeeper(dropGIF)
-	v.frame = gtk.NewBox(gtk.OrientationVertical, 0)
+	v.frame = newDesignBox()
 	v.frame.AddCSSClass("media-placeholder")
 	v.pic = gtk.NewPicture()
 	v.pic.SetCanShrink(true)
@@ -181,7 +181,8 @@ func (v *videoPart) Bind(b BubbleBinding) bool {
 	if b.tileW > 0 {
 		v.boxW, v.boxH = b.tileW, b.tileH
 	}
-	v.frame.SetSizeRequest(v.boxW, v.boxH)
+	setDesignBox(v.frame, v.boxW, v.boxH, designBoxMinWidth) // narrower, at that ratio, in a narrow chat
+	setDesignWidth(v.root, v.boxW)
 	if v.restedKey != v.key {
 		v.restFrame = nil
 	} else {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"time"
+	"weak"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -33,7 +34,9 @@ func registerAudioPart() {
 type audioPart struct {
 	h *Host
 
-	root      *gtk.Box
+	wrap      *gtk.Box // the part's widget: the strut over the player
+	strut     *gtk.Box // gives the player its design width
+	root      *gtk.Box // the player
 	face      *gtk.Box
 	avatar    *senderAvatar
 	portrait  *gtk.Overlay
@@ -145,16 +148,47 @@ func newAudioPart(h *Host) BubblePart {
 
 	a.root = gtk.NewBox(gtk.OrientationHorizontal, 8)
 	a.root.AddCSSClass("audio-player")
-	a.root.SetHAlign(gtk.AlignStart)
-	a.root.SetSizeRequest(view.AudioW, view.AudioH)
+	a.root.SetSizeRequest(-1, view.AudioH)
 	a.root.Append(a.face)
 	a.root.Append(a.ctrl)
 	a.root.Append(a.mid)
+	// The player is made for a width (audioDesignWidth) and gets a shorter
+	// seek bar in a chat too narrow for it: its minimum is what its parts
+	// need, and a strut above it, no pixel high, gives it its width where
+	// there is room.
+	a.strut = newDesignBox()
+	a.wrap = gtk.NewBox(gtk.OrientationVertical, 0)
+	a.wrap.SetHAlign(gtk.AlignStart)
+	a.wrap.Append(a.strut)
+	a.wrap.Append(a.root)
+	wp := weak.Make(a)
+	followUIScale(a.wrap, func(percent int) {
+		if a := wp.Value(); a != nil {
+			a.applyDesign(percent)
+		}
+	})
 	return a
 }
 
+// audioDesignWidth is the width of the player's card at 100% UI scale: an
+// audio file's (w-75 plus its padding) and a voice note's.
+func audioDesignWidth(voice bool) int {
+	if voice {
+		return 318
+	}
+	return view.AudioW + 20
+}
+
+// applyDesign sets the width the player is made for at a UI scale of
+// percent.
+func (a *audioPart) applyDesign(percent int) {
+	w := scaleSize(audioDesignWidth(a.root.HasCSSClass("voice")), percent)
+	setDesignBox(a.strut, w, 0, 0)
+	setDesignWidth(a.wrap, w)
+}
+
 // Root is the part's widget.
-func (a *audioPart) Root() gtk.Widgetter { return a.root }
+func (a *audioPart) Root() gtk.Widgetter { return a.wrap }
 
 // Bind shows b.Msg; a message without Media falls back to the placeholder
 // text. A stream parked by the Unbind just before (same message) is kept.
@@ -197,6 +231,7 @@ func (a *audioPart) Bind(b BubbleBinding) bool {
 	} else {
 		a.root.RemoveCSSClass("voice")
 	}
+	a.applyDesign(uiScalePercent)
 	playerPartsFor(a.h).audio[a] = struct{}{}
 	a.refresh()
 	return true

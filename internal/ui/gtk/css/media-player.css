@@ -3,7 +3,6 @@
  * play button bg-black/55 rounded-full p-3 with a white 28 px triangle). */
 
 .audio-player {
-  min-width: 300px;
   min-height: 56px;
   margin-top: 2px;
   padding: 0 12px 0 8px;
@@ -91,7 +90,6 @@ scale.audio-seek:disabled > trough > slider {
 
 /* Voice notes sit directly on the message surface. */
 .audio-player.voice {
-  min-width: 312px;
   margin-top: 0;
   padding: 0 5px 0 1px;
   background: transparent;

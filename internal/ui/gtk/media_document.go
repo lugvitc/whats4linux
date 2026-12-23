@@ -90,10 +90,12 @@ func newDocumentPart(h *Host) BubblePart {
 	p.root = newDocCardBox(10)
 	p.root.AddCSSClass("doc-card")
 	// The card follows the UI scale: at a fixed 330 px the larger text of
-	// 150% left the file name 160 px ("Quarte…026.pdf").
+	// 150% left the file name 160 px ("Quarte…026.pdf"). It is made for
+	// that width and cuts more of the file name in a chat too narrow for it.
 	root := p.root
 	followUIScale(root, func(percent int) {
-		root.SetSizeRequest(scaleSize(view.DocumentMinW, percent), scaleSize(docCardMinH, percent))
+		root.SetSizeRequest(-1, scaleSize(docCardMinH, percent))
+		setDesignWidth(root, scaleSize(view.DocumentMinW, percent))
 	})
 	p.root.SetFocusable(true)
 

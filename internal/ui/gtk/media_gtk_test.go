@@ -148,27 +148,33 @@ func TestImageBoxReserved(t *testing.T) {
 		t.Fatal("bind refused")
 	}
 	// Reserved before any pixel arrived.
-	if w, h := p.frame.SizeRequest(); w != 330 || h != 248 || p.shown != nil {
-		t.Fatalf("reserved %d×%d, shown %v", w, h, p.shown)
+	if w, h := designBoxSize(p.frame); w != 330 || h != 248 || p.shown != nil || designWidth(p.root) != 330 {
+		t.Fatalf("reserved %d×%d (design width %d), shown %v", w, h, designWidth(p.root), p.shown)
 	}
-	minW, _, _, _ := p.root.Measure(gtk.OrientationHorizontal, -1)
-	minH, _, _, _ := p.root.Measure(gtk.OrientationVertical, -1)
+	// The frame asks for the box and can get narrower, down to
+	// designBoxMinWidth, at the box's ratio (a narrow chat).
+	minW, natW, _, _ := p.root.Measure(gtk.OrientationHorizontal, -1)
+	_, natH, _, _ := p.root.Measure(gtk.OrientationVertical, -1)
+	_, halfH, _, _ := p.root.Measure(gtk.OrientationVertical, natW/2)
+	if minW != designBoxMinWidth || natW < 330 || natH < 248 || natW > 334 || natH > 252 || halfH < 124 || halfH > 128 {
+		t.Fatalf("box %d..%d px wide, %d px high, %d px high at half the width", minW, natW, natH, halfH)
+	}
 	pumpUntil(t, "picture", func() bool { return p.shownFull })
 	// The box does not change when the picture arrives.
 	minW2, natW2, _, _ := p.root.Measure(gtk.OrientationHorizontal, -1)
-	minH2, natH2, _, _ := p.root.Measure(gtk.OrientationVertical, -1)
-	if minW2 != minW || minH2 != minH || natW2 != minW || natH2 != minH || minW < 330 || minH < 248 || minW > 334 || minH > 252 {
-		t.Fatalf("box changed: %d×%d → %d×%d (nat %d×%d)", minW, minH, minW2, minH2, natW2, natH2)
+	_, natH2, _, _ := p.root.Measure(gtk.OrientationVertical, -1)
+	if minW2 != minW || natW2 != natW || natH2 != natH {
+		t.Fatalf("box changed: %d..%d×%d → %d..%d×%d", minW, natW, natH, minW2, natW2, natH2)
 	}
 	// Unknown dimensions: the fallback box; a sticker: the fixed square.
 	m.Media = &model.Media{State: model.MediaRemote}
 	p.Bind(BubbleBinding{Host: c.host(), Msg: m})
-	if w, h := p.frame.SizeRequest(); w != view.ImageFallbackW || h != view.ImageFallbackH {
+	if w, h := designBoxSize(p.frame); w != view.ImageFallbackW || h != view.ImageFallbackH {
 		t.Fatalf("fallback %d×%d", w, h)
 	}
 	s := newStickerPart(c.host()).(*stickerPart)
 	s.Bind(BubbleBinding{Host: c.host(), Msg: model.Message{ID: "s", Kind: model.KindSticker, Media: &model.Media{State: model.MediaRemote}}})
-	if w, h := s.frame.SizeRequest(); w != view.StickerSize || h != view.StickerSize {
+	if w, h := designBoxSize(s.frame); w != view.StickerSize || h != view.StickerSize {
 		t.Fatalf("sticker %d×%d", w, h)
 	}
 	// No media: the placeholder text instead.
