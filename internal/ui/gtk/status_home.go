@@ -167,11 +167,13 @@ func (t *statusTab) loadOwn() {
 
 func (t *statusTab) updateOwn() {
 	has := len(t.own.Updates) > 0
+	old := t.watch.Child()
 	if has {
 		t.watch.SetChild(t.myRow(true))
 	} else {
 		t.watch.SetChild(nil)
 	}
+	releaseGoHandlers(old) // the row it replaces is dropped for good
 	t.watch.SetVisible(has)
 	t.mine.SetVisible(!has)
 }

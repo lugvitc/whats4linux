@@ -323,6 +323,9 @@ func (t *statusTab) render() {
 	t.previewStops = nil
 	for _, r := range t.rows {
 		t.list.Remove(r)
+		// Dropped for good: without this the Go handlers and draw funcs in
+		// the row (the avatar's initials) keep it alive (gobject_release.go).
+		releaseGoHandlers(r)
 	}
 	for _, r := range t.headings {
 		t.list.Remove(r)
@@ -425,15 +428,19 @@ func (t *statusTab) newRow(g model.StatusGroup, seen bool) (*gtk.ListBoxRow, *gt
 	ring.SetVAlign(gtk.AlignCenter)
 	canvas := gtk.NewDrawingArea()
 	// The ring follows the UI scale with the avatar inside it: at a fixed
-	// 48 px the 60 px avatar of 150% covered it.
-	followUIScale(ring, func(percent int) {
+	// 48 px the 60 px avatar of 150% covered it. The drawing sizes the ring
+	// box around it, and its scaler holds nothing but the drawing itself.
+	followUIScale(canvas, func(percent int) {
 		side := statusRingSide(percent)
-		ring.SetSizeRequest(side, side)
 		canvas.SetContentWidth(side)
 		canvas.SetContentHeight(side)
 	})
-	canvas.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
-		statusRingDraw(cr, w, h, g, statusViewedOf(t.h).ids, ring.Color())
+	// A draw func is a root of gotk4's registry until its widget is gone: it
+	// must hold neither the widget nor anything around it, or the row is
+	// never freed. The ring's colour is inherited by the drawing.
+	host := t.h
+	canvas.SetDrawFunc(func(da *gtk.DrawingArea, cr *cairo.Context, w, h int) {
+		statusRingDraw(cr, w, h, g, statusViewedOf(host).ids, da.Color())
 	})
 	layer := gtk.NewOverlay()
 	layer.SetChild(canvas)
