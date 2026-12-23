@@ -14,6 +14,8 @@ test -f .DirIcon
 test -f net.lugvitc.whats4linux.desktop
 usr/bin/ffmpeg -v error -f lavfi -i sine=duration=0.1 -c:a libopus test.ogg
 test -s test.ogg
+usr/bin/ffmpeg -v error -f lavfi -i color=size=64x64:duration=0.1 -c:v libx264 test.mp4
+test -s test.mp4
 export GST_PLUGIN_SCANNER="$APPDIR/usr/bin/gst-plugin-scanner"
 export GST_PLUGIN_SYSTEM_PATH_1_0="$APPDIR/usr/lib/gstreamer-1.0"
 for plugin in avdec_h264 opusdec; do
