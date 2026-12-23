@@ -46,9 +46,24 @@ func focusNative(win *gtk.Window) *gtk.Widget {
 	return &n.Widget
 }
 
+// tabSwallower is the focused text view when it keeps the Tab key for
+// itself (GtkTextView's accepts-tab: Tab types a tab, Ctrl+Tab moves the
+// focus), else nil.
+func tabSwallower(win *gtk.Window) *gtk.TextView {
+	f := win.Focus()
+	if f == nil {
+		return nil
+	}
+	if v, ok := gtk.BaseWidget(f).Cast().(*gtk.TextView); ok && v.AcceptsTab() && v.Editable() {
+		return v
+	}
+	return nil
+}
+
 // tabKey is one Tab (back: Shift+Tab) on u's window. Without real keys
-// it makes the move GTK makes for the key: the tab stops' handler, else
-// the focus move of the popover holding the focus, else the window's.
+// it does what GTK does for the key: a text view that accepts tabs gets
+// a tab character, else the focus moves (the tab stops' handler, else
+// the focus move of the popover holding the focus, else the window's).
 func tabKey(t *testing.T, u *ui, back bool) {
 	win := &u.window.Window
 	if realTabKeys() {
@@ -59,6 +74,30 @@ func tabKey(t *testing.T, u *ui, back bool) {
 		hyprKeyMods(t.Context(), u.app.ApplicationID(), mods, "Tab")
 		return
 	}
+	if v := tabSwallower(win); v != nil {
+		v.Buffer().InsertAtCursor("\t") // Shift+Tab types one too
+		return
+	}
+	moveFocusKey(u, back)
+}
+
+// ctrlTabKey is Ctrl+Tab (back: Ctrl+Shift+Tab): the key that moves the
+// focus on from a text view that keeps Tab.
+func ctrlTabKey(t *testing.T, u *ui, back bool) {
+	if realTabKeys() {
+		mods := "CTRL"
+		if back {
+			mods = "CTRL SHIFT"
+		}
+		hyprKeyMods(t.Context(), u.app.ApplicationID(), mods, "Tab")
+		return
+	}
+	moveFocusKey(u, back)
+}
+
+// moveFocusKey is the focus move of a Tab key without real keys.
+func moveFocusKey(u *ui, back bool) {
+	win := &u.window.Window
 	if pop := focusNative(win); pop != nil {
 		dir := gtk.DirTabForward
 		if back {
@@ -80,6 +119,13 @@ type focusWalk struct {
 	descs []string      // stopName of each stop when the focus was on it
 	loop  int           // index of the stop the walk came back to (-1 = none in max presses)
 
+	// swallowed are the stops (indexes; -1 = the widget the walk started
+	// on) that kept the Tab key: text views that accept tabs. The walk
+	// left them with Ctrl+Tab. stuck names a widget that kept the focus
+	// on a Tab without being one ("" = none): the walk ended there.
+	swallowed []int
+	stuck     string
+
 	// check (optional) judges a stop while the focus is on it: later the
 	// widget may be gone (a list rebinds its rows). bad lists the indexes
 	// of the stops it rejected.
@@ -87,6 +133,7 @@ type focusWalk struct {
 	bad   []int
 
 	pending bool
+	ctrl    bool // the pending key is Ctrl+Tab, out of a text view
 	from    uintptr
 	seen    uintptr // the focus at the last poll
 	settled bool    // it was the same at two polls
@@ -118,6 +165,20 @@ func (w *focusWalk) advance(t *testing.T, u *ui) bool {
 			return false
 		}
 		w.pending = false
+		if cur == w.from && cur != 0 {
+			// The key did not move the focus.
+			if !w.ctrl && tabSwallower(win) != nil {
+				w.swallowed = append(w.swallowed, len(w.stops)-1)
+				w.settled = false
+				ctrlTabKey(t, u, w.back)
+				win.SetFocusVisible(true)
+				w.pending, w.ctrl, w.sentAt = true, true, time.Now()
+				return false
+			}
+			w.stuck = stopName(gtk.BaseWidget(win.Focus()))
+			return true
+		}
+		w.ctrl = false
 		var stop *gtk.Widget
 		if f := win.Focus(); f != nil {
 			stop = gtk.BaseWidget(f)
@@ -137,7 +198,7 @@ func (w *focusWalk) advance(t *testing.T, u *ui) bool {
 			return true
 		}
 	}
-	w.from, w.settled = nativeOf(win.Focus()), false
+	w.from, w.settled, w.ctrl = nativeOf(win.Focus()), false, false
 	tabKey(t, u, w.back)
 	win.SetFocusVisible(true) // as a key press does
 	w.pending, w.sentAt = true, time.Now()
@@ -239,4 +300,41 @@ func findClass(w gtk.Widgetter, class string) gtk.Widgetter {
 		}
 	}
 	return nil
+}
+
+// tabTargets are the controls under root a Tab round must reach: shown,
+// sensitive, focusable buttons, switches, check boxes, text fields and
+// text views that no ancestor keeps out of the focus chain. Rows of
+// lists are left out (a list is one Tab stop) with everything in them.
+func tabTargets(root gtk.Widgetter) []*gtk.Widget {
+	var out []*gtk.Widget
+	var walk func(w *gtk.Widget)
+	walk = func(w *gtk.Widget) {
+		if !w.Mapped() || !w.Sensitive() || !w.CanFocus() {
+			return
+		}
+		switch w.CSSName() {
+		case "row", "popover":
+			return
+		case "button", "switch", "checkbutton", "text", "textview":
+			if w.Focusable() {
+				out = append(out, w)
+			}
+		}
+		for c := w.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+			walk(gtk.BaseWidget(c))
+		}
+	}
+	walk(gtk.BaseWidget(root))
+	return out
+}
+
+// reached reports whether target is among the walk's stops.
+func (w *focusWalk) reached(target gtk.Widgetter) bool {
+	for _, s := range w.stops {
+		if s != nil && sameObject(s, target) {
+			return true
+		}
+	}
+	return false
 }

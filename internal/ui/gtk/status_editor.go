@@ -101,6 +101,7 @@ func (e *statusEditor) build() {
 	bar.Append(spacer)
 	e.root.Append(bar)
 	e.input = gtk.NewTextView()
+	e.input.SetAcceptsTab(false) // Tab moves on: a status has no use for tab characters
 	e.input.SetWrapMode(gtk.WrapWordChar)
 	e.input.SetJustification(gtk.JustifyCenter)
 	e.input.SetVAlign(gtk.AlignCenter)

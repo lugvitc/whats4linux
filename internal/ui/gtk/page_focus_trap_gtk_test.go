@@ -5,6 +5,7 @@
 package gtkui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -12,11 +13,19 @@ import (
 	"github.com/lugvitc/whats4linux/internal/fake"
 )
 
+// tabRound is what a Tab round with a full page open must show.
+type tabRound struct {
+	every   bool // every control of the page is a stop (tabTargets)
+	keepTab int  // text views that keep Tab for themselves (left with Ctrl+Tab)
+}
+
 // stepsTabStaysInPage walks Tab and Shift+Tab a full round with a full
-// page open and fails when a stop is outside the page layer: on a
-// control of the window the page covers, where Space and Enter would act
-// unseen.
-func stepsTabStaysInPage(t *testing.T, state, pageID string) []uiStep {
+// page open and fails when the round is not a closed cycle inside the
+// page: a stop outside the page layer (a control of the window the page
+// covers, where Space and Enter would act unseen), a key that did not
+// move the focus, a round that does not come back to its first stop, a
+// control of the page it never reached.
+func stepsTabStaysInPage(t *testing.T, state, pageID string, want tabRound) []uiStep {
 	var out []uiStep
 	for _, back := range []bool{false, true} {
 		w := &focusWalk{back: back}
@@ -37,8 +46,22 @@ func stepsTabStaysInPage(t *testing.T, state, pageID string) []uiStep {
 						break
 					}
 				}
-				if w.loop < 0 {
-					failf("%s: Tab never came round in %d presses:%s", what, len(w.stops), w.names())
+				if w.stuck != "" {
+					failf("%s: Tab did not move the focus from %s:%s", what, w.stuck, w.names())
+				}
+				if w.loop != 0 {
+					failf("%s: the round came back to stop %d, not to its first stop (-1: never):%s", what, w.loop+1, w.names())
+				}
+				if len(w.swallowed) != want.keepTab {
+					failf("%s: %d text views kept the Tab key, want %d:%s", what, len(w.swallowed), want.keepTab, w.names())
+				}
+				if want.every {
+					for _, c := range tabTargets(u.fullPages.layer) {
+						if !w.reached(c) {
+							failf("%s: Tab never reached %s\nall stops:%s", what, stopName(c), w.names())
+							break
+						}
+					}
 				}
 				return true
 			}})
@@ -48,8 +71,11 @@ func stepsTabStaysInPage(t *testing.T, state, pageID string) []uiStep {
 
 var stepClosePages = uiStep{"close the pages", func(u *ui) bool { u.fullPages.closeAll(); return true }}
 
-// Tab stays inside the Settings page, on every screen: it used to go on
-// through the 15 to 23 controls of the main window under it.
+// Tab stays inside the Settings page, on every screen, and its round
+// reaches every control of the page: it used to go on through the 15 to
+// 23 controls of the main window under it. The custom CSS editor keeps
+// Tab for itself (it types a tab; Ctrl+Tab moves on), which the round
+// goes through.
 func TestSettingsPageKeepsTabInside(t *testing.T) {
 	var parts []any
 	parts = append(parts, patient(stepLoaded, 3), stepOpen(fake.M5GroupID))
@@ -60,27 +86,40 @@ func TestSettingsPageKeepsTabInside(t *testing.T) {
 		}
 	}
 	for _, state := range states {
-		parts = append(parts, stepShow(state), stepsTabStaysInPage(t, state, settingsPageID), stepClosePages)
+		parts = append(parts, stepShow(state), stepsTabStaysInPage(t, state, settingsPageID, tabRound{every: true}), stepClosePages)
 	}
+	parts = append(parts, stepShow(advancedShotScreen),
+		stepsTabStaysInPage(t, advancedShotScreen, settingsPageID, tabRound{every: true, keepTab: 1}),
+		uiStep{"the editor got the tabs", func(u *ui) bool {
+			e := customCSSStateOf(u.c.host()).editor
+			if got := e.Text(); !strings.Contains(got, "\t") {
+				failf("Tab in the custom CSS editor typed no tab: %q", got)
+			}
+			return true
+		}})
 	runUISteps(t, newM5(t), Options{}, steps(parts...)...)
 }
 
 // Tab stays inside the dialogs and viewers shown as full pages: the
 // "Delete message?" dialog let it out to the dimmed window (23 stops
-// before its own three buttons).
+// before its own three buttons). A dialog's round reaches each of its
+// controls.
 func TestDialogsKeepTabInside(t *testing.T) {
-	for _, c := range []struct{ scenario, state, pageID string }{
-		{"m3", "m3-delete", deletePageID},
-		{"m5", "m5-info-exit-dialog", confirmPageID},
-		{"m5", "m5-info-report-dialog", confirmPageID},
-		{"m5", "m5-status-text", storyViewerID},
-		{"m4", "lightbox", lightboxPageID},
+	for _, c := range []struct {
+		scenario, state, pageID string
+		want                    tabRound
+	}{
+		{"m3", "m3-delete", deletePageID, tabRound{every: true}},
+		{"m5", "m5-info-exit-dialog", confirmPageID, tabRound{every: true}},
+		{"m5", "m5-info-report-dialog", confirmPageID, tabRound{every: true}},
+		{"m5", "m5-status-text", storyViewerID, tabRound{}},
+		{"m4", "lightbox", lightboxPageID, tabRound{}},
 	} {
 		t.Run(c.state, func(t *testing.T) {
 			runUISteps(t, newFakeScenario(t, c.scenario), Options{}, steps(
 				patient(stepLoaded, 3),
 				stepShow(c.state),
-				stepsTabStaysInPage(t, c.state, c.pageID),
+				stepsTabStaysInPage(t, c.state, c.pageID, c.want),
 			)...)
 		})
 	}
@@ -128,7 +167,8 @@ func TestStatusEditorKeepsTabInside(t *testing.T) {
 			tab.compose(nil)
 			return true
 		}},
-		stepsTabStaysInPage(t, "status editor", statusEditorID),
+		// Its text view lets Tab move on: a status has no use for tabs.
+		stepsTabStaysInPage(t, "status editor", statusEditorID, tabRound{every: true}),
 	)...)
 }
 
