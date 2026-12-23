@@ -177,14 +177,9 @@ func TestFailedWritesChangeNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	misc.ConfigDir = other
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Error("unreadable app_settings.json did not panic")
-			}
-		}()
-		LoadSettings()
-	}()
+	if err := LoadSettings(); err == nil {
+		t.Error("unreadable app_settings.json was accepted")
+	}
 	settingsInstance.path = filepath.Join(other, "app_settings.json")
 	if err := SetNotificationsEnabled(false); err == nil {
 		t.Fatal("rename onto a directory succeeded")
