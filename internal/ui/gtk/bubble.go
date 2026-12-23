@@ -199,6 +199,9 @@ func newTimelineRow(c *Context) *timelineRow {
 	w.row = newRowContainer(2 * bubbleMargin)
 	w.row.AddCSSClass("message-row")
 	w.row.Append(w.content)
+	if side := w.parts.box(SlotSide); side != nil && w.bubbleSide != nil {
+		setRowSide(w.row, side)
+	}
 	w.root.Append(w.row)
 	w.menu = newRowMenu(c.host(), extensions, w.actionCtx)
 	if w.menu != nil {
@@ -239,7 +242,7 @@ func (w *timelineRow) buildBubbleColumn() gtk.Widgetter {
 		return col
 	}
 	side.SetVAlign(gtk.AlignCenter)
-	w.bubbleSide = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	w.bubbleSide = newBubbleSideBox()
 	w.bubbleSide.Append(col)
 	w.bubbleSide.Append(side)
 	return w.bubbleSide

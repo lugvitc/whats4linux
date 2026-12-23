@@ -9,6 +9,11 @@ package gtkui
 //    column), and is placed by its halign. Copies the web UI's
 //    "max-w-[85%] lg:max-w-[65%]" bubble: 85% while the window is narrower
 //    than Tailwind's lg breakpoint (1024px), else 65%.
+//    Content that cannot get as narrow as the row (a 330 px photo with its
+//    margins and avatar column in a 400 px chat) is drawn scaled down to
+//    the row's width, so a row never makes the list wider than the chat.
+//  - bubble side layout: the bubble column and the hover side slot (quick
+//    react). The slot is left out while the two do not fit side by side.
 //  - bubble body layout: child 1 is the text label, child 2 the footer
 //    (time + ticks). The footer floats into the last text line when it fits,
 //    else it gets its own line. Copies the web UI's "float-right" timestamp.
@@ -24,6 +29,8 @@ package gtkui
 // #define W4L_FOOTER_DROP 0
 // #define W4L_EXTRA_KEY "w4l-row-extra"
 // #define W4L_SWIPE_KEY "w4l-row-swipe"
+// #define W4L_SIDE_KEY "w4l-row-side"
+// #define W4L_SIDE_CLASS "bubble-slot-side"
 //
 // static GtkSizeRequestMode w4l_hfw_mode(GtkWidget *w) {
 // 	return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH;
@@ -33,6 +40,15 @@ package gtkui
 // static double w4l_bubble_fraction(int window_width) {
 // 	if (window_width > 0 && window_width < W4L_LG_BREAKPOINT) return W4L_BUBBLE_FRACTION_NARROW;
 // 	return W4L_BUBBLE_FRACTION_WIDE;
+// }
+//
+// /* Width the hover side slot of row takes beside the bubble (0: none). */
+// static int w4l_row_side_width(GtkWidget *row) {
+// 	GtkWidget *side = g_object_get_data(G_OBJECT(row), W4L_SIDE_KEY);
+// 	int min = 0;
+// 	if (side && gtk_widget_get_visible(side))
+// 		gtk_widget_measure(side, GTK_ORIENTATION_HORIZONTAL, -1, &min, NULL, NULL, NULL);
+// 	return min;
 // }
 //
 // /* Width of the window holding w; before the first allocation its default
@@ -45,11 +61,18 @@ package gtkui
 // 	return width;
 // }
 //
+// /* Width of the content of row in a row width px wide. A result above
+//  * width is the content's minimum: it does not fit and is scaled down
+//  * (w4l_row_fit). */
 // static int w4l_row_child_width(GtkWidget *row, GtkWidget *child, int width) {
 // 	int cmin = 0, cnat = 0;
 // 	gtk_widget_measure(child, GTK_ORIENTATION_HORIZONTAL, -1, &cmin, &cnat, NULL, NULL);
-// 	/* Keep captions and quoted text within the reserved photo width. */
-// 	if (gtk_widget_has_css_class(row, "photo-row")) return cmin;
+// 	/* Keep captions and quoted text within the reserved photo width. The
+// 	 * side slot is not part of the minimum: it comes on top while it fits. */
+// 	if (gtk_widget_has_css_class(row, "photo-row")) {
+// 		int cw = cmin + w4l_row_side_width(row);
+// 		return cw > width ? cmin : cw;
+// 	}
 // 	int extra = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), W4L_EXTRA_KEY));
 // 	/* Polls prefer a consistent card width, subject to the normal row cap. */
 // 	if (gtk_widget_has_css_class(row, "poll-row")) cnat = 336 + extra;
@@ -60,6 +83,21 @@ package gtkui
 // 	return cw;
 // }
 //
+// /* Factor that fits content cw px wide into a row width px wide (1: it
+//  * fits as it is). */
+// static double w4l_row_fit(int cw, int width) {
+// 	if (cw <= width || cw <= 0) return 1;
+// 	return (double)(width > 1 ? width : 1) / cw;
+// }
+//
+// /* Height (rounded up) of content h px high once it is drawn at
+//  * w4l_row_fit(cw, width). */
+// static int w4l_row_fit_height(int h, int cw, int width) {
+// 	if (cw <= width || cw <= 0) return h;
+// 	if (width < 1) width = 1;
+// 	return (int)(((gint64)h * width + cw - 1) / cw);
+// }
+//
 // static void w4l_row_measure(GtkWidget *w, GtkOrientation o, int for_size,
 // 		int *min, int *nat, int *min_base, int *nat_base) {
 // 	GtkWidget *child = gtk_widget_get_first_child(w);
@@ -67,16 +105,25 @@ package gtkui
 // 	if (child == NULL || !gtk_widget_should_layout(child)) return;
 // 	if (o == GTK_ORIENTATION_HORIZONTAL) {
 // 		gtk_widget_measure(child, o, -1, min, nat, NULL, NULL);
+// 		/* Content wider than the row is scaled down, so no content sets
+// 		 * the row's (and with it the list's) minimum width. */
+// 		*min = 0;
 // 		return;
 // 	}
 // 	int cw = for_size < 0 ? -1 : w4l_row_child_width(w, child, for_size);
 // 	gtk_widget_measure(child, o, cw, min, nat, NULL, NULL);
+// 	if (for_size >= 0 && cw > for_size) {
+// 		*min = w4l_row_fit_height(*min, cw, for_size);
+// 		*nat = w4l_row_fit_height(*nat, cw, for_size);
+// 	}
 // }
 //
 // static void w4l_row_allocate(GtkWidget *w, int width, int height, int baseline) {
 // 	GtkWidget *child = gtk_widget_get_first_child(w);
 // 	if (child == NULL || !gtk_widget_should_layout(child)) return;
 // 	int cw = w4l_row_child_width(w, child, width);
+// 	double s = w4l_row_fit(cw, width);
+// 	int shown = cw > width ? width : cw; /* width the content covers */
 // 	int x = 0;
 // 	GtkAlign align = gtk_widget_get_halign(child);
 // 	if (align == GTK_ALIGN_FILL && gtk_widget_has_css_class(w, "poll-row")) {
@@ -84,20 +131,114 @@ package gtkui
 // 		else if (gtk_widget_has_css_class(w, "poll-out")) align = GTK_ALIGN_END;
 // 	}
 // 	switch (align) {
-// 	case GTK_ALIGN_END: x = width - cw; break;
-// 	case GTK_ALIGN_CENTER: x = (width - cw) / 2; break;
+// 	case GTK_ALIGN_END: x = width - shown; break;
+// 	case GTK_ALIGN_CENTER: x = (width - shown) / 2; break;
 // 	default: break;
 // 	}
 // 	// Swiping moves the content without changing the row's measurements.
 // 	int dx = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), W4L_SWIPE_KEY));
-// 	GtkAllocation a = { x + dx, 0, cw, height };
-// 	gtk_widget_size_allocate(child, &a, -1);
+// 	if (s < 1) {
+// 		/* Too wide for the row: laid out at its minimum width and drawn
+// 		 * scaled down to the row's. */
+// 		int chmin = 0;
+// 		gtk_widget_measure(child, GTK_ORIENTATION_VERTICAL, cw, &chmin, NULL, NULL, NULL);
+// 		int ch = (int)(height / s);
+// 		if (ch < chmin) ch = chmin;
+// 		graphene_point_t at = GRAPHENE_POINT_INIT(x + dx, 0);
+// 		gtk_widget_allocate(child, cw, ch, -1, gsk_transform_scale(gsk_transform_translate(NULL, &at), s, s));
+// 	} else {
+// 		GtkAllocation a = { x + dx, 0, cw, height };
+// 		gtk_widget_size_allocate(child, &a, -1);
+// 	}
 // 	GtkWidget *arrow = gtk_widget_get_next_sibling(child);
 // 	if (arrow && gtk_widget_should_layout(arrow)) {
 // 		int size = 32;
-// 		int center = x + dx / 2 + (dx < 0 ? cw : 0);
+// 		int center = x + dx / 2 + (dx < 0 ? shown : 0);
 // 		GtkAllocation icon = { center - size/2, (height-size)/2, size, size };
 // 		gtk_widget_size_allocate(arrow, &icon, -1);
+// 	}
+// }
+//
+// /* The bubble column and the visible side slot of a bubble side box (either
+//  * may be NULL), and whether the slot comes first. */
+// static void w4l_bside_children(GtkWidget *w, GtkWidget **col, GtkWidget **side, gboolean *side_first) {
+// 	*col = *side = NULL;
+// 	*side_first = FALSE;
+// 	for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+// 		if (gtk_widget_has_css_class(c, W4L_SIDE_CLASS)) {
+// 			/* get_visible, not should_layout: a slot left out below is
+// 			 * child-hidden and must come back with the room. */
+// 			if (gtk_widget_get_visible(c)) {
+// 				*side = c;
+// 				*side_first = *col == NULL;
+// 			}
+// 		} else if (*col == NULL && gtk_widget_should_layout(c)) {
+// 			*col = c;
+// 		}
+// 	}
+// }
+//
+// /* Splits width between the column and the side slot: the slot's width (0
+//  * when it is left out because the column needs the room) and the
+//  * column's. width < 0: unconstrained. */
+// static void w4l_bside_split(GtkWidget *col, GtkWidget *side, int width, int *cw, int *sw) {
+// 	int cmin = 0, cnat = 0;
+// 	*sw = 0;
+// 	gtk_widget_measure(col, GTK_ORIENTATION_HORIZONTAL, -1, &cmin, &cnat, NULL, NULL);
+// 	if (side) gtk_widget_measure(side, GTK_ORIENTATION_HORIZONTAL, -1, sw, NULL, NULL, NULL);
+// 	if (width < 0) {
+// 		*cw = -1;
+// 		return;
+// 	}
+// 	if (width - *sw < cmin) *sw = 0;
+// 	*cw = width - *sw;
+// 	/* Like a box: only a column that expands (a poll) takes spare room. */
+// 	if (*cw > cnat && !gtk_widget_compute_expand(col, GTK_ORIENTATION_HORIZONTAL)) *cw = cnat;
+// 	if (*cw < cmin) *cw = cmin;
+// }
+//
+// static void w4l_bside_measure(GtkWidget *w, GtkOrientation o, int for_size,
+// 		int *min, int *nat, int *min_base, int *nat_base) {
+// 	GtkWidget *col, *side;
+// 	gboolean side_first;
+// 	*min = *nat = 0;
+// 	w4l_bside_children(w, &col, &side, &side_first);
+// 	if (col == NULL) return;
+// 	if (o == GTK_ORIENTATION_HORIZONTAL) {
+// 		/* The slot adds to the natural width only: the minimum is the
+// 		 * column's, so the slot never makes a row wider than its chat. */
+// 		int sw = 0;
+// 		gtk_widget_measure(col, o, -1, min, nat, NULL, NULL);
+// 		if (side) gtk_widget_measure(side, o, -1, &sw, NULL, NULL, NULL);
+// 		*nat += sw;
+// 		return;
+// 	}
+// 	int cw, sw;
+// 	w4l_bside_split(col, side, for_size, &cw, &sw);
+// 	gtk_widget_measure(col, o, cw, min, nat, NULL, NULL);
+// 	if (side && (sw > 0 || for_size < 0)) {
+// 		int smin = 0, snat = 0;
+// 		gtk_widget_measure(side, o, -1, &smin, &snat, NULL, NULL);
+// 		if (smin > *min) *min = smin;
+// 		if (snat > *nat) *nat = snat;
+// 	}
+// }
+//
+// static void w4l_bside_allocate(GtkWidget *w, int width, int height, int baseline) {
+// 	GtkWidget *col, *side;
+// 	gboolean side_first;
+// 	w4l_bside_children(w, &col, &side, &side_first);
+// 	if (col == NULL) return;
+// 	int cw, sw;
+// 	w4l_bside_split(col, side, width, &cw, &sw);
+// 	if (side) gtk_widget_set_child_visible(side, sw > 0);
+// 	/* The column stays at the slot's side of the box (the row places the
+// 	 * box at the chat's edge on the other side). */
+// 	GtkAllocation ca = { side_first ? width - cw : 0, 0, cw, height };
+// 	gtk_widget_size_allocate(col, &ca, -1);
+// 	if (side && sw > 0) {
+// 		GtkAllocation sa = { side_first ? width - cw - sw : cw, 0, sw, height };
+// 		gtk_widget_size_allocate(side, &sa, -1);
 // 	}
 // }
 //
@@ -200,6 +341,16 @@ package gtkui
 // 	gtk_widget_queue_resize(w);
 // }
 //
+// /* side is a descendant of the row: the row outlives it. */
+// static void w4l_set_row_side(uintptr_t widget_ptr, uintptr_t side_ptr) {
+// 	g_object_set_data(G_OBJECT((gpointer)widget_ptr), W4L_SIDE_KEY, (gpointer)side_ptr);
+// }
+//
+// static void w4l_set_bside_layout(uintptr_t widget_ptr) {
+// 	GtkWidget *w = GTK_WIDGET((gpointer)widget_ptr);
+// 	gtk_widget_set_layout_manager(w, gtk_custom_layout_new(w4l_hfw_mode, w4l_bside_measure, w4l_bside_allocate));
+// }
+//
 // static void w4l_set_body_layout(uintptr_t widget_ptr) {
 // 	GtkWidget *w = GTK_WIDGET((gpointer)widget_ptr);
 // 	gtk_widget_set_layout_manager(w, gtk_custom_layout_new(w4l_hfw_mode, w4l_body_measure, w4l_body_allocate));
@@ -227,6 +378,26 @@ func newRowContainer(extra int) *gtk.Box {
 	return b
 }
 
+// setRowSide tells a row container which of its descendants is the hover
+// side slot: a photo row reserves the slot's width beside the photo while
+// both fit.
+func setRowSide(row *gtk.Box, side gtk.Widgetter) {
+	C.w4l_set_row_side(chatWidgetPtr(row), chatWidgetPtr(side))
+	runtime.KeepAlive(row)
+	runtime.KeepAlive(side)
+}
+
+// newBubbleSideBox returns a container for a bubble column and its hover
+// side slot (the child with the "bubble-slot-side" class), in either order.
+// The slot takes its width beside the column while both fit and is left
+// out (not shown) while the column needs the whole width.
+func newBubbleSideBox() *gtk.Box {
+	b := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	C.w4l_set_bside_layout(chatWidgetPtr(b))
+	runtime.KeepAlive(b)
+	return b
+}
+
 // setRowExtra changes a row container's fixed extra width.
 func setRowExtra(row *gtk.Box, extra int) {
 	C.w4l_set_row_extra(chatWidgetPtr(row), C.int(extra))
@@ -243,6 +414,10 @@ func setRowSwipe(row *gtk.Box, dx int) {
 func bubbleFraction(windowWidth int) float64 {
 	return float64(C.w4l_bubble_fraction(C.int(windowWidth)))
 }
+
+// rowFit is the factor a row width px wide draws content cw px wide at (1
+// when it fits; exposed for tests).
+func rowFit(cw, width int) float64 { return float64(C.w4l_row_fit(C.int(cw), C.int(width))) }
 
 // newBubbleBody returns a container for exactly two children appended in
 // order: the text *gtk.Label, then the footer. The footer floats into the
