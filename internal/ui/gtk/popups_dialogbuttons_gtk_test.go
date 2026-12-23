@@ -20,8 +20,11 @@ import (
 // outlined green pill in the confirm dialogs and bare green text in the
 // poll dialog; "Send poll" was 2 px taller than the confirm dialog's
 // button and bolder. The confirm dialog (13 callers) is the reference:
-// one secondary button, one primary, one destructive beside a safe
-// default.
+// an outlined secondary button beside a filled primary one, and where
+// Cancel is the safe default a filled Cancel beside an outlined
+// destructive button. The delete dialog is of the second kind. An
+// outline is at least 3:1 against the dialog's sheet (the reference's
+// own was the divider colour, 1.3:1).
 
 // buttonLook is what a dialog button measures and paints.
 type buttonLook struct {
@@ -153,10 +156,22 @@ func testDialogButtons(t *testing.T, look popLook) {
 			}
 		}
 	}
-	same("secondary (Cancel)", "confirm: cancel", "delete: cancel", "poll: cancel")
+	same("secondary (Cancel)", "confirm: cancel", "poll: cancel")
 	same("primary", "confirm: confirm", "poll: send")
+	same("Cancel as the safe default", "safe: cancel", "delete: cancel")
 	same("destructive beside a safe default", "safe: confirm", "delete: for me")
 	if !popNear(got["confirm: confirm"].fill, look.accent, 3) || got["confirm: cancel"].fill.A != 0 {
 		t.Errorf("reference buttons: primary %v, secondary %v", got["confirm: confirm"], got["confirm: cancel"])
+	}
+	if !popNear(got["safe: cancel"].fill, look.accent, 3) || got["safe: confirm"].fill.A != 0 {
+		t.Errorf("reference buttons with a safe default: Cancel %v, destructive %v", got["safe: cancel"], got["safe: confirm"])
+	}
+	for _, name := range []string{"confirm: cancel", "poll: cancel", "safe: confirm", "delete: for me"} {
+		edge := popOver(got[name].edge, look.sheet)
+		if got[name].edge.A < 128 {
+			t.Errorf("%s: no outline (%v)", name, got[name].edge)
+		} else if r := popContrast(edge, look.sheet); r < 3 {
+			t.Errorf("%s: outline %v is %.2f:1 against the sheet %v, want at least 3:1", name, edge, r, look.sheet)
+		}
 	}
 }

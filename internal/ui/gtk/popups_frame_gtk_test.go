@@ -230,6 +230,13 @@ func testPopoverFrames(t *testing.T, look popLook) {
 					bad.addf("search dates: %s painted %v, want %v", c.what, got, c.want)
 				}
 			}
+			// The outlined button's outline can be seen on the sheet.
+			if r, ok := popBoundsIn(popByClass(p, "msg-search-dates-clear"), p); ok {
+				edge := popOver(f.img.NRGBAAt(r.Min.X+r.Dx()/2, r.Min.Y), look.sheet)
+				if c := popContrast(edge, look.sheet); c < 3 {
+					bad.addf("search dates: the outline of Clear dates %v is %.2f:1 against the sheet, want at least 3:1", edge, c)
+				}
+			}
 		}),
 		popProbe(t, look.theme+"-search-people", func(u *ui) *gtk.Popover {
 			sp := searchPanelIn(u).senders

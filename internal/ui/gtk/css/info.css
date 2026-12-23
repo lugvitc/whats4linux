@@ -350,7 +350,7 @@ button.info-banner-unblock:hover {
   min-height: 38px;
   padding: 0 18px;
   border-radius: 9999px;
-  border: 1px solid @divider;
+  border: 1px solid @action;
   box-shadow: none;
   background: none;
   background-image: none;
@@ -359,7 +359,7 @@ button.info-banner-unblock:hover {
 
 .dark .info-dialog-buttons > button {
   color: @accent;
-  border-color: @dark_tertiary;
+  border-color: @accent;
 }
 
 .info-dialog-buttons > button:hover { background-color: alpha(@accent,0.1); }
