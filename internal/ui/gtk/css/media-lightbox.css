@@ -9,8 +9,10 @@
   background-color: transparent;
 }
 
+/* Opaque (Lightbox.tsx has black/90): the sidebar and the chat must not
+ * show through beside the picture. */
 .lightbox {
-  background-color: rgba(0, 0, 0, 0.9);
+  background-color: #000000;
   color: #ffffff;
 }
 
