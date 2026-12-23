@@ -317,11 +317,11 @@ func (m *rowMenu) place(at *gdk.Rectangle) {
 	if !ok {
 		bubble = image.Rect(0, 0, m.bubble.Width(), m.bubble.Height())
 	}
-	// Without a chat pane (a row shown on its own) the menu has all
-	// the room it wants.
+	// Outside a chat pane (a row shown on its own) the menu has all the
+	// room it wants.
 	const far = 1 << 20
 	area := image.Rect(-far, -far, far, far)
-	if m.host != nil && m.host.chat != nil {
+	if m.host != nil && m.host.chat != nil && m.host.chat.Root != nil && m.bubble.IsAncestor(m.host.chat.Root) {
 		if r, ok := rectIn(m.host.chat.Root, m.bubble); ok {
 			area = r
 		}
