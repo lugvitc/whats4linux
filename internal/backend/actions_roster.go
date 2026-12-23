@@ -122,6 +122,11 @@ func (c *rosterCache) get(chatID string) (groupRoster, bool) {
 func (c *rosterCache) fresh(chatID string, maxAge time.Duration, now time.Time) (r groupRoster, err error, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.freshLocked(chatID, maxAge, now)
+}
+
+// freshLocked is fresh with c.mu held.
+func (c *rosterCache) freshLocked(chatID string, maxAge time.Duration, now time.Time) (r groupRoster, err error, ok bool) {
 	if f, failed := c.failed[chatID]; failed && now.Sub(f.at) < rosterRetryAfter {
 		return groupRoster{}, f.err, true
 	}
@@ -166,7 +171,7 @@ func (b *Backend) roster(ctx context.Context, chatID string, maxAge time.Duratio
 	if r, err, ok := c.fresh(id, maxAge, b.clock()); ok {
 		return r, err
 	}
-	f := b.rosterFlight(s, c, j, nil)
+	f := b.rosterFlight(s, c, j, maxAge, nil)
 	select {
 	case <-f.done:
 		return f.r, f.err
@@ -203,17 +208,25 @@ func (b *Backend) refreshRosterAsync(chatID string, then func(groupRoster)) {
 	if _, _, ok := c.fresh(j.String(), rosterMaxAge, b.clock()); ok {
 		return
 	}
-	b.rosterFlight(s, c, j, then)
+	b.rosterFlight(s, c, j, rosterMaxAge, then)
 }
 
 // rosterFlight returns the fetch in flight for group j in session s's
 // cache c, starting one when there is none; then (optional) is added to
-// its success callbacks.
-func (b *Backend) rosterFlight(s *session, c *rosterCache, j types.JID, then func(groupRoster)) *rosterFlight {
+// its success callbacks. For a caller that only waits (no then), a fetch
+// that ended since it found nothing fresh is its answer: a finished flight.
+func (b *Backend) rosterFlight(s *session, c *rosterCache, j types.JID, maxAge time.Duration, then func(groupRoster)) *rosterFlight {
 	id := j.String()
+	now := b.clock()
 	c.mu.Lock()
 	f, ok := c.flights[id]
 	if !ok {
+		if r, err, fresh := c.freshLocked(id, maxAge, now); fresh && then == nil {
+			c.mu.Unlock()
+			f = &rosterFlight{done: make(chan struct{}), r: r, err: err}
+			close(f.done)
+			return f
+		}
 		f = &rosterFlight{done: make(chan struct{})}
 		c.flights[id] = f
 	}
