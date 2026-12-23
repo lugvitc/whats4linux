@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"image"
+	"image/color"
+	"image/gif"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/misc"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -527,5 +530,46 @@ func TestUploadVideoPoster(t *testing.T) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(v.GetJPEGThumbnail()))
 	if err != nil || !v.GetGifPlayback() || cfg.Width != 71 || cfg.Height != 40 {
 		t.Fatalf("video preview %v %v", cfg, err)
+	}
+}
+
+// The MP4 the UI makes of a picked GIF is described like any video, with
+// its real size and duration, and flagged for GIF playback.
+func TestUploadConvertedGIF(t *testing.T) {
+	if out, err := exec.Command("ffmpeg", "-hide_banner", "-encoders").Output(); err != nil || !bytes.Contains(out, []byte("libx264 ")) {
+		t.Skip("no ffmpeg with libx264")
+	}
+	g := &gif.GIF{Delay: []int{20, 100, 130}}
+	for i := range g.Delay {
+		f := image.NewPaletted(image.Rect(0, 0, 161, 91), color.Palette{color.Black, color.White})
+		f.Pix[i] = 1
+		g.Image = append(g.Image, f)
+	}
+	var buf bytes.Buffer
+	if err := gif.EncodeAll(&buf, g); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	src, err := os.Open(upFile(t, dir, "in.gif", buf.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	att := model.Attachment{Kind: model.KindVideo, GIF: true, Mime: "video/mp4", Path: filepath.Join(dir, "out.mp4")}
+	if err := misc.GIFToMP4(t.Context(), src, att.Path); err != nil {
+		t.Fatal(err)
+	}
+	p := mustPrepare(t, att)
+	if p.Width != 160 || p.Height != 90 || p.Duration != 2500*time.Millisecond || p.Mime != "video/mp4" {
+		t.Fatalf("prepared %d×%d, %v, %s", p.Width, p.Height, p.Duration, p.Mime)
+	}
+	v := buildMediaMessage(p, whatsmeow.UploadResponse{StreamingSidecar: []byte("sidecar")}, "look", nil, att).GetVideoMessage()
+	if !v.GetGifPlayback() || v.GetGifAttribution() != waE2E.VideoMessage_NONE || v.GetSeconds() != 3 ||
+		v.GetWidth() != 160 || v.GetHeight() != 90 || v.GetMimetype() != "video/mp4" || v.GetCaption() != "look" ||
+		string(v.GetStreamingSidecar()) != "sidecar" {
+		t.Fatalf("message %v", v)
+	}
+	if cfg, _, err := image.DecodeConfig(bytes.NewReader(v.GetJPEGThumbnail())); err != nil || cfg.Width <= cfg.Height {
+		t.Fatalf("thumbnail %v, %v", cfg, err)
 	}
 }
