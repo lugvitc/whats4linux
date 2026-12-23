@@ -95,7 +95,7 @@ func GIFToMP4(ctx context.Context, src *os.File, dst string) error {
 		}
 		cmd := FFmpegCommand(ctx,
 			"-nostdin", "-loglevel", "quiet", "-y", "-abort_on", "empty_output",
-			"-max_pixels", gifMaxPixels, "-protocol_whitelist", "fd", "-f", "gif", "-fd", "0", "-i", "fd:",
+			"-max_pixels", gifMaxPixels, "-protocol_whitelist", "pipe", "-f", "gif", "-i", "pipe:0",
 			"-map", "0:v:0", "-an", "-vf", gifFilter,
 			// The GIF's own clock (a guessed frame rate drops frames); with
 			// B-frames the last frame would lose its delay.
