@@ -384,7 +384,7 @@ func TestChevronBackingFollowsCardHover(t *testing.T) {
 					return
 				}
 				box, _ := paintRectIn(w.menu.chevron, w.bubbleWrap)
-				card, _ := paintRectIn(w.menu.backingCard, w.bubbleWrap)
+				card, _ := paintRectIn(w.menu.backing.card, w.bubbleWrap)
 				// Inside the backing's opaque middle, clear of the glyph's
 				// strokes; and the card's own colour at its bottom edge.
 				in := img.at(box.Min.X+box.Dx()*20/34, box.Min.Y+box.Dy()*8/30)
@@ -403,13 +403,13 @@ func TestChevronBackingFollowsCardHover(t *testing.T) {
 					}},
 					stepSettle("hover", 450*time.Millisecond),
 					uiStep{"at rest", func(u *ui) bool {
-						if w.menu.backingCard == nil || w.menu.chevron.HasCSSClass(chevronCardHover) {
+						if w.menu.backing.card == nil || w.menu.chevron.HasCSSClass(chevronCardHover) {
 							failf("no card beneath the arrow, or hovered already")
 							return true
 						}
 						same("card at rest")
 						// The pointer moves onto the card.
-						w.menu.backingCard.SetStateFlags(gtk.StateFlagPrelight, false)
+						w.menu.backing.card.SetStateFlags(gtk.StateFlagPrelight, false)
 						w.menu.syncCardHover()
 						return true
 					}},
@@ -419,7 +419,7 @@ func TestChevronBackingFollowsCardHover(t *testing.T) {
 							failf("the backing did not follow the card's hover")
 						}
 						same("card hovered")
-						w.menu.backingCard.UnsetStateFlags(gtk.StateFlagPrelight)
+						w.menu.backing.card.UnsetStateFlags(gtk.StateFlagPrelight)
 						w.menu.syncCardHover()
 						if w.menu.chevron.HasCSSClass(chevronCardHover) {
 							failf("the backing kept the hover look")
@@ -469,6 +469,61 @@ func TestChevronBackingOnKeyboardFocusAndMenu(t *testing.T) {
 			return true
 		}},
 	)...)
+}
+
+// TestChevronBackingIsRepeatable: deciding the backing again gives the
+// same answer however often and whenever it is asked: right after the
+// first decision (its new offset is not laid out yet), after the layout,
+// and after the row was bound again.
+func TestChevronBackingIsRepeatable(t *testing.T) {
+	cases := []chevronCase{
+		{name: "quoted text", id: fake.M3MsgReply, class: chevronOverQuote},
+		{name: "link preview without a picture", id: fake.M3MsgLinkNoThumb, class: chevronOverLink},
+		{name: "link preview with a picture", id: fake.M3MsgLink, class: chevronOverArt},
+		{name: "text", id: fake.M3MsgOwnRecent, class: ""},
+	}
+	again := func(w *timelineRow, tc chevronCase, when string) {
+		top, end := w.menu.chevron.MarginTop(), w.menu.chevron.MarginEnd()
+		for i := 0; i < 300; i++ {
+			w.menu.syncBacking()
+			if got := backingClassOf(w); got != tc.class || w.menu.chevron.MarginTop() != top || w.menu.chevron.MarginEnd() != end {
+				failf("%s, %s: call %d gave class %q offset %d,%d; want %q %d,%d", tc.name, when, i+1, got,
+					w.menu.chevron.MarginTop(), w.menu.chevron.MarginEnd(), tc.class, top, end)
+				return
+			}
+		}
+	}
+	all := []any{stepLoaded, stepOpen(fake.M3DirectID)}
+	for _, tc := range cases {
+		var w *timelineRow
+		all = append(all,
+			stepsChevronRow(tc.id, &w),
+			uiStep{"hover " + tc.name, func(u *ui) bool {
+				w.bubbleWrap.SetStateFlags(gtk.StateFlagPrelight, false) // decides the backing once
+				if got := backingClassOf(w); got != tc.class {
+					failf("%s: class %q on hover, want %q", tc.name, got, tc.class)
+					return true
+				}
+				again(w, tc, "before the layout")
+				return true
+			}},
+			stepSettle("layout", 300*time.Millisecond),
+			uiStep{"after the layout " + tc.name, func(u *ui) bool {
+				again(w, tc, "after the layout")
+				// The row is bound again (a receipt, a name) while the arrow shows.
+				w.menu.bound(w.text, nil)
+				again(w, tc, "after a rebind")
+				return true
+			}},
+			stepSettle("frames", 300*time.Millisecond),
+			uiStep{"later " + tc.name, func(u *ui) bool {
+				again(w, tc, "some frames after the rebind")
+				w.bubbleWrap.UnsetStateFlags(gtk.StateFlagPrelight)
+				return true
+			}},
+		)
+	}
+	runUISteps(t, newM3(t), Options{Theme: "dark"}, steps(all...)...)
 }
 
 // TestChevronPatchStaysOffAPhotoUnderASenderName: in a group the sender's

@@ -97,8 +97,8 @@ type rowMenu struct {
 	// Its own value: the popover's handler holds it, and must not reach
 	// the row through the menu (gobject_release.go).
 	focus *focusReturn
-	// the card whose colour the chevron's backing has (chevron_backing.go)
-	backingCard *gtk.Widget
+	// the state of the chevron's backing (chevron_backing.go)
+	backing chevronBackingState
 }
 
 func newRowMenu(h *Host, reg *extensionRegistry, ctx func() (MessageActionCtx, bool)) *rowMenu {
@@ -343,9 +343,9 @@ func (m *rowMenu) detach() {
 	}
 	m.close()
 	m.focus.drop() // it holds widgets of the row
+	m.dropBacking()
 	m.albumItemAt = nil
 	m.ctx, m.bubble, m.row, m.chevron, m.right, m.popover = nil, nil, nil, nil, nil, nil
-	m.backingCard = nil
 }
 
 // message is the bound message's action context (none once detached).

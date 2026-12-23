@@ -4,7 +4,8 @@ import (
 	"math"
 	"slices"
 
-	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/graphene"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
@@ -148,10 +149,58 @@ const (
 	chevronGlyphY = 17.0 / 30
 )
 
-// surfaceAt is what the bubble shows at (x, y) in bubble coordinates;
-// ok is false outside the bubble (its rounded corner).
-func (m *rowMenu) surfaceAt(x, y float64) (kind surfaceKind, owner *gtk.Widget, class string, ok bool) {
-	hit := m.bubble.Pick(x, y, gtk.PickInsensitive|gtk.PickNonTargetable)
+// chevronBox is the arrow's button in the coordinates of the bubble's
+// wrapper (the overlay that carries bubble and button).
+type chevronBox struct{ x, y, w, h float64 }
+
+// chevronBackingState is what a row remembers about its arrow's backing.
+type chevronBackingState struct {
+	card *gtk.Widget // the card whose colour the backing has
+
+	// Where the button was at the last look (its distance from the
+	// wrapper's edges), and the offset that position includes: see restBox.
+	seen               bool
+	seenInset, seenTop float64
+	laidTop, laidEnd   int
+
+	tick uint // the look pending after a rebind (0 = none)
+}
+
+// restBox is where the button sits without an offset of its own: the
+// place the backing is decided for, however often and whenever that is
+// asked.
+//
+// The button's bounds are those of the last layout, so they include the
+// offset that layout applied, which need not be the one set now: a look
+// may set a new offset, and until the next layout the bounds still show
+// the old one. The offset set at one look is the laid-out one at the next
+// look exactly when the button has moved in between; while it has not,
+// the bounds still include the offset known before.
+func (m *rowMenu) restBox(wrap *gtk.Widget) (chevronBox, bool) {
+	b, ok := m.chevron.ComputeBounds(wrap)
+	if !ok || b.Width() <= 0 || b.Height() <= 0 || wrap.Width() <= 0 {
+		return chevronBox{}, false // not laid out yet
+	}
+	box := chevronBox{float64(b.X()), float64(b.Y()), float64(b.Width()), float64(b.Height())}
+	inset := float64(wrap.Width()) - (box.x + box.w)
+	st := &m.backing
+	if !st.seen || math.Abs(inset-st.seenInset) > 0.01 || math.Abs(box.y-st.seenTop) > 0.01 {
+		st.laidTop, st.laidEnd = m.chevron.MarginTop(), m.chevron.MarginEnd()
+	}
+	st.seen, st.seenInset, st.seenTop = true, inset, box.y
+	box.x += float64(st.laidEnd)
+	box.y -= float64(st.laidTop)
+	return box, true
+}
+
+// surfaceAt is what the bubble shows at (x, y) in the wrapper's
+// coordinates; ok is false outside the bubble (its rounded corner).
+func (m *rowMenu) surfaceAt(wrap *gtk.Widget, x, y float64) (kind surfaceKind, owner *gtk.Widget, class string, ok bool) {
+	p, ok := wrap.ComputePoint(m.bubble, graphene.NewPointAlloc().Init(float32(x), float32(y)))
+	if !ok {
+		return surfaceBubble, nil, "", false
+	}
+	hit := m.bubble.Pick(float64(p.X()), float64(p.Y()), gtk.PickInsensitive|gtk.PickNonTargetable)
 	if hit == nil {
 		return surfaceBubble, nil, "", false
 	}
@@ -169,78 +218,83 @@ func (m *rowMenu) surfaceAt(x, y float64) (kind surfaceKind, owner *gtk.Widget, 
 	return kind, owner, class, true
 }
 
-// backingFor decides the arrow's backing for a button of w×h at (x, y)
-// in bubble coordinates (where it sits without an offset): the class,
-// the offset from the bubble's top and right edge that puts the button
-// into the corner of the card or picture beneath it, and that card.
-func (m *rowMenu) backingFor(x, y, w, h float64) (class string, top, end int, card *gtk.Widget) {
-	// every reports whether all of the button's area at (bx, by) shows
-	// what same accepts: nine points, a little inside its edges (clear of
-	// a rounded corner above) and down to its last row, where the next
-	// thing below a sender name begins.
-	every := func(bx, by float64, same func(surfaceKind, *gtk.Widget) bool) bool {
+// backingFor decides the arrow's backing for the button resting at rest:
+// the class, the offset from the bubble's top and edge that puts the
+// button into the corner of the card or picture beneath it, and that
+// card.
+func (m *rowMenu) backingFor(wrap *gtk.Widget, rest chevronBox) (class string, top, end int, card *gtk.Widget) {
+	// every reports whether all of the button's area at b shows what same
+	// accepts: nine points, a little inside its edges (clear of a rounded
+	// corner above) and down to its last row, where the next thing below
+	// a sender name begins.
+	every := func(b chevronBox, same func(surfaceKind, *gtk.Widget) bool) bool {
 		for _, fy := range []float64{0.1, 0.5, 0.97} {
 			for _, fx := range []float64{0.1, 0.5, 0.9} {
-				if k, o, _, ok := m.surfaceAt(bx+fx*w, by+fy*h); ok && !same(k, o) {
+				if k, o, _, ok := m.surfaceAt(wrap, b.x+fx*b.w, b.y+fy*b.h); ok && !same(k, o) {
 					return false
 				}
 			}
 		}
 		return true
 	}
-	kind, owner, class, ok := m.surfaceAt(x+w*chevronGlyphX, y+h*chevronGlyphY)
+	kind, owner, class, ok := m.surfaceAt(wrap, rest.x+rest.w*chevronGlyphX, rest.y+rest.h*chevronGlyphY)
 	switch {
 	case !ok:
 		return "", 0, 0, nil
 	case kind == surfaceBubble:
-		if !every(x, y, func(k surfaceKind, _ *gtk.Widget) bool { return k == surfaceBubble }) {
+		if !every(rest, func(k surfaceKind, _ *gtk.Widget) bool { return k == surfaceBubble }) {
 			return chevronBare, 0, 0, nil
 		}
 		return "", 0, 0, nil
 	case kind == surfaceOther:
 		return chevronBare, 0, 0, nil
 	}
-	// A card or a picture: the button moves into its top right corner, so
-	// that the backing ends where the card or picture ends. One that is
-	// smaller than the button, or whose corner is not near the bubble's,
-	// gets no backing.
-	ob, ok := owner.ComputeBounds(m.bubble)
+	// A card or a picture: the button moves into it, as far as it sticks
+	// out at the top and at the edge, so that the backing ends where the
+	// card or picture ends. One that cannot hold the button, or that is
+	// not near the bubble's corner, gets no backing.
+	ob, ok := owner.ComputeBounds(wrap)
 	if !ok {
 		return chevronBare, 0, 0, nil
 	}
-	dy := float64(ob.Y()) - y
-	dx := x + w - float64(ob.X()+ob.Width())
-	if float64(ob.Width()) < w || float64(ob.Height()) < h || dx < -0.5 || dy < -0.5 || dx > h/2 || dy > h/2 {
+	dy := max(float64(ob.Y())-rest.y, 0)
+	dx := max(rest.x+rest.w-float64(ob.X()+ob.Width()), 0)
+	if dx > rest.h/2 || dy > rest.h/2 {
 		return chevronBare, 0, 0, nil
 	}
 	// Rounded up, so that half a pixel (a UI scale with half-pixel
-	// paddings) lands inside the owner; the slack keeps the result the
-	// same when it is worked out again from the moved button.
+	// paddings) lands inside the owner.
 	top, end = int(math.Ceil(dy-0.01)), int(math.Ceil(dx-0.01))
+	at := chevronBox{rest.x - float64(end), rest.y + float64(top), rest.w, rest.h}
+	if at.x < float64(ob.X())-0.5 || at.y+at.h > float64(ob.Y()+ob.Height())+0.5 {
+		return chevronBare, 0, 0, nil
+	}
 	if kind == surfaceArt {
 		return class, top, end, nil
 	}
-	if !every(x-float64(end), y+float64(top), func(k surfaceKind, o *gtk.Widget) bool {
-		return k == surfaceCard && widgetIs(o, owner)
-	}) {
+	if !every(at, func(k surfaceKind, o *gtk.Widget) bool { return k == surfaceCard && widgetIs(o, owner) }) {
 		return chevronBare, 0, 0, nil
 	}
 	return class, top, end, owner
 }
 
 // syncBacking looks at what lies beneath the arrow and sets its backing.
+// The answer depends only on what the last layout placed where: asking
+// again before the next layout changes nothing.
 func (m *rowMenu) syncBacking() {
 	if m == nil || m.chevron == nil || m.bubble == nil {
 		return // detached
 	}
-	b, ok := m.chevron.ComputeBounds(m.bubble)
-	if !ok || b.Width() <= 0 || b.Height() <= 0 {
-		return // not laid out yet
+	parent := m.chevron.Parent()
+	if parent == nil {
+		return
 	}
-	// Where the button sits without the offset of the last sync.
-	x := float64(b.X()) + float64(m.chevron.MarginEnd())
-	y := float64(b.Y()) - float64(m.chevron.MarginTop())
-	class, top, end, card := m.backingFor(x, y, float64(b.Width()), float64(b.Height()))
+	wrap := gtk.BaseWidget(parent)
+	rest, ok := m.restBox(wrap)
+	if !ok {
+		return
+	}
+	class, top, end, card := m.backingFor(wrap, rest)
 	for _, c := range chevronBackingClasses {
 		setClass(&m.chevron.Widget, c, c == class)
 	}
@@ -250,7 +304,7 @@ func (m *rowMenu) syncBacking() {
 	if m.chevron.MarginEnd() != end {
 		m.chevron.SetMarginEnd(end)
 	}
-	m.backingCard = card
+	m.backing.card = card
 	m.syncCardHover()
 }
 
@@ -260,7 +314,7 @@ func (m *rowMenu) syncCardHover() {
 	if m == nil || m.chevron == nil {
 		return
 	}
-	on := m.backingCard != nil && m.backingCard.StateFlags()&gtk.StateFlagPrelight != 0
+	on := m.backing.card != nil && m.backing.card.StateFlags()&gtk.StateFlagPrelight != 0
 	if on != m.chevron.HasCSSClass(chevronCardHover) {
 		setClass(&m.chevron.Widget, chevronCardHover, on)
 	}
@@ -288,14 +342,33 @@ func (m *rowMenu) watchBacking(wrap *gtk.Overlay) {
 
 // reboundBacking decides the backing again when the row shows another
 // message while its arrow is showing (the list scrolled beneath a
-// resting pointer), once the new content is laid out.
+// resting pointer), once the new content is laid out: the coming frame
+// lays it out after its own tick, so the look waits for the tick of the
+// frame after.
 func (m *rowMenu) reboundBacking() {
-	if m.chevron == nil {
+	if m.chevron == nil || m.backing.tick != 0 {
 		return
 	}
 	wrap := m.chevron.Parent()
 	if wrap == nil || gtk.BaseWidget(wrap).StateFlags()&chevronShows == 0 {
 		return
 	}
-	coreglib.IdleAdd(func() { m.syncBacking() })
+	ticks := 0
+	m.backing.tick = m.chevron.AddTickCallback(func(gtk.Widgetter, gdk.FrameClocker) bool {
+		if ticks++; ticks < 2 {
+			return true
+		}
+		m.backing.tick = 0
+		m.syncBacking()
+		return false
+	})
+}
+
+// dropBacking ends what the backing has pending or remembers when the
+// row is torn down.
+func (m *rowMenu) dropBacking() {
+	if m.backing.tick != 0 && m.chevron != nil {
+		m.chevron.RemoveTickCallback(m.backing.tick)
+	}
+	m.backing = chevronBackingState{}
 }
