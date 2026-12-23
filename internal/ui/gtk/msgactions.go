@@ -97,6 +97,8 @@ type rowMenu struct {
 	// Its own value: the popover's handler holds it, and must not reach
 	// the row through the menu (gobject_release.go).
 	focus *focusReturn
+	// the card whose colour the chevron's backing has (chevron_backing.go)
+	backingCard *gtk.Widget
 }
 
 func newRowMenu(h *Host, reg *extensionRegistry, ctx func() (MessageActionCtx, bool)) *rowMenu {
@@ -121,6 +123,7 @@ func (m *rowMenu) attach(wrap *gtk.Overlay, bubble *gtk.Box, row gtk.Widgetter, 
 	m.chevron.ConnectClicked(func() { m.open(nil) })
 	wrap.AddCSSClass("bubble-wrap")
 	wrap.AddOverlay(m.chevron)
+	m.watchBacking(wrap)
 
 	// Capture phase: the click is claimed before the label (a descendant)
 	// sees it, so GtkLabel's own context menu never opens on a bubble. It
@@ -223,6 +226,7 @@ func (m *rowMenu) bound(_ *gtk.Label, _ []view.AttrSpan) {
 	if m.chevron != nil { // nil once detached
 		m.chevron.SetVisible(len(vis) > 0)
 		setClass(&m.bubble.Widget, "has-menu", len(vis) > 0)
+		m.reboundBacking()
 	}
 }
 
@@ -301,6 +305,7 @@ func (m *rowMenu) open(at *gdk.Rectangle) bool {
 	if !m.popover.IsVisible() {
 		m.focus.capture(m.bubble)
 	}
+	m.syncBacking() // the chevron shows while the menu is open
 	m.shown = true
 	showPopover(m.popover)
 	return true
@@ -340,6 +345,7 @@ func (m *rowMenu) detach() {
 	m.focus.drop() // it holds widgets of the row
 	m.albumItemAt = nil
 	m.ctx, m.bubble, m.row, m.chevron, m.right, m.popover = nil, nil, nil, nil, nil, nil
+	m.backingCard = nil
 }
 
 // message is the bound message's action context (none once detached).

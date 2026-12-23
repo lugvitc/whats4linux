@@ -45,7 +45,6 @@ button.bubble-chevron {
 }
 
 .bubble.in + .bubble-chevron { color: @recv_bg; }
-window:not(.dark) .bubble.in:not(.quoted):not(.photo):not(.sticker) + .bubble-chevron { color: @secondary; background: none; }
 .bubble.out + .bubble-chevron { color: @sent_bg; }
 .dark .bubble.in + .bubble-chevron { color: @recv_bg_dark; }
 .dark .bubble.out + .bubble-chevron { color: @sent_bg_dark; }
@@ -58,16 +57,63 @@ window:not(.dark) .bubble.in:not(.quoted):not(.photo):not(.sticker) + .bubble-ch
 .dark .bubble-chevron .menu-arrow { color: @secondary_dark; }
 .dark .bubble.out + .bubble-chevron .menu-arrow { color: #a7c4b9; }
 
-/* Quotes and media can have artwork directly beneath the arrow. */
-.bubble.quoted + .bubble-chevron,
-.bubble.photo + .bubble-chevron,
-.bubble.sticker + .bubble-chevron {
-  background: radial-gradient(ellipse 32px 28px at 62% 54%,
-                              rgba(0,0,0,0.48), transparent 76%);
+/* What lies beneath the arrow decides its backing; the row sets one of
+ * these classes when the arrow is about to show and moves the button
+ * into the corner of the card or picture (chevron_backing.go). */
+
+/* A control, an icon, an avatar or two surfaces at once: no backing,
+ * nothing is cut out of them. */
+button.bubble-chevron.bare { background: none; }
+
+/* A picture: a soft shade around the arrow that ends inside the button
+ * on every side (a sticker has no edge to hide a cut), a white arrow. */
+button.bubble-chevron.over-art {
+  border-radius: 0;
+  background: radial-gradient(ellipse 39% 41% at 59% 57%,
+                              rgba(0,0,0,0.46), rgba(0,0,0,0.36) 45%, rgba(0,0,0,0) 100%);
 }
-.bubble-wrap .bubble.quoted + .bubble-chevron .menu-arrow,
-.bubble-wrap .bubble.photo + .bubble-chevron .menu-arrow,
-.bubble-wrap .bubble.sticker + .bubble-chevron .menu-arrow { color: white; }
+.bubble-wrap .bubble + button.bubble-chevron.over-art .menu-arrow { color: white; }
+
+/* A quote or link card with only text there: the card's own colour, so
+ * the text fades out under the arrow and the card shows no patch. The
+ * card is black over the bubble: the same share of black is mixed into
+ * the bubble's colour here. Keep the shares in step with button.quote
+ * (message-features-quote.css) and button.link-preview
+ * (message-features-linkpreview.css), at rest and hovered. */
+button.bubble-chevron.over-quote {
+  border-radius: 0 8px 0 0;
+  background: radial-gradient(ellipse 59% 46% at 59% 53%,
+                              mix(currentColor, black, 0.05) 50%, alpha(mix(currentColor, black, 0.05), 0) 100%);
+}
+button.bubble-chevron.over-quote.card-hover {
+  background: radial-gradient(ellipse 59% 46% at 59% 53%,
+                              mix(currentColor, black, 0.1) 50%, alpha(mix(currentColor, black, 0.1), 0) 100%);
+}
+.dark button.bubble-chevron.over-quote {
+  background: radial-gradient(ellipse 59% 46% at 59% 53%,
+                              mix(currentColor, black, 0.21) 50%, alpha(mix(currentColor, black, 0.21), 0) 100%);
+}
+.dark button.bubble-chevron.over-quote.card-hover {
+  background: radial-gradient(ellipse 59% 46% at 59% 53%,
+                              mix(currentColor, black, 0.35) 50%, alpha(mix(currentColor, black, 0.35), 0) 100%);
+}
+button.bubble-chevron.over-link {
+  border-radius: 0 6px 0 0;
+  background: radial-gradient(ellipse 59% 46% at 59% 53%,
+                              mix(currentColor, black, 0.1) 50%, alpha(mix(currentColor, black, 0.1), 0) 100%);
+}
+button.bubble-chevron.over-link.card-hover {
+  background: radial-gradient(ellipse 59% 46% at 59% 53%,
+                              mix(currentColor, black, 0.13) 50%, alpha(mix(currentColor, black, 0.13), 0) 100%);
+}
+.dark button.bubble-chevron.over-link {
+  background: radial-gradient(ellipse 59% 46% at 59% 53%,
+                              mix(currentColor, black, 0.25) 50%, alpha(mix(currentColor, black, 0.25), 0) 100%);
+}
+.dark button.bubble-chevron.over-link.card-hover {
+  background: radial-gradient(ellipse 59% 46% at 59% 53%,
+                              mix(currentColor, black, 0.3) 50%, alpha(mix(currentColor, black, 0.3), 0) 100%);
+}
 
 .bubble-wrap:hover > .bubble-chevron,
 .bubble-chevron:focus-visible,
