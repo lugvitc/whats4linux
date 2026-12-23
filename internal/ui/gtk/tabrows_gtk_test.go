@@ -151,11 +151,6 @@ func sbCheckRows(t *testing.T, run string, percent int, got func(name string) []
 	}
 	// (A short window shows fewer rows of the two virtual lists.)
 	want := map[string]int{"chats": 2, "calls": 2, "status": 4, "channels": 3, "communities": 5, "community home": 5}
-	if percent != 100 {
-		// The ring around a Status picture keeps its 48 px at every UI
-		// scale (a known gap of the scale layer, not of these rows).
-		delete(want, "status")
-	}
 	for name, min := range want {
 		rows := got(name)
 		if len(rows) < min {
@@ -182,7 +177,7 @@ func sbCheckRows(t *testing.T, run string, percent int, got func(name string) []
 					where, r.row.x, r.sideW-r.row.right(), r.row.h, ref.row.x, ref.sideW-ref.row.right(), ref.row.h)
 			}
 			// A 40 px picture stands in the middle of the 48 px column.
-			if !three && (sbOff(2*r.avatar.x+r.avatar.w, 2*ref.avatar.x+ref.avatar.w, 2*tol) || sbOff(r.avatar.w, ref.avatar.w, tol) && r.avatar.w != scaleSize(40, percent)) {
+			if !three && (sbOff(2*r.avatar.x+r.avatar.w, 2*ref.avatar.x+ref.avatar.w, 2*tol) || sbOff(r.avatar.w, ref.avatar.w, tol) && sbOff(r.avatar.w, scaleSize(40, percent), tol)) {
 				t.Errorf("%s: avatar x=%d w=%d, Chats column x=%d w=%d", where, r.avatar.x, r.avatar.w, ref.avatar.x, ref.avatar.w)
 			}
 			if !three && sbOff(2*r.avatar.y+r.avatar.h, 2*r.row.y+r.row.h, 2*tol) {

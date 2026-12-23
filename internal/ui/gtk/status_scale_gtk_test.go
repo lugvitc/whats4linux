@@ -176,8 +176,9 @@ func TestStatusRingFollowsUIScale(t *testing.T) {
 				if inner := radius - line/2; inner < thumbSide/2 {
 					t.Errorf("row %d: ring's inner edge at %.2f px, inside the %v px avatar", i, inner, thumbSide)
 				}
-				if gap := r.nameX - (r.ring[0] + ringSide/2); gap != 12 {
-					t.Errorf("row %d: name starts %v px right of the ring box, want 12", i, gap)
+				// (16 px: the gap every sidebar tab's rows share.)
+				if gap := r.nameX - (r.ring[0] + ringSide/2); gap != 16 {
+					t.Errorf("row %d: name starts %v px right of the ring box, want 16", i, gap)
 				}
 			}
 			if previews == 0 {

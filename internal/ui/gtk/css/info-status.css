@@ -9,7 +9,10 @@
   color: @secondary_dark;
 }
 
+/* The same box as a chat row (sidebar.css .chat-row): the minimum height
+ * makes both round alike at every UI scale. */
 .status-row {
+  min-height: 48px;
   padding: 12px 12px;
 }
 
