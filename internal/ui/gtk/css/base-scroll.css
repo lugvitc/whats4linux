@@ -93,3 +93,18 @@
  * larger popover (New chat) keeps the usual one, and the thumb keeps its
  * width. */
 .main-window popover.chat-menu > contents > scrolledwindow > scrollbar slider { min-height: 0; }
+
+/* The pane divider takes the pointer within 6px of itself (GtkPaned),
+ * which is where the scroll bar of a sidebar list would be: its thumb
+ * could only be grabbed by its far half. Those bars stand wholly out of
+ * the divider's reach (6px; 7px right to left, where the reach ends on a
+ * pixel's near edge and takes that pixel too) and stay thin within the
+ * pointer's reach: the rows' highlight ends 10px from the divider, which
+ * leaves 4px. Popovers opened from the sidebar are not beside the divider. */
+.main-window .sidebar scrolledwindow > scrollbar.vertical.right { margin-right: calc(6 * 1px); }
+.main-window .sidebar scrolledwindow > scrollbar.vertical.left { margin-left: calc(7 * 1px); }
+.main-window .sidebar scrolledwindow > scrollbar.vertical.hovering slider { min-width: 4px; }
+
+.main-window .sidebar popover scrolledwindow > scrollbar.vertical.right { margin-right: calc(3 * 1px); }
+.main-window .sidebar popover scrolledwindow > scrollbar.vertical.left { margin-left: calc(3 * 1px); }
+.main-window .sidebar popover scrolledwindow > scrollbar.vertical.hovering slider { min-width: 6px; }

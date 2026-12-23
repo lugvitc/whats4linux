@@ -39,6 +39,8 @@ func TestOvershootCSS(t *testing.T) {
 // built on GTK's 46 px: 40 px of thumb, 3 px of border at each end) and
 // the 3 px the bar stands off the edge and the thumb reaches out of it
 // (the thumb's border, which is not scaled either).
+// The same goes for how far a sidebar list's bar stands off the pane
+// divider: the divider's reach is 6 px at every scale.
 func TestScrollbarLengthNotScaled(t *testing.T) {
 	app, err := embeddedCSS("")
 	if err != nil {
@@ -46,10 +48,11 @@ func TestScrollbarLengthNotScaled(t *testing.T) {
 	}
 	css := scrollCSS(t)
 	for sel, want := range map[string][]string{
-		".main-window scrollbar slider":            {"border: 3px solid transparent;"},
-		".main-window scrollbar.vertical slider":   {"min-width: 6px;", "min-height: calc(40 * 1px);", "margin: 0 calc(-3 * 1px);"},
-		".main-window scrollbar.horizontal slider": {"min-width: calc(40 * 1px);", "min-height: 6px;", "margin: calc(-3 * 1px) 0;"},
-		".main-window scrollbar.vertical":          {"margin: 0 calc(3 * 1px);"},
+		".main-window scrollbar slider":                                   {"border: 3px solid transparent;"},
+		".main-window scrollbar.vertical slider":                          {"min-width: 6px;", "min-height: calc(40 * 1px);", "margin: 0 calc(-3 * 1px);"},
+		".main-window scrollbar.horizontal slider":                        {"min-width: calc(40 * 1px);", "min-height: 6px;", "margin: calc(-3 * 1px) 0;"},
+		".main-window scrollbar.vertical":                                 {"margin: 0 calc(3 * 1px);"},
+		".main-window .sidebar scrolledwindow > scrollbar.vertical.right": {"margin-right: calc(6 * 1px);"},
 	} {
 		body := cssRuleBody(t, css, sel)
 		for _, d := range want {
@@ -68,6 +71,8 @@ func TestScrollbarLengthNotScaled(t *testing.T) {
 			".main-window scrollbar.vertical { margin: 0 calc(3 * 1px); }",
 			".main-window scrollbar.vertical slider { min-width: " + thick + "; min-height: calc(40 * 1px); margin: 0 calc(-3 * 1px); }",
 			".main-window scrollbar.horizontal slider { min-width: calc(40 * 1px); min-height: " + thick + "; margin: calc(-3 * 1px) 0; }",
+			".main-window .sidebar scrolledwindow > scrollbar.vertical.right { margin-right: calc(6 * 1px); }",
+			".main-window .sidebar scrolledwindow > scrollbar.vertical.left { margin-left: calc(7 * 1px); }",
 		} {
 			if !strings.Contains(layer, rule+"\n") {
 				t.Errorf("%d%%: the layer lacks %q", percent, rule)
