@@ -51,7 +51,6 @@ popover.message-menu button.msg-action {
 
 popover.chat-menu modelbutton:hover,
 popover.chat-menu modelbutton:focus-visible,
-popover.chat-menu modelbutton:selected,
 popover.chat-menu button.msg-action:hover,
 popover.chat-menu button.msg-action:focus-visible,
 popover.message-menu button.msg-action:hover,
@@ -59,7 +58,6 @@ popover.message-menu button.msg-action:focus-visible { background-color: @hover;
 
 .dark popover.chat-menu modelbutton:hover,
 .dark popover.chat-menu modelbutton:focus-visible,
-.dark popover.chat-menu modelbutton:selected,
 .dark popover.chat-menu button.msg-action:hover,
 .dark popover.chat-menu button.msg-action:focus-visible,
 .dark popover.message-menu button.msg-action:hover,
