@@ -257,7 +257,7 @@ func TestChatListResizes(t *testing.T) {
 	paned.SetShrinkStartChild(false)
 	paned.SetEndChild(right)
 	paned.SetShrinkEndChild(false)
-	sizeChatList(paned, 1280)
+	sizeChatList(paned, 1280, nil)
 	box := gtk.NewFixed()
 	box.Put(paned, 0, 0)
 	paned.SetSizeRequest(900, 120)

@@ -378,11 +378,31 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	u.window = gtk.NewApplicationWindow(app)
 	u.window.SetTitle(i18n.T("WhatsApp"))
 	u.window.AddCSSClass("main-window")
+	dw, dh := opts.Width, opts.Height
 	if opts.Screenshot == "" { // screenshots are exactly Width×Height
-		u.window.SetDefaultSize(fitToMonitors(opts.Width, opts.Height, displayMonitors()))
-	} else {
-		u.window.SetDefaultSize(opts.Width, opts.Height)
+		dw, dh = fitToMonitors(opts.Width, opts.Height, displayMonitors())
 	}
+	u.window.SetDefaultSize(dw, dh)
+	// On Windows GTK, a maximized window can be re-allocated at the
+	// default size (e.g. on state/layout changes). Keep the "default"
+	// at the maximized size while maximized so any snap stays full-size.
+	u.window.NotifyProperty("maximized", func() {
+		if u.window.IsMaximized() {
+			w, h := u.window.Width(), u.window.Height()
+			// If allocation already snapped to the default, prefer the monitor.
+			if w <= dw || h <= dh {
+				if best, ok := largestMonitor(displayMonitors()); ok {
+					w, h = best.width, best.height
+				}
+			}
+			if w > 0 && h > 0 {
+				u.window.SetDefaultSize(w, h)
+			}
+			u.window.QueueResize()
+			return
+		}
+		u.window.SetDefaultSize(dw, dh)
+	})
 
 	u.css = newCSSManager(gdk.DisplayGetDefault(), assets, opts.CSSDevDir)
 	if err := u.css.start(); err != nil {
@@ -607,7 +627,7 @@ func (u *ui) build() {
 	paned.SetEndChild(contentArea)
 	paned.SetResizeEndChild(true)
 	paned.SetShrinkEndChild(false)
-	u.chatRelayout = sizeChatList(paned, u.opts.Width)
+	u.chatRelayout = sizeChatList(paned, u.opts.Width, u.window.IsMaximized)
 
 	// Sized by the shown page only: the login card must not set the main
 	// page's minimum (a 552 px minimum height clipped the composer in a
@@ -654,7 +674,9 @@ func (u *ui) build() {
 // maximizing. A manually moved divider keeps the chosen pixel width whenever
 // the two panes fit. GTK still enforces both minimums in a narrow window.
 // The returned func re-applies the split outside a resize (UI scale changes).
-func sizeChatList(paned *gtk.Paned, initialWidth int) func() {
+// maximized reports whether the toplevel is maximized; while it is, the split
+// is left alone so Windows keeps the maximized geometry.
+func sizeChatList(paned *gtk.Paned, initialWidth int, maximized func() bool) func() {
 	paned.SetPosition(clampSidebarWidth(initialWidth))
 	// width is the paned width of the last pass (0: none yet) and manual the
 	// position the user dragged the divider to (0: none). settled is where
@@ -679,6 +701,13 @@ func sizeChatList(paned *gtk.Paned, initialWidth int) func() {
 		}
 		if limit, ok := paned.ObjectProperty("max-position").(int); ok {
 			target = min(target, limit)
+		}
+		// A maximized window owns its geometry: forcing the divider on
+		// Windows fights the maximize transition and snaps the content
+		// back to the unmaximized size.
+		if maximized != nil && maximized() {
+			settled = paned.Position()
+			return
 		}
 		paned.SetPosition(target)
 		settled = paned.Position()
