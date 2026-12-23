@@ -1,0 +1,27 @@
+/* Stock widgets that appear in several places: the app's own look for
+ * them, so none falls back to the theme's. Feature files override these
+ * (this file is loaded right after base.css). */
+
+/* ---------- check boxes and radio buttons ---------- */
+
+/* The theme's indicator is a gradient box, blue when checked. */
+check,
+radio {
+  min-width: 16px;
+  min-height: 16px;
+  border: 2px solid @muted;
+  background: none;
+  box-shadow: none;
+}
+
+check { border-radius: 5px; }
+radio { border-radius: 9999px; }
+
+check:checked,
+radio:checked,
+check:indeterminate,
+radio:indeterminate {
+  border-color: @accent;
+  background: @accent;
+  color: @on_accent;
+}
