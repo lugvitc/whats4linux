@@ -185,8 +185,8 @@ var cssPxToken = regexp.MustCompile(`[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)px`)
 
 // wantScaledValue is the reference for a scaled declaration value of prop:
 // every px length above 1 px times percent, rounded to half a pixel and, for
-// a box metric (everything but type metrics and corner radii), cut to whole
-// pixels towards zero; the rest as is.
+// a box metric (everything but type metrics and corner radii), to whole
+// pixels: up for a minimum size, towards zero for the rest; the rest as is.
 func wantScaledValue(prop, value string, percent int) string {
 	fine := prop == "font-size" || prop == "line-height" || prop == "letter-spacing" || strings.HasSuffix(prop, "radius")
 	return cssPxToken.ReplaceAllStringFunc(value, func(tok string) string {
@@ -195,7 +195,11 @@ func wantScaledValue(prop, value string, percent int) string {
 			return tok
 		}
 		f = math.Round(f*float64(percent)/100*2) / 2
-		if !fine {
+		switch {
+		case fine:
+		case strings.HasPrefix(prop, "min-"):
+			f = math.Ceil(f)
+		default:
 			f = float64(int64(f))
 		}
 		return strconv.FormatFloat(f, 'f', -1, 64) + "px"
