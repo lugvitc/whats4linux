@@ -80,14 +80,11 @@ func sortedEntries(es []headerEntry) []headerEntry {
 	return es
 }
 
-// chatHeaderIconSize is the icon size of a chat header entry (ChatHeader.tsx:
-// phone 22, info 20).
-func chatHeaderIconSize(id string) int {
-	if id == headerInfo {
-		return 20
-	}
-	return 22
-}
+// chatHeaderIconSize is the icon size of every chat header entry: with
+// the same margins (.header-icon) the buttons are equal and share one
+// centre line. (ChatHeader.tsx drew the last one at 20 px with half the
+// margin: a smaller button next to the others.)
+const chatHeaderIconSize = 22
 
 // newHeaderActionButton is a registered header action's button.
 func newHeaderActionButton(h *Host, a HeaderAction, chat func() model.Chat) *gtk.Button {
@@ -96,11 +93,7 @@ func newHeaderActionButton(h *Host, a HeaderAction, chat func() model.Chat) *gtk
 	b.SetVAlign(gtk.AlignCenter)
 	b.SetTooltipText(i18n.T(a.Tooltip))
 	setAccessibleLabel(b, i18n.T(a.Tooltip)) // icon-only: name it for screen readers
-	icon := newIcon(a.Icon, chatHeaderIconSize(a.ID), "header-icon")
-	if a.ID == headerInfo {
-		icon.AddCSSClass("info")
-	}
-	b.SetChild(icon)
+	b.SetChild(newIcon(a.Icon, chatHeaderIconSize, "header-icon"))
 	b.ConnectClicked(func() { safeCall("header action "+a.ID, func() { a.Activate(h, chat()) }) })
 	return b
 }

@@ -274,9 +274,7 @@ func (v *ChatView) buildHeader() gtk.Widgetter {
 		case e.builtin && e.id == headerCall:
 			e.widget = newIcon(iconChatPhone, 22, "header-icon")
 		case e.builtin:
-			info := newIcon(iconChatInfo, 20, "header-icon")
-			info.AddCSSClass("info")
-			e.widget = info
+			e.widget = newIcon(iconChatInfo, chatHeaderIconSize, "header-icon")
 		default:
 			e.widget = newHeaderActionButton(v.c.host(), e.action, func() model.Chat {
 				chat, _ := v.c.host().OpenChat()

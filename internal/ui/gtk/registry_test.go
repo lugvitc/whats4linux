@@ -183,8 +183,10 @@ func TestHeaderEntries(t *testing.T) {
 	if got := ids(headerEntries([]HeaderAction{{ID: "call", Order: 99}})); !slices.Equal(got, []string{"info*", "call"}) {
 		t.Fatalf("moved call: %v", got)
 	}
-	if chatHeaderIconSize("info") != 20 || chatHeaderIconSize("call") != 22 || chatHeaderIconSize("x") != 22 {
-		t.Fatal("header icon sizes")
+	// One icon size for every entry (the menu's was 20 px: a smaller
+	// button, see TestChatHeaderButtonsEqual).
+	if chatHeaderIconSize != 22 {
+		t.Fatal("header icon size")
 	}
 }
 
