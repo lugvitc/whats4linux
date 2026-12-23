@@ -1,6 +1,21 @@
 package gtkui
 
+// #cgo pkg-config: gtk4
+// #include <stdint.h>
+// #include <gtk/gtk.h>
+//
+// /* Whether win's focus widget is in a popover (or is one). Asked in C: the
+//    focus is mostly on a list's row, and a Go wrapper of a row delays its
+//    dispose until the Go GC runs (cursor.go, list_headings.go). */
+// static gboolean w4l_focus_in_popover(uintptr_t win) {
+// 	GtkWidget *f = gtk_window_get_focus(GTK_WINDOW((gpointer)win));
+// 	return f != NULL && gtk_widget_get_ancestor(f, GTK_TYPE_POPOVER) != NULL;
+// }
+import "C"
+
 import (
+	"runtime"
+
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
@@ -86,19 +101,19 @@ func focusMovedIntoPopover(w gtk.Widgetter) {
 	if win == nil {
 		return
 	}
-	focus := win.Focus()
-	if focus == nil {
+	inPopover := C.w4l_focus_in_popover(C.uintptr_t(nativeOf(win))) != 0
+	runtime.KeepAlive(win)
+	if !inPopover {
 		return
 	}
-	inPopover := false
+	focus := win.Focus()
 	for a := gtk.Widgetter(focus); a != nil; a = gtk.BaseWidget(a).Parent() {
 		if p := popoverOf(a); p != nil {
-			inPopover = true
 			watchPresses(a)
 			holdPointerUntilLaidOut(p)
 		}
 	}
-	if !inPopover || !pointerInput {
+	if !pointerInput {
 		return
 	}
 	if win.FocusVisible() {

@@ -1,6 +1,27 @@
 package gtkui
 
+// #cgo pkg-config: gtk4
+// #include <stdint.h>
+// #include <gtk/gtk.h>
+//
+// /* Sets the no-emoji hint on win's focus widget if that is a text field.
+//    In C: the focus is mostly on a list's row, and a Go wrapper of a row
+//    delays its dispose until the Go GC runs (cursor.go, list_headings.go). */
+// static void w4l_drop_stock_emoji(uintptr_t win) {
+// 	GtkWidget *f = gtk_window_get_focus(GTK_WINDOW((gpointer)win));
+// 	if (GTK_IS_TEXT(f)) {
+// 		GtkInputHints h = gtk_text_get_input_hints(GTK_TEXT(f));
+// 		if (!(h & GTK_INPUT_HINT_NO_EMOJI)) gtk_text_set_input_hints(GTK_TEXT(f), h | GTK_INPUT_HINT_NO_EMOJI);
+// 	} else if (GTK_IS_TEXT_VIEW(f)) {
+// 		GtkInputHints h = gtk_text_view_get_input_hints(GTK_TEXT_VIEW(f));
+// 		if (!(h & GTK_INPUT_HINT_NO_EMOJI)) gtk_text_view_set_input_hints(GTK_TEXT_VIEW(f), h | GTK_INPUT_HINT_NO_EMOJI);
+// 	}
+// }
+import "C"
+
 import (
+	"runtime"
+
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
@@ -24,26 +45,19 @@ func noStockEmoji(win *gtk.Window) {
 	}
 	// The handler takes the instance: a closure over win would keep it alive.
 	win.Connect("notify::focus-widget", focusedTextField)
-	dropStockEmoji(win.Focus())
+	dropStockEmoji(win)
 }
 
 // focusedTextField handles a focus change of the window w.
 func focusedTextField(w gtk.Widgetter) {
 	if win := windowOf(w); win != nil {
-		dropStockEmoji(win.Focus())
+		dropStockEmoji(win)
 	}
 }
 
-// dropStockEmoji sets the no-emoji hint on w if it is a text field.
-func dropStockEmoji(w gtk.Widgetter) {
-	switch f := w.(type) {
-	case *gtk.Text:
-		if hints := f.InputHints(); hints&gtk.InputHintNoEmoji == 0 {
-			f.SetInputHints(hints | gtk.InputHintNoEmoji)
-		}
-	case *gtk.TextView:
-		if hints := f.InputHints(); hints&gtk.InputHintNoEmoji == 0 {
-			f.SetInputHints(hints | gtk.InputHintNoEmoji)
-		}
-	}
+// dropStockEmoji sets the no-emoji hint on the text field with the focus
+// of win (nothing if the focus is on something else).
+func dropStockEmoji(win *gtk.Window) {
+	C.w4l_drop_stock_emoji(C.uintptr_t(nativeOf(win)))
+	runtime.KeepAlive(win)
 }
