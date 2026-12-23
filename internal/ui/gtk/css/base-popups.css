@@ -93,3 +93,23 @@
 .main-window calendar > grid > label:focus {
   outline-color: alpha(@accent, 0.5);
 }
+
+/* ---------- tooltips ---------- */
+
+/* The surface and text of the in-app notices (.toast in base.css). */
+.main-window tooltip {
+  padding: 6px 10px;
+  border: none;
+  border-radius: 8px;
+  background-color: #3b4a54;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: normal;
+  box-shadow: none;
+}
+
+.dark tooltip {
+  border: 1px solid @divider_dark;
+  background-color: @dark_tertiary;
+  color: @dark_text;
+}
