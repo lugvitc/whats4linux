@@ -8,6 +8,8 @@ package gtkui
 import (
 	"fmt"
 
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
@@ -87,6 +89,19 @@ func settingsRegisterExtensions() {
 		p.Select("account")
 		p.push(settingsSecurityTitle(), newSettingsSecurity(p.ctx()))
 		p.whenProfile(func() { done(nil) })
+	})
+	registerScreenshotAction("settings-search", func(h *Host, done func(error)) {
+		p := openSettings(h)
+		p.search.SetText("notification")
+		if len(p.hitRows) == 0 {
+			done(fmt.Errorf("no settings match \"notification\""))
+			return
+		}
+		p.revealByKey(p.hitRows[0].Name())
+		coreglib.TimeoutAdd(400, func() bool {
+			done(nil)
+			return false
+		})
 	})
 	registerScreenshotAction("settings-zoom-130", func(h *Host, done func(error)) {
 		for i := 0; i < settingsMaxZoomSteps && h.Prefs().FontScale < 130; i++ {
