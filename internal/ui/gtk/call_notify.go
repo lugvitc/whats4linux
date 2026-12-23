@@ -9,15 +9,12 @@ package gtkui
 // logout and at shutdown.
 
 import (
-	"log"
-
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
-	"github.com/lugvitc/whats4linux/internal/notify"
 )
 
 const (
@@ -39,17 +36,6 @@ type callNotice struct {
 // Seams: tests record notifications instead of talking to D-Bus.
 var (
 	callSendNotification = func(app *gtk.Application, n callNotice) {
-		if notify.Available {
-			title, body := notifyPrefText(n.Title, n.Body, false) // the caller's name is theirs
-			if err := notify.Show(notify.Options{
-				AppID: notifyAppID, IconPath: notifyAppIcon(),
-				Title: title, Body: body,
-				ChatID: n.ChatJID, CallID: n.CallID,
-			}); err != nil {
-				log.Printf("call notify: %v", err)
-			}
-			return
-		}
 		title, body := notifyPrefText(n.Title, n.Body, notifyPrefMarkup()) // the caller's name is theirs
 		gn := gio.NewNotification(title)
 		gn.SetBody(body)
@@ -88,13 +74,18 @@ func callNotify(h *Host, c model.Call) {
 	if chat == "" {
 		chat = c.PeerJID
 	}
-	callSendNotification(app, callNotice{
+	n := callNotice{
 		ID:      callNotificationID(c.ID),
 		Title:   i18n.T("Incoming voice call"),
 		Body:    callDisplayName(c, callChatName(h, c)),
 		CallID:  c.ID,
 		ChatJID: chat,
-	})
+	}
+	if h.u.toasts != nil {
+		h.u.sendCallToast(n)
+		return
+	}
+	callSendNotification(app, n)
 }
 
 // updateNotification shows the notification when c rings and deserves
@@ -117,7 +108,11 @@ func (ctl *callCtl) withdrawNotification() {
 		return
 	}
 	if app := callApp(ctl.h); app != nil {
-		callWithdraw(app, callNotificationID(ctl.notified))
+		if id := callNotificationID(ctl.notified); ctl.h.u.toasts != nil {
+			ctl.h.u.toasts.Withdraw(id)
+		} else {
+			callWithdraw(app, id)
+		}
 	}
 	ctl.notified = ""
 }
@@ -158,9 +153,8 @@ func (ctl *callCtl) fromNotification(b callButton, id string) {
 	ctl.withdrawNotification()
 	ctl.act(b) // first: presenting the window must not notify again
 	if b == callAnswer {
-		if w := ctl.h.Window(); w != nil {
-			w.SetVisible(true)
-			w.Present()
+		if ctl.h.Window() != nil {
+			ctl.h.u.windowCommand(model.WindowShow)
 		}
 	}
 }

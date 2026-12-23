@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -9,72 +10,97 @@ import (
 // replyInputID is the toast text input the Reply action reads.
 const replyInputID = "replyText"
 
-// The toast document is XML: text goes in CDATA, everything else in
-// double-quoted attributes. Both helpers drop characters XML cannot carry at
-// all, so a hostile chat name or path cannot break the document.
-
-var xmlAttributeEscaper = strings.NewReplacer(
-	"&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;",
-)
-
-// xmlAttribute escapes s for a double-quoted XML attribute.
-func xmlAttribute(s string) string { return xmlAttributeEscaper.Replace(xmlValidText(s)) }
-
-// xmlCDATA makes s safe between <![CDATA[ ... ]]>: only "]]>" can end the
-// section early, and splitting it into two sections preserves the text.
-func xmlCDATA(s string) string {
-	return strings.ReplaceAll(xmlValidText(s), "]]>", "]]]]><![CDATA[>")
-}
-
-// xmlValidText drops characters XML 1.0 cannot represent.
-func xmlValidText(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r == '\t' || r == '\n' || r == '\r':
-			return r
-		case r < 0x20, r == 0xFFFE, r == 0xFFFF, r >= 0xD800 && r <= 0xDFFF:
-			return -1
-		default:
-			return r
-		}
-	}, s)
-}
-
-// actionXML is one <action> button.
-func actionXML(content string, a Action) string {
-	return `<action activationType="foreground" content="` + xmlAttribute(content) +
-		`" arguments="` + xmlAttribute(activationArgs(a)) + `" />`
-}
-
-// toastXML renders o as a Windows toast document: avatar badge, title and
-// body, silent audio (the app plays its own sounds), and Open/Reply or
-// Answer/Decline actions.
-func toastXML(o Options) string {
+// xmlEscape makes s safe as XML text and in a double-quoted attribute, so a
+// hostile chat name or path cannot break the document. Characters XML cannot
+// carry are dropped. Characters outside the BMP become references: go-ole
+// passes a string to Windows with its rune count as the UTF-16 length, so
+// every raw emoji would cut one character off the end of the document.
+func xmlEscape(s string) string {
 	var b strings.Builder
-	launch := Action{Kind: Open, ChatID: o.ChatID, MessageID: o.MessageID}
-	b.WriteString(`<toast activationType="Foreground" launch="` + xmlAttribute(activationArgs(launch)) + `"`)
+	for _, r := range s { // invalid UTF-8 becomes U+FFFD
+		switch {
+		case r == '&':
+			b.WriteString("&amp;")
+		case r == '<':
+			b.WriteString("&lt;")
+		case r == '>':
+			b.WriteString("&gt;")
+		case r == '"':
+			b.WriteString("&quot;")
+		case r == '\'':
+			b.WriteString("&apos;")
+		case r > 0xFFFF:
+			fmt.Fprintf(&b, "&#x%X;", r)
+		case r < 0x20 && r != '\t' && r != '\n' && r != '\r', r == 0xFFFE, r == 0xFFFF:
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// fileURI is the file URI of an absolute Windows path (toast images are
+// URIs). Only ASCII that means something else in a URI is escaped: Windows
+// decodes escaped octets of a file URI in the system code page, which would
+// garble a non-ASCII user name.
+func fileURI(path string) string {
+	p := strings.ReplaceAll(path, `\`, "/")
+	var b strings.Builder
+	if strings.HasPrefix(p, "//") { // \\server\share
+		b.WriteString("file:")
+	} else {
+		b.WriteString("file:///")
+		p = strings.TrimPrefix(p, "/")
+	}
+	for i := range len(p) {
+		if c := p[i]; c <= ' ' || c == 0x7F || strings.IndexByte("%#?\"<>^`{|}", c) >= 0 {
+			fmt.Fprintf(&b, "%%%02X", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// actionXML is one button; input is the text input it belongs to ("" for
+// none): the button sits next to it and Enter presses it.
+func actionXML(content, input string, a Action) string {
+	hint := ""
+	if input != "" {
+		hint = ` hint-inputId="` + input + `"`
+	}
+	return `<action activationType="foreground" content="` + xmlEscape(content) +
+		`" arguments="` + xmlEscape(activationArgs(a)) + `"` + hint + ` />`
+}
+
+// toastXML renders o as a toast document
+// (learn.microsoft.com/uwp/schemas/tiles/toastschema/schema-root): avatar,
+// title and body, no sound (the app plays its own), and the actions.
+func toastXML(o Options) string {
+	action := func(k Kind) Action {
+		return Action{Kind: k, Session: o.Session, ChatID: o.ChatID, MessageID: o.MessageID, CallID: o.CallID}
+	}
+	var b strings.Builder
+	b.WriteString(`<toast activationType="foreground" launch="` + xmlEscape(activationArgs(action(Open))) + `"`)
 	if o.CallID != "" {
-		b.WriteString(` duration="Long"`) // a ringing call stays on screen
+		b.WriteString(` duration="long"`) // a ringing call stays on screen
 	}
 	b.WriteString(`><visual><binding template="ToastGeneric">`)
 	if o.AvatarPath != "" {
-		b.WriteString(`<image placement="appLogoOverride" hint-crop="circle" src="` + xmlAttribute(o.AvatarPath) + `" />`)
+		b.WriteString(`<image placement="appLogoOverride" hint-crop="circle" src="` + xmlEscape(fileURI(o.AvatarPath)) + `" />`)
 	}
-	b.WriteString(`<text><![CDATA[` + xmlCDATA(o.Title) + `]]></text>`)
-	b.WriteString(`<text><![CDATA[` + xmlCDATA(o.Body) + `]]></text>`)
-	b.WriteString(`</binding></visual><audio silent="true" />`)
-	switch {
-	case o.CallID != "":
-		b.WriteString(`<actions>`)
-		b.WriteString(actionXML(i18n.T("Answer"), Action{Kind: AcceptCall, CallID: o.CallID}))
-		b.WriteString(actionXML(i18n.T("Decline"), Action{Kind: DeclineCall, CallID: o.CallID}))
-		b.WriteString(`</actions>`)
-	case o.Actions:
-		b.WriteString(`<actions><input id="` + replyInputID + `" type="text" placeHolderContent="` + xmlAttribute(i18n.T("Type your reply…")) + `" />`)
-		b.WriteString(actionXML(i18n.T("Open"), Action{Kind: Open, ChatID: o.ChatID, MessageID: o.MessageID}))
-		b.WriteString(actionXML(i18n.T("Reply"), Action{Kind: Reply, ChatID: o.ChatID, MessageID: o.MessageID}))
-		b.WriteString(`</actions>`)
+	b.WriteString(`<text>` + xmlEscape(o.Title) + `</text><text>` + xmlEscape(o.Body) + `</text>`)
+	b.WriteString(`</binding></visual><audio silent="true" /><actions>`)
+	if o.CallID != "" {
+		b.WriteString(actionXML(i18n.T("Answer"), "", action(AcceptCall)))
+		b.WriteString(actionXML(i18n.T("Decline"), "", action(DeclineCall)))
+	} else {
+		if o.Reply {
+			b.WriteString(`<input id="` + replyInputID + `" type="text" placeHolderContent="` + xmlEscape(i18n.T("Type a reply…")) + `" />`)
+			b.WriteString(actionXML(i18n.T("Reply"), replyInputID, action(Reply)))
+		}
+		b.WriteString(actionXML(i18n.T("Open"), "", action(Open)))
 	}
-	b.WriteString(`</toast>`)
+	b.WriteString(`</actions></toast>`)
 	return b.String()
 }

@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log"
 	"math"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/notify"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
@@ -332,6 +334,9 @@ type ui struct {
 	notified   map[string]string // chat ID -> message ID of the notification shown
 	logouts    int               // EventLoggedOut count: notifications prepared before one are dropped
 
+	toasts       notify.Toaster // native notifications (Windows); nil: GNotification
+	toastSession string         // names this run and account in a toast
+
 	loadSeq     int  // ListChats generation; stale results are dropped
 	chatsLoaded bool // first ListChats finished (ok or error)
 	gotQR       bool
@@ -342,7 +347,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	ctx, cancel := context.WithCancel(context.Background())
 	freezeExtensions() // registrations must come from init() or before Run
 	tuneHeap()
-	u := &ui{app: app, b: b, opts: opts, exit: exit, ctx: ctx, cancel: cancel, poster: newMainLoopPoster()}
+	u := &ui{app: app, b: b, opts: opts, exit: exit, ctx: ctx, cancel: cancel, poster: newMainLoopPoster(), toasts: newToaster()}
 	u.c = &Context{
 		Ctx:     ctx,
 		Backend: b,
@@ -953,7 +958,8 @@ func (u *ui) route(ev model.Event) {
 // timeline, typing line, composer, drafts and pending fetches), the self
 // avatar, and notifications still being prepared. Main thread.
 func (u *ui) loggedOut() {
-	u.logouts++ // notifications in preparation belong to the old account
+	u.logouts++                  // notifications in preparation belong to the old account
+	u.toastSession = rand.Text() // and so do toasts still on screen
 	u.login.SetStatus(model.LoginLoggedOut)
 	u.banner.SetStatus(model.LoginLoggedOut)
 	u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), model.LoginLoggedOut))

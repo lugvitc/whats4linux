@@ -1,6 +1,6 @@
-// Package notify shows native desktop notifications on Windows as toasts
-// (with actions), and does nothing elsewhere: the GTK UI keeps using
-// GNotification on the desktops that have a backend for it.
+// Package notify shows native desktop notifications (toasts with actions)
+// on Windows, where GNotification has no backend. Elsewhere New returns nil
+// and the GTK UI keeps using GNotification.
 package notify
 
 import (
@@ -8,64 +8,64 @@ import (
 	"strings"
 )
 
-// Kind is what activating a notification asks the app to do.
+// Kind is what activating a toast asks the app to do.
 type Kind string
 
 const (
-	Open        Kind = "open"         // present the app on the chat
-	Reply       Kind = "reply"        // send Text to the chat
-	AcceptCall  Kind = "call-answer"  // answer CallID
+	Open        Kind = "open"        // present the app on the chat
+	Reply       Kind = "reply"       // send Text to the chat
+	AcceptCall  Kind = "call-answer" // answer CallID
 	DeclineCall Kind = "call-reject" // decline CallID
 )
 
-// Action is one activation of a notification.
+// Action is one activation of a toast.
 type Action struct {
 	Kind      Kind
+	Session   string // Options.Session of the toast
 	ChatID    string
 	MessageID string
 	CallID    string
 	Text      string // Reply: the text typed into the toast
 }
 
-// Options describes one notification. Title and Body are already sanitized
-// by the caller.
+// Options describes one toast. Title and Body are already sanitized by the
+// caller.
 type Options struct {
-	AppID      string // Windows AppUserModelID
-	IconPath   string // the app's own icon (Action Center identity)
+	ID         string // names the toast for Withdraw
+	Session    string // returned with the activation: toasts outlive the process and the account
 	Title      string
 	Body       string
 	AvatarPath string // chat picture, "" for none
 	ChatID     string
 	MessageID  string
-	CallID     string // ringing call: Answer/Decline instead of Open/Reply
-	Actions    bool   // message: Open/Reply buttons and the reply input
+	CallID     string // ringing call: Answer and Decline instead of Open and Reply
+	Reply      bool   // message: offer the reply input
 }
 
-// actionHandler receives activations; it may run on any thread.
-var actionHandler func(Action)
-
-// SetActionHandler installs h, called on every activation.
-func SetActionHandler(h func(Action)) { actionHandler = h }
-
-// dispatch delivers a to the installed handler.
-func dispatch(a Action) {
-	if h := actionHandler; h != nil {
-		h(a)
-	}
+// Toaster shows toasts. Its methods may be called from any goroutine and,
+// except Close, return at once: one worker thread talks to the system.
+type Toaster interface {
+	// SetHandler installs h for activations; it runs on a system thread.
+	// nil drops them.
+	SetHandler(h func(Action))
+	Show(o Options)
+	// Withdraw takes back the toasts shown as id.
+	Withdraw(id string)
+	// Close drops the handler, takes back every toast and waits a moment
+	// for that to happen. Later calls do nothing.
+	Close()
 }
 
 // activationArgs encodes a for a toast launch/arguments attribute.
 func activationArgs(a Action) string {
 	v := url.Values{}
 	v.Set("action", string(a.Kind))
-	if a.ChatID != "" {
-		v.Set("chat", a.ChatID)
-	}
-	if a.MessageID != "" {
-		v.Set("msg", a.MessageID)
-	}
-	if a.CallID != "" {
-		v.Set("call", a.CallID)
+	for key, value := range map[string]string{
+		"session": a.Session, "chat": a.ChatID, "msg": a.MessageID, "call": a.CallID,
+	} {
+		if value != "" {
+			v.Set(key, value)
+		}
 	}
 	return v.Encode()
 }
@@ -80,6 +80,7 @@ func parseActivation(args, replyText string) (Action, bool) {
 	}
 	a := Action{
 		Kind:      Kind(v.Get("action")),
+		Session:   v.Get("session"),
 		ChatID:    v.Get("chat"),
 		MessageID: v.Get("msg"),
 		CallID:    v.Get("call"),
