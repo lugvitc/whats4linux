@@ -72,19 +72,21 @@ popover.message-menu button.msg-action.danger { color: @destructive; }
 
 /* delete dialog */
 
+/* The confirm dialog's buttons (info.css): Cancel is its secondary
+ * button, a delete choice its destructive one beside a safe default. */
 .msg-delete-buttons > button.msg-delete-button {
-  min-height: 40px;
+  min-height: 38px;
   padding: 0 18px;
   border-radius: 999px;
-  border: none;
-  background: @light_secondary;
+  border: 1px solid @divider;
+  background: none;
   box-shadow: none;
   font-size: 14px;
-  font-weight: 500;
-  color: @primary;
+  font-weight: normal;
+  color: @action;
 }
-.dark .msg-delete-buttons > button.msg-delete-button { background: @hover_dark; color: @dark_text; }
+.dark .msg-delete-buttons > button.msg-delete-button { border-color: @dark_tertiary; color: @accent; }
 .msg-delete-buttons > button.msg-delete-button:hover { background-color: alpha(currentColor,0.12); }
-.msg-delete-buttons > button.msg-delete-button.danger { color: @destructive; background: alpha(@destructive,0.08); }
-.dark .msg-delete-buttons > button.msg-delete-button.danger { color: @destructive_dark; background: alpha(@destructive_dark,0.1); }
+.msg-delete-buttons > button.msg-delete-button.danger { color: @destructive; border-color: @destructive; }
+.dark .msg-delete-buttons > button.msg-delete-button.danger { color: @destructive_dark; border-color: @destructive_dark; }
 .msg-delete-buttons > button.msg-delete-button.danger:hover { background: alpha(currentColor,0.17); }

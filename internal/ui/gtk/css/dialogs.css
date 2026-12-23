@@ -97,10 +97,12 @@ checkbutton.poll-dialog-multiple { min-height: 36px; color: inherit; }
 }
 .poll-dialog-buttons, .forward-footer { padding-top: 16px; margin-top: 12px; border-top: 1px solid @divider; }
 .dark .poll-dialog-buttons, .dark .forward-footer { border-color: @divider_dark; }
+/* Cancel and Send are the confirm dialog's two buttons (info.css). */
+button.poll-dialog-cancel, button.poll-dialog-send, button.forward-send { min-height: 38px; border: 1px solid @divider; font-weight: normal; }
 button.poll-dialog-cancel { color: @action; }
-.dark button.poll-dialog-cancel { color: @accent; }
+.dark button.poll-dialog-cancel { border-color: @dark_tertiary; color: @accent; }
 button.poll-dialog-cancel:hover { background-color: alpha(@accent,0.1); }
-button.poll-dialog-send, button.forward-send { background: @accent; color: @on_accent; }
+button.poll-dialog-send, button.forward-send { border-color: @accent; background: @accent; color: @on_accent; }
 button.poll-dialog-send:hover, button.forward-send:hover { background: #28d571; }
 button.poll-dialog-send:disabled, button.forward-send:disabled { opacity: 0.45; }
 .contact-share-error, .poll-dialog .poll-error { margin-top: 6px; color: @destructive; font-size: 13px; }
