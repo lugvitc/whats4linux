@@ -273,13 +273,13 @@ func TestTabStopYieldsToStoryViewer(t *testing.T) {
 				failf("the viewer closed")
 				return true
 			}
-			// The focus left behind on a row (the trap blocks grabs, so
-			// lift it for the grab).
-			v.untrap()
+			// The focus left behind on a row (the page host's trap blocks
+			// grabs, so lift it for the grab).
+			u.fullPages.untrap()
 			tab.rows[1].GrabFocus()
-			v.trap()
-			if !isFocus(&u.window.Window, tab.rows[1]) || len(v.blocked) == 0 {
-				failf("focus on %s, trap %d", focusName(&u.window.Window), len(v.blocked))
+			u.fullPages.trap()
+			if !isFocus(&u.window.Window, tab.rows[1]) || len(u.fullPages.blocked) == 0 {
+				failf("focus on %s, trap %d", focusName(&u.window.Window), len(u.fullPages.blocked))
 				return true
 			}
 			ts := windowTabStops[nativeOf(&u.window.Window)]

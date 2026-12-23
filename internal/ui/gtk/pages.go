@@ -47,11 +47,13 @@ type pageHost struct {
 	pages   []shownPage // bottom to top
 	leavers *stackLeavers
 	seq     int
+	blocked []*gtk.Widget // the layer's siblings, unfocusable while a page is shown (pages_focus.go)
 }
 
 type shownPage struct {
 	page FullPage
 	name string
+	prev *lastFocus // had the focus when the page opened (nil = nothing)
 }
 
 // pageBase is the layer's clear bottom page.
@@ -76,7 +78,8 @@ func (h *pageHost) show(p FullPage) {
 	h.seq++
 	name := fmt.Sprintf("page-%d", h.seq)
 	h.layer.AddNamed(p.Body, name)
-	h.pages = append(h.pages, shownPage{p, name})
+	h.pages = append(h.pages, shownPage{p, name, h.focusBefore()})
+	h.trap()
 	// Visible (and mapped) before the switch, or the stack does not animate.
 	h.layer.SetCanTarget(true)
 	h.layer.SetVisible(true)
@@ -106,11 +109,14 @@ func (h *pageHost) close(id string) bool {
 	if top {
 		h.uncover(sp.page.Fade)
 	}
+	if len(h.pages) == 0 {
+		h.untrap() // before OnClose: it may give the focus back itself
+	}
 	if sp.page.OnClose != nil {
 		sp.page.OnClose()
 	}
 	h.leavers.leaveThen(sp.page.Body, sp.page.OnRemoved)
-	h.dropFocus(sp.page.Body)
+	h.returnFocus(sp.page.Body, sp.prev)
 	return true
 }
 
@@ -144,21 +150,6 @@ func pageMotion(fade, opening bool) (gtk.StackTransitionType, uint) {
 	default:
 		return gtk.StackTransitionTypeUnderRight, motionExit(motionPage)
 	}
-}
-
-// dropFocus takes the keyboard focus off a closed page sliding out (its
-// OnClose did not move it): keys must not reach a closed page. As when a
-// focused widget is removed, the focus is left on nothing.
-func (h *pageHost) dropFocus(body gtk.Widgetter) {
-	win := windowOf(h.layer)
-	if win == nil {
-		return
-	}
-	f := win.Focus()
-	if f == nil || !(sameObject(f, body) || gtk.BaseWidget(f).IsAncestor(body)) {
-		return
-	}
-	win.SetFocus(nil)
 }
 
 // settled runs when no transition runs and the closed pages are gone:
