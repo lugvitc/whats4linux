@@ -62,7 +62,8 @@ func sbMeasurePane(u *ui, dir, name string) (p sbPane, ok bool) {
 // TestWelcomePanesShareOneLook: the empty content pane of all five tabs
 // has the look of the Chats one: the chat wallpaper colour with the 6 px
 // green bar along the bottom. Status had no bar on the panel colour (white
-// in the light theme), Calls no bar on a third background.
+// in the light theme), Calls no bar on a third background. The other page
+// of the Calls pane, the dial pad, looks like its welcome page.
 func TestWelcomePanesShareOneLook(t *testing.T) {
 	dir := t.TempDir()
 	want := map[string]color.NRGBA{
@@ -94,6 +95,8 @@ func TestWelcomePanesShareOneLook(t *testing.T) {
 			patient(stepLoaded, 3), stepSelf, sbStepNoPointer,
 			measure("chats"),
 			stepTab(callsTabID), measure("calls"),
+			uiStep{"open the dial pad", func(u *ui) bool { visibleCalls(u.c.host()).dial(); return true }},
+			measure("calls, dial pad"),
 			stepTab(statusTabID), measure("status"),
 			stepTab(channelsTabID), measure("channels"),
 			stepTab(communitiesTabID), measure("communities"),
@@ -106,7 +109,7 @@ func TestWelcomePanesShareOneLook(t *testing.T) {
 		if ref.bg != want[theme] || ref.bar != bar || ref.barH != 6 {
 			t.Fatalf("%s: Chats welcome pane changed: background %s, bar %s %d px", theme, sbHex(ref.bg), sbHex(ref.bar), ref.barH)
 		}
-		for _, name := range []string{"calls", "status", "channels", "communities"} {
+		for _, name := range []string{"calls", "calls, dial pad", "status", "channels", "communities"} {
 			if p := got[name]; p != ref {
 				t.Errorf("%s, %s: background %s with a %d px bar %s, Chats: %s with a %d px bar %s",
 					theme, name, sbHex(p.bg), p.barH, sbHex(p.bar), sbHex(ref.bg), ref.barH, sbHex(ref.bar))

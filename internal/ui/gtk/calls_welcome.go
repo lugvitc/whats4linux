@@ -39,21 +39,30 @@ func callsLabel(text, class string) *gtk.Label {
 	return l
 }
 
-func (t *callsTab) welcome() gtk.Widgetter {
+// callsPane is a page of the Calls content pane around its parts, top to
+// bottom: it scrolls in a short window and has the look of every tab's
+// welcome pane (CSS .welcome: the green bar along the bottom).
+func callsPane(parts ...gtk.Widgetter) *gtk.ScrolledWindow {
 	scroll := gtk.NewScrolledWindow()
 	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	scroll.AddCSSClass("calls-pane")
 	page := gtk.NewBox(gtk.OrientationVertical, 0)
-	page.AddCSSClass("welcome") // the bottom bar of every tab's welcome pane
+	page.AddCSSClass("welcome")
 	page.AddCSSClass("calls-welcome")
 	page.SetVExpand(true)
+	for _, p := range parts {
+		page.Append(p)
+	}
 	scroll.SetChild(page)
+	return scroll
+}
+
+func (t *callsTab) welcome() gtk.Widgetter {
 	body := gtk.NewBox(gtk.OrientationVertical, 32)
 	body.SetVAlign(gtk.AlignCenter)
 	body.SetHAlign(gtk.AlignCenter)
 	body.SetVExpand(true)
 	body.AddCSSClass("calls-center")
-	page.Append(body)
 	card := gtk.NewBox(gtk.OrientationVertical, 0)
 	card.AddCSSClass("calls-card")
 	card.Append(callsIllustration())
@@ -102,8 +111,7 @@ func (t *callsTab) welcome() gtk.Widgetter {
 	footer.SetHAlign(gtk.AlignCenter)
 	footer.Append(newIcon(iconSettingsLock, 15, ""))
 	footer.Append(callsLabel(i18n.T("Your personal calls are end-to-end encrypted"), "calls-muted"))
-	page.Append(footer)
-	return scroll
+	return callsPane(body, footer)
 }
 
 func (t *callsTab) dial() {
@@ -112,6 +120,7 @@ func (t *callsTab) dial() {
 	card.AddCSSClass("calls-card")
 	card.SetHAlign(gtk.AlignCenter)
 	card.SetVAlign(gtk.AlignCenter)
+	card.SetVExpand(true) // centred in the pane
 	head := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	title := callsLabel(i18n.T("Call a number"), "calls-name")
 	title.SetHExpand(true)
@@ -154,11 +163,7 @@ func (t *callsTab) dial() {
 	dial.SetSensitive(false)
 	entry.ConnectChanged(func() { dial.SetSensitive(dialJID(entry.Text()) != "") })
 	card.Append(dial)
-	scroll := gtk.NewScrolledWindow()
-	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
-	scroll.AddCSSClass("calls-pane")
-	scroll.SetChild(card)
-	t.h.ShowContent(ContentPage{ID: callsTabID, Body: scroll})
+	t.h.ShowContent(ContentPage{ID: callsTabID, Body: callsPane(card)})
 	entry.GrabFocus()
 }
 
