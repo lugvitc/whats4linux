@@ -6,14 +6,19 @@ package gtkui
 //
 // /* Focuses r's widget or, when that is gone from the screen or does not
 //    take the focus, its nearest ancestor that is mapped and takes it (a
-//    container hands it to its first focusable child). Ancestors from stop
-//    upwards are not tried, nor is anything in avoid. */
+//    menu button for one of its menu's items; a container hands it to its
+//    first focusable child). Ancestors from stop upwards are not tried,
+//    nor is anything in avoid. The walk ends at a list or a scrolled area:
+//    those take the focus themselves and show nothing for it, and what is
+//    above them is no nearer to where the user was than anything else. */
 // static gboolean w4l_weak_focus_near(GWeakRef *r, uintptr_t stop, uintptr_t avoid) {
 // 	GtkWidget *w = g_weak_ref_get(r);
 // 	GtkWidget *end = GTK_WIDGET((gpointer)stop), *skip = GTK_WIDGET((gpointer)avoid);
 // 	gboolean ok = FALSE;
 // 	if (w == NULL) return FALSE;
 // 	for (GtkWidget *c = w; c != NULL && c != end && !ok; c = gtk_widget_get_parent(c)) {
+// 		if (c != w && (GTK_IS_LIST_VIEW(c) || GTK_IS_GRID_VIEW(c) || GTK_IS_COLUMN_VIEW(c) ||
+// 		    GTK_IS_LIST_BOX(c) || GTK_IS_SCROLLED_WINDOW(c))) break;
 // 		if (c == skip || gtk_widget_is_ancestor(c, skip)) continue;
 // 		if (gtk_widget_get_mapped(c)) ok = gtk_widget_grab_focus(c);
 // 	}
@@ -81,9 +86,10 @@ func (h *pageHost) focusBefore() *lastFocus {
 // OnClose did not move it; keys must not reach a page sliding out). It
 // goes back to prev, the widget that had it when the page opened, or to
 // the nearest ancestor of prev still shown that takes it: a menu item's
-// popover is gone by now, its button is not. Without one the focus is
-// left on nothing, as when a focused widget is removed. A focus the
-// page's OnClose put elsewhere stays.
+// popover is gone by now, its button is not. When neither can take it
+// (the message a dialog was about is gone), refocus puts it somewhere
+// useful; without one the focus is left on nothing, as when a focused
+// widget is removed. A focus the page's OnClose put elsewhere stays.
 func (h *pageHost) returnFocus(body gtk.Widgetter, prev *lastFocus) {
 	win := windowOf(h.layer)
 	if win == nil {
@@ -92,9 +98,14 @@ func (h *pageHost) returnFocus(body gtk.Widgetter, prev *lastFocus) {
 	if f := win.Focus(); f != nil && !sameObject(f, body) && !gtk.BaseWidget(f).IsAncestor(body) {
 		return
 	}
-	if stop := h.layer.Parent(); stop != nil && prev != nil &&
-		C.w4l_weak_focus_near(prev.ref, C.uintptr_t(nativeOf(stop)), C.uintptr_t(nativeOf(body))) != 0 {
-		return
+	if stop := h.layer.Parent(); stop != nil && prev != nil {
+		ok := C.w4l_weak_focus_near(prev.ref, C.uintptr_t(nativeOf(stop)), C.uintptr_t(nativeOf(body))) != 0
+		if ok {
+			return
+		}
 	}
 	win.SetFocus(nil)
+	if h.refocus != nil && prev != nil && len(h.pages) == 0 {
+		h.refocus()
+	}
 }

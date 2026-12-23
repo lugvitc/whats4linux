@@ -62,9 +62,11 @@ func (r *focusReturn) forget(w gtk.Widgetter) {
 }
 
 // restore puts the recorded focus back after the popover closed (once per
-// capture). The focus GTK gave the anchor (or a widget inside it, or none,
-// or one no longer shown) goes back to the recorded widget; a focus moved
-// elsewhere since, or into another open popover, stays.
+// capture). The focus GTK gave the anchor (or a widget inside it; or,
+// for an anchor that takes no focus, its nearest ancestor that does: the
+// list around a bubble; or none, or one no longer shown) goes back to the
+// recorded widget; a focus moved elsewhere since, or into another open
+// popover, stays.
 func (r *focusReturn) restore() {
 	if !r.armed {
 		return
@@ -76,7 +78,7 @@ func (r *focusReturn) restore() {
 		if inOpenPopover(fw) {
 			return
 		}
-		if fw.Mapped() && !sameObject(fw, anchor) && !fw.IsAncestor(anchor) {
+		if fw.Mapped() && !sameObject(fw, anchor) && !fw.IsAncestor(anchor) && !anchor.IsAncestor(fw) {
 			return
 		}
 	}

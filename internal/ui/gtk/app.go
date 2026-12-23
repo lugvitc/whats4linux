@@ -645,6 +645,7 @@ func (u *ui) build() {
 	u.toastBox.SetCanTarget(false)
 	u.toastBox.SetChild(u.toastLabel)
 	u.fullPages = newPageHost()
+	u.fullPages.refocus = u.chatView.focusAfterPanel
 	ov := gtk.NewOverlay()
 	ov.SetChild(u.pages)
 	ov.AddOverlay(u.fullPages.layer)

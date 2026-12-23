@@ -89,13 +89,21 @@ type rowMenu struct {
 	right       *gtk.GestureClick // secondary click on the bubble
 	popover     *gtk.Popover
 	shown       bool // open was called and close not since
+	// focus is the focus before the menu opened (the chevron or the text
+	// label for the keyboard, usually the composer for a right click). It
+	// gets the focus back when the menu closes, so a dialog an entry opens
+	// returns there too: GTK itself would leave it on the message list,
+	// the nearest focusable ancestor of the bubble, which shows nothing.
+	// Its own value: the popover's handler holds it, and must not reach
+	// the row through the menu (gobject_release.go).
+	focus *focusReturn
 }
 
 func newRowMenu(h *Host, reg *extensionRegistry, ctx func() (MessageActionCtx, bool)) *rowMenu {
 	if len(reg.msgActions) == 0 {
 		return nil
 	}
-	return &rowMenu{host: h, actions: reg.msgActions, ctx: ctx}
+	return &rowMenu{host: h, actions: reg.msgActions, ctx: ctx, focus: &focusReturn{}}
 }
 
 // attach wires the triggers: bubble is wrapped by wrap (an overlay that
@@ -290,6 +298,9 @@ func (m *rowMenu) open(at *gdk.Rectangle) bool {
 		at = &r
 	}
 	m.popover.SetPointingTo(at)
+	if !m.popover.IsVisible() {
+		m.focus.capture(m.bubble)
+	}
 	m.shown = true
 	showPopover(m.popover)
 	return true
@@ -309,6 +320,10 @@ func (m *rowMenu) ensurePopover() *gtk.Popover {
 		chevron := m.chevron
 		m.popover.ConnectMap(func() { chevron.AddCSSClass("open") })
 		m.popover.ConnectUnmap(func() { chevron.RemoveCSSClass("open") })
+		// Closed by GTK (Escape, a click outside): the focus goes back
+		// once its own move to the bubble's ancestor is done.
+		focus := m.focus
+		m.popover.ConnectClosed(focus.restoreSoon)
 	}
 	return m.popover
 }
@@ -322,6 +337,7 @@ func (m *rowMenu) detach() {
 		return
 	}
 	m.close()
+	m.focus.drop() // it holds widgets of the row
 	m.albumItemAt = nil
 	m.ctx, m.bubble, m.row, m.chevron, m.right, m.popover = nil, nil, nil, nil, nil, nil
 }
@@ -349,6 +365,7 @@ func (m *rowMenu) close() {
 		m.shown = false
 		cancelPopoverRetry(m.popover)
 		m.popover.Popdown()
+		m.focus.restore()
 	}
 }
 

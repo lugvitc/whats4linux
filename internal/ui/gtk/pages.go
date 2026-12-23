@@ -48,6 +48,9 @@ type pageHost struct {
 	leavers *stackLeavers
 	seq     int
 	blocked []*gtk.Widget // the layer's siblings, unfocusable while a page is shown (pages_focus.go)
+	// refocus (nil = none) takes the keyboard focus when the last page
+	// closed and the widget that had it before the page is gone.
+	refocus func()
 }
 
 type shownPage struct {
