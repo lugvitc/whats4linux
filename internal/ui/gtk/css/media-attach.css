@@ -123,8 +123,9 @@ button.attach-remove.attach-thumb-remove:hover {
   color: @dark_text;
 }
 
+/* Like the side panel's header: a 40 px close button, 12 px around. */
 .attach-batch-header {
-  padding: 10px 18px;
+  padding: 12px;
   border-bottom: 1px solid alpha(currentColor, .12);
 }
 
@@ -159,16 +160,27 @@ button.attach-remove.attach-thumb-remove:hover {
 }
 
 button.attach-batch-tile {
-  min-width: 58px;
-  min-height: 58px;
-  padding: 2px;
-  border: 1px solid alpha(currentColor, .15);
+  min-width: 54px;
+  min-height: 54px;
+  padding: 4px;
+  border: 1px solid @divider;
   border-radius: 10px;
   background: transparent;
+  box-shadow: none;
+  color: @secondary;
 }
 
+.dark button.attach-batch-tile {
+  border-color: @divider_dark;
+  color: @secondary_dark;
+}
+
+/* The selection frame is drawn inside the tile (the border and a ring
+ * within it), so the selected tile is as large as the others at every UI
+ * scale. */
 button.attach-batch-tile.selected {
-  border: 3px solid @accent;
+  border-color: @accent;
+  box-shadow: inset 0 0 0 2px @accent;
 }
 
 button.attach-batch-tile-remove {
@@ -178,8 +190,8 @@ button.attach-batch-tile-remove {
   border: 0;
   border-radius: 50%;
   background: #303638;
+  box-shadow: none;
   color: #fff;
-  font-size: 14px;
   opacity: 0;
 }
 

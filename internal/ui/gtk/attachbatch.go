@@ -99,9 +99,12 @@ func (b *attachmentBatch) build() {
 	b.keyOwner.AddController(keys)
 	header := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	header.AddCSSClass("attach-batch-header")
-	close := gtk.NewButtonWithLabel("×")
-	close.AddCSSClass("flat")
+	close := gtk.NewButton()
+	close.SetChild(newIcon(iconSidePanelClose, backIconSize, ""))
+	close.AddCSSClass("header-button")
+	close.AddCSSClass("attach-batch-close")
 	close.SetTooltipText(i18n.T("Close attachment preview"))
+	setAccessibleLabel(close, i18n.T("Close attachment preview"))
 	close.ConnectClicked(b.askDiscard)
 	header.Append(close)
 	title := i18n.T("Attachments")
@@ -159,6 +162,7 @@ func (b *attachmentBatch) build() {
 	stripScroll.SetHExpand(true)
 	stripScroll.SetMinContentWidth(100)
 	b.strip = gtk.NewBox(gtk.OrientationHorizontal, 8)
+	b.strip.SetHomogeneous(true) // one tile size, whatever a thumbnail asks for
 	b.strip.SetHAlign(gtk.AlignCenter)
 	stripScroll.SetChild(b.strip)
 	footer.Append(stripScroll)
@@ -273,18 +277,23 @@ func (b *attachmentBatch) render() {
 			setAccessibleLabel(button, file.item.Name)
 		}
 		wrap.SetChild(button)
-		remove := gtk.NewButtonWithLabel("×")
+		remove := gtk.NewButton()
+		remove.SetChild(newIcon(iconSidePanelClose, 14, ""))
 		remove.AddCSSClass("attach-batch-tile-remove")
 		remove.SetHAlign(gtk.AlignEnd)
 		remove.SetVAlign(gtk.AlignStart)
 		remove.SetTooltipText(i18n.T("Remove file"))
+		setAccessibleLabel(remove, i18n.T("Remove file"))
 		remove.ConnectClicked(func() { b.removeAt(index) })
 		wrap.AddOverlay(remove)
 		b.strip.Append(wrap)
 	}
-	add := gtk.NewButtonWithLabel("+")
+	add := gtk.NewButton()
+	add.SetChild(newIcon(iconEmojiMore, 24, "")) // the plain plus
 	add.AddCSSClass("attach-batch-tile")
+	add.AddCSSClass("attach-batch-add")
 	add.SetTooltipText(i18n.T("Add files"))
+	setAccessibleLabel(add, i18n.T("Add files"))
 	add.ConnectClicked(func() {
 		attachChooseFile(b.ctl.h, true, func(files []*gio.File) {
 			if len(files) > 0 && !b.closed {
