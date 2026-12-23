@@ -99,6 +99,7 @@ func (p *sidePanelHost) open(panel SidePanel) {
 	p.title.SetText(i18n.T(panel.Title)) // a msgid; names pass through
 	p.scroll.SetChild(panel.Body)
 	p.root.SetCanTarget(true)
+	p.root.SetCanFocus(true)
 	p.root.SetVisible(true)
 	p.revealer.SetTransitionDuration(motionPage)
 	p.revealer.SetRevealChild(true)
@@ -125,7 +126,9 @@ func (p *sidePanelHost) closeFor(id string, replace bool) bool {
 		p.finishClose()
 		return true
 	}
+	// Sliding out: neither the pointer nor Tab reaches it any more.
 	p.root.SetCanTarget(false)
+	p.root.SetCanFocus(false)
 	p.revealer.SetTransitionDuration(motionExit(motionPage))
 	p.revealer.SetRevealChild(false)
 	return true

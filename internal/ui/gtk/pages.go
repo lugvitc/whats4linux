@@ -200,9 +200,12 @@ func newStackLeavers(stack *gtk.Stack, settled func()) *stackLeavers {
 func (l *stackLeavers) leave(w gtk.Widgetter) { l.leaveThen(w, nil) }
 
 // leaveThen is leave, running removed (when not nil) once w has left the
-// stack; not when w is reclaimed first.
+// stack; not when w is reclaimed first. Neither the pointer nor the
+// keyboard focus reaches w while it slides out: Tab would walk into a
+// page that is going away, and the focus would end on nothing with it.
 func (l *stackLeavers) leaveThen(w gtk.Widgetter, removed func()) {
 	gtk.BaseWidget(w).SetCanTarget(false)
+	gtk.BaseWidget(w).SetCanFocus(false)
 	l.widgets = append(l.widgets, leaver{w, removed})
 	l.check()
 }
@@ -242,6 +245,7 @@ func (l *stackLeavers) reclaim(w gtk.Widgetter) {
 func (l *stackLeavers) remove(w gtk.Widgetter) {
 	base := gtk.BaseWidget(w)
 	base.SetCanTarget(true)
+	base.SetCanFocus(true)
 	if p := base.Parent(); p != nil && sameObject(p, l.stack) {
 		l.stack.Remove(w)
 	}

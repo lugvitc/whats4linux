@@ -7,6 +7,7 @@ package gtkui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -239,5 +240,91 @@ func TestFullPageGivesFocusBack(t *testing.T) {
 			}
 			return true
 		}},
+	)...)
+}
+
+// stepsTabWhileLeaving presses Tab on every poll while leaving() holds
+// (a page or panel is sliding out) and fails when the focus lands inside
+// gone(), the widget that is going away. At least two presses must fall
+// into the slide for the test to count: the second one, from the last
+// control before it in the Tab order, is the one that went in.
+func stepsTabWhileLeaving(t *testing.T, name string, leaving func(u *ui) bool, gone func(u *ui) gtk.Widgetter) []uiStep {
+	presses := 0
+	var at time.Time
+	check := func(u *ui) {
+		if f := u.window.Focus(); f != nil && within(gtk.BaseWidget(f), gone(u)) {
+			failf("%s: Tab press %d went into what is sliding out: %s", name, presses, focusName(&u.window.Window))
+		}
+	}
+	return []uiStep{
+		{name + ": Tab while it slides out", func(u *ui) bool {
+			if presses > 0 {
+				if realTabKeys() && time.Since(at) < 60*time.Millisecond {
+					return false
+				}
+				check(u)
+			}
+			if !leaving(u) {
+				if presses < 2 {
+					failf("%s: only %d Tab presses fell into the slide: the test proves nothing", name, presses)
+				}
+				return true
+			}
+			tabKey(t, u, false)
+			presses++
+			at = time.Now()
+			return false
+		}},
+		{name + ": the focus is somewhere", func(u *ui) bool {
+			if time.Since(at) < 200*time.Millisecond {
+				return false
+			}
+			check(u)
+			if f := u.window.Focus(); f == nil || !gtk.BaseWidget(f).Mapped() {
+				failf("%s: once it was gone the focus is on %s", name, focusName(&u.window.Window))
+			}
+			return true
+		}},
+	}
+}
+
+// Tab cannot walk into a page or a side panel that is sliding out: the
+// second Tab after closing Settings landed on its Back button, search
+// field and list, and the focus ended on nothing when the page was
+// removed.
+func TestTabSkipsWhatSlidesOut(t *testing.T) {
+	testUI(t)
+	withAnimations(t)
+	var body gtk.Widgetter
+	runUISteps(t, newM5(t), Options{}, steps(
+		patient(stepLoaded, 3),
+		stepOpen(fake.M5GroupID),
+		uiStep{"focus in the composer", func(u *ui) bool {
+			u.chatView.input.view.GrabFocus()
+			return isFocus(&u.window.Window, u.chatView.input.view)
+		}},
+		stepShow("settings"),
+		uiStep{"Settings slid in", func(u *ui) bool {
+			return u.fullPages.top() == settingsPageID && !u.fullPages.layer.TransitionRunning()
+		}},
+		uiStep{"close Settings", func(u *ui) bool {
+			body = openSettingsPage(u.c.host()).root
+			u.fullPages.close("")
+			return true
+		}},
+		stepsTabWhileLeaving(t, "Settings",
+			func(u *ui) bool { return u.fullPages.layer.TransitionRunning() },
+			func(u *ui) gtk.Widgetter { return body }),
+
+		stepInfo(fake.M5GroupID),
+		uiStep{"the panel slid in", func(u *ui) bool { return u.panel.revealer.ChildRevealed() }},
+		uiStep{"close the panel", func(u *ui) bool {
+			u.chatView.input.view.GrabFocus()
+			u.c.host().CloseSidePanel("")
+			return true
+		}},
+		stepsTabWhileLeaving(t, "the info panel",
+			func(u *ui) bool { return u.panel.closing != nil },
+			func(u *ui) gtk.Widgetter { return u.panel.root }),
 	)...)
 }
