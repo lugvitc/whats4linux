@@ -94,6 +94,65 @@
   outline-color: alpha(@accent, 0.5);
 }
 
+/* ---------- menus GTK builds itself ---------- */
+
+/* The context menu of a text field or a label gets the rows of the app's
+ * menus (message-features-menu.css). A modelbutton is a row of a menu
+ * and nothing else. */
+.main-window popover.menu > contents {
+  padding: 6px;
+}
+
+.main-window modelbutton {
+  min-height: 20px;
+  padding: 10px 14px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: transparent;
+  color: @primary;
+  font-size: 14px;
+  font-weight: normal;
+  transition: background-color 120ms ease-out;
+}
+
+.dark modelbutton {
+  color: @dark_text;
+}
+
+/* GTK marks the first row of a menu as selected when the menu opens:
+ * only a row under the pointer or one reached with the keyboard is
+ * highlighted. */
+.main-window modelbutton:hover,
+.main-window modelbutton:focus-visible {
+  background-color: @hover;
+}
+
+.dark modelbutton:hover,
+.dark modelbutton:focus-visible {
+  background-color: @hover_dark;
+}
+
+.main-window modelbutton:disabled label {
+  color: @muted;
+}
+
+.main-window popover.menu separator {
+  margin: 6px 8px;
+  background-color: @divider;
+}
+
+.dark popover.menu separator {
+  background-color: @divider_dark;
+}
+
+.main-window popover.menu accelerator {
+  color: @secondary;
+}
+
+.dark popover.menu accelerator {
+  color: @secondary_dark;
+}
+
 /* ---------- tooltips ---------- */
 
 /* The surface and text of the in-app notices (.toast in base.css). */
