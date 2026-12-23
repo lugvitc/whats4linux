@@ -60,32 +60,37 @@ func TestFilterSettingsItems(t *testing.T) {
 
 func TestFilterSettingsEntries(t *testing.T) {
 	entries := []SettingsEntry{
-		{Key: "n:mute", Screen: "notifications", Label: "Mute notifications", Desc: "Silence chats", Keywords: "sound"},
-		{Key: "g:font", Screen: "general", Label: "Font Size", Desc: "", Keywords: "text 130"},
-		{Key: "c:theme", Screen: "chats", Label: "Theme", Desc: "Dark or light", Keywords: ""},
+		{Screen: "notifications", ID: "mute", Label: "Mute notifications", Desc: "Silence chats", Keywords: []string{"sound"}},
+		{Screen: "general", ID: "font", Label: "Font Size", Keywords: []string{"90%", "100% (Default)", "130%"}},
+		{Screen: "chats", ID: "theme", Label: "Theme", Desc: "Größe & Töne"},
 	}
 	cases := []struct {
 		q    string
 		want []string
 	}{
 		{"", nil},
-		{"   ", nil},
-		{"MUTE", []string{"n:mute"}},
-		{"silence", []string{"n:mute"}},      // description
-		{"sound", []string{"n:mute"}},        // keywords
-		{"dark", []string{"c:theme"}},        // description
-		{"130", []string{"g:font"}},          // keyword
-		{"a", []string{"n:mute", "c:theme"}}, // substring in label, description or keywords
-		{"zzz", []string{}},
+		{" \t ", nil},
+		{" MUTE ", []string{"notifications:mute"}},
+		{"silence", []string{"notifications:mute"}}, // description
+		{"sound", []string{"notifications:mute"}},   // keyword
+		{"130", []string{"general:font"}},           // one of several keywords
+		{"90% 100%", nil},                           // not across two keywords
+		{"size silence", nil},                       // nor across entries or texts
+		{"TÖNE", []string{"chats:theme"}},           // any letter case, not only ASCII
+		{"t", []string{"notifications:mute", "general:font", "chats:theme"}},
+		{"zzz", nil},
 	}
 	for _, c := range cases {
 		var got []string
 		for _, e := range FilterSettingsEntries(entries, c.q) {
-			got = append(got, e.Key)
+			got = append(got, e.Key())
 		}
-		if strings.Join(got, ",") != strings.Join(c.want, ",") {
+		if !slices.Equal(got, c.want) {
 			t.Errorf("FilterSettingsEntries(%q) = %v, want %v", c.q, got, c.want)
 		}
+	}
+	if got := FilterSettingsEntries(nil, "a"); len(got) != 0 {
+		t.Errorf("no entries: %v", got)
 	}
 }
 

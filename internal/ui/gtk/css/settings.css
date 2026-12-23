@@ -201,9 +201,9 @@ textview.customcss-text, textview.customcss-text > text {
 .advanced-section { padding-top: 20px; border-top: 1px solid @divider; }
 .dark .advanced-section { border-top-color: @divider_dark; }
 
-/* The row a settings search result opened (settings_page.go reveal). */
+/* The row a settings search result opened (settings_search.go reveal). */
 .settings-search-hit {
   outline: 2px solid @accent;
-  outline-offset: 2px;
-  border-radius: 12px;
+  outline-offset: 4px;
+  border-radius: 8px;
 }

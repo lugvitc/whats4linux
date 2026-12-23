@@ -6,9 +6,8 @@ package gtkui
 // EventSettingsChanged handler and the screenshot actions.
 
 import (
+	"errors"
 	"fmt"
-
-	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
@@ -21,13 +20,13 @@ func init() {
 
 // settingsBuiltinScreens are the screens T6 provides (Advanced is T7's).
 var settingsBuiltinScreens = []settingsScreenSpec{
-	{ID: "general", Label: "General", Description: "Startup and Close", Icon: iconSettingsGear, Order: 10, New: newSettingsGeneral},
-	{ID: "account", Label: "Account", Description: "Security notifications, account info", Icon: iconSettingsAccount, Order: 20, New: newSettingsAccount},
-	{ID: "privacy", Label: "Privacy", Description: "Read receipts, unknown accounts, link previews", Icon: iconSettingsLock, Order: 30, New: newSettingsPrivacy},
-	{ID: "chats", Label: "Chats", Description: "Theme, chat settings", Icon: iconSettingsChat, Order: 40, New: newSettingsChats},
-	{ID: "notifications", Label: "Notifications", Description: "Messages, groups, sounds", Icon: iconSettingsBell, Order: 50, New: newSettingsNotifications},
+	{ID: "general", Label: "General", Description: "Startup and Close", Icon: iconSettingsGear, Order: 10, New: newSettingsGeneral, Rows: settingsGeneralRows},
+	{ID: "account", Label: "Account", Description: "Security notifications, account info", Icon: iconSettingsAccount, Order: 20, New: newSettingsAccount, Rows: settingsAccountRows},
+	{ID: "privacy", Label: "Privacy", Description: "Read receipts, unknown accounts, link previews", Icon: iconSettingsLock, Order: 30, New: newSettingsPrivacy, Rows: settingsPrivacyRows},
+	{ID: "chats", Label: "Chats", Description: "Theme, chat settings", Icon: iconSettingsChat, Order: 40, New: newSettingsChats, Rows: settingsChatsRows},
+	{ID: "notifications", Label: "Notifications", Description: "Messages, groups, sounds", Icon: iconSettingsBell, Order: 50, New: newSettingsNotifications, Rows: settingsNotificationsRows},
 	{ID: "shortcuts", Label: "Keyboard shortcuts", Description: "Quick actions", Icon: iconSettingsKeyboard, Order: 60, New: newSettingsShortcuts},
-	{ID: "help", Label: "Help and feedback", Description: "Help centre, contact us, privacy policy", Icon: iconSettingsHelp, Order: 70, New: newSettingsHelp},
+	{ID: "help", Label: "Help and feedback", Description: "Help centre, contact us, privacy policy", Icon: iconSettingsHelp, Order: 70, New: newSettingsHelp, Rows: settingsHelpRows},
 	{ID: "logout", Label: "Log out", Icon: iconSettingsLogout, Order: 90, Danger: true, New: newSettingsLogout},
 }
 
@@ -93,15 +92,12 @@ func settingsRegisterExtensions() {
 	registerScreenshotAction("settings-search", func(h *Host, done func(error)) {
 		p := openSettings(h)
 		p.search.SetText("notification")
-		if len(p.hitRows) == 0 {
-			done(fmt.Errorf("no settings match \"notification\""))
+		p.open("notifications:call-notifications")
+		if p.hit == nil {
+			done(errors.New("no settings row revealed"))
 			return
 		}
-		p.revealByKey(p.hitRows[0].Name())
-		coreglib.TimeoutAdd(400, func() bool {
-			done(nil)
-			return false
-		})
+		p.whenProfile(func() { done(nil) })
 	})
 	registerScreenshotAction("settings-zoom-130", func(h *Host, done func(error)) {
 		for i := 0; i < settingsMaxZoomSteps && h.Prefs().FontScale < 130; i++ {

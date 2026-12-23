@@ -22,19 +22,20 @@ type SettingsItem struct {
 	Danger                 bool
 }
 
-// SettingsEntry is one searchable setting row: the screen it lives on and
-// its (translated) title and description, plus extra keywords (choice
-// labels, synonyms). Key is unique within a settings page.
+// SettingsEntry is one searchable row of a settings screen. The texts are
+// already translated; Keywords are further texts to find it by (the choices
+// of a dropdown).
 type SettingsEntry struct {
-	Key      string
-	Screen   string
-	Label    string
-	Desc     string
-	Keywords string
+	Screen, ID  string // the screen, and the row's ID on it
+	Label, Desc string
+	Keywords    []string
 }
 
+// Key names the entry among all entries and screens (whose IDs have no ":").
+func (e SettingsEntry) Key() string { return e.Screen + ":" + e.ID }
+
 // FilterSettingsEntries keeps the entries matching query, ignoring case:
-// the query is contained in the label, the description or the keywords.
+// the query is contained in the label, the description or a keyword.
 // A blank query matches nothing (the caller shows the screen list instead).
 // The result is a new slice.
 func FilterSettingsEntries(entries []SettingsEntry, query string) []SettingsEntry {
@@ -43,10 +44,9 @@ func FilterSettingsEntries(entries []SettingsEntry, query string) []SettingsEntr
 		return nil
 	}
 	out := make([]SettingsEntry, 0, len(entries))
+	has := func(s string) bool { return strings.Contains(strings.ToLower(s), q) }
 	for _, e := range entries {
-		if strings.Contains(strings.ToLower(e.Label), q) ||
-			strings.Contains(strings.ToLower(e.Desc), q) ||
-			strings.Contains(strings.ToLower(e.Keywords), q) {
+		if has(e.Label) || has(e.Desc) || slices.ContainsFunc(e.Keywords, has) {
 			out = append(out, e)
 		}
 	}

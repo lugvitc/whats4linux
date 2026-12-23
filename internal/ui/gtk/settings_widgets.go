@@ -5,14 +5,11 @@ package gtkui
 // KeyBoardShortCuts' SingleShortcut). Main thread only.
 
 import (
-	"strings"
-
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
 	"github.com/lugvitc/whats4linux/internal/model"
-	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // settingsToggle is a titled switch with a description
@@ -233,18 +230,6 @@ type settingsToggleOpts struct {
 	errText func(error) string // failure toast (nil = settingsSaveError)
 }
 
-// index records a searchable row of the current screen (the widget is
-// ignored while indexing).
-func (sc *settingsCtx) index(key, label, desc, keywords string, w gtk.Widgetter) {
-	if sc == nil || sc.addEntry == nil {
-		return
-	}
-	sc.addEntry(view.SettingsEntry{
-		Key: sc.screen + ":" + key, Screen: sc.screen,
-		Label: label, Desc: desc, Keywords: keywords,
-	}, w)
-}
-
 // toggle builds a toggle bound to one bool field (title and desc
 // translated): get reads it, set writes it. Flipping it updates the preferences; later changes (a
 // revert, the tray, an external save) update the switch without firing.
@@ -264,7 +249,6 @@ func (sc *settingsCtx) toggle(title, desc string, get func(model.Settings) bool,
 	})
 	stop := sc.Host.OnPrefsChanged(func(s model.Settings) { t.Set(get(s)) })
 	sc.OnLeave(stop)
-	sc.index("toggle:"+title, title, desc, "", t.Widget())
 	return t
 }
 
@@ -284,7 +268,6 @@ func (sc *settingsCtx) dropdown(title string, labels []string, index func(model.
 		}
 	})
 	sc.OnLeave(stop)
-	sc.index("dropdown:"+title, title, "", strings.Join(labels, " "), d.Widget())
 	return d
 }
 

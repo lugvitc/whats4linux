@@ -979,7 +979,7 @@ func TestSettingsScreenshotActions(t *testing.T) {
 	var all []uiStep
 	all = append(all, stepLoaded)
 	for _, name := range []string{"settings", "settings-general", "settings-account", "settings-privacy", "settings-chats",
-		"settings-notifications", "settings-shortcuts", "settings-help", "settings-logout", "settings-security"} {
+		"settings-notifications", "settings-shortcuts", "settings-help", "settings-logout", "settings-security", "settings-search"} {
 		var done bool
 		var err error
 		all = append(all, uiStep{name, func(u *ui) bool {
@@ -998,6 +998,10 @@ func TestSettingsScreenshotActions(t *testing.T) {
 			if want == "security" {
 				if p.Selected() != "account" || !p.Nested() {
 					failf("security not nested")
+				}
+			} else if want == "search" {
+				if p.Selected() != "notifications" || p.hit == nil || p.search.Text() == "" {
+					failf("search: %q, revealed %v", p.Selected(), p.hit != nil)
 				}
 			} else if p.Selected() != want {
 				failf("%s selected %q", name, p.Selected())
