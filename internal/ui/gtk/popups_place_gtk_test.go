@@ -44,10 +44,15 @@ func TestMenuButtonsOpenUpwardsInsideWindow(t *testing.T) {
 	for _, size := range popWindowSizes {
 		t.Run(size, func(t *testing.T) {
 			t.Setenv("W4L_TEST_WINDOW", size)
+			twoVoiceSources(t) // a short recording source menu: room for it above and below
 			bad := &popProblems{}
 			defer bad.report(t)
-			// above checks that the popover opened above its button;
-			// inside also that it stays within the window.
+			// above checks that the popover asks for the side above its
+			// button and opened there; inside also that it stays within
+			// the window. Where it opened is not enough: with no room on
+			// the screen below the window (the attach menu under a
+			// 1280x800 window on a 1080 px screen) the compositor turns a
+			// popover that asked for the side below upwards by itself.
 			above := func(name string, inside bool, button func(u *ui) gtk.Widgetter) func(u *ui, p *gtk.Popover) {
 				return func(u *ui, p *gtk.Popover) {
 					menu, ok := popWindowRect(&u.window.Window, p)
@@ -55,6 +60,9 @@ func TestMenuButtonsOpenUpwardsInsideWindow(t *testing.T) {
 					if !ok || !ok2 {
 						bad.addf("%s: no geometry", name)
 						return
+					}
+					if side := p.Position(); side != gtk.PosTop {
+						bad.addf("%s: the popover asks for the %v side of its button, want the top", name, side)
 					}
 					if menu.Max.Y > anchor.Min.Y {
 						bad.addf("%s: the popover %v does not open above its button %v", name, menu, anchor)

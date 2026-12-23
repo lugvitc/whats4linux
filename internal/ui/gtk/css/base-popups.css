@@ -132,6 +132,12 @@
   background-color: @hover_dark;
 }
 
+/* That background is the whole focus display of a row, as in the app's
+ * own menus: no ring, whatever the theme draws on a focused control. */
+.main-window modelbutton:focus:focus-visible {
+  outline-width: 0;
+}
+
 .main-window modelbutton:disabled label {
   color: @muted;
 }

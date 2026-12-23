@@ -17,12 +17,13 @@ import (
 )
 
 // menuRows are the rows of a menu popover, top to bottom: the model
-// buttons of a GtkPopoverMenu, else the app's own row buttons.
+// buttons of a GtkPopoverMenu, else the app's own row buttons (those of
+// the recording source menu included).
 func menuRows(p *gtk.Popover) []gtk.Widgetter {
 	var rows []gtk.Widgetter
 	popWalk(p, func(w gtk.Widgetter) bool {
 		bw := gtk.BaseWidget(w)
-		if bw.Mapped() && (bw.CSSName() == "modelbutton" || bw.HasCSSClass("msg-action") || bw.HasCSSClass("folder-option")) {
+		if bw.Mapped() && (bw.CSSName() == "modelbutton" || bw.HasCSSClass("msg-action") || bw.HasCSSClass("folder-option") || bw.HasCSSClass("voice-source-row")) {
 			rows = append(rows, w)
 		}
 		return false

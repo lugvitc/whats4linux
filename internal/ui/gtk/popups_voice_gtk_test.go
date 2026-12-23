@@ -6,11 +6,24 @@ package gtkui
 
 import (
 	"testing"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
+	"github.com/lugvitc/whats4linux/internal/voip"
 )
+
+// twoVoiceSources gives the recording source menu two sources for the
+// test, the first of them the one in use, whatever the machine has (a
+// desktop lists a dozen, a build server none).
+func twoVoiceSources(t *testing.T) {
+	was := listVoiceSources
+	listVoiceSources = func() (voip.AudioDevices, error) {
+		return voip.AudioDevices{Inputs: []voip.AudioDevice{{ID: "", Name: "Built-in microphone"}, {ID: "usb", Name: "USB headset"}}}, nil
+	}
+	t.Cleanup(func() { listVoiceSources = was })
+}
 
 // The recording bar showed "Default microph…" with 72 px of empty bar
 // beside it: the source name was capped at 13 characters. The name uses
@@ -95,6 +108,108 @@ func TestRecordingSourceNameUsesRoom(t *testing.T) {
 		uiStep{"bar removed", func(u *ui) bool {
 			bar.Remove(u.chatView.input.micPicker)
 			u.surface.RemoveOverlay(frame)
+			return true
+		}},
+	)...)
+}
+
+// The rows of the recording source menu were 34 px high with 16 px
+// icons, 10 px inside the sheet; a row of every other menu is 42 px high
+// with a 20 px icon, 6 px inside the sheet. They are rows of the app's
+// menus now (on the menu's own sheet, dark in both themes): measured
+// here against the attach menu beside it.
+func TestRecordingSourceRowsAreMenuRows(t *testing.T) {
+	bad := &popProblems{}
+	defer bad.report(t)
+	// sheetEdge is how far the first row of a menu starts inside the
+	// menu's sheet.
+	sheetEdge := func(p *gtk.Popover) int {
+		rows := menuRows(p)
+		if len(rows) == 0 {
+			return -1
+		}
+		r, _ := popBoundsIn(rows[0], popContents(p))
+		return r.Min.X
+	}
+	twoVoiceSources(t)
+	var want menuMetrics
+	var wantEdge int
+	var bar *gtk.Box
+	var menu *gtk.Popover
+	var since time.Time
+	runUISteps(t, newM5(t), Options{Theme: "light"}, steps(
+		stepLoaded,
+		stepOpenSlow(fake.M5GroupID),
+		popProbe(t, "recording-rows-attach", func(u *ui) *gtk.Popover {
+			u.chatView.input.attach.Popup()
+			return u.chatView.input.attach.Popover()
+		}, func(u *ui, p *gtk.Popover) { want, wantEdge = readMenuMetrics(p), sheetEdge(p) }),
+		uiStep{"a recording bar", func(u *ui) bool {
+			if len(want.heights) == 0 || len(want.icons) == 0 || len(want.insets) == 0 || len(want.fonts) == 0 {
+				return failNow("the attach menu has no rows to compare with: %+v", want)
+			}
+			bar = gtk.NewBox(gtk.OrientationHorizontal, 8)
+			bar.AddCSSClass("voice-recording-bar")
+			bar.SetHAlign(gtk.AlignCenter)
+			bar.SetVAlign(gtk.AlignCenter)
+			bar.Append(u.chatView.input.micPicker)
+			u.surface.AddOverlay(bar)
+			return true
+		}},
+		uiStep{"bar shown", func(u *ui) bool { p := u.chatView.input.micPicker; return p.Mapped() && p.Width() > 0 }},
+		uiStep{"source menu: open", func(u *ui) bool {
+			u.chatView.input.micPicker.Popup()
+			menu = u.chatView.input.micPicker.Popover()
+			since = time.Now()
+			return true
+		}},
+		uiStep{"source menu: two sources", func(u *ui) bool {
+			if !menu.Mapped() || len(menuRows(menu)) < 2 {
+				return time.Since(since) > 5*time.Second && failNow("the recording source menu did not list its sources: %s", popState(menu))
+			}
+			since = time.Now()
+			return true
+		}},
+		uiStep{"source menu: rows", func(u *ui) bool {
+			if time.Since(since) < 500*time.Millisecond { // the menu has slid in
+				return false
+			}
+			if _, err := popRender(menu, t.TempDir()); err != nil {
+				return false
+			}
+			m, edge := readMenuMetrics(menu), sheetEdge(menu)
+			if len(m.heights) < 2 || len(m.steps) < 1 {
+				bad.addf("recording source menu: %d rows", len(m.heights))
+				return true
+			}
+			if !allEqual(m.heights, want.heights[0]) || !allEqual(m.steps, want.heights[0]) {
+				bad.addf("recording source rows %v high, %v apart, want %d as in the attach menu", m.heights, m.steps, want.heights[0])
+			}
+			if !allEqual(m.icons, want.icons[0]) {
+				bad.addf("recording source icons %v, want %d as in the attach menu", m.icons, want.icons[0])
+			}
+			if !allEqual(m.insets, want.insets[0]) {
+				bad.addf("recording source rows: content starts %v px into the row, want %d as in the attach menu", m.insets, want.insets[0])
+			}
+			if !allEqual(m.fonts, want.fonts[0]) {
+				bad.addf("recording source rows: label font sizes %v (Pango units), want %d as in the attach menu", m.fonts, want.fonts[0])
+			}
+			if edge != wantEdge {
+				bad.addf("recording source rows start %d px inside the sheet, want %d as in the attach menu", edge, wantEdge)
+			}
+			return true
+		}},
+		uiStep{"source menu: picture", func(u *ui) bool {
+			if !popSave(t, &u.window.Window, menu, "recording-source-rows") {
+				return false
+			}
+			menu.Popdown()
+			return true
+		}},
+		uiStep{"source menu: closed", func(u *ui) bool { return !menu.IsVisible() }},
+		uiStep{"bar removed", func(u *ui) bool {
+			bar.Remove(u.chatView.input.micPicker)
+			u.surface.RemoveOverlay(bar)
 			return true
 		}},
 	)...)

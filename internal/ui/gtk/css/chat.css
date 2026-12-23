@@ -411,17 +411,23 @@ button.composer-action:hover { background-color: rgba(0,0,0,0.07); }
 }
 .voice-recording-bar menubutton.voice-source > button:hover { background: @hover_dark; }
 .voice-recording-bar button.voice-recording-mic { color: @destructive_dark; }
-popover.voice-source-popover > contents { background: @sheet_dark; color: @dark_text; border-radius: 16px; border: 1px solid @divider_dark; }
-.voice-source-panel { padding: 2px; min-width: 250px; }
+popover.voice-source-popover > contents { padding: 6px; background: @sheet_dark; color: @dark_text; border-radius: 16px; border: 1px solid @divider_dark; }
+.voice-source-panel { min-width: 250px; }
+/* A row of the app's menus (message-features-menu.css) on this menu's
+ * sheet, which is dark in both themes; a line of text ("Loading
+ * devices…") sits where a row's text would. */
 .voice-source-popover button.voice-source-row {
-  min-height: 34px;
-  padding: 0 7px;
-  border-radius: 9999px;
+  min-height: 20px;
+  padding: 10px 14px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: normal;
   color: @dark_text;
   background: transparent;
   box-shadow: none;
-  border: none;
 }
+.voice-source-list > label { padding: 10px 15px; font-size: 14px; }
 .voice-source-popover button.voice-source-row:hover { background: @hover_dark; }
 .voice-source-popover button.voice-source-row.active { background: @hover_dark; color: @accent; }
 .voice-source-icon { color: @secondary_dark; }

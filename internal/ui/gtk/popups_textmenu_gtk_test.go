@@ -5,6 +5,7 @@
 package gtkui
 
 import (
+	"image"
 	"image/color"
 	"strings"
 	"testing"
@@ -167,6 +168,92 @@ func TestTextFieldContextMenuLook(t *testing.T) {
 						bad.addf("context menu text %v, want %v", got, want)
 					}
 				}),
+			)...)
+		})
+	}
+}
+
+// A row of a menu shows the keyboard focus the way it shows the pointer,
+// by its background, without a ring. The stock theme draws no ring on
+// the rows of the menus GTK builds itself; another theme may, and so may
+// a focus rule of the app that is meant for every control. The test
+// stands in for both with a ring below the app's own style.
+func TestTextFieldMenuRowsShowNoFocusRing(t *testing.T) {
+	for _, look := range popLooks {
+		t.Run(look.theme, func(t *testing.T) {
+			t.Cleanup(func() { pointerInput = false })
+			dir := t.TempDir()
+			bad := &popProblems{}
+			defer bad.report(t)
+			hover := popHex("#f3f5f5")
+			if look.theme == "dark" {
+				hover = popHex("#343535")
+			}
+			var menu *gtk.Popover
+			var since time.Time
+			runUISteps(t, newM5(t), Options{Theme: look.theme}, steps(
+				stepLoaded,
+				uiStep{"a theme that rings menu rows", func(u *ui) bool {
+					ring := gtk.NewCSSProvider()
+					css := "modelbutton:focus:focus-visible { outline: 2px solid #ff00ff; outline-offset: -2px; }"
+					if errs, warns := loadCSSChecked(ring, css); len(errs)+len(warns) > 0 {
+						return failNow("ring CSS: errors %q, warnings %q", errs, warns)
+					}
+					display := gtk.BaseWidget(u.window).Display()
+					gtk.StyleContextAddProviderForDisplay(display, ring, gtk.STYLE_PROVIDER_PRIORITY_SETTINGS)
+					t.Cleanup(func() { gtk.StyleContextRemoveProviderForDisplay(display, ring) }) // the display outlives the test
+					return true
+				}},
+				uiStep{"a text field with text", func(u *ui) bool {
+					u.sidebar.search.SetText("lunch")
+					u.sidebar.search.GrabFocus()
+					return sameObject(u.window.Focus(), u.sidebar.search)
+				}},
+				uiStep{"its menu, opened with the keyboard", func(u *ui) bool {
+					u.window.SetFocusVisible(true)
+					pointerInput = false
+					u.sidebar.search.ActivateAction("menu.popup", nil)
+					menu = popFind(u.sidebar.search, func(p *gtk.Popover) bool { return p.HasCSSClass("menu") })
+					if menu == nil {
+						return failNow("no context menu")
+					}
+					since = time.Now()
+					return true
+				}},
+				uiStep{"focus in the menu", func(u *ui) bool {
+					f := u.window.Focus()
+					return menu.Mapped() && f != nil && gtk.BaseWidget(f).IsAncestor(menu) && time.Since(since) > 400*time.Millisecond
+				}},
+				uiStep{"the focused row", func(u *ui) bool {
+					img, err := popRender(menu, dir)
+					if err != nil {
+						return false
+					}
+					row := menuFocusRow(menu)
+					if row == nil || row.StateFlags()&gtk.StateFlagFocusVisible == 0 {
+						bad.addf("no row of the menu shows the keyboard focus")
+						return true
+					}
+					r, _ := popBoundsIn(row, menu)
+					if c := popMainColor(img, r.Inset(3)); !popNear(c, hover, 3) {
+						bad.addf("the focused row is painted %v, want %v", c, hover)
+					}
+					// A ring would lie on the row's edge, 2 px wide; the
+					// straight part of the top edge is looked at.
+					edge := image.Rect(r.Min.X+12, r.Min.Y, r.Max.X-12, r.Min.Y+2)
+					if c := popMainColor(img, edge); !popNear(c, hover, 3) {
+						bad.addf("the edge of the focused row is painted %v, want %v like the row: a focus ring is drawn", c, hover)
+					}
+					return true
+				}},
+				uiStep{"picture", func(u *ui) bool {
+					if !popSave(t, &u.window.Window, menu, look.theme+"-text-menu-keyboard-focus") {
+						return false
+					}
+					menu.Popdown()
+					return true
+				}},
+				uiStep{"closed", func(u *ui) bool { return !menu.IsVisible() }},
 			)...)
 		})
 	}
