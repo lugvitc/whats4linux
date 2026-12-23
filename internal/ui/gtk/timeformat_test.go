@@ -95,12 +95,15 @@ func TestPollEndSharedForms(t *testing.T) {
 // the user are listed here.
 func TestNoPrivateTimeLayouts(t *testing.T) {
 	allowed := map[string]bool{
-		`rows.go: "2006-01-02"`:          true, // day-separator row key, never shown
-		`time.go: clock24Layout`:         true,
-		`time.go: clock12Layout`:         true,
-		`time.go: dateLayout`:            true,
-		`convert_extra.go: "Mon, Jan 2"`: true, // event day; its time of day is view.Clock
-		`poll_dialog.go: "PM"`:           true, // the AM/PM button of the end-time editor (an input)
+		`rows.go: "2006-01-02"`:  true, // day-separator row key, never shown
+		`time.go: clock24Layout`: true,
+		`time.go: clock12Layout`: true,
+		`time.go: dateLayout`:    true,
+		// Event and scheduled-call lines: stored as message text, kept in
+		// the form of the rows already saved (TestEventTimeStoredForm).
+		`convert.go: "Mon, Jan 2 · 3:04 PM"`:       true,
+		`convert_extra.go: "Mon, Jan 2 · 3:04 PM"`: true,
+		`poll_dialog.go: "PM"`:                     true, // the AM/PM button of the end-time editor (an input)
 	}
 	call := regexp.MustCompile(`\.Format\(([^)]*)\)`)
 	shown := regexp.MustCompile(`15|3:04|03:04|2006|Jan|Mon|PM|pm|Layout|Kitchen|RFC|Stamp|ANSIC|DateTime|DateOnly|TimeOnly`)

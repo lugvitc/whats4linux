@@ -596,7 +596,7 @@ func specialText(c *converted, msg *waE2E.Message) bool {
 		}
 		t.line(head)
 		if ev.GetStartTime() > 0 {
-			t.line(eventTime(time.Unix(ev.GetStartTime(), 0)))
+			t.line(time.Unix(ev.GetStartTime(), 0).Format("Mon, Jan 2 · 3:04 PM"))
 		}
 		if name := ev.GetLocation().GetName(); name != "" {
 			t.line("📍 " + name)
