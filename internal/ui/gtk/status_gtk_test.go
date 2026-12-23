@@ -98,7 +98,7 @@ func TestStatusSectionsAndLinkedView(t *testing.T) {
 	if len(tab.headings) != 2 || !slices.Equal([]string{tab.display[0].SenderID, tab.display[1].SenderID, tab.display[2].SenderID}, []string{"a", "c", "b"}) {
 		t.Fatalf("sections: headings %d, order %+v", len(tab.headings), tab.display)
 	}
-	if got := rowTexts(tab); !slices.Equal(got[0], []string{"Ann", "Today at 09:00"}) || !slices.Equal(got[1], []string{"Cy", "Yesterday at 09:00"}) || !tab.rings[2].HasCSSClass("seen") {
+	if got := rowTexts(tab); !slices.Equal(got[0], []string{"Ann", "Today at 9:00 am"}) || !slices.Equal(got[1], []string{"Cy", "Yesterday at 9:00 am"}) || !tab.rings[2].HasCSSClass("seen") {
 		t.Fatalf("rows %v, viewed ring %v", got, tab.rings[2].HasCSSClass("seen"))
 	}
 	statusViewedOf(h).ids["a1"] = true

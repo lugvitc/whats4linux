@@ -23,9 +23,9 @@ func TestChatTimeLabel(t *testing.T) {
 		want   string
 	}{
 		{"zero", time.Time{}, time.Date(2026, 1, 5, 12, 0, 0, 0, utc), ""},
-		{"same day", time.Date(2026, 1, 5, 9, 5, 0, 0, utc), time.Date(2026, 1, 5, 23, 0, 0, 0, utc), "09:05"},
+		{"same day", time.Date(2026, 1, 5, 9, 5, 0, 0, utc), time.Date(2026, 1, 5, 23, 0, 0, 0, utc), "9:05 am"},
 		{"yesterday near midnight", time.Date(2026, 1, 4, 23, 59, 0, 0, utc), time.Date(2026, 1, 5, 0, 1, 0, 0, utc), "Yesterday"},
-		{"dst day today", time.Date(2026, 3, 29, 3, 30, 0, 0, berlin), time.Date(2026, 3, 29, 18, 0, 0, 0, berlin), "03:30"},
+		{"dst day today", time.Date(2026, 3, 29, 3, 30, 0, 0, berlin), time.Date(2026, 3, 29, 18, 0, 0, 0, berlin), "3:30 am"},
 		{"dst yesterday", time.Date(2026, 3, 28, 23, 30, 0, 0, berlin), time.Date(2026, 3, 29, 0, 10, 0, 0, berlin), "Yesterday"},
 		{"day after dst yesterday", time.Date(2026, 3, 29, 12, 0, 0, 0, berlin), time.Date(2026, 3, 30, 0, 5, 0, 0, berlin), "Yesterday"},
 		{"two days ago", time.Date(2026, 3, 28, 12, 0, 0, 0, berlin), time.Date(2026, 3, 30, 0, 5, 0, 0, berlin), "28/3/2026"},
@@ -45,7 +45,7 @@ func TestChatTimeLabelUsesTLocation(t *testing.T) {
 	tokyo := time.FixedZone("JST", 9*3600)
 	tm := time.Date(2026, 1, 5, 1, 0, 0, 0, tokyo)
 	now := tm.UTC().Add(time.Hour)
-	if got := ChatTimeLabel(tm, now); got != "01:00" {
+	if got := ChatTimeLabel(tm, now); got != "1:00 am" {
 		t.Fatalf("got %q", got)
 	}
 }

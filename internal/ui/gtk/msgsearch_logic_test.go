@@ -105,10 +105,10 @@ func TestBuildSearchHits(t *testing.T) {
 	if len(hits) != len(msgs) {
 		t.Fatalf("%d hits", len(hits))
 	}
-	if hits[0].id != "a" || hits[0].snippet != "Hello world" || hits[0].when != "Today at 17:00" {
+	if hits[0].id != "a" || hits[0].snippet != "Hello world" || hits[0].when != "Today at 5:00 pm" {
 		t.Fatalf("hit a %+v", hits[0])
 	}
-	if !strings.HasPrefix(hits[1].snippet, "…") || !strings.Contains(hits[1].snippet, "needle") || hits[1].when != "Yesterday at 18:00" {
+	if !strings.HasPrefix(hits[1].snippet, "…") || !strings.Contains(hits[1].snippet, "needle") || hits[1].when != "Yesterday at 6:00 pm" {
 		t.Fatalf("hit b %+v", hits[1])
 	}
 	if hits[2].snippet != "Photo" || hits[2].kind != model.KindImage {

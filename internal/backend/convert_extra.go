@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/view"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -151,8 +152,12 @@ func noteText(note *waE2E.Message) string {
 	return note.GetExtendedTextMessage().GetText()
 }
 
-// eventTime formats an event or call time (local).
-func eventTime(t time.Time) string { return t.Local().Format("Mon, Jan 2 · 3:04 PM") }
+// eventTime formats an event or call time (local): "Mon, Jan 2 · 3:04 pm",
+// the time of day as everywhere else (view.Clock).
+func eventTime(t time.Time) string {
+	t = t.Local()
+	return t.Format("Mon, Jan 2") + " · " + view.Clock(t)
+}
 
 // moreText renders scheduled calls, channel invites, sticker packs,
 // requests, event invites, poll results, products, orders, payments and

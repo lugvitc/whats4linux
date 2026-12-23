@@ -309,7 +309,7 @@ func pollEndStatus(end, now time.Time) string {
 	if remaining <= time.Hour {
 		return i18n.T("Ends in less than 1h")
 	}
-	return i18n.T("Ends on ") + end.Local().Format("2 Jan 2006, 15:04")
+	return i18n.T("Ends on ") + view.Date(end.Local()) + ", " + view.Clock(end.Local())
 }
 
 func (p *pollPart) renderOption(r *pollOptionRow, text string, checked bool, tally view.PollTally, i int) {

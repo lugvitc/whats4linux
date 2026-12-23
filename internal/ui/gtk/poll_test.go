@@ -22,7 +22,7 @@ func TestPollEndStatus(t *testing.T) {
 	if got := pollEndStatus(now, now); got != "Poll ended" {
 		t.Fatal(got)
 	}
-	if got := pollEndStatus(now.Add(2*time.Hour), now); got != "Ends on 16 Dec 2026, 16:00" {
+	if got := pollEndStatus(now.Add(2*time.Hour), now); got != "Ends on 16/12/2026, 4:00 pm" {
 		t.Fatal(got)
 	}
 }

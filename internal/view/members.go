@@ -172,13 +172,13 @@ func MembersCountLabel(n int) string {
 }
 
 // GroupCreatedLabel is the line under a group description: "Group created
-// by Alice, on 2 January 2026 at 10:04" (at as given; pass local time).
-// An empty owner drops "by …"; a zero time returns "".
+// by Alice, on 2/1/2026 at 10:04 am" (Date and Clock of at as given; pass
+// local time). An empty owner drops "by …"; a zero time returns "".
 func GroupCreatedLabel(owner string, at time.Time) string {
 	if at.IsZero() {
 		return ""
 	}
-	day, clock := at.Format("2 January 2006"), at.Format("15:04")
+	day, clock := Date(at), Clock(at)
 	if owner = strings.TrimSpace(owner); owner == "" {
 		return i18n.Tf("Group created on %s at %s", day, clock)
 	}

@@ -187,9 +187,9 @@ func (d CivilDate) Before(other CivilDate) bool {
 	return d.Day < other.Day
 }
 
-// String formats d like the chat list ("2/1/2006", day first).
+// String formats d like every other date (Date: "2/1/2006", day first).
 func (d CivilDate) String() string {
-	return time.Date(d.Year, d.Month, d.Day, 0, 0, 0, 0, time.UTC).Format(dateLayout)
+	return Date(time.Date(d.Year, d.Month, d.Day, 12, 0, 0, 0, time.UTC)) // noon: never the zero time
 }
 
 // DayBounds turns a range of calendar days into the times of a

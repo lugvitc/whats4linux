@@ -204,11 +204,11 @@ func TestVoteTimeLabel(t *testing.T) {
 		want string
 	}{
 		{time.Time{}, ""},
-		{time.Date(2026, 12, 12, 0, 5, 0, 0, time.UTC), "Today at 00:05"},
-		{time.Date(2026, 12, 11, 23, 59, 0, 0, time.UTC), "Yesterday at 23:59"},
-		{time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC), "10/12/2026 08:00"},
-		{time.Date(2025, 1, 2, 15, 4, 0, 0, time.UTC), "2/1/2025 15:04"},
-		{time.Date(2026, 12, 13, 1, 0, 0, 0, time.UTC), "13/12/2026 01:00"}, // future
+		{time.Date(2026, 12, 12, 0, 5, 0, 0, time.UTC), "Today at 12:05 am"},
+		{time.Date(2026, 12, 11, 23, 59, 0, 0, time.UTC), "Yesterday at 11:59 pm"},
+		{time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC), "10/12/2026 8:00 am"},
+		{time.Date(2025, 1, 2, 15, 4, 0, 0, time.UTC), "2/1/2025 3:04 pm"},
+		{time.Date(2026, 12, 13, 1, 0, 0, 0, time.UTC), "13/12/2026 1:00 am"}, // future
 	}
 	for _, c := range cases {
 		if got := VoteTimeLabel(c.at, now); got != c.want {
@@ -218,14 +218,14 @@ func TestVoteTimeLabel(t *testing.T) {
 	// DST: Berlin 2026-03-29 is 23 h long; yesterday is still yesterday.
 	berlin := mustLoc(t, "Europe/Berlin")
 	n := time.Date(2026, 3, 30, 0, 30, 0, 0, berlin)
-	if got := VoteTimeLabel(time.Date(2026, 3, 29, 0, 10, 0, 0, berlin), n); got != "Yesterday at 00:10" {
+	if got := VoteTimeLabel(time.Date(2026, 3, 29, 0, 10, 0, 0, berlin), n); got != "Yesterday at 12:10 am" {
 		t.Errorf("dst: %q", got)
 	}
-	if got := VoteTimeLabel(time.Date(2026, 3, 29, 23, 50, 0, 0, berlin), time.Date(2026, 3, 29, 23, 55, 0, 0, berlin)); got != "Today at 23:50" {
+	if got := VoteTimeLabel(time.Date(2026, 3, 29, 23, 50, 0, 0, berlin), time.Date(2026, 3, 29, 23, 55, 0, 0, berlin)); got != "Today at 11:50 pm" {
 		t.Errorf("dst today: %q", got)
 	}
 	// now in another zone is read in at's zone.
-	if got := VoteTimeLabel(time.Date(2026, 3, 29, 23, 50, 0, 0, berlin), time.Date(2026, 3, 29, 21, 0, 0, 0, time.UTC)); got != "Today at 23:50" {
+	if got := VoteTimeLabel(time.Date(2026, 3, 29, 23, 50, 0, 0, berlin), time.Date(2026, 3, 29, 21, 0, 0, 0, time.UTC)); got != "Today at 11:50 pm" {
 		t.Errorf("zone: %q", got)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/pango"
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // Only explicit read/play receipts count as viewers. Delivery alone
@@ -109,7 +110,7 @@ func (v *storyViewer) loadViewers() {
 				if at.IsZero() {
 					at = r.PlayedAt
 				}
-				row.Append(gtk.NewLabel(at.Local().Format("15:04")))
+				row.Append(gtk.NewLabel(view.Clock(at.Local())))
 				v.people.Append(row)
 			}
 		})

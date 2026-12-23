@@ -186,22 +186,22 @@ func PollVoteCount(n int) string {
 	return fmt.Sprintf(i18n.N("%d vote", "%d votes", n), n)
 }
 
-// VoteTimeLabel labels when a vote was cast: "Today at 15:04",
-// "Yesterday at 15:04", else "2/1/2006 15:04" (React formatVoteTime). The
-// day is compared in at's location (callers pass local times); the zero
-// time yields "".
+// VoteTimeLabel labels when a vote was cast: "Today at 3:04 pm",
+// "Yesterday at 3:04 pm", else "2/1/2006 3:04 pm" (React formatVoteTime;
+// the time of day is Clock, the date Date). The day is compared in at's
+// location (callers pass local times); the zero time yields "".
 func VoteTimeLabel(at, now time.Time) string {
 	if at.IsZero() {
 		return ""
 	}
-	clock := at.Format("15:04")
+	clock := Clock(at)
 	switch daysAgo(at, now) {
 	case 0:
 		return i18n.Tf("Today at %s", clock)
 	case 1:
 		return i18n.Tf("Yesterday at %s", clock)
 	}
-	return at.Format(dateLayout) + " " + clock
+	return Date(at) + " " + clock
 }
 
 // PollDraft builds the poll to send from the dialog fields: trims, drops

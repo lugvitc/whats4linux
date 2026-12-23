@@ -152,13 +152,14 @@ func sortRecipients(rs []model.RecipientStatus, k receiptKind) {
 	})
 }
 
-// ReceiptTime formats a receipt time: "Today 10:02", "Yesterday 10:02", a
-// weekday within the last week, else "02/01/2006 10:02". Zero reads "—".
+// ReceiptTime formats a receipt time: "Today 10:02 am", "Yesterday
+// 10:02 am", a weekday within the last week, else "2/1/2006 10:02 am" (the
+// time of day is Clock, the date Date). Zero reads "—".
 func ReceiptTime(t, now time.Time) string {
 	if t.IsZero() {
 		return "—"
 	}
-	hm := t.Format("15:04")
+	hm := Clock(t)
 	switch d := daysAgo(t, now); {
 	case d == 0:
 		return "Today " + hm
@@ -167,5 +168,5 @@ func ReceiptTime(t, now time.Time) string {
 	case d > 1 && d < 7:
 		return t.Weekday().String() + " " + hm
 	}
-	return t.Format("02/01/2006 15:04")
+	return Date(t) + " " + hm
 }

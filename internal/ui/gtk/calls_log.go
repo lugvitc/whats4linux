@@ -6,6 +6,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 type recentCall struct {
@@ -52,13 +53,13 @@ func callStamp(at, now time.Time) string {
 	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
 	switch {
 	case !at.Before(today):
-		return at.Format("3:04 pm")
+		return view.Clock(at)
 	case !at.Before(today.AddDate(0, 0, -1)):
 		return i18n.T("Yesterday")
 	case !at.Before(today.AddDate(0, 0, -6)):
 		return at.Weekday().String()
 	default:
-		return at.Format("02/01/2006")
+		return view.Date(at)
 	}
 }
 

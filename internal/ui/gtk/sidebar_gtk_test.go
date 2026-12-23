@@ -268,7 +268,7 @@ func TestChatRowBind(t *testing.T) {
 		Pinned: true, Muted: true,
 	}
 	r.bind(chat, true, false, chatT0)
-	if r.name.Text() != "Dev Team" || r.time.Text() != "11:00" {
+	if r.name.Text() != "Dev Team" || r.time.Text() != "11:00 am" {
 		t.Fatalf("name/time = %q %q", r.name.Text(), r.time.Text())
 	}
 	if r.preview.Text() != "Tomasz: line one line two" {
