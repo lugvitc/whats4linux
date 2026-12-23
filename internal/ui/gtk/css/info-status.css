@@ -103,15 +103,15 @@ list.status-list > row.status-heading:hover,
   background: @accent; color: @on_accent;
 }
 
-.status-welcome { background: @panel; padding: 16px; }
-.dark .status-welcome { background: @panel_dark; }
+/* On the content area's wallpaper, with the bar of .welcome. */
+.status-welcome { padding: 16px; }
 .status-title { font-size: 30px; font-weight: 400; }
 .status-symbol { color: @secondary; margin-bottom: 18px; }
 .dark .status-symbol { color: #494949; }
 .status-action-name { font-size: 12px; }
 .status-welcome button.status-new {
   padding: 0; min-height: 48px; min-width: 60px; border-radius: 24px;
-  background: @light_secondary; color: @primary; box-shadow:none; border:none;
+  background: @panel; color: @primary; box-shadow:none; border:none;
 }
 .dark .status-welcome button.status-new { background: @dark_tertiary; color: white; }
 .status-welcome button.status-new:hover { background: @hover; }

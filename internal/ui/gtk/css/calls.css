@@ -1,8 +1,10 @@
 /* Calls uses the same sidebar width and search field as Chats. */
 .calls-home, .calls-pane { color: #111b21; }
 .dark .calls-home, .dark .calls-pane { color: #fafafa; }
-.calls-pane { background-color: #f7f8fa; }
-.dark .calls-pane { background-color: #1d1e1e; }
+/* The pane shows the content area's wallpaper, with the green bar of
+   every welcome pane (.welcome) along its bottom; the card is a surface
+   on it. */
+.calls-welcome { padding: 0; }
 
 .calls-banner {
   min-height: 60px;
@@ -32,7 +34,7 @@
   background-color: #ffffff;
   min-width: 304px;
 }
-.dark .calls-card { background-color: #161717; }
+.dark .calls-card { background-color: @canvas_dark; }
 .calls-title { font-size: 22px; margin: 25px 0 9px; }
 .calls-card .calls-muted { line-height: 1.2; }
 .calls-action { min-width: 88px; }
@@ -48,7 +50,7 @@ button.calls-action-button, button.calls-green, .calls-plus, button.calls-digit 
   padding: 0;
 }
 .dark button.calls-action-button, .dark button.calls-digit { background: #343535; color: #fafafa; }
-button.calls-action-button { min-width: 60px; min-height: 48px; }
+button.calls-action-button { min-width: 60px; min-height: 48px; background: @panel; }
 button.calls-action-button:hover, button.calls-digit:hover { background: #d3d6d6; }
 .dark button.calls-action-button:hover, .dark button.calls-digit:hover { background: #464747; }
 button.calls-green, .dark button.calls-green, .calls-plus, .dark .calls-plus { background: #21c063; color: #071711; }

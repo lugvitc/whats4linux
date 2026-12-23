@@ -44,6 +44,8 @@ func (t *callsTab) welcome() gtk.Widgetter {
 	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	scroll.AddCSSClass("calls-pane")
 	page := gtk.NewBox(gtk.OrientationVertical, 0)
+	page.AddCSSClass("welcome") // the bottom bar of every tab's welcome pane
+	page.AddCSSClass("calls-welcome")
 	page.SetVExpand(true)
 	scroll.SetChild(page)
 	body := gtk.NewBox(gtk.OrientationVertical, 32)

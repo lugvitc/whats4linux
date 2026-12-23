@@ -188,6 +188,7 @@ func (t *statusTab) hideHome() {
 
 func (t *statusTab) welcome() gtk.Widgetter {
 	outer := gtk.NewBox(gtk.OrientationVertical, 0)
+	outer.AddCSSClass("welcome") // the bottom bar of every tab's welcome pane
 	outer.AddCSSClass("status-welcome")
 	box := gtk.NewBox(gtk.OrientationVertical, 12)
 	box.SetVExpand(true)
