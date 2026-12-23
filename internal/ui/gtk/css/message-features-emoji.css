@@ -261,7 +261,7 @@ button.reaction-more {
   box-shadow: none;
 }
 
-/* Each emoji pops in over motionBase with a slight overshoot (â‰¤ 1.04),
+/* Each emoji pops in over motionBase with a slight overshoot (≤ 1.04),
  * staggered by 15ms: the last of the 7 buttons starts 90ms in. The two
  * names let a reopen in the same frame restart the animation. */
 @keyframes reaction-spring {
