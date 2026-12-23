@@ -138,6 +138,17 @@ button.bubble-chevron.retry-visible { margin-right: 26px; }
   border-left-color: @divider_dark;
 }
 
+/* Over the whole content pane the panel starts at the split pane's own
+ * 1 px divider: next to the panel's border it made a 2 px line. The divider
+ * of a covered pane takes the sidebar's colour instead. */
+.main-paned.end-covered > separator {
+  background-color: #ffffff;
+}
+
+.dark .main-paned.end-covered > separator {
+  background-color: @dark_bg;
+}
+
 .side-panel-header {
   min-height: 40px;
   padding: 12px;

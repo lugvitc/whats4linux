@@ -207,6 +207,7 @@ func newSidePanelArea(content gtk.Widgetter, p *sidePanelHost) *gtk.Box {
 	p.area = area
 	gtk.BaseWidget(content).ConnectUnmap(func() { p.coveredContent(content) })
 	gtk.BaseWidget(content).ConnectMap(func() { p.uncoveredContent(content) })
+	p.markCover(content)
 	return area
 }
 
