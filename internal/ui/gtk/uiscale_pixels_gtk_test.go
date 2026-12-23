@@ -74,7 +74,11 @@ func TestUIScaleBoxesOnWholePixels(t *testing.T) {
 				}}
 			}
 			runChatScene(t, sc, steps(
-				stepSettled(5),
+				// The compositor's pointer may rest on a bubble: its menu
+				// arrow then slides in over 120 ms and is between pixels
+				// meanwhile. Take the hover off and let the slide end.
+				sbStepNoPointer,
+				stepSettled(15),
 				check("chat"),
 				stepOpenInfo,
 				patient(stepInfoLoaded, 3),
