@@ -478,14 +478,17 @@ button.folder-chip.active, button.folder-chip:checked, button.folder-option.acti
   color: #d9fdd3;
 }
 button.folder-option {
-  padding: 8px 14px;
-  margin: 0 5px;
+  min-height: 20px;
+  padding: 10px 14px;
   background: none;
   box-shadow: none;
-  border: none;
-  border-radius: 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: normal;
 }
 .dark button.folder-option { color: #eee; }
+button.folder-option.active, .dark button.folder-option.active { border-color: transparent; }
 
 /* A community and its subgroup share the same 48px avatar column. */
 .chat-row.linked-chat { min-height: 70px; padding: 10px 12px; }

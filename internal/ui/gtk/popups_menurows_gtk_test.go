@@ -162,3 +162,179 @@ func testMenuHighlight(t *testing.T, look popLook) {
 		closeMenu,
 	)...)
 }
+
+// menuMetrics is what a menu's rows measure.
+type menuMetrics struct {
+	heights []int // border-box height of each row
+	steps   []int // distance between neighbouring rows of one box
+	icons   []int // side of each row icon
+	insets  []int // x of each row's first child inside the row
+	fonts   []int // Pango size of each row's label
+}
+
+func readMenuMetrics(p *gtk.Popover) menuMetrics {
+	var m menuMetrics
+	rows := menuRows(p)
+	for i, row := range rows {
+		bw := gtk.BaseWidget(row)
+		r, _ := popBoundsIn(row, p)
+		m.heights = append(m.heights, r.Dy())
+		if i > 0 && sameObject(gtk.BaseWidget(rows[i-1]).Parent(), bw.Parent()) && sameObject(bw.PrevSibling(), rows[i-1]) {
+			prev, _ := popBoundsIn(rows[i-1], p)
+			m.steps = append(m.steps, r.Min.Y-prev.Min.Y)
+		}
+		first := true
+		popWalk(row, func(w gtk.Widgetter) bool {
+			c := gtk.BaseWidget(w)
+			if !c.Mapped() {
+				return false
+			}
+			switch v := w.(type) {
+			case *gtk.DrawingArea, *gtk.Image:
+				m.icons = append(m.icons, c.Width())
+			case *gtk.Label:
+				m.fonts = append(m.fonts, v.PangoContext().FontDescription().Size())
+			default:
+				return false
+			}
+			if first {
+				first = false
+				cr, _ := popBoundsIn(w, p)
+				m.insets = append(m.insets, cr.Min.X-r.Min.X)
+			}
+			return false
+		})
+	}
+	return m
+}
+
+// allEqual reports whether every value of list is want.
+func allEqual(list []int, want int) bool {
+	for _, v := range list {
+		if v != want {
+			return false
+		}
+	}
+	return true
+}
+
+// The menus disagreed: rows 37 px apart in the sidebar and chat row
+// menus, 40 px in the chat header menu (18 px icons), 42 px in the
+// message, attach and folder menus (20 px icons), stock rows in the calls
+// and status menus and in the context menu of a text field. They share
+// one row now: 42 px high, 20 px icon, the text 15 px from the row's
+// edge, 14 px font.
+func TestMenusShareRowMetrics(t *testing.T) {
+	const rowHeight, iconSide, inset = menuRowHeight, 20, 15
+	bad := &popProblems{}
+	defer bad.report(t)
+	var font int // the label font size of the first menu: all share it
+	check := func(name string) func(u *ui, p *gtk.Popover) {
+		return func(u *ui, p *gtk.Popover) {
+			m := readMenuMetrics(p)
+			if len(m.heights) < 2 {
+				bad.addf("%s: %d rows", name, len(m.heights))
+				return
+			}
+			if font == 0 {
+				font = m.fonts[0]
+			}
+			if !allEqual(m.heights, rowHeight) || !allEqual(m.steps, rowHeight) {
+				bad.addf("%s: rows %v high, %v apart, want %d", name, m.heights, m.steps, rowHeight)
+			}
+			if !allEqual(m.icons, iconSide) {
+				bad.addf("%s: icons %v, want %d", name, m.icons, iconSide)
+			}
+			if !allEqual(m.insets, inset) {
+				bad.addf("%s: content starts %v px into the row, want %d", name, m.insets, inset)
+			}
+			if !allEqual(m.fonts, font) {
+				bad.addf("%s: label font sizes %v (Pango units), want %d as in the first menu", name, m.fonts, font)
+			}
+		}
+	}
+	var status *gtk.MenuButton
+	runUISteps(t, newM5(t), Options{Theme: "dark"}, steps(
+		stepLoaded,
+		stepOpenSlow(fake.M5GroupID),
+		popProbe(t, "rows-message", func(u *ui) *gtk.Popover {
+			for _, w := range u.chatView.bound {
+				if w.msg != nil && w.menu != nil && w.root.Mapped() && rowOnScreen(u.chatView, w) {
+					w.menu.open(nil)
+					return w.menu.popover
+				}
+			}
+			return nil
+		}, check("message menu")),
+		popProbe(t, "rows-sidebar", func(u *ui) *gtk.Popover {
+			u.sidebar.headerMenu.Popup()
+			return u.sidebar.headerMenu.Popover()
+		}, check("sidebar menu")),
+		popProbe(t, "rows-chat-row", func(u *ui) *gtk.Popover {
+			u.sidebar.OpenMenu(fake.M5GroupID)
+			return &u.sidebar.menu.popover.Popover
+		}, check("chat row menu")),
+		popProbe(t, "rows-chat-header", func(u *ui) *gtk.Popover {
+			c, _ := u.c.Host().OpenChat()
+			toggleChatHeaderMenu(u.c.Host(), c)
+			return u.chatView.headerMenu
+		}, check("chat header menu")),
+		popProbe(t, "rows-attach", func(u *ui) *gtk.Popover {
+			u.chatView.input.attach.Popup()
+			return u.chatView.input.attach.Popover()
+		}, check("attach menu")),
+		popProbe(t, "rows-folders", func(u *ui) *gtk.Popover {
+			u.sidebar.filters.more.Popup()
+			return u.sidebar.filters.more.Popover()
+		}, check("folder menu")),
+		uiStep{"text for the context menu", func(u *ui) bool {
+			u.sidebar.search.GrabFocus()
+			return sameObject(u.window.Focus(), u.sidebar.search)
+		}},
+		popProbe(t, "rows-text-field", func(u *ui) *gtk.Popover {
+			u.sidebar.search.ActivateAction("menu.popup", nil)
+			return popFind(u.sidebar.search, func(p *gtk.Popover) bool { return p.HasCSSClass("menu") })
+		}, check("text field menu")),
+		// The status viewer's menus, built on a button of the sidebar.
+		uiStep{"a status menu", func(u *ui) bool {
+			status = statusMenu(iconMenu, "Status options", "header-button")
+			statusPopup(status, statusOption{"user-trash-symbolic", "Delete status", func() {}},
+				statusOption{"mail-forward-symbolic", "Forward", func() {}})
+			u.sidebar.header.Append(status)
+			return true
+		}},
+		uiStep{"status menu button shown", func(u *ui) bool { return status.Mapped() && status.Width() > 0 }},
+		popProbe(t, "rows-status", func(u *ui) *gtk.Popover {
+			status.Popup()
+			return status.Popover()
+		}, check("status menu")),
+		stepTab(callsTabID),
+		uiStep{"calls tab", func(u *ui) bool { c := visibleCalls(u.c.Host()); return c != nil && c.menu.Mapped() }},
+		popProbe(t, "rows-calls", func(u *ui) *gtk.Popover {
+			c := visibleCalls(u.c.Host())
+			c.menu.SetSensitive(true)
+			c.menu.Popup()
+			return c.menu.Popover()
+		}, check("calls menu")),
+		stepTab(communitiesTabID),
+		patient(stepCommState(tabStateList), 3),
+		uiStep{"community home", func(u *ui) bool {
+			tab := commTab(u)
+			if len(tab.order) == 0 {
+				return failNow("no community")
+			}
+			tab.order[0].row.Activate()
+			return tab.home != nil
+		}},
+		popProbe(t, "rows-community", func(u *ui) *gtk.Popover {
+			p := popFind(commTab(u).home.root, func(p *gtk.Popover) bool { return p.HasCSSClass("chat-menu") })
+			if p == nil {
+				return nil
+			}
+			if mb, ok := p.Parent().(*gtk.MenuButton); ok {
+				mb.Popup()
+			}
+			return p
+		}, check("community menu")),
+	)...)
+}

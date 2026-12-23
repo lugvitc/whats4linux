@@ -41,7 +41,7 @@ func (s *Sidebar) loadFolders() {
 }
 
 func newFolderStrip(s *Sidebar) *folderStrip {
-	f := &folderStrip{s: s, root: gtk.NewBox(gtk.OrientationHorizontal, 0), row: gtk.NewBox(gtk.OrientationHorizontal, 8), options: gtk.NewBox(gtk.OrientationVertical, 2)}
+	f := &folderStrip{s: s, root: gtk.NewBox(gtk.OrientationHorizontal, 0), row: gtk.NewBox(gtk.OrientationHorizontal, 8), options: gtk.NewBox(gtk.OrientationVertical, 0)}
 	f.root.AddCSSClass("folder-strip")
 	f.root.ConnectMap(f.queueFit)
 	// A long list must never increase the minimum window width.

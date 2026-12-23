@@ -225,7 +225,7 @@ func (t *callsTab) header() {
 	pop := gtk.NewPopover()
 	pop.SetHasArrow(false)
 	pop.AddCSSClass("chat-menu")
-	items := gtk.NewBox(gtk.OrientationVertical, 2)
+	items := gtk.NewBox(gtk.OrientationVertical, 0)
 	for _, a := range []struct {
 		label string
 		run   func()
@@ -233,8 +233,12 @@ func (t *callsTab) header() {
 		{i18n.T("Select calls"), func() { t.setMode(callsSelect) }},
 		{i18n.T("Clear call log"), func() { t.confirmDelete(true) }},
 	} {
-		b := gtk.NewButtonWithLabel(a.label)
+		l := gtk.NewLabel(a.label)
+		l.SetXAlign(0)
+		b := gtk.NewButton()
+		b.SetChild(l)
 		b.AddCSSClass("flat")
+		b.AddCSSClass("msg-action")
 		b.ConnectClicked(func() { t.menu.Popdown(); a.run() })
 		items.Append(b)
 	}

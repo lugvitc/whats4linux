@@ -157,7 +157,7 @@ func toggleChatHeaderMenu(h *Host, chat model.Chat) {
 		btn.AddCSSClass("flat")
 		btn.AddCSSClass("msg-action")
 		row := gtk.NewBox(gtk.OrientationHorizontal, 12)
-		row.Append(newIcon(item.icon, 18, "msg-action-icon"))
+		row.Append(newIcon(item.icon, 20, "msg-action-icon"))
 		label := gtk.NewLabel(item.label)
 		label.SetXAlign(0)
 		label.SetHExpand(true)

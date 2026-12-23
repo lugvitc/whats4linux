@@ -37,7 +37,8 @@ popover.chat-menu modelbutton,
 popover.chat-menu button.msg-action,
 popover.message-menu button.msg-action {
   padding: 10px 14px;
-  min-height: 0;
+  min-height: 20px;
+  border: 1px solid transparent;
   border-radius: 10px;
   font-size: 14px;
   font-weight: normal;

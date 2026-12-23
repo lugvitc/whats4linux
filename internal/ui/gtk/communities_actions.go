@@ -57,7 +57,7 @@ func (p *communityHome) moreMenu() *gtk.MenuButton {
 		btn.AddCSSClass("flat")
 		btn.AddCSSClass("msg-action")
 		line := gtk.NewBox(gtk.OrientationHorizontal, 12)
-		line.Append(newIcon(item.icon, 22, "info-icon"))
+		line.Append(newIcon(item.icon, 20, "info-icon"))
 		line.Append(gtk.NewLabel(item.title))
 		btn.SetChild(line)
 		btn.ConnectClicked(func() {
