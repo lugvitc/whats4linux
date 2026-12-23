@@ -3,6 +3,7 @@ package gtkui
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -89,7 +90,10 @@ func (t *statusTab) myRow(has bool) gtk.Widgetter {
 	box := gtk.NewBox(gtk.OrientationHorizontal, 16)
 	box.AddCSSClass("status-row")
 	avatar := gtk.NewOverlay()
-	avatar.SetSizeRequest(48, 48)
+	followUIScale(avatar, func(percent int) {
+		side := statusRingSide(percent)
+		avatar.SetSizeRequest(side, side)
+	})
 	if has {
 		av := NewAvatar(t.h.Context(), t.h.SelfJID(), t.myName(), 40)
 		avatar.SetChild(av.Root)
@@ -300,11 +304,14 @@ func (t *statusTab) preview(layer *gtk.Overlay, g model.StatusGroup) {
 	m := g.Updates[len(g.Updates)-1]
 	if m.Kind == model.KindText && m.StatusStyle != nil && m.StatusStyle.Background != 0 {
 		thumb := gtk.NewDrawingArea()
-		thumb.SetSizeRequest(40, 40)
+		followUIScale(thumb, func(percent int) {
+			side := statusThumbSide(percent)
+			thumb.SetSizeRequest(side, side)
+		})
 		thumb.SetHAlign(gtk.AlignCenter)
 		thumb.SetVAlign(gtk.AlignCenter)
 		thumb.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
-			cr.Arc(float64(w)/2, float64(h)/2, 20, 0, 6.284)
+			cr.Arc(float64(w)/2, float64(h)/2, math.Min(float64(w), float64(h))/2, 0, 6.284)
 			cr.Clip()
 			paintStatusBackground(cr, m)
 		})
@@ -324,7 +331,10 @@ func (t *statusTab) preview(layer *gtk.Overlay, g model.StatusGroup) {
 	pic := gtk.NewPicture()
 	pic.SetContentFit(gtk.ContentFitCover)
 	clip := gtk.NewOverlay()
-	clip.SetSizeRequest(40, 40)
+	followUIScale(clip, func(percent int) {
+		side := statusThumbSide(percent)
+		clip.SetSizeRequest(side, side)
+	})
 	clip.SetHAlign(gtk.AlignCenter)
 	clip.SetVAlign(gtk.AlignCenter)
 	clip.SetOverflow(gtk.OverflowHidden)
@@ -333,7 +343,8 @@ func (t *statusTab) preview(layer *gtk.Overlay, g model.StatusGroup) {
 	clip.AddOverlay(pic)
 	pic.SetVisible(false)
 	layer.AddOverlay(clip)
-	req := imageRequest{ChatID: model.StatusBroadcastJID, Path: path, W: 40, H: 40, Fit: fitContain, Scale: max(t.root.ScaleFactor(), 1)}
+	side := statusThumbSide(uiScalePercent)
+	req := imageRequest{ChatID: model.StatusBroadcastJID, Path: path, W: side, H: side, Fit: fitContain, Scale: max(t.root.ScaleFactor(), 1)}
 	stop := mediaLoaderFor(t.h).Load(req, func(tex cachedTexture, err error) {
 		if err == nil && tex.Tex != nil {
 			pic.SetPaintable(texPaintable(tex.Tex))

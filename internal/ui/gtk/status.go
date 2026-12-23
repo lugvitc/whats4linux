@@ -421,12 +421,17 @@ func (t *statusTab) newRow(g model.StatusGroup, seen bool) (*gtk.ListBoxRow, *gt
 	ring := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	ring.AddCSSClass("status-ring")
 	setClass(&ring.Widget, "seen", seen)
-	ring.SetSizeRequest(statusRingSize, statusRingSize)
 	ring.SetHAlign(gtk.AlignCenter)
 	ring.SetVAlign(gtk.AlignCenter)
 	canvas := gtk.NewDrawingArea()
-	canvas.SetContentWidth(statusRingSize)
-	canvas.SetContentHeight(statusRingSize)
+	// The ring follows the UI scale with the avatar inside it: at a fixed
+	// 48 px the 60 px avatar of 150% covered it.
+	followUIScale(ring, func(percent int) {
+		side := statusRingSide(percent)
+		ring.SetSizeRequest(side, side)
+		canvas.SetContentWidth(side)
+		canvas.SetContentHeight(side)
+	})
 	canvas.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
 		statusRingDraw(cr, w, h, g, statusViewedOf(t.h).ids, ring.Color())
 	})
@@ -462,13 +467,28 @@ func (t *statusTab) newRow(g model.StatusGroup, seen bool) (*gtk.ListBoxRow, *gt
 	return row, ring, canvas
 }
 
+// statusRingSide is the side of the list avatar's ring box at a UI scale of
+// percent; statusThumbSide the side of the avatar and of the status preview
+// over it.
+func statusRingSide(percent int) int  { return scaleSize(statusRingSize, percent) }
+func statusThumbSide(percent int) int { return scaleSize(statusAvatarSize, percent) }
+
+// statusRingStroke is the ring's line width and radius in a w×h box: 2 px
+// with its outer edge half a pixel inside a statusRingSize box (React
+// border-2), in proportion in a scaled one. Pure.
+func statusRingStroke(w, h int) (line, radius float64) {
+	side := math.Min(float64(w), float64(h))
+	line = 2 * side / statusRingSize
+	return line, side/2 - 0.75*line
+}
+
 func statusRingDraw(cr *cairo.Context, w, h int, g model.StatusGroup, viewed map[string]bool, color *gdk.RGBA) {
 	n := len(g.Updates)
 	if n < 1 {
 		return
 	}
-	cr.SetLineWidth(2)
-	radius := math.Min(float64(w), float64(h))/2 - 1.5
+	line, radius := statusRingStroke(w, h)
+	cr.SetLineWidth(line)
 	step := 2 * math.Pi / float64(n)
 	gap := 0.0
 	if n > 1 {
