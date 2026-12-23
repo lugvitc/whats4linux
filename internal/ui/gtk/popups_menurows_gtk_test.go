@@ -423,3 +423,128 @@ func TestMenusShareRowMetricsScaled(t *testing.T) {
 		})
 	}
 }
+
+// menuFocusRow is the row of the menu p that has the keyboard focus.
+func menuFocusRow(p *gtk.Popover) *gtk.Widget {
+	for _, r := range menuRows(p) {
+		if bw := gtk.BaseWidget(r); bw.StateFlags()&gtk.StateFlagFocused != 0 {
+			return bw
+		}
+	}
+	return nil
+}
+
+// A popover menu that has no active row yet (its first open; every open
+// of a menu rebuilt each time, as the chat row menu and the context menu
+// of a text field are) moves the focus twice when it opens, and the row
+// kept GTK's "focus shown" state although the window had dropped it:
+// after Tab, Escape or typing, such a menu opened with the pointer still
+// showed its first row highlighted.
+func TestPointerOpenedMenuShowsNoFocusedRow(t *testing.T) {
+	for _, look := range popLooks {
+		t.Run(look.theme, func(t *testing.T) { testPointerOpenedMenus(t, look) })
+	}
+}
+
+func testPointerOpenedMenus(t *testing.T, look popLook) {
+	t.Cleanup(func() { pointerInput = false })
+	dir := t.TempDir()
+	bad := &popProblems{}
+	defer bad.report(t)
+	hover := popHex("#f3f5f5")
+	if look.theme == "dark" {
+		hover = popHex("#343535")
+	}
+	var menu *gtk.Popover
+	var since time.Time
+	// opened opens a menu after a key press (the window shows the
+	// keyboard focus) followed by a press of the pointer (byPointer) or
+	// of another key, and checks its focused row once it has painted.
+	opened := func(name string, byPointer bool, pop func(u *ui) *gtk.Popover) []uiStep {
+		return []uiStep{
+			{name + ": open", func(u *ui) bool {
+				u.window.SetFocusVisible(true)
+				pointerInput = byPointer
+				if menu = pop(u); menu == nil {
+					return failNow("%s: no menu", name)
+				}
+				since = time.Now()
+				return true
+			}},
+			{name + ": focus in the menu", func(u *ui) bool {
+				f := u.window.Focus()
+				return menu.Mapped() && f != nil && gtk.BaseWidget(f).IsAncestor(menu) && time.Since(since) > 400*time.Millisecond
+			}},
+			{name + ": painted", func(u *ui) bool {
+				img, err := popRender(menu, dir)
+				if err != nil {
+					return false
+				}
+				// Presses inside an open popover never pass through the
+				// window: the popover itself must note them.
+				if !pressWatched(&menu.Widget) {
+					bad.addf("%s: the open menu does not note key and pointer presses", name)
+				}
+				row := menuFocusRow(menu)
+				if row == nil {
+					bad.addf("%s: no row has the focus", name)
+					return true
+				}
+				shown := row.StateFlags()&gtk.StateFlagFocusVisible != 0
+				if shown != !byPointer || u.window.FocusVisible() != !byPointer {
+					bad.addf("%s: focused row shows the focus: %v, window: %v; want %v for both", name, shown, u.window.FocusVisible(), !byPointer)
+				}
+				if row.StateFlags()&gtk.StateFlagPrelight != 0 {
+					t.Logf("%s: the pointer is on the row, its paint is not checked", name)
+					return true
+				}
+				want := look.sheet
+				if !byPointer {
+					want = hover
+				}
+				r, _ := popBoundsIn(row, menu)
+				if c := popMainColor(img, r.Inset(3)); !popNear(c, want, 3) {
+					bad.addf("%s: focused row painted %v, want %v", name, c, want)
+				}
+				return true
+			}},
+			{name + ": picture", func(u *ui) bool { return popSave(t, &u.window.Window, menu, look.theme+"-first-open") }},
+			{name + ": close", func(u *ui) bool { menu.Popdown(); return true }},
+			{name + ": closed", func(u *ui) bool { return !menu.IsVisible() }},
+		}
+	}
+	sidebarMenu := func(u *ui) *gtk.Popover {
+		u.sidebar.headerMenu.Popup()
+		return u.sidebar.headerMenu.Popover()
+	}
+	chatRowMenu := func(u *ui) *gtk.Popover {
+		if !u.sidebar.OpenMenu(fake.M5GroupID) {
+			return nil
+		}
+		return &u.sidebar.menu.popover.Popover
+	}
+	textMenu := func(u *ui) *gtk.Popover {
+		u.sidebar.search.ActivateAction("menu.popup", nil)
+		return popFind(u.sidebar.search, func(p *gtk.Popover) bool { return p.HasCSSClass("menu") })
+	}
+	runUISteps(t, newM5(t), Options{Theme: look.theme}, steps(
+		stepLoaded,
+		opened("sidebar menu, first open, by pointer", true, sidebarMenu),
+		opened("chat row menu, by pointer", true, chatRowMenu),
+		opened("chat row menu again, by pointer", true, chatRowMenu),
+		// From the keyboard (Shift+F10, the Menu key) the same menus keep
+		// their highlight.
+		opened("chat row menu, by key", false, chatRowMenu),
+		uiStep{"a text field with text", func(u *ui) bool {
+			u.sidebar.search.SetText("lunch")
+			u.sidebar.search.GrabFocus()
+			return sameObject(u.window.Focus(), u.sidebar.search)
+		}},
+		opened("text field menu, by pointer", true, textMenu),
+		uiStep{"the text field again", func(u *ui) bool {
+			u.sidebar.search.GrabFocus()
+			return sameObject(u.window.Focus(), u.sidebar.search)
+		}},
+		opened("text field menu, by key", false, textMenu),
+	)...)
+}
