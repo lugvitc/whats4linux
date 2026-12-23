@@ -37,7 +37,7 @@ func newChatListSplit(t *testing.T, initialWidth int) *chatListSplit {
 	s.paned.SetShrinkStartChild(false)
 	s.paned.SetEndChild(content)
 	s.paned.SetShrinkEndChild(false)
-	s.relayout = sizeChatList(s.paned, initialWidth, nil)
+	s.relayout = sizeChatList(s.paned, initialWidth)
 	s.paned.NotifyProperty("position", func() { s.moves++ })
 	return s
 }
