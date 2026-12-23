@@ -140,7 +140,6 @@ func (t *callsTab) Shown() {
 	s := t.h.sidebar
 	t.previousSearch = s.search.Text()
 	s.header.AddCSSClass("calls-header")
-	s.searchBar.AddCSSClass("calls-search")
 	s.headerMenu.SetVisible(false)
 	t.h.CloseSidePanel("")
 	t.h.ShowContent(ContentPage{ID: callsTabID, Body: t.welcome()})
@@ -169,7 +168,6 @@ func (t *callsTab) Hidden() {
 	s := t.h.sidebar
 	s.title.RemoveCSSClass("picking")
 	s.header.RemoveCSSClass("calls-header")
-	s.searchBar.RemoveCSSClass("calls-search")
 	s.headerMenu.SetVisible(true)
 	t.h.CloseContent(callsTabID)
 	// Shown starts at home: no picker sliding away as the tab reappears.
@@ -217,7 +215,7 @@ func (t *callsTab) header() {
 	t.menu = gtk.NewMenuButton()
 	t.menu.AddCSSClass("header-button")
 	t.menu.SetAlwaysShowArrow(false)
-	t.menu.SetChild(newIcon(iconMenu, 22, ""))
+	t.menu.SetChild(newIcon(iconMenu, headerIconSize, ""))
 	t.menu.SetTooltipText(i18n.T("Menu"))
 	t.menu.SetVAlign(gtk.AlignCenter)
 	pop := gtk.NewPopover()

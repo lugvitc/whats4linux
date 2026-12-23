@@ -1,7 +1,4 @@
 /* Calls uses the same sidebar width and search field as Chats. */
-.sidebar-header.calls-header { padding-left: 16px; }
-.calls-header .sidebar-title { font-size: 22px; font-weight: 400; }
-.search-bar.calls-search { padding: 4px 20px 10px 16px; }
 .calls-home, .calls-pane { color: #111b21; }
 .dark .calls-home, .dark .calls-pane { color: #fafafa; }
 .calls-pane { background-color: #f7f8fa; }
@@ -65,4 +62,4 @@ listview.calls-list.chat-list > row { margin: 0; }
 .calls-link { padding: 12px 16px; }
 .calls-link-label { font-size: 16px; }
 .dark .calls-link-label { color: #ababab; }
-.calls-header .sidebar-title.picking { font-size: 16px; }
+.calls-header .sidebar-title.picking { font-size: 16px; font-weight: 400; }

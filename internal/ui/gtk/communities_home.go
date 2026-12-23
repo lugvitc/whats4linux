@@ -106,6 +106,7 @@ func (p *communityHome) build() {
 
 	p.back = gtk.NewButton()
 	p.back.AddCSSClass("community-back")
+	p.back.SetVAlign(gtk.AlignCenter)
 	p.back.SetTooltipText(i18n.T("Back"))
 	p.back.SetChild(newIcon(iconGoBack, backIconSize, ""))
 	p.back.ConnectClicked(p.goBack)

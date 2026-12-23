@@ -218,7 +218,7 @@ func (t *communitiesTab) build() {
 	t.root = gtk.NewBox(gtk.OrientationVertical, 0)
 	t.root.AddCSSClass("communities-tab")
 	t.overview = gtk.NewBox(gtk.OrientationVertical, 0)
-	header := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	header := gtk.NewBox(gtk.OrientationHorizontal, 8) // as the Chats header
 	header.AddCSSClass("community-overview-header")
 	title := newRowLabel("community-title")
 	title.SetText(i18n.T("Communities"))
@@ -235,10 +235,11 @@ func (t *communitiesTab) build() {
 		header.Append(link)
 	}
 	add := gtk.NewButton()
-	add.AddCSSClass("header-button")
+	add.AddCSSClass("calls-green") // the "new" disc of every tab header
 	add.SetVAlign(gtk.AlignCenter)
 	add.SetTooltipText(i18n.T("New community"))
-	add.SetChild(newIcon(iconNewCommunity, 24, ""))
+	add.SetCursorFromName("pointer")
+	add.SetChild(newIcon(iconNewPlus, headerIconSize, ""))
 	add.ConnectClicked(func() { t.createForm("") })
 	header.Append(add)
 	t.overview.Append(header)

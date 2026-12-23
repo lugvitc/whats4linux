@@ -14,7 +14,6 @@ import (
 )
 
 var (
-	statusPlus   = iconDef{24, "M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20ZM12 4a8 8 0 1 0 0 16 8 8 0 1 0 0-16ZM11 7h2v4h4v2h-4v4h-2v-4H7v-2h4Z"}
 	statusCamera = iconDef{24, "M8 3h8l2 3h3q2 0 2 2v11q0 2-2 2H3q-2 0-2-2V8q0-2 2-2h3ZM9 5 7 8H3v11h18V8h-4l-2-3ZM12 9a4.5 4.5 0 1 0 0 9 4.5 4.5 0 1 0 0-9ZM12 11a2.5 2.5 0 1 1 0 5 2.5 2.5 0 1 1 0-5Z"}
 )
 
@@ -50,11 +49,12 @@ func (t *statusTab) buildHome(list *gtk.Box) {
 	t.root.SetChild(t.stack)
 	t.controls = gtk.NewBox(gtk.OrientationHorizontal, 8)
 	t.controls.SetVisible(false)
-	t.menu = statusMenu(iconMenu, i18n.T("Menu"), "header-button")
+	t.menu = headerMenuButton(iconMenu, i18n.T("Menu"), "header-button")
 	statusPopup(t.menu, statusOption{"changes-prevent-symbolic", i18n.T("Status privacy"), t.showPrivacy})
 	t.controls.Append(t.menu)
 	addActions := []statusOption{{"image-x-generic-symbolic", i18n.T("Photos & videos"), t.chooseMedia}, {"document-edit-symbolic", i18n.T("Text"), func() { t.compose(nil) }}}
-	t.add = statusMenu(statusPlus, i18n.T("Add status"), "header-button")
+	t.add = headerMenuButton(iconNewPlus, i18n.T("Add status"), "new-chat")
+	t.add.SetCursorFromName("pointer")
 	statusPopup(t.add, addActions...)
 	t.controls.Append(t.add)
 	t.back = callsButton(storyLeft, i18n.T("Back"), "header-button", t.showList)
@@ -129,7 +129,6 @@ func (t *statusTab) showHome() {
 	t.showList()
 	if s := t.h.sidebar; s != nil && s.header != nil {
 		s.headerMenu.SetVisible(false)
-		s.header.AddCSSClass("calls-header")
 		t.h.CloseSidePanel("")
 		t.h.ShowContent(ContentPage{ID: statusTabID, Body: t.welcome()})
 	}
@@ -180,7 +179,6 @@ func (t *statusTab) hideHome() {
 	// Shown starts on the list: no privacy page sliding away then.
 	jumpDrawerPage(t.stack, statusListPage)
 	if s := t.h.sidebar; s != nil && s.header != nil {
-		s.header.RemoveCSSClass("calls-header")
 		s.headerMenu.SetVisible(true)
 		t.h.CloseContent(statusTabID)
 	}

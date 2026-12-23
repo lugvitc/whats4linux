@@ -443,7 +443,7 @@ button.sidebar-tab.active { color: #131919; background-color: #e5e7e7; }
   color: #ffffff;
 }
 .dark .rail-badge { border-color: #202121; color: @badge_text; }
-menubutton.new-chat > button { background-color: @accent; color: #ffffff; }
+menubutton.new-chat > button { background-color: @accent; color: @on_accent; }
 .dark menubutton.new-chat > button { color: #071c13; }
 menubutton.new-chat > button:hover { background-color: #35d578; }
 menubutton.new-chat > button:checked { background-color: #1ca858; }

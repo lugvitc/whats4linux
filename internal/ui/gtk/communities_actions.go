@@ -99,6 +99,7 @@ func (t *communitiesTab) subpage(title string, body gtk.Widgetter) {
 	}
 	back := gtk.NewButton()
 	back.AddCSSClass("community-back")
+	back.SetVAlign(gtk.AlignCenter)
 	back.SetChild(newIcon(iconGoBack, backIconSize, ""))
 	back.SetTooltipText(i18n.T("Back"))
 	back.ConnectClicked(t.closeExtra)

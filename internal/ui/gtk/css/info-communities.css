@@ -108,17 +108,17 @@ button.tab-action:hover {
 /* ---------- community home (bg-light-secondary / dark-bg) ---------- */
 
 .community-overview-header {
-  min-height: 60px;
+  min-height: 64px;
   padding: 0 20px;
 }
 
 .community-title {
   font-size: 22px;
-  font-weight: 400;
+  font-weight: 700;
 }
 
 .community-topbar {
-  min-height: 60px;
+  min-height: 64px;
   padding: 0 10px;
 }
 
