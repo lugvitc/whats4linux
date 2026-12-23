@@ -77,7 +77,14 @@ type focusWalk struct {
 	max  int  // presses at most (0 = 150)
 
 	stops []*gtk.Widget // where each press landed, in order (nil = on nothing)
+	descs []string      // stopName of each stop when the focus was on it
 	loop  int           // index of the stop the walk came back to (-1 = none in max presses)
+
+	// check (optional) judges a stop while the focus is on it: later the
+	// widget may be gone (a list rebinds its rows). bad lists the indexes
+	// of the stops it rejected.
+	check func(u *ui, w *gtk.Widget) bool
+	bad   []int
 
 	pending bool
 	from    uintptr
@@ -112,7 +119,11 @@ func (w *focusWalk) advance(t *testing.T, u *ui) bool {
 				}
 			}
 		}
+		if w.check != nil && !w.check(u, stop) {
+			w.bad = append(w.bad, len(w.stops))
+		}
 		w.stops = append(w.stops, stop)
+		w.descs = append(w.descs, stopName(stop))
 		if len(w.stops) >= limit {
 			return true
 		}
@@ -127,8 +138,8 @@ func (w *focusWalk) advance(t *testing.T, u *ui) bool {
 // names lists the walk's stops for a failure message.
 func (w *focusWalk) names() string {
 	var b strings.Builder
-	for i, s := range w.stops {
-		fmt.Fprintf(&b, "\n  %02d %s", i+1, stopName(s))
+	for i, d := range w.descs {
+		fmt.Fprintf(&b, "\n  %02d %s", i+1, d)
 	}
 	return b.String()
 }
@@ -153,6 +164,9 @@ func stopName(w *gtk.Widget) string {
 	}
 	if text != "" {
 		name += fmt.Sprintf(" %q", text)
+	}
+	if !w.Mapped() {
+		name += " (not mapped)"
 	}
 	if p := w.Parent(); p != nil {
 		pw := gtk.BaseWidget(p)
