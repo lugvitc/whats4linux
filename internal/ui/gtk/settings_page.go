@@ -37,6 +37,12 @@ const (
 	settingsSelfTimeout = 5 * time.Second
 	settingsColumnWidth = 416 // keep the navigation near one third of a laptop window
 	settingsColumnMin   = 320 // narrow windows shrink the column to this
+	// settingsContentMax is the widest a screen gets (title and card with
+	// the padding around them): what it has in the default 1280 px window,
+	// 1280 less the navigation and its separator. A wider window leaves
+	// the rest of the pane empty: stretched across 1500 px, a switch sat
+	// 1,370 px from its label.
+	settingsContentMax = 864
 	// settingsSearchNatChars is the search box's natural width in
 	// characters: wide enough at any font size that the column's natural
 	// width reaches settingsColumnWidth.
@@ -437,7 +443,7 @@ func (p *settingsPage) buildContent() gtk.Widgetter {
 	inner.Append(p.body)
 	p.scroll = gtk.NewScrolledWindow()
 	p.scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
-	p.scroll.SetChild(inner)
+	p.scroll.SetChild(newWidthClamp(inner, settingsContentMax))
 	p.content.AddNamed(p.scroll, "screen")
 	p.content.SetVisibleChildName("empty")
 	return p.content

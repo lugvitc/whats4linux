@@ -98,6 +98,16 @@ func TestSettingsFitWindow(t *testing.T) {
 						problems = append(problems, fmt.Sprintf("%s: scrolls sideways: needs %.0f px, has %.0f:\n    %s",
 							state, a.Upper(), a.PageSize(), strings.Join(minChain(p.root, gtk.OrientationHorizontal), "\n    ")))
 					}
+					if state == "no screen" {
+						return
+					}
+					// Every screen takes the room it gets, up to the same limit.
+					screen := p.body.Parent()
+					want := min(p.scroll.Width(), scaleSize(settingsContentMax, scale))
+					if b, ok := boxIn(screen, p.scroll); !ok || int(b.w) != want || b.x != 0 {
+						problems = append(problems, fmt.Sprintf("%s: the screen is at x %.0f, %.0f px wide in a %d px pane, want %d px from the start",
+							state, b.x, b.w, p.scroll.Width(), want))
+					}
 				})
 				t.Logf("window %s", win)
 				for _, p := range problems {
@@ -105,6 +115,42 @@ func TestSettingsFitWindow(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestSettingsContentMaxWidth: a Settings screen is as wide as in the
+// default 1280 px window and no wider, so the rows of a maximized window
+// are not stretched across it; the limit follows the UI scale.
+func TestSettingsContentMaxWidth(t *testing.T) {
+	for _, c := range []struct {
+		size        string
+		scale       int
+		cardX, card int
+	}{
+		// The default window: unchanged, the card fills the pane (24 px around).
+		{"1280x800", 100, settingsColumnWidth + 1 + 24, 1280 - settingsColumnWidth - 1 - 48},
+		{"1920x1080", 100, settingsColumnWidth + 1 + 24, settingsContentMax - 48},
+		{"1920x1080", 150, settingsColumnWidth + 1 + 36, settingsContentMax*3/2 - 72},
+	} {
+		t.Run(fmt.Sprintf("%s at %d%%", c.size, c.scale), func(t *testing.T) {
+			var problems []string
+			settingsLayoutRun(t, c.size, c.scale, func(u *ui, p *settingsPage, state string) {
+				if state == "no screen" {
+					return
+				}
+				b, ok := boxIn(p.body, u.window)
+				if !ok || int(b.x) != c.cardX || int(b.w) != c.card {
+					problems = append(problems, fmt.Sprintf("%s: card at x %.0f, %.0f px wide, want x %d, %d px", state, b.x, b.w, c.cardX, c.card))
+				}
+				// The scrollbar stays at the window's edge.
+				if sb, ok := boxIn(p.scroll, u.window); !ok || int(sb.right()) != u.window.Width() {
+					problems = append(problems, fmt.Sprintf("%s: the pane ends at x %.0f in a %d px window", state, sb.right(), u.window.Width()))
+				}
+			})
+			for _, p := range problems {
+				t.Error(p)
+			}
+		})
 	}
 }
 
@@ -123,6 +169,51 @@ func layoutAt(t *testing.T, w gtk.Widgetter, width, height int, kids ...gtk.Widg
 		out[i] = b
 	}
 	return out
+}
+
+// TestWidthClamp: the clamp's child fills the room up to the limit and
+// stays at the start edge (the end edge in a right-to-left layout); the
+// limit follows the UI scale and never cuts the child's minimum.
+func TestWidthClamp(t *testing.T) {
+	testUI(t)
+	child := gtk.NewBox(gtk.OrientationVertical, 0)
+	child.SetSizeRequest(40, 30)
+	clamp := newWidthClamp(child, 300)
+	showInWindow(t, clamp)
+	place := func(width int) box { return layoutAt(t, clamp, width, 30, child)[0] }
+	for _, c := range []struct {
+		name         string
+		width        int
+		wantX, wantW float64
+	}{
+		{"narrower than the limit", 200, 0, 200},
+		{"at the limit", 300, 0, 300},
+		{"wider than the limit", 900, 0, 300},
+	} {
+		if b := place(c.width); b.x != c.wantX || b.w != c.wantW {
+			t.Errorf("%s: child at x %.0f, %.0f px wide in %d px, want x %.0f, %.0f px", c.name, b.x, b.w, c.width, c.wantX, c.wantW)
+		}
+	}
+	if _, nat, _, _ := clamp.Measure(gtk.OrientationHorizontal, -1); nat > 300 {
+		t.Errorf("natural width %d is over the limit", nat)
+	}
+	clamp.SetDirection(gtk.TextDirRTL)
+	if b := place(900); b.x != 600 || b.w != 300 {
+		t.Errorf("right to left: child at x %.0f, %.0f px wide, want the end edge", b.x, b.w)
+	}
+	clamp.SetDirection(gtk.TextDirLTR)
+	setTestUIScale(150)
+	if b := place(900); b.x != 0 || b.w != 450 {
+		t.Errorf("at 150%%: child %.0f px wide, want 450", b.w)
+	}
+	setTestUIScale(100)
+	child.SetSizeRequest(350, 30)
+	if b := place(900); b.w != 350 {
+		t.Errorf("a child that needs 350 px got %.0f", b.w)
+	}
+	if m, _, _, _ := clamp.Measure(gtk.OrientationHorizontal, -1); m != 350 {
+		t.Errorf("minimum width %d, want the child's 350", m)
+	}
 }
 
 // TestReflowColumns: columns sit side by side in equal shares while each

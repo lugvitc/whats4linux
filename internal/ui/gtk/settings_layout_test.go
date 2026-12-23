@@ -5,6 +5,30 @@ import (
 	"testing"
 )
 
+func TestClampWidth(t *testing.T) {
+	for _, c := range []struct {
+		name                         string
+		width, limit, childMin, want int
+	}{
+		{"room below the limit", 500, 864, 100, 500},
+		{"exactly the limit", 864, 864, 100, 864},
+		{"one over the limit", 865, 864, 100, 864},
+		{"a very wide window", 5000, 864, 100, 864},
+		{"no limit", 5000, 0, 100, 5000},
+		{"negative limit is no limit", 5000, -5, 100, 5000},
+		{"never under the child's minimum", 50, 864, 100, 100},
+		{"a minimum above the limit wins", 2000, 864, 900, 900},
+		{"nothing to show", 0, 864, 0, 0},
+		{"negative width", -1, 864, 0, 0},
+		{"largest width", math.MaxInt32, 864, 0, 864},
+		{"largest everything", math.MaxInt32, math.MaxInt32, math.MaxInt32, math.MaxInt32},
+	} {
+		if got := clampWidth(c.width, c.limit, c.childMin); got != c.want {
+			t.Errorf("%s: clampWidth(%d, %d, %d) = %d, want %d", c.name, c.width, c.limit, c.childMin, got, c.want)
+		}
+	}
+}
+
 func TestReflowRowWidth(t *testing.T) {
 	for _, c := range []struct {
 		name                 string
