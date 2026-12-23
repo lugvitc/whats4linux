@@ -5,6 +5,7 @@
 package gtkui
 
 import (
+	"fmt"
 	"image/color"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
+	"github.com/lugvitc/whats4linux/internal/model"
 )
 
 // menuRows are the rows of a menu popover, top to bottom: the model
@@ -40,6 +42,7 @@ func TestMenuOpensWithoutHighlightedRow(t *testing.T) {
 }
 
 func testMenuHighlight(t *testing.T, look popLook) {
+	t.Cleanup(func() { pointerInput = false })
 	dir := t.TempDir()
 	bad := &popProblems{}
 	defer bad.report(t)
@@ -337,4 +340,86 @@ func TestMenusShareRowMetrics(t *testing.T) {
 			return p
 		}, check("community menu")),
 	)...)
+}
+
+// At other UI scales the menus still share one row: the scale layer
+// scales the same padding and minimum height for all of them.
+func TestMenusShareRowMetricsScaled(t *testing.T) {
+	for _, percent := range []int{80, 150} {
+		t.Run(fmt.Sprintf("%d%%", percent), func(t *testing.T) {
+			bad := &popProblems{}
+			defer bad.report(t)
+			var height, icon int // of the first menu's rows: all share them
+			check := func(name string) func(u *ui, p *gtk.Popover) {
+				return func(u *ui, p *gtk.Popover) {
+					m := readMenuMetrics(p)
+					if len(m.heights) < 2 {
+						bad.addf("%s: %d rows", name, len(m.heights))
+						return
+					}
+					if height == 0 {
+						height, icon = m.heights[0], m.icons[0]
+						if (percent > 100) != (height > menuRowHeight) {
+							bad.addf("%s: rows %d px high at %d%% (%d at 100%%): the menu does not follow the UI scale", name, height, percent, menuRowHeight)
+						}
+					}
+					if !allEqual(m.heights, height) || !allEqual(m.steps, height) || !allEqual(m.icons, icon) {
+						bad.addf("%s at %d%%: rows %v high, %v apart, icons %v, want %d and %d as in the message menu",
+							name, percent, m.heights, m.steps, m.icons, height, icon)
+					}
+				}
+			}
+			var since time.Time
+			runUISteps(t, newM5(t), Options{Theme: "dark"}, steps(
+				stepLoaded,
+				stepOpenSlow(fake.M5GroupID),
+				uiStep{"scale", func(u *ui) bool {
+					settingsPrefsOf(u.c.Host()).Update(func(s model.Settings) model.Settings {
+						s.FontScale = percent
+						return s
+					}, nil)
+					since = time.Now()
+					return true
+				}},
+				uiStep{"restyled", func(u *ui) bool { return uiScalePercent == percent && time.Since(since) > 500*time.Millisecond }},
+				popProbe(t, fmt.Sprintf("scaled-%d-message", percent), func(u *ui) *gtk.Popover {
+					for _, w := range u.chatView.bound {
+						if w.msg != nil && w.menu != nil && w.root.Mapped() && rowOnScreen(u.chatView, w) {
+							w.menu.open(nil)
+							return w.menu.popover
+						}
+					}
+					return nil
+				}, check("message menu")),
+				popProbe(t, fmt.Sprintf("scaled-%d-sidebar", percent), func(u *ui) *gtk.Popover {
+					u.sidebar.headerMenu.Popup()
+					return u.sidebar.headerMenu.Popover()
+				}, func(u *ui, p *gtk.Popover) {
+					// No icons in this menu: only the rows.
+					m := readMenuMetrics(p)
+					if !allEqual(m.heights, height) || !allEqual(m.steps, height) {
+						bad.addf("sidebar menu at %d%%: rows %v high, %v apart, want %d", percent, m.heights, m.steps, height)
+					}
+				}),
+				popProbe(t, fmt.Sprintf("scaled-%d-chat-header", percent), func(u *ui) *gtk.Popover {
+					c, _ := u.c.Host().OpenChat()
+					toggleChatHeaderMenu(u.c.Host(), c)
+					return u.chatView.headerMenu
+				}, check("chat header menu")),
+				popProbe(t, fmt.Sprintf("scaled-%d-attach", percent), func(u *ui) *gtk.Popover {
+					u.chatView.input.attach.Popup()
+					return u.chatView.input.attach.Popover()
+				}, check("attach menu")),
+				popProbe(t, fmt.Sprintf("scaled-%d-folders", percent), func(u *ui) *gtk.Popover {
+					u.sidebar.filters.more.Popup()
+					return u.sidebar.filters.more.Popover()
+				}, func(u *ui, p *gtk.Popover) {
+					m := readMenuMetrics(p)
+					if !allEqual(m.heights, height) || !allEqual(m.steps, height) {
+						bad.addf("folder menu at %d%%: rows %v high, %v apart, want %d", percent, m.heights, m.steps, height)
+					}
+				}),
+			)...)
+		})
+	}
 }
