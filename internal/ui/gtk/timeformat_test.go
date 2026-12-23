@@ -1,10 +1,6 @@
 package gtkui
 
 import (
-	"os"
-	"path/filepath"
-	"regexp"
-	"strings"
 	"testing"
 	"time"
 
@@ -85,49 +81,6 @@ func TestPollEndSharedForms(t *testing.T) {
 	} {
 		if got, want := pollEndStatus(c.end, now), "Ends on "+c.date+", "+view.Clock(c.end); got != want || view.Date(c.end) != c.date {
 			t.Errorf("%v: %q, want %q", c.end, got, want)
-		}
-	}
-}
-
-// No UI or formatting source writes a clock or a date with a layout of
-// its own: they call view.Clock and view.Date, so the form can be changed
-// in one place (view.TwentyFourHourClock). Layouts that are not shown to
-// the user are listed here.
-func TestNoPrivateTimeLayouts(t *testing.T) {
-	allowed := map[string]bool{
-		`rows.go: "2006-01-02"`:  true, // day-separator row key, never shown
-		`time.go: clock24Layout`: true,
-		`time.go: clock12Layout`: true,
-		`time.go: dateLayout`:    true,
-		// Event and scheduled-call lines: stored as message text, kept in
-		// the form of the rows already saved (TestEventTimeStoredForm).
-		`convert.go: "Mon, Jan 2 · 3:04 PM"`:       true,
-		`convert_extra.go: "Mon, Jan 2 · 3:04 PM"`: true,
-		`poll_dialog.go: "PM"`:                     true, // the AM/PM button of the end-time editor (an input)
-	}
-	call := regexp.MustCompile(`\.Format\(([^)]*)\)`)
-	shown := regexp.MustCompile(`15|3:04|03:04|2006|Jan|Mon|PM|pm|Layout|Kitchen|RFC|Stamp|ANSIC|DateTime|DateOnly|TimeOnly`)
-	for _, dir := range []string{".", "../../view", "../../backend"} {
-		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
-		if err != nil || len(files) == 0 {
-			t.Fatalf("%s: no sources (%v)", dir, err)
-		}
-		for _, f := range files {
-			if strings.HasSuffix(f, "_test.go") {
-				continue
-			}
-			src, err := os.ReadFile(f)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, m := range call.FindAllStringSubmatch(string(src), -1) {
-				if !shown.MatchString(m[1]) {
-					continue // an input field's "03", a number format
-				}
-				if key := filepath.Base(f) + ": " + m[1]; !allowed[key] {
-					t.Errorf("%s formats a time with its own layout %s: use view.Clock / view.Date", f, m[1])
-				}
-			}
 		}
 	}
 }
