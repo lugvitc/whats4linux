@@ -1,6 +1,8 @@
 package gtkui
 
 import (
+	"image"
+
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -297,11 +299,7 @@ func (m *rowMenu) open(at *gdk.Rectangle) bool {
 		box.Append(b)
 	}
 	m.popover.SetChild(box)
-	if at == nil {
-		r := gdk.NewRectangle(m.bubble.Width()-1, 0, 1, 1)
-		at = &r
-	}
-	m.popover.SetPointingTo(at)
+	m.place(at)
 	if !m.popover.IsVisible() {
 		m.focus.capture(m.bubble)
 	}
@@ -309,6 +307,34 @@ func (m *rowMenu) open(at *gdk.Rectangle) bool {
 	m.shown = true
 	showPopover(m.popover)
 	return true
+}
+
+// place puts the menu beside the chevron (at nil) or at the pointer (at,
+// in bubble coordinates), inside the chat area (menu_place.go).
+func (m *rowMenu) place(at *gdk.Rectangle) {
+	size := popoverSize(m.popover)
+	bubble, ok := rectIn(m.bubble, m.bubble)
+	if !ok {
+		bubble = image.Rect(0, 0, m.bubble.Width(), m.bubble.Height())
+	}
+	// Without a chat pane (a row shown on its own) the menu has all
+	// the room it wants.
+	const far = 1 << 20
+	area := image.Rect(-far, -far, far, far)
+	if m.host != nil && m.host.chat != nil {
+		if r, ok := rectIn(m.host.chat.Root, m.bubble); ok {
+			area = r
+		}
+	}
+	if at != nil {
+		popoverAt(m.popover, menuAtPointer(image.Pt(at.X(), at.Y()), size, area))
+		return
+	}
+	chevron, ok := rectIn(m.chevron, m.bubble)
+	if !ok { // not laid out yet: where it will be
+		chevron = image.Rect(bubble.Max.X-24, bubble.Min.Y, bubble.Max.X, bubble.Min.Y+24)
+	}
+	popoverAt(m.popover, menuByChevron(bubble, chevron, size, area))
 }
 
 // ensurePopover creates the menu popover on first use.
@@ -319,7 +345,6 @@ func (m *rowMenu) ensurePopover() *gtk.Popover {
 		m.popover.AddCSSClass("message-menu")
 		repeatEntrance(m.popover)
 		m.popover.SetHasArrow(false)
-		m.popover.SetPosition(gtk.PosBottom)
 		m.popover.SetParent(m.bubble)
 		// Keep the trigger visible while the pointer is over the menu.
 		chevron := m.chevron

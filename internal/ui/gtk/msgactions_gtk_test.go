@@ -286,7 +286,10 @@ func TestBubbleRightClickAppMenuOnly(t *testing.T) {
 	if got := popoverLabels(w.menu.popover); !slices.Equal(got, []string{"Reply", "Copy", "Delete"}) {
 		t.Fatalf("menu entries %v", got)
 	}
-	if pt, ok := w.menu.popover.PointingTo(); !ok || pt.X() != 6 || pt.Y() != 4 {
+	// The menu starts at the click: it hangs from the bottom left corner
+	// of the rectangle it points to.
+	if pt, ok := w.menu.popover.PointingTo(); !ok || pt.X() != 6 || pt.Y()+pt.Height() != 4 ||
+		w.menu.popover.Position() != gtk.PosBottom || w.menu.popover.HAlign() != gtk.AlignStart {
 		t.Fatal("menu not at the click")
 	}
 	w.menu.close()
