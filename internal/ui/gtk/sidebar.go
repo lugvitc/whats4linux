@@ -206,6 +206,7 @@ func (s *Sidebar) newPage(name string, list *chatList) *sidebarPage {
 		}
 	})
 	p.view.AddController(newShortcuts("<Shift>F10|Menu", s.openMenuForFocused))
+	p.revealFocusOnEntry() // Tab into the list never rests on a row out of view
 
 	scroll := gtk.NewScrolledWindow()
 	scroll.AddCSSClass("chat-list-scroll")

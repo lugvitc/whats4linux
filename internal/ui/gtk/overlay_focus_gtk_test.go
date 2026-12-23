@@ -93,6 +93,9 @@ func TestOverlaysKeepTabOnShownControls(t *testing.T) {
 		{name: "members page, narrow window", scenario: "m5", show: "m5-info-members", narrow: true},
 		{name: "gallery page", scenario: "m5", show: "m5-gallery-media"},
 		{name: "gallery page, narrow window", scenario: "m5", show: "m5-gallery-media", narrow: true},
+		// The open chat is far down the list: the list has scrolled away
+		// from the row Tab returns to (sidebar_focus.go).
+		{name: "contact info", scenario: "m5", show: "m5-info-contact"},
 		{name: "search panel", scenario: "default", open: func(u *ui) bool {
 			if u.chatView.ChatID() != searchChat || !u.chatView.Loaded() {
 				u.sidebar.Select(searchChat)

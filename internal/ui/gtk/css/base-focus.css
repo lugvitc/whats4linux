@@ -93,3 +93,11 @@ dropdown.settings-dropdown-button > popover listview > row:focus:focus-visible {
 .dark dropdown.settings-dropdown-button > popover listview > row:focus:focus-visible {
   background-color: @hover_dark;
 }
+
+/* A scrolled area takes the focus itself only when nothing inside it
+ * can (the message list, the shortcuts table): it is then the way to
+ * scroll with the arrow and Page keys, and shows the same ring. */
+scrolledwindow:focus:focus-visible {
+  outline: 2px solid @accent;
+  outline-offset: -2px;
+}

@@ -637,6 +637,7 @@ func TestInteractiveStates(t *testing.T) {
 			{name: "attach button", find: buttonIn(nthMapped("composer-attach", 0)), ring: ringInside, round: true},
 			{name: "emoji button", find: nthMapped("composer-emoji", 0), ring: ringInside, round: true},
 			{name: "mic button", find: nthMapped("composer-action", 0), ring: ringInside, round: true},
+			{name: "message list", find: nthMapped("chat-scroll", 0), ring: ringInside},
 		}},
 		{show: "m5-info-contact", targets: []stateTarget{
 			{name: "panel close button", find: nthMapped("button.header-button", 0), ring: ringInside, round: true},
