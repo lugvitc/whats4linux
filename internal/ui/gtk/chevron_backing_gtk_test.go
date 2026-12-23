@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"testing"
 	"time"
 
@@ -19,6 +20,12 @@ type chevronCase struct {
 	name  string
 	id    string // message
 	class string // the arrow's backing class ("" = the bubble-coloured patch)
+	// onWallpaper: nothing opaque lies beneath the arrow (a sticker's
+	// clear corner): the glyph must read on the chat wallpaper.
+	onWallpaper bool
+	// moving: the bubble animates, so its renders at rest and hovered
+	// differ anyway and are not compared.
+	moving bool
 }
 
 // chevronHover is what a hovered bubble looks like next to its look at
@@ -74,6 +81,25 @@ func chevronOwnerRect(w *timelineRow, class string, glyph image.Rectangle) *imag
 		}
 	}
 	return best
+}
+
+// contrastRatio is the WCAG contrast of two opaque colours.
+func contrastRatio(a, b color.NRGBA) float64 {
+	lum := func(c color.NRGBA) float64 {
+		ch := func(v uint8) float64 {
+			x := float64(v) / 255
+			if x <= 0.03928 {
+				return x / 12.92
+			}
+			return math.Pow((x+0.055)/1.055, 2.4)
+		}
+		return 0.2126*ch(c.R) + 0.7152*ch(c.G) + 0.0722*ch(c.B)
+	}
+	la, lb := lum(a), lum(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
 }
 
 // pixelsDiffer reports a visible difference (more than rounding).
@@ -226,8 +252,18 @@ func checkChevronCase(theme string, tc chevronCase, h *chevronHover) {
 		fail("backing class %q, want %q", got, tc.class)
 		return
 	}
+	arrow := textColorOf(w.menu.chevron.Child())
+	if tc.onWallpaper {
+		wallpaper := rgbHex(map[bool]string{true: "#161717", false: "#efeae2"}[w.dark()])
+		if c := contrastRatio(arrow, wallpaper); c < 4.5 {
+			fail("arrow %v on the wallpaper %v: contrast %.2f", arrow, wallpaper, c)
+		}
+	}
 	if h.rtl != (h.box.Max.X < w.bubbleWrap.Width()/2) && w.bubbleWrap.Width() > 3*h.box.Dx() {
 		fail("the arrow's button %v is on the wrong side of a %d px bubble (right-to-left %v)", h.box, w.bubbleWrap.Width(), h.rtl)
+	}
+	if tc.moving {
+		return
 	}
 	if len(h.changed) == 0 {
 		fail("hover shows no arrow")
@@ -236,7 +272,6 @@ func checkChevronCase(theme string, tc chevronCase, h *chevronHover) {
 	if !h.bounds.In(h.box) {
 		fail("hover changed pixels outside the arrow's button: %v, button %v", h.bounds, h.box)
 	}
-	arrow := textColorOf(w.menu.chevron.Child())
 	switch tc.class {
 	case chevronBare:
 		// No backing: only the glyph itself appears.
@@ -301,18 +336,21 @@ func checkChevronCase(theme string, tc chevronCase, h *chevronHover) {
 // an audio player or beside a voice note's avatar.
 func TestChevronBackingFollowsWhatIsBeneath(t *testing.T) {
 	m3 := []chevronCase{
-		{"quoted text, sent", fake.M3MsgReply, chevronOverQuote},
-		{"quoted text, received", fake.M3MsgReplyMissing, chevronOverQuote},
-		{"link preview without a picture", fake.M3MsgLinkNoThumb, chevronOverLink},
-		{"link preview with a picture", fake.M3MsgLink, chevronOverArt},
+		{name: "quoted text, sent", id: fake.M3MsgReply, class: chevronOverQuote},
+		{name: "quoted text, received", id: fake.M3MsgReplyMissing, class: chevronOverQuote},
+		{name: "link preview without a picture", id: fake.M3MsgLinkNoThumb, class: chevronOverLink},
+		{name: "link preview with a picture", id: fake.M3MsgLink, class: chevronOverArt},
 	}
 	m4 := []chevronCase{
-		{"photo", fake.M4MsgImage, chevronOverArt},
-		{"sticker", fake.M4MsgSticker, chevronOverArt},
-		{"document", fake.M4MsgDoc, chevronBare},
-		{"voice note", fake.M4MsgVoice, chevronBare},
-		{"audio file", fake.M4MsgAudio, chevronBare},
-		{"quote with a thumbnail", "m4-reply-image", chevronOverArt},
+		{name: "photo", id: fake.M4MsgImage, class: chevronOverArt},
+		{name: "portrait photo", id: fake.M4MsgImagePortrait, class: chevronOverArt},
+		// A sticker's frame is clear in its corner: no shade on the wallpaper.
+		{name: "sticker", id: fake.M4MsgSticker, class: chevronBare, onWallpaper: true},
+		{name: "animated sticker", id: fake.M4MsgStickerAnimated, class: chevronBare, onWallpaper: true, moving: true},
+		{name: "document", id: fake.M4MsgDoc, class: chevronBare},
+		{name: "voice note", id: fake.M4MsgVoice, class: chevronBare},
+		{name: "audio file", id: fake.M4MsgAudio, class: chevronBare},
+		{name: "quote with a thumbnail", id: "m4-reply-image", class: chevronOverArt},
 	}
 	for _, theme := range []string{"dark", "light"} {
 		t.Run(theme+"/m3", func(t *testing.T) {
@@ -610,9 +648,9 @@ func TestChevronPatchStaysOffAPhotoUnderASenderName(t *testing.T) {
 // same looks.
 func TestChevronBackingAtUIScales(t *testing.T) {
 	cases := []chevronCase{
-		{"quoted text", fake.M3MsgReply, chevronOverQuote},
-		{"link preview without a picture", fake.M3MsgLinkNoThumb, chevronOverLink},
-		{"link preview with a picture", fake.M3MsgLink, chevronOverArt},
+		{name: "quoted text", id: fake.M3MsgReply, class: chevronOverQuote},
+		{name: "link preview without a picture", id: fake.M3MsgLinkNoThumb, class: chevronOverLink},
+		{name: "link preview with a picture", id: fake.M3MsgLink, class: chevronOverArt},
 	}
 	for _, percent := range []int{80, 150} {
 		t.Run(fmt.Sprint(percent), func(t *testing.T) {

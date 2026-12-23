@@ -22,10 +22,11 @@ import (
 //     same in the card's colour, inside the card (over-quote, over-link;
 //     card-hover while the pointer is on the card, which darkens it);
 //   - a picture: a soft dark shade and a white arrow, inside the picture
-//     (over-art);
-//   - anything else (a button, an icon, an avatar, a seek bar, or two
-//     different surfaces at once): nothing, so that the patch never cuts
-//     a piece out of a neighbour (bare).
+//     (over-art), where the picture is opaque there;
+//   - anything else (a button, an icon, an avatar, a seek bar, two
+//     different surfaces at once, or the clear corner of a sticker):
+//     nothing, so that the patch never cuts a piece out of a neighbour
+//     and no shade lands on the wallpaper (bare).
 //
 // CSS cannot tell these apart: a link preview with and without a poster,
 // a document and a photo carry the same bubble class, and a sender name
@@ -303,12 +304,34 @@ func (m *rowMenu) backingFor(wrap *gtk.Widget, rest chevronBox) (class string, t
 		return chevronBare, 0, 0, nil
 	}
 	if kind == surfaceArt {
+		// The shade is for a picture. Where the frame shows nothing there
+		// (a sticker's clear corner, a picture that does not fill its
+		// frame) it would darken the wallpaper.
+		if !m.pictureBeneath(owner, float64(ob.X()), float64(ob.Y()), at) {
+			return chevronBare, 0, 0, nil
+		}
 		return class, top, end, nil
 	}
 	if !every(at, func(k surfaceKind, o *gtk.Widget) bool { return k == surfaceCard && widgetIs(o, owner) }) {
 		return chevronBare, 0, 0, nil
 	}
 	return class, top, end, owner
+}
+
+// chevronArtOpaque is the share of opaque pixels beneath the shade, in
+// percent, from which it counts as lying on a picture (a rounded corner
+// takes a few away).
+const chevronArtOpaque = 90
+
+// pictureBeneath reports whether owner (a picture or its frame, at (ox,
+// oy) in the wrapper's coordinates) paints opaque pixels where the shade
+// of the button at b falls: the box around the shade's ellipse, 39 % ×
+// 41 % of the button around the glyph (css/extensions.css). When that
+// cannot be told now it counts as a picture.
+func (m *rowMenu) pictureBeneath(owner *gtk.Widget, ox, oy float64, b chevronBox) bool {
+	const rx, ry = 0.39, 0.41
+	p := widgetOpaquePercent(owner, b.glyphX()-rx*b.w-ox, b.y+(chevronGlyphY-ry)*b.h-oy, 2*rx*b.w, 2*ry*b.h)
+	return p < 0 || p >= chevronArtOpaque
 }
 
 // syncBacking looks at what lies beneath the arrow and sets its backing.
