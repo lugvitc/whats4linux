@@ -120,22 +120,16 @@ dropdown.settings-dropdown-button > popover > contents {
   border-radius: 16px;
   background: @panel;
   padding: 6px;
-  /* Own every popup metric so the UI scale can follow it; otherwise the
-   * theme's fixed sizes dominate (measured: +7% popup width for +65% scale). */
-  min-width: 220px;
 }
 .dark dropdown.settings-dropdown-button > popover > contents { background: @sheet_dark; }
-dropdown.settings-dropdown-button > popover listview { background: none; margin: 0; padding: 0; }
+/* The theme resets a popover's font to the desktop's and sets this margin.
+ * Set here, both follow the UI scale, and the text is the button's size. */
+dropdown.settings-dropdown-button > popover listview { background: none; margin: 8px; font-size: 14px; }
 dropdown.settings-dropdown-button > popover listview > row {
   padding: 10px 12px;
-  min-height: 24px;
-  margin: 0;
   border-radius: 10px;
   background: none;
   color: @primary;
-}
-dropdown.settings-dropdown-button > popover listview > row image {
-  -gtk-icon-size: 18px; /* the selected check: theme-sized otherwise */
 }
 .dark dropdown.settings-dropdown-button > popover listview > row { color: @dark_text; }
 dropdown.settings-dropdown-button > popover listview > row:hover { background: @hover; }
@@ -213,5 +207,3 @@ textview.customcss-text, textview.customcss-text > text {
   outline-offset: 2px;
   border-radius: 12px;
 }
-
-

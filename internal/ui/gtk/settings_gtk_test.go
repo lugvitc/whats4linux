@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -429,6 +430,99 @@ func TestSettingsToggles(t *testing.T) {
 		return true
 	}})
 	runUISteps(t, b, Options{}, all...)
+}
+
+// TestSettingsDropdownPopupScales: a dropdown's popup follows the UI scale
+// with its text and its spacing. The theme sets a popover's font back to the
+// desktop's, so text without a size of its own stays as it is at 100%.
+func TestSettingsDropdownPopupScales(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	natural := func(l *gtk.Widget) int {
+		_, n, _, _ := l.Measure(gtk.OrientationHorizontal, -1)
+		return n
+	}
+	var pop *gtk.Popover
+	var base int // width of the item's text at 100%
+	at := func(percent int) []uiStep {
+		name := func(s string) string { return fmt.Sprintf("%s at %d%%", s, percent) }
+		px := func(n int) int { return int(float64(n*percent) / 100) } // GTK drops half pixels
+		return []uiStep{
+			{name("scale"), func(u *ui) bool {
+				settingsPrefsOf(u.c.host()).Update(func(s model.Settings) model.Settings {
+					s.FontScale = percent
+					return s
+				}, nil)
+				return uiScalePercent == percent
+			}},
+			{name("restyled"), func(u *ui) bool {
+				dd := setTestDropdowns(setTestPage(u))[1]
+				btn := gtk.BaseWidget(dd.FirstChild())
+				_, h, _, _ := btn.Measure(gtk.OrientationVertical, -1)
+				return h == px(40)+2 // min-height and border
+			}},
+			{name("popup"), func(u *ui) bool {
+				dd := setTestDropdowns(setTestPage(u))[1]
+				dd.Emit("activate")
+				pop = setTestAs[*gtk.Popover](gtk.BaseWidget(dd.LastChild()))
+				return true
+			}},
+			{name("popup with text of the button's size"), func(u *ui) bool {
+				if !pop.Mapped() {
+					return false
+				}
+				rows := setTestFind(pop, "activatable")
+				if len(rows) != len(model.FontScales) || rows[0].Height() == 0 {
+					return false
+				}
+				i := slices.Index(model.FontScales, percent)
+				item := gtk.BaseWidget(rows[i].FirstChild())
+				var shown *gtk.Widget // the same text on the button
+				dd := setTestDropdowns(setTestPage(u))[1]
+				var walk func(w *gtk.Widget)
+				walk = func(w *gtk.Widget) {
+					if l, ok := w.Cast().(*gtk.Label); ok && l.Mapped() && l.Text() == setTestAs[*gtk.Label](item).Text() {
+						shown = w
+					}
+					for c := w.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+						walk(gtk.BaseWidget(c))
+					}
+				}
+				walk(gtk.BaseWidget(dd.FirstChild()))
+				if shown == nil || natural(item) != natural(shown) {
+					return false // an open popup is restyled some frames after the button
+				}
+				width := natural(gtk.BaseWidget(rows[2].FirstChild())) // "100% (Default)"
+				if percent == 100 {
+					base = width
+				}
+				if want := float64(base*percent) / 100; math.Abs(float64(width)-want) > want/20 {
+					failf("%d%%: text %d px wide, %d at 100%%", percent, width, base)
+				}
+				list := gtk.BaseWidget(rows[0].Parent())
+				row, ok1 := rows[0].ComputeBounds(list)
+				in, ok2 := list.ComputeBounds(list.Parent())
+				text := gtk.BaseWidget(rows[0].FirstChild()).Height()
+				if !ok1 || !ok2 || int(row.Height()) != text+2*px(10) || int(in.X()) != px(8) {
+					failf("%d%%: row %v high with %d px of text, list margin %v", percent, row.Height(), text, in.X())
+				}
+				pop.Popdown()
+				return true
+			}},
+			{name("popup closed"), func(*ui) bool { return !pop.Mapped() }},
+		}
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"open general", func(u *ui) bool {
+			if !stepOpenSettings(u) {
+				return false
+			}
+			setTestPage(u).Select("general")
+			return true
+		}},
+		at(100), at(130), at(150), at(80),
+	)...)
 }
 
 var setTestCatalog sync.Once
