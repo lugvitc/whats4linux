@@ -173,30 +173,32 @@ button.composer-emoji:hover:active {
   background-color: rgba(255, 255, 255, 0.16);
 }
 
-/* sidebar rail, chat header, filter chips: translucent hover tints */
-button.sidebar-tab:active,
-button.sidebar-tab:hover:active,
+/* sidebar rail, chat header, filter chips: translucent hover tints. The
+ * open tab, the active chip and the active folder keep their selected
+ * fill while pressed. */
+button.sidebar-tab:not(.active):active,
+button.sidebar-tab:not(.active):hover:active,
 .header-action:active,
 .header-action:hover:active,
-button.folder-chip:active,
-button.folder-chip:hover:active,
+button.folder-chip:not(.active):not(:checked):active,
+button.folder-chip:not(.active):not(:checked):hover:active,
 menubutton.folder-more > button:active,
 menubutton.folder-more > button:hover:active,
-button.folder-option:active,
-button.folder-option:hover:active {
+button.folder-option:not(.active):active,
+button.folder-option:not(.active):hover:active {
   background-color: rgba(0, 0, 0, 0.12);
 }
 
-.dark button.sidebar-tab:active,
-.dark button.sidebar-tab:hover:active,
+.dark button.sidebar-tab:not(.active):active,
+.dark button.sidebar-tab:not(.active):hover:active,
 .dark .header-action:active,
 .dark .header-action:hover:active,
-.dark button.folder-chip:active,
-.dark button.folder-chip:hover:active,
+.dark button.folder-chip:not(.active):not(:checked):active,
+.dark button.folder-chip:not(.active):not(:checked):hover:active,
 .dark menubutton.folder-more > button:active,
 .dark menubutton.folder-more > button:hover:active,
-.dark button.folder-option:active,
-.dark button.folder-option:hover:active {
+.dark button.folder-option:not(.active):active,
+.dark button.folder-option:not(.active):hover:active {
   background-color: rgba(255, 255, 255, 0.15);
 }
 

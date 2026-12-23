@@ -28,6 +28,8 @@ package gtkui
 import "C"
 
 import (
+	"runtime"
+
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
@@ -100,6 +102,7 @@ func (h *pageHost) returnFocus(body gtk.Widgetter, prev *lastFocus) {
 	}
 	if stop := h.layer.Parent(); stop != nil && prev != nil {
 		ok := C.w4l_weak_focus_near(prev.ref, C.uintptr_t(nativeOf(stop)), C.uintptr_t(nativeOf(body))) != 0
+		runtime.KeepAlive(prev) // its cleanup frees the reference
 		if ok {
 			return
 		}

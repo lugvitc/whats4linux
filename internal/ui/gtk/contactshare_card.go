@@ -85,7 +85,7 @@ func newContactCardRow(h *Host, initials *Context) *contactCardRow {
 	r.phone = gtk.NewLabel("")
 	r.phone.AddCSSClass("contact-card-phone")
 	r.phone.SetXAlign(0)
-	r.phone.SetSelectable(true)
+	mouseSelectable(r.phone) // copyable, but no Tab stop (label_select.go)
 	r.phone.SetEllipsize(pango.EllipsizeEnd)
 	col := gtk.NewBox(gtk.OrientationVertical, 0)
 	col.SetHExpand(true)

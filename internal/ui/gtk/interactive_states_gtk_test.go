@@ -61,6 +61,7 @@ type stateTarget struct {
 	press bool   // pressing changes the hovered look
 	dim   bool   // disabling dims the control
 	open  bool   // a menu button: it keeps the hovered look while its menu is open
+	kept  bool   // a selected control: pressing leaves its selected fill
 }
 
 // stateShot is a control's five renders: the control's box grown by
@@ -229,7 +230,7 @@ func (tg stateTarget) wanted(st int) bool {
 	case stHover:
 		return tg.hover || tg.press
 	case stPressed:
-		return tg.press
+		return tg.press || tg.kept
 	case stFocus:
 		return tg.ring != ringNone
 	case stDisabled:
@@ -509,6 +510,11 @@ func checkStates(tg stateTarget, s *stateShot) []string {
 			fail("pressing changes %d pixels of the hovered look: no pressed feedback", n)
 		}
 	}
+	if tg.kept {
+		if n := len(changed(rest, s.img[stPressed])); n >= 40 {
+			fail("pressing changes %d pixels of a selected control: it loses its selected fill", n)
+		}
+	}
 	if tg.open {
 		if n := len(changed(rest, s.img[stOpen])); n < 40 {
 			fail("with its menu open it changes %d pixels: no feedback", n)
@@ -625,11 +631,11 @@ func TestInteractiveStates(t *testing.T) {
 			return true
 		}, targets: []stateTarget{
 			{name: "rail tab", find: nthMapped("sidebar-tab", 1), ring: ringInside, round: true, hover: true, press: true},
-			{name: "rail tab (open, badge)", find: nthMapped("sidebar-tab", 0), ring: ringInside, round: true},
+			{name: "rail tab (open, badge)", find: nthMapped("sidebar-tab", 0), ring: ringInside, round: true, kept: true},
 			{name: "sidebar menu button", find: buttonIn(nthMapped("header-button", 0)), ring: ringInside, round: true, hover: true, press: true, dim: true, open: true},
 			{name: "new chat button", find: buttonIn(nthMapped("new-chat", 0)), ring: ringAround, round: true, hover: true, press: true, dim: true},
 			{name: "filter chip", find: nthMapped("folder-chip", 1), ring: ringInside, hover: true, press: true},
-			{name: "filter chip (active)", find: nthMapped("folder-chip", 0), ring: ringInside},
+			{name: "filter chip (active)", find: nthMapped("folder-chip", 0), ring: ringInside, kept: true},
 			{name: "more filters button", find: buttonIn(nthMapped("folder-more", 0)), ring: ringInside, hover: true, press: true},
 			{name: "Archived row", find: nthMapped("archived-entry", 0), ring: ringInside, hover: true, press: true},
 			{name: "chat row", find: listRow("chat-list", 1), ring: ringInside, hover: true, press: true},
@@ -660,6 +666,7 @@ func TestInteractiveStates(t *testing.T) {
 		}},
 		{prepare: menuOpen("menubutton.folder-more", "button.folder-option"), after: menuClose("menubutton.folder-more"), targets: []stateTarget{
 			{name: "folder menu item", find: nthMapped("button.folder-option", 1), ring: ringFill, hover: true, press: true},
+			{name: "folder menu item (active)", find: nthMapped("button.folder-option", 0), kept: true},
 		}},
 		{prepare: func(u *ui) bool {
 			if nthMapped("modelbutton", 0)(u) != nil {

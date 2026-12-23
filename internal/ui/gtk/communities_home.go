@@ -142,7 +142,7 @@ func (p *communityHome) build() {
 	p.heroSub.SetWrap(true)
 	p.heroSub.SetWrapMode(pango.WrapWordChar)
 	p.heroSub.SetMaxWidthChars(60)
-	p.heroSub.SetSelectable(true)
+	mouseSelectable(p.heroSub) // copyable, but no Tab stop (label_select.go)
 	hero := gtk.NewBox(gtk.OrientationVertical, 0)
 	hero.AddCSSClass("community-hero")
 	hero.Append(p.heroAvatar.root)

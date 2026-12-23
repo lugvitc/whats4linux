@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/fake"
 )
 
 // A label made selectable for the pointer is skipped by Tab both ways,
@@ -79,44 +81,71 @@ func TestMouseSelectableLabel(t *testing.T) {
 // About, phone and business lines, each selecting the whole text.
 func TestTextLabelsAreNoTabStops(t *testing.T) {
 	for _, c := range []struct {
-		scenario, state string
-		prepare         func(u *ui) // after the state is shown (nil = nothing)
+		name, scenario, state string
+		prepare               func(u *ui) bool // after the state is shown, polled until true (nil = nothing)
+		back                  bool             // walk with Shift+Tab
+		class                 string           // only labels with this CSS class count ("" = any label)
 	}{
-		{"m5", "m5-info-contact", nil},
-		{"m5", "m5-info-group", nil},
-		{"m5", "m5-info-channel", nil},
-		{"m5", "m5-community-home", nil},
-		{"m5", "settings-help", nil},
+		{"contact info", "m5", "m5-info-contact", nil, false, ""},
+		{"group info", "m5", "m5-info-group", nil, false, ""},
+		{"channel info", "m5", "m5-info-channel", nil, false, ""},
+		// The community's info page: its description under the name.
+		{"community info", "m5", "m5-community-home", func(u *ui) bool {
+			home := commTab(u).home
+			if home == nil || !home.loaded {
+				return false
+			}
+			home.info()
+			return true
+		}, false, ""},
+		{"settings help", "m5", "settings-help", nil, false, ""},
 		// The custom CSS editor's status line, with a text.
-		{"m5", advancedShotScreen, func(u *ui) { customCSSStateOf(u.c.host()).editor.setStatus("Saved", false) }},
-		{"m3", "m3-msginfo", nil},
+		{"custom CSS status", "m5", advancedShotScreen, func(u *ui) bool {
+			customCSSStateOf(u.c.host()).editor.setStatus("Saved", false)
+			return true
+		}, false, ""},
+		{"message info", "m3", "m3-msginfo", nil, false, ""},
+		// A contact card is the newest message: Shift+Tab from the composer
+		// goes through its controls. (A bubble's own text stays a stop: its
+		// links and its menu are reached from there.)
+		{"contact card", "m6", "", func(u *ui) bool {
+			if u.chatView.ChatID() != fake.M6GroupID || !u.chatView.Loaded() {
+				u.sidebar.Select(fake.M6GroupID)
+				return false
+			}
+			if nthMapped("label.contact-card-phone", 0)(u) == nil {
+				failf("no contact card on screen")
+				return true
+			}
+			u.chatView.input.view.GrabFocus()
+			return true
+		}, true, "contact-card-phone"},
 	} {
-		t.Run(c.state, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			testUI(t)
 			noAnimations(t)
-			w := &focusWalk{}
+			w := &focusWalk{back: c.back}
+			var show []uiStep
+			if c.state != "" {
+				show = stepShow(c.state)
+			}
 			runUISteps(t, newFakeScenario(t, c.scenario), Options{}, steps(
 				patient(stepLoaded, 3),
-				stepShow(c.state),
-				uiStep{"prepare", func(u *ui) bool {
-					if c.prepare != nil {
-						c.prepare(u)
-					}
-					return true
-				}},
-				w.step(t, c.state),
+				show,
+				uiStep{"prepare", func(u *ui) bool { return c.prepare == nil || c.prepare(u) }},
+				w.step(t, c.name),
 				uiStep{"no label among the stops", func(u *ui) bool {
 					for i, s := range w.stops {
 						if s == nil {
 							continue
 						}
-						if _, ok := s.Cast().(*gtk.Label); ok {
-							failf("%s: Tab stop %d is a text label: %s\nall stops:%s", c.state, i+1, w.descs[i], w.names())
+						if _, ok := s.Cast().(*gtk.Label); ok && (c.class == "" || s.HasCSSClass(c.class)) {
+							failf("%s: Tab stop %d is a text label: %s\nall stops:%s", c.name, i+1, w.descs[i], w.names())
 							break
 						}
 					}
 					if len(w.stops) == 0 || w.loop < 0 {
-						failf("%s: %d stops, no round:%s", c.state, len(w.stops), w.names())
+						failf("%s: %d stops, no round:%s", c.name, len(w.stops), w.names())
 					}
 					return true
 				}},
@@ -134,8 +163,8 @@ func TestTextLabelsAreNoTabStops(t *testing.T) {
 						}
 					}
 					walk(gtk.BaseWidget(u.surface))
-					if bad != "" {
-						failf("%s: the Tab round selected the text %q", c.state, bad)
+					if bad != "" && c.class == "" {
+						failf("%s: the Tab round selected the text %q", c.name, bad)
 					}
 					return true
 				}},
