@@ -37,7 +37,7 @@ listview.contact-share-list > row:hover {
 
 /* The keyboard focus on a row (the forward picker is a check list). */
 listview.contact-share-list > row:focus-visible {
-  outline: 2px solid alpha(@accent, 0.6);
+  outline: 2px solid @accent;
   outline-offset: -2px;
 }
 

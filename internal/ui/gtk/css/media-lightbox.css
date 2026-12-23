@@ -95,7 +95,7 @@ button.lightbox-action:focus-visible,
 button.lightbox-nav:focus-visible,
 button.lightbox-play:focus-visible,
 button.lightbox-retry:focus-visible {
-  outline: 2px solid #25d366;
+  outline: 2px solid @accent;
   outline-offset: 2px;
 }
 

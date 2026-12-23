@@ -63,7 +63,7 @@ button.poll-option:disabled {
   color: inherit;
 }
 button.poll-option:focus-visible, button.poll-view-votes:focus-visible {
-  outline: 2px solid @action;
+  outline: 2px solid @accent;
   outline-offset: -2px;
 }
 

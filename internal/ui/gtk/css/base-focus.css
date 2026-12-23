@@ -1,0 +1,95 @@
+/* Interactive states shared by the whole app: keyboard focus, text
+ * selection, disabled, hover and pressed. This file is loaded right after
+ * base.css, before every feature file, so a feature rule of the same
+ * specificity still wins. */
+
+/* ---------- keyboard focus: one ring ---------- */
+
+/* The theme draws the keyboard focus as an outline that follows the
+ * control's border radius (round on a round button, row-shaped on a row)
+ * in its own blue. Every control keeps that outline, in the accent green.
+ * The outline is 2px wide and sits inside the control (the theme's
+ * offset), so a scrolled list or a panel edge never clips it. */
+* {
+  outline-color: @accent;
+}
+
+/* Header icon buttons moved their ring out to the button's edge, where
+ * the top of the window clipped it on the Settings back button: inside,
+ * like every other control's. */
+button.header-button:focus:focus-visible,
+menubutton.header-button > button:focus:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Controls filled with the accent colour: an inner ring would be green
+ * on green. Their ring sits outside the control, across a 2px gap (the
+ * send button's ring, chat.css). The switch is green while it is on. */
+button.calls-green:focus:focus-visible,
+menubutton.new-chat > button:focus:focus-visible,
+button.call-button.call-answer:focus:focus-visible,
+button.poll-dialog-send:focus:focus-visible,
+button.forward-send:focus:focus-visible,
+button.tab-action:focus:focus-visible,
+button.story-send:focus:focus-visible,
+button.info-banner-unblock:focus:focus-visible,
+.info-dialog-buttons > button.info-dialog-default:focus:focus-visible,
+.info-dialog-buttons > button.info-dialog-confirm:focus:focus-visible,
+button.login-retry:focus:focus-visible,
+button.audio-play:focus:focus-visible,
+button.player-open:focus:focus-visible,
+button.themesel-save:focus:focus-visible,
+button.customcss-save:focus:focus-visible,
+button.advanced-reload:focus:focus-visible,
+switch:focus:focus-visible {
+  outline-offset: 2px;
+}
+
+/* The outlined "danger" button beside a filled default one is not
+ * filled: its ring stays inside like every outlined button's. */
+.info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger:focus:focus-visible {
+  outline-offset: -2px;
+}
+
+/* A sidebar tab carries a badge on its corner. The outline is painted
+ * above a button's content and crossed the badge; an inset shadow is
+ * painted below it, so the badge covers the ring where they meet. */
+button.sidebar-tab:focus:focus-visible {
+  outline-width: 0;
+  box-shadow: inset 0 0 0 2px @accent;
+}
+
+/* Round icon buttons whose shape the theme does not know (its buttons
+ * have 5px corners): the ring is round like their hover disc. */
+.composer-attach > button,
+button.poll-dialog-emoji {
+  border-radius: 9999px;
+}
+
+/* Menu items show the keyboard focus the way the pointer highlights
+ * them: by their background, without a ring. The first item of a menu
+ * takes the focus when the menu opens after any key press. */
+popover.chat-menu modelbutton:focus:focus-visible,
+popover.chat-menu button.msg-action:focus:focus-visible,
+popover.message-menu button.msg-action:focus:focus-visible,
+popover.chat-menu button.folder-option:focus:focus-visible {
+  outline-width: 0;
+}
+
+button.folder-option:focus:focus-visible {
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+.dark button.folder-option:focus:focus-visible {
+  background-color: rgba(255, 255, 255, 0.07);
+}
+
+/* The list a Settings drop-down opens is a menu too. */
+dropdown.settings-dropdown-button > popover listview > row:focus:focus-visible {
+  outline-width: 0;
+  background-color: @hover;
+}
+
+.dark dropdown.settings-dropdown-button > popover listview > row:focus:focus-visible {
+  background-color: @hover_dark;
+}
