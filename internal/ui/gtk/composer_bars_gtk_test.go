@@ -7,7 +7,6 @@ package gtkui
 
 import (
 	"fmt"
-	"os"
 	"testing"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -71,7 +70,7 @@ func barShapeOf(k *composer, root, card gtk.Widgetter, closeBtn *gtk.Button) (ba
 // square top corners. (The edit card was 56 px narrower with the button
 // outside it, 13 px higher.)
 func TestReplyAndEditBarsMatch(t *testing.T) {
-	dir := os.Getenv("W4L_CHAT_SHOTS")
+	dir := shotsDir(t)
 	for _, sc := range []chatScene{
 		{"m3", fake.M3GroupID, 1280, 800, 100, true},
 		{"m3", fake.M3GroupID, 1280, 800, 100, false},

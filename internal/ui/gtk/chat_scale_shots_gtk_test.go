@@ -107,6 +107,31 @@ func runChatScene(t *testing.T, sc chatScene, more ...uiStep) {
 	runUISteps(t, sceneBackend(t, sc.scenario), Options{Theme: theme}, append(all, more...)...)
 }
 
+// shotsDir is $W4L_CHAT_SHOTS, the directory tests write their renders to,
+// made if it is missing; "" when it is not set (stepShot then writes
+// nothing).
+func shotsDir(t *testing.T) string {
+	t.Helper()
+	dir := os.Getenv("W4L_CHAT_SHOTS")
+	if dir == "" {
+		return ""
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// shotsDirOrTemp is shotsDir for a test that reads its render back: a
+// directory of the test's own when $W4L_CHAT_SHOTS is not set.
+func shotsDirOrTemp(t *testing.T) string {
+	t.Helper()
+	if dir := shotsDir(t); dir != "" {
+		return dir
+	}
+	return t.TempDir()
+}
+
 // stepShot writes the window to dir/name.png (no-op without dir).
 func stepShot(dir, name string) uiStep {
 	return uiStep{"shot " + name, func(u *ui) bool {
@@ -176,12 +201,9 @@ func sceneMessage(u *ui, ok func(model.Message) bool) (model.Message, bool) {
 }
 
 func TestChatScaleShots(t *testing.T) {
-	dir := os.Getenv("W4L_CHAT_SHOTS")
+	dir := shotsDir(t)
 	if dir == "" {
 		t.Skip("W4L_CHAT_SHOTS not set")
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
 	}
 	only := os.Getenv("W4L_CHAT_SHOTS_ONLY")
 	shot := func(name string, sc chatScene, more ...uiStep) {
@@ -230,5 +252,33 @@ func TestChatScaleShots(t *testing.T) {
 		for _, p := range []int{80, 100, 150} {
 			shot("info", chatScene{"m5", fake.M5GroupID, 1280, 800, p, dark}, stepOpenInfo, stepInfoLoaded, stepSettled(40))
 		}
+	}
+}
+
+// The renders directory is made when it is missing: every test that writes
+// a render can be the first to run with $W4L_CHAT_SHOTS set.
+func TestShotsDirIsCreated(t *testing.T) {
+	isDir := func(path string) bool {
+		st, err := os.Stat(path)
+		return err == nil && st.IsDir()
+	}
+	t.Setenv("W4L_CHAT_SHOTS", "")
+	if got := shotsDir(t); got != "" {
+		t.Errorf("shotsDir without the variable = %q", got)
+	}
+	if got := shotsDirOrTemp(t); !isDir(got) {
+		t.Errorf("shotsDirOrTemp without the variable = %q, not a directory", got)
+	}
+	want := filepath.Join(t.TempDir(), "not", "there", "yet")
+	t.Setenv("W4L_CHAT_SHOTS", want)
+	if got := shotsDir(t); got != want || !isDir(want) {
+		t.Errorf("shotsDir = %q (a directory: %v), want %q made", got, isDir(want), want)
+	}
+	if got := shotsDirOrTemp(t); got != want {
+		t.Errorf("shotsDirOrTemp = %q, want %q", got, want)
+	}
+	// Made already: no error the second time.
+	if got := shotsDir(t); got != want {
+		t.Errorf("shotsDir again = %q", got)
 	}
 }

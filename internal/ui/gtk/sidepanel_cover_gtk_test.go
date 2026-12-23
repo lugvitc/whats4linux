@@ -6,8 +6,8 @@
 package gtkui
 
 import (
+	"fmt"
 	"image"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -56,10 +56,7 @@ func covered(u *ui) bool {
 // panel's minimum width (which decides whether it covers) does not change
 // with it.
 func TestSidePanelCoverKeepsOneDivider(t *testing.T) {
-	dir := os.Getenv("W4L_CHAT_SHOTS")
-	if dir == "" {
-		dir = t.TempDir()
-	}
+	dir := shotsDirOrTemp(t)
 	for _, sc := range []chatScene{
 		{"m5", fake.M5GroupID, 900, 700, 100, true},
 		{"m5", fake.M5GroupID, 900, 700, 100, false},
@@ -69,6 +66,10 @@ func TestSidePanelCoverKeepsOneDivider(t *testing.T) {
 		t.Run(sc.String(), func(t *testing.T) {
 			name := "cover-" + sc.String()
 			var px, py int // a point on the panel's left edge, below its header
+			// What the mark gets wrong: reported after the run, so that the
+			// painted line is checked whether or not the mark is right.
+			var marks []string
+			wrong := func(format string, args ...any) { marks = append(marks, fmt.Sprintf(format, args...)) }
 			runChatScene(t, sc, steps(
 				stepOpenInfo,
 				patient(stepInfoLoaded, 3),
@@ -78,8 +79,7 @@ func TestSidePanelCoverKeepsOneDivider(t *testing.T) {
 				stepSettled(10),
 				uiStep{"marked", func(u *ui) bool {
 					if !covered(u) {
-						failf("covered pane not marked")
-						return true
+						wrong("covered pane not marked")
 					}
 					header := gtk.BaseWidget(u.panel.root.FirstChild())
 					hb, ok1 := header.ComputeBounds(u.surface)
@@ -101,22 +101,25 @@ func TestSidePanelCoverKeepsOneDivider(t *testing.T) {
 					}{{cmin + pmin + 100, false}, {cmin + pmin - 1, true}, {cmin + pmin, false}, {cmin, true}} {
 						area.Allocate(tc.width, 600, -1, nil)
 						if got := covered(u); got != tc.cover || u.panel.overlaid() != tc.cover {
-							failf("area %d px wide: marked %v, covering %v, want %v", tc.width, got, u.panel.overlaid(), tc.cover)
+							wrong("area %d px wide: marked %v, covering %v, want %v", tc.width, got, u.panel.overlaid(), tc.cover)
 						}
 						if got := hMin(u.panel.root); got != pmin {
-							failf("area %d px wide: panel minimum %d, was %d", tc.width, got, pmin)
+							wrong("area %d px wide: panel minimum %d, was %d", tc.width, got, pmin)
 						}
 					}
 					// Closed while covering: the chat shows again, unmarked.
 					u.panel.closeNow()
 					area.Allocate(cmin, 600, -1, nil)
 					if covered(u) || !u.content.Mapped() {
-						failf("closed panel still marked (chat mapped %v)", u.content.Mapped())
+						wrong("closed panel still marked (chat mapped %v)", u.content.Mapped())
 					}
 					area.QueueResize()
 					return true
 				}},
 			)...)
+			for _, m := range marks {
+				t.Error(m)
+			}
 			img, err := readPNG(filepath.Join(dir, name+".png"))
 			if err != nil {
 				t.Fatal(err)

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"image"
 	"math"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -122,10 +121,7 @@ func linesOf(img image.Image, x, y, dx, dy, n int, want [3]uint8) int {
 // colour at all) and the border two columns wide at other sizes.
 func TestUIScaleHairlinesStayCrisp(t *testing.T) {
 	divider := [3]uint8{0x33, 0x35, 0x35} // @divider_dark
-	dir := os.Getenv("W4L_CHAT_SHOTS")
-	if dir == "" {
-		dir = t.TempDir()
-	}
+	dir := shotsDirOrTemp(t)
 	for _, percent := range model.FontScales {
 		sc := chatScene{"m5", fake.M5GroupID, 1800, 700, percent, true}
 		t.Run(sc.String(), func(t *testing.T) {

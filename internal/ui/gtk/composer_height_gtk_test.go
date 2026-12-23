@@ -7,7 +7,6 @@ package gtkui
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
@@ -57,7 +56,7 @@ func composerLinesOf(k *composer) composerLines {
 // was shown (the keys scroll by lines). The field used to stop half a
 // line further: the space above and below the text scrolled with it.
 func TestComposerShowsWholeLines(t *testing.T) {
-	dir := os.Getenv("W4L_CHAT_SHOTS")
+	dir := shotsDir(t)
 	const lines = 3*composerMaxLines + 1
 	draft := strings.TrimSuffix(strings.Repeat("a line of the draft\n", lines), "\n")
 	for _, percent := range model.FontScales {

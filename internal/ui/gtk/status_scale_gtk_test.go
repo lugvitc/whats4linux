@@ -8,7 +8,6 @@ package gtkui
 import (
 	"fmt"
 	"math"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -116,10 +115,7 @@ func myStatusAvatarBox(tab *statusTab) gtk.Widgetter {
 // 48 px: at 150% the 60 px avatar covered the ring and reached 6 px
 // towards the name, and a photo preview stayed 40 px inside it.)
 func TestStatusRingFollowsUIScale(t *testing.T) {
-	dir := os.Getenv("W4L_CHAT_SHOTS")
-	if dir == "" {
-		dir = t.TempDir()
-	}
+	dir := shotsDirOrTemp(t)
 	for _, percent := range model.FontScales {
 		sc := chatScene{"m5", "", 1280, 800, percent, true}
 		t.Run(sc.String(), func(t *testing.T) {
