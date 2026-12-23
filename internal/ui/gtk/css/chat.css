@@ -418,7 +418,8 @@ button.composer-action:hover { background-color: rgba(0,0,0,0.07); }
 .voice-source-check { color: @accent; }
 
 .composer-pill scrolledwindow,
-textview.composer-input {
+textview.composer-input,
+textview.composer-input > border {
   background: none;
 }
 

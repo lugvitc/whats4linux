@@ -97,8 +97,7 @@ func newComposer(c *Context) *composer {
 	k.view.AddCSSClass("composer-input")
 	k.view.SetWrapMode(gtk.WrapWordChar)
 	k.view.SetAcceptsTab(false)
-	k.view.SetTopMargin(composerPad)
-	k.view.SetBottomMargin(composerPad)
+	k.padVertically()
 	k.view.SetLeftMargin(composerPad)
 	k.view.SetRightMargin(composerPad)
 	k.buf = k.view.Buffer()
@@ -123,15 +122,9 @@ func newComposer(c *Context) *composer {
 	strip := gtk.NewGestureClick()
 	strip.ConnectPressed(func(int, float64, float64) { k.view.GrabFocus() })
 	k.scroll.AddController(strip)
-	// Cap at 6 lines once the font is known.
-	k.view.ConnectRealize(func() {
-		layout := k.view.CreatePangoLayout("Xg")
-		_, lh := layout.PixelSize()
-		if lh <= 0 {
-			lh = 20
-		}
-		k.scroll.SetMaxContentHeight(composerMaxLines*lh + 2*composerPad)
-	})
+	// Cap at 6 lines once the font is known, and again when it changes.
+	k.view.ConnectRealize(k.capHeight)
+	k.scroll.VAdjustment().ConnectChanged(k.capHeight)
 
 	field := gtk.NewOverlay()
 	field.SetChild(k.scroll)
