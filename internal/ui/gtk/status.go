@@ -105,7 +105,7 @@ func newStatusTab(h *Host) *statusTab {
 	atActivatableListBox(t.list) // AT-SPI selection opens a row (a11y_nav.go)
 	singleTabStop(t.list)        // Tab leaves the list, arrows move between rows (a11y_tabstop.go)
 	// "Recent" and "Viewed" never keep the focus (list_headings.go).
-	skipHeadings(t.list, func(row *gtk.Widget) bool { return row.HasCSSClass("status-heading") })
+	skipHeadings(t.list, "status-heading", false)
 	t.list.SetActivateOnSingleClick(true)
 	t.list.ConnectRowActivated(func(row *gtk.ListBoxRow) {
 		for i, r := range t.rows {

@@ -24,16 +24,18 @@ func (p *sidebarPage) revealFocusOnEntry() {
 // revealFocused scrolls to the row with the focus if it is out of view.
 func (p *sidebarPage) revealFocused() {
 	for _, r := range p.rows {
-		item := gtk.BaseWidget(r.root).Parent()
-		if item == nil || r.id == "" {
+		if r.id == "" {
 			continue
 		}
-		w := gtk.BaseWidget(item)
-		if !w.IsFocus() {
+		// Asked in C: the row (the parent of r.root) is GTK's own widget
+		// and must not get a Go wrapper (list_headings.go).
+		switch rowFocusState(r.root) {
+		case 0:
 			continue
-		}
-		if pos := p.list.position(r.id); pos >= 0 && !(w.Mapped() && w.ChildVisible()) {
-			p.view.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
+		case 2:
+			if pos := p.list.position(r.id); pos >= 0 {
+				p.view.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
+			}
 		}
 		return
 	}
