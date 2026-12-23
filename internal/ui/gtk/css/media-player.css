@@ -45,6 +45,7 @@ scale.audio-seek {
 
 scale.audio-seek > trough {
   min-height: 4px;
+  border: none;
   border-radius: 9999px;
   background-color: #b0b6bf;
 }
@@ -71,6 +72,7 @@ scale.audio-seek > trough > slider {
   border: none;
   border-radius: 9999px;
   background-color: #00a884;
+  background-image: none;
   box-shadow: none;
 }
 
