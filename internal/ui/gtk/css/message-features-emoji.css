@@ -44,6 +44,9 @@ popover.reaction-popover > contents {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
 }
 
+popover.emoji-popover.motion-in > contents { animation: menu-open 160ms ease-out; }
+popover.emoji-popover.motion-again > contents { animation: menu-open-again 160ms ease-out; }
+
 .dark .emoji-tray,
 .dark .picker-shell {
   background-color: @recv_bg_dark;
@@ -195,6 +198,7 @@ button.picker-tab {
   box-shadow: none;
   color: @secondary;
   border-radius: 999px;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
 .dark button.emoji-nav-tab,
@@ -256,6 +260,40 @@ button.reaction-more {
   background: none;
   box-shadow: none;
 }
+
+/* Each emoji pops in over motionBase with a slight overshoot (≤ 1.04),
+ * staggered by 15ms: the last of the 7 buttons starts 90ms in. The two
+ * names let a reopen in the same frame restart the animation. */
+@keyframes reaction-spring {
+  0% { opacity: 0; transform: scale(0.8); }
+  70% { opacity: 1; transform: scale(1.04); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes reaction-spring-again {
+  0% { opacity: 0; transform: scale(0.8); }
+  70% { opacity: 1; transform: scale(1.04); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+popover.reaction-popover.motion-in .reaction-bar > button {
+  animation: reaction-spring 160ms ease-out both;
+}
+popover.reaction-popover.motion-again .reaction-bar > button {
+  animation: reaction-spring-again 160ms ease-out both;
+}
+
+popover.reaction-popover.motion-in .reaction-bar > button:nth-child(2),
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(2) { animation-delay: 15ms; }
+popover.reaction-popover.motion-in .reaction-bar > button:nth-child(3),
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(3) { animation-delay: 30ms; }
+popover.reaction-popover.motion-in .reaction-bar > button:nth-child(4),
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(4) { animation-delay: 45ms; }
+popover.reaction-popover.motion-in .reaction-bar > button:nth-child(5),
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(5) { animation-delay: 60ms; }
+popover.reaction-popover.motion-in .reaction-bar > button:nth-child(6),
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(6) { animation-delay: 75ms; }
+popover.reaction-popover.motion-in .reaction-bar > button:nth-child(7),
+popover.reaction-popover.motion-again .reaction-bar > button:nth-child(7) { animation-delay: 90ms; }
 
 button.reaction-quick:hover,
 button.reaction-quick:focus-visible,
@@ -393,3 +431,6 @@ button.picker-tab.sticker-star.active {
 
 button.picker-tab.sticker-star.active { color: #b27b00; }
 .dark button.picker-tab.sticker-star.active { color: #ffd279; }
+
+/* ":" suggestions above the composer: the mention list's look (chat.css). */
+.emoji-suggest-char { font-size: 22px; }

@@ -14,22 +14,15 @@ import (
 	"github.com/diamondburned/gotk4/pkg/pango"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// Link previews (React LinkPreview.tsx): the card under a message's text —
-// a fixed 160 px poster area when the preview has a poster, the title (2
-// lines), the description (2 lines) and the domain. Click or Enter opens
-// the URL. A poster shipped only as a reference is downloaded with
-// model.LinkPreviewer once the card stayed bound for 200 ms (one request
-// per message in flight, 48 paths remembered); the message is then
-// updated with the poster's path. The URL itself is never fetched.
-
+// The link card occupies the photo column above the original, selectable
+// message. Only WhatsApp supplies its poster. Never fetch the linked page.
 const (
-	posterDecodeW     = 576 // poster decode width (cards fill the bubble)
-	linkPreviewMinW   = 240 // card minimum width
-	linkPreviewImageH = 160 // h-40
-	// linkLabelChars caps the labels' natural width, so a card does not
-	// widen a short message's bubble much past 288 px.
+	// Decode to the same 1.91:1 frame that GTK displays. A wider decode
+	// would crop the top and bottom, then GTK would crop the sides again.
+	linkPreviewImageH  = 173
 	linkLabelChars     = 34
 	linkTextMax        = 4096 // bytes of title / description kept
 	posterCacheEntries = 48
@@ -73,7 +66,10 @@ func init() { registerLinkPreviewExtensions() }
 // "m3-linkpreview" screenshot action (init; tests call it after
 // isolateExtensions).
 func registerLinkPreviewExtensions() {
-	registerBubblePart(BubblePartSpec{ID: "linkpreview", Slot: SlotBelowText, Order: 10, New: newLinkPreviewPart})
+	registerBubblePart(BubblePartSpec{
+		ID: "linkpreview", Slot: SlotContent, Kinds: []model.MessageKind{model.KindText},
+		Caption: CaptionBelow, BubbleClass: "photo", New: newLinkPreviewPart,
+	})
 	registerScreenshotAction("m3-linkpreview", m3ShotLinkPreview)
 }
 
@@ -116,9 +112,9 @@ func previewOpenURL(rawURL string) string {
 	return raw
 }
 
-// posterWanted: the preview has a poster that is not on disk yet.
+// posterWanted includes a larger poster behind an inline thumbnail.
 func posterWanted(lp *model.LinkPreview) bool {
-	return lp != nil && lp.ThumbPath == "" && lp.HasPoster
+	return lp != nil && lp.HasPoster && (lp.ThumbPath == "" || lp.HasLargerPoster)
 }
 
 // posterKey identifies a message's poster.
@@ -253,18 +249,17 @@ func (st *posterState) fetched(h *Host, f *posterFetch, chatID, id, path string,
 	h.UpdateMessage(chatID, id, func(m model.Message) model.Message { return withPoster(m, path) })
 }
 
-// withPoster returns m with a new LinkPreview carrying path ("" clears
-// HasPoster: the preview has no usable poster). m is not mutated.
+// withPoster keeps an inline thumbnail if the download returned no poster.
 func withPoster(m model.Message, path string) model.Message {
 	if m.LinkPreview == nil {
 		return m
 	}
 	lp := *m.LinkPreview
-	if path == "" {
-		lp.HasPoster = false
-	} else {
+	lp.HasLargerPoster = false
+	if path != "" {
 		lp.ThumbPath = path
 	}
+	lp.HasPoster = lp.ThumbPath != ""
 	m.LinkPreview = &lp
 	return m
 }
@@ -321,15 +316,7 @@ func newLinkPreviewPart(h *Host) BubblePart {
 
 	p.root = gtk.NewButton()
 	p.root.AddCSSClass("link-preview")
-	// The card fills the bubble's width (WhatsApp Web), not React's 288 px
-	// cap: GTK measures a start-aligned height-for-width widget's width
-	// for its allocated height, where a wrapping label (ellipsizing
-	// forced off) asks for the width that fits its whole text in that
-	// height. A clamping layout manager would need a gotk4 subclass, which
-	// neither v0.3.1 nor v0.4.1 can create with LayoutManagerOverrides
-	// (v0.4.1 panics in instance init: it asserts the parent's overrides
-	// to ObjectOverrides); a C GtkCustomLayout like chatlayout.go would do.
-	p.root.SetSizeRequest(linkPreviewMinW, -1)
+	p.root.SetSizeRequest(view.MediaMaxW, -1)
 	p.root.SetOverflow(gtk.OverflowHidden)
 	p.root.SetChild(card)
 	p.root.ConnectClicked(p.activate)
@@ -376,18 +363,20 @@ func (p *linkPreviewPart) Bind(b BubbleBinding) bool {
 // bindPoster shows the poster area for lp and loads (or schedules) its
 // picture.
 func (p *linkPreviewPart) bindPoster(lp *model.LinkPreview) {
-	path, area := lp.ThumbPath, lp.ThumbPath != "" || lp.HasPoster
-	if posterWanted(lp) {
+	path, fetch := lp.ThumbPath, posterWanted(lp)
+	if fetch {
 		if cached, ok := posterStateOf(p.h).paths.Get(posterKey(p.chatID, p.msgID)); ok {
-			path, area = cached, cached != "" // downloaded before (a reloaded page)
+			fetch = false
+			if cached != "" {
+				path = cached
+			}
 		}
 	}
-	p.image.SetVisible(area)
-	switch {
-	case !area:
-	case path != "":
+	p.image.SetVisible(path != "" || fetch)
+	if path != "" {
 		p.loadPoster(path)
-	default:
+	}
+	if fetch {
 		p.waiting = true
 		gen := p.gen
 		p.stop = append(p.stop, posterAfter(posterDelay, func() {
@@ -405,7 +394,7 @@ func (p *linkPreviewPart) bindPoster(lp *model.LinkPreview) {
 func (p *linkPreviewPart) loadPoster(path string) {
 	p.path, p.waiting = path, true
 	gen := p.gen
-	req := imageRequest{ChatID: p.chatID, Path: path, W: posterDecodeW, H: linkPreviewImageH, Scale: max(p.pic.ScaleFactor(), 1), Fit: fitCover}
+	req := imageRequest{ChatID: p.chatID, Path: path, W: view.MediaMaxW, H: linkPreviewImageH, Scale: max(p.pic.ScaleFactor(), 1), Fit: fitCover}
 	p.stop = append(p.stop, mediaLoaderFor(p.h).Load(req, func(t cachedTexture, err error) {
 		if gen != p.gen {
 			return

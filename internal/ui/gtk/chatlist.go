@@ -221,6 +221,13 @@ func (l *chatList) selectChat(id string) (model.Chat, bool) {
 	return l.byID[id], true
 }
 
+// selectUnlisted makes a chat without a list entry (a channel) the open one:
+// no row is highlighted and no listed chat's messages count as seen.
+func (l *chatList) selectUnlisted(id string) {
+	l.selected = id
+	l.dropTransientExcept("")
+}
+
 // setArchivedView switches between the main and the archived list.
 func (l *chatList) setArchivedView(on bool) { l.archived = on }
 

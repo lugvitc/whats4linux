@@ -54,8 +54,8 @@ needed (`default`, `empty`, `huge`, `login`, `login-timeout`, `offline`,
 **Notes**
 - Do not pair a personal account to test unfinished changes; the fake
   backend covers most UI work.
-- `GSK_RENDERER` picks GTK's renderer (the app defaults to `cairo`; see the
-  README's "Rendering and memory").
+- `GSK_RENDERER` overrides automatic renderer selection. See
+  [Rendering and memory](GUIDE.md#rendering-and-memory) for benchmarks and trade-offs.
 
 ---
 ## 🧠 Project Structure Overview

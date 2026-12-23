@@ -41,10 +41,11 @@ button.bubble-chevron {
                               currentColor 54%, alpha(currentColor, 0) 92%);
   box-shadow: none;
   opacity: 0;
-  transition: opacity 100ms cubic-bezier(0.13, 0.87, 0.5, 1);
+  transition: opacity 120ms cubic-bezier(0.13, 0.87, 0.5, 1);
 }
 
 .bubble.in + .bubble-chevron { color: @recv_bg; }
+window:not(.dark) .bubble.in:not(.quoted):not(.photo):not(.sticker) + .bubble-chevron { color: @secondary; background: none; }
 .bubble.out + .bubble-chevron { color: @sent_bg; }
 .dark .bubble.in + .bubble-chevron { color: @recv_bg_dark; }
 .dark .bubble.out + .bubble-chevron { color: @sent_bg_dark; }
@@ -52,7 +53,7 @@ button.bubble-chevron {
 .bubble-chevron .menu-arrow {
   color: @secondary;
   transform: translateX(32px);
-  transition: transform 100ms cubic-bezier(0.13, 0.87, 0.5, 1);
+  transition: transform 120ms cubic-bezier(0.13, 0.87, 0.5, 1);
 }
 .dark .bubble-chevron .menu-arrow { color: @secondary_dark; }
 .dark .bubble.out + .bubble-chevron .menu-arrow { color: #a7c4b9; }
@@ -161,10 +162,8 @@ button.bubble-chevron.retry-visible { margin-right: 26px; }
 
 /* ---------- full pages (SettingsScreen.tsx covers the window) ---------- */
 
+/* The layer is clear: each page paints its own background and slides in
+ * over the window (pages.go). */
 .full-page-layer {
-  background-color: @panel;
-}
-
-.dark .full-page-layer {
-  background-color: @dark_bg;
+  background-color: transparent;
 }

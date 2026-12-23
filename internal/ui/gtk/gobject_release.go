@@ -45,6 +45,8 @@ package gtkui
 // (*closure.Registry).RangeSignals/Delete, the registry gotk4's own
 // glib.Destroy empties. A gotk4 upgrade must re-check it
 // (TestReleaseGoHandlersBreaksCycles, TestTimelineRowsReleased).
+// keepWithWidget adds (*closure.Registry).Register to that list
+// (TestKeepWithWidget, TestScaledWidgetsReleased).
 
 // #cgo pkg-config: gtk4
 // #include <stdint.h>
@@ -65,6 +67,7 @@ package gtkui
 import "C"
 
 import (
+	"runtime"
 	"unsafe"
 
 	"github.com/diamondburned/gotk4/pkg/core/closure"
@@ -122,4 +125,33 @@ func disconnectGoClosures(obj unsafe.Pointer) {
 		reg.Delete(gclosure)
 		return true
 	})
+}
+
+// widgetKeep is one keepWithWidget entry; its address is the entry's key.
+type widgetKeep struct{ v any }
+
+// keepWithWidget makes w's Go state hold v: v stays reachable for as long as
+// gotk4 keeps w's Go handlers (C holds w, say in a window, or Go holds its
+// wrapper) and is collected with them. It reports false when w has no live
+// Go state to hold v (its wrapper was destroyed).
+//
+// It does what a signal handler capturing v would do, without the signal:
+// nothing is connected to w, so nothing runs when w is disposed (gotk4 logs
+// a warning for every Go "destroy" handler of an object it finalizes) and
+// releaseGoHandlers leaves v alone. Like a handler, v may refer to w itself
+// but to nothing that owns w in C (see the file comment).
+//
+// The entry sits in the object's closure registry under the address of a
+// Go value instead of a GClosure's. That address stays taken for as long as
+// the entry holds the value, so no GClosure can have it. Main thread only.
+func keepWithWidget(w gtk.Widgetter, v any) bool {
+	obj := C.w4l_widget(C.uintptr_t(coreglib.InternObject(gtk.BaseWidget(w)).Native()))
+	box := intern.TryGet(unsafe.Pointer(obj))
+	runtime.KeepAlive(w)
+	if box == nil {
+		return false
+	}
+	k := &widgetKeep{v: v}
+	box.Closures().Register(unsafe.Pointer(k), &closure.FuncStack{Func: func() *widgetKeep { return k }})
+	return true
 }

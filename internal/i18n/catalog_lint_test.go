@@ -17,8 +17,8 @@ import (
 // literally; usedDirs also contribute msgids (string literals) for the
 // stale-key check.
 var (
-	lintDirs = []string{"../ui/gtk", "../view"}
-	usedDirs = []string{"../ui/gtk", "../view", "../backend", "../../cmd"}
+	lintDirs = []string{"../ui/gtk", "../view", "../notify"}
+	usedDirs = []string{"../ui/gtk", "../view", "../notify", "../backend", "../../cmd"}
 )
 
 // msgidFields are struct fields that carry msgids by contract (the gtkui

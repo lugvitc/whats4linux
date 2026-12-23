@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -171,6 +172,10 @@ func TestSettingsPageNav(t *testing.T) {
 			}
 			if p.selfName.Text() != "Me" || p.content.VisibleChildName() != "empty" || p.Selected() != "" {
 				failf("profile %q pane %q", p.selfName.Text(), p.content.VisibleChildName())
+			}
+			// Sibling categories switch with a quick crossfade, not a slide.
+			if p.content.TransitionType() != gtk.StackTransitionTypeCrossfade || p.content.TransitionDuration() != motionFast {
+				failf("category transition %v %d", p.content.TransitionType(), p.content.TransitionDuration())
 			}
 			if len(p.visibleItems()) != 8 {
 				failf("items %v", p.visibleItems())
@@ -427,6 +432,99 @@ func TestSettingsToggles(t *testing.T) {
 	runUISteps(t, b, Options{}, all...)
 }
 
+// TestSettingsDropdownPopupScales: a dropdown's popup follows the UI scale
+// with its text and its spacing. The theme sets a popover's font back to the
+// desktop's, so text without a size of its own stays as it is at 100%.
+func TestSettingsDropdownPopupScales(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	natural := func(l *gtk.Widget) int {
+		_, n, _, _ := l.Measure(gtk.OrientationHorizontal, -1)
+		return n
+	}
+	var pop *gtk.Popover
+	var base int // width of the item's text at 100%
+	at := func(percent int) []uiStep {
+		name := func(s string) string { return fmt.Sprintf("%s at %d%%", s, percent) }
+		px := func(n int) int { return int(float64(n*percent) / 100) } // GTK drops half pixels
+		return []uiStep{
+			{name("scale"), func(u *ui) bool {
+				settingsPrefsOf(u.c.host()).Update(func(s model.Settings) model.Settings {
+					s.FontScale = percent
+					return s
+				}, nil)
+				return uiScalePercent == percent
+			}},
+			{name("restyled"), func(u *ui) bool {
+				dd := setTestDropdowns(setTestPage(u))[1]
+				btn := gtk.BaseWidget(dd.FirstChild())
+				_, h, _, _ := btn.Measure(gtk.OrientationVertical, -1)
+				return h == px(40)+2 // min-height and border
+			}},
+			{name("popup"), func(u *ui) bool {
+				dd := setTestDropdowns(setTestPage(u))[1]
+				dd.Emit("activate")
+				pop = setTestAs[*gtk.Popover](gtk.BaseWidget(dd.LastChild()))
+				return true
+			}},
+			{name("popup with text of the button's size"), func(u *ui) bool {
+				if !pop.Mapped() {
+					return false
+				}
+				rows := setTestFind(pop, "activatable")
+				if len(rows) != len(model.FontScales) || rows[0].Height() == 0 {
+					return false
+				}
+				i := slices.Index(model.FontScales, percent)
+				item := gtk.BaseWidget(rows[i].FirstChild())
+				var shown *gtk.Widget // the same text on the button
+				dd := setTestDropdowns(setTestPage(u))[1]
+				var walk func(w *gtk.Widget)
+				walk = func(w *gtk.Widget) {
+					if l, ok := w.Cast().(*gtk.Label); ok && l.Mapped() && l.Text() == setTestAs[*gtk.Label](item).Text() {
+						shown = w
+					}
+					for c := w.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+						walk(gtk.BaseWidget(c))
+					}
+				}
+				walk(gtk.BaseWidget(dd.FirstChild()))
+				if shown == nil || natural(item) != natural(shown) {
+					return false // an open popup is restyled some frames after the button
+				}
+				width := natural(gtk.BaseWidget(rows[2].FirstChild())) // "100% (Default)"
+				if percent == 100 {
+					base = width
+				}
+				if want := float64(base*percent) / 100; math.Abs(float64(width)-want) > want/20 {
+					failf("%d%%: text %d px wide, %d at 100%%", percent, width, base)
+				}
+				list := gtk.BaseWidget(rows[0].Parent())
+				row, ok1 := rows[0].ComputeBounds(list)
+				in, ok2 := list.ComputeBounds(list.Parent())
+				text := gtk.BaseWidget(rows[0].FirstChild()).Height()
+				if !ok1 || !ok2 || int(row.Height()) != text+2*px(10) || int(in.X()) != px(8) {
+					failf("%d%%: row %v high with %d px of text, list margin %v", percent, row.Height(), text, in.X())
+				}
+				pop.Popdown()
+				return true
+			}},
+			{name("popup closed"), func(*ui) bool { return !pop.Mapped() }},
+		}
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"open general", func(u *ui) bool {
+			if !stepOpenSettings(u) {
+				return false
+			}
+			setTestPage(u).Select("general")
+			return true
+		}},
+		at(100), at(130), at(150), at(80),
+	)...)
+}
+
 var setTestCatalog sync.Once
 
 func TestSettingsDropdowns(t *testing.T) {
@@ -654,6 +752,171 @@ func TestSettingsExternalChange(t *testing.T) {
 	)...)
 }
 
+// TestUIScaleNotReappliedOnMap: where the toolkit applies the display scale
+// itself (Linux, macOS) the platform adds nothing to the Font size setting,
+// so showing the window again (back from the tray, a workspace switch)
+// leaves the installed layer alone. Reinstalling it restyles the whole
+// window, takes every user layer above it (theme, custom CSS) out and back
+// in, and re-applies the chat-list split, all for the same scale.
+func TestUIScaleNotReappliedOnMap(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	var layer *gtk.CSSProvider
+	// splitSettled: the chat list has the width its window asks for.
+	splitSettled := func(u *ui) bool {
+		list := gtk.BaseWidget(u.sidebar.Root)
+		paned, ok := list.Parent().(*gtk.Paned)
+		if !ok {
+			failf("the chat list is in a %T", list.Parent())
+			return false
+		}
+		limit, _ := paned.ObjectProperty("max-position").(int)
+		return paned.Width() > 0 && list.Width() == min(clampSidebarWidth(paned.Width()), limit)
+	}
+	reshow := func(percent int) []uiStep {
+		name := func(s string) string { return fmt.Sprintf("%s at %d%%", s, percent) }
+		return []uiStep{
+			{name("split settled"), splitSettled},
+			{name("hide"), func(u *ui) bool {
+				layer = u.css.layers[fontScaleLayer]
+				if layer == nil || uiScalePercent != percent || (layer.String() == "") != (percent == 100) {
+					failf("%d%%: layer %v, UI scale %d", percent, layer != nil, uiScalePercent)
+				}
+				u.window.SetVisible(false)
+				return true
+			}},
+			{name("hidden"), func(u *ui) bool { return !u.window.Mapped() }},
+			{name("show"), func(u *ui) bool {
+				u.window.SetVisible(true)
+				return true
+			}},
+			{name("shown"), func(u *ui) bool { return u.window.Mapped() }},
+			{name("layer kept"), func(u *ui) bool {
+				if u.css.layers[fontScaleLayer] != layer || uiScalePercent != percent {
+					failf("%d%%: the layer was installed again when the window was mapped (UI scale %d)", percent, uiScalePercent)
+				}
+				return true
+			}},
+			{name("split still right"), splitSettled},
+		}
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		reshow(100),
+		uiStep{"130%", func(u *ui) bool {
+			settingsPrefsOf(u.c.host()).Update(func(s model.Settings) model.Settings {
+				s.FontScale = 130
+				return s
+			}, nil)
+			return true
+		}},
+		uiStep{"130% applied", func(u *ui) bool { return uiScalePercent == 130 }},
+		reshow(130),
+	)...)
+}
+
+// TestFontScaleEnds: the Font size dropdown lists every size and Ctrl + / -
+// stop at 150% and 80%. Each size on the way installs its layer (GTK takes
+// it: SetCSSLayerAt rejects a sheet with a parser error, leaving the old
+// one) and is what the Go-sized widgets see; 100% leaves the layer empty.
+func TestFontScaleEnds(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	zoom := func(u *ui, id string) int {
+		for _, s := range extensions.shortcuts {
+			if s.ID == id {
+				s.Activate(u.c.host())
+			}
+		}
+		return u.c.host().Prefs().FontScale
+	}
+	// applied: the layer of percent is the installed one.
+	applied := func(u *ui, percent int) bool {
+		layer := u.css.layers[fontScaleLayer]
+		if layer == nil || uiScalePercent != percent {
+			return false
+		}
+		css := layer.String()
+		if percent == 100 {
+			return css == ""
+		}
+		return strings.Contains(css, fmt.Sprintf("font-size: %d%%", percent))
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"open general", func(u *ui) bool {
+			if !stepOpenSettings(u) {
+				return false
+			}
+			setTestPage(u).Select("general")
+			return true
+		}},
+		uiStep{"dropdown lists every size", func(u *ui) bool {
+			dd := setTestDropdowns(setTestPage(u))[1]
+			labels, ok := dd.Model().Cast().(*gtk.StringList)
+			if !ok || int(labels.NItems()) != len(model.FontScales) {
+				failf("font size dropdown: %T", dd.Model().Cast())
+				return true
+			}
+			for i, p := range model.FontScales {
+				want := fmt.Sprintf("%d%%", p)
+				if p == 100 {
+					want = "100% (Default)"
+				}
+				if got := labels.String(uint(i)); got != want {
+					failf("font size %d reads %q, want %q", i, got, want)
+				}
+			}
+			if dd.Selected() != 2 || !applied(u, 100) {
+				failf("starts at entry %d, UI scale %d", dd.Selected(), uiScalePercent)
+			}
+			return true
+		}},
+		uiStep{"zoom in to the top", func(u *ui) bool {
+			dd := setTestDropdowns(setTestPage(u))[1]
+			for _, want := range []int{110, 120, 130, 140, 150, 150, 150} {
+				if got := zoom(u, "zoom-in"); got != want || !applied(u, want) {
+					failf("zoom in: font scale %d (UI scale %d), want %d applied", got, uiScalePercent, want)
+					return true
+				}
+				if int(dd.Selected()) != slices.Index(model.FontScales, want) {
+					failf("at %d%% the dropdown shows entry %d", want, dd.Selected())
+				}
+			}
+			return true
+		}},
+		uiStep{"saved at the top", func(u *ui) bool { return b.lastSave().FontScale == 150 && !settingsPrefsOf(u.c.host()).Busy() }},
+		uiStep{"zoom out to the bottom", func(u *ui) bool {
+			dd := setTestDropdowns(setTestPage(u))[1]
+			for _, want := range []int{140, 130, 120, 110, 100, 90, 80, 80, 80} {
+				if got := zoom(u, "zoom-out"); got != want || !applied(u, want) {
+					failf("zoom out: font scale %d (UI scale %d), want %d applied", got, uiScalePercent, want)
+					return true
+				}
+				if int(dd.Selected()) != slices.Index(model.FontScales, want) {
+					failf("at %d%% the dropdown shows entry %d", want, dd.Selected())
+				}
+			}
+			return true
+		}},
+		uiStep{"saved at the bottom", func(u *ui) bool { return b.lastSave().FontScale == 80 && !settingsPrefsOf(u.c.host()).Busy() }},
+		uiStep{"the last entry is 150%", func(u *ui) bool {
+			dd := setTestDropdowns(setTestPage(u))[1]
+			dd.SetSelected(uint(len(model.FontScales) - 1))
+			if got := u.c.host().Prefs().FontScale; got != 150 || !applied(u, 150) {
+				failf("last entry: font scale %d, UI scale %d", got, uiScalePercent)
+			}
+			return true
+		}},
+		uiStep{"reset", func(u *ui) bool {
+			if got := zoom(u, "zoom-reset"); got != 100 || !applied(u, 100) {
+				failf("reset: font scale %d, UI scale %d", got, uiScalePercent)
+			}
+			return true
+		}},
+	)...)
+}
+
 func TestZoomShortcuts(t *testing.T) {
 	setTestIsolate(t)
 	b := newSetTestBackend()
@@ -716,7 +979,7 @@ func TestSettingsScreenshotActions(t *testing.T) {
 	var all []uiStep
 	all = append(all, stepLoaded)
 	for _, name := range []string{"settings", "settings-general", "settings-account", "settings-privacy", "settings-chats",
-		"settings-notifications", "settings-shortcuts", "settings-help", "settings-logout", "settings-security"} {
+		"settings-notifications", "settings-shortcuts", "settings-help", "settings-logout", "settings-security", "settings-search"} {
 		var done bool
 		var err error
 		all = append(all, uiStep{name, func(u *ui) bool {
@@ -735,6 +998,10 @@ func TestSettingsScreenshotActions(t *testing.T) {
 			if want == "security" {
 				if p.Selected() != "account" || !p.Nested() {
 					failf("security not nested")
+				}
+			} else if want == "search" {
+				if p.Selected() != "notifications" || p.hit == nil || p.search.Text() == "" {
+					failf("search: %q, revealed %v", p.Selected(), p.hit != nil)
 				}
 			} else if p.Selected() != want {
 				failf("%s selected %q", name, p.Selected())
@@ -848,6 +1115,30 @@ func TestSettingsA11y(t *testing.T) {
 			setTestPage(u).Select("general")
 			if labelled != 5 { // 2 switches + 3 dropdowns
 				failf("labelled-by %d", labelled)
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestNativeTitleBarFollowsTheme(t *testing.T) {
+	setTestIsolate(t)
+	previous := setNativeTitleBarTheme
+	t.Cleanup(func() { setNativeTitleBarTheme = previous })
+	var applied []bool
+	setNativeTitleBarTheme = func(window *gtk.ApplicationWindow, dark bool) {
+		if !window.Realized() {
+			failf("title bar updated before the native window existed")
+		}
+		applied = append(applied, dark)
+	}
+	runUISteps(t, newSetTestBackend(), Options{Theme: "dark"}, steps(
+		stepLoaded,
+		uiStep{"switch the realized window to light and back", func(u *ui) bool {
+			u.theme.setMode("light")
+			u.theme.toggle()
+			if !slices.Equal(applied, []bool{true, false, true}) {
+				failf("title bar themes %v, want dark, light, dark", applied)
 			}
 			return true
 		}},

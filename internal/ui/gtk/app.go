@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log"
 	"math"
@@ -20,14 +21,16 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/notify"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // The separate AppIndicator process and XDG login entry are Linux integrations.
 const linuxDesktop = runtime.GOOS == "linux"
 
-// Windows registers its in-process notification icon at startup.
+// Windows registers its native desktop integrations at startup.
 var startNativeTray func(*ui) func()
+var setNativeTitleBarTheme func(*gtk.ApplicationWindow, bool)
 
 // AppID is the GApplication identifier (single instance per session).
 const AppID = "net.lugvitc.whats4linux"
@@ -305,6 +308,8 @@ type ui struct {
 	banner   *ConnBanner
 	surface  *gtk.Overlay // window child: pages, full pages, toast
 
+	chatRelayout func() // re-applies the chat-list split (UI scale changes)
+
 	// Extension surfaces (sidepanel.go, pages.go).
 	panel          *sidePanelHost
 	fullPages      *pageHost
@@ -323,10 +328,14 @@ type ui struct {
 
 	toastLabel *gtk.Label
 	toastBox   *gtk.Revealer
+	toastRise  func() // replays the toast's rise (css/base.css)
 	toastTimer coreglib.SourceHandle
 	focus      latest            // SetWindowFocused calls
 	notified   map[string]string // chat ID -> message ID of the notification shown
 	logouts    int               // EventLoggedOut count: notifications prepared before one are dropped
+
+	toasts       notify.Toaster // native notifications (Windows); nil: GNotification
+	toastSession string         // names this run and account in a toast
 
 	loadSeq     int  // ListChats generation; stale results are dropped
 	chatsLoaded bool // first ListChats finished (ok or error)
@@ -338,7 +347,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	ctx, cancel := context.WithCancel(context.Background())
 	freezeExtensions() // registrations must come from init() or before Run
 	tuneHeap()
-	u := &ui{app: app, b: b, opts: opts, exit: exit, ctx: ctx, cancel: cancel, poster: newMainLoopPoster()}
+	u := &ui{app: app, b: b, opts: opts, exit: exit, ctx: ctx, cancel: cancel, poster: newMainLoopPoster(), toasts: newToaster()}
 	u.c = &Context{
 		Ctx:     ctx,
 		Backend: b,
@@ -374,6 +383,9 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	} else {
 		u.window.SetDefaultSize(opts.Width, opts.Height)
 	}
+	if runtime.GOOS == "windows" {
+		keepMaximizedSize(&u.window.Window)
+	}
 
 	u.css = newCSSManager(gdk.DisplayGetDefault(), assets, opts.CSSDevDir)
 	if err := u.css.start(); err != nil {
@@ -381,9 +393,21 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 		return nil, fmt.Errorf("css: %w", err)
 	}
 	u.theme = newTheme(effectiveTheme(opts.Theme, prefs.Theme), u.window, u.poster.post)
+	syncTitleBar := func() {
+		if setNativeTitleBarTheme != nil && u.window.Realized() && u.window.Decorated() {
+			setNativeTitleBarTheme(u.window, u.theme.isDark())
+		}
+	}
+	if setNativeTitleBarTheme != nil {
+		// The native window handle first exists at realize, before the first paint.
+		u.window.ConnectRealize(syncTitleBar)
+	}
 
 	u.build()
-	u.theme.onChange = u.chatView.restyle // link colors follow the theme
+	u.theme.onChange = func() {
+		syncTitleBar()
+		u.chatView.restyle() // link colors follow the theme
+	}
 	u.installShortcuts()
 	u.installActions(app)
 	u.installNotificationActions(app)
@@ -525,6 +549,7 @@ func (u *ui) toast(text string) {
 		return
 	}
 	u.toastLabel.SetText(text)
+	u.toastRise()
 	u.toastBox.SetRevealChild(true)
 	if u.toastTimer != 0 {
 		coreglib.SourceRemove(u.toastTimer)
@@ -548,7 +573,7 @@ func (u *ui) build() {
 		chat.Unread = u.sidebar.selectedUnread // the chat view acknowledges these
 		u.withdrawNotification(chat.ID)
 		if chat.ID != u.chatView.ChatID() {
-			u.panel.close("") // panels belong to the chat they were opened for
+			u.panel.closeNow() // panels belong to the chat they were opened for
 		}
 		u.contentPage.close("")
 		u.chatView.Open(chat)
@@ -585,12 +610,15 @@ func (u *ui) build() {
 	paned.SetEndChild(contentArea)
 	paned.SetResizeEndChild(true)
 	paned.SetShrinkEndChild(false)
-	sizeChatList(paned, u.opts.Width)
+	u.chatRelayout = sizeChatList(paned, u.opts.Width)
 
 	// Sized by the shown page only: the login card must not set the main
 	// page's minimum (a 552 px minimum height clipped the composer in a
 	// 498 px tiled window).
 	u.pages = gtk.NewStack()
+	// Login and the main page are not siblings in a sequence: crossfade.
+	u.pages.SetTransitionType(gtk.StackTransitionTypeCrossfade)
+	u.pages.SetTransitionDuration(motionPage)
 	u.pages.SetHhomogeneous(false)
 	u.pages.SetVhomogeneous(false)
 	u.pages.AddNamed(u.login.Root, PageLogin)
@@ -610,6 +638,8 @@ func (u *ui) build() {
 	u.toastLabel.SetWrap(true)
 	u.toastBox = gtk.NewRevealer()
 	u.toastBox.SetTransitionType(gtk.RevealerTransitionTypeCrossfade)
+	u.toastBox.SetTransitionDuration(motionBase)
+	u.toastRise = entranceReplay(u.toastLabel)
 	u.toastBox.SetHAlign(gtk.AlignCenter)
 	u.toastBox.SetVAlign(gtk.AlignEnd)
 	u.toastBox.SetCanTarget(false)
@@ -626,9 +656,13 @@ func (u *ui) build() {
 // sizeChatList follows the allocated window width, including after tiling or
 // maximizing. A manually moved divider keeps the chosen pixel width whenever
 // the two panes fit. GTK still enforces both minimums in a narrow window.
-func sizeChatList(paned *gtk.Paned, initialWidth int) {
+// The returned func re-applies the split outside a resize (UI scale changes).
+func sizeChatList(paned *gtk.Paned, initialWidth int) func() {
 	paned.SetPosition(clampSidebarWidth(initialWidth))
-	var width, manual int
+	// width is the paned width of the last pass (0: none yet) and manual the
+	// position the user dragged the divider to (0: none). settled is where
+	// this code or GTK's allocation last left the divider.
+	var width, manual, settled int
 	pending := false
 	paned.NotifyProperty("position", func() {
 		// A resize can also move the divider when GTK clamps either pane.
@@ -636,31 +670,59 @@ func sizeChatList(paned *gtk.Paned, initialWidth int) {
 			manual = paned.Position()
 		}
 	})
+	apply := func() {
+		width = paned.Width()
+		span := width
+		if span == 0 {
+			span = initialWidth // not allocated yet: the width the window asks for
+		}
+		target := manual
+		if target == 0 {
+			target = clampSidebarWidth(span)
+		}
+		if limit, ok := paned.ObjectProperty("max-position").(int); ok {
+			target = min(target, limit)
+		}
+		paned.SetPosition(target)
+		settled = paned.Position()
+	}
 	// GtkPaned's maximum position changes during allocation. Apply the new
 	// split on the following frame, outside GTK's layout pass.
 	paned.NotifyProperty("max-position", func() {
+		// The same allocation may have clamped the divider to keep a pane's
+		// minimum (a tiling compositor made the window narrow). That move
+		// is GTK's, never a drag: the split comes back with the room.
+		settled = paned.Position()
 		if pending {
 			return
 		}
 		pending = true
 		paned.AddTickCallback(func(gtk.Widgetter, gdk.FrameClocker) bool {
-			width = paned.Width()
-			target := manual
-			if target == 0 {
-				target = clampSidebarWidth(width)
+			// A drag can land between the allocation and this pass: the
+			// user's position wins over the split about to be restored.
+			if pos := paned.Position(); pos != settled {
+				manual = pos
 			}
-			if limit, ok := paned.ObjectProperty("max-position").(int); ok {
-				target = min(target, limit)
-			}
-			paned.SetPosition(target)
+			apply()
 			pending = false
 			return false
 		})
 	})
+	return func() {
+		// Guard the position handler: this move is ours, not the user's. A
+		// pass that is still to run stays pending.
+		was := pending
+		pending = true
+		apply()
+		pending = was
+	}
 }
 
+// clampSidebarWidth is the chat-list width for a window width: a third of it,
+// at least the sidebar's default. The default follows the UI scale; the split
+// is not capped, so the sidebar keeps growing with the window.
 func clampSidebarWidth(width int) int {
-	return max(sidebarWidth, width/3)
+	return max(scaleSize(sidebarWidth, uiScalePercent), width/3)
 }
 
 // newWelcome copies ChatScreen.tsx WelcomeScreen.
@@ -735,8 +797,8 @@ func (u *ui) installShortcuts() {
 		gtk.NewCallbackAction(func(gtk.Widgetter, *glib.Variant) bool { return u.escape() }),
 	))
 	addExtensionShortcuts(ctrl, extensions, u.c.host())
-	// Last of all: Escape leaves a chat opened from a community home or
-	// the Channels tab back to it (Host.RegisterChatBack, chatback.go).
+	// Last of all: Escape leaves a chat opened from a community home back
+	// to it (Host.RegisterChatBack, chatback.go).
 	ctrl.AddShortcut(gtk.NewShortcut(
 		gtk.NewShortcutTriggerParseString("Escape"),
 		gtk.NewCallbackAction(func(gtk.Widgetter, *glib.Variant) bool { return u.c.host().runChatBack() }),
@@ -859,6 +921,7 @@ func (u *ui) route(ev model.Event) {
 		u.sidebar.Apply(ev)
 		if id := eventChatID(ev); id != "" && id == u.chatView.ChatID() {
 			u.chatView.Apply(ev)
+			u.chatView.followChannel(ev)
 		}
 	case model.EventMessageUpdate, model.EventMessageDeleted:
 		if id := eventChatID(ev); id != "" && id == u.chatView.ChatID() {
@@ -884,6 +947,7 @@ func (u *ui) route(ev model.Event) {
 	case model.EventChatUpdate:
 		u.sidebar.Apply(ev)
 		u.chatView.chatChanged(ev.Chat)
+		u.chatView.followChannel(ev)
 	case model.EventPictureUpdate:
 		u.sidebar.RefreshAvatar(ev.JID)
 		u.chatView.pictureChanged(ev.JID)
@@ -899,12 +963,13 @@ func (u *ui) route(ev model.Event) {
 // timeline, typing line, composer, drafts and pending fetches), the self
 // avatar, and notifications still being prepared. Main thread.
 func (u *ui) loggedOut() {
-	u.logouts++ // notifications in preparation belong to the old account
+	u.logouts++                  // notifications in preparation belong to the old account
+	u.toastSession = rand.Text() // and so do toasts still on screen
 	u.login.SetStatus(model.LoginLoggedOut)
 	u.banner.SetStatus(model.LoginLoggedOut)
 	u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), model.LoginLoggedOut))
 	u.loadSeq++ // drop a chat list load still in flight
-	u.panel.close("")
+	u.panel.closeNow()
 	u.fullPages.closeAll()
 	u.contentPage.close("")
 	u.chatView.Close()

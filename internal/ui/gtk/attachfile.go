@@ -232,7 +232,7 @@ func outboxDir() (string, error) {
 		return "", fmt.Errorf("outbox: %w", err)
 	}
 	if !st.IsDir() {
-		return "", fmt.Errorf("outbox: %s is not a directory", dir)
+		return "", errors.New("outbox: not a directory") // logged: no path
 	}
 	if st.Mode().Perm() != 0o700 {
 		if err := os.Chmod(dir, 0o700); err != nil {
@@ -365,6 +365,8 @@ type stagedItem struct {
 	Temp bool   // Att.Path is an outbox file (deleted when dropped or sent)
 	Name string // shown name
 	Size int64
+
+	Animated bool // an animated GIF: sent as a looping video (sendMedia)
 }
 
 // attachPhase is the state of one chat's staged attachment.

@@ -232,12 +232,14 @@ func TestUpdateStatusFailed(t *testing.T) {
 }
 
 func TestStatusAdvances(t *testing.T) {
-	S := []model.MessageStatus{model.StatusPending, model.StatusSent, model.StatusDelivered, model.StatusRead, model.StatusPlayed, model.StatusFailed}
+	S := []model.MessageStatus{model.StatusPending, model.StatusSent, model.StatusDelivered, model.StatusRead, model.StatusPlayed, model.StatusFailed, model.StatusUnconfirmed}
 	for _, cur := range S {
 		for _, next := range S {
 			want := next > cur && next != model.StatusFailed
-			if next == model.StatusFailed {
+			if next == model.StatusFailed || next == model.StatusUnconfirmed {
 				want = cur == model.StatusPending
+			} else if cur == model.StatusUnconfirmed {
+				want = next >= model.StatusSent && next <= model.StatusPlayed
 			}
 			if got := StatusAdvances(cur, next); got != want {
 				t.Errorf("StatusAdvances(%v, %v) = %v, want %v", cur, next, got, want)

@@ -18,18 +18,22 @@ type infoKind int
 const (
 	infoContact infoKind = iota
 	infoGroup
+	infoChannel
 )
 
 // infoKindOf reports which panel chat gets: direct chats show contact
-// info, groups (community sub-groups included) group info; channels,
-// broadcast lists, status and community parents have none.
+// info, groups (community sub-groups included) group info, channels
+// channel info; broadcast lists, status and community parents have none.
 func infoKindOf(chat model.Chat) (infoKind, bool) {
 	if strings.TrimSpace(chat.ID) == "" {
 		return 0, false
 	}
+	if strings.HasSuffix(chat.ID, "@newsletter") {
+		return infoChannel, true
+	}
 	switch chat.Kind {
 	case model.ChatDirect:
-		if strings.HasSuffix(chat.ID, "@broadcast") || strings.HasSuffix(chat.ID, "@newsletter") {
+		if strings.HasSuffix(chat.ID, "@broadcast") {
 			return 0, false
 		}
 		return infoContact, true
@@ -38,14 +42,27 @@ func infoKindOf(chat model.Chat) (infoKind, bool) {
 			return 0, false
 		}
 		return infoGroup, true
+	case model.ChatNewsletter:
+		return infoChannel, true
 	}
 	return 0, false
 }
 
+// hasDisappearingTimer reports whether chat can have a disappearing-
+// messages timer: the direct chats and groups with an info panel, never a
+// channel (its info panel has no timer row).
+func hasDisappearingTimer(chat model.Chat) bool {
+	k, ok := infoKindOf(chat)
+	return ok && k != infoChannel
+}
+
 // infoTitle is the side panel title (a msgid).
 func infoTitle(k infoKind) string {
-	if k == infoGroup {
+	switch k {
+	case infoGroup:
 		return "Group info"
+	case infoChannel:
+		return "Channel info"
 	}
 	return "Contact info"
 }
@@ -104,8 +121,11 @@ func blockLabel(name string, blocked bool) string {
 
 // reportLabel is the report action row.
 func reportLabel(k infoKind) string {
-	if k == infoGroup {
+	switch k {
+	case infoGroup:
 		return i18n.T("Report group")
+	case infoChannel:
+		return i18n.T("Report channel")
 	}
 	return i18n.T("Report contact")
 }
@@ -173,6 +193,10 @@ func reportNotice(k infoKind, name string, alt bool) confirmSpec {
 		if alt {
 			s.Confirm, s.Danger = i18n.T("Exit group"), true
 		}
+		return s
+	}
+	if k == infoChannel {
+		s.Body = i18n.Tf("whats4linux can't report chats. To report \"%s\", open the channel in WhatsApp on your phone and report it there.", name)
 		return s
 	}
 	s.Body = i18n.Tf("whats4linux can't report chats. To report %s, open the chat in WhatsApp on your phone and report it there.", name)

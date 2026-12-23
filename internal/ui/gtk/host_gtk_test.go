@@ -341,7 +341,7 @@ func TestSidePanelLifecycle(t *testing.T) {
 				failf("closed the wrong panel")
 			}
 			// Escape (window shortcut) closes it.
-			if !u.escape() || closes["votes"] != 1 || h.SidePanelID() != "" || u.panel.root.Visible() {
+			if !u.escape() || h.SidePanelID() != "" {
 				failf("escape: %v", closes)
 			}
 			if u.escape() {
@@ -349,6 +349,9 @@ func TestSidePanelLifecycle(t *testing.T) {
 			}
 			// Chat switch closes it; reopening the same chat keeps it.
 			h.OpenSidePanel(panel("a"))
+			if closes["votes"] != 1 {
+				failf("replacement did not finish close: %v", closes)
+			}
 			u.sidebar.Select("alice@s.whatsapp.net")
 			if h.SidePanelID() != "a" {
 				failf("closed on re-selecting the open chat")
@@ -360,11 +363,14 @@ func TestSidePanelLifecycle(t *testing.T) {
 			// The close button.
 			h.OpenSidePanel(panel("b"))
 			h.CloseSidePanel("")
-			if closes["b"] != 1 {
-				failf("close any")
+			if h.SidePanelID() != "" {
+				failf("close any did not start")
 			}
 			// Logout.
 			h.OpenSidePanel(panel("c"))
+			if closes["b"] != 1 {
+				failf("replacement did not finish close: %v", closes)
+			}
 			u.loggedOut()
 			if closes["c"] != 1 || h.SidePanelID() != "" {
 				failf("logout: %v", closes)
@@ -410,10 +416,15 @@ func TestFullPageAndContentPage(t *testing.T) {
 				failf("ClosePage(\"\") closed a page")
 			}
 			h.ClosePage("settings")
-			if closes["settings"] != 1 || u.fullPages.layer.Visible() {
+			if closes["settings"] != 1 || u.fullPages.top() != "" {
 				failf("close settings: %v", closes)
 			}
-
+			return true
+		}},
+		// The layer hides once the last page has slid out.
+		patient(uiStep{"layer hidden", func(u *ui) bool { return !u.fullPages.layer.Visible() }}, 3),
+		uiStep{"content pages", func(u *ui) bool {
+			h := u.c.Host()
 			// Content page: replaces the welcome pane until a chat opens.
 			h.ShowContent(ContentPage{ID: "community", Body: gtk.NewLabel("c"), OnClose: func() { closes["community"]++ }})
 			if u.content.VisibleChildName() != contentExt {

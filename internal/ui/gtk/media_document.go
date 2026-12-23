@@ -15,12 +15,13 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// Document bubbles (MessageItem.tsx documentMessage): a card with the red
-// extension tile (folded corner), the file name (middle ellipsis, full
-// name in the tooltip), the size (known before download from FileLength)
-// or "Document", and the round download button that saves to Downloads.
-// A click on the card opens a ready document (openDocument) or downloads
-// it and opens it when ready if its chat is still open.
+// Opening the card and saving a copy are separate actions. The file type
+// stays visible even when the middle of a long name is ellipsized.
+var (
+	docSheet    = iconDef{30, "M6 1H18L27 10V26Q27 29 24 29H6Q3 29 3 26V4Q3 1 6 1Z"}
+	docFold     = iconDef{30, "M18 1L27 10H21Q18 10 18 7Z"}
+	docDownload = iconDef{24, "M10.5 2Q10.5 1 12 1Q13.5 1 13.5 2V12L17 8.5L19 10.5L12 17.5L5 10.5L7 8.5L10.5 12ZM1 16H4V20H20V16H23V20Q23 23 20 23H4Q1 23 1 20Z"}
+)
 
 func init() { registerDocumentPart() }
 
@@ -29,7 +30,7 @@ func init() { registerDocumentPart() }
 func registerDocumentPart() {
 	registerBubblePart(BubblePartSpec{
 		ID: "media.document", Slot: SlotContent, Kinds: []model.MessageKind{model.KindDocument},
-		Caption: CaptionBelow, New: newDocumentPart,
+		Caption: CaptionBelow, BubbleClass: "photo", New: newDocumentPart,
 	})
 }
 
@@ -43,17 +44,26 @@ func docDisplayName(m model.Message) string {
 	return i18n.T("Document")
 }
 
-// docMeta is the card's subtitle: the size when known, else "Document",
-// then " · " and the extension badge when the name has one. Pure.
+// docMeta uses whole kilobytes for small documents. Keep the usual
+// precision for larger files and leave out unknown fields.
 func docMeta(md *model.Media, badge string) string {
-	s := i18n.T("Document")
-	if md != nil && md.Size > 0 {
-		s = view.FormatFileSize(md.Size)
+	if badge == "FILE" {
+		badge = ""
 	}
-	if badge != "" && badge != "FILE" {
-		s += " · " + badge
+	if md == nil || md.Size <= 0 {
+		if badge != "" {
+			return badge
+		}
+		return i18n.T("Document")
 	}
-	return s
+	n := md.Size
+	if n >= 1024 && n < 1<<20 {
+		n = ((n + 512) / 1024) * 1024
+	}
+	if badge == "" {
+		return view.FormatFileSize(n)
+	}
+	return badge + " · " + view.FormatFileSize(n)
 }
 
 // documentPart is one document card. Main thread only.
@@ -74,30 +84,19 @@ type documentPart struct {
 
 func newDocumentPart(h *Host) BubblePart {
 	p := &documentPart{h: h}
-	p.root = newDocCardBox(12) // accessible role: button
+	p.root = newDocCardBox(10)
 	p.root.AddCSSClass("doc-card")
-	p.root.SetSizeRequest(240, -1)
-	p.root.SetHAlign(gtk.AlignStart)
+	p.root.SetSizeRequest(view.DocumentMinW, 66)
 	p.root.SetFocusable(true)
 
-	tile := gtk.NewBox(gtk.OrientationVertical, 0)
-	tile.AddCSSClass("doc-badge")
-	tile.SetSizeRequest(40, 48)
-	tile.SetVAlign(gtk.AlignCenter)
-	p.badge = gtk.NewLabel("")
-	p.badge.AddCSSClass("doc-badge-label")
-	p.badge.SetVExpand(true)
-	p.badge.SetHExpand(true)
-	tile.Append(p.badge)
-	corner := gtk.NewBox(gtk.OrientationVertical, 0)
-	corner.AddCSSClass("doc-badge-corner")
-	corner.SetHAlign(gtk.AlignEnd)
-	corner.SetVAlign(gtk.AlignStart)
-	corner.SetCanTarget(false)
 	badge := gtk.NewOverlay()
-	badge.SetChild(tile)
-	badge.AddOverlay(corner)
 	badge.SetVAlign(gtk.AlignCenter)
+	badge.SetChild(newIcon(docSheet, 30, "doc-badge"))
+	badge.AddOverlay(newIcon(docFold, 30, "doc-badge-corner"))
+	p.badge = gtk.NewLabel("")
+	p.badge.SetCanTarget(false)
+	p.badge.AddCSSClass("doc-badge-label")
+	badge.AddOverlay(p.badge)
 	p.root.Append(badge)
 
 	text := gtk.NewBox(gtk.OrientationVertical, 2)
@@ -117,7 +116,7 @@ func newDocumentPart(h *Host) BubblePart {
 	p.root.Append(text)
 
 	p.button = gtk.NewButton()
-	p.button.SetChild(newIcon(iconMediaDownload, 20, "doc-button-icon"))
+	p.button.SetChild(newIcon(docDownload, 24, "doc-button-icon"))
 	p.button.AddCSSClass("doc-button")
 	p.button.SetTooltipText(i18n.T("Download"))
 	p.button.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel},

@@ -66,6 +66,21 @@ func TestAppSettingsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestLoadSettingsReadError(t *testing.T) {
+	dir := withConfigDir(t)
+	LoadSettings()
+	settingsInstance.data["theme"] = "dark"
+	if err := os.Mkdir(filepath.Join(dir, "app_settings.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := LoadSettings(); err == nil {
+		t.Fatal("directory in place of settings file was accepted")
+	}
+	if GetSettings()["theme"] != "dark" {
+		t.Fatal("read error changed the current settings")
+	}
+}
+
 func TestNotificationsEnabledFrom(t *testing.T) {
 	cases := []struct {
 		in   map[string]any
@@ -162,14 +177,9 @@ func TestFailedWritesChangeNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	misc.ConfigDir = other
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Error("unreadable app_settings.json did not panic")
-			}
-		}()
-		LoadSettings()
-	}()
+	if err := LoadSettings(); err == nil {
+		t.Error("unreadable app_settings.json was accepted")
+	}
 	settingsInstance.path = filepath.Join(other, "app_settings.json")
 	if err := SetNotificationsEnabled(false); err == nil {
 		t.Fatal("rename onto a directory succeeded")

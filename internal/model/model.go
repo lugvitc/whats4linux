@@ -27,8 +27,8 @@ const (
 )
 
 // MessageStatus is the delivery state of a message; ordered by progress.
-// StatusFailed is terminal and only ever replaces StatusPending (see
-// view.StatusAdvances). Append only.
+// StatusFailed is terminal; StatusUnconfirmed can advance on a receipt.
+// Append only: these values are persisted.
 type MessageStatus int
 
 const (
@@ -38,6 +38,7 @@ const (
 	StatusRead
 	StatusPlayed // voice/video message played; upgrades Read
 	StatusFailed
+	StatusUnconfirmed // the send may have reached the server; a receipt can settle it
 )
 
 // MessageKind is the content type of a message. Append only.

@@ -24,8 +24,29 @@ func TestInfoKindOf(t *testing.T) {
 		{model.Chat{ID: "g@g.us", Kind: model.ChatGroup, ParentJID: "c@g.us", IsDefaultSub: true}, infoGroup, true},
 		{model.Chat{ID: "c@g.us", Kind: model.ChatGroup, IsParent: true}, 0, false},
 		{model.Chat{ID: "c@g.us", Kind: model.ChatCommunity}, 0, false},
-		{model.Chat{ID: "1@newsletter", Kind: model.ChatNewsletter}, 0, false},
-		{model.Chat{ID: "1@newsletter", Kind: model.ChatDirect}, 0, false},
+		{model.Chat{ID: "1@newsletter", Kind: model.ChatNewsletter}, infoChannel, true},
+		{model.Chat{ID: "1@newsletter", Kind: model.ChatDirect}, infoChannel, true},
+		// A channel opened by JID alone (no chat record: the zero kind), as
+		// the transient list entry completes it, and whatever kind a stale
+		// record may carry: the JID decides.
+		{model.Chat{ID: "120363400000000001@newsletter"}, infoChannel, true},
+		{transientChat(model.Chat{ID: "120363400000000001@newsletter"}), infoChannel, true},
+		{model.Chat{ID: "1@newsletter", Kind: model.ChatGroup}, infoChannel, true},
+		{model.Chat{ID: "1@newsletter", Kind: model.ChatGroup, IsParent: true}, infoChannel, true},
+		{model.Chat{ID: "1@newsletter", Kind: model.ChatCommunity}, infoChannel, true},
+		{model.Chat{ID: "1@newsletter", Kind: model.ChatBroadcast}, infoChannel, true},
+		{model.Chat{ID: "1@newsletter", Kind: model.ChatKind(99)}, infoChannel, true},
+		{model.Chat{ID: "odd", Kind: model.ChatNewsletter}, infoChannel, true},
+		// Only the server part counts.
+		{model.Chat{ID: "newsletter@s.whatsapp.net", Kind: model.ChatDirect}, infoContact, true},
+		// A community's announcement group is a group; its parent has no panel.
+		{model.Chat{ID: "ann@g.us", Kind: model.ChatGroup, ParentJID: "c@g.us", ParentName: "C", IsDefaultSub: true}, infoGroup, true},
+		{model.Chat{ID: "c@g.us", Kind: model.ChatGroup, ParentJID: "c@g.us", IsParent: true, IsDefaultSub: true}, 0, false},
+		{transientChat(model.Chat{ID: "g@g.us"}), infoGroup, true},
+		{transientChat(model.Chat{ID: "1@s.whatsapp.net"}), infoContact, true},
+		{transientChat(model.Chat{ID: "status@broadcast"}), 0, false},
+		{model.Chat{ID: "list@broadcast", Kind: model.ChatBroadcast}, 0, false},
+		{model.Chat{ID: strings.Repeat("9", 4096) + "@newsletter", Kind: model.ChatNewsletter}, infoChannel, true},
 		{model.Chat{ID: "status@broadcast", Kind: model.ChatBroadcast}, 0, false},
 		{model.Chat{ID: "status@broadcast", Kind: model.ChatDirect}, 0, false},
 		{model.Chat{ID: "", Kind: model.ChatDirect}, 0, false},
@@ -40,11 +61,15 @@ func TestInfoKindOf(t *testing.T) {
 		if hasChatInfo(c.chat) != c.ok {
 			t.Errorf("hasChatInfo(%q)", c.chat.ID)
 		}
+		// A timer exists exactly for the chats with contact or group info.
+		if want := c.ok && c.kind != infoChannel; hasDisappearingTimer(c.chat) != want {
+			t.Errorf("hasDisappearingTimer(%+v) = %v", c.chat, !want)
+		}
 	}
-	if infoTitle(infoContact) != "Contact info" || infoTitle(infoGroup) != "Group info" {
+	if infoTitle(infoContact) != "Contact info" || infoTitle(infoGroup) != "Group info" || infoTitle(infoChannel) != "Channel info" {
 		t.Error("titles")
 	}
-	if reportLabel(infoContact) != "Report contact" || reportLabel(infoGroup) != "Report group" {
+	if reportLabel(infoContact) != "Report contact" || reportLabel(infoGroup) != "Report group" || reportLabel(infoChannel) != "Report channel" {
 		t.Error("report labels")
 	}
 }
@@ -141,7 +166,15 @@ func TestReportNotice(t *testing.T) {
 	if g.Confirm != "Exit group" || !g.Danger || !strings.Contains(g.Body, `"Team 🚀"`) {
 		t.Errorf("group notice %+v", g)
 	}
-	for _, k := range []infoKind{infoContact, infoGroup} {
+	// A channel has no alternative to offer: never a confirm button.
+	for _, alt := range []bool{false, true} {
+		ch := reportNotice(infoChannel, "Tech Daily 📰", alt)
+		if ch.Title != "Reporting isn't available" || ch.Confirm != "" || ch.Danger || ch.Cancel != "OK" || !ch.SafeDefault ||
+			!strings.Contains(ch.Body, `"Tech Daily 📰"`) || !strings.Contains(ch.Body, "open the channel in WhatsApp on your phone") {
+			t.Errorf("channel notice (alt %v) %+v", alt, ch)
+		}
+	}
+	for _, k := range []infoKind{infoContact, infoGroup, infoChannel} {
 		n := reportNotice(k, "X", false)
 		if n.Confirm != "" || n.Danger || n.Cancel != "OK" {
 			t.Errorf("notice without an alternative %+v", n)
@@ -210,7 +243,8 @@ func TestInfoStateApply(t *testing.T) {
 }
 
 func TestShotFixtureIDs(t *testing.T) {
-	if shotGroupID != fake.M5GroupID || shotContactID != fake.M5ContactID || shotBlockedID != fake.M5BlockedID {
+	if shotGroupID != fake.M5GroupID || shotContactID != fake.M5ContactID || shotBlockedID != fake.M5BlockedID ||
+		shotChannelID != fake.M5ChannelIDs[0] {
 		t.Fatal("screenshot fixture IDs differ from the fake m5 scenario")
 	}
 }

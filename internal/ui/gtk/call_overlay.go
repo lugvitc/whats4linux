@@ -77,7 +77,7 @@ func (o *callOverlay) build() {
 	o.devices = newCallDevicePanel(o)
 	o.revealer = gtk.NewRevealer()
 	o.revealer.SetTransitionType(gtk.RevealerTransitionTypeSlideDown)
-	o.revealer.SetTransitionDuration(300) // React gsap 0.3 s
+	o.revealer.SetTransitionDuration(motionPage)
 	o.revealer.SetChild(o.devices.root)
 	o.root.Append(o.revealer)
 

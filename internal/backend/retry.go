@@ -32,7 +32,7 @@ func (b *Backend) RetryMessage(ctx context.Context, chatID, id string) error {
 	if err != nil {
 		return err
 	}
-	if !m.FromMe || m.Status != model.StatusFailed || m.Deleted || m.ViewOnce {
+	if !m.FromMe || (m.Status != model.StatusFailed && m.Status != model.StatusUnconfirmed) || m.Deleted || m.ViewOnce {
 		return model.ErrNotAllowed
 	}
 	if err = b.writeRefused(ctx, client, chat); err != nil {

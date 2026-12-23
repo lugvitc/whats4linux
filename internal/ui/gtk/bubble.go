@@ -13,15 +13,13 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// Horizontal geometry copied from MessageItem.tsx: bubbles have "mx-5"
-// (20px each side); group received bubbles have a 28px sender avatar column
-// with "ml-3" (12px) and the bubble "ml-2 mr-5".
+// The sender gap has room for the 8px tail and 4px of clear space.
 const (
 	bubbleMargin       = 20
 	senderAvatarSize   = 28
-	senderAvatarMargin = 12
+	senderAvatarMargin = bubbleMargin
 	senderAvatarIcon   = 20 // [&_svg]:w-5
-	senderBubbleGap    = 8
+	senderBubbleGap    = 12
 )
 
 // timelineRow renders one timeline row: a date separator or a message bubble.
@@ -45,7 +43,7 @@ type timelineRow struct {
 	body        *gtk.Box
 	footer      *gtk.Box
 	metaParent  *gtk.Box
-	pollTail    *gtk.Box
+	tail        *gtk.DrawingArea
 	voiceAvatar *gtk.Overlay
 	placeholder *mediaIcon
 	sender      *gtk.Label
@@ -69,7 +67,7 @@ type timelineRow struct {
 	chat        func() model.Chat     // the open chat (BubbleBinding.Chat)
 	highlighted func(key string) bool // JumpToMessage highlight
 	msg         *model.Message        // bound message (nil: separator)
-	bubbleWrap  *gtk.Overlay          // bubble + menu chevron (message actions)
+	bubbleWrap  *gtk.Overlay          // bubble + menu chevron and unmeasured tail
 	bubbleSide  *gtk.Box              // bubble column + side slot
 	system      *gtk.Box              // system/notice pill (registerSystemRow)
 	systemShown *model.Message        // message the system pill renders
@@ -138,7 +136,7 @@ func newTimelineRow(c *Context) *timelineRow {
 	click := gtk.NewGestureClick()
 	click.SetButton(1)
 	click.ConnectReleased(func(n int, _, _ float64) {
-		if n != 1 || w.msg == nil || w.msg.Status != model.StatusFailed {
+		if n != 1 || w.msg == nil || (w.msg.Status != model.StatusFailed && w.msg.Status != model.StatusUnconfirmed) {
 			return
 		}
 		if w.msg.Kind == kindUpload {
@@ -408,7 +406,9 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	w.text.SetVisible(showText)
 	setClass(&w.row.Widget, "photo-row", content != nil && content.BubbleClass == "photo")
 	isPoll := content != nil && content.BubbleClass == "poll"
-	extra += w.layoutPoll(isPoll, m.FromMe, r.FirstInGroup && !announcement)
+	bareSticker := w.bubble.HasCSSClass("sticker") && !w.bubble.HasCSSClass("quoted")
+	w.showTail(r.FirstInGroup && !announcement && !bareSticker, m.FromMe)
+	extra += w.layoutPoll(isPoll, m.FromMe)
 	setRowExtra(w.row, extra)
 	voice := w.placeFooter(content, showText)
 	if groupIn {
@@ -424,7 +424,10 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	}
 	// Breaking inside long words (URLs) must not add hyphens, like the web
 	// UI's break-words.
-	setRichText(w.text, text, spans, textStyle{dark: w.dark(), phLen: phLen, noHyphens: true})
+	setRichText(w.text, text, spans, textStyle{
+		dark: w.dark(), phLen: phLen, noHyphens: true,
+		linkPreview: content != nil && content.ID == "linkpreview",
+	})
 
 	w.edited.SetVisible(m.Edited && !m.Deleted)
 	w.star.SetVisible(m.Starred && !m.Deleted)
@@ -432,20 +435,58 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	// The shared tick advances only once every item has reached that state.
 	for _, child := range r.Album {
 		at = child.At
-		status = min(status, child.Status)
+		if child.Status == model.StatusUnconfirmed || status != model.StatusUnconfirmed && child.Status < status {
+			status = child.Status
+		}
 	}
-	if isPoll {
-		w.time.SetText(at.Format("3:04 pm"))
-	} else {
-		w.time.SetText(view.MessageTime(at))
-	}
+	w.time.SetText(view.MessageTime(at))
 	w.ticks.SetVisible(m.FromMe && !m.Kind.IsNotice())
 	if w.menu != nil {
-		setClass(&w.menu.chevron.Widget, "retry-visible", m.FromMe && status == model.StatusFailed)
+		setClass(&w.menu.chevron.Widget, "retry-visible", m.FromMe && (status == model.StatusFailed || status == model.StatusUnconfirmed))
 	}
 	if m.FromMe {
 		w.setStatus(status)
 	}
+}
+
+// showTail keeps the first bubble in a run aligned with its neighbours.
+// The tail paints into the gutter without moving the menu or capturing input.
+func (w *timelineRow) showTail(show, outgoing bool) {
+	show = show && w.bubbleWrap != nil
+	setClass(&w.bubble.Widget, "tailed", show)
+	if !show {
+		if w.tail != nil {
+			w.tail.SetVisible(false)
+		}
+		return
+	}
+	if w.tail == nil {
+		w.tail = gtk.NewDrawingArea()
+		w.tail.AddCSSClass("bubble-tail")
+		w.tail.SetContentWidth(8)
+		w.tail.SetContentHeight(12)
+		w.tail.SetVAlign(gtk.AlignStart)
+		w.tail.SetCanTarget(false)
+		w.tail.SetDrawFunc(drawBubbleTail)
+		w.bubbleWrap.AddOverlay(w.tail)
+	}
+	w.tail.SetVisible(true)
+	if outgoing {
+		w.tail.SetHAlign(gtk.AlignEnd)
+	} else {
+		w.tail.SetHAlign(gtk.AlignStart)
+	}
+}
+
+func drawBubbleTail(da *gtk.DrawingArea, cr *cairo.Context, width, height int) {
+	color := da.Color()
+	cr.SetSourceRGBA(float64(color.Red()), float64(color.Green()), float64(color.Blue()), float64(color.Alpha()))
+	cr.MoveTo(8, 0)
+	cr.LineTo(2.5, 0)
+	cr.CurveTo(1.1, 0, 0.6, 1.3, 1.45, 2.65)
+	cr.LineTo(8, 11.5)
+	cr.ClosePath()
+	cr.Fill()
 }
 
 // A missing media part or a deleted message uses the fallback label.
@@ -507,14 +548,16 @@ func (w *timelineRow) placeFooter(content *BubblePartSpec, showText bool) (hasAv
 // mark with a tooltip when sending failed.
 func (w *timelineRow) setStatus(st model.MessageStatus) {
 	setClass(&w.ticks.Widget, "read", st == model.StatusRead || st == model.StatusPlayed)
-	setClass(&w.ticks.Widget, "failed", st == model.StatusFailed)
+	setClass(&w.ticks.Widget, "failed", st == model.StatusFailed || st == model.StatusUnconfirmed)
 	retryable := false
-	if st == model.StatusFailed && w.msg != nil {
+	if (st == model.StatusFailed || st == model.StatusUnconfirmed) && w.msg != nil {
 		a, ok := w.actionCtx()
 		retryable = w.msg.Kind == kindUpload || (ok && retryVisible(a))
 	}
 	setPointerCursor(w.ticks, retryable)
-	if retryable {
+	if st == model.StatusUnconfirmed {
+		w.ticks.SetTooltipText(i18n.T("Delivery unconfirmed; check your phone before sending again"))
+	} else if retryable {
 		w.ticks.SetTooltipText(i18n.T("Send again"))
 	} else if st == model.StatusFailed {
 		w.ticks.SetTooltipText(i18n.T("Not sent"))

@@ -64,6 +64,8 @@ enum { W4L_GST_MEDIA_FILE_POINTERS = 5 };
 
 static gpointer (*w4l_gst_play_get_message_bus)(gpointer play);
 static gpointer (*w4l_gst_play_get_pipeline)(gpointer play);
+static void (*w4l_gst_play_set_rate)(gpointer play, double rate);
+static double (*w4l_gst_play_get_rate)(gpointer play);
 static void (*w4l_gst_bus_set_flushing)(gpointer bus, gboolean flushing);
 static gboolean (*w4l_gst_bus_have_pending)(gpointer bus);
 static GSource *(*w4l_gst_bus_create_watch)(gpointer bus);
@@ -94,6 +96,8 @@ static void *w4l_loaded(const char *name) {
 static gboolean w4l_gst_resolve_with(void *play_lib, void *gst_lib) {
 	gpointer get_bus = w4l_symbol(play_lib, "gst_play_get_message_bus");
 	gpointer get_pipeline = w4l_symbol(play_lib, "gst_play_get_pipeline");
+	gpointer set_rate = w4l_symbol(play_lib, "gst_play_set_rate");
+	gpointer get_rate = w4l_symbol(play_lib, "gst_play_get_rate");
 	gpointer set_flushing = w4l_symbol(gst_lib, "gst_bus_set_flushing");
 	gpointer have_pending = w4l_symbol(gst_lib, "gst_bus_have_pending");
 	gpointer create_watch = w4l_symbol(gst_lib, "gst_bus_create_watch");
@@ -101,6 +105,8 @@ static gboolean w4l_gst_resolve_with(void *play_lib, void *gst_lib) {
 	if (!get_bus || !get_pipeline || !set_flushing || !have_pending || !create_watch || !get_state) return FALSE;
 	w4l_gst_play_get_message_bus = get_bus;
 	w4l_gst_play_get_pipeline = get_pipeline;
+	w4l_gst_play_set_rate = set_rate;
+	w4l_gst_play_get_rate = get_rate;
 	w4l_gst_bus_set_flushing = set_flushing;
 	w4l_gst_bus_have_pending = have_pending;
 	w4l_gst_bus_create_watch = create_watch;
@@ -251,6 +257,19 @@ static gboolean w4l_play_poll(gpointer data) {
 
 int w4l_media_file_guardable(uintptr_t mf_ptr) {
 	return w4l_media_file_play(GTK_MEDIA_FILE((gpointer)mf_ptr)) != NULL;
+}
+
+/* shortcut: speed needs GTK's known GstPlay layout, upgrade when GTK exposes playback rate. */
+int w4l_media_file_set_rate(uintptr_t mf_ptr, double rate) {
+	gpointer play = w4l_media_file_play(GTK_MEDIA_FILE((gpointer)mf_ptr));
+	if (!play || !w4l_gst_play_set_rate) return 0;
+	w4l_gst_play_set_rate(play, rate);
+	return 1;
+}
+
+double w4l_media_file_get_rate(uintptr_t mf_ptr) {
+	gpointer play = w4l_media_file_play(GTK_MEDIA_FILE((gpointer)mf_ptr));
+	return play && w4l_gst_play_get_rate ? w4l_gst_play_get_rate(play) : 0;
 }
 
 /* Closes mf; 1 when its GstPlay was guarded. Main thread only. */

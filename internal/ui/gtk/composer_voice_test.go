@@ -3,6 +3,7 @@ package gtkui
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"testing"
@@ -30,6 +31,9 @@ func TestVoiceRecording(t *testing.T) {
 	data, err := os.ReadFile(item.Att.Path)
 	if err != nil || item.Att.Kind != model.KindAudio || !item.Att.Voice || !isOutboxFile(tempOf(item)) || !bytes.HasPrefix(data, []byte("OggS")) || !bytes.Contains(data, []byte("OpusHead")) {
 		t.Fatalf("invalid voice note %+v %v", item, err)
+	}
+	if head := bytes.Index(data, []byte("OpusHead")); head < 0 || len(data) < head+16 || binary.LittleEndian.Uint32(data[head+12:head+16]) != 16000 {
+		t.Fatal("voice note must be encoded as 16 kHz Opus for WhatsApp phones")
 	}
 	if err := os.Remove(item.Att.Path); err != nil {
 		t.Fatal(err)

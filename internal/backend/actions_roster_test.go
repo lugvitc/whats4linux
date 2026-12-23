@@ -453,3 +453,51 @@ func TestRosterCancelledFetchNoBackoff(t *testing.T) {
 		t.Fatalf("after change: %+v %v", r, err)
 	}
 }
+
+// A caller that found nothing fresh, then lost the CPU until another
+// caller's fetch had ended, gets that result instead of starting a second
+// fetch; maxAge 0 still always fetches.
+func TestRosterFlightAfterFinishedFetch(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return lidGroupInfo(true), nil }
+	if _, err := b.roster(context.Background(), rosterGroup, rosterMaxAge); err != nil {
+		t.Fatal(err)
+	}
+	j, err := parseGroupJID(rosterGroup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, s := b.rosters()
+	f := b.rosterFlight(s, c, j, rosterMaxAge, nil)
+	<-f.done
+	if f.err != nil || !f.r.SelfAdmin {
+		t.Fatalf("late caller got %+v, %v", f.r, f.err)
+	}
+	if n := g.count("GetGroupInfo"); n != 1 {
+		t.Fatalf("fetched %d times, want 1", n)
+	}
+	f = b.rosterFlight(s, c, j, 0, nil)
+	<-f.done
+	if n := g.count("GetGroupInfo"); f.err != nil || n != 2 {
+		t.Fatalf("maxAge 0: fetched %d times, want 2 (%v)", n, f.err)
+	}
+
+	// A caller with a callback relies on it being called: it still fetches.
+	called := make(chan struct{})
+	b.rosterFlight(s, c, j, rosterMaxAge, func(groupRoster) { close(called) })
+	<-called
+	if n := g.count("GetGroupInfo"); n != 3 {
+		t.Fatalf("with a callback: fetched %d times, want 3", n)
+	}
+
+	// A failure within the retry backoff answers the late caller too.
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, errors.New("offline") }
+	if _, err := b.roster(context.Background(), rosterGroup, 0); err == nil {
+		t.Fatal("offline fetch succeeded")
+	}
+	f = b.rosterFlight(s, c, j, rosterMaxAge, nil)
+	<-f.done
+	if n := g.count("GetGroupInfo"); f.err == nil || n != 4 {
+		t.Fatalf("after a failure: fetched %d times, want 4 (%v)", n, f.err)
+	}
+}

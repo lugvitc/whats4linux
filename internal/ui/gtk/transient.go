@@ -11,9 +11,10 @@ import (
 )
 
 // Transient chats: Host.SelectChat can open a chat that is not in the
-// chat list (a community sub-group, a channel, a group member never
-// messaged). It gets a list entry until another chat is selected, the
-// backend's list starts carrying it, or logout.
+// chat list (a community sub-group, a group member never messaged). It gets
+// a list entry until another chat is selected, the backend's list starts
+// carrying it, or logout. A channel gets none: its row is in the Channels
+// tab (Sidebar.openChannel).
 
 // nameLookupTimeout bounds the background name lookup of a transient chat.
 const nameLookupTimeout = 20 * time.Second
@@ -170,9 +171,12 @@ func (l *chatList) dropTransientExcept(keep string) {
 
 // SelectOrAdd opens chat like Select; a chat not in the list first gets a
 // transient entry (see transient.go) whose name is looked up in the
-// background when the caller gave none.
+// background when the caller gave none. A channel, which has no entry,
+// leaves the selected tab alone.
 func (s *Sidebar) SelectOrAdd(chat model.Chat) {
-	s.ShowTab(tabChats)
+	if !isChannelID(chat.ID) {
+		s.ShowTab(tabChats)
+	}
 	s.openInPlace(chat)
 }
 
@@ -180,6 +184,10 @@ func (s *Sidebar) SelectOrAdd(chat model.Chat) {
 func (s *Sidebar) openInPlace(chat model.Chat) {
 	if _, ok := s.list.chat(chat.ID); ok {
 		s.Select(chat.ID)
+		return
+	}
+	if isChannelID(chat.ID) {
+		s.openChannel(chat)
 		return
 	}
 	named := strings.TrimSpace(chat.Name) != ""
@@ -193,7 +201,35 @@ func (s *Sidebar) openInPlace(chat model.Chat) {
 	}
 }
 
-// lookupName resolves a transient chat's name off the main thread.
+// openChannel opens a channel. The chat list has no entry for it and shows
+// no row as open; the Channels tab highlights its row.
+func (s *Sidebar) openChannel(chat model.Chat) {
+	h := s.c.host()
+	tab := channelTabs[h]
+	if strings.TrimSpace(chat.Name) == "" { // only its JID is known here
+		chat = tab.known(chat)
+	}
+	named := strings.TrimSpace(chat.Name) != ""
+	if open, ok := h.OpenChat(); ok && !named && open.ID == chat.ID {
+		chat.Name = open.Name // already open: keep the name shown
+	}
+	s.list.selectUnlisted(chat.ID)
+	s.refresh()
+	if view.ShowsUnread(chat) {
+		s.markRead(chat.ID)
+	}
+	s.selectedUnread = chat.Unread
+	if s.OnSelect != nil {
+		s.OnSelect(transientChat(chat))
+	}
+	tab.opened(chat.ID)
+	if !named {
+		s.lookupName(chat.ID)
+	}
+}
+
+// lookupName resolves the name of a transient chat or an open channel off
+// the main thread.
 func (s *Sidebar) lookupName(id string) {
 	c := s.c
 	if c == nil || c.Backend == nil || c.Post == nil {
@@ -214,11 +250,14 @@ func (s *Sidebar) lookupName(id string) {
 			if gen != s.selfGen {
 				return // logged out meanwhile
 			}
-			if chat, ok := s.list.renameTransient(id, name); ok {
+			chat, ok := s.list.renameTransient(id, name)
+			if ok {
 				s.refresh()
-				if s.OnRename != nil {
-					s.OnRename(chat)
-				}
+			} else if isChannelID(id) {
+				chat, ok = model.Chat{ID: id, Name: name}, true
+			}
+			if ok && s.OnRename != nil {
+				s.OnRename(chat)
 			}
 		})
 	}()

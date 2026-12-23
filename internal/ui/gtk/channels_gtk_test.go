@@ -164,13 +164,11 @@ func TestChannelsTab(t *testing.T) {
 			id := tab.shownCs[1].ID
 			tab.rows[1].row.Activate()
 			chat, ok := u.c.Host().OpenChat()
-			if !ok || chat.ID != id || chat.Kind != model.ChatNewsletter || u.sidebar.CurrentTab() != tabChats {
+			if !ok || chat.ID != id || chat.Kind != model.ChatNewsletter || u.sidebar.CurrentTab() != channelsTabID {
 				failf("open %v %q kind %d tab %q", ok, chat.ID, chat.Kind, u.sidebar.CurrentTab())
 			}
 			return true
 		}},
-		stepTab(channelsTabID),
-		stepChanState(tabStateList),
 		uiStep{"selected", func(u *ui) bool {
 			tab := chanTab(u)
 			if !tab.rows[1].chat.root.HasCSSClass("selected") || tab.rows[0].chat.root.HasCSSClass("selected") {
@@ -467,5 +465,53 @@ func TestChannelsReshowKeepsList(t *testing.T) {
 			return true
 		}},
 		stepChanState(tabStateError),
+	)...)
+}
+
+// A post moving a channel to the top binds it to the first row, which
+// showed another channel: its badge pops all the same, and the shifted
+// channels' badges do not. A logout forgets the counts.
+func TestChannelsBadgePopsOnMoveToTop(t *testing.T) {
+	setupCommunities(t)
+	now := time.Now()
+	chats := []model.Chat{
+		{ID: "a@newsletter", Name: "Alpha", Kind: model.ChatNewsletter, LastAt: now, Unread: 1},
+		{ID: "b@newsletter", Name: "Beta", Kind: model.ChatNewsletter, LastAt: now.Add(-time.Hour), Unread: 2},
+		{ID: "c@newsletter", Name: "Gamma", Kind: model.ChatNewsletter, LastAt: now.Add(-2 * time.Hour), Unread: 3},
+	}
+	p := &chanProbe{Backend: newM5(t), chats: chats}
+	runUISteps(t, p, Options{}, steps(
+		patient(stepLoaded, 3),
+		stepTab(channelsTabID),
+		stepChanState(tabStateList),
+		uiStep{"listed without pops", func(u *ui) bool {
+			tab := chanTab(u)
+			for i, r := range tab.rows {
+				if cls := entranceOf(r.chat.badge); cls != "" {
+					failf("row %d popped on the first load: %q", i, cls)
+				}
+			}
+			tab.newMessage(model.Message{ID: "post", ChatID: "c@newsletter", Text: "news", At: now.Add(time.Minute)})
+			return true
+		}},
+		uiStep{"moved to the top", func(u *ui) bool {
+			tab := chanTab(u)
+			if got := channelNames(tab); !slices.Equal(got, []string{"Gamma", "Alpha", "Beta"}) {
+				failf("rows %q", got)
+			}
+			if r := tab.rows[0].chat; r.unread != 4 || entranceOf(r.badge) == "" {
+				failf("the moved channel did not pop: %d unread, %q", r.unread, entranceOf(r.badge))
+			}
+			for i, r := range tab.rows[1:] {
+				if cls := entranceOf(r.chat.badge); cls != "" {
+					failf("shifted row %d popped: %q", i+1, cls)
+				}
+			}
+			dispatchEvent(extensions, u.c.Host(), model.Event{Type: model.EventLoggedOut})
+			if len(tab.unread.seen) != 0 {
+				failf("logout kept %d channels in the unread memory", len(tab.unread.seen))
+			}
+			return true
+		}},
 	)...)
 }

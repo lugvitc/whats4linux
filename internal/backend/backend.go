@@ -110,7 +110,7 @@ type Backend struct {
 	avatarFetching map[string]bool      // queued or being fetched
 	avatarRetry    map[string]bool      // failed while offline: retried after Connected
 	avatarNone     map[string]bool      // checked: no avatar (until a picture change)
-	avatarFailed   map[string]time.Time // last failure while online (backoff)
+	avatarFailed   map[string]time.Time // last failure while online, or a channel found without a picture (backoff)
 	now            func() time.Time     // clock (tests override)
 	avatarQueue    chan string
 	avatarOnce     sync.Once
@@ -185,6 +185,9 @@ func (b *Backend) openSession() (*session, error) {
 	if sess.store, err = b.openStore(); err != nil {
 		return sess, err
 	}
+	if err = sess.store.MarkInterruptedSends(); err != nil {
+		return sess, fmt.Errorf("backend: recover interrupted sends: %w", err)
+	}
 	db, err := sql.Open("sqlite3", sessionDSN(b.paths.session))
 	if err != nil {
 		return sess, fmt.Errorf("backend: open session database: %w", err)
@@ -237,6 +240,7 @@ func (b *Backend) attach(sess *session) {
 	b.handlerID = sess.wa.AddEventHandler(func(evt any) { b.handleSessionEvent(sess, evt) })
 	b.hasClient = true
 	b.lifecycleMu.Unlock()
+	b.loadPendingEdits()
 }
 
 // newBackendWithClient builds a Backend like New around a given client

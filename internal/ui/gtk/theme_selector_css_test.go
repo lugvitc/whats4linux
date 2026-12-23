@@ -209,6 +209,8 @@ func TestThemeSelCSS(t *testing.T) {
 		".dark .bubble.out { background-color: rgba(18,52,86,0.502); }",
 		"window:not(.dark) .bubble.out + .bubble-chevron { color: #ffd6a5; }",
 		".dark .bubble.out + .bubble-chevron { color: rgba(18,52,86,0.502); }",
+		"window:not(.dark) .bubble.out ~ .bubble-tail { color: #ffd6a5; }",
+		".dark .bubble.out ~ .bubble-tail { color: rgba(18,52,86,0.502); }",
 		".shortcut-key { border-color: #ff0000; }",
 		"window:not(.dark) switch.settings-switch:not(:checked) { background-color: #111111; }",
 	}
@@ -368,12 +370,14 @@ func TestThemeSelDraftCSS(t *testing.T) {
 		"window:not(.dark) .bubble.in { background-color: #ffd6a5; }",
 		"window:not(.dark) .bubble.out + .bubble-chevron { color: #d9fdd3; }",
 		"window:not(.dark) .bubble.in + .bubble-chevron { color: #ffd6a5; }",
+		"window:not(.dark) .bubble.out ~ .bubble-tail { color: #d9fdd3; }",
+		"window:not(.dark) .bubble.in ~ .bubble-tail { color: #ffd6a5; }",
 	} {
 		if !strings.Contains(got, w+"\n") {
 			t.Errorf("missing %q in\n%s", w, got)
 		}
 	}
-	if strings.Count(got, "{") != 4 || strings.Contains(got, "switch") || strings.Contains(got, "bad") {
+	if strings.Count(got, "{") != 6 || strings.Contains(got, "switch") || strings.Contains(got, "bad") {
 		t.Fatalf("draft css:\n%s", got)
 	}
 	// Untouched defaults emit nothing; unknown group nothing.

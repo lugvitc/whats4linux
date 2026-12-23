@@ -46,9 +46,12 @@ type LinkPreview struct {
 // It only reads the local cache (a little disk I/O): a missing avatar is
 // queued for a background fetch (4 workers, deduplicated) and announced
 // with EventPictureUpdate. JIDs found to have no avatar are not asked
-// again this session (until their picture changes); fetches that failed
-// for lack of a connection are retried after the next Connected, other
-// failures not before 10 minutes have passed.
+// again this session (until their picture changes); channels are the
+// exception: nothing announces a channel's new picture, so one without a
+// picture is asked again, but not before 10 minutes have passed (rows ask
+// on every bind). Fetches that failed for lack of a connection are retried
+// after the next Connected, other failures not before 10 minutes have
+// passed.
 // Performs disk I/O (a cache lookup; never network); never call it on the
 // GTK main thread.
 func (b *Backend) AvatarPath(ctx context.Context, jid string) (string, error) {
@@ -150,6 +153,12 @@ func (b *Backend) fetchAvatarNow(jid string) {
 		b.avatarRetry[jid] = true
 	case err != nil:
 		b.avatarFailed[jid] = b.now()
+	case path == "" && isChannelChat(jid):
+		// A channel without a picture is not written off for the session:
+		// its metadata may gain one later and nothing announces that. It
+		// is asked again after avatarBackoff, not on the next bind: every
+		// ask is a metadata query to the server.
+		b.avatarFailed[jid] = b.now()
 	case path == "":
 		b.avatarNone[jid] = true
 	}
@@ -172,13 +181,14 @@ func (b *Backend) offline(err error) bool {
 	return c == nil || !c.IsConnected()
 }
 
-// avatarBackoff is how long a JID whose fetch failed while online is not
-// fetched again (offline failures are retried after Connected instead).
+// avatarBackoff is how long a JID whose fetch failed while online, or a
+// channel found without a picture, is not fetched again (offline failures
+// are retried after Connected instead).
 const avatarBackoff = 10 * time.Minute
 
 // avatarSkip reports whether jid must not be fetched now: it has no avatar
-// this session, or failed while online less than avatarBackoff ago. The
-// caller holds avatarMu.
+// this session, or failed while online (a channel: had no picture) less
+// than avatarBackoff ago. The caller holds avatarMu.
 func (b *Backend) avatarSkip(jid string) bool {
 	if b.avatarNone[jid] {
 		return true
@@ -243,6 +253,9 @@ func (b *Backend) RefreshAvatar(ctx context.Context, jidStr string) (string, err
 	if err != nil || jid.IsEmpty() {
 		return "", fmt.Errorf("backend: invalid JID %q", jidStr)
 	}
+	if jid.Server == types.NewsletterServer {
+		return b.refreshChannelAvatar(ctx, client, jidStr, jid)
+	}
 	pic, err := client.GetProfilePictureInfo(ctx, jid, &whatsmeow.GetProfilePictureParams{})
 	if (err != nil || pic == nil) && jid.Server == types.GroupServer {
 		// Community parent groups need IsCommunity.
@@ -255,11 +268,99 @@ func (b *Backend) RefreshAvatar(ctx context.Context, jidStr string) (string, err
 		}
 		return "", err
 	}
-	data, mime, err := fetchURL(ctx, pic.URL, maxAvatarBytes)
+	return b.saveAvatarURL(ctx, jidStr, pic.URL)
+}
+
+// refreshChannelAvatar fetches a channel's picture from its newsletter
+// metadata: whatsmeow's profile picture query has no newsletter support.
+// No picture drops the cached one, like a user without a picture.
+func (b *Backend) refreshChannelAvatar(ctx context.Context, client waClient, jidStr string, jid types.JID) (string, error) {
+	info, err := client.GetNewsletterInfo(ctx, jid)
+	if err != nil {
+		return "", err
+	}
+	pic := newsletterPicture(info)
+	if pic == nil {
+		_ = b.st().DeleteAvatar(jidStr)
+		return "", nil
+	}
+	data, mime, err := fetchPicture(ctx, client, pic)
 	if err != nil {
 		return "", err
 	}
 	return b.st().SaveAvatar(jidStr, data, mime)
+}
+
+// saveAvatarURL downloads url and caches it as jid's avatar.
+func (b *Backend) saveAvatarURL(ctx context.Context, jid, url string) (string, error) {
+	data, mime, err := fetchURL(ctx, url, maxAvatarBytes)
+	if err != nil {
+		return "", err
+	}
+	return b.st().SaveAvatar(jid, data, mime)
+}
+
+// newsletterPicture is a channel's picture: its profile picture, else the
+// preview thumbnail; nil when neither can be downloaded.
+func newsletterPicture(info *types.NewsletterMetadata) *types.ProfilePictureInfo {
+	if info == nil {
+		return nil
+	}
+	if p := info.ThreadMeta.Picture; pictureDownloadable(p) {
+		return p
+	}
+	if p := &info.ThreadMeta.Preview; pictureDownloadable(p) {
+		return p
+	}
+	return nil
+}
+
+// pictureDownloadable reports whether p names a picture fetchPicture can
+// download: by URL or by direct path.
+func pictureDownloadable(p *types.ProfilePictureInfo) bool {
+	return p != nil && (p.URL != "" || strings.HasPrefix(p.DirectPath, "/"))
+}
+
+// fetchPicture downloads the picture pic names (pictureDownloadable): over
+// HTTP(S) when it has a URL, else by its direct path from the client's
+// media hosts. The second way is for channels: a URL comes with the
+// profile picture query, which channels do not have, while newsletter
+// metadata carries the picture's direct path (whatsmeow's path-only
+// download exists for it; not verified here against a live account). At
+// most maxAvatarBytes are accepted, within avatarTimeout.
+func fetchPicture(ctx context.Context, client waClient, pic *types.ProfilePictureInfo) ([]byte, string, error) {
+	if pic.URL != "" {
+		return fetchURL(ctx, pic.URL, maxAvatarBytes)
+	}
+	// Errors never include the path: like a CDN URL it carries access tokens.
+	if client == nil || !strings.HasPrefix(pic.DirectPath, "/") {
+		return nil, "", errors.New("backend: picture without a download URL or path")
+	}
+	ctx, cancel := context.WithTimeout(ctx, avatarTimeout)
+	defer cancel()
+	// Unencrypted media: no keys or hashes (whatsmeow's
+	// DownloadMediaWithOnlyPath).
+	data, err := client.DownloadMediaWithPath(ctx, pic.DirectPath, nil, nil, nil, "", "", true)
+	if err != nil {
+		return nil, "", fmt.Errorf("backend: download: %w", withoutURL(err))
+	}
+	if len(data) == 0 {
+		return nil, "", errors.New("backend: download: empty picture")
+	}
+	if int64(len(data)) > maxAvatarBytes {
+		return nil, "", fmt.Errorf("backend: download larger than %d bytes", maxAvatarBytes)
+	}
+	return data, sniffImageMime("", data), nil
+}
+
+// withoutURL returns the cause of an HTTP client error without the request
+// URL it names (CDN URLs carry access tokens); other errors unchanged.
+func withoutURL(err error) error {
+	var ue *neturl.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
 }
 
 // fetchURL downloads at most limit bytes over HTTP(S).
@@ -276,11 +377,7 @@ func fetchURL(ctx context.Context, url string, limit int64) ([]byte, string, err
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		var ue *neturl.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return nil, "", fmt.Errorf("backend: download: %w", err)
+		return nil, "", fmt.Errorf("backend: download: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -475,7 +572,7 @@ func (b *Backend) LinkPreviewImagePath(ctx context.Context, chatID, messageID st
 	if err != nil {
 		return "", err
 	}
-	if len(lp.Thumbnail) == 0 {
+	if len(lp.Thumbnail) == 0 || hasLargerPoster(lp) {
 		if lp.DirectPath == "" || len(lp.MediaKey) == 0 {
 			return "", nil
 		}

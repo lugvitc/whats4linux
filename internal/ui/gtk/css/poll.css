@@ -4,24 +4,6 @@
   padding: 0;
 }
 
-/* The tail is outside the rounded card and never intercepts the menu. */
-.bubble.poll.out.first { border-top-right-radius: 0; }
-.bubble.poll.in.first { border-top-left-radius: 0; }
-.poll-tail {
-  min-width: 8px;
-  min-height: 11px;
-  transform: translateX(-8px);
-  color: @recv_bg;
-  background: linear-gradient(to bottom left, currentColor 48%, transparent 52%);
-}
-.poll-out .poll-tail {
-  transform: translateX(8px);
-  color: @sent_bg;
-  background: linear-gradient(to bottom right, currentColor 48%, transparent 52%);
-}
-.dark .poll-tail { color: @recv_bg_dark; }
-.dark .poll-out .poll-tail { color: @sent_bg_dark; }
-
 .bubble.poll .bubble-sender,
 .bubble.poll .bubble-forwarded,
 .bubble.poll button.quote {
@@ -64,6 +46,7 @@ button.poll-option {
   font-weight: normal;
   font-size: 14px;
   color: inherit;
+  transition: background-color 140ms ease-out;
 }
 
 button.poll-option:hover, button.poll-view-votes:hover {
@@ -89,6 +72,7 @@ button.poll-option:focus-visible, button.poll-view-votes:focus-visible {
   min-height: 14px;
   border: 2px solid @secondary;
   border-radius: 50%;
+  transition: background-color 160ms ease-out, border-color 160ms ease-out;
 }
 .dark .poll-indicator { border-color: @secondary_dark; }
 .poll-indicator.checked {

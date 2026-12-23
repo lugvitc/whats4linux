@@ -25,7 +25,7 @@ type Settings struct {
 	// General
 	StartAtLogin, MinimizeToTray bool
 	Language                     string // BCP 47 tag, "en" default
-	FontScale                    int    // percent: 80, 90, 100, 110, 120, 130
+	FontScale                    int    // percent: one of FontScales (80 … 150)
 	// Chats
 	SpellCheck, ReplaceTextWithEmojis, EnterIsSend bool
 	ReplyToSelection                               bool // Experimental: offer partial quotes for selected text and captions.
@@ -47,7 +47,7 @@ const MaxCustomCSS = 1 << 20 // bytes
 
 // FontScales are the valid Settings.FontScale values (percent), ascending.
 // Do not modify.
-var FontScales = []int{80, 90, 100, 110, 120, 130}
+var FontScales = []int{80, 90, 100, 110, 120, 130, 140, 150}
 
 // Validation limits of Settings.Validate.
 const (

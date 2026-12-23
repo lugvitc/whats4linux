@@ -75,7 +75,7 @@ func canStar(m model.Message) bool {
 	if m.Deleted || m.Kind == model.KindDeleted || m.Kind.IsNotice() {
 		return false
 	}
-	return !(m.FromMe && (m.Status == model.StatusPending || m.Status == model.StatusFailed))
+	return !(m.FromMe && (m.Status == model.StatusPending || m.Status == model.StatusFailed || m.Status == model.StatusUnconfirmed))
 }
 
 // starVisible shows Star (star) on unstarred and Unstar (!star) on

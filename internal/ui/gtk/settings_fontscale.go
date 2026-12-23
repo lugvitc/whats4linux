@@ -1,11 +1,12 @@
 package gtkui
 
-// Font size (React GeneralSettingsScreen "Font Size", Ctrl + / - / 0):
-// the app CSS sets sizes in px, so scaling means re-emitting every
-// font-size declaration of the app CSS, scaled, as a user CSS layer with
-// the same selectors. The layer sits above the app CSS, so each scaled
-// rule wins over its original while the rules keep their relative
-// specificity and order.
+// UI scale (React GeneralSettingsScreen "Font Size", Ctrl + / - / 0):
+// the app CSS sets type and layout in px, so scaling means re-emitting the
+// scalable declarations of the app CSS (font sizes plus spacing and box
+// metrics, see uiScaleProps), scaled, as a user CSS layer with the same
+// selectors. The layer sits above the app CSS, so each scaled rule wins
+// over its original while the rules keep their relative specificity and
+// order.
 
 import (
 	"fmt"
@@ -18,12 +19,36 @@ import (
 // fontScaleLayer is the SetCSSLayer name of the scaled font sizes.
 const fontScaleLayer = "font-scale"
 
-// fontScaleCSS scales every "font-size: Npx" declaration of appCSS by
-// percent (rounded to 0.5 px), keeping each rule's selector; other
-// font-size values are repeated unchanged so they keep their place in the
-// cascade. A root rule "window { font-size: <percent>%; }" scales the
-// text of windows without app CSS (dialogs). Comments, strings and
-// at-rules are skipped. percent 100 (or ≤ 0) → "". Pure.
+// uiScaleProps are the CSS properties whose px lengths follow the UI scale:
+// type, spacing and box metrics grow together with the text. Properties left
+// out keep their exact geometry on purpose: border/outline widths stay
+// hairlines, shadows keep their depth, and transforms/transitions keep their
+// motion. A shorthand is listed with all its longhands: the layer has to
+// repeat every declaration that can override a scaled one (fontScaleCSS).
+var uiScaleProps = map[string]bool{
+	"font-size": true, "line-height": true, "letter-spacing": true,
+	"padding": true, "padding-top": true, "padding-right": true,
+	"padding-bottom": true, "padding-left": true,
+	"margin": true, "margin-top": true, "margin-right": true,
+	"margin-bottom": true, "margin-left": true,
+	"gap": true, "row-gap": true, "column-gap": true, "border-spacing": true,
+	"min-width": true, "min-height": true, "max-width": true, "max-height": true,
+	"width": true, "height": true,
+	"border-radius": true, "border-top-left-radius": true, "border-top-right-radius": true,
+	"border-bottom-right-radius": true, "border-bottom-left-radius": true,
+	"outline-offset": true, "-gtk-icon-size": true,
+}
+
+// fontScaleCSS scales the type and layout declarations of appCSS by percent
+// (px values rounded to 0.5 px), keeping each rule's selector. Every
+// declaration of a scalable property is repeated, also when its value does
+// not scale (0, 1px, em, %, keywords): the layer sits above the app CSS, so
+// a scaled rule beats every app rule whatever its specificity, and a rule
+// that resets a length ("padding: 0" on a more specific selector) keeps its
+// place in the cascade only if the layer carries it too. A root rule
+// "window { font-size: <percent>%; }" scales the text of windows without app
+// CSS (dialogs). Comments, strings and at-rules are skipped. percent 100
+// (or ≤ 0) → "". Pure.
 func fontScaleCSS(appCSS string, percent int) string {
 	if percent == 100 || percent <= 0 {
 		return ""
@@ -34,20 +59,90 @@ func fontScaleCSS(appCSS string, percent int) string {
 		var decls []string
 		for _, d := range splitCSSTop(r.body, ';') {
 			name, value, ok := strings.Cut(d, ":")
-			if !ok || !strings.EqualFold(strings.TrimSpace(name), "font-size") {
+			if !ok {
 				continue
 			}
-			value = strings.TrimSpace(value)
-			if v, ok := scalePx(value, percent); ok {
-				value = v
+			prop := strings.ToLower(strings.TrimSpace(name))
+			if !uiScaleProps[prop] {
+				continue
 			}
-			decls = append(decls, "font-size: "+value+";")
+			decls = append(decls, prop+": "+scaleDeclValue(prop, strings.TrimSpace(value), percent)+";")
 		}
 		if len(decls) > 0 {
 			fmt.Fprintf(&b, "%s { %s }\n", r.selector, strings.Join(decls, " "))
 		}
 	}
 	return b.String()
+}
+
+// scaleDeclValue is the value of a scalable declaration at percent: a font
+// size scales whole, a layout value scales each of its px lengths above 1 px;
+// a value without such lengths comes back unchanged. Pure.
+func scaleDeclValue(prop, value string, percent int) string {
+	if prop != "font-size" {
+		return scalePxList(value, percent)
+	}
+	if v, ok := scalePx(value, percent); ok {
+		return v
+	}
+	return value
+}
+
+// scalePxList scales every px length token in a CSS value ("8px 12px",
+// "0 1px solid") by percent, preserving the rest of the text exactly. Tokens
+// of at most 1 px keep their size so separator hairlines stay crisp, and a
+// number glued to a preceding identifier is never treated as a length
+// (scientific notation like 1e400px stays intact). Pure.
+func scalePxList(value string, percent int) string {
+	var b strings.Builder
+	for i := 0; i < len(value); {
+		c := value[i]
+		if !startsCSSNumber(value, i) {
+			b.WriteByte(c)
+			i++
+			continue
+		}
+		j := i
+		if value[j] == '-' || value[j] == '+' {
+			j++
+		}
+		for j < len(value) && (value[j] >= '0' && value[j] <= '9' || value[j] == '.') {
+			j++
+		}
+		if j+2 <= len(value) && strings.EqualFold(value[j:j+2], "px") {
+			tok := value[i : j+2]
+			if num, err := strconv.ParseFloat(strings.TrimSuffix(strings.ToLower(tok), "px"), 64); err == nil && math.Abs(num) > 1 {
+				if v, ok := scalePx(tok, percent); ok {
+					tok = v
+				}
+			}
+			b.WriteString(tok)
+			i = j + 2
+			continue
+		}
+		b.WriteString(value[i:j])
+		i = j
+	}
+	return b.String()
+}
+
+// startsCSSNumber reports whether i begins a CSS number: a digit, or a sign
+// or dot followed by a digit, not glued to a preceding identifier. Pure.
+func startsCSSNumber(s string, i int) bool {
+	if i > 0 {
+		p := s[i-1]
+		if p >= '0' && p <= '9' || p == '.' || p >= 'a' && p <= 'z' || p >= 'A' && p <= 'Z' {
+			return false
+		}
+	}
+	c := s[i]
+	if c >= '0' && c <= '9' {
+		return true
+	}
+	if (c == '-' || c == '+' || c == '.') && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '9' {
+		return true
+	}
+	return false
 }
 
 // scalePx scales "<number>px" (optionally "!important") by percent.
@@ -215,9 +310,43 @@ const fontScaleIdle = "/* font-scale: 100% */\n"
 // below every other user layer, so custom CSS (T7) always wins over it.
 const fontScaleRank = -100
 
-// applyFontScale installs the font-scale layer for percent as the lowest
+// uiScalePercent is the effective UI scale of the installed layer (the Font
+// size setting × the platform scale GDK did not apply). Main thread only;
+// Go-drawn widgets (icons, sidebar) read it so they follow the CSS layer.
+var uiScalePercent = 100
+
+// scaleSize returns n scaled by percent (rounded), at least 1 for a positive
+// n. Pure.
+func scaleSize(n, percent int) int {
+	if n <= 0 || percent <= 0 || percent == 100 {
+		return n
+	}
+	v := (n*percent + 50) / 100
+	if v < 1 {
+		v = 1
+	}
+	return v
+}
+
+// combineUIScale multiplies the app's font scale by the platform scale GDK
+// did not apply, rounded to the nearest percent. Pure.
+func combineUIScale(percent, system int) int {
+	if percent <= 0 || system <= 100 {
+		return percent
+	}
+	return (percent*system + 50) / 100
+}
+
+// applyFontScale installs the UI-scale layer for percent (the Font size
+// setting, multiplied by the platform scale GDK did not apply) as the lowest
 // user layer. Main thread.
 func applyFontScale(h *Host, percent int) {
+	percent = combineUIScale(percent, systemUIScalePercent(h))
+	uiScalePercent = percent
+	rescaleWidgets(percent)
+	if h != nil && h.u != nil && h.u.chatRelayout != nil {
+		h.u.chatRelayout()
+	}
 	css := fontScaleSheet(percent)
 	if css == "" {
 		css = fontScaleIdle

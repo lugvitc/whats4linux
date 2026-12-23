@@ -31,15 +31,22 @@ type statusHome struct {
 	editor          *statusEditor
 }
 
+// Status stack pages: the list, and the privacy page that slides over it.
+const (
+	statusListPage    = "list"
+	statusPrivacyPage = "privacy"
+)
+
 func (t *statusTab) buildHome(list *gtk.Box) {
 	t.publisher, _ = t.h.Backend().(model.StatusPublisher)
 	t.stack = gtk.NewStack()
 	t.stack.SetVhomogeneous(false)
 	t.stack.SetHhomogeneous(false)
-	t.stack.AddNamed(list, "list")
+	t.stack.AddNamed(list, statusListPage)
 	t.privacy = gtk.NewBox(gtk.OrientationVertical, 10)
 	t.privacy.AddCSSClass("status-privacy")
-	t.stack.AddNamed(t.privacy, "privacy")
+	t.privacy.AddCSSClass(drawerPageClass) // slides over the list
+	t.stack.AddNamed(t.privacy, statusPrivacyPage)
 	t.root.SetChild(t.stack)
 	t.controls = gtk.NewBox(gtk.OrientationHorizontal, 8)
 	t.controls.SetVisible(false)
@@ -112,7 +119,7 @@ func (t *statusTab) myRow(has bool) gtk.Widgetter {
 func (t *statusTab) showList() {
 	t.back.SetVisible(false)
 	t.controls.SetVisible(t.shown)
-	t.stack.SetVisibleChildName("list")
+	showDrawerPage(t.stack, statusListPage, statusListPage)
 	if s := t.h.sidebar; s != nil && s.title != nil {
 		s.title.SetText(i18n.T("Status"))
 	}
@@ -170,6 +177,8 @@ func (t *statusTab) hideHome() {
 	t.add.Popdown()
 	t.mine.Popdown()
 	t.back.SetVisible(false)
+	// Shown starts on the list: no privacy page sliding away then.
+	jumpDrawerPage(t.stack, statusListPage)
 	if s := t.h.sidebar; s != nil && s.header != nil {
 		s.header.RemoveCSSClass("calls-header")
 		s.headerMenu.SetVisible(true)
@@ -257,7 +266,7 @@ func (t *statusTab) showPrivacy() {
 	if s := t.h.sidebar; s != nil {
 		s.title.SetText(i18n.T("Status privacy"))
 	}
-	t.stack.SetVisibleChildName("privacy")
+	showDrawerPage(t.stack, statusPrivacyPage, statusListPage)
 	for t.privacy.FirstChild() != nil {
 		t.privacy.Remove(t.privacy.FirstChild())
 	}

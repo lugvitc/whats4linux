@@ -9,6 +9,12 @@
 .settings-top { min-height: 64px; }
 .settings-back { margin-left: -8px; }
 .settings-title { font-size: 22px; font-weight: 700; }
+.settings-title, .settings-empty-title, .settings-screen-title, .settings-heading,
+.settings-profile-name, .settings-item-label, .settings-row-title, .settings-dropdown-title,
+.settings-link-title, .settings-shortcut-label, .settings-paragraph, .settings-version { color: #000000; }
+.dark .settings-title, .dark .settings-empty-title, .dark .settings-screen-title, .dark .settings-heading,
+.dark .settings-profile-name, .dark .settings-item-label, .dark .settings-row-title, .dark .settings-dropdown-title,
+.dark .settings-link-title, .dark .settings-shortcut-label, .dark .settings-paragraph, .dark .settings-version { color: @dark_text; }
 button.settings-nested-back { margin-bottom: 12px; }
 .settings-profile { padding: 12px 20px; }
 .settings-profile-name, .settings-item-label { font-size: 16px; font-weight: 500; }
@@ -54,6 +60,8 @@ row.settings-item-row.danger .settings-item-icon, row.settings-item-row.danger .
 .settings-shortcut-label { font-size: 16px; font-weight: 500; }
 .settings-paragraph { font-size: 15px; }
 .settings-paragraph.settings-row-desc { font-size: 14px; }
+.settings-paragraph.settings-row-desc { color: @secondary; }
+.dark .settings-paragraph.settings-row-desc { color: @secondary_dark; }
 .settings-heading { font-size: 18px; font-weight: 600; }
 .settings-version { margin-top: 12px; font-weight: 500; }
 .settings-link { padding: 12px; border-radius: 12px; }
@@ -114,7 +122,9 @@ dropdown.settings-dropdown-button > popover > contents {
   padding: 6px;
 }
 .dark dropdown.settings-dropdown-button > popover > contents { background: @sheet_dark; }
-dropdown.settings-dropdown-button > popover listview { background: none; }
+/* The theme resets a popover's font to the desktop's and sets this margin.
+ * Set here, both follow the UI scale, and the text is the button's size. */
+dropdown.settings-dropdown-button > popover listview { background: none; margin: 8px; font-size: 14px; }
 dropdown.settings-dropdown-button > popover listview > row {
   padding: 10px 12px;
   border-radius: 10px;
@@ -190,3 +200,10 @@ textview.customcss-text, textview.customcss-text > text {
 .customcss-placeholder { margin: 12px; font-family: monospace; font-size: 14px; opacity: 0.65; }
 .advanced-section { padding-top: 20px; border-top: 1px solid @divider; }
 .dark .advanced-section { border-top-color: @divider_dark; }
+
+/* The row a settings search result opened (settings_search.go reveal). */
+.settings-search-hit {
+  outline: 2px solid @accent;
+  outline-offset: 4px;
+  border-radius: 8px;
+}

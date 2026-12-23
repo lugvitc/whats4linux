@@ -2,13 +2,19 @@ package cmd
 
 import (
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 
 	"github.com/urfave/cli"
 
+	"github.com/lugvitc/whats4linux/internal/logredact"
 	"github.com/lugvitc/whats4linux/internal/settings"
 )
+
+// logOutput is where the log goes (a seam for tests).
+var logOutput io.Writer = os.Stderr
 
 // Seam for tests: the real run path (it touches the user's data dirs).
 var startReal = func(cfg gtkConfig) int {
@@ -18,13 +24,14 @@ var startReal = func(cfg gtkConfig) int {
 		return 1
 	}
 	bootRealOptions(&cfg)
-	log := newTextLogger(os.Stderr, "Main", settings.GetLogLevel())
+	log := newTextLogger(logOutput, "Main", settings.GetLogLevel())
 	applyGLDisable(&cfg.opts, filepath.Join(dirs.cache, rendererHintFile), lookupEnv, setEnv, log.Debugf)
 	return runReal(cfg, dirs, log)
 }
 
 func run() cli.ActionFunc {
 	return func(ctx *cli.Context) error {
+		log.SetOutput(logredact.NewWriter(logOutput)) // the UI and libraries log chat IDs, also in errors
 		cfg, err := gtkConfigFrom(ctx)
 		if err != nil {
 			return cli.NewExitError(fmt.Sprintf("%s: %v", APP_NAME, err), exitUsage)

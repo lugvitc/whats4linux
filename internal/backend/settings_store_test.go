@@ -102,6 +102,16 @@ func TestSettingsFromMapFallbacks(t *testing.T) {
 		{"fontScale bad json.Number", map[string]any{keyFontScale: json.Number("1.5")}, nil},
 		{"fontScale json.Number", map[string]any{keyFontScale: json.Number("120")}, func(s *model.Settings) { s.FontScale = 120 }},
 		{"fontScale int64", map[string]any{keyFontScale: int64(90)}, func(s *model.Settings) { s.FontScale = 90 }},
+		// A file saved before the range went up to 150 still loads; the new
+		// sizes load; a size between or beyond the list does not.
+		{"fontScale 80", map[string]any{keyFontScale: 80.0}, func(s *model.Settings) { s.FontScale = 80 }},
+		{"fontScale 130", map[string]any{keyFontScale: 130.0}, func(s *model.Settings) { s.FontScale = 130 }},
+		{"fontScale 140", map[string]any{keyFontScale: 140.0}, func(s *model.Settings) { s.FontScale = 140 }},
+		{"fontScale 150", map[string]any{keyFontScale: 150.0}, func(s *model.Settings) { s.FontScale = 150 }},
+		{"fontScale 145", map[string]any{keyFontScale: 145.0}, nil},
+		{"fontScale 160", map[string]any{keyFontScale: 160.0}, nil},
+		{"fontScale 70", map[string]any{keyFontScale: 70.0}, nil},
+		{"fontScale negative", map[string]any{keyFontScale: -150.0}, nil},
 		{"theme blue", map[string]any{keyTheme: "blue"}, nil},
 		{"theme number", map[string]any{keyTheme: 1}, nil},
 		{"language with space", map[string]any{keyLanguage: "en US"}, nil},

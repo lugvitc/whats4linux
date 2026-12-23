@@ -34,3 +34,34 @@ func TestSidePanelSplit(t *testing.T) {
 		t.Fatal("nil host overlaid")
 	}
 }
+
+func TestSidePanelPlan(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		width, cmin, pmin int
+		shown, settled    bool
+		revealed          float64
+		want              sideSplit
+	}{
+		{"hidden", 1000, 400, 400, false, false, 0, sideSplit{1000, 1000, 0, false}},
+		{"open beside", 1000, 400, 400, true, true, 1, sideSplit{600, 600, 400, false}},
+		{"open over", 700, 400, 400, true, true, 1, sideSplit{700, 0, 700, true}},
+		{"sliding beside: chat keeps its width", 1000, 400, 400, true, false, 0.5, sideSplit{1000, 800, 200, false}},
+		{"sliding over: chat shown under the panel", 700, 400, 400, true, false, 0.5, sideSplit{700, 350, 350, false}},
+		{"slide start", 1000, 400, 400, true, false, 0, sideSplit{1000, 1000, 0, false}},
+		{"slide end not settled yet", 1000, 400, 400, true, false, 1, sideSplit{1000, 600, 400, false}},
+		{"revealed above 1 clamps", 1000, 400, 400, true, false, 3, sideSplit{1000, 600, 400, false}},
+		{"revealed below 0 clamps", 1000, 400, 400, true, false, -1, sideSplit{1000, 1000, 0, false}},
+		{"rounds", 1000, 400, 333, true, false, 0.5, sideSplit{1000, 833, 167, false}},
+		{"negative width", -5, 400, 400, true, false, 0.5, sideSplit{0, 0, 0, false}},
+		{"hidden ignores settled", 900, 400, 400, false, true, 1, sideSplit{900, 900, 0, false}},
+	} {
+		got := sidePanelPlan(c.width, c.cmin, c.pmin, c.shown, c.settled, c.revealed)
+		if got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+		if got.PanelX+got.PanelW > max(c.width, 0) || got.PanelX < 0 {
+			t.Errorf("%s: off the area %+v", c.name, got)
+		}
+	}
+}

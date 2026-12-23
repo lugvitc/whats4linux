@@ -118,8 +118,9 @@ func TestChatBackToCommunityHome(t *testing.T) {
 	runUISteps(t, fb, Options{}, all...)
 }
 
-// Escape from a channel opened from the Channels tab returns to the tab.
-func TestChatBackToChannels(t *testing.T) {
+// A channel opened from the Channels tab leaves the tab shown, so there is
+// nothing for Escape to go back to, also from a tab chosen afterwards.
+func TestChannelHasNoChatBack(t *testing.T) {
 	setupCommunities(t)
 	fb := newM5(t)
 	runUISteps(t, fb, Options{}, steps(
@@ -134,19 +135,14 @@ func TestChatBackToChannels(t *testing.T) {
 			}
 			id := tab.shownCs[0].ID
 			row.Activate()
-			if chat, ok := u.c.Host().OpenChat(); !ok || chat.ID != id || u.sidebar.CurrentTab() != tabChats {
-				failf("channel not opened: %q tab %q", chat.ID, u.sidebar.CurrentTab())
-			}
-			if !pressShortcut(u.window, "Escape") || u.sidebar.CurrentTab() != channelsTabID {
-				failf("escape: tab %q", u.sidebar.CurrentTab())
-			}
-			if chat, ok := u.c.Host().OpenChat(); !ok || chat.ID != id {
-				failf("channel closed by going back: %q", chat.ID)
-			}
-			// Used up: a second Escape on the Channels tab is not ours.
-			u.sidebar.ShowTab(tabChats)
-			if pressShortcut(u.window, "Escape") {
-				failf("record used twice")
+			for _, on := range []string{channelsTabID, tabChats} {
+				u.sidebar.ShowTab(on)
+				if pressShortcut(u.window, "Escape") || u.sidebar.CurrentTab() != on {
+					failf("escape on %q went to %q", on, u.sidebar.CurrentTab())
+				}
+				if chat, ok := u.c.Host().OpenChat(); !ok || chat.ID != id {
+					failf("%q open on %q", chat.ID, on)
+				}
 			}
 			return true
 		}},

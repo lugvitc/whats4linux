@@ -48,7 +48,7 @@ func TestM3IntegrationShots(t *testing.T) {
 		coreglib.TimeoutAdd(50, func() bool {
 			p := u.chatView.input.popup
 			for _, m := range p.members {
-				if m.JID == fake.M3LIDMemberJID && p.shown {
+				if m.JID == fake.M3LIDMemberJID && p.visible() {
 					done(nil)
 					return false
 				}

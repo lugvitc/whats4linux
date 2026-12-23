@@ -187,8 +187,9 @@ func TestCommunitySectionNameLookup(t *testing.T) {
 			}
 			// Closing the panel cancels the lookup; its answer is dropped.
 			u.c.Host().CloseSidePanel(chatInfoPanelID)
-			return first.closed
+			return true
 		}},
+		uiStep{"panel closed", func(u *ui) bool { return first.closed }},
 		uiStep{"cancelled", func(u *ui) bool { return p.get(func(p *commProbe) int { return p.listCancel }) == 1 }},
 		uiStep{"reopen", func(u *ui) bool {
 			chat, _ := u.c.Host().OpenChat()

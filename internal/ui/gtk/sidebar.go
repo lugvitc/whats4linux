@@ -58,8 +58,7 @@ type Sidebar struct {
 	c              *Context
 	*sidebarPage   // active page, also used for keyboard navigation and menus
 	inbox, archive *sidebarPage
-	body           *gtk.Stack
-	empty          *gtk.Label
+	drawer         *gtk.Stack // the inbox and, slid over it, the archive
 	search         *gtk.Text
 	self           *Avatar
 	menu           *chatMenu
@@ -85,7 +84,8 @@ type Sidebar struct {
 	archivedCount  *gtk.Label
 	archivedHeader *gtk.Button // archived list: the whole row returns to chats
 
-	selectedUnread int // unread count of the last selected chat before it was cleared (chat view receipts)
+	selectedUnread int           // unread count of the last selected chat before it was cleared (chat view receipts)
+	unread         *unreadMemory // what each chat's badge last showed, in either page (chatrow_unread.go)
 
 	// Extensions (sidebartabs.go): the tab strip exists only with ≥ 2 tabs.
 	searchBar *gtk.Box
@@ -98,8 +98,8 @@ type Sidebar struct {
 	focusFix   bool
 	focusPill  *gtk.Button
 	focusMoved uintptr // where the last switch moved the focus (stackMovedFocus)
-	// OnRename receives a newer value of a transient chat (its name
-	// arrived after it was opened).
+	// OnRename receives a newer value of a transient chat or a channel
+	// (its name arrived after it was opened).
 	OnRename func(chat model.Chat)
 }
 
@@ -114,9 +114,14 @@ type sidebarPage struct {
 	view       *gtk.ListView
 	rows       map[uintptr]*chatRow // keyed by GtkListItem pointer
 	syncingSel bool
+	// root is the page's drawer page: its header rows and body, which
+	// shows the list (named name) or empty.
+	root  *gtk.Box
+	body  *gtk.Stack
+	empty *gtk.Label
 }
 
-// Body stack pages.
+// Drawer pages (the inbox and the archive) and the empty page of a body.
 const (
 	sidebarList    = "list"
 	sidebarArchive = "archive"
@@ -125,23 +130,18 @@ const (
 
 // NewSidebar creates the chat list.
 func NewSidebar(c *Context) *Sidebar {
-	s := &Sidebar{c: c, curTab: tabChats}
+	s := &Sidebar{c: c, curTab: tabChats, unread: newUnreadMemory()}
 	if h := c.host(); h != nil && h.sidebar == nil {
 		h.sidebar = s
 	}
 
-	s.empty = gtk.NewLabel(i18n.T(emptyNoChats))
-	s.empty.AddCSSClass("chat-list-empty")
-	s.empty.SetWrap(true)
-	s.empty.SetJustify(gtk.JustifyCenter)
-	s.empty.SetVAlign(gtk.AlignCenter)
-
-	s.body = gtk.NewStack()
-	s.body.SetVExpand(true)
+	// Archived opens as a drawer over the inbox (sidebar_drawer.go). The
+	// folder chips and the archived entry belong to the inbox page, so
+	// they stay put under the sliding archive instead of popping.
+	s.drawer = gtk.NewStack()
+	s.drawer.SetVExpand(true)
 	s.inbox = s.newPage(sidebarList, newChatList())
 	s.sidebarPage = s.inbox
-	s.body.AddNamed(s.empty, sidebarEmpty)
-	s.body.SetVisibleChildName(sidebarEmpty)
 
 	root := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	box := gtk.NewBox(gtk.OrientationVertical, 0)
@@ -152,10 +152,10 @@ func NewSidebar(c *Context) *Sidebar {
 	chats := gtk.NewBox(gtk.OrientationVertical, 0)
 	chats.AddCSSClass("sidebar-chats")
 	s.filters = newFolderStrip(s)
-	chats.Append(s.filters.root)
-	chats.Append(s.newArchivedEntry())
-	chats.Append(s.newArchivedHeader())
-	chats.Append(s.body)
+	s.inbox.root.Prepend(s.newArchivedEntry())
+	s.inbox.root.Prepend(s.filters.root)
+	s.newArchivedHeader() // the archive page takes it when first shown
+	chats.Append(s.drawer)
 	if specs := tabSpecs(extensions.tabs); len(specs) >= 2 {
 		strip, stack := s.newTabStrip(specs, chats)
 		s.tabStrip = strip
@@ -213,7 +213,29 @@ func (s *Sidebar) newPage(name string, list *chatList) *sidebarPage {
 	scroll.SetVExpand(true)
 	scroll.SetChild(p.view)
 
-	s.body.AddNamed(scroll, name)
+	p.empty = gtk.NewLabel(i18n.T(emptyNoChats))
+	p.empty.AddCSSClass("chat-list-empty")
+	p.empty.SetWrap(true)
+	p.empty.SetJustify(gtk.JustifyCenter)
+	p.empty.SetVAlign(gtk.AlignCenter)
+
+	p.body = gtk.NewStack()
+	p.body.SetVExpand(true)
+	p.body.AddNamed(scroll, name)
+	p.body.AddNamed(p.empty, sidebarEmpty)
+	p.body.SetVisibleChildName(sidebarEmpty)
+	p.root = gtk.NewBox(gtk.OrientationVertical, 0)
+	p.root.Append(p.body)
+	s.drawer.AddNamed(p.root, name)
+	return p
+}
+
+// newArchivePage builds the archived list, with its back row on top. The
+// page is opaque (drawerPageClass): it slides over the inbox.
+func (s *Sidebar) newArchivePage() *sidebarPage {
+	p := s.newPage(sidebarArchive, &chatList{chatListData: s.list.chatListData, archived: true})
+	p.root.AddCSSClass(drawerPageClass)
+	p.root.Prepend(s.archivedHeader)
 	return p
 }
 
@@ -296,7 +318,7 @@ func (s *Sidebar) ShowArchived(on bool) {
 	s.menu.popover.Popdown()
 	if on {
 		if s.archive == nil {
-			s.archive = s.newPage(sidebarArchive, &chatList{chatListData: s.list.chatListData, archived: true})
+			s.archive = s.newArchivePage()
 		}
 		s.sidebarPage = s.archive
 	} else {
@@ -320,8 +342,9 @@ func (s *Sidebar) updateArchived() {
 		}
 	}
 	s.archivedCount.SetText(strconv.Itoa(n))
-	s.archivedEntry.SetVisible(!s.list.archived && n > 0)
-	s.archivedHeader.SetVisible(s.list.archived)
+	// The entry stays in the inbox under the archive drawer (hiding it
+	// would shift the covered rows up while the drawer slides).
+	s.archivedEntry.SetVisible(n > 0)
 }
 
 func (s *Sidebar) newHeader() gtk.Widgetter {
@@ -472,6 +495,7 @@ func (s *sidebarPage) setupRow(obj *coreglib.Object) {
 	}
 	r := newChatRow(s.owner.c)
 	r.names = s.owner.mentionName
+	r.seen = s.owner.unread
 	r.item = item
 	item.SetSelectable(false) // arrows move the focus only; see s.sel
 	item.SetChild(r.root)
@@ -581,7 +605,9 @@ func (s *Sidebar) Reset() {
 	self.SetTooltipText("")
 	self.SetVisible(false)
 	s.selectedUnread = 0
+	s.unread.reset()
 	s.sidebarPage = s.inbox
+	jumpDrawerPage(s.drawer, sidebarList)
 	s.list.reset()
 	s.filters.rebuild()
 	s.ShowTab(tabChats)
@@ -598,24 +624,58 @@ func (s *Sidebar) refresh() {
 	}
 	s.updateArchived()
 	s.updateFilters()
+	s.unread.sync(s.list.chats) // before any row rebinds
 	// Apply arrivals to the retained inbox as they happen. An archive search
 	// should not rebuild the hidden inbox on every keystroke.
 	if s.Archived() && s.list.query == "" {
 		s.inbox.syncRows()
 	}
 	s.syncRows()
+	name := sidebarEmpty
 	if len(s.list.shown) > 0 {
-		s.body.SetVisibleChildName(s.name)
-		return
-	}
-	if s.list.filter != folderAll && !s.list.archived && s.list.query == "" {
+		name = s.name
+	} else if s.list.filter != folderAll && !s.list.archived && s.list.query == "" {
 		s.empty.SetText(i18n.T("No chats in this list"))
 	} else if s.list.query != "" && (len(s.list.chats) > 0 || s.list.archived) {
 		s.empty.SetText(i18n.T(emptyNoMatches))
 	} else {
 		s.empty.SetText(i18n.T(emptyNoChats))
 	}
-	s.body.SetVisibleChildName(sidebarEmpty)
+	s.body.SetVisibleChildName(name)
+	s.showPage()
+}
+
+// showPage slides the drawer to the active page. A keyboard focus inside
+// the archive it closes returns to the archived entry (or the list):
+// GtkStack would restore the inbox's last focus, which stays hidden when
+// that was the entry of an archive just emptied, or else pick the
+// inbox's first widget, a folder chip.
+func (s *Sidebar) showPage() {
+	closing := s.archive != nil && s.sidebarPage == s.inbox && s.drawer.VisibleChildName() == sidebarArchive
+	refocus := closing && focusWithin(s.Root, s.archive.root)
+	showDrawerPage(s.drawer, s.name, sidebarList)
+	if refocus {
+		s.focusInbox()
+	}
+}
+
+// focusInbox focuses the archived entry, else the inbox body's first
+// focusable widget.
+func (s *Sidebar) focusInbox() {
+	if s.archivedEntry.Visible() && s.archivedEntry.GrabFocus() {
+		return
+	}
+	gtk.BaseWidget(s.inbox.body).ChildFocus(gtk.DirTabForward)
+}
+
+// focusWithin reports whether the focus of root's window is on w or inside it.
+func focusWithin(root, w gtk.Widgetter) bool {
+	win := windowOf(root)
+	if win == nil {
+		return false
+	}
+	f := win.Focus()
+	return f != nil && (sameObject(f, w) || gtk.BaseWidget(f).IsAncestor(w))
 }
 
 // syncRows applies only changes since this page was last displayed.

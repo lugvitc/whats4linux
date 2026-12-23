@@ -353,11 +353,13 @@ func (c *attachCtl) InterceptSend(chatID, markup string, opts model.SendOptions,
 		}
 		att.Caption = ""
 	}
+	it, _ := st.Staged()
+	it.Att = att
 	gen := c.gen
 	ctx := c.deps.ctx()
 	c.changed()
 	c.deps.run(func() {
-		m, err := svc.SendMedia(ctx, chatID, att, opts)
+		m, err := c.sendMedia(ctx, svc, chatID, it, opts)
 		c.deps.post(func() { c.sendDone(gen, chatID, st, ctx, m, err, follow, done) })
 	})
 	return true
@@ -508,7 +510,9 @@ func (c *attachCtl) stageResolvedWithMode(chatID string, resolve func() []string
 				}
 				continue
 			}
-			items = append(items, fileItem(attachCandidate{Path: path, Mime: mime, Size: size}, asDocument))
+			it := fileItem(attachCandidate{Path: path, Mime: mime, Size: size}, asDocument)
+			it.Animated = it.Att.Kind == model.KindImage && mime == mimeGIF && animatedGIF(path)
+			items = append(items, it)
 		}
 		c.deps.post(func() {
 			if gen != c.gen {

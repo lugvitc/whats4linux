@@ -428,3 +428,43 @@ func (rt *rowTracker) String() string {
 	return fmt.Sprintf("%d rows set up, %d GObjects finalized, %d Go rows collected",
 		len(rt.seen), rt.finalized.Load(), rt.collected.Load())
 }
+
+// TestKeepWithWidget: a value kept with a widget lives while the widget is
+// in a window, whatever Go still refers to and also after
+// releaseGoHandlers; it goes, and the widget is finalized, once the widget
+// is dropped, also when the value refers to the widget itself.
+func TestKeepWithWidget(t *testing.T) {
+	testUI(t)
+	type kept struct{ self *gtk.Label }
+	parent := gtk.NewBox(gtk.OrientationVertical, 0)
+	win := showInWindow(t, parent)
+	defer win.Destroy()
+	const n = 20
+	var finalized, collected atomic.Int32
+	func() {
+		for i := range n {
+			l := gtk.NewLabel(fmt.Sprint(i))
+			v := &kept{self: l}
+			runtime.AddCleanup(v, func(int) { collected.Add(1) }, 0)
+			if !keepWithWidget(l, v) {
+				t.Fatal("a live label has no Go state")
+			}
+			watchFinalize(l, &finalized)
+			parent.Append(l)
+			if i%2 == 0 {
+				releaseGoHandlers(l)
+			}
+		}
+	}()
+	collectGarbage(func() bool { return false })
+	if finalized.Load() != 0 || collected.Load() != 0 {
+		t.Fatalf("in the window: %d labels finalized, %d kept values collected; want none", finalized.Load(), collected.Load())
+	}
+	for c := parent.FirstChild(); c != nil; c = parent.FirstChild() {
+		parent.Remove(c)
+	}
+	collectGarbage(func() bool { return finalized.Load() == n && collected.Load() == n })
+	if finalized.Load() < n-1 || collected.Load() < n-1 {
+		t.Fatalf("dropped: %d/%d labels finalized, %d/%d kept values collected", finalized.Load(), n, collected.Load(), n)
+	}
+}

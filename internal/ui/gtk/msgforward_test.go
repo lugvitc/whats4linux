@@ -122,3 +122,13 @@ func TestForwardRetryFailedDestinationsOnly(t *testing.T) {
 		t.Fatalf("duplicate or missing copies %+v", svc)
 	}
 }
+
+func TestForwardDoesNotRetryUnconfirmedCopy(t *testing.T) {
+	d := &forwardDialog{selected: []string{"unknown", "failed"}, all: []model.Chat{{ID: "unknown"}, {ID: "failed"}}}
+	if !d.keepFailures([]model.Message{{ChatID: "unknown", ID: "maybe", Status: model.StatusUnconfirmed}, {ChatID: "failed", ID: "retry", Status: model.StatusFailed}}) {
+		t.Fatal("lost failed copy")
+	}
+	if fmt.Sprint(d.selected) != "[failed]" || d.retryIDs["unknown"] != "" {
+		t.Fatalf("unconfirmed copy selected for retry: %v", d.selected)
+	}
+}

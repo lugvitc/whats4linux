@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/backend"
 	"github.com/lugvitc/whats4linux/internal/fileopen"
+	"github.com/lugvitc/whats4linux/internal/logredact"
 	"github.com/lugvitc/whats4linux/internal/misc"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
@@ -54,14 +54,12 @@ func runReal(cfg gtkConfig, dirs dataDirs, log waLog.Logger) int {
 	var b model.Backend
 	code := runGTK(func() (model.Backend, error) {
 		var err error
-		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-			if err := misc.EnsurePrivateDir(dirs.config); err != nil {
-				return nil, err
-			}
-			lock, err = fileopen.Lock(filepath.Join(dirs.config, "instance.lock"))
-			if err != nil {
-				return nil, fmt.Errorf("cannot lock account directory (is Whats4Linux already running?): %w", err)
-			}
+		if err := misc.EnsurePrivateDir(dirs.config); err != nil {
+			return nil, err
+		}
+		lock, err = fileopen.Lock(filepath.Join(dirs.config, "instance.lock"))
+		if err != nil {
+			return nil, fmt.Errorf("cannot lock account directory (is Whats4Linux already running?): %w", err)
 		}
 		b, err = openReal(dirs, log)
 		return b, err
@@ -80,7 +78,9 @@ func runReal(cfg gtkConfig, dirs dataDirs, log waLog.Logger) int {
 // openReal loads app_settings.json, deletes the Wails app's data once
 // (before the new databases are opened) and opens the backend.
 func openReal(dirs dataDirs, log waLog.Logger) (model.Backend, error) {
-	loadAppSettings()
+	if err := loadAppSettings(); err != nil {
+		return nil, fmt.Errorf("load app settings: %w", err)
+	}
 	removed, err := backend.RemoveLegacyData(dirs.config, dirs.cache)
 	for _, p := range removed {
 		log.Infof("removed legacy data: %s", p)
@@ -127,13 +127,13 @@ type textLogger struct {
 }
 
 // newTextLogger logs at level ("DEBUG", "INFO", "WARN", "ERROR"; anything
-// else means INFO) and above.
+// else means INFO) and above, without WhatsApp IDs (package logredact).
 func newTextLogger(w io.Writer, module, level string) waLog.Logger {
 	min, ok := logLevels[strings.ToUpper(level)]
 	if !ok {
 		min = logLevels["INFO"]
 	}
-	return &textLogger{mu: &sync.Mutex{}, w: w, module: module, min: min, now: time.Now}
+	return &textLogger{mu: &sync.Mutex{}, w: logredact.NewWriter(w), module: module, min: min, now: time.Now}
 }
 
 func (l *textLogger) outputf(level, msg string, args ...any) {

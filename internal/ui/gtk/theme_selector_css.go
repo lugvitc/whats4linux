@@ -233,8 +233,9 @@ func (r themeSelRule) writeCSS(b *strings.Builder, v string) {
 	selector, color := themeSelScoped(r.Selector, r.Scope), themeSelGTKColor(v)
 	fmt.Fprintf(b, "%s { %s: %s; }\n", selector, r.Property, color)
 	if (r.Selector == themeSelSent || r.Selector == themeSelReceived) && r.Property == "background-color" {
-		// The adjacent hover gradient fades from the bubble's actual surface.
+		// Keep the hover gradient and tail in sync with the bubble surface.
 		fmt.Fprintf(b, "%s + .bubble-chevron { color: %s; }\n", selector, color)
+		fmt.Fprintf(b, "%s ~ .bubble-tail { color: %s; }\n", selector, color)
 	}
 }
 

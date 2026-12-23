@@ -35,17 +35,7 @@ func settingsVersion() string {
 
 func newSettingsHelp(sc *settingsCtx) gtk.Widgetter {
 	col := newSettingsColumn("settings-help")
-	for _, l := range []struct {
-		icon       iconDef
-		title, url string
-	}{
-		{iconSettingsHelp, i18n.T("Help centre"), settingsHelpURL},
-		{iconInfoReport, i18n.T("Report a problem"), settingsIssuesURL},
-		{iconSettingsLock, i18n.T("Privacy policy"), settingsPrivacyURL},
-		{iconSettingsCode, i18n.T("Source code"), settingsSourceURL},
-	} {
-		col.Append(newSettingsLink(l.icon, l.title, func() { openLinkFn(l.url) }))
-	}
+	sc.build(col, settingsHelpRows(sc.Host))
 	v := newSettingsParagraph(i18n.Tf("Whats4Linux %s", settingsVersion()))
 	v.AddCSSClass("settings-version")
 	v.SetSelectable(true)
@@ -54,4 +44,14 @@ func newSettingsHelp(sc *settingsCtx) gtk.Widgetter {
 	lic.AddCSSClass("settings-row-desc")
 	col.Append(lic)
 	return col
+}
+
+func settingsHelpRows(*Host) []settingsRow {
+	link := func(url string) func(*settingsCtx) { return func(*settingsCtx) { openLinkFn(url) } }
+	return []settingsRow{
+		settingsLinkRow("help-centre", iconSettingsHelp, i18n.T("Help centre"), link(settingsHelpURL)),
+		settingsLinkRow("report", iconInfoReport, i18n.T("Report a problem"), link(settingsIssuesURL)),
+		settingsLinkRow("privacy-policy", iconSettingsLock, i18n.T("Privacy policy"), link(settingsPrivacyURL)),
+		settingsLinkRow("source", iconSettingsCode, i18n.T("Source code"), link(settingsSourceURL)),
+	}
 }

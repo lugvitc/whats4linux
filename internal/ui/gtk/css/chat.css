@@ -57,12 +57,13 @@
   color: @accent;
 }
 
-/* ---------- history-sync progress row (under the header) ---------- */
+/* ---------- history-sync progress row (over the timeline's top) ---------- */
 
 .history-sync {
   padding: 8px 16px 10px 16px;
   background-color: #ffffff;
   border-bottom: 1px solid #d1d5db;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 .dark .history-sync {
@@ -143,7 +144,8 @@ scrolledwindow.chat-scroll > overshoot.bottom {
 
 listview.message-list {
   padding-bottom: 8px;
-  transition: margin-bottom 190ms cubic-bezier(0.25, 0.65, 0.6, 0.85);
+  /* In step with the typing revealer (chatview.go, motionBase). */
+  transition: margin-bottom 160ms cubic-bezier(0.25, 0.65, 0.6, 0.85);
 }
 
 /* Reserve the 30px typing pill and its 5px/8px margins inside the list.
@@ -164,7 +166,18 @@ listview.message-list > row:selected {
 /* Row spacing: 8px above the first bubble of a run, 2px otherwise. */
 .message-row {
   padding-top: 2px;
+  transition: background-color 160ms ease-out;
 }
+
+@keyframes message-slide-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* A few live messages arriving at the end (chatview.go animateArrivals);
+ * the timeout that removes .arriving runs for motionBase plus a little
+ * slack (arrivalMillis), so the animation is not cut short. */
+.message-row.arriving { animation: message-slide-in 160ms ease-out; }
 
 .message-row.first-in-group {
   padding-top: 8px;
@@ -204,8 +217,8 @@ listview.message-list > row:selected {
 }
 
 .bubble {
-  border-radius: 11px;
-  padding: 5px 9px 6px;
+  border-radius: 8px;
+  padding: 6px 9px 7px;
   box-shadow: 0 1px 1px rgba(11, 20, 26, 0.14);
   font-size: 14px;
   color: #111b21;
@@ -232,14 +245,22 @@ listview.message-list > row:selected {
   background-color: @recv_bg_dark;
 }
 
-/* The corner facing the sender marks the start of a run. */
-.bubble.in.first {
-  border-top-left-radius: 4px;
+/* Only the first message in a sender run joins the tail. */
+.bubble.in.tailed { border-top-left-radius: 0; }
+.bubble.out.tailed { border-top-right-radius: 0; }
+
+.bubble.in ~ .bubble-tail {
+  color: @recv_bg;
+  transform: translateX(-8px);
 }
 
-.bubble.out.first {
-  border-top-right-radius: 4px;
+.bubble.out ~ .bubble-tail {
+  color: @sent_bg;
+  transform: translateX(8px) scaleX(-1);
 }
+
+.dark .bubble.in ~ .bubble-tail { color: @recv_bg_dark; }
+.dark .bubble.out ~ .bubble-tail { color: @sent_bg_dark; }
 
 .bubble-sender {
   font-size: 12px;
@@ -300,7 +321,7 @@ listview.message-list > row:selected {
 }
 
 .bubble-meta {
-  font-size: 11px;
+  font-size: 12px;
   opacity: 0.70;
 }
 
@@ -310,6 +331,7 @@ listview.message-list > row:selected {
 .chat-call-icon.missed { color: #f15b6c; }
 .msg-ticks {
   color: #667781;
+  transition: color 160ms ease-out;
 }
 
 .dark .msg-ticks {
@@ -361,6 +383,38 @@ button.composer-action:hover { background-color: rgba(0,0,0,0.07); }
 .composer-pill button.timer-action { margin-right: 6px; }
 .voice-elapsed { font-size: 14px; color: #cf3545; font-weight: 600; }
 .dark .voice-elapsed { color: #ff7878; }
+.voice-waveform { color: #7b8588; font-size: 18px; letter-spacing: 2px; }
+.dark .voice-waveform { color: #a8b2b5; }
+.voice-recording-bar { min-height: 48px; }
+.voice-recording-bar menubutton.voice-source { margin: 4px 0; }
+.voice-recording-bar menubutton.voice-source > button {
+  border: 1px solid @divider_dark;
+  border-radius: 9999px;
+  padding: 0 7px;
+  min-height: 28px;
+  font-size: 12px;
+  color: @dark_text;
+  background: @sheet_dark;
+  box-shadow: none;
+}
+.voice-recording-bar menubutton.voice-source > button:hover { background: @hover_dark; }
+.voice-recording-bar button.voice-recording-mic { color: @destructive_dark; }
+.voice-source-popover > contents { background: @sheet_dark; color: @dark_text; border-radius: 16px; border: 1px solid @divider_dark; }
+.voice-source-panel { padding: 2px; min-width: 250px; }
+.voice-source-popover button.voice-source-row {
+  min-height: 34px;
+  padding: 0 7px;
+  border-radius: 9999px;
+  color: @dark_text;
+  background: transparent;
+  box-shadow: none;
+  border: none;
+}
+.voice-source-popover button.voice-source-row:hover { background: @hover_dark; }
+.voice-source-popover button.voice-source-row.active { background: @hover_dark; color: @accent; }
+.voice-source-icon { color: @secondary_dark; }
+.voice-source-row.active .voice-source-icon,
+.voice-source-check { color: @accent; }
 
 .composer-pill scrolledwindow,
 textview.composer-input {
@@ -399,21 +453,24 @@ button.send-button {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
   background: #008069;
   color: white;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease-out, color 120ms ease-out, box-shadow 120ms ease-out, transform 120ms ease-out;
 }
 
+/* Hover only changes colour and shadow: the button never moves under the
+ * pointer. A press sinks it slightly. */
 button.send-button:hover {
   background-color: #006f5b;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22);
 }
 
-button.send-button:active { background-color: #005a49; }
+button.send-button:active { background-color: #005a49; transform: scale(0.96); }
 
 .dark button.send-button {
   background-color: @accent;
   color: @badge_text;
 }
 
-.dark button.send-button:hover { background-color: #3ed57c; }
+.dark button.send-button:hover { background-color: #3ed57c; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4); }
 .dark button.send-button:active { background-color: #1aaa58; }
 
 button.send-button:focus-visible {
@@ -522,11 +579,15 @@ button.return-latest {
   background: #ffffff;
   color: #54656f;
   box-shadow: 0 1px 3px alpha(black, 0.25);
+  transition: background-color 120ms ease-out, box-shadow 120ms ease-out, transform 120ms ease-out;
 }
 
 button.return-latest:hover {
   background: @light_secondary;
+  box-shadow: 0 2px 6px alpha(black, 0.3);
 }
+
+button.return-latest:active { transform: scale(0.96); }
 
 .dark button.return-latest {
   background: @dark_tertiary;
@@ -535,6 +596,7 @@ button.return-latest:hover {
 
 .dark button.return-latest:hover {
   background: shade(@dark_tertiary, 1.2);
+  box-shadow: 0 2px 6px alpha(black, 0.45);
 }
 
 .typing-bubble { margin: 5px 12px 8px; }

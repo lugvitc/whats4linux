@@ -97,6 +97,7 @@ type storyViewer struct {
 	video     *mediaStream // the current video update's stream (nil: none)
 	mapped    bool
 	closed    bool
+	paged     bool // shown with Host.ShowPage: the picture clears once the page has faded out
 
 	keys      *gtk.EventControllerKey // on the window (else the root)
 	keysOn    *gtk.Widget             // where keys is attached
@@ -135,7 +136,8 @@ func openStoryViewer(h *Host, g model.StatusGroup) *storyViewer {
 		}
 	}
 	hostExt(h, "m5.status.viewer", func() *storyViewerHolder { return &storyViewerHolder{} }).v = v
-	h.ShowPage(FullPage{ID: storyViewerID, Body: v.root, OnClose: v.teardown})
+	h.ShowPage(FullPage{ID: storyViewerID, Body: v.root, Fade: true, OnClose: v.teardown, OnRemoved: v.clearPicture})
+	v.paged = h.u != nil
 	v.root.GrabFocus()
 	v.showItem()
 	return v
@@ -829,7 +831,8 @@ func (v *storyViewer) close() {
 
 // teardown stops everything (timer, loads, video, spinner), lifts the
 // focus trap and the window's key controller, and gives the focus back.
-// Idempotent.
+// The shown picture stays while the page fades out (clearPicture, the
+// page's OnRemoved); a video's goes with its player, at once. Idempotent.
 func (v *storyViewer) teardown() {
 	if v.closed {
 		return
@@ -838,7 +841,9 @@ func (v *storyViewer) teardown() {
 	v.gen++
 	v.cancelLoads()
 	v.releaseVideo()
-	v.pic.SetPaintable(nil)
+	if !v.paged {
+		v.clearPicture()
+	}
 	v.setSpinning(false)
 	v.sync()
 	v.untrap()
@@ -856,6 +861,9 @@ func (v *storyViewer) teardown() {
 		holder.v = nil
 	}
 }
+
+// clearPicture drops the shown picture (the page has faded out).
+func (v *storyViewer) clearPicture() { v.pic.SetPaintable(nil) }
 
 func paintStatusBackground(cr *cairo.Context, m model.Message) {
 	if m.StatusStyle == nil || m.StatusStyle.Background == 0 {

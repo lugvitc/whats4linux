@@ -1,11 +1,14 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,6 +38,11 @@ import (
 //     most once per channelPostsTTL: with posts stored they are returned at
 //     once and the fetch runs in the background (EventChatListRefresh
 //     refreshes the open chat), with none the read waits for it;
+//   - pictures: a channel's avatar is asked for like any other (AvatarPath;
+//     RefreshAvatar reads it from the channel's metadata), and metadata
+//     that names a full picture (a list sync, a follow notification) has it
+//     downloaded in the background — once per picture and session, at most
+//     channelPictureWorkers at a time (syncChannelPicture);
 //   - live updates of the open channel (NewsletterSubscribeLiveUpdates,
 //     renewed before the lease ends while it stays open; a channel opened
 //     offline is subscribed after Connected, before anything else runs); a
@@ -77,6 +85,9 @@ const (
 	channelLiveFetchCount = 10
 	// channelNetTimeout bounds each channel query.
 	channelNetTimeout = 10 * time.Second
+	// channelPictureWorkers bounds the parallel picture downloads: a list
+	// sync names every followed channel at once.
+	channelPictureWorkers = 3
 )
 
 var (
@@ -127,6 +138,10 @@ type channelState struct {
 	nameAt      map[string]time.Time // last name lookup of an unnamed channel
 	liveFetch   map[string]bool      // live-update fetches running
 
+	picKey     map[string]string                    // per channel: the metadata picture cached or queued this session (channelPictureKey)
+	picQueue   map[string]*types.ProfilePictureInfo // pictures waiting for a download (the newest per channel)
+	picWorkers int                                  // download tasks running (at most channelPictureWorkers)
+
 	live struct {
 		chat  string // the watched channel; "" = none
 		gen   uint64
@@ -138,7 +153,7 @@ func channelsOf(s *session) *channelState {
 	return sessionValue(s, channelStateKey{}, func() *channelState {
 		return &channelState{postsAt: map[string]time.Time{}, previewAt: map[string]time.Time{},
 			left: map[string]bool{}, maxServer: map[string]int{}, liveFetch: map[string]bool{},
-			nameAt: map[string]time.Time{}}
+			nameAt: map[string]time.Time{}, picKey: map[string]string{}, picQueue: map[string]*types.ProfilePictureInfo{}}
 	})
 }
 
@@ -311,7 +326,118 @@ func (b *Backend) storeChannelMeta(meta *types.NewsletterMetadata) string {
 	b.chatMu.Lock()
 	b.kindKnown[id] = true
 	b.chatMu.Unlock()
+	if pic := meta.ThreadMeta.Picture; pictureDownloadable(pic) {
+		// Queued: storeChannelMeta also runs on the event goroutine, which
+		// never does network I/O.
+		b.queueChannelPicture(id, pic)
+	}
 	return id
+}
+
+// channelPictureKey identifies a channel picture from one metadata answer
+// to the next: its ID, else its URL or direct path without the query (the
+// path names the image; the query holds access tokens that expire).
+func channelPictureKey(pic *types.ProfilePictureInfo) string {
+	if pic.ID != "" {
+		return "id:" + pic.ID
+	}
+	ref := pic.URL
+	if ref == "" {
+		ref = pic.DirectPath
+	}
+	ref, _, _ = strings.Cut(ref, "?")
+	return "ref:" + ref
+}
+
+// queueChannelPicture schedules the download of channel id's metadata
+// picture pic (pictureDownloadable) unless that picture was already cached,
+// or is queued, this session: a list sync names every followed channel
+// each time and their pictures rarely change. At most
+// channelPictureWorkers downloads run at once; a newer picture of a queued
+// channel replaces the queued one. Local only (no I/O).
+func (b *Backend) queueChannelPicture(id string, pic *types.ProfilePictureInfo) {
+	s := b.cur()
+	st := channelsOf(s)
+	key := channelPictureKey(pic)
+	st.mu.Lock()
+	if st.picKey[id] == key {
+		st.mu.Unlock()
+		return
+	}
+	st.picKey[id] = key
+	queued := *pic
+	st.picQueue[id] = &queued
+	start := st.picWorkers < channelPictureWorkers
+	if start {
+		st.picWorkers++
+	}
+	st.mu.Unlock()
+	if !start {
+		return // the running workers take it
+	}
+	ended := func() {
+		st.mu.Lock()
+		st.picWorkers--
+		st.mu.Unlock()
+	}
+	if !b.startBackgroundElse(func() { b.channelPictureWorker(s, st) }, ended) {
+		ended()
+	}
+}
+
+// channelPictureWorker downloads queued channel pictures until none is
+// left or session s ends (Logout, Close). A picture that could not be
+// cached is forgotten, so the next metadata naming it queues it again (a
+// list sync: at most once per channelListTTL). Background task.
+func (b *Backend) channelPictureWorker(s *session, st *channelState) {
+	for {
+		st.mu.Lock()
+		var id string
+		var pic *types.ProfilePictureInfo
+		if b.sessCtx(s).Err() == nil {
+			for id, pic = range st.picQueue {
+				break
+			}
+		}
+		if pic == nil {
+			st.picWorkers--
+			st.mu.Unlock()
+			return
+		}
+		delete(st.picQueue, id)
+		st.mu.Unlock()
+		if b.syncChannelPicture(s, id, pic) {
+			continue
+		}
+		st.mu.Lock()
+		if st.picKey[id] == channelPictureKey(pic) { // not replaced by a newer picture meanwhile
+			delete(st.picKey, id)
+		}
+		st.mu.Unlock()
+	}
+}
+
+// syncChannelPicture caches channel id's metadata picture and reports
+// whether the cache holds it now. It is announced when the image differs
+// from the cached one, so open rows and the header reload. Network and
+// disk I/O, bounded by session s.
+func (b *Backend) syncChannelPicture(s *session, id string, pic *types.ProfilePictureInfo) bool {
+	data, mime, err := fetchPicture(b.sessCtx(s), s.wa, pic)
+	if err != nil {
+		b.log.Debugf("channel picture %s: %v", id, err)
+		return false
+	}
+	if old, _, err := s.store.Avatar(id); err == nil {
+		if cached, err := os.ReadFile(old); err == nil && bytes.Equal(cached, data) {
+			return true
+		}
+	}
+	if _, err := s.store.SaveAvatar(id, data, mime); err != nil {
+		b.log.Warnf("store channel picture %s: %v", id, err)
+		return false
+	}
+	b.publish(model.Event{Type: model.EventPictureUpdate, JID: id})
+	return true
 }
 
 // nameDue reports whether unnamed channel id may be looked up now (at

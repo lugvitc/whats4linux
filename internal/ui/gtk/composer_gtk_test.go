@@ -421,6 +421,7 @@ func TestMentionPickerDuringRefresh(t *testing.T) {
 	if !iterate(func() bool { return k.members.loaded && k.members.loading }) {
 		t.Fatal("no cached result on open")
 	}
+	k.focus()
 	k.buf.InsertAtCursor("Hey @ar")
 	if !k.popup.visible() || len(k.popup.members) != 2 {
 		t.Fatal("cached suggestions missing")

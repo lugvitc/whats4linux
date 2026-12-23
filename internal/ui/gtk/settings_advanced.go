@@ -52,7 +52,7 @@ const (
 // advancedScreen is the "advanced" settings screen (Order 80).
 var advancedScreen = settingsScreenSpec{
 	ID: advancedScreenID, Label: "Advanced", Description: "CSS editor, developer options",
-	Icon: iconSettingsDots, Order: 80, New: newSettingsAdvanced,
+	Icon: iconSettingsDots, Order: 80, New: newSettingsAdvanced, Rows: settingsAdvancedRows,
 }
 
 func init() {
@@ -111,28 +111,37 @@ func advancedOpen(h *Host) (*settingsPage, *customCSSEditor, error) {
 func newSettingsAdvanced(sc *settingsCtx) gtk.Widgetter {
 	col := newSettingsColumn("settings-advanced")
 	col.SetSpacing(32)
-	col.Append(newThemeSelector(sc))
-	col.Append(newCustomCSSEditor(sc).Widget())
-	var reload *gtk.Button
-	reload = advancedSection(col, i18n.T(advancedReloadTitle), i18n.T(advancedReloadDesc), i18n.T(advancedReloadButton), "advanced-reload", func() {
-		advancedReload(sc.Host, reload)
-	})
-	if rc, ok := sc.Host.Backend().(model.Reconnector); ok {
-		var btn *gtk.Button
-		btn = advancedSection(col, i18n.T(advancedSessionTitle), i18n.T(advancedSessionDesc), i18n.T(advancedReinitButton), "advanced-reconnect", func() {
-			advancedAskReconnect(sc.Host, func(yes bool) {
-				if yes {
-					advancedReconnect(sc.Host, rc, btn)
-				}
-			})
-		})
-	}
+	sc.build(col, settingsAdvancedRows(sc.Host))
 	return col
 }
 
-// advancedSection appends a titled section with a description and one
-// button (React Section; texts translated) and returns the button.
-func advancedSection(col *gtk.Box, title, desc, button, class string, click func()) *gtk.Button {
+func settingsAdvancedRows(host *Host) []settingsRow {
+	rows := []settingsRow{
+		{ID: "colors", Title: i18n.T(themeSelHeading), New: newThemeSelector},
+		{ID: "custom-css", Title: i18n.T(customCSSTitle), New: func(sc *settingsCtx) gtk.Widgetter { return newCustomCSSEditor(sc).Widget() }},
+		advancedSectionRow("reload", i18n.T(advancedReloadTitle), i18n.T(advancedReloadDesc), i18n.T(advancedReloadButton), "advanced-reload", advancedReload),
+	}
+	if rc, ok := host.Backend().(model.Reconnector); ok {
+		rows = append(rows, advancedSectionRow("session", i18n.T(advancedSessionTitle), i18n.T(advancedSessionDesc), i18n.T(advancedReinitButton), "advanced-reconnect", func(h *Host, btn *gtk.Button) {
+			advancedAskReconnect(h, func(yes bool) {
+				if yes {
+					advancedReconnect(h, rc, btn)
+				}
+			})
+		}))
+	}
+	return rows
+}
+
+// advancedSectionRow is a titled section with a description and one button
+// (React Section; texts translated); click gets the button.
+func advancedSectionRow(id, title, desc, button, class string, click func(h *Host, btn *gtk.Button)) settingsRow {
+	return settingsRow{ID: id, Title: title, Desc: desc, New: func(sc *settingsCtx) gtk.Widgetter {
+		return advancedSection(title, desc, button, class, func(btn *gtk.Button) { click(sc.Host, btn) })
+	}}
+}
+
+func advancedSection(title, desc, button, class string, click func(btn *gtk.Button)) gtk.Widgetter {
 	box := gtk.NewBox(gtk.OrientationVertical, 8)
 	box.AddCSSClass("advanced-section")
 	h := gtk.NewLabel(title)
@@ -145,10 +154,9 @@ func advancedSection(col *gtk.Box, title, desc, button, class string, click func
 	b := gtk.NewButtonWithLabel(button)
 	b.AddCSSClass(class)
 	b.SetHAlign(gtk.AlignStart)
-	b.ConnectClicked(func() { safeCall("advanced "+class, click) })
+	b.ConnectClicked(func() { safeCall("advanced "+class, func() { click(b) }) })
 	box.Append(b)
-	col.Append(box)
-	return b
+	return box
 }
 
 // errCustomCSSNoService: the backend cannot load or save custom.css.

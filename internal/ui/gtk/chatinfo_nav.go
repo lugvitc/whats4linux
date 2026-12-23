@@ -91,10 +91,11 @@ func mergeInfoSections(builtins, registered []infoSectionSpec) []infoSectionSpec
 // infoNavStack implements infoNav with a gtk.Stack. Escape pops a
 // sub-page (the side panel closes only from the info page).
 type infoNavStack struct {
-	stack *gtk.Stack
-	pages []infoNavPage // [0] is the info page
-	seq   int
-	title []string // titles of the pushed pages (tests, screenshots)
+	stack   *gtk.Stack
+	pages   []infoNavPage // [0] is the info page
+	leavers *stackLeavers // popped pages sliding out
+	seq     int
+	title   []string // titles of the pushed pages (tests, screenshots)
 }
 
 type infoNavPage struct {
@@ -108,8 +109,8 @@ func newInfoNavStack(root gtk.Widgetter) *infoNavStack {
 	n.stack.AddCSSClass("info-nav")
 	n.stack.SetVExpand(true)
 	n.stack.SetHExpand(true)
-	n.stack.SetTransitionType(gtk.StackTransitionTypeNone)
 	n.stack.AddNamed(root, "info")
+	n.leavers = newStackLeavers(n.stack, nil)
 	n.pages = []infoNavPage{{name: "info", widget: root}}
 	n.stack.AddController(newShortcuts("Escape", func() bool {
 		if len(n.pages) < 2 {
@@ -146,6 +147,7 @@ func (n *infoNavStack) Push(title string, body gtk.Widgetter, onPop func()) {
 
 	page := gtk.NewBox(gtk.OrientationVertical, 0)
 	page.AddCSSClass("info-subpage")
+	page.AddCSSClass(drawerPageClass) // slides over the page below
 	page.Append(row)
 	gtk.BaseWidget(body).SetVExpand(true)
 	page.Append(body)
@@ -153,6 +155,10 @@ func (n *infoNavStack) Push(title string, body gtk.Widgetter, onPop func()) {
 	n.seq++
 	name := fmt.Sprintf("sub-%d", n.seq)
 	n.stack.AddNamed(page, name)
+	// The sub-page slides in from the right over the page below, which
+	// stays put; a pop slides it back out (as full pages, pages.go).
+	n.stack.SetTransitionType(gtk.StackTransitionTypeOverLeft)
+	n.stack.SetTransitionDuration(motionPage)
 	n.stack.SetVisibleChildName(name)
 	n.pages = append(n.pages, infoNavPage{name: name, widget: page, onPop: onPop})
 	n.title = append(n.title, title)
@@ -167,8 +173,10 @@ func (n *infoNavStack) Pop() {
 	top := n.pages[len(n.pages)-1]
 	n.pages = n.pages[:len(n.pages)-1]
 	n.title = n.title[:len(n.title)-1]
+	n.stack.SetTransitionType(gtk.StackTransitionTypeUnderRight)
+	n.stack.SetTransitionDuration(motionExit(motionPage))
 	n.stack.SetVisibleChildName(n.pages[len(n.pages)-1].name)
-	n.stack.Remove(top.widget)
+	n.leavers.leave(top.widget) // removed once it has slid out
 	if top.onPop != nil {
 		safeCall("info page pop", top.onPop)
 	}

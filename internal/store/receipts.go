@@ -202,9 +202,9 @@ func (s *Store) OwnMessagesBelow(chatJID string, st model.MessageStatus, limit i
 		return nil, nil
 	}
 	rows, err := s.db.Query(`SELECT id FROM messages
-		WHERE chat_jid = ? AND from_me = 1 AND deleted = 0 AND status >= ? AND status < ? AND status != ?
+		WHERE chat_jid = ? AND from_me = 1 AND deleted = 0 AND status >= ? AND status < ? AND status NOT IN (?,?)
 		ORDER BY ts DESC, seq DESC, id DESC LIMIT ?`,
-		chatJID, int(model.StatusSent), int(st), int(model.StatusFailed), limit)
+		chatJID, int(model.StatusSent), int(st), int(model.StatusFailed), int(model.StatusUnconfirmed), limit)
 	if err != nil {
 		return nil, err
 	}

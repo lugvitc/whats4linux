@@ -73,10 +73,10 @@ func (m *posterTimers) fire() int {
 }
 
 func linkTestPart(w *timelineRow) *linkPreviewPart {
-	if w.parts == nil || w.parts.slots[SlotBelowText] == nil {
+	if w.parts == nil || w.parts.slots[SlotContent] == nil {
 		return nil
 	}
-	p, _ := w.parts.slots[SlotBelowText].parts["linkpreview"].(*linkPreviewPart)
+	p, _ := w.parts.slots[SlotContent].parts["linkpreview"].(*linkPreviewPart)
 	return p
 }
 
@@ -94,6 +94,40 @@ func drain(q postQueue) {
 		case <-time.After(100 * time.Millisecond):
 			return
 		}
+	}
+}
+
+func TestLinkPreviewAboveMessage(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	registerLinkPreviewExtensions()
+	w := newTimelineRow(mediaContext(&stubBackend{}))
+	css := newCSSManager(gtk.BaseWidget(w.root).Display(), "", "")
+	if err := css.start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(css.stop)
+	m := linkTestMsg("card", &model.LinkPreview{
+		URL: "https://example.com", Title: "An example", ThumbPath: linkTestPNG(t, 660, 346),
+	})
+	m.Text += "\n" + strings.Repeat("more text ", 10)
+	w.bind(msgRow(m), false)
+	p := linkTestPart(w)
+	if p == nil {
+		t.Fatal("missing preview")
+	}
+	showInWindow(t, w.root)
+	pumpUntil(t, "preview rendered", func() bool { return p.shown && p.image.Width() > 0 })
+	if p.image.Width() != 330 || p.image.Height() != 173 {
+		t.Fatalf("poster is %dx%d", p.image.Width(), p.image.Height())
+	}
+	_, bottom, ok := pointIn(p.root, w.text, 0, float64(p.root.Height()))
+	if !ok || bottom > 0 || w.text.Text() != m.Text || w.text.Width() > p.image.Width() {
+		t.Fatal("preview must sit above the wrapped, selectable message")
+	}
+	w.bind(msgRow(model.Message{ID: "next", Kind: model.KindText, Text: "plain"}), false)
+	if p.root.Visible() || w.row.HasCSSClass("photo-row") {
+		t.Fatal("plain text inherited the preview layout")
 	}
 }
 

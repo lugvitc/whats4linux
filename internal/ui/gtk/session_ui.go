@@ -7,6 +7,8 @@ package gtkui
 
 import (
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -112,6 +114,25 @@ func (v *ChatView) chatChanged(c *model.Chat) {
 	}
 	v.name.SetText(c.Name)
 	v.avatar.Update(c.ID, c.Name) // initials follow the name; the picture is reloaded
+}
+
+// followChannel keeps the view's own value of an open channel current from
+// EventChatMuted and EventChatUpdate: Host.OpenChat answers with it, as the
+// chat list has no channels. Main thread.
+func (v *ChatView) followChannel(ev model.Event) {
+	if id := eventChatID(ev); id == "" || id != v.ChatID() || !isChannelID(id) {
+		return
+	}
+	chat := &v.ctl.chat
+	switch c := ev.Chat; {
+	case c != nil:
+		chat.Muted, chat.MutedUntil = c.Muted, c.MutedUntil
+		if strings.TrimSpace(c.Name) != "" {
+			chat.Name = c.Name
+		}
+	case ev.Type == model.EventChatMuted:
+		chat.Muted, chat.MutedUntil = ev.Muted, time.Time{}
+	}
 }
 
 // pictureChanged reloads the open chat's header avatar when its picture

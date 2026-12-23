@@ -20,11 +20,21 @@ const (
 
 func newSettingsAccount(sc *settingsCtx) gtk.Widgetter {
 	col := newSettingsColumn("settings-account")
-	col.Append(newSettingsLink(iconMsgDelete, i18n.T("How to Delete my account"), func() { openLinkFn(settingsDeleteAccountURL) }))
-	col.Append(newSettingsLink(iconSettingsBell, i18n.T("Security Notifications"), func() {
-		sc.Push(settingsSecurityTitle(), newSettingsSecurity(sc))
-	}))
+	sc.build(col, settingsAccountRows(sc.Host))
 	return col
+}
+
+func settingsAccountRows(*Host) []settingsRow {
+	security := settingsLinkRow("security", iconSettingsBell, settingsSecurityTitle(), func(sc *settingsCtx) {
+		sc.Push(settingsSecurityTitle(), newSettingsSecurity(sc))
+	})
+	// The switch behind the link is found through it.
+	sw := settingsSecurityToggle()
+	security.Keywords = []string{sw.Title, sw.Desc}
+	return []settingsRow{
+		settingsLinkRow("delete", iconMsgDelete, i18n.T("How to Delete my account"), func(*settingsCtx) { openLinkFn(settingsDeleteAccountURL) }),
+		security,
+	}
 }
 
 // newSettingsSecurity is the nested Security Notifications screen.
@@ -50,11 +60,16 @@ func newSettingsSecurity(sc *settingsCtx) gtk.Widgetter {
 	learn.SetLabel(i18n.T("Learn More"))
 	learn.ConnectClicked(func() { openLinkFn(settingsSecurityURL) })
 	col.Append(learn)
-	col.Append(sc.toggle(i18n.T("Show security notifications on this computer"),
+	col.Append(settingsSecurityToggle().New(sc))
+	return col
+}
+
+// settingsSecurityToggle is the switch of the nested screen.
+func settingsSecurityToggle() settingsRow {
+	return settingsToggleRow("security-notifications", i18n.T("Show security notifications on this computer"),
 		i18n.T("Get notified when your security code changes for a contact's phone. If you have multiple devices, this setting must be enabled on each device where you want to get notifications."),
 		func(s model.Settings) bool { return s.SecurityNotifications },
-		func(s *model.Settings, on bool) { s.SecurityNotifications = on }, settingsToggleOpts{}).Widget())
-	return col
+		func(s *model.Settings, on bool) { s.SecurityNotifications = on }, settingsToggleOpts{})
 }
 
 // settingsSecurityTitle is the nested screen's title.

@@ -139,3 +139,16 @@ window.main-window.dark {
   background-color: @dark_tertiary;
   color: @dark_text;
 }
+
+/* Each new toast rises 8px into place (ui.toast replays it). */
+@keyframes toast-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes toast-rise-again {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+.toast.motion-in { animation: toast-rise 160ms ease-out; }
+.toast.motion-again { animation: toast-rise-again 160ms ease-out; }

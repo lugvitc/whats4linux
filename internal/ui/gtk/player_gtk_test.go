@@ -210,7 +210,7 @@ func TestVoiceNoteLayoutRecycles(t *testing.T) {
 	m.FromMe, m.SenderID, m.Starred = true, "me@s.whatsapp.net", true
 	row.bind(msgRow(m), false)
 	a := row.parts.slots[SlotContent].parts["media.audio"].(*audioPart)
-	if !a.portrait.Visible() || a.avatar.id != m.SenderID || !sameObject(a.root.FirstChild(), a.portrait) {
+	if !a.portrait.Visible() || a.speed.Visible() || a.avatar.id != m.SenderID || !sameObject(a.root.FirstChild(), a.face) {
 		t.Fatal("sent voice note should start with the sender portrait")
 	}
 	if row.metaParent != a.details || row.body.Visible() || !row.star.Visible() || !row.ticks.Visible() {
@@ -218,11 +218,11 @@ func TestVoiceNoteLayoutRecycles(t *testing.T) {
 	}
 	m.ID, m.FromMe, m.SenderID = "received", false, "other@s.whatsapp.net"
 	row.bind(msgRow(m), true)
-	if a.avatar.id != m.SenderID || !sameObject(a.root.LastChild(), a.portrait) || row.ticks.Visible() {
-		t.Fatal("received voice note should end with the new sender portrait")
+	if a.avatar.id != m.SenderID || !sameObject(a.root.LastChild(), a.face) || row.ticks.Visible() {
+		t.Fatal("received voice note should end with the sender portrait")
 	}
 	row.bind(msgRow(audioMsg("file", "/b.wav", false, time.Second, model.MediaReady)), false)
-	if a.portrait.Visible() || a.avatar.id != "" || row.metaParent != row.body || !row.body.Visible() {
+	if a.face.Visible() || a.portrait.Visible() || a.speed.Visible() || a.avatar.id != "" || row.metaParent != row.body || !row.body.Visible() {
 		t.Fatal("ordinary audio must restore the normal footer and clear the portrait")
 	}
 }
@@ -590,16 +590,16 @@ func TestAudioPartStates(t *testing.T) {
 		if a.ov.ov != cs.ov || a.ov.progress != cs.progress || a.play.Visible() != cs.play || a.seek.Sensitive() != cs.play {
 			t.Fatalf("state %v/%d: overlay %v/%d play %v seek %v", cs.st, cs.progress, a.ov.ov, a.ov.progress, a.play.Visible(), a.seek.Sensitive())
 		}
-		if a.time.Text() != "0:07" || !a.mic.Visible() || !a.root.HasCSSClass("voice") {
-			t.Fatalf("state %v: label %q mic %v", cs.st, a.time.Text(), a.mic.Visible())
+		if a.time.Text() != "0:07" || !a.mic.Visible() || !a.portrait.Visible() || a.speed.Visible() || !a.root.HasCSSClass("voice") {
+			t.Fatalf("state %v: voice note state wrong", cs.st)
 		}
 		a.download() // remote: fetch (no service: opens the path; not ready: nothing); failed: retry
 		a.cancel()
 	}
 	// An audio file (not a voice note) with an unknown duration.
 	a.Bind(BubbleBinding{Host: h, Msg: audioMsg("f", "/f.wav", false, 0, model.MediaRemote)})
-	if a.mic.Visible() || a.root.HasCSSClass("voice") || a.time.Text() != "--:--" {
-		t.Fatalf("audio file: mic %v label %q", a.mic.Visible(), a.time.Text())
+	if a.mic.Visible() || a.portrait.Visible() || a.speed.Visible() || a.root.HasCSSClass("voice") || a.time.Text() != "--:--" {
+		t.Fatalf("audio file: label %q", a.time.Text())
 	}
 	// Not ready: no stream on toggle or seek.
 	a.toggle()
@@ -1033,6 +1033,15 @@ func TestLightboxRealPlayer(t *testing.T) {
 	note.Bind(BubbleBinding{Host: h, Msg: m4Message(t, fb, fake.M4ChatID, fake.M4MsgVoice)})
 	note.toggle()
 	pumpWithin(t, "voice note playing", 5*time.Second, func() bool { return note.stream != nil && note.stream.Playing() })
+	if !note.speed.Visible() || note.portrait.Visible() {
+		t.Fatal("playing voice note should replace the portrait with playback speed")
+	}
+	for i, want := range []string{"1.5×", "2×", "1×"} {
+		note.cycleRate()
+		if note.speed.Label() != want || mediaFileRate(note.stream.mf) != []float64{1.5, 2, 1}[i] {
+			t.Fatalf("playback speed: got %q at %gx, want %q", note.speed.Label(), mediaFileRate(note.stream.mf), want)
+		}
+	}
 
 	before := gifBudget.InUse()
 	video := m4Message(t, fb, fake.M4ChatID, fake.M4MsgVideo)

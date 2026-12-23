@@ -65,7 +65,7 @@ func drawStatusIcon(cr *cairo.Context, st model.MessageStatus, w, h int, rgba [4
 		cr.Stroke()
 	case model.StatusSent:
 		paintIcon(cr, singleTickOps, 16, w, h, rgba)
-	case model.StatusFailed:
+	case model.StatusFailed, model.StatusUnconfirmed:
 		// Circled exclamation mark (Material "error_outline" proportions).
 		const box = 16.0
 		s := math.Min(float64(w), float64(h)) / box

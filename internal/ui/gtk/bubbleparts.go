@@ -20,7 +20,7 @@ type BubbleSlot int
 const (
 	SlotQuote     BubbleSlot = iota // inside the bubble, after sender/forwarded lines
 	SlotContent                     // kind-specific body, above the text (media, poll, contact card)
-	SlotBelowText                   // after the text and time (link preview)
+	SlotBelowText                   // after the text and time (business card)
 	SlotOverhang                    // under the bubble edge (reactions pill)
 	SlotSide                        // beside the bubble, visible on row hover (quick react)
 )

@@ -58,6 +58,15 @@ func groupLockReason(info model.GroupInfo) sendLockReason {
 	return lockNone
 }
 
+// groupSendLock looks up the send lock of group id. Off the main thread.
+func groupSendLock(ctx context.Context, gs model.GroupService, id string) (sendLockReason, error) {
+	info, err := gs.GroupDetails(ctx, id)
+	if errors.Is(err, model.ErrNotFound) {
+		return lockLeft, nil // the group is gone for us
+	}
+	return groupLockReason(info), err
+}
+
 // sendLockTextFor is sendLockText for chat: in a community's announcement
 // group only community admins post.
 func sendLockTextFor(r sendLockReason, chat model.Chat) string {
@@ -236,11 +245,7 @@ func (l *sendLock) check() {
 			return // a community's parent group is never written to directly
 		}
 		lookup = func(ctx context.Context) (sendLockReason, error) {
-			info, err := gs.GroupDetails(ctx, chat.ID)
-			if errors.Is(err, model.ErrNotFound) {
-				return lockLeft, nil // the group is gone for us
-			}
-			return groupLockReason(info), err
+			return groupSendLock(ctx, gs, chat.ID)
 		}
 	case model.ChatDirect:
 		bl, ok := l.h.Backend().(model.Blocker)

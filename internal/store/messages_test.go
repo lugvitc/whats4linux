@@ -314,11 +314,14 @@ func TestMarkDeleted(t *testing.T) {
 func TestSetStatusNeverDowngrades(t *testing.T) {
 	statuses := []model.MessageStatus{
 		model.StatusPending, model.StatusSent, model.StatusDelivered,
-		model.StatusRead, model.StatusPlayed, model.StatusFailed,
+		model.StatusRead, model.StatusPlayed, model.StatusFailed, model.StatusUnconfirmed,
 	}
 	advances := func(cur, next model.MessageStatus) bool {
-		if next == model.StatusFailed {
+		if next == model.StatusFailed || next == model.StatusUnconfirmed {
 			return cur == model.StatusPending
+		}
+		if cur == model.StatusUnconfirmed {
+			return next >= model.StatusSent && next <= model.StatusPlayed
 		}
 		return next > cur
 	}
@@ -373,6 +376,26 @@ func TestSetStatusNeverDowngrades(t *testing.T) {
 	}
 	if n := count(t, s, `SELECT COUNT(*) FROM messages WHERE chat_jid = 'big' AND status = ?`, int(model.StatusDelivered)); n != 1200 {
 		t.Fatalf("chunked update = %d", n)
+	}
+}
+
+func TestMarkInterruptedSends(t *testing.T) {
+	s := newTestStore(t)
+	for _, m := range []model.Message{
+		{ID: "own", ChatID: "c", FromMe: true, Status: model.StatusPending},
+		{ID: "other", ChatID: "c", FromMe: false, Status: model.StatusPending},
+		{ID: "sent", ChatID: "c", FromMe: true, Status: model.StatusSent},
+	} {
+		mustSave(t, s, m)
+	}
+	if err := s.MarkInterruptedSends(); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]model.MessageStatus{"own": model.StatusUnconfirmed, "other": model.StatusPending, "sent": model.StatusSent} {
+		got, err := s.Message("c", id)
+		if err != nil || got.Status != want {
+			t.Fatalf("%s: status %v, err %v", id, got.Status, err)
+		}
 	}
 }
 

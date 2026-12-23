@@ -1027,3 +1027,112 @@ func TestLightboxCancelDownloadFromSpinner(t *testing.T) {
 		t.Fatal("download continued")
 	}
 }
+
+// TestLightboxFadesWithPicture runs the real UI: a closed lightbox keeps
+// its picture while its page fades out and drops it once the page has
+// left (at once without animations); a video's player is released at
+// the close, its poster showing for the fade; a lightbox reopened during
+// the fade keeps its own picture.
+func TestLightboxFadesWithPicture(t *testing.T) {
+	registerLightboxForTest(t)
+	fb := lbFake(t)
+	var made []*fakeVideo
+	prevPlayer := lightboxPlayer
+	t.Cleanup(func() { lightboxPlayer = prevPlayer })
+	lightboxPlayer = func(_ *Host, path string, gif bool) lightboxVideo {
+		v := &fakeVideo{w: gtk.NewBox(gtk.OrientationVertical, 0), path: path, gif: gif}
+		made = append(made, v)
+		return v
+	}
+	var lb, old *lightbox
+	layer := func(u *ui) *gtk.Stack { return u.fullPages.layer }
+	open := func(id string) uiStep {
+		return uiStep{"open " + id, func(u *ui) bool {
+			h := u.c.host()
+			m, ok := h.Message(fake.M4ChatID, id)
+			if !ok {
+				return false
+			}
+			openLightbox(h, mustOpenChat(h), m)
+			lb = lightboxSlotOf(h).cur
+			return true
+		}}
+	}
+	pictured := uiStep{"picture shown", func(u *ui) bool {
+		return lb.root.Mapped() && lb.pic.Paintable() != nil && !layer(u).TransitionRunning()
+	}}
+	closing := func(what string) uiStep {
+		return uiStep{what, func(u *ui) bool {
+			lb.close()
+			if !lb.closed || lb.pic.Paintable() == nil || !inStack(layer(u), lb.root) || !layer(u).TransitionRunning() {
+				failf("%s: picture %v in layer %v fading %v", what, lb.pic.Paintable() != nil, inStack(layer(u), lb.root), layer(u).TransitionRunning())
+			}
+			return true
+		}}
+	}
+	removed := func(what string, l func() *lightbox) uiStep {
+		return uiStep{what, func(u *ui) bool {
+			if inStack(layer(u), l().root) {
+				return false
+			}
+			if l().pic.Paintable() != nil || l().tex != nil {
+				failf("%s: picture kept after the page left", what)
+			}
+			return true
+		}}
+	}
+	runUISteps(t, fb, Options{SelectChat: fake.M4ChatID},
+		steps(stepLoaded, stepOpen(fake.M4ChatID),
+			open(fake.M4MsgImage), patient(pictured, 3),
+			closing("close an image"),
+			patient(removed("image faded out", func() *lightbox { return lb }), 3),
+
+			// A video: the player goes at the close, the poster stays.
+			open(fake.M4MsgVideo),
+			patient(uiStep{"playing", func(*ui) bool { return lb.video != nil && lb.thumbDone && !lb.olderBusy && !lb.newerBusy }}, 3),
+			stepSettle("video page shown", 300*time.Millisecond),
+			uiStep{"close the video", func(u *ui) bool {
+				v := made[len(made)-1]
+				lb.close()
+				if v.releases != 1 || lb.video != nil || lb.videoSlot.FirstChild() != nil || !lb.sw.Visible() || lb.pic.Paintable() == nil {
+					failf("video close: releases %d slot %v poster %v %v", v.releases, lb.videoSlot.FirstChild() != nil, lb.sw.Visible(), lb.pic.Paintable() != nil)
+				}
+				return true
+			}},
+			patient(removed("video faded out", func() *lightbox { return lb }), 3),
+
+			// Reopened while the closed one fades: each keeps its own.
+			open(fake.M4MsgImage), patient(pictured, 3),
+			uiStep{"close and reopen", func(u *ui) bool {
+				old = lb
+				old.close()
+				return true
+			}},
+			open(fake.M4MsgImagePortrait),
+			uiStep{"old still fading", func(u *ui) bool {
+				if old.pic.Paintable() == nil || !inStack(layer(u), old.root) || lb == old {
+					failf("reopen: old picture %v in layer %v", old.pic.Paintable() != nil, inStack(layer(u), old.root))
+				}
+				return true
+			}},
+			patient(removed("old faded out", func() *lightbox { return old }), 3),
+			patient(pictured, 3),
+			uiStep{"new kept its picture", func(u *ui) bool {
+				if lb.closed || u.fullPages.top() != lightboxPageID {
+					failf("reopened lightbox closed")
+				}
+				return true
+			}},
+
+			// Without animations the page and its picture go at once.
+			uiStep{"no animations", func(u *ui) bool {
+				was := setAnimations(false)
+				defer setAnimations(was)
+				lb.close()
+				if inStack(layer(u), lb.root) || lb.pic.Paintable() != nil || lb.tex != nil {
+					failf("without animations: in layer %v picture %v", inStack(layer(u), lb.root), lb.pic.Paintable() != nil)
+				}
+				return true
+			}},
+		)...)
+}

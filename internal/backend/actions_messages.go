@@ -70,7 +70,7 @@ func (b *Backend) storedMessage(chat, id string) (model.Message, error) {
 
 // unsent reports whether m is our message that never reached the server.
 func unsent(m model.Message) bool {
-	return m.Status == model.StatusPending || m.Status == model.StatusFailed
+	return m.Status == model.StatusPending || m.Status == model.StatusFailed || m.Status == model.StatusUnconfirmed
 }
 
 // SendTextWith is SendText with options (model.MessageActions). A reply
@@ -194,7 +194,7 @@ func (b *Backend) React(ctx context.Context, chatID, messageID, emoji string) er
 	own, at := b.ownJID(), reactionTime(msg, b.serverNow())
 	b.reactTimes().record(reactionTimeKey(id, messageID, own), unixMS(at))
 	if err := b.st().AddReaction(id, messageID, own, emoji); err != nil {
-		b.log.Warnf("store own reaction %s/%s: %v", id, messageID, err)
+		return fmt.Errorf("backend: store own reaction %s/%s: %w", id, messageID, err)
 	}
 	b.publish(model.Event{Type: model.EventReaction, ChatID: id, MessageIDs: []string{messageID}, SenderID: own, Emoji: emoji, At: at})
 	return nil
@@ -248,7 +248,7 @@ func (b *Backend) Revoke(ctx context.Context, chatID, messageID string) error {
 	}
 	pinned := b.isPinned(id, messageID)
 	if err := b.st().MarkDeleted(id, messageID); err != nil {
-		b.log.Warnf("revoke %s/%s: %v", id, messageID, err)
+		return fmt.Errorf("backend: store revoke %s/%s: %w", id, messageID, err)
 	}
 	b.publish(model.Event{Type: model.EventMessageDeleted, ChatID: id, MessageIDs: []string{messageID}})
 	b.publishChatUpdate(id)

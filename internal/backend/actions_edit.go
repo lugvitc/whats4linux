@@ -49,7 +49,8 @@ func (b *Backend) ServerNow() time.Time { return b.serverNow() }
 // queued for its re-send again). When the outcome is unknown (timed out, not connected,
 // or the socket failed or dropped around the write) the new text stays,
 // is returned with an error matching model.ErrUnconfirmed, and the edit is
-// sent once more (queueEditResend). Errors:
+// sent once more (queueEditResend). The send intent is stored with the edit,
+// so a restart restores the old text and resumes the send. Errors:
 // model.ErrInvalid (blank, oversized or invalid UTF-8 markup, malformed
 // IDs), model.ErrNotFound, model.ErrNotAllowed (not ours, unsent, deleted,
 // a notice, forwarded, view-once, not a text or captioned media, a chat
@@ -99,24 +100,37 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 	if strings.TrimSpace(body.msg.Text) == "" {
 		return model.Message{}, fmt.Errorf("%w: empty edit", model.ErrInvalid)
 	}
-	if err := b.st().EditMessage(id, messageID, body.msg.Text, body.msg.Entities); err != nil {
+	previous, previousErr := b.st().PendingEdit(id, messageID)
+	if previousErr != nil && !errors.Is(previousErr, store.ErrNotFound) {
+		return model.Message{}, previousErr
+	}
+	mentionMutator(b, id, content) // LID members of LID-addressed groups
+	msg := editMessage(chat, messageID, content, b.serverNow())
+	payload, err := proto.Marshal(msg)
+	if err != nil {
+		return model.Message{}, fmt.Errorf("backend: marshal edit: %w", err)
+	}
+	pending, err := b.st().StageEdit(old, body.msg.Text, body.msg.Entities, payload)
+	if err != nil {
 		return model.Message{}, err
 	}
 	// After the store: a re-send of an earlier edit that has not read the
 	// text yet sees ours and stops; one in flight is cancelled.
 	dropped, hadResend := b.cancelEditResend(id, messageID)
 	edited := b.publishEdited(id, messageID)
-	mentionMutator(b, id, content) // LID members of LID-addressed groups
-	msg := editMessage(chat, messageID, content, b.serverNow())
 	if _, err := b.sendMutated(ctx, chat, msg, whatsmeow.SendRequestExtra{}); err != nil {
 		if !sendNeverLeft(err) {
 			// The stanza may have reached the server: the others may see
 			// the new text, so it stays, and it is sent once more
 			// (idempotent) to settle it.
-			b.queueEditResend(queuedEdit{chat: chat, id: messageID, text: body.msg.Text, msg: msg})
-			return edited, fmt.Errorf("backend: edit: %w: %w", model.ErrUnconfirmed, err)
+			b.queueEditResend(queuedEdit{chat: chat, id: messageID, text: body.msg.Text, msg: msg, payload: payload})
+			return edited, fmt.Errorf("backend: edit: %w", err)
 		}
-		restored, rerr := b.st().RestoreText(id, messageID, body.msg.Text, old.Text, old.Entities, old.Edited)
+		var prior *store.PendingEdit
+		if hadResend && dropped.text == old.Text && dropped.attempts < editResendAttempts && previousErr == nil {
+			prior = &previous
+		}
+		restored, rerr := b.st().RestoreStagedEdit(id, messageID, body.msg.Text, old.Text, old.Entities, old.Edited, payload, prior)
 		if rerr != nil {
 			b.log.Warnf("edit %s/%s: restore after failed send: %v", id, messageID, rerr)
 		}
@@ -137,6 +151,9 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 			cur = old
 		}
 		return cur, fmt.Errorf("backend: edit: %w", err)
+	}
+	if err := b.st().ClearPendingEdit(id, messageID, pending.Payload); err != nil {
+		return edited, fmt.Errorf("backend: clear sent edit: %w", err)
 	}
 	return edited, nil
 }
@@ -175,6 +192,9 @@ func sendNeverLeft(err error) bool {
 // sendMayHaveLeft reports whether a send error leaves the outcome unknown
 // (the table at sendNeverLeft).
 func sendMayHaveLeft(err error) bool {
+	if err == nil {
+		return false
+	}
 	var disc *whatsmeow.DisconnectedError
 	var netErr net.Error
 	for _, unknown := range unknownSendErrs {

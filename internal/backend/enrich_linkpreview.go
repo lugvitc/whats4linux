@@ -1,6 +1,9 @@
 package backend
 
 import (
+	"bytes"
+	"crypto/sha256"
+
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/store"
 )
@@ -49,7 +52,8 @@ func enrichLinkPreviews(b *Backend, chatID string, msgs []model.Message) {
 		}
 		downloadable := lp.DirectPath != "" && len(lp.MediaKey) > 0
 		out := &model.LinkPreview{URL: lp.URL, Title: lp.Title, Description: lp.Description,
-			HasPoster: len(lp.Thumbnail) > 0 || downloadable}
+			HasPoster:       len(lp.Thumbnail) > 0 || downloadable,
+			HasLargerPoster: hasLargerPoster(lp)}
 		if len(lp.Thumbnail) > 0 {
 			if path, err := writeCacheFile(b.paths.thumbs, lp.Thumbnail, thumbnailExt); err == nil {
 				out.ThumbPath = path
@@ -68,4 +72,14 @@ func enrichLinkPreviews(b *Backend, chatID string, msgs []model.Message) {
 // message that is not deleted and has none attached.
 func previewable(m model.Message) bool {
 	return m.LinkPreview == nil && m.Kind == model.KindText && !m.Deleted && m.ID != ""
+}
+
+// When WhatsApp sends both a tiny JPEG and a reference, the hash identifies
+// the referenced poster. Once cached it replaces the JPEG in the same column.
+func hasLargerPoster(lp store.LinkPreview) bool {
+	if lp.DirectPath == "" || len(lp.MediaKey) == 0 || len(lp.FileSHA256) != sha256.Size || len(lp.Thumbnail) == 0 {
+		return false
+	}
+	sum := sha256.Sum256(lp.Thumbnail)
+	return !bytes.Equal(sum[:], lp.FileSHA256)
 }

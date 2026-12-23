@@ -36,6 +36,9 @@ const (
 	historyStale = 60 * time.Second
 	// highlightTime is how long JumpToMessage highlights the row.
 	highlightTime = 1500 * time.Millisecond
+	// leaveIdle: after the user scrolled up, the view does not follow the
+	// bottom until it has been still for this long (see leaving).
+	leaveIdle = 250 * time.Millisecond
 )
 
 // ChatView shows the open conversation: header, message history and
@@ -56,7 +59,9 @@ type ChatView struct {
 	typingStack   *gtk.Overlay
 	typingAvatars [3]*Avatar
 	typingMore    *gtk.Label
-	header        []headerEntry // built-in icons and registered actions, in order
+	header        []headerEntry   // built-in icons and registered actions, in order
+	titleTargets  []gtk.Widgetter // avatar and title text: activatable only with chat info
+	headerMenu    *gtk.Popover
 	banners       []ChatBanner
 	area          gtk.Widgetter // timeline overlay (Host.ChatArea)
 
@@ -83,6 +88,8 @@ type ChatView struct {
 	byKey           map[string]view.Row
 	items           map[uintptr]*timelineRow // list item → its widget
 	bound           map[string]*timelineRow  // row key → widget currently showing it
+	arriving        map[string]bool          // live rows awaiting their entrance animation
+	arrivalGen      uint
 	communityButton *gtk.Button
 	communityAvatar *squareAvatar
 	communityName   string
@@ -110,6 +117,7 @@ type ChatView struct {
 	// and an overshoot do not move the view: they release it too.
 	timelineKeys *gtk.EventControllerKey
 	timelineDrag *gtk.GestureDrag
+	userScroll   userScroll // the user's own scrolling (chatview_userscroll.go)
 
 	detached bool // the timeline is a window not reaching the newest message
 
@@ -159,11 +167,12 @@ func (v *ChatView) hideAttachmentBatch(body *gtk.Box) {
 // NewChatView creates the conversation pane.
 func NewChatView(c *Context) *ChatView {
 	v := &ChatView{
-		c:      c,
-		byKey:  map[string]view.Row{},
-		items:  map[uintptr]*timelineRow{},
-		bound:  map[string]*timelineRow{},
-		drafts: map[string]string{},
+		c:        c,
+		byKey:    map[string]view.Row{},
+		items:    map[uintptr]*timelineRow{},
+		bound:    map[string]*timelineRow{},
+		arriving: map[string]bool{},
+		drafts:   map[string]string{},
 	}
 	v.ctl = newChatController(c, v)
 	v.focused = v.windowFocused
@@ -179,7 +188,6 @@ func NewChatView(c *Context) *ChatView {
 		v.banners = append(v.banners, b)
 		root.Append(b.Root())
 	}
-	root.Append(v.buildHistorySync())
 	body := gtk.NewBox(gtk.OrientationVertical, 0)
 	body.Append(v.buildHistory())
 	root.ConnectMap(v.mapped)
@@ -245,8 +253,7 @@ func (v *ChatView) buildHeader() gtk.Widgetter {
 				}
 			})
 			gtk.BaseWidget(w).AddController(click)
-			gtk.BaseWidget(w).AddCSSClass("header-title-activatable")
-			pointerCursor(w)
+			v.titleTargets = append(v.titleTargets, w)
 		}
 	}
 	v.communityButton = gtk.NewButton()
@@ -300,11 +307,22 @@ func (v *ChatView) updateHeader(chat model.Chat) {
 		v.communityAvatar.bindTo(chat.ParentJID, chat.ParentName, host.communityPool())
 		v.communityButton.SetTooltipText(joinNonEmpty(" · ", i18n.T("Community"), chat.ParentName))
 	}
+	// The title looks (and points) clickable only when a click does something.
+	activatable := hasChatInfo(chat)
+	for _, w := range v.titleTargets {
+		if activatable {
+			gtk.BaseWidget(w).AddCSSClass("header-title-activatable")
+			pointerCursor(w)
+		} else {
+			gtk.BaseWidget(w).RemoveCSSClass("header-title-activatable")
+			setPointerCursor(w, false)
+		}
+	}
 	for _, e := range v.header {
 		vis := true
 		switch {
 		case e.builtin && e.id == headerCall:
-			vis = chat.Kind != model.ChatGroup
+			vis = chat.Kind != model.ChatGroup && !isChannelID(chat.ID)
 		case !e.builtin && e.action.Visible != nil:
 			vis = false
 			safeCall("header action "+e.id+" Visible", func() { vis = e.action.Visible(host, chat) })
@@ -313,8 +331,10 @@ func (v *ChatView) updateHeader(chat model.Chat) {
 	}
 }
 
-// buildHistorySync is the slim "Syncing chat history" row under the header,
-// shown while a history sync reports progress below 100%.
+// buildHistorySync is the slim "Syncing chat history" row at the top of
+// the timeline, shown while a history sync reports progress below 100%.
+// It floats over the messages and fades: showing it never moves what the
+// user is reading, and pointer input goes through to the messages.
 func (v *ChatView) buildHistorySync() gtk.Widgetter {
 	v.historyLabel = gtk.NewLabel("")
 	v.historyLabel.AddCSSClass("history-sync-label")
@@ -326,7 +346,10 @@ func (v *ChatView) buildHistorySync() gtk.Widgetter {
 	box.Append(v.historyLabel)
 	box.Append(v.historyBar)
 	v.history = gtk.NewRevealer()
-	v.history.SetTransitionType(gtk.RevealerTransitionTypeSlideDown)
+	v.history.SetTransitionType(gtk.RevealerTransitionTypeCrossfade)
+	v.history.SetTransitionDuration(motionBase)
+	v.history.SetVAlign(gtk.AlignStart)
+	v.history.SetCanTarget(false)
 	v.history.SetChild(box)
 	v.history.SetRevealChild(false)
 	return v.history
@@ -387,8 +410,10 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	// the view cannot move (a revealed window that fits on screen).
 	v.scrollCtl = gtk.NewEventControllerScroll(gtk.EventControllerScrollVertical)
 	v.scrollCtl.SetPropagationPhase(gtk.PhaseCapture)
-	v.scrollCtl.ConnectScroll(func(_, _ float64) bool {
-		v.userScrolled()
+	v.scrollCtl.ConnectScrollBegin(v.fingersDown)
+	v.scrollCtl.ConnectScrollEnd(v.fingersUp)
+	v.scrollCtl.ConnectScroll(func(_, dy float64) bool {
+		v.userScrollBy(dy)
 		return false // the scrolled window still scrolls
 	})
 	v.scroll.AddController(v.scrollCtl)
@@ -402,8 +427,12 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	// their own gestures.
 	v.timelineDrag = gtk.NewGestureDrag()
 	v.timelineDrag.SetPropagationPhase(gtk.PhaseCapture)
+	v.timelineDrag.ConnectDragBegin(func(_, _ float64) { v.userScroll.dragging = true })
+	v.timelineDrag.ConnectDragEnd(func(_, _ float64) { v.userScroll.dragging = false })
+	v.timelineDrag.ConnectCancel(func(*gdk.EventSequence) { v.userScroll.dragging = false })
 	v.timelineDrag.ConnectDragUpdate(func(_, dy float64) {
 		if math.Abs(dy) >= dragReleasePx {
+			v.stopCarry()
 			v.userScrolled()
 		}
 	})
@@ -425,6 +454,7 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	ov.AddOverlay(v.spinner)
 	ov.AddOverlay(v.typingBubble)
 	ov.AddOverlay(v.buildLatestButton())
+	ov.AddOverlay(v.buildHistorySync())
 	v.area = ov
 	return ov
 }
@@ -472,7 +502,7 @@ func (v *ChatView) updateLatest() {
 	}
 	// Float over history without changing the reader's viewport. At the
 	// live edge, reserve the bubble's height so the last message slides up.
-	reserve := v.stick || v.followAt(g)
+	reserve := v.follows(g)
 	if v.typingBubble.RevealChild() && reserve != v.list.HasCSSClass("with-typing") {
 		v.setTypingSpace(reserve)
 	}
@@ -517,6 +547,7 @@ func (v *ChatView) bindItem(obj *coreglib.Object) {
 		return
 	}
 	w.bind(r, v.isGroup)
+	setClass(&w.row.Widget, "arriving", v.arriving[key] && r.Msg != nil)
 	v.bound[key] = w
 }
 
@@ -563,6 +594,9 @@ func (v *ChatView) releaseRows() {
 
 // Open shows chat.
 func (v *ChatView) Open(chat model.Chat) {
+	if v.headerMenu != nil {
+		v.headerMenu.Popdown()
+	}
 	if prev := v.ctl.chatID(); prev != "" {
 		if t := v.input.text(); t != "" {
 			v.drafts[prev] = t
@@ -612,10 +646,14 @@ func (v *ChatView) Rename(chat model.Chat) {
 // account, and the header, history-sync row, composer and per-chat drafts
 // are cleared, so nothing of the old account is shown after a new login.
 func (v *ChatView) Close() {
+	if v.headerMenu != nil {
+		v.headerMenu.Popdown()
+	}
 	v.releaseRows()
 	v.ctl.close()
 	v.stopPin()
 	v.stopReveal()
+	v.resetUserScroll()
 	v.settled = false
 	v.SetHistoryProgress(0)
 	v.clearHighlight()
@@ -677,13 +715,24 @@ func (v *ChatView) Loaded() bool { return v.ctl.loaded && v.settled }
 // --- chatSurface ---
 
 func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
-	follow := upd == updSent || upd == updReset || (upd == updNew && v.atBottom())
+	atEnd := !v.detached && v.follows(v.geom())
+	follow := upd == updSent || upd == updReset || (upd == updNew && !v.isLeaving() && v.atBottom())
 
 	d := diffTimeline(v.rows, rows)
+	if upd == updReset {
+		v.arrivalGen++
+		clear(v.arriving)
+	}
+	if animateArrivals(upd, len(d.added), atEnd) {
+		v.markArriving(d.added)
+	}
 	v.rows = rows
 	v.byKey = make(map[string]view.Row, len(rows))
 	for _, r := range rows {
 		v.byKey[r.Key] = r
+	}
+	if upd == updOlder && len(d.added) > 0 {
+		v.holdPlace()
 	}
 	if d.removed > 0 || len(d.added) > 0 {
 		v.keys.Splice(uint(d.pos), uint(d.removed), d.added)
@@ -697,10 +746,12 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 	switch upd {
 	case updReset:
 		v.stopReveal()
+		v.resetUserScroll()
 		v.settled = false
 		v.pagingHeld = false
 	case updWindow:
 		v.stopReveal()
+		v.resetUserScroll()
 		// reveal (which follows) settles the view at the target; a pin
 		// still running from the previous timeline must not pull it down.
 		v.stopPin()
@@ -713,6 +764,48 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 		v.pinToBottom()
 	}
 	v.updateLatest()
+}
+
+// maxArrivals: an update adding more rows than this (a reconnect backlog,
+// an album, a forwarded batch) adds them without the entrance animation.
+const maxArrivals = 3
+
+// animateArrivals reports whether the added rows of a live update play the
+// entrance animation (css message-slide-in): only a few rows, landing at
+// the end the user is looking at, and only with animations enabled.
+func animateArrivals(upd rowUpdate, added int, atEnd bool) bool {
+	return (upd == updNew || upd == updSent) && added > 0 && added <= maxArrivals &&
+		atEnd && animationsEnabled()
+}
+
+// arrivalSlack is how much longer than message-slide-in (motionBase) a
+// row keeps .arriving: the animation starts with the first frame that
+// paints the row, a frame or more after markArriving, and removing the
+// class ends it at once, cutting off its last steps.
+const arrivalSlack = 40
+
+// arrivalMillis is how long a row keeps .arriving.
+const arrivalMillis = motionBase + arrivalSlack
+
+// markArriving gives keys the entrance animation for arrivalMillis (the
+// length of message-slide-in, plus slack). A reset meanwhile
+// (arrivalGen) has already cleared them.
+func (v *ChatView) markArriving(keys []string) {
+	for _, key := range keys {
+		v.arriving[key] = true
+	}
+	gen := v.arrivalGen
+	coreglib.TimeoutAdd(arrivalMillis, func() bool {
+		if gen == v.arrivalGen {
+			for _, key := range keys {
+				delete(v.arriving, key)
+				if w := v.bound[key]; w != nil {
+					w.row.RemoveCSSClass("arriving")
+				}
+			}
+		}
+		return false
+	})
 }
 
 func (v *ChatView) setLoading(loading bool) {
@@ -773,7 +866,7 @@ func (v *ChatView) buildTypingBubble() {
 
 	v.typingBubble = gtk.NewRevealer()
 	v.typingBubble.SetTransitionType(gtk.RevealerTransitionTypeSlideUp)
-	v.typingBubble.SetTransitionDuration(190)
+	v.typingBubble.SetTransitionDuration(motionBase) // css: the list's margin-bottom transition
 	v.typingBubble.SetChild(row)
 	v.typingBubble.SetCanTarget(false)
 	v.typingBubble.SetHAlign(gtk.AlignStart)
@@ -807,7 +900,7 @@ func (v *ChatView) updateTypingBubble() {
 	v.setTypingAvatars(ids)
 	v.typingBubble.SetVisible(true)
 	v.typingBubble.SetRevealChild(true)
-	v.setTypingSpace(v.stick || v.atBottom())
+	v.setTypingSpace(v.follows(v.geom()))
 }
 
 func (v *ChatView) setTypingAvatars(ids []string) {
@@ -872,6 +965,14 @@ func (v *ChatView) rebind(key string) {
 // reveal scrolls to the row of key and highlights it for highlightTime
 // (JumpToMessage). A running pin-to-bottom stops.
 func (v *ChatView) reveal(key string) {
+	v.revealWithMotion(key, false)
+}
+
+func (v *ChatView) revealAnimated(key string) {
+	v.revealWithMotion(key, true)
+}
+
+func (v *ChatView) revealWithMotion(key string, smooth bool) {
 	pos := slices.IndexFunc(v.rows, func(r view.Row) bool { return r.ContainsKey(key) })
 	if pos < 0 {
 		return
@@ -883,7 +984,7 @@ func (v *ChatView) reveal(key string) {
 	}
 	v.stick = false // the jump is not undone by rows growing below
 	v.pagingHeld = true
-	v.centreReveal(key)
+	v.centreReveal(key, pos, smooth)
 	v.clearHighlight()
 	v.highlight = key
 	v.rebind(key)
@@ -896,10 +997,48 @@ func (v *ChatView) reveal(key string) {
 // centreReveal centres the row of key for pinFrames frames: rows around a
 // jump target (a whole new window, a page of older history) have
 // estimated heights until they are measured, which moves the target.
-func (v *ChatView) centreReveal(key string) {
+func (v *ChatView) centreReveal(key string, pos int, smooth bool) {
 	v.stopReveal()
+	start, target := v.adj.Value(), 0.0
+	if !animationsEnabled() {
+		smooth = false // reduced motion: the jump lands at once
+	}
+	if smooth {
+		g := v.geom()
+		known := false
+		if w := v.bound[key]; w != nil && w.root.Mapped() {
+			if b, ok := w.root.ComputeBounds(v.scroll); ok && b.Height() > 0 {
+				target = g.value + float64(b.Y()) - (g.page-float64(b.Height()))/2
+				known = true
+			}
+		}
+		if !known && len(v.rows) > 1 {
+			// shortcut: virtual rows have estimated heights, centreRow corrects them after the scroll.
+			target = float64(pos) / float64(len(v.rows)-1) * (g.upper - g.page)
+			known = true
+		}
+		target = max(0, min(target, g.upper-g.page))
+		smooth = known && g.upper > g.page && math.Abs(target-start) > 24
+		if smooth {
+			v.stopMomentum()
+		}
+	}
 	frames := pinFrames
-	v.revealTick = v.list.AddTickCallback(func(gtk.Widgetter, gdk.FrameClocker) bool {
+	var began int64
+	v.revealTick = v.list.AddTickCallback(func(_ gtk.Widgetter, fc gdk.FrameClocker) bool {
+		if smooth {
+			now := gdk.BaseFrameClock(fc).FrameTime()
+			if began == 0 {
+				began = now
+			}
+			t := min(float64(now-began)/(motionPage*1000), 1) // frame times are µs
+			ease := 1 - (1-t)*(1-t)*(1-t)
+			v.adj.SetValue(start + (target-start)*ease)
+			if t < 1 {
+				return true
+			}
+			smooth = false
+		}
 		v.centreRow(key)
 		if frames--; frames > 0 {
 			return true
@@ -924,6 +1063,7 @@ func (v *ChatView) stopReveal() {
 // the edge glow can pull the adjustment back to the old end on every frame.
 // Restore kinetic scrolling immediately for the next gesture.
 func (v *ChatView) stopMomentum() {
+	v.stopCarry()
 	if v.scroll.KineticScrolling() {
 		v.scroll.SetKineticScrolling(false)
 		v.scroll.SetKineticScrolling(true)
@@ -967,7 +1107,9 @@ func (v *ChatView) clearHighlight() {
 func (v *ChatView) Highlighted() string { return v.highlight }
 
 // jumpTo is Host.JumpToMessage for the open chat.
-func (v *ChatView) jumpTo(id string, done func(bool)) { v.ctl.jump(id, done) }
+func (v *ChatView) jumpTo(id string, done func(bool), animate ...bool) {
+	v.ctl.jump(id, done, animate...)
+}
 
 // --- read receipts ---
 
@@ -1078,8 +1220,13 @@ func (g viewGeom) atBottom() bool {
 // reports whether it scrolled: the value-changed it caused has run
 // scrolled already.
 func (v *ChatView) keepBottom() bool {
+	leaving := v.isLeaving() // before seen moves on: a lapse reads the view at rest
 	prev, g := v.seen, v.geom()
 	v.seen = g
+	if leaving {
+		v.stillLeaving(prev, g)
+		return false
+	}
 	switch {
 	case g.upper == prev.upper && g.page == prev.page:
 		v.stick = !v.detached && v.followAt(g) // a detached window has no bottom to follow
@@ -1165,6 +1312,7 @@ func (v *ChatView) stopPin() {
 
 func (v *ChatView) scrollEnd() {
 	v.stick = true
+	v.userScroll.leaving = false
 	if n := v.keys.NItems(); n > 0 {
 		v.list.ScrollTo(n-1, gtk.ListScrollNone, nil)
 	}
@@ -1175,6 +1323,7 @@ func (v *ChatView) scrollEnd() {
 
 // scrolled runs when the viewport moves or the content size changes.
 func (v *ChatView) scrolled() {
+	v.noteMotion()
 	if v.keepBottom() {
 		return // the nested scrolled (value-changed) did the rest
 	}
@@ -1195,9 +1344,10 @@ const dragReleasePx = 8
 // the key is never consumed (the list and the scrolled window scroll).
 func (v *ChatView) timelineKey(keyval uint) bool {
 	switch keyval {
-	case gdk.KEY_Page_Up, gdk.KEY_Page_Down, gdk.KEY_Home, gdk.KEY_End, gdk.KEY_Up, gdk.KEY_Down,
-		gdk.KEY_KP_Page_Up, gdk.KEY_KP_Page_Down, gdk.KEY_KP_Home, gdk.KEY_KP_End, gdk.KEY_KP_Up, gdk.KEY_KP_Down:
-		v.userScrolled()
+	case gdk.KEY_Page_Up, gdk.KEY_Home, gdk.KEY_Up, gdk.KEY_KP_Page_Up, gdk.KEY_KP_Home, gdk.KEY_KP_Up:
+		v.userScrollBy(-1)
+	case gdk.KEY_Page_Down, gdk.KEY_End, gdk.KEY_Down, gdk.KEY_KP_Page_Down, gdk.KEY_KP_End, gdk.KEY_KP_Down:
+		v.userScrollBy(1)
 	}
 	return false
 }
@@ -1206,7 +1356,11 @@ func (v *ChatView) timelineKey(keyval uint) bool {
 // view is near an end (a scroll gesture, a scrolling key, a drag, an
 // overshoot).
 func (v *ChatView) userScrolled() {
-	if !v.pagingHeld || v.revealTick != 0 {
+	if v.revealTick != 0 {
+		v.stopReveal()
+		v.pagingHeld = false
+	}
+	if !v.pagingHeld {
 		return
 	}
 	v.pagingHeld = false
@@ -1227,10 +1381,10 @@ func (v *ChatView) maybeLoadNewer() {
 
 // maybeLoadOlder pages in history when the viewport nears the top.
 func (v *ChatView) maybeLoadOlder() {
-	if !v.settled || v.pinning > 0 || v.revealTick != 0 || v.pagingHeld {
+	if !v.settled || v.pinning > 0 || v.revealTick != 0 || v.pagingHeld || v.olderSettling() {
 		return
 	}
-	if v.adj.Value() < loadOlderPx {
-		v.ctl.loadOlder()
+	if v.adj.Value() < loadOlderPx && v.ctl.loadOlder() {
+		v.flingStarted()
 	}
 }

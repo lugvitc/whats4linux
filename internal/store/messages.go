@@ -78,11 +78,20 @@ func boolInt(b bool) int {
 }
 
 // statusAdvancesSQL mirrors view.StatusAdvances for the bound new status:
-// Failed only replaces Pending, anything else must move forward.
-const statusAdvancesSQL = `(CASE WHEN ?1 = %[1]d THEN %[2]s = %[3]d ELSE ?1 > %[2]s END)`
+// Failed and Unconfirmed replace Pending; receipts settle Unconfirmed.
+const statusAdvancesSQL = `(CASE WHEN ?1 IN (%[1]d,%[4]d) THEN %[2]s = %[3]d WHEN %[2]s = %[4]d THEN ?1 BETWEEN %[5]d AND %[6]d ELSE ?1 > %[2]s END)`
 
 func statusAdvances(col string) string {
-	return fmt.Sprintf(statusAdvancesSQL, model.StatusFailed, col, model.StatusPending)
+	return fmt.Sprintf(statusAdvancesSQL, model.StatusFailed, col, model.StatusPending, model.StatusUnconfirmed, model.StatusSent, model.StatusPlayed)
+}
+
+// MarkInterruptedSends gives messages left pending by a previous process an
+// honest state before any new send can start.
+func (s *Store) MarkInterruptedSends() error {
+	return s.write(func(tx *sql.Tx) error {
+		_, err := tx.Exec("UPDATE messages SET status=? WHERE from_me=1 AND status=?", model.StatusUnconfirmed, model.StatusPending)
+		return err
+	})
 }
 
 func replaceEntities(tx *sql.Tx, chatJID, id, text string, ents []model.Entity) error {
@@ -243,26 +252,31 @@ func (s *Store) EditMessage(chatJID, id, text string, ents []model.Entity) error
 		return err
 	}
 	return s.write(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`UPDATE messages SET text = ?, edited = 1
-			WHERE chat_jid = ? AND id = ? AND deleted = 0`, text, chatJID, id)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			ok, err := exists(tx, chatJID, id)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return ErrNotFound
-			}
-			return nil
-		}
-		if err := dropCard(tx, chatJID, id); err != nil {
-			return err
-		}
-		return replaceEntities(tx, chatJID, id, text, ents)
+		_, err := editMessageTx(tx, chatJID, id, text, ents)
+		return err
 	})
+}
+
+func editMessageTx(tx *sql.Tx, chatJID, id, text string, ents []model.Entity) (bool, error) {
+	res, err := tx.Exec(`UPDATE messages SET text = ?, edited = 1
+			WHERE chat_jid = ? AND id = ? AND deleted = 0`, text, chatJID, id)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		ok, err := exists(tx, chatJID, id)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			return false, ErrNotFound
+		}
+		return false, nil
+	}
+	if err := dropCard(tx, chatJID, id); err != nil {
+		return false, err
+	}
+	return true, replaceEntities(tx, chatJID, id, text, ents)
 }
 
 // MarkDeleted marks a message revoked: deleted=1, empty text, no entities,
@@ -293,7 +307,7 @@ func (s *Store) MarkDeleted(chatJID, id string) error {
 }
 
 // SetStatus advances the status of the listed messages. It never downgrades,
-// and StatusFailed only replaces StatusPending (see view.StatusAdvances).
+// and applies the same pending/unconfirmed rules as view.StatusAdvances.
 // Unknown IDs are ignored.
 func (s *Store) SetStatus(chatJID string, ids []string, st model.MessageStatus) error {
 	_, err := s.AdvanceStatus(chatJID, ids, st)
@@ -587,12 +601,12 @@ func cutUTF8(s string, n int) string {
 	return s[:end]
 }
 
-// BeginRetry claims one failed outgoing row. Ordinary status updates cannot
-// reverse a failure. Only the caller winning this conditional write may send.
+// BeginRetry claims one failed or unconfirmed outgoing row. Only the caller
+// winning this conditional write may send.
 func (s *Store) BeginRetry(chatID, id string) (bool, error) {
 	var claimed bool
 	err := s.write(func(tx *sql.Tx) error {
-		res, err := tx.Exec("UPDATE messages SET status=? WHERE chat_jid=? AND id=? AND from_me=1 AND deleted=0 AND status=?", model.StatusPending, chatID, id, model.StatusFailed)
+		res, err := tx.Exec("UPDATE messages SET status=? WHERE chat_jid=? AND id=? AND from_me=1 AND deleted=0 AND status IN (?,?)", model.StatusPending, chatID, id, model.StatusFailed, model.StatusUnconfirmed)
 		if err != nil {
 			return err
 		}

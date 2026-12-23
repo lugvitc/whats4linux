@@ -335,11 +335,12 @@ func TestSidebarArchivedView(t *testing.T) {
 	s.SetChats(chats)
 	defer shownSidebar(t, s, 3)()
 
-	if !s.archivedEntry.IsVisible() || s.archivedHeader.IsVisible() || s.archivedCount.Text() != "2" {
+	if !s.archivedEntry.IsVisible() || s.archive != nil || s.archivedCount.Text() != "2" {
 		t.Fatal("archived entry not shown")
 	}
 	s.archivedEntry.Emit("clicked")
-	if !s.Archived() || s.ids.NItems() != 2 || s.archivedEntry.IsVisible() || !s.archivedHeader.IsVisible() {
+	// The entry stays in the inbox page, under the archive drawer.
+	if !s.Archived() || s.ids.NItems() != 2 || s.drawer.VisibleChildName() != sidebarArchive || !s.archivedHeader.IsAncestor(s.archive.root) {
 		t.Fatalf("archived view: on=%v rows=%d", s.Archived(), s.ids.NItems())
 	}
 	if s.ids.String(0) != "a@s.whatsapp.net" {
@@ -373,7 +374,7 @@ func TestSidebarArchivedView(t *testing.T) {
 	s.menu.chatID = "b@s.whatsapp.net"
 	activate(t, s, actArchive)
 	q.runOne(t)
-	if s.Archived() || s.archivedEntry.IsVisible() || s.archivedHeader.IsVisible() || s.ids.NItems() != 5 {
+	if s.Archived() || s.archivedEntry.IsVisible() || s.drawer.VisibleChildName() != sidebarList || s.ids.NItems() != 5 {
 		t.Fatalf("still archived: on=%v rows=%d", s.Archived(), s.ids.NItems())
 	}
 	s.ShowArchived(true) // nothing archived: ignored

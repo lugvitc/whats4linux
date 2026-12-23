@@ -126,10 +126,11 @@ func (h *Host) OpenChat() (model.Chat, bool) {
 }
 
 // SelectChat opens chatID as if clicked in the chat list. A chat that is
-// not in the list (a community sub-group, a channel, a member never
-// messaged) gets a transient list entry named from the best known source
-// (contacts, group or channel metadata, else the JID) until another chat
-// is selected or it receives a message.
+// not in the list (a community sub-group, a member never messaged) gets a
+// transient list entry named from the best known source (contacts, group
+// metadata, else the JID) until another chat is selected or it receives a
+// message. A channel is named the same way but gets no list entry and
+// leaves the sidebar tab alone.
 func (h *Host) SelectChat(chatID string) {
 	if h == nil || strings.TrimSpace(chatID) == "" {
 		return
@@ -181,6 +182,10 @@ func (h *Host) RefreshOpenChat() {
 // if needed), paging in older history (at most maxJumpPages pages), and
 // highlights it for 1.5 s. done (optional) reports whether it was found.
 func (h *Host) JumpToMessage(chatID, id string, done func(found bool)) {
+	h.jumpToMessage(chatID, id, done, false)
+}
+
+func (h *Host) jumpToMessage(chatID, id string, done func(found bool), animate bool) {
 	if done == nil {
 		done = func(bool) {}
 	}
@@ -198,7 +203,7 @@ func (h *Host) JumpToMessage(chatID, id string, done func(found bool)) {
 			return
 		}
 	}
-	h.chat.jumpTo(id, done)
+	h.chat.jumpTo(id, done, animate)
 }
 
 // ChatArea is the timeline widget (for drop targets).

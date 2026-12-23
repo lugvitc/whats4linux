@@ -89,7 +89,7 @@ button.call-chevron:hover {
 }
 
 .call-chevron-icon {
-  transition: transform 300ms ease-in-out;
+  transition: transform 220ms ease-out;
 }
 
 button.call-chevron.open .call-chevron-icon {

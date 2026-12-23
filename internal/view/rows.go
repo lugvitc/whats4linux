@@ -229,11 +229,17 @@ func MarkDeleted(cur []model.Message, ids []string) ([]model.Message, bool) {
 }
 
 // StatusAdvances reports whether a message in status cur should move to next:
-// statuses only move forward, and StatusFailed (terminal) only replaces
-// StatusPending — a message the server acknowledged cannot fail afterwards.
+// a pending message can fail or become unconfirmed; receipts can settle
+// unconfirmed messages. A message the server acknowledged cannot fail.
 func StatusAdvances(cur, next model.MessageStatus) bool {
 	if next == model.StatusFailed {
 		return cur == model.StatusPending
+	}
+	if next == model.StatusUnconfirmed {
+		return cur == model.StatusPending
+	}
+	if cur == model.StatusUnconfirmed {
+		return next >= model.StatusSent && next <= model.StatusPlayed
 	}
 	return next > cur
 }

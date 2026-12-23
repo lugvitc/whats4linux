@@ -78,13 +78,18 @@ func callNotify(h *Host, c model.Call) {
 	if c.Video {
 		title = i18n.T("Incoming video call")
 	}
-	callSendNotification(app, callNotice{
+	n := callNotice{
 		ID:      callNotificationID(c.ID),
 		Title:   title,
 		Body:    callDisplayName(c, callChatName(h, c)),
 		CallID:  c.ID,
 		ChatJID: chat,
-	})
+	}
+	if h.u.toasts != nil {
+		h.u.sendCallToast(n)
+		return
+	}
+	callSendNotification(app, n)
 }
 
 // updateNotification shows the notification when c rings and deserves
@@ -107,7 +112,11 @@ func (ctl *callCtl) withdrawNotification() {
 		return
 	}
 	if app := callApp(ctl.h); app != nil {
-		callWithdraw(app, callNotificationID(ctl.notified))
+		if id := callNotificationID(ctl.notified); ctl.h.u.toasts != nil {
+			ctl.h.u.toasts.Withdraw(id)
+		} else {
+			callWithdraw(app, id)
+		}
 	}
 	ctl.notified = ""
 }
@@ -148,9 +157,8 @@ func (ctl *callCtl) fromNotification(b callButton, id string) {
 	ctl.withdrawNotification()
 	ctl.act(b) // first: presenting the window must not notify again
 	if b == callAnswer {
-		if w := ctl.h.Window(); w != nil {
-			w.SetVisible(true)
-			w.Present()
+		if ctl.h.Window() != nil {
+			ctl.h.u.windowCommand(model.WindowShow)
 		}
 	}
 }

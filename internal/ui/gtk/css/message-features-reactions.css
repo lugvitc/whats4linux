@@ -4,8 +4,7 @@
  * gray-600/300; ReactionDetails: w-80 max-h-[60vh] rounded-xl bg-white
  * dark:bg-dark-secondary shadow-xl border black/5 white/5, sticky header
  * px-4 pt-3 pb-2, rows py-1.5 px-2 rounded-lg hover gray-100 /
- * dark-tertiary). GTK CSS has no negative margins: the pill sits just
- * under the bubble instead of overlapping its edge (C3). */
+ * dark-tertiary). */
 
 /* ---------- the pill ---------- */
 
@@ -14,6 +13,7 @@ button.reaction-pill {
   min-width: 0;
   margin-top: 2px;
   margin-bottom: 2px;
+  transform: translateY(-5px);
   padding: 3px 8px;
   border: none;
   border-radius: 9999px;
@@ -62,9 +62,9 @@ button.reaction-pill:focus-visible {
 popover.reaction-details-popover > contents {
   padding: 0;
   border: 1px solid rgba(0, 0, 0, 0.05);
-  border-radius: 12px;
+  border-radius: 18px;
   background-color: @panel;
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 18px 32px rgba(0, 0, 0, 0.22);
 }
 
 .dark popover.reaction-details-popover > contents {
@@ -73,7 +73,7 @@ popover.reaction-details-popover > contents {
 }
 
 .reaction-details-header {
-  padding: 12px 16px 8px 16px;
+  padding: 16px 12px 12px;
   border-bottom: 1px solid @divider;
 }
 
@@ -91,17 +91,27 @@ popover.reaction-details-popover > contents {
   color: @dark_text;
 }
 
-.reaction-details-text {
-  font-size: 12px;
-  color: @secondary;
+button.reaction-details-chip {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid @divider;
+  border-radius: 9999px;
+  background: none;
+  box-shadow: none;
+  color: @primary;
+  font-size: 14px;
 }
-
-.dark .reaction-details-text {
-  color: @secondary_dark;
-}
+.dark button.reaction-details-chip { border-color: @divider_dark; color: @dark_text; }
+button.reaction-details-chip:hover { background-color: @hover; }
+.dark button.reaction-details-chip:hover { background-color: @dark_tertiary; }
+button.reaction-details-chip.active { background-color: #e9f9ef; border-color: #c8ecd3; color: #0b542d; }
+.dark button.reaction-details-chip.active { background-color: #1c4336; border-color: #2d684f; color: #d9fdd3; }
+button.reaction-details-chip:focus-visible { outline: 2px solid @accent; }
+button.reaction-details-add { padding: 0; }
 
 listview.reaction-details-list {
-  padding: 8px;
+  padding: 8px 12px;
   background: none;
 }
 
@@ -116,36 +126,25 @@ listview.reaction-details-list > row:focus-visible {
   outline-offset: -2px;
 }
 
-.reaction-details-group {
-  padding: 4px 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: @secondary;
-}
-
-.dark .reaction-details-group {
-  color: @dark_text;
-}
-
-.reaction-details-group-emoji {
-  font-size: 14px;
-}
-
 .reaction-details-person {
-  padding: 6px 8px;
-  border-radius: 8px;
+  padding: 8px;
+  border-radius: 12px;
+  background-color: @hover;
 }
 
 listview.reaction-details-list > row:hover .reaction-details-person {
-  background-color: @hover;
+  background-color: #e8ebeb;
 }
+
+.dark .reaction-details-person { background-color: @dark_tertiary; }
 
 .dark listview.reaction-details-list > row:hover .reaction-details-person {
   background-color: @dark_tertiary;
 }
 
 .reaction-details-name {
-  font-size: 14px;
+  font-size: 16px;
+  font-weight: 600;
   color: @primary;
 }
 
@@ -154,7 +153,7 @@ listview.reaction-details-list > row:hover .reaction-details-person {
 }
 
 .reaction-details-sub {
-  font-size: 12px;
+  font-size: 13px;
   color: @secondary;
 }
 

@@ -356,12 +356,12 @@ func TestPollCardRecycle(t *testing.T) {
 	for range 3 {
 		w.bind(msgRow(poll), true)
 		p := pollTestPart(w)
-		if !gtk.BaseWidget(p.Root()).Visible() || w.text.Visible() || !p.bound || w.metaParent != p.meta || !w.pollTail.Visible() {
+		if !gtk.BaseWidget(p.Root()).Visible() || w.text.Visible() || !p.bound || w.metaParent != p.meta || !w.tail.Visible() {
 			t.Fatal("poll not shown")
 		}
 		w.bind(msgRow(text), true)
 		if gtk.BaseWidget(p.Root()).Visible() || !w.text.Visible() || w.text.Text() != "hello" || p.bound ||
-			w.metaParent != w.body || w.pollTail.Visible() || w.row.HasCSSClass("poll-row") {
+			w.metaParent != w.body || !w.tail.Visible() || w.row.HasCSSClass("poll-row") {
 			t.Fatal("text row shows the poll")
 		}
 		if len(pollStateOf(c.Host()).parts) != 0 {

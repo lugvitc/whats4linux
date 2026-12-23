@@ -37,7 +37,7 @@ var _ model.MessageForwarder = (*Backend)(nil)
 // some targets fail, an error names them (a target we may not write to,
 // writeRefused: a blocked contact or a group we left, fails alone with
 // model.ErrNotAllowed and nothing is stored for it); every copy that was stored is
-// returned (those whose send failed with model.StatusFailed), so a caller
+// returned (those whose send failed with model.StatusFailed or StatusUnconfirmed), so a caller
 // does not send them again. Performs network and disk I/O; never
 // call it on the GTK main thread.
 func (b *Backend) ForwardMessage(ctx context.Context, chatID, messageID string, toChatIDs []string) ([]model.Message, error) {

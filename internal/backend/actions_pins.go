@@ -89,7 +89,7 @@ func (b *Backend) PinMessage(ctx context.Context, chatID, messageID string, pin 
 	}
 	own := b.ownJID()
 	if err := b.st().ApplyMessagePin(id, messageID, own, pin, at, PinDuration); err != nil {
-		b.log.Warnf("store pin %s/%s: %v", id, messageID, err)
+		return fmt.Errorf("backend: store pin %s/%s: %w", id, messageID, err)
 	} else if pin {
 		b.savePinNotice(id, noticeID, own, messageID, at, true)
 		b.trimPins(id)

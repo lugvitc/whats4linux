@@ -183,11 +183,12 @@ func TestChatInfoContact(t *testing.T) {
 			if !pressShortcut(u.panel.root, "Escape") {
 				failf("escape not handled")
 			}
-			if u.c.Host().SidePanelID() != "" || panelOf(u) != nil {
-				failf("panel still open")
+			if u.c.Host().SidePanelID() != "" {
+				failf("panel did not start closing")
 			}
 			return true
 		}},
+		uiStep{"panel closed", func(u *ui) bool { return panelOf(u) == nil && !u.panel.root.Visible() }},
 	)...)
 }
 
@@ -257,7 +258,7 @@ func TestChatInfoToggle(t *testing.T) {
 	runUISteps(t, newM5(t), Options{}, steps(
 		patient(stepLoaded, 3),
 		stepOpenSlow(fake.M5ContactID),
-		uiStep{"header icon", func(u *ui) bool {
+		uiStep{"header menu info", func(u *ui) bool {
 			for _, e := range u.chatView.header {
 				if e.id == headerInfo {
 					b, ok := e.widget.(*gtk.Button)
@@ -268,11 +269,16 @@ func TestChatInfoToggle(t *testing.T) {
 				}
 			}
 			infoButton.Emit("clicked")
+			if u.chatView.headerMenu == nil {
+				failf("chat menu did not open")
+			}
+			gtk.BaseWidget(u.chatView.headerMenu.Child()).FirstChild().(*gtk.Button).Emit("clicked")
 			return u.c.Host().SidePanelID() == chatInfoPanelID
 		}},
 		stepInfoLoaded,
-		uiStep{"icon closes", func(u *ui) bool {
+		uiStep{"menu info closes", func(u *ui) bool {
 			infoButton.Emit("clicked")
+			gtk.BaseWidget(u.chatView.headerMenu.Child()).FirstChild().(*gtk.Button).Emit("clicked")
 			if u.c.Host().SidePanelID() != "" {
 				failf("second click did not close")
 			}
@@ -301,9 +307,9 @@ func TestChatInfoToggle(t *testing.T) {
 			if p := panelOf(u); p == nil || p.kind != infoGroup {
 				failf("group panel not open")
 			}
-			toggleChatInfo(u.c.Host(), model.Chat{ID: "x@newsletter", Kind: model.ChatNewsletter})
-			if panelOf(u) == nil {
-				failf("a channel toggled the panel")
+			toggleChatInfo(u.c.Host(), model.Chat{ID: fake.M5ChannelIDs[0], Kind: model.ChatNewsletter})
+			if p := panelOf(u); p == nil || p.kind != infoChannel {
+				failf("channel panel not open")
 			}
 			return true
 		}},

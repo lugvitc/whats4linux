@@ -9,7 +9,6 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -150,7 +149,7 @@ func runFake(cfg gtkConfig) int {
 		return exitUsage
 	}
 	defer b.Close()
-	applyGLDisable(&cfg.opts, "", lookupEnv, setEnv, newTextLogger(os.Stderr, "Main", settings.GetLogLevel()).Debugf)
+	applyGLDisable(&cfg.opts, "", lookupEnv, setEnv, newTextLogger(logOutput, "Main", settings.GetLogLevel()).Debugf)
 	return runFakeUI(b, cfg.opts)
 }
 

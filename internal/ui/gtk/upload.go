@@ -103,7 +103,7 @@ func (k *chatController) queueUploads(ctl *attachCtl, files []batchFile, opts mo
 			q := rb.quote
 			m.Quote = &q
 		}
-		if !it.Att.AlbumEligible() {
+		if it.Animated || !it.Att.AlbumEligible() {
 			batch = ""
 		} else if batch == "" {
 			batch = m.ID
@@ -148,13 +148,13 @@ func (k *chatController) nextUpload(chat string) {
 		attempts[i] = a
 		items[i] = model.AlbumItem{Attachment: j.item.Att, Context: model.WithUpload(ctx, a)}
 	}
-	opts := first.opts
+	item, opts := first.item, first.opts
 	first.ctl.deps.run(func() {
 		var results []model.AlbumResult
 		if len(items) > 1 {
 			results = album.SendAlbum(base, chat, items, opts)
 		} else if svc != nil {
-			m, err := svc.SendMedia(items[0].Context, chat, items[0].Attachment, opts)
+			m, err := first.ctl.sendMedia(items[0].Context, svc, chat, item, opts)
 			results = []model.AlbumResult{{Message: m, Err: err}}
 		}
 		for _, a := range attempts {

@@ -1,19 +1,23 @@
 package gtkui
 
 import (
-	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
-	"github.com/gen2brain/malgo"
+	"github.com/diamondburned/gotk4/pkg/pango"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/misc"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/voip"
 )
 
 var iconComposerClock = iconDef{24, "M12 2a10 10 0 1 0 0 20a10 10 0 0 0 0-20ZM12 4a8 8 0 1 1 0 16a8 8 0 0 1 0-16ZM11 6h2v5.6l4 4-1.4 1.4-4.6-4.6Z"}
@@ -31,58 +35,209 @@ func composerAction(icon iconDef, label string, clicked func()) *gtk.Button {
 }
 
 type voiceRecording struct {
-	chat      string
-	bar       *gtk.Box
-	cancel    context.CancelFunc
-	finish    chan struct{}
-	stopTimer func()
-	finishing bool
+	chat         string
+	bar          *gtk.Box
+	cancel       context.CancelFunc
+	finish       chan struct{}
+	stopTimer    func()
+	finishing    bool
+	paused       atomic.Bool
+	previewPath  string
+	previewMu    sync.Mutex
+	preview      *mediaStream
+	level        atomic.Uint32
+	samples      atomic.Uint64
+	switchDevice chan string
+	selected     func(string, error)
+	deviceNames  map[string]string
 }
 
-// Use the OS default microphone on Windows and macOS. FFmpeg receives
-// PCM on stdin, so no platform-specific device names need to be parsed.
-func recordVoice(ctx context.Context, finish <-chan struct{}) (stagedItem, error) {
-	if linuxDesktop {
-		return captureVoice(ctx, finish, nil, "-f", "pulse", "-i", "default")
+// voiceMenuOpening sets the recording-source menu's revealer to slide
+// in over motionBase.
+func voiceMenuOpening(r *gtk.Revealer) {
+	r.SetTransitionType(gtk.RevealerTransitionTypeSlideUp)
+	r.SetTransitionDuration(motionBase)
+}
+
+// voiceMenuClosing sets it to slide out, faster than it came.
+func voiceMenuClosing(r *gtk.Revealer) {
+	r.SetTransitionType(gtk.RevealerTransitionTypeSlideDown)
+	r.SetTransitionDuration(motionExit(motionBase))
+}
+
+func (k *composer) newMicDeviceButton() *gtk.MenuButton {
+	b := gtk.NewMenuButton()
+	b.AddCSSClass("voice-source")
+	content := gtk.NewBox(gtk.OrientationHorizontal, 4)
+	content.Append(newIcon(iconMic, 16, ""))
+	k.micPickerLabel = gtk.NewLabel(i18n.T("Default microphone"))
+	k.micPickerLabel.SetMaxWidthChars(13)
+	k.micPickerLabel.SetEllipsize(pango.EllipsizeEnd)
+	content.Append(k.micPickerLabel)
+	content.Append(newIcon(iconChevronDown, 14, ""))
+	b.SetChild(content)
+	b.SetTooltipText(i18n.T("Recording source"))
+	setAccessibleLabel(b, i18n.T("Recording source"))
+	pop := guardPopover(gtk.NewPopover())
+	pop.SetAutohide(false)
+	pop.AddCSSClass("voice-source-popover")
+	pop.SetPosition(gtk.PosTop)
+	pop.SetHasArrow(false)
+	panel := gtk.NewBox(gtk.OrientationVertical, 2)
+	panel.AddCSSClass("voice-source-panel")
+	list := gtk.NewBox(gtk.OrientationVertical, 0)
+	list.AddCSSClass("voice-source-list")
+	panel.Append(list)
+	revealer := gtk.NewRevealer()
+	voiceMenuOpening(revealer)
+	revealer.SetSizeRequest(250, -1)
+	k.micReveal = revealer
+	revealer.SetChild(panel)
+	pop.SetChild(revealer)
+	b.SetPopover(pop)
+	var generation uint64
+	closing := false
+	revealer.NotifyProperty("child-revealed", func() {
+		if closing && !revealer.ChildRevealed() {
+			closing = false
+			if pop.Mapped() {
+				pop.Popdown()
+			}
+		}
+	})
+	closeMenu := func() {
+		if !pop.Mapped() || !revealer.RevealChild() {
+			return
+		}
+		closing = true
+		voiceMenuClosing(revealer)
+		revealer.SetRevealChild(false)
 	}
-	audio, err := malgo.InitContext(nil, malgo.ContextConfig{}, nil)
-	if err != nil {
-		return stagedItem{}, err
+	click := gtk.NewGestureClick()
+	click.SetPropagationPhase(gtk.PhaseCapture)
+	click.ConnectPressed(func(int, float64, float64) {
+		if pop.Mapped() {
+			click.SetState(gtk.EventSequenceClaimed)
+			closeMenu()
+		}
+	})
+	b.AddController(click)
+	if win := k.c.host().Window(); win != nil {
+		outside := gtk.NewGestureClick()
+		outside.SetPropagationPhase(gtk.PhaseCapture)
+		outside.ConnectPressed(func(int, float64, float64) { closeMenu() })
+		win.AddController(outside)
+		keys := gtk.NewEventControllerKey()
+		keys.SetPropagationPhase(gtk.PhaseCapture)
+		keys.ConnectKeyPressed(func(keyval, _ uint, _ gdk.ModifierType) bool {
+			if pop.Mapped() && keyval == gdk.KEY_Escape {
+				closeMenu()
+				return true
+			}
+			return false
+		})
+		win.AddController(keys)
 	}
-	defer audio.Free()
-	defer audio.Uninit()
-	cfg := malgo.DefaultDeviceConfig(malgo.Capture)
-	cfg.Capture.Format = malgo.FormatS16
-	cfg.Capture.Channels = 1
-	cfg.SampleRate = 48000
-	// The device owns the sample buffer. Don't block its audio thread on
-	// the encoder, and fail the recording if it falls behind.
+	pop.ConnectMap(func() {
+		generation++
+		closing = false
+		thisLoad := generation
+		voiceMenuOpening(revealer)
+		afterMain(0, func() {
+			if pop.Mapped() && thisLoad == generation {
+				revealer.SetRevealChild(true)
+			}
+		})
+		for child := list.FirstChild(); child != nil; child = list.FirstChild() {
+			list.Remove(child)
+		}
+		loading := gtk.NewLabel(i18n.T("Loading devices…"))
+		list.Append(loading)
+		go func() {
+			devices, err := voip.ListAudioDevices()
+			hostPost(k.c.host())(func() {
+				if !pop.Mapped() || thisLoad != generation {
+					return
+				}
+				list.Remove(loading)
+				if err != nil {
+					list.Append(gtk.NewLabel(i18n.T("Couldn't list audio devices")))
+					return
+				}
+				for _, dev := range devices.Inputs {
+					id := dev.ID
+					if r := k.recorder; r != nil {
+						r.deviceNames[id] = dev.Name
+					}
+					row := gtk.NewButton()
+					row.AddCSSClass("voice-source-row")
+					body := gtk.NewBox(gtk.OrientationHorizontal, 8)
+					body.Append(newIcon(iconMic, 16, "voice-source-icon"))
+					name := gtk.NewLabel(dev.Name)
+					name.SetXAlign(0)
+					name.SetHExpand(true)
+					name.SetEllipsize(pango.EllipsizeEnd)
+					body.Append(name)
+					if id == k.micDevice {
+						body.Append(newIcon(iconCallCheck, 18, "voice-source-check"))
+					}
+					row.SetChild(body)
+					setAccessibleLabel(row, dev.Name)
+					if id == k.micDevice {
+						row.AddCSSClass("active")
+					}
+					row.ConnectClicked(func() {
+						if r := k.recorder; r != nil {
+							select {
+							case r.switchDevice <- id:
+							default:
+							}
+						}
+						closeMenu()
+					})
+					list.Append(row)
+				}
+			})
+		}()
+	})
+	pop.ConnectClosed(func() {
+		closing = false
+		revealer.SetRevealChild(false)
+	})
+	return b
+}
+
+func recordVoice(ctx context.Context, finish <-chan struct{}, deviceID string, r *voiceRecording) (stagedItem, error) {
 	frames := make(chan []byte, 64)
 	recording, cancel := context.WithCancel(ctx)
-	defer cancel()
-	dev, err := malgo.InitDevice(audio.Context, cfg, malgo.DeviceCallbacks{
-		Data: func(_, in []byte, _ uint32) {
-			select {
-			case frames <- bytes.Clone(in):
-			default:
-				cancel()
-			}
-		},
-		Stop: func() { cancel() },
-	})
+	stop, err := startVoiceCapture(recording, deviceID, r, frames, r.selected)
 	if err != nil {
+		cancel()
 		return stagedItem{}, err
 	}
-	defer dev.Uninit()
-	if err := dev.Start(); err != nil {
-		return stagedItem{}, err
-	}
-	return captureVoice(recording, finish, frames)
+	defer func() { cancel(); stop() }()
+	return captureVoiceWithPreview(recording, finish, frames, r)
 }
 
 // Only a user click on Send asks ffmpeg to finalize the Ogg stream.
 // Cancellation, failure or a device disconnect never sends a partial note.
 func captureVoice(ctx context.Context, finish <-chan struct{}, frames <-chan []byte, input ...string) (stagedItem, error) {
+	return captureVoiceWithPreview(ctx, finish, frames, nil, input...)
+}
+
+func captureVoiceWithPreview(ctx context.Context, finish <-chan struct{}, frames <-chan []byte, r *voiceRecording, input ...string) (stagedItem, error) {
+	var preview *os.File
+	if r != nil {
+		var err error
+		preview, err = os.OpenFile(r.previewPath, os.O_WRONLY|os.O_TRUNC, 0600)
+		if err != nil {
+			return stagedItem{}, err
+		}
+		defer preview.Close()
+		if _, err := preview.Write(make([]byte, 44)); err != nil {
+			return stagedItem{}, err
+		}
+	}
 	path, err := writeOutbox(nil, ".ogg")
 	if err != nil {
 		return stagedItem{}, err
@@ -97,7 +252,7 @@ func captureVoice(ctx context.Context, finish <-chan struct{}, frames <-chan []b
 		input = []string{"-f", "s16le", "-ar", "48000", "-ac", "1", "-i", "pipe:0"}
 	}
 	args := append([]string{"-hide_banner", "-loglevel", "error", "-y"}, input...)
-	args = append(args, "-vn", "-ac", "1", "-ar", "48000", "-c:a", "libopus", "-b:a", "32k", "-application", "voip", "-f", "ogg", path)
+	args = append(args, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "32k", "-application", "voip", "-f", "ogg", path)
 	cmd := misc.FFmpegCommand(ctx, args...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -115,6 +270,16 @@ record:
 		case err = <-done:
 			return stagedItem{}, fmt.Errorf("audio input stopped: %v", err)
 		case frame := <-frames:
+			if preview != nil {
+				r.previewMu.Lock()
+				_, err := preview.Write(frame)
+				r.previewMu.Unlock()
+				if err != nil {
+					_ = cmd.Process.Kill()
+					<-done
+					return stagedItem{}, err
+				}
+			}
 			if _, err := stdin.Write(frame); err != nil {
 				_ = cmd.Process.Kill()
 				<-done
@@ -147,6 +312,34 @@ record:
 	return stagedItem{Temp: true, Name: "Voice message.ogg", Size: st.Size(), Att: model.Attachment{Kind: model.KindAudio, Path: path, Voice: true, Mime: "audio/ogg"}}, nil
 }
 
+func updateVoiceWAV(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	data := uint32(max(0, st.Size()-44))
+	header := make([]byte, 44)
+	copy(header, "RIFF")
+	binary.LittleEndian.PutUint32(header[4:], data+36)
+	copy(header[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(header[16:], 16)
+	binary.LittleEndian.PutUint16(header[20:], 1)
+	binary.LittleEndian.PutUint16(header[22:], 1)
+	binary.LittleEndian.PutUint32(header[24:], 48000)
+	binary.LittleEndian.PutUint32(header[28:], 96000)
+	binary.LittleEndian.PutUint16(header[32:], 2)
+	binary.LittleEndian.PutUint16(header[34:], 16)
+	copy(header[36:], "data")
+	binary.LittleEndian.PutUint32(header[40:], data)
+	_, err = f.WriteAt(header, 0)
+	return err
+}
+
 func (k *composer) startRecording() {
 	h := k.c.host()
 	ctl := attachCtlOf(h)
@@ -161,30 +354,143 @@ func (k *composer) startRecording() {
 		return
 	}
 	ctx, cancel := context.WithCancel(ctxOf(k.c))
-	r := &voiceRecording{chat: k.chat.ID, bar: gtk.NewBox(gtk.OrientationHorizontal, 10), cancel: cancel, finish: make(chan struct{})}
+	r := &voiceRecording{chat: k.chat.ID, bar: gtk.NewBox(gtk.OrientationHorizontal, 4), cancel: cancel, finish: make(chan struct{}), switchDevice: make(chan string, 1), deviceNames: make(map[string]string)}
+	r.selected = func(id string, err error) {
+		hostPost(h)(func() {
+			if k.recorder != r {
+				return
+			}
+			if err != nil {
+				h.Toast(i18n.T("Could not switch recording source"))
+				return
+			}
+			k.micDevice = id
+			k.micPickerLabel.SetText(i18n.T("Default microphone"))
+			if id != "" {
+				k.micPickerLabel.SetText(r.deviceNames[id])
+			}
+		})
+	}
+	r.bar.AddCSSClass("voice-recording-bar")
+	r.bar.SetHExpand(true)
+	var err error
+	r.previewPath, err = writeOutbox(nil, ".wav")
+	if err != nil {
+		cancel()
+		h.Toast(i18n.T("Could not record voice message"))
+		return
+	}
 	k.recorder = r
 	k.typing.stop()
 	discard := composerAction(iconSidePanelClose, i18n.T("Discard recording"), func() { k.cancelRecording(); k.focus() })
+	r.bar.Append(k.micPicker)
+	spacer := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	spacer.SetHExpand(true)
+	r.bar.Append(spacer)
 	r.bar.Append(discard)
-	elapsed := gtk.NewLabel("●  0:00")
+	var play *gtk.Button
+	setPreviewPlaying := func(playing bool) {
+		icon, label := iconPlay, i18n.T("Play recording preview")
+		if playing {
+			icon, label = iconPause, i18n.T("Pause recording preview")
+		}
+		play.SetChild(newIcon(icon, 24, "composer-icon"))
+		play.SetTooltipText(label)
+		setAccessibleLabel(play, label)
+	}
+	play = composerAction(iconPlay, i18n.T("Play recording preview"), func() {
+		if !r.paused.Load() {
+			return
+		}
+		if r.preview != nil {
+			if r.preview.Playing() {
+				r.preview.Pause()
+				setPreviewPlaying(false)
+				return
+			}
+			if !r.preview.Ended() && r.preview.Error() == nil {
+				claimPlayback(r.preview)
+				r.preview.Play()
+				setPreviewPlaying(true)
+				return
+			}
+			r.preview.Release()
+			r.preview = nil
+		}
+		r.previewMu.Lock()
+		err := updateVoiceWAV(r.previewPath)
+		r.previewMu.Unlock()
+		if err != nil {
+			h.Toast(i18n.T("Could not preview recording"))
+			return
+		}
+		s := newMediaStream(r.previewPath, false, false)
+		r.preview = s
+		s.OnChange(func() {
+			if r.preview == s {
+				setPreviewPlaying(s.Playing())
+			}
+		})
+		claimPlayback(s)
+		s.Play()
+		setPreviewPlaying(true)
+	})
+	play.SetSensitive(false)
+	r.bar.Append(play)
+	wave := gtk.NewLabel("")
+	wave.AddCSSClass("voice-waveform")
+	r.bar.Append(wave)
+	elapsed := gtk.NewLabel("0:00")
 	elapsed.AddCSSClass("voice-elapsed")
-	elapsed.SetHExpand(true)
 	r.bar.Append(elapsed)
+	var mic *gtk.Button
+	mic = composerAction(iconPause, i18n.T("Pause recording"), func() {
+		paused := !r.paused.Load()
+		r.paused.Store(paused)
+		play.SetSensitive(paused)
+		if paused {
+			mic.SetTooltipText(i18n.T("Resume recording"))
+			setAccessibleLabel(mic, i18n.T("Resume recording"))
+			mic.SetChild(newIcon(iconMic, 24, "composer-icon"))
+		} else {
+			mic.SetTooltipText(i18n.T("Pause recording"))
+			setAccessibleLabel(mic, i18n.T("Pause recording"))
+			mic.SetChild(newIcon(iconPause, 24, "composer-icon"))
+			if r.preview != nil {
+				r.preview.Pause()
+				r.preview.Release()
+				r.preview = nil
+			}
+			setPreviewPlaying(false)
+		}
+	})
+	mic.AddCSSClass("voice-recording-mic")
+	r.bar.Append(mic)
 	k.controls.SetVisible(false)
 	k.row.Prepend(r.bar)
 	k.sync()
 	discard.GrabFocus()
-	started := time.Now()
 	var tick func()
+	history := []rune("▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁")
+	wave.SetText(string(history))
+	var lastSamples uint64
 	tick = func() {
-		seconds := int(time.Since(started).Seconds())
-		elapsed.SetText(fmt.Sprintf("●  %d:%02d", seconds/60, seconds%60))
-		r.stopTimer = afterMain(time.Second, tick)
+		samples := r.samples.Load()
+		seconds := int(samples / 48000)
+		elapsed.SetText(fmt.Sprintf("%d:%02d", seconds/60, seconds%60))
+		if samples != lastSamples {
+			level := min(7, int(r.level.Load())/4096)
+			history = append(history[1:], []rune("▁▂▃▄▅▆▇█")[level])
+			wave.SetText(string(history))
+			lastSamples = samples
+		}
+		r.stopTimer = afterMain(100*time.Millisecond, tick)
 	}
 	tick()
 	post := hostPost(h)
+	deviceID := k.micDevice
 	go func() {
-		item, err := recordVoice(ctx, r.finish)
+		item, err := recordVoice(ctx, r.finish, deviceID, r)
 		post(func() {
 			if k.recorder != r {
 				ctl.drop(tempOf(item))
@@ -225,7 +531,14 @@ func (k *composer) cancelRecording() {
 	}
 	k.recorder = nil
 	r.cancel()
+	if r.preview != nil {
+		r.preview.mf.Pause()
+		r.preview.Release()
+		r.preview = nil
+	}
+	os.Remove(r.previewPath)
 	r.stopTimer()
+	r.bar.Remove(k.micPicker)
 	k.row.Remove(r.bar)
 	k.controls.SetVisible(true)
 	k.sync()

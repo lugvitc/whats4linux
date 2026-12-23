@@ -15,6 +15,8 @@ enum { W4L_LOOKUP_NORMAL = 0, W4L_LOOKUP_NO_GLOBAL = 1, W4L_LOOKUP_NONE = 2 };
 
 int w4l_media_file_clear(uintptr_t mf_ptr);
 int w4l_media_file_guardable(uintptr_t mf_ptr);
+int w4l_media_file_set_rate(uintptr_t mf_ptr, double rate);
+double w4l_media_file_get_rate(uintptr_t mf_ptr);
 
 int w4l_play_drains_pending(void);
 int w4l_play_offthread_disposals(void);

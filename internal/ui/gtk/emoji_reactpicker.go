@@ -375,6 +375,7 @@ func (p *reactionPicker) open(anchor gtk.Widgetter, chatID string, m model.Messa
 	}
 	pop := guardPopover(gtk.NewPopover())
 	pop.AddCSSClass("reaction-popover")
+	repeatEntrance(pop)
 	pop.SetHasArrow(false)
 	pop.SetPosition(gtk.PosTop)
 	pop.SetAutohide(!p.noAutohide)

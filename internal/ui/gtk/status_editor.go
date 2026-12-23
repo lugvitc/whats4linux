@@ -33,6 +33,7 @@ type statusEditor struct {
 	cancel                 context.CancelFunc
 	color, font            int
 	ready, sending, closed bool
+	paged                  bool // shown with Host.ShowPage: the photo clears once the page has faded out
 }
 
 func (t *statusTab) chooseMedia() {
@@ -70,7 +71,8 @@ func (t *statusTab) compose(media *model.Attachment) {
 	e := &statusEditor{tab: t, media: media, ready: media == nil}
 	t.editor = e
 	e.build()
-	t.h.ShowPage(FullPage{ID: statusEditorID, Body: e.root, OnClose: e.release})
+	t.h.ShowPage(FullPage{ID: statusEditorID, Body: e.root, Fade: true, OnClose: e.release, OnRemoved: e.clearPhoto})
+	e.paged = t.h.u != nil
 	e.input.GrabFocus()
 	t.audience(func(a model.StatusAudience) {
 		if e.closed {
@@ -294,9 +296,17 @@ func (e *statusEditor) release() {
 	}
 	if e.video != nil {
 		e.video.Release()
+		e.clearPhoto() // it showed the stream: not past the stream's release
 	}
+	if !e.paged {
+		e.clearPhoto()
+	}
+	e.tab.editor = nil
+}
+
+// clearPhoto drops the shown photo (the page has faded out).
+func (e *statusEditor) clearPhoto() {
 	if e.photo != nil {
 		e.photo.SetPaintable(nil)
 	}
-	e.tab.editor = nil
 }

@@ -11,10 +11,11 @@ import (
 // replyBar is the "reply" composer accessory (React ChatInput.tsx reply
 // preview): a card above the input row with the quoted message and a
 // close button. A send takes QuotedID and dismisses the preview immediately,
-// even if delivery later fails.
+// even if delivery later fails; the close button slides it away.
 type replyBar struct {
 	h     *Host
-	root  *gtk.Box
+	root  *gtk.Box      // the card
+	card  *composerCard // slides the card in and out
 	view  *quoteView
 	close *gtk.Button
 
@@ -26,7 +27,13 @@ func newReplyBar(h *Host) ComposerAccessory {
 	r := &replyBar{h: h, view: newQuoteView(h)}
 	r.root = gtk.NewBox(gtk.OrientationHorizontal, 8)
 	r.root.AddCSSClass("reply-bar")
-	r.root.SetVisible(false)
+	r.card = newComposerCard(r.root)
+	r.card.onHidden = func() {
+		if !r.active() {
+			r.view.dropThumb()
+			r.setReplying(false) // the pill keeps the bar's corners while it leaves
+		}
+	}
 	r.view.box.SetHExpand(true)
 	r.root.Append(r.view.box)
 	r.close = gtk.NewButton()
@@ -37,14 +44,14 @@ func newReplyBar(h *Host) ComposerAccessory {
 		[]coreglib.Value{*coreglib.NewValue(i18n.T("Cancel reply"))})
 	r.close.SetVAlign(gtk.AlignCenter)
 	r.close.ConnectClicked(func() {
-		r.clear()
+		r.dismiss()
 		r.h.ComposerFocus()
 	})
 	r.view.box.Append(r.close)
 	return r
 }
 
-func (r *replyBar) Root() gtk.Widgetter { return r.root }
+func (r *replyBar) Root() gtk.Widgetter { return r.card.rev }
 
 // SetChat clears a reply that belongs to another chat (React clears the
 // reply on a chat switch; closing the chat passes "").
@@ -84,18 +91,26 @@ func (r *replyBar) set(chatID string, q model.Quote) {
 		dark = c.Dark()
 	}
 	r.view.show(q, dark)
-	r.setVisible(true)
+	r.card.show()
+	r.setReplying(true)
 }
 
-// clear hides the bar and drops the reply.
+// clear drops the reply and hides the bar at once: a send, a chat switch
+// or an edit leaves the composer ready without waiting for a slide.
 func (r *replyBar) clear() {
 	r.chatID, r.quote = "", model.Quote{}
-	r.view.dropThumb()
-	r.setVisible(false)
+	r.card.hide(false)
+	r.setReplying(false)
 }
 
-func (r *replyBar) setVisible(on bool) {
-	r.root.SetVisible(on)
+// dismiss drops the reply and slides the bar away (the close button).
+// The reply is gone at once; only the card is still leaving.
+func (r *replyBar) dismiss() {
+	r.chatID, r.quote = "", model.Quote{}
+	r.card.hide(true)
+}
+
+func (r *replyBar) setReplying(on bool) {
 	if r.h != nil && r.h.chat != nil && r.h.chat.input != nil {
 		setClass(&r.h.chat.input.row.Widget, "replying", on)
 	}

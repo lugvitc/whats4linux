@@ -28,15 +28,19 @@ var (
 )
 
 // newIcon returns a size×size widget painting def in its CSS color, so
-// theme switches restyle it. An unparsable path draws nothing (logged).
+// theme switches restyle it. The size follows the UI scale. An unparsable
+// path draws nothing (logged).
 func newIcon(def iconDef, size int, class string) *gtk.DrawingArea {
 	ops, err := parseSVGPath(def.d)
 	if err != nil {
 		log.Printf("icon %s: %v", class, err)
 	}
 	da := gtk.NewDrawingArea()
-	da.SetContentWidth(size)
-	da.SetContentHeight(size)
+	followUIScale(da, func(percent int) {
+		side := scaleSize(size, percent)
+		da.SetContentWidth(side)
+		da.SetContentHeight(side)
+	})
 	da.SetHAlign(gtk.AlignCenter)
 	da.SetVAlign(gtk.AlignCenter)
 	da.SetCanTarget(false)

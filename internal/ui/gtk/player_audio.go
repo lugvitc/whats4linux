@@ -34,8 +34,11 @@ type audioPart struct {
 	h *Host
 
 	root      *gtk.Box
+	face      *gtk.Box
 	avatar    *senderAvatar
 	portrait  *gtk.Overlay
+	speed     *gtk.Button
+	rate      int
 	mid       *gtk.Box
 	details   *gtk.Box
 	ctrl      *gtk.Overlay
@@ -79,6 +82,12 @@ func newAudioPart(h *Host) BubblePart {
 	a.play.SetVAlign(gtk.AlignCenter)
 	a.setPlayLabel(false)
 	a.play.ConnectClicked(a.toggle)
+	a.speed = gtk.NewButtonWithLabel("1×")
+	a.speed.AddCSSClass("audio-speed")
+	a.speed.SetTooltipText(i18n.T("Playback speed"))
+	setAccessibleLabel(a.speed, i18n.T("Playback speed: 1×"))
+	a.speed.ConnectClicked(a.cycleRate)
+	a.speed.SetVAlign(gtk.AlignCenter)
 
 	a.ov = newMediaOverlay(a.download, a.cancel)
 	a.ctrl = gtk.NewOverlay()
@@ -130,15 +139,17 @@ func newAudioPart(h *Host) BubblePart {
 	a.mic.SetHAlign(gtk.AlignEnd)
 	a.mic.SetVAlign(gtk.AlignEnd)
 	a.portrait.AddOverlay(a.mic)
-	a.mic.SetVisible(false)
+	a.face = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	a.face.Append(a.portrait)
+	a.face.Append(a.speed)
 
 	a.root = gtk.NewBox(gtk.OrientationHorizontal, 8)
 	a.root.AddCSSClass("audio-player")
 	a.root.SetHAlign(gtk.AlignStart)
 	a.root.SetSizeRequest(view.AudioW, view.AudioH)
+	a.root.Append(a.face)
 	a.root.Append(a.ctrl)
 	a.root.Append(a.mid)
-	a.root.Append(a.portrait)
 	return a
 }
 
@@ -166,8 +177,8 @@ func (a *audioPart) Bind(b BubbleBinding) bool {
 			s.Release()
 		}
 	}
-	a.portrait.SetVisible(md.Voice)
 	a.mic.SetVisible(md.Voice)
+	a.face.SetVisible(md.Voice)
 	if md.Voice {
 		a.root.AddCSSClass("voice")
 		sender := a.msg.SenderID
@@ -175,12 +186,12 @@ func (a *audioPart) Bind(b BubbleBinding) bool {
 			if me := a.h.SelfJID(); me != "" {
 				sender = me
 			}
-			a.root.ReorderChildAfter(a.portrait, nil)
+			a.root.ReorderChildAfter(a.face, nil)
 		} else {
 			if sender == "" && a.chat.Kind != model.ChatGroup {
 				sender = a.chat.ID
 			}
-			a.root.ReorderChildAfter(a.portrait, a.mid)
+			a.root.ReorderChildAfter(a.face, a.mid)
 		}
 		a.avatar.set(sender)
 	} else {
@@ -206,6 +217,9 @@ func (a *audioPart) Unbind() {
 	a.bound, a.chat, a.msg, a.key = false, model.Chat{}, model.Message{}, ""
 	a.pending, a.failed, a.sawEnd, a.lastFrac = -1, "", false, -1
 	a.dragging, a.dragTo = false, -1
+	a.rate = 0
+	a.speed.SetLabel("1×")
+	setAccessibleLabel(a.speed, i18n.T("Playback speed: 1×"))
 }
 
 // setPlayLabel names the play button for its state (tooltip and
@@ -255,7 +269,24 @@ func (a *audioPart) dragEnd() {
 func (a *audioPart) adopt(s *mediaStream) {
 	a.stream = s
 	a.sawEnd = s.Ended()
+	if s.Prepared() {
+		mediaFileSetRate(s.mf, 1)
+	}
 	s.OnChange(a.refresh)
+}
+
+func (a *audioPart) cycleRate() {
+	if a.stream == nil || !a.stream.Playing() {
+		return
+	}
+	next := (a.rate + 1) % 3
+	if !mediaFileSetRate(a.stream.mf, []float64{1, 1.5, 2}[next]) {
+		return
+	}
+	a.rate = next
+	label := []string{"1×", "1.5×", "2×"}[next]
+	a.speed.SetLabel(label)
+	setAccessibleLabel(a.speed, i18n.Tf("Playback speed: %s", label))
 }
 
 func (a *audioPart) media() *model.Media {
@@ -316,6 +347,8 @@ func (a *audioPart) refresh() {
 	a.playIcon.SetVisible(!playing)
 	a.pauseIcon.SetVisible(playing)
 	a.setPlayLabel(playing)
+	a.speed.SetVisible(md.Voice && playing)
+	a.portrait.SetVisible(md.Voice && !playing)
 	frac := 0.0
 	if a.pending >= 0 {
 		frac = a.pending

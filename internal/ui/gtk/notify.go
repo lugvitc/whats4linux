@@ -2,7 +2,8 @@ package gtkui
 
 // Desktop notifications. The backend decides which messages notify and
 // publishes EventNotify; the UI shows each as a GNotification whose default
-// action, app.open-chat, presents the window and opens the chat.
+// action, app.open-chat, presents the window and opens the chat (on
+// Windows as a native toast: notify_toast.go).
 
 import (
 	"context"
@@ -157,13 +158,13 @@ func (u *ui) installNotificationActions(app *gtk.Application) {
 		u.openChatFromNotification(p.String())
 	})
 	app.AddAction(open)
+	u.installToastActions()
 }
 
 // openChatFromNotification presents the window (also from the tray) and
 // opens the chat. Main thread.
 func (u *ui) openChatFromNotification(chatID string) {
-	u.window.SetVisible(true)
-	u.window.Present()
+	u.windowCommand(model.WindowShow)
 	if chatID == "" || u.pages.VisibleChildName() != PageMain {
 		return
 	}
@@ -194,6 +195,11 @@ func (u *ui) notify(n *model.Notification) {
 		if err != nil {
 			avatar = ""
 		}
+		if u.toasts != nil {
+			reply := u.toastReplyable(nn)
+			u.poster.post(func() { u.sendToast(nn, avatar, reply, epoch) })
+			return
+		}
 		u.poster.post(func() { u.sendNotification(nn, avatar, epoch) })
 	}()
 }
@@ -214,10 +220,15 @@ func (u *ui) sendNotification(n model.Notification, avatar string, epoch int) {
 		gn.SetIcon(gio.NewFileIcon(gio.NewFileForPath(avatar)))
 	}
 	notifyPrefSend(u.app, notificationID(n.ChatID), gn)
+	u.recordNotified(n.ChatID, n.MessageID)
+}
+
+// recordNotified remembers the chat's shown notification (withdrawStale).
+func (u *ui) recordNotified(chatID, messageID string) {
 	if u.notified == nil {
 		u.notified = map[string]string{}
 	}
-	u.notified[n.ChatID] = n.MessageID
+	u.notified[chatID] = messageID
 }
 
 // Caps of notification text, in runes: a title is a name, a body one
@@ -452,12 +463,21 @@ func (u *ui) withdrawNotification(chatID string) {
 		return
 	}
 	delete(u.notified, chatID)
+	if u.toasts != nil {
+		u.toasts.Withdraw(notificationID(chatID))
+		return
+	}
 	u.app.WithdrawNotification(notificationID(chatID))
 }
 
 // withdrawAllNotifications clears what this process showed (on quit:
 // their actions would have no window to open). Main thread.
 func (u *ui) withdrawAllNotifications() {
+	if u.toasts != nil {
+		u.toasts.Close()
+		u.notified = nil
+		return
+	}
 	for chat := range u.notified {
 		u.app.WithdrawNotification(notificationID(chat))
 	}

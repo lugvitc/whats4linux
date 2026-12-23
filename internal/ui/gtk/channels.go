@@ -92,6 +92,7 @@ type channelsTab struct {
 	all     []model.Chat
 	shownCs []model.Chat // rows in order
 	rows    []*channelRowW
+	unread  *unreadMemory // what each channel's badge last showed (chatrow_unread.go)
 	query   string
 	state   string
 
@@ -104,7 +105,7 @@ type channelsTab struct {
 }
 
 func newChannelsTab(h *Host) SidebarTab {
-	t := &channelsTab{h: h}
+	t := &channelsTab{h: h, unread: newUnreadMemory()}
 	t.build()
 	channelTabs[h] = t
 	return t
@@ -127,10 +128,7 @@ func (t *channelsTab) build() {
 	singleTabStop(t.list)        // Tab leaves the list, arrows move between rows (a11y_tabstop.go)
 	t.list.ConnectRowActivated(func(row *gtk.ListBoxRow) {
 		if i := row.Index(); i >= 0 && i < len(t.shownCs) {
-			// Escape from the channel returns to this tab (React stays on it).
-			id := t.shownCs[i].ID
 			t.h.SelectChatWith(t.shownCs[i])
-			t.h.RegisterChatBack(id, func(h *Host) bool { h.ShowTab(channelsTabID); return true })
 		}
 	})
 	scroll := gtk.NewScrolledWindow()
@@ -270,6 +268,7 @@ func (t *channelsTab) render() {
 		return
 	}
 	t.shownCs = channelRows(t.all, t.query)
+	t.unread.sync(t.all)
 	if len(t.shownCs) == 0 {
 		searching := strings.TrimSpace(t.query) != ""
 		if searching {
@@ -284,6 +283,7 @@ func (t *channelsTab) render() {
 	}
 	for len(t.rows) < len(t.shownCs) {
 		r := &channelRowW{chat: newChatRow(t.avatars), jobs: jobsOf(t.avatars)}
+		r.chat.seen = t.unread
 		r.row = gtk.NewListBoxRow()
 		r.row.SetChild(r.chat.root)
 		t.rows = append(t.rows, r)
@@ -315,6 +315,26 @@ func (t *channelsTab) render() {
 		}
 		r.row.SetVisible(true)
 	}
+}
+
+// known returns the tab's value of a channel, or c itself when the tab (nil
+// before the UI is built) has not loaded it.
+func (t *channelsTab) known(c model.Chat) model.Chat {
+	if t != nil {
+		if i := slices.IndexFunc(t.all, func(o model.Chat) bool { return o.ID == c.ID }); i >= 0 {
+			return t.all[i]
+		}
+	}
+	return c
+}
+
+// opened moves the highlight to channel id, whose posts are read now.
+func (t *channelsTab) opened(id string) {
+	if t == nil {
+		return
+	}
+	t.all = view.ClearUnread(t.all, id)
+	t.render()
 }
 
 // chatUpdated applies a channel's new list value. A channel not listed
@@ -382,6 +402,7 @@ func (t *channelsTab) reset() {
 	t.stopLoad()
 	t.stopTimer()
 	t.all, t.shownCs, t.loaded = nil, nil, false
+	t.unread.reset()
 	t.dropRows()
 	t.setState(tabStateLoading)
 }

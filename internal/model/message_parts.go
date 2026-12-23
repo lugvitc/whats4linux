@@ -81,7 +81,8 @@ type LinkPreview struct {
 	// HasPoster: a poster exists (embedded or downloadable via
 	// LinkPreviewer) even while ThumbPath == "", so the UI can reserve its
 	// area before it loads.
-	HasPoster bool
+	HasPoster       bool
+	HasLargerPoster bool // inline thumbnail can be upgraded from WhatsApp
 }
 
 // MediaState is the download state of a message's media. Append only.

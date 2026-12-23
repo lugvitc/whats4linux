@@ -3,6 +3,7 @@ package gtkui
 import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // A content slot discriminator only. The actual messages keep their own
@@ -20,7 +21,7 @@ func newAlbumPart(*Host) BubblePart {
 }
 func (a *albumPart) Root() gtk.Widgetter { return a.root }
 
-// Three items have one wide tile above two square ones. Longer albums
+// Pairs stack two wide tiles. Three items have a wide tile over two squares. Longer albums
 // use rows of two or three, with no empty cells.
 func albumColumns(n int) []int {
 	if n < 2 {
@@ -28,7 +29,7 @@ func albumColumns(n int) []int {
 	}
 	switch n {
 	case 2:
-		return []int{2}
+		return []int{1, 1}
 	case 3:
 		return []int{1, 2}
 	case 4:
@@ -50,12 +51,15 @@ func (a *albumPart) Bind(b BubbleBinding) bool {
 	if len(b.Album) < 2 {
 		return false
 	}
-	const width = 330
+	const width = view.MediaMaxW
 	for _, cols := range albumColumns(len(b.Album)) {
 		row := gtk.NewBox(gtk.OrientationHorizontal, 3)
 		a.root.Append(row)
 		w := (width - 3*(cols-1)) / cols
 		h := min(w, 180)
+		if len(b.Album) == 2 {
+			h = width / 2
+		}
 		for col := 0; col < cols; col++ {
 			item := b.Album[len(a.tiles)]
 			var tile BubblePart

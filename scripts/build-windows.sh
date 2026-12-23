@@ -13,10 +13,24 @@ mkdir -p build/bin
 stage=$(mktemp -d build/bin/win.XXXXXXXX)
 # Go links the resource into the executable. GTK uses its first icon as
 # the Win32 window icon, and Explorer uses it for files and shortcuts.
+# The manifest declares per-monitor DPI awareness: without it Windows treats
+# the process as system-DPI aware and bitmap-stretches the window on a monitor
+# whose scale differs from the one it started on.
 resource="appicon_${BASHPID}_windows_amd64.syso"
 trap 'rm -f "$resource"; rm -rf "$stage"' EXIT
 go run scripts/windows-icon.go "$stage/app.ico"
-printf '1 ICON "%s/app.ico"\n' "$stage" > "$stage/app.rc"
+cat > "$stage/app.manifest" <<'EOF'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>
+    </windowsSettings>
+  </application>
+</assembly>
+EOF
+printf '1 ICON "%s/app.ico"\n1 24 "%s/app.manifest"\n' "$stage" "$stage" > "$stage/app.rc"
 windres -i "$stage/app.rc" -O coff -o "$resource"
 root="$stage/Whats4Linux"
 mkdir -p "$root/bin"

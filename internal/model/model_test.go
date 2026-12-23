@@ -78,7 +78,7 @@ func TestCursorBefore(t *testing.T) {
 }
 
 func TestMessageStatusOrder(t *testing.T) {
-	order := []MessageStatus{StatusPending, StatusSent, StatusDelivered, StatusRead, StatusPlayed, StatusFailed}
+	order := []MessageStatus{StatusPending, StatusSent, StatusDelivered, StatusRead, StatusPlayed, StatusFailed, StatusUnconfirmed}
 	for i, s := range order {
 		if int(s) != i {
 			t.Errorf("status %d has value %d", i, s)

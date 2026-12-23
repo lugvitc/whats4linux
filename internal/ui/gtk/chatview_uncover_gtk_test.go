@@ -341,6 +341,53 @@ func TestSidePanelCloseBesideChatRefocuses(t *testing.T) {
 	p.close("")
 }
 
+// A panel beside the chat hands the keyboard focus to the composer as it
+// starts to close, not once it has slid out: keys must not reach a panel
+// whose OnClose has not run. Without a refocus hook the focus still
+// leaves it. closeNow (a chat switch) moves no focus.
+func TestSidePanelCloseBesideChatRefocusesAtOnce(t *testing.T) {
+	v, p, _, _, win := coverSetup(t)
+	p.refocus = v.focusAfterPanel
+	closed := 0
+	open := func(what string) *gtk.Button {
+		t.Helper()
+		in := gtk.NewButtonWithLabel("in panel")
+		p.open(SidePanel{ID: "side", Title: "T", Body: in, Width: 60, OnClose: func() { closed++ }})
+		pumpUntil(t, what+": beside the chat", func() bool { return p.root.Mapped() && !p.overlaid() && p.revealer.ChildRevealed() })
+		in.GrabFocus()
+		pumpUntil(t, what+": focus in the panel", func() bool { return focusOn(win, in) })
+		return in
+	}
+
+	in := open("hook")
+	p.close("")
+	if !focusOn(win, v.input.view) || focusOn(win, in) || closed != 0 {
+		t.Fatalf("at the close: composer focused %v, panel focused %v, OnClose ran %d", focusOn(win, v.input.view), focusOn(win, in), closed)
+	}
+	if animationsEnabled() && !p.root.Visible() {
+		t.Fatal("the panel did not slide out")
+	}
+	pumpUntil(t, "closed", func() bool { return closed == 1 })
+	if !focusOn(win, v.input.view) {
+		t.Fatal("the composer lost the focus as the panel finished closing")
+	}
+
+	p.refocus = nil
+	in = open("no hook")
+	p.close("")
+	if f := win.Focus(); f != nil && (sameObject(f, in) || gtk.BaseWidget(f).IsAncestor(p.root)) {
+		t.Fatal("without a hook the focus stayed in the closing panel")
+	}
+	pumpUntil(t, "closed (2)", func() bool { return closed == 2 })
+
+	p.refocus = v.focusAfterPanel
+	open("closeNow")
+	p.closeNow()
+	if closed != 3 || focusOn(win, v.input.view) {
+		t.Fatalf("closeNow: OnClose %d, composer focused %v", closed, focusOn(win, v.input.view))
+	}
+}
+
 // A panel replacing another (open while one is open) keeps the keyboard
 // focus in the panel area: the old panel's close does not hand it to the
 // composer.

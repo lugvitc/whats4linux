@@ -176,6 +176,7 @@ list.status-list > row:focus-visible {
   min-height: 48px;
   padding: 12px 12px;
   border-radius: 12px;
+  transition: background-color 150ms ease-out;
 }
 
 /* bg-gray-200 */
@@ -274,9 +275,24 @@ list.status-list > row:focus-visible {
   padding: 0 6px;
   border-radius: 9999px;
   background-color: @accent;
-  color: @badge_text;
+  color: #ffffff;
   font-size: 12px;
   font-weight: 600;
+}
+.dark .chat-badge { color: @badge_text; }
+
+.chat-badge.motion-in,
+.unread-dot.motion-in { animation: badge-pop 170ms ease-out; }
+.chat-badge.motion-again,
+.unread-dot.motion-again { animation: badge-pop-again 170ms ease-out; }
+
+@keyframes badge-pop {
+  from { opacity: 0; transform: scale(0.75); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes badge-pop-again {
+  from { opacity: 0; transform: scale(0.75); }
+  to { opacity: 1; transform: scale(1); }
 }
 
 /* Marked unread with no count (WhatsApp Web): a 10 px dot in the badge
@@ -289,6 +305,17 @@ list.status-list > row:focus-visible {
 }
 
 /* ---------- archived entry / header (ChatScreen.tsx) ---------- */
+
+/* A page sliding in over another that stays put (the archive, the Calls
+   picker, Status privacy, chat info sub-pages) must hide it: it paints the
+   sidebar's and side panel's background (drawerPageClass). */
+.drawer-page {
+  background-color: @panel;
+}
+
+.dark .drawer-page {
+  background-color: @dark_bg;
+}
 
 /* flex w-full items-center gap-4 px-4 py-3 hover:bg-gray-100 */
 button.archived-entry,
@@ -394,6 +421,7 @@ button.sidebar-tab, menubutton.new-chat > button {
   background: none;
   color: #59666c;
   box-shadow: none;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
 }
 
 .dark button.sidebar-tab { color: #a5a7a7; }
@@ -412,10 +440,11 @@ button.sidebar-tab.active { color: #131919; background-color: #e5e7e7; }
   font-size: 11px;
   font-weight: 600;
   background-color: @accent;
-  color: @badge_text;
+  color: #ffffff;
 }
-.dark .rail-badge { border-color: #202121; }
-menubutton.new-chat > button { background-color: @accent; color: #071c13; }
+.dark .rail-badge { border-color: #202121; color: @badge_text; }
+menubutton.new-chat > button { background-color: @accent; color: #ffffff; }
+.dark menubutton.new-chat > button { color: #071c13; }
 menubutton.new-chat > button:hover { background-color: #35d578; }
 menubutton.new-chat > button:checked { background-color: #1ca858; }
 .directory-picker { padding: 8px; }

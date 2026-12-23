@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"regexp"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -84,7 +87,7 @@ window.main-window { background: red; font-size: 14px; color: black; }
 	if got := fontScaleCSS(".x { font-size: 12px", 150); !strings.Contains(got, ".x { font-size: 18px; }") {
 		t.Fatalf("unterminated rule: %q", got)
 	}
-	// The real stylesheet: every px size is scaled.
+	// The real stylesheet: every font-size declaration is re-emitted.
 	app, err := embeddedCSS("")
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +98,226 @@ window.main-window { background: red; font-size: 14px; color: black; }
 	}
 	if fontScaleSheet(130) != scaled || fontScaleSheet(130) != fontScaleCache[130] {
 		t.Fatal("cache")
+	}
+}
+
+func TestFontScaleCSSLayout(t *testing.T) {
+	css := `
+.pad { padding: 8px 12px; margin: -4px 0 6px; }
+.hairline { min-width: 1px; }
+.edge { border: 2px solid red; border-radius: 10px; box-shadow: 0 2px 6px #000; }
+.icon { -gtk-icon-size: 16px; }
+.calc { padding: calc(4px + 2px); }
+.sci { margin: 1e400px; }
+.imp { padding: 8px !important; }
+`
+	got := fontScaleCSS(css, 110)
+	want := []string{
+		".pad { padding: 9px 13px; margin: -4.5px 0 6.5px; }",
+		".edge { border-radius: 11px; }",
+		".icon { -gtk-icon-size: 17.5px; }",
+		".calc { padding: calc(4.5px + 2px); }",
+		".imp { padding: 9px !important; }",
+	}
+	for _, w := range want {
+		if !strings.Contains(got, w+"\n") {
+			t.Errorf("missing %q in\n%s", w, got)
+		}
+	}
+	// Lengths that do not scale are repeated as they are (see
+	// TestFontScaleCSSKeepsCascade).
+	for _, w := range []string{".hairline { min-width: 1px; }", ".sci { margin: 1e400px; }"} {
+		if !strings.Contains(got, w+"\n") {
+			t.Errorf("missing %q in\n%s", w, got)
+		}
+	}
+	for _, bad := range []string{"border:", "box-shadow", "solid"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("unexpected %q in\n%s", bad, got)
+		}
+	}
+}
+
+// The layer sits above the app CSS, so one of its rules beats every app rule
+// whatever their specificity. A length that does not scale (0, 1px, 50%) and
+// a corner longhand must therefore be repeated too: left out, the scaled
+// value of a weaker rule would win over them (poll bubbles got the padding of
+// plain ones, tailed bubbles lost their square corner).
+func TestFontScaleCSSKeepsCascade(t *testing.T) {
+	css := `
+.bubble { padding: 6px 9px 7px; border-radius: 8px; margin-top: 2px; min-height: 20px; }
+.bubble.poll { padding: 0; }
+.bubble.in.tailed { border-top-left-radius: 0; }
+.bubble.out.tailed { BORDER-TOP-RIGHT-RADIUS: 0 }
+.round { border-radius: 50%; border-bottom-left-radius: 4px; border-bottom-right-radius: 1px; }
+.frame .bubble { margin-top: 0; min-height: 0; min-width: 1px; }
+.em { padding: 0.5em; line-height: 1.4; }
+.plain { color: red; border: 2px solid red; }
+`
+	for _, percent := range []int{80, 130} {
+		got := fontScaleCSS(css, percent)
+		want := []string{
+			".bubble { padding: 8px 11.5px 9px; border-radius: 10.5px; margin-top: 2.5px; min-height: 26px; }",
+			".bubble.poll { padding: 0; }",
+			".bubble.in.tailed { border-top-left-radius: 0; }",
+			".bubble.out.tailed { border-top-right-radius: 0; }",
+			".round { border-radius: 50%; border-bottom-left-radius: 5px; border-bottom-right-radius: 1px; }",
+			".frame .bubble { margin-top: 0; min-height: 0; min-width: 1px; }",
+			".em { padding: 0.5em; line-height: 1.4; }",
+		}
+		if percent == 80 {
+			want[0] = ".bubble { padding: 5px 7px 5.5px; border-radius: 6.5px; margin-top: 1.5px; min-height: 16px; }"
+			want[4] = ".round { border-radius: 50%; border-bottom-left-radius: 3px; border-bottom-right-radius: 1px; }"
+		}
+		for _, w := range want {
+			if !strings.Contains(got, w+"\n") {
+				t.Errorf("%d%%: missing %q in\n%s", percent, w, got)
+			}
+		}
+		if strings.Contains(got, ".plain") || strings.Contains(got, "solid") {
+			t.Errorf("%d%%: a rule without scalable declarations is in\n%s", percent, got)
+		}
+	}
+}
+
+// cssPxToken matches a px length in a declaration value of the app CSS.
+var cssPxToken = regexp.MustCompile(`[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)px`)
+
+// wantScaledValue is the reference for a scaled declaration value: every px
+// length above 1 px times percent, rounded to half a pixel; the rest as is.
+func wantScaledValue(value string, percent int) string {
+	return cssPxToken.ReplaceAllStringFunc(value, func(tok string) string {
+		f, err := strconv.ParseFloat(strings.TrimSuffix(tok, "px"), 64)
+		if err != nil || math.Abs(f) <= 1 {
+			return tok
+		}
+		return strconv.FormatFloat(math.Round(f*float64(percent)/100*2)/2, 'f', -1, 64) + "px"
+	})
+}
+
+// scalableDecls lists the "selector|property|value" of every declaration of
+// a scalable property in css, in order.
+func scalableDecls(css string) []string {
+	var out []string
+	for _, r := range cssRules(stripCSSComments(css)) {
+		for _, d := range splitCSSTop(r.body, ';') {
+			name, value, ok := strings.Cut(d, ":")
+			if prop := strings.ToLower(strings.TrimSpace(name)); ok && uiScaleProps[prop] {
+				out = append(out, r.selector+"|"+prop+"|"+strings.TrimSpace(value))
+			}
+		}
+	}
+	return out
+}
+
+// The real stylesheet at every font size (and at sizes only the platform
+// scale reaches): the layer holds each scalable declaration of the app CSS
+// once, under the same selector and in the same order, with exactly its px
+// lengths above 1 px scaled; nothing else is in it. At 100% a declaration
+// comes out byte for byte as it went in, and no layer is built.
+func TestFontScaleCSSRealStylesheet(t *testing.T) {
+	app, err := embeddedCSS("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := scalableDecls(app)
+	if len(orig) < 1000 {
+		t.Fatalf("only %d scalable declarations in the app CSS", len(orig))
+	}
+	if fontScaleCSS(app, 100) != "" {
+		t.Fatal("a layer at 100%")
+	}
+	for _, d := range orig {
+		sel, rest, _ := strings.Cut(d, "|")
+		prop, value, _ := strings.Cut(rest, "|")
+		if got := scaleDeclValue(prop, value, 100); got != value {
+			t.Errorf("100%%: %s { %s: %s } came out as %q", sel, prop, value, got)
+		}
+	}
+	for _, percent := range append(slices.Clone(model.FontScales), 195, 225, 300) {
+		if percent == 100 {
+			continue
+		}
+		layer := fontScaleCSS(app, percent)
+		root, rest, _ := strings.Cut(layer, "\n")
+		if root != fmt.Sprintf("window { font-size: %d%%; }", percent) {
+			t.Fatalf("%d%%: first rule %q", percent, root)
+		}
+		got := scalableDecls(rest)
+		if len(got) != len(orig) {
+			t.Fatalf("%d%%: %d scalable declarations in the layer, %d in the app CSS", percent, len(got), len(orig))
+		}
+		for i, d := range orig {
+			sel, r, _ := strings.Cut(d, "|")
+			prop, value, _ := strings.Cut(r, "|")
+			if want := sel + "|" + prop + "|" + wantScaledValue(value, percent); got[i] != want {
+				t.Errorf("%d%%: declaration %d is %q, want %q", percent, i, got[i], want)
+			}
+		}
+		// Nothing but scalable declarations: no colours, borders, shadows,
+		// motion (durations, keyframes) or at-rules.
+		for _, r := range cssRules(rest) {
+			for _, d := range splitCSSTop(r.body, ';') {
+				if name, _, ok := strings.Cut(d, ":"); ok && !uiScaleProps[strings.TrimSpace(name)] {
+					t.Errorf("%d%%: %s { %s } in the layer", percent, r.selector, strings.TrimSpace(d))
+				}
+			}
+		}
+		for _, bad := range []string{"@", "url(", "NaN", "Inf", "transition:", "animation:", "transform:", "border:", "box-shadow:"} {
+			if strings.Contains(rest, bad) {
+				t.Errorf("%d%%: %q in the layer", percent, bad)
+			}
+		}
+		if strings.Count(layer, "{") != strings.Count(layer, "}") {
+			t.Errorf("%d%%: unbalanced braces", percent)
+		}
+	}
+}
+
+// Px lengths in places that must not scale: comments, strings, url(),
+// gradients, durations, keyframes and properties outside the allowlist.
+func TestFontScaleCSSLeavesOtherPx(t *testing.T) {
+	css := `/* .c { padding: 10px } */
+.s { padding: 4px; background-image: url("a-12px.png"); background-size: 12px 12px; }
+.u::after { content: "margin: 8px"; margin: 2px; }
+@keyframes k { 0% { margin: 10px } 50% { margin: 20px } }
+.t { transition: margin 200ms; animation: k 2s; transform: translateX(8px); margin: 10px; }
+.g { background: linear-gradient(to right, red 10px, blue 20px); min-height: 10px; }
+.b { border: 1px solid red; border-width: 2px; outline: 2px solid blue; outline-offset: 2px; box-shadow: 0 2px 4px black; }
+`
+	got := fontScaleCSS(css, 150)
+	want := "window { font-size: 150%; }\n" +
+		".s { padding: 6px; }\n" +
+		".u::after { margin: 3px; }\n" +
+		".t { margin: 15px; }\n" +
+		".g { min-height: 15px; }\n" +
+		".b { outline-offset: 3px; }\n"
+	if got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestScaleSize(t *testing.T) {
+	cases := []struct{ n, percent, want int }{
+		{24, 100, 24}, {24, 150, 36}, {14, 150, 21}, {20, 110, 22},
+		{0, 150, 0}, {1, 150, 2}, {24, 0, 24},
+	}
+	for _, c := range cases {
+		if got := scaleSize(c.n, c.percent); got != c.want {
+			t.Errorf("scaleSize(%d, %d) = %d, want %d", c.n, c.percent, got, c.want)
+		}
+	}
+}
+
+func TestCombineUIScale(t *testing.T) {
+	cases := []struct{ percent, system, want int }{
+		{100, 100, 100}, {100, 150, 150}, {130, 150, 195}, {80, 150, 120},
+		{100, 200, 200}, {150, 150, 225}, {100, 0, 100}, {0, 150, 0},
+	}
+	for _, c := range cases {
+		if got := combineUIScale(c.percent, c.system); got != c.want {
+			t.Errorf("combineUIScale(%d, %d) = %d, want %d", c.percent, c.system, got, c.want)
+		}
 	}
 }
 

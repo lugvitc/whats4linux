@@ -82,6 +82,20 @@ func mediaFileGuardable(mf *gtk.MediaFile) bool {
 	return ok
 }
 
+func mediaFileSetRate(mf *gtk.MediaFile, rate float64) bool {
+	ptr := coreglib.InternObject(mf).Native()
+	ok := C.w4l_media_file_set_rate(C.uintptr_t(ptr), C.double(rate)) != 0
+	runtime.KeepAlive(mf)
+	return ok
+}
+
+func mediaFileRate(mf *gtk.MediaFile) float64 {
+	ptr := coreglib.InternObject(mf).Native()
+	rate := float64(C.w4l_media_file_get_rate(C.uintptr_t(ptr)))
+	runtime.KeepAlive(mf)
+	return rate
+}
+
 // gstPlayDrains reports the guarded GstPlays not finalized yet (pending),
 // those finalized outside the main context (offThread: on a GStreamer
 // thread, the crash or deadlock this guards against) and those left alone

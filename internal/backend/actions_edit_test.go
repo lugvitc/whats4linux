@@ -62,6 +62,9 @@ func TestEditMessageText(t *testing.T) {
 	if stored.Text != "hi there" || !stored.Edited {
 		t.Fatalf("stored %+v", stored)
 	}
+	if _, err := b.st().PendingEdit(actDM, "m1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("confirmed edit still pending: %v", err)
+	}
 	evs := drain(b)
 	if len(evs) < 2 || evs[0].Type != model.EventMessageUpdate || evs[0].Message == nil || evs[0].Message.Text != "hi there" ||
 		!evs[0].Message.Edited || evs[0].ChatID != actDM || evs[1].Type != model.EventChatUpdate {

@@ -78,13 +78,16 @@ jobs:
           set -euo pipefail
           linux=Whats4Linux-Linux-x86_64.AppImage
           windows=Whats4Linux-Windows-x64.zip
+          installer=Whats4Linux-Setup-x64.exe
           macos=Whats4Linux-macOS-arm64.zip
           test "$(od -An -tx1 -j8 -N3 "$linux" | tr -d ' ')" = 414902
           unzip -tq "$windows"
           unzip -tq "$macos"
           unzip -Z1 "$windows" | grep -Fx 'bin/Whats4Linux.exe'
           unzip -Z1 "$macos" | grep -Fx 'Whats4Linux.app/Contents/MacOS/Whats4Linux'
-          sha256sum "$linux" "$windows" "$macos" | tee SHA256SUMS
+          # NSIS installers are PE files ("MZ" magic) and must not be empty.
+          test "$(head -c 2 "$installer")" = MZ
+          sha256sum "$linux" "$windows" "$installer" "$macos" | tee SHA256SUMS
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
@@ -104,7 +107,7 @@ jobs:
           path: dist
           merge-multiple: true
           skip-decompress: true
-      - name: Publish all three platforms
+      - name: Publish all packages
         working-directory: dist
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -113,7 +116,7 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum --check SHA256SUMS
-          files=(Whats4Linux-Linux-x86_64.AppImage Whats4Linux-Windows-x64.zip Whats4Linux-macOS-arm64.zip SHA256SUMS)
+          files=(Whats4Linux-Linux-x86_64.AppImage Whats4Linux-Windows-x64.zip Whats4Linux-Setup-x64.exe Whats4Linux-macOS-arm64.zip SHA256SUMS)
           if [[ "$TAG" != nightly ]]; then
             flags=()
             if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi

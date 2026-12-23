@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
@@ -51,6 +52,7 @@ type settingsScreenSpec struct {
 	Order              int     // general 10, account 20, privacy 30, chats 40, notifications 50, shortcuts 60, help 70, advanced 80, logout 90
 	Danger             bool
 	New                func(sc *settingsCtx) gtk.Widgetter // built each time the item is selected
+	Rows               func(h *Host) []settingsRow         // what the search finds on the screen (nil = nothing); must not build widgets
 }
 
 // settingsCtx is what a screen gets.
@@ -59,6 +61,8 @@ type settingsCtx struct {
 	Prefs   *settingsPrefs
 	Push    func(title string, body gtk.Widgetter) // nested screen with "Back" (React nestedScreen)
 	OnLeave func(f func())                         // cleanup when the screen is left or the page closes
+
+	shown map[string]gtk.Widgetter // the screen's searchable rows by ID, filled by build
 }
 
 // settingsScreenRegistry holds the registered screens.
@@ -113,8 +117,9 @@ type settingsPage struct {
 	search    *gtk.Text
 	list      *gtk.ListBox
 	noResults *gtk.Label
-	rows      map[string]*gtk.ListBoxRow
+	rows      map[string]*gtk.ListBoxRow // list entries: by screen ID, then by SettingsEntry.Key
 	items     []view.SettingsItem
+	entries   []view.SettingsEntry // the rows of all screens (nil until the first search)
 	content   *gtk.Stack
 	back      *gtk.Button // nested "Back"
 	title     *gtk.Label
@@ -130,6 +135,12 @@ type settingsPage struct {
 	nested   []settingsNested
 	leave    []func()
 	closed   bool
+
+	// The row a search result opened (reveal).
+	shown    map[string]gtk.Widgetter // searchable rows of the selected screen by ID
+	hit      *gtk.Widget              // the outlined row (nil = none)
+	hitTimer coreglib.SourceHandle    // ends the outline (0 = none)
+	hitTick  uint                     // waits for the row's layout (0 = none)
 }
 
 // openSettings shows the settings page (React SettingsScreen; a page
@@ -227,6 +238,7 @@ func (p *settingsPage) buildColumn() gtk.Widgetter {
 	// wide when there is room; its minimum stays small.
 	p.search.SetMaxWidthChars(settingsSearchNatChars)
 	p.search.ConnectChanged(func() { p.filter(p.search.Text()) })
+	p.search.ConnectActivate(p.openFirstItem)
 	settingsA11yLabel(p.search, i18n.T(settingsSearchHint))
 	keys := gtk.NewEventControllerKey()
 	keys.ConnectKeyPressed(func(keyval, _ uint, _ gdk.ModifierType) bool {
@@ -251,13 +263,16 @@ func (p *settingsPage) buildColumn() gtk.Widgetter {
 	p.list.SetActivateOnSingleClick(true)
 	for _, s := range p.specs {
 		p.items = append(p.items, view.SettingsItem{ID: s.ID, Label: i18n.T(s.Label), Description: i18n.T(s.Description), Danger: s.Danger})
-		row := p.buildItem(s)
+		row := newSettingsItem(s.ID, s.Icon, i18n.T(s.Label), i18n.T(s.Description))
+		if s.Danger {
+			row.AddCSSClass("danger")
+		}
 		p.rows[s.ID] = row
 		p.list.Append(row)
 	}
-	// The row's widget name is its screen ID (signal wrappers are new Go
-	// values, so rows cannot be looked up by pointer).
-	p.list.ConnectRowActivated(func(row *gtk.ListBoxRow) { p.Select(row.Name()) })
+	// The row's widget name is its key in p.rows (signal wrappers are new
+	// Go values, so rows cannot be looked up by pointer).
+	p.list.ConnectRowActivated(func(row *gtk.ListBoxRow) { p.open(row.Name()) })
 	scroll := gtk.NewScrolledWindow()
 	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	scroll.SetVExpand(true)
@@ -270,21 +285,24 @@ func (p *settingsPage) buildColumn() gtk.Widgetter {
 	return col
 }
 
-// buildItem is one list entry (React SettingsMenuItem).
-func (p *settingsPage) buildItem(s settingsScreenSpec) *gtk.ListBoxRow {
+// newSettingsItem is one list entry (React SettingsMenuItem), named key
+// (texts translated; desc "" = none).
+func newSettingsItem(key string, ic iconDef, label, desc string) *gtk.ListBoxRow {
 	box := gtk.NewBox(gtk.OrientationHorizontal, 16)
 	box.AddCSSClass("settings-item")
-	icon := newIcon(s.Icon, 24, "settings-item-icon")
-	box.Append(icon)
+	box.Append(newIcon(ic, 24, "settings-item-icon"))
 	text := gtk.NewBox(gtk.OrientationVertical, 2)
 	text.SetHExpand(true)
 	text.SetVAlign(gtk.AlignCenter)
-	l := gtk.NewLabel(i18n.T(s.Label))
+	l := gtk.NewLabel(label)
 	l.AddCSSClass("settings-item-label")
 	l.SetXAlign(0)
+	l.SetWrap(true)
 	text.Append(l)
-	if s.Description != "" {
-		d := gtk.NewLabel(i18n.T(s.Description))
+	name := label
+	if desc != "" {
+		name += ", " + desc
+		d := gtk.NewLabel(desc)
 		d.AddCSSClass("settings-item-desc")
 		d.SetXAlign(0)
 		d.SetWrap(true)
@@ -292,11 +310,9 @@ func (p *settingsPage) buildItem(s settingsScreenSpec) *gtk.ListBoxRow {
 	}
 	box.Append(text)
 	row := gtk.NewListBoxRow()
-	row.SetName(s.ID)
+	row.SetName(key)
 	row.AddCSSClass("settings-item-row")
-	if s.Danger {
-		row.AddCSSClass("danger")
-	}
+	settingsA11yLabel(row, name)
 	row.SetChild(box)
 	return row
 }
@@ -374,6 +390,10 @@ func (p *settingsPage) whenProfile(f func()) {
 // buildContent is the right pane.
 func (p *settingsPage) buildContent() gtk.Widgetter {
 	p.content = gtk.NewStack()
+	// Sibling categories switch almost at once (WhatsApp Web): a quick
+	// crossfade, no sideways slide.
+	p.content.SetTransitionType(gtk.StackTransitionTypeCrossfade)
+	p.content.SetTransitionDuration(motionFast)
 	p.content.AddCSSClass("settings-content")
 	p.content.SetHExpand(true)
 	p.content.SetVExpand(true)
@@ -416,29 +436,6 @@ func (p *settingsPage) buildContent() gtk.Widgetter {
 	return p.content
 }
 
-// filter shows the items matching query (React: label includes term).
-func (p *settingsPage) filter(query string) {
-	keep := map[string]bool{}
-	for _, it := range view.FilterSettingsItems(p.items, query) {
-		keep[it.ID] = true
-	}
-	for id, row := range p.rows {
-		row.SetVisible(keep[id])
-	}
-	p.noResults.SetVisible(len(keep) == 0)
-}
-
-// focusFirstItem moves the keyboard focus from the search box to the
-// first shown item (Down arrow); it reports whether there was one.
-func (p *settingsPage) focusFirstItem() bool {
-	for _, s := range p.specs {
-		if row := p.rows[s.ID]; row.Visible() {
-			return row.GrabFocus()
-		}
-	}
-	return false
-}
-
 // visibleItems lists the IDs of the shown items, in order (tests).
 func (p *settingsPage) visibleItems() []string {
 	var out []string
@@ -459,6 +456,7 @@ func (p *settingsPage) Select(id string) bool {
 	p.runLeave()
 	p.nested = nil
 	p.selected = id
+	p.shown = map[string]gtk.Widgetter{}
 	if row := p.rows[id]; row != nil {
 		p.list.SelectRow(row)
 	}
@@ -476,6 +474,7 @@ func (p *settingsPage) ctx() *settingsCtx {
 		Prefs:   p.prefs,
 		Push:    p.push,
 		OnLeave: func(f func()) { p.leave = append(p.leave, f) },
+		shown:   p.shown,
 	}
 }
 
@@ -507,6 +506,7 @@ func (p *settingsPage) Pop() bool {
 
 // setBody replaces the shown screen.
 func (p *settingsPage) setBody(title string, w gtk.Widgetter, nested bool) {
+	p.endReveal()
 	for c := p.body.FirstChild(); c != nil; c = p.body.FirstChild() {
 		p.body.Remove(c)
 	}
@@ -525,15 +525,6 @@ func (p *settingsPage) Nested() bool { return len(p.nested) > 0 }
 // Selected is the selected screen ("" = none).
 func (p *settingsPage) Selected() string { return p.selected }
 
-// escape pops a nested screen, else closes the page.
-func (p *settingsPage) escape() bool {
-	if p.Pop() {
-		return true
-	}
-	p.close()
-	return true
-}
-
 // close closes the page.
 func (p *settingsPage) close() { p.h.ClosePage(settingsPageID) }
 
@@ -544,6 +535,8 @@ func (p *settingsPage) closedByHost() {
 		return
 	}
 	p.closed = true
+	p.endReveal()
+	p.shown = nil
 	p.runLeave()
 	if p.h.ext[settingsPageKey] == p {
 		delete(p.h.ext, settingsPageKey)

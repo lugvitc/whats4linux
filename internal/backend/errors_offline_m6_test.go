@@ -78,7 +78,7 @@ func TestM6OfflinePollVote(t *testing.T) {
 	m6fixSendFails(fk, whatsmeow.ErrNotConnected)
 	err := b.SendPollVote(ctx, group, "P1", []string{"a"})
 	m6fixOffline(t, "SendPollVote", err)
-	if !errors.Is(err, whatsmeow.ErrNotConnected) || err.Error() != "backend: send poll vote: "+whatsmeow.ErrNotConnected.Error() {
+	if !errors.Is(err, whatsmeow.ErrNotConnected) || !errors.Is(err, model.ErrUnconfirmed) {
 		t.Fatalf("vote error %q", err)
 	}
 	m6fixSendFails(fk, errors.New("nope"))

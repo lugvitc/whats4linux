@@ -52,6 +52,7 @@ type composer struct {
 	send        *gtk.Button
 	batchSend   func() // attachment editor temporarily owns the send button
 	popup       *mentionPopup
+	emojiPop    *emojiPopup
 	preedit     bool
 	quiet       int // > 0 while the composer itself rewrites the buffer
 
@@ -60,7 +61,10 @@ type composer struct {
 	mentions        []draftMention
 	mentionTag      *gtk.TextTag
 	restoreMentions bool
-	dismissed       int // "@" offset whose suggestions Escape closed; -1 = none
+	dismissed       int    // "@" offset whose suggestions Escape closed; -1 = none
+	emojiClosed     int    // ":" offset whose suggestions stay closed; -1 = none
+	emojiQuery      string // the token the emoji suggestions are for
+	emojiStart      int
 	typing          *typingNotifier
 	hasAt           bool // skip mention lookups on ordinary cursor movement
 	hasText         bool // non-whitespace text at the last control update
@@ -73,9 +77,13 @@ type composer struct {
 	locked bool     // the open chat cannot take messages (setLocked)
 	row    *gtk.Box // the input row (accessories, text, Send)
 
-	controls   *gtk.Box
-	mic, clock *gtk.Button
-	recorder   *voiceRecording
+	controls       *gtk.Box
+	mic, clock     *gtk.Button
+	micDevice      string
+	micPicker      *gtk.MenuButton
+	micPickerLabel *gtk.Label
+	micReveal      *gtk.Revealer // the recording-source menu's slide
+	recorder       *voiceRecording
 
 	acc         composerAccessories // registered accessories (composerslots.go)
 	attach      *gtk.MenuButton     // attach menu (registered attach items)
@@ -83,7 +91,7 @@ type composer struct {
 }
 
 func newComposer(c *Context) *composer {
-	k := &composer{c: c, dismissed: -1}
+	k := &composer{c: c, dismissed: -1, emojiClosed: -1}
 
 	k.view = gtk.NewTextView()
 	k.view.AddCSSClass("composer-input")
@@ -178,6 +186,7 @@ func newComposer(c *Context) *composer {
 		}
 	})
 	row.Append(k.mic)
+	k.micPicker = k.newMicDeviceButton()
 	k.clock.AddCSSClass("timer-action")
 	row.Append(k.clock)
 	row.ConnectUnmap(k.cancelRecording)
@@ -207,11 +216,16 @@ func newComposer(c *Context) *composer {
 
 	k.popup = newMentionPopup(c, k.view)
 	k.popup.onPick = k.insertMention
+	k.popup.dismiss = k.dismissMentions
+	k.emojiPop = newEmojiPopup(k.view)
+	k.emojiPop.onPick = k.insertEmoji
+	k.emojiPop.dismiss = k.dismissEmoji
 	k.typing = newTypingNotifier(k.presenceFunc(), afterMain)
 
 	k.trackMentions()
 	k.buf.ConnectChanged(k.edited)
 	k.buf.NotifyProperty("cursor-position", k.updateMentions)
+	k.trackEmoji()
 	k.view.ConnectPreeditChanged(func(s string) { k.preedit = s != "" })
 
 	keys := gtk.NewEventControllerKey()
@@ -223,7 +237,7 @@ func newComposer(c *Context) *composer {
 	// Clicking elsewhere closes the suggestions (the popover does not
 	// autohide so that typing continues in the text view).
 	focus := gtk.NewEventControllerFocus()
-	focus.ConnectLeave(k.popup.hide)
+	focus.ConnectLeave(k.hideSuggestions)
 	k.view.AddController(focus)
 
 	k.updateAttach()
@@ -233,26 +247,23 @@ func newComposer(c *Context) *composer {
 
 // key handles a key press in the text view; true consumes it.
 func (k *composer) key(keyval uint, state gdk.ModifierType) bool {
-	if k.popup.visible() {
-		switch mentionKeyAction(keyval, state) {
-		case mentionUp:
-			k.popup.move(-1)
-			return true
-		case mentionDown:
-			k.popup.move(1)
-			return true
-		case mentionPick:
-			return k.popup.pickSelected()
-		case mentionDismiss:
-			k.dismissMentions()
-			return true
-		}
+	// An input method composing text needs the keys itself.
+	if !k.preedit && (k.popup.key(keyval, state) || k.emojiPop.key(keyval, state)) {
+		return true
 	}
 	if !isEnterKey(keyval) || !enterSends(state, k.preedit, k.enterIsSend()) {
 		return false
 	}
 	k.submit()
 	return true
+}
+
+// suggesting reports whether a suggestion list is shown (it takes Enter).
+func (k *composer) suggesting() bool { return k.popup.visible() || k.emojiPop.visible() }
+
+func (k *composer) hideSuggestions() {
+	k.popup.hide()
+	k.emojiPop.hide()
 }
 
 type mentionKey int
@@ -331,6 +342,7 @@ const (
 // were. The chat view owns the per-chat holds (sendflow.go).
 func (k *composer) setHeld(on bool) {
 	k.held = on
+	k.hideSuggestions()
 	k.view.SetEditable(!on)
 	if k.attach != nil {
 		k.attach.SetSensitive(!on)
@@ -353,7 +365,8 @@ func (k *composer) setText(text string) {
 	k.restoreMentions = k.chat.Kind == model.ChatGroup && strings.Contains(text, "@")
 	k.showDraftMentions()
 	k.quiet--
-	k.popup.hide()
+	k.hideSuggestions()
+	k.dismissed, k.emojiClosed = -1, -1
 }
 
 // sync updates the placeholder and send button after an edit.
@@ -379,7 +392,7 @@ func (k *composer) syncControls(t string) {
 	k.mic.SetVisible(!ready && !recording)
 	k.mic.SetSensitive(!k.held)
 	_, timer := k.c.host().Backend().(model.DisappearingSetter)
-	k.clock.SetVisible(timer && k.hasText && !recording && hasChatInfo(k.chat))
+	k.clock.SetVisible(timer && k.hasText && !recording && hasDisappearingTimer(k.chat))
 }
 
 // borrowSend moves the existing chat send control into the attachment
@@ -420,6 +433,7 @@ func (k *composer) edited() {
 		k.typing.keystroke(k.presenceChat())
 	}
 	k.refreshMentions(t)
+	k.refreshEmoji()
 }
 
 func (k *composer) submit() {
@@ -446,7 +460,7 @@ func (k *composer) setLocked(on bool) {
 	}
 	k.row.SetSensitive(!on)
 	if on {
-		k.popup.hide()
+		k.hideSuggestions()
 		k.typing.stop()
 	}
 }
@@ -471,14 +485,14 @@ func (k *composer) setChat(chat model.Chat) {
 		return
 	}
 	k.typing.stop()
-	k.popup.hide()
+	k.hideSuggestions()
 	k.cancelRecording()
 	k.chat = chat
 	k.members.reset(chat.ID)
 	if chat.Kind == model.ChatGroup && chat.ID != "" && !chat.IsParent {
 		k.members.get(k)
 	}
-	k.dismissed = -1
+	k.dismissed, k.emojiClosed = -1, -1
 	k.acc.setChat(chat)
 	k.updateAttach()
 	k.sync()

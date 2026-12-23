@@ -1,8 +1,8 @@
 package gtkui
 
 // Chat back (C3 addendum, M5 integration). Opening a chat from a tab other
-// than Chats (a group from a community home, a channel from the Channels
-// tab) switches the sidebar to the Chats tab, which shows the opened chat.
+// than Chats (a group from a community home) can switch the sidebar to the
+// Chats tab, which shows the opened chat.
 // The opener records where the chat came from with Host.RegisterChatBack;
 // Escape, when nothing else takes it (a full page, the side panel, then
 // the registered Escape shortcuts such as cancelling a reply), goes back

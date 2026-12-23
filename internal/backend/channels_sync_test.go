@@ -3,8 +3,11 @@ package backend
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -313,6 +316,7 @@ func TestOpenChannelFetchesRecentPosts(t *testing.T) {
 	if msgs, err := b.FetchMessages(ctx, chanA, 50, nil); err != nil || len(msgs) != 50 {
 		t.Fatalf("after failed fetch %d %v", len(msgs), err)
 	}
+	waitTasks(b) // with posts stored the fetch runs in the background
 	// Not a channel, or offline: no fetch.
 	cf.setConnected(false)
 	if _, err := b.FetchMessages(ctx, chanB, 50, nil); err != nil {
@@ -452,5 +456,442 @@ func TestChannelNotifications(t *testing.T) {
 	b.handleEvent(&events.NewsletterMuteChange{ID: jid(chanB), Mute: types.NewsletterMuteOff})
 	if c, err := b.st().Chat(chanB); err != nil || c.Muted {
 		t.Fatalf("unmute %+v %v", c, err)
+	}
+}
+
+// pictureServer serves images by request path (an unknown path: 404) and
+// counts the requests.
+type pictureServer struct {
+	*httptest.Server
+	hits atomic.Int32
+}
+
+func newPictureServer(t *testing.T, images map[string][]byte) *pictureServer {
+	t.Helper()
+	ps := &pictureServer{}
+	ps.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ps.hits.Add(1)
+		img, ok := images[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(img)
+	}))
+	t.Cleanup(ps.Close)
+	return ps
+}
+
+// pictureMeta is channel id's metadata with picture pic.
+func pictureMeta(id string, pic types.ProfilePictureInfo) *types.NewsletterMetadata {
+	meta := channelMeta(id, "A", false)
+	meta.ThreadMeta.Picture = &pic
+	return meta
+}
+
+// pictureEvents drains the events and returns the picture updates' JIDs.
+func pictureEvents(b *Backend) []string {
+	var out []string
+	for _, ev := range ofType(drain(b), model.EventPictureUpdate) {
+		out = append(out, ev.JID)
+	}
+	return out
+}
+
+// A channel's metadata picture is cached and announced; the same picture
+// is not downloaded again by later syncs, a new one replaces it. Name and
+// mute are unchanged.
+func TestStoreChannelMetaPicture(t *testing.T) {
+	b, _ := newChannelFake(t, nil, nil)
+	png, other := testPNG(t, 4, 4), testPNG(t, 5, 5)
+	srv := newPictureServer(t, map[string][]byte{"/one": png, "/two": other, "/copy": other})
+	sync := func(pic types.ProfilePictureInfo) (hits int32) {
+		t.Helper()
+		before := srv.hits.Load()
+		if id := b.storeChannelMeta(pictureMeta(chanA, pic)); id != chanA {
+			t.Fatalf("id %q", id)
+		}
+		waitTasks(b)
+		return srv.hits.Load() - before
+	}
+	if n := sync(types.ProfilePictureInfo{URL: srv.URL + "/one?oh=token1"}); n != 1 {
+		t.Fatalf("%d downloads of a new picture", n)
+	}
+	p, _, err := b.st().Avatar(chanA)
+	if err != nil || p == "" {
+		t.Fatalf("picture %q %v", p, err)
+	}
+	if evs := pictureEvents(b); !slices.Equal(evs, []string{chanA}) {
+		t.Fatalf("picture events %v", evs)
+	}
+	// The same picture again (every list sync names it; its access token
+	// changes): not downloaded, not rewritten, not announced.
+	for _, q := range []string{"?oh=token1", "?oh=token2&oe=1", ""} {
+		if n := sync(types.ProfilePictureInfo{URL: srv.URL + "/one" + q}); n != 0 {
+			t.Fatalf("unchanged picture downloaded again (%q)", q)
+		}
+	}
+	if p2, _, _ := b.st().Avatar(chanA); p2 != p {
+		t.Fatalf("same picture rewritten %q -> %q", p, p2)
+	}
+	if evs := pictureEvents(b); len(evs) != 0 {
+		t.Fatalf("unchanged picture announced %v", evs)
+	}
+	// A new picture replaces it and is announced.
+	if n := sync(types.ProfilePictureInfo{URL: srv.URL + "/two"}); n != 1 {
+		t.Fatalf("%d downloads of a changed picture", n)
+	}
+	p3, _, _ := b.st().Avatar(chanA)
+	if p3 == p {
+		t.Fatalf("picture not replaced: %q", p3)
+	}
+	if evs := pictureEvents(b); !slices.Equal(evs, []string{chanA}) {
+		t.Fatalf("changed picture events %v", evs)
+	}
+	// The same image under another name: fetched, but neither rewritten
+	// nor announced.
+	if n := sync(types.ProfilePictureInfo{URL: srv.URL + "/copy"}); n != 1 {
+		t.Fatalf("%d downloads of a renamed picture", n)
+	}
+	if p4, _, _ := b.st().Avatar(chanA); p4 != p3 {
+		t.Fatalf("identical image rewritten %q -> %q", p3, p4)
+	}
+	if evs := pictureEvents(b); len(evs) != 0 {
+		t.Fatalf("identical image announced %v", evs)
+	}
+	// The picture ID, when the metadata has one, decides alone.
+	if n := sync(types.ProfilePictureInfo{ID: "7", URL: srv.URL + "/one"}); n != 1 {
+		t.Fatalf("%d downloads of picture 7", n)
+	}
+	if n := sync(types.ProfilePictureInfo{ID: "7", URL: srv.URL + "/two"}); n != 0 {
+		t.Fatal("picture 7 downloaded again from another URL")
+	}
+	if n := sync(types.ProfilePictureInfo{ID: "8", URL: srv.URL + "/two"}); n != 1 {
+		t.Fatalf("%d downloads of picture 8", n)
+	}
+	drain(b)
+	// Metadata without a usable picture changes nothing.
+	for _, pic := range []types.ProfilePictureInfo{{}, {ID: "9"}, {DirectPath: "relative"}} {
+		if n := sync(pic); n != 0 {
+			t.Fatalf("%+v downloaded", pic)
+		}
+	}
+	meta := channelMeta(chanA, "A", false) // no picture entry at all
+	b.storeChannelMeta(meta)
+	waitTasks(b)
+	if p5, _, err := b.st().Avatar(chanA); err != nil || p5 == "" {
+		t.Fatalf("picture dropped by metadata without one: %q %v", p5, err)
+	}
+	if evs := pictureEvents(b); len(evs) != 0 {
+		t.Fatalf("events %v", evs)
+	}
+	if c := mustChat(t, b, chanA); c.Name != "A" || c.Muted {
+		t.Fatalf("chat %+v", c)
+	}
+}
+
+// A channel picture named by direct path (what newsletter metadata carries)
+// is downloaded through the client; a failed download is tried again by
+// the next sync that names the picture.
+func TestStoreChannelMetaPictureDirectPath(t *testing.T) {
+	b, cf := newChannelFake(t, nil, nil)
+	const path = "/v/t61/pic.jpg?oh=token"
+	var calls atomic.Int32
+	fail := atomic.Bool{}
+	fail.Store(true)
+	png := testPNG(t, 4, 4)
+	cf.downloadPath = func(_ context.Context, p string) ([]byte, error) {
+		calls.Add(1)
+		if p != path {
+			t.Errorf("downloaded %q", p)
+		}
+		if fail.Load() {
+			return nil, errors.New("status 503")
+		}
+		return png, nil
+	}
+	meta := pictureMeta(chanA, types.ProfilePictureInfo{ID: "1", Type: "IMAGE", DirectPath: path})
+	b.storeChannelMeta(meta)
+	waitTasks(b)
+	if _, _, err := b.st().Avatar(chanA); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("avatar after a failed download: %v", err)
+	}
+	if evs := pictureEvents(b); calls.Load() != 1 || len(evs) != 0 {
+		t.Fatalf("failed download: %d calls, events %v", calls.Load(), evs)
+	}
+	fail.Store(false)
+	b.storeChannelMeta(meta)
+	waitTasks(b)
+	if p, _, err := b.st().Avatar(chanA); err != nil || p == "" || calls.Load() != 2 {
+		t.Fatalf("retry: %q %v after %d calls", p, err, calls.Load())
+	}
+	if evs := pictureEvents(b); !slices.Equal(evs, []string{chanA}) {
+		t.Fatalf("picture events %v", evs)
+	}
+	b.storeChannelMeta(meta)
+	waitTasks(b)
+	if calls.Load() != 2 {
+		t.Fatalf("cached picture downloaded again: %d calls", calls.Load())
+	}
+	st := channelsOf(b.cur())
+	st.mu.Lock()
+	workers, queued := st.picWorkers, len(st.picQueue)
+	st.mu.Unlock()
+	if workers != 0 || queued != 0 {
+		t.Fatalf("%d workers, %d queued after the sync", workers, queued)
+	}
+}
+
+// A list sync that names many channels downloads their pictures a few at a
+// time (channelPictureWorkers), each once, and later syncs download none.
+func TestChannelPictureSyncBounded(t *testing.T) {
+	const channels = 40
+	var metas []*types.NewsletterMetadata
+	ids := make([]string, channels)
+	for i := range channels {
+		ids[i] = "1203630000000001" + string(rune('0'+i/10)) + string(rune('0'+i%10)) + "@newsletter"
+	}
+	png := testPNG(t, 4, 4)
+	var inFlight, peak, total atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := inFlight.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		total.Add(1)
+		time.Sleep(5 * time.Millisecond) // long enough for the others to pile up
+		inFlight.Add(-1)
+		_, _ = w.Write(png)
+	}))
+	defer srv.Close()
+	for i, id := range ids {
+		metas = append(metas, pictureMeta(id, types.ProfilePictureInfo{URL: srv.URL + "/" + string(rune('a'+i%26)) + id}))
+	}
+	b, _ := newChannelFake(t, metas, nil)
+	var now atomic.Int64 // read by background tasks too
+	now.Store(t0.Add(time.Hour).UnixNano())
+	b.now = func() time.Time { return time.Unix(0, now.Load()) }
+	ctx := context.Background()
+	cs, err := b.ListChannels(ctx)
+	if err != nil || len(cs) != channels {
+		t.Fatalf("%d channels %v", len(cs), err)
+	}
+	waitTasks(b)
+	if got := total.Load(); got != channels {
+		t.Fatalf("%d downloads for %d channels", got, channels)
+	}
+	if p := peak.Load(); p > channelPictureWorkers {
+		t.Fatalf("%d downloads at once, want at most %d", p, channelPictureWorkers)
+	}
+	for _, id := range ids {
+		if p, _, err := b.st().Avatar(id); err != nil || p == "" {
+			t.Fatalf("%s: picture %q %v", id, p, err)
+		}
+	}
+	if evs := pictureEvents(b); len(evs) != channels {
+		t.Fatalf("%d picture events", len(evs))
+	}
+	// The next list syncs name the same pictures: nothing is downloaded.
+	for range 3 {
+		now.Add(int64(channelListTTL + time.Second))
+		if _, err := b.ListChannels(ctx); err != nil {
+			t.Fatal(err)
+		}
+		waitTasks(b)
+	}
+	if got := total.Load(); got != channels {
+		t.Fatalf("%d downloads after three more syncs, want %d", got, channels)
+	}
+	if evs := pictureEvents(b); len(evs) != 0 {
+		t.Fatalf("picture events without a change: %v", evs)
+	}
+}
+
+// A newer picture of a channel whose download is still queued replaces the
+// queued one: the channel is downloaded once, with the newest picture.
+func TestChannelPictureQueueKeepsNewest(t *testing.T) {
+	b, cf := newChannelFake(t, nil, nil)
+	release := make(chan struct{})
+	started := make(chan string, 16)
+	var mu sync.Mutex
+	var got []string
+	cf.downloadPath = func(ctx context.Context, p string) ([]byte, error) {
+		started <- p
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		mu.Lock()
+		got = append(got, p)
+		mu.Unlock()
+		return testPNG(t, 2, len(p)), nil
+	}
+	// Fill every worker, then queue two pictures for one more channel.
+	busy := []string{"120363000000000011@newsletter", "120363000000000012@newsletter", "120363000000000013@newsletter"}
+	if len(busy) != channelPictureWorkers {
+		t.Fatalf("test needs %d busy channels", channelPictureWorkers)
+	}
+	for i, id := range busy {
+		b.storeChannelMeta(pictureMeta(id, types.ProfilePictureInfo{DirectPath: "/busy" + string(rune('0'+i))}))
+	}
+	for range busy {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("workers never started")
+		}
+	}
+	b.storeChannelMeta(pictureMeta(chanA, types.ProfilePictureInfo{ID: "old", DirectPath: "/old"}))
+	b.storeChannelMeta(pictureMeta(chanA, types.ProfilePictureInfo{ID: "new", DirectPath: "/new"}))
+	st := channelsOf(b.cur())
+	st.mu.Lock()
+	workers, queued := st.picWorkers, len(st.picQueue)
+	st.mu.Unlock()
+	if workers != channelPictureWorkers || queued != 1 {
+		t.Fatalf("%d workers, %d queued; want %d and 1", workers, queued, channelPictureWorkers)
+	}
+	close(release)
+	waitTasks(b)
+	mu.Lock()
+	defer mu.Unlock()
+	if slices.Contains(got, "/old") || !slices.Contains(got, "/new") || len(got) != channelPictureWorkers+1 {
+		t.Fatalf("downloaded %q", got)
+	}
+}
+
+// Logout ends the picture downloads of the old account: they are
+// cancelled, nothing of theirs reaches the next session, and no worker is
+// left behind.
+func TestChannelPictureSyncEndsWithSession(t *testing.T) {
+	b, cf := newChannelFake(t, nil, nil)
+	ctx := context.Background()
+	blocked := make(chan struct{}, 16)
+	png := testPNG(t, 3, 3)
+	cf.downloadPath = func(ctx context.Context, _ string) ([]byte, error) {
+		blocked <- struct{}{}
+		<-ctx.Done()
+		time.Sleep(10 * time.Millisecond)
+		return png, nil // a late success: it must not reach the next session
+	}
+	const channels = 8
+	ids := make([]string, channels)
+	for i := range channels {
+		ids[i] = "12036300000000002" + string(rune('0'+i)) + "@newsletter"
+		b.storeChannelMeta(pictureMeta(ids[i], types.ProfilePictureInfo{DirectPath: "/p" + string(rune('0'+i))}))
+	}
+	for range channelPictureWorkers {
+		select {
+		case <-blocked:
+		case <-time.After(5 * time.Second):
+			t.Fatal("downloads never started")
+		}
+	}
+	old := channelsOf(b.cur())
+	b.newSession = func() (*session, error) { return b.openTestSession(newFakeWA()) }
+	done := make(chan error, 1)
+	go func() { done <- b.Logout(ctx) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Logout waited for the picture downloads")
+	}
+	waitTasks(b)
+	old.mu.Lock()
+	workers := old.picWorkers
+	old.mu.Unlock()
+	if workers != 0 {
+		t.Fatalf("%d picture workers of the old session still running", workers)
+	}
+	if n := len(blocked); n != 0 {
+		t.Fatalf("%d more downloads started after the session ended", n)
+	}
+	for _, id := range ids {
+		if _, _, err := b.st().Avatar(id); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("%s: the old account's picture is in the new session (%v)", id, err)
+		}
+	}
+	for _, ev := range eventsAfterLogout(t, drain(b)) {
+		if ev.Type == model.EventPictureUpdate {
+			t.Fatalf("old account's picture announced after logout: %+v", ev)
+		}
+	}
+}
+
+// Close does not wait for queued picture downloads: the running ones are
+// cancelled and the rest never start.
+func TestChannelPictureSyncEndsWithClose(t *testing.T) {
+	b, cf := newChannelFake(t, nil, nil)
+	var calls atomic.Int32
+	blocked := make(chan struct{}, 16)
+	cf.downloadPath = func(ctx context.Context, _ string) ([]byte, error) {
+		calls.Add(1)
+		blocked <- struct{}{}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	for i := range 10 {
+		b.storeChannelMeta(pictureMeta("12036300000000003"+string(rune('0'+i))+"@newsletter",
+			types.ProfilePictureInfo{DirectPath: "/p" + string(rune('0'+i))}))
+	}
+	for range channelPictureWorkers {
+		select {
+		case <-blocked:
+		case <-time.After(5 * time.Second):
+			t.Fatal("downloads never started")
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- b.Close() }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close waited for the picture downloads")
+	}
+	if n := calls.Load(); n != channelPictureWorkers {
+		t.Fatalf("%d downloads started, want only the %d running at Close", n, channelPictureWorkers)
+	}
+	// After Close nothing is queued or started.
+	b.queueChannelPicture(chanA, &types.ProfilePictureInfo{DirectPath: "/late"})
+	if n := calls.Load(); n != channelPictureWorkers {
+		t.Fatalf("a download started after Close (%d)", n)
+	}
+}
+
+// A picture that cannot be stored is neither announced nor reported as
+// cached (so the next sync naming it tries again).
+func TestChannelPictureStoreFailure(t *testing.T) {
+	b, cf := newChannelFake(t, nil, nil)
+	png := testPNG(t, 3, 3)
+	cf.downloadPath = func(context.Context, string) ([]byte, error) { return png, nil }
+	breakStore(t, b)
+	if b.syncChannelPicture(b.cur(), chanA, &types.ProfilePictureInfo{ID: "1", DirectPath: "/p"}) {
+		t.Fatal("picture reported cached on a broken store")
+	}
+	if evs := pictureEvents(b); len(evs) != 0 {
+		t.Fatalf("unsaved picture announced %v", evs)
+	}
+}
+
+func TestChannelPictureKey(t *testing.T) {
+	for _, c := range []struct {
+		pic  types.ProfilePictureInfo
+		want string
+	}{
+		{types.ProfilePictureInfo{ID: "5", URL: "https://h/a?x=1", DirectPath: "/a?x=1"}, "id:5"},
+		{types.ProfilePictureInfo{URL: "https://h/a.jpg?oh=1&oe=2"}, "ref:https://h/a.jpg"},
+		{types.ProfilePictureInfo{URL: "https://h/a.jpg"}, "ref:https://h/a.jpg"},
+		{types.ProfilePictureInfo{DirectPath: "/v/a.jpg?oh=1"}, "ref:/v/a.jpg"},
+		{types.ProfilePictureInfo{}, "ref:"},
+	} {
+		if got := channelPictureKey(&c.pic); got != c.want {
+			t.Errorf("%+v: key %q, want %q", c.pic, got, c.want)
+		}
 	}
 }

@@ -20,27 +20,31 @@ func (s *Store) RestoreText(chatJID, id, expect, text string, ents []model.Entit
 		return false, err
 	}
 	err = s.write(func(tx *sql.Tx) error {
-		restored = false
-		res, err := tx.Exec(`UPDATE messages SET text = ?, edited = ?
-			WHERE chat_jid = ? AND id = ? AND deleted = 0 AND text = ?`, text, boolInt(edited), chatJID, id, expect)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			ok, err := exists(tx, chatJID, id)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return ErrNotFound
-			}
-			return nil
-		}
-		restored = true
-		return replaceEntities(tx, chatJID, id, text, ents)
+		var err error
+		restored, err = restoreTextTx(tx, chatJID, id, expect, text, ents, edited)
+		return err
 	})
 	if err != nil {
 		return false, err
 	}
 	return restored, nil
+}
+
+func restoreTextTx(tx *sql.Tx, chatJID, id, expect, text string, ents []model.Entity, edited bool) (bool, error) {
+	res, err := tx.Exec(`UPDATE messages SET text = ?, edited = ?
+			WHERE chat_jid = ? AND id = ? AND deleted = 0 AND text = ?`, text, boolInt(edited), chatJID, id, expect)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		ok, err := exists(tx, chatJID, id)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			return false, ErrNotFound
+		}
+		return false, nil
+	}
+	return true, replaceEntities(tx, chatJID, id, text, ents)
 }

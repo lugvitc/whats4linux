@@ -25,7 +25,7 @@ var _ model.PollService = (*Backend)(nil)
 // (options, SelectableCount, no votes yet).
 //
 // Errors: model.ErrInvalid, ErrNotReady (not logged in), ErrClosed, the
-// context's error, or the send error (the message is then StatusFailed).
+// context's error, or the send error (the message is then StatusFailed or StatusUnconfirmed).
 // ErrNotReady and a send error caused by a lost connection or a timeout
 // match errors.Is(err, model.ErrOffline).
 // Performs network and disk I/O; never call it on the GTK main thread.
