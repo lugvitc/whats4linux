@@ -214,58 +214,98 @@ func TestInfoPanelRowsAlign(t *testing.T) {
 }
 
 // TestInfoPanelEndsWithoutDivider: the blocks of an info page are divided
-// by a line under each but the last: nothing follows it.
+// by a line under each but the last one shown, in both themes: nothing
+// follows it. A hidden block at the end does not count as the last.
 func TestInfoPanelEndsWithoutDivider(t *testing.T) {
-	dir := t.TempDir()
-	var problems []string
-	// lined reports whether the block paints a line at its lower edge.
-	lined := func(block gtk.Widgetter) (bool, error) {
-		img, err := paintedImage(block, filepath.Join(dir, "block.png"))
-		if err != nil {
-			return false, err
-		}
-		b := img.Bounds()
-		for y := b.Dy() - 2; y < b.Dy(); y++ {
-			if rgbaAt(img, b.Dx()/2, y).A > 0x40 {
-				return true, nil
-			}
-		}
-		return false, nil
-	}
-	all := steps(patient(stepLoaded, 3))
-	for _, c := range infoPanelChats {
-		all = append(all, stepInfoShown(c.id)...)
-		all = append(all, uiStep{"dividers of " + c.name, func(u *ui) bool {
-			p := panelOf(u)
-			var blocks []*gtk.Widget
-			for w := p.page.FirstChild(); w != nil; w = gtk.BaseWidget(w).NextSibling() {
-				if bw := gtk.BaseWidget(w); bw.Mapped() && bw.HasCSSClass("info-block") {
-					blocks = append(blocks, bw)
-				}
-			}
-			if len(blocks) < 2 {
-				failf("%s: %d blocks", c.name, len(blocks))
-				return true
-			}
-			if last := gtk.BaseWidget(p.page.LastChild()); !sameObject(last, blocks[len(blocks)-1]) {
-				failf("%s: the page ends with %s, not with a block", c.name, widgetName(last))
-				return true
-			}
-			for i, b := range blocks {
-				got, err := lined(b)
+	for _, theme := range []string{"dark", "light"} {
+		t.Run(theme, func(t *testing.T) {
+			dir := t.TempDir()
+			var problems []string
+			// lined reports whether the block paints a line at its lower edge.
+			lined := func(block gtk.Widgetter) (bool, error) {
+				img, err := paintedImage(block, filepath.Join(dir, "block.png"))
 				if err != nil {
-					failf("%s: block %d: %v", c.name, i, err)
-					return true
+					return false, err
 				}
-				if want := i < len(blocks)-1; got != want {
-					problems = append(problems, fmt.Sprintf("%s: block %d of %d (%s): divider %v, want %v", c.name, i+1, len(blocks), widgetName(b), got, want))
+				b := img.Bounds()
+				for y := b.Dy() - 2; y < b.Dy(); y++ {
+					if rgbaAt(img, b.Dx()/2, y).A > 0x40 {
+						return true, nil
+					}
+				}
+				return false, nil
+			}
+			// shown lists the page's blocks on screen, in order.
+			shown := func(u *ui) []*gtk.Widget {
+				var blocks []*gtk.Widget
+				p := panelOf(u)
+				for w := p.page.FirstChild(); w != nil; w = gtk.BaseWidget(w).NextSibling() {
+					if bw := gtk.BaseWidget(w); bw.Mapped() && bw.HasCSSClass("info-block") {
+						blocks = append(blocks, bw)
+					}
+				}
+				return blocks
+			}
+			// check notes every shown block whose divider is not as wanted:
+			// one under each but the last.
+			check := func(u *ui, name string) {
+				blocks := shown(u)
+				if len(blocks) < 2 {
+					failf("%s: %d blocks", name, len(blocks))
+					return
+				}
+				for i, b := range blocks {
+					got, err := lined(b)
+					if err != nil {
+						failf("%s: block %d: %v", name, i, err)
+						return
+					}
+					if want := i < len(blocks)-1; got != want {
+						problems = append(problems, fmt.Sprintf("%s: block %d of %d (%s): divider %v, want %v", name, i+1, len(blocks), widgetName(b), got, want))
+					}
 				}
 			}
-			return true
-		}})
-	}
-	runUISteps(t, newM5(t), Options{Theme: "dark"}, all...)
-	for _, p := range problems {
-		t.Error(p)
+			all := steps(patient(stepLoaded, 3))
+			for _, c := range infoPanelChats {
+				var last *gtk.Widget
+				all = append(all, stepInfoShown(c.id)...)
+				all = append(all,
+					uiStep{"dividers of " + c.name, func(u *ui) bool {
+						blocks := shown(u)
+						if len(blocks) < 3 {
+							failf("%s: %d blocks", c.name, len(blocks))
+							return true
+						}
+						last = blocks[len(blocks)-1]
+						if end := gtk.BaseWidget(panelOf(u).page.LastChild()); !sameObject(end, last) {
+							failf("%s: the page ends with %s, not with a block", c.name, widgetName(end))
+							return true
+						}
+						check(u, c.name)
+						last.SetVisible(false)
+						return true
+					}},
+					stepFrames(3),
+					uiStep{"last block hidden in " + c.name, func(u *ui) bool {
+						if last.Mapped() {
+							failf("%s: the last block still shows", c.name)
+							return true
+						}
+						check(u, c.name+", last block hidden")
+						last.SetVisible(true)
+						return true
+					}},
+					stepFrames(3),
+					uiStep{"last block back in " + c.name, func(u *ui) bool {
+						check(u, c.name+", last block shown again")
+						return true
+					}},
+				)
+			}
+			runUISteps(t, newM5(t), Options{Theme: theme}, all...)
+			for _, p := range problems {
+				t.Error(p)
+			}
+		})
 	}
 }
