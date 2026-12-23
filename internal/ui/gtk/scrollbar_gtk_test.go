@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/graphene"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
@@ -348,4 +349,132 @@ func TestScrollbarAlwaysShown(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The contact list of the New chat popover has the scroll bar of every
+// other list (its thumb was 0 px wide: invisible), while a popover that is
+// only as tall as its content (a one-item menu, a short list) is still not
+// held open at the scroll bar's least length.
+func TestPopoverListScrollbar(t *testing.T) {
+	t.Setenv("W4L_TEST_WINDOW", "1000x640")
+	testUI(t)
+	useScrollProbe(t)
+	tmp := t.TempDir()
+	var (
+		list           *gtk.ScrolledWindow
+		drive          *swDrive
+		f1, f2, f3     frameWait
+		menu           *gtk.PopoverMenu
+		short          *gtk.Popover
+		shortLabel     *gtk.Label
+		_, rest, _, _  = thumbColors(true)
+		thumb, _, _, _ = thumbColors(true)
+	)
+	chatList := func(u *ui) *gtk.ScrolledWindow {
+		return findScrolled(u.sidebar.Root, func(sw *gtk.ScrolledWindow) bool { return sw.HasCSSClass("chat-list-scroll") })
+	}
+	runUISteps(t, newM5(t), Options{Theme: "dark"}, steps(
+		stepLoaded,
+		uiStep{"open new chat", func(u *ui) bool {
+			u.sidebar.newChat.Popover().SetAutohide(false) // no input serial for a grab
+			u.sidebar.newChat.Popup()
+			return true
+		}},
+		uiStep{"contacts listed", func(u *ui) bool {
+			list = findScrolled(u.sidebar.newChat.Popover(), func(sw *gtk.ScrolledWindow) bool {
+				return sw.VAdjustment().Upper() > sw.VAdjustment().PageSize()
+			})
+			if list == nil {
+				return false
+			}
+			var err error
+			if drive, err = driveScrolled(list); err != nil {
+				failf("%v", err)
+			}
+			return true
+		}},
+		uiStep{"frames", f1.done},
+		uiStep{"scroll", func(u *ui) bool { drive.scroll(0, 1); return true }},
+		uiStep{"scroll bar shown", func(u *ui) bool {
+			u.window.QueueDraw()
+			return list.VScrollbar().(*gtk.Scrollbar).Opacity() > 0.999
+		}},
+		uiStep{"frames", f2.done},
+		uiStep{"the thumb is there", func(u *ui) bool {
+			bar := list.VScrollbar().(*gtk.Scrollbar)
+			slider := sliderOf(bar)
+			if slider == nil {
+				failf("the popover list's scroll bar has no slider")
+				return true
+			}
+			if bar.HasCSSClass("hovering") {
+				return true // the pointer rests on it: wider, checked in TestScrollbarLook
+			}
+			if w := slider.Width(); w != thumbThin {
+				failf("the popover list's thumb is %d px wide, want %d", w, thumbThin)
+			}
+			// The same bar as the chat list's.
+			other := chatList(u).VScrollbar()
+			for _, o := range []gtk.Orientation{gtk.OrientationHorizontal, gtk.OrientationVertical} {
+				if a, b := minOf(bar, o, -1), minOf(other, o, -1); a != b {
+					failf("the popover list's scroll bar is at least %d px (orientation %v), the chat list's %d", a, o, b)
+				}
+			}
+			img, err := paintedImage(bar, filepath.Join(tmp, "bar.png"))
+			if err != nil {
+				failf("%v", err)
+				return true
+			}
+			b, _ := slider.ComputeBounds(bar)
+			mid := img.NRGBAAt(int(b.X()+b.Width()/2), int(b.Y()+b.Height()/2))
+			want := color.NRGBA{thumb.R, thumb.G, thumb.B, uint8(math.Round(rest * 255))}
+			if !near8(mid.R, want.R, 3) || !near8(mid.G, want.G, 3) || !near8(mid.B, want.B, 3) || !near8(mid.A, want.A, 4) {
+				failf("the popover list's thumb is %v, want %v", mid, want)
+			}
+			return true
+		}},
+		uiStep{"a one-item menu and a short list", func(u *ui) bool {
+			u.sidebar.newChat.Popdown()
+			m := gio.NewMenu()
+			m.Append("One item", "app.none")
+			menu = gtk.NewPopoverMenuFromModel(m)
+			menu.AddCSSClass("chat-menu")
+			menu.SetAutohide(false)
+			menu.SetParent(u.sidebar.headerMenu)
+			menu.Popup()
+			// As the list of a status's viewers (status_owner.go).
+			short = gtk.NewPopover()
+			short.AddCSSClass("chat-menu")
+			short.SetAutohide(false)
+			sw := gtk.NewScrolledWindow()
+			sw.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
+			sw.SetPropagateNaturalHeight(true)
+			sw.SetMaxContentHeight(320)
+			shortLabel = gtk.NewLabel("No views yet")
+			sw.SetChild(shortLabel)
+			short.SetChild(sw)
+			short.SetParent(u.sidebar.newChat)
+			short.Popup()
+			return true
+		}},
+		uiStep{"popovers shown", func(u *ui) bool { return menu.Mapped() && short.Mapped() }},
+		uiStep{"frames", f3.done},
+		uiStep{"as tall as their content", func(u *ui) bool {
+			msw := findScrolled(menu, func(*gtk.ScrolledWindow) bool { return true })
+			if msw == nil {
+				failf("the menu has no scrolled window")
+			} else if _, nat, _, _ := gtk.BaseWidget(msw.Child()).Measure(gtk.OrientationVertical, -1); msw.Height() != nat || nat >= barMinimum {
+				failf("the one-item menu is %d px tall for an item of %d px (under %d: the scroll bar's minimum would show)", msw.Height(), nat, barMinimum)
+			}
+			ssw := gtk.BaseWidget(short.Child())
+			if _, nat, _, _ := shortLabel.Measure(gtk.OrientationVertical, -1); ssw.Height() != nat || nat >= barMinimum {
+				failf("the short list is %d px tall for a line of %d px", ssw.Height(), nat)
+			}
+			menu.Popdown()
+			short.Popdown()
+			menu.Unparent()
+			short.Unparent()
+			return true
+		}},
+	)...)
 }

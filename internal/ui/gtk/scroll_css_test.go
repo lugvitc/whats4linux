@@ -15,8 +15,9 @@ func scrollCSS(t *testing.T) string {
 }
 
 // The scroll rules are built before the feature files that override them
-// with rules of the same weight: the message list's glow (chat.css).
-// buildCSS concatenates in name order.
+// with rules of the same weight: the message list's glow (chat.css) and a
+// popover as tall as its content (sidebar.css). buildCSS concatenates in
+// name order.
 func TestScrollCSSBeforeFeatureFiles(t *testing.T) {
 	css, err := embeddedCSS("")
 	if err != nil {
@@ -24,6 +25,7 @@ func TestScrollCSSBeforeFeatureFiles(t *testing.T) {
 	}
 	for base, override := range map[string]string{
 		"scrolledwindow > overshoot.top": "scrolledwindow.chat-scroll > overshoot.top",
+		"scrollbar.vertical slider {":    "popover.chat-menu > contents > scrolledwindow > scrollbar slider {",
 	} {
 		b, o := strings.Index(css, base), strings.Index(css, override)
 		if b < 0 || o < 0 || o < b {
@@ -112,5 +114,31 @@ func TestScrollbarCSSDoesNotAnimate(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// No rule takes a scroll bar's thumb down to no thickness: the rule that
+// keeps a menu as short as its one item cleared both of the thumb's
+// minimums, and the thumb of the New chat list was 0 px wide.
+func TestNoRuleHidesTheScrollbarThumb(t *testing.T) {
+	app, err := embeddedCSS("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range cssRules(stripCSSComments(app)) {
+		if !strings.Contains(r.selector, "scrollbar") {
+			continue
+		}
+		body := " " + strings.Join(strings.Fields(r.body), " ")
+		if strings.Contains(body, " min-width: 0;") {
+			t.Errorf("%s { %s }: a thumb of no width", strings.Join(strings.Fields(r.selector), " "), strings.TrimSpace(body))
+		}
+		if strings.Join(strings.Fields(r.selector), " ") == "popover.chat-menu > contents > scrolledwindow > scrollbar slider" {
+			found = strings.TrimSpace(body) == "min-height: 0;"
+		}
+	}
+	if !found {
+		t.Error("no rule keeps a popover that is only a scrolled window (a menu) as short as its content")
 	}
 }

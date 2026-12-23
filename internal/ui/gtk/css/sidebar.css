@@ -395,10 +395,12 @@ button.archived-header:hover {
 }
 
 /* The menu's overlay scrollbar would otherwise give a one-item menu (the
- * header menu) the scrollbar's minimum length as its height. */
-popover.chat-menu scrollbar slider {
+ * header menu) the scrollbar's minimum length as its height. Only for a
+ * popover that is nothing but a scrolled window as tall as its content (a
+ * menu, the chat lists, a status's viewers): a list inside a larger popover
+ * (New chat) keeps the full scroll bar, and the thumb keeps its width. */
+popover.chat-menu > contents > scrolledwindow > scrollbar slider {
   min-height: 0;
-  min-width: 0;
 }
 
 .sidebar-rail {
