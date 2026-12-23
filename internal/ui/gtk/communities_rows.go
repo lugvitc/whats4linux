@@ -52,7 +52,13 @@ func (p *communityPair) reload(jid string) {
 func (r *chatRow) bindCommunity(c model.Chat) {
 	if r.pair == nil {
 		p := &communityPair{root: gtk.NewOverlay(), parent: newSquareAvatar(r.host, "", "", 30), group: newRoundGroupAvatar(r.host, "", "", 30)}
-		p.root.SetSizeRequest(48, 48)
+		// As large as a chat row's avatar at every UI scale: the names of
+		// community rows line up with the other chats'.
+		root := p.root
+		followUIScale(root, func(percent int) {
+			side := scaleSize(rowAvatarSize, percent)
+			root.SetSizeRequest(side, side)
+		})
 		p.root.SetVAlign(gtk.AlignCenter)
 		p.parent.root.SetHAlign(gtk.AlignStart)
 		p.parent.root.SetVAlign(gtk.AlignStart)

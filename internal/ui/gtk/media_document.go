@@ -82,11 +82,19 @@ type documentPart struct {
 	msg   model.Message
 }
 
+// docCardMinH is the document card's minimum height at 100% UI scale.
+const docCardMinH = 66
+
 func newDocumentPart(h *Host) BubblePart {
 	p := &documentPart{h: h}
 	p.root = newDocCardBox(10)
 	p.root.AddCSSClass("doc-card")
-	p.root.SetSizeRequest(view.DocumentMinW, 66)
+	// The card follows the UI scale: at a fixed 330 px the larger text of
+	// 150% left the file name 160 px ("Quarte…026.pdf").
+	root := p.root
+	followUIScale(root, func(percent int) {
+		root.SetSizeRequest(scaleSize(view.DocumentMinW, percent), scaleSize(docCardMinH, percent))
+	})
 	p.root.SetFocusable(true)
 
 	badge := gtk.NewOverlay()

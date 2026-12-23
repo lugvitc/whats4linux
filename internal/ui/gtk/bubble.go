@@ -83,11 +83,17 @@ type timelineRow struct {
 	annDark   bool
 }
 
+// statusTicksW × statusTicksH is the delivery indicator at 100% UI scale.
+const statusTicksW, statusTicksH = 16, 15
+
 func newStatusTicks(status *model.MessageStatus) *gtk.DrawingArea {
 	ticks := gtk.NewDrawingArea()
 	ticks.AddCSSClass("msg-ticks")
-	ticks.SetContentWidth(16)
-	ticks.SetContentHeight(15)
+	// The ticks follow the UI scale like the time beside them.
+	followUIScale(ticks, func(percent int) {
+		ticks.SetContentWidth(scaleSize(statusTicksW, percent))
+		ticks.SetContentHeight(scaleSize(statusTicksH, percent))
+	})
 	ticks.SetVAlign(gtk.AlignCenter)
 	ticks.SetDrawFunc(func(da *gtk.DrawingArea, cr *cairo.Context, width, height int) {
 		fg := da.Color()

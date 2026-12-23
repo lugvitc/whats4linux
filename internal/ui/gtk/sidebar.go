@@ -256,7 +256,9 @@ func newShortcuts(trigger string, f func() bool) *gtk.ShortcutController {
 // the main list while archived chats exist.
 func (s *Sidebar) newArchivedEntry() gtk.Widgetter {
 	icon := newIcon(iconArchive, archiveIconSize, "archived-icon")
-	icon.SetSizeRequest(rowAvatarSize, -1)
+	// As wide as a chat row's avatar at every UI scale: the title lines up
+	// with the chat names below.
+	followUIScale(icon, func(percent int) { icon.SetSizeRequest(scaleSize(rowAvatarSize, percent), -1) })
 
 	title := gtk.NewLabel(i18n.T(archivedTitle))
 	title.AddCSSClass("archived-title")
