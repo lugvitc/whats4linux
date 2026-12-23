@@ -88,6 +88,8 @@ type focusWalk struct {
 
 	pending bool
 	from    uintptr
+	seen    uintptr // the focus at the last poll
+	settled bool    // it was the same at two polls
 	sentAt  time.Time
 }
 
@@ -107,6 +109,13 @@ func (w *focusWalk) advance(t *testing.T, u *ui) bool {
 		cur := nativeOf(win.Focus())
 		if realTabKeys() && cur == w.from && time.Since(w.sentAt) < 1500*time.Millisecond {
 			return false // the key has not arrived yet
+		}
+		// The app may move the focus on once the key is handled (a tab
+		// stop returns to its row, a heading passes the focus on): read
+		// it when it has stayed put from one poll to the next.
+		if !w.settled || cur != w.seen {
+			w.seen, w.settled = cur, true
+			return false
 		}
 		w.pending = false
 		var stop *gtk.Widget
@@ -128,7 +137,7 @@ func (w *focusWalk) advance(t *testing.T, u *ui) bool {
 			return true
 		}
 	}
-	w.from = nativeOf(win.Focus())
+	w.from, w.settled = nativeOf(win.Focus()), false
 	tabKey(t, u, w.back)
 	win.SetFocusVisible(true) // as a key press does
 	w.pending, w.sentAt = true, time.Now()
@@ -217,4 +226,17 @@ func stepShow(name string) []uiStep {
 			return done
 		}},
 	}
+}
+
+// findClass is the first descendant of w with CSS class class.
+func findClass(w gtk.Widgetter, class string) gtk.Widgetter {
+	for c := gtk.BaseWidget(w).FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+		if gtk.BaseWidget(c).HasCSSClass(class) {
+			return c
+		}
+		if f := findClass(c, class); f != nil {
+			return f
+		}
+	}
+	return nil
 }

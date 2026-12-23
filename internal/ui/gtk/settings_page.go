@@ -286,6 +286,7 @@ func (p *settingsPage) buildColumn() gtk.Widgetter {
 	// The row's widget name is its key in p.rows (signal wrappers are new
 	// Go values, so rows cannot be looked up by pointer).
 	p.list.ConnectRowActivated(func(row *gtk.ListBoxRow) { p.open(row.Name()) })
+	singleTabStop(p.list) // Tab leaves the list, arrows move between rows (a11y_tabstop.go)
 	scroll := gtk.NewScrolledWindow()
 	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	scroll.SetVExpand(true)

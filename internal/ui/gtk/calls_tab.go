@@ -93,6 +93,13 @@ func newCallsTab(h *Host) SidebarTab {
 	list.AddCSSClass("chat-list")
 	list.AddCSSClass("calls-list")
 	list.SetSingleClickActivate(true)
+	// One Tab stop, the arrows move between the rows (like the chat list);
+	// the headings never keep the focus (list_headings.go).
+	list.SetTabBehavior(gtk.ListTabItem)
+	skipHeadings(list, func(row *gtk.Widget) bool {
+		c := row.FirstChild()
+		return c != nil && gtk.BaseWidget(c).HasCSSClass("calls-heading")
+	})
 	list.ConnectActivate(t.activate)
 	scroll := gtk.NewScrolledWindow()
 	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
