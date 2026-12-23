@@ -35,6 +35,8 @@ type scrollEdge struct {
 	dx, dy float64 // the pull past the end, px per move
 	glow   bool    // the message list: its own soft glow shows
 	wheel  bool    // one wheel tick at the end instead of a two-finger pull
+	// ready (optional) is polled before the end is pulled.
+	ready func(u *ui) bool
 }
 
 // ends are the adjustment of e's axis, e's end of it and the other end.
@@ -134,7 +136,7 @@ func overshootSteps(e scrollEdge, theme, tmp, shots string) []uiStep {
 	)
 	settle := 5 // polls of 20 ms at the end before the pull
 	if e.glow {
-		settle = 15 // the chat's older page has come in
+		settle = 15 // the chat's rows are laid out
 	}
 	shot := func() *image.NRGBA {
 		img, err := paintedImage(sw, filepath.Join(tmp, "edge.png"))
@@ -147,6 +149,10 @@ func overshootSteps(e scrollEdge, theme, tmp, shots string) []uiStep {
 	return []uiStep{
 		{e.name + ": at the end", func(u *ui) bool {
 			if sw = e.find(u); sw == nil || !sw.Mapped() || sw.Width() == 0 {
+				return false
+			}
+			if e.ready != nil && !e.ready(u) {
+				still = 0
 				return false
 			}
 			if !primed {
@@ -241,6 +247,16 @@ func TestOvershootPaintsNoThemeGlow(t *testing.T) {
 		return findScrolled(u.sidebar.Root, func(sw *gtk.ScrolledWindow) bool { return sw.HasCSSClass("chat-list-scroll") })
 	}
 	messages := func(u *ui) *gtk.ScrolledWindow { return u.chatView.scroll }
+	// The start of the chat: with older messages still to load, a page
+	// coming in while the top is held would end the pull.
+	wholeChat := func(u *ui) bool {
+		k := u.chatView.ctl
+		if k.hasMore {
+			k.loadOlder()
+			return false
+		}
+		return !k.loadingOlder
+	}
 	chips := func(u *ui) *gtk.ScrolledWindow { return u.sidebar.filters.viewport }
 	composer := func(u *ui) *gtk.ScrolledWindow { return u.chatView.input.scroll }
 	shareList := func(u *ui) *gtk.ScrolledWindow {
@@ -267,7 +283,7 @@ func TestOvershootPaintsNoThemeGlow(t *testing.T) {
 				{name: "chat-list-bottom", dy: 40, find: chatList},
 				{name: "chat-list-top-wheel", dy: -1, wheel: true, find: chatList},
 				{name: "messages-bottom", dy: 40, glow: true, find: messages},
-				{name: "messages-top", dy: -40, glow: true, find: messages},
+				{name: "messages-top", dy: -40, glow: true, find: messages, ready: wholeChat},
 				{name: "folder-chips-left", dx: -40, find: chips},
 				{name: "folder-chips-right", dx: 40, find: chips},
 				{name: "composer-bottom", dy: 40, find: composer},
@@ -282,7 +298,7 @@ func TestOvershootPaintsNoThemeGlow(t *testing.T) {
 			main: []scrollEdge{
 				{name: "chat-list-top", dy: -40, find: chatList},
 				{name: "messages-bottom", dy: 40, glow: true, find: messages},
-				{name: "messages-top", dy: -40, glow: true, find: messages},
+				{name: "messages-top", dy: -40, glow: true, find: messages, ready: wholeChat},
 				{name: "folder-chips-right", dx: 40, find: chips},
 			},
 			dialog: []scrollEdge{{name: "share-contact-bottom", dy: 40, find: shareList}},
