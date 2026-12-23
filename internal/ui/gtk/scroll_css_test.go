@@ -17,8 +17,7 @@ func scrollCSS(t *testing.T) string {
 // Every end of every scrolled window is cleared, and the message list
 // has the same glow at its top as at its bottom.
 func TestOvershootCSS(t *testing.T) {
-	body := strings.Join(strings.Fields(cssRuleBody(t, scrollCSS(t),
-		"scrolledwindow > overshoot.top,\nscrolledwindow > overshoot.bottom,\nscrolledwindow > overshoot.left,\nscrolledwindow > overshoot.right")), " ")
+	body := strings.Join(strings.Fields(cssRuleBody(t, scrollCSS(t), ".main-window scrolledwindow > overshoot")), " ")
 	for _, d := range []string{"background: none;", "border: none;", "box-shadow: none;"} {
 		if !strings.Contains(body, d) {
 			t.Errorf("the overshoot rule lacks %q: %s", d, body)
@@ -47,10 +46,10 @@ func TestScrollbarLengthNotScaled(t *testing.T) {
 	}
 	css := scrollCSS(t)
 	for sel, want := range map[string][]string{
-		"scrollbar slider":            {"border: 3px solid transparent;"},
-		"scrollbar.vertical slider":   {"min-width: 6px;", "min-height: calc(40 * 1px);", "margin: 0 calc(-3 * 1px);"},
-		"scrollbar.horizontal slider": {"min-width: calc(40 * 1px);", "min-height: 6px;", "margin: calc(-3 * 1px) 0;"},
-		"scrollbar.vertical":          {"margin: 0 calc(3 * 1px);"},
+		".main-window scrollbar slider":            {"border: 3px solid transparent;"},
+		".main-window scrollbar.vertical slider":   {"min-width: 6px;", "min-height: calc(40 * 1px);", "margin: 0 calc(-3 * 1px);"},
+		".main-window scrollbar.horizontal slider": {"min-width: calc(40 * 1px);", "min-height: 6px;", "margin: calc(-3 * 1px) 0;"},
+		".main-window scrollbar.vertical":          {"margin: 0 calc(3 * 1px);"},
 	} {
 		body := cssRuleBody(t, css, sel)
 		for _, d := range want {
@@ -66,9 +65,9 @@ func TestScrollbarLengthNotScaled(t *testing.T) {
 		layer := fontScaleCSS(app, percent)
 		thick, _ := scalePx("6px", percent)
 		for _, rule := range []string{
-			"scrollbar.vertical { margin: 0 calc(3 * 1px); }",
-			"scrollbar.vertical slider { min-width: " + thick + "; min-height: calc(40 * 1px); margin: 0 calc(-3 * 1px); }",
-			"scrollbar.horizontal slider { min-width: calc(40 * 1px); min-height: " + thick + "; margin: calc(-3 * 1px) 0; }",
+			".main-window scrollbar.vertical { margin: 0 calc(3 * 1px); }",
+			".main-window scrollbar.vertical slider { min-width: " + thick + "; min-height: calc(40 * 1px); margin: 0 calc(-3 * 1px); }",
+			".main-window scrollbar.horizontal slider { min-width: calc(40 * 1px); min-height: " + thick + "; margin: calc(-3 * 1px) 0; }",
 		} {
 			if !strings.Contains(layer, rule+"\n") {
 				t.Errorf("%d%%: the layer lacks %q", percent, rule)
@@ -118,7 +117,7 @@ func TestNoRuleHidesTheScrollbarThumb(t *testing.T) {
 		if strings.Contains(body, " min-width: 0;") {
 			t.Errorf("%s { %s }: a thumb of no width", strings.Join(strings.Fields(r.selector), " "), strings.TrimSpace(body))
 		}
-		if strings.Join(strings.Fields(r.selector), " ") == "popover.chat-menu > contents > scrolledwindow > scrollbar slider" {
+		if strings.Join(strings.Fields(r.selector), " ") == ".main-window popover.chat-menu > contents > scrolledwindow > scrollbar slider" {
 			found = strings.TrimSpace(body) == "min-height: 0;"
 		}
 	}
