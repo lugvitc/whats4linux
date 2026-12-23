@@ -112,3 +112,24 @@ selection {
   background-color: alpha(@accent, 0.3);
   color: inherit;
 }
+
+/* ---------- disabled: one dimmed look ---------- */
+
+/* The app's buttons set their own colours, which the theme's disabled
+ * look does not get past: a disabled icon, header or text button looked
+ * enabled. Every disabled button is dimmed the same way. */
+button:disabled {
+  opacity: 0.45;
+}
+
+/* Buttons with a disabled look of their own, or none on purpose. */
+button.send-button:disabled,
+button.business-card-action:disabled,
+button.media-activator:disabled {
+  opacity: 1;
+}
+
+/* A disabled Calls action dims its caption too. */
+button.calls-action-button:disabled ~ label {
+  opacity: 0.45;
+}

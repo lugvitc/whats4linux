@@ -626,34 +626,34 @@ func TestInteractiveStates(t *testing.T) {
 		}, targets: []stateTarget{
 			{name: "rail tab", find: nthMapped("sidebar-tab", 1), ring: ringInside, round: true},
 			{name: "rail tab (open, badge)", find: nthMapped("sidebar-tab", 0), ring: ringInside, round: true},
-			{name: "sidebar menu button", find: buttonIn(nthMapped("header-button", 0)), ring: ringInside, round: true},
-			{name: "new chat button", find: buttonIn(nthMapped("new-chat", 0)), ring: ringAround, round: true},
+			{name: "sidebar menu button", find: buttonIn(nthMapped("header-button", 0)), ring: ringInside, round: true, dim: true},
+			{name: "new chat button", find: buttonIn(nthMapped("new-chat", 0)), ring: ringAround, round: true, dim: true},
 			{name: "filter chip", find: nthMapped("folder-chip", 1), ring: ringInside},
 			{name: "filter chip (active)", find: nthMapped("folder-chip", 0), ring: ringInside},
 			{name: "more filters button", find: buttonIn(nthMapped("folder-more", 0)), ring: ringInside},
 			{name: "Archived row", find: nthMapped("archived-entry", 0), ring: ringInside},
 			{name: "chat row", find: listRow("chat-list", 1), ring: ringInside},
-			{name: "chat header button", find: nthMapped("header-action", 0), ring: ringInside},
-			{name: "attach button", find: buttonIn(nthMapped("composer-attach", 0)), ring: ringInside, round: true},
-			{name: "emoji button", find: nthMapped("composer-emoji", 0), ring: ringInside, round: true},
-			{name: "mic button", find: nthMapped("composer-action", 0), ring: ringInside, round: true},
+			{name: "chat header button", find: nthMapped("header-action", 0), ring: ringInside, dim: true},
+			{name: "attach button", find: buttonIn(nthMapped("composer-attach", 0)), ring: ringInside, round: true, dim: true},
+			{name: "emoji button", find: nthMapped("composer-emoji", 0), ring: ringInside, round: true, dim: true},
+			{name: "mic button", find: nthMapped("composer-action", 0), ring: ringInside, round: true, dim: true},
 			{name: "message list", find: nthMapped("chat-scroll", 0), ring: ringInside},
 		}},
 		{show: "m5-info-contact", targets: []stateTarget{
-			{name: "panel close button", find: nthMapped("button.header-button", 0), ring: ringInside, round: true},
+			{name: "panel close button", find: nthMapped("button.header-button", 0), ring: ringInside, round: true, dim: true},
 			{name: "info row", find: nthMapped("info-row-button", 0), ring: ringInside},
 			{name: "mute switch", find: nthMapped("switch", 0), ring: ringAround},
 			{name: "block row", find: nthMapped("info-block-contact", 0), ring: ringInside},
 		}},
 		{show: "m5-info-exit-dialog", targets: []stateTarget{
-			{name: "dialog Cancel", find: nthMapped("info-dialog-cancel", 0), ring: ringInside},
-			{name: "dialog Exit group", find: nthMapped("info-dialog-confirm", 0), ring: ringAround},
+			{name: "dialog Cancel", find: nthMapped("info-dialog-cancel", 0), ring: ringInside, dim: true},
+			{name: "dialog Exit group", find: nthMapped("info-dialog-confirm", 0), ring: ringAround, dim: true},
 		}},
 		{show: "settings-general", targets: []stateTarget{
 			{name: "Settings back", find: nthMapped("settings-back", 0), ring: ringInside},
 			{name: "Settings row", find: listRow("settings-list", 1), ring: ringInside},
 			{name: "Settings switch", find: nthMapped("switch", 0), ring: ringAround},
-			{name: "Settings drop-down", find: buttonIn(nthMapped("settings-dropdown-button", 0)), ring: ringInside},
+			{name: "Settings drop-down", find: buttonIn(nthMapped("settings-dropdown-button", 0)), ring: ringInside, dim: true},
 		}},
 		{show: "settings-help", targets: []stateTarget{
 			{name: "Settings link", find: nthMapped("button.settings-link", 0), ring: ringInside},
@@ -680,17 +680,17 @@ func TestInteractiveStates(t *testing.T) {
 			u.sidebar.ShowTab(callsTabID)
 			return u.sidebar.CurrentTab() == callsTabID && nthMapped("calls-action-button", 2)(u) != nil
 		}, targets: []stateTarget{
-			{name: "Calls menu button", find: buttonIn(nthMapped("header-button", 0)), ring: ringInside, round: true},
-			{name: "New call button", find: nthMapped("calls-green", 0), ring: ringAround, round: true},
-			{name: "Start call", find: nthMapped("calls-action-button", 0), ring: ringAround},
-			{name: "New call link", find: nthMapped("calls-action-button", 1), ring: ringInside},
-			{name: "Call a number", find: nthMapped("calls-action-button", 2), ring: ringInside},
+			{name: "Calls menu button", find: buttonIn(nthMapped("header-button", 0)), ring: ringInside, round: true, dim: true},
+			{name: "New call button", find: nthMapped("calls-green", 0), ring: ringAround, round: true, dim: true},
+			{name: "Start call", find: nthMapped("calls-action-button", 0), ring: ringAround, dim: true},
+			{name: "New call link", find: nthMapped("calls-action-button", 1), ring: ringInside, dim: true},
+			{name: "Call a number", find: nthMapped("calls-action-button", 2), ring: ringInside, dim: true},
 		}},
 	}
 	m3 := []stateCase{
 		{show: "m3-delete", targets: []stateTarget{
-			{name: "Delete for everyone", find: nthMapped("msg-delete-button", 0), ring: ringInside},
-			{name: "delete Cancel", find: nthMapped("msg-delete-button", 2), ring: ringInside},
+			{name: "Delete for everyone", find: nthMapped("msg-delete-button", 0), ring: ringInside, dim: true},
+			{name: "delete Cancel", find: nthMapped("msg-delete-button", 2), ring: ringInside, dim: true},
 		}},
 		{show: "m3-menu", targets: []stateTarget{
 			{name: "message menu item", find: nthMapped("button.msg-action", 0), ring: ringFill},
@@ -708,8 +708,8 @@ func TestInteractiveStates(t *testing.T) {
 		{show: "poll-dialog", targets: []stateTarget{
 			{name: "poll emoji button", find: nthMapped("poll-dialog-emoji", 0), ring: ringInside, round: true},
 			{name: "poll check box", find: nthMapped("checkbutton", 0), ring: ringInside},
-			{name: "poll Cancel", find: nthMapped("poll-dialog-cancel", 0), ring: ringInside},
-			{name: "poll Send", find: nthMapped("poll-dialog-send", 0), ring: ringAround},
+			{name: "poll Cancel", find: nthMapped("poll-dialog-cancel", 0), ring: ringInside, dim: true},
+			{name: "poll Send", find: nthMapped("poll-dialog-send", 0), ring: ringAround, dim: true},
 		}},
 	}
 	for _, theme := range []string{"dark", "light"} {
