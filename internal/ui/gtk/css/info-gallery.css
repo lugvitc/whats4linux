@@ -104,8 +104,10 @@ flowbox.gallery-grid > flowboxchild {
   font-size: 14px;
 }
 
-.gallery-footer {
-  padding: 8px 0 16px 0;
+/* The footer takes room only while it shows "loading more" or the retry
+   row: empty, it leaves no band under the list. */
+.gallery-footer > * {
+  margin: 8px 0 16px 0;
 }
 
 button.gallery-row {
@@ -201,6 +203,11 @@ button.gallery-row:focus-visible {
    no padding of their own. */
 listview.gallery-list > row {
   padding: 0;
+}
+
+/* The list shows the panel beneath it, not the theme's view colour. */
+listview.gallery-list {
+  background: none;
 }
 
 /* Tiles without a picture: dimmed kind icon while loading, the
