@@ -85,7 +85,7 @@ func newCustomCSSEditor(sc *settingsCtx) *customCSSEditor {
 	e.status.AddCSSClass("customcss-status")
 	e.status.SetXAlign(0)
 	e.status.SetWrap(true)
-	e.status.SetSelectable(true)
+	mouseSelectable(e.status) // copyable, but no Tab stop (label_select.go)
 	e.size = gtk.NewLabel("")
 	e.size.AddCSSClass("customcss-size")
 	e.size.SetVisible(false)

@@ -184,7 +184,7 @@ func (p *msgInfoPanel) buildPreview() gtk.Widgetter {
 	label.SetYAlign(0)
 	label.SetWrap(true)
 	label.SetWrapMode(pango.WrapWordChar)
-	label.SetSelectable(true)
+	mouseSelectable(label) // copyable, but no Tab stop (label_select.go)
 	label.SetHAlign(gtk.AlignFill)
 	setRichText(label, text, spans, textStyle{dark: p.dark(), phLen: phLen, noHyphens: true})
 

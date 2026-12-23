@@ -38,7 +38,7 @@ func newSettingsHelp(sc *settingsCtx) gtk.Widgetter {
 	sc.build(col, settingsHelpRows(sc.Host))
 	v := newSettingsParagraph(i18n.Tf("Whats4Linux %s", settingsVersion()))
 	v.AddCSSClass("settings-version")
-	v.SetSelectable(true)
+	mouseSelectable(v) // copyable, but no Tab stop (label_select.go)
 	col.Append(v)
 	lic := newSettingsParagraph(i18n.T("Licensed under the GNU AGPL v3"))
 	lic.AddCSSClass("settings-row-desc")

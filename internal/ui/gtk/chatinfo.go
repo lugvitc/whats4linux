@@ -571,12 +571,12 @@ func newProfileSection(p *chatInfoPanel) *profileSection {
 	s.name.SetWrap(true)
 	s.name.SetWrapMode(pango.WrapWordChar)
 	s.name.SetJustify(gtk.JustifyCenter)
-	s.name.SetSelectable(true)
+	mouseSelectable(s.name) // copyable, but no Tab stop (label_select.go)
 	s.sub = gtk.NewLabel("")
 	s.sub.AddCSSClass("info-subtitle")
 	s.sub.SetWrap(true)
 	s.sub.SetJustify(gtk.JustifyCenter)
-	s.sub.SetSelectable(true)
+	mouseSelectable(s.sub)
 	s.root = gtk.NewBox(gtk.OrientationVertical, 4)
 	s.root.AddCSSClass("info-profile")
 	if hasCommunitySection(p.chat) {
@@ -662,7 +662,7 @@ func infoLabel(text, class string) *gtk.Label {
 	l.SetXAlign(0)
 	l.SetWrap(true)
 	l.SetWrapMode(pango.WrapWordChar)
-	l.SetSelectable(true)
+	mouseSelectable(l)
 	return l
 }
 
