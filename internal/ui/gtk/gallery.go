@@ -192,12 +192,15 @@ func (s *galleryInfoSection) build() {
 	s.head.SetChild(row)
 	s.head.ConnectClicked(func() { s.openPage(model.GalleryMedia) })
 
-	s.strip = gtk.NewBox(gtk.OrientationHorizontal, 4)
+	s.strip = newGalleryStrip()
 	s.strip.AddCSSClass("gallery-strip")
 	s.strip.SetHAlign(gtk.AlignStart)
 	s.strip.SetVisible(false)
 	for range galleryPreviewCount {
 		t := newGalleryTile(galleryTileSide, func(m model.Message) { openGalleryMedia(s.h, s.chat.ID, m) })
+		// The strip sizes its tiles (the picture is still decoded for the
+		// largest side): a tile's own minimum must not hold the panel wide.
+		t.pic.SetSizeRequest(galleryStripTileMin, galleryStripTileMin)
 		t.root.SetVisible(false)
 		s.tiles = append(s.tiles, t)
 		s.strip.Append(t.root)

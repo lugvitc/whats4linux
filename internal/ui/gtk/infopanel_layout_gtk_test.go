@@ -1,0 +1,148 @@
+// GTK display tests of the chat info panel's layout (see
+// sidebar_gtk_test.go for why they skip -race).
+
+//go:build !race
+
+package gtkui
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/fake"
+)
+
+// infoPanelChats are the m5 chats whose info panels are compared: one of
+// each kind, the group with three media previews.
+var infoPanelChats = []struct{ name, id string }{
+	{"contact", fake.M5ContactID},
+	{"group", fake.M5GroupID},
+	{"channel", shotChannelID},
+	{"blocked contact", fake.M5BlockedID},
+}
+
+// stepInfoShown opens chatID's info panel and waits until it is loaded,
+// slid in and laid out (the group's media previews included).
+func stepInfoShown(chatID string) []uiStep {
+	return steps(
+		// Through the host: a channel is not in the chat list.
+		uiStep{"select " + chatID, func(u *ui) bool { u.c.Host().SelectChat(chatID); return true }},
+		patient(uiStep{"loaded " + chatID, func(u *ui) bool { return u.chatView.ChatID() == chatID && u.chatView.Loaded() }}, 4),
+		uiStep{"open info " + chatID, func(u *ui) bool {
+			chat, ok := u.c.Host().OpenChat()
+			if !ok {
+				return false
+			}
+			openChatInfo(u.c.Host(), chat)
+			return true
+		}},
+		patient(stepInfoLoaded, 3),
+		uiStep{"panel open " + chatID, func(u *ui) bool {
+			p := panelOf(u)
+			if p == nil || p.chat.ID != chatID || !u.panel.revealer.ChildRevealed() {
+				return false
+			}
+			for _, s := range p.sections {
+				if g, ok := s.(*galleryInfoSection); ok && !g.loaded {
+					return false
+				}
+			}
+			return true
+		}},
+		stepFrames(3))
+}
+
+// TestInfoPanelsShareOneWidth: the info panels of a contact, a group, a
+// channel and a blocked contact are all as wide as the default side
+// panel at every UI scale, so the chat beside them keeps its width from
+// chat to chat; the group's media previews fit instead of widening it.
+func TestInfoPanelsShareOneWidth(t *testing.T) {
+	for _, scale := range []int{80, 100, 150} {
+		t.Run(fmt.Sprintf("%d%%", scale), func(t *testing.T) {
+			t.Setenv("W4L_TEST_WINDOW", "1920x1080") // room for the panel beside the chat at 150 %
+			const want = sidePanelWidth
+			var problems []string
+			all := steps(patient(stepLoaded, 3),
+				uiStep{"scale", func(u *ui) bool { applyFontScale(u.c.host(), scale); return true }},
+				stepFrames(3))
+			for _, c := range infoPanelChats {
+				all = append(all, stepInfoShown(c.id)...)
+				all = append(all, uiStep{"measure " + c.name, func(u *ui) bool {
+					if u.panel.overlaid() {
+						failf("%s: the panel covers the chat in a %d px window", c.name, u.window.Width())
+						return true
+					}
+					b, _ := boxIn(u.panel.root, u.window)
+					if int(b.w) != want {
+						problems = append(problems, fmt.Sprintf("%s info is %.0f px wide, want %d; its minimum is forced by:\n    %s",
+							c.name, b.w, want, strings.Join(minChain(u.panel.root, gtk.OrientationHorizontal), "\n    ")))
+					}
+					if got := unreachable(u, u.panel.root); len(got) > 0 {
+						problems = append(problems, c.name+" info: cut off: "+strings.Join(got, "; "))
+					}
+					return true
+				}})
+			}
+			runUISteps(t, newM5(t), Options{}, all...)
+			for _, p := range problems {
+				t.Error(p)
+			}
+		})
+	}
+}
+
+// TestGalleryStripTiles: the strip's tiles are equal squares: the
+// gallery's tile size where the row has room, an equal share of a
+// narrower row; a hidden tile keeps its place, and the strip's minimum
+// stays small.
+func TestGalleryStripTiles(t *testing.T) {
+	testUI(t)
+	strip := newGalleryStrip()
+	var tiles []gtk.Widgetter
+	for range galleryPreviewCount {
+		b := gtk.NewBox(gtk.OrientationVertical, 0)
+		strip.Append(b)
+		tiles = append(tiles, b)
+	}
+	showInWindow(t, strip)
+	if m, n, _, _ := strip.Measure(gtk.OrientationHorizontal, -1); m != 152 || n != 356 {
+		t.Errorf("width: minimum %d natural %d, want 152 and 356", m, n)
+	}
+	for _, c := range []struct {
+		name        string
+		width, side float64
+	}{
+		{"room for full tiles", 400, 116},
+		{"exactly full tiles", 356, 116},
+		{"the default panel", 343, 111},
+		{"the largest UI scale", 307, 99},
+		{"the smallest strip", 152, 48},
+	} {
+		if m, _, _, _ := strip.Measure(gtk.OrientationVertical, int(c.width)); float64(m) != c.side {
+			t.Errorf("%s: %d px high in %.0f px, want %.0f", c.name, m, c.width, c.side)
+		}
+		for i, b := range layoutAt(t, strip, int(c.width), int(c.side), tiles...) {
+			if want := (box{float64(i) * (c.side + galleryTileGap), 0, c.side, c.side}); b != want {
+				t.Errorf("%s: tile %d at %+v, want %+v", c.name, i, b, want)
+			}
+		}
+	}
+	strip.SetDirection(gtk.TextDirRTL)
+	if got := layoutAt(t, strip, 400, 116, tiles...); got[0].x != 284 || got[2].x != 44 {
+		t.Errorf("right to left: tiles at x %.0f and %.0f, want 284 and 44", got[0].x, got[2].x)
+	}
+	strip.SetDirection(gtk.TextDirLTR)
+	// One media only: the tile keeps the usual size and its place.
+	gtk.BaseWidget(tiles[1]).SetVisible(false)
+	gtk.BaseWidget(tiles[2]).SetVisible(false)
+	if got := layoutAt(t, strip, 343, 111, tiles[0])[0]; got != (box{0, 0, 111, 111}) {
+		t.Errorf("a single tile at %+v, want 111 px square", got)
+	}
+	gtk.BaseWidget(tiles[0]).SetVisible(false)
+	if m, n, _, _ := strip.Measure(gtk.OrientationVertical, 343); m != 0 || n != 0 {
+		t.Errorf("no tiles: %d/%d px high, want none", m, n)
+	}
+}
