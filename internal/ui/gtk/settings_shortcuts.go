@@ -22,18 +22,39 @@ type settingsShortcut struct {
 	keys  [][]string
 }
 
-// settingsShortcutLabel names a registered shortcut (HumanizeID for IDs
-// without a label here).
-func settingsShortcutLabel(id string) string {
+// settingsShortcutName is the name of a registered shortcut as the list
+// shows it: what the keys do, in words of the UI. ok is false for an ID
+// without a name here; a test keeps every shortcut the app registers
+// named (an ID read as words gave "Communities escape", "Edit cancel").
+func settingsShortcutName(id string) (name string, ok bool) {
 	switch id {
 	case "open-settings":
-		return i18n.T("Settings")
+		return i18n.T("Settings"), true
 	case "zoom-in":
-		return i18n.T("Zoom in")
+		return i18n.T("Zoom in"), true
 	case "zoom-out":
-		return i18n.T("Zoom out")
+		return i18n.T("Zoom out"), true
 	case "zoom-reset":
-		return i18n.T("Zoom reset")
+		return i18n.T("Zoom reset"), true
+	case "message-search":
+		return i18n.T("Search messages"), true
+	case "reply-cancel":
+		return i18n.T("Cancel reply"), true
+	case "edit-cancel":
+		return i18n.T("Cancel editing"), true
+	case "starred-escape":
+		return i18n.T("Close starred messages"), true
+	case "communities-escape":
+		return i18n.T("Go back in communities"), true
+	}
+	return "", false
+}
+
+// settingsShortcutLabel names a registered shortcut (HumanizeID for an
+// ID without a name).
+func settingsShortcutLabel(id string) string {
+	if name, ok := settingsShortcutName(id); ok {
+		return name
 	}
 	return view.HumanizeID(id)
 }
