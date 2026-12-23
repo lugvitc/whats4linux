@@ -92,9 +92,10 @@ func focusMovedIntoPopover(w gtk.Widgetter) {
 	}
 	inPopover := false
 	for a := gtk.Widgetter(focus); a != nil; a = gtk.BaseWidget(a).Parent() {
-		if popoverOf(a) != nil {
+		if p := popoverOf(a); p != nil {
 			inPopover = true
 			watchPresses(a)
+			holdPointerUntilLaidOut(p)
 		}
 	}
 	if !inPopover || !pointerInput {
@@ -113,4 +114,46 @@ func focusMovedIntoPopover(w gtk.Widgetter) {
 	for a := gtk.Widgetter(focus); a != nil; a = gtk.BaseWidget(a).Parent() {
 		gtk.BaseWidget(a).UnsetStateFlags(gtk.StateFlagFocusVisible)
 	}
+}
+
+// holdPointerUntilLaidOut keeps the pointer from targeting anything in p
+// until p has had its first layout.
+//
+// When a popover takes the grab, GDK tells the popover's surface that
+// the pointer entered it, and GTK looks for the widget under the pointer
+// at once: before the popover's first layout, with every row of a menu
+// still on one spot at the origin, no bigger than its padding. The
+// search goes through the children last to first, so the last row of a
+// menu opened with a click on a button was found and stayed hovered
+// until the pointer moved: "Delete" looked armed with the pointer still
+// on the chevron. (A menu opened by a press, as a context menu is, has
+// the press's own target instead.) While the popover's content cannot be
+// targeted the search finds nothing in it; the first real motion finds
+// the right row.
+//
+// The hold is on the popover's contents node, which only GTK and this
+// function touch: whether the popover itself can be targeted stays with
+// the code that built it.
+func holdPointerUntilLaidOut(p *gtk.Popover) {
+	c := popoverContents(p)
+	if c == nil {
+		return
+	}
+	if popoverLaidOut(p) {
+		c.SetCanTarget(true)
+		return
+	}
+	if !c.CanTarget() {
+		return // held already
+	}
+	c.SetCanTarget(false)
+	// The callback takes the instance: a closure over p would keep it alive.
+	c.AddTickCallback(func(w gtk.Widgetter, _ gdk.FrameClocker) bool {
+		c := gtk.BaseWidget(w)
+		if p := popoverOf(c.Parent()); p != nil && p.Mapped() && !popoverLaidOut(p) {
+			return true
+		}
+		c.SetCanTarget(true)
+		return false
+	})
 }

@@ -92,16 +92,21 @@ func menuByChevron(bubble, chevron image.Rectangle, size image.Point, area image
 	return image.Pt(ends, clampInto(chevron.Max.Y+menuGap, size.Y, area.Min.Y, area.Max.Y))
 }
 
-// popoverSize is the size p's box will have when shown (its contents
-// node: the sheet without the shadow margin around it).
-func popoverSize(p *gtk.Popover) image.Point {
-	var c *gtk.Widget
+// popoverContents is p's contents node: the sheet inside the shadow
+// margin of the popover's surface (nil = none).
+func popoverContents(p *gtk.Popover) *gtk.Widget {
 	for w := gtk.BaseWidget(p).FirstChild(); w != nil; w = gtk.BaseWidget(w).NextSibling() {
 		if gtk.BaseWidget(w).CSSName() == "contents" {
-			c = gtk.BaseWidget(w)
-			break
+			return gtk.BaseWidget(w)
 		}
 	}
+	return nil
+}
+
+// popoverSize is the size p's box will have when shown (its contents
+// node).
+func popoverSize(p *gtk.Popover) image.Point {
+	c := popoverContents(p)
 	if c == nil {
 		return image.Point{}
 	}

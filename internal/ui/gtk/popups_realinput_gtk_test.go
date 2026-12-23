@@ -219,3 +219,95 @@ func TestRealInputMenuHighlight(t *testing.T) {
 		closed("sidebar menu by key"),
 	)...)
 }
+
+// A menu opened with a click on a button (the message chevron, the
+// attach button, the chat header's ⋮) showed its last row hovered until
+// the pointer moved: "Delete" looked armed with the pointer resting on
+// the chevron. When a popover takes the grab GDK tells its surface that
+// the pointer entered it, and GTK looked for the widget under the
+// pointer before the popover had its first layout: all rows still sat on
+// one spot, and the search goes through them last to first.
+func TestRealPointerButtonMenusOpenWithoutHover(t *testing.T) {
+	realInput(t)
+	t.Setenv("W4L_TEST_WINDOW", "1280x800")
+	ctx := t.Context()
+	bad := &popProblems{}
+	defer bad.report(t)
+	var class string
+	var origin image.Point
+	var row *timelineRow
+	var menu *gtk.Popover
+	var since time.Time
+	center := func(u *ui, w gtk.Widgetter) image.Point {
+		r, _ := popBoundsIn(w, u.window)
+		return origin.Add(image.Pt((r.Min.X+r.Max.X)/2, (r.Min.Y+r.Max.Y)/2))
+	}
+	// clicked clicks button with the real pointer and checks the menu
+	// that opens: the pointer rests on the button, so no row is hovered.
+	clicked := func(name string, button func(u *ui) gtk.Widgetter, which func(u *ui) *gtk.Popover) []uiStep {
+		tries := 0
+		return []uiStep{
+			{name + ": click", func(u *ui) bool {
+				menu, tries = nil, 0
+				hyprClick(ctx, class, center(u, button(u)), 272)
+				since = time.Now()
+				return true
+			}},
+			{name + ": menu open", func(u *ui) bool {
+				menu = which(u)
+				if menu == nil || !menu.Mapped() {
+					if time.Since(since) > 1500*time.Millisecond && tries < 3 {
+						tries++
+						hyprClick(ctx, class, center(u, button(u)), 272)
+						since = time.Now()
+					}
+					return false
+				}
+				return time.Since(since) > 600*time.Millisecond
+			}},
+			{name + ": check", func(u *ui) bool {
+				rows := menuRows(menu)
+				if len(rows) < 2 {
+					bad.addf("%s: %d rows", name, len(rows))
+				}
+				for i, r := range rows {
+					if gtk.BaseWidget(r).StateFlags()&gtk.StateFlagPrelight != 0 {
+						bad.addf("%s: row %d of %d is hovered with the pointer on the button", name, i+1, len(rows))
+					}
+				}
+				if !popContents(menu).CanTarget() {
+					bad.addf("%s: the open menu cannot be clicked", name)
+				}
+				return popSave(t, &u.window.Window, menu, "real-"+name)
+			}},
+			{name + ": Escape", func(u *ui) bool { hyprKey(ctx, class, "Escape"); return true }},
+			{name + ": closed", func(u *ui) bool { return !menu.IsVisible() }},
+		}
+	}
+	runUISteps(t, newM5(t), Options{Theme: "dark"}, steps(
+		stepLoaded,
+		stepOpenSlow(fake.GroupChatID),
+		uiStep{"where the window is", func(u *ui) bool {
+			class = u.app.ApplicationID()
+			var ok bool
+			origin, ok = hyprWindowAt(ctx, class)
+			row = onScreenRow(u, false)
+			return ok && row != nil && row.menu.chevron.Width() > 0
+		}},
+		clicked("chevron-menu", func(u *ui) gtk.Widgetter { return row.menu.chevron },
+			func(u *ui) *gtk.Popover { return row.menu.popover }),
+		// The same message again: its menu is built anew each time.
+		clicked("chevron-menu-again", func(u *ui) gtk.Widgetter { return row.menu.chevron },
+			func(u *ui) *gtk.Popover { return row.menu.popover }),
+		clicked("attach-menu", func(u *ui) gtk.Widgetter { return u.chatView.input.attach },
+			func(u *ui) *gtk.Popover { return u.chatView.input.attach.Popover() }),
+		clicked("chat-header-menu", func(u *ui) gtk.Widgetter {
+			for _, e := range u.chatView.header {
+				if e.id == headerInfo {
+					return e.widget
+				}
+			}
+			return nil
+		}, func(u *ui) *gtk.Popover { return u.chatView.headerMenu }),
+	)...)
+}
