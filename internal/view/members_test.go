@@ -210,12 +210,12 @@ func TestGroupLabels(t *testing.T) {
 		at    time.Time
 		want  string
 	}{
-		{"Alice", at, "Group created by Alice, on 2/1/2026 at 10:04 am"},
-		{"  ", at, "Group created on 2/1/2026 at 10:04 am"},
-		{"", at, "Group created on 2/1/2026 at 10:04 am"},
+		{"Alice", at, "Group created by Alice, on 2/1/2026 at " + hm(10, 4)},
+		{"  ", at, "Group created on 2/1/2026 at " + hm(10, 4)},
+		{"", at, "Group created on 2/1/2026 at " + hm(10, 4)},
 		{"Alice", time.Time{}, ""},
 		{"", time.Time{}, ""},
-		{"Ayşe 🌸", time.Date(2025, 12, 31, 23, 59, 0, 0, time.UTC), "Group created by Ayşe 🌸, on 31/12/2025 at 11:59 pm"},
+		{"Ayşe 🌸", time.Date(2025, 12, 31, 23, 59, 0, 0, time.UTC), "Group created by Ayşe 🌸, on 31/12/2025 at " + hm(23, 59)},
 	}
 	for _, c := range cases {
 		if got := GroupCreatedLabel(c.owner, c.at); got != c.want {

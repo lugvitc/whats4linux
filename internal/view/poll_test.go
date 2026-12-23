@@ -204,11 +204,11 @@ func TestVoteTimeLabel(t *testing.T) {
 		want string
 	}{
 		{time.Time{}, ""},
-		{time.Date(2026, 12, 12, 0, 5, 0, 0, time.UTC), "Today at 12:05 am"},
-		{time.Date(2026, 12, 11, 23, 59, 0, 0, time.UTC), "Yesterday at 11:59 pm"},
-		{time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC), "10/12/2026 8:00 am"},
-		{time.Date(2025, 1, 2, 15, 4, 0, 0, time.UTC), "2/1/2025 3:04 pm"},
-		{time.Date(2026, 12, 13, 1, 0, 0, 0, time.UTC), "13/12/2026 1:00 am"}, // future
+		{time.Date(2026, 12, 12, 0, 5, 0, 0, time.UTC), "Today at " + hm(0, 5)},
+		{time.Date(2026, 12, 11, 23, 59, 0, 0, time.UTC), "Yesterday at " + hm(23, 59)},
+		{time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC), "10/12/2026 " + hm(8, 0)},
+		{time.Date(2025, 1, 2, 15, 4, 0, 0, time.UTC), "2/1/2025 " + hm(15, 4)},
+		{time.Date(2026, 12, 13, 1, 0, 0, 0, time.UTC), "13/12/2026 " + hm(1, 0)}, // future
 	}
 	for _, c := range cases {
 		if got := VoteTimeLabel(c.at, now); got != c.want {
@@ -218,14 +218,14 @@ func TestVoteTimeLabel(t *testing.T) {
 	// DST: Berlin 2026-03-29 is 23 h long; yesterday is still yesterday.
 	berlin := mustLoc(t, "Europe/Berlin")
 	n := time.Date(2026, 3, 30, 0, 30, 0, 0, berlin)
-	if got := VoteTimeLabel(time.Date(2026, 3, 29, 0, 10, 0, 0, berlin), n); got != "Yesterday at 12:10 am" {
+	if got := VoteTimeLabel(time.Date(2026, 3, 29, 0, 10, 0, 0, berlin), n); got != "Yesterday at "+hm(0, 10) {
 		t.Errorf("dst: %q", got)
 	}
-	if got := VoteTimeLabel(time.Date(2026, 3, 29, 23, 50, 0, 0, berlin), time.Date(2026, 3, 29, 23, 55, 0, 0, berlin)); got != "Today at 11:50 pm" {
+	if got := VoteTimeLabel(time.Date(2026, 3, 29, 23, 50, 0, 0, berlin), time.Date(2026, 3, 29, 23, 55, 0, 0, berlin)); got != "Today at "+hm(23, 50) {
 		t.Errorf("dst today: %q", got)
 	}
 	// now in another zone is read in at's zone.
-	if got := VoteTimeLabel(time.Date(2026, 3, 29, 23, 50, 0, 0, berlin), time.Date(2026, 3, 29, 21, 0, 0, 0, time.UTC)); got != "Today at 11:50 pm" {
+	if got := VoteTimeLabel(time.Date(2026, 3, 29, 23, 50, 0, 0, berlin), time.Date(2026, 3, 29, 21, 0, 0, 0, time.UTC)); got != "Today at "+hm(23, 50) {
 		t.Errorf("zone: %q", got)
 	}
 }

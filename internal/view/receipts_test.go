@@ -173,13 +173,13 @@ func TestReceiptTime(t *testing.T) {
 		want string
 	}{
 		{time.Time{}, "—"},
-		{rt(10, 2), "Today 10:02 am"},
-		{time.Date(2026, 12, 11, 10, 2, 0, 0, time.UTC), "Yesterday 10:02 am"},
-		{time.Date(2026, 12, 8, 23, 59, 0, 0, time.UTC), "Tuesday 11:59 pm"},
-		{time.Date(2026, 12, 6, 0, 1, 0, 0, time.UTC), "Sunday 12:01 am"},
-		{time.Date(2026, 12, 5, 10, 2, 0, 0, time.UTC), "5/12/2026 10:02 am"},
-		{time.Date(2025, 1, 2, 10, 2, 0, 0, time.UTC), "2/1/2025 10:02 am"},
-		{time.Date(2026, 12, 13, 10, 2, 0, 0, time.UTC), "13/12/2026 10:02 am"}, // future
+		{rt(10, 2), "Today " + hm(10, 2)},
+		{time.Date(2026, 12, 11, 10, 2, 0, 0, time.UTC), "Yesterday " + hm(10, 2)},
+		{time.Date(2026, 12, 8, 23, 59, 0, 0, time.UTC), "Tuesday " + hm(23, 59)},
+		{time.Date(2026, 12, 6, 0, 1, 0, 0, time.UTC), "Sunday " + hm(0, 1)},
+		{time.Date(2026, 12, 5, 10, 2, 0, 0, time.UTC), "5/12/2026 " + hm(10, 2)},
+		{time.Date(2025, 1, 2, 10, 2, 0, 0, time.UTC), "2/1/2025 " + hm(10, 2)},
+		{time.Date(2026, 12, 13, 10, 2, 0, 0, time.UTC), "13/12/2026 " + hm(10, 2)}, // future
 	}
 	for _, c := range cases {
 		if got := ReceiptTime(c.t, now); got != c.want {
@@ -192,10 +192,10 @@ func TestReceiptTime(t *testing.T) {
 		t.Skip("no tzdata")
 	}
 	n := time.Date(2026, 3, 30, 0, 30, 0, 0, loc)
-	if got := ReceiptTime(time.Date(2026, 3, 29, 0, 30, 0, 0, loc), n); got != "Yesterday 12:30 am" {
+	if got := ReceiptTime(time.Date(2026, 3, 29, 0, 30, 0, 0, loc), n); got != "Yesterday "+hm(0, 30) {
 		t.Fatalf("dst: %q", got)
 	}
-	if got := ReceiptTime(time.Date(2026, 3, 28, 23, 59, 0, 0, loc), n); got != "Saturday 11:59 pm" {
+	if got := ReceiptTime(time.Date(2026, 3, 28, 23, 59, 0, 0, loc), n); got != "Saturday "+hm(23, 59) {
 		t.Fatalf("dst2: %q", got)
 	}
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // sidebarBackend is a minimal model.Backend for Sidebar tests.
@@ -268,7 +269,7 @@ func TestChatRowBind(t *testing.T) {
 		Pinned: true, Muted: true,
 	}
 	r.bind(chat, true, false, chatT0)
-	if r.name.Text() != "Dev Team" || r.time.Text() != "11:00 am" {
+	if r.name.Text() != "Dev Team" || r.time.Text() != view.Clock(chat.LastAt) {
 		t.Fatalf("name/time = %q %q", r.name.Text(), r.time.Text())
 	}
 	if r.preview.Text() != "Tomasz: line one line two" {

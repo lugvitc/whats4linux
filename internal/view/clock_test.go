@@ -8,7 +8,14 @@ import (
 )
 
 // The app writes a time of day in one form and a date in one form. These
-// tests pin both forms and both settings of TwentyFourHourClock.
+// tests pin both forms and both settings of TwentyFourHourClock. The tests
+// of the labels built on them (chat list, receipts, votes, calls ...) take
+// the time of day from hm, so switching the setting needs no other change.
+
+// hm is how the time h:m of a day is written with the current setting.
+func hm(h, m int) string {
+	return clock(time.Date(2026, 1, 1, h, m, 0, 0, time.UTC), TwentyFourHourClock)
+}
 
 func TestClockBothForms(t *testing.T) {
 	z := time.FixedZone("X", 5*3600+30*60)
@@ -148,7 +155,7 @@ func TestLabelsShareClockAndDate(t *testing.T) {
 	today := time.Date(2026, 8, 5, 15, 53, 0, 0, z)
 	old := time.Date(2026, 5, 8, 9, 7, 0, 0, z) // 8 May: "8/5/2026"
 	c, d := Clock(today), Date(old)
-	if c != "3:53 pm" || d != "8/5/2026" {
+	if c != hm(15, 53) || d != "8/5/2026" {
 		t.Fatalf("Clock %q, Date %q", c, d)
 	}
 	oc := Clock(old)

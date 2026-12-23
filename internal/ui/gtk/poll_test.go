@@ -12,6 +12,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/fake"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 func TestPollEndStatus(t *testing.T) {
@@ -22,7 +23,7 @@ func TestPollEndStatus(t *testing.T) {
 	if got := pollEndStatus(now, now); got != "Poll ended" {
 		t.Fatal(got)
 	}
-	if got := pollEndStatus(now.Add(2*time.Hour), now); got != "Ends on 16/12/2026, 4:00 pm" {
+	if got := pollEndStatus(now.Add(2*time.Hour), now); got != "Ends on 16/12/2026, "+view.Clock(now.Add(2*time.Hour)) {
 		t.Fatal(got)
 	}
 }

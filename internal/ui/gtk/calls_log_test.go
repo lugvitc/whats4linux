@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 	"testing"
 	"time"
 )
@@ -22,7 +23,7 @@ func TestCallsGrouping(t *testing.T) {
 	if len(calls) != 4 || len(calls[0].ids) != 2 || calls[1].status != "Outgoing" || calls[2].status != "Missed" || calls[3].status != "Incoming" {
 		t.Fatalf("recent calls %+v", calls)
 	}
-	if callStamp(calls[0].at, now) != "12:10 am" || callStamp(calls[1].at, now) != "Yesterday" {
+	if callStamp(calls[0].at, now) != view.Clock(now) || callStamp(calls[1].at, now) != "Yesterday" {
 		t.Fatal("incorrect dates around midnight")
 	}
 }
