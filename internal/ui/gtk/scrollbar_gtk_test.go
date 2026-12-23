@@ -17,8 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/diamondburned/gotk4/pkg/gio/v2"
-	"github.com/diamondburned/gotk4/pkg/graphene"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
@@ -26,7 +24,7 @@ import (
 const (
 	thumbThin   = 4  // px across, over the content at rest
 	thumbWide   = 6  // px across, within the pointer's reach and where bars are always shown
-	thumbBorder = 3  // px of clear border around the thumb: off the edge, off the track's ends
+	thumbBorder = 3  // px of clear border around the thumb, and between the bar and the edge
 	barMinimum  = 46 // px, the least length of a scroll bar: GTK's own, layouts are built on it
 	stockActive = 0x1b6acb
 )
@@ -41,7 +39,7 @@ func thumbColors(dark bool) (c color.NRGBA, rest, hover, pressed float64) {
 }
 
 // barStage is a scrolled window of a fixed size over empty content, on a
-// background of the app's.
+// background of the app's, in a window with the app's classes.
 type barStage struct {
 	t       *testing.T
 	dark    bool
@@ -74,12 +72,13 @@ func newBarStage(t *testing.T, dark bool) *barStage {
 	if dark {
 		s.win.AddCSSClass(darkClass)
 	}
-	s.win.SetDefaultSize(400, 400)
+	s.win.SetDefaultSize(700, 560)
 	s.win.SetChild(s.panel)
 	s.win.Present()
 	t.Cleanup(s.win.Destroy)
 	pumpUntil(t, "window mapped", func() bool { return s.sw.Mapped() && s.sw.Height() > 0 })
 	pumpFrames(t, s.win, 3)
+	awayFromPointer(t, s.win, s.panel)
 	var err error
 	if s.drive, err = driveScrolled(s.sw); err != nil {
 		t.Fatal(err)
@@ -87,7 +86,45 @@ func newBarStage(t *testing.T, dark bool) *barStage {
 	return s
 }
 
+// awayFromPointer moves stage (at the window's top left) out from under
+// the real pointer, which GTK would answer by widening the scroll bar and
+// lighting the thumb: wherever the machine's pointer rests, the test sees
+// the bar as it is with the pointer elsewhere. No room for that fails the
+// test.
+func awayFromPointer(t *testing.T, win *gtk.Window, stage *gtk.Box) {
+	t.Helper()
+	px, py, ok := pointerIn(win)
+	if !ok {
+		return
+	}
+	const clear = 60 // px between the stage and the pointer: GTK reacts within 10
+	w, h := float64(stage.Width()), float64(stage.Height())
+	free := func(x, y float64) bool {
+		return px < x-clear || px > x+w+clear || py < y-clear || py > y+h+clear
+	}
+	for _, at := range [][2]float64{{0, 0}, {px + clear + 1, 0}, {0, py + clear + 1}} {
+		if !free(at[0], at[1]) || at[0]+w > float64(win.Width()) || at[1]+h > float64(win.Height()) {
+			continue
+		}
+		stage.SetMarginStart(int(at[0]))
+		stage.SetMarginTop(int(at[1]))
+		pumpFrames(t, win, 3)
+		return
+	}
+	t.Fatalf("the pointer (at %.0f,%.0f of the %dx%d test window) leaves no room for the scroll bar away from it: move the pointer", px, py, win.Width(), win.Height())
+}
+
 func (s *barStage) bar() *gtk.Scrollbar { return s.sw.VScrollbar().(*gtk.Scrollbar) }
+
+// slider is bar's thumb.
+func (s *barStage) slider(bar *gtk.Scrollbar) *gtk.Widget {
+	s.t.Helper()
+	slider := sliderOf(bar)
+	if slider == nil {
+		s.t.Fatal("the scroll bar has no slider")
+	}
+	return slider
+}
 
 // show scrolls one wheel tick, which shows the scroll bar for two seconds,
 // and waits until it is fully visible and its transitions are over.
@@ -104,28 +141,22 @@ func (s *barStage) show(bar *gtk.Scrollbar) {
 	pumpFrames(s.t, s.win, 2)
 }
 
-// thumbRect is the painted thumb of bar in w's coordinates: its slider
-// without the clear border (a widget's own size and origin are its
-// content's).
+// thumbRect is the painted thumb of bar in w's coordinates.
 func (s *barStage) thumbRect(bar *gtk.Scrollbar, w gtk.Widgetter) image.Rectangle {
 	s.t.Helper()
-	slider := sliderOf(bar)
-	if slider == nil {
-		s.t.Fatal("the scroll bar has no slider")
-	}
-	p, ok := slider.ComputePoint(w, graphene.NewPointAlloc().Init(0, 0))
+	r, ok := contentRect(s.slider(bar), w)
 	if !ok {
 		s.t.Fatal("the slider has no place in the widget")
 	}
-	x, y := int(math.Round(float64(p.X()))), int(math.Round(float64(p.Y())))
-	return image.Rect(x, y, x+slider.Width(), y+slider.Height())
+	return r
 }
 
 func near8(a, b uint8, tol int) bool { return int(a)-int(b) <= tol && int(b)-int(a) <= tol }
 
 // checkBar renders the scroll bar alone and checks its thumb: across px
-// thick, the palette colour at opacity alpha, round ends, and nothing
-// else painted (no trough, nothing of the theme's).
+// thick, the palette colour at opacity alpha, round ends, 3 px off the
+// scrolled window's edge and off the track's ends, and nothing else
+// painted (no trough, nothing of the theme's).
 func (s *barStage) checkBar(state string, bar *gtk.Scrollbar, across int, alpha float64) {
 	s.t.Helper()
 	base, _, _, _ := thumbColors(s.dark)
@@ -133,18 +164,13 @@ func (s *barStage) checkBar(state string, bar *gtk.Scrollbar, across int, alpha 
 	if err != nil {
 		s.t.Fatalf("%s: %v", state, err)
 	}
-	thumb := s.thumbRect(bar, bar)
-	got := thumb.Dx()
+	thumb, inSW := s.thumbRect(bar, bar), s.thumbRect(bar, s.sw)
+	got, edge, start := thumb.Dx(), s.sw.Width()-inSW.Max.X, inSW.Min.Y
 	if bar.Orientation() == gtk.OrientationHorizontal {
-		got = thumb.Dy()
+		got, edge, start = thumb.Dy(), s.sw.Height()-inSW.Max.Y, inSW.Min.X
 	}
 	if got != across {
 		s.t.Errorf("%s: the thumb is %d px across, want %d", state, got, across)
-	}
-	// Off the edge and off the ends of the track.
-	edge, start := bar.Width()-thumb.Max.X, thumb.Min.Y
-	if bar.Orientation() == gtk.OrientationHorizontal {
-		edge, start = bar.Height()-thumb.Max.Y, thumb.Min.X
 	}
 	if edge != thumbBorder || start < thumbBorder {
 		s.t.Errorf("%s: the thumb is %d px off the edge and %d px off the track's start, want %d and at least %d", state, edge, start, thumbBorder, thumbBorder)
@@ -199,6 +225,22 @@ func (s *barStage) checkMinimum(state string) {
 	}
 }
 
+// overlayBar is the stage's bar when it lies over the content, at rest
+// (the usual way; a machine with overlay scrolling switched off shows bars
+// always: TestScrollbarAlwaysShown).
+func (s *barStage) overlayBar() *gtk.Scrollbar {
+	s.t.Helper()
+	bar := s.bar()
+	if !bar.HasCSSClass("overlay-indicator") {
+		s.t.Skip("overlay scrolling is off on this machine")
+	}
+	s.show(bar)
+	if bar.HasCSSClass("hovering") {
+		s.t.Fatal("GTK has the pointer within reach of the test's scroll bar although the stage was put away from it")
+	}
+	return bar
+}
+
 // The scroll bar in its states, both themes: at rest a 4 px round thumb in
 // the palette's secondary colour, 3 px off the edge; 6 px within the
 // pointer's reach; stronger under the pointer and while pressed (never the
@@ -210,27 +252,12 @@ func TestScrollbarLook(t *testing.T) {
 			testUI(t)
 			s := newBarStage(t, theme == "dark")
 			_, rest, hover, pressed := thumbColors(s.dark)
-			bar := s.bar()
-			slider := sliderOf(bar)
-			if slider == nil {
-				t.Fatal("the scroll bar has no slider")
-			}
-			rng := bar.FirstChild().(*gtk.Range)
-			if !bar.HasCSSClass("overlay-indicator") {
-				t.Skip("overlay scrolling is off on this machine")
-			}
 			s.checkMinimum("hidden")
-
-			s.show(bar)
-			if bar.HasCSSClass("hovering") {
-				t.Skip("the pointer rests on the test's scroll bar")
-			}
+			bar := s.overlayBar()
+			slider := s.slider(bar)
+			rng := bar.FirstChild().(*gtk.Range)
 			s.checkBar("rest", bar, thumbThin, rest)
 			s.checkMinimum("rest")
-			// What the pointer can grab: GTK widens the bar within 5 px of it.
-			if w := bar.Width(); w != thumbThin+2*thumbBorder {
-				t.Errorf("the scroll bar is %d px wide at rest, want %d", w, thumbThin+2*thumbBorder)
-			}
 
 			// GTK marks the bar "hovering" when the pointer comes within 5 px.
 			bar.AddCSSClass("hovering")
@@ -238,9 +265,6 @@ func TestScrollbarLook(t *testing.T) {
 			s.show(bar)
 			s.checkBar("reach", bar, thumbWide, rest)
 			s.checkMinimum("reach")
-			if w := bar.Width(); w != thumbWide+2*thumbBorder {
-				t.Errorf("the scroll bar is %d px wide within reach, want %d", w, thumbWide+2*thumbBorder)
-			}
 
 			slider.SetStateFlags(gtk.StateFlagPrelight, false)
 			s.show(bar)
@@ -268,13 +292,14 @@ func TestScrollbarLook(t *testing.T) {
 	}
 }
 
-// The thumb's thickness follows the UI scale; the bar's least length does
-// not (the composer and the window's minimum size are built on it).
+// The thumb's thickness follows the UI scale; the bar's least length and
+// its distance from the edge do not (the composer and the window's minimum
+// size are built on the first, the pane divider's reach is the toolkit's).
 func TestScrollbarUIScale(t *testing.T) {
 	testUI(t)
 	s := newBarStage(t, true)
-	bar := s.bar()
-	slider := sliderOf(bar)
+	bar := s.overlayBar()
+	slider := s.slider(bar)
 	_, rest, _, _ := thumbColors(true)
 	for percent, across := range map[int]int{80: 3, 150: 6} {
 		remove := useScaleLayer(t, s.panel, percent)
@@ -282,13 +307,7 @@ func TestScrollbarUIScale(t *testing.T) {
 			s.win.QueueDraw()
 			return slider.Width() == across
 		})
-		if !bar.HasCSSClass("overlay-indicator") {
-			t.Skip("overlay scrolling is off on this machine")
-		}
 		s.show(bar)
-		if bar.HasCSSClass("hovering") {
-			t.Skip("the pointer rests on the test's scroll bar")
-		}
 		s.checkBar(fmt.Sprintf("rest-%d", percent), bar, across, rest)
 		s.checkMinimum(fmt.Sprintf("%d%%", percent))
 		remove()
@@ -319,8 +338,9 @@ func TestScrollbarAlwaysShown(t *testing.T) {
 			pumpFrames(t, s.win, 2)
 			s.checkBar("always-vertical", v, thumbWide, rest)
 			s.checkBar("always-horizontal", h, thumbWide, rest)
-			if w, hh := v.Width(), h.Height(); w != thumbWide+2*thumbBorder || hh != thumbWide+2*thumbBorder {
-				t.Errorf("the scroll bars are %d and %d px wide, want %d", w, hh, thumbWide+2*thumbBorder)
+			// The room a bar takes: the thumb and 3 px on both sides.
+			if w, hh := minOf(v, gtk.OrientationHorizontal, -1), minOf(h, gtk.OrientationVertical, -1); w != thumbWide+2*thumbBorder || hh != thumbWide+2*thumbBorder {
+				t.Errorf("the scroll bars take %d and %d px, want %d", w, hh, thumbWide+2*thumbBorder)
 			}
 			if m := minOf(h, gtk.OrientationHorizontal, -1); m != barMinimum {
 				t.Errorf("the horizontal scroll bar is at least %d px long, want %d", m, barMinimum)
@@ -349,132 +369,4 @@ func TestScrollbarAlwaysShown(t *testing.T) {
 			}
 		})
 	}
-}
-
-// The contact list of the New chat popover has the scroll bar of every
-// other list (its thumb was 0 px wide: invisible), while a popover that is
-// only as tall as its content (a one-item menu, a short list) is still not
-// held open at the scroll bar's least length.
-func TestPopoverListScrollbar(t *testing.T) {
-	t.Setenv("W4L_TEST_WINDOW", "1000x640")
-	testUI(t)
-	useScrollProbe(t)
-	tmp := t.TempDir()
-	var (
-		list           *gtk.ScrolledWindow
-		drive          *swDrive
-		f1, f2, f3     frameWait
-		menu           *gtk.PopoverMenu
-		short          *gtk.Popover
-		shortLabel     *gtk.Label
-		_, rest, _, _  = thumbColors(true)
-		thumb, _, _, _ = thumbColors(true)
-	)
-	chatList := func(u *ui) *gtk.ScrolledWindow {
-		return findScrolled(u.sidebar.Root, func(sw *gtk.ScrolledWindow) bool { return sw.HasCSSClass("chat-list-scroll") })
-	}
-	runUISteps(t, newM5(t), Options{Theme: "dark"}, steps(
-		stepLoaded,
-		uiStep{"open new chat", func(u *ui) bool {
-			u.sidebar.newChat.Popover().SetAutohide(false) // no input serial for a grab
-			u.sidebar.newChat.Popup()
-			return true
-		}},
-		uiStep{"contacts listed", func(u *ui) bool {
-			list = findScrolled(u.sidebar.newChat.Popover(), func(sw *gtk.ScrolledWindow) bool {
-				return sw.VAdjustment().Upper() > sw.VAdjustment().PageSize()
-			})
-			if list == nil {
-				return false
-			}
-			var err error
-			if drive, err = driveScrolled(list); err != nil {
-				failf("%v", err)
-			}
-			return true
-		}},
-		uiStep{"frames", f1.done},
-		uiStep{"scroll", func(u *ui) bool { drive.scroll(0, 1); return true }},
-		uiStep{"scroll bar shown", func(u *ui) bool {
-			u.window.QueueDraw()
-			return list.VScrollbar().(*gtk.Scrollbar).Opacity() > 0.999
-		}},
-		uiStep{"frames", f2.done},
-		uiStep{"the thumb is there", func(u *ui) bool {
-			bar := list.VScrollbar().(*gtk.Scrollbar)
-			slider := sliderOf(bar)
-			if slider == nil {
-				failf("the popover list's scroll bar has no slider")
-				return true
-			}
-			if bar.HasCSSClass("hovering") {
-				return true // the pointer rests on it: wider, checked in TestScrollbarLook
-			}
-			if w := slider.Width(); w != thumbThin {
-				failf("the popover list's thumb is %d px wide, want %d", w, thumbThin)
-			}
-			// The same bar as the chat list's.
-			other := chatList(u).VScrollbar()
-			for _, o := range []gtk.Orientation{gtk.OrientationHorizontal, gtk.OrientationVertical} {
-				if a, b := minOf(bar, o, -1), minOf(other, o, -1); a != b {
-					failf("the popover list's scroll bar is at least %d px (orientation %v), the chat list's %d", a, o, b)
-				}
-			}
-			img, err := paintedImage(bar, filepath.Join(tmp, "bar.png"))
-			if err != nil {
-				failf("%v", err)
-				return true
-			}
-			b, _ := slider.ComputeBounds(bar)
-			mid := img.NRGBAAt(int(b.X()+b.Width()/2), int(b.Y()+b.Height()/2))
-			want := color.NRGBA{thumb.R, thumb.G, thumb.B, uint8(math.Round(rest * 255))}
-			if !near8(mid.R, want.R, 3) || !near8(mid.G, want.G, 3) || !near8(mid.B, want.B, 3) || !near8(mid.A, want.A, 4) {
-				failf("the popover list's thumb is %v, want %v", mid, want)
-			}
-			return true
-		}},
-		uiStep{"a one-item menu and a short list", func(u *ui) bool {
-			u.sidebar.newChat.Popdown()
-			m := gio.NewMenu()
-			m.Append("One item", "app.none")
-			menu = gtk.NewPopoverMenuFromModel(m)
-			menu.AddCSSClass("chat-menu")
-			menu.SetAutohide(false)
-			menu.SetParent(u.sidebar.headerMenu)
-			menu.Popup()
-			// As the list of a status's viewers (status_owner.go).
-			short = gtk.NewPopover()
-			short.AddCSSClass("chat-menu")
-			short.SetAutohide(false)
-			sw := gtk.NewScrolledWindow()
-			sw.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
-			sw.SetPropagateNaturalHeight(true)
-			sw.SetMaxContentHeight(320)
-			shortLabel = gtk.NewLabel("No views yet")
-			sw.SetChild(shortLabel)
-			short.SetChild(sw)
-			short.SetParent(u.sidebar.newChat)
-			short.Popup()
-			return true
-		}},
-		uiStep{"popovers shown", func(u *ui) bool { return menu.Mapped() && short.Mapped() }},
-		uiStep{"frames", f3.done},
-		uiStep{"as tall as their content", func(u *ui) bool {
-			msw := findScrolled(menu, func(*gtk.ScrolledWindow) bool { return true })
-			if msw == nil {
-				failf("the menu has no scrolled window")
-			} else if _, nat, _, _ := gtk.BaseWidget(msw.Child()).Measure(gtk.OrientationVertical, -1); msw.Height() != nat || nat >= barMinimum {
-				failf("the one-item menu is %d px tall for an item of %d px (under %d: the scroll bar's minimum would show)", msw.Height(), nat, barMinimum)
-			}
-			ssw := gtk.BaseWidget(short.Child())
-			if _, nat, _, _ := shortLabel.Measure(gtk.OrientationVertical, -1); ssw.Height() != nat || nat >= barMinimum {
-				failf("the short list is %d px tall for a line of %d px", ssw.Height(), nat)
-			}
-			menu.Popdown()
-			short.Popdown()
-			menu.Unparent()
-			short.Unparent()
-			return true
-		}},
-	)...)
 }

@@ -20,6 +20,7 @@ import (
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/graphene"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
@@ -285,4 +286,65 @@ func findScrolled(root gtk.Widgetter, ok func(*gtk.ScrolledWindow) bool) *gtk.Sc
 		}
 	}
 	return nil
+}
+
+// pickedAt is the widget the pointer would be on in the middle of the
+// pixel x, y of win (what a click there goes to), and whether that is bar
+// or a part of it.
+func pickedAt(win *gtk.Window, x, y int, bar gtk.Widgetter) (name string, inBar bool) {
+	return pickedAtPoint(win, float64(x)+0.5, float64(y)+0.5, bar)
+}
+
+// pickedAtPoint is pickedAt for a point of win: a pointer is not always in
+// the middle of a pixel, and one that moves in whole pixels is on their
+// near edge.
+func pickedAtPoint(win *gtk.Window, x, y float64, bar gtk.Widgetter) (name string, inBar bool) {
+	p := win.Pick(x, y, gtk.PickDefault)
+	if p == nil {
+		return "nothing", false
+	}
+	w := gtk.BaseWidget(p)
+	name = w.CSSName()
+	for ; w != nil; w = parentOf(w) {
+		if sameObject(w, bar) {
+			return name, true
+		}
+	}
+	return name, false
+}
+
+func parentOf(w *gtk.Widget) *gtk.Widget {
+	if p := w.Parent(); p != nil {
+		return gtk.BaseWidget(p)
+	}
+	return nil
+}
+
+// contentRect is w's content box (what it paints its background in, here
+// the painted thumb of a slider with a clear border) in the coordinates
+// of to: a widget's own size and origin are its content's.
+func contentRect(w *gtk.Widget, to gtk.Widgetter) (image.Rectangle, bool) {
+	p, ok := w.ComputePoint(to, graphene.NewPointAlloc().Init(0, 0))
+	if !ok {
+		return image.Rectangle{}, false
+	}
+	x, y := int(math.Round(float64(p.X()))), int(math.Round(float64(p.Y())))
+	return image.Rect(x, y, x+w.Width(), y+w.Height()), true
+}
+
+// pointerIn is the real pointer's place in win's coordinates, when it is
+// over the window.
+func pointerIn(win *gtk.Window) (x, y float64, ok bool) {
+	surf := win.Surface()
+	seat := gdk.DisplayGetDefault().DefaultSeat()
+	if surf == nil || seat == nil {
+		return 0, 0, false
+	}
+	dev := gdk.BaseSeat(seat).Pointer()
+	if dev == nil {
+		return 0, 0, false
+	}
+	x, y, _, ok = gdk.BaseSurface(surf).DevicePosition(dev)
+	tx, ty := win.SurfaceTransform()
+	return x - tx, y - ty, ok
 }

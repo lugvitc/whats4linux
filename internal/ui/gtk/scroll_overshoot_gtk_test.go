@@ -34,7 +34,7 @@ type scrollEdge struct {
 	find   func(u *ui) *gtk.ScrolledWindow
 	dx, dy float64 // the pull past the end, px per move
 	glow   bool    // the message list: its own soft glow shows
-	wheel  bool    // one wheel tick at the end instead of a two-finger pull
+	wheel  bool    // the wheel turned at the end instead of a two-finger pull
 	// ready (optional) is polled before the end is pulled.
 	ready func(u *ui) bool
 }
@@ -120,11 +120,15 @@ func (e scrollEdge) edgeTint(rest, now *image.NRGBA) float64 {
 	return sum / float64(max(n, 1))
 }
 
-// overshootSteps pulls e's end with two fingers (or turns the wheel one
-// tick there) and checks, while the end is held past its limit, that
-// nothing of the theme's is painted (and, for the message list, that its
-// glow is). The control rule then proves that the end really was past its
-// limit, and the pull ends.
+// overshootSteps pulls e's end with two fingers (or turns the wheel there)
+// and checks, while the end is held past its limit, that nothing of the
+// theme's is painted (and, for the message list, that its glow is). The
+// control rule then proves that the end really was past its limit, and
+// the pull ends.
+//
+// After a wheel tick GTK lets the end spring back within a second (it
+// starts 50 ms after the last tick). The check does not race that: the
+// wheel keeps turning, a tick at every poll, until the checks are done.
 func overshootSteps(e scrollEdge, theme, tmp, shots string) []uiStep {
 	var (
 		sw         *gtk.ScrolledWindow
@@ -137,6 +141,13 @@ func overshootSteps(e scrollEdge, theme, tmp, shots string) []uiStep {
 	settle := 5 // polls of 20 ms at the end before the pull
 	if e.glow {
 		settle = 15 // the chat's rows are laid out
+	}
+	// turn is one more wheel tick past e's end (nothing for a finger pull,
+	// which GTK holds by itself).
+	turn := func() {
+		if e.wheel && drive != nil {
+			drive.scroll(e.dx/math.Max(math.Abs(e.dx), 1), e.dy/math.Max(math.Abs(e.dy), 1))
+		}
 	}
 	shot := func() *image.NRGBA {
 		img, err := paintedImage(sw, filepath.Join(tmp, "edge.png"))
@@ -177,7 +188,7 @@ func overshootSteps(e scrollEdge, theme, tmp, shots string) []uiStep {
 		{e.name + ": pull", func(u *ui) bool {
 			rest = shot()
 			if e.wheel {
-				drive.scroll(e.dx/math.Max(math.Abs(e.dx), 1), e.dy/math.Max(math.Abs(e.dy), 1))
+				turn()
 				return true
 			}
 			drive.begin()
@@ -186,9 +197,10 @@ func overshootSteps(e scrollEdge, theme, tmp, shots string) []uiStep {
 			}
 			return true
 		}},
-		{e.name + ": frames", f2.done},
+		{e.name + ": frames", func(u *ui) bool { turn(); return f2.done(u) }},
 		{e.name + ": nothing of the theme's", func(u *ui) bool {
 			now := shot()
+			turn()
 			if shots != "" {
 				saveWidgetPNG(sw, sw.Width(), sw.Height(), filepath.Join(shots, fmt.Sprintf("overshoot-%s-%s.png", theme, e.name)))
 			}
@@ -212,13 +224,14 @@ func overshootSteps(e scrollEdge, theme, tmp, shots string) []uiStep {
 		{e.name + ": the control rule shows the end past its limit", func(u *ui) bool {
 			now, err := paintedImage(sw, filepath.Join(tmp, "edge.png"))
 			sw.QueueDraw()
+			turn()
 			return err == nil && newProbePixels(rest, now) >= 50
 		}},
 		{e.name + ": let go", func(u *ui) bool {
 			if !e.wheel {
 				drive.end()
-				e.drop(sw)
 			}
+			e.drop(sw)
 			return true
 		}},
 		{e.name + ": back at the end", func(u *ui) bool {
@@ -234,7 +247,7 @@ func overshootSteps(e scrollEdge, theme, tmp, shots string) []uiStep {
 	}
 }
 
-// Pulling a list past an end with two fingers, or one wheel tick there,
+// Pulling a list past an end with two fingers, or turning the wheel there,
 // paints nothing of the theme's (GTK's default: a dark arc and a grey
 // glow) and nothing else, at every end of the chat list, the composer, a
 // dialog's list and a popover's list, and at the sides of a strip that only

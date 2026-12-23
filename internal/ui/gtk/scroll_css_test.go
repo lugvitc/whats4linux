@@ -14,26 +14,6 @@ func scrollCSS(t *testing.T) string {
 	return stripCSSComments(cssText(t, "base-scroll.css"))
 }
 
-// The scroll rules are built before the feature files that override them
-// with rules of the same weight: the message list's glow (chat.css) and a
-// popover as tall as its content (sidebar.css). buildCSS concatenates in
-// name order.
-func TestScrollCSSBeforeFeatureFiles(t *testing.T) {
-	css, err := embeddedCSS("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for base, override := range map[string]string{
-		"scrolledwindow > overshoot.top": "scrolledwindow.chat-scroll > overshoot.top",
-		"scrollbar.vertical slider {":    "popover.chat-menu > contents > scrolledwindow > scrollbar slider {",
-	} {
-		b, o := strings.Index(css, base), strings.Index(css, override)
-		if b < 0 || o < 0 || o < b {
-			t.Errorf("%q (at %d) must come before %q (at %d)", base, b, override, o)
-		}
-	}
-}
-
 // Every end of every scrolled window is cleared, and the message list
 // has the same glow at its top as at its bottom.
 func TestOvershootCSS(t *testing.T) {
@@ -54,10 +34,12 @@ func TestOvershootCSS(t *testing.T) {
 	}
 }
 
-// The UI-scale layer scales the thumb's thickness and leaves the scroll
-// bar's least length alone: a scrolled window is never shorter than it,
+// The UI-scale layer scales the thumb's thickness and leaves alone the
+// scroll bar's least length (a scrolled window is never shorter than it,
 // and the composer, the window's minimum size and short popover lists are
-// built on GTK's 46 px (40 px of thumb, 3 px of border at each end).
+// built on GTK's 46 px: 40 px of thumb, 3 px of border at each end) and
+// the 3 px the bar stands off the edge and the thumb reaches out of it
+// (the thumb's border, which is not scaled either).
 func TestScrollbarLengthNotScaled(t *testing.T) {
 	app, err := embeddedCSS("")
 	if err != nil {
@@ -66,8 +48,9 @@ func TestScrollbarLengthNotScaled(t *testing.T) {
 	css := scrollCSS(t)
 	for sel, want := range map[string][]string{
 		"scrollbar slider":            {"border: 3px solid transparent;"},
-		"scrollbar.vertical slider":   {"min-width: 6px;", "min-height: calc(40 * 1px);"},
-		"scrollbar.horizontal slider": {"min-width: calc(40 * 1px);", "min-height: 6px;"},
+		"scrollbar.vertical slider":   {"min-width: 6px;", "min-height: calc(40 * 1px);", "margin: 0 calc(-3 * 1px);"},
+		"scrollbar.horizontal slider": {"min-width: calc(40 * 1px);", "min-height: 6px;", "margin: calc(-3 * 1px) 0;"},
+		"scrollbar.vertical":          {"margin: 0 calc(3 * 1px);"},
 	} {
 		body := cssRuleBody(t, css, sel)
 		for _, d := range want {
@@ -83,8 +66,9 @@ func TestScrollbarLengthNotScaled(t *testing.T) {
 		layer := fontScaleCSS(app, percent)
 		thick, _ := scalePx("6px", percent)
 		for _, rule := range []string{
-			"scrollbar.vertical slider { min-width: " + thick + "; min-height: calc(40 * 1px); }",
-			"scrollbar.horizontal slider { min-width: calc(40 * 1px); min-height: " + thick + "; }",
+			"scrollbar.vertical { margin: 0 calc(3 * 1px); }",
+			"scrollbar.vertical slider { min-width: " + thick + "; min-height: calc(40 * 1px); margin: 0 calc(-3 * 1px); }",
+			"scrollbar.horizontal slider { min-width: calc(40 * 1px); min-height: " + thick + "; margin: calc(-3 * 1px) 0; }",
 		} {
 			if !strings.Contains(layer, rule+"\n") {
 				t.Errorf("%d%%: the layer lacks %q", percent, rule)

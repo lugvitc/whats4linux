@@ -16,17 +16,19 @@ scrolledwindow > overshoot.right {
 
 /* One scroll bar for the whole app: a thin round thumb, no trough.
  *
- * The thumb's transparent border is part of what the pointer can grab, and
- * keeps the painted thumb 3px off the edge and off the ends of the track:
- * inside rounded containers (the composer, popovers, dialogs) and in the
- * gutter beside list rows. The border is the same on all sides so that the
- * painted part comes out round.
+ * The bar itself is only as wide as the thumb and stands 3px off the edge:
+ * a click on it beside the thumb pages, as on any scroll bar, and that
+ * lane is where the thumb travels. The thumb reaches 3px out of the bar on
+ * all sides with a transparent border (the same on all sides, so that the
+ * painted part comes out round): that border is part of what the pointer
+ * can grab, and elsewhere a click beside the lane goes to the content.
  *
- * Lengths that decide layout are written "calc(N * 1px)": a scrolled window
- * is never shorter than its scroll bar's minimum length, 46px here as in
- * the default theme (40px of thumb and the border at both ends), and the
- * composer, the window's minimum size and short popover lists are built on
- * that. A plain px length would grow and shrink with the UI scale. */
+ * Lengths that decide layout or have to match the toolkit's own are
+ * written "calc(N * 1px)", which the UI scale leaves alone. A scrolled
+ * window is never shorter than its scroll bar's minimum length, 46px here
+ * as in the default theme (40px of thumb and the border at both ends), and
+ * the composer, the window's minimum size and short popover lists are
+ * built on that. */
 scrollbar,
 scrolledwindow > junction {
   background: none;
@@ -35,8 +37,10 @@ scrolledwindow > junction {
   transition: none;
 }
 
+scrollbar.vertical { margin: 0 calc(3 * 1px); }
+scrollbar.horizontal { margin: calc(3 * 1px) 0; }
+
 scrollbar slider {
-  margin: 0;
   border: 3px solid transparent;
   border-radius: 9999px;
   background-clip: padding-box;
@@ -49,11 +53,13 @@ scrollbar slider {
 scrollbar.vertical slider {
   min-width: 6px;
   min-height: calc(40 * 1px);
+  margin: 0 calc(-3 * 1px);
 }
 
 scrollbar.horizontal slider {
   min-width: calc(40 * 1px);
   min-height: 6px;
+  margin: calc(-3 * 1px) 0;
 }
 
 /* Over the content (GTK's "overlay-indicator", the usual way) the thumb is
