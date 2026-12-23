@@ -25,6 +25,7 @@ type chanOpenBackend struct {
 	mu     sync.Mutex
 	read   []string
 	unread map[string]int
+	muted  string        // a muted channel
 	gate   chan struct{} // nil: the channel list answers at once
 }
 
@@ -41,6 +42,7 @@ func (b *chanOpenBackend) ListChannels(ctx context.Context) ([]model.Chat, error
 	defer b.mu.Unlock()
 	for i := range chats {
 		chats[i].Unread = b.unread[chats[i].ID]
+		chats[i].Muted = chats[i].Muted || chats[i].ID == b.muted
 	}
 	return chats, err
 }
@@ -220,6 +222,34 @@ func TestChannelOpenFromTab(t *testing.T) {
 			}
 			return true
 		}},
+	)...)
+}
+
+// A channel opened by JID alone (a jump to one of its posts) opens with what
+// the Channels tab knows of it: named at once, muted, and with its unread
+// posts, which are marked read. Without that its badge went, but came back
+// with the next reload.
+func TestChannelOpenByJIDUsesTab(t *testing.T) {
+	setupCommunities(t)
+	id := fake.M5ChannelIDs[0]
+	b := &chanOpenBackend{Backend: newM5(t), unread: map[string]int{id: 2}, muted: id}
+	runUISteps(t, b, Options{}, steps(
+		patient(stepLoaded, 3),
+		stepTab(channelsTabID),
+		patient(stepChanState(tabStateList), 3),
+		uiStep{"by JID", func(u *ui) bool {
+			want := chanTab(u).shownCs[slices.IndexFunc(chanTab(u).shownCs, func(c model.Chat) bool { return c.ID == id })]
+			u.c.Host().SelectChat(id)
+			chat, _ := u.c.Host().OpenChat()
+			if chat.Name != want.Name || u.chatView.name.Text() != want.Name || !chat.Muted || chat.Unread != 2 {
+				failf("opened as %+v, header %q", chat, u.chatView.name.Text())
+			}
+			if r := channelRowOf(chanTab(u), id); r.chat.unread != 0 || !r.chat.root.HasCSSClass("selected") {
+				failf("row: %d unread, highlighted %v", r.chat.unread, r.chat.root.HasCSSClass("selected"))
+			}
+			return true
+		}},
+		uiStep{"marked read", func(u *ui) bool { return slices.Equal(b.reads(), []string{id}) }},
 	)...)
 }
 

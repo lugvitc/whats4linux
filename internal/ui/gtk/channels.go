@@ -317,8 +317,22 @@ func (t *channelsTab) render() {
 	}
 }
 
+// known returns the tab's value of a channel, or c itself when the tab (nil
+// before the UI is built) has not loaded it.
+func (t *channelsTab) known(c model.Chat) model.Chat {
+	if t != nil {
+		if i := slices.IndexFunc(t.all, func(o model.Chat) bool { return o.ID == c.ID }); i >= 0 {
+			return t.all[i]
+		}
+	}
+	return c
+}
+
 // opened moves the highlight to channel id, whose posts are read now.
 func (t *channelsTab) opened(id string) {
+	if t == nil {
+		return
+	}
 	t.all = view.ClearUnread(t.all, id)
 	t.render()
 }

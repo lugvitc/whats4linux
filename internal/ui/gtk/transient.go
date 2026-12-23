@@ -205,6 +205,10 @@ func (s *Sidebar) openInPlace(chat model.Chat) {
 // no row as open; the Channels tab highlights its row.
 func (s *Sidebar) openChannel(chat model.Chat) {
 	h := s.c.host()
+	tab := channelTabs[h]
+	if strings.TrimSpace(chat.Name) == "" { // only its JID is known here
+		chat = tab.known(chat)
+	}
 	named := strings.TrimSpace(chat.Name) != ""
 	if open, ok := h.OpenChat(); ok && !named && open.ID == chat.ID {
 		chat.Name = open.Name // already open: keep the name shown
@@ -218,9 +222,7 @@ func (s *Sidebar) openChannel(chat model.Chat) {
 	if s.OnSelect != nil {
 		s.OnSelect(transientChat(chat))
 	}
-	if t := channelTabs[h]; t != nil {
-		t.opened(chat.ID)
-	}
+	tab.opened(chat.ID)
 	if !named {
 		s.lookupName(chat.ID)
 	}
