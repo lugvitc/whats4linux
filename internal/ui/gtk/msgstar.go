@@ -171,15 +171,16 @@ func newStarredList(h *Host, chatID string) *starredList {
 	l.root = gtk.NewBox(gtk.OrientationVertical, 0)
 	l.root.AddCSSClass("starred-list")
 	l.root.SetVExpand(true)
+	// The spinner and the empty state sit in the middle of the list's
+	// room, like the other empty states.
 	spinner := gtk.NewSpinner()
 	spinner.SetSizeRequest(24, 24)
 	spinner.SetHAlign(gtk.AlignCenter)
-	spinner.SetMarginTop(24)
+	spinner.SetVAlign(gtk.AlignCenter)
 	l.empty = gtk.NewLabel(i18n.T("No starred messages"))
 	l.empty.AddCSSClass("info-muted")
 	l.empty.AddCSSClass("starred-empty")
-	l.empty.SetVAlign(gtk.AlignStart)
-	l.empty.SetMarginTop(24)
+	l.empty.SetVAlign(gtk.AlignCenter)
 	l.empty.SetWrap(true)
 	l.box = gtk.NewListBox()
 	l.box.AddCSSClass("starred-rows")
@@ -192,6 +193,7 @@ func newStarredList(h *Host, chatID string) *starredList {
 	l.stack.AddNamed(l.empty, "empty")
 	l.stack.AddNamed(l.box, "list")
 	l.stack.SetVisibleChildName("loading")
+	l.stack.SetVExpand(true)
 	l.root.Append(l.stack)
 	hub := starredHubOf(h)
 	hub.lists = append(hub.lists, l)
@@ -422,18 +424,24 @@ func openStarredPage(h *Host) *starredList {
 		return nil
 	}
 	l := newStarredList(h, "")
-	// WhatsApp's header: a back arrow, then the title.
+	// WhatsApp's header: a back arrow, then the title. It is the header of
+	// the side panels (their height, divider, button and title), which the
+	// chat header beside it matches.
 	l.back = gtk.NewButton()
+	l.back.AddCSSClass("header-button")
 	l.back.AddCSSClass("starred-back")
 	l.back.SetTooltipText(i18n.T("Back"))
 	setAccessibleLabel(l.back, i18n.T("Back"))
 	l.back.SetChild(newIcon(iconGoBack, backIconSize, ""))
 	l.back.ConnectClicked(func() { h.CloseContent(starredPageID) })
 	title := gtk.NewLabel(i18n.T("Starred messages"))
+	title.AddCSSClass("side-panel-title")
 	title.AddCSSClass("starred-title")
 	title.SetXAlign(0)
 	title.SetHExpand(true)
-	header := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	title.SetEllipsize(pango.EllipsizeEnd)
+	header := gtk.NewBox(gtk.OrientationHorizontal, 16)
+	header.AddCSSClass("side-panel-header")
 	header.AddCSSClass("starred-header")
 	header.Append(l.back)
 	header.Append(title)

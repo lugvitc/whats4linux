@@ -39,37 +39,8 @@
   background-color: @dark_bg;
 }
 
-.starred-header {
-  padding: 10px 16px 6px 12px;
-}
-
-button.starred-back {
-  min-width: 0;
-  min-height: 0;
-  padding: 8px;
-  border: none;
-  border-radius: 9999px;
-  background: none;
-  box-shadow: none;
-  color: @secondary;
-}
-
-button.starred-back:hover {
-  background-color: @divider;
-}
-
-.dark button.starred-back {
-  color: @secondary_dark;
-}
-
-.dark button.starred-back:hover {
-  background-color: rgba(255, 255, 255, 0.1);
-}
-
-.starred-title {
-  font-size: 19px;
-  font-weight: 500;
-}
+/* The page's header is the side panels' (.side-panel-header, its
+ * .header-button and .side-panel-title): nothing of its own here. */
 
 .starred-rows {
   background: none;
