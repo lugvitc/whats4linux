@@ -261,7 +261,7 @@ button.reaction-more {
   box-shadow: none;
 }
 
-/* Each emoji pops in over motionBase with a slight overshoot (≤ 1.04),
+/* Each emoji pops in over motionBase with a slight overshoot (â‰¤ 1.04),
  * staggered by 15ms: the last of the 7 buttons starts 90ms in. The two
  * names let a reopen in the same frame restart the animation. */
 @keyframes reaction-spring {
@@ -431,3 +431,10 @@ button.picker-tab.sticker-star.active {
 
 button.picker-tab.sticker-star.active { color: #b27b00; }
 .dark button.picker-tab.sticker-star.active { color: #ffd279; }
+
+/* ":" suggestions above the composer (emojipopup.go). */
+.emoji-suggest-popup { padding: 4px; }
+.emoji-suggest-row { padding: 4px 8px; }
+.emoji-suggest-char { font-size: 22px; }
+.emoji-suggest-name { color: @secondary; }
+.dark .emoji-suggest-name { color: @secondary_dark; }
