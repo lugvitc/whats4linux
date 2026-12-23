@@ -16,16 +16,8 @@ import (
 // message's sender that is inside the visible part of the timeline (rows
 // scrolled out stay mapped under the header).
 func sbSenderPicture(u *ui) *gtk.Widget {
-	view, ok := sbRectIn(u.chatView.scroll, u.window)
-	if !ok {
-		return nil
-	}
 	return sbFirst(u.chatView.Root, func(w *gtk.Widget) bool {
-		if !w.HasCSSClass("sender-avatar-icon") {
-			return false
-		}
-		r, ok := sbRectIn(w, u.window)
-		return ok && r.y >= view.y && r.bottom() <= view.bottom()
+		return w.HasCSSClass("sender-avatar-icon") && sbInside(u, w, u.chatView.scroll)
 	})
 }
 
@@ -42,11 +34,12 @@ func TestSenderPictureContrast(t *testing.T) {
 			uiStep{"sender picture shown", func(u *ui) bool { return sbSenderPicture(u) != nil }},
 			sbStepPainted(3),
 			uiStep{"measure", func(u *ui) bool {
-				if !r.shoot(u) {
+				pic := sbSenderPicture(u)
+				if pic == nil || !r.shoot(u) {
 					return false
 				}
-				r.read(u, "group chat: sender's default picture", sbSenderPicture(u), 3, false, 0)
-				return true
+				r.read(u, "group chat: sender's default picture", pic, 3, false, 0)
+				return r.settled()
 			}},
 		)...)
 		r.report(t)

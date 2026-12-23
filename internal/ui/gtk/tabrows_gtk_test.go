@@ -7,13 +7,18 @@ package gtkui
 import (
 	"fmt"
 	"image/color"
+	"slices"
 	"testing"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
 // sbRow is one list row of a sidebar tab, in the sidebar's coordinates.
+// The sidebar may be narrower on a tab whose content pane needs more room
+// (a small window at a large UI scale), so right edges are compared by
+// their distance from the sidebar's.
 type sbRow struct {
+	sideW  int // the sidebar's width while this tab was shown
 	what   string
 	row    sbRect // the row's own box (what a hover highlights)
 	avatar sbRect // the picture or pictogram in the avatar column
@@ -34,7 +39,7 @@ func sbMeasureRows(u *ui) (rows []sbRow, ok bool) {
 		return nil, false
 	}
 	for _, w := range sbWidgets(side, sbWithClass(sbRowClasses...)) {
-		var r sbRow
+		r := sbRow{sideW: side.Width()}
 		if r.row, ok = sbRectIn(w, side); !ok {
 			return nil, false
 		}
@@ -82,14 +87,18 @@ func TestTabRowsMatchChats(t *testing.T) {
 		var all []uiStep
 		for _, pc := range scales {
 			all = append(all, sbStepScale(pc)...)
+			// Polled until two measurements in a row agree: nothing is
+			// read while the tab's page is still being laid out.
 			all = append(all, sbTour(func(name string) []uiStep {
 				key := fmt.Sprintf("%d%% %s", pc, name)
+				var last []sbRow
 				return steps(sbStepPainted(3), uiStep{"measure " + key, func(u *ui) bool {
 					rows, ok := sbMeasureRows(u)
-					if ok {
+					settled := ok && slices.Equal(rows, last)
+					if last = rows; settled {
 						got[key] = rows
 					}
-					return ok
+					return settled
 				}})
 			})...)
 		}
@@ -125,7 +134,8 @@ func sbCheckRows(t *testing.T, run string, percent int, got func(name string) []
 			t.Fatalf("%s: Chats row changed: %+v", run, ref)
 		}
 	}
-	want := map[string]int{"chats": 4, "calls": 4, "status": 4, "channels": 3, "communities": 5, "community home": 5}
+	// (A short window shows fewer rows of the two virtual lists.)
+	want := map[string]int{"chats": 2, "calls": 2, "status": 4, "channels": 3, "communities": 5, "community home": 5}
 	if percent != 100 {
 		// The ring around a Status picture keeps its 48 px at every UI
 		// scale (a known gap of the scale layer, not of these rows).
@@ -142,8 +152,9 @@ func sbCheckRows(t *testing.T, run string, percent int, got func(name string) []
 			// A community group in Chats has three lines and a pair of
 			// small pictures in the avatar column: taller, as designed.
 			three := name == "chats" && r.row.h != ref.row.h
-			if r.row.x != ref.row.x || r.row.w != ref.row.w || r.row.h != ref.row.h && !three {
-				t.Errorf("%s: row box x=%d w=%d h=%d, Chats x=%d w=%d h=%d", where, r.row.x, r.row.w, r.row.h, ref.row.x, ref.row.w, ref.row.h)
+			if r.row.x != ref.row.x || r.sideW-r.row.right() != ref.sideW-ref.row.right() || r.row.h != ref.row.h && !three {
+				t.Errorf("%s: row box x=%d to %d px before the edge, h=%d; Chats x=%d to %d px before the edge, h=%d",
+					where, r.row.x, r.sideW-r.row.right(), r.row.h, ref.row.x, ref.sideW-ref.row.right(), ref.row.h)
 			}
 			// A 40 px picture stands in the middle of the 48 px column.
 			if !three && (sbOff(2*r.avatar.x+r.avatar.w, 2*ref.avatar.x+ref.avatar.w, 2*tol) || sbOff(r.avatar.w, ref.avatar.w, tol) && r.avatar.w != scaleSize(40, percent)) {
@@ -166,12 +177,13 @@ func sbCheckRows(t *testing.T, run string, percent int, got func(name string) []
 			}
 			if r.time != (sbRect{}) {
 				times++
-				if r.time.right() != ref.time.right() {
-					t.Errorf("%s: time ends at x=%d, Chats at x=%d", where, r.time.right(), ref.time.right())
+				if r.sideW-r.time.right() != ref.sideW-ref.time.right() {
+					t.Errorf("%s: time ends %d px before the sidebar's edge, in Chats %d px", where, r.sideW-r.time.right(), ref.sideW-ref.time.right())
 				}
 			}
 		}
-		if name != "status" && times == 0 {
+		// (At a large scale a short window may show no such row of Calls.)
+		if name != "status" && times == 0 && percent == 100 {
 			t.Errorf("%s, %s: no row with a time measured", run, name)
 		}
 	}

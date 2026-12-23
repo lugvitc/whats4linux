@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"math"
 	"path/filepath"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -309,25 +310,72 @@ type sbReading struct {
 	want   float64 // WCAG: 4.5 for body-size text, 3 for large text and icons
 }
 
-// sbReadings collects readings from frames of the window.
+// sbRenderGap is the least time between two renders of a polled step.
+// Rendering a window takes longer than the 20 ms poll interval, and a
+// poll timer that is always due starves the frame clock: a fade that is
+// still running then stops where it is and looks finished. In the gap
+// the step returns at once and the frames run.
+const sbRenderGap = 120 * time.Millisecond
+
+// sbQuiet reports whether no page of the window is cross-fading (login
+// to the main page, one content pane to the next).
+func sbQuiet(u *ui) bool { return !u.pages.TransitionRunning() && !u.content.TransitionRunning() }
+
+// sbReadings collects readings from frames of the window. A step takes a
+// frame (shoot), reads from it and ends with settled: it is polled until
+// two frames in a row, sbRenderGap apart, gave the same readings, so
+// nothing is measured in the middle of a fade or a transition.
 type sbReadings struct {
 	dir   string
 	run   string
 	frame image.Image
 	list  []sbReading
 	n     int
+	mark  int         // where this frame's readings start in list
+	prev  []sbReading // the readings of the frame before
+	shot  time.Time   // when the last frame was rendered
 }
 
 // shoot renders the window as painted; the readings that follow are taken
-// from this frame.
+// from this frame. It reports false while a page is cross-fading and
+// during the gap after the frame before.
 func (r *sbReadings) shoot(u *ui) bool {
+	r.mark = len(r.list)
+	if !sbQuiet(u) || time.Since(r.shot) < sbRenderGap {
+		return false
+	}
 	r.n++
 	img, err := sbPainted(u.window, r.dir, fmt.Sprintf("%s-%d", r.run, r.n))
+	r.shot = time.Now()
 	if err != nil {
 		return false
 	}
 	r.frame = img
 	return true
+}
+
+// settled keeps this frame's readings if the frame before gave the same,
+// and drops them otherwise (the step is polled again).
+func (r *sbReadings) settled() bool {
+	now := r.list[r.mark:]
+	if len(now) > 0 && slices.Equal(now, r.prev) {
+		r.prev = nil
+		return true
+	}
+	r.prev = slices.Clone(now)
+	r.list = r.list[:r.mark]
+	return false
+}
+
+// sbInside reports whether w lies wholly inside clip (rows scrolled out
+// of a list stay mapped, under whatever is next to the list).
+func sbInside(u *ui, w, clip gtk.Widgetter) bool {
+	if w == nil || clip == nil {
+		return false
+	}
+	a, ok1 := sbRectIn(w, u.window)
+	b, ok2 := sbRectIn(clip, u.window)
+	return ok1 && ok2 && a.x >= b.x && a.y >= b.y && a.right() <= b.right() && a.bottom() <= b.bottom()
 }
 
 // read measures w in the last frame. core samples only the middle of w

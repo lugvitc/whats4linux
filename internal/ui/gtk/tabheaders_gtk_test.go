@@ -7,12 +7,16 @@ package gtkui
 import (
 	"fmt"
 	"image/color"
+	"reflect"
 	"testing"
 )
 
 // sbHeader is what a sidebar tab's header looks like, in the sidebar's
-// coordinates.
+// coordinates. The sidebar may be narrower on a tab whose content pane
+// needs more room (a small window at a large UI scale), so what hangs on
+// its right edge is compared by its distance from that edge.
 type sbHeader struct {
+	sideW    int // the sidebar's width while this tab was shown
 	bar      sbRect
 	title    sbRect
 	font     string
@@ -41,6 +45,7 @@ func sbMeasureHeader(u *ui, dir, name string) (h sbHeader, ok bool) {
 	if h.bar, ok = sbRectIn(bar, side); !ok {
 		return h, false
 	}
+	h.sideW = side.Width()
 	if title := sbFirst(bar, sbWithClass("sidebar-title", "community-title")); title != nil {
 		h.title, _ = sbRectIn(title, side)
 		h.font = sbFont(title)
@@ -100,14 +105,18 @@ func TestTabHeadersMatchChats(t *testing.T) {
 		var all []uiStep
 		for _, pc := range scales {
 			all = append(all, sbStepScale(pc)...)
+			// Polled until two measurements in a row agree: nothing is
+			// read while the tab's page is still being laid out.
 			all = append(all, sbTour(func(name string) []uiStep {
 				key := fmt.Sprintf("%d%% %s", pc, name)
+				var last sbHeader
 				return steps(sbStepPainted(3), uiStep{"measure " + key, func(u *ui) bool {
 					h, ok := sbMeasureHeader(u, dir, theme+"-"+key)
-					if ok {
+					settled := ok && reflect.DeepEqual(h, last)
+					if last = h; settled {
 						got[key] = h
 					}
-					return ok
+					return settled
 				}})
 			})...)
 		}
@@ -133,7 +142,7 @@ func sbCheckHeaders(t *testing.T, run string, percent int, got func(name string)
 	tol := 1
 	if percent == 100 {
 		tol = 0
-		if ref.bar.h != 64 || ref.title.x != 20 || ref.buttons[0].w != 40 || ref.icons[0].w != 24 || ref.pill != (sbRect{20, 66, ref.bar.w - 40, 40}) {
+		if ref.bar.h != 64 || ref.bar.w != ref.sideW || ref.title.x != 20 || ref.buttons[0].w != 40 || ref.icons[0].w != 24 || ref.pill != (sbRect{20, 66, ref.sideW - 40, 40}) {
 			t.Fatalf("%s: Chats header changed: %+v", run, ref)
 		}
 	}
@@ -170,8 +179,8 @@ func sbCheckHeaders(t *testing.T, run string, percent int, got func(name string)
 			t.Errorf("%s: title not on the header's centre line: %+v in %+v", where, h.title, h.bar)
 		}
 		if name != "communities" && name != "status" { // these two show no search pill
-			if h.pill != ref.pill {
-				t.Errorf("%s: search pill at %+v, Chats at %+v", where, h.pill, ref.pill)
+			if p, r := h.pill, ref.pill; p.x != r.x || p.y != r.y || p.h != r.h || h.sideW-p.right() != ref.sideW-r.right() {
+				t.Errorf("%s: search pill at %+v in a %d px sidebar, Chats at %+v in %d px", where, p, h.sideW, r, ref.sideW)
 			}
 		}
 		if name == "channels" {
@@ -180,8 +189,8 @@ func sbCheckHeaders(t *testing.T, run string, percent int, got func(name string)
 			}
 			continue
 		}
-		if n, r := h.newBtn, ref.newBtn; sbOff(n.x, r.x, tol) || sbOff(n.y, r.y, tol) || n.w != r.w || n.h != r.h {
-			t.Errorf("%s: new button at %+v, Chats at %+v", where, h.newBtn, ref.newBtn)
+		if n, r := h.newBtn, ref.newBtn; sbOff(h.sideW-n.right(), ref.sideW-r.right(), tol) || sbOff(n.y, r.y, tol) || n.w != r.w || n.h != r.h {
+			t.Errorf("%s: new button at %+v in a %d px sidebar, Chats at %+v in %d px", where, n, h.sideW, r, ref.sideW)
 		}
 		if !sbNear(h.newDisc, accent, 2) {
 			t.Errorf("%s: new button is %s, want the green disc %s", where, sbHex(h.newDisc), sbHex(accent))

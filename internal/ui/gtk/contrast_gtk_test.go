@@ -13,10 +13,11 @@ import (
 	"github.com/lugvitc/whats4linux/internal/fake"
 )
 
-// sbChatRow is the bound chat-list row of chatID (nil: not on screen).
+// sbChatRow is the bound chat-list row of chatID that is inside the
+// visible part of the list (nil: none).
 func sbChatRow(u *ui, chatID string) *chatRow {
 	for _, r := range u.sidebar.inbox.rows {
-		if r.id == chatID && r.root.Mapped() {
+		if r.id == chatID && r.root.Mapped() && sbInside(u, r.root, u.sidebar.view.Parent()) {
 			return r
 		}
 	}
@@ -33,32 +34,39 @@ func TestSidebarAndChatContrast(t *testing.T) {
 	dir := t.TempDir()
 	for _, theme := range []string{"light", "dark"} {
 		r := &sbReadings{dir: dir, run: theme}
-		var read, unread string // a read chat and one with an unread count
+		var read, unread string // a read chat and one with an unread count, both in view
+		callTime := func(u *ui) *gtk.Widget {
+			list := sbFirst(u.sidebar.Root, sbWithClass("calls-list"))
+			return sbFirst(list, func(w *gtk.Widget) bool { return w.HasCSSClass("chat-time") && sbInside(u, w, list.Parent()) })
+		}
 		runUISteps(t, newM5WithCalls(t), Options{Theme: theme}, steps(
 			patient(stepLoaded, 3), stepSelf,
-			uiStep{"rows bound", func(u *ui) bool {
+			uiStep{"an unread and a read chat in view", func(u *ui) bool {
 				read, unread = "", ""
-				for _, c := range u.sidebar.list.chats {
-					row := sbChatRow(u, c.ID)
-					if row == nil || c.ParentJID != "" {
+				for i, c := range u.sidebar.list.shown {
+					chat, ok := u.sidebar.list.chat(c)
+					if !ok || chat.ParentJID != "" || chat.ID == fake.M5GroupID {
 						continue
 					}
-					if c.Unread > 0 && unread == "" && c.ID != fake.M5GroupID {
-						unread = c.ID
+					if chat.Unread > 0 && unread == "" {
+						if unread = chat.ID; sbChatRow(u, unread) == nil {
+							u.sidebar.view.ScrollTo(uint(i), gtk.ListScrollNone, nil) // a short window
+							return false
+						}
 					}
-					if c.Unread == 0 && read == "" && !c.LastAt.IsZero() {
-						read = c.ID
+					if chat.Unread == 0 && !chat.LastAt.IsZero() && sbChatRow(u, chat.ID) != nil {
+						read = chat.ID
 					}
 				}
 				return read != "" && unread != ""
 			}},
 			sbStepPainted(3),
 			uiStep{"nothing open", func(u *ui) bool {
-				if !r.shoot(u) {
+				a, b := sbChatRow(u, read), sbChatRow(u, unread)
+				if a == nil || b == nil || !r.shoot(u) {
 					return false
 				}
 				side := u.sidebar.Root
-				a, b := sbChatRow(u, read), sbChatRow(u, unread)
 				r.read(u, "chat list: time", a.time, 4.5, false, 0)
 				r.read(u, "chat list: preview", a.preview, 4.5, false, 80)
 				r.read(u, "chat list: name", a.name, 4.5, false, 60)
@@ -69,23 +77,19 @@ func TestSidebarAndChatContrast(t *testing.T) {
 				r.read(u, "search: icon", sbFirst(side, sbWithClass("search-icon")), 3, false, 0)
 				r.read(u, "welcome: text", sbFirst(u.content, sbWithClass("welcome-text")), 4.5, false, 0)
 				r.read(u, "welcome: title", sbFirst(u.content, sbWithClass("welcome-title")), 3, false, 0)
-				return true
+				return r.settled()
 			}},
 			stepOpenSlow(fake.M5GroupID),
-			uiStep{"row selected", func(u *ui) bool { return sbChatRow(u, fake.M5GroupID) != nil }},
 			sbStepPainted(3),
 			uiStep{"group open", func(u *ui) bool {
-				if !r.shoot(u) {
-					return false
-				}
-				row := sbChatRow(u, fake.M5GroupID)
-				if !row.root.HasCSSClass("selected") {
+				row := sbChatRow(u, fake.M5GroupID) // Select scrolled to it
+				if row == nil || !row.root.HasCSSClass("selected") || !r.shoot(u) {
 					return false
 				}
 				r.read(u, "selected row: time", row.time, 4.5, false, 0)
 				r.read(u, "selected row: preview", row.preview, 4.5, false, 60)
 				r.read(u, "selected row: name", row.name, 4.5, false, 60)
-				return true
+				return r.settled()
 			}},
 			stepTab(callsTabID),
 			uiStep{"calls listed", func(u *ui) bool { c := visibleCalls(u.c.host()); return c != nil && len(c.recent) > 0 }},
@@ -94,12 +98,25 @@ func TestSidebarAndChatContrast(t *testing.T) {
 				if !r.shoot(u) {
 					return false
 				}
-				side := u.sidebar.Root
-				r.read(u, "calls: Add favourite", sbLabel(side, "Add favourite"), 4.5, false, 0)
-				r.read(u, "calls: time", sbFirst(side, func(w *gtk.Widget) bool {
-					return w.HasCSSClass("chat-time") && sbFirst(sbSide(u), sbWithClass("calls-row")) != nil
-				}), 4.5, false, 0)
-				return true
+				r.read(u, "calls: Add favourite", sbLabel(u.sidebar.Root, "Add favourite"), 4.5, false, 0)
+				return r.settled()
+			}},
+			uiStep{"a call's time in view", func(u *ui) bool {
+				if callTime(u) != nil {
+					return true
+				}
+				list := sbFirst(u.sidebar.Root, sbWithClass("calls-list")) // a short window: scroll to the last call
+				list.Cast().(*gtk.ListView).ScrollTo(visibleCalls(u.c.host()).list.NItems()-1, gtk.ListScrollNone, nil)
+				return false
+			}},
+			sbStepPainted(3),
+			uiStep{"call time", func(u *ui) bool {
+				tm := callTime(u)
+				if tm == nil || !r.shoot(u) {
+					return false
+				}
+				r.read(u, "calls: time", tm, 4.5, false, 0)
+				return r.settled()
 			}},
 		)...)
 		r.report(t)
@@ -117,21 +134,49 @@ func TestPollViewVotesContrast(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := &sbReadings{dir: dir, run: theme}
+		// The switched-off button, once it is inside the visible part of
+		// the timeline (a short window shows the top of its card first:
+		// the timeline is scrolled on until the button is in view).
 		off := func(u *ui) *gtk.Widget {
-			return sbFirst(u.chatView.Root, func(w *gtk.Widget) bool { return w.HasCSSClass("poll-view-votes") && !w.Sensitive() })
+			view, ok := sbRectIn(u.chatView.scroll, u.window)
+			b := sbFirst(u.chatView.Root, func(w *gtk.Widget) bool { return w.HasCSSClass("poll-view-votes") && !w.Sensitive() })
+			if !ok || b == nil {
+				return nil
+			}
+			r, laid := sbRectIn(b, u.window)
+			if !laid {
+				return nil
+			}
+			if below := r.bottom() - view.bottom(); below > 0 {
+				u.chatView.adj.SetValue(u.chatView.adj.Value() + float64(below+8))
+				return nil
+			}
+			if r.y < view.y {
+				return nil
+			}
+			return b
 		}
+		jumped := false
 		runUISteps(t, fb, Options{Theme: theme}, steps(
 			patient(stepLoaded, 3),
 			stepOpenSlow(fake.M6GroupID),
-			uiStep{"poll without votes shown", func(u *ui) bool { return off(u) != nil }},
+			uiStep{"jump to the poll", func(u *ui) bool {
+				u.c.Host().JumpToMessage(fake.M6GroupID, fake.M6MsgPollNoVotes, func(found bool) { jumped = found })
+				return true
+			}},
+			// The jump highlights the row for a moment: measure after it.
+			uiStep{"poll without votes shown", func(u *ui) bool { return jumped && off(u) != nil && u.chatView.Highlighted() == "" }},
 			sbStepPainted(3),
 			uiStep{"measure", func(u *ui) bool {
-				if !r.shoot(u) {
+				if off(u) == nil || !r.shoot(u) {
 					return false
 				}
 				b := off(u)
+				if b == nil {
+					return false
+				}
 				r.read(u, "poll without votes: View votes", sbFirst(b, sbOfType("GtkLabel")), 4.5, false, 0)
-				return true
+				return r.settled()
 			}},
 		)...)
 		fb.Close()
