@@ -39,8 +39,22 @@ var uiScaleProps = map[string]bool{
 	"outline-offset": true, "-gtk-icon-size": true,
 }
 
+// uiScaleFineProps are the scalable properties whose px lengths scale to
+// half pixels: type metrics, which reach Pango as they are, and corner
+// radii, which only bend a corner. Every other scalable property places or
+// sizes a box and scales to whole pixels (wholePx): GTK lays a widget out
+// with the whole pixels of a fractional padding but paints its background
+// and border with the fraction, half a pixel off the grid, where a 1 px
+// border is two half-strength rows.
+var uiScaleFineProps = map[string]bool{
+	"font-size": true, "line-height": true, "letter-spacing": true,
+	"border-radius": true, "border-top-left-radius": true, "border-top-right-radius": true,
+	"border-bottom-right-radius": true, "border-bottom-left-radius": true,
+}
+
 // fontScaleCSS scales the type and layout declarations of appCSS by percent
-// (px values rounded to 0.5 px), keeping each rule's selector. Every
+// (px values rounded to 0.5 px, those of box metrics then cut to whole
+// pixels), keeping each rule's selector. Every
 // declaration of a scalable property is repeated, also when its value does
 // not scale (0, 1px, em, %, keywords): the layer sits above the app CSS, so
 // a scaled rule beats every app rule whatever its specificity, and a rule
@@ -76,11 +90,12 @@ func fontScaleCSS(appCSS string, percent int) string {
 }
 
 // scaleDeclValue is the value of a scalable declaration at percent: a font
-// size scales whole, a layout value scales each of its px lengths above 1 px;
-// a value without such lengths comes back unchanged. Pure.
+// size scales whole, a layout value scales each of its px lengths above 1 px
+// (to whole pixels unless prop is one of uiScaleFineProps); a value without
+// such lengths comes back unchanged. Pure.
 func scaleDeclValue(prop, value string, percent int) string {
 	if prop != "font-size" {
-		return scalePxList(value, percent)
+		return scalePxList(value, percent, !uiScaleFineProps[prop])
 	}
 	if v, ok := scalePx(value, percent); ok {
 		return v
@@ -89,11 +104,12 @@ func scaleDeclValue(prop, value string, percent int) string {
 }
 
 // scalePxList scales every px length token in a CSS value ("8px 12px",
-// "0 1px solid") by percent, preserving the rest of the text exactly. Tokens
-// of at most 1 px keep their size so separator hairlines stay crisp, and a
-// number glued to a preceding identifier is never treated as a length
-// (scientific notation like 1e400px stays intact). Pure.
-func scalePxList(value string, percent int) string {
+// "0 1px solid") by percent, to half pixels or (whole) to whole ones,
+// preserving the rest of the text exactly. Tokens of at most 1 px keep their
+// size so separator hairlines stay crisp, and a number glued to a preceding
+// identifier is never treated as a length (scientific notation like 1e400px
+// stays intact). Pure.
+func scalePxList(value string, percent int, whole bool) string {
 	var b strings.Builder
 	for i := 0; i < len(value); {
 		c := value[i]
@@ -112,7 +128,7 @@ func scalePxList(value string, percent int) string {
 		if j+2 <= len(value) && strings.EqualFold(value[j:j+2], "px") {
 			tok := value[i : j+2]
 			if num, err := strconv.ParseFloat(strings.TrimSuffix(strings.ToLower(tok), "px"), 64); err == nil && math.Abs(num) > 1 {
-				if v, ok := scalePx(tok, percent); ok {
+				if v, ok := scalePxTo(tok, percent, whole); ok {
 					tok = v
 				}
 			}
@@ -145,8 +161,29 @@ func startsCSSNumber(s string, i int) bool {
 	return false
 }
 
-// scalePx scales "<number>px" (optionally "!important") by percent.
+// scalePx scales "<number>px" (optionally "!important") by percent, rounded
+// to half a pixel.
 func scalePx(value string, percent int) (string, bool) {
+	return scalePxTo(value, percent, false)
+}
+
+// wholePx is the whole pixels GTK lays a length of f px out at: it drops
+// the fraction (6.5 → 6, -4.5 → -4) and keeps a positive length under 1 px
+// at 1 px. A layer that says so itself changes no widget's size or place;
+// it only moves what the widget paints onto the same pixels. Pure.
+func wholePx(f float64) float64 {
+	if f > 0 && f < 1 {
+		return 1
+	}
+	if f = math.Trunc(f); f == 0 {
+		return 0 // never -0
+	}
+	return f
+}
+
+// scalePxTo scales "<number>px" (optionally "!important") by percent,
+// rounded to half a pixel and then, for whole, cut to whole pixels.
+func scalePxTo(value string, percent int, whole bool) (string, bool) {
 	v, important := strings.CutSuffix(value, "!important")
 	v = strings.TrimSpace(v)
 	num, ok := strings.CutSuffix(strings.ToLower(v), "px")
@@ -158,6 +195,9 @@ func scalePx(value string, percent int) (string, bool) {
 		return "", false
 	}
 	f = math.Round(f*float64(percent)/100*2) / 2
+	if whole {
+		f = wholePx(f)
+	}
 	out := strconv.FormatFloat(f, 'f', -1, 64) + "px"
 	if important {
 		out += " !important"

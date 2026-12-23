@@ -113,10 +113,10 @@ func TestFontScaleCSSLayout(t *testing.T) {
 `
 	got := fontScaleCSS(css, 110)
 	want := []string{
-		".pad { padding: 9px 13px; margin: -4.5px 0 6.5px; }",
+		".pad { padding: 9px 13px; margin: -4px 0 6px; }", // box metrics: whole pixels
 		".edge { border-radius: 11px; }",
-		".icon { -gtk-icon-size: 17.5px; }",
-		".calc { padding: calc(4.5px + 2px); }",
+		".icon { -gtk-icon-size: 17px; }",
+		".calc { padding: calc(4px + 2px); }",
 		".imp { padding: 9px !important; }",
 	}
 	for _, w := range want {
@@ -157,7 +157,7 @@ func TestFontScaleCSSKeepsCascade(t *testing.T) {
 	for _, percent := range []int{80, 130} {
 		got := fontScaleCSS(css, percent)
 		want := []string{
-			".bubble { padding: 8px 11.5px 9px; border-radius: 10.5px; margin-top: 2.5px; min-height: 26px; }",
+			".bubble { padding: 8px 11px 9px; border-radius: 10.5px; margin-top: 2px; min-height: 26px; }",
 			".bubble.poll { padding: 0; }",
 			".bubble.in.tailed { border-top-left-radius: 0; }",
 			".bubble.out.tailed { border-top-right-radius: 0; }",
@@ -166,7 +166,7 @@ func TestFontScaleCSSKeepsCascade(t *testing.T) {
 			".em { padding: 0.5em; line-height: 1.4; }",
 		}
 		if percent == 80 {
-			want[0] = ".bubble { padding: 5px 7px 5.5px; border-radius: 6.5px; margin-top: 1.5px; min-height: 16px; }"
+			want[0] = ".bubble { padding: 5px 7px 5px; border-radius: 6.5px; margin-top: 1px; min-height: 16px; }"
 			want[4] = ".round { border-radius: 50%; border-bottom-left-radius: 3px; border-bottom-right-radius: 1px; }"
 		}
 		for _, w := range want {
@@ -183,15 +183,22 @@ func TestFontScaleCSSKeepsCascade(t *testing.T) {
 // cssPxToken matches a px length in a declaration value of the app CSS.
 var cssPxToken = regexp.MustCompile(`[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)px`)
 
-// wantScaledValue is the reference for a scaled declaration value: every px
-// length above 1 px times percent, rounded to half a pixel; the rest as is.
-func wantScaledValue(value string, percent int) string {
+// wantScaledValue is the reference for a scaled declaration value of prop:
+// every px length above 1 px times percent, rounded to half a pixel and, for
+// a box metric (everything but type metrics and corner radii), cut to whole
+// pixels towards zero; the rest as is.
+func wantScaledValue(prop, value string, percent int) string {
+	fine := prop == "font-size" || prop == "line-height" || prop == "letter-spacing" || strings.HasSuffix(prop, "radius")
 	return cssPxToken.ReplaceAllStringFunc(value, func(tok string) string {
 		f, err := strconv.ParseFloat(strings.TrimSuffix(tok, "px"), 64)
 		if err != nil || math.Abs(f) <= 1 {
 			return tok
 		}
-		return strconv.FormatFloat(math.Round(f*float64(percent)/100*2)/2, 'f', -1, 64) + "px"
+		f = math.Round(f*float64(percent)/100*2) / 2
+		if !fine {
+			f = float64(int64(f))
+		}
+		return strconv.FormatFloat(f, 'f', -1, 64) + "px"
 	})
 }
 
@@ -250,7 +257,7 @@ func TestFontScaleCSSRealStylesheet(t *testing.T) {
 		for i, d := range orig {
 			sel, r, _ := strings.Cut(d, "|")
 			prop, value, _ := strings.Cut(r, "|")
-			if want := sel + "|" + prop + "|" + wantScaledValue(value, percent); got[i] != want {
+			if want := sel + "|" + prop + "|" + wantScaledValue(prop, value, percent); got[i] != want {
 				t.Errorf("%d%%: declaration %d is %q, want %q", percent, i, got[i], want)
 			}
 		}
