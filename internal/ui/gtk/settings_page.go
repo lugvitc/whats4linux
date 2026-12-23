@@ -226,6 +226,9 @@ func (p *settingsPage) buildColumn() gtk.Widgetter {
 	backBtn := gtk.NewButton()
 	backBtn.AddCSSClass("settings-back")
 	backBtn.AddCSSClass("header-button")
+	// Its own size, not the bar's height: a round button (40x40), not a
+	// 40x64 pill that touches the top of the window.
+	backBtn.SetVAlign(gtk.AlignCenter)
 	backBtn.SetChild(newIcon(iconSettingsBack, 24, ""))
 	backBtn.SetTooltipText(i18n.T(settingsBack))
 	settingsA11yLabel(backBtn, i18n.T(settingsBack))

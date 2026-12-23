@@ -328,3 +328,31 @@ func TestTabSkipsWhatSlidesOut(t *testing.T) {
 			func(u *ui) gtk.Widgetter { return u.panel.root }),
 	)...)
 }
+
+// The Settings back button is a round 40x40 button, clear of the top of
+// the window: it was 40x64 (the bar's height), so its hover disc and
+// focus ring were ovals that touched the window's edge.
+func TestSettingsBackButtonIsRound(t *testing.T) {
+	runUISteps(t, newM5(t), Options{}, steps(
+		patient(stepLoaded, 3),
+		stepShow("settings"),
+		uiStep{"the back button's box", func(u *ui) bool {
+			w := nthMapped("button.settings-back", 0)(u)
+			if w == nil {
+				return false
+			}
+			b := gtk.BaseWidget(w)
+			if b.Width() == 0 {
+				return false
+			}
+			bounds, _ := b.ComputeBounds(u.fullPages.layer)
+			if b.Width() != b.Height() {
+				failf("the Settings back button is %dx%d, want a square box for a round button", b.Width(), b.Height())
+			}
+			if bounds.Y() < 4 {
+				failf("the Settings back button starts %.0f px from the top of the window: no room for its ring", bounds.Y())
+			}
+			return true
+		}},
+	)...)
+}
