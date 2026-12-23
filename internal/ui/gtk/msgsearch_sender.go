@@ -89,6 +89,7 @@ func (sp *senderPicker) build() {
 
 	sp.pop = guardPopover(gtk.NewPopover())
 	sp.pop.AddCSSClass("msg-search-popover")
+	sp.pop.SetHasArrow(false)
 	sp.pop.SetChild(box)
 	sp.pop.SetParent(sp.p.senderBtn)
 }

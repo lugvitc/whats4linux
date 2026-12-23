@@ -98,6 +98,11 @@ list.msg-search-senders {
   background: none;
 }
 
+/* In the people popover the names take the sheet's text colour. */
+list.msg-search-senders {
+  color: inherit;
+}
+
 row.msg-search-row {
   padding: 8px;
   border-radius: 12px;
@@ -126,8 +131,27 @@ row.msg-search-sender {
   font-weight: bold;
 }
 
+/* The theme resets a popover's font to the desktop's. */
+popover.msg-search-popover {
+  font-size: 14px;
+}
+
+button.msg-search-end {
+  padding: 6px 12px;
+  border: none;
+  border-radius: 12px;
+  box-shadow: none;
+  background: @light_secondary;
+  color: @primary;
+}
+
+button.msg-search-end:hover {
+  background: #e6eaea;
+}
+
 button.msg-search-end:checked {
   background: alpha(@accent, 0.2);
+  box-shadow: inset 0 0 0 1px @accent;
 }
 
 .msg-search-end-name {
@@ -146,5 +170,8 @@ calendar.msg-search-calendar > grid > label.day-number:checked {
 .dark .msg-search-footer, .dark .msg-search-pop-note, .dark .msg-search-when,
 .dark .msg-search-end-name { color: @secondary_dark; }
 .dark button.msg-search-filter.active { color: @accent; }
+.dark button.msg-search-end { background: @dark_tertiary; color: @dark_text; }
+.dark button.msg-search-end:hover { background: #393b3b; }
+.dark button.msg-search-end:checked { background: alpha(@accent, 0.2); }
 row.msg-search-row:hover, row.msg-search-sender:hover { background-color: @hover; }
 .dark row.msg-search-row:hover, .dark row.msg-search-sender:hover { background-color: @hover_dark; }

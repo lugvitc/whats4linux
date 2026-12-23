@@ -1,0 +1,95 @@
+/* Popups that would otherwise show GTK's stock frame: popovers without
+ * rules of their own, the calendar, context menus of text fields and
+ * tooltips. The selectors name the app window (a stock GTK dialog keeps
+ * its theme) and are no more specific than the `popover.name > contents`
+ * of a feature file, which comes later and so overrides them. */
+
+/* ---------- popover sheet ---------- */
+
+.main-window popover > contents,
+.main-window popover > arrow {
+  border: 1px solid @divider;
+  background-color: @panel;
+  color: @primary;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.16);
+}
+
+.main-window popover > contents {
+  border-radius: 16px;
+}
+
+.dark popover > contents,
+.dark popover > arrow {
+  border-color: @divider_dark;
+  background-color: @sheet_dark;
+  color: @dark_text;
+}
+
+/* ---------- calendar ---------- */
+
+.main-window calendar {
+  border: none;
+  background: none;
+  color: inherit;
+  font-size: 14px;
+}
+
+.main-window calendar > header {
+  border-bottom: none;
+  margin-bottom: 4px;
+}
+
+.main-window calendar > header > button {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 9999px;
+  color: @secondary;
+}
+
+.dark calendar > header > button {
+  color: @secondary_dark;
+}
+
+.main-window calendar > header > button:hover {
+  background-color: @hover;
+}
+
+.dark calendar > header > button:hover {
+  background-color: @hover_dark;
+}
+
+.main-window calendar > grid > label.day-name {
+  color: @secondary;
+  font-size: 12px;
+}
+
+.dark calendar > grid > label.day-name {
+  color: @secondary_dark;
+}
+
+.main-window calendar > grid > label.day-number {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 4px;
+  border-radius: 9999px;
+}
+
+.main-window calendar > grid > label.today {
+  box-shadow: inset 0 0 0 1px @accent;
+}
+
+.main-window calendar > grid > label.day-number:checked {
+  background-color: alpha(@accent, 0.2);
+}
+
+.main-window calendar > grid > label.day-number:selected {
+  border-radius: 9999px;
+  background-color: @accent;
+  color: @on_accent;
+  box-shadow: none;
+}
+
+.main-window calendar > grid > label:focus {
+  outline-color: alpha(@accent, 0.5);
+}

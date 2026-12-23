@@ -53,8 +53,15 @@ button.poll-dialog-emoji { min-width: 36px; min-height: 36px; padding: 0; border
 .poll-end-row .poll-end-fields { border-bottom: 1px solid @secondary; }
 .poll-end-row .poll-end-fields:focus-within { border-color: @accent; }
 .poll-end-row .poll-end-fields entry { min-width: 0; padding: 0; border: none; background: none; box-shadow: none; }
+/* The theme resets a popover's font to the desktop's. */
+popover.poll-end-popover { font-size: 14px; }
+.poll-time-title { color: @secondary; font-size: 12px; }
+.dark .poll-time-title { color: @secondary_dark; }
+.poll-time-list { background: none; color: inherit; }
 .poll-time-list row { min-height: 36px; padding: 8px; border-radius: 8px; }
-.poll-time-list row:selected { background: @accent; color: @on_accent; }
+.poll-time-list row:hover { background: @hover; }
+.dark .poll-time-list row:hover { background: @hover_dark; }
+.poll-time-list row:selected, .dark .poll-time-list row:selected { background: @accent; color: @on_accent; }
 .poll-dialog placeholder, .dialog-search placeholder { color: @secondary; opacity: 1; }
 .dark .poll-dialog placeholder, .dark .dialog-search placeholder { color: @secondary_dark; }
 .poll-dialog selection, .dialog-search selection { background-color: alpha(@accent,0.3); color: inherit; }

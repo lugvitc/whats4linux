@@ -400,6 +400,8 @@ func (d *pollDialog) build() gtk.Widgetter {
 	calendarBtn.SetChild(newIcon(iconSearchCalendar, 18, ""))
 	setAccessibleLabel(calendarBtn, i18n.T("Choose end date"))
 	calendarPop := guardPopover(gtk.NewPopover())
+	calendarPop.AddCSSClass("poll-end-popover")
+	calendarPop.SetHasArrow(false)
 	calendarPop.SetChild(d.endCalendar)
 	calendarPop.SetParent(calendarBtn)
 	calendarBtn.ConnectClicked(func() {
@@ -442,11 +444,15 @@ func (d *pollDialog) build() gtk.Widgetter {
 		scroll *gtk.ScrolledWindow
 	}{{i18n.T("Hour"), hourScroll}, {i18n.T("Minute"), minuteScroll}} {
 		col := gtk.NewBox(gtk.OrientationVertical, 4)
-		col.Append(gtk.NewLabel(cfg.title))
+		title := gtk.NewLabel(cfg.title)
+		title.AddCSSClass("poll-time-title")
+		col.Append(title)
 		col.Append(cfg.scroll)
 		pickerRow.Append(col)
 	}
 	timePop := guardPopover(gtk.NewPopover())
+	timePop.AddCSSClass("poll-end-popover")
+	timePop.SetHasArrow(false)
 	timePop.SetChild(pickerRow)
 	pickerHour.ConnectRowSelected(func(row *gtk.ListBoxRow) {
 		if row == nil {
@@ -725,6 +731,8 @@ func (d *pollDialog) emojiButton(entry *gtk.Entry) *gtk.Button {
 				entry.GrabFocus()
 			})
 			pop = guardPopover(gtk.NewPopover())
+			pop.AddCSSClass("emoji-popover") // the tray is the frame
+			pop.SetHasArrow(false)
 			pop.SetChild(tray.Root())
 			pop.SetParent(btn)
 			tray.onEscape = pop.Popdown

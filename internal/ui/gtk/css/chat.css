@@ -411,7 +411,7 @@ button.composer-action:hover { background-color: rgba(0,0,0,0.07); }
 }
 .voice-recording-bar menubutton.voice-source > button:hover { background: @hover_dark; }
 .voice-recording-bar button.voice-recording-mic { color: @destructive_dark; }
-.voice-source-popover > contents { background: @sheet_dark; color: @dark_text; border-radius: 16px; border: 1px solid @divider_dark; }
+popover.voice-source-popover > contents { background: @sheet_dark; color: @dark_text; border-radius: 16px; border: 1px solid @divider_dark; }
 .voice-source-panel { padding: 2px; min-width: 250px; }
 .voice-source-popover button.voice-source-row {
   min-height: 34px;

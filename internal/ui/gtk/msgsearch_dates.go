@@ -59,7 +59,10 @@ func (dp *datePicker) build() {
 	done := gtk.NewButtonWithLabel(i18n.T("Done"))
 	done.AddCSSClass("msg-search-dates-done")
 	done.ConnectClicked(func() { dp.pop.Popdown() })
+	// The confirm dialog's buttons: Cancel-like and the default one.
+	done.AddCSSClass("info-dialog-confirm")
 	buttons := gtk.NewBox(gtk.OrientationHorizontal, 6)
+	buttons.AddCSSClass("info-dialog-buttons")
 	buttons.SetHAlign(gtk.AlignEnd)
 	buttons.Append(clear)
 	buttons.Append(done)
@@ -72,6 +75,7 @@ func (dp *datePicker) build() {
 
 	dp.pop = guardPopover(gtk.NewPopover())
 	dp.pop.AddCSSClass("msg-search-popover")
+	dp.pop.SetHasArrow(false)
 	dp.pop.SetChild(box)
 	dp.pop.SetParent(dp.p.dateBtn)
 }
