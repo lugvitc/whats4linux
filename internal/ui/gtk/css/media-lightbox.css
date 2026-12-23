@@ -83,13 +83,17 @@ button.lightbox-play {
   padding: 18px;
   border: none;
   border-radius: 9999px;
-  background-color: rgba(0, 0, 0, 0.55);
+  background: rgba(0, 0, 0, 0.55);
   box-shadow: none;
   color: #ffffff;
 }
 
 button.lightbox-play:hover {
-  background-color: rgba(0, 0, 0, 0.7);
+  background: rgba(0, 0, 0, 0.7);
+}
+
+button.lightbox-play:active {
+  background: rgba(0, 0, 0, 0.8);
 }
 
 button.lightbox-close:focus-visible,
