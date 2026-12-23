@@ -12,18 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
-
-// paintedImage is w as it paints itself (nothing behind it).
-func paintedImage(w gtk.Widgetter, path string) (image.Image, error) {
-	bw := gtk.BaseWidget(w)
-	if err := saveWidgetPNG(w, bw.Width(), bw.Height(), path); err != nil {
-		return nil, err
-	}
-	return readPNG(path)
-}
 
 // rgbaAt is the pixel of img at x, y as 8-bit NRGBA.
 func rgbaAt(img image.Image, x, y int) color.NRGBA {

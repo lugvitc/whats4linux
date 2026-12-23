@@ -31,9 +31,9 @@ func (s barShape) String() string {
 		s.bar, s.card, s.close, s.closeInCard, s.pillTop, s.joined)
 }
 
-// rectIn is w's bounds in target, in whole px (ok false when they are not
+// measuredIn is w's bounds in target, in whole px (ok false when they are not
 // whole or w is not mapped).
-func rectIn(w, target gtk.Widgetter) (r [4]int, ok bool) {
+func measuredIn(w, target gtk.Widgetter) (r [4]int, ok bool) {
 	bw := gtk.BaseWidget(w)
 	b, okB := bw.ComputeBounds(target)
 	if !okB || !bw.Mapped() {
@@ -54,10 +54,10 @@ func barShapeOf(k *composer, root, card gtk.Widgetter, closeBtn *gtk.Button) (ba
 	var s barShape
 	var ok1, ok2, ok3, ok4 bool
 	var pill [4]int
-	s.bar, ok1 = rectIn(root, k.root)
-	s.card, ok2 = rectIn(card, k.root)
-	s.close, ok3 = rectIn(closeBtn, k.root)
-	pill, ok4 = rectIn(k.row, k.root)
+	s.bar, ok1 = measuredIn(root, k.root)
+	s.card, ok2 = measuredIn(card, k.root)
+	s.close, ok3 = measuredIn(closeBtn, k.root)
+	pill, ok4 = measuredIn(k.row, k.root)
 	s.pillTop = pill[1]
 	s.closeInCard = sameObject(closeBtn.Parent(), card)
 	s.joined = k.row.HasCSSClass("replying") || k.row.HasCSSClass(composerEditingClass)
