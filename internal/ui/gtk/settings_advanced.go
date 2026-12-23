@@ -33,12 +33,12 @@ const (
 
 // Texts of the screen (React AdvancedScreen; "JS" dropped).
 const (
-	advancedReloadTitle  = "Reload Customizations"
+	advancedReloadTitle  = "Reload customizations"
 	advancedReloadDesc   = "Reload custom CSS from disk. Useful if you edited the file externally."
 	advancedReloadButton = "Reload CSS"
-	advancedSessionTitle = "Session Management"
+	advancedSessionTitle = "Session management"
 	advancedSessionDesc  = "Re-initialize the WhatsApp connection. Use this if you're experiencing sync issues."
-	advancedReinitButton = "Re-initialize Connection"
+	advancedReinitButton = "Re-initialize connection"
 	advancedReloaded     = "Custom CSS reloaded from disk"
 	advancedReconnecting = "Reconnecting…"
 	advancedReconnectErr = "Couldn't re-initialize the connection"

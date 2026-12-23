@@ -24,12 +24,12 @@ func newSettingsGeneral(sc *settingsCtx) gtk.Widgetter {
 func settingsGeneralRows(*Host) []settingsRow {
 	var rows []settingsRow
 	if linuxDesktop {
-		rows = append(rows, settingsToggleRow("start-at-login", i18n.T("Start Whatsapp at login"), "",
+		rows = append(rows, settingsToggleRow("start-at-login", i18n.T("Start WhatsApp at login"), "",
 			func(s model.Settings) bool { return s.StartAtLogin },
 			func(s *model.Settings, on bool) { s.StartAtLogin = on }, settingsToggleOpts{errText: startAtLoginSaveError}))
 	}
 	if linuxDesktop || startNativeTray != nil {
-		rows = append(rows, settingsToggleRow("minimize-to-tray", i18n.T("Minimize to system tray"), i18n.T("Keep Whatsapp running after closing the application window"),
+		rows = append(rows, settingsToggleRow("minimize-to-tray", i18n.T("Minimize to system tray"), i18n.T("Keep WhatsApp running after closing the application window"),
 			func(s model.Settings) bool { return s.MinimizeToTray },
 			func(s *model.Settings, on bool) { s.MinimizeToTray = on }, settingsToggleOpts{}))
 	}
@@ -52,7 +52,7 @@ func settingsGeneralRows(*Host) []settingsRow {
 		settingsDropdownRow("language", i18n.T("Language"), names,
 			func(s model.Settings) int { return languageIndex(langs, s.Language) },
 			func(s *model.Settings, i int) { s.Language = langs[i].Tag }), // always the code
-		settingsDropdownRow("font-size", i18n.T("Font Size"), sizes,
+		settingsDropdownRow("font-size", i18n.T("Font size"), sizes,
 			func(s model.Settings) int { return slices.Index(scales, s.FontScale) },
 			func(s *model.Settings, i int) { s.FontScale = scales[i] }),
 		settingsTextRow(i18n.T("Use Ctrl + / - to increase or decrease font size")),

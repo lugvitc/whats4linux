@@ -116,16 +116,16 @@ func TestSettingsSearchFindsScreensAndRows(t *testing.T) {
 				query string
 				want  []string // prefixes, in order
 			}{
-				{"help", []string{"Help and feedback | ", "Disable Link Previews | Privacy · To help", "Help centre | Help and feedback"}},
+				{"help", []string{"Help and feedback | ", "Disable link previews | Privacy · To help", "Help centre | Help and feedback"}},
 				{"SHORTCUTS", []string{"Keyboard shortcuts | "}},
 				{" log out ", []string{"Log out"}},
-				{"read rec", []string{"Read Receipts | Privacy · If turned off"}},
+				{"read rec", []string{"Read receipts | Privacy · If turned off"}},
 				{"creating a new line", []string{"Enter is send | Chats · "}},
 				{"dark", []string{"Theme | Chats"}},
-				{"130%", []string{"Font Size | General"}},
-				{"custom css", []string{"Custom CSS | Advanced", "Reload Customizations | Advanced"}},
-				{"session", []string{"Session Management | Advanced"}},
-				{"security notif", []string{"Security Notifications | Account"}},
+				{"130%", []string{"Font size | General"}},
+				{"custom css", []string{"Custom CSS | Advanced", "Reload customizations | Advanced"}},
+				{"session", []string{"Session management | Advanced"}},
+				{"security notif", []string{"Security notifications | Account"}},
 				{"show pre", []string{"Show previews | Notifications"}},
 				{"call notif", []string{"Call notifications | Notifications · "}},
 				{"nothing like this", nil},
@@ -308,7 +308,7 @@ func TestSettingsSearchReveals(t *testing.T) {
 		// A dropdown, a link and a section of other screens.
 		setSearchOpened("renderer", "Renderer", "Renderer"),
 		setSearchOpened("source", "Source code", "Source code"),
-		setSearchOpened("session", "Session Management", "Session Management"),
+		setSearchOpened("session", "Session management", "Session management"),
 		setSearchOpened("custom css", "Custom CSS", "Custom CSS"),
 	)...)
 }
@@ -327,7 +327,7 @@ func TestSettingsSearchRevealEnds(t *testing.T) {
 	open := func(u *ui) {
 		p = setTestPage(u)
 		p.search.SetText("security")
-		setSearchOpen(p, "Security Notifications")
+		setSearchOpen(p, "Security notifications")
 		if p.hit == nil {
 			failf("nothing revealed")
 		}
@@ -346,7 +346,7 @@ func TestSettingsSearchRevealEnds(t *testing.T) {
 			p.push("x", gtk.NewLabel("x"))
 			over("nested")
 			// The entry leads out of the nested screen again.
-			setSearchOpen(p, "Security Notifications")
+			setSearchOpen(p, "Security notifications")
 			if p.Nested() || p.hit == nil {
 				failf("nested %v, revealed %v", p.Nested(), p.hit != nil)
 			}
@@ -636,7 +636,7 @@ func TestSettingsSearchA11y(t *testing.T) {
 			setTestPage(u).search.SetText("read rec")
 			return true
 		}},
-		stepATSPI(probe, "result", func() []string { return []string{"state", "Read Receipts", "list item"} }, func(_ *ui, r atspiReply) {
+		stepATSPI(probe, "result", func() []string { return []string{"state", "Read receipts", "list item"} }, func(_ *ui, r atspiReply) {
 			if !r.Found || !strings.Contains(r.Name, "Privacy") {
 				failf("result %+v", r)
 			}

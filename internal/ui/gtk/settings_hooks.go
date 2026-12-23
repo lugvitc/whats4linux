@@ -20,7 +20,7 @@ func init() {
 
 // settingsBuiltinScreens are the screens T6 provides (Advanced is T7's).
 var settingsBuiltinScreens = []settingsScreenSpec{
-	{ID: "general", Label: "General", Description: "Startup and Close", Icon: iconSettingsGear, Order: 10, New: newSettingsGeneral, Rows: settingsGeneralRows},
+	{ID: "general", Label: "General", Description: "Startup and close", Icon: iconSettingsGear, Order: 10, New: newSettingsGeneral, Rows: settingsGeneralRows},
 	{ID: "account", Label: "Account", Description: "Security notifications, account info", Icon: iconSettingsAccount, Order: 20, New: newSettingsAccount, Rows: settingsAccountRows},
 	{ID: "privacy", Label: "Privacy", Description: "Read receipts, unknown accounts, link previews", Icon: iconSettingsLock, Order: 30, New: newSettingsPrivacy, Rows: settingsPrivacyRows},
 	{ID: "chats", Label: "Chats", Description: "Theme, chat settings", Icon: iconSettingsChat, Order: 40, New: newSettingsChats, Rows: settingsChatsRows},

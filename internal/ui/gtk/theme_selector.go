@@ -32,12 +32,12 @@ const themeSelGap = 12
 
 // Texts of the selector (React ComponentColorSelector).
 const (
-	themeSelHeading     = "Customize Colors"
+	themeSelHeading     = "Customize colors"
 	themeSelPlaceholder = "Select a component"
 	themeSelPick        = "Pick a component to start editing"
-	themeSelLive        = "Live Preview"
-	themeSelSave        = "Save Settings"
-	themeSelReset       = "Reset to Defaults"
+	themeSelLive        = "Live preview"
+	themeSelSave        = "Save settings"
+	themeSelReset       = "Reset to defaults"
 	themeSelInvalid     = "Colours that aren't #rgb, #rrggbb or #rrggbbaa were not saved"
 	themeSelChooseTitle = "Choose a colour"
 )

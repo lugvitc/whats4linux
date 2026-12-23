@@ -103,10 +103,10 @@ var themeSelRules = []themeSelRule{
 
 // themeSelGroupLabels are the msgids of the group names (React's keys).
 var themeSelGroupLabels = []struct{ ID, Label string }{
-	{"DropDown", "DropDown"},
+	{"DropDown", "Drop-down"},
 	{"Button", "Button"},
-	{"Keyboard Shortcut", "Keyboard Shortcut"},
-	{"Chat Bubble", "Chat Bubble"},
+	{"Keyboard Shortcut", "Keyboard shortcut"},
+	{"Chat Bubble", "Chat bubble"},
 }
 
 // themeSelGroups lists the groups in React order.

@@ -54,7 +54,7 @@ const customCSSIOTimeout = 10 * time.Second
 const (
 	customCSSTitle         = "Custom CSS"
 	customCSSPlaceholder   = "/* Enter custom CSS here */"
-	customCSSSave          = "Save Custom CSS"
+	customCSSSave          = "Save custom CSS"
 	customCSSRevert        = "Revert"
 	customCSSApplied       = "Applied"
 	customCSSLoading       = "Loading…"

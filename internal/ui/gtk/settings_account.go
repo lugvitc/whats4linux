@@ -32,7 +32,7 @@ func settingsAccountRows(*Host) []settingsRow {
 	sw := settingsSecurityToggle()
 	security.Keywords = []string{sw.Title, sw.Desc}
 	return []settingsRow{
-		settingsLinkRow("delete", iconMsgDelete, i18n.T("How to Delete my account"), func(*settingsCtx) { openLinkFn(settingsDeleteAccountURL) }),
+		settingsLinkRow("delete", iconMsgDelete, i18n.T("How to delete my account"), func(*settingsCtx) { openLinkFn(settingsDeleteAccountURL) }),
 		security,
 	}
 }
@@ -44,10 +44,10 @@ func newSettingsSecurity(sc *settingsCtx) gtk.Widgetter {
 	col.Append(newSettingsParagraph(i18n.T("End-to-end encryption keeps your personal messages and calls between you and the people you choose. No one outside of the chat, not even WhatsApp, can read, listen to, or share them. This includes your:")))
 	list := gtk.NewBox(gtk.OrientationVertical, 0)
 	for _, item := range []string{
-		i18n.T("Text and Voice messages"),
-		i18n.T("Audio and Video calls"),
+		i18n.T("Text and voice messages"),
+		i18n.T("Audio and video calls"),
 		i18n.T("Photos, videos and documents"),
-		i18n.T("Location Sharing"),
+		i18n.T("Location sharing"),
 		i18n.T("Status updates"),
 	} {
 		list.Append(newSettingsLink(iconCallCheck, item, nil))
@@ -57,7 +57,7 @@ func newSettingsSecurity(sc *settingsCtx) gtk.Widgetter {
 	learn.AddCSSClass("settings-learn-more")
 	learn.AddCSSClass("flat")
 	learn.SetHAlign(gtk.AlignStart)
-	learn.SetLabel(i18n.T("Learn More"))
+	learn.SetLabel(i18n.T("Learn more"))
 	learn.ConnectClicked(func() { openLinkFn(settingsSecurityURL) })
 	col.Append(learn)
 	col.Append(settingsSecurityToggle().New(sc))
@@ -73,4 +73,4 @@ func settingsSecurityToggle() settingsRow {
 }
 
 // settingsSecurityTitle is the nested screen's title.
-func settingsSecurityTitle() string { return i18n.T("Security Notifications") }
+func settingsSecurityTitle() string { return i18n.T("Security notifications") }
