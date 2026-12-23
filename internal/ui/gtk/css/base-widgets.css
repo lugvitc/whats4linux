@@ -25,3 +25,14 @@ radio:indeterminate {
   background: @accent;
   color: @on_accent;
 }
+
+/* ---------- drop targets ---------- */
+
+/* While something is dragged over a widget that accepts drops, GTK sets
+ * :drop(active) on it and the theme frames it in its own green and
+ * recolours the caret. The app shows its own indication (.drop-active on
+ * the chat area, media-attach.css). */
+*:drop(active) {
+  box-shadow: none;
+  caret-color: @accent;
+}
