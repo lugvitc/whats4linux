@@ -63,10 +63,10 @@ func layoutOf(u *ui) []string {
 	return out
 }
 
-// stepFrames waits until the window painted n more frames, asking for a
+// stepLayoutFrames waits until the window painted n more frames, asking for a
 // layout in each: a CSS layer is resolved and laid out in the frames after
 // it is set, and a layout that comes out the same gives no other sign.
-func stepFrames(n int) uiStep {
+func stepLayoutFrames(n int) uiStep {
 	var clock *gdk.FrameClock
 	var handler coreglib.SignalHandle
 	frames := 0
@@ -155,7 +155,7 @@ func TestUIScaleLayerKeepsLayout(t *testing.T) {
 			compare := func(state string) []uiStep {
 				var whole []string
 				return []uiStep{
-					stepFrames(4),
+					stepLayoutFrames(4),
 					stepTimelineEnd,
 					stepStill(),
 					{"layout under the app's layer: " + state, func(u *ui) bool { whole = layoutOf(u); return true }},
@@ -168,7 +168,7 @@ func TestUIScaleLayerKeepsLayout(t *testing.T) {
 						}
 						return true
 					}},
-					stepFrames(6),
+					stepLayoutFrames(6),
 					stepTimelineEnd,
 					stepStill(),
 					{"compare: " + state, func(u *ui) bool {

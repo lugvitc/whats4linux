@@ -18,11 +18,11 @@ import (
 	"github.com/lugvitc/whats4linux/internal/fake"
 )
 
-// stepFrames runs the actions in order, each once the two frames after
+// stepFramesThen runs the actions in order, each once the two frames after
 // the one before have been painted (a restyle or a new selection is on
 // screen by then). An action that returns false runs again two frames
 // later.
-func stepFrames(name string, actions ...func(u *ui) bool) uiStep {
+func stepFramesThen(name string, actions ...func(u *ui) bool) uiStep {
 	i, frames, at := 0, 0, -2
 	hooked := false
 	return uiStep{name, func(u *ui) bool {
@@ -182,7 +182,7 @@ func runSelectionCases(t *testing.T, scenario, theme string, cases []selCase) {
 					bad = append(bad, what+": not on screen")
 					return nil, true
 				}
-				parts = append(parts, stepFrames("selection of "+what,
+				parts = append(parts, stepFramesThen("selection of "+what,
 					func(u *ui) bool {
 						w := tg.widget(u)
 						if w == nil {
