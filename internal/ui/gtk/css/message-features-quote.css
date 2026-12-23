@@ -94,7 +94,8 @@ button.quote:active {
 
 .dark .reply-bar { background-color: #242525; }
 
-.composer-pill.replying { border-radius: 0 0 20px 20px; }
+.composer-pill.replying,
+.composer-pill.editing { border-radius: 0 0 20px 20px; }
 .reply-bar .quote-box { background-color: #f0f2f5; }
 .dark .reply-bar .quote-box { background-color: #1d1e1e; }
 .reply-bar .quote-body { padding: 10px 9px; }

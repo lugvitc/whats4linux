@@ -86,6 +86,11 @@ func editVisible(a MessageActionCtx) bool {
 		view.CanEdit(a.Msg, a.Chat, sendLocked(a.Host, a.Chat.ID), serverNowOf(a.Host))
 }
 
+// composerEditingClass marks the composer's input row while the edit bar
+// sits on it: the row's top corners are square then, as under the reply
+// bar (its "replying" class), so bar and row make one card.
+const composerEditingClass = "editing"
+
 // editBar is the "edit" composer accessory: the message being edited and
 // a close button. It contributes no send options; the edit interceptor
 // reads it.
@@ -115,12 +120,13 @@ func newEditBar(h *Host) ComposerAccessory {
 	e.close.SetTooltipText(i18n.T("Cancel edit"))
 	e.close.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel},
 		[]coreglib.Value{*coreglib.NewValue(i18n.T("Cancel edit"))})
-	e.close.SetVAlign(gtk.AlignStart)
+	// Inside the card and centred, like the reply bar's.
+	e.close.SetVAlign(gtk.AlignCenter)
 	e.close.ConnectClicked(func() {
 		e.cancel()
 		e.h.ComposerFocus()
 	})
-	e.root.Append(e.close)
+	e.view.box.Append(e.close)
 	return e
 }
 
@@ -177,6 +183,7 @@ func (e *editBar) set(chatID string, m model.Message, markup string) {
 	e.view.show(view.QuoteOf(m), dark)
 	e.view.name.SetText(i18n.T("Edit message"))
 	e.root.SetVisible(true)
+	setClass(&in.row.Widget, composerEditingClass, true)
 	in.setText(markup)
 }
 
@@ -197,6 +204,9 @@ func (e *editBar) reset() {
 	e.chatID, e.msgID, e.original, e.draft = "", "", "", ""
 	e.view.dropThumb()
 	e.root.SetVisible(false)
+	if e.h.chat != nil && e.h.chat.input != nil {
+		setClass(&e.h.chat.input.row.Widget, composerEditingClass, false)
+	}
 }
 
 // editBarOf is the edit bar of h's composer (nil without one).
