@@ -74,13 +74,13 @@
   color: @dark_text;
 }
 
-/* QR stays white with a quiet zone in both themes. */
+/* QR stays white with a quiet zone in both themes. No frame: a shadow
+   under the box was a lone grey line on the white card. */
 .login-qr {
   background-color: #ffffff;
   padding: 8px;
   border-radius: 8px;
   margin-bottom: 24px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 .login-qr image {
