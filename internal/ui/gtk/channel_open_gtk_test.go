@@ -14,6 +14,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -257,6 +258,53 @@ func TestChannelOpenByJIDIsNamed(t *testing.T) {
 			u.c.Host().SelectChat(fake.M5ContactID)
 			if got := u.chatView.name.Text(); got != contactName {
 				failf("contact named %q, want %q", got, contactName)
+			}
+			return true
+		}},
+	)...)
+}
+
+// The open channel has no chat-list value to follow, so the chat view's own
+// follows its mute and name: the header menu offers Unmute after a mute.
+func TestChannelOpenFollowsUpdates(t *testing.T) {
+	setupChatInfo(t)
+	b := &channelMuter{Backend: newM5(t)}
+	id := fake.M5ChannelIDs[0]
+	menuHas := func(u *ui, label string) bool {
+		chat, _ := u.c.Host().OpenChat()
+		return slices.ContainsFunc(chatHeaderMenuItems(u.c.Host(), chat), func(i chatHeaderMenuItem) bool { return i.label == i18n.T(label) })
+	}
+	until := time.Now().Add(time.Hour)
+	runUISteps(t, b, Options{}, steps(
+		patient(stepLoaded, 3),
+		uiStep{"open", func(u *ui) bool {
+			h := u.c.Host()
+			h.SelectChatWith(model.Chat{ID: id, Name: "Tech"})
+			if !menuHas(u, "Mute notifications") {
+				failf("no mute item")
+			}
+			u.handle(model.Event{Type: model.EventChatMuted, ChatID: id, Muted: true})
+			if chat, _ := h.OpenChat(); !chat.Muted || !chat.MutedUntil.IsZero() || !menuHas(u, "Unmute notifications") {
+				failf("after a mute: %+v", chat)
+			}
+			u.handle(model.Event{Type: model.EventChatMuted, ChatID: id})
+			if chat, _ := h.OpenChat(); chat.Muted || !menuHas(u, "Mute notifications") {
+				failf("after an unmute: %+v", chat)
+			}
+			u.handle(model.Event{Type: model.EventChatMuted, ChatID: id, Muted: true, Chat: &model.Chat{ID: id, Name: "Tech", Muted: true, MutedUntil: until}})
+			if chat, _ := h.OpenChat(); !chat.Muted || !chat.MutedUntil.Equal(until) {
+				failf("after a timed mute: %+v", chat)
+			}
+			u.handle(model.Event{Type: model.EventChatUpdate, ChatID: id, Chat: &model.Chat{ID: id, Name: "Tech Weekly", Kind: model.ChatNewsletter}})
+			if chat, _ := h.OpenChat(); chat.Name != "Tech Weekly" || chat.Muted || u.chatView.name.Text() != "Tech Weekly" {
+				failf("after an update: %+v, header %q", chat, u.chatView.name.Text())
+			}
+			// Nothing of another channel, and no name lost to an update without one.
+			u.handle(model.Event{Type: model.EventChatMuted, ChatID: fake.M5ChannelIDs[1], Muted: true})
+			u.handle(model.Event{Type: model.EventChatUpdate, ChatID: id, Chat: &model.Chat{ID: id}})
+			u.handle(model.Event{Type: model.EventChatUpdate, ChatID: id})
+			if chat, _ := h.OpenChat(); chat.Name != "Tech Weekly" || chat.Muted {
+				failf("after unrelated events: %+v", chat)
 			}
 			return true
 		}},

@@ -947,6 +947,7 @@ func (u *ui) route(ev model.Event) {
 		u.sidebar.Apply(ev)
 		if id := eventChatID(ev); id != "" && id == u.chatView.ChatID() {
 			u.chatView.Apply(ev)
+			u.chatView.followChannel(ev)
 		}
 	case model.EventMessageUpdate, model.EventMessageDeleted:
 		if id := eventChatID(ev); id != "" && id == u.chatView.ChatID() {
@@ -972,6 +973,7 @@ func (u *ui) route(ev model.Event) {
 	case model.EventChatUpdate:
 		u.sidebar.Apply(ev)
 		u.chatView.chatChanged(ev.Chat)
+		u.chatView.followChannel(ev)
 	case model.EventPictureUpdate:
 		u.sidebar.RefreshAvatar(ev.JID)
 		u.chatView.pictureChanged(ev.JID)
