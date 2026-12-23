@@ -1,6 +1,7 @@
 package gtkui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -11,6 +12,44 @@ import (
 func scrollCSS(t *testing.T) string {
 	t.Helper()
 	return stripCSSComments(cssText(t, "base-scroll.css"))
+}
+
+// The scroll rules are built before the feature files that override them
+// with rules of the same weight: the message list's glow (chat.css).
+// buildCSS concatenates in name order.
+func TestScrollCSSBeforeFeatureFiles(t *testing.T) {
+	css, err := embeddedCSS("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for base, override := range map[string]string{
+		"scrolledwindow > overshoot.top": "scrolledwindow.chat-scroll > overshoot.top",
+	} {
+		b, o := strings.Index(css, base), strings.Index(css, override)
+		if b < 0 || o < 0 || o < b {
+			t.Errorf("%q (at %d) must come before %q (at %d)", base, b, override, o)
+		}
+	}
+}
+
+// Every end of every scrolled window is cleared, and the message list
+// has the same glow at its top as at its bottom.
+func TestOvershootCSS(t *testing.T) {
+	body := strings.Join(strings.Fields(cssRuleBody(t, scrollCSS(t),
+		"scrolledwindow > overshoot.top,\nscrolledwindow > overshoot.bottom,\nscrolledwindow > overshoot.left,\nscrolledwindow > overshoot.right")), " ")
+	for _, d := range []string{"background: none;", "border: none;", "box-shadow: none;"} {
+		if !strings.Contains(body, d) {
+			t.Errorf("the overshoot rule lacks %q: %s", d, body)
+		}
+	}
+	chat := cssText(t, "chat.css")
+	for _, sel := range []string{"scrolledwindow.chat-scroll > overshoot.%s", ".dark scrolledwindow.chat-scroll > overshoot.%s"} {
+		top := strings.Join(strings.Fields(cssRuleBody(t, chat, fmt.Sprintf(sel, "top"))), " ")
+		bottom := strings.Join(strings.Fields(cssRuleBody(t, chat, fmt.Sprintf(sel, "bottom"))), " ")
+		if top != strings.ReplaceAll(bottom, "bottom", "top") {
+			t.Errorf("%s: the top glow %q is not the bottom glow %q mirrored", sel, top, bottom)
+		}
+	}
 }
 
 // The UI-scale layer scales the thumb's thickness and leaves the scroll

@@ -138,6 +138,17 @@ scrolledwindow.chat-scroll > overshoot.bottom {
   background-image: radial-gradient(farthest-side at bottom, rgba(255,255,255,0.08), rgba(255,255,255,0));
 }
 
+/* The same glow under the header, at the start of the chat. */
+scrolledwindow.chat-scroll > overshoot.top {
+  background: radial-gradient(farthest-side at top, rgba(0,0,0,0.08), transparent) no-repeat top / 100% 50%;
+  box-shadow: none;
+  border: none;
+}
+
+.dark scrolledwindow.chat-scroll > overshoot.top {
+  background-image: radial-gradient(farthest-side at top, rgba(255,255,255,0.08), rgba(255,255,255,0));
+}
+
 listview.message-list {
   padding-bottom: 8px;
   /* In step with the typing revealer (chatview.go, motionBase). */

@@ -1,5 +1,19 @@
 /* ---------- scrolling: every scrolled window ---------- */
 
+/* Pulling a list past an end (two fingers, or one wheel tick at the end)
+ * paints nothing; the theme's default is a dark arc with a glow. This also
+ * covers the sideways pull on surfaces that only track a width (the folder
+ * chips, the settings column, the media grid, the picture viewer). The
+ * message list alone keeps a soft glow of its own (chat.css). */
+scrolledwindow > overshoot.top,
+scrolledwindow > overshoot.bottom,
+scrolledwindow > overshoot.left,
+scrolledwindow > overshoot.right {
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+
 /* One scroll bar for the whole app: a thin round thumb, no trough.
  *
  * The thumb's transparent border is part of what the pointer can grab, and
