@@ -657,13 +657,20 @@ func infoBlock() *gtk.Box {
 
 // infoLabel is a wrapped, selectable, left-aligned label.
 func infoLabel(text, class string) *gtk.Label {
+	l, _ := infoLinkLabel(text, class)
+	return l
+}
+
+// infoLinkLabel is infoLabel for a text that may carry links: the
+// returned state keeps the label reachable by Tab while it has some
+// (label_select.go keyboardLinks).
+func infoLinkLabel(text, class string) (*gtk.Label, *pointerSelect) {
 	l := gtk.NewLabel(text)
 	l.AddCSSClass(class)
 	l.SetXAlign(0)
 	l.SetWrap(true)
 	l.SetWrapMode(pango.WrapWordChar)
-	mouseSelectable(l)
-	return l
+	return l, mouseSelectable(l)
 }
 
 // infoRowButton is a full-width flat row with an icon and a title.

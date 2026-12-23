@@ -19,6 +19,7 @@ type groupAboutSection struct {
 	p         *chatInfoPanel
 	root      *gtk.Box
 	topic     *gtk.Label
+	topicSel  *pointerSelect // keeps the description a Tab stop while it has links
 	created   *gtk.Label
 	spans     []view.AttrSpan // the description's styling and links
 	menuLinks string          // links of the installed context menu
@@ -26,7 +27,7 @@ type groupAboutSection struct {
 
 func newGroupAboutSection(p *chatInfoPanel) *groupAboutSection {
 	s := &groupAboutSection{p: p}
-	s.topic = infoLabel("", "info-text")
+	s.topic, s.topicSel = infoLinkLabel("", "info-text")
 	s.topic.AddCSSClass("info-topic")
 	linkLabel(p.h, s.topic, func() []view.AttrSpan { return s.spans }, nil)
 	s.created = infoLabel("", "info-muted")
@@ -61,6 +62,8 @@ func (s *groupAboutSection) Refresh() {
 func (s *groupAboutSection) setTopic(topic string) {
 	text, ents := textfmt.Parse(topic, nil)
 	text, s.spans = view.RichText(text, ents)
+	// Enter and the Menu key open its links from the focused label.
+	s.topicSel.keyboardLinks(len(uniqueLinks(s.spans)) > 0)
 	if key := strings.Join(uniqueLinks(s.spans), "\x00"); key != s.menuLinks {
 		s.menuLinks = key
 		setLinkMenu(s.topic, s.spans)
