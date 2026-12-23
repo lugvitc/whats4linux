@@ -91,6 +91,9 @@ type storyViewer struct {
 	play       *gtk.DrawingArea // play hint over a video thumbnail
 	caption    *gtk.Label
 
+	// textArea holds text between the header and the reply row.
+	textArea *gtk.ScrolledWindow
+
 	gen       int          // bumps per shown update: late media results are dropped
 	tickets   []func()     // cancel the current update's loads
 	fullShown bool         // the picture or video (not just its thumbnail) is shown
@@ -175,7 +178,15 @@ func newStoryViewer(h *Host, g model.StatusGroup) *storyViewer {
 	content.SetHExpand(true)
 	content.SetVExpand(true)
 	content.SetVAlign(gtk.AlignFill)
-	for _, w := range []gtk.Widgetter{v.text, v.pic, v.notice} {
+	// A text update keeps clear of the header and the reply row lying
+	// over the card (the area's margins), and scrolls where a short
+	// window leaves it less room than it needs.
+	v.textArea = gtk.NewScrolledWindow()
+	v.textArea.AddCSSClass("story-text-area")
+	v.textArea.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
+	v.textArea.SetChild(v.text)
+	tabThrough(v.textArea, v.text) // no Tab stop of its own
+	for _, w := range []gtk.Widgetter{v.textArea, v.pic, v.notice} {
 		gtk.BaseWidget(w).SetVExpand(true)
 		content.Append(w)
 	}
@@ -381,6 +392,7 @@ func (v *storyViewer) showItem() {
 
 	v.voice.SetVisible(kind == view.StoryAudio)
 	v.text.SetVisible(kind == view.StoryText)
+	v.textArea.SetVisible(kind == view.StoryText)
 	v.pic.SetPaintable(nil)
 	v.pic.SetVisible(kind == view.StoryImage || kind == view.StoryVideo)
 	v.notice.SetVisible(kind == view.StoryUnsupported)

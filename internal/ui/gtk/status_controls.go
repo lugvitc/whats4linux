@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/diamondburned/gotk4/pkg/cairo"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -116,9 +117,6 @@ func (v *storyViewer) buildCard() {
 	v.drafts = map[string]string{}
 	outer := gtk.NewOverlay()
 	outer.SetVExpand(true)
-	frame := gtk.NewAspectFrame(.5, .5, 548.0/865.0, false)
-	frame.SetMarginTop(8)
-	frame.SetMarginBottom(8)
 	card := gtk.NewOverlay()
 	card.SetOverflow(gtk.OverflowHidden)
 	card.AddCSSClass("story-card")
@@ -129,8 +127,6 @@ func (v *storyViewer) buildCard() {
 		}
 	})
 	card.SetChild(v.background)
-	frame.SetChild(card)
-	outer.SetChild(frame)
 	v.root.Append(outer)
 	card.AddOverlay(v.stage)
 	top := gtk.NewBox(gtk.OrientationVertical, 0)
@@ -186,6 +182,13 @@ func (v *storyViewer) buildCard() {
 	footer.Append(v.actions)
 	v.buildOwner(header, footer)
 	card.AddOverlay(footer)
+	// A portrait like a phone's screen, but never narrower than the rows
+	// over it need: in a short window the reply row reached out of the
+	// card, where it is cut off (status_card_layout.go).
+	frame := newStoryCardBox(card, top, footer)
+	frame.SetMarginTop(8)
+	frame.SetMarginBottom(8)
+	outer.SetChild(frame)
 	v.retry = gtk.NewButtonWithLabel(i18n.T("Retry"))
 	v.retry.SetHAlign(gtk.AlignCenter)
 	v.retry.SetVAlign(gtk.AlignCenter)
@@ -213,10 +216,12 @@ func (v *storyViewer) buildResponses() {
 	v.actions.AddCSSClass("story-actions")
 	v.reply = gtk.NewEntry()
 	v.reply.SetHExpand(true)
-	v.reply.SetPlaceholderText(i18n.T("Type a reply…"))
+	hint := i18n.T("Type a reply…")
+	v.reply.SetPlaceholderText(hint)
 	v.reply.SetMaxLength(4096)
 	v.reply.SetHasFrame(false)
-	v.reply.SetWidthChars(5)
+	// Room for the whole hint: the card is as wide as this row needs.
+	v.reply.SetWidthChars(utf8.RuneCountInString(hint))
 	v.reply.ConnectActivate(func() { v.respond(v.reply.Text(), false) })
 	v.emoji = statusEmoji(v.h, func(s string) { v.reply.SetText(v.reply.Text() + s); v.reply.GrabFocus(); v.reply.SetPosition(-1) })
 	v.actions.Append(v.emoji)
