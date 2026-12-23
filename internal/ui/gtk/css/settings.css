@@ -213,6 +213,7 @@ colorbutton.themesel-color > button {
 }
 colorbutton.themesel-color > button > colorswatch,
 colorbutton.themesel-color > button > colorswatch > overlay { border-radius: 12px; }
+colorbutton.themesel-color > button > colorswatch { box-shadow: none; }
 colorbutton.themesel-color > button > colorswatch > overlay { border: 1px solid @divider; box-shadow: none; }
 .dark colorbutton.themesel-color > button > colorswatch > overlay { border-color: @divider_dark; }
 colorbutton.themesel-color > button:hover > colorswatch > overlay,

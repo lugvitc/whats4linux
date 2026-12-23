@@ -64,16 +64,21 @@ func TestColourEditorFieldsAreOurs(t *testing.T) {
 				stepFrames(3),
 				uiStep{"fields painted", func(u *ui) bool {
 					s := openThemeSelector(u.c.host())
-					// The row holding both paints nothing itself: its picture is
-					// the two fields at their place, at their real size.
-					line := row.entry.Parent()
-					img, err := paintedImage(line, filepath.Join(dir, "fields.png"))
+					// The box of all rows paints nothing itself: its picture is
+					// the fields at their place, at their real size, with the
+					// empty gap under the first row's fields.
+					rows := s.rowsBox
+					img, err := paintedImage(rows, filepath.Join(dir, "fields.png"))
 					if err != nil {
 						failf("fields: %v", err)
 						return true
 					}
-					eb, _ := boxIn(row.entry, line)
-					bb, _ := boxIn(row.btn, line)
+					eb, _ := boxIn(row.entry, rows)
+					bb, _ := boxIn(row.btn, rows)
+					if rb, _ := boxIn(rows, rows); bb.bottom()+4 > rb.bottom() || eb.bottom()+4 > rb.bottom() {
+						failf("no gap under the first row to look at")
+						return true
+					}
 					dd, _ := boxIn(s.groupDD, s.root)
 					at := func(b box, dx, dy float64) color.NRGBA { return rgbaAt(img, int(b.x+dx), int(b.y+dy)) }
 					var problems []string
@@ -105,6 +110,15 @@ func TestColourEditorFieldsAreOurs(t *testing.T) {
 					}
 					if bb.h != eb.h {
 						note("swatch is %.0f px high, the entry %.0f", bb.h, eb.h)
+					}
+					// Nothing under the fields: no shadow of the stock entry or
+					// colour button (a 1 px line under the swatch in the light theme).
+					for name, b := range map[string]box{"entry": eb, "swatch": bb} {
+						for dy := 0.0; dy < 3; dy++ {
+							if got := at(b, b.w/2, b.h+dy); got.A != 0 {
+								note("%v painted %.0f px under the %s", got, dy+1, name)
+							}
+						}
 					}
 					if len(problems) > 0 {
 						failf("%s: %s", c.theme, strings.Join(problems, "; "))
