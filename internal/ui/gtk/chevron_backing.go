@@ -12,8 +12,9 @@ import (
 // The backing of the message-menu arrow (msgactions.go; the looks are in
 // css/extensions.css).
 //
-// The arrow overlays the top right corner of a bubble. What it needs
-// behind it depends on what lies there:
+// The arrow overlays the top right corner of a bubble (the top left one
+// in a right-to-left layout). What it needs behind it depends on what
+// lies there:
 //
 //   - the bubble's own surface, text and timestamp included: a patch in
 //     the bubble's colour that hides the text (the default, no class);
@@ -143,15 +144,39 @@ func nodeRoleOf(w gtk.Widgetter) nodeRole {
 }
 
 // The arrow glyph's centre inside the button, as fractions of its size
-// (a 24 px glyph in padding 5 2 1 8).
+// (a 24 px glyph in padding 5 2 1 8). In a right-to-left layout the
+// button is painted mirrored (css/extensions.css): the glyph is as far
+// from the left edge there.
 const (
 	chevronGlyphX = 20.0 / 34
 	chevronGlyphY = 17.0 / 30
 )
 
 // chevronBox is the arrow's button in the coordinates of the bubble's
-// wrapper (the overlay that carries bubble and button).
-type chevronBox struct{ x, y, w, h float64 }
+// wrapper (the overlay that carries bubble and button); rtl: it hangs on
+// the wrapper's left edge, not on the right one.
+type chevronBox struct {
+	x, y, w, h float64
+	rtl        bool
+}
+
+// glyphX is the x of the glyph's centre.
+func (b chevronBox) glyphX() float64 {
+	if b.rtl {
+		return b.x + b.w*(1-chevronGlyphX)
+	}
+	return b.x + b.w*chevronGlyphX
+}
+
+// inward is b moved d away from the edge it hangs on.
+func (b chevronBox) inward(d float64) chevronBox {
+	if b.rtl {
+		b.x += d
+	} else {
+		b.x -= d
+	}
+	return b
+}
 
 // chevronBackingState is what a row remembers about its arrow's backing.
 type chevronBackingState struct {
@@ -181,14 +206,18 @@ func (m *rowMenu) restBox(wrap *gtk.Widget) (chevronBox, bool) {
 	if !ok || b.Width() <= 0 || b.Height() <= 0 || wrap.Width() <= 0 {
 		return chevronBox{}, false // not laid out yet
 	}
-	box := chevronBox{float64(b.X()), float64(b.Y()), float64(b.Width()), float64(b.Height())}
-	inset := float64(wrap.Width()) - (box.x + box.w)
+	box := chevronBox{float64(b.X()), float64(b.Y()), float64(b.Width()), float64(b.Height()),
+		m.chevron.Direction() == gtk.TextDirRTL}
+	inset := float64(wrap.Width()) - (box.x + box.w) // from the edge it hangs on
+	if box.rtl {
+		inset = box.x
+	}
 	st := &m.backing
 	if !st.seen || math.Abs(inset-st.seenInset) > 0.01 || math.Abs(box.y-st.seenTop) > 0.01 {
 		st.laidTop, st.laidEnd = m.chevron.MarginTop(), m.chevron.MarginEnd()
 	}
 	st.seen, st.seenInset, st.seenTop = true, inset, box.y
-	box.x += float64(st.laidEnd)
+	box = box.inward(-float64(st.laidEnd))
 	box.y -= float64(st.laidTop)
 	return box, true
 }
@@ -237,7 +266,7 @@ func (m *rowMenu) backingFor(wrap *gtk.Widget, rest chevronBox) (class string, t
 		}
 		return true
 	}
-	kind, owner, class, ok := m.surfaceAt(wrap, rest.x+rest.w*chevronGlyphX, rest.y+rest.h*chevronGlyphY)
+	kind, owner, class, ok := m.surfaceAt(wrap, rest.glyphX(), rest.y+rest.h*chevronGlyphY)
 	switch {
 	case !ok:
 		return "", 0, 0, nil
@@ -258,15 +287,19 @@ func (m *rowMenu) backingFor(wrap *gtk.Widget, rest chevronBox) (class string, t
 		return chevronBare, 0, 0, nil
 	}
 	dy := max(float64(ob.Y())-rest.y, 0)
-	dx := max(rest.x+rest.w-float64(ob.X()+ob.Width()), 0)
-	if dx > rest.h/2 || dy > rest.h/2 {
+	dx := rest.x + rest.w - float64(ob.X()+ob.Width())
+	if rest.rtl {
+		dx = float64(ob.X()) - rest.x
+	}
+	if dx = max(dx, 0); dx > rest.h/2 || dy > rest.h/2 {
 		return chevronBare, 0, 0, nil
 	}
 	// Rounded up, so that half a pixel (a UI scale with half-pixel
 	// paddings) lands inside the owner.
 	top, end = int(math.Ceil(dy-0.01)), int(math.Ceil(dx-0.01))
-	at := chevronBox{rest.x - float64(end), rest.y + float64(top), rest.w, rest.h}
-	if at.x < float64(ob.X())-0.5 || at.y+at.h > float64(ob.Y()+ob.Height())+0.5 {
+	at := rest.inward(float64(end))
+	at.y += float64(top)
+	if at.x < float64(ob.X())-0.5 || at.x+at.w > float64(ob.X()+ob.Width())+0.5 || at.y+at.h > float64(ob.Y()+ob.Height())+0.5 {
 		return chevronBare, 0, 0, nil
 	}
 	if kind == surfaceArt {

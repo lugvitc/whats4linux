@@ -44,6 +44,11 @@ button.bubble-chevron {
   transition: opacity 120ms cubic-bezier(0.13, 0.87, 0.5, 1);
 }
 
+/* In a right-to-left layout the button hangs on the bubble's left edge:
+ * its backing, its corner and the glyph's place are mirrored with it
+ * (the glyph itself is symmetric). */
+button.bubble-chevron:dir(rtl) { transform: scaleX(-1); }
+
 .bubble.in + .bubble-chevron { color: @recv_bg; }
 .bubble.out + .bubble-chevron { color: @sent_bg; }
 .dark .bubble.in + .bubble-chevron { color: @recv_bg_dark; }

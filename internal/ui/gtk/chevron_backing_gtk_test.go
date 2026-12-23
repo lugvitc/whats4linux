@@ -30,6 +30,7 @@ type chevronHover struct {
 	changed     []image.Point    // pixels that differ between rest and hover
 	bounds      image.Rectangle  // of changed
 	owner       *image.Rectangle // the card or picture beneath the arrow (over-* classes)
+	rtl         bool             // the arrow hangs on the bubble's left edge
 }
 
 // chevronOwnerRect is the card or picture the backing class stands for:
@@ -157,6 +158,7 @@ func stepsChevronHover(chatID, id, dir string, check func(u *ui, h *chevronHover
 					}
 				}
 			}
+			hv.rtl = w.menu.chevron.Direction() == gtk.TextDirRTL
 			hv.owner = chevronOwnerRect(w, backingClassOf(w), hv.glyph)
 			check(u, hv)
 			w.bubbleWrap.UnsetStateFlags(gtk.StateFlagPrelight)
@@ -224,6 +226,9 @@ func checkChevronCase(theme string, tc chevronCase, h *chevronHover) {
 		fail("backing class %q, want %q", got, tc.class)
 		return
 	}
+	if h.rtl != (h.box.Max.X < w.bubbleWrap.Width()/2) && w.bubbleWrap.Width() > 3*h.box.Dx() {
+		fail("the arrow's button %v is on the wrong side of a %d px bubble (right-to-left %v)", h.box, w.bubbleWrap.Width(), h.rtl)
+	}
 	if len(h.changed) == 0 {
 		fail("hover shows no arrow")
 		return
@@ -244,7 +249,7 @@ func checkChevronCase(theme string, tc chevronCase, h *chevronHover) {
 		if h.owner == nil {
 			break
 		}
-		card := h.rest.at(h.owner.Max.X-12, h.owner.Max.Y-2)
+		card := h.rest.at(h.owner.Min.X+h.owner.Dx()/2, h.owner.Max.Y-2)
 		for _, p := range h.changed {
 			if !p.In(h.glyph) && !pixelsDiffer(h.rest.at(p.X, p.Y), card) {
 				fail("a patch shows on the card at %v: %v became %v", p, card, h.hover.at(p.X, p.Y))
@@ -256,7 +261,7 @@ func checkChevronCase(theme string, tc chevronCase, h *chevronHover) {
 			fail("arrow on a picture is %v, want white", arrow)
 		}
 		// A shade: beside the glyph the picture got darker.
-		p := image.Pt(h.glyph.Min.X+h.glyph.Dx()/5, h.glyph.Min.Y+h.glyph.Dy()/2) // left of the strokes
+		p := image.Pt(h.glyph.Min.X+h.glyph.Dx()/5, h.glyph.Min.Y+h.glyph.Dy()/2) // beside the strokes
 		a, b := h.rest.at(p.X, p.Y), h.hover.at(p.X, p.Y)
 		if int(b.R)+int(b.G)+int(b.B) > (int(a.R)+int(a.G)+int(a.B))*85/100 {
 			fail("no shade beside the arrow: %v at rest, %v hovered", a, b)
@@ -274,10 +279,15 @@ func checkChevronCase(theme string, tc chevronCase, h *chevronHover) {
 			fail("no card or picture beneath the arrow")
 			return
 		}
-		// (Within a pixel: at other UI scales the layout has half pixels.)
-		if dx, dy := h.box.Max.X-h.owner.Max.X, h.box.Min.Y-h.owner.Min.Y; !h.box.In(*h.owner) || dx < -1 || dy > 1 {
+		// It is in the owner's corner on the arrow's side (within a pixel:
+		// at other UI scales the layout has half pixels).
+		dx, dy := h.owner.Max.X-h.box.Max.X, h.box.Min.Y-h.owner.Min.Y
+		if h.rtl {
+			dx = h.box.Min.X - h.owner.Min.X
+		}
+		if !h.box.In(*h.owner) || dx > 1 || dy > 1 {
 			cb, _ := w.menu.chevron.ComputeBounds(w.bubble)
-			fail("the arrow's button %v is not in the top right corner of %v (bounds %.2f,%.2f %.2fx%.2f, margins %d %d)", h.box, *h.owner,
+			fail("the arrow's button %v is not in the top corner of %v (bounds %.2f,%.2f %.2fx%.2f, margins %d %d)", h.box, *h.owner,
 				cb.X(), cb.Y(), cb.Width(), cb.Height(), w.menu.chevron.MarginTop(), w.menu.chevron.MarginEnd())
 		}
 	} else if w.menu.chevron.MarginTop() != 0 || w.menu.chevron.MarginEnd() != 0 {
@@ -524,6 +534,39 @@ func TestChevronBackingIsRepeatable(t *testing.T) {
 		)
 	}
 	runUISteps(t, newM3(t), Options{Theme: "dark"}, steps(all...)...)
+}
+
+// TestChevronBackingRightToLeft: in a right-to-left layout the arrow
+// hangs on the bubble's left edge, and its backing is decided for that
+// corner: the card's colour inside the card, a shade and a white glyph on
+// a picture, the bubble's patch on text.
+func TestChevronBackingRightToLeft(t *testing.T) {
+	cases := []chevronCase{
+		{name: "quoted text, sent", id: fake.M3MsgReply, class: chevronOverQuote},
+		{name: "quoted text, received", id: fake.M3MsgReplyMissing, class: chevronOverQuote},
+		{name: "link preview without a picture", id: fake.M3MsgLinkNoThumb, class: chevronOverLink},
+		{name: "link preview with a picture", id: fake.M3MsgLink, class: chevronOverArt},
+		{name: "text", id: fake.M3MsgOwnOld, class: ""},
+	}
+	for _, theme := range []string{"dark", "light"} {
+		t.Run(theme, func(t *testing.T) {
+			testUI(t)
+			gtk.WidgetSetDefaultDirection(gtk.TextDirRTL)
+			t.Cleanup(func() { gtk.WidgetSetDefaultDirection(gtk.TextDirLTR) })
+			dir := t.TempDir()
+			all := []any{stepLoaded, stepOpen(fake.M3DirectID)}
+			for _, tc := range cases {
+				all = append(all, stepsChevronHover(fake.M3DirectID, tc.id, dir, func(_ *ui, h *chevronHover) {
+					if !h.rtl {
+						failf("the row is not laid out right to left")
+						return
+					}
+					checkChevronCase(theme+"/rtl", tc, h)
+				}))
+			}
+			runUISteps(t, newM3(t), Options{Theme: theme}, steps(all...)...)
+		})
+	}
 }
 
 // TestChevronPatchStaysOffAPhotoUnderASenderName: in a group the sender's
