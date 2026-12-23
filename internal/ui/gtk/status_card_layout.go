@@ -8,6 +8,11 @@ package gtkui
 // row reached out of the card, where it is cut off. The card is now never
 // narrower than its header and footer need, and never wider than the
 // window.
+//
+// The reply field is laid out here too. Typing a reply hides the quick
+// reactions so that the text gets their room; the field asks for the
+// room of both all the same, or the card, which is as wide as its footer
+// needs, would change width with the first character typed.
 
 // #cgo pkg-config: gtk4
 // #include <stdint.h>
@@ -85,6 +90,78 @@ package gtkui
 // 	g_object_set_data_full(G_OBJECT(w), w4l_story_ruler_keys[i], g_object_ref((gpointer)ruler), g_object_unref);
 // 	gtk_widget_queue_allocate(w);
 // }
+//
+// /* The reply field's entry (first child) and tail (second child: the
+//  * quick reactions); NULL for one that is missing or hidden. The tail
+//  * counts while it is merely out of the layout (child visibility). */
+// static GtkWidget *w4l_reply_children(GtkWidget *w, GtkWidget **tail) {
+// 	GtkWidget *entry = gtk_widget_get_first_child(w);
+// 	*tail = entry ? gtk_widget_get_next_sibling(entry) : NULL;
+// 	if (*tail && !gtk_widget_get_visible(*tail)) *tail = NULL;
+// 	if (entry && !gtk_widget_get_visible(entry)) entry = NULL;
+// 	return entry;
+// }
+//
+// /* The width the entry gets in a field width px wide beside a tail tail
+//  * px wide, shown or not: all of it without the tail. */
+// static int w4l_reply_entry_width(int width, int tail, gboolean tail_shown) {
+// 	if (width < 0) width = 0;
+// 	if (!tail_shown || tail <= 0) return width;
+// 	return tail < width ? width - tail : 0;
+// }
+//
+// static void w4l_reply_measure(GtkWidget *w, GtkOrientation o, int for_size,
+// 		int *min, int *nat, int *min_base, int *nat_base) {
+// 	GtkWidget *tail, *entry = w4l_reply_children(w, &tail);
+// 	GtkWidget *kids[2] = { entry, tail };
+// 	*min = *nat = 0;
+// 	for (int i = 0; i < 2; i++) {
+// 		if (!kids[i]) continue;
+// 		int m = 0, n = 0;
+// 		gtk_widget_measure(kids[i], o, -1, &m, &n, NULL, NULL);
+// 		if (o == GTK_ORIENTATION_HORIZONTAL) {
+// 			*min += m;
+// 			*nat += n;
+// 		} else {
+// 			if (m > *min) *min = m;
+// 			if (n > *nat) *nat = n;
+// 		}
+// 	}
+// }
+//
+// static void w4l_reply_allocate(GtkWidget *w, int width, int height, int baseline) {
+// 	GtkWidget *tail, *entry = w4l_reply_children(w, &tail);
+// 	gboolean rtl = gtk_widget_get_direction(w) == GTK_TEXT_DIR_RTL;
+// 	gboolean shown = tail && gtk_widget_get_child_visible(tail);
+// 	int tw = 0;
+// 	if (tail) gtk_widget_measure(tail, GTK_ORIENTATION_HORIZONTAL, -1, &tw, NULL, NULL, NULL);
+// 	if (tw > width) tw = width;
+// 	int ew = w4l_reply_entry_width(width, tw, shown);
+// 	if (shown) {
+// 		GtkAllocation a = { rtl ? 0 : width - tw, 0, tw, height };
+// 		gtk_widget_size_allocate(tail, &a, -1);
+// 	}
+// 	if (entry && gtk_widget_get_child_visible(entry)) {
+// 		GtkAllocation a = { rtl ? width - ew : 0, 0, ew, height };
+// 		gtk_widget_size_allocate(entry, &a, -1);
+// 	}
+// }
+//
+// static void w4l_set_reply_layout(uintptr_t p) {
+// 	GtkWidget *w = GTK_WIDGET((gpointer)p);
+// 	gtk_widget_set_layout_manager(w, gtk_custom_layout_new(w4l_story_mode, w4l_reply_measure, w4l_reply_allocate));
+// }
+//
+// /* Takes the field's tail out of the layout or back into it; the field's
+//  * own size does not change. */
+// static void w4l_reply_show_tail(uintptr_t p, gboolean shown) {
+// 	GtkWidget *w = GTK_WIDGET((gpointer)p);
+// 	GtkWidget *entry = gtk_widget_get_first_child(w);
+// 	GtkWidget *tail = entry ? gtk_widget_get_next_sibling(entry) : NULL;
+// 	if (!tail || gtk_widget_get_child_visible(tail) == shown) return;
+// 	gtk_widget_set_child_visible(tail, shown);
+// 	gtk_widget_queue_allocate(w);
+// }
 import "C"
 
 import (
@@ -114,4 +191,31 @@ func newStoryCardBox(card gtk.Widgetter, rulers ...gtk.Widgetter) *gtk.Box {
 	}
 	runtime.KeepAlive(b)
 	return b
+}
+
+// replyEntryWidth is w4l_reply_entry_width: the width of the reply
+// field's entry in a field width px wide whose tail is tail px wide,
+// shown or not.
+func replyEntryWidth(width, tail int, tailShown bool) int {
+	return int(C.w4l_reply_entry_width(C.int(width), C.int(tail), cBool(tailShown)))
+}
+
+// newStoryReplyField is the status viewer's reply field: entry and,
+// after it, tail (the quick reactions). The field asks for the room of
+// both whether or not the tail shows (showStoryReplyTail): hidden, its
+// room goes to the entry and the field keeps its size.
+func newStoryReplyField(entry, tail gtk.Widgetter) *gtk.Box {
+	b := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	C.w4l_set_reply_layout(chatWidgetPtr(b))
+	runtime.KeepAlive(b)
+	b.Append(entry)
+	b.Append(tail)
+	return b
+}
+
+// showStoryReplyTail shows the tail of a newStoryReplyField or takes it
+// out of sight (and of the focus chain); the entry fills the field then.
+func showStoryReplyTail(field *gtk.Box, shown bool) {
+	C.w4l_reply_show_tail(chatWidgetPtr(field), cBool(shown))
+	runtime.KeepAlive(field)
 }

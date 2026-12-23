@@ -32,7 +32,7 @@ type storyControls struct {
 	age                                                    *gtk.Label
 	playBtn, volume, previous, forward, retry, heart, send *gtk.Button
 	menu, emoji                                            *gtk.MenuButton
-	actions, quick                                         *gtk.Box
+	actions, quick, field                                  *gtk.Box
 	reply                                                  *gtk.Entry
 	muted, playState, playingSet, liked                    bool
 	queue                                                  []model.StatusGroup
@@ -225,9 +225,6 @@ func (v *storyViewer) buildResponses() {
 	v.reply.ConnectActivate(func() { v.respond(v.reply.Text(), false) })
 	v.emoji = statusEmoji(v.h, func(s string) { v.reply.SetText(v.reply.Text() + s); v.reply.GrabFocus(); v.reply.SetPosition(-1) })
 	v.actions.Append(v.emoji)
-	field := gtk.NewBox(gtk.OrientationHorizontal, 0)
-	field.AddCSSClass("story-field")
-	field.Append(v.reply)
 	v.quick = gtk.NewBox(gtk.OrientationHorizontal, 0)
 	for _, s := range []string{"😍", "😂", "😮"} {
 		b := gtk.NewButtonWithLabel(s)
@@ -235,8 +232,12 @@ func (v *storyViewer) buildResponses() {
 		b.ConnectClicked(func() { v.respond(s, false) })
 		v.quick.Append(b)
 	}
-	field.Append(v.quick)
-	v.actions.Append(field)
+	// The field keeps the reactions' room when typing hides them (the
+	// entry takes it): the card is as wide as this row needs and must not
+	// change width with the first character typed.
+	v.field = newStoryReplyField(v.reply, v.quick)
+	v.field.AddCSSClass("story-field")
+	v.actions.Append(v.field)
 	v.heart = statusButton(storyHeart, i18n.T("Like"), func() { v.respond("", true) })
 	v.send = statusButton(iconChatSend, i18n.T("Send"), func() { v.respond(v.reply.Text(), false) })
 	v.send.AddCSSClass("story-send")
@@ -244,7 +245,7 @@ func (v *storyViewer) buildResponses() {
 	v.actions.Append(v.send)
 	v.reply.ConnectChanged(func() {
 		typing := strings.TrimSpace(v.reply.Text()) != ""
-		v.quick.SetVisible(!typing)
+		showStoryReplyTail(v.field, !typing)
 		v.heart.SetVisible(!typing)
 		v.send.SetVisible(typing)
 	})
@@ -315,7 +316,7 @@ func (v *storyViewer) updateCard(m model.Message, kind view.StoryKind) {
 	v.reply.SetText(v.drafts[m.ID])
 	v.send.SetVisible(strings.TrimSpace(v.reply.Text()) != "")
 	v.heart.SetVisible(!v.send.Visible())
-	v.quick.SetVisible(!v.send.Visible())
+	showStoryReplyTail(v.field, !v.send.Visible())
 	v.actions.SetVisible(!m.FromMe)
 	v.menu.SetVisible(!m.FromMe)
 	_, canManage := v.h.Backend().(model.MessageActions)

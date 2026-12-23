@@ -132,3 +132,79 @@ func TestStatusViewerFitsSmallWindows(t *testing.T) {
 		}
 	}
 }
+
+// TestStatusCardKeepsWidthWhileTyping: the card is as wide with a reply
+// being typed (the quick reactions and the heart give way to the text and
+// the send button) as with an empty reply field, at every UI scale, in
+// the smallest window and in the default one; the reply field still
+// gains the reactions' room while typing.
+func TestStatusCardKeepsWidthWhileTyping(t *testing.T) {
+	for _, scale := range []int{80, 100, 150} {
+		for _, size := range []string{settingsLayoutMin, "1280x800"} {
+			t.Run(fmt.Sprintf("%d%% in %s", scale, size), func(t *testing.T) {
+				t.Setenv("W4L_TEST_WINDOW", size)
+				setupStatus(t)
+				var finished bool
+				var shotErr error
+				var v *storyViewer
+				var card gtk.Widgetter
+				var idle, idleEntry float64
+				width := func(u *ui, w gtk.Widgetter) float64 { b, _ := boxIn(w, u.window); return b.w }
+				runUISteps(t, newM5(t), Options{}, steps(patient(stepLoaded, 3),
+					uiStep{"scale", func(u *ui) bool { applyFontScale(u.c.Host(), scale); return true }},
+					stepFrames(3),
+					uiStep{"open the viewer", func(u *ui) bool {
+						extensions.shots["m5-status-text"](u.c.Host(), func(err error) { finished, shotErr = true, err })
+						return true
+					}},
+					uiStep{"shown", func(u *ui) bool { return finished && !u.fullPages.layer.TransitionRunning() }},
+					stepFrames(3),
+					uiStep{"empty reply field", func(u *ui) bool {
+						if shotErr != nil {
+							failf("viewer: %v", shotErr)
+							return true
+						}
+						v = storyViewerOf(u.c.Host())
+						card = setTestFind(v.root, "story-card")[0]
+						idle, idleEntry = width(u, card), width(u, v.reply)
+						if !v.heart.Mapped() || !v.quick.Mapped() || v.send.Mapped() || idle <= 0 {
+							failf("idle: heart %v quick %v send %v, card %.0f px", v.heart.Mapped(), v.quick.Mapped(), v.send.Mapped(), idle)
+						}
+						v.reply.SetText("x")
+						return true
+					}},
+					stepFrames(3),
+					uiStep{"typing", func(u *ui) bool {
+						if v.heart.Mapped() || v.quick.Mapped() || !v.send.Mapped() {
+							failf("typing: heart %v quick %v send %v", v.heart.Mapped(), v.quick.Mapped(), v.send.Mapped())
+						}
+						if got := width(u, card); got != idle {
+							failf("window %dx%d: the card is %.0f px wide while typing, %.0f px before", u.window.Width(), u.window.Height(), got, idle)
+						}
+						if got := width(u, v.reply); got <= idleEntry {
+							failf("the reply field is %.0f px wide while typing, %.0f px before: it did not take the reactions' room", got, idleEntry)
+						}
+						if got := outside(card, card); len(got) > 0 {
+							failf("outside the card while typing: %s", strings.Join(got, "; "))
+						}
+						v.reply.SetText("")
+						return true
+					}},
+					stepFrames(3),
+					uiStep{"empty again", func(u *ui) bool {
+						if !v.heart.Mapped() || !v.quick.Mapped() || v.send.Mapped() {
+							failf("emptied: heart %v quick %v send %v", v.heart.Mapped(), v.quick.Mapped(), v.send.Mapped())
+						}
+						if got := width(u, card); got != idle {
+							failf("the card is %.0f px wide after the reply was emptied, %.0f px before", got, idle)
+						}
+						if got := width(u, v.reply); got != idleEntry {
+							failf("the reply field is %.0f px wide after the reply was emptied, %.0f px before", got, idleEntry)
+						}
+						return true
+					}},
+				)...)
+			})
+		}
+	}
+}

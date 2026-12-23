@@ -47,3 +47,28 @@ func TestStoryCardSize(t *testing.T) {
 		}
 	}
 }
+
+func TestReplyEntryWidth(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		width, tail int
+		shown       bool
+		want        int
+	}{
+		{"beside the reactions", 300, 108, true, 192},
+		{"typing: the reactions' room too", 300, 108, false, 300},
+		{"a field as wide as the reactions", 108, 108, true, 0},
+		{"a field narrower than the reactions", 100, 108, true, 0},
+		{"no reactions", 300, 0, true, 300},
+		{"negative tail counts as none", 300, -8, true, 300},
+		{"no room", 0, 108, true, 0},
+		{"no room, typing", 0, 108, false, 0},
+		{"negative width", -20, 108, false, 0},
+		{"huge field", math.MaxInt32, 108, true, math.MaxInt32 - 108},
+		{"huge tail", 300, math.MaxInt32, true, 0},
+	} {
+		if got := replyEntryWidth(c.width, c.tail, c.shown); got != c.want {
+			t.Errorf("%s: replyEntryWidth(%d, %d, %v) = %d, want %d", c.name, c.width, c.tail, c.shown, got, c.want)
+		}
+	}
+}
