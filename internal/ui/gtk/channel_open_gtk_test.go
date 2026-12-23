@@ -331,6 +331,7 @@ func TestChannelOpenFollowsUpdates(t *testing.T) {
 			}
 			// Nothing of another channel, and no name lost to an update without one.
 			u.handle(model.Event{Type: model.EventChatMuted, ChatID: fake.M5ChannelIDs[1], Muted: true})
+			u.handle(model.Event{Type: model.EventChatUpdate, ChatID: fake.M5ChannelIDs[1], Chat: &model.Chat{ID: fake.M5ChannelIDs[1], Name: "Other", Muted: true}})
 			u.handle(model.Event{Type: model.EventChatUpdate, ChatID: id, Chat: &model.Chat{ID: id}})
 			u.handle(model.Event{Type: model.EventChatUpdate, ChatID: id})
 			if chat, _ := h.OpenChat(); chat.Name != "Tech Weekly" || chat.Muted {
