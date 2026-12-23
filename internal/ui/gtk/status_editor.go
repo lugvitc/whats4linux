@@ -9,6 +9,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -138,8 +139,13 @@ func (e *statusEditor) build() {
 	foot.AddCSSClass("status-editor-bar")
 	e.audienceLabel = gtk.NewLabel(i18n.T("Checking status privacy…"))
 	e.audienceLabel.SetHAlign(gtk.AlignStart)
+	e.audienceLabel.SetVAlign(gtk.AlignCenter)
 	e.audienceLabel.SetHExpand(true)
-	e.audienceLabel.SetWrap(true)
+	// One line that takes the row's width when it needs it. A wrapping
+	// label that does not fill its row is given the narrowest width that
+	// fits the row's height: "Status privacy unavailable" stood on two
+	// lines in a 129 px pill on an empty row.
+	e.audienceLabel.SetEllipsize(pango.EllipsizeEnd)
 	e.audienceLabel.AddCSSClass("status-audience")
 	foot.Append(e.audienceLabel)
 	e.send = statusButton(iconChatSend, i18n.T("Share status"), e.submit)
