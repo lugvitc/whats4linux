@@ -8,7 +8,7 @@ package gtkui
 //    fraction of the row width plus a per-row fixed extra (margins, avatar
 //    column), and is placed by its halign. Copies the web UI's
 //    "max-w-[85%] lg:max-w-[65%]" bubble: 85% while the window is narrower
-//    than Tailwind's lg breakpoint (1024px), else 65%.
+//    than Tailwind's lg breakpoint (1024px at 100% UI scale), else 65%.
 //    Content that cannot get as narrow as the row (a 330 px photo with its
 //    margins and avatar column in a 400 px chat) is drawn scaled down to
 //    the row's width, so a row never makes the list wider than the chat.
@@ -27,8 +27,10 @@ package gtkui
 // #define W4L_LG_BREAKPOINT 1024
 // #define W4L_FOOTER_GAP 8
 // #define W4L_FOOTER_DROP 0
+// #define W4L_POLL_WIDTH 336
 // #define W4L_EXTRA_KEY "w4l-row-extra"
 // #define W4L_SWIPE_KEY "w4l-row-swipe"
+// #define W4L_SCALE_KEY "w4l-row-scale"
 // #define W4L_SIDE_KEY "w4l-row-side"
 // #define W4L_SIDE_CLASS "bubble-slot-side"
 //
@@ -36,10 +38,21 @@ package gtkui
 // 	return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH;
 // }
 //
-// /* Bubble width fraction for a window this wide (<= 0: unknown → wide). */
-// static double w4l_bubble_fraction(int window_width) {
-// 	if (window_width > 0 && window_width < W4L_LG_BREAKPOINT) return W4L_BUBBLE_FRACTION_NARROW;
+// /* Bubble width fraction for a window this wide (<= 0: unknown → wide) at
+//  * a UI scale of percent (<= 0: 100). The breakpoint is in px of the
+//  * unscaled UI: at 150% a window shows what one two thirds as wide shows
+//  * at 100%, so it is narrow up to 1536 px. */
+// static double w4l_bubble_fraction(int window_width, int percent) {
+// 	if (percent <= 0) percent = 100;
+// 	if (window_width > 0 && (gint64)window_width * 100 < (gint64)W4L_LG_BREAKPOINT * percent)
+// 		return W4L_BUBBLE_FRACTION_NARROW;
 // 	return W4L_BUBBLE_FRACTION_WIDE;
+// }
+//
+// /* The UI scale of row in percent (w4l_set_row_scale; 100 when unset). */
+// static int w4l_row_scale(GtkWidget *row) {
+// 	int percent = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), W4L_SCALE_KEY));
+// 	return percent > 0 ? percent : 100;
 // }
 //
 // /* Width the hover side slot of row takes beside the bubble (0: none). */
@@ -74,9 +87,10 @@ package gtkui
 // 		return cw > width ? cmin : cw;
 // 	}
 // 	int extra = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), W4L_EXTRA_KEY));
+// 	int percent = w4l_row_scale(row);
 // 	/* Polls prefer a consistent card width, subject to the normal row cap. */
-// 	if (gtk_widget_has_css_class(row, "poll-row")) cnat = 336 + extra;
-// 	int cap = (int)(width * w4l_bubble_fraction(w4l_window_width(row))) + extra;
+// 	if (gtk_widget_has_css_class(row, "poll-row")) cnat = (W4L_POLL_WIDTH * percent + 50) / 100 + extra;
+// 	int cap = (int)(width * w4l_bubble_fraction(w4l_window_width(row), percent)) + extra;
 // 	int cw = cnat < cap ? cnat : cap;
 // 	if (cw > width) cw = width;
 // 	if (cw < cmin) cw = cmin;
@@ -341,6 +355,13 @@ package gtkui
 // 	gtk_widget_queue_resize(w);
 // }
 //
+// static void w4l_set_row_scale(uintptr_t widget_ptr, int percent) {
+// 	GtkWidget *w = GTK_WIDGET((gpointer)widget_ptr);
+// 	if (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), W4L_SCALE_KEY)) == percent) return;
+// 	g_object_set_data(G_OBJECT(w), W4L_SCALE_KEY, GINT_TO_POINTER(percent));
+// 	gtk_widget_queue_resize(w);
+// }
+//
 // /* side is a descendant of the row: the row outlives it. */
 // static void w4l_set_row_side(uintptr_t widget_ptr, uintptr_t side_ptr) {
 // 	g_object_set_data(G_OBJECT((gpointer)widget_ptr), W4L_SIDE_KEY, (gpointer)side_ptr);
@@ -370,11 +391,16 @@ func chatWidgetPtr(w gtk.Widgetter) C.uintptr_t {
 
 // newRowContainer lays out a chat bubble row and an optional swipe arrow.
 // extra is fixed horizontal
-// space (margins, avatar column) not counted against the 65% cap.
+// space (margins, avatar column) not counted against the 65% cap. The row
+// follows the UI scale (the cap's breakpoint and the poll card width).
 func newRowContainer(extra int) *gtk.Box {
 	b := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	C.w4l_set_row_layout(chatWidgetPtr(b), C.int(extra))
 	runtime.KeepAlive(b)
+	followUIScale(b, func(percent int) {
+		C.w4l_set_row_scale(chatWidgetPtr(b), C.int(percent))
+		runtime.KeepAlive(b)
+	})
 	return b
 }
 
@@ -410,9 +436,13 @@ func setRowSwipe(row *gtk.Box, dx int) {
 }
 
 // bubbleFraction is the bubble max-width fraction for a window of the given
-// width (exposed for tests; the layout calls the C function directly).
-func bubbleFraction(windowWidth int) float64 {
-	return float64(C.w4l_bubble_fraction(C.int(windowWidth)))
+// width at 100% UI scale (exposed for tests; the layout calls the C function
+// directly).
+func bubbleFraction(windowWidth int) float64 { return bubbleFractionAt(windowWidth, 100) }
+
+// bubbleFractionAt is bubbleFraction at a UI scale of percent.
+func bubbleFractionAt(windowWidth, percent int) float64 {
+	return float64(C.w4l_bubble_fraction(C.int(windowWidth), C.int(percent)))
 }
 
 // rowFit is the factor a row width px wide draws content cw px wide at (1
