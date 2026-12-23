@@ -8,6 +8,7 @@ package gtkui
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -107,12 +108,24 @@ func TestChatWidgetsFollowUIScale(t *testing.T) {
 		sc := chatScene{"m5", fake.M5GroupID, 1280, 1060, percent, true}
 		t.Run(sc.String(), func(t *testing.T) {
 			var got scaledWidgets
+			// The chat list binds its rows (ticks among them) and the chat its
+			// first page over some frames: wait for one of each kind.
+			complete := func() bool {
+				return len(got.docs) > 0 && len(got.ticks) > 0 && len(got.names) >= 3 && len(got.community) > 0 && got.archived != 0
+			}
+			waited := time.Time{}
 			runChatScene(t, sc, steps(
 				stepSettled(10),
-				uiStep{"read", func(u *ui) bool { got = scaledWidgetsOf(u); return true }},
+				uiStep{"one of each kind on screen", func(u *ui) bool {
+					if waited.IsZero() {
+						waited = time.Now()
+					}
+					got = scaledWidgetsOf(u)
+					return complete() || time.Since(waited) > 8*time.Second
+				}},
 			)...)
 			docW, docH := scaleSize(330, percent), scaleSize(66, percent)
-			if len(got.docs) == 0 || len(got.ticks) == 0 || len(got.names) < 3 || len(got.community) == 0 || got.archived == 0 {
+			if !complete() {
 				t.Fatalf("on screen: %d document cards, %d ticks, %d chat rows, %d community rows, Archived at %v",
 					len(got.docs), len(got.ticks), len(got.names), len(got.community), got.archived)
 			}
