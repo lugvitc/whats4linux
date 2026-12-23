@@ -16,6 +16,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/backend"
 	"github.com/lugvitc/whats4linux/internal/fileopen"
+	"github.com/lugvitc/whats4linux/internal/logredact"
 	"github.com/lugvitc/whats4linux/internal/misc"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
@@ -126,13 +127,13 @@ type textLogger struct {
 }
 
 // newTextLogger logs at level ("DEBUG", "INFO", "WARN", "ERROR"; anything
-// else means INFO) and above.
+// else means INFO) and above, without WhatsApp IDs (package logredact).
 func newTextLogger(w io.Writer, module, level string) waLog.Logger {
 	min, ok := logLevels[strings.ToUpper(level)]
 	if !ok {
 		min = logLevels["INFO"]
 	}
-	return &textLogger{mu: &sync.Mutex{}, w: w, module: module, min: min, now: time.Now}
+	return &textLogger{mu: &sync.Mutex{}, w: logredact.NewWriter(w), module: module, min: min, now: time.Now}
 }
 
 func (l *textLogger) outputf(level, msg string, args ...any) {
