@@ -57,6 +57,11 @@
   border-bottom-color: @divider_dark;
 }
 
+/* The lines divide the blocks: nothing follows the last one. */
+.info-page > .info-block:last-child {
+  border-bottom: none;
+}
+
 .info-block > label.info-caption,
 .info-block > label.info-text,
 .info-block > label.info-muted {

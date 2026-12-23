@@ -7,6 +7,7 @@ package gtkui
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -207,6 +208,63 @@ func TestInfoPanelRowsAlign(t *testing.T) {
 		}})
 	}
 	runUISteps(t, newM5(t), Options{}, all...)
+	for _, p := range problems {
+		t.Error(p)
+	}
+}
+
+// TestInfoPanelEndsWithoutDivider: the blocks of an info page are divided
+// by a line under each but the last: nothing follows it.
+func TestInfoPanelEndsWithoutDivider(t *testing.T) {
+	dir := t.TempDir()
+	var problems []string
+	// lined reports whether the block paints a line at its lower edge.
+	lined := func(block gtk.Widgetter) (bool, error) {
+		img, err := paintedImage(block, filepath.Join(dir, "block.png"))
+		if err != nil {
+			return false, err
+		}
+		b := img.Bounds()
+		for y := b.Dy() - 2; y < b.Dy(); y++ {
+			if rgbaAt(img, b.Dx()/2, y).A > 0x40 {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	all := steps(patient(stepLoaded, 3))
+	for _, c := range infoPanelChats {
+		all = append(all, stepInfoShown(c.id)...)
+		all = append(all, uiStep{"dividers of " + c.name, func(u *ui) bool {
+			p := panelOf(u)
+			var blocks []*gtk.Widget
+			for w := p.page.FirstChild(); w != nil; w = gtk.BaseWidget(w).NextSibling() {
+				if bw := gtk.BaseWidget(w); bw.Mapped() && bw.HasCSSClass("info-block") {
+					blocks = append(blocks, bw)
+				}
+			}
+			if len(blocks) < 2 {
+				failf("%s: %d blocks", c.name, len(blocks))
+				return true
+			}
+			if last := gtk.BaseWidget(p.page.LastChild()); !sameObject(last, blocks[len(blocks)-1]) {
+				failf("%s: the page ends with %s, not with a block", c.name, widgetName(last))
+				return true
+			}
+			for i, b := range blocks {
+				got, err := lined(b)
+				if err != nil {
+					failf("%s: block %d: %v", c.name, i, err)
+					return true
+				}
+				if want := i < len(blocks)-1; got != want {
+					problems = append(problems, fmt.Sprintf("%s: block %d of %d (%s): divider %v, want %v", c.name, i+1, len(blocks), widgetName(b), got, want))
+				}
+			}
+			return true
+		}})
+	}
+	runUISteps(t, newM5(t), Options{Theme: "dark"}, all...)
 	for _, p := range problems {
 		t.Error(p)
 	}
