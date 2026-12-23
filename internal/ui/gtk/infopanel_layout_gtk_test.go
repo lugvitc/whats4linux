@@ -146,3 +146,68 @@ func TestGalleryStripTiles(t *testing.T) {
 		t.Errorf("no tiles: %d/%d px high, want none", m, n)
 	}
 }
+
+// TestInfoPanelRowsAlign: in every info panel the "Starred messages" row
+// starts where the "Media, links and docs" row above it starts, is as
+// wide, and sits in a block of the page like its siblings (which draws
+// the divider under it); the group's media previews are equal squares
+// inside their block.
+func TestInfoPanelRowsAlign(t *testing.T) {
+	var problems []string
+	note := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	all := steps(patient(stepLoaded, 3))
+	for _, c := range infoPanelChats {
+		all = append(all, stepInfoShown(c.id)...)
+		all = append(all, uiStep{"rows of " + c.name, func(u *ui) bool {
+			p := panelOf(u)
+			var star *starredInfoSection
+			var media *galleryInfoSection
+			for _, s := range p.sections {
+				switch v := s.(type) {
+				case *starredInfoSection:
+					star = v
+				case *galleryInfoSection:
+					media = v
+				}
+			}
+			if star == nil || media == nil {
+				failf("%s: no starred or media section", c.name)
+				return true
+			}
+			sb, _ := boxIn(star.row, p.page)
+			mb, _ := boxIn(media.head, p.page)
+			if sb.x != mb.x || sb.w != mb.w {
+				note("%s: Starred messages row at x %.0f, %.0f px wide; the media row at x %.0f, %.0f px", c.name, sb.x, sb.w, mb.x, mb.w)
+			}
+			blockS, _ := boxIn(star.Root(), p.page)
+			blockM, _ := boxIn(media.root, p.page)
+			if !gtk.BaseWidget(star.Root()).HasCSSClass("info-block") || blockS.x != blockM.x || blockS.w != blockM.w {
+				note("%s: the starred row's block (classes %v) at x %.0f, %.0f px wide; the media block at x %.0f, %.0f px",
+					c.name, gtk.BaseWidget(star.Root()).CSSClasses(), blockS.x, blockS.w, blockM.x, blockM.w)
+			}
+			if c.id != fake.M5GroupID {
+				return true
+			}
+			var sides []float64
+			for _, tile := range media.tiles {
+				tb, ok := boxIn(tile.root, media.root)
+				if !ok || !tile.root.Mapped() {
+					note("group: a media preview is not shown")
+					continue
+				}
+				if tb.w != tb.h || tb.x < 0 || tb.right() > blockM.w {
+					note("group: media preview at x %.0f..%.0f, %.0fx%.0f, in a %.0f px block", tb.x, tb.right(), tb.w, tb.h, blockM.w)
+				}
+				sides = append(sides, tb.w)
+			}
+			if len(sides) != galleryPreviewCount || sides[0] != sides[1] || sides[1] != sides[2] {
+				note("group: media previews %v px, want %d equal ones", sides, galleryPreviewCount)
+			}
+			return true
+		}})
+	}
+	runUISteps(t, newM5(t), Options{}, all...)
+	for _, p := range problems {
+		t.Error(p)
+	}
+}

@@ -467,11 +467,12 @@ func starredEscape(h *Host) bool {
 // starredInfoSection is the chat info row "Starred messages" opening the
 // chat's starred list as a sub-page.
 type starredInfoSection struct {
-	h    *Host
-	chat model.Chat
-	nav  infoNav
-	row  *gtk.Button
-	list *starredList
+	h     *Host
+	chat  model.Chat
+	nav   infoNav
+	block *gtk.Box // a block of the page like its siblings: their margins, a divider under it
+	row   *gtk.Button
+	list  *starredList
 }
 
 func newStarredInfoSection(h *Host, chat model.Chat, nav infoNav) infoSection {
@@ -482,10 +483,12 @@ func newStarredInfoSection(h *Host, chat model.Chat, nav infoNav) infoSection {
 	s.row, _ = infoRowButton(iconMsgStar, i18n.T("Starred messages"), false)
 	s.row.AddCSSClass("starred-info-row")
 	s.row.ConnectClicked(s.open)
+	s.block = infoBlock()
+	s.block.Append(s.row)
 	return s
 }
 
-func (s *starredInfoSection) Root() gtk.Widgetter { return s.row }
+func (s *starredInfoSection) Root() gtk.Widgetter { return s.block }
 func (s *starredInfoSection) Refresh()            {}
 
 // Close drops the open sub-page's list.
