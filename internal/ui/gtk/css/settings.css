@@ -183,7 +183,40 @@ button.advanced-reload:disabled, button.advanced-reconnect:disabled { opacity: 0
 .themesel-title { font-size: 16px; font-weight: 500; }
 .themesel-hint, .themesel-live, .customcss-status, .customcss-size { color: @secondary; font-size: 13px; }
 .dark .themesel-hint, .dark .themesel-live, .dark .customcss-status, .dark .customcss-size { color: @secondary_dark; }
-entry.themesel-entry { font-family: monospace; font-size: 14px; border-radius: 10px; }
+/* The hex fields and the swatches beside them look like the drop-down of
+ * the same card: flat, 40 px high, 12 px corners. */
+entry.themesel-entry {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  outline: none;
+  box-shadow: none;
+  background: @light_secondary;
+  color: @primary;
+  caret-color: @accent;
+  font-family: monospace;
+  font-size: 14px;
+}
+.dark entry.themesel-entry { background: #2e2f2f; color: @dark_text; }
+entry.themesel-entry:focus-within { box-shadow: inset 0 0 0 1px @accent; }
+entry.themesel-entry > text > selection { background-color: alpha(@accent, 0.3); color: inherit; }
+colorbutton.themesel-color > button {
+  min-width: 42px;
+  min-height: 40px;
+  padding: 0;
+  border: none;
+  border-radius: 12px;
+  outline: none;
+  box-shadow: none;
+  background: none;
+}
+colorbutton.themesel-color > button > colorswatch,
+colorbutton.themesel-color > button > colorswatch > overlay { border-radius: 12px; }
+colorbutton.themesel-color > button > colorswatch > overlay { border: 1px solid @divider; box-shadow: none; }
+.dark colorbutton.themesel-color > button > colorswatch > overlay { border-color: @divider_dark; }
+colorbutton.themesel-color > button:hover > colorswatch > overlay,
+colorbutton.themesel-color > button:focus-visible > colorswatch > overlay { border-color: @accent; }
 entry.themesel-entry.error, .themesel-warning, .customcss-status.error, .customcss-size.error { color: @destructive; }
 .dark entry.themesel-entry.error, .dark .themesel-warning, .dark .customcss-status.error, .dark .customcss-size.error { color: @destructive_dark; }
 .themesel-warning { font-size: 13px; }
