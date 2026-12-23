@@ -31,6 +31,8 @@ func sbChatRow(u *ui, chatID string) *chatRow {
 // selected row (3.9:1), the welcome text (4.0:1) and the search
 // placeholder (4.3:1). Body-size text needs 4.5:1, icons 3:1.
 func TestSidebarAndChatContrast(t *testing.T) {
+	testUI(t)
+	sbCrispText(t)
 	dir := t.TempDir()
 	for _, theme := range []string{"light", "dark"} {
 		r := &sbReadings{dir: dir, run: theme}
@@ -40,7 +42,7 @@ func TestSidebarAndChatContrast(t *testing.T) {
 			return sbFirst(list, func(w *gtk.Widget) bool { return w.HasCSSClass("chat-time") && sbInside(u, w, list.Parent()) })
 		}
 		runUISteps(t, newM5WithCalls(t), Options{Theme: theme}, steps(
-			patient(stepLoaded, 3), stepSelf,
+			patient(stepLoaded, 3), stepSelf, sbStepNoPointer,
 			uiStep{"an unread and a read chat in view", func(u *ui) bool {
 				read, unread = "", ""
 				for i, c := range u.sidebar.list.shown {
@@ -54,7 +56,7 @@ func TestSidebarAndChatContrast(t *testing.T) {
 							return false
 						}
 					}
-					if chat.Unread == 0 && !chat.LastAt.IsZero() && sbChatRow(u, chat.ID) != nil {
+					if chat.Unread == 0 && read == "" && !chat.LastAt.IsZero() && sbChatRow(u, chat.ID) != nil {
 						read = chat.ID
 					}
 				}
@@ -127,6 +129,8 @@ func TestSidebarAndChatContrast(t *testing.T) {
 // is switched off, but still text to read: it was the secondary colour at
 // 65 % opacity (2.7:1 on the dark theme's sent bubble).
 func TestPollViewVotesContrast(t *testing.T) {
+	testUI(t)
+	sbCrispText(t)
 	dir := t.TempDir()
 	for _, theme := range []string{"light", "dark"} {
 		fb, err := fake.New(fake.Options{Scenario: "m6", Seed: 1, AvatarDir: t.TempDir(), MediaDir: t.TempDir(), StatusStep: time.Hour})
@@ -158,7 +162,7 @@ func TestPollViewVotesContrast(t *testing.T) {
 		}
 		jumped := false
 		runUISteps(t, fb, Options{Theme: theme}, steps(
-			patient(stepLoaded, 3),
+			patient(stepLoaded, 3), sbStepNoPointer,
 			stepOpenSlow(fake.M6GroupID),
 			uiStep{"jump to the poll", func(u *ui) bool {
 				u.c.Host().JumpToMessage(fake.M6GroupID, fake.M6MsgPollNoVotes, func(found bool) { jumped = found })

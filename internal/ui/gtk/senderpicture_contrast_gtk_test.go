@@ -29,7 +29,7 @@ func TestSenderPictureContrast(t *testing.T) {
 	for _, theme := range []string{"light", "dark"} {
 		r := &sbReadings{dir: dir, run: theme}
 		runUISteps(t, newM5(t), Options{Theme: theme}, steps(
-			patient(stepLoaded, 3),
+			patient(stepLoaded, 3), sbStepNoPointer,
 			stepOpenSlow(fake.M5GroupID),
 			uiStep{"sender picture shown", func(u *ui) bool { return sbSenderPicture(u) != nil }},
 			sbStepPainted(3),

@@ -173,6 +173,34 @@ func sbStepPainted(n int) uiStep {
 	}}
 }
 
+// sbIgnorePointer makes everything under root deaf to the pointer and
+// drops the hover state it already has. The compositor's pointer rests
+// somewhere over the test window: the widget under it would be painted in
+// its hover colours, and GTK picks the widget under a resting pointer
+// again whenever the layout changes (a tab switch puts the next tab's
+// button under it). The tests read the resting look.
+func sbIgnorePointer(root gtk.Widgetter) {
+	if root == nil {
+		return
+	}
+	gtk.BaseWidget(root).SetCanTarget(false)
+	var walk func(w *gtk.Widget)
+	walk = func(w *gtk.Widget) {
+		w.UnsetStateFlags(gtk.StateFlagPrelight | gtk.StateFlagActive)
+		for c := w.FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+			walk(gtk.BaseWidget(c))
+		}
+	}
+	walk(gtk.BaseWidget(root))
+}
+
+// sbStepNoPointer is sbIgnorePointer for the main window of a UI test:
+// the first step after the chats are loaded.
+var sbStepNoPointer = uiStep{"ignore the pointer", func(u *ui) bool {
+	sbIgnorePointer(u.window.Child())
+	return true
+}}
+
 // sbTour visits the five tabs and a community's page, runs measure(name)
 // on each and ends on Chats.
 func sbTour(measure func(name string) []uiStep) []uiStep {
@@ -300,6 +328,23 @@ func sbPaintedContrast(img image.Image, r sbRect) (fg, bg color.NRGBA, ratio flo
 		}
 	}
 	return fg, bg, ratio
+}
+
+// sbCrispText turns font anti-aliasing off for the test: every pixel of a
+// glyph is then the text's colour as painted (with its opacity), where an
+// anti-aliased thin stroke may have no fully covered pixel at all and
+// would read as a lighter colour, depending on the text and on where it
+// falls on the pixel grid. Call it after testUI.
+func sbCrispText(t *testing.T) {
+	t.Helper()
+	settings := gtk.SettingsGetDefault()
+	rendering, antialias := settings.ObjectProperty("gtk-font-rendering"), settings.ObjectProperty("gtk-xft-antialias")
+	settings.SetObjectProperty("gtk-font-rendering", gtk.FontRenderingManual) // "automatic" ignores the next setting
+	settings.SetObjectProperty("gtk-xft-antialias", 0)
+	t.Cleanup(func() {
+		settings.SetObjectProperty("gtk-xft-antialias", antialias)
+		settings.SetObjectProperty("gtk-font-rendering", rendering)
+	})
 }
 
 // sbReading is the contrast one text or icon was painted with.

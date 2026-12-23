@@ -54,7 +54,7 @@ func TestChatHeaderButtonsEqual(t *testing.T) {
 		}})
 	}
 	// A direct chat: the header shows all three actions.
-	runUISteps(t, newM5WithCalls(t), Options{}, steps(patient(stepLoaded, 3), stepOpenSlow(fake.M5ContactID), all, sbStepScale(100))...)
+	runUISteps(t, newM5WithCalls(t), Options{}, steps(patient(stepLoaded, 3), sbStepNoPointer, stepOpenSlow(fake.M5ContactID), all, sbStepScale(100))...)
 	if t.Failed() {
 		return
 	}

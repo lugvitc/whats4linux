@@ -25,6 +25,7 @@ func TestLoginQRBoxFramedEvenly(t *testing.T) {
 			win.AddCSSClass("dark")
 		}
 		appCSS(t, win)
+		sbIgnorePointer(l.Root)
 		l.SetQR("2@code")
 		pumpFrames(t, win, 3)
 		box, ok := sbRectIn(l.qrBox, l.Root)

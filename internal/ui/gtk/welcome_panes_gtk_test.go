@@ -91,7 +91,7 @@ func TestWelcomePanesShareOneLook(t *testing.T) {
 			}})
 		}
 		runUISteps(t, newM5WithCalls(t), Options{Theme: theme}, steps(
-			patient(stepLoaded, 3), stepSelf,
+			patient(stepLoaded, 3), stepSelf, sbStepNoPointer,
 			measure("chats"),
 			stepTab(callsTabID), measure("calls"),
 			stepTab(statusTabID), measure("status"),

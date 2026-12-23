@@ -120,7 +120,7 @@ func TestTabHeadersMatchChats(t *testing.T) {
 				}})
 			})...)
 		}
-		runUISteps(t, newM5WithCalls(t), Options{Theme: theme}, steps(patient(stepLoaded, 3), stepSelf, all, sbStepScale(100))...)
+		runUISteps(t, newM5WithCalls(t), Options{Theme: theme}, steps(patient(stepLoaded, 3), stepSelf, sbStepNoPointer, all, sbStepScale(100))...)
 		if t.Failed() {
 			return
 		}
