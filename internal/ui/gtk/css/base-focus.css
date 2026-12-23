@@ -133,3 +133,260 @@ button.media-activator:disabled {
 button.calls-action-button:disabled ~ label {
   opacity: 0.45;
 }
+
+/* ---------- hover and pressed ---------- */
+
+/* Siblings give the same feedback. Hover is each group's existing tint;
+ * pressed is one step stronger. A pressed control is hovered too, so the
+ * pressed rules repeat :hover to rank above the feature files' hover
+ * rules; the plain :active form is the press from the keyboard. */
+
+/* composer: attach and emoji get the disc the mic and timer buttons have
+ * (attach also while its menu is open) */
+.composer-attach > button:hover,
+.composer-attach > button:checked,
+button.composer-emoji:hover {
+  background-color: rgba(0, 0, 0, 0.07);
+}
+
+.dark .composer-attach > button:hover,
+.dark .composer-attach > button:checked,
+.dark button.composer-emoji:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+button.composer-action:active,
+button.composer-action:hover:active,
+.composer-attach > button:active,
+.composer-attach > button:hover:active,
+button.composer-emoji:active,
+button.composer-emoji:hover:active {
+  background-color: rgba(0, 0, 0, 0.14);
+}
+
+.dark button.composer-action:active,
+.dark button.composer-action:hover:active,
+.dark .composer-attach > button:active,
+.dark .composer-attach > button:hover:active,
+.dark button.composer-emoji:active,
+.dark button.composer-emoji:hover:active {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+/* sidebar rail, chat header, filter chips: translucent hover tints */
+button.sidebar-tab:active,
+button.sidebar-tab:hover:active,
+.header-action:active,
+.header-action:hover:active,
+button.folder-chip:active,
+button.folder-chip:hover:active,
+menubutton.folder-more > button:active,
+menubutton.folder-more > button:hover:active,
+button.folder-option:active,
+button.folder-option:hover:active {
+  background-color: rgba(0, 0, 0, 0.12);
+}
+
+.dark button.sidebar-tab:active,
+.dark button.sidebar-tab:hover:active,
+.dark .header-action:active,
+.dark .header-action:hover:active,
+.dark button.folder-chip:active,
+.dark button.folder-chip:hover:active,
+.dark menubutton.folder-more > button:active,
+.dark menubutton.folder-more > button:hover:active,
+.dark button.folder-option:active,
+.dark button.folder-option:hover:active {
+  background-color: rgba(255, 255, 255, 0.15);
+}
+
+/* header icon buttons (sidebar, side panel, Settings back) */
+button.header-button:active,
+button.header-button:hover:active,
+menubutton.header-button > button:active,
+menubutton.header-button > button:hover:active {
+  background-color: #e5e7eb;
+}
+
+.dark button.header-button:active,
+.dark button.header-button:hover:active,
+.dark menubutton.header-button > button:active,
+.dark menubutton.header-button > button:hover:active {
+  background-color: rgba(255, 255, 255, 0.18);
+}
+
+/* rows: chats, channels, communities, statuses, calls, the Archived
+ * entry, info and Settings rows */
+listview.chat-list > row:active,
+listview.chat-list > row:hover:active,
+list.channel-list > row:active,
+list.channel-list > row:hover:active,
+list.community-list > row:active,
+list.community-list > row:hover:active,
+list.status-list > row.activatable:active,
+list.status-list > row.activatable:hover:active,
+button.archived-entry:active,
+button.archived-entry:hover:active,
+button.archived-header:active,
+button.archived-header:hover:active {
+  background-color: #e8eaed;
+}
+
+.dark listview.chat-list > row:active,
+.dark listview.chat-list > row:hover:active,
+.dark list.channel-list > row:active,
+.dark list.channel-list > row:hover:active,
+.dark list.community-list > row:active,
+.dark list.community-list > row:hover:active,
+.dark list.status-list > row.activatable:active,
+.dark list.status-list > row.activatable:hover:active,
+.dark button.archived-entry:active,
+.dark button.archived-entry:hover:active,
+.dark button.archived-header:active,
+.dark button.archived-header:hover:active {
+  background-color: #2b2c2c;
+}
+
+button.info-row-button:active,
+button.info-row-button:hover:active,
+list.settings-list > row.settings-item-row:active,
+list.settings-list > row.settings-item-row:hover:active,
+button.settings-link:active,
+button.settings-link:hover:active {
+  background-color: #e6e9e9;
+}
+
+.dark button.info-row-button:active,
+.dark button.info-row-button:hover:active,
+.dark list.settings-list > row.settings-item-row:active,
+.dark list.settings-list > row.settings-item-row:hover:active,
+.dark button.settings-link:active,
+.dark button.settings-link:hover:active {
+  background-color: #383939;
+}
+
+/* menu items */
+popover.chat-menu modelbutton:active,
+popover.chat-menu modelbutton:hover:active,
+popover.chat-menu button.msg-action:active,
+popover.chat-menu button.msg-action:hover:active,
+popover.message-menu button.msg-action:active,
+popover.message-menu button.msg-action:hover:active {
+  background-color: #e3e6e6;
+}
+
+.dark popover.chat-menu modelbutton:active,
+.dark popover.chat-menu modelbutton:hover:active,
+.dark popover.chat-menu button.msg-action:active,
+.dark popover.chat-menu button.msg-action:hover:active,
+.dark popover.message-menu button.msg-action:active,
+.dark popover.message-menu button.msg-action:hover:active {
+  background-color: #414242;
+}
+
+/* dialog buttons: the filled ones change on hover as the outlined one
+ * beside them does */
+.info-dialog-buttons > button.info-dialog-default:hover,
+.info-dialog-buttons > button.info-dialog-confirm:hover {
+  border-color: #28d571;
+  background-color: #28d571;
+}
+
+.info-dialog-buttons > button.info-dialog-confirm.danger:hover {
+  border-color: #ae2136;
+  background-color: #ae2136;
+}
+
+.info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger:hover {
+  border-color: @destructive;
+  background-color: alpha(@destructive, 0.1);
+}
+
+.dark .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger:hover {
+  border-color: @destructive_dark;
+  background-color: alpha(@destructive_dark, 0.12);
+}
+
+.info-dialog-buttons > button:active,
+.info-dialog-buttons > button:hover:active,
+button.poll-dialog-cancel:active,
+button.poll-dialog-cancel:hover:active,
+button.poll-dialog-add:active,
+button.poll-dialog-add:hover:active {
+  background-color: alpha(@accent, 0.2);
+}
+
+.info-dialog-buttons > button.info-dialog-default:active,
+.info-dialog-buttons > button.info-dialog-default:hover:active,
+.info-dialog-buttons > button.info-dialog-confirm:active,
+.info-dialog-buttons > button.info-dialog-confirm:hover:active,
+button.poll-dialog-send:active,
+button.poll-dialog-send:hover:active,
+button.forward-send:active,
+button.forward-send:hover:active,
+button.calls-green:active,
+button.calls-green:hover:active,
+menubutton.new-chat > button:active,
+menubutton.new-chat > button:hover:active {
+  border-color: #1aaa58;
+  background-color: #1aaa58;
+}
+
+/* calls.css names the dark theme in its hover rule for this button */
+.dark button.calls-green:active,
+.dark button.calls-green:hover:active {
+  background-color: #1aaa58;
+}
+
+.info-dialog-buttons > button.info-dialog-confirm.danger:active,
+.info-dialog-buttons > button.info-dialog-confirm.danger:hover:active {
+  border-color: #981c2e;
+  background-color: #981c2e;
+}
+
+.info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger:active,
+.info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger:hover:active {
+  border-color: @destructive;
+  background-color: alpha(@destructive, 0.2);
+}
+
+.dark .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger:active,
+.dark .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger:hover:active {
+  border-color: @destructive_dark;
+  background-color: alpha(@destructive_dark, 0.22);
+}
+
+.msg-delete-buttons > button.msg-delete-button:active,
+.msg-delete-buttons > button.msg-delete-button:hover:active {
+  background-color: alpha(currentColor, 0.2);
+}
+
+.msg-delete-buttons > button.msg-delete-button.danger:active,
+.msg-delete-buttons > button.msg-delete-button.danger:hover:active {
+  background-color: alpha(currentColor, 0.26);
+}
+
+/* Calls actions and the Settings drop-down */
+button.calls-action-button:not(.calls-green):active,
+button.calls-action-button:not(.calls-green):hover:active,
+button.calls-digit:active,
+button.calls-digit:hover:active {
+  background-color: #c2c6c6;
+}
+
+.dark button.calls-action-button:not(.calls-green):active,
+.dark button.calls-action-button:not(.calls-green):hover:active,
+.dark button.calls-digit:active,
+.dark button.calls-digit:hover:active {
+  background-color: #555656;
+}
+
+dropdown.settings-dropdown-button > button:active,
+dropdown.settings-dropdown-button > button:hover:active {
+  background-color: #d8dddd;
+}
+
+.dark dropdown.settings-dropdown-button > button:active,
+.dark dropdown.settings-dropdown-button > button:hover:active {
+  background-color: #454747;
+}
