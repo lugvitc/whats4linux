@@ -114,6 +114,7 @@ type settingsPage struct {
 	specs []settingsScreenSpec
 
 	root      *gtk.Box
+	page      *gtk.ScrolledWindow // the FullPage body: root, scrolling sideways when it must
 	search    *gtk.Text
 	list      *gtk.ListBox
 	noResults *gtk.Label
@@ -152,7 +153,7 @@ func openSettings(h *Host) *settingsPage {
 		h.ext = map[string]any{}
 	}
 	h.ext[settingsPageKey] = p
-	h.ShowPage(FullPage{ID: settingsPageID, Body: p.root, OnClose: p.closedByHost})
+	h.ShowPage(FullPage{ID: settingsPageID, Body: p.page, OnClose: p.closedByHost})
 	p.search.GrabFocus()
 	p.loadProfile()
 	return p
@@ -197,6 +198,12 @@ func newSettingsPage(h *Host) *settingsPage {
 	p.root.Append(sep)
 	p.root.Append(p.buildContent())
 	p.root.AddController(newShortcuts("Escape", p.escape))
+	// A full page lies over the window and cannot hold it open, so a page
+	// that needs more width than the window has was cut off at its edge.
+	// The screens fit the smallest window (the column gives way first, the
+	// colour editor stacks its columns); should one not (a long-worded
+	// language, a larger scale), the page scrolls sideways.
+	p.page = hScrollable(p.root)
 	return p
 }
 

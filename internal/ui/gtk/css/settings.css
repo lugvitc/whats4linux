@@ -175,9 +175,10 @@ button.advanced-reload:disabled, button.advanced-reconnect:disabled { opacity: 0
 /* Appearance preview and CSS editor. */
 .themesel { padding: 16px; border-radius: 16px; background-color: @canvas; }
 .dark .themesel { background-color: @sheet_dark; }
-.themesel-left, .themesel-middle { padding-right: 12px; }
-.themesel-middle { padding-left: 12px; border-left: 1px solid @divider; border-right: 1px solid @divider; }
-.dark .themesel-middle { border-color: @divider_dark; }
+/* The columns sit side by side or, in a narrow screen, one under the other
+ * (settings_layout.go): the lines between them are widgets the layout places. */
+.themesel > .reflow-divider { min-width: 1px; min-height: 1px; background-color: @divider; }
+.dark .themesel > .reflow-divider { background-color: @divider_dark; }
 .themesel-heading, .themesel-label, .themesel-live { font-size: 12px; font-weight: 600; }
 .themesel-title { font-size: 16px; font-weight: 500; }
 .themesel-hint, .themesel-live, .customcss-status, .customcss-size { color: @secondary; font-size: 13px; }
@@ -186,7 +187,7 @@ entry.themesel-entry { font-family: monospace; font-size: 14px; border-radius: 1
 entry.themesel-entry.error, .themesel-warning, .customcss-status.error, .customcss-size.error { color: @destructive; }
 .dark entry.themesel-entry.error, .dark .themesel-warning, .dark .customcss-status.error, .dark .customcss-size.error { color: @destructive_dark; }
 .themesel-warning { font-size: 13px; }
-.themesel-preview { margin-left: 12px; padding: 12px; border-radius: 12px; background-color: @panel; }
+.themesel-preview { padding: 12px; border-radius: 12px; background-color: @panel; }
 .dark .themesel-preview { background-color: @panel_dark; }
 .themesel-bubble { padding: 8px 12px; border-radius: 8px; }
 .customcss-scroll { border: 1px solid @divider; border-radius: 12px; background-color: @canvas; }

@@ -27,6 +27,9 @@ const themeSelNoPreview = "none"
 // themeSelKey is the Host.Ext key of the open selector.
 const themeSelKey = "m6.theme-selector"
 
+// themeSelGap is the space between a column and the divider next to it.
+const themeSelGap = 12
+
 // Texts of the selector (React ComponentColorSelector).
 const (
 	themeSelHeading     = "Customize Colors"
@@ -76,12 +79,10 @@ func newThemeSelector(sc *settingsCtx) gtk.Widgetter { return newThemeSelectorSt
 
 func newThemeSelectorState(sc *settingsCtx) *themeSelector {
 	s := &themeSelector{sc: sc, h: sc.Host, dark: themeSelIsDark(sc.Host), rows: map[string]*themeSelRow{}}
-	s.root = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	// Three equal columns, or one under the other where the screen is too
+	// narrow for them (a small window, a large UI scale).
+	s.root = newReflowColumns(themeSelGap, s.buildLeft(), s.buildMiddle(), s.buildPreview())
 	s.root.AddCSSClass("themesel")
-	s.root.SetHomogeneous(true)
-	s.root.Append(s.buildLeft())
-	s.root.Append(s.buildMiddle())
-	s.root.Append(s.buildPreview())
 
 	stop := sc.Host.OnPrefsChanged(s.prefsChanged)
 	stopScheme := themeSelFollowScheme(sc.Host, s.followScheme)
