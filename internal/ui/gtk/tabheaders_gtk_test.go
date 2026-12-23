@@ -87,104 +87,110 @@ func sbMeasureHeader(u *ui, dir, name string) (h sbHeader, ok bool) {
 // green disc). Calls and Status had a title 4 px further left in a
 // regular weight, 38 px buttons with 22 px icons and the pill 4 px left
 // and 2 px lower; Communities was 60 px high; Status and Communities had
-// a bare outlined plus as their "new" button.
+// a bare outlined plus as their "new" button. Checked in both themes and
+// at the 150 % and 80 % UI scales (sizes do not depend on the theme).
 func TestTabHeadersMatchChats(t *testing.T) {
 	dir := t.TempDir()
 	for _, theme := range []string{"dark", "light"} {
-		got := map[string]sbHeader{}
-		measure := func(name string) []uiStep {
-			return steps(sbStepPainted(3), uiStep{"measure " + name, func(u *ui) bool {
-				h, ok := sbMeasureHeader(u, dir, theme+"-"+name)
-				if ok {
-					got[name] = h
-				}
-				return ok
-			}})
+		scales := []int{100}
+		if theme == "dark" {
+			scales = []int{100, 150, 80}
 		}
-		runUISteps(t, newM5WithCalls(t), Options{Theme: theme}, steps(
-			patient(stepLoaded, 3), stepSelf,
-			measure("chats"),
-			stepTab(callsTabID),
-			uiStep{"calls listed", func(u *ui) bool { c := visibleCalls(u.c.host()); return c != nil && len(c.recent) > 0 }},
-			measure("calls"),
-			stepTab(statusTabID),
-			uiStep{"status listed", func(u *ui) bool { return len(statusTabIn(u).groups) > 0 }},
-			measure("status"),
-			stepTab(channelsTabID),
-			measure("channels"),
-			stepTab(communitiesTabID),
-			patient(stepCommState(tabStateList), 2),
-			measure("communities"),
-			uiStep{"open the community", func(u *ui) bool {
-				tab := commTab(u)
-				if len(tab.order) == 0 {
-					return false
-				}
-				tab.open(tab.order[0].c)
-				return tab.home != nil
-			}},
-			measure("community home"),
-		)...)
+		got := map[string]sbHeader{}
+		var all []uiStep
+		for _, pc := range scales {
+			all = append(all, sbStepScale(pc)...)
+			all = append(all, sbTour(func(name string) []uiStep {
+				key := fmt.Sprintf("%d%% %s", pc, name)
+				return steps(sbStepPainted(3), uiStep{"measure " + key, func(u *ui) bool {
+					h, ok := sbMeasureHeader(u, dir, theme+"-"+key)
+					if ok {
+						got[key] = h
+					}
+					return ok
+				}})
+			})...)
+		}
+		runUISteps(t, newM5WithCalls(t), Options{Theme: theme}, steps(patient(stepLoaded, 3), stepSelf, all, sbStepScale(100))...)
 		if t.Failed() {
 			return
 		}
-		ref := got["chats"]
-		// The reference itself: what the Chats tab is today.
-		if ref.bar.h != 64 || ref.title.x != 20 || len(ref.buttons) != 2 || ref.pill != (sbRect{20, 66, ref.bar.w - 40, 40}) {
-			t.Fatalf("%s: Chats header changed: %+v", theme, ref)
+		for _, pc := range scales {
+			sbCheckHeaders(t, fmt.Sprintf("%s, %d%%", theme, pc), pc, func(name string) sbHeader { return got[fmt.Sprintf("%d%% %s", pc, name)] })
 		}
-		accent := color.NRGBA{0x21, 0xc0, 0x63, 0xff}
-		for _, name := range []string{"chats", "calls", "status", "channels", "communities", "community home"} {
-			h := got[name]
-			where := fmt.Sprintf("%s, %s", theme, name)
-			if h.bar.h != ref.bar.h || h.bar.y != 0 {
-				t.Errorf("%s: header is %d px high at y=%d, Chats %d at 0", where, h.bar.h, h.bar.y, ref.bar.h)
+	}
+}
+
+func sbCheckHeaders(t *testing.T, run string, percent int, got func(name string) sbHeader) {
+	t.Helper()
+	ref := got("chats")
+	if len(ref.buttons) != 2 || len(ref.icons) != 2 || ref.newBtn == (sbRect{}) {
+		t.Fatalf("%s: Chats header not measured: %+v", run, ref)
+	}
+	// The reference itself: what the Chats tab is today. Other scales
+	// have half-pixel sizes, which GTK rounds per widget: there the tabs
+	// are compared with the Chats tab to the pixel next to it.
+	tol := 1
+	if percent == 100 {
+		tol = 0
+		if ref.bar.h != 64 || ref.title.x != 20 || ref.buttons[0].w != 40 || ref.icons[0].w != 24 || ref.pill != (sbRect{20, 66, ref.bar.w - 40, 40}) {
+			t.Fatalf("%s: Chats header changed: %+v", run, ref)
+		}
+	}
+	accent := color.NRGBA{0x21, 0xc0, 0x63, 0xff}
+	for _, name := range []string{"chats", "calls", "status", "channels", "communities", "community home"} {
+		h := got(name)
+		where := run + ", " + name
+		if h.bar.h != ref.bar.h || h.bar.y != 0 {
+			t.Errorf("%s: header is %d px high at y=%d, Chats %d at 0", where, h.bar.h, h.bar.y, ref.bar.h)
+		}
+		if len(h.buttons) == 0 || len(h.icons) != len(h.buttons) {
+			t.Errorf("%s: %d buttons, %d icons measured", where, len(h.buttons), len(h.icons))
+		}
+		for i, b := range h.buttons {
+			if sbOff(b.w, ref.buttons[0].w, tol) || sbOff(b.h, ref.buttons[0].h, tol) {
+				t.Errorf("%s: header button %d is %dx%d, Chats %dx%d", where, i, b.w, b.h, ref.buttons[0].w, ref.buttons[0].h)
 			}
-			for i, b := range h.buttons {
-				if b.w != 40 || b.h != 40 {
-					t.Errorf("%s: header button %d is %dx%d, want 40x40", where, i, b.w, b.h)
-				}
-				if 2*b.y+b.h != 2*h.bar.y+h.bar.h {
-					t.Errorf("%s: header button %d is centred on y=%.1f, the header on %.1f", where, i, float64(b.y)+float64(b.h)/2, float64(h.bar.y)+float64(h.bar.h)/2)
-				}
+			if sbOff(2*b.y+b.h, 2*h.bar.y+h.bar.h, 2*tol) {
+				t.Errorf("%s: header button %d is centred on y=%.1f, the header on %.1f", where, i, float64(b.y)+float64(b.h)/2, float64(h.bar.y)+float64(h.bar.h)/2)
 			}
-			for i, ic := range h.icons {
-				if ic.w != 24 || ic.h != 24 {
-					t.Errorf("%s: header icon %d is %dx%d, want 24x24", where, i, ic.w, ic.h)
-				}
+		}
+		for i, ic := range h.icons {
+			if ic.w != ref.icons[0].w || ic.h != ref.icons[0].h {
+				t.Errorf("%s: header icon %d is %dx%d, Chats %dx%d", where, i, ic.w, ic.h, ref.icons[0].w, ref.icons[0].h)
 			}
-			if name == "community home" {
-				continue // a sub-page: back button and the community's name
+		}
+		if name == "community home" {
+			continue // a sub-page: back button and the community's name
+		}
+		if h.title.x != ref.title.x || h.font != ref.font {
+			t.Errorf("%s: title at x=%d in %s, Chats at x=%d in %s", where, h.title.x, h.font, ref.title.x, ref.font)
+		}
+		if sbOff(2*h.title.y+h.title.h, 2*h.bar.y+h.bar.h, 2*tol) {
+			t.Errorf("%s: title not on the header's centre line: %+v in %+v", where, h.title, h.bar)
+		}
+		if name != "communities" && name != "status" { // these two show no search pill
+			if h.pill != ref.pill {
+				t.Errorf("%s: search pill at %+v, Chats at %+v", where, h.pill, ref.pill)
 			}
-			if h.title.x != ref.title.x || h.font != ref.font {
-				t.Errorf("%s: title at x=%d in %s, Chats at x=%d in %s", where, h.title.x, h.font, ref.title.x, ref.font)
+		}
+		if name == "channels" {
+			if h.newBtn != (sbRect{}) {
+				t.Errorf("%s: unexpected new action %+v", where, h.newBtn)
 			}
-			if 2*h.title.y+h.title.h != 2*h.bar.y+h.bar.h {
-				t.Errorf("%s: title not on the header's centre line: %+v in %+v", where, h.title, h.bar)
-			}
-			if name != "communities" && name != "status" { // these two show no search pill
-				if h.pill != ref.pill {
-					t.Errorf("%s: search pill at %+v, Chats at %+v", where, h.pill, ref.pill)
-				}
-			}
-			if name == "channels" {
-				if h.newBtn != (sbRect{}) {
-					t.Errorf("%s: unexpected new action %+v", where, h.newBtn)
-				}
-				continue
-			}
-			if h.newBtn != ref.newBtn {
-				t.Errorf("%s: new button at %+v, Chats at %+v", where, h.newBtn, ref.newBtn)
-			}
-			if !sbNear(h.newDisc, accent, 2) {
-				t.Errorf("%s: new button is %s, want the green disc %s", where, sbHex(h.newDisc), sbHex(accent))
-			}
-			if !sbNear(h.newGlyph, ref.newGlyph, 8) {
-				t.Errorf("%s: new button glyph is %s, Chats %s", where, sbHex(h.newGlyph), sbHex(ref.newGlyph))
-			}
-			if k := sbContrast(h.newGlyph, h.newDisc); k < 3 {
-				t.Errorf("%s: new button glyph %s on %s is %.2f:1, want 3:1", where, sbHex(h.newGlyph), sbHex(h.newDisc), k)
-			}
+			continue
+		}
+		if n, r := h.newBtn, ref.newBtn; sbOff(n.x, r.x, tol) || sbOff(n.y, r.y, tol) || n.w != r.w || n.h != r.h {
+			t.Errorf("%s: new button at %+v, Chats at %+v", where, h.newBtn, ref.newBtn)
+		}
+		if !sbNear(h.newDisc, accent, 2) {
+			t.Errorf("%s: new button is %s, want the green disc %s", where, sbHex(h.newDisc), sbHex(accent))
+		}
+		if !sbNear(h.newGlyph, ref.newGlyph, 8) {
+			t.Errorf("%s: new button glyph is %s, Chats %s", where, sbHex(h.newGlyph), sbHex(ref.newGlyph))
+		}
+		if k := sbContrast(h.newGlyph, h.newDisc); k < 3 {
+			t.Errorf("%s: new button glyph %s on %s is %.2f:1, want 3:1", where, sbHex(h.newGlyph), sbHex(h.newDisc), k)
 		}
 	}
 }
