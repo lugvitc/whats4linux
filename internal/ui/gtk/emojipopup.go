@@ -1,162 +1,73 @@
 package gtkui
 
 import (
+	"slices"
+
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/emoji"
+	"github.com/lugvitc/whats4linux/internal/i18n"
 )
 
-// emojiSuggestMax caps the suggestion rows: the popup is a hint, the picker
+// emojiSuggestMax caps the suggestions: the popup is a hint, the picker
 // shows everything.
-const emojiSuggestMax = 8
+const emojiSuggestMax = 6
 
-// emojiPopup is the ":query" suggestion list, like mentionPopup: a popover
-// above the caret that never takes the keyboard focus from the composer (the
-// composer forwards Up/Down/Enter/Tab/Escape). Main-thread only.
+// emojiPopup is the ":query" suggestion list. Main-thread only.
 type emojiPopup struct {
-	popover *gtk.Popover
-	scroll  *gtk.ScrolledWindow
-	list    *gtk.ListBox
-	items   []emoji.Emoji
-	shown   bool
+	*suggestPopup
+	items []emojiSuggestion
 
-	// onPick receives the chosen emoji (click or Enter/Tab).
-	onPick func(e emoji.Emoji)
+	// onPick receives the chosen emoji.
+	onPick func(s emojiSuggestion)
 }
 
-// newEmojiPopup creates the popup attached to parent; it is unparented when
-// parent is destroyed.
+// emojiSuggestion is one row: the sequence it inserts (skin tone applied)
+// and its English CLDR name.
+type emojiSuggestion struct{ seq, name string }
+
+// emojiSuggestions are the rows for the query, in h's skin tone.
+func emojiSuggestions(h *Host, query string) []emojiSuggestion {
+	found := emoji.Suggest(query, emojiSuggestMax)
+	if len(found) == 0 {
+		return nil
+	}
+	tone := emojiState(h).State().Tone
+	out := make([]emojiSuggestion, len(found))
+	for i, e := range found {
+		out[i] = emojiSuggestion{e.WithTone(tone), e.Name}
+	}
+	return out
+}
+
+// newEmojiPopup creates the popup attached to parent.
 func newEmojiPopup(parent gtk.Widgetter) *emojiPopup {
-	p := &emojiPopup{}
-	p.list = gtk.NewListBox()
-	p.list.AddCSSClass("emoji-suggest-list")
-	p.list.SetSelectionMode(gtk.SelectionSingle)
-	p.list.SetActivateOnSingleClick(true)
-	p.list.SetCanFocus(false)
-	p.list.ConnectRowActivated(func(row *gtk.ListBoxRow) { p.pick(row.Index()) })
-
-	p.scroll = gtk.NewScrolledWindow()
-	p.scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
-	p.scroll.SetPropagateNaturalHeight(true)
-	p.scroll.SetMaxContentHeight(emojiSuggestMax * 42)
-	p.scroll.SetChild(p.list)
-
-	p.popover = gtk.NewPopover()
-	p.popover.AddCSSClass("emoji-suggest-popup")
-	p.popover.SetChild(p.scroll)
-	p.popover.SetAutohide(false) // typing continues in the composer
-	p.popover.SetHasArrow(false)
-	p.popover.SetCanFocus(false)
-	p.popover.SetPosition(gtk.PosTop)
-	p.popover.SetOffset(0, -8)
-	p.popover.SetHAlign(gtk.AlignStart)
-	p.popover.SetParent(parent)
-	gtk.BaseWidget(parent).ConnectDestroy(p.popover.Unparent)
+	p := &emojiPopup{suggestPopup: newSuggestPopup(parent)}
+	setAccessibleLabel(p.popover, i18n.T("Emoji"))
+	p.picked = func(i int) { p.onPick(p.items[i]) }
 	return p
 }
 
-// show lists items (non-empty) and points the popup at rect, in the parent's
-// coordinates. The first row is selected.
-func (p *emojiPopup) show(items []emoji.Emoji, rect gdk.Rectangle) {
-	if !sameEmojis(p.items, items) {
-		p.items = append(p.items[:0:0], items...)
-		p.list.RemoveAll()
-		for _, e := range items {
-			p.list.Append(p.row(e))
-		}
+// show lists items (non-empty) at rect (see showAt).
+func (p *emojiPopup) show(items []emojiSuggestion, rect gdk.Rectangle) {
+	if !slices.Equal(p.items, items) {
+		p.items = items
+		p.setRows(len(items), func(i int) *gtk.ListBoxRow { return p.row(items[i]) })
 	}
-	p.list.SelectRow(p.list.RowAtIndex(0))
-	p.scroll.VAdjustment().SetValue(0)
-	p.popover.SetPointingTo(&rect)
-	if !p.shown {
-		p.shown = true
-		p.popover.Popup()
-	} else {
-		p.popover.Present()
-	}
+	p.showAt(rect)
 }
 
-func sameEmojis(a, b []emoji.Emoji) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Char != b[i].Char {
-			return false
-		}
-	}
-	return true
-}
-
-// row is one suggestion: just the emoji (the name is its tooltip and
-// accessible label; a truncated name label only added an ellipsis).
-func (p *emojiPopup) row(e emoji.Emoji) *gtk.ListBoxRow {
+// row is one suggestion: the emoji and its name.
+func (p *emojiPopup) row(s emojiSuggestion) *gtk.ListBoxRow {
 	box := gtk.NewBox(gtk.OrientationHorizontal, 12)
-	box.AddCSSClass("emoji-suggest-row")
-	ch := gtk.NewLabel(e.Char)
-	ch.AddCSSClass("emoji-suggest-char")
-	box.Append(ch)
-
-	row := gtk.NewListBoxRow()
-	row.SetChild(box)
-	row.SetCanFocus(false)
-	row.SetTooltipText(e.Name)
-	setAccessibleLabel(row, e.Name)
+	glyph := gtk.NewLabel(s.seq)
+	glyph.AddCSSClass("emoji-suggest-char")
+	box.Append(glyph)
+	name := suggestNameLabel(s.name)
+	name.SetHExpand(true)
+	box.Append(name)
+	row := suggestRow(box, s.name)
+	setAccessibleLabel(row, s.name)
 	return row
-}
-
-func (p *emojiPopup) hide() {
-	if !p.shown {
-		return
-	}
-	p.shown = false
-	p.popover.Popdown()
-}
-
-func (p *emojiPopup) visible() bool { return p.shown }
-
-// selected is the highlighted row index (-1 when hidden or empty).
-func (p *emojiPopup) selected() int {
-	if !p.shown {
-		return -1
-	}
-	if row := p.list.SelectedRow(); row != nil {
-		return row.Index()
-	}
-	return -1
-}
-
-// move highlights the next (+1) or previous (-1) row, wrapping around.
-func (p *emojiPopup) move(delta int) {
-	n := len(p.items)
-	if !p.shown || n == 0 {
-		return
-	}
-	i := (max(p.selected(), 0) + delta%n + n) % n
-	row := p.list.RowAtIndex(i)
-	p.list.SelectRow(row)
-	a := row.Allocation()
-	p.scroll.VAdjustment().ClampPage(float64(a.Y()), float64(a.Y()+a.Height()))
-}
-
-// pickSelected chooses the highlighted emoji; false when nothing is shown.
-func (p *emojiPopup) pickSelected() bool {
-	i := p.selected()
-	if i < 0 {
-		return false
-	}
-	p.pick(i)
-	return true
-}
-
-func (p *emojiPopup) pick(i int) {
-	if i < 0 || i >= len(p.items) {
-		return
-	}
-	e := p.items[i]
-	p.hide()
-	if p.onPick != nil {
-		p.onPick(e)
-	}
 }

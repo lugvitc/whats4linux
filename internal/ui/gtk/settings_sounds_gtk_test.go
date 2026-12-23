@@ -14,6 +14,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // prefTestRegister re-registers T8's UI extensions after isolateExtensions.
@@ -343,12 +344,14 @@ func TestEmojiReplaceOnEnter(t *testing.T) {
 		}},
 		uiStep{"modifiers follow the send rule", func(u *ui) bool {
 			k := u.chatView.input
-			popup := false
+			var list func() // editing the text hides a suggestion list
 			try := func(name string, key uint, state gdk.ModifierType, want string) {
 				set(u, "ok :)", true)
-				k.popup.shown = popup // editing the text hides the list
+				if list != nil {
+					list()
+				}
 				r.enterKey(key, state)
-				k.popup.shown = false
+				k.hideSuggestions()
 				if got := text(u); got != want {
 					failf("%s: %q, want %q", name, got, want)
 				}
@@ -356,9 +359,11 @@ func TestEmojiReplaceOnEnter(t *testing.T) {
 			try("shift+enter inserts a newline", gdk.KEY_Return, gdk.ShiftMask, "ok :)")
 			try("other key", gdk.KEY_a, 0, "ok :)")
 			try("keypad enter sends", gdk.KEY_KP_Enter, 0, "ok 🙂")
-			popup = true
+			list = func() { k.popup.show([]view.Member{{JID: "1@s.whatsapp.net"}}, k.caretRect(0)) }
 			try("mention list takes enter", gdk.KEY_Return, 0, "ok :)")
-			popup = false
+			list = func() { k.emojiPop.show([]emojiSuggestion{{"X", "x"}}, k.caretRect(0)) }
+			try("emoji list takes enter", gdk.KEY_Return, 0, "ok :)")
+			list = nil
 			prefTestApply(u, func(s *model.Settings) { s.EnterIsSend = false })
 			try("enter inserts a newline", gdk.KEY_Return, 0, "ok :)")
 			try("ctrl+enter sends", gdk.KEY_Return, gdk.ControlMask, "ok 🙂")

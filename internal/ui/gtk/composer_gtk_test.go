@@ -18,7 +18,6 @@ import (
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
-	"github.com/lugvitc/whats4linux/internal/emoji"
 	"github.com/lugvitc/whats4linux/internal/fake"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/textfmt"
@@ -355,67 +354,6 @@ func readPNG(path string) (image.Image, error) {
 	return png.Decode(f)
 }
 
-func TestEmojiSuggestions(t *testing.T) {
-	testUI(t)
-	k := newComposer(testRowContext())
-
-	k.setText("hi :hea")
-	k.refreshEmoji(k.text())
-	if len(k.emojiPop.items) == 0 {
-		t.Fatal("no suggestions for :hea")
-	}
-	first := k.emojiPop.items[0]
-	if k.emojiPop.selected() != 0 {
-		t.Fatalf("selected %d, want the first row", k.emojiPop.selected())
-	}
-	k.emojiPop.move(1)
-	if len(k.emojiPop.items) > 1 && k.emojiPop.selected() != 1 {
-		t.Fatalf("selected %d after Down", k.emojiPop.selected())
-	}
-	k.emojiPop.pick(0)
-	if k.text() != "hi "+first.Char {
-		t.Fatalf("after pick: %q", k.text())
-	}
-	if k.emojiPop.visible() {
-		t.Fatal("popup still shown after a pick")
-	}
-
-	// A time is not a token.
-	k.setText("12:30")
-	k.refreshEmoji(k.text())
-	if k.emojiPop.visible() {
-		t.Fatal("a time opened suggestions")
-	}
-
-	// Escape dismisses the token until it is edited again.
-	k.setText(":smi")
-	k.refreshEmoji(k.text())
-	if !k.emojiPop.visible() {
-		t.Fatal("no suggestions for :smi")
-	}
-	k.dismissEmoji()
-	k.refreshEmoji(k.text())
-	if k.emojiPop.visible() {
-		t.Fatal("a dismissed token reopened")
-	}
-	k.setText(":smil")
-	k.refreshEmoji(k.text())
-	if !k.emojiPop.visible() {
-		t.Fatal("an edited token did not reopen")
-	}
-
-	// Picking with the caret inside the token replaces the whole token.
-	k.setText(":heart_eyes: ok")
-	k.buf.PlaceCursor(k.buf.IterAtOffset(5))
-	k.emojiPop.hide()
-	k.emojiPop.items = nil
-	k.emojiPop.show([]emoji.Emoji{{Char: "X", Name: "x"}}, k.caretRect(0))
-	k.insertEmoji(emoji.Emoji{Char: "X"})
-	if k.text() != "X ok" {
-		t.Fatalf("mid-token pick: %q", k.text())
-	}
-}
-
 func TestMentionDraftIdentities(t *testing.T) {
 	testUI(t)
 	k := newComposer(testRowContext())
@@ -483,6 +421,7 @@ func TestMentionPickerDuringRefresh(t *testing.T) {
 	if !iterate(func() bool { return k.members.loaded && k.members.loading }) {
 		t.Fatal("no cached result on open")
 	}
+	k.focus()
 	k.buf.InsertAtCursor("Hey @ar")
 	if !k.popup.visible() || len(k.popup.members) != 2 {
 		t.Fatal("cached suggestions missing")

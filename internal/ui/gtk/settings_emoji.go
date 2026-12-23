@@ -52,14 +52,14 @@ func attachEmojiReplace(h *Host) *emojiReplacer {
 
 // enterKey runs before the composer sees a key press: an Enter that is
 // about to send (the composer's own rule: Shift+Enter or plain Enter
-// without "Enter is send" inserts a newline, an open mention list takes
+// without "Enter is send" inserts a newline, an open suggestion list takes
 // Enter, a composition keeps it) replaces a trailing smiley first. It
 // never consumes the key.
 func (r *emojiReplacer) enterKey(keyval uint, state gdk.ModifierType) bool {
 	if !isEnterKey(keyval) {
 		return false
 	}
-	if k := r.composer(); k != nil && (k.popup.visible() || !enterSends(state, k.preedit, k.enterIsSend())) {
+	if k := r.composer(); k != nil && (k.suggesting() || !enterSends(state, k.preedit, k.enterIsSend())) {
 		return false
 	}
 	r.trailing()

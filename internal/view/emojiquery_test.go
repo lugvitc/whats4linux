@@ -3,42 +3,82 @@ package view
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestEmojiQuery(t *testing.T) {
-	cases := []struct {
-		text   string
-		cursor int
-		query  string
-		start  int
-		ok     bool
-	}{
-		{"hi :hea", 7, "hea", 3, true},
-		{":heart_eyes:", 11, "heart_eyes", 0, true}, // caret before the closing colon
-		{":heart_eyes:", 12, "", 0, false},          // a closed token is not a query
-		{"a :+1", 5, "+1", 2, true},
-		{"12:30", 5, "30", 2, false},     // a time
-		{"https://x", 9, "", 0, false},   // a URL
-		{"(", 1, "", 0, false},           // no colon
-		{":", 1, "", 0, false},           // empty query
-		{"x:y", 3, "y", 1, false},        // colon glued to a word
-		{"(:smile", 7, "smile", 1, true}, // after an opening bracket
-		{"\n:wave", 6, "wave", 1, true},  // after a newline
-		{"hi :", 4, "", 0, false},        // nothing typed yet
-	}
-	for _, c := range cases {
-		q, s, ok := EmojiQuery(c.text, c.cursor)
-		if ok != c.ok || (ok && (q != c.query || s != c.start)) {
-			t.Errorf("EmojiQuery(%q, %d) = %q, %d, %v; want %q, %d, %v", c.text, c.cursor, q, s, ok, c.query, c.start, c.ok)
+	long := strings.Repeat("a", MaxEmojiQuery)
+	for before, want := range map[string]string{ // "" = no token
+		"hi :hea":        "hea",
+		":heart_eyes":    "heart_eyes",
+		":heart_eyes:":   "", // a closed token is not a query
+		"a :+1":          "+1",
+		"a :-1":          "-1",
+		"(:smile":        "smile", // after an opening bracket
+		"\n:wave":        "wave",
+		"😄:joy":          "joy", // after another emoji
+		"❤️:joy":         "joy",
+		"👍🏽:joy":         "joy",
+		"שלום :hea":      "hea",
+		"שלום:hea":       "",
+		":קלב":           "קלב",
+		"a :b":           "b",
+		"a :b c":         "",
+		"12:30":          "", // a time, a ratio
+		"3:45":           "",
+		"https://x":      "",
+		"https:x":        "",
+		"note:this":      "",
+		"note: this":     "",
+		`{"a":true`:      "", // JSON
+		"std::vec":       "",
+		"::1":            "",
+		"fe80::1":        "",
+		"2001:db8":       "",
+		":":              "",
+		"hi :":           "",
+		"::":             "",
+		"(":              "",
+		"":               "",
+		":a\xffb":        "",
+		":" + long:       long,
+		"b :" + long:     long,
+		":" + long + "a": "",
+	} {
+		q, ok := EmojiQuery(before)
+		if q != want || ok != (want != "") {
+			t.Errorf("EmojiQuery(%q) = %q, %v; want %q", before, q, ok, want)
 		}
 	}
-	// Out-of-range cursors are clamped, never panicking.
-	for _, cur := range []int{-5, 0, 100} {
-		EmojiQuery(":smile", cur)
+}
+
+// The last EmojiQueryContext characters decide like the whole text.
+func TestEmojiQueryContext(t *testing.T) {
+	long := strings.Repeat("é", MaxEmojiQuery)
+	for _, before := range []string{"x:" + long, " :" + long, "::" + long, "x :" + long + "é", strings.Repeat("ab ", 50) + ":hea"} {
+		rs := []rune(before)
+		q, ok := EmojiQuery(before)
+		cq, cok := EmojiQuery(string(rs[max(0, len(rs)-EmojiQueryContext):]))
+		if q != cq || ok != cok {
+			t.Errorf("%q: %q, %v from the whole text, %q, %v from its end", before, q, ok, cq, cok)
+		}
 	}
-	// The scan is bounded: a long run of letters after ':' is not a token.
-	long := ":" + strings.Repeat("a", MaxEmojiQuery+5)
-	if _, _, ok := EmojiQuery(long, len([]rune(long))); ok {
-		t.Error("over-long query accepted")
+}
+
+func FuzzEmojiQuery(f *testing.F) {
+	for _, s := range []string{"", ":", "hi :hea", "a::b", ":\xff", "❤️:joy"} {
+		f.Add(s)
 	}
+	f.Fuzz(func(t *testing.T, before string) {
+		q, ok := EmojiQuery(before)
+		if !ok {
+			if q != "" {
+				t.Fatalf("query %q without a token", q)
+			}
+			return
+		}
+		if n := utf8.RuneCountInString(q); n < 1 || n > MaxEmojiQuery || !strings.HasSuffix(before, ":"+q) {
+			t.Fatalf("EmojiQuery(%q) = %q", before, q)
+		}
+	})
 }
