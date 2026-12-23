@@ -171,6 +171,63 @@ func sbStepPainted(n int) uiStep {
 	}}
 }
 
+// sbTour visits the five tabs and a community's page, runs measure(name)
+// on each and ends on Chats.
+func sbTour(measure func(name string) []uiStep) []uiStep {
+	return steps(
+		measure("chats"),
+		stepTab(callsTabID),
+		uiStep{"calls listed", func(u *ui) bool { c := visibleCalls(u.c.host()); return c != nil && len(c.recent) > 0 }},
+		measure("calls"),
+		stepTab(statusTabID),
+		uiStep{"status listed", func(u *ui) bool { return len(statusTabIn(u).groups) > 0 }},
+		measure("status"),
+		stepTab(channelsTabID),
+		measure("channels"),
+		stepTab(communitiesTabID),
+		patient(stepCommState(tabStateList), 2),
+		uiStep{"community previews", func(u *ui) bool {
+			tab := commTab(u)
+			return len(tab.order) > 0 && len(tab.order[0].previews) >= 2
+		}},
+		measure("communities"),
+		uiStep{"open the community", func(u *ui) bool {
+			tab := commTab(u)
+			tab.open(tab.order[0].c)
+			return tab.home != nil
+		}},
+		uiStep{"community groups", func(u *ui) bool { return len(commTab(u).home.groupRows()) >= 3 }},
+		measure("community home"),
+		stepTab(tabChats),
+	)
+}
+
+// sbStepScale sets the UI scale (Settings > Font size) with the Chats tab
+// shown and waits until the widgets were restyled for it.
+func sbStepScale(percent int) []uiStep {
+	minHeight := func(u *ui) int {
+		m, _, _, _ := u.sidebar.header.Measure(gtk.OrientationVertical, -1)
+		return m
+	}
+	before, same := 0, false
+	return []uiStep{
+		{fmt.Sprintf("scale %d%%", percent), func(u *ui) bool {
+			if same = uiScalePercent == percent; !same {
+				before = minHeight(u)
+				applyFontScale(u.c.Host(), percent)
+			}
+			return true
+		}},
+		{fmt.Sprintf("restyled for %d%%", percent), func(u *ui) bool {
+			u.window.QueueDraw()
+			return same || minHeight(u) != before
+		}},
+	}
+}
+
+// sbOff reports whether a and b differ by more than tol.
+func sbOff(a, b, tol int) bool { return a-b > tol || b-a > tol }
+
 // sbPainted renders w as last painted (its own CSS box and children).
 func sbPainted(w gtk.Widgetter, dir, name string) (image.Image, error) {
 	bw := gtk.BaseWidget(w)

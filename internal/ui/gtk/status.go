@@ -436,6 +436,7 @@ func (t *statusTab) newRow(g model.StatusGroup, seen bool) (*gtk.ListBoxRow, *gt
 
 	name := gtk.NewLabel(g.Name)
 	name.AddCSSClass("status-name")
+	name.AddCSSClass("chat-name") // the Chats row's name
 	name.SetXAlign(0)
 	name.SetEllipsize(pango.EllipsizeEnd)
 	now := t.now()
@@ -448,7 +449,7 @@ func (t *statusTab) newRow(g model.StatusGroup, seen bool) (*gtk.ListBoxRow, *gt
 	text.Append(name)
 	text.Append(when)
 
-	box := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	box := gtk.NewBox(gtk.OrientationHorizontal, 16)
 	box.AddCSSClass("status-row")
 	box.Append(ring)
 	box.Append(text)

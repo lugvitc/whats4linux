@@ -86,7 +86,7 @@ func (t *statusTab) myName() string {
 }
 
 func (t *statusTab) myRow(has bool) gtk.Widgetter {
-	box := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	box := gtk.NewBox(gtk.OrientationHorizontal, 16)
 	box.AddCSSClass("status-row")
 	avatar := gtk.NewOverlay()
 	avatar.SetSizeRequest(48, 48)
@@ -106,7 +106,9 @@ func (t *statusTab) myRow(has bool) gtk.Widgetter {
 	labels := gtk.NewBox(gtk.OrientationVertical, 2)
 	labels.SetHExpand(true)
 	labels.SetVAlign(gtk.AlignCenter)
-	labels.Append(callsLabel(i18n.T("My status"), "status-name"))
+	mine := callsLabel(i18n.T("My status"), "status-name")
+	mine.AddCSSClass("chat-name") // the Chats row's name
+	labels.Append(mine)
 	hint := i18n.T("Click to add status update")
 	if has {
 		hint = view.VoteTimeLabel(t.own.LastAt.Local(), t.now())

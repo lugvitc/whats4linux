@@ -18,11 +18,11 @@
 .calls-heading { margin: 23px 16px 12px; font-size: 16px; font-weight: 600; }
 .calls-heading.calls-recent { margin-bottom: 21px; }
 .calls-name { font-size: 16px; }
-.calls-row { padding: 0 34px 0 20px; min-height: 76px; }
+/* The Chats row: 48 px avatar column 12 px in, 72 px high (.chat-row). */
+.calls-row { padding: 12px 12px; min-height: 48px; }
 
-.calls-muted, .calls-stamp { color: #54656f; font-size: 14px; font-weight: 400; }
-.dark .calls-muted, .dark .calls-stamp { color: #ababab; }
-.calls-stamp, .dark .calls-stamp { font-size: 12px; margin-top: 22px; }
+.calls-muted { color: #54656f; font-size: 14px; font-weight: 400; }
+.dark .calls-muted { color: #ababab; }
 .calls-muted.calls-missed { color: #d31e40; }
 .dark .calls-muted.calls-missed { color: #ff445d; }
 .calls-center { margin: 20px 12px; }
@@ -55,8 +55,9 @@ button.calls-green, .dark button.calls-green, .calls-plus, .dark .calls-plus { b
 button.calls-green:hover, .dark button.calls-green:hover { background: #28d571; }
 button.calls-green:disabled { opacity: 0.45; }
 .calls-footer { margin: 12px 16px 34px; }
-listview.calls-list.chat-list > row { margin: 0; }
 .calls-plus { min-height: 24px; min-width: 24px; padding: 8px; margin-left: -4px; }
+/* "Add favourite" fills the avatar column of the rows under it. */
+.calls-row .calls-plus { padding: 10px; margin-left: 0; }
 
 .calls-picker { padding: 10px; }
 .calls-link { padding: 12px 16px; }

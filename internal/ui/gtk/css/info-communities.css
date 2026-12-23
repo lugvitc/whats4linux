@@ -138,15 +138,12 @@ button.tab-action:hover {
 
 .community-card {
   padding-bottom: 10px;
-  margin: 0 10px;
   border-bottom: 1px solid @divider;
 }
 
 .dark .community-card { border-color: @divider_dark; }
-.community-card .community-row {
-  min-height: 76px;
-  padding: 0 4px;
-}
+/* 2 px above and below every row, as between the rows of the chat list. */
+.community-card .community-row { margin: 2px 0; }
 .community-row .chat-name { font-weight: 600; }
 .community-card .community-row:hover { background: @hover; }
 .dark .community-card .community-row:hover { background: @hover_dark; }
@@ -161,7 +158,7 @@ button.community-more, button.community-shortcut {
 }
 button.community-more {
   min-height: 56px;
-  padding-left: 68px;
+  padding-left: 76px;
   color: @action;
   font-weight: 400;
   font-size: 16px;
@@ -173,8 +170,8 @@ button.community-shortcut {
 }
 button.community-shortcut.community-create {
   margin: 6px 10px 0;
-  padding: 0 14px;
-  min-height: 76px;
+  padding: 12px 12px;
+  min-height: 48px;
 }
 button.community-shortcut:hover, button.community-more:hover { background-color: @hover; }
 .dark button.community-shortcut:hover, .dark button.community-more:hover { background-color: @hover_dark; }
@@ -287,30 +284,36 @@ button.community-back:hover {
   color: @destructive_dark;
 }
 
-.community-section { margin: 0 20px; }
+/* Rows have the Chats row's box (.chat-row: inset 10 px, 48 px plus
+   12 px padding, the 48 px avatar column first); the section headers
+   stay on the title's edge. */
+.community-section { margin: 0 10px; }
+.community-section button.community-shortcut {
+  min-height: 48px;
+  margin: 2px 0;
+  padding: 12px 12px;
+}
+/* A 40 px picture stands in the middle of the 48 px avatar column. */
+.community-group-row .square-avatar-round,
+.community-section .community-action-icon {
+  margin: 0 4px;
+}
 .community-section-header {
-  padding: 14px 0 8px;
+  padding: 14px 10px 8px;
   font-size: 14px;
   font-weight: 600;
   color: @secondary;
 }
 .dark .community-section-header { color: @secondary_dark; }
 button.community-group-row {
-  min-height: 65px;
-  padding: 0 20px;
+  min-height: 48px;
+  margin: 2px 0;
+  padding: 12px 12px;
   border: none;
   border-radius: 12px;
   background: none;
   box-shadow: none;
   outline-offset: -2px;
-}
-button.community-group-row.announcement {
-  min-height: 80px;
-  padding-right: 48px;
-}
-button.community-group-row.community-preview {
-  min-height: 76px;
-  padding: 0 16px 0 8px;
 }
 .community-group-row .chat-name { font-weight: 400; }
 .community-group-row .chat-preview { font-weight: 400; }
@@ -327,6 +330,12 @@ button.community-group-row.selected { background-color: #e5e7eb; }
 
 .community-empty.centered {
   padding: 24px 16px;
+}
+
+/* The section is 10 px wider on each side than this text was laid out for. */
+.community-section > .community-empty {
+  padding-left: 26px;
+  padding-right: 26px;
 }
 
 .dark .community-empty {

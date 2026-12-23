@@ -350,12 +350,15 @@ func (t *callsTab) row(r callListRow) gtk.Widgetter {
 		}
 		return label
 	}
-	box := gtk.NewBox(gtk.OrientationHorizontal, 14)
+	// The Chats row (chatrow.go): avatar column, 16 px, name over a second
+	// line, the time at the end of the name's line.
+	box := gtk.NewBox(gtk.OrientationHorizontal, 16)
 	box.AddCSSClass("calls-row")
 	if r.jid == "" {
-		plus := newIcon(iconCallPerson, 24, "calls-plus")
+		plus := newIcon(iconCallPerson, 28, "calls-plus") // 48 px with its padding, as "New community"
 		box.Append(plus)
 		add := callsLabel(i18n.T("Add favourite"), "calls-name")
+		add.AddCSSClass("chat-name")
 		add.SetHExpand(true)
 		box.Append(add)
 		box.SetSensitive(t.log != nil)
@@ -370,14 +373,19 @@ func (t *callsTab) row(r callListRow) gtk.Widgetter {
 	}
 	name := t.name(r.jid)
 	box.Append(NewAvatar(t.h.Context(), r.jid, name, 48).Root)
-	lines := gtk.NewBox(gtk.OrientationVertical, 2)
+	lines := gtk.NewBox(gtk.OrientationVertical, 0)
 	lines.SetVAlign(gtk.AlignCenter)
 	lines.SetHExpand(true)
 	label := gtk.NewLabel(name)
 	label.AddCSSClass("calls-name")
+	label.AddCSSClass("chat-name")
 	label.SetEllipsize(pango.EllipsizeEnd)
 	label.SetXAlign(0)
-	lines.Append(label)
+	label.SetHExpand(true)
+	label.SetVAlign(gtk.AlignBaseline)
+	top := gtk.NewBox(gtk.OrientationHorizontal, 4)
+	top.Append(label)
+	lines.Append(top)
 	box.Append(lines)
 	if r.call == nil {
 		if slices.Contains(t.favorites, r.jid) {
@@ -386,6 +394,7 @@ func (t *callsTab) row(r callListRow) gtk.Widgetter {
 		box.Append(newIcon(iconChatPhone, 20, "calls-muted"))
 		return box
 	}
+	top.AddCSSClass("chat-row-top") // 4 px above the second line
 	status := gtk.NewBox(gtk.OrientationHorizontal, 4)
 	status.AddCSSClass("calls-muted")
 	icon := iconCallIn
@@ -409,9 +418,9 @@ func (t *callsTab) row(r callListRow) gtk.Widgetter {
 	status.Append(gtk.NewLabel(text))
 	lines.Append(status)
 	stamp := gtk.NewLabel(callStamp(r.call.at, time.Now()))
-	stamp.AddCSSClass("calls-stamp")
-	stamp.SetVAlign(gtk.AlignStart)
-	box.Append(stamp)
+	stamp.AddCSSClass("chat-time")
+	stamp.SetVAlign(gtk.AlignBaseline)
+	top.Append(stamp)
 	return box
 }
 
