@@ -73,6 +73,9 @@ func unreachable(u *ui, root gtk.Widgetter) []string {
 		if !w.Mapped() || !w.ChildVisible() {
 			return
 		}
+		if _, ok := w.Cast().(*gtk.Scrollbar); ok {
+			return // its slider may reach a pixel past the edge it lies on
+		}
 		b, ok := boxIn(w, win)
 		if !ok {
 			return

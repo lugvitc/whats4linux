@@ -47,6 +47,7 @@ type pollModal struct {
 	ov        *gtk.Overlay
 	win       *gtk.Window
 	scrim     *gtk.Box
+	scroll    *gtk.ScrolledWindow // holds the card: one taller than the window scrolls
 	card      *gtk.Widget
 	winKeys   *gtk.EventControllerKey // capture phase on the window
 	scrimKeys *gtk.EventControllerKey // bubble phase on the scrim
@@ -99,7 +100,12 @@ func pollShowModal(h *Host, class string, card gtk.Widgetter, onClose func()) *p
 	m.scrim = gtk.NewBox(gtk.OrientationVertical, 0)
 	m.scrim.AddCSSClass("poll-modal-scrim")
 	m.scrim.AddCSSClass(class)
-	m.scrim.Append(card)
+	// The scrim lies over the window and cannot hold it open: a card
+	// taller than the window (308 px at its smallest) scrolls instead of
+	// losing its last rows, the buttons among them, under the edge.
+	m.scroll = vScrollable(card)
+	m.scroll.SetVExpand(true)
+	m.scrim.Append(m.scroll)
 	click := gtk.NewGestureClick()
 	click.ConnectPressed(func(_ int, x, y float64) { m.pressed(x, y) })
 	m.scrim.AddController(click)
@@ -180,7 +186,10 @@ func (m *pollModal) scrimKey(keyval uint, state gdk.ModifierType) bool {
 // pressed closes the modal when (x, y) is on the scrim, outside the card
 // (React closes its dialogs on a backdrop click).
 func (m *pollModal) pressed(x, y float64) {
-	if picked := m.scrim.Pick(x, y, gtk.PickDefault); picked == nil || pollSameWidget(picked, m.scrim) {
+	// Beside the card: the scrim, or the scroller around the card.
+	picked := m.scrim.Pick(x, y, gtk.PickDefault)
+	if picked == nil || pollSameWidget(picked, m.scrim) || pollSameWidget(picked, m.scroll) ||
+		pollSameWidget(picked, gtk.BaseWidget(m.scroll.Child())) {
 		m.close()
 	}
 }
