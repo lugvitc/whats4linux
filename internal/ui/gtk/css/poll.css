@@ -148,8 +148,11 @@ button.poll-view-votes {
   border-top-color: rgba(255, 255, 255, 0.10);
   color: @accent;
 }
-button.poll-view-votes:disabled { color: @secondary; opacity: 0.65; }
+/* Switched off (nobody voted yet): the card's secondary text colour, not
+   dimmed further (at 65 % it was 2.7:1). */
+button.poll-view-votes:disabled { color: @secondary; opacity: 1; }
 .dark button.poll-view-votes:disabled { color: @secondary_dark; }
+.dark .out button.poll-view-votes:disabled { color: #adc4ba; }
 
 /* ---------- votes panel ---------- */
 

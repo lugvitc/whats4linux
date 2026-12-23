@@ -80,7 +80,7 @@ menubutton.header-button > button:checked {
 }
 
 .search-icon {
-  color: #6a7282;
+  color: @secondary;
 }
 
 .dark text.search-text > placeholder,
@@ -100,7 +100,7 @@ text.search-text {
 }
 
 text.search-text > placeholder {
-  color: #6a7282;
+  color: @secondary;
   opacity: 1;
 }
 
@@ -202,10 +202,10 @@ list.status-list > row:focus-visible {
   color: @dark_text;
 }
 
-/* text-gray-500 / dark #8696a0 */
+/* @secondary: 4.5:1 also on the selected row (gray-500 was 3.9:1) */
 .chat-time {
   font-size: 12px;
-  color: #6a7282;
+  color: @secondary;
 }
 
 .dark .chat-time {
@@ -214,7 +214,7 @@ list.status-list > row:focus-visible {
 
 .chat-time.unread {
   font-weight: 500;
-  color: #1b9a58;
+  color: @action;
 }
 
 .dark .chat-time.unread {
@@ -223,7 +223,7 @@ list.status-list > row:focus-visible {
 
 .chat-preview {
   font-size: 14px;
-  color: #6a7282;
+  color: @secondary;
 }
 
 .dark .chat-preview {
@@ -231,7 +231,7 @@ list.status-list > row:focus-visible {
 }
 
 .chat-preview.typing {
-  color: #1b9a58;
+  color: @action;
   font-weight: 500;
 }
 
@@ -275,7 +275,7 @@ list.status-list > row:focus-visible {
   padding: 0 6px;
   border-radius: 9999px;
   background-color: @accent;
-  color: #ffffff;
+  color: @badge_text;
   font-size: 12px;
   font-weight: 600;
 }
@@ -440,7 +440,7 @@ button.sidebar-tab.active { color: #131919; background-color: #e5e7e7; }
   font-size: 11px;
   font-weight: 600;
   background-color: @accent;
-  color: #ffffff;
+  color: @badge_text;
 }
 .dark .rail-badge { border-color: #202121; color: @badge_text; }
 menubutton.new-chat > button { background-color: @accent; color: @on_accent; }

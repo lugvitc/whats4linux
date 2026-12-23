@@ -104,7 +104,7 @@ window.main-window.dark {
 }
 
 .welcome-text {
-  color: #6a7282;
+  color: @secondary;
 }
 
 .dark .welcome-text {
