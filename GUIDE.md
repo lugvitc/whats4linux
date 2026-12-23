@@ -38,7 +38,8 @@ notification area icon. Click the icon to restore the window or right-click
 for Show, Hide and Quit. Enable **Settings → General → Minimize to system
 tray** to keep the app running when you close the window. The separate
 tray helper and start-at-login option are Linux-only. Media playback depends on GTK's media
-backend and codecs. Voice notes require FFmpeg with libopus. On macOS use
+backend and codecs. Voice notes require FFmpeg with libopus, animated GIFs FFmpeg
+with libx264 or libopenh264 (without it a GIF is sent as a picture). On macOS use
 `brew install ffmpeg`. Allow microphone access for recording and calls.
 
 ## Building from source
