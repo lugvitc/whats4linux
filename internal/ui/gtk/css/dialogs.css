@@ -84,19 +84,9 @@ button.poll-dialog-add { margin: 6px 0 4px -6px; min-height: 34px; padding: 0 10
 .dark button.poll-dialog-add { color: @accent; }
 button.poll-dialog-add:hover { background-color: alpha(@accent,0.12); }
 checkbutton.poll-dialog-multiple { min-height: 36px; color: inherit; }
+/* The box itself is the app's check box (base-widgets.css). */
 .poll-dialog-multiple check, .forward-check check, .info-dialog-check check, .attach-batch-header check {
-  min-width: 16px;
-  min-height: 16px;
   margin-right: 8px;
-  border-radius: 5px;
-  border: 2px solid @muted;
-  background: none;
-  box-shadow: none;
-}
-.poll-dialog-multiple check:checked, .forward-check check:checked, .info-dialog-check check:checked, .attach-batch-header check:checked {
-  background: @accent;
-  border-color: @accent;
-  color: @on_accent;
 }
 .poll-dialog-buttons, .forward-footer { padding-top: 16px; margin-top: 12px; border-top: 1px solid @divider; }
 .dark .poll-dialog-buttons, .dark .forward-footer { border-color: @divider_dark; }

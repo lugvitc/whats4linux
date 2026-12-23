@@ -84,7 +84,7 @@ button.bubble-chevron.over-art {
  * card is black over the bubble: the same share of black is mixed into
  * the bubble's colour here. Keep the shares in step with button.quote
  * (message-features-quote.css) and button.link-preview
- * (message-features-linkpreview.css), at rest and hovered. */
+ * (message-features-linkpreview.css), at rest, hovered and pressed. */
 button.bubble-chevron.over-quote {
   border-radius: 0 8px 0 0;
   background: radial-gradient(ellipse 59% 46% at 59% 53%,
@@ -101,6 +101,14 @@ button.bubble-chevron.over-quote.card-hover {
 .dark button.bubble-chevron.over-quote.card-hover {
   background: radial-gradient(ellipse 59% 46% at 59% 53%,
                               mix(currentColor, black, 0.35) 50%, alpha(mix(currentColor, black, 0.35), 0) 100%);
+}
+button.bubble-chevron.over-quote.card-pressed {
+  background: radial-gradient(ellipse 59% 46% at 59% 53%,
+                              mix(currentColor, black, 0.14) 50%, alpha(mix(currentColor, black, 0.14), 0) 100%);
+}
+.dark button.bubble-chevron.over-quote.card-pressed {
+  background: radial-gradient(ellipse 59% 46% at 59% 53%,
+                              mix(currentColor, black, 0.42) 50%, alpha(mix(currentColor, black, 0.42), 0) 100%);
 }
 button.bubble-chevron.over-link {
   border-radius: 0 6px 0 0;

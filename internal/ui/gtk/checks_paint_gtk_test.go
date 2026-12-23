@@ -167,3 +167,41 @@ func TestPlainCheckButtonUsesPalette(t *testing.T) {
 		})
 	}
 }
+
+// TestDialogCheckBoxesKeepTheirMargin: the check boxes of the dialogs
+// are the app's check box with 8 px before their label.
+func TestDialogCheckBoxesKeepTheirMargin(t *testing.T) {
+	testUI(t)
+	themeLeakProbe(t, checkIndicatorProbe)
+	box := gtk.NewBox(gtk.OrientationVertical, 6)
+	plain := gtk.NewCheckButton()
+	plain.SetHAlign(gtk.AlignStart)
+	box.Append(plain)
+	classed := map[string]*gtk.CheckButton{}
+	for _, class := range []string{"poll-dialog-multiple", "forward-check", "info-dialog-check"} {
+		cb := gtk.NewCheckButton()
+		cb.AddCSSClass(class)
+		cb.SetActive(class == "forward-check")
+		cb.SetHAlign(gtk.AlignStart)
+		box.Append(cb)
+		classed[class] = cb
+	}
+	win := showInWindow(t, box)
+	css := newCSSManager(gtk.BaseWidget(win).Display(), "", "")
+	if err := css.start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(css.stop)
+	pumpFrames(t, win, 6)
+	pumpFor(250 * time.Millisecond) // the theme animates a toggle
+	pumpFrames(t, win, 2)
+	dir := t.TempDir()
+	for class, cb := range classed {
+		if msg := checkIndicatorPaint(cb, "check", dir); msg != "" {
+			t.Errorf("%s: %s", class, msg)
+		}
+		if got := cb.Width() - plain.Width(); got != 8 {
+			t.Errorf("%s: %d px wider than a plain check box, want 8", class, got)
+		}
+	}
+}

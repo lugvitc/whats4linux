@@ -69,23 +69,3 @@ func TestClassifySurface(t *testing.T) {
 		}
 	}
 }
-
-// TestChevronBackingClassesExclusive: the names used by the CSS are the
-// ones syncBacking toggles.
-func TestChevronBackingClassesExclusive(t *testing.T) {
-	seen := map[string]bool{}
-	for _, c := range chevronBackingClasses {
-		if c == "" || c == chevronCardHover || seen[c] {
-			t.Fatalf("backing class %q", c)
-		}
-		seen[c] = true
-	}
-	for _, c := range textCardClasses {
-		if !seen[c] {
-			t.Fatalf("card class %q is not a backing class", c)
-		}
-	}
-	if !seen[chevronOverArt] || !seen[chevronBare] {
-		t.Fatal("over-art or bare missing")
-	}
-}

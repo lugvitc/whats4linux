@@ -366,6 +366,7 @@ func (m *rowMenu) message() (MessageActionCtx, bool) {
 func (m *rowMenu) close() {
 	if m != nil {
 		m.child = nil
+		m.watchCard(nil) // the next look at the backing finds it again
 	}
 	if m != nil && m.popover != nil {
 		m.shown = false

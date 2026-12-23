@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/graphene"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -20,7 +21,8 @@ import (
 //     the bubble's colour that hides the text (the default, no class);
 //   - a quote or a link card with nothing but text in that corner: the
 //     same in the card's colour, inside the card (over-quote, over-link;
-//     card-hover while the pointer is on the card, which darkens it);
+//     card-hover and card-pressed while the pointer is on the card or
+//     presses it, which darkens it);
 //   - a picture: a soft dark shade and a white arrow, inside the picture
 //     (over-art), where the picture is opaque there;
 //   - anything else (a button, an icon, an avatar, a seek bar, two
@@ -40,7 +42,10 @@ const (
 	chevronOverQuote = "over-quote"
 	chevronOverLink  = "over-link"
 	chevronBare      = "bare"
-	chevronCardHover = "card-hover" // beside over-quote / over-link
+
+	// Beside over-quote / over-link: the card is hovered, pressed.
+	chevronCardHover   = "card-hover"
+	chevronCardPressed = "card-pressed"
 )
 
 var chevronBackingClasses = []string{chevronOverArt, chevronOverQuote, chevronOverLink, chevronBare}
@@ -181,7 +186,8 @@ func (b chevronBox) inward(d float64) chevronBox {
 
 // chevronBackingState is what a row remembers about its arrow's backing.
 type chevronBackingState struct {
-	card *gtk.Widget // the card whose colour the backing has
+	card    *gtk.Widget           // the card whose colour the backing has
+	cardSig coreglib.SignalHandle // its state-flags-changed handler
 
 	// Where the button was at the last look (its distance from the
 	// wrapper's edges), and the offset that position includes: see restBox.
@@ -360,19 +366,42 @@ func (m *rowMenu) syncBacking() {
 	if m.chevron.MarginEnd() != end {
 		m.chevron.SetMarginEnd(end)
 	}
-	m.backing.card = card
-	m.syncCardHover()
+	m.watchCard(card)
 }
 
-// syncCardHover follows the hover look of the card beneath the arrow: a
-// hovered quote or link card is darker, and so is the backing then.
-func (m *rowMenu) syncCardHover() {
+// watchCard makes card the one whose look the backing follows (nil:
+// none, as after a rebind, when the card belongs to another message).
+func (m *rowMenu) watchCard(card *gtk.Widget) {
+	st := &m.backing
+	if st.card != card && !widgetIs(st.card, card) {
+		if st.card != nil {
+			st.card.HandlerDisconnect(st.cardSig)
+		}
+		st.card, st.cardSig = card, 0
+		if card != nil {
+			st.cardSig = card.ConnectStateFlagsChanged(func(gtk.StateFlags) { m.syncCardLook() })
+		}
+	}
+	m.syncCardLook()
+}
+
+// syncCardLook follows the look of the card beneath the arrow: a hovered
+// quote or link card is darker, a pressed quote card darker still, and
+// so is the backing then.
+func (m *rowMenu) syncCardLook() {
 	if m == nil || m.chevron == nil {
 		return
 	}
-	on := m.backing.card != nil && m.backing.card.StateFlags()&gtk.StateFlagPrelight != 0
-	if on != m.chevron.HasCSSClass(chevronCardHover) {
-		setClass(&m.chevron.Widget, chevronCardHover, on)
+	var flags gtk.StateFlags
+	if m.backing.card != nil {
+		flags = m.backing.card.StateFlags()
+	}
+	for class, flag := range map[string]gtk.StateFlags{
+		chevronCardHover: gtk.StateFlagPrelight, chevronCardPressed: gtk.StateFlagActive,
+	} {
+		if on := flags&flag != 0; on != m.chevron.HasCSSClass(class) {
+			setClass(&m.chevron.Widget, class, on)
+		}
 	}
 }
 
@@ -381,19 +410,15 @@ func (m *rowMenu) syncCardHover() {
 // arrow (css/extensions.css).
 const chevronShows = gtk.StateFlagPrelight | gtk.StateFlagFocusWithin
 
-// watchBacking keeps the backing right while the arrow shows: it is
-// decided when the pointer enters the bubble or the keyboard focus
-// reaches the arrow (open decides it for a menu opened another way), and
-// the card's hover look is followed while the pointer moves.
+// watchBacking decides the backing whenever the arrow is about to show:
+// when the pointer enters the bubble or the keyboard focus reaches the
+// arrow (open decides it for a menu opened another way).
 func (m *rowMenu) watchBacking(wrap *gtk.Overlay) {
 	wrap.ConnectStateFlagsChanged(func(prev gtk.StateFlags) {
 		if now := wrap.StateFlags() & chevronShows; now&^prev != 0 {
 			m.syncBacking()
 		}
 	})
-	motion := gtk.NewEventControllerMotion()
-	motion.ConnectMotion(func(_, _ float64) { m.syncCardHover() })
-	wrap.AddController(motion)
 }
 
 // reboundBacking decides the backing again when the row shows another
@@ -402,6 +427,7 @@ func (m *rowMenu) watchBacking(wrap *gtk.Overlay) {
 // lays it out after its own tick, so the look waits for the tick of the
 // frame after.
 func (m *rowMenu) reboundBacking() {
+	m.watchCard(nil) // the card of the message shown before
 	if m.chevron == nil || m.backing.tick != 0 {
 		return
 	}
@@ -423,6 +449,7 @@ func (m *rowMenu) reboundBacking() {
 // dropBacking ends what the backing has pending or remembers when the
 // row is torn down.
 func (m *rowMenu) dropBacking() {
+	m.watchCard(nil)
 	if m.backing.tick != 0 && m.chevron != nil {
 		m.chevron.RemoveTickCallback(m.backing.tick)
 	}

@@ -416,15 +416,16 @@ func TestChevronPatchOnPlainBubbles(t *testing.T) {
 	}
 }
 
-// TestChevronBackingFollowsCardHover: a hovered quote card is darker,
-// and the arrow's backing with it, so no lighter patch shows in the
-// card's corner. The backing is opaque there: the test compares it with
-// the card beside it.
-func TestChevronBackingFollowsCardHover(t *testing.T) {
+// TestChevronBackingFollowsCardLook: a hovered quote or link card is
+// darker, a pressed quote card darker still, and the arrow's backing with
+// it, so no lighter patch shows in the card's corner. The backing is
+// opaque there: the test compares it with the card beside it.
+func TestChevronBackingFollowsCardLook(t *testing.T) {
 	for _, theme := range []string{"dark", "light"} {
 		t.Run(theme, func(t *testing.T) {
 			dir := t.TempDir()
 			var w *timelineRow
+			var card *gtk.Widget
 			same := func(state string) {
 				img, err := paintedNRGBA(w.bubbleWrap, dir)
 				if err != nil {
@@ -432,56 +433,60 @@ func TestChevronBackingFollowsCardHover(t *testing.T) {
 					return
 				}
 				box, _ := paintRectIn(w.menu.chevron, w.bubbleWrap)
-				card, _ := paintRectIn(w.menu.backing.card, w.bubbleWrap)
+				cr, _ := paintRectIn(card, w.bubbleWrap)
 				// Inside the backing's opaque middle, clear of the glyph's
 				// strokes; and the card's own colour at its bottom edge.
 				in := img.at(box.Min.X+box.Dx()*20/34, box.Min.Y+box.Dy()*8/30)
-				ref := img.at(card.Max.X-12, card.Max.Y-2)
+				ref := img.at(cr.Min.X+cr.Dx()/2, cr.Max.Y-2)
 				if !rgbNear(in, ref, 2) {
 					failf("%s: backing %v, card %v", state, in, ref)
 				}
 			}
-			hoverCard := func(id string) []uiStep {
+			look := func(id, class string) []uiStep {
 				return steps(
 					stepsChevronHover(fake.M3DirectID, id, dir, func(u *ui, h *chevronHover) { w = h.row }),
 					uiStep{"hover the bubble " + id, func(u *ui) bool {
-						chevronUnhover(w) // the pointer may rest on the card
+						cards := setTestFind(w.bubble, class)
+						if len(cards) == 0 {
+							failf("%s: no card", id)
+							return true
+						}
+						card = cards[0]
+						chevronUnhover(w)
 						w.bubbleWrap.SetStateFlags(gtk.StateFlagPrelight, false)
 						return true
 					}},
 					stepSettle("hover", 450*time.Millisecond),
-					uiStep{"at rest", func(u *ui) bool {
-						if w.menu.backing.card == nil || w.menu.chevron.HasCSSClass(chevronCardHover) {
-							failf("no card beneath the arrow, or hovered already")
-							return true
-						}
-						same("card at rest")
-						// The pointer moves onto the card.
-						w.menu.backing.card.SetStateFlags(gtk.StateFlagPrelight, false)
-						w.menu.syncCardHover()
+					uiStep{"card at rest", func(u *ui) bool {
+						same(id + ", card at rest")
+						card.SetStateFlags(gtk.StateFlagPrelight, false) // the pointer moves onto the card
 						return true
 					}},
 					stepSettle("card hover", 450*time.Millisecond),
 					uiStep{"card hovered", func(u *ui) bool {
-						if !w.menu.chevron.HasCSSClass(chevronCardHover) {
-							failf("the backing did not follow the card's hover")
-						}
-						same("card hovered")
-						w.menu.backing.card.UnsetStateFlags(gtk.StateFlagPrelight)
-						w.menu.syncCardHover()
-						if w.menu.chevron.HasCSSClass(chevronCardHover) {
-							failf("the backing kept the hover look")
-						}
+						same(id + ", card hovered")
+						card.SetStateFlags(gtk.StateFlagActive, false) // and presses it
+						return true
+					}},
+					stepSettle("card press", 450*time.Millisecond),
+					uiStep{"card pressed", func(u *ui) bool {
+						same(id + ", card pressed")
+						card.UnsetStateFlags(gtk.StateFlagPrelight | gtk.StateFlagActive)
+						return true
+					}},
+					stepSettle("card left", 450*time.Millisecond),
+					uiStep{"card left", func(u *ui) bool {
+						same(id + ", card left")
 						w.bubbleWrap.UnsetStateFlags(gtk.StateFlagPrelight)
 						return true
 					}},
 				)
 			}
-			all := []any{stepLoaded, stepOpen(fake.M3DirectID)}
-			for _, id := range []string{fake.M3MsgReply, fake.M3MsgLinkNoThumb} {
-				all = append(all, hoverCard(id))
-			}
-			runUISteps(t, newM3(t), Options{Theme: theme}, steps(all...)...)
+			runUISteps(t, newM3(t), Options{Theme: theme}, steps(
+				stepLoaded, stepOpen(fake.M3DirectID),
+				look(fake.M3MsgReply, "quote"),
+				look(fake.M3MsgLinkNoThumb, "link-preview"),
+			)...)
 		})
 	}
 }
@@ -572,6 +577,38 @@ func TestChevronBackingIsRepeatable(t *testing.T) {
 		)
 	}
 	runUISteps(t, newM3(t), Options{Theme: "dark"}, steps(all...)...)
+}
+
+// TestChevronBackingForgetsCardOnRebind: the card whose look the backing
+// follows belongs to the bound message: binding the row again, or
+// releasing it, lets go of the card.
+func TestChevronBackingForgetsCardOnRebind(t *testing.T) {
+	var w *timelineRow
+	runUISteps(t, newM3(t), Options{Theme: "dark"}, steps(
+		stepLoaded, stepOpen(fake.M3DirectID),
+		stepsChevronRow(fake.M3MsgReply, &w),
+		uiStep{"hover", func(u *ui) bool {
+			w.bubbleWrap.SetStateFlags(gtk.StateFlagPrelight, false)
+			if w.menu.backing.card == nil {
+				failf("no card remembered for a quoted bubble")
+				return true
+			}
+			w.menu.bound(w.text, nil)
+			if w.menu.backing.card != nil {
+				failf("the card is kept across a rebind")
+			}
+			w.menu.syncBacking()
+			if w.menu.backing.card == nil {
+				failf("no card after deciding again")
+			}
+			w.menu.close() // what releasing the row does
+			if w.menu.backing.card != nil {
+				failf("the card is kept after the row let go of its message")
+			}
+			w.bubbleWrap.UnsetStateFlags(gtk.StateFlagPrelight)
+			return true
+		}},
+	)...)
 }
 
 // TestChevronBackingRightToLeft: in a right-to-left layout the arrow
