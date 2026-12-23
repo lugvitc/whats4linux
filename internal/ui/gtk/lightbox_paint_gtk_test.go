@@ -48,12 +48,19 @@ func TestLightboxPlayButtonPaint(t *testing.T) {
 			runUISteps(t, lbFake(t), Options{SelectChat: shotM4ChatID, Theme: theme}, steps(
 				stepLoaded,
 				stepShotState("lightbox-video"),
-				uiStep{"rest", func(u *ui) bool {
+				uiStep{"unhover", func(u *ui) bool {
 					lb = lightboxSlotOf(u.c.host()).cur
 					if lb == nil || !lb.play.Visible() {
 						failf("no play button")
 						return true
 					}
+					// The compositor's pointer may rest on the button, in the
+					// middle of the window.
+					lb.play.UnsetStateFlags(gtk.StateFlagPrelight | gtk.StateFlagActive)
+					return true
+				}},
+				stepSettle("paint", 300*time.Millisecond),
+				uiStep{"rest", func(u *ui) bool {
 					disc("rest", 135, 146) // 55 %
 					lb.play.SetStateFlags(gtk.StateFlagPrelight, false)
 					return true

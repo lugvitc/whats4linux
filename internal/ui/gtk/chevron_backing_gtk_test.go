@@ -32,6 +32,49 @@ type chevronHover struct {
 	owner       *image.Rectangle // the card or picture beneath the arrow (over-* classes)
 }
 
+// chevronOwnerRect is the card or picture the backing class stands for:
+// the outermost one of its kind beneath the glyph, in bubbleWrap
+// coordinates (nil = none there).
+func chevronOwnerRect(w *timelineRow, class string, glyph image.Rectangle) *image.Rectangle {
+	var cands []gtk.Widgetter
+	switch class {
+	case chevronOverQuote:
+		for _, c := range setTestFind(w.bubble, "quote") {
+			cands = append(cands, c)
+		}
+	case chevronOverLink:
+		for _, c := range setTestFind(w.bubble, "link-preview") {
+			cands = append(cands, c)
+		}
+	case chevronOverArt:
+		for _, c := range setTestFind(w.bubble, "media-frame") {
+			cands = append(cands, c)
+		}
+		var walk func(p gtk.Widgetter)
+		walk = func(p gtk.Widgetter) {
+			if _, ok := p.(*gtk.Picture); ok {
+				cands = append(cands, p)
+			}
+			for c := gtk.BaseWidget(p).FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+				walk(c)
+			}
+		}
+		walk(w.bubble)
+	}
+	at := glyph.Min.Add(glyph.Size().Div(2))
+	var best *image.Rectangle
+	for _, c := range cands {
+		if !gtk.BaseWidget(c).Mapped() {
+			continue
+		}
+		r, ok := paintRectIn(c, w.bubbleWrap)
+		if ok && at.In(r) && (best == nil || r.Dx()*r.Dy() > best.Dx()*best.Dy()) {
+			best = &r
+		}
+	}
+	return best
+}
+
 // pixelsDiffer reports a visible difference (more than rounding).
 func pixelsDiffer(a, b color.NRGBA) bool {
 	d := func(x, y uint8) int {
@@ -48,6 +91,7 @@ func pixelsDiffer(a, b color.NRGBA) bool {
 // and its ancestors), renders it again and hands the result to check.
 func stepsChevronHover(chatID, id, dir string, check func(u *ui, h *chevronHover)) []uiStep {
 	var jumped, found bool
+	var since time.Time // of the bubble's present hover state
 	hv := &chevronHover{}
 	return []uiStep{
 		{"jump to " + id, func(u *ui) bool {
@@ -60,28 +104,43 @@ func stepsChevronHover(chatID, id, dir string, check func(u *ui, h *chevronHover
 				return true
 			}
 			hv.row = boundRowOf(u.c.host(), id)
-			if !jumped || hv.row == nil || hv.row.menu == nil || hv.row.bubbleWrap == nil || !hv.row.bubbleWrap.Mapped() {
-				return false
-			}
-			// A pointer resting over the test window may hover the row.
-			hv.row.bubbleWrap.UnsetStateFlags(gtk.StateFlagPrelight)
-			return true
+			return jumped && hv.row != nil && hv.row.menu != nil && hv.row.bubbleWrap != nil && hv.row.bubbleWrap.Mapped()
 		}},
 		// Pictures and posters load after the row is bound; the jump's
-		// highlight ends.
+		// scrolling and highlight end.
 		stepSettle("media of "+id, 800*time.Millisecond),
+		// The compositor's pointer may rest on this very row, and GTK looks
+		// again at what is beneath the pointer after some layouts: the
+		// bubble must stay without hover for a while before the render at
+		// rest, and hovered for a while before the other.
 		{"rest " + id, func(u *ui) bool {
+			if hv.row.bubbleWrap.StateFlags()&gtk.StateFlagPrelight != 0 || since.IsZero() {
+				chevronUnhover(hv.row)
+				since = time.Now()
+				return false
+			}
+			if time.Since(since) < 300*time.Millisecond { // the arrow slides out over 120 ms
+				return false
+			}
 			var err error
 			if hv.rest, err = paintedNRGBA(hv.row.bubbleWrap, dir); err != nil {
 				failf("%s: render at rest: %v", id, err)
 				return true
 			}
 			hv.row.bubbleWrap.SetStateFlags(gtk.StateFlagPrelight, false)
+			since = time.Now()
 			return true
 		}},
-		stepSettle("hover of "+id, 450*time.Millisecond), // the arrow slides in over 120 ms
 		{"hovered " + id, func(u *ui) bool {
 			w := hv.row
+			if w.bubbleWrap.StateFlags()&gtk.StateFlagPrelight == 0 {
+				w.bubbleWrap.SetStateFlags(gtk.StateFlagPrelight, false)
+				since = time.Now()
+				return false
+			}
+			if time.Since(since) < 450*time.Millisecond { // slid in, moved into its corner
+				return false
+			}
 			var err error
 			if hv.hover, err = paintedNRGBA(w.bubbleWrap, dir); err != nil {
 				failf("%s: render hovered: %v", id, err)
@@ -98,25 +157,48 @@ func stepsChevronHover(chatID, id, dir string, check func(u *ui, h *chevronHover
 					}
 				}
 			}
-			hv.owner = nil
-			for _, c := range []string{chevronOverArt, chevronOverQuote, chevronOverLink} {
-				if !w.menu.chevron.HasCSSClass(c) {
-					continue
-				}
-				// The button's corner is the owner's corner: find the owner
-				// again from the widget beneath the glyph.
-				b, _ := w.menu.chevron.ComputeBounds(w.bubble)
-				if _, o, _, ok := w.menu.surfaceAt(float64(b.X())+float64(b.Width())*chevronGlyphX,
-					float64(b.Y())+float64(b.Height())*chevronGlyphY); ok && o != nil {
-					r, _ := paintRectIn(o, w.bubbleWrap)
-					hv.owner = &r
-				}
-			}
+			hv.owner = chevronOwnerRect(w, backingClassOf(w), hv.glyph)
 			check(u, hv)
 			w.bubbleWrap.UnsetStateFlags(gtk.StateFlagPrelight)
 			return true
 		}},
 		stepSettle("leave "+id, 200*time.Millisecond),
+	}
+}
+
+// chevronUnhover takes the hover state off w's bubble and off whatever
+// lies in it, wherever the compositor's pointer happens to rest: GTK
+// sets the state again only when the pointer moves.
+func chevronUnhover(w *timelineRow) {
+	var walk func(p gtk.Widgetter)
+	walk = func(p gtk.Widgetter) {
+		gtk.BaseWidget(p).UnsetStateFlags(gtk.StateFlagPrelight | gtk.StateFlagActive)
+		for c := gtk.BaseWidget(p).FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
+			walk(c)
+		}
+	}
+	walk(w.bubbleWrap)
+}
+
+// stepsChevronRow waits for the bound row of message id and takes the
+// hover state and any backing off it, wherever the pointer rests.
+func stepsChevronRow(id string, row **timelineRow) []uiStep {
+	return []uiStep{
+		stepSettle("layout of "+id, 400*time.Millisecond),
+		{"row of " + id, func(u *ui) bool {
+			w := boundRowOf(u.c.host(), id)
+			if w == nil || w.menu == nil || w.bubbleWrap == nil || !w.bubbleWrap.Mapped() {
+				failf("%s: no row with a menu on screen", id)
+				return true
+			}
+			*row = w
+			chevronUnhover(w)
+			for _, c := range chevronBackingClasses {
+				w.menu.chevron.RemoveCSSClass(c)
+			}
+			return true
+		}},
+		stepSettle("unhover of "+id, 200*time.Millisecond),
 	}
 }
 
@@ -315,6 +397,7 @@ func TestChevronBackingFollowsCardHover(t *testing.T) {
 				return steps(
 					stepsChevronHover(fake.M3DirectID, id, dir, func(u *ui, h *chevronHover) { w = h.row }),
 					uiStep{"hover the bubble " + id, func(u *ui) bool {
+						chevronUnhover(w) // the pointer may rest on the card
 						w.bubbleWrap.SetStateFlags(gtk.StateFlagPrelight, false)
 						return true
 					}},
@@ -362,16 +445,8 @@ func TestChevronBackingOnKeyboardFocusAndMenu(t *testing.T) {
 	var w *timelineRow
 	runUISteps(t, newM3(t), Options{Theme: "dark"}, steps(
 		stepLoaded, stepOpen(fake.M3DirectID),
-		stepSettle("layout", 300*time.Millisecond),
+		stepsChevronRow(fake.M3MsgReply, &w),
 		uiStep{"focus the arrow", func(u *ui) bool {
-			w = boundRowOf(u.c.host(), fake.M3MsgReply)
-			if w == nil || w.menu == nil {
-				failf("no row")
-				return true
-			}
-			if got := backingClassOf(w); got != "" {
-				failf("backing class %q before the arrow ever showed", got)
-			}
 			w.menu.chevron.GrabFocus()
 			return true
 		}},
