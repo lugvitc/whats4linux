@@ -61,7 +61,9 @@ makensis packaging/windows/installer.nsi
   whole folder, so it must not hold anything else.
 - Start Menu shortcut (and an optional desktop shortcut) pointing at
   `bin\Whats4Linux.exe`.
-- Add/Remove Programs entry under `HKCU`.
+- Add/Remove Programs entry under `HKCU`. The uninstaller also removes
+  `HKCU\Software\Classes\AppUserModelId\Whats4Linux`, which the app writes
+  when it shows its first notification.
 - Uninstaller that removes the install directory and then asks, with an
   explicit warning, whether to also delete the account data:
   - `%APPDATA%\whats4linux` (session, messages, settings)

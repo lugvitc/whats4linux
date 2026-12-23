@@ -55,6 +55,8 @@ Unicode true
 
 # Standard per-user Add/Remove Programs key (no custom/vendor registry keys).
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
+# The app registers itself here for its notifications (internal/notify, appID).
+!define TOAST_KEY "Software\Classes\AppUserModelId\Whats4Linux"
 
 # Per-user install: no UAC prompt, no Program Files write.
 RequestExecutionLevel user
@@ -247,6 +249,8 @@ Section "Uninstall"
 
   DetailPrint "Removing Add/Remove Programs entry: HKCU\${UNINST_KEY}"
   DeleteRegKey HKCU "${UNINST_KEY}"
+  DetailPrint "Removing notification registration: HKCU\${TOAST_KEY}"
+  DeleteRegKey HKCU "${TOAST_KEY}"
 
   DetailPrint "Removing install directory: $INSTDIR"
   RMDir /r /REBOOTOK "$INSTDIR"
