@@ -442,6 +442,11 @@ func TestSettingsDropdownPopupScales(t *testing.T) {
 		_, n, _, _ := l.Measure(gtk.OrientationHorizontal, -1)
 		return n
 	}
+	// label is the text of a popup row (the row's box holds it and the
+	// check mark of the chosen entry).
+	label := func(row *gtk.Widget) *gtk.Widget {
+		return gtk.BaseWidget(gtk.BaseWidget(row.FirstChild()).FirstChild())
+	}
 	var pop *gtk.Popover
 	var base int // width of the item's text at 100%
 	at := func(percent int) []uiStep {
@@ -476,7 +481,7 @@ func TestSettingsDropdownPopupScales(t *testing.T) {
 					return false
 				}
 				i := slices.Index(model.FontScales, percent)
-				item := gtk.BaseWidget(rows[i].FirstChild())
+				item := label(rows[i])
 				var shown *gtk.Widget // the same text on the button
 				dd := setTestDropdowns(setTestPage(u))[1]
 				var walk func(w *gtk.Widget)
@@ -492,7 +497,7 @@ func TestSettingsDropdownPopupScales(t *testing.T) {
 				if shown == nil || natural(item) != natural(shown) {
 					return false // an open popup is restyled some frames after the button
 				}
-				width := natural(gtk.BaseWidget(rows[2].FirstChild())) // "100% (Default)"
+				width := natural(label(rows[2])) // "100% (Default)"
 				if percent == 100 {
 					base = width
 				}
@@ -502,7 +507,7 @@ func TestSettingsDropdownPopupScales(t *testing.T) {
 				list := gtk.BaseWidget(rows[0].Parent())
 				row, ok1 := rows[0].ComputeBounds(list)
 				in, ok2 := list.ComputeBounds(list.Parent())
-				text := gtk.BaseWidget(rows[0].FirstChild()).Height()
+				text := label(rows[0]).Height()
 				if !ok1 || !ok2 || int(row.Height()) != text+2*px(10) || int(in.X()) != px(8) {
 					failf("%d%%: row %v high with %d px of text, list margin %v", percent, row.Height(), text, in.X())
 				}

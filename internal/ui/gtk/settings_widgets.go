@@ -281,13 +281,8 @@ func settingsEllipsizeFactory() *gtk.SignalListItemFactory {
 }
 
 // settingsWrapFactory renders a string item as a wrapping label (the
-// dropdown popup).
-func settingsWrapFactory() *gtk.SignalListItemFactory {
-	return settingsLabelFactory(func(l *gtk.Label) {
-		l.SetWrap(true)
-		l.SetMaxWidthChars(48)
-	})
-}
+// dropdown popup) with a check mark on the selected entry.
+func settingsWrapFactory() *gtk.SignalListItemFactory { return settingsPickFactory() }
 
 // settingsLabelFactory renders string items as start-aligned labels
 // configured by setup.

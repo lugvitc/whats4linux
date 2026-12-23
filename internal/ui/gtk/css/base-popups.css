@@ -153,6 +153,13 @@
   color: @secondary_dark;
 }
 
+/* ---------- pickers ---------- */
+
+/* The mark on the chosen row of a picker list (settings dropdowns). */
+.pick-check {
+  color: @accent;
+}
+
 /* ---------- tooltips ---------- */
 
 /* The surface and text of the in-app notices (.toast in base.css). */
