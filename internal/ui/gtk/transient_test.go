@@ -126,6 +126,50 @@ func TestChatListTransient(t *testing.T) {
 	l.dropTransientExcept("") // no-op without entries
 }
 
+// A chat without a list entry (a channel) becomes the open one: nothing is
+// shown for it, no row is the open chat's and new messages of the chat
+// opened before count as unread, also through a backend refresh.
+func TestChatListSelectUnlisted(t *testing.T) {
+	l := newChatList()
+	var m fakeStringList
+	l.set(testChats())
+	m.sync(t, l)
+	const a, ch = "a@s.whatsapp.net", "x@newsletter"
+	unread := func() int { c, _ := l.chat(a); return c.Unread }
+	msg := func(id string) model.Event {
+		return model.Event{Type: model.EventNewMessage, Message: &model.Message{ID: id, ChatID: a, SenderID: a, At: chatT0}}
+	}
+	l.selectChat(a)
+	l.apply(msg("1"))
+	if unread() != 0 {
+		t.Fatalf("open chat has %d unread", unread())
+	}
+	l.addTransient(model.Chat{ID: "s@s.whatsapp.net"})
+	l.selectChat("s@s.whatsapp.net")
+	l.selectUnlisted(ch)
+	m.sync(t, l)
+	if len(m.ids) != len(testChats()) || len(l.transient) != 0 || l.position(ch) >= 0 {
+		t.Fatalf("shown %v, transient %v", m.ids, l.transient)
+	}
+	l.selectChat(a)
+	m.sync(t, l)
+	l.selectUnlisted(ch)
+	if !l.dirty(a) {
+		t.Fatal("the row left is not rebound without its highlight")
+	}
+	l.apply(msg("2"))
+	if unread() != 1 {
+		t.Fatalf("%d unread in the chat left, want 1", unread())
+	}
+	l.set(l.chats)
+	if unread() != 1 {
+		t.Fatalf("%d unread after a refresh, want 1", unread())
+	}
+	if _, ok := l.selectChat(a); !ok || unread() != 0 {
+		t.Fatalf("reopened: %v, %d unread", ok, unread())
+	}
+}
+
 // nameBackend answers the optional lookups used for transient chats.
 type nameBackend struct {
 	stubBackend

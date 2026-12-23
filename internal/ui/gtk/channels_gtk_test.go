@@ -164,13 +164,11 @@ func TestChannelsTab(t *testing.T) {
 			id := tab.shownCs[1].ID
 			tab.rows[1].row.Activate()
 			chat, ok := u.c.Host().OpenChat()
-			if !ok || chat.ID != id || chat.Kind != model.ChatNewsletter || u.sidebar.CurrentTab() != tabChats {
+			if !ok || chat.ID != id || chat.Kind != model.ChatNewsletter || u.sidebar.CurrentTab() != channelsTabID {
 				failf("open %v %q kind %d tab %q", ok, chat.ID, chat.Kind, u.sidebar.CurrentTab())
 			}
 			return true
 		}},
-		stepTab(channelsTabID),
-		stepChanState(tabStateList),
 		uiStep{"selected", func(u *ui) bool {
 			tab := chanTab(u)
 			if !tab.rows[1].chat.root.HasCSSClass("selected") || tab.rows[0].chat.root.HasCSSClass("selected") {

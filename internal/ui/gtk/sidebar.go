@@ -98,8 +98,8 @@ type Sidebar struct {
 	focusFix   bool
 	focusPill  *gtk.Button
 	focusMoved uintptr // where the last switch moved the focus (stackMovedFocus)
-	// OnRename receives a newer value of a transient chat (its name
-	// arrived after it was opened).
+	// OnRename receives a newer value of a transient chat or a channel
+	// (its name arrived after it was opened).
 	OnRename func(chat model.Chat)
 }
 

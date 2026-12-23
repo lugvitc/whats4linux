@@ -128,10 +128,7 @@ func (t *channelsTab) build() {
 	singleTabStop(t.list)        // Tab leaves the list, arrows move between rows (a11y_tabstop.go)
 	t.list.ConnectRowActivated(func(row *gtk.ListBoxRow) {
 		if i := row.Index(); i >= 0 && i < len(t.shownCs) {
-			// Escape from the channel returns to this tab (React stays on it).
-			id := t.shownCs[i].ID
 			t.h.SelectChatWith(t.shownCs[i])
-			t.h.RegisterChatBack(id, func(h *Host) bool { h.ShowTab(channelsTabID); return true })
 		}
 	})
 	scroll := gtk.NewScrolledWindow()
@@ -318,6 +315,12 @@ func (t *channelsTab) render() {
 		}
 		r.row.SetVisible(true)
 	}
+}
+
+// opened moves the highlight to channel id, whose posts are read now.
+func (t *channelsTab) opened(id string) {
+	t.all = view.ClearUnread(t.all, id)
+	t.render()
 }
 
 // chatUpdated applies a channel's new list value. A channel not listed

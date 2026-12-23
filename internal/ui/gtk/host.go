@@ -126,10 +126,11 @@ func (h *Host) OpenChat() (model.Chat, bool) {
 }
 
 // SelectChat opens chatID as if clicked in the chat list. A chat that is
-// not in the list (a community sub-group, a channel, a member never
-// messaged) gets a transient list entry named from the best known source
-// (contacts, group or channel metadata, else the JID) until another chat
-// is selected or it receives a message.
+// not in the list (a community sub-group, a member never messaged) gets a
+// transient list entry named from the best known source (contacts, group
+// metadata, else the JID) until another chat is selected or it receives a
+// message. A channel is named the same way but gets no list entry and
+// leaves the sidebar tab alone.
 func (h *Host) SelectChat(chatID string) {
 	if h == nil || strings.TrimSpace(chatID) == "" {
 		return
