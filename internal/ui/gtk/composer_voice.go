@@ -71,8 +71,7 @@ func (k *composer) newMicDeviceButton() *gtk.MenuButton {
 	content := gtk.NewBox(gtk.OrientationHorizontal, 4)
 	content.Append(newIcon(iconMic, 16, ""))
 	k.micPickerLabel = gtk.NewLabel(i18n.T("Default microphone"))
-	k.micPickerLabel.SetMaxWidthChars(13)
-	k.micPickerLabel.SetEllipsize(pango.EllipsizeEnd)
+	k.micPickerLabel.SetEllipsize(pango.EllipsizeEnd) // only when the bar has no room for the name
 	content.Append(k.micPickerLabel)
 	content.Append(newIcon(iconChevronDown, 14, ""))
 	b.SetChild(content)
