@@ -20,6 +20,10 @@
 .calls-heading { margin: 23px 16px 12px; font-size: 16px; font-weight: 600; }
 .calls-heading.calls-recent { margin-bottom: 21px; }
 .calls-name { font-size: 16px; }
+/* A row that is switched off ("Add favourite" without a call log) reads
+   as secondary text: .chat-name would keep it the colour of a name. */
+.calls-name:disabled { color: @secondary; }
+.dark .calls-name:disabled { color: @secondary_dark; }
 /* The Chats row: 48 px avatar column 12 px in, 72 px high (.chat-row). */
 .calls-row { padding: 12px 12px; min-height: 48px; }
 
@@ -54,7 +58,8 @@ button.calls-action-button { min-width: 60px; min-height: 48px; background: @pan
 button.calls-action-button:hover, button.calls-digit:hover { background: #d3d6d6; }
 .dark button.calls-action-button:hover, .dark button.calls-digit:hover { background: #464747; }
 button.calls-green, .dark button.calls-green, .calls-plus, .dark .calls-plus { background: #21c063; color: #071711; }
-button.calls-green:hover, .dark button.calls-green:hover { background: #28d571; }
+/* the hover green of the New chat disc (menubutton.new-chat, sidebar.css) */
+button.calls-green:hover, .dark button.calls-green:hover { background: #35d578; }
 button.calls-green:disabled { opacity: 0.45; }
 .calls-footer { margin: 12px 16px 34px; }
 .calls-plus { min-height: 24px; min-width: 24px; padding: 8px; margin-left: -4px; }

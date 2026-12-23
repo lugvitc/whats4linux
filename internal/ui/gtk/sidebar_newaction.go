@@ -13,10 +13,21 @@ var iconNewPlus = iconDef{24, "M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6Z"}
 
 // headerMenuButton is a menu button of a tab header: class
 // "header-button" for a plain round button, "new-chat" for the "new"
-// disc. Its icon has the header's size (statusMenu alone gives the
-// story viewer's smaller one).
+// disc. Its icon has the header's size.
 func headerMenuButton(icon iconDef, label, class string) *gtk.MenuButton {
-	b := statusMenu(icon, label, class)
-	b.SetChild(newIcon(icon, headerIconSize, ""))
+	return iconMenuButton(icon, headerIconSize, label, class)
+}
+
+// iconMenuButton is a menu button that shows icon at size px, named label
+// for the tooltip and assistive technologies.
+func iconMenuButton(icon iconDef, size int, label, class string) *gtk.MenuButton {
+	b := gtk.NewMenuButton()
+	b.SetChild(newIcon(icon, size, ""))
+	b.SetAlwaysShowArrow(false)
+	b.AddCSSClass(class)
+	b.SetVAlign(gtk.AlignCenter)
+	b.SetTooltipText(label)
+	setAccessibleLabel(b, label)
+	guardMenuButton(b)
 	return b
 }

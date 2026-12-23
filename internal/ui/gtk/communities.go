@@ -558,10 +558,22 @@ func newCommunityRow(h *Host, c model.Community) *communityRow {
 	r.sub.SetVisible(false) // counts are announced by the row and shown in Group info
 	r.body = gtk.NewBox(gtk.OrientationVertical, 0)
 	col.Append(r.body)
-	more := gtk.NewButtonWithLabel(i18n.T("View all"))
+	// "View all" starts in the name column of the rows above it. The line
+	// is built like a row (its padding from the CSS, an avatar's width,
+	// the 16 px gap), so it stays there at every UI scale: a padding
+	// alone scales, the gap between avatar and name does not.
+	gap := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	followUIScale(gap, func(percent int) { gap.SetSizeRequest(scaleSize(communityRowAvatar, percent), -1) })
+	all := gtk.NewLabel(i18n.T("View all"))
+	all.SetXAlign(0)
+	all.SetHExpand(true)
+	line := gtk.NewBox(gtk.OrientationHorizontal, 16)
+	line.Append(gap)
+	line.Append(all)
+	more := gtk.NewButton()
+	more.SetChild(line)
 	more.AddCSSClass("community-more")
 	more.SetFocusable(false) // Activating the parent list row already opens this community.
-	more.Child().(*gtk.Label).SetXAlign(0)
 	more.ConnectClicked(func() { communitiesTabOf(h).open(r.c) })
 	col.Append(more)
 	col.AddCSSClass("community-card")

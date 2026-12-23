@@ -8,7 +8,11 @@ import (
 	"fmt"
 	"image/color"
 	"reflect"
+	"slices"
 	"testing"
+	"time"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
 // sbHeader is what a sidebar tab's header looks like, in the sidebar's
@@ -25,11 +29,70 @@ type sbHeader struct {
 	newBtn   sbRect   // the tab's "new" action (zero: the tab has none)
 	newDisc  color.NRGBA
 	newGlyph color.NRGBA
-	pill     sbRect // the search pill (zero: none shown)
+	newHover color.NRGBA // the disc under the pointer
+	pill     sbRect      // the search pill (zero: none shown)
 }
 
 // sbNewActions are the tooltips of the "new" action of each tab.
 var sbNewActions = []string{"New chat", "New call", "Add status", "New community"}
+
+// sbNewButton is the "new" action in the header shown in the sidebar (nil:
+// the tab has none).
+func sbNewButton(u *ui) *gtk.Widget {
+	bar := sbFirst(sbSide(u), sbWithClass("sidebar-header", "community-overview-header"))
+	return sbFirst(bar, func(w *gtk.Widget) bool {
+		return (sbTypeName(w) == "GtkButton" || sbTypeName(w) == "GtkMenuButton") && slices.Contains(sbNewActions, w.TooltipText())
+	})
+}
+
+// sbHover puts b in the state the pointer over it gives (a menu button
+// paints its inner button), or takes it out of it.
+func sbHover(b *gtk.Widget, on bool) {
+	for _, w := range []*gtk.Widget{b, gtk.BaseWidget(b.FirstChild())} {
+		if on {
+			w.SetStateFlags(gtk.StateFlagPrelight, false)
+		} else {
+			w.UnsetStateFlags(gtk.StateFlagPrelight)
+		}
+	}
+}
+
+// sbStepsHover reads the disc colour of the tab's "new" action while it
+// is hovered (after its colour transition), then lets go of it.
+func sbStepsHover(dir, name string, keep func(color.NRGBA)) []uiStep {
+	var last color.NRGBA
+	var shot time.Time
+	return []uiStep{
+		{"hover the new button of " + name, func(u *ui) bool {
+			if b := sbNewButton(u); b != nil {
+				sbHover(b, true)
+			}
+			return true
+		}},
+		sbStepPainted(3),
+		{"read the hovered disc of " + name, func(u *ui) bool {
+			b := sbNewButton(u)
+			if b == nil {
+				return true
+			}
+			if time.Since(shot) < sbRenderGap {
+				return false
+			}
+			img, err := sbPainted(b, dir, name+"-hover")
+			shot = time.Now()
+			if err != nil {
+				return false
+			}
+			c := sbPixel(img, 5, b.Height()/2)
+			settled := c == last
+			if last = c; settled {
+				keep(c)
+				sbHover(b, false)
+			}
+			return settled
+		}},
+	}
+}
 
 // sbMeasureHeader reads the header shown in the sidebar; ok is false
 // while it is not laid out yet.
@@ -114,10 +177,15 @@ func TestTabHeadersMatchChats(t *testing.T) {
 					h, ok := sbMeasureHeader(u, dir, theme+"-"+key)
 					settled := ok && reflect.DeepEqual(h, last)
 					if last = h; settled {
+						h.newHover = got[key].newHover
 						got[key] = h
 					}
 					return settled
-				}})
+				}}, sbStepsHover(dir, theme+"-"+key, func(c color.NRGBA) {
+					h := got[key]
+					h.newHover = c
+					got[key] = h
+				}), sbStepPainted(3))
 			})...)
 		}
 		runUISteps(t, newM5WithCalls(t), Options{Theme: theme}, steps(patient(stepLoaded, 3), stepSelf, sbStepNoPointer, all, sbStepScale(100))...)
@@ -200,6 +268,10 @@ func sbCheckHeaders(t *testing.T, run string, percent int, got func(name string)
 		}
 		if k := sbContrast(h.newGlyph, h.newDisc); k < 3 {
 			t.Errorf("%s: new button glyph %s on %s is %.2f:1, want 3:1", where, sbHex(h.newGlyph), sbHex(h.newDisc), k)
+		}
+		// One hover colour too, and one that differs from the resting disc.
+		if h.newHover != ref.newHover || h.newHover == h.newDisc {
+			t.Errorf("%s: hovered new button is %s (resting %s), Chats hovered %s", where, sbHex(h.newHover), sbHex(h.newDisc), sbHex(ref.newHover))
 		}
 	}
 }

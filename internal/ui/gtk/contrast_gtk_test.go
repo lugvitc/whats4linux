@@ -11,6 +11,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
+	"github.com/lugvitc/whats4linux/internal/model"
 )
 
 // sbChatRow is the bound chat-list row of chatID that is inside the
@@ -122,6 +123,58 @@ func TestSidebarAndChatContrast(t *testing.T) {
 			}},
 		)...)
 		r.report(t)
+	}
+}
+
+// TestAddFavouriteLooksDisabled: "Add favourite" in the Calls tab is
+// switched off when the backend keeps no call log. It then looks switched
+// off in both themes (not the colour of the names under it) and is still
+// readable: the stock grey it used to get was 3.0:1 on white.
+func TestAddFavouriteLooksDisabled(t *testing.T) {
+	testUI(t)
+	sbCrispText(t)
+	dir := t.TempDir()
+	for _, theme := range []string{"light", "dark"} {
+		// With a call log the row is on, without one it is off.
+		read := func(run string, b model.Backend, on bool) sbReading {
+			r := &sbReadings{dir: dir, run: theme + ", " + run}
+			runUISteps(t, b, Options{Theme: theme}, steps(
+				patient(stepLoaded, 3), stepSelf, sbStepNoPointer,
+				stepTab(callsTabID),
+				uiStep{"Add favourite shown", func(u *ui) bool {
+					l := sbLabel(u.sidebar.Root, "Add favourite")
+					if l == nil {
+						return false
+					}
+					if l.IsSensitive() != on {
+						failf("%s: Add favourite sensitive = %v", r.run, l.IsSensitive())
+					}
+					return true
+				}},
+				sbStepPainted(3),
+				uiStep{"measure", func(u *ui) bool {
+					if !r.shoot(u) {
+						return false
+					}
+					r.read(u, "calls: Add favourite", sbLabel(u.sidebar.Root, "Add favourite"), 4.5, false, 0)
+					return r.settled()
+				}},
+			)...)
+			r.report(t)
+			if len(r.list) != 1 {
+				t.Fatalf("%s: %d readings", r.run, len(r.list))
+			}
+			return r.list[0]
+		}
+		on := read("with a call log", newM5WithCalls(t), true)
+		off := read("without a call log", newM5(t), false)
+		if off.fg == on.fg || off.bg != on.bg {
+			t.Errorf("%s: switched off, Add favourite is %s on %s; switched on %s on %s: it does not look switched off",
+				theme, sbHex(off.fg), sbHex(off.bg), sbHex(on.fg), sbHex(on.bg))
+		}
+		if sbContrast(off.fg, off.bg) >= sbContrast(on.fg, on.bg) {
+			t.Errorf("%s: switched off, Add favourite stands out more (%s) than switched on (%s)", theme, sbHex(off.fg), sbHex(on.fg))
+		}
 	}
 }
 

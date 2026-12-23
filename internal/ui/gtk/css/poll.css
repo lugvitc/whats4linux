@@ -152,7 +152,7 @@ button.poll-view-votes {
    dimmed further (at 65 % it was 2.7:1). */
 button.poll-view-votes:disabled { color: @secondary; opacity: 1; }
 .dark button.poll-view-votes:disabled { color: @secondary_dark; }
-.dark .out button.poll-view-votes:disabled { color: #adc4ba; }
+.dark .out button.poll-view-votes:disabled { color: alpha(@dark_text, 0.7); }
 
 /* ---------- votes panel ---------- */
 

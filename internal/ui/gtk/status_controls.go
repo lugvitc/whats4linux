@@ -47,15 +47,7 @@ func statusButton(icon iconDef, label string, run func()) *gtk.Button {
 }
 
 func statusMenu(icon iconDef, label, class string) *gtk.MenuButton {
-	b := gtk.NewMenuButton()
-	b.SetChild(newIcon(icon, 22, ""))
-	b.SetAlwaysShowArrow(false)
-	b.AddCSSClass(class)
-	b.SetVAlign(gtk.AlignCenter)
-	b.SetTooltipText(label)
-	setAccessibleLabel(b, label)
-	guardMenuButton(b)
-	return b
+	return iconMenuButton(icon, 22, label, class)
 }
 
 func statusPopup(b *gtk.MenuButton, options ...statusOption) {

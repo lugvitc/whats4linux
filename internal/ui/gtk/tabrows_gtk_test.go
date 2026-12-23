@@ -26,6 +26,7 @@ type sbRow struct {
 	font   string
 	colour color.NRGBA
 	time   sbRect // zero: the row shows no time
+	link   bool   // "View all" under a community's groups: text only, in the name column
 }
 
 // sbRowClasses are the row boxes of the five tabs' lists.
@@ -61,6 +62,20 @@ func sbMeasureRows(u *ui) (rows []sbRow, ok bool) {
 		r.font, r.colour = sbFont(name), sbColour(name)
 		if tm := sbFirst(w, sbWithClass("chat-time", "calls-stamp")); tm != nil {
 			r.time, _ = sbRectIn(tm, side)
+		}
+		rows = append(rows, r)
+	}
+	for _, w := range sbWidgets(side, sbWithClass("community-more")) {
+		r := sbRow{sideW: side.Width(), what: "View all", link: true}
+		label := sbFirst(w, sbOfType("GtkLabel"))
+		if label == nil {
+			return nil, false
+		}
+		var ok1, ok2 bool
+		r.row, ok1 = sbRectIn(w, side)
+		r.name, ok2 = sbRectIn(label, side)
+		if !ok1 || !ok2 {
+			return nil, false
 		}
 		rows = append(rows, r)
 	}
@@ -146,9 +161,19 @@ func sbCheckRows(t *testing.T, run string, percent int, got func(name string) []
 		if len(rows) < min {
 			t.Errorf("%s, %s: %d rows measured, want at least %d: %+v", run, name, len(rows), min, rows)
 		}
-		times := 0
+		times, links := 0, 0
 		for _, r := range rows {
 			where := fmt.Sprintf("%s, %s, %q", run, name, r.what)
+			if r.link {
+				links++
+				// Built from the row's own parts (its padding, an avatar's
+				// width, the 16 px gap): the text is exact at every scale.
+				if r.name.x != ref.name.x || sbOff(r.row.x, ref.row.x, tol) || sbOff(r.sideW-r.row.right(), ref.sideW-ref.row.right(), tol) {
+					t.Errorf("%s: text at x=%d in a box from x=%d to %d px before the edge; names at x=%d, Chats rows from x=%d to %d px before the edge",
+						where, r.name.x, r.row.x, r.sideW-r.row.right(), ref.name.x, ref.row.x, ref.sideW-ref.row.right())
+				}
+				continue
+			}
 			// A community group in Chats has three lines and a pair of
 			// small pictures in the avatar column: taller, as designed.
 			three := name == "chats" && r.row.h != ref.row.h
@@ -181,6 +206,9 @@ func sbCheckRows(t *testing.T, run string, percent int, got func(name string) []
 					t.Errorf("%s: time ends %d px before the sidebar's edge, in Chats %d px", where, r.sideW-r.time.right(), ref.sideW-ref.time.right())
 				}
 			}
+		}
+		if name == "communities" && links == 0 {
+			t.Errorf("%s, %s: no \"View all\" measured", run, name)
 		}
 		// (At a large scale a short window may show no such row of Calls.)
 		if name != "status" && times == 0 && percent == 100 {
