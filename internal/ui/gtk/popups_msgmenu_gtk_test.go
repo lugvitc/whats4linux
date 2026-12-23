@@ -60,7 +60,10 @@ func TestMessageMenuPlacement(t *testing.T) {
 					if d := menu.Min.Sub(want); d.X < -1 || d.X > 1 || d.Y < -1 || d.Y > 1 {
 						bad.addf("%s: menu at %v, want %v (bubble %v, chat area %v)", name, menu.Min, want, bubble, area(u))
 					}
-					if !menu.In(area(u)) {
+					// It leaves the chat area only where the pointer has
+					// no room on any side (never in the wide window).
+					free := image.Rectangle{Min: want, Max: want.Add(menu.Size())}
+					if !menu.In(area(u)) && (free.In(area(u)) || size == popWindowSizes[0]) {
 						bad.addf("%s: menu %v leaves the chat area %v", name, menu, area(u))
 					}
 					if center := chevron.Min.Add(chevron.Size().Div(2)); center.In(menu) {
@@ -69,7 +72,6 @@ func TestMessageMenuPlacement(t *testing.T) {
 					// Where a side of the bubble has room (always in the
 					// wide window) the menu covers none of the message
 					// and touches the bubble next to the chevron.
-					free := image.Rectangle{Min: want, Max: want.Add(menu.Size())}
 					if size == popWindowSizes[0] && free.Overlaps(bubble) {
 						bad.addf("%s: no side of the bubble %v has room in %v", name, bubble, area(u))
 					}
@@ -83,16 +85,13 @@ func TestMessageMenuPlacement(t *testing.T) {
 					}
 				})
 			}
-			// rightClick opens the menu at (x, y) from the bubble's right
-			// (far=true) or left edge and returns where the corner must be.
-			rightClick := func(name string, far bool, check func(menu image.Rectangle) string) []uiStep {
+			// rightClick opens the menu with a right click at the point
+			// of the bubble that at gives (in the bubble's coordinates).
+			rightClick := func(name string, at func(u *ui) image.Point, check func(menu image.Rectangle) string) []uiStep {
 				return popProbe(t, name+"-"+size, func(u *ui) *gtk.Popover {
-					x := 6
-					if far {
-						x = row.menu.bubble.Width() - 6
-					}
-					click = popPointIn(u, row.menu.bubble, x, 6)
-					r := gdk.NewRectangle(x, 6, 1, 1)
+					p := at(u)
+					click = popPointIn(u, row.menu.bubble, p.X, p.Y)
+					r := gdk.NewRectangle(p.X, p.Y, 1, 1)
 					row.menu.open(&r)
 					return row.menu.popover
 				}, func(u *ui, p *gtk.Popover) {
@@ -101,7 +100,12 @@ func TestMessageMenuPlacement(t *testing.T) {
 					if d := menu.Min.Sub(want); d.X < -1 || d.X > 1 || d.Y < -1 || d.Y > 1 {
 						bad.addf("%s: menu at %v for a click at %v, want %v", name, menu.Min, click, want)
 					}
-					if !menu.In(area(u)) {
+					// No entry under the pointer, wherever the click is.
+					if underPointer(menu.Min, menu.Size(), click) {
+						bad.addf("%s: menu %v opens over the pointer at %v", name, menu, click)
+					}
+					free := image.Rectangle{Min: want, Max: want.Add(menu.Size())}
+					if !menu.In(area(u)) && (free.In(area(u)) || size == popWindowSizes[0]) {
 						bad.addf("%s: menu %v leaves the chat area %v", name, menu, area(u))
 					}
 					if msg := check(menu); msg != "" {
@@ -109,6 +113,15 @@ func TestMessageMenuPlacement(t *testing.T) {
 					}
 				})
 			}
+			nearLeft := func(*ui) image.Point { return image.Pt(6, 6) }
+			nearRight := func(*ui) image.Point { return image.Pt(row.menu.bubble.Width()-6, 6) }
+			// The middle of the chat area: in the small window the menu
+			// fits on no side of a pointer there.
+			middle := func(u *ui) image.Point {
+				a := area(u)
+				return image.Pt((a.Min.X+a.Max.X)/2, (a.Min.Y+a.Max.Y)/2).Sub(popPointIn(u, row.menu.bubble, 0, 0))
+			}
+			anywhere := func(image.Rectangle) string { return "" }
 			startsAtPointer := func(menu image.Rectangle) string {
 				if d := menu.Min.X - click.X; d < -1 || d > 1 {
 					return "the menu does not start at the pointer"
@@ -123,12 +136,14 @@ func TestMessageMenuPlacement(t *testing.T) {
 				fromChevron("chevron-received"),
 				// The bubble's left edge is next to the sidebar: a
 				// centred menu reached over it.
-				rightClick("rightclick-received", false, startsAtPointer),
+				rightClick("rightclick-received", nearLeft, startsAtPointer),
+				rightClick("rightclick-received-middle", middle, anywhere),
 				pick(true),
 				fromChevron("chevron-sent"),
 				// At the right edge of the chat area the menu ends at
 				// the pointer instead.
-				rightClick("rightclick-sent-right-edge", true, func(menu image.Rectangle) string {
+				rightClick("rightclick-sent-middle", middle, anywhere),
+				rightClick("rightclick-sent-right-edge", nearRight, func(menu image.Rectangle) string {
 					if menu.Min.X > click.X || menu.Max.X < click.X-1 {
 						return "the menu is not at the pointer"
 					}

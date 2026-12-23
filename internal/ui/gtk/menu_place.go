@@ -40,20 +40,43 @@ func clampInto(pos, size, lo, hi int) int {
 	return pos
 }
 
+// besideSpan places a span of the given size next to [from, to) on one
+// axis, inside [lo, hi): right after it, else right before it. When it
+// fits on neither side ok is false and pos is on the side with more
+// room, where the span leaves the range.
+func besideSpan(from, to, size, lo, hi int) (pos int, ok bool) {
+	after, before := to, from-size
+	switch {
+	case after >= lo && after+size <= hi:
+		return after, true
+	case before >= lo && before+size <= hi:
+		return before, true
+	case hi-to >= from-lo:
+		return after, false
+	}
+	return before, false
+}
+
 // menuAtPointer is the top-left corner of a menu of the given size
-// opened at p: the menu starts at the pointer and grows right and down;
+// opened at p. The menu starts at the pointer and grows right and down;
 // where that would leave the area it grows left or up from the pointer
-// instead, and a menu that fits neither way is kept inside the area.
+// instead. No entry may lie under the pointer when the menu opens, so
+// the menu always has an edge at the pointer: when it fits on neither
+// side of the pointer on one axis it is moved into the area along that
+// axis only, and when it fits on neither axis (a small window) it stays
+// inside sideways and leaves the area downwards or upwards, whichever
+// has more room, rather than open over the pointer.
 func menuAtPointer(p image.Point, size image.Point, area image.Rectangle) image.Point {
 	area = area.Inset(menuEdge)
-	x, y := p.X, p.Y
-	if x+size.X > area.Max.X && x-size.X >= area.Min.X {
-		x -= size.X
+	x, okX := besideSpan(p.X, p.X, size.X, area.Min.X, area.Max.X)
+	y, okY := besideSpan(p.Y, p.Y, size.Y, area.Min.Y, area.Max.Y)
+	switch {
+	case okX && okY:
+		return image.Pt(x, y)
+	case okX:
+		return image.Pt(x, clampInto(p.Y, size.Y, area.Min.Y, area.Max.Y))
 	}
-	if y+size.Y > area.Max.Y && y-size.Y >= area.Min.Y {
-		y -= size.Y
-	}
-	return image.Pt(clampInto(x, size.X, area.Min.X, area.Max.X), clampInto(y, size.Y, area.Min.Y, area.Max.Y))
+	return image.Pt(clampInto(p.X, size.X, area.Min.X, area.Max.X), y)
 }
 
 // menuByChevron is the top-left corner of a menu of the given size
@@ -63,7 +86,8 @@ func menuAtPointer(p image.Point, size image.Point, area image.Rectangle) image.
 // above it; else below it or to its left when that is still within
 // menuReach of the chevron. A menu that fits nowhere beside the bubble
 // (a small window, a large picture) covers part of it but keeps clear of
-// the chevron: under it, else to its left.
+// the chevron, where the pointer is: under it, else to its left, else
+// under or over it out of the area, whichever has more room.
 func menuByChevron(bubble, chevron image.Rectangle, size image.Point, area image.Rectangle) image.Point {
 	area = area.Inset(menuEdge)
 	fitsX := func(x int) bool { return x >= area.Min.X && x+size.X <= area.Max.X }
@@ -89,7 +113,8 @@ func menuByChevron(bubble, chevron image.Rectangle, size image.Point, area image
 	if x := chevron.Min.X - menuGap - size.X; fitsX(x) {
 		return image.Pt(x, level)
 	}
-	return image.Pt(ends, clampInto(chevron.Max.Y+menuGap, size.Y, area.Min.Y, area.Max.Y))
+	y, _ := besideSpan(chevron.Min.Y-menuGap, chevron.Max.Y+menuGap, size.Y, area.Min.Y, area.Max.Y)
+	return image.Pt(ends, y)
 }
 
 // popoverContents is p's contents node: the sheet inside the shadow

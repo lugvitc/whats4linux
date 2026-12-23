@@ -121,10 +121,127 @@ func TestMenuByChevron(t *testing.T) {
 	if center := chevron.Min.Add(chevron.Size().Div(2)); center.In(image.Rectangle{Min: got, Max: got.Add(image.Pt(238, 350))}) {
 		t.Errorf("small window: menu at %v is under the pointer", got)
 	}
-	// An area smaller than the menu: the menu starts at the area's corner.
+	// An area smaller than the menu: the menu hangs under the chevron,
+	// out of the area, rather than over the chevron and the pointer.
 	tiny := image.Rect(0, 0, 200, 200)
 	b = image.Rect(20, 20, 180, 80)
-	if got := menuByChevron(b, chevronOf(b), size, tiny); got != image.Pt(8, 8) {
+	if got := menuByChevron(b, chevronOf(b), size, tiny); got != image.Pt(8, 48+menuGap) {
 		t.Errorf("tiny area: %v", got)
+	}
+}
+
+func TestBesideSpan(t *testing.T) {
+	for _, c := range []struct {
+		name                   string
+		from, to, size, lo, hi int
+		want                   int
+		ok                     bool
+	}{
+		{"after a point", 50, 50, 20, 0, 100, 50, true},
+		{"after does not fit: before", 90, 90, 20, 0, 100, 70, true},
+		{"exactly to the end", 80, 80, 20, 0, 100, 80, true},
+		{"exactly from the start", 20, 20, 20, 0, 30, 0, true},
+		{"around a span: after it", 40, 60, 30, 0, 100, 60, true},
+		{"around a span: before it", 40, 80, 30, 0, 100, 10, true},
+		{"fits on neither side, more room after", 40, 40, 70, 0, 100, 40, false},
+		{"fits on neither side, more room before", 60, 60, 70, 0, 100, -10, false},
+		{"fits on neither side, equal room: after", 50, 50, 70, 0, 100, 50, false},
+		{"longer than the range", 10, 10, 200, 0, 100, 10, false},
+		{"point before the range", -5, -5, 20, 0, 100, -5, false},
+		{"point after the range", 120, 120, 20, 0, 100, 100, false},
+	} {
+		if got, ok := besideSpan(c.from, c.to, c.size, c.lo, c.hi); got != c.want || ok != c.ok {
+			t.Errorf("%s: besideSpan(%d, %d, %d, %d, %d) = %d, %v; want %d, %v", c.name, c.from, c.to, c.size, c.lo, c.hi, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// underPointer reports whether an entry of a menu with its corner at
+// corner can lie under p: p is inside the menu's box, off its edge (the
+// edge is the menu's border and padding).
+func underPointer(corner, size, p image.Point) bool {
+	return p.X > corner.X && p.X < corner.X+size.X-1 && p.Y > corner.Y && p.Y < corner.Y+size.Y-1
+}
+
+// smallAreas are the chat pane in the two small windows: 800x600 and
+// the smallest the window gets, 701x400.
+var smallAreas = []image.Rectangle{image.Rect(400, 0, 800, 600), image.Rect(301, 0, 701, 400)}
+
+// menuSizes are the message menu of a received and of a sent message.
+var menuSizes = []image.Point{{238, 308}, {238, 350}}
+
+// A right click where the menu fits on neither side of the pointer was
+// moved back into the area on both axes: at 800x600 a click in the
+// middle of the chat left "Copy" under the pointer.
+func TestMenuAtPointerNeverUnderPointer(t *testing.T) {
+	// The reported click.
+	p, size := image.Pt(600, 300), image.Pt(238, 350)
+	if got := menuAtPointer(p, size, smallAreas[0]); got != image.Pt(800-8-238, 300) || underPointer(got, size, p) {
+		t.Errorf("800x600, click at %v: menu at %v", p, got)
+	}
+	// The smallest window: no side has room either; equal room above
+	// and below goes down.
+	p = image.Pt(500, 200)
+	if got := menuAtPointer(p, size, smallAreas[1]); got != image.Pt(701-8-238, 200) || underPointer(got, size, p) {
+		t.Errorf("701x400, click at %v: menu at %v", p, got)
+	}
+	// More room above than below: the menu goes up, out of the area.
+	p = image.Pt(500, 260)
+	if got := menuAtPointer(p, size, smallAreas[1]); got != image.Pt(701-8-238, 260-350) {
+		t.Errorf("701x400, click at %v: menu at %v", p, got)
+	}
+	for _, area := range smallAreas {
+		in := area.Inset(menuEdge)
+		for _, size := range menuSizes {
+			for y := in.Min.Y; y < in.Max.Y; y += 7 {
+				for x := in.Min.X; x < in.Max.X; x += 7 {
+					p := image.Pt(x, y)
+					got := menuAtPointer(p, size, area)
+					if underPointer(got, size, p) {
+						t.Fatalf("area %v, menu %v: a click at %v opens the menu at %v, over the pointer", area, size, p, got)
+					}
+					if got.X != x && got.X+size.X != x && got.Y != y && got.Y+size.Y != y {
+						t.Fatalf("area %v, menu %v: a click at %v opens the menu at %v, away from the pointer", area, size, p, got)
+					}
+					if got.X < in.Min.X || got.X+size.X > in.Max.X {
+						t.Fatalf("area %v, menu %v: a click at %v opens the menu at %v, out of the area sideways", area, size, p, got)
+					}
+					// It leaves the area only when no side of the
+					// pointer has room.
+					room := x+size.X <= in.Max.X || x-size.X >= in.Min.X || y+size.Y <= in.Max.Y || y-size.Y >= in.Min.Y
+					if inside := got.Y >= in.Min.Y && got.Y+size.Y <= in.Max.Y; inside != room {
+						t.Fatalf("area %v, menu %v: a click at %v opens the menu at %v: inside the area %v, room beside the pointer %v", area, size, p, got, inside, room)
+					}
+				}
+			}
+		}
+	}
+}
+
+// The chevron menu's last resort was to move the menu back into the area
+// on both axes, which in the smallest window could put it over the
+// chevron and the pointer on it.
+func TestMenuByChevronNeverUnderPointer(t *testing.T) {
+	for _, area := range smallAreas {
+		in := area.Inset(menuEdge)
+		for _, size := range menuSizes {
+			for _, bw := range []int{70, 160, 300} {
+				for _, bh := range []int{34, 60, 200} {
+					for top := in.Min.Y; top+bh <= in.Max.Y; top += 13 {
+						for left := in.Min.X; left+bw <= in.Max.X; left += 11 {
+							bubble := image.Rect(left, top, left+bw, top+bh)
+							chevron := image.Rect(bubble.Max.X-34, top, bubble.Max.X, top+30)
+							got := menuByChevron(bubble, chevron, size, area)
+							if c := chevron.Min.Add(chevron.Size().Div(2)); underPointer(got, size, c) {
+								t.Fatalf("area %v, menu %v, bubble %v: the menu opens at %v, over the pointer on the chevron at %v", area, size, bubble, got, c)
+							}
+							if got.X < in.Min.X || got.X+size.X > in.Max.X {
+								t.Fatalf("area %v, menu %v, bubble %v: the menu opens at %v, out of the area sideways", area, size, bubble, got)
+							}
+						}
+					}
+				}
+			}
+		}
 	}
 }
