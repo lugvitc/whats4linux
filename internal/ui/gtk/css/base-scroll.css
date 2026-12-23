@@ -1,0 +1,65 @@
+/* ---------- scrolling: every scrolled window ---------- */
+
+/* One scroll bar for the whole app: a thin round thumb, no trough.
+ *
+ * The thumb's transparent border is part of what the pointer can grab, and
+ * keeps the painted thumb 3px off the edge and off the ends of the track:
+ * inside rounded containers (the composer, popovers, dialogs) and in the
+ * gutter beside list rows. The border is the same on all sides so that the
+ * painted part comes out round.
+ *
+ * Lengths that decide layout are written "calc(N * 1px)": a scrolled window
+ * is never shorter than its scroll bar's minimum length, 46px here as in
+ * the default theme (40px of thumb and the border at both ends), and the
+ * composer, the window's minimum size and short popover lists are built on
+ * that. A plain px length would grow and shrink with the UI scale. */
+scrollbar,
+scrolledwindow > junction {
+  background: none;
+  border: none;
+  box-shadow: none;
+  transition: none;
+}
+
+scrollbar slider {
+  margin: 0;
+  border: 3px solid transparent;
+  border-radius: 9999px;
+  background-clip: padding-box;
+  background-color: alpha(@secondary, 0.45);
+  transition: min-width 120ms ease-out, min-height 120ms ease-out, background-color 120ms ease-out;
+}
+
+.dark scrollbar slider { background-color: alpha(@secondary_dark, 0.5); }
+
+scrollbar.vertical slider {
+  min-width: 6px;
+  min-height: calc(40 * 1px);
+}
+
+scrollbar.horizontal slider {
+  min-width: calc(40 * 1px);
+  min-height: 6px;
+}
+
+/* Over the content (GTK's "overlay-indicator", the usual way) the thumb is
+ * thinner until the pointer is within reach ("hovering"). Where scroll bars
+ * are always shown they take room, so they keep one width. */
+scrollbar.overlay-indicator.vertical:not(.hovering) slider { min-width: 4px; }
+scrollbar.overlay-indicator.horizontal:not(.hovering) slider { min-height: 4px; }
+
+/* Shift or a long press while dragging scrolls slowly: thin again. */
+scrollbar.vertical > range.fine-tune slider { min-width: 4px; }
+scrollbar.horizontal > range.fine-tune slider { min-height: 4px; }
+
+scrollbar slider:hover { background-color: alpha(@secondary, 0.65); }
+.dark scrollbar slider:hover { background-color: alpha(@secondary_dark, 0.7); }
+
+scrollbar slider:active,
+scrollbar > range.dragging slider { background-color: alpha(@secondary, 0.85); }
+
+.dark scrollbar slider:active,
+.dark scrollbar > range.dragging slider { background-color: alpha(@secondary_dark, 0.9); }
+
+scrollbar slider:disabled,
+.dark scrollbar slider:disabled { background-color: transparent; }
