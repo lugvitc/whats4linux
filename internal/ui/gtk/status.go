@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"time"
+	"weak"
 
 	"github.com/diamondburned/gotk4/pkg/cairo"
 	"github.com/diamondburned/gotk4/pkg/core/glib"
@@ -86,6 +87,7 @@ type statusTab struct {
 	cancel    context.CancelFunc // the load in flight
 	prune     glib.SourceHandle  // minute timer while shown; 0 = none
 	now       func() time.Time   // clock (tests)
+	scale     int                // UI scale the rows were built for
 	svc       func() model.StatusService
 }
 
@@ -129,6 +131,15 @@ func newStatusTab(h *Host) *statusTab {
 	t.root.SetVExpand(true)
 	t.buildHome(box)
 	t.render()
+	// One scaler for the tab instead of one per ring and preview: rows come
+	// and go with every status event.
+	t.scale = uiScalePercent
+	wp := weak.Make(t)
+	followUIScale(t.list, func(percent int) {
+		if t := wp.Value(); t != nil {
+			t.rescale(percent)
+		}
+	})
 	return t
 }
 
@@ -315,6 +326,17 @@ func (t *statusTab) reset() {
 	t.render()
 }
 
+// rescale builds the rows again for a UI scale of percent: their rings and
+// previews are sized, and the previews' pictures decoded, for the scale
+// they were built at.
+func (t *statusTab) rescale(percent int) {
+	if percent == t.scale {
+		return
+	}
+	t.scale = percent
+	t.render()
+}
+
 // render rebuilds the rows (a handful) and the state line.
 func (t *statusTab) render() {
 	for _, stop := range t.previewStops {
@@ -427,14 +449,13 @@ func (t *statusTab) newRow(g model.StatusGroup, seen bool) (*gtk.ListBoxRow, *gt
 	ring.SetHAlign(gtk.AlignCenter)
 	ring.SetVAlign(gtk.AlignCenter)
 	canvas := gtk.NewDrawingArea()
-	// The ring follows the UI scale with the avatar inside it: at a fixed
-	// 48 px the 60 px avatar of 150% covered it. The drawing sizes the ring
-	// box around it, and its scaler holds nothing but the drawing itself.
-	followUIScale(canvas, func(percent int) {
-		side := statusRingSide(percent)
-		canvas.SetContentWidth(side)
-		canvas.SetContentHeight(side)
-	})
+	// The ring is sized for the UI scale like the avatar inside it (at a
+	// fixed 48 px the 60 px avatar of 150% covered it): the drawing sizes
+	// the ring box around it. It needs no scaler: a scale change builds the
+	// rows again (rescale).
+	side := statusRingSide(uiScalePercent)
+	canvas.SetContentWidth(side)
+	canvas.SetContentHeight(side)
 	// A draw func is a root of gotk4's registry until its widget is gone: it
 	// must hold neither the widget nor anything around it, or the row is
 	// never freed. The ring's colour is inherited by the drawing.

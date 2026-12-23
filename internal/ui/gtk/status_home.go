@@ -306,10 +306,8 @@ func (t *statusTab) preview(layer *gtk.Overlay, g model.StatusGroup) {
 	m := g.Updates[len(g.Updates)-1]
 	if m.Kind == model.KindText && m.StatusStyle != nil && m.StatusStyle.Background != 0 {
 		thumb := gtk.NewDrawingArea()
-		followUIScale(thumb, func(percent int) {
-			side := statusThumbSide(percent)
-			thumb.SetSizeRequest(side, side)
-		})
+		side := statusThumbSide(uiScalePercent)
+		thumb.SetSizeRequest(side, side)
 		thumb.SetHAlign(gtk.AlignCenter)
 		thumb.SetVAlign(gtk.AlignCenter)
 		thumb.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
@@ -332,11 +330,9 @@ func (t *statusTab) preview(layer *gtk.Overlay, g model.StatusGroup) {
 	}
 	pic := gtk.NewPicture()
 	pic.SetContentFit(gtk.ContentFitCover)
+	side := statusThumbSide(uiScalePercent)
 	clip := gtk.NewOverlay()
-	followUIScale(clip, func(percent int) {
-		side := statusThumbSide(percent)
-		clip.SetSizeRequest(side, side)
-	})
+	clip.SetSizeRequest(side, side)
 	clip.SetHAlign(gtk.AlignCenter)
 	clip.SetVAlign(gtk.AlignCenter)
 	clip.SetOverflow(gtk.OverflowHidden)
@@ -345,7 +341,6 @@ func (t *statusTab) preview(layer *gtk.Overlay, g model.StatusGroup) {
 	clip.AddOverlay(pic)
 	pic.SetVisible(false)
 	layer.AddOverlay(clip)
-	side := statusThumbSide(uiScalePercent)
 	req := imageRequest{ChatID: model.StatusBroadcastJID, Path: path, W: side, H: side, Fit: fitContain, Scale: max(t.root.ScaleFactor(), 1)}
 	stop := mediaLoaderFor(t.h).Load(req, func(tex cachedTexture, err error) {
 		if err == nil && tex.Tex != nil {
