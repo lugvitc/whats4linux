@@ -66,7 +66,7 @@ func TestScrollbarLengthNotScaled(t *testing.T) {
 			continue
 		}
 		layer := fontScaleCSS(app, percent)
-		thick, _ := scalePx("6px", percent)
+		thick, _ := scalePxTo("6px", percent, pxCeil) // a minimum size, as GTK rounds it
 		for _, rule := range []string{
 			".main-window scrollbar.vertical { margin: 0 calc(3 * 1px); }",
 			".main-window scrollbar.vertical slider { min-width: " + thick + "; min-height: calc(40 * 1px); margin: 0 calc(-3 * 1px); }",
