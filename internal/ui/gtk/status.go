@@ -478,6 +478,7 @@ func (t *statusTab) newRow(g model.StatusGroup, seen bool) (*gtk.ListBoxRow, *gt
 	when := gtk.NewLabel(view.VoteTimeLabel(g.LastAt.In(now.Location()), now))
 	when.AddCSSClass("status-time")
 	when.SetXAlign(0)
+	when.SetEllipsize(pango.EllipsizeEnd) // "Yesterday at 11:04 pm" must not widen the window
 	text := gtk.NewBox(gtk.OrientationVertical, 2)
 	text.SetHExpand(true)
 	text.SetVAlign(gtk.AlignCenter)
