@@ -105,9 +105,10 @@ func TestScrollbarCSSDoesNotAnimate(t *testing.T) {
 	}
 }
 
-// No rule takes a scroll bar's thumb down to no thickness: the rule that
-// keeps a menu as short as its one item cleared both of the thumb's
-// minimums, and the thumb of the New chat list was 0 px wide.
+// No rule takes a scroll bar's thumb down to no thickness or no length:
+// the rule that keeps a menu as short as its one item cleared both of the
+// thumb's minimums (the thumb of the New chat list was 0 px wide), and
+// later its length (nothing left of it in a very long list).
 func TestNoRuleHidesTheScrollbarThumb(t *testing.T) {
 	app, err := embeddedCSS("")
 	if err != nil {
@@ -118,15 +119,18 @@ func TestNoRuleHidesTheScrollbarThumb(t *testing.T) {
 		if !strings.Contains(r.selector, "scrollbar") {
 			continue
 		}
+		sel := strings.Join(strings.Fields(r.selector), " ")
 		body := " " + strings.Join(strings.Fields(r.body), " ")
-		if strings.Contains(body, " min-width: 0;") {
-			t.Errorf("%s { %s }: a thumb of no width", strings.Join(strings.Fields(r.selector), " "), strings.TrimSpace(body))
+		for _, none := range []string{" min-width: 0;", " min-height: 0;"} {
+			if strings.Contains(body, none) {
+				t.Errorf("%s {%s }: no thumb left", sel, body)
+			}
 		}
-		if strings.Join(strings.Fields(r.selector), " ") == ".main-window popover.chat-menu > contents > scrolledwindow > scrollbar slider" {
-			found = strings.TrimSpace(body) == "min-height: 0;"
+		if sel == ".main-window popover.chat-menu > contents > scrolledwindow > scrollbar.vertical slider" {
+			found = strings.TrimSpace(body) == "min-height: calc(10 * 1px);"
 		}
 	}
 	if !found {
-		t.Error("no rule keeps a popover that is only a scrolled window (a menu) as short as its content")
+		t.Error("no rule lets a popover that is only a scrolled window (a menu) be as short as its content")
 	}
 }

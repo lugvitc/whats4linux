@@ -89,10 +89,11 @@
 
 /* A popover that is nothing but a scrolled window as tall as its content
  * (a menu, the chat lists, a status's viewers) must be able to be as short
- * as one item, shorter than a scroll bar's usual minimum. A list inside a
- * larger popover (New chat) keeps the usual one, and the thumb keeps its
- * width. */
-.main-window popover.chat-menu > contents > scrolledwindow > scrollbar slider { min-height: 0; }
+ * as one line of text, shorter than a scroll bar's usual minimum: there the
+ * thumb may get as short as 10px, at every UI scale (16px of scroll bar,
+ * under a line of text). A list inside a larger popover (New chat) keeps
+ * the usual one. */
+.main-window popover.chat-menu > contents > scrolledwindow > scrollbar.vertical slider { min-height: calc(10 * 1px); }
 
 /* The pane divider takes the pointer within 6px of itself (GtkPaned),
  * which is where the scroll bar of a sidebar list would be: its thumb
