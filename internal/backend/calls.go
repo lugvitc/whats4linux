@@ -22,57 +22,12 @@ type callHistory struct {
 	log    waLog.Logger
 	b      *Backend
 	active sync.Map // call ID -> started chat row; callbacks may arrive on different goroutines
-
-	mu           sync.Mutex // serializes per-call history transitions
-	pendingVideo map[string]bool
-	ended        map[string]uint64
-	endedSeq     uint64
-	endedOrder   []endedCall
-}
-
-const maxEndedCalls = 1024
-
-type endedCall struct {
-	id  string
-	seq uint64
-}
-
-// markEndedLocked remembers that a call ended so late SetCallVideo callbacks
-// cannot resurrect or rewrite it. The ring bounds memory in long sessions.
-func (h *callHistory) markEndedLocked(id string) {
-	if h.ended == nil {
-		h.ended = map[string]uint64{}
-	}
-	h.endedSeq++
-	h.ended[id] = h.endedSeq
-	h.endedOrder = append(h.endedOrder, endedCall{id: id, seq: h.endedSeq})
-	if len(h.endedOrder) > maxEndedCalls {
-		old := h.endedOrder[0]
-		h.endedOrder = h.endedOrder[1:]
-		if h.ended[old.id] == old.seq {
-			delete(h.ended, old.id)
-		}
-	}
 }
 
 func (h *callHistory) CallStarted(id, peer, chatJID, direction, state string, startedAt int64, video bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	if err := h.s.CallStarted(id, peer, chatJID, direction, state, time.Unix(startedAt, 0), video); err != nil {
 		h.log.Warnf("call history start %s: %v", id, err)
-		delete(h.pendingVideo, id)
 		return
-	}
-	delete(h.ended, id)
-	if pending, ok := h.pendingVideo[id]; ok {
-		delete(h.pendingVideo, id)
-		if pending && !video {
-			if err := h.s.SetCallVideo(id, true); err != nil {
-				h.log.Warnf("call history video %s: %v", id, err)
-			} else {
-				video = true
-			}
-		}
 	}
 	if h.b != nil && h.b.st() == h.s && chatJID != "" {
 		if j, err := types.ParseJID(chatJID); err == nil {
@@ -94,39 +49,16 @@ func (h *callHistory) CallStarted(id, peer, chatJID, direction, state string, st
 	}
 }
 
-// SetCallVideo persists a mid-call video upgrade or rollback. An upgrade
-// arriving before CallStarted is remembered and applied when the call row
-// is created; an ended call's local message is never resurrected.
+// SetCallVideo persists a mid-call video upgrade or rollback. The manager
+// calls it only between CallStarted and CallEnded of the same call.
 func (h *callHistory) SetCallVideo(id string, video bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if _, ended := h.ended[id]; ended {
-		return // the call already ended: keep the log and timeline consistent
-	}
 	if err := h.s.SetCallVideo(id, video); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			if video {
-				if h.pendingVideo == nil {
-					h.pendingVideo = map[string]bool{}
-				}
-				h.pendingVideo[id] = true
-			} else {
-				delete(h.pendingVideo, id)
-			}
-			return
-		}
 		h.log.Warnf("call history video %s: %v", id, err)
 		return
 	}
-	if !video {
-		delete(h.pendingVideo, id)
-	}
-	if h.b == nil || h.b.st() != h.s {
-		return
-	}
 	v, ok := h.active.Load(id)
-	if !ok {
-		return // ended or not started locally: never resurrect it
+	if !ok || h.b == nil || h.b.st() != h.s {
+		return
 	}
 	m := v.(model.Message)
 	title, rest, _ := strings.Cut(m.Text, "\n")
@@ -143,16 +75,10 @@ func (h *callHistory) SetCallVideo(id string, video bool) {
 }
 
 func (h *callHistory) CallEnded(id, state, reason string, connectedAt, endedAt int64) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	if err := h.s.CallEnded(id, state, reason, time.Unix(endedAt, 0)); err != nil {
 		h.log.Warnf("call history end %s: %v", id, err)
-		delete(h.pendingVideo, id)
-		h.markEndedLocked(id)
 		return
 	}
-	h.markEndedLocked(id)
-	delete(h.pendingVideo, id)
 	if v, ok := h.active.LoadAndDelete(id); ok && h.b != nil && h.b.st() == h.s {
 		m := v.(model.Message)
 		title, _, _ := strings.Cut(m.Text, "\n")
