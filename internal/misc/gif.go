@@ -65,11 +65,6 @@ func skipGIFColors(br *bufio.Reader, flags byte) bool {
 	return err == nil
 }
 
-// gifEncoders are FFmpeg's software H.264 encoders, the better one first.
-// WhatsApp plays nothing else, and an FFmpeg built without x264 (Fedora's
-// ffmpeg-free) would pick MPEG-4 Part 2 for an MP4 by itself.
-var gifEncoders = []string{"libx264", "libopenh264"}
-
 const (
 	// gifMaxPixels bounds one decoded frame (4 bytes a pixel).
 	gifMaxPixels = "50000000"
@@ -89,7 +84,9 @@ const (
 // pattern. Errors name no file.
 func GIFToMP4(ctx context.Context, src *os.File, dst string) error {
 	var err error
-	for _, encoder := range gifEncoders {
+	// WhatsApp plays nothing but H.264; left alone, an FFmpeg without x264
+	// would pick MPEG-4 Part 2 for an MP4.
+	for _, encoder := range H264Encoders {
 		if _, serr := src.Seek(0, io.SeekStart); serr != nil {
 			return errors.New("gif to mp4: the file cannot be read again")
 		}
