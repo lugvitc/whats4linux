@@ -124,6 +124,9 @@ func TestCallCardOnScreen(t *testing.T) {
 							t.Errorf("%s: %s at %+v is not all on screen", name, part, r)
 						}
 					}
+					if h := o.videoPic.Height(); o.videoPic.Mapped() && h < callVideoMinHeight {
+						t.Errorf("%s: a picture %d px high", name, h)
+					}
 					if v := o.ctl.cameraView(); v.live() && !o.cameraLine.root.Mapped() {
 						t.Errorf("%s: nothing says %q", name, v.text())
 					}

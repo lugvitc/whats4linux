@@ -24,6 +24,7 @@ package gtkui
 // #define W4L_VIDEO_H_KEY "w4l-video-h"
 // #define W4L_VIDEO_MAX_KEY "w4l-video-max"
 // #define W4L_VIDEO_REDUCE_MAX 16
+// #define W4L_VIDEO_MIN 24
 //
 // static int w4l_video_get(GtkWidget *w, const char *key) {
 // 	return GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), key));
@@ -79,6 +80,8 @@ package gtkui
 // 				width, height, w4l_video_get(w, W4L_VIDEO_MAX_KEY), &a.width, &a.height);
 // 			a.x = (width - a.width) / 2;
 // 			a.y = (height - a.height) / 2;
+// 			gboolean room = a.height >= W4L_VIDEO_MIN;
+// 			if (gtk_widget_get_child_visible(c) != room) gtk_widget_set_child_visible(c, room);
 // 		}
 // 		gtk_widget_size_allocate(c, &a, -1);
 // 	}
@@ -163,6 +166,10 @@ import (
 // callVideoMaxHeight is the height of the tallest picture shown (at 100 %):
 // a phone's portrait video leaves half of a normal window to the chats.
 const callVideoMaxHeight = 280
+
+// callVideoMinHeight is the lowest picture shown: a window that leaves it
+// less (the device lists are open in a small one) shows none.
+const callVideoMinHeight = int(C.W4L_VIDEO_MIN)
 
 // newCallVideoBox is the picture's area: the picture, then a note.
 func newCallVideoBox(pic *gtk.Picture, note *gtk.Label) *gtk.Box {

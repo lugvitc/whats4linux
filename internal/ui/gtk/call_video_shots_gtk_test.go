@@ -146,19 +146,15 @@ func TestCallVideoShots(t *testing.T) {
 		for _, sz := range []struct {
 			w, h  int
 			scale []int
-		}{{1280, 800, []int{100}}, {701, 498, []int{100, 80, 150}}} {
+		}{{1280, 800, []int{100}}, {701, 498, []int{100, 80}}, {900, 800, []int{150}}} {
 			t.Setenv("W4L_TEST_WINDOW", fmt.Sprintf("%dx%d", sz.w, sz.h))
 			b := newCallSheetBackend(t)
 			all := steps(patient(stepLoaded, 3), stepOpenSlow(fake.M6CallPeerID), sbStepNoPointer)
 			for _, pc := range sz.scale {
 				all = append(all, sbStepScale(pc)...)
-				for i, st := range callSheetStates() {
-					id := fmt.Sprintf("sheet-%d-%d", pc, i)
-					name := fmt.Sprintf("%s-%s-%dx%d-%d", st.name, theme, sz.w, sz.h, pc)
-					all = append(all, uiStep{name, func(u *ui) bool {
-						callSheetShow(u, b, st, id, uint64(i+1))
-						return true
-					}}, sbStepPainted(4), uiStep{"save " + name, func(u *ui) bool {
+				save := func(name string) uiStep {
+					name = fmt.Sprintf("%s-%s-%dx%d-%d", name, theme, sz.w, sz.h, pc)
+					return uiStep{"save " + name, func(u *ui) bool {
 						win := filepath.Join(dir, "win-"+name+".png")
 						if err := saveWidgetPNG(u.window, sz.w, sz.h, win); err != nil {
 							failf("%v", err)
@@ -174,8 +170,25 @@ func TestCallVideoShots(t *testing.T) {
 							failf("%v", err)
 						}
 						return true
-					}})
+					}}
 				}
+				var live callSheetState
+				for i, st := range callSheetStates() {
+					id := fmt.Sprintf("sheet-%d-%d", pc, i)
+					if st.name == "11-both-landscape" {
+						live = st
+					}
+					all = append(all, uiStep{st.name, func(u *ui) bool {
+						callSheetShow(u, b, st, id, uint64(i+1))
+						return true
+					}}, sbStepPainted(4), save(st.name))
+				}
+				all = append(all, camDo("live again", func(u *ui) { callSheetShow(u, b, live, fmt.Sprint("live", pc), 99) }))
+				all = append(all, stepCallDevices(true)...)
+				all = append(all, sbStepPainted(4), save("19-device-lists"))
+				all = append(all, stepCallDevices(false)...)
+				all = append(all, camDo("settings", func(u *ui) { openSettings(u.c.host()) }), sbStepPainted(40), save("20-settings-over-it"),
+					camDo("back", func(u *ui) { u.fullPages.close("") }), sbStepPainted(40))
 			}
 			all = append(all, sbStepScale(100)...)
 			runUISteps(t, b, Options{Theme: theme}, all...)
