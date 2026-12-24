@@ -35,6 +35,7 @@ type selfProfilePage struct {
 	businessData *model.BusinessProfile
 	bizCategory  *gtk.Label
 	bizCover     *gtk.Label
+	bizCoverImg  *gtk.Image
 	bizHours     *gtk.Box
 	bizHoursList *gtk.Box
 	bizDesc      *gtk.TextView
@@ -205,6 +206,10 @@ func (p *selfProfilePage) buildBusinessSection() {
 	coverBlock.Append(infoLabel(i18n.T("Cover photo"), "info-caption"))
 	p.bizCover = infoLabel("", "info-text")
 	coverBlock.Append(p.bizCover)
+	// Cover photo image (downloaded from CoverPhotoID).
+	p.bizCoverImg = gtk.NewImage()
+	p.bizCoverImg.SetPixelSize(128)
+	coverBlock.Append(p.bizCoverImg)
 	p.business.Append(coverBlock)
 
 	p.bizHours = infoBlock()
@@ -359,8 +364,22 @@ func (p *selfProfilePage) applyBusiness(b model.BusinessProfile, show bool) {
 	p.bizCategory.SetText(categoryText)
 	if strings.TrimSpace(b.CoverPhotoID) != "" {
 		p.bizCover.SetText(i18n.T("Set on your phone"))
+		// Try to load the cover photo image from the cover photo ID.
+		// The CoverPhotoID is typically a relative path or identifier;
+		// attempt to resolve it via the backend's media path.
+		if cp, ok := p.h.Backend().(interface{ CoverPhotoPath(string) (string, error) }); ok {
+			if path, err := cp.CoverPhotoPath(b.CoverPhotoID); err == nil && path != "" {
+				p.bizCoverImg.SetFromFile(path)
+				p.bizCoverImg.SetVisible(true)
+				p.bizCover.SetVisible(false)
+				return
+			}
+		}
+		// Fallback: show the text label.
+		p.bizCoverImg.SetVisible(false)
 	} else {
 		p.bizCover.SetText(i18n.T("Not set"))
+		p.bizCoverImg.SetVisible(false)
 	}
 	for c := p.bizHoursList.FirstChild(); c != nil; c = p.bizHoursList.FirstChild() {
 		p.bizHoursList.Remove(c)
