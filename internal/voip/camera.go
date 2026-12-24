@@ -7,13 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
-	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,7 +16,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/misc"
 )
 
-// Camera frames are encoded by ffmpeg (libx264, zero-latency, no B-frames)
+// Camera frames are encoded by ffmpeg (zero-latency, no B-frames)
 // and fed to meowcaller as Annex-B access units. 15 fps keeps CPU and
 // bandwidth low while remaining smooth for a conversation.
 const (
@@ -39,70 +34,12 @@ type cameraCapture interface {
 	Close() error
 }
 
-// cameraInputArgs builds the ffmpeg input arguments for the local camera.
-func cameraInputArgs() ([]string, error) {
-	switch runtime.GOOS {
-	case "linux":
-		return []string{
-			"-f", "v4l2",
-			"-video_size", fmt.Sprintf("%dx%d", cameraWidth, cameraHeight),
-			"-i", linuxCameraDevice(),
-		}, nil
-	case "darwin":
-		return []string{
-			"-f", "avfoundation",
-			"-framerate", strconv.Itoa(cameraFPS),
-			"-video_size", fmt.Sprintf("%dx%d", cameraWidth, cameraHeight),
-			"-i", "0",
-		}, nil
-	case "windows":
-		return []string{
-			"-f", "dshow",
-			"-video_size", fmt.Sprintf("%dx%d", cameraWidth, cameraHeight),
-			"-i", "video=default",
-		}, nil
-	default:
-		return nil, fmt.Errorf("camera capture is not supported on %s", runtime.GOOS)
-	}
-}
-
-// linuxCameraDevice picks the first V4L2 capture node (index 0). UVC webcams
-// expose a second metadata node whose index is 1; choosing by index avoids
-// handing that node to ffmpeg.
-func linuxCameraDevice() string {
-	if dev := strings.TrimSpace(os.Getenv("W4L_CAMERA_DEVICE")); dev != "" {
-		return dev
-	}
-	links, _ := filepath.Glob("/sys/class/video4linux/video*")
-	sort.Slice(links, func(i, j int) bool {
-		ni, _ := strconv.Atoi(strings.TrimPrefix(filepath.Base(links[i]), "video"))
-		nj, _ := strconv.Atoi(strings.TrimPrefix(filepath.Base(links[j]), "video"))
-		return ni < nj
-	})
-	fallback := ""
-	for _, link := range links {
-		name := filepath.Base(link)
-		dev := filepath.Join("/dev", name)
-		if fallback == "" {
-			fallback = dev
-		}
-		if idx, err := os.ReadFile(filepath.Join(link, "index")); err == nil && strings.TrimSpace(string(idx)) == "0" {
-			return dev
-		}
-	}
-	if fallback != "" {
-		return fallback
-	}
-	return "/dev/video0"
-}
-
-// cameraFFmpegArgs configures ffmpeg to capture the local camera and emit
-// low-latency H.264 Annex-B with an AUD at every access-unit boundary.
-func cameraFFmpegArgs() ([]string, error) {
-	input, err := cameraInputArgs()
-	if err != nil {
-		return nil, err
-	}
+// cameraFFmpegArgs configures ffmpeg to read input and emit low-latency
+// H.264 Annex-B, with an AUD at every access-unit boundary and a keyframe
+// every second. The keyframe interval is also our answer to a receiver that
+// asks for one (meowcaller's OnVideoKeyframeRequest): a running ffmpeg cannot
+// be told to make a keyframe, and the next one is at most a second away.
+func cameraFFmpegArgs(input []string, encoder string) []string {
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
 	args = append(args, input...)
 	args = append(args,
@@ -110,32 +47,49 @@ func cameraFFmpegArgs() ([]string, error) {
 			"fps=%d,scale=%d:%d:flags=fast_bilinear:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
 			cameraFPS, cameraWidth, cameraHeight, cameraWidth, cameraHeight,
 		),
-		"-c:v", "libx264",
-		"-preset", "ultrafast",
-		"-tune", "zerolatency",
-		"-profile:v", "baseline",
-		"-level", "3.0",
+		"-c:v", encoder,
 		"-pix_fmt", "yuv420p",
 		"-b:v", cameraBitrate,
 		"-maxrate", cameraBitrate,
 		"-bufsize", cameraBitrate,
 		"-threads", "1",
-		"-x264-params", "keyint=15:min-keyint=15:scenecut=0:aud=1:repeat-headers=1:bframes=0:rc-lookahead=0:sync-lookahead=0",
-		"-flush_packets", "1",
-		"-f", "h264", "pipe:1",
 	)
-	return args, nil
+	if encoder == "libx264" {
+		args = append(args,
+			"-preset", "ultrafast",
+			"-tune", "zerolatency",
+			"-profile:v", "baseline",
+			"-level", "3.0",
+			"-x264-params", "keyint=15:min-keyint=15:scenecut=0:aud=1:repeat-headers=1:bframes=0:rc-lookahead=0:sync-lookahead=0",
+		)
+	} else { // libopenh264: no B-frames or lookahead, but no AUDs either
+		args = append(args,
+			"-profile:v", "constrained_baseline",
+			"-g", strconv.Itoa(cameraFPS),
+			"-bsf:v", "h264_metadata=aud=insert",
+		)
+	}
+	return append(args, "-flush_packets", "1", "-f", "h264", "pipe:1")
 }
 
 // openCamera starts ffmpeg capturing the local camera. The capture ends, and
 // the camera is free, once ctx ends or Close returns.
 func openCamera(ctx context.Context) (cameraCapture, error) {
-	args, err := cameraFFmpegArgs()
+	encoder, err := misc.H264Encoder(ctx)
 	if err != nil {
 		return nil, err
 	}
+	input, err := cameraInput(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return startCapture(ctx, input, encoder)
+}
+
+// startCapture starts ffmpeg encoding input.
+func startCapture(ctx context.Context, input []string, encoder string) (cameraCapture, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	cmd := misc.FFmpegCommand(ctx, args...)
+	cmd := misc.FFmpegCommand(ctx, cameraFFmpegArgs(input, encoder)...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()
@@ -181,7 +135,7 @@ func openCamera(ctx context.Context) (cameraCapture, error) {
 		<-readDone
 		waitErr := cmd.Wait()
 		if waitErr != nil && !c.closed.Load() {
-			msg := strings.TrimSpace(c.stderr.String())
+			msg := cameraProblem(c.stderr.String(), input)
 			if msg != "" {
 				c.setErr(fmt.Errorf("ffmpeg camera: %v: %s", waitErr, msg))
 			} else {
