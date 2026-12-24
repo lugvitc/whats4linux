@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,7 +19,6 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/misc"
-	meowcaller "github.com/purpshell/meowcaller"
 )
 
 // Camera frames are encoded by ffmpeg (libx264, zero-latency, no B-frames)
@@ -39,208 +37,6 @@ type cameraCapture interface {
 	Frames() <-chan []byte
 	Err() error
 	Close() error
-}
-
-var (
-	openCameraFn   = openCamera
-	enableVideoFn  = func(c *meowcaller.Call) error { return c.SetVideoEnabled(true) }
-	disableVideoFn = func(c *meowcaller.Call) error { return c.SetVideoEnabled(false) }
-	sendVideoFn    = func(c *meowcaller.Call, au []byte, d time.Duration) error { return c.SendVideoWithDuration(au, d) }
-	callSendingFn  = func(c *meowcaller.Call) bool { return c.IsSendingVideo() }
-)
-
-// localVideoSession owns one running camera encoder feeding a call.
-type localVideoSession struct {
-	cam    cameraCapture
-	stop   chan struct{}
-	done   chan struct{}
-	closed atomic.Bool
-	once   sync.Once
-}
-
-func newLocalVideoSession(cam cameraCapture) *localVideoSession {
-	return &localVideoSession{cam: cam, stop: make(chan struct{}), done: make(chan struct{})}
-}
-
-func (v *localVideoSession) close() {
-	if v == nil {
-		return
-	}
-	v.once.Do(func() {
-		v.closed.Store(true)
-		close(v.stop)
-		_ = v.cam.Close()
-	})
-	<-v.done
-}
-
-func (v *localVideoSession) isClosed() bool { return v.closed.Load() }
-
-// startLocalVideo opens the camera and starts sending its video for call.
-// For a mid-call upgrade (enable=true) it first announces local video to the
-// peer with SetVideoEnabled once the camera is available, so a missing
-// camera leaves the call receive-only instead of announcing black video.
-// It is a no-op when media has not started, the call changed, or a camera is
-// already running.
-func (m *Manager) startLocalVideo(call *meowcaller.Call, enable bool) {
-	if m == nil || call == nil {
-		return
-	}
-	m.mu.Lock()
-	if m.call != call || m.media != call || callEndedFn(call) || m.camera != nil || m.cameraStarting {
-		m.mu.Unlock()
-		return
-	}
-	if enable {
-		if !m.video { // the upgrade was rolled back while accepting
-			m.mu.Unlock()
-			return
-		}
-	} else if !callSendingFn(call) {
-		m.mu.Unlock()
-		return
-	}
-	m.cameraStarting = true
-	m.cameraGen++
-	gen := m.cameraGen
-	m.mu.Unlock()
-
-	cam, err := openCameraFn()
-	if err != nil {
-		m.mu.Lock()
-		if m.cameraGen == gen {
-			m.cameraStarting = false
-		}
-		m.mu.Unlock()
-		log.Printf("voip: camera unavailable: %v", err)
-		return
-	}
-
-	announced := false
-	if enable {
-		// Re-check under the lock before announcing anything to the peer.
-		m.mu.Lock()
-		ok := m.call == call && m.media == call && m.cameraGen == gen && m.video && !callEndedFn(call)
-		m.mu.Unlock()
-		if !ok {
-			_ = cam.Close()
-			m.mu.Lock()
-			if m.cameraGen == gen {
-				m.cameraStarting = false
-			}
-			m.mu.Unlock()
-			return
-		}
-		if !callSendingFn(call) {
-			if err := enableVideoFn(call); err != nil {
-				_ = cam.Close()
-				m.mu.Lock()
-				if m.cameraGen == gen {
-					m.cameraStarting = false
-				}
-				m.mu.Unlock()
-				log.Printf("voip: enable local video: %v", err)
-				return
-			}
-			announced = true
-		}
-	}
-
-	m.mu.Lock()
-	valid := m.call == call && m.media == call && m.cameraGen == gen && !callEndedFn(call) &&
-		(!enable || m.video)
-	if !valid {
-		if m.cameraGen == gen {
-			m.cameraStarting = false
-		}
-		m.mu.Unlock()
-		_ = cam.Close()
-		if announced && !callEndedFn(call) {
-			_ = disableVideoFn(call)
-		}
-		return
-	}
-	sess := newLocalVideoSession(cam)
-	m.camera = sess
-	m.cameraStarting = false
-	m.mu.Unlock()
-
-	go m.pumpCamera(call, sess)
-	log.Printf("voip: camera video started for call %s", call.ID())
-}
-
-// stopLocalVideo stops the current call's camera. With disable=true (a
-// cancelled upgrade) it also tells the peer our local video is off.
-func (m *Manager) stopLocalVideo(call *meowcaller.Call, disable bool) {
-	if m == nil {
-		return
-	}
-	m.mu.Lock()
-	var sess *localVideoSession
-	if m.call == call {
-		sess = m.camera
-		m.camera = nil
-		m.cameraStarting = false
-		m.cameraGen++
-	}
-	m.mu.Unlock()
-	if sess != nil {
-		sess.close()
-	}
-	if disable && sess != nil && !callEndedFn(call) && callSendingFn(call) {
-		_ = disableVideoFn(call)
-	}
-}
-
-// cameraStopped detaches a camera session that exited on its own (device
-// unplugged or ffmpeg died) and releases it, so a later start can reopen the
-// camera instead of being blocked by a dead session.
-func (m *Manager) cameraStopped(call *meowcaller.Call, sess *localVideoSession) {
-	m.mu.Lock()
-	if m.call == call && m.camera == sess {
-		m.camera = nil
-		m.cameraGen++
-	}
-	m.mu.Unlock()
-	sess.close()
-	m.notify()
-}
-
-// pumpCamera forwards encoded access units from the camera to meowcaller.
-func (m *Manager) pumpCamera(call *meowcaller.Call, sess *localVideoSession) {
-	defer m.cameraStopped(call, sess)
-	defer close(sess.done)
-	frames := sess.cam.Frames()
-	sent := false
-	logged := false
-	for {
-		select {
-		case <-sess.stop:
-			return
-		case au, ok := <-frames:
-			if !ok {
-				if !sess.isClosed() {
-					if err := sess.cam.Err(); err != nil {
-						log.Printf("voip: camera stopped: %v", err)
-					} else {
-						log.Printf("voip: camera stream ended")
-					}
-				}
-				return
-			}
-			if err := sendVideoFn(call, au, cameraFrameDur); err != nil {
-				if !logged {
-					logged = true
-					log.Printf("voip: send camera video: %v", err)
-				}
-				continue
-			}
-			if !sent {
-				sent = true
-				log.Printf("voip: camera video flowing for call %s", call.ID())
-			}
-		}
-	}
 }
 
 // cameraInputArgs builds the ffmpeg input arguments for the local camera.
@@ -331,13 +127,14 @@ func cameraFFmpegArgs() ([]string, error) {
 	return args, nil
 }
 
-// openCamera starts ffmpeg capturing the local camera.
-func openCamera() (cameraCapture, error) {
+// openCamera starts ffmpeg capturing the local camera. The capture ends, and
+// the camera is free, once ctx ends or Close returns.
+func openCamera(ctx context.Context) (cameraCapture, error) {
 	args, err := cameraFFmpegArgs()
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	cmd := misc.FFmpegCommand(ctx, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

@@ -29,10 +29,18 @@ func TestPlaceVideoCallOfflineAndGroupGuard(t *testing.T) {
 	if err := b.SetCallMuted(true); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("mute without session: %v", err)
 	}
+	if err := b.SetCallCamera(true); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("camera without session: %v", err)
+	}
 	// With a call manager but no live call, mute matches model.ErrNotAllowed.
 	b.cur().voip = &voip.Manager{}
 	if err := b.SetCallMuted(true); !errors.Is(err, model.ErrNotAllowed) {
 		t.Fatalf("mute without call: %v", err)
+	}
+	for _, on := range []bool{true, false} {
+		if err := b.SetCallCamera(on); !errors.Is(err, model.ErrNotAllowed) {
+			t.Fatalf("camera %v without call: %v", on, err)
+		}
 	}
 	if f, seq := b.CallVideo(); seq != 0 || f.Data != nil {
 		t.Fatalf("video with no call: %+v %d", f, seq)
@@ -43,9 +51,9 @@ func TestCallFromVideoAndMute(t *testing.T) {
 	b, _ := newTestBackend(t)
 	c := b.callFrom(voip.Info{
 		ID: "c1", Peer: dm, ChatJID: dm, Direction: model.CallIncoming, State: model.CallStateRinging,
-		Video: true, VideoActive: true, Muted: true,
+		Video: true, VideoActive: true, Muted: true, CameraOn: true, CameraError: true, VideoError: true,
 	})
-	if !c.Video || !c.VideoActive || !c.Muted || c.ID != "c1" {
+	if !c.Video || !c.VideoActive || !c.Muted || !c.CameraOn || !c.CameraError || !c.VideoError || c.ID != "c1" {
 		t.Fatalf("call %+v", c)
 	}
 	// A video call logs a video-call row and a missed video-call message.
@@ -189,6 +197,26 @@ func TestCallHistoryConcurrentVideoAndEnd(t *testing.T) {
 		m, err := b.st().Message(dm, "call-log:"+id)
 		if err != nil || strings.Contains(m.Text, "Calling") || strings.Contains(m.Text, "Ringing") {
 			t.Fatalf("%s: ended message overwritten: %+v, %v", id, m, err)
+		}
+	}
+}
+
+// The UI tells the reasons for a camera that does not turn on apart by
+// model.ErrNotAllowed: only "no call" and "not accepted" match it.
+func TestSetCallCameraErrors(t *testing.T) {
+	other := errors.New("device busy")
+	for _, tc := range []struct {
+		err        error
+		notAllowed bool
+	}{
+		{nil, false}, {voip.ErrNoActiveCall, true}, {voip.ErrVideoDeclined, true}, {voip.ErrCameraOff, false}, {other, false},
+	} {
+		got := cameraError(tc.err)
+		if errors.Is(got, model.ErrNotAllowed) != tc.notAllowed || (got == nil) != (tc.err == nil) {
+			t.Errorf("%v became %v", tc.err, got)
+		}
+		if !tc.notAllowed && got != tc.err {
+			t.Errorf("%v changed to %v", tc.err, got)
 		}
 	}
 }

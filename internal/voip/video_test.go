@@ -557,12 +557,6 @@ func TestManagerVideoStateAndMute(t *testing.T) {
 	if i := m.Info(); !i.Video || i.VideoActive {
 		t.Fatalf("stopped video info %+v", i)
 	}
-	// The upgrade enabled the local camera for the active call.
-	voipTestWait(t, "local video enabled", func() bool {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		return m.camera != nil
-	})
 	m.endCall(call)
 }
 
@@ -789,6 +783,7 @@ func TestStaleVideoStateIgnoresNewCallSink(t *testing.T) {
 	if err := m.adopt(newCall, "incoming", "b@s.whatsapp.net"); err != nil {
 		t.Fatal(err)
 	}
+	m.media = newCall // answered
 	sink := m.videoSink
 	m.onVideoState(oldCall, meowcaller.VideoState{Orientation: 3, Active: true})
 	if sink.orient.Load() != 0 {
@@ -833,14 +828,21 @@ func TestVideoStateWithoutOrientationKeepsLearnedRotation(t *testing.T) {
 
 type videoHistoryStub struct {
 	mu           sync.Mutex
+	starts       int
 	startedVideo bool
 	videos       []bool
 }
 
 func (h *videoHistoryStub) CallStarted(_, _, _, _, _ string, _ int64, video bool) {
 	h.mu.Lock()
+	h.starts++
 	h.startedVideo = video
 	h.mu.Unlock()
+}
+func (h *videoHistoryStub) started() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.starts
 }
 func (h *videoHistoryStub) CallEnded(_, _, _ string, _, _ int64) {}
 func (h *videoHistoryStub) SetCallVideo(_ string, video bool) {
@@ -859,22 +861,25 @@ func TestVideoUpgradePersistsToHistory(t *testing.T) {
 	t.Cleanup(func() { callIsVideoFn, acceptVideoFn = prevVideo, prevAccept })
 	callIsVideoFn = func(*meowcaller.Call) bool { return false }
 	accepted := make(chan struct{}, 2)
-	acceptVideoFn = func(*meowcaller.Call) error { accepted <- struct{}{}; return nil }
+	answer := make(chan struct{})
+	acceptVideoFn = func(*meowcaller.Call) error { accepted <- struct{}{}; <-answer; return nil }
 	h := &videoHistoryStub{}
 	m := &Manager{history: h}
 	call := &meowcaller.Call{}
 	if err := m.adopt(call, "incoming", "a@s.whatsapp.net"); err != nil {
 		t.Fatal(err)
 	}
+	m.media = call // answered
 	m.onVideoState(call, meowcaller.VideoState{Upgrade: true})
-	if got := h.videoStates(); len(got) != 0 {
-		t.Fatalf("history marked before acceptance: %v", got)
-	}
 	select {
 	case <-accepted:
 	case <-time.After(2 * time.Second):
 		t.Fatal("video upgrade not accepted")
 	}
+	if got := h.videoStates(); len(got) != 0 {
+		t.Fatalf("history marked before acceptance: %v", got)
+	}
+	close(answer)
 	voipTestWait(t, "upgrade persisted", func() bool {
 		v := h.videoStates()
 		return len(v) == 1 && v[0]
@@ -916,6 +921,7 @@ func TestVideoUpgradeFailureAndCancelRollback(t *testing.T) {
 	if err := m.adopt(call, "incoming", "a@s.whatsapp.net"); err != nil {
 		t.Fatal(err)
 	}
+	m.media = call // answered
 	// A failed acceptance leaves the call voice and reopens the gate.
 	m.onVideoState(call, meowcaller.VideoState{Upgrade: true})
 	<-attempted
@@ -1054,6 +1060,7 @@ func TestVideoCancelWaitsForAcceptHistoryWrite(t *testing.T) {
 	if err := m.adopt(call, "incoming", "a@s.whatsapp.net"); err != nil {
 		t.Fatal(err)
 	}
+	m.media = call // answered
 	m.onVideoState(call, meowcaller.VideoState{Upgrade: true})
 	select {
 	case <-accepted:

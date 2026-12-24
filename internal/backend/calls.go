@@ -356,7 +356,11 @@ func (b *Backend) SetCallMuted(muted bool) error {
 }
 
 // SetCallCamera starts or stops sending the local camera in the current
-// call. Performs device I/O; never call it on the GTK main thread.
+// call. Turning it on returns once it is on or cannot be: an error matching
+// model.ErrNotAllowed means that there is no call, or that the other side did
+// not accept to turn a voice call into a video call. That can take a while;
+// turning it off ends such a wait and never waits itself. Performs device
+// I/O; never call it on the GTK main thread.
 func (b *Backend) SetCallCamera(on bool) error {
 	done, opErr := b.op0()
 	if opErr != nil {
@@ -367,9 +371,15 @@ func (b *Backend) SetCallCamera(on bool) error {
 	if v == nil {
 		return ErrNotReady
 	}
-	err := v.SetCamera(on)
-	if errors.Is(err, voip.ErrNoActiveCall) {
+	return cameraError(v.SetCamera(on))
+}
+
+func cameraError(err error) error {
+	switch {
+	case errors.Is(err, voip.ErrNoActiveCall):
 		return fmt.Errorf("no active call: %w", model.ErrNotAllowed)
+	case errors.Is(err, voip.ErrVideoDeclined):
+		return fmt.Errorf("video not accepted: %w", model.ErrNotAllowed)
 	}
 	return err
 }

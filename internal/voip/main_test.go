@@ -1,6 +1,7 @@
 package voip
 
 import (
+	"context"
 	"errors"
 	"os"
 	"testing"
@@ -15,7 +16,7 @@ var errRealDevice = errors.New("tests must not open a real camera, microphone or
 // never switch on the camera or listen through the microphone of the machine
 // it runs on.
 func TestMain(m *testing.M) {
-	openCameraFn = func() (cameraCapture, error) { return nil, errRealDevice }
+	openCameraFn = func(context.Context) (cameraCapture, error) { return nil, errRealDevice }
 	openMicFn = func(string) (meowcaller.AudioSource, error) { return nil, errRealDevice }
 	openSpeakerFn = func(string) (meowcaller.AudioSink, error) { return nil, errRealDevice }
 	_ = os.Setenv("W4L_CAMERA_DEVICE", "/nonexistent")

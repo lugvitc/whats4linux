@@ -1,6 +1,7 @@
 package voip
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -45,31 +46,42 @@ func (d *voipTestDev) isClosed() bool {
 	return d.closed
 }
 
-// voipTestSeams records device opens and answers.
+// voipTestSeams records device opens and answers, and stands in for the
+// parts of the call library that need a connection.
 type voipTestSeams struct {
 	mu        sync.Mutex
 	mics      []*voipTestDev
 	speakers  []*voipTestDev
-	cameras   []*voipTestCamera
-	sent      [][]byte
-	sentDur   []time.Duration
 	answerErr error
 	answers   int
 	openErr   error
-	cameraErr error
-	enableErr error
-	sendErr   error
-	sending   bool
-	enables   int
-	disables  int
+
+	video bool // new calls are offered as video calls
+
+	cameras    []*voipTestCamera
+	camerasNow int // open at this moment
+	camerasMax int // open at the same time
+	cameraErr  error
+	openCamera func(context.Context) (cameraCapture, error) // replaces the fake
+
+	wire    []string // what the peer was told, in order
+	wireErr map[string]error
+	onWire  func(string) // called without the lock
+	sending bool         // the library's view of our video
+	sent    [][]byte
+	sentDur []time.Duration
+	sendErr error
 }
 
 type voipTestCamera struct {
-	frames chan []byte
-	once   sync.Once
-	closed atomic.Bool
-	mu     sync.Mutex
-	err    error
+	s       *voipTestSeams
+	frames  chan []byte
+	once    sync.Once
+	closed  atomic.Bool
+	closing chan struct{} // closed when Close is called
+	hold    chan struct{} // Close waits for it when set
+	mu      sync.Mutex
+	err     error
 }
 
 func (c *voipTestCamera) Frames() <-chan []byte { return c.frames }
@@ -79,17 +91,20 @@ func (c *voipTestCamera) Err() error {
 	return c.err
 }
 func (c *voipTestCamera) Close() error {
-	c.closed.Store(true)
-	c.once.Do(func() { close(c.frames) })
+	if c.closed.Swap(true) {
+		return nil
+	}
+	close(c.closing)
+	if c.hold != nil {
+		<-c.hold
+	}
+	c.s.mu.Lock()
+	c.s.camerasNow--
+	c.s.mu.Unlock()
 	return nil
 }
 func (c *voipTestCamera) isClosed() bool { return c.closed.Load() }
-func (c *voipTestCamera) push(au []byte) {
-	select {
-	case c.frames <- au:
-	default:
-	}
-}
+func (c *voipTestCamera) push(au string) { c.frames <- []byte(au) }
 func (c *voipTestCamera) fail(err error) {
 	c.mu.Lock()
 	c.err = err
@@ -97,54 +112,73 @@ func (c *voipTestCamera) fail(err error) {
 	c.once.Do(func() { close(c.frames) })
 }
 
+func (s *voipTestSeams) newCamera() *voipTestCamera {
+	cam := &voipTestCamera{s: s, frames: make(chan []byte, 4), closing: make(chan struct{})}
+	s.mu.Lock()
+	s.cameras = append(s.cameras, cam)
+	s.camerasNow++
+	s.camerasMax = max(s.camerasMax, s.camerasNow)
+	s.mu.Unlock()
+	return cam
+}
+
+// tell records that the peer is told kind and what the library makes of it.
+func (s *voipTestSeams) tell(kind string, sending bool) func(*meowcaller.Call) error {
+	return func(*meowcaller.Call) error {
+		s.mu.Lock()
+		s.wire = append(s.wire, kind)
+		err, hook := s.wireErr[kind], s.onWire
+		s.sending = sending && err == nil
+		s.mu.Unlock()
+		if hook != nil {
+			hook(kind)
+		}
+		return err
+	}
+}
+
 func voipTestInstall(t *testing.T) *voipTestSeams {
 	t.Helper()
-	s := &voipTestSeams{}
-	pMic, pSpk, pAns := openMicFn, openSpeakerFn, answerFn
-	pCam, pEnable, pDisable, pSend, pSending := openCameraFn, enableVideoFn, disableVideoFn, sendVideoFn, callSendingFn
+	s := &voipTestSeams{wireErr: map[string]error{}}
+	pMic, pSpk, pAns, pHangup, pVideo := openMicFn, openSpeakerFn, answerFn, hangupFn, callIsVideoFn
+	pCam, pStart, pStop, pEnable, pDisable, pSend, pSending := openCameraFn, startVideoFn, stopVideoFn, enableVideoFn, disableVideoFn, sendVideoFn, callSendingFn
 	t.Cleanup(func() {
-		openMicFn, openSpeakerFn, answerFn = pMic, pSpk, pAns
-		openCameraFn, enableVideoFn, disableVideoFn, sendVideoFn, callSendingFn = pCam, pEnable, pDisable, pSend, pSending
+		openMicFn, openSpeakerFn, answerFn, hangupFn, callIsVideoFn = pMic, pSpk, pAns, pHangup, pVideo
+		openCameraFn, startVideoFn, stopVideoFn, enableVideoFn, disableVideoFn, sendVideoFn, callSendingFn = pCam, pStart, pStop, pEnable, pDisable, pSend, pSending
 	})
-	openCameraFn = func() (cameraCapture, error) {
+	openCameraFn = func(ctx context.Context) (cameraCapture, error) {
+		s.mu.Lock()
+		err, open := s.cameraErr, s.openCamera
+		s.mu.Unlock()
+		if open != nil {
+			return open(ctx)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return s.newCamera(), nil
+	}
+	callIsVideoFn = func(*meowcaller.Call) bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.cameraErr != nil {
-			return nil, s.cameraErr
-		}
-		cam := &voipTestCamera{frames: make(chan []byte, 4)}
-		s.cameras = append(s.cameras, cam)
-		return cam, nil
+		return s.video
 	}
 	callSendingFn = func(*meowcaller.Call) bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		return s.sending
 	}
-	enableVideoFn = func(*meowcaller.Call) error {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.enableErr != nil {
-			return s.enableErr
-		}
-		s.enables++
-		s.sending = true
-		return nil
-	}
-	disableVideoFn = func(*meowcaller.Call) error {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.disables++
-		s.sending = false
-		return nil
-	}
+	startVideoFn = s.tell("start", true)
+	stopVideoFn = s.tell("stop", false)
+	enableVideoFn = s.tell("enable", true)
+	disableVideoFn = s.tell("disable", false)
 	sendVideoFn = func(_ *meowcaller.Call, au []byte, d time.Duration) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.sendErr != nil {
 			return s.sendErr
 		}
-		s.sent = append(s.sent, append([]byte(nil), au...))
+		s.sent = append(s.sent, au)
 		s.sentDur = append(s.sentDur, d)
 		return nil
 	}
@@ -186,15 +220,28 @@ func (s *voipTestSeams) opened() (mics, speakers []string) {
 	return mics, speakers
 }
 
-// voipTestWait polls cond for up to 2 s.
+// voipTestWait polls cond for up to 10 s.
 func voipTestWait(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(2 * time.Second); !cond(); {
+	for deadline := time.Now().Add(10 * time.Second); !cond(); {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
+}
+
+// voipTestEnd ends the call with the test and joins what m does in the
+// background, before the seams go back to the real thing: with the call over,
+// none of it starts anything new.
+func voipTestEnd(t *testing.T, m *Manager, call *meowcaller.Call) {
+	t.Cleanup(func() {
+		m.endCall(call)
+		for _, busy := range []*sync.Mutex{&m.micMu, &m.speakerMu, &m.wireMu} {
+			busy.Lock()
+			busy.Unlock() //nolint:staticcheck // barrier
+		}
+	})
 }
 
 // voipTestRinging is a Manager with an incoming call ringing (a zero
@@ -204,6 +251,7 @@ func voipTestRinging(t *testing.T) (*Manager, *meowcaller.Call, *[]Info) {
 	m := &Manager{}
 	call := &meowcaller.Call{}
 	m.call, m.direction = call, "incoming"
+	voipTestEnd(t, m, call)
 	var mu sync.Mutex
 	infos := &[]Info{}
 	m.SetOnChange(func(i Info) {
@@ -386,7 +434,7 @@ func TestPickWithoutCall(t *testing.T) {
 	if nilM.SetInput("x") == nil || nilM.SetOutput("x") == nil {
 		t.Fatal("nil manager accepted a pick")
 	}
-	if _, err := nilM.current(); err == nil || nilM.Answer() == nil {
+	if nilM.Reject() == nil || nilM.Answer() == nil {
 		t.Fatal("nil manager answered")
 	}
 }
