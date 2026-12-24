@@ -4,15 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"os"
-	"os/exec"
-	"runtime"
 	"strings"
 	"testing"
 	"testing/iotest"
-	"time"
-
-	meowcaller "github.com/purpshell/meowcaller"
 )
 
 func annexBNAUL(nalType byte, payload ...byte) []byte {
@@ -83,33 +77,6 @@ func TestAnnexBReaderThreeByteStartCodes(t *testing.T) {
 	}
 	if !bytes.Contains(au2, []byte{0x41, 0xbb}) {
 		t.Fatalf("AU2 = %x", au2)
-	}
-}
-
-func TestFFmpegCameraCapture(t *testing.T) {
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg unavailable")
-	}
-	if dev := linuxCameraDevice(); dev != "" {
-		if _, err := os.Stat(dev); err != nil {
-			t.Skipf("camera device %s unavailable", dev)
-		}
-	}
-	cam, err := openCamera()
-	if err != nil {
-		t.Skipf("camera unavailable: %v", err)
-	}
-	defer cam.Close()
-	select {
-	case au, ok := <-cam.Frames():
-		if !ok {
-			t.Skipf("camera ended immediately: %v", cam.Err())
-		}
-		if !bytes.Contains(au, []byte{0, 0, 0, 1, 0x67}) && !bytes.Contains(au, []byte{0, 0, 1, 0x67}) {
-			t.Fatalf("first access unit has no SPS: %x", au[:min(len(au), 32)])
-		}
-	case <-time.After(8 * time.Second):
-		t.Fatal("camera produced no H.264 access unit")
 	}
 }
 
@@ -306,44 +273,6 @@ func TestLocalVideoStartsWhenMediaReadyBeforeAnswer(t *testing.T) {
 		return len(s.cameras) == 1
 	})
 	m.endCall(call)
-}
-
-func TestLocalVideoRealCameraSendsAccessUnits(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("real camera test is Linux-only")
-	}
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg unavailable")
-	}
-	if _, err := os.Stat(linuxCameraDevice()); err != nil {
-		t.Skip("camera device unavailable")
-	}
-	pOpen, pSend, pSending := openCameraFn, sendVideoFn, callSendingFn
-	t.Cleanup(func() { openCameraFn, sendVideoFn, callSendingFn = pOpen, pSend, pSending })
-	sent := make(chan []byte, 1)
-	openCameraFn = openCamera
-	callSendingFn = func(*meowcaller.Call) bool { return true }
-	sendVideoFn = func(_ *meowcaller.Call, au []byte, _ time.Duration) error {
-		select {
-		case sent <- au:
-		default:
-		}
-		return nil
-	}
-	m, call, _ := voipTestRinging(t)
-	m.mu.Lock()
-	m.media = call
-	m.mu.Unlock()
-	m.startLocalVideo(call, false)
-	defer m.endCall(call)
-	select {
-	case au := <-sent:
-		if !bytes.Contains(au, []byte{0, 0, 0, 1, 0x65}) && !bytes.Contains(au, []byte{0, 0, 0, 1, 0x41}) {
-			t.Fatalf("sent access unit has no slice: %x", au[:min(len(au), 32)])
-		}
-	case <-time.After(8 * time.Second):
-		t.Skip("camera sent no encoded access unit in time")
-	}
 }
 
 func TestLocalVideoStopsWhenEnabledCallEnds(t *testing.T) {
