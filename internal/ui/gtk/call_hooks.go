@@ -100,13 +100,21 @@ var (
 			}
 		}
 	}
-	// callEvery runs f every d on the main loop until cancel.
+	// callEvery runs f every d on the main loop until cancel. Whole
+	// seconds use GLib's aligned timer, which wakes the process together
+	// with its other timers of that kind.
 	callEvery = func(d time.Duration, f func()) (cancel func()) {
 		stopped := false
-		id := coreglib.TimeoutAdd(uint(max(d/time.Millisecond, 1)), func() bool {
+		tick := func() bool {
 			f()
 			return true
-		})
+		}
+		var id coreglib.SourceHandle
+		if d >= time.Second && d%time.Second == 0 {
+			id = coreglib.TimeoutSecondsAdd(uint(d/time.Second), tick)
+		} else {
+			id = coreglib.TimeoutAdd(uint(max(d/time.Millisecond, 1)), tick)
+		}
 		return func() {
 			if !stopped {
 				stopped = true
