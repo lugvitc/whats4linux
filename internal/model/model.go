@@ -324,6 +324,7 @@ type Call struct {
 	Muted       bool   // our microphone is muted
 	CameraOn    bool   // our camera is on and sent to the peer
 	CameraError bool   // our camera was asked for but could not be used
+	VideoError  bool   // the peer sends video that we cannot show (no FFmpeg, decoder failed)
 }
 
 // WindowCommand is a request from outside the UI (the system tray) to show,

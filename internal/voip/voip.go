@@ -27,6 +27,7 @@ type Info struct {
 	Muted       bool   `json:"muted"`
 	CameraOn    bool   `json:"camera_on"`
 	CameraError bool   `json:"camera_error"`
+	VideoError  bool   `json:"video_error"`
 }
 
 type History interface {
