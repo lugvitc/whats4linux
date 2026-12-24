@@ -242,3 +242,91 @@ textview.customcss-text, textview.customcss-text > text {
   outline-offset: 4px;
   border-radius: 8px;
 }
+
+/* Self profile page (chatinfo-style layout). */
+.profile-page { background-color: @canvas; }
+.dark .profile-page { background-color: @canvas_dark; }
+.profile-page .info-page {
+  background-color: @panel;
+  border-left: 1px solid @divider;
+  border-right: 1px solid @divider;
+}
+.dark .profile-page .info-page {
+  background-color: @panel_dark;
+  border-left-color: @divider_dark;
+  border-right-color: @divider_dark;
+}
+.profile-page .info-profile {
+  padding: 32px 24px 24px;
+}
+entry.profile-edit-entry {
+  margin: 6px 16px 0 16px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 15px;
+}
+scrolledwindow.profile-edit-scroll {
+  margin: 6px 16px 0 16px;
+  border: 1px solid @divider;
+  border-radius: 8px;
+  background-color: @panel;
+}
+.dark scrolledwindow.profile-edit-scroll {
+  border-color: @divider_dark;
+  background-color: @dark_tertiary;
+}
+textview.profile-edit-text, textview.profile-edit-text > text {
+  background: transparent;
+  color: @primary;
+  caret-color: @accent;
+  font-size: 15px;
+}
+.dark textview.profile-edit-text, .dark textview.profile-edit-text > text {
+  color: @dark_text;
+}
+.profile-actions {
+  padding: 14px 16px 20px;
+}
+button.profile-save {
+  min-width: 96px;
+}
+.profile-status {
+  font-size: 13px;
+  color: @secondary;
+}
+.dark .profile-status { color: @secondary_dark; }
+
+/* Business information section of the self profile page. */
+.profile-business {
+  border-top: 1px solid @divider;
+}
+.dark .profile-business { border-color: @divider_dark; }
+.profile-business-head {
+  padding: 14px 16px 6px;
+}
+.profile-business-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: @primary;
+}
+.dark .profile-business-title { color: @dark_text; }
+.profile-business-badge {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  background-color: #dcfce7;
+  color: #166534;
+}
+.dark .profile-business-badge {
+  background-color: rgba(20, 83, 45, 0.3);
+  color: #c8ecc5;
+}
+.profile-business-hint {
+  margin-top: 2px;
+  font-size: 12px;
+}
+.profile-hours-list {
+  margin: 2px 16px 0 16px;
+}
