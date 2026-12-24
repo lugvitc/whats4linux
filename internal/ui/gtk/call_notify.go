@@ -74,14 +74,17 @@ func callNotify(h *Host, c model.Call) {
 	if chat == "" {
 		chat = c.PeerJID
 	}
-	title := i18n.T("Incoming voice call")
+	title, body := i18n.T("Incoming voice call"), callDisplayName(c, callChatName(h, c))
 	if c.Video {
 		title = i18n.T("Incoming video call")
+		if callVideoService(h) != nil {
+			body = joinNonEmpty(" · ", body, cameraAsks.text()) // its Answer button does
+		}
 	}
 	n := callNotice{
 		ID:      callNotificationID(c.ID),
 		Title:   title,
-		Body:    callDisplayName(c, callChatName(h, c)),
+		Body:    body,
 		CallID:  c.ID,
 		ChatJID: chat,
 	}

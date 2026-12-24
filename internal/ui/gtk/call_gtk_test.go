@@ -2121,7 +2121,7 @@ func TestCallVideoOverlayAndMute(t *testing.T) {
 			if o.videoBox.Visible() || o.mute.btn.Visible() {
 				failf("video box %v mute %v while ringing", o.videoBox.Visible(), o.mute.btn.Visible())
 			}
-			if s.notes[0].Title != "Incoming video call" || !slices.Equal(said, []string{"Incoming video call from Alice", "Answering turns your camera on"}) {
+			if s.notes[0].Title != "Incoming video call" || s.notes[0].Body != "Alice · Answering turns your camera on" || !slices.Equal(said, []string{"Incoming video call from Alice", "Answering turns your camera on"}) {
 				failf("note %+v said %q", s.notes[0], said)
 			}
 			b.emit(model.Call{ID: "v1", PeerJID: callTestAlice, ChatJID: callTestAlice,
