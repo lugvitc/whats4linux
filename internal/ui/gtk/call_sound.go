@@ -5,10 +5,12 @@ package gtkui
 // pure Go, written once to the user's cache directory and played through
 // GtkMediaFile (GTK's GStreamer media backend, already needed for voice
 // notes). Without a working media backend the display beeps once instead.
-// One-shot message chimes keep their stream alive after playing out and
-// replay it by seeking to 0: creating a fresh GtkMediaFile/pipeline per
-// notification makes PipeWire/WirePlumber continually register and drop
-// clients during sync. A looping ringtone is released when stopped.
+// A message chime that played out keeps its stream for soundRest and is
+// replayed by seeking to 0: in a burst of messages a fresh stream for each
+// makes PipeWire and WirePlumber register and drop a client every second
+// (37 ms of their CPU time a chime, 8 ms with one kept). After that nothing
+// runs while nothing plays: a stream left open for good holds 18 threads
+// and a place in the volume mixer. A ringtone is released when stopped.
 
 import (
 	"bytes"
@@ -20,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 )
@@ -209,11 +212,16 @@ func soundFile(dir string, k soundKind) (string, error) {
 	return path, nil
 }
 
+// soundRest is how long the stream of a chime that played out waits for the
+// next one.
+const soundRest = 30 * time.Second
+
 // soundPlayer is the process's sound state. Main thread only.
 type soundPlayer struct {
 	files     map[soundKind]string         // prepared files
 	waiting   map[soundKind][]func(string) // callbacks while preparing ("" = failed)
-	streams   map[soundKind]*mediaStream   // one per kind, kept for message sounds
+	streams   map[soundKind]*mediaStream   // one per kind, restarted
+	rests     map[soundKind]func()         // cancels the release of a stream that played out
 	failedLog bool                         // the preparation failure was logged
 }
 
@@ -297,16 +305,23 @@ func (p *soundPlayer) start(k soundKind, path string, loop bool) *mediaStream {
 		soundBeep()
 		return nil
 	}
+	p.wake(k)
 	beeped := false
 	s.OnChange(func() {
-		if s.Error() != nil && !beeped {
+		switch {
+		case s.Error() != nil && !beeped:
 			beeped = true
+			resting := p.rests[k] != nil // nothing was to be heard
 			p.drop(k, s)
-			soundBeep()
+			if !resting {
+				soundBeep()
+			}
+		case !loop && s.Ended() && p.rests[k] == nil:
+			if p.rests == nil {
+				p.rests = map[soundKind]func(){}
+			}
+			p.rests[k] = callAfter(soundRest, func() { p.drop(k, s) })
 		}
-		// A played-out message chime stays live and is reused (seek 0 and
-		// play); releasing it here would open a new pipeline for the next
-		// notification.
 	})
 	if s.live() {
 		s.mf.SetLoop(loop)
@@ -319,10 +334,19 @@ func (p *soundPlayer) start(k soundKind, path string, loop bool) *mediaStream {
 	return s
 }
 
+// wake ends the rest of k's stream, if it rests.
+func (p *soundPlayer) wake(k soundKind) {
+	if cancel := p.rests[k]; cancel != nil {
+		cancel()
+		delete(p.rests, k)
+	}
+}
+
 // drop releases k's stream s (if it is still k's).
 func (p *soundPlayer) drop(k soundKind, s *mediaStream) {
 	if p.streams[k] == s {
 		delete(p.streams, k)
+		p.wake(k)
 	}
 	s.Release()
 }

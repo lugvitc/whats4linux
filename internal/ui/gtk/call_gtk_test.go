@@ -1337,6 +1337,7 @@ func TestSoundPlayer(t *testing.T) {
 	}
 	beeps := 0
 	soundBeep = func() { beeps++ }
+	seams := callTestInstall(t) // callAfter: the test ends the rests
 
 	// First use: one preparation for two plays, then one stream.
 	playSound(h, soundIncoming)
@@ -1361,19 +1362,38 @@ func TestSoundPlayer(t *testing.T) {
 			time.Sleep(2 * time.Millisecond)
 		}
 	}
-	// Played out: the stream stays alive so the next notification reuses
-	// the same GStreamer/PipeWire pipeline instead of creating a new one.
-	pump("chime did not play out", created[0].Ended)
+	// Played out: the stream rests, so the next notification of a burst
+	// reuses its GStreamer/PipeWire pipeline instead of creating a new one.
+	rested := func() bool { return created[0].Ended() && seams.pending(soundRest) == 1 }
+	pump("chime did not play out", rested)
 	if !created[0].live() || sounds.streams[soundIncoming] != created[0] {
-		t.Fatal("played-out notification stream was released")
+		t.Fatal("played-out notification stream was released at once")
 	}
 	playSound(h, soundIncoming)
 	if len(created) != 1 {
 		t.Fatalf("replay created %d streams, want reuse", len(created))
 	}
-	pump("reused stream did not restart", func() bool {
-		return created[0].Playing() || !created[0].Ended()
-	})
+	if seams.pending(soundRest) != 0 {
+		t.Fatal("a chime that plays again is still about to be released")
+	}
+	pump("reused stream did not restart", func() bool { return created[0].Playing() && !created[0].Ended() })
+	// Nothing followed: released, with its threads and its place in the
+	// sound server; the next chime starts afresh.
+	pump("second chime did not play out", rested)
+	if seams.fire(soundRest) != 1 || created[0].live() || sounds.streams[soundIncoming] != nil {
+		t.Fatal("stream kept after its rest")
+	}
+	playSound(h, soundIncoming)
+	if len(created) != 2 || !created[1].live() {
+		t.Fatalf("%d streams after the release", len(created))
+	}
+	// The sound server going away while a chime rests is no reason to beep.
+	pump("third chime did not play out", func() bool { return created[1].Ended() && seams.pending(soundRest) == 1 })
+	created[1].forced = errors.New("sound server gone")
+	created[1].onChange()
+	if beeps != 0 || created[1].live() || seams.pending(soundRest) != 0 {
+		t.Fatalf("beeps %d, stream live %v, rests %d", beeps, created[1].live(), seams.pending(soundRest))
+	}
 
 	// A loop stopped before its file exists never starts.
 	stop := loopSound(h, soundRing)
@@ -1427,8 +1447,10 @@ func TestSoundPlayer(t *testing.T) {
 	if len(sounds.streams) != 0 {
 		t.Fatal("stopAll kept streams")
 	}
-	if created[0].live() {
-		t.Fatal("stopAll did not release persistent stream")
+	for i, s := range created {
+		if s.live() {
+			t.Fatalf("stream %d survived stopAll", i)
+		}
 	}
 }
 
