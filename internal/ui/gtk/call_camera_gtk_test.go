@@ -350,6 +350,12 @@ func TestCallPeerUpgradeKeepsCameraOff(t *testing.T) {
 // button, where a second key press would turn the camera on; turning it
 // off stays possible.
 func TestCallCameraAndHangUp(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		t.Run(fmt.Sprintf("camera on %v", on), func(t *testing.T) { testCameraAndHangUp(t, on) })
+	}
+}
+
+func testCameraAndHangUp(t *testing.T, on bool) {
 	b, _, _, click := camSetup(t)
 	gate := make(chan struct{})
 	b.setGate("hangup", gate)
@@ -364,8 +370,10 @@ func TestCallCameraAndHangUp(t *testing.T) {
 	}
 	runUISteps(t, b, Options{}, steps(
 		stepLoaded,
-		camDo("active", func(u *ui) { b.emit(camCall(model.CallStateActive, nil)) }),
-		camWait("voice call", camVoiceCard),
+		camDo("active", func(u *ui) {
+			b.emit(camCall(model.CallStateActive, func(c *model.Call) { c.Video, c.CameraOn = on, on }))
+		}),
+		camWait("in the call", map[bool]string{false: camVoiceCard, true: camLiveCard}[on]),
 		camDo("hang up", func(u *ui) {
 			o := callTestOverlay(u)
 			o.hangUp.GrabFocus()
@@ -373,8 +381,8 @@ func TestCallCameraAndHangUp(t *testing.T) {
 			if focus(u) == nil || focus(u) == o.camera.btn {
 				failf("focus on %v while hanging up", focus(u))
 			}
-			if o.camera.btn.Sensitive() {
-				failf("the camera can be turned on while hanging up")
+			if o.camera.btn.Sensitive() != on {
+				failf("camera button usable while hanging up: %v, camera on: %v", o.camera.btn.Sensitive(), on)
 			}
 			b.emit(camCall(model.CallStateActive, func(c *model.Call) { c.Video, c.CameraOn = true, true }))
 		}),
