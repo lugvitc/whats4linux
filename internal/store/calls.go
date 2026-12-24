@@ -13,15 +13,10 @@ import (
 type Call = model.CallRecord
 
 // CallStarted records a call; a call ID seen before is reset (empty reason,
-// not ended), as the old INSERT OR REPLACE did. The optional video flag
-// marks a video call.
-func (s *Store) CallStarted(id, peerJID, chatJID, direction, state string, startedAt time.Time, video ...bool) error {
+// not ended), as the old INSERT OR REPLACE did.
+func (s *Store) CallStarted(id, peerJID, chatJID, direction, state string, startedAt time.Time, video bool) error {
 	if id == "" {
 		return errors.New("store: empty call ID")
-	}
-	v := 0
-	if len(video) > 0 && video[0] {
-		v = 1
 	}
 	return s.write(func(tx *sql.Tx) error {
 		_, err := tx.Exec(`INSERT INTO call_history
@@ -30,22 +25,19 @@ func (s *Store) CallStarted(id, peerJID, chatJID, direction, state string, start
 			peer_jid = excluded.peer_jid, chat_jid = excluded.chat_jid,
 			direction = excluded.direction, state = excluded.state, reason = '',
 			started_at = excluded.started_at, ended_at = 0, video = excluded.video`,
-			id, peerJID, chatJID, direction, state, startedAt.Unix(), v)
+			id, peerJID, chatJID, direction, state, startedAt.Unix(), video)
 		return err
 	})
 }
 
-// SetCallVideo marks a call as a video call (for a mid-call upgrade).
+// SetCallVideo changes whether a call counts as a video call (a voice call
+// can become one). ErrNotFound if the call was never started.
 func (s *Store) SetCallVideo(id string, video bool) error {
 	if id == "" {
 		return errors.New("store: empty call ID")
 	}
-	v := 0
-	if video {
-		v = 1
-	}
 	return s.write(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`UPDATE call_history SET video = ? WHERE call_id = ?`, v, id)
+		res, err := tx.Exec(`UPDATE call_history SET video = ? WHERE call_id = ?`, video, id)
 		if err != nil {
 			return err
 		}
@@ -90,11 +82,9 @@ func (s *Store) Calls(chatJID string, limit int) ([]Call, error) {
 	for rows.Next() {
 		var c Call
 		var start, end int64
-		var video int
-		if err := rows.Scan(&c.ID, &c.PeerJID, &c.ChatJID, &c.Direction, &c.State, &c.Reason, &start, &end, &video); err != nil {
+		if err := rows.Scan(&c.ID, &c.PeerJID, &c.ChatJID, &c.Direction, &c.State, &c.Reason, &start, &end, &c.Video); err != nil {
 			return nil, err
 		}
-		c.Video = video != 0
 		c.StartedAt = time.Unix(start, 0)
 		if end != 0 {
 			c.EndedAt = time.Unix(end, 0)

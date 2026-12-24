@@ -432,3 +432,78 @@ func TestMigrateV3DropsOrphanReceipts(t *testing.T) {
 		t.Fatalf("foreign key violations: %d", n)
 	}
 }
+
+// A database of any older version gets the video column, keeps its calls as
+// voice calls, and takes video calls from then on. When the last step fails
+// or is interrupted, the database stays as it was and the next start repeats
+// the upgrade.
+func TestUpgradeCallVideoFromEveryVersion(t *testing.T) {
+	for from := 1; from < schemaVersion; from++ {
+		path := filepath.Join(t.TempDir(), "data.db")
+		raw := openRaw(t, path)
+		if _, err := raw.Exec(v1Fixture(t)); err != nil {
+			t.Fatal(err)
+		}
+		tx, err := raw.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := migrate(tx, 1, from); err != nil {
+			t.Fatalf("build version %d: %v", from, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, from)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(`INSERT INTO call_history (call_id, peer_jid, chat_jid, direction, state, started_at, ended_at)
+			VALUES ('old', 'p@s', 'p@s', 'incoming', 'ended', 1, 2)`); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+
+		// The process dies before the commit.
+		tx, err = raw.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := migrate(tx, from, schemaVersion); err != nil {
+			t.Fatalf("migrate from %d: %v", from, err)
+		}
+		if err := tx.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		if v, cols := userVersion(t, raw), columns(t, raw, "call_history"); v != from || cols["video"] != "" {
+			t.Fatalf("version %d after an interruption: version %d, columns %v", from, v, cols)
+		}
+		// The step fails.
+		if _, err := raw.Exec(`ALTER TABLE call_history ADD COLUMN video TEXT`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(path); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("migrate to version %d", schemaVersion)) {
+			t.Fatalf("version %d with a stray column: %v", from, err)
+		}
+		if v := userVersion(t, raw); v != from {
+			t.Fatalf("version %d became %d by a failed upgrade", from, v)
+		}
+		if _, err := raw.Exec(`ALTER TABLE call_history DROP COLUMN video`); err != nil {
+			t.Fatal(err)
+		}
+		_ = raw.Close()
+
+		s, err := Open(path)
+		if err != nil {
+			t.Fatalf("upgrade from %d: %v", from, err)
+		}
+		if err := s.CallStarted("new", "p@s", "p@s", "incoming", "ringing", time.Unix(10, 0), true); err != nil {
+			t.Fatal(err)
+		}
+		calls, err := s.Calls("", 10)
+		if err != nil || len(calls) != 2 || calls[0].ID != "new" || !calls[0].Video || calls[1].ID != "old" || calls[1].Video {
+			t.Fatalf("upgrade from %d: calls %+v, %v", from, calls, err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
