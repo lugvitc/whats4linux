@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/gen2brain/malgo"
@@ -108,10 +109,8 @@ func openMic(deviceID string) (meowcaller.AudioSource, error) {
 		cfg.Capture.DeviceID = unsafe.Pointer(&id)
 	}
 
-	// One frame, overwritten by the newest capture: the player consumes one
-	// frame every 60 ms, so a deeper queue that fills while media is still
-	// connecting would permanently add that queue's worth of delay.
-	src := &micSource{frames: make(chan []float32, 1), done: make(chan struct{}), pinner: &pinner}
+	src := newMicSource()
+	src.pinner = &pinner
 	onData := func(_, in []byte, _ uint32) {
 		src.capture(in)
 	}
@@ -135,6 +134,27 @@ func openMic(deviceID string) (meowcaller.AudioSource, error) {
 	return src, nil
 }
 
+// The player takes one 60 ms frame every 60 ms, but sound servers deliver
+// what they like: usually 10 ms at a time, up to 170 ms at once when some
+// other program asked for large buffers.
+const (
+	// micQueueFrames holds the largest such delivery on top of a frame that
+	// is still waiting, so nothing is lost while both sides run at the same
+	// speed. It is also the most the queue can add to the delay (240 ms).
+	micQueueFrames = 4
+	// micIdle: a player that has not read for this long was not running
+	// (media still connecting, a stall). Everything queued in between is
+	// old, and since both sides run at the same speed it would delay the
+	// whole rest of the call.
+	micIdle = 200 * time.Millisecond
+	// micTrimReads: a frame that was left over after every one of this many
+	// reads (2 s) is no reserve for bursts but only delay.
+	micTrimReads = 32
+	// micUnmuteHush is how much stays silent after an unmute: the next buffer
+	// of the device can hold what was said just before it.
+	micUnmuteHush = meowcaller.FrameSamples
+)
+
 type micSource struct {
 	ctx    *malgo.AllocatedContext
 	dev    *malgo.Device
@@ -146,6 +166,16 @@ type micSource struct {
 	mu    sync.Mutex
 	muted bool
 	acc   []float32
+	hush  int // samples still to replace with silence
+
+	// Used by ReadFrame only, which the player calls from one goroutine.
+	lastRead time.Time
+	reads    int
+	spare    int // fewest frames left over in the last reads
+}
+
+func newMicSource() *micSource {
+	return &micSource{frames: make(chan []float32, micQueueFrames), done: make(chan struct{})}
 }
 
 // capture converts one capture buffer into frames. While muted the input
@@ -157,7 +187,9 @@ func (m *micSource) capture(in []byte) {
 	defer m.mu.Unlock()
 	for i := 0; i+3 < len(in); i += 4 {
 		var sample float32
-		if !m.muted {
+		if m.hush > 0 {
+			m.hush--
+		} else if !m.muted {
 			sample = math.Float32frombits(binary.LittleEndian.Uint32(in[i:]))
 		}
 		m.acc = append(m.acc, sample)
@@ -200,22 +232,38 @@ func (m *micSource) SetMuted(muted bool) {
 	}
 	m.muted = muted
 	m.acc = m.acc[:0]
-	for drained := false; !drained; {
-		select {
-		case <-m.frames:
-		default:
-			drained = true
-		}
-	}
+	m.dropFrames(len(m.frames))
 	if !muted {
+		m.hush = micUnmuteHush
 		return
 	}
 	m.pushFrame(make([]float32, meowcaller.FrameSamples))
 }
 
+// dropFrames discards up to n of the oldest queued frames.
+func (m *micSource) dropFrames(n int) {
+	for range n {
+		select {
+		case <-m.frames:
+		default:
+			return
+		}
+	}
+}
+
 func (m *micSource) ReadFrame() ([]float32, error) {
+	if time.Since(m.lastRead) > micIdle {
+		m.dropFrames(len(m.frames) - 1)
+		m.reads, m.spare = 0, micQueueFrames
+	}
 	select {
 	case frame := <-m.frames:
+		m.lastRead = time.Now()
+		m.spare = min(m.spare, len(m.frames))
+		if m.reads++; m.reads == micTrimReads {
+			m.dropFrames(m.spare)
+			m.reads, m.spare = 0, micQueueFrames
+		}
 		return frame, nil
 	case <-m.done:
 		return nil, io.EOF

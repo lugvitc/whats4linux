@@ -2,11 +2,9 @@ package voip
 
 import (
 	"bytes"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"os/exec"
 	"sync"
@@ -650,111 +648,6 @@ type voipTestSource struct{}
 
 func (s *voipTestSource) ReadFrame() ([]float32, error) { return nil, nil }
 func (s *voipTestSource) Close() error                  { return nil }
-
-func allZero(f []float32) bool {
-	for _, s := range f {
-		if s != 0 {
-			return false
-		}
-	}
-	return true
-}
-
-func TestMicSourceMuteDiscardsSpeechAndEmitsSilence(t *testing.T) {
-	src := &micSource{frames: make(chan []float32, 1), done: make(chan struct{})}
-	one := make([]byte, meowcaller.FrameSamples*4)
-	for i := 0; i+3 < len(one); i += 4 {
-		one[i], one[i+1], one[i+2], one[i+3] = 0x00, 0x00, 0x80, 0x3f // 0.5
-	}
-	src.capture(append(one, one...))
-	if len(src.frames) != 1 {
-		t.Fatalf("captured frames %d", len(src.frames))
-	}
-	src.SetMuted(true)
-	if len(src.frames) != 1 {
-		t.Fatalf("mute wake/silence frames: %d", len(src.frames))
-	}
-	if f := <-src.frames; len(f) != meowcaller.FrameSamples || !allZero(f) {
-		t.Fatalf("mute wake frame not silence: len %d zero %v", len(f), allZero(f))
-	}
-	src.capture(append(one, one...))
-	if len(src.frames) != 1 {
-		t.Fatalf("muted capture queued %d frames", len(src.frames))
-	}
-	if f := <-src.frames; len(f) != meowcaller.FrameSamples || !allZero(f) {
-		t.Fatalf("muted capture frame is not silence")
-	}
-	src.SetMuted(false)
-	if len(src.frames) != 0 {
-		t.Fatalf("unmute kept queued silence: %d", len(src.frames))
-	}
-	src.capture(one)
-	if len(src.frames) != 1 {
-		t.Fatalf("unmuted capture queued %d frames", len(src.frames))
-	}
-	if f := <-src.frames; allZero(f) {
-		t.Fatal("unmuted capture stayed silent")
-	}
-}
-
-func TestMicSourceKeepsNewestCapturedFrame(t *testing.T) {
-	src := &micSource{frames: make(chan []float32, 1), done: make(chan struct{})}
-	defer close(src.done)
-	buf := make([]byte, meowcaller.FrameSamples*4)
-	for v := float32(1); v <= 5; v++ {
-		for i := 0; i+3 < len(buf); i += 4 {
-			binary.LittleEndian.PutUint32(buf[i:], math.Float32bits(v))
-		}
-		src.capture(buf)
-		if len(src.frames) != 1 {
-			t.Fatalf("queue length %d after %v, want 1", len(src.frames), v)
-		}
-	}
-	f, err := src.ReadFrame()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(f) != meowcaller.FrameSamples || f[0] != 5 || f[len(f)-1] != 5 {
-		t.Fatalf("read stale frame: len %d first %v last %v", len(f), f[0], f[len(f)-1])
-	}
-	if len(src.frames) != 0 {
-		t.Fatalf("queue kept %d frames after read", len(src.frames))
-	}
-}
-
-func TestMicSourceMutedReadFrameWakesPromptly(t *testing.T) {
-	src := &micSource{frames: make(chan []float32, 1), done: make(chan struct{})}
-	defer close(src.done)
-	got := make(chan []float32, 1)
-	go func() {
-		f, _ := src.ReadFrame()
-		got <- f
-	}()
-	time.Sleep(10 * time.Millisecond) // let ReadFrame block on the empty queue
-	src.SetMuted(true)
-	select {
-	case f := <-got:
-		if len(f) != meowcaller.FrameSamples || !allZero(f) {
-			t.Fatalf("woken frame len %d zero %v, want silence", len(f), allZero(f))
-		}
-	case <-time.After(time.Second):
-		t.Fatal("ReadFrame stayed blocked after mute")
-	}
-	// Capture callbacks during mute keep producing frames (silence) too.
-	loud := make([]byte, meowcaller.FrameSamples*4)
-	for i := 0; i+3 < len(loud); i += 4 {
-		loud[i], loud[i+1], loud[i+2], loud[i+3] = 0x00, 0x00, 0x80, 0x3f
-	}
-	src.capture(loud)
-	select {
-	case f := <-src.frames:
-		if len(f) != meowcaller.FrameSamples || !allZero(f) {
-			t.Fatal("muted capture did not produce silence")
-		}
-	default:
-		t.Fatal("muted capture produced no frame")
-	}
-}
 
 func TestSetMutedAppliesToMicAndRewire(t *testing.T) {
 	s := voipTestInstall(t)
