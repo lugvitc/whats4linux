@@ -365,13 +365,10 @@ func (m *Manager) SetOutput(id string) error {
 
 func (m *Manager) onIncoming(call *meowcaller.Call) {
 	peer := call.Peer().String()
-	// Group calls are out of scope for now: refuse them instead of
-	// adopting them as a 1:1 call.
+	// Group calls are out of scope for now. They are left alone: rejecting
+	// one from here would stop the ringing on the user's phone too.
 	if _, group := callGroupStateFn(call); group {
-		log.Printf("voip: rejecting group call %s from %s", call.ID(), peer)
-		if err := rejectFn(call); err != nil {
-			log.Printf("voip: reject group call %s: %v", call.ID(), err)
-		}
+		log.Printf("voip: ignoring a group call")
 		return
 	}
 	if err := m.adopt(call, "incoming", peer); err != nil {
