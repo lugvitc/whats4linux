@@ -55,6 +55,10 @@ func TestCallCardMinimumSize(t *testing.T) {
 	voice := map[int]struct{ w, h int }{100: {300, 437}, 80: {300, 345}, 150: {393, 680}}
 	b := newCallSheetBackend(t)
 	all := steps(patient(stepLoaded, 3), stepOpenSlow(fake.M6CallPeerID))
+	var before int
+	idle := func(u *ui) int { return minOf(u.sidebar.Root, gtk.OrientationVertical, 300) }
+	all = append(all, sbStepScale(100)...) // m6 starts at 110 %
+	all = append(all, camDo("no call yet", func(u *ui) { before = idle(u) }))
 	for _, pc := range []int{100, 80, 150} {
 		all = append(all, sbStepScale(pc)...)
 		for i, st := range callSheetStates() {
@@ -87,7 +91,25 @@ func TestCallCardMinimumSize(t *testing.T) {
 			}
 		}
 	}
-	runUISteps(t, b, Options{Width: 975, Height: 700}, append(all, sbStepScale(100)...)...)
+	all = append(all, sbStepScale(100)...)
+	all = append(all, camDo("no call any more", func(u *ui) { callCtlOf(u.c.host()).reset() }), sbStepPainted(3), camDo("as before", func(u *ui) {
+		if got := idle(u); got != before {
+			t.Errorf("the sidebar's minimum height is %d after the call, was %d", got, before)
+		}
+	}))
+	runUISteps(t, b, Options{Width: 975, Height: 700}, all...)
+}
+
+// The rest of the window counts on the sidebar's usual minimum height (a
+// full page has none of its own): it is lower only beside a call card.
+func TestSidebarMinimumHeightWithoutCall(t *testing.T) {
+	runUISteps(t, newCallSheetBackend(t), Options{}, steps(patient(stepLoaded, 3), uiStep{"measure", func(u *ui) bool {
+		p := u.sidebar.inbox
+		if list, note := minOf(p.body, gtk.OrientationVertical, -1), minOf(p.empty, gtk.OrientationVertical, -1); list < note || note == 0 {
+			failf("the list may be %d px high, its empty note needs %d", list, note)
+		}
+		return true
+	}})...)
 }
 
 // TestCallCardOnScreen: in a small window the whole card is on screen in

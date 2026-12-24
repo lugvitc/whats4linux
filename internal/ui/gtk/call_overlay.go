@@ -193,6 +193,9 @@ func (o *callOverlay) apply(c model.Call) {
 		o.resetVideo()
 		o.videoFor = c.ID
 	}
+	if s := o.h.sidebar; s != nil {
+		s.makeRoom(callVisible(c))
+	}
 	if !callVisible(c) {
 		hadFocus := o.hasFocus(&o.root.Widget)
 		o.setDevicesOpen(false)

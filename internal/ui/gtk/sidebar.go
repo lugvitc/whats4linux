@@ -59,6 +59,7 @@ type Sidebar struct {
 	*sidebarPage   // active page, also used for keyboard navigation and menus
 	inbox, archive *sidebarPage
 	drawer         *gtk.Stack // the inbox and, slid over it, the archive
+	beside         bool       // a call card shares the sidebar's height (makeRoom)
 	search         *gtk.Text
 	self           *Avatar
 	menu           *chatMenu
@@ -179,6 +180,18 @@ func NewSidebar(c *Context) *Sidebar {
 	return s
 }
 
+// makeRoom lets the chat list get lower than the hidden note about an
+// empty one while a call card shares the sidebar's height: 35 px for the
+// video in a low window.
+func (s *Sidebar) makeRoom(on bool) {
+	s.beside = on
+	for _, p := range []*sidebarPage{s.inbox, s.archive} {
+		if p != nil {
+			p.body.SetVhomogeneous(!on)
+		}
+	}
+}
+
 func (s *Sidebar) newPage(name string, list *chatList) *sidebarPage {
 	p := &sidebarPage{owner: s, name: name, list: list, rows: make(map[uintptr]*chatRow)}
 	p.ids = gtk.NewStringList(nil)
@@ -222,7 +235,7 @@ func (s *Sidebar) newPage(name string, list *chatList) *sidebarPage {
 
 	p.body = gtk.NewStack()
 	p.body.SetVExpand(true)
-	p.body.SetVhomogeneous(false) // the hidden page (the note about an empty list) sets no height
+	p.body.SetVhomogeneous(!s.beside)
 	p.body.AddNamed(scroll, name)
 	p.body.AddNamed(p.empty, sidebarEmpty)
 	p.body.SetVisibleChildName(sidebarEmpty)
