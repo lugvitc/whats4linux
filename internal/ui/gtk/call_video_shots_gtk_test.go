@@ -156,9 +156,8 @@ func TestCallVideoShots(t *testing.T) {
 					name = fmt.Sprintf("%s-%s-%dx%d-%d", name, theme, sz.w, sz.h, pc)
 					return uiStep{"save " + name, func(u *ui) bool {
 						win := filepath.Join(dir, "win-"+name+".png")
-						if err := saveWidgetPNG(u.window, sz.w, sz.h, win); err != nil {
-							failf("%v", err)
-							return true
+						if saveWidgetPNG(u.window, sz.w, sz.h, win) != nil {
+							return false // between two paints
 						}
 						box, ok := callTestOverlay(u).root.ComputeBounds(u.window)
 						if !ok {

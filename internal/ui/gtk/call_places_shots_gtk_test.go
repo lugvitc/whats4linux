@@ -54,10 +54,7 @@ func TestCallPlacesShots(t *testing.T) {
 			save := func(name string) []uiStep {
 				return steps(sbStepPainted(20), uiStep{"save " + name, func(u *ui) bool {
 					path := filepath.Join(dir, fmt.Sprintf("place-%s-%s-%dx%d-%d.png", name, theme, sz.w, sz.h, sz.pc))
-					if err := saveWidgetPNG(u.window, sz.w, sz.h, path); err != nil {
-						failf("%v", err)
-					}
-					return true
+					return saveWidgetPNG(u.window, sz.w, sz.h, path) == nil // else between two paints
 				}})
 			}
 			runUISteps(t, callPlacesBackend{newCallSheetBackend(t)}, Options{Theme: theme}, steps(
