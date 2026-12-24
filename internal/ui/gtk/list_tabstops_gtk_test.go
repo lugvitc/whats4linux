@@ -119,7 +119,7 @@ func TestCallsListIsOneTabStop(t *testing.T) {
 	isolateExtensions(t)
 	registerCallExtensions()
 	callTestInstall(t)
-	b := logTestBackend{newCallTestBackend()}
+	b := logTestBackend{callTestBackend: newCallTestBackend()}
 	w := &focusWalk{}
 	var list gtk.Widgetter
 	get := func(u *ui) gtk.Widgetter { return list }

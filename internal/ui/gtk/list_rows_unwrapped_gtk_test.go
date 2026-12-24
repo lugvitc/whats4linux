@@ -27,7 +27,7 @@ func TestListFocusCodeWrapsNoRows(t *testing.T) {
 		isolateExtensions(t)
 		registerCallExtensions()
 		callTestInstall(t)
-		b := logTestBackend{newCallTestBackend()}
+		b := logTestBackend{callTestBackend: newCallTestBackend()}
 		var list gtk.Widgetter
 		var at time.Time
 		// move makes one focus move and checks, once it has settled, that
@@ -127,7 +127,7 @@ func TestCallsAndStatusRowsReleased(t *testing.T) {
 		isolateExtensions(t)
 		registerCallExtensions()
 		callTestInstall(t)
-		b := logTestBackend{newCallTestBackend()}
+		b := logTestBackend{callTestBackend: newCallTestBackend()}
 		var list gtk.Widgetter
 		var freed atomic.Int32
 		total := 0

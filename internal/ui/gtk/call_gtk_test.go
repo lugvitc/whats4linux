@@ -29,7 +29,10 @@ const (
 	callTestBob   = "bob@s.whatsapp.net"
 )
 
-// callTestBackend is extBackend with a scriptable model.CallService.
+var _ model.CallVideoService = (*callTestBackend)(nil)
+
+// callTestBackend is extBackend with a scriptable model.CallService and
+// model.CallVideoService.
 type callTestBackend struct {
 	*extBackend
 	cmu     sync.Mutex
@@ -127,6 +130,21 @@ func (b *callTestBackend) SetCallMuted(muted bool) error {
 	if err == nil {
 		b.cmu.Lock()
 		b.cur.Muted = muted
+		c := b.cur
+		b.cmu.Unlock()
+		b.events <- model.Event{Type: model.EventCall, Call: &c}
+	}
+	return err
+}
+func (b *callTestBackend) SetCallCamera(on bool) error {
+	name := "camera:false"
+	if on {
+		name = "camera:true"
+	}
+	err := b.op(name)
+	if err == nil {
+		b.cmu.Lock()
+		b.cur.CameraOn, b.cur.CameraError = on, false
 		c := b.cur
 		b.cmu.Unlock()
 		b.events <- model.Event{Type: model.EventCall, Call: &c}
