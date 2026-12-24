@@ -327,6 +327,58 @@ button.profile-save {
   margin-top: 2px;
   font-size: 12px;
 }
+.profile-cover-image {
+  margin: 8px 16px 4px;
+  border-radius: 12px;
+  border: 1px solid @divider;
+  background-color: @light_secondary;
+}
+.dark .profile-cover-image {
+  border-color: @divider_dark;
+  background-color: @dark_tertiary;
+}
+.profile-hours-head {
+  margin: 0 16px;
+}
+.profile-hours-tz {
+  font-size: 12px;
+}
+.profile-hours-hint {
+  margin: 2px 16px 0;
+}
 .profile-hours-list {
-  margin: 2px 16px 0 16px;
+  margin: 8px 16px 4px;
+}
+.profile-hours-row {
+  min-height: 36px;
+}
+.profile-hours-day {
+  font-size: 14px;
+  font-weight: 500;
+  color: @primary;
+}
+.dark .profile-hours-day {
+  color: @dark_text;
+}
+dropdown.profile-hours-mode > button {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+entry.profile-hours-time {
+  min-height: 34px;
+  min-width: 72px;
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+entry.profile-hours-time.error {
+  border-color: @destructive;
+  color: @destructive;
+}
+.dark entry.profile-hours-time.error {
+  border-color: @destructive_dark;
+  color: @destructive_dark;
 }

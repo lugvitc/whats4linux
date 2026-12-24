@@ -626,6 +626,9 @@ func (b *Backend) AvatarPath(ctx context.Context, jid string) (string, error) {
 func (b *Backend) CoverPhotoPath(id string) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if strings.TrimSpace(id) == "" || b.opts.MediaDir == "" {
+		return "", nil
+	}
 	// Map known cover photo IDs to their placeholder image paths.
 	switch id {
 	case "cover-aaraav-1":
@@ -634,10 +637,13 @@ func (b *Backend) CoverPhotoPath(id string) (string, error) {
 		if _, err := os.Stat(coverPath); err == nil {
 			return coverPath, nil
 		}
-		// Fall back to any asset starting with "cover-".
+		// Fall back to any existing asset starting with "cover-".
 		for name := range b.x.assets {
 			if strings.HasPrefix(name, "cover-") {
-				return filepath.Join(b.opts.MediaDir, name), nil
+				p := filepath.Join(b.opts.MediaDir, name)
+				if _, err := os.Stat(p); err == nil {
+					return p, nil
+				}
 			}
 		}
 		return "", nil
