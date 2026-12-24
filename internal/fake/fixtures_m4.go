@@ -41,6 +41,7 @@ const M4DocLongName = "Annual_General_Meeting_Minutes_and_Financial_Statements_f
 func addM4(f *fx) {
 	addM4Chat(f)
 	addM4Group(f)
+	f.asset("cover-aaraav-1.png", genPNG(960, 320, f.seed, 61, false))
 	f.sc.x.business = &model.BusinessProfile{
 		JID:          selfJID,
 		Description:  "Small-batch coffee and handmade ceramics. Roasted every Tuesday.",
