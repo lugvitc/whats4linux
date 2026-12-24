@@ -152,6 +152,10 @@ type callCtl struct {
 	handled  string // the ringing call answered or rejected (no ring, no notification until its state moves on)
 	muteBusy bool   // SetCallMuted in flight
 	muteID   string // ... for this call
+	cam      callCamera
+	camRuns  uint64 // numbers SetCallCamera(true) requests across calls
+	pill     *callCameraPill
+	cover    []notifyHandle // followCover's handlers
 
 	// Device picks made while pendID rang: applied once it is answered
 	// (nothing opens a microphone or speaker before that).
@@ -196,6 +200,7 @@ func (ctl *callCtl) apply(c model.Call) {
 		ctl.clearPending()
 	}
 	ctl.call = c
+	ctl.cam = ctl.cam.track(c)
 	if ctl.pendID == c.ID && !callInProgress(c) {
 		ctl.clearPending() // ended before the picks were used
 	}
@@ -251,6 +256,7 @@ func (ctl *callCtl) cancelHold() {
 func (ctl *callCtl) render() {
 	if ctl.overlay != nil {
 		ctl.overlay.apply(ctl.shown)
+		ctl.updatePill()
 	}
 }
 
@@ -308,6 +314,7 @@ func (ctl *callCtl) reset() {
 	ctl.withdrawNotification()
 	ctl.busy, ctl.busyID, ctl.muteBusy, ctl.muteID, ctl.placing, ctl.handled = false, "", false, "", false, ""
 	ctl.clearPending()
+	ctl.cam = callCamera{}
 	ctl.call = model.Call{State: model.CallStateIdle}
 	ctl.shown = ctl.call
 	ctl.pausedFor, ctl.activeID, ctl.ringOver = "", "", ""
@@ -333,6 +340,7 @@ func (ctl *callCtl) shutdown() {
 // (unrealize): silenced, its widgets never touched again, pruned.
 func (ctl *callCtl) close() {
 	ctl.shutdown()
+	ctl.dropCover()
 	ctl.overlay = nil
 	if callCtls[ctl.h] == ctl {
 		delete(callCtls, ctl.h)
@@ -589,6 +597,7 @@ func callStartup(h *Host) {
 		w.NotifyProperty("visible", ctl.reconsider)
 		w.ConnectUnrealize(ctl.close) // window closed
 	}
+	ctl.followCover()
 	if app := callApp(h); app != nil {
 		app.ConnectShutdown(ctl.shutdown)
 	}

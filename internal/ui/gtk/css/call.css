@@ -1,4 +1,4 @@
-/* Voice calls (M6 T5). Source: CallOverlay.tsx (card at the bottom of the
+/* Calls (M6 T5). Source: CallOverlay.tsx (card at the bottom of the
  * sidebar). Answer #21c063, reject/hang up #ea0038, active device
  * #d9fdd3 / #005c4b, status #1b9a58 / #21c063. */
 
@@ -18,28 +18,22 @@
   color: @dark_text;
 }
 
+/* The other side's picture, or why there is none. */
 .call-video {
   margin-bottom: 10px;
-  border-radius: 12px;
-  background-color: #0a1014;
 }
 
 .call-video-picture {
-  min-height: 140px;
+  border-radius: 12px;
 }
 
 .call-video-hint {
-  padding: 6px 8px;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.8);
+  color: @secondary;
 }
 
-.call-video-badge {
-  color: @action;
-}
-
-.dark .call-video-badge {
-  color: @accent;
+.dark .call-video-hint {
+  color: @secondary_dark;
 }
 
 .call-name {
@@ -60,6 +54,49 @@
 
 .call-duration {
   font-feature-settings: "tnum";
+}
+
+/* ---------- our camera ---------- */
+
+.call-camera-line {
+  margin-top: 8px;
+  font-size: 12px;
+  color: @secondary;
+}
+
+.dark .call-camera-line {
+  color: @secondary_dark;
+}
+
+/* The camera is open, or may be: the colours of the active device row. */
+.call-camera-line.live {
+  padding: 6px 10px;
+  border-radius: 10px;
+  background-color: @sent_bg;
+  color: @badge_text;
+  font-weight: 500;
+}
+
+.dark .call-camera-line.live {
+  background-color: #103629;
+  color: @sent_bg;
+}
+
+/* The same over a page that covers the card: a notice like the toast. */
+.call-camera-pill {
+  margin: 16px;
+  padding: 6px 6px 6px 14px;
+  border-radius: 9999px;
+  background-color: @sent_bg;
+  color: @badge_text;
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.dark .call-camera-pill {
+  background-color: #103629;
+  color: @sent_bg;
 }
 
 /* ---------- chevron ---------- */
@@ -122,13 +159,58 @@ button.call-button.call-answer:hover {
   background-color: #1daa57;
 }
 
-button.call-button.call-mute {
-  background-color: alpha(currentColor, 0.12);
-  color: inherit;
+/* Mute and camera: the greys of the round buttons in the Calls tab. */
+button.call-button.call-toggle {
+  min-width: 0;
+  padding: 4px 8px;
+  background-color: #e5e7e8;
+  color: @primary;
 }
 
-button.call-button.call-mute:hover {
-  background-color: alpha(currentColor, 0.2);
+.dark button.call-button.call-toggle {
+  background-color: @hover_dark;
+  color: @dark_text;
+}
+
+button.call-button.call-toggle:hover {
+  background-color: #d3d6d6;
+}
+
+.dark button.call-button.call-toggle:hover {
+  background-color: #464747;
+}
+
+button.call-button.call-toggle:active,
+button.call-button.call-toggle:hover:active {
+  background-color: #c2c6c6;
+}
+
+.dark button.call-button.call-toggle:active,
+.dark button.call-button.call-toggle:hover:active {
+  background-color: #555656;
+}
+
+/* The camera is on or about to be: the green of Answer. */
+button.call-button.call-toggle.on,
+.dark button.call-button.call-toggle.on {
+  background-color: @accent;
+  color: @badge_text;
+}
+
+button.call-button.call-toggle.on:hover,
+.dark button.call-button.call-toggle.on:hover {
+  background-color: #1daa57;
+}
+
+button.call-button.call-toggle.on:active,
+button.call-button.call-toggle.on:hover:active,
+.dark button.call-button.call-toggle.on:active,
+.dark button.call-button.call-toggle.on:hover:active {
+  background-color: #1aaa58;
+}
+
+button.call-button.call-toggle.on:focus:focus-visible {
+  outline-offset: 2px;
 }
 
 button.call-button.call-reject,

@@ -3,16 +3,15 @@ package gtkui
 // The call overlay (React CallOverlay.tsx): a card at the bottom of the
 // sidebar for any call that is not idle: avatar, name, status (and the
 // duration while active), a chevron that slides the audio device lists
-// open, and Answer/Reject or Hang up. The duration is the only timer and
-// runs only while an active call's card is on screen.
+// open, the other side's video (call_video.go), what our camera does
+// (call_camera.go), and Answer/Reject or Mute, camera and Hang up. Its
+// timers (the duration; the video poll while the other camera is on) run
+// only while the card is on screen.
 
 import (
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
-	glib "github.com/diamondburned/gotk4/pkg/glib/v2"
-
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -23,6 +22,12 @@ import (
 // callVideoPoll is how often an active video call asks the backend for a
 // new decoded frame (30 fps).
 const callVideoPoll = 33 * time.Millisecond
+
+// callVideoLate is how long the other side's video may take to appear
+// before the card says that it cannot be shown. The backend says so itself
+// when it knows (model.Call.VideoError); this is for a peer whose pictures
+// never arrive.
+const callVideoLate = 20 * time.Second
 
 // iconCallChevron is React's ChevronIcon (points up; rotated when open).
 var iconCallChevron = iconDef{24, "M7.4 15.4 6 14l6-6 6 6-1.4 1.4L12 10.8z"}
@@ -38,7 +43,6 @@ type callOverlay struct {
 	videoBox   *gtk.Box
 	videoPic   *gtk.Picture
 	videoHint  *gtk.Label
-	videoBadge *gtk.DrawingArea
 	avatar     *Avatar
 	name       *gtk.Label
 	status     *gtk.Label
@@ -46,8 +50,11 @@ type callOverlay struct {
 	chevron    *gtk.Button
 	answer     *gtk.Button
 	reject     *gtk.Button
-	mute       *gtk.Button
+	mute       *callToggle
+	camera     *callToggle
 	hangUp     *gtk.Button
+	cameraLine *callCameraLine
+	left       *gtk.Box // Answer, Mute, camera
 
 	call      model.Call // shown
 	open      bool       // device lists revealed
@@ -56,7 +63,9 @@ type callOverlay struct {
 	announced string     // the incoming call already announced
 	videoFor  string     // call the current video frame belongs to
 	frameSeq  uint64     // last backend video frame sequence drawn
-	frame     gdk.Paintabler
+	hasFrame  bool       // the picture shows a frame of the peer's camera
+	late      func()     // cancels the wait for the first frame (nil: none)
+	tooLate   bool       // it ran out
 }
 
 // newCallOverlay builds the overlay (hidden until a call shows) and
@@ -81,22 +90,20 @@ func (o *callOverlay) build() {
 	o.revealer.SetChild(o.devices.root)
 	o.root.Append(o.revealer)
 
-	o.videoBox = gtk.NewBox(gtk.OrientationVertical, 4)
-	o.videoBox.AddCSSClass("call-video")
-	o.videoBox.SetVisible(false)
-	o.videoBox.SetSizeRequest(-1, 160)
 	o.videoPic = gtk.NewPicture()
 	o.videoPic.AddCSSClass("call-video-picture")
-	o.videoPic.SetContentFit(gtk.ContentFitContain)
-	o.videoPic.SetCanShrink(true)
-	o.videoPic.SetHExpand(true)
-	o.videoPic.SetVExpand(true)
+	o.videoPic.SetContentFit(gtk.ContentFitCover) // its area has the frame's shape
+	o.videoPic.SetOverflow(gtk.OverflowHidden)    // round corners
 	o.videoPic.SetVisible(false)
+	setAccessibleLabel(o.videoPic, i18n.T("Video of the other person"))
 	o.videoHint = gtk.NewLabel("")
 	o.videoHint.AddCSSClass("call-video-hint")
+	o.videoHint.SetXAlign(0)
+	o.videoHint.SetWrap(true)
 	o.videoHint.SetVisible(false)
-	o.videoBox.Append(o.videoPic)
-	o.videoBox.Append(o.videoHint)
+	o.videoBox = newCallVideoBox(o.videoPic, o.videoHint)
+	o.videoBox.AddCSSClass("call-video")
+	o.videoBox.SetVisible(false)
 	o.root.Append(o.videoBox)
 
 	row := gtk.NewBox(gtk.OrientationHorizontal, 12)
@@ -111,17 +118,13 @@ func (o *callOverlay) build() {
 	o.name.SetXAlign(0)
 	o.name.SetEllipsize(pango.EllipsizeEnd)
 	statusRow := gtk.NewBox(gtk.OrientationHorizontal, 6)
-	o.videoBadge = newIcon(callVideoIcon, 16, "call-video-badge")
-	setAccessibleLabel(o.videoBadge, i18n.T("Video call"))
-	setAccessibleDescription(o.videoBadge, i18n.T("Video call"))
-	o.videoBadge.SetVisible(false)
 	o.status = gtk.NewLabel("")
 	o.status.AddCSSClass("call-status")
 	o.status.SetXAlign(0)
+	o.status.SetWrap(true) // "Incoming video call" in a narrow card
 	o.duration = gtk.NewLabel("")
 	o.duration.AddCSSClass("call-duration")
 	o.duration.SetVisible(false)
-	statusRow.Append(o.videoBadge)
 	statusRow.Append(o.status)
 	statusRow.Append(o.duration)
 	text.Append(o.name)
@@ -138,27 +141,36 @@ func (o *callOverlay) build() {
 	row.Append(o.chevron)
 	o.root.Append(row)
 
-	buttons := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	o.cameraLine = newCallCameraLine()
+	o.root.Append(o.cameraLine.root)
+
+	// Two halves side by side, one under the other in a card too narrow for
+	// that (150 % text in a small window).
+	group := func() *gtk.Box {
+		g := gtk.NewBox(gtk.OrientationHorizontal, 8)
+		g.SetHomogeneous(true)
+		return g
+	}
+	o.left = group()
+	right := group()
+	buttons := newReflowColumns(4, o.left, right)
 	buttons.AddCSSClass("call-buttons")
-	buttons.SetHomogeneous(true)
-	mk := func(label, class string, b callButton) *gtk.Button {
+	mk := func(in *gtk.Box, label, class string, b callButton) *gtk.Button {
 		btn := gtk.NewButtonWithLabel(label)
 		btn.AddCSSClass("call-button")
 		btn.AddCSSClass(class)
 		btn.SetHExpand(true)
 		btn.ConnectClicked(func() { o.ctl.act(b) })
-		buttons.Append(btn)
+		in.Append(btn)
 		return btn
 	}
-	o.answer = mk(i18n.T("Answer"), "call-answer", callAnswer)
-	o.reject = mk(i18n.T("Reject"), "call-reject", callReject)
-	o.mute = gtk.NewButtonWithLabel(i18n.T("Mute"))
-	o.mute.AddCSSClass("call-button")
-	o.mute.AddCSSClass("call-mute")
-	o.mute.SetHExpand(true)
-	o.mute.ConnectClicked(func() { o.ctl.toggleMute() })
-	buttons.Append(o.mute)
-	o.hangUp = mk(i18n.T("Hang up"), "call-hangup", callHangUp)
+	o.answer = mk(o.left, i18n.T("Answer"), "call-answer", callAnswer)
+	o.reject = mk(right, i18n.T("Reject"), "call-reject", callReject)
+	o.mute = newCallToggle(iconMic, iconMicOff, "call-mute", func() { o.ctl.toggleMute() })
+	o.left.Append(o.mute.btn)
+	o.camera = newCallToggle(iconCamera, iconCameraOff, "call-camera", func() { o.ctl.toggleCamera() })
+	o.left.Append(o.camera.btn)
+	o.hangUp = mk(right, i18n.T("Hang up"), "call-hangup", callHangUp)
 	o.root.Append(buttons)
 
 	// The timers run only while the card is on screen.
@@ -184,13 +196,14 @@ func (o *callOverlay) apply(c model.Call) {
 	if !callVisible(c) {
 		hadFocus := o.hasFocus(&o.root.Widget)
 		o.setDevicesOpen(false)
-		// Drop retained frames/badge/mute even when the hidden call has the
+		// Drop retained frames and buttons even when the hidden call has the
 		// same ID as the one previously shown.
 		o.resetVideo()
 		o.videoFor = ""
 		o.announced = ""
-		o.videoBadge.SetVisible(false)
-		o.mute.SetVisible(false)
+		o.mute.btn.SetVisible(false)
+		o.camera.btn.SetVisible(false)
+		o.cameraLine.set(cameraNone)
 		o.root.SetVisible(false)
 		o.stopTimer()
 		o.stopVideoTimer()
@@ -209,7 +222,6 @@ func (o *callOverlay) apply(c model.Call) {
 	}
 	o.name.SetText(name)
 	o.status.SetText(callStatusText(c))
-	o.videoBadge.SetVisible(c.Video && callVideoService(o.h) != nil)
 	setAccessibleLabel(o.root, i18n.Tf("Call with %s", name))
 	o.updateVideoView(c)
 	shown := callButtons(c)
@@ -222,7 +234,7 @@ func (o *callOverlay) apply(c model.Call) {
 		return false
 	}
 	sensitive := !o.ctl.busy
-	btns := []*gtk.Button{o.hangUp, o.mute, o.answer, o.reject}
+	btns := []*gtk.Button{o.hangUp, o.mute.btn, o.camera.btn, o.answer, o.reject}
 	var focused *gtk.Button
 	for _, w := range btns {
 		if o.hasFocus(&w.Widget) {
@@ -233,19 +245,31 @@ func (o *callOverlay) apply(c model.Call) {
 		w.SetVisible(has(b))
 		w.SetSensitive(sensitive)
 	}
-	muteVisible := callMuteVisible(c) && callVideoService(o.h) != nil
-	o.mute.SetVisible(muteVisible)
-	o.mute.SetLabel(callMuteLabel(c))
-	setAccessibleLabel(o.mute, callMuteLabel(c))
+	toggles := callMuteVisible(c) && callVideoService(o.h) != nil
+	o.mute.btn.SetVisible(toggles)
+	o.mute.set(!c.Muted, callMuteLabel(c))
 	// Keep Mute sensitive while its operation is in flight so focus stays
 	// on it instead of jumping to Hang up; toggleMute guards re-entry.
-	o.mute.SetSensitive(muteVisible && sensitive)
+	o.mute.btn.SetSensitive(toggles && sensitive)
+	view := o.ctl.cameraView()
+	o.camera.btn.SetVisible(toggles)
+	o.camera.btn.SetSensitive(sensitive || view.wanted()) // off works at any time
+	o.camera.set(view.wanted(), view.button())
+	setClass(&o.camera.btn.Widget, "on", view.wanted())
+	news := o.cameraLine.set(view)
+	asks := ""
+	if view == cameraAsks {
+		asks = view.text()
+	}
+	setAccessibleDescription(o.answer, asks)
+	o.left.SetVisible(toggles || has(callAnswer))
 	if focused != nil && !(focused.Visible() && focused.Sensitive()) {
 		// The focused button went away (Answer became Hang up) or is
-		// locked: keep the focus in the card.
+		// locked: keep the focus in the card, but never on the camera
+		// button: the next key press must not turn the camera on.
 		target := &o.chevron.Widget
 		for _, w := range btns {
-			if w.Visible() && w.Sensitive() {
+			if w != o.camera.btn && w.Visible() && w.Sensitive() {
 				target = &w.Widget
 				break
 			}
@@ -260,6 +284,12 @@ func (o *callOverlay) apply(c model.Call) {
 		} else {
 			callA11yAnnounce(o.root, i18n.Tf("Incoming call from %s", name))
 		}
+	}
+	if c.State == model.CallStateActive && c.ID == prev.ID && c.VideoActive && !prev.VideoActive {
+		callA11yAnnounce(o.root, i18n.Tf("%s turned their camera on", name))
+	}
+	if news && view != cameraNone {
+		callA11yAnnounce(o.root, view.text())
 	}
 	if o.open && (c.InputID != o.devices.sel[0] || c.OutputID != o.devices.sel[1]) {
 		o.devices.sel = [2]string{c.InputID, c.OutputID}
@@ -302,6 +332,9 @@ func (o *callOverlay) setDevicesOpen(open bool) {
 	setClass(&o.chevron.Widget, "open", open)
 	callA11yExpanded(o.chevron, open)
 	o.revealer.SetRevealChild(open)
+	if callHasVideo(o.call) && callVideoService(o.h) != nil {
+		o.updateVideoHint()
+	}
 	if open {
 		o.devices.sel = [2]string{o.call.InputID, o.call.OutputID}
 		o.devices.load()
@@ -351,38 +384,69 @@ func (o *callOverlay) stopTimer() {
 	}
 }
 
-// updateVideoView shows or hides the video area for c and sets its
-// placeholder while no frame is available.
+// updateVideoView shows the other side's video for c, or in its place why
+// there is none.
 func (o *callOverlay) updateVideoView(c model.Call) {
-	show := callHasVideo(c) && callVideoService(o.h) != nil
-	o.videoBox.SetVisible(show)
-	if !show {
+	if !callHasVideo(c) || callVideoService(o.h) == nil {
+		o.videoBox.SetVisible(false)
 		o.stopVideoTimer()
+		o.stopVideoWait()
+		o.dropFrame()
 		return
 	}
-	hasFrame := o.frame != nil
-	o.videoPic.SetVisible(hasFrame)
+	if !c.VideoActive || c.VideoError {
+		o.dropFrame() // the last picture must not stand there like a live one
+	}
+	o.updateVideoTimer()
+	if o.videoTick != nil {
+		o.pollVideo()
+	}
+	o.updateVideoHint()
+}
+
+// updateVideoHint says why no picture shows (nothing while one does), and
+// keeps the wait for the first one.
+func (o *callOverlay) updateVideoHint() {
+	c := o.call
+	waiting := c.VideoActive && !c.VideoError && !o.hasFrame && c.State == model.CallStateActive
+	switch {
+	case !waiting:
+		o.stopVideoWait()
+	case o.late == nil && !o.tooLate:
+		o.late = callAfter(callVideoLate, func() {
+			o.late, o.tooLate = nil, true
+			o.updateVideoHint()
+		})
+	}
 	hint := ""
 	switch {
+	case o.hasFrame:
 	case !c.VideoActive:
-		hint = i18n.T("Camera off")
-	case !hasFrame:
+		hint = i18n.T("Their camera is off")
+	case c.VideoError || o.tooLate:
+		hint = i18n.T("Can't show their video")
+	default:
 		hint = i18n.T("Starting video…")
 	}
 	o.videoHint.SetText(hint)
-	o.videoHint.SetVisible(hint != "")
-	o.updateVideoTimer()
-	if o.videoWanted() {
-		o.pollVideo()
-	}
+	o.videoHint.SetVisible(hint != "" && !o.open) // a low window needs its height for the device lists
+	o.videoPic.SetVisible(o.hasFrame)
+	o.videoBox.SetVisible(o.hasFrame || o.videoHint.Visible())
 }
 
-// videoWanted reports whether inbound video should be polled now.
+func (o *callOverlay) stopVideoWait() {
+	if o.late != nil {
+		o.late()
+	}
+	o.late, o.tooLate = nil, false
+}
+
+// videoWanted reports whether inbound video should be polled now: the
+// other camera is on, and the card can be seen.
 func (o *callOverlay) videoWanted() bool {
 	c := o.call
-	return callVideoService(o.h) != nil && c.Video && c.VideoActive &&
-		(c.State == model.CallStateConnecting || c.State == model.CallStateActive) &&
-		o.root.Mapped()
+	return callVideoService(o.h) != nil && callHasVideo(c) && c.VideoActive && o.root.Mapped() &&
+		!pageCovers(o.h, o.root) && !windowSuspended(o.h)
 }
 
 // updateVideoTimer starts or stops the video frame polling timer.
@@ -413,28 +477,31 @@ func (o *callOverlay) pollVideo() {
 		return
 	}
 	f, seq := vs.CallVideo()
-	if seq == 0 || seq == o.frameSeq || f.Width <= 0 || f.Height <= 0 {
-		return
-	}
-	if len(f.Data) < f.Width*f.Height*4 {
+	if seq == 0 || seq == o.frameSeq || !callFrameValid(f) {
 		return
 	}
 	o.frameSeq = seq
-	tex := gdk.NewMemoryTexture(f.Width, f.Height, gdk.MemoryR8G8B8A8,
-		glib.NewBytesWithGo(f.Data), uint(f.Width*4))
-	o.frame = tex
-	o.videoPic.SetPaintable(tex)
-	o.videoPic.SetVisible(true)
-	o.videoHint.SetVisible(o.call.VideoActive == false)
+	showCallFrame(o.videoBox, o.videoPic, f)
+	if !o.hasFrame {
+		o.hasFrame = true
+		o.updateVideoHint()
+	}
+}
+
+// dropFrame takes the picture down; the backend's current frame does not
+// come back (its number is kept).
+func (o *callOverlay) dropFrame() {
+	o.hasFrame = false
+	o.videoPic.SetPaintable(nil)
+	o.videoPic.SetVisible(false)
 }
 
 // resetVideo drops the current frame and clears the video area.
 func (o *callOverlay) resetVideo() {
 	o.stopVideoTimer()
-	o.frame = nil
+	o.stopVideoWait()
+	o.dropFrame()
 	o.frameSeq = 0
-	o.videoPic.SetPaintable(nil)
-	o.videoPic.SetVisible(false)
 	o.videoHint.SetVisible(false)
 	o.videoHint.SetText("")
 	o.videoBox.SetVisible(false)

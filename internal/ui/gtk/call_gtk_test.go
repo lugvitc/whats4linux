@@ -2070,6 +2070,15 @@ func TestCallWindowDestroyedTwice(t *testing.T) {
 	}
 }
 
+// callTestTexture is the picture the card shows (nil: none).
+func callTestTexture(o *callOverlay) *gdk.Texture {
+	p := o.videoPic.Paintable()
+	if p == nil {
+		return nil
+	}
+	return gdk.BaseTexture(p.Cast().(gdk.Texturer))
+}
+
 func TestCallVideoOverlayAndMute(t *testing.T) {
 	isolateExtensions(t)
 	registerCallExtensions()
@@ -2103,16 +2112,16 @@ func TestCallVideoOverlayAndMute(t *testing.T) {
 			if !o.root.Visible() || len(s.notes) == 0 || len(said) == 0 {
 				return false
 			}
-			if o.status.Text() != "Incoming video call" || !o.videoBadge.Visible() {
-				failf("status %q badge %v", o.status.Text(), o.videoBadge.Visible())
+			if o.status.Text() != "Incoming video call" || !o.cameraLine.root.Visible() {
+				failf("status %q camera line %v", o.status.Text(), o.cameraLine.root.Visible())
 			}
 			if got := callTestButtons(o); !slices.Equal(got, []string{"Answer", "Reject"}) {
 				failf("buttons %q", got)
 			}
-			if o.videoBox.Visible() || o.mute.Visible() {
-				failf("video box %v mute %v while ringing", o.videoBox.Visible(), o.mute.Visible())
+			if o.videoBox.Visible() || o.mute.btn.Visible() {
+				failf("video box %v mute %v while ringing", o.videoBox.Visible(), o.mute.btn.Visible())
 			}
-			if s.notes[0].Title != "Incoming video call" || !slices.Equal(said, []string{"Incoming video call from Alice"}) {
+			if s.notes[0].Title != "Incoming video call" || !slices.Equal(said, []string{"Incoming video call from Alice", "Answering turns your camera on"}) {
 				failf("note %+v said %q", s.notes[0], said)
 			}
 			b.emit(model.Call{ID: "v1", PeerJID: callTestAlice, ChatJID: callTestAlice,
@@ -2123,8 +2132,8 @@ func TestCallVideoOverlayAndMute(t *testing.T) {
 			if ctl.shown.State != model.CallStateActive || !o.videoBox.Visible() || !o.videoPic.Visible() || o.frameSeq != 1 {
 				return false
 			}
-			if o.status.Text() != "Active" || !o.mute.Visible() || o.mute.Label() != "Mute" || o.videoHint.Visible() {
-				failf("active: status %q mute %v %q hint %v", o.status.Text(), o.mute.Visible(), o.mute.Label(), o.videoHint.Visible())
+			if o.status.Text() != "Active" || !o.mute.btn.Visible() || o.mute.btn.TooltipText() != "Mute" || o.videoHint.Visible() {
+				failf("active: status %q mute %v %q hint %v", o.status.Text(), o.mute.btn.Visible(), o.mute.btn.TooltipText(), o.videoHint.Visible())
 			}
 			if s.tickers != 2 { // duration + video polling
 				failf("tickers %d", s.tickers)
@@ -2132,9 +2141,10 @@ func TestCallVideoOverlayAndMute(t *testing.T) {
 			if s.every(callVideoPoll) != 1 {
 				failf("video polling timer missing")
 			}
-			tex, ok := o.frame.(*gdk.MemoryTexture)
-			if !ok || tex.Format() != gdk.MemoryR8G8B8A8 || tex.Width() != 16 || tex.Height() != 16 {
-				failf("texture %T format/size not RGBA 16x16", o.frame)
+			tex := callTestTexture(o)
+			if tex == nil || tex.Width() != 16 || tex.Height() != 16 {
+				failf("picture %v, want a 16x16 texture", tex)
+				return true
 			}
 			// Decode the saved PNG to verify stride and pixel order.
 			img, err := png.Decode(bytes.NewReader(tex.SaveToPNGBytes().Data()))
@@ -2151,30 +2161,29 @@ func TestCallVideoOverlayAndMute(t *testing.T) {
 			if o.frameSeq != 2 || !o.videoPic.Visible() {
 				failf("new frame: seq %d visible %v", o.frameSeq, o.videoPic.Visible())
 			}
-			tex, ok = o.frame.(*gdk.MemoryTexture)
-			if !ok || tex.Width() != 8 || tex.Height() != 8 || tex.Format() != gdk.MemoryR8G8B8A8 {
-				failf("updated texture not 8x8 RGBA")
+			if tex = callTestTexture(o); tex == nil || tex.Width() != 8 || tex.Height() != 8 {
+				failf("updated picture %v, want 8x8", tex)
 			}
-			o.mute.Emit("clicked")
+			o.mute.btn.Emit("clicked")
 			return true
 		}},
 		uiStep{"muted", func(u *ui) bool {
 			if ctl.muteBusy || !ctl.call.Muted {
 				return false
 			}
-			if b.count("mute:true") != 1 || o.mute.Label() != "Unmute" {
-				failf("mute ops %v label %q", b.opList(), o.mute.Label())
+			if b.count("mute:true") != 1 || o.mute.btn.TooltipText() != "Unmute" {
+				failf("mute ops %v label %q", b.opList(), o.mute.btn.TooltipText())
 			}
 			b.setErr("mute:false", errors.New("boom"))
-			o.mute.Emit("clicked")
+			o.mute.btn.Emit("clicked")
 			return true
 		}},
 		uiStep{"mute failed", func(u *ui) bool {
 			if ctl.muteBusy {
 				return false
 			}
-			if callTestToast(u) != "Couldn't mute the call" || b.count("mute:false") != 1 || o.mute.Label() != "Unmute" {
-				failf("toast %q ops %v label %q", callTestToast(u), b.opList(), o.mute.Label())
+			if callTestToast(u) != "Couldn't mute the call" || b.count("mute:false") != 1 || o.mute.btn.TooltipText() != "Unmute" {
+				failf("toast %q ops %v label %q", callTestToast(u), b.opList(), o.mute.btn.TooltipText())
 			}
 			b.setErr("mute:false", nil)
 			b.emit(model.Call{ID: "v1", PeerJID: callTestAlice, ChatJID: callTestAlice,
@@ -2185,7 +2194,7 @@ func TestCallVideoOverlayAndMute(t *testing.T) {
 			if o.call.VideoActive {
 				return false
 			}
-			if !o.videoBox.Visible() || !o.videoPic.Visible() || !o.videoHint.Visible() || o.videoHint.Text() != "Camera off" {
+			if !o.videoBox.Visible() || o.videoPic.Visible() || callTestTexture(o) != nil || !o.videoHint.Visible() || o.videoHint.Text() != "Their camera is off" {
 				failf("camera off: box %v pic %v hint %v %q", o.videoBox.Visible(), o.videoPic.Visible(), o.videoHint.Visible(), o.videoHint.Text())
 			}
 			if s.tickers != 1 { // video polling stopped, duration timer stays
@@ -2280,12 +2289,18 @@ func TestCallCardVideoCallbackNeedsVideoService(t *testing.T) {
 		if p.callback != tc.want || p.callbackVideo != (tc.name == "video backend") {
 			t.Fatalf("%s: callback %v video %v, want %v (detail %q)", tc.name, p.callback, p.callbackVideo, tc.want, p.detail.Text())
 		}
-		wantDetail := "Click to call back"
+		wantDetail := "Call back with video" // it turns the camera on: said before the click
 		if tc.name == "service-only backend" {
 			wantDetail = "Call back by voice"
 		}
-		if p.detail.Text() != wantDetail {
-			t.Fatalf("%s: detail %q, want %q", tc.name, p.detail.Text(), wantDetail)
+		if p.detail.Text() != wantDetail || p.root.TooltipText() != wantDetail {
+			t.Fatalf("%s: detail %q, tooltip %q, want %q", tc.name, p.detail.Text(), p.root.TooltipText(), wantDetail)
+		}
+		// A voice call: as ever.
+		p.Bind(BubbleBinding{Host: h, Chat: model.Chat{ID: callTestAlice, Kind: model.ChatDirect},
+			Msg: model.Message{ChatID: callTestAlice, Text: "Missed voice call\nClick to call back"}})
+		if !p.callback || p.callbackVideo || p.detail.Text() != "Click to call back" || p.root.TooltipText() != "Call back" {
+			t.Fatalf("%s, voice: callback %v video %v detail %q tooltip %q", tc.name, p.callback, p.callbackVideo, p.detail.Text(), p.root.TooltipText())
 		}
 	}
 }
@@ -2309,24 +2324,24 @@ func TestCallMuteKeepsFocusWhileBusy(t *testing.T) {
 		}},
 		uiStep{"focus mute", func(u *ui) bool {
 			o := callTestOverlay(u)
-			if !o.root.Visible() || !o.mute.Visible() {
+			if !o.root.Visible() || !o.mute.btn.Visible() {
 				return false
 			}
-			o.mute.GrabFocus()
-			return focusOn(u, &o.mute.Widget)
+			o.mute.btn.GrabFocus()
+			return focusOn(u, &o.mute.btn.Widget)
 		}},
 		uiStep{"click mute", func(u *ui) bool {
 			o := callTestOverlay(u)
 			ctl := callCtlOf(u.c.host())
-			if !focusOn(u, &o.mute.Widget) {
+			if !focusOn(u, &o.mute.btn.Widget) {
 				return false
 			}
 			b.setGate("mute:true", gate)
-			o.mute.Emit("clicked")
+			o.mute.btn.Emit("clicked")
 			if !ctl.muteBusy {
 				failf("mute not marked busy")
 			}
-			if !focusOn(u, &o.mute.Widget) {
+			if !focusOn(u, &o.mute.btn.Widget) {
 				failf("focus moved off Mute while busy")
 			}
 			close(gate)
@@ -2338,7 +2353,7 @@ func TestCallMuteKeepsFocusWhileBusy(t *testing.T) {
 			if ctl.muteBusy {
 				return false
 			}
-			if !callTestOverlay(u).mute.Sensitive() {
+			if !callTestOverlay(u).mute.btn.Sensitive() {
 				failf("mute disabled after settling")
 			}
 			return true
@@ -2364,8 +2379,11 @@ func TestCallVideoPaneNeedsVideoService(t *testing.T) {
 			if !o.root.Visible() || o.call.ID != "v1" {
 				return false
 			}
-			if o.videoBox.Visible() || o.videoBadge.Visible() {
-				failf("video pane/badge shown without CallVideoService")
+			if o.videoBox.Visible() || o.cameraLine.root.Visible() || o.mute.btn.Visible() || o.camera.btn.Visible() {
+				failf("video, camera or mute shown without CallVideoService")
+			}
+			if got := callTestButtons(o); !slices.Equal(got, []string{"Hang up"}) || o.left.Visible() {
+				failf("buttons %q, left half shown %v", got, o.left.Visible())
 			}
 			if s.tickers != 1 { // only the duration timer
 				failf("tickers %d", s.tickers)
@@ -2428,7 +2446,7 @@ func TestCallOverlayHiddenSameIDClearsVideo(t *testing.T) {
 			return true
 		}},
 		uiStep{"frame shown", func(u *ui) bool {
-			return o.frameSeq == 1 && o.videoPic.Visible() && o.mute.Visible() && o.videoBadge.Visible()
+			return o.frameSeq == 1 && o.videoPic.Visible() && o.mute.btn.Visible() && o.cameraLine.root.Visible()
 		}},
 		uiStep{"hide same ID", func(u *ui) bool {
 			b.emit(model.Call{ID: "same", PeerJID: callTestAlice, ChatJID: callTestAlice,
@@ -2439,14 +2457,14 @@ func TestCallOverlayHiddenSameIDClearsVideo(t *testing.T) {
 			if o.root.Visible() || o.call.State != model.CallStateIdle {
 				return false
 			}
-			if o.frame != nil || o.frameSeq != 0 || o.videoPic.Paintable() != nil {
-				failf("retained video frame after hide: frame %v seq %d", o.frame, o.frameSeq)
+			if o.hasFrame || o.frameSeq != 0 || o.videoPic.Paintable() != nil {
+				failf("retained video frame after hide: frame %v seq %d", o.hasFrame, o.frameSeq)
 			}
 			if o.videoBox.Visible() || o.videoPic.Visible() || o.videoHint.Visible() ||
-				o.videoBadge.Visible() || o.mute.Visible() {
-				failf("stale video UI after hide: box %v pic %v hint %v badge %v mute %v",
+				o.cameraLine.root.Visible() || o.mute.btn.Visible() || o.camera.btn.Visible() {
+				failf("stale video UI after hide: box %v pic %v hint %v camera line %v mute %v camera %v",
 					o.videoBox.Visible(), o.videoPic.Visible(), o.videoHint.Visible(),
-					o.videoBadge.Visible(), o.mute.Visible())
+					o.cameraLine.root.Visible(), o.mute.btn.Visible(), o.camera.btn.Visible())
 			}
 			if s.tickers != 0 {
 				failf("timers left running: %d", s.tickers)
