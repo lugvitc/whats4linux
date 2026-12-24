@@ -51,5 +51,6 @@ require (
 	golang.org/x/time v0.15.0 // indirect
 )
 
-// Pin the last meowcaller commit that still uses stock whatsmeow (27a3c6b).
-replace github.com/purpshell/meowcaller v0.0.0 => github.com/purpshell/meowcaller v0.0.0-20260811012811-27a3c6b18657
+// Our fork of meowcaller: upstream builds on hypermeow, a fork of whatsmeow, and
+// we pass it our own client, so it has to build on stock whatsmeow.
+replace github.com/purpshell/meowcaller v0.0.0 => github.com/whats4linux/meowcaller v0.1.0

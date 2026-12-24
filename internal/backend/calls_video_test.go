@@ -109,6 +109,44 @@ func TestCallVideoUpgradeHistory(t *testing.T) {
 	}
 }
 
+// A call whose media died ends like any other: its row shows how long it
+// lasted, and it is neither missed nor left open.
+func TestMediaLostEndsTheCallNormally(t *testing.T) {
+	b, _ := newTestBackend(t)
+	h := callHistory{b: b, s: b.st(), log: b.log}
+	for _, c := range []struct {
+		id, direction string
+		connected     time.Duration // 0: the media never came up
+		text          string
+	}{
+		{"out", model.CallOutgoing, 10 * time.Second, "Voice call\n50 seconds"},
+		{"in", model.CallIncoming, 10 * time.Second, "Voice call\n50 seconds"},
+		{"never", model.CallOutgoing, 0, "Voice call\nNo answer"},
+	} {
+		h.CallStarted(c.id, dm, dm, c.direction, model.CallStateCalling, t0.Unix(), false)
+		var connectedAt int64
+		if c.connected > 0 {
+			connectedAt = t0.Add(c.connected).Unix()
+		}
+		h.CallEnded(c.id, model.CallStateEnded, "media_lost", connectedAt, t0.Add(time.Minute).Unix())
+		if m, err := b.st().Message(dm, "call-log:"+c.id); err != nil || m.Text != c.text {
+			t.Errorf("%s: message %+v, %v", c.id, m, err)
+		}
+		if _, ok := h.active.Load(c.id); ok {
+			t.Errorf("%s: still active", c.id)
+		}
+	}
+	calls, err := b.st().Calls(dm, 10)
+	if err != nil || len(calls) != 3 {
+		t.Fatalf("stored calls %+v, %v", calls, err)
+	}
+	for _, c := range calls {
+		if c.State != model.CallStateEnded || c.Reason != "media_lost" || !c.EndedAt.Equal(t0.Add(time.Minute)) {
+			t.Errorf("stored call %+v", c)
+		}
+	}
+}
+
 // The UI tells the reasons for a camera that does not turn on apart by
 // model.ErrNotAllowed: only "no call" and "not accepted" match it.
 func TestSetCallCameraErrors(t *testing.T) {
