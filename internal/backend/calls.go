@@ -208,7 +208,8 @@ func (h *callHistory) saveLocalCall(m model.Message, started bool) bool {
 func (b *Backend) callFrom(info voip.Info) model.Call {
 	c := model.Call{ID: info.ID, PeerJID: info.Peer, ChatJID: info.ChatJID, Direction: info.Direction,
 		State: info.State, InputID: info.InputID, OutputID: info.OutputID,
-		Video: info.Video, VideoActive: info.VideoActive, Muted: info.Muted}
+		Video: info.Video, VideoActive: info.VideoActive, Muted: info.Muted,
+		CameraOn: info.CameraOn, CameraError: info.CameraError}
 	raw := info.ChatJID
 	if raw == "" {
 		raw = info.Peer
@@ -348,6 +349,25 @@ func (b *Backend) SetCallMuted(muted bool) error {
 		return ErrNotReady
 	}
 	err := v.SetMuted(muted)
+	if errors.Is(err, voip.ErrNoActiveCall) {
+		return fmt.Errorf("no active call: %w", model.ErrNotAllowed)
+	}
+	return err
+}
+
+// SetCallCamera starts or stops sending the local camera in the current
+// call. Performs device I/O; never call it on the GTK main thread.
+func (b *Backend) SetCallCamera(on bool) error {
+	done, opErr := b.op0()
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	v := b.vp()
+	if v == nil {
+		return ErrNotReady
+	}
+	err := v.SetCamera(on)
 	if errors.Is(err, voip.ErrNoActiveCall) {
 		return fmt.Errorf("no active call: %w", model.ErrNotAllowed)
 	}

@@ -58,6 +58,10 @@ type CallService interface {
 type CallVideoService interface {
 	PlaceVideoCall(ctx context.Context, target string) error
 	SetCallMuted(muted bool) error
+	// SetCallCamera starts or stops sending our camera in the current call.
+	// The camera is only ever on because the user asked for it: by placing
+	// or answering a video call, or with this. Performs device I/O.
+	SetCallCamera(on bool) error
 	// CallVideo returns the newest decoded inbound video frame and its
 	// sequence number (0 when none). Only reads memory, so it may be
 	// called on the GTK main thread.

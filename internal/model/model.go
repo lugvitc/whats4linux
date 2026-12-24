@@ -322,6 +322,8 @@ type Call struct {
 	Video       bool   // call is a video call (or was upgraded to one)
 	VideoActive bool   // the peer's camera is currently on
 	Muted       bool   // our microphone is muted
+	CameraOn    bool   // our camera is on and sent to the peer
+	CameraError bool   // our camera was asked for but could not be used
 }
 
 // WindowCommand is a request from outside the UI (the system tray) to show,

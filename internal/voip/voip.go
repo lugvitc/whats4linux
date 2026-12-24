@@ -25,6 +25,8 @@ type Info struct {
 	Video       bool   `json:"video"`
 	VideoActive bool   `json:"video_active"`
 	Muted       bool   `json:"muted"`
+	CameraOn    bool   `json:"camera_on"`
+	CameraError bool   `json:"camera_error"`
 }
 
 type History interface {
@@ -256,6 +258,11 @@ func (m *Manager) SetMuted(muted bool) error {
 	m.audioMu.Unlock()
 	m.notify()
 	return nil
+}
+
+// SetCamera starts or stops sending the local camera in the current call.
+func (m *Manager) SetCamera(on bool) error {
+	return errors.New("voip: camera control is not implemented yet")
 }
 
 // Frame returns the latest decoded inbound video frame and its sequence

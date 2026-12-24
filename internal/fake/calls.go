@@ -214,6 +214,24 @@ func (b *Backend) SetCallMuted(muted bool) error {
 	return nil
 }
 
+// SetCallCamera turns our camera on or off in the current call (EventCall).
+func (b *Backend) SetCallCamera(on bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return ErrClosed
+	}
+	if !b.callBusyLocked() {
+		return fmt.Errorf("fake: no active call: %w", model.ErrNotAllowed)
+	}
+	if b.call.CameraOn == on {
+		return nil
+	}
+	b.call.CameraOn = on
+	b.setCallLocked(b.call.State)
+	return nil
+}
+
 // CallVideo returns a synthetic frame for an active video call, so the UI
 // can be exercised without a real peer.
 func (b *Backend) CallVideo() (model.VideoFrame, uint64) {
