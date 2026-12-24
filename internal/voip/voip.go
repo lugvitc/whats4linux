@@ -86,6 +86,7 @@ type Manager struct {
 	videoActive     bool
 	videoAccepting  bool
 	videoUpgradeGen uint64
+	videoFailed     bool // the peer's video cannot be decoded
 	muted           bool
 	frame           VideoFrame
 	frameSeq        uint64
@@ -448,6 +449,7 @@ func (m *Manager) clearLocked() *callMedia {
 	m.videoActive = false
 	m.videoAccepting = false
 	m.videoUpgradeGen = 0
+	m.videoFailed = false
 	m.muted = false
 	m.frame = VideoFrame{}
 	m.frameSeq = 0
@@ -476,7 +478,7 @@ func (m *Manager) adopt(call *meowcaller.Call, direction, chatJID string) error 
 		return errors.New("already in a call")
 	}
 	old := m.clearLocked()
-	sink := newVideoReceiver(func(f VideoFrame) { m.setFrame(call, f) })
+	sink := newVideoReceiver(func(f VideoFrame) { m.setFrame(call, f) }, func() { m.videoTrouble(call) })
 	m.call = call
 	m.direction = direction
 	m.chatJID = chatJID
@@ -636,6 +638,9 @@ func (m *Manager) onVideoState(call *meowcaller.Call, st meowcaller.VideoState) 
 		}
 		if st.Active || !st.Upgrade && !peerAccepts {
 			m.videoActive = st.Active
+			if !st.Active {
+				m.videoFailed = false
+			}
 		}
 		if asked && (peerAccepts || st.Active) {
 			m.camera.asked = false
@@ -711,7 +716,26 @@ func (m *Manager) setFrame(call *meowcaller.Call, f VideoFrame) {
 	}
 	m.frame = f
 	m.frameSeq++
+	recovered := m.videoFailed
+	m.videoFailed = false
 	m.mu.Unlock()
+	if recovered {
+		m.notifyAsync()
+	}
+}
+
+// videoTrouble reports that the peer's video cannot be shown, until a frame
+// arrives after all.
+func (m *Manager) videoTrouble(call *meowcaller.Call) {
+	m.mu.Lock()
+	changed := m.call == call && !m.videoFailed
+	if changed {
+		m.videoFailed = true
+	}
+	m.mu.Unlock()
+	if changed {
+		m.notifyAsync()
+	}
 }
 
 // endCall forgets call when it is the current one and closes its audio and
@@ -794,6 +818,7 @@ func (m *Manager) infoLocked(call *meowcaller.Call) Info {
 		Muted:       m.muted,
 		CameraOn:    m.cameraLive != nil,
 		CameraError: m.cameraFailed,
+		VideoError:  m.videoFailed,
 	}
 }
 

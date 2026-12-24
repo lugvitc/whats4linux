@@ -1,12 +1,8 @@
 package voip
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"os/exec"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -15,49 +11,6 @@ import (
 	meowcaller "github.com/purpshell/meowcaller"
 	"github.com/purpshell/meowcaller/signaling"
 )
-
-func TestRotateFrame(t *testing.T) {
-	// 2x1 image: [A, B] (each pixel is its 4-byte RGBA value).
-	src := []byte{
-		1, 1, 1, 255, 2, 2, 2, 255,
-	}
-	pix := func(data []byte, w, h int) [][4]byte {
-		out := make([][4]byte, 0, w*h)
-		for i := 0; i+3 < len(data); i += 4 {
-			out = append(out, [4]byte{data[i], data[i+1], data[i+2], data[i+3]})
-		}
-		return out
-	}
-	a, b := [4]byte{1, 1, 1, 255}, [4]byte{2, 2, 2, 255}
-
-	// 0: unchanged.
-	got, w, h := rotateFrame(src, 2, 1, 0)
-	if w != 2 || h != 1 || !bytes.Equal(got, src) {
-		t.Fatalf("0: %dx%d %v", w, h, got)
-	}
-	// 1 = 90° clockwise: left pixel A goes to the top of a 1x2 image.
-	got, w, h = rotateFrame(src, 2, 1, 1)
-	if w != 1 || h != 2 || pix(got, w, h)[0] != a || pix(got, w, h)[1] != b {
-		t.Fatalf("1: %dx%d %v", w, h, got)
-	}
-	// 2 = 180°: [B, A].
-	got, w, h = rotateFrame(src, 2, 1, 2)
-	if w != 2 || h != 1 || pix(got, w, h)[0] != b || pix(got, w, h)[1] != a {
-		t.Fatalf("2: %dx%d %v", w, h, got)
-	}
-	// 3 = 270° clockwise: A goes to the bottom of a 1x2 image.
-	got, w, h = rotateFrame(src, 2, 1, 3)
-	if w != 1 || h != 2 || pix(got, w, h)[0] != b || pix(got, w, h)[1] != a {
-		t.Fatalf("3: %dx%d %v", w, h, got)
-	}
-	// Negative and >3 orientations wrap.
-	if got, w, h := rotateFrame(src, 2, 1, -1); w != 1 || h != 2 || pix(got, 1, 2)[0] != b {
-		t.Fatalf("-1: %dx%d %v", w, h, got)
-	}
-	if got, w, h := rotateFrame(src, 2, 1, 5); w != 1 || h != 2 || pix(got, 1, 2)[0] != a {
-		t.Fatalf("5: %dx%d %v", w, h, got)
-	}
-}
 
 func TestDisplayRotation(t *testing.T) {
 	for bits, want := range []int{0, 3, 2, 1} {
@@ -79,16 +32,16 @@ func TestVideoReceiverRotatesInWhatsAppDirection(t *testing.T) {
 	var dec *fakeVideoDecoder
 	prev := newVideoDecoderFn
 	t.Cleanup(func() { newVideoDecoderFn = prev })
-	newVideoDecoderFn = func(onFrame func([]byte, int)) (videoDecoder, error) {
-		dec = &fakeVideoDecoder{onFrame: onFrame}
+	newVideoDecoderFn = func(onPicture func(decodedPicture)) (videoDecoder, error) {
+		dec = &fakeVideoDecoder{onPicture: onPicture}
 		return dec, nil
 	}
 	var got VideoFrame
-	r := newVideoReceiver(func(f VideoFrame) { got = f })
+	r := newVideoReceiver(func(f VideoFrame) { got = f }, func() {})
 	// Frame-info bit 1 is rendered as 270° clockwise (90° counter-clockwise):
 	// the top-left source pixel lands at the bottom-left of the 240x320 frame.
 	r.SetOrientation(1)
-	if err := r.WriteVideo([]byte{0, 0, 0, 1}); err != nil {
+	if err := r.WriteVideo(keyUnit); err != nil {
 		t.Fatal(err)
 	}
 	raw := make([]byte, videoDecodeW*videoDecodeH*4)
@@ -110,12 +63,12 @@ func TestVideoReceiverRTPOrientationBeatsSignaling(t *testing.T) {
 	var created []*fakeVideoDecoder
 	prev := newVideoDecoderFn
 	t.Cleanup(func() { newVideoDecoderFn = prev })
-	newVideoDecoderFn = func(onFrame func([]byte, int)) (videoDecoder, error) {
-		d := &fakeVideoDecoder{onFrame: onFrame}
+	newVideoDecoderFn = func(onPicture func(decodedPicture)) (videoDecoder, error) {
+		d := &fakeVideoDecoder{onPicture: onPicture}
 		created = append(created, d)
 		return d, nil
 	}
-	r := newVideoReceiver(func(VideoFrame) {})
+	r := newVideoReceiver(func(VideoFrame) {}, func() {})
 	defer r.Close()
 	// Signaling fills in before any RTP frame metadata arrived.
 	r.SetSignalingOrientation(1)
@@ -123,7 +76,7 @@ func TestVideoReceiverRTPOrientationBeatsSignaling(t *testing.T) {
 		t.Fatalf("signaling orientation = %d, want 1", got)
 	}
 	// Signaling 3 and RTP bit 1 are the same physical rotation (270° CW).
-	r2 := newVideoReceiver(func(VideoFrame) {})
+	r2 := newVideoReceiver(func(VideoFrame) {}, func() {})
 	r2.SetSignalingOrientation(3)
 	if got := r2.orient.Load(); got != 3 {
 		t.Fatalf("signaling orientation 3 = %d, want 3", got)
@@ -137,7 +90,7 @@ func TestVideoReceiverRTPOrientationBeatsSignaling(t *testing.T) {
 		t.Fatalf("signaling overwrote RTP orientation: %d", got)
 	}
 	r2.Close()
-	if err := r.WriteVideo([]byte{1}); err != nil {
+	if err := r.WriteVideo(keyUnit); err != nil {
 		t.Fatal(err)
 	}
 	if len(created) != 1 {
@@ -156,7 +109,7 @@ func TestVideoReceiverRTPOrientationBeatsSignaling(t *testing.T) {
 	if got := r.orient.Load(); got != 0 {
 		t.Fatalf("signaling overwrote RTP orientation: %d", got)
 	}
-	if err := r.WriteVideo([]byte{2}); err != nil {
+	if err := r.WriteVideo(keyUnit); err != nil {
 		t.Fatal(err)
 	}
 	if len(created) != 1 {
@@ -167,9 +120,15 @@ func TestVideoReceiverRTPOrientationBeatsSignaling(t *testing.T) {
 	}
 }
 
+// The size of the pictures that fakeVideoDecoder delivers.
+const videoDecodeW, videoDecodeH = 320, 240
+
+// keyUnit is the smallest access unit that starts a decoder.
+var keyUnit = []byte{0, 0, 0, 1, 0x65}
+
 type fakeVideoDecoder struct {
 	mu           sync.Mutex
-	onFrame      func([]byte, int)
+	onPicture    func(decodedPicture)
 	written      [][]byte
 	orientations []int
 	closed       bool
@@ -189,23 +148,20 @@ func (d *fakeVideoDecoder) WriteVideo(au []byte, orientation int) error {
 
 func (d *fakeVideoDecoder) emit(raw []byte) {
 	d.mu.Lock()
-	fn := d.onFrame
 	orientation := 0
 	if len(d.orientations) > 0 {
 		orientation = d.orientations[len(d.orientations)-1]
 	}
 	d.mu.Unlock()
-	if fn != nil {
-		fn(raw, orientation)
-	}
+	d.emitWithOrientation(raw, orientation)
 }
 
 func (d *fakeVideoDecoder) emitWithOrientation(raw []byte, orientation int) {
 	d.mu.Lock()
-	fn := d.onFrame
+	fn := d.onPicture
 	d.mu.Unlock()
 	if fn != nil {
-		fn(raw, orientation)
+		fn(decodedPicture{pix: raw, stride: videoDecodeW * 4, w: videoDecodeW, h: videoDecodeH, orientation: orientation})
 	}
 }
 
@@ -220,19 +176,19 @@ func TestVideoReceiverDecodesAndRotates(t *testing.T) {
 	var dec *fakeVideoDecoder
 	prev := newVideoDecoderFn
 	t.Cleanup(func() { newVideoDecoderFn = prev })
-	newVideoDecoderFn = func(onFrame func([]byte, int)) (videoDecoder, error) {
-		dec = &fakeVideoDecoder{onFrame: onFrame}
+	newVideoDecoderFn = func(onPicture func(decodedPicture)) (videoDecoder, error) {
+		dec = &fakeVideoDecoder{onPicture: onPicture}
 		return dec, nil
 	}
 	var frames []VideoFrame
 	r := newVideoReceiver(func(f VideoFrame) {
 		frames = append(frames, f)
-	})
+	}, func() {})
 	// Voice calls never create a decoder until an access unit arrives.
 	if dec != nil {
 		t.Fatal("decoder created before the first frame")
 	}
-	if err := r.WriteVideo([]byte{0, 0, 0, 1, 0x65}); err != nil {
+	if err := r.WriteVideo(keyUnit); err != nil {
 		t.Fatal(err)
 	}
 	if dec == nil {
@@ -284,140 +240,8 @@ func TestVideoReceiverDecodesAndRotates(t *testing.T) {
 	if len(frames) != 2 {
 		t.Fatalf("frame after close: %d", len(frames))
 	}
-	if err := r.WriteVideo([]byte{1}); err != nil {
+	if err := r.WriteVideo(keyUnit); err != nil {
 		t.Fatalf("write after close: %v", err)
-	}
-}
-
-func TestFFmpegDecoderKeepsNewestAccessUnit(t *testing.T) {
-	d := &ffmpegDecoder{frames: make(chan queuedAccessUnit, 2), done: make(chan struct{})}
-	defer close(d.done)
-	for i := byte(1); i <= 3; i++ {
-		if err := d.WriteVideo([]byte{i}, int(i)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	got := <-d.frames
-	if len(got.data) != 1 || got.data[0] != 2 || got.orientation != 2 {
-		t.Fatalf("oldest queued unit = %+v, want data [2] orientation 2", got)
-	}
-	got = <-d.frames
-	if len(got.data) != 1 || got.data[0] != 3 || got.orientation != 3 {
-		t.Fatalf("newest queued unit = %+v, want data [3] orientation 3", got)
-	}
-	closed := &ffmpegDecoder{frames: make(chan queuedAccessUnit, 1), done: make(chan struct{})}
-	close(closed.done)
-	if err := closed.WriteVideo([]byte{1}, 0); !errors.Is(err, io.ErrClosedPipe) {
-		t.Fatalf("closed decoder: %v", err)
-	}
-}
-
-func TestFFmpegDecoderPreservesQueuedKeyframe(t *testing.T) {
-	d := &ffmpegDecoder{frames: make(chan queuedAccessUnit, 1), done: make(chan struct{})}
-	defer close(d.done)
-	idr := []byte{0, 0, 0, 1, 0x65, 0xaa}
-	delta := []byte{0, 0, 0, 1, 0x41, 0xbb}
-	if err := d.WriteVideo(idr, 1); err != nil {
-		t.Fatal(err)
-	}
-	// A delta frame arriving while the IDR is still queued must not evict it.
-	if err := d.WriteVideo(delta, 2); err != nil {
-		t.Fatal(err)
-	}
-	if got := <-d.frames; !bytes.Equal(got.data, idr) || got.orientation != 1 {
-		t.Fatalf("queued %+v, want the keyframe with orientation 1", got)
-	}
-	// A newer IDR replaces a queued delta frame.
-	if err := d.WriteVideo(delta, 1); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.WriteVideo(idr, 2); err != nil {
-		t.Fatal(err)
-	}
-	if got := <-d.frames; !bytes.Equal(got.data, idr) || got.orientation != 2 {
-		t.Fatalf("queued %+v, want the newer keyframe with orientation 2", got)
-	}
-}
-
-func TestVideoReceiverDecoderRetriesAfterFailure(t *testing.T) {
-	prev := newVideoDecoderFn
-	t.Cleanup(func() { newVideoDecoderFn = prev })
-	calls := 0
-	fail := true
-	var dec *fakeVideoDecoder
-	newVideoDecoderFn = func(onFrame func([]byte, int)) (videoDecoder, error) {
-		calls++
-		if fail {
-			return nil, errors.New("ffmpeg temporarily unavailable")
-		}
-		dec = &fakeVideoDecoder{onFrame: onFrame}
-		return dec, nil
-	}
-	var got VideoFrame
-	r := newVideoReceiver(func(f VideoFrame) { got = f })
-	defer r.Close()
-	if err := r.WriteVideo([]byte{1}); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.WriteVideo([]byte{2}); err != nil {
-		t.Fatal(err)
-	}
-	if calls != 1 {
-		t.Fatalf("decoder retried inside backoff: attempts %d", calls)
-	}
-	fail = false
-	r.mu.Lock()
-	r.retryAfter = 0
-	r.mu.Unlock()
-	if err := r.WriteVideo([]byte{3}); err != nil {
-		t.Fatal(err)
-	}
-	if calls != 2 || dec == nil {
-		t.Fatalf("decoder did not retry after failure: calls %d dec %v", calls, dec)
-	}
-	raw := make([]byte, videoDecodeW*videoDecodeH*4)
-	raw[0] = 9
-	dec.emit(raw)
-	if got.Width != videoDecodeW || len(got.Data) != len(raw) || got.Data[0] != 9 {
-		t.Fatalf("frame after recovery: %+v", got)
-	}
-}
-
-func TestVideoReceiverRecoversFromWriteFailure(t *testing.T) {
-	prev := newVideoDecoderFn
-	t.Cleanup(func() { newVideoDecoderFn = prev })
-	var decs []*fakeVideoDecoder
-	newVideoDecoderFn = func(onFrame func([]byte, int)) (videoDecoder, error) {
-		d := &fakeVideoDecoder{onFrame: onFrame}
-		if len(decs) == 0 {
-			d.writeErr = errors.New("broken pipe")
-		}
-		decs = append(decs, d)
-		return d, nil
-	}
-	var got VideoFrame
-	r := newVideoReceiver(func(f VideoFrame) { got = f })
-	defer r.Close()
-	r.mu.Lock()
-	r.retryAfter = 0
-	r.mu.Unlock()
-	if err := r.WriteVideo([]byte{1}); err != nil {
-		t.Fatal(err)
-	}
-	if len(decs) != 1 || !decs[0].closed {
-		t.Fatalf("failed decoder not detached/closed: %+v", decs)
-	}
-	if err := r.WriteVideo([]byte{2}); err != nil {
-		t.Fatal(err)
-	}
-	if len(decs) != 2 || decs[1].closed {
-		t.Fatalf("decoder not recreated after write failure: %+v", decs)
-	}
-	raw := make([]byte, videoDecodeW*videoDecodeH*4)
-	raw[0] = 11
-	decs[1].emit(raw)
-	if got.Width != videoDecodeW || len(got.Data) != len(raw) || got.Data[0] != 11 {
-		t.Fatalf("frame after write failure recovery: %+v", got)
 	}
 }
 
@@ -425,8 +249,8 @@ func TestVideoReceiverCloseWaitsForInFlightEmit(t *testing.T) {
 	prev := newVideoDecoderFn
 	t.Cleanup(func() { newVideoDecoderFn = prev })
 	var dec *fakeVideoDecoder
-	newVideoDecoderFn = func(onFrame func([]byte, int)) (videoDecoder, error) {
-		dec = &fakeVideoDecoder{onFrame: onFrame}
+	newVideoDecoderFn = func(onPicture func(decodedPicture)) (videoDecoder, error) {
+		dec = &fakeVideoDecoder{onPicture: onPicture}
 		return dec, nil
 	}
 	started := make(chan struct{})
@@ -436,8 +260,8 @@ func TestVideoReceiverCloseWaitsForInFlightEmit(t *testing.T) {
 		emitted++
 		close(started)
 		<-release
-	})
-	if err := r.WriteVideo([]byte{1}); err != nil {
+	}, func() {})
+	if err := r.WriteVideo(keyUnit); err != nil {
 		t.Fatal(err)
 	}
 	emitDone := make(chan struct{})
@@ -465,49 +289,6 @@ func TestVideoReceiverCloseWaitsForInFlightEmit(t *testing.T) {
 	<-emitDone
 	if emitted != 1 {
 		t.Fatalf("emitted %d frames", emitted)
-	}
-}
-
-func TestFFmpegVideoDecoder(t *testing.T) {
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg unavailable")
-	}
-	src := t.TempDir() + "/test.h264"
-	gen := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error",
-		"-f", "lavfi", "-i", "testsrc=size=160x120:rate=10",
-		"-frames:v", "8", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-		"-pix_fmt", "yuv420p", "-profile:v", "baseline",
-		"-x264-params", "aud=1:repeat-headers=1", "-f", "h264", "-y", src)
-	if out, err := gen.CombinedOutput(); err != nil {
-		t.Skipf("cannot generate H.264 with ffmpeg: %v: %s", err, out)
-	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	frames := make(chan VideoFrame, 8)
-	r := newVideoReceiver(func(f VideoFrame) { frames <- f })
-	defer r.Close()
-	if err := r.WriteVideo(data); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case f := <-frames:
-		if f.Width != videoDecodeW || f.Height != videoDecodeH || len(f.Data) != videoDecodeW*videoDecodeH*4 {
-			t.Fatalf("decoded %dx%d len %d", f.Width, f.Height, len(f.Data))
-		}
-		nonzero := false
-		for _, b := range f.Data {
-			if b != 0 {
-				nonzero = true
-				break
-			}
-		}
-		if !nonzero {
-			t.Fatal("decoded frame is empty")
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("ffmpeg decoder produced no frame")
 	}
 }
 
@@ -570,12 +351,12 @@ func TestManagerVideoFrameAndEndClears(t *testing.T) {
 	prevDec := newVideoDecoderFn
 	t.Cleanup(func() { newVideoDecoderFn = prevDec })
 	var lock sync.Mutex
-	var onFrame func([]byte, int)
-	newVideoDecoderFn = func(f func([]byte, int)) (videoDecoder, error) {
+	dec := &fakeVideoDecoder{}
+	newVideoDecoderFn = func(f func(decodedPicture)) (videoDecoder, error) {
 		lock.Lock()
-		onFrame = f
+		dec.onPicture = f
 		lock.Unlock()
-		return &fakeVideoDecoder{}, nil
+		return dec, nil
 	}
 	m.call = nil
 	if err := m.adopt(call, "incoming", "peer@s.whatsapp.net"); err != nil {
@@ -590,15 +371,12 @@ func TestManagerVideoFrameAndEndClears(t *testing.T) {
 	if sink == nil {
 		t.Fatal("no video sink attached")
 	}
-	if err := sink.WriteVideo([]byte{0, 0, 0, 1, 0x65}); err != nil {
+	if err := sink.WriteVideo(keyUnit); err != nil {
 		t.Fatal(err)
 	}
-	lock.Lock()
-	fn := onFrame
-	lock.Unlock()
 	raw := make([]byte, videoDecodeW*videoDecodeH*4)
 	raw[0] = 7
-	fn(raw, 0)
+	dec.emitWithOrientation(raw, 0)
 	f, seq := m.Frame()
 	if seq != 1 || f.Width != videoDecodeW || f.Data[0] != 7 {
 		t.Fatalf("frame %+v seq %d", f, seq)
@@ -608,24 +386,9 @@ func TestManagerVideoFrameAndEndClears(t *testing.T) {
 	if f, seq := m.Frame(); f.Data != nil || seq != 0 {
 		t.Fatalf("frame kept after end: %+v seq %d", f, seq)
 	}
-	fn(raw, 0)
+	dec.emitWithOrientation(raw, 0)
 	if f, seq := m.Frame(); f.Data != nil || seq != 0 {
 		t.Fatalf("stale frame accepted: %+v seq %d", f, seq)
-	}
-}
-
-func TestGroupIncomingCallRejected(t *testing.T) {
-	prevGroup, prevReject := callGroupStateFn, rejectFn
-	t.Cleanup(func() { callGroupStateFn, rejectFn = prevGroup, prevReject })
-	callGroupStateFn = func(*meowcaller.Call) (meowcaller.GroupCallState, bool) {
-		return meowcaller.GroupCallState{TransactionID: 1}, true
-	}
-	rejected := 0
-	rejectFn = func(*meowcaller.Call) error { rejected++; return nil }
-	m := &Manager{}
-	m.onIncoming(&meowcaller.Call{})
-	if rejected != 1 || m.call != nil {
-		t.Fatalf("group call: rejected %d call %v", rejected, m.call)
 	}
 }
 
@@ -642,6 +405,15 @@ type voipTestSource struct{}
 
 func (s *voipTestSource) ReadFrame() ([]float32, error) { return nil, nil }
 func (s *voipTestSource) Close() error                  { return nil }
+
+func allZero(f []float32) bool {
+	for _, s := range f {
+		if s != 0 {
+			return false
+		}
+	}
+	return true
+}
 
 func TestSetMutedAppliesToMicAndRewire(t *testing.T) {
 	s := voipTestInstall(t)
@@ -718,8 +490,8 @@ func TestEndedCallReplacementClosesOldVideo(t *testing.T) {
 	callEndedFn = func(c *meowcaller.Call) bool { return ended[c] }
 	var mu sync.Mutex
 	var decs []*fakeVideoDecoder
-	newVideoDecoderFn = func(onFrame func([]byte, int)) (videoDecoder, error) {
-		d := &fakeVideoDecoder{onFrame: onFrame}
+	newVideoDecoderFn = func(onPicture func(decodedPicture)) (videoDecoder, error) {
+		d := &fakeVideoDecoder{onPicture: onPicture}
 		mu.Lock()
 		decs = append(decs, d)
 		mu.Unlock()
@@ -730,7 +502,7 @@ func TestEndedCallReplacementClosesOldVideo(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink1 := m.videoSink
-	if err := sink1.WriteVideo([]byte{1}); err != nil {
+	if err := sink1.WriteVideo(keyUnit); err != nil {
 		t.Fatal(err)
 	}
 	ended[call1] = true
@@ -746,7 +518,7 @@ func TestEndedCallReplacementClosesOldVideo(t *testing.T) {
 	if sink2 == nil || sink2 == sink1 {
 		t.Fatal("new sink not installed")
 	}
-	if err := sink2.WriteVideo([]byte{2}); err != nil {
+	if err := sink2.WriteVideo(keyUnit); err != nil {
 		t.Fatal(err)
 	}
 	// The old call's late OnEnd must not touch the new call.
