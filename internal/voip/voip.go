@@ -105,6 +105,10 @@ type Manager struct {
 	wireMu       sync.Mutex    // orders what the other side is told about our video
 	changed      chan struct{} // see await
 
+	// Mute states the peer was not told yet, and whether sendMutes runs.
+	muteQueue   []muteState
+	muteSending bool
+
 	// notifications not delivered yet, and whether somebody delivers them.
 	notifications []Info
 	notifying     bool
@@ -118,6 +122,7 @@ var (
 	answerFn         = answerCall
 	rejectFn         = rejectCall
 	hangupFn         = func(c *meowcaller.Call) error { return c.Hangup() }
+	muteFn           = func(c *meowcaller.Call, muted bool) error { return c.SetMuted(muted) }
 	callIsVideoFn    = func(c *meowcaller.Call) bool { return c.IsVideo() }
 	callGroupStateFn = func(c *meowcaller.Call) (meowcaller.GroupCallState, bool) { return c.GroupState() }
 	acceptVideoFn    = func(c *meowcaller.Call) error { return c.AcceptVideo() }
@@ -245,9 +250,52 @@ func (m *Manager) Hangup() error {
 	return hangupFn(call)
 }
 
+// muteState is what the peer of call is to be told about our microphone.
+type muteState struct {
+	call  *meowcaller.Call
+	muted bool
+}
+
+// tellMutedLocked has the peer of call told that our microphone is muted, or no
+// longer. It never waits for the network: sendMutes does, so that a stuck
+// connection cannot keep the user from muting or unmuting again.
+func (m *Manager) tellMutedLocked(call *meowcaller.Call, muted bool) {
+	m.muteQueue = append(m.muteQueue, muteState{call, muted})
+	if !m.muteSending {
+		m.muteSending = true
+		go m.sendMutes()
+	}
+}
+
+// sendMutes sends the queued mute states one at a time and in order. A state
+// that cannot be sent changes nothing here: we stay muted, or unmuted.
+func (m *Manager) sendMutes() {
+	for {
+		m.mu.Lock()
+		if len(m.muteQueue) == 0 {
+			m.muteQueue = nil
+			m.muteSending = false
+			m.mu.Unlock()
+			return
+		}
+		next := m.muteQueue[0]
+		m.muteQueue = m.muteQueue[1:]
+		over := m.call != next.call
+		m.mu.Unlock()
+		if over {
+			continue
+		}
+		if err := muteFn(next.call, next.muted); err != nil {
+			log.Printf("voip: announce that we are muted (%v): %v", next.muted, err)
+		}
+	}
+}
+
 // SetMuted mutes or unmutes the local microphone for the current call.
 // While muted the player sends silence and keeps the relay alive; captured
 // audio is discarded at the source so nothing stale is sent after unmute.
+// The peer is told in the background; in a call that still rings, once it is
+// answered (startAudio).
 func (m *Manager) SetMuted(muted bool) error {
 	if m == nil {
 		return errors.New("voip is not ready")
@@ -261,6 +309,9 @@ func (m *Manager) SetMuted(muted bool) error {
 		return ErrNoActiveCall
 	}
 	m.muted = muted
+	if m.media == call {
+		m.tellMutedLocked(call, muted)
+	}
 	player := m.player
 	mic := m.mic
 	m.mu.Unlock()
@@ -849,6 +900,9 @@ func (m *Manager) startAudio(call *meowcaller.Call, hangupOnFail bool) {
 		return
 	}
 	m.media = call
+	if m.muted { // while it rang; the library announces only outgoing calls
+		m.tellMutedLocked(call, true)
+	}
 	early := m.earlyVideo
 	m.earlyVideo = nil
 	m.wakeLocked()

@@ -71,6 +71,16 @@ type voipTestSeams struct {
 	sent    [][]byte
 	sentDur []time.Duration
 	sendErr error
+
+	mutes   []voipTestMute // the mute states sent to the peer, in order
+	muteErr error
+	onMute  func(muted bool) // called without the lock, before the send returns
+}
+
+// voipTestMute is one mute state the peer of call was told.
+type voipTestMute struct {
+	call  *meowcaller.Call
+	muted bool
 }
 
 type voipTestCamera struct {
@@ -142,7 +152,9 @@ func voipTestInstall(t *testing.T) *voipTestSeams {
 	s := &voipTestSeams{wireErr: map[string]error{}}
 	pMic, pSpk, pAns, pHangup, pVideo := openMicFn, openSpeakerFn, answerFn, hangupFn, callIsVideoFn
 	pCam, pStart, pStop, pEnable, pDisable, pSend, pSending := openCameraFn, startVideoFn, stopVideoFn, enableVideoFn, disableVideoFn, sendVideoFn, callSendingFn
+	pMute := muteFn
 	t.Cleanup(func() {
+		muteFn = pMute
 		openMicFn, openSpeakerFn, answerFn, hangupFn, callIsVideoFn = pMic, pSpk, pAns, pHangup, pVideo
 		openCameraFn, startVideoFn, stopVideoFn, enableVideoFn, disableVideoFn, sendVideoFn, callSendingFn = pCam, pStart, pStop, pEnable, pDisable, pSend, pSending
 	})
@@ -181,6 +193,18 @@ func voipTestInstall(t *testing.T) *voipTestSeams {
 		s.sent = append(s.sent, au)
 		s.sentDur = append(s.sentDur, d)
 		return nil
+	}
+	muteFn = func(call *meowcaller.Call, muted bool) error {
+		s.mu.Lock()
+		hook := s.onMute
+		s.mu.Unlock()
+		if hook != nil {
+			hook(muted)
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.mutes = append(s.mutes, voipTestMute{call, muted})
+		return s.muteErr
 	}
 	openMicFn = func(id string) (meowcaller.AudioSource, error) {
 		s.mu.Lock()
@@ -241,6 +265,11 @@ func voipTestEnd(t *testing.T, m *Manager, call *meowcaller.Call) {
 			busy.Lock()
 			busy.Unlock() //nolint:staticcheck // barrier
 		}
+		voipTestWait(t, "the mute states to be sent", func() bool {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return !m.muteSending
+		})
 	})
 }
 
