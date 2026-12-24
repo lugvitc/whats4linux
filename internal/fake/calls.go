@@ -21,12 +21,16 @@ func (b *Backend) callBusyLocked() bool {
 // setCallLocked moves the call to state st and emits EventCall. Caller
 // holds b.mu.
 func (b *Backend) setCallLocked(st string) {
+	prev := b.call.State
 	b.call.State = st
 	switch {
-	case st == model.CallStateActive && b.call.Video:
-		b.call.VideoActive = true
+	case st == model.CallStateActive && prev != st:
+		b.videoStart = time.Now()
+		b.showPeerVideoLocked()
+		b.openCameraLocked()
 	case st == model.CallStateEnded:
-		b.call.VideoActive = false
+		b.call.VideoActive, b.call.VideoError = false, false
+		b.closeCameraLocked(errCallOver)
 	}
 	cp := b.call
 	b.emitLocked(model.Event{Type: model.EventCall, Call: &cp})
@@ -101,6 +105,9 @@ func (b *Backend) placeCall(ctx context.Context, target string, video bool) erro
 		return fmt.Errorf("fake: %q is blocked: %w", target, model.ErrNotAllowed)
 	}
 	b.newCallLocked(target, model.CallOutgoing, video)
+	if video {
+		b.wantCameraLocked() // opens once the call is active
+	}
 	b.setCallLocked(model.CallStateCalling)
 	b.walkCallLocked(b.call.ID, model.CallStateRinging, model.CallStateActive)
 	return nil
@@ -109,6 +116,7 @@ func (b *Backend) placeCall(ctx context.Context, target string, video bool) erro
 // newCallLocked starts a call record with peer. Caller holds b.mu.
 func (b *Backend) newCallLocked(peer, dir string, video bool) {
 	b.nextCall++
+	b.videoSeq, b.videoLast, b.videoFrame = 0, 0, model.VideoFrame{}
 	b.call = model.Call{
 		ID: fmt.Sprintf("fake-call-%d", b.nextCall), PeerJID: peer, ChatJID: peer,
 		Name: b.contactNameLocked(peer), Direction: dir,
@@ -156,6 +164,9 @@ func (b *Backend) AnswerCall() error {
 	defer b.mu.Unlock()
 	if err := b.ringingLocked(); err != nil {
 		return err
+	}
+	if b.call.Video {
+		b.wantCameraLocked() // opens once the call is active
 	}
 	b.setCallLocked(model.CallStateConnecting)
 	b.walkCallLocked(b.call.ID, model.CallStateActive)
@@ -212,55 +223,6 @@ func (b *Backend) SetCallMuted(muted bool) error {
 	b.call.Muted = muted
 	b.setCallLocked(b.call.State)
 	return nil
-}
-
-// SetCallCamera turns our camera on or off in the current call (EventCall).
-func (b *Backend) SetCallCamera(on bool) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed {
-		return ErrClosed
-	}
-	if !b.callBusyLocked() {
-		return fmt.Errorf("fake: no active call: %w", model.ErrNotAllowed)
-	}
-	if b.call.CameraOn == on {
-		return nil
-	}
-	b.call.CameraOn = on
-	b.setCallLocked(b.call.State)
-	return nil
-}
-
-// CallVideo returns a synthetic frame for an active video call, so the UI
-// can be exercised without a real peer.
-func (b *Backend) CallVideo() (model.VideoFrame, uint64) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed || b.call.State != model.CallStateActive || !b.call.Video || !b.call.VideoActive {
-		return model.VideoFrame{}, 0
-	}
-	if b.videoCall != b.call.ID || b.videoSeq == 0 {
-		b.videoFrame = fakeVideoFrame()
-		b.videoSeq++
-		b.videoCall = b.call.ID
-	}
-	return model.VideoFrame{Data: b.videoFrame.Data, Width: b.videoFrame.Width, Height: b.videoFrame.Height}, b.videoSeq
-}
-
-func fakeVideoFrame() model.VideoFrame {
-	const w, h = 160, 120
-	data := make([]byte, w*h*4)
-	for y := range h {
-		for x := range w {
-			i := (y*w + x) * 4
-			data[i] = byte(x * 255 / w)
-			data[i+1] = byte(y * 255 / h)
-			data[i+2] = 128
-			data[i+3] = 255
-		}
-	}
-	return model.VideoFrame{Data: data, Width: w, Height: h}
 }
 
 // ListAudioDevices returns the sound devices and the selection (a copy).

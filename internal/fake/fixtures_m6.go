@@ -10,10 +10,11 @@ import (
 // Scenario "m6" (polls, contact cards, calls, settings): the default
 // fixtures plus a group with polls and contact cards, a direct chat to call,
 // 20 shareable contacts and non-default settings. "m6-call" adds an
-// incoming call from M6CallPeerID ringing at start.
+// incoming voice call from M6CallPeerID ringing at start, "m6-video-call" a
+// video call.
 const (
 	M6GroupID    = "120363025550060001@g.us"     // Trip Planning: polls and contact cards
-	M6CallPeerID = "919800060100@s.whatsapp.net" // Grandma: direct chat, caller in m6-call
+	M6CallPeerID = "919800060100@s.whatsapp.net" // Grandma: direct chat, caller in m6-call and m6-video-call
 
 	M6MsgPollSingle  = "m6-poll-single"  // single choice, 4 voters, ours on option 2
 	M6MsgPollMulti   = "m6-poll-multi"   // SelectableCount 0, 3 voters, not us
@@ -63,6 +64,11 @@ func addM6(f *fx) {
 func addM6Call(f *fx) {
 	addM6(f)
 	f.sc.x.ringing = M6CallPeerID
+}
+
+func addM6VideoCall(f *fx) {
+	addM6Call(f)
+	f.sc.x.ringingVideo = true
 }
 
 func addM6Group(f *fx) {

@@ -41,8 +41,9 @@ func TestFakeVideoCall(t *testing.T) {
 	if err := b.SetCallMuted(true); err != nil {
 		t.Fatal(err)
 	}
-	if ev := waitFor(t, b, isType(model.EventCall)); !ev.Call.Muted || ev.Call.State != model.CallStateActive {
-		t.Fatalf("mute event %+v", ev.Call)
+	// Our camera opens meanwhile: its event may come first.
+	if c := callUntil(t, b, func(c model.Call) bool { return c.Muted && c.CameraOn }); c.State != model.CallStateActive {
+		t.Fatalf("muted %+v", c)
 	}
 	if err := b.SetCallMuted(true); err != nil { // no-op, no event
 		t.Fatal(err)
@@ -51,9 +52,7 @@ func TestFakeVideoCall(t *testing.T) {
 	if err := b.HangUp(); err != nil {
 		t.Fatal(err)
 	}
-	if s := waitFor(t, b, isType(model.EventCall)).Call.State; s != model.CallStateEnded {
-		t.Fatal(s)
-	}
+	callUntil(t, b, inState(model.CallStateEnded))
 	if _, seq := b.CallVideo(); seq != 0 {
 		t.Fatal("frame after hang up")
 	}
@@ -83,8 +82,7 @@ func TestFakeIncomingVideoCall(t *testing.T) {
 	if err := b.HangUp(); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, b, isType(model.EventCall))
-	waitFor(t, b, isType(model.EventCall))
+	callUntil(t, b, inState(model.CallStateIdle))
 
 	// Rejecting an incoming video call ends it.
 	b.SimulateIncomingVideoCall(M6CallPeerID)

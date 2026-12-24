@@ -63,7 +63,7 @@ func waitEvent(t *testing.T, b *Backend, d time.Duration) model.Event {
 
 func TestScenarios(t *testing.T) {
 	got := Scenarios()
-	want := []string{"default", "empty", "huge", "login", "login-timeout", "offline", "live", "m3", "m4", "m5", "m6", "m6-call", "business"}
+	want := []string{"default", "empty", "huge", "login", "login-timeout", "offline", "live", "m3", "m4", "m5", "m6", "m6-call", "m6-video-call", "business"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Scenarios() = %v, want %v", got, want)
 	}

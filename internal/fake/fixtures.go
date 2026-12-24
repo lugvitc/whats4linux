@@ -17,25 +17,26 @@ type msgKey struct{ chat, id string }
 // extras is the capability state of the M3–M6 features, seeded by the
 // fixtures and owned by the Backend afterwards (guarded by b.mu).
 type extras struct {
-	assets      map[string][]byte                  // MediaDir-relative file name -> content (written by New)
-	pins        map[string][]model.PinnedMessage   // chat -> pins, oldest pin first (expired ones included)
-	receipts    map[msgKey][]model.RecipientStatus // group messages we sent -> per-recipient state
-	mediaSrc    map[msgKey]string                  // "server" copy of media not downloaded yet
-	failOnce    map[msgKey]bool                    // the next download of this media fails
-	groups      map[string]model.GroupInfo         // group/community metadata (Members and Self* derived)
-	contacts    map[string]model.ContactInfo       // profiles beyond what chats and members give
-	blocked     map[string]bool                    // blocked user JIDs
-	names       map[string]string                  // extra address book names (ContactName fallback)
-	communities []model.CommunityDetails           // by fixture order
-	channels    []model.Chat                       // followed channels (Kind ChatNewsletter)
-	statuses    []model.Message                    // status updates (ChatID StatusBroadcastJID)
-	statusViews []StatusViewCall                   // MarkStatusViewed calls, in order
-	shareable   []model.Contact                    // address book; nil = derived from direct chats
-	audio       model.AudioDevices                 // sound devices and selection
-	settings    model.Settings                     // saved settings
-	css         string                             // custom stylesheet
-	ringing     string                             // peer of an incoming call ringing at start ("" = none)
-	timers      map[string]time.Duration           // disappearing timers seeded into disappearing.go's table
+	assets       map[string][]byte                  // MediaDir-relative file name -> content (written by New)
+	pins         map[string][]model.PinnedMessage   // chat -> pins, oldest pin first (expired ones included)
+	receipts     map[msgKey][]model.RecipientStatus // group messages we sent -> per-recipient state
+	mediaSrc     map[msgKey]string                  // "server" copy of media not downloaded yet
+	failOnce     map[msgKey]bool                    // the next download of this media fails
+	groups       map[string]model.GroupInfo         // group/community metadata (Members and Self* derived)
+	contacts     map[string]model.ContactInfo       // profiles beyond what chats and members give
+	blocked      map[string]bool                    // blocked user JIDs
+	names        map[string]string                  // extra address book names (ContactName fallback)
+	communities  []model.CommunityDetails           // by fixture order
+	channels     []model.Chat                       // followed channels (Kind ChatNewsletter)
+	statuses     []model.Message                    // status updates (ChatID StatusBroadcastJID)
+	statusViews  []StatusViewCall                   // MarkStatusViewed calls, in order
+	shareable    []model.Contact                    // address book; nil = derived from direct chats
+	audio        model.AudioDevices                 // sound devices and selection
+	settings     model.Settings                     // saved settings
+	css          string                             // custom stylesheet
+	ringing      string                             // peer of an incoming call ringing at start ("" = none)
+	ringingVideo bool                               // that call is a video call
+	timers       map[string]time.Duration           // disappearing timers seeded into disappearing.go's table
 }
 
 func newExtras() extras {

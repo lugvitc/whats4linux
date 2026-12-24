@@ -40,7 +40,8 @@ type Options struct {
 	// in, never connects: connecting, then disconnected); "live" (default
 	// fixtures plus scripted typing/edit/delete/history events, see live.go);
 	// "m3".."m6" (default fixtures plus the milestone's chats, see
-	// fixtures_m*.go); "m6-call" (m6 with an incoming call ringing at start);
+	// fixtures_m*.go); "m6-call" and "m6-video-call" (m6 with an incoming
+	// voice or video call ringing at start);
 	// "business" (default fixtures plus business cards, fixtures_business.go).
 	Scenario      string
 	Seed          int64            // fixture and simulation seed
@@ -84,9 +85,7 @@ type Backend struct {
 	x          extras                   // capability state seeded by the fixtures
 	call       model.Call               // current (or last) call
 	nextCall   int                      // call ID counter
-	videoFrame model.VideoFrame         // synthetic frame of the current video call
-	videoSeq   uint64                   // bumps per synthetic frame
-	videoCall  string                   // call ID videoFrame belongs to
+	videoState                          // both cameras of the current call (calls_video.go)
 	inflight   map[msgKey]chan struct{} // running media downloads; closed when done
 	editErr    error                    // FailEdits: EditMessage fails after its update
 	starredAt  map[msgKey]time.Time     // when each starred message was starred
@@ -191,7 +190,7 @@ func New(opts Options) (*Backend, error) {
 		timersMu.Unlock()
 	}
 	if peer := b.x.ringing; peer != "" {
-		b.SimulateIncomingCall(peer)
+		b.simulateIncomingCall(peer, b.x.ringingVideo)
 	}
 	if opts.IncomingEvery > 0 {
 		b.wg.Add(1)
