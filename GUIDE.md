@@ -40,7 +40,8 @@ tray** to keep the app running when you close the window. The separate
 tray helper and start-at-login option are Linux-only. Media playback depends on GTK's media
 backend and codecs. Voice notes require FFmpeg with libopus, animated GIFs FFmpeg
 with libx264 or libopenh264 (without it a GIF is sent as a picture). On macOS use
-`brew install ffmpeg`. Allow microphone access for recording and calls.
+`brew install ffmpeg`. Allow microphone access for recording and calls, and
+camera access for video calls.
 
 ## Building from source
 
@@ -100,11 +101,10 @@ Ayatana AppIndicator.
 Check your GTK version with `pkg-config --modversion gtk4`. On distributions
 with an older GTK, including Ubuntu 24.04 and Debian 13, use the AppImage.
 
-The app uses libjpeg's DCT scaling to decode photos at display size. Install
-FFmpeg on `PATH`: it is required for call video (H.264 decoding and local
-camera encoding via `libx264`). It is also used for outgoing video thumbnails
-and very large non-JPEG image previews (those need the `fd` protocol), but you
-can still send those files without FFmpeg. Voice calls work without FFmpeg.
+The app uses libjpeg's DCT scaling to decode photos at display size. Video
+calls need FFmpeg on `PATH`; voice calls do not. For outgoing video thumbnails
+and very large non-JPEG image previews, FFmpeg needs the `fd` protocol. You can
+still send those files without FFmpeg.
 
 The first build compiles the gotk4 bindings and can take several minutes.
 
@@ -158,7 +158,7 @@ Choose a scenario with `--fake`. Add `--screenshot` to save a PNG and
 | `m3` | Group conversations with replies, mentions and reactions |
 | `m4` | Photos, videos, voice notes and documents |
 | `m5` | Groups, communities, channels and statuses |
-| `m6`, `m6-call` | Polls, contact cards, settings and a test call. The second scenario starts with a ringing phone. |
+| `m6`, `m6-call`, `m6-video-call` | Polls, contact cards, settings and a test call. The other two start with an incoming voice or video call. |
 
 To recreate the group, community and media views in the [README](README.md), run
 
@@ -179,7 +179,7 @@ W4L_SHOTS_DIR="$(mktemp -d)" go test ./internal/ui/gtk/ -run '^TestEmojiShots$' 
 ```
 
 Other `m5` views include `m5-info-group`, `m5-info-channel` and `m5-status-list`.
-The `m6` and `m6-call` scenarios support `poll-dialog`, `poll-votes`, `contact-share`, `call-devices`,
+The `m6` scenarios support `poll-dialog`, `poll-votes`, `contact-share`, `call-devices`,
 `call-active`, `settings`, `settings-general`, `settings-account`,
 `settings-security`, `settings-privacy`, `settings-chats`,
 `settings-notifications`, `settings-shortcuts`, `settings-help`,
@@ -225,6 +225,30 @@ every notification daemon serves. Set `GNOTIFICATION_BACKEND` (`gtk`,
 - **Browse updates.** Open Channels or view text, photo and video updates
   in Status. Viewed updates stay grey after a restart. Status view receipts
   follow your read receipt setting.
+
+### Voice and video calls
+
+Call from the header of a direct chat, or choose a contact, a number or a past
+call in **Calls**. Calling back from a video call makes a video call.
+The card below the chat list shows the other person's video and has the
+buttons for the microphone, your camera and hanging up. Its arrow opens the
+list of microphones and speakers.
+
+Your camera turns on when you
+
+- place a video call, once it connects,
+- answer a call that rings as a video call, or
+- choose **Turn camera on** during a call. In a voice call the other person
+  is asked to switch to video first.
+
+It never turns on because the other person switches to video: you see them,
+and your camera stays off until you turn it on. While it is on, the card says
+**Your camera is on**, also above Settings and other full pages.
+**Turn camera off** or hanging up releases the camera.
+
+Video needs FFmpeg on `PATH`. Without it, or if the camera cannot be used, the
+card says so and the call goes on. On Linux, `W4L_CAMERA_DEVICE=/dev/video2`
+picks another camera. Group calls are not supported.
 
 ### Reply to part of a message
 
