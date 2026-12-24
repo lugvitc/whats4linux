@@ -127,6 +127,7 @@ var (
 	callGroupStateFn = func(c *meowcaller.Call) (meowcaller.GroupCallState, bool) { return c.GroupState() }
 	acceptVideoFn    = func(c *meowcaller.Call) error { return c.AcceptVideo() }
 	callEndedFn      = func(c *meowcaller.Call) bool { return c.State() == meowcaller.CallPhaseEnded }
+	engageFn         = engageOffer
 )
 
 // answerCall accepts a ringing call; stray Answer calls are refused.
@@ -152,11 +153,22 @@ func waitsForAnswer(c *meowcaller.Call) bool {
 	return st == meowcaller.CallPhaseRinging || st == meowcaller.CallPhaseConnecting
 }
 
+// engageOffer decides whether the library takes up an incoming offer at all.
+// Group calls are out of scope for now. Refused, the offer is neither decrypted
+// nor answered in any way, so the user's phone goes on ringing. It runs on
+// whatsmeow's event dispatch: it must not block.
+func engageOffer(o meowcaller.IncomingOffer) bool { return !o.Group }
+
 func Attach(wa *whatsmeow.Client) *Manager {
 	if wa == nil {
 		return nil
 	}
-	m := &Manager{client: meowcaller.NewClient(wa)}
+	m := &Manager{client: meowcaller.NewClient(wa, meowcaller.WithOfferGate(engageFn))}
+	// The library has no logger, so it fails silently if a whatsmeow update
+	// broke its hook.
+	if err := m.client.HookError(); err != nil {
+		log.Printf("voip: calls cannot be placed: %v", err)
+	}
 	m.client.OnIncomingCall(m.onIncoming)
 	return m
 }
@@ -416,8 +428,8 @@ func (m *Manager) SetOutput(id string) error {
 
 func (m *Manager) onIncoming(call *meowcaller.Call) {
 	peer := call.Peer().String()
-	// Group calls are out of scope for now. They are left alone: rejecting
-	// one from here would stop the ringing on the user's phone too.
+	// engageOffer keeps group calls away. One that gets here all the same is
+	// left alone: rejecting it would stop the ringing on the user's phone too.
 	if _, group := callGroupStateFn(call); group {
 		log.Printf("voip: ignoring a group call")
 		return
