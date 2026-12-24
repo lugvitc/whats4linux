@@ -53,4 +53,4 @@ require (
 
 // Our fork of meowcaller: upstream builds on hypermeow, a fork of whatsmeow, and
 // we pass it our own client, so it has to build on stock whatsmeow.
-replace github.com/purpshell/meowcaller v0.0.0 => github.com/whats4linux/meowcaller v0.1.1
+replace github.com/purpshell/meowcaller v0.0.0 => github.com/whats4linux/meowcaller v0.1.2
