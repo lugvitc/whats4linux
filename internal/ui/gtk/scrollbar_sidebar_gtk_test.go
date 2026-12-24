@@ -181,7 +181,8 @@ func TestSidebarScrollbarClearOfDivider(t *testing.T) {
 						uiStep{where + ": open", func(u *ui) bool { l.open(u, func() { opened = true }); return true }},
 						uiStep{where + ": the list is longer than its view", func(u *ui) bool {
 							_, b, slider := sidebarScrolled(u)
-							if !opened || b == nil {
+							// While a page slides in, the list under it still shows too.
+							if !opened || b == nil || u.sidebar.drawer.TransitionRunning() {
 								still = 0
 								return false
 							}

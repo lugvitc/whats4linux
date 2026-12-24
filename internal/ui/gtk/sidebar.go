@@ -222,6 +222,7 @@ func (s *Sidebar) newPage(name string, list *chatList) *sidebarPage {
 
 	p.body = gtk.NewStack()
 	p.body.SetVExpand(true)
+	p.body.SetVhomogeneous(false) // the hidden page (the note about an empty list) sets no height
 	p.body.AddNamed(scroll, name)
 	p.body.AddNamed(p.empty, sidebarEmpty)
 	p.body.SetVisibleChildName(sidebarEmpty)
