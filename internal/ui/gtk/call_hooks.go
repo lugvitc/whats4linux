@@ -30,14 +30,12 @@ func init() { registerCallExtensions() }
 func registerCallExtensions() {
 	registerHeaderAction(HeaderAction{
 		ID: headerCall, Order: 10, Icon: iconChatPhone, Tooltip: "Voice call",
-		Visible:  func(_ *Host, chat model.Chat) bool { return callHeaderVisible(chat) },
+		Visible:  callHeaderVisible,
 		Activate: placeCall,
 	})
 	registerHeaderAction(HeaderAction{
 		ID: headerVideoCall, Order: 11, Icon: callVideoIcon, Tooltip: "Video call",
-		Visible: func(h *Host, chat model.Chat) bool {
-			return chat.Kind == model.ChatDirect && !callOwnChat(chat.ID) && callVideoService(h) != nil
-		},
+		Visible:  func(h *Host, chat model.Chat) bool { return callHeaderVisible(h, chat) && callVideoService(h) != nil },
 		Activate: placeVideoCall,
 	})
 	registerSidebarTab(SidebarTabSpec{ID: callsTabID, Label: "Calls", Order: 5, SearchPlaceholder: "Search name, number or @username",
@@ -73,11 +71,11 @@ func registerCallExtensions() {
 	registerScreenshotAction("call-active", callShotActive)
 }
 
-// callHeaderVisible: the header's call button is for direct chats with
+// callHeaderVisible: the header's call buttons are for direct chats with
 // someone else; a channel is never called, whatever kind its chat record
 // has (one learnt by JID only may still say direct).
-func callHeaderVisible(chat model.Chat) bool {
-	return chat.Kind == model.ChatDirect && !isChannelID(chat.ID) && !callOwnChat(chat.ID)
+func callHeaderVisible(h *Host, chat model.Chat) bool {
+	return chat.Kind == model.ChatDirect && !isChannelID(chat.ID) && !callSameUser(h.SelfJID(), chat.ID)
 }
 
 // Seams (tests replace them).
@@ -560,17 +558,6 @@ func (ctl *callCtl) applyPending(id string) {
 			}
 		})
 	}()
-}
-
-// callOwnChat reports whether chatID is our own chat with ourselves (no
-// call button there). Every live UI is asked (there is one per process).
-func callOwnChat(chatID string) bool {
-	for h := range callCtls {
-		if self := h.SelfJID(); self != "" && callSameUser(self, chatID) {
-			return true
-		}
-	}
-	return false
 }
 
 // callActionError is the toast after a failed call action.

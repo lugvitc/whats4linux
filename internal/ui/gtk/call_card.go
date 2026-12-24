@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -14,8 +15,7 @@ type callCard struct {
 	h             *Host
 	chat          model.Chat
 	callback      bool
-	callbackVideo bool
-	isVideo       bool
+	callbackVideo bool // by a video call
 }
 
 var (
@@ -72,7 +72,6 @@ func (p *callCard) Bind(b BubbleBinding) bool {
 	title, detail, _ := strings.Cut(b.Msg.Text, "\n")
 	p.title.SetText(title)
 	video := strings.Contains(strings.ToLower(title), "video")
-	p.isVideo = video
 	p.voice.SetVisible(!video)
 	p.video.SetVisible(video)
 	p.chat = b.Chat
@@ -81,22 +80,27 @@ func (p *callCard) Bind(b BubbleBinding) bool {
 	}
 	p.callbackVideo = video && callVideoService(p.h) != nil
 	p.callback = detail == "Click to call back" && p.chat.Kind == model.ChatDirect && callService(p.h) != nil
-	if detail == "Click to call back" && !p.callback {
+	tip := ""
+	switch {
+	case detail != "Click to call back":
+	case !p.callback:
 		detail = "Missed"
-	} else if detail == "Click to call back" && video && !p.callbackVideo {
-		detail = "Call back by voice"
+	case p.callbackVideo:
+		detail = i18n.T("Call back with video") // turns the camera on
+		tip = detail
+	case video:
+		detail = i18n.T("Call back by voice")
+		tip = detail
+	default:
+		tip = i18n.T("Call back")
 	}
 	p.detail.SetText(detail)
 	setClass(&p.root.Widget, "call-back", p.callback)
-	if p.callback {
-		p.root.SetTooltipText("Call back")
-	} else {
-		p.root.SetTooltipText("")
-	}
+	p.root.SetTooltipText(tip)
 	setClass(&p.root.Widget, "missed", strings.HasPrefix(title, "Missed"))
 	return true
 }
 func (p *callCard) Unbind() {
 	p.chat = model.Chat{}
-	p.callback, p.callbackVideo, p.isVideo = false, false, false
+	p.callback, p.callbackVideo = false, false
 }

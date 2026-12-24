@@ -60,7 +60,7 @@ func TestCallHeaderVisible(t *testing.T) {
 		{model.Chat{ID: "1@newsletter", Kind: model.ChatDirect}, false},
 		{model.Chat{ID: "1@newsletter"}, false},
 	} {
-		if got := callHeaderVisible(c.chat); got != c.want {
+		if got := callHeaderVisible(nil, c.chat); got != c.want {
 			t.Errorf("callHeaderVisible(%+v) = %v, want %v", c.chat, got, c.want)
 		}
 	}

@@ -6,7 +6,10 @@ package gtkui
 
 import (
 	"fmt"
+	"slices"
 	"testing"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
 )
@@ -53,14 +56,14 @@ func TestChatHeaderButtonsEqual(t *testing.T) {
 			return len(s.buttons) > 0
 		}})
 	}
-	// A direct chat: the header shows all three actions.
+	// A direct chat: the header shows all four actions.
 	runUISteps(t, newM5WithCalls(t), Options{}, steps(patient(stepLoaded, 3), sbStepNoPointer, stepOpenSlow(fake.M5ContactID), all, sbStepScale(100))...)
 	if t.Failed() {
 		return
 	}
 	for pc, s := range got {
-		if len(s.buttons) != 3 {
-			t.Fatalf("%d%%: header actions %q, want voice call, search and menu", pc, s.tips)
+		if want := []string{"Voice call", "Video call", "Search messages", "Chat menu"}; !slices.Equal(s.tips, want) {
+			t.Fatalf("%d%%: header actions %q, want %q", pc, s.tips, want)
 		}
 		for i := range s.buttons {
 			b, ic, where := s.buttons[i], s.icons[i], fmt.Sprintf("%d%%, %q", pc, s.tips[i])
@@ -83,5 +86,27 @@ func TestChatHeaderButtonsEqual(t *testing.T) {
 	}
 	if len(got) != 3 {
 		t.Fatalf("measured at %d scales, want 3", len(got))
+	}
+}
+
+// The four buttons fit the narrowest chat pane (contentMinWidth) with room
+// for a name, and do not raise the window's minimum width at any UI scale.
+func TestChatHeaderFitsNarrowPane(t *testing.T) {
+	pane := map[int]int{}
+	var all []uiStep
+	for _, pc := range []int{100, 80, 150} {
+		all = append(all, sbStepScale(pc)...)
+		all = append(all, sbStepPainted(2), uiStep{fmt.Sprintf("measure at %d%%", pc), func(u *ui) bool {
+			pane[pc] = minOf(u.chatView.Root, gtk.OrientationHorizontal, -1)
+			// What the rest of the window needs anyway.
+			if room := minOf(u.window, gtk.OrientationHorizontal, -1) - minOf(u.sidebar.Root, gtk.OrientationHorizontal, -1); pane[pc] >= room {
+				t.Errorf("%d%%: the header needs %d px of the %d px pane of the smallest window", pc, pane[pc], room)
+			}
+			return true
+		}})
+	}
+	runUISteps(t, newM5WithCalls(t), Options{Width: 975, Height: 700}, steps(patient(stepLoaded, 3), stepOpenSlow(fake.M5ContactID), all, sbStepScale(100))...)
+	if name := contentMinWidth - pane[100]; name < 60 {
+		t.Errorf("a %d px pane leaves %d px for the name", contentMinWidth, name)
 	}
 }

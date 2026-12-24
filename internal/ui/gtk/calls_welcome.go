@@ -169,7 +169,7 @@ func (t *callsTab) dial() {
 		})
 		video.SetSensitive(false)
 	}
-	buttons := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	buttons := gtk.NewBox(gtk.OrientationHorizontal, 24) // apart: a video call turns the camera on
 	buttons.SetHAlign(gtk.AlignCenter)
 	buttons.SetHomogeneous(true)
 	dial.SetSensitive(false)

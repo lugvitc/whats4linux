@@ -123,6 +123,31 @@ func TestCallsDialVideoButton(t *testing.T) {
 			if video.Sensitive() || voice.Sensitive() {
 				failf("dial buttons enabled without a number")
 			}
+			return true
+		}},
+		sbStepPainted(2),
+		uiStep{"dial with video", func(u *ui) bool {
+			var entry *gtk.Entry
+			btns := map[string]*gtk.Button{}
+			walkTestWidgets(u.contentPage.cur.Body, func(w gtk.Widgetter) {
+				switch x := w.(type) {
+				case *gtk.Entry:
+					entry = x
+				case *gtk.Button:
+					btns[x.TooltipText()] = x
+				}
+			})
+			video, voice := btns["Video call"], btns["Voice call"]
+			// The same discs, far enough apart that one is not hit for the
+			// other: a video call turns the camera on.
+			a, ok1 := sbRectIn(voice, u.contentPage.cur.Body)
+			b, ok2 := sbRectIn(video, u.contentPage.cur.Body)
+			if !ok1 || !ok2 || a.w == 0 {
+				return false
+			}
+			if a.w != b.w || a.h != b.h || a.y != b.y || b.x-a.right() < a.w/2 {
+				failf("voice %+v, video %+v", a, b)
+			}
 			entry.SetText("12345")
 			if !video.Sensitive() || !voice.Sensitive() {
 				failf("dial buttons stayed disabled for a number")
@@ -157,6 +182,10 @@ func TestCallsVideoRowPlacesVideo(t *testing.T) {
 			}
 			for i, r := range tab.rows {
 				if r.call != nil && r.jid == "12345@s.whatsapp.net" {
+					// Said before the click: it turns the camera on.
+					if got := gtk.BaseWidget(tab.row(r)).TooltipText(); got != "Call back with video" {
+						failf("tooltip %q", got)
+					}
 					tab.activate(uint(i))
 					return true
 				}
@@ -273,6 +302,9 @@ func TestCallsVideoRowFallsBackToVoice(t *testing.T) {
 			}
 			for i, r := range tab.rows {
 				if r.call != nil && r.jid == "12345@s.whatsapp.net" {
+					if got := gtk.BaseWidget(tab.row(r)).TooltipText(); got != "" {
+						failf("tooltip %q of a row that calls by voice", got)
+					}
 					tab.activate(uint(i))
 					return true
 				}

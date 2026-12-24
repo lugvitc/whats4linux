@@ -427,8 +427,10 @@ func (t *callsTab) row(r callListRow) gtk.Widgetter {
 	if r.call.video {
 		badge := newIcon(callVideoIcon, 16, "")
 		setAccessibleLabel(badge, i18n.T("Video call"))
-		setAccessibleDescription(badge, i18n.T("Video call"))
 		status.Append(badge)
+		if callVideoService(t.h) != nil && t.mode != callsSelect {
+			box.SetTooltipText(i18n.T("Call back with video")) // a click turns the camera on
+		}
 	}
 	lines.Append(status)
 	stamp := gtk.NewLabel(callStamp(r.call.at, time.Now()))

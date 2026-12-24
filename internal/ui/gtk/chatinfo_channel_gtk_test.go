@@ -110,7 +110,7 @@ func TestHeaderPerChatKind(t *testing.T) {
 			registerChatInfo()
 			if registered { // the call extension's button (call_hooks.go)
 				registerHeaderAction(HeaderAction{ID: headerCall, Order: 10, Icon: iconChatPhone, Tooltip: "Voice call",
-					Visible: func(_ *Host, chat model.Chat) bool { return callHeaderVisible(chat) }, Activate: func(*Host, model.Chat) {}})
+					Visible: callHeaderVisible, Activate: func(*Host, model.Chat) {}})
 			}
 			v := NewChatView(testRowContext())
 			if len(v.titleTargets) != 2 {
