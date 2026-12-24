@@ -18,6 +18,8 @@
     <string>0.0.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSCameraUsageDescription</key>
+    <string>Use your camera for video calls, when you turn it on.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Use your microphone for voice messages and calls.</string>
 </dict>
