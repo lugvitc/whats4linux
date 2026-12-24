@@ -86,6 +86,20 @@ links and documents by month.
   <img src=".github/screenshots/media.png" width="100%" alt="A chat with Leo showing a video preview, two voice notes, PDF attachments and a reply to a photo">
 </a>
 
+### Make a call
+
+Calls are 1:1 only; group calls are not supported yet.
+
+- Voice calls with mute and audio device selection, plus two-way video
+  calls: the local camera is captured and encoded to H.264 with FFmpeg
+  (`libx264`) and sent through the call, while inbound H.264 is decoded with
+  FFmpeg for display. On Linux the first V4L2 capture node is used (override
+  with `W4L_CAMERA_DEVICE=/dev/videoN`). If the camera cannot be opened, the
+  call continues with inbound video only. Inbound call video needs `ffmpeg` on
+  `PATH`; without it the video pane stays on "Starting video…". An inbound
+  audio→video upgrade is accepted automatically and enables the local camera
+  so both sides exchange video.
+
 ## Built for the desktop
 
 Follow channels, browse Status updates and run group polls.

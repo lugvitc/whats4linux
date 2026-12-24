@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ type voipTestDev struct {
 	id     string
 	mu     sync.Mutex
 	closed bool
+	muted  bool
 }
 
 func (d *voipTestDev) ReadFrame() ([]float32, error) { return nil, io.EOF }
@@ -26,6 +28,16 @@ func (d *voipTestDev) Close() error {
 	d.closed = true
 	d.mu.Unlock()
 	return nil
+}
+func (d *voipTestDev) SetMuted(muted bool) {
+	d.mu.Lock()
+	d.muted = muted
+	d.mu.Unlock()
+}
+func (d *voipTestDev) isMuted() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.muted
 }
 func (d *voipTestDev) isClosed() bool {
 	d.mu.Lock()
@@ -38,16 +50,104 @@ type voipTestSeams struct {
 	mu        sync.Mutex
 	mics      []*voipTestDev
 	speakers  []*voipTestDev
+	cameras   []*voipTestCamera
+	sent      [][]byte
+	sentDur   []time.Duration
 	answerErr error
 	answers   int
 	openErr   error
+	cameraErr error
+	enableErr error
+	sendErr   error
+	sending   bool
+	enables   int
+	disables  int
+}
+
+type voipTestCamera struct {
+	frames chan []byte
+	once   sync.Once
+	closed atomic.Bool
+	mu     sync.Mutex
+	err    error
+}
+
+func (c *voipTestCamera) Frames() <-chan []byte { return c.frames }
+func (c *voipTestCamera) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+func (c *voipTestCamera) Close() error {
+	c.closed.Store(true)
+	c.once.Do(func() { close(c.frames) })
+	return nil
+}
+func (c *voipTestCamera) isClosed() bool { return c.closed.Load() }
+func (c *voipTestCamera) push(au []byte) {
+	select {
+	case c.frames <- au:
+	default:
+	}
+}
+func (c *voipTestCamera) fail(err error) {
+	c.mu.Lock()
+	c.err = err
+	c.mu.Unlock()
+	c.once.Do(func() { close(c.frames) })
 }
 
 func voipTestInstall(t *testing.T) *voipTestSeams {
 	t.Helper()
 	s := &voipTestSeams{}
 	pMic, pSpk, pAns := openMicFn, openSpeakerFn, answerFn
-	t.Cleanup(func() { openMicFn, openSpeakerFn, answerFn = pMic, pSpk, pAns })
+	pCam, pEnable, pDisable, pSend, pSending := openCameraFn, enableVideoFn, disableVideoFn, sendVideoFn, callSendingFn
+	t.Cleanup(func() {
+		openMicFn, openSpeakerFn, answerFn = pMic, pSpk, pAns
+		openCameraFn, enableVideoFn, disableVideoFn, sendVideoFn, callSendingFn = pCam, pEnable, pDisable, pSend, pSending
+	})
+	openCameraFn = func() (cameraCapture, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.cameraErr != nil {
+			return nil, s.cameraErr
+		}
+		cam := &voipTestCamera{frames: make(chan []byte, 4)}
+		s.cameras = append(s.cameras, cam)
+		return cam, nil
+	}
+	callSendingFn = func(*meowcaller.Call) bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.sending
+	}
+	enableVideoFn = func(*meowcaller.Call) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.enableErr != nil {
+			return s.enableErr
+		}
+		s.enables++
+		s.sending = true
+		return nil
+	}
+	disableVideoFn = func(*meowcaller.Call) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.disables++
+		s.sending = false
+		return nil
+	}
+	sendVideoFn = func(_ *meowcaller.Call, au []byte, d time.Duration) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.sendErr != nil {
+			return s.sendErr
+		}
+		s.sent = append(s.sent, append([]byte(nil), au...))
+		s.sentDur = append(s.sentDur, d)
+		return nil
+	}
 	openMicFn = func(id string) (meowcaller.AudioSource, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -222,15 +322,44 @@ func TestStartAudioForAnotherCall(t *testing.T) {
 	}
 }
 
-func TestMicFailureOnPlaceHangsUpPath(t *testing.T) {
+func TestMicFailureOnAnswerStillOpensSpeaker(t *testing.T) {
 	s := voipTestInstall(t)
 	s.openErr = errors.New("permission denied")
 	m, call, _ := voipTestRinging(t)
 	m.startAudio(call, false) // answer path: no hang up, logged
-	time.Sleep(50 * time.Millisecond)
-	if _, spk := s.opened(); len(spk) != 0 || m.mic != nil {
-		t.Fatalf("speaker opened after the mic failed: %v", spk)
+	voipTestWait(t, "speaker despite mic failure", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.speaker != nil
+	})
+	m.mu.Lock()
+	mic, speaker := m.mic, m.speaker
+	m.mu.Unlock()
+	if mic != nil {
+		t.Fatalf("microphone opened despite failure: %v", mic)
 	}
+	if _, spk := s.opened(); len(spk) != 1 {
+		t.Fatalf("speakers opened %v, want 1", spk)
+	}
+	// Picking a working input later recovers capture and keeps the speaker.
+	s.mu.Lock()
+	s.openErr = nil
+	s.mu.Unlock()
+	if err := m.SetInput("mic-2"); err != nil {
+		t.Fatal(err)
+	}
+	m.bg.Wait()
+	voipTestWait(t, "microphone after pick", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.mic != nil
+	})
+	m.mu.Lock()
+	if m.speaker != speaker {
+		t.Fatal("speaker changed while recovering the microphone")
+	}
+	m.mu.Unlock()
+	m.endCall(call)
 }
 
 func TestPickWithoutCall(t *testing.T) {

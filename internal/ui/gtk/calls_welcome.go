@@ -159,10 +159,32 @@ func (t *callsTab) dial() {
 			t.call(id)
 		}
 	})
-	dial.SetHAlign(gtk.AlignCenter)
+	var video *gtk.Button
+	if callVideoService(t.h) != nil {
+		video = callsButton(callVideoIcon, i18n.T("Video call"), "calls-green", func() {
+			if id := dialJID(entry.Text()); id != "" {
+				closeDial()
+				t.callKind(id, true)
+			}
+		})
+		video.SetSensitive(false)
+	}
+	buttons := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	buttons.SetHAlign(gtk.AlignCenter)
+	buttons.SetHomogeneous(true)
 	dial.SetSensitive(false)
-	entry.ConnectChanged(func() { dial.SetSensitive(dialJID(entry.Text()) != "") })
-	card.Append(dial)
+	entry.ConnectChanged(func() {
+		ok := dialJID(entry.Text()) != ""
+		dial.SetSensitive(ok)
+		if video != nil {
+			video.SetSensitive(ok)
+		}
+	})
+	buttons.Append(dial)
+	if video != nil {
+		buttons.Append(video)
+	}
+	card.Append(buttons)
 	t.h.ShowContent(ContentPage{ID: callsTabID, Body: callsPane(card)})
 	entry.GrabFocus()
 }

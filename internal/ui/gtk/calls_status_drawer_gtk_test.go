@@ -25,7 +25,7 @@ func TestCallsTabDrawer(t *testing.T) {
 	isolateExtensions(t)
 	registerCallExtensions()
 	callTestInstall(t)
-	b := logTestBackend{newCallTestBackend()}
+	b := logTestBackend{callTestBackend: newCallTestBackend()}
 	over, under := gtk.StackTransitionTypeOverRight, gtk.StackTransitionTypeUnderLeft
 	var tab *callsTab
 	runUISteps(t, b, Options{}, steps(stepLoaded, stepTab(callsTabID),

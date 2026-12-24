@@ -37,6 +37,9 @@ func callInProgress(c model.Call) bool {
 // with "_" as spaces, capitalised, like React).
 func callStatusText(c model.Call) string {
 	if callRinging(c) {
+		if c.Video {
+			return i18n.T("Incoming video call")
+		}
 		return i18n.T("Incoming call")
 	}
 	switch c.State {
@@ -131,6 +134,26 @@ func callButtons(c model.Call) []callButton {
 		return nil
 	}
 	return []callButton{callHangUp}
+}
+
+// callMuteVisible reports whether the overlay offers the mute button: a
+// call that has been answered/placed and has not ended.
+func callMuteVisible(c model.Call) bool {
+	return callInProgress(c) && !callRinging(c)
+}
+
+// callMuteLabel is the mute button's label for c.
+func callMuteLabel(c model.Call) string {
+	if c.Muted {
+		return i18n.T("Unmute")
+	}
+	return i18n.T("Mute")
+}
+
+// callHasVideo reports whether c's video area shows: a video call that
+// has been answered or is being connected.
+func callHasVideo(c model.Call) bool {
+	return c.Video && (c.State == model.CallStateConnecting || c.State == model.CallStateActive)
 }
 
 // callDeviceRow is one entry of an audio device list.

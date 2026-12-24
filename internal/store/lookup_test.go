@@ -102,7 +102,7 @@ func TestLIDParticipants(t *testing.T) {
 	if err := s.UpsertPollVote("g@g.us", "1", "5@lid", []string{"a"}, at); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CallStarted("c", "6@lid", "7@lid", "incoming", "ringing", at); err != nil {
+	if err := s.CallStarted("c", "6@lid", "7@lid", "incoming", "ringing", at, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.AddReaction("g@g.us", "2", "1@lid", "🔥"); err != nil { // duplicate LID

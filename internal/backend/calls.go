@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -21,12 +22,57 @@ type callHistory struct {
 	log    waLog.Logger
 	b      *Backend
 	active sync.Map // call ID -> started chat row; callbacks may arrive on different goroutines
+
+	mu           sync.Mutex // serializes per-call history transitions
+	pendingVideo map[string]bool
+	ended        map[string]uint64
+	endedSeq     uint64
+	endedOrder   []endedCall
+}
+
+const maxEndedCalls = 1024
+
+type endedCall struct {
+	id  string
+	seq uint64
+}
+
+// markEndedLocked remembers that a call ended so late SetCallVideo callbacks
+// cannot resurrect or rewrite it. The ring bounds memory in long sessions.
+func (h *callHistory) markEndedLocked(id string) {
+	if h.ended == nil {
+		h.ended = map[string]uint64{}
+	}
+	h.endedSeq++
+	h.ended[id] = h.endedSeq
+	h.endedOrder = append(h.endedOrder, endedCall{id: id, seq: h.endedSeq})
+	if len(h.endedOrder) > maxEndedCalls {
+		old := h.endedOrder[0]
+		h.endedOrder = h.endedOrder[1:]
+		if h.ended[old.id] == old.seq {
+			delete(h.ended, old.id)
+		}
+	}
 }
 
 func (h *callHistory) CallStarted(id, peer, chatJID, direction, state string, startedAt int64, video bool) {
-	if err := h.s.CallStarted(id, peer, chatJID, direction, state, time.Unix(startedAt, 0)); err != nil {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.s.CallStarted(id, peer, chatJID, direction, state, time.Unix(startedAt, 0), video); err != nil {
 		h.log.Warnf("call history start %s: %v", id, err)
+		delete(h.pendingVideo, id)
 		return
+	}
+	delete(h.ended, id)
+	if pending, ok := h.pendingVideo[id]; ok {
+		delete(h.pendingVideo, id)
+		if pending && !video {
+			if err := h.s.SetCallVideo(id, true); err != nil {
+				h.log.Warnf("call history video %s: %v", id, err)
+			} else {
+				video = true
+			}
+		}
 	}
 	if h.b != nil && h.b.st() == h.s && chatJID != "" {
 		if j, err := types.ParseJID(chatJID); err == nil {
@@ -48,11 +94,65 @@ func (h *callHistory) CallStarted(id, peer, chatJID, direction, state string, st
 	}
 }
 
-func (h *callHistory) CallEnded(id, state, reason string, connectedAt, endedAt int64) {
-	if err := h.s.CallEnded(id, state, reason, time.Unix(endedAt, 0)); err != nil {
-		h.log.Warnf("call history end %s: %v", id, err)
+// SetCallVideo persists a mid-call video upgrade or rollback. An upgrade
+// arriving before CallStarted is remembered and applied when the call row
+// is created; an ended call's local message is never resurrected.
+func (h *callHistory) SetCallVideo(id string, video bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, ended := h.ended[id]; ended {
+		return // the call already ended: keep the log and timeline consistent
+	}
+	if err := h.s.SetCallVideo(id, video); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			if video {
+				if h.pendingVideo == nil {
+					h.pendingVideo = map[string]bool{}
+				}
+				h.pendingVideo[id] = true
+			} else {
+				delete(h.pendingVideo, id)
+			}
+			return
+		}
+		h.log.Warnf("call history video %s: %v", id, err)
 		return
 	}
+	if !video {
+		delete(h.pendingVideo, id)
+	}
+	if h.b == nil || h.b.st() != h.s {
+		return
+	}
+	v, ok := h.active.Load(id)
+	if !ok {
+		return // ended or not started locally: never resurrect it
+	}
+	m := v.(model.Message)
+	title, rest, _ := strings.Cut(m.Text, "\n")
+	want := "Voice call"
+	if video {
+		want = "Video call"
+	}
+	if title != want {
+		m.Text = want + "\n" + rest
+		if h.saveLocalCall(m, false) {
+			h.active.Store(id, m)
+		}
+	}
+}
+
+func (h *callHistory) CallEnded(id, state, reason string, connectedAt, endedAt int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.s.CallEnded(id, state, reason, time.Unix(endedAt, 0)); err != nil {
+		h.log.Warnf("call history end %s: %v", id, err)
+		delete(h.pendingVideo, id)
+		h.markEndedLocked(id)
+		return
+	}
+	h.markEndedLocked(id)
+	delete(h.pendingVideo, id)
 	if v, ok := h.active.LoadAndDelete(id); ok && h.b != nil && h.b.st() == h.s {
 		m := v.(model.Message)
 		title, _, _ := strings.Cut(m.Text, "\n")
@@ -107,7 +207,8 @@ func (h *callHistory) saveLocalCall(m model.Message, started bool) bool {
 // peer's canonical JID and the name comes from the contact store.
 func (b *Backend) callFrom(info voip.Info) model.Call {
 	c := model.Call{ID: info.ID, PeerJID: info.Peer, ChatJID: info.ChatJID, Direction: info.Direction,
-		State: info.State, InputID: info.InputID, OutputID: info.OutputID}
+		State: info.State, InputID: info.InputID, OutputID: info.OutputID,
+		Video: info.Video, VideoActive: info.VideoActive, Muted: info.Muted}
 	raw := info.ChatJID
 	if raw == "" {
 		raw = info.Peer
@@ -153,11 +254,25 @@ func (b *Backend) callOnline() error {
 // a timeout match errors.Is(err, model.ErrOffline).
 // Performs network and audio I/O; never call it on the GTK main thread.
 func (b *Backend) PlaceCall(ctx context.Context, target string) error {
+	return b.placeCall(ctx, target, false)
+}
+
+// PlaceVideoCall starts a video call to target (a user JID). Errors match
+// PlaceCall. Performs network and audio I/O; never call it on the GTK
+// main thread.
+func (b *Backend) PlaceVideoCall(ctx context.Context, target string) error {
+	return b.placeCall(ctx, target, true)
+}
+
+func (b *Backend) placeCall(ctx context.Context, target string, video bool) error {
 	ctx, done, opErr := b.op(ctx)
 	if opErr != nil {
 		return opErr
 	}
 	defer done()
+	if strings.HasSuffix(target, "@g.us") {
+		return fmt.Errorf("group calls: %w", model.ErrUnsupported)
+	}
 	v := b.vp()
 	if v == nil {
 		return ErrNotReady
@@ -165,7 +280,11 @@ func (b *Backend) PlaceCall(ctx context.Context, target string) error {
 	if err := b.callOnline(); err != nil {
 		return err
 	}
-	return markOffline(v.Place(ctx, target))
+	place := v.Place
+	if video {
+		place = v.PlaceVideo
+	}
+	return markOffline(place(ctx, target))
 }
 
 // AnswerCall accepts the ringing incoming call. Offline errors match
@@ -214,6 +333,37 @@ func (b *Backend) HangUp() error {
 		return nil
 	}
 	return v.Hangup()
+}
+
+// SetCallMuted mutes or unmutes the local microphone of the current call.
+// Performs audio I/O; never call it on the GTK main thread.
+func (b *Backend) SetCallMuted(muted bool) error {
+	done, opErr := b.op0()
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	v := b.vp()
+	if v == nil {
+		return ErrNotReady
+	}
+	err := v.SetMuted(muted)
+	if errors.Is(err, voip.ErrNoActiveCall) {
+		return fmt.Errorf("no active call: %w", model.ErrNotAllowed)
+	}
+	return err
+}
+
+// CallVideo returns the latest decoded inbound video frame and its
+// sequence number (0 when none has arrived). Only reads memory, so it
+// skips the session operation path used by blocking/media operations.
+func (b *Backend) CallVideo() (model.VideoFrame, uint64) {
+	v := b.vp()
+	if v == nil {
+		return model.VideoFrame{}, 0
+	}
+	f, seq := v.Frame()
+	return model.VideoFrame{Data: f.Data, Width: f.Width, Height: f.Height}, seq
 }
 
 // CurrentCall returns the current call state (State "idle" without one).
@@ -284,6 +434,7 @@ func (b *Backend) CallHistory(chatID string, limit int) ([]store.Call, error) {
 }
 
 var _ model.CallLog = (*Backend)(nil)
+var _ model.CallVideoService = (*Backend)(nil)
 
 func (b *Backend) DeleteCalls(ids []string, all bool) error {
 	done, err := b.op0()

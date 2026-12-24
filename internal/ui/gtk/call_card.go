@@ -14,6 +14,8 @@ type callCard struct {
 	h             *Host
 	chat          model.Chat
 	callback      bool
+	callbackVideo bool
+	isVideo       bool
 }
 
 var (
@@ -31,7 +33,11 @@ func init() {
 			click.SetButton(1)
 			click.ConnectReleased(func(n int, _, _ float64) {
 				if n == 1 && p.callback {
-					placeCall(p.h, p.chat)
+					if p.callbackVideo {
+						placeVideoCall(p.h, p.chat)
+					} else {
+						placeCall(p.h, p.chat)
+					}
 				}
 			})
 			p.root.AddController(click)
@@ -66,21 +72,19 @@ func (p *callCard) Bind(b BubbleBinding) bool {
 	title, detail, _ := strings.Cut(b.Msg.Text, "\n")
 	p.title.SetText(title)
 	video := strings.Contains(strings.ToLower(title), "video")
+	p.isVideo = video
 	p.voice.SetVisible(!video)
 	p.video.SetVisible(video)
 	p.chat = b.Chat
 	if p.chat.ID == "" {
 		p.chat.ID = b.Msg.ChatID
 	}
+	p.callbackVideo = video && callVideoService(p.h) != nil
 	p.callback = detail == "Click to call back" && p.chat.Kind == model.ChatDirect && callService(p.h) != nil
-	if detail == "Click to call back" {
-		switch {
-		case !p.callback:
-			detail = "Missed"
-		case video:
-			// PlaceCall currently places a voice call, even for a missed video call.
-			detail = "Call back by voice"
-		}
+	if detail == "Click to call back" && !p.callback {
+		detail = "Missed"
+	} else if detail == "Click to call back" && video && !p.callbackVideo {
+		detail = "Call back by voice"
 	}
 	p.detail.SetText(detail)
 	setClass(&p.root.Widget, "call-back", p.callback)
@@ -92,4 +96,7 @@ func (p *callCard) Bind(b BubbleBinding) bool {
 	setClass(&p.root.Widget, "missed", strings.HasPrefix(title, "Missed"))
 	return true
 }
-func (p *callCard) Unbind() { p.chat = model.Chat{}; p.callback = false }
+func (p *callCard) Unbind() {
+	p.chat = model.Chat{}
+	p.callback, p.callbackVideo, p.isVideo = false, false, false
+}

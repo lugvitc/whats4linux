@@ -32,8 +32,15 @@ type AudioDevices struct {
 	InputID, OutputID string // selected; "" = system default
 }
 
+// VideoFrame is one decoded, upright RGBA video frame of a call.
+// Data is immutable: Width*Height*4 bytes in R8G8B8A8 order.
+type VideoFrame struct {
+	Data          []byte
+	Width, Height int
+}
+
 // CallService places and controls voice calls; state changes arrive as
-// EventCall. Never call on the GTK main thread.
+// EventCall. Never call it on the GTK main thread.
 // *backend.Backend already has every method except ListAudioDevices.
 type CallService interface {
 	PlaceCall(ctx context.Context, target string) error
@@ -46,6 +53,17 @@ type CallService interface {
 	SetAudioOutput(id string) error
 }
 
+// CallVideoService is the optional video and microphone-mute half of the
+// call capability; *backend.Backend and fake.Backend implement it.
+type CallVideoService interface {
+	PlaceVideoCall(ctx context.Context, target string) error
+	SetCallMuted(muted bool) error
+	// CallVideo returns the newest decoded inbound video frame and its
+	// sequence number (0 when none). Only reads memory, so it may be
+	// called on the GTK main thread.
+	CallVideo() (VideoFrame, uint64)
+}
+
 // CallRecord is a locally logged call. EndedAt is zero while it is in progress.
 type CallRecord struct {
 	ID        string
@@ -54,6 +72,7 @@ type CallRecord struct {
 	Direction string // e.g. "incoming", "outgoing"
 	State     string
 	Reason    string
+	Video     bool
 	StartedAt time.Time
 	EndedAt   time.Time
 }

@@ -100,10 +100,11 @@ Ayatana AppIndicator.
 Check your GTK version with `pkg-config --modversion gtk4`. On distributions
 with an older GTK, including Ubuntu 24.04 and Debian 13, use the AppImage.
 
-The app uses libjpeg's DCT scaling to decode photos at display size. For
-outgoing video thumbnails and very large non-JPEG image previews, install
-FFmpeg with the `fd` protocol on `PATH`. You can still send those files
-without FFmpeg.
+The app uses libjpeg's DCT scaling to decode photos at display size. Install
+FFmpeg on `PATH`: it is required for call video (H.264 decoding and local
+camera encoding via `libx264`). It is also used for outgoing video thumbnails
+and very large non-JPEG image previews (those need the `fd` protocol), but you
+can still send those files without FFmpeg. Voice calls work without FFmpeg.
 
 The first build compiles the gotk4 bindings and can take several minutes.
 

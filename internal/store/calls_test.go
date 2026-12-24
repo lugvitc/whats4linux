@@ -8,12 +8,50 @@ import (
 	"time"
 )
 
+func TestCallHistoryVideo(t *testing.T) {
+	s := newTestStore(t)
+	t0 := time.Unix(1000, 0)
+	if err := s.CallStarted("v1", "a@s", "a@s", "incoming", "ringing", t0, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CallStarted("v2", "a@s", "a@s", "outgoing", "calling", t0.Add(time.Minute), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CallEnded("v1", "missed", "timeout", t0.Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.Calls("", 10)
+	if err != nil || len(all) != 2 || all[0].ID != "v2" || all[0].Video || !all[1].Video {
+		t.Fatalf("calls = %+v, %v", all, err)
+	}
+	if err := s.SetCallVideo("v2", true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Calls("", 1); err != nil || !got[0].Video {
+		t.Fatalf("upgraded = %+v, %v", got, err)
+	}
+	if err := s.SetCallVideo("missing", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SetCallVideo missing: %v", err)
+	}
+	if err := s.SetCallVideo("", true); err == nil {
+		t.Fatal("SetCallVideo empty id must fail")
+	}
+	// Restarting the same ID replaces its video flag too.
+	if err := s.CallStarted("v1", "a@s", "a@s", "incoming", "ringing", t0.Add(2*time.Minute), false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Calls("a@s", 1)
+	if err != nil || len(got) != 1 || got[0].Video || !got[0].EndedAt.IsZero() {
+		t.Fatalf("restarted = %+v, %v", got, err)
+	}
+}
+
 func TestCallHistory(t *testing.T) {
 	s := newTestStore(t)
 	t0 := time.Unix(1000, 0)
 	start := func(id, peer, chat string, at time.Time) {
 		t.Helper()
-		if err := s.CallStarted(id, peer, chat, "incoming", "ringing", at); err != nil {
+		if err := s.CallStarted(id, peer, chat, "incoming", "ringing", at, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -51,7 +89,7 @@ func TestCallHistory(t *testing.T) {
 func TestCallsLimit(t *testing.T) {
 	s := newTestStore(t)
 	for i := range maxPage + 5 {
-		if err := s.CallStarted(fmt.Sprint(i), "p", "c", "outgoing", "calling", time.Unix(int64(i), 0)); err != nil {
+		if err := s.CallStarted(fmt.Sprint(i), "p", "c", "outgoing", "calling", time.Unix(int64(i), 0), false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -68,14 +106,14 @@ func TestCallErrors(t *testing.T) {
 	if err := s.CallEnded("nope", "ended", "", time.Now()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("CallEnded unknown: %v", err)
 	}
-	if err := s.CallStarted("", "p", "c", "in", "s", time.Now()); err == nil {
+	if err := s.CallStarted("", "p", "c", "in", "s", time.Now(), false); err == nil {
 		t.Fatal("empty id must fail")
 	}
 	if err := s.CallEnded("", "s", "", time.Now()); err == nil || errors.Is(err, ErrNotFound) {
 		t.Fatalf("CallEnded empty id: %v", err)
 	}
 	mustExec(t, s, `DROP TABLE call_history`)
-	if err := s.CallStarted("x", "p", "c", "in", "s", time.Now()); err == nil {
+	if err := s.CallStarted("x", "p", "c", "in", "s", time.Now(), false); err == nil {
 		t.Fatal("CallStarted must fail")
 	}
 	if err := s.CallEnded("x", "s", "", time.Now()); err == nil || errors.Is(err, ErrNotFound) {
@@ -89,7 +127,7 @@ func TestCallErrors(t *testing.T) {
 func TestCallLogEdits(t *testing.T) {
 	s := newTestStore(t)
 	for _, id := range []string{"first", "second", "live"} {
-		if err := s.CallStarted(id, "user", "user", "incoming", "ringing", time.Now()); err != nil {
+		if err := s.CallStarted(id, "user", "user", "incoming", "ringing", time.Now(), false); err != nil {
 			t.Fatal(err)
 		}
 		if id != "live" {

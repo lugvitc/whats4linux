@@ -424,6 +424,12 @@ func (t *callsTab) row(r callListRow) gtk.Widgetter {
 		text += fmt.Sprintf(" (%d)", n)
 	}
 	status.Append(gtk.NewLabel(text))
+	if r.call.video {
+		badge := newIcon(callVideoIcon, 16, "")
+		setAccessibleLabel(badge, i18n.T("Video call"))
+		setAccessibleDescription(badge, i18n.T("Video call"))
+		status.Append(badge)
+	}
 	lines.Append(status)
 	stamp := gtk.NewLabel(callStamp(r.call.at, time.Now()))
 	stamp.AddCSSClass("chat-time")
@@ -456,14 +462,23 @@ func (t *callsTab) activate(pos uint) {
 			t.setMode(callsAdd)
 		}
 	default:
-		t.call(r.jid)
+		t.callKind(r.jid, r.call != nil && r.call.video)
 	}
 }
 
 func (t *callsTab) call(jid string) {
+	t.callKind(jid, false)
+}
+
+func (t *callsTab) callKind(jid string, video bool) {
 	name := t.name(jid)
 	t.setMode(callsHome)
-	placeCall(t.h, model.Chat{ID: jid, Name: name, Kind: model.ChatDirect})
+	chat := model.Chat{ID: jid, Name: name, Kind: model.ChatDirect}
+	if video && callVideoService(t.h) != nil {
+		placeVideoCall(t.h, chat)
+		return
+	}
+	placeCall(t.h, chat)
 }
 
 func (t *callsTab) favorite(jid string, on bool) {

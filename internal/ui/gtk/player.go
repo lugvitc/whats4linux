@@ -143,6 +143,7 @@ func shutdownMedia(h *Host) {
 	if activeStream != nil {
 		activeStream.Release()
 	}
+	sounds.stopAll()
 	if n := liveStreams.Load(); n > 0 {
 		log.Printf("media: %d media streams still open at shutdown", n)
 	}
@@ -587,6 +588,12 @@ func setAccessibleLabel(w interface {
 	UpdateProperty([]gtk.AccessibleProperty, []coreglib.Value)
 }, label string) {
 	w.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel}, []coreglib.Value{*coreglib.NewValue(label)})
+}
+
+func setAccessibleDescription(w interface {
+	UpdateProperty([]gtk.AccessibleProperty, []coreglib.Value)
+}, desc string) {
+	w.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyDescription}, []coreglib.Value{*coreglib.NewValue(desc)})
 }
 
 // playerParts tracks a session's bound player parts (screenshot actions).

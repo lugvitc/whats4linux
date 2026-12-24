@@ -3,6 +3,7 @@ package voip
 import (
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math"
 	"runtime"
 	"sync"
@@ -107,21 +108,12 @@ func openMic(deviceID string) (meowcaller.AudioSource, error) {
 		cfg.Capture.DeviceID = unsafe.Pointer(&id)
 	}
 
-	frames := make(chan []float32, 16)
-	var acc []float32
+	// One frame, overwritten by the newest capture: the player consumes one
+	// frame every 60 ms, so a deeper queue that fills while media is still
+	// connecting would permanently add that queue's worth of delay.
+	src := &micSource{frames: make(chan []float32, 1), done: make(chan struct{}), pinner: &pinner}
 	onData := func(_, in []byte, _ uint32) {
-		for i := 0; i+3 < len(in); i += 4 {
-			acc = append(acc, math.Float32frombits(binary.LittleEndian.Uint32(in[i:])))
-		}
-		for len(acc) >= meowcaller.FrameSamples {
-			f := make([]float32, meowcaller.FrameSamples)
-			copy(f, acc[:meowcaller.FrameSamples])
-			acc = acc[meowcaller.FrameSamples:]
-			select {
-			case frames <- f:
-			default:
-			}
-		}
+		src.capture(in)
 	}
 
 	dev, err := malgo.InitDevice(ctx.Context, cfg, malgo.DeviceCallbacks{Data: onData})
@@ -138,27 +130,101 @@ func openMic(deviceID string) (meowcaller.AudioSource, error) {
 		ctx.Free()
 		return nil, err
 	}
-	return &micSource{ctx: ctx, dev: dev, frames: frames, pinner: &pinner}, nil
+	src.ctx = ctx
+	src.dev = dev
+	return src, nil
 }
 
 type micSource struct {
 	ctx    *malgo.AllocatedContext
 	dev    *malgo.Device
-	frames <-chan []float32
+	frames chan []float32
+	done   chan struct{}
 	pinner *runtime.Pinner
 	once   sync.Once
+
+	mu    sync.Mutex
+	muted bool
+	acc   []float32
+}
+
+// capture converts one capture buffer into frames. While muted the input
+// is replaced with silence instead of speech so stale audio is never
+// queued, yet ReadFrame keeps advancing and the media send loop keeps the
+// relay alive.
+func (m *micSource) capture(in []byte) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := 0; i+3 < len(in); i += 4 {
+		var sample float32
+		if !m.muted {
+			sample = math.Float32frombits(binary.LittleEndian.Uint32(in[i:]))
+		}
+		m.acc = append(m.acc, sample)
+	}
+	for len(m.acc) >= meowcaller.FrameSamples {
+		f := make([]float32, meowcaller.FrameSamples)
+		copy(f, m.acc[:meowcaller.FrameSamples])
+		m.acc = m.acc[meowcaller.FrameSamples:]
+		m.pushFrame(f)
+	}
+}
+
+// pushFrame queues f, replacing the oldest queued frame when full so the
+// player always sends current audio instead of falling behind forever.
+func (m *micSource) pushFrame(f []float32) {
+	select {
+	case m.frames <- f:
+		return
+	default:
+	}
+	select {
+	case <-m.frames:
+	default:
+	}
+	select {
+	case m.frames <- f:
+	default:
+	}
+}
+
+// SetMuted drops already captured frames and switches capture between
+// speech and silence. A silence frame is also queued so a ReadFrame that
+// was already blocked wakes immediately and Player sends silence instead
+// of stalling the outbound media loop.
+func (m *micSource) SetMuted(muted bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.muted == muted {
+		return
+	}
+	m.muted = muted
+	m.acc = m.acc[:0]
+	for drained := false; !drained; {
+		select {
+		case <-m.frames:
+		default:
+			drained = true
+		}
+	}
+	if !muted {
+		return
+	}
+	m.pushFrame(make([]float32, meowcaller.FrameSamples))
 }
 
 func (m *micSource) ReadFrame() ([]float32, error) {
-	frame, ok := <-m.frames
-	if !ok {
-		return nil, nil
+	select {
+	case frame := <-m.frames:
+		return frame, nil
+	case <-m.done:
+		return nil, io.EOF
 	}
-	return frame, nil
 }
 
 func (m *micSource) Close() error {
 	m.once.Do(func() {
+		close(m.done) // unblock ReadFrame so a Player switching away is not stuck
 		_ = m.dev.Stop()
 		m.dev.Uninit()
 		_ = m.ctx.Uninit()

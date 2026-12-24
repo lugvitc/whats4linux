@@ -17,7 +17,7 @@ type HeaderAction struct {
 	Order    int    // built-ins: call 10, info 20
 	Icon     iconDef
 	Tooltip  string
-	Visible  func(chat model.Chat) bool // nil = always
+	Visible  func(h *Host, chat model.Chat) bool // nil = always
 	Activate func(h *Host, chat model.Chat)
 }
 

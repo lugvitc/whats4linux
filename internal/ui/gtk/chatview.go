@@ -323,7 +323,7 @@ func (v *ChatView) updateHeader(chat model.Chat) {
 			vis = chat.Kind != model.ChatGroup && !isChannelID(chat.ID)
 		case !e.builtin && e.action.Visible != nil:
 			vis = false
-			safeCall("header action "+e.id+" Visible", func() { vis = e.action.Visible(chat) })
+			safeCall("header action "+e.id+" Visible", func() { vis = e.action.Visible(host, chat) })
 		}
 		gtk.BaseWidget(e.widget).SetVisible(vis)
 	}

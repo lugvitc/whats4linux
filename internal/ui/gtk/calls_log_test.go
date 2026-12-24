@@ -28,6 +28,22 @@ func TestCallsGrouping(t *testing.T) {
 	}
 }
 
+func TestCallsGroupingVideo(t *testing.T) {
+	now := time.Date(2026, 11, 2, 0, 10, 0, 0, time.Local)
+	rec := func(id string, video bool, delta time.Duration) model.CallRecord {
+		return model.CallRecord{ID: id, PeerJID: "12345@s.whatsapp.net", State: "ended",
+			Direction: model.CallOutgoing, Video: video, StartedAt: now.Add(delta), EndedAt: now.Add(delta + time.Minute)}
+	}
+	calls := recentCalls([]model.CallRecord{
+		rec("v1", true, 0),
+		rec("v2", true, -time.Minute),
+		rec("a1", false, -2*time.Minute),
+	})
+	if len(calls) != 2 || !calls[0].video || calls[1].video || len(calls[0].ids) != 2 || calls[0].status != "Outgoing" {
+		t.Fatalf("video grouping %+v", calls)
+	}
+}
+
 func TestCallsDialJID(t *testing.T) {
 	if got := dialJID("+1 (202) 555-0123"); got != "12025550123@s.whatsapp.net" {
 		t.Fatal(got)

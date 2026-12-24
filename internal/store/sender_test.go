@@ -58,10 +58,10 @@ func TestRewriteSender(t *testing.T) {
 	if err := s.ApplyMessagePin(g2, "4", other, true, at, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CallStarted("call1", lid, lid, "incoming", "ringing", at); err != nil {
+	if err := s.CallStarted("call1", lid, lid, "incoming", "ringing", at, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CallStarted("call2", other, g2, "incoming", "ringing", at); err != nil {
+	if err := s.CallStarted("call2", other, g2, "incoming", "ringing", at, false); err != nil {
 		t.Fatal(err)
 	}
 

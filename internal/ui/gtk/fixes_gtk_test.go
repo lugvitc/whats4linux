@@ -156,7 +156,7 @@ func TestExtensionCallbacksContained(t *testing.T) {
 	registerMessageAction(MessageAction{ID: "vis-panics", Label: "A", Visible: func(MessageActionCtx) bool { panic("vis") },
 		Activate: func(MessageActionCtx) { ran++ }})
 	registerMessageAction(MessageAction{ID: "act-panics", Label: "B", DoubleClick: true, Activate: func(MessageActionCtx) { panic("act") }})
-	registerHeaderAction(HeaderAction{ID: "hdr", Icon: iconChatInfo, Visible: func(model.Chat) bool { panic("hv") },
+	registerHeaderAction(HeaderAction{ID: "hdr", Icon: iconChatInfo, Visible: func(*Host, model.Chat) bool { panic("hv") },
 		Activate: func(*Host, model.Chat) { panic("ha") }})
 	registerSidebarMenuItem(SidebarMenuItem{ID: "menu", Label: "M", Activate: func(*Host) { panic("menu") }})
 

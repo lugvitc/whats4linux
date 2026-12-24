@@ -1345,6 +1345,8 @@ func TestEveryOperationRefusesEndedSession(t *testing.T) {
 		"GroupMembers":         errOf(b.GroupMembers(ctx, dm)),
 		"SetTyping":            b.SetTyping(ctx, dm, true),
 		"PlaceCall":            b.PlaceCall(ctx, dm),
+		"PlaceVideoCall":       b.PlaceVideoCall(ctx, dm),
+		"SetCallMuted":         b.SetCallMuted(true),
 		"AnswerCall":           b.AnswerCall(),
 		"RejectCall":           b.RejectCall(),
 		"AudioDevices":         errOf(b.AudioDevices()),

@@ -60,6 +60,11 @@ func TestCallStatusText(t *testing.T) {
 			t.Errorf("callStatusText(%q,%q) = %q, want %q", c.state, c.dir, got, c.want)
 		}
 	}
+	video := callTestCall(model.CallStateRinging, model.CallIncoming)
+	video.Video = true
+	if got := callStatusText(video); got != "Incoming video call" {
+		t.Errorf("video ringing = %q", got)
+	}
 }
 
 func TestCallDisplayName(t *testing.T) {
@@ -235,6 +240,47 @@ func TestCallDurationText(t *testing.T) {
 	}
 }
 
+func TestCallMuteAndVideoHelpers(t *testing.T) {
+	ringing := callTestCall(model.CallStateRinging, model.CallIncoming)
+	if callMuteVisible(ringing) {
+		t.Fatal("mute shown while ringing")
+	}
+	for _, st := range []string{model.CallStateCalling, model.CallStateConnecting, model.CallStateActive} {
+		c := callTestCall(st, model.CallOutgoing)
+		if !callMuteVisible(c) {
+			t.Errorf("mute hidden in %s", st)
+		}
+		if callMuteLabel(c) != "Mute" {
+			t.Errorf("label %q", callMuteLabel(c))
+		}
+		c.Muted = true
+		if callMuteLabel(c) != "Unmute" {
+			t.Errorf("muted label %q", callMuteLabel(c))
+		}
+	}
+	if callMuteVisible(callTestCall(model.CallStateEnded, model.CallIncoming)) {
+		t.Fatal("mute shown after end")
+	}
+	for _, st := range []string{model.CallStateRinging, model.CallStateCalling, model.CallStateEnded} {
+		c := callTestCall(st, model.CallIncoming)
+		c.Video = true
+		if callHasVideo(c) {
+			t.Errorf("video shown in %s", st)
+		}
+	}
+	for _, st := range []string{model.CallStateConnecting, model.CallStateActive} {
+		c := callTestCall(st, model.CallIncoming)
+		c.Video = true
+		if !callHasVideo(c) {
+			t.Errorf("video hidden in %s", st)
+		}
+		c.Video = false
+		if callHasVideo(c) {
+			t.Errorf("video shown for voice call in %s", st)
+		}
+	}
+}
+
 func TestCallInProgress(t *testing.T) {
 	for st, want := range map[string]bool{
 		"": false, model.CallStateIdle: false, model.CallStateEnded: false,
@@ -265,5 +311,17 @@ func TestCallSameUser(t *testing.T) {
 		if got := callSameUser(c.a, c.b); got != c.want {
 			t.Errorf("callSameUser(%q, %q) = %v", c.a, c.b, got)
 		}
+	}
+}
+
+func TestFinishMuteIgnoresOlderCall(t *testing.T) {
+	ctl := &callCtl{muteBusy: true, muteID: "b"}
+	ctl.finishMute("a")
+	if !ctl.muteBusy || ctl.muteID != "b" {
+		t.Fatalf("late result cleared newer call: busy=%v id=%q", ctl.muteBusy, ctl.muteID)
+	}
+	ctl.finishMute("b")
+	if ctl.muteBusy || ctl.muteID != "" {
+		t.Fatalf("own result not cleared: busy=%v id=%q", ctl.muteBusy, ctl.muteID)
 	}
 }
