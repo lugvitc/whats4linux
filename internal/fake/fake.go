@@ -621,6 +621,31 @@ func (b *Backend) AvatarPath(ctx context.Context, jid string) (string, error) {
 	return b.avatars[jid], nil
 }
 
+// CoverPhotoPath returns the file path for a cover photo ID, or "" if not found.
+// The m4 scenario seeds CoverPhotoID "cover-aaraav-1" with a placeholder image.
+func (b *Backend) CoverPhotoPath(id string) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	// Map known cover photo IDs to their placeholder image paths.
+	switch id {
+	case "cover-aaraav-1":
+		// Check if the media dir has a cover photo file.
+		coverPath := filepath.Join(b.opts.MediaDir, "cover-aaraav-1.png")
+		if _, err := os.Stat(coverPath); err == nil {
+			return coverPath, nil
+		}
+		// Fall back to any asset starting with "cover-".
+		for name := range b.x.assets {
+			if strings.HasPrefix(name, "cover-") {
+				return filepath.Join(b.opts.MediaDir, name), nil
+			}
+		}
+		return "", nil
+	default:
+		return "", nil
+	}
+}
+
 func (b *Backend) incomingLoop(every time.Duration) {
 	defer b.wg.Done()
 	tick := time.NewTicker(every)
