@@ -69,9 +69,11 @@ func SaveSettings(data map[string]any) error {
 	for k, v := range data {
 		newData[k] = v
 	}
-	if _, ok := newData[notificationsKey]; !ok {
-		if cur, ok := settingsInstance.data[notificationsKey]; ok {
-			newData[notificationsKey] = cur
+	for _, k := range []string{notificationsKey, updateChannelKey, autoCheckUpdatesKey} {
+		if _, ok := newData[k]; !ok {
+			if cur, ok := settingsInstance.data[k]; ok {
+				newData[k] = cur
+			}
 		}
 	}
 	if err := settingsInstance.writeLocked(newData); err != nil {
