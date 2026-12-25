@@ -498,3 +498,494 @@ button.folder-option.active, .dark button.folder-option.active { border-color: t
 .dark .linked-chat .linked-avatar { box-shadow: 0 0 0 3px @panel_dark; }
 .linked-chat.selected .linked-avatar { box-shadow: 0 0 0 3px #e5e7eb; }
 .dark .linked-chat.selected .linked-avatar { box-shadow: 0 0 0 3px @dark_tertiary; }
+
+/* ---------- Events tab ---------- */
+.events-filters {
+  padding: 6px 12px 10px;
+}
+.events-section-heading {
+  padding: 12px 16px 6px;
+  font-size: 16px;
+  font-weight: 600;
+  color: @primary;
+}
+.dark .events-section-heading {
+  color: @dark_text;
+}
+list.events-list {
+  background: none;
+}
+list.events-list > row.events-row {
+  margin: 2px 8px;
+  padding: 4px 6px;
+  border-radius: 12px;
+  background: none;
+}
+list.events-list > row.events-row:hover {
+  background-color: @hover;
+}
+.dark list.events-list > row.events-row:hover {
+  background-color: @sheet_dark;
+}
+list.events-list > row.events-row:selected .events-card {
+  border-color: @accent;
+}
+.events-date-gutter {
+  padding-top: 8px;
+}
+.events-date-month {
+  font-size: 12px;
+  font-weight: 500;
+  color: @action;
+}
+.dark .events-date-month {
+  color: @accent;
+}
+.events-date-day {
+  font-size: 16px;
+  font-weight: 700;
+  color: @action;
+}
+.dark .events-date-day {
+  color: @accent;
+}
+.events-date-month.past,
+.events-date-day.past {
+  color: @secondary;
+}
+.dark .events-date-month.past,
+.dark .events-date-day.past {
+  color: @secondary_dark;
+}
+.events-card,
+.events-empty-card {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background-color: @panel;
+  border: 1px solid @divider;
+}
+.dark .events-card,
+.dark .events-empty-card {
+  background-color: @sheet_dark;
+  border-color: @divider_dark;
+}
+.events-empty-card {
+  margin: 8px 12px;
+}
+.events-card-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: @primary;
+}
+.dark .events-card-title {
+  color: @dark_text;
+}
+.events-rsvp-pill {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: @light_secondary;
+  color: @secondary;
+}
+.dark .events-rsvp-pill {
+  background-color: @dark_tertiary;
+  color: @secondary_dark;
+}
+.events-detail-header {
+  min-height: 56px;
+  padding: 0 16px;
+  border-bottom: 1px solid @divider;
+  background-color: @panel;
+}
+.dark .events-detail-header {
+  border-color: @divider_dark;
+  background-color: @panel_dark;
+}
+.events-detail-header-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: @primary;
+}
+.dark .events-detail-header-title {
+  color: @dark_text;
+}
+.events-detail-card {
+  margin: 0 24px;
+  padding: 28px;
+  border-radius: 16px;
+  background-color: @panel;
+  border: 1px solid @divider;
+}
+.dark .events-detail-card {
+  background-color: @sheet_dark;
+  border-color: @divider_dark;
+}
+.events-detail-title {
+  font-size: 24px;
+  font-weight: 700;
+  color: @primary;
+}
+.dark .events-detail-title {
+  color: @dark_text;
+}
+.events-detail-host {
+  margin-top: 8px;
+}
+.events-detail-host-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: @primary;
+}
+.dark .events-detail-host-name {
+  color: @dark_text;
+}
+.events-detail-muted {
+  font-size: 13px;
+  color: @secondary;
+}
+.dark .events-detail-muted {
+  color: @secondary_dark;
+}
+.events-detail-meta {
+  margin-top: 20px;
+}
+.events-detail-desc {
+  font-size: 14px;
+  color: @primary;
+  margin-top: 4px;
+}
+.dark .events-detail-desc {
+  color: @dark_text;
+}
+.events-notice {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background-color: @light_secondary;
+}
+.dark .events-notice {
+  background-color: @dark_tertiary;
+}
+.events-detail-rsvp-row {
+  margin-top: 20px;
+}
+button.events-detail-rsvp-btn {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  background-image: none;
+  box-shadow: none;
+  background-color: @light_secondary;
+  color: @primary;
+  border: 1px solid @divider;
+}
+.dark button.events-detail-rsvp-btn {
+  background-color: @dark_tertiary;
+  color: @dark_text;
+  border-color: @divider_dark;
+}
+button.events-detail-rsvp-btn.active {
+  background-color: @accent;
+  color: @on_accent;
+  border-color: @accent;
+}
+button.events-detail-rsvp-btn:hover {
+  background-color: alpha(@accent, 0.16);
+}
+.events-detail-actions {
+  margin-top: 16px;
+}
+button.events-detail-btn-primary,
+button.events-detail-btn-secondary {
+  min-height: 36px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  background-image: none;
+  box-shadow: none;
+}
+button.events-detail-btn-primary {
+  background-color: @accent;
+  color: @on_accent;
+  border: none;
+}
+button.events-detail-btn-primary:hover {
+  opacity: 0.92;
+}
+button.events-detail-btn-secondary {
+  background-color: transparent;
+  color: @primary;
+  border: 1px solid @divider;
+}
+.dark button.events-detail-btn-secondary {
+  color: @dark_text;
+  border-color: @divider_dark;
+}
+button.events-detail-btn-secondary:hover {
+  background-color: @hover;
+}
+.dark button.events-detail-btn-secondary:hover {
+  background-color: @hover_dark;
+}
+.events-detail-divider {
+  margin-top: 22px;
+  margin-bottom: 18px;
+  min-height: 1px;
+  background-color: @divider;
+}
+.dark .events-detail-divider {
+  background-color: @divider_dark;
+}
+.events-detail-section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: @primary;
+}
+.dark .events-detail-section-title {
+  color: @dark_text;
+}
+.events-guest-row {
+  padding: 6px 0;
+}
+.events-detail-privacy {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid @divider;
+}
+.dark .events-detail-privacy {
+  border-color: @divider_dark;
+}
+
+/* Create / Edit Event Modal (rendered inside root overlay, inherits .dark) */
+.events-create-dialog {
+  border-radius: 16px;
+  background-color: @panel;
+  color: @primary;
+  border: 1px solid @divider;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+}
+.dark .events-create-dialog {
+  background-color: @sheet_dark;
+  color: @dark_text;
+  border-color: @divider_dark;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+.events-create-header {
+  min-height: 56px;
+  padding: 0 16px 0 20px;
+  border-bottom: 1px solid @divider;
+  background-color: @panel;
+  border-radius: 16px 16px 0 0;
+}
+.dark .events-create-header {
+  border-color: @divider_dark;
+  background-color: @sheet_dark;
+}
+.events-create-footer {
+  padding: 12px 20px 16px;
+  border-top: 1px solid @divider;
+  background-color: @panel;
+  border-radius: 0 0 16px 16px;
+}
+.dark .events-create-footer {
+  border-color: @divider_dark;
+  background-color: @sheet_dark;
+}
+.events-create-caption {
+  font-size: 12px;
+  color: @secondary;
+}
+.dark .events-create-caption {
+  color: @secondary_dark;
+}
+.events-create-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: @primary;
+}
+.dark .events-create-label {
+  color: @dark_text;
+}
+entry.events-create-entry {
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background-color: @light_secondary;
+  color: @primary;
+  caret-color: @accent;
+  border: 1px solid @divider;
+  box-shadow: none;
+}
+.dark entry.events-create-entry {
+  background-color: @dark_tertiary;
+  color: @dark_text;
+  border-color: @divider_dark;
+}
+entry.events-create-entry:focus-within {
+  border-color: @accent;
+}
+.events-create-scroll {
+  border-radius: 10px;
+  background-color: @light_secondary;
+  border: 1px solid @divider;
+}
+.dark .events-create-scroll {
+  background-color: @dark_tertiary;
+  border-color: @divider_dark;
+}
+textview.events-create-textview,
+textview.events-create-textview text {
+  background-color: transparent;
+  color: @primary;
+  caret-color: @accent;
+}
+.dark textview.events-create-textview,
+.dark textview.events-create-textview text {
+  background-color: transparent;
+  color: @dark_text;
+}
+.events-create-switch-row {
+  padding: 4px 0;
+}
+.events-create-status {
+  font-size: 13px;
+  color: @destructive;
+}
+.dark .events-create-status {
+  color: @destructive_dark;
+}
+button.events-create-submit {
+  padding: 8px 20px;
+  min-height: 36px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  background-image: none;
+  box-shadow: none;
+  border: none;
+  background-color: @accent;
+  color: @on_accent;
+}
+button.events-create-submit:disabled {
+  opacity: 0.45;
+}
+
+/* Interactive Event Bubble Card (in-chat) */
+.msg-bubble.event {
+  min-width: 276px;
+}
+.event-bubble-card {
+  padding: 2px 0;
+}
+.event-bubble-date {
+  min-width: 46px;
+  min-height: 46px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background-color: alpha(@accent, 0.16);
+}
+.event-bubble-month {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: @action;
+}
+.dark .event-bubble-month {
+  color: @accent;
+}
+.event-bubble-day {
+  font-size: 18px;
+  font-weight: 700;
+  color: @primary;
+}
+.dark .event-bubble-day {
+  color: @dark_text;
+}
+.event-bubble-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: @primary;
+}
+.dark .event-bubble-title {
+  color: @dark_text;
+}
+.event-bubble-meta {
+  font-size: 12px;
+  color: @secondary;
+}
+.dark .event-bubble-meta {
+  color: @secondary_dark;
+}
+.event-bubble-desc {
+  font-size: 13px;
+  color: @primary;
+}
+.dark .event-bubble-desc {
+  color: @dark_text;
+}
+.event-bubble-notice {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background-color: alpha(@primary, 0.08);
+  color: @secondary;
+}
+.dark .event-bubble-notice {
+  background-color: alpha(white, 0.1);
+  color: @secondary_dark;
+}
+.event-bubble-sep {
+  background-color: alpha(@primary, 0.1);
+  min-height: 1px;
+  margin-top: 2px;
+}
+.dark .event-bubble-sep {
+  background-color: alpha(white, 0.12);
+}
+.event-bubble-rsvp-row,
+.event-bubble-actions {
+  margin-top: 2px;
+}
+button.event-bubble-rsvp,
+button.event-bubble-action,
+button.event-bubble-action-primary {
+  padding: 5px 10px;
+  min-height: 30px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  background-image: none;
+  box-shadow: none;
+  background-color: alpha(@primary, 0.06);
+  color: @primary;
+  border: 1px solid alpha(@primary, 0.12);
+}
+.dark button.event-bubble-rsvp,
+.dark button.event-bubble-action,
+.dark button.event-bubble-action-primary {
+  background-color: alpha(white, 0.08);
+  color: @dark_text;
+  border-color: alpha(white, 0.14);
+}
+button.event-bubble-action-primary {
+  color: @action;
+}
+.dark button.event-bubble-action-primary {
+  color: @accent;
+}
+button.event-bubble-rsvp.active {
+  background-color: @accent;
+  color: @on_accent;
+  border-color: @accent;
+}
+button.event-bubble-rsvp:hover,
+button.event-bubble-action:hover,
+button.event-bubble-action-primary:hover {
+  background-color: alpha(@accent, 0.18);
+}

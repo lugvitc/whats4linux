@@ -62,6 +62,7 @@ const (
 	KindPinNotice
 	KindGroupNotice
 	KindCall
+	KindEvent
 )
 
 func (k MessageKind) IsNotice() bool {
@@ -132,8 +133,9 @@ type Message struct {
 	// an update carries nil.
 	Quote       *Quote       // ReplyToID != ""
 	Media       *Media       // image/video/audio/document/sticker
-	Poll        *Poll        // KindPoll
-	Contact     *ContactCard // KindContact
+	Poll        *Poll          // KindPoll
+	Event       *CalendarEvent // KindEvent
+	Contact     *ContactCard   // KindContact
 	LinkPreview *LinkPreview // text with a preview card
 	Reactions   *ReactionSet // nil = none loaded; empty Items = none
 	// Card is the business card (buttons, list, template, interactive) of
