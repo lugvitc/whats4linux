@@ -2,7 +2,7 @@ package store
 
 // schemaVersion is stored in PRAGMA user_version. Open refuses databases
 // written by a newer schema and upgrades older ones with migrations.
-const schemaVersion = 16
+const schemaVersion = 17
 
 // schemaSQL is the version 1 data.db schema. Message-scoped auxiliary tables
 // keep the columns of their predecessors in internal/query, re-keyed on
@@ -262,6 +262,10 @@ CREATE INDEX IF NOT EXISTS sticker_sources ON message_media(file_sha256) WHERE t
 ) WITHOUT ROWID;`,
 	// 16: remember whether a call was a video call.
 	`ALTER TABLE call_history ADD COLUMN video INTEGER NOT NULL DEFAULT 0;`,
+	// 17: index messages.seq (MAX(seq) in Open) and pending outgoing sends
+	// (MarkInterruptedSends) so startup never full-scans large histories.
+	`CREATE INDEX IF NOT EXISTS messages_max_seq ON messages(seq);
+CREATE INDEX IF NOT EXISTS messages_pending_send ON messages(status) WHERE from_me = 1 AND status = 0;`,
 }
 
 const (
