@@ -52,6 +52,7 @@ type fakeWA struct {
 	presence           func(ctx context.Context, state types.Presence) error
 	chatPresence       func(ctx context.Context, jid types.JID, state types.ChatPresence, media types.ChatPresenceMedia) error
 	sendAppState       func(ctx context.Context, patch appstate.PatchInfo) error
+	setStatusMessage   func(ctx context.Context, status types.SetStatusInput) error
 	fetchAppState      func(ctx context.Context, name appstate.WAPatchName) error
 	joinedGroups       func(ctx context.Context) ([]*types.GroupInfo, error)
 	groupInfo          func(ctx context.Context, jid types.JID) (*types.GroupInfo, error)
@@ -385,6 +386,14 @@ func (f *fakeWA) FetchAppState(ctx context.Context, name appstate.WAPatchName, _
 	f.record("FetchAppState")
 	if f.fetchAppState != nil {
 		return f.fetchAppState(ctx, name)
+	}
+	return nil
+}
+
+func (f *fakeWA) SetStatusMessage(ctx context.Context, status types.SetStatusInput) error {
+	f.record("SetStatusMessage")
+	if f.setStatusMessage != nil {
+		return f.setStatusMessage(ctx, status)
 	}
 	return nil
 }

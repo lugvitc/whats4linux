@@ -79,6 +79,7 @@ type Backend struct {
 	done      chan struct{}
 	wg        sync.WaitGroup
 	closeOnce sync.Once
+	selfName  string // logged-in account's push name (Self, SetPushName)
 
 	liveStarted map[string]bool // "live" scenario: chats whose script runs
 
@@ -163,6 +164,7 @@ func New(opts Options) (*Backend, error) {
 		needQR:   opts.Scenario == "login" || opts.Scenario == "login-timeout",
 		expireQR: opts.Scenario == "login-timeout",
 		x:        sc.x,
+		selfName: selfProfileName,
 		call:     model.Call{State: model.CallStateIdle},
 		inflight: map[msgKey]chan struct{}{},
 	}
@@ -351,7 +353,49 @@ func (b *Backend) Self(ctx context.Context) (model.Profile, error) {
 	if err := ctx.Err(); err != nil {
 		return model.Profile{}, err
 	}
-	return model.Profile{JID: selfJID, Name: selfProfileName}, nil
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return model.Profile{}, ErrClosed
+	}
+	return model.Profile{JID: selfJID, Name: b.selfName}, nil
+}
+
+// SetPushName updates the logged-in account's push name.
+func (b *Backend) SetPushName(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return ErrClosed
+	}
+	b.selfName = name
+	if ci, ok := b.x.contacts[selfJID]; ok {
+		ci.PushName = name
+		b.x.contacts[selfJID] = ci
+	}
+	return nil
+}
+
+// SetStatusMessage updates the logged-in account's About text.
+func (b *Backend) SetStatusMessage(ctx context.Context, text string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return ErrClosed
+	}
+	ci := b.x.contacts[selfJID]
+	if ci.JID == "" {
+		ci = model.ContactInfo{JID: selfJID, Name: b.selfName, PushName: b.selfName, Phone: phoneOf(selfJID)}
+	}
+	ci.About = text
+	b.x.contacts[selfJID] = ci
+	return nil
 }
 
 // ListChats returns a copy of the chat list: pinned first, then newest first.
@@ -575,6 +619,37 @@ func (b *Backend) AvatarPath(ctx context.Context, jid string) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.avatars[jid], nil
+}
+
+// CoverPhotoPath returns the file path for a cover photo ID, or "" if not found.
+// The m4 scenario seeds CoverPhotoID "cover-aaraav-1" with a placeholder image.
+func (b *Backend) CoverPhotoPath(id string) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if strings.TrimSpace(id) == "" || b.opts.MediaDir == "" {
+		return "", nil
+	}
+	// Map known cover photo IDs to their placeholder image paths.
+	switch id {
+	case "cover-aaraav-1":
+		// Check if the media dir has a cover photo file.
+		coverPath := filepath.Join(b.opts.MediaDir, "cover-aaraav-1.png")
+		if _, err := os.Stat(coverPath); err == nil {
+			return coverPath, nil
+		}
+		// Fall back to any existing asset starting with "cover-".
+		for name := range b.x.assets {
+			if strings.HasPrefix(name, "cover-") {
+				p := filepath.Join(b.opts.MediaDir, name)
+				if _, err := os.Stat(p); err == nil {
+					return p, nil
+				}
+			}
+		}
+		return "", nil
+	default:
+		return "", nil
+	}
 }
 
 func (b *Backend) incomingLoop(every time.Duration) {
