@@ -235,6 +235,20 @@ textview.customcss-text, textview.customcss-text > text {
 .customcss-placeholder { margin: 12px; font-family: monospace; font-size: 14px; opacity: 0.65; }
 .advanced-section { padding-top: 20px; border-top: 1px solid @divider; }
 .dark .advanced-section { border-top-color: @divider_dark; }
+.settings-updates { margin-top: 16px; }
+progressbar.settings-update-progress trough {
+  min-height: 6px;
+  border-radius: 999px;
+  background-color: @light_secondary;
+}
+.dark progressbar.settings-update-progress trough {
+  background-color: @dark_tertiary;
+}
+progressbar.settings-update-progress progress {
+  min-height: 6px;
+  border-radius: 999px;
+  background-color: @accent;
+}
 
 /* The row a settings search result opened (settings_search.go reveal). */
 .settings-search-hit {
