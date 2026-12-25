@@ -86,10 +86,12 @@ func statusAdvances(col string) string {
 }
 
 // MarkInterruptedSends gives messages left pending by a previous process an
-// honest state before any new send can start.
+// honest state before any new send can start. The literal StatusPending
+// lets SQLite match the partial messages_pending_send index.
 func (s *Store) MarkInterruptedSends() error {
+	q := fmt.Sprintf("UPDATE messages SET status=? WHERE from_me=1 AND status=%d", model.StatusPending)
 	return s.write(func(tx *sql.Tx) error {
-		_, err := tx.Exec("UPDATE messages SET status=? WHERE from_me=1 AND status=?", model.StatusUnconfirmed, model.StatusPending)
+		_, err := tx.Exec(q, model.StatusUnconfirmed)
 		return err
 	})
 }
