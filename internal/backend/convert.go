@@ -47,6 +47,7 @@ type converted struct {
 	preview *store.LinkPreview
 	poll    *store.Poll
 	card    *model.BusinessCard // business card (buttons, list, template, interactive)
+	event   *model.CalendarEvent
 	// noBump: storing the message must not move its chat's preview or
 	// order when the chat already has activity (an orphan history edit
 	// stands for an older message; its time is the edit's).
@@ -421,6 +422,43 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 		if poll.GetEndTime() > 0 {
 			c.poll.EndTime = time.UnixMilli(poll.GetEndTime())
 		}
+	case msg.GetEventMessage() != nil:
+		ev := msg.GetEventMessage()
+		ci = ev.GetContextInfo()
+		m.Kind = model.KindEvent
+		m.Text = validUTF8(ev.GetName())
+		ce := &model.CalendarEvent{
+			ID:          m.ID,
+			ChatID:      m.ChatID,
+			HostJID:     m.SenderID,
+			HostName:    m.SenderName,
+			Title:       validUTF8(ev.GetName()),
+			Description: validUTF8(ev.GetDescription()),
+			JoinLink:    validUTF8(ev.GetJoinLink()),
+			IsCall:      ev.GetIsScheduleCall(),
+			Canceled:    ev.GetIsCanceled(),
+		}
+		if loc := ev.GetLocation(); loc != nil {
+			l := loc.GetName()
+			if l == "" {
+				l = loc.GetAddress()
+			}
+			ce.Location = validUTF8(l)
+		}
+		if ev.GetStartTime() > 0 {
+			ce.StartAt = time.Unix(ev.GetStartTime(), 0)
+		}
+		if ev.GetEndTime() > 0 {
+			ce.EndAt = time.Unix(ev.GetEndTime(), 0)
+		}
+		if m.FromMe {
+			if ce.HostName == "" {
+				ce.HostName = "You"
+			}
+			ce.Going = 1
+			ce.SelfRSVP = model.EventRSVPGoing
+		}
+		c.event = ce
 	default:
 		if cc, ok := businessCard(msg); ok {
 			fillCard(c, cc, canon)

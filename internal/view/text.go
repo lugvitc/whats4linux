@@ -22,6 +22,8 @@ func Placeholder(kind model.MessageKind, fileName string) string {
 		return "Sticker"
 	case model.KindPoll:
 		return "📊 Poll"
+	case model.KindEvent:
+		return "📅 Event"
 	case model.KindLocation:
 		return "📍 Location"
 	case model.KindContact:

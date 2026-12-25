@@ -276,6 +276,9 @@ func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 	if c.card != nil {
 		b.warnIf(b.st().SaveBusinessCard(m.ChatID, m.ID, *c.card), "save business card", m)
 	}
+	if c.event != nil {
+		b.warnIf(b.st().SaveEvent(*c.event), "save calendar event", m)
+	}
 	b.runStoredHooks(m, live || c.sent)
 	// Unsupported payloads are kept but hidden (store.Hidden: reads skip
 	// them, the chat previews its newest visible message); they never count
