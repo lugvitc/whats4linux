@@ -48,6 +48,11 @@ func kindSnippet(k model.MessageKind, fileName, question string) string {
 			return "📊 " + q
 		}
 		return "📊 Poll"
+	case model.KindEvent:
+		if q := cleanLine(question); q != "" {
+			return "📅 " + q
+		}
+		return "📅 Event"
 	case model.KindContact:
 		return "👤 Contact"
 	case model.KindLocation:

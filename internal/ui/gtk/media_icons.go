@@ -23,6 +23,8 @@ func mediaIconDef(kind model.MessageKind) iconDef {
 		return iconPickerSticker
 	case model.KindPoll:
 		return iconDef{24, iconPollAttach}
+	case model.KindEvent:
+		return railEvents
 	case model.KindContact:
 		return iconDef{24, iconContactAttach}
 	case model.KindLocation:
@@ -37,7 +39,7 @@ func mediaIconDef(kind model.MessageKind) iconDef {
 func mediaLabel(s string) string {
 	first, rest, _ := strings.Cut(s, " ")
 	switch first {
-	case "📷", "🎥", "🎞", "🎵", "📄", "📊", "👤", "📍", "🚫":
+	case "📷", "🎥", "🎞", "🎵", "📄", "📊", "📅", "👤", "📍", "🚫":
 		return rest
 	}
 	return s
