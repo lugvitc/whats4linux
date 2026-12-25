@@ -11,6 +11,13 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
+// Community + subgroup stacked avatar geometry inside the rowAvatarSize
+// (48px) column. Smaller icons give a cleaner offset between parent and group.
+const (
+	pairParentAvatarSize = 28
+	pairGroupAvatarSize  = 26
+)
+
 // Keep the same avatar widgets when a list item is rebound. Changing JIDs
 // invalidates in-flight loads and drops the previous picture immediately.
 type communityPair struct {
@@ -51,15 +58,22 @@ func (p *communityPair) reload(jid string) {
 
 func (r *chatRow) bindCommunity(c model.Chat) {
 	if r.pair == nil {
-		p := &communityPair{root: gtk.NewOverlay(), parent: newSquareAvatar(r.host, "", "", 30), group: newRoundGroupAvatar(r.host, "", "", 30)}
+		p := &communityPair{
+			root:   gtk.NewOverlay(),
+			parent: newSquareAvatar(r.host, "", "", pairParentAvatarSize),
+			group:  newRoundGroupAvatar(r.host, "", "", pairGroupAvatarSize),
+		}
 		// As large as a chat row's avatar at every UI scale: the names of
 		// community rows line up with the other chats'.
 		root := p.root
+		side := scaleSize(rowAvatarSize, uiScalePercent)
+		root.SetSizeRequest(side, side)
+		root.SetHAlign(gtk.AlignCenter)
+		root.SetVAlign(gtk.AlignCenter)
 		followUIScale(root, func(percent int) {
 			side := scaleSize(rowAvatarSize, percent)
 			root.SetSizeRequest(side, side)
 		})
-		p.root.SetVAlign(gtk.AlignCenter)
 		p.parent.root.SetHAlign(gtk.AlignStart)
 		p.parent.root.SetVAlign(gtk.AlignStart)
 		p.root.SetChild(p.parent.root)
