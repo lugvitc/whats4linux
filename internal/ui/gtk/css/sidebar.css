@@ -494,7 +494,7 @@ button.folder-option.active, .dark button.folder-option.active { border-color: t
 .chat-row.linked-chat { min-height: 70px; padding: 10px 12px; }
 .linked-chat .chat-row-text { border-spacing: 0 5px; }
 .linked-chat .chat-row-top { margin-bottom: 0; }
-.linked-chat .linked-avatar { box-shadow: 0 0 0 3px @panel; }
-.dark .linked-chat .linked-avatar { box-shadow: 0 0 0 3px @panel_dark; }
-.linked-chat.selected .linked-avatar { box-shadow: 0 0 0 3px #e5e7eb; }
-.dark .linked-chat.selected .linked-avatar { box-shadow: 0 0 0 3px @dark_tertiary; }
+.linked-chat .linked-avatar { box-shadow: 0 0 0 2px @panel; }
+.dark .linked-chat .linked-avatar { box-shadow: 0 0 0 2px @panel_dark; }
+.linked-chat.selected .linked-avatar { box-shadow: 0 0 0 2px #e5e7eb; }
+.dark .linked-chat.selected .linked-avatar { box-shadow: 0 0 0 2px @dark_tertiary; }
