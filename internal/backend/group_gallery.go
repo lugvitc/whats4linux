@@ -7,7 +7,10 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-var _ model.MediaGallery = (*Backend)(nil)
+var (
+	_ model.MediaGallery       = (*Backend)(nil)
+	_ model.GlobalMediaGallery = (*Backend)(nil)
+)
 
 // maxGalleryChatLen bounds the chat JIDs accepted from the UI.
 const maxGalleryChatLen = 1024
@@ -61,5 +64,39 @@ func (b *Backend) ChatGallery(ctx context.Context, chatID string, kind model.Gal
 	}
 	b.fillSenderNames(msgs)
 	b.enrich(id, msgs)
+	return msgs, nil
+}
+
+// GlobalGallery pages media, links, or documents across all chats
+// newest→oldest, strictly before `before` (nil = newest).
+func (b *Backend) GlobalGallery(ctx context.Context, kind model.GalleryKind, limit int, before *model.Cursor) ([]model.Message, error) {
+	_, done, err := b.op(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	kinds, links, err := galleryKinds(kind)
+	if err != nil {
+		return nil, err
+	}
+	msgs, err := b.st().GlobalGalleryMessages(kinds, links, limit, before)
+	if err != nil {
+		return nil, err
+	}
+	b.fillSenderNames(msgs)
+	byChat := make(map[string][]int)
+	for i := range msgs {
+		byChat[msgs[i].ChatID] = append(byChat[msgs[i].ChatID], i)
+	}
+	for chatID, idxs := range byChat {
+		sub := make([]model.Message, len(idxs))
+		for j, idx := range idxs {
+			sub[j] = msgs[idx]
+		}
+		b.enrich(chatID, sub)
+		for j, idx := range idxs {
+			msgs[idx] = sub[j]
+		}
+	}
 	return msgs, nil
 }

@@ -1,0 +1,793 @@
+/* Global Media Hub overlay & Media Viewer overlay.
+ * Matches native base.css tokens (@panel, @sheet_dark, @divider, @primary, @accent). */
+
+.media-hub-scrim {
+	background-color: rgba(11, 20, 26, 0.52);
+}
+
+.dark .media-hub-scrim {
+	background-color: rgba(0, 0, 0, 0.65);
+}
+
+.media-hub-modal-card {
+	background-color: @panel;
+	color: @primary;
+	border: none;
+	border-radius: 16px;
+	box-shadow: 0 20px 60px rgba(0, 0, 0, 0.42);
+	overflow: hidden;
+}
+
+.dark .media-hub-modal-card {
+	background-color: @sheet_dark;
+	color: @dark_text;
+}
+
+/* Header */
+.media-hub-header {
+	padding: 12px 18px;
+	border-bottom: 1px solid @divider;
+	background-color: @panel;
+}
+
+.dark .media-hub-header {
+	border-bottom-color: @divider_dark;
+	background-color: @sheet_dark;
+}
+
+.media-hub-title {
+	font-size: 16px;
+	font-weight: 600;
+	color: @primary;
+}
+
+.dark .media-hub-title {
+	color: @dark_text;
+}
+
+.media-hub-sub {
+	font-size: 12px;
+	color: @secondary;
+}
+
+.dark .media-hub-sub {
+	color: @dark_muted;
+}
+
+button.media-hub-tab {
+	background: transparent;
+	border: none;
+	border-bottom: 2px solid transparent;
+	border-radius: 0;
+	padding: 8px 18px;
+	font-size: 14px;
+	font-weight: 500;
+	color: @secondary;
+	box-shadow: none;
+}
+
+.dark button.media-hub-tab {
+	color: @dark_muted;
+}
+
+button.media-hub-tab:hover {
+	color: @primary;
+	background-color: @hover;
+}
+
+.dark button.media-hub-tab:hover {
+	color: @dark_text;
+	background-color: @hover_dark;
+}
+
+button.media-hub-tab.active {
+	color: @accent;
+	border-bottom-color: @accent;
+	font-weight: 600;
+}
+
+button.media-hub-action-active {
+	background-color: alpha(@accent, 0.14);
+	color: @accent;
+}
+
+/* Search pill in header center (matches live WhatsApp Web 04_search_mode.png) */
+.media-hub-search-pill {
+	min-height: 36px;
+	padding: 0 8px 0 14px;
+	border-radius: 999px;
+	border: 1.5px solid @accent;
+	background-color: @panel;
+}
+
+.dark .media-hub-search-pill {
+	background-color: @sheet_dark;
+}
+
+.media-hub-search-icon {
+	color: @secondary;
+}
+
+.dark .media-hub-search-icon {
+	color: @dark_muted;
+}
+
+.media-hub-search-input {
+	background: transparent;
+	border: none;
+	box-shadow: none;
+	color: @primary;
+	font-size: 13px;
+	padding: 0;
+}
+
+.dark .media-hub-search-input {
+	color: @dark_text;
+}
+
+button.media-hub-cancel-btn {
+	border-radius: 999px;
+	padding: 4px 12px;
+	min-height: 32px;
+	background: transparent;
+}
+
+.media-hub-cancel-label {
+	font-size: 13px;
+	font-weight: 500;
+	color: @primary;
+}
+
+.dark .media-hub-cancel-label {
+	color: @dark_text;
+}
+
+/* Toolbar & bottom bulk selection bar (matches live WhatsApp Web 05_select_mode.png) */
+.media-hub-toolbar {
+	padding: 6px 18px;
+	border-bottom: 1px solid @divider;
+	background-color: @panel;
+}
+
+.dark .media-hub-toolbar {
+	border-bottom-color: @divider_dark;
+	background-color: @sheet_dark;
+}
+
+.media-hub-selbar {
+	padding: 10px 18px;
+	border-top: 1px solid @divider;
+	background-color: @panel;
+}
+
+.dark .media-hub-selbar {
+	border-top-color: @divider_dark;
+	background-color: @sheet_dark;
+}
+
+.media-hub-sel-size {
+	font-size: 13px;
+	font-weight: 500;
+	font-feature-settings: "tnum";
+	color: #d93025;
+}
+
+.dark .media-hub-sel-size {
+	color: #f28b82;
+}
+
+.media-hub-sel-count {
+	font-size: 13px;
+	font-weight: 500;
+	font-feature-settings: "tnum";
+	color: @secondary;
+}
+
+.dark .media-hub-sel-count {
+	color: @dark_muted;
+}
+
+button.media-hub-sel-icon-btn {
+	background: transparent;
+	border: none;
+	border-radius: 999px;
+	min-width: 36px;
+	min-height: 36px;
+	padding: 0;
+	color: @primary;
+	box-shadow: none;
+}
+
+.dark button.media-hub-sel-icon-btn {
+	color: @dark_text;
+}
+
+button.media-hub-sel-icon-btn:hover {
+	background-color: @hover;
+}
+
+.dark button.media-hub-sel-icon-btn:hover {
+	background-color: @hover_dark;
+}
+
+button.media-hub-sel-icon-btn.danger {
+	color: #d93025;
+}
+
+.dark button.media-hub-sel-icon-btn.danger {
+	color: #f28b82;
+}
+
+button.media-hub-sel-icon-btn:disabled {
+	opacity: 0.4;
+}
+
+button.media-hub-sel-fwd-btn {
+	background-color: @accent;
+	border: none;
+	border-radius: 999px;
+	min-width: 44px;
+	min-height: 36px;
+	padding: 0 12px;
+	color: @on_accent;
+	box-shadow: none;
+}
+
+button.media-hub-sel-fwd-btn image,
+button.media-hub-sel-fwd-btn * {
+	color: @on_accent;
+}
+
+.dark button.media-hub-sel-fwd-btn {
+	background-color: #ffffff;
+	color: #111b21;
+}
+
+.dark button.media-hub-sel-fwd-btn image,
+.dark button.media-hub-sel-fwd-btn * {
+	color: #111b21;
+}
+
+button.media-hub-sel-fwd-btn:disabled {
+	background-color: alpha(@primary, 0.12);
+	color: alpha(@primary, 0.35);
+	opacity: 1;
+}
+
+.dark button.media-hub-sel-fwd-btn:disabled {
+	background-color: rgba(255, 255, 255, 0.14);
+	color: rgba(255, 255, 255, 0.35);
+	opacity: 1;
+}
+
+.media-hub-search {
+	min-height: 34px;
+	padding: 0 12px;
+	border-radius: 10px;
+	border: 1px solid @divider;
+	background-color: @panel;
+	color: @primary;
+	font-size: 13px;
+}
+
+.dark .media-hub-search {
+	border-color: @divider_dark;
+	background-color: @sheet_dark;
+	color: @dark_text;
+}
+
+.media-hub-search:focus-within {
+	border-color: @accent;
+}
+
+button.media-hub-chip {
+	background: transparent;
+	border: 1px solid @divider;
+	border-radius: 999px;
+	padding: 4px 12px;
+	min-height: 28px;
+	font-size: 12px;
+	font-weight: 500;
+	color: @primary;
+	box-shadow: none;
+}
+
+.dark button.media-hub-chip {
+	border-color: @divider_dark;
+	color: @dark_text;
+}
+
+button.media-hub-chip:hover {
+	background-color: alpha(@primary, 0.06);
+}
+
+.dark button.media-hub-chip:hover {
+	background-color: alpha(@dark_text, 0.08);
+}
+
+button.media-hub-chip.active {
+	background-color: @accent;
+	border-color: @accent;
+	color: @on_accent;
+}
+
+button.media-hub-chip.danger {
+	border-color: alpha(#d93025, 0.45);
+	color: #d93025;
+}
+
+.dark button.media-hub-chip.danger {
+	border-color: alpha(#f28b82, 0.5);
+	color: #f28b82;
+}
+
+button.media-hub-chip.danger:hover {
+	background-color: alpha(#d93025, 0.12);
+}
+
+button.media-hub-chip:disabled {
+	opacity: 0.45;
+}
+
+/* Sort & tile context menus */
+.media-hub-popover-list {
+	padding: 6px;
+	min-width: 190px;
+}
+
+.media-hub-popover-section {
+	font-size: 11px;
+	font-weight: 600;
+	color: @secondary;
+	padding: 6px 12px 2px 12px;
+}
+
+.dark .media-hub-popover-section {
+	color: @dark_muted;
+}
+
+.media-hub-popover-sep {
+	margin: 4px 8px;
+}
+
+.media-hub-radio {
+	min-width: 16px;
+	min-height: 16px;
+	border-radius: 999px;
+	border: 2px solid @secondary;
+	background: transparent;
+}
+
+.dark .media-hub-radio {
+	border-color: @dark_muted;
+}
+
+.media-hub-radio.checked {
+	border-color: @accent;
+}
+
+.media-hub-radio-dot {
+	min-width: 8px;
+	min-height: 8px;
+	border-radius: 999px;
+	background-color: @accent;
+}
+
+button.media-hub-menu-item {
+	background: transparent;
+	border: none;
+	border-radius: 8px;
+	padding: 8px 12px;
+	font-size: 13px;
+	color: @primary;
+	box-shadow: none;
+}
+
+.dark button.media-hub-menu-item {
+	color: @dark_text;
+}
+
+button.media-hub-menu-item:hover {
+	background-color: @hover;
+}
+
+.dark button.media-hub-menu-item:hover {
+	background-color: @hover_dark;
+}
+
+/* Square media tiles */
+.media-hub-grid {
+	padding: 2px;
+}
+
+.media-hub-tile-frame {
+	border-radius: 10px;
+	border: 2px solid transparent;
+	background-color: @hover;
+	overflow: hidden;
+}
+
+.dark .media-hub-tile-frame {
+	background-color: @hover_dark;
+}
+
+.media-hub-tile-frame:hover {
+	border-color: alpha(@accent, 0.7);
+}
+
+.media-hub-tile-frame.selected {
+	border-color: @accent;
+}
+
+button.media-hub-tile {
+	padding: 0;
+	border: none;
+	border-radius: 8px;
+	background: transparent;
+	overflow: hidden;
+	box-shadow: none;
+}
+
+.media-hub-tile-placeholder {
+	background-color: @hover;
+	color: @secondary;
+}
+
+.dark .media-hub-tile-placeholder {
+	background-color: @hover_dark;
+	color: @dark_muted;
+}
+
+.media-hub-tile-caption {
+	background-image: linear-gradient(to top, rgba(0, 0, 0, 0.68), transparent);
+	color: #ffffff;
+	padding: 18px 9px 7px 9px;
+}
+
+.media-hub-tile-sender {
+	font-size: 12px;
+	font-weight: 600;
+	color: #ffffff;
+}
+
+.media-hub-tile-text {
+	font-size: 11px;
+	color: rgba(255, 255, 255, 0.90);
+}
+
+.media-hub-tile-check {
+	background-color: rgba(0, 0, 0, 0.36);
+	border: 2px solid #ffffff;
+	color: transparent;
+	border-radius: 6px;
+	min-width: 22px;
+	min-height: 22px;
+	font-size: 12px;
+	font-weight: 700;
+	margin: 8px;
+}
+
+.media-hub-tile-check.checked {
+	background-color: @accent;
+	border-color: @accent;
+	color: @on_accent;
+}
+
+.media-hub-tile-badge-row {
+	margin: 6px;
+}
+
+.media-hub-tile-badge {
+	background-color: rgba(0, 0, 0, 0.62);
+	color: #ffffff;
+	border-radius: 999px;
+	padding: 2px 7px;
+	font-size: 10px;
+	font-weight: 600;
+	font-feature-settings: "tnum";
+}
+
+.media-hub-tile-star {
+	background-color: rgba(0, 0, 0, 0.58);
+	color: #ffffff;
+	border-radius: 999px;
+	padding: 3px;
+}
+
+button.media-hub-tile-menu-btn {
+	background-color: rgba(0, 0, 0, 0.52);
+	color: #ffffff;
+	border: none;
+	border-radius: 999px;
+	min-width: 26px;
+	min-height: 26px;
+	padding: 0;
+	margin: 6px;
+	box-shadow: none;
+}
+
+button.media-hub-tile-menu-btn:hover {
+	background-color: rgba(0, 0, 0, 0.78);
+}
+
+/* Docs / Links 3-column table & date groups (matches live WhatsApp Web) */
+.media-hub-table {
+	padding: 0 4px;
+}
+
+.media-hub-table-header-cell {
+	padding: 8px 6px 10px 6px;
+	border-bottom: 1px solid @divider;
+}
+
+.dark .media-hub-table-header-cell {
+	border-bottom-color: @divider_dark;
+}
+
+.media-hub-cell {
+	padding: 10px 6px;
+	border-bottom: 1px solid @divider;
+}
+
+.dark .media-hub-cell {
+	border-bottom-color: @divider_dark;
+}
+
+.media-hub-cell.selected {
+	background-color: alpha(@accent, 0.12);
+}
+
+.media-hub-col-title {
+	font-size: 12px;
+	font-weight: 600;
+	color: @secondary;
+}
+
+.dark .media-hub-col-title {
+	color: @dark_muted;
+}
+
+.media-hub-date-header {
+	padding: 14px 12px 4px 12px;
+}
+
+.media-hub-date-title {
+	font-size: 14px;
+	font-weight: 600;
+	color: @primary;
+}
+
+.dark .media-hub-date-title {
+	color: @dark_text;
+}
+
+.media-hub-date-sub {
+	font-size: 12px;
+	color: @secondary;
+}
+
+.dark .media-hub-date-sub {
+	color: @dark_muted;
+}
+
+.media-hub-row-icon-box.pdf {
+	background-color: #ffffff;
+	color: #d93025;
+}
+
+.media-hub-row-caption {
+	font-size: 12px;
+	color: @primary;
+}
+
+.dark .media-hub-row-caption {
+	color: @dark_text;
+}
+
+.media-hub-row-caption-empty {
+	font-size: 12px;
+	color: @secondary;
+	opacity: 0.72;
+}
+
+.dark .media-hub-row-caption-empty {
+	color: @dark_muted;
+}
+
+.media-hub-row-sender {
+	font-size: 13px;
+	font-weight: 500;
+	color: @primary;
+}
+
+.dark .media-hub-row-sender {
+	color: @dark_text;
+}
+
+.media-hub-row-card {
+	border: none;
+	border-bottom: 1px solid @divider;
+	border-radius: 8px;
+	background-color: transparent;
+	padding: 2px 6px 2px 2px;
+}
+
+.dark .media-hub-row-card {
+	border-bottom-color: @divider_dark;
+	background-color: transparent;
+}
+
+.media-hub-row-card:hover {
+	background-color: @hover;
+}
+
+.dark .media-hub-row-card:hover {
+	background-color: @hover_dark;
+}
+
+.media-hub-row-card.selected {
+	border-color: @accent;
+	background-color: alpha(@accent, 0.12);
+}
+
+button.media-hub-row {
+	background: transparent;
+	border: none;
+	border-radius: 10px;
+	padding: 10px 12px;
+	box-shadow: none;
+}
+
+.media-hub-row-icon-box {
+	min-width: 44px;
+	min-height: 44px;
+	padding: 0;
+	margin: 0;
+	border-radius: 10px;
+	background-color: @hover;
+	color: @accent;
+}
+
+.dark .media-hub-row-icon-box {
+	background-color: @hover_dark;
+}
+
+.media-hub-row-ext {
+	font-size: 9px;
+	font-weight: 700;
+	letter-spacing: 0.2px;
+	color: @secondary;
+}
+
+.dark .media-hub-row-ext {
+	color: @dark_muted;
+}
+
+.media-hub-row-title {
+	font-size: 14px;
+	font-weight: 500;
+	color: @primary;
+}
+
+.dark .media-hub-row-title {
+	color: @dark_text;
+}
+
+.media-hub-row-url {
+	font-size: 12px;
+	color: @accent;
+}
+
+.media-hub-row-meta {
+	font-size: 12px;
+	color: @secondary;
+}
+
+.dark .media-hub-row-meta {
+	color: @dark_muted;
+}
+
+.media-hub-row-check {
+	background-color: transparent;
+	border: 2px solid @secondary;
+	color: transparent;
+	border-radius: 5px;
+	min-width: 20px;
+	min-height: 20px;
+	font-size: 11px;
+	font-weight: 700;
+}
+
+.media-hub-row-check.checked {
+	background-color: @accent;
+	border-color: @accent;
+	color: @on_accent;
+}
+
+/* Full-screen media viewer overlay (media-viewer-modal) */
+.media-viewer-overlay {
+	background-color: rgba(11, 20, 26, 0.96);
+	color: #e9edef;
+}
+
+.media-viewer-header {
+	padding: 10px 18px;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+	background-color: rgba(11, 20, 26, 0.98);
+}
+
+.media-viewer-sender {
+	font-size: 14px;
+	font-weight: 600;
+	color: #e9edef;
+}
+
+.media-viewer-time {
+	font-size: 12px;
+	color: rgba(233, 237, 239, 0.65);
+}
+
+button.media-viewer-btn {
+	background: transparent;
+	border: none;
+	border-radius: 999px;
+	min-width: 40px;
+	min-height: 40px;
+	padding: 0;
+	color: #e9edef;
+	box-shadow: none;
+}
+
+button.media-viewer-btn:hover {
+	background-color: rgba(255, 255, 255, 0.12);
+}
+
+button.media-hub-tab:focus-visible,
+button.media-hub-chip:focus-visible,
+button.media-hub-tile:focus-visible,
+button.media-hub-row:focus-visible,
+button.media-hub-menu-item:focus-visible,
+button.media-viewer-btn:focus-visible,
+button.media-viewer-thumb:focus-visible {
+	outline: 2px solid alpha(@accent, 0.85);
+	outline-offset: 2px;
+}
+
+button.media-viewer-nav {
+	background-color: rgba(255, 255, 255, 0.10);
+	border: none;
+	border-radius: 999px;
+	min-width: 44px;
+	min-height: 44px;
+	color: #ffffff;
+	box-shadow: none;
+}
+
+button.media-viewer-nav:hover {
+	background-color: rgba(255, 255, 255, 0.22);
+}
+
+.media-viewer-caption {
+	font-size: 13px;
+	color: #e9edef;
+	padding: 6px 18px;
+}
+
+.media-viewer-strip {
+	padding: 10px 16px;
+	border-top: 1px solid rgba(255, 255, 255, 0.08);
+	background-color: rgba(11, 20, 26, 0.98);
+}
+
+button.media-viewer-thumb {
+	padding: 0;
+	border: 2px solid transparent;
+	border-radius: 8px;
+	background-color: rgba(255, 255, 255, 0.08);
+	overflow: hidden;
+	box-shadow: none;
+}
+
+button.media-viewer-thumb.active {
+	border-color: @accent;
+}

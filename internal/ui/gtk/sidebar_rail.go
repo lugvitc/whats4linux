@@ -10,6 +10,7 @@ var (
 	railChats    = iconDef{24, "M2 4h17a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7L1 5Z M7 9v2h11V9Z M7 13v2h8v-2Z"}
 	railStatus   = iconDef{24, "M11 2v2a8 8 0 0 0-6.4 11l-1.8.9A10 10 0 0 1 11 2ZM13 2a10 10 0 0 1 8.2 13.9l-1.8-.9A8 8 0 0 0 13 4ZM4 18l1.6-1.2a8 8 0 0 0 12.8 0L20 18a10 10 0 0 1-16 0ZM12 6a6 6 0 1 0 0 12a6 6 0 1 0 0-12ZM12 8a4 4 0 1 1 0 8a4 4 0 1 1 0-8Z"}
 	railChannels = iconDef{24, "M12 2a10 10 0 1 1-5 18.66L2 22l1.34-5A10 10 0 0 1 12 2ZM12 4a8 8 0 0 0-6.5 12.66L4.8 19.2l2.54-.7A8 8 0 1 0 12 4ZM11 8h2v8h-2ZM7 10h2v4H7ZM15 10h2v4h-2Z"}
+	railMedia    = iconDef{24, "M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2Zm0 16H5V5h14v14Zm-5.04-6.71-2.75 3.54-1.96-2.36L6.5 17h11l-3.54-4.71Z"}
 	railNew      = iconDef{24, "M2 4h17a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7L1 5Z M11.5 8v3h-3v2h3v3h2v-3h3v-2h-3V8Z"}
 )
 
@@ -22,6 +23,8 @@ func (s *Sidebar) railIcon(id string) gtk.Widgetter {
 		icon = iconCommunityPeople
 	case channelsTabID:
 		icon = railChannels
+	case mediaHubTabID:
+		icon = railMedia
 	case statusTabID:
 		overlay := gtk.NewOverlay()
 		overlay.SetChild(newIcon(railStatus, 24, ""))
