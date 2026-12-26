@@ -1,8 +1,12 @@
 /* Global Media Hub overlay & Media Viewer overlay.
  * Matches native base.css tokens (@panel, @sheet_dark, @divider, @primary, @accent). */
 
-.media-hub-scrim > scrolledwindow > viewport {
-	background: transparent;
+.media-hub-scrim {
+	background-color: rgba(11, 20, 26, 0.52);
+}
+
+.dark .media-hub-scrim {
+	background-color: rgba(0, 0, 0, 0.65);
 }
 
 .media-hub-modal-card {
@@ -10,8 +14,8 @@
 	color: @primary;
 	border: 1px solid @divider;
 	border-radius: 16px;
-	box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
-	margin: 24px;
+	box-shadow: 0 18px 56px rgba(0, 0, 0, 0.38);
+	overflow: hidden;
 }
 
 .dark .media-hub-modal-card {
@@ -20,13 +24,16 @@
 	border-color: @divider_dark;
 }
 
+/* Header */
 .media-hub-header {
 	padding: 12px 18px;
 	border-bottom: 1px solid @divider;
+	background-color: @panel;
 }
 
 .dark .media-hub-header {
 	border-bottom-color: @divider_dark;
+	background-color: @sheet_dark;
 }
 
 .media-hub-title {
@@ -53,7 +60,7 @@ button.media-hub-tab {
 	border: none;
 	border-bottom: 2px solid transparent;
 	border-radius: 0;
-	padding: 8px 16px;
+	padding: 8px 18px;
 	font-size: 14px;
 	font-weight: 500;
 	color: @secondary;
@@ -80,6 +87,12 @@ button.media-hub-tab.active {
 	font-weight: 600;
 }
 
+button.media-hub-action-active {
+	background-color: alpha(@accent, 0.14);
+	color: @accent;
+}
+
+/* Toolbar & Bulk selection bar */
 .media-hub-toolbar {
 	padding: 8px 18px;
 	border-bottom: 1px solid @divider;
@@ -91,8 +104,19 @@ button.media-hub-tab.active {
 	background-color: @hover_dark;
 }
 
+.media-hub-selbar {
+	padding: 8px 18px;
+	border-bottom: 1px solid alpha(@accent, 0.35);
+	background-color: alpha(@accent, 0.10);
+}
+
+.dark .media-hub-selbar {
+	border-bottom-color: alpha(@accent, 0.45);
+	background-color: alpha(@accent, 0.18);
+}
+
 .media-hub-search {
-	min-height: 32px;
+	min-height: 34px;
 	padding: 0 12px;
 	border-radius: 10px;
 	border: 1px solid @divider;
@@ -105,6 +129,10 @@ button.media-hub-tab.active {
 	border-color: @divider_dark;
 	background-color: @sheet_dark;
 	color: @dark_text;
+}
+
+.media-hub-search:focus-within {
+	border-color: @accent;
 }
 
 button.media-hub-chip {
@@ -125,11 +153,11 @@ button.media-hub-chip {
 }
 
 button.media-hub-chip:hover {
-	background-color: @hover;
+	background-color: alpha(@primary, 0.06);
 }
 
 .dark button.media-hub-chip:hover {
-	background-color: @hover_dark;
+	background-color: alpha(@dark_text, 0.08);
 }
 
 button.media-hub-chip.active {
@@ -138,32 +166,99 @@ button.media-hub-chip.active {
 	color: @on_accent;
 }
 
+button.media-hub-chip.danger {
+	border-color: alpha(#d93025, 0.45);
+	color: #d93025;
+}
+
+.dark button.media-hub-chip.danger {
+	border-color: alpha(#f28b82, 0.5);
+	color: #f28b82;
+}
+
+button.media-hub-chip.danger:hover {
+	background-color: alpha(#d93025, 0.12);
+}
+
+button.media-hub-chip:disabled {
+	opacity: 0.45;
+}
+
+/* Sort & tile context menus */
+.media-hub-popover-list {
+	padding: 4px;
+	min-width: 170px;
+}
+
+button.media-hub-menu-item {
+	background: transparent;
+	border: none;
+	border-radius: 8px;
+	padding: 8px 12px;
+	font-size: 13px;
+	color: @primary;
+	box-shadow: none;
+}
+
+.dark button.media-hub-menu-item {
+	color: @dark_text;
+}
+
+button.media-hub-menu-item:hover {
+	background-color: @hover;
+}
+
+.dark button.media-hub-menu-item:hover {
+	background-color: @hover_dark;
+}
+
 /* Square media tiles */
+.media-hub-grid {
+	padding: 2px;
+}
+
+.media-hub-tile-frame {
+	border-radius: 10px;
+	border: 2px solid transparent;
+	background-color: @hover;
+	overflow: hidden;
+}
+
+.dark .media-hub-tile-frame {
+	background-color: @hover_dark;
+}
+
+.media-hub-tile-frame:hover {
+	border-color: alpha(@accent, 0.7);
+}
+
+.media-hub-tile-frame.selected {
+	border-color: @accent;
+}
+
 button.media-hub-tile {
 	padding: 0;
-	border: 2px solid transparent;
-	border-radius: 10px;
-	background-color: @hover;
+	border: none;
+	border-radius: 8px;
+	background: transparent;
 	overflow: hidden;
 	box-shadow: none;
 }
 
-.dark button.media-hub-tile {
+.media-hub-tile-placeholder {
+	background-color: @hover;
+	color: @secondary;
+}
+
+.dark .media-hub-tile-placeholder {
 	background-color: @hover_dark;
-}
-
-button.media-hub-tile:hover {
-	border-color: alpha(@accent, 0.7);
-}
-
-button.media-hub-tile.selected {
-	border-color: @accent;
+	color: @dark_muted;
 }
 
 .media-hub-tile-caption {
-	background-color: rgba(0, 0, 0, 0.56);
+	background-image: linear-gradient(to top, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0.25) 65%, transparent);
 	color: #ffffff;
-	padding: 5px 8px;
+	padding: 18px 8px 6px 8px;
 }
 
 .media-hub-tile-sender {
@@ -174,54 +269,117 @@ button.media-hub-tile.selected {
 
 .media-hub-tile-text {
 	font-size: 11px;
-	color: rgba(255, 255, 255, 0.88);
+	color: rgba(255, 255, 255, 0.90);
 }
 
 .media-hub-tile-check {
-	background-color: @accent;
-	color: @on_accent;
+	background-color: rgba(0, 0, 0, 0.40);
+	border: 2px solid #ffffff;
+	color: transparent;
 	border-radius: 999px;
 	min-width: 22px;
 	min-height: 22px;
 	font-size: 12px;
 	font-weight: 700;
+	margin: 7px;
+}
+
+.media-hub-tile-check.checked {
+	background-color: @accent;
+	border-color: @accent;
+	color: @on_accent;
+}
+
+.media-hub-tile-badge-row {
 	margin: 6px;
 }
 
 .media-hub-tile-badge {
-	background-color: rgba(0, 0, 0, 0.6);
+	background-color: rgba(0, 0, 0, 0.62);
 	color: #ffffff;
 	border-radius: 999px;
-	padding: 2px 6px;
+	padding: 2px 7px;
 	font-size: 10px;
 	font-weight: 600;
-	margin: 6px;
 }
 
-/* Docs / Links rows */
-button.media-hub-row {
-	background: transparent;
-	border: 1px solid @divider;
-	border-radius: 12px;
-	padding: 10px 14px;
+.media-hub-tile-star {
+	background-color: rgba(0, 0, 0, 0.58);
+	color: #ffffff;
+	border-radius: 999px;
+	padding: 3px;
+}
+
+button.media-hub-tile-menu-btn {
+	background-color: rgba(0, 0, 0, 0.52);
+	color: #ffffff;
+	border: none;
+	border-radius: 999px;
+	min-width: 26px;
+	min-height: 26px;
+	padding: 0;
+	margin: 6px;
 	box-shadow: none;
 }
 
-.dark button.media-hub-row {
-	border-color: @divider_dark;
+button.media-hub-tile-menu-btn:hover {
+	background-color: rgba(0, 0, 0, 0.78);
 }
 
-button.media-hub-row:hover {
+/* Docs / Links rows */
+.media-hub-row-card {
+	border: 1px solid @divider;
+	border-radius: 12px;
+	background-color: @panel;
+	padding: 2px 6px 2px 2px;
+}
+
+.dark .media-hub-row-card {
+	border-color: @divider_dark;
+	background-color: @sheet_dark;
+}
+
+.media-hub-row-card:hover {
 	background-color: @hover;
 }
 
-.dark button.media-hub-row:hover {
+.dark .media-hub-row-card:hover {
 	background-color: @hover_dark;
 }
 
-button.media-hub-row.selected {
+.media-hub-row-card.selected {
 	border-color: @accent;
 	background-color: alpha(@accent, 0.12);
+}
+
+button.media-hub-row {
+	background: transparent;
+	border: none;
+	border-radius: 10px;
+	padding: 10px 12px;
+	box-shadow: none;
+}
+
+.media-hub-row-icon-box {
+	min-width: 44px;
+	min-height: 44px;
+	border-radius: 10px;
+	background-color: @hover;
+	color: @accent;
+}
+
+.dark .media-hub-row-icon-box {
+	background-color: @hover_dark;
+}
+
+.media-hub-row-ext {
+	font-size: 9px;
+	font-weight: 700;
+	color: @secondary;
+}
+
+.dark .media-hub-row-ext {
+	color: @dark_muted;
 }
 
 .media-hub-row-title {
@@ -234,6 +392,11 @@ button.media-hub-row.selected {
 	color: @dark_text;
 }
 
+.media-hub-row-url {
+	font-size: 12px;
+	color: @accent;
+}
+
 .media-hub-row-meta {
 	font-size: 12px;
 	color: @secondary;
@@ -241,6 +404,23 @@ button.media-hub-row.selected {
 
 .dark .media-hub-row-meta {
 	color: @dark_muted;
+}
+
+.media-hub-row-check {
+	background-color: transparent;
+	border: 2px solid @secondary;
+	color: transparent;
+	border-radius: 999px;
+	min-width: 22px;
+	min-height: 22px;
+	font-size: 12px;
+	font-weight: 700;
+}
+
+.media-hub-row-check.checked {
+	background-color: @accent;
+	border-color: @accent;
+	color: @on_accent;
 }
 
 /* Full-screen media viewer overlay (media-viewer-modal) */
