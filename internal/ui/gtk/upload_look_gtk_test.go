@@ -422,3 +422,44 @@ func TestFailedUploadButtons(t *testing.T) {
 		t.Error("a failed download can be discarded")
 	}
 }
+
+// A recording listened to while it is sent can be paused: the ring waits.
+func TestUploadedAudioKeepsItsPauseButton(t *testing.T) {
+	path := writeWAV(t, mediaTempDir(t), "note.wav", 20*time.Second)
+	e := newAttachEnv(t, true, registerAudioPart, registerPlayerStartup)
+	requireMediaBackend(t, path)
+	resetActive(t)
+	e.v.Open(chatA)
+	pumpUntil(t, "loaded", e.v.Loaded)
+	gate := make(chan struct{})
+	e.b.gate = gate
+	k := e.v.ctl
+	k.queueUploads(e.ctl(), []batchFile{{item: stagedItem{Att: model.Attachment{Kind: model.KindAudio, Voice: true, Path: path, Mime: "audio/wav"}}}}, model.SendOptions{})
+	j := k.uploads[0]
+	var a *audioPart
+	pumpUntil(t, "the player", func() bool {
+		for a = range playerPartsFor(e.h).audio {
+			return a.play.Mapped()
+		}
+		return false
+	})
+	a.toggle()
+	pumpWithin(t, "playing", 5*time.Second, func() bool { return a.stream != nil && a.stream.Playing() })
+	pumpUntil(t, "ring due", func() bool { return j.slow })
+	pumpFor(50 * time.Millisecond)
+	if a.ov.busy.Mapped() || !a.play.Sensitive() || a.play.Opacity() != 1 {
+		t.Fatal("the pause button is covered")
+	}
+	a.toggle()
+	pumpWithin(t, "ring", 5*time.Second, func() bool { return a.ov.busy.Mapped() && !a.play.Sensitive() })
+	a.stream.Play()
+	pumpWithin(t, "playing again", 5*time.Second, func() bool { return a.stream.Playing() && !a.ov.busy.Mapped() })
+	e.b.recSender.mu.Lock()
+	e.b.err = model.ErrOffline
+	e.b.recSender.mu.Unlock()
+	j.attempt.Fail(model.ErrOffline)
+	pumpWithin(t, "stopped by the failure", 5*time.Second, func() bool { return a.ov.retry.Mapped() && !a.stream.Playing() })
+	close(gate)
+	j.stop()
+	pumpUntil(t, "discarded", func() bool { return len(k.uploads) == 0 })
+}

@@ -358,18 +358,23 @@ func (k *chatController) apply(ev model.Event) {
 	}
 	switch ev.Type {
 	case model.EventNewMessage:
-		if ev.Message == nil || ev.Message.ChatID != k.chat.ID {
+		if ev.Message == nil {
+			return
+		}
+		k.uploadStored(ev.Message.ID)
+		if ev.Message.ChatID != k.chat.ID {
 			return
 		}
 		m := *ev.Message
+		_, uploaded := k.sentUploads[m.ID]
 		if k.loaded && k.hasMore && len(k.msgs) > 0 && model.CursorOf(m).Before(model.CursorOf(k.msgs[0])) {
 			return // older than the loaded window: paging brings it in order
 		}
 		known := k.has(m.ID)
 		if k.hasNewer && !known && k.afterWindow(m) {
-			if m.FromMe && m.Status == model.StatusPending {
+			if m.FromMe && m.Status == model.StatusPending && !uploaded {
 				// The echo of a send (any composer path): show it with
-				// the newest messages.
+				// the newest messages. The end of an upload is no send.
 				k.returnToLatest()
 			} else {
 				k.liveWhileDetached(m)
@@ -387,7 +392,10 @@ func (k *chatController) apply(ev model.Event) {
 			}
 		}
 		upd := updNew
-		if m.FromMe && m.Status == model.StatusPending {
+		switch {
+		case uploaded:
+			upd = updInPlace // its row was there already
+		case m.FromMe && m.Status == model.StatusPending:
 			upd = updSent // the backend's echo of our own send
 		}
 		k.publishIfLoaded(k.liveUpdate(upd))
@@ -603,10 +611,14 @@ func (k *chatController) newerPage(gen, win int, newer []model.Message, more boo
 		k.windowEnd = model.CursorOf(newer[len(newer)-1])
 		k.msgs = view.MergeMessages(k.msgs, k.withEarly(newer))
 		k.learnNames(newer)
-		k.publish(updNewer)
 	}
 	if !more {
 		k.setDetached(false) // the newest message is loaded: live messages show again
+	}
+	if len(newer) > 0 || !more { // files on their way show with the newest message
+		k.publish(updNewer)
+	}
+	if !more {
 		if k.refreshAgain {
 			k.refreshAgain = false
 			k.refresh()

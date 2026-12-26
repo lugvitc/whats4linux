@@ -362,7 +362,15 @@ func (a *audioPart) refresh() {
 		}
 	}
 	ready := md.State == model.MediaReady
-	a.ov.Set(a.ov.state(md))
+	ov, progress := a.ov.state(md)
+	if a.ov.job != nil && s != nil && s.Playing() {
+		if ov == view.OverlayRetry {
+			s.Pause()
+		} else {
+			ov = view.OverlayNone // a ring would cover the pause button
+		}
+	}
+	a.ov.Set(ov, progress)
 	a.play.SetVisible(ready && a.failed == "")
 	// The ring of an upload is larger than the button it covers.
 	sending := a.ov.uploading()

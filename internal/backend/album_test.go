@@ -121,3 +121,42 @@ func TestAlbumPartialAndCancelled(t *testing.T) {
 		t.Fatal("single survivor not standalone")
 	}
 }
+
+type failedUpload struct {
+	rejectUpload
+	errs []error
+}
+
+func (o *failedUpload) Fail(err error)        { o.errs = append(o.errs, err) }
+func (o *failedUpload) BeginSend(string) bool { return true }
+
+// The owner of a file that an album goes on without hears so before the
+// others are sent, once, and not when it cancelled the file itself.
+func TestAlbumReportsFailedFiles(t *testing.T) {
+	b, _, cap := newUploadBackend(t)
+	watched := func(it model.AlbumItem) (model.AlbumItem, *failedUpload) {
+		o := new(failedUpload)
+		it.Context = model.WithUpload(context.Background(), o)
+		return it, o
+	}
+	good, goodSeen := watched(albumPhoto(t))
+	missing, missingSeen := watched(albumPhoto(t))
+	missing.Attachment.Path += "-missing"
+	document, documentSeen := watched(albumPhoto(t))
+	document.Attachment.Kind = model.KindDocument
+	stopped, stoppedSeen := watched(albumPhoto(t))
+	ctx, cancel := context.WithCancel(stopped.Context)
+	cancel()
+	stopped.Context = ctx
+	bare := missing
+	bare.Context = context.Background() // nobody listens
+	res := b.SendAlbum(context.Background(), mchat, []model.AlbumItem{missing, document, stopped, bare, good}, model.SendOptions{})
+	if len(cap.sent) != 1 || len(goodSeen.errs) != 0 || len(stoppedSeen.errs) != 0 || len(missingSeen.errs) != 1 || len(documentSeen.errs) != 1 || !errors.Is(documentSeen.errs[0], model.ErrInvalid) {
+		t.Fatalf("%d sent, told %v %v %v %v", len(cap.sent), goodSeen.errs, stoppedSeen.errs, missingSeen.errs, documentSeen.errs)
+	}
+	for i, r := range res[:4] {
+		if r.Err == nil {
+			t.Errorf("file %d has no error", i)
+		}
+	}
+}

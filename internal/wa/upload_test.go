@@ -14,6 +14,7 @@ type observedUpload []int
 
 func (o *observedUpload) Progress(p int)        { *o = append(*o, p) }
 func (o *observedUpload) BeginSend(string) bool { return true }
+func (o *observedUpload) Fail(error)            {}
 
 type readRequest func(*http.Request) (*http.Response, error)
 

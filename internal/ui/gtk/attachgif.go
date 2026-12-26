@@ -51,7 +51,7 @@ func (c *attachCtl) sendMedia(ctx context.Context, svc model.MediaService, chatI
 		video, err := gifVideo(ctx, att.Path)
 		switch {
 		case err == nil:
-			defer os.Remove(video) // the backend keeps its own copy
+			defer removeTemp(video) // the backend keeps its own copy
 			att.Kind, att.GIF, att.Path, att.Mime = model.KindVideo, true, video, "video/mp4"
 			show(func(j *uploadJob) { j.update(func(md *model.Media) { md.LocalPath = video }) })
 		case ctx.Err() != nil:
