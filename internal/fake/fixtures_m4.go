@@ -41,6 +41,36 @@ const M4DocLongName = "Annual_General_Meeting_Minutes_and_Financial_Statements_f
 func addM4(f *fx) {
 	addM4Chat(f)
 	addM4Group(f)
+	f.asset("cover-aaraav-1.png", genPNG(960, 320, f.seed, 61, false))
+	f.sc.x.business = &model.BusinessProfile{
+		JID:          selfJID,
+		Description:  "Small-batch coffee and handmade ceramics. Roasted every Tuesday.",
+		Address:      "14 Linking Road, Bandra West, Mumbai 400050",
+		Email:        "hello@aaraav.studio",
+		Websites:     []string{"https://aaraav.studio", "https://instagram.com/aaraav.studio"},
+		CoverPhotoID: "cover-aaraav-1",
+		Categories: []model.BusinessCategory{
+			{ID: "1", Name: "Coffee shop"},
+			{ID: "2", Name: "Home goods store"},
+		},
+		BusinessHoursTimeZone: "Asia/Kolkata",
+		BusinessHours: []model.BusinessHoursConfig{
+			{DayOfWeek: "mon", Mode: "specific_hours", OpenTime: "540", CloseTime: "1260"},
+			{DayOfWeek: "tue", Mode: "specific_hours", OpenTime: "540", CloseTime: "1260"},
+			{DayOfWeek: "wed", Mode: "specific_hours", OpenTime: "540", CloseTime: "1260"},
+			{DayOfWeek: "thu", Mode: "specific_hours", OpenTime: "540", CloseTime: "1260"},
+			{DayOfWeek: "fri", Mode: "specific_hours", OpenTime: "540", CloseTime: "1260"},
+			{DayOfWeek: "sat", Mode: "specific_hours", OpenTime: "600", CloseTime: "1320"},
+			{DayOfWeek: "sun", Mode: "appointment_only"},
+		},
+	}
+	f.sc.x.contacts[selfJID] = model.ContactInfo{
+		JID:      selfJID,
+		Name:     selfProfileName,
+		PushName: selfProfileName,
+		Phone:    phoneOf(selfJID),
+		About:    "Designing calm, useful things.",
+	}
 }
 
 func addM4Chat(f *fx) {

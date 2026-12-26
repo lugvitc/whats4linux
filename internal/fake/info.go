@@ -14,6 +14,7 @@ import (
 var (
 	_ model.GroupService       = (*Backend)(nil)
 	_ model.ContactInfoService = (*Backend)(nil)
+	_ model.SelfProfileService = (*Backend)(nil)
 	_ model.Blocker            = (*Backend)(nil)
 	_ model.MediaGallery       = (*Backend)(nil)
 )
