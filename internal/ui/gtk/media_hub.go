@@ -1654,12 +1654,24 @@ func (t *mediaHubTab) buildItemMenuPopover(parent gtk.Widgetter, m model.Message
 }
 
 func (t *mediaHubTab) bestThumbPath(m model.Message) string {
-	// Prefer full-resolution LocalPath for images so square tiles are crisp up to 512px+.
-	if m.Media != nil && m.Kind == model.KindImage && m.Media.LocalPath != "" {
-		if _, err := os.Stat(m.Media.LocalPath); err == nil {
-			return m.Media.LocalPath
+	// Images: always show full-resolution / 720p LocalPath directly instead of low-res JPEGThumbnail.
+	if m.Kind == model.KindImage {
+		if m.Media != nil && m.Media.LocalPath != "" {
+			if _, err := os.Stat(m.Media.LocalPath); err == nil {
+				return m.Media.LocalPath
+			}
 		}
+		t.thumbMu.Lock()
+		cached := t.thumbCache[m.ID]
+		t.thumbMu.Unlock()
+		if cached != "" && (m.Media == nil || cached != m.Media.ThumbPath) {
+			if _, err := os.Stat(cached); err == nil {
+				return cached
+			}
+		}
+		return ""
 	}
+	// Videos: prefer cached or embedded thumbnail.
 	t.thumbMu.Lock()
 	cached := t.thumbCache[m.ID]
 	t.thumbMu.Unlock()
@@ -1806,6 +1818,7 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 	frame.AddCSSClass("media-hub-tile-frame")
 	frame.SetHAlign(gtk.AlignFill)
 	frame.SetVAlign(gtk.AlignFill)
+	frame.SetOverflow(gtk.OverflowHidden)
 	frame.SetSizeRequest(sz, sz)
 	if t.selected[m.ID] {
 		frame.AddCSSClass("selected")
@@ -1816,6 +1829,7 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 	ov.SetVExpand(true)
 	ov.SetHAlign(gtk.AlignFill)
 	ov.SetVAlign(gtk.AlignFill)
+	ov.SetOverflow(gtk.OverflowHidden)
 
 	btn := gtk.NewButton()
 	btn.AddCSSClass("media-hub-tile")
@@ -1824,6 +1838,7 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 	btn.SetVExpand(true)
 	btn.SetHAlign(gtk.AlignFill)
 	btn.SetVAlign(gtk.AlignFill)
+	btn.SetOverflow(gtk.OverflowHidden)
 	btn.SetSizeRequest(sz, sz)
 
 	if path := t.bestThumbPath(m); path != "" {

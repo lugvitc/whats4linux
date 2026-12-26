@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	thumbnailMaxDim         = 512
+	thumbnailMaxDim         = 720
 	thumbnailMaxSourceBytes = 8 << 20
 	thumbnailMaxPixels      = 4096 * 4096
 	thumbnailJPEGQuality    = 60
