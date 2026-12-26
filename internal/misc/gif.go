@@ -69,6 +69,8 @@ const (
 	// gifMaxPixels bounds one decoded frame (4 bytes a pixel).
 	gifMaxPixels = "50000000"
 
+	gifMaxSide = 1280 // in gifFilter too
+
 	// gifFilter: browsers show a delay of 1/100 s as 1/10 s, and GIFs rely
 	// on that. The size is at most 1280 a side (any shape then fits a
 	// phone's 1080p decoder) and even, as yuv420p needs, but never 0.
@@ -76,6 +78,18 @@ const (
 		"scale='max(2,trunc(min(iw,iw*1280/max(iw,ih))/2)*2)':'max(2,trunc(min(ih,ih*1280/max(iw,ih))/2)*2)'," +
 		"setsar=1"
 )
+
+// GIFVideoSize is the size of GIFToMP4's video of a w×h GIF (gifFilter's
+// rule); 0×0 for an unknown size.
+func GIFVideoSize(w, h int) (int, int) {
+	if w <= 0 || h <= 0 {
+		return 0, 0
+	}
+	side := func(n int) int {
+		return max(2, int(min(float64(n), float64(n)*gifMaxSide/float64(max(w, h)))/2)*2)
+	}
+	return side(w), side(h)
+}
 
 // GIFToMP4 converts the GIF in src into an MP4 for WhatsApp's GIF playback
 // at dst: H.264 in yuv420p, no audio, the index first so that the receiver

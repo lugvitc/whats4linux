@@ -178,6 +178,9 @@ func TestGIFToMP4(t *testing.T) {
 				s.Width != c.wantW || s.Height != c.wantH || s.Frames != strconv.Itoa(len(c.delays)) {
 				t.Errorf("stream %+v", s)
 			}
+			if w, h := GIFVideoSize(c.w, c.h); w != s.Width || h != s.Height {
+				t.Errorf("GIFVideoSize %d×%d, the video is %d×%d", w, h, s.Width, s.Height)
+			}
 			if d, _ := strconv.ParseFloat(p.Format.Duration, 64); d < c.secs-0.015 || d > c.secs+0.015 {
 				t.Errorf("duration %s, want %v", p.Format.Duration, c.secs)
 			}
@@ -308,5 +311,17 @@ func TestGIFToMP4Cancelled(t *testing.T) {
 	src.Close()
 	if err := GIFToMP4(context.Background(), src, filepath.Join(dir, "out.mp4")); err == nil || strings.Contains(err.Error(), dir) {
 		t.Fatalf("closed file: %v", err)
+	}
+}
+
+// The upload bubble has the size of the video that does not exist yet.
+func TestGIFVideoSize(t *testing.T) {
+	for _, c := range [][4]int{
+		{40, 30, 40, 30}, {41, 31, 40, 30}, {1, 1, 2, 2}, {1, 500, 2, 500}, {1280, 720, 1280, 720}, {1281, 720, 1280, 718},
+		{2000, 1000, 1280, 640}, {1000, 3000, 426, 1280}, {65535, 1, 1280, 2}, {0, 10, 0, 0}, {10, -1, 0, 0},
+	} {
+		if w, h := GIFVideoSize(c[0], c[1]); w != c[2] || h != c[3] {
+			t.Errorf("%d×%d: %d×%d, want %d×%d", c[0], c[1], w, h, c[2], c[3])
+		}
 	}
 }
