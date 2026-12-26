@@ -266,6 +266,7 @@ const (
 	EventSettingsChanged // Settings: saved settings changed (any source)
 	EventStatusViewed    // MessageIDs: status updates viewed on another linked device
 	EventChatFolders     // a fresh in-memory ChatFolders snapshot is available
+	EventCallNotice      // CallNotice: a group call that cannot be answered here began or ended
 )
 
 // Event is an asynchronous notification from the backend.
@@ -287,6 +288,7 @@ type Event struct {
 	JID        string
 	Emoji      string
 	Call       *Call
+	CallNotice *CallNotice
 	Enabled    bool
 	// Error explains an EventStatus LoginError for the user ("" = a
 	// generic connection failure).
@@ -325,6 +327,10 @@ type Call struct {
 	CameraOn    bool   // our camera is on and sent to the peer
 	CameraError bool   // our camera was asked for but could not be used
 	VideoError  bool   // the peer sends video that we cannot show (no FFmpeg, decoder failed)
+	// Group is set in a group call only. There Name is the group's name, or
+	// the caller's when the call belongs to no group, and VideoActive says
+	// that somebody's camera is on.
+	Group *CallGroup
 }
 
 // WindowCommand is a request from outside the UI (the system tray) to show,

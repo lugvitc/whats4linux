@@ -20,6 +20,9 @@ func TestPlaceVideoCallOfflineAndGroupGuard(t *testing.T) {
 	if err := b.PlaceCall(ctx, group); !errors.Is(err, model.ErrUnsupported) {
 		t.Fatalf("group voice call: %v", err)
 	}
+	if f, seq := b.CallPersonVideo("x"); seq != 0 || f.Data != nil {
+		t.Fatal("a picture without a session")
+	}
 	if f, seq := b.CallVideo(); seq != 0 || f.Data != nil {
 		t.Fatalf("video without session: %+v %d", f, seq)
 	}

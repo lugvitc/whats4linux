@@ -130,12 +130,20 @@ func (h *callHistory) saveLocalCall(m model.Message, started bool) bool {
 }
 
 // callFrom resolves a voip state into the UI's model.Call: the chat is the
-// peer's canonical JID and the name comes from the contact store.
+// peer's canonical JID and the name comes from the contact store. A group call
+// has the group's chat and name.
 func (b *Backend) callFrom(info voip.Info) model.Call {
 	c := model.Call{ID: info.ID, PeerJID: info.Peer, ChatJID: info.ChatJID, Direction: info.Direction,
 		State: info.State, InputID: info.InputID, OutputID: info.OutputID,
 		Video: info.Video, VideoActive: info.VideoActive, Muted: info.Muted,
 		CameraOn: info.CameraOn, CameraError: info.CameraError, VideoError: info.VideoError}
+	if info.Group != nil {
+		c.Group = b.callGroup(info)
+		if info.Group.JID != "" {
+			c.Name = b.storedName(info.Group.JID)
+			return c
+		}
+	}
 	raw := info.ChatJID
 	if raw == "" {
 		raw = info.Peer
@@ -197,7 +205,7 @@ func (b *Backend) placeCall(ctx context.Context, target string, video bool) erro
 		return opErr
 	}
 	defer done()
-	if strings.HasSuffix(target, "@g.us") {
+	if strings.HasSuffix(target, "@g.us") { // PlaceGroupCall says whom to call
 		return fmt.Errorf("group calls: %w", model.ErrUnsupported)
 	}
 	v := b.vp()
@@ -284,9 +292,10 @@ func (b *Backend) SetCallMuted(muted bool) error {
 // SetCallCamera starts or stops sending the local camera in the current
 // call. Turning it on returns once it is on or cannot be: an error matching
 // model.ErrNotAllowed means that there is no call, or that the other side did
-// not accept to turn a voice call into a video call. That can take a while;
-// turning it off ends such a wait and never waits itself. Performs device
-// I/O; never call it on the GTK main thread.
+// not accept to turn a voice call into a video call; one matching
+// model.ErrUnsupported that this is a group voice call, which stays one. That
+// can take a while; turning it off ends such a wait and never waits itself.
+// Performs device I/O; never call it on the GTK main thread.
 func (b *Backend) SetCallCamera(on bool) error {
 	done, opErr := b.op0()
 	if opErr != nil {
@@ -306,6 +315,8 @@ func cameraError(err error) error {
 		return fmt.Errorf("no active call: %w", model.ErrNotAllowed)
 	case errors.Is(err, voip.ErrVideoDeclined):
 		return fmt.Errorf("video not accepted: %w", model.ErrNotAllowed)
+	case errors.Is(err, voip.ErrGroupVoice):
+		return fmt.Errorf("video in a group voice call: %w", model.ErrUnsupported)
 	}
 	return err
 }
