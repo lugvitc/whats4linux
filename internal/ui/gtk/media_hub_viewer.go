@@ -368,9 +368,11 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 		tb := gtk.NewButton()
 		tb.AddCSSClass("media-viewer-thumb")
 		tb.SetSizeRequest(56, 56)
+		tb.SetOverflow(gtk.OverflowHidden)
 		tb.SetCursorFromName("pointer")
 
 		thumbOv := gtk.NewOverlay()
+		thumbOv.SetOverflow(gtk.OverflowHidden)
 		if item.Media != nil && viewerFileExists(item.Media.ThumbPath) {
 			p := gtk.NewPictureForFilename(item.Media.ThumbPath)
 			p.SetContentFit(gtk.ContentFitCover)
