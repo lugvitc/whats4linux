@@ -226,15 +226,38 @@ button.media-hub-sel-fwd-btn {
 	background-color: @accent;
 	border: none;
 	border-radius: 999px;
-	min-width: 40px;
+	min-width: 44px;
 	min-height: 36px;
 	padding: 0 12px;
 	color: @on_accent;
 	box-shadow: none;
 }
 
+button.media-hub-sel-fwd-btn image,
+button.media-hub-sel-fwd-btn * {
+	color: @on_accent;
+}
+
+.dark button.media-hub-sel-fwd-btn {
+	background-color: #ffffff;
+	color: #111b21;
+}
+
+.dark button.media-hub-sel-fwd-btn image,
+.dark button.media-hub-sel-fwd-btn * {
+	color: #111b21;
+}
+
 button.media-hub-sel-fwd-btn:disabled {
-	opacity: 0.4;
+	background-color: alpha(@primary, 0.12);
+	color: alpha(@primary, 0.35);
+	opacity: 1;
+}
+
+.dark button.media-hub-sel-fwd-btn:disabled {
+	background-color: rgba(255, 255, 255, 0.14);
+	color: rgba(255, 255, 255, 0.35);
+	opacity: 1;
 }
 
 .media-hub-search {
@@ -416,13 +439,13 @@ button.media-hub-tile {
 }
 
 .media-hub-tile-caption {
-	background-image: linear-gradient(to top, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0.25) 65%, transparent);
+	background-image: linear-gradient(to top, rgba(0, 0, 0, 0.68), transparent);
 	color: #ffffff;
-	padding: 18px 8px 6px 8px;
+	padding: 18px 9px 7px 9px;
 }
 
 .media-hub-tile-sender {
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 600;
 	color: #ffffff;
 }
@@ -488,13 +511,30 @@ button.media-hub-tile-menu-btn:hover {
 }
 
 /* Docs / Links 3-column table & date groups (matches live WhatsApp Web) */
-.media-hub-table-header {
-	padding: 6px 14px 8px 14px;
+.media-hub-table {
+	padding: 0 4px;
+}
+
+.media-hub-table-header-cell {
+	padding: 8px 6px 10px 6px;
 	border-bottom: 1px solid @divider;
 }
 
-.dark .media-hub-table-header {
+.dark .media-hub-table-header-cell {
 	border-bottom-color: @divider_dark;
+}
+
+.media-hub-cell {
+	padding: 10px 6px;
+	border-bottom: 1px solid @divider;
+}
+
+.dark .media-hub-cell {
+	border-bottom-color: @divider_dark;
+}
+
+.media-hub-cell.selected {
+	background-color: alpha(@accent, 0.12);
 }
 
 .media-hub-col-title {
