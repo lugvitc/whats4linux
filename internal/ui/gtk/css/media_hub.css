@@ -642,6 +642,7 @@ button.media-hub-row {
 	min-width: 44px;
 	min-height: 44px;
 	padding: 0;
+	margin: 0;
 	border-radius: 10px;
 	background-color: @hover;
 	color: @accent;
@@ -654,6 +655,7 @@ button.media-hub-row {
 .media-hub-row-ext {
 	font-size: 9px;
 	font-weight: 700;
+	letter-spacing: 0.2px;
 	color: @secondary;
 }
 
