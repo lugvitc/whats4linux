@@ -45,10 +45,10 @@ type headerOverflowItem struct {
 func (s *Sidebar) newHeaderMenuPopover() *gtk.Popover {
 	pop := gtk.NewPopover()
 	pop.SetHasArrow(false)
-	pop.AddCSSClass("chatlist-menu")
+	pop.AddCSSClass("chat-menu")
+	pop.AddCSSClass("header-chat-menu")
 
-	list := gtk.NewBox(gtk.OrientationVertical, 2)
-	list.AddCSSClass("chatlist-menu-list")
+	list := gtk.NewBox(gtk.OrientationVertical, 0)
 
 	openBiz := func(pageID string) func(*Sidebar) {
 		return func(s *Sidebar) {
@@ -86,13 +86,12 @@ func (s *Sidebar) newHeaderMenuPopover() *gtk.Popover {
 	for _, it := range items {
 		if it.sep {
 			sep := gtk.NewSeparator(gtk.OrientationHorizontal)
-			sep.AddCSSClass("chatlist-menu-sep")
 			list.Append(sep)
 			continue
 		}
 		item := it
 		btn := gtk.NewButton()
-		btn.AddCSSClass("chatlist-menu-row")
+		btn.AddCSSClass("msg-action")
 		btn.SetHasFrame(false)
 		btn.SetCursorFromName("pointer")
 		if item.danger {
@@ -100,12 +99,12 @@ func (s *Sidebar) newHeaderMenuPopover() *gtk.Popover {
 		}
 		setAccessibleLabel(btn, i18n.T(item.label))
 
-		row := gtk.NewBox(gtk.OrientationHorizontal, 14)
+		row := gtk.NewBox(gtk.OrientationHorizontal, 12)
 		row.SetHAlign(gtk.AlignStart)
-		icon := newIcon(item.icon, 18, "chatlist-menu-icon")
+		followUIScale(row, func(percent int) { row.SetSpacing(scaleSize(12, percent)) })
+		icon := newIcon(item.icon, 18, "msg-action-icon")
 		icon.SetVAlign(gtk.AlignCenter)
 		lbl := gtk.NewLabel(i18n.T(item.label))
-		lbl.AddCSSClass("chatlist-menu-label")
 		lbl.SetXAlign(0)
 		lbl.SetVAlign(gtk.AlignCenter)
 		row.Append(icon)
@@ -625,7 +624,7 @@ func showAppLockScreen(h *Host, hash string) {
 	box.AddCSSClass("app-lock-dialog")
 	box.SetVAlign(gtk.AlignCenter)
 
-	icon := newIcon(iconMenuAppLock, 32, "chatlist-menu-icon")
+	icon := newIcon(iconMenuAppLock, 32, "msg-action-icon")
 	icon.SetHAlign(gtk.AlignCenter)
 	box.Append(icon)
 
