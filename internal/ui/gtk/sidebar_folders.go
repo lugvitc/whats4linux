@@ -180,6 +180,10 @@ func (s *Sidebar) updateFilters() {
 		s.unreadBadge.SetText(label)
 		s.unreadBadge.SetVisible(badge > 0)
 	}
+	if s.onUnreadCount != nil && badge != s.lastBadge {
+		s.lastBadge = badge
+		s.onUnreadCount(badge)
+	}
 	// The strip stays in the inbox page: the archive drawer covers it.
 	f := s.filters
 	for _, c := range f.chips {

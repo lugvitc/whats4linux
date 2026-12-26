@@ -102,6 +102,9 @@ type Sidebar struct {
 	// OnRename receives a newer value of a transient chat or a channel
 	// (its name arrived after it was opened).
 	OnRename func(chat model.Chat)
+	// onUnreadCount fires whenever the unmuted unread chat badge count changes.
+	onUnreadCount func(count int)
+	lastBadge     int
 }
 
 // Each page owns its scroller and row factory. GTK can bind or tear down

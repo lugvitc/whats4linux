@@ -38,6 +38,7 @@ const (
 	flagIncoming   = "incoming"
 	flagSeed       = "seed"
 	flagShow       = "show"
+	flagAccount    = "account"
 )
 
 // gtkConfig is the parsed GTK UI configuration.
@@ -61,6 +62,7 @@ func gtkFlags() []cli.Flag {
 		cli.DurationFlag{Name: flagIncoming, Value: 8 * time.Second, Usage: "fake incoming message interval (0 = off)"},
 		cli.Int64Flag{Name: flagSeed, Value: 1, Usage: "fake fixture seed"},
 		cli.StringFlag{Name: flagShow, Usage: "with --screenshot: drive the UI to this registered `state` first (" + strings.Join(gtkui.ScreenshotActions(), ", ") + ")"},
+		cli.StringFlag{Name: flagAccount, Usage: "account profile `id` for multi-account / multi-instance runs (default: default)"},
 	}
 }
 
@@ -102,6 +104,7 @@ func gtkConfigFrom(ctx *cli.Context) (gtkConfig, error) {
 			SelectChat: ctx.String(flagSelect),
 			Page:       ctx.String(flagPage),
 			Show:       ctx.String(flagShow),
+			AccountID:  ctx.String(flagAccount),
 		},
 	}
 	if ctx.NArg() > 0 {
