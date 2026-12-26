@@ -79,7 +79,8 @@ func (p *callCard) Bind(b BubbleBinding) bool {
 		p.chat.ID = b.Msg.ChatID
 	}
 	p.callbackVideo = video && callVideoService(p.h) != nil
-	p.callback = detail == "Click to call back" && p.chat.Kind == model.ChatDirect && callService(p.h) != nil
+	p.callback = detail == "Click to call back" && callService(p.h) != nil &&
+		(p.chat.Kind == model.ChatDirect || callGroupChat(p.chat) && callGroupService(p.h) != nil)
 	tip := ""
 	switch {
 	case detail != "Click to call back":

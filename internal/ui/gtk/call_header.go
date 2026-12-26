@@ -1,7 +1,8 @@
 package gtkui
 
-// The chat header's phone button (React ChatHeader.tsx call icon): it
-// places a voice call to a direct chat.
+// The chat header's call buttons (React ChatHeader.tsx call icon): they call
+// the other side of a direct chat, and ask whom to call in a group
+// (call_group_dialog.go).
 
 import (
 	"context"
@@ -38,6 +39,10 @@ func placeVideoCall(h *Host, chat model.Chat) {
 }
 
 func placeCallKind(h *Host, chat model.Chat, video bool) {
+	if callGroupChat(chat) {
+		openGroupCallDialog(h, chat, video)
+		return
+	}
 	cs := callService(h)
 	vs := callVideoService(h)
 	if cs == nil || chat.ID == "" || video && vs == nil {
@@ -84,6 +89,8 @@ func callPlaceError(err error) string {
 		return i18n.T("Calls aren't available")
 	case isOffline(err):
 		return i18n.T("You're offline")
+	case errors.Is(err, model.ErrTooFewReachable):
+		return i18n.Tf("Fewer than %d of them can be called right now", model.MinGroupCall)
 	}
 	return i18n.T("Couldn't start the call")
 }

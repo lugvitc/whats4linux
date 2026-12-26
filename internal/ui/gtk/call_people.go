@@ -1,0 +1,288 @@
+package gtkui
+
+// The group part of the call card: the pictures of those whose camera is on, a
+// line that says who is in the call, and under it, on a click, everybody with
+// what they do.
+
+import (
+	"slices"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+)
+
+const (
+	callPeopleHeight = 168 // of the open list: four people and a half
+	callPersonHeight = 36  // the list never gets lower than one of them
+	callPersonAvatar = 28
+	callTileAvatar   = 40
+)
+
+// callPeople is the group part of one card. Main thread only.
+type callPeople struct {
+	h       *Host
+	tileBox *gtk.Box // above the call's name
+	tiles   []*callTile
+
+	root     *gtk.Box // under it
+	toggle   *gtk.Button
+	line     *gtk.Label
+	revealer *gtk.Revealer
+	list     *gtk.Box
+	rows     []*callPersonRow
+	avatars  *Context
+
+	group  *model.CallGroup // shown (nil: none)
+	open   bool
+	opened func() // the list opens: the card makes room for it
+}
+
+func newCallPeople(h *Host) *callPeople {
+	p := &callPeople{h: h, avatars: limitedAvatarContext(h.Context(), callCtx(h))}
+	p.tileBox = newCallTileBox()
+	p.tileBox.AddCSSClass("call-video")
+	p.tileBox.SetVisible(false)
+
+	p.line = gtk.NewLabel("")
+	p.line.SetXAlign(0)
+	p.line.SetHExpand(true)
+	p.line.SetWrap(true)
+	p.line.SetWrapMode(pango.WrapWordChar)
+	p.line.SetLines(2)
+	p.line.SetEllipsize(pango.EllipsizeEnd)
+	head := gtk.NewBox(gtk.OrientationHorizontal, 6)
+	head.Append(p.line)
+	arrow := newIcon(iconCallChevron, 14, "call-chevron-icon")
+	arrow.SetVAlign(gtk.AlignCenter)
+	head.Append(arrow)
+	p.toggle = gtk.NewButton()
+	p.toggle.AddCSSClass("call-people")
+	p.toggle.SetChild(head)
+	p.toggle.SetTooltipText(i18n.T("People in the call"))
+	callA11yExpanded(p.toggle, false)
+	p.toggle.ConnectClicked(func() { p.setOpen(!p.open) })
+
+	p.list = gtk.NewBox(gtk.OrientationVertical, 0)
+	p.list.AddCSSClass("call-people-list")
+	scroll := vScrollable(p.list)
+	followUIScale(scroll, func(percent int) {
+		scroll.SetMaxContentHeight(scaleSize(callPeopleHeight, percent))
+		scroll.SetMinContentHeight(scaleSize(callPersonHeight, percent))
+	})
+	scroll.AddCSSClass("call-people-scroll")
+	p.revealer = gtk.NewRevealer()
+	p.revealer.SetTransitionType(gtk.RevealerTransitionTypeSlideDown)
+	p.revealer.SetTransitionDuration(motionPage)
+	p.revealer.SetChild(scroll)
+
+	p.root = gtk.NewBox(gtk.OrientationVertical, 0)
+	p.root.Append(p.toggle)
+	p.root.Append(p.revealer)
+	p.root.SetVisible(false)
+	return p
+}
+
+// show shows c's people, or nothing in a call between two or one that is over.
+func (p *callPeople) show(c model.Call) {
+	if c.Group == nil || !callInProgress(c) {
+		p.hide()
+		return
+	}
+	p.group = c.Group
+	line := callPeopleLine(c.Group)
+	p.line.SetText(line)
+	setAccessibleLabel(p.toggle, i18n.T("People in the call")+": "+line)
+	p.root.SetVisible(true)
+	p.fill()
+	var ids []string
+	if callHasVideo(c) && callGroupService(p.h) != nil {
+		prev := make([]string, len(p.tiles))
+		for i, t := range p.tiles {
+			prev[i] = t.id
+		}
+		ids = callTileIDs(prev, c.Group)
+	}
+	p.showTiles(ids)
+}
+
+func (p *callPeople) hide() {
+	p.group = nil
+	p.setOpen(false)
+	p.showTiles(nil)
+	p.root.SetVisible(false)
+}
+
+// setOpen slides the list open or shut.
+func (p *callPeople) setOpen(open bool) {
+	open = open && p.group != nil
+	if open == p.open {
+		return
+	}
+	p.open = open
+	if open && p.opened != nil {
+		p.opened()
+	}
+	setClass(&p.toggle.Widget, "open", open)
+	if open {
+		p.line.SetLines(1) // the list has everybody, and a small window needs the room
+	} else {
+		p.line.SetLines(2)
+	}
+	callA11yExpanded(p.toggle, open)
+	p.fill()
+	p.revealer.SetRevealChild(open)
+}
+
+// fill brings the open list up to date; a closed one has no rows (and loads no
+// pictures).
+func (p *callPeople) fill() {
+	var people []model.CallPerson
+	if p.open {
+		people = callPeopleSorted(p.group)
+	}
+	for len(p.rows) > len(people) {
+		last := p.rows[len(p.rows)-1]
+		last.release()
+		p.list.Remove(last.root)
+		p.rows = p.rows[:len(p.rows)-1]
+	}
+	for len(p.rows) < len(people) {
+		r := newCallPersonRow(p.avatars)
+		p.rows = append(p.rows, r)
+		p.list.Append(r.root)
+	}
+	for i, r := range p.rows {
+		r.bind(people[i])
+	}
+}
+
+// showTiles has a tile for each of ids, in this order.
+func (p *callPeople) showTiles(ids []string) {
+	keep := p.tiles[:0:0]
+	for _, t := range p.tiles {
+		if slices.Contains(ids, t.id) {
+			keep = append(keep, t)
+		} else {
+			p.tileBox.Remove(t.root)
+		}
+	}
+	p.tiles = keep
+	for i, id := range ids {
+		person := p.group.People[slices.IndexFunc(p.group.People, func(c model.CallPerson) bool { return c.ID == id })]
+		if i == len(p.tiles) { // those that stay come first (callTileIDs)
+			t := newCallTile(p.h, id)
+			p.tiles = append(p.tiles, t)
+			p.tileBox.Append(t.root)
+		}
+		p.tiles[i].bind(person)
+	}
+	p.tileBox.SetVisible(len(ids) > 0)
+}
+
+// poll shows the newest pictures.
+func (p *callPeople) poll(gs model.CallGroupService) {
+	for _, t := range p.tiles {
+		f, seq := gs.CallPersonVideo(t.id)
+		if seq == 0 || seq == t.seq || !callFrameValid(f) || t.broken {
+			continue
+		}
+		t.seq = seq
+		showTileFrame(t.root, t.pic, f)
+		t.pic.SetVisible(true)
+	}
+}
+
+// callTile is the picture of one person, their avatar until there is one, and
+// their name.
+type callTile struct {
+	id     string
+	root   *gtk.Overlay
+	pic    *gtk.Picture
+	avatar *Avatar
+	name   *gtk.Label
+	seq    uint64
+	broken bool // their pictures cannot be shown
+}
+
+func newCallTile(h *Host, id string) *callTile {
+	t := &callTile{id: id, root: gtk.NewOverlay(), pic: gtk.NewPicture(), name: gtk.NewLabel("")}
+	t.root.AddCSSClass("call-tile")
+	t.root.SetOverflow(gtk.OverflowHidden) // round corners
+	t.avatar = NewAvatar(h.Context(), "", "", callTileAvatar)
+	face := gtk.BaseWidget(t.avatar.Root)
+	face.SetHAlign(gtk.AlignCenter)
+	face.SetVAlign(gtk.AlignCenter)
+	t.root.SetChild(t.avatar.Root)
+	t.pic.SetContentFit(gtk.ContentFitCover)
+	t.pic.SetVisible(false)
+	t.root.AddOverlay(t.pic)
+	t.name.AddCSSClass("call-tile-name")
+	t.name.SetEllipsize(pango.EllipsizeEnd)
+	t.name.SetHAlign(gtk.AlignStart)
+	t.name.SetVAlign(gtk.AlignEnd)
+	t.root.AddOverlay(t.name)
+	return t
+}
+
+func (t *callTile) bind(p model.CallPerson) {
+	name := callPersonName(p)
+	if name != t.name.Text() || t.broken != p.VideoError {
+		t.avatar.Update(p.JID, name)
+		t.name.SetText(name)
+		setAccessibleLabel(t.pic, i18n.Tf("Video of %s", name))
+	}
+	t.broken = p.VideoError
+	tip := ""
+	if t.broken {
+		t.pic.SetVisible(false) // the last picture must not stand there like a live one
+		t.pic.SetPaintable(nil)
+		tip = callPersonState(p)
+	}
+	t.root.SetTooltipText(tip)
+}
+
+// callPersonRow is one person in the open list.
+type callPersonRow struct {
+	root        *gtk.Box
+	avatar      *Avatar
+	name, state *gtk.Label
+	jid         string
+	jobs        *avatarJobs
+}
+
+func newCallPersonRow(avatars *Context) *callPersonRow {
+	r := &callPersonRow{root: gtk.NewBox(gtk.OrientationHorizontal, 8), jobs: jobsOf(avatars)}
+	r.root.AddCSSClass("call-person")
+	r.avatar = NewAvatar(avatars, "", "", callPersonAvatar)
+	r.root.Append(r.avatar.Root)
+	r.name = gtk.NewLabel("")
+	r.name.SetXAlign(0)
+	r.name.SetHExpand(true)
+	r.name.SetEllipsize(pango.EllipsizeEnd)
+	r.root.Append(r.name)
+	r.state = gtk.NewLabel("")
+	r.state.AddCSSClass("call-person-state")
+	r.root.Append(r.state)
+	return r
+}
+
+func (r *callPersonRow) bind(p model.CallPerson) {
+	name := callPersonName(p)
+	if p.JID != r.jid || name != r.name.Text() {
+		r.release()
+		r.jid = p.JID
+		r.jobs.add(p.JID)
+		r.avatar.Update(p.JID, name)
+		r.name.SetText(name)
+	}
+	r.state.SetText(callPersonState(p))
+	setClass(&r.root.Widget, "away", p.State != model.CallPersonJoined)
+}
+
+func (r *callPersonRow) release() {
+	r.jobs.remove(r.jid)
+	r.jid = ""
+}

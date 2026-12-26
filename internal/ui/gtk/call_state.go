@@ -36,6 +36,9 @@ func callInProgress(c model.Call) bool {
 // incoming call rings, else the state's name (an unknown state is shown
 // with "_" as spaces, capitalised, like React).
 func callStatusText(c model.Call) string {
+	if s := callGroupStatus(c); s != "" {
+		return s
+	}
 	if callRinging(c) {
 		if c.Video {
 			return i18n.T("Incoming video call")
@@ -66,8 +69,21 @@ func callStatusText(c model.Call) string {
 
 // callDisplayName names the other party: the chat's name, else the name
 // the call carries, else "+<digits>" of a phone-number JID, else
-// "Unknown".
+// "Unknown". A group call is named after its group, else after all who are in
+// it.
 func callDisplayName(c model.Call, chatName string) string {
+	if g := c.Group; g != nil {
+		c.Group = nil
+		if g.JID == "" {
+			name := callDisplayName(c, chatName)
+			c.Group = g
+			return callWithOthers(c, name)
+		}
+		c.PeerJID, c.ChatJID = "", "" // the caller's number is not its name
+		if strings.TrimSpace(chatName) == "" && strings.TrimSpace(c.Name) == "" {
+			return i18n.T("Group call")
+		}
+	}
 	if s := strings.TrimSpace(chatName); s != "" {
 		return s
 	}

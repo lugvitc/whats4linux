@@ -9,6 +9,7 @@ package gtkui
 import (
 	"errors"
 	"log"
+	"strings"
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
@@ -61,6 +62,11 @@ func registerCallExtensions() {
 			ctl.updateNotification(*ev.Call)
 		}
 	})
+	registerEventHandler(model.EventCallNotice, "call-notice", func(h *Host, ev model.Event) {
+		if ctl := callCtls[h]; ctl != nil && ev.CallNotice != nil {
+			ctl.notice(*ev.CallNotice)
+		}
+	})
 	registerEventHandler(model.EventLoggedOut, "call-reset", func(h *Host, _ model.Event) {
 		if ctl := callCtls[h]; ctl != nil {
 			ctl.reset()
@@ -72,10 +78,19 @@ func registerCallExtensions() {
 }
 
 // callHeaderVisible: the header's call buttons are for direct chats with
-// someone else; a channel is never called, whatever kind its chat record
-// has (one learnt by JID only may still say direct).
+// someone else and for groups people talk in; a channel is never called,
+// whatever kind its chat record has (one learnt by JID only may still say
+// direct).
 func callHeaderVisible(h *Host, chat model.Chat) bool {
+	if callGroupChat(chat) {
+		return callGroupService(h) != nil && !chat.IsParent && !chat.IsDefaultSub
+	}
 	return chat.Kind == model.ChatDirect && !isChannelID(chat.ID) && !callSameUser(h.SelfJID(), chat.ID)
+}
+
+// callGroupChat reports whether chat is a group.
+func callGroupChat(chat model.Chat) bool {
+	return chat.Kind == model.ChatGroup && strings.HasSuffix(chat.ID, "@g.us")
 }
 
 // Seams (tests replace them).
@@ -134,6 +149,12 @@ func callVideoService(h *Host) model.CallVideoService {
 	return vs
 }
 
+// callGroupService is the backend's optional group call capability.
+func callGroupService(h *Host) model.CallGroupService {
+	gs, _ := h.Backend().(model.CallGroupService)
+	return gs
+}
+
 // callCtl is one UI's call state. It outlives logouts (the overlay keeps
 // its pointer), so it is kept here rather than in Host.Ext, which a
 // logout drops. Main thread only.
@@ -170,6 +191,8 @@ type callCtl struct {
 	hold      func() // cancels the ended hold
 	heldID    string
 	notified  string // the call with a shown notification
+	noticed   string // the call on the phone with a shown notification (call_notice.go)
+	noticeEnd func() // cancels its end
 	pausedFor string // the call that paused media playback
 	activeID  string
 	activeAt  time.Time // when activeID became active (UI clock)
@@ -193,6 +216,9 @@ func (ctl *callCtl) apply(c model.Call) {
 		return
 	}
 	ctl.seq++
+	if c.ID == ctl.noticed {
+		ctl.dropNotice() // it rings here after all
+	}
 	if c.ID != ctl.call.ID {
 		ctl.busy, ctl.busyID, ctl.muteBusy, ctl.muteID = false, "", false, ""
 	}
@@ -300,6 +326,9 @@ func (ctl *callCtl) stopRing() {
 // reconsider re-checks the ring and the notification (preferences or
 // window focus changed).
 func (ctl *callCtl) reconsider() {
+	if callWindowActive(ctl.h) || !ctl.h.Prefs().CallNotifications {
+		ctl.dropNotice()
+	}
 	ctl.updateRing()
 	ctl.updateNotification(ctl.call)
 }
@@ -312,6 +341,7 @@ func (ctl *callCtl) reset() {
 	ctl.stopRing()
 	ctl.cancelHold()
 	ctl.withdrawNotification()
+	ctl.dropNotice()
 	ctl.busy, ctl.busyID, ctl.muteBusy, ctl.muteID, ctl.placing, ctl.handled = false, "", false, "", false, ""
 	ctl.clearPending()
 	ctl.cam = callCamera{}

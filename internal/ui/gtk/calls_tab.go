@@ -480,6 +480,9 @@ func (t *callsTab) callKind(jid string, video bool) {
 	name := t.name(jid)
 	t.setMode(callsHome)
 	chat := model.Chat{ID: jid, Name: name, Kind: model.ChatDirect}
+	if strings.HasSuffix(jid, "@g.us") {
+		chat.Kind = model.ChatGroup
+	}
 	if video && callVideoService(t.h) != nil {
 		placeVideoCall(t.h, chat)
 		return

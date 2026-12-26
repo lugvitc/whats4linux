@@ -12,6 +12,9 @@ package gtkui
 //     gotk4 lives until Go's garbage collector has run twice, and the
 //     collector sees 24 bytes, not 4 MB: at 30 frames a second about 70
 //     pictures (270 MB) were held, 40 of them after the call had ended.
+//   - In a group call the pictures of up to callTilesMax people lie side by
+//     side in equal tiles, cut to fill them, and together get no more height
+//     than one picture; a single one keeps its shape.
 //   - Frames are averaged down to about the size shown while they are
 //     copied: the Cairo renderer scales what it gets on every repaint.
 
@@ -90,6 +93,66 @@ package gtkui
 // static void w4l_video_set_layout(uintptr_t p) {
 // 	gtk_widget_set_layout_manager(GTK_WIDGET((gpointer)p),
 // 		gtk_custom_layout_new(w4l_video_mode, w4l_video_measure, w4l_video_allocate));
+// }
+//
+// /* The tiles of a group call: one keeps its picture's shape (its size is on
+//  * the tile), more share two columns; an odd last one is in the middle. */
+// #define W4L_TILE_GAP 4
+//
+// static int w4l_tiles_count(GtkWidget *w, GtkWidget **first) {
+// 	int n = 0;
+// 	for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c))
+// 		if (gtk_widget_should_layout(c) && n++ == 0) *first = c;
+// 	return n;
+// }
+//
+// /* The size of each of n tiles in a width x height area. */
+// static void w4l_tiles_size(GtkWidget *w, GtkWidget *first, int n, int width, int height, int *tw, int *th) {
+// 	int max = w4l_video_get(w, W4L_VIDEO_MAX_KEY), rows = (n + 1) / 2;
+// 	if (max > 0 && height > max) height = max;
+// 	if (n == 1) {
+// 		int vw = w4l_video_get(first, W4L_VIDEO_W_KEY), vh = w4l_video_get(first, W4L_VIDEO_H_KEY);
+// 		if (vw <= 0 || vh <= 0) { vw = 16; vh = 9; } /* no picture yet */
+// 		w4l_video_fit(vw, vh, width, height, 0, tw, th);
+// 		return;
+// 	}
+// 	*tw = MAX((width - W4L_TILE_GAP) / 2, 0);
+// 	*th = CLAMP((height - W4L_TILE_GAP * (rows - 1)) / rows, 0, *tw);
+// }
+//
+// static void w4l_tiles_measure(GtkWidget *w, GtkOrientation o, int for_size,
+// 		int *min, int *nat, int *min_base, int *nat_base) {
+// 	GtkWidget *first = NULL;
+// 	int n = w4l_tiles_count(w, &first), tw, th, rows = (n + 1) / 2;
+// 	*min = *nat = 0;
+// 	if (n == 0 || o == GTK_ORIENTATION_HORIZONTAL) return;
+// 	w4l_tiles_size(w, first, n, for_size < 0 ? G_MAXINT / 2 : for_size, G_MAXINT / 2, &tw, &th);
+// 	*nat = rows * th + (rows - 1) * W4L_TILE_GAP;
+// }
+//
+// static void w4l_tiles_allocate(GtkWidget *w, int width, int height, int baseline) {
+// 	GtkWidget *first = NULL;
+// 	int n = w4l_tiles_count(w, &first), tw, th, i = 0, rows = (n + 1) / 2;
+// 	if (n == 0) return;
+// 	w4l_tiles_size(w, first, n, width, height, &tw, &th);
+// 	int top = (height - rows * th - (rows - 1) * W4L_TILE_GAP) / 2;
+// 	for (GtkWidget *c = first; c; c = gtk_widget_get_next_sibling(c)) {
+// 		if (!gtk_widget_should_layout(c)) continue;
+// 		int mw = 0, mh = 0, in_row = i == n - 1 && n % 2 ? 1 : 2;
+// 		gtk_widget_measure(c, GTK_ORIENTATION_HORIZONTAL, -1, &mw, NULL, NULL, NULL);
+// 		gtk_widget_measure(c, GTK_ORIENTATION_VERTICAL, -1, &mh, NULL, NULL, NULL);
+// 		gboolean room = tw >= mw && th >= MAX(mh, W4L_VIDEO_MIN);
+// 		if (gtk_widget_get_child_visible(c) != room) gtk_widget_set_child_visible(c, room);
+// 		GtkAllocation a = { (width - in_row * tw - (in_row - 1) * W4L_TILE_GAP) / 2 + (i % 2) * (tw + W4L_TILE_GAP),
+// 			top + (i / 2) * (th + W4L_TILE_GAP), MAX(tw, mw), MAX(th, mh) };
+// 		gtk_widget_size_allocate(c, &a, -1);
+// 		i++;
+// 	}
+// }
+//
+// static void w4l_tiles_set_layout(uintptr_t p) {
+// 	gtk_widget_set_layout_manager(GTK_WIDGET((gpointer)p),
+// 		gtk_custom_layout_new(w4l_video_mode, w4l_tiles_measure, w4l_tiles_allocate));
 // }
 //
 // static void w4l_video_set(uintptr_t p, const char *key, int v) {
@@ -182,6 +245,38 @@ func newCallVideoBox(pic *gtk.Picture, note *gtk.Label) *gtk.Box {
 		runtime.KeepAlive(b)
 	})
 	return b
+}
+
+// newCallTileBox is the area of a group call's pictures; its children are the
+// tiles.
+func newCallTileBox() *gtk.Box {
+	b := gtk.NewBox(gtk.OrientationVertical, 0)
+	C.w4l_tiles_set_layout(chatWidgetPtr(b))
+	followUIScale(b, func(percent int) {
+		C.w4l_video_set_max(chatWidgetPtr(b), C.int(scaleSize(callVideoMaxHeight, percent)))
+		runtime.KeepAlive(b)
+	})
+	return b
+}
+
+// showTileFrame shows frame f (valid) in pic, which fills tile. Main thread.
+func showTileFrame(tile *gtk.Overlay, pic *gtk.Picture, f model.VideoFrame) {
+	C.w4l_video_set_size(chatWidgetPtr(tile), C.int(f.Width), C.int(f.Height))
+	w, h := callCover(f.Width, f.Height, tile.Width(), tile.Height())
+	setCallTexture(pic, f, callVideoReduce(f.Width, f.Height, w*tile.ScaleFactor(), h*tile.ScaleFactor()))
+	runtime.KeepAlive(tile)
+}
+
+// callCover is the size at which a w×h picture fills a box, cut off at two
+// sides (0, 0 for a box without a size).
+func callCover(w, h, boxW, boxH int) (int, int) {
+	if boxW <= 0 || boxH <= 0 {
+		return 0, 0
+	}
+	if w*boxH > h*boxW {
+		return (w*boxH + h - 1) / h, boxH
+	}
+	return boxW, (h*boxW + w - 1) / w
 }
 
 // callVideoFit is w4l_video_fit: the size of a w×h picture in a box.

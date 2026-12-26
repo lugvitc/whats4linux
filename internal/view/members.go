@@ -151,6 +151,10 @@ func MemberBadge(m model.Member) string {
 	return ""
 }
 
+// CompareNames orders names as people read them: without regard to
+// case.
+func CompareNames(a, b string) int { return cmp.Compare(fold(a), fold(b)) }
+
 // PreviewMembers returns the members the info panel lists: all of them
 // with showAll, else the first MembersPreview; more counts the rest.
 func PreviewMembers(ms []model.Member, showAll bool) (shown []model.Member, more int) {

@@ -56,6 +56,89 @@
   font-feature-settings: "tnum";
 }
 
+/* ---------- group calls ---------- */
+
+.call-tile {
+  border-radius: 12px;
+  background-color: #202c33;
+}
+
+.call-tile-name {
+  margin: 4px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background-color: rgba(0, 0, 0, 0.55);
+  color: #ffffff;
+  font-size: 11px;
+}
+
+/* Who is in the call; opens the list of everybody. */
+button.call-people {
+  min-height: 0;
+  margin: 6px -6px 0 -6px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: none;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  color: @secondary;
+  font-size: 12px;
+  font-weight: normal;
+}
+
+.dark button.call-people {
+  color: @secondary_dark;
+}
+
+button.call-people:hover {
+  background-color: @hover;
+}
+
+.dark button.call-people:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+/* The list opens downwards. */
+button.call-people .call-chevron-icon {
+  transform: rotate(180deg);
+}
+
+button.call-people.open .call-chevron-icon {
+  transform: none;
+}
+
+/* A bar that does not make the list higher than one person. */
+.call-overlay .call-people-scroll > scrollbar.vertical slider {
+  min-height: calc(10 * 1px);
+}
+
+.call-group-head {
+  margin-top: 8px;
+}
+
+.call-group-head .forward-hint {
+  margin-top: 0;
+}
+
+.call-person {
+  padding: 4px 0;
+  font-size: 13px;
+}
+
+.call-person-state {
+  color: @secondary;
+  font-size: 12px;
+}
+
+.dark .call-person-state {
+  color: @secondary_dark;
+}
+
+.call-person.away {
+  opacity: 0.7;
+}
+
 /* ---------- our camera ---------- */
 
 .call-camera-line {

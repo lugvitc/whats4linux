@@ -42,8 +42,10 @@ var (
 		gn.SetCategory(callNotifyCat)
 		gn.SetPriority(gio.NotificationPriorityHigh)
 		gn.SetDefaultActionAndTarget("app."+actionOpenChat, glib.NewVariantString(n.ChatJID))
-		gn.AddButtonWithTarget(i18n.T("Answer"), "app."+actionCallAnswer, glib.NewVariantString(n.CallID))
-		gn.AddButtonWithTarget(i18n.T("Decline"), "app."+actionCallReject, glib.NewVariantString(n.CallID))
+		if n.CallID != "" { // it can be answered here
+			gn.AddButtonWithTarget(i18n.T("Answer"), "app."+actionCallAnswer, glib.NewVariantString(n.CallID))
+			gn.AddButtonWithTarget(i18n.T("Decline"), "app."+actionCallReject, glib.NewVariantString(n.CallID))
+		}
 		app.SendNotification(n.ID, gn)
 	}
 	callWithdraw = func(app *gtk.Application, id string) { app.WithdrawNotification(id) }
@@ -74,12 +76,12 @@ func callNotify(h *Host, c model.Call) {
 	if chat == "" {
 		chat = c.PeerJID
 	}
-	title, body := i18n.T("Incoming voice call"), callDisplayName(c, callChatName(h, c))
-	if c.Video {
-		title = i18n.T("Incoming video call")
-		if callVideoService(h) != nil {
-			body = joinNonEmpty(" · ", body, cameraAsks.text()) // its Answer button does
-		}
+	title, body := callIncomingTitle(c.Group != nil, c.Video), callDisplayName(c, callChatName(h, c))
+	if c.Group != nil && c.Group.JID != "" {
+		body = joinNonEmpty(" · ", body, c.Group.Caller)
+	}
+	if c.Video && callVideoService(h) != nil {
+		body = joinNonEmpty(" · ", body, cameraAsks.text()) // its Answer button does
 	}
 	n := callNotice{
 		ID:      callNotificationID(c.ID),
@@ -88,11 +90,23 @@ func callNotify(h *Host, c model.Call) {
 		CallID:  c.ID,
 		ChatJID: chat,
 	}
+	callSend(h, app, n)
+}
+
+func callSend(h *Host, app *gtk.Application, n callNotice) {
 	if h.u.toasts != nil {
 		h.u.sendCallToast(n)
 		return
 	}
 	callSendNotification(app, n)
+}
+
+func callTakeBack(h *Host, app *gtk.Application, id string) {
+	if h.u.toasts != nil {
+		h.u.toasts.Withdraw(id)
+		return
+	}
+	callWithdraw(app, id)
 }
 
 // updateNotification shows the notification when c rings and deserves
@@ -115,11 +129,7 @@ func (ctl *callCtl) withdrawNotification() {
 		return
 	}
 	if app := callApp(ctl.h); app != nil {
-		if id := callNotificationID(ctl.notified); ctl.h.u.toasts != nil {
-			ctl.h.u.toasts.Withdraw(id)
-		} else {
-			callWithdraw(app, id)
-		}
+		callTakeBack(ctl.h, app, callNotificationID(ctl.notified))
 	}
 	ctl.notified = ""
 }
