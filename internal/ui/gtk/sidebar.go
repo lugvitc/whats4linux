@@ -102,6 +102,12 @@ type Sidebar struct {
 	// OnRename receives a newer value of a transient chat or a channel
 	// (its name arrived after it was opened).
 	OnRename func(chat model.Chat)
+
+	// Select chats multi-select mode (sidebar_menu.go).
+	selectMode  bool
+	selectedIDs map[string]bool
+	selectBar   *gtk.Box
+	selectCount *gtk.Label
 }
 
 // Each page owns its scroller and row factory. GTK can bind or tear down
@@ -316,6 +322,10 @@ func (s *Sidebar) newArchivedHeader() gtk.Widgetter {
 
 // escape leaves the archived list; it reports whether it did.
 func (s *Sidebar) escape() bool {
+	if s.selectMode {
+		s.setSelectMode(false)
+		return true
+	}
 	if !s.list.archived {
 		return false
 	}
@@ -396,11 +406,7 @@ func (s *Sidebar) newHeaderMenu() gtk.Widgetter {
 	mb.SetVAlign(gtk.AlignCenter)
 	mb.SetAlwaysShowArrow(false)
 	mb.SetChild(newIcon(iconMenu, headerIconSize, ""))
-	mb.SetMenuModel(headerMenuModel())
-	if pop := mb.Popover(); pop != nil {
-		pop.AddCSSClass("chat-menu")
-		pop.SetHasArrow(false)
-	}
+	mb.SetPopover(s.newHeaderMenuPopover())
 	guardMenuButton(mb)
 	s.headerMenu = mb
 	return mb
@@ -802,6 +808,10 @@ func (s *Sidebar) RefreshAvatar(jid string) {
 // Backend.MarkRead) and calls OnSelect.
 // Unknown IDs are ignored.
 func (s *Sidebar) Select(chatID string) {
+	if s.selectMode {
+		s.toggleSelectChat(chatID)
+		return
+	}
 	prev, _ := s.list.chat(chatID)
 	chat, ok := s.list.selectChat(chatID)
 	if !ok {
