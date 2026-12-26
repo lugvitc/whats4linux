@@ -366,6 +366,72 @@ func (l *chatList) dirty(id string) bool {
 		l.archived != l.shownArch
 }
 
+// maxRowSplices bounds smallSplices: beyond it (another folder, a search)
+// replacing the whole range once costs less.
+const maxRowSplices = 64
+
+// smallSplices turns the rows old into next, keeping as many rows as
+// possible: a chat that moved is taken out and put back in, the rows it
+// passed stay. Replacing them all would rebuild up to 200 row widgets for
+// every message. Each splice applies to the result of those before it.
+func smallSplices(old, next []string) []listSplice {
+	keepOld, keepNext := keptRows(old, next)
+	var out []listSplice
+	for i, j := 0, 0; i < len(old) || j < len(next); {
+		if i < len(old) && j < len(next) && keepOld[i] && keepNext[j] {
+			i, j = i+1, j+1
+			continue
+		}
+		sp := listSplice{pos: j} // the rows before are next's already
+		for i < len(old) && !keepOld[i] {
+			i, sp.removed = i+1, sp.removed+1
+		}
+		for j < len(next) && !keepNext[j] {
+			sp.added = append(sp.added, next[j])
+			j++
+		}
+		if out = append(out, sp); len(out) > maxRowSplices {
+			return []listSplice{{removed: len(old), added: slices.Clone(next)}}
+		}
+	}
+	return out
+}
+
+// keptRows marks the longest run of rows old and next share in the same
+// order (the longest increasing subsequence of their old positions). Both
+// slices mark the same number of rows.
+func keptRows(old, next []string) (keepOld, keepNext []bool) {
+	keepOld, keepNext = make([]bool, len(old)), make([]bool, len(next))
+	at := make(map[string]int, len(old))
+	for i, id := range old {
+		at[id] = i
+	}
+	var tails []int                // tails[k]: where in next the best run of k+1 rows ends
+	prev := make([]int, len(next)) // the row before each one in its run (-1: none)
+	for j, id := range next {
+		i, ok := at[id]
+		if !ok {
+			continue
+		}
+		k, _ := slices.BinarySearchFunc(tails, i, func(t, i int) int { return at[next[t]] - i })
+		prev[j] = -1
+		if k > 0 {
+			prev[j] = tails[k-1]
+		}
+		if k == len(tails) {
+			tails = append(tails, j)
+		} else {
+			tails[k] = j
+		}
+	}
+	if len(tails) > 0 {
+		for j := tails[len(tails)-1]; j >= 0; j = prev[j] {
+			keepOld[at[next[j]]], keepNext[j] = true, true
+		}
+	}
+	return keepOld, keepNext
+}
+
 // diff computes the splice turning the shown IDs into the visible ones and
 // records the new state as shown. Unchanged rows at both ends are kept;
 // everything between the first and last changed row is replaced.

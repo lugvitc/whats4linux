@@ -3,12 +3,12 @@ package gtkui
 import (
 	"context"
 	"log"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -81,6 +81,10 @@ type Sidebar struct {
 	muteTimer coreglib.SourceHandle // fires when the soonest timed mute ends
 	muteAt    time.Time             // what muteTimer is armed for
 
+	arrivalTimer coreglib.SourceHandle // redraws for the events held back (refreshSoon)
+	arrivalAt    time.Time             // when an event last redrew the list
+	drawnOn      string                // the day the rows' times were written for
+
 	archivedEntry  *gtk.Button // main list: opens the archived list
 	archivedCount  *gtk.Label
 	archivedHeader *gtk.Button // archived list: the whole row returns to chats
@@ -115,6 +119,7 @@ type sidebarPage struct {
 	view       *gtk.ListView
 	rows       map[uintptr]*chatRow // keyed by GtkListItem pointer
 	syncingSel bool
+	opening    string // the chat being scrolled to, until GTK has done it (scrollToChat)
 	// root is the page's drawer page: its header rows and body, which
 	// shows the list (named name) or empty.
 	root  *gtk.Box
@@ -219,6 +224,7 @@ func (s *Sidebar) newPage(name string, list *chatList) *sidebarPage {
 		}
 	})
 	p.view.AddController(newShortcuts("<Shift>F10|Menu", s.openMenuForFocused))
+	p.view.ConnectMap(p.awaitScroll)
 	p.revealFocusOnEntry() // Tab into the list never rests on a row out of view
 
 	scroll := gtk.NewScrolledWindow()
@@ -634,6 +640,10 @@ func (s *Sidebar) Reset() {
 
 // refresh pushes chatList changes into the GTK model.
 func (s *Sidebar) refresh() {
+	if s.arrivalTimer != 0 { // this redraw covers it
+		coreglib.SourceRemove(s.arrivalTimer)
+		s.arrivalTimer = 0
+	}
 	s.list.expireMutes(s.now()) // their rows rebind below
 	s.armMuteTimer()
 	if t := communitiesTabOf(s.c.host()); t != nil {
@@ -648,6 +658,15 @@ func (s *Sidebar) refresh() {
 		s.inbox.syncRows()
 	}
 	s.syncRows()
+	// Rows that stay in place would say "22:14" for yesterday's messages.
+	if day := view.Date(s.now()); day != s.drawnOn {
+		s.drawnOn = day
+		s.eachRow(func(p *sidebarPage, r *chatRow) {
+			if chat, ok := s.list.chat(r.id); ok {
+				p.bindChatRow(r, chat)
+			}
+		})
+	}
 	name := sidebarEmpty
 	if len(s.list.shown) > 0 {
 		name = s.name
@@ -695,23 +714,36 @@ func focusWithin(root, w gtk.Widgetter) bool {
 	return f != nil && (sameObject(f, w) || gtk.BaseWidget(f).IsAncestor(w))
 }
 
-// syncRows applies only changes since this page was last displayed.
+// syncRows applies only changes since this page was last displayed: rows
+// that moved, came or went, then the data of those that stayed.
 func (s *sidebarPage) syncRows() {
-	// diff replaces the shown slices and map. Keep their old references
-	// so a data-only change rebinds just the affected widgets.
+	// diff replaces the shown slices and map. Keep their old references to
+	// tell which rows changed.
 	before := *s.list
 	sp := s.list.diff()
 	if !sp.empty() {
-		if slices.Equal(before.shown[sp.pos:sp.pos+sp.removed], sp.added) {
-			for _, r := range s.rows {
-				if before.dirty(r.id) {
-					if chat, ok := s.list.chat(r.id); ok {
-						s.bindChatRow(r, chat)
-					}
+		atTop := s.view.VAdjustment().Value() < 1
+		placed := map[string]bool{} // bound with the new data already
+		for _, small := range smallSplices(before.shown[sp.pos:sp.pos+sp.removed], sp.added) {
+			s.ids.Splice(uint(sp.pos+small.pos), uint(small.removed), small.added)
+			for _, id := range small.added {
+				placed[id] = true
+			}
+		}
+		// GTK holds the rows in view still, so at the top of the list a
+		// chat placed first would hide above it.
+		if atTop && len(placed) > 0 && len(s.list.shown) > 0 {
+			s.view.ScrollTo(0, gtk.ListScrollNone, nil)
+			if pos := s.list.position(s.opening); pos >= 0 && !s.onFirstPage(pos) {
+				s.view.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
+			}
+		}
+		for _, r := range s.rows {
+			if !placed[r.id] && before.dirty(r.id) {
+				if chat, ok := s.list.chat(r.id); ok {
+					s.bindChatRow(r, chat)
 				}
 			}
-		} else {
-			s.ids.Splice(uint(sp.pos), uint(sp.removed), sp.added)
 		}
 	}
 	s.syncSelection()
@@ -772,8 +804,36 @@ func (s *Sidebar) Apply(ev model.Event) {
 		s.applyTyping(ev)
 	}
 	if s.list.apply(ev) {
-		s.refresh()
+		s.refreshSoon()
 	}
+}
+
+// arrivalGap is the least time between two redraws of the list for
+// events: too short to notice, and the thousands of messages missed while
+// offline cost a few redraws a second instead of one each.
+const arrivalGap = 200 * time.Millisecond
+
+// refreshSoon is refresh for events: at once when the list was quiet, else
+// arrivalGap after the last such redraw, together with whatever else arrives
+// until then. The chats themselves are up to date already.
+func (s *Sidebar) refreshSoon() {
+	if s.arrivalTimer != 0 {
+		return
+	}
+	redraw := func() {
+		s.refresh()
+		s.arrivalAt = time.Now() // after the work: a slow redraw is followed by a pause too
+	}
+	wait := arrivalGap - time.Since(s.arrivalAt)
+	if wait <= 0 {
+		redraw()
+		return
+	}
+	s.arrivalTimer = coreglib.TimeoutAdd(uint(wait/time.Millisecond)+1, func() bool {
+		s.arrivalTimer = 0
+		redraw()
+		return false
+	})
 }
 
 // RefreshAvatar reloads every avatar showing jid (EventPictureUpdate): the
@@ -808,9 +868,7 @@ func (s *Sidebar) Select(chatID string) {
 		return
 	}
 	s.refresh()
-	if pos := s.list.position(chatID); pos >= 0 {
-		s.view.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
-	}
+	s.scrollToChat(chatID)
 	if view.ShowsUnread(prev) { // a count or the marked-unread dot
 		s.markRead(chatID)
 	}
@@ -818,6 +876,45 @@ func (s *Sidebar) Select(chatID string) {
 	if s.OnSelect != nil {
 		s.OnSelect(chat)
 	}
+}
+
+// scrollToChat brings the row of id into view. GTK scrolls when it next lays
+// the list out: in the next frame, or once the page is shown. Until then
+// the list still claims to be where it was, so opening tells syncRows.
+func (s *sidebarPage) scrollToChat(id string) {
+	pos := s.list.position(id)
+	if pos < 0 {
+		return
+	}
+	s.view.ScrollTo(uint(pos), gtk.ListScrollNone, nil)
+	s.opening = id
+	s.awaitScroll()
+}
+
+// onFirstPage reports whether row pos is in view with the list at its top,
+// going by the last layout (rows are about equally high).
+func (s *sidebarPage) onFirstPage(pos int) bool {
+	adj, n := s.view.VAdjustment(), s.ids.NItems()
+	return adj.PageSize() > 0 && float64(pos+1)*adj.Upper()/float64(max(n, 1)) <= adj.PageSize()
+}
+
+// awaitScroll forgets opening once the list was laid out: at the second
+// frame from now. A list out of view waits until it is mapped (newPage).
+func (s *sidebarPage) awaitScroll() {
+	id, frames := s.opening, 0
+	if id == "" || !s.view.Mapped() {
+		return
+	}
+	s.view.AddTickCallback(func(gtk.Widgetter, gdk.FrameClocker) bool {
+		if s.opening != id || !s.view.Mapped() {
+			return false
+		}
+		if frames++; frames < 2 {
+			return true
+		}
+		s.opening = ""
+		return false
+	})
 }
 
 // syncSelection makes the list's selection the open chat's row (none

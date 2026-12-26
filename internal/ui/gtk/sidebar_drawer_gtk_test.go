@@ -21,6 +21,13 @@ func drawerChats(n, archived int) []model.Chat {
 	return chats
 }
 
+// applyShown applies ev and waits until the list shows it (refreshSoon).
+func applyShown(t *testing.T, s *Sidebar, ev model.Event) {
+	t.Helper()
+	s.Apply(ev)
+	pumpUntil(t, "event shown", func() bool { return s.arrivalTimer == 0 })
+}
+
 // wantDrawer fails unless the drawer shows page with transition typ for ms.
 func wantDrawer(t *testing.T, s *Sidebar, what, page string, typ gtk.StackTransitionType, ms uint) {
 	t.Helper()
@@ -158,11 +165,11 @@ func TestSidebarArchiveDrawerEmptied(t *testing.T) {
 	s.ShowArchived(true)
 	first := chats[3]
 	first.Archived = false
-	s.Apply(model.Event{Type: model.EventChatUpdate, Chat: &first})
+	applyShown(t, s, model.Event{Type: model.EventChatUpdate, Chat: &first})
 	wantDrawer(t, s, "one left", sidebarArchive, gtk.StackTransitionTypeOverRight, motionPage)
 	last := chats[4]
 	last.Archived = false
-	s.Apply(model.Event{Type: model.EventChatUpdate, Chat: &last})
+	applyShown(t, s, model.Event{Type: model.EventChatUpdate, Chat: &last})
 	wantDrawer(t, s, "emptied", sidebarList, gtk.StackTransitionTypeUnderLeft, motionExit(motionPage))
 	if s.Archived() || s.archivedEntry.Visible() || s.ids.NItems() != 5 {
 		t.Fatal("inbox after the archive emptied")
@@ -216,7 +223,7 @@ func TestSidebarArchiveDrawerFocus(t *testing.T) {
 	}
 	for _, c := range chats[3:] {
 		c.Archived = false
-		s.Apply(model.Event{Type: model.EventChatUpdate, Chat: &c})
+		applyShown(t, s, model.Event{Type: model.EventChatUpdate, Chat: &c})
 	}
 	if f := win.Focus(); s.Archived() || f == nil || !gtk.BaseWidget(f).IsAncestor(s.inbox.body) {
 		t.Fatal("focus left behind in the closed archive")
