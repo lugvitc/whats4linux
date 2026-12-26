@@ -25,22 +25,6 @@ func voipTestLog(t *testing.T, run func()) string {
 	return out.String()
 }
 
-func TestGroupOffersAreRefused(t *testing.T) {
-	for name, c := range map[string]struct {
-		offer  meowcaller.IncomingOffer
-		engage bool
-	}{
-		"voice":       {meowcaller.IncomingOffer{CallID: "1"}, true},
-		"video":       {meowcaller.IncomingOffer{CallID: "2", Video: true}, true},
-		"group voice": {meowcaller.IncomingOffer{CallID: "3", Group: true}, false},
-		"group video": {meowcaller.IncomingOffer{CallID: "4", Group: true, Video: true}, false},
-	} {
-		if got := engageOffer(c.offer); got != c.engage {
-			t.Errorf("%s: engage %v, want %v", name, got, c.engage)
-		}
-	}
-}
-
 // voipTestOffer is a call offer as whatsmeow reports it.
 func voipTestOffer(id string, children ...waBinary.Node) *events.CallOffer {
 	peer := types.NewJID("15550100", types.DefaultUserServer)
@@ -51,14 +35,14 @@ func voipTestOffer(id string, children ...waBinary.Node) *events.CallOffer {
 	}
 }
 
-// Offers that arrive at the whatsmeow client are put to engageOffer before
+// Offers that arrive at the whatsmeow client are put to engage before
 // anything else happens to them.
 func TestAttachAsksBeforeEngaging(t *testing.T) {
 	voipTestInstall(t)
 	prev := engageFn
 	t.Cleanup(func() { engageFn = prev })
 	var asked []meowcaller.IncomingOffer
-	engageFn = func(o meowcaller.IncomingOffer) bool {
+	engageFn = func(_ *Manager, o meowcaller.IncomingOffer) bool {
 		asked = append(asked, o)
 		return false
 	}

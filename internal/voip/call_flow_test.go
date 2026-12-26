@@ -12,55 +12,6 @@ import (
 	"github.com/purpshell/meowcaller/signaling"
 )
 
-// A group call is left alone: rejecting it from a linked device would end
-// the ringing on the user's phone. It neither disturbs the call in progress
-// nor the next one.
-func TestGroupCallIsIgnored(t *testing.T) {
-	voipTestInstall(t)
-	prevGroup, prevReject := callGroupStateFn, rejectFn
-	t.Cleanup(func() { callGroupStateFn, rejectFn = prevGroup, prevReject })
-	group := map[*meowcaller.Call]bool{}
-	callGroupStateFn = func(c *meowcaller.Call) (meowcaller.GroupCallState, bool) {
-		return meowcaller.GroupCallState{TransactionID: 1}, group[c]
-	}
-	rejected := 0
-	rejectFn = func(*meowcaller.Call) error { rejected++; return nil }
-	h := &videoHistoryStub{}
-	m := &Manager{history: h}
-	notified := 0
-	m.SetOnChange(func(Info) { notified++ })
-
-	first := &meowcaller.Call{}
-	group[first] = true
-	m.onIncoming(first)
-	if rejected != 0 || m.Info().State != "idle" || notified != 0 || h.started() != 0 {
-		t.Fatalf("group call: rejected %d, %+v, %d notifications, %d in the history", rejected, m.Info(), notified, h.started())
-	}
-	one := &meowcaller.Call{}
-	m.onIncoming(one)
-	m.mu.Lock()
-	current := m.call
-	m.mu.Unlock()
-	if current != one || rejected != 0 {
-		t.Fatal("a call after an ignored group call does not ring")
-	}
-	second := &meowcaller.Call{}
-	group[second] = true
-	m.onIncoming(second)
-	m.mu.Lock()
-	current = m.call
-	m.mu.Unlock()
-	if current != one || rejected != 0 {
-		t.Fatal("a group call disturbed the call in progress")
-	}
-	// A second one-to-one call is refused while the first one lasts.
-	m.onIncoming(&meowcaller.Call{})
-	if rejected != 1 {
-		t.Fatalf("second call: rejected %d", rejected)
-	}
-	m.endCall(one)
-}
-
 func TestAnswerAndRejectOnlyOnce(t *testing.T) {
 	s := voipTestInstall(t)
 	prevReject := rejectFn

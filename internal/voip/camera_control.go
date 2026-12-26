@@ -32,6 +32,10 @@ var (
 	// when the camera was turned off again.
 	ErrCameraOff = errors.New("voip: the camera was turned off meanwhile")
 
+	// ErrGroupVoice is returned when the camera is turned on in a group voice
+	// call: WhatsApp has no way to turn that into a video call.
+	ErrGroupVoice = errors.New("voip: a group voice call has no video")
+
 	errAskForVideo = errors.New("voip: could not ask the other side for video")
 	errNoPicture   = errors.New("no picture from the camera")
 	errCameraEnded = errors.New("the camera stream ended")
@@ -233,11 +237,14 @@ func (m *Manager) askForVideo(run *cameraRun) error {
 		return err
 	}
 	m.mu.Lock()
-	video := m.video
-	run.asked = !video
+	video, group := m.video, m.group != nil
+	run.asked = !video && !group
 	m.mu.Unlock()
 	if video {
 		return nil
+	}
+	if group { // nobody would answer
+		return fmt.Errorf("%w: %w", errAskForVideo, ErrGroupVoice)
 	}
 	if err := m.tellPeer(run.ctx, func() error { return startVideoFn(run.call) }); err != nil {
 		return fmt.Errorf("%w: %w", errAskForVideo, err)
