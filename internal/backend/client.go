@@ -55,6 +55,7 @@ type waClient interface {
 	SendChatPresence(ctx context.Context, jid types.JID, state types.ChatPresence, media types.ChatPresenceMedia) error
 	SendAppState(ctx context.Context, patch appstate.PatchInfo) error
 	FetchAppState(ctx context.Context, name appstate.WAPatchName, fullSync, onlyIfNotSynced bool) error
+	SetStatusMessage(ctx context.Context, status types.SetStatusInput) error
 
 	// Groups, communities and channels.
 	GetJoinedGroups(ctx context.Context) ([]*types.GroupInfo, error)
