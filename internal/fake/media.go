@@ -21,7 +21,11 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-var _ model.MediaService = (*Backend)(nil)
+var (
+	_ model.MediaService        = (*Backend)(nil)
+	_ model.AlbumSender         = (*Backend)(nil)
+	_ model.AttachmentDescriber = (*Backend)(nil)
+)
 
 const (
 	maxMediaBytes    = 100 << 20 // images, videos, audio, stickers
@@ -323,49 +327,173 @@ func fileExt(name string) string {
 // SendMedia validates the attachment (kind, existing regular non-empty
 // file within the size limit, MIME agreeing with the kind, Voice only for
 // audio, GIF only for video) and sends it with our local file as the ready
-// media. The pending message is echoed as EventNewMessage.
+// media. The pending message is echoed as EventNewMessage. An upload
+// observer in ctx sees uploadSteps, one per StatusStep, and the message ID.
 func (b *Backend) SendMedia(ctx context.Context, chatID string, att model.Attachment, opts model.SendOptions) (model.Message, error) {
-	if err := ctx.Err(); err != nil {
-		return model.Message{}, err
-	}
-	md, err := mediaOf(att)
+	s, err := b.uploadMedia(ctx, chatID, att)
 	if err != nil {
 		return model.Message{}, err
 	}
-	var text string
-	var ents []model.Entity
+	if !s.begin(b) {
+		return model.Message{}, context.Canceled
+	}
+	return b.sendUploaded(chatID, opts, s, "")
+}
+
+// SendAlbum implements model.AlbumSender: every file is uploaded, then the
+// ones not cancelled or refused are sent as one album.
+func (b *Backend) SendAlbum(ctx context.Context, chatID string, items []model.AlbumItem, opts model.SendOptions) []model.AlbumResult {
+	out := make([]model.AlbumResult, len(items))
+	ready := make([]*uploadedFile, len(items))
+	for i, it := range items {
+		if err := ctx.Err(); err != nil {
+			out[i].Err = err
+			continue
+		}
+		ready[i], out[i].Err = b.uploadMedia(it.Context, chatID, it.Attachment)
+	}
+	n := 0
+	for i, s := range ready {
+		if s == nil {
+			continue
+		}
+		if !s.begin(b) {
+			ready[i], out[i].Err = nil, context.Canceled
+			continue
+		}
+		n++
+	}
+	album := ""
+	if n > 1 {
+		album = b.newID("fake-album")
+	}
+	for i, s := range ready {
+		if s != nil {
+			out[i].Message, out[i].Err = b.sendUploaded(chatID, opts, s, album)
+		}
+	}
+	return out
+}
+
+// uploadSteps are the progress values a fake upload reports.
+var uploadSteps = []int{20, 55, 90}
+
+// uploadedFile is a checked attachment whose file we keep, not sent yet.
+type uploadedFile struct {
+	kind   model.MessageKind
+	md     model.Media
+	text   string
+	ents   []model.Entity
+	hook   model.UploadObserver // nil: nobody watches
+	id     string               // of the message; "" = assigned when sent
+	copied string               // our copy of the file ("" = none)
+}
+
+// uploadMedia checks att and "uploads" it.
+func (b *Backend) uploadMedia(ctx context.Context, chatID string, att model.Attachment) (*uploadedFile, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	md, err := mediaOf(att)
+	if err != nil {
+		return nil, err
+	}
+	s := &uploadedFile{kind: att.Kind, md: md, hook: model.UploadFrom(ctx)}
 	if att.Kind != model.KindAudio && att.Kind != model.KindSticker {
 		b.mu.Lock()
-		text, ents, err = b.parseChatMarkupLocked(chatID, att.Caption, true)
+		s.text, s.ents, err = b.parseChatMarkupLocked(chatID, att.Caption, true)
 		b.mu.Unlock()
 		if err != nil {
-			return model.Message{}, fmt.Errorf("%w: %w", model.ErrInvalid, err)
+			return nil, fmt.Errorf("%w: %w", model.ErrInvalid, err)
+		}
+	}
+	if s.hook != nil {
+		for _, p := range uploadSteps {
+			if err := b.sleep(ctx); err != nil {
+				return nil, err
+			}
+			s.hook.Progress(p)
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 	}
 	// Like the real backend's cache copy: the bubble keeps its file after
 	// the UI deletes a pasted image's temp file.
-	copied := ""
 	if dir := b.opts.MediaDir; dir != "" {
-		if copied, err = copySent(dir, md.LocalPath, sendLimit(att.Kind)); err != nil {
-			return model.Message{}, fmt.Errorf("fake: keep the sent file: %w", err)
+		if s.copied, err = copySent(dir, md.LocalPath, sendLimit(att.Kind)); err != nil {
+			return nil, fmt.Errorf("fake: keep the sent file: %w", err)
 		}
 		if md.ThumbPath == md.LocalPath {
-			md.ThumbPath = copied
+			s.md.ThumbPath = s.copied
 		}
-		md.LocalPath = copied
+		s.md.LocalPath = s.copied
 	}
+	return s, nil
+}
+
+// begin announces the message ID to the observer; false: cancelled, and
+// our copy of the file is gone.
+func (s *uploadedFile) begin(b *Backend) bool {
+	if s.hook == nil {
+		return true
+	}
+	s.id = b.newID("fake")
+	if s.hook.BeginSend(s.id) {
+		return true
+	}
+	s.discard()
+	return false
+}
+
+func (s *uploadedFile) discard() {
+	if s.copied != "" {
+		os.Remove(s.copied)
+	}
+}
+
+func (b *Backend) newID(prefix string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.nextID++
+	return fmt.Sprintf("%s-%d", prefix, b.nextID)
+}
+
+// sendUploaded sends s as a child of album ("" = none).
+func (b *Backend) sendUploaded(chatID string, opts model.SendOptions, s *uploadedFile, album string) (model.Message, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	m, err := b.sendLocked(chatID, opts, true, func(m *model.Message) {
-		m.Kind, m.Text, m.Entities, m.Media = att.Kind, text, ents, &md
-		if att.Kind == model.KindDocument {
+		if s.id != "" {
+			m.ID = s.id
+		}
+		md := s.md
+		md.AlbumID = album
+		m.Kind, m.Text, m.Entities, m.Media = s.kind, s.text, s.ents, &md
+		if s.kind == model.KindDocument {
 			m.FileName = md.FileName
 		}
 	})
-	if err != nil && copied != "" {
-		os.Remove(copied)
+	if err != nil {
+		s.discard()
 	}
 	return m, err
+}
+
+// DescribeAttachment implements model.AttachmentDescriber.
+func (b *Backend) DescribeAttachment(ctx context.Context, att model.Attachment) (model.Media, error) {
+	if err := ctx.Err(); err != nil {
+		return model.Media{}, err
+	}
+	md, err := mediaOf(att)
+	md.ThumbPath = ""
+	return md, err
+}
+
+// AttachmentPreview implements model.AttachmentDescriber: like the videos
+// sent here, there is none.
+func (b *Backend) AttachmentPreview(ctx context.Context, _ model.Attachment) ([]byte, error) {
+	return nil, ctx.Err()
 }
 
 // copySent copies a sent file to <mediaDir>/sent/sent-<random><ext>

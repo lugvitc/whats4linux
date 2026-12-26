@@ -22,15 +22,22 @@ type Row struct {
 	Label                     string // separator label
 	Msg                       *model.Message
 	Album                     []model.Message // all displayed children, including Msg
+	AlbumID                   string          // consecutive rows with one ID are one album; "" = none
+	albumKeys                 []string        // the children's own row keys
 	FirstInGroup, LastInGroup bool
 }
 
 func sameGroup(a, b model.Message) bool {
-	return a.FromMe == b.FromMe && a.SenderID == b.SenderID && SameDay(a.At, b.At)
+	return sameSender(a, b) && SameDay(a.At, b.At)
+}
+
+// sameSender: our messages are all ours, under whichever of our JIDs.
+func sameSender(a, b model.Message) bool {
+	return a.FromMe == b.FromMe && (a.FromMe || a.SenderID == b.SenderID)
 }
 
 // BuildRows inserts a separator before the first message of each local day;
-// a group is consecutive messages with equal FromMe and SenderID on the same day.
+// a group is consecutive messages of one sender on the same day.
 func BuildRows(msgs []model.Message, now time.Time) []Row {
 	if len(msgs) == 0 {
 		return nil
@@ -45,10 +52,15 @@ func BuildRows(msgs []model.Message, now time.Time) []Row {
 				Label: DaySeparatorLabel(m.At, now),
 			})
 		}
+		album := ""
+		if m.Media != nil {
+			album = m.Media.AlbumID
+		}
 		rows = append(rows, Row{
 			Kind:         RowMessage,
 			Key:          "m_" + m.ID,
 			Msg:          &m,
+			AlbumID:      album,
 			FirstInGroup: i == 0 || !sameGroup(msgs[i-1], m),
 			LastInGroup:  i == len(msgs)-1 || !sameGroup(m, msgs[i+1]),
 		})

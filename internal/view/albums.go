@@ -1,6 +1,7 @@
 package view
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -14,10 +15,10 @@ func AlbumRows(rows []Row) []Row {
 	for i := 0; i < len(rows); {
 		r := rows[i]
 		end := i + 1
-		if albumItem(r.Msg) {
+		if albumItem(r) {
 			for end < len(rows) && end-i < 11 {
-				next := rows[end].Msg
-				if !albumItem(next) || next.Media.AlbumID != r.Msg.Media.AlbumID || next.ChatID != r.Msg.ChatID || next.FromMe != r.Msg.FromMe || next.SenderID != r.Msg.SenderID {
+				next := rows[end]
+				if !albumItem(next) || next.AlbumID != r.AlbumID || next.Msg.ChatID != r.Msg.ChatID || !sameSender(*next.Msg, *r.Msg) {
 					break
 				}
 				end++
@@ -30,8 +31,10 @@ func AlbumRows(rows []Row) []Row {
 			}
 			if end > i+1 {
 				r.Album = make([]model.Message, 0, end-i)
+				r.albumKeys = make([]string, 0, end-i)
 				for _, child := range rows[i:end] {
 					r.Album = append(r.Album, *child.Msg)
+					r.albumKeys = append(r.albumKeys, child.Key)
 				}
 				r.LastInGroup = rows[end-1].LastInGroup
 			}
@@ -43,20 +46,14 @@ func AlbumRows(rows []Row) []Row {
 	return out
 }
 
-func albumItem(m *model.Message) bool {
-	return m != nil && !m.Deleted && !m.ViewOnce && m.Status != model.StatusFailed && m.Media != nil && m.Media.AlbumID != "" && !m.Media.VideoNote && !m.Media.GIF && (m.Kind == model.KindImage || m.Kind == model.KindVideo)
+func albumItem(r Row) bool {
+	m := r.Msg
+	return m != nil && r.AlbumID != "" && !m.Deleted && !m.ViewOnce && m.Status != model.StatusFailed && m.Media != nil && !m.Media.VideoNote && !m.Media.GIF && (m.Kind == model.KindImage || m.Kind == model.KindVideo)
 }
 
+// ContainsKey reports whether key is r's or that of a message shown in it.
 func (r Row) ContainsKey(key string) bool {
-	if key == r.Key {
-		return true
-	}
-	for _, m := range r.Album {
-		if key == "m_"+m.ID {
-			return true
-		}
-	}
-	return false
+	return key == r.Key || slices.Contains(r.albumKeys, key)
 }
 
 // AlbumCaptions preserves individual captions and their link/mention spans.

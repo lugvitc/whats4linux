@@ -5,6 +5,8 @@ import (
 	"unicode"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 )
 
 // MaxMentionCandidates is the most @mention suggestions shown at once.
@@ -96,6 +98,33 @@ func MentionUser(jid string) string {
 		return u
 	}
 	return serverUser(jid, lidServer)
+}
+
+// ParseMarkup reads outgoing markup the way the message sent with it is
+// shown: "@<digits>" names a member of the chat (one known by LID only
+// too) or a phone number, and "@all" counts where members offers it.
+func ParseMarkup(markup string, members []Member) (string, []model.Entity) {
+	if !strings.Contains(markup, "@") {
+		return textfmt.Parse(markup, nil)
+	}
+	all, lids, numbers := false, map[string]bool{}, map[string]bool{}
+	for _, m := range members {
+		all = all || m.All
+		lids[serverUser(m.JID, lidServer)] = true
+		numbers[JIDUser(m.JID)] = true
+	}
+	var jids []string
+	for _, token := range strings.Split(markup, "@")[1:] {
+		digits := token[:len(token)-len(strings.TrimLeftFunc(token, isASCIIDigit))]
+		switch {
+		case digits == "":
+		case lids[digits] && !numbers[digits]:
+			jids = append(jids, digits+"@"+lidServer)
+		default:
+			jids = append(jids, digits+"@"+pnServer)
+		}
+	}
+	return textfmt.ParseWithAll(markup, jids, all)
 }
 
 // serverUser returns the all-digit user part of jid when its server is

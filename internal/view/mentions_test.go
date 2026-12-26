@@ -327,3 +327,37 @@ func TestInsertMentionLID(t *testing.T) {
 		t.Fatalf("no token: %q %d", got, cur)
 	}
 }
+
+func TestParseMarkup(t *testing.T) {
+	members := []Member{{JID: "111@s.whatsapp.net", Name: "Ann"}, {JID: "222:3@lid", Name: "Bob"}, {JID: "333@lid"}, {JID: "333@s.whatsapp.net"}, {JID: "x@newsletter"}}
+	mentions := func(markup string, members []Member) (text string, jids []string) {
+		text, ents := ParseMarkup(markup, members)
+		for _, e := range ents {
+			if e.Type == textfmt.Mention {
+				jids = append(jids, e.Data)
+			}
+		}
+		return text, jids
+	}
+	for _, c := range []struct {
+		markup, text string
+		jids         []string
+	}{
+		{"", "", nil},
+		{"plain", "plain", nil},
+		{"*b* @111 @222", "b @111 @222", []string{"111@s.whatsapp.net", "222@lid"}},
+		{"@333 @444", "@333 @444", []string{"333@s.whatsapp.net", "444@s.whatsapp.net"}}, // a number of its own; not a member
+		{"a@111 @11x @ @", "a@111 @11x @ @", nil},
+		{"@all", "@all", nil}, // not allowed here
+	} {
+		if text, jids := mentions(c.markup, members); text != c.text || !slices.Equal(jids, c.jids) {
+			t.Errorf("%q: %q %v, want %q %v", c.markup, text, jids, c.text, c.jids)
+		}
+	}
+	if _, jids := mentions("hi @all", append([]Member{{All: true}}, members...)); len(jids) != 1 {
+		t.Errorf("@all in a group that allows it: %v", jids)
+	}
+	if _, ents := ParseMarkup("_i_", nil); len(ents) != 1 || ents[0].Type != textfmt.Italic {
+		t.Errorf("formatting without members: %v", ents)
+	}
+}
