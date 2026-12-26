@@ -673,6 +673,10 @@ func TestGroupCallRingsOnlySoLong(t *testing.T) {
 	}
 	m.endCall(call)
 
+	if err := m.answer(call); err == nil {
+		t.Fatal("answered a call that is over")
+	}
+
 	// An answer that failed leaves it ringing.
 	call = s.ring(t, m, groupTestAna, "connected")
 	answerFn = func(*meowcaller.Call) error { return errors.New("offline") }
