@@ -75,6 +75,9 @@ type Manager struct {
 	// while a call still rings is stored and used when it is answered.
 	media      *meowcaller.Call
 	mediaReady bool // OnReady fired for the current call
+	answering  bool // the current call is being answered, or was
+	// missed records that the current call was not answered.
+	missed func(reason string)
 	// micMu and speakerMu serialise the rewires of each device: two picks
 	// racing would otherwise both install a device and leak one of them.
 	micMu, speakerMu sync.Mutex
@@ -247,7 +250,7 @@ func (m *Manager) Answer() error {
 	if err != nil {
 		return err
 	}
-	if err := answerFn(call); err != nil {
+	if err := m.answer(call); err != nil {
 		return err
 	}
 	m.startCallCamera(call)
@@ -255,6 +258,26 @@ func (m *Manager) Answer() error {
 	log.Printf("voip: answered call %s", call.ID())
 	m.notify()
 	return nil
+}
+
+// answer accepts call. Meanwhile it does not stop ringing by itself.
+func (m *Manager) answer(call *meowcaller.Call) error {
+	m.mu.Lock()
+	if m.call != call {
+		m.mu.Unlock()
+		return errors.New("no active call")
+	}
+	m.answering = true
+	m.mu.Unlock()
+	err := answerFn(call)
+	if err != nil {
+		m.mu.Lock()
+		if m.call == call {
+			m.answering = false
+		}
+		m.mu.Unlock()
+	}
+	return err
 }
 
 func (m *Manager) Reject() error {
@@ -450,13 +473,14 @@ func (m *Manager) onIncoming(call *meowcaller.Call) {
 	peer := call.Peer().String()
 	chat := peer
 	_, group := callGroupStateFn(call)
-	if group {
-		m.mu.Lock()
-		if c := m.heardLocked(call.ID()); c != nil && c.group != "" {
+	m.mu.Lock()
+	if c := m.heardLocked(call.ID()); c != nil {
+		group = true // also if the library knows nobody in it yet
+		if c.group != "" {
 			chat = c.group
 		}
-		m.mu.Unlock()
 	}
+	m.mu.Unlock()
 	if err := m.adopt(call, "incoming", chat); err != nil {
 		if group {
 			// engage keeps group calls away during a call. One that gets here
@@ -527,6 +551,8 @@ func (m *Manager) clearLocked() *callMedia {
 	m.group = nil
 	m.media = nil
 	m.mediaReady = false
+	m.answering = false
+	m.missed = nil
 	m.player = nil
 	m.mic = nil
 	m.speaker = nil
@@ -575,6 +601,7 @@ func (m *Manager) adopt(call *meowcaller.Call, direction, chatJID string) error 
 		return errors.New("already in a call")
 	}
 	old := m.clearLocked()
+	started := make(chan struct{}) // closed once the history has the call
 	peer := call.Peer().String()
 	var sink *videoReceiver
 	if group {
@@ -597,6 +624,12 @@ func (m *Manager) adopt(call *meowcaller.Call, direction, chatJID string) error 
 	m.video = video
 	m.videoBase = video
 	m.videoActive = video && !group // there the pictures say it
+	m.missed = func(reason string) {
+		m.finish(call, started, func(h History) { h.CallEnded(call.ID(), "missed", reason, 0, time.Now().Unix()) })
+	}
+	if group {
+		m.limitRingLocked(call)
+	}
 	hist := m.history
 	m.mu.Unlock()
 	old.close()
@@ -606,7 +639,6 @@ func (m *Manager) adopt(call *meowcaller.Call, direction, chatJID string) error 
 	call.OnParticipantVideoFrame(func(f meowcaller.ParticipantVideoFrame) { m.onPersonVideo(call, f) })
 	// Install callbacks before doing disk I/O, but serialize the history
 	// writes if the remote side hangs up while CallStarted is running.
-	started := make(chan struct{})
 	m.watch(call, direction, started)
 	if hist != nil {
 		hist.CallStarted(call.ID(), peer, chatJID, direction, phaseName(call.State()), time.Now().Unix(), video)
@@ -722,6 +754,9 @@ func (m *Manager) onVideoState(call *meowcaller.Call, st meowcaller.VideoState) 
 		// onPersonVideo finds out.
 		m.mu.Unlock()
 		m.histMu.Unlock()
+		if peerAccepts {
+			m.tellCameraOff(call) // see below
+		}
 		return
 	}
 	if m.media != call && !m.videoBase {

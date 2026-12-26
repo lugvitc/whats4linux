@@ -47,6 +47,9 @@ var (
 	// noticeDelay is how long an announced group call may take to ring here
 	// before the user is told that it cannot be answered here.
 	noticeDelay = 3 * time.Second
+	// groupRingMax is how long a group call rings if nobody tells us that it
+	// is over. No phone rings longer.
+	groupRingMax = 90 * time.Second
 
 	placeGroupFn = func(ctx context.Context, c *meowcaller.Client, targets []string, opts meowcaller.GroupCallOptions) (*meowcaller.Call, error) {
 		return c.GroupCallWithOptions(ctx, targets, opts)
@@ -70,6 +73,8 @@ type Person struct {
 	State      string `json:"state"`
 	Video      bool   `json:"video"` // their camera is on
 	VideoError bool   `json:"video_error"`
+	// VideoWaits: it is on, but so many others' are shown that this one is not.
+	VideoWaits bool `json:"video_waits"`
 }
 
 // groupCall is the current group call (guarded by Manager.mu).
@@ -77,9 +82,10 @@ type groupCall struct {
 	jid    string
 	people []Person // without the video part
 	alone  *time.Timer
+	ring   *time.Timer
 
 	video map[string]*personVideo // whose pictures are decoded, by Person.JID
-	more  map[string]time.Time    // cameras beyond groupPictures: newest picture
+	more  map[string]waitingVideo // cameras beyond groupPictures
 	seq   uint64                  // numbers the pictures of all people
 	sweep *time.Timer
 }
@@ -89,7 +95,7 @@ func (g *groupCall) close() {
 	if g == nil {
 		return
 	}
-	for _, t := range []*time.Timer{g.alone, g.sweep} {
+	for _, t := range []*time.Timer{g.alone, g.ring, g.sweep} {
 		if t != nil {
 			t.Stop()
 		}
@@ -137,7 +143,7 @@ func (m *Manager) peopleFrom(st meowcaller.GroupCallState) []Person {
 
 // newGroupCall is the group part of a call that is a group call from the start.
 func (m *Manager) newGroupCall(st meowcaller.GroupCallState, jid string) *groupCall {
-	return &groupCall{jid: jid, people: m.peopleFrom(st), video: map[string]*personVideo{}, more: map[string]time.Time{}}
+	return &groupCall{jid: jid, people: m.peopleFrom(st), video: map[string]*personVideo{}, more: map[string]waitingVideo{}}
 }
 
 // infoLocked is what the listener sees of the group call.
@@ -150,8 +156,8 @@ func (g *groupCall) infoLocked() *Group {
 		p := &out.People[i]
 		if v := g.video[p.JID]; v != nil {
 			p.Video, p.VideoError = true, v.failed
-		} else if _, on := g.more[p.JID]; on {
-			p.Video = true
+		} else if w, on := g.more[p.JID]; on {
+			p.Video, p.VideoError, p.VideoWaits = true, w.failed, true
 		}
 	}
 	return out
@@ -179,7 +185,12 @@ func (m *Manager) PlaceGroup(ctx context.Context, group string, members []string
 		if len(targets) < MinGroupPeople {
 			return nil, ErrTooFewPeople
 		}
-		return placeGroupFn(ctx, m.client, targets, meowcaller.GroupCallOptions{GroupJID: group, Video: video})
+		call, err := placeGroupFn(ctx, m.client, targets, meowcaller.GroupCallOptions{GroupJID: group, Video: video})
+		if err == nil && ctx.Err() != nil { // called off when the phones rang already
+			_ = hangupFn(call)
+			return nil, ctx.Err()
+		}
+		return call, err
 	})
 }
 
@@ -254,6 +265,7 @@ func (m *Manager) onGroupState(call *meowcaller.Call, st meowcaller.GroupCallSta
 	var single *videoReceiver
 	if m.group == nil {
 		m.group = m.newGroupCall(st, "")
+		m.limitRingLocked(call)
 		// It would show everybody's pictures in turn.
 		single, m.videoSink = m.videoSink, nil
 		m.videoActive, m.videoFailed = false, false
@@ -308,6 +320,53 @@ func (m *Manager) watchAloneLocked(call *meowcaller.Call) {
 	g.alone = timer
 }
 
+// limitRingLocked stops the ringing of an incoming group call after
+// groupRingMax.
+func (m *Manager) limitRingLocked(call *meowcaller.Call) {
+	if m.direction != "incoming" {
+		return
+	}
+	m.group.ring = time.AfterFunc(groupRingMax, func() {
+		if m.stopRinging(call, "timeout") {
+			log.Printf("voip: call %s rang for too long", call.ID())
+		}
+	})
+}
+
+// stopRinging forgets call if it is a group call that rings, without a word to
+// the server: a linked device that rejects or ends the call ends the ringing on
+// the user's phone too. It reports whether call was one.
+func (m *Manager) stopRinging(call *meowcaller.Call, reason string) bool {
+	m.mu.Lock()
+	if m.call != call || m.group == nil || m.direction != "incoming" || m.media == call || m.answering {
+		m.mu.Unlock()
+		return false
+	}
+	missed := m.missed
+	old := m.clearLocked()
+	m.mu.Unlock()
+	old.close()
+	missed(reason)
+	return true
+}
+
+// Leave ends the current call because the app quits or the account is logged
+// out, and tells the user of nothing any more. A group call that only rings is
+// left to the user's phone.
+func (m *Manager) Leave() error {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	m.onNotice = nil
+	call := m.call
+	m.mu.Unlock()
+	if call == nil || m.stopRinging(call, "left") {
+		return nil
+	}
+	return hangupFn(call)
+}
+
 // Notice is a group call that cannot be answered on this device, because
 // WhatsApp only announced it here or because we are in another call.
 type Notice struct {
@@ -324,10 +383,28 @@ type heardCall struct {
 	Notice
 	id      string
 	group   string
-	ended   bool // over, or dealt with on another device
-	engaged bool // it rings here
-	told    bool // the user knows
-	waiting bool // for noticeDelay
+	ended   bool      // over for us, or dealt with on another device
+	endedAt time.Time // by the server's clock
+	engaged bool      // it rings here
+	told    bool      // the user knows
+	waiting bool      // for noticeDelay
+}
+
+// endLocked: the call is over for us at this time.
+func (c *heardCall) endLocked(at time.Time) {
+	c.ended = true
+	if at.After(c.endedAt) {
+		c.endedAt = at
+	}
+}
+
+// ringLocked: the server says that the call rings, at this time. Somebody in it
+// can ring us again after it was over for us; the call's ID stays the same.
+func (c *heardCall) ringLocked(at time.Time) {
+	if c.ended && at.After(c.endedAt) {
+		c.ended, c.engaged, c.told = false, false, false
+		c.At = at
+	}
 }
 
 // SetOnNotice sets who is told of the group calls that cannot be answered here.
@@ -383,10 +460,12 @@ func (m *Manager) onCallEvent(ev any) {
 			return
 		}
 		m.mu.Lock()
-		m.noticeLocked(m.hearLocked(ev.BasicCallMeta, ev.Media == "video"))
+		c := m.hearLocked(ev.BasicCallMeta, ev.Media == "video")
+		c.ringLocked(ev.Timestamp)
+		m.noticeLocked(c)
 		m.mu.Unlock()
 	case *events.CallTerminate:
-		m.noteEnd(ev.CallID)
+		m.noteEnd(ev.CallID, ev.Timestamp)
 	}
 }
 
@@ -405,12 +484,16 @@ func (m *Manager) noteOffer(ev *events.CallOffer) {
 	ended := attrs.OptionalString("is_call_ended") == "1" || attrs.OptionalString("terminate_reason") != ""
 	m.mu.Lock()
 	c := m.hearLocked(meta, signaling.OfferHasVideo(ev.Data))
-	c.ended = c.ended || ended
+	if ended {
+		c.endLocked(meta.Timestamp)
+	} else {
+		c.ringLocked(meta.Timestamp)
+	}
 	m.mu.Unlock()
 }
 
 // noteEnd: a call is over. Who was told of it is told that too.
-func (m *Manager) noteEnd(id string) {
+func (m *Manager) noteEnd(id string, at time.Time) {
 	m.mu.Lock()
 	c, fn := m.heardLocked(id), m.onNotice
 	if c == nil {
@@ -418,7 +501,7 @@ func (m *Manager) noteEnd(id string) {
 		return
 	}
 	tell := c.told && !c.ended && fn != nil
-	c.ended = true
+	c.endLocked(at)
 	n := c.Notice
 	m.mu.Unlock()
 	if tell {
@@ -459,16 +542,22 @@ func (m *Manager) noticeLocked(c *heardCall) {
 // user's phone goes on ringing. It runs on whatsmeow's event dispatch: it must
 // not block.
 func (m *Manager) engage(o meowcaller.IncomingOffer) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	busy := m.call != nil && !callEndedFn(m.call)
+	if busy && m.call.ID() == o.CallID {
+		// The offer of the call we have, once more. The library would put a new
+		// call in its place, and ours would never end.
+		return false
+	}
 	if !o.Group {
 		return true
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	c := m.heardLocked(o.CallID)
 	if c != nil && c.ended {
 		return false
 	}
-	if m.call != nil && !callEndedFn(m.call) && m.call.ID() != o.CallID {
+	if busy {
 		if c != nil {
 			m.noticeLocked(c)
 		}

@@ -2,12 +2,14 @@ package voip
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	meowcaller "github.com/purpshell/meowcaller"
+	"github.com/purpshell/meowcaller/signaling"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -372,5 +374,100 @@ func TestEndedGroupCallIsQuiet(t *testing.T) {
 	}
 	if m.Info().Group != nil {
 		t.Fatal("still a group call")
+	}
+}
+
+// Whose pictures are decoded is known to the listener: it cannot show others.
+// Somebody whose pictures cannot be decoded gives way, once, to who had no
+// place yet.
+func TestGroupPicturesGoToWhoCanBeShown(t *testing.T) {
+	d := groupTestDecoder(t)
+	var who, all []string
+	for i := range groupPictures + 2 {
+		j := types.NewJID(fmt.Sprintf("20000000000000%d", i), types.HiddenUserServer).String()
+		all, who = append(all, j), append(who, j, "connected")
+	}
+	_, m, call := groupTestVideoCall(t, who...)
+	person := func(i int) Person { return m.Info().Group.People[i] }
+	waits := func() (out []int) {
+		for i, p := range m.Info().Group.People {
+			if p.VideoWaits {
+				out = append(out, i)
+			}
+		}
+		return out
+	}
+	for _, j := range all[:groupPictures-1] {
+		m.onPersonVideo(call, groupTestUnit(j, keyUnit))
+	}
+	d.mu.Lock()
+	d.err = errors.New("cannot be decoded")
+	d.mu.Unlock()
+	broken, next, last := groupPictures-1, groupPictures, groupPictures+1
+	m.onPersonVideo(call, groupTestUnit(all[broken], keyUnit))
+	voipTestWait(t, "the trouble", func() bool { return person(broken).VideoError })
+	if got := waits(); got != nil {
+		t.Fatalf("waiting: %v", got)
+	}
+
+	// The next one fails too; the first does not push them out again.
+	m.onPersonVideo(call, groupTestUnit(all[next], keyUnit))
+	voipTestWait(t, "the next trouble", func() bool { return person(next).VideoError })
+	m.onPersonVideo(call, groupTestUnit(all[broken], keyUnit))
+	if got := waits(); !slices.Equal(got, []int{broken}) || !person(broken).VideoError || !person(broken).Video {
+		t.Fatalf("waiting: %v, %+v", got, person(broken))
+	}
+
+	d.mu.Lock()
+	d.err = nil
+	d.mu.Unlock()
+	m.onPersonVideo(call, groupTestUnit(all[last], keyUnit))
+	if got := waits(); !slices.Equal(got, []int{broken, next}) || person(last).VideoError || !person(last).Video {
+		t.Fatalf("waiting: %v, %+v", got, person(last))
+	}
+	if _, running := d.counts(); running != groupPictures {
+		t.Fatalf("%d decoders run", running)
+	}
+	// With a place free they are tried again.
+	who[1] = "terminated"
+	m.onGroupState(call, groupTestState(2, who...))
+	m.onPersonVideo(call, groupTestUnit(all[broken], keyUnit))
+	if got := waits(); !slices.Equal(got, []int{next}) || person(broken).VideoError {
+		t.Fatalf("waiting: %v, %+v", got, person(broken))
+	}
+}
+
+// The library announces our video on every acceptance of a request, also on one
+// that nobody made. Then the others are told that our camera is off.
+func TestGroupIsToldThatOurCameraIsOff(t *testing.T) {
+	s := groupTestInstall(t)
+	m := groupTestManager()
+	believe := func() { // the library: that our camera is on
+		s.voipTestSeams.mu.Lock()
+		s.sending = true
+		s.voipTestSeams.mu.Unlock()
+	}
+	told := func() int {
+		s.voipTestSeams.mu.Lock()
+		defer s.voipTestSeams.mu.Unlock()
+		return len(s.wire)
+	}
+	call := s.ring(t, m, groupTestAna, "connected")
+	if err := m.Answer(); err != nil {
+		t.Fatal(err)
+	}
+	believe()
+	m.mediaFlows(call) // corrects it as well
+	voipTestWait(t, "the first correction", func() bool { return told() == 1 })
+	believe()
+	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateDisabled})
+	time.Sleep(20 * time.Millisecond)
+	if told() != 1 {
+		t.Fatal("told although nothing was announced")
+	}
+	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateUpgradeAccept})
+	voipTestWait(t, "the correction", func() bool { return told() == 2 })
+	if m.Info().CameraOn {
+		t.Fatal("the camera went on")
 	}
 }

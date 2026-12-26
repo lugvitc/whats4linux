@@ -27,6 +27,12 @@ type personVideo struct {
 	failed bool
 }
 
+// waitingVideo is a camera whose pictures are not decoded.
+type waitingVideo struct {
+	last   time.Time // when its newest picture arrived
+	failed bool      // they could not be decoded
+}
+
 // personLocked is the ID under which the people list has jid.
 func (g *groupCall) personLocked(jid string) string {
 	for _, p := range g.people {
@@ -49,12 +55,17 @@ func (m *Manager) onPersonVideo(call *meowcaller.Call, f meowcaller.ParticipantV
 	}
 	id := g.personLocked(f.Sender.ToNonAD().String())
 	v, news := g.video[id], false
+	var gone *videoReceiver
+	if v == nil && len(g.video) >= groupPictures && !g.more[id].failed {
+		gone = g.makeRoomLocked()
+	}
 	switch {
 	case v != nil:
 		v.last = now
 	case len(g.video) >= groupPictures:
-		_, known := g.more[id]
-		g.more[id] = now
+		w, known := g.more[id]
+		w.last = now
+		g.more[id] = w
 		news = !known
 	default:
 		delete(g.more, id)
@@ -68,6 +79,9 @@ func (m *Manager) onPersonVideo(call *meowcaller.Call, f meowcaller.ParticipantV
 	m.video = true
 	hist := m.history
 	m.mu.Unlock()
+	if gone != nil {
+		_ = gone.Close()
+	}
 	if v != nil {
 		if f.Orientation >= 0 {
 			v.rx.SetOrientation(f.Orientation)
@@ -80,6 +94,19 @@ func (m *Manager) onPersonVideo(call *meowcaller.Call, f meowcaller.ParticipantV
 	if news || upgraded {
 		m.notifyAsync()
 	}
+}
+
+// makeRoomLocked takes the place of somebody whose pictures cannot be decoded,
+// if there is one. The caller closes the receiver without m.mu.
+func (g *groupCall) makeRoomLocked() *videoReceiver {
+	for id, v := range g.video {
+		if v.failed {
+			delete(g.video, id)
+			g.more[id] = waitingVideo{last: v.last, failed: true}
+			return v.rx
+		}
+	}
+	return nil
 }
 
 // saveVideo has a call recorded as a video call, unless it ended.
@@ -134,8 +161,8 @@ func (g *groupCall) dropLocked(drop func(id string, last time.Time) bool) []*vid
 			gone = append(gone, v.rx)
 		}
 	}
-	for id, last := range g.more {
-		if drop(id, last) {
+	for id, w := range g.more {
+		if drop(id, w.last) {
 			delete(g.more, id)
 		}
 	}
