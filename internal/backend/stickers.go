@@ -215,7 +215,8 @@ func (b *Backend) StickerPath(ctx context.Context, id string) (string, error) {
 	var tried string
 	for _, src := range sources {
 		m := src.Media
-		if m.DirectPath == "" || m.DirectPath == tried || len(m.MediaKey) != 32 || len(m.FileEncSHA256) != 32 || m.FileLength > maxAnimStickerBytes {
+		m.FileSHA256 = sha
+		if m.DirectPath == "" || m.DirectPath == tried || m.FileLength > maxAnimStickerBytes || !m.Plain() && (len(m.MediaKey) != 32 || len(m.FileEncSHA256) != 32) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -230,7 +231,7 @@ func (b *Backend) StickerPath(ctx context.Context, id string) (string, error) {
 		if expired {
 			continue
 		}
-		m.Type, m.Mimetype, m.FileSHA256 = int(mtypes.MediaTypeSticker), "image/webp", sha
+		m.Type, m.Mimetype = int(mtypes.MediaTypeSticker), "image/webp"
 		err = b.cacheSticker(ctx, client, m, path)
 		if err == nil {
 			b.maybeEvictMedia()

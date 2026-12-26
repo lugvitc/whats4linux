@@ -34,6 +34,19 @@ type Media struct {
 	MediaKeyTimestamp int64
 }
 
+// Plain reports media that is not encrypted: channel posts have neither a
+// key nor the hash of an encrypted file. The file's own hash is needed to
+// check what the server sends.
+func (m Media) Plain() bool {
+	return len(m.MediaKey) == 0 && len(m.FileEncSHA256) == 0 && len(m.FileSHA256) > 0
+}
+
+// CanDownload reports whether m has all that a download needs
+// (mediaSummaryCols has the same rule).
+func (m Media) CanDownload() bool {
+	return m.DirectPath != "" && (len(m.MediaKey) > 0 || m.Plain())
+}
+
 // SaveMedia inserts or replaces the media row of message (chatJID, id). A nil
 // Thumbnail keeps the one already stored. ErrMessageNotFound if the message
 // is not stored.

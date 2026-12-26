@@ -14,7 +14,7 @@ type MediaSummary struct {
 	GifPlayback   bool
 	FileSHA256    []byte // plaintext SHA-256 (names the cached file); nil = unknown
 	HasThumb      bool   // a preview blob is stored (not the "unavailable" marker)
-	CanDownload   bool   // direct_path and media_key present
+	CanDownload   bool   // see Media.CanDownload
 	FileLength    int64  // bytes; 0 = unknown (file_length)
 	Seconds       int    // audio/video duration; 0 = unknown (seconds)
 	PTT           bool   // voice note (ptt)
@@ -27,7 +27,9 @@ const mediaSummaryCols = `message_id, type, COALESCE(mimetype, ''), COALESCE(wid
 	COALESCE(height, 0), COALESCE(file_name, ''), COALESCE(gif_playback, 0), file_sha256,
 	CASE WHEN thumbnail IS NULL OR length(thumbnail) = 0 THEN 0
 	     WHEN length(thumbnail) = 1 AND thumbnail = X'00' THEN 0 ELSE 1 END,
-	CASE WHEN COALESCE(direct_path, '') != '' AND length(COALESCE(media_key, X'')) > 0 THEN 1 ELSE 0 END,
+	CASE WHEN COALESCE(direct_path, '') != '' AND (length(COALESCE(media_key, X'')) > 0
+	       OR (length(COALESCE(file_enc_sha256, X'')) = 0 AND length(COALESCE(file_sha256, X'')) > 0))
+	     THEN 1 ELSE 0 END,
 	COALESCE(file_length, 0), COALESCE(seconds, 0), COALESCE(ptt, 0), ptv, COALESCE(album_id, '')`
 
 // MediaSummaries returns the media summaries of the listed messages of one
@@ -88,7 +90,7 @@ func (m Media) Summary() MediaSummary {
 		AlbumID: m.AlbumID, Type: m.Type, Mimetype: m.Mimetype, Width: m.Width, Height: m.Height, FileName: m.FileName,
 		GifPlayback: m.GifPlayback, FileSHA256: sha,
 		HasThumb:    len(m.Thumbnail) > 0 && !(len(m.Thumbnail) == 1 && m.Thumbnail[0] == 0),
-		CanDownload: m.DirectPath != "" && len(m.MediaKey) > 0,
+		CanDownload: m.CanDownload(),
 		FileLength:  max(m.FileLength, 0), Seconds: max(m.Seconds, 0), PTT: m.PTT, PTV: m.PTV,
 	}
 }

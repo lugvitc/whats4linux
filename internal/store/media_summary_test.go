@@ -78,6 +78,42 @@ func TestMediaSummaries(t *testing.T) {
 	}
 }
 
+// Channel media is not encrypted: it has a path and the file's hash but
+// neither a key nor the hash of an encrypted file. The query and the
+// methods of Media follow the same rule.
+func TestMediaCanDownload(t *testing.T) {
+	s := newTestStore(t)
+	const chat = "1@newsletter"
+	key, sha, enc := []byte{1}, bytes.Repeat([]byte{7}, 32), bytes.Repeat([]byte{8}, 32)
+	for i, tc := range []struct {
+		name         string
+		m            Media
+		can, isPlain bool
+	}{
+		{"encrypted", Media{DirectPath: "/d", MediaKey: key, FileSHA256: sha, FileEncSHA256: enc}, true, false},
+		{"only a key", Media{DirectPath: "/d", MediaKey: key}, true, false},
+		{"channel", Media{DirectPath: "/d", FileSHA256: sha}, true, true},
+		{"channel, empty blobs", Media{DirectPath: "/d", MediaKey: []byte{}, FileSHA256: sha, FileEncSHA256: []byte{}}, true, true},
+		{"channel without path", Media{FileSHA256: sha}, false, true},
+		{"channel without hash", Media{DirectPath: "/d"}, false, false}, // could not be checked
+		{"key lost", Media{DirectPath: "/d", FileSHA256: sha, FileEncSHA256: enc}, false, false},
+		{"no path", Media{MediaKey: key, FileSHA256: sha, FileEncSHA256: enc}, false, false},
+		{"nothing", Media{}, false, false},
+	} {
+		id := fmt.Sprintf("m%d", i)
+		tc.m.Type = 1
+		mustSave(t, s, msg(chat, id, int64(i+1), ""))
+		if err := s.SaveMedia(chat, id, tc.m); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.MediaSummaries(chat, []string{id})
+		if err != nil || got[id].CanDownload != tc.can || tc.m.Summary().CanDownload != tc.can || tc.m.CanDownload() != tc.can || tc.m.Plain() != tc.isPlain {
+			t.Errorf("%s: query %v, summary %v, media %v, plain %v; want %v, %v (%v)", tc.name, got[id].CanDownload,
+				tc.m.Summary().CanDownload, tc.m.CanDownload(), tc.m.Plain(), tc.can, tc.isPlain, err)
+		}
+	}
+}
+
 func TestMediaSummariesChunks(t *testing.T) {
 	s := newTestStore(t)
 	const chat = "c@s.whatsapp.net"
