@@ -166,9 +166,9 @@ To recreate the group, community and media views in the [README](README.md), run
 ./whats4linux --fake m3 --theme dark --select 120363025550030001@g.us \
   --size 1280x800 --screenshot group-chat.png
 ./whats4linux --fake m5 --theme dark --select 120363025550050001@g.us \
-  --show m5-community-home --size 1280x800 --screenshot communities.png
+  --show m5-community-home --size 1280x850 --screenshot communities.png
 ./whats4linux --fake m4 --theme light --select 919800040001@s.whatsapp.net \
-  --show media-ready --size 1240x892 --screenshot media.png
+  --show media-ready --size 1240x908 --screenshot media.png
 ```
 
 For the emoji picker, run the GTK screenshot test from the repository root
