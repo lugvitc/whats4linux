@@ -1,0 +1,89 @@
+/* Multi-account switcher popover and Add Account modal.
+ * Uses native base.css tokens (@panel, @sheet_dark, @divider, @primary, @accent). */
+
+.account-dot {
+	min-width: 12px;
+	min-height: 12px;
+	border-radius: 999px;
+}
+
+.account-swatch {
+	min-width: 24px;
+	min-height: 24px;
+	border-radius: 999px;
+	padding: 0;
+	border: 2px solid transparent;
+}
+
+.account-swatch.selected {
+	border-color: @primary;
+}
+
+.dark .account-swatch.selected {
+	border-color: @dark_text;
+}
+
+.account-dialog {
+	background-color: @panel;
+	color: @primary;
+	padding: 20px 24px;
+}
+
+.dark .account-dialog {
+	background-color: @sheet_dark;
+	color: @dark_text;
+}
+
+.account-dialog-title {
+	font-size: 17px;
+	font-weight: 600;
+	color: @primary;
+}
+
+.dark .account-dialog-title {
+	color: @dark_text;
+}
+
+.account-dialog-sub {
+	font-size: 13px;
+	color: @secondary;
+}
+
+.dark .account-dialog-sub {
+	color: @dark_muted;
+}
+
+.account-active-tag {
+	font-size: 11px;
+	font-weight: 600;
+	color: @accent;
+}
+
+button.account-btn {
+	background: transparent;
+	border: 1px solid @divider;
+	border-radius: 16px;
+	padding: 5px 12px;
+	min-height: 28px;
+	font-size: 13px;
+	color: @primary;
+}
+
+.dark button.account-btn {
+	border-color: @divider_dark;
+	color: @dark_text;
+}
+
+button.account-btn:hover {
+	background-color: @hover;
+}
+
+.dark button.account-btn:hover {
+	background-color: @hover_dark;
+}
+
+button.account-btn.primary {
+	background-color: @accent;
+	border-color: @accent;
+	color: @on_accent;
+}
