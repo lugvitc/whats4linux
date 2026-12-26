@@ -5,6 +5,7 @@
 package gtkui
 
 import (
+	"image/color"
 	"testing"
 	"time"
 
@@ -53,7 +54,7 @@ func TestRecordingSourceNameUsesRoom(t *testing.T) {
 			}},
 		}
 	}
-	// The light theme: the bar and its menu are dark in both themes.
+	// The theme does not matter here: see TestRecordingSourceFollowsTheme.
 	runUISteps(t, newM5(t), Options{Theme: "light"}, steps(
 		stepLoaded,
 		stepOpenSlow(fake.M5GroupID),
@@ -91,20 +92,6 @@ func TestRecordingSourceNameUsesRoom(t *testing.T) {
 			frame.SetSizeRequest(400, -1)
 			return true
 		}},
-		// The source menu keeps its dark sheet in the light theme.
-		popProbe(t, "light-recording-source", func(u *ui) *gtk.Popover {
-			u.chatView.input.micPicker.Popup()
-			return u.chatView.input.micPicker.Popover()
-		}, func(u *ui, p *gtk.Popover) {
-			f, err := readPopFrame(p, t.TempDir())
-			if err != nil {
-				bad.addf("recording source menu: %v", err)
-				return
-			}
-			if sheet := popHex("#242525"); !popNear(f.bg, sheet, 3) {
-				bad.addf("recording source menu painted %v in the light theme, want its dark sheet %v", f.bg, sheet)
-			}
-		}),
 		uiStep{"bar removed", func(u *ui) bool {
 			bar.Remove(u.chatView.input.micPicker)
 			u.surface.RemoveOverlay(frame)
@@ -116,8 +103,7 @@ func TestRecordingSourceNameUsesRoom(t *testing.T) {
 // The rows of the recording source menu were 34 px high with 16 px
 // icons, 10 px inside the sheet; a row of every other menu is 42 px high
 // with a 20 px icon, 6 px inside the sheet. They are rows of the app's
-// menus now (on the menu's own sheet, dark in both themes): measured
-// here against the attach menu beside it.
+// menus now: measured here against the attach menu beside it.
 func TestRecordingSourceRowsAreMenuRows(t *testing.T) {
 	bad := &popProblems{}
 	defer bad.report(t)
@@ -213,4 +199,100 @@ func TestRecordingSourceRowsAreMenuRows(t *testing.T) {
 			return true
 		}},
 	)...)
+}
+
+// The recording source button and its menu were dark in the light theme
+// too. They have the sheet, text and hover colours of the app's other
+// menus, and their texts and icons are readable.
+func TestRecordingSourceFollowsTheme(t *testing.T) {
+	for _, look := range popLooks {
+		t.Run(look.theme, func(t *testing.T) {
+			twoVoiceSources(t)
+			bad := &popProblems{}
+			defer bad.report(t)
+			var bar *gtk.Box
+			dir := t.TempDir()
+			// readable checks w's text colour on what is painted at the
+			// top of the row or button around it.
+			readable := func(what string, w gtk.Widgetter, bg color.NRGBA, want float64) {
+				if w == nil {
+					bad.addf("no %s", what)
+					return
+				}
+				fg := gdkNRGBA(gtk.BaseWidget(w).Color())
+				k := sbContrast(fg, bg)
+				t.Logf("%s: %s on %s = %.1f:1", what, sbHex(fg), sbHex(bg), k)
+				if k < want {
+					bad.addf("%s: %s on %s is %.1f:1, want %.1f:1", what, sbHex(fg), sbHex(bg), k, want)
+				}
+			}
+			runUISteps(t, newM5(t), Options{Theme: look.theme}, steps(
+				stepLoaded,
+				stepOpenSlow(fake.M5GroupID),
+				uiStep{"a bar", func(u *ui) bool {
+					bar = gtk.NewBox(gtk.OrientationHorizontal, 4)
+					bar.AddCSSClass("voice-recording-bar")
+					bar.SetHAlign(gtk.AlignCenter)
+					bar.SetVAlign(gtk.AlignCenter)
+					bar.Append(u.chatView.input.micPicker)
+					u.surface.AddOverlay(bar)
+					return true
+				}},
+				uiStep{"button", func(u *ui) bool {
+					b := gtk.BaseWidget(findCSS(u.chatView.input.micPicker, "button"))
+					img, err := paintedNRGBA(b, dir)
+					if err != nil || b.Width() < 20 {
+						return false
+					}
+					bg := img.at(b.Width()/2, 3)
+					if !popNear(bg, look.sheet, 3) {
+						bad.addf("source button painted %s, want %s", sbHex(bg), sbHex(look.sheet))
+					}
+					readable("source button", u.chatView.input.micPickerLabel, bg, 4.5)
+					return true
+				}},
+				popProbe(t, "voice-source-"+look.theme, func(u *ui) *gtk.Popover {
+					u.chatView.input.micPicker.Popup()
+					return u.chatView.input.micPicker.Popover()
+				}, func(u *ui, p *gtk.Popover) {
+					f, err := readPopFrame(p, dir)
+					if err != nil {
+						bad.addf("%v", err)
+						return
+					}
+					if !popNear(f.edge, look.border, 3) {
+						bad.addf("menu border %s, want %s", sbHex(f.edge), sbHex(look.border))
+					}
+					rows := 0
+					for _, name := range []string{"Built-in microphone", "USB headset"} {
+						label := sbLabel(p, name)
+						if label == nil {
+							bad.addf("no row %q", name)
+							continue
+						}
+						rows++
+						row := label.Parent().(*gtk.Box).Parent()
+						r, ok := popBoundsIn(row, p)
+						if !ok {
+							bad.addf("%s: no bounds", name)
+							continue
+						}
+						bg := f.img.NRGBAAt((r.Min.X+r.Max.X)/2, r.Min.Y+4)
+						active := gtk.BaseWidget(row).HasCSSClass("active")
+						if !active && !popNear(bg, look.sheet, 3) {
+							bad.addf("%s painted on %s, want the sheet %s", name, sbHex(bg), sbHex(look.sheet))
+						}
+						readable(name, label, bg, 4.5)
+						readable(name+": icon", sbFirst(row, sbWithClass("voice-source-icon")), bg, 3)
+						if active {
+							readable(name+": check mark", sbFirst(row, sbWithClass("voice-source-check")), bg, 3)
+						}
+					}
+					if rows != 2 {
+						bad.addf("%d rows, want 2", rows)
+					}
+				}),
+			)...)
+		})
+	}
 }

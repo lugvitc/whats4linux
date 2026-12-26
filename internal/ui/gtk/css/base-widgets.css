@@ -21,9 +21,9 @@ check:checked,
 radio:checked,
 check:indeterminate,
 radio:indeterminate {
-  border-color: @accent;
-  background: @accent;
-  color: @on_accent;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 /* ---------- drop targets ---------- */
@@ -34,5 +34,5 @@ radio:indeterminate {
  * the chat area, media-attach.css). */
 *:drop(active) {
   box-shadow: none;
-  caret-color: @accent;
+  caret-color: var(--accent);
 }

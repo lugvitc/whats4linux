@@ -29,7 +29,7 @@ button.reaction-pill:hover {
 }
 
 button.reaction-pill:focus-visible {
-  outline: 2px solid @accent;
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
@@ -107,7 +107,7 @@ button.reaction-details-chip:hover { background-color: @hover; }
 .dark button.reaction-details-chip:hover { background-color: @dark_tertiary; }
 button.reaction-details-chip.active { background-color: #e9f9ef; border-color: #c8ecd3; color: #0b542d; }
 .dark button.reaction-details-chip.active { background-color: #1c4336; border-color: #2d684f; color: #d9fdd3; }
-button.reaction-details-chip:focus-visible { outline: 2px solid @accent; }
+button.reaction-details-chip:focus-visible { outline: 2px solid var(--accent); }
 button.reaction-details-add { padding: 0; }
 
 listview.reaction-details-list {
@@ -122,7 +122,7 @@ listview.reaction-details-list > row {
 }
 
 listview.reaction-details-list > row:focus-visible {
-  outline: 2px solid @accent;
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 

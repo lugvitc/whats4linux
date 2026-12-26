@@ -193,12 +193,12 @@ func TestTabHeadersMatchChats(t *testing.T) {
 			return
 		}
 		for _, pc := range scales {
-			sbCheckHeaders(t, fmt.Sprintf("%s, %d%%", theme, pc), pc, func(name string) sbHeader { return got[fmt.Sprintf("%d%% %s", pc, name)] })
+			sbCheckHeaders(t, theme, fmt.Sprintf("%s, %d%%", theme, pc), pc, func(name string) sbHeader { return got[fmt.Sprintf("%d%% %s", pc, name)] })
 		}
 	}
 }
 
-func sbCheckHeaders(t *testing.T, run string, percent int, got func(name string) sbHeader) {
+func sbCheckHeaders(t *testing.T, theme, run string, percent int, got func(name string) sbHeader) {
 	t.Helper()
 	ref := got("chats")
 	if len(ref.buttons) != 2 || len(ref.icons) != 2 || ref.newBtn == (sbRect{}) {
@@ -214,7 +214,7 @@ func sbCheckHeaders(t *testing.T, run string, percent int, got func(name string)
 			t.Fatalf("%s: Chats header changed: %+v", run, ref)
 		}
 	}
-	accent := color.NRGBA{0x21, 0xc0, 0x63, 0xff}
+	accent := rgbHex(themeAccent(theme))
 	for _, name := range []string{"chats", "calls", "status", "channels", "communities", "community home"} {
 		h := got(name)
 		where := run + ", " + name

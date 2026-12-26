@@ -212,7 +212,7 @@ button.members-more {
 }
 
 .dark button.members-more {
-  color: @accent;
+  color: var(--accent);
 }
 
 
@@ -221,9 +221,9 @@ button.members-more {
 }
 
 checkbutton.info-timer-option radio:checked {
-  background-color: @accent;
-  border-color: @accent;
-  color: @on_accent;
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
 
 /* sub-pages */
@@ -319,12 +319,16 @@ button.info-banner-unblock {
   border: none;
   box-shadow: none;
   background-image: none;
-  background-color: @accent;
-  color: @on_accent;
+  background-color: var(--accent);
+  color: var(--on-accent);
   font-weight: 500;
 }
 
 button.info-banner-unblock:hover {
+  background-color: var(--accent-hover);
+}
+
+.dark button.info-banner-unblock:hover {
   background-color: #1da851;
 }
 
@@ -358,22 +362,22 @@ button.info-banner-unblock:hover {
 }
 
 .dark .info-dialog-buttons > button {
-  color: @accent;
-  border-color: @accent;
+  color: var(--accent);
+  border-color: var(--accent);
 }
 
-.info-dialog-buttons > button:hover { background-color: alpha(@accent,0.1); }
+.info-dialog-buttons > button:hover { background-color: alpha(var(--accent),0.1); }
 
 .info-dialog-buttons > button.info-dialog-default {
-  border-color: @accent;
-  background-color: @accent;
-  color: @on_accent;
+  border-color: var(--accent);
+  background-color: var(--accent);
+  color: var(--on-accent);
 }
 
 .info-dialog-buttons > button.info-dialog-confirm {
-  border-color: @accent;
-  background-color: @accent;
-  color: @on_accent;
+  border-color: var(--accent);
+  background-color: var(--accent);
+  color: var(--on-accent);
 }
 
 .info-dialog-buttons > button.info-dialog-confirm.danger {

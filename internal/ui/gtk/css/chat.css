@@ -50,7 +50,7 @@
 }
 
 .dark .chat-subtitle.typing {
-  color: @accent;
+  color: var(--accent);
 }
 
 /* ---------- history-sync progress row (over the timeline's top) ---------- */
@@ -89,7 +89,7 @@
 .history-sync-bar progress {
   min-height: 4px;
   border-radius: 2px;
-  background-color: @accent;
+  background-color: var(--accent);
 }
 
 /* ---------- wallpaper (style.css .chat-wallpaper + ::after) ---------- */
@@ -220,6 +220,9 @@ listview.message-list > row:selected {
   padding: 6px;
 }
 .reply-swipe.ready {
+  background-color: var(--accent);
+}
+.dark .reply-swipe.ready {
   background-color: #008069;
 }
 
@@ -400,22 +403,24 @@ button.composer-action:hover { background-color: rgba(0,0,0,0.07); }
 .voice-recording-bar { min-height: 48px; }
 .voice-recording-bar menubutton.voice-source { margin: 4px 0; }
 .voice-recording-bar menubutton.voice-source > button {
-  border: 1px solid @divider_dark;
+  border: 1px solid @divider;
   border-radius: 9999px;
   padding: 0 7px;
   min-height: 28px;
   font-size: 12px;
-  color: @dark_text;
-  background: @sheet_dark;
+  color: @primary;
+  background: @panel;
   box-shadow: none;
 }
-.voice-recording-bar menubutton.voice-source > button:hover { background: @hover_dark; }
-.voice-recording-bar button.voice-recording-mic { color: @destructive_dark; }
-popover.voice-source-popover > contents { padding: 6px; background: @sheet_dark; color: @dark_text; border-radius: 16px; border: 1px solid @divider_dark; }
+.dark .voice-recording-bar menubutton.voice-source > button { border-color: @divider_dark; color: @dark_text; background: @sheet_dark; }
+.voice-recording-bar menubutton.voice-source > button:hover { background: @hover; }
+.dark .voice-recording-bar menubutton.voice-source > button:hover { background: @hover_dark; }
+.voice-recording-bar button.voice-recording-mic { color: @destructive; }
+.dark .voice-recording-bar button.voice-recording-mic { color: @destructive_dark; }
+popover.voice-source-popover > contents { padding: 6px; }
 .voice-source-panel { min-width: 250px; }
-/* A row of the app's menus (message-features-menu.css) on this menu's
- * sheet, which is dark in both themes; a line of text ("Loading
- * devices…") sits where a row's text would. */
+/* A row of the app's menus (message-features-menu.css); a line of text
+ * ("Loading devices…") sits where a row's text would. */
 .voice-source-popover button.voice-source-row {
   min-height: 20px;
   padding: 10px 14px;
@@ -423,16 +428,22 @@ popover.voice-source-popover > contents { padding: 6px; background: @sheet_dark;
   border-radius: 10px;
   font-size: 14px;
   font-weight: normal;
-  color: @dark_text;
+  color: @primary;
   background: transparent;
   box-shadow: none;
 }
+.dark .voice-source-popover button.voice-source-row { color: @dark_text; }
 .voice-source-list > label { padding: 10px 15px; font-size: 14px; }
-.voice-source-popover button.voice-source-row:hover { background: @hover_dark; }
-.voice-source-popover button.voice-source-row.active { background: @hover_dark; color: @accent; }
-.voice-source-icon { color: @secondary_dark; }
+.voice-source-popover button.voice-source-row:hover { background: @hover; }
+.dark .voice-source-popover button.voice-source-row:hover { background: @hover_dark; }
+.voice-source-popover button.voice-source-row.active { background: @hover; color: @action; }
+.dark .voice-source-popover button.voice-source-row.active { background: @hover_dark; color: var(--accent); }
+.voice-source-icon { color: @secondary; }
+.dark .voice-source-icon { color: @secondary_dark; }
 .voice-source-row.active .voice-source-icon,
-.voice-source-check { color: @accent; }
+.voice-source-check { color: @action; }
+.dark .voice-source-row.active .voice-source-icon,
+.dark .voice-source-check { color: var(--accent); }
 
 .composer-pill scrolledwindow,
 textview.composer-input,
@@ -470,30 +481,24 @@ button.send-button {
   border: none;
   border-radius: 9999px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
-  background: #008069;
-  color: white;
+  background: var(--accent);
+  color: var(--on-accent);
   transition: background-color 120ms ease-out, color 120ms ease-out, box-shadow 120ms ease-out, transform 120ms ease-out;
 }
 
 /* Hover only changes colour and shadow: the button never moves under the
  * pointer. A press sinks it slightly. */
 button.send-button:hover {
-  background-color: #006f5b;
+  background-color: var(--accent-hover);
   box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22);
 }
 
-button.send-button:active { background-color: #005a49; transform: scale(0.96); }
+button.send-button:active { background-color: var(--accent-active); transform: scale(0.96); }
 
-.dark button.send-button {
-  background-color: @accent;
-  color: @badge_text;
-}
-
-.dark button.send-button:hover { background-color: #3ed57c; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4); }
-.dark button.send-button:active { background-color: #1aaa58; }
+.dark button.send-button:hover { box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4); }
 
 button.send-button:focus-visible {
-  outline: 2px solid @accent;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -548,7 +553,7 @@ list.mention-list > row:hover {
 }
 
 list.mention-list > row:selected {
-  background-color: alpha(@accent, 0.12);
+  background-color: alpha(var(--accent), 0.12);
   color: inherit;
 }
 
@@ -577,7 +582,7 @@ list.mention-list > row:selected {
 }
 
 .dark .mention-enter {
-  color: @accent;
+  color: var(--accent);
 }
 
 list.mention-list > row:selected .mention-enter {
@@ -662,9 +667,8 @@ revealer.floating .typing-stack {
   min-width: 4px;
   min-height: 4px;
   border-radius: 50%;
-  background-color: #008069;
+  background-color: var(--accent);
   animation: typing-pulse 1.05s ease-in-out infinite;
 }
-.dark .typing-dot { background-color: @accent; }
 .typing-dot:nth-child(2) { animation-delay: 140ms; }
 .typing-dot:nth-child(3) { animation-delay: 280ms; }

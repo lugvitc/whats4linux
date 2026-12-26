@@ -37,7 +37,7 @@ button.pin-banner:hover {
 }
 
 .dark .pin-banner-icon {
-  color: @accent;
+  color: var(--accent);
 }
 
 .pin-banner-text {

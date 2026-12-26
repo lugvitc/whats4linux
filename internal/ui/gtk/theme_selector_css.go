@@ -78,7 +78,7 @@ var themeSelRules = []themeSelRule{
 	{"DropDown", "dropdown border", themeSelDDButton, "border-color", themeSelScopeLight, "#00000000"},
 	{"DropDown", "dropdown dark border", themeSelDDButton, "border-color", themeSelScopeDark, "#00000000"},
 
-	{"Button", "toggle bg", themeSelSwitchOn, "background-color", themeSelScopeLight, "#21c063"},
+	{"Button", "toggle bg", themeSelSwitchOn, "background-color", themeSelScopeLight, "#1daa61"},
 	{"Button", "toggle dark bg", themeSelSwitchOn, "background-color", themeSelScopeDark, "#21c063"},
 	{"Button", "toggle closed", themeSelSwitchOff, "background-color", themeSelScopeLight, "#4a5565"},
 	{"Button", "toggle dark closed", themeSelSwitchOff, "background-color", themeSelScopeDark, "#494b4b"},
@@ -163,10 +163,19 @@ var legacyBubbleColors = map[string]string{
 	"sent bubble dark text": "#ffffff", "received bubble dark text": "#ffffff",
 }
 
+// The same for the switches of older clients.
+var legacySwitchColors = map[string]string{
+	"toggle bg": "#21c063", "toggle dark bg": "#21c063",
+	"toggle circle": "#ffffff", "toggle dark circle": "#ffffff",
+	"toggle closed": "#4a5565", "toggle dark closed": "#4a5565",
+}
+
 func themeSelOverrides(saved model.ThemeColors) model.ThemeColors {
-	if maps.Equal(saved["Chat Bubble"], legacyBubbleColors) {
-		saved = maps.Clone(saved)
-		delete(saved, "Chat Bubble")
+	for group, legacy := range map[string]map[string]string{"Chat Bubble": legacyBubbleColors, "Button": legacySwitchColors} {
+		if maps.Equal(saved[group], legacy) {
+			saved = maps.Clone(saved)
+			delete(saved, group)
+		}
 	}
 	return saved
 }

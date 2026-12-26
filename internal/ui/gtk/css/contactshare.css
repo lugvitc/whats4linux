@@ -5,7 +5,7 @@
 
 .contact-share-spinner,
 .contact-share-row-spinner {
-  color: #21c063;
+  color: var(--accent);
 }
 
 .contact-share-empty {
@@ -37,7 +37,7 @@ listview.contact-share-list > row:hover {
 
 /* The keyboard focus on a row (the forward picker is a check list). */
 listview.contact-share-list > row:focus-visible {
-  outline: 2px solid @accent;
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
@@ -106,7 +106,11 @@ button.contact-card-copy {
   background: none;
   background-image: none;
   box-shadow: none;
-  color: #21c063;
+  color: @action;
+}
+
+.dark button.contact-card-copy {
+  color: var(--accent);
 }
 
 button.contact-card-copy:hover {

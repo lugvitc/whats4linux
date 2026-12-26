@@ -11,7 +11,7 @@
  * The outline is 2px wide and sits inside the control (the theme's
  * offset), so a scrolled list or a panel edge never clips it. */
 * {
-  outline-color: @accent;
+  outline-color: var(--accent);
 }
 
 /* Header icon buttons moved their ring out to the button's edge, where
@@ -56,7 +56,7 @@ switch:focus:focus-visible {
  * painted below it, so the badge covers the ring where they meet. */
 button.sidebar-tab:focus:focus-visible {
   outline-width: 0;
-  box-shadow: inset 0 0 0 2px @accent;
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 
 /* Round icon buttons whose shape the theme does not know (its buttons
@@ -98,7 +98,7 @@ dropdown.settings-dropdown-button > popover listview > row:focus:focus-visible {
  * can (the message list, the shortcuts table): it is then the way to
  * scroll with the arrow and Page keys, and shows the same ring. */
 scrolledwindow:focus:focus-visible {
-  outline: 2px solid @accent;
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
@@ -109,7 +109,7 @@ scrolledwindow:focus:focus-visible {
  * theme paints blue with the focus and grey without). The text keeps its
  * own colour. */
 selection {
-  background-color: alpha(@accent, 0.3);
+  background-color: alpha(var(--accent), 0.3);
   color: inherit;
 }
 
@@ -290,8 +290,8 @@ popover.message-menu button.msg-action:hover:active {
  * beside them does */
 .info-dialog-buttons > button.info-dialog-default:hover,
 .info-dialog-buttons > button.info-dialog-confirm:hover {
-  border-color: #28d571;
-  background-color: #28d571;
+  border-color: var(--accent-hover);
+  background-color: var(--accent-hover);
 }
 
 .info-dialog-buttons > button.info-dialog-confirm.danger:hover {
@@ -315,7 +315,7 @@ button.poll-dialog-cancel:active,
 button.poll-dialog-cancel:hover:active,
 button.poll-dialog-add:active,
 button.poll-dialog-add:hover:active {
-  background-color: alpha(@accent, 0.2);
+  background-color: alpha(var(--accent), 0.2);
 }
 
 .info-dialog-buttons > button.info-dialog-default:active,
@@ -329,15 +329,11 @@ button.forward-send:hover:active,
 button.calls-green:active,
 button.calls-green:hover:active,
 menubutton.new-chat > button:active,
-menubutton.new-chat > button:hover:active {
-  border-color: #1aaa58;
-  background-color: #1aaa58;
-}
-
-/* calls.css names the dark theme in its hover rule for this button */
-.dark button.calls-green:active,
-.dark button.calls-green:hover:active {
-  background-color: #1aaa58;
+menubutton.new-chat > button:hover:active,
+.msg-delete-buttons > button.msg-delete-button:not(.danger):active,
+.msg-delete-buttons > button.msg-delete-button:not(.danger):hover:active {
+  border-color: var(--accent-active);
+  background-color: var(--accent-active);
 }
 
 .info-dialog-buttons > button.info-dialog-confirm.danger:active,
@@ -356,11 +352,6 @@ menubutton.new-chat > button:hover:active {
 .dark .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger:hover:active {
   border-color: @destructive_dark;
   background-color: alpha(@destructive_dark, 0.22);
-}
-
-.msg-delete-buttons > button.msg-delete-button:active,
-.msg-delete-buttons > button.msg-delete-button:hover:active {
-  background-color: alpha(currentColor, 0.2);
 }
 
 .msg-delete-buttons > button.msg-delete-button.danger:active,

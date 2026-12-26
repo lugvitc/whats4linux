@@ -29,11 +29,13 @@ scale > trough > slider:disabled { background-image: linear-gradient(` + themeLe
 // and a flat green knob, in sent and received bubbles, both themes, also
 // hovered, dragged and before the file is there.
 func TestAudioFileSeekPaint(t *testing.T) {
-	const knob, knobOff = "#00a884", "#8b939e"
+	const knobOff = "#8b939e"
+	knobs := map[bool]string{false: themeAccent("light"), true: "#00a884"}
 	track := map[bool]string{false: "#b0b6bf", true: "#4a5565"}
 	for _, dark := range []bool{true, false} {
 		for _, fromMe := range []bool{true, false} {
 			t.Run(fmt.Sprintf("dark=%v/sent=%v", dark, fromMe), func(t *testing.T) {
+				knob := knobs[dark]
 				registerPlayerForTest(t)
 				resetActive(t)
 				themeLeakProbe(t, audioSeekProbe)

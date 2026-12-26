@@ -22,13 +22,13 @@ button.audio-play {
   padding: 6px;
   border: none;
   border-radius: 9999px;
-  background: #00a884;
+  background: var(--audio);
   box-shadow: none;
   color: #ffffff;
 }
 
 button.audio-play:hover {
-  background: #008f6f;
+  background: var(--audio-hover);
 }
 
 .audio-player button.media-overlay-button {
@@ -62,7 +62,7 @@ scale.audio-seek > trough > highlight {
   border: none;
   box-shadow: none;
   border-radius: 9999px;
-  background-color: #00a884;
+  background-color: var(--audio);
 }
 
 scale.audio-seek > trough > slider {
@@ -71,7 +71,7 @@ scale.audio-seek > trough > slider {
   margin: -5px;
   border: none;
   border-radius: 9999px;
-  background-color: #00a884;
+  background-color: var(--audio);
   background-image: none;
   box-shadow: none;
 }
@@ -133,7 +133,7 @@ scale.audio-seek:disabled > trough > slider {
   background: #0e382d;
 }
 
-.voice .sender-avatar-icon { color: #008069; }
+.voice .sender-avatar-icon { color: @action; }
 .dark .voice .sender-avatar-icon { color: #23d366; }
 
 .voice .voice-mic {
@@ -158,7 +158,7 @@ scale.audio-seek:disabled > trough > slider {
 }
 
 .bubble.out .voice scale.audio-seek > trough {
-  background: alpha(#00a884, 0.35);
+  background: alpha(var(--audio), 0.35);
 }
 
 .voice scale.audio-seek > trough > highlight,
@@ -208,7 +208,7 @@ button.player-open {
 }
 
 .audio-player button.player-open {
-  background: #00a884;
+  background: var(--audio);
 }
 
 button.player-open:hover {

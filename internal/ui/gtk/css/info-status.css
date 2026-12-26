@@ -17,7 +17,7 @@
 }
 
 .status-ring {
-  color: @accent;
+  color: var(--accent);
 }
 
 /* every update viewed (WhatsApp greys the ring) */
@@ -103,7 +103,7 @@ list.status-list > row.status-heading:hover,
 .story-field button.story-quick:hover { background: rgba(255,255,255,.12); }
 .story-actions button.liked { color: #21c063; }
 .story-actions button.story-send, .story-editor button.story-send {
-  background: @accent; color: @on_accent;
+  background: var(--accent); color: var(--on-accent);
 }
 
 /* On the content area's wallpaper, with the bar of .welcome. */
@@ -120,7 +120,7 @@ list.status-list > row.status-heading:hover,
 .status-welcome button.status-new:hover { background: @hover; }
 .dark .status-welcome button.status-new:hover { background: @hover_dark; }
 .status-privacy { padding: 20px 30px; }
-.status-plus { background-color: @accent; color: @on_accent; border-radius: 50%; min-height: 17px; min-width: 17px; font-size: 13px; font-weight: bold; }
+.status-plus { background-color: var(--accent); color: var(--on-accent); border-radius: 50%; min-height: 17px; min-width: 17px; font-size: 13px; font-weight: bold; }
 .status-tab .status-mine > button, .status-tab button.status-watch, list.status-list > row {
   background: none; border: none; box-shadow: none; padding: 0; border-radius: 12px; margin: 0 10px;
 }
@@ -148,8 +148,8 @@ list.status-list > row.status-heading:hover,
 .story-editor .status-placeholder { opacity: .55; }
 .status-audience { border: 1px solid white; border-radius: 24px; padding: 9px 16px; font-size: 14px; }
 .story-editor button.story-send { min-width: 56px; min-height: 56px; }
-.story-editor button.story-send:hover { background: #38d579; }
-.status-dot { min-width: 8px; min-height: 8px; border-radius: 50%; background: @accent; box-shadow: 0 0 0 2px @panel; }
+.story-editor button.story-send:hover { background: var(--accent-hover); }
+.status-dot { min-width: 8px; min-height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px @panel; }
 .dark .status-dot { box-shadow: 0 0 0 2px @panel_dark; }
 .story-text.font1 { font-weight: bold; }
 .story-text.font2 { font-family: cursive; font-style: italic; }

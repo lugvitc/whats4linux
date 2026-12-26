@@ -40,11 +40,11 @@ list.settings-list > row.settings-item-row:hover { background-color: @hover; }
 list.settings-list > row.settings-item-row:selected { background-color: #ebebeb; }
 .dark list.settings-list > row.settings-item-row:selected { background-color: @dark_tertiary; }
 row.settings-item-row:selected .settings-item-icon { color: @action; }
-.dark row.settings-item-row:selected .settings-item-icon { color: @accent; }
+.dark row.settings-item-row:selected .settings-item-icon { color: var(--accent); }
 row.settings-item-row.danger .settings-item-icon, row.settings-item-row.danger .settings-item-label { color: @destructive; }
 .dark row.settings-item-row.danger .settings-item-icon, .dark row.settings-item-row.danger .settings-item-label { color: @destructive_dark; }
 .settings-no-results { padding: 24px 16px; }
-.settings-empty-icon { color: @accent; }
+.settings-empty-icon { color: var(--accent); }
 .settings-empty-title, .settings-screen-title { font-size: 22px; font-weight: 500; }
 .settings-screen-box { padding: 20px 24px 24px; }
 .settings-screen-title { margin-bottom: 20px; }
@@ -68,7 +68,7 @@ row.settings-item-row.danger .settings-item-icon, row.settings-item-row.danger .
 .settings-link.static { padding: 8px 0; }
 .settings-link.static .settings-link-title { font-size: 14px; font-weight: 400; }
 .settings-link.static .settings-link-icon { color: @action; }
-.dark .settings-link.static .settings-link-icon { color: @accent; }
+.dark .settings-link.static .settings-link-icon { color: var(--accent); }
 button.settings-link, button.settings-learn-more {
   border: none;
   background: none;
@@ -78,7 +78,7 @@ button.settings-link, button.settings-learn-more {
 button.settings-link:hover { background-color: @hover; }
 .dark button.settings-link:hover { background-color: @sheet_dark; }
 button.settings-learn-more { color: @action; padding: 0; }
-.dark button.settings-learn-more { color: @accent; }
+.dark button.settings-learn-more { color: var(--accent); }
 button.settings-learn-more:hover { text-decoration: underline; }
 
 /* Colour defaults for these controls are mirrored in theme_selector_css.go. */
@@ -92,7 +92,7 @@ switch.settings-switch {
   box-shadow: none;
 }
 .dark switch.settings-switch:not(:checked) { background-color: #494b4b; }
-switch.settings-switch:checked { background-color: #21c063; }
+switch.settings-switch:checked { background-color: var(--accent); }
 switch.settings-switch > slider {
   min-width: 18px;
   min-height: 18px;
@@ -165,8 +165,8 @@ button.customcss-save, button.customcss-revert, button.advanced-reload, button.a
 button.themesel-reset:hover, button.customcss-revert:hover, button.advanced-reconnect:hover { background: #e6eaea; }
 .dark button.themesel-reset:hover, .dark button.customcss-revert:hover,
 .dark button.advanced-reconnect:hover { background: @hover_dark; }
-button.themesel-save, button.customcss-save, button.advanced-reload { background: @accent; color: @on_accent; }
-button.themesel-save:hover, button.customcss-save:hover, button.advanced-reload:hover { background: #28d571; }
+button.themesel-save, button.customcss-save, button.advanced-reload { background: var(--accent); color: var(--on-accent); }
+button.themesel-save:hover, button.customcss-save:hover, button.advanced-reload:hover { background: var(--accent-hover); }
 button.settings-logout-button { background: @destructive; color: white; }
 button.settings-logout-button:hover { background: #ae2136; }
 button.themesel-save:disabled, button.customcss-save:disabled, button.customcss-revert:disabled,
@@ -194,13 +194,13 @@ entry.themesel-entry {
   box-shadow: none;
   background: @light_secondary;
   color: @primary;
-  caret-color: @accent;
+  caret-color: var(--accent);
   font-family: monospace;
   font-size: 14px;
 }
 .dark entry.themesel-entry { background: #2e2f2f; color: @dark_text; }
-entry.themesel-entry:focus-within { box-shadow: inset 0 0 0 1px @accent; }
-entry.themesel-entry > text > selection { background-color: alpha(@accent, 0.3); color: inherit; }
+entry.themesel-entry:focus-within { box-shadow: inset 0 0 0 1px var(--accent); }
+entry.themesel-entry > text > selection { background-color: alpha(var(--accent), 0.3); color: inherit; }
 colorbutton.themesel-color > button {
   min-width: 42px;
   min-height: 40px;
@@ -217,7 +217,7 @@ colorbutton.themesel-color > button > colorswatch { box-shadow: none; }
 colorbutton.themesel-color > button > colorswatch > overlay { border: 1px solid @divider; box-shadow: none; }
 .dark colorbutton.themesel-color > button > colorswatch > overlay { border-color: @divider_dark; }
 colorbutton.themesel-color > button:hover > colorswatch > overlay,
-colorbutton.themesel-color > button:focus-visible > colorswatch > overlay { border-color: @accent; }
+colorbutton.themesel-color > button:focus-visible > colorswatch > overlay { border-color: var(--accent); }
 entry.themesel-entry.error, .themesel-warning, .customcss-status.error, .customcss-size.error { color: @destructive; }
 .dark entry.themesel-entry.error, .dark .themesel-warning, .dark .customcss-status.error, .dark .customcss-size.error { color: @destructive_dark; }
 .themesel-warning { font-size: 13px; }
@@ -230,7 +230,7 @@ textview.customcss-text, textview.customcss-text > text {
   background: transparent;
   color: inherit;
   font-size: 14px;
-  caret-color: @accent;
+  caret-color: var(--accent);
 }
 .customcss-placeholder { margin: 12px; font-family: monospace; font-size: 14px; opacity: 0.65; }
 .advanced-section { padding-top: 20px; border-top: 1px solid @divider; }
@@ -238,7 +238,7 @@ textview.customcss-text, textview.customcss-text > text {
 
 /* The row a settings search result opened (settings_search.go reveal). */
 .settings-search-hit {
-  outline: 2px solid @accent;
+  outline: 2px solid var(--accent);
   outline-offset: 4px;
   border-radius: 8px;
 }

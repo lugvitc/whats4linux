@@ -72,7 +72,7 @@ entry.emoji-search {
   background: @light_secondary;
   box-shadow: none;
   color: @primary;
-  caret-color: @accent;
+  caret-color: var(--accent);
   font-size: 14px;
 }
 
@@ -82,7 +82,7 @@ entry.emoji-search {
 }
 
 entry.emoji-search:focus-within {
-  box-shadow: inset 0 0 0 1px alpha(@accent, 0.75);
+  box-shadow: inset 0 0 0 1px alpha(var(--accent), 0.75);
   outline: none;
 }
 
@@ -113,7 +113,7 @@ button.emoji-tone:focus-visible {
 }
 
 button.emoji-tone.selected {
-  box-shadow: inset 0 0 0 2px @accent;
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 
 button.emoji-tone-current {
@@ -219,20 +219,20 @@ button.emoji-nav-tab:focus-visible,
 button.picker-tab:focus-visible,
 .picker-shell button.folder-chip:focus-visible,
 button.emoji-tone:focus-visible {
-  outline: 2px solid @accent;
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
 button.emoji-nav-tab.active,
 button.picker-tab.active {
   color: @action;
-  background-color: alpha(@accent, 0.14);
+  background-color: alpha(var(--accent), 0.14);
 }
 
 .dark button.emoji-nav-tab.active,
 .dark button.picker-tab.active {
-  color: @accent;
-  background-color: alpha(@accent, 0.15);
+  color: var(--accent);
+  background-color: alpha(var(--accent), 0.15);
 }
 
 /* ---------- reaction picker (.wa-reaction-picker) ---------- */
@@ -309,7 +309,7 @@ button.reaction-quick.selected {
 
 button.reaction-quick:focus-visible,
 button.reaction-more:focus-visible {
-  outline: 2px solid @accent;
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
@@ -371,14 +371,14 @@ button.folder-chip.picker-mode { padding: 0 18px; min-height: 34px; border-radiu
 .sticker-tools > button.sticker-add {
   min-width: 32px;
   min-height: 32px;
-  background: @accent;
-  color: @on_accent;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
-.sticker-tools > button.sticker-add:hover { background-color: shade(@accent, 1.08); }
-.sticker-tools > button.sticker-add:focus-visible { outline-color: @on_accent; outline-offset: -4px; }
+.sticker-tools > button.sticker-add:hover { background-color: var(--accent-hover); }
+.sticker-tools > button.sticker-add:focus-visible { outline-color: var(--on-accent); outline-offset: -4px; }
 .sticker-empty { color: @action; margin: 0 18px; }
-.dark .sticker-empty { color: @accent; }
+.dark .sticker-empty { color: var(--accent); }
 label.sticker-status { font-size: 14px; }
 
 .sticker-pages {
@@ -394,7 +394,7 @@ label.sticker-status { font-size: 14px; }
 }
 
 .dark .sticker-pages button.picker-tab { background-color: @hover_dark; }
-.sticker-pages button.picker-tab:hover { background-color: alpha(@accent, 0.2); }
+.sticker-pages button.picker-tab:hover { background-color: alpha(var(--accent), 0.2); }
 .sticker-pages button:disabled { opacity: 0.4; }
 button.picker-tab.sticker-tile { border-radius: 12px; }
 .sticker-preview { margin: 4px; }
