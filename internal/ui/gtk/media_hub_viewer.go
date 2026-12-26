@@ -1,7 +1,6 @@
 package gtkui
 
 import (
-	"context"
 	"os"
 	"strings"
 	"time"
@@ -14,8 +13,6 @@ import (
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
-
-const viewerMediaTimeout = 20 * time.Second
 
 // Viewer-only icon definitions (prefixed with viewer* to avoid colliding with media_hub.go).
 var (
@@ -34,7 +31,14 @@ var (
 
 // closeViewer removes the active full-screen Media Viewer overlay, if any.
 func (t *mediaHubTab) closeViewer() {
-	if t == nil || t.viewer == nil {
+	if t == nil {
+		return
+	}
+	if t.viewerCancel != nil {
+		t.viewerCancel()
+		t.viewerCancel = nil
+	}
+	if t.viewer == nil {
 		return
 	}
 	if ov := pollRootOverlay(t.h); ov != nil {
@@ -190,6 +194,25 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 
 	var prevBtn, nextBtn *gtk.Button
 	var loadGen uint64
+	var activeCancels []func()
+	var stripCancels []func()
+	cancelActive := func() {
+		for _, c := range activeCancels {
+			if c != nil {
+				c()
+			}
+		}
+		activeCancels = nil
+	}
+	t.viewerCancel = func() {
+		cancelActive()
+		for _, c := range stripCancels {
+			if c != nil {
+				c()
+			}
+		}
+		stripCancels = nil
+	}
 
 	clearMediaFrame := func() {
 		for c := mediaFrame.FirstChild(); c != nil; {
@@ -204,12 +227,27 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 		mediaFrame.Append(w)
 	}
 
-	showPicture := func(path string) {
-		pic := gtk.NewPictureForFilename(path)
+	showTexture := func(tex gdk.Texturer) {
+		pic := gtk.NewPictureForPaintable(texPaintable(tex))
 		pic.SetContentFit(gtk.ContentFitContain)
 		pic.SetHExpand(true)
 		pic.SetVExpand(true)
 		setMediaWidget(pic)
+	}
+
+	loadFileIntoStage := func(chatID, path string, gen uint64) {
+		l := mediaLoaderFor(t.h)
+		req := imageRequest{ChatID: chatID, Path: path, W: 1280, H: 720, Scale: 1, Fit: fitContain}
+		if cached, ok := l.Cached(req); ok {
+			showTexture(cached.Tex)
+			return
+		}
+		activeCancels = append(activeCancels, l.Load(req, func(tex cachedTexture, err error) {
+			if err != nil || t.viewer != root || loadGen != gen {
+				return
+			}
+			showTexture(tex.Tex)
+		}))
 	}
 
 	showPlaceholder := func(m model.Message) {
@@ -232,6 +270,7 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 	}
 
 	renderViewer := func() {
+		cancelActive()
 		loadGen++
 		gen := loadGen
 		cur := idx
@@ -246,7 +285,7 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 		prevBtn.SetSensitive(cur > 0)
 		nextBtn.SetSensitive(cur < len(list)-1)
 
-		// Choose the best immediately available file path.
+		// Choose the best immediately available file path (decoded off-main-thread via mediaLoaderFor).
 		immediatePath := ""
 		needRemote := false
 		if m.Media != nil {
@@ -263,49 +302,40 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 		}
 
 		if immediatePath != "" {
-			showPicture(immediatePath)
+			loadFileIntoStage(m.ChatID, immediatePath, gen)
 		} else {
 			showPlaceholder(m)
 		}
 
-		if needRemote {
-			if svc, ok := t.h.Backend().(model.MediaService); ok && m.ChatID != "" && m.ID != "" {
-				chatID, msgID, kind := m.ChatID, m.ID, m.Kind
-				hasImmediate := immediatePath != ""
-				go func() {
-					ctx, cancel := context.WithTimeout(ctxOf(t.h.c), viewerMediaTimeout)
-					defer cancel()
-					resolved := ""
-					if kind == model.KindImage {
-						if md, err := svc.FetchMedia(ctx, chatID, msgID); err == nil && viewerFileExists(md.LocalPath) {
-							resolved = md.LocalPath
-						}
-					}
-					if resolved == "" && !hasImmediate {
-						if tp, err := svc.MediaThumbnail(ctx, chatID, msgID); err == nil && viewerFileExists(tp) {
-							resolved = tp
-						}
-					}
-					if resolved == "" {
+		if needRemote && m.ChatID != "" && m.ID != "" {
+			dl := mediaDownloadsFor(t.h)
+			if m.Kind == model.KindImage && dl.Available() {
+				activeCancels = append(activeCancels, dl.Fetch(m.ChatID, m.ID, func(md model.Media, err error) {
+					if err != nil || md.LocalPath == "" || t.viewer != root || loadGen != gen {
 						return
 					}
-					viewerPost(t.h, func() {
-						if t.viewer != root || loadGen != gen {
-							return
+					if cur >= 0 && cur < len(list) && list[cur].Media != nil {
+						cp := *list[cur].Media
+						cp.LocalPath = md.LocalPath
+						cp.State = model.MediaReady
+						list[cur].Media = &cp
+					}
+					loadFileIntoStage(m.ChatID, md.LocalPath, gen)
+				}))
+			} else if immediatePath == "" {
+				activeCancels = append(activeCancels, dl.Thumbnail(m.ChatID, m.ID, func(tp string) {
+					if tp == "" || t.viewer != root || loadGen != gen {
+						return
+					}
+					if cur >= 0 && cur < len(list) && list[cur].Media != nil {
+						cp := *list[cur].Media
+						if cp.ThumbPath == "" {
+							cp.ThumbPath = tp
 						}
-						if cur >= 0 && cur < len(list) && list[cur].Media != nil {
-							copyMedia := *list[cur].Media
-							if kind == model.KindImage && resolved != copyMedia.ThumbPath {
-								copyMedia.LocalPath = resolved
-								copyMedia.State = model.MediaReady
-							} else if copyMedia.ThumbPath == "" {
-								copyMedia.ThumbPath = resolved
-							}
-							list[cur].Media = &copyMedia
-						}
-						showPicture(resolved)
-					})
-				}()
+						list[cur].Media = &cp
+					}
+					loadFileIntoStage(m.ChatID, tp, gen)
+				}))
 			}
 		}
 
@@ -373,26 +403,40 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 
 		thumbOv := gtk.NewOverlay()
 		thumbOv.SetOverflow(gtk.OverflowHidden)
-		if item.Media != nil && viewerFileExists(item.Media.ThumbPath) {
-			p := gtk.NewPictureForFilename(item.Media.ThumbPath)
-			p.SetContentFit(gtk.ContentFitCover)
-			p.SetCanShrink(true)
-			p.SetHAlign(gtk.AlignFill)
-			p.SetVAlign(gtk.AlignFill)
-			p.SetSizeRequest(56, 56)
-			thumbOv.SetChild(p)
-		} else {
-			ic := viewerIconImage
-			if item.Kind == model.KindVideo {
-				ic = viewerIconPlay
-			}
-			ph := gtk.NewBox(gtk.OrientationVertical, 0)
-			ph.SetHAlign(gtk.AlignCenter)
-			ph.SetVAlign(gtk.AlignCenter)
-			ph.SetSizeRequest(56, 56)
-			ph.Append(newIcon(ic, 20, ""))
-			thumbOv.SetChild(ph)
+		ic := viewerIconImage
+		if item.Kind == model.KindVideo {
+			ic = viewerIconPlay
 		}
+		ph := gtk.NewBox(gtk.OrientationVertical, 0)
+		ph.SetHAlign(gtk.AlignCenter)
+		ph.SetVAlign(gtk.AlignCenter)
+		ph.SetSizeRequest(56, 56)
+		ph.Append(newIcon(ic, 20, ""))
+		thumbOv.SetChild(ph)
+
+		stripJob := startGalleryThumb(
+			t.h,
+			item.ChatID,
+			item,
+			112,
+			func(tex gdk.Texturer) {
+				if thumbOv.Root() == nil {
+					return
+				}
+				p := gtk.NewPictureForPaintable(texPaintable(tex))
+				p.SetContentFit(gtk.ContentFitCover)
+				p.SetCanShrink(true)
+				p.SetHAlign(gtk.AlignFill)
+				p.SetVAlign(gtk.AlignFill)
+				p.SetSizeRequest(56, 56)
+				thumbOv.SetChild(p)
+			},
+			nil,
+			nil,
+			func() bool { return tb.Mapped() },
+		)
+		tb.ConnectMap(func() { stripJob.resume() })
+		stripCancels = append(stripCancels, stripJob.stop)
 
 		if badge := viewerBadgeText(item); badge != "" {
 			lbl := gtk.NewLabel(badge)
