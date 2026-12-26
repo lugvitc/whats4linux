@@ -19,6 +19,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/lugvitc/whats4linux/internal/accounts"
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/notify"
@@ -85,6 +86,12 @@ type Options struct {
 	// Show names a registered screenshot action (registerScreenshotAction)
 	// run before the screenshot is taken ("" = none; needs Screenshot).
 	Show string
+
+	// Multi-account isolation (cmd/real.go sets these).
+	BaseConfigDir string
+	AccountID     string
+	AccountName   string
+	AccountColor  string
 
 	// prefs are the saved settings loaded by RunOpen (nil = defaults).
 	prefs *model.Settings
@@ -226,7 +233,8 @@ func RunOpen(open func() (model.Backend, error), opts Options) int {
 	if setupNotificationBackend() {
 		opts.TransientEnv = append(opts.TransientEnv, envNotifyBackend)
 	}
-	app := gtk.NewApplication(AppID, appFlags(opts))
+	appID := accounts.AppIDFor(AppID, opts.AccountID)
+	app := gtk.NewApplication(appID, appFlags(opts))
 	scrubInitEnvOnStartup(app, opts.InitEnv) // before Register, which starts it up
 	args := []string{os.Args[0]}
 	if appFlags(opts) != gio.ApplicationNonUnique {
@@ -377,7 +385,8 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	installPointerCursors() // hand cursor on clickable widgets (cursor.go)
 	u.window = gtk.NewApplicationWindow(app)
 	noTooltipUnderOpeningPopovers() // popover_tooltip.go
-	u.window.SetTitle(i18n.T("WhatsApp"))
+	u.window.SetTitle(formatWindowTitle(opts.AccountID, opts.AccountName, 0))
+	setAccountAppUserModelID(opts.AccountID)
 	u.window.AddCSSClass("main-window")
 	if opts.Screenshot == "" { // screenshots are exactly Width×Height
 		u.window.SetDefaultSize(fitToMonitors(opts.Width, opts.Height, displayMonitors()))
@@ -569,6 +578,12 @@ func (u *ui) build() {
 	u.login.OnRetry = u.startLogin
 	u.banner = NewConnBanner()
 	u.sidebar = NewSidebar(u.c)
+	u.sidebar.onUnreadCount = func(count int) {
+		u.setUnreadBadge(count)
+	}
+	u.window.ConnectRealize(func() {
+		u.setUnreadBadge(u.sidebar.lastBadge)
+	})
 	u.chatView = NewChatView(u.c)
 	u.sidebar.OnSelect = func(chat model.Chat) {
 		chat.Unread = u.sidebar.selectedUnread // the chat view acknowledges these

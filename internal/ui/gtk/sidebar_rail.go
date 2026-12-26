@@ -57,6 +57,7 @@ func (s *Sidebar) newRail(tabs *gtk.Box) gtk.Widgetter {
 	spacer := gtk.NewBox(gtk.OrientationVertical, 0)
 	spacer.SetVExpand(true)
 	rail.Append(spacer)
+	rail.Append(s.newAccountsButton())
 	s.self = NewAvatar(s.c, "", "", headerAvatarSize)
 	gtk.BaseWidget(s.self.Root).SetVisible(false)
 	s.profile = gtk.NewButton()
