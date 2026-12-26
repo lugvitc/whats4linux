@@ -58,8 +58,7 @@ func (s *Sidebar) populateAccountsPopover(pop *gtk.Popover) {
 
 		row := gtk.NewBox(gtk.OrientationHorizontal, 10)
 		followUIScale(row, func(percent int) { row.SetSpacing(scaleSize(10, percent)) })
-		dot := newAccountColorDot(a.Color, 14)
-		row.Append(dot)
+		row.Append(newAccountColorDot(a.Color, 14))
 
 		name := gtk.NewLabel(a.Name)
 		name.SetXAlign(0)
@@ -151,50 +150,99 @@ func (s *Sidebar) openAddAccountDialog() {
 		return
 	}
 
-	win := gtk.NewWindow()
-	win.SetTitle(i18n.T("Add account"))
-	win.SetDefaultSize(380, 260)
-	win.SetResizable(false)
-	if w := h.Window(); w != nil {
-		win.SetTransientFor(w)
-		if w.HasCSSClass("dark") {
-			win.AddCSSClass("dark")
-		}
-	}
-	win.SetModal(true)
+	var modal *pollModal
 
-	box := gtk.NewBox(gtk.OrientationVertical, 12)
-	box.AddCSSClass("account-dialog")
+	card := gtk.NewBox(gtk.OrientationVertical, 0)
+	card.AddCSSClass("account-modal-card")
+	card.SetSizeRequest(420, -1)
+
+	// Header matching poll / event modals.
+	header := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	header.AddCSSClass("account-modal-header")
+	closeBtn := gtk.NewButton()
+	closeBtn.AddCSSClass("header-button")
+	closeBtn.SetChild(newIcon(iconSidePanelClose, 20, ""))
+	closeBtn.SetTooltipText(i18n.T("Close"))
+	setAccessibleLabel(closeBtn, i18n.T("Close"))
+	closeBtn.SetCursorFromName("pointer")
+	closeBtn.ConnectClicked(func() {
+		if modal != nil {
+			modal.close()
+		}
+	})
+	header.Append(closeBtn)
 
 	title := gtk.NewLabel(i18n.T("Add WhatsApp account"))
-	title.AddCSSClass("account-dialog-title")
+	title.AddCSSClass("account-modal-title")
 	title.SetXAlign(0)
-	box.Append(title)
+	title.SetHExpand(true)
+	header.Append(title)
+	card.Append(header)
 
-	sub := gtk.NewLabel(i18n.T("Creates an isolated profile and launches it in a separate window with its own icon color."))
-	sub.AddCSSClass("account-dialog-sub")
-	sub.SetWrap(true)
-	sub.SetXAlign(0)
-	box.Append(sub)
+	// Body.
+	body := gtk.NewBox(gtk.OrientationVertical, 16)
+	body.AddCSSClass("account-modal-body")
+
+	// Live preview card of the new instance's window/icon identity.
+	preview := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	preview.AddCSSClass("account-preview-row")
+	selectedColor := accounts.PresetColors[1].Hex
+	previewDot := newAccountColorDot(selectedColor, 32)
+	previewDotProv := gtk.NewCSSProvider()
+	previewDotProv.LoadFromString(fmt.Sprintf(".account-dot { background-color: %s; }", selectedColor))
+	previewDot.StyleContext().AddProvider(previewDotProv, gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+	preview.Append(previewDot)
+
+	previewText := gtk.NewBox(gtk.OrientationVertical, 2)
+	previewName := gtk.NewLabel(i18n.T("New Account"))
+	previewName.AddCSSClass("account-preview-name")
+	previewName.SetXAlign(0)
+	previewSub := gtk.NewLabel(i18n.T("Runs in its own isolated window & session"))
+	previewSub.AddCSSClass("account-dialog-sub")
+	previewSub.SetXAlign(0)
+	previewText.Append(previewName)
+	previewText.Append(previewSub)
+	preview.Append(previewText)
+	body.Append(preview)
+
+	// Account name input.
+	nameGroup := gtk.NewBox(gtk.OrientationVertical, 6)
+	nameLbl := gtk.NewLabel(i18n.T("Account name"))
+	nameLbl.AddCSSClass("account-field-label")
+	nameLbl.SetXAlign(0)
+	nameGroup.Append(nameLbl)
 
 	nameEntry := gtk.NewEntry()
-	nameEntry.SetPlaceholderText(i18n.T("Account name (e.g. Work, Personal)"))
+	nameEntry.AddCSSClass("account-entry")
+	nameEntry.SetPlaceholderText(i18n.T("e.g. Work, Personal, Support"))
 	nameEntry.SetMaxLength(32)
-	box.Append(nameEntry)
+	nameEntry.ConnectChanged(func() {
+		t := strings.TrimSpace(nameEntry.Text())
+		if t == "" {
+			previewName.SetText(i18n.T("New Account"))
+		} else {
+			previewName.SetText(t)
+		}
+	})
+	nameGroup.Append(nameEntry)
+	body.Append(nameGroup)
 
-	colorLbl := gtk.NewLabel(i18n.T("Icon color"))
-	colorLbl.AddCSSClass("account-dialog-sub")
+	// Icon color swatches.
+	colorGroup := gtk.NewBox(gtk.OrientationVertical, 8)
+	colorLbl := gtk.NewLabel(i18n.T("App icon color"))
+	colorLbl.AddCSSClass("account-field-label")
 	colorLbl.SetXAlign(0)
-	box.Append(colorLbl)
+	colorGroup.Append(colorLbl)
 
-	selectedColor := accounts.PresetColors[1].Hex
-	swatchRow := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	swatchRow := gtk.NewBox(gtk.OrientationHorizontal, 10)
 	var swatches []*gtk.Button
 	for i, preset := range accounts.PresetColors {
 		p := preset
 		sw := gtk.NewButton()
 		sw.AddCSSClass("account-swatch")
 		sw.SetTooltipText(p.Name)
+		setAccessibleLabel(sw, p.Name)
+		sw.SetCursorFromName("pointer")
 		prov := gtk.NewCSSProvider()
 		prov.LoadFromString(fmt.Sprintf("button.account-swatch { background-color: %s; }", p.Hex))
 		sw.StyleContext().AddProvider(prov, gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
@@ -203,6 +251,7 @@ func (s *Sidebar) openAddAccountDialog() {
 		}
 		sw.ConnectClicked(func() {
 			selectedColor = p.Hex
+			previewDotProv.LoadFromString(fmt.Sprintf(".account-dot { background-color: %s; }", p.Hex))
 			for _, other := range swatches {
 				other.RemoveCSSClass("selected")
 			}
@@ -211,27 +260,45 @@ func (s *Sidebar) openAddAccountDialog() {
 		swatches = append(swatches, sw)
 		swatchRow.Append(sw)
 	}
-	box.Append(swatchRow)
+	colorGroup.Append(swatchRow)
+	body.Append(colorGroup)
 
-	actions := gtk.NewBox(gtk.OrientationHorizontal, 8)
-	actions.SetHAlign(gtk.AlignEnd)
+	// Inline error label.
+	errLbl := gtk.NewLabel("")
+	errLbl.AddCSSClass("account-error")
+	errLbl.SetXAlign(0)
+	errLbl.SetVisible(false)
+	body.Append(errLbl)
+
+	card.Append(body)
+
+	// Footer actions.
+	footer := gtk.NewBox(gtk.OrientationHorizontal, 10)
+	footer.AddCSSClass("account-modal-footer")
+	footer.SetHAlign(gtk.AlignEnd)
+
 	cancelBtn := gtk.NewButtonWithLabel(i18n.T("Cancel"))
 	cancelBtn.AddCSSClass("account-btn")
-	cancelBtn.ConnectClicked(func() { win.Close() })
-	actions.Append(cancelBtn)
+	cancelBtn.SetCursorFromName("pointer")
+	cancelBtn.ConnectClicked(func() {
+		if modal != nil {
+			modal.close()
+		}
+	})
+	footer.Append(cancelBtn)
 
-	createBtn := gtk.NewButtonWithLabel(i18n.T("Create & Open"))
-	createBtn.AddCSSClass("account-btn")
-	createBtn.AddCSSClass("primary")
-	createBtn.ConnectClicked(func() {
+	submit := func() {
 		name := strings.TrimSpace(nameEntry.Text())
 		if name == "" {
+			errLbl.SetText(i18n.T("Enter an account name"))
+			errLbl.SetVisible(true)
 			nameEntry.GrabFocus()
 			return
 		}
 		reg, err := accounts.Load(baseDir)
 		if err != nil {
-			h.Toast(fmt.Sprintf(i18n.T("Could not load accounts: %v"), err))
+			errLbl.SetText(fmt.Sprintf(i18n.T("Could not load accounts: %v"), err))
+			errLbl.SetVisible(true)
 			return
 		}
 		acct := reg.Upsert(accounts.Account{
@@ -240,16 +307,28 @@ func (s *Sidebar) openAddAccountDialog() {
 			Color: selectedColor,
 		})
 		if err := accounts.Save(baseDir, reg); err != nil {
-			h.Toast(fmt.Sprintf(i18n.T("Could not save account: %v"), err))
+			errLbl.SetText(fmt.Sprintf(i18n.T("Could not save account: %v"), err))
+			errLbl.SetVisible(true)
 			return
 		}
-		win.Close()
+		if modal != nil {
+			modal.close()
+		}
 		s.launchAccount(acct)
-	})
-	actions.Append(createBtn)
-	box.Append(actions)
+	}
+	nameEntry.ConnectActivate(submit)
 
-	win.SetChild(box)
-	win.Present()
-	nameEntry.GrabFocus()
+	createBtn := gtk.NewButtonWithLabel(i18n.T("Create & Open"))
+	createBtn.AddCSSClass("account-btn")
+	createBtn.AddCSSClass("primary")
+	createBtn.SetCursorFromName("pointer")
+	createBtn.ConnectClicked(submit)
+	footer.Append(createBtn)
+
+	card.Append(footer)
+
+	modal = pollShowModal(h, "account-modal-scrim", card, nil)
+	if modal != nil {
+		nameEntry.GrabFocus()
+	}
 }
