@@ -21,6 +21,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
 	gtkui "github.com/lugvitc/whats4linux/internal/ui/gtk"
+	"github.com/lugvitc/whats4linux/internal/wake"
 )
 
 // dataDirs are the config and cache directories of the real backend.
@@ -86,7 +87,7 @@ func openReal(dirs dataDirs, log waLog.Logger) (model.Backend, error) {
 		log.Infof("removed legacy data: %s", p)
 	}
 	logCleanupErrors(log, err)
-	b, err := newBackend(backend.Options{ConfigDir: dirs.config, CacheDir: dirs.cache, Log: log})
+	b, err := newBackend(backend.Options{ConfigDir: dirs.config, CacheDir: dirs.cache, Log: log, Wake: wake.Watch})
 	if err != nil {
 		return nil, fmt.Errorf("open backend: %w", err)
 	}

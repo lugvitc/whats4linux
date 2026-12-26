@@ -91,6 +91,30 @@ func TestOfflineSyncSummarizesNotifications(t *testing.T) {
 	}
 }
 
+// Reconnecting (the button, or waking from sleep) in the middle of a sync
+// closes the link ourselves, without a Disconnected event: the summaries
+// must not wait for a sync that may never come.
+func TestOfflineSyncEndsOnReconnect(t *testing.T) {
+	withSettings(t)
+	fk := newFakeWA().pair()
+	fk.setConnected(true)
+	b, rec := newFakeBackend(t, fk)
+	now := time.Now()
+	b.now = func() time.Time { return now }
+	b.SetWindowFocused(false)
+	fk.emit(&events.OfflineSyncPreview{Messages: 2})
+	fk.emit(msgEvent(dm, dm, "o1", false, now, text("one")))
+	if rec.count() != 0 {
+		t.Fatalf("notified during offline sync: %v", rec.calls)
+	}
+	if err := b.Reconnect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rec.count() != 1 || rec.calls[0][1] != "one" {
+		t.Fatalf("after reconnecting: %v", rec.calls)
+	}
+}
+
 // I5: a sync cut short (the link drops) shows its summaries then; one
 // whose completion never comes stops holding after offlineSyncMaxAge.
 func TestOfflineSyncEndsOnDisconnectAndExpiry(t *testing.T) {

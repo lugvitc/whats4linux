@@ -25,6 +25,9 @@ type Options struct {
 	ConfigDir string       // holds session.db and data.db; created 0700 if missing
 	CacheDir  string       // media, avatar and thumbnail files; created 0700 if missing
 	Log       waLog.Logger // nil logs to stdout at the configured level
+	// Wake calls woke whenever the computer wakes from sleep, until ctx
+	// ends (wake.Watch; nil = not watched): the backend then reconnects.
+	Wake func(ctx context.Context, woke func())
 }
 
 // ErrNotReady is returned by operations that need a logged-in, connected
@@ -164,6 +167,7 @@ func New(opts Options) (*Backend, error) {
 		b.pub.close()
 		return nil, errors.Join(err, b.closeResources())
 	}
+	b.watchWake(opts.Wake)
 	return b, nil
 }
 
