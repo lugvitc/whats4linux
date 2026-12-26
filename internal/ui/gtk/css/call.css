@@ -49,7 +49,7 @@
 
 .dark .call-status,
 .dark .call-duration {
-  color: @accent;
+  color: var(--accent);
 }
 
 .call-duration {
@@ -73,7 +73,7 @@
   padding: 6px 10px;
   border-radius: 10px;
   background-color: @sent_bg;
-  color: @badge_text;
+  color: @primary;
   font-weight: 500;
 }
 
@@ -88,7 +88,7 @@
   padding: 6px 6px 6px 14px;
   border-radius: 9999px;
   background-color: @sent_bg;
-  color: @badge_text;
+  color: @primary;
   font-size: 13px;
   font-weight: 500;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
@@ -151,11 +151,15 @@ button.call-button {
 }
 
 button.call-button.call-answer {
-  background-color: @accent;
-  color: #0a1014;
+  background-color: var(--accent);
+  color: var(--on-accent);
 }
 
 button.call-button.call-answer:hover {
+  background-color: var(--accent-hover);
+}
+
+.dark button.call-button.call-answer:hover {
   background-color: #1daa57;
 }
 
@@ -193,11 +197,14 @@ button.call-button.call-toggle:hover:active {
 /* The camera is on or about to be: the green of Answer. */
 button.call-button.call-toggle.on,
 .dark button.call-button.call-toggle.on {
-  background-color: @accent;
-  color: @badge_text;
+  background-color: var(--accent);
+  color: var(--on-accent);
 }
 
-button.call-button.call-toggle.on:hover,
+button.call-button.call-toggle.on:hover {
+  background-color: var(--accent-hover);
+}
+
 .dark button.call-button.call-toggle.on:hover {
   background-color: #1daa57;
 }
@@ -206,7 +213,7 @@ button.call-button.call-toggle.on:active,
 button.call-button.call-toggle.on:hover:active,
 .dark button.call-button.call-toggle.on:active,
 .dark button.call-button.call-toggle.on:hover:active {
-  background-color: #1aaa58;
+  background-color: var(--accent-active);
 }
 
 button.call-button.call-toggle.on:focus:focus-visible {

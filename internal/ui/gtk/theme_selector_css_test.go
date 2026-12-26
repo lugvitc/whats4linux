@@ -40,6 +40,33 @@ func TestThemeSelLegacyBubblePalette(t *testing.T) {
 	}
 }
 
+// The older client also saved its switch colours untouched: they must not
+// hold the light theme's switches on the green they had then.
+func TestThemeSelLegacySwitches(t *testing.T) {
+	old := func() map[string]string {
+		return map[string]string{
+			"toggle bg": "#21c063", "toggle dark bg": "#21c063",
+			"toggle circle": "#ffffff", "toggle dark circle": "#ffffff",
+			"toggle closed": "#4a5565", "toggle dark closed": "#4a5565",
+		}
+	}
+	saved := model.ThemeColors{"Button": old(), "Chat Bubble": maps.Clone(legacyBubbleColors)}
+	if css := themeSelCSS(saved); css != "" {
+		t.Errorf("old defaults still override colours: %s", css)
+	}
+	if got := themeSelGroupValues(saved, "Button"); !maps.Equal(got, themeSelDefaults()["Button"]) {
+		t.Errorf("shown as %v", got)
+	}
+	if !maps.Equal(saved["Button"], old()) || len(saved) != 2 {
+		t.Errorf("the saved colours were changed: %v", saved)
+	}
+	// One colour chosen by the user: the set is theirs.
+	saved["Button"]["toggle closed"] = "#123456"
+	if css := themeSelCSS(saved); !strings.Contains(css, "#123456") || !strings.Contains(css, "#21c063") {
+		t.Errorf("custom colours lost: %s", css)
+	}
+}
+
 func TestThemeSelDefaultsMatchCSS(t *testing.T) {
 	defs := advTestDefineColors(t, "base.css")
 	d := themeSelDefaults()
@@ -57,7 +84,12 @@ func TestThemeSelDefaultsMatchCSS(t *testing.T) {
 	// The toggle and keycap defaults equal the T6 settings.css values.
 	data, _ := cssFS.ReadFile("css/settings.css")
 	css := string(data)
-	for _, v := range []string{d["Button"]["toggle bg"], d["Button"]["toggle closed"], d["Keyboard Shortcut"]["shortcut border"], d["Keyboard Shortcut"]["shortcut dark bg"], d["DropDown"]["dropdown dark bg"]} {
+	for scope, token := range map[string]string{"toggle bg": "accent_light", "toggle dark bg": "accent"} {
+		if defs[token] == "" || d["Button"][scope] != defs[token] {
+			t.Errorf("%s = %q, base.css @%s = %q", scope, d["Button"][scope], token, defs[token])
+		}
+	}
+	for _, v := range []string{d["Button"]["toggle closed"], d["Keyboard Shortcut"]["shortcut border"], d["Keyboard Shortcut"]["shortcut dark bg"], d["DropDown"]["dropdown dark bg"]} {
 		if !strings.Contains(css, v) {
 			t.Errorf("default %s not in settings.css", v)
 		}
@@ -76,7 +108,7 @@ func TestThemeSelDefaultsMatchCSS(t *testing.T) {
 	// A fresh deep copy each call.
 	d["Button"]["toggle bg"] = "#000"
 	delete(d, "DropDown")
-	if e := themeSelDefaults(); e["Button"]["toggle bg"] != "#21c063" || e["DropDown"] == nil {
+	if e := themeSelDefaults(); e["Button"]["toggle bg"] != "#1daa61" || e["DropDown"] == nil {
 		t.Fatal("defaults were shared")
 	}
 	if err := (model.Settings{Theme: "system", FontScale: 100, Language: "en", Renderer: "auto", ThemeColors: themeSelDefaults()}).Validate(); err != nil {

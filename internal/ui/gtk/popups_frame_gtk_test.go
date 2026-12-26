@@ -31,8 +31,8 @@ type popLook struct {
 }
 
 var popLooks = []popLook{
-	{"dark", popHex("#242525"), popHex("#333535"), popHex("#242626"), popHex("#21c063")},
-	{"light", popHex("#ffffff"), popHex("#e5e7e7"), popHex("#ffffff"), popHex("#21c063")},
+	{"dark", popHex("#242525"), popHex("#333535"), popHex("#242626"), popHex(themeAccent("dark"))},
+	{"light", popHex("#ffffff"), popHex("#e5e7e7"), popHex("#ffffff"), popHex(themeAccent("light"))},
 }
 
 // popFrame is what a popover's frame paints.

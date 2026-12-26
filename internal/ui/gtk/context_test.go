@@ -141,7 +141,7 @@ func TestEmbeddedCSSBuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tok := range []string{
-		"@define-color accent #21c063;", "@define-color muted #8696a0;",
+		"@define-color accent #21c063;", "@define-color accent_light #1daa61;", "@define-color muted #8696a0;",
 		"@define-color panel_dark #161717;", "@define-color canvas_dark #1d1e1e;",
 		"@define-color sheet_dark #242525;", "@define-color dark_tertiary #2e2f2f;",
 		"@define-color light_secondary #f0f2f5;", "@define-color dark_bg @panel_dark;",

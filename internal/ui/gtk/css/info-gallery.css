@@ -26,7 +26,7 @@ button.gallery-tile {
 
 button.gallery-tile:hover,
 button.gallery-tile:focus-visible {
-  box-shadow: inset 0 0 0 2px @accent;
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 
 .gallery-tile-icon {
@@ -63,7 +63,7 @@ button.gallery-retry {
 }
 
 .dark button.gallery-retry {
-  color: @accent;
+  color: var(--accent);
 }
 
 /* page */

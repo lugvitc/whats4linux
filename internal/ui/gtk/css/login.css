@@ -42,7 +42,7 @@
   min-width: 40px;
   min-height: 40px;
   border-radius: 20px;
-  background-color: @accent;
+  background-color: var(--accent);
   color: #ffffff;
 }
 
@@ -109,7 +109,7 @@
 }
 
 .dark .login-status {
-  color: @accent;
+  color: var(--accent);
 }
 
 .login-status.failed {
@@ -123,8 +123,8 @@
 /* Try again after a timeout or error, centred in the QR area. */
 button.login-retry {
   background-image: none;
-  background-color: @accent;
-  color: @on_accent;
+  background-color: var(--accent);
+  color: var(--on-accent);
   border: none;
   border-radius: 20px;
   padding: 8px 24px;
@@ -133,7 +133,7 @@ button.login-retry {
 }
 
 button.login-retry:hover {
-  background-color: shade(@accent, 1.08);
+  background-color: var(--accent-hover);
 }
 
 /* Terminal state: no code, so no white QR panel around the button. */

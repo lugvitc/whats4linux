@@ -76,22 +76,22 @@
 }
 
 .main-window calendar > grid > label.today {
-  box-shadow: inset 0 0 0 1px @accent;
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .main-window calendar > grid > label.day-number:checked {
-  background-color: alpha(@accent, 0.2);
+  background-color: alpha(var(--accent), 0.2);
 }
 
 .main-window calendar > grid > label.day-number:selected {
   border-radius: 9999px;
-  background-color: @accent;
-  color: @on_accent;
+  background-color: var(--accent);
+  color: var(--on-accent);
   box-shadow: none;
 }
 
 .main-window calendar > grid > label:focus {
-  outline-color: alpha(@accent, 0.5);
+  outline-color: alpha(var(--accent), 0.5);
 }
 
 /* ---------- menus GTK builds itself ---------- */
@@ -163,7 +163,7 @@
 
 /* The mark on the chosen row of a picker list (settings dropdowns). */
 .pick-check {
-  color: @accent;
+  color: var(--accent);
 }
 
 /* ---------- tooltips ---------- */

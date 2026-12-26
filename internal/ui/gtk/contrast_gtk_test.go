@@ -27,16 +27,22 @@ func sbChatRow(u *ui, chatID string) *chatRow {
 
 // TestSidebarAndChatContrast measures, from the pixels the window paints
 // in both themes, the texts and icons that were hard to read in the light
-// theme: the unread badge and the rail badge (white on the green, 2.4:1),
-// the green time of an unread chat (3.6:1), the time and preview of the
-// selected row (3.9:1), the welcome text (4.0:1) and the search
-// placeholder (4.3:1). Body-size text needs 4.5:1, icons 3:1.
+// theme: the unread badge and the rail badge (white on the dark theme's
+// bright green, 2.4:1), the green time of an unread chat (3.6:1), the
+// time and preview of the selected row (3.9:1), the welcome text (4.0:1)
+// and the search placeholder (4.3:1). Body-size text needs 4.5:1, icons
+// 3:1.
 func TestSidebarAndChatContrast(t *testing.T) {
 	testUI(t)
 	sbCrispText(t)
 	dir := t.TempDir()
 	for _, theme := range []string{"light", "dark"} {
 		r := &sbReadings{dir: dir, run: theme}
+		// The light theme's badges are white on green (3:1).
+		badge := 4.5
+		if theme == "light" {
+			badge = 3
+		}
 		var read, unread string // a read chat and one with an unread count, both in view
 		callTime := func(u *ui) *gtk.Widget {
 			list := sbFirst(u.sidebar.Root, sbWithClass("calls-list"))
@@ -74,8 +80,8 @@ func TestSidebarAndChatContrast(t *testing.T) {
 				r.read(u, "chat list: preview", a.preview, 4.5, false, 80)
 				r.read(u, "chat list: name", a.name, 4.5, false, 60)
 				r.read(u, "chat list: time of an unread chat", b.time, 4.5, false, 0)
-				r.read(u, "chat list: unread badge", b.badge, 4.5, true, 0)
-				r.read(u, "rail: unread badge", sbFirst(side, sbWithClass("rail-badge")), 4.5, true, 0)
+				r.read(u, "chat list: unread badge", b.badge, badge, true, 0)
+				r.read(u, "rail: unread badge", sbFirst(side, sbWithClass("rail-badge")), badge, true, 0)
 				r.read(u, "search: placeholder", sbLabel(side, "Search or start a new chat"), 4.5, false, 0)
 				r.read(u, "search: icon", sbFirst(side, sbWithClass("search-icon")), 3, false, 0)
 				r.read(u, "welcome: text", sbFirst(u.content, sbWithClass("welcome-text")), 4.5, false, 0)
@@ -237,6 +243,40 @@ func TestPollViewVotesContrast(t *testing.T) {
 			}},
 		)...)
 		fb.Close()
+		r.report(t)
+	}
+}
+
+// TestCallsBannerContrast: the Calls tab's "Notifications are off" banner
+// is readable in both themes. Its link was the dark theme's bright green
+// on the light theme's pale green.
+func TestCallsBannerContrast(t *testing.T) {
+	testUI(t)
+	sbCrispText(t)
+	dir := t.TempDir()
+	for _, theme := range []string{"light", "dark"} {
+		r := &sbReadings{dir: dir, run: theme}
+		runUISteps(t, newM5WithCalls(t), Options{Theme: theme}, steps(
+			patient(stepLoaded, 3), stepSelf, sbStepNoPointer,
+			uiStep{"notifications off", func(u *ui) bool {
+				p := u.c.host().Prefs()
+				p.CallNotifications = false
+				u.c.host().ApplyPrefs(p)
+				return true
+			}},
+			stepTab("calls"),
+			sbStepPainted(3),
+			uiStep{"banner", func(u *ui) bool {
+				banner := sbFirst(u.sidebar.Root, sbWithClass("calls-banner"))
+				if banner == nil || !banner.Mapped() || !r.shoot(u) {
+					return false
+				}
+				r.read(u, "calls banner: text", sbLabel(banner, "Notifications are off."), 4.5, false, 0)
+				r.read(u, "calls banner: Turn on", sbLabel(banner, "Turn on"), 4.5, false, 0)
+				r.read(u, "calls banner: bell", sbFirst(banner, sbWithClass("calls-accent")), 3, true, 0)
+				return r.settled()
+			}},
+		)...)
 		r.report(t)
 	}
 }

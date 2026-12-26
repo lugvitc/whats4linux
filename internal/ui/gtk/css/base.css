@@ -16,6 +16,7 @@
 @define-color destructive #c62941;
 @define-color destructive_dark #ff6375;
 @define-color accent #21c063;
+@define-color accent_light #1daa61;
 @define-color muted #8696a0;
 @define-color light_secondary #f0f2f5;
 @define-color dark_bg @panel_dark;
@@ -30,6 +31,29 @@
 @define-color wallpaper_dark #161717;
 @define-color badge_text #0a1014;
 @define-color welcome_border #43d187;
+
+/* The accent green and what is drawn on it, per theme: white on a deeper
+ * green in the light one, near-black on the bright green in the dark one.
+ * Rules use these variables and need no .dark copy. .dark is as specific
+ * as :root (the window has both), so it comes second. --audio is the
+ * green of voice notes and audio files. */
+:root {
+  --accent: @accent_light;
+  --accent-hover: #1a9957;
+  --accent-active: #178a4e;
+  --on-accent: #ffffff;
+  --audio: @accent_light;
+  --audio-hover: #1a9957;
+}
+
+.dark {
+  --accent: @accent;
+  --accent-hover: #28d571;
+  --accent-active: #1aaa58;
+  --on-accent: @on_accent;
+  --audio: #00a884;
+  --audio-hover: #008f6f;
+}
 
 /* ---------- window ---------- */
 

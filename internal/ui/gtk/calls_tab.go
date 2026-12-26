@@ -2,7 +2,6 @@ package gtkui
 
 import (
 	"fmt"
-	"html"
 	"slices"
 	"strings"
 	"time"
@@ -264,11 +263,16 @@ func (t *callsTab) notificationBanner() *gtk.Box {
 	enable := gtk.NewButton()
 	enable.AddCSSClass("flat")
 	enable.SetHExpand(true)
-	label := gtk.NewLabel("")
-	label.SetMarkup(html.EscapeString(i18n.T("Notifications are off.")) + " <b><span foreground=\"#21c063\">" + html.EscapeString(i18n.T("Turn on")) + "</span></b>")
+	line := gtk.NewBox(gtk.OrientationHorizontal, 4)
+	label := gtk.NewLabel(i18n.T("Notifications are off."))
 	label.SetWrap(true)
 	label.SetXAlign(0)
-	enable.SetChild(label)
+	line.Append(label)
+	turnOn := gtk.NewLabel(i18n.T("Turn on"))
+	turnOn.AddCSSClass("calls-accent") // the stylesheet's green, per theme
+	turnOn.AddCSSClass("calls-turn-on")
+	line.Append(turnOn)
+	enable.SetChild(line)
 	enable.ConnectClicked(func() {
 		settingsPrefsOf(t.h).Update(func(s model.Settings) model.Settings { s.CallNotifications = true; return s }, nil)
 	})

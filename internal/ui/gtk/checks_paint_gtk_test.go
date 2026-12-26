@@ -23,16 +23,13 @@ check:checked:hover, radio:checked:hover { background-image: linear-gradient(` +
 check:checked:active, radio:checked:active { background-image: linear-gradient(` + themeLeakColor + `, ` + themeLeakColor + `); }
 `
 
-// The app's indicator colours (@muted and @accent in css/base.css).
-const (
-	checkRingOff = "#8696a0"
-	checkRingOn  = "#21c063"
-)
+// The app's ring of an unchecked indicator (@muted in css/base.css).
+const checkRingOff = "#8696a0"
 
 // checkIndicatorPaint checks how cb's indicator (CSS node name) is
 // painted: no theme paint; unchecked a ring in @muted around nothing,
-// checked a filled @accent shape. It returns "" or what is wrong.
-func checkIndicatorPaint(cb *gtk.CheckButton, node, dir string) string {
+// checked a shape filled in theme's accent green. It returns "" or what is wrong.
+func checkIndicatorPaint(cb *gtk.CheckButton, node, theme, dir string) string {
 	img, err := paintedNRGBA(cb, dir)
 	if err != nil {
 		return "render: " + err.Error()
@@ -56,7 +53,7 @@ func checkIndicatorPaint(cb *gtk.CheckButton, node, dir string) string {
 		inside = img.at(r.Min.X+3, r.Min.Y+3)
 	}
 	if cb.Active() {
-		if !rgbNear(ring, rgbHex(checkRingOn), 3) || !rgbNear(inside, rgbHex(checkRingOn), 3) {
+		if on := rgbHex(themeAccent(theme)); !rgbNear(ring, on, 3) || !rgbNear(inside, on, 3) {
 			return fmt.Sprintf("checked indicator is %v / %v, want the accent colour", ring, inside)
 		}
 		return ""
@@ -79,7 +76,7 @@ func TestTimerRadiosUsePalette(t *testing.T) {
 			dir := t.TempDir()
 			check := func(u *ui, state string) {
 				for d, cb := range panelOf(u).mute.radios {
-					if msg := checkIndicatorPaint(cb, "radio", dir); msg != "" {
+					if msg := checkIndicatorPaint(cb, "radio", theme, dir); msg != "" {
 						failf("%s, radio %v (active %v): %s", state, d, cb.Active(), msg)
 						return
 					}
@@ -155,12 +152,12 @@ func TestPlainCheckButtonUsesPalette(t *testing.T) {
 			pumpFrames(t, win, 2)
 			dir := t.TempDir()
 			for name, cb := range map[string]*gtk.CheckButton{"check off": off, "check on": on} {
-				if msg := checkIndicatorPaint(cb, "check", dir); msg != "" {
+				if msg := checkIndicatorPaint(cb, "check", theme, dir); msg != "" {
 					t.Errorf("%s: %s", name, msg)
 				}
 			}
 			for name, cb := range map[string]*gtk.CheckButton{"radio off": radioOff, "radio on": radioOn} {
-				if msg := checkIndicatorPaint(cb, "radio", dir); msg != "" {
+				if msg := checkIndicatorPaint(cb, "radio", theme, dir); msg != "" {
 					t.Errorf("%s: %s", name, msg)
 				}
 			}
@@ -197,7 +194,7 @@ func TestDialogCheckBoxesKeepTheirMargin(t *testing.T) {
 	pumpFrames(t, win, 2)
 	dir := t.TempDir()
 	for class, cb := range classed {
-		if msg := checkIndicatorPaint(cb, "check", dir); msg != "" {
+		if msg := checkIndicatorPaint(cb, "check", "light", dir); msg != "" {
 			t.Errorf("%s: %s", class, msg)
 		}
 		if got := cb.Width() - plain.Width(); got != 8 {

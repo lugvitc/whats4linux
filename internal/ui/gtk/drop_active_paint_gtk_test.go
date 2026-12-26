@@ -61,7 +61,7 @@ func TestDropTargetsShowOnlyTheAppsIndication(t *testing.T) {
 					return 0, 0, err
 				}
 				area, _ := paintRectIn(u.c.host().ChatArea(), u.window.Child())
-				n, _ := img.count(area, rgbHex("#21c063"), 2)
+				n, _ := img.count(area, rgbHex(themeAccent(theme)), 2)
 				return img.leak(), n, nil
 			}
 			runUISteps(t, newM3(t), Options{Theme: theme}, steps(

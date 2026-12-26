@@ -21,7 +21,7 @@
 .poll-option-count { color: @secondary; font-size: 13px; font-feature-settings: "tnum"; }
 .dark .poll-option-count { color: @secondary_dark; }
 .dialog-search:focus-within, entry.poll-dialog-entry:focus-within {
-  box-shadow: inset 0 0 0 1px @accent;
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .dialog-search entry, .dialog-search text, entry.poll-dialog-entry {
   min-height: 0;
@@ -32,7 +32,7 @@
   box-shadow: none;
   font-size: 14px;
   color: @primary;
-  caret-color: @accent;
+  caret-color: var(--accent);
 }
 .dark .dialog-search entry, .dark .dialog-search text, .dark entry.poll-dialog-entry {
   color: @dark_text;
@@ -51,7 +51,7 @@ button.poll-dialog-emoji { min-width: 36px; min-height: 36px; padding: 0; border
 .poll-end-row { margin-top: 4px; }
 .poll-end-row > button { min-height: 38px; padding: 0 4px; border: none; border-bottom: 1px solid @secondary; border-radius: 0; background: none; color: inherit; }
 .poll-end-row .poll-end-fields { border-bottom: 1px solid @secondary; }
-.poll-end-row .poll-end-fields:focus-within { border-color: @accent; }
+.poll-end-row .poll-end-fields:focus-within { border-color: var(--accent); }
 .poll-end-row .poll-end-fields entry { min-width: 0; padding: 0; border: none; background: none; box-shadow: none; }
 /* The theme resets a popover's font to the desktop's. */
 popover.poll-end-popover { font-size: 14px; }
@@ -61,10 +61,10 @@ popover.poll-end-popover { font-size: 14px; }
 .poll-time-list row { min-height: 36px; padding: 8px; border-radius: 8px; }
 .poll-time-list row:hover { background: @hover; }
 .dark .poll-time-list row:hover { background: @hover_dark; }
-.poll-time-list row:selected, .dark .poll-time-list row:selected { background: @accent; color: @on_accent; }
+.poll-time-list row:selected, .dark .poll-time-list row:selected { background: var(--accent); color: var(--on-accent); }
 .poll-dialog placeholder, .dialog-search placeholder { color: @secondary; opacity: 1; }
 .dark .poll-dialog placeholder, .dark .dialog-search placeholder { color: @secondary_dark; }
-.poll-dialog selection, .dialog-search selection { background-color: alpha(@accent,0.3); color: inherit; }
+.poll-dialog selection, .dialog-search selection { background-color: alpha(var(--accent),0.3); color: inherit; }
 
 button.poll-dialog-remove, button.poll-dialog-add,
 button.poll-dialog-cancel, button.poll-dialog-send, button.forward-send {
@@ -88,8 +88,8 @@ button.poll-dialog-remove {
 button.poll-dialog-remove:hover { background-color: alpha(@destructive,0.12); color: @destructive; }
 .dark button.poll-dialog-remove:hover { color: @destructive_dark; }
 button.poll-dialog-add { margin: 6px 0 4px -6px; min-height: 34px; padding: 0 10px; color: @action; }
-.dark button.poll-dialog-add { color: @accent; }
-button.poll-dialog-add:hover { background-color: alpha(@accent,0.12); }
+.dark button.poll-dialog-add { color: var(--accent); }
+button.poll-dialog-add:hover { background-color: alpha(var(--accent),0.12); }
 checkbutton.poll-dialog-multiple { min-height: 36px; color: inherit; }
 /* The box itself is the app's check box (base-widgets.css). */
 .poll-dialog-multiple check, .forward-check check, .info-dialog-check check, .attach-batch-header check {
@@ -100,10 +100,10 @@ checkbutton.poll-dialog-multiple { min-height: 36px; color: inherit; }
 /* Cancel and Send are the confirm dialog's two buttons (info.css). */
 button.poll-dialog-cancel, button.poll-dialog-send, button.forward-send { min-height: 38px; border: 1px solid @action; font-weight: normal; }
 button.poll-dialog-cancel { color: @action; }
-.dark button.poll-dialog-cancel { border-color: @accent; color: @accent; }
-button.poll-dialog-cancel:hover { background-color: alpha(@accent,0.1); }
-button.poll-dialog-send, button.forward-send { border-color: @accent; background: @accent; color: @on_accent; }
-button.poll-dialog-send:hover, button.forward-send:hover { background: #28d571; }
+.dark button.poll-dialog-cancel { border-color: var(--accent); color: var(--accent); }
+button.poll-dialog-cancel:hover { background-color: alpha(var(--accent),0.1); }
+button.poll-dialog-send, button.forward-send { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+button.poll-dialog-send:hover, button.forward-send:hover { background: var(--accent-hover); }
 button.poll-dialog-send:disabled, button.forward-send:disabled { opacity: 0.45; }
 .contact-share-error, .poll-dialog .poll-error { margin-top: 6px; color: @destructive; font-size: 13px; }
 .dark .contact-share-error, .dark .poll-dialog .poll-error { color: @destructive_dark; }

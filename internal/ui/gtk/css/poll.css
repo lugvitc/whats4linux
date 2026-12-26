@@ -63,7 +63,7 @@ button.poll-option:disabled {
   color: inherit;
 }
 button.poll-option:focus-visible, button.poll-view-votes:focus-visible {
-  outline: 2px solid @accent;
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
@@ -80,8 +80,8 @@ button.poll-option:focus-visible, button.poll-view-votes:focus-visible {
   background: @action;
 }
 .dark .poll-indicator.checked {
-  border-color: @accent;
-  background: @accent;
+  border-color: var(--accent);
+  background: var(--accent);
 }
 .poll-check { color: #ffffff; }
 .dark .poll-check { color: @recv_bg_dark; }
@@ -101,7 +101,7 @@ button.poll-option:focus-visible, button.poll-view-votes:focus-visible {
 }
 .dark .out .poll-voters .poll-voter-avatar { box-shadow: 0 0 0 1px @sent_bg_dark; }
 .poll-voter-avatar .sender-avatar-icon { color: @action; }
-.dark .poll-voter-avatar .sender-avatar-icon { color: @accent; }
+.dark .poll-voter-avatar .sender-avatar-icon { color: var(--accent); }
 
 .poll-more, .poll-count {
   font-size: 12px;
@@ -121,7 +121,7 @@ progressbar.poll-bar > trough > progress {
 }
 .dark progressbar.poll-bar > trough { background: rgba(255, 255, 255, 0.15); }
 progressbar.poll-bar > trough > progress { background: @action; }
-.dark progressbar.poll-bar > trough > progress { background: @accent; }
+.dark progressbar.poll-bar > trough > progress { background: var(--accent); }
 
 .poll-error, .poll-more-options {
   margin: 4px 12px;
@@ -146,7 +146,7 @@ button.poll-view-votes {
 }
 .dark button.poll-view-votes {
   border-top-color: rgba(255, 255, 255, 0.10);
-  color: @accent;
+  color: var(--accent);
 }
 /* Switched off (nobody voted yet): the card's secondary text colour, not
    dimmed further (at 65 % it was 2.7:1). */

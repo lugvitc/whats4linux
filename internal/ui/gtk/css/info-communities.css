@@ -49,14 +49,14 @@ button.tab-action {
   padding: 8px 16px;
   border: none;
   border-radius: 999px;
-  background: @accent;
+  background: var(--accent);
   box-shadow: none;
-  color: @on_accent;
+  color: var(--on-accent);
   font-size: 14px;
 }
 
 button.tab-action:hover {
-  background: shade(@accent, 1.08);
+  background: var(--accent-hover);
 }
 
 /* ---------- community avatars (rounded squares) ---------- */
@@ -163,7 +163,7 @@ button.community-more {
   font-weight: 400;
   font-size: 16px;
 }
-.dark button.community-more { color: @accent; }
+.dark button.community-more { color: var(--accent); }
 button.community-shortcut {
   min-height: 64px;
   padding: 0 20px;
@@ -178,8 +178,8 @@ button.community-shortcut:hover, button.community-more:hover { background-color:
 .community-action-icon {
   border-radius: 999px;
   padding: 9px;
-  color: #071c13;
-  background-color: @accent;
+  color: var(--on-accent);
+  background-color: var(--accent);
 }
 .community-create .community-action-icon {
   padding: 10px;
