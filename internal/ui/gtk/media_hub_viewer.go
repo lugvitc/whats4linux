@@ -177,6 +177,9 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 	captionLbl := gtk.NewLabel("")
 	captionLbl.AddCSSClass("media-viewer-caption")
 	captionLbl.SetWrap(true)
+	captionLbl.SetWrapMode(pango.WrapWordChar)
+	captionLbl.SetLines(2)
+	captionLbl.SetEllipsize(pango.EllipsizeEnd)
 	captionLbl.SetJustify(gtk.JustifyCenter)
 	captionLbl.SetMaxWidthChars(80)
 	captionLbl.SetHAlign(gtk.AlignCenter)
@@ -306,7 +309,7 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 			}
 		}
 
-		txt := strings.TrimSpace(m.Text)
+		txt := strings.Join(strings.Fields(m.Text), " ")
 		captionLbl.SetText(txt)
 		captionLbl.SetVisible(txt != "")
 
@@ -371,6 +374,9 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 		if item.Media != nil && viewerFileExists(item.Media.ThumbPath) {
 			p := gtk.NewPictureForFilename(item.Media.ThumbPath)
 			p.SetContentFit(gtk.ContentFitCover)
+			p.SetCanShrink(true)
+			p.SetHAlign(gtk.AlignFill)
+			p.SetVAlign(gtk.AlignFill)
 			p.SetSizeRequest(56, 56)
 			thumbOv.SetChild(p)
 		} else {
