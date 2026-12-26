@@ -376,6 +376,12 @@ func TestUploadsForgottenOnClose(t *testing.T) {
 	}
 	j := h.queue(photo("/2"), photo("/3"))[0]
 	a := j.attempt
+	h.sender.send = func(items []model.AlbumItem, _ model.SendOptions) []model.AlbumResult {
+		if items[0].Context.Err() == nil {
+			t.Error("still being uploaded")
+		}
+		return h.deliver(items, func(string) {})
+	}
 	h.k.close()
 	if h.k.stableID("real-1") != "real-1" || len(h.k.uploads) != 0 || a.BeginSend("late") || h.k.upload(j.msg.ID) != nil {
 		t.Fatal("uploads survived")
@@ -547,6 +553,12 @@ func TestMediaLoaderAdopt(t *testing.T) {
 			t.Errorf("size %d: %v", w, ok)
 		}
 	}
+	if _, ok := l.cache.Get(key("b", "/sent", 3)); ok {
+		t.Error("a picture of another chat")
+	}
+	if l.cache.cost != 60 {
+		t.Errorf("cost %d", l.cache.cost)
+	}
 	l.cache = nil
 	l.adopt("a", "/staged", "/sent") // no cache
 }
@@ -571,6 +583,28 @@ func TestDownloadsOfAnUpload(t *testing.T) {
 	md.ThumbPath = "/later" // not remembered
 	if d.Thumbnail("a", "upload", func(p string) { thumb = p }); thumb != "/later" {
 		t.Fatalf("thumbnail %q", thumb)
+	}
+}
+
+// A message that was stored and then not delivered shows its own failure.
+func TestUploadStoredButNotDelivered(t *testing.T) {
+	h := newUploadHarness(t, false)
+	h.queue(photo("/1"))
+	h.sender.send = func(items []model.AlbumItem, _ model.SendOptions) []model.AlbumResult {
+		m := h.message("real-1", items[0].Attachment)
+		model.UploadFrom(items[0].Context).BeginSend(m.ID)
+		stored := m
+		h.k.apply(model.Event{Type: model.EventNewMessage, ChatID: chatA.ID, Message: &stored})
+		h.k.apply(model.Event{Type: model.EventMessageStatus, ChatID: chatA.ID, MessageIDs: []string{m.ID}, NewStatus: model.StatusFailed})
+		m.Status = model.StatusFailed
+		return []model.AlbumResult{{Message: m, Err: model.ErrOffline}}
+	}
+	h.runWork()
+	if ids := rowFiles(h.s.last(t).rows); len(h.k.uploads) != 0 || len(ids) != 3 || ids[2] != "real-1" || !slices.Contains(h.removed, "/1") {
+		t.Fatalf("files %v, %d uploads, removed %v", ids, len(h.k.uploads), h.removed)
+	}
+	if m, _ := h.k.message(chatA.ID, "real-1"); m.Status != model.StatusFailed {
+		t.Fatalf("status %v", m.Status)
 	}
 }
 
