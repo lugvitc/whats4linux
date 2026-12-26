@@ -26,7 +26,11 @@ func (b *Backend) setCallLocked(st string) {
 	switch {
 	case st == model.CallStateActive && prev != st:
 		b.videoStart = time.Now()
-		b.showPeerVideoLocked()
+		if b.call.Group != nil {
+			b.peopleJoinLocked()
+		} else {
+			b.showPeerVideoLocked()
+		}
 		b.openCameraLocked()
 	case st == model.CallStateEnded:
 		b.call.VideoActive, b.call.VideoError = false, false
@@ -71,7 +75,7 @@ func (b *Backend) walkCallLocked(id string, states ...string) {
 }
 
 // PlaceCall calls a user: calling, then ringing, then active (one
-// StatusStep apart). Group JIDs are ErrUnsupported; another call in
+// StatusStep apart). Group JIDs are ErrUnsupported (PlaceGroupCall); another call in
 // progress or a blocked peer is ErrNotAllowed; offline (netLocked) an
 // error matching model.ErrOffline.
 func (b *Backend) PlaceCall(ctx context.Context, target string) error {

@@ -135,6 +135,10 @@ func (b *Backend) SetCallCamera(on bool) error {
 		b.mu.Unlock()
 		return nil
 	}
+	if b.call.Group != nil && !b.call.Video {
+		b.mu.Unlock()
+		return fmt.Errorf("fake: video in a group voice call: %w", model.ErrUnsupported)
+	}
 	run := b.wantCameraLocked()
 	if b.call.CameraError {
 		b.call.CameraError = false

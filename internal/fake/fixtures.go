@@ -36,6 +36,7 @@ type extras struct {
 	css          string                             // custom stylesheet
 	ringing      string                             // peer of an incoming call ringing at start ("" = none)
 	ringingVideo bool                               // that call is a video call
+	ringingGroup string                             // the group it belongs to ("" = none)
 	timers       map[string]time.Duration           // disappearing timers seeded into disappearing.go's table
 }
 

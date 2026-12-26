@@ -71,6 +71,17 @@ func addM6VideoCall(f *fx) {
 	f.sc.x.ringingVideo = true
 }
 
+func addM6GroupCall(f *fx) {
+	addM6(f)
+	f.sc.x.ringingGroup = GroupChatID
+	f.sc.x.ringing = f.sc.members[GroupChatID][1].JID // Dad
+}
+
+func addM6GroupVideoCall(f *fx) {
+	addM6GroupCall(f)
+	f.sc.x.ringingVideo = true
+}
+
 func addM6Group(f *fx) {
 	g := M6GroupID
 	neha := person{"919800060001@s.whatsapp.net", "Neha Gupta"}
