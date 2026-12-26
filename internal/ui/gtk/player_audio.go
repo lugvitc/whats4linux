@@ -203,7 +203,7 @@ func (a *audioPart) Bind(b BubbleBinding) bool {
 	if a.chat.ID == "" {
 		a.chat.ID = b.Msg.ChatID
 	}
-	a.key = a.chat.ID + "\x00" + a.msg.ID
+	a.key = a.chat.ID + "\x00" + stableID(a.h, a.msg.ID)
 	if s, ok := a.keep.take(a.key); ok {
 		if md.State == model.MediaReady {
 			a.adopt(s)
@@ -232,6 +232,7 @@ func (a *audioPart) Bind(b BubbleBinding) bool {
 		a.root.RemoveCSSClass("voice")
 	}
 	a.applyDesign(uiScalePercent)
+	a.ov.follow(uploadOf(a.h, a.msg.ID), a.refresh)
 	playerPartsFor(a.h).audio[a] = struct{}{}
 	a.refresh()
 	return true
@@ -249,6 +250,7 @@ func (a *audioPart) Unbind() {
 		a.avatar.set("")
 		delete(playerPartsFor(a.h).audio, a)
 	}
+	a.ov.follow(nil, nil)
 	a.bound, a.chat, a.msg, a.key = false, model.Chat{}, model.Message{}, ""
 	a.pending, a.failed, a.sawEnd, a.lastFrac = -1, "", false, -1
 	a.dragging, a.dragTo = false, -1
@@ -360,8 +362,13 @@ func (a *audioPart) refresh() {
 		}
 	}
 	ready := md.State == model.MediaReady
-	a.ov.Set(view.MediaOverlayOf(md))
+	a.ov.Set(a.ov.state(md))
 	a.play.SetVisible(ready && a.failed == "")
+	// The ring of an upload is larger than the button it covers.
+	sending := a.ov.uploading()
+	a.ctrl.SetMeasureOverlay(a.ov.Root(), !sending || a.ov.ov == view.OverlayRetry)
+	a.play.SetSensitive(!sending)
+	a.play.SetOpacity(map[bool]float64{true: 0, false: 1}[sending])
 	a.open.SetVisible(ready && a.failed != "")
 	a.seek.SetVisible(a.failed == "")
 	a.time.SetVisible(a.failed == "")

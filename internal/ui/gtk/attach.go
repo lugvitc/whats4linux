@@ -31,7 +31,6 @@ func init() { registerAttachExtensions() }
 // registerAttachExtensions registers every attachment extension (init;
 // tests call it after isolateExtensions).
 func registerAttachExtensions() {
-	registerBubblePart(BubblePartSpec{ID: "attach.upload", Slot: SlotContent, Kinds: []model.MessageKind{kindUpload}, New: newUploadPart})
 	registerAttachMenuItem(AttachMenuItem{
 		ID: "photos", Label: "Photos & videos", Icon: iconAttachPhotos, Order: 10,
 		Visible:  attachMenuVisible,

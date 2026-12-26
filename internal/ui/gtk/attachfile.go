@@ -367,6 +367,9 @@ type stagedItem struct {
 	Size int64
 
 	Animated bool // an animated GIF: sent as a looping video (sendMedia)
+
+	Media model.Media // what describe found (not Ready = nothing), see look
+	Still *videoStill // a video's picture
 }
 
 // attachPhase is the state of one chat's staged attachment.

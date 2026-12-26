@@ -145,15 +145,8 @@ func newTimelineRow(c *Context) *timelineRow {
 		if n != 1 || w.msg == nil || (w.msg.Status != model.StatusFailed && w.msg.Status != model.StatusUnconfirmed) {
 			return
 		}
-		if w.msg.Kind == kindUpload {
-			if h := w.c.host(); h != nil && h.chat != nil {
-				for _, j := range h.chat.ctl.uploads {
-					if j.msg.ID == w.msg.ID {
-						j.retry()
-						return
-					}
-				}
-			}
+		if j := uploadOf(w.c.host(), w.msg.ID); j != nil {
+			j.retry()
 		} else if a, ok := w.actionCtx(); ok && retryVisible(a) {
 			retryFailed(a)
 		}
@@ -274,9 +267,10 @@ func (w *timelineRow) placeSide(fromMe bool) {
 	}
 }
 
-// actionCtx is the message-action context of the bound message.
+// actionCtx is the message-action context of the bound message (none for
+// a file on its way).
 func (w *timelineRow) actionCtx() (MessageActionCtx, bool) {
-	if w.msg == nil || w.msg.Kind == kindUpload {
+	if w.msg == nil || uploadOf(w.c.host(), w.msg.ID) != nil {
 		return MessageActionCtx{}, false
 	}
 	a := MessageActionCtx{Host: w.c.host(), Chat: w.boundChat(), Msg: *w.msg}
@@ -564,7 +558,7 @@ func (w *timelineRow) setStatus(st model.MessageStatus) {
 	retryable := false
 	if (st == model.StatusFailed || st == model.StatusUnconfirmed) && w.msg != nil {
 		a, ok := w.actionCtx()
-		retryable = w.msg.Kind == kindUpload || (ok && retryVisible(a))
+		retryable = ok && retryVisible(a) || uploadOf(w.c.host(), w.msg.ID) != nil
 	}
 	setPointerCursor(w.ticks, retryable)
 	if st == model.StatusUnconfirmed {

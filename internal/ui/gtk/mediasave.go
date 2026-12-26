@@ -508,7 +508,7 @@ func openDocument(h *Host, chat model.Chat, msg model.Message) {
 
 func openDocumentThen(h *Host, chat model.Chat, msg model.Message, after func(error)) {
 	md := msg.Media
-	if md == nil || md.State != model.MediaReady || msg.ID == "" {
+	if md == nil || md.State != model.MediaReady || msg.ID == "" || uploadOf(h, msg.ID) != nil {
 		return
 	}
 	if chat.ID == "" {

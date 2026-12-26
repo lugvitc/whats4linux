@@ -22,7 +22,7 @@ import (
 func TestAttachGIFUploadQueue(t *testing.T) {
 	started := filepath.Join(t.TempDir(), "started")
 	gifFFmpegScript(t, "touch '"+started+"'\nexec sleep 60\n")
-	e := newAttachEnv(t, true)
+	e := newAttachEnv(t, true, registerImagePart, registerVideoPart)
 	sender := &testAlbumSender{e.b, make(chan []model.AlbumItem, 2)}
 	e.ctl().deps.service = func() model.MediaService { return sender }
 	e.v.Open(chatA)
@@ -47,14 +47,15 @@ func TestAttachGIFUploadQueue(t *testing.T) {
 		t.Fatalf("%d uploads, sent %+v, %d albums", len(k.uploads), e.b.all(), len(sender.sent))
 	}
 	job := k.uploads[0]
-	var part *uploadPart
+	var overlay *mediaOverlay
 	pumpUntil(t, "GIF preview in the bubble", func() bool {
-		for part = range job.bound {
-			return part.pic.Paintable() != nil && part.overlay.busy.Visible()
+		for v := range playerPartsFor(e.h).video {
+			overlay = v.ov
+			return v.pic.Paintable() != nil && v.ov.job == job && v.ov.busy.Visible()
 		}
 		return false
 	})
-	part.overlay.busy.Activate()
+	overlay.busy.Activate()
 	pumpUntil(t, "the photos after it", func() bool { return len(k.uploads) == 0 })
 	if items := <-sender.sent; len(items) != 2 || items[0].Attachment.Path != two || items[1].Attachment.Path != three {
 		t.Fatalf("album %+v", items)

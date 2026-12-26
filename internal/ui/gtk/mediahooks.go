@@ -46,6 +46,9 @@ func runMediaHook(f func(*Host, model.Chat, model.Message), what string, h *Host
 	if f == nil {
 		return false
 	}
+	if uploadOf(h, msg.ID) != nil {
+		return true // not a stored message yet
+	}
 	safeCall(what, func() { f(h, chat, msg) })
 	return true
 }

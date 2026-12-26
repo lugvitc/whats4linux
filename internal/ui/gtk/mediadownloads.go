@@ -81,6 +81,7 @@ type mediaDownloads struct {
 	after  func(d time.Duration, f func()) (stop func()) // main-thread timer
 	update func(chatID, id string, f func(model.Message) model.Message) bool
 	toast  func(string)
+	local  func(msgID string) *model.Media // of a file being sent; nil = any other message
 }
 
 func newMediaDownloads(svc model.MediaService, ctx context.Context, post func(func())) *mediaDownloads {
@@ -101,6 +102,7 @@ func newMediaDownloads(svc model.MediaService, ctx context.Context, post func(fu
 		after:    glibAfter,
 		update:   func(string, string, func(model.Message) model.Message) bool { return false },
 		toast:    func(string) {},
+		local:    func(string) *model.Media { return nil },
 	}
 }
 
@@ -115,6 +117,12 @@ func mediaDownloadsFor(h *Host) *mediaDownloads {
 		d := newMediaDownloads(svc, ctx, hostPost(h))
 		d.update = h.UpdateMessage
 		d.toast = h.Toast
+		d.local = func(msgID string) *model.Media {
+			if j := uploadOf(h, msgID); j != nil {
+				return j.msg.Media
+			}
+			return nil
+		}
 		return d
 	})
 }
@@ -163,10 +171,15 @@ func (d *mediaDownloads) Available() bool { return d != nil && d.svc != nil }
 // main thread (unless cancel ran first). The UI goes through FetchMedia
 // before it opens a LocalPath, so the backend can re-download an evicted
 // file and keeps a used one from eviction; a result from the last minute
-// is reused at once (cb runs before Fetch returns).
+// is reused at once (cb runs before Fetch returns), like the file of a
+// message still being sent.
 func (d *mediaDownloads) Fetch(chatID, msgID string, cb func(model.Media, error)) (cancel func()) {
 	k := mediaKey{chatID, msgID}
 	if d.Available() {
+		if md := d.local(msgID); md != nil {
+			cb(*md, nil)
+			return func() {}
+		}
 		if f, ok := d.recent.Get(k); ok && d.now().Sub(f.at) < fetchedTTL {
 			cb(f.md, nil)
 			return func() {}
@@ -451,6 +464,10 @@ func (d *mediaDownloads) dropUnheld(k mediaKey) {
 func (d *mediaDownloads) Thumbnail(chatID, msgID string, cb func(path string)) (cancel func()) {
 	if !d.Available() {
 		cb("")
+		return func() {}
+	}
+	if md := d.local(msgID); md != nil {
+		cb(md.ThumbPath)
 		return func() {}
 	}
 	k := mediaKey{chatID, msgID}

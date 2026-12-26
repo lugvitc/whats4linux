@@ -121,8 +121,8 @@ type stickerPart struct {
 	state   *stickerPlay // playback of this (chat, message, texture)
 }
 
-// stickerPlayKey names one sticker animation: the message and the
-// texture (size, scale) it plays.
+// stickerPlayKey names one sticker animation: the message (stableID) and
+// the texture (size, scale) it plays.
 type stickerPlayKey struct {
 	chat, msg string
 	tex       textureKey
@@ -180,7 +180,9 @@ func (s *stickerPart) setTexture(t *cachedTexture) {
 		s.delays[i] = f.Delay
 	}
 	s.loops = stickerLoops(t.Loops)
-	s.state = stickerPlayFor(s.h, stickerPlayKey{chat: s.chat.ID, msg: s.msg.ID, tex: s.fullKey})
+	key := stickerPlayKey{chat: s.chat.ID, msg: stableID(s.h, s.msg.ID), tex: s.fullKey}
+	key.tex.Path = "" // another one once the sticker is sent
+	s.state = stickerPlayFor(s.h, key)
 	s.play()
 }
 

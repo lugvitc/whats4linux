@@ -96,7 +96,7 @@ func (a *albumPart) update(old, b BubbleBinding) bool {
 		return false
 	}
 	for i, m := range b.Album {
-		if m.ID != old.Album[i].ID || m.Kind != old.Album[i].Kind {
+		if stableID(b.Host, m.ID) != stableID(b.Host, old.Album[i].ID) || m.Kind != old.Album[i].Kind {
 			return false
 		}
 	}

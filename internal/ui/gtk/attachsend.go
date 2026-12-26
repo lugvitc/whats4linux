@@ -235,7 +235,7 @@ func (c *attachCtl) accepts(chatID string) bool {
 // staged (chat switched, channel, sending, no media service) is deleted.
 func (c *attachCtl) Stage(chatID string, it stagedItem) bool {
 	if !c.accepts(chatID) {
-		c.drop(tempOf(it))
+		c.dropItem(it)
 		return false
 	}
 	if c.h != nil {
@@ -254,6 +254,9 @@ func (c *attachCtl) Stage(chatID string, it stagedItem) bool {
 	if st == nil {
 		st = &attachState{}
 		c.states[chatID] = st
+	}
+	if it.Still != nil {
+		it.Still.dropped.Store(true) // the card has none
 	}
 	drop, ok := st.Stage(it)
 	c.drop(drop)
@@ -496,7 +499,7 @@ func (c *attachCtl) stageResolvedWithMode(chatID string, resolve func() []string
 		}
 		return
 	}
-	gen := c.gen
+	gen, ctx, svc := c.gen, c.deps.ctx(), c.service()
 	c.deps.run(func() {
 		paths := resolve()
 		local := slices.ContainsFunc(paths, func(p string) bool { return p != "" })
@@ -512,10 +515,15 @@ func (c *attachCtl) stageResolvedWithMode(chatID string, resolve func() []string
 			}
 			it := fileItem(attachCandidate{Path: path, Mime: mime, Size: size}, asDocument)
 			it.Animated = it.Att.Kind == model.KindImage && mime == mimeGIF && animatedGIF(path)
+			it.describe(ctx, svc)
 			items = append(items, it)
 		}
+		defer c.makeStills(ctx, svc, items)
 		c.deps.post(func() {
 			if gen != c.gen {
+				for _, it := range items {
+					c.dropItem(it)
+				}
 				return
 			}
 			if !local && noLocal != nil {
@@ -563,12 +571,19 @@ func (c *attachCtl) StagePixels(chatID string, w, h, stride int, pix []byte) {
 	if !c.CanStage(chatID) {
 		return
 	}
-	gen := c.gen
+	gen, ctx, svc := c.gen, c.deps.ctx(), c.service()
 	c.deps.run(func() {
 		data, err := encodeTexturePNG(w, h, stride, pix)
 		var path string
 		if err == nil {
 			path, err = writeOutbox(data, ".png")
+		}
+		it := stagedItem{
+			Att:  model.Attachment{Kind: model.KindImage, Path: path, Mime: "image/png"},
+			Temp: true, Name: i18n.T("Pasted image"), Size: int64(len(data)),
+		}
+		if err == nil {
+			it.describe(ctx, svc)
 		}
 		c.deps.post(func() {
 			if err != nil {
@@ -577,10 +592,6 @@ func (c *attachCtl) StagePixels(chatID string, w, h, stride int, pix []byte) {
 					c.deps.toast(attachErrorText(err))
 				}
 				return
-			}
-			it := stagedItem{
-				Att:  model.Attachment{Kind: model.KindImage, Path: path, Mime: "image/png"},
-				Temp: true, Name: i18n.T("Pasted image"), Size: int64(len(data)),
 			}
 			if gen != c.gen {
 				c.drop(path)

@@ -48,7 +48,13 @@ type attachmentBatch struct {
 }
 
 func openAttachmentBatch(c *attachCtl, chatID string, items []stagedItem) {
-	if c == nil || c.h == nil || !c.accepts(chatID) || len(items) == 0 {
+	if c == nil || c.h == nil || len(items) == 0 {
+		return
+	}
+	if !c.accepts(chatID) {
+		for _, it := range items {
+			c.dropItem(it)
+		}
 		return
 	}
 	slot := attachmentBatchOf(c.h)
@@ -311,7 +317,7 @@ func (b *attachmentBatch) removeAt(index int) {
 	if index < 0 || index >= len(b.files) {
 		return
 	}
-	b.ctl.drop(tempOf(b.files[index].item))
+	b.ctl.dropItem(b.files[index].item)
 	b.files = append(b.files[:index], b.files[index+1:]...)
 	if len(b.files) == 0 {
 		b.close()
@@ -406,7 +412,7 @@ func (b *attachmentBatch) askDiscard() {
 
 func (b *attachmentBatch) release() {
 	for _, file := range b.files {
-		b.ctl.drop(tempOf(file.item))
+		b.ctl.dropItem(file.item)
 	}
 	b.files = nil
 }

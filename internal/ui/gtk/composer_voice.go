@@ -470,9 +470,12 @@ func (k *composer) startRecording() {
 	}
 	tick()
 	post := hostPost(h)
-	deviceID := k.micDevice
+	deviceID, svc := k.micDevice, ctl.service()
 	go func() {
 		item, err := recordVoice(ctx, r.finish, deviceID, r)
+		if err == nil {
+			item.describe(ctx, svc)
+		}
 		post(func() {
 			if k.recorder != r {
 				ctl.drop(tempOf(item))
