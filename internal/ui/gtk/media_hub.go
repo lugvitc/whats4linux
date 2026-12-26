@@ -3,8 +3,10 @@ package gtkui
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/core/glib"
@@ -124,6 +126,11 @@ type mediaHubTab struct {
 	viewer       *gtk.Box
 	chatNames    map[string]string
 	loadedChatNm bool
+	renderGen    uint64
+	thumbCache   map[string]string
+	thumbMu      sync.Mutex
+	thumbInFly   map[string]bool
+	thumbSem     chan struct{}
 }
 
 func newMediaHubTab(h *Host) *mediaHubTab {
@@ -139,6 +146,9 @@ func newMediaHubTab(h *Host) *mediaHubTab {
 		sortChecks:   make(map[string]*gtk.Box),
 		senderChecks: make(map[string]*gtk.Box),
 		chatNames:    make(map[string]string),
+		thumbCache:   make(map[string]string),
+		thumbInFly:   make(map[string]bool),
+		thumbSem:     make(chan struct{}, 6),
 	}
 
 	// Sidebar compact launcher drawer.
@@ -660,11 +670,11 @@ func (t *mediaHubTab) buildOverlayCard() *gtk.Box {
 	t.grid = gtk.NewFlowBox()
 	t.grid.AddCSSClass("media-hub-grid")
 	t.grid.SetSelectionMode(gtk.SelectionNone)
-	t.grid.SetColumnSpacing(8)
-	t.grid.SetRowSpacing(8)
+	t.grid.SetColumnSpacing(10)
+	t.grid.SetRowSpacing(10)
 	t.grid.SetHomogeneous(true)
 	t.grid.SetMinChildrenPerLine(3)
-	t.grid.SetMaxChildrenPerLine(8)
+	t.grid.SetMaxChildrenPerLine(5)
 	t.grid.SetVAlign(gtk.AlignStart)
 	t.bodyStack.AddNamed(t.grid, "grid")
 
@@ -1414,6 +1424,8 @@ func (t *mediaHubTab) render() {
 	if t.grid == nil || t.list == nil {
 		return
 	}
+	t.renderGen++
+	gen := t.renderGen
 	for c := t.grid.FirstChild(); c != nil; {
 		next := gtk.BaseWidget(c).NextSibling()
 		t.grid.Remove(c)
@@ -1445,31 +1457,39 @@ func (t *mediaHubTab) render() {
 
 	if t.kind == model.GalleryMedia {
 		for idx, msg := range items {
-			t.grid.Append(t.newMediaTile(items, idx, msg))
+			t.grid.Append(t.newMediaTile(items, idx, msg, gen))
 		}
 		t.bodyStack.SetVisibleChildName("grid")
 		return
 	}
 
-	// 3-column table header matching live WhatsApp Web Docs/Links tabs.
-	t.list.Append(t.newTableHeader())
+	// Single GtkGrid guarantees pixel-exact vertical column alignment across header and all rows.
+	tbl := gtk.NewGrid()
+	tbl.AddCSSClass("media-hub-table")
+	tbl.SetColumnHomogeneous(false)
+	tbl.SetColumnSpacing(16)
+	tbl.SetRowSpacing(0)
+	tbl.SetHExpand(true)
+
+	t.attachTableHeader(tbl, 0)
+	rowIdx := 1
 	lastBucket := ""
 	now := time.Now().Local()
 	for _, msg := range items {
 		bucket, sub := mediaDateGroup(msg.At, now)
 		if bucket != "" && bucket != lastBucket {
 			lastBucket = bucket
-			t.list.Append(t.newDateHeader(bucket, sub))
+			tbl.Attach(t.newDateHeader(bucket, sub), 0, rowIdx, 4, 1)
+			rowIdx++
 		}
-		t.list.Append(t.newListRow(msg))
+		t.attachTableRow(tbl, rowIdx, msg)
+		rowIdx++
 	}
+	t.list.Append(tbl)
 	t.bodyStack.SetVisibleChildName("list")
 }
 
-func (t *mediaHubTab) newTableHeader() gtk.Widgetter {
-	hdr := gtk.NewBox(gtk.OrientationHorizontal, 12)
-	hdr.AddCSSClass("media-hub-table-header")
-
+func (t *mediaHubTab) attachTableHeader(tbl *gtk.Grid, row int) {
 	col1 := i18n.T("Doc")
 	col2 := i18n.T("Caption")
 	if t.kind == model.GalleryLinks {
@@ -1477,27 +1497,25 @@ func (t *mediaHubTab) newTableHeader() gtk.Widgetter {
 		col2 = i18n.T("Message")
 	}
 
-	l1 := gtk.NewLabel(col1)
-	l1.AddCSSClass("media-hub-col-title")
-	l1.SetXAlign(0)
-	l1.SetSizeRequest(300, -1)
-	l1.SetHExpand(true)
+	makeHdr := func(text string, expand bool, minW int) *gtk.Label {
+		l := gtk.NewLabel(text)
+		l.AddCSSClass("media-hub-col-title")
+		l.AddCSSClass("media-hub-table-header-cell")
+		l.SetXAlign(0)
+		l.SetHExpand(expand)
+		if minW > 0 {
+			l.SetSizeRequest(minW, -1)
+		}
+		return l
+	}
 
-	l2 := gtk.NewLabel(col2)
-	l2.AddCSSClass("media-hub-col-title")
-	l2.SetXAlign(0)
-	l2.SetSizeRequest(240, -1)
-	l2.SetHExpand(true)
-
-	l3 := gtk.NewLabel(i18n.T("Sent by"))
-	l3.AddCSSClass("media-hub-col-title")
-	l3.SetXAlign(0)
-	l3.SetSizeRequest(190, -1)
-
-	hdr.Append(l1)
-	hdr.Append(l2)
-	hdr.Append(l3)
-	return hdr
+	tbl.Attach(makeHdr(col1, true, 260), 0, row, 1, 1)
+	tbl.Attach(makeHdr(col2, true, 200), 1, row, 1, 1)
+	tbl.Attach(makeHdr(i18n.T("Sent by"), false, 190), 2, row, 1, 1)
+	spacer := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	spacer.AddCSSClass("media-hub-table-header-cell")
+	spacer.SetSizeRequest(40, -1)
+	tbl.Attach(spacer, 3, row, 1, 1)
 }
 
 func (t *mediaHubTab) newDateHeader(title, sub string) gtk.Widgetter {
@@ -1635,7 +1653,99 @@ func (t *mediaHubTab) buildItemMenuPopover(parent gtk.Widgetter, m model.Message
 	return pop
 }
 
-func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Message) gtk.Widgetter {
+func (t *mediaHubTab) bestThumbPath(m model.Message) string {
+	t.thumbMu.Lock()
+	cached := t.thumbCache[m.ID]
+	t.thumbMu.Unlock()
+	if cached != "" {
+		if _, err := os.Stat(cached); err == nil {
+			return cached
+		}
+	}
+	if m.Media != nil {
+		if m.Media.ThumbPath != "" {
+			if _, err := os.Stat(m.Media.ThumbPath); err == nil {
+				return m.Media.ThumbPath
+			}
+		}
+		if m.Kind == model.KindImage && m.Media.LocalPath != "" {
+			if _, err := os.Stat(m.Media.LocalPath); err == nil {
+				return m.Media.LocalPath
+			}
+		}
+	}
+	return ""
+}
+
+func (t *mediaHubTab) fetchTileThumbAsync(m model.Message, btn *gtk.Button, gen uint64) {
+	if t.h == nil || m.ChatID == "" || m.ID == "" {
+		return
+	}
+	svc, ok := t.h.Backend().(model.MediaService)
+	if !ok {
+		return
+	}
+	t.thumbMu.Lock()
+	if t.thumbInFly[m.ID] {
+		t.thumbMu.Unlock()
+		return
+	}
+	t.thumbInFly[m.ID] = true
+	t.thumbMu.Unlock()
+
+	c := t.h.c
+	go func() {
+		defer func() {
+			t.thumbMu.Lock()
+			delete(t.thumbInFly, m.ID)
+			t.thumbMu.Unlock()
+		}()
+		t.thumbSem <- struct{}{}
+		defer func() { <-t.thumbSem }()
+
+		ctx, cancel := context.WithTimeout(ctxOf(c), 12*time.Second)
+		defer cancel()
+		path, err := svc.MediaThumbnail(ctx, m.ChatID, m.ID)
+		if err != nil || path == "" {
+			if m.Kind == model.KindImage {
+				if md, ferr := svc.FetchMedia(ctx, m.ChatID, m.ID); ferr == nil && md.LocalPath != "" {
+					path = md.LocalPath
+				}
+			}
+		}
+		if path == "" {
+			return
+		}
+		if _, err := os.Stat(path); err != nil {
+			return
+		}
+		t.thumbMu.Lock()
+		t.thumbCache[m.ID] = path
+		t.thumbMu.Unlock()
+
+		glibv2.IdleAdd(func() {
+			for i := range t.msgs {
+				if t.msgs[i].ID == m.ID && t.msgs[i].Media != nil && t.msgs[i].Media.ThumbPath == "" {
+					cp := *t.msgs[i].Media
+					cp.ThumbPath = path
+					t.msgs[i].Media = &cp
+					break
+				}
+			}
+			if t.renderGen != gen || btn.Root() == nil {
+				return
+			}
+			pic := gtk.NewPictureForFilename(path)
+			pic.SetContentFit(gtk.ContentFitCover)
+			pic.SetCanShrink(true)
+			pic.SetHExpand(true)
+			pic.SetVExpand(true)
+			btn.SetChild(pic)
+		})
+	}()
+}
+
+func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Message, gen uint64) gtk.Widgetter {
 	frame := gtk.NewAspectFrame(0.5, 0.5, 1.0, false)
 	frame.AddCSSClass("media-hub-tile-frame")
 	if t.selected[m.ID] {
@@ -1652,8 +1762,8 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 	btn.SetHExpand(true)
 	btn.SetVExpand(true)
 
-	if m.Media != nil && m.Media.ThumbPath != "" {
-		pic := gtk.NewPictureForFilename(m.Media.ThumbPath)
+	if path := t.bestThumbPath(m); path != "" {
+		pic := gtk.NewPictureForFilename(path)
 		pic.SetContentFit(gtk.ContentFitCover)
 		pic.SetCanShrink(true)
 		pic.SetHExpand(true)
@@ -1670,12 +1780,13 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 		if m.Kind == model.KindVideo {
 			ic = iconMediaHubPlay
 		}
-		glyph := newIcon(ic, 34, "msg-action-icon")
+		glyph := newIcon(ic, 38, "msg-action-icon")
 		glyph.SetHAlign(gtk.AlignCenter)
 		glyph.SetVAlign(gtk.AlignCenter)
 		glyph.SetVExpand(true)
 		bg.Append(glyph)
 		btn.SetChild(bg)
+		t.fetchTileThumbAsync(m, btn, gen)
 	}
 
 	btn.ConnectClicked(func() {
@@ -1747,8 +1858,8 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 		ov.AddOverlay(menuBtn)
 	}
 
-	// Bottom gradient overlay with sender + caption
-	capBox := gtk.NewBox(gtk.OrientationVertical, 1)
+	// Bottom gradient overlay with sender name only (no caption clutter).
+	capBox := gtk.NewBox(gtk.OrientationVertical, 0)
 	capBox.AddCSSClass("media-hub-tile-caption")
 	capBox.SetVAlign(gtk.AlignEnd)
 	capBox.SetHAlign(gtk.AlignFill)
@@ -1760,57 +1871,72 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 	sLbl.SetEllipsize(pango.EllipsizeEnd)
 	capBox.Append(sLbl)
 
-	if txt := strings.TrimSpace(m.Text); txt != "" {
-		cLbl := gtk.NewLabel(txt)
-		cLbl.AddCSSClass("media-hub-tile-text")
-		cLbl.SetXAlign(0)
-		cLbl.SetEllipsize(pango.EllipsizeEnd)
-		capBox.Append(cLbl)
-	}
 	ov.AddOverlay(capBox)
 
 	frame.SetChild(ov)
 	return frame
 }
 
-func (t *mediaHubTab) newListRow(m model.Message) gtk.Widgetter {
-	card := gtk.NewBox(gtk.OrientationHorizontal, 6)
-	card.AddCSSClass("media-hub-row-card")
-	if t.selected[m.ID] {
-		card.AddCSSClass("selected")
-	}
-
-	btn := gtk.NewButton()
-	btn.AddCSSClass("media-hub-row")
-	btn.SetCursorFromName("pointer")
-	btn.SetHExpand(true)
-
-	row := gtk.NewBox(gtk.OrientationHorizontal, 12)
-	followUIScale(row, func(percent int) { row.SetSpacing(scaleSize(12, percent)) })
-
+func (t *mediaHubTab) attachTableRow(tbl *gtk.Grid, rowIdx int, m model.Message) {
 	isLinks := t.kind == model.GalleryLinks
 	link, host, hasLink := "", "", false
 	if isLinks {
 		link, host, hasLink = galleryLink(m)
 	}
+	selected := t.selected[m.ID]
 
-	// 3-column row matching live WhatsApp Web Docs/Links tabs.
-	// Column 1: checkbox + icon/badge + title/filename + size/host
+	onActivate := func() {
+		if t.selectMode {
+			if t.selected[m.ID] {
+				delete(t.selected, m.ID)
+			} else {
+				t.selected[m.ID] = true
+			}
+			t.updateSelBar()
+			t.render()
+			return
+		}
+		if isLinks && hasLink {
+			openLink(link)
+			return
+		}
+		if !isLinks {
+			if saveMediaToDownloads(t.h, model.Chat{ID: m.ChatID}, m) {
+				return
+			}
+		}
+		t.closeOverlay()
+		if t.h != nil {
+			t.h.JumpToMessage(m.ChatID, m.ID, nil)
+		}
+	}
+
+	attachClick := func(w *gtk.Box) {
+		w.AddCSSClass("media-hub-cell")
+		if selected {
+			w.AddCSSClass("selected")
+		}
+		w.SetCursorFromName("pointer")
+		g := gtk.NewGestureClick()
+		g.ConnectPressed(func(_ int, _, _ float64) { onActivate() })
+		w.AddController(g)
+	}
+
+	// Column 0: checkbox + icon/badge + title/filename + size/host
 	col1 := gtk.NewBox(gtk.OrientationHorizontal, 12)
-	col1.SetSizeRequest(300, -1)
 	col1.SetHExpand(true)
-	col1.SetVAlign(gtk.AlignCenter)
+	col1.SetHAlign(gtk.AlignFill)
+	col1.SetVAlign(gtk.AlignFill)
+	col1.SetSizeRequest(260, -1)
+	attachClick(col1)
 
-	chk := newMediaCheckbox(t.selected[m.ID], "media-hub-row-check")
+	chk := newMediaCheckbox(selected, "media-hub-row-check")
 	col1.Append(chk)
 
-	// Leading icon badge
 	iconBox := gtk.NewBox(gtk.OrientationVertical, 1)
 	iconBox.AddCSSClass("media-hub-row-icon-box")
-	if !isLinks {
-		if strings.EqualFold(galleryDocExt(galleryDocName(m)), "PDF") {
-			iconBox.AddCSSClass("pdf")
-		}
+	if !isLinks && strings.EqualFold(galleryDocExt(galleryDocName(m)), "PDF") {
+		iconBox.AddCSSClass("pdf")
 	}
 	iconBox.SetHAlign(gtk.AlignCenter)
 	iconBox.SetVAlign(gtk.AlignCenter)
@@ -1838,14 +1964,15 @@ func (t *mediaHubTab) newListRow(m model.Message) gtk.Widgetter {
 		tLbl := gtk.NewLabel(galleryDocName(m))
 		tLbl.AddCSSClass("media-hub-row-title")
 		tLbl.SetXAlign(0)
+		tLbl.SetMaxWidthChars(30)
 		tLbl.SetEllipsize(pango.EllipsizeEnd)
 		nameCol.Append(tLbl)
 
-		sub := galleryDocSubtitle(m)
-		if sub != "" {
+		if sub := galleryDocSubtitle(m); sub != "" {
 			mLbl := gtk.NewLabel(sub)
 			mLbl.AddCSSClass("media-hub-row-meta")
 			mLbl.SetXAlign(0)
+			mLbl.SetMaxWidthChars(30)
 			mLbl.SetEllipsize(pango.EllipsizeEnd)
 			nameCol.Append(mLbl)
 		}
@@ -1859,6 +1986,7 @@ func (t *mediaHubTab) newListRow(m model.Message) gtk.Widgetter {
 		tLbl := gtk.NewLabel(headline)
 		tLbl.AddCSSClass("media-hub-row-title")
 		tLbl.SetXAlign(0)
+		tLbl.SetMaxWidthChars(30)
 		tLbl.SetEllipsize(pango.EllipsizeEnd)
 		nameCol.Append(tLbl)
 
@@ -1870,14 +1998,22 @@ func (t *mediaHubTab) newListRow(m model.Message) gtk.Widgetter {
 			uLbl := gtk.NewLabel(subText)
 			uLbl.AddCSSClass("media-hub-row-meta")
 			uLbl.SetXAlign(0)
+			uLbl.SetMaxWidthChars(30)
 			uLbl.SetEllipsize(pango.EllipsizeEnd)
 			nameCol.Append(uLbl)
 		}
 	}
 	col1.Append(nameCol)
-	row.Append(col1)
+	tbl.Attach(col1, 0, rowIdx, 1, 1)
 
-	// Column 2: Caption / Message
+	// Column 1: Caption / Message
+	col2 := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	col2.SetHExpand(true)
+	col2.SetHAlign(gtk.AlignFill)
+	col2.SetVAlign(gtk.AlignFill)
+	col2.SetSizeRequest(200, -1)
+	attachClick(col2)
+
 	captionText := strings.TrimSpace(m.Text)
 	if isLinks && captionText != "" && captionText == link {
 		captionText = ""
@@ -1890,22 +2026,27 @@ func (t *mediaHubTab) newListRow(m model.Message) gtk.Widgetter {
 		capLbl.AddCSSClass("media-hub-row-caption")
 	}
 	capLbl.SetXAlign(0)
-	capLbl.SetSizeRequest(240, -1)
+	capLbl.SetVAlign(gtk.AlignCenter)
 	capLbl.SetHExpand(true)
+	capLbl.SetMaxWidthChars(30)
 	capLbl.SetEllipsize(pango.EllipsizeEnd)
 	capLbl.SetLines(2)
-	row.Append(capLbl)
+	col2.Append(capLbl)
+	tbl.Attach(col2, 1, rowIdx, 1, 1)
 
-	// Column 3: Sent by (avatar + sender name + smart timestamp)
-	sentCol := gtk.NewBox(gtk.OrientationHorizontal, 8)
-	sentCol.SetSizeRequest(190, -1)
-	sentCol.SetVAlign(gtk.AlignCenter)
+	// Column 2: Sent by (avatar + sender name + smart timestamp)
+	col3 := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	col3.SetHExpand(false)
+	col3.SetHAlign(gtk.AlignFill)
+	col3.SetVAlign(gtk.AlignFill)
+	col3.SetSizeRequest(190, -1)
+	attachClick(col3)
 
 	sender := t.displaySender(m)
 	if t.h != nil {
 		av := NewAvatar(t.h.c, m.SenderID, sender, 28)
 		gtk.BaseWidget(av.Root).SetVAlign(gtk.AlignCenter)
-		sentCol.Append(av.Root)
+		col3.Append(av.Root)
 	}
 	sentMeta := gtk.NewBox(gtk.OrientationVertical, 1)
 	sentMeta.SetVAlign(gtk.AlignCenter)
@@ -1913,63 +2054,44 @@ func (t *mediaHubTab) newListRow(m model.Message) gtk.Widgetter {
 	sName := gtk.NewLabel(sender)
 	sName.AddCSSClass("media-hub-row-sender")
 	sName.SetXAlign(0)
+	sName.SetMaxWidthChars(18)
 	sName.SetEllipsize(pango.EllipsizeEnd)
 	sentMeta.Append(sName)
 	if ts := mediaSmartTimestamp(m.At); ts != "" {
 		sTime := gtk.NewLabel(ts)
 		sTime.AddCSSClass("media-hub-row-meta")
 		sTime.SetXAlign(0)
+		sTime.SetMaxWidthChars(20)
 		sTime.SetEllipsize(pango.EllipsizeEnd)
 		sentMeta.Append(sTime)
 	}
-	sentCol.Append(sentMeta)
-	row.Append(sentCol)
+	col3.Append(sentMeta)
+	tbl.Attach(col3, 2, rowIdx, 1, 1)
 
-	btn.SetChild(row)
-	btn.ConnectClicked(func() {
-		if t.selectMode {
-			if t.selected[m.ID] {
-				delete(t.selected, m.ID)
-			} else {
-				t.selected[m.ID] = true
-			}
-			t.updateSelBar()
-			t.render()
-			return
-		}
-		if isLinks && hasLink {
-			openLink(link)
-			return
-		}
-		if !isLinks {
-			if saveMediaToDownloads(t.h, model.Chat{ID: m.ChatID}, m) {
-				return
-			}
-		}
-		t.closeOverlay()
-		if t.h != nil {
-			t.h.JumpToMessage(m.ChatID, m.ID, nil)
-		}
-	})
-	card.Append(btn)
+	// Column 3: Trailing actions
+	col4 := gtk.NewBox(gtk.OrientationHorizontal, 2)
+	col4.AddCSSClass("media-hub-cell")
+	if selected {
+		col4.AddCSSClass("selected")
+	}
+	col4.SetHExpand(false)
+	col4.SetHAlign(gtk.AlignEnd)
+	col4.SetVAlign(gtk.AlignFill)
+	col4.SetSizeRequest(40, -1)
 
-	// Right-side row actions (non-select mode)
 	if !t.selectMode {
-		right := gtk.NewBox(gtk.OrientationHorizontal, 2)
-		right.SetVAlign(gtk.AlignCenter)
-
 		if m.Starred {
-			st := newIcon(iconMediaStar, 15, "starred-icon")
-			st.SetMarginEnd(4)
-			right.Append(st)
+			st := newIcon(iconMediaStar, 14, "starred-icon")
+			st.SetMarginEnd(2)
+			col4.Append(st)
 		}
-
 		moreBtn := gtk.NewButton()
 		moreBtn.AddCSSClass("header-button")
 		moreBtn.SetChild(newIcon(iconMediaChevronDn, 18, ""))
 		moreBtn.SetTooltipText(i18n.T("More options"))
 		setAccessibleLabel(moreBtn, i18n.T("More options"))
 		moreBtn.SetCursorFromName("pointer")
+		moreBtn.SetVAlign(gtk.AlignCenter)
 		var pop *gtk.Popover
 		moreBtn.ConnectClicked(func() {
 			if pop == nil {
@@ -1977,9 +2099,7 @@ func (t *mediaHubTab) newListRow(m model.Message) gtk.Widgetter {
 			}
 			showPopover(pop)
 		})
-		right.Append(moreBtn)
-		card.Append(right)
+		col4.Append(moreBtn)
 	}
-
-	return card
+	tbl.Attach(col4, 3, rowIdx, 1, 1)
 }
