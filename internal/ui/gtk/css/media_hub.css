@@ -12,16 +12,15 @@
 .media-hub-modal-card {
 	background-color: @panel;
 	color: @primary;
-	border: 1px solid @divider;
+	border: none;
 	border-radius: 16px;
-	box-shadow: 0 18px 56px rgba(0, 0, 0, 0.38);
+	box-shadow: 0 20px 60px rgba(0, 0, 0, 0.42);
 	overflow: hidden;
 }
 
 .dark .media-hub-modal-card {
 	background-color: @sheet_dark;
 	color: @dark_text;
-	border-color: @divider_dark;
 }
 
 /* Header */
@@ -92,27 +91,150 @@ button.media-hub-action-active {
 	color: @accent;
 }
 
-/* Toolbar & Bulk selection bar */
+/* Search pill in header center (matches live WhatsApp Web 04_search_mode.png) */
+.media-hub-search-pill {
+	min-height: 36px;
+	padding: 0 8px 0 14px;
+	border-radius: 999px;
+	border: 1.5px solid @accent;
+	background-color: @panel;
+}
+
+.dark .media-hub-search-pill {
+	background-color: @sheet_dark;
+}
+
+.media-hub-search-icon {
+	color: @secondary;
+}
+
+.dark .media-hub-search-icon {
+	color: @dark_muted;
+}
+
+.media-hub-search-input {
+	background: transparent;
+	border: none;
+	box-shadow: none;
+	color: @primary;
+	font-size: 13px;
+	padding: 0;
+}
+
+.dark .media-hub-search-input {
+	color: @dark_text;
+}
+
+button.media-hub-cancel-btn {
+	border-radius: 999px;
+	padding: 4px 12px;
+	min-height: 32px;
+	background: transparent;
+}
+
+.media-hub-cancel-label {
+	font-size: 13px;
+	font-weight: 500;
+	color: @primary;
+}
+
+.dark .media-hub-cancel-label {
+	color: @dark_text;
+}
+
+/* Toolbar & bottom bulk selection bar (matches live WhatsApp Web 05_select_mode.png) */
 .media-hub-toolbar {
-	padding: 8px 18px;
+	padding: 6px 18px;
 	border-bottom: 1px solid @divider;
-	background-color: @hover;
+	background-color: @panel;
 }
 
 .dark .media-hub-toolbar {
 	border-bottom-color: @divider_dark;
-	background-color: @hover_dark;
+	background-color: @sheet_dark;
 }
 
 .media-hub-selbar {
-	padding: 8px 18px;
-	border-bottom: 1px solid alpha(@accent, 0.35);
-	background-color: alpha(@accent, 0.10);
+	padding: 10px 18px;
+	border-top: 1px solid @divider;
+	background-color: @panel;
 }
 
 .dark .media-hub-selbar {
-	border-bottom-color: alpha(@accent, 0.45);
-	background-color: alpha(@accent, 0.18);
+	border-top-color: @divider_dark;
+	background-color: @sheet_dark;
+}
+
+.media-hub-sel-size {
+	font-size: 13px;
+	font-weight: 500;
+	font-feature-settings: "tnum";
+	color: #d93025;
+}
+
+.dark .media-hub-sel-size {
+	color: #f28b82;
+}
+
+.media-hub-sel-count {
+	font-size: 13px;
+	font-weight: 500;
+	font-feature-settings: "tnum";
+	color: @secondary;
+}
+
+.dark .media-hub-sel-count {
+	color: @dark_muted;
+}
+
+button.media-hub-sel-icon-btn {
+	background: transparent;
+	border: none;
+	border-radius: 999px;
+	min-width: 36px;
+	min-height: 36px;
+	padding: 0;
+	color: @primary;
+	box-shadow: none;
+}
+
+.dark button.media-hub-sel-icon-btn {
+	color: @dark_text;
+}
+
+button.media-hub-sel-icon-btn:hover {
+	background-color: @hover;
+}
+
+.dark button.media-hub-sel-icon-btn:hover {
+	background-color: @hover_dark;
+}
+
+button.media-hub-sel-icon-btn.danger {
+	color: #d93025;
+}
+
+.dark button.media-hub-sel-icon-btn.danger {
+	color: #f28b82;
+}
+
+button.media-hub-sel-icon-btn:disabled {
+	opacity: 0.4;
+}
+
+button.media-hub-sel-fwd-btn {
+	background-color: @accent;
+	border: none;
+	border-radius: 999px;
+	min-width: 40px;
+	min-height: 36px;
+	padding: 0 12px;
+	color: @on_accent;
+	box-shadow: none;
+}
+
+button.media-hub-sel-fwd-btn:disabled {
+	opacity: 0.4;
 }
 
 .media-hub-search {
@@ -186,8 +308,46 @@ button.media-hub-chip:disabled {
 
 /* Sort & tile context menus */
 .media-hub-popover-list {
-	padding: 4px;
-	min-width: 170px;
+	padding: 6px;
+	min-width: 190px;
+}
+
+.media-hub-popover-section {
+	font-size: 11px;
+	font-weight: 600;
+	color: @secondary;
+	padding: 6px 12px 2px 12px;
+}
+
+.dark .media-hub-popover-section {
+	color: @dark_muted;
+}
+
+.media-hub-popover-sep {
+	margin: 4px 8px;
+}
+
+.media-hub-radio {
+	min-width: 16px;
+	min-height: 16px;
+	border-radius: 999px;
+	border: 2px solid @secondary;
+	background: transparent;
+}
+
+.dark .media-hub-radio {
+	border-color: @dark_muted;
+}
+
+.media-hub-radio.checked {
+	border-color: @accent;
+}
+
+.media-hub-radio-dot {
+	min-width: 8px;
+	min-height: 8px;
+	border-radius: 999px;
+	background-color: @accent;
 }
 
 button.media-hub-menu-item {
@@ -273,15 +433,15 @@ button.media-hub-tile {
 }
 
 .media-hub-tile-check {
-	background-color: rgba(0, 0, 0, 0.40);
+	background-color: rgba(0, 0, 0, 0.36);
 	border: 2px solid #ffffff;
 	color: transparent;
-	border-radius: 999px;
+	border-radius: 6px;
 	min-width: 22px;
 	min-height: 22px;
 	font-size: 12px;
 	font-weight: 700;
-	margin: 7px;
+	margin: 8px;
 }
 
 .media-hub-tile-check.checked {
@@ -301,6 +461,7 @@ button.media-hub-tile {
 	padding: 2px 7px;
 	font-size: 10px;
 	font-weight: 600;
+	font-feature-settings: "tnum";
 }
 
 .media-hub-tile-star {
@@ -326,17 +487,94 @@ button.media-hub-tile-menu-btn:hover {
 	background-color: rgba(0, 0, 0, 0.78);
 }
 
-/* Docs / Links rows */
+/* Docs / Links 3-column table & date groups (matches live WhatsApp Web) */
+.media-hub-table-header {
+	padding: 6px 14px 8px 14px;
+	border-bottom: 1px solid @divider;
+}
+
+.dark .media-hub-table-header {
+	border-bottom-color: @divider_dark;
+}
+
+.media-hub-col-title {
+	font-size: 12px;
+	font-weight: 600;
+	color: @secondary;
+}
+
+.dark .media-hub-col-title {
+	color: @dark_muted;
+}
+
+.media-hub-date-header {
+	padding: 14px 12px 4px 12px;
+}
+
+.media-hub-date-title {
+	font-size: 14px;
+	font-weight: 600;
+	color: @primary;
+}
+
+.dark .media-hub-date-title {
+	color: @dark_text;
+}
+
+.media-hub-date-sub {
+	font-size: 12px;
+	color: @secondary;
+}
+
+.dark .media-hub-date-sub {
+	color: @dark_muted;
+}
+
+.media-hub-row-icon-box.pdf {
+	background-color: #ffffff;
+	color: #d93025;
+}
+
+.media-hub-row-caption {
+	font-size: 12px;
+	color: @primary;
+}
+
+.dark .media-hub-row-caption {
+	color: @dark_text;
+}
+
+.media-hub-row-caption-empty {
+	font-size: 12px;
+	color: @secondary;
+	opacity: 0.72;
+}
+
+.dark .media-hub-row-caption-empty {
+	color: @dark_muted;
+}
+
+.media-hub-row-sender {
+	font-size: 13px;
+	font-weight: 500;
+	color: @primary;
+}
+
+.dark .media-hub-row-sender {
+	color: @dark_text;
+}
+
 .media-hub-row-card {
-	border: 1px solid @divider;
-	border-radius: 12px;
-	background-color: @panel;
+	border: none;
+	border-bottom: 1px solid @divider;
+	border-radius: 8px;
+	background-color: transparent;
 	padding: 2px 6px 2px 2px;
 }
 
 .dark .media-hub-row-card {
-	border-color: @divider_dark;
-	background-color: @sheet_dark;
+	border-bottom-color: @divider_dark;
+	background-color: transparent;
 }
 
 .media-hub-row-card:hover {
@@ -410,10 +648,10 @@ button.media-hub-row {
 	background-color: transparent;
 	border: 2px solid @secondary;
 	color: transparent;
-	border-radius: 999px;
-	min-width: 22px;
-	min-height: 22px;
-	font-size: 12px;
+	border-radius: 5px;
+	min-width: 20px;
+	min-height: 20px;
+	font-size: 11px;
 	font-weight: 700;
 }
 
@@ -450,8 +688,8 @@ button.media-viewer-btn {
 	background: transparent;
 	border: none;
 	border-radius: 999px;
-	min-width: 36px;
-	min-height: 36px;
+	min-width: 40px;
+	min-height: 40px;
 	padding: 0;
 	color: #e9edef;
 	box-shadow: none;
@@ -459,6 +697,17 @@ button.media-viewer-btn {
 
 button.media-viewer-btn:hover {
 	background-color: rgba(255, 255, 255, 0.12);
+}
+
+button.media-hub-tab:focus-visible,
+button.media-hub-chip:focus-visible,
+button.media-hub-tile:focus-visible,
+button.media-hub-row:focus-visible,
+button.media-hub-menu-item:focus-visible,
+button.media-viewer-btn:focus-visible,
+button.media-viewer-thumb:focus-visible {
+	outline: 2px solid alpha(@accent, 0.85);
+	outline-offset: 2px;
 }
 
 button.media-viewer-nav {

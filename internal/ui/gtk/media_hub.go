@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
@@ -27,6 +28,7 @@ var (
 	iconMediaHubPlay    = iconDef{24, "M8 5v14l11-7z"}
 	iconMediaSort       = iconDef{24, "M4 18a.97.97 0 0 1-.71-.29A.97.97 0 0 1 3 17c0-.28.1-.52.29-.71.19-.2.43-.29.71-.29h4c.28 0 .52.1.71.29.2.19.29.43.29.71 0 .28-.1.52-.29.71A.94.94 0 0 1 8 18H4Zm0-5a.97.97 0 0 1-.71-.29A.97.97 0 0 1 3 12c0-.28.1-.52.29-.71.19-.2.43-.29.71-.29h10c.28 0 .52.1.71.29.2.19.29.43.29.71 0 .28-.1.52-.29.71A.94.94 0 0 1 14 13H4Zm0-5a.97.97 0 0 1-.71-.29A.97.97 0 0 1 3 7c0-.28.1-.52.29-.71.19-.2.43-.29.71-.29h16c.28 0 .52.1.71.29.2.19.29.43.29.71 0 .28-.1.52-.29.71A.94.94 0 0 1 20 8H4Z"}
 	iconMediaCheck      = iconDef{24, "m10.6 13.4-2.15-2.15a.95.95 0 0 0-.7-.28.95.95 0 0 0-.97.97c0 .3.09.53.27.71L9.9 15.5a.96.96 0 0 0 1.4 0l5.65-5.65a.95.95 0 0 0 .28-.7.95.95 0 0 0-.98-.97.96.96 0 0 0-.7.27L10.6 13.4ZM5 21c-.55 0-1.02-.2-1.41-.59-.4-.39-.59-.86-.59-1.41V5c0-.55.2-1.02.59-1.41C3.98 3.19 4.45 3 5 3h14c.55 0 1.02.2 1.41.59.4.39.59.86.59 1.41v14c0 .55-.2 1.02-.59 1.41-.39.4-.86.59-1.41.59H5Zm0-2h14V5H5v14Z"}
+	iconMediaCheckmark  = iconDef{24, "M9.55 18 3.85 12.3l1.425-1.425L9.55 15.15l9.175-9.175L20.15 7.4L9.55 18Z"}
 	iconMediaChevronDn  = iconDef{24, "M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z"}
 	iconMediaChat       = iconDef{24, "M3 9 .94 5.53A1 1 0 0 1 1.79 4h17.54C20.81 4 22 5.2 22 6.67v10.66c0 1.48-1.2 2.67-2.67 2.67H5.67A2.67 2.67 0 0 1 3 17.33V9Zm2-.55L3.53 6h15.8c.37 0 .67.3.67.67v10.66c0 .37-.3.67-.67.67H5.67a.67.67 0 0 1-.67-.67V8.45ZM7 10a1 1 0 0 1 1-1h9a1 1 0 1 1 0 2H8a1 1 0 0 1-1-1Zm0 4a1 1 0 0 1 1-1h6a1 1 0 1 1 0 2H8a1 1 0 0 1-1-1Z"}
 	iconMediaStar       = iconDef{24, "M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.62L12 2 9.19 8.62 2 9.24l5.45 4.73L5.82 21 12 17.27Z"}
@@ -47,6 +49,12 @@ const (
 )
 
 const (
+	mediaSenderAll    = "all"
+	mediaSenderYou    = "you"
+	mediaSenderOthers = "others"
+)
+
+const (
 	mediaSortNewest  = "newest"
 	mediaSortOldest  = "oldest"
 	mediaSortLargest = "largest"
@@ -62,17 +70,19 @@ func init() {
 }
 
 type mediaHubTab struct {
-	h          *Host
-	root       *gtk.Box // compact sidebar drawer
-	kind       model.GalleryKind
-	sortMode   string
-	filter     string
-	query      string
-	selectMode bool
-	selected   map[string]bool
-	msgs       []model.Message
-	hasMore    bool
-	loading    bool
+	h            *Host
+	root         *gtk.Box // compact sidebar drawer
+	kind         model.GalleryKind
+	sortMode     string
+	senderFilter string
+	filter       string
+	query        string
+	searchOpen   bool
+	selectMode   bool
+	selected     map[string]bool
+	msgs         []model.Message
+	hasMore      bool
+	loading      bool
 
 	scrim      *gtk.Box
 	card       *gtk.Box
@@ -84,6 +94,8 @@ type mediaHubTab struct {
 	prevFocus  *gtk.Widget
 	savedFocus []pollFocusSave
 
+	subLbl       *gtk.Label
+	centerStack  *gtk.Stack
 	tabButtons   map[model.GalleryKind]*gtk.Button
 	bodyStack    *gtk.Stack
 	grid         *gtk.FlowBox
@@ -94,10 +106,14 @@ type mediaHubTab struct {
 	searchBox    *gtk.Entry
 	sortBtn      *gtk.Button
 	sortPop      *gtk.Popover
-	sortChecks   map[string]*gtk.Label
+	sortChecks   map[string]*gtk.Box
+	senderChecks map[string]*gtk.Box
 	selectBtn    *gtk.Button
+	selectLbl    *gtk.Label
+	selectIcon   *gtk.Widget
 	filterBtns   map[string]*gtk.Button
 	selBar       *gtk.Box
+	selSizeLbl   *gtk.Label
 	selCount     *gtk.Label
 	selAllBtn    *gtk.Button
 	selDLBtn     *gtk.Button
@@ -112,15 +128,17 @@ type mediaHubTab struct {
 
 func newMediaHubTab(h *Host) *mediaHubTab {
 	t := &mediaHubTab{
-		h:          h,
-		kind:       model.GalleryMedia,
-		sortMode:   mediaSortNewest,
-		filter:     mediaFilterAll,
-		selected:   make(map[string]bool),
-		tabButtons: make(map[model.GalleryKind]*gtk.Button),
-		filterBtns: make(map[string]*gtk.Button),
-		sortChecks: make(map[string]*gtk.Label),
-		chatNames:  make(map[string]string),
+		h:            h,
+		kind:         model.GalleryMedia,
+		sortMode:     mediaSortNewest,
+		senderFilter: mediaSenderAll,
+		filter:       mediaFilterAll,
+		selected:     make(map[string]bool),
+		tabButtons:   make(map[model.GalleryKind]*gtk.Button),
+		filterBtns:   make(map[string]*gtk.Button),
+		sortChecks:   make(map[string]*gtk.Box),
+		senderChecks: make(map[string]*gtk.Box),
+		chatNames:    make(map[string]string),
 	}
 
 	// Sidebar compact launcher drawer.
@@ -317,12 +335,48 @@ func (t *mediaHubTab) handleKey(keyval uint, state gdk.ModifierType) bool {
 }
 
 func (t *mediaHubTab) handleEscape() bool {
+	if t.searchOpen {
+		t.setSearchOpen(false)
+		return true
+	}
 	if t.selectMode {
 		t.setSelectMode(false)
 		return true
 	}
 	t.closeOverlay()
 	return true
+}
+
+func (t *mediaHubTab) setSearchOpen(open bool) {
+	t.searchOpen = open
+	if t.centerStack != nil {
+		if open {
+			t.centerStack.SetVisibleChildName("search")
+			if t.searchBox != nil {
+				t.searchBox.GrabFocus()
+			}
+		} else {
+			t.centerStack.SetVisibleChildName("tabs")
+			if t.query != "" {
+				t.query = ""
+				if t.searchBox != nil {
+					t.searchBox.SetText("")
+				}
+				t.render()
+			}
+		}
+	}
+}
+
+func gallerySubtitleText(k model.GalleryKind) string {
+	switch k {
+	case model.GalleryDocs:
+		return i18n.T("Docs from all chats")
+	case model.GalleryLinks:
+		return i18n.T("Links from all chats")
+	default:
+		return i18n.T("Media from all chats")
+	}
 }
 
 func (t *mediaHubTab) applyOverlaySize() {
@@ -423,14 +477,22 @@ func (t *mediaHubTab) buildOverlayCard() *gtk.Box {
 	hTitle := gtk.NewLabel(i18n.T("Media"))
 	hTitle.AddCSSClass("media-hub-title")
 	hTitle.SetXAlign(0)
-	hSub := gtk.NewLabel(i18n.T("Media from all chats"))
+	hSub := gtk.NewLabel(gallerySubtitleText(t.kind))
 	hSub.AddCSSClass("media-hub-sub")
 	hSub.SetXAlign(0)
+	t.subLbl = hSub
 	titleCol.Append(hTitle)
 	titleCol.Append(hSub)
 	header.Append(titleCol)
 
+	// Center stack swaps between tabs and rounded Search pill (matches live WhatsApp Web).
+	centerStack := gtk.NewStack()
+	centerStack.SetTransitionType(gtk.StackTransitionTypeCrossfade)
+	centerStack.SetTransitionDuration(140)
+	centerStack.SetVAlign(gtk.AlignCenter)
+
 	tabRow := gtk.NewBox(gtk.OrientationHorizontal, 4)
+	tabRow.SetHAlign(gtk.AlignCenter)
 	tabRow.SetVAlign(gtk.AlignEnd)
 	clear(t.tabButtons)
 	for _, k := range []model.GalleryKind{model.GalleryMedia, model.GalleryDocs, model.GalleryLinks} {
@@ -445,7 +507,43 @@ func (t *mediaHubTab) buildOverlayCard() *gtk.Box {
 		t.tabButtons[kind] = btn
 		tabRow.Append(btn)
 	}
-	header.Append(tabRow)
+	centerStack.AddNamed(tabRow, "tabs")
+
+	searchPill := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	searchPill.AddCSSClass("media-hub-search-pill")
+	searchPill.SetVAlign(gtk.AlignCenter)
+	searchPill.SetHAlign(gtk.AlignCenter)
+	searchPill.Append(newIcon(iconSearch, 18, "media-hub-search-icon"))
+	search := gtk.NewEntry()
+	search.AddCSSClass("media-hub-search-input")
+	search.SetPlaceholderText(i18n.T("Search by sender or caption"))
+	search.SetText(t.query)
+	search.SetHExpand(true)
+	search.SetSizeRequest(280, -1)
+	search.ConnectChanged(func() {
+		t.query = strings.TrimSpace(search.Text())
+		t.render()
+	})
+	t.searchBox = search
+	searchPill.Append(search)
+	clearSearch := gtk.NewButton()
+	clearSearch.AddCSSClass("header-button")
+	clearSearch.SetChild(newIcon(iconSidePanelClose, 16, ""))
+	clearSearch.SetTooltipText(i18n.T("Close search"))
+	setAccessibleLabel(clearSearch, i18n.T("Close search"))
+	clearSearch.SetCursorFromName("pointer")
+	clearSearch.ConnectClicked(func() { t.setSearchOpen(false) })
+	searchPill.Append(clearSearch)
+	centerStack.AddNamed(searchPill, "search")
+
+	if t.searchOpen || t.query != "" {
+		t.searchOpen = true
+		centerStack.SetVisibleChildName("search")
+	} else {
+		centerStack.SetVisibleChildName("tabs")
+	}
+	t.centerStack = centerStack
+	header.Append(centerStack)
 
 	actions := gtk.NewBox(gtk.OrientationHorizontal, 6)
 	actions.SetHExpand(true)
@@ -459,13 +557,7 @@ func (t *mediaHubTab) buildOverlayCard() *gtk.Box {
 	setAccessibleLabel(searchToggle, i18n.T("Search"))
 	searchToggle.SetCursorFromName("pointer")
 	searchToggle.ConnectClicked(func() {
-		if t.toolbar != nil {
-			vis := !t.toolbar.Visible()
-			t.toolbar.SetVisible(vis)
-			if vis && t.searchBox != nil {
-				t.searchBox.GrabFocus()
-			}
-		}
+		t.setSearchOpen(!t.searchOpen)
 	})
 	actions.Append(searchToggle)
 
@@ -473,7 +565,7 @@ func (t *mediaHubTab) buildOverlayCard() *gtk.Box {
 	sortBtn.AddCSSClass("header-button")
 	sortBtn.SetChild(newIcon(iconMediaSort, 20, ""))
 	sortBtn.SetTooltipText(t.sortTooltip())
-	setAccessibleLabel(sortBtn, i18n.T("Sort"))
+	setAccessibleLabel(sortBtn, i18n.T("Sort by"))
 	sortBtn.SetCursorFromName("pointer")
 	t.sortBtn = sortBtn
 	t.sortPop = t.buildSortPopover(sortBtn)
@@ -485,12 +577,19 @@ func (t *mediaHubTab) buildOverlayCard() *gtk.Box {
 
 	selBtn := gtk.NewButton()
 	selBtn.AddCSSClass("header-button")
-	selBtn.SetChild(newIcon(iconMediaCheck, 20, ""))
 	selBtn.SetTooltipText(i18n.T("Select"))
 	setAccessibleLabel(selBtn, i18n.T("Select"))
 	selBtn.SetCursorFromName("pointer")
+	selIcon := gtk.BaseWidget(newIcon(iconMediaCheck, 20, ""))
+	selLbl := gtk.NewLabel(i18n.T("Cancel"))
+	selLbl.AddCSSClass("media-hub-cancel-label")
+	t.selectIcon = selIcon
+	t.selectLbl = selLbl
 	if t.selectMode {
-		selBtn.AddCSSClass("media-hub-action-active")
+		selBtn.AddCSSClass("media-hub-cancel-btn")
+		selBtn.SetChild(selLbl)
+	} else {
+		selBtn.SetChild(selIcon)
 	}
 	selBtn.ConnectClicked(func() { t.setSelectMode(!t.selectMode) })
 	t.selectBtn = selBtn
@@ -508,21 +607,9 @@ func (t *mediaHubTab) buildOverlayCard() *gtk.Box {
 	header.Append(actions)
 	card.Append(header)
 
-	// Toolbar: Search + Filter chips
-	toolbar := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	// Compact media-type filter chips bar (shown only on Media tab)
+	toolbar := gtk.NewBox(gtk.OrientationHorizontal, 6)
 	toolbar.AddCSSClass("media-hub-toolbar")
-
-	search := gtk.NewEntry()
-	search.AddCSSClass("media-hub-search")
-	search.SetPlaceholderText(i18n.T("Search sender, caption, filename, URL, or chat…"))
-	search.SetText(t.query)
-	search.SetHExpand(true)
-	search.ConnectChanged(func() {
-		t.query = strings.TrimSpace(search.Text())
-		t.render()
-	})
-	t.searchBox = search
-	toolbar.Append(search)
 
 	chipsRow := gtk.NewBox(gtk.OrientationHorizontal, 6)
 	clear(t.filterBtns)
@@ -531,8 +618,6 @@ func (t *mediaHubTab) buildOverlayCard() *gtk.Box {
 		{mediaFilterPhotos, "Photos"},
 		{mediaFilterVideos, "Videos"},
 		{mediaFilterGIFs, "GIFs"},
-		{mediaFilterMine, "From me"},
-		{mediaFilterOthers, "From others"},
 		{mediaFilterStarred, "Starred"},
 	}
 	for _, f := range filters {
@@ -562,71 +647,12 @@ func (t *mediaHubTab) buildOverlayCard() *gtk.Box {
 	t.syncFilterChipVisibility()
 	card.Append(toolbar)
 
-	// Multi-select bulk action bar
-	selBar := gtk.NewBox(gtk.OrientationHorizontal, 8)
-	selBar.AddCSSClass("media-hub-selbar")
-	selBar.SetVisible(t.selectMode)
-
-	selCount := gtk.NewLabel("")
-	selCount.AddCSSClass("media-hub-title")
-	selCount.SetXAlign(0)
-	selCount.SetHExpand(true)
-	t.selCount = selCount
-	selBar.Append(selCount)
-
-	selAllBtn := gtk.NewButtonWithLabel(i18n.T("Select all"))
-	selAllBtn.AddCSSClass("media-hub-chip")
-	selAllBtn.SetCursorFromName("pointer")
-	selAllBtn.ConnectClicked(func() { t.toggleSelectAll() })
-	t.selAllBtn = selAllBtn
-	selBar.Append(selAllBtn)
-
-	selDLBtn := gtk.NewButtonWithLabel(i18n.T("Download"))
-	selDLBtn.AddCSSClass("media-hub-chip")
-	selDLBtn.SetCursorFromName("pointer")
-	selDLBtn.ConnectClicked(func() { t.bulkDownload() })
-	t.selDLBtn = selDLBtn
-	selBar.Append(selDLBtn)
-
-	selStarBtn := gtk.NewButtonWithLabel(i18n.T("Star"))
-	selStarBtn.AddCSSClass("media-hub-chip")
-	selStarBtn.SetCursorFromName("pointer")
-	selStarBtn.ConnectClicked(func() { t.bulkStar() })
-	t.selStarBtn = selStarBtn
-	selBar.Append(selStarBtn)
-
-	selFwdBtn := gtk.NewButtonWithLabel(i18n.T("Forward"))
-	selFwdBtn.AddCSSClass("media-hub-chip")
-	selFwdBtn.SetCursorFromName("pointer")
-	selFwdBtn.ConnectClicked(func() { t.bulkForward() })
-	t.selFwdBtn = selFwdBtn
-	selBar.Append(selFwdBtn)
-
-	selDelBtn := gtk.NewButtonWithLabel(i18n.T("Delete"))
-	selDelBtn.AddCSSClass("media-hub-chip")
-	selDelBtn.AddCSSClass("danger")
-	selDelBtn.SetCursorFromName("pointer")
-	selDelBtn.ConnectClicked(func() { t.bulkDelete() })
-	t.selDelBtn = selDelBtn
-	selBar.Append(selDelBtn)
-
-	doneSel := gtk.NewButtonWithLabel(i18n.T("Done"))
-	doneSel.AddCSSClass("media-hub-chip")
-	doneSel.AddCSSClass("active")
-	doneSel.SetCursorFromName("pointer")
-	doneSel.ConnectClicked(func() { t.setSelectMode(false) })
-	selBar.Append(doneSel)
-
-	t.selBar = selBar
-	t.updateSelBar()
-	card.Append(selBar)
-
 	// Scrollable Grid / List Content
 	content := gtk.NewBox(gtk.OrientationVertical, 14)
-	content.SetMarginTop(14)
+	content.SetMarginTop(12)
 	content.SetMarginBottom(20)
-	content.SetMarginStart(18)
-	content.SetMarginEnd(18)
+	content.SetMarginStart(16)
+	content.SetMarginEnd(16)
 
 	t.bodyStack = gtk.NewStack()
 	t.bodyStack.SetVExpand(true)
@@ -634,15 +660,15 @@ func (t *mediaHubTab) buildOverlayCard() *gtk.Box {
 	t.grid = gtk.NewFlowBox()
 	t.grid.AddCSSClass("media-hub-grid")
 	t.grid.SetSelectionMode(gtk.SelectionNone)
-	t.grid.SetColumnSpacing(10)
-	t.grid.SetRowSpacing(10)
+	t.grid.SetColumnSpacing(8)
+	t.grid.SetRowSpacing(8)
 	t.grid.SetHomogeneous(true)
 	t.grid.SetMinChildrenPerLine(3)
 	t.grid.SetMaxChildrenPerLine(8)
 	t.grid.SetVAlign(gtk.AlignStart)
 	t.bodyStack.AddNamed(t.grid, "grid")
 
-	t.list = gtk.NewBox(gtk.OrientationVertical, 8)
+	t.list = gtk.NewBox(gtk.OrientationVertical, 4)
 	t.bodyStack.AddNamed(t.list, "list")
 
 	t.emptyLbl = gtk.NewLabel(galleryEmptyText(t.kind))
@@ -668,6 +694,87 @@ func (t *mediaHubTab) buildOverlayCard() *gtk.Box {
 	scroll.SetChild(content)
 	card.Append(scroll)
 
+	// Bottom multi-select bulk action bar (matches live WhatsApp Web 05_select_mode.png).
+	selBar := gtk.NewBox(gtk.OrientationHorizontal, 10)
+	selBar.AddCSSClass("media-hub-selbar")
+	selBar.SetVisible(t.selectMode)
+
+	selLeft := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	selLeft.SetHExpand(true)
+	selLeft.SetVAlign(gtk.AlignCenter)
+
+	selDelBtn := gtk.NewButton()
+	selDelBtn.AddCSSClass("media-hub-sel-icon-btn")
+	selDelBtn.AddCSSClass("danger")
+	selDelBtn.SetChild(newIcon(iconMediaHubDelete, 20, ""))
+	selDelBtn.SetTooltipText(i18n.T("Delete"))
+	setAccessibleLabel(selDelBtn, i18n.T("Delete"))
+	selDelBtn.SetCursorFromName("pointer")
+	selDelBtn.ConnectClicked(func() { t.bulkDelete() })
+	t.selDelBtn = selDelBtn
+	selLeft.Append(selDelBtn)
+
+	selSizeLbl := gtk.NewLabel("")
+	selSizeLbl.AddCSSClass("media-hub-sel-size")
+	selSizeLbl.SetVAlign(gtk.AlignCenter)
+	t.selSizeLbl = selSizeLbl
+	selLeft.Append(selSizeLbl)
+
+	selAllBtn := gtk.NewButtonWithLabel(i18n.T("Select all"))
+	selAllBtn.AddCSSClass("media-hub-chip")
+	selAllBtn.SetCursorFromName("pointer")
+	selAllBtn.ConnectClicked(func() { t.toggleSelectAll() })
+	t.selAllBtn = selAllBtn
+	selLeft.Append(selAllBtn)
+	selBar.Append(selLeft)
+
+	selCount := gtk.NewLabel("")
+	selCount.AddCSSClass("media-hub-sel-count")
+	selCount.SetHAlign(gtk.AlignCenter)
+	selCount.SetVAlign(gtk.AlignCenter)
+	t.selCount = selCount
+	selBar.Append(selCount)
+
+	selRight := gtk.NewBox(gtk.OrientationHorizontal, 6)
+	selRight.SetHExpand(true)
+	selRight.SetHAlign(gtk.AlignEnd)
+	selRight.SetVAlign(gtk.AlignCenter)
+
+	selStarBtn := gtk.NewButton()
+	selStarBtn.AddCSSClass("media-hub-sel-icon-btn")
+	selStarBtn.SetChild(newIcon(iconMediaStar, 20, ""))
+	selStarBtn.SetTooltipText(i18n.T("Star"))
+	setAccessibleLabel(selStarBtn, i18n.T("Star"))
+	selStarBtn.SetCursorFromName("pointer")
+	selStarBtn.ConnectClicked(func() { t.bulkStar() })
+	t.selStarBtn = selStarBtn
+	selRight.Append(selStarBtn)
+
+	selDLBtn := gtk.NewButton()
+	selDLBtn.AddCSSClass("media-hub-sel-icon-btn")
+	selDLBtn.SetChild(newIcon(iconMediaDL, 20, ""))
+	selDLBtn.SetTooltipText(i18n.T("Download"))
+	setAccessibleLabel(selDLBtn, i18n.T("Download"))
+	selDLBtn.SetCursorFromName("pointer")
+	selDLBtn.ConnectClicked(func() { t.bulkDownload() })
+	t.selDLBtn = selDLBtn
+	selRight.Append(selDLBtn)
+
+	selFwdBtn := gtk.NewButton()
+	selFwdBtn.AddCSSClass("media-hub-sel-fwd-btn")
+	selFwdBtn.SetChild(newIcon(iconMediaForward, 20, ""))
+	selFwdBtn.SetTooltipText(i18n.T("Forward"))
+	setAccessibleLabel(selFwdBtn, i18n.T("Forward"))
+	selFwdBtn.SetCursorFromName("pointer")
+	selFwdBtn.ConnectClicked(func() { t.bulkForward() })
+	t.selFwdBtn = selFwdBtn
+	selRight.Append(selFwdBtn)
+
+	selBar.Append(selRight)
+	t.selBar = selBar
+	t.updateSelBar()
+	card.Append(selBar)
+
 	return card
 }
 
@@ -679,26 +786,73 @@ func (t *mediaHubTab) buildSortPopover(parent gtk.Widgetter) *gtk.Popover {
 	box := gtk.NewBox(gtk.OrientationVertical, 2)
 	box.AddCSSClass("media-hub-popover-list")
 	clear(t.sortChecks)
+	clear(t.senderChecks)
+
+	// Section 1: Sent by (matches live WhatsApp Web 03_sort_menu.png)
+	sentHdr := gtk.NewLabel(i18n.T("Sent by"))
+	sentHdr.AddCSSClass("media-hub-popover-section")
+	sentHdr.SetXAlign(0)
+	box.Append(sentHdr)
+
+	senderOpts := []struct{ id, label string }{
+		{mediaSenderAll, "All"},
+		{mediaSenderYou, "You"},
+		{mediaSenderOthers, "Others"},
+	}
+	for _, o := range senderOpts {
+		oid := o.id
+		btn := gtk.NewButton()
+		btn.AddCSSClass("media-hub-menu-item")
+		btn.SetCursorFromName("pointer")
+		row := gtk.NewBox(gtk.OrientationHorizontal, 10)
+		radio := newMediaRadio(oid == t.senderFilter)
+		t.senderChecks[oid] = radio
+		lbl := gtk.NewLabel(i18n.T(o.label))
+		lbl.SetXAlign(0)
+		lbl.SetHExpand(true)
+		row.Append(radio)
+		row.Append(lbl)
+		btn.SetChild(row)
+		btn.ConnectClicked(func() {
+			t.senderFilter = oid
+			pop.Popdown()
+			t.updateSortChecks()
+			if t.sortBtn != nil {
+				t.sortBtn.SetTooltipText(t.sortTooltip())
+			}
+			t.render()
+		})
+		box.Append(btn)
+	}
+
+	sep := gtk.NewSeparator(gtk.OrientationHorizontal)
+	sep.AddCSSClass("media-hub-popover-sep")
+	box.Append(sep)
+
+	// Section 2: Sort by
+	sortHdr := gtk.NewLabel(i18n.T("Sort by"))
+	sortHdr.AddCSSClass("media-hub-popover-section")
+	sortHdr.SetXAlign(0)
+	box.Append(sortHdr)
 
 	opts := []struct{ id, label string }{
-		{mediaSortNewest, "Newest first"},
-		{mediaSortOldest, "Oldest first"},
-		{mediaSortLargest, "Largest first"},
+		{mediaSortNewest, "Newest"},
+		{mediaSortOldest, "Oldest"},
+		{mediaSortLargest, "Largest"},
 	}
 	for _, o := range opts {
 		oid := o.id
 		btn := gtk.NewButton()
 		btn.AddCSSClass("media-hub-menu-item")
 		btn.SetCursorFromName("pointer")
-		row := gtk.NewBox(gtk.OrientationHorizontal, 8)
+		row := gtk.NewBox(gtk.OrientationHorizontal, 10)
+		radio := newMediaRadio(oid == t.sortMode)
+		t.sortChecks[oid] = radio
 		lbl := gtk.NewLabel(i18n.T(o.label))
 		lbl.SetXAlign(0)
 		lbl.SetHExpand(true)
-		chk := gtk.NewLabel("✓")
-		chk.SetVisible(oid == t.sortMode)
-		t.sortChecks[oid] = chk
+		row.Append(radio)
 		row.Append(lbl)
-		row.Append(chk)
 		btn.SetChild(row)
 		btn.ConnectClicked(func() {
 			t.sortMode = oid
@@ -715,25 +869,82 @@ func (t *mediaHubTab) buildSortPopover(parent gtk.Widgetter) *gtk.Popover {
 	return pop
 }
 
+func newMediaRadio(checked bool) *gtk.Box {
+	ring := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	ring.AddCSSClass("media-hub-radio")
+	ring.SetHAlign(gtk.AlignCenter)
+	ring.SetVAlign(gtk.AlignCenter)
+	dot := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	dot.AddCSSClass("media-hub-radio-dot")
+	dot.SetHAlign(gtk.AlignCenter)
+	dot.SetVAlign(gtk.AlignCenter)
+	dot.SetHExpand(true)
+	dot.SetVExpand(true)
+	dot.SetVisible(checked)
+	ring.Append(dot)
+	if checked {
+		ring.AddCSSClass("checked")
+	}
+	return ring
+}
+
+func setMediaRadioChecked(ring *gtk.Box, checked bool) {
+	if ring == nil {
+		return
+	}
+	if checked {
+		ring.AddCSSClass("checked")
+	} else {
+		ring.RemoveCSSClass("checked")
+	}
+	if dot := ring.FirstChild(); dot != nil {
+		gtk.BaseWidget(dot).SetVisible(checked)
+	}
+}
+
+func newMediaCheckbox(checked bool, class string) *gtk.Box {
+	box := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	box.AddCSSClass(class)
+	box.SetHAlign(gtk.AlignCenter)
+	box.SetVAlign(gtk.AlignCenter)
+	mark := newIcon(iconMediaCheckmark, 13, "")
+	mark.SetHAlign(gtk.AlignCenter)
+	mark.SetVAlign(gtk.AlignCenter)
+	mark.SetHExpand(true)
+	mark.SetVExpand(true)
+	mark.SetVisible(checked)
+	box.Append(mark)
+	if checked {
+		box.AddCSSClass("checked")
+	}
+	return box
+}
+
 func (t *mediaHubTab) updateSortChecks() {
-	for id, lbl := range t.sortChecks {
-		lbl.SetVisible(id == t.sortMode)
+	for id, ring := range t.sortChecks {
+		setMediaRadioChecked(ring, id == t.sortMode)
+	}
+	for id, ring := range t.senderChecks {
+		setMediaRadioChecked(ring, id == t.senderFilter)
 	}
 }
 
 func (t *mediaHubTab) sortTooltip() string {
 	switch t.sortMode {
 	case mediaSortOldest:
-		return i18n.T("Sort: Oldest first")
+		return i18n.T("Sort: Oldest")
 	case mediaSortLargest:
-		return i18n.T("Sort: Largest first")
+		return i18n.T("Sort: Largest")
 	default:
-		return i18n.T("Sort: Newest first")
+		return i18n.T("Sort: Newest")
 	}
 }
 
 func (t *mediaHubTab) syncFilterChipVisibility() {
 	isMedia := t.kind == model.GalleryMedia
+	if t.toolbar != nil {
+		t.toolbar.SetVisible(isMedia)
+	}
 	for _, fid := range []string{mediaFilterPhotos, mediaFilterVideos, mediaFilterGIFs} {
 		if btn, ok := t.filterBtns[fid]; ok {
 			btn.SetVisible(isMedia)
@@ -758,9 +969,19 @@ func (t *mediaHubTab) setSelectMode(on bool) {
 	}
 	if t.selectBtn != nil {
 		if on {
-			t.selectBtn.AddCSSClass("media-hub-action-active")
+			t.selectBtn.AddCSSClass("media-hub-cancel-btn")
+			t.selectBtn.SetTooltipText(i18n.T("Cancel"))
+			setAccessibleLabel(t.selectBtn, i18n.T("Cancel"))
+			if t.selectLbl != nil {
+				t.selectBtn.SetChild(t.selectLbl)
+			}
 		} else {
-			t.selectBtn.RemoveCSSClass("media-hub-action-active")
+			t.selectBtn.RemoveCSSClass("media-hub-cancel-btn")
+			t.selectBtn.SetTooltipText(i18n.T("Select"))
+			setAccessibleLabel(t.selectBtn, i18n.T("Select"))
+			if t.selectIcon != nil {
+				t.selectBtn.SetChild(t.selectIcon)
+			}
 		}
 	}
 	if t.selBar != nil {
@@ -809,10 +1030,21 @@ func (t *mediaHubTab) toggleSelectAll() {
 func (t *mediaHubTab) updateSelBar() {
 	n := len(t.selected)
 	if t.selCount != nil {
-		if n == 1 {
-			t.selCount.SetText(i18n.T("1 selected"))
+		t.selCount.SetText(fmt.Sprintf(i18n.T("%d selected"), n))
+	}
+	if t.selSizeLbl != nil {
+		var total int64
+		for _, m := range t.selectedMessages() {
+			if m.Media != nil && m.Media.Size > 0 {
+				total += m.Media.Size
+			}
+		}
+		if total > 0 {
+			t.selSizeLbl.SetText(formatBytes(total))
+			t.selSizeLbl.SetVisible(true)
 		} else {
-			t.selCount.SetText(fmt.Sprintf(i18n.T("%d selected"), n))
+			t.selSizeLbl.SetText("")
+			t.selSizeLbl.SetVisible(false)
 		}
 	}
 	if t.selAllBtn != nil {
@@ -843,12 +1075,12 @@ func (t *mediaHubTab) updateSelBar() {
 			sel := t.selectedMessages()
 			anyUnstarred := slices.ContainsFunc(sel, func(m model.Message) bool { return !m.Starred })
 			if anyUnstarred {
-				t.selStarBtn.SetLabel(i18n.T("Star"))
+				t.selStarBtn.SetTooltipText(i18n.T("Star"))
 			} else {
-				t.selStarBtn.SetLabel(i18n.T("Unstar"))
+				t.selStarBtn.SetTooltipText(i18n.T("Unstar"))
 			}
 		} else {
-			t.selStarBtn.SetLabel(i18n.T("Star"))
+			t.selStarBtn.SetTooltipText(i18n.T("Star"))
 		}
 	}
 	if t.selFwdBtn != nil {
@@ -858,6 +1090,19 @@ func (t *mediaHubTab) updateSelBar() {
 	if t.selDelBtn != nil {
 		t.selDelBtn.SetVisible(messageActionsOf(t.h) != nil)
 		t.selDelBtn.SetSensitive(hasSel)
+	}
+}
+
+func formatBytes(b int64) string {
+	switch {
+	case b >= 1<<30:
+		return fmt.Sprintf("%.1f GB", float64(b)/(1<<30))
+	case b >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(b)/(1<<20))
+	case b >= 1<<10:
+		return fmt.Sprintf("%d KB", b/(1<<10))
+	default:
+		return fmt.Sprintf("%d B", b)
 	}
 }
 
@@ -1001,6 +1246,9 @@ func (t *mediaHubTab) switchKind(k model.GalleryKind) {
 	}
 	t.kind = k
 	clear(t.selected)
+	if t.subLbl != nil {
+		t.subLbl.SetText(gallerySubtitleText(k))
+	}
 	for kk, btn := range t.tabButtons {
 		if kk == k {
 			btn.AddCSSClass("active")
@@ -1065,6 +1313,16 @@ func (t *mediaHubTab) filteredMsgs() []model.Message {
 	q := strings.ToLower(t.query)
 	out := make([]model.Message, 0, len(t.msgs))
 	for _, m := range t.msgs {
+		switch t.senderFilter {
+		case mediaSenderYou:
+			if !m.FromMe {
+				continue
+			}
+		case mediaSenderOthers:
+			if m.FromMe {
+				continue
+			}
+		}
 		isGIF := m.Kind == model.KindVideo && m.Media != nil && m.Media.GIF
 		switch t.filter {
 		case mediaFilterPhotos:
@@ -1193,10 +1451,108 @@ func (t *mediaHubTab) render() {
 		return
 	}
 
+	// 3-column table header matching live WhatsApp Web Docs/Links tabs.
+	t.list.Append(t.newTableHeader())
+	lastBucket := ""
+	now := time.Now().Local()
 	for _, msg := range items {
+		bucket, sub := mediaDateGroup(msg.At, now)
+		if bucket != "" && bucket != lastBucket {
+			lastBucket = bucket
+			t.list.Append(t.newDateHeader(bucket, sub))
+		}
 		t.list.Append(t.newListRow(msg))
 	}
 	t.bodyStack.SetVisibleChildName("list")
+}
+
+func (t *mediaHubTab) newTableHeader() gtk.Widgetter {
+	hdr := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	hdr.AddCSSClass("media-hub-table-header")
+
+	col1 := i18n.T("Doc")
+	col2 := i18n.T("Caption")
+	if t.kind == model.GalleryLinks {
+		col1 = i18n.T("Link")
+		col2 = i18n.T("Message")
+	}
+
+	l1 := gtk.NewLabel(col1)
+	l1.AddCSSClass("media-hub-col-title")
+	l1.SetXAlign(0)
+	l1.SetSizeRequest(300, -1)
+	l1.SetHExpand(true)
+
+	l2 := gtk.NewLabel(col2)
+	l2.AddCSSClass("media-hub-col-title")
+	l2.SetXAlign(0)
+	l2.SetSizeRequest(240, -1)
+	l2.SetHExpand(true)
+
+	l3 := gtk.NewLabel(i18n.T("Sent by"))
+	l3.AddCSSClass("media-hub-col-title")
+	l3.SetXAlign(0)
+	l3.SetSizeRequest(190, -1)
+
+	hdr.Append(l1)
+	hdr.Append(l2)
+	hdr.Append(l3)
+	return hdr
+}
+
+func (t *mediaHubTab) newDateHeader(title, sub string) gtk.Widgetter {
+	box := gtk.NewBox(gtk.OrientationVertical, 1)
+	box.AddCSSClass("media-hub-date-header")
+	tLbl := gtk.NewLabel(title)
+	tLbl.AddCSSClass("media-hub-date-title")
+	tLbl.SetXAlign(0)
+	box.Append(tLbl)
+	if sub != "" {
+		sLbl := gtk.NewLabel(sub)
+		sLbl.AddCSSClass("media-hub-date-sub")
+		sLbl.SetXAlign(0)
+		box.Append(sLbl)
+	}
+	return box
+}
+
+func mediaDateGroup(at, now time.Time) (string, string) {
+	if at.IsZero() {
+		return "", ""
+	}
+	lt := at.Local()
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	yestStart := todayStart.AddDate(0, 0, -1)
+	weekStart := todayStart.AddDate(0, 0, -7)
+	switch {
+	case !lt.Before(todayStart):
+		return "", ""
+	case !lt.Before(yestStart):
+		return i18n.T("Yesterday"), lt.Format("2 January 2006")
+	case !lt.Before(weekStart):
+		return i18n.T("Last week"), fmt.Sprintf("%s–%s", weekStart.Format("2"), yestStart.AddDate(0, 0, -1).Format("2 January 2006"))
+	default:
+		return lt.Format("January 2006"), ""
+	}
+}
+
+func mediaSmartTimestamp(at time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	lt := at.Local()
+	now := time.Now().Local()
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	yestStart := todayStart.AddDate(0, 0, -1)
+	timeStr := strings.ToLower(lt.Format("3:04 PM"))
+	switch {
+	case !lt.Before(todayStart):
+		return fmt.Sprintf(i18n.T("Today at %s"), timeStr)
+	case !lt.Before(yestStart):
+		return fmt.Sprintf(i18n.T("Yesterday at %s"), timeStr)
+	default:
+		return fmt.Sprintf("%s at %s", lt.Format("2 Jan 2006"), timeStr)
+	}
 }
 
 func (t *mediaHubTab) displaySender(m model.Message) string {
@@ -1365,15 +1721,10 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 		ov.AddOverlay(badgeRow)
 	}
 
-	// Top-right: checkbox circle in select mode, else chevron context menu button
+	// Top-left checkbox in select mode (matches live WhatsApp Web 05_select_mode.png).
 	if t.selectMode {
-		chk := gtk.NewLabel("")
-		chk.AddCSSClass("media-hub-tile-check")
-		if t.selected[m.ID] {
-			chk.SetText("✓")
-			chk.AddCSSClass("checked")
-		}
-		chk.SetHAlign(gtk.AlignEnd)
+		chk := newMediaCheckbox(t.selected[m.ID], "media-hub-tile-check")
+		chk.SetHAlign(gtk.AlignStart)
 		chk.SetVAlign(gtk.AlignStart)
 		chk.SetCanTarget(false)
 		ov.AddOverlay(chk)
@@ -1437,26 +1788,30 @@ func (t *mediaHubTab) newListRow(m model.Message) gtk.Widgetter {
 	row := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	followUIScale(row, func(percent int) { row.SetSpacing(scaleSize(12, percent)) })
 
-	if t.selectMode {
-		chk := gtk.NewLabel("")
-		chk.AddCSSClass("media-hub-row-check")
-		chk.SetVAlign(gtk.AlignCenter)
-		if t.selected[m.ID] {
-			chk.SetText("✓")
-			chk.AddCSSClass("checked")
-		}
-		row.Append(chk)
-	}
-
 	isLinks := t.kind == model.GalleryLinks
 	link, host, hasLink := "", "", false
 	if isLinks {
 		link, host, hasLink = galleryLink(m)
 	}
 
+	// 3-column row matching live WhatsApp Web Docs/Links tabs.
+	// Column 1: checkbox + icon/badge + title/filename + size/host
+	col1 := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	col1.SetSizeRequest(300, -1)
+	col1.SetHExpand(true)
+	col1.SetVAlign(gtk.AlignCenter)
+
+	chk := newMediaCheckbox(t.selected[m.ID], "media-hub-row-check")
+	col1.Append(chk)
+
 	// Leading icon badge
 	iconBox := gtk.NewBox(gtk.OrientationVertical, 1)
 	iconBox.AddCSSClass("media-hub-row-icon-box")
+	if !isLinks {
+		if strings.EqualFold(galleryDocExt(galleryDocName(m)), "PDF") {
+			iconBox.AddCSSClass("pdf")
+		}
+	}
 	iconBox.SetHAlign(gtk.AlignCenter)
 	iconBox.SetVAlign(gtk.AlignCenter)
 	ic := iconMediaHubDoc
@@ -1474,35 +1829,26 @@ func (t *mediaHubTab) newListRow(m model.Message) gtk.Widgetter {
 			iconBox.Append(extLbl)
 		}
 	}
-	row.Append(iconBox)
+	col1.Append(iconBox)
 
-	// Text column
-	col := gtk.NewBox(gtk.OrientationVertical, 2)
-	col.SetHExpand(true)
-	col.SetVAlign(gtk.AlignCenter)
-
-	sender := t.displaySender(m)
+	nameCol := gtk.NewBox(gtk.OrientationVertical, 2)
+	nameCol.SetHExpand(true)
+	nameCol.SetVAlign(gtk.AlignCenter)
 	if !isLinks {
-		name := galleryDocName(m)
-		tLbl := gtk.NewLabel(name)
+		tLbl := gtk.NewLabel(galleryDocName(m))
 		tLbl.AddCSSClass("media-hub-row-title")
 		tLbl.SetXAlign(0)
 		tLbl.SetEllipsize(pango.EllipsizeEnd)
-		col.Append(tLbl)
+		nameCol.Append(tLbl)
 
-		meta := galleryDocSubtitle(m)
-		if sender != "" {
-			if meta != "" {
-				meta = sender + " · " + meta
-			} else {
-				meta = sender
-			}
+		sub := galleryDocSubtitle(m)
+		if sub != "" {
+			mLbl := gtk.NewLabel(sub)
+			mLbl.AddCSSClass("media-hub-row-meta")
+			mLbl.SetXAlign(0)
+			mLbl.SetEllipsize(pango.EllipsizeEnd)
+			nameCol.Append(mLbl)
 		}
-		mLbl := gtk.NewLabel(meta)
-		mLbl.AddCSSClass("media-hub-row-meta")
-		mLbl.SetXAlign(0)
-		mLbl.SetEllipsize(pango.EllipsizeEnd)
-		col.Append(mLbl)
 	} else {
 		headline := strings.TrimSpace(m.Text)
 		if hasLink {
@@ -1514,33 +1860,70 @@ func (t *mediaHubTab) newListRow(m model.Message) gtk.Widgetter {
 		tLbl.AddCSSClass("media-hub-row-title")
 		tLbl.SetXAlign(0)
 		tLbl.SetEllipsize(pango.EllipsizeEnd)
-		col.Append(tLbl)
+		nameCol.Append(tLbl)
 
-		if hasLink {
-			uLbl := gtk.NewLabel(safeLinkText(link))
-			uLbl.AddCSSClass("media-hub-row-url")
+		subText := host
+		if subText == "" && hasLink {
+			subText = safeLinkText(link)
+		}
+		if subText != "" {
+			uLbl := gtk.NewLabel(subText)
+			uLbl.AddCSSClass("media-hub-row-meta")
 			uLbl.SetXAlign(0)
 			uLbl.SetEllipsize(pango.EllipsizeEnd)
-			col.Append(uLbl)
+			nameCol.Append(uLbl)
 		}
-
-		var metaParts []string
-		if host != "" {
-			metaParts = append(metaParts, host)
-		}
-		if sender != "" {
-			metaParts = append(metaParts, sender)
-		}
-		if !m.At.IsZero() {
-			metaParts = append(metaParts, m.At.Local().Format("2 Jan 2006"))
-		}
-		mLbl := gtk.NewLabel(strings.Join(metaParts, " · "))
-		mLbl.AddCSSClass("media-hub-row-meta")
-		mLbl.SetXAlign(0)
-		mLbl.SetEllipsize(pango.EllipsizeEnd)
-		col.Append(mLbl)
 	}
-	row.Append(col)
+	col1.Append(nameCol)
+	row.Append(col1)
+
+	// Column 2: Caption / Message
+	captionText := strings.TrimSpace(m.Text)
+	if isLinks && captionText != "" && captionText == link {
+		captionText = ""
+	}
+	capLbl := gtk.NewLabel(i18n.T("No caption"))
+	capLbl.AddCSSClass("media-hub-row-caption-empty")
+	if captionText != "" {
+		capLbl.SetText(fmt.Sprintf("\"%s\"", captionText))
+		capLbl.RemoveCSSClass("media-hub-row-caption-empty")
+		capLbl.AddCSSClass("media-hub-row-caption")
+	}
+	capLbl.SetXAlign(0)
+	capLbl.SetSizeRequest(240, -1)
+	capLbl.SetHExpand(true)
+	capLbl.SetEllipsize(pango.EllipsizeEnd)
+	capLbl.SetLines(2)
+	row.Append(capLbl)
+
+	// Column 3: Sent by (avatar + sender name + smart timestamp)
+	sentCol := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	sentCol.SetSizeRequest(190, -1)
+	sentCol.SetVAlign(gtk.AlignCenter)
+
+	sender := t.displaySender(m)
+	if t.h != nil {
+		av := NewAvatar(t.h.c, m.SenderID, sender, 28)
+		gtk.BaseWidget(av.Root).SetVAlign(gtk.AlignCenter)
+		sentCol.Append(av.Root)
+	}
+	sentMeta := gtk.NewBox(gtk.OrientationVertical, 1)
+	sentMeta.SetVAlign(gtk.AlignCenter)
+	sentMeta.SetHExpand(true)
+	sName := gtk.NewLabel(sender)
+	sName.AddCSSClass("media-hub-row-sender")
+	sName.SetXAlign(0)
+	sName.SetEllipsize(pango.EllipsizeEnd)
+	sentMeta.Append(sName)
+	if ts := mediaSmartTimestamp(m.At); ts != "" {
+		sTime := gtk.NewLabel(ts)
+		sTime.AddCSSClass("media-hub-row-meta")
+		sTime.SetXAlign(0)
+		sTime.SetEllipsize(pango.EllipsizeEnd)
+		sentMeta.Append(sTime)
+	}
+	sentCol.Append(sentMeta)
+	row.Append(sentCol)
 
 	btn.SetChild(row)
 	btn.ConnectClicked(func() {
