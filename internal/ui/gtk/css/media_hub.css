@@ -1,18 +1,27 @@
-/* Global Media Hub accessible from the sidebar rail.
- * Uses native base.css tokens (@panel, @sheet_dark, @divider, @primary, @accent). */
+/* Global Media Hub overlay & Media Viewer overlay.
+ * Matches native base.css tokens (@panel, @sheet_dark, @divider, @primary, @accent). */
 
-.media-hub-page {
-	background-color: @panel;
-	color: @primary;
+.media-hub-scrim > scrolledwindow > viewport {
+	background: transparent;
 }
 
-.dark .media-hub-page {
+.media-hub-modal-card {
+	background-color: @panel;
+	color: @primary;
+	border: 1px solid @divider;
+	border-radius: 16px;
+	box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+	margin: 24px;
+}
+
+.dark .media-hub-modal-card {
 	background-color: @sheet_dark;
 	color: @dark_text;
+	border-color: @divider_dark;
 }
 
 .media-hub-header {
-	padding: 14px 20px;
+	padding: 12px 18px;
 	border-bottom: 1px solid @divider;
 }
 
@@ -21,7 +30,7 @@
 }
 
 .media-hub-title {
-	font-size: 18px;
+	font-size: 16px;
 	font-weight: 600;
 	color: @primary;
 }
@@ -31,7 +40,7 @@
 }
 
 .media-hub-sub {
-	font-size: 13px;
+	font-size: 12px;
 	color: @secondary;
 }
 
@@ -71,13 +80,25 @@ button.media-hub-tab.active {
 	font-weight: 600;
 }
 
+.media-hub-toolbar {
+	padding: 8px 18px;
+	border-bottom: 1px solid @divider;
+	background-color: @hover;
+}
+
+.dark .media-hub-toolbar {
+	border-bottom-color: @divider_dark;
+	background-color: @hover_dark;
+}
+
 .media-hub-search {
-	min-height: 34px;
+	min-height: 32px;
 	padding: 0 12px;
 	border-radius: 10px;
 	border: 1px solid @divider;
 	background-color: @panel;
 	color: @primary;
+	font-size: 13px;
 }
 
 .dark .media-hub-search {
@@ -86,28 +107,63 @@ button.media-hub-tab.active {
 	color: @dark_text;
 }
 
+button.media-hub-chip {
+	background: transparent;
+	border: 1px solid @divider;
+	border-radius: 999px;
+	padding: 4px 12px;
+	min-height: 28px;
+	font-size: 12px;
+	font-weight: 500;
+	color: @primary;
+	box-shadow: none;
+}
+
+.dark button.media-hub-chip {
+	border-color: @divider_dark;
+	color: @dark_text;
+}
+
+button.media-hub-chip:hover {
+	background-color: @hover;
+}
+
+.dark button.media-hub-chip:hover {
+	background-color: @hover_dark;
+}
+
+button.media-hub-chip.active {
+	background-color: @accent;
+	border-color: @accent;
+	color: @on_accent;
+}
+
+/* Square media tiles */
 button.media-hub-tile {
 	padding: 0;
-	border: 1px solid @divider;
-	border-radius: 12px;
+	border: 2px solid transparent;
+	border-radius: 10px;
 	background-color: @hover;
 	overflow: hidden;
 	box-shadow: none;
 }
 
 .dark button.media-hub-tile {
-	border-color: @divider_dark;
 	background-color: @hover_dark;
 }
 
 button.media-hub-tile:hover {
+	border-color: alpha(@accent, 0.7);
+}
+
+button.media-hub-tile.selected {
 	border-color: @accent;
 }
 
 .media-hub-tile-caption {
-	background-color: rgba(0, 0, 0, 0.58);
+	background-color: rgba(0, 0, 0, 0.56);
 	color: #ffffff;
-	padding: 6px 8px;
+	padding: 5px 8px;
 }
 
 .media-hub-tile-sender {
@@ -121,6 +177,28 @@ button.media-hub-tile:hover {
 	color: rgba(255, 255, 255, 0.88);
 }
 
+.media-hub-tile-check {
+	background-color: @accent;
+	color: @on_accent;
+	border-radius: 999px;
+	min-width: 22px;
+	min-height: 22px;
+	font-size: 12px;
+	font-weight: 700;
+	margin: 6px;
+}
+
+.media-hub-tile-badge {
+	background-color: rgba(0, 0, 0, 0.6);
+	color: #ffffff;
+	border-radius: 999px;
+	padding: 2px 6px;
+	font-size: 10px;
+	font-weight: 600;
+	margin: 6px;
+}
+
+/* Docs / Links rows */
 button.media-hub-row {
 	background: transparent;
 	border: 1px solid @divider;
@@ -139,6 +217,11 @@ button.media-hub-row:hover {
 
 .dark button.media-hub-row:hover {
 	background-color: @hover_dark;
+}
+
+button.media-hub-row.selected {
+	border-color: @accent;
+	background-color: alpha(@accent, 0.12);
 }
 
 .media-hub-row-title {
@@ -160,27 +243,79 @@ button.media-hub-row:hover {
 	color: @dark_muted;
 }
 
-button.media-hub-more {
+/* Full-screen media viewer overlay (media-viewer-modal) */
+.media-viewer-overlay {
+	background-color: rgba(11, 20, 26, 0.96);
+	color: #e9edef;
+}
+
+.media-viewer-header {
+	padding: 10px 18px;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+	background-color: rgba(11, 20, 26, 0.98);
+}
+
+.media-viewer-sender {
+	font-size: 14px;
+	font-weight: 600;
+	color: #e9edef;
+}
+
+.media-viewer-time {
+	font-size: 12px;
+	color: rgba(233, 237, 239, 0.65);
+}
+
+button.media-viewer-btn {
 	background: transparent;
-	border: 1px solid @divider;
+	border: none;
 	border-radius: 999px;
-	padding: 6px 18px;
-	min-height: 34px;
-	font-size: 13px;
-	font-weight: 500;
-	color: @primary;
+	min-width: 36px;
+	min-height: 36px;
+	padding: 0;
+	color: #e9edef;
 	box-shadow: none;
 }
 
-.dark button.media-hub-more {
-	border-color: @divider_dark;
-	color: @dark_text;
+button.media-viewer-btn:hover {
+	background-color: rgba(255, 255, 255, 0.12);
 }
 
-button.media-hub-more:hover {
-	background-color: @hover;
+button.media-viewer-nav {
+	background-color: rgba(255, 255, 255, 0.10);
+	border: none;
+	border-radius: 999px;
+	min-width: 44px;
+	min-height: 44px;
+	color: #ffffff;
+	box-shadow: none;
 }
 
-.dark button.media-hub-more:hover {
-	background-color: @hover_dark;
+button.media-viewer-nav:hover {
+	background-color: rgba(255, 255, 255, 0.22);
+}
+
+.media-viewer-caption {
+	font-size: 13px;
+	color: #e9edef;
+	padding: 6px 18px;
+}
+
+.media-viewer-strip {
+	padding: 10px 16px;
+	border-top: 1px solid rgba(255, 255, 255, 0.08);
+	background-color: rgba(11, 20, 26, 0.98);
+}
+
+button.media-viewer-thumb {
+	padding: 0;
+	border: 2px solid transparent;
+	border-radius: 8px;
+	background-color: rgba(255, 255, 255, 0.08);
+	overflow: hidden;
+	box-shadow: none;
+}
+
+button.media-viewer-thumb.active {
+	border-color: @accent;
 }
