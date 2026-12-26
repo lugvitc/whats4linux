@@ -43,10 +43,14 @@ const mediaMACLength = 10
 
 // needsReupload reports whether a forward of m (with media md, nil = none)
 // at now must upload the media again: its key (media_key_timestamp, else
-// the message's time) is at least forwardReuploadAge old.
+// the message's time) is at least forwardReuploadAge old, or it comes from
+// a channel, where media is not encrypted as chats expect it.
 func needsReupload(m model.Message, md *store.Media, now time.Time) bool {
 	if md == nil {
 		return false
+	}
+	if md.Plain() {
+		return true
 	}
 	at := m.At
 	if md.MediaKeyTimestamp > 0 {

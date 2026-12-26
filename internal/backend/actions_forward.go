@@ -118,7 +118,7 @@ func forwardable(m model.Message, media *store.Media) error {
 		}
 		return nil
 	case model.KindImage, model.KindVideo, model.KindAudio, model.KindDocument, model.KindSticker:
-		if media == nil || len(media.MediaKey) == 0 || (media.DirectPath == "" && media.URL == "") {
+		if media == nil || !media.CanDownload() && (len(media.MediaKey) == 0 || media.URL == "") {
 			return fmt.Errorf("%w: forward media that is no longer available", model.ErrNotAllowed)
 		}
 		return nil

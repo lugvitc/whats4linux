@@ -104,6 +104,7 @@ func TestForwardReuploadThreshold(t *testing.T) {
 		{"no key time, old message", old, md(time.Time{}), true},
 		{"no key time, recent message", recent, md(time.Time{}), false},
 		{"future key", old, md(now.Add(time.Hour)), false},
+		{"channel media", recent, &store.Media{DirectPath: "/d", FileSHA256: sha32(1)}, true},
 	}
 	for _, c := range cases {
 		if got := needsReupload(model.Message{At: c.at}, c.media, now); got != c.want {

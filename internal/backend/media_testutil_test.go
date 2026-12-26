@@ -28,7 +28,8 @@ type fakeFileClient struct {
 
 	mu      sync.Mutex
 	files   map[string][]byte // direct path → plaintext
-	errs    map[string]error  // direct path → error (after the first chunk)
+	refs    map[string]askedMedia
+	errs    map[string]error // direct path → error (after the first chunk)
 	chunk   int
 	hook    func(path string, written int)
 	gate    chan struct{}
@@ -39,7 +40,10 @@ type fakeFileClient struct {
 	lastCtx   atomic.Pointer[context.Context]
 }
 
-func (f *fakeFileClient) DownloadMediaWithPathToFile(ctx context.Context, directPath string, _, _, _ []byte,
+// askedMedia is what a download was asked for with.
+type askedMedia struct{ enc, sum, key []byte }
+
+func (f *fakeFileClient) DownloadMediaWithPathToFile(ctx context.Context, directPath string, enc, sum, key []byte,
 	_ whatsmeow.MediaType, _ string, _ bool, file whatsmeow.File) error {
 	f.record("DownloadMediaWithPathToFile")
 	f.downloads.Add(1)
@@ -47,6 +51,10 @@ func (f *fakeFileClient) DownloadMediaWithPathToFile(ctx context.Context, direct
 	defer f.active.Add(-1)
 	f.lastCtx.Store(&ctx)
 	f.mu.Lock()
+	if f.refs == nil {
+		f.refs = map[string]askedMedia{}
+	}
+	f.refs[directPath] = askedMedia{enc, sum, key}
 	data, ok := f.files[directPath]
 	ferr := f.errs[directPath]
 	chunk, hook, gate, entered := f.chunk, f.hook, f.gate, f.entered
