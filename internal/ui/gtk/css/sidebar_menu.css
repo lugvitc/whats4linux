@@ -1,0 +1,136 @@
+/* Chat-list overflow menu (top-right three dots), select-chats bar, and app lock */
+
+popover.chatlist-menu > contents {
+	background-color: @bg-elevated;
+	border: 1px solid @divider;
+	border-radius: 12px;
+	padding: 6px;
+	min-width: 224px;
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+
+.chatlist-menu-list {
+	background: transparent;
+}
+
+button.chatlist-menu-row {
+	background: transparent;
+	border: none;
+	border-radius: 8px;
+	box-shadow: none;
+	padding: 8px 12px;
+	min-height: 36px;
+	color: @text-primary;
+}
+
+button.chatlist-menu-row:hover {
+	background-color: @bg-hover;
+}
+
+button.chatlist-menu-row:active {
+	background-color: @bg-active;
+}
+
+button.chatlist-menu-row .chatlist-menu-icon {
+	color: @icon-muted;
+}
+
+button.chatlist-menu-row .chatlist-menu-label {
+	font-size: 14px;
+	font-weight: 400;
+	color: @text-primary;
+}
+
+button.chatlist-menu-row.danger .chatlist-menu-icon,
+button.chatlist-menu-row.danger .chatlist-menu-label {
+	color: @danger;
+}
+
+separator.chatlist-menu-sep {
+	background-color: @divider;
+	min-height: 1px;
+	margin: 4px 10px;
+}
+
+/* Select chats bulk action bar */
+.select-chats-bar {
+	background-color: @bg-elevated;
+	border-bottom: 1px solid @divider;
+	padding: 8px 12px;
+}
+
+.select-chats-count {
+	font-size: 13px;
+	font-weight: 600;
+	color: @text-primary;
+}
+
+button.select-chats-btn {
+	background: transparent;
+	border: 1px solid @divider;
+	border-radius: 16px;
+	padding: 4px 10px;
+	min-height: 28px;
+	font-size: 12px;
+	font-weight: 500;
+	color: @text-primary;
+}
+
+button.select-chats-btn:hover {
+	background-color: @bg-hover;
+}
+
+button.select-chats-btn.primary {
+	background-color: @accent;
+	border-color: @accent;
+	color: #ffffff;
+}
+
+button.select-chats-btn.primary:hover {
+	opacity: 0.92;
+}
+
+/* Selected chat row highlight while in select mode */
+.chat-row-selected {
+	background-color: alpha(@accent, 0.14);
+	border-radius: 8px;
+}
+
+/* App lock overlay */
+.app-lock-dialog {
+	background-color: @bg-surface;
+	color: @text-primary;
+	padding: 24px;
+}
+
+.app-lock-title {
+	font-size: 18px;
+	font-weight: 600;
+	color: @text-primary;
+}
+
+.app-lock-sub {
+	font-size: 13px;
+	color: @text-secondary;
+}
+
+.app-lock-error {
+	font-size: 12px;
+	color: @danger;
+}
+
+.new-group-dialog {
+	background-color: @bg-surface;
+	color: @text-primary;
+	padding: 20px 24px;
+}
+
+.new-group-list {
+	background-color: @bg-elevated;
+	border: 1px solid @divider;
+	border-radius: 8px;
+}
+
+.new-group-member-row {
+	padding: 6px 10px;
+}
