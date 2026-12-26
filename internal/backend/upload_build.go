@@ -48,6 +48,7 @@ type preparedUpload struct {
 	Animated      bool          // stickers: isAnimatedWebP
 
 	file *os.File // the opened, checked file; uploads read from it
+	head []byte   // its first uploadHeadBytes
 	data []byte   // the whole file when Size <= streamUploadThreshold
 }
 
@@ -75,6 +76,17 @@ func prepareUpload(att model.Attachment) (preparedUpload, error) {
 	return prepareUploadContext(context.Background(), att)
 }
 func prepareUploadContext(ctx context.Context, att model.Attachment) (preparedUpload, error) {
+	p, err := describeUpload(att)
+	if err != nil {
+		return preparedUpload{}, err
+	}
+	p.Thumb = p.preview(ctx)
+	return p, nil
+}
+
+// describeUpload is prepareUpload without the thumbnail, which may take a
+// decode or FFmpeg.
+func describeUpload(att model.Attachment) (preparedUpload, error) {
 	if strings.TrimSpace(att.Path) == "" {
 		return preparedUpload{}, invalidf("no file to send")
 	}
@@ -86,7 +98,7 @@ func prepareUploadContext(ctx context.Context, att model.Attachment) (preparedUp
 		return preparedUpload{}, err
 	}
 	p := preparedUpload{Kind: att.Kind, Path: f.Name(), Size: info.Size(), file: f}
-	if err := p.load(ctx, att); err != nil {
+	if err := p.load(att); err != nil {
 		p.close()
 		return preparedUpload{}, err
 	}
@@ -141,7 +153,7 @@ func checkUploadInfo(path string, info os.FileInfo) error {
 
 // load reads the head (or the whole small file), picks the mime type and
 // fills the kind's metadata.
-func (p *preparedUpload) load(ctx context.Context, att model.Attachment) error {
+func (p *preparedUpload) load(att model.Attachment) error {
 	n := min(p.Size, uploadHeadBytes)
 	if p.Size <= streamUploadThreshold {
 		n = p.Size
@@ -154,6 +166,7 @@ func (p *preparedUpload) load(ctx context.Context, att model.Attachment) error {
 		p.data = buf
 	}
 	head := buf[:min(int64(len(buf)), uploadHeadBytes)]
+	p.head = head
 	name := att.FileName
 	if strings.TrimSpace(name) == "" {
 		name = fileBase(att.Path)
@@ -183,22 +196,32 @@ func (p *preparedUpload) load(ctx context.Context, att model.Attachment) error {
 		if o := jpegOrientation(head); o >= 5 && o <= 8 { // rotated by 90°: displayed sideways
 			p.Width, p.Height = p.Height, p.Width
 		}
-		if p.data != nil {
-			p.Thumb = uploadThumbnail(p.data, p.Mime)
-		}
-		if len(p.Thumb) == 0 {
-			p.Thumb = p.largePhotoPreview(ctx, head)
-		}
 	case model.KindVideo:
 		if w, h, err := probeVideoSize(p.file, p.Size); err == nil {
 			p.Width, p.Height = w, h
 		}
 		p.Duration, _ = probeDuration(p.file, p.Size, p.Mime)
-		p.Thumb = p.framePreview(ctx, "mov")
 	case model.KindAudio:
 		p.Duration, _ = probeDuration(p.file, p.Size, p.Mime)
 	case model.KindDocument:
 		p.FileName = documentName(name, p.Mime)
+	}
+	return nil
+}
+
+// preview is the JPEG preview of a photo or the poster of a video; nil for
+// other kinds, a cancelled ctx and files without one.
+func (p *preparedUpload) preview(ctx context.Context) []byte {
+	switch p.Kind {
+	case model.KindImage:
+		if p.data != nil {
+			if thumb := uploadThumbnail(p.data, p.Mime); len(thumb) > 0 {
+				return thumb
+			}
+		}
+		return p.largePhotoPreview(ctx, p.head)
+	case model.KindVideo:
+		return p.framePreview(ctx, "mov")
 	}
 	return nil
 }

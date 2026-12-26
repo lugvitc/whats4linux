@@ -193,7 +193,7 @@ func (b *Backend) Send(ctx context.Context, chatID string, out Outgoing) (model.
 	if err != nil {
 		return model.Message{}, err
 	}
-	return b.sendAndStore(ctx, client, chat, msg, data, out.Mime)
+	return b.sendAndStore(ctx, client, chat, msg, sentFile{image: data, mime: out.Mime})
 }
 
 // mergeMentions joins explicit and derived mention JIDs without duplicates.
@@ -251,13 +251,14 @@ func isOwnRevoke(msg *waE2E.Message) bool {
 // publishes it, sends it with that ID and records the outcome; a chat we
 // may not write to (writeRefused) is refused first, before anything is
 // stored or published. An uploaded
-// image is cached so the UI shows it without downloading it again. The
+// image and the preview of a photo or video are cached (file), so the UI
+// shows them without downloading or blurring them. The
 // pending message is stamped with sendStamp (the estimated server time),
 // so a computer clock that is off does not show one time until the
 // acknowledgement moves it to the server's (serverTime, which publishes
 // the move for every caller's timeline). The acknowledgement's time is a
 // server clock sample too.
-func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.JID, msg *waE2E.Message, data []byte, mime string) (model.Message, error) {
+func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.JID, msg *waE2E.Message, file sentFile) (model.Message, error) {
 	if err := b.writeRefused(ctx, client, chat); err != nil {
 		return model.Message{}, err
 	}
@@ -267,11 +268,11 @@ func (b *Backend) sendAndStore(ctx context.Context, client waClient, chat types.
 	if hook := model.UploadFrom(ctx); hook != nil && !hook.BeginSend(id) {
 		return model.Message{}, context.Canceled
 	}
-	return b.sendWithID(ctx, client, chat, msg, id, data, mime)
+	return b.sendWithID(ctx, client, chat, msg, id, file)
 }
 
 // sendWithID takes ownership once the upload has been committed to delivery.
-func (b *Backend) sendWithID(ctx context.Context, client waClient, chat types.JID, msg *waE2E.Message, id string, data []byte, mime string) (model.Message, error) {
+func (b *Backend) sendWithID(ctx context.Context, client waClient, chat types.JID, msg *waE2E.Message, id string, file sentFile) (model.Message, error) {
 	info := types.MessageInfo{
 		MessageSource: types.MessageSource{Chat: chat, Sender: client.DeviceStore().GetJID(), IsFromMe: true,
 			IsGroup: chat.Server == types.GroupServer},
@@ -296,10 +297,13 @@ func (b *Backend) sendWithID(ctx context.Context, client waClient, chat types.JI
 		}
 	}
 	if stored {
-		if img := msg.GetImageMessage(); img != nil && len(data) > 0 {
-			if _, err := b.st().SaveImage(id, data, mime, int(img.GetWidth()), int(img.GetHeight())); err != nil {
+		if img := msg.GetImageMessage(); img != nil && len(file.image) > 0 {
+			if _, err := b.st().SaveImage(id, file.image, file.mime, int(img.GetWidth()), int(img.GetHeight())); err != nil {
 				b.log.Warnf("cache sent image %s: %v", id, err)
 			}
+		}
+		if len(file.preview) > 0 {
+			b.keepPreview(m.ChatID, id, file.preview)
 		}
 	}
 	// Enrich after caching the image so a media enricher sees it ready. The
@@ -675,7 +679,7 @@ func (b *Backend) SendContact(ctx context.Context, chatID, displayName, phone st
 	if err != nil {
 		return model.Message{}, err
 	}
-	return b.sendAndStore(ctx, client, chat, msg, nil, "")
+	return b.sendAndStore(ctx, client, chat, msg, sentFile{})
 }
 
 // contactCardMessage builds a vCard contact message (buildVCard: the name

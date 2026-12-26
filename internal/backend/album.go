@@ -54,6 +54,7 @@ func (b *Backend) SendAlbum(ctx context.Context, chatID string, items []model.Al
 	}
 	type child struct {
 		msg   *waE2E.Message
+		file  sentFile
 		id    string
 		index int
 	}
@@ -72,14 +73,14 @@ func (b *Backend) SendAlbum(ctx context.Context, chatID string, items []model.Al
 		}
 		part, cancel := context.WithCancel(it.Context)
 		stop := context.AfterFunc(ctx, cancel)
-		msg, _, _, err := b.uploadMessage(part, client, chat, it.Attachment, opts, true)
+		msg, file, err := b.uploadMessage(part, client, chat, it.Attachment, opts, true)
 		stop()
 		cancel()
 		if err != nil {
 			result[i].Err = err
 			continue
 		}
-		ready = append(ready, child{msg: msg, index: i})
+		ready = append(ready, child{msg: msg, file: file, index: i})
 	}
 	if err := ctx.Err(); err != nil {
 		return fail(err)
@@ -119,7 +120,7 @@ func (b *Backend) SendAlbum(ctx context.Context, chatID string, items []model.Al
 	}
 	for _, ch := range committed {
 		r := &result[ch.index]
-		r.Message, r.Err = b.sendWithID(ctx, client, chat, ch.msg, ch.id, nil, "")
+		r.Message, r.Err = b.sendWithID(ctx, client, chat, ch.msg, ch.id, ch.file)
 	}
 	return result
 }

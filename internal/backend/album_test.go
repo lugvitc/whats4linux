@@ -69,8 +69,12 @@ func TestAlbumWireAndHistory(t *testing.T) {
 			t.Fatalf("caption at %d", i)
 		}
 		md, err := b.st().Media(mchat, r.Message.ID)
-		if err != nil || md.AlbumID != ids[0] || !bytes.Equal(md.Thumbnail, thumb) {
+		if err != nil || md.AlbumID != ids[0] {
 			t.Fatal("album missing in history")
+		}
+		// History keeps the sharp preview of the upload, not the wire's.
+		if kept, err := jpeg.DecodeConfig(bytes.NewReader(md.Thumbnail)); err != nil || kept.Width != 320 {
+			t.Fatalf("kept preview %+v, %v", kept, err)
 		}
 		if _, err := os.Stat(r.Message.Media.LocalPath); err != nil {
 			t.Fatal(err)

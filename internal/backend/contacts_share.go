@@ -137,7 +137,7 @@ func (b *Backend) SendContactCard(ctx context.Context, chatID string, c model.Co
 	}
 	msg := &waE2E.Message{ContactMessage: &waE2E.ContactMessage{
 		DisplayName: proto.String(name), Vcard: proto.String(buildVCard(name, digits))}}
-	m, err := b.sendAndStore(ctx, client, chat, msg, nil, "")
+	m, err := b.sendAndStore(ctx, client, chat, msg, sentFile{})
 	if m.Kind == model.KindContact && m.Contact == nil {
 		one := []model.Message{m}
 		b.enrich(m.ChatID, one)

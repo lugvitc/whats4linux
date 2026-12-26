@@ -86,7 +86,7 @@ func (b *Backend) ForwardMessage(ctx context.Context, chatID, messageID string, 
 			failed, errs = append(failed, to.String()), append(errs, err)
 			continue
 		}
-		sent, err := b.sendAndStore(ctx, client, to, proto.Clone(content).(*waE2E.Message), nil, "")
+		sent, err := b.sendAndStore(ctx, client, to, proto.Clone(content).(*waE2E.Message), sentFile{})
 		if err != nil {
 			failed, errs = append(failed, to.String()), append(errs, err)
 			if ok, _ := b.st().HasMessage(sent.ChatID, sent.ID); ok {

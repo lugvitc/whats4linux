@@ -115,7 +115,7 @@ func (b *Backend) SendBusinessReply(ctx context.Context, chatID, messageID strin
 	if err != nil {
 		return model.Message{}, err
 	}
-	m, err := b.sendAndStore(ctx, client, chat, msg, nil, "")
+	m, err := b.sendAndStore(ctx, client, chat, msg, sentFile{})
 	if m.ID != "" && m.Quote == nil {
 		m.Quote = quoteOf(card)
 	}

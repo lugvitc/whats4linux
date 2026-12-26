@@ -55,7 +55,7 @@ func (b *Backend) ReplyStatus(ctx context.Context, id, text string) error {
 	}
 	ci.RemoteJID = proto.String(model.StatusBroadcastJID)
 	msg := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(text), ContextInfo: ci}}
-	_, err = b.sendAndStore(ctx, client, to, msg, nil, "")
+	_, err = b.sendAndStore(ctx, client, to, msg, sentFile{})
 	return err
 }
 
@@ -162,13 +162,12 @@ func (b *Backend) PostStatus(ctx context.Context, p model.StatusPost) error {
 		return err
 	}
 	var msg *waE2E.Message
-	var data []byte
-	var mime string
+	var file sentFile
 	if p.Media != nil {
 		if p.Media.Kind != model.KindImage && p.Media.Kind != model.KindVideo {
 			return model.ErrInvalid
 		}
-		msg, data, mime, err = b.uploadMessage(ctx, client, types.StatusBroadcastJID, *p.Media, model.SendOptions{}, false)
+		msg, file, err = b.uploadMessage(ctx, client, types.StatusBroadcastJID, *p.Media, model.SendOptions{}, false)
 		if err != nil {
 			return err
 		}
@@ -182,7 +181,7 @@ func (b *Backend) PostStatus(ctx context.Context, p model.StatusPost) error {
 		}
 		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(text), BackgroundArgb: proto.Uint32(p.Background | 0xff000000), TextArgb: proto.Uint32(0xffffffff), Font: waE2E.ExtendedTextMessage_FontType(p.Font).Enum()}}
 	}
-	_, err = b.sendAndStore(ctx, client, types.StatusBroadcastJID, msg, data, mime)
+	_, err = b.sendAndStore(ctx, client, types.StatusBroadcastJID, msg, file)
 	return err
 }
 
