@@ -1990,8 +1990,9 @@ func (t *mediaHubTab) attachTableRow(tbl *gtk.Grid, rowIdx int, m model.Message)
 		w.AddController(g)
 	}
 
-	// Column 0: checkbox + icon/badge + title/filename + size/host
+	// Column 0: checkbox + fixed 44x44 icon/badge + title/filename + size/host
 	col1 := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	col1.SetHomogeneous(false)
 	col1.SetHExpand(true)
 	col1.SetHAlign(gtk.AlignFill)
 	col1.SetVAlign(gtk.AlignFill)
@@ -1999,6 +2000,11 @@ func (t *mediaHubTab) attachTableRow(tbl *gtk.Grid, rowIdx int, m model.Message)
 	attachClick(col1)
 
 	chk := newMediaCheckbox(selected, "media-hub-row-check")
+	chk.SetSizeRequest(20, 20)
+	chk.SetHExpand(false)
+	chk.SetVExpand(false)
+	chk.SetHAlign(gtk.AlignStart)
+	chk.SetVAlign(gtk.AlignCenter)
 	col1.Append(chk)
 
 	iconBox := gtk.NewBox(gtk.OrientationVertical, 0)
@@ -2007,13 +2013,15 @@ func (t *mediaHubTab) attachTableRow(tbl *gtk.Grid, rowIdx int, m model.Message)
 		iconBox.AddCSSClass("pdf")
 	}
 	iconBox.SetSizeRequest(44, 44)
-	iconBox.SetHAlign(gtk.AlignCenter)
+	iconBox.SetHExpand(false)
+	iconBox.SetVExpand(false)
+	iconBox.SetHAlign(gtk.AlignStart)
 	iconBox.SetVAlign(gtk.AlignCenter)
 
 	iconInner := gtk.NewBox(gtk.OrientationVertical, 2)
 	iconInner.SetHAlign(gtk.AlignCenter)
 	iconInner.SetVAlign(gtk.AlignCenter)
-	iconInner.SetHExpand(true)
+	iconInner.SetHExpand(false)
 	iconInner.SetVExpand(true)
 
 	ic := iconMediaHubDoc
@@ -2030,6 +2038,8 @@ func (t *mediaHubTab) attachTableRow(tbl *gtk.Grid, rowIdx int, m model.Message)
 			extLbl.AddCSSClass("media-hub-row-ext")
 			extLbl.SetHAlign(gtk.AlignCenter)
 			extLbl.SetVAlign(gtk.AlignCenter)
+			extLbl.SetMaxWidthChars(4)
+			extLbl.SetEllipsize(pango.EllipsizeEnd)
 			iconInner.Append(extLbl)
 		}
 	}
@@ -2038,6 +2048,7 @@ func (t *mediaHubTab) attachTableRow(tbl *gtk.Grid, rowIdx int, m model.Message)
 
 	nameCol := gtk.NewBox(gtk.OrientationVertical, 2)
 	nameCol.SetHExpand(true)
+	nameCol.SetHAlign(gtk.AlignFill)
 	nameCol.SetVAlign(gtk.AlignCenter)
 	if !isLinks {
 		tLbl := gtk.NewLabel(galleryDocName(m))
