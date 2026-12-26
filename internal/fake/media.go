@@ -1,8 +1,10 @@
 package fake
 
 import (
+	"bytes"
 	"context"
 	crand "crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -428,9 +430,19 @@ func (b *Backend) uploadMedia(ctx context.Context, chatID string, att model.Atta
 			s.md.ThumbPath = s.copied
 		}
 		s.md.LocalPath = s.copied
+		if att.Kind == model.KindVideo {
+			s.md.ThumbPath = s.copied + ".png"
+			if err := os.WriteFile(s.md.ThumbPath, videoPreview(), 0o600); err != nil {
+				s.discard()
+				return nil, fmt.Errorf("fake: keep the preview: %w", err)
+			}
+		}
 	}
 	return s, nil
 }
+
+// videoPreview is the still picture of every video sent here.
+func videoPreview() []byte { return genPNG(320, 180, 7, 2, false) }
 
 // begin announces the message ID to the observer; false: cancelled, and
 // our copy of the file is gone.
@@ -449,6 +461,9 @@ func (s *uploadedFile) begin(b *Backend) bool {
 func (s *uploadedFile) discard() {
 	if s.copied != "" {
 		os.Remove(s.copied)
+		if s.kind == model.KindVideo {
+			os.Remove(s.md.ThumbPath)
+		}
 	}
 }
 
@@ -490,10 +505,21 @@ func (b *Backend) DescribeAttachment(ctx context.Context, att model.Attachment) 
 	return md, err
 }
 
-// AttachmentPreview implements model.AttachmentDescriber: like the videos
-// sent here, there is none.
-func (b *Backend) AttachmentPreview(ctx context.Context, _ model.Attachment) ([]byte, error) {
-	return nil, ctx.Err()
+// AttachmentPreview implements model.AttachmentDescriber.
+func (b *Backend) AttachmentPreview(ctx context.Context, att model.Attachment) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := mediaOf(att); err != nil {
+		return nil, err
+	}
+	switch att.Kind {
+	case model.KindVideo:
+		return videoPreview(), nil
+	case model.KindImage:
+		return os.ReadFile(att.Path) // small enough here
+	}
+	return nil, nil
 }
 
 // copySent copies a sent file to <mediaDir>/sent/sent-<random><ext>
@@ -601,7 +627,27 @@ func mediaOf(att model.Attachment) (model.Media, error) {
 		}
 		md.ThumbPath = att.Path
 	}
+	if att.Kind == model.KindVideo {
+		md.Width, md.Height = mp4Size(att.Path)
+	}
 	return md, nil
+}
+
+// mp4Size is the picture size in an MP4's first track header, 0×0 for a
+// file without one (most videos in tests are no real ones).
+func mp4Size(path string) (w, h int) {
+	data, err := os.ReadFile(path)
+	i := bytes.Index(data, []byte("tkhd"))
+	if err != nil || i < 4 {
+		return 0, 0
+	}
+	box := data[i-4:]
+	n := int64(binary.BigEndian.Uint32(box))
+	if n < 92 || n > int64(len(box)) {
+		return 0, 0
+	}
+	side := func(at int64) int { return int(binary.BigEndian.Uint32(box[at:]) >> 16) } // 16.16 fixed point
+	return side(n - 8), side(n - 4)
 }
 
 // detectMime sniffs a file's content type, falling back to its extension.

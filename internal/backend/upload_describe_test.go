@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"os"
@@ -126,22 +127,18 @@ func TestAttachmentPreview(t *testing.T) {
 	}
 }
 
-// previewHook records the preview an upload bubble gets.
-type previewHook struct{ data []byte }
-
-func (h *previewHook) Preview(data []byte)   { h.data = bytes.Clone(data) }
-func (h *previewHook) Progress(int)          {}
-func (h *previewHook) BeginSend(string) bool { return true }
-func (h *previewHook) ctx() context.Context  { return model.WithUpload(context.Background(), h) }
-func (h *previewHook) check(m *model.Message) error {
-	if len(h.data) == 0 {
-		return errors.New("no preview")
+// checkPreview reports whether m kept the preview of att's file, the one
+// its upload bubble showed.
+func checkPreview(b *Backend, att model.Attachment, m *model.Message) error {
+	want, err := b.AttachmentPreview(context.Background(), att)
+	if err != nil || len(want) == 0 {
+		return fmt.Errorf("a preview of %d bytes: %v", len(want), err)
 	}
 	if m.Media == nil || m.Media.ThumbPath == "" {
-		return errors.New("the echo has no thumbnail")
+		return errors.New("the message has no thumbnail")
 	}
 	got, err := os.ReadFile(m.Media.ThumbPath)
-	if err == nil && !bytes.Equal(got, h.data) {
+	if err == nil && !bytes.Equal(got, want) {
 		err = errors.New("the thumbnail is not the upload's preview")
 	}
 	return err
@@ -159,36 +156,38 @@ func TestSentMediaKeepsTheUploadPreview(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			b, _, c := newUploadBackend(t)
-			h := &previewHook{}
-			m, err := b.SendMedia(h.ctx(), mchat, att, model.SendOptions{})
+			m, err := b.SendMedia(context.Background(), mchat, att, model.SendOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := h.check(echoOf(t, b, m.ID)); err != nil {
+			echo := echoOf(t, b, m.ID)
+			if err := checkPreview(b, att, echo); err != nil {
 				t.Fatal(err)
 			}
 			wire := c.lastSent().GetVideoMessage().GetJPEGThumbnail()
 			if att.Kind == model.KindImage {
 				wire = c.lastSent().GetImageMessage().GetJPEGThumbnail()
 			}
-			if len(wire) == 0 || bytes.Equal(wire, h.data) {
-				t.Fatalf("the wire preview has %d bytes, the bubble's %d", len(wire), len(h.data))
+			if len(wire) == 0 {
+				t.Fatal("no preview on the wire")
+			}
+			if kept, _ := os.ReadFile(echo.Media.ThumbPath); bytes.Equal(wire, kept) {
+				t.Fatal("the bubble shows the tiny preview of the wire")
 			}
 		})
 	}
 	t.Run("album", func(t *testing.T) {
 		b, _, _ := newUploadBackend(t)
-		hooks := []*previewHook{{}, {}}
 		items := []model.AlbumItem{
-			{Context: hooks[0].ctx(), Attachment: model.Attachment{Kind: model.KindImage, Path: photo}},
-			{Context: hooks[1].ctx(), Attachment: model.Attachment{Kind: model.KindVideo, Path: video}},
+			{Context: context.Background(), Attachment: model.Attachment{Kind: model.KindImage, Path: photo}},
+			{Context: context.Background(), Attachment: model.Attachment{Kind: model.KindVideo, Path: video}},
 		}
 		res := b.SendAlbum(context.Background(), mchat, items, model.SendOptions{})
 		for i, r := range res {
 			if r.Err != nil {
 				t.Fatal(r.Err)
 			}
-			if err := hooks[i].check(&r.Message); err != nil {
+			if err := checkPreview(b, items[i].Attachment, &r.Message); err != nil {
 				t.Fatalf("item %d: %v", i, err)
 			}
 		}

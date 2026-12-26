@@ -5,7 +5,6 @@ import "context"
 // UploadObserver belongs to one SendMedia call. Callbacks run off the UI
 // thread. BeginSend atomically hands off cancellation to message delivery.
 type UploadObserver interface {
-	Preview(jpeg []byte)
 	Progress(percent int)
 	BeginSend(messageID string) bool
 }

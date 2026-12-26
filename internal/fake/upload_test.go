@@ -1,6 +1,7 @@
 package fake
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -162,8 +163,35 @@ func TestFakeDescribeAttachment(t *testing.T) {
 	if _, err := b.DescribeAttachment(bg, model.Attachment{Kind: model.KindImage}); !errors.Is(err, model.ErrInvalid) {
 		t.Fatalf("no file: %v", err)
 	}
-	if data, err := b.AttachmentPreview(bg, att); data != nil || err != nil {
-		t.Fatalf("preview %d bytes, %v", len(data), err)
+	video := model.Attachment{Kind: model.KindVideo, Path: filepath.Join(t.TempDir(), "v.mp4"), Mime: "video/mp4"}
+	if err := os.WriteFile(video.Path, []byte("a video"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []model.Attachment{att, video} {
+		want, err := b.AttachmentPreview(bg, a)
+		if err != nil || len(want) == 0 {
+			t.Fatalf("preview %d bytes, %v", len(want), err)
+		}
+		m, err := b.SendMedia(bg, M4ChatID, a, model.SendOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(m.Media.ThumbPath); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("the sent thumbnail has %d bytes, the preview %d (%v)", len(got), len(want), err)
+		}
+	}
+	doc := video
+	doc.Kind = model.KindDocument
+	if data, err := b.AttachmentPreview(bg, doc); data != nil || err != nil {
+		t.Fatalf("a document: %d bytes, %v", len(data), err)
+	}
+	if _, err := b.AttachmentPreview(bg, model.Attachment{Kind: model.KindVideo}); !errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("preview of nothing: %v", err)
+	}
+	refused := &uploadLog{refuse: true}
+	before := sentFiles(t, b)
+	if _, err := b.SendMedia(model.WithUpload(bg, refused), M4ChatID, video, model.SendOptions{}); !errors.Is(err, context.Canceled) || sentFiles(t, b) != before {
+		t.Fatalf("cancelled video: %v, %d files, had %d", err, sentFiles(t, b), before)
 	}
 	ctx, cancel := context.WithCancel(bg)
 	cancel()
@@ -172,5 +200,33 @@ func TestFakeDescribeAttachment(t *testing.T) {
 	}
 	if _, err := b.AttachmentPreview(ctx, att); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled preview: %v", err)
+	}
+}
+
+func TestMP4Size(t *testing.T) {
+	tkhd := make([]byte, 92)
+	tkhd[3] = 92
+	copy(tkhd[4:], "tkhd")
+	tkhd[85], tkhd[89] = 200, 100 // 16.16
+	for name, c := range map[string]struct {
+		data []byte
+		w, h int
+	}{
+		"track":     {append([]byte("....moov"), tkhd...), 200, 100},
+		"cut off":   {append([]byte("....moov"), tkhd[:80]...), 0, 0},
+		"too small": {append([]byte{0, 0, 0, 20}, tkhd[4:]...), 0, 0},
+		"no size":   {[]byte("tkhd"), 0, 0},
+		"no track":  {[]byte("a video"), 0, 0},
+	} {
+		p := filepath.Join(t.TempDir(), "v.mp4")
+		if err := os.WriteFile(p, c.data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if w, h := mp4Size(p); w != c.w || h != c.h {
+			t.Errorf("%s: %d×%d", name, w, h)
+		}
+	}
+	if w, h := mp4Size("/nonexistent"); w != 0 || h != 0 {
+		t.Errorf("no file: %d×%d", w, h)
 	}
 }

@@ -12,7 +12,6 @@ import (
 
 type observedUpload []int
 
-func (o *observedUpload) Preview([]byte)        {}
 func (o *observedUpload) Progress(p int)        { *o = append(*o, p) }
 func (o *observedUpload) BeginSend(string) bool { return true }
 
