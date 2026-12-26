@@ -323,20 +323,15 @@ func (o *callOverlay) apply(c model.Call) {
 // callChatName is the chat list's (or the contact cache's) name of c's
 // peer ("" when unknown).
 func callChatName(h *Host, c model.Call) string {
-	for _, jid := range []string{c.ChatJID, c.PeerJID} {
-		if jid == "" {
-			continue
-		}
+	return callNameOf(c, func(jid string) string {
 		if h != nil && h.sidebar != nil {
 			if chat, ok := h.sidebar.list.chat(jid); ok && chat.Name != "" {
 				return chat.Name
 			}
 		}
-		if n, ok := h.Name(jid); ok && n != "" {
-			return n
-		}
-	}
-	return ""
+		n, _ := h.Name(jid)
+		return n
+	})
 }
 
 // setDevicesOpen slides the device lists open (listing them) or shut.

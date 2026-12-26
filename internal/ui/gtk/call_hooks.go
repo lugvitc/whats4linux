@@ -68,6 +68,9 @@ func registerCallExtensions() {
 		}
 	})
 	registerEventHandler(model.EventLoggedOut, "call-reset", func(h *Host, _ model.Event) {
+		if d := groupCallStateOf(h).dialog; d != nil {
+			d.close()
+		}
 		if ctl := callCtls[h]; ctl != nil {
 			ctl.reset()
 		}

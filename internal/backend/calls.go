@@ -260,6 +260,10 @@ func (b *Backend) RejectCall() error {
 	return markOffline(v.Reject())
 }
 
+// leaveCall ends the current call of an account that goes away. (A variable for
+// the tests.)
+var leaveCall = (*voip.Manager).Leave
+
 // HangUp ends the current call (no-op without one).
 // Performs network and audio I/O; never call it on the GTK main thread.
 func (b *Backend) HangUp() error {

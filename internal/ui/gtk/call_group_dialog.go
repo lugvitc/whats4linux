@@ -40,6 +40,7 @@ type groupCallDialog struct {
 	h     *Host
 	chat  model.Chat
 	video bool
+	gen   uint64 // callCtl.gen when it opened: the account
 	modal *pollModal
 
 	search      *gtk.Text
@@ -93,7 +94,7 @@ func openGroupCallDialog(h *Host, chat model.Chat, video bool) *groupCallDialog 
 		return nil
 	}
 	ctx, stop := context.WithCancel(callCtx(h))
-	d := &groupCallDialog{h: h, chat: chat, video: video, rows: map[uintptr]*groupCallRow{}, picked: map[string]bool{},
+	d := &groupCallDialog{h: h, chat: chat, video: video, gen: callCtlOf(h).gen, rows: map[uintptr]*groupCallRow{}, picked: map[string]bool{},
 		avatars: limitedAvatarContext(h.Context(), ctx), stopAvatars: stop}
 	d.modal = pollShowModal(h, "contact-share-scrim", d.build(), func() {
 		d.closed = true
@@ -469,6 +470,13 @@ func (d *groupCallDialog) placed(err error) {
 	}
 	switch {
 	case d.closed: // called off
+		if cs := callService(d.h); err == nil && cs != nil && d.gen == callCtlOf(d.h).gen {
+			go func() { // the phones ring already
+				if err := cs.HangUp(); err != nil {
+					log.Printf("call: call off a group call: %v", err)
+				}
+			}()
+		}
 	case err != nil:
 		d.fail(callPlaceError(err))
 	default:

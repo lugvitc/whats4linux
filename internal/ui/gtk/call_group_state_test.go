@@ -52,6 +52,8 @@ func TestCallGroupName(t *testing.T) {
 		{model.Call{Group: &model.CallGroup{People: people}, PeerJID: "1@s.whatsapp.net"}, "Zoe", "Zoe and 3 others"},
 		{model.Call{Group: &model.CallGroup{People: people[2:4]}, PeerJID: "3@s.whatsapp.net"}, "Ben", "Ben and 1 other"},
 		{model.Call{Group: &model.CallGroup{People: people[:1]}, PeerJID: "1@s.whatsapp.net"}, "Zoe", "Zoe"},
+		// WhatsApp names the caller by another ID than the chat list.
+		{model.Call{Group: &model.CallGroup{People: []model.CallPerson{{ID: "9@lid", JID: "1@s.whatsapp.net"}, {ID: "8@lid", JID: "3@s.whatsapp.net"}}}, PeerJID: "9:4@lid", ChatJID: "1@s.whatsapp.net"}, "Zoe", "Zoe and 1 other"},
 	} {
 		if got := callDisplayName(tc.c, tc.chat); got != tc.want {
 			t.Errorf("%q, want %q", got, tc.want)
@@ -106,6 +108,11 @@ func TestCallTileIDs(t *testing.T) {
 	g := func(p ...model.CallPerson) *model.CallGroup { return &model.CallGroup{People: p} }
 	off := on("x", false)
 	off.Video = false
+	waits := func(id string) model.CallPerson {
+		p := on(id, false)
+		p.VideoWaits = true
+		return p
+	}
 	away := on("y", false)
 	away.State = model.CallPersonLeft
 	for _, tc := range []struct {
@@ -120,6 +127,7 @@ func TestCallTileIDs(t *testing.T) {
 		{"gone", []string{"c", "b"}, g(on("a", false), on("b", false)), []string{"b", "a"}},
 		{"four, those that can be shown first", nil, g(on("a", true), on("b", false), on("c", false), on("d", false), on("e", false)), []string{"b", "c", "d", "e"}},
 		{"one that breaks makes room", []string{"a", "b", "c", "d"}, g(on("a", true), on("b", false), on("c", false), on("d", false), on("e", false)), []string{"b", "c", "d", "e"}},
+		{"no tile without pictures", []string{"b"}, g(waits("a"), on("b", false), waits("c"), on("d", true)), []string{"b", "d"}},
 		{"and stays without a need", []string{"a", "b"}, g(on("a", true), on("b", false), on("c", false)), []string{"a", "b", "c"}},
 	} {
 		if got := callTileIDs(tc.prev, tc.g); !slices.Equal(got, tc.want) {
@@ -168,5 +176,27 @@ func TestCallNoticeText(t *testing.T) {
 		if title, body := callNoticeText(tc.n); title != tc.title || body != tc.body {
 			t.Errorf("%q %q, want %q %q", title, body, tc.title, tc.body)
 		}
+	}
+}
+
+// Without the group in the chat list the call says how it is called, and is not
+// named after whoever called.
+func TestGroupCallIsNotNamedAfterTheCaller(t *testing.T) {
+	names := map[string]string{"1@s.whatsapp.net": "Ana"}
+	find := func(jid string) string { return names[jid] }
+	c := model.Call{Name: "Hiking", ChatJID: "g@g.us", PeerJID: "1@s.whatsapp.net", Group: &model.CallGroup{JID: "g@g.us"}}
+	if got := callDisplayName(c, callNameOf(c, find)); got != "Hiking" {
+		t.Errorf("%q", got)
+	}
+	c.Group = &model.CallGroup{}
+	if got := callNameOf(c, find); got != "Ana" {
+		t.Errorf("hand-picked: %q", got)
+	}
+	c.Group, c.ChatJID = nil, ""
+	if got := callNameOf(c, find); got != "Ana" {
+		t.Errorf("between two: %q", got)
+	}
+	if got := callNameOf(model.Call{}, find); got != "" {
+		t.Errorf("%q", got)
 	}
 }

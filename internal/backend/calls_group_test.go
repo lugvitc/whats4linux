@@ -35,7 +35,7 @@ func TestCallFromGroup(t *testing.T) {
 	c := b.callFrom(voip.Info{
 		ID: "g1", Peer: dm, ChatJID: group, Direction: model.CallIncoming, State: model.CallStateRinging, Video: true,
 		Group: &voip.Group{JID: group, People: []voip.Person{
-			{JID: "901@lid", Phone: dm, State: voip.PersonJoined, Video: true},
+			{JID: "901@lid", Phone: dm, State: voip.PersonJoined, Video: true, VideoWaits: true},
 			{JID: "902@lid", Phone: groupCallBen + "@s.whatsapp.net", State: voip.PersonRinging, VideoError: true},
 			{JID: groupCallLID + "@lid", State: voip.PersonLeft},
 		}},
@@ -44,7 +44,7 @@ func TestCallFromGroup(t *testing.T) {
 		t.Fatalf("%+v, group %+v", c, c.Group)
 	}
 	want := []model.CallPerson{
-		{ID: "901@lid", JID: dm, Name: "Ana", State: model.CallPersonJoined, Video: true},
+		{ID: "901@lid", JID: dm, Name: "Ana", State: model.CallPersonJoined, Video: true, VideoWaits: true},
 		{ID: "902@lid", JID: groupCallBen + "@s.whatsapp.net", Name: formatPhone(types.NewJID(groupCallBen, types.DefaultUserServer)), State: model.CallPersonRinging, VideoError: true},
 		{ID: groupCallLID + "@lid", JID: groupCallLID + "@lid", State: model.CallPersonLeft},
 	}
@@ -217,5 +217,31 @@ func TestCallNoticeFromWhatsApp(t *testing.T) {
 		case <-deadline:
 			t.Fatal("no notice")
 		}
+	}
+}
+
+// Quitting and logging out leave the call; they do not simply hang up, which
+// would end a group call's ringing on the phone.
+func TestAccountThatGoesAwayLeavesItsCall(t *testing.T) {
+	prev := leaveCall
+	t.Cleanup(func() { leaveCall = prev })
+	var left []*voip.Manager
+	leaveCall = func(m *voip.Manager) error { left = append(left, m); return nil }
+	b, _ := newTestBackend(t)
+	m := &voip.Manager{}
+	b.cur().voip = m
+	if err := b.resetSession(); err != nil {
+		t.Log(err)
+	}
+	if !slices.Equal(left, []*voip.Manager{m}) {
+		t.Fatalf("logout: left %v", left)
+	}
+	next := &voip.Manager{}
+	b.cur().voip = next
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(left, []*voip.Manager{m, next}) {
+		t.Fatalf("quit: left %v", left)
 	}
 }

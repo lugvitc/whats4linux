@@ -56,7 +56,8 @@ func callGroupStatus(c model.Call) string {
 func callWithOthers(c model.Call, name string) string {
 	n := 0
 	for _, p := range c.Group.People {
-		if p.State != model.CallPersonLeft && !callSameUser(p.JID, c.PeerJID) {
+		caller := callSameUser(p.JID, c.PeerJID) || callSameUser(p.ID, c.PeerJID)
+		if p.State != model.CallPersonLeft && !caller {
 			n++
 		}
 	}
@@ -64,6 +65,24 @@ func callWithOthers(c model.Call, name string) string {
 		return name
 	}
 	return fmt.Sprintf(i18n.N("%s and %d other", "%s and %d others", n), name, n)
+}
+
+// callNameOf is the name that find has for c's chat, else for its peer. A group
+// is not named after who called.
+func callNameOf(c model.Call, find func(jid string) string) string {
+	jids := []string{c.ChatJID, c.PeerJID}
+	if c.Group != nil && c.Group.JID != "" {
+		jids = jids[:1]
+	}
+	for _, jid := range jids {
+		if jid == "" {
+			continue
+		}
+		if n := find(jid); n != "" {
+			return n
+		}
+	}
+	return ""
 }
 
 // callPersonName is p's name, else their number.
@@ -135,7 +154,7 @@ func callPeopleLine(g *model.CallGroup) string {
 func callTileIDs(prev []string, g *model.CallGroup) []string {
 	var on []model.CallPerson
 	for _, p := range callPeopleSorted(g) {
-		if p.State == model.CallPersonJoined && p.Video {
+		if p.State == model.CallPersonJoined && p.Video && !p.VideoWaits {
 			on = append(on, p)
 		}
 	}

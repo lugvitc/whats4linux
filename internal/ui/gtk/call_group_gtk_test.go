@@ -244,6 +244,59 @@ func TestGroupCallDialogFailures(t *testing.T) {
 	)...)
 }
 
+// Closing the dialog also calls off a call that was placed a moment before.
+func TestGroupCallDialogClosedTooLate(t *testing.T) {
+	b, _, _ := groupTestSetup(t, 3)
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen(groupTestID),
+		uiStep{"self", func(u *ui) bool { return u.c.host().SelfJID() != "" }},
+		groupTestOpen(headerVideoCall),
+		camDo("closed just after the phones rang", func(u *ui) {
+			d := groupTestDialog(u)
+			d.close()
+			d.placed(nil)
+		}),
+		uiStep{"hung up", func(u *ui) bool { return b.count("hangup") == 1 }},
+		groupTestOpen(headerVideoCall),
+		camDo("placed", func(u *ui) {
+			d := groupTestDialog(u)
+			d.placed(nil)
+			if groupTestDialog(u) != nil {
+				failf("still open")
+			}
+		}),
+		camDo("logged out meanwhile", func(u *ui) {
+			d := &groupCallDialog{h: u.c.host(), closed: true, gen: callCtlOf(u.c.host()).gen - 1}
+			d.placed(nil)
+		}),
+		uiStep{"settled", func(u *ui) bool { return true }},
+		camDo("not hung up", func(u *ui) {
+			if n := b.count("hangup"); n != 1 {
+				failf("hung up %d times", n)
+			}
+		}),
+	)...)
+}
+
+// The names of one account do not stay on the screen after its logout.
+func TestGroupCallDialogClosesOnLogout(t *testing.T) {
+	b, _, _ := groupTestSetup(t, 3)
+	var h *Host
+	var d *groupCallDialog
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen(groupTestID),
+		uiStep{"self", func(u *ui) bool { return u.c.host().SelfJID() != "" }},
+		groupTestOpen(headerVideoCall),
+		camDo("log out", func(u *ui) {
+			h, d = u.c.host(), groupTestDialog(u)
+			b.events <- model.Event{Type: model.EventLoggedOut}
+		}),
+		uiStep{"closed", func(u *ui) bool { return d.closed && groupCallStateOf(h).dialog == nil }},
+	)...)
+}
+
 func TestGroupCallDialogMembers(t *testing.T) {
 	b, _, _ := groupTestSetup(t, model.MaxGroupCall+2)
 	reopen := func(f func()) uiStep {

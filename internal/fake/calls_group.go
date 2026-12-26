@@ -132,9 +132,10 @@ func (b *Backend) setPersonLocked(i int, change func(*model.CallPerson)) {
 	was := p.Video
 	change(p)
 	if p.State != model.CallPersonJoined {
-		p.Video, p.VideoError = false, false
+		p.Video = false
 	}
 	p.VideoError = p.Video && b.noDecoder
+	p.VideoWaits = p.Video && (p.VideoWaits || !was)
 	if !p.Video || !was {
 		b.group.seqs = maps.Clone(b.group.seqs)
 		delete(b.group.seqs, p.ID)
@@ -143,8 +144,28 @@ func (b *Backend) setPersonLocked(i int, change func(*model.CallPerson)) {
 		b.group.seqs[p.ID]++
 		b.call.Video = true
 	}
+	groupCallPlaces(g.People)
 	b.call.Group = &g
 	b.call.VideoActive = slices.ContainsFunc(g.People, func(p model.CallPerson) bool { return p.Video })
+}
+
+// groupCallPictures is how many people's pictures the real backend decodes.
+const groupCallPictures = 4
+
+// groupCallPlaces gives the free places for pictures to people who wait for one.
+func groupCallPlaces(people []model.CallPerson) {
+	free := groupCallPictures
+	for i := range people {
+		if p := &people[i]; p.Video && !p.VideoWaits {
+			free--
+		}
+	}
+	for i := range people {
+		if p := &people[i]; p.VideoWaits && free > 0 {
+			p.VideoWaits = false
+			free--
+		}
+	}
 }
 
 // peopleJoinLocked lets the people of a call that just became active pick up.
@@ -225,6 +246,9 @@ func (b *Backend) CallPersonVideo(id string) (model.VideoFrame, uint64) {
 		return model.VideoFrame{}, 0
 	}
 	i := slices.IndexFunc(b.call.Group.People, func(p model.CallPerson) bool { return p.ID == id })
+	if b.call.Group.People[i].VideoWaits {
+		return model.VideoFrame{}, 0
+	}
 	w, h := b.peerW, b.peerH
 	if w == 0 || h == 0 {
 		w, h = fakeVideoW, fakeVideoH

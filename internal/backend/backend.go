@@ -350,7 +350,7 @@ func (b *Backend) Close() error {
 		loginCancel := b.loginCancel
 		b.lifecycleMu.Unlock()
 		if v := b.vp(); v != nil {
-			_ = v.Hangup()
+			_ = leaveCall(v)
 		}
 		if loginCancel != nil {
 			loginCancel()

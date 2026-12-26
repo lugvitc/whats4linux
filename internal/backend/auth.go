@@ -226,7 +226,7 @@ func (b *Backend) resetSession() error {
 		loginCancel()
 	}
 	if old.voip != nil {
-		_ = old.voip.Hangup()
+		_ = leaveCall(old.voip)
 	}
 	if old.wa != nil {
 		old.wa.Disconnect()

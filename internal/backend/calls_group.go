@@ -99,7 +99,7 @@ func (b *Backend) callGroup(info voip.Info) *model.CallGroup {
 	}
 	for _, p := range info.Group.People {
 		jid, name := b.callPerson(p.JID, p.Phone)
-		g.People = append(g.People, model.CallPerson{ID: p.JID, JID: jid, Name: name, State: p.State, Video: p.Video, VideoError: p.VideoError})
+		g.People = append(g.People, model.CallPerson{ID: p.JID, JID: jid, Name: name, State: p.State, Video: p.Video, VideoError: p.VideoError, VideoWaits: p.VideoWaits})
 	}
 	return g
 }

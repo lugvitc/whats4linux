@@ -250,3 +250,52 @@ func TestGroupCallScenarios(t *testing.T) {
 		}
 	}
 }
+
+// As many people's pictures are shown as the real backend decodes. Who turns
+// their camera on later waits until somebody else's goes off.
+func TestGroupCallPicturesAreLimited(t *testing.T) {
+	people := make([]model.CallPerson, groupCallPictures+2)
+	b := newMB(t, "m6")
+	who := groupCallMembers(t, b, GroupChatID)
+	b.SimulateIncomingGroupCall(GroupChatID, who[0], false)
+	if err := b.AnswerCall(); err != nil {
+		t.Fatal(err)
+	}
+	callUntil(t, b, inState(model.CallStateActive))
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i := range people {
+		people[i] = model.CallPerson{ID: string(rune('a' + i)), State: model.CallPersonJoined}
+	}
+	b.call.Group = &model.CallGroup{JID: GroupChatID, People: people}
+	waits := func() (out string) {
+		for _, p := range b.call.Group.People {
+			if p.VideoWaits {
+				out += p.ID
+			}
+		}
+		return out
+	}
+	turn := func(i int, on bool) { b.setPersonLocked(i, func(p *model.CallPerson) { p.Video = on }) }
+	picture := func(id string) bool {
+		b.mu.Unlock()
+		defer b.mu.Lock()
+		_, seq := b.CallPersonVideo(id)
+		return seq != 0
+	}
+	for i := len(people) - 1; i >= 0; i-- {
+		turn(i, true)
+	}
+	if got := waits(); got != "ab" || picture("a") || !picture("f") {
+		t.Fatalf("waiting %q", got)
+	}
+	turn(0, true) // nothing new
+	turn(1, false)
+	if got := waits(); got != "a" {
+		t.Fatalf("waiting %q", got)
+	}
+	turn(5, false)
+	if got := waits(); got != "" || !picture("a") || picture("f") {
+		t.Fatalf("waiting %q", got)
+	}
+}
