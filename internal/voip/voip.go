@@ -662,10 +662,9 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 		<-started // history/CallStarted must exist before an upgrade is persisted
 		m.onVideoState(call, st)
 	})
-	call.OnGroupState(func(st meowcaller.GroupCallState) {
-		<-started
-		m.onGroupState(call, st)
-	})
+	// The library reports the people it knows of right here, before this
+	// returns: waiting for started would be waiting for ourselves.
+	call.OnGroupState(func(st meowcaller.GroupCallState) { m.onGroupState(call, st) })
 	call.OnEnd(func(reason string) {
 		log.Printf("voip: call %s ended: %s", call.ID(), reason)
 		state := "ended"

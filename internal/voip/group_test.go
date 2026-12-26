@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	meowcaller "github.com/purpshell/meowcaller"
 	"go.mau.fi/whatsmeow"
@@ -830,4 +832,30 @@ func (h *groupHistoryStub) started() []groupHistoryCall {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.calls)
+}
+
+// A real group call knows its people from the start, and the library reports
+// them while we register for changes. Every group call hung on that.
+func TestGroupCallWithKnownPeopleIsAdopted(t *testing.T) {
+	for _, direction := range []string{"outgoing", "incoming"} {
+		s, m := groupTestInstall(t), groupTestManager()
+		st := groupTestState(1, groupTestBen, "ringing", groupTestCem, "ringing")
+		call := &meowcaller.Call{}
+		s.states[call] = st
+		f := reflect.ValueOf(call).Elem().FieldByName("groupState")
+		reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Set(reflect.ValueOf(&st))
+		done := make(chan error, 1)
+		go func() { done <- m.adopt(call, direction, groupTestJID) }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: adopt waits for itself", direction)
+		}
+		if g := m.Info().Group; g == nil || len(g.People) != 2 || g.JID != groupTestJID {
+			t.Fatalf("%s: %+v", direction, g)
+		}
+	}
 }
