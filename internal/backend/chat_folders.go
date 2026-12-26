@@ -2,6 +2,8 @@ package backend
 
 import (
 	"cmp"
+	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -14,6 +16,8 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
+
+var _ model.ChatFolderEditor = (*Backend)(nil)
 
 type folderKey struct{}
 type chatLabel struct {
@@ -179,4 +183,143 @@ func (b *Backend) ChatFolders() model.ChatFolders {
 		return cmp.Or(cmp.Compare(order(a.ID), order(b.ID)), cmp.Compare(a.ID, b.ID))
 	})
 	return out
+}
+
+// CreateChatFolder creates a new WhatsApp custom list (label) and syncs it
+// over app state (WAPatchRegular).
+func (b *Backend) CreateChatFolder(ctx context.Context, name string) (model.ChatFolder, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return model.ChatFolder{}, fmt.Errorf("%w: list name is required", model.ErrInvalid)
+	}
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return model.ChatFolder{}, opErr
+	}
+	defer done()
+	client, err := b.loggedIn()
+	if err != nil {
+		return model.ChatFolder{}, err
+	}
+
+	s := b.folders()
+	s.mu.Lock()
+	nextID := 1
+	for id := range s.labels {
+		if n, err := strconv.Atoi(id); err == nil && n >= nextID {
+			nextID = n + 1
+		}
+	}
+	id := strconv.Itoa(nextID)
+	s.labels[id] = &chatLabel{
+		name:  name,
+		kind:  waSyncAction.LabelEditAction_CUSTOM,
+		order: int32(nextID),
+		chats: map[string]bool{},
+	}
+	s.mu.Unlock()
+	b.publish(model.Event{Type: model.EventChatFolders})
+
+	patch := appstate.BuildLabelEdit(id, name, 0, false)
+	if err := client.SendAppState(ctx, patch); err != nil {
+		return model.ChatFolder{ID: id, Name: name, Chats: map[string]bool{}}, markOffline(err)
+	}
+	return model.ChatFolder{ID: id, Name: name, Chats: map[string]bool{}}, nil
+}
+
+// RenameChatFolder updates the name of an existing custom list (label).
+func (b *Backend) RenameChatFolder(ctx context.Context, id, name string) error {
+	id = strings.TrimSpace(id)
+	name = strings.TrimSpace(name)
+	if id == "" || name == "" {
+		return fmt.Errorf("%w: list id and name are required", model.ErrInvalid)
+	}
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	client, err := b.loggedIn()
+	if err != nil {
+		return err
+	}
+
+	s := b.folders()
+	s.mu.Lock()
+	if l := s.labels[id]; l != nil {
+		l.name = name
+	}
+	s.mu.Unlock()
+	b.publish(model.Event{Type: model.EventChatFolders})
+
+	return markOffline(client.SendAppState(ctx, appstate.BuildLabelEdit(id, name, 0, false)))
+}
+
+// DeleteChatFolder removes a custom list (label) and syncs the deletion.
+func (b *Backend) DeleteChatFolder(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("%w: list id is required", model.ErrInvalid)
+	}
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	client, err := b.loggedIn()
+	if err != nil {
+		return err
+	}
+
+	s := b.folders()
+	s.mu.Lock()
+	var oldName string
+	if l := s.labels[id]; l != nil {
+		oldName = l.name
+		delete(s.labels, id)
+	}
+	s.mu.Unlock()
+	b.publish(model.Event{Type: model.EventChatFolders})
+
+	return markOffline(client.SendAppState(ctx, appstate.BuildLabelEdit(id, oldName, 0, true)))
+}
+
+// SetChatFolderMember adds or removes chatID from list folderID and syncs it.
+func (b *Backend) SetChatFolderMember(ctx context.Context, folderID, chatID string, member bool) error {
+	folderID = strings.TrimSpace(folderID)
+	chatID = strings.TrimSpace(chatID)
+	if folderID == "" || chatID == "" {
+		return model.ErrInvalid
+	}
+	jid, err := types.ParseJID(chatID)
+	if err != nil {
+		return fmt.Errorf("%w: invalid chat JID", model.ErrInvalid)
+	}
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	client, err := b.loggedIn()
+	if err != nil {
+		return err
+	}
+
+	canon := b.canon(jid).String()
+	s := b.folders()
+	s.mu.Lock()
+	if l := s.labels[folderID]; l != nil {
+		if l.chats == nil {
+			l.chats = map[string]bool{}
+		}
+		if member {
+			l.chats[canon] = true
+		} else {
+			delete(l.chats, canon)
+		}
+	}
+	s.mu.Unlock()
+	b.publish(model.Event{Type: model.EventChatFolders})
+
+	return markOffline(client.SendAppState(ctx, appstate.BuildLabelChat(jid, folderID, member)))
 }

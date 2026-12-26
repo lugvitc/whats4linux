@@ -1,0 +1,450 @@
+/* Business tools rail tab drawer and shared right-pane sub-pages. */
+
+/* ---------- left drawer ---------- */
+
+.biz-tools-tab {
+  background-color: @panel;
+  color: @primary;
+}
+
+.dark .biz-tools-tab {
+  background-color: @panel_dark;
+  color: @dark_text;
+}
+
+.biz-tools-header {
+  min-height: 64px;
+  padding: 0 20px;
+}
+
+.biz-tools-title {
+  font-size: 22px;
+  font-weight: 700;
+  color: @primary;
+}
+
+.dark .biz-tools-title {
+  color: @dark_text;
+}
+
+.biz-tools-drawer {
+  padding: 4px 0 16px;
+}
+
+.biz-tools-section {
+  padding: 6px 10px;
+}
+
+.biz-tools-section-heading {
+  padding: 8px 12px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: @secondary;
+}
+
+.dark .biz-tools-section-heading {
+  color: @secondary_dark;
+}
+
+.biz-tools-divider {
+  min-height: 1px;
+  margin: 4px 16px;
+  background-color: @divider;
+}
+
+.dark .biz-tools-divider {
+  background-color: @divider_dark;
+}
+
+button.biz-tools-row {
+  padding: 10px 12px;
+  border: none;
+  border-radius: 12px;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  color: inherit;
+}
+
+button.biz-tools-row:hover {
+  background-color: @hover;
+}
+
+.dark button.biz-tools-row:hover {
+  background-color: @hover_dark;
+}
+
+button.biz-tools-row.selected {
+  background-color: @light_secondary;
+}
+
+.dark button.biz-tools-row.selected {
+  background-color: @dark_tertiary;
+}
+
+button.biz-tools-row:focus-visible {
+  outline: 2px solid @accent;
+  outline-offset: -2px;
+}
+
+.biz-tools-row-icon {
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 999px;
+  color: @secondary;
+}
+
+.dark .biz-tools-row-icon {
+  color: @secondary_dark;
+}
+
+button.biz-tools-row.selected .biz-tools-row-icon {
+  color: @accent;
+}
+
+.dark button.biz-tools-row.selected .biz-tools-row-icon {
+  color: @accent;
+}
+
+.biz-tools-row-title {
+  font-size: 15px;
+  font-weight: 500;
+  color: @primary;
+}
+
+.dark .biz-tools-row-title {
+  color: @dark_text;
+}
+
+.biz-tools-row-subtitle {
+  font-size: 13px;
+  color: @secondary;
+}
+
+.dark .biz-tools-row-subtitle {
+  color: @secondary_dark;
+}
+
+/* ---------- shared right-pane pages ---------- */
+
+.biz-page {
+  background-color: @light_secondary;
+  color: @primary;
+}
+
+.dark .biz-page {
+  background-color: @panel_dark;
+  color: @dark_text;
+}
+
+.biz-welcome-icon {
+  color: @secondary;
+  margin-bottom: 8px;
+}
+
+.dark .biz-welcome-icon {
+  color: @secondary_dark;
+}
+
+.biz-welcome-title {
+  font-size: 28px;
+  font-weight: 300;
+  color: @primary;
+}
+
+.dark .biz-welcome-title {
+  color: @dark_text;
+}
+
+.biz-welcome-text {
+  font-size: 14px;
+  color: @secondary;
+}
+
+.dark .biz-welcome-text {
+  color: @secondary_dark;
+}
+
+.biz-page-header {
+  min-height: 60px;
+  padding: 12px 28px;
+  background-color: @panel;
+  border-bottom: 1px solid @divider;
+}
+
+.dark .biz-page-header {
+  background-color: @sheet_dark;
+  border-bottom-color: @divider_dark;
+}
+
+.biz-page-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: @primary;
+}
+
+.dark .biz-page-title {
+  color: @dark_text;
+}
+
+.biz-page-subtitle {
+  font-size: 13px;
+  color: @secondary;
+}
+
+.dark .biz-page-subtitle {
+  color: @secondary_dark;
+}
+
+.biz-page-body {
+  padding: 24px 28px;
+}
+
+.biz-page-content {
+  padding: 24px 28px 32px;
+}
+
+.biz-agent-wrap {
+  padding: 32px 28px;
+}
+
+.biz-columns {
+  padding: 24px 28px;
+}
+
+.biz-card {
+  padding: 22px 24px;
+  border-radius: 16px;
+  background-color: @panel;
+  border: 1px solid @divider;
+}
+
+.dark .biz-card {
+  background-color: @sheet_dark;
+  border-color: @divider_dark;
+}
+
+.biz-empty-card {
+  padding: 32px 28px;
+}
+
+.biz-agent-card {
+  padding: 32px 28px;
+}
+
+.biz-qr-frame {
+  padding: 16px;
+  border-radius: 14px;
+  background-color: #ffffff;
+  border: 1px solid @divider;
+}
+
+.biz-qr-url {
+  font-size: 13px;
+  font-weight: 500;
+  color: @primary;
+}
+
+.biz-empty-icon {
+  min-width: 56px;
+  min-height: 56px;
+  border-radius: 999px;
+  background-color: alpha(@accent, 0.14);
+  color: @action;
+}
+
+.dark .biz-empty-icon {
+  background-color: alpha(@accent, 0.18);
+  color: @accent;
+}
+
+.biz-card-icon {
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 10px;
+  background-color: @light_secondary;
+  color: @secondary;
+}
+
+.dark .biz-card-icon {
+  background-color: @dark_tertiary;
+  color: @secondary_dark;
+}
+
+.biz-card-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: @primary;
+}
+
+.dark .biz-card-title {
+  color: @dark_text;
+}
+
+.biz-card-subtitle {
+  font-size: 13px;
+  color: @secondary;
+}
+
+.dark .biz-card-subtitle {
+  color: @secondary_dark;
+}
+
+.biz-muted {
+  font-size: 13px;
+  color: @secondary;
+}
+
+.dark .biz-muted {
+  color: @secondary_dark;
+}
+
+.biz-divider {
+  min-height: 1px;
+  background-color: @divider;
+}
+
+.dark .biz-divider {
+  background-color: @divider_dark;
+}
+
+.biz-preview-card {
+  padding: 16px;
+  border-radius: 12px;
+  background-color: @light_secondary;
+  border: 1px solid @divider;
+}
+
+.dark .biz-preview-card {
+  background-color: @dark_tertiary;
+  border-color: @divider_dark;
+}
+
+.biz-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background-color: @light_secondary;
+  color: @secondary;
+}
+
+.dark .biz-badge {
+  background-color: @dark_tertiary;
+  color: @secondary_dark;
+}
+
+.biz-footer {
+  padding: 12px 24px;
+  background-color: @panel;
+  border-top: 1px solid @divider;
+}
+
+.dark .biz-footer {
+  background-color: @sheet_dark;
+  border-top-color: @divider_dark;
+}
+
+/* ---------- buttons ---------- */
+
+button.biz-btn-primary {
+  min-height: 38px;
+  padding: 0 20px;
+  border-radius: 999px;
+  border: none;
+  background-color: @accent;
+  background-image: none;
+  box-shadow: none;
+  color: @on_accent;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+button.biz-btn-primary:hover {
+  opacity: 0.92;
+}
+
+button.biz-btn-primary:disabled {
+  opacity: 0.45;
+}
+
+button.biz-btn-primary:focus-visible {
+  outline: 2px solid @accent;
+  outline-offset: 2px;
+}
+
+button.biz-btn-secondary {
+  min-height: 38px;
+  padding: 0 20px;
+  border-radius: 999px;
+  border: 1px solid @divider;
+  background-color: @panel;
+  background-image: none;
+  box-shadow: none;
+  color: @primary;
+  font-weight: 500;
+  font-size: 14px;
+}
+
+.dark button.biz-btn-secondary {
+  border-color: @divider_dark;
+  background-color: @dark_tertiary;
+  color: @dark_text;
+}
+
+button.biz-btn-secondary:hover {
+  background-color: @hover;
+}
+
+.dark button.biz-btn-secondary:hover {
+  background-color: @hover_dark;
+}
+
+button.biz-btn-link {
+  padding: 0;
+  border: none;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  color: @accent;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+button.biz-btn-link:hover {
+  text-decoration: underline;
+}
+
+/* ---------- inputs & QR frame ---------- */
+
+.biz-entry {
+  border-radius: 10px;
+  border: 1px solid @divider;
+  background-color: @panel;
+  color: @primary;
+}
+
+.dark .biz-entry {
+  border-color: @divider_dark;
+  background-color: @panel_dark;
+  color: @dark_text;
+}
+
+.biz-qr-frame {
+  padding: 16px;
+  border-radius: 16px;
+  background-color: #ffffff;
+  border: 1px solid @divider;
+}
+
+.dark .biz-qr-frame {
+  border-color: @divider_dark;
+}
+
+.biz-empty-icon {
+  color: @secondary;
+}
+
+.dark .biz-empty-icon {
+  color: @secondary_dark;
+}

@@ -1,0 +1,128 @@
+/* Select-chats bulk bar, New group dialog, and App lock dialog.
+ * The header ⋮ overflow menu itself reuses the native popover.chat-menu,
+ * popover.header-chat-menu, and button.msg-action styles from
+ * message-features-menu.css so it matches the rest of the app exactly. */
+
+popover.header-chat-menu button.msg-action {
+	padding: 8px 12px;
+	min-height: 0;
+}
+
+/* Select chats bulk action bar */
+.select-chats-bar {
+	background-color: @panel;
+	border-bottom: 1px solid @divider;
+	padding: 8px 12px;
+}
+
+.dark .select-chats-bar {
+	background-color: @sheet_dark;
+	border-bottom-color: @divider_dark;
+}
+
+.select-chats-count {
+	font-size: 13px;
+	font-weight: 600;
+	color: @primary;
+}
+
+.dark .select-chats-count {
+	color: @dark_text;
+}
+
+button.select-chats-btn {
+	background: transparent;
+	border: 1px solid @divider;
+	border-radius: 16px;
+	padding: 4px 10px;
+	min-height: 28px;
+	font-size: 12px;
+	font-weight: 500;
+	color: @primary;
+}
+
+.dark button.select-chats-btn {
+	border-color: @divider_dark;
+	color: @dark_text;
+}
+
+button.select-chats-btn:hover {
+	background-color: @hover;
+}
+
+.dark button.select-chats-btn:hover {
+	background-color: @hover_dark;
+}
+
+button.select-chats-btn.primary {
+	background-color: @accent;
+	border-color: @accent;
+	color: @on_accent;
+}
+
+button.select-chats-btn.primary:hover {
+	opacity: 0.92;
+}
+
+/* Selected chat row highlight while in select mode */
+.chat-row-selected {
+	background-color: alpha(@accent, 0.14);
+	border-radius: 8px;
+}
+
+/* App lock & New group dialogs */
+.app-lock-dialog,
+.new-group-dialog {
+	background-color: @panel;
+	color: @primary;
+	padding: 20px 24px;
+}
+
+.dark .app-lock-dialog,
+.dark .new-group-dialog {
+	background-color: @sheet_dark;
+	color: @dark_text;
+}
+
+.app-lock-title {
+	font-size: 18px;
+	font-weight: 600;
+	color: @primary;
+}
+
+.dark .app-lock-title {
+	color: @dark_text;
+}
+
+.app-lock-sub {
+	font-size: 13px;
+	color: @secondary;
+}
+
+.dark .app-lock-sub {
+	color: @dark_muted;
+}
+
+.app-lock-error {
+	font-size: 12px;
+	color: @destructive;
+}
+
+.dark .app-lock-error {
+	color: @destructive_dark;
+}
+
+.new-group-list {
+	background-color: @panel;
+	border: 1px solid @divider;
+	border-radius: 8px;
+}
+
+.dark .new-group-list {
+	background-color: @sheet_dark;
+	border-color: @divider_dark;
+}
+
+.new-group-member-row {
+	padding: 6px 10px;
+}
