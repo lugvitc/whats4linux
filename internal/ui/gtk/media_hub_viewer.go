@@ -351,7 +351,13 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 	stage.Append(mediaFrame)
 	stage.Append(nextBtn)
 	root.Append(stage)
-	root.Append(captionLbl)
+
+	capScroll := gtk.NewScrolledWindow()
+	capScroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
+	capScroll.SetPropagateNaturalHeight(true)
+	capScroll.SetMaxContentHeight(96)
+	capScroll.SetChild(captionLbl)
+	root.Append(capScroll)
 
 	// --- Bottom filmstrip ---
 	for i, item := range list {
