@@ -1654,6 +1654,12 @@ func (t *mediaHubTab) buildItemMenuPopover(parent gtk.Widgetter, m model.Message
 }
 
 func (t *mediaHubTab) bestThumbPath(m model.Message) string {
+	// Prefer full-resolution LocalPath for images so square tiles are crisp up to 512px+.
+	if m.Media != nil && m.Kind == model.KindImage && m.Media.LocalPath != "" {
+		if _, err := os.Stat(m.Media.LocalPath); err == nil {
+			return m.Media.LocalPath
+		}
+	}
 	t.thumbMu.Lock()
 	cached := t.thumbCache[m.ID]
 	t.thumbMu.Unlock()
@@ -1662,19 +1668,32 @@ func (t *mediaHubTab) bestThumbPath(m model.Message) string {
 			return cached
 		}
 	}
-	if m.Media != nil {
-		if m.Media.ThumbPath != "" {
-			if _, err := os.Stat(m.Media.ThumbPath); err == nil {
-				return m.Media.ThumbPath
-			}
-		}
-		if m.Kind == model.KindImage && m.Media.LocalPath != "" {
-			if _, err := os.Stat(m.Media.LocalPath); err == nil {
-				return m.Media.LocalPath
-			}
+	if m.Media != nil && m.Media.ThumbPath != "" {
+		if _, err := os.Stat(m.Media.ThumbPath); err == nil {
+			return m.Media.ThumbPath
 		}
 	}
 	return ""
+}
+
+func (t *mediaHubTab) hasHiResThumb(m model.Message) bool {
+	if m.Media == nil {
+		return false
+	}
+	if m.Kind == model.KindImage && m.Media.LocalPath != "" {
+		if _, err := os.Stat(m.Media.LocalPath); err == nil {
+			return true
+		}
+	}
+	t.thumbMu.Lock()
+	cached := t.thumbCache[m.ID]
+	t.thumbMu.Unlock()
+	if cached != "" && cached != m.Media.ThumbPath {
+		if _, err := os.Stat(cached); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *mediaHubTab) fetchTileThumbAsync(m model.Message, btn *gtk.Button, gen uint64) {
@@ -1703,14 +1722,20 @@ func (t *mediaHubTab) fetchTileThumbAsync(m model.Message, btn *gtk.Button, gen 
 		t.thumbSem <- struct{}{}
 		defer func() { <-t.thumbSem }()
 
-		ctx, cancel := context.WithTimeout(ctxOf(c), 12*time.Second)
+		ctx, cancel := context.WithTimeout(ctxOf(c), 15*time.Second)
 		defer cancel()
-		path, err := svc.MediaThumbnail(ctx, m.ChatID, m.ID)
-		if err != nil || path == "" {
-			if m.Kind == model.KindImage {
-				if md, ferr := svc.FetchMedia(ctx, m.ChatID, m.ID); ferr == nil && md.LocalPath != "" {
-					path = md.LocalPath
-				}
+		var path string
+		isFull := false
+		// For images, fetch full-resolution file so tiles render crisp (256-512px+) instead of tiny JPEGThumbnail.
+		if m.Kind == model.KindImage {
+			if md, ferr := svc.FetchMedia(ctx, m.ChatID, m.ID); ferr == nil && md.LocalPath != "" {
+				path = md.LocalPath
+				isFull = true
+			}
+		}
+		if path == "" {
+			if tp, err := svc.MediaThumbnail(ctx, m.ChatID, m.ID); err == nil && tp != "" {
+				path = tp
 			}
 		}
 		if path == "" {
@@ -1725,9 +1750,14 @@ func (t *mediaHubTab) fetchTileThumbAsync(m model.Message, btn *gtk.Button, gen 
 
 		glibv2.IdleAdd(func() {
 			for i := range t.msgs {
-				if t.msgs[i].ID == m.ID && t.msgs[i].Media != nil && t.msgs[i].Media.ThumbPath == "" {
+				if t.msgs[i].ID == m.ID && t.msgs[i].Media != nil {
 					cp := *t.msgs[i].Media
-					cp.ThumbPath = path
+					if isFull {
+						cp.LocalPath = path
+						cp.State = model.MediaReady
+					} else if cp.ThumbPath == "" {
+						cp.ThumbPath = path
+					}
 					t.msgs[i].Media = &cp
 					break
 				}
@@ -1805,6 +1835,10 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 		pic.SetHAlign(gtk.AlignFill)
 		pic.SetVAlign(gtk.AlignFill)
 		btn.SetChild(pic)
+		// Upgrade embedded low-res ThumbPath to full-resolution image in the background.
+		if m.Kind == model.KindImage && !t.hasHiResThumb(m) {
+			t.fetchTileThumbAsync(m, btn, gen)
+		}
 	} else {
 		bg := gtk.NewBox(gtk.OrientationVertical, 6)
 		bg.AddCSSClass("media-hub-tile-placeholder")
