@@ -1740,6 +1740,8 @@ func (t *mediaHubTab) fetchTileThumbAsync(m model.Message, btn *gtk.Button, gen 
 			pic.SetCanShrink(true)
 			pic.SetHExpand(true)
 			pic.SetVExpand(true)
+			pic.SetHAlign(gtk.AlignFill)
+			pic.SetVAlign(gtk.AlignFill)
 			btn.SetChild(pic)
 		})
 	}()
@@ -1768,6 +1770,8 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 		pic.SetCanShrink(true)
 		pic.SetHExpand(true)
 		pic.SetVExpand(true)
+		pic.SetHAlign(gtk.AlignFill)
+		pic.SetVAlign(gtk.AlignFill)
 		btn.SetChild(pic)
 	} else {
 		bg := gtk.NewBox(gtk.OrientationVertical, 6)
@@ -2014,8 +2018,8 @@ func (t *mediaHubTab) attachTableRow(tbl *gtk.Grid, rowIdx int, m model.Message)
 	col2.SetSizeRequest(200, -1)
 	attachClick(col2)
 
-	captionText := strings.TrimSpace(m.Text)
-	if isLinks && captionText != "" && captionText == link {
+	captionText := strings.Join(strings.Fields(m.Text), " ")
+	if isLinks && captionText != "" && captionText == strings.TrimSpace(link) {
 		captionText = ""
 	}
 	capLbl := gtk.NewLabel(i18n.T("No caption"))
@@ -2028,6 +2032,8 @@ func (t *mediaHubTab) attachTableRow(tbl *gtk.Grid, rowIdx int, m model.Message)
 	capLbl.SetXAlign(0)
 	capLbl.SetVAlign(gtk.AlignCenter)
 	capLbl.SetHExpand(true)
+	capLbl.SetWrap(true)
+	capLbl.SetWrapMode(pango.WrapWordChar)
 	capLbl.SetMaxWidthChars(30)
 	capLbl.SetEllipsize(pango.EllipsizeEnd)
 	capLbl.SetLines(2)
