@@ -19,6 +19,7 @@ type uploadLog struct {
 	mu       sync.Mutex
 	progress []int
 	ids      []string
+	failed   []error
 	refuse   bool
 	onStep   func()
 }
@@ -30,6 +31,12 @@ func (l *uploadLog) Progress(p int) {
 	if l.onStep != nil {
 		l.onStep()
 	}
+}
+
+func (l *uploadLog) Fail(err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.failed = append(l.failed, err)
 }
 
 func (l *uploadLog) BeginSend(id string) bool {

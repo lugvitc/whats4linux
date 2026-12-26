@@ -353,6 +353,9 @@ func (b *Backend) SendAlbum(ctx context.Context, chatID string, items []model.Al
 			continue
 		}
 		ready[i], out[i].Err = b.uploadMedia(it.Context, chatID, it.Attachment)
+		if o := model.UploadFrom(it.Context); o != nil && out[i].Err != nil && it.Context.Err() == nil {
+			o.Fail(out[i].Err)
+		}
 	}
 	n := 0
 	for i, s := range ready {

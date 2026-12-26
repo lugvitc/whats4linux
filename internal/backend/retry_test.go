@@ -76,6 +76,7 @@ func TestRetryFailedForwardSameID(t *testing.T) {
 type rejectUpload struct{ id string }
 
 func (o *rejectUpload) Progress(int)             {}
+func (o *rejectUpload) Fail(error)               {}
 func (o *rejectUpload) BeginSend(id string) bool { o.id = id; return false }
 
 func TestUploadCancelledAtHandoff(t *testing.T) {

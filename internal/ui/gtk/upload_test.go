@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -47,8 +49,13 @@ func newUploadHarness(t *testing.T, albums bool) *uploadHarness {
 	end := time.Date(2026, 12, 11, 11, 0, 0, 0, time.UTC)
 	h := &uploadHarness{harness: newHarness(t, &stubBackend{fetch: pagedFetch(mkMsgs(chatA.ID, 2, end, "a"))}), sender: &uploadSender{}}
 	h.k.after = func(_ time.Duration, f func()) func() {
-		h.timers = append(h.timers, f)
-		return func() {}
+		stopped := false
+		h.timers = append(h.timers, func() {
+			if !stopped {
+				f()
+			}
+		})
+		return func() { stopped = true }
 	}
 	h.ctl = &attachCtl{deps: attachDeps{
 		service: func() model.MediaService {
@@ -408,10 +415,12 @@ func TestUploadOverlay(t *testing.T) {
 	show := func(j *uploadJob) string { ov, p := j.overlay(); return fmt.Sprint(ov, p) }
 	none := fmt.Sprint(view.OverlayNone, 0)
 	jobs[0].attempt.Progress(30)
-	if len(h.timers) != 1 || show(jobs[0]) != none {
-		t.Fatalf("%d timers, %s at once", len(h.timers), show(jobs[0]))
+	if got := show(jobs[0]); got != none {
+		t.Fatalf("%s at once", got)
 	}
-	h.timers[0]()
+	for _, f := range h.timers {
+		f()
+	}
 	for _, p := range []int{20, 45, 200} { // never back, never complete
 		jobs[0].attempt.Progress(p)
 	}
@@ -563,4 +572,290 @@ func TestDownloadsOfAnUpload(t *testing.T) {
 	if d.Thumbnail("a", "upload", func(p string) { thumb = p }); thumb != "/later" {
 		t.Fatalf("thumbnail %q", thumb)
 	}
+}
+
+// A photo deleted while the rest of its album is still sent is gone.
+func TestUploadedMessageDeletedMeanwhile(t *testing.T) {
+	h := newUploadHarness(t, true)
+	h.queue(photo("/1"), photo("/2"), photo("/3"))
+	h.sender.send = func(items []model.AlbumItem, _ model.SendOptions) []model.AlbumResult {
+		first := h.deliver(items[:1], func(string) {})
+		h.k.apply(model.Event{Type: model.EventMessageRemoved, ChatID: chatA.ID, MessageIDs: []string{"real-1"}})
+		if ids := rowFiles(h.s.last(t).rows); slices.Contains(ids, "real-1") || len(ids) != 4 {
+			t.Errorf("after the deletion: %v", ids)
+		}
+		return append(first, h.deliver(items[1:], func(string) {})...)
+	}
+	h.runWork()
+	if ids := rowFiles(h.s.last(t).rows); !slices.Equal(ids[2:], []string{"real-2", "real-3"}) {
+		t.Fatalf("files %v", ids)
+	}
+}
+
+// rowFiles lists the message IDs of the rows and of the albums' files.
+func rowFiles(rows []view.Row) []string {
+	var out []string
+	for _, r := range rows {
+		switch {
+		case r.Kind != view.RowMessage:
+		case len(r.Album) > 0:
+			for _, m := range r.Album {
+				out = append(out, m.ID)
+			}
+		default:
+			out = append(out, r.Msg.ID)
+		}
+	}
+	return out
+}
+
+// Sent while another chat was open and older than the page loaded then: it
+// is not shown as if it were still on its way.
+func TestUploadSentUnseen(t *testing.T) {
+	h := newUploadHarness(t, true)
+	h.queue(photo("/1"), photo("/2"))
+	h.sender.send = func(items []model.AlbumItem, _ model.SendOptions) []model.AlbumResult {
+		h.k.open(chatB)
+		h.pump(1)
+		out := h.deliver(items[:1], func(string) {})
+		h.k.open(chatA) // the stub's page has neither
+		h.pump(1)
+		if ids := rowFiles(h.s.last(t).rows); len(ids) != 3 || !strings.HasPrefix(ids[2], "upload-") {
+			t.Errorf("files %v", ids)
+		}
+		return append(out, h.deliver(items[1:], func(string) {})...)
+	}
+	h.runWork()
+}
+
+// The end of an upload does not take the user away from what they read:
+// only sending does.
+func TestUploadEndKeepsTheScrollPosition(t *testing.T) {
+	h := newUploadHarness(t, true)
+	h.queue(photo("/1"), photo("/2"))
+	n := len(h.s.rows)
+	h.sender.send = func(items []model.AlbumItem, _ model.SendOptions) []model.AlbumResult {
+		return h.deliver(items, func(string) {})
+	}
+	h.runWork()
+	for _, c := range h.s.rows[n:] {
+		if c.upd != updInPlace {
+			t.Fatalf("published with %v", c.upd)
+		}
+	}
+}
+
+func (h *uploadHarness) window(b *windowBackend) {
+	h.k.c.Backend = b
+	h.k.open(chatA)
+	h.pump(1)
+	h.k.showWindow("a0100", func(bool) {})
+	h.pump(1)
+	if !h.k.hasNewer {
+		h.t.Fatal("not detached")
+	}
+}
+
+func TestUploadEndKeepsTheHistoryWindow(t *testing.T) {
+	h := newUploadHarness(t, false)
+	b := newWindowBackend(mkMsgs(chatA.ID, 300, h.now.Add(-time.Hour), "a"))
+	h.queue(photo("/1"))
+	h.window(b)
+	first, calls := shape(h.s.last(t).rows), len(b.fetches)
+	h.sender.send = func(items []model.AlbumItem, _ model.SendOptions) []model.AlbumResult {
+		return h.deliver(items, func(stage string) {
+			if stage == "begun" {
+				b.add(h.message("real-1", items[0].Attachment))
+			}
+		})
+	}
+	h.runWork()
+	if !h.k.hasNewer || len(b.fetches) != calls || !slices.Equal(shape(h.s.last(t).rows), first) {
+		t.Fatalf("left the window: detached %v, %d fetches", h.k.hasNewer, len(b.fetches)-calls)
+	}
+}
+
+// Files on their way show again as soon as the newest message does.
+func TestUploadShowsAfterTheHistoryWindow(t *testing.T) {
+	for name, after := range map[string]int{"last page": 20, "empty page": 0} {
+		t.Run(name, func(t *testing.T) {
+			h := newUploadHarness(t, false)
+			all := mkMsgs(chatA.ID, 300, h.now.Add(-time.Hour), "a")
+			b := newWindowBackend(all)
+			j := h.queue(photo("/1"))[0]
+			h.window(b)
+			h.k.windowEnd = model.CursorOf(all[len(all)-1-after])
+			if !h.k.loadNewer() {
+				t.Fatal("no newer page")
+			}
+			h.pump(1)
+			if h.k.hasNewer {
+				t.Fatal("still detached")
+			}
+			if ids := rowFiles(h.s.last(t).rows); ids[len(ids)-1] != j.msg.ID {
+				t.Fatalf("last row %s", ids[len(ids)-1])
+			}
+		})
+	}
+}
+
+// A failed file stays where it failed; what is sent later goes below it.
+func TestFailedUploadKeepsItsPlace(t *testing.T) {
+	h := newUploadHarness(t, true)
+	bad := h.queue(photo("/bad"))[0]
+	h.sender.send = func([]model.AlbumItem, model.SendOptions) []model.AlbumResult {
+		h.now = h.now.Add(time.Minute) // it took a while, and an answer came meanwhile
+		h.k.apply(model.Event{Type: model.EventNewMessage, Message: &model.Message{ID: "in", ChatID: chatA.ID, SenderID: chatA.ID, At: h.now.Add(time.Second), Text: "x"}})
+		return []model.AlbumResult{{Err: model.ErrOffline}}
+	}
+	h.runWork()
+	h.now = h.now.Add(24 * time.Hour)
+	good := h.queue(photo("/good"))[0]
+	want := []string{"a0000", "a0001", "in", bad.msg.ID}
+	if ids := rowFiles(h.s.last(t).rows); !slices.Equal(ids, append(want, good.msg.ID)) {
+		t.Fatalf("files %v", ids)
+	}
+	h.sender.send = func(items []model.AlbumItem, _ model.SendOptions) []model.AlbumResult {
+		return h.deliver(items, func(string) {})
+	}
+	h.runWork()
+	if ids := rowFiles(h.s.last(t).rows); !slices.Equal(ids, append(want, "real-1")) {
+		t.Fatalf("files %v", ids)
+	}
+	days := func() (n int) {
+		seen := map[string]bool{}
+		for _, r := range h.s.last(t).rows {
+			if strings.HasPrefix(r.Key, "d_") {
+				if n++; seen[r.Key] {
+					t.Errorf("day %s twice", r.Key)
+				}
+				seen[r.Key] = true
+			}
+		}
+		return n
+	}
+	if days() != 2 {
+		t.Errorf("%d days", days())
+	}
+	// Sent again it is a new message.
+	bad.retry()
+	if ids := rowFiles(h.s.last(t).rows); ids[len(ids)-1] != bad.msg.ID || bad.msg.At.Before(h.now) || days() != 2 {
+		t.Fatalf("files %v at %v, %d days", ids, bad.msg.At, days())
+	}
+}
+
+// Not in the loaded part of the history: it shows when that is paged in.
+func TestFailedUploadOlderThanTheLoadedPage(t *testing.T) {
+	h := newUploadHarness(t, false)
+	j := h.queue(photo("/1"))[0]
+	h.sender.send = func([]model.AlbumItem, model.SendOptions) []model.AlbumResult {
+		return []model.AlbumResult{{Err: model.ErrOffline}}
+	}
+	h.runWork()
+	j.msg.At = h.k.msgs[0].At.Add(-time.Minute)
+	for _, more := range []bool{true, false} {
+		h.k.hasMore = more
+		h.k.publish(updInPlace)
+		ids := rowFiles(h.s.last(t).rows)
+		if slices.Contains(ids, j.msg.ID) == more || !more && ids[0] != j.msg.ID {
+			t.Errorf("more history %v: files %v", more, ids)
+		}
+	}
+}
+
+// A file waiting past midnight belongs to the day of the newest message.
+func TestUploadPastMidnight(t *testing.T) {
+	h := newUploadHarness(t, false)
+	j := h.queue(photo("/1"))[0]
+	at := h.now.Add(24 * time.Hour)
+	h.k.apply(model.Event{Type: model.EventNewMessage, Message: &model.Message{ID: "in", ChatID: chatA.ID, SenderID: chatA.ID, At: at, Text: "x"}})
+	rows := h.s.last(t).rows
+	if last := rows[len(rows)-1]; last.Msg == nil || last.Msg.ID != j.msg.ID || !last.Msg.At.Equal(at) || rows[len(rows)-2].Kind != view.RowMessage {
+		t.Fatalf("rows %v, last at %v", rowFiles(rows), last.Msg.At)
+	}
+}
+
+// A file of an album that cannot be sent says so at once, not when the
+// others are through, and may be sent again meanwhile.
+func TestAlbumFileFails(t *testing.T) {
+	h := newUploadHarness(t, true)
+	jobs := h.queue(photo("/1"), photo("/2"), photo("/3"))
+	b := jobs[1]
+	h.sender.send = func(items []model.AlbumItem, _ model.SendOptions) []model.AlbumResult {
+		model.UploadFrom(items[1].Context).Fail(model.ErrInvalid)
+		if b.msg.Status != model.StatusFailed || len(h.toasts) != 1 {
+			t.Errorf("status %v, toasts %v", b.msg.Status, h.toasts)
+		}
+		want := shape(h.s.last(t).rows)
+		if len(want) != 4 || !strings.Contains(want[3], " ×2 ") {
+			t.Errorf("rows %v", want)
+		}
+		sent := h.deliver([]model.AlbumItem{items[0], items[2]}, func(stage string) {
+			if got := shape(h.s.last(t).rows); !slices.Equal(got, want) {
+				t.Errorf("%s: rows %v, were %v", stage, got, want)
+			}
+		})
+		b.retry()
+		return []model.AlbumResult{sent[0], {Err: model.ErrInvalid}, sent[1]}
+	}
+	h.runWork()
+	if b.msg.Status != model.StatusPending || len(h.toasts) != 1 || slices.Contains(h.removed, "/2") || len(h.work) != 1 {
+		t.Fatalf("status %v, toasts %v, removed %v, %d workers", b.msg.Status, h.toasts, h.removed, len(h.work))
+	}
+	h.sender.send = func(items []model.AlbumItem, _ model.SendOptions) []model.AlbumResult {
+		return h.deliver(items, func(string) {})
+	}
+	h.runWork()
+	if ids := rowFiles(h.s.last(t).rows); !slices.Equal(ids[2:], []string{"real-1", "real-2", "real-3"}) || len(h.k.uploads) != 0 {
+		t.Fatalf("files %v", ids)
+	}
+}
+
+func TestRetryDelaysTheRing(t *testing.T) {
+	h := newUploadHarness(t, false)
+	j := h.queue(photo("/1"))[0]
+	h.sender.send = func([]model.AlbumItem, model.SendOptions) []model.AlbumResult {
+		return []model.AlbumResult{{Err: model.ErrOffline}}
+	}
+	h.runWork()
+	old := h.timers
+	j.retry()
+	for _, f := range old {
+		f() // of the first attempt
+	}
+	if ov, _ := j.overlay(); ov != view.OverlayNone {
+		t.Fatalf("overlay %v right after the retry", ov)
+	}
+	for _, f := range h.timers[len(old):] {
+		f()
+	}
+	if ov, _ := j.overlay(); ov != view.OverlayProgress {
+		t.Fatalf("overlay %v later", ov)
+	}
+}
+
+// Windows keeps a file that a player has open: it is deleted later.
+func TestRemoveTempLater(t *testing.T) {
+	old := removeRetries
+	removeRetries = []time.Duration{time.Millisecond, 30 * time.Millisecond, 30 * time.Millisecond}
+	t.Cleanup(func() { removeRetries = old })
+	p := filepath.Join(t.TempDir(), "busy")
+	inside := filepath.Join(p, "x")
+	if err := os.MkdirAll(inside, 0o700); err != nil { // cannot be removed while not empty
+		t.Fatal(err)
+	}
+	removeTemp(p)
+	if _, err := os.Stat(p); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(inside)
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("never removed")
+		}
+	}
+	removeTemp(p) // gone already
 }

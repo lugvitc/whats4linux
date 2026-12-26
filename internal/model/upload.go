@@ -2,11 +2,14 @@ package model
 
 import "context"
 
-// UploadObserver belongs to one SendMedia call. Callbacks run off the UI
-// thread. BeginSend atomically hands off cancellation to message delivery.
+// UploadObserver belongs to one SendMedia call or one item of an album.
+// Callbacks run off the UI thread. BeginSend atomically hands off
+// cancellation to message delivery. Fail reports an item that SendAlbum
+// goes on without; SendMedia's own error says the same.
 type UploadObserver interface {
 	Progress(percent int)
 	BeginSend(messageID string) bool
+	Fail(err error)
 }
 
 type uploadObserverKey struct{}

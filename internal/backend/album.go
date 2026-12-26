@@ -23,6 +23,16 @@ func associateAlbum(msg *waE2E.Message, chat, id string) {
 	}
 }
 
+// reportFailure tells the observer of an album's file that it is not sent.
+func reportFailure(ctx context.Context, err error) {
+	if ctx == nil || ctx.Err() != nil {
+		return // cancelled: its owner knows
+	}
+	if o := model.UploadFrom(ctx); o != nil {
+		o.Fail(err)
+	}
+}
+
 // SendAlbum uploads serially. A cancelled or failed upload never contributes
 // to the counts. Every surviving item still has its own ID, caption and
 // receipts. The parent is protocol bookkeeping, not a visible chat message.
@@ -65,6 +75,7 @@ func (b *Backend) SendAlbum(ctx context.Context, chatID string, items []model.Al
 		}
 		if !it.Attachment.AlbumEligible() || it.Context == nil {
 			result[i].Err = model.ErrInvalid
+			reportFailure(it.Context, model.ErrInvalid)
 			continue
 		}
 		if err := it.Context.Err(); err != nil {
@@ -78,6 +89,9 @@ func (b *Backend) SendAlbum(ctx context.Context, chatID string, items []model.Al
 		cancel()
 		if err != nil {
 			result[i].Err = err
+			if ctx.Err() == nil {
+				reportFailure(it.Context, err)
+			}
 			continue
 		}
 		ready = append(ready, child{msg: msg, file: file, index: i})

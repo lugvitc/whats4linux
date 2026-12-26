@@ -39,8 +39,10 @@ type uploadJob struct {
 	batch    string // first local ID of a consecutive photo/video selection
 	attempt  *uploadAttempt
 	progress int
-	slow     bool // uploadRingDelay is over
-	adopted  bool // the sent message shows our pictures
+	slow     bool   // uploadRingDelay is over
+	stopRing func() // ends the wait for it
+	stored   bool   // the sent message exists: it shows instead, also after it is deleted
+	adopted  bool   // the sent message shows our pictures
 	bound    map[*mediaOverlay]bool
 }
 
@@ -56,6 +58,7 @@ type uploadAttempt struct {
 	job     *uploadJob
 	cancel  context.CancelFunc
 	claimed atomic.Bool
+	failed  bool // Fail was called
 }
 
 func (a *uploadAttempt) post(f func(*uploadJob)) {
@@ -70,6 +73,18 @@ func (a *uploadAttempt) post(f func(*uploadJob)) {
 
 func (a *uploadAttempt) Progress(percent int) {
 	a.post(func(j *uploadJob) { j.progress = max(j.progress, min(percent, 99)) })
+}
+
+// Fail shows at once that a file of an album is not sent; the others may
+// take a while. The attempt is over with it.
+func (a *uploadAttempt) Fail(err error) {
+	a.post(func(j *uploadJob) {
+		a.failed = true
+		j.attempt = nil
+		j.fail()
+		j.changed()
+		j.ctl.deps.toast(sendMediaErrorText(err))
+	})
 }
 
 func (a *uploadAttempt) BeginSend(id string) bool {
@@ -122,21 +137,46 @@ func stableID(h *Host, id string) string {
 // rowKey is the timeline key of message id.
 func (k *chatController) rowKey(id string) string { return "m_" + k.stableID(id) }
 
+// withUploads are the loaded messages and the files on their way: these
+// come last, like the message each will be. A failed one has its place in
+// the history.
 func (k *chatController) withUploads() []model.Message {
-	msgs := k.msgs
 	if k.hasNewer || len(k.uploads) == 0 {
-		return msgs
+		return k.msgs
 	}
+	msgs := slices.Clone(k.msgs)
+	var last []model.Message
 	for _, j := range k.uploads {
-		if j.msg.ChatID != k.chatID() || (j.remoteID != "" && k.has(j.remoteID)) {
-			continue
+		switch m := j.msg; {
+		case m.ChatID != k.chatID() || j.stored:
+		case m.Status != model.StatusFailed:
+			last = append(last, m)
+		default:
+			i := len(msgs)
+			for i > 0 && msgs[i-1].At.After(m.At) {
+				i--
+			}
+			if i > 0 || !k.hasMore || len(msgs) == 0 { // else older than the loaded page
+				msgs = slices.Insert(msgs, i, m)
+			}
 		}
-		if len(msgs) == len(k.msgs) {
-			msgs = slices.Clip(msgs)
+	}
+	for _, m := range last {
+		if n := len(msgs); n > 0 && msgs[n-1].At.After(m.At) {
+			m.At = msgs[n-1].At // sent later than that
 		}
-		msgs = append(msgs, j.msg)
+		msgs = append(msgs, m)
 	}
 	return msgs
+}
+
+// uploadStored: message id is stored; it may be an upload's.
+func (k *chatController) uploadStored(id string) {
+	for _, j := range k.uploads {
+		if j.remoteID == id {
+			j.stored = true
+		}
+	}
 }
 
 // timelineRows are the rows of the messages and the files on their way. A
@@ -162,11 +202,15 @@ func (k *chatController) timelineRows() []view.Row {
 // once: they are the same ones in other files.
 func (k *chatController) handOver() {
 	for _, j := range k.uploads {
-		if j.adopted || j.remoteID == "" || j.ctl.h == nil {
+		if j.adopted || j.remoteID == "" {
 			continue
 		}
 		m, ok := k.message(j.msg.ChatID, j.remoteID)
-		if !ok || m.Media == nil {
+		if !ok {
+			continue
+		}
+		j.stored = true
+		if m.Media == nil || j.ctl.h == nil {
 			continue
 		}
 		j.adopted = true
@@ -216,11 +260,18 @@ func (k *chatController) queueUploads(ctl *attachCtl, files []batchFile, opts mo
 	k.uploads = append(k.uploads, queued...)
 	k.publish(updSent)
 	k.nextUpload(chat)
-	k.schedule(uploadRingDelay, func() {
-		for _, j := range queued {
-			j.slow = true
-			j.refresh()
-		}
+	for _, j := range queued {
+		j.delayRing()
+	}
+}
+
+// delayRing starts the wait after which an upload shows its progress.
+func (j *uploadJob) delayRing() {
+	callIf(j.stopRing)
+	j.slow = false
+	j.stopRing = j.k.schedule(uploadRingDelay, func() {
+		j.slow = true
+		j.refresh()
 	})
 }
 
@@ -304,6 +355,9 @@ func (k *chatController) nextUpload(chat string) {
 		first.ctl.deps.post(func() {
 			var failure error
 			for i, j := range jobs {
+				if attempts[i].failed {
+					continue // told already; the file is still the job's
+				}
 				if j.attempt != attempts[i] {
 					j.ctl.dropItem(j.item)
 					continue
@@ -373,8 +427,17 @@ func (j *uploadJob) fail() {
 	delete(j.k.sentUploads, j.remoteID)
 	j.msg.Status = model.StatusFailed
 	j.remoteID, j.batch = "", ""
+	j.atEnd()
 	j.show()
 	j.refresh()
+}
+
+// atEnd dates the row now: below everything that has come meanwhile.
+func (j *uploadJob) atEnd() {
+	j.msg.At = j.k.now()
+	if n := len(j.k.msgs); n > 0 && j.k.chatID() == j.msg.ChatID && j.k.msgs[n-1].At.After(j.msg.At) {
+		j.msg.At = j.k.msgs[n-1].At
+	}
 }
 
 // finish ends an upload whose message is m. Normally m has shown for a
@@ -384,7 +447,7 @@ func (j *uploadJob) finish(m model.Message) {
 	if m.ID != "" && j.remoteID != m.ID {
 		j.sentAs(m.ID)
 	}
-	if m.ChatID != "" && m.ChatID == k.chatID() && k.loaded && !k.hasNewer && !k.has(m.ID) {
+	if !j.stored && m.ChatID != "" && m.ChatID == k.chatID() && k.loaded && !k.hasNewer && !k.has(m.ID) {
 		k.msgs = view.AppendNew(k.msgs, k.withEarly([]model.Message{m})[0])
 	}
 	k.handOver()
@@ -407,6 +470,7 @@ func (j *uploadJob) refresh() {
 
 func (j *uploadJob) remove() {
 	k := j.k
+	callIf(j.stopRing)
 	if i := slices.Index(k.uploads, j); i >= 0 {
 		k.uploads = slices.Delete(k.uploads, i, i+1)
 	}
@@ -436,6 +500,8 @@ func (j *uploadJob) retry() {
 	}
 	j.msg.Status = model.StatusPending
 	j.progress = 0
+	j.atEnd()
+	j.delayRing()
 	j.refresh()
 	j.changed()
 	j.k.nextUpload(j.msg.ChatID)
@@ -443,6 +509,7 @@ func (j *uploadJob) retry() {
 
 func (k *chatController) clearUploads() {
 	for _, j := range k.uploads {
+		callIf(j.stopRing)
 		if a := j.attempt; a != nil {
 			j.attempt = nil
 			a.claimed.Store(true)

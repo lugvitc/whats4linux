@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"weak"
 
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
@@ -75,10 +76,31 @@ func removeOutboxFile(p string) {
 	if !isOutboxFile(p) { // the outbox path is an environment lookup, no I/O
 		return
 	}
+	go removeTemp(p)
+}
+
+// removeRetries are the waits between the attempts of removeTemp.
+var removeRetries = []time.Duration{5 * time.Second, time.Minute, 5 * time.Minute}
+
+// removeTemp deletes a temp file; off the main thread. Windows refuses
+// while a player still has the file open, so it is tried again later.
+// purgeOutbox deletes what is left in the end.
+func removeTemp(p string) {
+	gone := func() bool {
+		err := os.Remove(p)
+		return err == nil || errors.Is(err, os.ErrNotExist)
+	}
+	if gone() {
+		return
+	}
 	go func() {
-		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-			log.Printf("attach: remove %s: %v", p, err)
+		for _, d := range removeRetries {
+			time.Sleep(d)
+			if gone() {
+				return
+			}
 		}
+		log.Print("attach: a temp file could not be removed")
 	}()
 }
 
