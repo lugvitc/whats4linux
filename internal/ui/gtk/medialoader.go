@@ -234,6 +234,28 @@ func (l *mediaLoader) Cached(r imageRequest) (cachedTexture, bool) {
 	return l.cache.Get(r.key())
 }
 
+// adopt lets requests for the file to be served at once with what is
+// cached of the file from (main thread).
+func (l *mediaLoader) adopt(chatID, from, to string) {
+	if l.cache == nil || from == "" || to == "" || from == to {
+		return
+	}
+	type entry struct {
+		k textureKey
+		*lruItem[textureKey, cachedTexture]
+	}
+	var found []entry
+	for k, it := range l.cache.items {
+		if k.ChatID == chatID && k.Path == from {
+			k.Path = to
+			found = append(found, entry{k, it})
+		}
+	}
+	for _, e := range found {
+		l.cache.Add(e.k, e.val, e.cost)
+	}
+}
+
 // dropChat removes the outgoing chat's cached pixels on the main thread.
 // A still-visible widget may keep a reference or finish a pending request,
 // but a late result must not repopulate the cache after the switch.

@@ -79,6 +79,10 @@ func messageActions(h *Host) (model.MessageActions, bool) {
 // canReactIn reports whether m can get a reaction from us here (not in a
 // group we left or with a contact we blocked: view.CanReact).
 func canReactIn(h *Host, chat model.Chat, m model.Message) bool {
+	return uploadOf(h, m.ID) == nil && reactable(h, chat, m)
+}
+
+func reactable(h *Host, chat model.Chat, m model.Message) bool {
 	if _, ok := messageActions(h); !ok {
 		return false
 	}
@@ -499,9 +503,18 @@ func newQuickReactPart(h *Host) BubblePart {
 
 func (q *quickReactPart) Root() gtk.Widgetter { return q.btn }
 
+// Bind keeps the button's room beside a message of ours that is not sent
+// yet: the bubble must not get narrower the moment it is.
 func (q *quickReactPart) Bind(b BubbleBinding) bool {
 	q.b, q.ok = b, canReactIn(b.Host, b.Chat, b.Msg)
-	return q.ok
+	q.btn.SetSensitive(q.ok)
+	q.btn.SetOpacity(map[bool]float64{true: 1}[q.ok])
+	if q.ok || !b.Msg.FromMe {
+		return q.ok
+	}
+	sent := b.Msg
+	sent.Status = model.StatusSent
+	return reactable(b.Host, b.Chat, sent)
 }
 
 func (q *quickReactPart) Unbind() {

@@ -175,7 +175,7 @@ func (v *videoPart) Bind(b BubbleBinding) bool {
 	if v.chat.ID == "" {
 		v.chat.ID = b.Msg.ChatID
 	}
-	v.key = v.chat.ID + "\x00" + v.msg.ID
+	v.key = v.chat.ID + "\x00" + stableID(v.h, v.msg.ID)
 	v.gif = md.GIF
 	v.boxW, v.boxH = view.MediaBox(model.KindVideo, md.GIF, md.Width, md.Height)
 	if b.tileW > 0 {
@@ -190,9 +190,9 @@ func (v *videoPart) Bind(b BubbleBinding) bool {
 	}
 	v.restedKey = ""
 	if pb, ok := v.keep.take(v.key); ok {
-		if v.gif && md.State == model.MediaReady {
+		if v.gif && md.State == model.MediaReady && md.LocalPath != "" {
 			v.pb = pb
-			v.path = pb.stream.Path()
+			v.path = md.LocalPath // the stream's own is gone once a GIF is sent
 			pb.stream.OnChange(v.changed)
 			v.pic.SetPaintable(pb.stream.Paintable())
 		} else {
@@ -214,6 +214,7 @@ func (v *videoPart) Bind(b BubbleBinding) bool {
 		v.pic.SetAlternativeText(i18n.T("Video"))
 		setActivatorLabel(v.act, videoAccessibleName(md.Duration))
 	}
+	v.ov.follow(uploadOf(v.h, v.msg.ID), v.refresh)
 	playerPartsFor(v.h).video[v] = struct{}{}
 	v.loadThumb()
 	if v.pb.done {
@@ -250,6 +251,7 @@ func (v *videoPart) Unbind() {
 	if v.bound {
 		delete(playerPartsFor(v.h).video, v)
 	}
+	v.ov.follow(nil, nil)
 	v.pic.SetPaintable(nil)
 	v.frame.RemoveCSSClass("loaded")
 	v.bound, v.chat, v.msg, v.key = false, model.Chat{}, model.Message{}, ""
@@ -266,7 +268,7 @@ func (v *videoPart) refresh() {
 	if md == nil {
 		return
 	}
-	ov, progress := view.MediaOverlayOf(md)
+	ov, progress := v.ov.state(md)
 	failed := v.failed != ""
 	if !v.gif && md.State == model.MediaRemote {
 		ov = view.OverlayNone // the play button downloads (via the viewer)
@@ -278,7 +280,7 @@ func (v *videoPart) refresh() {
 	v.act.SetSensitive(md.State != model.MediaExpired) // nothing to activate
 	setPointerCursor(v.pic, md.State != model.MediaExpired)
 	v.open.SetVisible(failed)
-	v.play.SetVisible(!v.gif && !failed && (md.State == model.MediaReady || md.State == model.MediaRemote))
+	v.play.SetVisible(!v.gif && !failed && !v.ov.uploading() && (md.State == model.MediaReady || md.State == model.MediaRemote))
 }
 
 // thumbRequest is the loader request for a thumbnail file: decoded at its

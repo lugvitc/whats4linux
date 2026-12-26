@@ -80,7 +80,8 @@ type chatController struct {
 	isOpen bool
 	gen    int // bumps on open; async results from older generations are dropped
 
-	uploads      []*uploadJob // local, never used for paging, read receipts or storage
+	uploads      []*uploadJob          // local, never used for paging, read receipts or storage
+	sentUploads  map[string]sentUpload // files sent in this session, by message ID
 	msgs         []model.Message
 	loaded       bool // first page arrived (ok or error)
 	loadingOlder bool
@@ -1177,7 +1178,7 @@ func (k *chatController) updateMessage(chatID, id string, f func(model.Message) 
 	msgs[i] = m
 	k.msgs = msgs
 	k.publishIfLoaded(updInPlace)
-	k.s.rebind("m_" + id)
+	k.s.rebind(k.rowKey(id))
 	return true
 }
 
@@ -1230,9 +1231,9 @@ func (k *chatController) continueJump() {
 	if k.has(j.id) {
 		k.jumping = nil
 		if j.animate {
-			k.s.revealAnimated("m_" + j.id)
+			k.s.revealAnimated(k.rowKey(j.id))
 		} else {
-			k.s.reveal("m_" + j.id)
+			k.s.reveal(k.rowKey(j.id))
 		}
 		j.done(true)
 		return
@@ -1332,7 +1333,7 @@ func (k *chatController) publishIfLoaded(upd rowUpdate) {
 }
 
 func (k *chatController) publish(upd rowUpdate) {
-	rows := view.AlbumRows(view.BuildRows(k.withUploads(), k.now()))
+	rows := k.timelineRows()
 	rows = insertUnreadSeparator(rows, k.unread)
 	k.s.setRows(breakSystemGroups(rows, extensions), upd)
 }

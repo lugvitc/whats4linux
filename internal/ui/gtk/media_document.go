@@ -184,22 +184,24 @@ func (p *documentPart) Bind(b BubbleBinding) bool {
 	p.meta.SetText(docMeta(md, badge))
 	p.root.UpdateProperty([]gtk.AccessibleProperty{gtk.AccessiblePropertyLabel},
 		[]coreglib.Value{*coreglib.NewValue(i18n.Tf("Document %s, %s", name, p.meta.Text()))})
-	p.setState(md)
+	p.ov.follow(uploadOf(p.h, p.msg.ID), p.showState)
+	p.showState()
 	trackDocPart(p.h, p, true)
 	return true
 }
 
-// setState shows the download state: the save button while Remote or
-// Ready, the spinner/ring while downloading, retry after a failure, the
-// expired label.
-func (p *documentPart) setState(md *model.Media) {
-	ov, progress := view.MediaOverlayOf(md)
+// showState shows the download or upload state: the save button while
+// Remote or Ready, the spinner/ring (as large) during a transfer, retry
+// after a failure, the expired label.
+func (p *documentPart) showState() {
+	md := p.media()
+	ov, progress := p.ov.state(md)
 	if ov == view.OverlayDownload {
 		ov = view.OverlayNone // the card's own button downloads
 	}
 	p.ov.Set(ov, progress)
 	can := mediaDownloadsFor(p.h).Available()
-	p.button.SetVisible(can && (md.State == model.MediaRemote || md.State == model.MediaReady))
+	p.button.SetVisible(can && !p.ov.uploading() && (md.State == model.MediaRemote || md.State == model.MediaReady))
 }
 
 // Unbind drops the message.
@@ -207,6 +209,7 @@ func (p *documentPart) Unbind() {
 	if p.bound {
 		trackDocPart(p.h, p, false)
 	}
+	p.ov.follow(nil, nil)
 	p.bound, p.chat, p.msg = false, model.Chat{}, model.Message{}
 }
 

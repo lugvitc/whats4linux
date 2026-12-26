@@ -611,7 +611,7 @@ func gfiles(paths ...string) []*gio.File {
 }
 
 func TestUploadBubbleProgressCancelAndQuote(t *testing.T) {
-	e := newAttachEnv(t, true, registerQuoteExtensions)
+	e := newAttachEnv(t, true, registerQuoteExtensions, registerImagePart)
 	e.v.Open(chatA)
 	pumpUntil(t, "loaded", e.v.Loaded)
 	gate := make(chan struct{})
@@ -632,15 +632,17 @@ func TestUploadBubbleProgressCancelAndQuote(t *testing.T) {
 		t.Fatalf("bad pending row %+v", j.msg)
 	}
 	j.attempt.Progress(47)
-	var part *uploadPart
-	pumpUntil(t, "visible ring", func() bool {
-		for p := range j.bound {
-			part = p
-			return p.overlay.progress == 47 && p.overlay.busy.Visible() && p.overlay.ring.Visible()
+	pumpUntil(t, "progress", func() bool { return j.progress == 47 && len(j.bound) == 1 })
+	var overlay *mediaOverlay
+	for overlay = range j.bound {
+		if overlay.root.Visible() {
+			t.Fatal("a ring at once")
 		}
-		return false
+	}
+	pumpUntil(t, "visible ring", func() bool {
+		return overlay.progress == 47 && overlay.busy.Visible() && overlay.ring.Visible()
 	})
-	if !part.overlay.busy.Activate() {
+	if !overlay.busy.Activate() {
 		t.Fatal("cancel button inactive")
 	}
 	pumpUntil(t, "cancel and advance", func() bool { return len(k.uploads) == 1 && len(e.b.all()) == 2 })

@@ -7,6 +7,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
@@ -28,15 +29,17 @@ type mediaOverlay struct {
 	busy     *gtk.Button
 	ring     *gtk.DrawingArea
 	expired  *gtk.Label
+	discard  *gtk.Button // beside retry for a file that was not sent (made on demand)
 
-	upload   bool // use upload labels on the shared progress control
+	job      *uploadJob // the message is a file on its way: shows that instead of a download
+	changed  func()     // the job's state changed
 	ov       view.MediaOverlay
 	progress int
 }
 
 func newMediaOverlay(onDownload, onCancel func()) *mediaOverlay {
 	o := &mediaOverlay{ov: -1}
-	o.root = gtk.NewBox(gtk.OrientationVertical, 0)
+	o.root = gtk.NewBox(gtk.OrientationHorizontal, 0)
 	o.root.AddCSSClass("media-overlay")
 	o.root.SetHAlign(gtk.AlignCenter)
 	o.root.SetVAlign(gtk.AlignCenter)
@@ -52,7 +55,13 @@ func newMediaOverlay(onDownload, onCancel func()) *mediaOverlay {
 	o.retry.AddCSSClass("media-overlay-button")
 	o.retry.AddCSSClass("media-retry")
 	o.retry.SetTooltipText(i18n.T("Retry"))
-	o.retry.ConnectClicked(func() { callIf(onDownload) })
+	o.retry.ConnectClicked(func() {
+		if o.job != nil {
+			o.job.retry()
+			return
+		}
+		callIf(onDownload)
+	})
 
 	o.ring = gtk.NewDrawingArea()
 	o.ring.SetContentWidth(progressRingSize)
@@ -73,7 +82,13 @@ func newMediaOverlay(onDownload, onCancel func()) *mediaOverlay {
 	o.busy.SetChild(stack)
 	o.busy.AddCSSClass("media-busy")
 	o.busy.SetTooltipText(i18n.T("Cancel download"))
-	o.busy.ConnectClicked(func() { callIf(onCancel) }) // focusable: Enter/Space cancel too
+	o.busy.ConnectClicked(func() { // focusable: Enter/Space cancel too
+		if o.job != nil {
+			o.job.stop()
+			return
+		}
+		callIf(onCancel)
+	})
 
 	o.expired = gtk.NewLabel(i18n.T("Media expired"))
 	o.expired.AddCSSClass("media-expired")
@@ -99,6 +114,59 @@ func (o *mediaOverlay) indeterminate() bool {
 	return o.ov == view.OverlaySpinner || (o.ov == view.OverlayProgress && o.progress == 0)
 }
 
+// follow makes the overlay show how j is doing (nil: the download state
+// again). changed renders it; the caller does so first.
+func (o *mediaOverlay) follow(j *uploadJob, changed func()) {
+	if o.job == j {
+		return
+	}
+	if o.job != nil {
+		delete(o.job.bound, o)
+	}
+	if j != nil {
+		j.bound[o] = true
+	}
+	o.job, o.changed = j, changed
+	o.ov = -1 // other labels
+}
+
+func (o *mediaOverlay) refresh() { callIf(o.changed) }
+
+// state is what to show over md.
+func (o *mediaOverlay) state(md *model.Media) (view.MediaOverlay, int) {
+	if o.job != nil {
+		return o.job.overlay()
+	}
+	return view.MediaOverlayOf(md)
+}
+
+// uploading reports that the ring or the buttons of a file on its way
+// show; what else is in their place hides meanwhile.
+func (o *mediaOverlay) uploading() bool { return o.job != nil && o.ov != view.OverlayNone }
+
+// showDiscard shows the button that drops a file that was not sent.
+func (o *mediaOverlay) showDiscard(show bool) {
+	if o.discard == nil {
+		if !show {
+			return
+		}
+		o.discard = gtk.NewButton()
+		o.discard.SetChild(newIcon(iconSidePanelClose, 24, "media-overlay-icon"))
+		o.discard.AddCSSClass("media-overlay-button")
+		o.discard.AddCSSClass("media-discard")
+		label := i18n.T("Discard attachment")
+		o.discard.SetTooltipText(label)
+		setAccessibleLabel(o.discard, label)
+		o.discard.ConnectClicked(func() {
+			if o.job != nil {
+				o.job.stop()
+			}
+		})
+		o.root.Append(o.discard)
+	}
+	o.discard.SetVisible(show)
+}
+
 // Set shows the state; nothing changes when it is already shown.
 func (o *mediaOverlay) Set(ov view.MediaOverlay, progress int) {
 	if ov == o.ov && progress == o.progress {
@@ -111,12 +179,13 @@ func (o *mediaOverlay) Set(ov view.MediaOverlay, progress int) {
 	o.busy.SetVisible(busy)
 	setClass(&o.ring.Widget, "indeterminate", o.indeterminate())
 	o.expired.SetVisible(ov == view.OverlayExpired)
+	o.showDiscard(o.job != nil && ov == view.OverlayRetry)
 	o.root.SetVisible(ov != view.OverlayNone)
 	if busy {
 		o.ring.QueueDraw()
 	}
 	// The focusable busy button carries the progress for screen readers.
-	if ov == view.OverlayProgress && o.upload {
+	if ov == view.OverlayProgress && o.job != nil {
 		label := i18n.Tf("Cancel upload, %d %%", progress)
 		o.busy.SetTooltipText(label)
 		setAccessibleLabel(o.busy, label)

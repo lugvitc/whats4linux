@@ -41,12 +41,19 @@ func animatedGIF(path string) bool {
 // as a still picture and a toast says so. Off the main thread.
 func (c *attachCtl) sendMedia(ctx context.Context, svc model.MediaService, chatID string, it stagedItem, opts model.SendOptions) (model.Message, error) {
 	att := it.Att
+	// The bubble plays the video as soon as there is one.
+	show := func(f func(j *uploadJob)) {
+		if a, ok := model.UploadFrom(ctx).(*uploadAttempt); ok {
+			a.post(f)
+		}
+	}
 	if it.Animated && att.Kind == model.KindImage {
 		video, err := gifVideo(ctx, att.Path)
 		switch {
 		case err == nil:
 			defer os.Remove(video) // the backend keeps its own copy
 			att.Kind, att.GIF, att.Path, att.Mime = model.KindVideo, true, video, "video/mp4"
+			show(func(j *uploadJob) { j.update(func(md *model.Media) { md.LocalPath = video }) })
 		case ctx.Err() != nil:
 			return model.Message{}, ctx.Err()
 		default:
@@ -56,6 +63,12 @@ func (c *attachCtl) sendMedia(ctx context.Context, svc model.MediaService, chatI
 			}
 			log.Printf("attach: animated GIF: %v", err)
 			c.deps.post(func() { c.deps.toast(i18n.T("The GIF can't be animated. It is sent as a picture.")) })
+			show(func(j *uploadJob) {
+				still := j.item
+				still.Animated = false
+				j.showAs(still)
+				j.changed()
+			})
 		}
 	}
 	return svc.SendMedia(ctx, chatID, att, opts)

@@ -303,7 +303,7 @@ func boundRowOf(h *Host, id string) *timelineRow {
 	if h == nil || h.chat == nil {
 		return nil
 	}
-	return h.chat.bound["m_"+id] // view.TimelineRows message key
+	return h.chat.bound[h.chat.ctl.rowKey(id)]
 }
 
 // shotMenuHalf is half the message menu's width (screenshot placement).

@@ -48,7 +48,11 @@ func visibleMessageActions(all []MessageAction, a MessageActionCtx) []MessageAct
 }
 
 // actionVisible runs act.Visible contained (nil = visible; a panic hides).
+// Nothing can be done with a file on its way (one of an album, too).
 func actionVisible(act MessageAction, a MessageActionCtx) bool {
+	if uploadOf(a.Host, a.Msg.ID) != nil {
+		return false
+	}
 	if act.Visible == nil {
 		return true
 	}

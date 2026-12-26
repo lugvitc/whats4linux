@@ -183,9 +183,10 @@ func (p *mediaPart) Bind(b BubbleBinding) bool {
 	// boxW×boxH and gets narrower, at that ratio, in a chat too narrow for it.
 	setDesignBox(p.frame, p.boxW, p.boxH, designBoxMinWidth)
 	setDesignWidth(p.root, p.boxW)
-	p.ov.Set(view.MediaOverlayOf(md))
+	p.ov.follow(uploadOf(p.h, p.msg.ID), p.showState)
+	p.showState()
 	if p.corner != nil {
-		p.corner.SetVisible(mediaSaver != nil && md.State != model.MediaExpired)
+		p.corner.SetVisible(mediaSaver != nil && md.State != model.MediaExpired && p.ov.job == nil)
 	}
 	p.act.SetSensitive(md.State != model.MediaExpired) // nothing to activate
 	setPointerCursor(p.pic, md.State != model.MediaExpired)
@@ -216,10 +217,14 @@ func (p *mediaPart) Unbind() {
 		trackPart(p.h, p, false)
 		mediaDownloadsFor(p.h).Release(p.chat.ID, p.msg.ID)
 	}
+	p.ov.follow(nil, nil)
 	p.bound, p.msg, p.chat = false, model.Message{}, model.Chat{}
 	p.show(nil, false)
 	p.fullDone, p.thumbDone, p.thumbAsked, p.retryLoad = false, false, false, false
 }
+
+// showState shows the download or upload state.
+func (p *mediaPart) showState() { p.ov.Set(p.ov.state(p.media())) }
 
 // request is the loader request for path in the bound box.
 func (p *mediaPart) request(path string, full bool) imageRequest {
