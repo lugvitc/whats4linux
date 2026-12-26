@@ -641,6 +641,7 @@ button.media-hub-row {
 .media-hub-row-icon-box {
 	min-width: 44px;
 	min-height: 44px;
+	padding: 0;
 	border-radius: 10px;
 	background-color: @hover;
 	color: @accent;

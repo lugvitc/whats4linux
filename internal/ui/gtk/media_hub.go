@@ -1747,9 +1747,36 @@ func (t *mediaHubTab) fetchTileThumbAsync(m model.Message, btn *gtk.Button, gen 
 	}()
 }
 
+func (t *mediaHubTab) currentTileSize() int {
+	w := 1200
+	if t.win != nil && t.win.Width() > 0 {
+		w = t.win.Width()
+	}
+	cardW := (w*88)/100 - 52
+	if cardW < 540 {
+		cardW = 540
+	}
+	cols := 5
+	if cardW < 920 {
+		cols = 4
+	}
+	if cardW < 700 {
+		cols = 3
+	}
+	sz := (cardW - (cols-1)*10) / cols
+	if sz < 168 {
+		sz = 168
+	}
+	return sz
+}
+
 func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Message, gen uint64) gtk.Widgetter {
+	sz := t.currentTileSize()
 	frame := gtk.NewAspectFrame(0.5, 0.5, 1.0, false)
 	frame.AddCSSClass("media-hub-tile-frame")
+	frame.SetHAlign(gtk.AlignFill)
+	frame.SetVAlign(gtk.AlignFill)
+	frame.SetSizeRequest(sz, sz)
 	if t.selected[m.ID] {
 		frame.AddCSSClass("selected")
 	}
@@ -1757,12 +1784,17 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 	ov := gtk.NewOverlay()
 	ov.SetHExpand(true)
 	ov.SetVExpand(true)
+	ov.SetHAlign(gtk.AlignFill)
+	ov.SetVAlign(gtk.AlignFill)
 
 	btn := gtk.NewButton()
 	btn.AddCSSClass("media-hub-tile")
 	btn.SetCursorFromName("pointer")
 	btn.SetHExpand(true)
 	btn.SetVExpand(true)
+	btn.SetHAlign(gtk.AlignFill)
+	btn.SetVAlign(gtk.AlignFill)
+	btn.SetSizeRequest(sz, sz)
 
 	if path := t.bestThumbPath(m); path != "" {
 		pic := gtk.NewPictureForFilename(path)
@@ -1881,6 +1913,39 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 	return frame
 }
 
+func (t *mediaHubTab) openDocExternal(m model.Message) {
+	if t.h == nil {
+		return
+	}
+	chat := model.Chat{ID: m.ChatID}
+	if m.Media != nil && m.Media.State == model.MediaReady && m.Media.LocalPath != "" {
+		if _, err := os.Stat(m.Media.LocalPath); err == nil {
+			checkAndLaunch(t.h, chat, m, *m.Media, func(error) {})
+			return
+		}
+	}
+	svc, ok := t.h.Backend().(model.MediaService)
+	if !ok || m.ChatID == "" || m.ID == "" {
+		saveMediaToDownloads(t.h, chat, m)
+		return
+	}
+	name := galleryDocName(m)
+	t.h.Toast(fmt.Sprintf(i18n.T("Opening %s…"), name))
+	c := t.h.c
+	go func() {
+		ctx, cancel := context.WithTimeout(ctxOf(c), 30*time.Second)
+		got, err := svc.FetchMedia(ctx, m.ChatID, m.ID)
+		cancel()
+		glibv2.IdleAdd(func() {
+			if err != nil || got.LocalPath == "" {
+				t.h.Toast(fmt.Sprintf(i18n.T("Couldn't open %s"), name))
+				return
+			}
+			checkAndLaunch(t.h, chat, m, got, func(error) {})
+		})
+	}()
+}
+
 func (t *mediaHubTab) attachTableRow(tbl *gtk.Grid, rowIdx int, m model.Message) {
 	isLinks := t.kind == model.GalleryLinks
 	link, host, hasLink := "", "", false
@@ -1905,9 +1970,8 @@ func (t *mediaHubTab) attachTableRow(tbl *gtk.Grid, rowIdx int, m model.Message)
 			return
 		}
 		if !isLinks {
-			if saveMediaToDownloads(t.h, model.Chat{ID: m.ChatID}, m) {
-				return
-			}
+			t.openDocExternal(m)
+			return
 		}
 		t.closeOverlay()
 		if t.h != nil {
@@ -1937,28 +2001,39 @@ func (t *mediaHubTab) attachTableRow(tbl *gtk.Grid, rowIdx int, m model.Message)
 	chk := newMediaCheckbox(selected, "media-hub-row-check")
 	col1.Append(chk)
 
-	iconBox := gtk.NewBox(gtk.OrientationVertical, 1)
+	iconBox := gtk.NewBox(gtk.OrientationVertical, 0)
 	iconBox.AddCSSClass("media-hub-row-icon-box")
 	if !isLinks && strings.EqualFold(galleryDocExt(galleryDocName(m)), "PDF") {
 		iconBox.AddCSSClass("pdf")
 	}
+	iconBox.SetSizeRequest(44, 44)
 	iconBox.SetHAlign(gtk.AlignCenter)
 	iconBox.SetVAlign(gtk.AlignCenter)
+
+	iconInner := gtk.NewBox(gtk.OrientationVertical, 2)
+	iconInner.SetHAlign(gtk.AlignCenter)
+	iconInner.SetVAlign(gtk.AlignCenter)
+	iconInner.SetHExpand(true)
+	iconInner.SetVExpand(true)
+
 	ic := iconMediaHubDoc
 	if isLinks {
 		ic = iconGalleryLink
 	}
 	glyph := newIcon(ic, 20, "")
 	glyph.SetHAlign(gtk.AlignCenter)
-	iconBox.Append(glyph)
+	glyph.SetVAlign(gtk.AlignCenter)
+	iconInner.Append(glyph)
 	if !isLinks {
 		if ext := galleryDocExt(galleryDocName(m)); ext != "" {
 			extLbl := gtk.NewLabel(ext)
 			extLbl.AddCSSClass("media-hub-row-ext")
 			extLbl.SetHAlign(gtk.AlignCenter)
-			iconBox.Append(extLbl)
+			extLbl.SetVAlign(gtk.AlignCenter)
+			iconInner.Append(extLbl)
 		}
 	}
+	iconBox.Append(iconInner)
 	col1.Append(iconBox)
 
 	nameCol := gtk.NewBox(gtk.OrientationVertical, 2)
