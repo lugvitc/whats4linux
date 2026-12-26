@@ -159,6 +159,7 @@ Choose a scenario with `--fake`. Add `--screenshot` to save a PNG and
 | `m4` | Photos, videos, voice notes and documents |
 | `m5` | Groups, communities, channels and statuses |
 | `m6`, `m6-call`, `m6-video-call` | Polls, contact cards, settings and a test call. The other two start with an incoming voice or video call. |
+| `m6-group-call`, `m6-group-video-call` | The same with an incoming group call |
 
 To recreate the group, community and media views in the [README](README.md), run
 
@@ -248,7 +249,24 @@ and your camera stays off until you turn it on. While it is on, the card says
 
 Video needs FFmpeg on `PATH`. Without it, or if the camera cannot be used, the
 card says so and the call goes on. On Linux, `W4L_CAMERA_DEVICE=/dev/video2`
-picks another camera. Group calls are not supported.
+picks another camera.
+
+### Group calls
+
+Call from the header of a group, choose whom to ring and press **Voice call**
+or **Video call**. A call can ring up to 31 people. When a group call comes in,
+the card names the group and who is calling.
+
+During the call the card shows up to four people's pictures. The line below
+them says who is in the call; click it to see everybody and who is still being
+rung. If nobody else is left in a call you placed or joined, it ends after a
+minute.
+
+WhatsApp may let only your phone answer a group call. The app then says
+**Answer on your phone** and does not ring. Otherwise your phone rings along
+until you answer or decline here.
+
+You cannot add people to a running call, or join one that you missed.
 
 ### Reply to part of a message
 

@@ -223,3 +223,14 @@ func TestGroupLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestCompareNames(t *testing.T) {
+	names := []string{"dave", "Bob", "", "alice", "Çem", "Carol", "BOB2"}
+	slices.SortFunc(names, CompareNames)
+	if want := []string{"", "alice", "Bob", "BOB2", "Carol", "dave", "Çem"}; !slices.Equal(names, want) {
+		t.Errorf("order %q, want %q", names, want)
+	}
+	if CompareNames("ANA", "ana") != 0 {
+		t.Error("case makes a difference")
+	}
+}
