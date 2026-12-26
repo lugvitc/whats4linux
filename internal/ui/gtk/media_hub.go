@@ -6,7 +6,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/core/glib"
@@ -124,13 +123,10 @@ type mediaHubTab struct {
 	selDelBtn    *gtk.Button
 	drawerInfo   *gtk.Label
 	viewer       *gtk.Box
+	viewerCancel func()
 	chatNames    map[string]string
 	loadedChatNm bool
-	renderGen    uint64
-	thumbCache   map[string]string
-	thumbMu      sync.Mutex
-	thumbInFly   map[string]bool
-	thumbSem     chan struct{}
+	tileCancels  []func()
 }
 
 func newMediaHubTab(h *Host) *mediaHubTab {
@@ -146,9 +142,6 @@ func newMediaHubTab(h *Host) *mediaHubTab {
 		sortChecks:   make(map[string]*gtk.Box),
 		senderChecks: make(map[string]*gtk.Box),
 		chatNames:    make(map[string]string),
-		thumbCache:   make(map[string]string),
-		thumbInFly:   make(map[string]bool),
-		thumbSem:     make(chan struct{}, 6),
 	}
 
 	// Sidebar compact launcher drawer.
@@ -410,10 +403,20 @@ func (t *mediaHubTab) applyOverlaySize() {
 	t.card.SetMarginBottom(my)
 }
 
+func (t *mediaHubTab) cancelTileLoads() {
+	for _, cancel := range t.tileCancels {
+		if cancel != nil {
+			cancel()
+		}
+	}
+	t.tileCancels = nil
+}
+
 func (t *mediaHubTab) closeOverlay() {
 	if t.scrim == nil {
 		return
 	}
+	t.cancelTileLoads()
 	t.closeViewer()
 	if t.sortPop != nil {
 		t.sortPop.Popdown()
@@ -1424,8 +1427,7 @@ func (t *mediaHubTab) render() {
 	if t.grid == nil || t.list == nil {
 		return
 	}
-	t.renderGen++
-	gen := t.renderGen
+	t.cancelTileLoads()
 	for c := t.grid.FirstChild(); c != nil; {
 		next := gtk.BaseWidget(c).NextSibling()
 		t.grid.Remove(c)
@@ -1457,7 +1459,7 @@ func (t *mediaHubTab) render() {
 
 	if t.kind == model.GalleryMedia {
 		for idx, msg := range items {
-			t.grid.Append(t.newMediaTile(items, idx, msg, gen))
+			t.grid.Append(t.newMediaTile(items, idx, msg))
 		}
 		t.bodyStack.SetVisibleChildName("grid")
 		return
@@ -1653,142 +1655,6 @@ func (t *mediaHubTab) buildItemMenuPopover(parent gtk.Widgetter, m model.Message
 	return pop
 }
 
-func (t *mediaHubTab) bestThumbPath(m model.Message) string {
-	// Images: always show full-resolution / 720p LocalPath directly instead of low-res JPEGThumbnail.
-	if m.Kind == model.KindImage {
-		if m.Media != nil && m.Media.LocalPath != "" {
-			if _, err := os.Stat(m.Media.LocalPath); err == nil {
-				return m.Media.LocalPath
-			}
-		}
-		t.thumbMu.Lock()
-		cached := t.thumbCache[m.ID]
-		t.thumbMu.Unlock()
-		if cached != "" && (m.Media == nil || cached != m.Media.ThumbPath) {
-			if _, err := os.Stat(cached); err == nil {
-				return cached
-			}
-		}
-		return ""
-	}
-	// Videos: prefer cached or embedded thumbnail.
-	t.thumbMu.Lock()
-	cached := t.thumbCache[m.ID]
-	t.thumbMu.Unlock()
-	if cached != "" {
-		if _, err := os.Stat(cached); err == nil {
-			return cached
-		}
-	}
-	if m.Media != nil && m.Media.ThumbPath != "" {
-		if _, err := os.Stat(m.Media.ThumbPath); err == nil {
-			return m.Media.ThumbPath
-		}
-	}
-	return ""
-}
-
-func (t *mediaHubTab) hasHiResThumb(m model.Message) bool {
-	if m.Media == nil {
-		return false
-	}
-	if m.Kind == model.KindImage && m.Media.LocalPath != "" {
-		if _, err := os.Stat(m.Media.LocalPath); err == nil {
-			return true
-		}
-	}
-	t.thumbMu.Lock()
-	cached := t.thumbCache[m.ID]
-	t.thumbMu.Unlock()
-	if cached != "" && cached != m.Media.ThumbPath {
-		if _, err := os.Stat(cached); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
-func (t *mediaHubTab) fetchTileThumbAsync(m model.Message, btn *gtk.Button, gen uint64) {
-	if t.h == nil || m.ChatID == "" || m.ID == "" {
-		return
-	}
-	svc, ok := t.h.Backend().(model.MediaService)
-	if !ok {
-		return
-	}
-	t.thumbMu.Lock()
-	if t.thumbInFly[m.ID] {
-		t.thumbMu.Unlock()
-		return
-	}
-	t.thumbInFly[m.ID] = true
-	t.thumbMu.Unlock()
-
-	c := t.h.c
-	go func() {
-		defer func() {
-			t.thumbMu.Lock()
-			delete(t.thumbInFly, m.ID)
-			t.thumbMu.Unlock()
-		}()
-		t.thumbSem <- struct{}{}
-		defer func() { <-t.thumbSem }()
-
-		ctx, cancel := context.WithTimeout(ctxOf(c), 15*time.Second)
-		defer cancel()
-		var path string
-		isFull := false
-		// For images, fetch full-resolution file so tiles render crisp (256-512px+) instead of tiny JPEGThumbnail.
-		if m.Kind == model.KindImage {
-			if md, ferr := svc.FetchMedia(ctx, m.ChatID, m.ID); ferr == nil && md.LocalPath != "" {
-				path = md.LocalPath
-				isFull = true
-			}
-		}
-		if path == "" {
-			if tp, err := svc.MediaThumbnail(ctx, m.ChatID, m.ID); err == nil && tp != "" {
-				path = tp
-			}
-		}
-		if path == "" {
-			return
-		}
-		if _, err := os.Stat(path); err != nil {
-			return
-		}
-		t.thumbMu.Lock()
-		t.thumbCache[m.ID] = path
-		t.thumbMu.Unlock()
-
-		glibv2.IdleAdd(func() {
-			for i := range t.msgs {
-				if t.msgs[i].ID == m.ID && t.msgs[i].Media != nil {
-					cp := *t.msgs[i].Media
-					if isFull {
-						cp.LocalPath = path
-						cp.State = model.MediaReady
-					} else if cp.ThumbPath == "" {
-						cp.ThumbPath = path
-					}
-					t.msgs[i].Media = &cp
-					break
-				}
-			}
-			if t.renderGen != gen || btn.Root() == nil {
-				return
-			}
-			pic := gtk.NewPictureForFilename(path)
-			pic.SetContentFit(gtk.ContentFitCover)
-			pic.SetCanShrink(true)
-			pic.SetHExpand(true)
-			pic.SetVExpand(true)
-			pic.SetHAlign(gtk.AlignFill)
-			pic.SetVAlign(gtk.AlignFill)
-			btn.SetChild(pic)
-		})
-	}()
-}
-
 func (t *mediaHubTab) currentTileSize() int {
 	w := 1200
 	if t.win != nil && t.win.Width() > 0 {
@@ -1812,8 +1678,16 @@ func (t *mediaHubTab) currentTileSize() int {
 	return sz
 }
 
-func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Message, gen uint64) gtk.Widgetter {
+func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Message) gtk.Widgetter {
 	sz := t.currentTileSize()
+	decodeSide := sz * 2
+	if decodeSide < 512 {
+		decodeSide = 512
+	}
+	if decodeSide > 720 {
+		decodeSide = 720
+	}
+
 	frame := gtk.NewAspectFrame(0.5, 0.5, 1.0, false)
 	frame.AddCSSClass("media-hub-tile-frame")
 	frame.SetHAlign(gtk.AlignFill)
@@ -1841,38 +1715,66 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 	btn.SetOverflow(gtk.OverflowHidden)
 	btn.SetSizeRequest(sz, sz)
 
-	if path := t.bestThumbPath(m); path != "" {
-		pic := gtk.NewPictureForFilename(path)
-		pic.SetContentFit(gtk.ContentFitCover)
-		pic.SetCanShrink(true)
-		pic.SetHExpand(true)
-		pic.SetVExpand(true)
-		pic.SetHAlign(gtk.AlignFill)
-		pic.SetVAlign(gtk.AlignFill)
-		btn.SetChild(pic)
-		// Upgrade embedded low-res ThumbPath to full-resolution image in the background.
-		if m.Kind == model.KindImage && !t.hasHiResThumb(m) {
-			t.fetchTileThumbAsync(m, btn, gen)
-		}
-	} else {
-		bg := gtk.NewBox(gtk.OrientationVertical, 6)
-		bg.AddCSSClass("media-hub-tile-placeholder")
-		bg.SetVAlign(gtk.AlignFill)
-		bg.SetHAlign(gtk.AlignFill)
-		bg.SetHExpand(true)
-		bg.SetVExpand(true)
-		ic := railMedia
-		if m.Kind == model.KindVideo {
-			ic = iconMediaHubPlay
-		}
-		glyph := newIcon(ic, 38, "msg-action-icon")
-		glyph.SetHAlign(gtk.AlignCenter)
-		glyph.SetVAlign(gtk.AlignCenter)
-		glyph.SetVExpand(true)
-		bg.Append(glyph)
-		btn.SetChild(bg)
-		t.fetchTileThumbAsync(m, btn, gen)
+	bg := gtk.NewBox(gtk.OrientationVertical, 6)
+	bg.AddCSSClass("media-hub-tile-placeholder")
+	bg.SetVAlign(gtk.AlignFill)
+	bg.SetHAlign(gtk.AlignFill)
+	bg.SetHExpand(true)
+	bg.SetVExpand(true)
+	ic := railMedia
+	if m.Kind == model.KindVideo {
+		ic = iconMediaHubPlay
 	}
+	glyph := newIcon(ic, 38, "msg-action-icon")
+	glyph.SetHAlign(gtk.AlignCenter)
+	glyph.SetVAlign(gtk.AlignCenter)
+	glyph.SetVExpand(true)
+	bg.Append(glyph)
+	btn.SetChild(bg)
+
+	// Shared media pipeline: off-main-thread scaled decoding (mediaLoaderFor),
+	// shared LRU texture cache, deduplicated downloads (mediaDownloadsFor),
+	// and failed/expired state tracking (galleryFailedOf).
+	var job *galleryThumbJob
+	job = startGalleryThumb(
+		t.h,
+		m.ChatID,
+		m,
+		decodeSide,
+		func(tex gdk.Texturer) {
+			if btn.Root() == nil {
+				return
+			}
+			pic := gtk.NewPictureForPaintable(texPaintable(tex))
+			pic.SetContentFit(gtk.ContentFitCover)
+			pic.SetCanShrink(true)
+			pic.SetHExpand(true)
+			pic.SetVExpand(true)
+			pic.SetHAlign(gtk.AlignFill)
+			pic.SetVAlign(gtk.AlignFill)
+			btn.SetChild(pic)
+		},
+		nil,
+		func(state galleryThumbState) {
+			if btn.Root() == nil {
+				return
+			}
+			if state == galleryThumbFailed || state == galleryThumbExpired {
+				lblText := i18n.T("Unavailable")
+				if state == galleryThumbExpired {
+					lblText = i18n.T("Expired")
+				}
+				lbl := gtk.NewLabel(lblText)
+				lbl.AddCSSClass("media-hub-sub")
+				lbl.SetHAlign(gtk.AlignCenter)
+				lbl.SetMarginBottom(8)
+				bg.Append(lbl)
+			}
+		},
+		func() bool { return btn.Mapped() },
+	)
+	btn.ConnectMap(func() { job.resume() })
+	t.tileCancels = append(t.tileCancels, job.stop)
 
 	btn.ConnectClicked(func() {
 		if t.selectMode {
