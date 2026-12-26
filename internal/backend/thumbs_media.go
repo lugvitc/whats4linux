@@ -82,6 +82,18 @@ func (b *Backend) generateMediaThumbnail(chatID, messageID string, row *store.Me
 	return thumb
 }
 
+// keepPreview keeps the preview made for an upload as the thumbnail of the
+// sent message: the one on the wire is tiny, and the bubble would turn
+// blurry once the message is sent. Failures are logged only.
+func (b *Backend) keepPreview(chatID, id string, preview []byte) {
+	if err := writeFileAtomic(b.thumbCachePath(chatID, id), preview); err != nil {
+		b.log.Warnf("cache sent preview: %v", err)
+	}
+	if err := b.st().CacheThumbnail(chatID, id, preview); err != nil {
+		b.log.Warnf("store sent preview: %v", err)
+	}
+}
+
 // writeFileAtomic writes data to path (directory 0700, file 0600) through a
 // temp file in the same directory and a rename, which replaces whatever is
 // at path (a symlink included) without following it.

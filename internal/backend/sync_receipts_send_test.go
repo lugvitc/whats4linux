@@ -495,7 +495,7 @@ func TestSendDoesNotReachNetworkAfterStoreFailure(t *testing.T) {
 		t.Fatal("sent message without a local copy")
 		return whatsmeow.SendResponse{}, nil
 	}
-	if _, err := b.sendWithID(context.Background(), fk, jid(dm), text("hello"), "store-failed", nil, ""); err == nil {
+	if _, err := b.sendWithID(context.Background(), fk, jid(dm), text("hello"), "store-failed", sentFile{}); err == nil {
 		t.Fatal("store failure was not reported")
 	}
 }
