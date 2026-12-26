@@ -84,6 +84,9 @@ func TestStartRealResolvesDirs(t *testing.T) {
 	var opened []string
 	newBackend = func(opts backend.Options) (model.Backend, error) {
 		opened = append(opened, opts.ConfigDir, opts.CacheDir)
+		if opts.Wake == nil {
+			t.Error("nobody tells the backend when the computer wakes")
+		}
 		return fake.New(fake.Options{Scenario: "empty", Seed: 1})
 	}
 	if code := startReal(gtkConfig{}); code != 0 {

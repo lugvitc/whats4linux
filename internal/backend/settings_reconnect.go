@@ -48,6 +48,7 @@ func (b *Backend) Reconnect(ctx context.Context) error {
 	for range reconnectAttempts {
 		b.stopSupervisor() // also resets the backoff and the published status
 		c.Disconnect()     // a local disconnect: no events.Disconnected follows
+		b.endOfflineSync() // so a sync cut short ends here
 		if b.startSupervisor(s, true) {
 			return nil
 		}

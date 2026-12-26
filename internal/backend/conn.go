@@ -297,6 +297,34 @@ func (b *Backend) resumeAfterRefusal() {
 	}
 }
 
+// wokeUp replaces the connection after the computer slept (Options.Wake).
+// Its socket still looks open, but WhatsApp gave it up; the keepalives
+// would need over a minute to find out, and messages wait until then.
+func (b *Backend) wokeUp() {
+	b.conn.mu.Lock()
+	idle := b.conn.cancel == nil || b.conn.halted // not connected on purpose
+	b.conn.mu.Unlock()
+	if idle {
+		return
+	}
+	b.log.Infof("woke from sleep, reconnecting")
+	if err := b.Reconnect(b.ctx); err != nil && b.ctx.Err() == nil {
+		b.log.Warnf("reconnect after sleep: %v", err)
+	}
+}
+
+// watchWake runs watch (nil = none) until the backend closes.
+func (b *Backend) watchWake(watch func(ctx context.Context, woke func())) {
+	if watch == nil {
+		return
+	}
+	b.connWG.Add(1)
+	go func() {
+		defer b.connWG.Done()
+		watch(b.ctx, b.wokeUp)
+	}()
+}
+
 // errStreamReplaced is the LoginError text after another client took over
 // this session (events.StreamReplaced).
 const errStreamReplaced = "WhatsApp for Linux was opened with this account somewhere else, so it went offline here. Click Try again to reconnect."
