@@ -73,12 +73,8 @@ func TestRetryFailedForwardSameID(t *testing.T) {
 	}
 }
 
-type rejectUpload struct {
-	preview []byte
-	id      string
-}
+type rejectUpload struct{ id string }
 
-func (o *rejectUpload) Preview(data []byte)      { o.preview = data }
 func (o *rejectUpload) Progress(int)             {}
 func (o *rejectUpload) BeginSend(id string) bool { o.id = id; return false }
 
@@ -87,7 +83,7 @@ func TestUploadCancelledAtHandoff(t *testing.T) {
 	file := upFile(t, t.TempDir(), "a.png", encodePNG(t, image.NewRGBA(image.Rect(0, 0, 32, 32))))
 	o := new(rejectUpload)
 	_, err := b.SendMedia(model.WithUpload(context.Background(), o), mchat, model.Attachment{Kind: model.KindImage, Path: file}, model.SendOptions{})
-	if !errors.Is(err, context.Canceled) || len(o.preview) == 0 || o.id == "" || len(capture.sent) != 0 || storedCount(t, b, mchat) != 0 {
+	if !errors.Is(err, context.Canceled) || o.id == "" || len(capture.sent) != 0 || storedCount(t, b, mchat) != 0 {
 		t.Fatalf("bad handoff %v", err)
 	}
 }

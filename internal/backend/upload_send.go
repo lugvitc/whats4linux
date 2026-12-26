@@ -28,7 +28,7 @@ var (
 type sentFile struct {
 	image   []byte // the file of a small image, for the image cache; else nil
 	mime    string // of image
-	preview []byte // the photo preview or video poster of the upload bubble
+	preview []byte // the photo preview or video poster (AttachmentPreview)
 }
 
 // DescribeAttachment implements model.AttachmentDescriber.
@@ -129,9 +129,6 @@ func (b *Backend) uploadMessage(ctx context.Context, client waClient, chat types
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, sentFile{}, err
-	}
-	if hook := model.UploadFrom(ctx); hook != nil && len(p.Thumb) > 0 {
-		hook.Preview(p.Thumb)
 	}
 	up, imageData, err := b.uploadAttachment(ctx, client, &p)
 	if err != nil {
