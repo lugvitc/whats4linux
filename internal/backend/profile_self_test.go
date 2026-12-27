@@ -69,7 +69,7 @@ func TestSetStatusMessage(t *testing.T) {
 	if f.count("SetStatusMessage") != 1 || sent.Text == nil || *sent.Text != "Designing calm, useful things." {
 		t.Fatalf("calls=%d input=%+v", f.count("SetStatusMessage"), sent)
 	}
-	if sent.Emoji != nil || sent.Duration != 0 {
+	if sent.Emoji != nil || sent.Duration.Duration != 0 {
 		t.Fatalf("unexpected extra status fields: %+v", sent)
 	}
 

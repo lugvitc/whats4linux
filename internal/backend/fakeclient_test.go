@@ -58,6 +58,7 @@ type fakeWA struct {
 	subGroups          func(ctx context.Context, jid types.JID) ([]*types.GroupLinkTarget, error)
 	linkedParticipants func(ctx context.Context, jid types.JID) ([]types.JID, error)
 	newsletter         func(ctx context.Context, jid types.JID) (*types.NewsletterMetadata, error)
+	setStatusMessage   func(ctx context.Context, status types.SetStatusInput) error
 }
 
 var _ waClient = (*fakeWA)(nil)
@@ -427,6 +428,14 @@ func (f *fakeWA) GetNewsletterInfo(ctx context.Context, jid types.JID) (*types.N
 		return f.newsletter(ctx, jid)
 	}
 	return nil, whatsmeow.ErrNotConnected
+}
+
+func (f *fakeWA) SetStatusMessage(ctx context.Context, status types.SetStatusInput) error {
+	f.record("SetStatusMessage")
+	if f.setStatusMessage != nil {
+		return f.setStatusMessage(ctx, status)
+	}
+	return nil
 }
 
 // newFakeBackend builds a backend around fk (newBackendWithClient) in temp
