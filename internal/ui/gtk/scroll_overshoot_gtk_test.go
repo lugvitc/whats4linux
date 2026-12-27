@@ -281,7 +281,7 @@ func TestOvershootPaintsNoThemeGlow(t *testing.T) {
 		return sw
 	}
 	newChatList := func(u *ui) *gtk.ScrolledWindow {
-		return findScrolled(u.sidebar.newChat.Popover(), func(sw *gtk.ScrolledWindow) bool {
+		return findScrolled(u.sidebar.compose.root, func(sw *gtk.ScrolledWindow) bool {
 			return sw.VAdjustment().Upper() > sw.VAdjustment().PageSize()
 		})
 	}
@@ -340,15 +340,13 @@ func TestOvershootPaintsNoThemeGlow(t *testing.T) {
 			}
 			all = append(all, uiStep{"open new chat", func(u *ui) bool {
 				contactShareStateOf(u.c.host()).dialog.close()
-				pop := u.sidebar.newChat.Popover()
-				pop.SetAutohide(false) // no input serial for a grab
-				u.sidebar.newChat.Popup()
+				u.sidebar.openCompose()
 				return true
 			}})
 			for _, e := range themes[theme].popover {
 				all = append(all, overshootSteps(e, theme, tmp, shots)...)
 			}
-			all = append(all, uiStep{"close", func(u *ui) bool { u.sidebar.newChat.Popdown(); return true }})
+			all = append(all, uiStep{"close", func(u *ui) bool { u.sidebar.closeCompose(); return true }})
 			runUISteps(t, newM5(t), Options{Theme: theme}, all...)
 		})
 	}

@@ -496,3 +496,21 @@ button.folder-option.active, .dark button.folder-option.active { border-color: t
 .dark .linked-chat .linked-avatar { box-shadow: 0 0 0 3px @panel_dark; }
 .linked-chat.selected .linked-avatar { box-shadow: 0 0 0 3px #e5e7eb; }
 .dark .linked-chat.selected .linked-avatar { box-shadow: 0 0 0 3px @dark_tertiary; }
+
+.contact-drawer .dialog-search { margin: 2px 20px 12px; }
+.contact-drawer .directory-row { padding: 8px 20px; font-size: 16px; }
+.contact-drawer .community-action-icon { padding: 13px; }
+.phone-pad { padding: 4px 18px 18px; }
+.phone-pad entry { min-height: 40px; border-radius: 12px; }
+button.phone-digit {
+  padding: 8px 0;
+  min-height: 56px;
+  border: none;
+  background: transparent;
+  border-radius: 14px;
+  box-shadow: none;
+  font-weight: normal;
+}
+.phone-numeral { font-size: 23px; }
+button.phone-digit:hover { background-color: @hover; }
+.dark button.phone-digit:hover { background-color: @hover_dark; }

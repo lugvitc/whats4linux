@@ -66,7 +66,10 @@ type Sidebar struct {
 
 	header             *gtk.Box
 	headerMenu         *gtk.MenuButton
-	newChat            *gtk.MenuButton
+	newChat            *gtk.Button
+	composeStack       *gtk.Stack
+	compose            *composeDrawer
+	numberAction       *gtk.Button
 	title, unreadBadge *gtk.Label
 	statusDot          *gtk.Box
 	filters            *folderStrip
@@ -155,6 +158,11 @@ func NewSidebar(c *Context) *Sidebar {
 	box.AddCSSClass("sidebar")
 	box.Append(s.newHeader())
 	box.Append(s.newSearchBar())
+	if _, ok := c.Backend.(model.PhoneLookup); ok {
+		s.numberAction = communityShortcut(i18n.T("Chat with this number"), iconCallPad, false, func() { s.openCompose(); s.compose.phone(s.search.Text()) })
+		s.numberAction.SetVisible(false)
+		box.Append(s.numberAction)
+	}
 	chats := gtk.NewBox(gtk.OrientationVertical, 0)
 	chats.AddCSSClass("sidebar-chats")
 	s.filters = newFolderStrip(s)
@@ -171,7 +179,11 @@ func NewSidebar(c *Context) *Sidebar {
 		root.Append(s.newRail(nil))
 		box.Append(chats)
 	}
-	root.Append(box)
+	s.composeStack = gtk.NewStack()
+	s.composeStack.SetHhomogeneous(false)
+	s.composeStack.SetVhomogeneous(false)
+	s.composeStack.AddNamed(box, "home")
+	root.Append(s.composeStack)
 	for _, f := range extensions.footers {
 		box.Append(f.New(c.host()))
 	}
@@ -322,6 +334,10 @@ func (s *Sidebar) newArchivedHeader() gtk.Widgetter {
 
 // escape leaves the archived list; it reports whether it did.
 func (s *Sidebar) escape() bool {
+	if s.compose != nil {
+		s.compose.back()
+		return true
+	}
 	if !s.list.archived {
 		return false
 	}
@@ -619,7 +635,7 @@ func (s *Sidebar) Reset() {
 	s.menu.popover.Popdown()
 	s.menu.chatID = ""
 	s.headerMenu.Popdown()
-	s.newChat.Popdown()
+	s.closeCompose()
 	s.profile.SetVisible(false)
 	s.selfGen++
 	s.selfJID, s.selfLID, s.selfName = "", "", ""

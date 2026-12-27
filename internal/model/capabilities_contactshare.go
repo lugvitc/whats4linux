@@ -30,3 +30,8 @@ type ContactShare interface {
 	ShareableContacts(ctx context.Context) ([]Contact, error) // address book, sorted by DisplayName
 	SendContactCard(ctx context.Context, chatID string, c Contact) (Message, error)
 }
+
+// PhoneLookup checks one explicitly submitted number without saving a contact.
+type PhoneLookup interface {
+	LookupPhone(context.Context, string) (Contact, error)
+}
