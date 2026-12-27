@@ -170,7 +170,7 @@ func TestChatInfoContact(t *testing.T) {
 			if !slices.Equal(p.ids, []string{"profile", "about", "media", "mute", "actions"}) {
 				failf("sections %v", p.ids)
 			}
-			expectLabels("contact", p.nav.stack, "Dr. Ananya Rao", "+91 98000 50100", "About",
+			expectLabels("contact", p.nav.stack, "Dr. Ananya Rao", "+91 98000 50100", "Message", "Voice", "Video", "About",
 				"Available Mon–Fri, 9 am–5 pm. For emergencies call the clinic.", "Phone", "Business account",
 				"Media, links and docs", "No media available", "Mute notifications", "Disappearing messages", "Off",
 				"Block Dr. Ananya Rao", "Report contact")

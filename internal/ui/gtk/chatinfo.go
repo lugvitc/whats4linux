@@ -612,6 +612,9 @@ func newProfileSection(p *chatInfoPanel) *profileSection {
 		s.root.Append(s.name)
 	}
 	s.root.Append(s.sub)
+	if p.kind == infoContact {
+		s.root.Append(p.contactActions())
+	}
 	if p.kind == infoChannel {
 		s.channelDetails = gtk.NewBox(gtk.OrientationVertical, 14)
 		s.root.Append(s.channelDetails)
