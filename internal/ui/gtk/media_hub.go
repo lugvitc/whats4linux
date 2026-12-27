@@ -1005,13 +1005,17 @@ func (t *mediaHubTab) setSelectMode(on bool) {
 	t.render()
 }
 
+func mediaMsgKey(chatID, msgID string) string {
+	return chatID + "\x00" + msgID
+}
+
 func (t *mediaHubTab) selectedMessages() []model.Message {
 	if len(t.selected) == 0 {
 		return nil
 	}
 	out := make([]model.Message, 0, len(t.selected))
 	for _, m := range t.msgs {
-		if t.selected[m.ID] {
+		if t.selected[mediaMsgKey(m.ChatID, m.ID)] {
 			out = append(out, m)
 		}
 	}
@@ -1025,7 +1029,7 @@ func (t *mediaHubTab) toggleSelectAll() {
 	}
 	allSelected := true
 	for _, m := range items {
-		if !t.selected[m.ID] {
+		if !t.selected[mediaMsgKey(m.ChatID, m.ID)] {
 			allSelected = false
 			break
 		}
@@ -1034,7 +1038,7 @@ func (t *mediaHubTab) toggleSelectAll() {
 		clear(t.selected)
 	} else {
 		for _, m := range items {
-			t.selected[m.ID] = true
+			t.selected[mediaMsgKey(m.ChatID, m.ID)] = true
 		}
 	}
 	t.updateSelBar()
@@ -1065,7 +1069,7 @@ func (t *mediaHubTab) updateSelBar() {
 		items := t.filteredMsgs()
 		allSelected := len(items) > 0
 		for _, m := range items {
-			if !t.selected[m.ID] {
+			if !t.selected[mediaMsgKey(m.ChatID, m.ID)] {
 				allSelected = false
 				break
 			}
@@ -1156,7 +1160,7 @@ func (t *mediaHubTab) bulkStar() {
 			continue
 		}
 		setStar(t.h, m.ChatID, m, target)
-		t.setLocalStar(m.ID, target)
+		t.setLocalStar(m.ChatID, m.ID, target)
 		changed++
 	}
 	if changed > 0 {
@@ -1165,9 +1169,9 @@ func (t *mediaHubTab) bulkStar() {
 	}
 }
 
-func (t *mediaHubTab) setLocalStar(msgID string, starred bool) {
+func (t *mediaHubTab) setLocalStar(chatID, msgID string, starred bool) {
 	for i := range t.msgs {
-		if t.msgs[i].ID == msgID {
+		if t.msgs[i].ChatID == chatID && t.msgs[i].ID == msgID {
 			t.msgs[i].Starred = starred
 		}
 	}
@@ -1231,17 +1235,19 @@ func (t *mediaHubTab) bulkDelete() {
 					}
 					continue
 				}
-				deleted = append(deleted, ids...)
+				for _, id := range ids {
+					deleted = append(deleted, mediaMsgKey(chatID, id))
+				}
 			}
 			glibv2.IdleAdd(func() {
 				if len(deleted) > 0 {
 					delSet := make(map[string]bool, len(deleted))
-					for _, id := range deleted {
-						delSet[id] = true
-						delete(t.selected, id)
+					for _, key := range deleted {
+						delSet[key] = true
+						delete(t.selected, key)
 					}
 					t.msgs = slices.DeleteFunc(t.msgs, func(m model.Message) bool {
-						return delSet[m.ID]
+						return delSet[mediaMsgKey(m.ChatID, m.ID)]
 					})
 					t.updateSelBar()
 					t.render()
@@ -1636,7 +1642,7 @@ func (t *mediaHubTab) buildItemMenuPopover(parent gtk.Widgetter, m model.Message
 		addItem(iconMediaStar, starLabel, func() {
 			next := !m.Starred
 			setStar(t.h, m.ChatID, m, next)
-			t.setLocalStar(m.ID, next)
+			t.setLocalStar(m.ChatID, m.ID, next)
 			t.updateSelBar()
 			t.render()
 		})
@@ -1695,7 +1701,7 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 	frame.SetVAlign(gtk.AlignFill)
 	frame.SetOverflow(gtk.OverflowHidden)
 	frame.SetSizeRequest(sz, sz)
-	if t.selected[m.ID] {
+	if t.selected[mediaMsgKey(m.ChatID, m.ID)] {
 		frame.AddCSSClass("selected")
 	}
 
@@ -1779,10 +1785,11 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 
 	btn.ConnectClicked(func() {
 		if t.selectMode {
-			if t.selected[m.ID] {
-				delete(t.selected, m.ID)
+			key := mediaMsgKey(m.ChatID, m.ID)
+			if t.selected[key] {
+				delete(t.selected, key)
 			} else {
-				t.selected[m.ID] = true
+				t.selected[key] = true
 			}
 			t.updateSelBar()
 			t.render()
@@ -1822,7 +1829,7 @@ func (t *mediaHubTab) newMediaTile(items []model.Message, idx int, m model.Messa
 
 	// Top-left checkbox in select mode (matches live WhatsApp Web 05_select_mode.png).
 	if t.selectMode {
-		chk := newMediaCheckbox(t.selected[m.ID], "media-hub-tile-check")
+		chk := newMediaCheckbox(t.selected[mediaMsgKey(m.ChatID, m.ID)], "media-hub-tile-check")
 		chk.SetHAlign(gtk.AlignStart)
 		chk.SetVAlign(gtk.AlignStart)
 		chk.SetCanTarget(false)
@@ -1904,14 +1911,15 @@ func (t *mediaHubTab) attachTableRow(tbl *gtk.Grid, rowIdx int, m model.Message)
 	if isLinks {
 		link, host, hasLink = galleryLink(m)
 	}
-	selected := t.selected[m.ID]
+	selected := t.selected[mediaMsgKey(m.ChatID, m.ID)]
 
 	onActivate := func() {
 		if t.selectMode {
-			if t.selected[m.ID] {
-				delete(t.selected, m.ID)
+			key := mediaMsgKey(m.ChatID, m.ID)
+			if t.selected[key] {
+				delete(t.selected, key)
 			} else {
-				t.selected[m.ID] = true
+				t.selected[key] = true
 			}
 			t.updateSelBar()
 			t.render()
