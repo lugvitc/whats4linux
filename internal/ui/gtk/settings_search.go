@@ -237,6 +237,10 @@ func (p *settingsPage) openFirstItem() {
 // escape goes one step back: it leaves the nested screen the focus is in,
 // else clears the search, else leaves a nested screen, else closes the page.
 func (p *settingsPage) escape() bool {
+	if p.drawer != nil && p.drawer.active {
+		p.accountBack()
+		return true
+	}
 	inScreen := focusWithin(p.root, p.content)
 	if p.search.Text() != "" && !(p.Nested() && inScreen) {
 		p.search.SetText("")

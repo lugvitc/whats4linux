@@ -242,3 +242,35 @@ textview.customcss-text, textview.customcss-text > text {
   outline-offset: 4px;
   border-radius: 8px;
 }
+
+/* Profile and privacy share the left column with Settings. */
+button.settings-profile-edit, button.account-photo, button.account-link {
+  background: transparent;
+  color: inherit;
+  box-shadow: none;
+  border: none;
+  border-radius: 12px;
+  padding: 0;
+  font-weight: normal;
+}
+button.settings-profile-edit:hover, button.account-link:hover, button.account-photo:hover { background: alpha(currentColor, .06); }
+.account-head { min-height: 60px; padding: 0 10px; font-size: 16px; }
+.account-body { padding: 4px 26px 28px; }
+.account-label { font-size: 15px; font-weight: normal; }
+.account-caption { font-size: 14px; font-weight: 600; color: @secondary; }
+.dark .account-caption { color: #a8aaaa; }
+.account-drawer .settings-row-desc { font-size: 14px; }
+.dark .account-drawer .settings-row-desc { color: #909294; }
+.account-drawer button.account-link { padding: 13px 4px; border-radius: 6px; border-bottom: 1px solid @divider; }
+.dark .account-drawer button.account-link { border-bottom-color: #2d2e2e; }
+.account-drawer .settings-toggle { padding: 15px 4px; }
+.account-welcome { border-radius: 22px; padding: 36px 28px; background: @panel; }
+.dark .account-welcome { background: @panel_dark; }
+button.account-photo { margin: 46px 0 16px; border-radius: 50%; background: #d4f6dc; }
+.dark button.account-photo { background: #10372c; }
+.profile-camera { color: var(--accent); }
+.edit-profile .account-caption { margin-top: 30px; }
+
+.privacy-choice { padding: 12px 0; font-size: 15px; }
+.privacy-choice radio { margin-right: 10px; }
+.profile-input { border-radius: 10px; padding: 6px 10px; }

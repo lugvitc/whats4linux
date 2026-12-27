@@ -257,6 +257,22 @@ Messages go in conversation order to up to five chats. If any message has
 been forwarded many times, you can choose one chat. **Esc** closes the
 picker and keeps the selection. Press **Esc** again to return to the chat.
 
+### Work with a conversation
+
+Open the ⋮ menu in a chat to mute notifications for a set time, change the
+chat colour, add it to favourites or update a synced custom list. Chat
+colours and favourite overrides stay on this device. **Close chat** keeps
+your draft. In a group, **Add member** checks your permissions before
+opening the contact picker.
+
+**Export chat** saves the available local history as a text file without
+media. **Clear chat** asks for confirmation and lets you keep starred
+messages. It clears local history and cached attachments on this device.
+Chat lock and app lock are unavailable in the desktop client.
+
+Open a person's profile from a group to **Message** that person directly
+or start a **Voice** or **Video** call on supported builds.
+
 ### Message an unsaved number
 
 Open **New chat** and select the keypad in the top right. Enter the phone
@@ -375,6 +391,11 @@ Open Settings from the ⋮ menu above the chat list, with `Alt+S` or with
 On Linux, settings are stored in `$XDG_CONFIG_HOME/whats4linux/app_settings.json`.
 If a change cannot be saved, the switch reverts and the app shows an error.
 
+Choose the profile picture at the bottom of the sidebar or the profile
+card in Settings to change your name, About or profile photo. You can
+preview a new picture before saving, remove the current one or copy your
+phone number. Manage reserved usernames on your phone.
+
 - **General** includes language, font size, start at login, close to tray,
   theme and [renderer](#rendering-and-memory). Change text size with
   `Ctrl++` and `Ctrl+-`, reset with `Ctrl+0` and switch themes with
@@ -382,8 +403,12 @@ If a change cannot be saved, the switch reverts and the app shows an error.
   language or renderer changes. The `GSK_RENDERER` environment variable
   overrides the saved renderer.
 - **Account** lets you turn on notifications when a contact's security code changes.
-- **Privacy** controls read receipts and **Block unknown account messages**.
-  Both settings need a connection to sync with WhatsApp and your phone.
+- **Privacy** controls who can see your last seen, online status, profile
+  picture and About, who can add you to groups and whether to silence
+  unknown callers. You can also manage read receipts, unblock contacts,
+  block unknown account messages and set a timer for new chats. The
+  linked device can show your Status audience. Use your phone to edit
+  it, change individual exceptions or check the current default timer.
 - **Chats** controls Enter to send, emoji replacement, [partial replies](#reply-to-part-of-a-message)
   and link previews. The app saves the link preview setting but does not
   generate outgoing previews. Spell checking is unavailable.

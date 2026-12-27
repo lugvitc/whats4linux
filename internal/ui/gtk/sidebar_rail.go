@@ -66,7 +66,7 @@ func (s *Sidebar) newRail(tabs *gtk.Box) gtk.Widgetter {
 	setAccessibleLabel(s.profile, i18n.T("Profile"))
 	s.profile.SetCursorFromName("pointer")
 	s.profile.SetVisible(false)
-	s.profile.ConnectClicked(func() { openSettings(s.c.host()) })
+	s.profile.ConnectClicked(func() { openSettings(s.c.host()).editProfile() })
 	rail.Append(s.profile)
 	return rail
 }

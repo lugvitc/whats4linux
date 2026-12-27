@@ -208,8 +208,13 @@ func TestSettingsPageNav(t *testing.T) {
 		uiStep{"select every screen", func(u *ui) bool {
 			p := setTestPage(u)
 			for _, s := range settingsScreens.specs {
-				if !p.Select(s.ID) || p.Selected() != s.ID || p.body.FirstChild() == nil || p.title.Text() != s.Label {
-					failf("select %s: title %q", s.ID, p.title.Text())
+				ok := p.Select(s.ID)
+				title := p.title
+				if s.ID == "privacy" {
+					title = p.drawer.title
+				}
+				if !ok || p.Selected() != s.ID || p.body.FirstChild() == nil || title.Text() != s.Label {
+					failf("select %s: title %q", s.ID, title.Text())
 				}
 				if r := p.list.SelectedRow(); r == nil || r.Index() != p.rows[s.ID].Index() {
 					failf("%s row not selected", s.ID)
