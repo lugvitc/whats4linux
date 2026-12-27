@@ -317,6 +317,95 @@ func TestManagerInvalidatesOnChannelSwitch(t *testing.T) {
 	if snap.Channel != ChannelStable || snap.Latest != nil || snap.State != StateIdle {
 		t.Fatalf("expected clean Idle Stable snapshot, got %+v", snap)
 	}
+	// InstalledChannel must remain Nightly across SetChannel so migration works.
+	if mgr.InstalledChannel() != ChannelNightly {
+		t.Fatalf("expected InstalledChannel Nightly, got %s", mgr.InstalledChannel())
+	}
+}
+
+func TestManagerDownloadInvalidationAndFinishApply(t *testing.T) {
+	payload := []byte("data")
+	sum := sha256.Sum256(payload)
+	block := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/org/app/releases/latest":
+			_ = json.NewEncoder(w).Encode(githubRelease{
+				TagName: "v2.0.0",
+				Assets: []Asset{
+					{Name: "Whats4Linux-Linux-x86_64.AppImage", URL: "http://" + r.Host + "/asset", Size: int64(len(payload))},
+					{Name: "SHA256SUMS", URL: "http://" + r.Host + "/sums"},
+				},
+			})
+		case "/sums":
+			fmt.Fprintf(w, "%s  Whats4Linux-Linux-x86_64.AppImage\n", hex.EncodeToString(sum[:]))
+		case "/asset":
+			<-block
+			_, _ = w.Write(payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{Repo: "org/app", APIBase: srv.URL, HTTPClient: srv.Client(), GOOS: "linux", GOARCH: "amd64"}
+	mgr := NewManager(c, ChannelStable)
+
+	done := make(chan struct{})
+	mgr.CheckAsync(context.Background(), "1.0.0", ChannelStable, func(Snapshot, CheckResult, error) { close(done) })
+	<-done
+
+	var dlCalled bool
+	var mu sync.Mutex
+	mgr.DownloadAsync(context.Background(), t.TempDir(), nil, func(Snapshot, string, error) {
+		mu.Lock()
+		dlCalled = true
+		mu.Unlock()
+	})
+	mgr.SetChannel(ChannelNightly)
+	close(block)
+	time.Sleep(100 * time.Millisecond)
+
+	mu.Lock()
+	wasCalled := dlCalled
+	mu.Unlock()
+	if wasCalled {
+		t.Fatal("stale DownloadAsync callback should have been discarded after SetChannel")
+	}
+
+	// FinishApply transitions cleanly out of StateApplying.
+	mgr.FinishApply(errors.New("boom"))
+	if snap := mgr.Snapshot(); snap.State != StateFailed || snap.Err == nil {
+		t.Fatalf("expected StateFailed after FinishApply(err), got %+v", snap)
+	}
+	mgr.FinishApply(nil)
+	if snap := mgr.Snapshot(); snap.State != StateIdle || snap.Err != nil {
+		t.Fatalf("expected StateIdle after FinishApply(nil), got %+v", snap)
+	}
+}
+
+func TestDownloadTooLarge(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sums":
+			fmt.Fprintf(w, "%s  app.AppImage\n", strings.Repeat("a", 64))
+		case "/asset":
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", maxDownloadBytes+1))
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{Repo: "org/app", APIBase: srv.URL, HTTPClient: srv.Client()}
+	rel := Release{
+		AssetName:    "app.AppImage",
+		AssetURL:     srv.URL + "/asset",
+		AssetSize:    maxDownloadBytes + 1,
+		ChecksumsURL: srv.URL + "/sums",
+	}
+	if _, err := c.DownloadAndVerify(context.Background(), rel, t.TempDir(), nil); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("expected ErrTooLarge, got %v", err)
+	}
 }
 
 func TestCheckNoStableRelease(t *testing.T) {

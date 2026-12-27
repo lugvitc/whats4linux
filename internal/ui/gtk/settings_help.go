@@ -301,17 +301,23 @@ func newSettingsUpdatesSection(sc *settingsCtx) gtk.Widgetter {
 					progress.SetFraction(1)
 					setStatus(i18n.T("Verified. Launching update…"))
 					shouldQuit, applyErr := updater.Apply(dest)
+					mgr.FinishApply(applyErr)
 					if applyErr != nil {
-						renderSnapshot(snap)
+						renderSnapshot(mgr.Snapshot())
 						setStatus(i18n.Tf("Couldn't launch update: %v", applyErr))
 						return
 					}
-					if shouldQuit && sc.Host.u != nil && sc.Host.u.app != nil {
-						sc.Host.u.app.Quit()
-					} else {
-						renderSnapshot(snap)
-						setStatus(i18n.Tf("Downloaded and verified: %s", dest))
+					if shouldQuit {
+						if sc.Host.u != nil && sc.Host.u.app != nil {
+							sc.Host.u.app.Quit()
+						} else {
+							renderSnapshot(mgr.Snapshot())
+							setStatus(i18n.T("Update launched. Close Whats4Linux to complete installation."))
+						}
+						return
 					}
+					renderSnapshot(mgr.Snapshot())
+					setStatus(i18n.Tf("Downloaded and verified: %s", dest))
 				})
 			},
 		)

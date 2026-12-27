@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -491,9 +492,9 @@ func (c *Client) DownloadAndVerify(ctx context.Context, rel Release, destDir str
 
 	// Inactivity watchdog cancels the body read if no bytes arrive within IdleTimeout.
 	idle := c.idleTimeout()
-	stalled := false
+	var stalled atomic.Bool
 	timer := time.AfterFunc(idle, func() {
-		stalled = true
+		stalled.Store(true)
 		cancelDL()
 	})
 	defer timer.Stop()
@@ -524,7 +525,7 @@ func (c *Client) DownloadAndVerify(ctx context.Context, rel Release, destDir str
 		}
 		if rerr != nil {
 			_ = tmp.Close()
-			if stalled {
+			if stalled.Load() {
 				return "", ErrDownloadStalled
 			}
 			return "", fmt.Errorf("updater: read asset: %w", rerr)

@@ -23,19 +23,27 @@ func detectInstalled() bool {
 	return err == nil
 }
 
-// Apply launches a detached cmd.exe trampoline that waits for the current
+// windowsInstallerCmd constructs an injection-safe PowerShell trampoline that
+// waits for pid to exit (up to 60s) before starting installerPath silently.
+// Dynamic values are passed via environment variables so the command script is
+// completely static and never parses path metacharacters.
+func windowsInstallerCmd(pid int, installerPath string) *exec.Cmd {
+	const script = `Wait-Process -Id ([int]$env:W4L_WAIT_PID) -Timeout 60 -ErrorAction SilentlyContinue; Start-Process -FilePath $env:W4L_INSTALLER_PATH -ArgumentList '/S'`
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script)
+	cmd.Env = append(os.Environ(),
+		"W4L_WAIT_PID="+strconv.Itoa(pid),
+		"W4L_INSTALLER_PATH="+installerPath,
+	)
+	return cmd
+}
+
+// Apply launches a detached PowerShell trampoline that waits for the current
 // process to exit (preventing locked-DLL races) before invoking the NSIS
 // installer silently. For portable ZIP downloads, it reveals the file in
 // Explorer and returns shouldQuit=false.
 func Apply(downloadedPath string) (shouldQuit bool, err error) {
 	if strings.HasSuffix(strings.ToLower(downloadedPath), ".exe") {
-		pid := strconv.Itoa(os.Getpid())
-		// Wait up to 60s for the current process to exit before launching installer /S.
-		script := fmt.Sprintf(
-			`for /L %%i in (1,1,60) do (tasklist /FI "PID eq %s" 2>nul | find "%s" >nul || (start "" "%s" /S & exit /b 0)) & timeout /t 1 /nobreak >nul) & start "" "%s" /S`,
-			pid, pid, downloadedPath, downloadedPath,
-		)
-		cmd := exec.Command("cmd.exe", "/C", script)
+		cmd := windowsInstallerCmd(os.Getpid(), downloadedPath)
 		if err := cmd.Start(); err != nil {
 			return false, fmt.Errorf("updater: launch installer helper: %w", err)
 		}

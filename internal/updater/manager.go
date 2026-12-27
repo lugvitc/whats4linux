@@ -31,15 +31,18 @@ type Snapshot struct {
 // Manager coordinates update checks, downloads, cancellation, and channel
 // invalidation outside of UI widgets.
 type Manager struct {
-	mu      sync.Mutex
-	client  *Client
-	channel Channel
-	gen     uint64
-	cancel  context.CancelFunc
-	snap    Snapshot
+	mu               sync.Mutex
+	client           *Client
+	installedChannel Channel
+	channel          Channel
+	gen              uint64
+	cancel           context.CancelFunc
+	snap             Snapshot
 }
 
 // NewManager creates a Manager backed by client (DefaultClient if nil).
+// installedChannel is snapshotted once and preserved across SetChannel calls
+// so cross-channel migrations (e.g. Nightly -> Stable) are detected accurately.
 func NewManager(client *Client, initialChannel Channel) *Manager {
 	if client == nil {
 		client = DefaultClient()
@@ -48,10 +51,31 @@ func NewManager(client *Client, initialChannel Channel) *Manager {
 		initialChannel = ChannelStable
 	}
 	return &Manager{
-		client:  client,
-		channel: initialChannel,
-		snap:    Snapshot{State: StateIdle, Channel: initialChannel},
+		client:           client,
+		installedChannel: initialChannel,
+		channel:          initialChannel,
+		snap:             Snapshot{State: StateIdle, Channel: initialChannel},
 	}
+}
+
+// InstalledChannel returns the channel the running app started on.
+func (m *Manager) InstalledChannel() Channel {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.installedChannel
+}
+
+// FinishApply transitions the manager out of StateApplying after Apply returns.
+func (m *Manager) FinishApply(applyErr error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if applyErr != nil {
+		m.snap.State = StateFailed
+		m.snap.Err = applyErr
+		return
+	}
+	m.snap.State = StateIdle
+	m.snap.Err = nil
 }
 
 // Snapshot returns the current manager state.
