@@ -6,6 +6,7 @@ package gtkui
 // give the others their effect.
 
 import (
+	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -23,7 +24,7 @@ func settingsNotificationsRows(*Host) []settingsRow {
 		settingsToggleRow("message-notifications", i18n.T("Message notifications"), i18n.T("Show desktop notifications for incoming messages"),
 			func(s model.Settings) bool { return s.MessageNotifications },
 			func(s *model.Settings, on bool) { s.MessageNotifications = on }, settingsToggleOpts{}),
-		settingsToggleRow("show-previews", i18n.T("Show previews"), "",
+		settingsToggleRow("show-previews", i18n.T("Show previews"), i18n.T("Preview message text inside message notifications."),
 			func(s model.Settings) bool { return s.ShowPreviews },
 			func(s *model.Settings, on bool) { s.ShowPreviews = on }, settingsToggleOpts{}),
 		settingsToggleRow("reaction-notifications", i18n.T("Show reaction notifications"), "",
@@ -44,5 +45,18 @@ func settingsNotificationsRows(*Host) []settingsRow {
 		settingsToggleRow("outgoing-sounds", i18n.T("Outgoing sounds"), i18n.T("Play sounds for outgoing messages"),
 			func(s model.Settings) bool { return s.OutgoingSounds },
 			func(s *model.Settings, on bool) { s.OutgoingSounds = on }, settingsToggleOpts{}),
+		settingsLinkRow("test-notification", iconSettingsBell, i18n.T("Send test notification"), func(sc *settingsCtx) {
+			if sc == nil || sc.Host == nil {
+				return
+			}
+			if w := sc.Host.Window(); w != nil {
+				if app := w.Application(); app != nil {
+					gn := gio.NewNotification(i18n.T("Whats4Linux"))
+					gn.SetBody(i18n.T("Desktop notifications are working."))
+					app.SendNotification("whats4linux-test-notification", gn)
+				}
+			}
+			sc.Host.Toast(i18n.T("Test notification sent"))
+		}),
 	}
 }
