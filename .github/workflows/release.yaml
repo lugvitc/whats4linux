@@ -77,17 +77,26 @@ jobs:
         run: |
           set -euo pipefail
           linux=Whats4Linux-Linux-x86_64.AppImage
+          debian=Whats4Linux-Debian-amd64.deb
+          fedora=Whats4Linux-Fedora-x86_64.rpm
+          arch=Whats4Linux-Arch-x86_64.pkg.tar.zst
           windows=Whats4Linux-Windows-x64.zip
           installer=Whats4Linux-Setup-x64.exe
           macos=Whats4Linux-macOS-arm64.zip
           test "$(od -An -tx1 -j8 -N3 "$linux" | tr -d ' ')" = 414902
+          test "$(dpkg-deb --field "$debian" Architecture)" = amd64
+          test "$(od -An -tx1 -N4 "$fedora" | tr -d ' ')" = edabeedb
+          tar --zstd -tf "$arch" > arch-files
+          grep -Fx '.PKGINFO' arch-files
+          grep -Fx 'usr/bin/whats4linux' arch-files
+          grep -Fx 'usr/bin/whats4linux_tray' arch-files
           unzip -tq "$windows"
           unzip -tq "$macos"
           unzip -Z1 "$windows" | grep -Fx 'bin/Whats4Linux.exe'
           unzip -Z1 "$macos" | grep -Fx 'Whats4Linux.app/Contents/MacOS/Whats4Linux'
           # NSIS installers are PE files ("MZ" magic) and must not be empty.
           test "$(head -c 2 "$installer")" = MZ
-          sha256sum "$linux" "$windows" "$installer" "$macos" | tee SHA256SUMS
+          sha256sum "$linux" "$debian" "$fedora" "$arch" "$windows" "$installer" "$macos" | tee SHA256SUMS
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
@@ -116,7 +125,8 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum --check SHA256SUMS
-          files=(Whats4Linux-Linux-x86_64.AppImage Whats4Linux-Windows-x64.zip Whats4Linux-Setup-x64.exe Whats4Linux-macOS-arm64.zip SHA256SUMS)
+          mapfile -t files < <(cut -d " " -f3- SHA256SUMS)
+          files+=(SHA256SUMS)
           if [[ "$TAG" != nightly ]]; then
             flags=()
             if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
@@ -132,7 +142,7 @@ jobs:
               -f sha="$GITHUB_SHA" -F force=true --silent
             gh release edit nightly --prerelease --title "Nightly Build" --notes "$notes"
             # Remove superseded downloads from the former client only after
-            # all three new packages are live.
+            # all release packages are live.
             for old in whats4linux-darwin.zip whats4linux-windows.exe; do
               if grep -Fxq "$old" old-assets; then
                 gh release delete-asset nightly "$old" --yes

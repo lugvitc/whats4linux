@@ -1,0 +1,25 @@
+Source: whats4linux
+Section: net
+Priority: optional
+Maintainer: Whats4Linux maintainers <41898282+github-actions[bot]@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13),
+               golang-1.26-go (>= 1.26.5),
+               pkgconf,
+               libgtk-4-dev (>= 4.22),
+               libgtk-3-dev,
+               libgirepository1.0-dev,
+               libjpeg-dev,
+               libayatana-appindicator3-dev
+Rules-Requires-Root: no
+Homepage: https://github.com/lugvitc/whats4linux
+
+Package: whats4linux
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends},
+         ca-certificates, ffmpeg, shared-mime-info, glib-networking,
+         adwaita-icon-theme, hicolor-icon-theme,
+         gstreamer1.0-plugins-base, gstreamer1.0-plugins-good,
+         gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-gtk4,
+         libgtk-4-media-gstreamer | libgtk-4-1 (>= 4.24)
+Description: unofficial GTK 4 WhatsApp client
+ A native desktop client for chatting and making calls on WhatsApp.

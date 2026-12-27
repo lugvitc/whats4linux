@@ -15,7 +15,21 @@ source=("whats4linux::git+${url}.git#branch=master")
 sha256sums=('SKIP')
 options=('!lto')
 
+if [[ -n ${W4L_RELEASE_PKGVER:-} ]]; then
+  pkgname=whats4linux
+  pkgver=$W4L_RELEASE_PKGVER
+  provides=()
+  conflicts=('whats4linux-git')
+  source=('whats4linux.tar.gz')
+  sha256sums=("${W4L_RELEASE_SOURCE_SHA256:?}")
+  options+=('!debug')
+fi
+
 pkgver() (
+  if [[ -n ${W4L_RELEASE_PKGVER:-} ]]; then
+    printf '%s' "$W4L_RELEASE_PKGVER"
+    return
+  fi
   cd "$srcdir/whats4linux"
   local revision
   # Keep the version stable when the updater commits only generated packaging metadata.
@@ -24,14 +38,27 @@ pkgver() (
   printf 'r%s.%s' "$(git rev-list --count "$revision")" "$(git rev-parse --short=7 "$revision")"
 )
 
+prepare() {
+  if [[ -n ${W4L_RELEASE_PKGVER:-} ]]; then
+    cd "$srcdir/whats4linux"
+    export GOTOOLCHAIN=local
+    go mod vendor
+    (cd systray && go mod vendor)
+  fi
+}
+
 build() {
   cd "$srcdir/whats4linux"
   export GOTOOLCHAIN=local CGO_ENABLED=1
   # The generated GTK bindings can exhaust a small /tmp.
   export TMPDIR="$srcdir" GOTMPDIR="$srcdir"
   export CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_LDFLAGS="$LDFLAGS"
-  export GOFLAGS='-buildmode=pie -trimpath -mod=readonly'
-  ./scripts/build.sh -ldflags "-X main.version=$pkgver -X main.buildType=arch"
+  if [[ -n ${W4L_RELEASE_PKGVER:-} ]]; then
+    bash scripts/build-linux-native.sh arch
+  else
+    export GOFLAGS='-buildmode=pie -trimpath -mod=readonly'
+    ./scripts/build.sh -ldflags "-X main.version=$pkgver -X main.buildType=arch"
+  fi
 }
 
 package() {

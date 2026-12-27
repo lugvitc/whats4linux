@@ -1,0 +1,4 @@
+build/bin/whats4linux usr/bin
+build/bin/whats4linux_tray usr/bin
+packaging/AppImage/AppDir/usr/share/applications/net.lugvitc.whats4linux.desktop usr/share/applications
+packaging/AppImage/AppDir/usr/share/hicolor/512x512/apps/net.lugvitc.whats4linux.png usr/share/icons/hicolor/512x512/apps
