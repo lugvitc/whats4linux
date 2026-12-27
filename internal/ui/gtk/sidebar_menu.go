@@ -1,7 +1,10 @@
 package gtkui
 
 import (
+	"crypto/pbkdf2"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -9,11 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/misc"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
@@ -498,16 +503,20 @@ type appLockConfig struct {
 	Hash string `json:"hash"`
 }
 
-func appLockConfigPath() string {
+func appLockConfigPath() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
-		return "app_lock.json"
+		return "", err
 	}
-	return filepath.Join(dir, "whats4linux", "app_lock.json")
+	return filepath.Join(dir, misc.APP_NAME, "app_lock.json"), nil
 }
 
 func loadAppLockHash() string {
-	data, err := os.ReadFile(appLockConfigPath())
+	p, err := appLockConfigPath()
+	if err != nil {
+		return ""
+	}
+	data, err := os.ReadFile(p)
 	if err != nil {
 		return ""
 	}
@@ -519,12 +528,17 @@ func loadAppLockHash() string {
 }
 
 func saveAppLockHash(hash string) error {
-	p := appLockConfigPath()
+	p, err := appLockConfigPath()
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
 	if hash == "" {
-		_ = os.Remove(p)
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 		return nil
 	}
 	data, err := json.Marshal(appLockConfig{Hash: hash})
@@ -534,9 +548,43 @@ func saveAppLockHash(hash string) error {
 	return os.WriteFile(p, data, 0o600)
 }
 
+const appLockPBKDF2Iter = 100_000
+
 func hashPasscode(pin string) string {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		panic(fmt.Errorf("app lock salt: %w", err))
+	}
+	dk, err := pbkdf2.Key(sha256.New, pin, salt, appLockPBKDF2Iter, 32)
+	if err != nil {
+		panic(fmt.Errorf("app lock kdf: %w", err))
+	}
+	return "pbkdf2$" + hex.EncodeToString(salt) + "$" + hex.EncodeToString(dk)
+}
+
+func verifyPasscode(pin, stored string) bool {
+	if strings.HasPrefix(stored, "pbkdf2$") {
+		parts := strings.Split(stored, "$")
+		if len(parts) != 3 {
+			return false
+		}
+		salt, err := hex.DecodeString(parts[1])
+		if err != nil {
+			return false
+		}
+		want, err := hex.DecodeString(parts[2])
+		if err != nil {
+			return false
+		}
+		got, err := pbkdf2.Key(sha256.New, pin, salt, appLockPBKDF2Iter, len(want))
+		if err != nil {
+			return false
+		}
+		return subtle.ConstantTimeCompare(got, want) == 1
+	}
 	sum := sha256.Sum256([]byte("whats4linux-lock:" + pin))
-	return hex.EncodeToString(sum[:])
+	legacy := hex.EncodeToString(sum[:])
+	return subtle.ConstantTimeCompare([]byte(legacy), []byte(stored)) == 1
 }
 
 func openAppLockDialog(h *Host) {
@@ -648,11 +696,22 @@ func showAppLockScreen(h *Host, hash string) {
 	errLbl.SetVisible(false)
 	box.Append(errLbl)
 
+	var failed int
+	var lockedUntil time.Time
 	tryUnlock := func() {
-		if hashPasscode(entry.Text()) == hash {
+		if !lockedUntil.IsZero() && time.Now().Before(lockedUntil) {
+			errLbl.SetText(i18n.T("Too many attempts. Try again shortly."))
+			errLbl.SetVisible(true)
+			return
+		}
+		if verifyPasscode(entry.Text(), hash) {
 			win.SetDeletable(true)
 			win.Close()
 			return
+		}
+		failed++
+		if failed >= 3 {
+			lockedUntil = time.Now().Add(time.Duration(failed-2) * 5 * time.Second)
 		}
 		errLbl.SetText(i18n.T("Incorrect passcode"))
 		errLbl.SetVisible(true)
@@ -667,12 +726,16 @@ func showAppLockScreen(h *Host, hash string) {
 	disableBtn := gtk.NewButtonWithLabel(i18n.T("Disable lock"))
 	disableBtn.AddCSSClass("select-chats-btn")
 	disableBtn.ConnectClicked(func() {
-		if hashPasscode(entry.Text()) != hash {
+		if !verifyPasscode(entry.Text(), hash) {
 			errLbl.SetText(i18n.T("Enter passcode first to disable"))
 			errLbl.SetVisible(true)
 			return
 		}
-		_ = saveAppLockHash("")
+		if err := saveAppLockHash(""); err != nil {
+			errLbl.SetText(fmt.Sprintf(i18n.T("Could not disable lock: %v"), err))
+			errLbl.SetVisible(true)
+			return
+		}
 		win.SetDeletable(true)
 		win.Close()
 		h.Toast(i18n.T("App lock disabled"))

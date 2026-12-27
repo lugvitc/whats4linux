@@ -40,13 +40,13 @@ func (b *Backend) CreateGroup(ctx context.Context, name string, participants []s
 		}
 		jid, err := types.ParseJID(raw)
 		if err != nil || jid.User == "" {
-			continue
+			return model.Chat{}, model.ErrInvalid
 		}
 		req.Participants = append(req.Participants, jid)
 	}
 	info, err := writer.CreateGroup(ctx, req)
 	if err != nil {
-		return model.Chat{}, err
+		return model.Chat{}, markOffline(err)
 	}
 	if info == nil || info.JID.IsEmpty() {
 		return model.Chat{}, model.ErrInvalid

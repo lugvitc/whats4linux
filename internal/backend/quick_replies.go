@@ -94,12 +94,6 @@ func (b *Backend) SaveQuickReply(ctx context.Context, qr model.QuickReply) error
 		return err
 	}
 
-	st := b.quickRepliesState()
-	st.mu.Lock()
-	st.items[qr.Shortcut] = qr
-	st.mu.Unlock()
-	b.publish(model.Event{Type: model.EventChatFolders})
-
 	patch := appstate.PatchInfo{
 		Type: appstate.WAPatchRegular,
 		Mutations: []appstate.MutationInfo{{
@@ -117,7 +111,15 @@ func (b *Backend) SaveQuickReply(ctx context.Context, qr model.QuickReply) error
 			},
 		}},
 	}
-	return markOffline(client.SendAppState(ctx, patch))
+	if err := client.SendAppState(ctx, patch); err != nil {
+		return markOffline(err)
+	}
+	st := b.quickRepliesState()
+	st.mu.Lock()
+	st.items[qr.Shortcut] = qr
+	st.mu.Unlock()
+	b.publish(model.Event{Type: model.EventChatFolders})
+	return nil
 }
 
 // DeleteQuickReply removes a WhatsApp Business quick reply in memory and syncs
@@ -137,12 +139,6 @@ func (b *Backend) DeleteQuickReply(ctx context.Context, shortcut string) error {
 		return err
 	}
 
-	st := b.quickRepliesState()
-	st.mu.Lock()
-	delete(st.items, sc)
-	st.mu.Unlock()
-	b.publish(model.Event{Type: model.EventChatFolders})
-
 	patch := appstate.PatchInfo{
 		Type: appstate.WAPatchRegular,
 		Mutations: []appstate.MutationInfo{{
@@ -157,5 +153,13 @@ func (b *Backend) DeleteQuickReply(ctx context.Context, shortcut string) error {
 			},
 		}},
 	}
-	return markOffline(client.SendAppState(ctx, patch))
+	if err := client.SendAppState(ctx, patch); err != nil {
+		return markOffline(err)
+	}
+	st := b.quickRepliesState()
+	st.mu.Lock()
+	delete(st.items, sc)
+	st.mu.Unlock()
+	b.publish(model.Event{Type: model.EventChatFolders})
+	return nil
 }

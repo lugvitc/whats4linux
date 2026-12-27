@@ -224,6 +224,13 @@ func (b *Backend) CreateChatFolder(ctx context.Context, name string) (model.Chat
 		}
 	}
 	id := strconv.Itoa(nextID)
+	s.mu.Unlock()
+
+	patch := appstate.BuildLabelEdit(id, name, 0, false)
+	if err := client.SendAppState(ctx, patch); err != nil {
+		return model.ChatFolder{}, markOffline(err)
+	}
+	s.mu.Lock()
 	s.labels[id] = &chatLabel{
 		name:  name,
 		kind:  waSyncAction.LabelEditAction_CUSTOM,
@@ -232,11 +239,6 @@ func (b *Backend) CreateChatFolder(ctx context.Context, name string) (model.Chat
 	}
 	s.mu.Unlock()
 	b.publish(model.Event{Type: model.EventChatFolders})
-
-	patch := appstate.BuildLabelEdit(id, name, 0, false)
-	if err := client.SendAppState(ctx, patch); err != nil {
-		return model.ChatFolder{ID: id, Name: name, Chats: map[string]bool{}}, markOffline(err)
-	}
 	return model.ChatFolder{ID: id, Name: name, Chats: map[string]bool{}}, nil
 }
 
@@ -257,6 +259,9 @@ func (b *Backend) RenameChatFolder(ctx context.Context, id, name string) error {
 		return err
 	}
 
+	if err := client.SendAppState(ctx, appstate.BuildLabelEdit(id, name, 0, false)); err != nil {
+		return markOffline(err)
+	}
 	s := b.folders()
 	s.mu.Lock()
 	if l := s.labels[id]; l != nil {
@@ -264,8 +269,7 @@ func (b *Backend) RenameChatFolder(ctx context.Context, id, name string) error {
 	}
 	s.mu.Unlock()
 	b.publish(model.Event{Type: model.EventChatFolders})
-
-	return markOffline(client.SendAppState(ctx, appstate.BuildLabelEdit(id, name, 0, false)))
+	return nil
 }
 
 // DeleteChatFolder removes a custom list (label) and syncs the deletion.
@@ -289,12 +293,17 @@ func (b *Backend) DeleteChatFolder(ctx context.Context, id string) error {
 	var oldName string
 	if l := s.labels[id]; l != nil {
 		oldName = l.name
-		delete(s.labels, id)
 	}
 	s.mu.Unlock()
-	b.publish(model.Event{Type: model.EventChatFolders})
 
-	return markOffline(client.SendAppState(ctx, appstate.BuildLabelEdit(id, oldName, 0, true)))
+	if err := client.SendAppState(ctx, appstate.BuildLabelEdit(id, oldName, 0, true)); err != nil {
+		return markOffline(err)
+	}
+	s.mu.Lock()
+	delete(s.labels, id)
+	s.mu.Unlock()
+	b.publish(model.Event{Type: model.EventChatFolders})
+	return nil
 }
 
 // SetChatFolderMember adds or removes chatID from list folderID and syncs it.
@@ -318,6 +327,9 @@ func (b *Backend) SetChatFolderMember(ctx context.Context, folderID, chatID stri
 		return err
 	}
 
+	if err := client.SendAppState(ctx, appstate.BuildLabelChat(jid, folderID, member)); err != nil {
+		return markOffline(err)
+	}
 	canon := b.canon(jid).String()
 	s := b.folders()
 	s.mu.Lock()
@@ -333,6 +345,5 @@ func (b *Backend) SetChatFolderMember(ctx context.Context, folderID, chatID stri
 	}
 	s.mu.Unlock()
 	b.publish(model.Event{Type: model.EventChatFolders})
-
-	return markOffline(client.SendAppState(ctx, appstate.BuildLabelChat(jid, folderID, member)))
+	return nil
 }
