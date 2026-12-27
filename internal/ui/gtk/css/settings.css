@@ -256,6 +256,9 @@ progressbar.settings-update-progress trough {
 progressbar.settings-update-progress progress {
   min-height: 6px;
   border-radius: 999px;
+  background-color: @action;
+}
+.dark progressbar.settings-update-progress progress {
   background-color: @accent;
 }
 
