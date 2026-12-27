@@ -231,8 +231,7 @@ func (p *chatInfoPanel) builtinSections() []infoSectionSpec {
 			case infoGroup:
 				return newGroupAboutSection(p)
 			case infoChannel:
-				// Channel details (description, subscribers) have no backend
-				// capability yet; the profile and mute rows still apply.
+				// The channel description is part of its profile.
 				return nil
 			}
 			return newContactAboutSection(p)
@@ -608,6 +607,11 @@ func newProfileSection(p *chatInfoPanel) *profileSection {
 		s.root.Append(s.name)
 	}
 	s.root.Append(s.sub)
+	if p.kind == infoChannel && p.chat.Channel != nil && p.chat.Channel.Description != "" {
+		desc := infoLabel(p.chat.Channel.Description, "channel-description")
+		desc.SetMarginTop(12)
+		s.root.Append(desc)
+	}
 	s.Refresh()
 	return s
 }
@@ -633,6 +637,8 @@ func (s *profileSection) Refresh() {
 		if name := p.chat.ParentName; name != "" {
 			sub = i18n.Tf("Group in %s", name) + " · " + communityMembersLabel(n)
 		}
+	case p.kind == infoChannel && p.chat.Channel != nil:
+		sub = channelFollowerCount(p.chat.Channel.Followers, accountRegion(p.h.SelfJID()))
 	case p.kind == infoContact:
 		ci := model.ContactInfo{}
 		if p.contact != nil {

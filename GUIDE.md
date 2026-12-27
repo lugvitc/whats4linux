@@ -224,8 +224,13 @@ every notification daemon serves. Set `GNOTIFICATION_BACKEND` (`gtk`,
   set disappearing messages or leave. Admins can delete other members'
   messages for everyone. Contact info includes blocking and unblocking.
   Reporting chats is unsupported.
-- **Browse updates.** Open Channels or view text, photo and video updates
-  in Status. Viewed updates stay grey after a restart. Status view receipts
+- **Discover channels.** Open Channels to search your followed channels.
+  Choose **Explore channels** to browse by region and category or search
+  the public directory. Open a result to preview its posts. Choose **Follow**
+  to add it to your list or use the channel menu to unfollow. To start your
+  own channel, choose **+** and then **Create channel**.
+- **Browse updates.** View text, photo and video updates in Status. Viewed
+  updates stay grey after a restart. Status view receipts
   follow your read receipt setting.
 
 ### Message an unsaved number

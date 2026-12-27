@@ -239,7 +239,14 @@ func (b *Backend) ListChannels(ctx context.Context) ([]model.Chat, error) {
 		if name := names[c.ID]; name != "" {
 			c.Name = name
 		}
-		out = append(out, b.resolveChat(c, nil))
+		chat := b.resolveChat(c, nil)
+		st.mu.Lock()
+		summary, ok := st.summaries[c.ID]
+		st.mu.Unlock()
+		if ok {
+			chat.Channel = &summary
+		}
+		out = append(out, chat)
 	}
 	return out, nil
 }

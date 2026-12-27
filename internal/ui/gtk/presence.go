@@ -30,6 +30,9 @@ func (v *ChatView) idleSubtitle() string {
 	if v.presence != "" {
 		return v.presence
 	}
+	if v.channel.followers != "" {
+		return v.channel.followers
+	}
 	return v.communityName
 }
 

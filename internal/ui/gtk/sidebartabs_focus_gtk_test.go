@@ -55,7 +55,7 @@ func stepTabMovesOn(name string) uiStep {
 }
 
 // A tab switch that hides the focused widget (the composer of the chat
-// the Communities welcome page replaces, a row of the chat list) moves
+// the Channels welcome page replaces, a row of the chat list) moves
 // the focus to a shown widget: the activated pill, else the chat when it
 // shows, else the new tab's search field or list. Tab then moves on
 // (it did nothing while the focus stayed on the hidden composer).
@@ -68,14 +68,14 @@ func TestTabSwitchMovesHiddenFocus(t *testing.T) {
 		patient(stepLoaded, 3),
 		stepOpenSlow(fake.M5GroupID),
 		stepFocusComposer(),
-		uiStep{"click Communities", func(u *ui) bool {
+		uiStep{"click Channels", func(u *ui) bool {
 			active = u.window.IsActive()
-			tabChip(u, communitiesTabID).Emit("clicked")
-			return u.sidebar.CurrentTab() == communitiesTabID
+			tabChip(u, channelsTabID).Emit("clicked")
+			return u.sidebar.CurrentTab() == channelsTabID
 		}},
 		uiStep{"chat hidden", func(u *ui) bool { return !u.chatView.input.view.Mapped() }},
 		uiStep{"focus on the pill", func(u *ui) bool {
-			return isFocus(&u.window.Window, tabChip(u, communitiesTabID))
+			return isFocus(&u.window.Window, tabChip(u, channelsTabID))
 		}},
 		// Assistive technologies see it (only an active window has a
 		// focused node; the compositor may not activate test windows).
@@ -85,11 +85,11 @@ func TestTabSwitchMovesHiddenFocus(t *testing.T) {
 			}
 			return []string{"focused"}
 		}, func(u *ui, r atspiReply) {
-			if active && (!r.Found || r.Name != "Communities" || r.Role != "button") {
+			if active && (!r.Found || r.Name != "Channels" || r.Role != "button") {
 				failf("AT-SPI focused node: %+v", r)
 			}
 		}),
-		stepTabMovesOn("Tab on Communities"),
+		stepTabMovesOn("Tab on Channels"),
 
 		// Back to the chat: the composer takes the focus it had.
 		uiStep{"click Chats", func(u *ui) bool {
@@ -98,9 +98,9 @@ func TestTabSwitchMovesHiddenFocus(t *testing.T) {
 		}},
 		stepFocusComposer(),
 
-		// Not from a pill (Escape from a community's group goes back
+		// Not from a pill (Escape from the directory goes back
 		// this way): the tab's search field.
-		uiStep{"show Communities", func(u *ui) bool { u.sidebar.ShowTab(communitiesTabID); return true }},
+		uiStep{"show Channels", func(u *ui) bool { u.sidebar.ShowTab(channelsTabID); return true }},
 		uiStep{"focus on the search", func(u *ui) bool { return isFocus(&u.window.Window, u.sidebar.search) }},
 		stepTabMovesOn("Tab after ShowTab"),
 
@@ -115,26 +115,21 @@ func TestTabSwitchMovesHiddenFocus(t *testing.T) {
 		}},
 		stepTab(channelsTabID),
 		uiStep{"focus on the channels search", func(u *ui) bool {
-			return isFocus(&u.window.Window, u.sidebar.search) && u.sidebar.search.PlaceholderText() == "Search channels"
+			return isFocus(&u.window.Window, u.sidebar.search) && u.sidebar.search.PlaceholderText() == "Search"
 		}},
 
-		// Opening a channel from its row hides the row (the Chats tab
-		// shows the chat): the opened chat takes the focus.
+		// A read-only channel keeps the list visible. Keyboard focus stays
+		// on the selected row, so the arrow keys can move to the next channel.
 		patient(stepChanState(tabStateList), 3),
 		uiStep{"open a channel by keyboard", func(u *ui) bool {
 			r := chanTab(u).rows[0].row
 			r.GrabFocus()
 			r.Activate()
-			return u.sidebar.CurrentTab() == tabChats
-		}},
-		uiStep{"focus in the opened chat", func(u *ui) bool {
-			if !focusShown(u) {
-				return false
-			}
-			if !gtk.BaseWidget(u.window.Focus()).IsAncestor(u.chatView.Root) {
-				failf("focus on %s", focusName(&u.window.Window))
-			}
 			return true
+		}},
+		uiStep{"focus in the Channels tab", func(u *ui) bool {
+			tab := chanTab(u)
+			return u.sidebar.CurrentTab() == channelsTabID && u.chatView.ChatID() == tab.shownCs[0].ID && !u.chatView.input.root.Visible() && isFocus(&u.window.Window, tab.rows[0].row)
 		}},
 
 		// Status has no search: its list, or its pill while it loads.

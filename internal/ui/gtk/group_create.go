@@ -110,7 +110,7 @@ func (d *composeDrawer) groupForm(ids []string) {
 	pick.SetTooltipText(i18n.T("Add group photo"))
 	setAccessibleLabel(pick, i18n.T("Add group photo"))
 	pick.ConnectClicked(func() {
-		chooseGroupPhoto(d.h, ctxOf(d.h.c), col, func(img decodedImage, data []byte) {
+		chooseProfilePhoto(i18n.T("Group photo"), d.h, ctxOf(d.h.c), col, func(img decodedImage, data []byte) {
 			photo = data
 			preview := NewAvatar(nil, "", "", 98)
 			preview.showTexture(texPaintable(memoryTexture(img)))

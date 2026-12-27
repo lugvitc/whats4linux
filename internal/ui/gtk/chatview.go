@@ -55,6 +55,7 @@ type ChatView struct {
 	avatar        *Avatar
 	name          *gtk.Label
 	subtitle      *gtk.Label
+	channel       channelPreview
 	presence      string
 	typingBubble  *gtk.Revealer
 	typingStack   *gtk.Overlay
@@ -200,6 +201,7 @@ func NewChatView(c *Context) *ChatView {
 	v.input = newComposer(c)
 	v.input.onSend = v.submit
 	body.Append(v.input.root)
+	body.Append(v.channelNotice())
 	// Paint the wallpaper continuously behind the conversation and composer.
 	tile := gtk.NewBox(gtk.OrientationVertical, 0)
 	tile.AddCSSClass("chat-wallpaper-tile")
@@ -238,7 +240,7 @@ func (v *ChatView) buildHeader() gtk.Widgetter {
 	text := gtk.NewBox(gtk.OrientationVertical, 0)
 	text.SetVAlign(gtk.AlignCenter)
 	text.SetHExpand(true)
-	text.Append(v.name)
+	text.Append(v.channelTitle())
 	text.Append(v.subtitle)
 
 	h := gtk.NewBox(gtk.OrientationHorizontal, 12)
@@ -268,6 +270,7 @@ func (v *ChatView) buildHeader() gtk.Widgetter {
 		}
 	})
 	h.Append(v.communityButton)
+	h.Append(v.channel.follow)
 	v.header = headerEntries(extensions.headerActions)
 	for i := range v.header {
 		e := &v.header[i]
@@ -615,6 +618,9 @@ func (v *ChatView) Open(chat model.Chat) {
 	}
 	v.avatar.Update(chat.ID, chat.Name)
 
+	if isChannelID(v.ctl.chatID()) {
+		v.input.setLocked(false)
+	}
 	v.input.setChat(chat)
 	if chat.ID != v.ctl.chatID() {
 		v.input.clear()
@@ -627,9 +633,12 @@ func (v *ChatView) Open(chat model.Chat) {
 	for _, b := range v.banners {
 		b.SetChat(chat)
 	}
+	v.updateChannel(chat)
 	v.refreshSubtitle()
 	v.heldFor(chat.ID) // a send of this chat still in flight holds it again
-	v.input.focus()
+	if v.input.root.Visible() {
+		v.input.focus()
+	}
 }
 
 // Rename shows a newer value of the open chat in the header (a name that
@@ -665,7 +674,10 @@ func (v *ChatView) Close() {
 	v.communityButton.SetVisible(false)
 	v.setSubtitle("")
 	v.avatar.Update("", "")
+	v.channel.dismissed = ""
+	v.input.setLocked(false)
 	v.input.setChat(model.Chat{})
+	v.updateChannel(model.Chat{})
 	v.pending = nil // sends of the old account no longer touch the composer
 	v.input.setHeld(false)
 	v.input.clear()

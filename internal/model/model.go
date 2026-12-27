@@ -72,7 +72,8 @@ func (k MessageKind) IsNotice() bool {
 type Chat struct {
 	ID, Name     string
 	Kind         ChatKind
-	LastMessage  string // plain text; caption or "" for media
+	Channel      *ChannelSummary // session metadata for a newsletter, when known
+	LastMessage  string          // plain text; caption or "" for media
 	LastKind     MessageKind
 	LastSender   string // display name of group sender; "" for direct chats
 	LastFromMe   bool

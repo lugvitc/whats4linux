@@ -334,6 +334,12 @@ func (s *Sidebar) newArchivedHeader() gtk.Widgetter {
 
 // escape leaves the archived list; it reports whether it did.
 func (s *Sidebar) escape() bool {
+	if s.curTab == channelsTabID {
+		if t := channelTabs[s.c.host()]; t != nil && t.browse.finding {
+			t.browse.goBack()
+			return true
+		}
+	}
 	if s.compose != nil {
 		s.compose.back()
 		return true

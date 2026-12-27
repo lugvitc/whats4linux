@@ -180,6 +180,13 @@ func (s *Sidebar) showTab(id string, pill *gtk.Button) {
 			t.tab.Hidden()
 		}
 		setClass(&t.button.Widget, "active", t == next)
+		if t.spec.ID == channelsTabID && (t == next || s.curTab == channelsTabID) {
+			glyph := railChannels
+			if t == next {
+				glyph = channelGlyph
+			}
+			t.button.SetChild(newIcon(glyph, 24, ""))
+		}
 	}
 	s.curTab = id
 	s.updateNumberAction()

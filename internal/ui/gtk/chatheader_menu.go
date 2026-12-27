@@ -75,8 +75,15 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 	cut := len(items)
 	switch {
 	case channel:
-		// A channel is neither blocked nor exited, whatever kind its chat
-		// record has (one learnt by JID only may still say direct).
+		if t := channelTabs[h]; t != nil && t.browse.svc != nil && t.browse.follows(chat.ID) {
+			item := model.ChannelSummary{ID: chat.ID, Name: chat.Name}
+			if listed := t.known(chat); listed.Channel != nil {
+				item = *listed.Channel
+			}
+			if !item.CanPost {
+				add(i18n.T("Unfollow channel"), iconHeaderExit, func() { t.browse.follow(item) })
+			}
+		}
 	case chat.Kind == model.ChatDirect:
 		add(i18n.T("Report"), iconInfoReport, func() { showConfirm(h, reportNotice(infoContact, chat.Name, false), func(bool, bool) {}) })
 		if _, ok := h.Backend().(model.Blocker); ok {

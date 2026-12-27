@@ -210,7 +210,7 @@ func (p *chatInfoPanel) picturePage() {
 	save.SetVisible(false)
 	choose, _ := infoRowButton(iconDef{24, iconAttachPhotos}, i18n.T("Upload photo"), false)
 	choose.ConnectClicked(func() {
-		chooseGroupPhoto(p.h, p.ctx, col, func(img decodedImage, data []byte) {
+		chooseProfilePhoto(i18n.T("Group photo"), p.h, p.ctx, col, func(img decodedImage, data []byte) {
 			if !active {
 				return
 			}
@@ -289,9 +289,9 @@ func newCommonGroups(p *chatInfoPanel) infoSection {
 	return s
 }
 
-func chooseGroupPhoto(h *Host, ctx context.Context, col *gtk.Box, done func(decodedImage, []byte)) {
+func chooseProfilePhoto(title string, h *Host, ctx context.Context, col *gtk.Box, done func(decodedImage, []byte)) {
 	dialog := gtk.NewFileDialog()
-	dialog.SetTitle(i18n.T("Group photo"))
+	dialog.SetTitle(title)
 	filter := gtk.NewFileFilter()
 	filter.AddMIMEType("image/*")
 	filter.SetName(i18n.T("Images"))

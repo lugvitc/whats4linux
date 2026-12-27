@@ -1,0 +1,136 @@
+/* Channel drawer and its right-hand landing page. */
+.sidebar-header.channel-header .sidebar-title { font-weight: 400; }
+.sidebar-header.channel-header.finding { padding: 0 10px; }
+.sidebar-header.channel-header.finding .sidebar-title { font-size: 16px; }
+.channel-header.finding .sidebar-title { margin-left: 2px; }
+.channel-welcome {
+  background: @panel;
+  color: @primary;
+  padding: 18px;
+}
+.dark .channel-welcome { background: #161717; color: #fafafa; }
+.channel-hero-icon { color: #aeb2b2; margin-bottom: 26px; }
+.dark .channel-hero-icon { color: #444545; }
+.channel-hero-title { font-size: 32px; font-weight: 400; margin-bottom: 12px; }
+.channel-hero-copy {
+  color: @secondary;
+  font-size: 16px;
+  line-height: 1.2;
+}
+.dark .channel-hero-copy { color: #aaa; }
+.channel-action { min-width: 104px; margin-top: 24px; }
+.channel-caption { font-size: 12px; }
+button.channel-menu-item, button.channel-summary, button.channel-link {
+  color: inherit;
+  background: none;
+  box-shadow: none;
+  border: none;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+}
+button.channel-menu-item {
+  padding: 0 12px;
+  min-height: 36px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 400;
+}
+.channel-suggestion {
+  margin: 0 10px;
+  padding: 0 22px 0 12px;
+  min-height: 72px;
+  border-radius: 12px;
+}
+.channel-suggestion:hover, button.channel-menu-item:hover { background: rgba(0,0,0,0.05); }
+.dark .channel-suggestion:hover, .dark button.channel-menu-item:hover { background: rgba(255,255,255,0.06); }
+.channel-suggest-title {
+  color: @secondary;
+  font-size: 14px;
+  font-weight: 500;
+  margin: 20px 20px 10px;
+}
+.dark .channel-suggest-title { color: #aaa; }
+button.channel-follow {
+  min-height: 32px;
+  padding: 0 16px;
+  border-radius: 18px;
+  border: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: #0b542d;
+  background: #d9fdd3;
+  box-shadow: none;
+}
+.dark button.channel-follow { color: #d9fdd3; background: #103529; }
+button.channel-follow:hover { background: #bff1bf; }
+.dark button.channel-follow:hover { background: #17513e; }
+button.channel-follow.following { background: transparent; border: 1px solid alpha(currentColor, 0.22); }
+button.channel-explore { margin: 16px 0 32px; }
+.channel-verified { color: #009de2; }
+.channel-section {
+  padding: 0 30px 0 20px;
+  margin-top: 16px;
+  min-height: 40px;
+}
+.channel-suggestion + .channel-section { margin-top: 16px; }
+.channel-section-title { font-size: 16px; font-weight: 500; }
+button.channel-link {
+  min-height: 32px;
+  font-size: 14px;
+  font-weight: 500;
+  color: @action;
+  padding: 0 10px;
+  border-radius: 18px;
+}
+.dark button.channel-link { color: var(--accent); }
+button.channel-link:hover { background: alpha(var(--accent),0.08); }
+.channel-filters { padding: 0 16px 8px; border-bottom: 1px solid alpha(currentColor,0.09); }
+.channel-spinner { min-width: 34px; min-height: 34px; margin: 32px; color: var(--accent); }
+.channel-dialog {
+  background: @panel;
+  color: @primary;
+  border-radius: 18px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.25);
+  padding: 20px;
+}
+.dark .channel-dialog { background: #161717; color: #fafafa; }
+.channel-dialog.channel-create { padding: 22px 30px; }
+.dark .channel-dialog.channel-create { background: #1e1f1f; }
+.channel-dialog-title { font-size: 20px; font-weight: 500; }
+.channel-intro-icon { color: @action; margin-left: 6px; }
+.dark .channel-intro-icon { color: #00a884; }
+.channel-illustration { color: #25d366; }
+.channel-wave { color: #116f48; }
+.dark .channel-wave { color: #dbffdb; }
+.channel-regions { background: transparent; }
+.channel-regions > row { padding: 0; border-radius: 12px; }
+.channel-regions > row.current { background-color: alpha(currentColor,0.1); }
+.channel-country { min-height: 72px; padding: 0 22px; }
+checkbutton.region-radio radio { border-radius: 99px; border: 2px solid #787c7e; background: transparent; }
+checkbutton.region-radio radio:checked { border-color: var(--accent); color: var(--accent); }
+.channel-filters button.folder-chip { padding: 0 7px; }
+.channel-create button.tab-action { min-height: 40px; min-width: 104px; padding: 0 10px; }
+.channel-create .chat-preview { line-height: 1.2; }
+.channel-create > box:last-child { margin-top: 12px; }
+.channel-suggestion.selected { background: alpha(currentColor,0.1); }
+button.channel-header-follow {
+  padding: 0 16px;
+  min-width: 58px;
+  min-height: 40px;
+  background: var(--accent);
+  color: var(--on-accent);
+  border: none;
+  border-radius: 22px;
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: 500;
+}
+button.channel-header-follow:hover { background: #25d366; }
+.channel-privacy {
+  background: @panel;
+  padding: 8px 12px 8px 44px;
+  color: @secondary;
+  font-size: 14px;
+}
+.dark .channel-privacy { background: #1e1f1f; color: #aaa; }
