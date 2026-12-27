@@ -306,11 +306,12 @@ scrolledwindow.profile-edit-scroll {
 textview.profile-edit-text, textview.profile-edit-text > text {
   background: transparent;
   color: @primary;
-  caret-color: @accent;
+  caret-color: @action;
   font-size: 15px;
 }
 .dark textview.profile-edit-text, .dark textview.profile-edit-text > text {
   color: @dark_text;
+  caret-color: @accent;
 }
 .profile-actions {
   padding: 14px 16px 20px;

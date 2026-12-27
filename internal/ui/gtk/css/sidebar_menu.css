@@ -55,6 +55,12 @@ button.select-chats-btn:hover {
 }
 
 button.select-chats-btn.primary {
+	background-color: @action;
+	border-color: @action;
+	color: #ffffff;
+}
+
+.dark button.select-chats-btn.primary {
 	background-color: @accent;
 	border-color: @accent;
 	color: @on_accent;
@@ -66,8 +72,12 @@ button.select-chats-btn.primary:hover {
 
 /* Selected chat row highlight while in select mode */
 .chat-row-selected {
-	background-color: alpha(@accent, 0.14);
+	background-color: alpha(@action, 0.14);
 	border-radius: 8px;
+}
+
+.dark .chat-row-selected {
+	background-color: alpha(@accent, 0.14);
 }
 
 /* App lock & New group dialogs */

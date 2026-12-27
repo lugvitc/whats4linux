@@ -359,9 +359,14 @@ button.biz-btn-primary {
   background-color: @action;
   background-image: none;
   box-shadow: none;
-  color: @on_accent;
+  color: #ffffff;
   font-weight: 600;
   font-size: 14px;
+}
+
+.dark button.biz-btn-primary {
+  background-color: @accent;
+  color: @on_accent;
 }
 
 button.biz-btn-primary:hover {
