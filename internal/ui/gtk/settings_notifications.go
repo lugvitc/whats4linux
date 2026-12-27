@@ -1,9 +1,9 @@
 package gtkui
 
 // Settings → Notifications (React NotificationsSettingsScreen.tsx): the
-// eight switches in React order. "Message notifications" is the global
-// switch the tray also flips (MessageNotifications); the backend and T8
-// give the others their effect.
+// eight switches in React order plus a "Send test notification" action.
+// "Message notifications" is the global switch the tray also flips
+// (MessageNotifications); the backend and T8 give the others their effect.
 
 import (
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
@@ -49,13 +49,14 @@ func settingsNotificationsRows(*Host) []settingsRow {
 			if sc == nil || sc.Host == nil {
 				return
 			}
-			if w := sc.Host.Window(); w != nil {
-				if app := w.Application(); app != nil {
-					gn := gio.NewNotification(i18n.T("Whats4Linux"))
-					gn.SetBody(i18n.T("Desktop notifications are working."))
-					app.SendNotification("whats4linux-test-notification", gn)
-				}
+			w := sc.Host.Window()
+			if w == nil || w.Application() == nil {
+				sc.Host.Toast(i18n.T("Notifications are not available right now"))
+				return
 			}
+			gn := gio.NewNotification(i18n.T("Whats4Linux"))
+			gn.SetBody(i18n.T("Desktop notifications are working."))
+			w.Application().SendNotification("whats4linux-test-notification", gn)
 			sc.Host.Toast(i18n.T("Test notification sent"))
 		}),
 	}
