@@ -216,7 +216,8 @@ func (p *callDevicePanel) selected(input bool) string {
 func (p *callDevicePanel) pick(input bool, id string) {
 	cs := callService(p.o.h)
 	cur := p.selected(input)
-	if cs == nil || p.setting || id == cur {
+	again := input && p.o.call.MicError // it may be plugged in by now
+	if cs == nil || p.setting || id == cur && !again {
 		return
 	}
 	if callRinging(p.o.call) {

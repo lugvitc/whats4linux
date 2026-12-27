@@ -81,6 +81,9 @@ func callDisplayName(c model.Call, chatName string) string {
 		}
 		c.PeerJID, c.ChatJID = "", "" // the caller's number is not its name
 		if strings.TrimSpace(chatName) == "" && strings.TrimSpace(c.Name) == "" {
+			if g.VoiceChat {
+				return i18n.T("Voice chat")
+			}
 			return i18n.T("Group call")
 		}
 	}

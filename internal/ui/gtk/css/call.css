@@ -151,6 +151,14 @@ button.call-people.open .call-chevron-icon {
   color: @secondary_dark;
 }
 
+.call-camera-line.call-mic-line {
+  color: @destructive;
+}
+
+.dark .call-camera-line.call-mic-line {
+  color: @destructive_dark;
+}
+
 /* The camera is open, or may be: the colours of the active device row. */
 .call-camera-line.live {
   padding: 6px 10px;

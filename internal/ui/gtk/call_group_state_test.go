@@ -200,3 +200,39 @@ func TestGroupCallIsNotNamedAfterTheCaller(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestVoiceChatTexts(t *testing.T) {
+	g := &model.CallGroup{JID: "g@g.us", VoiceChat: true}
+	in := model.Call{State: model.CallStateRinging, Direction: model.CallIncoming, Group: g}
+	if got := callStatusText(in); got != "Voice chat invitation" {
+		t.Errorf("%q", got)
+	}
+	if got := callDisplayName(in, ""); got != "Voice chat" {
+		t.Errorf("%q", got)
+	}
+	for state, want := range map[string]string{
+		model.CallStateCalling: "Starting the voice chat", model.CallStateRinging: "Starting the voice chat", model.CallStateConnecting: "Connecting",
+		model.CallStateActive: "Waiting for others", model.CallStateEnded: "Ended",
+	} {
+		if got := callStatusText(model.Call{State: state, Direction: model.CallOutgoing, Group: g}); got != want {
+			t.Errorf("%s: %q, want %q", state, got, want)
+		}
+	}
+	open := &model.CallGroup{JID: "g@g.us", VoiceChat: true, Open: true}
+	for state, want := range map[string]string{
+		model.CallStateCalling: "Waiting for others", model.CallStateRinging: "Waiting for others", model.CallStateConnecting: "Connecting", model.CallStateEnded: "Ended",
+	} {
+		if got := callStatusText(model.Call{State: state, Direction: model.CallOutgoing, Group: open}); got != want {
+			t.Errorf("open, %s: %q, want %q", state, got, want)
+		}
+	}
+	if title, body := callNoticeText(model.CallNotice{Name: "Hiking", Caller: "Ana", Group: true, VoiceChat: true}); title != "Voice chat started" || body != "Hiking · Ana · Join on your phone" {
+		t.Errorf("%q %q", title, body)
+	}
+	if got := callEndReason("something new"); got != "" {
+		t.Errorf("%q", got)
+	}
+	if n := (callNotice{}); n.answer() != "Answer" {
+		t.Errorf("%q", n.answer())
+	}
+}

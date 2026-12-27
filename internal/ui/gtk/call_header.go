@@ -1,8 +1,8 @@
 package gtkui
 
 // The chat header's call buttons (React ChatHeader.tsx call icon): they call
-// the other side of a direct chat, and ask whom to call in a group
-// (call_group_dialog.go).
+// the other side of a direct chat. In a group the first starts its voice chat
+// (call_voice_chat.go), the other asks whom to call (call_group_dialog.go).
 
 import (
 	"context"

@@ -436,6 +436,9 @@ func (t *callsTab) row(r callListRow) gtk.Widgetter {
 			box.SetTooltipText(i18n.T("Call back with video")) // a click turns the camera on
 		}
 	}
+	if group := strings.HasSuffix(r.jid, "@g.us"); group && !r.call.video && t.mode != callsSelect {
+		box.SetTooltipText(i18n.T("Start voice chat"))
+	}
 	lines.Append(status)
 	stamp := gtk.NewLabel(callStamp(r.call.at, time.Now()))
 	stamp.AddCSSClass("chat-time")
@@ -485,6 +488,10 @@ func (t *callsTab) callKind(jid string, video bool) {
 	}
 	if video && callVideoService(t.h) != nil {
 		placeVideoCall(t.h, chat)
+		return
+	}
+	if callGroupChat(chat) {
+		startVoiceChat(t.h, chat)
 		return
 	}
 	placeCall(t.h, chat)
