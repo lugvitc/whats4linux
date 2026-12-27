@@ -81,7 +81,7 @@
 }
 
 .dark .account-field-label {
-	color: @dark_muted;
+	color: @secondary_dark;
 }
 
 .account-dialog-sub {
@@ -90,7 +90,7 @@
 }
 
 .dark .account-dialog-sub {
-	color: @dark_muted;
+	color: @secondary_dark;
 }
 
 entry.account-entry {
@@ -176,6 +176,12 @@ button.account-btn:hover {
 }
 
 button.account-btn.primary {
+	background-color: @action;
+	border-color: @action;
+	color: @on_accent;
+}
+
+.dark button.account-btn.primary {
 	background-color: @accent;
 	border-color: @accent;
 	color: @on_accent;

@@ -108,8 +108,12 @@ func newAccountColorDot(hexColor string, size int) *gtk.Box {
 	dot.AddCSSClass("account-dot")
 	dot.SetVAlign(gtk.AlignCenter)
 	dot.SetHAlign(gtk.AlignCenter)
+	r, g, b, ok := accounts.ParseHexRGB(hexColor)
+	if !ok {
+		r, g, b, _ = accounts.ParseHexRGB(accounts.DefaultColor)
+	}
 	prov := gtk.NewCSSProvider()
-	prov.LoadFromString(fmt.Sprintf(".account-dot { background-color: %s; }", hexColor))
+	prov.LoadFromString(fmt.Sprintf(".account-dot { background-color: #%02x%02x%02x; }", r, g, b))
 	dot.StyleContext().AddProvider(prov, gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 	followUIScale(dot, func(percent int) {
 		side := scaleSize(size, percent)
@@ -133,6 +137,9 @@ func (s *Sidebar) launchAccount(a accounts.Account) {
 			h.Toast(fmt.Sprintf(i18n.T("Could not launch %s: %v"), a.Name, err))
 		}
 		return
+	}
+	if cmd.Process != nil {
+		_ = cmd.Process.Release()
 	}
 	if h != nil {
 		h.Toast(fmt.Sprintf(i18n.T("Opening %s…"), a.Name))
@@ -295,14 +302,27 @@ func (s *Sidebar) openAddAccountDialog() {
 			nameEntry.GrabFocus()
 			return
 		}
+		id := accounts.NormalizeID(name)
+		if id == accounts.DefaultID {
+			errLbl.SetText(i18n.T("Use letters or digits for a unique account name"))
+			errLbl.SetVisible(true)
+			nameEntry.GrabFocus()
+			return
+		}
 		reg, err := accounts.Load(baseDir)
 		if err != nil {
 			errLbl.SetText(fmt.Sprintf(i18n.T("Could not load accounts: %v"), err))
 			errLbl.SetVisible(true)
 			return
 		}
+		if _, exists := reg.Find(id); exists {
+			errLbl.SetText(i18n.T("An account with that name already exists"))
+			errLbl.SetVisible(true)
+			nameEntry.GrabFocus()
+			return
+		}
 		acct := reg.Upsert(accounts.Account{
-			ID:    accounts.NormalizeID(name),
+			ID:    id,
 			Name:  name,
 			Color: selectedColor,
 		})

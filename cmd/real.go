@@ -52,12 +52,19 @@ func runReal(cfg gtkConfig, dirs dataDirs, log waLog.Logger) int {
 	baseConfigDir := dirs.config
 	acctID := accounts.NormalizeID(cfg.opts.AccountID)
 	acct := accounts.Account{ID: acctID, Name: acctID, Color: accounts.DefaultColor}
-	if reg, err := accounts.Load(baseConfigDir); err == nil {
+	if acctID == accounts.DefaultID {
+		acct.Name = accounts.DefaultName
+	}
+	if reg, err := accounts.Load(baseConfigDir); err != nil {
+		log.Warnf("accounts: load %s: %v", baseConfigDir, err)
+	} else {
 		if found, ok := reg.Find(acctID); ok {
 			acct = found
 		} else if acctID != accounts.DefaultID {
 			acct = reg.Upsert(accounts.Account{ID: acctID, Name: acctID, Color: accounts.DefaultColor})
-			_ = accounts.Save(baseConfigDir, reg)
+			if err := accounts.Save(baseConfigDir, reg); err != nil {
+				log.Warnf("accounts: save %s: %v", baseConfigDir, err)
+			}
 		}
 	}
 	cfg.opts.BaseConfigDir = baseConfigDir
