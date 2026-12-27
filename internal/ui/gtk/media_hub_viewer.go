@@ -148,6 +148,7 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 		if cur >= 0 && cur < len(items) && items[cur].ID == m.ID {
 			items[cur].Starred = next
 		}
+		t.setLocalStar(m.ID, next)
 		updateStarBtn(next)
 	})
 	header.Append(starBtn)

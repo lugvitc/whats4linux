@@ -239,12 +239,22 @@ button.media-hub-sel-fwd-btn {
 	min-width: 44px;
 	min-height: 36px;
 	padding: 0 12px;
-	color: @on_accent;
+	color: #ffffff;
 	box-shadow: none;
 }
 
 button.media-hub-sel-fwd-btn image,
 button.media-hub-sel-fwd-btn * {
+	color: #ffffff;
+}
+
+.dark button.media-hub-sel-fwd-btn {
+	background-color: @accent;
+	color: @on_accent;
+}
+
+.dark button.media-hub-sel-fwd-btn image,
+.dark button.media-hub-sel-fwd-btn * {
 	color: @on_accent;
 }
 
@@ -318,6 +328,12 @@ button.media-hub-chip:hover {
 button.media-hub-chip.active {
 	background-color: @action;
 	border-color: @action;
+	color: #ffffff;
+}
+
+.dark button.media-hub-chip.active {
+	background-color: @accent;
+	border-color: @accent;
 	color: @on_accent;
 }
 
@@ -480,6 +496,12 @@ button.media-hub-tile {
 .media-hub-tile-check.checked {
 	background-color: @action;
 	border-color: @action;
+	color: #ffffff;
+}
+
+.dark .media-hub-tile-check.checked {
+	background-color: @accent;
+	border-color: @accent;
 	color: @on_accent;
 }
 
@@ -711,6 +733,12 @@ button.media-hub-row {
 .media-hub-row-check.checked {
 	background-color: @action;
 	border-color: @action;
+	color: #ffffff;
+}
+
+.dark .media-hub-row-check.checked {
+	background-color: @accent;
+	border-color: @accent;
 	color: @on_accent;
 }
 
