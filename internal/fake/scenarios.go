@@ -26,7 +26,7 @@ const (
 	selfProfileName = "Aarav Mehta"
 )
 
-var scenarioNames = []string{"default", "empty", "huge", "login", "login-timeout", "offline", "live", "m3", "m4", "m5", "m6", "m6-call", "m6-video-call", "m6-group-call", "m6-group-video-call"}
+var scenarioNames = []string{"default", "empty", "huge", "login", "login-timeout", "offline", "live", "m3", "m4", "m5", "m6", "m6-call", "m6-video-call", "m6-group-call", "m6-group-video-call", "m6-voice-chat"}
 
 // Scenarios lists the valid scenario names.
 func Scenarios() []string { return append([]string(nil), scenarioNames...) }
@@ -127,6 +127,7 @@ var milestoneFixtures = map[string]func(*fx){
 
 	"m6-group-call":       addM6GroupCall,
 	"m6-group-video-call": addM6GroupVideoCall,
+	"m6-voice-chat":       addM6VoiceChat,
 }
 
 // buildScenario generates the fixtures of a scenario; media files are

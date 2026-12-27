@@ -16,6 +16,7 @@ var _ model.CallGroupService = (*Backend)(nil)
 // groupState is the group call part of the Backend (guarded by its mu).
 type groupState struct {
 	unreachable map[string]bool // SimulateUnreachable
+	refuse      string          // SimulateVoiceChatRefusal
 	seqs        map[string]int  // CallPerson.ID -> pictures made, while the camera is on
 	notices     int
 }
@@ -71,6 +72,91 @@ func (b *Backend) PlaceGroupCall(ctx context.Context, group string, members []st
 	return nil
 }
 
+// StartVoiceChat starts the voice chat of a group: open a StatusStep later,
+// active once the first member joins, the others following one StatusStep
+// apart. Some stay away.
+func (b *Backend) StartVoiceChat(ctx context.Context, group string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !strings.HasSuffix(group, "@g.us") {
+		return fmt.Errorf("fake: %q is not a group: %w", group, model.ErrInvalid)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.netLocked(); err != nil {
+		return err
+	}
+	if _, ok := b.chats[group]; !ok {
+		return errUnknownChat(group)
+	}
+	if b.callBusyLocked() {
+		return fmt.Errorf("fake: a call is in progress: %w", model.ErrNotAllowed)
+	}
+	var who []string
+	for _, m := range b.members[group] {
+		if m.JID != selfJID && !b.group.unreachable[m.JID] && len(who) < model.MaxGroupCall {
+			who = append(who, m.JID)
+		}
+	}
+	if len(who) < model.MinGroupCall {
+		return fmt.Errorf("fake: %w", model.ErrTooFewReachable)
+	}
+	b.newGroupCallLocked(group, group, model.CallOutgoing, false, who)
+	b.voiceChatLocked()
+	b.setCallLocked(model.CallStateCalling)
+	if b.group.refuse != "" {
+		b.refuseCallLocked(b.call.ID, b.group.refuse)
+		return nil
+	}
+	b.walkCallLocked(b.call.ID, model.CallStateCalling, model.CallStateActive) // WhatsApp has it, then somebody joins
+	return nil
+}
+
+// voiceChatLocked makes the group call that was just set up a voice chat.
+// Caller holds b.mu.
+func (b *Backend) voiceChatLocked() {
+	b.call.Group.VoiceChat = true
+	for i := range b.call.Group.People {
+		b.call.Group.People[i].State = model.CallPersonLeft
+	}
+}
+
+// SimulateVoiceChatRefusal has WhatsApp refuse the voice chats we start with a
+// model.CallEnd... reason ("": no longer).
+func (b *Backend) SimulateVoiceChatRefusal(reason string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.group.refuse = reason
+}
+
+// refuseCallLocked ends call id one StatusStep later. Caller holds b.mu.
+func (b *Backend) refuseCallLocked(id, reason string) {
+	b.wg.Add(1)
+	go func() {
+		defer b.wg.Done()
+		select {
+		case <-b.done:
+			return
+		case <-time.After(b.opts.StatusStep):
+		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.closed || b.call.ID != id || !b.callBusyLocked() {
+			return
+		}
+		b.call.EndReason = reason
+		b.setCallLocked(model.CallStateEnded)
+		b.walkCallLocked(id, model.CallStateIdle)
+	}()
+}
+
+// SimulateVoiceChatInvite makes caller, who is in the voice chat of a group,
+// ring us. Ignored like SimulateIncomingCall.
+func (b *Backend) SimulateVoiceChatInvite(group, caller string) {
+	b.incomingGroupCall(group, caller, false, true)
+}
+
 // newGroupCallLocked starts a group call with everybody ringing. Caller holds
 // b.mu.
 func (b *Backend) newGroupCallLocked(group, peer, dir string, video bool, who []string) {
@@ -107,6 +193,10 @@ func (b *Backend) SimulateUnreachable(jids ...string) {
 // SimulateIncomingGroupCall makes caller ring us in a call of a group. Ignored
 // like SimulateIncomingCall.
 func (b *Backend) SimulateIncomingGroupCall(group, caller string, video bool) {
+	b.incomingGroupCall(group, caller, video, false)
+}
+
+func (b *Backend) incomingGroupCall(group, caller string, video, voiceChat bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed || b.callBusyLocked() {
@@ -119,6 +209,9 @@ func (b *Backend) SimulateIncomingGroupCall(group, caller string, video bool) {
 		}
 	}
 	b.newGroupCallLocked(group, caller, model.CallIncoming, video, who)
+	if voiceChat {
+		b.voiceChatLocked()
+	}
 	b.setPersonLocked(0, func(p *model.CallPerson) { p.State = model.CallPersonJoined })
 	b.setCallLocked(model.CallStateRinging)
 }
@@ -187,7 +280,7 @@ func (b *Backend) peopleJoinLocked() {
 				b.mu.Unlock()
 				return
 			}
-			if p := b.call.Group.People[i]; p.State == model.CallPersonRinging {
+			if p := b.call.Group.People[i]; p.State == model.CallPersonRinging || b.call.Group.VoiceChat && p.State == model.CallPersonLeft {
 				b.setPersonLocked(i, b.joins(i))
 				b.setCallLocked(b.call.State)
 			}
@@ -208,7 +301,8 @@ func (b *Backend) joins(i int) func(*model.CallPerson) {
 }
 
 // SimulatePersonState moves somebody in the current group call to a state
-// (CallPersonJoined...). The call ends when nobody else is left in it.
+// (CallPersonJoined...). The call ends when nobody else is left in it, a voice
+// chat does not.
 func (b *Backend) SimulatePersonState(id, state string) {
 	b.changePerson(id, func(p *model.CallPerson) { p.State = state })
 }
@@ -230,7 +324,7 @@ func (b *Backend) changePerson(id string, change func(*model.CallPerson)) {
 		return
 	}
 	b.setPersonLocked(i, change)
-	if b.call.Group.Joined() == 0 {
+	if b.call.Group.Joined() == 0 && !b.call.Group.VoiceChat {
 		b.setCallLocked(model.CallStateEnded)
 		b.walkCallLocked(b.call.ID, model.CallStateIdle)
 		return
@@ -276,13 +370,23 @@ func fakePersonFrame(w, h, i, step int) model.VideoFrame {
 // SimulateCallNotice announces a group call that cannot be answered here, or
 // (over) that the last one announced is over.
 func (b *Backend) SimulateCallNotice(group, caller string, video, over bool) {
+	b.callNotice(model.CallNotice{Video: video, Over: over}, group, caller)
+}
+
+// SimulateVoiceChat announces a voice chat that caller started in a group, or
+// (over) that the last one announced is over.
+func (b *Backend) SimulateVoiceChat(group, caller string, over bool) {
+	b.callNotice(model.CallNotice{VoiceChat: true, Over: over}, group, caller)
+}
+
+func (b *Backend) callNotice(n model.CallNotice, group, caller string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !over {
+	if !n.Over {
 		b.group.notices++
 	}
-	b.emitLocked(model.Event{Type: model.EventCallNotice, CallNotice: &model.CallNotice{
-		CallID: fmt.Sprintf("fake-notice-%d", b.group.notices), ChatJID: group, Name: b.chats[group].Name, Group: true,
-		Caller: b.callPersonNameLocked(caller), Video: video, At: b.opts.Now(), Over: over,
-	}})
+	n.CallID = fmt.Sprintf("fake-notice-%d", b.group.notices)
+	n.ChatJID, n.Name, n.Group = group, b.chats[group].Name, true
+	n.Caller, n.At = b.callPersonNameLocked(caller), b.opts.Now()
+	b.emitLocked(model.Event{Type: model.EventCallNotice, CallNotice: &n})
 }

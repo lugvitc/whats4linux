@@ -23,12 +23,26 @@ const (
 	CallPersonLeft    = "left" // declined, did not answer, or left
 )
 
+// Call.EndReason values.
+const (
+	CallEndRefused       = "refused"         // by WhatsApp
+	CallEndGroupTooLarge = "group_too_large" // WhatsApp lets only phones start a voice chat in such a group
+	CallEndNoSpeaker     = "no_speaker"      // no speaker could be opened
+	CallEndNoReply       = "no_reply"        // WhatsApp said nothing to our voice chat
+)
+
 // CallGroup is the group part of a call among several people. It never changes
 // once it is handed out.
 type CallGroup struct {
 	JID    string // the group's chat; "" for a call among hand-picked people
 	Caller string // who is calling: name or number, "" for our own calls
 	People []CallPerson
+	// VoiceChat: the group's voice chat. Nobody is rung in it, whoever has not
+	// joined has CallPersonLeft. It rings here only when somebody in it
+	// invites us.
+	VoiceChat bool
+	// Open: WhatsApp has the voice chat, others can join it.
+	Open bool
 }
 
 // CallPerson is somebody else in a group call.
@@ -56,8 +70,8 @@ func (g *CallGroup) Joined() int {
 	return n
 }
 
-// CallNotice is a group call that rings on the user's phone but cannot be
-// answered here.
+// CallNotice is a group call that rings on the user's phone, or a voice chat
+// that somebody started, but that cannot be answered here.
 type CallNotice struct {
 	CallID  string
 	ChatJID string // the group's chat, else the caller's
@@ -67,6 +81,9 @@ type CallNotice struct {
 	Video   bool
 	At      time.Time
 	Over    bool // a call that was announced before is over
+	// VoiceChat: nothing rings. The phone can join, and we can once somebody
+	// in it invites us (a ringing Call with the same ID).
+	VoiceChat bool
 }
 
 // CallGroupService is the optional group half of the call capability. A group
@@ -78,6 +95,11 @@ type CallGroupService interface {
 	// reached are left out; ErrTooFewReachable when too few remain. Other
 	// errors match PlaceCall. Never call it on the GTK main thread.
 	PlaceGroupCall(ctx context.Context, group string, members []string, video bool) error
+	// StartVoiceChat starts the group's voice chat: its members are told and
+	// join when they like. Errors match PlaceGroupCall; that WhatsApp refuses
+	// it shows later, as the Call's EndReason. Never call it on the GTK main
+	// thread.
+	StartVoiceChat(ctx context.Context, group string) error
 	// CallPersonVideo returns the newest picture of a person in the current
 	// group call (CallPerson.ID) and its number: 0 when there is none. Only
 	// reads memory, so it may be called on the GTK main thread.

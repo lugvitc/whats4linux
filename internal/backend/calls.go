@@ -22,7 +22,13 @@ type callHistory struct {
 	log    waLog.Logger
 	b      *Backend
 	active sync.Map // call ID -> started chat row; callbacks may arrive on different goroutines
+	voice  sync.Map // the IDs of voice chats, until they end
 }
+
+const voiceChatTitle = "Voice chat"
+
+// MarkVoiceChat says that the call CallStarted reports next is a voice chat.
+func (h *callHistory) MarkVoiceChat(id string) { h.voice.Store(id, true) }
 
 func (h *callHistory) CallStarted(id, peer, chatJID, direction, state string, startedAt int64, video bool) {
 	if err := h.s.CallStarted(id, peer, chatJID, direction, state, time.Unix(startedAt, 0), video); err != nil {
@@ -43,6 +49,9 @@ func (h *callHistory) CallStarted(id, peer, chatJID, direction, state string, st
 		if direction == model.CallIncoming {
 			m.Text = title + "\nRinging"
 		}
+		if _, ok := h.voice.Load(id); ok {
+			m.Text = voiceChatTitle + "\nIn progress"
+		}
 		if h.saveLocalCall(m, true) {
 			h.active.Store(id, m)
 		}
@@ -62,6 +71,9 @@ func (h *callHistory) SetCallVideo(id string, video bool) {
 	}
 	m := v.(model.Message)
 	title, rest, _ := strings.Cut(m.Text, "\n")
+	if title == voiceChatTitle {
+		return // stays one, whatever people show in it
+	}
 	want := "Voice call"
 	if video {
 		want = "Video call"
@@ -75,6 +87,7 @@ func (h *callHistory) SetCallVideo(id string, video bool) {
 }
 
 func (h *callHistory) CallEnded(id, state, reason string, connectedAt, endedAt int64) {
+	_, voiceChat := h.voice.LoadAndDelete(id)
 	if err := h.s.CallEnded(id, state, reason, time.Unix(endedAt, 0)); err != nil {
 		h.log.Warnf("call history end %s: %v", id, err)
 		return
@@ -82,15 +95,27 @@ func (h *callHistory) CallEnded(id, state, reason string, connectedAt, endedAt i
 	if v, ok := h.active.LoadAndDelete(id); ok && h.b != nil && h.b.st() == h.s {
 		m := v.(model.Message)
 		title, _, _ := strings.Cut(m.Text, "\n")
-		if state == "missed" {
+		switch {
+		case voiceChat && state == "missed":
+			m.Text = "Missed voice chat\nNot joined" // there may be nothing to call back
+		case voiceChat && callNeverBegan(reason):
+			m.Text = title + "\nFailed"
+		case voiceChat && connectedAt <= 0:
+			m.Text = title + "\nNobody joined"
+		case state == "missed":
 			m.Text = "Missed " + strings.ToLower(title) + "\nClick to call back"
-		} else if connectedAt > 0 {
+		case connectedAt > 0:
 			m.Text = title + "\n" + callDuration(max(1, endedAt-connectedAt))
-		} else {
+		default:
 			m.Text = title + "\nNo answer"
 		}
 		h.saveLocalCall(m, false)
 	}
+}
+
+// callNeverBegan: the call failed, rather than that nobody came.
+func callNeverBegan(reason string) bool {
+	return strings.HasPrefix(reason, "server:") || reason == voip.EndNoReply || reason == voip.EndNoSpeaker
 }
 
 func (h *callHistory) saveLocalCall(m model.Message, started bool) bool {
@@ -136,7 +161,8 @@ func (b *Backend) callFrom(info voip.Info) model.Call {
 	c := model.Call{ID: info.ID, PeerJID: info.Peer, ChatJID: info.ChatJID, Direction: info.Direction,
 		State: info.State, InputID: info.InputID, OutputID: info.OutputID,
 		Video: info.Video, VideoActive: info.VideoActive, Muted: info.Muted,
-		CameraOn: info.CameraOn, CameraError: info.CameraError, VideoError: info.VideoError}
+		CameraOn: info.CameraOn, CameraError: info.CameraError, VideoError: info.VideoError,
+		MicError: info.MicError, EndReason: info.EndReason}
 	if info.Group != nil {
 		c.Group = b.callGroup(info)
 		if info.Group.JID != "" {

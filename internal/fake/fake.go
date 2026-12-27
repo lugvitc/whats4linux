@@ -42,7 +42,8 @@ type Options struct {
 	// "m3".."m6" (default fixtures plus the milestone's chats, see
 	// fixtures_m*.go); "m6-call" and "m6-video-call" (m6 with an incoming
 	// voice or video call ringing at start), "m6-group-call" and
-	// "m6-group-video-call" (the same with a call of the family group);
+	// "m6-group-video-call" (the same with a call of the family group),
+	// "m6-voice-chat" (an invitation to its voice chat);
 	// "business" (default fixtures plus business cards, fixtures_business.go).
 	Scenario      string
 	Seed          int64            // fixture and simulation seed
@@ -193,7 +194,7 @@ func New(opts Options) (*Backend, error) {
 	}
 	if peer := b.x.ringing; peer != "" {
 		if g := b.x.ringingGroup; g != "" {
-			b.SimulateIncomingGroupCall(g, peer, b.x.ringingVideo)
+			b.incomingGroupCall(g, peer, b.x.ringingVideo, b.x.ringingVoice)
 		} else {
 			b.simulateIncomingCall(peer, b.x.ringingVideo)
 		}

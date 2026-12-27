@@ -39,6 +39,7 @@ type Options struct {
 	ChatID     string
 	MessageID  string
 	CallID     string // ringing call: Answer and Decline instead of Open and Reply
+	Join       bool   // that call is a voice chat: Join instead of Answer
 	Reply      bool   // message: offer the reply input
 }
 

@@ -327,6 +327,8 @@ type Call struct {
 	CameraOn    bool   // our camera is on and sent to the peer
 	CameraError bool   // our camera was asked for but could not be used
 	VideoError  bool   // the peer sends video that we cannot show (no FFmpeg, decoder failed)
+	MicError    bool   // no microphone could be opened: nobody hears us
+	EndReason   string // CallEnd...: why a call of ours is over, if there is more to say than that
 	// Group is set in a group call only. There Name is the group's name, or
 	// the caller's when the call belongs to no group, and VideoActive says
 	// that somebody's camera is on.

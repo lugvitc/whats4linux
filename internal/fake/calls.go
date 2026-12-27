@@ -64,6 +64,9 @@ func (b *Backend) walkCallLocked(id string, states ...string) {
 				ok = b.call.ID == id && !b.closed && b.call.State == model.CallStateEnded
 			}
 			if ok {
+				if g := b.call.Group; g != nil {
+					g.Open = g.VoiceChat
+				}
 				b.setCallLocked(st)
 			}
 			b.mu.Unlock()

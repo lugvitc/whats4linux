@@ -92,7 +92,11 @@ func toastXML(o Options) string {
 	b.WriteString(`<text>` + xmlEscape(o.Title) + `</text><text>` + xmlEscape(o.Body) + `</text>`)
 	b.WriteString(`</binding></visual><audio silent="true" /><actions>`)
 	if o.CallID != "" {
-		b.WriteString(actionXML(i18n.T("Answer"), "", action(AcceptCall)))
+		take := i18n.T("Answer")
+		if o.Join {
+			take = i18n.T("Join")
+		}
+		b.WriteString(actionXML(take, "", action(AcceptCall)))
 		b.WriteString(actionXML(i18n.T("Decline"), "", action(DeclineCall)))
 	} else {
 		if o.Reply {

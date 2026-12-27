@@ -47,6 +47,47 @@ func (b *Backend) PlaceGroupCall(ctx context.Context, group string, members []st
 	return groupCallError(v.PlaceGroup(ctx, g.String(), members, video))
 }
 
+// StartVoiceChat starts the voice chat of a group. See model.CallGroupService;
+// errors otherwise match PlaceCall. Performs network and audio I/O; never call
+// it on the GTK main thread.
+func (b *Backend) StartVoiceChat(ctx context.Context, group string) error {
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	g, err := parseGroupJID(group)
+	if err != nil {
+		return err
+	}
+	v := b.vp()
+	if v == nil {
+		return ErrNotReady
+	}
+	if err := b.callOnline(); err != nil {
+		return err
+	}
+	members, err := b.GroupMembers(ctx, g.String())
+	if err != nil {
+		return err
+	}
+	return groupCallError(placeVoiceChat(v, ctx, g.String(), others(members, b.selfJIDs())))
+}
+
+// placeVoiceChat is a variable for the tests.
+var placeVoiceChat = (*voip.Manager).PlaceVoiceChat
+
+// others lists the people among members who are not in self.
+func others(members []model.Member, self map[string]bool) []string {
+	var out []string
+	for _, m := range members {
+		if j, err := types.ParseJID(m.JID); err == nil && isDirect(j) && j.User != "" && !self[m.JID] {
+			out = append(out, m.JID)
+		}
+	}
+	return out
+}
+
 func groupCallError(err error) error {
 	switch {
 	case errors.Is(err, voip.ErrTooFewPeople):
@@ -93,7 +134,7 @@ func (b *Backend) callPerson(jid, phone string) (string, string) {
 
 // callGroup is the group part of a call for the UI.
 func (b *Backend) callGroup(info voip.Info) *model.CallGroup {
-	g := &model.CallGroup{JID: info.Group.JID, People: make([]model.CallPerson, 0, len(info.Group.People))}
+	g := &model.CallGroup{JID: info.Group.JID, VoiceChat: info.Group.VoiceChat, Open: info.Group.Open, People: make([]model.CallPerson, 0, len(info.Group.People))}
 	if info.Direction == model.CallIncoming {
 		_, g.Caller = b.callPerson(info.Peer, "")
 	}
@@ -112,7 +153,7 @@ func (b *Backend) emitCallNotice(n voip.Notice) {
 	if !n.Over && b.serverNow().Sub(n.At) > callNoticeMaxAge {
 		return
 	}
-	out := model.CallNotice{CallID: n.CallID, Video: n.Video, At: n.At, Over: n.Over}
+	out := model.CallNotice{CallID: n.CallID, Video: n.Video, VoiceChat: n.VoiceChat, At: n.At, Over: n.Over}
 	out.ChatJID, out.Caller = b.callPerson(n.Caller, "")
 	out.Name = out.Caller
 	if n.GroupJID != "" {
