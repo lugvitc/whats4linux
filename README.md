@@ -89,8 +89,9 @@ links and documents by month.
 ### Make a call
 
 Place and answer voice and [video calls](GUIDE.md#voice-and-video-calls) with one
-person or [a group](GUIDE.md#group-calls), mute yourself and pick the microphone
-and speaker during the call. Your camera is on only when you ask for it.
+person or [a group](GUIDE.md#group-calls), or start a group's
+[voice chat](GUIDE.md#voice-chats). Mute yourself and pick the microphone and
+speaker during the call. Your camera is on only when you ask for it.
 
 ## Built for the desktop
 
