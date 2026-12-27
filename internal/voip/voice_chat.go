@@ -45,7 +45,7 @@ func (m *Manager) PlaceVoiceChat(ctx context.Context, group string, members []st
 	if len(members) > MaxGroupPeople {
 		members = members[:MaxGroupPeople]
 	}
-	return m.placeGroup(ctx, members, meowcaller.GroupCallOptions{GroupJID: group, VoiceChat: true})
+	return m.placeGroup(ctx, group, members, meowcaller.GroupCallOptions{GroupJID: group, VoiceChat: true})
 }
 
 // voiceChatMarks reads the marks of an offer: whether it is about a voice chat,

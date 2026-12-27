@@ -205,7 +205,7 @@ func TestPlaceGroup(t *testing.T) {
 	m := groupTestManager()
 	h := &groupHistoryStub{}
 	m.SetHistory(h)
-	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false); err != nil {
+	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false, true); err != nil {
 		t.Fatal(err)
 	}
 	voipTestEnd(t, m, m.call)
@@ -224,8 +224,49 @@ func TestPlaceGroup(t *testing.T) {
 	}
 	voipTestWait(t, "the microphone", func() bool { mics, _ := s.opened(); return len(mics) == 1 })
 	// One call at a time.
-	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false); err == nil || len(s.placed) != 1 {
+	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false, true); err == nil || len(s.placed) != 1 {
 		t.Fatalf("second call: %v, placed %d", err, len(s.placed))
+	}
+}
+
+// WhatsApp refuses a call that is tied to a large group. An untied one is the
+// group's here all the same.
+func TestPlaceGroupUntied(t *testing.T) {
+	s := groupTestInstall(t)
+	m := groupTestManager()
+	h := &groupHistoryStub{}
+	m.SetHistory(h)
+	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	voipTestEnd(t, m, m.call)
+	if len(s.placedFor) != 1 || s.placedFor[0].GroupJID != "" || s.placedFor[0].VoiceChat {
+		t.Fatalf("placed %+v", s.placedFor)
+	}
+	i := m.Info()
+	if i.Group == nil || i.Group.JID != groupTestJID || i.ChatJID != groupTestJID || i.Peer != groupTestJID || i.Group.VoiceChat {
+		t.Fatalf("%+v, group %+v", i, i.Group)
+	}
+	if got := h.started(); len(got) != 1 || got[0].chat != groupTestJID {
+		t.Fatalf("history %+v", got)
+	}
+}
+
+// WhatsApp answers our offer with everybody it names, without their states, and
+// says whom it could not ask.
+func TestPlaceGroupAnswer(t *testing.T) {
+	groupTestInstall(t)
+	m := groupTestManager()
+	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen, groupTestCem}, false, true); err != nil {
+		t.Fatal(err)
+	}
+	voipTestEnd(t, m, m.call)
+	st := groupTestState(0, groupTestMe, "", groupTestAna, "", groupTestBen, "", groupTestCem, "connected")
+	st.Participants[2].Error = 487
+	st.Participants[3].Error = 487 // is in it all the same
+	m.onGroupState(m.call, st)
+	if got := groupTestStates(m.Info().Group); !slices.Equal(got, []string{groupTestAna + "=ringing", groupTestBen + "=left", groupTestCem + "=joined"}) {
+		t.Fatalf("people %v", got)
 	}
 }
 
@@ -233,7 +274,7 @@ func TestPlaceGroupVideoOpensTheCamera(t *testing.T) {
 	s := groupTestInstall(t)
 	s.video = true
 	m := groupTestManager()
-	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, true); err != nil {
+	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, true, true); err != nil {
 		t.Fatal(err)
 	}
 	call := m.call
@@ -253,7 +294,7 @@ func TestPlaceGroupLeavesOutTheUnreachable(t *testing.T) {
 	s := groupTestInstall(t)
 	m := groupTestManager()
 	s.reach = func(all []string) ([]string, error) { return all[:len(all)-1], nil }
-	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen, groupTestCem}, false); err != nil {
+	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen, groupTestCem}, false, true); err != nil {
 		t.Fatal(err)
 	}
 	voipTestEnd(t, m, m.call)
@@ -285,7 +326,7 @@ func TestPlaceGroupFailures(t *testing.T) {
 			s := groupTestInstall(t)
 			s.reach, s.placeErr = c.reach, c.placeErr
 			m := groupTestManager()
-			if err := m.PlaceGroup(t.Context(), groupTestJID, c.members, false); !errors.Is(err, c.want) {
+			if err := m.PlaceGroup(t.Context(), groupTestJID, c.members, false, true); !errors.Is(err, c.want) {
 				t.Fatalf("%v, want %v", err, c.want)
 			}
 			if i := m.Info(); i.State != "idle" || i.Group != nil {
@@ -294,7 +335,7 @@ func TestPlaceGroupFailures(t *testing.T) {
 		})
 	}
 	var none *Manager
-	if none.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false) == nil {
+	if none.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false, true) == nil {
 		t.Fatal("no error without a manager")
 	}
 }
@@ -310,7 +351,7 @@ func TestPlaceGroupLosesToAnIncomingCall(t *testing.T) {
 		return all, nil
 	}
 	voipTestEnd(t, m, in)
-	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false); err == nil {
+	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false, true); err == nil {
 		t.Fatal("placed")
 	}
 	if s.hangups() != 1 || m.call != in {
@@ -391,7 +432,7 @@ func TestNotAloneInAGroupCall(t *testing.T) {
 	s := groupTestInstall(t)
 	groupAloneAfter = 30 * time.Millisecond
 	m := groupTestManager()
-	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false); err != nil {
+	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false, true); err != nil {
 		t.Fatal(err)
 	}
 	first := m.call
@@ -399,7 +440,7 @@ func TestNotAloneInAGroupCall(t *testing.T) {
 	voipTestWait(t, "the unanswered call to end", func() bool { return s.hangups() == 1 })
 	m.endCall(first)
 
-	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false); err != nil {
+	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false, true); err != nil {
 		t.Fatal(err)
 	}
 	call := m.call
@@ -714,7 +755,7 @@ func TestPlaceGroupCalledOff(t *testing.T) {
 		cancel()
 		return place(c, cl, who, o)
 	}
-	if err := m.PlaceGroup(ctx, groupTestJID, []string{groupTestAna, groupTestBen}, false); !errors.Is(err, context.Canceled) {
+	if err := m.PlaceGroup(ctx, groupTestJID, []string{groupTestAna, groupTestBen}, false, true); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	if s.hangups() != 1 || m.call != nil {
@@ -799,7 +840,7 @@ func TestLeavingAnEmptyCallFails(t *testing.T) {
 	tried := make(chan struct{}, 9)
 	hangupFn = func(*meowcaller.Call) error { tried <- struct{}{}; return errors.New("offline") }
 	m := groupTestManager()
-	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false); err != nil {
+	if err := m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false, true); err != nil {
 		t.Fatal(err)
 	}
 	voipTestEnd(t, m, m.call)

@@ -342,7 +342,7 @@ func TestAloneInAVoiceChat(t *testing.T) {
 				m := groupTestManager()
 				start := m.PlaceVoiceChat
 				if !place {
-					start = func(ctx context.Context, g string, who []string) error { return m.PlaceGroup(ctx, g, who, false) }
+					start = func(ctx context.Context, g string, who []string) error { return m.PlaceGroup(ctx, g, who, false, true) }
 				}
 				if err := start(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}); err != nil {
 					t.Fatal(err)
@@ -465,7 +465,7 @@ func TestCallEndReasons(t *testing.T) {
 		if tc.voice {
 			err = m.PlaceVoiceChat(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen})
 		} else {
-			err = m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false)
+			err = m.PlaceGroup(t.Context(), groupTestJID, []string{groupTestAna, groupTestBen}, false, true)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -517,7 +517,7 @@ func TestVoiceChatHistory(t *testing.T) {
 	}
 	h.order, m = nil, groupTestManager()
 	m.SetHistory(h)
-	if err := m.PlaceGroup(t.Context(), groupTestJID, who, false); err != nil {
+	if err := m.PlaceGroup(t.Context(), groupTestJID, who, false, true); err != nil {
 		t.Fatal(err)
 	}
 	voipTestEnd(t, m, groupTestCurrent(m))

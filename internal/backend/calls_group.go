@@ -44,8 +44,15 @@ func (b *Backend) PlaceGroupCall(ctx context.Context, group string, members []st
 	if err := b.callOnline(); err != nil {
 		return err
 	}
-	return groupCallError(v.PlaceGroup(ctx, g.String(), members, video))
+	// Not knowing the size is no reason to fail: the size does not matter to an
+	// untied call.
+	r, err := b.roster(ctx, g.String(), rosterMaxAge)
+	tied := err == nil && r.SelfMember && max(len(r.Members), r.ParticipantCount) <= model.MaxGroupCall+1
+	return groupCallError(placeGroupCall(v, ctx, g.String(), members, video, tied))
 }
+
+// placeGroupCall is a variable for the tests.
+var placeGroupCall = (*voip.Manager).PlaceGroup
 
 // StartVoiceChat starts the voice chat of a group. See model.CallGroupService;
 // errors otherwise match PlaceCall. Performs network and audio I/O; never call

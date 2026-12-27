@@ -73,7 +73,7 @@ func (ctl *callCtl) sayEndReason(c model.Call) {
 func callEndReason(reason string) string {
 	switch reason {
 	case model.CallEndGroupTooLarge:
-		return i18n.T("This group is too large to start a voice chat from here. Start it on your phone.")
+		return i18n.T("This group is too large to start a voice chat from here. Start it on your phone, or call some members with the camera button.")
 	case model.CallEndRefused:
 		return i18n.T("WhatsApp refused the call")
 	case model.CallEndNoReply:

@@ -267,8 +267,8 @@ ringtone, or none in a muted group. Join it on your phone: as far as we know,
 WhatsApp lets linked devices like this app join only when somebody in the
 voice chat invites them. The card then shows a **Join** button.
 
-WhatsApp may refuse to start a voice chat in a large group from here. The app
-says so, and you can start it on your phone.
+WhatsApp refuses to start a voice chat in a large group from here. The app
+says so. Start it on your phone, or call some of the members instead (below).
 
 ### Group calls
 

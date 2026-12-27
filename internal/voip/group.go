@@ -138,8 +138,8 @@ func (m *Manager) peopleFrom(st meowcaller.GroupCallState, voiceChat bool) []Per
 			continue
 		}
 		person := Person{JID: p.JID.ToNonAD().String(), State: personState(p.State)}
-		if voiceChat && person.State == PersonRinging {
-			person.State = PersonLeft // may join, but is not rung
+		if person.State == PersonRinging && (voiceChat || p.Error != 0) {
+			person.State = PersonLeft // may join, but is not rung; or could not be
 		}
 		if !p.PN.IsEmpty() {
 			person.Phone = p.PN.ToNonAD().String()
@@ -183,13 +183,19 @@ func (g *groupCall) aloneLocked() bool {
 }
 
 // PlaceGroup calls members, people of the WhatsApp group, in one call. Those
-// who cannot be reached are left out.
-func (m *Manager) PlaceGroup(ctx context.Context, group string, members []string, video bool) error {
-	return m.placeGroup(ctx, members, meowcaller.GroupCallOptions{GroupJID: group, Video: video})
+// who cannot be reached are left out. A tied call is the group's own to
+// WhatsApp too, which refuses that (error 412) in a group with more people than
+// a call has room for. Otherwise those called do not see which group it is of.
+func (m *Manager) PlaceGroup(ctx context.Context, group string, members []string, video, tied bool) error {
+	opts := meowcaller.GroupCallOptions{Video: video}
+	if tied {
+		opts.GroupJID = group
+	}
+	return m.placeGroup(ctx, group, members, opts)
 }
 
-func (m *Manager) placeGroup(ctx context.Context, members []string, opts meowcaller.GroupCallOptions) error {
-	return m.start(ctx, opts.GroupJID, opts.Video, func() (*meowcaller.Call, error) {
+func (m *Manager) placeGroup(ctx context.Context, group string, members []string, opts meowcaller.GroupCallOptions) error {
+	return m.start(ctx, group, opts.Video, func() (*meowcaller.Call, error) {
 		if len(members) > MaxGroupPeople {
 			return nil, ErrTooManyPeople
 		}
@@ -212,7 +218,7 @@ func (m *Manager) placeGroup(ctx context.Context, members []string, opts meowcal
 			return nil, ctx.Err()
 		}
 		if opts.VoiceChat {
-			m.rememberVoiceChat(call, opts.GroupJID)
+			m.rememberVoiceChat(call, group)
 		}
 		return call, nil
 	})

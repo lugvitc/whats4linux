@@ -172,7 +172,7 @@ func TestCallEndReasonToast(t *testing.T) {
 	}
 	st := []uiStep{stepLoaded}
 	for reason, want := range map[string]string{
-		model.CallEndGroupTooLarge: "This group is too large to start a voice chat from here. Start it on your phone.",
+		model.CallEndGroupTooLarge: "This group is too large to start a voice chat from here. Start it on your phone, or call some members with the camera button.",
 		model.CallEndRefused:       "WhatsApp refused the call",
 		model.CallEndNoSpeaker:     "Couldn't open a speaker for the call",
 		model.CallEndNoReply:       "WhatsApp didn't answer. Check your connection and try again.",
@@ -407,7 +407,7 @@ func TestVoiceChatWithFakeBackend(t *testing.T) {
 		camDo("refused", func(u *ui) { fb.SimulateVoiceChatRefusal(model.CallEndGroupTooLarge) }),
 		press,
 		uiStep{"why", func(u *ui) bool {
-			return callTestToast(u) == "This group is too large to start a voice chat from here. Start it on your phone."
+			return callTestToast(u) == "This group is too large to start a voice chat from here. Start it on your phone, or call some members with the camera button."
 		}},
 	)...)
 }
