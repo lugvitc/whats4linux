@@ -108,10 +108,7 @@ func newAccountColorDot(hexColor string, size int) *gtk.Box {
 	dot.AddCSSClass("account-dot")
 	dot.SetVAlign(gtk.AlignCenter)
 	dot.SetHAlign(gtk.AlignCenter)
-	r, g, b, ok := accounts.ParseHexRGB(hexColor)
-	if !ok {
-		r, g, b, _ = accounts.ParseHexRGB(accounts.DefaultColor)
-	}
+	r, g, b := accounts.ParseHexRGB(hexColor)
 	prov := gtk.NewCSSProvider()
 	prov.LoadFromString(fmt.Sprintf(".account-dot { background-color: #%02x%02x%02x; }", r, g, b))
 	dot.StyleContext().AddProvider(prov, gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
