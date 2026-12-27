@@ -36,6 +36,8 @@ func run() cli.ActionFunc {
 		if err != nil {
 			return cli.NewExitError(fmt.Sprintf("%s: %v", APP_NAME, err), exitUsage)
 		}
+		cfg.opts.Version = currentBuildArgs.Version
+		cfg.opts.BuildType = currentBuildArgs.BuildType
 		cfg.opts.AutoRenderer = autoRenderer(lookupEnv)
 		stopProfiling := startProfiling(lookupEnv, cli.ErrWriter) // W4L_PPROF
 		defer stopProfiling()

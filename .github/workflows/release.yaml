@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$TAG" == nightly ]]; then
-            version=$(date -u +%Y.%m.%d)
+            version="$(date -u +%Y.%m.%d)+$GITHUB_RUN_NUMBER"
             variant=nightly
           elif [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
             version=${TAG#v}
@@ -111,6 +111,7 @@ jobs:
         working-directory: dist
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -130,7 +131,7 @@ jobs:
             gh release upload nightly --clobber "${files[@]}"
             gh api --method PATCH "repos/$GH_REPO/git/refs/tags/nightly" \
               -f sha="$GITHUB_SHA" -F force=true --silent
-            gh release edit nightly --prerelease --title "Nightly Build" --notes "$notes"
+            gh release edit nightly --prerelease --title "Nightly Build $VERSION" --notes "$notes"
             # Remove superseded downloads from the former client only after
             # all three new packages are live.
             for old in whats4linux-darwin.zip whats4linux-windows.exe; do
@@ -140,5 +141,5 @@ jobs:
             done
           else
             gh release create nightly --target "$GITHUB_SHA" --prerelease \
-              --title "Nightly Build" --notes "$notes" "${files[@]}"
+              --title "Nightly Build $VERSION" --notes "$notes" "${files[@]}"
           fi

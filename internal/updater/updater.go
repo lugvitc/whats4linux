@@ -257,11 +257,18 @@ func (c *Client) CheckChannel(ctx context.Context, currentVersion string, curren
 
 	version := strings.TrimPrefix(strings.TrimSpace(gh.TagName), "v")
 	buildID := version
-	if targetChannel == ChannelNightly && !gh.PublishedAt.IsZero() {
-		// Include UTC timestamp in BuildID so multiple Nightly builds published
-		// on the same calendar date are still distinguished.
-		version = gh.PublishedAt.UTC().Format("2006.01.02")
-		buildID = fmt.Sprintf("%s+%d", version, gh.PublishedAt.UTC().Unix())
+	if targetChannel == ChannelNightly {
+		if id, ok := strings.CutPrefix(gh.Name, "Nightly Build "); ok {
+			if day, run, ok := strings.Cut(id, "+"); ok && day != "" && run != "" {
+				if _, err := strconv.ParseUint(run, 10, 64); err == nil {
+					version, buildID = day, id
+				}
+			}
+		} else if !gh.PublishedAt.IsZero() {
+			// Older rolling releases have no build ID in the title.
+			version = gh.PublishedAt.UTC().Format("2006.01.02")
+			buildID = version
+		}
 	}
 
 	rel := Release{
@@ -327,7 +334,11 @@ func compareNightly(current string, latest Release) int {
 	}
 	// Strip any build metadata before comparing calendar dates.
 	cBase, _, _ := strings.Cut(c, "+")
-	return CompareVersions(cBase, latest.Version)
+	cmp := CompareVersions(cBase, latest.Version)
+	if cmp == 0 && latest.BuildID != latest.Version && cBase == c {
+		return -1 // One update from an older nightly without a build ID.
+	}
+	return cmp
 }
 
 // SelectAsset picks the best release asset for goos/goarch.

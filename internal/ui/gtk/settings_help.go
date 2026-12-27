@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -51,8 +50,8 @@ func autoUpdateStartup(h *Host) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	curVer := settingsVersion()
-	installedCh := mgr.Snapshot().Channel
+	curVer := settingsVersion(h)
+	installedCh := installedUpdateChannel(h)
 	mgr.CheckAsync(ctx, curVer, installedCh, func(_ updater.Snapshot, res updater.CheckResult, err error) {
 		if err != nil || !res.Available {
 			return
@@ -63,24 +62,26 @@ func autoUpdateStartup(h *Host) {
 	})
 }
 
-// settingsBuildInfo is debug.ReadBuildInfo (tests replace it).
-var settingsBuildInfo = debug.ReadBuildInfo
-
-// settingsVersion is the version shown in Help: the main module's
-// version, or "development build" for a local build.
-func settingsVersion() string {
-	info, ok := settingsBuildInfo()
-	if !ok || info == nil || info.Main.Version == "" || info.Main.Version == "(devel)" {
+// settingsVersion uses the same stamped version as the version command.
+func settingsVersion(h *Host) string {
+	if h == nil || h.u == nil || h.u.opts.Version == "" || h.u.opts.Version == "0.0.0" {
 		return i18n.T("development build")
 	}
-	return info.Main.Version
+	return h.u.opts.Version
+}
+
+func installedUpdateChannel(h *Host) updater.Channel {
+	if h != nil && h.u != nil && h.u.opts.BuildType == "nightly" {
+		return updater.ChannelNightly
+	}
+	return updater.ChannelStable
 }
 
 func newSettingsHelp(sc *settingsCtx) gtk.Widgetter {
 	col := newSettingsColumn("settings-help")
 	sc.build(col, settingsHelpRows(sc.Host))
 	col.Append(newSettingsUpdatesSection(sc))
-	v := newSettingsParagraph(i18n.Tf("Whats4Linux %s", settingsVersion()))
+	v := newSettingsParagraph(i18n.Tf("Whats4Linux %s", settingsVersion(sc.Host)))
 	v.AddCSSClass("settings-version")
 	mouseSelectable(v) // copyable, but no Tab stop (label_select.go)
 	col.Append(v)
@@ -231,11 +232,8 @@ func newSettingsUpdatesSection(sc *settingsCtx) gtk.Widgetter {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		curVer := settingsVersion()
-		installedCh := updater.ChannelStable
-		if settings.GetUpdateChannel() == settings.UpdateChannelNightly {
-			installedCh = updater.ChannelNightly
-		}
+		curVer := settingsVersion(sc.Host)
+		installedCh := installedUpdateChannel(sc.Host)
 		mgr.CheckAsync(ctx, curVer, installedCh, func(snap updater.Snapshot, res updater.CheckResult, err error) {
 			sc.Host.Context().Post(func() {
 				renderSnapshot(snap)
@@ -308,8 +306,8 @@ func newSettingsUpdatesSection(sc *settingsCtx) gtk.Widgetter {
 						setStatus(i18n.Tf("Couldn't launch update: %v", applyErr))
 						return
 					}
-					if shouldQuit && sc.Host.u != nil && sc.Host.u.window != nil {
-						sc.Host.u.window.Close()
+					if shouldQuit && sc.Host.u != nil && sc.Host.u.app != nil {
+						sc.Host.u.app.Quit()
 					} else {
 						renderSnapshot(snap)
 						setStatus(i18n.Tf("Downloaded and verified: %s", dest))

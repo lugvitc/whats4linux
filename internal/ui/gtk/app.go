@@ -53,6 +53,8 @@ const (
 
 // Options configures Run.
 type Options struct {
+	Version       string // version stamped into the binary at build time
+	BuildType     string // release, nightly, or another build variant
 	Theme         string // "system" | "light" | "dark"
 	CSSDevDir     string // "" = embedded CSS; else load dir/*.css and live-reload
 	Screenshot    string // "" = interactive; else write PNG and exit

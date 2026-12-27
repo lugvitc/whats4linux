@@ -203,15 +203,14 @@ func TestCheckAndDownloadVerify(t *testing.T) {
 }
 
 func TestChannelMigrationAndSameDayNightly(t *testing.T) {
-	t1 := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
-	t2 := time.Date(2026, 12, 25, 18, 0, 0, 0, time.UTC)
+	published := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/org/app/releases/latest":
 			_ = json.NewEncoder(w).Encode(githubRelease{TagName: "v1.3.0", Name: "Stable 1.3.0"})
 		case "/repos/org/app/releases/tags/nightly":
-			_ = json.NewEncoder(w).Encode(githubRelease{TagName: "nightly", PublishedAt: t2, Prerelease: true})
+			_ = json.NewEncoder(w).Encode(githubRelease{TagName: "nightly", Name: "Nightly Build 2026.12.25+42", PublishedAt: published, Prerelease: true})
 		default:
 			http.NotFound(w, r)
 		}
@@ -229,13 +228,12 @@ func TestChannelMigrationAndSameDayNightly(t *testing.T) {
 		t.Fatalf("expected migration to Stable 1.3.0, got %+v", mig)
 	}
 
-	// Same-day Nightly build detected via BuildID timestamp.
-	olderID := fmt.Sprintf("2026.12.25+%d", t1.Unix())
-	sameDay, err := c.CheckChannel(context.Background(), olderID, ChannelNightly, ChannelNightly)
+	// The rolling release keeps its publication time when its assets change.
+	sameDay, err := c.CheckChannel(context.Background(), "2026.12.25+41", ChannelNightly, ChannelNightly)
 	if err != nil {
 		t.Fatalf("CheckChannel nightly: %v", err)
 	}
-	if !sameDay.Available {
+	if !sameDay.Available || sameDay.Latest.BuildID != "2026.12.25+42" {
 		t.Fatalf("expected newer same-day Nightly to be available: %+v", sameDay)
 	}
 	sameBuild, err := c.CheckChannel(context.Background(), sameDay.Latest.BuildID, ChannelNightly, ChannelNightly)
@@ -244,6 +242,10 @@ func TestChannelMigrationAndSameDayNightly(t *testing.T) {
 	}
 	if sameBuild.Available {
 		t.Fatalf("expected identical Nightly BuildID to be up to date: %+v", sameBuild)
+	}
+	legacyBuild, err := c.CheckChannel(context.Background(), "2026.12.25", ChannelNightly, ChannelNightly)
+	if err != nil || !legacyBuild.Available {
+		t.Fatalf("expected one update for older nightly without build ID: %+v, %v", legacyBuild, err)
 	}
 }
 

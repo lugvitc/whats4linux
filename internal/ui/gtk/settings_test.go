@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/updater"
 )
 
 // setTestIsolateScreens swaps in a fresh settings screen registry (with
@@ -518,23 +518,35 @@ func TestSettingsShortcutList(t *testing.T) {
 }
 
 func TestSettingsVersion(t *testing.T) {
-	prev := settingsBuildInfo
-	t.Cleanup(func() { settingsBuildInfo = prev })
 	cases := []struct {
-		info *debug.BuildInfo
-		ok   bool
-		want string
+		version string
+		want    string
 	}{
-		{nil, false, "development build"},
-		{nil, true, "development build"},
-		{&debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, true, "development build"},
-		{&debug.BuildInfo{Main: debug.Module{Version: ""}}, true, "development build"},
-		{&debug.BuildInfo{Main: debug.Module{Version: "v1.2.3"}}, true, "v1.2.3"},
+		{"", "development build"},
+		{"0.0.0", "development build"},
+		{"1.2.3", "1.2.3"},
+		{"2026.12.25+42", "2026.12.25+42"},
 	}
 	for _, c := range cases {
-		settingsBuildInfo = func() (*debug.BuildInfo, bool) { return c.info, c.ok }
-		if got := settingsVersion(); got != c.want {
-			t.Errorf("%+v: %q", c.info, got)
+		h := &Host{u: &ui{opts: Options{Version: c.version}}}
+		if got := settingsVersion(h); got != c.want {
+			t.Errorf("%q: %q", c.version, got)
+		}
+	}
+}
+
+func TestInstalledUpdateChannel(t *testing.T) {
+	for _, tc := range []struct {
+		buildType string
+		want      updater.Channel
+	}{
+		{"nightly", updater.ChannelNightly},
+		{"release", updater.ChannelStable},
+		{"snapshot", updater.ChannelStable},
+	} {
+		h := &Host{u: &ui{opts: Options{BuildType: tc.buildType}}}
+		if got := installedUpdateChannel(h); got != tc.want {
+			t.Errorf("%q: got %q, want %q", tc.buildType, got, tc.want)
 		}
 	}
 }

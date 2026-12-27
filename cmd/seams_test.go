@@ -63,6 +63,19 @@ func TestRootWithFakeRunsFake(t *testing.T) {
 	}
 }
 
+func TestExecutePassesBuildInfoToUI(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	runs := stubFakeUI(t, 0)
+	prev := currentBuildArgs
+	t.Cleanup(func() { currentBuildArgs = prev })
+	if err := Execute([]string{"w4l", "--fake", "empty"}, BuildArgs{Version: "2026.12.25+42", BuildType: "nightly"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(*runs) != 1 || (*runs)[0].Version != "2026.12.25+42" || (*runs)[0].BuildType != "nightly" {
+		t.Fatalf("UI build info: %+v", *runs)
+	}
+}
+
 func asExit(err error, ec *cli.ExitCoder) bool {
 	e, ok := err.(cli.ExitCoder)
 	if ok {
