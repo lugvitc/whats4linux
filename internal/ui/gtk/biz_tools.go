@@ -47,65 +47,65 @@ type bizToolSection struct {
 func bizToolSections() []bizToolSection {
 	return []bizToolSection{
 		{
-			heading: "Grow your business",
+			heading: i18n.T("Grow your business"),
 			items: []bizToolEntry{
 				{
 					id:       "biz-tools-business-ai",
 					pageID:   bizPageAgent,
-					title:    "Meta Business Agent",
-					subtitle: "AI agent that replies to customers",
+					title:    i18n.T("Meta Business Agent"),
+					subtitle: i18n.T("AI agent that replies to customers"),
 					icon:     iconBizAgent,
 				},
 				{
 					id:       "biz-tools-biz-profile",
 					pageID:   "",
-					title:    "Business profile",
-					subtitle: "Manage address, hours and websites",
+					title:    i18n.T("Business profile"),
+					subtitle: i18n.T("Manage address, hours and websites"),
 					icon:     railTools,
 				},
 				{
 					id:       "biz-tools-catalog",
 					pageID:   bizPageCatalogue,
-					title:    "Catalogue",
-					subtitle: "Show products and services",
+					title:    i18n.T("Catalogue"),
+					subtitle: i18n.T("Show products and services"),
 					icon:     iconBizCatalog,
 				},
 			},
 		},
 		{
-			heading: "Reach more customers",
+			heading: i18n.T("Reach more customers"),
 			items: []bizToolEntry{
 				{
 					id:       "biz-tools-advertise",
 					pageID:   bizPageAdvertise,
-					title:    "Advertise",
-					subtitle: "Create ads on Facebook and Instagram",
+					title:    i18n.T("Advertise"),
+					subtitle: i18n.T("Create ads on Facebook and Instagram"),
 					icon:     iconBizAdvertise,
 				},
 				{
 					id:       "biz-tools-broadcasts-v2",
 					pageID:   bizPageBroadcasts,
-					title:    "Business broadcast",
-					subtitle: "Send updates to multiple customers",
+					title:    i18n.T("Business broadcast"),
+					subtitle: i18n.T("Send updates to multiple customers"),
 					icon:     iconBizBroadcast,
 				},
 			},
 		},
 		{
-			heading: "Messaging",
+			heading: i18n.T("Messaging"),
 			items: []bizToolEntry{
 				{
 					id:       "biz-tools-quick-replies",
 					pageID:   bizPageQuickReplies,
-					title:    "Quick replies",
-					subtitle: "Reuse frequent messages",
+					title:    i18n.T("Quick replies"),
+					subtitle: i18n.T("Reuse frequent messages"),
 					icon:     iconBizQuickReply,
 				},
 				{
 					id:       "biz-tools-labels",
 					pageID:   bizPageLists,
-					title:    "Lists",
-					subtitle: "Manage people and groups",
+					title:    i18n.T("Lists"),
+					subtitle: i18n.T("Manage people and groups"),
 					icon:     iconBizLabel,
 				},
 			},
@@ -116,15 +116,15 @@ func bizToolSections() []bizToolSection {
 				{
 					id:       "biz-tools-broadcasts",
 					pageID:   bizPageAudience,
-					title:    "Broadcast audience",
-					subtitle: "Upload a list of broadcast recipients",
+					title:    i18n.T("Broadcast audience"),
+					subtitle: i18n.T("Upload a list of broadcast recipients"),
 					icon:     iconBizAudience,
 				},
 				{
 					id:       "biz-tools-help-center",
 					pageID:   bizPageHelp,
-					title:    "Business help centre",
-					subtitle: "Get help, contact us",
+					title:    i18n.T("Business help centre"),
+					subtitle: i18n.T("Get help, contact us"),
 					icon:     iconSettingsHelp,
 				},
 			},
@@ -189,7 +189,7 @@ func (t *bizToolsTab) build() {
 		secBox := gtk.NewBox(gtk.OrientationVertical, 2)
 		secBox.AddCSSClass("biz-tools-section")
 		if sec.heading != "" {
-			hLbl := gtk.NewLabel(i18n.T(sec.heading))
+			hLbl := gtk.NewLabel(sec.heading)
 			hLbl.AddCSSClass("biz-tools-section-heading")
 			hLbl.SetXAlign(0)
 			secBox.Append(hLbl)
@@ -222,13 +222,13 @@ func (t *bizToolsTab) newToolRow(it bizToolEntry) *gtk.Button {
 	text.SetHExpand(true)
 	text.SetVAlign(gtk.AlignCenter)
 
-	title := gtk.NewLabel(i18n.T(it.title))
+	title := gtk.NewLabel(it.title)
 	title.AddCSSClass("biz-tools-row-title")
 	title.SetXAlign(0)
 	title.SetEllipsize(pango.EllipsizeEnd)
 	text.Append(title)
 
-	sub := gtk.NewLabel(i18n.T(it.subtitle))
+	sub := gtk.NewLabel(it.subtitle)
 	sub.AddCSSClass("biz-tools-row-subtitle")
 	sub.SetXAlign(0)
 	sub.SetEllipsize(pango.EllipsizeEnd)
@@ -241,7 +241,7 @@ func (t *bizToolsTab) newToolRow(it bizToolEntry) *gtk.Button {
 	btn.SetName(it.id)
 	btn.SetChild(row)
 	btn.SetCursorFromName("pointer")
-	setAccessibleLabel(btn, i18n.T(it.title))
+	setAccessibleLabel(btn, it.title)
 	btn.ConnectClicked(func() {
 		t.selectItem(it)
 	})

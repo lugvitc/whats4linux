@@ -83,8 +83,12 @@ button.biz-tools-row.selected {
 }
 
 button.biz-tools-row:focus-visible {
-  outline: 2px solid @accent;
+  outline: 2px solid @action;
   outline-offset: -2px;
+}
+
+.dark button.biz-tools-row:focus-visible {
+  outline-color: @accent;
 }
 
 .biz-tools-row-icon {
@@ -99,11 +103,11 @@ button.biz-tools-row:focus-visible {
 }
 
 button.biz-tools-row.selected .biz-tools-row-icon {
-  color: @accent;
+  color: @action;
 }
 
 .dark button.biz-tools-row.selected .biz-tools-row-icon {
-  color: @accent;
+  color: @action;
 }
 
 .biz-tools-row-title {
@@ -249,7 +253,7 @@ button.biz-tools-row.selected .biz-tools-row-icon {
   min-width: 56px;
   min-height: 56px;
   border-radius: 999px;
-  background-color: alpha(@accent, 0.14);
+  background-color: alpha(@action, 0.14);
   color: @action;
 }
 
@@ -352,7 +356,7 @@ button.biz-btn-primary {
   padding: 0 20px;
   border-radius: 999px;
   border: none;
-  background-color: @accent;
+  background-color: @action;
   background-image: none;
   box-shadow: none;
   color: @on_accent;
@@ -369,7 +373,7 @@ button.biz-btn-primary:disabled {
 }
 
 button.biz-btn-primary:focus-visible {
-  outline: 2px solid @accent;
+  outline: 2px solid @action;
   outline-offset: 2px;
 }
 
@@ -406,7 +410,7 @@ button.biz-btn-link {
   background: none;
   background-image: none;
   box-shadow: none;
-  color: @accent;
+  color: @action;
   font-size: 13px;
   font-weight: 500;
 }

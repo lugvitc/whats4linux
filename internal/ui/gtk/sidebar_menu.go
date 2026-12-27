@@ -64,19 +64,19 @@ func (s *Sidebar) newHeaderMenuPopover() *gtk.Popover {
 	}
 
 	items := []headerOverflowItem{
-		{label: "Business tools", icon: iconMenuBizTools, run: openBiz("")},
-		{label: "New group", icon: iconMenuNewGroup, run: func(s *Sidebar) { openNewGroupDialog(s.c.host(), s) }},
-		{label: "Advertise", icon: iconMenuAdvertise, run: openBiz(bizPageAdvertise)},
-		{label: "Business broadcast", icon: iconMenuBroadcast, run: openBiz(bizPageBroadcasts)},
-		{label: "Catalogue", icon: iconMenuCatalogue, run: openBiz(bizPageCatalogue)},
-		{label: "Quick replies", icon: iconMenuQuickReply, run: openBiz(bizPageQuickReplies)},
-		{label: "Starred messages", icon: iconMenuStarred, run: func(s *Sidebar) { openStarredPage(s.c.host()) }},
-		{label: "Select chats", icon: iconMenuSelect, run: func(s *Sidebar) { s.setSelectMode(true) }},
-		{label: "Lists", icon: iconMenuLists, run: openBiz(bizPageLists)},
-		{label: "Mark all as read", icon: iconMenuMarkRead, run: func(s *Sidebar) { s.markAllRead() }},
+		{label: i18n.T("Business tools"), icon: iconMenuBizTools, run: openBiz("")},
+		{label: i18n.T("New group"), icon: iconMenuNewGroup, run: func(s *Sidebar) { openNewGroupDialog(s.c.host(), s) }},
+		{label: i18n.T("Advertise"), icon: iconMenuAdvertise, run: openBiz(bizPageAdvertise)},
+		{label: i18n.T("Business broadcast"), icon: iconMenuBroadcast, run: openBiz(bizPageBroadcasts)},
+		{label: i18n.T("Catalogue"), icon: iconMenuCatalogue, run: openBiz(bizPageCatalogue)},
+		{label: i18n.T("Quick replies"), icon: iconMenuQuickReply, run: openBiz(bizPageQuickReplies)},
+		{label: i18n.T("Starred messages"), icon: iconMenuStarred, run: func(s *Sidebar) { openStarredPage(s.c.host()) }},
+		{label: i18n.T("Select chats"), icon: iconMenuSelect, run: func(s *Sidebar) { s.setSelectMode(true) }},
+		{label: i18n.T("Lists"), icon: iconMenuLists, run: openBiz(bizPageLists)},
+		{label: i18n.T("Mark all as read"), icon: iconMenuMarkRead, run: func(s *Sidebar) { s.markAllRead() }},
 		{sep: true},
-		{label: "App lock", icon: iconMenuAppLock, run: func(s *Sidebar) { openAppLockDialog(s.c.host()) }},
-		{label: menuLogout, icon: iconMenuLogout, danger: true, run: func(s *Sidebar) {
+		{label: i18n.T("App lock"), icon: iconMenuAppLock, run: func(s *Sidebar) { openAppLockDialog(s.c.host()) }},
+		{label: i18n.T("Log out"), icon: iconMenuLogout, danger: true, run: func(s *Sidebar) {
 			if s.Root != nil {
 				gtk.BaseWidget(s.Root).ActivateAction(actionLogout, nil)
 			}
@@ -97,14 +97,14 @@ func (s *Sidebar) newHeaderMenuPopover() *gtk.Popover {
 		if item.danger {
 			btn.AddCSSClass("danger")
 		}
-		setAccessibleLabel(btn, i18n.T(item.label))
+		setAccessibleLabel(btn, item.label)
 
 		row := gtk.NewBox(gtk.OrientationHorizontal, 12)
 		row.SetHAlign(gtk.AlignStart)
 		followUIScale(row, func(percent int) { row.SetSpacing(scaleSize(12, percent)) })
 		icon := newIcon(item.icon, 18, "msg-action-icon")
 		icon.SetVAlign(gtk.AlignCenter)
-		lbl := gtk.NewLabel(i18n.T(item.label))
+		lbl := gtk.NewLabel(item.label)
 		lbl.SetXAlign(0)
 		lbl.SetVAlign(gtk.AlignCenter)
 		row.Append(icon)

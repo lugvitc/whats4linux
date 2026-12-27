@@ -69,6 +69,27 @@ var businessDaySpecs = []businessDaySpec{
 	{key: "sun", label: "Sunday"},
 }
 
+func businessDayLabel(key string) string {
+	switch key {
+	case "mon":
+		return i18n.T("Monday")
+	case "tue":
+		return i18n.T("Tuesday")
+	case "wed":
+		return i18n.T("Wednesday")
+	case "thu":
+		return i18n.T("Thursday")
+	case "fri":
+		return i18n.T("Friday")
+	case "sat":
+		return i18n.T("Saturday")
+	case "sun":
+		return i18n.T("Sunday")
+	default:
+		return key
+	}
+}
+
 const (
 	bizHourModeClosed      uint = 0
 	bizHourModeSpecific    uint = 1
@@ -278,7 +299,7 @@ func (p *selfProfilePage) buildBusinessSection() {
 		i18n.T("By appointment"),
 	}
 	for _, spec := range businessDaySpecs {
-		dayName := i18n.T(spec.label)
+		dayName := businessDayLabel(spec.key)
 		rowBox := gtk.NewBox(gtk.OrientationHorizontal, 8)
 		rowBox.AddCSSClass("profile-hours-row")
 
