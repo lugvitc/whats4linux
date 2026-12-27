@@ -12,6 +12,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // Viewer-only icon definitions (prefixed with viewer* to avoid colliding with media_hub.go).
@@ -518,7 +519,7 @@ func viewerFormatTime(at, now time.Time) string {
 	nloc := now.Local()
 	ly, lm, ld := loc.Date()
 	ny, nm, nd := nloc.Date()
-	clock := loc.Format("3:04 pm")
+	clock := view.Clock(loc)
 	if ly == ny && lm == nm && ld == nd {
 		return i18n.Tf("Today at %s", clock)
 	}
@@ -527,7 +528,7 @@ func viewerFormatTime(at, now time.Time) string {
 	if ly == yy && lm == ym && ld == yd {
 		return i18n.Tf("Yesterday at %s", clock)
 	}
-	return loc.Format("2 Jan 2006 at 3:04 pm")
+	return i18n.Tf("%s at %s", view.Date(loc), clock)
 }
 
 func viewerBadgeText(m model.Message) string {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 const (
@@ -1548,11 +1549,11 @@ func mediaDateGroup(at, now time.Time) (string, string) {
 	case !lt.Before(todayStart):
 		return "", ""
 	case !lt.Before(yestStart):
-		return i18n.T("Yesterday"), lt.Format("2 January 2006")
+		return i18n.T("Yesterday"), view.Date(lt)
 	case !lt.Before(weekStart):
-		return i18n.T("Last week"), fmt.Sprintf("%s–%s", weekStart.Format("2"), yestStart.AddDate(0, 0, -1).Format("2 January 2006"))
+		return i18n.T("Last week"), fmt.Sprintf("%s–%s", view.Date(weekStart), view.Date(yestStart.AddDate(0, 0, -1)))
 	default:
-		return lt.Format("January 2006"), ""
+		return fmt.Sprintf("%s %d", lt.Month(), lt.Year()), ""
 	}
 }
 
@@ -1564,14 +1565,14 @@ func mediaSmartTimestamp(at time.Time) string {
 	now := time.Now().Local()
 	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	yestStart := todayStart.AddDate(0, 0, -1)
-	timeStr := strings.ToLower(lt.Format("3:04 PM"))
+	timeStr := view.Clock(lt)
 	switch {
 	case !lt.Before(todayStart):
 		return fmt.Sprintf(i18n.T("Today at %s"), timeStr)
 	case !lt.Before(yestStart):
 		return fmt.Sprintf(i18n.T("Yesterday at %s"), timeStr)
 	default:
-		return fmt.Sprintf("%s at %s", lt.Format("2 Jan 2006"), timeStr)
+		return fmt.Sprintf("%s at %s", view.Date(lt), timeStr)
 	}
 }
 
@@ -1586,7 +1587,7 @@ func (t *mediaHubTab) displaySender(m model.Message) string {
 		return cn
 	}
 	if !m.At.IsZero() {
-		return m.At.Local().Format("2 Jan")
+		return view.Date(m.At.Local())
 	}
 	return m.ChatID
 }
