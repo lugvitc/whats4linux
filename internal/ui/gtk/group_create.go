@@ -166,9 +166,13 @@ func (d *composeDrawer) groupForm(ids []string) {
 			}
 			if d.s.compose == d && page.Mapped() {
 				d.s.closeCompose()
-				d.s.search.SetText("")
-				d.s.ShowArchived(false)
-				d.h.SelectChatWith(result.chat)
+				if d.groupCreated != nil {
+					d.groupCreated(result.chat)
+				} else {
+					d.s.search.SetText("")
+					d.s.ShowArchived(false)
+					d.h.SelectChatWith(result.chat)
+				}
 			}
 			if result.failed > 0 {
 				d.h.Toast(i18n.Tf("Group created. Couldn’t add %d people.", result.failed))

@@ -808,13 +808,19 @@ func (u *ui) installShortcuts() {
 	u.window.AddController(ctrl)
 }
 
-// escape closes the top full page or the side panel; it reports whether
-// one closed.
+// escape dismisses a page, side panel or active message selection.
 func (u *ui) escape() bool {
 	if u.fullPages.close("") {
 		return true
 	}
-	return u.panel.close("")
+	if u.panel.close("") {
+		return true
+	}
+	if v := u.chatView; v != nil && v.selection != nil {
+		v.selectMessages(false)
+		return true
+	}
+	return false
 }
 
 // startEvents pumps backend events onto the main loop and starts login.

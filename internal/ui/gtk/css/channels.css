@@ -136,14 +136,14 @@ button.channel-header-follow:hover { background: #25d366; }
 .dark .channel-privacy { background: #1e1f1f; color: #aaa; }
 
 /* Channel owners */
-.channel-advisory, .channel-selection {
+.channel-advisory {
   background: @panel;
   color: @primary;
   font-size: 14px;
   padding: 10px 16px;
   border-top: 1px solid @divider;
 }
-.dark .channel-advisory, .dark .channel-selection {
+.dark .channel-advisory {
   background: @panel_dark;
   color: @dark_text;
   border-top-color: @divider_dark;
@@ -200,8 +200,7 @@ button.channel-pill {
   box-shadow: none;
 }
 .dark button.channel-pill { color: var(--accent); border-color: #393a3a; }
-button.channel-pill:hover, .channel-checked { background: alpha(var(--accent), .12); }
-.channel-selection { padding: 12px; }
+button.channel-pill:hover { background: alpha(var(--accent), .12); }
 .channel-link-panel { padding: 16px 18px; }
 .channel-link-card { padding: 10px; background: @hover; border-radius: 12px; }
 .dark .channel-link-card { background: @sheet_dark; }

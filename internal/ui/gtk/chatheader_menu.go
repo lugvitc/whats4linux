@@ -53,6 +53,13 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 	if channel && chat.Channel != nil {
 		return appendChannelMenu(h, chat, items)
 	}
+	if !channel && selectableChat(chat) && h.chat != nil {
+		add(i18n.T("Select messages"), iconMessageSelect, func() {
+			if h.chat.ChatID() == chat.ID {
+				h.chat.selectMessages(true)
+			}
+		})
+	}
 	if a, ok := h.Backend().(chatActions); ok {
 		muted := view.IsMuted(chat, time.Now())
 		label, icon := i18n.T("Mute notifications"), iconHeaderMute

@@ -240,6 +240,23 @@ every notification daemon serves. Set `GNOTIFICATION_BACKEND` (`gtk`,
   updates stay grey after a restart. Status view receipts
   follow your read receipt setting.
 
+### Forward several messages
+
+Choose **Forward** on a message to select it, or open the chat menu and
+choose **Select messages**. You can also start by dragging vertically in
+the empty space beside a bubble, or by holding **Ctrl** (**⌘** on macOS)
+while clicking a message.
+
+Click to toggle individual messages. Drag across rows or **Shift-click**
+to select a range. Drag from a checked row to clear a range. The bottom
+bar also lets you star, download or delete selected messages.
+
+Choose the **Forward** arrow, then search by name or phone number. Click
+or drag across recipients and review their names before pressing **Send**.
+Messages go in conversation order to up to five chats. If any message has
+been forwarded many times, you can choose one chat. **Esc** closes the
+picker and keeps the selection. Press **Esc** again to return to the chat.
+
 ### Message an unsaved number
 
 Open **New chat** and select the keypad in the top right. Enter the phone

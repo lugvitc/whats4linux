@@ -12,13 +12,14 @@ import (
 
 // composeDrawer shares the sidebar's width and keeps the open conversation visible.
 type composeDrawer struct {
-	s      *Sidebar
-	h      *Host
-	root   *gtk.Stack
-	dir    *directory
-	search *gtk.Text
-	back   func()
-	stop   func()
+	s            *Sidebar
+	h            *Host
+	root         *gtk.Stack
+	dir          *directory
+	search       *gtk.Text
+	back         func()
+	stop         func()
+	groupCreated func(model.Chat)
 }
 
 func (s *Sidebar) newChatButton() *gtk.Button {

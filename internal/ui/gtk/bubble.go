@@ -25,7 +25,7 @@ const (
 // timelineRow renders one timeline row: a date separator or a message bubble.
 // Instances are recycled by the list view; bind re-targets them.
 type timelineRow struct {
-	channelCheck *gtk.CheckButton
+	messageCheck *gtk.CheckButton
 	c            *Context
 	root         *gtk.Box // stack of the two variants
 	key          string
@@ -197,6 +197,7 @@ func newTimelineRow(c *Context) *timelineRow {
 	w.content.Append(w.buildBubbleColumn())
 
 	w.row = newRowContainer(2 * bubbleMargin)
+	w.row.SetHExpand(true) // Keep the full row beside the selection checkbox.
 	w.row.AddCSSClass("message-row")
 	w.row.Append(w.content)
 	if side := w.parts.box(SlotSide); side != nil && w.bubbleSide != nil {

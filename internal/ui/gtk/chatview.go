@@ -56,6 +56,9 @@ type ChatView struct {
 	name          *gtk.Label
 	subtitle      *gtk.Label
 	channel       channelPreview
+	body          *gtk.Box
+	selection     *messageSelection
+	selectionDrag *messageDrag
 	presence      string
 	typingBubble  *gtk.Revealer
 	typingStack   *gtk.Overlay
@@ -203,7 +206,7 @@ func NewChatView(c *Context) *ChatView {
 	v.input.onSend = v.submit
 	body.Append(v.input.root)
 	body.Append(v.channelNotice())
-	v.channel.body = body
+	v.body = body
 	// Paint the wallpaper continuously behind the conversation and composer.
 	tile := gtk.NewBox(gtk.OrientationVertical, 0)
 	tile.AddCSSClass("chat-wallpaper-tile")
@@ -432,16 +435,20 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	// their own gestures.
 	v.timelineDrag = gtk.NewGestureDrag()
 	v.timelineDrag.SetPropagationPhase(gtk.PhaseCapture)
-	v.timelineDrag.ConnectDragBegin(func(_, _ float64) { v.userScroll.dragging = true })
-	v.timelineDrag.ConnectDragEnd(func(_, _ float64) { v.userScroll.dragging = false })
-	v.timelineDrag.ConnectCancel(func(*gdk.EventSequence) { v.userScroll.dragging = false })
-	v.timelineDrag.ConnectDragUpdate(func(_, dy float64) {
+	v.timelineDrag.ConnectDragBegin(func(x, y float64) { v.userScroll.dragging = true; v.beginSelectionDrag(x, y) })
+	v.timelineDrag.ConnectDragEnd(func(_, _ float64) { v.userScroll.dragging = false; v.endSelectionDrag() })
+	v.timelineDrag.ConnectCancel(func(*gdk.EventSequence) { v.userScroll.dragging = false; v.endSelectionDrag() })
+	v.timelineDrag.ConnectDragUpdate(func(dx, dy float64) {
+		if v.updateSelectionDrag(dx, dy) {
+			return
+		}
 		if math.Abs(dy) >= dragReleasePx {
 			v.stopCarry()
 			v.userScrolled()
 		}
 	})
 	v.scroll.AddController(v.timelineDrag)
+	v.scroll.ConnectUnmap(v.endSelectionDrag)
 	v.scroll.ConnectEdgeOvershot(func(gtk.PositionType) { v.userScrolled() })
 
 	v.spinner = gtk.NewSpinner()
@@ -555,7 +562,7 @@ func (v *ChatView) bindItem(obj *coreglib.Object) {
 		return
 	}
 	w.bind(r, v.isGroup)
-	v.bindChannelCheck(w, r.Msg)
+	v.bindMessageCheck(w)
 	setClass(&w.row.Widget, "arriving", v.arriving[key] && r.Msg != nil)
 	v.bound[key] = w
 }
@@ -604,7 +611,7 @@ func (v *ChatView) releaseRows() {
 // Open shows chat.
 func (v *ChatView) Open(chat model.Chat) {
 	if v.ChatID() != chat.ID {
-		v.selectUpdates(false)
+		v.selectMessages(false)
 	}
 	if v.headerMenu != nil {
 		v.headerMenu.Popdown()
@@ -668,7 +675,7 @@ func (v *ChatView) Rename(chat model.Chat) {
 // account, and the header, history-sync row, composer and per-chat drafts
 // are cleared, so nothing of the old account is shown after a new login.
 func (v *ChatView) Close() {
-	v.selectUpdates(false)
+	v.selectMessages(false)
 	if v.headerMenu != nil {
 		v.headerMenu.Popdown()
 	}
@@ -756,7 +763,7 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 		v.markArriving(d.added)
 	}
 	v.rows = rows
-	v.syncSelectedUpdates()
+	v.syncSelectedMessages()
 	v.syncChannelStart()
 	v.byKey = make(map[string]view.Row, len(rows))
 	for _, r := range rows {
@@ -771,6 +778,7 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 	for _, key := range d.changed {
 		if w := v.bound[key]; w != nil {
 			w.bind(v.byKey[key], v.isGroup)
+			v.bindMessageCheck(w)
 		}
 	}
 

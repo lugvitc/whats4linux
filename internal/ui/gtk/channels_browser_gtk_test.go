@@ -85,15 +85,15 @@ func TestChannelsDiscovery(t *testing.T) {
 			}
 			c, _ := d.tab.h.OpenChat()
 			assertChannelMenu(d.tab.h, c, "Channel info|Search|Select updates|Close channel|Report|Unfollow")
-			v.selectUpdates(true)
+			v.selectMessages(true)
 			return true
 		}},
 		uiStep{"select update", func(u *ui) bool {
 			v := d.tab.h.chat
 			for _, row := range v.bound {
-				if row.channelCheck != nil && row.channelCheck.Visible() {
-					row.channelCheck.SetActive(true)
-					if len(v.selectedUpdates()) != 1 {
+				if row.messageCheck != nil && row.messageCheck.Visible() {
+					row.messageCheck.SetActive(true)
+					if len(v.selectedMessages()) != 1 {
 						failf("selection lost")
 					}
 					return true
@@ -103,7 +103,7 @@ func TestChannelsDiscovery(t *testing.T) {
 		}},
 		sbStepPainted(6), stepShot(dir, "selected"),
 		uiStep{"leave selection", func(u *ui) bool {
-			d.tab.h.chat.selectUpdates(false)
+			d.tab.h.chat.selectMessages(false)
 			h := d.tab.h
 			c, _ := h.OpenChat()
 			openChatInfo(h, c)

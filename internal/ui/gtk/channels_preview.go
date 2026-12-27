@@ -10,8 +10,6 @@ import (
 )
 
 type channelPreview struct {
-	body                 *gtk.Box
-	selection            *channelSelection
 	stop                 context.CancelFunc
 	bell, share, status  *gtk.Button
 	muted                bool
@@ -102,7 +100,7 @@ func (v *ChatView) updateChannel(chat model.Chat) {
 		}
 	}
 	readOnly := isChannel && (meta == nil || !meta.CanPost)
-	selecting := p.selection != nil
+	selecting := v.selection != nil
 	p.verified.SetVisible(isChannel && meta != nil && meta.Verified)
 	p.follow.SetVisible(canFollow && meta != nil && readOnly)
 	p.follow.SetSensitive(!busy)

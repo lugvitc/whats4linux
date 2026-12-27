@@ -88,7 +88,7 @@ func (v *ChatView) channelMuteIcon(muted bool) {
 	setAccessibleLabel(p.bell, label)
 }
 
-var iconChannelSelect = iconDef{24, "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM5 5v14h14V5ZM10.5 16.5l-4-4L8 11l2.5 2.5L16 8l1.5 1.5Z"}
+var iconMessageSelect = iconDef{24, "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM5 5v14h14V5ZM10.5 16.5l-4-4L8 11l2.5 2.5L16 8l1.5 1.5Z"}
 
 func appendChannelMenu(h *Host, c model.Chat, items []chatHeaderMenuItem) []chatHeaderMenuItem {
 	m := *c.Channel
@@ -96,7 +96,7 @@ func appendChannelMenu(h *Host, c model.Chat, items []chatHeaderMenuItem) []chat
 		items = append(items, chatHeaderMenuItem{i18n.T("Channel settings"), iconSettingsGear, func() { channelSettings(h, m) }, false})
 	}
 	items = append(items,
-		chatHeaderMenuItem{i18n.T("Select updates"), iconChannelSelect, func() { h.chat.selectUpdates(true) }, false},
+		chatHeaderMenuItem{i18n.T("Select updates"), iconMessageSelect, func() { h.chat.selectMessages(true) }, false},
 		chatHeaderMenuItem{i18n.T("Close channel"), iconSidePanelClose, func() { closeChannel(h, c.ID) }, false},
 		chatHeaderMenuItem{i18n.T("Report"), iconInfoReport, func() { showConfirm(h, reportNotice(infoChannel, c.Name, false), func(bool, bool) {}) }, true})
 	if t := channelTabs[h]; !m.CanPost && t != nil && t.browse.svc != nil && t.browse.follows(c.ID) {
@@ -115,7 +115,7 @@ func closeChannel(h *Host, id string) {
 		v.drafts[id] = draft
 	}
 	h.CloseSidePanel("")
-	v.selectUpdates(false)
+	v.selectMessages(false)
 	v.loadChannelDetails(model.Chat{})
 	v.releaseRows()
 	k := v.ctl
