@@ -202,3 +202,17 @@ func rcptEvent(chat string, ids ...string) *events.Receipt {
 	r.Chat, r.IsFromMe = jid(chat), true
 	return r
 }
+
+func TestPresenceOnlyForActiveChat(t *testing.T) {
+	b, _ := newPairedFake(t)
+	b.SetActiveChat(dm)
+	b.handleEvent(&events.Presence{From: jid("4111111111@s.whatsapp.net")})
+	b.handleEvent(&events.Presence{From: jid(dm)})
+	b.handleEvent(&events.Presence{From: jid(dm), Unavailable: true, LastSeen: t0})
+	b.SetActiveChat("")
+	b.handleEvent(&events.Presence{From: jid(dm)})
+	ev := ofType(drain(b), model.EventPresence)
+	if len(ev) != 2 || !ev[0].Online || ev[0].ChatID != dm || ev[1].Online || !ev[1].At.Equal(t0) {
+		t.Fatalf("unexpected presence events %+v", ev)
+	}
+}

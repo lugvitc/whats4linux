@@ -409,8 +409,12 @@ func (b *Backend) SetWindowFocused(focused bool) { b.windowFocused.Store(focused
 // messages in the open chat do not increase its unread count.
 func (b *Backend) SetActiveChat(chatID string) {
 	b.activeMu.Lock()
+	changed := b.activeChat != chatID
 	b.activeChat = chatID
 	b.activeMu.Unlock()
+	if changed && chatID != "" {
+		b.startBackground(b.subscribeActivePresence)
+	}
 }
 
 func (b *Backend) isActiveChat(chatID string) bool {

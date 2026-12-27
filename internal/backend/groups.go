@@ -63,6 +63,7 @@ func (b *Backend) onConnected() {
 			if err := client.SendPresence(b.ctx, types.PresenceAvailable); err != nil {
 				b.log.Warnf("send presence: %v", err)
 			}
+			b.subscribeActivePresence()
 			b.refreshAvatar(b.ownJID(), false)
 		}
 	})

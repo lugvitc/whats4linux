@@ -267,6 +267,7 @@ const (
 	EventStatusViewed    // MessageIDs: status updates viewed on another linked device
 	EventChatFolders     // a fresh in-memory ChatFolders snapshot is available
 	EventCallNotice      // CallNotice: a group call that cannot be answered here began or ended
+	EventPresence        // ChatID, Online, At (zero if last seen is private)
 )
 
 // Event is an asynchronous notification from the backend.
@@ -283,6 +284,7 @@ type Event struct {
 	Chat       *Chat
 	SenderID   string
 	Typing     bool
+	Online     bool // EventPresence
 	Recording  bool // EventTyping: recording a voice message rather than typing
 	Progress   int
 	JID        string
@@ -295,7 +297,7 @@ type Event struct {
 	Error string
 	// Notification is the desktop notification of EventNotify.
 	Notification *Notification
-	// At is the time of a per-recipient receipt (EventReceipt).
+	// At is the time of a receipt (EventReceipt) or last seen (EventPresence).
 	At time.Time
 	// Media is the new download state of EventMediaProgress (immutable).
 	Media *Media

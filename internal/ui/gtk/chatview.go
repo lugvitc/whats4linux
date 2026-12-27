@@ -55,6 +55,7 @@ type ChatView struct {
 	avatar        *Avatar
 	name          *gtk.Label
 	subtitle      *gtk.Label
+	presence      string
 	typingBubble  *gtk.Revealer
 	typingStack   *gtk.Overlay
 	typingAvatars [3]*Avatar
@@ -609,7 +610,9 @@ func (v *ChatView) Open(chat model.Chat) {
 	v.isGroup = chat.Kind == model.ChatGroup
 	// Show the parent community between typing updates.
 	v.updateHeader(chat)
-	v.setSubtitle(v.communityName)
+	if chat.ID != v.ctl.chatID() {
+		v.presence = ""
+	}
 	v.avatar.Update(chat.ID, chat.Name)
 
 	v.input.setChat(chat)
@@ -624,6 +627,7 @@ func (v *ChatView) Open(chat model.Chat) {
 	for _, b := range v.banners {
 		b.SetChat(chat)
 	}
+	v.refreshSubtitle()
 	v.heldFor(chat.ID) // a send of this chat still in flight holds it again
 	v.input.focus()
 }
@@ -648,6 +652,7 @@ func (v *ChatView) Close() {
 		v.headerMenu.Popdown()
 	}
 	v.releaseRows()
+	v.presence = ""
 	v.ctl.close()
 	v.stopPin()
 	v.stopReveal()
@@ -818,7 +823,7 @@ func (v *ChatView) restoreDraft(text string) { v.input.restore(text) }
 func (v *ChatView) setTyping(text string) {
 	setClass(&v.subtitle.Widget, "typing", text != "")
 	if text == "" {
-		text = v.communityName
+		text = v.idleSubtitle()
 	}
 	v.setSubtitle(text)
 	v.updateTypingBubble()

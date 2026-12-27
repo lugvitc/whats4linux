@@ -53,6 +53,8 @@ func (b *Backend) handleBuiltin(evt any) {
 		b.callLogNotice(v)
 	case *events.LabelEdit, *events.LabelAssociationChat, *events.AppStateSyncComplete:
 		b.folderEvent(v)
+	case *events.Presence:
+		b.handlePresence(v)
 	case *events.ChatPresence:
 		if v.IsFromMe {
 			return // composing on another linked device

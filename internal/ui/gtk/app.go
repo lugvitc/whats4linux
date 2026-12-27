@@ -901,6 +901,9 @@ func (u *ui) route(ev model.Event) {
 		u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, u.pages.VisibleChildName(), model.LoginQR))
 	case model.EventStatus:
 		if ev.Status.IsConnection() {
+			if ev.Status != model.LoginConnected && u.chatView != nil {
+				u.chatView.clearPresence()
+			}
 			if !u.loggingOut.busy { // "Logging out…" stays until the outcome
 				u.banner.SetStatus(ev.Status)
 			}
@@ -918,6 +921,16 @@ func (u *ui) route(ev model.Event) {
 		if ev.Status == model.LoginLoggedIn {
 			u.sidebar.loadSelf()
 			u.loadChats()
+		}
+	case model.EventPresence:
+		v := u.chatView
+		if v != nil && v.ChatID() == ev.ChatID && v.ctl.chat.Kind == model.ChatDirect && !v.ctl.isSelf(ev.ChatID) {
+			v.presence = presenceLabel(ev, v.ctl.now())
+			v.refreshSubtitle()
+		}
+	case model.EventBlockChanged:
+		if u.chatView != nil && ev.JID == u.chatView.ChatID() {
+			u.chatView.clearPresence()
 		}
 	case model.EventNewMessage, model.EventMessageStatus, model.EventChatMuted, model.EventTyping:
 		u.sidebar.Apply(ev)
