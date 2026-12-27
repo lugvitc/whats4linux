@@ -115,7 +115,7 @@ func (b *Backend) SendEvent(ctx context.Context, chatID string, ev model.NewEven
 		},
 	}
 
-	sent, err := b.sendAndStore(ctx, client, to, msg, nil, "")
+	sent, err := b.sendAndStore(ctx, client, to, msg, sentFile{})
 	if err != nil {
 		return model.CalendarEvent{}, markOffline(err)
 	}
