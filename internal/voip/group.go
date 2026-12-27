@@ -64,6 +64,11 @@ var (
 type Group struct {
 	JID    string   `json:"jid"`    // the WhatsApp group; "" for hand-picked people
 	People []Person `json:"people"` // everybody but us, as the server lists them
+	// VoiceChat: nobody is rung (voice_chat.go). Whoever is not in it has
+	// PersonLeft.
+	VoiceChat bool `json:"voice_chat"`
+	// Open: WhatsApp has the voice chat, others can join it.
+	Open bool `json:"open"`
 }
 
 // Person is somebody else in a group call.
@@ -79,10 +84,12 @@ type Person struct {
 
 // groupCall is the current group call (guarded by Manager.mu).
 type groupCall struct {
-	jid    string
-	people []Person // without the video part
-	alone  *time.Timer
-	ring   *time.Timer
+	jid       string
+	voiceChat bool
+	answered  bool     // the server has said who is in it
+	people    []Person // without the video part
+	alone     *time.Timer
+	ring      *time.Timer
 
 	video map[string]*personVideo // whose pictures are decoded, by Person.JID
 	more  map[string]waitingVideo // cameras beyond groupPictures
@@ -117,22 +124,23 @@ func personState(raw string) string {
 	return PersonLeft
 }
 
+// isSelf reports whether jid is this account.
+func (m *Manager) isSelf(jid types.JID) bool {
+	jid = jid.ToNonAD()
+	return !jid.IsEmpty() && m.self != nil && slices.ContainsFunc(m.self(), func(j types.JID) bool { return j.ToNonAD() == jid })
+}
+
 // peopleFrom lists everybody but ourselves.
-func (m *Manager) peopleFrom(st meowcaller.GroupCallState) []Person {
-	var self []types.JID
-	if m.self != nil {
-		self = m.self()
-	}
+func (m *Manager) peopleFrom(st meowcaller.GroupCallState, voiceChat bool) []Person {
 	people := make([]Person, 0, len(st.Participants))
 	for _, p := range st.Participants {
-		me := slices.ContainsFunc(self, func(j types.JID) bool {
-			j = j.ToNonAD()
-			return !j.IsEmpty() && (j == p.JID.ToNonAD() || j == p.PN.ToNonAD())
-		})
-		if me {
+		if m.isSelf(p.JID) || m.isSelf(p.PN) {
 			continue
 		}
 		person := Person{JID: p.JID.ToNonAD().String(), State: personState(p.State)}
+		if voiceChat && person.State == PersonRinging {
+			person.State = PersonLeft // may join, but is not rung
+		}
 		if !p.PN.IsEmpty() {
 			person.Phone = p.PN.ToNonAD().String()
 		}
@@ -142,8 +150,8 @@ func (m *Manager) peopleFrom(st meowcaller.GroupCallState) []Person {
 }
 
 // newGroupCall is the group part of a call that is a group call from the start.
-func (m *Manager) newGroupCall(st meowcaller.GroupCallState, jid string) *groupCall {
-	return &groupCall{jid: jid, people: m.peopleFrom(st), video: map[string]*personVideo{}, more: map[string]waitingVideo{}}
+func (m *Manager) newGroupCall(st meowcaller.GroupCallState, jid string, voiceChat bool) *groupCall {
+	return &groupCall{jid: jid, voiceChat: voiceChat, people: m.peopleFrom(st, voiceChat), video: map[string]*personVideo{}, more: map[string]waitingVideo{}}
 }
 
 // infoLocked is what the listener sees of the group call.
@@ -151,7 +159,7 @@ func (g *groupCall) infoLocked() *Group {
 	if g == nil {
 		return nil
 	}
-	out := &Group{JID: g.jid, People: slices.Clone(g.people)}
+	out := &Group{JID: g.jid, VoiceChat: g.voiceChat, Open: g.voiceChat && g.answered, People: slices.Clone(g.people)}
 	for i := range out.People {
 		p := &out.People[i]
 		if v := g.video[p.JID]; v != nil {
@@ -163,6 +171,12 @@ func (g *groupCall) infoLocked() *Group {
 	return out
 }
 
+// fromServer tells the server's word on a call that we placed from the library's
+// own list of those we asked for, which it reports before.
+func fromServer(st meowcaller.GroupCallState) bool {
+	return slices.ContainsFunc(st.Participants, func(p meowcaller.GroupCallParticipant) bool { return p.State != "outgoing" })
+}
+
 // aloneLocked: nobody else is in the call.
 func (g *groupCall) aloneLocked() bool {
 	return !slices.ContainsFunc(g.people, func(p Person) bool { return p.State == PersonJoined })
@@ -171,7 +185,11 @@ func (g *groupCall) aloneLocked() bool {
 // PlaceGroup calls members, people of the WhatsApp group, in one call. Those
 // who cannot be reached are left out.
 func (m *Manager) PlaceGroup(ctx context.Context, group string, members []string, video bool) error {
-	return m.start(ctx, group, video, func() (*meowcaller.Call, error) {
+	return m.placeGroup(ctx, members, meowcaller.GroupCallOptions{GroupJID: group, Video: video})
+}
+
+func (m *Manager) placeGroup(ctx context.Context, members []string, opts meowcaller.GroupCallOptions) error {
+	return m.start(ctx, opts.GroupJID, opts.Video, func() (*meowcaller.Call, error) {
 		if len(members) > MaxGroupPeople {
 			return nil, ErrTooManyPeople
 		}
@@ -185,12 +203,18 @@ func (m *Manager) PlaceGroup(ctx context.Context, group string, members []string
 		if len(targets) < MinGroupPeople {
 			return nil, ErrTooFewPeople
 		}
-		call, err := placeGroupFn(ctx, m.client, targets, meowcaller.GroupCallOptions{GroupJID: group, Video: video})
-		if err == nil && ctx.Err() != nil { // called off when the phones rang already
+		call, err := placeGroupFn(ctx, m.client, targets, opts)
+		if err != nil {
+			return nil, err
+		}
+		if ctx.Err() != nil { // called off when the phones rang already
 			_ = hangupFn(call)
 			return nil, ctx.Err()
 		}
-		return call, err
+		if opts.VoiceChat {
+			m.rememberVoiceChat(call, opts.GroupJID)
+		}
+		return call, nil
 	})
 }
 
@@ -264,14 +288,22 @@ func (m *Manager) onGroupState(call *meowcaller.Call, st meowcaller.GroupCallSta
 	}
 	var single *videoReceiver
 	if m.group == nil {
-		m.group = m.newGroupCall(st, "")
+		jid, voiceChat := "", false
+		if c := m.heardLocked(call.ID()); c != nil { // it rang before anybody in it was known
+			jid, voiceChat = c.group, c.VoiceChat
+		}
+		m.group = m.newGroupCall(st, jid, voiceChat)
 		m.limitRingLocked(call)
 		// It would show everybody's pictures in turn.
 		single, m.videoSink = m.videoSink, nil
 		m.videoActive, m.videoFailed = false, false
 		log.Printf("voip: call %s is a group call now", call.ID())
 	} else {
-		m.group.people = m.peopleFrom(st)
+		m.group.people = m.peopleFrom(st, m.group.voiceChat)
+	}
+	if g := m.group; g.voiceChat && !g.answered && fromServer(st) {
+		g.answered = true
+		g.stopAloneLocked() // from here on it may take long
 	}
 	gone := m.group.dropAbsentLocked()
 	m.watchAloneLocked(call)
@@ -286,28 +318,40 @@ func (m *Manager) onGroupState(call *meowcaller.Call, st meowcaller.GroupCallSta
 	m.notify()
 }
 
+func (g *groupCall) stopAloneLocked() {
+	if g.alone != nil {
+		g.alone.Stop()
+		g.alone = nil
+	}
+}
+
 // watchAloneLocked ends a call that we placed or answered when nobody else is
-// in it for groupAloneAfter: everybody has left, or nobody picked up. The
-// server does not end it, and our microphone would stay open.
+// in it for groupAloneAfter (a voice chat, once the server knows it: voiceChatAloneAfter): everybody has
+// left, or nobody picked up. The server does not end it, and our microphone
+// would stay open.
 func (m *Manager) watchAloneLocked(call *meowcaller.Call) {
 	g := m.group
 	if g == nil || m.media != call {
 		return
 	}
 	if !g.aloneLocked() {
-		if g.alone != nil {
-			g.alone.Stop()
-			g.alone = nil
-		}
+		g.stopAloneLocked()
 		return
 	}
 	if g.alone != nil {
 		return
 	}
+	limit := groupAloneAfter
+	if g.voiceChat && g.answered {
+		limit = voiceChatAloneAfter
+	}
 	var timer *time.Timer
-	timer = time.AfterFunc(groupAloneAfter, func() {
+	timer = time.AfterFunc(limit, func() {
 		m.mu.Lock()
 		over := m.call != call || m.group != g || g.alone != timer
+		if !over && g.voiceChat && !g.answered {
+			m.endReason = EndNoReply
+		}
 		m.mu.Unlock()
 		if over {
 			return
@@ -370,12 +414,13 @@ func (m *Manager) Leave() error {
 // Notice is a group call that cannot be answered on this device, because
 // WhatsApp only announced it here or because we are in another call.
 type Notice struct {
-	CallID   string
-	GroupJID string // "" for hand-picked people
-	Caller   string
-	Video    bool
-	At       time.Time // when it began, by the server's clock
-	Over     bool      // a call that was reported before is over
+	CallID    string
+	GroupJID  string // "" for hand-picked people
+	Caller    string
+	Video     bool
+	VoiceChat bool
+	At        time.Time // when it began, by the server's clock
+	Over      bool      // a call that was reported before is over
 }
 
 // heardCall is a group call that this device was told about.
@@ -386,7 +431,11 @@ type heardCall struct {
 	ended   bool      // over for us, or dealt with on another device
 	endedAt time.Time // by the server's clock
 	engaged bool      // it rings here
+	wave    bool      // the latest offer only announces a voice chat
+	invited time.Time // when somebody in the voice chat last began to ring us
+	own     bool      // the user started it, on another device
 	told    bool      // the user knows
+	earlier bool      // they knew before it was news again
 	waiting bool      // for noticeDelay
 }
 
@@ -435,7 +484,7 @@ func (m *Manager) hearLocked(meta types.BasicCallMeta, video bool) *heardCall {
 	if caller.IsEmpty() {
 		caller = meta.From
 	}
-	c := &heardCall{id: meta.CallID, Notice: Notice{CallID: meta.CallID, Video: video, At: meta.Timestamp}}
+	c := &heardCall{id: meta.CallID, own: m.isSelf(caller), Notice: Notice{CallID: meta.CallID, Video: video, At: meta.Timestamp}}
 	if !caller.IsEmpty() {
 		c.Caller = caller.ToNonAD().String()
 	}
@@ -443,11 +492,15 @@ func (m *Manager) hearLocked(meta types.BasicCallMeta, video bool) *heardCall {
 		c.group = meta.GroupJID.ToNonAD().String()
 		c.GroupJID = c.group
 	}
+	m.addHeardLocked(c)
+	return c
+}
+
+func (m *Manager) addHeardLocked(c *heardCall) {
 	m.heard = append(m.heard, c)
 	if n := len(m.heard) - maxHeardCalls; n > 0 {
 		m.heard = slices.Delete(m.heard, 0, n)
 	}
-	return c
 }
 
 // onCallEvent sees whatsmeow's call events before the library does.
@@ -461,6 +514,9 @@ func (m *Manager) onCallEvent(ev any) {
 		}
 		m.mu.Lock()
 		c := m.hearLocked(ev.BasicCallMeta, ev.Media == "video")
+		if voiceChat, _ := voiceChatMarks(ev.Data); voiceChat {
+			c.VoiceChat = true
+		}
 		c.ringLocked(ev.Timestamp)
 		m.noticeLocked(c)
 		m.mu.Unlock()
@@ -472,22 +528,35 @@ func (m *Manager) onCallEvent(ev any) {
 // noteOffer remembers what the library does not pass on: the group a call
 // belongs to, and whether it is over already.
 func (m *Manager) noteOffer(ev *events.CallOffer) {
+	voiceChat, wave := voiceChatMarks(ev.Data)
 	snapshot, group, err := signaling.ParseGroupInviteSnapshot(ev.Data)
-	if err != nil || !group {
+	if (err != nil || !group) && !wave { // an announcement may list nobody
 		return
 	}
 	meta := ev.BasicCallMeta
-	if meta.GroupJID.IsEmpty() {
+	if meta.GroupJID.IsEmpty() && snapshot != nil {
 		meta.GroupJID = snapshot.GroupJID
 	}
 	attrs := ev.Data.AttrGetter()
 	ended := attrs.OptionalString("is_call_ended") == "1" || attrs.OptionalString("terminate_reason") != ""
 	m.mu.Lock()
 	c := m.hearLocked(meta, signaling.OfferHasVideo(ev.Data))
+	c.VoiceChat, c.wave = c.VoiceChat || voiceChat, wave
 	if ended {
-		c.endLocked(meta.Timestamp)
-	} else {
-		c.ringLocked(meta.Timestamp)
+		m.mu.Unlock()
+		m.noteEnd(ev.CallID, meta.Timestamp)
+		return
+	}
+	c.ringLocked(meta.Timestamp)
+	switch {
+	case wave:
+		m.noticeLocked(c)
+	case voiceChat && meta.Timestamp.Sub(c.invited) > groupRingMax: // no repetition
+		c.invited, c.At = meta.Timestamp, meta.Timestamp
+		if m.call == nil || m.call.ID() != c.id {
+			// Known, or left before: news all the same.
+			c.earlier, c.told, c.engaged = c.earlier || c.told, false, false
+		}
 	}
 	m.mu.Unlock()
 }
@@ -500,7 +569,8 @@ func (m *Manager) noteEnd(id string, at time.Time) {
 		m.mu.Unlock()
 		return
 	}
-	tell := c.told && !c.ended && fn != nil
+	tell := (c.told || c.earlier) && !c.ended && fn != nil
+	c.earlier = false
 	c.endLocked(at)
 	n := c.Notice
 	m.mu.Unlock()
@@ -517,7 +587,7 @@ func (m *Manager) noteEnd(id string, at time.Time) {
 // noticeLocked tells the user of a call that does not ring here, unless it does
 // so, or ends, within noticeDelay.
 func (m *Manager) noticeLocked(c *heardCall) {
-	if c.told || c.waiting || c.engaged || c.ended {
+	if c.told || c.waiting || c.engaged || c.ended || c.own {
 		return
 	}
 	c.waiting = true
@@ -550,10 +620,13 @@ func (m *Manager) engage(o meowcaller.IncomingOffer) bool {
 		// call in its place, and ours would never end.
 		return false
 	}
+	c := m.heardLocked(o.CallID)
+	if c != nil && c.wave {
+		return false
+	}
 	if !o.Group {
 		return true
 	}
-	c := m.heardLocked(o.CallID)
 	if c != nil && c.ended {
 		return false
 	}
