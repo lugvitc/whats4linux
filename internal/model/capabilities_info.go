@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/mail"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -164,10 +165,11 @@ func (u BusinessProfileUpdate) Validate() error {
 // Validate checks h against WhatsApp's business hours rules and wraps
 // ErrInvalid.
 func (h BusinessHoursUpdate) Validate() error {
-	if h.TimeZone == "" || len(h.TimeZone) > 128 {
+	tz := strings.TrimSpace(h.TimeZone)
+	if tz == "" || len(tz) > 128 {
 		return fmt.Errorf("%w: business hours timezone is invalid", ErrInvalid)
 	}
-	if _, err := time.LoadLocation(h.TimeZone); err != nil {
+	if _, err := time.LoadLocation(tz); err != nil {
 		return fmt.Errorf("%w: business hours timezone is invalid", ErrInvalid)
 	}
 	if len(h.Days) > 7 {

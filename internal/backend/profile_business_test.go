@@ -35,7 +35,16 @@ func bizFixture(t *testing.T) (*Backend, *bizFake) {
 }
 
 func bizResponse(profileChildren ...waBinary.Node) *waBinary.Node {
-	return bizResponseWithAttrs(waBinary.Attrs{"jid": types.JID(("777@s.whatsapp.net"))}, profileChildren...)
+	return bizResponseWithAttrs(waBinary.Attrs{"jid": jid("777@s.whatsapp.net")}, profileChildren...)
+}
+
+func contentNodes(t *testing.T, v any) []waBinary.Node {
+	t.Helper()
+	ns, ok := v.([]waBinary.Node)
+	if !ok {
+		t.Fatalf("content = %T, want []waBinary.Node", v)
+	}
+	return ns
 }
 
 func bizResponseWithAttrs(profileAttrs waBinary.Attrs, profileChildren ...waBinary.Node) *waBinary.Node {
@@ -51,14 +60,6 @@ func bizResponseWithAttrs(profileAttrs waBinary.Attrs, profileChildren ...waBina
 			}},
 		}},
 	}
-}
-
-func jid(s string) types.JID {
-	j, err := types.ParseJID(s)
-	if err != nil {
-		panic(err)
-	}
-	return j
 }
 
 func TestGetMyBusinessProfile(t *testing.T) {
@@ -115,10 +116,11 @@ func TestGetMyBusinessProfile(t *testing.T) {
 	if q.Namespace != "w:biz" || q.Type != whatsmeow.DangerousInfoQueryType("get") || q.To != types.ServerJID {
 		t.Fatalf("query = %+v", q)
 	}
-	if len(q.Content) != 1 || q.Content[0].Tag != "business_profile" || q.Content[0].Attrs["v"] != "244" {
+	content := contentNodes(t, q.Content)
+	if len(content) != 1 || content[0].Tag != "business_profile" || content[0].Attrs["v"] != "244" {
 		t.Fatalf("query content = %+v", q.Content)
 	}
-	profile := q.Content[0].GetChildByTag("profile")
+	profile := content[0].GetChildByTag("profile")
 	if gotJID := profile.AttrGetter().OptionalJIDOrEmpty("jid"); gotJID != jid("777@s.whatsapp.net") {
 		t.Fatalf("requested jid = %v", gotJID)
 	}
@@ -236,15 +238,17 @@ func TestUpdateBusinessProfileRequest(t *testing.T) {
 	if q.Namespace != "w:biz" || q.Type != whatsmeow.DangerousInfoQueryType("set") || q.To != types.ServerJID {
 		t.Fatalf("query = %+v", q)
 	}
-	if len(q.Content) != 1 {
+	content := contentNodes(t, q.Content)
+	if len(content) != 1 {
 		t.Fatalf("content = %+v", q.Content)
 	}
-	node := q.Content[0]
+	node := content[0]
 	if node.Tag != "business_profile" || node.Attrs["v"] != "3" || node.Attrs["mutation_type"] != "delta" {
 		t.Fatalf("node = %+v", node)
 	}
+	children := contentNodes(t, node.Content)
 	var tags []string
-	for _, child := range node.Content {
+	for _, child := range children {
 		tags = append(tags, child.Tag)
 	}
 	if !slices.Equal(tags, []string{"address", "email", "description", "website", "website", "business_hours"}) {
@@ -252,7 +256,7 @@ func TestUpdateBusinessProfileRequest(t *testing.T) {
 	}
 	checkText := func(i int, want string) {
 		t.Helper()
-		got, _ := node.Content[i].Content.([]byte)
+		got, _ := children[i].Content.([]byte)
 		if string(got) != want {
 			t.Fatalf("child %d content = %q, want %q", i, got, want)
 		}
@@ -262,24 +266,25 @@ func TestUpdateBusinessProfileRequest(t *testing.T) {
 	checkText(2, description)
 	checkText(3, websites[0])
 	checkText(4, websites[1])
-	hours := node.Content[5]
+	hours := children[5]
 	if hours.AttrGetter().OptionalString("timezone") != "Asia/Kolkata" {
 		t.Fatalf("hours attrs = %+v", hours.Attrs)
 	}
-	if len(hours.Content) != 2 {
+	hourChildren := contentNodes(t, hours.Content)
+	if len(hourChildren) != 2 {
 		t.Fatalf("hours children = %+v", hours.Content)
 	}
-	mon := hours.Content[0].AttrGetter()
+	mon := hourChildren[0].AttrGetter()
 	if mon.OptionalString("day_of_week") != "mon" || mon.OptionalString("mode") != "specific_hours" ||
 		mon.OptionalString("open_time") != "540" || mon.OptionalString("close_time") != "1260" {
-		t.Fatalf("mon config = %+v", hours.Content[0].Attrs)
+		t.Fatalf("mon config = %+v", hourChildren[0].Attrs)
 	}
-	sun := hours.Content[1].AttrGetter()
+	sun := hourChildren[1].AttrGetter()
 	if sun.OptionalString("day_of_week") != "sun" || sun.OptionalString("mode") != "appointment_only" {
-		t.Fatalf("sun config = %+v", hours.Content[1].Attrs)
+		t.Fatalf("sun config = %+v", hourChildren[1].Attrs)
 	}
-	if _, ok := hours.Content[1].Attrs["open_time"]; ok {
-		t.Fatalf("appointment_only has open_time: %+v", hours.Content[1].Attrs)
+	if _, ok := hourChildren[1].Attrs["open_time"]; ok {
+		t.Fatalf("appointment_only has open_time: %+v", hourChildren[1].Attrs)
 	}
 }
 
@@ -290,12 +295,13 @@ func TestUpdateBusinessProfileRequest_ClearWebsites(t *testing.T) {
 	if err := b.UpdateBusinessProfile(context.Background(), model.BusinessProfileUpdate{Websites: &empty}); err != nil {
 		t.Fatal(err)
 	}
-	node := f.queries[0].Content[0]
-	if len(node.Content) != 1 || node.Content[0].Tag != "website" {
+	node := contentNodes(t, f.queries[0].Content)[0]
+	children := contentNodes(t, node.Content)
+	if len(children) != 1 || children[0].Tag != "website" {
 		t.Fatalf("clear websites children = %+v", node.Content)
 	}
-	if body, ok := node.Content[0].Content.([]byte); !ok || len(body) != 0 {
-		t.Fatalf("empty website content = %#v", node.Content[0].Content)
+	if body, ok := children[0].Content.([]byte); !ok || len(body) != 0 {
+		t.Fatalf("empty website content = %#v", children[0].Content)
 	}
 }
 
@@ -304,8 +310,9 @@ func TestUpdateBusinessProfileRequest_PartialUpdate(t *testing.T) {
 	if err := b.UpdateBusinessProfile(context.Background(), model.BusinessProfileUpdate{Description: ptrString("only")}); err != nil {
 		t.Fatal(err)
 	}
-	node := f.queries[0].Content[0]
-	if len(node.Content) != 1 || node.Content[0].Tag != "description" {
+	node := contentNodes(t, f.queries[0].Content)[0]
+	children := contentNodes(t, node.Content)
+	if len(children) != 1 || children[0].Tag != "description" {
 		t.Fatalf("partial update children = %+v", node.Content)
 	}
 }
@@ -318,12 +325,13 @@ func TestUpdateBusinessProfileRequest_Open24h(t *testing.T) {
 	if err := b.UpdateBusinessProfile(context.Background(), model.BusinessProfileUpdate{Hours: &hoursUpdate}); err != nil {
 		t.Fatal(err)
 	}
-	hours := f.queries[0].Content[0].Content[0]
-	if hours.Content[0].AttrGetter().OptionalString("mode") != "open_24h" {
-		t.Fatalf("open_24h config = %+v", hours.Content[0].Attrs)
+	hours := contentNodes(t, contentNodes(t, f.queries[0].Content)[0].Content)[0]
+	hourChildren := contentNodes(t, hours.Content)
+	if hourChildren[0].AttrGetter().OptionalString("mode") != "open_24h" {
+		t.Fatalf("open_24h config = %+v", hourChildren[0].Attrs)
 	}
-	if _, ok := hours.Content[0].Attrs["open_time"]; ok {
-		t.Fatalf("open_24h has open_time: %+v", hours.Content[0].Attrs)
+	if _, ok := hourChildren[0].Attrs["open_time"]; ok {
+		t.Fatalf("open_24h has open_time: %+v", hourChildren[0].Attrs)
 	}
 }
 
@@ -332,21 +340,21 @@ func TestUpdateBusinessProfileValidation(t *testing.T) {
 	websites3 := []string{"https://a.example", "https://b.example", "https://c.example"}
 	longWebsite := "https://example.com/" + strings.Repeat("a", 2048)
 	cases := map[string]model.BusinessProfileUpdate{
-		"empty":           {},
-		"long address":    {Address: ptrString(strings.Repeat("a", 513))},
-		"long desc":       {Description: ptrString(strings.Repeat("a", 1025))},
-		"long email":      {Email: ptrString(longEmail)},
-		"bad email":       {Email: ptrString("not an email")},
-		"display name":    {Email: ptrString("Name <a@b.co>")},
-		"three websites":  {Websites: &websites3},
-		"ftp website":     {Websites: &[]string{"ftp://example.com"}},
-		"plain website":   {Websites: &[]string{"example.com"}},
-		"empty host":      {Websites: &[]string{"https://"}},
+		"empty":            {},
+		"long address":     {Address: ptrString(strings.Repeat("a", 513))},
+		"long desc":        {Description: ptrString(strings.Repeat("a", 1025))},
+		"long email":       {Email: ptrString(longEmail)},
+		"bad email":        {Email: ptrString("not an email")},
+		"display name":     {Email: ptrString("Name <a@b.co>")},
+		"three websites":   {Websites: &websites3},
+		"ftp website":      {Websites: &[]string{"ftp://example.com"}},
+		"plain website":    {Websites: &[]string{"example.com"}},
+		"empty host":       {Websites: &[]string{"https://"}},
 		"relative website": {Websites: &[]string{"/path"}},
-		"long website":    {Websites: &[]string{longWebsite}},
-		"missing tz":      {Hours: &model.BusinessHoursUpdate{}},
-		"long tz":         {Hours: &model.BusinessHoursUpdate{TimeZone: strings.Repeat("a", 129)}},
-		"bad tz":          {Hours: &model.BusinessHoursUpdate{TimeZone: "Not/AZone"}},
+		"long website":     {Websites: &[]string{longWebsite}},
+		"missing tz":       {Hours: &model.BusinessHoursUpdate{}},
+		"long tz":          {Hours: &model.BusinessHoursUpdate{TimeZone: strings.Repeat("a", 129)}},
+		"bad tz":           {Hours: &model.BusinessHoursUpdate{TimeZone: "Not/AZone"}},
 		"too many days": {Hours: &model.BusinessHoursUpdate{TimeZone: "UTC", Days: []model.BusinessHoursDay{
 			{DayOfWeek: "sun", Mode: "open_24h"}, {DayOfWeek: "mon", Mode: "open_24h"},
 			{DayOfWeek: "tue", Mode: "open_24h"}, {DayOfWeek: "wed", Mode: "open_24h"},
