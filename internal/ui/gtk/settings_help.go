@@ -1,8 +1,8 @@
 package gtkui
 
 // Settings → Help and feedback (React HelpAndFeedback.tsx was a stub):
-// help, issue tracker, privacy policy and source links, the version and
-// the licence.
+// help, issue tracker, privacy policy and source links, the version,
+// the licence, and the built-in updater section backed by updater.Manager.
 
 import (
 	"context"
@@ -27,6 +27,41 @@ const (
 	settingsPrivacyURL = "https://www.whatsapp.com/legal/privacy-policy"
 	settingsSourceURL  = "https://github.com/lugvitc/whats4linux"
 )
+
+func init() {
+	registerStartup("auto-updater", autoUpdateStartup)
+}
+
+func updaterManagerOf(h *Host) *updater.Manager {
+	return hostExt(h, "updater.manager", func() any {
+		ch := updater.ChannelStable
+		if settings.GetUpdateChannel() == settings.UpdateChannelNightly {
+			ch = updater.ChannelNightly
+		}
+		return updater.NewManager(updater.DefaultClient(), ch)
+	}).(*updater.Manager)
+}
+
+func autoUpdateStartup(h *Host) {
+	if h == nil || h.Context() == nil || !settings.GetAutoCheckUpdates() {
+		return
+	}
+	mgr := updaterManagerOf(h)
+	ctx := h.Context().Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	curVer := settingsVersion()
+	installedCh := mgr.Snapshot().Channel
+	mgr.CheckAsync(ctx, curVer, installedCh, func(_ updater.Snapshot, res updater.CheckResult, err error) {
+		if err != nil || !res.Available {
+			return
+		}
+		h.Context().Post(func() {
+			h.Toast(i18n.Tf("Update available: %s. Open Settings → Help to install.", res.Latest.Version))
+		})
+	})
+}
 
 // settingsBuildInfo is debug.ReadBuildInfo (tests replace it).
 var settingsBuildInfo = debug.ReadBuildInfo
@@ -56,6 +91,8 @@ func newSettingsHelp(sc *settingsCtx) gtk.Widgetter {
 }
 
 func newSettingsUpdatesSection(sc *settingsCtx) gtk.Widgetter {
+	mgr := updaterManagerOf(sc.Host)
+
 	sec := gtk.NewBox(gtk.OrientationVertical, 12)
 	sec.AddCSSClass("settings-updates")
 	sec.AddCSSClass("advanced-section")
@@ -78,13 +115,6 @@ func newSettingsUpdatesSection(sc *settingsCtx) gtk.Widgetter {
 		chDD.SetSelected(0)
 	}
 	setAccessibleLabel(chDD, i18n.T("Update channel"))
-	chDD.NotifyProperty("selected", func() {
-		ch := settings.UpdateChannelStable
-		if chDD.Selected() == 1 {
-			ch = settings.UpdateChannelNightly
-		}
-		_ = settings.SetUpdateChannel(ch)
-	})
 	chRow.Append(chDD)
 	sec.Append(chRow)
 
@@ -141,20 +171,55 @@ func newSettingsUpdatesSection(sc *settingsCtx) gtk.Widgetter {
 		status.SetVisible(msg != "")
 	}
 
-	var latest *updater.Release
+	renderSnapshot := func(snap updater.Snapshot) {
+		checkBtn.SetSensitive(snap.State != updater.StateChecking && snap.State != updater.StateDownloading)
+		progress.SetVisible(snap.State == updater.StateDownloading || snap.State == updater.StateApplying)
+		if snap.State == updater.StateDownloading {
+			progress.SetFraction(snap.Progress)
+		}
+		if snap.Latest == nil {
+			installBtn.SetVisible(false)
+			notesBtn.SetVisible(false)
+			return
+		}
+		rel := snap.Latest
+		notesBtn.SetVisible(rel.HTMLURL != "")
+		canInstall := snap.State == updater.StateAvailable && rel.AssetURL != "" && rel.ChecksumsURL != ""
+		installBtn.SetVisible(canInstall)
+		installBtn.SetSensitive(canInstall)
+		if snap.ChannelMigration {
+			installBtn.SetLabel(i18n.T("Switch and install"))
+		} else {
+			installBtn.SetLabel(i18n.T("Download and install"))
+		}
+	}
+
+	// Changing channel invalidates cached release data and cancels pending ops.
+	chDD.NotifyProperty("selected", func() {
+		ch := settings.UpdateChannelStable
+		uch := updater.ChannelStable
+		if chDD.Selected() == 1 {
+			ch = settings.UpdateChannelNightly
+			uch = updater.ChannelNightly
+		}
+		_ = settings.SetUpdateChannel(ch)
+		mgr.SetChannel(uch)
+		installBtn.SetVisible(false)
+		notesBtn.SetVisible(false)
+		progress.SetVisible(false)
+		checkBtn.SetSensitive(true)
+		setStatus(i18n.T("Channel changed. Check for updates to load the latest release."))
+	})
+
 	notesBtn.ConnectClicked(func() {
-		if latest != nil && latest.HTMLURL != "" {
-			openLinkFn(latest.HTMLURL)
+		if snap := mgr.Snapshot(); snap.Latest != nil && snap.Latest.HTMLURL != "" {
+			openLinkFn(snap.Latest.HTMLURL)
 		}
 	})
 
 	checkBtn.ConnectClicked(func() {
 		if sc.Host == nil || sc.Host.Context() == nil {
 			return
-		}
-		ch := updater.ChannelStable
-		if chDD.Selected() == 1 {
-			ch = updater.ChannelNightly
 		}
 		checkBtn.SetSensitive(false)
 		installBtn.SetVisible(false)
@@ -167,11 +232,13 @@ func newSettingsUpdatesSection(sc *settingsCtx) gtk.Widgetter {
 			ctx = context.Background()
 		}
 		curVer := settingsVersion()
-		go func() {
-			client := updater.DefaultClient()
-			res, err := client.Check(ctx, curVer, ch)
+		installedCh := updater.ChannelStable
+		if settings.GetUpdateChannel() == settings.UpdateChannelNightly {
+			installedCh = updater.ChannelNightly
+		}
+		mgr.CheckAsync(ctx, curVer, installedCh, func(snap updater.Snapshot, res updater.CheckResult, err error) {
 			sc.Host.Context().Post(func() {
-				checkBtn.SetSensitive(true)
+				renderSnapshot(snap)
 				if err != nil {
 					if errors.Is(err, updater.ErrNoStableRelease) {
 						setStatus(i18n.T("No stable release published yet. Switch the update channel to Nightly to check prereleases."))
@@ -181,89 +248,84 @@ func newSettingsUpdatesSection(sc *settingsCtx) gtk.Widgetter {
 					return
 				}
 				rel := res.Latest
-				latest = &rel
 				if !res.Available {
 					setStatus(i18n.Tf("You're up to date (%s).", rel.Version))
 					return
 				}
-				notesBtn.SetVisible(rel.HTMLURL != "")
+				if res.ChannelMigration {
+					setStatus(i18n.Tf("Switch to %s (%s) ready to install.", rel.Channel, rel.Version))
+					return
+				}
 				if rel.AssetURL != "" && rel.ChecksumsURL != "" {
-					installBtn.SetVisible(true)
 					setStatus(i18n.Tf("Update available: %s (%s)", rel.Version, rel.AssetName))
 				} else {
 					setStatus(i18n.Tf("Update available: %s. Open release notes to download.", rel.Version))
 				}
 			})
-		}()
+		})
 	})
 
 	installBtn.ConnectClicked(func() {
-		if sc.Host == nil || sc.Host.Context() == nil || latest == nil {
+		if sc.Host == nil || sc.Host.Context() == nil {
 			return
 		}
-		rel := *latest
+		cache, err := os.UserCacheDir()
+		if err != nil {
+			setStatus(i18n.Tf("Update failed: %v", err))
+			return
+		}
+		destDir := filepath.Join(cache, misc.APP_NAME, "updates")
+		ctx := sc.Host.Context().Ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+
 		checkBtn.SetSensitive(false)
 		installBtn.SetSensitive(false)
 		progress.SetFraction(0)
 		progress.SetVisible(true)
 		setStatus(i18n.T("Downloading update…"))
 
-		ctx := sc.Host.Context().Ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		go func() {
-			cache, err := os.UserCacheDir()
-			if err != nil {
-				sc.Host.Context().Post(func() {
-					checkBtn.SetSensitive(true)
-					installBtn.SetSensitive(true)
-					progress.SetVisible(false)
-					setStatus(i18n.Tf("Update failed: %v", err))
-				})
-				return
-			}
-			destDir := filepath.Join(cache, misc.APP_NAME, "updates")
-			client := updater.DefaultClient()
-			dest, err := client.DownloadAndVerify(ctx, rel, destDir, func(done, total int64) {
-				if total <= 0 {
-					return
-				}
-				frac := float64(done) / float64(total)
+		mgr.DownloadAsync(ctx, destDir,
+			func(frac float64) {
 				sc.Host.Context().Post(func() {
 					progress.SetFraction(frac)
 					setStatus(fmt.Sprintf(i18n.T("Downloading update… %.0f%%"), frac*100))
 				})
-			})
-			if err != nil {
+			},
+			func(snap updater.Snapshot, dest string, err error) {
 				sc.Host.Context().Post(func() {
-					checkBtn.SetSensitive(true)
-					installBtn.SetSensitive(true)
-					progress.SetVisible(false)
-					setStatus(i18n.Tf("Update failed: %v", err))
+					if err != nil {
+						renderSnapshot(snap)
+						setStatus(i18n.Tf("Update failed: %v", err))
+						return
+					}
+					progress.SetFraction(1)
+					setStatus(i18n.T("Verified. Launching update…"))
+					shouldQuit, applyErr := updater.Apply(dest)
+					if applyErr != nil {
+						renderSnapshot(snap)
+						setStatus(i18n.Tf("Couldn't launch update: %v", applyErr))
+						return
+					}
+					if shouldQuit && sc.Host.u != nil && sc.Host.u.window != nil {
+						sc.Host.u.window.Close()
+					} else {
+						renderSnapshot(snap)
+						setStatus(i18n.Tf("Downloaded and verified: %s", dest))
+					}
 				})
-				return
-			}
-			sc.Host.Context().Post(func() {
-				progress.SetFraction(1)
-				setStatus(i18n.T("Verified. Launching update…"))
-				shouldQuit, applyErr := updater.Apply(dest)
-				if applyErr != nil {
-					checkBtn.SetSensitive(true)
-					installBtn.SetSensitive(true)
-					setStatus(i18n.Tf("Couldn't launch update: %v", applyErr))
-					return
-				}
-				if shouldQuit && sc.Host.u != nil && sc.Host.u.window != nil {
-					sc.Host.u.window.Close()
-				} else {
-					checkBtn.SetSensitive(true)
-					installBtn.SetSensitive(true)
-					setStatus(i18n.Tf("Downloaded and verified: %s", dest))
-				}
-			})
-		}()
+			},
+		)
 	})
+
+	// Sync initial view if a startup check already found an update.
+	if snap := mgr.Snapshot(); snap.Latest != nil {
+		renderSnapshot(snap)
+		if snap.State == updater.StateAvailable {
+			setStatus(i18n.Tf("Update available: %s (%s)", snap.Latest.Version, snap.Latest.AssetName))
+		}
+	}
 
 	return sec
 }

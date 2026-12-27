@@ -3,9 +3,11 @@
 package updater
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -21,14 +23,21 @@ func detectInstalled() bool {
 	return err == nil
 }
 
-// Apply launches the NSIS installer silently and returns shouldQuit=true so
-// the running process exits before its DLLs/exe are replaced. For portable ZIP
-// downloads, it reveals the file in Explorer and returns shouldQuit=false.
+// Apply launches a detached cmd.exe trampoline that waits for the current
+// process to exit (preventing locked-DLL races) before invoking the NSIS
+// installer silently. For portable ZIP downloads, it reveals the file in
+// Explorer and returns shouldQuit=false.
 func Apply(downloadedPath string) (shouldQuit bool, err error) {
 	if strings.HasSuffix(strings.ToLower(downloadedPath), ".exe") {
-		cmd := exec.Command(downloadedPath, "/S")
+		pid := strconv.Itoa(os.Getpid())
+		// Wait up to 60s for the current process to exit before launching installer /S.
+		script := fmt.Sprintf(
+			`for /L %%i in (1,1,60) do (tasklist /FI "PID eq %s" 2>nul | find "%s" >nul || (start "" "%s" /S & exit /b 0)) & timeout /t 1 /nobreak >nul) & start "" "%s" /S`,
+			pid, pid, downloadedPath, downloadedPath,
+		)
+		cmd := exec.Command("cmd.exe", "/C", script)
 		if err := cmd.Start(); err != nil {
-			return false, err
+			return false, fmt.Errorf("updater: launch installer helper: %w", err)
 		}
 		return true, nil
 	}

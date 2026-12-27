@@ -1,12 +1,15 @@
 // Package updater checks GitHub Releases for newer Whats4Linux builds,
-// downloads the platform package, verifies its SHA-256 against SHA256SUMS,
-// and applies or reveals the update.
+// downloads the platform package, verifies its SHA-256 against SHA256SUMS
+// (and optional detached Ed25519 signature), and applies or reveals the update.
 package updater
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -35,10 +38,15 @@ const (
 	// DefaultAPIBase is the GitHub REST API base URL.
 	DefaultAPIBase = "https://api.github.com"
 
-	maxDownloadBytes = 512 << 20 // 512 MiB safety cap
-	maxChecksumBytes = 1 << 20   // 1 MiB
-	maxJSONBytes     = 2 << 20   // 2 MiB
-	checksumFileName = "SHA256SUMS"
+	defaultMetadataTimeout = 30 * time.Second
+	defaultIdleTimeout     = 60 * time.Second
+
+	maxDownloadBytes  = 512 << 20 // 512 MiB safety cap
+	maxChecksumBytes  = 1 << 20   // 1 MiB
+	maxSignatureBytes = 4 << 10   // 4 KiB
+	maxJSONBytes      = 2 << 20   // 2 MiB
+	checksumFileName  = "SHA256SUMS"
+	signatureFileName = "SHA256SUMS.sig"
 )
 
 // Errors returned by Check and DownloadAndVerify.
@@ -47,7 +55,10 @@ var (
 	ErrNoAsset          = errors.New("updater: no matching package for this platform")
 	ErrChecksumMissing  = errors.New("updater: SHA256SUMS entry missing for asset")
 	ErrChecksumMismatch = errors.New("updater: SHA-256 checksum mismatch")
+	ErrSignatureMissing = errors.New("updater: SHA256SUMS.sig signature missing")
+	ErrSignatureInvalid = errors.New("updater: SHA256SUMS.sig signature invalid")
 	ErrTooLarge         = errors.New("updater: download exceeds maximum allowed size")
+	ErrDownloadStalled  = errors.New("updater: download stalled (inactivity timeout)")
 )
 
 // Asset represents a downloadable GitHub release asset.
@@ -61,55 +72,94 @@ type Asset struct {
 type Release struct {
 	Tag          string
 	Version      string
+	BuildID      string // immutable identifier (e.g. UTC timestamp for Nightly)
 	Name         string
 	Body         string
 	HTMLURL      string
 	PublishedAt  time.Time
 	Prerelease   bool
+	Channel      Channel
 	AssetName    string
 	AssetURL     string
 	AssetSize    int64
 	ChecksumsURL string
+	SignatureURL string
 }
 
-// CheckResult is returned by Client.Check.
+// CheckResult is returned by Client.Check / Client.CheckChannel.
 type CheckResult struct {
-	CurrentVersion string
-	Channel        Channel
-	Latest         Release
-	Available      bool
+	CurrentVersion   string
+	CurrentChannel   Channel
+	Channel          Channel
+	Latest           Release
+	Available        bool
+	ChannelMigration bool // true when moving across channels (e.g. Nightly -> Stable)
 }
 
 // Client checks and downloads updates from a GitHub repository.
 type Client struct {
-	Repo       string
-	APIBase    string
-	HTTPClient *http.Client
-	GOOS       string
-	GOARCH     string
+	Repo    string
+	APIBase string
+	// HTTPClient is used for metadata requests (falls back to a 30s timeout client).
+	// If set, DownloadClient defaults to a client with no total timeout so large
+	// downloads rely on context cancellation and IdleTimeout.
+	HTTPClient     *http.Client
+	DownloadClient *http.Client
+	IdleTimeout    time.Duration
+	// TrustedPublicKey optionally verifies SHA256SUMS via a detached Ed25519
+	// signature fetched from SignatureURL (SHA256SUMS.sig). When non-empty,
+	// DownloadAndVerify fails closed if the signature is missing or invalid.
+	TrustedPublicKey ed25519.PublicKey
+	GOOS             string
+	GOARCH           string
 	// Installed reports whether Windows is running from an NSIS installation
-	// (prefers Setup .exe over portable .zip). Defaults to detectWindowsInstall.
+	// (prefers Setup .exe over portable .zip). Defaults to detectInstalled.
 	Installed bool
 }
 
 // DefaultClient returns a Client configured for lugvitc/whats4linux on the
-// current OS/architecture.
+// current OS/architecture with separate metadata and download timeouts.
 func DefaultClient() *Client {
 	return &Client{
-		Repo:       DefaultRepo,
-		APIBase:    DefaultAPIBase,
-		HTTPClient: &http.Client{Timeout: 30 * time.Second},
-		GOOS:       runtime.GOOS,
-		GOARCH:     runtime.GOARCH,
-		Installed:  detectInstalled(),
+		Repo:           DefaultRepo,
+		APIBase:        DefaultAPIBase,
+		HTTPClient:     &http.Client{Timeout: defaultMetadataTimeout},
+		DownloadClient: &http.Client{Timeout: 0},
+		IdleTimeout:    defaultIdleTimeout,
+		GOOS:           runtime.GOOS,
+		GOARCH:         runtime.GOARCH,
+		Installed:      detectInstalled(),
 	}
 }
 
-func (c *Client) httpClient() *http.Client {
+func (c *Client) metadataClient() *http.Client {
 	if c != nil && c.HTTPClient != nil {
 		return c.HTTPClient
 	}
-	return &http.Client{Timeout: 30 * time.Second}
+	return &http.Client{Timeout: defaultMetadataTimeout}
+}
+
+func (c *Client) downloadClient() *http.Client {
+	if c != nil && c.DownloadClient != nil {
+		return c.DownloadClient
+	}
+	if c != nil && c.HTTPClient != nil {
+		// Copy transport without copying a short total Timeout.
+		return &http.Client{
+			Transport:     c.HTTPClient.Transport,
+			CheckRedirect: c.HTTPClient.CheckRedirect,
+			Jar:           c.HTTPClient.Jar,
+			Timeout:       0,
+		}
+	}
+	return &http.Client{Timeout: 0}
+}
+
+func (c *Client) idleTimeout() time.Duration {
+	if c != nil && c.IdleTimeout > 0 {
+		return c.IdleTimeout
+	}
+	return defaultIdleTimeout
 }
 
 func (c *Client) apiBase() string {
@@ -137,13 +187,25 @@ type githubRelease struct {
 }
 
 // Check fetches the latest release for channel and reports whether it is newer
-// than currentVersion.
+// than currentVersion, assuming the installed channel matches channel.
 func (c *Client) Check(ctx context.Context, currentVersion string, channel Channel) (CheckResult, error) {
-	if channel != ChannelNightly {
-		channel = ChannelStable
+	return c.CheckChannel(ctx, currentVersion, channel, channel)
+}
+
+// CheckChannel fetches the latest release for targetChannel and compares it
+// against currentVersion/currentChannel. Cross-channel switches (for example
+// Nightly 2026.12.25 -> Stable 1.3.0) are flagged with ChannelMigration=true
+// and Available=true so users can explicitly confirm migrating channels.
+func (c *Client) CheckChannel(ctx context.Context, currentVersion string, currentChannel, targetChannel Channel) (CheckResult, error) {
+	if currentChannel != ChannelNightly {
+		currentChannel = ChannelStable
 	}
+	if targetChannel != ChannelNightly {
+		targetChannel = ChannelStable
+	}
+
 	var endpoint string
-	if channel == ChannelNightly {
+	if targetChannel == ChannelNightly {
 		endpoint = fmt.Sprintf("%s/repos/%s/releases/tags/nightly", c.apiBase(), c.repo())
 	} else {
 		endpoint = fmt.Sprintf("%s/repos/%s/releases/latest", c.apiBase(), c.repo())
@@ -156,14 +218,14 @@ func (c *Client) Check(ctx context.Context, currentVersion string, channel Chann
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "Whats4Linux-Updater")
 
-	resp, err := c.httpClient().Do(req)
+	resp, err := c.metadataClient().Do(req)
 	if err != nil {
 		return CheckResult{}, fmt.Errorf("updater: fetch release: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusNotFound && channel == ChannelStable {
+		if resp.StatusCode == http.StatusNotFound && targetChannel == ChannelStable {
 			return CheckResult{}, ErrNoStableRelease
 		}
 		return CheckResult{}, fmt.Errorf("updater: GitHub returned %s", resp.Status)
@@ -183,28 +245,37 @@ func (c *Client) Check(ctx context.Context, currentVersion string, channel Chann
 	}
 
 	asset, ok := SelectAsset(gh.Assets, goos, goarch, c.Installed)
-	var checksumsURL string
+	var checksumsURL, sigURL string
 	for _, a := range gh.Assets {
-		if a.Name == checksumFileName {
+		switch a.Name {
+		case checksumFileName:
 			checksumsURL = a.URL
-			break
+		case signatureFileName:
+			sigURL = a.URL
 		}
 	}
 
 	version := strings.TrimPrefix(strings.TrimSpace(gh.TagName), "v")
-	if channel == ChannelNightly && !gh.PublishedAt.IsZero() {
+	buildID := version
+	if targetChannel == ChannelNightly && !gh.PublishedAt.IsZero() {
+		// Include UTC timestamp in BuildID so multiple Nightly builds published
+		// on the same calendar date are still distinguished.
 		version = gh.PublishedAt.UTC().Format("2006.01.02")
+		buildID = fmt.Sprintf("%s+%d", version, gh.PublishedAt.UTC().Unix())
 	}
 
 	rel := Release{
 		Tag:          gh.TagName,
 		Version:      version,
+		BuildID:      buildID,
 		Name:         gh.Name,
 		Body:         gh.Body,
 		HTMLURL:      gh.HTMLURL,
 		PublishedAt:  gh.PublishedAt,
 		Prerelease:   gh.Prerelease,
+		Channel:      targetChannel,
 		ChecksumsURL: checksumsURL,
+		SignatureURL: sigURL,
 	}
 	if ok {
 		rel.AssetName = asset.Name
@@ -212,13 +283,51 @@ func (c *Client) Check(ctx context.Context, currentVersion string, channel Chann
 		rel.AssetSize = asset.Size
 	}
 
-	available := CompareVersions(currentVersion, version) < 0
+	migration := currentChannel != targetChannel
+	var available bool
+	if migration {
+		available = rel.Version != "" && !isDevVersion(rel.Version)
+	} else if targetChannel == ChannelNightly {
+		available = compareNightly(currentVersion, rel) < 0
+	} else {
+		available = CompareVersions(currentVersion, rel.Version) < 0
+	}
+
 	return CheckResult{
-		CurrentVersion: currentVersion,
-		Channel:        channel,
-		Latest:         rel,
-		Available:      available,
+		CurrentVersion:   currentVersion,
+		CurrentChannel:   currentChannel,
+		Channel:          targetChannel,
+		Latest:           rel,
+		Available:        available,
+		ChannelMigration: migration,
 	}, nil
+}
+
+func compareNightly(current string, latest Release) int {
+	c := strings.TrimSpace(current)
+	if isDevVersion(c) {
+		return -1
+	}
+	// Compare immutable BuildID when the installed build carries "+<unix-ts>".
+	if _, cTS, hasCTS := strings.Cut(c, "+"); hasCTS && latest.BuildID != "" {
+		if _, lTS, hasLTS := strings.Cut(latest.BuildID, "+"); hasLTS {
+			cn, cerr := strconv.ParseInt(cTS, 10, 64)
+			ln, lerr := strconv.ParseInt(lTS, 10, 64)
+			if cerr == nil && lerr == nil {
+				switch {
+				case cn < ln:
+					return -1
+				case cn > ln:
+					return 1
+				default:
+					return 0
+				}
+			}
+		}
+	}
+	// Strip any build metadata before comparing calendar dates.
+	cBase, _, _ := strings.Cut(c, "+")
+	return CompareVersions(cBase, latest.Version)
 }
 
 // SelectAsset picks the best release asset for goos/goarch.
@@ -272,9 +381,30 @@ func ParseSHA256Sums(r io.Reader) map[string]string {
 	return out
 }
 
-// DownloadAndVerify downloads rel's SHA256SUMS manifest and package asset into
-// destDir, validates the SHA-256 hash, and returns the verified file path.
-// It fails closed if no matching asset or checksum is present.
+// VerifySignature verifies a detached Ed25519 signature (raw 64 bytes or
+// base64-encoded) over manifest bytes.
+func VerifySignature(pub ed25519.PublicKey, manifest, sigBytes []byte) error {
+	if len(pub) != ed25519.PublicKeySize {
+		return fmt.Errorf("%w: invalid public key length %d", ErrSignatureInvalid, len(pub))
+	}
+	sig := bytes.TrimSpace(sigBytes)
+	if len(sig) != ed25519.SignatureSize {
+		decoded, err := base64.StdEncoding.DecodeString(string(sig))
+		if err != nil || len(decoded) != ed25519.SignatureSize {
+			return fmt.Errorf("%w: malformed signature", ErrSignatureInvalid)
+		}
+		sig = decoded
+	}
+	if !ed25519.Verify(pub, manifest, sig) {
+		return ErrSignatureInvalid
+	}
+	return nil
+}
+
+// DownloadAndVerify downloads rel's SHA256SUMS manifest (verifying its
+// detached Ed25519 signature when TrustedPublicKey is configured) and package
+// asset into destDir, validates the SHA-256 hash, and returns the verified path.
+// It fails closed if no matching asset, checksum, or required signature is present.
 func (c *Client) DownloadAndVerify(ctx context.Context, rel Release, destDir string, progress func(downloaded, total int64)) (string, error) {
 	if rel.AssetName == "" || rel.AssetURL == "" {
 		return "", ErrNoAsset
@@ -283,10 +413,24 @@ func (c *Client) DownloadAndVerify(ctx context.Context, rel Release, destDir str
 		return "", ErrChecksumMissing
 	}
 
-	sums, err := c.fetchChecksums(ctx, rel.ChecksumsURL)
+	rawSums, err := c.fetchBytes(ctx, rel.ChecksumsURL, maxChecksumBytes, "checksums")
 	if err != nil {
 		return "", err
 	}
+	if len(c.TrustedPublicKey) > 0 {
+		if rel.SignatureURL == "" {
+			return "", ErrSignatureMissing
+		}
+		rawSig, err := c.fetchBytes(ctx, rel.SignatureURL, maxSignatureBytes, "signature")
+		if err != nil {
+			return "", err
+		}
+		if err := VerifySignature(c.TrustedPublicKey, rawSums, rawSig); err != nil {
+			return "", err
+		}
+	}
+
+	sums := ParseSHA256Sums(bytes.NewReader(rawSums))
 	wantSum, ok := sums[rel.AssetName]
 	if !ok {
 		return "", fmt.Errorf("%w: %s", ErrChecksumMissing, rel.AssetName)
@@ -296,13 +440,16 @@ func (c *Client) DownloadAndVerify(ctx context.Context, rel Release, destDir str
 		return "", fmt.Errorf("updater: create download dir: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rel.AssetURL, nil)
+	dlCtx, cancelDL := context.WithCancel(ctx)
+	defer cancelDL()
+
+	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, rel.AssetURL, nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("User-Agent", "Whats4Linux-Updater")
 
-	resp, err := c.httpClient().Do(req)
+	resp, err := c.downloadClient().Do(req)
 	if err != nil {
 		return "", fmt.Errorf("updater: download asset: %w", err)
 	}
@@ -331,12 +478,22 @@ func (c *Client) DownloadAndVerify(ctx context.Context, rel Release, destDir str
 		}
 	}()
 
+	// Inactivity watchdog cancels the body read if no bytes arrive within IdleTimeout.
+	idle := c.idleTimeout()
+	stalled := false
+	timer := time.AfterFunc(idle, func() {
+		stalled = true
+		cancelDL()
+	})
+	defer timer.Stop()
+
 	h := sha256.New()
 	var downloaded int64
 	buf := make([]byte, 64*1024)
 	for {
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
+			timer.Reset(idle)
 			downloaded += int64(n)
 			if downloaded > maxDownloadBytes {
 				_ = tmp.Close()
@@ -356,6 +513,9 @@ func (c *Client) DownloadAndVerify(ctx context.Context, rel Release, destDir str
 		}
 		if rerr != nil {
 			_ = tmp.Close()
+			if stalled {
+				return "", ErrDownloadStalled
+			}
 			return "", fmt.Errorf("updater: read asset: %w", rerr)
 		}
 	}
@@ -376,28 +536,29 @@ func (c *Client) DownloadAndVerify(ctx context.Context, rel Release, destDir str
 	return destPath, nil
 }
 
-func (c *Client) fetchChecksums(ctx context.Context, url string) (map[string]string, error) {
+func (c *Client) fetchBytes(ctx context.Context, url string, maxBytes int64, label string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "Whats4Linux-Updater")
-	resp, err := c.httpClient().Do(req)
+	resp, err := c.metadataClient().Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("updater: fetch checksums: %w", err)
+		return nil, fmt.Errorf("updater: fetch %s: %w", label, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("updater: checksums returned %s", resp.Status)
+		return nil, fmt.Errorf("updater: %s returned %s", label, resp.Status)
 	}
-	return ParseSHA256Sums(resp.Body), nil
+	return io.ReadAll(io.LimitReader(resp.Body, maxBytes))
 }
 
-// CompareVersions compares two version strings (optional "v" prefix,
-// dot-separated integers, optional prerelease suffix after "-").
-// Returns -1 if current < latest, 0 if equal, 1 if current > latest.
-// Development placeholders ("", "devel", "(devel)", "development build", "0.0.0")
-// are treated as older than any concrete release version.
+// CompareVersions compares two SemVer-compatible version strings (optional "v"
+// prefix, dot-separated integers, optional prerelease suffix after "-", build
+// metadata after "+" ignored). Returns -1 if current < latest, 0 if equal,
+// 1 if current > latest. Only exact development placeholders ("", "0.0.0",
+// "devel", "(devel)", "development build") are treated as older than concrete
+// releases; released versions like "0.0.1" are compared normally.
 func CompareVersions(current, latest string) int {
 	cStr := normalizeVersion(current)
 	lStr := normalizeVersion(latest)
@@ -437,14 +598,51 @@ func CompareVersions(current, latest string) int {
 		}
 	}
 
-	// Same core version: stable (empty prerelease) > prerelease.
+	return comparePrerelease(cPre, lPre)
+}
+
+// comparePrerelease implements SemVer 2.0.0 prerelease precedence:
+// empty > non-empty; dot-separated identifiers compared numerically when both
+// are integers (so rc.2 < rc.10), otherwise lexically.
+func comparePrerelease(a, b string) int {
 	switch {
-	case cPre == "" && lPre != "":
+	case a == "" && b == "":
+		return 0
+	case a == "":
 		return 1
-	case cPre != "" && lPre == "":
+	case b == "":
 		return -1
+	}
+	ap := strings.Split(a, ".")
+	bp := strings.Split(b, ".")
+	n := min(len(ap), len(bp))
+	for i := 0; i < n; i++ {
+		if ap[i] == bp[i] {
+			continue
+		}
+		ai, aerr := strconv.Atoi(ap[i])
+		bi, berr := strconv.Atoi(bp[i])
+		switch {
+		case aerr == nil && berr == nil:
+			if ai < bi {
+				return -1
+			}
+			return 1
+		case aerr == nil:
+			return -1 // numeric identifiers have lower precedence than non-numeric
+		case berr == nil:
+			return 1
+		default:
+			return strings.Compare(ap[i], bp[i])
+		}
+	}
+	switch {
+	case len(ap) < len(bp):
+		return -1
+	case len(ap) > len(bp):
+		return 1
 	default:
-		return strings.Compare(cPre, lPre)
+		return 0
 	}
 }
 
@@ -452,15 +650,16 @@ func normalizeVersion(v string) string {
 	v = strings.TrimSpace(v)
 	v = strings.TrimPrefix(v, "v")
 	v = strings.TrimPrefix(v, "V")
+	v, _, _ = strings.Cut(v, "+") // SemVer build metadata does not affect precedence
 	return v
 }
 
 func isDevVersion(v string) bool {
-	switch strings.ToLower(v) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "", "0.0.0", "devel", "(devel)", "development build":
 		return true
 	}
-	return strings.HasPrefix(strings.ToLower(v), "0.0.")
+	return false
 }
 
 func parseNumericParts(core string) []int {
