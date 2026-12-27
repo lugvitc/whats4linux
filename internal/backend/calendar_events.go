@@ -179,10 +179,11 @@ func (b *Backend) RespondToEvent(ctx context.Context, chatID, eventID string, rs
 		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}})
 	}
 
-	if client, cerr := b.loggedIn(); cerr == nil {
-		if serr := b.sendEncryptedEventRSVP(ctx, client, chatID, ce, rsvp); serr != nil {
-			b.log.Warnf("send event RSVP %s in %s: %v", eventID, chatID, serr)
-		}
+	if client, cerr := b.loggedIn(); cerr != nil {
+		return ce, markOffline(cerr)
+	} else if serr := b.sendEncryptedEventRSVP(ctx, client, chatID, ce, rsvp); serr != nil {
+		b.log.Warnf("send event RSVP %s in %s: %v", eventID, chatID, serr)
+		return ce, markOffline(serr)
 	}
 	return ce, nil
 }
@@ -298,6 +299,19 @@ func (b *Backend) EditEvent(ctx context.Context, chatID, eventID string, ev mode
 		return model.CalendarEvent{}, err
 	}
 
+	client, cerr := b.loggedIn()
+	if cerr != nil {
+		return model.CalendarEvent{}, markOffline(cerr)
+	}
+	origMsg, origErr := st.Message(chatID, eventID)
+	if origErr == nil && !origMsg.FromMe {
+		ownID := client.DeviceStore().GetJID().ToNonAD()
+		hostJID, jerr := types.ParseJID(existing.HostJID)
+		if jerr != nil || hostJID.IsEmpty() || hostJID.ToNonAD() != ownID {
+			return model.CalendarEvent{}, fmt.Errorf("%w: only the event host can edit this event", model.ErrNotAllowed)
+		}
+	}
+
 	existing.Title = ev.Title
 	existing.Description = ev.Description
 	existing.Location = ev.Location
@@ -311,21 +325,20 @@ func (b *Backend) EditEvent(ctx context.Context, chatID, eventID string, ev mode
 		existing.ChatName = ch.Name
 	}
 
-	if msg, merr := st.Message(chatID, eventID); merr == nil {
-		msg.Text = ev.Title
+	if origErr == nil {
+		origMsg.Text = ev.Title
 		cp := existing
-		msg.Event = &cp
-		_ = st.SaveMessage(msg)
-		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}, Message: &msg})
+		origMsg.Event = &cp
+		_ = st.SaveMessage(origMsg)
+		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}, Message: &origMsg})
 	} else {
 		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}})
 	}
 	b.publishChatUpdate(chatID)
 
-	if client, cerr := b.loggedIn(); cerr == nil {
-		if serr := b.sendEncryptedEventEdit(ctx, client, chatID, existing, ev); serr != nil {
-			b.log.Warnf("send event edit %s in %s: %v", eventID, chatID, serr)
-		}
+	if serr := b.sendEncryptedEventEdit(ctx, client, chatID, existing, ev); serr != nil {
+		b.log.Warnf("send event edit %s in %s: %v", eventID, chatID, serr)
+		return existing, markOffline(serr)
 	}
 	return existing, nil
 }
