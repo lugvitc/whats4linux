@@ -1,6 +1,8 @@
 package gtkui
 
 import (
+	"context"
+
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -8,6 +10,15 @@ import (
 )
 
 type channelPreview struct {
+	body                 *gtk.Box
+	selection            *channelSelection
+	stop                 context.CancelFunc
+	bell, share, status  *gtk.Button
+	muted                bool
+	advisory             *gtk.Box
+	advisoryClosed       string
+	start                *gtk.ScrolledWindow
+	startMeta            model.ChannelSummary
 	verified             *gtk.DrawingArea
 	follow               *gtk.Button
 	notice               *gtk.Box
@@ -52,7 +63,7 @@ func (v *ChatView) channelNotice() *gtk.Box {
 	more := gtk.NewButtonWithLabel(i18n.T("Learn more"))
 	more.AddCSSClass("channel-link")
 	more.ConnectClicked(func() {
-		showConfirm(v.c.host(), confirmSpec{Title: i18n.T("Channel privacy"), Body: i18n.T("Following a channel doesn’t share your phone number with other followers. Your channel follows are separate from your personal chats."), Cancel: i18n.T("Close")}, func(bool, bool) {})
+		showChannelPrivacy(v.c.host())
 	})
 	line.Append(more)
 	bar.Append(line)
@@ -64,6 +75,10 @@ func (v *ChatView) channelNotice() *gtk.Box {
 	return bar
 }
 
+func channelCountKnown(m model.ChannelSummary) bool {
+	return m.Followers > 0 || m.Complete && m.CanPost
+}
+
 // Keep the preview open while follow state and metadata arrive independently.
 func (v *ChatView) updateChannel(chat model.Chat) {
 	p := &v.channel
@@ -72,7 +87,7 @@ func (v *ChatView) updateChannel(chat model.Chat) {
 	var following, busy, canFollow bool
 	if isChannel && t != nil {
 		following = t.browse.follows(chat.ID)
-		if listed := t.known(chat); listed.Channel != nil {
+		if listed := t.known(chat); listed.Channel != nil && (chat.Channel == nil || !chat.Channel.Complete || listed.Channel.Complete) {
 			chat.Channel = listed.Channel
 		}
 		busy = t.browse.busy[chat.ID]
@@ -82,14 +97,26 @@ func (v *ChatView) updateChannel(chat model.Chat) {
 	meta := chat.Channel
 	if isChannel && meta != nil {
 		v.ctl.chat.Channel = meta
-		p.followers = channelFollowerCount(meta.Followers, accountRegion(v.c.host().SelfJID()))
+		if channelCountKnown(*meta) {
+			p.followers = channelFollowerCount(meta.Followers, accountRegion(v.c.host().SelfJID()))
+		}
 	}
 	readOnly := isChannel && (meta == nil || !meta.CanPost)
+	selecting := p.selection != nil
 	p.verified.SetVisible(isChannel && meta != nil && meta.Verified)
 	p.follow.SetVisible(canFollow && meta != nil && readOnly)
 	p.follow.SetSensitive(!busy)
-	p.notice.SetVisible(readOnly && p.dismissed != chat.ID)
-	v.input.root.SetVisible(!readOnly)
+	p.notice.SetVisible(!selecting && readOnly && p.dismissed != chat.ID)
+	post := isChannel && !readOnly
+	p.status.SetVisible(post)
+	p.share.SetVisible(post)
+	p.bell.SetVisible(readOnly && following)
+	if readOnly && following {
+		v.channelMuteIcon(chat.Muted)
+	}
+	p.advisory.SetVisible(post && p.advisoryClosed != chat.ID && accountRegion(v.c.host().SelfJID()) == "IN")
+	v.syncChannelStart()
+	v.input.root.SetVisible(!readOnly && !selecting)
 	if isChannel {
 		v.input.setLocked(readOnly)
 	}

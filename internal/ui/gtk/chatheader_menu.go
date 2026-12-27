@@ -50,6 +50,9 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 	if messageSearchVisible(chat) {
 		add(i18n.T("Search"), iconHeaderSearch, func() { toggleMessageSearch(h, chat) })
 	}
+	if channel && chat.Channel != nil {
+		return appendChannelMenu(h, chat, items)
+	}
 	if a, ok := h.Backend().(chatActions); ok {
 		muted := view.IsMuted(chat, time.Now())
 		label, icon := i18n.T("Mute notifications"), iconHeaderMute

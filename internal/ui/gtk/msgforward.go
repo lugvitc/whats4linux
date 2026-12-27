@@ -129,6 +129,8 @@ type forwardDialog struct {
 	chat  model.Chat
 	msg   model.Message
 	limit int
+	link  string
+	batch []model.Message
 	modal *pollModal
 
 	search   *gtk.Text
@@ -178,12 +180,20 @@ func forwardOpen(h *Host, chat model.Chat, m model.Message, ready func(*forwardD
 	if h == nil || chat.ID == "" || m.ID == "" || forwarderOf(h) == nil {
 		return nil
 	}
+	return showForwardPicker(h, chat, m, ready, "", nil)
+}
+
+func showForwardPicker(h *Host, chat model.Chat, m model.Message, ready func(*forwardDialog), link string, batch []model.Message) *forwardDialog {
 	st := forwardStateOf(h)
 	if st.dialog != nil {
 		return nil
 	}
 	d := &forwardDialog{h: h, chat: chat, msg: m, limit: view.ForwardLimit(m), rows: map[uintptr]*forwardRow{},
 		names: map[string]string{}, ready: ready}
+	d.link, d.batch = link, batch
+	for _, item := range batch {
+		d.limit = min(d.limit, view.ForwardLimit(item))
+	}
 	card := d.build()
 	d.modal = pollShowModal(h, "contact-share-scrim", card, func() {
 		d.closed = true
@@ -202,7 +212,13 @@ func forwardOpen(h *Host, chat model.Chat, m model.Message, ready func(*forwardD
 }
 
 func (d *forwardDialog) build() gtk.Widgetter {
-	title := composerDialogHeader(i18n.T("Forward message to"), d.close)
+	heading := i18n.T("Forward message to")
+	if d.link != "" {
+		heading = i18n.T("Send link to")
+	} else if len(d.batch) > 1 {
+		heading = i18n.T("Forward updates to")
+	}
+	title := composerDialogHeader(heading, d.close)
 
 	// A search box to assistive technologies (a bare GtkText inside a
 	// GtkEntry has no role: a11y_nav.go).
@@ -281,7 +297,7 @@ func (d *forwardDialog) build() gtk.Widgetter {
 	card := pollNewDialogBox()
 	card.AddCSSClass("contact-share")
 	card.AddCSSClass("forward-dialog")
-	pollA11yLabel(card, i18n.T("Forward message to"))
+	pollA11yLabel(card, heading)
 	card.SetSizeRequest(448, -1)
 	card.Append(title)
 	card.Append(dialogSearch(d.search))
@@ -465,7 +481,7 @@ func (d *forwardDialog) submit() {
 		return
 	}
 	f := forwarderOf(d.h)
-	if f == nil {
+	if f == nil && d.link == "" {
 		return
 	}
 	d.sending = true
@@ -476,6 +492,18 @@ func (d *forwardDialog) submit() {
 	go func() {
 		ctx, cancel := context.WithTimeout(ctxOf(c), forwardSendTimeout)
 		defer cancel()
+		if d.link != "" || len(d.batch) > 0 {
+			err := d.sendChannelItems(ctx, f, to)
+			c.Post(func() {
+				if !d.closed {
+					d.close()
+				}
+				if err != nil {
+					d.h.Toast(i18n.T("Couldn’t send all updates. Check the destination chats."))
+				}
+			})
+			return
+		}
 		stored, err := forwardSelected(ctx, f, chatID, msgID, to, retryIDs)
 		c.Post(func() { d.done(stored, err) })
 	}()

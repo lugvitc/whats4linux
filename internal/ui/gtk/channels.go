@@ -313,6 +313,10 @@ func (t *channelsTab) render() {
 			r.jobs.add(c.ID)
 			r.jobID = c.ID
 		}
+		if meta := c.Channel; meta != nil && meta.Owner && c.LastAt.IsZero() && c.LastMessage == "" {
+			c.LastAt = meta.CreatedAt
+			c.LastMessage = i18n.Tf("You created this channel, “%s”.", c.Name)
+		}
 		r.chat.bind(c, c.ID == open, false, now)
 		settingsA11yLabelC(r.row, r.chat.a11y) // the row is what AT sees
 		if rejoin {

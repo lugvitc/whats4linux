@@ -25,9 +25,10 @@ const (
 // timelineRow renders one timeline row: a date separator or a message bubble.
 // Instances are recycled by the list view; bind re-targets them.
 type timelineRow struct {
-	c    *Context
-	root *gtk.Box // stack of the two variants
-	key  string
+	channelCheck *gtk.CheckButton
+	c            *Context
+	root         *gtk.Box // stack of the two variants
+	key          string
 
 	// separator
 	sep      *gtk.Box

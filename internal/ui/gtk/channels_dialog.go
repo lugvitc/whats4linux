@@ -20,7 +20,9 @@ import (
 func channelScroller(child gtk.Widgetter) *gtk.ScrolledWindow {
 	s := gtk.NewScrolledWindow()
 	s.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
-	s.SetChild(child)
+	if child != nil {
+		s.SetChild(child)
+	}
 	return s
 }
 

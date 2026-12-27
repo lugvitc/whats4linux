@@ -289,7 +289,8 @@ func newCommonGroups(p *chatInfoPanel) infoSection {
 	return s
 }
 
-func chooseProfilePhoto(title string, h *Host, ctx context.Context, col *gtk.Box, done func(decodedImage, []byte)) {
+func chooseProfilePhoto(title string, h *Host, ctx context.Context, target gtk.Widgetter, done func(decodedImage, []byte)) {
+	col := gtk.BaseWidget(target)
 	dialog := gtk.NewFileDialog()
 	dialog.SetTitle(title)
 	filter := gtk.NewFileFilter()

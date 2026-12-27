@@ -108,6 +108,9 @@ func (d *channelBrowser) setFollow(item model.ChannelSummary, on bool) {
 			}
 		}
 		d.syncFollowed()
+		if p := hubOf(d.tab.h).panel; p != nil && p.chat.ID == item.ID {
+			p.refresh()
+		}
 	})
 }
 

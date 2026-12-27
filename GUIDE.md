@@ -229,6 +229,13 @@ every notification daemon serves. Set `GNOTIFICATION_BACKEND` (`gtk`,
   the public directory. Open a result to preview its posts. Choose **Follow**
   to add it to your list or use the channel menu to unfollow. To start your
   own channel, choose **+** and then **Create channel**.
+- **Read channel updates.** Click a channel name for the full follower
+  count. Use the bell to mute a channel you follow. Choose **Select updates**
+  from the channel menu to star, forward or download selected updates.
+- **Manage your channel.** Open **Channel info** to change the name, photo
+  or description. **Channel settings** lets you choose which reactions
+  followers can send. Use **Share channel link** to copy the link, display
+  a QR code or choose recipients. **Add to status** opens a draft for review.
 - **Browse updates.** View text, photo and video updates in Status. Viewed
   updates stay grey after a restart. Status view receipts
   follow your read receipt setting.

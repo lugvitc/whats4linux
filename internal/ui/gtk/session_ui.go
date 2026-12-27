@@ -133,6 +133,9 @@ func (v *ChatView) followChannel(ev model.Event) {
 	case ev.Type == model.EventChatMuted:
 		chat.Muted, chat.MutedUntil = ev.Muted, time.Time{}
 	}
+	if v.channel.bell != nil {
+		v.channelMuteIcon(chat.Muted)
+	}
 }
 
 // pictureChanged reloads the open chat's header avatar when its picture

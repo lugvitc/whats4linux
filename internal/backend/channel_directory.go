@@ -69,11 +69,17 @@ func (a waAdapter) channelDirectory(ctx context.Context, q model.ChannelQuery) (
 func channelSummary(meta *types.NewsletterMetadata) model.ChannelSummary {
 	t := meta.ThreadMeta
 	vm := meta.ViewerMeta
-	return model.ChannelSummary{
+	summary := model.ChannelSummary{
 		ID: meta.ID.ToNonAD().String(), Name: validUTF8(t.Name.Text), Description: validUTF8(t.Description.Text),
 		Followers: t.SubscriberCount, Verified: t.VerificationState == types.NewsletterVerificationStateVerified,
-		CanPost: vm != nil && (vm.Role == types.NewsletterRoleOwner || vm.Role == types.NewsletterRoleAdmin),
+		CanPost:   vm != nil && (vm.Role == types.NewsletterRoleOwner || vm.Role == types.NewsletterRoleAdmin),
+		Owner:     vm != nil && vm.Role == types.NewsletterRoleOwner,
+		CreatedAt: t.CreationTime.Time, Reactions: strings.ToLower(string(t.Settings.ReactionCodes.Value)), HasPhoto: newsletterPicture(meta) != nil,
 	}
+	if code := t.InviteCode; code != "" && !strings.ContainsAny(code, "/?# \t\n") {
+		summary.Link = whatsmeow.NewsletterLinkPrefix + code
+	}
+	return summary
 }
 
 // List and search have different response keys but share the same page.
@@ -182,6 +188,10 @@ func (b *Backend) SetChannelFollowed(ctx context.Context, item model.ChannelSumm
 		meta.ThreadMeta.Name.Text = item.Name
 		meta.ThreadMeta.Description.Text = item.Description
 		meta.ThreadMeta.SubscriberCount = item.Followers
+		if strings.HasPrefix(item.Link, whatsmeow.NewsletterLinkPrefix) {
+			meta.ThreadMeta.InviteCode = strings.TrimPrefix(item.Link, whatsmeow.NewsletterLinkPrefix)
+		}
+		meta.ThreadMeta.CreationTime.Time = item.CreatedAt
 		if item.Verified {
 			meta.ThreadMeta.VerificationState = types.NewsletterVerificationStateVerified
 		}
@@ -232,6 +242,17 @@ func (b *Backend) CreateChannel(ctx context.Context, name, description string, p
 	}
 	meta.ViewerMeta.Role = types.NewsletterRoleOwner
 	summary := channelSummary(meta)
+	summary.Complete = true
+	if summary.Description == "" {
+		summary.Description = description
+	}
+	summary.HasPhoto = summary.HasPhoto || len(photo) > 0
 	channelEventHook(b, s, &events.NewsletterJoin{NewsletterMetadata: *meta})
+	st := channelsOf(s)
+	st.mu.Lock()
+	if _, exists := st.summaries[summary.ID]; exists {
+		st.summaries[summary.ID] = summary
+	}
+	st.mu.Unlock()
 	return model.Chat{ID: meta.ID.ToNonAD().String(), Name: summary.Name, Kind: model.ChatNewsletter, Channel: &summary}, nil
 }

@@ -37,7 +37,7 @@ func (b *Backend) DiscoverChannels(ctx context.Context, q model.ChannelQuery) (m
 		if _, ok := b.msgs[id]; !ok {
 			b.msgs[id] = []model.Message{{ID: "welcome", ChatID: id, SenderID: id, SenderName: e.name, At: time.Now().Add(-time.Hour), Text: "Welcome to " + e.name + "! Follow this channel to see new updates."}}
 		}
-		page.Items = append(page.Items, model.ChannelSummary{ID: id, Name: e.name, Verified: i%3 != 2, Followers: e.followers})
+		page.Items = append(page.Items, model.ChannelSummary{ID: id, Name: e.name, Verified: i%3 != 2, Followers: e.followers, Link: "https://whatsapp.com/channel/demo"})
 	}
 	switch q.View {
 	case "NEW":
@@ -84,6 +84,54 @@ func (b *Backend) CreateChannel(ctx context.Context, name, description string, p
 	if c.Name == "" {
 		return model.Chat{}, model.ErrInvalid
 	}
-	c.Channel = &model.ChannelSummary{ID: c.ID, Name: c.Name, Description: description, CanPost: true}
+	c.Channel = &model.ChannelSummary{ID: c.ID, Name: c.Name, Description: description, CanPost: true, Owner: true, Complete: true, CreatedAt: time.Now(), Reactions: "all", Link: "https://whatsapp.com/channel/demo", HasPhoto: len(photo) != 0}
 	return c, b.SetChannelFollowed(ctx, *c.Channel, true)
+}
+
+func (b *Backend) ChannelDetails(ctx context.Context, id string) (model.ChannelSummary, error) {
+	if err := ctx.Err(); err != nil {
+		return model.ChannelSummary{}, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, c := range b.x.channels {
+		if c.ID == id && c.Channel != nil {
+			m := *c.Channel
+			m.Complete = true
+			return m, nil
+		}
+	}
+	return model.ChannelSummary{}, errUnknownChat(id)
+}
+
+func (b *Backend) UpdateChannel(ctx context.Context, id string, e model.ChannelEdit) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i, c := range b.x.channels {
+		if c.ID != id || c.Channel == nil || !c.Channel.CanPost {
+			continue
+		}
+		m := *c.Channel
+		if e.Description != nil {
+			m.Description = *e.Description
+		}
+		if e.Name != nil {
+			m.Name = *e.Name
+			c.Name = *e.Name
+		}
+		if e.Photo != nil {
+			m.HasPhoto = true
+		}
+		if e.Reactions != "" {
+			m.Reactions = e.Reactions
+		}
+		c.Channel = &m
+		b.x.channels[i] = c
+		b.emitLocked(model.Event{Type: model.EventChatListRefresh})
+		return nil
+	}
+	return model.ErrUnsupported
 }

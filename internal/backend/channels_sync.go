@@ -304,6 +304,20 @@ func (b *Backend) syncChannelList(ctx context.Context, s *session) error {
 				delete(summaries, id)
 			}
 		}
+		// Subscription lists often omit the subscriber count, creation
+		// date and invite. Preserve details fetched for an open channel.
+		for id, entry := range summaries {
+			if prev, ok := st.summaries[id]; ok && prev.Complete {
+				if entry.Name != "" {
+					prev.Name = entry.Name
+				}
+				if entry.Followers > 0 {
+					prev.Followers = entry.Followers
+				}
+				prev.CanPost, prev.Owner = entry.CanPost, entry.Owner
+				summaries[id] = prev
+			}
+		}
 		st.summaries, st.followed = summaries, followed
 		for id := range followed {
 			delete(st.left, id)

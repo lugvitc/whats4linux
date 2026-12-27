@@ -562,12 +562,15 @@ func onInfoEvent(h *Host, ev model.Event) {
 
 // profileSection is the avatar, name and phone / participant count.
 type profileSection struct {
-	p           *chatInfoPanel
-	root        *gtk.Box
-	avatar      *Avatar
-	name        *gtk.Label
-	sub         *gtk.Label
-	edit, photo *gtk.Button
+	p               *chatInfoPanel
+	root            *gtk.Box
+	avatar          *Avatar
+	name            *gtk.Label
+	sub             *gtk.Label
+	edit, photo     *gtk.Button
+	channelDetails  *gtk.Box
+	channelVerified *gtk.DrawingArea
+	channelCamera   *gtk.Button
 }
 
 func newProfileSection(p *chatInfoPanel) *profileSection {
@@ -602,15 +605,16 @@ func newProfileSection(p *chatInfoPanel) *profileSection {
 		s.root.Append(hero)
 		s.edit = callsButton(iconMsgEdit, i18n.T("Edit group name"), "header-button", func() { p.editGroupText(false) })
 		s.root.Append(groupEditable(s.name, s.edit))
+	} else if p.kind == infoChannel {
+		s.channelHeader()
 	} else {
 		s.root.Append(s.avatar.Root)
 		s.root.Append(s.name)
 	}
 	s.root.Append(s.sub)
-	if p.kind == infoChannel && p.chat.Channel != nil && p.chat.Channel.Description != "" {
-		desc := infoLabel(p.chat.Channel.Description, "channel-description")
-		desc.SetMarginTop(12)
-		s.root.Append(desc)
+	if p.kind == infoChannel {
+		s.channelDetails = gtk.NewBox(gtk.OrientationVertical, 14)
+		s.root.Append(s.channelDetails)
 	}
 	s.Refresh()
 	return s
@@ -621,7 +625,7 @@ func (s *profileSection) Root() gtk.Widgetter { return s.root }
 func (s *profileSection) Refresh() {
 	p := s.p
 	s.name.SetText(p.displayName())
-	if s.edit != nil {
+	if p.kind == infoGroup && s.edit != nil {
 		can := p.canManage(model.RenameGroup)
 		s.edit.SetVisible(can)
 		s.photo.SetVisible(can)
@@ -638,7 +642,7 @@ func (s *profileSection) Refresh() {
 			sub = i18n.Tf("Group in %s", name) + " · " + communityMembersLabel(n)
 		}
 	case p.kind == infoChannel && p.chat.Channel != nil:
-		sub = channelFollowerCount(p.chat.Channel.Followers, accountRegion(p.h.SelfJID()))
+		sub = s.refreshChannelProfile(*p.chat.Channel)
 	case p.kind == infoContact:
 		ci := model.ContactInfo{}
 		if p.contact != nil {

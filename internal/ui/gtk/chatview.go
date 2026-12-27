@@ -185,6 +185,7 @@ func NewChatView(c *Context) *ChatView {
 	root := gtk.NewBox(gtk.OrientationVertical, 0)
 	root.AddCSSClass("chat-view")
 	root.Append(v.buildHeader())
+	root.Append(v.channelAdvisory())
 	for _, spec := range extensions.banners {
 		b := spec.New(c.host())
 		v.banners = append(v.banners, b)
@@ -202,6 +203,7 @@ func NewChatView(c *Context) *ChatView {
 	v.input.onSend = v.submit
 	body.Append(v.input.root)
 	body.Append(v.channelNotice())
+	v.channel.body = body
 	// Paint the wallpaper continuously behind the conversation and composer.
 	tile := gtk.NewBox(gtk.OrientationVertical, 0)
 	tile.AddCSSClass("chat-wallpaper-tile")
@@ -271,6 +273,7 @@ func (v *ChatView) buildHeader() gtk.Widgetter {
 	})
 	h.Append(v.communityButton)
 	h.Append(v.channel.follow)
+	v.addChannelControls(h)
 	v.header = headerEntries(extensions.headerActions)
 	for i := range v.header {
 		e := &v.header[i]
@@ -453,6 +456,9 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	ov.SetChild(gtk.NewBox(gtk.OrientationVertical, 0))
 	v.buildTypingBubble()
 	ov.AddOverlay(v.scroll)
+	v.channel.start = channelScroller(nil)
+	v.channel.start.SetVisible(false)
+	ov.AddOverlay(v.channel.start)
 	ov.AddOverlay(v.spinner)
 	ov.AddOverlay(v.typingBubble)
 	ov.AddOverlay(v.buildLatestButton())
@@ -549,6 +555,7 @@ func (v *ChatView) bindItem(obj *coreglib.Object) {
 		return
 	}
 	w.bind(r, v.isGroup)
+	v.bindChannelCheck(w, r.Msg)
 	setClass(&w.row.Widget, "arriving", v.arriving[key] && r.Msg != nil)
 	v.bound[key] = w
 }
@@ -596,6 +603,9 @@ func (v *ChatView) releaseRows() {
 
 // Open shows chat.
 func (v *ChatView) Open(chat model.Chat) {
+	if v.ChatID() != chat.ID {
+		v.selectUpdates(false)
+	}
 	if v.headerMenu != nil {
 		v.headerMenu.Popdown()
 	}
@@ -634,6 +644,7 @@ func (v *ChatView) Open(chat model.Chat) {
 		b.SetChat(chat)
 	}
 	v.updateChannel(chat)
+	v.loadChannelDetails(chat)
 	v.refreshSubtitle()
 	v.heldFor(chat.ID) // a send of this chat still in flight holds it again
 	if v.input.root.Visible() {
@@ -657,6 +668,7 @@ func (v *ChatView) Rename(chat model.Chat) {
 // account, and the header, history-sync row, composer and per-chat drafts
 // are cleared, so nothing of the old account is shown after a new login.
 func (v *ChatView) Close() {
+	v.selectUpdates(false)
 	if v.headerMenu != nil {
 		v.headerMenu.Popdown()
 	}
@@ -674,7 +686,9 @@ func (v *ChatView) Close() {
 	v.communityButton.SetVisible(false)
 	v.setSubtitle("")
 	v.avatar.Update("", "")
+	v.loadChannelDetails(model.Chat{})
 	v.channel.dismissed = ""
+	v.channel.advisoryClosed = ""
 	v.input.setLocked(false)
 	v.input.setChat(model.Chat{})
 	v.updateChannel(model.Chat{})
@@ -742,6 +756,8 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 		v.markArriving(d.added)
 	}
 	v.rows = rows
+	v.syncSelectedUpdates()
+	v.syncChannelStart()
 	v.byKey = make(map[string]view.Row, len(rows))
 	for _, r := range rows {
 		v.byKey[r.Key] = r
@@ -826,6 +842,10 @@ func (v *ChatView) markArriving(keys []string) {
 func (v *ChatView) setLoading(loading bool) {
 	v.spinner.SetVisible(loading)
 	v.spinner.SetSpinning(loading)
+	// firstPage publishes the new rows after clearing the spinner.
+	if loading {
+		v.syncChannelStart()
+	}
 	gtk.BaseWidget(v.scroll).SetVisible(!loading)
 	v.updateLatest()
 }

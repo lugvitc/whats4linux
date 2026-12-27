@@ -23,13 +23,22 @@ var (
 	channelVerified    = iconDef{24, "M12 1l3 2 4-.1 1 3.5 3 2.3-1 3.3 1 3.3-3 2.3-1 3.5-4-.1-3 2-3-2-4 .1-1-3.5-3-2.3L2 12 1 8.7l3-2.3 1-3.5L9 3ZM10.5 16.4l7-7-1.5-1.5-5.5 5.5-2.6-2.6-1.5 1.5Z"}
 )
 
-func drawChannelAvatar(cr *cairo.Context, w, h int, id string, dark bool) {
+func channelColorIndex(id string) int {
 	var hash uint32
 	for _, r := range id {
 		hash = hash*31 + uint32(r)
 	}
+	return int(hash % 5)
+}
+
+func channelColor(id string) string {
+	return []string{"violet", "rose", "amber", "blue", "green"}[channelColorIndex(id)]
+}
+
+func drawChannelAvatar(cr *cairo.Context, w, h int, id string, dark bool) {
 	palette := [][2]string{{"#252441", "#ab95ff"}, {"#391923", "#ff5167"}, {"#392c1b", "#ffcc75"}, {"#082e37", "#48d1e7"}, {"#17372a", "#45d586"}}
-	bg, fg := palette[int(hash%uint32(len(palette)))][0], palette[int(hash%uint32(len(palette)))][1]
+	pair := palette[channelColorIndex(id)]
+	bg, fg := pair[0], pair[1]
 	r, g, b := hexRGB(bg)
 	if !dark {
 		r, g, b = .92, .95, .96

@@ -473,6 +473,13 @@ func (k *composer) focus() { k.view.GrabFocus() }
 // setChat switches the composer to chat: the previous chat gets "paused" if
 // we were typing there, and its member list is dropped.
 func (k *composer) setChat(chat model.Chat) {
+	if k.placeholder != nil {
+		if isChannelID(chat.ID) {
+			k.placeholder.SetText(i18n.T("Type an update"))
+		} else {
+			k.placeholder.SetText(i18n.T("Type a message"))
+		}
+	}
 	if chat.ID == k.chat.ID {
 		k.chat = chat
 		return

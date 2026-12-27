@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
@@ -34,6 +35,8 @@ func TestChannelDirectoryPage(t *testing.T) {
 
 type directoryProbe struct {
 	*channelFakeWA
+	public               *types.NewsletterMetadata
+	changes              map[string]any
 	followed, unfollowed string
 	created              whatsmeow.CreateNewsletterParams
 	fail                 error
@@ -140,5 +143,127 @@ func TestChannelDirectoryDuringRefresh(t *testing.T) {
 		} else if len(chats) != 0 {
 			t.Fatalf("channel reappeared: %+v", chats)
 		}
+	}
+}
+
+func (c *directoryProbe) GetNewsletterInfoWithInvite(ctx context.Context, link string) (*types.NewsletterMetadata, error) {
+	if link != whatsmeow.NewsletterLinkPrefix+"abc" {
+		return nil, model.ErrInvalid
+	}
+	return c.public, ctx.Err()
+}
+
+func TestChannelMissingSubscriberCount(t *testing.T) {
+	const id = "5@newsletter"
+	ctx := context.Background()
+	listed := channelMeta(id, "Daily", false)
+	b, wa := newChannelFake(t, []*types.NewsletterMetadata{listed}, nil)
+	public := channelMeta(id, "Daily", false)
+	public.ViewerMeta = nil
+	public.ThreadMeta.SubscriberCount = 19000
+	probe := &directoryProbe{channelFakeWA: wa, public: public}
+	setClient(b, probe)
+	if err := b.syncChannelList(ctx, b.cur()); err != nil {
+		t.Fatal(err)
+	}
+	wa.newsletter = func(context.Context, types.JID) (*types.NewsletterMetadata, error) {
+		m := channelMeta(id, "Daily", false)
+		m.ThreadMeta.InviteCode = "abc"
+		return m, nil
+	}
+	got, err := b.ChannelDetails(ctx, id)
+	if err != nil || got.Followers != 19000 || got.CanPost {
+		t.Fatalf("public total: %+v, %v", got, err)
+	}
+}
+
+func (c *directoryProbe) editChannel(_ context.Context, _ types.JID, updates map[string]any) error {
+	c.changes = updates
+	return c.fail
+}
+
+func TestChannelDetailsPreserveFullCounts(t *testing.T) {
+	const id = "5@newsletter"
+	ctx := context.Background()
+	sparse := channelMeta(id, "Daily", false)
+	b, wa := newChannelFake(t, []*types.NewsletterMetadata{sparse}, nil)
+	probe := &directoryProbe{channelFakeWA: wa}
+	setClient(b, probe)
+	created := time.Unix(1700000000, 0)
+	wa.newsletter = func(ctx context.Context, j types.JID) (*types.NewsletterMetadata, error) {
+		m := channelMeta(j.String(), "Daily", false)
+		m.ThreadMeta.SubscriberCount = 7101485
+		m.ThreadMeta.InviteCode = "abc"
+		m.ThreadMeta.CreationTime.Time = created
+		return m, nil
+	}
+	list, err := b.ListChannels(ctx)
+	if err != nil || len(list) != 1 || list[0].Channel == nil || list[0].Channel.Complete {
+		t.Fatalf("sparse list = %+v, %v", list, err)
+	}
+	m, err := b.ChannelDetails(ctx, id)
+	if err != nil || m.ID != id || !m.Complete || m.Followers != 7101485 || m.Link != whatsmeow.NewsletterLinkPrefix+"abc" || !m.CreatedAt.Equal(created) || m.CanPost {
+		t.Fatalf("details = %+v, %v", m, err)
+	}
+	if err = b.syncChannelList(ctx, b.cur()); err != nil {
+		t.Fatal(err)
+	}
+	list, err = b.ListChannels(ctx)
+	if err != nil || len(list) != 1 || list[0].Channel == nil || *list[0].Channel != m {
+		t.Fatalf("sparse refresh lost details: %+v, %v", list, err)
+	}
+	if err = b.UpdateChannel(ctx, id, model.ChannelEdit{Reactions: "basic"}); !errors.Is(err, model.ErrUnsupported) || probe.changes != nil {
+		t.Fatalf("subscriber edited channel: %v", err)
+	}
+	wa.newsletter = func(context.Context, types.JID) (*types.NewsletterMetadata, error) {
+		return channelMeta("6@newsletter", "Other", false), nil
+	}
+	for _, bad := range []string{id, "5@g.us", "@newsletter"} {
+		if _, err = b.ChannelDetails(ctx, bad); !errors.Is(err, model.ErrInvalid) {
+			t.Errorf("accepted mismatched id %q: %v", bad, err)
+		}
+	}
+}
+
+func TestChannelOwnerDetailsAndEdits(t *testing.T) {
+	const id = "4@newsletter"
+	ctx := context.Background()
+	sparse := channelMeta(id, "Weather", false)
+	sparse.ViewerMeta.Role = types.NewsletterRoleOwner
+	b, wa := newChannelFake(t, []*types.NewsletterMetadata{sparse}, nil)
+	probe := &directoryProbe{channelFakeWA: wa}
+	setClient(b, probe)
+	if err := b.syncChannelList(ctx, b.cur()); err != nil {
+		t.Fatal(err)
+	}
+	wa.newsletter = func(context.Context, types.JID) (*types.NewsletterMetadata, error) {
+		m := channelMeta(id, "Weather", false)
+		m.ViewerMeta = nil
+		return m, nil
+	}
+	m, err := b.ChannelDetails(ctx, id)
+	if err != nil || !m.Complete || !m.CanPost || !m.Owner || m.Followers != 0 {
+		t.Fatalf("owner details = %+v, %v", m, err)
+	}
+	empty := "  "
+	for _, bad := range []model.ChannelEdit{{}, {Name: &empty}, {Reactions: "invalid"}, {Photo: []byte("bad")}} {
+		if err = b.UpdateChannel(ctx, id, bad); !errors.Is(err, model.ErrInvalid) || probe.changes != nil {
+			t.Fatalf("accepted %+v: %v", bad, err)
+		}
+	}
+	desc := "  Forecasts  "
+	if err = b.UpdateChannel(ctx, id, model.ChannelEdit{Description: &desc}); err != nil || probe.changes["description"] != "Forecasts" {
+		t.Fatalf("description: %+v, %v", probe.changes, err)
+	}
+	if err = b.UpdateChannel(ctx, id, model.ChannelEdit{Reactions: "none"}); err != nil || probe.changes["settings"].(map[string]any)["reaction_codes"].(map[string]string)["value"] != "none" {
+		t.Fatalf("reaction preference: %+v, %v", probe.changes, err)
+	}
+	probe.fail = errors.New("offline")
+	if err = b.UpdateChannel(ctx, id, model.ChannelEdit{Reactions: "all"}); !errors.Is(err, probe.fail) {
+		t.Fatal(err)
+	}
+	list, err := b.ListChannels(ctx)
+	if err != nil || len(list) != 1 || list[0].Channel == nil || list[0].Channel.Description != "Forecasts" || list[0].Channel.Reactions != "none" {
+		t.Fatalf("saved before success: %+v, %v", list, err)
 	}
 }
