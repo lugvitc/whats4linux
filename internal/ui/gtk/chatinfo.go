@@ -114,6 +114,7 @@ func toggleChatInfo(h *Host, chat model.Chat) {
 // chatInfoPanel is one open info panel. Main thread only.
 type chatInfoPanel struct {
 	timerRequested bool
+	addRequested   bool
 	h              *Host
 	chat           model.Chat
 	kind           infoKind
@@ -404,6 +405,19 @@ func (p *chatInfoPanel) refresh() {
 		safeCall("info section "+p.ids[i]+" Refresh", s.Refresh)
 	}
 	p.showRequestedTimer()
+	p.showRequestedMembers()
+}
+
+func (p *chatInfoPanel) showRequestedMembers() {
+	if !p.addRequested || !p.loaded || p.closed {
+		return
+	}
+	p.addRequested = false
+	if p.canManage(model.AddMembers) {
+		p.addMembersPage()
+	} else {
+		p.h.Toast(i18n.T("You don’t have permission to add members to this group"))
+	}
 }
 
 func (p *chatInfoPanel) showRequestedTimer() {

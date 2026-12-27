@@ -626,6 +626,7 @@ func (v *ChatView) Open(chat model.Chat) {
 	if chat.IsDefaultSub && hasCommunitySection(chat) && chat.Name == chat.ParentName {
 		chat.Name = i18n.T("Announcements")
 	}
+	v.applyChatTheme(chat.ID)
 	v.name.SetText(chat.Name)
 	v.isGroup = chat.Kind == model.ChatGroup
 	// Show the parent community between typing updates.

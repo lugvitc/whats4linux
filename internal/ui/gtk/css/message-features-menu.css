@@ -24,7 +24,6 @@ popover.message-menu.motion-again > contents { animation: menu-open-again 160ms 
 }
 
 popover.message-menu > contents { min-width: 224px; }
-popover.header-chat-menu > contents { min-width: 236px; }
 popover.header-chat-menu separator { margin: 6px 8px; background: @divider; }
 .dark popover.header-chat-menu separator { background: @divider_dark; }
 .dark popover.chat-menu > contents,
@@ -90,3 +89,7 @@ popover.message-menu button.msg-action.danger { color: @destructive; }
 .msg-delete-buttons > button.msg-delete-button.danger { border-color: @destructive; background: none; color: @destructive; }
 .dark .msg-delete-buttons > button.msg-delete-button.danger { border-color: @destructive_dark; color: @destructive_dark; }
 .msg-delete-buttons > button.msg-delete-button.danger:hover { background: alpha(currentColor,0.17); }
+
+popover.header-chat-menu > contents { min-width: 208px; padding: 6px; }
+popover.header-chat-menu button.msg-action { min-height: 20px; padding: 7px 8px; border-radius: 9px; }
+.dark popover.header-chat-menu > contents { background-color: #1f2020; }

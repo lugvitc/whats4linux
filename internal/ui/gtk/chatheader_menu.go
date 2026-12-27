@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -25,15 +26,25 @@ type chatHeaderMenuItem struct {
 	icon        iconDef
 	run         func()
 	breakBefore bool
+	children    []chatHeaderMenuItem
 }
 
 func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 	items := make([]chatHeaderMenuItem, 0, 7)
 	add := func(label string, icon iconDef, run func()) {
-		items = append(items, chatHeaderMenuItem{label, icon, run, false})
+		items = append(items, chatHeaderMenuItem{label: label, icon: icon, run: run})
 	}
 	kind, hasInfo := infoKindOf(chat)
 	channel := hasInfo && kind == infoChannel
+	onChat := !channel && selectableChat(chat) && h.chat != nil
+	if _, ok := h.Backend().(model.GroupManager); ok && onChat && chat.Kind == model.ChatGroup && !chat.IsDefaultSub && !chat.IsParent {
+		add(i18n.T("Add member"), iconCallPerson, func() {
+			if p := openChatInfo(h, chat); p != nil {
+				p.addRequested = true
+				p.showRequestedMembers()
+			}
+		})
+	}
 	if hasInfo {
 		label := i18n.T("Contact info")
 		switch {
@@ -53,7 +64,7 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 	if channel && chat.Channel != nil {
 		return appendChannelMenu(h, chat, items)
 	}
-	if !channel && selectableChat(chat) && h.chat != nil {
+	if onChat {
 		add(i18n.T("Select messages"), iconMessageSelect, func() {
 			if h.chat.ChatID() == chat.ID {
 				h.chat.selectMessages(true)
@@ -73,6 +84,12 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 				}
 			})
 		})
+		if _, ok := h.Backend().(model.TimedMuter); ok && onChat && !muted && h.sidebar != nil {
+			for _, opt := range view.MuteOptions() {
+				i := len(items) - 1
+				items[i].children = append(items[i].children, chatHeaderMenuItem{label: opt.Label(), icon: iconHeaderTimer, run: func() { h.sidebar.setMuted(chat.ID, true, opt) }})
+			}
+		}
 	}
 	if _, ok := h.Backend().(model.DisappearingSetter); ok && hasDisappearingTimer(chat) {
 		add(i18n.T("Disappearing messages"), iconHeaderTimer, func() {
@@ -82,7 +99,13 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 			}
 		})
 	}
+	if onChat {
+		items = append(items, conversationMenu(h, chat)...)
+	}
 	cut := len(items)
+	if _, ok := h.Backend().(localHistory); ok && onChat {
+		add(i18n.T("Clear chat"), iconMsgDelete, func() { clearConversation(h, chat) })
+	}
 	switch {
 	case channel:
 		if t := channelTabs[h]; t != nil && t.browse.svc != nil && t.browse.follows(chat.ID) {
@@ -164,8 +187,13 @@ func toggleChatHeaderMenu(h *Host, chat model.Chat) {
 	if v.headerMenu == nil {
 		return
 	}
+	v.showHeaderItems(h, chat, chatHeaderMenuItems(h, chat))
+	showPopover(v.headerMenu)
+}
+
+func (v *ChatView) showHeaderItems(h *Host, chat model.Chat, items []chatHeaderMenuItem) {
 	box := gtk.NewBox(gtk.OrientationVertical, 0)
-	for _, item := range chatHeaderMenuItems(h, chat) {
+	for _, item := range items {
 		if item.breakBefore {
 			sep := gtk.NewSeparator(gtk.OrientationHorizontal)
 			box.Append(sep)
@@ -174,13 +202,27 @@ func toggleChatHeaderMenu(h *Host, chat model.Chat) {
 		btn.AddCSSClass("flat")
 		btn.AddCSSClass("msg-action")
 		row := gtk.NewBox(gtk.OrientationHorizontal, 12)
-		row.Append(newIcon(item.icon, 20, "msg-action-icon"))
+		row.Append(newIcon(item.icon, 18, "msg-action-icon"))
 		label := gtk.NewLabel(item.label)
 		label.SetXAlign(0)
 		label.SetHExpand(true)
+		label.SetEllipsize(pango.EllipsizeEnd)
+		label.SetMaxWidthChars(28)
 		row.Append(label)
+		if len(item.children) > 0 {
+			row.Append(newIcon(iconLightboxNext, 14, ""))
+		}
 		btn.SetChild(row)
 		btn.ConnectClicked(func() {
+			if len(item.children) > 0 {
+				back := chatHeaderMenuItem{label: item.label, icon: iconGoBack, run: func() { v.showHeaderItems(h, chat, items) }}
+				v.showHeaderItems(h, chat, append([]chatHeaderMenuItem{back}, item.children...))
+				return
+			}
+			if item.icon == iconGoBack {
+				item.run()
+				return
+			}
 			v.headerMenu.Popdown()
 			if current, ok := h.OpenChat(); ok && current.ID == chat.ID {
 				item.run()
@@ -188,6 +230,16 @@ func toggleChatHeaderMenu(h *Host, chat model.Chat) {
 		})
 		box.Append(btn)
 	}
-	v.headerMenu.SetChild(box)
-	showPopover(v.headerMenu)
+	height := max(130, h.Window().Height()-97)
+	_, natural, _, _ := box.Measure(gtk.OrientationVertical, -1)
+	if natural <= height {
+		v.headerMenu.SetChild(box)
+		return
+	}
+	scroll := gtk.NewScrolledWindow()
+	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
+	scroll.SetPropagateNaturalHeight(true)
+	scroll.SetMaxContentHeight(height)
+	scroll.SetChild(box)
+	v.headerMenu.SetChild(scroll)
 }

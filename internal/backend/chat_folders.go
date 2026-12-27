@@ -153,6 +153,7 @@ func (b *Backend) folderEvent(event any) {
 
 // ChatFolders returns an independent snapshot. No I/O on the GTK thread.
 func (b *Backend) ChatFolders() model.ChatFolders {
+	overrides := b.chatOptions("favourite")
 	s := b.folders()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -172,6 +173,18 @@ func (b *Backend) ChatFolders() model.ChatFolders {
 		case waSyncAction.LabelEditAction_CUSTOM:
 			if l.name != "" {
 				out.Custom = append(out.Custom, model.ChatFolder{ID: id, Name: l.name, Chats: maps.Clone(l.chats)})
+			}
+		}
+	}
+	for id, value := range overrides {
+		if on, ok := value.(bool); ok {
+			if on {
+				if out.Favorites == nil {
+					out.Favorites = map[string]bool{}
+				}
+				out.Favorites[id] = true
+			} else {
+				delete(out.Favorites, id)
 			}
 		}
 	}

@@ -93,22 +93,28 @@ var iconMessageSelect = iconDef{24, "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 
 func appendChannelMenu(h *Host, c model.Chat, items []chatHeaderMenuItem) []chatHeaderMenuItem {
 	m := *c.Channel
 	if m.CanPost {
-		items = append(items, chatHeaderMenuItem{i18n.T("Channel settings"), iconSettingsGear, func() { channelSettings(h, m) }, false})
+		items = append(items, chatHeaderMenuItem{i18n.T("Channel settings"), iconSettingsGear, func() { channelSettings(h, m) }, false, nil})
 	}
 	items = append(items,
-		chatHeaderMenuItem{i18n.T("Select updates"), iconMessageSelect, func() { h.chat.selectMessages(true) }, false},
-		chatHeaderMenuItem{i18n.T("Close channel"), iconSidePanelClose, func() { closeChannel(h, c.ID) }, false},
-		chatHeaderMenuItem{i18n.T("Report"), iconInfoReport, func() { showConfirm(h, reportNotice(infoChannel, c.Name, false), func(bool, bool) {}) }, true})
+		chatHeaderMenuItem{i18n.T("Select updates"), iconMessageSelect, func() { h.chat.selectMessages(true) }, false, nil},
+		chatHeaderMenuItem{i18n.T("Close channel"), iconSidePanelClose, func() { closeChannel(h, c.ID) }, false, nil},
+		chatHeaderMenuItem{i18n.T("Report"), iconInfoReport, func() { showConfirm(h, reportNotice(infoChannel, c.Name, false), func(bool, bool) {}) }, true, nil})
 	if t := channelTabs[h]; !m.CanPost && t != nil && t.browse.svc != nil && t.browse.follows(c.ID) {
-		items = append(items, chatHeaderMenuItem{i18n.T("Unfollow"), iconHeaderExit, func() { t.browse.follow(m) }, false})
+		items = append(items, chatHeaderMenuItem{i18n.T("Unfollow"), iconHeaderExit, func() { t.browse.follow(m) }, false, nil})
 	}
 	return items
 }
 
 // Close just this timeline. ChatView.Close is for logout and drops all drafts.
 func closeChannel(h *Host, id string) {
+	if isChannelID(id) {
+		closeConversation(h, id)
+	}
+}
+
+func closeConversation(h *Host, id string) {
 	v := h.chat
-	if v == nil || v.ChatID() != id || !isChannelID(id) {
+	if v == nil || v.ChatID() != id || id == "" {
 		return
 	}
 	if draft := v.input.text(); draft != "" {
