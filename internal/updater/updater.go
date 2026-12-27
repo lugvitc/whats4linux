@@ -316,11 +316,17 @@ func compareNightly(current string, latest Release) int {
 	if isDevVersion(c) {
 		return -1
 	}
-	// Compare immutable BuildID when the installed build carries "+<unix-ts>".
-	if _, cTS, hasCTS := strings.Cut(c, "+"); hasCTS && latest.BuildID != "" {
-		if _, lTS, hasLTS := strings.Cut(latest.BuildID, "+"); hasLTS {
-			cn, cerr := strconv.ParseInt(cTS, 10, 64)
-			ln, lerr := strconv.ParseInt(lTS, 10, 64)
+	// Strip any build metadata and compare calendar dates first.
+	cBase, cRun, hasCRun := strings.Cut(c, "+")
+	cmp := CompareVersions(cBase, latest.Version)
+	if cmp != 0 {
+		return cmp
+	}
+	// Same date: compare the immutable "+<run>" build number suffix when present.
+	if hasCRun && latest.BuildID != "" {
+		if _, lRun, hasLRun := strings.Cut(latest.BuildID, "+"); hasLRun {
+			cn, cerr := strconv.ParseInt(cRun, 10, 64)
+			ln, lerr := strconv.ParseInt(lRun, 10, 64)
 			if cerr == nil && lerr == nil {
 				switch {
 				case cn < ln:
@@ -333,9 +339,6 @@ func compareNightly(current string, latest Release) int {
 			}
 		}
 	}
-	// Strip any build metadata before comparing calendar dates.
-	cBase, _, _ := strings.Cut(c, "+")
-	cmp := CompareVersions(cBase, latest.Version)
 	if cmp == 0 && latest.BuildID != latest.Version && cBase == c {
 		return -1 // One update from an older nightly without a build ID.
 	}

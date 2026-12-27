@@ -300,22 +300,27 @@ func newSettingsUpdatesSection(sc *settingsCtx) gtk.Widgetter {
 					}
 					progress.SetFraction(1)
 					setStatus(i18n.T("Verified. Launching update…"))
-					shouldQuit, applyErr := updater.Apply(dest)
-					mgr.FinishApply(applyErr)
-					if applyErr != nil {
-						renderSnapshot(mgr.Snapshot())
-						setStatus(i18n.Tf("Couldn't launch update: %v", applyErr))
-						return
-					}
-					if shouldQuit {
-						if sc.Host.u != nil && sc.Host.u.app != nil {
-							sc.Host.u.app.Quit()
-						} else {
+					go func() {
+						shouldQuit, applyErr := updater.Apply(dest)
+						mgr.FinishApply(applyErr)
+						sc.Host.Context().Post(func() {
+							if applyErr != nil {
+								renderSnapshot(mgr.Snapshot())
+								setStatus(i18n.Tf("Couldn't launch update: %v", applyErr))
+								return
+							}
+							if shouldQuit {
+								if sc.Host.u != nil && sc.Host.u.app != nil {
+									sc.Host.u.app.Quit()
+								} else {
+									renderSnapshot(mgr.Snapshot())
+									setStatus(i18n.T("Update launched. Close Whats4Linux to complete installation."))
+								}
+								return
+							}
 							renderSnapshot(mgr.Snapshot())
-							setStatus(i18n.T("Update launched. Close Whats4Linux to complete installation."))
-						}
-						return
-					}
+						})
+					}()
 					renderSnapshot(mgr.Snapshot())
 					setStatus(i18n.Tf("Downloaded and verified: %s", dest))
 				})
