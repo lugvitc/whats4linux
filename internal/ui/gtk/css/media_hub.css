@@ -81,12 +81,22 @@ button.media-hub-tab:hover {
 }
 
 button.media-hub-tab.active {
-	color: @accent;
-	border-bottom-color: @accent;
+	color: @action;
+	border-bottom-color: @action;
 	font-weight: 600;
 }
 
+.dark button.media-hub-tab.active {
+	color: @accent;
+	border-bottom-color: @accent;
+}
+
 button.media-hub-action-active {
+	background-color: alpha(@action, 0.14);
+	color: @action;
+}
+
+.dark button.media-hub-action-active {
 	background-color: alpha(@accent, 0.14);
 	color: @accent;
 }
@@ -96,7 +106,7 @@ button.media-hub-action-active {
 	min-height: 36px;
 	padding: 0 8px 0 14px;
 	border-radius: 999px;
-	border: 1.5px solid @accent;
+	border: 1.5px solid @action;
 	background-color: @panel;
 }
 
@@ -223,7 +233,7 @@ button.media-hub-sel-icon-btn:disabled {
 }
 
 button.media-hub-sel-fwd-btn {
-	background-color: @accent;
+	background-color: @action;
 	border: none;
 	border-radius: 999px;
 	min-width: 44px;
@@ -277,7 +287,7 @@ button.media-hub-sel-fwd-btn:disabled {
 }
 
 .media-hub-search:focus-within {
-	border-color: @accent;
+	border-color: @action;
 }
 
 button.media-hub-chip {
@@ -306,8 +316,8 @@ button.media-hub-chip:hover {
 }
 
 button.media-hub-chip.active {
-	background-color: @accent;
-	border-color: @accent;
+	background-color: @action;
+	border-color: @action;
 	color: @on_accent;
 }
 
@@ -363,14 +373,14 @@ button.media-hub-chip:disabled {
 }
 
 .media-hub-radio.checked {
-	border-color: @accent;
+	border-color: @action;
 }
 
 .media-hub-radio-dot {
 	min-width: 8px;
 	min-height: 8px;
 	border-radius: 999px;
-	background-color: @accent;
+	background-color: @action;
 }
 
 button.media-hub-menu-item {
@@ -412,11 +422,11 @@ button.media-hub-menu-item:hover {
 }
 
 .media-hub-tile-frame:hover {
-	border-color: alpha(@accent, 0.7);
+	border-color: alpha(@action, 0.7);
 }
 
 .media-hub-tile-frame.selected {
-	border-color: @accent;
+	border-color: @action;
 }
 
 button.media-hub-tile {
@@ -468,8 +478,8 @@ button.media-hub-tile {
 }
 
 .media-hub-tile-check.checked {
-	background-color: @accent;
-	border-color: @accent;
+	background-color: @action;
+	border-color: @action;
 	color: @on_accent;
 }
 
@@ -534,7 +544,7 @@ button.media-hub-tile-menu-btn:hover {
 }
 
 .media-hub-cell.selected {
-	background-color: alpha(@accent, 0.12);
+	background-color: alpha(@action, 0.12);
 }
 
 .media-hub-col-title {
@@ -626,8 +636,8 @@ button.media-hub-tile-menu-btn:hover {
 }
 
 .media-hub-row-card.selected {
-	border-color: @accent;
-	background-color: alpha(@accent, 0.12);
+	border-color: @action;
+	background-color: alpha(@action, 0.12);
 }
 
 button.media-hub-row {
@@ -645,7 +655,7 @@ button.media-hub-row {
 	margin: 0;
 	border-radius: 10px;
 	background-color: @hover;
-	color: @accent;
+	color: @action;
 }
 
 .dark .media-hub-row-icon-box {
@@ -675,7 +685,7 @@ button.media-hub-row {
 
 .media-hub-row-url {
 	font-size: 12px;
-	color: @accent;
+	color: @action;
 }
 
 .media-hub-row-meta {
@@ -699,8 +709,8 @@ button.media-hub-row {
 }
 
 .media-hub-row-check.checked {
-	background-color: @accent;
-	border-color: @accent;
+	background-color: @action;
+	border-color: @action;
 	color: @on_accent;
 }
 
@@ -749,7 +759,7 @@ button.media-hub-row:focus-visible,
 button.media-hub-menu-item:focus-visible,
 button.media-viewer-btn:focus-visible,
 button.media-viewer-thumb:focus-visible {
-	outline: 2px solid alpha(@accent, 0.85);
+	outline: 2px solid alpha(@action, 0.85);
 	outline-offset: 2px;
 }
 
@@ -789,5 +799,5 @@ button.media-viewer-thumb {
 }
 
 button.media-viewer-thumb.active {
-	border-color: @accent;
+	border-color: @action;
 }

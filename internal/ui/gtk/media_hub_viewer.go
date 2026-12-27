@@ -101,8 +101,8 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 		b := gtk.NewButton()
 		b.AddCSSClass("media-viewer-btn")
 		b.SetChild(newIcon(ic, 20, ""))
-		b.SetTooltipText(i18n.T(tip))
-		setAccessibleLabel(b, i18n.T(tip))
+		b.SetTooltipText(tip)
+		setAccessibleLabel(b, tip)
 		b.SetCursorFromName("pointer")
 		b.ConnectClicked(fn)
 		return b
@@ -114,10 +114,10 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 		t.h.JumpToMessage(m.ChatID, m.ID, nil)
 	}
 
-	header.Append(makeBtn(viewerIconChat, "Go to message", func() {
+	header.Append(makeBtn(viewerIconChat, i18n.T("Go to message"), func() {
 		jumpToMsg(list[idx])
 	}))
-	header.Append(makeBtn(viewerIconReply, "Reply", func() {
+	header.Append(makeBtn(viewerIconReply, i18n.T("Reply"), func() {
 		jumpToMsg(list[idx])
 	}))
 
@@ -136,7 +136,7 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 			setAccessibleLabel(starBtn, i18n.T("Star"))
 		}
 	}
-	starBtn = makeBtn(viewerIconStarOutline, "Star", func() {
+	starBtn = makeBtn(viewerIconStarOutline, i18n.T("Star"), func() {
 		cur := idx
 		m := list[cur]
 		next := !m.Starred
@@ -152,15 +152,15 @@ func (t *mediaHubTab) openViewer(items []model.Message, startIdx int) {
 	})
 	header.Append(starBtn)
 
-	header.Append(makeBtn(viewerIconForward, "Forward", func() {
+	header.Append(makeBtn(viewerIconForward, i18n.T("Forward"), func() {
 		m := list[idx]
 		openForwardDialog(t.h, model.Chat{ID: m.ChatID}, m)
 	}))
-	header.Append(makeBtn(viewerIconDL, "Download", func() {
+	header.Append(makeBtn(viewerIconDL, i18n.T("Download"), func() {
 		m := list[idx]
 		saveMediaToDownloads(t.h, model.Chat{ID: m.ChatID}, m)
 	}))
-	header.Append(makeBtn(viewerIconClose, "Close", func() {
+	header.Append(makeBtn(viewerIconClose, i18n.T("Close"), func() {
 		t.closeViewer()
 	}))
 	root.Append(header)

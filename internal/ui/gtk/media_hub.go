@@ -628,15 +628,15 @@ func (t *mediaHubTab) buildOverlayCard() *gtk.Box {
 	chipsRow := gtk.NewBox(gtk.OrientationHorizontal, 6)
 	clear(t.filterBtns)
 	filters := []struct{ id, label string }{
-		{mediaFilterAll, "All"},
-		{mediaFilterPhotos, "Photos"},
-		{mediaFilterVideos, "Videos"},
-		{mediaFilterGIFs, "GIFs"},
-		{mediaFilterStarred, "Starred"},
+		{mediaFilterAll, i18n.T("All")},
+		{mediaFilterPhotos, i18n.T("Photos")},
+		{mediaFilterVideos, i18n.T("Videos")},
+		{mediaFilterGIFs, i18n.T("GIFs")},
+		{mediaFilterStarred, i18n.T("Starred")},
 	}
 	for _, f := range filters {
 		fid := f.id
-		fb := gtk.NewButtonWithLabel(i18n.T(f.label))
+		fb := gtk.NewButtonWithLabel(f.label)
 		fb.AddCSSClass("media-hub-chip")
 		fb.SetCursorFromName("pointer")
 		if fid == t.filter {
@@ -809,9 +809,9 @@ func (t *mediaHubTab) buildSortPopover(parent gtk.Widgetter) *gtk.Popover {
 	box.Append(sentHdr)
 
 	senderOpts := []struct{ id, label string }{
-		{mediaSenderAll, "All"},
-		{mediaSenderYou, "You"},
-		{mediaSenderOthers, "Others"},
+		{mediaSenderAll, i18n.T("All")},
+		{mediaSenderYou, i18n.T("You")},
+		{mediaSenderOthers, i18n.T("Others")},
 	}
 	for _, o := range senderOpts {
 		oid := o.id
@@ -821,7 +821,7 @@ func (t *mediaHubTab) buildSortPopover(parent gtk.Widgetter) *gtk.Popover {
 		row := gtk.NewBox(gtk.OrientationHorizontal, 10)
 		radio := newMediaRadio(oid == t.senderFilter)
 		t.senderChecks[oid] = radio
-		lbl := gtk.NewLabel(i18n.T(o.label))
+		lbl := gtk.NewLabel(o.label)
 		lbl.SetXAlign(0)
 		lbl.SetHExpand(true)
 		row.Append(radio)
@@ -850,9 +850,9 @@ func (t *mediaHubTab) buildSortPopover(parent gtk.Widgetter) *gtk.Popover {
 	box.Append(sortHdr)
 
 	opts := []struct{ id, label string }{
-		{mediaSortNewest, "Newest"},
-		{mediaSortOldest, "Oldest"},
-		{mediaSortLargest, "Largest"},
+		{mediaSortNewest, i18n.T("Newest")},
+		{mediaSortOldest, i18n.T("Oldest")},
+		{mediaSortLargest, i18n.T("Largest")},
 	}
 	for _, o := range opts {
 		oid := o.id
@@ -862,7 +862,7 @@ func (t *mediaHubTab) buildSortPopover(parent gtk.Widgetter) *gtk.Popover {
 		row := gtk.NewBox(gtk.OrientationHorizontal, 10)
 		radio := newMediaRadio(oid == t.sortMode)
 		t.sortChecks[oid] = radio
-		lbl := gtk.NewLabel(i18n.T(o.label))
+		lbl := gtk.NewLabel(o.label)
 		lbl.SetXAlign(0)
 		lbl.SetHExpand(true)
 		row.Append(radio)
@@ -1606,7 +1606,7 @@ func (t *mediaHubTab) buildItemMenuPopover(parent gtk.Widgetter, m model.Message
 		btn.SetCursorFromName("pointer")
 		row := gtk.NewBox(gtk.OrientationHorizontal, 10)
 		row.Append(newIcon(ic, 16, ""))
-		lbl := gtk.NewLabel(i18n.T(label))
+		lbl := gtk.NewLabel(label)
 		lbl.SetXAlign(0)
 		row.Append(lbl)
 		btn.SetChild(row)
@@ -1618,20 +1618,20 @@ func (t *mediaHubTab) buildItemMenuPopover(parent gtk.Widgetter, m model.Message
 	}
 
 	if includeOpenLink && link != "" {
-		addItem(iconMediaHubOpenExt, "Open link", func() {
+		addItem(iconMediaHubOpenExt, i18n.T("Open link"), func() {
 			openLink(link)
 		})
 	}
-	addItem(iconMediaChat, "Go to message", func() {
+	addItem(iconMediaChat, i18n.T("Go to message"), func() {
 		t.closeOverlay()
 		if t.h != nil {
 			t.h.JumpToMessage(m.ChatID, m.ID, nil)
 		}
 	})
 	if starrerOf(t.h) != nil && (m.Starred || canStar(m)) {
-		starLabel := "Star"
+		starLabel := i18n.T("Star")
 		if m.Starred {
-			starLabel = "Unstar"
+			starLabel = i18n.T("Unstar")
 		}
 		addItem(iconMediaStar, starLabel, func() {
 			next := !m.Starred
@@ -1642,12 +1642,12 @@ func (t *mediaHubTab) buildItemMenuPopover(parent gtk.Widgetter, m model.Message
 		})
 	}
 	if forwarderOf(t.h) != nil {
-		addItem(iconMediaForward, "Forward", func() {
+		addItem(iconMediaForward, i18n.T("Forward"), func() {
 			openForwardDialog(t.h, model.Chat{ID: m.ChatID}, m)
 		})
 	}
 	if m.Kind == model.KindImage || m.Kind == model.KindVideo || m.Kind == model.KindDocument || m.Media != nil {
-		addItem(iconMediaDL, "Download", func() {
+		addItem(iconMediaDL, i18n.T("Download"), func() {
 			saveMediaToDownloads(t.h, model.Chat{ID: m.ChatID}, m)
 		})
 	}
