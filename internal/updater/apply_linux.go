@@ -79,7 +79,7 @@ func copyFile(src, dst string) error {
 
 func replaceFile(src, dst string) error {
 	if err := os.Rename(src, dst); err == nil {
-		return nil
+		return os.Chmod(dst, 0o755)
 	}
 	dir := filepath.Dir(dst)
 	tmp, err := os.CreateTemp(dir, ".w4l-appimage-*.tmp")
