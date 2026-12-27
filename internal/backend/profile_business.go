@@ -165,7 +165,7 @@ func buildBusinessProfileDelta(update model.BusinessProfileUpdate) (waBinary.Nod
 	if err := update.Validate(); err != nil {
 		return waBinary.Node{}, err
 	}
-	children := make([]waBinary.Node, 0, 5)
+	children := make([]waBinary.Node, 0, 6)
 	if update.Address != nil {
 		children = append(children, waBinary.Node{Tag: "address", Content: []byte(*update.Address)})
 	}
@@ -182,6 +182,21 @@ func buildBusinessProfileDelta(update model.BusinessProfileUpdate) (waBinary.Nod
 		for _, website := range *update.Websites {
 			children = append(children, waBinary.Node{Tag: "website", Content: []byte(website)})
 		}
+	}
+	if update.Categories != nil {
+		cats := make([]waBinary.Node, 0, len(*update.Categories))
+		for _, c := range *update.Categories {
+			name := strings.TrimSpace(c.Name)
+			if name == "" {
+				continue
+			}
+			attrs := waBinary.Attrs{}
+			if id := strings.TrimSpace(c.ID); id != "" {
+				attrs["id"] = id
+			}
+			cats = append(cats, waBinary.Node{Tag: "category", Attrs: attrs, Content: []byte(name)})
+		}
+		children = append(children, waBinary.Node{Tag: "categories", Content: cats})
 	}
 	if update.Hours != nil {
 		children = append(children, buildBusinessHoursNode(*update.Hours))

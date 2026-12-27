@@ -36,7 +36,7 @@ type selfProfilePage struct {
 
 	business     *gtk.Box
 	businessData *model.BusinessProfile
-	bizCategory  *gtk.Label
+	bizCategory  *gtk.TextView
 	bizCover     *gtk.Label
 	bizCoverImg  *gtk.Picture
 	bizHours     *gtk.Box
@@ -253,10 +253,8 @@ func (p *selfProfilePage) buildBusinessSection() {
 	head.Append(badge)
 	p.business.Append(head)
 
-	categoryBlock := infoBlock()
-	categoryBlock.Append(infoLabel(i18n.T("Category"), "info-caption"))
-	p.bizCategory = infoLabel("", "info-text")
-	categoryBlock.Append(p.bizCategory)
+	categoryBlock, category := newProfileTextArea(i18n.T("Categories (one per line)"), i18n.T("Up to 3 categories"), 58)
+	p.bizCategory = category
 	p.business.Append(categoryBlock)
 
 	coverBlock := infoBlock()
@@ -492,11 +490,7 @@ func (p *selfProfilePage) applyBusiness(b model.BusinessProfile, show bool) {
 			categories = append(categories, name)
 		}
 	}
-	categoryText := i18n.T("Not set")
-	if len(categories) > 0 {
-		categoryText = strings.Join(categories, ", ")
-	}
-	p.bizCategory.SetText(categoryText)
+	setTextViewText(p.bizCategory, strings.Join(categories, "\n"))
 	if strings.TrimSpace(b.CoverPhotoID) != "" {
 		p.bizCover.SetText(i18n.T("Set on your phone"))
 		p.bizCover.SetVisible(true)
@@ -651,6 +645,33 @@ func (p *selfProfilePage) saveBusiness() {
 		p.showBizStatus(i18n.T("You can add up to two websites."))
 		return
 	}
+	catNames := make([]string, 0, 3)
+	for _, line := range strings.Split(textViewText(p.bizCategory), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			catNames = append(catNames, line)
+		}
+	}
+	if len(catNames) > 3 {
+		p.showBizStatus(i18n.T("You can add up to 3 categories."))
+		return
+	}
+	existingByName := map[string]string{}
+	if p.businessData != nil {
+		for _, c := range p.businessData.Categories {
+			name := strings.TrimSpace(c.Name)
+			if name == "" {
+				continue
+			}
+			existingByName[strings.ToLower(name)] = strings.TrimSpace(c.ID)
+		}
+	}
+	categories := make([]model.BusinessCategory, 0, len(catNames))
+	for _, name := range catNames {
+		categories = append(categories, model.BusinessCategory{
+			ID:   existingByName[strings.ToLower(name)],
+			Name: name,
+		})
+	}
 	hoursUpdate, errMsg := p.collectBusinessHours()
 	if errMsg != "" {
 		p.showBizStatus(errMsg)
@@ -664,6 +685,7 @@ func (p *selfProfilePage) saveBusiness() {
 		Address:     &address,
 		Email:       &email,
 		Websites:    &websites,
+		Categories:  &categories,
 		Hours:       &hoursUpdate,
 	}
 	ctx := context.Background()

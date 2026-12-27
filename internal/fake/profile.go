@@ -56,6 +56,9 @@ func (b *Backend) UpdateBusinessProfile(ctx context.Context, update model.Busine
 	if update.Websites != nil {
 		b.x.business.Websites = slices.Clone(*update.Websites)
 	}
+	if update.Categories != nil {
+		b.x.business.Categories = slices.Clone(*update.Categories)
+	}
 	if update.Hours != nil {
 		b.x.business.BusinessHoursTimeZone = update.Hours.TimeZone
 		hours := make([]model.BusinessHoursConfig, 0, len(update.Hours.Days))

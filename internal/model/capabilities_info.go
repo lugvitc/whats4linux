@@ -106,6 +106,7 @@ type BusinessProfileUpdate struct {
 	Email       *string
 	Description *string
 	Websites    *[]string
+	Categories  *[]BusinessCategory
 	Hours       *BusinessHoursUpdate
 }
 
@@ -120,7 +121,7 @@ var businessProfileHourModes = map[string]struct{}{
 // Validate checks u against WhatsApp's business profile rules and wraps
 // ErrInvalid.
 func (u BusinessProfileUpdate) Validate() error {
-	if u.Address == nil && u.Email == nil && u.Description == nil && u.Websites == nil && u.Hours == nil {
+	if u.Address == nil && u.Email == nil && u.Description == nil && u.Websites == nil && u.Categories == nil && u.Hours == nil {
 		return fmt.Errorf("%w: business profile update is empty", ErrInvalid)
 	}
 	if u.Address != nil && len(*u.Address) > 512 {
@@ -151,6 +152,20 @@ func (u BusinessProfileUpdate) Validate() error {
 			parsed, err := url.ParseRequestURI(website)
 			if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 				return fmt.Errorf("%w: business website is not an absolute HTTP URL", ErrInvalid)
+			}
+		}
+	}
+	if u.Categories != nil {
+		if len(*u.Categories) > 3 {
+			return fmt.Errorf("%w: business profile must contain at most 3 categories", ErrInvalid)
+		}
+		for _, c := range *u.Categories {
+			name := strings.TrimSpace(c.Name)
+			if name == "" {
+				return fmt.Errorf("%w: business category name is required", ErrInvalid)
+			}
+			if len(name) > 128 || len(c.ID) > 64 {
+				return fmt.Errorf("%w: business category is too long", ErrInvalid)
 			}
 		}
 	}

@@ -462,4 +462,75 @@ func TestBusinessProfileNotReadyAndClosed(t *testing.T) {
 	}
 }
 
+func TestUpdateBusinessProfileRequest_Categories(t *testing.T) {
+	b, f := bizFixture(t)
+	cats := []model.BusinessCategory{{ID: "1021", Name: "Restaurant"}, {Name: "Cafe"}}
+	if err := b.UpdateBusinessProfile(context.Background(), model.BusinessProfileUpdate{Categories: &cats}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.queries) != 1 {
+		t.Fatalf("queries = %d", len(f.queries))
+	}
+	node := contentNodes(t, f.queries[0].Content)[0]
+	children := contentNodes(t, node.Content)
+	if len(children) != 1 || children[0].Tag != "categories" {
+		t.Fatalf("children = %+v", node.Content)
+	}
+	catNodes := contentNodes(t, children[0].Content)
+	if len(catNodes) != 2 {
+		t.Fatalf("cat nodes = %+v", children[0].Content)
+	}
+	if catNodes[0].Tag != "category" || catNodes[0].Attrs["id"] != "1021" {
+		t.Fatalf("cat0 = %+v", catNodes[0])
+	}
+	if name, _ := catNodes[0].Content.([]byte); string(name) != "Restaurant" {
+		t.Fatalf("cat0 name = %q", name)
+	}
+	if _, ok := catNodes[1].Attrs["id"]; ok {
+		t.Fatalf("cat1 should have no id: %+v", catNodes[1].Attrs)
+	}
+	if name, _ := catNodes[1].Content.([]byte); string(name) != "Cafe" {
+		t.Fatalf("cat1 name = %q", name)
+	}
+
+	// clear categories
+	b2, f2 := bizFixture(t)
+	empty := []model.BusinessCategory{}
+	if err := b2.UpdateBusinessProfile(context.Background(), model.BusinessProfileUpdate{Categories: &empty}); err != nil {
+		t.Fatal(err)
+	}
+	node2 := contentNodes(t, f2.queries[0].Content)[0]
+	children2 := contentNodes(t, node2.Content)
+	if len(children2) != 1 || children2[0].Tag != "categories" {
+		t.Fatalf("clear children = %+v", node2.Content)
+	}
+	if got := contentNodes(t, children2[0].Content); len(got) != 0 {
+		t.Fatalf("expected empty categories, got %+v", got)
+	}
+}
+
+func TestUpdateBusinessProfileValidation_Categories(t *testing.T) {
+	b, f := bizFixture(t)
+	tooMany := []model.BusinessCategory{{Name: "A"}, {Name: "B"}, {Name: "C"}, {Name: "D"}}
+	bad := []struct {
+		name string
+		u    model.BusinessProfileUpdate
+	}{
+		{"too many", model.BusinessProfileUpdate{Categories: &tooMany}},
+		{"empty name", model.BusinessProfileUpdate{Categories: &[]model.BusinessCategory{{Name: "  "}}}},
+		{"long name", model.BusinessProfileUpdate{Categories: &[]model.BusinessCategory{{Name: strings.Repeat("x", 129)}}}},
+		{"long id", model.BusinessProfileUpdate{Categories: &[]model.BusinessCategory{{ID: strings.Repeat("1", 65), Name: "Ok"}}}},
+	}
+	for _, tc := range bad {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := b.UpdateBusinessProfile(context.Background(), tc.u); !errors.Is(err, model.ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+		})
+	}
+	if len(f.queries) != 0 {
+		t.Fatalf("sent %d queries", len(f.queries))
+	}
+}
+
 func ptrString(s string) *string { return &s }
