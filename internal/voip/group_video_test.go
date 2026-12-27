@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	meowcaller "github.com/purpshell/meowcaller"
@@ -440,34 +441,36 @@ func TestGroupPicturesGoToWhoCanBeShown(t *testing.T) {
 // The library announces our video on every acceptance of a request, also on one
 // that nobody made. Then the others are told that our camera is off.
 func TestGroupIsToldThatOurCameraIsOff(t *testing.T) {
-	s := groupTestInstall(t)
-	m := groupTestManager()
-	believe := func() { // the library: that our camera is on
-		s.voipTestSeams.mu.Lock()
-		s.sending = true
-		s.voipTestSeams.mu.Unlock()
-	}
-	told := func() int {
-		s.voipTestSeams.mu.Lock()
-		defer s.voipTestSeams.mu.Unlock()
-		return len(s.wire)
-	}
-	call := s.ring(t, m, groupTestAna, "connected")
-	if err := m.Answer(); err != nil {
-		t.Fatal(err)
-	}
-	believe()
-	m.mediaFlows(call) // corrects it as well
-	voipTestWait(t, "the first correction", func() bool { return told() == 1 })
-	believe()
-	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateDisabled})
-	time.Sleep(20 * time.Millisecond)
-	if told() != 1 {
-		t.Fatal("told although nothing was announced")
-	}
-	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateUpgradeAccept})
-	voipTestWait(t, "the correction", func() bool { return told() == 2 })
-	if m.Info().CameraOn {
-		t.Fatal("the camera went on")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := groupTestInstall(t)
+		m := groupTestManager()
+		believe := func() { // the library: that our camera is on
+			synctest.Wait() // or a check still on its way corrects it
+			s.voipTestSeams.mu.Lock()
+			s.sending = true
+			s.voipTestSeams.mu.Unlock()
+		}
+		told := func(want int, after string) {
+			t.Helper()
+			synctest.Wait()
+			if got := s.told(); len(got) != want {
+				t.Fatalf("after %s: told %v, want %d", after, got, want)
+			}
+		}
+		call := s.ring(t, m, groupTestAna, "connected")
+		if err := m.Answer(); err != nil {
+			t.Fatal(err)
+		}
+		believe()
+		m.mediaFlows(call) // corrects it as well
+		told(1, "the first sound")
+		believe()
+		m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateDisabled})
+		told(1, "a state that announces nothing")
+		m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateUpgradeAccept})
+		told(2, "the acceptance")
+		if m.Info().CameraOn {
+			t.Fatal("the camera went on")
+		}
+	})
 }
