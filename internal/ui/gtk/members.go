@@ -117,10 +117,13 @@ func jobsOf(c *Context) *avatarJobs {
 
 // memberRow is one member line.
 type memberRow struct {
+	role   *gtk.Button
 	root   *gtk.Box
 	avatar *Avatar
 	title  *gtk.Label
 	sub    *gtk.Label
+	menu   *gtk.MenuButton
+	member model.Member
 	badge  *gtk.Label
 	jid    string
 	jobs   *avatarJobs
@@ -261,6 +264,7 @@ func (s *membersSection) Refresh() {
 	s.shown = shown
 	for len(s.rows) < len(shown) {
 		r := newMemberRow(s.p.avatars)
+		r.enableManagement(s.p)
 		s.rows = append(s.rows, r)
 		s.list.Append(r.root)
 	}
@@ -273,6 +277,7 @@ func (s *membersSection) Refresh() {
 	}
 	for i, m := range shown {
 		s.rows[i].bind(m, self)
+		s.rows[i].bindManagement(s.p, m, self)
 		if row := s.list.RowAtIndex(i); row != nil {
 			setListBoxRowActivatable(row, m.JID != self) // rows are refilled in place
 			settingsA11yLabelC(row, s.rows[i].a11y)      // the row is what AT sees
@@ -301,6 +306,7 @@ func (s *membersSection) openPage(focusSearch bool) {
 	}
 	s.page = buildMembersPage(s.p.h, s.p.avatars, s.sorted, s.p.selfJID(), focusSearch)
 	page := s.page
+	page.owner = s.p
 	title := view.MembersCountLabel(max(len(s.sorted), s.p.group.ParticipantCount))
 	s.p.nav.Push(title, page.root, func() {
 		page.release()

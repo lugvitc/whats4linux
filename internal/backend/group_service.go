@@ -120,6 +120,7 @@ func toGroupInfo(gi *types.GroupInfo, self selfIDs, canon func(types.JID) types.
 	info := model.GroupInfo{
 		JID: gi.JID.ToNonAD().String(), Name: validUTF8(gi.Name), CreatedAt: gi.GroupCreated,
 		Locked: gi.IsLocked, Announce: gi.IsAnnounce, IsParent: gi.IsParent, IsDefaultSub: gi.IsDefaultSubGroup,
+		AdminAddOnly: gi.MemberAddMode == types.GroupMemberAddModeAdmin, ApproveNewMembers: gi.IsJoinApprovalRequired,
 		ParticipantCount: gi.ParticipantCount, DisappearingTimer: disappearingOf(gi.IsEphemeral, gi.DisappearingTimer),
 	}
 	if !gi.TopicDeleted {

@@ -418,7 +418,16 @@ func (s *Sidebar) newHeaderMenu() gtk.Widgetter {
 	mb.SetVAlign(gtk.AlignCenter)
 	mb.SetAlwaysShowArrow(false)
 	mb.SetChild(newIcon(iconMenu, headerIconSize, ""))
-	mb.SetMenuModel(headerMenuModel())
+	menu := headerMenuModel()
+	if _, ok := s.c.Backend.(model.GroupManager); ok {
+		menu.Prepend(i18n.T("New group"), "groups.create")
+		group := gio.NewSimpleActionGroup()
+		create := gio.NewSimpleAction("create", nil)
+		create.ConnectActivate(func(*glib.Variant) { s.ShowTab(tabChats); s.openCompose(); s.compose.newGroup() })
+		group.AddAction(create)
+		mb.InsertActionGroup("groups", group)
+	}
+	mb.SetMenuModel(menu)
 	if pop := mb.Popover(); pop != nil {
 		pop.AddCSSClass("chat-menu")
 		pop.SetHasArrow(false)

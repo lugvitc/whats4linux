@@ -1,3 +1,7 @@
+// GTK display tests (see sidebar_gtk_test.go for why they skip -race).
+
+//go:build !race
+
 package gtkui
 
 import (
@@ -5,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -16,6 +21,7 @@ func (b phoneSidebarBackend) LookupPhone(_ context.Context, q string) (model.Con
 	}
 	return model.Contact{JID: "14155550123@s.whatsapp.net", Phone: q}, nil
 }
+
 func TestUnsavedNumberDrawer(t *testing.T) {
 	testUI(t)
 	isolateExtensions(t)

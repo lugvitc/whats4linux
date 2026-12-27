@@ -228,6 +228,33 @@ every notification daemon serves. Set `GNOTIFICATION_BACKEND` (`gtk`,
   in Status. Viewed updates stay grey after a restart. Status view receipts
   follow your read receipt setting.
 
+### Message an unsaved number
+
+Open **New chat** and select the keypad in the top right. Enter the phone
+number, including the country code for international numbers, and choose
+**Start chat**. You can also paste a number into chat search and choose
+**Chat with this number**. Opening the chat saves no contact and sends no message.
+
+In a direct chat, the header shows **online** or **last seen** when WhatsApp
+shares that information. Typing and recording take priority. **Contact info**
+lists groups you have in common from the latest synced membership data.
+
+### Create and manage a group
+
+Choose **New chat → New group** or **⋮ → New group**. Select members, choose
+**Next**, then enter a name and optionally choose a photo. Review **Group
+permissions** before choosing **Create group**.
+
+Open **Group info** by clicking the conversation title. When allowed, use the
+pencil buttons to edit the group name or description, and the photo button
+to change or remove its picture. Use **Add member** to select more contacts.
+
+Admins can manage who edits group settings, sends messages and adds members
+under **Group permissions**. Turn on **Approve new members** to review join
+requests under **Pending members**. Use the menu beside a member to promote,
+demote or remove them. **Invite via link** shows a QR code and a copyable link.
+Resetting the link invalidates both the previous link and its QR code.
+
 ### Voice and video calls
 
 Call from the header of a direct chat, or choose a contact, a number or a past

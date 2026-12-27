@@ -12,6 +12,8 @@ type GroupInfo struct {
 	CreatedAt         time.Time
 	Locked            bool // only admins edit info
 	Announce          bool // only admins send
+	AdminAddOnly      bool // only admins add members
+	ApproveNewMembers bool // admins review join requests
 	ParentJID         string
 	IsParent          bool
 	IsDefaultSub      bool

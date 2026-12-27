@@ -27,6 +27,7 @@ type directory struct {
 	cancel     context.CancelFunc
 	generation int
 	onPick     func(model.Contact)
+	exclude    map[string]bool
 	onLoaded   func()
 }
 
@@ -134,6 +135,9 @@ func (d *directory) Filter(q string) {
 		return
 	}
 	d.shown = filterShareContacts(d.all, q)
+	if d.exclude != nil {
+		d.shown = slices.DeleteFunc(d.shown, func(c model.Contact) bool { return d.exclude[c.JID] })
+	}
 	keys := make([]string, len(d.shown))
 	for i, c := range d.shown {
 		keys[i] = c.JID

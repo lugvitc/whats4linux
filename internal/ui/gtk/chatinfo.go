@@ -242,6 +242,15 @@ func (p *chatInfoPanel) builtinSections() []infoSectionSpec {
 			p.mute = newMuteSection(p)
 			return p.mute
 		}},
+		{ID: "group-tools", Order: 38, New: func(*Host, model.Chat, infoNav) infoSection {
+			if p.kind == infoContact {
+				return newCommonGroups(p)
+			}
+			if p.kind != infoGroup || p.manager() == nil {
+				return nil
+			}
+			return newGroupTools(p)
+		}},
 		{ID: infoSecMembers, Order: 40, New: func(*Host, model.Chat, infoNav) infoSection {
 			if p.kind != infoGroup {
 				return nil
@@ -554,11 +563,12 @@ func onInfoEvent(h *Host, ev model.Event) {
 
 // profileSection is the avatar, name and phone / participant count.
 type profileSection struct {
-	p      *chatInfoPanel
-	root   *gtk.Box
-	avatar *Avatar
-	name   *gtk.Label
-	sub    *gtk.Label
+	p           *chatInfoPanel
+	root        *gtk.Box
+	avatar      *Avatar
+	name        *gtk.Label
+	sub         *gtk.Label
+	edit, photo *gtk.Button
 }
 
 func newProfileSection(p *chatInfoPanel) *profileSection {
@@ -582,8 +592,21 @@ func newProfileSection(p *chatInfoPanel) *profileSection {
 	if hasCommunitySection(p.chat) {
 		s.root.AddCSSClass("linked-profile")
 	}
-	s.root.Append(s.avatar.Root)
-	s.root.Append(s.name)
+	if p.kind == infoGroup && p.manager() != nil {
+		s.photo = callsButton(iconDef{24, iconAttachPhotos}, i18n.T("Change group photo"), "calls-green", p.picturePage)
+		s.photo.SetHAlign(gtk.AlignEnd)
+		s.photo.SetVAlign(gtk.AlignEnd)
+		hero := gtk.NewOverlay()
+		hero.SetHAlign(gtk.AlignCenter)
+		hero.SetChild(s.avatar.Root)
+		hero.AddOverlay(s.photo)
+		s.root.Append(hero)
+		s.edit = callsButton(iconMsgEdit, i18n.T("Edit group name"), "header-button", func() { p.editGroupText(false) })
+		s.root.Append(groupEditable(s.name, s.edit))
+	} else {
+		s.root.Append(s.avatar.Root)
+		s.root.Append(s.name)
+	}
 	s.root.Append(s.sub)
 	s.Refresh()
 	return s
@@ -594,6 +617,11 @@ func (s *profileSection) Root() gtk.Widgetter { return s.root }
 func (s *profileSection) Refresh() {
 	p := s.p
 	s.name.SetText(p.displayName())
+	if s.edit != nil {
+		can := p.canManage(model.RenameGroup)
+		s.edit.SetVisible(can)
+		s.photo.SetVisible(can)
+	}
 	sub := ""
 	switch {
 	case p.kind == infoGroup && p.group != nil:

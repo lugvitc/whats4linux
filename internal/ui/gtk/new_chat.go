@@ -49,6 +49,9 @@ func (s *Sidebar) openCompose() {
 	page.Append(dialogSearch(d.search))
 	shortcuts := gtk.NewBox(gtk.OrientationVertical, 0)
 	page.Append(shortcuts)
+	if _, ok := h.Backend().(model.GroupManager); ok {
+		shortcuts.Append(communityShortcut(i18n.T("New group"), iconNewGroup, false, d.newGroup))
+	}
 	if t := communitiesTabOf(h); t != nil {
 		if _, ok := h.Backend().(model.CommunityManager); ok {
 			shortcuts.Append(communityShortcut(i18n.T("New community"), iconNewCommunity, false, func() {

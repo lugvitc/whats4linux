@@ -15,6 +15,7 @@ import (
 // virtualised list (only the visible rows exist, so 1024 members cost a
 // screenful of widgets). Main thread only.
 type membersPage struct {
+	owner    *chatInfoPanel
 	h        *Host
 	avatars  *Context
 	root     *gtk.Box
@@ -120,6 +121,7 @@ func (p *membersPage) setupRow(obj *coreglib.Object) {
 		return
 	}
 	r := newMemberRow(p.avatars)
+	r.enableManagement(p.owner)
 	item.SetSelectable(false) // arrows move the focus only (atActivatableListView)
 	item.SetChild(r.root)
 	p.rows[obj.Native()] = r
@@ -141,6 +143,7 @@ func (p *membersPage) bindRow(obj *coreglib.Object) {
 	}
 	m := p.shown[i]
 	r.bind(m, p.self)
+	r.bindManagement(p.owner, m, p.self)
 	setListItemActivatable(item, m.JID != p.self)
 	item.SetAccessibleLabel(r.a11y) // the list item is what AT sees
 	p.rowItems[obj.Native()] = i

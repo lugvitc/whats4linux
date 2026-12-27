@@ -395,3 +395,38 @@ button.info-banner-unblock:hover {
   color: @destructive_dark;
   border-color: @destructive_dark;
 }
+
+.group-form { padding: 20px; }
+.group-setting { min-height: 40px; }
+.group-next { margin: 12px; }
+.group-description, .group-description text {
+  background: transparent;
+  color: inherit;
+}
+.group-description {
+  min-height: 110px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  padding: 12px;
+}
+.group-link { color: var(--accent); }
+button.member-option {
+  padding: 10px 16px;
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  border-radius: 8px;
+}
+button.member-option:hover { background-color: @hover; }
+.dark button.member-option:hover { background-color: @hover_dark; }
+button.group-picture {
+  min-width: 98px;
+  min-height: 98px;
+  border-radius: 999px;
+  padding: 0;
+  color: var(--accent);
+  background-color: alpha(var(--accent), 0.15);
+  border: none;
+  box-shadow: none;
+}
+button.group-picture:hover { background-color: alpha(var(--accent), 0.25); }
