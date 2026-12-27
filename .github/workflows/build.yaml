@@ -72,7 +72,7 @@ jobs:
 
   native-linux:
     name: Linux package (${{ matrix.format }})
-    if: ${{ inputs.variant != '' }}
+    if: ${{ inputs.variant != '' || github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
