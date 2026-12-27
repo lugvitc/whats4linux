@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"slices"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 const (
@@ -266,7 +268,7 @@ func (t *eventsTab) render() {
 		t.list.Append(hdr)
 	}
 	for _, ev := range upcoming {
-		dayKey := ev.StartAt.Local().Format("2006-01-02")
+		dayKey := view.Date(ev.StartAt.Local())
 		showDate := dayKey != lastDay
 		lastDay = dayKey
 		row := newEventCardRow(ev, showDate, false)
@@ -288,7 +290,7 @@ func (t *eventsTab) render() {
 
 		lastDay = ""
 		for _, ev := range past {
-			dayKey := ev.StartAt.Local().Format("2006-01-02")
+			dayKey := view.Date(ev.StartAt.Local())
 			showDate := dayKey != lastDay
 			lastDay = dayKey
 			row := newEventCardRow(ev, showDate, true)
@@ -351,12 +353,13 @@ func newEventCardRow(ev model.CalendarEvent, showDate, isPast bool) *gtk.ListBox
 	dateCol.SetSizeRequest(38, -1)
 	dateCol.SetVAlign(gtk.AlignStart)
 	if showDate && !ev.StartAt.IsZero() {
-		month := gtk.NewLabel(ev.StartAt.Local().Format("Jan"))
+		st := ev.StartAt.Local()
+		month := gtk.NewLabel(st.Month().String()[:3])
 		month.AddCSSClass("events-date-month")
 		if isPast {
 			month.AddCSSClass("past")
 		}
-		day := gtk.NewLabel(ev.StartAt.Local().Format("2"))
+		day := gtk.NewLabel(fmt.Sprintf("%d", st.Day()))
 		day.AddCSSClass("events-date-day")
 		if isPast {
 			day.AddCSSClass("past")
@@ -443,18 +446,19 @@ func formatEventTimeRange(ev model.CalendarEvent) string {
 	if ev.StartAt.IsZero() {
 		return ""
 	}
-	start := ev.StartAt.Local().Format("15:04")
+	start := view.Clock(ev.StartAt.Local())
 	if ev.EndAt.IsZero() {
 		return start
 	}
-	return start + " – " + ev.EndAt.Local().Format("15:04")
+	return start + " – " + view.Clock(ev.EndAt.Local())
 }
 
 func formatEventDateHeading(ev model.CalendarEvent) string {
 	if ev.StartAt.IsZero() {
 		return ""
 	}
-	return ev.StartAt.Local().Format("Monday, 2 January")
+	st := ev.StartAt.Local()
+	return fmt.Sprintf("%s, %s", st.Weekday(), view.Date(st))
 }
 
 func firstNonEmpty(a, b string) string {

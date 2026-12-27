@@ -11,6 +11,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 func registerEventBubble() {
@@ -236,22 +237,23 @@ func formatEventShortWhen(ev model.CalendarEvent) string {
 	}
 	st := ev.StartAt.Local()
 	now := time.Now()
-	timeStr := st.Format("3:04 PM")
+	timeStr := view.Clock(st)
 	switch {
 	case st.Year() == now.Year() && st.YearDay() == now.YearDay():
 		return i18n.T("Today") + ", " + timeStr
 	case st.Year() == now.Year() && st.YearDay() == now.AddDate(0, 0, 1).YearDay():
 		return i18n.T("Tomorrow") + ", " + timeStr
 	default:
-		return st.Format("Mon, 2 Jan") + ", " + timeStr
+		return view.Date(st) + ", " + timeStr
 	}
 }
 
 func (p *eventPart) refresh() {
 	ev := p.ev
 	if !ev.StartAt.IsZero() {
-		p.monthLbl.SetText(ev.StartAt.Local().Format("Jan"))
-		p.dayLbl.SetText(ev.StartAt.Local().Format("2"))
+		st := ev.StartAt.Local()
+		p.monthLbl.SetText(st.Month().String()[:3])
+		p.dayLbl.SetText(fmt.Sprintf("%d", st.Day()))
 		p.timeLbl.SetText(formatEventShortWhen(ev))
 		p.timeLbl.SetVisible(true)
 	} else {

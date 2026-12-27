@@ -446,6 +446,12 @@ func TestNoPrivateTimeLayouts(t *testing.T) {
 		`gtk/poll_dialog.go: build: Hour()`:   "poll end-time editor, reading the fields back",
 		`gtk/poll_dialog.go: build: Minute()`: "poll end-time editor, reading the fields back",
 
+		// Event create/edit dialog input fields (ISO date/time) and RFC 5545 .ics export.
+		`gtk/events_create.go: openEventDialog: Hour()`:            "event editor default start hour",
+		`gtk/events_create.go: openEventDialog: "2006-01-02"`:      "event editor ISO date input field",
+		`gtk/events_create.go: openEventDialog: "15:04"`:           "event editor 24h time input field",
+		`gtk/events_create.go: exportEventICS: "20060102T150405Z"`: "RFC 5545 iCalendar UTC timestamp",
+
 		// Event and scheduled-call lines are saved as message text: they
 		// keep the form of the rows already saved (TestEventTimeStoredForm
 		// in the backend).

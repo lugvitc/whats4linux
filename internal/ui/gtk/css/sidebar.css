@@ -543,6 +543,9 @@ list.events-list > row.events-row:hover {
   background-color: @sheet_dark;
 }
 list.events-list > row.events-row:selected .events-card {
+  border-color: @action;
+}
+.dark list.events-list > row.events-row:selected .events-card {
   border-color: @accent;
 }
 .events-date-gutter {
@@ -703,11 +706,19 @@ button.events-detail-rsvp-btn {
   border-color: @divider_dark;
 }
 button.events-detail-rsvp-btn.active {
+  background-color: @action;
+  color: #ffffff;
+  border-color: @action;
+}
+.dark button.events-detail-rsvp-btn.active {
   background-color: @accent;
   color: @on_accent;
   border-color: @accent;
 }
 button.events-detail-rsvp-btn:hover {
+  background-color: alpha(@action, 0.16);
+}
+.dark button.events-detail-rsvp-btn:hover {
   background-color: alpha(@accent, 0.16);
 }
 .events-detail-actions {
@@ -724,9 +735,13 @@ button.events-detail-btn-secondary {
   box-shadow: none;
 }
 button.events-detail-btn-primary {
+  background-color: @action;
+  color: #ffffff;
+  border: none;
+}
+.dark button.events-detail-btn-primary {
   background-color: @accent;
   color: @on_accent;
-  border: none;
 }
 button.events-detail-btn-primary:hover {
   opacity: 0.92;
@@ -831,7 +846,7 @@ entry.events-create-entry {
   border-radius: 10px;
   background-color: @light_secondary;
   color: @primary;
-  caret-color: @accent;
+  caret-color: @action;
   border: 1px solid @divider;
   box-shadow: none;
 }
@@ -841,6 +856,9 @@ entry.events-create-entry {
   border-color: @divider_dark;
 }
 entry.events-create-entry:focus-within {
+  border-color: @action;
+}
+.dark entry.events-create-entry:focus-within {
   border-color: @accent;
 }
 .events-create-scroll {
@@ -856,7 +874,7 @@ textview.events-create-textview,
 textview.events-create-textview text {
   background-color: transparent;
   color: @primary;
-  caret-color: @accent;
+  caret-color: @action;
 }
 .dark textview.events-create-textview,
 .dark textview.events-create-textview text {
@@ -882,6 +900,10 @@ button.events-create-submit {
   background-image: none;
   box-shadow: none;
   border: none;
+  background-color: @action;
+  color: #ffffff;
+}
+.dark button.events-create-submit {
   background-color: @accent;
   color: @on_accent;
 }
@@ -901,7 +923,7 @@ button.events-create-submit:disabled {
   min-height: 46px;
   padding: 6px 8px;
   border-radius: 10px;
-  background-color: alpha(@accent, 0.16);
+  background-color: alpha(@action, 0.16);
 }
 .event-bubble-month {
   font-size: 10px;
@@ -995,6 +1017,11 @@ button.event-bubble-action-primary {
   color: @accent;
 }
 button.event-bubble-rsvp.active {
+  background-color: @action;
+  color: #ffffff;
+  border-color: @action;
+}
+.dark button.event-bubble-rsvp.active {
   background-color: @accent;
   color: @on_accent;
   border-color: @accent;
@@ -1002,6 +1029,11 @@ button.event-bubble-rsvp.active {
 button.event-bubble-rsvp:hover,
 button.event-bubble-action:hover,
 button.event-bubble-action-primary:hover {
+  background-color: alpha(@action, 0.18);
+}
+.dark button.event-bubble-rsvp:hover,
+.dark button.event-bubble-action:hover,
+.dark button.event-bubble-action-primary:hover {
   background-color: alpha(@accent, 0.18);
 }
 >>>>>>> a44a182 (feat(events): add Events tab, interactive chat cards, edit, RSVP, and backfill)

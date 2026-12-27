@@ -45,6 +45,21 @@ var eventReminderOptions = []struct {
 	{"1 day before", 24 * 60 * 60},
 }
 
+func eventReminderLabel(offset int64) string {
+	switch offset {
+	case 15 * 60:
+		return i18n.T("15 minutes before")
+	case 30 * 60:
+		return i18n.T("30 minutes before")
+	case 60 * 60:
+		return i18n.T("1 hour before")
+	case 24 * 60 * 60:
+		return i18n.T("1 day before")
+	default:
+		return i18n.T("Never")
+	}
+}
+
 func openCreateEventDialog(h *Host, chatID string) {
 	openEventDialog(h, chatID, nil)
 }
@@ -200,7 +215,7 @@ func openEventDialog(h *Host, chatID string, editing *model.CalendarEvent) {
 	remRow.Append(remLbl)
 	remLabels := make([]string, len(eventReminderOptions))
 	for i, opt := range eventReminderOptions {
-		remLabels[i] = i18n.T(opt.label)
+		remLabels[i] = eventReminderLabel(opt.offset)
 	}
 	remDD := gtk.NewDropDownFromStrings(remLabels)
 	remDD.AddCSSClass("settings-dropdown-button")
@@ -397,12 +412,15 @@ func exportEventICS(ev model.CalendarEvent) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	if ev.StartAt.IsZero() {
+		return fmt.Errorf("event has no start time")
+	}
 	end := ev.EndAt
 	if end.IsZero() {
 		end = ev.StartAt.Add(time.Hour)
 	}
 	esc := func(s string) string {
-		r := strings.NewReplacer("\\", "\\\\", "\n", "\\n", ";", "\\;", ",", "\\,")
+		r := strings.NewReplacer("\\", "\\\\", "\r", "", "\n", "\\n", ";", "\\;", ",", "\\,")
 		return r.Replace(s)
 	}
 	ics := fmt.Sprintf("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//lugvitc//Whats4Linux//EN\r\nBEGIN:VEVENT\r\nUID:%s@whats4linux\r\nDTSTAMP:%s\r\nDTSTART:%s\r\nDTEND:%s\r\nSUMMARY:%s\r\nDESCRIPTION:%s\r\nLOCATION:%s\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
