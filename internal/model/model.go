@@ -132,13 +132,13 @@ type Message struct {
 	// loaded / none; values are immutable once attached (replace the
 	// pointer to change them). view.mergeUpdate keeps the old pointer when
 	// an update carries nil.
-	Quote       *Quote       // ReplyToID != ""
-	Media       *Media       // image/video/audio/document/sticker
+	Quote       *Quote         // ReplyToID != ""
+	Media       *Media         // image/video/audio/document/sticker
 	Poll        *Poll          // KindPoll
 	Event       *CalendarEvent // KindEvent
 	Contact     *ContactCard   // KindContact
-	LinkPreview *LinkPreview // text with a preview card
-	Reactions   *ReactionSet // nil = none loaded; empty Items = none
+	LinkPreview *LinkPreview   // text with a preview card
+	Reactions   *ReactionSet   // nil = none loaded; empty Items = none
 	// Card is the business card (buttons, list, template, interactive) of
 	// the message; nil = none. Never set on deleted or edited messages.
 	Card *BusinessCard
