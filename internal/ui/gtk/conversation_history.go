@@ -10,6 +10,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 type localHistory interface {
@@ -111,6 +112,7 @@ func writeChatLine(w io.Writer, chat model.Chat, m model.Message) error {
 	case body == "":
 		body = i18n.T("[Message omitted]")
 	}
-	_, err := fmt.Fprintf(w, "[%s] %s: %s\n", m.At.Local().Format("2006-01-02 15:04:05"), name, body)
+	at := m.At.Local()
+	_, err := fmt.Fprintf(w, "[%s, %s] %s: %s\n", view.Date(at), view.Clock(at), name, body)
 	return err
 }
