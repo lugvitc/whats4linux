@@ -10,7 +10,7 @@
 .account-active-tag {
 	font-size: 11px;
 	font-weight: 600;
-	color: @accent;
+	color: var(--accent);
 }
 
 /* Native in-window modal card (hosted by pollShowModal). */
@@ -110,7 +110,7 @@ entry.account-entry {
 }
 
 entry.account-entry:focus-within {
-	border-color: @accent;
+	border-color: var(--accent);
 }
 
 .account-swatch {
@@ -178,7 +178,7 @@ button.account-btn:hover {
 button.account-btn.primary {
 	background-color: @action;
 	border-color: @action;
-	color: @on_accent;
+	color: var(--on-accent);
 }
 
 .dark button.account-btn.primary {
