@@ -459,6 +459,14 @@ func (p *selfProfilePage) load() {
 		jid := self.JID
 		name := self.Name
 		phone := phoneFromJID(jid)
+		coverPath := ""
+		if hasBusiness && strings.TrimSpace(business.CoverPhotoID) != "" {
+			if cp, ok := host.Backend().(interface{ CoverPhotoPath(string) (string, error) }); ok {
+				if path, err := cp.CoverPhotoPath(business.CoverPhotoID); err == nil {
+					coverPath = path
+				}
+			}
+		}
 		host.Context().Post(func() {
 			if p.closed {
 				return
@@ -472,12 +480,12 @@ func (p *selfProfilePage) load() {
 			if p.avatar != nil {
 				p.avatar.Update(jid, name)
 			}
-			p.applyBusiness(business, hasBusiness)
+			p.applyBusiness(business, hasBusiness, coverPath)
 		})
 	}()
 }
 
-func (p *selfProfilePage) applyBusiness(b model.BusinessProfile, show bool) {
+func (p *selfProfilePage) applyBusiness(b model.BusinessProfile, show bool, coverPath string) {
 	if !show {
 		p.businessData = nil
 		p.business.SetVisible(false)
@@ -495,12 +503,10 @@ func (p *selfProfilePage) applyBusiness(b model.BusinessProfile, show bool) {
 		p.bizCover.SetText(i18n.T("Set on your phone"))
 		p.bizCover.SetVisible(true)
 		p.bizCoverImg.SetVisible(false)
-		if cp, ok := p.h.Backend().(interface{ CoverPhotoPath(string) (string, error) }); ok {
-			if path, err := cp.CoverPhotoPath(b.CoverPhotoID); err == nil && path != "" {
-				p.bizCoverImg.SetFilename(path)
-				p.bizCoverImg.SetVisible(true)
-				p.bizCover.SetVisible(false)
-			}
+		if coverPath != "" {
+			p.bizCoverImg.SetFilename(coverPath)
+			p.bizCoverImg.SetVisible(true)
+			p.bizCover.SetVisible(false)
 		}
 	} else {
 		p.bizCover.SetText(i18n.T("Not set"))
@@ -699,11 +705,19 @@ func (p *selfProfilePage) saveBusiness() {
 		var err error
 		var refreshed model.BusinessProfile
 		refreshedOK := false
+		coverPath := ""
 		if sp, ok := host.Backend().(model.SelfProfileService); ok {
 			err = sp.UpdateBusinessProfile(ctx, update)
 			if err == nil {
 				if b, getErr := sp.GetMyBusinessProfile(ctx); getErr == nil {
 					refreshed, refreshedOK = b, true
+					if strings.TrimSpace(refreshed.CoverPhotoID) != "" {
+						if cp, ok := host.Backend().(interface{ CoverPhotoPath(string) (string, error) }); ok {
+							if path, pErr := cp.CoverPhotoPath(refreshed.CoverPhotoID); pErr == nil {
+								coverPath = path
+							}
+						}
+					}
 				}
 			}
 		} else {
@@ -719,7 +733,7 @@ func (p *selfProfilePage) saveBusiness() {
 				return
 			}
 			if refreshedOK {
-				p.applyBusiness(refreshed, true)
+				p.applyBusiness(refreshed, true, coverPath)
 			}
 			p.showBizStatus(i18n.T("Business information saved"))
 		})
@@ -760,13 +774,15 @@ func newTimeEntry(placeholder, a11yLabel string) *gtk.Entry {
 }
 
 func (p *selfProfilePage) collectBusinessHours() (model.BusinessHoursUpdate, string) {
-	tz := "UTC"
+	tz := ""
 	if p.businessData != nil {
-		if candidate := strings.TrimSpace(p.businessData.BusinessHoursTimeZone); candidate != "" {
-			if _, err := time.LoadLocation(candidate); err == nil {
-				tz = candidate
-			}
-		}
+		tz = strings.TrimSpace(p.businessData.BusinessHoursTimeZone)
+	}
+	if tz == "" {
+		tz = "UTC"
+	}
+	if _, err := time.LoadLocation(tz); err != nil {
+		return model.BusinessHoursUpdate{}, i18n.T("Business hours timezone is invalid.")
 	}
 	days := make([]model.BusinessHoursDay, 0, len(p.bizHourRows))
 	for _, row := range p.bizHourRows {
