@@ -14,10 +14,12 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// Link and mention colors of the web UI (WhatsApp's link blue).
+// Links have the same green in plain messages, previews and media captions.
 const (
-	linkColorLight = "#027eb5"
-	linkColorDark  = "#53bdeb"
+	linkColorLight    = "#087843"
+	linkColorDark     = "#21c063"
+	mentionColorLight = "#027eb5"
+	mentionColorDark  = "#53bdeb"
 )
 
 // Placeholder lines ("📷 Photo") and quotes are drawn at reduced opacity.
@@ -28,10 +30,9 @@ const (
 
 // textStyle is what the Pango attributes of a text need besides its spans.
 type textStyle struct {
-	linkPreview bool // use the preview card accent for hyperlinks
-	dark        bool
-	phLen       int  // leading placeholder bytes drawn italic and muted
-	noHyphens   bool // breaking inside long words (URLs) adds no hyphens
+	dark      bool
+	phLen     int  // leading placeholder bytes drawn italic and muted
+	noHyphens bool // breaking inside long words (URLs) adds no hyphens
 }
 
 // rgb16 converts "#rrggbb" into Pango's 16-bit channels.
@@ -75,9 +76,9 @@ func attrSpecs(spans []view.AttrSpan, st textStyle) []attrSpec {
 			attrSpec{kind: attrItalic, start: 0, end: st.phLen},
 			attrSpec{kind: attrAlpha, start: 0, end: st.phLen, alpha: placeholderAlpha})
 	}
-	accent := linkColorLight
+	link, mention := linkColorLight, mentionColorLight
 	if st.dark {
-		accent = linkColorDark
+		link, mention = linkColorDark, mentionColorDark
 	}
 	for _, sp := range spans {
 		add := func(k attrKind) { out = append(out, attrSpec{kind: k, start: sp.Start, end: sp.End}) }
@@ -93,18 +94,11 @@ func attrSpecs(spans []view.AttrSpan, st textStyle) []attrSpec {
 		if sp.Mono {
 			add(attrMono)
 		}
-		if sp.Link != "" || sp.Mention != "" {
-			color := accent
-			if st.linkPreview && sp.Link != "" {
-				color = "#087843"
-				if st.dark {
-					color = "#21c063"
-				}
-			}
-			out = append(out, attrSpec{kind: attrForeground, start: sp.Start, end: sp.End, color: color})
-		}
 		if sp.Link != "" {
+			out = append(out, attrSpec{kind: attrForeground, start: sp.Start, end: sp.End, color: link})
 			add(attrUnderline)
+		} else if sp.Mention != "" {
+			out = append(out, attrSpec{kind: attrForeground, start: sp.Start, end: sp.End, color: mention})
 		}
 		if sp.Quote {
 			out = append(out, attrSpec{kind: attrAlpha, start: sp.Start, end: sp.End, alpha: quoteAlpha})

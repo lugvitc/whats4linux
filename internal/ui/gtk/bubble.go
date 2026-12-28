@@ -434,7 +434,6 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	// UI's break-words.
 	setRichText(w.text, text, spans, textStyle{
 		dark: w.dark(), phLen: phLen, noHyphens: true,
-		linkPreview: content != nil && content.ID == "linkpreview",
 	})
 
 	w.edited.SetVisible(m.Edited && !m.Deleted)
