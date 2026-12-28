@@ -533,6 +533,9 @@ func (w *timelineRow) placeFooter(content *BubblePartSpec, showText bool) (hasAv
 		if photo, ok := part.(*mediaPart); ok && photo.kind == model.KindImage {
 			parent = photo.photoFooter()
 		}
+		if video, ok := part.(*videoPart); ok {
+			parent = video.videoFooter()
+		}
 		if a, ok := part.(*audioPart); ok && a.msg.Media.Voice {
 			hasAvatar = true
 			parent = a.details

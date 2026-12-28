@@ -187,12 +187,8 @@ scale.audio-seek:disabled > trough > slider {
 }
 
 .video-duration {
-  margin: 6px 8px;
-  padding: 1px 6px;
-  border-radius: 9999px;
-  background: rgba(0, 0, 0, 0.45);
   color: #ffffff;
-  font-size: 0.75em;
+  font-size: 12px;
   font-feature-settings: "tnum";
 }
 

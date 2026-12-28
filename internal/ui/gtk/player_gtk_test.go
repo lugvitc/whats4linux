@@ -186,6 +186,21 @@ func TestPlayerPartsInTimeline(t *testing.T) {
 	if !ok || !v.bound || !row.text.Visible() {
 		t.Fatal("video part not bound with its caption")
 	}
+	if row.metaParent != row.body || !row.body.Visible() || !v.length.Visible() {
+		t.Fatal("captioned video needs a duration overlay and a footer below the caption")
+	}
+	vm.Text = ""
+	vm.Media.Width, vm.Media.Height = 576, 1024
+	row.bind(msgRow(vm), false)
+	if row.metaParent != v.meta || row.body.Visible() || !row.bubble.HasCSSClass("photo") ||
+		!v.length.Visible() || !v.play.Visible() || v.boxW != 240 || v.boxH != 338 {
+		t.Fatal("portrait video needs a narrow rim, play button, duration and overlaid timestamp")
+	}
+	vm.Text = "new caption"
+	row.bind(msgRow(vm), false)
+	if row.metaParent != row.body || !row.body.Visible() {
+		t.Fatal("caption did not recover the footer after recycling the video")
+	}
 	am := audioMsg("a", "/nonexistent.wav", true, 7*time.Second, model.MediaReady)
 	row.bind(msgRow(am), false)
 	a, ok := ps.parts["media.audio"].(*audioPart)
@@ -242,7 +257,7 @@ func TestVideoPartOpensViewer(t *testing.T) {
 	if !v.Bind(BubbleBinding{Host: h, Msg: m}) {
 		t.Fatal("bind refused")
 	}
-	if w, hh := designBoxSize(v.frame); w != view.VideoBoxSize || hh != view.VideoBoxSize {
+	if w, hh := designBoxSize(v.frame); w != 330 || hh != 248 {
 		t.Fatalf("video box %d×%d", w, hh)
 	}
 	if !v.play.Visible() || !v.dur.Visible() || v.dur.Text() != "0:07" || v.ov.ov != view.OverlayNone {

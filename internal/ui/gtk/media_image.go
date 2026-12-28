@@ -134,18 +134,24 @@ func newMediaPart(h *Host, kind model.MessageKind, fit fitMode, anim bool) *medi
 // Root is the part's widget.
 func (p *mediaPart) Root() gtk.Widgetter { return p.root }
 
-// photoFooter is an unmeasured overlay, so the timestamp never changes
-// the crop. Leave clicks to the photo except when the failed tick can retry.
+// An unmeasured gradient keeps metadata legible without changing the crop.
+func newMediaMeta(root *gtk.Overlay) *gtk.Box {
+	meta := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	meta.AddCSSClass("photo-meta")
+	meta.SetVAlign(gtk.AlignEnd)
+	meta.SetCanTarget(false)
+	space := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	space.SetHExpand(true)
+	space.SetCanTarget(false)
+	meta.Append(space)
+	root.AddOverlay(meta)
+	return meta
+}
+
+// Leave clicks to the photo except when the failed tick can retry.
 func (p *mediaPart) photoFooter() *gtk.Box {
 	if p.meta == nil {
-		p.meta = gtk.NewBox(gtk.OrientationHorizontal, 0)
-		p.meta.AddCSSClass("photo-meta")
-		p.meta.SetVAlign(gtk.AlignEnd)
-		space := gtk.NewBox(gtk.OrientationHorizontal, 0)
-		space.SetHExpand(true)
-		space.SetCanTarget(false)
-		p.meta.Append(space)
-		p.root.AddOverlay(p.meta)
+		p.meta = newMediaMeta(p.root)
 	}
 	p.meta.SetCanTarget(p.msg.Status == model.StatusFailed || p.msg.Status == model.StatusUnconfirmed)
 	p.meta.SetVisible(true)
