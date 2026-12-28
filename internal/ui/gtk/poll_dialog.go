@@ -146,18 +146,14 @@ func (m *pollModal) focusInside() bool {
 // included: the focused widget sees it first, so an input method's
 // composition or a popover the card opened (an entry's emoji chooser)
 // takes its own Escape, and an unhandled Escape reaches scrimKey, which
-// closes the modal. With the focus outside the modal, Escape closes it,
-// Tab moves into it and every other key is swallowed.
+// closes the modal. With the focus outside the modal, Escape closes it
+// and every other key is swallowed.
 func (m *pollModal) windowKey(keyval uint, _ gdk.ModifierType) bool {
 	if m.focusInside() {
 		return false
 	}
 	if keyval == gdk.KEY_Escape {
 		m.close()
-		return true
-	}
-	if keyval == gdk.KEY_Tab || keyval == gdk.KEY_ISO_Left_Tab || keyval == gdk.KEY_KP_Tab {
-		m.card.ChildFocus(gtk.DirTabForward)
 	}
 	return true
 }

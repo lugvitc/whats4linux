@@ -244,9 +244,12 @@ func TestAttachmentBatchPasteInApp(t *testing.T) {
 			if !k.popup.visible() {
 				return false
 			}
-			if !k.batch.key(gdk.KEY_Tab, 0) || k.displayText() != "Look here @Meera Aunty " {
+			if !u.handleTab(gdk.KEY_Tab, 0, 0) || k.displayText() != "Look here @Meera Aunty " {
 				failf("mention in caption %q", k.displayText())
 				return true
+			}
+			if !u.handleTab(gdk.KEY_Tab, 0, 0) || !k.view.IsFocus() || k.displayText() != "Look here @Meera Aunty " {
+				failf("Tab left or edited the caption")
 			}
 			k.batch.send.Emit("clicked")
 			return true

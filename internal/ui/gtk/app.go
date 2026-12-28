@@ -783,6 +783,11 @@ func drawChatBubbleIcon(da *gtk.DrawingArea, cr *cairo.Context, w, h int) {
 }
 
 func (u *ui) installShortcuts() {
+	// Capture Tab before GTK moves focus, including in a popover.
+	keys := tabStopsFor(&u.window.Window).keys
+	keys.SetPropagationLimit(gtk.LimitNone)
+	keys.ConnectKeyPressed(u.handleTab)
+
 	ctrl := gtk.NewShortcutController()
 	ctrl.SetScope(gtk.ShortcutScopeManaged)
 	ctrl.AddShortcut(gtk.NewShortcut(
@@ -806,6 +811,32 @@ func (u *ui) installShortcuts() {
 		gtk.NewCallbackAction(func(gtk.Widgetter, *glib.Variant) bool { return u.c.host().runChatBack() }),
 	))
 	u.window.AddController(ctrl)
+}
+
+// Keep focus in place for Tab, Shift+Tab and Ctrl+Tab. The composer
+// can still accept suggestions and the CSS editor can indent text.
+func (u *ui) handleTab(keyval, _ uint, state gdk.ModifierType) bool {
+	switch keyval {
+	case gdk.KEY_Tab, gdk.KEY_KP_Tab, gdk.KEY_ISO_Left_Tab:
+	default:
+		return false
+	}
+	if state&(gdk.AltMask|gdk.SuperMask|gdk.MetaMask|gdk.HyperMask) != 0 {
+		return false
+	}
+	if state&gdk.ControlMask != 0 {
+		return true
+	}
+	if k := u.chatView.input; k.view.IsFocus() {
+		k.key(keyval, state)
+		return true
+	}
+	if f := u.window.Focus(); f != nil {
+		if v, ok := gtk.BaseWidget(f).Cast().(*gtk.TextView); ok && v.Editable() && v.AcceptsTab() {
+			return false
+		}
+	}
+	return true
 }
 
 // escape dismisses a page, side panel or active message selection.
