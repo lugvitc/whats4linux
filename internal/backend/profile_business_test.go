@@ -1,12 +1,18 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
@@ -148,6 +154,7 @@ func TestGetMyBusinessProfileOptionalAndInvalidText(t *testing.T) {
 
 func TestGetMyBusinessProfileBadResponses(t *testing.T) {
 	for name, result := range map[string]*waBinary.Node{
+		"wrong account":   bizResponseWithAttrs(waBinary.Attrs{"jid": jid("778@s.whatsapp.net")}),
 		"nil response":    nil,
 		"missing wrapper": {Tag: "iq"},
 		"missing profile": {Tag: "iq", Content: []waBinary.Node{{Tag: "business_profile"}}},
@@ -534,3 +541,80 @@ func TestUpdateBusinessProfileValidation_Categories(t *testing.T) {
 }
 
 func ptrString(s string) *string { return &s }
+
+func TestCoverPhotoPath(t *testing.T) {
+	b, f := newPairedFake(t)
+	b.paths.thumbs = filepath.Join(t.TempDir(), "thumbs")
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 5, 5))); err != nil {
+		t.Fatal(err)
+	}
+	f.downloadPath = func(ctx context.Context, directPath string) ([]byte, error) {
+		if directPath == "/bad" {
+			return []byte("invalid image"), nil
+		}
+		return buf.Bytes(), nil
+	}
+	const attempts = 12
+	paths := make(chan string, attempts)
+	for range attempts {
+		go func() {
+			path, err := b.CoverPhotoPath(t.Context(), "cover:1", "/image")
+			if err != nil {
+				t.Errorf("cover: %v", err)
+			}
+			paths <- path
+		}()
+	}
+	path := <-paths
+	for range attempts - 1 {
+		if p := <-paths; p != path {
+			t.Errorf("inconsistent path %q", p)
+		}
+	}
+	if f.count("DownloadMediaWithPath") != 1 || filepath.Dir(path) != b.paths.thumbs {
+		t.Fatalf("expected one cached download, got %q", path)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm()&0077 != 0 {
+		t.Fatalf("expected a private cached file: %v, %v", fi, err)
+	}
+	if cached, err := b.CoverPhotoPath(t.Context(), "cover:1", ""); err != nil || cached != path {
+		t.Fatalf("cache miss: %q, %v", cached, err)
+	}
+	if other, err := b.CoverPhotoPath(t.Context(), "cover1", "/other"); err != nil || other == "" || other == path {
+		t.Fatalf("IDs collided: %q, %v", other, err)
+	}
+	if p, err := b.CoverPhotoPath(t.Context(), "bad", "/bad"); p != "" || !errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("cached malformed image: %q, %v", p, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if p, err := b.CoverPhotoPath(ctx, "cover:1", "/image"); p != "" || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled lookup: %q, %v", p, err)
+	}
+}
+
+func TestBusinessProfilePersonalAccount(t *testing.T) {
+	b, f := bizFixture(t)
+	clk := &fakeClock{t: t0}
+	b.now = clk.now
+	f.err = whatsmeow.ErrIQNotFound
+	for range 3 {
+		if _, err := b.GetMyBusinessProfile(t.Context()); !errors.Is(err, model.ErrNotFound) {
+			t.Fatalf("unexpected result: %v", err)
+		}
+	}
+	if len(f.queries) != 1 {
+		t.Fatalf("repeated queries for a personal account: %d", len(f.queries))
+	}
+	clk.add(2 * time.Minute)
+	f.err = whatsmeow.ErrIQTimedOut
+	if _, err := b.GetMyBusinessProfile(t.Context()); !errors.Is(err, model.ErrOffline) {
+		t.Fatalf("did not retry after expiry: %v", err)
+	}
+	f.err = nil
+	f.result = bizResponse()
+	if _, err := b.GetMyBusinessProfile(t.Context()); err != nil {
+		t.Fatalf("cached transient error: %v", err)
+	}
+}

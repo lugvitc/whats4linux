@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	_ "time/tzdata" // Packaged installs may lack a system time zone database.
 )
 
 // GroupInfo is the metadata and membership of a group or community parent.
@@ -52,13 +53,16 @@ type ContactInfoService interface {
 	ContactDetails(ctx context.Context, jid string) (ContactInfo, error) // may use network for About
 }
 
-// SelfProfileService edits the logged-in account's profile and business
-// details. Never call on the GTK main thread.
-type SelfProfileService interface {
-	SetPushName(ctx context.Context, name string) error
-	SetStatusMessage(ctx context.Context, text string) error
+// BusinessProfileService is separate from AccountEditor. An unavailable
+// business profile must never prevent editing the personal profile.
+type BusinessProfileService interface {
 	GetMyBusinessProfile(ctx context.Context) (BusinessProfile, error) // ErrNotFound when not a business account
 	UpdateBusinessProfile(ctx context.Context, update BusinessProfileUpdate) error
+}
+
+// BusinessCover resolves an optional cover off the UI thread.
+type BusinessCover interface {
+	CoverPhotoPath(ctx context.Context, id, directPath string) (string, error)
 }
 
 // BusinessCategory is a category shown on a WhatsApp Business profile.
@@ -151,7 +155,7 @@ func (u BusinessProfileUpdate) Validate() error {
 				return fmt.Errorf("%w: business website exceeds 2048 bytes", ErrInvalid)
 			}
 			parsed, err := url.ParseRequestURI(website)
-			if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			if err != nil || parsed.Hostname() == "" || parsed.User != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 				return fmt.Errorf("%w: business website is not an absolute HTTP URL", ErrInvalid)
 			}
 		}
@@ -182,7 +186,7 @@ func (u BusinessProfileUpdate) Validate() error {
 // ErrInvalid.
 func (h BusinessHoursUpdate) Validate() error {
 	tz := strings.TrimSpace(h.TimeZone)
-	if tz == "" || len(tz) > 128 {
+	if tz == "" || tz == "Local" || len(tz) > 128 {
 		return fmt.Errorf("%w: business hours timezone is invalid", ErrInvalid)
 	}
 	if _, err := time.LoadLocation(tz); err != nil {

@@ -1,13 +1,20 @@
 package backend
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
@@ -15,7 +22,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 )
 
-var _ model.SelfProfileService = (*Backend)(nil)
+var _ model.BusinessProfileService = (*Backend)(nil)
 
 // waBizClient is the part of the session client the business profile
 // service uses. It is asserted on waClient (bizClient) so client.go stays
@@ -62,6 +69,14 @@ func bizError(err error, fallback string) error {
 	return errors.New(fallback)
 }
 
+// A personal account normally has no profile at this endpoint. Remember
+// definitive misses briefly per session. Never cache transport errors.
+type businessMissKey struct{}
+
+func (b *Backend) businessMiss() *atomic.Int64 {
+	return sessionValue(b.cur(), businessMissKey{}, func() *atomic.Int64 { return new(atomic.Int64) })
+}
+
 // GetMyBusinessProfile reads the logged-in account's own business profile.
 func (b *Backend) GetMyBusinessProfile(ctx context.Context) (model.BusinessProfile, error) {
 	ctx, done, opErr := b.op(ctx)
@@ -81,6 +96,10 @@ func (b *Backend) GetMyBusinessProfile(ctx context.Context) (model.BusinessProfi
 	if self.IsEmpty() {
 		return model.BusinessProfile{}, ErrNotReady
 	}
+	miss := b.businessMiss()
+	if until := miss.Load(); until > 0 && b.clock().Unix() < until {
+		return model.BusinessProfile{}, model.ErrNotFound
+	}
 	resp, err := bc.sendBizIQ(ctx, whatsmeow.DangerousInfoQuery{
 		Namespace: "w:biz",
 		Type:      whatsmeow.DangerousInfoQueryType("get"),
@@ -95,9 +114,17 @@ func (b *Backend) GetMyBusinessProfile(ctx context.Context) (model.BusinessProfi
 		}},
 	})
 	if err != nil {
-		return model.BusinessProfile{}, bizError(err, "business profile request failed")
+		err = bizError(err, "business profile request failed")
+		if errors.Is(err, model.ErrNotFound) {
+			miss.Store(b.clock().Add(time.Minute).Unix())
+		}
+		return model.BusinessProfile{}, err
 	}
-	return parseBusinessProfile(resp)
+	profile, err := parseBusinessProfile(resp)
+	if err == nil && profile.JID != self.String() {
+		return model.BusinessProfile{}, fmt.Errorf("%w: unexpected business profile owner", model.ErrInvalid)
+	}
+	return profile, err
 }
 
 func parseBusinessProfile(resp *waBinary.Node) (model.BusinessProfile, error) {
@@ -113,7 +140,7 @@ func parseBusinessProfile(resp *waBinary.Node) (model.BusinessProfile, error) {
 	if !ok {
 		return model.BusinessProfile{}, fmt.Errorf("%w: missing jid in business profile", model.ErrInvalid)
 	}
-	out := model.BusinessProfile{JID: jid.String()}
+	out := model.BusinessProfile{JID: jid.ToNonAD().String()}
 	if body, ok := profile.GetChildByTag("address").Content.([]byte); ok {
 		out.Address = validUTF8(string(body))
 	}
@@ -190,9 +217,6 @@ func buildBusinessProfileDelta(update model.BusinessProfileUpdate) (waBinary.Nod
 		cats := make([]waBinary.Node, 0, len(*update.Categories))
 		for _, c := range *update.Categories {
 			name := strings.TrimSpace(c.Name)
-			if name == "" {
-				continue
-			}
 			attrs := waBinary.Attrs{}
 			if id := strings.TrimSpace(c.ID); id != "" {
 				attrs["id"] = id
@@ -259,72 +283,65 @@ func (b *Backend) UpdateBusinessProfile(ctx context.Context, update model.Busine
 	}); err != nil {
 		return bizError(err, "update business profile failed")
 	}
+	b.businessMiss().Store(0)
 	return nil
 }
 
-// CoverPhotoPath returns a local cached path for a business cover photo.
-// Best effort: if WhatsApp provided a direct_path, try downloading via the
-// normal media endpoint (works when the object is unencrypted/accessible
-// without media keys). If the photo cannot be downloaded safely, returns "".
-// The fake backend returns a local fixture path.
-func (b *Backend) CoverPhotoPath(ctx context.Context, coverPhotoID, directPath string) (string, error) {
-	coverPhotoID = strings.TrimSpace(coverPhotoID)
-	directPath = strings.TrimSpace(directPath)
-	if coverPhotoID == "" || directPath == "" {
+// Serialize cover misses per session so rapid reopen cycles share the file.
+type coverLockKey struct{}
+
+const maxBusinessCoverBytes = 8 << 20
+
+func (b *Backend) CoverPhotoPath(ctx context.Context, id, directPath string) (string, error) {
+	id, directPath = strings.TrimSpace(id), strings.TrimSpace(directPath)
+	if id == "" || len(id) > 256 || b.paths.thumbs == "" {
 		return "", nil
 	}
-	ctx, done, opErr := b.op(ctx)
-	if opErr != nil {
-		return "", opErr
+	ctx, done, err := b.op(ctx)
+	if err != nil {
+		return "", err
 	}
 	defer done()
-	st := b.st()
-	if st == nil {
-		return "", nil
-	}
-	cacheDir := st.CacheDir()
-	if cacheDir == "" {
-		return "", nil
-	}
-	dir := filepath.Join(cacheDir, "business")
-	name := "cover-" + sanitizeCoverID(coverPhotoID) + ".jpg"
-	path := filepath.Join(dir, name)
-	if fi, err := os.Stat(path); err == nil && fi.Size() > 0 {
-		return path, nil
-	}
 	client, err := b.loggedIn()
 	if err != nil {
+		return "", err
+	}
+	lock := sessionValue(b.cur(), coverLockKey{}, func() chan struct{} { return make(chan struct{}, 1) })
+	select {
+	case lock <- struct{}{}:
+		defer func() { <-lock }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	// Use the existing private thumbnail directory, wiped at logout. Hash
+	// the complete ID so punctuation cannot alias two different covers.
+	name := fmt.Sprintf("cover-%x", sha256.Sum256([]byte(b.ownJID()+"\x00"+id)))
+	path := filepath.Join(b.paths.thumbs, name)
+	if fi, e := os.Lstat(path); e == nil && fi.Mode().IsRegular() && fi.Size() > 0 && fi.Size() <= maxBusinessCoverBytes {
+		return path, nil
+	}
+	if !strings.HasPrefix(directPath, "/") || strings.HasPrefix(directPath, "//") {
 		return "", nil
 	}
 	data, err := client.DownloadMediaWithPath(ctx, directPath, nil, nil, nil, whatsmeow.MediaImage, "image", true)
-	if err != nil || len(data) == 0 {
-		if err != nil {
-			b.log.Debugf("cover photo download %s: %v", coverPhotoID, err)
-		}
-		return "", nil
+	if err != nil {
+		return "", bizError(err, "cover download failed")
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if len(data) > maxBusinessCoverBytes {
+		return "", model.ErrInvalid
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 8192 || cfg.Height > 8192 || int64(cfg.Width)*int64(cfg.Height) > 16000000 {
+		return "", model.ErrInvalid
+	}
+	if err := writeFileAtomic(path, data); err != nil {
 		return "", err
 	}
 	return path, nil
-}
-
-func sanitizeCoverID(id string) string {
-	var b strings.Builder
-	for _, r := range id {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
-		}
-	}
-	out := strings.Trim(b.String(), "._")
-	if out == "" {
-		return "unknown"
-	}
-	return out
 }

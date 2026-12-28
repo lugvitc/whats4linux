@@ -58,7 +58,13 @@ func (s *Sidebar) newRail(tabs *gtk.Box) gtk.Widgetter {
 	spacer.SetVExpand(true)
 	rail.Append(spacer)
 
-	s.self = NewAvatar(s.c, "", "", headerAvatarSize)
+	settings := callsButton(iconSettingsGear, i18n.T("Settings"), "sidebar-tab", func() {
+		s.closeProfile()
+		openSettings(s.c.host())
+	})
+	rail.Append(settings)
+
+	s.self = NewAvatar(s.c, "", "", 24)
 	gtk.BaseWidget(s.self.Root).SetVisible(false)
 	s.profile = gtk.NewButton()
 	s.profile.AddCSSClass("sidebar-tab")
@@ -69,14 +75,5 @@ func (s *Sidebar) newRail(tabs *gtk.Box) gtk.Widgetter {
 	s.profile.SetVisible(false)
 	s.profile.ConnectClicked(func() { openSelfProfile(s.c.host()) })
 	rail.Append(s.profile)
-
-	settings := gtk.NewButton()
-	settings.AddCSSClass("sidebar-tab")
-	settings.SetChild(newIcon(iconSettingsGear, 24, ""))
-	settings.SetTooltipText(i18n.T("Settings"))
-	setAccessibleLabel(settings, i18n.T("Settings"))
-	settings.SetCursorFromName("pointer")
-	settings.ConnectClicked(func() { openSettings(s.c.host()) })
-	rail.Append(settings)
 	return rail
 }

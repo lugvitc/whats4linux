@@ -271,29 +271,96 @@ button.account-photo:hover { background: alpha(var(--accent), .22); }
 .privacy-choice radio { margin-right: 10px; }
 .privacy-choice radio:checked { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
-/* Self profile page (chatinfo-style layout). */
-.profile-page { background-color: @canvas; }
-.dark .profile-page { background-color: @canvas_dark; }
-.profile-page .info-page {
-  background-color: @panel;
-  border-left: 1px solid @divider;
-  border-right: 1px solid @divider;
+/* Edit profile in the rail drawer. Keep the chat and rail in place. */
+.self-profile, .about-card { background-color: @panel; color: @primary; }
+.dark .self-profile, .dark .about-card { background-color: @panel_dark; color: @dark_text; }
+.self-profile .community-topbar { padding: 0 10px; }
+.self-profile .community-top-name { font-weight: 400; }
+.profile-fields { padding: 36px 30px 40px; }
+.profile-fields button.account-photo {
+  min-width: 120px;
+  min-height: 120px;
+  margin: 4px 0 18px;
+  border: 1px solid alpha(var(--accent), .14);
 }
-.dark .profile-page .info-page {
-  background-color: @panel_dark;
-  border-left-color: @divider_dark;
-  border-right-color: @divider_dark;
+.dark .profile-fields button.account-photo { background: #103529; }
+.dark .profile-fields button.account-photo:hover { background: #154636; }
+.profile-caption, .profile-note, .profile-muted, .about-note {
+  color: @secondary;
+  font-size: 14px;
 }
-.profile-page .info-profile {
-  padding: 32px 24px 24px;
+.dark .profile-caption, .dark .profile-note, .dark .profile-muted, .dark .about-note {
+  color: #a1a1a1;
 }
-entry.profile-edit-entry {
-  margin: 6px 16px 0 16px;
+.profile-caption { font-weight: 600; margin: 44px 0 10px; }
+.profile-line { min-height: 48px; }
+.profile-line button.header-button { color: @primary; }
+.dark .profile-line button.header-button { color: @dark_text; }
+.profile-value, .profile-inline entry { font-size: 16px; }
+.profile-note { margin-top: 20px; }
+.profile-note + .profile-caption { margin-top: 54px; }
+.profile-inline { border-bottom: 2px solid #777; margin: 0 6px 0 0; }
+.profile-inline entry, button.profile-face, button.about-emoji, button.about-audience, button.about-preset {
+  background: transparent;
+  border: none;
+  outline-offset: -2px;
+  color: inherit;
+  padding: 0;
+  box-shadow: none;
+  min-width: 0;
+  min-height: 0;
+}
+.profile-inline entry:focus-within { box-shadow: none; }
+.profile-line > button.profile-face { color: @action; }
+.dark .profile-line > button.profile-face { color: var(--accent); }
+button.profile-face { min-width: 22px; min-height: 36px; }
+.profile-inline button.header-button { min-width: 24px; padding: 0; }
+.about-card { border-radius: 18px; box-shadow: 0 8px 30px rgba(0,0,0,.22); }
+.about-heading { padding: 8px 10px 12px; }
+.about-body { padding: 14px 24px 12px; }
+.about-note { font-size: 13px; }
+entry.about-input, button.about-emoji, dropdown.about-duration > button {
+  background: transparent;
+  color: @primary;
+  border: 1px solid #777;
+  box-shadow: none;
   min-height: 40px;
   padding: 0 12px;
-  border-radius: 8px;
-  font-size: 15px;
+  margin: 0 0 4px;
+  border-radius: 12px;
+  font-size: 14px;
 }
+.dark entry.about-input, .dark dropdown.about-duration > button { color: @dark_text; }
+entry.about-input:focus-within { border-color: var(--accent); }
+button.about-emoji { padding: 0; min-width: 38px; border-radius: 8px; border-color: @divider; }
+.dark button.about-emoji { border-color: @divider_dark; }
+.about-privacy { padding: 17px 0 24px 10px; }
+dropdown.about-duration { padding-top: 8px; }
+.about-legend { padding: 0 4px; margin-left: 8px; background: @panel; }
+.dark .about-legend { background: @panel_dark; }
+button.about-audience { color: @action; font-size: 13px; font-weight: 500; }
+.dark button.about-audience { color: var(--accent); }
+.about-presets { border-top: 1px solid @divider; padding: 0 10px 10px; }
+.dark .about-presets { border-color: @divider_dark; }
+button.about-preset { padding: 0 24px; min-height: 48px; border-radius: 10px; font-size: 14px; }
+button.about-preset:hover { background: @hover; }
+.dark button.about-preset:hover { background: @hover_dark; }
+.about-footer { padding: 16px; background: @light_secondary; border-radius: 0 0 18px 18px; }
+.dark .about-footer { background: #232424; }
+button.about-submit {
+  border: none;
+  border-radius: 50%;
+  box-shadow: none;
+  min-height: 40px;
+  min-width: 40px;
+  padding: 0;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+button.about-submit:disabled { background: alpha(#808080, .25); color: #777; }
+button.about-submit:hover { background: var(--accent-hover); }
+button.about-submit:disabled { background: rgba(128,128,128,.25); color: #777; }
+
 scrolledwindow.profile-edit-scroll {
   margin: 6px 16px 0 16px;
   border: 1px solid @divider;
@@ -328,6 +395,7 @@ button.profile-save {
 
 /* Business information section of the self profile page. */
 .profile-business {
+  margin: 32px -16px 0;
   border-top: 1px solid @divider;
 }
 .dark .profile-business { border-color: @divider_dark; }
@@ -369,8 +437,11 @@ button.profile-save {
 .profile-hours-head {
   margin: 0 16px;
 }
-.profile-hours-tz {
-  font-size: 12px;
+entry.profile-hours-tz {
+  font-size: 14px;
+  min-height: 34px;
+  margin: 6px 16px 4px;
+  border-radius: 10px;
 }
 .profile-hours-hint {
   margin: 2px 16px 0;

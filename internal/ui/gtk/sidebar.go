@@ -74,6 +74,7 @@ type Sidebar struct {
 	statusDot          *gtk.Box
 	filters            *folderStrip
 	profile            *gtk.Button
+	profilePage        *selfProfilePage
 
 	selfJID, selfLID, selfName string
 	selfGen                    int // bumps on Reset: a profile of the previous account is dropped
@@ -332,8 +333,12 @@ func (s *Sidebar) newArchivedHeader() gtk.Widgetter {
 	return s.archivedHeader
 }
 
-// escape leaves the archived list; it reports whether it did.
+// escape closes the active drawer or leaves a nested sidebar view.
 func (s *Sidebar) escape() bool {
+	if s.profilePage != nil {
+		s.closeProfile()
+		return true
+	}
 	if s.curTab == channelsTabID {
 		if t := channelTabs[s.c.host()]; t != nil && t.browse.finding {
 			t.browse.goBack()
@@ -650,6 +655,7 @@ func (s *Sidebar) Reset() {
 	s.menu.popover.Popdown()
 	s.menu.chatID = ""
 	s.headerMenu.Popdown()
+	s.closeProfile()
 	s.closeCompose()
 	s.profile.SetVisible(false)
 	s.selfGen++

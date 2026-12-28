@@ -39,7 +39,7 @@ func TestParseClockMinutes(t *testing.T) {
 		{"23:59", 1439, true},
 		{"24:00", 0, false},
 		{"12:60", 0, false},
-		{"-1:00", 0, false},
+		{"-1:00", 0, false}, {"+1:00", 0, false}, {"01:+5", 0, false}, {"001:05", 0, false},
 		{"09:5", 0, false},
 		{"abc", 0, false},
 		{"", 0, false},
@@ -61,5 +61,30 @@ func TestBusinessHourLine(t *testing.T) {
 	})
 	if want := "Mon: 09:00–21:00"; got != want {
 		t.Errorf("businessHourLine() = %q, want %q", got, want)
+	}
+}
+
+func TestBusinessProfileDelta(t *testing.T) {
+	p := &businessEditor{
+		businessData:  &model.BusinessProfile{Categories: []model.BusinessCategory{{ID: "42", Name: "Cafe"}}},
+		baseline:      businessFields{address: "Old address", categories: "Cafe", websites: "legacy"},
+		hoursReadOnly: true,
+	}
+	f := p.baseline
+	f.address = ""
+	f.hours[0].mode = bizHourModeSpecific
+	u, msg := p.delta(f)
+	if msg != "" || u.Address == nil || *u.Address != "" || u.Hours != nil || u.Websites != nil || u.Categories != nil || u.Email != nil || u.Description != nil {
+		t.Fatalf("unexpected clear delta %+v %q", u, msg)
+	}
+	f = p.baseline
+	f.categories = "New\nCafe"
+	u, msg = p.delta(f)
+	if msg != "" || u.Categories == nil || len(*u.Categories) != 2 || (*u.Categories)[1].ID != "42" || (*u.Categories)[0].ID != "" {
+		t.Fatalf("category identity lost: %+v %q", u, msg)
+	}
+	f.websites = "a\nb\nc"
+	if _, msg = p.delta(f); msg == "" {
+		t.Fatal("silently discarded extra website")
 	}
 }
