@@ -176,6 +176,9 @@ func (b *Backend) apply(c converted, live bool) bool {
 			b.log.Warnf("op %d on %s/%s by %s ignored: not the sender", c.op, m.ChatID, c.target, m.SenderID)
 			return false
 		}
+		if gerr == nil && c.op == opEdit && (orig.Kind == model.KindEvent || m.Event != nil) {
+			return !orig.Deleted && b.applyCalendarEdit(c)
+		}
 		err = gerr
 	}
 	switch {
@@ -251,6 +254,12 @@ func (b *Backend) saveNew(c converted, live bool) bool {
 // hooks ran and with its arrival sequence.
 func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 	m := c.msg
+	if c.event != nil && c.event.Invite {
+		c.event.HostName = m.SenderName
+		if c.raw != nil {
+			applyInviteMetadata(c.event, c.raw.SourceWebMsg.GetEventInviteAdditionalMetadata())
+		}
+	}
 	exists, err := b.st().HasMessage(m.ChatID, m.ID)
 	if err != nil {
 		b.log.Warnf("check message %s/%s: %v", m.ChatID, m.ID, err)
@@ -258,7 +267,7 @@ func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 	}
 	if exists {
 		if c.event != nil {
-			b.warnIf(b.st().RestoreEvent(*c.event), "restore event", m)
+			b.restoreCalendar(c)
 		}
 		// Linked-device echoes and history can settle an interrupted send.
 		if m.FromMe && m.Status >= model.StatusSent && m.Status <= model.StatusPlayed {
@@ -284,6 +293,9 @@ func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 		return m, false
 	}
 	m.Seq = seq // published copies carry the arrival order
+	if m.Event != nil && m.Event.Invite {
+		b.cacheInviteCover(c, m.Event)
+	}
 	if m.Kind == model.KindUnsupported {
 		// Field names only (never content): identifies the type to support.
 		b.log.Infof("unsupported message %s in %s: %v", m.ID, m.ChatID, contentFields(c.content))

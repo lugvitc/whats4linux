@@ -11,8 +11,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-// Invites and scheduled calls retain their historical text layout. Regular
-// events store the start time separately so the UI can format it.
+// Only scheduled calls use a text date. Both calendar message types store timestamps.
 func TestEventTimeStoredForm(t *testing.T) {
 	for _, c := range []struct {
 		at   time.Time
@@ -47,13 +46,13 @@ func TestEventTimeStoredForm(t *testing.T) {
 	} {
 		got := convert(in, msg, testCanon)
 		wantKind := model.KindText
-		if name == "event" {
+		if name != "scheduled call" {
 			wantKind = model.KindEvent
 		}
 		if got.op != opSave || got.msg.Kind != wantKind {
 			t.Fatalf("%s: op %d kind %d, want kind %d", name, got.op, got.msg.Kind, wantKind)
 		}
-		if name == "event" {
+		if name != "scheduled call" {
 			if got.msg.Text != "Hack night" || got.event == nil || got.event.StartAt.Unix() != at.Unix() {
 				t.Errorf("%s: text=%q event=%+v, want title %q and start %v", name, got.msg.Text, got.event, "Hack night", at)
 			}

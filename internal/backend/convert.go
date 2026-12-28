@@ -317,9 +317,10 @@ func convertProtocol(head model.Message, p *waE2E.ProtocolMessage, canon func(ty
 			return converted{}
 		}
 		return targeted(head, opEdit, p.GetKey().GetID(), func(c *converted) {
-			var body converted
-			fillContent(&body, edited, canon)
 			c.msg.ID, c.msg.Edited = c.target, true
+			body := converted{msg: c.msg}
+			fillContent(&body, edited, canon)
+			c.msg.Event = body.event
 			c.msg.Kind, c.msg.Text, c.msg.Entities = body.msg.Kind, body.msg.Text, body.msg.Entities
 		})
 	case waE2E.ProtocolMessage_REVOKE:
@@ -422,6 +423,12 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 		if poll.GetEndTime() > 0 {
 			c.poll.EndTime = time.UnixMilli(poll.GetEndTime())
 		}
+	case msg.GetEventInviteMessage() != nil:
+		invite := msg.GetEventInviteMessage()
+		ci = invite.GetContextInfo()
+		ce := calendarInvite(*m, invite)
+		c.event, m.Event = &ce, &ce
+		m.Kind, m.Text = model.KindEvent, ce.Title
 	case msg.GetEventMessage() != nil:
 		ev := msg.GetEventMessage()
 		ci = ev.GetContextInfo()
@@ -581,7 +588,7 @@ func contactLines(t *textBuilder, c *waE2E.ContactMessage) {
 	}
 }
 
-// specialText renders locations, contacts, invites and events as plain text
+// specialText renders locations, contacts and group invites as plain text
 // (+ URL entities). It reports false for unknown content.
 func specialText(c *converted, msg *waE2E.Message) bool {
 	var t textBuilder

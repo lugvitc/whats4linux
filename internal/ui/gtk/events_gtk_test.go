@@ -202,3 +202,57 @@ func TestEventIncoming(t *testing.T) {
 			return true
 		}}, sbStepPainted(8))...)
 }
+
+func TestEventInvite(t *testing.T) {
+	for _, variant := range []string{"with-cover", "overnight", "legacy"} {
+		t.Run(variant, func(t *testing.T) {
+			isolateExtensions(t)
+			registerEvents()
+			start := time.Now().Local()
+			start = time.Date(start.Year(), start.Month(), start.Day(), 22, 0, 0, 0, time.Local)
+			ev := model.CalendarEvent{ID: "invite", ChatID: fake.M5GroupID, HostJID: "456@s.whatsapp.net", Title: "Team dinner", StartAt: start, CreatedAt: time.Now(), Invite: variant != "legacy", Legacy: variant == "legacy"}
+			when := "Today, 10:00 PM"
+			if variant == "with-cover" {
+				ev.CoverPath = testPNG()
+			}
+			if variant == "overnight" {
+				ev.EndAt = start.Add(2 * time.Hour)
+				when += " - tomorrow, 12:00 AM"
+			}
+			b := &calendarFake{Backend: newM5(t), event: ev, responses: make(chan model.EventRSVP, 2)}
+			dir := os.Getenv("W4L_EVENT_SHOTS")
+			click := func(class string) uiStep {
+				return uiStep{class, func(u *ui) bool {
+					for _, w := range setTestFind(u.surface, class) {
+						if w.Mapped() {
+							setTestAs[*gtk.Button](w).Emit("clicked")
+							return true
+						}
+					}
+					return false
+				}}
+			}
+			runUISteps(t, b, Options{Theme: "dark", Width: 1200, Height: 800}, steps(stepLoaded, stepOpen(fake.M5GroupID), sbStepPainted(12),
+				uiStep{"invite summary", func(u *ui) bool {
+					labels := setTestFind(u.surface, "event-when")
+					if len(labels) == 0 {
+						return false
+					}
+					if got := setTestAs[*gtk.Label](labels[0]).Text(); got != when {
+						failf("date %q, want %q", got, when)
+					}
+					if len(labels) > 1 && labels[1].Mapped() {
+						failf("fabricated attendance")
+					}
+					return true
+				}}, stepShot(dir, "invite-"+variant), click("event-summary"), sbStepPainted(6), stepShot(dir, "primary-"+variant), click("event-phone-ok"), sbStepPainted(3),
+				click("event-action"), sbStepPainted(3), click("event-phone-ok"), sbStepPainted(3),
+				uiStep{"dismissed", func(u *ui) bool {
+					if pollStateOf(u.c.host()).modal != nil || eventTabs[u.c.host()].panel != nil || len(b.responses) != 0 {
+						failf("invitation opened native replies or failed to dismiss")
+					}
+					return true
+				}})...)
+		})
+	}
+}

@@ -45,7 +45,7 @@ func (b *Backend) RetryMessage(ctx context.Context, chatID, id string) error {
 		if err != nil {
 			return err
 		}
-		if ev.Canceled || ev.Ended(b.clock()) {
+		if ev.Canceled || ev.PrimaryOnly() || ev.Ended(b.clock()) {
 			return model.ErrNotAllowed
 		}
 		msg = newEventMessage(ev.Draft())

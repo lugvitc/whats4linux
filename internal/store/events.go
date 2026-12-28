@@ -25,6 +25,12 @@ CREATE TABLE IF NOT EXISTS calendar_items (
  FOREIGN KEY(chat_jid,id) REFERENCES messages(chat_jid,id) ON DELETE CASCADE ON UPDATE CASCADE
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS calendar_start ON calendar_items(start_at DESC,id DESC);
+CREATE TABLE IF NOT EXISTS calendar_invites (
+ chat_jid TEXT NOT NULL, id TEXT NOT NULL, event_id TEXT NOT NULL,
+ unavailable INTEGER NOT NULL, updated_us INTEGER NOT NULL, invitee_us INTEGER NOT NULL,
+ PRIMARY KEY(chat_jid,id),
+ FOREIGN KEY(chat_jid,id) REFERENCES calendar_items(chat_jid,id) ON DELETE CASCADE ON UPDATE CASCADE
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS calendar_responses (
  chat_jid TEXT NOT NULL, event_id TEXT NOT NULL, sender_jid TEXT NOT NULL,
  rsvp INTEGER NOT NULL, updated_ms INTEGER NOT NULL,
@@ -88,42 +94,99 @@ func saveEventTx(tx *sql.Tx, ev model.CalendarEvent) error {
 		ev.ChatID, ev.ID, ev.HostName, ev.Title, ev.Description, ev.Location, ev.JoinLink, ev.IsCall, ev.Canceled,
 		eventUnix(ev.StartAt), eventUnix(ev.EndAt), ev.Invited, ev.Going, ev.Maybe, ev.SelfRSVP,
 		ev.ExtraGuestsAllowed, ev.HasReminder, ev.ReminderOffsetSec)
+	if err == nil && ev.Invite {
+		_, err = tx.Exec("INSERT OR IGNORE INTO calendar_invites VALUES(?,?,?,?,?,?)",
+			ev.ChatID, ev.ID, ev.InviteID, ev.Unavailable, ev.InviteUpdatedUS, ev.InviteeUpdatedUS)
+	}
 	return err
+}
+
+// The organizer and the invitee have independent revisions. Replays may
+// carry only one change, including a cancellation without an event body.
+func mergeInvite(old, in model.CalendarEvent) (model.CalendarEvent, bool) {
+	if !old.Invite || !in.Invite || old.InviteID != in.InviteID {
+		return old, false
+	}
+	out := old
+	if in.InviteUpdatedUS > old.InviteUpdatedUS {
+		out.InviteUpdatedUS = in.InviteUpdatedUS
+		if !in.StartAt.IsZero() {
+			out.Title, out.Description, out.Location, out.JoinLink = in.Title, in.Description, in.Location, in.JoinLink
+			out.StartAt, out.EndAt = in.StartAt, in.EndAt
+		}
+	}
+	if in.InviteUpdatedUS >= old.InviteUpdatedUS && in.Canceled {
+		out.Canceled = true
+	}
+	if in.InviteeUpdatedUS > old.InviteeUpdatedUS {
+		out.InviteeUpdatedUS = in.InviteeUpdatedUS
+		out.SelfRSVP = in.SelfRSVP
+		out.Unavailable = in.Unavailable
+	} else if in.InviteeUpdatedUS == old.InviteeUpdatedUS {
+		if old.SelfRSVP == model.EventRSVPNone {
+			out.SelfRSVP = in.SelfRSVP
+		}
+		if in.InviteUpdatedUS >= old.InviteUpdatedUS && in.Unavailable {
+			out.Unavailable = true
+		}
+	}
+	return out, out != old
 }
 
 // RestoreEvent upgrades a previously synced text summary when the real
 // event payload is replayed. Never replace an edit with the creation payload.
-func (s *Store) RestoreEvent(ev model.CalendarEvent) error {
-	return s.write(func(tx *sql.Tx) error {
+func (s *Store) RestoreEvent(ev model.CalendarEvent) (bool, error) {
+	changed := false
+	err := s.write(func(tx *sql.Tx) error {
 		var kind model.MessageKind
-		err := tx.QueryRow("SELECT kind FROM messages WHERE chat_jid=? AND id=? AND deleted=0", ev.ChatID, ev.ID).Scan(&kind)
+		var text string
+		err := tx.QueryRow("SELECT kind,text FROM messages WHERE chat_jid=? AND id=? AND deleted=0", ev.ChatID, ev.ID).Scan(&kind, &text)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if kind == model.KindText {
-			if _, err = tx.Exec("UPDATE messages SET kind=?,text=? WHERE chat_jid=? AND id=?", model.KindEvent, ev.Title, ev.ChatID, ev.ID); err != nil {
+		switch kind {
+		case model.KindText:
+			if !strings.HasPrefix(text, "📅 ") {
+				return nil
+			}
+		case model.KindEvent:
+			old, err := scanCalendarEvent(tx.QueryRow(eventByID, ev.ChatID, ev.ID))
+			if err != nil && !errors.Is(err, ErrNotFound) {
 				return err
 			}
-			if _, err = tx.Exec("DELETE FROM calendar_items WHERE chat_jid=? AND id=?", ev.ChatID, ev.ID); err != nil {
-				return err
+			if err == nil {
+				var ok bool
+				if ev, ok = mergeInvite(old, ev); !ok {
+					return nil
+				}
 			}
-			if err = replaceEntities(tx, ev.ChatID, ev.ID, ev.Title, nil); err != nil {
-				return err
-			}
-		} else if kind != model.KindEvent {
+		default:
 			return nil
 		}
+		if _, err = tx.Exec("UPDATE messages SET kind=?,text=? WHERE chat_jid=? AND id=?", model.KindEvent, ev.Title, ev.ChatID, ev.ID); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("DELETE FROM calendar_items WHERE chat_jid=? AND id=?", ev.ChatID, ev.ID); err != nil {
+			return err
+		}
+		if err = replaceEntities(tx, ev.ChatID, ev.ID, ev.Title, nil); err != nil {
+			return err
+		}
+		changed = true
 		return saveEventTx(tx, ev)
 	})
+	return changed && err == nil, err
 }
 
 const eventSelect = `SELECT e.chat_jid,e.id,m.sender_jid,e.host_name,e.title,e.description,e.location,e.join_link,
  e.is_call,e.canceled,e.start_at,e.end_at,e.invited,e.going,e.maybe,e.self_rsvp,
- e.extra_guests,e.reminder,e.reminder_offset,m.from_me,m.ts,m.kind,COALESCE(c.name,'')
+ e.extra_guests,e.reminder,e.reminder_offset,m.from_me,m.ts,m.kind,COALESCE(c.name,''),i.id IS NOT NULL,
+ COALESCE(i.event_id,''),COALESCE(i.unavailable,0),COALESCE(i.updated_us,0),COALESCE(i.invitee_us,0)
  FROM calendar_items e JOIN messages m USING(chat_jid,id)
+ LEFT JOIN calendar_invites i USING(chat_jid,id)
  LEFT JOIN chats c ON c.jid=e.chat_jid WHERE m.deleted=0 `
 
 func scanCalendarEvent(row interface{ Scan(...any) error }) (model.CalendarEvent, error) {
@@ -132,7 +195,8 @@ func scanCalendarEvent(row interface{ Scan(...any) error }) (model.CalendarEvent
 	var kind model.MessageKind
 	err := row.Scan(&ev.ChatID, &ev.ID, &ev.HostJID, &ev.HostName, &ev.Title, &ev.Description, &ev.Location, &ev.JoinLink,
 		&ev.IsCall, &ev.Canceled, &start, &end, &ev.Invited, &ev.Going, &ev.Maybe, &ev.SelfRSVP,
-		&ev.ExtraGuestsAllowed, &ev.HasReminder, &ev.ReminderOffsetSec, &ev.FromMe, &created, &kind, &ev.ChatName)
+		&ev.ExtraGuestsAllowed, &ev.HasReminder, &ev.ReminderOffsetSec, &ev.FromMe, &created, &kind, &ev.ChatName,
+		&ev.Invite, &ev.InviteID, &ev.Unavailable, &ev.InviteUpdatedUS, &ev.InviteeUpdatedUS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ev, ErrNotFound
 	}
@@ -262,6 +326,9 @@ func (s *Store) backfillLegacyEvents(ctx context.Context) error {
 // ApplyEventEdit commits the message and event atomically. Delayed edits
 // cannot restore a cancellation or undo a newer edit.
 func (s *Store) ApplyEventEdit(ev model.CalendarEvent, at time.Time) error {
+	if ev.PrimaryOnly() {
+		return model.ErrNotAllowed
+	}
 	return s.write(func(tx *sql.Tx) error {
 		res, err := tx.Exec(`UPDATE calendar_items SET title=?,description=?,location=?,join_link=?,is_call=?,
   canceled=?,start_at=?,end_at=?,extra_guests=?,reminder=?,reminder_offset=?,edited_ms=?
@@ -294,7 +361,7 @@ func (s *Store) ApplyEventResponses(chat, id, self string, responses []model.Eve
 		if err != nil {
 			return err
 		}
-		if ev.Canceled || ev.Legacy {
+		if ev.Canceled || ev.PrimaryOnly() {
 			return model.ErrNotAllowed
 		}
 		changed := false
@@ -357,6 +424,11 @@ func (s *Store) EventGuests(ctx context.Context, chat, id string) ([]model.Event
 	return out, rows.Err()
 }
 
+// LegacyEvent recognizes only the multiline summary produced by older builds.
+func LegacyEvent(m model.Message) (model.CalendarEvent, bool) {
+	return parseLegacyEventText(m.ChatID, m.ID, m.SenderID, m.FromMe, m.At, m.Text)
+}
+
 func parseLegacyEventText(chatJID, id, senderJID string, fromMe bool, msgTime time.Time, text string) (model.CalendarEvent, bool) {
 	lines := strings.Split(text, "\n")
 	if len(lines) < 2 {
@@ -377,12 +449,12 @@ func parseLegacyEventText(chatJID, id, senderJID string, fromMe bool, msgTime ti
 	}
 
 	ev := model.CalendarEvent{
-		ID:       id,
-		ChatID:   chatJID,
-		HostJID:  senderJID,
-		Title:    title,
-		Canceled: canceled,
-		StartAt:  msgTime, FromMe: fromMe, Legacy: true,
+		ID:        id,
+		ChatID:    chatJID,
+		HostJID:   senderJID,
+		Title:     title,
+		Canceled:  canceled,
+		CreatedAt: msgTime, FromMe: fromMe, Legacy: true,
 	}
 	if fromMe {
 		ev.HostName = "You"
@@ -406,6 +478,9 @@ func parseLegacyEventText(chatJID, id, senderJID string, fromMe bool, msgTime ti
 				// If the parsed month/day is far behind the message timestamp, it's for next year.
 				if candidate.Before(msgTime.AddDate(0, -6, 0)) {
 					candidate = candidate.AddDate(1, 0, 0)
+				}
+				if candidate.Format("Mon, Jan 2 · 3:04 PM") != line {
+					return model.CalendarEvent{}, false
 				}
 				ev.StartAt = candidate
 				continue

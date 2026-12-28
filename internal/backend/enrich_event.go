@@ -2,6 +2,9 @@ package backend
 
 import (
 	"os"
+	"strings"
+
+	"github.com/lugvitc/whats4linux/internal/store"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -15,7 +18,15 @@ func init() { registerEnricher("event", enrichEvents) }
 func enrichEvents(b *Backend, chatID string, msgs []model.Message) {
 	var ids []string
 	for i := range msgs {
-		if msgs[i].Kind == model.KindEvent && msgs[i].Event == nil {
+		m := &msgs[i]
+		// Old builds flattened invites to text. Restore the card on first
+		// read even if the user has never opened the Events tab. Keep the
+		// original row until a real payload arrives from history.
+		if m.Kind == model.KindText && !m.Deleted && strings.HasPrefix(m.Text, "📅 ") {
+			if ev, ok := store.LegacyEvent(*m); ok {
+				m.Kind, m.Event, m.Text, m.Entities = model.KindEvent, &ev, ev.Title, nil
+			}
+		} else if m.Kind == model.KindEvent && m.Event == nil && !m.Deleted {
 			ids = append(ids, msgs[i].ID)
 		}
 	}
@@ -97,6 +108,9 @@ func (b *Backend) saveEventCover(c eventCover, live bool) {
 }
 
 func (b *Backend) attachEventCover(ev *model.CalendarEvent) {
+	if ev.Unavailable || b.paths.thumbs == "" {
+		return
+	}
 	path := b.thumbCachePath(ev.ChatID, ev.ID)
 	if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() {
 		ev.CoverPath = path

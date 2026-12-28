@@ -32,7 +32,7 @@ func registerEventAttach() {
 
 func openCreateEventDialog(h *Host, id string) { openEventDialog(h, id, nil) }
 func openEditEventDialog(h *Host, id string, ev model.CalendarEvent) {
-	if !ev.FromMe || ev.Canceled || ev.Legacy || ev.Ended(time.Now()) {
+	if !ev.FromMe || ev.Canceled || ev.PrimaryOnly() || ev.Ended(time.Now()) {
 		return
 	}
 	openEventDialog(h, id, &ev)

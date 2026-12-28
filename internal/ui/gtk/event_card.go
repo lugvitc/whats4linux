@@ -91,7 +91,9 @@ func newEventPart(h *Host) BubblePart {
 	box.AddCSSClass("event-content")
 	frame.Append(box)
 	top := gtk.NewBox(gtk.OrientationHorizontal, 8)
-	icon := newIcon(iconSearchCalendar, 22, "event-icon")
+	calendar := iconSearchCalendar
+	calendar.d += "M6 12h2v2H6zM11 12h2v2h-2zM16 12h2v2h-2zM6 16h2v2H6zM11 16h2v2h-2zM16 16h2v2h-2z"
+	icon := newIcon(calendar, 22, "event-icon")
 	badge := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	badge.SetVAlign(gtk.AlignStart)
 	badge.AddCSSClass("event-badge")
@@ -186,7 +188,7 @@ func (p *eventPart) loadCover() {
 }
 func (p *eventPart) editable() bool {
 	_, ok := p.h.Backend().(model.EventEditor)
-	return ok && p.ev.FromMe && !p.ev.Canceled && !p.ev.Legacy && !p.ev.Ended(time.Now())
+	return ok && p.ev.FromMe && !p.ev.Canceled && !p.ev.PrimaryOnly() && !p.ev.Ended(time.Now())
 }
 func (p *eventPart) Bind(b BubbleBinding) bool {
 	m := b.Msg
@@ -194,8 +196,10 @@ func (p *eventPart) Bind(b BubbleBinding) bool {
 		p.Unbind()
 		return false
 	}
+	p.Unbind()
 	p.ev = *m.Event
-	if p.ev.CoverPath != "" {
+	setClass(&p.root.Widget, "event-invite", p.ev.PrimaryOnly())
+	if p.ev.CoverPath != "" && !p.ev.Unavailable {
 		p.loadCover()
 	}
 	p.ev.ID, p.ev.ChatID, p.ev.FromMe = m.ID, m.ChatID, m.FromMe
@@ -203,18 +207,20 @@ func (p *eventPart) Bind(b BubbleBinding) bool {
 	p.title.SetText(p.ev.Title)
 	p.when.SetText(formatEventShortWhen(p.ev))
 	p.going.SetText(i18n.Tf("%d going", p.ev.Going))
-	p.counts.SetVisible(p.ev.Going > 0 && (p.ev.FromMe || p.ev.Going > 1 || p.ev.SelfRSVP == model.EventRSVPGoing))
+	p.counts.SetVisible(!p.ev.PrimaryOnly() && p.ev.Going > 0 && (p.ev.FromMe || p.ev.Going > 1 || p.ev.SelfRSVP == model.EventRSVPGoing))
 	label := i18n.T("View event")
 	if p.ev.Canceled {
 		label = i18n.T("Event cancelled")
+	} else if p.ev.Unavailable {
+		label = i18n.T("Event unavailable")
 	} else if p.editable() {
 		label = i18n.T("Edit event")
 	}
 	p.action.SetLabel(label)
 	sent := !m.FromMe || m.Status >= model.StatusSent && m.Status <= model.StatusPlayed
-	p.action.SetSensitive(!p.ev.Canceled && sent)
-	p.summary.SetSensitive(sent)
-	setClass(&p.root.Widget, "cancelled", p.ev.Canceled)
+	p.action.SetSensitive(!p.ev.Canceled && !p.ev.Unavailable && sent)
+	p.summary.SetSensitive(sent && !p.ev.Unavailable)
+	setClass(&p.root.Widget, "cancelled", p.ev.Canceled || p.ev.Unavailable)
 	return true
 }
 
@@ -231,5 +237,19 @@ func formatEventShortWhen(ev model.CalendarEvent) string {
 	case view.DateOf(today.AddDate(0, 0, 1)):
 		day = i18n.T("Tomorrow")
 	}
-	return day + ", " + strings.ToUpper(view.Clock(start))
+	when := day + ", " + strings.ToUpper(view.Clock(start))
+	if !ev.EndAt.After(start) {
+		return when
+	}
+	end := ev.EndAt.Local()
+	when += " - "
+	if !view.SameDay(start, end) {
+		if view.SameDay(end, today.AddDate(0, 0, 1)) {
+			when += i18n.T("tomorrow")
+		} else {
+			when += view.Date(end)
+		}
+		when += ", "
+	}
+	return when + strings.ToUpper(view.Clock(end))
 }

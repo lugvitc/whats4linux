@@ -456,7 +456,7 @@ func TestNoPrivateTimeLayouts(t *testing.T) {
 		`gtk/event_calendar.go: eventCalendar: "20060102T150405Z"`: "RFC 5545 iCalendar UTC timestamp",
 
 		// Event invites and scheduled calls are persisted as text.
-		`backend/convert_extra.go: eventTime: "Mon, Jan 2 · 3:04 PM"`: "stored text of an event invite or a scheduled call",
+		`backend/convert_extra.go: eventTime: "Mon, Jan 2 · 3:04 PM"`: "stored text of a scheduled call",
 	}
 	l := newTLLoader(t)
 	found := map[string]bool{}

@@ -43,7 +43,16 @@ type CalendarEvent struct {
 	Going                           int
 	Maybe                           int
 	SelfRSVP                        EventRSVP
+
+	// An invite has a separate event identity and can only be opened on
+	// the primary phone. ID remains the chat message ID.
+	Invite, Unavailable               bool
+	InviteID                          string
+	InviteUpdatedUS, InviteeUpdatedUS int64
 }
+
+// PrimaryOnly also protects old text summaries with no response target.
+func (e CalendarEvent) PrimaryOnly() bool { return e.Invite || e.Legacy }
 
 // NewEvent describes a calendar event to create and send in a chat.
 type NewEvent struct {

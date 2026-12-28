@@ -28,6 +28,10 @@ type Row struct {
 }
 
 func sameGroup(a, b model.Message) bool {
+	// Each invitation has its own sender and menu, even back-to-back.
+	if a.Event != nil && a.Event.PrimaryOnly() || b.Event != nil && b.Event.PrimaryOnly() {
+		return false
+	}
 	return sameSender(a, b) && SameDay(a.At, b.At)
 }
 

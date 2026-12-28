@@ -9,7 +9,6 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
-	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 type eventDetails struct {
@@ -27,6 +26,10 @@ func openEventDetailFromChat(h *Host, ev model.CalendarEvent) {
 	if t == nil || ev.ID == "" {
 		return
 	}
+	if ev.PrimaryOnly() {
+		showEventPhonePrompt(h)
+		return
+	}
 	d := newEventDetails(h, ev)
 	width := 400
 	if w := h.Window(); w != nil {
@@ -42,6 +45,13 @@ func openEventDetailFromChat(h *Host, ev model.CalendarEvent) {
 }
 
 func (t *eventsTab) showDetail(ev model.CalendarEvent) {
+	if ev.PrimaryOnly() {
+		t.selected = ""
+		t.list.UnselectAll()
+		t.showWelcome()
+		showEventPhonePrompt(t.h)
+		return
+	}
 	if t.page != nil {
 		t.page.close()
 	}
@@ -60,7 +70,7 @@ func (t *eventsTab) showDetail(ev model.CalendarEvent) {
 		menu.Append(eventAction(label, "menu-item", func() { pop.Popdown(); fn() }))
 	}
 	item(i18n.T("Open chat"), d.openChat)
-	if _, can := t.h.Backend().(model.EventEditor); can && ev.FromMe && !ev.Canceled && !ev.Legacy && !ev.Ended(time.Now()) {
+	if _, can := t.h.Backend().(model.EventEditor); can && ev.FromMe && !ev.Canceled && !ev.PrimaryOnly() && !ev.Ended(time.Now()) {
 		item(i18n.T("Edit event"), func() { openEditEventDialog(t.h, ev.ChatID, ev) })
 	}
 	if !ev.Canceled && !ev.StartAt.IsZero() {
@@ -122,14 +132,6 @@ func newEventDetails(h *Host, ev model.CalendarEvent) *eventDetails {
 	row.Append(icon)
 	dates := gtk.NewBox(gtk.OrientationVertical, 2)
 	when := formatEventShortWhen(ev)
-	if !ev.EndAt.IsZero() {
-		end := ev.EndAt.Local()
-		if view.SameDay(ev.StartAt.Local(), end) {
-			when += " – " + strings.ToUpper(view.Clock(end))
-		} else {
-			when += " – " + view.Date(end) + ", " + strings.ToUpper(view.Clock(end))
-		}
-	}
 	dates.Append(eventLabel(when, "event-header-text"))
 	add := eventAction(i18n.T("Add to calendar"), "event-link", func() { exportEventICS(h, ev) })
 	add.SetHAlign(gtk.AlignStart)
@@ -150,7 +152,7 @@ func newEventDetails(h *Host, ev model.CalendarEvent) *eventDetails {
 	d.summary = eventLabel("", "event-muted")
 	d.summary.SetMarginTop(14)
 	main.Append(d.summary)
-	if !ev.Canceled && !ev.Legacy && !ev.Ended(time.Now()) {
+	if !ev.Canceled && !ev.PrimaryOnly() && !ev.Ended(time.Now()) {
 		if _, ok := h.Backend().(model.EventEditor); ev.FromMe && ok {
 			edit := eventAction(i18n.T("Edit event"), "event-action", func() { openEditEventDialog(h, ev.ChatID, ev) })
 			edit.SetMarginTop(23)
@@ -211,7 +213,7 @@ func (d *eventDetails) respond(group *gtk.Box, r model.EventRSVP) {
 func (d *eventDetails) loadGuests() {
 	svc, ok := d.h.Backend().(model.EventGuests)
 	ev := d.ev
-	if !ok || ev.Legacy {
+	if !ok || ev.PrimaryOnly() {
 		d.renderGuests(nil)
 		return
 	}

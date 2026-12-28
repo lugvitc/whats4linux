@@ -382,7 +382,7 @@ func partitionEvents(evs []model.CalendarEvent, filter eventsFilter, query strin
 				continue
 			}
 		case eventsFilterNotResponded:
-			if ev.SelfRSVP != model.EventRSVPNone || ev.FromMe || ev.Canceled || ev.Ended(now) || ev.Legacy {
+			if ev.SelfRSVP != model.EventRSVPNone || ev.FromMe || ev.Canceled || ev.Ended(now) || ev.Unavailable || ev.Legacy {
 				continue
 			}
 		}
@@ -454,6 +454,12 @@ func newEventCardRow(ev model.CalendarEvent, showDate, isPast bool) *gtk.ListBox
 	topRow.Append(title)
 
 	pill := eventRSVPLabel(ev.SelfRSVP)
+	if ev.PrimaryOnly() && ev.SelfRSVP == model.EventRSVPNone {
+		pill = ""
+	}
+	if ev.Unavailable {
+		pill = i18n.T("Event unavailable")
+	}
 	if ev.Canceled {
 		pill = i18n.T("Event cancelled")
 	}

@@ -54,6 +54,9 @@ func (b *Backend) EventGuests(ctx context.Context, chat, id string) ([]model.Eve
 	if err != nil {
 		return nil, err
 	}
+	if ev.PrimaryOnly() {
+		return nil, model.ErrNotAllowed
+	}
 	guests, err := st.EventGuests(ctx, chat, id)
 	if err != nil {
 		return nil, err
@@ -235,7 +238,7 @@ func (b *Backend) eventTarget(ctx context.Context, chatID, id string) (model.Cal
 			return ev, model.ErrNotAllowed
 		}
 	}
-	if ev.Canceled || ev.Legacy || ev.Ended(b.clock()) {
+	if ev.Canceled || ev.PrimaryOnly() || ev.Ended(b.clock()) {
 		return ev, model.ErrNotAllowed
 	}
 	return ev, nil
@@ -407,6 +410,28 @@ func (b *Backend) commitEventEdit(ev model.CalendarEvent, m *waE2E.EventMessage,
 	return updated, err
 }
 
+// An edit wrapped in a regular protocol message must update the calendar
+// record as well as the message text. apply has already checked the author.
+func (b *Backend) applyCalendarEdit(c converted) bool {
+	m := c.msg
+	if m.Event == nil {
+		return false
+	}
+	if pm := c.content.GetProtocolMessage(); pm != nil {
+		c.content = unwrapMessage(pm.GetEditedMessage())
+	}
+	if m.Event.Invite {
+		c.event = m.Event
+		return b.restoreCalendar(c)
+	}
+	original, err := b.st().Event(m.ChatID, c.target)
+	if err != nil || original.PrimaryOnly() || original.Canceled {
+		return false
+	}
+	_, err = b.commitEventEdit(original, c.content.GetEventMessage(), m.At)
+	return err == nil
+}
+
 func (b *Backend) applyEventEdit(v *events.Message, enc *waE2E.SecretEncryptedMessage) {
 	wc, st := b.client(), b.st()
 	id := enc.GetTargetMessageKey().GetID()
@@ -420,7 +445,7 @@ func (b *Backend) applyEventEdit(v *events.Message, enc *waE2E.SecretEncryptedMe
 		return
 	}
 	ev, err := st.Event(chat, id)
-	if err != nil || ev.Canceled {
+	if err != nil || ev.Canceled || ev.PrimaryOnly() {
 		return
 	}
 	content, err := wc.DecryptSecretEncryptedMessage(b.ctx, v)

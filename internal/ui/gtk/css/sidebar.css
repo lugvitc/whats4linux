@@ -670,6 +670,41 @@ button.event-action:hover, button.event-response:hover { background-color: alpha
 .event-bubble.cancelled button.event-action, .event-bubble.cancelled .event-icon { color: @secondary; }
 .dark .event-bubble.cancelled button.event-action, .dark .event-bubble.cancelled .event-icon { color: @secondary_dark; }
 
+.event-invite .event-badge { padding: 7px; }
+.dark .event-invite .event-badge { background-color: rgba(255,255,255,.035); }
+.event-invite .event-title { font-size: 14px; margin-top: 0; }
+.event-invite .event-when { font-size: 12px; }
+.event-invite .event-content { padding: 11px 12px 8px 8px; }
+.bubble .event-invite button.event-summary { margin-bottom: 3px; }
+.bubble .event-invite button.event-action { min-height: 47px; font-size: 16px; }
+.event-phone {
+  background-color: @panel;
+  color: @primary;
+  border: 1px solid @divider;
+  border-radius: 24px;
+  padding: 49px 15px 15px;
+}
+.dark .event-phone {
+  background-color: #1d1f1f;
+  color: @dark_text;
+  border-color: rgba(255,255,255,.12);
+}
+.event-phone-title { font-size: 22px; margin-top: 24px; line-height: 1.07; }
+.event-phone .event-muted { margin-top: 16px; line-height: 1.2; }
+button.event-phone-ok {
+  min-height: 40px;
+  border-radius: 24px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 14px;
+  font-weight: 600;
+  margin-top: 24px;
+  box-shadow: none;
+  border: none;
+  padding: 0;
+}
+button.event-phone-ok:hover { background: #25d366; }
+
 .event-details, .event-form, .event-header, .event-confirm {
   background-color: @panel;
   color: @primary;

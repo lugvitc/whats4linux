@@ -44,7 +44,7 @@ func TestOpenPragmasAndSchema(t *testing.T) {
 	}
 
 	want := []string{
-		"avatars", "business_cards", "calendar_import", "calendar_items", "calendar_responses", "call_favorites", "call_history", "chats", "image_index", "link_previews", "message_entities",
+		"avatars", "business_cards", "calendar_import", "calendar_invites", "calendar_items", "calendar_responses", "call_favorites", "call_history", "chats", "image_index", "link_previews", "message_entities",
 		"message_media", "message_receipts", "messages", "pending_delete_for_me", "pending_edits", "pinned_messages", "poll_votes", "polls", "reactions", "starred_messages",
 		"status_hidden", "status_senders", "status_styles", "status_views", "sticker_library",
 	}

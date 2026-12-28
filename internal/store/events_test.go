@@ -125,7 +125,7 @@ func TestCalendarLifecycle(t *testing.T) {
 	if err := s.ApplyEventEdit(older, at); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("stale edit: %v", err)
 	}
-	if err := s.RestoreEvent(older); err != nil {
+	if _, err := s.RestoreEvent(older); err != nil {
 		t.Fatal(err)
 	}
 	for _, ts := range []time.Time{at.Add(time.Minute), at, at.Add(time.Minute)} {
@@ -157,7 +157,7 @@ func TestCalendarLifecycle(t *testing.T) {
 	if err := s.MarkDeleted(ev.ChatID, ev.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RestoreEvent(older); err != nil {
+	if _, err := s.RestoreEvent(older); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Event(ev.ChatID, ev.ID); !errors.Is(err, ErrNotFound) {
@@ -190,7 +190,7 @@ func TestCalendarBackfill(t *testing.T) {
 	}
 	ev := evs[0]
 	ev.Title = "Real event"
-	if err := s.RestoreEvent(ev); err != nil {
+	if _, err := s.RestoreEvent(ev); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.Event(m.ChatID, m.ID); err != nil || got.Legacy || got.Title != ev.Title {
