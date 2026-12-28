@@ -661,6 +661,30 @@ func openAppLockDialog(h *Host) {
 }
 
 func showAppLockScreen(h *Host, hash string) {
+	showAppLockScreenWithCallback(h, hash, nil)
+}
+
+func enforceAppLockOnStartup(h *Host) {
+	if h == nil {
+		return
+	}
+	hash := loadAppLockHash()
+	if hash == "" {
+		return
+	}
+	win := h.Window()
+	if win != nil {
+		win.SetSensitive(false)
+	}
+	showAppLockScreenWithCallback(h, hash, func() {
+		if w := h.Window(); w != nil {
+			w.SetSensitive(true)
+			w.Present()
+		}
+	})
+}
+
+func showAppLockScreenWithCallback(h *Host, hash string, onUnlock func()) {
 	win := gtk.NewWindow()
 	win.SetTitle(i18n.T("Whats4Linux Locked"))
 	win.SetDefaultSize(360, 260)
@@ -707,6 +731,9 @@ func showAppLockScreen(h *Host, hash string) {
 		if verifyPasscode(entry.Text(), hash) {
 			win.SetDeletable(true)
 			win.Close()
+			if onUnlock != nil {
+				onUnlock()
+			}
 			return
 		}
 		failed++
@@ -738,6 +765,9 @@ func showAppLockScreen(h *Host, hash string) {
 		}
 		win.SetDeletable(true)
 		win.Close()
+		if onUnlock != nil {
+			onUnlock()
+		}
 		h.Toast(i18n.T("App lock disabled"))
 	})
 	btns.Append(disableBtn)

@@ -434,6 +434,9 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	}
 	runStartup(extensions, u.c.host())
 	u.window.Present()
+	if opts.Screenshot == "" {
+		enforceAppLockOnStartup(u.c.host())
+	}
 	u.scrubEnv()
 	return u, nil
 }
