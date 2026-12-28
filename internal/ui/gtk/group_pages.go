@@ -167,6 +167,10 @@ func prepareGroupPhoto(path string) (decodedImage, []byte, error) {
 	if err != nil {
 		return decodedImage{}, nil, err
 	}
+	return prepareProfilePhoto(data)
+}
+
+func prepareProfilePhoto(data []byte) (decodedImage, []byte, error) {
 	img, err := decodeBytes(data, 640, 640, fitCover, defaultLimits)
 	if err != nil {
 		return decodedImage{}, nil, err

@@ -26,16 +26,18 @@ type aboutCache struct {
 }
 
 type aboutEntry struct {
-	about    string
-	verified bool // has a verified business name
-	at       time.Time
+	about     string
+	rawText   string    // text without the optional emoji on a local update
+	expiresAt time.Time // only known for our own timed updates
+	verified  bool      // has a verified business name
+	at        time.Time
 }
 
 func (c *aboutCache) get(jid string, now time.Time) (aboutEntry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.m[jid]
-	if !ok || now.Sub(e.at) >= aboutTTL || now.Before(e.at) {
+	if !ok || now.Sub(e.at) >= aboutTTL || now.Before(e.at) || (!e.expiresAt.IsZero() && !now.Before(e.expiresAt)) {
 		return aboutEntry{}, false
 	}
 	return e, true

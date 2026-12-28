@@ -703,8 +703,28 @@ func (d *pollDialog) endTime() time.Time {
 }
 
 func (d *pollDialog) emojiButton(entry *gtk.Entry) *gtk.Button {
+	return entryEmojiButton(d.h, entry, func() bool { return d.closed || d.sending }, "poll-dialog-emoji")
+}
+
+func entryEmojiButton(h *Host, entry *gtk.Entry, blocked func() bool, class string) *gtk.Button {
+	return emojiPopoverButton(h, class, func(seq string) {
+		if blocked() {
+			return
+		}
+		pos := entry.Position()
+		if start, end, ok := entry.SelectionBounds(); ok {
+			entry.Buffer().DeleteText(uint(start), end-start)
+			pos = start
+		}
+		inserted := entry.Buffer().InsertText(uint(pos), seq, utf8.RuneCountInString(seq))
+		entry.SetPosition(pos + int(inserted))
+		entry.GrabFocus()
+	})
+}
+
+func emojiPopoverButton(h *Host, class string, pick func(string)) *gtk.Button {
 	btn := gtk.NewButton()
-	btn.AddCSSClass("poll-dialog-emoji")
+	btn.AddCSSClass(class)
 	btn.SetChild(newIcon(iconPollEmoji, 20, ""))
 	btn.SetTooltipText(i18n.T("Insert emoji"))
 	setAccessibleLabel(btn, i18n.T("Insert emoji"))
@@ -712,31 +732,29 @@ func (d *pollDialog) emojiButton(entry *gtk.Entry) *gtk.Button {
 	var tray *emojiTray
 	btn.ConnectClicked(func() {
 		if pop == nil {
-			tray = newEmojiTray(d.h, func(seq string) {
+			tray = newEmojiTray(h, func(seq string) {
 				pop.Popdown()
-				if d.closed || d.sending {
-					return
-				}
-				pos := entry.Position()
-				if start, end, ok := entry.SelectionBounds(); ok {
-					entry.Buffer().DeleteText(uint(start), end-start)
-					pos = start
-				}
-				inserted := entry.Buffer().InsertText(uint(pos), seq, utf8.RuneCountInString(seq))
-				entry.SetPosition(pos + int(inserted))
-				entry.GrabFocus()
+				pick(seq)
 			})
 			pop = guardPopover(gtk.NewPopover())
 			pop.AddCSSClass("emoji-popover") // the tray is the frame
 			pop.SetHasArrow(false)
 			pop.SetChild(tray.Root())
-			pop.SetParent(btn)
+			btn.ConnectUnmap(func() {
+				if pop.Parent() != nil {
+					pop.Popdown()
+					pop.Unparent()
+				}
+			})
 			tray.onEscape = pop.Popdown
 			pop.ConnectClosed(tray.Reset)
 		}
 		if pop.IsVisible() {
 			pop.Popdown()
 			return
+		}
+		if pop.Parent() == nil {
+			pop.SetParent(btn)
 		}
 		tray.prepare(360)
 		showPopover(pop)
