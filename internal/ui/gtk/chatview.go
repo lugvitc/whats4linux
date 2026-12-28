@@ -611,6 +611,7 @@ func (v *ChatView) releaseRows() {
 // Open shows chat.
 func (v *ChatView) Open(chat model.Chat) {
 	if v.ChatID() != chat.ID {
+		v.input.batch.close() // return the chat draft before saving it below
 		v.selectMessages(false)
 	}
 	if v.headerMenu != nil {
@@ -676,6 +677,7 @@ func (v *ChatView) Rename(chat model.Chat) {
 // account, and the header, history-sync row, composer and per-chat drafts
 // are cleared, so nothing of the old account is shown after a new login.
 func (v *ChatView) Close() {
+	v.input.batch.close()
 	v.selectMessages(false)
 	if v.headerMenu != nil {
 		v.headerMenu.Popdown()

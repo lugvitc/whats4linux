@@ -264,8 +264,7 @@ func newStoryViewer(h *Host, g model.StatusGroup) *storyViewer {
 }
 
 // windowKey sees every key press of the window first (capture phase)
-// while the viewer is open: Esc, ←, → and Space act on it; Tab moves the
-// focus inside (into it when it is elsewhere); Enter activates the focused
+// while the viewer is open: Esc, ←, → and Space act on it; Enter activates the focused
 // button inside; every other key stops here.
 func (v *storyViewer) windowKey(keyval uint, state gdk.ModifierType) bool {
 	if v.closed {
@@ -287,10 +286,6 @@ func (v *storyViewer) windowKey(keyval uint, state gdk.ModifierType) bool {
 	}
 	switch keyval {
 	case gdk.KEY_Tab, gdk.KEY_ISO_Left_Tab, gdk.KEY_KP_Tab:
-		if inside {
-			return false
-		}
-		v.root.GrabFocus()
 		return true
 	case gdk.KEY_Return, gdk.KEY_KP_Enter, gdk.KEY_ISO_Enter:
 		return !inside

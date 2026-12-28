@@ -117,6 +117,7 @@ func closeConversation(h *Host, id string) {
 	if v == nil || v.ChatID() != id || id == "" {
 		return
 	}
+	v.input.batch.close()
 	if draft := v.input.text(); draft != "" {
 		v.drafts[id] = draft
 	}
