@@ -144,7 +144,7 @@ func (p *privacyPage) choices(title string, keys ...model.PrivacyKey) {
 			question = i18n.T("Incoming calls")
 			opts = []string{"all", "known"}
 		}
-		col.Append(accountTitle(question))
+		col.Append(newSettingsHeading(question))
 		if p.values[key] == "" {
 			col.Append(newSettingsParagraph(i18n.T("Unavailable")))
 			continue
@@ -227,12 +227,16 @@ func (p *privacyPage) timer() {
 		return
 	}
 	col := newSettingsColumn("privacy-options")
+	col.Append(newSettingsHeading(i18n.T("Default message timer")))
 	col.Append(newSettingsParagraph(i18n.T("Choose how long messages stay in new chats. Check the current timer on your phone.")))
 	for _, opt := range []struct {
 		title string
 		days  int
 	}{{i18n.T("24 hours"), 1}, {i18n.T("7 days"), 7}, {i18n.T("90 days"), 90}, {i18n.T("Off"), 0}} {
-		col.Append(tabButton(opt.title, func() {
+		button := gtk.NewButtonWithLabel(opt.title)
+		button.AddCSSClass("settings-link")
+		button.AddCSSClass("flat")
+		button.ConnectClicked(func() {
 			col.SetSensitive(false)
 			runInfoCall(p.sc.Host, func(ctx context.Context) error {
 				return p.svc.SetDefaultMessageTimer(ctx, time.Duration(opt.days)*24*time.Hour)
@@ -248,7 +252,8 @@ func (p *privacyPage) timer() {
 				p.labels["default-timer"].SetText(opt.title)
 				p.sc.Host.Toast(i18n.Tf("Default message timer set to %s", opt.title))
 			})
-		}))
+		})
+		col.Append(button)
 	}
 	p.sc.Push(i18n.T("Default message timer"), col)
 }
@@ -258,10 +263,11 @@ func (p *privacyPage) status() {
 		return
 	}
 	col := newSettingsColumn("privacy-options")
-	col.Append(accountTitle(statusAudienceLabel(p.audience)))
+	col.Append(newSettingsHeading(i18n.T("Status")))
+	col.Append(newSettingsParagraph(statusAudienceLabel(p.audience)))
 	col.Append(newSettingsParagraph(i18n.T("Change who sees your updates in Settings → Privacy → Status on your phone.")))
 	for _, id := range p.audience.List {
-		col.Append(callsLabel(p.name(id), "account-label"))
+		col.Append(newSettingsParagraph(p.name(id)))
 	}
 	p.sc.Push(i18n.T("Status"), col)
 }
@@ -278,6 +284,7 @@ func (p *privacyPage) blocked() {
 		return
 	}
 	col := newSettingsColumn("privacy-options")
+	col.Append(newSettingsHeading(i18n.T("Blocked contacts")))
 	h := p.sc.Host
 	if p.ids == nil {
 		h.Toast(i18n.T("Couldn’t load blocked contacts"))
@@ -290,7 +297,7 @@ func (p *privacyPage) blocked() {
 	for _, id := range p.ids {
 		name := p.name(id)
 		var row *gtk.Button
-		row, _ = accountRow(name, i18n.T("Unblock"), func() {
+		row, _ = newSettingsDetailLink(name, i18n.T("Unblock"), func() {
 			svc, ok := h.Backend().(model.Blocker)
 			if !ok {
 				return

@@ -27,7 +27,10 @@ type settingsLayoutState struct {
 // settingsLayoutStates are the empty pane, every registered screen, the
 // nested Security screen and the colour editor with each component.
 func settingsLayoutStates() []settingsLayoutState {
-	out := []settingsLayoutState{{"no screen", func(*ui, *settingsPage) {}}}
+	out := []settingsLayoutState{
+		{"no screen", func(*ui, *settingsPage) {}},
+		{"profile", func(_ *ui, p *settingsPage) { p.editProfile() }},
+	}
 	for _, s := range settingsScreens.specs {
 		out = append(out, settingsLayoutState{s.ID, func(_ *ui, p *settingsPage) { p.Select(s.ID) }})
 	}
@@ -139,13 +142,6 @@ func TestSettingsContentMaxWidth(t *testing.T) {
 					return
 				}
 				b, ok := boxIn(p.body, u.window)
-				if state == "privacy" {
-					sb, visible := boxIn(p.scroll, u.window)
-					if !p.drawer.active || !ok || !visible || int(sb.x) != 0 || int(sb.w) != settingsColumnWidth || b.right() > sb.right() {
-						problems = append(problems, fmt.Sprintf("privacy should occupy the left column, got %+v", sb))
-					}
-					return
-				}
 				if !ok || int(b.x) != c.cardX || int(b.w) != c.card {
 					problems = append(problems, fmt.Sprintf("%s: card at x %.0f, %.0f px wide, want x %d, %d px", state, b.x, b.w, c.cardX, c.card))
 				}

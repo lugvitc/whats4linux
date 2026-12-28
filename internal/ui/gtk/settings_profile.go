@@ -5,25 +5,25 @@ import (
 	"strings"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-func (p *settingsPage) editProfile() {
-	if p.closed {
-		return
-	}
-	p.runLeave()
-	p.selected = "profile"
-	p.nested = nil
-	p.shown = nil
-	p.setDrawer(true)
+func (p *settingsPage) editProfile() { p.Select("profile") }
+
+func profileAction(label, class string, run func()) *gtk.Button {
+	b := gtk.NewButtonWithLabel(label)
+	b.AddCSSClass(class)
+	b.ConnectClicked(run)
+	return b
+}
+
+func (p *settingsPage) newProfile(sc *settingsCtx) gtk.Widgetter {
 	col := newSettingsColumn("edit-profile")
-	col.SetSpacing(8)
-	p.setBody(i18n.T("Edit profile"), col, false)
 	svc, _ := p.h.Backend().(model.AccountEditor)
 	ctx, stop := context.WithCancel(ctxOf(p.h.Context()))
-	p.leave = append(p.leave, stop)
+	sc.OnLeave(stop)
 	alive := func() bool { return ctx.Err() == nil }
 	run := func(save func(context.Context) error, ok func()) {
 		col.SetSensitive(false)
@@ -76,12 +76,12 @@ func (p *settingsPage) editProfile() {
 		})
 	}
 	photo.ConnectClicked(choose)
-	photoOptions.Append(tabButton(i18n.T("Cancel"), func() {
+	photoOptions.Append(profileAction(i18n.T("Cancel"), "settings-cancel", func() {
 		pending = nil
 		avatar.Update(me, p.selfName.Text())
 		photoOptions.SetVisible(false)
 	}))
-	photoOptions.Append(tabButton(i18n.T("Save photo"), func() {
+	photoOptions.Append(profileAction(i18n.T("Save photo"), "settings-save", func() {
 		data := pending
 		if len(data) == 0 {
 			return
@@ -94,7 +94,7 @@ func (p *settingsPage) editProfile() {
 			photoOptions.SetVisible(false)
 		})
 	}))
-	remove := tabButton(i18n.T("Remove photo"), func() {
+	remove := profileAction(i18n.T("Remove photo"), "settings-cancel", func() {
 		showConfirm(p.h, confirmSpec{Title: i18n.T("Remove profile photo?"), Confirm: i18n.T("Remove"), SafeDefault: true, Danger: true}, func(ok, _ bool) {
 			if !ok || !alive() {
 				return
@@ -110,8 +110,6 @@ func (p *settingsPage) editProfile() {
 	})
 	remove.SetHAlign(gtk.AlignCenter)
 	remove.SetSensitive(svc != nil)
-	remove.RemoveCSSClass("tab-action")
-	remove.AddCSSClass("header-button")
 	col.Append(remove)
 	showPhotoState := func() {
 		empty := avatar.initials.Visible()
@@ -122,12 +120,10 @@ func (p *settingsPage) editProfile() {
 	photoOptions.Connect("notify::visible", showPhotoState)
 	showPhotoState()
 
-	field := func(title, hint string, limit int, save func(context.Context, string) error, saved func(string)) func(string) {
-		col.Append(accountTitle(title))
-		line := gtk.NewBox(gtk.OrientationHorizontal, 6)
-		value := callsLabel(hint, "account-label")
-		value.SetHExpand(true)
-		line.Append(value)
+	field := func(title, hint, note string, limit int, save func(context.Context, string) error, saved func(string)) func(string) {
+		line := gtk.NewBox(gtk.OrientationHorizontal, 14)
+		text, _, value := newSettingsRowText(title, hint)
+		line.Append(text)
 		input := gtk.NewEntry()
 		input.SetHExpand(true)
 		input.AddCSSClass("profile-input")
@@ -135,7 +131,12 @@ func (p *settingsPage) editProfile() {
 		input.SetPlaceholderText(hint)
 		input.SetVisible(false)
 		setAccessibleLabel(input, title)
-		line.Append(input)
+		text.Append(input)
+		if note != "" {
+			help := newSettingsParagraph(note)
+			help.AddCSSClass("settings-row-desc")
+			text.Append(help)
+		}
 		edit := callsButton(iconMsgEdit, i18n.Tf("Edit %s", title), "header-button", nil)
 		line.Append(edit)
 		col.Append(line)
@@ -146,6 +147,7 @@ func (p *settingsPage) editProfile() {
 				s = hint
 			}
 			value.SetText(s)
+			value.SetVisible(true)
 			edit.SetSensitive(svc != nil)
 		}
 		controls := gtk.NewBox(gtk.OrientationHorizontal, 8)
@@ -154,14 +156,15 @@ func (p *settingsPage) editProfile() {
 		col.Append(controls)
 		mode := func(on bool) {
 			edit.SetVisible(!on)
+			if !on {
+				edit.GrabFocus()
+			}
 			value.SetVisible(!on)
 			input.SetVisible(on)
 			controls.SetVisible(on)
 			if on {
 				input.SetText(current)
 				input.GrabFocus()
-			} else {
-				edit.GrabFocus()
 			}
 		}
 		edit.AddCSSClass("edit-profile-value")
@@ -179,13 +182,17 @@ func (p *settingsPage) editProfile() {
 			}
 			run(func(ctx context.Context) error { return save(ctx, text) }, func() { set(text); mode(false); saved(text) })
 		}
-		controls.Append(tabButton(i18n.T("Cancel"), func() { mode(false) }))
-		controls.Append(tabButton(i18n.T("Save"), apply))
-		input.ConnectActivate(apply)
+		controls.Append(profileAction(i18n.T("Cancel"), "settings-cancel", func() { mode(false) }))
+		saveButton := profileAction(i18n.T("Save"), "settings-save", apply)
+		controls.Append(saveButton)
+		input.ConnectActivate(func() {
+			// Let the entry finish editing before the save disables the form.
+			saveButton.GrabFocus()
+			apply()
+		})
 		return set
 	}
-	about := field(i18n.T("About"), i18n.T("Share a thought"), 139, func(ctx context.Context, text string) error { return svc.SetProfileAbout(ctx, text) }, func(string) {})
-	col.Append(callsLabel(i18n.T("Until I change it"), "settings-row-desc"))
+	about := field(i18n.T("About"), i18n.T("Share a thought"), i18n.T("Until I change it"), 139, func(ctx context.Context, text string) error { return svc.SetProfileAbout(ctx, text) }, func(string) {})
 	if svc != nil {
 		type result struct {
 			text string
@@ -201,22 +208,18 @@ func (p *settingsPage) editProfile() {
 			}
 		})
 	}
-	setName := field(i18n.T("Name"), "", 25, func(ctx context.Context, name string) error { return svc.SetProfileName(ctx, name) }, func(name string) {
+	setName := field(i18n.T("Name"), "", "", 25, func(ctx context.Context, name string) error { return svc.SetProfileName(ctx, name) }, func(name string) {
 		p.selfName.SetText(name)
 		p.avatar.UpdateName(name)
 		avatar.UpdateName(name)
 	})
-	col.Append(accountTitle(i18n.T("Reserved username")))
-	usr, _ := accountRow(i18n.T("Manage on phone"), "", func() {
+	usr, _ := newSettingsDetailLink(i18n.T("Reserved username"), i18n.T("Manage on phone"), func() {
 		phoneOnly(p.h, i18n.T("Reserved username"), i18n.T("This linked device cannot read or change your reserved username. Open your WhatsApp profile on your phone."))
 	})
 	col.Append(usr)
-	col.Append(accountTitle(i18n.T("Phone")))
 	phone := gtk.NewBox(gtk.OrientationHorizontal, 10)
-	phone.Append(newIcon(iconChatPhone, 19, "settings-link-icon"))
-	number := callsLabel("", "account-label")
-	number.SetHExpand(true)
-	phone.Append(number)
+	text, _, number := newSettingsRowText(i18n.T("Phone"), p.selfPhone.Text())
+	phone.Append(text)
 	phone.Append(callsButton(iconMsgCopy, i18n.T("Copy phone number"), "header-button", func() {
 		number.Clipboard().SetText(number.Text())
 		p.h.Toast(i18n.T("Phone number copied"))
@@ -229,5 +232,7 @@ func (p *settingsPage) editProfile() {
 		setName(p.selfName.Text())
 		avatar.UpdateName(p.selfName.Text())
 		number.SetText(p.selfPhone.Text())
+		number.SetVisible(number.Text() != "")
 	})
+	return col
 }

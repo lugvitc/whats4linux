@@ -44,16 +44,32 @@ func (b *accountProbe) SetDefaultMessageTimer(context.Context, time.Duration) er
 	b.writes <- "timer"
 	return nil
 }
-func TestAccountDrawer(t *testing.T) {
+
+func TestSettingsProfileAndPrivacy(t *testing.T) {
+	for _, theme := range []string{"dark", "light"} {
+		t.Run(theme, func(t *testing.T) { testProfileAndPrivacy(t, theme) })
+	}
+}
+
+func testProfileAndPrivacy(t *testing.T, theme string) {
 	setTestIsolate(t)
 	b := &accountProbe{newSetTestBackend(), make(chan string, 8)}
-	dir := os.Getenv("W4L_FORWARD_SHOTS")
+	dir := os.Getenv("W4L_SETTINGS_SHOTS")
 	var p *settingsPage
-	runUISteps(t, b, Options{Theme: "dark", Width: 1100, Height: 840}, steps(stepLoaded, uiStep{"open", stepOpenSettings},
-		uiStep{"profile", func(u *ui) bool { p = setTestPage(u); p.editProfile(); return true }},
+	var entry *gtk.Entry
+	runUISteps(t, b, Options{Theme: theme, Width: 1100, Height: 840}, steps(stepLoaded, uiStep{"open", stepOpenSettings},
+		uiStep{"profile", func(u *ui) bool {
+			p = setTestPage(u)
+			p.Select("general")
+			p.profileButton.Emit("clicked")
+			return true
+		}},
 		uiStep{"loaded", func(u *ui) bool { return hasLabel(p.body, "Available") && hasLabel(p.body, "Me") }},
-		sbStepPainted(5), stepShot(dir, "edit-profile"),
+		sbStepPainted(5), stepShot(dir, "edit-profile-"+theme),
 		uiStep{"edit", func(u *ui) bool {
+			if p.Selected() != "profile" || p.title.Text() != "Edit profile" || p.content.VisibleChildName() != "screen" || !p.profileButton.HasCSSClass("selected") || p.list.SelectedRow() != nil || !p.search.Mapped() {
+				failf("profile should be selected beside the settings list")
+			}
 			if len(b.writes) != 0 {
 				failf("opening profile wrote account settings")
 			}
@@ -64,8 +80,12 @@ func TestAccountDrawer(t *testing.T) {
 				return true
 			}
 			setTestAs[*gtk.Button](edits[1]).Emit("clicked")
-			entry := setTestAs[*gtk.Entry](inputs[1])
+			entry = setTestAs[*gtk.Entry](inputs[1])
 			entry.SetText("Alex")
+			return true
+		}},
+		sbStepPainted(4), stepShot(dir, "edit-name-"+theme),
+		uiStep{"save with Enter", func(u *ui) bool {
 			entry.Emit("activate")
 			return true
 		}},
@@ -76,20 +96,22 @@ func TestAccountDrawer(t *testing.T) {
 			if len(b.writes) != 1 || <-b.writes != "Alex" {
 				failf("name save missing")
 			}
-			p.escape()
-			p.Select("privacy")
+			p.rows["privacy"].Activate()
 			return true
 		}},
 		uiStep{"privacy read", func(u *ui) bool {
 			return hasLabel(p.body, "Nobody") && hasLabel(p.body, "My contacts except…") && hasLabel(p.body, "1")
 		}},
-		sbStepPainted(5), stepShot(dir, "privacy"),
+		sbStepPainted(5), stepShot(dir, "privacy-"+theme),
 		uiStep{"open visibility", func(u *ui) bool {
+			if p.profileButton.HasCSSClass("selected") || !p.rows["privacy"].IsSelected() || !p.search.Mapped() || p.title.Text() != "Privacy" {
+				failf("privacy should be selected beside the settings list")
+			}
 			if len(b.writes) != 0 {
 				failf("viewing privacy wrote changes")
 			}
 			setTestAs[*gtk.Button](gtk.BaseWidget(p.shown["last-seen"])).Emit("clicked")
-			if !p.Nested() {
+			if !p.Nested() || !p.back.Visible() {
 				failf("no privacy subpage")
 				return true
 			}
@@ -110,11 +132,15 @@ func TestAccountDrawer(t *testing.T) {
 			}
 			p.escape()
 			if p.Selected() != "privacy" || p.Nested() {
-				failf("lost privacy drawer")
+				failf("lost privacy page")
+			}
+			p.rows["chats"].Activate()
+			if p.Selected() != "chats" || p.title.Text() != "Chats" || p.back.Visible() {
+				failf("could not switch to Chats")
 			}
 			p.escape()
-			if p.drawer.active || p.Selected() != "" {
-				failf("did not return to settings")
+			if !p.closed {
+				failf("Escape did not close settings")
 			}
 			return true
 		}},

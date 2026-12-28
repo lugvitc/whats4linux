@@ -15,7 +15,6 @@ import (
 
 func newSettingsPrivacy(sc *settingsCtx) gtk.Widgetter {
 	col := newSettingsColumn("settings-privacy")
-	col.SetSpacing(0)
 	p := &privacyPage{sc: sc, labels: map[string]*gtk.Label{}}
 	sc.build(col, p.rows())
 	p.load()
@@ -26,11 +25,11 @@ func settingsPrivacyRows(*Host) []settingsRow { return (&privacyPage{}).rows() }
 
 func (p *privacyPage) rows() []settingsRow {
 	heading := func(title string) settingsRow {
-		return settingsRow{New: func(*settingsCtx) gtk.Widgetter { return accountTitle(title) }}
+		return settingsRow{New: func(*settingsCtx) gtk.Widgetter { return newSettingsHeading(title) }}
 	}
 	link := func(id, title string, open func()) settingsRow {
 		return settingsRow{ID: id, Title: title, New: func(*settingsCtx) gtk.Widgetter {
-			b, sub := accountRow(title, i18n.T("Loading…"), open)
+			b, sub := newSettingsDetailLink(title, i18n.T("Loading…"), open)
 			p.labels[id] = sub
 			return b
 		}}
@@ -46,15 +45,15 @@ func (p *privacyPage) rows() []settingsRow {
 			func(s model.Settings) bool { return s.ReadReceipts },
 			func(s *model.Settings, on bool) { s.ReadReceipts = on },
 			settingsToggleOpts{network: true}),
-		heading(i18n.T("Disappearing messages")),
+		heading(i18n.T("Messages and calls")),
 		link("default-timer", i18n.T("Default message timer"), p.timer),
 		link("groups", i18n.T("Groups"), func() { p.choices(i18n.T("Groups"), model.PrivacyGroups) }),
 		link("calls", i18n.T("Calls"), func() { p.choices(i18n.T("Calls"), model.PrivacyCalls) }),
 		link("blocked", i18n.T("Blocked contacts"), p.blocked),
+		heading(i18n.T("Advanced")),
 		link("app-lock", i18n.T("App lock"), func() {
 			phoneOnly(p.sc.Host, i18n.T("App lock"), i18n.T("App lock is unavailable on this device. Use your computer’s screen lock to protect this session."))
 		}),
-		heading(i18n.T("Advanced")),
 		settingsToggleRow("block-unknown", i18n.T("Block unknown account messages"),
 			i18n.T("To protect your account and improve device performance, WhatsApp will block messages from unknown accounts if they exceed a certain volume."),
 			func(s model.Settings) bool { return s.BlockUnknown },

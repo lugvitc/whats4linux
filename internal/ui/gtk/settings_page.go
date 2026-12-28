@@ -1,6 +1,6 @@
 package gtkui
 
-// The settings page (React SettingsScreen.tsx): a full page with a 480 px
+// The settings page (React SettingsScreen.tsx): a full page with a
 // left column — back arrow and "Settings", "Search settings", the profile
 // card and the list of screens — and the selected screen on the right
 // ("Settings" with a big icon while none is selected). Screens register
@@ -115,10 +115,9 @@ type settingsNested struct {
 
 // settingsPage is one open settings page.
 type settingsPage struct {
-	drawer *accountDrawer
-	h      *Host
-	prefs  *settingsPrefs
-	specs  []settingsScreenSpec
+	h     *Host
+	prefs *settingsPrefs
+	specs []settingsScreenSpec
 
 	root      *gtk.Box
 	page      *gtk.ScrolledWindow // the FullPage body: root, scrolling sideways when it must
@@ -135,6 +134,7 @@ type settingsPage struct {
 	scroll    *gtk.ScrolledWindow
 
 	selfName, selfPhone *gtk.Label
+	profileButton       *gtk.Button
 	avatar              *Avatar
 	profileDone         bool
 	onProfile           []func()
@@ -198,13 +198,12 @@ func newSettingsPage(h *Host) *settingsPage {
 	colBox.SetMinContentWidth(settingsColumnMin)
 	colBox.SetMaxContentWidth(settingsColumnWidth)
 	colBox.SetPropagateNaturalWidth(true)
-	colBox.SetChild(p.accountColumn(p.buildColumn()))
+	colBox.SetChild(p.buildColumn())
 	p.root.Append(colBox)
 	sep := gtk.NewSeparator(gtk.OrientationVertical)
 	sep.AddCSSClass("settings-separator")
 	p.root.Append(sep)
 	p.root.Append(p.buildContent())
-	p.drawer.mainBody, p.drawer.mainScroll = p.body, p.scroll
 	p.root.AddController(newShortcuts("Escape", p.escape))
 	// A full page lies over the window and cannot hold it open, so a page
 	// that needs more width than the window has was cut off at its edge.
@@ -356,6 +355,7 @@ func (p *settingsPage) buildProfile() gtk.Widgetter {
 	text.Append(p.selfPhone)
 	card.Append(text)
 	button := gtk.NewButton()
+	p.profileButton = button
 	button.AddCSSClass("settings-profile-edit")
 	button.SetChild(card)
 	button.SetCursorFromName("pointer")
@@ -476,23 +476,27 @@ func (p *settingsPage) visibleItems() []string {
 // Select shows screen id (an unknown ID is ignored).
 func (p *settingsPage) Select(id string) bool {
 	spec, ok := settingsScreens.spec(id)
+	// The profile card is pinned above the list, but opens like any category.
+	if id == "profile" {
+		spec, ok = settingsScreenSpec{ID: id, Label: "Edit profile", New: p.newProfile}, true
+	}
 	if !ok || p.closed {
 		return false
 	}
 	p.runLeave()
 	p.nested = nil
 	p.selected = id
-	p.setDrawer(id == "privacy")
 	p.shown = map[string]gtk.Widgetter{}
+	setClass(gtk.BaseWidget(p.profileButton), "selected", id == "profile")
 	if row := p.rows[id]; row != nil {
 		p.list.SelectRow(row)
+	} else {
+		p.list.UnselectAll()
 	}
 	var w gtk.Widgetter
 	safeCall("settings screen "+id, func() { w = spec.New(p.ctx()) })
 	p.setBody(i18n.T(spec.Label), w, false)
-	if !p.drawer.active {
-		p.content.SetVisibleChildName("screen")
-	}
+	p.content.SetVisibleChildName("screen")
 	return true
 }
 
@@ -541,11 +545,6 @@ func (p *settingsPage) setBody(title string, w gtk.Widgetter, nested bool) {
 	}
 	if w != nil {
 		p.body.Append(w)
-	}
-	if p.drawer != nil && p.drawer.active {
-		p.drawer.title.SetText(title)
-		p.scroll.VAdjustment().SetValue(0)
-		return
 	}
 	p.title.SetText(title)
 	p.title.SetVisible(!nested)
