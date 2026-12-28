@@ -75,6 +75,7 @@ type mediaPart struct {
 	chat       model.Chat
 	msg        model.Message
 	boxW, boxH int
+	tileBadge  *gtk.Label
 	shown      *cachedTexture // what pic shows (nil: placeholder)
 	shownFull  bool           // shown is the final picture (not a thumbnail)
 	fullDone   bool           // the full picture is shown or failed for good
@@ -184,6 +185,17 @@ func (p *mediaPart) Bind(b BubbleBinding) bool {
 	p.boxW, p.boxH = view.MediaBox(p.kind, md.GIF, md.Width, md.Height)
 	if b.tileW > 0 {
 		p.boxW, p.boxH = b.tileW, b.tileH
+		if b.tileW >= 160 && md.Size > 0 {
+			if p.tileBadge == nil {
+				badge := gtk.NewBox(gtk.OrientationHorizontal, 3)
+				badge.Append(newIcon(iconMediaDownload, 16, "media-overlay-icon"))
+				p.tileBadge = gtk.NewLabel("")
+				badge.Append(p.tileBadge)
+				p.ov.download.SetChild(badge)
+				p.ov.download.AddCSSClass("album-download")
+			}
+			p.tileBadge.SetText(view.FormatFileSize(md.Size))
+		}
 	}
 	// The row keeps its height when pixels arrive. The frame is made for
 	// boxW×boxH and gets narrower, at that ratio, in a chat too narrow for it.
@@ -230,7 +242,20 @@ func (p *mediaPart) Unbind() {
 }
 
 // showState shows the download or upload state.
-func (p *mediaPart) showState() { p.ov.Set(p.ov.state(p.media())) }
+func (p *mediaPart) showState() {
+	p.ov.Set(p.ov.state(p.media()))
+	if p.tileBadge != nil {
+		// Only the download badge sits in the corner. Keep progress, cancel
+		// and retry centred and clear of the timestamp.
+		if p.ov.ov == view.OverlayDownload {
+			p.ov.root.SetHAlign(gtk.AlignStart)
+			p.ov.root.SetVAlign(gtk.AlignEnd)
+		} else {
+			p.ov.root.SetHAlign(gtk.AlignCenter)
+			p.ov.root.SetVAlign(gtk.AlignCenter)
+		}
+	}
+}
 
 // request is the loader request for path in the bound box.
 func (p *mediaPart) request(path string, full bool) imageRequest {

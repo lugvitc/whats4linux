@@ -525,6 +525,7 @@ func (w *timelineRow) placeholderText(kind model.MessageKind, text string, n int
 // photo, poll and voice layouts. Only a voice note already includes the avatar.
 func (w *timelineRow) placeFooter(content *BubblePartSpec, showText bool) (hasAvatar bool) {
 	parent := w.body
+	tileStamps := false
 	if content != nil && !showText {
 		part := w.parts.slots[SlotContent].parts[content.ID]
 		if poll, ok := part.(*pollPart); ok {
@@ -535,6 +536,9 @@ func (w *timelineRow) placeFooter(content *BubblePartSpec, showText bool) (hasAv
 		}
 		if video, ok := part.(*videoPart); ok {
 			parent = video.videoFooter()
+		}
+		if album, ok := part.(*albumPart); ok {
+			tileStamps = len(album.stamps) != 0
 		}
 		if a, ok := part.(*audioPart); ok && a.msg.Media.Voice {
 			hasAvatar = true
@@ -549,8 +553,8 @@ func (w *timelineRow) placeFooter(content *BubblePartSpec, showText bool) (hasAv
 		w.metaParent.Remove(w.footer)
 		parent.Append(w.footer)
 		w.metaParent = parent
-		w.body.SetVisible(parent == w.body)
 	}
+	w.body.SetVisible(parent == w.body && !tileStamps)
 	return hasAvatar
 }
 
