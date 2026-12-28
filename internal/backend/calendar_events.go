@@ -162,7 +162,15 @@ func (b *Backend) RespondToEvent(ctx context.Context, chatID, eventID string, rs
 	if st == nil {
 		return model.CalendarEvent{}, ErrNotReady
 	}
-	ce, err := st.SetEventRSVP(chatID, eventID, rsvp)
+	selfJID := ""
+	if c, cerr := b.loggedIn(); cerr == nil && c != nil && c.DeviceStore() != nil {
+		selfJID = c.DeviceStore().GetJID().ToNonAD().String()
+	}
+	ce, err := st.ApplyEventSenderRSVP(chatID, eventID, selfJID, rsvp, selfJID)
+	if errors.Is(err, store.ErrNotFound) {
+		// fallback for stores missing RSVP table row / old behavior
+		ce, err = st.SetEventRSVP(chatID, eventID, rsvp)
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		return model.CalendarEvent{}, fmt.Errorf("backend: event %s in %s: %w", eventID, chatID, model.ErrNotFound)
 	}
@@ -556,19 +564,6 @@ func (b *Backend) applyEventResponse(v *events.Message, resp *waE2E.EncEventResp
 	if st == nil {
 		return
 	}
-	// Only our own RSVP echo can be applied accurately with existing store API.
-	if modSender != ownID {
-		// For other participants we can't reliably adjust counts without per-user state.
-		// Publish update so UI refreshes event if it has it.
-		if ce, err := st.Event(chatID, eventID); err == nil {
-			if ch, cerr := st.Chat(chatID); cerr == nil {
-				ce.ChatName = ch.Name
-			}
-			b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}})
-			_ = ce
-		}
-		return
-	}
 	var rsvp model.EventRSVP
 	switch r.GetResponse() {
 	case waE2E.EventResponseMessage_GOING:
@@ -580,13 +575,16 @@ func (b *Backend) applyEventResponse(v *events.Message, resp *waE2E.EncEventResp
 	default:
 		rsvp = model.EventRSVPNone
 	}
-	ce, err := st.SetEventRSVP(chatID, eventID, rsvp)
+	ce, err := st.ApplyEventSenderRSVP(chatID, eventID, modSender.String(), rsvp, ownID.String())
 	if err != nil {
-		b.log.Warnf("apply self event response %s/%s: %v", chatID, eventID, err)
+		b.log.Warnf("apply event response %s/%s from %s: %v", chatID, eventID, modSender.String(), err)
 		return
 	}
-	if ch, cerr := st.Chat(chatID); cerr == nil {
-		ce.ChatName = ch.Name
+	if msg, merr := st.Message(chatID, eventID); merr == nil {
+		cp := ce
+		msg.Event = &cp
+		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}, Message: &msg})
+	} else {
+		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}})
 	}
-	b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}})
 }

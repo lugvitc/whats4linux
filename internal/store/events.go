@@ -30,6 +30,16 @@ CREATE TABLE IF NOT EXISTS calendar_events (
   PRIMARY KEY (chat_jid, id)
 ) WITHOUT ROWID;`
 
+const calendarEventRSVPsDDL = `
+CREATE TABLE IF NOT EXISTS calendar_event_rsvps (
+  chat_jid TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  sender_jid TEXT NOT NULL,
+  rsvp INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (chat_jid, event_id, sender_jid)
+) WITHOUT ROWID;`
+
 var (
 	eventsTableOnce    sync.Map // *Store -> bool
 	eventsBackfillOnce sync.Map // *Store -> bool
@@ -40,7 +50,10 @@ func (s *Store) ensureEventsTable() error {
 		return nil
 	}
 	err := s.write(func(tx *sql.Tx) error {
-		_, err := tx.Exec(calendarEventsDDL)
+		if _, err := tx.Exec(calendarEventsDDL); err != nil {
+			return err
+		}
+		_, err := tx.Exec(calendarEventRSVPsDDL)
 		return err
 	})
 	if err == nil {
@@ -359,6 +372,81 @@ func (s *Store) SetEventRSVP(chatJID, id string, rsvp model.EventRSVP) (model.Ca
 		} else if rsvp == model.EventRSVPMaybe {
 			ev.Maybe++
 		}
+		if _, err := tx.Exec(`
+			UPDATE calendar_events
+			SET self_rsvp = ?, going = ?, maybe = ?
+			WHERE chat_jid = ? AND id = ?`,
+			int(ev.SelfRSVP), ev.Going, ev.Maybe, chatJID, id); err != nil {
+			return err
+		}
+		out = ev
+		return nil
+	})
+	return out, err
+}
+
+// ApplyEventSenderRSVP records one participant's RSVP and recomputes aggregate
+// counts from all known participant responses. If senderJID matches selfJID,
+// the event's self_rsvp is also updated. Returns ErrNotFound if the event is
+// not stored.
+func (s *Store) ApplyEventSenderRSVP(chatJID, id, senderJID string, rsvp model.EventRSVP, selfJID string) (model.CalendarEvent, error) {
+	if err := s.ensureEventsTable(); err != nil {
+		return model.CalendarEvent{}, err
+	}
+	senderJID = strings.TrimSpace(senderJID)
+	selfJID = strings.TrimSpace(selfJID)
+	var out model.CalendarEvent
+	err := s.write(func(tx *sql.Tx) error {
+		row := tx.QueryRow(`
+			SELECT chat_jid, id, host_jid, host_name, title, description, location,
+			       join_link, is_call, canceled, start_at, end_at, invited, going, maybe, self_rsvp
+			FROM calendar_events
+			WHERE chat_jid = ? AND id = ?`, chatJID, id)
+		ev, err := scanCalendarEvent(row)
+		if err == sql.ErrNoRows {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if senderJID == "" {
+			out = ev
+			return nil
+		}
+		// Ensure self RSVP is represented in the per-sender table when known.
+		if selfJID != "" {
+			if _, err := tx.Exec(`
+				INSERT INTO calendar_event_rsvps (chat_jid, event_id, sender_jid, rsvp, updated_at)
+				VALUES (?, ?, ?, ?, ?)
+				ON CONFLICT(chat_jid, event_id, sender_jid) DO NOTHING`,
+				chatJID, id, selfJID, int(ev.SelfRSVP), time.Now().Unix()); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO calendar_event_rsvps (chat_jid, event_id, sender_jid, rsvp, updated_at)
+			VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(chat_jid, event_id, sender_jid) DO UPDATE SET
+				rsvp = excluded.rsvp,
+				updated_at = excluded.updated_at`,
+			chatJID, id, senderJID, int(rsvp), time.Now().Unix()); err != nil {
+			return err
+		}
+		var going, maybe int
+		if err := tx.QueryRow(`
+			SELECT
+				COALESCE(SUM(CASE WHEN rsvp = ? THEN 1 ELSE 0 END), 0),
+				COALESCE(SUM(CASE WHEN rsvp = ? THEN 1 ELSE 0 END), 0)
+			FROM calendar_event_rsvps
+			WHERE chat_jid = ? AND event_id = ?`,
+			int(model.EventRSVPGoing), int(model.EventRSVPMaybe), chatJID, id).Scan(&going, &maybe); err != nil {
+			return err
+		}
+		if senderJID != "" && senderJID == selfJID {
+			ev.SelfRSVP = rsvp
+		}
+		ev.Going = going
+		ev.Maybe = maybe
 		if _, err := tx.Exec(`
 			UPDATE calendar_events
 			SET self_rsvp = ?, going = ?, maybe = ?

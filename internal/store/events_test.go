@@ -54,3 +54,42 @@ func TestCalendarEventsSaveListAndRSVP(t *testing.T) {
 		t.Fatalf("missing err=%v", err)
 	}
 }
+
+func TestCalendarEventSenderRSVPs(t *testing.T) {
+	s := newTestStore(t)
+	ev := model.CalendarEvent{ID: "ev2", ChatID: "g@g.us", HostJID: "host@s.whatsapp.net", Title: "Party", StartAt: time.Unix(1700000000, 0)}
+	if err := s.SaveEvent(ev); err != nil {
+		t.Fatal(err)
+	}
+	self := "me@s.whatsapp.net"
+	got, err := s.ApplyEventSenderRSVP("g@g.us", "ev2", "a@s.whatsapp.net", model.EventRSVPGoing, self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Going != 1 || got.Maybe != 0 || got.SelfRSVP != model.EventRSVPNone {
+		t.Fatalf("after a going: %+v", got)
+	}
+	got, err = s.ApplyEventSenderRSVP("g@g.us", "ev2", "b@s.whatsapp.net", model.EventRSVPMaybe, self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Going != 1 || got.Maybe != 1 {
+		t.Fatalf("after b maybe: %+v", got)
+	}
+	// sender changes response
+	got, err = s.ApplyEventSenderRSVP("g@g.us", "ev2", "a@s.whatsapp.net", model.EventRSVPDeclined, self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Going != 0 || got.Maybe != 1 {
+		t.Fatalf("after a declined: %+v", got)
+	}
+	// self response updates self_rsvp too
+	got, err = s.ApplyEventSenderRSVP("g@g.us", "ev2", self, model.EventRSVPGoing, self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SelfRSVP != model.EventRSVPGoing || got.Going != 1 || got.Maybe != 1 {
+		t.Fatalf("after self going: %+v", got)
+	}
+}
