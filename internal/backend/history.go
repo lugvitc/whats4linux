@@ -80,6 +80,7 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 	// pin listed before its target would otherwise find nothing to change.
 	// The second pass runs in message-time order.
 	var ops []converted
+	var covers []eventCover
 	stored := 0
 	for _, hm := range conv.GetMessages() {
 		web := hm.GetMessage()
@@ -117,10 +118,16 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 			if b.saveNew(c, false) {
 				stored++
 			}
+			if c.event != nil {
+				b.importEventResponses(c.event, web.GetEventResponses())
+			}
 		case opPollVote:
 			// Votes in history arrive encrypted without the live context;
 			// the phone re-sends current tallies live.
 		case opSkip:
+			if cover, ok := b.eventCoverFor(evt); ok {
+				covers = append(covers, cover)
+			}
 		default:
 			ops = append(ops, c)
 		}
@@ -133,6 +140,9 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 			continue
 		}
 		b.apply(c, false)
+	}
+	for _, cover := range covers {
+		b.saveEventCover(cover, false)
 	}
 	return stored
 }

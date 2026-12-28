@@ -17,7 +17,7 @@ func retryVisible(a MessageActionCtx) bool {
 	}
 	_, ok := a.Host.Backend().(model.MessageRetrier)
 	switch m.Kind {
-	case model.KindText, model.KindImage, model.KindVideo, model.KindAudio, model.KindSticker, model.KindDocument, model.KindPoll, model.KindContact:
+	case model.KindText, model.KindImage, model.KindVideo, model.KindAudio, model.KindSticker, model.KindDocument, model.KindPoll, model.KindEvent, model.KindContact:
 		return ok
 	}
 	return false

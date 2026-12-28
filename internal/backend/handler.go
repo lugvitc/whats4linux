@@ -109,25 +109,41 @@ func (b *Backend) handleMessage(v *events.Message) {
 			return
 		}
 	}
-	if enc := v.Message.GetSecretEncryptedMessage(); enc.GetSecretEncType() == waE2E.SecretEncryptedMessage_MESSAGE_EDIT {
-		wc := b.client()
-		if wc == nil || enc.GetTargetMessageKey().GetID() == "" {
+	if enc := v.Message.GetSecretEncryptedMessage(); enc != nil {
+		switch enc.GetSecretEncType() {
+		case waE2E.SecretEncryptedMessage_MESSAGE_EDIT:
+			wc := b.client()
+			if wc == nil || enc.GetTargetMessageKey().GetID() == "" {
+				return
+			}
+			content, err := wc.DecryptSecretEncryptedMessage(b.ctx, v)
+			if err != nil {
+				b.log.Warnf("decrypt message edit %s: %v", v.Info.ID, err)
+				return
+			}
+			info := v.Info
+			info.ID = enc.GetTargetMessageKey().GetID()
+			c := asEdit(convert(info, content, b.canon))
+			c.raw = v
+			b.apply(c, true)
+			return
+		case waE2E.SecretEncryptedMessage_EVENT_EDIT:
+			b.applyEventEdit(v, enc)
 			return
 		}
-		content, err := wc.DecryptSecretEncryptedMessage(b.ctx, v)
-		if err != nil {
-			b.log.Warnf("decrypt message edit %s: %v", v.Info.ID, err)
-			return
-		}
-		info := v.Info
-		info.ID = enc.GetTargetMessageKey().GetID()
-		c := asEdit(convert(info, content, b.canon))
-		c.raw = v
-		b.apply(c, true)
+	}
+	if resp := v.Message.GetEncEventResponseMessage(); resp != nil {
+		b.applyEventResponse(v, resp)
 		return
 	}
 	c := convert(v.Info, v.Message, b.canon)
 	c.raw = v
+	if c.op == opSkip {
+		if cover, ok := b.eventCoverFor(v); ok {
+			b.saveEventCover(cover, true)
+		}
+		return
+	}
 	if c.op == opPollVote {
 		b.handlePollVote(v, c)
 		return
@@ -241,6 +257,9 @@ func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 		return m, false
 	}
 	if exists {
+		if c.event != nil {
+			b.warnIf(b.st().RestoreEvent(*c.event), "restore event", m)
+		}
 		// Linked-device echoes and history can settle an interrupted send.
 		if m.FromMe && m.Status >= model.StatusSent && m.Status <= model.StatusPlayed {
 			b.advanceStatus(m.ChatID, []string{m.ID}, m.Status)

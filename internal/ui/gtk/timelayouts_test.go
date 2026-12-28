@@ -446,10 +446,16 @@ func TestNoPrivateTimeLayouts(t *testing.T) {
 		`gtk/poll_dialog.go: build: Hour()`:   "poll end-time editor, reading the fields back",
 		`gtk/poll_dialog.go: build: Minute()`: "poll end-time editor, reading the fields back",
 
-		// Event and scheduled-call lines are saved as message text: they
-		// keep the form of the rows already saved (TestEventTimeStoredForm
-		// in the backend).
-		`backend/convert.go: specialText: "Mon, Jan 2 · 3:04 PM"`:     "stored text of an event message",
+		// Event date picker, editable clock fields and calendar export.
+		`gtk/events_create.go: defaultEventStart: Hour()`:          "round the suggested start to the next hour",
+		`gtk/events_create.go: eventInputDate: "2 January 2006"`:   "date picker spells out the month to disambiguate day and month",
+		`gtk/events_create.go: read: Hour()`:                       "validate the event time, including DST gaps",
+		`gtk/events_create.go: read: Minute()`:                     "validate the event time, including DST gaps",
+		`gtk/events_create.go: timePicker: Hour()`:                 "set the picker hour",
+		`gtk/events_create.go: timePicker: Minute()`:               "set the picker minute",
+		`gtk/event_calendar.go: eventCalendar: "20060102T150405Z"`: "RFC 5545 iCalendar UTC timestamp",
+
+		// Event invites and scheduled calls are persisted as text.
 		`backend/convert_extra.go: eventTime: "Mon, Jan 2 · 3:04 PM"`: "stored text of an event invite or a scheduled call",
 	}
 	l := newTLLoader(t)

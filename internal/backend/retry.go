@@ -40,6 +40,15 @@ func (b *Backend) RetryMessage(ctx context.Context, chatID, id string) error {
 	}
 	var msg *waE2E.Message
 	switch m.Kind {
+	case model.KindEvent:
+		ev, err := b.st().Event(chatID, id)
+		if err != nil {
+			return err
+		}
+		if ev.Canceled || ev.Ended(b.clock()) {
+			return model.ErrNotAllowed
+		}
+		msg = newEventMessage(ev.Draft())
 	case model.KindPoll:
 		p, err := b.st().Poll(chatID, id)
 		if err != nil {

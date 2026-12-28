@@ -172,6 +172,7 @@ func mergeUpdate(old, m model.Message) model.Message {
 	m.Quote = keepAux(m.Quote, old.Quote)
 	m.Media = keepAux(m.Media, old.Media)
 	m.Poll = keepAux(m.Poll, old.Poll)
+	m.Event = keepAux(m.Event, old.Event)
 	m.Contact = keepAux(m.Contact, old.Contact)
 	if !m.Edited {
 		// An edit drops the old text's preview and business card (the

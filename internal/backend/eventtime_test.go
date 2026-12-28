@@ -11,12 +11,8 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-// An event, an event invite and a scheduled call become text rows, and
-// their start time is part of that text: the store keeps no other copy of
-// it. So the line keeps the one form every stored row has, "Mon, Jan 2 ·
-// 3:04 PM": written any other way, rows saved before and after would read
-// differently, and no setting of the app could change the ones already
-// saved.
+// Invites and scheduled calls retain their historical text layout. Regular
+// events store the start time separately so the UI can format it.
 func TestEventTimeStoredForm(t *testing.T) {
 	for _, c := range []struct {
 		at   time.Time
@@ -38,7 +34,7 @@ func TestEventTimeStoredForm(t *testing.T) {
 		t.Errorf("zone: %q, want %q", got, want)
 	}
 
-	// The three messages that carry such a line store exactly it.
+	// Check the stored form for each message kind.
 	at := time.Date(2026, 8, 5, 15, 53, 0, 0, time.Local)
 	line := "Wed, Aug 5 · 3:53 PM"
 	in := info(dm, dm, false)
@@ -50,8 +46,18 @@ func TestEventTimeStoredForm(t *testing.T) {
 			Title: proto.String("Standup"), ScheduledTimestampMS: proto.Int64(at.UnixMilli())}},
 	} {
 		got := convert(in, msg, testCanon)
-		if got.op != opSave || got.msg.Kind != model.KindText {
-			t.Fatalf("%s: op %d kind %d, want a text row", name, got.op, got.msg.Kind)
+		wantKind := model.KindText
+		if name == "event" {
+			wantKind = model.KindEvent
+		}
+		if got.op != opSave || got.msg.Kind != wantKind {
+			t.Fatalf("%s: op %d kind %d, want kind %d", name, got.op, got.msg.Kind, wantKind)
+		}
+		if name == "event" {
+			if got.msg.Text != "Hack night" || got.event == nil || got.event.StartAt.Unix() != at.Unix() {
+				t.Errorf("%s: text=%q event=%+v, want title %q and start %v", name, got.msg.Text, got.event, "Hack night", at)
+			}
+			continue
 		}
 		lines := strings.Split(got.msg.Text, "\n")
 		if len(lines) != 2 || lines[1] != line {

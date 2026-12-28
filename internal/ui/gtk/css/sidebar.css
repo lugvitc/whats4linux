@@ -524,3 +524,232 @@ button.phone-digit {
 .phone-numeral { font-size: 23px; }
 button.phone-digit:hover { background-color: @hover; }
 .dark button.phone-digit:hover { background-color: @hover_dark; }
+
+/* ---------- Events tab ---------- */
+.events-filters {
+  padding: 6px 12px 10px;
+}
+.events-section-heading {
+  padding: 12px 16px 6px;
+  font-size: 16px;
+  font-weight: 600;
+  color: @primary;
+}
+.dark .events-section-heading {
+  color: @dark_text;
+}
+list.events-list {
+  background: none;
+}
+list.events-list > row.events-row {
+  margin: 2px 8px;
+  padding: 4px 6px;
+  border-radius: 12px;
+  background: none;
+}
+list.events-list > row.events-row:hover {
+  background-color: @hover;
+}
+.dark list.events-list > row.events-row:hover {
+  background-color: @sheet_dark;
+}
+list.events-list > row.events-row:selected .events-card {
+  border-color: @action;
+}
+.dark list.events-list > row.events-row:selected .events-card {
+  border-color: @accent;
+}
+.events-date-gutter {
+  padding-top: 8px;
+}
+.events-date-month {
+  font-size: 12px;
+  font-weight: 500;
+  color: @action;
+}
+.dark .events-date-month {
+  color: @accent;
+}
+.events-date-day {
+  font-size: 16px;
+  font-weight: 700;
+  color: @action;
+}
+.dark .events-date-day {
+  color: @accent;
+}
+.events-date-month.past,
+.events-date-day.past {
+  color: @secondary;
+}
+.dark .events-date-month.past,
+.dark .events-date-day.past {
+  color: @secondary_dark;
+}
+.events-card,
+.events-empty-card {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background-color: @panel;
+  border: 1px solid @divider;
+}
+.dark .events-card,
+.dark .events-empty-card {
+  background-color: @sheet_dark;
+  border-color: @divider_dark;
+}
+.events-empty-card {
+  margin: 8px 12px;
+}
+.events-card-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: @primary;
+}
+.dark .events-card-title {
+  color: @dark_text;
+}
+.events-rsvp-pill {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: @light_secondary;
+  color: @secondary;
+}
+.dark .events-rsvp-pill {
+  background-color: @dark_tertiary;
+  color: @secondary_dark;
+}
+
+/* The timeline supplies the shared 336px card width and delivery footer. */
+.bubble.event { padding: 0; border-radius: 7px; }
+.bubble.event .bubble-sender, .bubble.event .bubble-forwarded, .bubble.event button.quote { margin: 6px 10px 2px; }
+button.event-summary, button.event-action, button.event-response,
+button.event-chat, button.event-link, button.event-date-button,
+button.event-emoji, button.event-submit, button.event-end,
+button.event-cancel, button.event-delete, menubutton.event-picker > button {
+  background: none;
+  box-shadow: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
+  color: inherit;
+  font-weight: normal;
+}
+.bubble button.event-summary {
+  margin: 3px 3px 5px;
+  padding: 0;
+  border-radius: 5px;
+  background-color: rgba(0,0,0,.055);
+}
+.dark .bubble button.event-summary { background-color: rgba(0,0,0,.19); }
+.bubble button.event-summary:hover { background-color: rgba(0,0,0,.11); }
+.dark .bubble button.event-summary:hover { background-color: rgba(0,0,0,.24); }
+.event-content { padding: 8px 8px 4px; }
+.event-going-icon { background: alpha(@secondary,.13); border-radius: 50%; padding: 2px; border: 1px solid alpha(@secondary,.20); }
+.dark .event-going-icon { background: #10372b; }
+.event-badge { padding: 9px; background-color: rgba(0,0,0,.07); border-radius: 50%; }
+.dark .event-badge { background-color: rgba(255,255,255,.10); }
+.event-icon, button.event-action, button.event-link, button.event-response {
+  color: @action;
+}
+.dark .event-icon, .dark button.event-action, .dark button.event-link, .dark button.event-response {
+  color: var(--accent);
+}
+.event-title { font-size: 16px; font-weight: 600; margin-top: 4px; }
+.event-when, .event-muted, button.event-chat, .event-hint { font-size: 14px; color: @secondary; }
+.dark .event-muted, .dark .event-when, .dark button.event-chat, .dark .event-hint { color: @secondary_dark; }
+.dark .out .event-when { color: #adc4ba; }
+button.event-action { min-height: 44px; font-weight: 500; font-size: 14px; border-radius: 7px; }
+.bubble button.event-action { border-top: 1px solid rgba(0,0,0,.10); border-radius: 0 0 7px 7px; }
+.dark .bubble button.event-action { border-top-color: rgba(255,255,255,.10); }
+button.event-action:hover, button.event-response:hover { background-color: alpha(var(--accent),.09); }
+.event-bubble.cancelled button.event-action, .event-bubble.cancelled .event-icon { color: @secondary; }
+.dark .event-bubble.cancelled button.event-action, .dark .event-bubble.cancelled .event-icon { color: @secondary_dark; }
+
+.event-details, .event-form, .event-header, .event-confirm {
+  background-color: @panel;
+  color: @primary;
+  font-size: 16px;
+}
+.dark .event-details, .dark .event-form, .dark .event-header, .dark .event-confirm {
+  background-color: @panel_dark;
+  color: @dark_text;
+}
+.event-header { min-height: 60px; padding: 0 14px; }
+.event-detail-info { padding: 21px 20px 6px; }
+.event-detail-title { font-size: 18px; }
+.event-header-text, .event-guest-name { font-size: 16px; }
+.event-date-info { margin-top: 10px; }
+button.event-link { font-size: 15px; font-weight: 600; }
+button.event-link:hover, button.event-chat:hover { text-decoration-line: underline; }
+button.event-response { border-radius: 24px; padding: 9px 5px; border: 1px solid alpha(@secondary,.3); font-size: 14px; }
+button.event-response.active, .dark button.event-response.active { background-color: var(--accent); color: var(--on-accent); }
+.event-guest-heading { margin-top: 16px; padding: 15px 20px; border-bottom: 1px solid @divider; }
+.dark .event-guest-heading { border-color: @divider_dark; }
+.event-guest { padding: 8px 16px; min-height: 40px; }
+.event-host, .event-cancelled { padding: 3px 7px; font-size: 12px; font-weight: 600; border-radius: 4px; }
+.event-host { background: #dcf8e7; color: @action; }
+.dark .event-host { background: #103b2e; color: #d9fdd3; }
+.event-cancelled { background: alpha(@destructive,.14); color: @destructive; }
+.dark .event-cancelled { color: @destructive_dark; }
+
+.event-form, .event-confirm {
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin: 10px;
+  box-shadow: 0 7px 26px rgba(0,0,0,.25);
+}
+.event-form-header { margin: 0 0 16px -6px; }
+.event-line, .event-description-input {
+  border-bottom: 1px solid @secondary;
+  min-height: 36px;
+}
+.dark .event-line, .dark .event-description-input { border-color: #b1b6b8; }
+.event-form .event-line:focus-within, .event-form .event-description-input:focus-within, .dark .event-form .event-line:focus-within, .dark .event-form .event-description-input:focus-within { border-color: var(--accent); box-shadow: inset 0 -1px var(--accent); }
+.event-line entry.event-input, .event-line entry.event-input > text,
+.event-description-input textview, .event-description-input textview > text {
+  background: none;
+  padding: 0;
+  margin: 0;
+  outline: none;
+  box-shadow: none;
+  border: none;
+  color: inherit;
+  caret-color: var(--accent);
+  font-size: 16px;
+  min-height: 26px;
+}
+.event-description-input { margin: 20px 0 14px; padding: 8px; border-radius: 8px; background-color: @light_secondary; }
+.dark .event-description-input { background-color: #2e2f2f; }
+.event-hint { font-size: 16px; }
+.event-line entry.event-input placeholder { color: @secondary; }
+.dark .event-line entry.event-input placeholder { color: #929899; }
+button.event-emoji, menubutton.event-picker > button { min-width: 32px; min-height: 30px; }
+.event-time-list { background-color: transparent; }
+.event-time-list row { min-height: 35px; padding: 0; border-radius: 3px; }
+.event-time-list row:selected { background-color: #a8d2ff; color: #101418; }
+.event-form .event-line .event-date-button { font-size: 14px; }
+button.event-date-button, button.event-end { font-size: 14px; padding: 0 4px; }
+button.event-end { min-height: 45px; }
+.event-call { margin: 24px 0 12px; }
+.event-call switch:not(:checked) { background-color: transparent; border: 2px solid @secondary; min-width: 36px; min-height: 20px; }
+.event-call switch:not(:checked) slider { min-height: 14px; min-width: 14px; background-color: @secondary; margin: 3px; border: none; box-shadow: none; }
+.event-guest:hover { background: alpha(@secondary,.12); border-radius: 12px; }
+
+button.event-submit { min-width: 56px; min-height: 56px; border-radius: 50%; margin: 28px 0 2px; background-color: var(--accent); color: var(--on-accent); }
+button.event-submit:hover { background-color: #25d366; }
+button.event-submit:disabled { background-color: @light_secondary; color: @secondary; }
+.dark button.event-submit:disabled { background-color: #343535; color: #595959; }
+button.event-cancel, button.event-delete { padding: 9px 20px; border-radius: 24px; font-size: 14px; font-weight: 500; }
+button.event-cancel { margin-bottom: 12px; border: 1px solid alpha(@secondary,.3); color: @destructive; margin-top: 12px; }
+.dark button.event-cancel { color: #ff8e96; }
+button.event-cancel:hover { background-color: alpha(@destructive,.08); }
+button.event-delete { background-color: #ff5966; color: #190507; }
+.event-confirm { padding: 24px; border-radius: 22px; }
+.dark .event-confirm { background-color: @canvas_dark; }
+.event-error { color: @destructive; font-size: 14px; }
+.dark .event-error { color: @destructive_dark; }
