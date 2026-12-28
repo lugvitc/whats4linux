@@ -18,7 +18,9 @@ import (
 	glibv2 "github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/lugvitc/whats4linux/internal/fake"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // attachBackend is a stub backend that also sends media.
@@ -190,15 +192,11 @@ func TestAttachmentBatchCaptionsAndSend(t *testing.T) {
 	if b.send != e.v.input.send {
 		t.Fatal("batch did not reuse the chat send button")
 	}
-	b.selected = 0
-	b.render()
-	b.caption.SetText("first caption")
-	b.selected = 1
-	b.render()
-	b.caption.SetText("second caption")
-	b.selected = 0
-	b.render()
-	if b.caption.Text() != "first caption" {
+	b.input.setText("first caption")
+	b.selectFile(1)
+	b.input.setText("second caption")
+	b.selectFile(0)
+	if b.input.displayText() != "first caption" {
 		t.Fatal("caption did not follow its file")
 	}
 	if !b.key(gdk.KEY_Return, 0) {
@@ -211,6 +209,144 @@ func TestAttachmentBatchCaptionsAndSend(t *testing.T) {
 		t.Fatalf("sends %+v", sends)
 	}
 	b.closedByHost()
+}
+
+// Exercise the app's paste signal and upload path together. A standalone
+// ChatView normally uses the single-file card instead of the batch editor.
+func TestAttachmentBatchPasteInApp(t *testing.T) {
+	withCacheDir(t)
+	runUISteps(t, m4Fake(t, 20*time.Millisecond), Options{SelectChat: fake.GroupChatID}, steps(
+		stepLoaded,
+		uiStep{"paste into draft", func(u *ui) bool {
+			k := u.chatView.input
+			if k.chat.ID != fake.GroupChatID || !u.chatView.Loaded() || !k.members.loaded {
+				return false
+			}
+			k.buf.InsertAtCursor("Look here ")
+			tex := memTexture(16, 12, [4]byte{20, 90, 150, 255})
+			k.view.Clipboard().SetContent(gdk.NewContentProviderForValue(textureValue(tex)))
+			k.view.Emit("paste-clipboard")
+			return true
+		}},
+		uiStep{"type in caption", func(u *ui) bool {
+			k := u.chatView.input
+			if k.batch == nil || !k.view.IsFocus() {
+				return false
+			}
+			if !k.batch.files[0].item.Temp || k.displayText() != "Look here " {
+				failf("pasted picture caption %q", k.displayText())
+			}
+			k.buf.InsertAtCursor("@me")
+			return true
+		}},
+		uiStep{"mention and send", func(u *ui) bool {
+			k := u.chatView.input
+			if !k.popup.visible() {
+				return false
+			}
+			if !k.batch.key(gdk.KEY_Tab, 0) || k.displayText() != "Look here @Meera Aunty " {
+				failf("mention in caption %q", k.displayText())
+				return true
+			}
+			k.batch.send.Emit("clicked")
+			return true
+		}},
+		uiStep{"sent photo", func(u *ui) bool {
+			v := u.chatView
+			if v.input.batch != nil || len(v.ctl.uploads) != 0 || len(v.ctl.msgs) == 0 {
+				return false
+			}
+			last := v.ctl.msgs[len(v.ctl.msgs)-1]
+			if !last.FromMe || last.Kind != model.KindImage {
+				return false
+			}
+			if len(last.Entities) != 1 || v.input.text() != "" {
+				failf("sent caption %q entities %v, draft %q", last.Text, last.Entities, v.input.text())
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestAttachmentBatchDraftMentions(t *testing.T) {
+	e := newAttachEnv(t, true)
+	group := model.Chat{ID: "123@g.us", Kind: model.ChatGroup}
+	e.v.Open(group)
+	pumpUntil(t, "loaded", e.v.Loaded)
+	k := e.v.input
+	k.members.show(k, []view.Member{
+		{JID: "123@s.whatsapp.net", Name: "Sam"},
+		{JID: "456@lid", Name: "Sam"},
+	})
+	k.setText("Hi @123\n")
+	img := imageItem(writeFile(t, t.TempDir(), "one.png", pngBytes(t, 8, 8)), false)
+	openAttachmentBatch(e.ctl(), group.ID, []stagedItem{img, img})
+	b := attachmentBatchOf(e.h).cur
+	if !b.caption.Visible() || k.displayText() != "Hi @Sam\n" {
+		t.Fatalf("draft in caption: %q", k.displayText())
+	}
+	pumpUntil(t, "caption focus", k.view.IsFocus)
+	k.buf.InsertAtCursor("@sa")
+	pumpUntil(t, "caption suggestions", k.popup.visible)
+	if !b.key(gdk.KEY_Escape, 0) || b.asking || b.closed {
+		t.Fatal("Escape must dismiss the picker first")
+	}
+	k.buf.InsertAtCursor(" @sa")
+	pumpUntil(t, "second query", k.popup.visible)
+	if !b.key(gdk.KEY_Down, 0) || !b.key(gdk.KEY_Return, 0) || b.closed {
+		t.Fatal("Enter must pick the member before sending")
+	}
+	const want = "Hi @123\n@sa @456 "
+	if k.text() != want || k.displayText() != "Hi @Sam\n@sa @Sam " {
+		t.Fatalf("caption %q, markup %q", k.displayText(), k.text())
+	}
+	b.selectFile(1)
+	if k.displayText() != "" {
+		t.Fatal("draft duplicated on second attachment")
+	}
+	k.setText("another")
+	b.selectFile(0)
+	if k.text() != want || k.displayText() != "Hi @Sam\n@sa @Sam " {
+		t.Fatal("swapping files lost a mention")
+	}
+	if b.key(gdk.KEY_Return, gdk.ShiftMask) || b.closed {
+		t.Fatal("Shift+Enter should insert a newline")
+	}
+	b.key(gdk.KEY_Return, 0)
+	if !b.closed || k.text() != "" || k.batch != nil || k.placeholder.Text() != "Type a message" {
+		t.Fatal("sent caption leaked back into chat")
+	}
+	pumpUntil(t, "uploads", func() bool { return len(e.b.all()) == 2 && len(e.v.ctl.uploads) == 0 })
+	sends := e.b.all()
+	if sends[0].att.Caption != want || sends[1].att.Caption != "another" {
+		t.Fatalf("uploaded captions %q and %q", sends[0].att.Caption, sends[1].att.Caption)
+	}
+}
+
+func TestAttachmentBatchDiscardDraft(t *testing.T) {
+	e := newAttachEnv(t, true)
+	e.v.Open(chatA)
+	k := e.v.input
+	k.setText("original draft")
+	img := imageItem(writeFile(t, t.TempDir(), "one.png", pngBytes(t, 8, 8)), false)
+	openAttachmentBatch(e.ctl(), chatA.ID, []stagedItem{img})
+	b := k.batch
+	k.setText("caption edit")
+	b.removeAt(0)
+	if !b.closed || k.text() != "original draft" {
+		t.Fatal("removing the last file lost the draft")
+	}
+	openAttachmentBatch(e.ctl(), chatA.ID, []stagedItem{img})
+	b = k.batch
+	k.setText("private caption")
+	e.v.Open(chatB)
+	if !b.closed || k.text() != "" {
+		t.Fatal("attachment escaped into a different chat")
+	}
+	e.v.Open(chatA)
+	if k.text() != "original draft" {
+		t.Fatalf("draft after switching: %q", k.text())
+	}
 }
 
 func TestAttachmentBatchPasteAddsFiles(t *testing.T) {
@@ -621,7 +757,7 @@ func TestUploadBubbleProgressCancelAndQuote(t *testing.T) {
 	rb.set(chatA.ID, model.Quote{MessageID: "quoted", Text: "original"})
 	openAttachmentBatch(e.ctl(), chatA.ID, []stagedItem{imageItem(first, false), imageItem(first, false)})
 	b := attachmentBatchOf(e.h).cur
-	b.caption.SetText("first")
+	b.input.setText("first")
 	b.sendAll()
 	k := e.v.ctl
 	if !b.closed || e.v.input.held || rb.active() || len(k.uploads) != 2 {
