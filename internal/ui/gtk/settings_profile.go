@@ -27,93 +27,26 @@ func (p *settingsPage) newProfile(sc *settingsCtx) gtk.Widgetter {
 	alive := func() bool { return ctx.Err() == nil }
 	form := &profileForm{h: p.h, ctx: ctx, col: col, svc: svc}
 	avatar := form.addPhoto(p.h.SelfJID(), p.selfName.Text(), p.avatar)
-	field := func(title, hint string, note *gtk.Label, limit int, save func(context.Context, string) error, saved func(string)) func(string) {
-		line := gtk.NewBox(gtk.OrientationHorizontal, 14)
-		text, _, value := newSettingsRowText(title, hint)
-		line.Append(text)
-		input := gtk.NewEntry()
-		input.SetHExpand(true)
-		input.AddCSSClass("profile-input")
-		input.SetMaxLength(limit)
-		input.SetPlaceholderText(hint)
-		input.SetVisible(false)
-		setAccessibleLabel(input, title)
-		text.Append(input)
-		if note != nil {
-			note.AddCSSClass("settings-row-desc")
-			text.Append(note)
-		}
-		edit := callsButton(iconMsgEdit, i18n.Tf("Edit %s", title), "header-button", nil)
-		line.Append(edit)
-		col.Append(line)
-		var current string
-		set := func(s string) {
-			current = s
-			if s == "" {
-				s = hint
-			}
-			value.SetText(s)
-			value.SetVisible(true)
-			edit.SetSensitive(svc != nil)
-		}
-		controls := gtk.NewBox(gtk.OrientationHorizontal, 8)
-		controls.SetHAlign(gtk.AlignEnd)
-		controls.SetVisible(false)
-		col.Append(controls)
-		mode := func(on bool) {
-			edit.SetVisible(!on)
-			if !on {
-				edit.GrabFocus()
-			}
-			value.SetVisible(!on)
-			input.SetVisible(on)
-			controls.SetVisible(on)
-			if on {
-				input.SetText(current)
-				input.GrabFocus()
-			}
-		}
-		edit.SetSensitive(false)
-		edit.AddCSSClass("edit-profile-value")
-		edit.SetCursorFromName("pointer")
-		edit.ConnectClicked(func() { mode(true) })
-		apply := func() {
-			text := strings.TrimSpace(input.Text())
-			if text == current {
-				mode(false)
-				return
-			}
-			if text == "" && limit == 25 {
-				p.h.Toast(i18n.T("Enter your name"))
-				return
-			}
-			form.run(func(ctx context.Context) error { return save(ctx, text) }, func() { set(text); mode(false); saved(text) })
-		}
-		controls.Append(profileAction(i18n.T("Cancel"), "settings-cancel", func() { mode(false) }))
-		saveButton := profileAction(i18n.T("Save"), "settings-save", apply)
-		controls.Append(saveButton)
-		input.ConnectActivate(func() {
-			// Let the entry finish editing before the save disables the form.
-			saveButton.GrabFocus()
-			apply()
-		})
-		return set
-	}
-	until := newSettingsParagraph("")
-	about := field(i18n.T("About"), i18n.T("Share a thought"), until, 139, func(ctx context.Context, text string) error { return svc.SetProfileAbout(ctx, text) }, func(string) { until.SetText(i18n.T("Until I change it")) })
-	form.loadAbout(func(v model.ProfileAbout, err error) {
-		if err != nil {
-			p.h.Toast(i18n.T("Couldn’t load your About"))
+	form.addAbout(p)
+	name := form.addField(i18n.T("Name"), "", 25)
+	name.line.Append(entryEmojiButton(p.h, name.input, func() bool { return ctx.Err() != nil || form.busy }, "header-button"))
+	name.save = func(text string) {
+		if text == name.current {
+			name.finish()
 			return
 		}
-		about(v.Text)
-		until.SetText(aboutUntil(v.ExpiresAt))
-	})
-	setName := field(i18n.T("Name"), "", nil, 25, func(ctx context.Context, name string) error { return svc.SetProfileName(ctx, name) }, func(name string) {
-		p.selfName.SetText(name)
-		p.avatar.UpdateName(name)
-		avatar.UpdateName(name)
-	})
+		if text == "" {
+			p.h.Toast(i18n.T("Enter your name"))
+			return
+		}
+		form.run(func(ctx context.Context) error { return svc.SetProfileName(ctx, text) }, func() {
+			name.set(text)
+			name.finish()
+			p.selfName.SetText(text)
+			p.avatar.UpdateName(text)
+			avatar.UpdateName(text)
+		})
+	}
 	usr, _ := newSettingsDetailLink(i18n.T("Reserved username"), i18n.T("Manage on phone"), func() {
 		phoneOnly(p.h, i18n.T("Reserved username"), i18n.T("This linked device cannot read or change your reserved username. Open your WhatsApp profile on your phone."))
 	})
@@ -130,10 +63,92 @@ func (p *settingsPage) newProfile(sc *settingsCtx) gtk.Widgetter {
 		if !alive() {
 			return
 		}
-		setName(p.selfName.Text())
+		name.set(p.selfName.Text())
+		name.edit.SetSensitive(svc != nil)
 		avatar.UpdateName(p.selfName.Text())
 		number.SetText(p.selfPhone.Text())
 		number.SetVisible(number.Text() != "")
 	})
+	if biz, ok := p.h.Backend().(model.BusinessProfileService); ok {
+		form.loadBusiness(biz)
+	}
 	return col
+}
+
+// Name and About stay in the same settings card throughout an edit.
+type profileField struct {
+	row, line, editor *gtk.Box
+	input             *gtk.Entry
+	edit              *gtk.Button
+	value             *gtk.Label
+	hint, current     string
+	begin             func() bool
+	reset             func()
+	save              func(string)
+}
+
+func (f *profileForm) addField(title, hint string, limit int) *profileField {
+	field := &profileField{hint: hint}
+	row := gtk.NewBox(gtk.OrientationHorizontal, 14)
+	field.row, _, field.value = newSettingsRowText(title, hint)
+	row.Append(field.row)
+	field.edit = callsButton(iconMsgEdit, i18n.Tf("Edit %s", title), "header-button", nil)
+	field.edit.AddCSSClass("edit-profile-value")
+	field.edit.SetCursorFromName("pointer")
+	field.edit.SetSensitive(false)
+	row.Append(field.edit)
+	f.col.Append(row)
+	field.editor = gtk.NewBox(gtk.OrientationVertical, 12)
+	field.editor.SetVisible(false)
+	field.row.Append(field.editor)
+	field.line = gtk.NewBox(gtk.OrientationHorizontal, 8)
+	field.editor.Append(field.line)
+	field.input = gtk.NewEntry()
+	field.input.SetWidthChars(1)
+	field.input.SetHExpand(true)
+	field.input.AddCSSClass("profile-input")
+	field.input.SetMaxLength(limit)
+	field.input.SetPlaceholderText(hint)
+	setAccessibleLabel(field.input, title)
+	field.line.Append(field.input)
+
+	controls := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	controls.SetHAlign(gtk.AlignEnd)
+	field.editor.Append(controls)
+	field.edit.ConnectClicked(func() {
+		field.input.SetText(field.current)
+		if field.begin != nil && !field.begin() {
+			return
+		}
+		field.value.SetVisible(false)
+		field.editor.SetVisible(true)
+		field.edit.SetVisible(false)
+		field.input.GrabFocus()
+	})
+	controls.Append(profileAction(i18n.T("Cancel"), "settings-cancel", field.finish))
+	apply := func() { field.save(strings.TrimSpace(field.input.Text())) }
+	save := profileAction(i18n.T("Save"), "settings-save", apply)
+	controls.Append(save)
+	field.input.ConnectActivate(func() { save.GrabFocus(); apply() })
+	return field
+}
+
+func (field *profileField) set(s string) {
+	field.current = s
+	if strings.TrimSpace(s) == "" {
+		s = field.hint
+	}
+	field.value.SetText(s)
+	field.value.SetVisible(true)
+	field.edit.SetSensitive(true)
+}
+
+func (field *profileField) finish() {
+	field.edit.SetVisible(true)
+	field.edit.GrabFocus()
+	field.editor.SetVisible(false)
+	field.value.SetVisible(true)
+	if field.reset != nil {
+		field.reset()
+	}
 }

@@ -35,7 +35,7 @@ func (b *Backend) ProfileAbout(ctx context.Context) (model.ProfileAbout, error) 
 	cache.mu.Lock()
 	last := cache.m[jid]
 	cache.mu.Unlock()
-	// Opening the drawer repeatedly shouldn't keep triggering device lookups.
+	// Reopening Edit profile shouldn't keep triggering device lookups.
 	// A local change also needs time to propagate to the user-info query.
 	if age := now.Sub(last.at); !last.at.IsZero() && age >= 0 && age < 30*time.Second && (last.expiresAt.IsZero() || now.Before(last.expiresAt)) {
 		return model.ProfileAbout{Text: last.about, ExpiresAt: last.expiresAt}, nil

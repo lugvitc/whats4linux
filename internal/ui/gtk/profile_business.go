@@ -129,6 +129,7 @@ func (p *businessEditor) buildBusinessSection() {
 	p.bizHoursTz.SetWidthChars(1)
 	p.bizHoursTz.SetHExpand(true)
 	p.bizHoursTz.AddCSSClass("profile-hours-tz")
+	p.bizHoursTz.AddCSSClass("profile-input")
 	setAccessibleLabel(p.bizHoursTz, i18n.T("Time zone"))
 	p.bizHours.Append(p.bizHoursTz)
 	hoursHint := infoLabel(i18n.T("24-hour format (HH:MM), e.g. 09:00 – 21:00"), "info-muted")
@@ -222,7 +223,7 @@ func (p *businessEditor) buildBusinessSection() {
 	bizActions.AddCSSClass("info-block")
 	bizActions.AddCSSClass("profile-actions")
 	p.bizSave = gtk.NewButton()
-	p.bizSave.AddCSSClass("themesel-save")
+	p.bizSave.AddCSSClass("settings-save")
 	p.bizSave.AddCSSClass("profile-save")
 	p.bizSave.SetLabel(i18n.T("Save business information"))
 	p.bizSave.SetHAlign(gtk.AlignStart)
@@ -269,7 +270,7 @@ func newProfileTextArea(label, hint string, height int) (*gtk.Box, *gtk.TextView
 
 // The personal profile is usable before either the business IQ or cover
 // download completes. Personal accounts allocate no business widgets.
-func (p *selfProfilePage) loadBusiness(svc model.BusinessProfileService) {
+func (p *profileForm) loadBusiness(svc model.BusinessProfileService) {
 	type result struct {
 		data model.BusinessProfile
 		err  error
@@ -287,12 +288,11 @@ func (p *selfProfilePage) loadBusiness(svc model.BusinessProfileService) {
 			p.col.Append(retry)
 			return
 		}
-		if r.err != nil || p.business != nil {
+		if r.err != nil {
 			return
 		}
-		editor := &businessEditor{profileForm: p.profileForm, service: svc}
+		editor := &businessEditor{profileForm: p, service: svc}
 		editor.buildBusinessSection()
-		p.business = editor
 		p.col.Append(editor.business)
 		editor.applyBusiness(r.data)
 	})

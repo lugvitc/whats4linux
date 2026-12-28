@@ -157,7 +157,6 @@ func (s *Sidebar) ShowTab(id string) { s.showTab(id, nil) }
 // showTab selects tab id; pill is the pill that asked for it (nil: not a
 // pill).
 func (s *Sidebar) showTab(id string, pill *gtk.Button) {
-	s.closeProfile()
 	s.closeCompose()
 	if id == s.curTab || s.tabStack == nil {
 		return

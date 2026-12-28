@@ -21,7 +21,7 @@ type profileForm struct {
 	busy bool
 }
 
-// Profile data belongs to the drawer or settings screen that requested it.
+// Profile data belongs to the Settings screen that requested it.
 // Capture the session and widgets on GTK's thread and cancel work on leave.
 func profileWork[T any](h *Host, parent context.Context, work func(context.Context) T, done func(T)) {
 	if parent.Err() != nil {
@@ -77,8 +77,7 @@ func (f *profileForm) run(save func(context.Context) error, ok func()) {
 	})
 }
 
-// Both Settings and the rail drawer edit the same account and use the same
-// preview, confirmation and removal flow.
+// Keep photo changes local until the user confirms a preview or removal.
 func (f *profileForm) addPhoto(me, name string, thumbnail *Avatar) *Avatar {
 	h, ctx, col, svc := f.h, f.ctx, f.col, f.svc
 	alive := func() bool { return ctx.Err() == nil }

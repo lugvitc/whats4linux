@@ -33,7 +33,6 @@ func (s *Sidebar) updateNumberAction() {
 }
 
 func (s *Sidebar) openCompose() {
-	s.closeProfile()
 	if s.compose != nil {
 		return
 	}

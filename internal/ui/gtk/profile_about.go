@@ -2,10 +2,8 @@ package gtkui
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
@@ -32,41 +30,37 @@ func aboutExpiry(d time.Duration) time.Time {
 	return time.Now().Add(d)
 }
 
-// Keep the draft separate from the displayed About. Closing with Escape,
-// navigating away or simply opening the dialog never submits a change.
-func (p *selfProfilePage) openAbout() {
-	if p.modal != nil || p.svc == nil || p.busy || p.ctx.Err() != nil {
-		return
+// Draw the normal About row until the pencil is clicked. The duration,
+// presets and audience controls only live for the current edit.
+func (f *profileForm) addAbout(page *settingsPage) {
+	field := f.addField(i18n.T("About"), i18n.T("Share a thought"), 139)
+	until := newSettingsParagraph("")
+	until.AddCSSClass("settings-row-desc")
+	field.row.Append(until)
+	var expiry time.Time
+	update := func(v model.ProfileAbout) {
+		field.set(v.Text)
+		expiry = v.ExpiresAt
+		until.SetText(aboutUntil(expiry))
 	}
-	h := p.h
-	card := gtk.NewBox(gtk.OrientationVertical, 0)
-	card.AddCSSClass("about-card")
-	card.SetSizeRequest(min(500, max(260, h.Window().Width()-32)), -1)
-	ctx, cancel := context.WithCancel(p.ctx)
-	modal := pollShowModal(h, "about-overlay", card, func() { cancel(); p.modal = nil })
-	if modal == nil {
-		cancel()
-		return
+	var loaded bool
+	load := func() {
+		field.edit.SetSensitive(false)
+		f.loadAbout(func(v model.ProfileAbout, err error) {
+			if err != nil {
+				field.value.SetText(i18n.T("Couldn’t load your About"))
+				field.edit.SetTooltipText(i18n.T("Retry"))
+				field.edit.SetSensitive(true)
+				return
+			}
+			loaded = true
+			field.edit.SetTooltipText(i18n.T("Edit About"))
+			update(v)
+		})
 	}
-	p.modal = modal
-	header := gtk.NewBox(gtk.OrientationHorizontal, 4)
-	header.AddCSSClass("about-heading")
-	header.Append(callsButton(iconQuoteClose, i18n.T("Close"), "header-button", modal.close))
-	header.Append(callsLabel(i18n.T("About"), "profile-value"))
-	card.Append(header)
-	body := gtk.NewBox(gtk.OrientationVertical, 0)
-	body.AddCSSClass("about-body")
-	card.Append(body)
-	line := gtk.NewBox(gtk.OrientationHorizontal, 6)
-	input := gtk.NewEntry()
-	input.SetMaxLength(50)
-	input.SetWidthChars(1)
-	input.SetMaxWidthChars(1)
-	input.SetHExpand(true)
-	input.SetPlaceholderText(i18n.T("Share a thought"))
-	input.AddCSSClass("about-input")
-	setAccessibleLabel(input, i18n.T("About"))
-	emoji := ""
+	load()
+
+	var emoji, savedEmoji string
 	var picker *gtk.Button
 	setEmoji := func(s string) {
 		emoji = s
@@ -76,144 +70,135 @@ func (p *selfProfilePage) openAbout() {
 			picker.SetChild(gtk.NewLabel(s))
 		}
 	}
-	picker = emojiPopoverButton(h, "about-emoji", setEmoji)
-	setEmoji("")
-	input.SetIconFromIconName(gtk.EntryIconSecondary, "window-close-symbolic")
-	input.SetIconTooltipText(gtk.EntryIconSecondary, i18n.T("Clear"))
-	input.ConnectIconRelease(func(_ gtk.EntryIconPosition) {
+	picker = emojiPopoverButton(f.h, "header-button", setEmoji)
+	field.line.Prepend(picker)
+	field.input.SetIconFromIconName(gtk.EntryIconSecondary, "window-close-symbolic")
+	field.input.SetIconTooltipText(gtk.EntryIconSecondary, i18n.T("Clear"))
+	field.input.ConnectIconRelease(func(_ gtk.EntryIconPosition) {
 		setEmoji("")
-		input.SetText("")
-		input.GrabFocus()
+		field.input.SetText("")
+		field.input.GrabFocus()
 	})
-	line.Append(picker)
-	line.Append(input)
-	body.Append(line)
-	count := callsLabel("0/50", "about-note")
-	count.SetHAlign(gtk.AlignEnd)
-	count.SetMarginEnd(12)
-	body.Append(count)
-	privacy := gtk.NewBox(gtk.OrientationHorizontal, 4)
-	privacy.AddCSSClass("about-privacy")
-	lock := newIcon(iconSettingsLock, 20, "profile-muted")
-	lock.SetMarginEnd(20)
-	privacy.Append(lock)
-	privacy.Append(callsLabel(i18n.T("Visible in chats to:"), "about-note"))
-	visibility := profileAction(i18n.T("Privacy"), "about-audience", func() {
-		modal.close()
-		openSettings(h).Select("privacy")
-	})
-	privacy.Append(visibility)
-	body.Append(privacy)
-	if svc, ok := h.Backend().(model.AccountPrivacy); ok {
-		profileWork(h, ctx, func(w context.Context) string { v, _ := svc.PrivacyChoices(w); return v[model.PrivacyAbout] }, func(v string) {
-			if v != "" {
-				visibility.SetLabel(privacyValueText(v) + "  ›")
+	timed, canTime := f.svc.(model.AboutEditor)
+	var duration func() (time.Duration, bool)
+	field.begin = func() bool {
+		if !loaded {
+			load()
+			return false
+		}
+		until.SetVisible(false)
+		setEmoji(savedEmoji)
+		if savedEmoji != "" {
+			field.input.SetText(strings.TrimPrefix(field.current, savedEmoji+" "))
+		}
+		options := gtk.NewBox(gtk.OrientationVertical, 12)
+		field.editor.InsertChildAfter(options, field.line)
+		ctx, cancel := context.WithCancel(f.ctx)
+		field.reset = func() {
+			cancel()
+			field.editor.Remove(options)
+			field.reset = nil
+			duration = nil
+			until.SetVisible(true)
+		}
+		presets := []struct{ icon, text string }{
+			{"🟢", i18n.T("Free to chat")}, {"⏰", i18n.T("Slow to respond")}, {"🥳", i18n.T("Hanging with friends")}, {"✈️", i18n.T("Travelling")}, {"🔥", i18n.T("Excited!")},
+		}
+		labels := []string{i18n.T("Choose a preset")}
+		for _, p := range presets {
+			labels = append(labels, p.icon+"  "+p.text)
+		}
+		preset := newSettingsDropdown(i18n.T("Suggestions"), labels, 0, func(i int) {
+			if i == 0 {
+				return
 			}
+			p := presets[i-1]
+			setEmoji(p.icon)
+			field.input.SetText(p.text)
+			field.input.GrabFocus()
+			field.input.SetPosition(-1)
+		})
+		preset.dd.AddCSSClass("about-presets")
+		options.Append(preset.Widget())
+		if canTime {
+			duration = addAboutDuration(options, expiry, field.current == "")
+		}
+		privacy, audience := newSettingsDetailLink(i18n.T("Visible in chats to"), i18n.T("Privacy"), func() { page.Select("privacy") })
+		options.Append(privacy)
+		if svc, ok := f.h.Backend().(model.AccountPrivacy); ok {
+			profileWork(f.h, ctx, func(ctx context.Context) string {
+				choices, _ := svc.PrivacyChoices(ctx)
+				return choices[model.PrivacyAbout]
+			}, func(v string) {
+				if v != "" {
+					audience.SetText(privacyValueText(v))
+				}
+			})
+		}
+		return true
+	}
+	field.save = func(text string) {
+		icon := emoji
+		if text == "" {
+			icon = ""
+		}
+		value := strings.TrimSpace(icon + " " + text)
+		var d time.Duration
+		var changed bool
+		if duration != nil && value != "" {
+			d, changed = duration()
+		}
+		if value == field.current && !changed {
+			field.finish()
+			return
+		}
+		svc := f.svc
+		f.run(func(ctx context.Context) error {
+			if canTime {
+				return timed.SetTimedAbout(ctx, text, icon, d)
+			}
+			return svc.SetProfileAbout(ctx, value)
+		}, func() {
+			savedEmoji = icon
+			update(model.ProfileAbout{Text: value, ExpiresAt: aboutExpiry(d)})
+			field.finish()
 		})
 	}
-	timed, supportsDuration := p.svc.(model.AboutEditor)
+}
+
+// Keep the previous expiry unless the user picks a new duration.
+func addAboutDuration(options *gtk.Box, expiry time.Time, empty bool) func() (time.Duration, bool) {
 	durations := []time.Duration{time.Hour, 8 * time.Hour, 24 * time.Hour, 48 * time.Hour, 7 * 24 * time.Hour}
-	choices := []string{i18n.T("1 hour"), i18n.T("8 hours"), i18n.T("1 day"), i18n.T("2 days"), i18n.T("1 week"), i18n.T("Custom"), i18n.T("Until I change it")}
-	duration := gtk.NewDropDownFromStrings(choices)
-	duration.SetSelected(2)
-	duration.SetHExpand(true)
-	duration.AddCSSClass("about-duration")
-	setAccessibleLabel(duration, i18n.T("Duration"))
+	labels := []string{i18n.T("1 hour"), i18n.T("8 hours"), i18n.T("1 day"), i18n.T("2 days"), i18n.T("1 week"), i18n.T("Custom"), i18n.T("Until I change it")}
+	initial := len(labels) - 1
+	if empty {
+		initial = 2
+	} else if !expiry.IsZero() {
+		initial = len(labels)
+		labels = append(labels, aboutUntil(expiry))
+	}
+	customRow := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	custom := gtk.NewSpinButtonWithRange(1, 24*30, 1)
 	custom.SetValue(24)
 	setAccessibleLabel(custom, i18n.T("Duration in hours"))
-	customRow := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	customRow.Append(custom)
 	customRow.Append(gtk.NewLabel(i18n.T("hours")))
-	hint := callsLabel("", "about-note")
-	getDuration := func() time.Duration {
-		i := int(duration.Selected())
-		if !supportsDuration || i > len(durations) {
-			return 0
+	customRow.SetVisible(false)
+	duration := newSettingsDropdown(i18n.T("Duration"), labels, initial, func(i int) { customRow.SetVisible(i == len(durations)) })
+	duration.dd.AddCSSClass("about-duration")
+	options.Append(duration.Widget())
+	options.Append(customRow)
+	return func() (time.Duration, bool) {
+		i := duration.Selected()
+		switch {
+		case i >= 0 && i < len(durations):
+			return durations[i], i != initial
+		case i == len(durations):
+			return time.Duration(custom.ValueAsInt()) * time.Hour, true
+		case i == len(durations)+2:
+			return max(0, time.Until(expiry).Round(time.Second)), false
+		default:
+			return 0, i != initial
 		}
-		if i == len(durations) {
-			return time.Duration(custom.ValueAsInt()) * time.Hour
-		}
-		return durations[i]
 	}
-	if supportsDuration {
-		row := gtk.NewBox(gtk.OrientationHorizontal, 12)
-		row.SetMarginStart(10)
-		timer := newIcon(iconInfoTimer, 22, "profile-muted")
-		row.Append(timer)
-		fields := gtk.NewBox(gtk.OrientationVertical, 3)
-		selector := gtk.NewOverlay()
-		selector.SetChild(duration)
-		caption := callsLabel(i18n.T("Duration"), "about-note")
-		caption.AddCSSClass("about-legend")
-		caption.SetHAlign(gtk.AlignStart)
-		caption.SetVAlign(gtk.AlignStart)
-		caption.SetCanTarget(false)
-		selector.AddOverlay(caption)
-		fields.Append(selector)
-		fields.Append(customRow)
-		hint.SetMarginStart(12)
-		fields.Append(hint)
-		row.Append(fields)
-		body.Append(row)
-		changed := func() {
-			customRow.SetVisible(int(duration.Selected()) == len(durations))
-			hint.SetText(aboutUntil(aboutExpiry(getDuration())))
-		}
-		duration.NotifyProperty("selected", changed)
-		custom.ConnectValueChanged(changed)
-		changed()
-	}
-	presets := gtk.NewBox(gtk.OrientationVertical, 0)
-	presets.AddCSSClass("about-presets")
-	for _, item := range []struct{ icon, text string }{
-		{"🟢", i18n.T("Free to chat")}, {"⏰", i18n.T("Slow to respond")}, {"🥳", i18n.T("Hanging with friends")}, {"✈️", i18n.T("Travelling")}, {"🔥", i18n.T("Excited!")},
-	} {
-		button := profileAction(item.icon+"    "+item.text, "about-preset", func() { setEmoji(item.icon); input.SetText(item.text); input.GrabFocus(); input.SetPosition(-1) })
-		gtk.BaseWidget(button.Child()).SetHAlign(gtk.AlignStart)
-		presets.Append(button)
-	}
-	card.Append(presets)
-	footer := gtk.NewBox(gtk.OrientationHorizontal, 8)
-	footer.AddCSSClass("about-footer")
-	status := callsLabel("", "about-note")
-	status.SetHExpand(true)
-	status.SetWrap(true)
-	footer.Append(status)
-	busy := false
-	apply := func() {
-		text, icon, d := strings.TrimSpace(input.Text()), emoji, getDuration()
-		if text == "" || busy || ctx.Err() != nil {
-			return
-		}
-		busy = true
-		card.SetSensitive(false)
-		svc := p.svc
-		profileWork(h, ctx, func(w context.Context) error {
-			if supportsDuration {
-				return timed.SetTimedAbout(w, text, icon, d)
-			}
-			return svc.SetProfileAbout(w, strings.TrimSpace(icon+" "+text))
-		}, func(err error) {
-			busy = false
-			card.SetSensitive(true)
-			if err != nil {
-				status.SetText(i18n.T("Couldn’t save your profile. Please try again."))
-				return
-			}
-			p.about.SetText(strings.TrimSpace(icon + " " + text))
-			p.until.SetText(aboutUntil(aboutExpiry(d)))
-			modal.close()
-		})
-	}
-	submit := callsButton(iconProfileCheck, i18n.T("Save"), "about-submit", apply)
-	submit.SetSensitive(false)
-	input.ConnectChanged(func() {
-		count.SetText(fmt.Sprintf("%d/50", utf8.RuneCountInString(input.Text())))
-		submit.SetSensitive(strings.TrimSpace(input.Text()) != "")
-	})
-	input.ConnectActivate(apply)
-	footer.Append(submit)
-	card.Append(footer)
-	input.GrabFocus()
 }
