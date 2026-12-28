@@ -3,458 +3,504 @@ package gtkui
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
-
 	"github.com/lugvitc/whats4linux/internal/i18n"
-	"github.com/lugvitc/whats4linux/internal/misc"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
+
+var eventPlaceIcon = iconDef{24, "M12 2a8 8 0 0 0-8 8c0 5.8 8 12 8 12s8-6.2 8-12a8 8 0 0 0-8-8Zm0 2a6 6 0 0 1 6 6c0 3.1-3.5 7-6 9.3C9.5 17 6 13.1 6 10a6 6 0 0 1 6-6Zm0 3a3 3 0 1 0 0 6a3 3 0 1 0 0-6Z"}
 
 func registerEventAttach() {
 	registerAttachMenuItem(AttachMenuItem{
-		ID:    "event",
-		Label: "Event",
-		Icon:  railEvents.d,
-		Order: 35,
-		Visible: func(h *Host, chatID string) bool {
-			if h == nil || chatID == "" {
+		ID: "event", Label: "Event", Icon: railEvents.d, Order: 35,
+		Visible: func(h *Host, id string) bool {
+			if h == nil || id == "" {
 				return false
 			}
 			_, ok := h.Backend().(model.EventSender)
-			return ok
+			chat := pollChatFor(h, id)
+			return ok && (chat.Kind == model.ChatGroup || chat.Kind == model.ChatDirect)
 		},
-		Activate: func(h *Host, chatID string) {
-			openCreateEventDialog(h, chatID)
-		},
+		Activate: openCreateEventDialog,
 	})
 }
 
-var eventReminderOptions = []struct {
-	label  string
-	offset int64
-}{
-	{"Never", 0},
-	{"15 minutes before", 15 * 60},
-	{"30 minutes before", 30 * 60},
-	{"1 hour before", 60 * 60},
-	{"1 day before", 24 * 60 * 60},
-}
-
-func eventReminderLabel(offset int64) string {
-	switch offset {
-	case 15 * 60:
-		return i18n.T("15 minutes before")
-	case 30 * 60:
-		return i18n.T("30 minutes before")
-	case 60 * 60:
-		return i18n.T("1 hour before")
-	case 24 * 60 * 60:
-		return i18n.T("1 day before")
-	default:
-		return i18n.T("Never")
+func openCreateEventDialog(h *Host, id string) { openEventDialog(h, id, nil) }
+func openEditEventDialog(h *Host, id string, ev model.CalendarEvent) {
+	if !ev.FromMe || ev.Canceled || ev.Legacy || ev.Ended(time.Now()) {
+		return
 	}
+	openEventDialog(h, id, &ev)
 }
 
-func openCreateEventDialog(h *Host, chatID string) {
-	openEventDialog(h, chatID, nil)
+func defaultEventStart(now time.Time) time.Time {
+	t := now.AddDate(0, 0, 1)
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, t.Location())
 }
 
-func openEditEventDialog(h *Host, chatID string, ev model.CalendarEvent) {
-	cp := ev
-	openEventDialog(h, chatID, &cp)
+type eventDateTime struct {
+	box   *gtk.Box
+	date  *gtk.Label
+	day   time.Time
+	clock *gtk.Entry
+	cal   *gtk.Calendar
+}
+
+func eventPicker(icon iconDef, label string, content gtk.Widgetter) *gtk.MenuButton {
+	menu := gtk.NewMenuButton()
+	menu.AddCSSClass("event-picker")
+	menu.SetChild(newIcon(icon, 19, "event-muted"))
+	menu.SetTooltipText(label)
+	setAccessibleLabel(menu, label)
+	pop := gtk.NewPopover()
+	pop.SetChild(content)
+	pop.SetHasArrow(false)
+	menu.SetPopover(pop)
+	guardMenuButton(menu)
+	return menu
+}
+
+func eventInputDate(t time.Time) string { return t.Format("2 January 2006") }
+
+func (d *eventDateTime) set(t time.Time) {
+	d.day = t.Local()
+	d.date.SetText(eventInputDate(d.day))
+	d.clock.SetText(strings.ToUpper(view.Clock(d.day)))
+	d.cal.SelectDay(glib.NewDateTimeLocal(d.day.Year(), int(d.day.Month()), d.day.Day(), 12, 0, 0))
+}
+func (d *eventDateTime) read() (time.Time, bool) {
+	s := strings.ToUpper(strings.TrimSpace(d.clock.Text()))
+	for _, layout := range []string{"3:04 PM", "3:04PM", "15:04"} {
+		t, err := time.Parse(layout, s)
+		if err != nil {
+			continue
+		}
+		at := time.Date(d.day.Year(), d.day.Month(), d.day.Day(), t.Hour(), t.Minute(), 0, 0, d.day.Location())
+		return at, at.Hour() == t.Hour() && at.Minute() == t.Minute()
+	}
+	return time.Time{}, false
+}
+
+func newEventDateTime(label string, value time.Time, changed func()) *eventDateTime {
+	d := &eventDateTime{box: gtk.NewBox(gtk.OrientationVertical, 0), date: gtk.NewLabel(""), clock: gtk.NewEntry(), cal: gtk.NewCalendar()}
+	d.box.Append(eventLabel(label, "event-muted"))
+	pair := gtk.NewBox(gtk.OrientationHorizontal, 16)
+	pair.SetHomogeneous(true)
+	d.box.Append(pair)
+	date := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	date.AddCSSClass("event-line")
+	d.date.SetHExpand(true)
+	d.date.SetXAlign(0)
+	calendar := gtk.NewBox(gtk.OrientationVertical, 4)
+	calendar.Append(d.cal)
+	cal := eventPicker(iconSearchCalendar, label, calendar)
+	today := eventAction(i18n.T("Today"), "event-link", func() {
+		now := time.Now()
+		d.cal.SelectDay(glib.NewDateTimeLocal(now.Year(), int(now.Month()), now.Day(), 12, 0, 0))
+		cal.Popdown()
+	})
+	today.SetHAlign(gtk.AlignEnd)
+	calendar.Append(today)
+	day := gtk.NewButton()
+	day.SetChild(d.date)
+	day.AddCSSClass("event-date-button")
+	day.SetHExpand(true)
+	day.ConnectClicked(cal.Popup)
+	date.Append(day)
+	date.Append(cal)
+	pair.Append(date)
+	clock := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	clock.AddCSSClass("event-line")
+	d.clock.AddCSSClass("event-input")
+	d.clock.SetHExpand(true)
+	d.clock.SetWidthChars(5)
+	d.clock.SetMaxLength(10)
+	setAccessibleLabel(d.clock, label)
+	clock.Append(d.clock)
+	d.set(value)
+	clock.Append(d.timePicker(label))
+	pair.Append(clock)
+	d.cal.ConnectDaySelected(func() {
+		d.day = time.Date(d.cal.Year(), time.Month(d.cal.Month()+1), d.cal.Day(), 12, 0, 0, 0, time.Local)
+		d.date.SetText(eventInputDate(d.day))
+		cal.Popdown()
+		changed()
+	})
+	d.clock.ConnectChanged(changed)
+	return d
+}
+
+// The time field accepts typed values as well as the three scrollable
+// columns on Web. Build the lists only when the picker is actually opened.
+func (d *eventDateTime) timePicker(label string) *gtk.MenuButton {
+	columns := gtk.NewBox(gtk.OrientationHorizontal, 2)
+	columns.AddCSSClass("event-time-columns")
+	picker := eventPicker(iconComposerClock, label, columns)
+	picker.AddCSSClass("event-clock-picker")
+	var hour, minute, period int
+	var syncColumns []func()
+	update := func() {
+		h := hour
+		if !view.TwentyFourHourClock {
+			h = hour%12 + period*12
+		}
+		t := time.Date(2000, 1, 1, h, minute, 0, 0, time.Local)
+		d.clock.SetText(strings.ToUpper(view.Clock(t)))
+	}
+	column := func(value *int, count int, render func(int) string) {
+		list := gtk.NewListBox()
+		list.SetSelectionMode(gtk.SelectionSingle)
+		list.AddCSSClass("event-time-list")
+		for i := range count {
+			row := gtk.NewListBoxRow()
+			row.SetChild(gtk.NewLabel(render(i)))
+			list.Append(row)
+		}
+		list.ConnectRowActivated(func(row *gtk.ListBoxRow) {
+			*value = row.Index()
+			update()
+		})
+		scroll := gtk.NewScrolledWindow()
+		scroll.SetSizeRequest(54, 245)
+		scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
+		scroll.SetChild(list)
+		columns.Append(scroll)
+		syncColumns = append(syncColumns, func() {
+			row := list.RowAtIndex(*value)
+			list.SelectRow(row)
+			// The adjustment is ready after layout on the first opening.
+			glib.IdleAdd(func() {
+				if columns.Mapped() {
+					scroll.VAdjustment().SetValue(float64(*value * row.Height()))
+				}
+			})
+		})
+	}
+	columns.ConnectMap(func() {
+		t, ok := d.read()
+		if !ok {
+			t = d.day
+		}
+		hour, minute, period = t.Hour(), t.Minute(), t.Hour()/12
+		if !view.TwentyFourHourClock {
+			hour %= 12
+		}
+		if len(syncColumns) == 0 {
+			digits := func(i int) string { return fmt.Sprintf("%02d", i) }
+			if view.TwentyFourHourClock {
+				column(&hour, 24, digits)
+			} else {
+				column(&hour, 12, func(i int) string {
+					if i == 0 {
+						return "12"
+					}
+					return digits(i)
+				})
+			}
+			column(&minute, 60, digits)
+			if !view.TwentyFourHourClock {
+				column(&period, 2, func(i int) string { return []string{"AM", "PM"}[i] })
+			}
+		}
+		for _, sync := range syncColumns {
+			sync()
+		}
+	})
+	return picker
+}
+
+func eventEntry(placeholder, value string, limit int) (*gtk.Box, *gtk.Entry) {
+	line := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	line.AddCSSClass("event-line")
+	e := gtk.NewEntry()
+	e.SetPlaceholderText(placeholder)
+	e.SetText(value)
+	e.SetMaxLength(limit)
+	e.SetWidthChars(1)
+	e.SetHExpand(true)
+	e.AddCSSClass("event-input")
+	setAccessibleLabel(e, placeholder)
+	line.Append(e)
+	return line, e
 }
 
 func openEventDialog(h *Host, chatID string, editing *model.CalendarEvent) {
-	if h == nil || h.Window() == nil {
+	if h == nil || chatID == "" {
 		return
 	}
-	isEdit := editing != nil
-	headerTitle := i18n.T("Create event")
-	submitLabel := i18n.T("Create")
-	if isEdit {
-		headerTitle = i18n.T("Edit event")
-		submitLabel = i18n.T("Save")
+	title := i18n.T("Create event")
+	init := model.NewEvent{StartAt: defaultEventStart(time.Now())}
+	if editing != nil {
+		title = i18n.T("Edit event")
+		init = editing.Draft()
 	}
+	stack := gtk.NewStack()
+	stack.SetHhomogeneous(false)
+	stack.SetVhomogeneous(false)
+	closed, busy := false, false
+	modal := pollShowModal(h, "event-modal", stack, func() { closed = true })
+	if modal == nil {
+		return
+	}
+	card := gtk.NewBox(gtk.OrientationVertical, 0)
+	card.AddCSSClass("event-form")
+	card.SetSizeRequest(min(460, max(250, h.Window().Width()-12)), -1)
+	stack.AddNamed(card, "edit")
+	header := gtk.NewBox(gtk.OrientationHorizontal, 6)
+	header.AddCSSClass("event-form-header")
+	header.Append(callsButton(iconQuoteClose, i18n.T("Close"), "header-button", modal.close))
+	header.Append(eventLabel(title, "event-header-text"))
+	card.Append(header)
 
-	root := gtk.NewBox(gtk.OrientationVertical, 0)
-	root.AddCSSClass("events-create-dialog")
-	root.SetSizeRequest(460, -1)
-
-	var modal *pollModal
-	closeDialog := func() {
-		if modal != nil {
-			modal.close()
+	caption := eventLabel(i18n.T("Event name"), "event-muted")
+	caption.SetSizeRequest(-1, 18)
+	card.Append(caption)
+	field, name := eventEntry(i18n.T("Event name"), init.Title, 100)
+	name.AddCSSClass("event-name")
+	updateName := func() {
+		if name.Text() == "" {
+			caption.SetOpacity(0)
+		} else {
+			caption.SetOpacity(1)
 		}
 	}
-
-	// Header.
-	head := gtk.NewBox(gtk.OrientationHorizontal, 12)
-	head.AddCSSClass("events-create-header")
-	titleLbl := gtk.NewLabel(headerTitle)
-	titleLbl.AddCSSClass("events-detail-header-title")
-	titleLbl.SetXAlign(0)
-	titleLbl.SetHExpand(true)
-	head.Append(titleLbl)
-	closeBtn := gtk.NewButton()
-	closeBtn.AddCSSClass("header-button")
-	closeBtn.SetChild(newIcon(iconSidePanelClose, 20, ""))
-	closeBtn.SetTooltipText(i18n.T("Close"))
-	closeBtn.ConnectClicked(closeDialog)
-	head.Append(closeBtn)
-	root.Append(head)
-
+	name.ConnectChanged(updateName)
+	updateName()
+	field.Append(entryEmojiButton(h, name, func() bool { return closed || busy }, "event-emoji"))
+	card.Append(field)
+	descBox := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	descBox.AddCSSClass("event-description-input")
+	desc := gtk.NewTextView()
+	desc.SetWrapMode(gtk.WrapWordChar)
+	desc.SetAcceptsTab(false)
+	setTextViewText(desc, init.Description)
+	setAccessibleLabel(desc, i18n.T("Description (optional)"))
 	scroll := gtk.NewScrolledWindow()
 	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
-	scroll.SetMaxContentHeight(480)
-	scroll.SetPropagateNaturalHeight(true)
-
-	form := gtk.NewBox(gtk.OrientationVertical, 12)
-	form.SetMarginTop(16)
-	form.SetMarginBottom(16)
-	form.SetMarginStart(20)
-	form.SetMarginEnd(20)
-
-	// Event name (required).
-	nameEntry := gtk.NewEntry()
-	nameEntry.AddCSSClass("events-create-entry")
-	nameEntry.SetPlaceholderText(i18n.T("Event name"))
-	form.Append(nameEntry)
-
-	// Default start: next full hour (or existing event time when editing).
-	now := time.Now()
-	defaultStart := time.Date(now.Year(), now.Month(), now.Day(), now.Hour()+1, 0, 0, 0, now.Location())
-	defaultEnd := defaultStart.Add(time.Hour)
-	hasEnd := false
-	if isEdit && !editing.StartAt.IsZero() {
-		defaultStart = editing.StartAt.Local()
-		if !editing.EndAt.IsZero() {
-			defaultEnd = editing.EndAt.Local()
-			hasEnd = true
-		} else {
-			defaultEnd = defaultStart.Add(time.Hour)
-		}
-	}
-
-	startRow := gtk.NewBox(gtk.OrientationHorizontal, 10)
-	startDateCol, startDate := newLabeledEntry(i18n.T("Start date"), defaultStart.Format("2006-01-02"))
-	startTimeCol, startTime := newLabeledEntry(i18n.T("Start time"), defaultStart.Format("15:04"))
-	startDateCol.SetHExpand(true)
-	startTimeCol.SetHExpand(true)
-	startRow.Append(startDateCol)
-	startRow.Append(startTimeCol)
-	form.Append(startRow)
-
-	// Optional end date/time.
-	endRow := gtk.NewBox(gtk.OrientationHorizontal, 10)
-	endDateCol, endDate := newLabeledEntry(i18n.T("End date"), defaultEnd.Format("2006-01-02"))
-	endTimeCol, endTime := newLabeledEntry(i18n.T("End time"), defaultEnd.Format("15:04"))
-	endDateCol.SetHExpand(true)
-	endTimeCol.SetHExpand(true)
-	endRow.Append(endDateCol)
-	endRow.Append(endTimeCol)
-	endRow.SetVisible(hasEnd)
-
-	addEndBtn := gtk.NewButtonWithLabel(i18n.T("+ Add end time"))
-	if hasEnd {
-		addEndBtn.SetLabel(i18n.T("Remove end time"))
-	}
-	addEndBtn.AddCSSClass("settings-learn-more")
-	addEndBtn.SetHAlign(gtk.AlignStart)
-	addEndBtn.ConnectClicked(func() {
-		hasEnd = !hasEnd
-		endRow.SetVisible(hasEnd)
-		if hasEnd {
-			addEndBtn.SetLabel(i18n.T("Remove end time"))
-		} else {
-			addEndBtn.SetLabel(i18n.T("+ Add end time"))
+	scroll.SetChild(desc)
+	scroll.SetSizeRequest(-1, 66)
+	overlay := gtk.NewOverlay()
+	overlay.SetChild(scroll)
+	overlay.SetHExpand(true)
+	hint := gtk.NewLabel(i18n.T("Description (optional)"))
+	hint.SetCanTarget(false)
+	hint.SetHAlign(gtk.AlignStart)
+	hint.SetVAlign(gtk.AlignStart)
+	hint.AddCSSClass("event-hint")
+	overlay.AddOverlay(hint)
+	hint.SetVisible(init.Description == "")
+	descBox.Append(overlay)
+	emoji := emojiPopoverButton(h, "event-emoji", func(s string) {
+		if !closed && !busy {
+			desc.Buffer().InsertAtCursor(s)
+			desc.GrabFocus()
 		}
 	})
-	form.Append(addEndBtn)
-	form.Append(endRow)
-
-	// Location.
-	locCol, locEntry := newLabeledEntry(i18n.T("Location (optional)"), "")
-	locEntry.SetPlaceholderText(i18n.T("Add location"))
-	form.Append(locCol)
-
-	// Description.
-	descLbl := gtk.NewLabel(i18n.T("Description (optional)"))
-	descLbl.AddCSSClass("events-create-caption")
-	descLbl.SetXAlign(0)
-	form.Append(descLbl)
-	descView := gtk.NewTextView()
-	descView.AddCSSClass("events-create-textview")
-	descView.SetWrapMode(gtk.WrapWordChar)
-	descView.SetTopMargin(8)
-	descView.SetBottomMargin(8)
-	descView.SetLeftMargin(10)
-	descView.SetRightMargin(10)
-	descScroll := gtk.NewScrolledWindow()
-	descScroll.AddCSSClass("events-create-scroll")
-	descScroll.SetSizeRequest(-1, 76)
-	descScroll.SetChild(descView)
-	form.Append(descScroll)
-
-	// Toggles: WhatsApp call link & Guests can bring another person.
-	callRow, callSw := newEventSwitchRow(i18n.T("WhatsApp call link"))
-	form.Append(callRow)
-	plusOneRow, plusOneSw := newEventSwitchRow(i18n.T("Guests can bring another person"))
-	form.Append(plusOneRow)
-
-	// Reminder dropdown.
-	remRow := gtk.NewBox(gtk.OrientationHorizontal, 12)
-	remLbl := gtk.NewLabel(i18n.T("Reminder"))
-	remLbl.AddCSSClass("events-create-label")
-	remLbl.SetXAlign(0)
-	remLbl.SetHExpand(true)
-	remRow.Append(remLbl)
-	remLabels := make([]string, len(eventReminderOptions))
-	for i, opt := range eventReminderOptions {
-		remLabels[i] = eventReminderLabel(opt.offset)
+	emoji.SetVAlign(gtk.AlignStart)
+	descBox.Append(emoji)
+	card.Append(descBox)
+	var refresh func()
+	change := func() {
+		if refresh != nil {
+			refresh()
+		}
 	}
-	remDD := gtk.NewDropDownFromStrings(remLabels)
-	remDD.AddCSSClass("settings-dropdown-button")
-	remRow.Append(remDD)
-	form.Append(remRow)
-
-	status := gtk.NewLabel("")
-	status.AddCSSClass("events-create-status")
-	status.SetXAlign(0)
-	status.SetWrap(true)
+	start := newEventDateTime(i18n.T("Start date and time"), init.StartAt, change)
+	card.Append(start.box)
+	endValue := init.EndAt
+	if endValue.IsZero() {
+		endValue = init.StartAt.Add(2 * time.Hour)
+	}
+	end := newEventDateTime(i18n.T("End date and time"), endValue, change)
+	end.box.SetVisible(!init.EndAt.IsZero())
+	end.box.SetMarginTop(12)
+	card.Append(end.box)
+	endToggle := gtk.NewButton()
+	endToggle.AddCSSClass("event-end")
+	endToggle.SetHAlign(gtk.AlignStart)
+	endLabel := func() {
+		if end.box.Visible() {
+			endToggle.SetLabel("×  " + i18n.T("Remove end time"))
+		} else {
+			endToggle.SetLabel("+  " + i18n.T("Add end time"))
+		}
+	}
+	endLabel()
+	endToggle.ConnectClicked(func() {
+		if !end.box.Visible() {
+			if at, ok := start.read(); ok {
+				end.set(at.Add(2 * time.Hour))
+			}
+		}
+		end.box.SetVisible(!end.box.Visible())
+		endLabel()
+		change()
+	})
+	card.Append(endToggle)
+	place, location := eventEntry(i18n.T("Location (optional)"), init.Location, 512)
+	place.Append(newIcon(eventPlaceIcon, 20, "event-muted"))
+	card.Append(place)
+	callRow := gtk.NewBox(gtk.OrientationHorizontal, 12)
+	callRow.AddCSSClass("event-call")
+	callRow.Append(eventLabel(i18n.T("WhatsApp call link"), "event-header-text"))
+	call := gtk.NewSwitch()
+	call.SetVAlign(gtk.AlignCenter)
+	call.SetActive(init.JoinLink != "")
+	setAccessibleLabel(call, i18n.T("WhatsApp call link"))
+	callRow.Append(call)
+	card.Append(callRow)
+	linkBox, link := eventEntry(i18n.T("Paste a WhatsApp call link"), init.JoinLink, 512)
+	linkBox.SetVisible(call.Active())
+	card.Append(linkBox)
+	call.NotifyProperty("active", func() {
+		linkBox.SetVisible(call.Active())
+		if call.Active() {
+			link.GrabFocus()
+		}
+		change()
+	})
+	cancel := gtk.NewButtonWithLabel(i18n.T("Cancel event"))
+	if editing != nil {
+		cancel.AddCSSClass("event-cancel")
+		cancel.SetHAlign(gtk.AlignStart)
+		card.Append(cancel)
+		card.Append(eventLabel(i18n.T("Attendees will be notified of your event update."), "event-muted"))
+	}
+	status := eventLabel("", "event-error")
 	status.SetVisible(false)
-	form.Append(status)
-
-	scroll.SetChild(form)
-	root.Append(scroll)
-
-	// Footer.
-	footer := gtk.NewBox(gtk.OrientationHorizontal, 12)
-	footer.AddCSSClass("events-create-footer")
-	privLbl := gtk.NewLabel(i18n.T("Event details will be visible to guests and WhatsApp."))
-	privLbl.AddCSSClass("events-create-caption")
-	privLbl.SetXAlign(0)
-	privLbl.SetHExpand(true)
-	privLbl.SetWrap(true)
-	footer.Append(privLbl)
-
-	submitBtn := gtk.NewButtonWithLabel(submitLabel)
-	submitBtn.AddCSSClass("events-create-submit")
-	submitBtn.SetSensitive(false)
-	footer.Append(submitBtn)
-	root.Append(footer)
-
-	if isEdit {
-		nameEntry.SetText(editing.Title)
-		locEntry.SetText(editing.Location)
-		descView.Buffer().SetText(editing.Description)
-		callSw.SetActive(editing.IsCall)
-		submitBtn.SetSensitive(strings.TrimSpace(editing.Title) != "")
-	}
-
-	nameEntry.ConnectChanged(func() {
-		submitBtn.SetSensitive(strings.TrimSpace(nameEntry.Text()) != "")
-	})
-
-	submitBtn.ConnectClicked(func() {
-		title := strings.TrimSpace(nameEntry.Text())
-		startAt, err := parseDateTime(startDate.Text(), startTime.Text())
-		if err != nil {
-			status.SetText(i18n.T("Enter a valid start date (YYYY-MM-DD) and time (HH:MM)."))
-			status.SetVisible(true)
-			return
-		}
-		var endAt time.Time
-		if hasEnd {
-			endAt, err = parseDateTime(endDate.Text(), endTime.Text())
-			if err != nil || !endAt.After(startAt) {
-				status.SetText(i18n.T("End time must be valid and after the start time."))
-				status.SetVisible(true)
-				return
-			}
-		}
-		buf := descView.Buffer()
-		sIter, eIter := buf.Bounds()
-		desc := strings.TrimSpace(buf.Text(sIter, eIter, false))
-		remIdx := int(remDD.Selected())
-		var remOffset int64
-		if remIdx >= 0 && remIdx < len(eventReminderOptions) {
-			remOffset = eventReminderOptions[remIdx].offset
-		}
-
-		ne := model.NewEvent{
-			Title:              title,
-			Description:        desc,
-			Location:           strings.TrimSpace(locEntry.Text()),
-			StartAt:            startAt,
-			EndAt:              endAt,
-			IsCall:             callSw.Active(),
-			ExtraGuestsAllowed: plusOneSw.Active(),
-			HasReminder:        remOffset > 0,
-			ReminderOffsetSec:  remOffset,
-		}
-		ctx := h.Context().Ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
-
-		if isEdit {
-			editor, ok := h.Backend().(model.EventEditor)
-			if !ok {
-				status.SetText(i18n.T("Editing events is not supported on this backend."))
-				status.SetVisible(true)
-				return
-			}
-			submitBtn.SetSensitive(false)
-			status.SetText(i18n.T("Saving event…"))
-			status.SetVisible(true)
-			eventID := editing.ID
-			go func() {
-				updated, editErr := editor.EditEvent(ctx, chatID, eventID, ne)
-				h.Context().Post(func() {
-					if editErr != nil {
-						submitBtn.SetSensitive(true)
-						status.SetText(i18n.Tf("Couldn't save event: %v", editErr))
-						return
-					}
-					if t := eventTabs[h]; t != nil {
-						t.loaded = false
-						if t.shown && t.selected == eventID {
-							t.showDetail(updated)
-						} else if t.shown {
-							t.load()
-						}
-					}
-					closeDialog()
-				})
-			}()
-			return
-		}
-
-		sender, ok := h.Backend().(model.EventSender)
+	card.Append(status)
+	submit := callsButton(iconChatSend, title, "event-submit", nil)
+	submit.SetHAlign(gtk.AlignEnd)
+	submit.SetCursorFromName("pointer")
+	card.Append(submit)
+	read := func() (model.NewEvent, string) {
+		ev := init
+		ev.Title = strings.TrimSpace(name.Text())
+		ev.Description = strings.TrimSpace(textViewText(desc))
+		ev.Location = strings.TrimSpace(location.Text())
+		var ok bool
+		ev.StartAt, ok = start.read()
 		if !ok {
-			status.SetText(i18n.T("Creating events is not supported on this backend."))
-			status.SetVisible(true)
+			return ev, i18n.T("Enter a time such as 10:00 PM.")
+		}
+		if !ev.StartAt.After(time.Now()) && (!init.StartAt.Equal(ev.StartAt) || editing == nil) {
+			return ev, i18n.T("Select a future start time.")
+		}
+		ev.EndAt = time.Time{}
+		if end.box.Visible() {
+			ev.EndAt, ok = end.read()
+			if !ok || !ev.EndAt.After(ev.StartAt) {
+				return ev, i18n.T("End time must be after the start time.")
+			}
+		}
+		ev.JoinLink = ""
+		if call.Active() {
+			ev.JoinLink = strings.TrimSpace(link.Text())
+			if !model.ValidCallLink(ev.JoinLink) {
+				return ev, i18n.T("Paste a voice or video link from WhatsApp Calls.")
+			}
+			if ev.StartAt.After(time.Now().AddDate(1, 0, 0)) {
+				return ev, i18n.T("Events with call links can't be more than 1 year in the future")
+			}
+		}
+		if ev.Title == "" {
+			return ev, ""
+		}
+		if ev.Validate() != nil {
+			return ev, i18n.T("Shorten the event description.")
+		}
+		return ev, ""
+	}
+	refresh = func() {
+		ev, problem := read()
+		status.SetText(problem)
+		status.SetVisible(problem != "")
+		submit.SetSensitive(!busy && problem == "" && ev.Title != "" && (editing == nil || ev != init))
+	}
+	for _, e := range []*gtk.Entry{name, location, link} {
+		e.ConnectChanged(refresh)
+	}
+	desc.Buffer().ConnectChanged(func() { hint.SetVisible(desc.Buffer().CharCount() == 0); refresh() })
+	refresh()
+	send := func(ev model.NewEvent) {
+		if closed || busy {
 			return
 		}
-		submitBtn.SetSensitive(false)
-		status.SetText(i18n.T("Creating event…"))
-		status.SetVisible(true)
+		busy = true
+		stack.SetSensitive(false)
+		sender, _ := h.Backend().(model.EventSender)
+		editor, _ := h.Backend().(model.EventEditor)
+		ctx, stop := context.WithTimeout(ctxOf(h.Context()), 45*time.Second)
+		post := h.Context().Post
 		go func() {
-			_, sendErr := sender.SendEvent(ctx, chatID, ne)
-			h.Context().Post(func() {
-				if sendErr != nil {
-					submitBtn.SetSensitive(true)
-					status.SetText(i18n.Tf("Couldn't create event: %v", sendErr))
+			defer stop()
+			var err error
+			var sent model.CalendarEvent
+			switch {
+			case editing != nil && editor != nil:
+				_, err = editor.EditEvent(ctx, chatID, editing.ID, ev)
+			case editing == nil && sender != nil:
+				sent, err = sender.SendEvent(ctx, chatID, ev)
+			default:
+				err = model.ErrNotAllowed
+			}
+			post(func() {
+				if closed {
 					return
 				}
-				if t := eventTabs[h]; t != nil {
-					t.loaded = false
-					if t.shown {
-						t.load()
-					}
+				busy = false
+				if err != nil && sent.ID != "" {
+					modal.close()
+					h.Toast(i18n.T("Event delivery failed or is unconfirmed. Check the message before retrying."))
+					return
 				}
-				closeDialog()
+				if err != nil {
+					stack.SetSensitive(true)
+					stack.SetVisibleChildName("edit")
+					status.SetText(i18n.T("Couldn’t save the event. Please try again."))
+					status.SetVisible(true)
+					return
+				}
+				modal.close()
+				if t := eventTabs[h]; t != nil && t.shown {
+					t.load()
+				}
 			})
 		}()
-	})
-
-	modal = pollShowModal(h, "events-create-modal", root, nil)
-	if modal != nil {
-		nameEntry.GrabFocus()
 	}
-}
-
-func newLabeledEntry(label, value string) (*gtk.Box, *gtk.Entry) {
-	col := gtk.NewBox(gtk.OrientationVertical, 4)
-	lbl := gtk.NewLabel(label)
-	lbl.AddCSSClass("events-create-caption")
-	lbl.SetXAlign(0)
-	entry := gtk.NewEntry()
-	entry.AddCSSClass("events-create-entry")
-	entry.SetText(value)
-	col.Append(lbl)
-	col.Append(entry)
-	return col, entry
-}
-
-func newEventSwitchRow(label string) (*gtk.Box, *gtk.Switch) {
-	row := gtk.NewBox(gtk.OrientationHorizontal, 12)
-	row.AddCSSClass("events-create-switch-row")
-	lbl := gtk.NewLabel(label)
-	lbl.AddCSSClass("events-create-label")
-	lbl.SetXAlign(0)
-	lbl.SetHExpand(true)
-	sw := gtk.NewSwitch()
-	sw.AddCSSClass("settings-switch")
-	sw.SetVAlign(gtk.AlignCenter)
-	row.Append(lbl)
-	row.Append(sw)
-	return row, sw
-}
-
-func parseDateTime(dateStr, timeStr string) (time.Time, error) {
-	return time.ParseInLocation("2006-01-02 15:04", strings.TrimSpace(dateStr)+" "+strings.TrimSpace(timeStr), time.Local)
-}
-
-// exportEventICS writes an RFC 5545 .ics file for ev and opens it with the
-// platform calendar handler via openLinkFn.
-func exportEventICS(ev model.CalendarEvent) error {
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return err
-	}
-	dir := filepath.Join(cache, misc.APP_NAME, "events")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if ev.StartAt.IsZero() {
-		return fmt.Errorf("event has no start time")
-	}
-	end := ev.EndAt
-	if end.IsZero() {
-		end = ev.StartAt.Add(time.Hour)
-	}
-	esc := func(s string) string {
-		r := strings.NewReplacer("\\", "\\\\", "\r", "", "\n", "\\n", ";", "\\;", ",", "\\,")
-		return r.Replace(s)
-	}
-	ics := fmt.Sprintf("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//lugvitc//Whats4Linux//EN\r\nBEGIN:VEVENT\r\nUID:%s@whats4linux\r\nDTSTAMP:%s\r\nDTSTART:%s\r\nDTEND:%s\r\nSUMMARY:%s\r\nDESCRIPTION:%s\r\nLOCATION:%s\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
-		esc(ev.ID),
-		time.Now().UTC().Format("20060102T150405Z"),
-		ev.StartAt.UTC().Format("20060102T150405Z"),
-		end.UTC().Format("20060102T150405Z"),
-		esc(ev.Title),
-		esc(ev.Description),
-		esc(firstNonEmpty(ev.Location, ev.JoinLink)),
-	)
-	path := filepath.Join(dir, sanitizeICSName(ev.Title)+".ics")
-	if err := os.WriteFile(path, []byte(ics), 0o600); err != nil {
-		return err
-	}
-	openLinkFn(path)
-	return nil
-}
-
-func sanitizeICSName(name string) string {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return "event"
-	}
-	var b strings.Builder
-	for _, r := range name {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			b.WriteRune(r)
-		} else if r == ' ' {
-			b.WriteRune('-')
+	submit.ConnectClicked(func() {
+		ev, problem := read()
+		if problem == "" && ev.Title != "" && submit.Sensitive() {
+			send(ev)
+		} else {
+			refresh()
 		}
+	})
+	if editing != nil {
+		confirm := gtk.NewBox(gtk.OrientationVertical, 16)
+		confirm.AddCSSClass("event-confirm")
+		confirm.SetSizeRequest(min(452, max(250, h.Window().Width()-70)), -1)
+		confirm.Append(eventLabel(i18n.Tf("Cancel \"%s\" event?", init.Title), "event-detail-title"))
+		confirm.Append(eventLabel(i18n.T("Cancelled events can’t be restored"), "event-muted"))
+		actions := gtk.NewBox(gtk.OrientationHorizontal, 10)
+		actions.SetHAlign(gtk.AlignEnd)
+		actions.SetMarginTop(34)
+		dismiss := eventAction(i18n.T("Close"), "event-link", func() { stack.SetVisibleChildName("edit"); cancel.GrabFocus() })
+		actions.Append(dismiss)
+		actions.Append(eventAction(i18n.T("Cancel event"), "event-delete", func() { ev := init; ev.Canceled = true; send(ev) }))
+		confirm.Append(actions)
+		stack.AddNamed(confirm, "confirm")
+		cancel.ConnectClicked(func() { stack.SetVisibleChildName("confirm"); dismiss.GrabFocus() })
 	}
-	if b.Len() == 0 {
-		return "event"
-	}
-	return b.String()
+	name.GrabFocus()
+	glib.IdleAdd(func() {
+		if !closed && !busy && name.Mapped() && !modal.focusInside() {
+			name.GrabFocus()
+		}
+	})
 }

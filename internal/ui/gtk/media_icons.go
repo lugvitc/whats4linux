@@ -81,9 +81,9 @@ func (i *mediaIcon) show(kind model.MessageKind) bool {
 }
 
 // snippet adds the icon and removes only a generated placeholder prefix.
-// Poll questions always have a generated prefix, even with nonempty text.
+// Event names and poll questions always have a generated prefix, even with nonempty text.
 func (i *mediaIcon) snippet(kind model.MessageKind, source, formatted string) string {
-	if i.show(kind) && (strings.TrimSpace(source) == "" || kind == model.KindPoll) {
+	if i.show(kind) && (strings.TrimSpace(source) == "" || kind == model.KindPoll || kind == model.KindEvent) {
 		return mediaLabel(formatted)
 	}
 	return formatted

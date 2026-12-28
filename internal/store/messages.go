@@ -207,6 +207,11 @@ func (s *Store) saveMessageSeq(m model.Message, media *Media) (int64, error) {
 		if err := replaceEntities(tx, m.ChatID, m.ID, text, ents); err != nil {
 			return err
 		}
+		if m.Kind == model.KindEvent && !m.Deleted && m.Event != nil {
+			ev := *m.Event
+			ev.ChatID, ev.ID, ev.HostJID = m.ChatID, m.ID, m.SenderID
+			return saveEventTx(tx, ev)
+		}
 		if media != nil {
 			return saveMediaTx(tx, m.ChatID, m.ID, *media)
 		}

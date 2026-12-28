@@ -428,9 +428,12 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 		m.Kind = model.KindEvent
 		m.Text = validUTF8(ev.GetName())
 		ce := &model.CalendarEvent{
-			ID:          m.ID,
-			ChatID:      m.ChatID,
-			HostJID:     m.SenderID,
+			ID:      m.ID,
+			ChatID:  m.ChatID,
+			HostJID: m.SenderID,
+			FromMe:  m.FromMe, CreatedAt: m.At,
+			ExtraGuestsAllowed: ev.GetExtraGuestsAllowed(), HasReminder: ev.GetHasReminder(), ReminderOffsetSec: ev.GetReminderOffsetSec(),
+			Going:       1,
 			HostName:    m.SenderName,
 			Title:       validUTF8(ev.GetName()),
 			Description: validUTF8(ev.GetDescription()),
@@ -459,6 +462,7 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 			ce.SelfRSVP = model.EventRSVPGoing
 		}
 		c.event = ce
+		m.Event = ce
 	default:
 		if cc, ok := businessCard(msg); ok {
 			fillCard(c, cc, canon)
@@ -627,22 +631,6 @@ func specialText(c *converted, msg *waE2E.Message) bool {
 		if inv.GetCaption() != "" {
 			t.line(inv.GetCaption())
 		}
-	case msg.GetEventMessage() != nil:
-		ev := msg.GetEventMessage()
-		head := "📅 " + ev.GetName()
-		if ev.GetIsCanceled() {
-			head += " (canceled)"
-		}
-		t.line(head)
-		if ev.GetStartTime() > 0 {
-			t.line(time.Unix(ev.GetStartTime(), 0).Format("Mon, Jan 2 · 3:04 PM"))
-		}
-		if name := ev.GetLocation().GetName(); name != "" {
-			t.line("📍 " + name)
-		}
-		if ev.GetDescription() != "" {
-			t.line(ev.GetDescription())
-		}
 	default:
 		return false
 	}
@@ -740,6 +728,8 @@ func previewText(m model.Message) string {
 		out = "📄 " + or(m.FileName, "Document")
 	case model.KindSticker:
 		out = "Sticker"
+	case model.KindEvent:
+		out = "📅 " + or(first, "Event")
 	case model.KindPoll:
 		out = "📊 " + first
 	case model.KindContact:

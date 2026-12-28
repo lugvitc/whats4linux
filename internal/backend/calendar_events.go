@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -13,10 +12,9 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
-	"go.mau.fi/whatsmeow/util/gcmutil"
-	"go.mau.fi/whatsmeow/util/hkdfutil"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -25,547 +23,468 @@ var (
 	_ model.EventSender    = (*Backend)(nil)
 	_ model.EventResponder = (*Backend)(nil)
 	_ model.EventEditor    = (*Backend)(nil)
+	_ model.EventGuests    = (*Backend)(nil)
 )
 
-// ListEvents returns all WhatsApp calendar events captured in the local store,
-// enriched with chat names.
 func (b *Backend) ListEvents(ctx context.Context) ([]model.CalendarEvent, error) {
-	ctx, done, opErr := b.op(ctx)
-	if opErr != nil {
-		return nil, opErr
+	ctx, done, err := b.op(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	if b.st() == nil {
+		return nil, ErrNotReady
+	}
+	return b.st().ListEvents(ctx)
+}
+
+// Reuse the same roster as mentions. Resolve participants in one batch
+// rather than issuing a contact or group request for every row.
+func (b *Backend) EventGuests(ctx context.Context, chat, id string) ([]model.EventGuest, error) {
+	ctx, done, err := b.op(ctx)
+	if err != nil {
+		return nil, err
 	}
 	defer done()
 	st := b.st()
 	if st == nil {
 		return nil, ErrNotReady
 	}
-	evs, err := st.ListEvents()
+	ev, err := st.Event(chat, id)
 	if err != nil {
 		return nil, err
 	}
-	chatNames := map[string]string{}
-	for i := range evs {
-		if name, ok := chatNames[evs[i].ChatID]; ok {
-			evs[i].ChatName = name
-			continue
+	guests, err := st.EventGuests(ctx, chat, id)
+	if err != nil {
+		return nil, err
+	}
+	self := b.ownJID()
+	host := ev.HostJID
+	if ev.FromMe {
+		host = self
+	}
+	var members []model.Member
+	if strings.HasSuffix(chat, "@g.us") {
+		members, err = b.GroupMembers(ctx, chat)
+		if err != nil {
+			members = b.CachedGroupMembers(ctx, chat)
 		}
-		if ch, err := st.Chat(evs[i].ChatID); err == nil {
-			evs[i].ChatName = ch.Name
-			chatNames[evs[i].ChatID] = ch.Name
+	} else {
+		members = []model.Member{{JID: self}, {JID: chat, Name: ev.ChatName}}
+	}
+	names := make(map[string]string, len(members))
+	for _, m := range members {
+		names[m.JID] = m.Name
+	}
+	seen := make(map[string]bool, len(guests)+1)
+	for i, g := range guests {
+		guests[i].Name = names[g.JID]
+		guests[i].Self = g.JID == self
+		seen[g.JID] = true
+	}
+	if !seen[host] && host != "" {
+		name := names[host]
+		if name == "" {
+			name = ev.HostName
+		}
+		guests = append(guests, model.EventGuest{JID: host, Name: name, Self: ev.FromMe, Response: model.EventRSVPGoing, At: ev.CreatedAt})
+		seen[host] = true
+	}
+	for _, m := range members {
+		if m.JID != "" && !seen[m.JID] {
+			guests = append(guests, model.EventGuest{JID: m.JID, Name: m.Name, Self: m.JID == self})
+			seen[m.JID] = true
 		}
 	}
-	return evs, nil
+	return guests, ctx.Err()
 }
 
-// SendEvent creates a WhatsApp EventMessage with a 32-byte MessageSecret
-// (required by WhatsApp Web/Android/iOS to render the event and accept
-// encrypted RSVPs/edits), and sends it through sendAndStore so it gets
-// disappearing-message context, permission checks, status ACKs, and proper
-// local persistence.
-func (b *Backend) SendEvent(ctx context.Context, chatID string, ev model.NewEvent) (model.CalendarEvent, error) {
+func eventMessage(ev model.NewEvent) *waE2E.EventMessage {
+	m := &waE2E.EventMessage{
+		Name: &ev.Title, StartTime: proto.Int64(ev.StartAt.Unix()), IsCanceled: &ev.Canceled,
+		IsScheduleCall: &ev.IsCall, ExtraGuestsAllowed: &ev.ExtraGuestsAllowed, HasReminder: &ev.HasReminder,
+	}
+	if ev.Description != "" {
+		m.Description = &ev.Description
+	}
+	if ev.Location != "" {
+		m.Location = &waE2E.LocationMessage{Name: &ev.Location}
+	}
+	if ev.JoinLink != "" {
+		m.JoinLink = &ev.JoinLink
+	}
+	if !ev.EndAt.IsZero() {
+		m.EndTime = proto.Int64(ev.EndAt.Unix())
+	}
+	if ev.HasReminder {
+		m.ReminderOffsetSec = &ev.ReminderOffsetSec
+	}
+	return m
+}
+
+func newEventMessage(ev model.NewEvent) *waE2E.Message {
+	secret := make([]byte, 32)
+	rand.Read(secret)
+	return &waE2E.Message{EventMessage: eventMessage(ev), MessageContextInfo: &waE2E.MessageContextInfo{MessageSecret: secret}}
+}
+
+func (b *Backend) eventChat(chatID string) (types.JID, error) {
+	chat, err := b.actionChat(chatID)
+	if err != nil {
+		return types.JID{}, err
+	}
+	if !isDirect(chat) && chat.Server != types.GroupServer {
+		return types.JID{}, model.ErrNotAllowed
+	}
+	return chat, nil
+}
+
+func cleanEvent(ev model.NewEvent) model.NewEvent {
 	ev.Title = strings.TrimSpace(ev.Title)
 	ev.Description = strings.TrimSpace(ev.Description)
 	ev.Location = strings.TrimSpace(ev.Location)
+	ev.JoinLink = strings.TrimSpace(ev.JoinLink)
+	return ev
+}
+
+func (b *Backend) SendEvent(ctx context.Context, chatID string, ev model.NewEvent) (model.CalendarEvent, error) {
+	ev = cleanEvent(ev)
 	if err := ev.Validate(); err != nil {
 		return model.CalendarEvent{}, err
 	}
-	ctx, done, opErr := b.op(ctx)
-	if opErr != nil {
-		return model.CalendarEvent{}, opErr
+	if ev.Canceled || !ev.StartAt.After(b.clock()) || ev.JoinLink != "" && ev.StartAt.After(b.clock().AddDate(1, 0, 0)) {
+		return model.CalendarEvent{}, model.ErrInvalid
+	}
+	ctx, done, err := b.op(ctx)
+	if err != nil {
+		return model.CalendarEvent{}, err
 	}
 	defer done()
+	chat, err := b.eventChat(chatID)
+	if err != nil {
+		return model.CalendarEvent{}, err
+	}
 	client, err := b.loggedIn()
 	if err != nil {
 		return model.CalendarEvent{}, err
 	}
-	to, err := types.ParseJID(chatID)
+	sent, err := b.sendAndStore(ctx, client, chat, newEventMessage(ev), sentFile{})
 	if err != nil {
-		return model.CalendarEvent{}, fmt.Errorf("%w: invalid chat JID", model.ErrInvalid)
-	}
-
-	secret := make([]byte, 32)
-	if _, err := rand.Read(secret); err != nil {
-		return model.CalendarEvent{}, fmt.Errorf("generate event message secret: %w", err)
-	}
-
-	em := &waE2E.EventMessage{
-		Name:               proto.String(ev.Title),
-		StartTime:          proto.Int64(ev.StartAt.Unix()),
-		IsCanceled:         proto.Bool(false),
-		IsScheduleCall:     proto.Bool(ev.IsCall),
-		ExtraGuestsAllowed: proto.Bool(ev.ExtraGuestsAllowed),
-		HasReminder:        proto.Bool(ev.HasReminder),
-	}
-	if ev.Description != "" {
-		em.Description = proto.String(ev.Description)
-	}
-	if ev.Location != "" {
-		em.Location = &waE2E.LocationMessage{Name: proto.String(ev.Location)}
-	}
-	if !ev.EndAt.IsZero() {
-		em.EndTime = proto.Int64(ev.EndAt.Unix())
-	}
-	if ev.HasReminder && ev.ReminderOffsetSec > 0 {
-		em.ReminderOffsetSec = proto.Int64(ev.ReminderOffsetSec)
-	}
-
-	msg := &waE2E.Message{
-		EventMessage: em,
-		MessageContextInfo: &waE2E.MessageContextInfo{
-			MessageSecret: secret,
-		},
-	}
-
-	sent, err := b.sendAndStore(ctx, client, to, msg, sentFile{})
-	if err != nil {
+		// A failed delivery already has a retryable timeline row. Returning
+		// its ID lets the form avoid creating a second message on retry.
+		if sent.Event != nil && (sent.Status == model.StatusFailed || sent.Status == model.StatusUnconfirmed) {
+			return *sent.Event, markOffline(err)
+		}
 		return model.CalendarEvent{}, markOffline(err)
 	}
-
-	var ce model.CalendarEvent
 	if sent.Event != nil {
-		ce = *sent.Event
-	} else {
-		ce = model.CalendarEvent{
-			ID:          sent.ID,
-			ChatID:      chatID,
-			HostJID:     b.ownJID(),
-			HostName:    "You",
-			Title:       ev.Title,
-			Description: ev.Description,
-			Location:    ev.Location,
-			IsCall:      ev.IsCall,
-			StartAt:     ev.StartAt,
-			EndAt:       ev.EndAt,
-			Going:       1,
-			SelfRSVP:    model.EventRSVPGoing,
-		}
+		out := *sent.Event
+		out.CreatedAt = sent.At
+		return out, nil
 	}
-	if st := b.st(); st != nil {
-		if ch, cerr := st.Chat(chatID); cerr == nil {
-			ce.ChatName = ch.Name
-		}
-	}
-	return ce, nil
+	return b.st().Event(chat.String(), sent.ID)
 }
 
-// RespondToEvent updates the user's RSVP for eventID in chatID, persists it
-// locally, publishes EventMessageUpdate, and sends an encrypted
-// EncEventResponseMessage to the chat when the original message secret is
-// available.
-func (b *Backend) RespondToEvent(ctx context.Context, chatID, eventID string, rsvp model.EventRSVP) (model.CalendarEvent, error) {
-	ctx, done, opErr := b.op(ctx)
-	if opErr != nil {
-		return model.CalendarEvent{}, opErr
+// whatsmeow exposes its event codecs through DangerousInternals. Keep the
+// pinned adapter here so outgoing events use the same wire format and device
+// identity handling as the library's incoming event edits.
+type eventCodec interface {
+	sealEvent(context.Context, types.JID, types.JID, string, whatsmeow.MsgSecretType, []byte) ([]byte, []byte, error)
+	openResponse(context.Context, *events.Message, *waE2E.EncEventResponseMessage) ([]byte, error)
+}
+
+func (c waAdapter) sealEvent(ctx context.Context, chat, author types.JID, id string, kind whatsmeow.MsgSecretType, data []byte) ([]byte, []byte, error) {
+	own := c.Store.GetLID()
+	if own.IsEmpty() {
+		own = c.Store.GetJID()
 	}
-	defer done()
-	st := b.st()
-	if st == nil {
-		return model.CalendarEvent{}, ErrNotReady
+	return c.DangerousInternals().EncryptMsgSecret(ctx, own.ToNonAD(), chat, author, id, kind, data)
+}
+func (c waAdapter) openResponse(ctx context.Context, v *events.Message, r *waE2E.EncEventResponseMessage) ([]byte, error) {
+	return c.DangerousInternals().DecryptMsgSecret(ctx, v, whatsmeow.EncSecretEventResponse, r, r.GetEventCreationMessageKey())
+}
+
+func (b *Backend) eventTarget(ctx context.Context, chatID, id string) (model.CalendarEvent, error) {
+	if err := validMessageID(id); err != nil {
+		return model.CalendarEvent{}, err
 	}
-	selfJID := ""
-	if c, cerr := b.loggedIn(); cerr == nil && c != nil && c.DeviceStore() != nil {
-		selfJID = c.DeviceStore().GetJID().ToNonAD().String()
-	}
-	ce, err := st.ApplyEventSenderRSVP(chatID, eventID, selfJID, rsvp, selfJID)
-	if errors.Is(err, store.ErrNotFound) {
-		// fallback for stores missing RSVP table row / old behavior
-		ce, err = st.SetEventRSVP(chatID, eventID, rsvp)
-	}
-	if errors.Is(err, store.ErrNotFound) {
-		return model.CalendarEvent{}, fmt.Errorf("backend: event %s in %s: %w", eventID, chatID, model.ErrNotFound)
-	}
+	chat, err := b.eventChat(chatID)
 	if err != nil {
 		return model.CalendarEvent{}, err
 	}
-	if ch, cerr := st.Chat(chatID); cerr == nil {
-		ce.ChatName = ch.Name
+	client, err := b.loggedIn()
+	if err != nil {
+		return model.CalendarEvent{}, err
 	}
-	if msg, merr := st.Message(chatID, eventID); merr == nil {
-		cp := ce
-		msg.Event = &cp
-		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}, Message: &msg})
-	} else {
-		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}})
+	if err = b.writeRefused(ctx, client, chat); err != nil {
+		return model.CalendarEvent{}, err
 	}
-
-	if client, cerr := b.loggedIn(); cerr != nil {
-		return ce, markOffline(cerr)
-	} else if serr := b.sendEncryptedEventRSVP(ctx, client, chatID, ce, rsvp); serr != nil {
-		b.log.Warnf("send event RSVP %s in %s: %v", eventID, chatID, serr)
-		return ce, markOffline(serr)
+	ev, err := b.st().Event(chat.String(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		return ev, model.ErrNotFound
 	}
-	return ce, nil
+	if err != nil {
+		return ev, err
+	}
+	if ev.FromMe {
+		m, err := b.st().Message(ev.ChatID, id)
+		if err != nil {
+			return ev, err
+		}
+		if m.Status < model.StatusSent || m.Status > model.StatusPlayed {
+			return ev, model.ErrNotAllowed
+		}
+	}
+	if ev.Canceled || ev.Legacy || ev.Ended(b.clock()) {
+		return ev, model.ErrNotAllowed
+	}
+	return ev, nil
 }
 
-func (b *Backend) sendEncryptedEventRSVP(ctx context.Context, client waClient, chatID string, ev model.CalendarEvent, rsvp model.EventRSVP) error {
-	chatJID, err := types.ParseJID(chatID)
+// Publish only after WhatsApp acknowledges the change. A failed send must
+// leave the stored event and response counts untouched.
+func (b *Backend) sendEventChange(ctx context.Context, ev model.CalendarEvent, kind whatsmeow.MsgSecretType, payload proto.Message) (time.Time, error) {
+	client, err := b.loggedIn()
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
-	ownID := client.DeviceStore().GetJID().ToNonAD()
-	if ownID.IsEmpty() {
-		return ErrNotReady
+	codec, ok := client.(eventCodec)
+	if !ok || client.DeviceStore() == nil || client.DeviceStore().MsgSecrets == nil {
+		return time.Time{}, ErrNotReady
 	}
-	origSender, err := types.ParseJID(ev.HostJID)
-	if err != nil || origSender.IsEmpty() {
-		origSender = ownID
-	}
-	origSender = origSender.ToNonAD()
-	baseEncKey, storedOrigSender, err := client.DeviceStore().MsgSecrets.GetMessageSecret(ctx, chatJID, origSender, ev.ID)
+	chat, err := parseJID(ev.ChatID)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
-	if baseEncKey == nil {
-		return whatsmeow.ErrOriginalMessageSecretNotFound
+	author, err := parseJID(ev.HostJID)
+	if err != nil {
+		return time.Time{}, err
 	}
-	if !storedOrigSender.IsEmpty() {
-		origSender = storedOrigSender.ToNonAD()
+	data, err := proto.Marshal(payload)
+	if err != nil {
+		return time.Time{}, err
 	}
+	enc, iv, err := codec.sealEvent(ctx, chat, author, ev.ID, kind, data)
+	if err != nil {
+		return time.Time{}, err
+	}
+	key := &waCommon.MessageKey{RemoteJID: &ev.ChatID, ID: &ev.ID, FromMe: &ev.FromMe}
+	if chat.Server == types.GroupServer {
+		key.Participant = proto.String(author.String())
+	}
+	var msg waE2E.Message
+	if kind == whatsmeow.EncSecretEventEdit {
+		msg.SecretEncryptedMessage = &waE2E.SecretEncryptedMessage{TargetMessageKey: key, EncPayload: enc, EncIV: iv, SecretEncType: waE2E.SecretEncryptedMessage_EVENT_EDIT.Enum()}
+	} else {
+		msg.EncEventResponseMessage = &waE2E.EncEventResponseMessage{EventCreationMessageKey: key, EncPayload: enc, EncIV: iv}
+	}
+	ack, err := b.sendMessage(ctx, chat, &msg, whatsmeow.SendRequestExtra{})
+	if err != nil {
+		return time.Time{}, markOffline(err)
+	}
+	if ack.Timestamp.IsZero() {
+		return b.clock(), nil
+	}
+	return ack.Timestamp, nil
+}
 
-	var respType waE2E.EventResponseMessage_EventResponseType
+func (b *Backend) RespondToEvent(ctx context.Context, chat, id string, rsvp model.EventRSVP) (model.CalendarEvent, error) {
+	var response waE2E.EventResponseMessage_EventResponseType
 	switch rsvp {
 	case model.EventRSVPGoing:
-		respType = waE2E.EventResponseMessage_GOING
-	case model.EventRSVPDeclined:
-		respType = waE2E.EventResponseMessage_NOT_GOING
+		response = waE2E.EventResponseMessage_GOING
 	case model.EventRSVPMaybe:
-		respType = waE2E.EventResponseMessage_MAYBE
+		response = waE2E.EventResponseMessage_MAYBE
+	case model.EventRSVPDeclined:
+		response = waE2E.EventResponseMessage_NOT_GOING
 	default:
-		respType = waE2E.EventResponseMessage_UNKNOWN
+		return model.CalendarEvent{}, model.ErrInvalid
 	}
-
-	plaintext, err := proto.Marshal(&waE2E.EventResponseMessage{
-		Response:        respType.Enum(),
-		TimestampMS:     proto.Int64(time.Now().UnixMilli()),
-		ExtraGuestCount: proto.Int32(0),
-	})
+	ctx, done, err := b.op(ctx)
 	if err != nil {
-		return err
-	}
-
-	origSenderStr := origSender.String()
-	ownStr := ownID.String()
-	useCaseSecret := make([]byte, 0, len(ev.ID)+len(origSenderStr)+len(ownStr)+len(whatsmeow.EncSecretEventResponse))
-	useCaseSecret = append(useCaseSecret, ev.ID...)
-	useCaseSecret = append(useCaseSecret, origSenderStr...)
-	useCaseSecret = append(useCaseSecret, ownStr...)
-	useCaseSecret = append(useCaseSecret, whatsmeow.EncSecretEventResponse...)
-	secretKey := hkdfutil.SHA256(baseEncKey, nil, useCaseSecret, 32)
-	additionalData := fmt.Appendf(nil, "%s\x00%s", ev.ID, ownStr)
-
-	iv := make([]byte, 12)
-	if _, err := rand.Read(iv); err != nil {
-		return err
-	}
-	ciphertext, err := gcmutil.Encrypt(secretKey, iv, plaintext, additionalData)
-	if err != nil {
-		return err
-	}
-
-	key := &waCommon.MessageKey{
-		RemoteJID: proto.String(chatID),
-		FromMe:    proto.Bool(origSender.User == ownID.User),
-		ID:        proto.String(ev.ID),
-	}
-	if chatJID.Server == types.GroupServer {
-		key.Participant = proto.String(origSenderStr)
-	}
-
-	_, err = b.sendMessage(ctx, chatJID, &waE2E.Message{
-		EncEventResponseMessage: &waE2E.EncEventResponseMessage{
-			EventCreationMessageKey: key,
-			EncPayload:              ciphertext,
-			EncIV:                   iv,
-		},
-	}, whatsmeow.SendRequestExtra{})
-	return err
-}
-
-// EditEvent updates an existing event locally, publishes EventMessageUpdate,
-// and sends an encrypted SecretEncryptedMessage (EVENT_EDIT) so other
-// WhatsApp clients update the event card in place.
-func (b *Backend) EditEvent(ctx context.Context, chatID, eventID string, ev model.NewEvent) (model.CalendarEvent, error) {
-	ev.Title = strings.TrimSpace(ev.Title)
-	ev.Description = strings.TrimSpace(ev.Description)
-	ev.Location = strings.TrimSpace(ev.Location)
-	if err := ev.Validate(); err != nil {
 		return model.CalendarEvent{}, err
-	}
-	ctx, done, opErr := b.op(ctx)
-	if opErr != nil {
-		return model.CalendarEvent{}, opErr
 	}
 	defer done()
-	st := b.st()
-	if st == nil {
-		return model.CalendarEvent{}, ErrNotReady
-	}
-	existing, err := st.Event(chatID, eventID)
-	if errors.Is(err, store.ErrNotFound) {
-		return model.CalendarEvent{}, fmt.Errorf("backend: event %s in %s: %w", eventID, chatID, model.ErrNotFound)
-	}
+	ev, err := b.eventTarget(ctx, chat, id)
 	if err != nil {
-		return model.CalendarEvent{}, err
+		return ev, err
 	}
-
-	client, cerr := b.loggedIn()
-	if cerr != nil {
-		return model.CalendarEvent{}, markOffline(cerr)
+	if ev.FromMe {
+		return ev, model.ErrNotAllowed
 	}
-	origMsg, origErr := st.Message(chatID, eventID)
-	if origErr == nil && !origMsg.FromMe {
-		ownID := client.DeviceStore().GetJID().ToNonAD()
-		hostJID, jerr := types.ParseJID(existing.HostJID)
-		if jerr != nil || hostJID.IsEmpty() || hostJID.ToNonAD() != ownID {
-			return model.CalendarEvent{}, fmt.Errorf("%w: only the event host can edit this event", model.ErrNotAllowed)
-		}
+	if ev.SelfRSVP == rsvp {
+		return ev, nil
 	}
-
-	existing.Title = ev.Title
-	existing.Description = ev.Description
-	existing.Location = ev.Location
-	existing.IsCall = ev.IsCall
-	existing.StartAt = ev.StartAt
-	existing.EndAt = ev.EndAt
-	if err := st.SaveEvent(existing); err != nil {
-		return model.CalendarEvent{}, err
+	self := b.ownJID()
+	if self == "" {
+		return ev, ErrNotReady
 	}
-	if ch, cerr := st.Chat(chatID); cerr == nil {
-		existing.ChatName = ch.Name
+	at, err := b.sendEventChange(ctx, ev, whatsmeow.EncSecretEventResponse, &waE2E.EventResponseMessage{Response: response.Enum(), TimestampMS: proto.Int64(b.clock().UnixMilli()), ExtraGuestCount: proto.Int32(0)})
+	if err != nil {
+		return ev, err
 	}
-
-	if origErr == nil {
-		origMsg.Text = ev.Title
-		cp := existing
-		origMsg.Event = &cp
-		_ = st.SaveMessage(origMsg)
-		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}, Message: &origMsg})
-	} else {
-		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}})
+	ev, err = b.st().ApplyEventSenderRSVP(ev.ChatID, id, self, rsvp, self, at)
+	if err == nil {
+		b.publishCalendar(ev)
 	}
-	b.publishChatUpdate(chatID)
-
-	if serr := b.sendEncryptedEventEdit(ctx, client, chatID, existing, ev); serr != nil {
-		b.log.Warnf("send event edit %s in %s: %v", eventID, chatID, serr)
-		return existing, markOffline(serr)
-	}
-	return existing, nil
+	return ev, err
 }
 
-func (b *Backend) sendEncryptedEventEdit(ctx context.Context, client waClient, chatID string, existing model.CalendarEvent, ev model.NewEvent) error {
-	chatJID, err := types.ParseJID(chatID)
+func (b *Backend) EditEvent(ctx context.Context, chat, id string, edit model.NewEvent) (model.CalendarEvent, error) {
+	ctx, done, err := b.op(ctx)
 	if err != nil {
-		return err
+		return model.CalendarEvent{}, err
 	}
-	ownID := client.DeviceStore().GetJID().ToNonAD()
-	if ownID.IsEmpty() {
-		return ErrNotReady
-	}
-	origSender, err := types.ParseJID(existing.HostJID)
-	if err != nil || origSender.IsEmpty() {
-		origSender = ownID
-	}
-	origSender = origSender.ToNonAD()
-	baseEncKey, storedOrigSender, err := client.DeviceStore().MsgSecrets.GetMessageSecret(ctx, chatJID, origSender, existing.ID)
+	defer done()
+	ev, err := b.eventTarget(ctx, chat, id)
 	if err != nil {
-		return err
+		return ev, err
 	}
-	if baseEncKey == nil {
-		return whatsmeow.ErrOriginalMessageSecretNotFound
+	if !ev.FromMe {
+		return ev, model.ErrNotAllowed
 	}
-	if !storedOrigSender.IsEmpty() {
-		origSender = storedOrigSender.ToNonAD()
+	edit = cleanEvent(edit)
+	if edit.Canceled {
+		edit = ev.Draft()
+		edit.Canceled = true
 	}
-
-	em := &waE2E.EventMessage{
-		Name:               proto.String(ev.Title),
-		StartTime:          proto.Int64(ev.StartAt.Unix()),
-		IsCanceled:         proto.Bool(existing.Canceled),
-		IsScheduleCall:     proto.Bool(ev.IsCall),
-		ExtraGuestsAllowed: proto.Bool(ev.ExtraGuestsAllowed),
-		HasReminder:        proto.Bool(ev.HasReminder),
+	if !edit.Canceled {
+		now := b.clock()
+		if !edit.StartAt.Equal(ev.StartAt) && !edit.StartAt.After(now) || edit.JoinLink != "" && edit.StartAt.After(now.AddDate(1, 0, 0)) {
+			return ev, model.ErrInvalid
+		}
+		if err = edit.Validate(); err != nil {
+			return ev, err
+		}
 	}
-	if ev.Description != "" {
-		em.Description = proto.String(ev.Description)
-	}
-	if ev.Location != "" {
-		em.Location = &waE2E.LocationMessage{Name: proto.String(ev.Location)}
-	}
-	if !ev.EndAt.IsZero() {
-		em.EndTime = proto.Int64(ev.EndAt.Unix())
-	}
-	if ev.HasReminder && ev.ReminderOffsetSec > 0 {
-		em.ReminderOffsetSec = proto.Int64(ev.ReminderOffsetSec)
-	}
-
-	plaintext, err := proto.Marshal(&waE2E.Message{EventMessage: em})
+	em := eventMessage(edit)
+	at, err := b.sendEventChange(ctx, ev, whatsmeow.EncSecretEventEdit, &waE2E.Message{EventMessage: em})
 	if err != nil {
-		return err
+		return ev, err
 	}
+	return b.commitEventEdit(ev, em, at)
+}
 
-	origSenderStr := origSender.String()
-	ownStr := ownID.String()
-	useCaseSecret := make([]byte, 0, len(existing.ID)+len(origSenderStr)+len(ownStr)+len(whatsmeow.EncSecretEventEdit))
-	useCaseSecret = append(useCaseSecret, existing.ID...)
-	useCaseSecret = append(useCaseSecret, origSenderStr...)
-	useCaseSecret = append(useCaseSecret, ownStr...)
-	useCaseSecret = append(useCaseSecret, whatsmeow.EncSecretEventEdit...)
-	secretKey := hkdfutil.SHA256(baseEncKey, nil, useCaseSecret, 32)
-	// Per whatsmeow msgsecret.go: EncSecretEventEdit uses nil additionalData.
+func (b *Backend) publishCalendar(ev model.CalendarEvent) {
+	msg, err := b.st().Message(ev.ChatID, ev.ID)
+	if err != nil || msg.Deleted {
+		return
+	}
+	b.attachEventCover(&ev)
+	msg.Event = &ev
+	b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: ev.ChatID, MessageIDs: []string{ev.ID}, Message: &msg})
+}
 
-	iv := make([]byte, 12)
-	if _, err := rand.Read(iv); err != nil {
-		return err
+func (b *Backend) commitEventEdit(ev model.CalendarEvent, m *waE2E.EventMessage, at time.Time) (model.CalendarEvent, error) {
+	// Some cancellations only carry the flag. Preserve the original details.
+	if m.GetName() != "" && m.GetStartTime() > 0 {
+		ev.Title = validUTF8(m.GetName())
+		ev.Description = validUTF8(m.GetDescription())
+		ev.Location = validUTF8(m.GetLocation().GetName())
+		if ev.Location == "" {
+			ev.Location = validUTF8(m.GetLocation().GetAddress())
+		}
+		ev.JoinLink = validUTF8(m.GetJoinLink())
+		ev.IsCall, ev.ExtraGuestsAllowed = m.GetIsScheduleCall(), m.GetExtraGuestsAllowed()
+		ev.HasReminder, ev.ReminderOffsetSec = m.GetHasReminder(), m.GetReminderOffsetSec()
+		ev.StartAt = time.Unix(m.GetStartTime(), 0)
+		ev.EndAt = time.Time{}
+		if m.GetEndTime() > 0 {
+			ev.EndAt = time.Unix(m.GetEndTime(), 0)
+		}
+	} else if !m.GetIsCanceled() {
+		return ev, model.ErrInvalid
 	}
-	ciphertext, err := gcmutil.Encrypt(secretKey, iv, plaintext, nil)
-	if err != nil {
-		return err
+	ev.Canceled = m.GetIsCanceled()
+	if err := b.st().ApplyEventEdit(ev, at); err != nil {
+		return ev, err
 	}
-
-	key := &waCommon.MessageKey{
-		RemoteJID: proto.String(chatID),
-		FromMe:    proto.Bool(origSender.User == ownID.User),
-		ID:        proto.String(existing.ID),
+	updated, err := b.st().Event(ev.ChatID, ev.ID)
+	if err == nil {
+		b.publishCalendar(updated)
+		b.publishChatUpdate(updated.ChatID)
 	}
-	if chatJID.Server == types.GroupServer {
-		key.Participant = proto.String(origSenderStr)
-	}
-
-	_, err = b.sendMessage(ctx, chatJID, &waE2E.Message{
-		SecretEncryptedMessage: &waE2E.SecretEncryptedMessage{
-			TargetMessageKey: key,
-			EncPayload:       ciphertext,
-			EncIV:            iv,
-			SecretEncType:    waE2E.SecretEncryptedMessage_EVENT_EDIT.Enum(),
-		},
-	}, whatsmeow.SendRequestExtra{})
-	return err
+	return updated, err
 }
 
 func (b *Backend) applyEventEdit(v *events.Message, enc *waE2E.SecretEncryptedMessage) {
-	wc := b.client()
-	if wc == nil || enc.GetTargetMessageKey().GetID() == "" {
+	wc, st := b.client(), b.st()
+	id := enc.GetTargetMessageKey().GetID()
+	if wc == nil || st == nil || id == "" || len(enc.GetEncIV()) != 12 {
+		return
+	}
+	chat := b.canon(v.Info.Chat).String()
+	original, err := st.Message(chat, id)
+	by := model.Message{FromMe: v.Info.IsFromMe, ChatID: chat, SenderID: b.canon(v.Info.Sender).String()}
+	if err != nil || original.Deleted || original.Kind != model.KindEvent || !sameAuthor(original, by, b.canon) {
+		return
+	}
+	ev, err := st.Event(chat, id)
+	if err != nil || ev.Canceled {
 		return
 	}
 	content, err := wc.DecryptSecretEncryptedMessage(b.ctx, v)
-	if err != nil {
-		b.log.Warnf("decrypt event edit %s: %v", v.Info.ID, err)
+	if err != nil || content.GetEventMessage() == nil {
 		return
 	}
-	em := content.GetEventMessage()
-	if em == nil {
-		return
+	if _, err = b.commitEventEdit(ev, content.GetEventMessage(), v.Info.Timestamp); err != nil && !errors.Is(err, store.ErrNotFound) {
+		b.log.Warnf("apply event edit: %v", err)
 	}
-	chatID := v.Info.Chat.String()
-	eventID := enc.GetTargetMessageKey().GetID()
-	st := b.st()
-	if st == nil {
-		return
-	}
-	existing, err := st.Event(chatID, eventID)
-	if errors.Is(err, store.ErrNotFound) {
-		// create a minimal record so the edit is not lost
-		existing = model.CalendarEvent{ID: eventID, ChatID: chatID}
-	} else if err != nil {
-		b.log.Warnf("load event for edit %s/%s: %v", chatID, eventID, err)
-		return
-	}
-	existing.Title = strings.TrimSpace(em.GetName())
-	existing.Description = strings.TrimSpace(em.GetDescription())
-	if loc := em.GetLocation(); loc != nil {
-		existing.Location = strings.TrimSpace(loc.GetName())
-	}
-	existing.StartAt = time.Unix(em.GetStartTime(), 0)
-	if end := em.GetEndTime(); end > 0 {
-		existing.EndAt = time.Unix(end, 0)
-	} else {
-		existing.EndAt = time.Time{}
-	}
-	existing.IsCall = em.GetIsScheduleCall()
-	existing.Canceled = em.GetIsCanceled()
-	if err := st.SaveEvent(existing); err != nil {
-		b.log.Warnf("save edited event %s/%s: %v", chatID, eventID, err)
-		return
-	}
-	if msg, merr := st.Message(chatID, eventID); merr == nil {
-		msg.Text = existing.Title
-		cp := existing
-		msg.Event = &cp
-		_ = st.SaveMessage(msg)
-		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}, Message: &msg})
-	} else {
-		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}})
-	}
-	b.publishChatUpdate(chatID)
 }
 
-func (b *Backend) applyEventResponse(v *events.Message, resp *waE2E.EncEventResponseMessage) {
-	key := resp.GetEventCreationMessageKey()
-	if key == nil || key.GetID() == "" {
-		return
-	}
+func (b *Backend) applyEventResponse(v *events.Message, r *waE2E.EncEventResponseMessage) {
 	wc := b.client()
-	if wc == nil {
+	codec, ok := wc.(eventCodec)
+	id := r.GetEventCreationMessageKey().GetID()
+	if !ok || id == "" || len(r.GetEncIV()) != 12 || wc.DeviceStore() == nil || wc.DeviceStore().MsgSecrets == nil {
 		return
 	}
-	chatID := v.Info.Chat.String()
-	eventID := key.GetID()
-	ownID := wc.DeviceStore().GetJID().ToNonAD()
-	if ownID.IsEmpty() {
-		return
-	}
-	// Determine original sender from key.
-	var origSender types.JID
-	if key.GetFromMe() {
-		origSender = ownID
-	} else if v.Info.Chat.Server == types.GroupServer || v.Info.Chat.Server == types.BroadcastServer {
-		p, err := types.ParseJID(key.GetParticipant())
-		if err != nil {
-			return
-		}
-		origSender = p
-	} else {
-		p, err := types.ParseJID(key.GetRemoteJID())
-		if err != nil {
-			return
-		}
-		origSender = p
-	}
-	origSender = origSender.ToNonAD()
-	baseEncKey, storedOrigSender, err := wc.DeviceStore().MsgSecrets.GetMessageSecret(b.ctx, v.Info.Chat, origSender, eventID)
-	if err != nil || baseEncKey == nil {
-		b.log.Debugf("event response secret missing for %s/%s: %v", chatID, eventID, err)
-		return
-	}
-	if !storedOrigSender.IsEmpty() {
-		origSender = storedOrigSender.ToNonAD()
-	}
-	modSender := v.Info.Sender.ToNonAD()
-	modSenderStr := modSender.String()
-	origSenderStr := origSender.String()
-	useCaseSecret := make([]byte, 0, len(eventID)+len(origSenderStr)+len(modSenderStr)+len(whatsmeow.EncSecretEventResponse))
-	useCaseSecret = append(useCaseSecret, eventID...)
-	useCaseSecret = append(useCaseSecret, origSenderStr...)
-	useCaseSecret = append(useCaseSecret, modSenderStr...)
-	useCaseSecret = append(useCaseSecret, whatsmeow.EncSecretEventResponse...)
-	secretKey := hkdfutil.SHA256(baseEncKey, nil, useCaseSecret, 32)
-	additionalData := fmt.Appendf(nil, "%s\x00%s", eventID, modSenderStr)
-	plaintext, err := gcmutil.Decrypt(secretKey, resp.GetEncIV(), resp.GetEncPayload(), additionalData)
+	data, err := codec.openResponse(b.ctx, v, r)
 	if err != nil {
-		b.log.Warnf("decrypt event response %s/%s: %v", chatID, eventID, err)
 		return
 	}
-	var r waE2E.EventResponseMessage
-	if err := proto.Unmarshal(plaintext, &r); err != nil {
-		b.log.Warnf("decode event response %s/%s: %v", chatID, eventID, err)
+	var reply waE2E.EventResponseMessage
+	if proto.Unmarshal(data, &reply) != nil {
 		return
 	}
-	st := b.st()
-	if st == nil {
-		return
+	if guest, ok := b.eventResponse(v.Info.Sender, v.Info.IsFromMe, &reply, v.Info.Timestamp); ok {
+		b.recordResponses(b.canon(v.Info.Chat).String(), id, []model.EventGuest{guest}, true)
+	}
+}
+
+// Synced history includes the latest replies on the original event, even
+// when the encrypted live response messages are absent.
+func (b *Backend) importEventResponses(ev *model.CalendarEvent, rs []*waWeb.EventResponse) {
+	var guests []model.EventGuest
+	for _, r := range rs {
+		key := r.GetEventResponseMessageKey()
+		if key == nil {
+			continue
+		}
+		who := key.GetParticipant()
+		if who == "" && !strings.HasSuffix(ev.ChatID, "@g.us") {
+			who = ev.ChatID
+		}
+		sender, _ := types.ParseJID(who)
+		ms := r.GetTimestampMS()
+		if ms <= 0 {
+			ms = r.GetEventResponseMessage().GetTimestampMS()
+		}
+		if guest, ok := b.eventResponse(sender, key.GetFromMe(), r.GetEventResponseMessage(), time.UnixMilli(ms)); ok {
+			guests = append(guests, guest)
+		}
+	}
+	if len(guests) > 0 {
+		b.recordResponses(ev.ChatID, ev.ID, guests, false)
+	}
+}
+
+func (b *Backend) eventResponse(sender types.JID, fromMe bool, reply *waE2E.EventResponseMessage, at time.Time) (model.EventGuest, bool) {
+	if reply == nil || reply.Response == nil {
+		return model.EventGuest{}, false
 	}
 	var rsvp model.EventRSVP
-	switch r.GetResponse() {
+	switch reply.GetResponse() {
 	case waE2E.EventResponseMessage_GOING:
 		rsvp = model.EventRSVPGoing
 	case waE2E.EventResponseMessage_NOT_GOING:
@@ -573,18 +492,26 @@ func (b *Backend) applyEventResponse(v *events.Message, resp *waE2E.EncEventResp
 	case waE2E.EventResponseMessage_MAYBE:
 		rsvp = model.EventRSVPMaybe
 	default:
-		rsvp = model.EventRSVPNone
+		return model.EventGuest{}, false
 	}
-	ce, err := st.ApplyEventSenderRSVP(chatID, eventID, modSender.String(), rsvp, ownID.String())
-	if err != nil {
-		b.log.Warnf("apply event response %s/%s from %s: %v", chatID, eventID, modSender.String(), err)
+	self := b.ownJID()
+	who := b.canon(sender).String()
+	if fromMe || b.self().has(sender) {
+		who = self
+	}
+	return model.EventGuest{JID: who, Response: rsvp, At: at}, who != ""
+}
+
+func (b *Backend) recordResponses(chat, id string, guests []model.EventGuest, live bool) {
+	st := b.st()
+	if st == nil {
 		return
 	}
-	if msg, merr := st.Message(chatID, eventID); merr == nil {
-		cp := ce
-		msg.Event = &cp
-		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}, Message: &msg})
-	} else {
-		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}})
+	ev, err := st.ApplyEventResponses(chat, id, b.ownJID(), guests)
+	if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, model.ErrNotAllowed) {
+		b.log.Warnf("apply event response: %v", err)
+	}
+	if err == nil && live {
+		b.publishCalendar(ev)
 	}
 }

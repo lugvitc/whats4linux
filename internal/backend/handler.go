@@ -138,6 +138,12 @@ func (b *Backend) handleMessage(v *events.Message) {
 	}
 	c := convert(v.Info, v.Message, b.canon)
 	c.raw = v
+	if c.op == opSkip {
+		if cover, ok := b.eventCoverFor(v); ok {
+			b.saveEventCover(cover, true)
+		}
+		return
+	}
 	if c.op == opPollVote {
 		b.handlePollVote(v, c)
 		return
@@ -251,6 +257,9 @@ func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 		return m, false
 	}
 	if exists {
+		if c.event != nil {
+			b.warnIf(b.st().RestoreEvent(*c.event), "restore event", m)
+		}
 		// Linked-device echoes and history can settle an interrupted send.
 		if m.FromMe && m.Status >= model.StatusSent && m.Status <= model.StatusPlayed {
 			b.advanceStatus(m.ChatID, []string{m.ID}, m.Status)
@@ -287,9 +296,6 @@ func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 	}
 	if c.card != nil {
 		b.warnIf(b.st().SaveBusinessCard(m.ChatID, m.ID, *c.card), "save business card", m)
-	}
-	if c.event != nil {
-		b.warnIf(b.st().SaveEvent(*c.event), "save calendar event", m)
 	}
 	b.runStoredHooks(m, live || c.sent)
 	// Unsupported payloads are kept but hidden (store.Hidden: reads skip

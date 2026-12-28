@@ -1,4 +1,4 @@
-﻿.sidebar-header {
+.sidebar-header {
   min-height: 64px;
   padding: 0 20px;
 }
@@ -268,7 +268,7 @@ list.status-list > row:focus-visible {
 }
 
 /* min-w-5 h-5 px-1.5 rounded-full text-xs font-semibold. GTK min sizes
- * exclude padding: 8px + 2Ã—6px padding = 20px. */
+ * exclude padding: 8px + 2×6px padding = 20px. */
 .chat-badge {
   min-width: 8px;
   min-height: 20px;
@@ -524,6 +524,7 @@ button.phone-digit {
 .phone-numeral { font-size: 23px; }
 button.phone-digit:hover { background-color: @hover; }
 .dark button.phone-digit:hover { background-color: @hover_dark; }
+
 /* ---------- Events tab ---------- */
 .events-filters {
   padding: 6px 12px 10px;
@@ -620,430 +621,135 @@ list.events-list > row.events-row:selected .events-card {
   background-color: @dark_tertiary;
   color: @secondary_dark;
 }
-.events-detail-header {
-  min-height: 56px;
-  padding: 0 16px;
-  border-bottom: 1px solid @divider;
+
+/* The timeline supplies the shared 336px card width and delivery footer. */
+.bubble.event { padding: 0; border-radius: 7px; }
+.bubble.event .bubble-sender, .bubble.event .bubble-forwarded, .bubble.event button.quote { margin: 6px 10px 2px; }
+button.event-summary, button.event-action, button.event-response,
+button.event-chat, button.event-link, button.event-date-button,
+button.event-emoji, button.event-submit, button.event-end,
+button.event-cancel, button.event-delete, menubutton.event-picker > button {
+  background: none;
+  box-shadow: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
+  color: inherit;
+  font-weight: normal;
+}
+.bubble button.event-summary {
+  margin: 3px 3px 5px;
+  padding: 0;
+  border-radius: 5px;
+  background-color: rgba(0,0,0,.055);
+}
+.dark .bubble button.event-summary { background-color: rgba(0,0,0,.19); }
+.bubble button.event-summary:hover { background-color: rgba(0,0,0,.11); }
+.dark .bubble button.event-summary:hover { background-color: rgba(0,0,0,.24); }
+.event-content { padding: 8px 8px 4px; }
+.event-going-icon { background: alpha(@secondary,.13); border-radius: 50%; padding: 2px; border: 1px solid alpha(@secondary,.20); }
+.dark .event-going-icon { background: #10372b; }
+.event-badge { padding: 9px; background-color: rgba(0,0,0,.07); border-radius: 50%; }
+.dark .event-badge { background-color: rgba(255,255,255,.10); }
+.event-icon, button.event-action, button.event-link, button.event-response {
+  color: @action;
+}
+.dark .event-icon, .dark button.event-action, .dark button.event-link, .dark button.event-response {
+  color: var(--accent);
+}
+.event-title { font-size: 16px; font-weight: 600; margin-top: 4px; }
+.event-when, .event-muted, button.event-chat, .event-hint { font-size: 14px; color: @secondary; }
+.dark .event-muted, .dark .event-when, .dark button.event-chat, .dark .event-hint { color: @secondary_dark; }
+.dark .out .event-when { color: #adc4ba; }
+button.event-action { min-height: 44px; font-weight: 500; font-size: 14px; border-radius: 7px; }
+.bubble button.event-action { border-top: 1px solid rgba(0,0,0,.10); border-radius: 0 0 7px 7px; }
+.dark .bubble button.event-action { border-top-color: rgba(255,255,255,.10); }
+button.event-action:hover, button.event-response:hover { background-color: alpha(var(--accent),.09); }
+.event-bubble.cancelled button.event-action, .event-bubble.cancelled .event-icon { color: @secondary; }
+.dark .event-bubble.cancelled button.event-action, .dark .event-bubble.cancelled .event-icon { color: @secondary_dark; }
+
+.event-details, .event-form, .event-header, .event-confirm {
   background-color: @panel;
-}
-.dark .events-detail-header {
-  border-color: @divider_dark;
-  background-color: @panel_dark;
-}
-.events-detail-header-title {
+  color: @primary;
   font-size: 16px;
-  font-weight: 600;
-  color: @primary;
 }
-.dark .events-detail-header-title {
+.dark .event-details, .dark .event-form, .dark .event-header, .dark .event-confirm {
+  background-color: @panel_dark;
   color: @dark_text;
 }
-.events-detail-card {
-  margin: 0 24px;
-  padding: 28px;
-  border-radius: 16px;
-  background-color: @panel;
-  border: 1px solid @divider;
-}
-.dark .events-detail-card {
-  background-color: @sheet_dark;
-  border-color: @divider_dark;
-}
-.events-detail-title {
-  font-size: 24px;
-  font-weight: 700;
-  color: @primary;
-}
-.dark .events-detail-title {
-  color: @dark_text;
-}
-.events-detail-host {
-  margin-top: 8px;
-}
-.events-detail-host-name {
-  font-size: 14px;
-  font-weight: 500;
-  color: @primary;
-}
-.dark .events-detail-host-name {
-  color: @dark_text;
-}
-.events-detail-muted {
-  font-size: 13px;
-  color: @secondary;
-}
-.dark .events-detail-muted {
-  color: @secondary_dark;
-}
-.events-detail-meta {
-  margin-top: 20px;
-}
-.events-detail-desc {
-  font-size: 14px;
-  color: @primary;
-  margin-top: 4px;
-}
-.dark .events-detail-desc {
-  color: @dark_text;
-}
-.events-notice {
-  margin-top: 14px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background-color: @light_secondary;
-}
-.dark .events-notice {
-  background-color: @dark_tertiary;
-}
-.events-detail-rsvp-row {
-  margin-top: 20px;
-}
-button.events-detail-rsvp-btn {
-  min-height: 36px;
-  padding: 6px 14px;
-  border-radius: 10px;
-  font-size: 13px;
-  font-weight: 600;
-  background-image: none;
-  box-shadow: none;
-  background-color: @light_secondary;
-  color: @primary;
-  border: 1px solid @divider;
-}
-.dark button.events-detail-rsvp-btn {
-  background-color: @dark_tertiary;
-  color: @dark_text;
-  border-color: @divider_dark;
-}
-button.events-detail-rsvp-btn.active {
-  background-color: @action;
-  color: #ffffff;
-  border-color: @action;
-}
-.dark button.events-detail-rsvp-btn.active {
-  background-color: @accent;
-  color: @on_accent;
-  border-color: @accent;
-}
-button.events-detail-rsvp-btn:hover {
-  background-color: alpha(@action, 0.16);
-}
-.dark button.events-detail-rsvp-btn:hover {
-  background-color: alpha(@accent, 0.16);
-}
-.events-detail-actions {
-  margin-top: 16px;
-}
-button.events-detail-btn-primary,
-button.events-detail-btn-secondary {
-  min-height: 36px;
-  padding: 0 18px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  background-image: none;
-  box-shadow: none;
-}
-button.events-detail-btn-primary {
-  background-color: @action;
-  color: #ffffff;
-  border: none;
-}
-.dark button.events-detail-btn-primary {
-  background-color: @accent;
-  color: @on_accent;
-}
-button.events-detail-btn-primary:hover {
-  opacity: 0.92;
-}
-button.events-detail-btn-secondary {
-  background-color: transparent;
-  color: @primary;
-  border: 1px solid @divider;
-}
-.dark button.events-detail-btn-secondary {
-  color: @dark_text;
-  border-color: @divider_dark;
-}
-button.events-detail-btn-secondary:hover {
-  background-color: @hover;
-}
-.dark button.events-detail-btn-secondary:hover {
-  background-color: @hover_dark;
-}
-.events-detail-divider {
-  margin-top: 22px;
-  margin-bottom: 18px;
-  min-height: 1px;
-  background-color: @divider;
-}
-.dark .events-detail-divider {
-  background-color: @divider_dark;
-}
-.events-detail-section-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: @primary;
-}
-.dark .events-detail-section-title {
-  color: @dark_text;
-}
-.events-guest-row {
-  padding: 6px 0;
-}
-.events-detail-privacy {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid @divider;
-}
-.dark .events-detail-privacy {
-  border-color: @divider_dark;
-}
+.event-header { min-height: 60px; padding: 0 14px; }
+.event-detail-info { padding: 21px 20px 6px; }
+.event-detail-title { font-size: 18px; }
+.event-header-text, .event-guest-name { font-size: 16px; }
+.event-date-info { margin-top: 10px; }
+button.event-link { font-size: 15px; font-weight: 600; }
+button.event-link:hover, button.event-chat:hover { text-decoration-line: underline; }
+button.event-response { border-radius: 24px; padding: 9px 5px; border: 1px solid alpha(@secondary,.3); font-size: 14px; }
+button.event-response.active, .dark button.event-response.active { background-color: var(--accent); color: var(--on-accent); }
+.event-guest-heading { margin-top: 16px; padding: 15px 20px; border-bottom: 1px solid @divider; }
+.dark .event-guest-heading { border-color: @divider_dark; }
+.event-guest { padding: 8px 16px; min-height: 40px; }
+.event-host, .event-cancelled { padding: 3px 7px; font-size: 12px; font-weight: 600; border-radius: 4px; }
+.event-host { background: #dcf8e7; color: @action; }
+.dark .event-host { background: #103b2e; color: #d9fdd3; }
+.event-cancelled { background: alpha(@destructive,.14); color: @destructive; }
+.dark .event-cancelled { color: @destructive_dark; }
 
-/* Create / Edit Event Modal (rendered inside root overlay, inherits .dark) */
-.events-create-dialog {
-  border-radius: 16px;
-  background-color: @panel;
-  color: @primary;
-  border: 1px solid @divider;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+.event-form, .event-confirm {
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin: 10px;
+  box-shadow: 0 7px 26px rgba(0,0,0,.25);
 }
-.dark .events-create-dialog {
-  background-color: @sheet_dark;
-  color: @dark_text;
-  border-color: @divider_dark;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
-}
-.events-create-header {
-  min-height: 56px;
-  padding: 0 16px 0 20px;
-  border-bottom: 1px solid @divider;
-  background-color: @panel;
-  border-radius: 16px 16px 0 0;
-}
-.dark .events-create-header {
-  border-color: @divider_dark;
-  background-color: @sheet_dark;
-}
-.events-create-footer {
-  padding: 12px 20px 16px;
-  border-top: 1px solid @divider;
-  background-color: @panel;
-  border-radius: 0 0 16px 16px;
-}
-.dark .events-create-footer {
-  border-color: @divider_dark;
-  background-color: @sheet_dark;
-}
-.events-create-caption {
-  font-size: 12px;
-  color: @secondary;
-}
-.dark .events-create-caption {
-  color: @secondary_dark;
-}
-.events-create-label {
-  font-size: 14px;
-  font-weight: 500;
-  color: @primary;
-}
-.dark .events-create-label {
-  color: @dark_text;
-}
-entry.events-create-entry {
-  min-height: 38px;
-  padding: 0 12px;
-  border-radius: 10px;
-  background-color: @light_secondary;
-  color: @primary;
-  caret-color: @action;
-  border: 1px solid @divider;
-  box-shadow: none;
-}
-.dark entry.events-create-entry {
-  background-color: @dark_tertiary;
-  color: @dark_text;
-  border-color: @divider_dark;
-}
-entry.events-create-entry:focus-within {
-  border-color: @action;
-}
-.dark entry.events-create-entry:focus-within {
-  border-color: @accent;
-}
-.events-create-scroll {
-  border-radius: 10px;
-  background-color: @light_secondary;
-  border: 1px solid @divider;
-}
-.dark .events-create-scroll {
-  background-color: @dark_tertiary;
-  border-color: @divider_dark;
-}
-textview.events-create-textview,
-textview.events-create-textview text {
-  background-color: transparent;
-  color: @primary;
-  caret-color: @action;
-}
-.dark textview.events-create-textview,
-.dark textview.events-create-textview text {
-  background-color: transparent;
-  color: @dark_text;
-}
-.events-create-switch-row {
-  padding: 4px 0;
-}
-.events-create-status {
-  font-size: 13px;
-  color: @destructive;
-}
-.dark .events-create-status {
-  color: @destructive_dark;
-}
-button.events-create-submit {
-  padding: 8px 20px;
+.event-form-header { margin: 0 0 16px -6px; }
+.event-line, .event-description-input {
+  border-bottom: 1px solid @secondary;
   min-height: 36px;
-  border-radius: 999px;
-  font-size: 14px;
-  font-weight: 600;
-  background-image: none;
+}
+.dark .event-line, .dark .event-description-input { border-color: #b1b6b8; }
+.event-form .event-line:focus-within, .event-form .event-description-input:focus-within, .dark .event-form .event-line:focus-within, .dark .event-form .event-description-input:focus-within { border-color: var(--accent); box-shadow: inset 0 -1px var(--accent); }
+.event-line entry.event-input, .event-line entry.event-input > text,
+.event-description-input textview, .event-description-input textview > text {
+  background: none;
+  padding: 0;
+  margin: 0;
+  outline: none;
   box-shadow: none;
   border: none;
-  background-color: @action;
-  color: #ffffff;
+  color: inherit;
+  caret-color: var(--accent);
+  font-size: 16px;
+  min-height: 26px;
 }
-.dark button.events-create-submit {
-  background-color: @accent;
-  color: @on_accent;
-}
-button.events-create-submit:disabled {
-  opacity: 0.45;
-}
+.event-description-input { margin: 20px 0 14px; padding: 8px; border-radius: 8px; background-color: @light_secondary; }
+.dark .event-description-input { background-color: #2e2f2f; }
+.event-hint { font-size: 16px; }
+.event-line entry.event-input placeholder { color: @secondary; }
+.dark .event-line entry.event-input placeholder { color: #929899; }
+button.event-emoji, menubutton.event-picker > button { min-width: 32px; min-height: 30px; }
+.event-time-list { background-color: transparent; }
+.event-time-list row { min-height: 35px; padding: 0; border-radius: 3px; }
+.event-time-list row:selected { background-color: #a8d2ff; color: #101418; }
+.event-form .event-line .event-date-button { font-size: 14px; }
+button.event-date-button, button.event-end { font-size: 14px; padding: 0 4px; }
+button.event-end { min-height: 45px; }
+.event-call { margin: 24px 0 12px; }
+.event-call switch:not(:checked) { background-color: transparent; border: 2px solid @secondary; min-width: 36px; min-height: 20px; }
+.event-call switch:not(:checked) slider { min-height: 14px; min-width: 14px; background-color: @secondary; margin: 3px; border: none; box-shadow: none; }
+.event-guest:hover { background: alpha(@secondary,.12); border-radius: 12px; }
 
-/* Interactive Event Bubble Card (in-chat) */
-.msg-bubble.event {
-  min-width: 276px;
-}
-.event-bubble-card {
-  padding: 2px 0;
-}
-.event-bubble-date {
-  min-width: 46px;
-  min-height: 46px;
-  padding: 6px 8px;
-  border-radius: 10px;
-  background-color: alpha(@action, 0.16);
-}
-.event-bubble-month {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-  color: @action;
-}
-.dark .event-bubble-month {
-  color: @accent;
-}
-.event-bubble-day {
-  font-size: 18px;
-  font-weight: 700;
-  color: @primary;
-}
-.dark .event-bubble-day {
-  color: @dark_text;
-}
-.event-bubble-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: @primary;
-}
-.dark .event-bubble-title {
-  color: @dark_text;
-}
-.event-bubble-meta {
-  font-size: 12px;
-  color: @secondary;
-}
-.dark .event-bubble-meta {
-  color: @secondary_dark;
-}
-.event-bubble-desc {
-  font-size: 13px;
-  color: @primary;
-}
-.dark .event-bubble-desc {
-  color: @dark_text;
-}
-.event-bubble-notice {
-  font-size: 12px;
-  font-weight: 500;
-  padding: 4px 8px;
-  border-radius: 8px;
-  background-color: alpha(@primary, 0.08);
-  color: @secondary;
-}
-.dark .event-bubble-notice {
-  background-color: alpha(white, 0.1);
-  color: @secondary_dark;
-}
-.event-bubble-sep {
-  background-color: alpha(@primary, 0.1);
-  min-height: 1px;
-  margin-top: 2px;
-}
-.dark .event-bubble-sep {
-  background-color: alpha(white, 0.12);
-}
-.event-bubble-rsvp-row,
-.event-bubble-actions {
-  margin-top: 2px;
-}
-button.event-bubble-rsvp,
-button.event-bubble-action,
-button.event-bubble-action-primary {
-  padding: 5px 10px;
-  min-height: 30px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  background-image: none;
-  box-shadow: none;
-  background-color: alpha(@primary, 0.06);
-  color: @primary;
-  border: 1px solid alpha(@primary, 0.12);
-}
-.dark button.event-bubble-rsvp,
-.dark button.event-bubble-action,
-.dark button.event-bubble-action-primary {
-  background-color: alpha(white, 0.08);
-  color: @dark_text;
-  border-color: alpha(white, 0.14);
-}
-button.event-bubble-action-primary {
-  color: @action;
-}
-.dark button.event-bubble-action-primary {
-  color: @accent;
-}
-button.event-bubble-rsvp.active {
-  background-color: @action;
-  color: #ffffff;
-  border-color: @action;
-}
-.dark button.event-bubble-rsvp.active {
-  background-color: @accent;
-  color: @on_accent;
-  border-color: @accent;
-}
-button.event-bubble-rsvp:hover,
-button.event-bubble-action:hover,
-button.event-bubble-action-primary:hover {
-  background-color: alpha(@action, 0.18);
-}
-.dark button.event-bubble-rsvp:hover,
-.dark button.event-bubble-action:hover,
-.dark button.event-bubble-action-primary:hover {
-  background-color: alpha(@accent, 0.18);
-}
->>>>>>> a44a182 (feat(events): add Events tab, interactive chat cards, edit, RSVP, and backfill)
+button.event-submit { min-width: 56px; min-height: 56px; border-radius: 50%; margin: 28px 0 2px; background-color: var(--accent); color: var(--on-accent); }
+button.event-submit:hover { background-color: #25d366; }
+button.event-submit:disabled { background-color: @light_secondary; color: @secondary; }
+.dark button.event-submit:disabled { background-color: #343535; color: #595959; }
+button.event-cancel, button.event-delete { padding: 9px 20px; border-radius: 24px; font-size: 14px; font-weight: 500; }
+button.event-cancel { margin-bottom: 12px; border: 1px solid alpha(@secondary,.3); color: @destructive; margin-top: 12px; }
+.dark button.event-cancel { color: #ff8e96; }
+button.event-cancel:hover { background-color: alpha(@destructive,.08); }
+button.event-delete { background-color: #ff5966; color: #190507; }
+.event-confirm { padding: 24px; border-radius: 22px; }
+.dark .event-confirm { background-color: @canvas_dark; }
+.event-error { color: @destructive; font-size: 14px; }
+.dark .event-error { color: @destructive_dark; }

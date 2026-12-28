@@ -144,6 +144,9 @@ func initSchema(db *sql.DB) error {
 	if err := migrate(tx, max(v, 1), schemaVersion); err != nil {
 		return err
 	}
+	if err := initCalendar(tx); err != nil {
+		return fmt.Errorf("init calendar: %w", err)
+	}
 	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
 		return err
 	}

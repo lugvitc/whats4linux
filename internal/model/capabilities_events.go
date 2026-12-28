@@ -3,8 +3,10 @@ package model
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // EventRSVP is a participant's response to a WhatsApp calendar event.
@@ -19,23 +21,28 @@ const (
 
 // CalendarEvent is a WhatsApp event shared inside a chat or group.
 type CalendarEvent struct {
-	ID          string
-	ChatID      string
-	ChatName    string
-	HostName    string
-	HostJID     string
-	Title       string
-	Description string
-	Location    string
-	JoinLink    string
-	IsCall      bool
-	StartAt     time.Time
-	EndAt       time.Time
-	Canceled    bool
-	Invited     int
-	Going       int
-	Maybe       int
-	SelfRSVP    EventRSVP
+	ID                              string
+	ChatID                          string
+	ChatName                        string
+	HostName                        string
+	FromMe, Legacy                  bool
+	CreatedAt                       time.Time
+	ExtraGuestsAllowed, HasReminder bool
+	ReminderOffsetSec               int64
+	HostJID                         string
+	CoverPath                       string // local cached thumbnail, only for timeline cards
+	Title                           string
+	Description                     string
+	Location                        string
+	JoinLink                        string
+	IsCall                          bool
+	StartAt                         time.Time
+	EndAt                           time.Time
+	Canceled                        bool
+	Invited                         int
+	Going                           int
+	Maybe                           int
+	SelfRSVP                        EventRSVP
 }
 
 // NewEvent describes a calendar event to create and send in a chat.
@@ -46,6 +53,8 @@ type NewEvent struct {
 	StartAt            time.Time
 	EndAt              time.Time // optional; zero means no end time
 	IsCall             bool
+	Canceled           bool
+	JoinLink           string
 	ExtraGuestsAllowed bool
 	HasReminder        bool
 	ReminderOffsetSec  int64
@@ -56,10 +65,19 @@ func (n NewEvent) Validate() error {
 	if strings.TrimSpace(n.Title) == "" {
 		return fmt.Errorf("%w: event name is required", ErrInvalid)
 	}
-	if n.StartAt.IsZero() {
+	if !utf8.ValidString(n.Title) || !utf8.ValidString(n.Description) || !utf8.ValidString(n.Location) {
+		return fmt.Errorf("%w: invalid event text", ErrInvalid)
+	}
+	if utf8.RuneCountInString(n.Title) > 100 || utf8.RuneCountInString(n.Description) > 2048 || utf8.RuneCountInString(n.Location) > 512 {
+		return fmt.Errorf("%w: event text too long", ErrInvalid)
+	}
+	if n.JoinLink != "" && !ValidCallLink(n.JoinLink) {
+		return fmt.Errorf("%w: invalid WhatsApp call link", ErrInvalid)
+	}
+	if n.StartAt.IsZero() || n.StartAt.Unix() <= 0 {
 		return fmt.Errorf("%w: event start time is required", ErrInvalid)
 	}
-	if !n.EndAt.IsZero() && !n.EndAt.After(n.StartAt) {
+	if !n.EndAt.IsZero() && n.EndAt.Unix() <= n.StartAt.Unix() {
 		return fmt.Errorf("%w: event end time must be after start time", ErrInvalid)
 	}
 	return nil
@@ -72,6 +90,7 @@ type EventsService interface {
 }
 
 // EventSender creates and sends a WhatsApp calendar event in a chat.
+// A nonempty ID alongside an error identifies an existing retryable row.
 // Optional interface asserted on Backend; never call on the GTK main thread.
 type EventSender interface {
 	SendEvent(ctx context.Context, chatID string, ev NewEvent) (CalendarEvent, error)
@@ -87,4 +106,44 @@ type EventResponder interface {
 // Optional interface asserted on Backend; never call on the GTK main thread.
 type EventEditor interface {
 	EditEvent(ctx context.Context, chatID, eventID string, ev NewEvent) (CalendarEvent, error)
+}
+
+// ValidCallLink restricts event actions to HTTPS WhatsApp call links.
+func ValidCallLink(raw string) bool {
+	if len(raw) > 512 || !utf8.ValidString(raw) {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "call.whatsapp.com") || u.User != nil {
+		return false
+	}
+	kind, code, ok := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/")
+	return ok && (kind == "video" || kind == "voice" || kind == "audio") && code != "" && !strings.ContainsAny(code, "/ \t\r\n")
+}
+
+type EventGuest struct {
+	JID, Name string
+	Response  EventRSVP
+	At        time.Time
+	Self      bool
+}
+
+type EventGuests interface {
+	EventGuests(context.Context, string, string) ([]EventGuest, error)
+}
+
+func (ev CalendarEvent) Draft() NewEvent {
+	return NewEvent{
+		Title: ev.Title, Description: ev.Description, Location: ev.Location,
+		StartAt: ev.StartAt, EndAt: ev.EndAt, IsCall: ev.IsCall, JoinLink: ev.JoinLink,
+		ExtraGuestsAllowed: ev.ExtraGuestsAllowed, HasReminder: ev.HasReminder,
+		ReminderOffsetSec: ev.ReminderOffsetSec,
+	}
+}
+func (ev CalendarEvent) Ended(now time.Time) bool {
+	end := ev.EndAt
+	if end.IsZero() {
+		end = ev.StartAt
+	}
+	return !end.IsZero() && !end.After(now)
 }

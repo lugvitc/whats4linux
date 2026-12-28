@@ -2,7 +2,6 @@ package gtkui
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"slices"
 	"strconv"
@@ -18,8 +17,7 @@ import (
 )
 
 const (
-	eventsTabID      = "events"
-	eventsPrivacyURL = "https://faq.whatsapp.com/1584488466610348?lang=en"
+	eventsTabID = "events"
 )
 
 type eventsFilter int
@@ -47,7 +45,15 @@ func registerEvents() {
 	})
 	registerStartup("events", func(h *Host) {
 		if w := h.Window(); w != nil {
-			w.ConnectUnrealize(func() { delete(eventTabs, h) })
+			w.ConnectUnrealize(func() {
+				if t := eventTabs[h]; t != nil {
+					t.stop()
+					if t.panel != nil {
+						t.panel.close()
+					}
+				}
+				delete(eventTabs, h)
+			})
 		}
 	})
 	registerEventAttach()
@@ -60,17 +66,21 @@ type eventsTab struct {
 	h      *Host
 	root   *gtk.Box
 	list   *gtk.ListBox
+	scroll *gtk.ScrolledWindow
 	empty  *gtk.Box
 	chips  [3]*gtk.Button
 	filter eventsFilter
 	query  string
 
-	events   []model.CalendarEvent
-	visible  []model.CalendarEvent
-	selected string
-	shown    bool
-	loaded   bool
-	loading  bool
+	events         []model.CalendarEvent
+	visible        []model.CalendarEvent
+	selected       string
+	shown          bool
+	loading, dirty bool
+	cancel         context.CancelFunc
+	page, panel    *eventDetails
+	limit          int
+	epoch          int
 }
 
 func newEventsTab(h *Host) SidebarTab {
@@ -83,7 +93,7 @@ func newEventsTab(h *Host) SidebarTab {
 
 	t.root.AddCSSClass("events-tab")
 
-	// Filter chips matching WhatsApp Web: All / Scheduled calls / Not responded.
+	// Keep all filters accessible at narrow widths.
 	chipRow := gtk.NewBox(gtk.OrientationHorizontal, 6)
 	chipRow.AddCSSClass("events-filters")
 	labels := [3]string{i18n.T("All"), i18n.T("Scheduled calls"), i18n.T("Not responded")}
@@ -98,6 +108,7 @@ func newEventsTab(h *Host) SidebarTab {
 			if t.filter == f {
 				return
 			}
+			t.limit = 60
 			t.filter = f
 			for j, b := range t.chips {
 				setClass(&b.Widget, "active", eventsFilter(j) == f)
@@ -107,7 +118,11 @@ func newEventsTab(h *Host) SidebarTab {
 		t.chips[i] = btn
 		chipRow.Append(btn)
 	}
-	t.root.Append(chipRow)
+	chips := gtk.NewScrolledWindow()
+	chips.SetPolicy(gtk.PolicyAutomatic, gtk.PolicyNever)
+	chips.SetChild(chipRow)
+	chips.SetPropagateNaturalHeight(true)
+	t.root.Append(chips)
 
 	t.list = gtk.NewListBox()
 	t.list.AddCSSClass("events-list")
@@ -122,13 +137,13 @@ func newEventsTab(h *Host) SidebarTab {
 			return
 		}
 		ev := t.visible[idx]
-		t.selected = ev.ID
+		t.selected = eventKey(ev)
 		t.showDetail(ev)
 	}
 	t.list.ConnectRowActivated(selectRow)
-	t.list.ConnectRowSelected(selectRow)
 
 	scroll := gtk.NewScrolledWindow()
+	t.scroll = scroll
 	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	scroll.SetVExpand(true)
 	scroll.SetChild(t.list)
@@ -152,7 +167,7 @@ func newEventsEmptyCard(h *Host) *gtk.Box {
 	title.SetXAlign(0)
 	wrap.Append(title)
 
-	desc := i18n.T("Create an event and invite guests on or off WhatsApp.")
+	desc := i18n.T("Use the attachment menu in a chat to create an event.")
 	if h != nil {
 		if _, ok := h.Backend().(model.EventsService); !ok {
 			desc = i18n.T("WhatsApp events aren't synced on this backend yet. Events shared in your chats will appear here once supported.")
@@ -169,36 +184,57 @@ func newEventsEmptyCard(h *Host) *gtk.Box {
 
 func (t *eventsTab) Root() gtk.Widgetter { return t.root }
 
+func eventKey(ev model.CalendarEvent) string { return ev.ChatID + "\x00" + ev.ID }
+
 func (t *eventsTab) Shown() {
 	t.shown = true
-	if t.selected == "" {
-		t.showWelcome()
+	t.showWelcome()
+	t.limit = 60
+	t.load()
+}
+func (t *eventsTab) stop() {
+	t.epoch++
+	if t.cancel != nil {
+		t.cancel()
+		t.cancel = nil
 	}
-	if !t.loaded && !t.loading {
-		t.load()
-	} else {
+	if t.page != nil {
+		t.page.close()
+		t.page = nil
+	}
+	t.loading, t.dirty = false, false
+	t.selected = ""
+}
+func (t *eventsTab) Hidden() {
+	t.shown = false
+	t.stop()
+	t.h.CloseContent(eventsTabID)
+	t.events, t.visible = nil, nil
+	t.list.RemoveAll()
+}
+func (t *eventsTab) Filter(term string) {
+	term = strings.ToLower(strings.TrimSpace(term))
+	if t.query == term {
+		return
+	}
+	t.query = term
+	t.limit = 60
+	if t.shown {
 		t.render()
 	}
 }
-
-func (t *eventsTab) Hidden() {
-	t.shown = false
-	if t.h != nil {
-		t.h.CloseContent(eventsTabID)
-	}
-}
-
-func (t *eventsTab) Filter(term string) {
-	t.query = strings.ToLower(strings.TrimSpace(term))
-	t.render()
-}
-
 func (t *eventsTab) reset() {
-	t.events = nil
-	t.visible = nil
-	t.selected = ""
-	t.loaded = false
-	t.loading = false
+	t.stop()
+	if t.panel != nil {
+		t.panel.close()
+		t.panel = nil
+	}
+	t.events, t.visible = nil, nil
+	t.list.RemoveAll()
+	t.filter, t.query = eventsFilterAll, ""
+	for i, b := range t.chips {
+		setClass(&b.Widget, "active", i == 0)
+	}
 	if t.shown {
 		t.showWelcome()
 		t.render()
@@ -206,57 +242,76 @@ func (t *eventsTab) reset() {
 }
 
 func (t *eventsTab) load() {
-	if t.h == nil || t.h.Context() == nil {
+	if !t.shown {
+		return
+	}
+	if t.loading {
+		t.dirty = true
 		return
 	}
 	svc, ok := t.h.Backend().(model.EventsService)
 	if !ok {
-		t.loaded = true
-		t.events = nil
 		t.render()
 		return
 	}
 	t.loading = true
-	ctx := t.h.Context().Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	c := t.h.Context()
+	ctx, cancel := context.WithTimeout(ctxOf(c), 30*time.Second)
+	t.cancel = cancel
+	epoch, post := t.epoch, c.Post
 	go func() {
+		defer cancel()
 		evs, err := svc.ListEvents(ctx)
-		t.h.Context().Post(func() {
-			t.loading = false
-			if err != nil {
-				if ctx.Err() == nil {
-					log.Printf("events: %v", err)
-				}
-				t.loaded = true
-				t.events = nil
-				t.render()
+		post(func() {
+			if epoch != t.epoch || !t.shown {
 				return
 			}
-			t.loaded = true
-			t.events = evs
-			t.render()
+			t.loading = false
+			if t.dirty {
+				t.dirty = false
+				defer t.load()
+			}
+			if err != nil {
+				log.Printf("events: %v", err)
+				t.h.Toast(i18n.T("Couldn’t load events"))
+				return
+			}
+			if !slices.Equal(t.events, evs) || len(evs) == 0 {
+				t.events = evs
+				t.render()
+			}
+			if t.selected != "" {
+				for _, ev := range evs {
+					if eventKey(ev) == t.selected {
+						if t.page == nil || t.page.ev != ev {
+							t.showDetail(ev)
+						}
+						return
+					}
+				}
+				t.showWelcome()
+			}
 		})
 	}()
 }
 
 func (t *eventsTab) render() {
-	for c := t.list.FirstChild(); c != nil; c = t.list.FirstChild() {
-		t.list.Remove(c)
-	}
+	t.list.RemoveAll()
 	now := time.Now()
 	upcoming, past := partitionEvents(t.events, t.filter, t.query, now)
-	t.visible = append(slices.Clone(upcoming), past...)
+	t.visible = append(upcoming, past...)
+	limit := max(t.limit, 60)
+	upcoming = upcoming[:min(limit, len(upcoming))]
+	past = past[:min(len(past), limit-len(upcoming))]
 
 	if len(t.visible) == 0 {
-		t.list.SetVisible(false)
+		t.scroll.SetVisible(false)
 		t.empty.SetVisible(true)
 		return
 	}
 
 	t.empty.SetVisible(false)
-	t.list.SetVisible(true)
+	t.scroll.SetVisible(true)
 
 	idx := 0
 	var lastDay string
@@ -276,6 +331,9 @@ func (t *eventsTab) render() {
 		row.SetSelectable(true)
 		row.SetActivatable(true)
 		t.list.Append(row)
+		if eventKey(ev) == t.selected {
+			t.list.SelectRow(row)
+		}
 		idx++
 	}
 	if len(past) > 0 {
@@ -298,8 +356,21 @@ func (t *eventsTab) render() {
 			row.SetSelectable(true)
 			row.SetActivatable(true)
 			t.list.Append(row)
+			if eventKey(ev) == t.selected {
+				t.list.SelectRow(row)
+			}
 			idx++
 		}
+	}
+	if len(t.visible) > limit {
+		row := gtk.NewListBoxRow()
+		row.SetSelectable(false)
+		row.SetActivatable(false)
+		more := gtk.NewButtonWithLabel(i18n.T("Show more"))
+		more.AddCSSClass("event-action")
+		more.ConnectClicked(func() { t.limit = limit + 60; t.render() })
+		row.SetChild(more)
+		t.list.Append(row)
 	}
 }
 
@@ -307,11 +378,11 @@ func partitionEvents(evs []model.CalendarEvent, filter eventsFilter, query strin
 	for _, ev := range evs {
 		switch filter {
 		case eventsFilterScheduledCalls:
-			if !ev.IsCall {
+			if !ev.IsCall && !model.ValidCallLink(ev.JoinLink) {
 				continue
 			}
 		case eventsFilterNotResponded:
-			if ev.SelfRSVP != model.EventRSVPNone {
+			if ev.SelfRSVP != model.EventRSVPNone || ev.FromMe || ev.Canceled || ev.Ended(now) || ev.Legacy {
 				continue
 			}
 		}
@@ -321,11 +392,7 @@ func partitionEvents(evs []model.CalendarEvent, filter eventsFilter, query strin
 				continue
 			}
 		}
-		ref := ev.StartAt
-		if !ev.EndAt.IsZero() {
-			ref = ev.EndAt
-		}
-		if !ref.IsZero() && ref.Before(now) {
+		if ev.Canceled || ev.Ended(now) {
 			past = append(past, ev)
 		} else {
 			upcoming = append(upcoming, ev)
@@ -359,7 +426,7 @@ func newEventCardRow(ev model.CalendarEvent, showDate, isPast bool) *gtk.ListBox
 		if isPast {
 			month.AddCSSClass("past")
 		}
-		day := gtk.NewLabel(fmt.Sprintf("%d", st.Day()))
+		day := gtk.NewLabel(strconv.Itoa(st.Day()))
 		day.AddCSSClass("events-date-day")
 		if isPast {
 			day.AddCSSClass("past")
@@ -386,7 +453,11 @@ func newEventCardRow(ev model.CalendarEvent, showDate, isPast bool) *gtk.ListBox
 	title.SetEllipsize(pango.EllipsizeEnd)
 	topRow.Append(title)
 
-	if pill := eventRSVPLabel(ev.SelfRSVP); pill != "" {
+	pill := eventRSVPLabel(ev.SelfRSVP)
+	if ev.Canceled {
+		pill = i18n.T("Event cancelled")
+	}
+	if pill != "" {
 		badge := gtk.NewLabel(pill)
 		badge.AddCSSClass("events-rsvp-pill")
 		badge.SetVAlign(gtk.AlignCenter)
@@ -453,14 +524,6 @@ func formatEventTimeRange(ev model.CalendarEvent) string {
 	return start + " – " + view.Clock(ev.EndAt.Local())
 }
 
-func formatEventDateHeading(ev model.CalendarEvent) string {
-	if ev.StartAt.IsZero() {
-		return ""
-	}
-	st := ev.StartAt.Local()
-	return fmt.Sprintf("%s, %s", st.Weekday(), view.Date(st))
-}
-
 func firstNonEmpty(a, b string) string {
 	if strings.TrimSpace(a) != "" {
 		return a
@@ -469,6 +532,11 @@ func firstNonEmpty(a, b string) string {
 }
 
 func (t *eventsTab) showWelcome() {
+	if t.page != nil {
+		t.page.close()
+		t.page = nil
+	}
+	t.selected = ""
 	if t.h == nil {
 		return
 	}
@@ -504,307 +572,4 @@ func (t *eventsTab) showWelcome() {
 	outer.Append(inner)
 
 	t.h.ShowContent(ContentPage{ID: eventsTabID, Body: vScrollable(outer)})
-}
-
-func (t *eventsTab) showDetail(ev model.CalendarEvent) {
-	if t.h == nil {
-		return
-	}
-	page := gtk.NewBox(gtk.OrientationVertical, 0)
-	page.SetHExpand(true)
-	page.SetVExpand(true)
-
-	// Top bar: Close + Event details.
-	header := gtk.NewBox(gtk.OrientationHorizontal, 12)
-	header.AddCSSClass("events-detail-header")
-	closeBtn := gtk.NewButton()
-	closeBtn.AddCSSClass("header-button")
-	closeBtn.SetChild(newIcon(iconSidePanelClose, 22, ""))
-	closeBtn.SetTooltipText(i18n.T("Close"))
-	setAccessibleLabel(closeBtn, i18n.T("Close"))
-	closeBtn.ConnectClicked(func() {
-		t.selected = ""
-		t.list.UnselectAll()
-		t.showWelcome()
-	})
-	header.Append(closeBtn)
-
-	hdrTitle := gtk.NewLabel(i18n.T("Event details"))
-	hdrTitle.AddCSSClass("events-detail-header-title")
-	hdrTitle.SetXAlign(0)
-	hdrTitle.SetHExpand(true)
-	header.Append(hdrTitle)
-
-	// Event options menu button (matches WhatsApp Web header more-vert).
-	optBtn := gtk.NewMenuButton()
-	optBtn.AddCSSClass("header-button")
-	optBtn.SetChild(newIcon(iconDef{24, "M12 20c-.55 0-1.02-.2-1.41-.59-.4-.39-.59-.86-.59-1.41 0-.55.2-1.02.59-1.41.39-.4.86-.59 1.41-.59.55 0 1.02.2 1.41.59.4.39.59.86.59 1.41 0 .55-.2 1.02-.59 1.41-.39.4-.86.59-1.41.59Zm0-6c-.55 0-1.02-.2-1.41-.59-.4-.39-.59-.86-.59-1.41 0-.55.2-1.02.59-1.41.39-.4.86-.59 1.41-.59.55 0 1.02.2 1.41.59.4.39.59.86.59 1.41 0 .55-.2 1.02-.59 1.41-.39.4-.86.59-1.41.59Zm0-6c-.55 0-1.02-.2-1.41-.59-.4-.39-.59-.86-.59-1.41 0-.55.2-1.02.59-1.41.39-.4.86-.59 1.41-.59.55 0 1.02.2 1.41.59.4.39.59.86.59 1.41 0 .55-.2 1.02-.59 1.41-.39.4-.86.59-1.41.59Z"}, 22, ""))
-	optBtn.SetTooltipText(i18n.T("Event options"))
-	pop := gtk.NewPopover()
-	popBox := gtk.NewBox(gtk.OrientationVertical, 2)
-	popBox.AddCSSClass("menu-popover-box")
-	addOpt := func(label string, fn func()) {
-		b := gtk.NewButtonWithLabel(label)
-		b.AddCSSClass("menu-item")
-		b.ConnectClicked(func() {
-			pop.Popdown()
-			fn()
-		})
-		popBox.Append(b)
-	}
-	if _, canEdit := t.h.Backend().(model.EventEditor); canEdit && ev.HostName == "You" && !ev.Canceled {
-		addOpt(i18n.T("Edit event"), func() { openEditEventDialog(t.h, ev.ChatID, ev) })
-	}
-	if ev.ChatID != "" && t.h.sidebar != nil {
-		addOpt(i18n.T("Open chat"), func() { t.h.sidebar.openInPlace(model.Chat{ID: ev.ChatID, Name: ev.ChatName}) })
-	}
-	addOpt(i18n.T("Add to calendar"), func() {
-		if err := exportEventICS(ev); err != nil {
-			log.Printf("export event .ics: %v", err)
-		}
-	})
-	pop.SetChild(popBox)
-	optBtn.SetPopover(pop)
-	header.Append(optBtn)
-	page.Append(header)
-
-	// Single-column Event details card with Guest list below main details.
-	card := gtk.NewBox(gtk.OrientationVertical, 0)
-	card.AddCSSClass("events-detail-card")
-	card.SetHAlign(gtk.AlignCenter)
-	card.SetVAlign(gtk.AlignStart)
-	card.SetSizeRequest(560, -1)
-
-	// 1. Title & host.
-	title := gtk.NewLabel(ev.Title)
-	title.AddCSSClass("events-detail-title")
-	title.SetXAlign(0)
-	title.SetWrap(true)
-	title.SetWrapMode(pango.WrapWordChar)
-	card.Append(title)
-
-	if ev.HostName != "" {
-		hostRow := gtk.NewBox(gtk.OrientationHorizontal, 8)
-		hostRow.AddCSSClass("events-detail-host")
-		hostPrefix := gtk.NewLabel(i18n.T("Hosted by"))
-		hostPrefix.AddCSSClass("events-detail-muted")
-		hostRow.Append(hostPrefix)
-		if ev.HostJID != "" {
-			hostRow.Append(NewAvatar(t.h.Context(), ev.HostJID, ev.HostName, 22).Root)
-		}
-		hostName := gtk.NewLabel(ev.HostName)
-		hostName.AddCSSClass("events-detail-host-name")
-		hostRow.Append(hostName)
-		card.Append(hostRow)
-	}
-
-	ref := ev.StartAt
-	if !ev.EndAt.IsZero() {
-		ref = ev.EndAt
-	}
-	isEnded := !ref.IsZero() && ref.Before(time.Now())
-	if ev.Canceled || isEnded {
-		notice := gtk.NewBox(gtk.OrientationHorizontal, 8)
-		notice.AddCSSClass("events-notice")
-		msg := i18n.T("This event has ended")
-		if ev.Canceled {
-			msg = i18n.T("This event was canceled")
-		}
-		nl := gtk.NewLabel(msg)
-		nl.AddCSSClass("events-detail-muted")
-		notice.Append(nl)
-		card.Append(notice)
-	}
-
-	// 2. Main details (date/time, location, call link, description).
-	meta := gtk.NewBox(gtk.OrientationVertical, 12)
-	meta.AddCSSClass("events-detail-meta")
-
-	if d := formatEventDateHeading(ev); d != "" {
-		dateRow := gtk.NewBox(gtk.OrientationHorizontal, 12)
-		dateIcon := newIcon(railEvents, 20, "info-icon")
-		dateIcon.SetVAlign(gtk.AlignStart)
-		dateIcon.SetMarginTop(2)
-		dateRow.Append(dateIcon)
-		dt := gtk.NewBox(gtk.OrientationVertical, 2)
-		dl := gtk.NewLabel(d)
-		dl.AddCSSClass("info-row-title")
-		dl.SetXAlign(0)
-		dt.Append(dl)
-		if tr := formatEventTimeRange(ev); tr != "" {
-			tl := gtk.NewLabel(tr)
-			tl.AddCSSClass("events-detail-muted")
-			tl.SetXAlign(0)
-			dt.Append(tl)
-		}
-		dateRow.Append(dt)
-		meta.Append(dateRow)
-	}
-
-	if ev.Location != "" {
-		locRow := gtk.NewBox(gtk.OrientationHorizontal, 12)
-		locIcon := newIcon(iconDef{24, "M12 2a8 8 0 0 1 8 8c0 5-8 12-8 12S4 15 4 10a8 8 0 0 1 8-8ZM12 7a3 3 0 1 0 0 6 3 3 0 1 0 0-6Z"}, 20, "info-icon")
-		locIcon.SetVAlign(gtk.AlignStart)
-		locIcon.SetMarginTop(1)
-		locRow.Append(locIcon)
-		loc := gtk.NewLabel(ev.Location)
-		loc.AddCSSClass("info-text")
-		loc.SetXAlign(0)
-		loc.SetWrap(true)
-		loc.SetWrapMode(pango.WrapWordChar)
-		locRow.Append(loc)
-		meta.Append(locRow)
-	}
-
-	if ev.JoinLink != "" {
-		linkBtn := gtk.NewButtonWithLabel(ev.JoinLink)
-		linkBtn.AddCSSClass("settings-learn-more")
-		linkBtn.SetHAlign(gtk.AlignStart)
-		linkBtn.ConnectClicked(func() { openLinkFn(ev.JoinLink) })
-		meta.Append(linkBtn)
-	}
-
-	if ev.Description != "" {
-		desc := gtk.NewLabel(ev.Description)
-		desc.AddCSSClass("events-detail-desc")
-		desc.SetXAlign(0)
-		desc.SetWrap(true)
-		desc.SetWrapMode(pango.WrapWordChar)
-		desc.SetSelectable(true)
-		meta.Append(desc)
-	}
-
-	card.Append(meta)
-
-	// 3. RSVP selector (when upcoming and not canceled).
-	if _, canRespond := t.h.Backend().(model.EventResponder); canRespond && !ev.Canceled && !isEnded {
-		rsvpRow := gtk.NewBox(gtk.OrientationHorizontal, 8)
-		rsvpRow.AddCSSClass("events-detail-rsvp-row")
-		rsvpRow.SetHomogeneous(true)
-		rsvpOpts := [3]struct {
-			label string
-			val   model.EventRSVP
-		}{
-			{i18n.T("Going"), model.EventRSVPGoing},
-			{i18n.T("Maybe"), model.EventRSVPMaybe},
-			{i18n.T("Can't go"), model.EventRSVPDeclined},
-		}
-		for _, opt := range rsvpOpts {
-			val := opt.val
-			btn := gtk.NewButtonWithLabel(opt.label)
-			btn.AddCSSClass("events-detail-rsvp-btn")
-			if ev.SelfRSVP == val {
-				btn.AddCSSClass("active")
-			}
-			btn.ConnectClicked(func() {
-				sendEventRSVP(t.h, ev.ChatID, ev.ID, val, func(updated model.CalendarEvent) {
-					t.showDetail(updated)
-				})
-			})
-			rsvpRow.Append(btn)
-		}
-		card.Append(rsvpRow)
-	}
-
-	// 4. Unified action bar (Open chat, Edit event, Add to calendar).
-	actions := gtk.NewBox(gtk.OrientationHorizontal, 8)
-	actions.AddCSSClass("events-detail-actions")
-
-	if ev.ChatID != "" && t.h.sidebar != nil {
-		openBtn := gtk.NewButtonWithLabel(i18n.T("Open chat"))
-		openBtn.AddCSSClass("events-detail-btn-primary")
-		openBtn.ConnectClicked(func() {
-			t.h.sidebar.openInPlace(model.Chat{ID: ev.ChatID, Name: ev.ChatName})
-		})
-		actions.Append(openBtn)
-	}
-	if _, canEdit := t.h.Backend().(model.EventEditor); canEdit && ev.HostName == "You" && !ev.Canceled {
-		editBtn := gtk.NewButtonWithLabel(i18n.T("Edit event"))
-		editBtn.AddCSSClass("events-detail-btn-secondary")
-		editBtn.ConnectClicked(func() {
-			openEditEventDialog(t.h, ev.ChatID, ev)
-		})
-		actions.Append(editBtn)
-	}
-	calBtn := gtk.NewButtonWithLabel(i18n.T("Add to calendar"))
-	calBtn.AddCSSClass("events-detail-btn-secondary")
-	calBtn.ConnectClicked(func() {
-		if err := exportEventICS(ev); err != nil {
-			log.Printf("export event .ics: %v", err)
-		}
-	})
-	actions.Append(calBtn)
-	card.Append(actions)
-
-	// 5. Divider + Guest list section directly below main details.
-	div := gtk.NewSeparator(gtk.OrientationHorizontal)
-	div.AddCSSClass("events-detail-divider")
-	card.Append(div)
-
-	guestsSection := gtk.NewBox(gtk.OrientationVertical, 8)
-	guestsSection.AddCSSClass("events-detail-guests")
-
-	guestsHead := gtk.NewBox(gtk.OrientationHorizontal, 8)
-	gTitle := gtk.NewLabel(i18n.T("Guest list"))
-	gTitle.AddCSSClass("events-detail-section-title")
-	gTitle.SetXAlign(0)
-	gTitle.SetHExpand(true)
-	guestsHead.Append(gTitle)
-
-	countText := eventCountsSummary(ev)
-	if countText == "" {
-		countText = i18n.T("No responses yet")
-	}
-	gCount := gtk.NewLabel(countText)
-	gCount.AddCSSClass("events-detail-muted")
-	guestsHead.Append(gCount)
-	guestsSection.Append(guestsHead)
-
-	if ev.HostName != "" {
-		hostGuest := gtk.NewBox(gtk.OrientationHorizontal, 10)
-		hostGuest.AddCSSClass("events-guest-row")
-		if ev.HostJID != "" {
-			hostGuest.Append(NewAvatar(t.h.Context(), ev.HostJID, ev.HostName, 30).Root)
-		}
-		hgInfo := gtk.NewBox(gtk.OrientationVertical, 1)
-		hgInfo.SetHExpand(true)
-		hgName := gtk.NewLabel(ev.HostName)
-		hgName.AddCSSClass("info-row-title")
-		hgName.SetXAlign(0)
-		hgRole := gtk.NewLabel(i18n.T("Host · Going"))
-		hgRole.AddCSSClass("events-detail-muted")
-		hgRole.SetXAlign(0)
-		hgInfo.Append(hgName)
-		hgInfo.Append(hgRole)
-		hostGuest.Append(hgInfo)
-		guestsSection.Append(hostGuest)
-	}
-	card.Append(guestsSection)
-
-	// 6. Privacy note footer.
-	privacyBox := gtk.NewBox(gtk.OrientationHorizontal, 6)
-	privacyBox.AddCSSClass("events-detail-privacy")
-	priv := gtk.NewLabel(i18n.T("Your name and response will be visible to other guests and WhatsApp."))
-	priv.AddCSSClass("events-detail-muted")
-	priv.SetXAlign(0)
-	priv.SetWrap(true)
-	priv.SetHExpand(true)
-	privacyBox.Append(priv)
-	learnBtn := gtk.NewButtonWithLabel(i18n.T("Learn more"))
-	learnBtn.AddCSSClass("settings-learn-more")
-	learnBtn.SetVAlign(gtk.AlignCenter)
-	learnBtn.ConnectClicked(func() { openLinkFn(eventsPrivacyURL) })
-	privacyBox.Append(learnBtn)
-	card.Append(privacyBox)
-
-	body := gtk.NewBox(gtk.OrientationVertical, 0)
-	body.AddCSSClass("welcome")
-	body.SetVExpand(true)
-	body.SetHExpand(true)
-	body.SetMarginTop(24)
-	body.SetMarginBottom(28)
-	body.Append(card)
-	page.Append(vScrollable(body))
-
-	t.h.ShowContent(ContentPage{ID: eventsTabID, Body: page})
 }
