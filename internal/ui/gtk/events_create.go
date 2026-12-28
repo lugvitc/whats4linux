@@ -243,17 +243,14 @@ func openEventDialog(h *Host, chatID string, editing *model.CalendarEvent) {
 	stack.SetHhomogeneous(false)
 	stack.SetVhomogeneous(false)
 	closed, busy := false, false
-	modal := pollShowModal(h, "event-modal", stack, func() { closed = true })
-	if modal == nil {
-		return
-	}
+	var modal *pollModal
 	card := gtk.NewBox(gtk.OrientationVertical, 0)
 	card.AddCSSClass("event-form")
 	card.SetSizeRequest(min(460, max(250, h.Window().Width()-12)), -1)
 	stack.AddNamed(card, "edit")
 	header := gtk.NewBox(gtk.OrientationHorizontal, 6)
 	header.AddCSSClass("event-form-header")
-	header.Append(callsButton(iconQuoteClose, i18n.T("Close"), "header-button", modal.close))
+	header.Append(callsButton(iconQuoteClose, i18n.T("Close"), "header-button", func() { modal.close() }))
 	header.Append(eventLabel(title, "event-header-text"))
 	card.Append(header)
 
@@ -462,6 +459,7 @@ func openEventDialog(h *Host, chatID string, editing *model.CalendarEvent) {
 				if err != nil {
 					stack.SetSensitive(true)
 					stack.SetVisibleChildName("edit")
+					name.GrabFocus()
 					status.SetText(i18n.T("Couldn’t save the event. Please try again."))
 					status.SetVisible(true)
 					return
@@ -496,6 +494,12 @@ func openEventDialog(h *Host, chatID string, editing *model.CalendarEvent) {
 		confirm.Append(actions)
 		stack.AddNamed(confirm, "confirm")
 		cancel.ConnectClicked(func() { stack.SetVisibleChildName("confirm"); dismiss.GrabFocus() })
+	}
+	// The modal scroller checks for focusable children when it is
+	// created. An empty stack would exclude the entire form from focus.
+	modal = pollShowModal(h, "event-modal", stack, func() { closed = true })
+	if modal == nil {
+		return
 	}
 	name.GrabFocus()
 	glib.IdleAdd(func() {

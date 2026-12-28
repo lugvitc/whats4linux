@@ -74,6 +74,14 @@ func TestEventUI(t *testing.T) {
 					return true
 				}}
 			}
+			checkNameFocus := uiStep{"event name accepts keyboard input", func(u *ui) bool {
+				name := setTestFind(u.surface, "event-name")[0]
+				m := pollStateOf(u.c.host()).modal
+				if m == nil || !m.focusInside() || !pollTestFocused(u, name) {
+					failf("event name did not get focus on open")
+				}
+				return true
+			}}
 			runUISteps(t, b, Options{Theme: theme, Width: 1472, Height: 875}, steps(stepLoaded, stepOpen(fake.M5GroupID),
 				sbStepPainted(8), stepShot(dir, "card-"+theme),
 				click("event-summary"),
@@ -90,7 +98,7 @@ func TestEventUI(t *testing.T) {
 					return true
 				}},
 				sbStepPainted(16), click("event-action"),
-				sbStepPainted(6), stepShot(dir, "edit-"+theme),
+				sbStepPainted(6), checkNameFocus, stepShot(dir, "edit-"+theme),
 				click("event-cancel"), sbStepPainted(4), stepShot(dir, "cancel-"+theme), click("event-delete"),
 				uiStep{"cancel confirmed", func(u *ui) bool {
 					h := u.c.host()
@@ -100,10 +108,19 @@ func TestEventUI(t *testing.T) {
 					if len(b.changes) != 1 || !(<-b.changes).Canceled {
 						failf("expected one cancellation")
 					}
-					openCreateEventDialog(h, fake.M5GroupID)
+					u.chatView.input.attach.Popup()
 					return true
 				}},
-				sbStepPainted(6), stepShot(dir, "create-"+theme),
+				sbStepPainted(4), uiStep{"create via attachment menu", func(u *ui) bool {
+					for _, item := range u.chatView.input.attachItems {
+						if item.item.ID == "event" && item.button.Mapped() {
+							item.button.Emit("clicked")
+							return true
+						}
+					}
+					return false
+				}},
+				sbStepPainted(6), checkNameFocus, stepShot(dir, "create-"+theme),
 				uiStep{"open time picker", func(u *ui) bool {
 					setTestAs[*gtk.MenuButton](setTestFind(u.surface, "event-clock-picker")[0]).Popup()
 					return true
@@ -122,7 +139,12 @@ func TestEventUI(t *testing.T) {
 					if button(u, "event-submit").Sensitive() {
 						failf("empty event can be sent")
 					}
-					setTestAs[*gtk.Entry](setTestFind(u.surface, "event-name")[0]).SetText("Test meeting")
+					name := setTestAs[*gtk.Entry](setTestFind(u.surface, "event-name")[0])
+					if !name.GrabFocus() || !pollTestFocused(u, name) {
+						failf("event name could not regain focus after the time picker")
+						return true
+					}
+					name.Delegate().Emit("insert-at-cursor", "Test meeting")
 					return true
 				}}, click("event-end"), sbStepPainted(4), stepShot(dir, "end-"+theme), click("event-submit"),
 				uiStep{"submitted", func(u *ui) bool {
