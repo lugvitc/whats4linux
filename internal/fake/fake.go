@@ -630,7 +630,7 @@ func (b *Backend) AvatarPath(ctx context.Context, jid string) (string, error) {
 
 // CoverPhotoPath returns the file path for a cover photo ID, or "" if not found.
 // The m4 scenario seeds CoverPhotoID "cover-aaraav-1" with a placeholder image.
-func (b *Backend) CoverPhotoPath(id, directPath string) (string, error) {
+func (b *Backend) CoverPhotoPath(_ context.Context, id, directPath string) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if strings.TrimSpace(id) == "" || b.opts.MediaDir == "" {

@@ -461,8 +461,8 @@ func (p *selfProfilePage) load() {
 		phone := phoneFromJID(jid)
 		coverPath := ""
 		if hasBusiness && strings.TrimSpace(business.CoverPhotoID) != "" {
-			if cp, ok := host.Backend().(interface{ CoverPhotoPath(string, string) (string, error) }); ok {
-				if path, err := cp.CoverPhotoPath(business.CoverPhotoID, business.CoverPhotoDirectPath); err == nil {
+			if cp, ok := host.Backend().(interface{ CoverPhotoPath(context.Context, string, string) (string, error) }); ok {
+				if path, err := cp.CoverPhotoPath(ctx, business.CoverPhotoID, business.CoverPhotoDirectPath); err == nil {
 					coverPath = path
 				}
 			}
@@ -712,8 +712,8 @@ func (p *selfProfilePage) saveBusiness() {
 				if b, getErr := sp.GetMyBusinessProfile(ctx); getErr == nil {
 					refreshed, refreshedOK = b, true
 					if strings.TrimSpace(refreshed.CoverPhotoID) != "" {
-						if cp, ok := host.Backend().(interface{ CoverPhotoPath(string, string) (string, error) }); ok {
-							if path, pErr := cp.CoverPhotoPath(refreshed.CoverPhotoID, refreshed.CoverPhotoDirectPath); pErr == nil {
+						if cp, ok := host.Backend().(interface{ CoverPhotoPath(context.Context, string, string) (string, error) }); ok {
+							if path, pErr := cp.CoverPhotoPath(ctx, refreshed.CoverPhotoID, refreshed.CoverPhotoDirectPath); pErr == nil {
 								coverPath = path
 							}
 						}

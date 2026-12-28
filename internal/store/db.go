@@ -215,6 +215,9 @@ func migrate(tx *sql.Tx, from, to int) error {
 	return nil
 }
 
+// CacheDir returns the configured cache directory (may be empty).
+func (s *Store) CacheDir() string { return s.cacheDir }
+
 // Close stops the writer after it finishes queued writes and closes the
 // database. Subsequent writes return ErrClosed. Close is idempotent.
 func (s *Store) Close() error {

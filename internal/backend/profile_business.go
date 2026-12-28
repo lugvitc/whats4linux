@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -261,13 +263,68 @@ func (b *Backend) UpdateBusinessProfile(ctx context.Context, update model.Busine
 }
 
 // CoverPhotoPath returns a local cached path for a business cover photo.
-// The real WhatsApp cover-photo download protocol is not fully known here
-// (the profile exposes cover_photo id/direct_path but not the full media
-// key/hash set needed for safe decryption), so this returns "" unless a
-// future implementation can download it. The fake backend returns a local
-// fixture path.
-func (b *Backend) CoverPhotoPath(coverPhotoID, directPath string) (string, error) {
-	_ = coverPhotoID
-	_ = directPath
-	return "", nil
+// Best effort: if WhatsApp provided a direct_path, try downloading via the
+// normal media endpoint (works when the object is unencrypted/accessible
+// without media keys). If the photo cannot be downloaded safely, returns "".
+// The fake backend returns a local fixture path.
+func (b *Backend) CoverPhotoPath(ctx context.Context, coverPhotoID, directPath string) (string, error) {
+	coverPhotoID = strings.TrimSpace(coverPhotoID)
+	directPath = strings.TrimSpace(directPath)
+	if coverPhotoID == "" || directPath == "" {
+		return "", nil
+	}
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return "", opErr
+	}
+	defer done()
+	st := b.st()
+	if st == nil {
+		return "", nil
+	}
+	cacheDir := st.CacheDir()
+	if cacheDir == "" {
+		return "", nil
+	}
+	dir := filepath.Join(cacheDir, "business")
+	name := "cover-" + sanitizeCoverID(coverPhotoID) + ".jpg"
+	path := filepath.Join(dir, name)
+	if fi, err := os.Stat(path); err == nil && fi.Size() > 0 {
+		return path, nil
+	}
+	client, err := b.loggedIn()
+	if err != nil {
+		return "", nil
+	}
+	data, err := client.DownloadMediaWithPath(ctx, directPath, nil, nil, nil, whatsmeow.MediaImage, "image", true)
+	if err != nil || len(data) == 0 {
+		if err != nil {
+			b.log.Debugf("cover photo download %s: %v", coverPhotoID, err)
+		}
+		return "", nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func sanitizeCoverID(id string) string {
+	var b strings.Builder
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	out := strings.Trim(b.String(), "._")
+	if out == "" {
+		return "unknown"
+	}
+	return out
 }
