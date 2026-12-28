@@ -461,7 +461,7 @@ func openNewGroupDialog(h *Host, s *Sidebar) {
 			errLbl.SetVisible(true)
 			return
 		}
-		gc, ok := h.Backend().(model.GroupCreator)
+		gc, ok := h.Backend().(model.GroupManager)
 		if !ok {
 			errLbl.SetText(i18n.T("Creating groups is not available on this backend"))
 			errLbl.SetVisible(true)
@@ -473,7 +473,7 @@ func openNewGroupDialog(h *Host, s *Sidebar) {
 		}
 		createBtn.SetSensitive(false)
 		go func() {
-			chat, err := gc.CreateGroup(ctxOf(h.c), name, participants)
+			chat, _, err := gc.CreateGroup(ctxOf(h.c), model.NewGroup{Name: name, Members: participants})
 			glib.IdleAdd(func() {
 				if err != nil {
 					createBtn.SetSensitive(true)
