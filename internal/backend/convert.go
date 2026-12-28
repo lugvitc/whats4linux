@@ -477,6 +477,7 @@ func videoMedia(vid *waE2E.VideoMessage) *store.Media {
 // documentMedia is the media row of doc; name is its valid UTF-8 file name.
 func documentMedia(doc *waE2E.DocumentMessage, name string) *store.Media {
 	md := mediaOf(mtypes.MediaTypeDocument, doc)
+	md.Thumbnail = doc.GetJPEGThumbnail()
 	md.FileName = name
 	return md
 }

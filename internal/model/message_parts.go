@@ -108,6 +108,7 @@ type Media struct {
 	GIF           bool          // video shown as a looping GIF
 	Voice         bool          // voice note (message_media.ptt); false when unknown
 	VideoNote     bool          // round video note, PTV (message_media.ptv); false when unknown
+	HasPreview    bool          // document includes an embedded preview in the media store
 	ThumbPath     string        // cached thumbnail file; "" = none yet
 	LocalPath     string        // set iff State == MediaReady
 	State         MediaState

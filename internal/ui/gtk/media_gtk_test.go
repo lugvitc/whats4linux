@@ -403,6 +403,29 @@ func stepShowMsg(chatID, id string) []uiStep {
 	}}}
 }
 
+func TestImageDownloadBadgeRecycle(t *testing.T) {
+	testUI(t)
+	registerMediaForTest(t)
+	h := mediaContext(&stubBackend{}).host()
+	p := newImagePart(h).(*mediaPart)
+	defer p.Unbind()
+	m := readyImage("remote", "", 720, 1280)
+	m.Media.State, m.Media.Size = model.MediaRemote, 55*1024
+	p.Bind(BubbleBinding{Host: h, Msg: m})
+	if p.sizeBadge == nil || p.sizeBadge.Text() != "55 KB" || !p.ov.download.HasCSSClass("photo-download") || p.ov.root.HAlign() != gtk.AlignCenter {
+		t.Fatal("missing centred photo size")
+	}
+	p.Bind(BubbleBinding{Host: h, Msg: m, tileW: 164, tileH: 166})
+	if !p.ov.download.HasCSSClass("album-download") || p.ov.root.HAlign() != gtk.AlignStart {
+		t.Fatal("album download did not move to the corner")
+	}
+	m.Media.Size = 0
+	p.Bind(BubbleBinding{Host: h, Msg: m})
+	if p.sizeBadge != nil || p.ov.download.HasCSSClass("album-download") || p.ov.root.HAlign() != gtk.AlignCenter {
+		t.Fatal("size or position leaked from album")
+	}
+}
+
 func TestImagePartStates(t *testing.T) {
 	registerMediaForTest(t)
 	prevAuto := mediaAutoDownload

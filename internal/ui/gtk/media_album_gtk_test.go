@@ -100,7 +100,7 @@ func TestAlbumHistoryGrid(t *testing.T) {
 		}
 	}
 	first := a.tiles[0].(*mediaPart)
-	if first.tileBadge == nil || first.tileBadge.Text() != "823 KB" || first.ov.root.HAlign() != gtk.AlignStart {
+	if first.sizeBadge == nil || first.sizeBadge.Text() != "823 KB" || first.ov.root.HAlign() != gtk.AlignStart {
 		t.Fatal("missing file size or misplaced download action")
 	}
 	gen := first.gen

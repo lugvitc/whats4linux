@@ -45,6 +45,12 @@ button.media-overlay-button:hover {
   background: rgba(0, 0, 0, 0.7);
 }
 
+button.media-overlay-button.photo-download {
+  padding: 15px 17px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
 button.media-overlay-button.album-download {
   margin: 0 0 18px 5px;
   padding: 4px 6px;

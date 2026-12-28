@@ -70,21 +70,22 @@ type mediaPart struct {
 	act    *gtk.Button // keyboard/AT activation (see newMediaActivator)
 
 	// binding
-	bound      bool
-	gen        uint64 // bumps on every Bind/Unbind: stale callbacks compare it
-	chat       model.Chat
-	msg        model.Message
-	boxW, boxH int
-	tileBadge  *gtk.Label
-	shown      *cachedTexture // what pic shows (nil: placeholder)
-	shownFull  bool           // shown is the final picture (not a thumbnail)
-	fullDone   bool           // the full picture is shown or failed for good
-	thumbDone  bool           // the thumbnail lookup finished (found or not)
-	thumbAsked bool           // MediaThumbnail was asked (a missing ThumbPath file)
-	fullKey    textureKey     // key of the full picture shown (valid with shownFull)
-	retryLoad  bool           // load when mapped (bound off screen, a load dropped from the full queue, or parked)
-	tickets    []func()
-	autoStop   func()
+	bound        bool
+	gen          uint64 // bumps on every Bind/Unbind: stale callbacks compare it
+	chat         model.Chat
+	msg          model.Message
+	boxW, boxH   int
+	sizeBadge    *gtk.Label
+	tileDownload bool
+	shown        *cachedTexture // what pic shows (nil: placeholder)
+	shownFull    bool           // shown is the final picture (not a thumbnail)
+	fullDone     bool           // the full picture is shown or failed for good
+	thumbDone    bool           // the thumbnail lookup finished (found or not)
+	thumbAsked   bool           // MediaThumbnail was asked (a missing ThumbPath file)
+	fullKey      textureKey     // key of the full picture shown (valid with shownFull)
+	retryLoad    bool           // load when mapped (bound off screen, a load dropped from the full queue, or parked)
+	tickets      []func()
+	autoStop     func()
 
 	// Sticker hooks: animate a full texture, stop on unbind, replay on
 	// click (true: the click was handled).
@@ -185,18 +186,8 @@ func (p *mediaPart) Bind(b BubbleBinding) bool {
 	p.boxW, p.boxH = view.MediaBox(p.kind, md.GIF, md.Width, md.Height)
 	if b.tileW > 0 {
 		p.boxW, p.boxH = b.tileW, b.tileH
-		if b.tileW >= 160 && md.Size > 0 {
-			if p.tileBadge == nil {
-				badge := gtk.NewBox(gtk.OrientationHorizontal, 3)
-				badge.Append(newIcon(iconMediaDownload, 16, "media-overlay-icon"))
-				p.tileBadge = gtk.NewLabel("")
-				badge.Append(p.tileBadge)
-				p.ov.download.SetChild(badge)
-				p.ov.download.AddCSSClass("album-download")
-			}
-			p.tileBadge.SetText(view.FormatFileSize(md.Size))
-		}
 	}
+	p.bindDownload(b.tileW > 0, md.Size)
 	// The row keeps its height when pixels arrive. The frame is made for
 	// boxW×boxH and gets narrower, at that ratio, in a chat too narrow for it.
 	setDesignBox(p.frame, p.boxW, p.boxH, designBoxMinWidth)
@@ -241,19 +232,43 @@ func (p *mediaPart) Unbind() {
 	p.fullDone, p.thumbDone, p.thumbAsked, p.retryLoad = false, false, false, false
 }
 
-// showState shows the download or upload state.
+func (p *mediaPart) bindDownload(tile bool, size int64) {
+	show := p.kind == model.KindImage && size > 0 && p.boxW >= 160
+	if p.sizeBadge != nil && (!show || tile != p.tileDownload) {
+		p.ov.download.RemoveCSSClass("album-download")
+		p.ov.download.RemoveCSSClass("photo-download")
+		p.ov.download.SetChild(newIcon(iconMediaDownload, 24, "media-overlay-icon"))
+		p.sizeBadge = nil
+	}
+	p.tileDownload = tile && show
+	if !show {
+		return
+	}
+	if p.sizeBadge == nil {
+		icon, gap, class := 20, 7, "photo-download"
+		if tile {
+			icon, gap, class = 16, 3, "album-download"
+		}
+		badge := gtk.NewBox(gtk.OrientationHorizontal, gap)
+		badge.Append(newIcon(iconMediaDownload, icon, "media-overlay-icon"))
+		p.sizeBadge = gtk.NewLabel("")
+		badge.Append(p.sizeBadge)
+		p.ov.download.SetChild(badge)
+		p.ov.download.AddCSSClass(class)
+	}
+	p.sizeBadge.SetText(view.FormatFileSize(size))
+}
+
+// Only album downloads sit in the corner. Standalone photos, progress,
+// cancel and retry are centred, even after recycling a row.
 func (p *mediaPart) showState() {
 	p.ov.Set(p.ov.state(p.media()))
-	if p.tileBadge != nil {
-		// Only the download badge sits in the corner. Keep progress, cancel
-		// and retry centred and clear of the timestamp.
-		if p.ov.ov == view.OverlayDownload {
-			p.ov.root.SetHAlign(gtk.AlignStart)
-			p.ov.root.SetVAlign(gtk.AlignEnd)
-		} else {
-			p.ov.root.SetHAlign(gtk.AlignCenter)
-			p.ov.root.SetVAlign(gtk.AlignCenter)
-		}
+	if p.tileDownload && p.ov.ov == view.OverlayDownload {
+		p.ov.root.SetHAlign(gtk.AlignStart)
+		p.ov.root.SetVAlign(gtk.AlignEnd)
+	} else {
+		p.ov.root.SetHAlign(gtk.AlignCenter)
+		p.ov.root.SetVAlign(gtk.AlignCenter)
 	}
 }
 
