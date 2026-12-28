@@ -337,6 +337,7 @@ listview.message-list > row:selected {
 
 .bubble-meta {
   font-size: 12px;
+  font-feature-settings: "tnum";
   opacity: 0.70;
 }
 
