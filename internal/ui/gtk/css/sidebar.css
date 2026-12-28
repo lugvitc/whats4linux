@@ -325,7 +325,6 @@ button.archived-header {
   border-radius: 0;
   background: none;
   box-shadow: none;
-  outline-offset: -2px;
 }
 
 button.archived-entry {
@@ -334,13 +333,24 @@ button.archived-entry {
   border-radius: 12px;
 }
 
+/* GTK can reveal the last clicked row's focus after Ctrl+A. Use the row
+   highlight for keyboard focus on both sides of the archive drawer. */
+button.archived-entry:focus:focus-visible,
+button.archived-header:focus:focus-visible {
+  outline-width: 0;
+}
+
 button.archived-entry:hover,
-button.archived-header:hover {
+button.archived-header:hover,
+button.archived-entry:focus-visible,
+button.archived-header:focus-visible {
   background-color: #f3f4f6;
 }
 
 .dark button.archived-entry:hover,
-.dark button.archived-header:hover {
+.dark button.archived-header:hover,
+.dark button.archived-entry:focus-visible,
+.dark button.archived-header:focus-visible {
   background-color: #232424;
 }
 

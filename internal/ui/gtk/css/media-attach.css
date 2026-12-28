@@ -140,18 +140,12 @@ button.attach-remove.attach-thumb-remove:hover {
 .attach-batch-caption {
   margin: 0 16px 14px;
   min-height: 46px;
-  padding: 0 18px;
-  border: none;
-  border-radius: 999px;
-  background: @panel;
-  color: @primary;
-  caret-color: var(--accent);
+  padding: 0 10px;
+  border-radius: 23px;
   box-shadow: none;
 }
 
-.dark .attach-batch-caption { background: @dark_tertiary; color: @dark_text; }
-.attach-batch-caption placeholder { color: @secondary; opacity: 1; }
-.dark .attach-batch-caption placeholder, .dark .attach-meta { color: @secondary_dark; }
+.dark .attach-meta { color: @secondary_dark; }
 .attach-batch-caption:focus-within { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
 
 .attach-batch-footer {

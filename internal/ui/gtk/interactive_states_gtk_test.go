@@ -48,7 +48,7 @@ const (
 	ringNone   = ""       // not checked
 	ringInside = "inside" // a ring just inside the control's edge
 	ringAround = "around" // a ring outside the control, across a gap (accent-filled controls)
-	ringFill   = "fill"   // no ring: the background highlight of a menu item
+	ringFill   = "fill"   // a highlighted row without a ring
 )
 
 // stateTarget is one control and what its states must show.
@@ -460,7 +460,7 @@ func checkStates(tg stateTarget, s *stateShot) []string {
 				fail("the keyboard focus changes %d pixels: no highlight", len(diff))
 			}
 			if len(ring)*10 > len(diff) {
-				fail("the keyboard focus paints %d accent pixels of %d changed: a ring on a menu item", len(ring), len(diff))
+				fail("the keyboard focus paints %d accent pixels of %d changed: a ring on a highlighted row", len(ring), len(diff))
 			}
 		default:
 			if len(ring) < 24 {
@@ -607,7 +607,11 @@ func runStateCases(t *testing.T, scenario, theme string, cases []stateCase) {
 			return bad
 		})
 	}
-	runUISteps(t, newFakeScenario(t, scenario), Options{Theme: theme, CSSDevDir: os.Getenv("W4L_CSS_DEV")}, steps(parts...)...)
+	opts := Options{Theme: theme, CSSDevDir: os.Getenv("W4L_CSS_DEV")}
+	if scenario == "m5" {
+		opts.Width, opts.Height = 1100, 1024 // Keep the Block row in the contact panel's viewport.
+	}
+	runUISteps(t, newFakeScenario(t, scenario), opts, steps(parts...)...)
 	var bad []string
 	for _, c := range checks {
 		bad = append(bad, c()...)
@@ -619,7 +623,7 @@ func runStateCases(t *testing.T, scenario, theme string, cases []stateCase) {
 
 // Every control shows the keyboard focus as the accent ring in its own
 // shape (never the theme's blue, round on round buttons, around
-// accent-filled ones, a background on menu items), gives hover and
+// accent-filled ones, a background on menu and archive rows), gives hover and
 // pressed feedback like its siblings, and is dimmed when disabled.
 func TestInteractiveStates(t *testing.T) {
 	m5 := []stateCase{
@@ -633,17 +637,23 @@ func TestInteractiveStates(t *testing.T) {
 			{name: "rail tab", find: nthMapped("sidebar-tab", 1), ring: ringInside, round: true, hover: true, press: true},
 			{name: "rail tab (open, badge)", find: nthMapped("sidebar-tab", 0), ring: ringInside, round: true, kept: true},
 			{name: "sidebar menu button", find: buttonIn(nthMapped("header-button", 0)), ring: ringInside, round: true, hover: true, press: true, dim: true, open: true},
-			{name: "new chat button", find: buttonIn(nthMapped("new-chat", 0)), ring: ringAround, round: true, hover: true, press: true, dim: true},
+			{name: "new chat button", find: func(u *ui) gtk.Widgetter { return u.sidebar.newChat }, ring: ringAround, round: true, hover: true, press: true, dim: true},
 			{name: "filter chip", find: nthMapped("folder-chip", 1), ring: ringInside, hover: true, press: true},
 			{name: "filter chip (active)", find: nthMapped("folder-chip", 0), ring: ringInside, kept: true},
 			{name: "more filters button", find: buttonIn(nthMapped("folder-more", 0)), ring: ringInside, hover: true, press: true},
-			{name: "Archived row", find: nthMapped("archived-entry", 0), ring: ringInside, hover: true, press: true},
+			{name: "Archived row", find: nthMapped("archived-entry", 0), ring: ringFill, hover: true, press: true},
 			{name: "chat row", find: listRow("chat-list", 1), ring: ringInside, hover: true, press: true},
 			{name: "chat header button", find: nthMapped("header-action", 0), ring: ringInside, hover: true, press: true, dim: true},
 			{name: "attach button", find: buttonIn(nthMapped("composer-attach", 0)), ring: ringInside, round: true, hover: true, press: true, dim: true, open: true},
 			{name: "emoji button", find: nthMapped("composer-emoji", 0), ring: ringInside, round: true, hover: true, press: true, dim: true},
 			{name: "mic button", find: nthMapped("composer-action", 0), ring: ringInside, round: true, hover: true, press: true, dim: true},
 			{name: "message list", find: nthMapped("chat-scroll", 0), ring: ringInside},
+		}},
+		{prepare: func(u *ui) bool {
+			u.sidebar.ShowArchived(true)
+			return u.sidebar.archivedHeader.Mapped()
+		}, after: func(u *ui) { u.sidebar.ShowArchived(false) }, targets: []stateTarget{
+			{name: "Archived back row", find: nthMapped("archived-header", 0), ring: ringFill, hover: true, press: true},
 		}},
 		{show: "m5-info-contact", targets: []stateTarget{
 			{name: "panel close button", find: nthMapped("button.header-button", 0), ring: ringInside, round: true, hover: true, press: true, dim: true},

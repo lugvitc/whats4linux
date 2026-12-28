@@ -279,10 +279,10 @@ func TestPollModalReviewFixes(t *testing.T) {
 			if !m.focusInside() || m.windowKey(gdk.KEY_a, 0) || m.windowKey(gdk.KEY_Escape, 0) || m.closed {
 				failf("key not passed to the card")
 			}
-			// Focus nowhere: keys are swallowed, Tab enters the card.
+			// Tab must not move focus into the card.
 			u.window.SetFocus(nil)
-			if !m.windowKey(gdk.KEY_a, 0) || !m.windowKey(gdk.KEY_Tab, 0) || !m.focusInside() {
-				failf("focus outside: tab did not enter the card")
+			if !m.windowKey(gdk.KEY_a, 0) || !m.windowKey(gdk.KEY_Tab, 0) || u.window.Focus() != nil {
+				failf("focus outside: Tab moved focus or a key leaked")
 			}
 			// Sending: fields insensitive; Escape while sending, then a
 			// failure, toasts instead of vanishing.
