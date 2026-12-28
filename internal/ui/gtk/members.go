@@ -12,12 +12,8 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// Group members in the info panel (React ChatInfo.tsx participants:
-// "N members", up to MAX_VISIBLE rows with a 40 px avatar, name, phone
-// and a "Group admin" pill, then "View all").
-
-// memberAvatarSize is a member row's avatar (React w-10 h-10).
-const memberAvatarSize = 40
+// The group preview and searchable directory share the same avatar size.
+const memberAvatarSize = 48
 
 // maxAvatarWorkers bounds concurrent avatar loads of one panel.
 const maxAvatarWorkers = 4
@@ -117,17 +113,21 @@ func jobsOf(c *Context) *avatarJobs {
 
 // memberRow is one member line.
 type memberRow struct {
-	role   *gtk.Button
-	root   *gtk.Box
-	avatar *Avatar
-	title  *gtk.Label
-	sub    *gtk.Label
-	menu   *gtk.MenuButton
-	member model.Member
-	badge  *gtk.Label
-	jid    string
-	jobs   *avatarJobs
-	a11y   string // accessible name of the bound member: title, subtitle, badge
+	end      *gtk.Box
+	section  *gtk.Label
+	check    *gtk.CheckButton
+	full     bool
+	updating bool
+	root     *gtk.Box
+	avatar   *Avatar
+	title    *gtk.Label
+	sub      *gtk.Label
+	menu     *gtk.MenuButton
+	member   model.Member
+	badge    *gtk.Label
+	jid      string
+	jobs     *avatarJobs
+	a11y     string // accessible name of the bound member: title, subtitle, badge
 }
 
 func newMemberRow(avatars *Context) *memberRow {
@@ -153,7 +153,11 @@ func newMemberRow(avatars *Context) *memberRow {
 	r.root.AddCSSClass("member-row")
 	r.root.Append(r.avatar.Root)
 	r.root.Append(text)
-	r.root.Append(r.badge)
+	r.end = gtk.NewBox(gtk.OrientationVertical, 0)
+	r.end.SetVAlign(gtk.AlignCenter)
+	r.end.SetHAlign(gtk.AlignEnd)
+	r.end.Append(r.badge)
+	r.root.Append(r.end)
 	return r
 }
 
@@ -166,7 +170,7 @@ func (r *memberRow) bind(m model.Member, self string) {
 	r.sub.SetVisible(sub != "")
 	badge := view.MemberBadge(m)
 	r.badge.SetText(badge)
-	r.badge.SetVisible(badge != "")
+	r.badge.SetVisible(badge != "" && r.check == nil)
 	r.a11y = joinNonEmpty(", ", title, sub, badge)
 	if r.jid != m.JID {
 		r.jobs.remove(r.jid)
@@ -178,6 +182,10 @@ func (r *memberRow) bind(m model.Member, self string) {
 
 // release forgets the row's avatar job (row removed or torn down).
 func (r *memberRow) release() {
+	if r.menu != nil {
+		r.menu.Popdown()
+	}
+	r.member = model.Member{}
 	r.jobs.remove(r.jid)
 	r.jid = ""
 }
@@ -196,16 +204,17 @@ func openMember(h *Host, m model.Member) {
 
 // membersSection is the members block of a group's info page.
 type membersSection struct {
-	p      *chatInfoPanel
-	root   *gtk.Box
-	count  *gtk.Label
-	search *gtk.Button
-	list   *gtk.ListBox
-	rows   []*memberRow
-	shown  []model.Member
-	more   *gtk.Button
-	sorted []model.Member
-	page   *membersPage // the open members page
+	p           *chatInfoPanel
+	root        *gtk.Box
+	add, invite *gtk.Button
+	count       *gtk.Label
+	search      *gtk.Button
+	list        *gtk.ListBox
+	rows        []*memberRow
+	shown       []model.Member
+	more        *gtk.Button
+	sorted      []model.Member
+	page        *membersPage // the open members page
 }
 
 func newMembersSection(p *chatInfoPanel) *membersSection {
@@ -231,19 +240,29 @@ func newMembersSection(p *chatInfoPanel) *membersSection {
 	singleTabStop(s.list)        // Tab leaves the list, arrows move between rows (a11y_tabstop.go)
 	s.list.ConnectRowActivated(func(row *gtk.ListBoxRow) {
 		if i := row.Index(); i >= 0 && i < len(s.shown) {
-			openMember(p.h, s.shown[i])
+			p.memberProfile(s.shown[i])
 		}
 	})
 
 	s.more = gtk.NewButtonWithLabel("")
+	s.more.SetHAlign(gtk.AlignStart)
 	s.more.AddCSSClass("members-more")
 	s.more.ConnectClicked(func() { s.openPage(false) })
 
 	s.root = infoBlock()
 	s.root.AddCSSClass("info-members")
 	s.root.Append(head)
+	if p.manager() != nil {
+		s.add = memberShortcut(i18n.T("Add member"), iconCallPerson, true, p.addMembersPage)
+		s.invite = memberShortcut(i18n.T("Invite to group via email"), memberMailIcon, true, p.emailGroupLink)
+		s.root.Append(s.add)
+		s.root.Append(s.invite)
+	}
 	s.root.Append(s.list)
 	s.root.Append(s.more)
+	if _, ok := p.h.Backend().(model.GroupMemberHistory); ok {
+		s.root.Append(memberShortcut(i18n.T("View member changes"), memberChangesIcon, false, p.memberChanges))
+	}
 	s.Refresh()
 	return s
 }
@@ -253,10 +272,17 @@ func (s *membersSection) Root() gtk.Widgetter { return s.root }
 func (s *membersSection) Refresh() {
 	g := s.p.group
 	if g == nil || len(g.Members) == 0 {
+		if s.page != nil {
+			s.p.memberModal.close()
+		}
 		s.root.SetVisible(false)
 		return
 	}
 	self := s.p.selfJID()
+	if s.add != nil {
+		s.add.SetVisible(s.p.canManage(model.AddMembers))
+		s.invite.SetVisible(s.p.canManage(model.RestrictEditing))
+	}
 	s.sorted = view.SortMembers(g.Members, self)
 	n := max(g.ParticipantCount, len(s.sorted))
 	s.count.SetText(view.MembersCountLabel(n))
@@ -277,7 +303,7 @@ func (s *membersSection) Refresh() {
 	}
 	for i, m := range shown {
 		s.rows[i].bind(m, self)
-		s.rows[i].bindManagement(s.p, m, self)
+		s.rows[i].bindManagement(m, self)
 		if row := s.list.RowAtIndex(i); row != nil {
 			setListBoxRowActivatable(row, m.JID != self) // rows are refilled in place
 			settingsA11yLabelC(row, s.rows[i].a11y)      // the row is what AT sees
@@ -298,24 +324,22 @@ func (s *membersSection) Close() {
 	s.page = nil
 }
 
-// openPage pushes the full members list (focusSearch: from the search
-// button).
+// Search and View all open the same directory over the conversation.
 func (s *membersSection) openPage(focusSearch bool) {
-	if s.p.closed || len(s.sorted) == 0 {
+	p := s.p
+	if p.closed || len(s.sorted) == 0 || s.page != nil {
 		return
 	}
-	s.page = buildMembersPage(s.p.h, s.p.avatars, s.sorted, s.p.selfJID(), focusSearch)
-	page := s.page
-	page.owner = s.p
-	title := view.MembersCountLabel(max(len(s.sorted), s.p.group.ParticipantCount))
-	s.p.nav.Push(title, page.root, func() {
-		page.release()
-		if s.page == page {
-			s.page = nil
-		}
-	})
+	page := buildMembersPage(p.h, p.avatars, s.sorted, p.selfJID(), false)
+	page.owner = p
+	s.page = page
+	if !p.memberDialog(i18n.T("Search members"), page.root, func() { page.release(); s.page = nil }) {
+		return
+	}
 	if focusSearch {
 		page.entry.GrabFocus()
+	} else {
+		page.list.GrabFocus()
 	}
 }
 

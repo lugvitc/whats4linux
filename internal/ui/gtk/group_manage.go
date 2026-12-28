@@ -113,23 +113,24 @@ func (p *chatInfoPanel) editGroupText(description bool) {
 }
 
 type groupTools struct {
-	p                                  *chatInfoPanel
-	root                               *gtk.Box
-	add, invite, permissions, requests *gtk.Button
+	p                     *chatInfoPanel
+	root                  *gtk.Box
+	permissions, requests *gtk.Button
 }
 
 func newGroupTools(p *chatInfoPanel) *groupTools {
 	s := &groupTools{p: p, root: infoBlock()}
-	s.permissions, _ = infoRowButton(iconSettingsLock, i18n.T("Group permissions"), false)
+	s.root.Append(infoLabel(i18n.T("Settings"), "info-caption"))
+	s.permissions, _ = groupActionRow(memberSettingsIcon, i18n.T("Group permissions"), i18n.T("Manage group, member and admin controls"))
 	s.permissions.ConnectClicked(p.permissionsPage)
 	s.requests, _ = infoRowButton(iconNewGroup, i18n.T("Pending members"), false)
 	s.requests.ConnectClicked(p.requestsPage)
-	s.add = communityShortcut(i18n.T("Add member"), iconCallPerson, false, p.addMembersPage)
-	s.invite = communityShortcut(i18n.T("Invite via link"), iconGalleryLink, false, p.invitePage)
 	s.root.Append(s.permissions)
+	invite, _ := infoRowButton(iconGalleryLink, i18n.T("Invite via link"), false)
+	invite.ConnectClicked(p.invitePage)
+	s.root.Append(invite)
 	s.root.Append(s.requests)
-	s.root.Append(s.add)
-	s.root.Append(s.invite)
+
 	s.Refresh()
 	return s
 }
@@ -138,99 +139,35 @@ func (s *groupTools) Root() gtk.Widgetter { return s.root }
 func (s *groupTools) Close()              {}
 func (s *groupTools) Refresh() {
 	admin := s.p.canManage(model.RestrictEditing)
-	add := s.p.canManage(model.AddMembers)
+
 	s.permissions.SetVisible(admin)
 	s.requests.SetVisible(admin && s.p.group.ApproveNewMembers)
-	s.invite.SetVisible(admin)
-	s.add.SetVisible(add)
-	s.root.SetVisible(add || admin)
-}
-
-func (p *chatInfoPanel) permissionsPage() {
-	if !p.canManage(model.RestrictEditing) {
-		return
-	}
-	g := p.group
-	s := model.GroupSettings{AdminSendOnly: g.Announce, AdminEditOnly: g.Locked, AdminAddOnly: g.AdminAddOnly, ApproveNewMembers: g.ApproveNewMembers}
-	col := gtk.NewBox(gtk.OrientationVertical, 12)
-	col.AddCSSClass("group-form")
-	groupPermissionRows(col, &s, p.changeGroup)
-	p.nav.Push(i18n.T("Group permissions"), vScrollable(col), nil)
+	s.root.SetVisible(admin)
 }
 
 func (p *chatInfoPanel) addMembersPage() {
 	if !p.canManage(model.AddMembers) {
 		return
 	}
-	active := true
-	var picker *groupPicker
-	picker = newGroupPicker(p.h, p.group.Members, i18n.T("Add members"), func(ids []string) {
-		showConfirm(p.h, confirmSpec{Title: i18n.T("Add members"), Body: i18n.Tf("Add the selected contacts to %s?", p.displayName()), Confirm: i18n.T("Add")}, func(ok, _ bool) {
-			if !ok || !active {
-				return
+	picker := newGroupPicker(p.h, p.group.Members, i18n.T("Add"), func(ids []string) {
+		p.memberModal.close()
+		showConfirm(p.h, confirmSpec{Title: i18n.T("Add members"), Body: i18n.Tf("Add the selected contacts to %s?", p.displayName()), Confirm: i18n.T("Add"), SafeDefault: true}, func(ok, _ bool) {
+			if ok {
+				p.changeGroup(model.GroupChange{Action: model.AddMembers, Members: ids}, nil)
 			}
-			picker.root.SetSensitive(false)
-			p.changeGroup(model.GroupChange{Action: model.AddMembers, Members: ids}, func(ok bool) {
-				if !active {
-					return
-				}
-				picker.root.SetSensitive(true)
-				if ok {
-					p.nav.Pop()
-				}
-			})
 		})
 	})
-	p.nav.Push(i18n.T("Add members"), picker.root, func() { active = false; picker.dir.Hidden() })
+	if p.canManage(model.RestrictAdding) {
+		actions := gtk.NewBox(gtk.OrientationHorizontal, 16)
+		actions.SetHAlign(gtk.AlignCenter)
+		actions.Append(groupActionButton(i18n.T("Share"), iconMsgForward, p.shareGroupLink))
+		actions.Append(groupActionButton(i18n.T("Copy link"), iconContactCopy, p.copyGroupLink))
+		picker.root.InsertChildAfter(actions, gtk.BaseWidget(picker.root.FirstChild()).NextSibling())
+	}
+	if !p.memberDialog(i18n.T("Add member"), picker.root, picker.dir.Hidden) {
+		return
+	}
 	picker.search.GrabFocus()
-}
-
-func (r *memberRow) enableManagement(p *chatInfoPanel) {
-	if p.manager() == nil {
-		return
-	}
-	r.menu = headerMenuButton(iconMenu, i18n.T("Member options"), "header-button")
-	pop := gtk.NewPopover()
-	pop.AddCSSClass("chat-menu")
-	pop.SetHasArrow(false)
-	r.menu.SetPopover(pop)
-	col := gtk.NewBox(gtk.OrientationVertical, 2)
-	r.role = gtk.NewButton()
-	r.role.AddCSSClass("member-option")
-	r.role.ConnectClicked(func() {
-		pop.Popdown()
-		action := model.PromoteMember
-		if r.member.IsAdmin {
-			action = model.DemoteMember
-		}
-		p.confirmMember(r.member, action, r.role.Label())
-	})
-	col.Append(r.role)
-	remove := gtk.NewButtonWithLabel(i18n.T("Remove from group"))
-	remove.AddCSSClass("member-option")
-	remove.ConnectClicked(func() {
-		pop.Popdown()
-		p.confirmMember(r.member, model.RemoveMember, remove.Label())
-	})
-	col.Append(remove)
-	pop.SetChild(col)
-	r.root.Append(r.menu)
-}
-
-func (r *memberRow) bindManagement(p *chatInfoPanel, m model.Member, self string) {
-	if r.menu == nil {
-		return
-	}
-	if r.member.JID != m.JID || r.member.IsAdmin != m.IsAdmin {
-		r.menu.Popdown()
-	}
-	r.member = m
-	if m.IsAdmin {
-		r.role.SetLabel(i18n.T("Dismiss as admin"))
-	} else {
-		r.role.SetLabel(i18n.T("Make group admin"))
-	}
-	r.menu.SetVisible(p.canManage(model.RemoveMember) && m.JID != "" && m.JID != self && !m.IsSuperAdmin && m.JID != p.group.OwnerJID)
 }
 
 func (p *chatInfoPanel) confirmMember(m model.Member, action model.GroupAction, label string) {
@@ -243,7 +180,7 @@ func (p *chatInfoPanel) confirmMember(m model.Member, action model.GroupAction, 
 		body = i18n.Tf("Remove %s from this group?", name)
 	}
 	showConfirm(p.h, confirmSpec{Title: label, Body: body, Confirm: label, Danger: action == model.RemoveMember, SafeDefault: true}, func(ok, _ bool) {
-		if ok {
+		if ok && p.memberEligible(m, action) {
 			p.changeGroup(model.GroupChange{Action: action, Members: []string{m.JID}}, nil)
 		}
 	})

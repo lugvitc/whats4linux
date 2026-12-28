@@ -68,3 +68,8 @@ type GroupManager interface {
 type SharedGroups interface {
 	GroupsInCommon(context.Context, string) ([]Chat, error)
 }
+
+// GroupMemberHistory lists recent membership notices available on this device.
+type GroupMemberHistory interface {
+	GroupMemberChanges(context.Context, string) ([]Message, error)
+}

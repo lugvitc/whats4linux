@@ -140,10 +140,14 @@ type chatInfoPanel struct {
 	sections []infoSection
 	ids      []string // section IDs, in order
 
-	profile *profileSection
-	mute    *muteSection
-	members *membersSection
-	actions *actionsSection
+	profile     *profileSection
+	mute        *muteSection
+	members     *membersSection
+	share       *gtk.Widget
+	memberModal *pollModal
+	permissions *permissionPanel
+	adminEditor *adminPicker
+	actions     *actionsSection
 }
 
 // openChatInfo opens the info panel of chat (replacing an open side
@@ -161,7 +165,7 @@ func openChatInfo(h *Host, chat model.Chat) *chatInfoPanel {
 	p.avatars = limitedAvatarContext(h.c, ctx)
 	p.build()
 	panel := SidePanel{ID: chatInfoPanelID, Title: infoTitle(kind), Body: p.nav.stack, OnClose: p.close}
-	if hasCommunitySection(chat) && h.Window() != nil {
+	if kind == infoGroup && h.Window() != nil {
 		panel.Width = min(560, max(sidePanelWidth, h.Window().Width()*30/100))
 	}
 	h.OpenSidePanel(panel)
@@ -251,7 +255,7 @@ func (p *chatInfoPanel) builtinSections() []infoSectionSpec {
 			}
 			return newGroupTools(p)
 		}},
-		{ID: infoSecMembers, Order: 40, New: func(*Host, model.Chat, infoNav) infoSection {
+		{ID: infoSecMembers, Order: 15, New: func(*Host, model.Chat, infoNav) infoSection {
 			if p.kind != infoGroup {
 				return nil
 			}
@@ -404,6 +408,12 @@ func (p *chatInfoPanel) refresh() {
 	for i, s := range p.sections {
 		safeCall("info section "+p.ids[i]+" Refresh", s.Refresh)
 	}
+	if p.permissions != nil {
+		p.permissions.refresh()
+	}
+	if p.adminEditor != nil {
+		p.adminEditor.refresh()
+	}
 	p.showRequestedTimer()
 	p.showRequestedMembers()
 }
@@ -439,6 +449,7 @@ func (p *chatInfoPanel) close() {
 		return
 	}
 	p.closed = true
+	p.memberModal.close()
 	p.cancel()
 	p.spinner.Stop()
 	p.nav.popAll()
@@ -590,7 +601,11 @@ type profileSection struct {
 func newProfileSection(p *chatInfoPanel) *profileSection {
 	s := &profileSection{p: p}
 	jobsOf(p.avatars).add(p.chat.ID) // the profile picture is always wanted
-	s.avatar = NewAvatar(p.avatars, p.chat.ID, p.chat.Name, infoProfileAvatar)
+	size := infoProfileAvatar
+	if p.kind == infoGroup {
+		size = 120
+	}
+	s.avatar = NewAvatar(p.avatars, p.chat.ID, p.chat.Name, size)
 	gtk.BaseWidget(s.avatar.Root).AddCSSClass("info-avatar")
 	s.name = gtk.NewLabel(p.chat.Name)
 	s.name.AddCSSClass("info-name")
@@ -605,6 +620,9 @@ func newProfileSection(p *chatInfoPanel) *profileSection {
 	mouseSelectable(s.sub)
 	s.root = gtk.NewBox(gtk.OrientationVertical, 4)
 	s.root.AddCSSClass("info-profile")
+	if p.kind == infoGroup {
+		s.root.AddCSSClass("group-profile")
+	}
 	if hasCommunitySection(p.chat) {
 		s.root.AddCSSClass("linked-profile")
 	}
@@ -626,6 +644,9 @@ func newProfileSection(p *chatInfoPanel) *profileSection {
 		s.root.Append(s.name)
 	}
 	s.root.Append(s.sub)
+	if p.kind == infoGroup {
+		s.root.Append(p.groupActions())
+	}
 	if p.kind == infoContact {
 		s.root.Append(p.contactActions())
 	}
@@ -642,6 +663,9 @@ func (s *profileSection) Root() gtk.Widgetter { return s.root }
 func (s *profileSection) Refresh() {
 	p := s.p
 	s.name.SetText(p.displayName())
+	if p.share != nil {
+		p.share.SetVisible(p.canManage(model.RestrictAdding))
+	}
 	if p.kind == infoGroup && s.edit != nil {
 		can := p.canManage(model.RenameGroup)
 		s.edit.SetVisible(can)
@@ -654,7 +678,7 @@ func (s *profileSection) Refresh() {
 		if n == 0 {
 			n = len(p.group.Members)
 		}
-		sub = view.ParticipantsLabel(n)
+		sub = i18n.T("Group") + " · " + view.MembersCountLabel(n)
 		if name := p.chat.ParentName; name != "" {
 			sub = i18n.Tf("Group in %s", name) + " · " + communityMembersLabel(n)
 		}

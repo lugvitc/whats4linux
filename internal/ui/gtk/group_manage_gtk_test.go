@@ -6,6 +6,9 @@ package gtkui
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -82,7 +85,11 @@ func TestManageGroupPages(t *testing.T) {
 			return true
 		}},
 		uiStep{"member picker", func(u *ui) bool {
-			p.nav.Pop()
+			if p.memberModal == nil {
+				failf("no add member picker")
+				return true
+			}
+			p.memberModal.close()
 			p.editGroupText(true)
 			p.nav.Pop()
 			p.picturePage()
@@ -194,4 +201,173 @@ func TestCreateGroupSubmission(t *testing.T) {
 			return true
 		}},
 	)...)
+}
+
+func TestGroupAdminDirectory(t *testing.T) {
+	setupChatInfo(t)
+	b := &manageProbe{Backend: newM5(t), changes: make(chan model.GroupChange, 12)}
+	var p *chatInfoPanel
+	var editor *adminPicker
+	var promote, demote model.Member
+	var regular, admin *memberRow
+	shot := func(name string, w gtk.Widgetter) {
+		if dir := os.Getenv("W4L_GROUP_SHOTS"); dir != "" {
+			widget := gtk.BaseWidget(w)
+			if err := saveWidgetPNG(w, widget.Width(), widget.Height(), filepath.Join(dir, name+".png")); err != nil {
+				failf("save %s: %v", name, err)
+			}
+		}
+	}
+	runUISteps(t, b, Options{Theme: "dark"}, steps(stepLoaded, stepSelf, stepInfo(fake.M5GroupID),
+		uiStep{"group controls", func(u *ui) bool {
+			p = panelOf(u)
+			if p.memberModal != nil || len(p.members.rows) != 6 {
+				failf("unexpected group preview")
+			}
+			for _, m := range p.group.Members {
+				if p.canEditMember(m) {
+					if m.IsAdmin {
+						demote = m
+					} else {
+						promote = m
+					}
+				}
+			}
+			if promote.JID == "" || demote.JID == "" || p.canEditMember(p.members.shown[0]) || p.canEditMember(p.members.shown[1]) {
+				failf("wrong editable roles")
+				return true
+			}
+			u.window.SetDefaultSize(1600, 900)
+			return true
+		}},
+		stepSizeSettled(),
+		uiStep{"preview", func(u *ui) bool {
+			shot("members", p.members.root)
+			expectLabels("shortcuts", p.members.root, "Add member", "Invite to group via email")
+			for _, r := range p.members.rows {
+				if r.member.IsAdmin && p.canEditMember(r.member) {
+					admin = r
+					r.menu.Popup()
+					break
+				}
+			}
+			if admin == nil {
+				failf("no editable admin in preview")
+			}
+			return true
+		}},
+		uiStep{"admin actions", func(u *ui) bool {
+			pop := admin.menu.Popover()
+			if pop == nil || !pop.Mapped() {
+				return false
+			}
+			expectLabels("admin menu", pop, "Dismiss as admin", "Remove", "Verify security code")
+			if hasLabel(pop, "Make group admin") || hasLabel(pop, "Contact info") {
+				failf("wrong actions in admin preview")
+			}
+			admin.menu.Popdown()
+			p.members.openPage(true)
+			return true
+		}},
+		stepSizeSettled(),
+		uiStep{"open actions", func(u *ui) bool {
+			page := p.members.page
+			if page == nil || page.boundRows() == 0 {
+				return false
+			}
+			shot("directory", p.memberModal.card)
+			for key, i := range page.rowItems {
+				r := page.rows[key]
+				if p.canEditMember(r.member) && !r.member.IsAdmin && r.root.Mapped() {
+					regular = r
+					page.list.Emit("activate", uint(i))
+					break
+				}
+			}
+			if regular == nil {
+				failf("no member row")
+			}
+			return true
+		}},
+		uiStep{"role menu", func(u *ui) bool {
+			pop := regular.menu.Popover()
+			if pop == nil || !pop.Mapped() {
+				return false
+			}
+			expectLabels("member menu", pop, "Make group admin", "Remove", "Contact info", "Verify security code")
+			if hasLabel(pop, "Dismiss as admin") {
+				failf("dismiss offered on a member")
+			}
+			regular.menu.Popdown()
+			p.memberModal.close()
+			p.permissionsPage()
+			return true
+		}},
+		stepSizeSettled(),
+		uiStep{"edit admins", func(u *ui) bool {
+			expectLabels("permissions", p.nav.stack.VisibleChild(), "Members can", "Admins can", "Edit group admins", "Send message history")
+			shot("permissions", p.nav.stack.VisibleChild())
+			p.editAdmins()
+			editor = p.adminEditor
+			return editor != nil
+		}},
+		stepSizeSettled(),
+		uiStep{"admin search", func(u *ui) bool {
+			shot("admins", p.memberModal.card)
+			editor.toggle(p.members.shown[0])
+			editor.toggle(p.members.shown[1])
+			if len(editor.edits) != 0 {
+				failf("owner or self editable")
+			}
+			editor.page.entry.SetText(promote.Name)
+			return true
+		}},
+		uiStep{"check role", func(u *ui) bool {
+			for _, r := range editor.page.rows {
+				if r.member.JID == promote.JID && r.root.Mapped() {
+					if r.check.Active() {
+						failf("regular checked")
+					}
+					r.check.SetActive(true)
+					editor.toggle(demote)
+					editor.page.entry.SetText("")
+					editor.refresh()
+					if len(b.changes) != 0 || len(editor.edits) != 2 {
+						failf("selection lost or saved too early")
+					}
+					editor.submit()
+					return true
+				}
+			}
+			return false
+		}},
+		uiStep{"admin changes", func(u *ui) bool {
+			if p.adminEditor != nil {
+				return false
+			}
+			for _, c := range []model.GroupChange{{Action: model.PromoteMember, Members: []string{promote.JID}}, {Action: model.DemoteMember, Members: []string{demote.JID}}} {
+				select {
+				case got := <-b.changes:
+					if got.Action != c.Action || !slices.Equal(got.Members, c.Members) {
+						failf("got %+v want %+v", got, c)
+					}
+				default:
+					failf("no role change")
+				}
+			}
+			p.editAdmins()
+			p.adminEditor.toggle(promote)
+			p.memberModal.close()
+			if len(b.changes) != 0 {
+				failf("cancel saved changes")
+			}
+			p.editAdmins()
+			g := *p.group
+			g.SelfIsAdmin = false
+			p.applyGroup(g)
+			if p.adminEditor != nil || p.memberModal != nil || p.permissions.root.Sensitive() {
+				failf("demotion kept management controls active")
+			}
+			return true
+		}})...)
 }

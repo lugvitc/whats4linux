@@ -178,7 +178,7 @@ func TestPreviewMembers(t *testing.T) {
 		}
 		return out
 	}
-	for _, c := range []struct{ n, shown, more int }{{0, 0, 0}, {1, 1, 0}, {10, 10, 0}, {11, 10, 1}, {14, 10, 4}, {1024, 10, 1014}} {
+	for _, c := range []struct{ n, shown, more int }{{0, 0, 0}, {1, 1, 0}, {6, 6, 0}, {7, 6, 1}, {10, 6, 4}, {14, 6, 8}, {1024, 6, 1018}} {
 		shown, more := PreviewMembers(mk(c.n), false)
 		if len(shown) != c.shown || more != c.more {
 			t.Errorf("n=%d: %d shown, %d more; want %d, %d", c.n, len(shown), more, c.shown, c.more)

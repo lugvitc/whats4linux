@@ -153,7 +153,7 @@ list.members-preview > row,
 listview.members-list > row {
   padding: 0;
   border-radius: 12px;
-  margin: 2px 8px;
+  margin: 0 8px;
 }
 
 /* A selection is only an AT-SPI request to open the row (a11y_nav.go). */
@@ -173,41 +173,104 @@ listview.members-list > row:hover {
   background-color: @dark_tertiary;
 }
 
-.member-row {
-  padding: 10px 12px;
-}
 
-.member-subtitle {
-  font-size: 13px;
+.info-profile.group-profile { padding: 6px 18px 18px; background: transparent; }
+.info-profile.group-profile .info-name { font-size: 24px; font-weight: 400; }
+.info-members { margin: 0 8px; }
+.info-members > .info-row { padding: 6px 14px; }
+.info-members .members-count, .member-section {
   color: @secondary;
+  font-size: 14px;
+  font-weight: 500;
 }
-
-.dark .member-subtitle {
-  color: @secondary_dark;
+.dark .info-members .members-count, .dark .member-section { color: @secondary_dark; }
+.member-row, button.member-shortcut {
+  padding: 0 10px;
+  min-height: 72px;
+  border-radius: 12px;
 }
-
+.member-title { font-size: 16px; font-weight: 400; }
+.member-subtitle { color: @secondary; margin-top: 4px; font-size: 14px; }
+.dark .member-subtitle { color: @secondary_dark; }
+button.member-shortcut {
+  margin: 0 8px;
+  border: none;
+  background: none;
+  box-shadow: none;
+}
+button.member-shortcut:hover, .member-row:hover { background: @hover; }
+.dark button.member-shortcut:hover, .dark .member-row:hover { background: @hover_dark; }
+.member-symbol { padding: 12px; border-radius: 50%; background: @hover; color: @secondary; }
+.dark .member-symbol { background: @hover_dark; color: @secondary_dark; }
+.member-symbol.positive, .dark .member-symbol.positive { background: var(--accent); color: var(--on-accent); }
 .admin-pill {
   font-size: 12px;
-  padding: 4px 12px;
-  border-radius: 9999px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 4px;
   background-color: #dcfce7;
   color: #166534;
 }
-
-.dark .admin-pill {
-  background-color: rgba(20, 83, 45, 0.3);
-  color: #c8ecc5;
+.dark .admin-pill { background-color: #103529; color: #d9fdd3; }
+menubutton.member-chevron { opacity: 0; }
+.member-row:hover menubutton.member-chevron,
+.member-row:focus-within menubutton.member-chevron,
+menubutton.member-chevron:checked { opacity: 1; }
+menubutton.member-chevron > button {
+  padding: 0;
+  margin: 0;
+  min-width: 24px;
+  min-height: 20px;
+  border: none;
+  box-shadow: none;
+  background: none;
+  color: @secondary;
 }
-
+.dark menubutton.member-chevron > button { color: @secondary_dark; }
+.member-dialog {
+  background: @panel;
+  color: @primary;
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(0,0,0,0.22);
+  padding-bottom: 10px;
+}
+.dark .member-dialog { background: #161717; color: #fafafa; }
+.member-dialog-header { min-height: 60px; padding: 0 10px; font-size: 16px; }
+.member-dialog .dialog-search { margin: 2px 20px 12px; min-height: 40px; border-radius: 22px; }
+.dark .member-dialog .dialog-search { background: #2e2e2e; }
+.member-dialog .dialog-search:focus-within { box-shadow: 0 0 0 2px var(--accent); }
+.dark .member-dialog .dialog-search:focus-within { background: #161717; }
+.member-section { padding: 20px 14px; }
+.members-list { padding: 0 6px; }
+.admin-chips { padding: 4px 22px 8px; }
+button.admin-chip-remove { background: none; border: none; padding: 2px; min-width: 26px; min-height: 26px; box-shadow: none; color: @secondary; }
+.dark button.admin-chip-remove { color: @secondary_dark; }
+button.admin-save {
+  min-width: 60px;
+  min-height: 60px;
+  margin: 22px;
+  padding: 0;
+  background: var(--accent);
+  color: var(--on-accent);
+  border-radius: 50%;
+  border: none;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.15);
+}
+button.admin-save:hover { background: #25d366; }
+checkbutton.admin-check { margin-right: 8px; }
+checkbutton.admin-check check { min-width: 16px; min-height: 16px; border-radius: 4px; }
+checkbutton.admin-check check:checked { background: var(--accent); color: var(--on-accent); }
+.member-change { padding: 10px 0; }
 button.members-more {
+  margin-left: 60px;
   min-height: 0;
   padding: 12px;
   border: none;
   border-radius: 12px;
   background: none;
   box-shadow: none;
-  font-size: 14px;
-  font-weight: 500;
+  font-size: 16px;
+  font-weight: 400;
   color: @action;
 }
 
@@ -397,7 +460,30 @@ button.info-banner-unblock:hover {
 }
 
 .group-form { padding: 20px; }
-.group-setting { min-height: 40px; }
+.group-permissions { padding: 8px 16px 18px; }
+.permission-heading { padding: 12px 10px 6px; color: @secondary; font-size: 16px; }
+.dark .permission-heading { color: @secondary_dark; }
+.group-setting { margin: 0 12px; padding: 8px 0; min-height: 43px; }
+switch.settings-switch.permission-switch {
+  min-width: 34px;
+  min-height: 24px;
+  color: @secondary;
+}
+switch.settings-switch.permission-switch:not(:checked), .dark switch.settings-switch.permission-switch:not(:checked) {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px #808383;
+}
+switch.settings-switch.permission-switch > slider {
+  min-width: 12px; min-height: 12px; margin: 6px 3px; box-shadow: none; background: #808383;
+}
+switch.settings-switch.permission-switch:checked > slider {
+  min-width: 16px; min-height: 16px; margin: 4px 1px;
+  background: white;
+}
+.dark switch.settings-switch.permission-switch:checked > slider { background: #0b141a; }
+popover.member-menu > contents { min-width: 200px; padding: 10px; }
+popover.member-menu button.member-option { padding: 0 10px; min-height: 40px; }
+popover.member-menu button.member-option .info-row-title { font-size: 15px; }
 .group-next { margin: 12px; }
 .group-description, .group-description text {
   background: transparent;

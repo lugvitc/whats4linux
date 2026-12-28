@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"go.mau.fi/whatsmeow"
@@ -13,6 +14,7 @@ import (
 type managementWA struct {
 	*communityWriteFake
 	groupWriter
+	targets     []types.JID
 	participant whatsmeow.ParticipantChange
 	request     whatsmeow.ParticipantRequestChange
 	reset       bool
@@ -21,6 +23,7 @@ type managementWA struct {
 
 func (f *managementWA) UpdateGroupParticipants(_ context.Context, _ types.JID, js []types.JID, op whatsmeow.ParticipantChange) ([]types.GroupParticipant, error) {
 	f.participant = op
+	f.targets = js
 	return []types.GroupParticipant{{JID: js[0], Error: 403}}, nil
 }
 
@@ -37,6 +40,30 @@ func (f *managementWA) SetGroupMemberAddMode(_ context.Context, _ types.JID, mod
 func (f *managementWA) GetGroupInviteLink(_ context.Context, _ types.JID, reset bool) (string, error) {
 	f.reset = reset
 	return "https://chat.whatsapp.com/abc", nil
+}
+
+func TestGroupMemberChanges(t *testing.T) {
+	b, _ := newPairedFake(t)
+	now := b.clock()
+	const id = "club@g.us"
+	const member = "123456@s.whatsapp.net"
+	b.groupNotice(id, "leave", member, now.AddDate(0, 0, -61), "Old event")
+	b.groupNotice(id, "leave", member, now.AddDate(0, 0, -59), "Alex left")
+	// The older departure should still be found on the second page.
+	for i := 1; i <= 100; i++ {
+		b.groupNotice(id, "join", member, now.Add(-time.Duration(i)*time.Minute), "Alex joined")
+	}
+	b.groupNotice(id, "leave", member, now, "Lee removed Alex")
+	b.groupNotice("another@g.us", "leave", member, now, "Other chat")
+	events, err := b.GroupMemberChanges(context.Background(), id)
+	if err != nil || len(events) != 2 || events[0].Text != "Lee removed Alex" || events[1].Text != "Alex left" {
+		t.Fatalf("member history: %v, %d events", err, len(events))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := b.GroupMemberChanges(ctx, id); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled history: %v", err)
+	}
 }
 
 func TestManageGroup(t *testing.T) {
@@ -91,6 +118,26 @@ func TestManageGroup(t *testing.T) {
 		failed, err := b.ChangeGroup(ctx, id, model.GroupChange{Action: action, Members: []string{who}})
 		if err != nil || failed != 1 || client.participant != want {
 			t.Fatalf("%s, failure count %d err %v", client.participant, failed, err)
+		}
+	}
+	const second = "234567@s.whatsapp.net"
+	g.Members = append(g.Members, model.Member{JID: second})
+	cache()
+	client.targets = nil
+	for _, action := range []model.GroupAction{model.PromoteMember, model.DemoteMember} {
+		_, err := b.ChangeGroup(ctx, id, model.GroupChange{Action: action, Members: []string{who, other}})
+		if !errors.Is(err, model.ErrNotAllowed) || client.targets != nil {
+			t.Fatalf("included the owner in a bulk change: %v", err)
+		}
+	}
+	if _, err := b.ChangeGroup(ctx, id, model.GroupChange{Action: model.RemoveMember, Members: []string{who, second}}); !errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("bulk removal should be rejected: %v", err)
+	}
+	for action, want := range map[model.GroupAction]whatsmeow.ParticipantChange{model.PromoteMember: "promote", model.DemoteMember: "demote"} {
+		cache()
+		failed, err := b.ChangeGroup(ctx, id, model.GroupChange{Action: action, Members: []string{who, second}})
+		if err != nil || failed != 1 || client.participant != want || len(client.targets) != 2 || client.targets[1].String() != second {
+			t.Fatalf("role change %s: failed %d, targets %v, err %v", want, failed, client.targets, err)
 		}
 	}
 	for action, want := range map[model.GroupAction]whatsmeow.ParticipantRequestChange{model.ApproveMember: "approve", model.RejectMember: "reject"} {

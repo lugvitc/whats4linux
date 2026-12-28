@@ -172,7 +172,8 @@ func (b *Backend) ChangeGroup(ctx context.Context, id string, change model.Group
 		err = w.SetGroupJoinApprovalMode(ctx, j, change.Enabled)
 	case model.ApproveMember, model.RejectMember, model.AddMembers, model.RemoveMember, model.PromoteMember, model.DemoteMember:
 		targets, e := groupTargets(change.Members, b.self())
-		if e != nil || (change.Action != model.AddMembers && len(targets) != 1) {
+		bulk := change.Action == model.AddMembers || change.Action == model.PromoteMember || change.Action == model.DemoteMember
+		if e != nil || (!bulk && len(targets) != 1) {
 			return 0, model.ErrInvalid
 		}
 		if change.Action == model.RejectMember || change.Action == model.ApproveMember {
@@ -184,10 +185,18 @@ func (b *Backend) ChangeGroup(ctx context.Context, id string, change model.Group
 		} else {
 			op := whatsmeow.ParticipantChangeAdd
 			if change.Action != model.AddMembers {
-				target := b.canon(targets[0]).String()
-				i := slices.IndexFunc(g.Members, func(m model.Member) bool { return m.JID == target })
-				if i < 0 || g.Members[i].IsSuperAdmin || target == g.OwnerJID {
-					return 0, model.ErrNotAllowed
+				// Validate the entire selection before sending a role change.
+				// A phone JID and its LID can refer to the same member.
+				eligible := make(map[string]bool, len(g.Members))
+				for _, m := range g.Members {
+					eligible[m.JID] = !m.IsSuperAdmin && m.JID != g.OwnerJID
+				}
+				for _, j := range targets {
+					target := b.canon(j).String()
+					if !eligible[target] || b.self().has(b.canon(j)) {
+						return 0, model.ErrNotAllowed
+					}
+					delete(eligible, target)
 				}
 				switch change.Action {
 				case model.RemoveMember:
@@ -291,4 +300,43 @@ func (b *Backend) GroupsInCommon(ctx context.Context, id string) ([]model.Chat, 
 	}
 	slices.SortFunc(groups, func(a, b model.Chat) int { return strings.Compare(foldName(a.Name), foldName(b.Name)) })
 	return groups, nil
+}
+
+// GroupMemberChanges reads locally synced leave/removal notices without
+// paging the chat, changing unread state or asking for contact profiles.
+func (b *Backend) GroupMemberChanges(ctx context.Context, id string) ([]model.Message, error) {
+	if _, err := parseGroupJID(id); err != nil {
+		return nil, err
+	}
+	ctx, done, err := b.op(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	st := b.st()
+	cutoff := b.clock().AddDate(0, 0, -60)
+	var out []model.Message
+	var cursor *model.Cursor
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		page, err := st.GalleryMessages(id, []model.MessageKind{model.KindGroupNotice}, false, 100, cursor)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range page {
+			if m.At.Before(cutoff) {
+				return out, nil
+			}
+			if strings.HasPrefix(m.ID, "group-notice:") && strings.Contains(m.ID, ":leave:") {
+				out = append(out, m)
+			}
+		}
+		if len(page) < 100 {
+			return out, nil
+		}
+		m := page[len(page)-1]
+		cursor = &model.Cursor{At: m.At, ID: m.ID, Seq: m.Seq}
+	}
 }
