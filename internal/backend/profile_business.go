@@ -131,6 +131,7 @@ func parseBusinessProfile(resp *waBinary.Node) (model.BusinessProfile, error) {
 	}
 	cover := profile.GetChildByTag("cover_photo")
 	out.CoverPhotoID = validUTF8(cover.AttrGetter().OptionalString("id"))
+	out.CoverPhotoDirectPath = validUTF8(cover.AttrGetter().OptionalString("direct_path"))
 	hours := profile.GetChildByTag("business_hours")
 	out.BusinessHoursTimeZone = validUTF8(hours.AttrGetter().OptionalString("timezone"))
 	configs := hours.GetChildrenByTag("business_hours_config")
@@ -257,4 +258,16 @@ func (b *Backend) UpdateBusinessProfile(ctx context.Context, update model.Busine
 		return bizError(err, "update business profile failed")
 	}
 	return nil
+}
+
+// CoverPhotoPath returns a local cached path for a business cover photo.
+// The real WhatsApp cover-photo download protocol is not fully known here
+// (the profile exposes cover_photo id/direct_path but not the full media
+// key/hash set needed for safe decryption), so this returns "" unless a
+// future implementation can download it. The fake backend returns a local
+// fixture path.
+func (b *Backend) CoverPhotoPath(coverPhotoID, directPath string) (string, error) {
+	_ = coverPhotoID
+	_ = directPath
+	return "", nil
 }

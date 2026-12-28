@@ -94,6 +94,7 @@ type BusinessProfile struct {
 	Email                 string
 	Websites              []string
 	CoverPhotoID          string
+	CoverPhotoDirectPath  string
 	Categories            []BusinessCategory
 	BusinessHoursTimeZone string
 	BusinessHours         []BusinessHoursConfig
