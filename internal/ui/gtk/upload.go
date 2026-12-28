@@ -190,7 +190,9 @@ func (k *chatController) timelineRows() []view.Row {
 			continue
 		}
 		if s, ok := k.sentUploads[r.Msg.ID]; ok {
-			r.Key, r.AlbumID = k.rowKey(r.Msg.ID), cmp.Or(s.batch, r.AlbumID)
+			// A known standalone upload keeps its own row even when history
+			// without album IDs would group it with a neighbour.
+			r.Key, r.AlbumID = k.rowKey(r.Msg.ID), cmp.Or(s.batch, r.AlbumID, s.id)
 		} else if j := k.upload(r.Msg.ID); j != nil {
 			r.AlbumID = j.batch
 		}
