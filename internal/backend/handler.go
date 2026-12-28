@@ -109,21 +109,31 @@ func (b *Backend) handleMessage(v *events.Message) {
 			return
 		}
 	}
-	if enc := v.Message.GetSecretEncryptedMessage(); enc.GetSecretEncType() == waE2E.SecretEncryptedMessage_MESSAGE_EDIT {
-		wc := b.client()
-		if wc == nil || enc.GetTargetMessageKey().GetID() == "" {
+	if enc := v.Message.GetSecretEncryptedMessage(); enc != nil {
+		switch enc.GetSecretEncType() {
+		case waE2E.SecretEncryptedMessage_MESSAGE_EDIT:
+			wc := b.client()
+			if wc == nil || enc.GetTargetMessageKey().GetID() == "" {
+				return
+			}
+			content, err := wc.DecryptSecretEncryptedMessage(b.ctx, v)
+			if err != nil {
+				b.log.Warnf("decrypt message edit %s: %v", v.Info.ID, err)
+				return
+			}
+			info := v.Info
+			info.ID = enc.GetTargetMessageKey().GetID()
+			c := asEdit(convert(info, content, b.canon))
+			c.raw = v
+			b.apply(c, true)
+			return
+		case waE2E.SecretEncryptedMessage_EVENT_EDIT:
+			b.applyEventEdit(v, enc)
 			return
 		}
-		content, err := wc.DecryptSecretEncryptedMessage(b.ctx, v)
-		if err != nil {
-			b.log.Warnf("decrypt message edit %s: %v", v.Info.ID, err)
-			return
-		}
-		info := v.Info
-		info.ID = enc.GetTargetMessageKey().GetID()
-		c := asEdit(convert(info, content, b.canon))
-		c.raw = v
-		b.apply(c, true)
+	}
+	if resp := v.Message.GetEncEventResponseMessage(); resp != nil {
+		b.applyEventResponse(v, resp)
 		return
 	}
 	c := convert(v.Info, v.Message, b.canon)

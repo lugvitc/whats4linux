@@ -14,6 +14,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"go.mau.fi/whatsmeow/util/gcmutil"
 	"go.mau.fi/whatsmeow/util/hkdfutil"
 	"google.golang.org/protobuf/proto"
@@ -431,4 +432,161 @@ func (b *Backend) sendEncryptedEventEdit(ctx context.Context, client waClient, c
 		},
 	}, whatsmeow.SendRequestExtra{})
 	return err
+}
+
+func (b *Backend) applyEventEdit(v *events.Message, enc *waE2E.SecretEncryptedMessage) {
+	wc := b.client()
+	if wc == nil || enc.GetTargetMessageKey().GetID() == "" {
+		return
+	}
+	content, err := wc.DecryptSecretEncryptedMessage(b.ctx, v)
+	if err != nil {
+		b.log.Warnf("decrypt event edit %s: %v", v.Info.ID, err)
+		return
+	}
+	em := content.GetEventMessage()
+	if em == nil {
+		return
+	}
+	chatID := v.Info.Chat.String()
+	eventID := enc.GetTargetMessageKey().GetID()
+	st := b.st()
+	if st == nil {
+		return
+	}
+	existing, err := st.Event(chatID, eventID)
+	if errors.Is(err, store.ErrNotFound) {
+		// create a minimal record so the edit is not lost
+		existing = model.CalendarEvent{ID: eventID, ChatID: chatID}
+	} else if err != nil {
+		b.log.Warnf("load event for edit %s/%s: %v", chatID, eventID, err)
+		return
+	}
+	existing.Title = strings.TrimSpace(em.GetName())
+	existing.Description = strings.TrimSpace(em.GetDescription())
+	if loc := em.GetLocation(); loc != nil {
+		existing.Location = strings.TrimSpace(loc.GetName())
+	}
+	existing.StartAt = time.Unix(em.GetStartTime(), 0)
+	if end := em.GetEndTime(); end > 0 {
+		existing.EndAt = time.Unix(end, 0)
+	} else {
+		existing.EndAt = time.Time{}
+	}
+	existing.IsCall = em.GetIsScheduleCall()
+	existing.Canceled = em.GetIsCanceled()
+	if err := st.SaveEvent(existing); err != nil {
+		b.log.Warnf("save edited event %s/%s: %v", chatID, eventID, err)
+		return
+	}
+	if msg, merr := st.Message(chatID, eventID); merr == nil {
+		msg.Text = existing.Title
+		cp := existing
+		msg.Event = &cp
+		_ = st.SaveMessage(msg)
+		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}, Message: &msg})
+	} else {
+		b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}})
+	}
+	b.publishChatUpdate(chatID)
+}
+
+func (b *Backend) applyEventResponse(v *events.Message, resp *waE2E.EncEventResponseMessage) {
+	key := resp.GetEventCreationMessageKey()
+	if key == nil || key.GetID() == "" {
+		return
+	}
+	wc := b.client()
+	if wc == nil {
+		return
+	}
+	chatID := v.Info.Chat.String()
+	eventID := key.GetID()
+	ownID := wc.DeviceStore().GetJID().ToNonAD()
+	if ownID.IsEmpty() {
+		return
+	}
+	// Determine original sender from key.
+	var origSender types.JID
+	if key.GetFromMe() {
+		origSender = ownID
+	} else if v.Info.Chat.Server == types.GroupServer || v.Info.Chat.Server == types.BroadcastServer {
+		p, err := types.ParseJID(key.GetParticipant())
+		if err != nil {
+			return
+		}
+		origSender = p
+	} else {
+		p, err := types.ParseJID(key.GetRemoteJID())
+		if err != nil {
+			return
+		}
+		origSender = p
+	}
+	origSender = origSender.ToNonAD()
+	baseEncKey, storedOrigSender, err := wc.DeviceStore().MsgSecrets.GetMessageSecret(b.ctx, v.Info.Chat, origSender, eventID)
+	if err != nil || baseEncKey == nil {
+		b.log.Debugf("event response secret missing for %s/%s: %v", chatID, eventID, err)
+		return
+	}
+	if !storedOrigSender.IsEmpty() {
+		origSender = storedOrigSender.ToNonAD()
+	}
+	modSender := v.Info.Sender.ToNonAD()
+	modSenderStr := modSender.String()
+	origSenderStr := origSender.String()
+	useCaseSecret := make([]byte, 0, len(eventID)+len(origSenderStr)+len(modSenderStr)+len(whatsmeow.EncSecretEventResponse))
+	useCaseSecret = append(useCaseSecret, eventID...)
+	useCaseSecret = append(useCaseSecret, origSenderStr...)
+	useCaseSecret = append(useCaseSecret, modSenderStr...)
+	useCaseSecret = append(useCaseSecret, whatsmeow.EncSecretEventResponse...)
+	secretKey := hkdfutil.SHA256(baseEncKey, nil, useCaseSecret, 32)
+	additionalData := fmt.Appendf(nil, "%s\x00%s", eventID, modSenderStr)
+	plaintext, err := gcmutil.Decrypt(secretKey, resp.GetEncIV(), resp.GetEncPayload(), additionalData)
+	if err != nil {
+		b.log.Warnf("decrypt event response %s/%s: %v", chatID, eventID, err)
+		return
+	}
+	var r waE2E.EventResponseMessage
+	if err := proto.Unmarshal(plaintext, &r); err != nil {
+		b.log.Warnf("decode event response %s/%s: %v", chatID, eventID, err)
+		return
+	}
+	st := b.st()
+	if st == nil {
+		return
+	}
+	// Only our own RSVP echo can be applied accurately with existing store API.
+	if modSender != ownID {
+		// For other participants we can't reliably adjust counts without per-user state.
+		// Publish update so UI refreshes event if it has it.
+		if ce, err := st.Event(chatID, eventID); err == nil {
+			if ch, cerr := st.Chat(chatID); cerr == nil {
+				ce.ChatName = ch.Name
+			}
+			b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}})
+			_ = ce
+		}
+		return
+	}
+	var rsvp model.EventRSVP
+	switch r.GetResponse() {
+	case waE2E.EventResponseMessage_GOING:
+		rsvp = model.EventRSVPGoing
+	case waE2E.EventResponseMessage_NOT_GOING:
+		rsvp = model.EventRSVPDeclined
+	case waE2E.EventResponseMessage_MAYBE:
+		rsvp = model.EventRSVPMaybe
+	default:
+		rsvp = model.EventRSVPNone
+	}
+	ce, err := st.SetEventRSVP(chatID, eventID, rsvp)
+	if err != nil {
+		b.log.Warnf("apply self event response %s/%s: %v", chatID, eventID, err)
+		return
+	}
+	if ch, cerr := st.Chat(chatID); cerr == nil {
+		ce.ChatName = ch.Name
+	}
+	b.publish(model.Event{Type: model.EventMessageUpdate, ChatID: chatID, MessageIDs: []string{eventID}})
 }
