@@ -2,7 +2,7 @@ package store
 
 // schemaVersion is stored in PRAGMA user_version. Open refuses databases
 // written by a newer schema and upgrades older ones with migrations.
-const schemaVersion = 17
+const schemaVersion = 18
 
 // schemaSQL is the version 1 data.db schema. Message-scoped auxiliary tables
 // keep the columns of their predecessors in internal/query, re-keyed on
@@ -262,11 +262,37 @@ CREATE INDEX IF NOT EXISTS sticker_sources ON message_media(file_sha256) WHERE t
 ) WITHOUT ROWID;`,
 	// 16: remember whether a call was a video call.
 	`ALTER TABLE call_history ADD COLUMN video INTEGER NOT NULL DEFAULT 0;`,
-	// 17: index messages.seq (MAX(seq) in Open) and pending outgoing sends
-	// (MarkInterruptedSends) so startup never full-scans large histories.
-	`CREATE INDEX IF NOT EXISTS messages_max_seq ON messages(seq);
-CREATE INDEX IF NOT EXISTS messages_pending_send ON messages(status) WHERE from_me = 1 AND status = 0;`,
+	// 17: only outgoing messages with StatusPending need recovery.
+	`CREATE INDEX IF NOT EXISTS messages_pending_send ON messages(status) WHERE ` + pendingSendWhere + `;`,
+	// 18: the first v17 builds also indexed every message just to read MAX(seq).
+	// Seed the counter once, then retire that index. Inserts and filling a
+	// legacy NULL sequence advance the counter in the message transaction.
+	// Removing a message must never move the counter backwards.
+	`CREATE TABLE IF NOT EXISTS message_sequence (
+  id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL
+);
+INSERT INTO message_sequence VALUES (1, (SELECT COALESCE(MAX(seq), 0) FROM messages))
+ON CONFLICT(id) DO UPDATE SET value = MAX(value, excluded.value);
+DROP INDEX IF EXISTS messages_max_seq;
+CREATE TRIGGER IF NOT EXISTS messages_seq_insert AFTER INSERT ON messages WHEN NEW.seq IS NOT NULL
+BEGIN
+  UPDATE message_sequence SET value = NEW.seq WHERE id = 1 AND value < NEW.seq;
+END;
+CREATE TRIGGER IF NOT EXISTS messages_seq_update AFTER UPDATE OF seq ON messages
+WHEN NEW.seq IS NOT NULL AND (OLD.seq IS NULL OR OLD.seq < NEW.seq)
+BEGIN
+  UPDATE message_sequence SET value = NEW.seq WHERE id = 1 AND value < NEW.seq;
+END;
+CREATE INDEX IF NOT EXISTS messages_reply_sender ON messages(reply_to_sender) WHERE reply_to_sender IS NOT NULL;
+CREATE INDEX IF NOT EXISTS messages_lid_sender ON messages(sender_jid) WHERE ` + lidSenderWhere + `;`,
 }
+
+// Keep these predicates identical in partial indexes and their lookups.
+// StatusPending is persisted as 0. SQLite's LIKE is ASCII case-insensitive.
+const (
+	pendingSendWhere = "from_me = 1 AND status = 0"
+	lidSenderWhere   = "substr(sender_jid, -4) COLLATE NOCASE = '@lid'"
+)
 
 const (
 	addPollHideNames = "ALTER TABLE polls ADD COLUMN hide_voter_names INTEGER NOT NULL DEFAULT 0;"
