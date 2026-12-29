@@ -40,7 +40,10 @@ jobs:
         run: |
           source_dir=$(mktemp -d)
           trap 'rm -rf "$source_dir"' EXIT
-          git archive HEAD | tar -x -C "$source_dir"
+          # Vendor exactly the files buildGoModule sees, including local replacements.
+          src=$(nix eval --raw .#default.src)
+          cp -R "$src/." "$source_dir/"
+          chmod -R u+w "$source_dir"
           nix --option flake-registry "" shell --inputs-from . nixpkgs#go_latest --command bash -e -c '
             export GOTOOLCHAIN=local
             cd "$1"
@@ -72,8 +75,8 @@ jobs:
       - name: Verify Nix package
         run: |
           if ! git diff --quiet -- flake.lock package.nix; then
-            nix flake check --all-systems --no-build
-            nix flake check
+            nix flake check --all-systems --no-build --no-write-lock-file
+            nix flake check --print-build-logs --no-write-lock-file
           fi
 
       - name: Commit and push packaging updates

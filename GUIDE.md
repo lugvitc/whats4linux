@@ -18,6 +18,11 @@ use the same packaging steps. Each release includes a `SHA256SUMS` file.
   x86-64. CI launches it on Ubuntu 20.04 userspace with a virtual display.
   You still need a compatible Linux kernel, a graphical session and working
   host audio and graphics drivers.
+- **Native Linux packages** — Releases also include a Debian `.deb`, a Fedora
+  `.rpm` and an Arch `.pkg.tar.zst` for x86-64. The Fedora package needs
+  RPM Fusion Free for FFmpeg. Nightlies use package versions such as
+  `0nightly.2026.12.29-1` so a stable release installs as an upgrade. The
+  app keeps the dated build identifier shown by `whats4linux version`.
 - **Windows x64** — Run `Whats4Linux-Setup-x64.exe` for a per-user install
   with a Start Menu shortcut and an uninstaller (Settings → Apps), or extract
   `Whats4Linux-Windows-x64.zip` into a folder and run `bin/Whats4Linux.exe`.
@@ -557,6 +562,10 @@ Maintainers can use **Run workflow** on either Actions page.
   lets you choose a branch and one platform or all three. Download the
   packages from the run's Artifacts section while signed in to GitHub.
   Pull requests and pushes to `master` also run the checks.
+- **Nix** — Pull requests, pushes to `master` and manual Linux or all-platform
+  builds evaluate the flake for x86-64 and ARM64 Linux. On x86-64,
+  `nix flake check` builds the app and tray, runs the Go tests and checks
+  the installed version. Use `nix build` for the default package.
 - [Release](https://github.com/lugvitc/whats4linux/actions/workflows/release.yaml)
   builds all three platforms from the selected ref. Leave the tag as
   `nightly` to refresh the rolling prerelease, or enter a new tag such as

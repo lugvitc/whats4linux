@@ -24,6 +24,8 @@ let
   src = lib.fileset.toSource {
     root = ./.;
     fileset = lib.fileset.unions [
+      # The tray's local Go module replacement vendors the root license.
+      ./LICENSE
       ./go.mod
       ./go.sum
       ./main.go
@@ -36,7 +38,7 @@ let
       ./packaging/AppImage/AppDir
     ];
   };
-  appVendorHash = "sha256-glrx6p5Qsgqa2dQiszfwBTSVoZhnEH5JDu1tQcCgJJE=";
+  appVendorHash = "sha256-Jo2UjK/lsd7o6/rcy2dWN00rq/WNWW5PwKqDhbeLE78=";
   trayVendorHash = "sha256-dA3fMYr9ydlcXDbqhOZE87NwBa6Kmw/ybVy2hYeQl2M=";
 
   tray = buildGoLatestModule {
@@ -57,6 +59,10 @@ buildGoLatestModule {
   inherit src version doCheck;
   vendorHash = appVendorHash;
   subPackages = [ "." ];
+  ldflags = [
+    "-X=main.version=${version}"
+    "-X=main.buildType=nix"
+  ];
 
   nativeBuildInputs = [
     pkg-config
@@ -101,6 +107,14 @@ buildGoLatestModule {
       --prefix PATH : "${lib.makeBinPath [ ffmpeg ]}"
       --prefix XDG_DATA_DIRS : "${shared-mime-info}/share"
     )
+  '';
+
+  doInstallCheck = doCheck;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    test -x "$out/bin/whats4linux_tray"
+    "$out/bin/whats4linux" version | grep -F "whats4linux ${version}-nix (linux_"
+    runHook postInstallCheck
   '';
 
   passthru = { inherit tray; };

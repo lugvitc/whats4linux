@@ -70,6 +70,21 @@ jobs:
           archive: false
           if-no-files-found: error
 
+  nix:
+    name: Nix package
+    if: ${{ !inputs.variant && (!inputs.platform || inputs.platform == 'all' || inputs.platform == 'linux') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/determinate-nix-action@v3
+      - name: Evaluate both Linux architectures and build the native check
+        run: |
+          nix flake check --all-systems --no-build --no-write-lock-file
+          nix flake check --print-build-logs --no-write-lock-file
+
   native-linux:
     name: Linux package (${{ matrix.format }})
     if: ${{ inputs.variant != '' || github.event_name == 'pull_request' }}
