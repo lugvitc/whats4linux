@@ -35,9 +35,9 @@ func TestOvershootCSS(t *testing.T) {
 
 func TestScrollbarTroughCSS(t *testing.T) {
 	resets := map[string]string{
-		".main-window scrollbar":                     "",
-		".main-window scrollbar > range":             "",
-		".main-window scrollbar > range > trough":    "",
+		".main-window scrollbar":                  "",
+		".main-window scrollbar > range":          "",
+		".main-window scrollbar > range > trough": "",
 	}
 	for _, r := range cssRules(scrollCSS(t)) {
 		for _, selector := range splitCSSTop(r.selector, ',') {
