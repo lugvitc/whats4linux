@@ -70,6 +70,72 @@ jobs:
           archive: false
           if-no-files-found: error
 
+  nix:
+    name: Nix package
+    if: ${{ !inputs.variant && (!inputs.platform || inputs.platform == 'all' || inputs.platform == 'linux') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/determinate-nix-action@v3
+      - name: Evaluate both Linux architectures and build the native check
+        run: |
+          nix flake check --all-systems --no-build --no-write-lock-file
+          nix flake check --print-build-logs --no-write-lock-file
+
+  native-linux:
+    name: Linux package (${{ matrix.format }})
+    if: ${{ inputs.variant != '' || github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - format: deb
+            image: debian:forky-slim
+            artifact: Whats4Linux-Debian-amd64.deb
+          - format: rpm
+            image: fedora:45
+            artifact: Whats4Linux-Fedora-x86_64.rpm
+          - format: arch
+            image: archlinux:base-devel
+            artifact: Whats4Linux-Arch-x86_64.pkg.tar.zst
+    env:
+      FORMAT: ${{ matrix.format }}
+      IMAGE: ${{ matrix.image }}
+      ARTIFACT: ${{ matrix.artifact }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build and test the selected release commit
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          stage=$(mktemp -d)
+          chmod 755 "$stage"
+          git archive --format=tar.gz --prefix=whats4linux/ "$GITHUB_SHA" > "$stage/whats4linux.tar.gz"
+          SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$GITHUB_SHA")
+          export SOURCE_DATE_EPOCH
+          docker pull "$IMAGE"
+          docker run --rm --pull=never -v "$stage:/work" -v "$PWD/scripts:/ci:ro" \
+            -e BUILD_VERSION -e BUILD_TYPE -e GITHUB_SHA -e SOURCE_DATE_EPOCH \
+            "$IMAGE" bash /ci/build-linux-package.sh "$FORMAT" "$ARTIFACT"
+          test -s "$stage/$ARTIFACT"
+          docker run --rm --pull=never -v "$stage/$ARTIFACT:/package/$ARTIFACT:ro" -v "$PWD/scripts:/ci:ro" \
+            -e BUILD_VERSION -e BUILD_TYPE -e GITHUB_SHA \
+            "$IMAGE" bash /ci/test-linux-package.sh "$FORMAT" "/package/$ARTIFACT"
+          install -Dm644 "$stage/$ARTIFACT" "build/bin/$ARTIFACT"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: build/bin/${{ matrix.artifact }}
+          archive: false
+          if-no-files-found: error
+
   portable:
     name: AppImage on Ubuntu 20.04
     needs: linux
