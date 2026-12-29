@@ -162,19 +162,37 @@ Choose a scenario with `--fake`. Add `--screenshot` to save a PNG and
 | `m6-group-call`, `m6-group-video-call` | The same with an incoming group call |
 | `m6-voice-chat` | The same with an invitation to a voice chat |
 
-To recreate the group, community and media views in the [README](README.md), run
+### Refresh the README screenshots
+
+To regenerate the highlights and the [screenshot catalogue](README.md#screenshot-catalogue),
+run these commands from the repository root on Linux with a graphical display.
 
 ```bash
-./whats4linux --fake m3 --theme dark --select 120363025550030001@g.us \
-  --size 1280x800 --screenshot group-chat.png
-./whats4linux --fake m5 --theme dark --select 120363025550050001@g.us \
-  --show m5-community-home --size 1280x850 --screenshot communities.png
-./whats4linux --fake m4 --theme light --select 919800040001@s.whatsapp.net \
-  --show media-ready --size 1240x908 --screenshot media.png
+./scripts/build.sh
+./scripts/readme-screenshots.sh
 ```
 
-For the emoji picker, run the GTK screenshot test from the repository root
-with a display available. Use `m3-emoji-tray-light.png` from its output.
+The script uses the demo scenarios and GTK screenshot tests. It replaces the PNGs
+in `.github/screenshots/` only after every capture succeeds. Review the images
+before committing them. To use a virtual display with Xvfb and D-Bus, run
+
+```bash
+GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1200x24" ./scripts/readme-screenshots.sh
+```
+
+### Capture a single view
+
+Each `capture_demo` line in [the script](scripts/readme-screenshots.sh) lists the filename,
+scenario, theme, window size and optional arguments for one capture. For example,
+to reproduce the main screenshot from the repository root, run
+
+```bash
+./build/bin/whats4linux --fake m3 --theme dark --select 120363025550030001@g.us \
+  --size 1280x810 --screenshot group-chat.png
+```
+
+For the emoji picker, run the GTK screenshot test and use `m3-emoji-search-light.png`
+from its output.
 
 ```bash
 W4L_SHOTS_DIR="$(mktemp -d)" go test ./internal/ui/gtk/ -run '^TestEmojiShots$' -count=1 -v

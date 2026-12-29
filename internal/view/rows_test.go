@@ -247,3 +247,14 @@ func TestStatusAdvances(t *testing.T) {
 		}
 	}
 }
+
+func TestConsecutiveInvites(t *testing.T) {
+	now := time.Now()
+	a, b := msg("first", "host", false, now), msg("second", "host", false, now)
+	a.Kind, b.Kind = model.KindEvent, model.KindEvent
+	a.Event, b.Event = &model.CalendarEvent{Invite: true}, &model.CalendarEvent{Legacy: true}
+	rows := BuildRows([]model.Message{a, b}, now)
+	if len(rows) != 3 || !rows[1].LastInGroup || !rows[2].FirstInGroup {
+		t.Fatalf("missing sender on consecutive invites: %+v", rows)
+	}
+}

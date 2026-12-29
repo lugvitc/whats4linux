@@ -109,25 +109,41 @@ func (b *Backend) handleMessage(v *events.Message) {
 			return
 		}
 	}
-	if enc := v.Message.GetSecretEncryptedMessage(); enc.GetSecretEncType() == waE2E.SecretEncryptedMessage_MESSAGE_EDIT {
-		wc := b.client()
-		if wc == nil || enc.GetTargetMessageKey().GetID() == "" {
+	if enc := v.Message.GetSecretEncryptedMessage(); enc != nil {
+		switch enc.GetSecretEncType() {
+		case waE2E.SecretEncryptedMessage_MESSAGE_EDIT:
+			wc := b.client()
+			if wc == nil || enc.GetTargetMessageKey().GetID() == "" {
+				return
+			}
+			content, err := wc.DecryptSecretEncryptedMessage(b.ctx, v)
+			if err != nil {
+				b.log.Warnf("decrypt message edit %s: %v", v.Info.ID, err)
+				return
+			}
+			info := v.Info
+			info.ID = enc.GetTargetMessageKey().GetID()
+			c := asEdit(convert(info, content, b.canon))
+			c.raw = v
+			b.apply(c, true)
+			return
+		case waE2E.SecretEncryptedMessage_EVENT_EDIT:
+			b.applyEventEdit(v, enc)
 			return
 		}
-		content, err := wc.DecryptSecretEncryptedMessage(b.ctx, v)
-		if err != nil {
-			b.log.Warnf("decrypt message edit %s: %v", v.Info.ID, err)
-			return
-		}
-		info := v.Info
-		info.ID = enc.GetTargetMessageKey().GetID()
-		c := asEdit(convert(info, content, b.canon))
-		c.raw = v
-		b.apply(c, true)
+	}
+	if resp := v.Message.GetEncEventResponseMessage(); resp != nil {
+		b.applyEventResponse(v, resp)
 		return
 	}
 	c := convert(v.Info, v.Message, b.canon)
 	c.raw = v
+	if c.op == opSkip {
+		if cover, ok := b.eventCoverFor(v); ok {
+			b.saveEventCover(cover, true)
+		}
+		return
+	}
 	if c.op == opPollVote {
 		b.handlePollVote(v, c)
 		return
@@ -159,6 +175,9 @@ func (b *Backend) apply(c converted, live bool) bool {
 			// by someone else (a group admin) needs a revoke authorizer.
 			b.log.Warnf("op %d on %s/%s by %s ignored: not the sender", c.op, m.ChatID, c.target, m.SenderID)
 			return false
+		}
+		if gerr == nil && c.op == opEdit && (orig.Kind == model.KindEvent || m.Event != nil) {
+			return !orig.Deleted && b.applyCalendarEdit(c)
 		}
 		err = gerr
 	}
@@ -235,12 +254,21 @@ func (b *Backend) saveNew(c converted, live bool) bool {
 // hooks ran and with its arrival sequence.
 func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 	m := c.msg
+	if c.event != nil && c.event.Invite {
+		c.event.HostName = m.SenderName
+		if c.raw != nil {
+			applyInviteMetadata(c.event, c.raw.SourceWebMsg.GetEventInviteAdditionalMetadata())
+		}
+	}
 	exists, err := b.st().HasMessage(m.ChatID, m.ID)
 	if err != nil {
 		b.log.Warnf("check message %s/%s: %v", m.ChatID, m.ID, err)
 		return m, false
 	}
 	if exists {
+		if c.event != nil {
+			b.restoreCalendar(c)
+		}
 		// Linked-device echoes and history can settle an interrupted send.
 		if m.FromMe && m.Status >= model.StatusSent && m.Status <= model.StatusPlayed {
 			b.advanceStatus(m.ChatID, []string{m.ID}, m.Status)
@@ -265,6 +293,9 @@ func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 		return m, false
 	}
 	m.Seq = seq // published copies carry the arrival order
+	if m.Event != nil && m.Event.Invite {
+		b.cacheInviteCover(c, m.Event)
+	}
 	if m.Kind == model.KindUnsupported {
 		// Field names only (never content): identifies the type to support.
 		b.log.Infof("unsupported message %s in %s: %v", m.ID, m.ChatID, contentFields(c.content))

@@ -325,7 +325,7 @@ func updateVoiceWAV(path string) error {
 func (k *composer) startRecording() {
 	h := k.c.host()
 	ctl := attachCtlOf(h)
-	if k.chat.ID == "" || k.recorder != nil || k.held || k.locked || k.batchSend != nil || !k.mic.Visible() {
+	if k.chat.ID == "" || k.recorder != nil || k.held || k.locked || k.batch != nil || !k.mic.Visible() {
 		return
 	}
 	if e := editBarOf(h); e != nil && e.activeFor(k.chat.ID) {

@@ -20,7 +20,9 @@ type accountProbe struct {
 func (*accountProbe) Self(context.Context) (model.Profile, error) {
 	return model.Profile{JID: "12025550138@s.whatsapp.net", Name: "Me"}, nil
 }
-func (*accountProbe) ProfileAbout(context.Context) (string, error)        { return "Available", nil }
+func (*accountProbe) ProfileAbout(context.Context) (model.ProfileAbout, error) {
+	return model.ProfileAbout{Text: "Available"}, nil
+}
 func (b *accountProbe) SetProfileName(_ context.Context, s string) error  { b.writes <- s; return nil }
 func (b *accountProbe) SetProfileAbout(_ context.Context, s string) error { b.writes <- s; return nil }
 func (b *accountProbe) SetProfilePhoto(context.Context, []byte) error {

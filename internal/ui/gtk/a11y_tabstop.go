@@ -179,7 +179,8 @@ func tabStopsFor(win *gtk.Window) *tabStops {
 	t := &tabStops{keys: keys}
 	windowTabStops[key] = t
 	keys.SetPropagationPhase(gtk.PhaseCapture)
-	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
+	// Give the window's key bindings first refusal before moving focus.
+	keys.ConnectAfter("key-pressed", func(keyval, _ uint, state gdk.ModifierType) bool {
 		return t.key(windowOf(keys.Widget()), keyval, state)
 	})
 	win.AddController(keys)

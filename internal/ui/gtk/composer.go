@@ -48,9 +48,10 @@ type composer struct {
 	view        *gtk.TextView
 	buf         *gtk.TextBuffer
 	scroll      *gtk.ScrolledWindow
+	field       *gtk.Overlay
 	placeholder *gtk.Label
 	send        *gtk.Button
-	batchSend   func() // attachment editor temporarily owns the send button
+	batch       *attachmentBatch // borrows the field and Send while open
 	popup       *mentionPopup
 	emojiPop    *emojiPopup
 	preedit     bool
@@ -127,6 +128,7 @@ func newComposer(c *Context) *composer {
 	k.scroll.VAdjustment().ConnectChanged(k.capHeight)
 
 	field := gtk.NewOverlay()
+	k.field = field
 	field.SetChild(k.scroll)
 	field.SetHExpand(true)
 	field.SetVAlign(gtk.AlignCenter)
@@ -155,10 +157,6 @@ func newComposer(c *Context) *composer {
 	k.send.SetCursorFromName("pointer")
 	k.send.SetTooltipText(i18n.T("Send"))
 	k.send.ConnectClicked(func() {
-		if k.batchSend != nil {
-			k.batchSend()
-			return
-		}
 		if k.recorder != nil {
 			k.finishRecording()
 			return
@@ -373,9 +371,13 @@ func (k *composer) syncControls(t string) {
 		k.placeholder.SetVisible(t == "")
 		// Invalidate the whole field when swapping the overlay for text.
 		// The placeholder extends above and beyond the first typed glyph.
-		k.controls.QueueDraw()
+		if k.batch != nil {
+			k.batch.caption.QueueDraw()
+		} else {
+			k.controls.QueueDraw()
+		}
 	}
-	if k.batchSend != nil {
+	if k.batch != nil {
 		return
 	}
 	ready := k.sendEnabled(t)
@@ -388,20 +390,33 @@ func (k *composer) syncControls(t string) {
 	k.clock.SetVisible(timer && k.hasText && !recording && hasDisappearingTimer(k.chat))
 }
 
-// borrowSend moves the existing chat send control into the attachment
-// editor, with its click routed to the batch until returnSend.
-func (k *composer) borrowSend(send func()) *gtk.Button {
+// Keep the text buffer, mention tags, popovers and paste handlers together
+// when switching from a chat draft to an attachment caption.
+func (k *composer) borrowForBatch(b *attachmentBatch) {
 	k.cancelRecording()
+	k.hideSuggestions()
+	k.typing.stop()
+	k.batch = b
+	k.controls.Remove(k.field)
+	k.placeholder.SetText(i18n.T("Add a caption"))
+	b.caption.Append(k.field)
 	k.row.Remove(k.send)
 	k.send.SetVisible(true)
-	k.batchSend = send
 	k.send.SetSensitive(true)
-	return k.send
+	k.send.SetTooltipText(i18n.T("Send attachments"))
 }
 
-func (k *composer) returnSend() {
-	k.batchSend = nil
+func (k *composer) returnFromBatch() {
+	b := k.batch
+	k.batch = nil
+	k.typing.stop()
+	k.hideSuggestions()
+	b.caption.Remove(k.field)
+	k.controls.Append(k.field)
+	k.placeholder.SetText(i18n.T("Type a message"))
+	k.send.SetTooltipText(i18n.T("Send"))
 	k.row.Append(k.send)
+	k.setText(b.draft)
 	k.sync()
 }
 
@@ -430,6 +445,10 @@ func (k *composer) edited() {
 }
 
 func (k *composer) submit() {
+	if k.batch != nil {
+		k.batch.sendAll()
+		return
+	}
 	t := k.text()
 	if k.held || k.locked || !k.sendEnabled(t) || k.onSend == nil {
 		return
@@ -473,7 +492,7 @@ func (k *composer) focus() { k.view.GrabFocus() }
 // setChat switches the composer to chat: the previous chat gets "paused" if
 // we were typing there, and its member list is dropped.
 func (k *composer) setChat(chat model.Chat) {
-	if k.placeholder != nil {
+	if k.placeholder != nil && k.batch == nil {
 		if isChannelID(chat.ID) {
 			k.placeholder.SetText(i18n.T("Type an update"))
 		} else {

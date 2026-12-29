@@ -23,6 +23,9 @@ func TestAttachGIFUploadQueue(t *testing.T) {
 	started := filepath.Join(t.TempDir(), "started")
 	gifFFmpegScript(t, "touch '"+started+"'\nexec sleep 60\n")
 	e := newAttachEnv(t, true, registerImagePart, registerVideoPart)
+	// Keep the GIF above the following album on screen. GTK cannot
+	// activate the cancel button while its row is outside the viewport.
+	e.v.rootBox.SetSizeRequest(-1, 860)
 	sender := &testAlbumSender{e.b, make(chan []model.AlbumItem, 2)}
 	e.ctl().deps.service = func() model.MediaService { return sender }
 	e.v.Open(chatA)
@@ -51,11 +54,13 @@ func TestAttachGIFUploadQueue(t *testing.T) {
 	pumpUntil(t, "GIF preview in the bubble", func() bool {
 		for v := range playerPartsFor(e.h).video {
 			overlay = v.ov
-			return v.pic.Paintable() != nil && v.ov.job == job && v.ov.busy.Visible()
+			return v.pic.Paintable() != nil && v.ov.job == job && v.ov.busy.Mapped()
 		}
 		return false
 	})
-	overlay.busy.Activate()
+	if !overlay.busy.Activate() {
+		t.Fatal("GIF cancel button inactive")
+	}
 	pumpUntil(t, "the photos after it", func() bool { return len(k.uploads) == 0 })
 	if items := <-sender.sent; len(items) != 2 || items[0].Attachment.Path != two || items[1].Attachment.Path != three {
 		t.Fatalf("album %+v", items)
