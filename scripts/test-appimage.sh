@@ -10,8 +10,13 @@ cd "$work"
 export APPDIR="$work/squashfs-root"
 export FONTCONFIG_FILE="$APPDIR/usr/share/fonts.conf"
 cd "$APPDIR"
-test -f .DirIcon
-test -f net.lugvitc.whats4linux.desktop
+appid=net.lugvitc.whats4linux
+test -s .DirIcon
+grep -Fxq "Icon=$appid" "$appid.desktop"
+grep -Fxq 'StartupWMClass=whats4linux' "$appid.desktop"
+test -s usr/share/icons/hicolor/index.theme
+test ! -e usr/share/icons/hicolor/hicolor
+cmp .DirIcon "usr/share/icons/hicolor/512x512/apps/$appid.png"
 usr/bin/ffmpeg -v error -f lavfi -i sine=duration=0.1 -c:a libopus test.ogg
 test -s test.ogg
 usr/bin/ffmpeg -v error -f lavfi -i color=size=64x64:duration=0.1 -c:v libx264 test.mp4

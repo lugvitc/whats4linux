@@ -7,4 +7,4 @@ Icon=net.lugvitc.whats4linux
 Terminal=false
 Categories=Network;InstantMessaging;Chat;
 StartupNotify=true
-StartupWMClass=net.lugvitc.whats4linux
+StartupWMClass=whats4linux

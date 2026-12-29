@@ -63,6 +63,10 @@ for data in glib-2.0/schemas icons/Adwaita icons/hicolor mime X11/xkb \
     mkdir -p "$usr/share/$data"
     cp -aL "/usr/share/$data/." "$usr/share/$data/"
 done
+# The AppDir's top-level icon links to share/hicolor, outside GTK's theme path.
+# A cache copied from the build host won't include the bundled icon.
+install -Dm644 -t "$usr/share/icons/hicolor/512x512/apps" "$app/net.lugvitc.whats4linux.png"
+rm -f "$usr/share/icons/hicolor/icon-theme.cache"
 glib-compile-schemas "$usr/share/glib-2.0/schemas"
 cp /etc/ssl/certs/ca-certificates.crt "$usr/share/"
 # Preserve distribution license notices for bundled dependencies.
