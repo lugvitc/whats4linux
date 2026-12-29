@@ -1,7 +1,7 @@
 pkgname=whats4linux-git
 pkgver=r1449.637382a
 pkgrel=1
-pkgdesc='An unofficial GTK 4 WhatsApp client for Linux'
+pkgdesc='Desktop messaging and calling client built with GTK 4'
 arch=('x86_64')
 url='https://github.com/lugvitc/whats4linux'
 license=('AGPL-3.0-or-later')

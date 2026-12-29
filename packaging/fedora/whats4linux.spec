@@ -3,7 +3,7 @@
 Name:           whats4linux
 Version:        %{?w4l_version}%{!?w4l_version:0.0.0}
 Release:        %{?w4l_release}%{!?w4l_release:1}%{?dist}
-Summary:        Unofficial GTK 4 WhatsApp client
+Summary:        Desktop messaging and calling client built with GTK 4
 License:        AGPL-3.0-or-later
 URL:            https://github.com/lugvitc/whats4linux
 Source0:        whats4linux.tar.gz
@@ -35,7 +35,7 @@ Requires:       gstreamer1-plugin-libav
 Requires:       gstreamer1-plugin-gtk4
 
 %description
-A native desktop client for chatting and making calls on WhatsApp.
+Whats4Linux links to your phone for chats, media sharing and calls.
 
 %prep
 %autosetup -n whats4linux

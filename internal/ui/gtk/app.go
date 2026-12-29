@@ -35,6 +35,9 @@ var setNativeTitleBarTheme func(*gtk.ApplicationWindow, bool)
 // AppID is the GApplication identifier (single instance per session).
 const AppID = "net.lugvitc.whats4linux"
 
+// appName is the product name used by the window, sidebar and notifications.
+const appName = "Whats4Linux"
+
 // Page names of the top-level stack and the content stack.
 const (
 	PageLogin = "login"
@@ -377,7 +380,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	installPointerCursors() // hand cursor on clickable widgets (cursor.go)
 	u.window = gtk.NewApplicationWindow(app)
 	noTooltipUnderOpeningPopovers() // popover_tooltip.go
-	u.window.SetTitle(i18n.T("WhatsApp"))
+	u.window.SetTitle(appName)
 	u.window.AddCSSClass("main-window")
 	if opts.Screenshot == "" { // screenshots are exactly Width×Height
 		u.window.SetDefaultSize(fitToMonitors(opts.Width, opts.Height, displayMonitors()))
@@ -736,11 +739,10 @@ func newWelcome() gtk.Widgetter {
 	icon.SetHAlign(gtk.AlignCenter)
 	icon.SetDrawFunc(drawChatBubbleIcon)
 
-	title := gtk.NewLabel(i18n.T("WhatsApp for Linux"))
+	title := gtk.NewLabel(appName)
 	title.AddCSSClass("welcome-title")
 
-	text := gtk.NewLabel(i18n.T("Send and receive messages without keeping your phone online.\n" +
-		"Use WhatsApp on up to 4 linked devices and 1 phone."))
+	text := gtk.NewLabel(i18n.T("Select a chat or start a new conversation."))
 	text.AddCSSClass("welcome-text")
 	text.SetJustify(gtk.JustifyCenter)
 	text.SetWrap(true)

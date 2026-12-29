@@ -5,7 +5,7 @@
 <h1 align="center">Whats4Linux</h1>
 
 <p align="center">
-  <strong>A native WhatsApp client for Linux, Windows and macOS.</strong><br>
+  <strong>Native messaging and calls for Linux, Windows and macOS.</strong><br>
   Built with Go and GTK 4. No browser required.
 </p>
 
@@ -25,7 +25,7 @@
 
 ## Download
 
-Whats4Linux is an **unofficial, open-source** client in active development.
+Whats4Linux is an **independent, open-source** desktop app that connects to the WhatsApp service.
 The [nightly builds](https://github.com/lugvitc/whats4linux/releases/tag/nightly) are prereleases.
 
 | Platform | Download | First run |

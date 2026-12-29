@@ -189,17 +189,17 @@ func reportNotice(k infoKind, name string, alt bool) confirmSpec {
 		SafeDefault: true,
 	}
 	if k == infoGroup {
-		s.Body = i18n.Tf("whats4linux can't report chats. To report \"%s\", open the group in WhatsApp on your phone and report it there.", name)
+		s.Body = i18n.Tf("Whats4Linux can't report chats. To report \"%s\", open the group in WhatsApp on your phone and report it there.", name)
 		if alt {
 			s.Confirm, s.Danger = i18n.T("Exit group"), true
 		}
 		return s
 	}
 	if k == infoChannel {
-		s.Body = i18n.Tf("whats4linux can't report chats. To report \"%s\", open the channel in WhatsApp on your phone and report it there.", name)
+		s.Body = i18n.Tf("Whats4Linux can't report chats. To report \"%s\", open the channel in WhatsApp on your phone and report it there.", name)
 		return s
 	}
-	s.Body = i18n.Tf("whats4linux can't report chats. To report %s, open the chat in WhatsApp on your phone and report it there.", name)
+	s.Body = i18n.Tf("Whats4Linux can't report chats. To report %s, open the chat in WhatsApp on your phone and report it there.", name)
 	if alt {
 		s.Confirm, s.Danger = i18n.T("Block contact"), true
 	}

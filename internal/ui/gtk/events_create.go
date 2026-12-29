@@ -344,11 +344,11 @@ func openEventDialog(h *Host, chatID string, editing *model.CalendarEvent) {
 	card.Append(place)
 	callRow := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	callRow.AddCSSClass("event-call")
-	callRow.Append(eventLabel(i18n.T("WhatsApp call link"), "event-header-text"))
+	callRow.Append(eventLabel(i18n.T("Call link"), "event-header-text"))
 	call := gtk.NewSwitch()
 	call.SetVAlign(gtk.AlignCenter)
 	call.SetActive(init.JoinLink != "")
-	setAccessibleLabel(call, i18n.T("WhatsApp call link"))
+	setAccessibleLabel(call, i18n.T("Call link"))
 	callRow.Append(call)
 	card.Append(callRow)
 	linkBox, link := eventEntry(i18n.T("Paste a WhatsApp call link"), init.JoinLink, 512)
@@ -399,7 +399,7 @@ func openEventDialog(h *Host, chatID string, editing *model.CalendarEvent) {
 		if call.Active() {
 			ev.JoinLink = strings.TrimSpace(link.Text())
 			if !model.ValidCallLink(ev.JoinLink) {
-				return ev, i18n.T("Paste a voice or video link from WhatsApp Calls.")
+				return ev, i18n.T("Paste a valid WhatsApp voice or video call link.")
 			}
 			if ev.StartAt.After(time.Now().AddDate(1, 0, 0)) {
 				return ev, i18n.T("Events with call links can't be more than 1 year in the future")

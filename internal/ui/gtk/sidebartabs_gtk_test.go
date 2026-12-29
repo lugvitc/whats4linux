@@ -30,6 +30,9 @@ func TestSidebarTabsStrip(t *testing.T) {
 	isolateExtensions(t)
 	// One tab (the built-in chats): no strip, the M2 tree.
 	s, _ := newTestSidebar(t, newSidebarBackend())
+	if got := s.title.Text(); got != "Whats4Linux" {
+		t.Fatalf("initial chat list title = %q", got)
+	}
 	if s.tabStrip != nil || s.TabStripVisible() || s.tabStack != nil {
 		t.Fatal("strip with a single tab")
 	}
@@ -98,6 +101,9 @@ func TestSidebarTabsStrip(t *testing.T) {
 	}
 	// Back to chats: the list follows the current search text.
 	s.ShowTab(tabChats)
+	if got := s.title.Text(); got != "Whats4Linux" {
+		t.Fatalf("chat list title after switching tabs = %q", got)
+	}
 	if s.search.PlaceholderText() != searchPlaceholder || !s.searchBar.Visible() || s.list.query != "fam" {
 		t.Fatalf("chats tab: %q %q", s.search.PlaceholderText(), s.list.query)
 	}

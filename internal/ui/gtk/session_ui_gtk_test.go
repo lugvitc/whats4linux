@@ -63,6 +63,10 @@ func TestSessionRulesGTK(t *testing.T) {
 			return
 		}
 		app.ConnectShutdown(u.shutdown)
+		if u.window.Title() != "Whats4Linux" || !hasLabel(u.content, "Whats4Linux") {
+			fail("window and welcome pane must identify Whats4Linux")
+			return
+		}
 		deadline := time.Now().Add(20 * time.Second)
 		step := 0
 		coreglib.TimeoutAdd(20, func() bool {

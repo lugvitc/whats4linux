@@ -123,7 +123,7 @@ buildGoLatestModule {
 
   meta = {
     homepage = "https://github.com/lugvitc/whats4linux";
-    description = "An unofficial WhatsApp client for Linux";
+    description = "Desktop messaging and calling client built with GTK 4";
     license = lib.licenses.agpl3Plus;
     maintainers = with lib.maintainers; [ zstg ];
     platforms = lib.platforms.linux;

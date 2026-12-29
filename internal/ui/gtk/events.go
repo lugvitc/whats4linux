@@ -170,7 +170,7 @@ func newEventsEmptyCard(h *Host) *gtk.Box {
 	desc := i18n.T("Use the attachment menu in a chat to create an event.")
 	if h != nil {
 		if _, ok := h.Backend().(model.EventsService); !ok {
-			desc = i18n.T("WhatsApp events aren't synced on this backend yet. Events shared in your chats will appear here once supported.")
+			desc = i18n.T("Event syncing isn't available yet. Once supported, events shared in your chats will appear here.")
 		}
 	}
 	sub := gtk.NewLabel(desc)
@@ -554,7 +554,7 @@ func (t *eventsTab) showWelcome() {
 
 	desc := i18n.T("Select an event from the list to view details, guests, and links.")
 	if _, ok := t.h.Backend().(model.EventsService); !ok {
-		desc = i18n.T("WhatsApp events aren't synced on this backend yet. Events shared in your chats will appear here once supported.")
+		desc = i18n.T("Event syncing isn't available yet. Once supported, events shared in your chats will appear here.")
 	}
 	text := gtk.NewLabel(desc)
 	text.AddCSSClass("welcome-text")

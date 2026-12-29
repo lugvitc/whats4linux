@@ -21,5 +21,5 @@ Depends: ${shlibs:Depends}, ${misc:Depends},
          gstreamer1.0-plugins-base, gstreamer1.0-plugins-good,
          gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-gtk4,
          libgtk-4-media-gstreamer | libgtk-4-1 (>= 4.24)
-Description: unofficial GTK 4 WhatsApp client
- A native desktop client for chatting and making calls on WhatsApp.
+Description: desktop messaging and calling client built with GTK 4
+ Whats4Linux links to your phone for chats, media sharing and calls.

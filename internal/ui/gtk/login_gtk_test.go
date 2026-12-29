@@ -13,6 +13,9 @@ import (
 func TestLoginViewStates(t *testing.T) {
 	testUI(t)
 	l := NewLoginView(&Context{})
+	if !hasLabel(l.Root, "Link Whats4Linux") || !hasLabel(l.Root, "Open WhatsApp on your phone") {
+		t.Fatal("pairing must distinguish the desktop client from the phone app")
+	}
 	retries := 0
 	l.OnRetry = func() { retries++ }
 

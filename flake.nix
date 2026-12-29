@@ -1,5 +1,5 @@
 {
-  description = "Whats4Linux, an unofficial GTK 4 WhatsApp client";
+  description = "Whats4Linux, a desktop messaging and calling client built with GTK 4";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
