@@ -278,7 +278,7 @@ func (b *Backend) openTestSession(c waClient) (*session, error) {
 
 // loadChatCaches primes the in-memory chat sets from the store.
 func (b *Backend) loadChatCaches() {
-	chats, err := b.st().Chats()
+	chats, err := b.st().ChatKeys()
 	if err != nil {
 		b.log.Warnf("load chats: %v", err)
 		return
