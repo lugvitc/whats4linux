@@ -90,7 +90,9 @@ buildGoLatestModule {
   checkPhase = ''
     runHook preCheck
     export XDG_DATA_DIRS="${shared-mime-info}/share"
-    go test -p "$NIX_BUILD_CORES" ./...
+    # Keep socket paths short in the tests, even with a long Nix build path.
+    # Set both variables for t.TempDir and os.MkdirTemp only at test runtime.
+    go test -p "$NIX_BUILD_CORES" -exec 'env GOTMPDIR=/tmp TMPDIR=/tmp' ./...
     runHook postCheck
   '';
 
