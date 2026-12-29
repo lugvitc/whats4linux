@@ -60,8 +60,8 @@ awk '$2 == "=>" && $3 ~ /^\// {print $1, $3}' "$stage/dependencies" | sort -u |
 # GTK, GIO and media plugins also load non-ELF data at runtime.
 for data in glib-2.0/schemas icons/Adwaita icons/hicolor mime X11/xkb \
             fonts/truetype/dejavu fonts/truetype/noto; do
-    mkdir -p "$usr/share/$(dirname "$data")"
-    cp -aL "/usr/share/$data" "$usr/share/$data"
+    mkdir -p "$usr/share/$data"
+    cp -aL "/usr/share/$data/." "$usr/share/$data/"
 done
 glib-compile-schemas "$usr/share/glib-2.0/schemas"
 cp /etc/ssl/certs/ca-certificates.crt "$usr/share/"
