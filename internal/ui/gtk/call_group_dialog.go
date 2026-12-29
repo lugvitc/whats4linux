@@ -56,6 +56,7 @@ type groupCallDialog struct {
 	spaceKeys   *gtk.EventControllerKey
 	summary     *gtk.Label
 	call        *gtk.Button
+	voice       *gtk.Button // the same without video, beside it
 	avatars     *Context
 	stopAvatars context.CancelFunc
 
@@ -64,6 +65,7 @@ type groupCallDialog struct {
 	loaded     bool
 	loadErr    error
 	cancel     context.CancelFunc // of the call being placed (nil: none)
+	placing    bool               // that one has video
 	closed     bool
 }
 
@@ -204,10 +206,15 @@ func (d *groupCallDialog) build() gtk.Widgetter {
 	d.summary.SetEllipsize(pango.EllipsizeEnd)
 	d.call = gtk.NewButtonWithLabel("")
 	d.call.AddCSSClass("forward-send")
-	d.call.ConnectClicked(d.submit)
+	d.call.ConnectClicked(func() { d.submit(d.video) })
+	d.voice = gtk.NewButtonWithLabel("")
+	d.voice.AddCSSClass("poll-dialog-cancel")
+	d.voice.SetVisible(d.video)
+	d.voice.ConnectClicked(func() { d.submit(false) })
 	footer := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	footer.AddCSSClass("forward-footer")
 	footer.Append(d.summary)
+	footer.Append(d.voice)
 	footer.Append(d.call)
 
 	card := pollNewDialogBox()
@@ -413,15 +420,17 @@ func (d *groupCallDialog) render() {
 	if n > 0 {
 		d.summary.SetText(fmt.Sprintf(i18n.N("%d person", "%d people", n), n))
 	}
-	switch {
-	case placing:
-		d.call.SetLabel(i18n.T("Calling…"))
-	case d.video:
-		d.call.SetLabel(i18n.T("Video call"))
-	default:
-		d.call.SetLabel(i18n.T("Voice call"))
+	for btn, video := range map[*gtk.Button]bool{d.call: d.video, d.voice: false} {
+		switch {
+		case placing && d.placing == video:
+			btn.SetLabel(i18n.T("Calling…"))
+		case video:
+			btn.SetLabel(i18n.T("Video call"))
+		default:
+			btn.SetLabel(i18n.T("Voice call"))
+		}
+		btn.SetSensitive(ready && n >= model.MinGroupCall && !placing)
 	}
-	d.call.SetSensitive(ready && n >= model.MinGroupCall && !placing)
 	d.list.SetSensitive(!placing)
 	d.search.SetSensitive(!placing)
 	for _, r := range d.rows {
@@ -431,7 +440,7 @@ func (d *groupCallDialog) render() {
 
 // submit calls who is picked, off the main thread. Closing the dialog calls it
 // off as long as nobody rings.
-func (d *groupCallDialog) submit() {
+func (d *groupCallDialog) submit(video bool) {
 	if d.cancel != nil || d.closed || len(d.picked) < model.MinGroupCall {
 		return
 	}
@@ -447,12 +456,12 @@ func (d *groupCallDialog) submit() {
 		}
 	}
 	ctx, cancel := context.WithTimeout(callCtx(d.h), groupCallTimeout)
-	d.cancel, ctl.placing = cancel, true
+	d.cancel, d.placing, ctl.placing = cancel, video, true
 	d.errLabel.SetVisible(false)
 	d.render()
 	gen := ctl.gen
 	go func() {
-		err := gs.PlaceGroupCall(ctx, d.chat.ID, who, d.video)
+		err := gs.PlaceGroupCall(ctx, d.chat.ID, who, video)
 		cancel()
 		hostPost(d.h)(func() {
 			if gen == ctl.gen {

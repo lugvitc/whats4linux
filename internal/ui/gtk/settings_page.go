@@ -1,6 +1,6 @@
 package gtkui
 
-// The settings page (React SettingsScreen.tsx): a full page with a 480 px
+// The settings page (React SettingsScreen.tsx): a full page with a
 // left column — back arrow and "Settings", "Search settings", the profile
 // card and the list of screens — and the selected screen on the right
 // ("Settings" with a big icon while none is selected). Screens register
@@ -134,6 +134,7 @@ type settingsPage struct {
 	scroll    *gtk.ScrolledWindow
 
 	selfName, selfPhone *gtk.Label
+	profileButton       *gtk.Button
 	avatar              *Avatar
 	profileDone         bool
 	onProfile           []func()
@@ -353,7 +354,15 @@ func (p *settingsPage) buildProfile() gtk.Widgetter {
 	p.selfPhone.SetXAlign(0)
 	text.Append(p.selfPhone)
 	card.Append(text)
-	return card
+	button := gtk.NewButton()
+	p.profileButton = button
+	button.AddCSSClass("settings-profile-edit")
+	button.SetChild(card)
+	button.SetCursorFromName("pointer")
+	button.SetTooltipText(i18n.T("Edit profile"))
+	setAccessibleLabel(button, i18n.T("Edit profile"))
+	button.ConnectClicked(p.editProfile)
+	return button
 }
 
 // loadProfile fetches our name off the main thread.
@@ -467,6 +476,10 @@ func (p *settingsPage) visibleItems() []string {
 // Select shows screen id (an unknown ID is ignored).
 func (p *settingsPage) Select(id string) bool {
 	spec, ok := settingsScreens.spec(id)
+	// The profile card is pinned above the list, but opens like any category.
+	if id == "profile" {
+		spec, ok = settingsScreenSpec{ID: id, Label: "Edit profile", New: p.newProfile}, true
+	}
 	if !ok || p.closed {
 		return false
 	}
@@ -474,8 +487,11 @@ func (p *settingsPage) Select(id string) bool {
 	p.nested = nil
 	p.selected = id
 	p.shown = map[string]gtk.Widgetter{}
+	setClass(gtk.BaseWidget(p.profileButton), "selected", id == "profile")
 	if row := p.rows[id]; row != nil {
 		p.list.SelectRow(row)
+	} else {
+		p.list.UnselectAll()
 	}
 	var w gtk.Widgetter
 	safeCall("settings screen "+id, func() { w = spec.New(p.ctx()) })

@@ -31,6 +31,16 @@ func callNotificationID(id string) string { return callNotifyPrefix + id }
 type callNotice struct {
 	ID, Title, Body string
 	CallID, ChatJID string
+	Join            bool // a voice chat: one joins it
+	Quiet           bool // nothing rings
+}
+
+// answer is the label of the button that takes the call.
+func (n callNotice) answer() string {
+	if n.Join {
+		return i18n.T("Join")
+	}
+	return i18n.T("Answer")
 }
 
 // Seams: tests record notifications instead of talking to D-Bus.
@@ -39,11 +49,13 @@ var (
 		title, body := notifyPrefText(n.Title, n.Body, notifyPrefMarkup()) // the caller's name is theirs
 		gn := gio.NewNotification(title)
 		gn.SetBody(body)
-		gn.SetCategory(callNotifyCat)
-		gn.SetPriority(gio.NotificationPriorityHigh)
+		if !n.Quiet {
+			gn.SetCategory(callNotifyCat)
+			gn.SetPriority(gio.NotificationPriorityHigh)
+		}
 		gn.SetDefaultActionAndTarget("app."+actionOpenChat, glib.NewVariantString(n.ChatJID))
 		if n.CallID != "" { // it can be answered here
-			gn.AddButtonWithTarget(i18n.T("Answer"), "app."+actionCallAnswer, glib.NewVariantString(n.CallID))
+			gn.AddButtonWithTarget(n.answer(), "app."+actionCallAnswer, glib.NewVariantString(n.CallID))
 			gn.AddButtonWithTarget(i18n.T("Decline"), "app."+actionCallReject, glib.NewVariantString(n.CallID))
 		}
 		app.SendNotification(n.ID, gn)
@@ -76,7 +88,7 @@ func callNotify(h *Host, c model.Call) {
 	if chat == "" {
 		chat = c.PeerJID
 	}
-	title, body := callIncomingTitle(c.Group != nil, c.Video), callDisplayName(c, callChatName(h, c))
+	title, body := callIncomingTitle(c), callDisplayName(c, callChatName(h, c))
 	if c.Group != nil && c.Group.JID != "" {
 		body = joinNonEmpty(" · ", body, c.Group.Caller)
 	}
@@ -89,6 +101,7 @@ func callNotify(h *Host, c model.Call) {
 		Body:    body,
 		CallID:  c.ID,
 		ChatJID: chat,
+		Join:    callVoiceChat(c),
 	}
 	callSend(h, app, n)
 }

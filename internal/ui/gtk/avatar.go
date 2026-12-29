@@ -187,6 +187,10 @@ func (a *Avatar) load(gen int, reload bool) {
 // color comes from CSS (so a theme switch restyles and redraws it).
 func (a *Avatar) draw(da *gtk.DrawingArea, cr *cairo.Context, w, h int) {
 	dark := a.c != nil && a.c.Dark != nil && a.c.Dark()
+	if isChannelID(a.id) {
+		drawChannelAvatar(cr, w, h, a.id, dark)
+		return
+	}
 	r, g, b := hexRGB(view.AvatarColor(a.id, dark))
 	cx, cy := float64(w)/2, float64(h)/2
 	radius := math.Min(cx, cy)

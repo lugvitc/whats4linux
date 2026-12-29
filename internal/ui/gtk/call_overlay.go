@@ -55,6 +55,7 @@ type callOverlay struct {
 	camera     *callToggle
 	hangUp     *gtk.Button
 	cameraLine *callCameraLine
+	micLine    *callMicLine
 	people     *callPeople
 	left       *gtk.Box // Answer, Mute, camera
 
@@ -149,7 +150,11 @@ func (o *callOverlay) build() {
 	o.root.Append(o.people.root)
 
 	o.cameraLine = newCallCameraLine()
-	o.root.Append(o.cameraLine.root)
+	o.micLine = newCallMicLine()
+	lines := gtk.NewBox(gtk.OrientationHorizontal, 8) // side by side: a small window has no height for both
+	lines.Append(o.cameraLine.root)
+	lines.Append(o.micLine.root)
+	o.root.Append(lines)
 
 	// Two halves side by side, one under the other in a card too narrow for
 	// that (150 % text in a small window).
@@ -214,6 +219,7 @@ func (o *callOverlay) apply(c model.Call) {
 		o.mute.btn.SetVisible(false)
 		o.camera.btn.SetVisible(false)
 		o.cameraLine.set(cameraNone)
+		o.micLine.set(false, false)
 		o.root.SetVisible(false)
 		o.stopTimer()
 		o.stopVideoTimer()
@@ -232,7 +238,9 @@ func (o *callOverlay) apply(c model.Call) {
 	}
 	o.name.SetText(name)
 	o.status.SetText(callStatusText(c))
-	if c.Group != nil {
+	if callVoiceChat(c) {
+		setAccessibleLabel(o.root, i18n.Tf("Voice chat: %s", name))
+	} else if c.Group != nil {
 		setAccessibleLabel(o.root, i18n.Tf("Group call: %s", name))
 	} else {
 		setAccessibleLabel(o.root, i18n.Tf("Call with %s", name))
@@ -246,6 +254,13 @@ func (o *callOverlay) apply(c model.Call) {
 			}
 		}
 		return false
+	}
+	if callVoiceChat(c) {
+		o.answer.SetLabel(i18n.T("Join"))
+		o.hangUp.SetLabel(i18n.T("Leave"))
+	} else {
+		o.answer.SetLabel(i18n.T("Answer"))
+		o.hangUp.SetLabel(i18n.T("Hang up"))
 	}
 	sensitive := !o.ctl.busy
 	btns := []*gtk.Button{o.hangUp, o.mute.btn, o.camera.btn, o.answer, o.reject}
@@ -261,7 +276,7 @@ func (o *callOverlay) apply(c model.Call) {
 	}
 	toggles := callMuteVisible(c) && callVideoService(o.h) != nil
 	o.mute.btn.SetVisible(toggles)
-	o.mute.set(!c.Muted, callMuteLabel(c))
+	o.mute.set(!c.Muted && !c.MicError, callMuteLabel(c))
 	// Keep Mute sensitive while its operation is in flight so focus stays
 	// on it instead of jumping to Hang up; toggleMute guards re-entry.
 	o.mute.btn.SetSensitive(toggles && sensitive)
@@ -271,6 +286,7 @@ func (o *callOverlay) apply(c model.Call) {
 	o.camera.set(view.wanted(), view.button())
 	setClass(&o.camera.btn.Widget, "on", view.wanted())
 	news := o.cameraLine.set(view)
+	micNews := o.micLine.set(c.MicError && callMuteVisible(c), view != cameraNone)
 	asks := ""
 	if view == cameraAsks {
 		asks = view.text()
@@ -312,6 +328,9 @@ func (o *callOverlay) apply(c model.Call) {
 	}
 	if news && view != cameraNone {
 		callA11yAnnounce(o.root, view.text())
+	}
+	if micNews {
+		callA11yAnnounce(o.root, o.micLine.root.TooltipText())
 	}
 	if o.open && (c.InputID != o.devices.sel[0] || c.OutputID != o.devices.sel[1]) {
 		o.devices.sel = [2]string{c.InputID, c.OutputID}

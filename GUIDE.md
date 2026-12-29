@@ -160,20 +160,39 @@ Choose a scenario with `--fake`. Add `--screenshot` to save a PNG and
 | `m5` | Groups, communities, channels and statuses |
 | `m6`, `m6-call`, `m6-video-call` | Polls, contact cards, settings and a test call. The other two start with an incoming voice or video call. |
 | `m6-group-call`, `m6-group-video-call` | The same with an incoming group call |
+| `m6-voice-chat` | The same with an invitation to a voice chat |
 
-To recreate the group, community and media views in the [README](README.md), run
+### Refresh the README screenshots
+
+To regenerate the highlights and the [screenshot catalogue](README.md#screenshot-catalogue),
+run these commands from the repository root on Linux with a graphical display.
 
 ```bash
-./whats4linux --fake m3 --theme dark --select 120363025550030001@g.us \
-  --size 1280x800 --screenshot group-chat.png
-./whats4linux --fake m5 --theme dark --select 120363025550050001@g.us \
-  --show m5-community-home --size 1280x850 --screenshot communities.png
-./whats4linux --fake m4 --theme light --select 919800040001@s.whatsapp.net \
-  --show media-ready --size 1240x908 --screenshot media.png
+./scripts/build.sh
+./scripts/readme-screenshots.sh
 ```
 
-For the emoji picker, run the GTK screenshot test from the repository root
-with a display available. Use `m3-emoji-tray-light.png` from its output.
+The script uses the demo scenarios and GTK screenshot tests. It replaces the PNGs
+in `.github/screenshots/` only after every capture succeeds. Review the images
+before committing them. To use a virtual display with Xvfb and D-Bus, run
+
+```bash
+GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1200x24" ./scripts/readme-screenshots.sh
+```
+
+### Capture a single view
+
+Each `capture_demo` line in [the script](scripts/readme-screenshots.sh) lists the filename,
+scenario, theme, window size and optional arguments for one capture. For example,
+to reproduce the main screenshot from the repository root, run
+
+```bash
+./build/bin/whats4linux --fake m3 --theme dark --select 120363025550030001@g.us \
+  --size 1280x810 --screenshot group-chat.png
+```
+
+For the emoji picker, run the GTK screenshot test and use `m3-emoji-search-light.png`
+from its output.
 
 ```bash
 W4L_SHOTS_DIR="$(mktemp -d)" go test ./internal/ui/gtk/ -run '^TestEmojiShots$' -count=1 -v
@@ -223,9 +242,81 @@ every notification daemon serves. Set `GNOTIFICATION_BACKEND` (`gtk`,
   set disappearing messages or leave. Admins can delete other members'
   messages for everyone. Contact info includes blocking and unblocking.
   Reporting chats is unsupported.
-- **Browse updates.** Open Channels or view text, photo and video updates
-  in Status. Viewed updates stay grey after a restart. Status view receipts
+- **Discover channels.** Open Channels to search your followed channels.
+  Choose **Explore channels** to browse by region and category or search
+  the public directory. Open a result to preview its posts. Choose **Follow**
+  to add it to your list or use the channel menu to unfollow. To start your
+  own channel, choose **+** and then **Create channel**.
+- **Read channel updates.** Click a channel name for the full follower
+  count. Use the bell to mute a channel you follow. Choose **Select updates**
+  from the channel menu to star, forward or download selected updates.
+- **Manage your channel.** Open **Channel info** to change the name, photo
+  or description. **Channel settings** lets you choose which reactions
+  followers can send. Use **Share channel link** to copy the link, display
+  a QR code or choose recipients. **Add to status** opens a draft for review.
+- **Browse updates.** View text, photo and video updates in Status. Viewed
+  updates stay grey after a restart. Status view receipts
   follow your read receipt setting.
+
+### Forward several messages
+
+Choose **Forward** on a message to select it, or open the chat menu and
+choose **Select messages**. You can also start by dragging vertically in
+the empty space beside a bubble, or by holding **Ctrl** (**⌘** on macOS)
+while clicking a message.
+
+Click to toggle individual messages. Drag across rows or **Shift-click**
+to select a range. Drag from a checked row to clear a range. The bottom
+bar also lets you star, download or delete selected messages.
+
+Choose the **Forward** arrow, then search by name or phone number. Click
+or drag across recipients and review their names before pressing **Send**.
+Messages go in conversation order to up to five chats. If any message has
+been forwarded many times, you can choose one chat. **Esc** closes the
+picker and keeps the selection. Press **Esc** again to return to the chat.
+
+### Work with a conversation
+
+Open the ⋮ menu in a chat to mute notifications for a set time, change the
+chat colour, add it to favourites or update a synced custom list. Chat
+colours and favourite overrides stay on this device. **Close chat** keeps
+your draft. In a group, **Add member** checks your permissions before
+opening the contact picker.
+
+**Export chat** saves the available local history as a text file without
+media. **Clear chat** asks for confirmation and lets you keep starred
+messages. It clears local history and cached attachments on this device.
+Chat lock and app lock are unavailable in the desktop client.
+
+Open a person's profile from a group to **Message** that person directly
+or start a **Voice** or **Video** call on supported builds.
+
+### Message an unsaved number
+
+Open **New chat** and select the keypad in the top right. Enter the phone
+number, including the country code for international numbers, and choose
+**Start chat**. You can also paste a number into chat search and choose
+**Chat with this number**. Opening the chat saves no contact and sends no message.
+
+In a direct chat, the header shows **online** or **last seen** when WhatsApp
+shares that information. Typing and recording take priority. **Contact info**
+lists groups you have in common from the latest synced membership data.
+
+### Create and manage a group
+
+Choose **New chat → New group** or **⋮ → New group**. Select members, choose
+**Next**, then enter a name and optionally choose a photo. Review **Group
+permissions** before choosing **Create group**.
+
+Open **Group info** by clicking the conversation title. When allowed, use the
+pencil buttons to edit the group name or description, and the photo button
+to change or remove its picture. Use **Add member** to select more contacts.
+
+Admins can manage who edits group settings, sends messages and adds members
+under **Group permissions**. Turn on **Approve new members** to review join
+requests under **Pending members**. Use the menu beside a member to promote,
+demote or remove them. **Invite via link** shows a QR code and a copyable link.
+Resetting the link invalidates both the previous link and its QR code.
 
 ### Voice and video calls
 
@@ -247,15 +338,34 @@ and your camera stays off until you turn it on. While it is on, the card says
 **Your camera is on**, also above Settings and other full pages.
 **Turn camera off** or hanging up releases the camera.
 
+If no microphone works, the call goes on: you hear the others, and the card
+says that they can't hear you. Plug one in and choose it from the list to be
+heard.
+
 Video needs FFmpeg on `PATH`. Without it, or if the camera cannot be used, the
 card says so and the call goes on. On Linux, `W4L_CAMERA_DEVICE=/dev/video2`
 picks another camera.
 
+### Voice chats
+
+Press **Voice chat** in the header of a group to start one. Nobody's phone
+rings: the members see it in the group and join when they like. The card says
+how many are in it. It stays open for an hour while you are alone.
+
+When somebody else starts a voice chat, you get a notification without a
+ringtone, or none in a muted group. Join it on your phone: as far as we know,
+WhatsApp lets linked devices like this app join only when somebody in the
+voice chat invites them. The card then shows a **Join** button.
+
+WhatsApp refuses to start a voice chat in a large group from here. The app
+says so. Start it on your phone, or call some of the members instead (below).
+
 ### Group calls
 
-Call from the header of a group, choose whom to ring and press **Voice call**
-or **Video call**. A call can ring up to 31 people. When a group call comes in,
-the card names the group and who is calling.
+A group call rings the people you choose. Press the camera button in the header
+of a group, select them and press **Voice call** or **Video call**. A call can
+ring up to 31 people. When a group call comes in, the card names the group and
+who is calling.
 
 During the call the card shows up to four people's pictures. The line below
 them says who is in the call; click it to see everybody and who is still being
@@ -299,6 +409,11 @@ Open Settings from the ⋮ menu above the chat list, with `Alt+S` or with
 On Linux, settings are stored in `$XDG_CONFIG_HOME/whats4linux/app_settings.json`.
 If a change cannot be saved, the switch reverts and the app shows an error.
 
+Choose the profile picture at the bottom of the sidebar or the profile
+card in Settings to change your name, About or profile photo. You can
+preview a new picture before saving, remove the current one or copy your
+phone number. Manage reserved usernames on your phone.
+
 - **General** includes language, font size, start at login, close to tray,
   theme and [renderer](#rendering-and-memory). Change text size with
   `Ctrl++` and `Ctrl+-`, reset with `Ctrl+0` and switch themes with
@@ -306,8 +421,12 @@ If a change cannot be saved, the switch reverts and the app shows an error.
   language or renderer changes. The `GSK_RENDERER` environment variable
   overrides the saved renderer.
 - **Account** lets you turn on notifications when a contact's security code changes.
-- **Privacy** controls read receipts and **Block unknown account messages**.
-  Both settings need a connection to sync with WhatsApp and your phone.
+- **Privacy** controls who can see your last seen, online status, profile
+  picture and About, who can add you to groups and whether to silence
+  unknown callers. You can also manage read receipts, unblock contacts,
+  block unknown account messages and set a timer for new chats. The
+  linked device can show your Status audience. Use your phone to edit
+  it, change individual exceptions or check the current default timer.
 - **Chats** controls Enter to send, emoji replacement, [partial replies](#reply-to-part-of-a-message)
   and link previews. The app saves the link preview setting but does not
   generate outgoing previews. Spell checking is unavailable.

@@ -27,6 +27,7 @@ type directory struct {
 	cancel     context.CancelFunc
 	generation int
 	onPick     func(model.Contact)
+	exclude    map[string]bool
 	onLoaded   func()
 }
 
@@ -42,11 +43,11 @@ func newDirectory(h *Host, calls bool) *directory {
 		row := gtk.NewBox(gtk.OrientationHorizontal, 12)
 		row.AddCSSClass("directory-row")
 		row.Append(name)
+		avatar := NewAvatar(h.Context(), "", "", 48)
+		avatars[obj.Native()] = avatar
+		row.Prepend(avatar.Root)
 		if calls {
 			row.AddCSSClass("calls-picker")
-			avatar := NewAvatar(h.Context(), "", "", 48)
-			avatars[obj.Native()] = avatar
-			row.Prepend(avatar.Root)
 			row.Append(newIcon(iconChatPhone, 20, ""))
 		}
 		listItem(obj).SetChild(row)
@@ -134,6 +135,9 @@ func (d *directory) Filter(q string) {
 		return
 	}
 	d.shown = filterShareContacts(d.all, q)
+	if d.exclude != nil {
+		d.shown = slices.DeleteFunc(d.shown, func(c model.Contact) bool { return d.exclude[c.JID] })
+	}
 	keys := make([]string, len(d.shown))
 	for i, c := range d.shown {
 		keys[i] = c.JID
@@ -160,48 +164,10 @@ func (d *directory) activate(pos uint) {
 		return
 	}
 	s := d.h.sidebar
-	s.newChat.Popdown()
+	s.closeCompose()
 	s.list.filter = folderAll
 	s.filters.queueFit()
 	s.search.SetText("")
 	s.ShowArchived(false)
 	d.h.SelectChatWith(chat)
-}
-
-func (s *Sidebar) newChatButton() *gtk.MenuButton {
-	b := gtk.NewMenuButton()
-	b.AddCSSClass("new-chat")
-	b.SetVAlign(gtk.AlignCenter)
-	b.SetTooltipText(i18n.T("New chat"))
-	setAccessibleLabel(b, i18n.T("New chat"))
-	b.SetAlwaysShowArrow(false)
-	b.SetChild(newIcon(railNew, 24, ""))
-	b.SetCursorFromName("pointer")
-	pop := gtk.NewPopover()
-	pop.SetHasArrow(false)
-	pop.AddCSSClass("chat-menu")
-	box := gtk.NewBox(gtk.OrientationVertical, 8)
-	box.SetSizeRequest(300, 320)
-	box.AddCSSClass("directory-picker")
-	d := newDirectory(s.c.host(), false)
-	search := gtk.NewEntry()
-	search.SetPlaceholderText(i18n.T("Search contacts"))
-	search.ConnectChanged(func() { d.Filter(search.Text()) })
-	search.ConnectActivate(func() { d.activate(0) })
-	box.Append(dialogSearch(search))
-	h := s.c.host()
-	if _, ok := h.Backend().(model.GroupJoinService); ok {
-		box.Append(communityShortcut(i18n.T("Join via link"), iconGalleryLink, false, func() {
-			pop.Popdown()
-			showGroupJoin(h, model.GroupInvite{}, nil)
-		}))
-	}
-	d.root.SetVExpand(true)
-	box.Append(d.root)
-	pop.SetChild(box)
-	pop.ConnectMap(func() { d.Shown(); search.GrabFocus() })
-	pop.ConnectUnmap(func() { d.Hidden(); search.SetText("") })
-	b.SetPopover(pop)
-	guardMenuButton(b)
-	return b
 }

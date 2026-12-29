@@ -37,7 +37,9 @@ type extras struct {
 	ringing      string                             // peer of an incoming call ringing at start ("" = none)
 	ringingVideo bool                               // that call is a video call
 	ringingGroup string                             // the group it belongs to ("" = none)
+	ringingVoice bool                               // that call is an invitation to the group's voice chat
 	timers       map[string]time.Duration           // disappearing timers seeded into disappearing.go's table
+	business     *model.BusinessProfile             // logged-in account's business profile (nil = not a business account)
 }
 
 func newExtras() extras {

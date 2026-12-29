@@ -27,7 +27,10 @@ type settingsLayoutState struct {
 // settingsLayoutStates are the empty pane, every registered screen, the
 // nested Security screen and the colour editor with each component.
 func settingsLayoutStates() []settingsLayoutState {
-	out := []settingsLayoutState{{"no screen", func(*ui, *settingsPage) {}}}
+	out := []settingsLayoutState{
+		{"no screen", func(*ui, *settingsPage) {}},
+		{"profile", func(_ *ui, p *settingsPage) { p.editProfile() }},
+	}
 	for _, s := range settingsScreens.specs {
 		out = append(out, settingsLayoutState{s.ID, func(_ *ui, p *settingsPage) { p.Select(s.ID) }})
 	}

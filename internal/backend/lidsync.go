@@ -72,7 +72,7 @@ func (b *Backend) runLIDPass() {
 		return
 	}
 	defer b.lidPassRunning.Store(false)
-	chats, err := b.st().Chats()
+	chats, err := b.st().ChatKeys()
 	if err != nil {
 		b.log.Warnf("LID pass: list chats: %v", err)
 		return

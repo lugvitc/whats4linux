@@ -55,6 +55,11 @@ type ChatView struct {
 	avatar        *Avatar
 	name          *gtk.Label
 	subtitle      *gtk.Label
+	channel       channelPreview
+	body          *gtk.Box
+	selection     *messageSelection
+	selectionDrag *messageDrag
+	presence      string
 	typingBubble  *gtk.Revealer
 	typingStack   *gtk.Overlay
 	typingAvatars [3]*Avatar
@@ -183,6 +188,7 @@ func NewChatView(c *Context) *ChatView {
 	root := gtk.NewBox(gtk.OrientationVertical, 0)
 	root.AddCSSClass("chat-view")
 	root.Append(v.buildHeader())
+	root.Append(v.channelAdvisory())
 	for _, spec := range extensions.banners {
 		b := spec.New(c.host())
 		v.banners = append(v.banners, b)
@@ -199,6 +205,8 @@ func NewChatView(c *Context) *ChatView {
 	v.input = newComposer(c)
 	v.input.onSend = v.submit
 	body.Append(v.input.root)
+	body.Append(v.channelNotice())
+	v.body = body
 	// Paint the wallpaper continuously behind the conversation and composer.
 	tile := gtk.NewBox(gtk.OrientationVertical, 0)
 	tile.AddCSSClass("chat-wallpaper-tile")
@@ -237,7 +245,7 @@ func (v *ChatView) buildHeader() gtk.Widgetter {
 	text := gtk.NewBox(gtk.OrientationVertical, 0)
 	text.SetVAlign(gtk.AlignCenter)
 	text.SetHExpand(true)
-	text.Append(v.name)
+	text.Append(v.channelTitle())
 	text.Append(v.subtitle)
 
 	h := gtk.NewBox(gtk.OrientationHorizontal, 12)
@@ -267,6 +275,8 @@ func (v *ChatView) buildHeader() gtk.Widgetter {
 		}
 	})
 	h.Append(v.communityButton)
+	h.Append(v.channel.follow)
+	v.addChannelControls(h)
 	v.header = headerEntries(extensions.headerActions)
 	for i := range v.header {
 		e := &v.header[i]
@@ -425,16 +435,20 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	// their own gestures.
 	v.timelineDrag = gtk.NewGestureDrag()
 	v.timelineDrag.SetPropagationPhase(gtk.PhaseCapture)
-	v.timelineDrag.ConnectDragBegin(func(_, _ float64) { v.userScroll.dragging = true })
-	v.timelineDrag.ConnectDragEnd(func(_, _ float64) { v.userScroll.dragging = false })
-	v.timelineDrag.ConnectCancel(func(*gdk.EventSequence) { v.userScroll.dragging = false })
-	v.timelineDrag.ConnectDragUpdate(func(_, dy float64) {
+	v.timelineDrag.ConnectDragBegin(func(x, y float64) { v.userScroll.dragging = true; v.beginSelectionDrag(x, y) })
+	v.timelineDrag.ConnectDragEnd(func(_, _ float64) { v.userScroll.dragging = false; v.endSelectionDrag() })
+	v.timelineDrag.ConnectCancel(func(*gdk.EventSequence) { v.userScroll.dragging = false; v.endSelectionDrag() })
+	v.timelineDrag.ConnectDragUpdate(func(dx, dy float64) {
+		if v.updateSelectionDrag(dx, dy) {
+			return
+		}
 		if math.Abs(dy) >= dragReleasePx {
 			v.stopCarry()
 			v.userScrolled()
 		}
 	})
 	v.scroll.AddController(v.timelineDrag)
+	v.scroll.ConnectUnmap(v.endSelectionDrag)
 	v.scroll.ConnectEdgeOvershot(func(gtk.PositionType) { v.userScrolled() })
 
 	v.spinner = gtk.NewSpinner()
@@ -449,6 +463,9 @@ func (v *ChatView) buildHistory() gtk.Widgetter {
 	ov.SetChild(gtk.NewBox(gtk.OrientationVertical, 0))
 	v.buildTypingBubble()
 	ov.AddOverlay(v.scroll)
+	v.channel.start = channelScroller(nil)
+	v.channel.start.SetVisible(false)
+	ov.AddOverlay(v.channel.start)
 	ov.AddOverlay(v.spinner)
 	ov.AddOverlay(v.typingBubble)
 	ov.AddOverlay(v.buildLatestButton())
@@ -545,6 +562,7 @@ func (v *ChatView) bindItem(obj *coreglib.Object) {
 		return
 	}
 	w.bind(r, v.isGroup)
+	v.bindMessageCheck(w)
 	setClass(&w.row.Widget, "arriving", v.arriving[key] && r.Msg != nil)
 	v.bound[key] = w
 }
@@ -592,6 +610,10 @@ func (v *ChatView) releaseRows() {
 
 // Open shows chat.
 func (v *ChatView) Open(chat model.Chat) {
+	if v.ChatID() != chat.ID {
+		v.input.batch.close() // return the chat draft before saving it below
+		v.selectMessages(false)
+	}
 	if v.headerMenu != nil {
 		v.headerMenu.Popdown()
 	}
@@ -605,13 +627,19 @@ func (v *ChatView) Open(chat model.Chat) {
 	if chat.IsDefaultSub && hasCommunitySection(chat) && chat.Name == chat.ParentName {
 		chat.Name = i18n.T("Announcements")
 	}
+	v.applyChatTheme(chat.ID)
 	v.name.SetText(chat.Name)
 	v.isGroup = chat.Kind == model.ChatGroup
 	// Show the parent community between typing updates.
 	v.updateHeader(chat)
-	v.setSubtitle(v.communityName)
+	if chat.ID != v.ctl.chatID() {
+		v.presence = ""
+	}
 	v.avatar.Update(chat.ID, chat.Name)
 
+	if isChannelID(v.ctl.chatID()) {
+		v.input.setLocked(false)
+	}
 	v.input.setChat(chat)
 	if chat.ID != v.ctl.chatID() {
 		v.input.clear()
@@ -624,8 +652,13 @@ func (v *ChatView) Open(chat model.Chat) {
 	for _, b := range v.banners {
 		b.SetChat(chat)
 	}
+	v.updateChannel(chat)
+	v.loadChannelDetails(chat)
+	v.refreshSubtitle()
 	v.heldFor(chat.ID) // a send of this chat still in flight holds it again
-	v.input.focus()
+	if v.input.root.Visible() {
+		v.input.focus()
+	}
 }
 
 // Rename shows a newer value of the open chat in the header (a name that
@@ -644,10 +677,13 @@ func (v *ChatView) Rename(chat model.Chat) {
 // account, and the header, history-sync row, composer and per-chat drafts
 // are cleared, so nothing of the old account is shown after a new login.
 func (v *ChatView) Close() {
+	v.input.batch.close()
+	v.selectMessages(false)
 	if v.headerMenu != nil {
 		v.headerMenu.Popdown()
 	}
 	v.releaseRows()
+	v.presence = ""
 	v.ctl.close()
 	v.stopPin()
 	v.stopReveal()
@@ -660,7 +696,12 @@ func (v *ChatView) Close() {
 	v.communityButton.SetVisible(false)
 	v.setSubtitle("")
 	v.avatar.Update("", "")
+	v.loadChannelDetails(model.Chat{})
+	v.channel.dismissed = ""
+	v.channel.advisoryClosed = ""
+	v.input.setLocked(false)
 	v.input.setChat(model.Chat{})
+	v.updateChannel(model.Chat{})
 	v.pending = nil // sends of the old account no longer touch the composer
 	v.input.setHeld(false)
 	v.input.clear()
@@ -725,6 +766,8 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 		v.markArriving(d.added)
 	}
 	v.rows = rows
+	v.syncSelectedMessages()
+	v.syncChannelStart()
 	v.byKey = make(map[string]view.Row, len(rows))
 	for _, r := range rows {
 		v.byKey[r.Key] = r
@@ -738,6 +781,7 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 	for _, key := range d.changed {
 		if w := v.bound[key]; w != nil {
 			w.bind(v.byKey[key], v.isGroup)
+			v.bindMessageCheck(w)
 		}
 	}
 
@@ -809,6 +853,10 @@ func (v *ChatView) markArriving(keys []string) {
 func (v *ChatView) setLoading(loading bool) {
 	v.spinner.SetVisible(loading)
 	v.spinner.SetSpinning(loading)
+	// firstPage publishes the new rows after clearing the spinner.
+	if loading {
+		v.syncChannelStart()
+	}
 	gtk.BaseWidget(v.scroll).SetVisible(!loading)
 	v.updateLatest()
 }
@@ -818,7 +866,7 @@ func (v *ChatView) restoreDraft(text string) { v.input.restore(text) }
 func (v *ChatView) setTyping(text string) {
 	setClass(&v.subtitle.Widget, "typing", text != "")
 	if text == "" {
-		text = v.communityName
+		text = v.idleSubtitle()
 	}
 	v.setSubtitle(text)
 	v.updateTypingBubble()

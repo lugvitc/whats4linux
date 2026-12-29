@@ -153,6 +153,16 @@ func TestToastXMLCall(t *testing.T) {
 	}
 }
 
+// One answers a call and joins a voice chat.
+func TestToastXMLCallButtons(t *testing.T) {
+	for join, want := range map[bool]string{false: "Answer", true: "Join"} {
+		d := parseToast(t, Options{Session: "s", Title: "t", Body: "b", ChatID: "1@g.us", CallID: "c1", Join: join})
+		if len(d.Actions) != 2 || d.Actions[0].Content != want || d.Actions[1].Content != "Decline" {
+			t.Errorf("%v: %+v", join, d.Actions)
+		}
+	}
+}
+
 func TestToastXMLHostileText(t *testing.T) {
 	const jid = `x&y=1"'<>@s.whatsapp.net`
 	for _, text := range []string{

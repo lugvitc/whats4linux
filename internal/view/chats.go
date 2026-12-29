@@ -315,7 +315,8 @@ func ShowsUnread(c model.Chat) bool { return c.Unread > 0 || c.MarkedUnread }
 // SameChat reports whether two chat values are equal field by field
 // (model.Chat holds a slice, so it is not comparable with ==).
 func SameChat(a, b model.Chat) bool {
-	return a.ID == b.ID && a.Name == b.Name && a.Kind == b.Kind &&
+	sameChannel := a.Channel == b.Channel || a.Channel != nil && b.Channel != nil && *a.Channel == *b.Channel
+	return a.ID == b.ID && a.Name == b.Name && a.Kind == b.Kind && sameChannel &&
 		a.LastMessage == b.LastMessage && a.LastKind == b.LastKind && a.LastSender == b.LastSender &&
 		a.LastFromMe == b.LastFromMe && a.LastStatus == b.LastStatus && a.LastAt.Equal(b.LastAt) &&
 		a.Unread == b.Unread && a.Pinned == b.Pinned && a.Muted == b.Muted && a.Archived == b.Archived &&

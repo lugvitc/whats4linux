@@ -47,6 +47,7 @@ type converted struct {
 	preview *store.LinkPreview
 	poll    *store.Poll
 	card    *model.BusinessCard // business card (buttons, list, template, interactive)
+	event   *model.CalendarEvent
 	// noBump: storing the message must not move its chat's preview or
 	// order when the chat already has activity (an orphan history edit
 	// stands for an older message; its time is the edit's).
@@ -316,9 +317,10 @@ func convertProtocol(head model.Message, p *waE2E.ProtocolMessage, canon func(ty
 			return converted{}
 		}
 		return targeted(head, opEdit, p.GetKey().GetID(), func(c *converted) {
-			var body converted
-			fillContent(&body, edited, canon)
 			c.msg.ID, c.msg.Edited = c.target, true
+			body := converted{msg: c.msg}
+			fillContent(&body, edited, canon)
+			c.msg.Event = body.event
 			c.msg.Kind, c.msg.Text, c.msg.Entities = body.msg.Kind, body.msg.Text, body.msg.Entities
 		})
 	case waE2E.ProtocolMessage_REVOKE:
@@ -421,6 +423,53 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 		if poll.GetEndTime() > 0 {
 			c.poll.EndTime = time.UnixMilli(poll.GetEndTime())
 		}
+	case msg.GetEventInviteMessage() != nil:
+		invite := msg.GetEventInviteMessage()
+		ci = invite.GetContextInfo()
+		ce := calendarInvite(*m, invite)
+		c.event, m.Event = &ce, &ce
+		m.Kind, m.Text = model.KindEvent, ce.Title
+	case msg.GetEventMessage() != nil:
+		ev := msg.GetEventMessage()
+		ci = ev.GetContextInfo()
+		m.Kind = model.KindEvent
+		m.Text = validUTF8(ev.GetName())
+		ce := &model.CalendarEvent{
+			ID:      m.ID,
+			ChatID:  m.ChatID,
+			HostJID: m.SenderID,
+			FromMe:  m.FromMe, CreatedAt: m.At,
+			ExtraGuestsAllowed: ev.GetExtraGuestsAllowed(), HasReminder: ev.GetHasReminder(), ReminderOffsetSec: ev.GetReminderOffsetSec(),
+			Going:       1,
+			HostName:    m.SenderName,
+			Title:       validUTF8(ev.GetName()),
+			Description: validUTF8(ev.GetDescription()),
+			JoinLink:    validUTF8(ev.GetJoinLink()),
+			IsCall:      ev.GetIsScheduleCall(),
+			Canceled:    ev.GetIsCanceled(),
+		}
+		if loc := ev.GetLocation(); loc != nil {
+			l := loc.GetName()
+			if l == "" {
+				l = loc.GetAddress()
+			}
+			ce.Location = validUTF8(l)
+		}
+		if ev.GetStartTime() > 0 {
+			ce.StartAt = time.Unix(ev.GetStartTime(), 0)
+		}
+		if ev.GetEndTime() > 0 {
+			ce.EndAt = time.Unix(ev.GetEndTime(), 0)
+		}
+		if m.FromMe {
+			if ce.HostName == "" {
+				ce.HostName = "You"
+			}
+			ce.Going = 1
+			ce.SelfRSVP = model.EventRSVPGoing
+		}
+		c.event = ce
+		m.Event = ce
 	default:
 		if cc, ok := businessCard(msg); ok {
 			fillCard(c, cc, canon)
@@ -477,6 +526,7 @@ func videoMedia(vid *waE2E.VideoMessage) *store.Media {
 // documentMedia is the media row of doc; name is its valid UTF-8 file name.
 func documentMedia(doc *waE2E.DocumentMessage, name string) *store.Media {
 	md := mediaOf(mtypes.MediaTypeDocument, doc)
+	md.Thumbnail = doc.GetJPEGThumbnail()
 	md.FileName = name
 	return md
 }
@@ -538,7 +588,7 @@ func contactLines(t *textBuilder, c *waE2E.ContactMessage) {
 	}
 }
 
-// specialText renders locations, contacts, invites and events as plain text
+// specialText renders locations, contacts and group invites as plain text
 // (+ URL entities). It reports false for unknown content.
 func specialText(c *converted, msg *waE2E.Message) bool {
 	var t textBuilder
@@ -587,22 +637,6 @@ func specialText(c *converted, msg *waE2E.Message) bool {
 		}
 		if inv.GetCaption() != "" {
 			t.line(inv.GetCaption())
-		}
-	case msg.GetEventMessage() != nil:
-		ev := msg.GetEventMessage()
-		head := "📅 " + ev.GetName()
-		if ev.GetIsCanceled() {
-			head += " (canceled)"
-		}
-		t.line(head)
-		if ev.GetStartTime() > 0 {
-			t.line(time.Unix(ev.GetStartTime(), 0).Format("Mon, Jan 2 · 3:04 PM"))
-		}
-		if name := ev.GetLocation().GetName(); name != "" {
-			t.line("📍 " + name)
-		}
-		if ev.GetDescription() != "" {
-			t.line(ev.GetDescription())
 		}
 	default:
 		return false
@@ -701,6 +735,8 @@ func previewText(m model.Message) string {
 		out = "📄 " + or(m.FileName, "Document")
 	case model.KindSticker:
 		out = "Sticker"
+	case model.KindEvent:
+		out = "📅 " + or(first, "Event")
 	case model.KindPoll:
 		out = "📊 " + first
 	case model.KindContact:

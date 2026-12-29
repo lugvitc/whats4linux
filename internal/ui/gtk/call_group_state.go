@@ -17,9 +17,15 @@ import (
 // callTilesMax is how many people's pictures the card shows.
 const callTilesMax = 4
 
+// callVoiceChat reports whether c is the voice chat of a group.
+func callVoiceChat(c model.Call) bool { return c.Group != nil && c.Group.VoiceChat }
+
 // callIncomingTitle is what rings: "Incoming voice call" and so on.
-func callIncomingTitle(group, video bool) string {
+func callIncomingTitle(c model.Call) string {
+	group, video := c.Group != nil, c.Video
 	switch {
+	case callVoiceChat(c):
+		return i18n.T("Voice chat invitation")
 	case group && video:
 		return i18n.T("Incoming group video call")
 	case group:
@@ -35,15 +41,24 @@ func callIncomingTitle(group, video bool) string {
 func callGroupStatus(c model.Call) string {
 	switch {
 	case c.Group == nil:
+	case callRinging(c) && c.Group.VoiceChat && c.Group.Caller != "":
+		return i18n.Tf("%s invites you to the voice chat", c.Group.Caller)
 	case callRinging(c) && c.Group.JID != "" && c.Group.Caller != "":
 		if c.Video {
 			return i18n.Tf("Group video call from %s", c.Group.Caller)
 		}
 		return i18n.Tf("Group call from %s", c.Group.Caller)
 	case callRinging(c):
-		return callIncomingTitle(true, c.Video)
+		return callIncomingTitle(c)
+	case c.Group.VoiceChat && (c.State == model.CallStateCalling || c.State == model.CallStateRinging):
+		if c.Group.Open { // the call itself begins with the first who joins
+			return i18n.T("Waiting for others")
+		}
+		return i18n.T("Starting the voice chat")
 	case c.State == model.CallStateActive:
-		if n := c.Group.Joined(); n > 0 {
+		if n := c.Group.Joined(); n > 0 && c.Group.VoiceChat {
+			return i18n.Tf("%d in the voice chat", n+1)
+		} else if n > 0 {
 			return i18n.Tf("%d in the call", n+1) // and we
 		}
 		return i18n.T("Waiting for others")
@@ -145,6 +160,9 @@ func callPeopleLine(g *model.CallGroup) string {
 	if s := joinNonEmpty(" · ", strings.Join(in, ", "), calls); s != "" {
 		return s
 	}
+	if g != nil && g.VoiceChat {
+		return i18n.T("Others can join at any time")
+	}
 	return i18n.T("Nobody else is in the call")
 }
 
@@ -212,11 +230,15 @@ func callPeopleNews(was, now *model.CallGroup) []string {
 	return append(joined, left...)
 }
 
-// callNoticeText is the notification about a call that rings on the phone only.
+// callNoticeText is the notification about a call that rings on the phone only,
+// or about somebody's voice chat.
 func callNoticeText(n model.CallNotice) (title, body string) {
 	caller := n.Caller
 	if caller == n.Name {
 		caller = ""
 	}
-	return callIncomingTitle(true, n.Video), joinNonEmpty(" · ", n.Name, caller, i18n.T("Answer on your phone"))
+	if n.VoiceChat {
+		return i18n.T("Voice chat started"), joinNonEmpty(" · ", n.Name, caller, i18n.T("Join on your phone"))
+	}
+	return callIncomingTitle(model.Call{Group: &model.CallGroup{}, Video: n.Video}), joinNonEmpty(" · ", n.Name, caller, i18n.T("Answer on your phone"))
 }

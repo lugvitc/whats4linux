@@ -62,6 +62,7 @@ const (
 	KindPinNotice
 	KindGroupNotice
 	KindCall
+	KindEvent
 )
 
 func (k MessageKind) IsNotice() bool {
@@ -72,7 +73,8 @@ func (k MessageKind) IsNotice() bool {
 type Chat struct {
 	ID, Name     string
 	Kind         ChatKind
-	LastMessage  string // plain text; caption or "" for media
+	Channel      *ChannelSummary // session metadata for a newsletter, when known
+	LastMessage  string          // plain text; caption or "" for media
 	LastKind     MessageKind
 	LastSender   string // display name of group sender; "" for direct chats
 	LastFromMe   bool
@@ -130,12 +132,13 @@ type Message struct {
 	// loaded / none; values are immutable once attached (replace the
 	// pointer to change them). view.mergeUpdate keeps the old pointer when
 	// an update carries nil.
-	Quote       *Quote       // ReplyToID != ""
-	Media       *Media       // image/video/audio/document/sticker
-	Poll        *Poll        // KindPoll
-	Contact     *ContactCard // KindContact
-	LinkPreview *LinkPreview // text with a preview card
-	Reactions   *ReactionSet // nil = none loaded; empty Items = none
+	Quote       *Quote         // ReplyToID != ""
+	Media       *Media         // image/video/audio/document/sticker
+	Poll        *Poll          // KindPoll
+	Event       *CalendarEvent // KindEvent
+	Contact     *ContactCard   // KindContact
+	LinkPreview *LinkPreview   // text with a preview card
+	Reactions   *ReactionSet   // nil = none loaded; empty Items = none
 	// Card is the business card (buttons, list, template, interactive) of
 	// the message; nil = none. Never set on deleted or edited messages.
 	Card *BusinessCard
@@ -267,6 +270,7 @@ const (
 	EventStatusViewed    // MessageIDs: status updates viewed on another linked device
 	EventChatFolders     // a fresh in-memory ChatFolders snapshot is available
 	EventCallNotice      // CallNotice: a group call that cannot be answered here began or ended
+	EventPresence        // ChatID, Online, At (zero if last seen is private)
 )
 
 // Event is an asynchronous notification from the backend.
@@ -283,6 +287,7 @@ type Event struct {
 	Chat       *Chat
 	SenderID   string
 	Typing     bool
+	Online     bool // EventPresence
 	Recording  bool // EventTyping: recording a voice message rather than typing
 	Progress   int
 	JID        string
@@ -295,7 +300,7 @@ type Event struct {
 	Error string
 	// Notification is the desktop notification of EventNotify.
 	Notification *Notification
-	// At is the time of a per-recipient receipt (EventReceipt).
+	// At is the time of a receipt (EventReceipt) or last seen (EventPresence).
 	At time.Time
 	// Media is the new download state of EventMediaProgress (immutable).
 	Media *Media
@@ -327,6 +332,8 @@ type Call struct {
 	CameraOn    bool   // our camera is on and sent to the peer
 	CameraError bool   // our camera was asked for but could not be used
 	VideoError  bool   // the peer sends video that we cannot show (no FFmpeg, decoder failed)
+	MicError    bool   // no microphone could be opened: nobody hears us
+	EndReason   string // CallEnd...: why a call of ours is over, if there is more to say than that
 	// Group is set in a group call only. There Name is the group's name, or
 	// the caller's when the call belongs to no group, and VideoActive says
 	// that somebody's camera is on.

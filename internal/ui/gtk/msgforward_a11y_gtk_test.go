@@ -45,7 +45,7 @@ func TestForwardDialogA11y(t *testing.T) {
 		uiStep{"loaded", func(u *ui) bool { return d.loaded && len(d.shown) >= 2 && len(d.rows) > 0 && focusedRowsBound(d) }},
 		uiStep{"names", func(u *ui) bool {
 			if d.search.AccessibleRole() != gtk.AccessibleRoleSearchBox ||
-				!gtk.TestAccessibleHasProperty(d.search, gtk.AccessiblePropertyLabel) || d.search.PlaceholderText() != "Search chats" {
+				!gtk.TestAccessibleHasProperty(d.search, gtk.AccessiblePropertyLabel) || d.search.PlaceholderText() != "Search name or number" {
 				failf("search field role %v", d.search.AccessibleRole())
 			}
 			for _, r := range d.rows {
@@ -97,7 +97,7 @@ func TestForwardDialogA11y(t *testing.T) {
 			}
 			return true
 		}},
-		stepATSPI(probe, "search entry", func() []string { return []string{"entry", "Search chats"} }, func(u *ui, r atspiReply) {
+		stepATSPI(probe, "search entry", func() []string { return []string{"entry", "Search name or number"} }, func(u *ui, r atspiReply) {
 			if !r.Found || !r.has("editable") {
 				failf("forward search entry: %+v", r)
 			}

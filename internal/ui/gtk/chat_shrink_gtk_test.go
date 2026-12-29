@@ -359,8 +359,12 @@ func TestDesignBox(t *testing.T) {
 		if min, nat := measure(gtk.OrientationHorizontal, -1); min != tc.minW || nat != tc.w {
 			t.Errorf("%d×%d (floor %d): width %d..%d, want %d..%d", tc.w, tc.h, tc.floor, min, nat, tc.minW, tc.w)
 		}
-		if min, nat := measure(gtk.OrientationVertical, tc.forW); min != tc.wantH || nat != tc.wantH {
-			t.Errorf("%d×%d at %d px wide: height %d..%d, want %d", tc.w, tc.h, tc.forW, min, nat, tc.wantH)
+		wantMin := tc.wantH
+		if tc.forW == -1 {
+			wantMin, _ = measure(gtk.OrientationVertical, tc.minW)
+		}
+		if min, nat := measure(gtk.OrientationVertical, tc.forW); min != wantMin || nat != tc.wantH {
+			t.Errorf("%d×%d at %d px wide: height %d..%d, want %d..%d", tc.w, tc.h, tc.forW, min, nat, wantMin, tc.wantH)
 		}
 	}
 	// A design width is kept per widget and can be withdrawn.

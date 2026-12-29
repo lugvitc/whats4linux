@@ -24,6 +24,25 @@ type settingsToggle struct {
 	busy    bool
 }
 
+// newSettingsRowText keeps labels and secondary text aligned across controls.
+func newSettingsRowText(title, desc string) (*gtk.Box, *gtk.Label, *gtk.Label) {
+	text := gtk.NewBox(gtk.OrientationVertical, 4)
+	text.SetHExpand(true)
+	l := gtk.NewLabel(title)
+	l.AddCSSClass("settings-row-title")
+	l.SetXAlign(0)
+	l.SetWrap(true)
+	text.Append(l)
+	sub := gtk.NewLabel(desc)
+	sub.AddCSSClass("settings-row-desc")
+	sub.SetXAlign(0)
+	sub.SetWrap(true)
+	sub.SetWrapMode(pango.WrapWordChar)
+	sub.SetVisible(desc != "")
+	text.Append(sub)
+	return text, l, sub
+}
+
 // newSettingsToggle builds a toggle row; toggled runs when the user flips
 // the switch (not for Set). title and desc are already translated (desc
 // "" hides the description).
@@ -32,19 +51,8 @@ func newSettingsToggle(title, desc string, on bool, toggled func(on bool)) *sett
 	t.root = gtk.NewBox(gtk.OrientationHorizontal, 24)
 	t.root.AddCSSClass("settings-toggle")
 
-	text := gtk.NewBox(gtk.OrientationVertical, 4)
-	text.SetHExpand(true)
-	t.title = gtk.NewLabel(title)
-	t.title.AddCSSClass("settings-row-title")
-	t.title.SetXAlign(0)
-	t.title.SetWrap(true)
-	text.Append(t.title)
-	t.desc = gtk.NewLabel(desc)
-	t.desc.AddCSSClass("settings-row-desc")
-	t.desc.SetXAlign(0)
-	t.desc.SetWrap(true)
-	t.desc.SetVisible(desc != "")
-	text.Append(t.desc)
+	text, l, sub := newSettingsRowText(title, desc)
+	t.title, t.desc = l, sub
 	t.root.Append(text)
 
 	t.sw = gtk.NewSwitch()
@@ -175,10 +183,25 @@ func newSettingsLink(icon iconDef, title string, activate func()) gtk.Widgetter 
 		row.AddCSSClass("static")
 		return row
 	}
+	return settingsLinkButton(row, title, activate)
+}
+
+// newSettingsDetailLink shows a value that may arrive after the screen opens.
+func newSettingsDetailLink(title, desc string, activate func()) (*gtk.Button, *gtk.Label) {
+	row := gtk.NewBox(gtk.OrientationHorizontal, 14)
+	text, _, sub := newSettingsRowText(title, desc)
+	row.Append(text)
+	b := settingsLinkButton(row, title, activate)
+	b.AddCSSClass("settings-detail")
+	return b, sub
+}
+
+func settingsLinkButton(row *gtk.Box, title string, activate func()) *gtk.Button {
 	b := gtk.NewButton()
 	row.Append(newIcon(iconLightboxNext, 18, "settings-link-icon"))
 	b.AddCSSClass("settings-link")
 	b.AddCSSClass("flat")
+	b.SetCursorFromName("pointer")
 	b.SetChild(row)
 	b.ConnectClicked(func() { safeCall("settings link "+title, activate) })
 	return b

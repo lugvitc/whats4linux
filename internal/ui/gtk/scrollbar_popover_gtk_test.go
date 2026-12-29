@@ -20,7 +20,7 @@ import (
 // in a popover that is only a scrolled window as tall as its content.
 const thumbShortest = 10
 
-// The contact list of the New chat popover has the scroll bar of every
+// The contact list of the New chat drawer has the scroll bar of every
 // other list (its thumb was 0 px wide: invisible).
 func TestPopoverListScrollbar(t *testing.T) {
 	t.Setenv("W4L_TEST_WINDOW", "1000x640")
@@ -37,12 +37,11 @@ func TestPopoverListScrollbar(t *testing.T) {
 	runUISteps(t, newM5(t), Options{Theme: "dark"}, steps(
 		stepLoaded, stepOpen("120363025550050001@g.us"),
 		uiStep{"open new chat", func(u *ui) bool {
-			u.sidebar.newChat.Popover().SetAutohide(false) // no input serial for a grab
-			u.sidebar.newChat.Popup()
+			u.sidebar.openCompose()
 			return true
 		}},
 		uiStep{"contacts listed", func(u *ui) bool {
-			list = findScrolled(u.sidebar.newChat.Popover(), func(sw *gtk.ScrolledWindow) bool {
+			list = findScrolled(u.sidebar.compose.root, func(sw *gtk.ScrolledWindow) bool {
 				return sw.VAdjustment().Upper() > sw.VAdjustment().PageSize()
 			})
 			if list == nil {
@@ -62,7 +61,7 @@ func TestPopoverListScrollbar(t *testing.T) {
 		}},
 		uiStep{"frames", f2.done},
 		uiStep{"the thumb is there", func(u *ui) bool {
-			defer u.sidebar.newChat.Popdown()
+			defer u.sidebar.closeCompose()
 			bar := list.VScrollbar().(*gtk.Scrollbar)
 			slider := sliderOf(bar)
 			if slider == nil {
@@ -121,7 +120,6 @@ func TestPopoverThumbShortest(t *testing.T) {
 		viewers := func(parent gtk.Widgetter, rows int) (*gtk.Popover, *gtk.Label) {
 			pop := gtk.NewPopover()
 			pop.AddCSSClass("chat-menu")
-			pop.SetAutohide(false)
 			sw := gtk.NewScrolledWindow()
 			sw.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 			sw.SetPropagateNaturalHeight(true)

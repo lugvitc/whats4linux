@@ -125,9 +125,11 @@ type channelStateKey struct{}
 // channelState is a session's channel sync state.
 type channelState struct {
 	mu          sync.Mutex
-	listedAt    time.Time       // last successful list fetch; zero = none
-	listRetryAt time.Time       // no list fetch before (after failures)
-	listBackoff time.Duration   // the last failure backoff; 0 after a success
+	listedAt    time.Time     // last successful list fetch; zero = none
+	listRetryAt time.Time     // no list fetch before (after failures)
+	listBackoff time.Duration // the last failure backoff; 0 after a success
+	summaries   map[string]model.ChannelSummary
+	duringList  map[string]bool // follow changes made while a list request is in flight
 	followed    map[string]bool // last fetched list; nil = unknown
 	left        map[string]bool // unfollowed per notification since
 	listing     bool            // a list fetch runs
@@ -151,7 +153,7 @@ type channelState struct {
 
 func channelsOf(s *session) *channelState {
 	return sessionValue(s, channelStateKey{}, func() *channelState {
-		return &channelState{postsAt: map[string]time.Time{}, previewAt: map[string]time.Time{},
+		return &channelState{summaries: map[string]model.ChannelSummary{}, postsAt: map[string]time.Time{}, previewAt: map[string]time.Time{},
 			left: map[string]bool{}, maxServer: map[string]int{}, liveFetch: map[string]bool{},
 			nameAt: map[string]time.Time{}, picKey: map[string]string{}, picQueue: map[string]*types.ProfilePictureInfo{}}
 	})
@@ -261,10 +263,12 @@ func (b *Backend) syncChannelList(ctx context.Context, s *session) error {
 		return nil
 	}
 	st.listing = true
+	st.duringList = make(map[string]bool)
 	st.mu.Unlock()
 	defer func() {
 		st.mu.Lock()
 		st.listing = false
+		st.duringList = nil
 		st.mu.Unlock()
 	}()
 	fctx, cancel := context.WithTimeout(ctx, channelNetTimeout)
@@ -279,16 +283,42 @@ func (b *Backend) syncChannelList(ctx context.Context, s *session) error {
 		return fmt.Errorf("followed channels: %w", err)
 	}
 	followed := map[string]bool{}
+	summaries := make(map[string]model.ChannelSummary, len(list))
 	for _, meta := range list {
 		if id := b.storeChannelMeta(meta); id != "" {
 			followed[id] = true
+			summaries[id] = channelSummary(meta)
 		}
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.listedAt, st.listRetryAt, st.listBackoff = b.clock(), time.Time{}, 0
 	if list != nil { // a response without the list proves nothing
-		st.followed = followed
+		// A notification or action that arrived during the request wins.
+		for id, on := range st.duringList {
+			if on {
+				followed[id] = true
+				summaries[id] = st.summaries[id]
+			} else {
+				delete(followed, id)
+				delete(summaries, id)
+			}
+		}
+		// Subscription lists often omit the subscriber count, creation
+		// date and invite. Preserve details fetched for an open channel.
+		for id, entry := range summaries {
+			if prev, ok := st.summaries[id]; ok && prev.Complete {
+				if entry.Name != "" {
+					prev.Name = entry.Name
+				}
+				if entry.Followers > 0 {
+					prev.Followers = entry.Followers
+				}
+				prev.CanPost, prev.Owner = entry.CanPost, entry.Owner
+				summaries[id] = prev
+			}
+		}
+		st.summaries, st.followed = summaries, followed
 		for id := range followed {
 			delete(st.left, id)
 		}
@@ -917,6 +947,10 @@ func channelEventHook(b *Backend, s *session, evt any) {
 			st := channelsOf(s)
 			st.mu.Lock()
 			delete(st.left, id)
+			st.summaries[id] = channelSummary(&v.NewsletterMetadata)
+			if st.listing {
+				st.duringList[id] = true
+			}
 			if st.followed != nil {
 				st.followed[id] = true
 			}
@@ -927,7 +961,12 @@ func channelEventHook(b *Backend, s *session, evt any) {
 		if v.ID.Server == types.NewsletterServer {
 			st := channelsOf(s)
 			st.mu.Lock()
-			st.left[v.ID.ToNonAD().String()] = true
+			id := v.ID.ToNonAD().String()
+			st.left[id] = true
+			delete(st.summaries, id)
+			if st.listing {
+				st.duringList[id] = false
+			}
 			st.mu.Unlock()
 			b.publish(model.Event{Type: model.EventChatListRefresh})
 		}

@@ -4,6 +4,8 @@ package gtkui
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -44,6 +46,89 @@ func TestAlbumPair(t *testing.T) {
 			t.Fatalf("wrong target for stacked tile %d", i)
 		}
 	}
+}
+
+func TestAlbumHistoryGrid(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	auto := mediaAutoDownload
+	mediaAutoDownload = false
+	t.Cleanup(func() { mediaAutoDownload = auto })
+	c := mediaContext(&stubBackend{})
+	c.Dark = func() bool { return true }
+	w := newTimelineRow(c)
+	w.root.AddCSSClass("dark")
+	useAppCSS(t, w.root)
+	start := time.Date(2026, 12, 23, 22, 58, 27, 0, time.Local)
+	var msgs []model.Message
+	for i, sec := range []int{0, 28, 40, 105} {
+		path := absTestdata(t, []string{"progressive.jpg", "alpha.png", "still.webp", "progressive.jpg"}[i])
+		m := readyImage(string(rune('a'+i)), path, 720, 1280)
+		m.FromMe, m.At, m.Status = true, start.Add(time.Duration(sec)*time.Second), model.StatusSent
+		m.Media.ThumbPath, m.Media.LocalPath, m.Media.State = path, "", model.MediaRemote
+		m.Media.Size = 823 * 1024
+		msgs = append(msgs, m)
+	}
+	bind := func() { w.bind(view.AlbumRows(view.BuildRows(msgs, start))[1], false) }
+	bind()
+	win := showInWindow(t, w.root)
+	win.SetDefaultSize(650, 420)
+	a, ok := w.parts.slots[SlotContent].parts["media.album"].(*albumPart)
+	if !ok || w.body.Visible() || len(a.stamps) != 4 || len(a.tiles) != 4 {
+		t.Fatal("expected a single grid with four individual timestamps")
+	}
+	pumpUntil(t, "album thumbnails", func() bool {
+		for _, tile := range a.tiles {
+			if tile.(*mediaPart).shown == nil {
+				return false
+			}
+		}
+		return true
+	})
+	shot := func(name string) {
+		if dir := os.Getenv("W4L_MEDIA_SHOTS"); dir != "" {
+			pumpFor(120 * time.Millisecond)
+			if err := saveWidgetPNG(w.root, w.root.Width(), w.root.Height(), filepath.Join(dir, name+".png")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	shot("album")
+	for i, stamp := range a.stamps {
+		if stamp.time.Text() != view.MessageTime(msgs[i].At) || !stamp.ticks.Visible() || stamp.status != model.StatusSent {
+			t.Fatalf("wrong tile metadata at %d", i)
+		}
+	}
+	first := a.tiles[0].(*mediaPart)
+	if first.sizeBadge == nil || first.sizeBadge.Text() != "823 KB" || first.ov.root.HAlign() != gtk.AlignStart {
+		t.Fatal("missing file size or misplaced download action")
+	}
+	gen := first.gen
+	msgs[0].Status = model.StatusRead
+	bind()
+	if a.stamps[0].status != model.StatusRead || a.stamps[1].status != model.StatusSent || first.gen != gen {
+		t.Fatal("receipt update reloaded a picture or affected a neighbour")
+	}
+	md := *msgs[0].Media
+	md.State, md.Progress = model.MediaDownloading, 25
+	msgs[0].Media = &md
+	bind()
+	if first.ov.root.HAlign() != gtk.AlignCenter || first.ov.root.VAlign() != gtk.AlignCenter || !first.ov.busy.Visible() {
+		t.Fatal("downloading tile should centre its cancel control")
+	}
+	v := videoMsg("v", "", false, model.MediaRemote)
+	v.At, v.Media.Width, v.Media.Height, v.Media.Duration = start, 576, 1024, 26*time.Second
+	v.Media.ThumbPath = absTestdata(t, "progressive.jpg")
+	w.bind(msgRow(v), false)
+	if len(a.stamps) != 0 || w.body.Visible() {
+		t.Fatal("stale tile footer")
+	}
+	shot("video")
+	w.bind(msgRow(model.Message{Kind: model.KindText, Text: "A message", ID: "text"}), false)
+	if !w.body.Visible() {
+		t.Fatal("text footer never returned")
+	}
+	w.release()
 }
 
 func TestAlbumGrid(t *testing.T) {

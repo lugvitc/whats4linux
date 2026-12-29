@@ -25,9 +25,10 @@ const (
 // timelineRow renders one timeline row: a date separator or a message bubble.
 // Instances are recycled by the list view; bind re-targets them.
 type timelineRow struct {
-	c    *Context
-	root *gtk.Box // stack of the two variants
-	key  string
+	messageCheck *gtk.CheckButton
+	c            *Context
+	root         *gtk.Box // stack of the two variants
+	key          string
 
 	// separator
 	sep      *gtk.Box
@@ -196,6 +197,7 @@ func newTimelineRow(c *Context) *timelineRow {
 	w.content.Append(w.buildBubbleColumn())
 
 	w.row = newRowContainer(2 * bubbleMargin)
+	w.row.SetHExpand(true) // Keep the full row beside the selection checkbox.
 	w.row.AddCSSClass("message-row")
 	w.row.Append(w.content)
 	if side := w.parts.box(SlotSide); side != nil && w.bubbleSide != nil {
@@ -414,7 +416,7 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	isPoll := content != nil && content.BubbleClass == "poll"
 	bareSticker := w.bubble.HasCSSClass("sticker") && !w.bubble.HasCSSClass("quoted")
 	w.showTail(r.FirstInGroup && !announcement && !bareSticker, m.FromMe)
-	extra += w.layoutPoll(isPoll, m.FromMe)
+	extra += w.layoutPoll(isPoll || content != nil && content.BubbleClass == "event", m.FromMe)
 	setRowExtra(w.row, extra)
 	voice := w.placeFooter(content, showText)
 	if groupIn {
@@ -432,7 +434,6 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	// UI's break-words.
 	setRichText(w.text, text, spans, textStyle{
 		dark: w.dark(), phLen: phLen, noHyphens: true,
-		linkPreview: content != nil && content.ID == "linkpreview",
 	})
 
 	w.edited.SetVisible(m.Edited && !m.Deleted)
@@ -524,13 +525,23 @@ func (w *timelineRow) placeholderText(kind model.MessageKind, text string, n int
 // photo, poll and voice layouts. Only a voice note already includes the avatar.
 func (w *timelineRow) placeFooter(content *BubblePartSpec, showText bool) (hasAvatar bool) {
 	parent := w.body
+	tileStamps := false
 	if content != nil && !showText {
 		part := w.parts.slots[SlotContent].parts[content.ID]
 		if poll, ok := part.(*pollPart); ok {
 			parent = poll.meta
 		}
+		if event, ok := part.(*eventPart); ok {
+			parent = event.meta
+		}
 		if photo, ok := part.(*mediaPart); ok && photo.kind == model.KindImage {
 			parent = photo.photoFooter()
+		}
+		if video, ok := part.(*videoPart); ok {
+			parent = video.videoFooter()
+		}
+		if album, ok := part.(*albumPart); ok {
+			tileStamps = len(album.stamps) != 0
 		}
 		if a, ok := part.(*audioPart); ok && a.msg.Media.Voice {
 			hasAvatar = true
@@ -545,8 +556,8 @@ func (w *timelineRow) placeFooter(content *BubblePartSpec, showText bool) (hasAv
 		w.metaParent.Remove(w.footer)
 		parent.Append(w.footer)
 		w.metaParent = parent
-		w.body.SetVisible(parent == w.body)
 	}
+	w.body.SetVisible(parent == w.body && !tileStamps)
 	return hasAvatar
 }
 

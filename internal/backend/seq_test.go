@@ -48,6 +48,11 @@ func TestPublishedMessagesCarrySeq(t *testing.T) {
 // Media metadata known before download is converted for the store.
 func TestConvertMediaMetadata(t *testing.T) {
 	info := msgEvent(dm, dm, "a", false, t0, nil).Info
+	doc := convert(info, &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{
+		FileName: proto.String("report.pdf"), JPEGThumbnail: []byte("preview")}}, func(j types.JID) types.JID { return j })
+	if doc.media == nil || string(doc.media.Thumbnail) != "preview" || doc.media.FileName != "report.pdf" {
+		t.Fatalf("document preview missing: %+v", doc.media)
+	}
 	aud := convert(info, &waE2E.Message{AudioMessage: &waE2E.AudioMessage{
 		FileLength: proto.Uint64(4096), Seconds: proto.Uint32(12), PTT: proto.Bool(true)}}, func(j types.JID) types.JID { return j })
 	if aud.media == nil || aud.media.FileLength != 4096 || aud.media.Seconds != 12 || !aud.media.PTT {

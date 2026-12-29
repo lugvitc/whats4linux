@@ -1,7 +1,11 @@
 package gtkui
 
 import (
+	"slices"
 	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -15,10 +19,12 @@ import (
 // virtualised list (only the visible rows exist, so 1024 members cost a
 // screenful of widgets). Main thread only.
 type membersPage struct {
+	owner    *chatInfoPanel
 	h        *Host
 	avatars  *Context
 	root     *gtk.Box
-	entry    *gtk.SearchEntry
+	entry    *gtk.Text
+	editor   *adminPicker
 	ids      *gtk.StringList // indices into shown
 	list     *gtk.ListView
 	empty    *gtk.Label
@@ -41,20 +47,21 @@ func newMembersPage(h *Host, ms []model.Member, selfJID string, focusSearch bool
 
 func buildMembersPage(h *Host, avatars *Context, ms []model.Member, selfJID string, focusSearch bool) *membersPage {
 	p := &membersPage{h: h, avatars: avatars, rows: map[uintptr]*memberRow{}, rowItems: map[uintptr]int{}}
-	p.entry = gtk.NewSearchEntry()
-	p.entry.AddCSSClass("members-search-entry")
-	p.entry.SetPlaceholderText(i18n.T("Search members"))
-	p.entry.SetMarginStart(16)
-	p.entry.SetMarginEnd(16)
-	p.entry.SetMarginTop(12)
-	p.entry.SetMarginBottom(8)
-	p.entry.ConnectSearchChanged(p.filter)
+	p.entry = newSearchText()
+	p.entry.AddCSSClass("search-text")
+	setSearchHint(p.entry, i18n.T("Search contacts"))
+	p.entry.ConnectChanged(p.filter)
 
 	p.ids = gtk.NewStringList(nil)
 	factory := gtk.NewSignalListItemFactory()
 	factory.ConnectSetup(p.setupRow)
 	factory.ConnectBind(p.bindRow)
-	factory.ConnectUnbind(func(obj *coreglib.Object) { delete(p.rowItems, obj.Native()) })
+	factory.ConnectUnbind(func(obj *coreglib.Object) {
+		if r := p.rows[obj.Native()]; r != nil {
+			r.release()
+		}
+		delete(p.rowItems, obj.Native())
+	})
 	factory.ConnectTeardown(func(obj *coreglib.Object) {
 		if r := p.rows[obj.Native()]; r != nil {
 			r.release()
@@ -72,7 +79,19 @@ func buildMembersPage(h *Host, avatars *Context, ms []model.Member, selfJID stri
 		// A list activation (AT-SPI) may name our own row, which input
 		// cannot activate.
 		if i := int(pos); i < len(p.shown) && p.shown[i].JID != p.self {
-			openMember(p.h, p.shown[i])
+			switch {
+			case p.editor != nil:
+				p.editor.toggle(p.shown[i])
+			case p.owner != nil:
+				for key, index := range p.rowItems {
+					if index == i && p.rows[key].menu != nil {
+						p.rows[key].menu.Popup()
+						break
+					}
+				}
+			default:
+				openMember(p.h, p.shown[i])
+			}
 		}
 	})
 	scroll := gtk.NewScrolledWindow()
@@ -87,7 +106,7 @@ func buildMembersPage(h *Host, avatars *Context, ms []model.Member, selfJID stri
 
 	p.root = gtk.NewBox(gtk.OrientationVertical, 0)
 	p.root.AddCSSClass("members-page")
-	p.root.Append(p.entry)
+	p.root.Append(dialogSearch(p.entry))
 	p.root.Append(p.empty)
 	p.root.Append(scroll)
 	p.setMembers(ms, selfJID)
@@ -99,11 +118,29 @@ func buildMembersPage(h *Host, avatars *Context, ms []model.Member, selfJID stri
 
 // setMembers replaces the members (keeping the query).
 func (p *membersPage) setMembers(ms []model.Member, self string) {
-	p.all, p.self = ms, self
+	p.all, p.self = slices.Clone(ms), self
+	slices.SortStableFunc(p.all, func(a, b model.Member) int {
+		aa, bb := memberLetter(a, self), memberLetter(b, self)
+		if aa != bb {
+			return strings.Compare(aa, bb)
+		}
+		return view.CompareNames(view.MemberTitle(a, self), view.MemberTitle(b, self))
+	})
 	p.filter()
 }
 
-// filter shows the members matching the search text.
+// The directory groups numbers and the current user under the # heading.
+func memberLetter(m model.Member, self string) string {
+	if m.JID == self {
+		return "#"
+	}
+	c, _ := utf8.DecodeRuneInString(strings.TrimSpace(m.Name))
+	if !unicode.IsLetter(c) {
+		return "#"
+	}
+	return string(unicode.ToUpper(c))
+}
+
 func (p *membersPage) filter() {
 	p.shown = view.FilterMembers(p.all, p.entry.Text())
 	ids := make([]string, len(p.shown))
@@ -120,8 +157,28 @@ func (p *membersPage) setupRow(obj *coreglib.Object) {
 		return
 	}
 	r := newMemberRow(p.avatars)
+	r.full = true
+	if p.editor != nil {
+		r.check = gtk.NewCheckButton()
+		r.check.SetVAlign(gtk.AlignCenter)
+		r.check.AddCSSClass("admin-check")
+		r.check.ConnectToggled(func() {
+			if !r.updating && r.member.JID != "" {
+				p.editor.toggle(r.member)
+			}
+		})
+		r.root.Prepend(r.check)
+	} else {
+		r.enableManagement(p.owner)
+	}
+	outer := gtk.NewBox(gtk.OrientationVertical, 0)
+	r.section = gtk.NewLabel("")
+	r.section.SetXAlign(0)
+	r.section.AddCSSClass("member-section")
+	outer.Append(r.section)
+	outer.Append(r.root)
 	item.SetSelectable(false) // arrows move the focus only (atActivatableListView)
-	item.SetChild(r.root)
+	item.SetChild(outer)
 	p.rows[obj.Native()] = r
 }
 
@@ -141,7 +198,19 @@ func (p *membersPage) bindRow(obj *coreglib.Object) {
 	}
 	m := p.shown[i]
 	r.bind(m, p.self)
-	setListItemActivatable(item, m.JID != p.self)
+	letter := memberLetter(m, p.self)
+	first := i == 0 || memberLetter(p.shown[i-1], p.self) != letter
+	if p.editor != nil {
+		r.member = m
+		p.editor.mark(r)
+		letter = i18n.T("Contacts")
+		first = i == 0
+	} else {
+		r.bindManagement(m, p.self)
+	}
+	r.section.SetVisible(first && p.entry.Text() == "")
+	r.section.SetText(letter)
+	setListItemActivatable(item, m.JID != p.self && (p.editor == nil || p.owner.canEditMember(m)))
 	item.SetAccessibleLabel(r.a11y) // the list item is what AT sees
 	p.rowItems[obj.Native()] = i
 }

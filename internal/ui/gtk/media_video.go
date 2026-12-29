@@ -17,7 +17,7 @@ import (
 
 // Video bubbles (React MediaContent.tsx type "video").
 //
-// A regular video is a 256 px square showing its thumbnail with a play
+// A regular video shows a cropped thumbnail at its preview aspect with a play
 // button; a click opens the media viewer (ruling R-M4-6; the lightbox
 // downloads and plays it) or, without a viewer, downloads it and opens it
 // in the system player.
@@ -35,7 +35,7 @@ func init() { registerVideoPart() }
 func registerVideoPart() {
 	registerBubblePart(BubblePartSpec{
 		ID: "media.video", Slot: SlotContent, Kinds: []model.MessageKind{model.KindVideo},
-		Caption: CaptionBelow, New: newVideoPart,
+		Caption: CaptionBelow, BubbleClass: "photo", New: newVideoPart,
 	})
 }
 
@@ -64,14 +64,16 @@ type videoPart struct {
 	vis viewportWatch // GIFs: replays the visibility check on scroll (R-M4-1)
 	h   *Host
 
-	root  *gtk.Overlay
-	frame *gtk.Box
-	pic   *gtk.Picture
-	act   *gtk.Button // keyboard/AT activation (see newMediaActivator)
-	play  *gtk.Box
-	dur   *gtk.Label
-	ov    *mediaOverlay
-	open  *gtk.Button
+	root   *gtk.Overlay
+	frame  *gtk.Box
+	pic    *gtk.Picture
+	act    *gtk.Button // keyboard/AT activation (see newMediaActivator)
+	play   *gtk.Box
+	meta   *gtk.Box
+	length *gtk.Box
+	dur    *gtk.Label
+	ov     *mediaOverlay
+	open   *gtk.Button
 
 	bound      bool
 	gen        uint64
@@ -116,11 +118,13 @@ func newVideoPart(h *Host) BubblePart {
 	v.play.SetVAlign(gtk.AlignCenter)
 	v.play.SetCanTarget(false)
 
+	v.length = gtk.NewBox(gtk.OrientationHorizontal, 3)
+	v.length.AddCSSClass("video-duration")
+	v.length.SetVAlign(gtk.AlignEnd)
+	v.length.SetCanTarget(false)
+	v.length.Append(newIcon(iconGalleryVideo, 16, ""))
 	v.dur = gtk.NewLabel("")
-	v.dur.AddCSSClass("video-duration")
-	v.dur.SetHAlign(gtk.AlignStart)
-	v.dur.SetVAlign(gtk.AlignEnd)
-	v.dur.SetCanTarget(false)
+	v.length.Append(v.dur)
 
 	v.ov = newMediaOverlay(v.download, v.cancel)
 	v.open = newOpenExternallyButton(v.openExternally)
@@ -134,10 +138,12 @@ func newVideoPart(h *Host) BubblePart {
 	v.root.SetHAlign(gtk.AlignStart)
 	v.root.SetChild(v.frame)
 	v.act = newMediaActivator(v.pic, v.activate)
-	for _, w := range []gtk.Widgetter{v.pic, v.act, v.play, v.dur, v.ov.Root(), v.open} {
+	for _, w := range []gtk.Widgetter{v.pic, v.act, v.play, v.ov.Root(), v.open} {
 		v.root.AddOverlay(w)
 		v.root.SetMeasureOverlay(w, false)
 	}
+	v.meta = newMediaMeta(v.root)
+	v.meta.Prepend(v.length)
 	click := gtk.NewGestureClick()
 	click.ConnectReleased(func(n int, _, _ float64) {
 		if n == 1 {
@@ -199,7 +205,10 @@ func (v *videoPart) Bind(b BubbleBinding) bool {
 			dropGIF(pb)
 		}
 	}
-	if md.Duration > 0 && !v.gif {
+	v.meta.SetCanTarget(false)
+	v.length.SetVisible(md.Duration > 0 && !v.gif)
+	v.meta.SetVisible(v.length.Visible())
+	if v.length.Visible() {
 		v.dur.SetText(view.FormatClock(md.Duration))
 		v.dur.SetVisible(true)
 	} else {
@@ -228,6 +237,12 @@ func (v *videoPart) Bind(b BubbleBinding) bool {
 		v.mapped()
 	}
 	return true
+}
+
+func (v *videoPart) videoFooter() *gtk.Box {
+	v.meta.SetCanTarget(v.msg.Status == model.StatusFailed || v.msg.Status == model.StatusUnconfirmed)
+	v.meta.SetVisible(true)
+	return v.meta
 }
 
 // Unbind cancels tickets and the auto-download, parks a playing GIF

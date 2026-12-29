@@ -70,12 +70,15 @@ func docMeta(md *model.Media, badge string) string {
 type documentPart struct {
 	h *Host
 
-	root   *gtk.Box // the card
-	badge  *gtk.Label
-	name   *gtk.Label
-	meta   *gtk.Label
-	button *gtk.Button // save to Downloads (Remote and Ready)
-	ov     *mediaOverlay
+	root                  *gtk.Box // the card
+	preview               *gtk.Overlay
+	picture               *gtk.Picture
+	stopThumb, stopDecode func()
+	badge                 *gtk.Label
+	name                  *gtk.Label
+	meta                  *gtk.Label
+	button                *gtk.Button // save to Downloads (Remote and Ready)
+	ov                    *mediaOverlay
 
 	bound bool
 	chat  model.Chat
@@ -87,14 +90,29 @@ const docCardMinH = 66
 
 func newDocumentPart(h *Host) BubblePart {
 	p := &documentPart{h: h}
-	p.root = newDocCardBox(10)
+	p.root = newDocCardBox(0)
+	p.root.SetOrientation(gtk.OrientationVertical)
 	p.root.AddCSSClass("doc-card")
+	p.root.SetOverflow(gtk.OverflowHidden)
+	p.preview = gtk.NewOverlay()
+	p.preview.SetVisible(false)
+	p.picture = gtk.NewPicture()
+	p.picture.SetContentFit(gtk.ContentFitCover)
+	p.picture.SetCanShrink(true)
+	p.picture.SetCanTarget(false)
+	p.preview.AddOverlay(p.picture)
+	p.preview.SetMeasureOverlay(p.picture, false)
+	p.root.Append(p.preview)
+	details := gtk.NewBox(gtk.OrientationHorizontal, 10)
+	details.AddCSSClass("doc-details")
+	p.root.Append(details)
 	// The card follows the UI scale: at a fixed 330 px the larger text of
 	// 150% left the file name 160 px ("Quarte…026.pdf"). It is made for
 	// that width and cuts more of the file name in a chat too narrow for it.
 	root := p.root
 	followUIScale(root, func(percent int) {
-		root.SetSizeRequest(-1, scaleSize(docCardMinH, percent))
+		details.SetSizeRequest(-1, scaleSize(docCardMinH, percent))
+		p.preview.SetSizeRequest(-1, scaleSize(100, percent))
 		setDesignWidth(root, scaleSize(view.DocumentMinW, percent))
 	})
 	p.root.SetFocusable(true)
@@ -107,7 +125,7 @@ func newDocumentPart(h *Host) BubblePart {
 	p.badge.SetCanTarget(false)
 	p.badge.AddCSSClass("doc-badge-label")
 	badge.AddOverlay(p.badge)
-	p.root.Append(badge)
+	details.Append(badge)
 
 	text := gtk.NewBox(gtk.OrientationVertical, 2)
 	text.SetHExpand(true)
@@ -123,7 +141,7 @@ func newDocumentPart(h *Host) BubblePart {
 	p.meta.SetEllipsize(pango.EllipsizeEnd)
 	text.Append(p.name)
 	text.Append(p.meta)
-	p.root.Append(text)
+	details.Append(text)
 
 	p.button = gtk.NewButton()
 	p.button.SetChild(newIcon(docDownload, 24, "doc-button-icon"))
@@ -139,7 +157,7 @@ func newDocumentPart(h *Host) BubblePart {
 	action.SetVAlign(gtk.AlignCenter)
 	action.Append(p.button)
 	action.Append(p.ov.Root())
-	p.root.Append(action)
+	details.Append(action)
 
 	click := gtk.NewGestureClick()
 	click.SetButton(gdk.BUTTON_PRIMARY)
@@ -178,6 +196,19 @@ func (p *documentPart) Bind(b BubbleBinding) bool {
 	}
 	name := docDisplayName(b.Msg)
 	badge := view.DocBadge(name)
+	if badge == "PDF" {
+		p.root.AddCSSClass("doc-pdf")
+	} else {
+		p.root.RemoveCSSClass("doc-pdf")
+	}
+	if md.ThumbPath != "" || md.HasPreview {
+		p.preview.SetVisible(true)
+		if md.ThumbPath != "" {
+			p.loadPreview(md.ThumbPath)
+		} else {
+			p.stopThumb = mediaDownloadsFor(p.h).Thumbnail(p.chat.ID, p.msg.ID, p.loadPreview)
+		}
+	}
 	p.badge.SetText(badge)
 	p.name.SetText(name)
 	p.name.SetTooltipText(name)
@@ -188,6 +219,23 @@ func (p *documentPart) Bind(b BubbleBinding) bool {
 	p.showState()
 	trackDocPart(p.h, p, true)
 	return true
+}
+
+// Only use the sender's embedded thumbnail or its cached copy. The document
+// itself is never opened or downloaded to render a preview.
+func (p *documentPart) loadPreview(path string) {
+	if path == "" {
+		p.preview.SetVisible(false)
+		return
+	}
+	req := imageRequest{ChatID: p.chat.ID, Path: path, W: view.DocumentMinW, H: 100, Scale: max(p.picture.ScaleFactor(), 1), Fit: fitCover}
+	p.stopDecode = mediaLoaderFor(p.h).Load(req, func(t cachedTexture, err error) {
+		if err != nil || t.Tex == nil {
+			p.preview.SetVisible(false)
+			return
+		}
+		p.picture.SetPaintable(texPaintable(t.Tex))
+	})
 }
 
 // showState shows the download or upload state: the save button while
@@ -209,6 +257,16 @@ func (p *documentPart) Unbind() {
 	if p.bound {
 		trackDocPart(p.h, p, false)
 	}
+	if p.stopThumb != nil {
+		p.stopThumb()
+		p.stopThumb = nil
+	}
+	if p.stopDecode != nil {
+		p.stopDecode()
+		p.stopDecode = nil
+	}
+	p.picture.SetPaintable(nil)
+	p.preview.SetVisible(false)
 	p.ov.follow(nil, nil)
 	p.bound, p.chat, p.msg = false, model.Chat{}, model.Message{}
 }

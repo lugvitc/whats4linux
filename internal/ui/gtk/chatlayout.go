@@ -289,7 +289,9 @@ package gtkui
 // 	if (side && (sw > 0 || for_size < 0)) {
 // 		int smin = 0, snat = 0;
 // 		gtk_widget_measure(side, o, -1, &smin, &snat, NULL, NULL);
-// 		if (smin > *min) *min = smin;
+// 		/* At minimum width the hover slot is hidden. Its height only
+// 		 * constrains rows wide enough to actually include it. */
+// 		if (for_size >= 0 && smin > *min) *min = smin;
 // 		if (snat > *nat) *nat = snat;
 // 	}
 // }
@@ -324,12 +326,17 @@ package gtkui
 // 		*min = bw < floor ? bw : floor;
 // 		return;
 // 	}
+// 	/* A horizontal GtkBox uses the unconstrained minimum even when it
+// 	 * later measures a narrower row. Report the frame's height at its
+// 	 * minimum width there, keeping the design height as its preference. */
+// 	int width = for_size < 0 ? floor : for_size;
 // 	int h = bh;
-// 	if (for_size >= 0 && for_size < bw) {
-// 		h = (int)(((gint64)bh * for_size + bw / 2) / bw);
+// 	if (width < bw) {
+// 		h = (int)(((gint64)bh * width + bw / 2) / bw);
 // 		if (h < 1 && bh > 0) h = 1;
 // 	}
-// 	*min = *nat = h;
+// 	*min = h;
+// 	*nat = for_size < 0 ? bh : h;
 // }
 //
 // static void w4l_box_allocate(GtkWidget *w, int width, int height, int baseline) {

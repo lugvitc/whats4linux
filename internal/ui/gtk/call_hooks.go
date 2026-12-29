@@ -22,6 +22,7 @@ const (
 	callEndedHold   = 2 * time.Second  // "Ended" stays this long
 	callRingMax     = 90 * time.Second // the ringtone never outlives this
 	headerVideoCall = "video-call"
+	headerVoiceChat = "voice-chat"
 )
 
 func init() { registerCallExtensions() }
@@ -31,8 +32,13 @@ func init() { registerCallExtensions() }
 func registerCallExtensions() {
 	registerHeaderAction(HeaderAction{
 		ID: headerCall, Order: 10, Icon: iconChatPhone, Tooltip: "Voice call",
-		Visible:  callHeaderVisible,
+		Visible:  func(h *Host, chat model.Chat) bool { return callHeaderVisible(h, chat) && !callGroupChat(chat) },
 		Activate: placeCall,
+	})
+	registerHeaderAction(HeaderAction{ // in its place in a group
+		ID: headerVoiceChat, Order: 10, Icon: iconVoiceChat, Tooltip: "Voice chat",
+		Visible:  func(h *Host, chat model.Chat) bool { return callHeaderVisible(h, chat) && callGroupChat(chat) },
+		Activate: startVoiceChat,
 	})
 	registerHeaderAction(HeaderAction{
 		ID: headerVideoCall, Order: 11, Icon: callVideoIcon, Tooltip: "Video call",
@@ -193,10 +199,10 @@ type callCtl struct {
 	ringOver  string // the call whose ring hit callRingMax
 	hold      func() // cancels the ended hold
 	heldID    string
-	notified  string // the call with a shown notification
-	noticed   string // the call on the phone with a shown notification (call_notice.go)
-	noticeEnd func() // cancels its end
-	pausedFor string // the call that paused media playback
+	notified  string            // the call with a shown notification
+	notices   map[string]func() // calls elsewhere with a shown notification; cancels its end (call_notice.go)
+	reasonFor string            // the call whose end was explained (sayEndReason)
+	pausedFor string            // the call that paused media playback
 	activeID  string
 	activeAt  time.Time // when activeID became active (UI clock)
 }
@@ -219,9 +225,7 @@ func (ctl *callCtl) apply(c model.Call) {
 		return
 	}
 	ctl.seq++
-	if c.ID == ctl.noticed {
-		ctl.dropNotice() // it rings here after all
-	}
+	ctl.dropNotice(c.ID) // it rings here after all
 	if c.ID != ctl.call.ID {
 		ctl.busy, ctl.busyID, ctl.muteBusy, ctl.muteID = false, "", false, ""
 	}
@@ -235,6 +239,7 @@ func (ctl *callCtl) apply(c model.Call) {
 	}
 	switch {
 	case c.State == model.CallStateEnded:
+		ctl.sayEndReason(c)
 		if ctl.heldID != c.ID || ctl.hold == nil {
 			ctl.cancelHold()
 			ctl.heldID = c.ID
@@ -330,7 +335,7 @@ func (ctl *callCtl) stopRing() {
 // window focus changed).
 func (ctl *callCtl) reconsider() {
 	if callWindowActive(ctl.h) || !ctl.h.Prefs().CallNotifications {
-		ctl.dropNotice()
+		ctl.dropNotices()
 	}
 	ctl.updateRing()
 	ctl.updateNotification(ctl.call)
@@ -344,13 +349,13 @@ func (ctl *callCtl) reset() {
 	ctl.stopRing()
 	ctl.cancelHold()
 	ctl.withdrawNotification()
-	ctl.dropNotice()
+	ctl.dropNotices()
 	ctl.busy, ctl.busyID, ctl.muteBusy, ctl.muteID, ctl.placing, ctl.handled = false, "", false, "", false, ""
 	ctl.clearPending()
 	ctl.cam = callCamera{}
 	ctl.call = model.Call{State: model.CallStateIdle}
 	ctl.shown = ctl.call
-	ctl.pausedFor, ctl.activeID, ctl.ringOver = "", "", ""
+	ctl.pausedFor, ctl.activeID, ctl.ringOver, ctl.reasonFor = "", "", "", ""
 	if ctl.overlay != nil {
 		ctl.overlay.reset()
 	}

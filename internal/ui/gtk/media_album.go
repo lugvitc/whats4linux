@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
@@ -11,9 +12,50 @@ import (
 const kindAlbum model.MessageKind = -2
 
 type albumPart struct {
-	root  *gtk.Box
-	tiles []BubblePart
-	sizes [][2]int
+	root   *gtk.Box
+	tiles  []BubblePart
+	sizes  [][2]int
+	stamps []albumStamp
+}
+
+// Keep the time and receipt on their own file. A caption, a retry action
+// or a three-column grid needs the full-width footer below the album.
+func albumTileStamps(items []model.Message) bool {
+	if len(items) > 4 {
+		return false
+	}
+	for _, m := range items {
+		if m.Text != "" || m.Starred || m.Edited || m.Status == model.StatusUnconfirmed {
+			return false
+		}
+	}
+	return true
+}
+
+type albumStamp struct {
+	time   *gtk.Label
+	ticks  *gtk.DrawingArea
+	status model.MessageStatus
+}
+
+func (s *albumStamp) bind(meta *gtk.Box, m model.Message) {
+	if s.time == nil {
+		s.time = gtk.NewLabel("")
+		s.time.AddCSSClass("bubble-meta")
+		meta.Append(s.time)
+	}
+	s.time.SetText(view.MessageTime(m.At))
+	if m.FromMe && s.ticks == nil {
+		s.ticks = newStatusTicks(&s.status)
+		s.ticks.SetMarginStart(3)
+		meta.Append(s.ticks)
+	}
+	if s.ticks != nil {
+		s.ticks.SetVisible(m.FromMe)
+		s.status = m.Status
+		setClass(&s.ticks.Widget, "read", m.Status == model.StatusRead || m.Status == model.StatusPlayed)
+		s.ticks.QueueDraw()
+	}
 }
 
 func newAlbumPart(*Host) BubblePart {
@@ -52,6 +94,9 @@ func (a *albumPart) Bind(b BubbleBinding) bool {
 		return false
 	}
 	const width = view.MediaMaxW
+	if albumTileStamps(b.Album) {
+		a.stamps = make([]albumStamp, len(b.Album))
+	}
 	setDesignWidth(a.root, width) // the tiles get narrower together in a narrow chat
 	for _, cols := range albumColumns(len(b.Album)) {
 		row := gtk.NewBox(gtk.OrientationHorizontal, 3)
@@ -60,6 +105,8 @@ func (a *albumPart) Bind(b BubbleBinding) bool {
 		h := min(w, 180)
 		if len(b.Album) == 2 {
 			h = width / 2
+		} else if len(b.Album) == 4 {
+			h = 168
 		}
 		for col := 0; col < cols; col++ {
 			item := b.Album[len(a.tiles)]
@@ -86,13 +133,27 @@ func (a *albumPart) bindTile(b BubbleBinding, i int) {
 	b.Msg, b.Album = b.Album[i], nil
 	b.tileW, b.tileH = a.sizes[i][0], a.sizes[i][1]
 	a.tiles[i].Bind(b)
+	a.updateStamp(i, b.Msg)
+}
+
+func (a *albumPart) updateStamp(i int, m model.Message) {
+	if len(a.stamps) == 0 {
+		return
+	}
+	switch tile := a.tiles[i].(type) {
+	case *mediaPart:
+		a.stamps[i].bind(tile.photoFooter(), m)
+	case *videoPart:
+		a.stamps[i].bind(tile.videoFooter(), m)
+	}
 }
 
 // Keep decoded textures and active transfers for unaffected tiles. Receipt
-// changes only affect the common footer, never the tile itself.
+// changes only affect the timestamps, never the decoded pictures.
 func (a *albumPart) update(old, b BubbleBinding) bool {
 	if len(b.Album) < 2 || len(b.Album) != len(a.tiles) || len(old.Album) != len(a.tiles) ||
-		old.Host != b.Host || old.Chat.ID != b.Chat.ID || old.Dark != b.Dark {
+		old.Host != b.Host || old.Chat.ID != b.Chat.ID || old.Dark != b.Dark ||
+		(len(a.stamps) != 0) != albumTileStamps(b.Album) {
 		return false
 	}
 	for i, m := range b.Album {
@@ -104,6 +165,8 @@ func (a *albumPart) update(old, b BubbleBinding) bool {
 		m.Status = old.Album[i].Status
 		if !timelineMsgEqual(m, old.Album[i]) {
 			a.bindTile(b, i)
+		} else if b.Album[i].Status != old.Album[i].Status {
+			a.updateStamp(i, b.Album[i])
 		}
 	}
 	return true
@@ -115,6 +178,7 @@ func (a *albumPart) Unbind() {
 	}
 	a.tiles = nil
 	a.sizes = nil
+	a.stamps = nil
 	for row := a.root.FirstChild(); row != nil; row = a.root.FirstChild() {
 		a.root.Remove(row)
 		releaseGoHandlers(row)

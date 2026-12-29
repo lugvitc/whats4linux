@@ -35,14 +35,14 @@ button.business-card-action {
   background: none;
   background-image: none;
   box-shadow: none;
-  color: #027eb5;
+  color: #087843;
   font-weight: 500;
   font-size: 14px;
 }
 
 .dark button.business-card-action {
   border-color: rgba(255, 255, 255, 0.1);
-  color: #53bdeb;
+  color: #21c063;
 }
 
 button.business-card-action:hover {

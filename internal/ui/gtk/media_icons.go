@@ -23,6 +23,8 @@ func mediaIconDef(kind model.MessageKind) iconDef {
 		return iconPickerSticker
 	case model.KindPoll:
 		return iconDef{24, iconPollAttach}
+	case model.KindEvent:
+		return railEvents
 	case model.KindContact:
 		return iconDef{24, iconContactAttach}
 	case model.KindLocation:
@@ -37,7 +39,7 @@ func mediaIconDef(kind model.MessageKind) iconDef {
 func mediaLabel(s string) string {
 	first, rest, _ := strings.Cut(s, " ")
 	switch first {
-	case "📷", "🎥", "🎞", "🎵", "📄", "📊", "👤", "📍", "🚫":
+	case "📷", "🎥", "🎞", "🎵", "📄", "📊", "📅", "👤", "📍", "🚫":
 		return rest
 	}
 	return s
@@ -79,9 +81,9 @@ func (i *mediaIcon) show(kind model.MessageKind) bool {
 }
 
 // snippet adds the icon and removes only a generated placeholder prefix.
-// Poll questions always have a generated prefix, even with nonempty text.
+// Event names and poll questions always have a generated prefix, even with nonempty text.
 func (i *mediaIcon) snippet(kind model.MessageKind, source, formatted string) string {
-	if i.show(kind) && (strings.TrimSpace(source) == "" || kind == model.KindPoll) {
+	if i.show(kind) && (strings.TrimSpace(source) == "" || kind == model.KindPoll || kind == model.KindEvent) {
 		return mediaLabel(formatted)
 	}
 	return formatted

@@ -29,6 +29,11 @@ type Info struct {
 	CameraOn    bool   `json:"camera_on"`
 	CameraError bool   `json:"camera_error"`
 	VideoError  bool   `json:"video_error"`
+	// MicError: no microphone could be opened, so nobody hears us.
+	MicError bool `json:"mic_error"`
+	// EndReason says why a call that we placed is over, if there is more to
+	// say than that: EndRefused and the constants beside it.
+	EndReason string `json:"end_reason"`
 	// Group is set in a group call only. There VideoActive says that at least
 	// one camera is on, and VideoError nothing: see Person.
 	Group *Group `json:"group"`
@@ -76,6 +81,8 @@ type Manager struct {
 	media      *meowcaller.Call
 	mediaReady bool // OnReady fired for the current call
 	answering  bool // the current call is being answered, or was
+	micFailed  bool // Info.MicError
+	endReason  string
 	// missed records that the current call was not answered.
 	missed func(reason string)
 	// micMu and speakerMu serialise the rewires of each device: two picks
@@ -552,6 +559,8 @@ func (m *Manager) clearLocked() *callMedia {
 	m.media = nil
 	m.mediaReady = false
 	m.answering = false
+	m.micFailed = false
+	m.endReason = ""
 	m.missed = nil
 	m.player = nil
 	m.mic = nil
@@ -604,12 +613,16 @@ func (m *Manager) adopt(call *meowcaller.Call, direction, chatJID string) error 
 	started := make(chan struct{}) // closed once the history has the call
 	peer := call.Peer().String()
 	var sink *videoReceiver
+	voiceChat := false
 	if group {
 		jid := ""
 		if chatJID != peer {
 			jid = chatJID
 		}
-		m.group = m.newGroupCall(st, jid)
+		heard := m.heardLocked(call.ID())
+		voiceChat = heard != nil && heard.VoiceChat
+		m.group = m.newGroupCall(st, jid, voiceChat)
+		m.group.answered = direction == "incoming"
 		if direction == "outgoing" {
 			peer = chatJID // the library names one of the people we call
 		}
@@ -641,6 +654,9 @@ func (m *Manager) adopt(call *meowcaller.Call, direction, chatJID string) error 
 	// writes if the remote side hangs up while CallStarted is running.
 	m.watch(call, direction, started)
 	if hist != nil {
+		if vh, ok := hist.(historyVoiceChat); ok && voiceChat {
+			vh.MarkVoiceChat(call.ID())
+		}
 		hist.CallStarted(call.ID(), peer, chatJID, direction, phaseName(call.State()), time.Now().Unix(), video)
 	}
 	close(started)
@@ -699,11 +715,15 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 	call.OnGroupState(func(st meowcaller.GroupCallState) { m.onGroupState(call, st) })
 	call.OnEnd(func(reason string) {
 		log.Printf("voip: call %s ended: %s", call.ID(), reason)
+		m.noteEndReason(call, reason)
 		state := "ended"
 		if direction == "incoming" && !answered.Load() {
 			state = "missed"
 		}
 		endedAt := time.Now().Unix()
+		if why := m.ownEndReason(call); why != "" {
+			reason = why
+		}
 		m.finish(call, started, func(hist History) {
 			hist.CallEnded(call.ID(), state, reason, connectedAt.Load(), endedAt)
 		})
@@ -982,6 +1002,8 @@ func (m *Manager) infoLocked(call *meowcaller.Call) Info {
 		CameraOn:    m.cameraLive != nil,
 		CameraError: m.cameraFailed,
 		VideoError:  m.videoFailed,
+		MicError:    m.micFailed,
+		EndReason:   m.endReason,
 		Group:       group,
 	}
 }
@@ -1008,8 +1030,10 @@ func phaseName(p meowcaller.CallPhase) string {
 }
 
 // startAudio opens the microphone and the speaker for call (after Answer
-// or Place, never before): from now on device picks switch them live.
-func (m *Manager) startAudio(call *meowcaller.Call, hangupOnFail bool) {
+// or Place, never before): from now on device picks switch them live. Without a
+// microphone the call goes on: the user is told, can listen and pick another
+// one. Without a speaker it does only if it was answered (needSpeaker false).
+func (m *Manager) startAudio(call *meowcaller.Call, needSpeaker bool) {
 	m.mu.Lock()
 	if m.call != call {
 		m.mu.Unlock()
@@ -1029,18 +1053,15 @@ func (m *Manager) startAudio(call *meowcaller.Call, hangupOnFail bool) {
 		m.onVideoState(call, *early)
 	}
 	go func() {
-		if err := m.rewireMic(call); err != nil {
-			log.Printf("voip: microphone: %v", err)
-			if hangupOnFail {
-				_ = hangupFn(call)
-				return
-			}
-			// Answered calls can still receive audio even without a
-			// microphone; open the speaker and let a later input pick retry.
-		}
+		m.rewireMicLogged(call)
 		if err := m.rewireSpeaker(call); err != nil {
 			log.Printf("voip: speaker: %v", err)
-			if hangupOnFail {
+			if needSpeaker {
+				m.mu.Lock()
+				if m.call == call {
+					m.endReason = EndNoSpeaker
+				}
+				m.mu.Unlock()
 				_ = hangupFn(call)
 			}
 		}
@@ -1079,6 +1100,13 @@ func (m *Manager) rewireMic(call *meowcaller.Call) error {
 
 	mic, err := openMicFn(id)
 	if err != nil {
+		m.mu.Lock()
+		silent := m.call == call && m.mic == nil // else the one before goes on
+		m.micFailed = m.micFailed || silent
+		m.mu.Unlock()
+		if silent {
+			m.notify()
+		}
 		return fmt.Errorf("open microphone: %w", err)
 	}
 	// Serialise the player swap with SetMuted so the muted flag and the
@@ -1120,7 +1148,7 @@ func (m *Manager) rewireMic(call *meowcaller.Call) error {
 		_ = mic.Close()
 		return nil
 	}
-	m.mic, m.player = mic, player
+	m.mic, m.player, m.micFailed = mic, player, false
 	call.Subscribe(player) // Subscribe after Pause: a muted mic never plays
 	m.mu.Unlock()
 	m.audioMu.Unlock()

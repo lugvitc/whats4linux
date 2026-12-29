@@ -55,6 +55,8 @@ func groupSheetStates() []groupSheetState {
 		}
 		return model.Call{PeerJID: fake.GroupChatID, ChatJID: fake.GroupChatID, State: state, Direction: dir, Video: video, Group: g}
 	}
+	vc := func(c model.Call) model.Call { c.Group.VoiceChat = true; return c }
+	deaf := func(c model.Call) model.Call { c.MicError = true; return c }
 	in, out := model.CallIncoming, model.CallOutgoing
 	ringing, calling, active := model.CallStateRinging, model.CallStateCalling, model.CallStateActive
 	land, port, off := [2]int{640, 360}, [2]int{360, 640}, [2]int{-1, 0}
@@ -72,6 +74,11 @@ func groupSheetStates() []groupSheetState {
 		{name: "g11-four-list", call: mk(active, in, true, "jjjjjr"), cams: [][2]int{port, land, port, port, off}, list: true},
 		{name: "g12-alone", call: mk(active, out, false, "lll"), voice: true},
 		{name: "g13-ended", call: mk(model.CallStateEnded, in, true, "jj")},
+		{name: "g14-invited", call: vc(mk(ringing, in, false, "jjl")), voice: true},
+		{name: "g15-voice-chat", call: vc(mk(active, out, false, "jjl")), voice: true},
+		{name: "g16-voice-chat-alone", call: vc(deaf(mk(active, out, false, "lll"))), voice: true},
+		{name: "g17-no-mic-list", call: vc(deaf(mk(active, out, false, "jjjlllll"))), list: true, voice: true},
+		{name: "g18-no-mic-four", call: deaf(mk(active, in, true, "jjjjjr")), cams: [][2]int{port, land, port, port, off}},
 	}
 }
 
@@ -122,7 +129,7 @@ func TestGroupCallCardFits(t *testing.T) {
 					if pc > 100 {
 						return // needs a higher window, as every call card does
 					}
-					for part, w := range map[string]gtk.Widgetter{"camera line": o.cameraLine.root, "mute": o.mute.btn, "camera": o.camera.btn,
+					for part, w := range map[string]gtk.Widgetter{"camera line": o.cameraLine.root, "mic line": o.micLine.root, "mute": o.mute.btn, "camera": o.camera.btn,
 						"answer": o.answer, "reject": o.reject, "hang up": o.hangUp, "name": o.name, "status": o.status, "people": o.people.toggle, "list": o.people.list} {
 						if part == "list" { // at least one person of it
 							if view := gtk.BaseWidget(w).Parent(); st.list && gtk.BaseWidget(view).Height() < scaleSize(callPersonHeight, pc) {
@@ -234,7 +241,10 @@ func TestGroupCallShots(t *testing.T) {
 				all = append(all, camDo(st.name, func(u *ui) { groupSheetShow(u, b, st, fmt.Sprint("s", i)) }), sbStepPainted(6), save(st.name, card))
 			}
 			dialog := func(u *ui) gtk.Widgetter { return groupTestDialog(u).modal.card }
-			all = append(all, camDo("over", func(u *ui) { callCtlOf(u.c.host()).reset() }))
+			all = append(all, camDo("over", func(u *ui) { callCtlOf(u.c.host()).reset() }), sbStepPainted(6),
+				save("h1-header", func(u *ui) gtk.Widgetter { return groupTestHeader(u, headerVoiceChat) }),
+				camDo("too large", func(u *ui) { u.c.host().Toast(callEndReason(model.CallEndGroupTooLarge)) }), sbStepPainted(20),
+				save("h2-toast", func(u *ui) gtk.Widgetter { return u.toastLabel }))
 			all = append(all, groupTestOpen(headerVideoCall)...)
 			all = append(all, sbStepPainted(20), save("d1-picker", dialog),
 				camDo("one", func(u *ui) { d := groupTestDialog(u); d.toggleEverybody(); d.toggle(1) }), sbStepPainted(6), save("d2-one-picked", dialog),

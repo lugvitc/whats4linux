@@ -323,6 +323,43 @@ func (l *callCameraLine) set(v callCameraView) bool {
 	return news
 }
 
+// callMicLine is the card's line about a call in which nobody hears us.
+type callMicLine struct {
+	root *gtk.Box
+	text *gtk.Label
+	on   bool
+}
+
+func newCallMicLine() *callMicLine {
+	l := &callMicLine{root: gtk.NewBox(gtk.OrientationHorizontal, 6), text: gtk.NewLabel("")}
+	l.root.SetTooltipText(i18n.T("No microphone works: others can't hear you"))
+	l.root.AddCSSClass("call-camera-line")
+	l.root.AddCSSClass("call-mic-line")
+	icon := newIcon(iconMicOff, 16, "")
+	icon.SetVAlign(gtk.AlignCenter)
+	l.root.Append(icon)
+	l.text.SetXAlign(0)
+	l.root.Append(l.text)
+	l.root.SetVisible(false)
+	return l
+}
+
+// set shows the line, in short beside the one about our camera, or hides it; it
+// reports whether it is news.
+func (l *callMicLine) set(on, short bool) bool {
+	news := on && !l.on
+	l.on = on
+	if short {
+		l.text.SetText(i18n.T("No mic"))
+	} else {
+		l.text.SetText(l.root.TooltipText())
+	}
+	l.text.SetWrap(!short)
+	l.text.SetHExpand(!short)
+	l.root.SetVisible(on)
+	return news
+}
+
 // callCameraPill stands in for the card while a full page (Settings, the
 // media viewer, a dialog) covers the window: the user still sees that the
 // camera is on and can turn it off with one click. It lies in the window's

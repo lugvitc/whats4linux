@@ -18,7 +18,8 @@ const (
 	PhotoPortraitW, PhotoMinH       = 240, 82
 	ImageFallbackW, ImageFallbackH  = MediaMaxW, 256
 	GIFFallbackSize                 = 256     // GIF_FALLBACK_BOX
-	VideoBoxSize                    = 256     // regular video placeholder (w-64 h-64)
+	VideoBoxSize                    = 256     // fallback for a video without dimensions
+	VideoMaxH                       = 338     // portrait video preview at 240 px wide
 	StickerSize                     = 195     // w-48.75 h-48.75
 	AudioW, AudioH                  = 300, 56 // w-75 h-14
 	DocumentMinW                    = MediaMaxW
@@ -31,23 +32,28 @@ func MediaBox(kind model.MessageKind, gif bool, w, h int) (bw, bh int) {
 	switch {
 	case kind == model.KindSticker:
 		return StickerSize, StickerSize
-	case kind == model.KindImage:
+	case kind == model.KindImage || kind == model.KindVideo && !gif:
 		if w <= 0 || h <= 0 {
+			if kind == model.KindVideo {
+				return VideoBoxSize, VideoBoxSize
+			}
 			return ImageFallbackW, ImageFallbackH
 		}
 		width := MediaMaxW
+		maxHeight := MediaMaxH
+		if kind == model.KindVideo {
+			maxHeight = VideoMaxH
+		}
 		if h > w {
 			width = PhotoPortraitW
 		}
 		height := float64(h) * float64(width) / float64(w)
-		return width, jsRound(min(MediaMaxH, max(PhotoMinH, height)))
+		return width, jsRound(min(float64(maxHeight), max(PhotoMinH, height)))
 	case kind == model.KindVideo && gif:
 		if bw, bh, ok := mediaBox(w, h); ok {
 			return bw, bh
 		}
 		return GIFFallbackSize, GIFFallbackSize
-	case kind == model.KindVideo:
-		return VideoBoxSize, VideoBoxSize
 	case kind == model.KindAudio:
 		return AudioW, AudioH
 	case kind == model.KindDocument:

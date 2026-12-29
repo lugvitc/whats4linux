@@ -114,19 +114,14 @@ func TestSidebarFooterAndMenu(t *testing.T) {
 	isolateExtensions(t)
 	registerSidebarFooter(SidebarFooterSpec{ID: "call", New: func(*Host) gtk.Widgetter { return gtk.NewLabel("call bar") }})
 	s, _ := newTestSidebar(t, newSidebarBackend())
-	column := gtk.BaseWidget(gtk.BaseWidget(s.Root).FirstChild()).NextSibling()
-	last := gtk.BaseWidget(column).LastChild()
-	// The chat menu popover is appended to the sidebar box after the
-	// footers; find the footer among the children.
-	found := false
+	// The New chat drawer covers the whole home column, including footers.
+	column := s.composeStack.VisibleChild()
 	for c := gtk.BaseWidget(column).FirstChild(); c != nil; c = gtk.BaseWidget(c).NextSibling() {
 		if l, ok := gtk.BaseWidget(c).Cast().(*gtk.Label); ok && l.Text() == "call bar" {
-			found = true
+			return
 		}
 	}
-	if !found || last == nil {
-		t.Fatal("footer missing")
-	}
+	t.Fatal("footer missing")
 }
 
 func TestSidebarRailAndDirectory(t *testing.T) {

@@ -5,6 +5,8 @@ import (
 	"errors"
 )
 
+const rewriteReplySenderSQL = "UPDATE messages SET reply_to_sender = ?2 WHERE reply_to_sender = ?1"
+
 // RewriteSender replaces lidJID with pnJID as a participant JID in every
 // chat, in one write transaction: messages.sender_jid and reply_to_sender,
 // reactions.sender_id, pinned_messages.sender_jid, poll_votes.sender_jid,
@@ -21,7 +23,7 @@ func (s *Store) RewriteSender(lidJID, pnJID string) error {
 	}
 	stmts := []string{
 		`UPDATE messages SET sender_jid = ?2 WHERE sender_jid = ?1`,
-		`UPDATE messages SET reply_to_sender = ?2 WHERE reply_to_sender = ?1`,
+		rewriteReplySenderSQL,
 		`DELETE FROM reactions WHERE sender_id = ?1 AND EXISTS (SELECT 1 FROM reactions p
 			WHERE p.chat_jid = reactions.chat_jid AND p.message_id = reactions.message_id
 			AND p.sender_id = ?2)`,
@@ -50,20 +52,21 @@ func (s *Store) RewriteSender(lidJID, pnJID string) error {
 	})
 }
 
-// LIDParticipants returns the distinct LID JIDs ("…@lid") that appear in a
-// participant column RewriteSender rewrites, so the backend only rewrites
-// LIDs that are actually stored. It scans the tables once.
+const lidParticipantsSQL = `SELECT sender_jid FROM messages WHERE ` + lidSenderWhere + `
+	UNION SELECT reply_to_sender FROM messages WHERE reply_to_sender IS NOT NULL AND reply_to_sender LIKE '%@lid'
+	UNION SELECT sender_id FROM reactions WHERE sender_id LIKE '%@lid'
+	UNION SELECT sender_jid FROM pinned_messages WHERE sender_jid LIKE '%@lid'
+	UNION SELECT sender_jid FROM poll_votes WHERE sender_jid LIKE '%@lid'
+	UNION SELECT recipient_jid FROM message_receipts WHERE recipient_jid LIKE '%@lid'
+	UNION SELECT jid FROM call_favorites WHERE jid LIKE '%@lid'
+	UNION SELECT peer_jid FROM call_history WHERE peer_jid LIKE '%@lid'
+	UNION SELECT chat_jid FROM call_history WHERE chat_jid LIKE '%@lid'
+	ORDER BY 1`
+
+// LIDParticipants returns distinct LIDs in the participant columns that
+// RewriteSender rewrites. The two message lookups use partial indexes.
 func (s *Store) LIDParticipants() ([]string, error) {
-	rows, err := s.db.Query(`SELECT sender_jid FROM messages WHERE sender_jid LIKE '%@lid'
-		UNION SELECT reply_to_sender FROM messages WHERE reply_to_sender LIKE '%@lid'
-		UNION SELECT sender_id FROM reactions WHERE sender_id LIKE '%@lid'
-		UNION SELECT sender_jid FROM pinned_messages WHERE sender_jid LIKE '%@lid'
-		UNION SELECT sender_jid FROM poll_votes WHERE sender_jid LIKE '%@lid'
-		UNION SELECT recipient_jid FROM message_receipts WHERE recipient_jid LIKE '%@lid'
-        UNION SELECT jid FROM call_favorites WHERE jid LIKE '%@lid'
-		UNION SELECT peer_jid FROM call_history WHERE peer_jid LIKE '%@lid'
-		UNION SELECT chat_jid FROM call_history WHERE chat_jid LIKE '%@lid'
-		ORDER BY 1`)
+	rows, err := s.db.Query(lidParticipantsSQL)
 	if err != nil {
 		return nil, err
 	}

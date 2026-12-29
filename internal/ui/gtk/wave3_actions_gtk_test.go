@@ -72,6 +72,14 @@ func TestWave3MenuActions(t *testing.T) {
 			return !m.Starred && len(list) == 0
 		}},
 		uiStep{"forward action", func(u *ui) bool { return runAction(u, actionForward, fake.M3MsgQuoteTarget) }},
+		uiStep{"forward selection", func(u *ui) bool {
+			s := u.chatView.selection
+			if s == nil || !s.selected[fake.M3MsgQuoteTarget] || !s.forward.Sensitive() {
+				failf("message was not preselected for forwarding")
+			}
+			s.forward.Emit("clicked")
+			return true
+		}},
 		uiStep{"forward dialog", func(u *ui) bool {
 			d = forwardStateOf(u.c.Host()).dialog
 			return d != nil && d.loaded
@@ -99,6 +107,10 @@ func TestWave3MenuActions(t *testing.T) {
 				failf("not loading")
 			}
 			d.close()
+			if u.chatView.selection == nil {
+				failf("cancel discarded selection")
+			}
+			u.chatView.selectMessages(false)
 			return true
 		}},
 		uiStep{"forward ready + send button", func(u *ui) bool {

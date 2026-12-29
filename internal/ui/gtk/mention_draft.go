@@ -74,9 +74,9 @@ func (k *composer) markMention(start, end int, token string) {
 		k.mentionTag = gtk.NewTextTag("mention")
 		k.buf.TagTable().Add(k.mentionTag)
 	}
-	color := linkColorLight
+	color := mentionColorLight
 	if k.c != nil && k.c.Dark != nil && k.c.Dark() {
-		color = linkColorDark
+		color = mentionColorDark
 	}
 	k.mentionTag.SetObjectProperty("foreground", color)
 	k.buf.ApplyTag(k.mentionTag, k.buf.IterAtOffset(start), k.buf.IterAtOffset(end))

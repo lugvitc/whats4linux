@@ -109,16 +109,16 @@ func TestAttrSpecs(t *testing.T) {
 		{kind: attrItalic, start: 0, end: 2},
 		{kind: attrStrike, start: 0, end: 2},
 		{kind: attrMono, start: 0, end: 2},
-		{kind: attrForeground, start: 3, end: 5, color: linkColorLight},
+		{kind: attrForeground, start: 3, end: 5, color: "#087843"},
 		{kind: attrUnderline, start: 3, end: 5},
-		{kind: attrForeground, start: 6, end: 8, color: linkColorLight},
+		{kind: attrForeground, start: 6, end: 8, color: mentionColorLight},
 		{kind: attrAlpha, start: 9, end: 10, alpha: quoteAlpha},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("specs\n got %+v\nwant %+v", got, want)
 	}
-	dark := attrSpecs(spans[1:2], textStyle{dark: true})
-	if len(dark) != 2 || dark[0].color != linkColorDark {
+	dark := attrSpecs(spans[1:3], textStyle{dark: true})
+	if len(dark) != 3 || dark[0].color != "#21c063" || dark[1].kind != attrUnderline || dark[2].color != mentionColorDark {
 		t.Fatalf("dark link = %+v", dark)
 	}
 	if attrSpecs(nil, textStyle{}) != nil {

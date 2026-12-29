@@ -32,34 +32,80 @@ func TestAnswerAndRejectOnlyOnce(t *testing.T) {
 	}
 }
 
-// An outgoing call without a microphone or speaker hangs up; an answered one
+// An outgoing call without a speaker hangs up and says why; an answered one
 // goes on with what there is.
-func TestOutgoingCallNeedsAudio(t *testing.T) {
-	for _, broken := range []string{"microphone", "speaker"} {
-		t.Run(broken, func(t *testing.T) {
-			s := voipTestInstall(t)
-			hungUp := make(chan struct{}, 2)
-			hangupFn = func(*meowcaller.Call) error { hungUp <- struct{}{}; return nil }
-			if broken == "microphone" {
-				s.openErr = errors.New("no device")
-			} else {
-				openSpeakerFn = func(string) (meowcaller.AudioSink, error) { return nil, errors.New("no device") }
-			}
-			m, call, _ := voipTestRinging(t)
-			m.startAudio(call, true)
-			select {
-			case <-hungUp:
-			case <-time.After(5 * time.Second):
-				t.Fatal("still calling")
-			}
-			if _, spk := s.opened(); len(spk) != 0 {
-				t.Fatalf("speakers %v", spk)
-			}
-			m.endCall(call)
-			if open := s.open(true); len(open) != 0 {
-				t.Fatal("microphone left open")
-			}
+func TestOutgoingCallNeedsASpeaker(t *testing.T) {
+	s := voipTestInstall(t)
+	hungUp := make(chan string, 2)
+	openSpeakerFn = func(string) (meowcaller.AudioSink, error) { return nil, errors.New("no device") }
+	m, call, _ := voipTestRinging(t)
+	hangupFn = func(*meowcaller.Call) error { hungUp <- m.Info().EndReason; return nil }
+	m.startAudio(call, true)
+	select {
+	case why := <-hungUp:
+		if why != EndNoSpeaker {
+			t.Fatalf("%q", why)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("still calling")
+	}
+	if why := m.ownEndReason(call); why != EndNoSpeaker { // for the history
+		t.Fatalf("%q", why)
+	}
+	m.endCall(call)
+	if m.ownEndReason(call) != "" {
+		t.Fatal("kept after the call")
+	}
+	if open := s.open(true); len(open) != 0 {
+		t.Fatal("microphone left open")
+	}
+}
+
+// Without a microphone a call goes on, placed or answered: one can listen. The
+// user is told, until a microphone works.
+func TestCallWithoutAMicrophone(t *testing.T) {
+	for _, placed := range []bool{true, false} {
+		s := voipTestInstall(t)
+		s.openErr = errors.New("no device")
+		hangupFn = func(*meowcaller.Call) error { t.Error("hung up"); return nil }
+		m, call, _ := voipTestRinging(t)
+		if m.Info().MicError {
+			t.Fatal("an error before anything was opened")
+		}
+		m.startAudio(call, placed)
+		voipTestWait(t, "listening", func() bool {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return m.speaker != nil && m.micFailed
 		})
+		if !m.Info().MicError {
+			t.Fatal("the user is not told")
+		}
+		s.mu.Lock()
+		s.openErr = nil
+		s.mu.Unlock()
+		if err := m.SetInput("mic-2"); err != nil {
+			t.Fatal(err)
+		}
+		m.bg.Wait()
+		if m.Info().MicError {
+			t.Fatal("still an error with a microphone")
+		}
+		// One that cannot be switched to does not take the working one away.
+		s.mu.Lock()
+		s.openErr = errors.New("busy")
+		s.mu.Unlock()
+		if err := m.SetInput("mic-3"); err != nil {
+			t.Fatal(err)
+		}
+		m.bg.Wait()
+		if m.Info().MicError || len(s.open(true)) != 1 {
+			t.Fatal("the working microphone is gone")
+		}
+		m.endCall(call)
+		if m.Info().MicError {
+			t.Fatal("kept after the call")
+		}
 	}
 }
 

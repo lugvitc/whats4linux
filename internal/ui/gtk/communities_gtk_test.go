@@ -189,7 +189,7 @@ func TestSidebarTabsM5(t *testing.T) {
 		}},
 		stepTab(channelsTabID),
 		uiStep{"placeholder", func(u *ui) bool {
-			if u.sidebar.search.PlaceholderText() != "Search channels" {
+			if u.sidebar.search.PlaceholderText() != "Search" {
 				failf("placeholder %q", u.sidebar.search.PlaceholderText())
 			}
 			return true

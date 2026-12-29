@@ -157,6 +157,7 @@ func (s *Sidebar) ShowTab(id string) { s.showTab(id, nil) }
 // showTab selects tab id; pill is the pill that asked for it (nil: not a
 // pill).
 func (s *Sidebar) showTab(id string, pill *gtk.Button) {
+	s.closeCompose()
 	if id == s.curTab || s.tabStack == nil {
 		return
 	}
@@ -179,8 +180,16 @@ func (s *Sidebar) showTab(id string, pill *gtk.Button) {
 			t.tab.Hidden()
 		}
 		setClass(&t.button.Widget, "active", t == next)
+		if t.spec.ID == channelsTabID && (t == next || s.curTab == channelsTabID) {
+			glyph := railChannels
+			if t == next {
+				glyph = channelGlyph
+			}
+			t.button.SetChild(newIcon(glyph, 24, ""))
+		}
 	}
 	s.curTab = id
+	s.updateNumberAction()
 	title := next.button.TooltipText()
 	if id == tabChats {
 		title = i18n.T("WhatsApp")
@@ -283,6 +292,7 @@ func (s *Sidebar) TabStripVisible() bool { return s.tabStrip != nil && s.tabStri
 // searchChanged routes the search text to the selected tab.
 func (s *Sidebar) searchChanged() {
 	text := s.search.Text()
+	s.updateNumberAction()
 	for _, t := range s.tabs {
 		if t.spec.ID == s.curTab && t.tab != nil {
 			t.tab.Filter(text)

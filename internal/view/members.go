@@ -11,12 +11,8 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-// Group member lists of the chat info panel (React ChatInfo.tsx: the
-// participants block, MAX_VISIBLE, the "Group admin" pill).
-
-// MembersPreview is how many members the info panel lists before "View
-// all" (React MAX_VISIBLE).
-const MembersPreview = 10
+// MembersPreview is the number of people shown above View all.
+const MembersPreview = 6
 
 // memberRank orders self, the owner, admins, then everyone else.
 func memberRank(m model.Member, selfJID string) int {

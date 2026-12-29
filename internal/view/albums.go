@@ -3,12 +3,14 @@ package view
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-// AlbumRows collapses consecutive children of the same WhatsApp parent.
-// Never infer albums from timestamps. A failed child keeps its retry UI.
+// AlbumRows collapses consecutive children of the same WhatsApp parent
+// and short runs of standalone photos/videos from clients that omit it.
+// A failed child keeps its retry UI.
 // Bound each grid to three rows so even a very large send stays scrollable.
 func AlbumRows(rows []Row) []Row {
 	out := rows[:0]
@@ -18,7 +20,7 @@ func AlbumRows(rows []Row) []Row {
 		if albumItem(r) {
 			for end < len(rows) && end-i < 11 {
 				next := rows[end]
-				if !albumItem(next) || next.AlbumID != r.AlbumID || next.Msg.ChatID != r.Msg.ChatID || !sameSender(*next.Msg, *r.Msg) {
+				if !sameAlbum(r, next) {
 					break
 				}
 				end++
@@ -48,7 +50,29 @@ func AlbumRows(rows []Row) []Row {
 
 func albumItem(r Row) bool {
 	m := r.Msg
-	return m != nil && r.AlbumID != "" && !m.Deleted && !m.ViewOnce && m.Status != model.StatusFailed && m.Media != nil && !m.Media.VideoNote && !m.Media.GIF && (m.Kind == model.KindImage || m.Kind == model.KindVideo)
+	if m == nil || m.Deleted || m.ViewOnce || m.Status == model.StatusFailed || m.Media == nil ||
+		m.Media.VideoNote || m.Media.GIF || (m.Kind != model.KindImage && m.Kind != model.KindVideo) {
+		return false
+	}
+	if r.AlbumID != "" {
+		return true
+	}
+	// Don't hide a standalone caption, reply, reaction or send action in a grid.
+	return !m.At.IsZero() && m.Text == "" && m.ReplyToID == "" && m.Quote == nil &&
+		!m.Starred && (m.Reactions == nil || len(m.Reactions.Items) == 0) &&
+		(!m.FromMe || m.Status != model.StatusPending && m.Status != model.StatusUnconfirmed)
+}
+
+func sameAlbum(first, next Row) bool {
+	if !albumItem(next) || first.AlbumID != next.AlbumID || first.Msg.ChatID != next.Msg.ChatID || !sameSender(*first.Msg, *next.Msg) {
+		return false
+	}
+	if first.AlbumID != "" {
+		return true
+	}
+	// Limit the whole burst, so a steady stream never becomes one long album.
+	delta := next.Msg.At.Sub(first.Msg.At)
+	return delta >= 0 && delta <= 2*time.Minute && ForwardedLabel(*first.Msg) == ForwardedLabel(*next.Msg)
 }
 
 // ContainsKey reports whether key is r's or that of a message shown in it.

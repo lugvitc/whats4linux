@@ -42,7 +42,8 @@ type Options struct {
 	// "m3".."m6" (default fixtures plus the milestone's chats, see
 	// fixtures_m*.go); "m6-call" and "m6-video-call" (m6 with an incoming
 	// voice or video call ringing at start), "m6-group-call" and
-	// "m6-group-video-call" (the same with a call of the family group);
+	// "m6-group-video-call" (the same with a call of the family group),
+	// "m6-voice-chat" (an invitation to its voice chat);
 	// "business" (default fixtures plus business cards, fixtures_business.go).
 	Scenario      string
 	Seed          int64            // fixture and simulation seed
@@ -59,27 +60,29 @@ type Backend struct {
 	opts    Options
 	qrEvery time.Duration
 
-	mu        sync.Mutex
-	closed    bool
-	started   bool          // login flow running
-	needQR    bool          // Login must go through the QR flow (QR scenarios or after Logout)
-	expireQR  bool          // the next QR flow times out at once ("login-timeout")
-	loginStop chan struct{} // closed to stop the running login flow
-	chats     map[string]*model.Chat
-	order     []string
-	msgs      map[string][]model.Message // sorted by (At, ID)
-	avatars   map[string]string
-	members   map[string][]model.Member // group JID -> participants
-	presences []ChatPresence            // SetTyping calls
-	nextID    int
-	nextIn    int
-	unfocused bool   // the window lost focus (SetWindowFocused)
-	active    string // the open chat (SetActiveChat)
-	rng       *rand.Rand
-	events    chan model.Event
-	done      chan struct{}
-	wg        sync.WaitGroup
-	closeOnce sync.Once
+	mu         sync.Mutex
+	closed     bool
+	started    bool          // login flow running
+	needQR     bool          // Login must go through the QR flow (QR scenarios or after Logout)
+	expireQR   bool          // the next QR flow times out at once ("login-timeout")
+	loginStop  chan struct{} // closed to stop the running login flow
+	chats      map[string]*model.Chat
+	order      []string
+	msgs       map[string][]model.Message // sorted by (At, ID)
+	avatars    map[string]string
+	members    map[string][]model.Member // group JID -> participants
+	presences  []ChatPresence            // SetTyping calls
+	nextID     int
+	nextIn     int
+	unfocused  bool   // the window lost focus (SetWindowFocused)
+	active     string // the open chat (SetActiveChat)
+	rng        *rand.Rand
+	events     chan model.Event
+	done       chan struct{}
+	wg         sync.WaitGroup
+	closeOnce  sync.Once
+	aboutUntil time.Time
+	selfName   string // logged-in account's push name (Self, SetProfileName)
 
 	liveStarted map[string]bool // "live" scenario: chats whose script runs
 
@@ -165,6 +168,7 @@ func New(opts Options) (*Backend, error) {
 		needQR:   opts.Scenario == "login" || opts.Scenario == "login-timeout",
 		expireQR: opts.Scenario == "login-timeout",
 		x:        sc.x,
+		selfName: selfProfileName,
 		call:     model.Call{State: model.CallStateIdle},
 		inflight: map[msgKey]chan struct{}{},
 	}
@@ -193,7 +197,7 @@ func New(opts Options) (*Backend, error) {
 	}
 	if peer := b.x.ringing; peer != "" {
 		if g := b.x.ringingGroup; g != "" {
-			b.SimulateIncomingGroupCall(g, peer, b.x.ringingVideo)
+			b.incomingGroupCall(g, peer, b.x.ringingVideo, b.x.ringingVoice)
 		} else {
 			b.simulateIncomingCall(peer, b.x.ringingVideo)
 		}
@@ -357,7 +361,12 @@ func (b *Backend) Self(ctx context.Context) (model.Profile, error) {
 	if err := ctx.Err(); err != nil {
 		return model.Profile{}, err
 	}
-	return model.Profile{JID: selfJID, Name: selfProfileName}, nil
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return model.Profile{}, ErrClosed
+	}
+	return model.Profile{JID: selfJID, Name: b.selfName}, nil
 }
 
 // ListChats returns a copy of the chat list: pinned first, then newest first.

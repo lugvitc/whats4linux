@@ -337,6 +337,8 @@ func TestSameChatCoversEveryField(t *testing.T) {
 		other := base
 		f := reflect.ValueOf(&other).Elem().Field(i)
 		switch f.Kind() {
+		case reflect.Pointer:
+			f.Set(reflect.New(f.Type().Elem()))
 		case reflect.String:
 			f.SetString(f.String() + "x")
 		case reflect.Int:
@@ -353,6 +355,17 @@ func TestSameChatCoversEveryField(t *testing.T) {
 		if SameChat(base, other) {
 			t.Errorf("SameChat ignores field %s", rt.Field(i).Name)
 		}
+	}
+}
+
+func TestSameChatChannelSummary(t *testing.T) {
+	a, b := model.Chat{Channel: &model.ChannelSummary{Followers: 5}}, model.Chat{Channel: &model.ChannelSummary{Followers: 5}}
+	if !SameChat(a, b) {
+		t.Fatal("independent copies of a summary differ")
+	}
+	b.Channel.Followers++
+	if SameChat(a, b) {
+		t.Fatal("follower count change ignored")
 	}
 }
 

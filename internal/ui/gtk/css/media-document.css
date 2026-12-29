@@ -1,6 +1,9 @@
 /* Keep the download target larger than its icon. */
-.doc-card {
+.doc-details {
   padding: 10px 8px 10px 16px;
+}
+
+.doc-card {
   border-radius: 6px;
   background-color: rgba(0, 0, 0, 0.05);
 }
@@ -21,6 +24,9 @@
 .doc-badge-corner {
   color: #a5a8aa;
 }
+
+.doc-pdf .doc-badge { color: #d50032; }
+.doc-pdf .doc-badge-corner { color: #ff6684; }
 
 .doc-badge-label {
   color: #ffffff;

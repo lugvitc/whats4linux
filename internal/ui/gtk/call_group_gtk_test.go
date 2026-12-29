@@ -92,14 +92,20 @@ func groupTestHeader(u *ui, id string) *gtk.Button {
 	return nil
 }
 
+// groupTestOpen opens the dialog with a button of the header, or (id headerCall)
+// as calling back does.
 func groupTestOpen(id string) []uiStep {
 	return []uiStep{
 		camDo("press "+id, func(u *ui) {
 			btn := groupTestHeader(u, id)
-			if btn == nil || !btn.Visible() {
+			switch {
+			case id == headerCall:
+				placeCall(u.c.host(), model.Chat{ID: groupTestID, Name: "Group", Kind: model.ChatGroup})
+			case btn == nil || !btn.Visible():
 				failf("no %s button on a group", id)
+			default:
+				btn.Emit("clicked")
 			}
-			btn.Emit("clicked")
 			if groupTestDialog(u) == nil {
 				failf("no dialog, toast %q", callTestToast(u))
 			}
@@ -153,7 +159,7 @@ func TestGroupCallDialog(t *testing.T) {
 			d.toggleEverybody()
 		}),
 		groupTestWant("nobody", "list|Choose at least 2 people||Voice call false|Select all"),
-		camDo("one", func(u *ui) { groupTestDialog(u).toggle(3); groupTestDialog(u).submit() }),
+		camDo("one", func(u *ui) { groupTestDialog(u).toggle(3); groupTestDialog(u).submit(false) }),
 		groupTestWant("one is no group call", "list|Choose at least 2 people|1 person|Voice call false|Select all"),
 		camDo("search", func(u *ui) { groupTestDialog(u).search.SetText("person 01") }),
 		groupTestWant("found", "list|Choose at least 2 people|1 person|Voice call false|Select all"),
@@ -169,7 +175,7 @@ func TestGroupCallDialog(t *testing.T) {
 			d := groupTestDialog(u)
 			d.search.SetText("")
 			d.call.Emit("clicked")
-			d.submit() // once
+			d.submit(false) // once
 			d.toggle(0)
 		}),
 		groupTestWant("calling", "list||2 people|Calling… false|Select all"),
@@ -611,7 +617,8 @@ func TestCallNoticeLifecycle(t *testing.T) {
 				failf("no end")
 			}
 		}), notes(2, 2),
-		camDo("two calls", func(u *ui) { send("n3", false); send("n4", false) }), notes(4, 3), // the newer one shows
+		camDo("two calls", func(u *ui) { send("n3", false); send("n4", false) }), notes(4, 2), // both show
+		camDo("each has its end", func(u *ui) { send("n3", true) }), notes(4, 3),
 		camDo("it rings here after all", func(u *ui) {
 			c := callTestRinging("n4", callTestBob)
 			c.Group = &model.CallGroup{Caller: "Bob"}
@@ -625,8 +632,8 @@ func TestCallNoticeLifecycle(t *testing.T) {
 			ctl := callCtlOf(u.c.host())
 			ctl.notice(model.CallNotice{CallID: "n5"})
 			ctl.notice(model.CallNotice{})
-			if ctl.noticed != "" || len(s.notes) != 5 {
-				failf("%q %d", ctl.noticed, len(s.notes))
+			if len(ctl.notices) != 0 || len(s.notes) != 5 {
+				failf("%d %d", len(ctl.notices), len(s.notes))
 			}
 		}),
 		off(true),
@@ -635,8 +642,8 @@ func TestCallNoticeLifecycle(t *testing.T) {
 			ctl.notice(model.CallNotice{CallID: "n6"})
 			s.active = true
 			ctl.reconsider()
-			if ctl.noticed != "" || len(s.withdrawn) != 6 {
-				failf("%q stays", ctl.noticed)
+			if len(ctl.notices) != 0 || len(s.withdrawn) != 6 {
+				failf("%d stay", len(ctl.notices))
 			}
 			send("n7", false)
 		}),
@@ -647,9 +654,10 @@ func TestCallNoticeLifecycle(t *testing.T) {
 			s.active = false
 			ctl := callCtlOf(u.c.host())
 			ctl.notice(model.CallNotice{CallID: "n8"})
+			ctl.notice(model.CallNotice{CallID: "n9"})
 			ctl.reset()
-			if ctl.noticed != "" || s.pending(callRingMax) != 0 {
-				failf("%q stays", ctl.noticed)
+			if len(ctl.notices) != 0 || s.pending(callRingMax) != 0 || len(s.withdrawn) != 8 {
+				failf("%d stay, %d withdrawn", len(ctl.notices), len(s.withdrawn))
 			}
 		}),
 	)...)

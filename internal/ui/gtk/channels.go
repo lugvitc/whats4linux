@@ -16,9 +16,8 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// The Channels sidebar tab (React ChatScreen.tsx with view "channels":
-// GetChannelList rendered with the chat rows): the followed channels,
-// newest first, searchable; a row opens the channel's chat.
+// The followed list stays separate from public directory results.
+// Only a Follow action can add a directory entry to this list.
 
 const channelsTabID = "channels"
 
@@ -28,7 +27,7 @@ func init() { registerChannels() }
 // call it after isolateExtensions).
 func registerChannels() {
 	registerSidebarTab(SidebarTabSpec{ID: channelsTabID, Label: "Channels", Order: 20,
-		SearchPlaceholder: "Search channels", New: newChannelsTab})
+		SearchPlaceholder: "Search", New: newChannelsTab})
 	registerEventHandler(model.EventChatUpdate, "channels", func(h *Host, ev model.Event) {
 		if t := channelTabs[h]; t != nil && ev.Chat != nil {
 			t.chatUpdated(*ev.Chat)
@@ -80,6 +79,7 @@ type channelRowW struct {
 
 // channelsTab is the tab's content (SidebarTab). Main thread only.
 type channelsTab struct {
+	browse  *channelBrowser
 	h       *Host
 	root    *gtk.Box
 	stack   *gtk.Stack
@@ -113,7 +113,7 @@ func newChannelsTab(h *Host) SidebarTab {
 
 func (t *channelsTab) build() {
 	t.stack = gtk.NewStack()
-	t.stack.SetVExpand(true)
+	t.stack.SetVhomogeneous(false)
 	t.stack.AddNamed(tabStatusLabel(i18n.T("Loading channels…")), tabStateLoading)
 	t.stack.AddNamed(tabStatusBox(tabStatusLabel(i18n.T("Could not load channels")),
 		tabButton(i18n.T("Retry"), t.load)), tabStateError)
@@ -131,15 +131,12 @@ func (t *channelsTab) build() {
 			t.h.SelectChatWith(t.shownCs[i])
 		}
 	})
-	scroll := gtk.NewScrolledWindow()
-	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
-	scroll.SetVExpand(true)
-	scroll.SetChild(t.list)
-	t.stack.AddNamed(scroll, tabStateList)
+	t.stack.AddNamed(t.list, tabStateList)
 
 	t.root = gtk.NewBox(gtk.OrientationVertical, 0)
 	t.root.AddCSSClass("channels-tab")
-	t.root.Append(t.stack)
+	t.browse = newChannelBrowser(t)
+	t.root.Append(t.browse.pages)
 	t.setState(tabStateLoading)
 }
 
@@ -152,6 +149,7 @@ func (t *channelsTab) Shown() {
 	t.shown = true
 	ctx, stop := context.WithCancel(ctxOf(t.h.Context()))
 	t.avatars, t.avStop = limitedAvatarContext(t.h.Context(), ctx), stop
+	t.browse.show()
 	t.render() // the cached list, until the reload arrives
 	t.load()
 }
@@ -160,6 +158,7 @@ func (t *channelsTab) Shown() {
 // the rows (they are rebuilt with the next Shown's avatar context).
 func (t *channelsTab) Hidden() {
 	t.shown = false
+	t.browse.hide()
 	t.stopLoad()
 	t.stopTimer()
 	if t.avStop != nil {
@@ -180,8 +179,13 @@ func (t *channelsTab) dropRows() {
 
 // Filter filters the list live.
 func (t *channelsTab) Filter(term string) {
+	if t.browse.finding {
+		t.browse.search(term)
+		return
+	}
 	t.query = term
 	t.render()
+	t.browse.suggest.SetVisible(strings.TrimSpace(term) == "")
 }
 
 func (t *channelsTab) setState(s string) {
@@ -225,6 +229,7 @@ func (t *channelsTab) load() {
 			}
 			t.loaded = true
 			t.all = chats
+			t.browse.syncFollowed()
 			t.render()
 		})
 	}()
@@ -308,6 +313,10 @@ func (t *channelsTab) render() {
 			r.jobs.add(c.ID)
 			r.jobID = c.ID
 		}
+		if meta := c.Channel; meta != nil && meta.Owner && c.LastAt.IsZero() && c.LastMessage == "" {
+			c.LastAt = meta.CreatedAt
+			c.LastMessage = i18n.Tf("You created this channel, “%s”.", c.Name)
+		}
 		r.chat.bind(c, c.ID == open, false, now)
 		settingsA11yLabelC(r.row, r.chat.a11y) // the row is what AT sees
 		if rejoin {
@@ -334,6 +343,7 @@ func (t *channelsTab) opened(id string) {
 		return
 	}
 	t.all = view.ClearUnread(t.all, id)
+	t.browse.syncFollowed()
 	t.render()
 }
 
@@ -350,6 +360,9 @@ func (t *channelsTab) chatUpdated(c model.Chat) {
 	}
 	if c.Kind != model.ChatNewsletter {
 		c.Kind = model.ChatNewsletter
+	}
+	if c.Channel == nil {
+		c.Channel = t.known(c).Channel
 	}
 	t.all = upsertChannel(t.all, c)
 	t.render()
@@ -381,6 +394,7 @@ func (t *channelsTab) pictureUpdated(jid string) {
 	if jid == "" {
 		return
 	}
+	t.browse.reloadPhoto(jid)
 	for _, r := range t.rows {
 		if r.jobID == jid {
 			r.chat.avatar.Reload()
@@ -402,6 +416,7 @@ func (t *channelsTab) reset() {
 	t.stopLoad()
 	t.stopTimer()
 	t.all, t.shownCs, t.loaded = nil, nil, false
+	t.browse.reset()
 	t.unread.reset()
 	t.dropRows()
 	t.setState(tabStateLoading)

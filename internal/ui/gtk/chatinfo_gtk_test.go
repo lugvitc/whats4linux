@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/fake"
@@ -170,7 +171,7 @@ func TestChatInfoContact(t *testing.T) {
 			if !slices.Equal(p.ids, []string{"profile", "about", "media", "mute", "actions"}) {
 				failf("sections %v", p.ids)
 			}
-			expectLabels("contact", p.nav.stack, "Dr. Ananya Rao", "+91 98000 50100", "About",
+			expectLabels("contact", p.nav.stack, "Dr. Ananya Rao", "+91 98000 50100", "Message", "Voice", "Video", "About",
 				"Available Mon–Fri, 9 am–5 pm. For emergencies call the clinic.", "Phone", "Business account",
 				"Media, links and docs", "No media available", "Mute notifications", "Disappearing messages", "Off",
 				"Block Dr. Ananya Rao", "Report contact")
@@ -202,7 +203,7 @@ func TestChatInfoGroup(t *testing.T) {
 			if u.panel.title.Text() != "Group info" {
 				failf("title %q", u.panel.title.Text())
 			}
-			expectLabels("group", p.nav.stack, "Group · 14 participants", "14 members", "Group admin",
+			expectLabels("group", p.nav.stack, "Group · 14 members", "14 members", "Group admin",
 				"Disappearing messages", "7 days", "Exit group", "Report group")
 			created := ""
 			for _, l := range labels(p.nav.stack) {
@@ -214,7 +215,7 @@ func TestChatInfoGroup(t *testing.T) {
 				failf("created line missing: %q", labels(p.nav.stack))
 			}
 			m := p.members
-			if len(m.rows) != 10 || !m.more.Visible() || m.more.Label() != "View all (4 more)" {
+			if len(m.rows) != 6 || !m.more.Visible() || m.more.Label() != "View all (8 more)" {
 				failf("preview %d rows, more %v %q", len(m.rows), m.more.Visible(), m.more.Label())
 			}
 			var titles []string
@@ -231,23 +232,24 @@ func TestChatInfoGroup(t *testing.T) {
 			if row := m.list.RowAtIndex(0); row.Activatable() {
 				failf("self row activatable")
 			}
-			// View all pushes the members page; Escape pops it.
+			// View all opens a modal. Escape returns to the group.
 			m.more.Emit("clicked")
-			if p.nav.depth() != 1 || m.page == nil || len(m.page.shown) != 14 {
+			if p.memberModal == nil || m.page == nil || len(m.page.shown) != 14 {
 				failf("view all: depth %d", p.nav.depth())
 			}
-			if !pressShortcut(p.nav.stack, "Escape") || p.nav.depth() != 0 || m.page != nil {
+			if !p.memberModal.scrimKey(gdk.KEY_Escape, 0) || p.memberModal != nil || m.page != nil {
 				failf("escape did not pop")
 			}
 			if u.c.Host().SidePanelID() != chatInfoPanelID {
 				failf("escape on a sub-page closed the panel")
 			}
-			// Activating a member opens their direct chat (closing the panel).
+			// A preview opens contact info inside the group.
 			m.list.RowAtIndex(1).Activate()
 			return true
 		}},
-		uiStep{"member chat opened", func(u *ui) bool {
-			return u.chatView.ChatID() == "919800050001@s.whatsapp.net" && panelOf(u) == nil
+		uiStep{"member profile opened", func(u *ui) bool {
+			p := panelOf(u)
+			return p != nil && p.kind == infoGroup && p.nav.depth() == 1 && p.nav.title[0] == "Contact info"
 		}},
 	)...)
 }
@@ -326,7 +328,7 @@ func TestMembersPageSearch(t *testing.T) {
 			p := panelOf(u)
 			p.members.search.Emit("clicked")
 			page = p.members.page
-			if page == nil || p.nav.depth() != 1 || p.nav.title[0] != "14 members" {
+			if page == nil || p.memberModal == nil || !hasLabel(p.memberModal.card, "Search members") {
 				failf("members page did not open")
 			}
 			page.entry.SetText("rajesh")
@@ -380,7 +382,7 @@ func TestMembersPageVirtualised(t *testing.T) {
 		stepInfo(fake.M5GroupID),
 		uiStep{"view all", func(u *ui) bool {
 			p := panelOf(u)
-			if p.members.more.Label() != "View all (1014 more)" || !hasLabel(p.nav.stack, "1024 members") {
+			if p.members.more.Label() != "View all (1018 more)" || !hasLabel(p.nav.stack, "1024 members") {
 				failf("labels %q", p.members.more.Label())
 			}
 			p.members.openPage(false)

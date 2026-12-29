@@ -154,6 +154,27 @@ func TestDocumentPartStates(t *testing.T) {
 	q.Unbind()
 }
 
+func TestDocumentPreviewRecycle(t *testing.T) {
+	e := newDocEnv(t)
+	p := newDocumentPart(e.h).(*documentPart)
+	useAppCSS(t, p.root)
+	showInWidth(t, p.Root(), docTestWidth)
+	m := readyDoc("preview", "report.pdf")
+	m.Media.ThumbPath = absTestdata(t, "progressive.jpg")
+	p.Bind(BubbleBinding{Host: e.h, Msg: m})
+	pumpUntil(t, "embedded document preview", func() bool {
+		return p.picture.Paintable() != nil && p.preview.Height() > 0
+	})
+	if !p.root.HasCSSClass("doc-pdf") || p.preview.Height() != 100 {
+		t.Fatalf("unexpected PDF preview height %d", p.preview.Height())
+	}
+	p.Bind(BubbleBinding{Host: e.h, Msg: readyDoc("plain", "plain.svg")})
+	if p.picture.Paintable() != nil || p.preview.Visible() || p.root.HasCSSClass("doc-pdf") {
+		t.Fatal("previous document's preview or icon survived a rebind")
+	}
+	p.Unbind()
+}
+
 func TestDocumentRecycle(t *testing.T) {
 	e := newDocEnv(t)
 	row := newTimelineRow(e.c)

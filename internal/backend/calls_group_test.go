@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/store"
 	"github.com/lugvitc/whats4linux/internal/voip"
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
@@ -119,6 +121,60 @@ func TestPlaceGroupCallChecks(t *testing.T) {
 	_ = b.Close()
 	if err := b.PlaceGroupCall(ctx, group, two, false); !errors.Is(err, ErrClosed) {
 		t.Fatal(err)
+	}
+}
+
+// WhatsApp takes a call as the group's own only if everybody in it has a place in
+// the call. In a larger group, or one whose size is unknown, it is a call among
+// those who were chosen.
+func TestPlaceGroupCallTiesOnlySmallGroups(t *testing.T) {
+	type placed struct {
+		group       string
+		members     []string
+		video, tied bool
+	}
+	var got []placed
+	old := placeGroupCall
+	placeGroupCall = func(_ *voip.Manager, _ context.Context, g string, members []string, video, tied bool) error {
+		got = append(got, placed{g, members, video, tied})
+		return nil
+	}
+	t.Cleanup(func() { placeGroupCall = old })
+	two := []string{"1001@s.whatsapp.net", "1002@s.whatsapp.net"}
+	of := func(n int) func(context.Context, types.JID) (*types.GroupInfo, error) {
+		return func(ctx context.Context, j types.JID) (*types.GroupInfo, error) {
+			info, err := threeGroup()(ctx, j)
+			for i := len(info.Participants); err == nil && i < n; i++ {
+				info.Participants = append(info.Participants, types.GroupParticipant{JID: types.NewJID(fmt.Sprint(2000+i), types.DefaultUserServer)})
+			}
+			return info, err
+		}
+	}
+	for name, c := range map[string]struct {
+		info func(context.Context, types.JID) (*types.GroupInfo, error)
+		tied bool
+	}{
+		"three":           {of(3), true},
+		"all have room":   {of(model.MaxGroupCall + 1), true},
+		"one too many":    {of(model.MaxGroupCall + 2), false},
+		"unknown number":  {func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, errors.New("boom") }, false},
+		"we were removed": {func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, whatsmeow.ErrNotInGroup }, false},
+		"not all are listed": {func(ctx context.Context, j types.JID) (*types.GroupInfo, error) {
+			info, err := threeGroup()(ctx, j)
+			info.ParticipantCount = model.MaxGroupCall + 2
+			return info, err
+		}, false},
+	} {
+		got = nil
+		b, g, _ := newGroupFake(t)
+		g.groupInfo = c.info
+		b.cur().voip = &voip.Manager{}
+		if err := b.PlaceGroupCall(t.Context(), rosterGroup, two, true); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(got) != 1 || got[0].group != rosterGroup || !slices.Equal(got[0].members, two) || !got[0].video || got[0].tied != c.tied {
+			t.Errorf("%s: placed %+v", name, got)
+		}
 	}
 }
 

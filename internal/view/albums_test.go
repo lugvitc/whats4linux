@@ -87,3 +87,44 @@ func TestOwnMessagesAreOneGroup(t *testing.T) {
 		t.Fatalf("an album of ours in %d rows", len(rows)-1)
 	}
 }
+
+func TestAlbumWithoutParent(t *testing.T) {
+	start := time.Date(2026, 12, 23, 22, 58, 27, 0, time.Local)
+	var msgs []model.Message
+	for i, sec := range []int{0, 28, 40, 105, 121} {
+		msgs = append(msgs, model.Message{ID: string(rune('a' + i)), ChatID: "chat", FromMe: true,
+			Status: model.StatusSent, At: start.Add(time.Duration(sec) * time.Second),
+			Kind: model.KindImage, Media: &model.Media{}})
+	}
+	rows := AlbumRows(BuildRows(msgs, start))
+	if len(rows) != 3 || len(rows[1].Album) != 4 || !rows[1].ContainsKey("m_d") || rows[2].Key != "m_e" {
+		t.Fatalf("expected a four-tile grid and a separate photo: %+v", rows)
+	}
+	msgs[1].Kind = model.KindVideo
+	for i := range msgs[:2] {
+		msgs[i].FromMe, msgs[i].SenderID = false, "sender"
+	}
+	if rows := AlbumRows(BuildRows(msgs[:2], start)); len(rows) != 2 || len(rows[1].Album) != 2 {
+		t.Fatal("incoming photo and video should share a grid")
+	}
+	for _, change := range []func(*model.Message){
+		func(m *model.Message) { m.Media = &model.Media{AlbumID: "explicit"} },
+		func(m *model.Message) { m.Media = &model.Media{GIF: true} },
+		func(m *model.Message) { m.Media = &model.Media{VideoNote: true} },
+		func(m *model.Message) { m.SenderID = "another" },
+		func(m *model.Message) { m.ChatID = "another" },
+		func(m *model.Message) { m.Text = "caption" },
+		func(m *model.Message) { m.ReplyToID = "reply" },
+		func(m *model.Message) { m.Forwarded = true },
+		func(m *model.Message) { m.ViewOnce = true },
+		func(m *model.Message) { m.Starred = true },
+		func(m *model.Message) { m.Status = model.StatusFailed },
+		func(m *model.Message) { m.Reactions = &model.ReactionSet{Items: []model.Reaction{{Emoji: "👍"}}} },
+	} {
+		next := msgs[1]
+		change(&next)
+		if rows := AlbumRows(BuildRows([]model.Message{msgs[0], next}, start)); len(rows) != 3 {
+			t.Errorf("unexpected grouping for %+v", next)
+		}
+	}
+}

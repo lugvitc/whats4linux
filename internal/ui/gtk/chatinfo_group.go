@@ -5,6 +5,7 @@ import (
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/textfmt"
 	"github.com/lugvitc/whats4linux/internal/view"
@@ -18,6 +19,7 @@ import (
 type groupAboutSection struct {
 	p         *chatInfoPanel
 	root      *gtk.Box
+	edit      *gtk.Button
 	topic     *gtk.Label
 	topicSel  *pointerSelect // keeps the description a Tab stop while it has links
 	created   *gtk.Label
@@ -34,7 +36,12 @@ func newGroupAboutSection(p *chatInfoPanel) *groupAboutSection {
 	s.created.AddCSSClass("info-created")
 	s.root = infoBlock()
 	s.root.AddCSSClass("info-description")
-	s.root.Append(s.topic)
+	if p.manager() != nil {
+		s.edit = callsButton(iconMsgEdit, i18n.T("Edit group description"), "header-button", func() { p.editGroupText(true) })
+		s.root.Append(groupEditable(s.topic, s.edit))
+	} else {
+		s.root.Append(s.topic)
+	}
 	s.root.Append(s.created)
 	s.Refresh()
 	return s
@@ -50,6 +57,13 @@ func (s *groupAboutSection) Refresh() {
 	}
 	topic := strings.TrimSpace(g.Topic)
 	created := view.GroupCreatedLabel(s.ownerName(*g), g.CreatedAt.Local())
+	if s.edit != nil {
+		can := s.p.canManage(model.DescribeGroup)
+		s.edit.SetVisible(can)
+		if topic == "" && can {
+			topic = i18n.T("Add group description")
+		}
+	}
 	s.setTopic(topic)
 	s.topic.SetVisible(topic != "")
 	s.created.SetText(created)
