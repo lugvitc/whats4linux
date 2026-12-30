@@ -87,7 +87,6 @@ jobs:
           arch=Whats4Linux-Arch-x86_64.pkg.tar.zst
           windows=Whats4Linux-Windows-x64.zip
           installer=Whats4Linux-Setup-x64.exe
-          macos=Whats4Linux-macOS-arm64.zip
           test "$(od -An -tx1 -j8 -N3 "$linux" | tr -d ' ')" = 414902
           test "$(dpkg-deb --field "$debian" Architecture)" = amd64
           test "$(od -An -tx1 -N4 "$fedora" | tr -d ' ')" = edabeedb
@@ -96,12 +95,10 @@ jobs:
           grep -Fx 'usr/bin/whats4linux' arch-files
           grep -Fx 'usr/bin/whats4linux_tray' arch-files
           unzip -tq "$windows"
-          unzip -tq "$macos"
           unzip -Z1 "$windows" | grep -Fx 'bin/Whats4Linux.exe'
-          unzip -Z1 "$macos" | grep -Fx 'Whats4Linux.app/Contents/MacOS/Whats4Linux'
           # NSIS installers are PE files ("MZ" magic) and must not be empty.
           test "$(head -c 2 "$installer")" = MZ
-          files=("$linux" "$debian" "$fedora" "$arch" "$windows" "$installer" "$macos")
+          files=("$linux" "$debian" "$fedora" "$arch" "$windows" "$installer")
           if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             srpm=Whats4Linux-Fedora.src.rpm
             test "$(od -An -tx1 -N4 "$srpm" | tr -d ' ')" = edabeedb
@@ -139,23 +136,23 @@ jobs:
           sha256sum --check SHA256SUMS
           mapfile -t files < <(cut -d " " -f3- SHA256SUMS)
           files+=(SHA256SUMS)
+          platforms='Available for Linux and Windows. **macOS is coming soon.**'
           if [[ "$TAG" != nightly ]]; then
             flags=()
             if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
             gh release create "$TAG" --target "$GITHUB_SHA" --title "Whats4Linux $TAG" \
-              --generate-notes "${flags[@]}" "${files[@]}"
+              --notes "$platforms" --generate-notes "${flags[@]}" "${files[@]}"
             exit 0
           fi
 
-          notes="Automated nightly build of $GITHUB_SHA. See the README for installation instructions."
+          notes=$(printf '%s\n\nAutomated nightly build of %s. See the README for installation instructions.' "$platforms" "$GITHUB_SHA")
           if gh release view nightly --json assets --jq '.assets[].name' > old-assets; then
             gh release upload nightly --clobber "${files[@]}"
             gh api --method PATCH "repos/$GH_REPO/git/refs/tags/nightly" \
               -f sha="$GITHUB_SHA" -F force=true --silent
             gh release edit nightly --prerelease --title "Nightly Build" --notes "$notes"
-            # Remove superseded downloads from the former client only after
-            # all release packages are live.
-            for old in whats4linux-darwin.zip whats4linux-windows.exe; do
+            # Retire old downloads only after the new packages are live.
+            for old in Whats4Linux-macOS-arm64.zip whats4linux-darwin.zip whats4linux-windows.exe; do
               if grep -Fxq "$old" old-assets; then
                 gh release delete-asset nightly "$old" --yes
               fi

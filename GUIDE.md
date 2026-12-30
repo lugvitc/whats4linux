@@ -5,8 +5,8 @@
 ## Download a desktop build
 
 The [nightly release](https://github.com/lugvitc/whats4linux/releases/tag/nightly)
-build starts daily at **02:00 UTC**. Packages are published after all three
-platforms pass their checks. [Versioned releases](https://github.com/lugvitc/whats4linux/releases)
+build starts daily at **02:00 UTC**. Packages are published after Linux and
+Windows pass their checks. [Versioned releases](https://github.com/lugvitc/whats4linux/releases)
 use the same packaging steps. Each release includes a `SHA256SUMS` file.
 
 - **Linux x86-64** — Download `Whats4Linux-Linux-x86_64.AppImage`. Make it
@@ -30,22 +30,17 @@ use the same packaging steps. Each release includes a `SHA256SUMS` file.
   `share`): the executable finds its GTK runtime relative to `bin`. GTK and
   FFmpeg are included. The executables are unsigned. On Windows 11 ARM64 the
   x64 build runs under emulation.
-- **macOS on Apple Silicon** — Install the runtime with
-  `brew install gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme`
-  under `/opt/homebrew`. Extract `Whats4Linux-macOS-arm64.zip` and move
-  `Whats4Linux.app` to Applications. The app is ad-hoc signed without
-  notarization. If your Homebrew prefix differs, build locally.
+- **macOS on Apple Silicon** — Coming soon.
 
-Link your phone using the QR code. Configuration and chat databases live
-under `%APPDATA%\whats4linux` on Windows and
-`~/Library/Application Support/whats4linux` on macOS. Windows uses native title bars and a
+Link your phone using the QR code. On Windows, configuration and chat
+databases live under `%APPDATA%\whats4linux`. Windows uses native title bars and a
 notification area icon. Click the icon to restore the window or right-click
 for Show, Hide and Quit. Enable **Settings → General → Minimize to system
 tray** to keep the app running when you close the window. The separate
 tray helper and start-at-login option are Linux-only. Media playback depends on GTK's media
 backend and codecs. Voice notes require FFmpeg with libopus, animated GIFs FFmpeg
-with libx264 or libopenh264 (without it a GIF is sent as a picture). On macOS use
-`brew install ffmpeg`. Allow microphone access for recording and calls, and
+with libx264 or libopenh264 (without it a GIF is sent as a picture).
+Allow microphone access for recording and calls, and
 camera access for video calls.
 
 ## Building from source
@@ -74,17 +69,21 @@ The result is `build/bin/Whats4Linux-Setup-x64.exe`; see
 
 ### Building on macOS
 
+**The macOS release is coming soon.** Automated macOS builds are paused.
+Developers can still build locally on Apple Silicon.
+
 From the repository root, with the Xcode Command Line Tools installed, run
 
 ```bash
-brew install go pkgconf gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme
+brew install go pkgconf gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme ffmpeg
 ./scripts/build.sh
 open build/bin/Whats4Linux.app
 ```
 
-The build also writes a ZIP alongside the app. The bundled executable
-links to your Homebrew installation. Use `./scripts/run.sh --fake default`
-on either platform to build and open sample chats without an account.
+The build writes a local ZIP alongside the ad-hoc signed app. The executable
+links to your Homebrew installation. Configuration and chat databases live
+under `~/Library/Application Support/whats4linux`. Use `./scripts/run.sh --fake default`
+to build and open sample chats without an account.
 
 ### Building on Linux
 
@@ -559,7 +558,7 @@ go test ./internal/ui/gtk/          # GTK display tests (need a Wayland/X11 disp
 Maintainers can use **Run workflow** on either Actions page.
 
 - [Build](https://github.com/lugvitc/whats4linux/actions/workflows/build.yaml)
-  lets you choose a branch and one platform or all three. Download the
+  lets you choose a branch and build for Linux, Windows or both. Download the
   packages from the run's Artifacts section while signed in to GitHub.
   Pull requests and pushes to `master` also run the checks.
 - **Nix** — Pull requests, pushes to `master` and manual Linux or all-platform
@@ -567,7 +566,7 @@ Maintainers can use **Run workflow** on either Actions page.
   `nix flake check` builds the app and tray, runs the Go tests and checks
   the installed version. Use `nix build` for the default package.
 - [Release](https://github.com/lugvitc/whats4linux/actions/workflows/release.yaml)
-  builds all three platforms from the selected ref. Leave the tag as
+  builds Linux and Windows packages from the selected ref. Leave the tag as
   `nightly` to refresh the rolling prerelease, or enter a new tag such as
   `v1.2.3` for a stable release or `v1.2.3-rc.1` for a prerelease.
   Select **Dry run** to test packaging and checksums without publishing
