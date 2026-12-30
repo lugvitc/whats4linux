@@ -212,6 +212,11 @@ If Whats4Linux earns a spot on your desktop, **star the repo** to help others fi
 [Report a bug or suggest a feature](https://github.com/lugvitc/whats4linux/issues/new), [send a pull request](CONTRIBUTING.md)
 or [report a security issue privately](SECURITY.md).
 
+## Maintainers
+
+- [Veer Pratap Singh](mailto:veerpratapsinghkkr@outlook.com)
+- [Archit Arora](mailto:arora.archit19@gmail.com)
+
 ## Contributors
 
 Thank you to everyone who has contributed to Whats4Linux.

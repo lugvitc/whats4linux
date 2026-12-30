@@ -1,4 +1,5 @@
 # Maintainer: Veer Pratap Singh <veerpratapsinghkkr@outlook.com>
+# Maintainer: Archit Arora <arora.archit19@gmail.com>
 
 pkgname=whats4linux-git
 pkgver=r1541.e6aeb78
