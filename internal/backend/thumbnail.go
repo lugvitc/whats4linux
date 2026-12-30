@@ -20,6 +20,7 @@ const (
 	thumbnailMaxDim         = 320
 	thumbnailMaxSourceBytes = 8 << 20
 	thumbnailMaxPixels      = 4096 * 4096
+	thumbnailMaxSide        = 16384
 	thumbnailJPEGQuality    = 60
 	// thumbnailMaxJPEGMemory bounds libjpeg's working memory: the
 	// coefficients of a 16 MP progressive 4:4:4 file are 96 MB.
@@ -98,6 +99,9 @@ func decodeForThumbnail(data []byte) image.Image {
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > thumbnailMaxPixels {
+		return nil
+	}
+	if cfg.Width > thumbnailMaxSide || cfg.Height > thumbnailMaxSide {
 		return nil
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
