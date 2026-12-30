@@ -210,9 +210,9 @@ func TestPairedOfflineSendsFailCleanly(t *testing.T) {
 		t.Fatal("archive not kept locally")
 	}
 	// Logout offline: the unlink fails (no socket) but the real session is
-	// wiped and reopened empty.
-	if err := b.Logout(ctx); err != nil {
-		t.Fatalf("Logout offline: %v", err)
+	// wiped and reopened empty. Logout now reports the unlink failure.
+	if err := b.Logout(ctx); err == nil {
+		t.Fatal("Logout offline should report the unlink failure")
 	}
 	if b.client().DeviceStore().ID != nil {
 		t.Fatal("still paired after logout")
