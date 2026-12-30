@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/lugvitc/whats4linux/internal/desktop"
 	"github.com/lugvitc/whats4linux/internal/fileopen"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
@@ -231,7 +232,7 @@ func autostartExists(p string) bool {
 // GOTMPDIR puts it) would be gone after a reboot: model.ErrUnsupported.
 func autostartExec(getenv func(string) string, exe func() (string, error), exists func(string) bool) (string, error) {
 	if ai := getenv("APPIMAGE"); ai != "" && filepath.IsAbs(ai) && utf8.ValidString(ai) && exists(ai) {
-		return quoteExecArg(filepath.Clean(ai)), nil
+		return desktop.QuoteExecArg(filepath.Clean(ai)), nil
 	}
 	if exists("/.flatpak-info") || getenv("FLATPAK_ID") != "" {
 		return "flatpak run " + desktopID, nil
@@ -252,7 +253,7 @@ func autostartExec(getenv func(string) string, exe func() (string, error), exist
 	if autostartTemporary(p, getenv) {
 		return "", fmt.Errorf("autostart: %s is a temporary build (go run?); start a built or installed copy: %w", p, model.ErrUnsupported)
 	}
-	return quoteExecArg(p), nil
+	return desktop.QuoteExecArg(p), nil
 }
 
 // autostartTemporary reports whether p lies in the temp dir or is a
@@ -294,33 +295,6 @@ func autostartGoRun(p string) bool {
 		}
 	}
 	return false
-}
-
-// execReserved are the characters that force quoting in an Exec argument
-// (Desktop Entry spec, "The Exec key").
-const execReserved = " \t\n\"'\\><~|&;$*?#()`"
-
-// quoteExecArg encodes one Exec argument: quoted when it has reserved
-// characters (inside quotes " ` $ \ are backslash-escaped), then every %
-// doubled (field codes), then string-escaped for the key file (\ → \\,
-// newline/tab/CR → \n \t \r).
-func quoteExecArg(s string) string {
-	if s == "" {
-		s = `""`
-	} else if strings.ContainsAny(s, execReserved) {
-		var q strings.Builder
-		q.WriteByte('"')
-		for i := 0; i < len(s); i++ { // bytes: the escaped characters are ASCII
-			if strings.IndexByte("\"`$\\", s[i]) >= 0 {
-				q.WriteByte('\\')
-			}
-			q.WriteByte(s[i])
-		}
-		q.WriteByte('"')
-		s = q.String()
-	}
-	s = strings.ReplaceAll(s, "%", "%%")
-	return strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\t", `\t`, "\r", `\r`).Replace(s)
 }
 
 // desktopEntry is our autostart entry for exec.

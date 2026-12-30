@@ -21,8 +21,11 @@ import (
 func stubSeams(t *testing.T, code int) *[]gtkui.Options {
 	t.Helper()
 	var runs []gtkui.Options
-	prevRun, prevLoad, prevNew := runGTK, loadAppSettings, newBackend
-	t.Cleanup(func() { runGTK, loadAppSettings, newBackend = prevRun, prevLoad, prevNew })
+	prevRun, prevLoad, prevNew, prevIntegrate := runGTK, loadAppSettings, newBackend, integrateDesktop
+	t.Cleanup(func() {
+		runGTK, loadAppSettings, newBackend, integrateDesktop = prevRun, prevLoad, prevNew, prevIntegrate
+	})
+	integrateDesktop = func() error { return nil }
 	loadAppSettings = func() error { return nil }
 	runGTK = func(open func() (model.Backend, error), opts gtkui.Options) int {
 		runs = append(runs, opts)

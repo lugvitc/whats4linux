@@ -381,6 +381,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	u.window = gtk.NewApplicationWindow(app)
 	noTooltipUnderOpeningPopovers() // popover_tooltip.go
 	u.window.SetTitle(appName)
+	u.window.SetIconName(AppID)
 	u.window.AddCSSClass("main-window")
 	if opts.Screenshot == "" { // screenshots are exactly Width×Height
 		u.window.SetDefaultSize(fitToMonitors(opts.Width, opts.Height, displayMonitors()))
