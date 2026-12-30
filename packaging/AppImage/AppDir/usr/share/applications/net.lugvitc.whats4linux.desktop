@@ -8,4 +8,3 @@ Terminal=false
 Categories=Network;InstantMessaging;Chat;
 StartupNotify=true
 StartupWMClass=whats4linux
-X-Whats4Linux-Desktop=2

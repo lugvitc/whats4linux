@@ -14,7 +14,6 @@ appid=net.lugvitc.whats4linux
 test -s .DirIcon
 grep -Fxq "Icon=$appid" "$appid.desktop"
 grep -Fxq 'StartupWMClass=whats4linux' "$appid.desktop"
-grep -Fxq 'X-Whats4Linux-Desktop=2' "$appid.desktop"
 test -s usr/share/icons/hicolor/index.theme
 test ! -e usr/share/icons/hicolor/hicolor
 cmp .DirIcon "usr/share/icons/hicolor/512x512/apps/$appid.png"
@@ -24,18 +23,17 @@ integration_home="$work/integration-home"
 integration_data="$work/integration-data"
 integration_cache="$work/integration-cache"
 mkdir -p "$integration_home" "$integration_data" "$integration_cache/kiconcache"
-touch "$integration_cache/icon-cache.kcache" "$integration_cache/ksycoca6_test"
+touch "$integration_cache/icon-cache.kcache" "$integration_cache/kiconcache/icon" "$integration_cache/ksycoca6_test"
 HOME="$integration_home" XDG_DATA_HOME="$integration_data" \
     XDG_CACHE_HOME="$integration_cache" APPIMAGE="$image" \
     "$APPDIR/AppRun" version >/dev/null
 grep -Fxq "Exec=\"$image\"" "$integration_data/applications/$appid.desktop"
-grep -Fxq "Icon=$appid" "$integration_data/applications/$appid.desktop"
+grep -Fxq "Icon=$integration_data/icons/hicolor/512x512/apps/$appid.png" "$integration_data/applications/$appid.desktop"
 grep -Fxq 'StartupWMClass=whats4linux' "$integration_data/applications/$appid.desktop"
-grep -Fxq 'X-Whats4Linux-Desktop=2' "$integration_data/applications/$appid.desktop"
 cmp "$appid.png" "$integration_data/icons/hicolor/512x512/apps/$appid.png"
-test ! -e "$integration_cache/icon-cache.kcache"
-test ! -e "$integration_cache/kiconcache"
-test ! -e "$integration_cache/ksycoca6_test"
+test -f "$integration_cache/icon-cache.kcache"
+test -f "$integration_cache/kiconcache/icon"
+test -f "$integration_cache/ksycoca6_test"
 usr/bin/ffmpeg -v error -f lavfi -i sine=duration=0.1 -c:a libopus test.ogg
 test -s test.ogg
 usr/bin/ffmpeg -v error -f lavfi -i color=size=64x64:duration=0.1 -c:v libx264 test.mp4

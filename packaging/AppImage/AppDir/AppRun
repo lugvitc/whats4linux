@@ -6,8 +6,8 @@ set -eu
 
 # Plasma resolves Wayland window icons through the desktop database on the
 # host, not through the AppImage's private XDG_DATA_DIRS. Install the desktop
-# entry and icon into the user's data directory so the taskbar and window
-# switcher can find them, and refresh KDE's service cache when they change.
+# entry and icon into the user's data directory, pointing Icon= at the
+# installed file so the taskbar does not depend on the icon theme cache.
 install_desktop_integration() {
     [ -n "${APPIMAGE:-}" ] || return 0
     [ -z "${WHATS4LINUX_NO_DESKTOP_INTEGRATION:-}" ] || return 0
@@ -29,43 +29,27 @@ install_desktop_integration() {
     icon_src="$APPDIR/usr/share/icons/hicolor/512x512/apps/$appid.png"
     [ -f "$desktop_src" ] && [ -f "$icon_src" ] || return 0
     mkdir -p "$apps" "$icon_dir" || return 0
-    changed=
     desktop_dst="$apps/$appid.desktop"
+    icon_dst="$icon_dir/$appid.png"
     escaped=$(printf '%s' "$appimage" | sed \
         -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/`/\\`/g' \
         -e 's/\$/\\$/g' -e 's/%/%%/g') || return 0
+    escaped_icon=$(printf '%s' "$icon_dst" | sed \
+        -e 's/\\/\\\\/g' -e 's/^[[:space:]]/\\s&/') || return 0
     tmp="$desktop_dst.tmp.$$"
     {
-        grep -v '^Exec=' "$desktop_src" || true
+        grep -v -e '^Exec=' -e '^Icon=' "$desktop_src" || true
         printf 'Exec="%s"\n' "$escaped"
+        printf 'Icon=%s\n' "$escaped_icon"
     } > "$tmp" || { rm -f "$tmp"; return 0; }
     if ! cmp -s "$tmp" "$desktop_dst"; then
         mv -f "$tmp" "$desktop_dst" || { rm -f "$tmp"; return 0; }
-        changed=1
     else
         rm -f "$tmp"
     fi
-    icon_dst="$icon_dir/$appid.png"
     if ! cmp -s "$icon_src" "$icon_dst"; then
         tmp="$icon_dst.tmp.$$"
-        cp "$icon_src" "$tmp" && mv -f "$tmp" "$icon_dst" && changed=1 || rm -f "$tmp"
-    fi
-    if [ -n "$changed" ]; then
-        cache_dir=
-        if [ -n "${XDG_CACHE_HOME:-}" ]; then
-            cache_dir=$XDG_CACHE_HOME
-        elif [ -n "${HOME:-}" ]; then
-            cache_dir=$HOME/.cache
-        fi
-        if [ -n "$cache_dir" ]; then
-            rm -rf "$cache_dir/icon-cache.kcache" "$cache_dir/kiconcache"
-            rm -f "$cache_dir"/ksycoca6* "$cache_dir"/ksycoca5*
-        fi
-        if command -v kbuildsycoca6 >/dev/null 2>&1; then
-            kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
-        elif command -v kbuildsycoca5 >/dev/null 2>&1; then
-            kbuildsycoca5 --noincremental >/dev/null 2>&1 || true
-        fi
+        cp "$icon_src" "$tmp" && mv -f "$tmp" "$icon_dst" || rm -f "$tmp"
     fi
 }
 

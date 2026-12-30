@@ -4,36 +4,27 @@ package desktop
 
 import (
 	"bytes"
-	"context"
 	_ "embed"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 )
 
 // AppID is the desktop file name and the GTK application ID.
 const AppID = "net.lugvitc.whats4linux"
 
-// integrationMarker versions the generated desktop entry so an existing
-// install rewrites its entry and clears stale KDE caches after an upgrade.
-const integrationMarker = "X-Whats4Linux-Desktop=2"
-
 //go:embed appicon.png
 var appIcon []byte
 
-// Integrate writes the user's desktop entry and icon when needed and refreshes
-// KDE's service cache. It is a no-op for AppImages, which AppRun integrates,
-// and on non-Linux systems.
+// Integrate writes the user's desktop entry and icon when needed. It is a
+// no-op for AppImages, which AppRun integrates, and on non-Linux systems.
 func Integrate() error {
-	return integrate(os.Getenv, os.Executable, refreshKDECache)
+	return integrate(os.Getenv, os.Executable)
 }
 
-func integrate(getenv func(string) string, executable func() (string, error), refresh func() error) error {
+func integrate(getenv func(string) string, executable func() (string, error)) error {
 	if runtime.GOOS != "linux" {
 		return nil
 	}
@@ -65,30 +56,17 @@ func integrate(getenv func(string) string, executable func() (string, error), re
 		return fmt.Errorf("desktop integration: %w", err)
 	}
 
+	iconPath := filepath.Join(icons, AppID+".png")
 	desktopPath := filepath.Join(apps, AppID+".desktop")
-	desktopData := []byte(desktopEntry(execPath))
-	changed := false
+	desktopData := []byte(desktopEntry(execPath, iconPath))
 	if !hasContent(desktopPath, desktopData) {
 		if err := writeAtomic(desktopPath, desktopData, 0o644); err != nil {
 			return fmt.Errorf("desktop integration: write entry: %w", err)
 		}
-		changed = true
 	}
-	iconPath := filepath.Join(icons, AppID+".png")
 	if !hasContent(iconPath, appIcon) {
 		if err := writeAtomic(iconPath, appIcon, 0o644); err != nil {
 			return fmt.Errorf("desktop integration: write icon: %w", err)
-		}
-		changed = true
-	}
-	if changed {
-		if err := clearKDECaches(getenv); err != nil {
-			return fmt.Errorf("desktop integration: clear cache: %w", err)
-		}
-		if refresh != nil {
-			if err := refresh(); err != nil {
-				return fmt.Errorf("desktop integration: refresh cache: %w", err)
-			}
 		}
 	}
 	return nil
@@ -104,53 +82,27 @@ func dataDir(getenv func(string) string) string {
 	return ""
 }
 
-func cacheDir(getenv func(string) string) string {
-	if cache := getenv("XDG_CACHE_HOME"); filepath.IsAbs(cache) {
-		return cache
-	}
-	if home := getenv("HOME"); filepath.IsAbs(home) {
-		return filepath.Join(home, ".cache")
-	}
-	return ""
-}
-
-func clearKDECaches(getenv func(string) string) error {
-	cache := cacheDir(getenv)
-	if cache == "" {
-		return nil
-	}
-	paths := []string{
-		filepath.Join(cache, "icon-cache.kcache"),
-		filepath.Join(cache, "kiconcache"),
-	}
-	for _, pattern := range []string{"ksycoca6*", "ksycoca5*"} {
-		matches, err := filepath.Glob(filepath.Join(cache, pattern))
-		if err != nil {
-			return err
-		}
-		paths = append(paths, matches...)
-	}
-	var errs []error
-	for _, path := range paths {
-		if err := os.RemoveAll(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
-}
-
-func desktopEntry(execPath string) string {
+func desktopEntry(execPath, iconPath string) string {
 	return "[Desktop Entry]\n" +
 		"Type=Application\n" +
 		"Name=Whats4Linux\n" +
 		"Comment=Send messages and make calls from your desktop\n" +
 		"Exec=" + QuoteExecArg(execPath) + "\n" +
-		"Icon=" + AppID + "\n" +
+		"Icon=" + escapeDesktopString(iconPath) + "\n" +
 		"Terminal=false\n" +
 		"Categories=Network;InstantMessaging;Chat;\n" +
 		"StartupNotify=true\n" +
-		"StartupWMClass=whats4linux\n" +
-		integrationMarker + "\n"
+		"StartupWMClass=whats4linux\n"
+}
+
+// escapeDesktopString encodes a Desktop Entry string value: backslashes, the
+// control characters the key file format escapes, and leading whitespace.
+func escapeDesktopString(s string) string {
+	s = strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\t", `\t`, "\r", `\r`).Replace(s)
+	if strings.HasPrefix(s, " ") {
+		s = `\s` + s[1:]
+	}
+	return s
 }
 
 func hasContent(path string, want []byte) bool {
@@ -181,23 +133,6 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 		os.Remove(name)
 	}
 	return werr
-}
-
-func refreshKDECache() error {
-	for _, name := range []string{"kbuildsycoca6", "kbuildsycoca5"} {
-		path, err := exec.LookPath(name)
-		if err != nil {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err = exec.CommandContext(ctx, path, "--noincremental").Run()
-		cancel()
-		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		return nil
-	}
-	return nil
 }
 
 // execReserved are the characters that force quoting in an Exec argument
