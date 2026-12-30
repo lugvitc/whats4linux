@@ -22,15 +22,17 @@ type AttrSpan struct {
 	Link       string // URL to open; "" when not a link
 	Mention    string // mentioned JID; "" when not a mention
 	Quote      bool   // inside a "> " quote (adjacent quote lines merged)
+	Bullet     bool   // "- " / "* " list item (marker rendered as a bullet)
+	Numbered   bool   // "1. " list item
 }
 
 func (s AttrSpan) sameStyle(o AttrSpan) bool {
 	return s.Bold == o.Bold && s.Italic == o.Italic && s.Strike == o.Strike && s.Mono == o.Mono &&
-		s.Link == o.Link && s.Mention == o.Mention && s.Quote == o.Quote
+		s.Link == o.Link && s.Mention == o.Mention && s.Quote == o.Quote && s.Bullet == o.Bullet && s.Numbered == o.Numbered
 }
 
 func (s AttrSpan) styled() bool {
-	return s.Bold || s.Italic || s.Strike || s.Mono || s.Link != "" || s.Mention != "" || s.Quote
+	return s.Bold || s.Italic || s.Strike || s.Mono || s.Link != "" || s.Mention != "" || s.Quote || s.Bullet || s.Numbered
 }
 
 // validEntities keeps entities that are non-empty, inside text and on UTF-8
@@ -155,6 +157,10 @@ func applyEntity(sp *AttrSpan, e model.Entity, text string) {
 		sp.Mono = true
 	case textfmt.Quote:
 		sp.Quote = true
+	case textfmt.BulletItem:
+		sp.Bullet = true
+	case textfmt.NumberedItem:
+		sp.Numbered = true
 	case textfmt.URL:
 		sp.Link = e.Data
 		if sp.Link == "" {
@@ -174,28 +180,37 @@ func applyEntity(sp *AttrSpan, e model.Entity, text string) {
 // one trailing newline when the block ends the text or is followed by a
 // newline: those only repeat a line break that is already there. A newline
 // that separates the block from text on the same line ("foo ```\ncode```")
-// is kept. Entities are shifted to match, then PangoAttrs styles the result.
+// is kept. Bullet list markers ("- " / "* ") are rendered as "• ". Entities
+// are shifted to match, then PangoAttrs styles the result.
 func RichText(text string, ents []model.Entity) (string, []AttrSpan) {
 	ents = validEntities(text, ents)
 	drop := map[int]bool{}
+	repl := map[int]string{}
 	for _, e := range ents {
-		if e.Type != textfmt.Pre {
-			continue
-		}
-		end := e.Offset + e.Length
-		lineStart := e.Offset == 0 || text[e.Offset-1] == '\n'
-		lineEnd := end == len(text) || text[end] == '\n'
-		if text[e.Offset] == '\n' && lineStart {
-			drop[e.Offset] = true
-		}
-		if end-1 > e.Offset && text[end-1] == '\n' && lineEnd {
-			drop[end-1] = true
+		switch e.Type {
+		case textfmt.Pre:
+			end := e.Offset + e.Length
+			lineStart := e.Offset == 0 || text[e.Offset-1] == '\n'
+			lineEnd := end == len(text) || text[end] == '\n'
+			if text[e.Offset] == '\n' && lineStart {
+				drop[e.Offset] = true
+			}
+			if end-1 > e.Offset && text[end-1] == '\n' && lineEnd {
+				drop[end-1] = true
+			}
+		case textfmt.BulletItem:
+			// Replace "- " or "* " marker with "• ".
+			if e.Offset+2 <= len(text) && (text[e.Offset:e.Offset+2] == "- " || text[e.Offset:e.Offset+2] == "* ") {
+				repl[e.Offset] = "• "
+				drop[e.Offset] = true
+				drop[e.Offset+1] = true
+			}
 		}
 	}
-	if len(drop) == 0 {
+	if len(drop) == 0 && len(repl) == 0 {
 		return text, PangoAttrs(text, ents)
 	}
-	out, shift := removeBytes(text, drop)
+	out, shift := rewriteBytes(text, drop, repl)
 	moved := make([]model.Entity, 0, len(ents))
 	for _, e := range ents {
 		s, en := shift(e.Offset), shift(e.Offset+e.Length)
@@ -206,22 +221,41 @@ func RichText(text string, ents []model.Entity) (string, []AttrSpan) {
 	return out, PangoAttrs(out, moved)
 }
 
-// removeBytes deletes the byte positions in drop from s and returns the new
-// string plus a function mapping an old offset to its new offset.
-func removeBytes(s string, drop map[int]bool) (string, func(int) int) {
+// rewriteBytes deletes byte positions in drop from s and inserts repl[old]
+// at that old offset (after dropping it). It returns the new string plus a
+// function mapping an old offset to its new offset.
+func rewriteBytes(s string, drop map[int]bool, repl map[int]string) (string, func(int) int) {
 	var b strings.Builder
 	b.Grow(len(s))
 	newPos := make([]int, len(s)+1)
 	n := 0
 	for i := 0; i < len(s); i++ {
 		newPos[i] = n
+		if r, ok := repl[i]; ok {
+			b.WriteString(r)
+			n += len(r)
+		}
 		if !drop[i] {
 			b.WriteByte(s[i])
 			n++
 		}
 	}
 	newPos[len(s)] = n
-	return b.String(), func(i int) int { return newPos[i] }
+	return b.String(), func(i int) int {
+		if i < 0 {
+			return 0
+		}
+		if i >= len(newPos) {
+			return n
+		}
+		return newPos[i]
+	}
+}
+
+// removeBytes deletes the byte positions in drop from s and returns the new
+// string plus a function mapping an old offset to its new offset.
+func removeBytes(s string, drop map[int]bool) (string, func(int) int) {
+	return rewriteBytes(s, drop, nil)
 }
 
 // remapSpans moves spans through an offset mapping, dropping empty ones.
@@ -582,10 +616,22 @@ func mapMentionOffset(reps []mentionRepl, x int, isEnd bool) int {
 	return x + delta
 }
 
+// parsedMarkup returns m with WhatsApp markup parsed when it has no stored
+// entities. Normal messages already carry parsed plain text + entities from
+// the backend/store; this covers legacy or raw-text messages so bubbles still
+// render formatting.
+func parsedMarkup(m model.Message) model.Message {
+	if len(m.Entities) > 0 || m.Text == "" {
+		return m
+	}
+	m.Text, m.Entities = textfmt.Parse(m.Text, nil)
+	return m
+}
+
 // BubbleRichWithNames is BubbleRich with mentions resolved through name (see
 // RichTextWithNames).
 func BubbleRichWithNames(m model.Message, name NameFunc) (text string, spans []AttrSpan, phLen int) {
-	m = asDisplayed(m)
+	m = parsedMarkup(asDisplayed(m))
 	body, spans := RichTextWithNames(m.Text, messageEntities(m), name)
 	if m.Kind == model.KindText || m.Kind == model.KindCall || m.Kind == model.KindGroupNotice {
 		return body, spans, 0
@@ -603,7 +649,7 @@ func BubbleRichWithNames(m model.Message, name NameFunc) (text string, spans []A
 // it. It is "" for a message without caption and for a deleted message
 // (the bubble shows the deleted placeholder instead).
 func CaptionRichWithNames(m model.Message, name NameFunc) (text string, spans []AttrSpan) {
-	m = asDisplayed(m)
+	m = parsedMarkup(asDisplayed(m))
 	return RichTextWithNames(m.Text, messageEntities(m), name)
 }
 
