@@ -2,7 +2,9 @@ package gtkui
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
@@ -13,6 +15,9 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/view"
 )
+
+// attrListCache caches Pango attribute lists keyed by a string of spans+style.
+var attrListCache = make(map[string]*pango.AttrList)
 
 // Links have the same green in plain messages, previews and media captions.
 const (
@@ -109,6 +114,10 @@ func attrSpecs(spans []view.AttrSpan, st textStyle) []attrSpec {
 
 // newAttrList builds the Pango attribute list for spans.
 func newAttrList(spans []view.AttrSpan, st textStyle) *pango.AttrList {
+	key := spanStyleKey(spans, st)
+	if cached, ok := attrListCache[key]; ok {
+		return cached
+	}
 	list := pango.NewAttrList()
 	for _, a := range attrSpecs(spans, st) {
 		var attr *pango.Attribute
@@ -136,7 +145,18 @@ func newAttrList(spans []view.AttrSpan, st textStyle) *pango.AttrList {
 		}
 		list.Insert(attr)
 	}
+	attrListCache[key] = list
 	return list
+}
+
+// spanStyleKey returns a string key for the given spans and textStyle.
+func spanStyleKey(spans []view.AttrSpan, st textStyle) string {
+	var b strings.Builder
+	for _, s := range spans {
+		b.WriteString(fmt.Sprintf("%d-%d-%v-%v-%v-%v-", s.Start, s.End, s.Bold, s.Italic, s.Strike, s.Mono))
+	}
+	b.WriteString(fmt.Sprintf("%t-%t-%d", st.dark, st.noHyphens, st.phLen))
+	return b.String()
 }
 
 // setRichText shows text with spans in label.
