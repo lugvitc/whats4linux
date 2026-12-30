@@ -63,8 +63,10 @@ jobs:
       variant: ${{ needs.prepare.outputs.variant }}
 
   verify:
-    needs: packages
+    needs: [prepare, packages]
     runs-on: ubuntu-latest
+    outputs:
+      srpm_sha256: ${{ steps.verify.outputs.srpm_sha256 }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -73,7 +75,10 @@ jobs:
           merge-multiple: true
           skip-decompress: true
       - name: Validate packages and generate SHA-256 checksums
+        id: verify
         working-directory: dist
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
           linux=Whats4Linux-Linux-x86_64.AppImage
@@ -96,7 +101,14 @@ jobs:
           unzip -Z1 "$macos" | grep -Fx 'Whats4Linux.app/Contents/MacOS/Whats4Linux'
           # NSIS installers are PE files ("MZ" magic) and must not be empty.
           test "$(head -c 2 "$installer")" = MZ
-          sha256sum "$linux" "$debian" "$fedora" "$arch" "$windows" "$installer" "$macos" | tee SHA256SUMS
+          files=("$linux" "$debian" "$fedora" "$arch" "$windows" "$installer" "$macos")
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            srpm=Whats4Linux-Fedora.src.rpm
+            test "$(od -An -tx1 -N4 "$srpm" | tr -d ' ')" = edabeedb
+            files+=("$srpm")
+            echo "srpm_sha256=$(sha256sum "$srpm" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          fi
+          sha256sum "${files[@]}" | tee SHA256SUMS
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
@@ -152,3 +164,24 @@ jobs:
             gh release create nightly --target "$GITHUB_SHA" --prerelease \
               --title "Nightly Build" --notes "$notes" "${files[@]}"
           fi
+
+  copr:
+    name: Request Fedora COPR build
+    needs: [prepare, verify, publish]
+    if: >-
+      github.repository == 'lugvitc/whats4linux' && !inputs.dry_run &&
+      needs.publish.result == 'success' && needs.verify.outputs.srpm_sha256 != ''
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Submit the published source RPM
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SHA256: ${{ needs.verify.outputs.srpm_sha256 }}
+          COPR_RELEASE_WEBHOOK: ${{ secrets.COPR_RELEASE_WEBHOOK }}
+        run: |
+          set -euo pipefail
+          : "${COPR_RELEASE_WEBHOOK:?Configure the Whats4Linux COPR custom webhook}"
+          curl --fail --silent --show-error --max-time 60 --output /dev/null \
+            --header 'Content-Type: text/plain' --data-binary "$TAG $SHA256" "$COPR_RELEASE_WEBHOOK"
+          echo '[Follow the Fedora build on COPR](https://copr.fedorainfracloud.org/coprs/celestix/whats4linux/builds/)' >> "$GITHUB_STEP_SUMMARY"

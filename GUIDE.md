@@ -572,3 +572,29 @@ Maintainers can use **Run workflow** on either Actions page.
   `v1.2.3` for a stable release or `v1.2.3-rc.1` for a prerelease.
   Select **Dry run** to test packaging and checksums without publishing
   or moving any tags.
+
+### Fedora COPR
+
+After the Release workflow publishes a stable tag such as `v0.1.0`, it
+asks [celestix/whats4linux](https://copr.fedorainfracloud.org/coprs/celestix/whats4linux/)
+to rebuild the source RPM for Fedora 45 x86_64. The repository stays empty
+until the first successful build. Nightlies, prereleases, dry runs and
+ordinary pushes do not submit builds.
+
+The Actions secret `COPR_RELEASE_WEBHOOK` holds the project's custom
+webhook URL. Keep personal COPR credentials local. The webhook receives
+only the tag and SHA-256 checksum. COPR fetches the source RPM from the
+published GitHub release and checks it before building. Check the
+[COPR build log](https://copr.fedorainfracloud.org/coprs/celestix/whats4linux/builds/)
+for the result. If submission fails, rerun the failed Actions job.
+
+COPR stores its own copy of the source script. After changing
+`packaging/fedora/copr-source.sh`, a project maintainer can sync it with
+the following command.
+
+```bash
+copr-cli edit-package-custom celestix/whats4linux --name whats4linux \
+  --script packaging/fedora/copr-source.sh --script-chroot fedora-45-x86_64 \
+  --script-builddeps 'bash curl cpio rpm coreutils' --script-resultdir sources \
+  --webhook-rebuild on
+```

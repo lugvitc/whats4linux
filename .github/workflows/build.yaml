@@ -130,9 +130,18 @@ jobs:
             -e BUILD_VERSION -e BUILD_TYPE -e GITHUB_SHA \
             "$IMAGE" bash /ci/test-linux-package.sh "$FORMAT" "/package/$ARTIFACT"
           install -Dm644 "$stage/$ARTIFACT" "build/bin/$ARTIFACT"
+          if [[ "$FORMAT" == rpm ]]; then
+            install -Dm644 "$stage/Whats4Linux-Fedora.src.rpm" build/bin/Whats4Linux-Fedora.src.rpm
+          fi
       - uses: actions/upload-artifact@v7
         with:
           path: build/bin/${{ matrix.artifact }}
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: matrix.format == 'rpm' && inputs.variant == 'release' && !contains(inputs.version, '-')
+        with:
+          path: build/bin/Whats4Linux-Fedora.src.rpm
           archive: false
           if-no-files-found: error
 
