@@ -23,7 +23,9 @@ Supported Flags:{{range .VisibleFlags}}
 `
 
 const DESCRIPTION = `
-Whats4Linux is a native desktop app for messaging and calls on Linux,
-Windows and macOS. It connects to the WhatsApp service through whatsmeow.
+Whats4Linux is a native desktop app for messaging and calls on Linux and
+Windows. A macOS release is coming soon.
+
+It connects to the WhatsApp service through whatsmeow.
 
 Whats4Linux is an independent project. Neither WhatsApp nor Meta endorses it.`
