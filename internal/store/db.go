@@ -103,6 +103,7 @@ func Open(path string, opts ...Option) (*Store, error) {
 	q.Set("_foreign_keys", "1")
 	q.Set("_busy_timeout", "5000")
 	q.Set("_txlock", "immediate")
+	q.Set("_secure_delete", "1")
 	dsn := "file:" + url.PathEscape(path) + "?" + q.Encode()
 	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {

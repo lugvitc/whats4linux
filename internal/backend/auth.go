@@ -162,7 +162,14 @@ func (b *Backend) Logout(ctx context.Context) error {
 	if err != nil {
 		b.log.Warnf("logout: unlink failed, wiping local data anyway: %v", err)
 	}
-	return b.resetSession()
+	resetErr := b.resetSession()
+	if err != nil {
+		if resetErr != nil {
+			return errors.Join(err, resetErr)
+		}
+		return err
+	}
+	return resetErr
 }
 
 // remoteLogout resets the session after whatsmeow reported it logged out

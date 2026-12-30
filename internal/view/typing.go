@@ -175,7 +175,7 @@ func (s *TypingState) allRecording(now time.Time) bool {
 func typerName(names func(string) string, jid string) string {
 	if names != nil {
 		if n := strings.TrimSpace(names(jid)); n != "" {
-			return n
+			return isolateName(n)
 		}
 	}
 	if d := phoneOfUserJID(jid); d != "" {

@@ -115,6 +115,7 @@ func PinNoticeText(m model.Message, self bool, name string) string {
 	if n == "" {
 		return "Someone pinned a message"
 	}
+	n = isolateName(n)
 	return n + " pinned a message"
 }
 
