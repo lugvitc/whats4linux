@@ -370,7 +370,7 @@ func (r *saveRequest) fetchAndSave(dest string, reserve bool) {
 // name then asks with the dialog instead of overwriting it.
 func writeSave(ctx context.Context, svc model.MediaService, chatID, msgID, dest string, reserve bool) error {
 	if reserve {
-		f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, fs.ErrExist) {
 			return errSaveClash
 		}

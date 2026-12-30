@@ -61,7 +61,7 @@ func (b *Backend) FetchMedia(ctx context.Context, chatID, messageID string) (mod
 // SaveMediaAs copies the downloaded file (FetchMedia first) to destPath.
 // destPath must be absolute, its parent an existing directory, and destPath
 // neither a directory nor a symlink (Lstat; never followed). The copy is
-// written to a temp file in the same directory, chmod 0644, fsynced and
+// written to a temp file in the same directory, chmod 0600, fsynced and
 // renamed over destPath (replacing a regular file the user confirmed).
 // model.ErrInvalid for a bad destination. Network and disk I/O; never call
 // it on the GTK main thread. The outcome is logged (success at info,
@@ -220,7 +220,7 @@ func plainPath(p string) bool {
 }
 
 // copyFileAtomic copies src to dest through a temp file in dest's directory
-// (0644, fsynced, renamed into place; removed on failure). ctx is checked
+// (0600, fsynced, renamed into place; removed on failure). ctx is checked
 // between chunks.
 func copyFileAtomic(ctx context.Context, src, dest string) (err error) {
 	in, err := os.Open(src)
@@ -241,7 +241,7 @@ func copyFileAtomic(ctx context.Context, src, dest string) (err error) {
 	if _, err = io.Copy(tmp, ctxReader{ctx, in}); err != nil {
 		return fmt.Errorf("backend: save media: %w", err)
 	}
-	if err = tmp.Chmod(0o644); err != nil {
+	if err = tmp.Chmod(0o600); err != nil {
 		return fmt.Errorf("backend: save media: %w", err)
 	}
 	if err = tmp.Sync(); err != nil {

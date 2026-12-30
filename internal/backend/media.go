@@ -616,7 +616,7 @@ func (b *Backend) SaveImageTo(ctx context.Context, chatID, messageID, destPath s
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(destPath, data, 0o644)
+	return os.WriteFile(destPath, data, 0o600)
 }
 
 // SuggestedFileName is a filesystem-safe default name for saving a
