@@ -10,6 +10,10 @@ pkg_version=$(linux_package_version "$format" "$BUILD_VERSION" "$BUILD_TYPE")
 export GOTOOLCHAIN=local
 tar -xf whats4linux.tar.gz
 
+# Use the same public contact for all three upstream packages.
+maintainer=$(sed -n 's/^Maintainer: //p' whats4linux/debian/control)
+: "${maintainer:?Missing Maintainer in debian/control}"
+
 case "$format" in
   deb)
     export DEBIAN_FRONTEND=noninteractive
@@ -42,7 +46,8 @@ CHANGELOG
       go_vendor_archive create --config "whats4linux/packaging/fedora/$config" \
         -O "/work/rpm/SOURCES/$module-vendor.tar.gz" /work/whats4linux.tar.gz
     done
-    rpmbuild -bb --define "_topdir /work/rpm" --define "w4l_version ${pkg_version%-*}" \
+    rpmbuild -bb --define "_topdir /work/rpm" --define "packager $maintainer" \
+      --define "w4l_version ${pkg_version%-*}" \
       --define "w4l_release ${pkg_version##*-}" "$spec"
     install -m644 rpm/RPMS/x86_64/whats4linux-"$pkg_version"*.x86_64.rpm "/work/$artifact"
     ;;
@@ -57,7 +62,7 @@ CHANGELOG
     export W4L_RELEASE_SOURCE_SHA256=${W4L_RELEASE_SOURCE_SHA256%% *}
     cd /work/arch
     # Runtime dependencies are resolved separately when installing the package.
-    runuser -u builder -- makepkg --nodeps --noconfirm
+    runuser -u builder -- env PACKAGER="$maintainer" makepkg --nodeps --noconfirm
     install -m644 "whats4linux-$pkg_version-x86_64.pkg.tar.zst" "/work/$artifact"
     ;;
   *) exit 2 ;;

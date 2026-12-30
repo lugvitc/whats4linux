@@ -1,3 +1,5 @@
+# Maintainer: Veer Pratap Singh <veerpratapsinghkkr@outlook.com>
+
 pkgname=whats4linux-git
 pkgver=r1449.637382a
 pkgrel=1

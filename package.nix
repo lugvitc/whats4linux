@@ -125,7 +125,13 @@ buildGoLatestModule {
     homepage = "https://github.com/lugvitc/whats4linux";
     description = "Desktop messaging and calling client built with GTK 4";
     license = lib.licenses.agpl3Plus;
-    maintainers = with lib.maintainers; [ zstg ];
+    maintainers = [
+      lib.maintainers.zstg
+      {
+        name = "Veer Pratap Singh";
+        email = "veerpratapsinghkkr@outlook.com";
+      }
+    ];
     platforms = lib.platforms.linux;
     mainProgram = "whats4linux";
   };
