@@ -51,10 +51,20 @@ install_desktop_integration() {
         cp "$icon_src" "$tmp" && mv -f "$tmp" "$icon_dst" && changed=1 || rm -f "$tmp"
     fi
     if [ -n "$changed" ]; then
+        cache_dir=
+        if [ -n "${XDG_CACHE_HOME:-}" ]; then
+            cache_dir=$XDG_CACHE_HOME
+        elif [ -n "${HOME:-}" ]; then
+            cache_dir=$HOME/.cache
+        fi
+        if [ -n "$cache_dir" ]; then
+            rm -rf "$cache_dir/icon-cache.kcache" "$cache_dir/kiconcache"
+            rm -f "$cache_dir"/ksycoca6* "$cache_dir"/ksycoca5*
+        fi
         if command -v kbuildsycoca6 >/dev/null 2>&1; then
-            kbuildsycoca6 >/dev/null 2>&1 || true
+            kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
         elif command -v kbuildsycoca5 >/dev/null 2>&1; then
-            kbuildsycoca5 >/dev/null 2>&1 || true
+            kbuildsycoca5 --noincremental >/dev/null 2>&1 || true
         fi
     fi
 }

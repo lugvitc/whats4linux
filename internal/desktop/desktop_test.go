@@ -40,6 +40,9 @@ func TestIntegrate(t *testing.T) {
 	if !strings.Contains(string(got), "Exec=\"/opt/Whats 4 Linux/whats4linux\"\n") {
 		t.Fatalf("desktop entry did not quote Exec:\n%s", got)
 	}
+	if !strings.Contains(string(got), integrationMarker+"\n") {
+		t.Fatalf("desktop entry lacks marker:\n%s", got)
+	}
 	icon, err := os.ReadFile(filepath.Join(data, "icons", "hicolor", "512x512", "apps", AppID+".png"))
 	if err != nil {
 		t.Fatal(err)
@@ -73,6 +76,41 @@ func TestIntegrate(t *testing.T) {
 	}
 	if refreshes != 2 {
 		t.Fatalf("refreshes after move = %d, want 2", refreshes)
+	}
+}
+
+func TestIntegrateClearsKDECaches(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux desktop integration")
+	}
+	data := t.TempDir()
+	cache := t.TempDir()
+	env := map[string]string{"XDG_DATA_HOME": data, "XDG_CACHE_HOME": cache}
+	for _, name := range []string{"icon-cache.kcache", "ksycoca6_en_test", "ksycoca5_en_test"} {
+		if err := os.WriteFile(filepath.Join(cache, name), []byte("stale"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(cache, "kiconcache"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "kiconcache", "icon"), []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(cache, "unrelated.cache")
+	if err := os.WriteFile(keep, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := integrate(envOf(env), func() (string, error) { return "/usr/bin/whats4linux", nil }, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"icon-cache.kcache", "ksycoca6_en_test", "ksycoca5_en_test", "kiconcache"} {
+		if _, err := os.Lstat(filepath.Join(cache, name)); err == nil {
+			t.Errorf("%s was not cleared", name)
+		}
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("unrelated cache removed: %v", err)
 	}
 }
 

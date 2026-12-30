@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,6 +18,10 @@ import (
 
 // AppID is the desktop file name and the GTK application ID.
 const AppID = "net.lugvitc.whats4linux"
+
+// integrationMarker versions the generated desktop entry so an existing
+// install rewrites its entry and clears stale KDE caches after an upgrade.
+const integrationMarker = "X-Whats4Linux-Desktop=2"
 
 //go:embed appicon.png
 var appIcon []byte
@@ -76,9 +81,14 @@ func integrate(getenv func(string) string, executable func() (string, error), re
 		}
 		changed = true
 	}
-	if changed && refresh != nil {
-		if err := refresh(); err != nil {
-			return fmt.Errorf("desktop integration: refresh cache: %w", err)
+	if changed {
+		if err := clearKDECaches(getenv); err != nil {
+			return fmt.Errorf("desktop integration: clear cache: %w", err)
+		}
+		if refresh != nil {
+			if err := refresh(); err != nil {
+				return fmt.Errorf("desktop integration: refresh cache: %w", err)
+			}
 		}
 	}
 	return nil
@@ -94,6 +104,41 @@ func dataDir(getenv func(string) string) string {
 	return ""
 }
 
+func cacheDir(getenv func(string) string) string {
+	if cache := getenv("XDG_CACHE_HOME"); filepath.IsAbs(cache) {
+		return cache
+	}
+	if home := getenv("HOME"); filepath.IsAbs(home) {
+		return filepath.Join(home, ".cache")
+	}
+	return ""
+}
+
+func clearKDECaches(getenv func(string) string) error {
+	cache := cacheDir(getenv)
+	if cache == "" {
+		return nil
+	}
+	paths := []string{
+		filepath.Join(cache, "icon-cache.kcache"),
+		filepath.Join(cache, "kiconcache"),
+	}
+	for _, pattern := range []string{"ksycoca6*", "ksycoca5*"} {
+		matches, err := filepath.Glob(filepath.Join(cache, pattern))
+		if err != nil {
+			return err
+		}
+		paths = append(paths, matches...)
+	}
+	var errs []error
+	for _, path := range paths {
+		if err := os.RemoveAll(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func desktopEntry(execPath string) string {
 	return "[Desktop Entry]\n" +
 		"Type=Application\n" +
@@ -104,7 +149,8 @@ func desktopEntry(execPath string) string {
 		"Terminal=false\n" +
 		"Categories=Network;InstantMessaging;Chat;\n" +
 		"StartupNotify=true\n" +
-		"StartupWMClass=whats4linux\n"
+		"StartupWMClass=whats4linux\n" +
+		integrationMarker + "\n"
 }
 
 func hasContent(path string, want []byte) bool {
@@ -144,7 +190,7 @@ func refreshKDECache() error {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err = exec.CommandContext(ctx, path).Run()
+		err = exec.CommandContext(ctx, path, "--noincremental").Run()
 		cancel()
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
