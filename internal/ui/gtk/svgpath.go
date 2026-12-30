@@ -23,12 +23,27 @@ func parseSVGPath(d string) ([]pathOp, error) {
 	if len(d) > maxPathLen {
 		return nil, fmt.Errorf("svg path too long (%d bytes)", len(d))
 	}
+	// Cache parsed paths: icon path data is reused across widgets.
+	if cached, ok := svgPathCache[d]; ok {
+		// Return a copy so callers cannot mutate the cached slice.
+		ops := make([]pathOp, len(cached))
+		copy(ops, cached)
+		return ops, nil
+	}
 	p := &pathParser{s: d}
 	if err := p.run(); err != nil {
 		return nil, err
 	}
-	return p.ops, nil
+	// Store the parsed ops in the cache.
+	svgPathCache[d] = p.ops
+	// Return a copy so callers cannot mutate the cached slice.
+	ops := make([]pathOp, len(p.ops))
+	copy(ops, p.ops)
+	return ops, nil
 }
+
+// svgPathCache caches parsed SVG path data.
+var svgPathCache = map[string][]pathOp{}
 
 type pathParser struct {
 	s   string
