@@ -54,7 +54,7 @@ switch:focus:focus-visible {
 /* A sidebar tab carries a badge on its corner. The outline is painted
  * above a button's content and crossed the badge; an inset shadow is
  * painted below it, so the badge covers the ring where they meet. */
-button.sidebar-tab:focus:focus-visible {
+window:not(.quiet-focus) button.sidebar-tab:focus:focus-visible {
   outline-width: 0;
   box-shadow: inset 0 0 0 2px var(--accent);
 }
@@ -100,6 +100,13 @@ dropdown.settings-dropdown-button > popover listview > row:focus:focus-visible {
 scrolledwindow:focus:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+
+/* A shortcut or a pointer press can leave GTK's :focus-visible set.
+ * Hide just the focus decoration. A selected row, active input, unread
+ * status, checked option or drop target keeps its own feedback. */
+window.main-window.quiet-focus :focus:focus-visible {
+  outline: none;
 }
 
 /* ---------- text selection: one colour ---------- */

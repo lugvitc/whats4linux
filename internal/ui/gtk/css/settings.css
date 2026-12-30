@@ -226,7 +226,7 @@ colorbutton.themesel-color > button > colorswatch { box-shadow: none; }
 colorbutton.themesel-color > button > colorswatch > overlay { border: 1px solid @divider; box-shadow: none; }
 .dark colorbutton.themesel-color > button > colorswatch > overlay { border-color: @divider_dark; }
 colorbutton.themesel-color > button:hover > colorswatch > overlay,
-colorbutton.themesel-color > button:focus-visible > colorswatch > overlay { border-color: var(--accent); }
+window:not(.quiet-focus) colorbutton.themesel-color > button:focus-visible > colorswatch > overlay { border-color: var(--accent); }
 entry.themesel-entry.error, .themesel-warning, .customcss-status.error, .customcss-size.error { color: @destructive; }
 .dark entry.themesel-entry.error, .dark .themesel-warning, .dark .customcss-status.error, .dark .customcss-size.error { color: @destructive_dark; }
 .themesel-warning { font-size: 13px; }
