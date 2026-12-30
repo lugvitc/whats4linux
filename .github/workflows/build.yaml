@@ -22,6 +22,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: build-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -42,10 +43,10 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates git
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v4
       - name: Install GTK and media dependencies
         run: ./scripts/install-linux-deps.sh
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v4
         with:
           go-version: '1.26'
           cache-dependency-path: |
@@ -64,7 +65,7 @@ jobs:
         run: go test -trimpath ./...
       - name: Package Linux x86-64
         run: ./scripts/build-appimage.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v4
         with:
           path: build/bin/Whats4Linux-Linux-x86_64.AppImage
           archive: false
@@ -76,7 +77,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: DeterminateSystems/determinate-nix-action@v3
@@ -108,7 +109,7 @@ jobs:
       IMAGE: ${{ matrix.image }}
       ARTIFACT: ${{ matrix.artifact }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -133,12 +134,12 @@ jobs:
           if [[ "$FORMAT" == rpm ]]; then
             install -Dm644 "$stage/Whats4Linux-Fedora.src.rpm" build/bin/Whats4Linux-Fedora.src.rpm
           fi
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v4
         with:
           path: build/bin/${{ matrix.artifact }}
           archive: false
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v4
         if: matrix.format == 'rpm' && inputs.variant == 'release' && !contains(inputs.version, '-')
         with:
           path: build/bin/Whats4Linux-Fedora.src.rpm
@@ -156,8 +157,8 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git xvfb xauth dbus
-      - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
           name: Whats4Linux-Linux-x86_64.AppImage
           skip-decompress: true
@@ -169,8 +170,8 @@ jobs:
     timeout-minutes: 45
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v4
         with:
           go-version: '1.26'
       - uses: msys2/setup-msys2@v2
@@ -208,7 +209,7 @@ jobs:
         working-directory: build/bin/Whats4Linux
         run: 7z a -tzip ../Whats4Linux-Windows-x64.zip .
       # Upload the portable ZIP first: an installer failure must not withhold it.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v4
         with:
           archive: false
           path: build/bin/Whats4Linux-Windows-x64.zip
@@ -261,7 +262,7 @@ jobs:
           if (-not (Test-Path (Join-Path $data 'sentinel.txt'))) { throw 'silent uninstall deleted account data' }
           if (-not (Test-Path (Join-Path $cache 'sentinel.txt'))) { throw 'silent uninstall deleted the cache' }
           Write-Host 'Installer smoke test passed'
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v4
         with:
           archive: false
           path: build/bin/Whats4Linux-Setup-x64.exe

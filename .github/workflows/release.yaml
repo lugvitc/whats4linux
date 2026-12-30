@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: release-${{ inputs.dry_run && github.run_id || inputs.tag || 'nightly' }}
@@ -68,7 +69,7 @@ jobs:
     outputs:
       srpm_sha256: ${{ steps.verify.outputs.srpm_sha256 }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v4
         with:
           pattern: Whats4Linux-*
           path: dist
@@ -107,7 +108,7 @@ jobs:
           fi
           sha256sum "${files[@]}" | tee SHA256SUMS
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v4
         with:
           path: dist/SHA256SUMS
           archive: false
@@ -120,7 +121,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
