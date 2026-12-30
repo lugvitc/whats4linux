@@ -4,12 +4,14 @@ package desktop
 
 import (
 	"bytes"
+	"crypto/sha256"
 	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 )
 
 // AppID is the desktop file name and the GTK application ID.
@@ -18,63 +20,111 @@ const AppID = "net.lugvitc.whats4linux"
 //go:embed appicon.png
 var appIcon []byte
 
-// Integrate writes the user's desktop entry and icon when needed. It is a
-// no-op for AppImages, which AppRun integrates, and on non-Linux systems.
+// Integrate registers a standalone Linux executable or AppImage. Native
+// packages supply their own launcher, sometimes pointing to a wrapper.
 func Integrate() error {
 	return integrate(os.Getenv, os.Executable)
 }
 
 func integrate(getenv func(string) string, executable func() (string, error)) error {
-	if runtime.GOOS != "linux" {
+	if runtime.GOOS != "linux" || getenv("WHATS4LINUX_NO_DESKTOP_INTEGRATION") != "" ||
+		getenv("FLATPAK_ID") != "" || getenv("SNAP") != "" {
 		return nil
 	}
-	if getenv("APPIMAGE") != "" || getenv("WHATS4LINUX_NO_DESKTOP_INTEGRATION") != "" {
+	if _, err := os.Stat("/.flatpak-info"); err == nil {
 		return nil
 	}
 	data := dataDir(getenv)
-	if data == "" {
+	if data == "" || !utf8.ValidString(data) {
 		return nil
 	}
-	execPath, err := executable()
-	if err != nil {
-		return fmt.Errorf("desktop integration: locate executable: %w", err)
-	}
+	// AppRun invokes the bundled loader. Only APPIMAGE, never that
+	// loader or its temporary mount, should appear in the launcher.
+	execPath := getenv("APPIMAGE")
 	if execPath == "" {
+		if getenv("APPDIR") != "" {
+			return nil
+		}
+		var err error
+		execPath, err = executable()
+		if err != nil {
+			return fmt.Errorf("locate executable: %w", err)
+		}
+	} else if fi, err := os.Stat(execPath); err != nil || !fi.Mode().IsRegular() {
 		return nil
 	}
-	execPath, err = filepath.Abs(execPath)
-	if err != nil {
-		return fmt.Errorf("desktop integration: resolve executable: %w", err)
+	if !filepath.IsAbs(execPath) || !utf8.ValidString(execPath) || TemporaryExecutable(execPath, getenv) {
+		return nil
+	}
+	if packaged(getenv, data, execPath) {
+		return nil
 	}
 
 	apps := filepath.Join(data, "applications")
 	icons := filepath.Join(data, "icons", "hicolor", "512x512", "apps")
-	if err := os.MkdirAll(apps, 0o755); err != nil {
-		return fmt.Errorf("desktop integration: %w", err)
-	}
-	if err := os.MkdirAll(icons, 0o755); err != nil {
-		return fmt.Errorf("desktop integration: %w", err)
-	}
-
 	iconPath := filepath.Join(icons, AppID+".png")
 	desktopPath := filepath.Join(apps, AppID+".desktop")
 	desktopData := []byte(desktopEntry(execPath, iconPath))
-	if !hasContent(desktopPath, desktopData) {
-		if err := writeAtomic(desktopPath, desktopData, 0o644); err != nil {
-			return fmt.Errorf("desktop integration: write entry: %w", err)
+	entry, ok, err := existing(desktopPath)
+	if !ok || err != nil {
+		return err
+	}
+	icon, ok, err := existing(iconPath)
+	if !ok || err != nil {
+		return err
+	}
+	if bytes.Equal(entry, desktopData) && bytes.Equal(icon, appIcon) {
+		return nil
+	}
+	// Preserve an existing pair if either file was edited. A previously
+	// installed identical icon can be reused when the launcher is missing.
+	if entry != nil {
+		if !managed(entry, icon) {
+			return nil
+		}
+	} else if icon != nil && !bytes.Equal(icon, appIcon) {
+		return nil
+	}
+	// Publish the launcher last. Desktop watchers can load the icon as
+	// soon as the new entry becomes visible.
+	if !bytes.Equal(icon, appIcon) {
+		if err := writeAtomic(iconPath, appIcon, 0o644); err != nil {
+			return fmt.Errorf("write icon: %w", err)
 		}
 	}
-	if !hasContent(iconPath, appIcon) {
-		if err := writeAtomic(iconPath, appIcon, 0o644); err != nil {
-			return fmt.Errorf("desktop integration: write icon: %w", err)
-		}
+	if !bytes.Equal(entry, desktopData) {
+		return writeAtomic(desktopPath, desktopData, 0o644)
 	}
 	return nil
 }
 
+// A user entry would take precedence over an installed package, including
+// a Nix profile's wrapper. Ignore the private data directory AppRun adds.
+func packaged(getenv func(string) string, data, exe string) bool {
+	dirs := getenv("XDG_DATA_DIRS")
+	if dirs == "" {
+		dirs = "/usr/local/share:/usr/share"
+	}
+	search := filepath.SplitList(dirs)
+	if bin := filepath.Dir(exe); filepath.Base(bin) == "bin" {
+		search = append(search, filepath.Join(filepath.Dir(bin), "share"))
+	}
+	bundle := filepath.Join(getenv("APPDIR"), "usr", "share")
+	for _, dir := range search {
+		dir = filepath.Clean(dir)
+		if !filepath.IsAbs(dir) || dir == data || dir == bundle {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, "applications", AppID+".desktop")); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func dataDir(getenv func(string) string) string {
 	if data := getenv("XDG_DATA_HOME"); filepath.IsAbs(data) {
-		return data
+		return filepath.Clean(data)
 	}
 	if home := getenv("HOME"); filepath.IsAbs(home) {
 		return filepath.Join(home, ".local", "share")
@@ -82,17 +132,34 @@ func dataDir(getenv func(string) string) string {
 	return ""
 }
 
+const marker = "X-Whats4Linux-Managed="
+
 func desktopEntry(execPath, iconPath string) string {
-	return "[Desktop Entry]\n" +
+	body := "[Desktop Entry]\n" +
 		"Type=Application\n" +
 		"Name=Whats4Linux\n" +
 		"Comment=Send messages and make calls from your desktop\n" +
-		"Exec=" + QuoteExecArg(execPath) + "\n" +
+		"Exec=" + ExecCommand(execPath) + "\n" +
 		"Icon=" + escapeDesktopString(iconPath) + "\n" +
 		"Terminal=false\n" +
 		"Categories=Network;InstantMessaging;Chat;\n" +
 		"StartupNotify=true\n" +
 		"StartupWMClass=whats4linux\n"
+	return body + marker + digest([]byte(body)) + ":" + digest(appIcon) + "\n"
+}
+
+func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+
+// A marker alone survives manual edits. Remember both original files so
+// a move or an upgrade can refresh only an unmodified installation.
+func managed(entry, icon []byte) bool {
+	body, hashes, ok := strings.Cut(string(entry), "\n"+marker)
+	if !ok {
+		return false
+	}
+	entryHash, iconHash, ok := strings.Cut(strings.TrimSuffix(hashes, "\n"), ":")
+	return ok && len(iconHash) == 2*sha256.Size && entryHash == digest([]byte(body+"\n")) &&
+		(icon == nil || iconHash == digest(icon))
 }
 
 // escapeDesktopString encodes a Desktop Entry string value: backslashes, the
@@ -105,12 +172,24 @@ func escapeDesktopString(s string) string {
 	return s
 }
 
-func hasContent(path string, want []byte) bool {
-	got, err := os.ReadFile(path)
-	return err == nil && bytes.Equal(got, want)
+// Missing is distinct from an empty file. Leave symlinks, non-regular
+// files and anything larger than our generated files alone.
+func existing(path string) (data []byte, ok bool, err error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil, true, nil
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 1<<20 {
+		return nil, false, err
+	}
+	data, err = os.ReadFile(path)
+	return data, err == nil, err
 }
 
 func writeAtomic(path string, data []byte, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
@@ -133,31 +212,4 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 		os.Remove(name)
 	}
 	return werr
-}
-
-// execReserved are the characters that force quoting in an Exec argument
-// (Desktop Entry spec, "The Exec key").
-const execReserved = " \t\n\"'\\><~|&;$*?#()`"
-
-// QuoteExecArg encodes one Exec argument: quoted when it has reserved
-// characters (inside quotes " ` $ \ are backslash-escaped), then every %
-// doubled (field codes), then string-escaped for the key file (\ → \\,
-// newline/tab/CR → \n \t \r).
-func QuoteExecArg(s string) string {
-	if s == "" {
-		s = `""`
-	} else if strings.ContainsAny(s, execReserved) {
-		var q strings.Builder
-		q.WriteByte('"')
-		for i := 0; i < len(s); i++ { // bytes: the escaped characters are ASCII
-			if strings.IndexByte("\"`$\\", s[i]) >= 0 {
-				q.WriteByte('\\')
-			}
-			q.WriteByte(s[i])
-		}
-		q.WriteByte('"')
-		s = q.String()
-	}
-	s = strings.ReplaceAll(s, "%", "%%")
-	return strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\t", `\t`, "\r", `\r`).Replace(s)
 }

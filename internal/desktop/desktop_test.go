@@ -18,7 +18,7 @@ func TestIntegrate(t *testing.T) {
 		t.Skip("Linux desktop integration")
 	}
 	data := t.TempDir()
-	env := map[string]string{"XDG_DATA_HOME": data}
+	env := map[string]string{"XDG_DATA_HOME": data, "XDG_DATA_DIRS": t.TempDir()}
 	exe := "/opt/Whats 4 Linux/whats4linux"
 	if err := integrate(envOf(env), func() (string, error) { return exe, nil }); err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestIntegrateLeavesCachesUntouched(t *testing.T) {
 	}
 	data := t.TempDir()
 	cache := t.TempDir()
-	env := map[string]string{"XDG_DATA_HOME": data, "XDG_CACHE_HOME": cache}
+	env := map[string]string{"XDG_DATA_HOME": data, "XDG_CACHE_HOME": cache, "XDG_DATA_DIRS": t.TempDir()}
 	for _, name := range []string{"icon-cache.kcache", "ksycoca6_en_test", "ksycoca5_en_test"} {
 		if err := os.WriteFile(filepath.Join(cache, name), []byte("stale"), 0o600); err != nil {
 			t.Fatal(err)
@@ -90,7 +90,7 @@ func TestIntegrateLeavesCachesUntouched(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cache, "kiconcache", "icon"), []byte("stale"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := integrate(envOf(env), func() (string, error) { return "/usr/bin/whats4linux", nil }); err != nil {
+	if err := integrate(envOf(env), func() (string, error) { return "/opt/whats4linux", nil }); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"icon-cache.kcache", "ksycoca6_en_test", "ksycoca5_en_test", "kiconcache/icon"} {
@@ -110,8 +110,8 @@ func TestIntegrateHomeFallback(t *testing.T) {
 		t.Skip("Linux desktop integration")
 	}
 	home := t.TempDir()
-	env := map[string]string{"HOME": home}
-	if err := integrate(envOf(env), func() (string, error) { return "/usr/bin/whats4linux", nil }); err != nil {
+	env := map[string]string{"HOME": home, "XDG_DATA_HOME": "relative", "XDG_DATA_DIRS": t.TempDir()}
+	if err := integrate(envOf(env), func() (string, error) { return "/opt/whats4linux", nil }); err != nil {
 		t.Fatal(err)
 	}
 	desktopPath := filepath.Join(home, ".local", "share", "applications", AppID+".desktop")
@@ -133,9 +133,13 @@ func TestIntegrateSkips(t *testing.T) {
 		t.Skip("Linux desktop integration")
 	}
 	for name, env := range map[string]map[string]string{
-		"appimage": {"XDG_DATA_HOME": t.TempDir(), "APPIMAGE": "/tmp/Whats4Linux.AppImage"},
-		"opt-out":  {"XDG_DATA_HOME": t.TempDir(), "WHATS4LINUX_NO_DESKTOP_INTEGRATION": "1"},
-		"no home":  {},
+		"missing image": {"XDG_DATA_HOME": t.TempDir(), "APPIMAGE": filepath.Join(t.TempDir(), "missing.AppImage")},
+		"bundle loader": {"XDG_DATA_HOME": t.TempDir(), "APPDIR": t.TempDir()},
+		"snap":          {"XDG_DATA_HOME": t.TempDir(), "SNAP": "/snap/whats4linux"},
+		"flatpak":       {"XDG_DATA_HOME": t.TempDir(), "FLATPAK_ID": AppID},
+		"relative home": {"HOME": "relative", "XDG_DATA_HOME": "relative"},
+		"opt-out":       {"XDG_DATA_HOME": t.TempDir(), "WHATS4LINUX_NO_DESKTOP_INTEGRATION": "1"},
+		"no home":       {},
 	} {
 		t.Run(name, func(t *testing.T) {
 			called := false

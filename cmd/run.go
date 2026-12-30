@@ -9,16 +9,12 @@ import (
 
 	"github.com/urfave/cli"
 
-	"github.com/lugvitc/whats4linux/internal/desktop"
 	"github.com/lugvitc/whats4linux/internal/logredact"
 	"github.com/lugvitc/whats4linux/internal/settings"
 )
 
 // logOutput is where the log goes (a seam for tests).
 var logOutput io.Writer = os.Stderr
-
-// Seam for tests: desktop entry/icon integration.
-var integrateDesktop = desktop.Integrate
 
 // Seam for tests: the real run path (it touches the user's data dirs).
 var startReal = func(cfg gtkConfig) int {
@@ -29,9 +25,6 @@ var startReal = func(cfg gtkConfig) int {
 	}
 	bootRealOptions(&cfg)
 	log := newTextLogger(logOutput, "Main", settings.GetLogLevel())
-	if err := integrateDesktop(); err != nil {
-		log.Warnf("%v", err)
-	}
 	applyGLDisable(&cfg.opts, filepath.Join(dirs.cache, rendererHintFile), lookupEnv, setEnv, log.Debugf)
 	return runReal(cfg, dirs, log)
 }

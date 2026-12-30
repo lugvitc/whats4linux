@@ -3,62 +3,11 @@
 # the loader's search path to each process, including the GTK 3 tray, so
 # opening a URL or document does not force our libc on another application.
 set -eu
-
-# Plasma resolves Wayland window icons through the desktop database on the
-# host, not through the AppImage's private XDG_DATA_DIRS. Install the desktop
-# entry and icon into the user's data directory, pointing Icon= at the
-# installed file so the taskbar does not depend on the icon theme cache.
-install_desktop_integration() {
-    [ -n "${APPIMAGE:-}" ] || return 0
-    [ -z "${WHATS4LINUX_NO_DESKTOP_INTEGRATION:-}" ] || return 0
-    appimage=$APPIMAGE
-    [ -f "$appimage" ] || return 0
-    case "$appimage" in
-        *'
-'*) return 0 ;;
-    esac
-    if resolved=$(readlink -f "$appimage" 2>/dev/null) && [ -n "$resolved" ]; then
-        appimage=$resolved
-    fi
-    [ -n "${XDG_DATA_HOME:-}" ] || [ -n "${HOME:-}" ] || return 0
-    appid=net.lugvitc.whats4linux
-    data=${XDG_DATA_HOME:-$HOME/.local/share}
-    apps="$data/applications"
-    icon_dir="$data/icons/hicolor/512x512/apps"
-    desktop_src="$APPDIR/usr/share/applications/$appid.desktop"
-    icon_src="$APPDIR/usr/share/icons/hicolor/512x512/apps/$appid.png"
-    [ -f "$desktop_src" ] && [ -f "$icon_src" ] || return 0
-    mkdir -p "$apps" "$icon_dir" || return 0
-    desktop_dst="$apps/$appid.desktop"
-    icon_dst="$icon_dir/$appid.png"
-    escaped=$(printf '%s' "$appimage" | sed \
-        -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/`/\\`/g' \
-        -e 's/\$/\\$/g' -e 's/%/%%/g') || return 0
-    escaped_icon=$(printf '%s' "$icon_dst" | sed \
-        -e 's/\\/\\\\/g' -e 's/^[[:space:]]/\\s&/') || return 0
-    tmp="$desktop_dst.tmp.$$"
-    {
-        grep -v -e '^Exec=' -e '^Icon=' "$desktop_src" || true
-        printf 'Exec="%s"\n' "$escaped"
-        printf 'Icon=%s\n' "$escaped_icon"
-    } > "$tmp" || { rm -f "$tmp"; return 0; }
-    if ! cmp -s "$tmp" "$desktop_dst"; then
-        mv -f "$tmp" "$desktop_dst" || { rm -f "$tmp"; return 0; }
-    else
-        rm -f "$tmp"
-    fi
-    if ! cmp -s "$icon_src" "$icon_dst"; then
-        tmp="$icon_dst.tmp.$$"
-        cp "$icon_src" "$tmp" && mv -f "$tmp" "$icon_dst" || rm -f "$tmp"
-    fi
-}
-
 program=${0##*/}
 if [ "$program" = AppRun ]; then
     APPDIR=$(dirname "$(readlink -f "$0")")
     export APPDIR
     program=whats4linux
-    install_desktop_integration
     export PATH="$APPDIR/usr/bin:$PATH"
     export XDG_DATA_DIRS="$APPDIR/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
     export GSETTINGS_SCHEMA_DIR="$APPDIR/usr/share/glib-2.0/schemas"
