@@ -38,6 +38,10 @@ func TestOpenPragmasAndSchema(t *testing.T) {
 		if err := c.QueryRowContext(t.Context(), `PRAGMA busy_timeout`).Scan(&bt); err != nil || bt != 5000 {
 			t.Fatalf("busy_timeout = %d, %v", bt, err)
 		}
+		var sd int
+		if err := c.QueryRowContext(t.Context(), `PRAGMA secure_delete`).Scan(&sd); err != nil || sd != 1 {
+			t.Fatalf("secure_delete = %d, %v; want 1", sd, err)
+		}
 	}
 	for _, c := range conns {
 		_ = c.Close()
