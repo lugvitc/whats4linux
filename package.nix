@@ -31,6 +31,7 @@ let
       ./main.go
       ./main_darwin.go
       ./main_windows.go
+      ./build/appicon.png
       ./cmd
       ./internal
       ./shared

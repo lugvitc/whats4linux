@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lugvitc/whats4linux/internal/desktop"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
 )
@@ -32,8 +33,8 @@ func TestAutostartTemporaryGoBuild(t *testing.T) {
 		"/usr/bin/whats4linux":                          false,
 		"/home/u/projects/go-build99-notes/exe/whats4l": false,
 	} {
-		if got := autostartTemporary(p, env); got != want {
-			t.Errorf("autostartTemporary(%q) = %v, want %v", p, got, want)
+		if got := desktop.TemporaryExecutable(p, env); got != want {
+			t.Errorf("desktop.TemporaryExecutable(%q) = %v, want %v", p, got, want)
 		}
 	}
 }

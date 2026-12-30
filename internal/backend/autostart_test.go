@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lugvitc/whats4linux/internal/desktop"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
 )
@@ -151,8 +152,8 @@ func TestDesktopEntryQuoting(t *testing.T) {
 		{"/opt/a\rb", "/opt/a\\rb"},
 		{"/opt/~user/(x)*?#<>", `"/opt/~user/(x)*?#<>"`},
 	} {
-		if got := quoteExecArg(c.in); got != c.want {
-			t.Errorf("quoteExecArg(%q) = %s, want %s", c.in, got, c.want)
+		if got := desktop.QuoteExecArg(c.in); got != c.want {
+			t.Errorf("QuoteExecArg(%q) = %s, want %s", c.in, got, c.want)
 		}
 	}
 	e := desktopEntry(`"/opt/a b/w"`)
