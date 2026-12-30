@@ -17,6 +17,17 @@ grep -Fxq 'StartupWMClass=whats4linux' "$appid.desktop"
 test -s usr/share/icons/hicolor/index.theme
 test ! -e usr/share/icons/hicolor/hicolor
 cmp .DirIcon "usr/share/icons/hicolor/512x512/apps/$appid.png"
+# Plasma looks up the taskbar icon in the host desktop database, so AppRun
+# installs the desktop entry and icon under the user's data directory.
+integration_home="$work/integration-home"
+integration_data="$work/integration-data"
+mkdir -p "$integration_home" "$integration_data"
+HOME="$integration_home" XDG_DATA_HOME="$integration_data" APPIMAGE="$image" \
+    "$APPDIR/AppRun" version >/dev/null
+grep -Fxq "Exec=\"$image\"" "$integration_data/applications/$appid.desktop"
+grep -Fxq "Icon=$appid" "$integration_data/applications/$appid.desktop"
+grep -Fxq 'StartupWMClass=whats4linux' "$integration_data/applications/$appid.desktop"
+cmp "$appid.png" "$integration_data/icons/hicolor/512x512/apps/$appid.png"
 usr/bin/ffmpeg -v error -f lavfi -i sine=duration=0.1 -c:a libopus test.ogg
 test -s test.ogg
 usr/bin/ffmpeg -v error -f lavfi -i color=size=64x64:duration=0.1 -c:v libx264 test.mp4
