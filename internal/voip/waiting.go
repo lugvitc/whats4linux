@@ -128,16 +128,19 @@ func (m *Manager) ringNext() {
 		m.mu.Unlock()
 		return
 	}
-	w := m.takeWaitingLocked()
+	w := m.takeWaitingLocked(0)
 	m.mu.Unlock()
 	m.finishTaking(w, m.ringWaiting(w))
 }
 
-// takeWaitingLocked takes the first call out of the queue. finishTaking has to
-// follow.
-func (m *Manager) takeWaitingLocked() *waitingCall {
-	w := m.waiting[0]
-	m.waiting = slices.Clone(m.waiting[1:])
+func (m *Manager) waitingIndexLocked(id string) int {
+	return slices.IndexFunc(m.waiting, func(w *waitingCall) bool { return w.call.ID() == id })
+}
+
+// takeWaitingLocked takes call i out of the queue. finishTaking has to follow.
+func (m *Manager) takeWaitingLocked(i int) *waitingCall {
+	w := m.waiting[i]
+	m.waiting = slices.Delete(slices.Clone(m.waiting), i, i+1)
 	m.taking = w
 	return w
 }
@@ -180,22 +183,49 @@ func (m *Manager) ringWaiting(w *waitingCall) error {
 	return nil
 }
 
-// AnswerSecond answers the call that waits. The current one is ended first; if
-// it only rings, it waits in turn. Like Answer it does network and device I/O.
-func (m *Manager) AnswerSecond() error {
+// ringSettle is how long a call that waited cannot be answered or declined as
+// the current one: what the user clicked just then was meant for the call before.
+const ringSettle = 500 * time.Millisecond
+
+// tooSoonLocked reports whether the current call took the place of another one
+// under the user's hands.
+func (m *Manager) tooSoonLocked() bool {
+	return !m.ringsSince.IsZero() && time.Since(m.ringsSince) < ringSettle
+}
+
+// secondIsCurrent reports whether the call with that ID waited and is the
+// current one by now, ringing.
+func (m *Manager) secondIsCurrent(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.call == nil || m.call.ID() != id || m.ringsSince.IsZero() {
+		return false
+	}
+	m.ringsSince = time.Time{}.Add(1) // it is meant, however soon
+	return true
+}
+
+// AnswerSecond answers the call with that ID, which waits. The current one is
+// ended first; if it only rings, it waits in turn. Like Answer it does network
+// and device I/O.
+func (m *Manager) AnswerSecond(id string) error {
 	if m == nil {
 		return errors.New("voip is not ready")
 	}
+	if m.secondIsCurrent(id) {
+		return m.Answer()
+	}
 	m.mu.Lock()
-	if len(m.waiting) == 0 || m.taking != nil {
+	i := m.waitingIndexLocked(id)
+	if i < 0 || m.taking != nil {
 		m.mu.Unlock()
 		return ErrNoActiveCall
 	}
-	if callEndedFn(m.waiting[0].call) {
+	if callEndedFn(m.waiting[i].call) {
 		m.mu.Unlock()
 		return errCallOver // nothing is ended for it
 	}
-	w := m.takeWaitingLocked()
+	w := m.takeWaitingLocked(i)
 	current := m.call
 	m.mu.Unlock()
 	if current != nil && !m.setAside(current) {
@@ -208,7 +238,7 @@ func (m *Manager) AnswerSecond() error {
 	if err != nil {
 		return err
 	}
-	return m.Answer()
+	return m.AnswerSecond(id) // the current one now
 }
 
 // setAside ends the ringing of call here without a word to the caller, whom the
@@ -232,17 +262,21 @@ func (m *Manager) setAside(call *meowcaller.Call) bool {
 	return true
 }
 
-// RejectSecond declines the call that waits.
-func (m *Manager) RejectSecond() error {
+// RejectSecond declines the call with that ID, which waits.
+func (m *Manager) RejectSecond(id string) error {
 	if m == nil {
 		return errors.New("voip is not ready")
 	}
+	if m.secondIsCurrent(id) {
+		return m.Reject()
+	}
 	m.mu.Lock()
-	if len(m.waiting) == 0 {
+	i := m.waitingIndexLocked(id)
+	if i < 0 {
 		m.mu.Unlock()
 		return ErrNoActiveCall
 	}
-	call := m.waiting[0].call
+	call := m.waiting[i].call
 	m.mu.Unlock()
 	if err := rejectFn(call); err != nil {
 		return err

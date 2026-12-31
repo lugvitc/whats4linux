@@ -98,6 +98,8 @@ type Manager struct {
 	waiting  []*waitingCall
 	taking   *waitingCall
 	onMissed func(Info)
+	// ringsSince is when the current call stopped waiting, zero if it never did.
+	ringsSince time.Time
 	// micMu and speakerMu serialise the rewires of each device: two picks
 	// racing would otherwise both install a device and leak one of them.
 	micMu, speakerMu sync.Mutex
@@ -318,6 +320,9 @@ func (m *Manager) Hangup() error {
 	}
 	m.mu.Lock()
 	call := m.call
+	if m.tooSoonLocked() && !m.answering {
+		call = nil // the one the user means is over
+	}
 	m.mu.Unlock()
 	if call == nil {
 		return nil
@@ -577,6 +582,7 @@ func (m *Manager) clearLocked() *callMedia {
 	m.endedAt, m.elsewhere = time.Time{}, false
 	m.missed = nil
 	m.started = nil
+	m.ringsSince = time.Time{}
 	m.player = nil
 	m.mic = nil
 	m.speaker = nil
@@ -636,7 +642,7 @@ func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, wa
 	old := m.clearLocked()
 	started := make(chan struct{}) // closed once the history has the call
 	if waited != nil {
-		started, m.endedAt, m.elsewhere = waited.started, waited.endedAt, waited.elsewhere
+		started, m.endedAt, m.elsewhere, m.ringsSince = waited.started, waited.endedAt, waited.elsewhere, time.Now()
 	}
 	m.started = started
 	peer := call.Peer().String()
@@ -708,6 +714,9 @@ func (m *Manager) unanswered() (*meowcaller.Call, error) {
 	}
 	if m.media == m.call {
 		return nil, errors.New("voip: the call was already answered")
+	}
+	if m.tooSoonLocked() {
+		return nil, errors.New("voip: the call has only just begun to ring here")
 	}
 	return m.call, nil
 }

@@ -2,6 +2,7 @@ package voip
 
 import (
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -69,7 +70,14 @@ func (s *missedTestStates) all() []Info {
 func newWaitingTest(t *testing.T) *waitingTest {
 	w := &waitingTest{Manager: &Manager{}, t: t, seams: voipTestInstall(t)}
 	pReject := rejectFn
-	t.Cleanup(func() { rejectFn = pReject })
+	t.Cleanup(func() {
+		// Whoever still opens devices would find the real ones.
+		voipTestWait(t, "nobody to open devices any more", func() bool {
+			buf := make([]byte, 1<<20)
+			return !strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*Manager).startAudio.func")
+		})
+		rejectFn = pReject
+	})
 	answerFn = func(c *meowcaller.Call) error {
 		w.add(&w.ops, "answer "+c.ID())
 		w.mu.Lock()
@@ -242,20 +250,91 @@ func TestRejectSecond(t *testing.T) {
 	w := newWaitingTest(t)
 	w.talk("A")
 	w.ring("B")
-	if err := w.RejectSecond(); err != nil {
+	if err := w.RejectSecond("B"); err != nil {
 		t.Fatal(err)
 	}
 	w.wantCalls("A", "")
 	w.want("ops", w.did(), []string{"reject B"})
 	w.want("missed", w.missedIDs(), nil)
-	if err := w.RejectSecond(); !errors.Is(err, ErrNoActiveCall) {
+	if err := w.RejectSecond("B"); !errors.Is(err, ErrNoActiveCall) {
 		t.Errorf("nobody waits: %v", err)
 	}
 	w.ring("C")
 	w.rejectErr = errors.New("offline")
-	if err := w.RejectSecond(); err == nil {
+	if err := w.RejectSecond("C"); err == nil {
 		t.Error("the error is lost")
 	}
+}
+
+// The first of those who wait gives up as the user clicks: the click is not for
+// the next one.
+func TestSecondIsTheOneTheUserSaw(t *testing.T) {
+	w := newWaitingTest(t)
+	w.talk("A")
+	b := w.ring("B")
+	w.ring("C")
+	waitingTestEnd(b, "remote hangup")
+	if err := w.RejectSecond("B"); !errors.Is(err, ErrNoActiveCall) {
+		t.Errorf("reject: %v", err)
+	}
+	if err := w.AnswerSecond("B"); !errors.Is(err, ErrNoActiveCall) {
+		t.Errorf("answer: %v", err)
+	}
+	w.wantCalls("A", "C")
+	w.want("ops", w.did(), nil)
+	w.ring("D") // whoever waits behind can be meant too
+	if err := w.RejectSecond("D"); err != nil {
+		t.Error(err)
+	}
+	w.want("ops", w.did(), []string{"reject D"})
+}
+
+// The current call ends as the user clicks: the other one rings already, and
+// what they do to it is meant for it...
+func TestSecondIsTheCurrentCallByNow(t *testing.T) {
+	for _, do := range []string{"answer B", "reject B"} {
+		t.Run(do, func(t *testing.T) {
+			w := newWaitingTest(t)
+			a := w.talk("A")
+			w.ring("B")
+			waitingTestEnd(a, "remote hangup")
+			w.wantCalls("B", "")
+			run := w.AnswerSecond
+			if do == "reject B" {
+				run = w.RejectSecond
+			}
+			if err := run("B"); err != nil {
+				t.Error(err)
+			}
+			w.want("ops", w.did(), []string{do})
+		})
+	}
+}
+
+// ... but not what they do to the one that ended.
+func TestHangupOfTheCallBefore(t *testing.T) {
+	w := newWaitingTest(t)
+	a := w.talk("A")
+	w.ring("B")
+	waitingTestEnd(a, "remote hangup")
+	if err := w.Hangup(); err != nil {
+		t.Error(err)
+	}
+	if w.Answer() == nil || w.Reject() == nil {
+		t.Error("the user cannot have seen it ring yet")
+	}
+	w.want("ops", w.did(), nil)
+	w.wantCalls("B", "")
+	w.Manager.mu.Lock()
+	w.ringsSince = w.ringsSince.Add(-ringSettle)
+	w.Manager.mu.Unlock()
+	if err := w.Answer(); err != nil {
+		t.Error(err)
+	}
+	if err := w.Hangup(); err != nil { // now it is meant
+		t.Error(err)
+	}
+	w.want("ops", w.did(), []string{"answer B", "hangup B"})
 }
 
 func TestAnswerSecond(t *testing.T) {
@@ -264,7 +343,7 @@ func TestAnswerSecond(t *testing.T) {
 	w.ring("B")
 	w.ring("C")
 	w.onHangup = func() { w.wantCalls("A", "") } // nobody else takes B meanwhile
-	if err := w.AnswerSecond(); err != nil {
+	if err := w.AnswerSecond("B"); err != nil {
 		t.Fatal(err)
 	}
 	w.onHangup = nil
@@ -289,7 +368,7 @@ func TestAnswerSecondWhenTheHangupIsNotSent(t *testing.T) {
 	w.talk("A")
 	w.ring("B")
 	w.hangupErr = errors.New("offline")
-	if err := w.AnswerSecond(); err != nil {
+	if err := w.AnswerSecond("B"); err != nil {
 		t.Fatal(err)
 	}
 	w.wantCalls("B", "")
@@ -298,11 +377,11 @@ func TestAnswerSecondWhenTheHangupIsNotSent(t *testing.T) {
 func TestAnswerSecondNobodyWaits(t *testing.T) {
 	w := newWaitingTest(t)
 	w.talk("A")
-	if err := w.AnswerSecond(); !errors.Is(err, ErrNoActiveCall) {
+	if err := w.AnswerSecond("B"); !errors.Is(err, ErrNoActiveCall) {
 		t.Errorf("%v", err)
 	}
 	var none *Manager
-	if none.AnswerSecond() == nil || none.RejectSecond() == nil {
+	if none.AnswerSecond("B") == nil || none.RejectSecond("B") == nil {
 		t.Error("no manager, no error")
 	}
 	none.SetOnMissed(nil)
@@ -315,7 +394,7 @@ func TestSecondCallerGivesUpWhileAnswering(t *testing.T) {
 	w.talk("A")
 	b := w.ring("B")
 	w.onHangup = func() { waitingTestEnd(b, "remote hangup") }
-	if err := w.AnswerSecond(); err == nil {
+	if err := w.AnswerSecond("B"); err == nil {
 		t.Error("answered a call that is over")
 	}
 	voipTestWait(t, "both calls to be over", func() bool { return w.Info().State == "idle" })
@@ -330,7 +409,7 @@ func TestAnswerSecondThatIsOver(t *testing.T) {
 	w.talk("A")
 	b := w.ring("B")
 	*missedTestField[meowcaller.CallPhase](b, "phase") = meowcaller.CallPhaseEnded
-	if err := w.AnswerSecond(); !errors.Is(err, errCallOver) {
+	if err := w.AnswerSecond("B"); !errors.Is(err, errCallOver) {
 		t.Errorf("answered a call that is over: %v", err)
 	}
 	w.want("ops", w.did(), nil)
@@ -346,7 +425,7 @@ func TestAnswerSecondFails(t *testing.T) {
 	w.mu.Lock()
 	w.answerErr = errors.New("offline")
 	w.mu.Unlock()
-	if err := w.AnswerSecond(); err == nil {
+	if err := w.AnswerSecond("B"); err == nil {
 		t.Error("the error is lost")
 	}
 	if i := w.Info(); i.ID != "B" || i.State != "ringing" {
@@ -360,7 +439,7 @@ func TestAnswerSecondWhileTheFirstRings(t *testing.T) {
 	a := w.ring("A")
 	w.ring("B")
 	w.wantCalls("A", "B")
-	if err := w.AnswerSecond(); err != nil {
+	if err := w.AnswerSecond("B"); err != nil {
 		t.Fatal(err)
 	}
 	w.wantCalls("B", "A")
@@ -383,7 +462,7 @@ func TestWaitingCallRingsNext(t *testing.T) {
 		t.Errorf("%+v", i)
 	}
 	waitingTestEnd(c, "remote hangup")
-	if err := w.Reject(); err != nil {
+	if err := w.RejectSecond("B"); err != nil {
 		t.Fatal(err)
 	}
 	w.wantCalls("", "")
@@ -404,7 +483,7 @@ func TestOfferOfAWaitingCallIsRepeated(t *testing.T) {
 			t.Error("took up the offer of the call that is being answered")
 		}
 	}
-	if err := w.AnswerSecond(); err != nil {
+	if err := w.AnswerSecond("B"); err != nil {
 		t.Fatal(err)
 	}
 	if !w.engage(meowcaller.IncomingOffer{CallID: "D"}) {
@@ -429,25 +508,29 @@ func TestLeaveWhileSomebodyWaits(t *testing.T) {
 
 func TestWaitingRace(t *testing.T) {
 	for range 40 {
-		w := newWaitingTest(t)
-		a := w.talk("A")
-		b := w.ring("B")
-		var wg sync.WaitGroup
-		for _, f := range []func(){
-			func() { waitingTestEnd(a, "remote hangup") },
-			func() { _ = w.AnswerSecond() },
-			func() { waitingTestEnd(b, "remote hangup") },
-			func() { _ = w.RejectSecond() },
-		} {
-			wg.Add(1)
-			go func() { defer wg.Done(); f() }()
-		}
-		wg.Wait()
-		voipTestWait(t, "everything to be over", func() bool { i := w.Info(); return i.State == "idle" && i.Second == nil })
-		for _, id := range []string{"A", "B"} {
-			voipTestWait(t, "the history to have the end of "+id, func() bool {
-				return slices.ContainsFunc(w.history(), func(s string) bool { return strings.HasPrefix(s, "end "+id+" ") })
-			})
-		}
+		t.Run("", waitingRace)
+	}
+}
+
+func waitingRace(t *testing.T) {
+	w := newWaitingTest(t)
+	a := w.talk("A")
+	b := w.ring("B")
+	var wg sync.WaitGroup
+	for _, f := range []func(){
+		func() { waitingTestEnd(a, "remote hangup") },
+		func() { _ = w.AnswerSecond("B") },
+		func() { waitingTestEnd(b, "remote hangup") },
+		func() { _ = w.RejectSecond("B") },
+	} {
+		wg.Add(1)
+		go func() { defer wg.Done(); f() }()
+	}
+	wg.Wait()
+	voipTestWait(t, "everything to be over", func() bool { i := w.Info(); return i.State == "idle" && i.Second == nil })
+	for _, id := range []string{"A", "B"} {
+		voipTestWait(t, "the history to have the end of "+id, func() bool {
+			return slices.ContainsFunc(w.history(), func(s string) bool { return strings.HasPrefix(s, "end "+id+" ") })
+		})
 	}
 }
