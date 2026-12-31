@@ -218,6 +218,9 @@ func TestStoppedRingingIsNotMissed(t *testing.T) {
 	if err := m.Leave(); err != nil {
 		t.Fatal(err)
 	}
+	m = groupTestManager()
+	m.SetOnChange(states.add)
+	m.SetHistory(hist)
 	call := missedTestCall(missedTestID)
 	m.onIncoming(call)
 	offer := groupTestOffer(missedTestID, groupTestAna, groupTestJID, false)

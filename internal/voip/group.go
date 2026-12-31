@@ -383,12 +383,17 @@ func (m *Manager) limitRingLocked(call *meowcaller.Call) {
 	})
 }
 
-// stopRinging forgets call if it is a group call that rings, without a word to
-// the server: a linked device that rejects or ends the call ends the ringing on
-// the user's phone too. It reports whether call was one.
+// ringsLocked reports whether call is the current one and only rings.
+func (m *Manager) ringsLocked(call *meowcaller.Call) bool {
+	return m.call == call && m.direction == "incoming" && m.media != call && !m.answering
+}
+
+// stopRinging forgets call if it rings, without a word to the server: a linked
+// device that rejects or ends the call ends the ringing on the user's phone too.
+// It reports whether call rang.
 func (m *Manager) stopRinging(call *meowcaller.Call, reason string) bool {
 	m.mu.Lock()
-	if m.call != call || m.group == nil || m.direction != "incoming" || m.media == call || m.answering {
+	if !m.ringsLocked(call) {
 		m.mu.Unlock()
 		return false
 	}
@@ -402,16 +407,19 @@ func (m *Manager) stopRinging(call *meowcaller.Call, reason string) bool {
 }
 
 // Leave ends the current call because the app quits or the account is logged
-// out, and tells the user of nothing any more. A group call that only rings is
-// left to the user's phone.
+// out, and tells the user of nothing any more. Whoever rings, or waits, is left
+// to the user's phone. There are no calls here after that.
 func (m *Manager) Leave() error {
 	if m == nil {
 		return nil
 	}
 	m.mu.Lock()
-	m.onNotice = nil
+	m.left = true
+	m.onNotice, m.onMissed = nil, nil
 	call := m.call
-	m.onMissed = nil
+	if w := m.taking; w != nil && call != w.call { // its turn does not come any more
+		m.waiting = append(slices.Clone(m.waiting), w)
+	}
 	m.mu.Unlock()
 	m.dropWaiting()
 	if call == nil || m.stopRinging(call, "left") {
@@ -624,6 +632,9 @@ func (m *Manager) noticeLocked(c *heardCall) {
 func (m *Manager) engage(o meowcaller.IncomingOffer) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.left {
+		return false
+	}
 	busy := m.busyLocked()
 	if m.call != nil && !callEndedFn(m.call) && m.call.ID() == o.CallID {
 		// The offer of the call we have, once more. The library would put a new

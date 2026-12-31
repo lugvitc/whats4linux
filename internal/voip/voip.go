@@ -64,6 +64,9 @@ type muteableSource interface {
 // ErrNoActiveCall is returned when a call control needs a live call.
 var ErrNoActiveCall = errors.New("voip: no active call")
 
+// errLeft: no call begins after Leave.
+var errLeft = errors.New("voip: closed")
+
 type Manager struct {
 	client    *meowcaller.Client
 	wa        *whatsmeow.Client
@@ -98,6 +101,7 @@ type Manager struct {
 	waiting  []*waitingCall
 	taking   *waitingCall
 	onMissed func(Info)
+	left     bool // Leave was called
 	// ringsSince is when the current call stopped waiting, zero if it never did.
 	ringsSince time.Time
 	// micMu and speakerMu serialise the rewires of each device: two picks
@@ -617,6 +621,10 @@ func (m *Manager) busyLocked() bool {
 
 func (m *Manager) ensureIdle() error {
 	m.mu.Lock()
+	if m.left {
+		m.mu.Unlock()
+		return errLeft
+	}
 	if m.busyLocked() {
 		m.mu.Unlock()
 		return errors.New("already in a call")
@@ -643,6 +651,10 @@ func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, wa
 	}
 	st, group := callGroupStateFn(call)
 	m.mu.Lock()
+	if m.left {
+		m.mu.Unlock()
+		return errLeft
+	}
 	if m.taking != waited || m.call != nil && !callEndedFn(m.call) {
 		m.mu.Unlock()
 		return errors.New("already in a call")

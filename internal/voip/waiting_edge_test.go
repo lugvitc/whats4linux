@@ -2,6 +2,7 @@ package voip
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -239,4 +240,54 @@ func TestCallEndsAsItIsSetAside(t *testing.T) {
 	if n := len(w.missedIDs()) + len(w.states.missed()); n != 1 {
 		t.Errorf("told %d times", n)
 	}
+}
+
+// Quitting or logging out in the middle of answering somebody who waits: that
+// call is not taken any more, and it is left to the phone.
+func TestLeaveWhileASecondCallIsAnswered(t *testing.T) {
+	w := newWaitingTest(t)
+	w.talk("A")
+	w.ring("B")
+	w.ring("C")
+	w.onHangup = func() {
+		w.onHangup = nil
+		if err := w.Leave(); err != nil {
+			t.Error(err)
+		}
+		// The stores may be closed as soon as Leave is done.
+		w.wantHistory(3, "end A ended hangup", "end B missed left", "end C missed left")
+	}
+	if err := w.AnswerSecond("B"); err == nil {
+		t.Error("answered after quitting")
+	}
+	w.wantCalls("", "")
+	if slices.Contains(w.did(), "answer B") || slices.Contains(w.did(), "reject B") {
+		t.Errorf("ops: %q", w.did())
+	}
+	w.want("missed", w.missedIDs(), nil)
+	voipTestWait(t, "every device to be closed", func() bool { return len(w.seams.open(true))+len(w.seams.open(false)) == 0 })
+}
+
+// Nobody rings here any more after quitting or logging out, nor is anybody told
+// anything: the phone rings. A call of our own that is just being placed ends.
+func TestNoCallsAfterLeave(t *testing.T) {
+	w := newWaitingTest(t)
+	if err := w.Leave(); err != nil {
+		t.Fatal(err)
+	}
+	for _, group := range []bool{false, true} {
+		if w.engage(meowcaller.IncomingOffer{CallID: "D", Group: group}) {
+			t.Errorf("took up an offer, group %v", group)
+		}
+	}
+	w.ring("B") // it was taken up just before
+	if err := w.adopt(missedTestCall("O"), "outgoing", "somebody"); err == nil {
+		t.Error("began a call")
+	}
+	if err := w.ensureIdle(); err == nil {
+		t.Error("free for a call of our own")
+	}
+	w.wantCalls("", "")
+	w.want("ops", w.did(), nil)
+	w.want("history", w.history(), nil)
 }

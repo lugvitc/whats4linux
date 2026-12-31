@@ -634,14 +634,18 @@ func TestGroupCallRingsAgain(t *testing.T) {
 	}
 }
 
-// Quitting or logging out while a group call rings must not end the ringing on
-// the user's phone. Every other call is hung up.
+// Quitting or logging out while somebody calls must not end the ringing on the
+// user's phone. A call that we placed or answered is hung up.
 func TestLeave(t *testing.T) {
 	s := groupTestInstall(t)
 	noticeDelay = 20 * time.Millisecond
-	m := groupTestManager()
 	h := &groupHistoryStub{}
-	m.SetHistory(h)
+	manager := func() *Manager {
+		m := groupTestManager()
+		m.SetHistory(h)
+		return m
+	}
+	m := manager()
 	told := &groupTestNotices{}
 	m.SetOnNotice(told.add)
 	m.onCallEvent(groupTestNotice("N"))
@@ -657,6 +661,7 @@ func TestLeave(t *testing.T) {
 		t.Fatalf("a notice after leaving: %+v", n)
 	}
 
+	m = manager()
 	s.ring(t, m, groupTestAna, "connected")
 	if err := m.Answer(); err != nil {
 		t.Fatal(err)
@@ -665,15 +670,33 @@ func TestLeave(t *testing.T) {
 		t.Fatalf("%v, hung up %d", err, s.hangups())
 	}
 	m.endCall(m.call)
-	one := &meowcaller.Call{}
+	if err := m.Leave(); err != nil || s.hangups() != 1 {
+		t.Fatalf("without a call: %v, hung up %d", err, s.hangups())
+	}
+
+	callGroupStateFn = func(*meowcaller.Call) (meowcaller.GroupCallState, bool) { return meowcaller.GroupCallState{}, false }
+	m = manager()
+	h.mu.Lock()
+	h.ended = nil
+	h.mu.Unlock()
+	one := missedTestCall("one")
 	m.onIncoming(one)
 	voipTestEnd(t, m, one)
-	if err := m.Leave(); err != nil || s.hangups() != 2 {
-		t.Fatalf("%v, hung up %d", err, s.hangups())
+	if err := m.Leave(); err != nil || s.hangups() != 1 || s.rejected != 0 || groupTestCurrent(m) != nil {
+		t.Fatalf("%v, hung up %d, rejected %d, %+v", err, s.hangups(), s.rejected, m.Info())
 	}
-	m.endCall(one)
+	missedTestEnd(one, "remote hangup") // told all the same
+	h.mu.Lock()
+	if !slices.Equal(h.ended, []string{"missed"}) {
+		t.Fatalf("history %v", h.ended)
+	}
+	h.mu.Unlock()
+	m = manager()
+	if err := m.adopt(missedTestCall("placed"), "outgoing", groupTestAna); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.Leave(); err != nil || s.hangups() != 2 {
-		t.Fatalf("without a call: %v, hung up %d", err, s.hangups())
+		t.Fatalf("a call that we placed: %v, hung up %d", err, s.hangups())
 	}
 	var none *Manager
 	if err := none.Leave(); err != nil {

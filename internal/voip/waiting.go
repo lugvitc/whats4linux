@@ -93,6 +93,10 @@ func (m *Manager) waitingLocked(id string) *waitingCall {
 func (m *Manager) letWait(call *meowcaller.Call) {
 	w := &waitingCall{call: call, peer: call.Peer().String(), video: callIsVideoFn(call), record: newCallRecord()}
 	m.mu.Lock()
+	if m.left {
+		m.mu.Unlock()
+		return
+	}
 	m.waiting = append(slices.Clone(m.waiting), w)
 	hist := m.history
 	m.mu.Unlock()
@@ -187,7 +191,7 @@ func (m *Manager) takeWaitingLocked(i int) *waitingCall {
 func (m *Manager) finishTaking(w *waitingCall, err error) {
 	m.mu.Lock()
 	m.taking = nil
-	if err != nil {
+	if err != nil && !m.left { // else Leave dropped it
 		m.waiting = slices.Insert(slices.Clone(m.waiting), 0, w)
 	}
 	over := w.overLocked()
@@ -286,11 +290,12 @@ func (m *Manager) AnswerSecond(id string) error {
 // user can still answer on the phone. It reports false when call does more than
 // ring.
 func (m *Manager) setAside(call *meowcaller.Call) bool {
-	if m.stopRinging(call, "left") { // a group call
-		return true
-	}
 	m.mu.Lock()
-	if m.call != call || m.group != nil || m.direction != "incoming" || m.media == call || m.answering {
+	if m.group != nil {
+		m.mu.Unlock()
+		return m.stopRinging(call, "left") // only a call between two waits
+	}
+	if !m.ringsLocked(call) {
 		m.mu.Unlock()
 		return false
 	}
