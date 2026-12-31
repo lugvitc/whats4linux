@@ -619,7 +619,8 @@ func (v *galleryTabView) loaded(gen int, msgs []model.Message, patch galleryPage
 // canApplyPatch reports whether patch can be spliced directly without
 // rebuilding the whole layout.
 func (v *galleryTabView) canApplyPatch(patch galleryPagePatch, ver uint64, month, addedCount int) bool {
-	if !patch.ok || v.layoutVer != ver || galleryMonthKey(v.p.now()) != month || addedCount != patch.accepted {
+	if !patch.ok || v.layoutVer != ver || galleryMonthKey(v.p.now()) != month || addedCount != patch.accepted ||
+		len(v.keys) != patch.pos+patch.removed {
 		return false
 	}
 	for _, l := range patch.newMonths {
@@ -672,10 +673,13 @@ func (v *galleryTabView) relabel() {
 // relayout rebuilds the rows from the pager and splices the changes into
 // the list model.
 func (v *galleryTabView) relayout() {
+	// Bump before the started check: a fit() changing the columns before
+	// the first page lands must invalidate a patch prepared with the
+	// old perRow, even though there is nothing to rebuild yet.
+	v.layoutVer++
 	if !v.pager.started {
 		return
 	}
-	v.layoutVer++
 	now := v.p.now()
 	v.month = galleryMonthKey(now)
 	per := 1
