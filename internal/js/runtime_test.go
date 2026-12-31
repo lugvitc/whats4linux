@@ -1,7 +1,11 @@
 package js
 
 import (
+	"context"
+	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/dop251/goja"
 )
@@ -64,4 +68,58 @@ func TestRunSyntaxError(t *testing.T) {
 	if _, err := r.Run("function ("); err == nil {
 		t.Fatal("expected a syntax error")
 	}
+}
+
+func TestRunContextTimeout(t *testing.T) {
+	r := New()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	if _, err := r.RunContext(ctx, "while (true) {}"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got err=%v, want context.DeadlineExceeded", err)
+	}
+	// Runtime must remain usable after interruption.
+	val, err := r.Run("2 + 2")
+	if err != nil {
+		t.Fatalf("Run after timeout: %v", err)
+	}
+	if val.ToInteger() != 4 {
+		t.Fatalf("got %v, want 4", val)
+	}
+}
+
+func TestRunCallStackLimit(t *testing.T) {
+	r := New()
+	if _, err := r.Run("function boom() { return boom(); } boom();"); err == nil {
+		t.Fatal("expected stack overflow error")
+	}
+}
+
+func TestSetFuncErrorPropagation(t *testing.T) {
+	r := New()
+	sentinel := errors.New("boom")
+	if err := r.SetFunc("fail", func() error { return sentinel }); err != nil {
+		t.Fatalf("SetFunc: %v", err)
+	}
+	if _, err := r.Run("fail()"); err == nil {
+		t.Fatal("expected error from Go function returning error")
+	}
+}
+
+func TestRuntimeConcurrentAccess(t *testing.T) {
+	r := New()
+	if err := r.SetFunc("double", func(n int) int { return n * 2 }); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if _, err := r.Run("double(21)"); err != nil {
+				t.Errorf("goroutine %d Run: %v", i, err)
+			}
+		}(i)
+	}
+	wg.Wait()
 }
