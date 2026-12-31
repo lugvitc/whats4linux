@@ -34,6 +34,7 @@ type linkTestSeams struct {
 	joined   []*meowcaller.Call
 	admitted []string
 	admitErr error
+	onAdmit  func() // before the answer
 }
 
 // linkTestInstall answers every request: the link is Ana's, and one is let in
@@ -41,9 +42,9 @@ type linkTestSeams struct {
 func linkTestInstall(t *testing.T) *linkTestSeams {
 	t.Helper()
 	s := &linkTestSeams{groupTestSeams: groupTestInstall(t), phase: meowcaller.CallPhaseConnecting}
-	pAsk, pJoin, pAdmit, pTimeout, pAdmitTimeout := askLinkFn, joinLinkFn, admitFn, linkTimeout, admitTimeout
+	pAsk, pJoin, pAdmit, pTimeout := askLinkFn, joinLinkFn, admitFn, linkTimeout
 	t.Cleanup(func() {
-		askLinkFn, joinLinkFn, admitFn, linkTimeout, admitTimeout = pAsk, pJoin, pAdmit, pTimeout, pAdmitTimeout
+		askLinkFn, joinLinkFn, admitFn, linkTimeout = pAsk, pJoin, pAdmit, pTimeout
 	})
 	askLinkFn = func(ctx context.Context, _ *whatsmeow.Client, build func(string) (waBinary.Node, error)) (*waBinary.Node, error) {
 		node, err := build("REQ1")
@@ -84,9 +85,13 @@ func linkTestInstall(t *testing.T) *linkTestSeams {
 	}
 	admitFn = func(_ context.Context, _ *meowcaller.Call, person string, admit bool) error {
 		s.mu.Lock()
-		defer s.mu.Unlock()
 		s.admitted = append(s.admitted, fmt.Sprint(person, " ", admit))
-		return s.admitErr
+		hook, err := s.onAdmit, s.admitErr
+		s.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+		return err
 	}
 	return s
 }
@@ -444,6 +449,7 @@ func TestJoinLinkFails(t *testing.T) {
 	for name, c := range map[string]struct{ err, want error }{
 		"refused": {boom, ErrLinkRefused},
 		"offline": {whatsmeow.ErrNotConnected, whatsmeow.ErrNotConnected},
+		"over":    {errors.New("meowcaller: call ended before link join completed"), ErrLinkOver},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := linkTestInstall(t)
@@ -665,8 +671,9 @@ func TestAloneInALinkCall(t *testing.T) {
 			t.Fatal(err)
 		}
 		call := groupTestCurrent(m)
+		time.Sleep(2 * groupAloneAfter) // WhatsApp has not even said who is in it
 		m.onGroupState(call, groupTestState(1, groupTestMe, "connected"))
-		time.Sleep(voiceChatAloneAfter - time.Second)
+		time.Sleep(voiceChatAloneAfter - 2*groupAloneAfter - time.Second)
 		synctest.Wait()
 		if s.hangups() != 0 {
 			t.Fatal("left too early")
@@ -704,15 +711,8 @@ func TestPeopleAskToBeLetIn(t *testing.T) {
 	if err := m.Admit(t.Context(), groupTestBen, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Admit(t.Context(), groupTestBen, false); err != nil { // a second click
-		t.Fatal(err)
-	}
 	if got := linkTestWaiting(m); !slices.Equal(got, []string{groupTestCem}) {
 		t.Fatalf("%v", got)
-	}
-	linkTestAsk(call, linkTestRoom(groupTestBen, groupTestCem)) // sent before our answer arrived
-	if got := linkTestWaiting(m); !slices.Equal(got, []string{groupTestCem}) {
-		t.Fatalf("Ben is back: %v", got)
 	}
 	if err := m.Admit(t.Context(), groupTestCem, false); err != nil {
 		t.Fatal(err)
@@ -724,7 +724,7 @@ func TestPeopleAskToBeLetIn(t *testing.T) {
 	if err := m.Admit(t.Context(), groupTestBen, true); !errors.Is(err, ErrNotWaiting) {
 		t.Fatal(err)
 	}
-	// Whoever was declined can ask again.
+	// Whoever was declined can ask again, and is listed again if WhatsApp says so.
 	linkTestAsk(call, linkTestRoom(groupTestCem))
 	if got := linkTestWaiting(m); !slices.Equal(got, []string{groupTestCem}) {
 		t.Fatalf("%v", got)
@@ -734,52 +734,78 @@ func TestPeopleAskToBeLetIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := linkTestWaiting(m); !slices.Equal(got, []string{groupTestCem}) {
-		t.Fatalf("gone although nothing was sent: %v", got)
+		t.Fatalf("gone although nothing was confirmed: %v", got)
 	}
 }
 
-// The server does not say that it did not do what we asked: whoever still waits
-// after a while is listed again.
-func TestAdmissionThatDoesNotArrive(t *testing.T) {
-	linkTestInstall(t)
-	synctest.Test(t, func(t *testing.T) {
-		m, _, _ := linkTestManager(t)
-		if err := m.JoinLink(t.Context(), linkTestToken, false); err != nil {
-			t.Fatal(err)
-		}
-		call := groupTestCurrent(m)
-		m.onWaitingRoom(call, linkTestRoom(groupTestBen))
-		if err := m.Admit(t.Context(), groupTestBen, true); err != nil || len(linkTestWaiting(m)) != 0 {
-			t.Fatalf("%v, %v", err, linkTestWaiting(m))
-		}
-		// He leaves, asks again and is answered again: the first answer's time
-		// does not count for the second.
-		time.Sleep(admitTimeout - time.Second)
-		m.onWaitingRoom(call, linkTestRoom())
-		m.onWaitingRoom(call, linkTestRoom(groupTestBen))
-		if err := m.Admit(t.Context(), groupTestBen, true); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(admitTimeout - time.Second)
-		synctest.Wait()
-		if got := linkTestWaiting(m); len(got) != 0 {
-			t.Fatalf("back too early: %v", got)
-		}
-		time.Sleep(2 * time.Second)
-		synctest.Wait()
-		if got := linkTestWaiting(m); !slices.Equal(got, []string{groupTestBen}) {
-			t.Fatalf("%v", got)
-		}
-		if err := m.Admit(t.Context(), groupTestBen, true); err != nil {
-			t.Fatal(err)
-		}
-		m.endCall(call)
-		time.Sleep(2 * admitTimeout) // over: nothing to list
-		synctest.Wait()
-		if m.Info().Link != nil {
-			t.Fatal("something is left")
-		}
-	})
+// WhatsApp has five seconds to confirm that somebody was let in. Until then they
+// wait, and cannot be answered a second time.
+func TestAdmissionTakesAWhile(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		left []string
+	}{
+		"confirmed": {nil, []string{groupTestCem}},
+		"unclear":   {errors.New("outcome unknown"), []string{groupTestBen, groupTestCem}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := linkTestInstall(t)
+			m, _, infos := linkTestManager(t)
+			if err := m.JoinLink(t.Context(), linkTestToken, false); err != nil {
+				t.Fatal(err)
+			}
+			call := groupTestCurrent(m)
+			voipTestEnd(t, m, call)
+			m.onWaitingRoom(call, linkTestRoom(groupTestBen, groupTestCem))
+			asked, answer := make(chan struct{}), make(chan struct{})
+			s.admitErr, s.onAdmit = c.err, func() { close(asked); <-answer }
+			done := make(chan error)
+			go func() { done <- m.Admit(t.Context(), groupTestBen, true) }()
+			<-asked
+			if got := linkTestWaiting(m); !slices.Equal(got, []string{groupTestBen, groupTestCem}) {
+				t.Errorf("not confirmed yet: %v", got)
+			}
+			if err := m.Admit(t.Context(), groupTestBen, false); !errors.Is(err, ErrAdmitBusy) {
+				t.Errorf("a second answer: %v", err)
+			}
+			close(answer)
+			if err := <-done; !errors.Is(err, c.err) {
+				t.Error(err)
+			}
+			if got := linkTestWaiting(m); !slices.Equal(got, c.left) {
+				t.Errorf("%v wait, want %v", got, c.left)
+			}
+			voipTestWait(t, "the app knows who still waits", func() bool {
+				all := infos()
+				return len(all[len(all)-1].Link.Waiting) == len(c.left)
+			})
+			if len(s.admitted) != 1 {
+				t.Errorf("sent %v", s.admitted)
+			}
+			// The user may try again.
+			s.admitErr, s.onAdmit = nil, nil
+			if err := m.Admit(t.Context(), c.left[0], true); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+func TestCallEndsWhileSomebodyIsLetIn(t *testing.T) {
+	s := linkTestInstall(t)
+	m, _, _ := linkTestManager(t)
+	if err := m.JoinLink(t.Context(), linkTestToken, false); err != nil {
+		t.Fatal(err)
+	}
+	call := groupTestCurrent(m)
+	m.onWaitingRoom(call, linkTestRoom(groupTestBen))
+	s.onAdmit = func() { linkTestOver(call, "ended") }
+	if err := m.Admit(t.Context(), groupTestBen, true); err != nil {
+		t.Fatal(err)
+	}
+	if i := m.Info(); i.State != "idle" || i.Link != nil {
+		t.Fatalf("%+v", i)
+	}
 }
 
 func TestAdmitWithoutACall(t *testing.T) {

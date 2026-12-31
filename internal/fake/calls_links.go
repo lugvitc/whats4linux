@@ -22,7 +22,15 @@ const (
 	CallLinkFull     = "https://call.whatsapp.com/voice/DemoFullCall0000000001"
 
 	CallLinksChatID = "919800061001@s.whatsapp.net"
+	// CallLinkGuest is somebody without an account, for SimulateWaiting.
+	CallLinkGuest = "900000061002@lid"
 )
+
+// linkState is what the demo keeps about call links.
+type linkState struct {
+	made   map[string]bool // by CreateCallLink
+	silent bool            // SimulateSilence
+}
 
 // What the people in the call of a link do when somebody asks to join.
 type linkDoor int
@@ -53,7 +61,7 @@ var demoLinks = map[string]demoLink{
 // them callLinkGuests ask to be let in.
 const callLinksScenario = "m6-call-links"
 
-var callLinkGuests = []string{direct(5), direct(6)}
+var callLinkGuests = []string{direct(5), CallLinkGuest, direct(6)}
 
 // linkLocked is the link behind url. Caller holds b.mu.
 func (b *Backend) linkLocked(url string) (demoLink, model.CallLink, error) {
@@ -65,7 +73,7 @@ func (b *Backend) linkLocked(url string) (demoLink, model.CallLink, error) {
 		return demoLink{}, parsed, err
 	}
 	link, ok := demoLinks[url]
-	if !ok && !b.madeLinks[url] {
+	if !ok && !b.links.made[url] {
 		return link, parsed, fmt.Errorf("fake: unknown link: %w", model.ErrCallLinkInvalid)
 	}
 	return link, parsed, nil
@@ -81,11 +89,11 @@ func (b *Backend) CreateCallLink(ctx context.Context, video bool) (string, error
 	if err := b.netLocked(); err != nil {
 		return "", err
 	}
-	if b.madeLinks == nil {
-		b.madeLinks = map[string]bool{}
+	if b.links.made == nil {
+		b.links.made = map[string]bool{}
 	}
-	url := model.CallLink{Token: fmt.Sprintf("DemoCallLink%010d", len(b.madeLinks)+1), Video: video}.URL()
-	b.madeLinks[url] = true
+	url := model.CallLink{Token: fmt.Sprintf("DemoCallLink%010d", len(b.links.made)+1), Video: video}.URL()
+	b.links.made[url] = true
 	return url, nil
 }
 
@@ -140,20 +148,22 @@ func (b *Backend) JoinCallLink(ctx context.Context, url string) error {
 	return nil
 }
 
-// linkCallLocked begins the call of a link that we were let into. Caller holds
-// b.mu.
+// linkCallLocked begins the call of a link that we were let into. Who is in it
+// is known a StatusStep later. Caller holds b.mu.
 func (b *Backend) linkCallLocked() {
 	id := b.call.ID
 	b.setCallLocked(model.CallStateConnecting)
-	g := *b.call.Group
-	for _, j := range []string{direct(3), direct(4), direct(1)} {
-		g.People = append(g.People, model.CallPerson{ID: j, JID: j, Name: b.callPersonNameLocked(j), State: model.CallPersonJoined})
-	}
-	b.call.Group = &g
-	b.walkCallLocked(id, model.CallStateActive)
-	if b.opts.Scenario == callLinksScenario {
-		b.afterStepsLocked(3, id, model.CallStateActive, func() { b.guestsLocked(callLinkGuests) })
-	}
+	b.afterStepsLocked(1, id, model.CallStateConnecting, func() {
+		g := *b.call.Group
+		for _, j := range []string{direct(3), direct(4), direct(1)} {
+			g.People = append(g.People, model.CallPerson{ID: j, JID: j, Name: b.callPersonNameLocked(j), State: model.CallPersonJoined})
+		}
+		b.call.Group = &g
+		b.setCallLocked(model.CallStateActive)
+		if b.opts.Scenario == callLinksScenario {
+			b.afterStepsLocked(2, id, model.CallStateActive, func() { b.guestsLocked(callLinkGuests) })
+		}
+	})
 }
 
 // afterStepsLocked runs then, with b.mu held, n StatusSteps later if call id is
@@ -188,13 +198,40 @@ func (b *Backend) SimulateWaiting(ids ...string) {
 func (b *Backend) guestsLocked(ids []string) {
 	b.call.Waiting = nil
 	for _, j := range ids {
-		b.call.Waiting = append(b.call.Waiting, model.CallPerson{ID: j, JID: j, Name: b.callPersonNameLocked(j)})
+		p := model.CallPerson{ID: j, JID: j, Name: b.callPersonNameLocked(j)}
+		if j == CallLinkGuest {
+			p = model.CallPerson{ID: j, Name: "Elin", Guest: true}
+		}
+		b.call.Waiting = append(b.call.Waiting, p)
 	}
 	b.setCallLocked(b.call.State)
 }
 
-// AdmitToCall lets somebody of SimulateWaiting in: they are in the call at once.
+// SimulateSilence has the next AdmitToCall end without an answer.
+func (b *Backend) SimulateSilence() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.links.silent = true
+}
+
+// AdmitToCall lets somebody of SimulateWaiting in, which takes a StatusStep: they
+// are in the call then.
 func (b *Backend) AdmitToCall(ctx context.Context, personID string, admit bool) error {
+	if err := b.admit(ctx, personID, nil); err != nil {
+		return err
+	}
+	select {
+	case <-b.done:
+		return ErrClosed
+	case <-ctx.Done():
+		return fmt.Errorf("fake: %w: %w", model.ErrCallUnclear, ctx.Err())
+	case <-time.After(b.opts.StatusStep):
+	}
+	return b.admit(ctx, personID, &admit)
+}
+
+// admit checks that somebody can be let in, and answers them unless in is nil.
+func (b *Backend) admit(ctx context.Context, personID string, in *bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -207,12 +244,18 @@ func (b *Backend) AdmitToCall(ctx context.Context, personID string, admit bool) 
 		return fmt.Errorf("fake: no active call: %w", model.ErrNotAllowed)
 	}
 	i := slices.IndexFunc(b.call.Waiting, func(p model.CallPerson) bool { return p.ID == personID })
-	if i < 0 {
+	switch {
+	case i < 0:
 		return fmt.Errorf("fake: nobody waits under this ID: %w", model.ErrNotFound)
+	case in == nil:
+		return nil
+	case b.links.silent:
+		b.links.silent = false
+		return fmt.Errorf("fake: %w", model.ErrCallUnclear)
 	}
 	p := b.call.Waiting[i]
 	b.call.Waiting = slices.Delete(slices.Clone(b.call.Waiting), i, i+1)
-	if admit {
+	if *in {
 		p.State = model.CallPersonJoined
 		g := *b.call.Group
 		g.People = append(slices.Clone(g.People), p)

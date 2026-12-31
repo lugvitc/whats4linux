@@ -11,6 +11,10 @@ import (
 var (
 	ErrCallFull        = errors.New("the call is full")
 	ErrCallLinkRefused = errors.New("WhatsApp refused the call link")
+	ErrCallLinkOver    = errors.New("the call of this link is over")
+	// ErrCallUnclear (AdmitToCall): WhatsApp did not say whether it was done.
+	// Asking again is up to the user, who sees in Call.Waiting who still waits.
+	ErrCallUnclear = errors.New("WhatsApp did not confirm this")
 )
 
 // CallEndNotLetIn (Call.EndReason): we waited to be let into a call, and

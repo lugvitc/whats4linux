@@ -92,7 +92,7 @@ type Backend struct {
 	nextCall   int                      // call ID counter
 	videoState                          // both cameras of the current call (calls_video.go)
 	group      groupState               // the current group call (calls_group.go)
-	madeLinks  map[string]bool          // by CreateCallLink (calls_links.go)
+	links      linkState                // calls_links.go
 	inflight   map[msgKey]chan struct{} // running media downloads; closed when done
 	editErr    error                    // FailEdits: EditMessage fails after its update
 	starredAt  map[msgKey]time.Time     // when each starred message was starred

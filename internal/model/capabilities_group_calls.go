@@ -60,6 +60,9 @@ type CallPerson struct {
 	Muted      bool // their microphone is off, as far as we were told
 	HandRaised bool
 	Sharing    bool // they share their screen
+	// Guest: they joined by a link, without an account. JID is "" then, and
+	// Name whatever they typed.
+	Guest bool
 }
 
 // Joined counts the people who are in the call.

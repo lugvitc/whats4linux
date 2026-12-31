@@ -80,6 +80,10 @@ type Person struct {
 	VideoError bool   `json:"video_error"`
 	// VideoWaits: it is on, but so many others' are shown that this one is not.
 	VideoWaits bool `json:"video_waits"`
+	// Guest: they joined by a link, without an account.
+	Guest bool `json:"guest"`
+	// Name is what they call themselves, as WhatsApp sent it: anything at all.
+	Name string `json:"name"`
 }
 
 // groupCall is the current group call (guarded by Manager.mu).

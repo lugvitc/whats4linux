@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -117,13 +118,18 @@ func TestCallLinkErrors(t *testing.T) {
 	b, s := newCallLinkBackend(t)
 	boom := errors.New("boom")
 	for in, want := range map[error]error{
-		boom:                      boom,
-		voip.ErrLinkUnknown:       model.ErrCallLinkInvalid,
-		voip.ErrLinkFull:          model.ErrCallFull,
-		voip.ErrLinkRefused:       model.ErrCallLinkRefused,
-		voip.ErrInCall:            model.ErrNotAllowed,
-		voip.ErrNoActiveCall:      model.ErrNotAllowed,
-		voip.ErrNotWaiting:        model.ErrNotFound,
+		boom:                 boom,
+		voip.ErrLinkUnknown:  model.ErrCallLinkInvalid,
+		voip.ErrLinkFull:     model.ErrCallFull,
+		voip.ErrLinkRefused:  model.ErrCallLinkRefused,
+		voip.ErrInCall:       model.ErrNotAllowed,
+		voip.ErrNoActiveCall: model.ErrNotAllowed,
+		voip.ErrNotWaiting:   model.ErrNotFound,
+		voip.ErrLinkOver:     model.ErrCallLinkOver,
+		voip.ErrAdmitBusy:    model.ErrNotAllowed,
+		voip.ErrAdmitRefused: model.ErrCallLinkRefused,
+		// Whatever the reason, it is not clear that nothing was done.
+		fmt.Errorf("%w: %w", voip.ErrAdmitUnclear, whatsmeow.ErrNotConnected): model.ErrCallUnclear,
 		whatsmeow.ErrNotConnected: model.ErrOffline,
 		context.DeadlineExceeded:  model.ErrOffline,
 		context.Canceled:          context.Canceled,
@@ -185,6 +191,47 @@ func TestCallFromLink(t *testing.T) {
 	info.Link = &voip.LinkCall{}
 	if c := b.callFrom(info); c.PeerJID != "" || c.ChatJID != "" || c.Name != "" || len(c.Waiting) != 0 || !c.Group.Link {
 		t.Fatalf("%+v", c)
+	}
+}
+
+// What strangers call themselves is anybody's guess, and not to be trusted.
+func TestStrangersInACall(t *testing.T) {
+	const lid = "903@lid"
+	long := strings.Repeat("å", 100)
+	for name, c := range map[string]struct {
+		in   voip.Person
+		want model.CallPerson
+	}{
+		"guest":           {voip.Person{Guest: true, Name: "Elin"}, model.CallPerson{Name: "Elin", Guest: true}},
+		"no name":         {voip.Person{Guest: true}, model.CallPerson{Guest: true}},
+		"empty name":      {voip.Person{Guest: true, Name: "\u2800 \u200b"}, model.CallPerson{Guest: true}},
+		"several lines":   {voip.Person{Guest: true, Name: " El\nin\t \x00 B "}, model.CallPerson{Name: "El in B", Guest: true}},
+		"turned around":   {voip.Person{Guest: true, Name: "\u202e)tseug( anA\u2066"}, model.CallPerson{Name: ")tseug( anA", Guest: true}},
+		"broken":          {voip.Person{Guest: true, Name: "A\xffB"}, model.CallPerson{Name: "A\uFFFDB", Guest: true}},
+		"long":            {voip.Person{Guest: true, Name: long}, model.CallPerson{Name: long[:2*39] + "…", Guest: true}},
+		"just fits":       {voip.Person{Guest: true, Name: long[:2*40]}, model.CallPerson{Name: long[:2*40], Guest: true}},
+		"known as a user": {voip.Person{Name: "Mum"}, model.CallPerson{JID: lid, Name: "~ Mum"}},
+		"unnamed user":    {voip.Person{}, model.CallPerson{JID: lid}},
+		"a contact":       {voip.Person{JID: "901@lid", Phone: dm, Name: "Mum"}, model.CallPerson{ID: "901@lid", JID: dm, Name: "Ana"}},
+		"a guest is no contact": {voip.Person{JID: "901@lid", Phone: dm, Name: "Mum", Guest: true},
+			model.CallPerson{ID: "901@lid", Name: "Mum", Guest: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := groupCallBackend(t)
+			if c.in.JID == "" {
+				c.in.JID, c.want.ID = lid, lid
+			}
+			waits := c.in
+			c.in.State = voip.PersonJoined
+			got := b.callFrom(voip.Info{ID: "L1", Group: &voip.Group{People: []voip.Person{c.in}}, Link: &voip.LinkCall{Waiting: []voip.Person{waits}}})
+			if got.Waiting[0] != c.want {
+				t.Errorf("waiting %+v, want %+v", got.Waiting[0], c.want)
+			}
+			c.want.State = model.CallPersonJoined
+			if got.Group.People[0] != c.want {
+				t.Errorf("in the call %+v, want %+v", got.Group.People[0], c.want)
+			}
+		})
 	}
 }
 

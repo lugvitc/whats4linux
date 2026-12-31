@@ -1,6 +1,7 @@
 package fake
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -75,7 +76,11 @@ func TestDemoCallLinkOfOurs(t *testing.T) {
 	if err := b.JoinCallLink(t.Context(), video); err != nil {
 		t.Fatal(err)
 	}
-	c := callUntil(t, b, inState(model.CallStateActive))
+	c := callUntil(t, b, inState(model.CallStateConnecting))
+	if len(c.Group.People) != 0 {
+		t.Fatalf("known before WhatsApp says it: %+v", c.Group)
+	}
+	c = callUntil(t, b, inState(model.CallStateActive))
 	if c.Name != "" || c.ChatJID != "" || c.PeerJID != "" || !c.Group.Link || !c.Video || c.CameraOn || c.Group.Joined() != 3 {
 		t.Fatalf("%+v %+v", c, c.Group)
 	}
@@ -95,7 +100,8 @@ func TestDemoWaitingRoom(t *testing.T) {
 	}
 	callUntil(t, b, inState(model.CallStateActive))
 	c = callUntil(t, b, func(c model.Call) bool { return len(c.Waiting) > 0 }) // the scenario's guests
-	if !slices.Equal(waitingIDs(c), callLinkGuests) || c.Waiting[0].Name == "" {
+	if !slices.Equal(waitingIDs(c), callLinkGuests) || c.Waiting[0].Name == "" || c.Waiting[0].Guest ||
+		c.Waiting[1] != (model.CallPerson{ID: CallLinkGuest, Name: "Elin", Guest: true}) {
 		t.Fatalf("%+v", c.Waiting)
 	}
 	if err := b.HangUp(); err != nil {
@@ -144,6 +150,18 @@ func TestDemoAdmission(t *testing.T) {
 	if c.Waiting[2].Name == "" {
 		t.Fatal("somebody without a name or number")
 	}
+	b.SimulateSilence()
+	if err := b.AdmitToCall(t.Context(), direct(5), true); !errors.Is(err, model.ErrCallUnclear) {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(t.Context(), b.opts.StatusStep/10)
+	defer cancel()
+	if err := b.AdmitToCall(short, direct(5), true); !errors.Is(err, model.ErrCallUnclear) {
+		t.Fatal(err)
+	}
+	if c := b.CurrentCall(); len(c.Waiting) != 3 {
+		t.Fatalf("%+v", c.Waiting)
+	}
 	if err := b.AdmitToCall(t.Context(), direct(5), true); err != nil {
 		t.Fatal(err)
 	}
@@ -163,6 +181,32 @@ func TestDemoAdmission(t *testing.T) {
 	}
 	b.SimulateWaiting()
 	callUntil(t, b, func(c model.Call) bool { return len(c.Waiting) == 0 })
+}
+
+func TestDemoAdmissionIsCutShort(t *testing.T) {
+	for name, c := range map[string]struct {
+		do   func(*Backend)
+		want error
+	}{
+		"hung up": {func(b *Backend) { _ = b.HangUp() }, model.ErrNotAllowed},
+		"closed":  {func(b *Backend) { _ = b.Close() }, ErrClosed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newTB(t, Options{Scenario: "m6", Seed: 1, MediaDir: t.TempDir(), StatusStep: 100 * time.Millisecond})
+			if err := b.JoinCallLink(t.Context(), CallLinkVoice); err != nil {
+				t.Fatal(err)
+			}
+			callUntil(t, b, inState(model.CallStateActive))
+			b.SimulateWaiting(CallLinkGuest)
+			done := make(chan error)
+			go func() { done <- b.AdmitToCall(t.Context(), CallLinkGuest, true) }()
+			time.Sleep(10 * time.Millisecond)
+			c.do(b)
+			if err := <-done; !errors.Is(err, c.want) {
+				t.Fatal(err)
+			}
+		})
+	}
 }
 
 func TestDemoCallLinksRefuse(t *testing.T) {

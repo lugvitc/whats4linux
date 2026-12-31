@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"time"
 
 	meowcaller "github.com/purpshell/meowcaller"
@@ -31,18 +32,19 @@ var (
 	ErrLinkUnknown = errors.New("voip: WhatsApp does not know this call link")
 	ErrLinkFull    = errors.New("voip: the call of this link is full")
 	ErrLinkRefused = errors.New("voip: WhatsApp refused the call link")
+	ErrLinkOver    = errors.New("voip: the call of this link ended while we joined it")
 	// ErrNotWaiting: that person does not ask to be let in (any more).
 	ErrNotWaiting = errors.New("voip: nobody waits under this ID")
+	ErrAdmitBusy  = errors.New("voip: this person is being let in or declined already")
+	// ErrAdmitUnclear: no answer, it may have been done or not.
+	ErrAdmitUnclear = errors.New("voip: WhatsApp did not confirm the admission")
+	ErrAdmitRefused = errors.New("voip: WhatsApp refused the admission")
 )
 
 // Variables for the tests.
 var (
 	// linkTimeout is how long WhatsApp has for an answer about a link.
 	linkTimeout = 20 * time.Second
-	// admitTimeout is how long somebody we let in or declined stays off the list
-	// of those who wait, if the server goes on listing them: it never says that
-	// it did not do what we asked.
-	admitTimeout = 10 * time.Second
 
 	askLinkFn  = askLink
 	joinLinkFn = func(ctx context.Context, c *meowcaller.Client, token string, video bool) (*meowcaller.Call, error) {
@@ -74,10 +76,10 @@ type LinkCall struct {
 // linkCall is a call that we joined by its link (guarded by Manager.mu).
 type linkCall struct {
 	Link
-	call     *meowcaller.Call
-	in       bool // not in the waiting room, or not any more
-	waiting  []Person
-	answered map[string]*time.Timer // those among them whom we let in or declined; the timer lists them again
+	call      *meowcaller.Call
+	in        bool // not in the waiting room, or not any more
+	waiting   []Person
+	answering map[string]bool // those among them whom Admit is about
 }
 
 // linkPeer is what the history has instead of a person for a call without a
@@ -90,11 +92,7 @@ func (l *linkCall) infoLocked() *LinkCall {
 	}
 	out := &LinkCall{Creator: l.Creator, Phone: l.Phone}
 	if l.in {
-		for _, p := range l.waiting {
-			if l.answered[p.JID] == nil {
-				out.Waiting = append(out.Waiting, p)
-			}
-		}
+		out.Waiting = slices.Clone(l.waiting)
 	}
 	return out
 }
@@ -258,7 +256,7 @@ func (m *Manager) JoinLink(ctx context.Context, token string, video bool) error 
 }
 
 func (m *Manager) adoptLink(call *meowcaller.Call, link Link) error {
-	m.setJoining(&linkCall{Link: link, call: call, answered: map[string]*time.Timer{}})
+	m.setJoining(&linkCall{Link: link, call: call, answering: map[string]bool{}})
 	defer m.setJoining(nil)
 	return m.adopt(call, "outgoing", "")
 }
@@ -287,6 +285,9 @@ func (m *Manager) dialLink(ctx context.Context, token string, video bool) (*meow
 		return call, nil
 	case wait.Err() != nil, errors.Is(err, whatsmeow.ErrNotConnected):
 		return nil, fmt.Errorf("link_join: %w", err)
+	case strings.Contains(err.Error(), "call ended before link join completed"): // the library has no error value for it
+		log.Print("voip: the call ended while we joined it by its link")
+		return nil, fmt.Errorf("%w: %w", ErrLinkOver, err)
 	}
 	log.Printf("voip: joining by link failed: %v", err)
 	return nil, fmt.Errorf("%w: %w", ErrLinkRefused, err)
@@ -333,11 +334,6 @@ func (m *Manager) onWaitingRoom(call *meowcaller.Call, st meowcaller.WaitingRoom
 		return
 	}
 	l.waiting = m.waitingFrom(st)
-	for id := range l.answered {
-		if !l.asksLocked(id) {
-			l.forgetAnswerLocked(id) // may ask again
-		}
-	}
 	m.mu.Unlock()
 	m.notify()
 }
@@ -363,7 +359,9 @@ func (m *Manager) waitingFrom(st meowcaller.WaitingRoomState) []Person {
 	return out
 }
 
-// Admit lets somebody who waits (Person.JID) into the call, or declines them.
+// Admit lets somebody who waits (Person.JID) into the call, or declines them. It
+// waits for WhatsApp to confirm it: until then, and if it does not, they stay on
+// the list. Nothing is sent a second time.
 func (m *Manager) Admit(ctx context.Context, person string, admit bool) error {
 	if m == nil {
 		return errors.New("voip is not ready")
@@ -376,36 +374,25 @@ func (m *Manager) Admit(ctx context.Context, person string, admit bool) error {
 		err = ErrNoActiveCall
 	case !l.asksLocked(person):
 		err = ErrNotWaiting
+	case l.answering[person]:
+		err = ErrAdmitBusy
 	}
-	if err != nil || l.answered[person] != nil {
+	if err != nil {
 		m.mu.Unlock()
 		return err
 	}
-	l.answered[person] = time.AfterFunc(admitTimeout, func() { m.askAgain(l, person) })
+	l.answering[person] = true
 	m.mu.Unlock()
-	m.notify()
-	if err := admitFn(ctx, call, person, admit); err != nil {
-		m.askAgain(l, person)
+	err = admitFn(ctx, call, person, admit)
+	m.mu.Lock()
+	delete(l.answering, person)
+	if err == nil {
+		l.waiting = slices.DeleteFunc(slices.Clone(l.waiting), func(p Person) bool { return p.JID == person })
+	}
+	m.mu.Unlock()
+	if err != nil {
 		return err
 	}
+	m.notify()
 	return nil
-}
-
-// askAgain lists person again if they still wait: what we answered did not
-// arrive.
-func (m *Manager) askAgain(l *linkCall, person string) {
-	m.mu.Lock()
-	again := m.link == l && l.answered[person] != nil
-	l.forgetAnswerLocked(person)
-	m.mu.Unlock()
-	if again {
-		m.notify()
-	}
-}
-
-func (l *linkCall) forgetAnswerLocked(person string) {
-	if t := l.answered[person]; t != nil {
-		t.Stop()
-		delete(l.answered, person)
-	}
 }

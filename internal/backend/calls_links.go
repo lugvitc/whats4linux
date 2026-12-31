@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/voip"
@@ -43,7 +44,11 @@ func callLinkError(err error) error {
 		voip.ErrLinkUnknown:  model.ErrCallLinkInvalid,
 		voip.ErrLinkFull:     model.ErrCallFull,
 		voip.ErrLinkRefused:  model.ErrCallLinkRefused,
+		voip.ErrLinkOver:     model.ErrCallLinkOver,
 		voip.ErrInCall:       model.ErrNotAllowed,
+		voip.ErrAdmitBusy:    model.ErrNotAllowed,
+		voip.ErrAdmitUnclear: model.ErrCallUnclear,
+		voip.ErrAdmitRefused: model.ErrCallLinkRefused,
 		voip.ErrNoActiveCall: model.ErrNotAllowed,
 		voip.ErrNotWaiting:   model.ErrNotFound,
 	} {
@@ -107,8 +112,9 @@ func (b *Backend) JoinCallLink(ctx context.Context, url string) error {
 	})
 }
 
-// AdmitToCall lets somebody who waits into the call, or declines them. An error
-// matching model.ErrNotFound: they do not wait any more. See
+// AdmitToCall lets somebody who waits into the call, or declines them, and waits
+// until WhatsApp has confirmed it. An error matching model.ErrNotFound: they do
+// not wait any more; model.ErrCallUnclear: it may have been done or not. See
 // model.CallLinkService. Performs network I/O; never call it on the GTK main
 // thread.
 func (b *Backend) AdmitToCall(ctx context.Context, personID string, admit bool) error {
@@ -134,6 +140,35 @@ func (b *Backend) linkCall(c model.Call, l *voip.LinkCall) model.Call {
 	for _, p := range l.Waiting {
 		jid, name := b.callPerson(p.JID, p.Phone)
 		c.Waiting = append(c.Waiting, model.CallPerson{ID: p.JID, JID: jid, Name: name})
+		nameStranger(&c.Waiting[len(c.Waiting)-1], p)
 	}
 	return c
+}
+
+// nameStranger names somebody in a call of whom we know nothing by what they
+// call themselves, marked with a tilde. A guest has nothing but that name.
+func nameStranger(p *model.CallPerson, from voip.Person) {
+	name := givenName(from.Name)
+	switch {
+	case from.Guest:
+		p.Guest, p.JID, p.Name = true, "", name
+	case p.Name == "" && name != "":
+		p.Name = "~ " + name
+	}
+}
+
+// maxGivenName is how many characters of a name that a stranger typed are shown.
+const maxGivenName = 40
+
+// givenName is a name that a stranger typed, fit to be shown: on one line, short,
+// and without anything that changes how the text around it reads.
+func givenName(s string) string {
+	s = strings.Join(strings.Fields(model.CardDisplayText(s, false)), " ")
+	if blankName(s) {
+		return ""
+	}
+	if r := []rune(s); len(r) > maxGivenName {
+		s = strings.TrimSpace(string(r[:maxGivenName-1])) + "…"
+	}
+	return s
 }
