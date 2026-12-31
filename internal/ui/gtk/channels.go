@@ -96,9 +96,9 @@ type channelsTab struct {
 	query   string
 	state   string
 
-	shown   bool
-	loaded  bool
-	loading bool
+	shown          bool
+	loaded         bool
+	loading        bool
 	gen            int
 	cancel         context.CancelFunc
 	timer          glib.SourceHandle

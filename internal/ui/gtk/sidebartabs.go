@@ -200,6 +200,9 @@ func (s *Sidebar) showTab(id string, pill *gtk.Button) {
 	setSearchHint(s.search, i18n.T(next.spec.SearchPlaceholder))
 	s.searchBar.SetVisible(next.spec.SearchPlaceholder != "")
 	if next.tab != nil {
+		// Switching tabs leaves the chat list: a pending debounced
+		// filter must not land on the other tab's rows.
+		s.searchDebounce.cancel()
 		next.tab.Shown()
 		next.tab.Filter(s.search.Text())
 	} else {
