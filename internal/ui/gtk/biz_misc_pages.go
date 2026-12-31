@@ -84,10 +84,7 @@ func newBizInfoCard(icon iconDef, title, body string) *gtk.Box {
 	row := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	row.SetVAlign(gtk.AlignStart)
 
-	iconWrap := gtk.NewBox(gtk.OrientationHorizontal, 0)
-	iconWrap.AddCSSClass("biz-card-icon")
-	iconWrap.SetVAlign(gtk.AlignCenter)
-	iconWrap.Append(newIcon(icon, 22, "biz-muted-icon"))
+	iconWrap := newBizIconBox("biz-card-icon", icon, 22, "biz-muted-icon")
 	row.Append(iconWrap)
 
 	text := gtk.NewBox(gtk.OrientationVertical, 4)
@@ -116,10 +113,7 @@ func newBizLinkCard(icon iconDef, title, desc, buttonLabel string, onClick func(
 	card.AddCSSClass("biz-link-card")
 	card.SetVAlign(gtk.AlignCenter)
 
-	iconWrap := gtk.NewBox(gtk.OrientationHorizontal, 0)
-	iconWrap.AddCSSClass("biz-card-icon")
-	iconWrap.SetVAlign(gtk.AlignCenter)
-	iconWrap.Append(newIcon(icon, 22, "biz-muted-icon"))
+	iconWrap := newBizIconBox("biz-card-icon", icon, 22, "biz-muted-icon")
 	card.Append(iconWrap)
 
 	text := gtk.NewBox(gtk.OrientationVertical, 2)
@@ -163,10 +157,7 @@ func newBizCataloguePage(h *Host) gtk.Widgetter {
 	emptyCard.AddCSSClass("biz-empty-card")
 	emptyCard.SetHAlign(gtk.AlignFill)
 
-	hero := gtk.NewBox(gtk.OrientationHorizontal, 0)
-	hero.AddCSSClass("biz-empty-icon")
-	hero.SetHAlign(gtk.AlignCenter)
-	hero.Append(newIcon(iconSettingsGear, 28, "biz-hero-svg"))
+	hero := newBizIconBox("biz-empty-icon", iconSettingsGear, 28, "biz-hero-svg")
 	emptyCard.Append(hero)
 
 	hTitle := gtk.NewLabel(i18n.T("Manage your catalogue on your phone"))
@@ -683,10 +674,7 @@ func newBizAudiencePage(h *Host) gtk.Widgetter {
 	card.AddCSSClass("biz-card")
 	card.AddCSSClass("biz-audience-card")
 
-	hero := gtk.NewBox(gtk.OrientationHorizontal, 0)
-	hero.AddCSSClass("biz-empty-icon")
-	hero.SetHAlign(gtk.AlignCenter)
-	hero.Append(newIcon(iconSettingsAccount, 28, "biz-hero-svg"))
+	hero := newBizIconBox("biz-empty-icon", iconSettingsAccount, 28, "biz-hero-svg")
 	card.Append(hero)
 
 	hTitle := gtk.NewLabel(i18n.T("Import a CSV or VCF contact list"))

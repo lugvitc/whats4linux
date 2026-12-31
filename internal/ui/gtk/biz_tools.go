@@ -211,11 +211,7 @@ func (t *bizToolsTab) newToolRow(it bizToolEntry) *gtk.Button {
 	row := gtk.NewBox(gtk.OrientationHorizontal, 14)
 	row.AddCSSClass("biz-tools-row-inner")
 
-	iconWrap := gtk.NewBox(gtk.OrientationHorizontal, 0)
-	iconWrap.AddCSSClass("biz-tools-row-icon")
-	iconWrap.SetHAlign(gtk.AlignCenter)
-	iconWrap.SetVAlign(gtk.AlignCenter)
-	iconWrap.Append(newIcon(it.icon, 22, ""))
+	iconWrap := newBizIconBox("biz-tools-row-icon", it.icon, 22, "")
 	row.Append(iconWrap)
 
 	text := gtk.NewBox(gtk.OrientationVertical, 2)
@@ -255,6 +251,22 @@ func (t *bizToolsTab) selectItem(it bizToolEntry) {
 		return
 	}
 	showBizPage(t.h, it.pageID)
+}
+
+// newBizIconBox returns a box with its icon centered both horizontally and
+// vertically (GTK4 boxes align a single non-expanding child to start).
+func newBizIconBox(boxClass string, icon iconDef, size int, iconClass string) *gtk.Box {
+	wrap := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	wrap.AddCSSClass(boxClass)
+	wrap.SetHAlign(gtk.AlignCenter)
+	wrap.SetVAlign(gtk.AlignCenter)
+	ic := newIcon(icon, size, iconClass)
+	ic.SetHAlign(gtk.AlignCenter)
+	ic.SetVAlign(gtk.AlignCenter)
+	ic.SetHExpand(true)
+	ic.SetVExpand(true)
+	wrap.Append(ic)
+	return wrap
 }
 
 func (t *bizToolsTab) highlight(id string) {

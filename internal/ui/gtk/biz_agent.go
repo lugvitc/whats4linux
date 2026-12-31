@@ -56,11 +56,7 @@ func newBizAgentPage(h *Host) gtk.Widgetter {
 	card.SetSizeRequest(440, -1)
 
 	// Header icon badge
-	badge := gtk.NewBox(gtk.OrientationHorizontal, 0)
-	badge.AddCSSClass("biz-empty-icon")
-	badge.SetHAlign(gtk.AlignCenter)
-	badge.SetVAlign(gtk.AlignCenter)
-	badge.Append(newIcon(iconSettingsChat, 28, "biz-hero-svg"))
+	badge := newBizIconBox("biz-empty-icon", iconSettingsChat, 28, "biz-hero-svg")
 	card.Append(badge)
 
 	// Title
