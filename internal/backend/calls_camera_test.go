@@ -17,6 +17,7 @@ import (
 // cameraTestList has ListCameras find these cameras.
 func cameraTestList(t *testing.T, err error, list ...voip.Camera) {
 	t.Helper()
+	t.Setenv("W4L_CAMERA_DEVICE", "")
 	prev := listCameras
 	t.Cleanup(func() { listCameras = prev })
 	listCameras = func(ctx context.Context) ([]voip.Camera, error) {
@@ -116,6 +117,31 @@ func TestSetCallCameraDevice(t *testing.T) {
 	want("", "")
 	if raw := string(m6sTestFile(t, path)); strings.Contains(raw, "callCamera") {
 		t.Fatalf("still saved: %s", raw)
+	}
+}
+
+// While W4L_CAMERA_DEVICE names the camera there is no choice, and the one made
+// before stays saved.
+func TestSetCallCameraDeviceWithTheVariable(t *testing.T) {
+	path := m6sTestSettings(t)
+	cameraTestList(t, nil, voip.Camera{ID: "/dev/a"}, voip.Camera{ID: "/dev/b"})
+	b, _ := newTestBackend(t)
+	if err := b.SetCallCameraDevice("/dev/b"); err != nil {
+		t.Fatal(err)
+	}
+	saved := string(m6sTestFile(t, path))
+	t.Setenv("W4L_CAMERA_DEVICE", "/dev/a")
+	for _, id := range []string{"/dev/a", "/dev/b", "/dev/c", ""} {
+		if err := b.SetCallCameraDevice(id); !errors.Is(err, model.ErrNotAllowed) {
+			t.Errorf("%q: %v", id, err)
+		}
+	}
+	if raw := string(m6sTestFile(t, path)); raw != saved || b.CallCamera() != "/dev/b" || b.vp().CameraDevice() != "/dev/b" {
+		t.Fatalf("saved %s, chosen %q, used %q", raw, b.CallCamera(), b.vp().CameraDevice())
+	}
+	t.Setenv("W4L_CAMERA_DEVICE", " ")
+	if err := b.SetCallCameraDevice("/dev/a"); err != nil || b.CallCamera() != "/dev/a" {
+		t.Fatalf("%v, chosen %q", err, b.CallCamera())
 	}
 }
 

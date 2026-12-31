@@ -27,9 +27,12 @@ type Camera struct {
 	node string // what ffmpeg opens
 }
 
-// ListCameras lists the cameras, the one used by default first. It is empty
-// where ffmpeg cannot name them (macOS).
+// ListCameras lists the cameras to choose from, the one used by default first.
+// It is empty where ffmpeg cannot name them (macOS), and while CameraFixed.
 func ListCameras(ctx context.Context) ([]Camera, error) {
+	if CameraFixed() {
+		return nil, ctx.Err()
+	}
 	return listCameras(ctx, runtime.GOOS)
 }
 

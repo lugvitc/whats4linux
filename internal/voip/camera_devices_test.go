@@ -206,6 +206,22 @@ func TestCameraInput(t *testing.T) {
 	}
 }
 
+// While the variable names the camera there is none to choose from.
+func TestListCamerasWithTheVariable(t *testing.T) {
+	onLinux(t)
+	_, asked := v4l2TestInstall(t,
+		v4l2TestNode{node: "video0", name: "One", index: "0", device: "usb1", caps: testCapture},
+		v4l2TestNode{node: "video2", name: "Two", index: "0", device: "usb2", caps: testCapture})
+	for value, fixed := range map[string]bool{"": false, " \t": false, "/dev/video2": true, " /nonexistent ": true} {
+		t.Setenv(cameraDeviceEnv, value)
+		*asked = nil
+		list, err := ListCameras(context.Background())
+		if err != nil || CameraFixed() != fixed || (len(list) == 0) != fixed || (len(*asked) == 0) != fixed {
+			t.Errorf("%q: %v, %v, fixed %v, asked %v", value, list, err, CameraFixed(), *asked)
+		}
+	}
+}
+
 // What a node can do is asked of the node itself. Something else than a video
 // node answers with an error and is not touched any further.
 func TestQueryV4L2(t *testing.T) {
