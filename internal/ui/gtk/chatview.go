@@ -691,10 +691,7 @@ func (v *ChatView) Close() {
 	v.ctl.close()
 	v.stopPin()
 	v.stopReveal()
-	if v.visibleIdle != 0 {
-		coreglib.SourceRemove(v.visibleIdle)
-		v.visibleIdle = 0
-	}
+	v.stopVisibleReport()
 	v.resetUserScroll()
 	v.settled = false
 	v.SetHistoryProgress(0)
@@ -1215,6 +1212,13 @@ func (v *ChatView) scheduleVisibleReport() {
 		v.visibleIdle = 0
 		v.reportVisible()
 	})
+}
+
+func (v *ChatView) stopVisibleReport() {
+	if v.visibleIdle != 0 {
+		coreglib.SourceRemove(v.visibleIdle)
+		v.visibleIdle = 0
+	}
 }
 
 // reportVisible passes the messages on screen to the controller, which
