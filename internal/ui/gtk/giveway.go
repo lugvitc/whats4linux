@@ -12,6 +12,7 @@ package gtkui
 //
 // #define W4L_GIVES_KEY "w4l-gives"
 // #define W4L_WHOLE_KEY "w4l-whole"
+// #define W4L_LINES_KEY "w4l-lines"
 //
 // static GtkSizeRequestMode w4l_giveway_mode(GtkWidget *w) {
 // 	GtkWidget *c = gtk_widget_get_first_child(w);
@@ -33,7 +34,7 @@ package gtkui
 // }
 //
 // /* The child never gets less than it needs: what does not fit is cut off, or
-//  * not shown at all if the child is shown whole or not. */
+//  * not shown at all if the child, or each line in it, is shown whole or not. */
 // static void w4l_giveway_allocate(GtkWidget *w, int width, int height, int baseline) {
 // 	GtkWidget *c = gtk_widget_get_first_child(w);
 // 	int need = 0;
@@ -43,10 +44,16 @@ package gtkui
 // 	if (gtk_widget_get_child_visible(c) != room) gtk_widget_set_child_visible(c, room);
 // 	GtkAllocation a = { 0, 0, width, MAX(height, need) };
 // 	gtk_widget_size_allocate(c, &a, -1);
+// 	if (!g_object_get_data(G_OBJECT(w), W4L_LINES_KEY)) return;
+// 	for (GtkWidget *l = gtk_widget_get_first_child(c); l; l = gtk_widget_get_next_sibling(l)) {
+// 		graphene_rect_t r;
+// 		room = height >= need || (gtk_widget_compute_bounds(l, w, &r) && r.origin.y + r.size.height <= height);
+// 		if (gtk_widget_get_child_visible(l) != room) gtk_widget_set_child_visible(l, room);
+// 	}
 // }
 //
-// static void w4l_giveway_whole(uintptr_t p) {
-// 	g_object_set_data(G_OBJECT((gpointer)p), W4L_WHOLE_KEY, GINT_TO_POINTER(1));
+// static void w4l_giveway_whole(uintptr_t p, gboolean lines) {
+// 	g_object_set_data(G_OBJECT((gpointer)p), lines ? W4L_LINES_KEY : W4L_WHOLE_KEY, GINT_TO_POINTER(1));
 // }
 //
 // static void w4l_giveway_set_layout(uintptr_t p) {
@@ -90,10 +97,16 @@ func setGivesWay(b *gtk.Box, on bool) {
 }
 
 // newWholeOrNothing is child, or nothing where there is no height for all of it.
-func newWholeOrNothing(child gtk.Widgetter) *gtk.Box {
+func newWholeOrNothing(child gtk.Widgetter) *gtk.Box { return newWhole(child, 0) }
+
+// newWholeLines is child, a column, without the last ones in it for which there
+// is no height.
+func newWholeLines(child gtk.Widgetter) *gtk.Box { return newWhole(child, 1) }
+
+func newWhole(child gtk.Widgetter, lines C.gboolean) *gtk.Box {
 	b := gtk.NewBox(gtk.OrientationVertical, 0)
 	C.w4l_giveway_set_layout(chatWidgetPtr(b))
-	C.w4l_giveway_whole(chatWidgetPtr(b))
+	C.w4l_giveway_whole(chatWidgetPtr(b), lines)
 	setGivesWay(b, true)
 	b.Append(child)
 	return b

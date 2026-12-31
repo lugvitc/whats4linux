@@ -67,3 +67,29 @@ func TestWholeOrNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestWholeLines(t *testing.T) {
+	testUI(t)
+	child := gtk.NewBox(gtk.OrientationVertical, 2)
+	child.SetMarginTop(4)
+	var lines []*gtk.Box
+	for i := range 4 {
+		l := gtk.NewBox(gtk.OrientationHorizontal, 0)
+		l.SetSizeRequest(40, 10)
+		l.SetVisible(i != 1)
+		child.Append(l)
+		lines = append(lines, l)
+	}
+	b := newWholeLines(child)
+	if min, nat, _, _ := b.Measure(gtk.OrientationVertical, -1); min != 0 || nat != 38 {
+		t.Errorf("height %d, %d", min, nat)
+	}
+	for _, c := range []struct{ height, shown int }{{38, 3}, {37, 2}, {26, 2}, {25, 1}, {14, 1}, {13, 0}, {0, 0}, {50, 3}} {
+		b.Allocate(40, c.height, -1, nil)
+		for i, want := range map[int]bool{0: c.shown > 0, 2: c.shown > 1, 3: c.shown > 2} {
+			if lines[i].ChildVisible() != want {
+				t.Errorf("in %d px: line %d shown %v", c.height, i, !want)
+			}
+		}
+	}
+}

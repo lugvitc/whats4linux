@@ -33,7 +33,7 @@ type CallAction struct {
 // CallLine is a line of the call card.
 type CallLine struct {
 	ID    string
-	Order int
+	Order int // the last ones are not shown in a window that is too low
 	// Text is what it says about c now, "" for nothing. warn marks trouble. A
 	// new text is read out by screen readers.
 	Text func(h *Host, c model.Call) (text string, warn bool)

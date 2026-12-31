@@ -8,8 +8,8 @@ import (
 // The card's lines about the speaker and the microphone of a call; that no
 // microphone works says callMicLine.
 func init() {
-	registerCallLine(CallLine{ID: "speaker-error", Order: 10, Text: callSpeakerText})
-	registerCallLine(CallLine{ID: "device-lost", Order: 11, Text: callLostText})
+	registerCallLine(CallLine{ID: "speaker-error", Order: 5, Text: callSpeakerText})
+	registerCallLine(CallLine{ID: "device-lost", Order: 15, Text: callLostText})
 }
 
 func callSpeakerText(_ *Host, c model.Call) (text string, warn bool) {

@@ -60,6 +60,7 @@ type callOverlay struct {
 	waiting    *callWaitingBox
 	voices     *callVoices
 	guests     *callGuests
+	guestsBox  *gtk.Box
 	extras     *callExtras
 	actions    *gtk.Box // around those of extras
 	left       *gtk.Box // Answer, Mute, camera
@@ -160,7 +161,8 @@ func (o *callOverlay) build() {
 	row.Append(o.chevron)
 	o.root.Append(row)
 	o.guests = newCallGuests(o)
-	o.root.Append(o.guests.root)
+	o.guestsBox = newWholeOrNothing(o.guests.root)
+	o.root.Append(o.guestsBox)
 	o.root.Append(o.people.root)
 
 	o.cameraLine = newCallCameraLine()
@@ -170,7 +172,7 @@ func (o *callOverlay) build() {
 	lines.Append(o.micLine.root)
 	o.root.Append(lines)
 	o.extras = newCallExtras(o.h)
-	o.root.Append(o.extras.lines)
+	o.root.Append(newWholeLines(o.extras.lines))
 	o.actions = newWholeOrNothing(o.extras.actions)
 	o.root.Append(o.actions)
 
@@ -378,6 +380,7 @@ func (o *callOverlay) apply(c model.Call) {
 		callA11yAnnounce(o.root, s)
 	}
 	o.keepScreenButton()
+	setGivesWay(o.guestsBox, o.waiting.root.Visible()) // who calls cannot wait, a guest can
 	for _, s := range o.guests.show(c) {
 		callA11yAnnounce(o.root, s)
 	}
