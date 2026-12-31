@@ -463,3 +463,124 @@ button.call-device.active {
 button.call-device.active .call-device-check {
   opacity: 1;
 }
+
+/* ---------- call links ---------- */
+
+/* The line above the contacts of a new call, like one of them. */
+button.calls-link {
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  font-weight: normal;
+}
+
+button.calls-link:hover {
+  background-color: @hover;
+}
+
+.dark button.calls-link:hover {
+  background-color: @hover_dark;
+}
+
+/* As large as their pictures, and in line with them. */
+button.calls-link .calls-plus {
+  margin-left: 10px;
+  padding: 12px;
+}
+
+.call-link-pages {
+  min-height: 104px;
+}
+
+.call-link-dialog button.community-shortcut {
+  padding: 0 8px;
+}
+
+.call-link-icon {
+  padding: 12px;
+  border-radius: 9999px;
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.call-link-kind {
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.call-link-note,
+.call-link-problem {
+  font-size: 14px;
+  color: @secondary;
+}
+
+.dark .call-link-note,
+.dark .call-link-problem {
+  color: @secondary_dark;
+}
+
+.call-link-url {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background-color: @hover;
+}
+
+.dark .call-link-url {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+/* Who asks to be let in: on a ground of its own, as it waits for the user. */
+.call-guests {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background-color: rgba(11, 20, 26, 0.05);
+}
+
+.dark .call-guests {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+.call-guests-head {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+button.call-guest-button {
+  min-height: 0;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 9999px;
+  background-image: none;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+button.call-guest-decline {
+  background-color: rgba(11, 20, 26, 0.08);
+  color: @primary;
+}
+
+button.call-guest-decline:hover {
+  background-color: rgba(11, 20, 26, 0.16);
+}
+
+.dark button.call-guest-decline {
+  background-color: rgba(255, 255, 255, 0.12);
+  color: @dark_text;
+}
+
+.dark button.call-guest-decline:hover {
+  background-color: rgba(255, 255, 255, 0.2);
+}
+
+button.call-guest-let-in {
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+
+button.call-guest-let-in:hover {
+  background-color: var(--accent-hover);
+}

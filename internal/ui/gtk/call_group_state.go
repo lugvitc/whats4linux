@@ -102,6 +102,9 @@ func callNameOf(c model.Call, find func(jid string) string) string {
 
 // callPersonName is p's name, else their number.
 func callPersonName(p model.CallPerson) string {
+	if p.Guest {
+		return callGuestName(p)
+	}
 	return callDisplayName(model.Call{Name: p.Name, PeerJID: p.JID}, "")
 }
 

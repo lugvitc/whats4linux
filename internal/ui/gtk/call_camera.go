@@ -56,7 +56,7 @@ const (
 // track follows the backend's new state c of the call.
 func (cam callCamera) track(c model.Call) callCamera {
 	if c.ID != cam.id {
-		cam = callCamera{id: c.ID, auto: c.Video && c.State != model.CallStateActive}
+		cam = callCamera{id: c.ID, auto: c.Video && c.State != model.CallStateActive && !callByLink(c)}
 	}
 	switch {
 	case callRinging(c):

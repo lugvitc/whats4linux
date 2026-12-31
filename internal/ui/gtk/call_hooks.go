@@ -84,6 +84,7 @@ func registerCallExtensions() {
 	registerStartup("call-state", callStartup)
 	registerScreenshotAction("call-devices", callShotDevices)
 	registerScreenshotAction("call-active", callShotActive)
+	registerCallLinkExtensions()
 }
 
 // callHeaderVisible: the header's call buttons are for direct chats with
@@ -205,6 +206,9 @@ type callCtl struct {
 	pausedFor string            // the call that paused media playback
 	activeID  string
 	activeAt  time.Time // when activeID became active (UI clock)
+
+	camWish bool          // our camera goes on in the call of a link being joined (call_links.go)
+	guests  callGuestNews // who waits to be let in (call_guests.go)
 }
 
 var callCtls = map[*Host]*callCtl{}
@@ -336,6 +340,7 @@ func (ctl *callCtl) stopRing() {
 func (ctl *callCtl) reconsider() {
 	if callWindowActive(ctl.h) || !ctl.h.Prefs().CallNotifications {
 		ctl.dropNotices()
+		ctl.takeGuestNotice()
 	}
 	ctl.updateRing()
 	ctl.updateNotification(ctl.call)
@@ -350,6 +355,8 @@ func (ctl *callCtl) reset() {
 	ctl.cancelHold()
 	ctl.withdrawNotification()
 	ctl.dropNotices()
+	ctl.dropGuestNews()
+	ctl.camWish = false
 	ctl.busy, ctl.busyID, ctl.muteBusy, ctl.muteID, ctl.placing, ctl.handled = false, "", false, "", false, ""
 	ctl.clearPending()
 	ctl.cam = callCamera{}

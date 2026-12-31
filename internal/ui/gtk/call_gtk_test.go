@@ -466,7 +466,7 @@ func TestCallOverlayStates(t *testing.T) {
 		}},
 		uiStep{"waiting room", func(u *ui) bool {
 			o := callTestOverlay(u)
-			if o.status.Text() != "Waiting room" {
+			if o.status.Text() != "Waiting to be let in" {
 				return false
 			}
 			if o.name.Text() != "+4915112345678" {

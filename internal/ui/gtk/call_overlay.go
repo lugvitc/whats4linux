@@ -57,6 +57,7 @@ type callOverlay struct {
 	cameraLine *callCameraLine
 	micLine    *callMicLine
 	people     *callPeople
+	guests     *callGuests
 	extras     *callExtras
 	left       *gtk.Box // Answer, Mute, camera
 
@@ -148,6 +149,8 @@ func (o *callOverlay) build() {
 	o.chevron.ConnectClicked(func() { o.setDevicesOpen(!o.open) })
 	row.Append(o.chevron)
 	o.root.Append(row)
+	o.guests = newCallGuests(o)
+	o.root.Append(o.guests.root)
 	o.root.Append(o.people.root)
 
 	o.cameraLine = newCallCameraLine()
@@ -225,6 +228,7 @@ func (o *callOverlay) apply(c model.Call) {
 		o.cameraLine.set(cameraNone)
 		o.micLine.set(false, false)
 		o.extras.apply(c)
+		o.guests.show(c)
 		o.root.SetVisible(false)
 		o.stopTimer()
 		o.stopVideoTimer()
@@ -266,6 +270,9 @@ func (o *callOverlay) apply(c model.Call) {
 	} else {
 		o.answer.SetLabel(i18n.T("Answer"))
 		o.hangUp.SetLabel(i18n.T("Hang up"))
+	}
+	if callByLink(c) { // the others go on
+		o.hangUp.SetLabel(i18n.T("Leave"))
 	}
 	sensitive := !o.ctl.busy
 	btns := []*gtk.Button{o.hangUp, o.mute.btn, o.camera.btn, o.answer, o.reject}
@@ -324,7 +331,7 @@ func (o *callOverlay) apply(c model.Call) {
 	}
 	if c.State == model.CallStateActive && c.ID == prev.ID {
 		if c.Group != nil {
-			for _, s := range callPeopleNews(prev.Group, c.Group) {
+			for _, s := range callPeopleNews(callKnownGroup(prev), c.Group) {
 				callA11yAnnounce(o.root, s)
 			}
 		} else if c.VideoActive && !prev.VideoActive {
@@ -338,6 +345,9 @@ func (o *callOverlay) apply(c model.Call) {
 		callA11yAnnounce(o.root, o.micLine.root.TooltipText())
 	}
 	for _, s := range o.extras.apply(c) {
+		callA11yAnnounce(o.root, s)
+	}
+	for _, s := range o.guests.show(c) {
 		callA11yAnnounce(o.root, s)
 	}
 	if o.open && (c.InputID != o.devices.sel[0] || c.OutputID != o.devices.sel[1]) {
