@@ -30,18 +30,19 @@ import (
 //	W4L_CSS_DEV=dir       runs against the CSS files in dir instead of
 //	                      the embedded stylesheet (no rebuild per edit)
 
-// The five states, in render order.
+// States in render order.
 const (
 	stRest = iota
 	stHover
 	stPressed
+	stShortcut // GTK still reports :focus-visible after Ctrl+A
 	stFocus
 	stDisabled
 	stOpen // a menu button while its menu is open (:checked)
 	stCount
 )
 
-var stateNames = [stCount]string{"rest", "hover", "pressed", "focus", "disabled", "open"}
+var stateNames = [stCount]string{"rest", "hover", "pressed", "shortcut", "focus", "disabled", "open"}
 
 // Where a control shows the keyboard focus.
 const (
@@ -64,7 +65,7 @@ type stateTarget struct {
 	kept  bool   // a selected control: pressing leaves its selected fill
 }
 
-// stateShot is a control's five renders: the control's box grown by
+// stateShot holds a control's renders: the control's box grown by
 // stateMargin on each side, clipped to the rendered ancestor.
 type stateShot struct {
 	img [stCount]*image.NRGBA
@@ -231,6 +232,8 @@ func (tg stateTarget) wanted(st int) bool {
 		return tg.hover || tg.press
 	case stPressed:
 		return tg.press || tg.kept
+	case stShortcut:
+		return tg.ring == ringInside || tg.ring == ringAround
 	case stFocus:
 		return tg.ring != ringNone
 	case stDisabled:
@@ -253,7 +256,7 @@ func stepsStateShots(t *testing.T, label string, targets []stateTarget, shots ma
 			return gtk.StateFlagPrelight
 		case stPressed:
 			return gtk.StateFlagPrelight | gtk.StateFlagActive
-		case stFocus:
+		case stShortcut, stFocus:
 			return gtk.StateFlagFocused | gtk.StateFlagFocusVisible | gtk.StateFlagFocusWithin
 		case stOpen:
 			return gtk.StateFlagChecked
@@ -261,6 +264,7 @@ func stepsStateShots(t *testing.T, label string, targets []stateTarget, shots ma
 		return 0
 	}
 	var out []uiStep
+	var note func(uint)
 	for _, tg := range targets {
 		si := 0
 		applied := false
@@ -297,6 +301,16 @@ func stepsStateShots(t *testing.T, label string, targets []stateTarget, shots ma
 					if enabledFor = insensitiveOwner(w); enabledFor != nil {
 						enabledFor.SetSensitive(true)
 					}
+				}
+				// Same GTK flags for both. Only the kind of input changes.
+				if note == nil {
+					note = focusInputFor(&u.window.Window)
+				}
+				switch si {
+				case stShortcut:
+					note(gdk.KEY_a)
+				case stFocus:
+					note(gdk.KEY_Down)
 				}
 				if si == stDisabled {
 					w.SetSensitive(false)
@@ -446,6 +460,17 @@ func checkStates(tg stateTarget, s *stateShot) []string {
 		}
 	}
 
+	if img := s.img[stShortcut]; img != nil {
+		green := 0
+		for _, p := range changed(rest, img) {
+			if isAccent(pixel(img, p.X, p.Y)) && !isAccent(pixel(rest, p.X, p.Y)) {
+				green++
+			}
+		}
+		if green >= 24 {
+			fail("Ctrl+A paints %d new accent pixels", green)
+		}
+	}
 	if tg.ring != ringNone {
 		diff := changed(rest, s.img[stFocus])
 		var ring []image.Point

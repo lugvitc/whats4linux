@@ -43,6 +43,9 @@ tar -xf %{SOURCE1} vendor
 tar -xf %{SOURCE2} systray/vendor
 
 %build
+%{?w4l_build_version:export BUILD_VERSION=%{w4l_build_version}}
+%{?w4l_build_type:export BUILD_TYPE=%{w4l_build_type}}
+%{?w4l_commit:export GITHUB_SHA=%{w4l_commit}}
 bash scripts/build-linux-native.sh fedora
 
 %install

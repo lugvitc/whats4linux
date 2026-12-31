@@ -9,7 +9,7 @@ on:
       platform:
         description: Packages to build and test
         type: choice
-        options: [all, linux, windows, macos]
+        options: [all, linux, windows]
         default: all
   workflow_call:
     inputs:
@@ -130,9 +130,18 @@ jobs:
             -e BUILD_VERSION -e BUILD_TYPE -e GITHUB_SHA \
             "$IMAGE" bash /ci/test-linux-package.sh "$FORMAT" "/package/$ARTIFACT"
           install -Dm644 "$stage/$ARTIFACT" "build/bin/$ARTIFACT"
+          if [[ "$FORMAT" == rpm ]]; then
+            install -Dm644 "$stage/Whats4Linux-Fedora.src.rpm" build/bin/Whats4Linux-Fedora.src.rpm
+          fi
       - uses: actions/upload-artifact@v7
         with:
           path: build/bin/${{ matrix.artifact }}
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: matrix.format == 'rpm' && inputs.variant == 'release' && !contains(inputs.version, '-')
+        with:
+          path: build/bin/Whats4Linux-Fedora.src.rpm
           archive: false
           if-no-files-found: error
 
@@ -256,30 +265,4 @@ jobs:
         with:
           archive: false
           path: build/bin/Whats4Linux-Setup-x64.exe
-          if-no-files-found: error
-
-  macos:
-    if: ${{ !inputs.platform || inputs.platform == 'all' || inputs.platform == 'macos' }}
-    timeout-minutes: 45
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
-        with:
-          go-version: '1.26'
-      - name: Install GTK
-        run: brew install pkgconf gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme
-      - name: Build and smoke test
-        run: |
-          export PKG_CONFIG_PATH="$(brew --prefix jpeg-turbo)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-          ./scripts/build.sh
-          go test ./internal/imaging ./internal/fileopen
-          go test ./internal/store -run "^TestOpen(PragmasAndSchema|TwiceIsIdempotent)$"
-          cd "$RUNNER_TEMP"
-          "$GITHUB_WORKSPACE/build/bin/Whats4Linux.app/Contents/MacOS/Whats4Linux" --fake default --screenshot smoke.png --select alice@s.whatsapp.net
-          test -s smoke.png
-      - uses: actions/upload-artifact@v7
-        with:
-          archive: false
-          path: build/bin/Whats4Linux-macOS-arm64.zip
           if-no-files-found: error

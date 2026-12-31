@@ -63,8 +63,10 @@ jobs:
       variant: ${{ needs.prepare.outputs.variant }}
 
   verify:
-    needs: packages
+    needs: [prepare, packages]
     runs-on: ubuntu-latest
+    outputs:
+      srpm_sha256: ${{ steps.verify.outputs.srpm_sha256 }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -73,7 +75,10 @@ jobs:
           merge-multiple: true
           skip-decompress: true
       - name: Validate packages and generate SHA-256 checksums
+        id: verify
         working-directory: dist
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
           linux=Whats4Linux-Linux-x86_64.AppImage
@@ -82,7 +87,6 @@ jobs:
           arch=Whats4Linux-Arch-x86_64.pkg.tar.zst
           windows=Whats4Linux-Windows-x64.zip
           installer=Whats4Linux-Setup-x64.exe
-          macos=Whats4Linux-macOS-arm64.zip
           test "$(od -An -tx1 -j8 -N3 "$linux" | tr -d ' ')" = 414902
           test "$(dpkg-deb --field "$debian" Architecture)" = amd64
           test "$(od -An -tx1 -N4 "$fedora" | tr -d ' ')" = edabeedb
@@ -91,12 +95,17 @@ jobs:
           grep -Fx 'usr/bin/whats4linux' arch-files
           grep -Fx 'usr/bin/whats4linux_tray' arch-files
           unzip -tq "$windows"
-          unzip -tq "$macos"
           unzip -Z1 "$windows" | grep -Fx 'bin/Whats4Linux.exe'
-          unzip -Z1 "$macos" | grep -Fx 'Whats4Linux.app/Contents/MacOS/Whats4Linux'
           # NSIS installers are PE files ("MZ" magic) and must not be empty.
           test "$(head -c 2 "$installer")" = MZ
-          sha256sum "$linux" "$debian" "$fedora" "$arch" "$windows" "$installer" "$macos" | tee SHA256SUMS
+          files=("$linux" "$debian" "$fedora" "$arch" "$windows" "$installer")
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            srpm=Whats4Linux-Fedora.src.rpm
+            test "$(od -An -tx1 -N4 "$srpm" | tr -d ' ')" = edabeedb
+            files+=("$srpm")
+            echo "srpm_sha256=$(sha256sum "$srpm" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          fi
+          sha256sum "${files[@]}" | tee SHA256SUMS
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
@@ -127,23 +136,23 @@ jobs:
           sha256sum --check SHA256SUMS
           mapfile -t files < <(cut -d " " -f3- SHA256SUMS)
           files+=(SHA256SUMS)
+          platforms='Available for Linux and Windows. **macOS is coming soon.**'
           if [[ "$TAG" != nightly ]]; then
             flags=()
             if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
             gh release create "$TAG" --target "$GITHUB_SHA" --title "Whats4Linux $TAG" \
-              --generate-notes "${flags[@]}" "${files[@]}"
+              --notes "$platforms" --generate-notes "${flags[@]}" "${files[@]}"
             exit 0
           fi
 
-          notes="Automated nightly build of $GITHUB_SHA. See the README for installation instructions."
+          notes=$(printf '%s\n\nAutomated nightly build of %s. See the README for installation instructions.' "$platforms" "$GITHUB_SHA")
           if gh release view nightly --json assets --jq '.assets[].name' > old-assets; then
             gh release upload nightly --clobber "${files[@]}"
             gh api --method PATCH "repos/$GH_REPO/git/refs/tags/nightly" \
               -f sha="$GITHUB_SHA" -F force=true --silent
             gh release edit nightly --prerelease --title "Nightly Build" --notes "$notes"
-            # Remove superseded downloads from the former client only after
-            # all release packages are live.
-            for old in whats4linux-darwin.zip whats4linux-windows.exe; do
+            # Retire old downloads only after the new packages are live.
+            for old in Whats4Linux-macOS-arm64.zip whats4linux-darwin.zip whats4linux-windows.exe; do
               if grep -Fxq "$old" old-assets; then
                 gh release delete-asset nightly "$old" --yes
               fi
@@ -152,3 +161,24 @@ jobs:
             gh release create nightly --target "$GITHUB_SHA" --prerelease \
               --title "Nightly Build" --notes "$notes" "${files[@]}"
           fi
+
+  copr:
+    name: Request Fedora COPR build
+    needs: [prepare, verify, publish]
+    if: >-
+      github.repository == 'lugvitc/whats4linux' && !inputs.dry_run &&
+      needs.publish.result == 'success' && needs.verify.outputs.srpm_sha256 != ''
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Submit the published source RPM
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SHA256: ${{ needs.verify.outputs.srpm_sha256 }}
+          COPR_RELEASE_WEBHOOK: ${{ secrets.COPR_RELEASE_WEBHOOK }}
+        run: |
+          set -euo pipefail
+          : "${COPR_RELEASE_WEBHOOK:?Configure the Whats4Linux COPR custom webhook}"
+          curl --fail --silent --show-error --max-time 60 --output /dev/null \
+            --header 'Content-Type: text/plain' --data-binary "$TAG $SHA256" "$COPR_RELEASE_WEBHOOK"
+          echo '[Follow the Fedora build on COPR](https://copr.fedorainfracloud.org/coprs/celestix/whats4linux/builds/)' >> "$GITHUB_STEP_SUMMARY"

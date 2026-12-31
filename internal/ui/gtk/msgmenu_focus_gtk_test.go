@@ -32,8 +32,8 @@ func shownMenuEntry(u *ui, text string) *gtk.Button {
 // A dialog opened from a message's menu gives the keyboard focus back to
 // where it was before the menu opened: the message's menu button for a
 // keyboard user (who goes on acting on that message), the composer after
-// a right click. It used to end on the message list, which shows no
-// focus at all.
+// a right click. Forward first opens the selection bar, so its picker
+// returns focus to the button in that bar.
 func TestMessageMenuDialogsGiveFocusBack(t *testing.T) {
 	var row *timelineRow
 	var at time.Time
@@ -51,6 +51,9 @@ func TestMessageMenuDialogsGiveFocusBack(t *testing.T) {
 	// closes that and checks where the focus is.
 	flow := func(name, entry string, keyboard bool, shown func(u *ui) bool, closeIt func(u *ui)) []uiStep {
 		want := func(u *ui) gtk.Widgetter {
+			if s := u.chatView.selection; entry == "Forward" && s != nil {
+				return s.forward
+			}
 			if keyboard {
 				return row.menu.chevron
 			}
@@ -109,7 +112,19 @@ func TestMessageMenuDialogsGiveFocusBack(t *testing.T) {
 			u.fullPages.close("")
 		}
 	}
-	forwardShown := func(u *ui) bool { return pollStateOf(u.c.host()).modal != nil }
+	forwardStarted := false
+	forwardShown := func(u *ui) bool {
+		s := u.chatView.selection
+		if s == nil || !s.selected[fake.M3MsgOwnRecent] || !s.forward.Mapped() {
+			return false
+		}
+		if !forwardStarted {
+			s.forward.GrabFocus()
+			s.forward.Activate()
+			forwardStarted = true
+		}
+		return forwardStateOf(u.c.host()).dialog != nil
+	}
 	forwardClose := func(u *ui) { pollStateOf(u.c.host()).modal.close() }
 	runUISteps(t, newM3(t), Options{}, steps(
 		patient(stepLoaded, 3),
@@ -117,6 +132,10 @@ func TestMessageMenuDialogsGiveFocusBack(t *testing.T) {
 		flow("Delete from the menu button", "Delete", true, deleteShown, deleteClose),
 		flow("Delete after a right click", "Delete", false, deleteShown, deleteClose),
 		flow("Forward from the menu button", "Forward", true, forwardShown, forwardClose),
+		uiStep{"clear selection", func(u *ui) bool {
+			u.chatView.selectMessages(false)
+			return true
+		}},
 		// The menu closed without a choice (Escape): the same.
 		uiStep{"menu only: focus", func(u *ui) bool {
 			row.menu.chevron.GrabFocus()
