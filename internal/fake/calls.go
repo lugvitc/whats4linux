@@ -124,6 +124,7 @@ func (b *Backend) placeCall(ctx context.Context, target string, video bool) erro
 func (b *Backend) newCallLocked(peer, dir string, video bool) {
 	b.nextCall++
 	b.videoSeq, b.videoLast, b.videoFrame = 0, 0, model.VideoFrame{}
+	b.group.pictures = 0
 	b.call = model.Call{
 		ID: fmt.Sprintf("fake-call-%d", b.nextCall), PeerJID: peer, ChatJID: peer,
 		Name: b.contactNameLocked(peer), Direction: dir,

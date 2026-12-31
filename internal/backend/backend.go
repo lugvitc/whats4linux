@@ -216,6 +216,7 @@ func (b *Backend) openSession() (*session, error) {
 	// reconnect to the supervisor, which retries it (loginReconnect).
 	client.DisableLoginAutoReconnect = true
 	sess.voip = voip.Attach(client)
+	b.useSavedCamera(sess.voip)
 	sess.voip.SetOnChange(b.emitCall)
 	sess.voip.SetOnNotice(b.emitCallNotice)
 	sess.voip.SetHistory(&callHistory{s: sess.store, log: b.log, b: b})

@@ -1395,7 +1395,7 @@ func TestEveryOperationRefusesEndedSession(t *testing.T) {
 			t.Errorf("%s on an ended session: %v", name, err)
 		}
 	}
-	if b.CachedImagePath("m") != "" || b.SuggestedFileName(dm, "m", "image/png") != "" || b.CurrentCall() != (model.Call{State: "idle"}) {
+	if b.CachedImagePath("m") != "" || b.SuggestedFileName(dm, "m", "image/png") != "" || !reflect.DeepEqual(b.CurrentCall(), model.Call{State: "idle"}) {
 		t.Error("string/struct operations answered on an ended session")
 	}
 }

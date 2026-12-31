@@ -61,6 +61,11 @@ type cameraRun struct {
 	stop context.CancelCauseFunc
 	// asked: our request for video waits for the other side (Manager.mu).
 	asked bool
+	// opened: a device was chosen for it; next: the run with another device
+	// that took its place (Manager.mu).
+	opened bool
+	next   *cameraRun
+	before <-chan struct{} // the released of the run whose place it took
 
 	settled   chan struct{} // closed once the outcome is known
 	err       error         // the outcome, nil when the camera is on
@@ -101,8 +106,7 @@ func (m *Manager) SetCamera(on bool) error {
 		run := m.wantCameraLocked(call)
 		m.mu.Unlock()
 		m.notify()
-		<-run.settled
-		return run.err
+		return run.outcome()
 	}
 	run := m.camera
 	if run != nil {
@@ -162,6 +166,9 @@ func (m *Manager) runCamera(run *cameraRun) {
 	}
 	m.mu.Unlock()
 	run.settle(err)
+	if run.before != nil {
+		<-run.before
+	}
 	close(run.released)
 	if !stopped {
 		log.Printf("voip: our camera is off: %v", err)
@@ -194,7 +201,7 @@ func (m *Manager) cameraSession(run *cameraRun) error {
 	defer cancel(nil)
 	starting := time.AfterFunc(cameraStartTimeout, func() { cancel(errNoPicture) })
 	defer starting.Stop()
-	cam, err := openCameraFn(ctx)
+	cam, err := openCameraFn(ctx, m.deviceFor(run))
 	if err != nil {
 		return err
 	}
@@ -238,7 +245,9 @@ func (m *Manager) askForVideo(run *cameraRun) error {
 	}
 	m.mu.Lock()
 	video, group := m.video, m.group != nil
-	run.asked = !video && !group
+	if !video && !group {
+		run.asked = true
+	}
 	m.mu.Unlock()
 	if video {
 		return nil

@@ -63,6 +63,7 @@ type voipTestSeams struct {
 	camerasMax int // open at the same time
 	cameraErr  error
 	openCamera func(context.Context) (cameraCapture, error) // replaces the fake
+	cameraIDs  []string                                     // the camera asked for, each time
 
 	wire    []string // what the peer was told, in order
 	wireErr map[string]error
@@ -158,8 +159,9 @@ func voipTestInstall(t *testing.T) *voipTestSeams {
 		openMicFn, openSpeakerFn, answerFn, hangupFn, callIsVideoFn = pMic, pSpk, pAns, pHangup, pVideo
 		openCameraFn, startVideoFn, stopVideoFn, enableVideoFn, disableVideoFn, sendVideoFn, callSendingFn = pCam, pStart, pStop, pEnable, pDisable, pSend, pSending
 	})
-	openCameraFn = func(ctx context.Context) (cameraCapture, error) {
+	openCameraFn = func(ctx context.Context, id string) (cameraCapture, error) {
 		s.mu.Lock()
+		s.cameraIDs = append(s.cameraIDs, id)
 		err, open := s.cameraErr, s.openCamera
 		s.mu.Unlock()
 		if open != nil {

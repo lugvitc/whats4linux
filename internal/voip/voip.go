@@ -80,6 +80,7 @@ type Manager struct {
 	peer      string // "": the library's call says it
 	inputID   string
 	outputID  string
+	cameraID  string // see SetCameraDevice
 	onChange  func(Info)
 	history   History
 	// media is the call whose audio was started (answered or placed).
@@ -130,6 +131,7 @@ type Manager struct {
 	// group is set while the current call is a group call (group.go). heard
 	// are the newest group calls this device was told about.
 	group    *groupCall
+	pictures int // see SetPictures; 0: groupPictures
 	heard    []*heardCall
 	onNotice func(Notice)
 	noticeMu sync.Mutex // serializes the calls of onNotice; taken before mu
@@ -570,6 +572,7 @@ func (m *Manager) clearLocked() *callMedia {
 	}
 	m.call = nil
 	m.group = nil
+	m.pictures = 0
 	m.media = nil
 	m.mediaReady = false
 	m.answering = false

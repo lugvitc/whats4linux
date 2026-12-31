@@ -19,6 +19,7 @@ type groupState struct {
 	refuse      string          // SimulateVoiceChatRefusal
 	seqs        map[string]int  // CallPerson.ID -> pictures made, while the camera is on
 	notices     int
+	pictures    int // SetCallPictures; 0: groupCallPictures
 }
 
 // Everybody picks up one after the other, except those who decline; in a video
@@ -237,19 +238,22 @@ func (b *Backend) setPersonLocked(i int, change func(*model.CallPerson)) {
 		b.group.seqs[p.ID]++
 		b.call.Video = true
 	}
-	groupCallPlaces(g.People)
+	groupCallPlaces(g.People, b.picturesLocked())
 	b.call.Group = &g
 	b.call.VideoActive = slices.ContainsFunc(g.People, func(p model.CallPerson) bool { return p.Video })
 }
 
-// groupCallPictures is how many people's pictures the real backend decodes.
+// groupCallPictures is how many people's pictures the real backend decodes,
+// unless SetCallPictures says otherwise.
 const groupCallPictures = 4
 
-// groupCallPlaces gives the free places for pictures to people who wait for one.
-func groupCallPlaces(people []model.CallPerson) {
-	free := groupCallPictures
+// groupCallPlaces gives the free ones of n places for pictures to people who
+// wait for one, or takes away what is too much.
+func groupCallPlaces(people []model.CallPerson, n int) {
+	free := n
 	for i := range people {
 		if p := &people[i]; p.Video && !p.VideoWaits {
+			p.VideoWaits = free <= 0
 			free--
 		}
 	}

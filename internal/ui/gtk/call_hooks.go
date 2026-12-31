@@ -82,6 +82,7 @@ func registerCallExtensions() {
 		}
 	})
 	registerStartup("call-state", callStartup)
+	registerCallWindow()
 	registerScreenshotAction("call-devices", callShotDevices)
 	registerScreenshotAction("call-active", callShotActive)
 }
@@ -203,6 +204,8 @@ type callCtl struct {
 	notices   map[string]func() // calls elsewhere with a shown notification; cancels its end (call_notice.go)
 	reasonFor string            // the call whose end was explained (sayEndReason)
 	pausedFor string            // the call that paused media playback
+	win       *callWindow       // the call's own window (nil: not open)
+	pics      callPictures
 	activeID  string
 	activeAt  time.Time // when activeID became active (UI clock)
 }
@@ -288,6 +291,7 @@ func (ctl *callCtl) cancelHold() {
 
 // render shows ctl.shown in the overlay.
 func (ctl *callCtl) render() {
+	ctl.updateWindow() // first: the card has no pictures while the window has them
 	if ctl.overlay != nil {
 		ctl.overlay.apply(ctl.shown)
 		ctl.updatePill()
