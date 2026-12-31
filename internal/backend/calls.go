@@ -162,7 +162,7 @@ func (b *Backend) callFrom(info voip.Info) model.Call {
 		State: info.State, InputID: info.InputID, OutputID: info.OutputID,
 		Video: info.Video, VideoActive: info.VideoActive, Muted: info.Muted,
 		CameraOn: info.CameraOn, CameraError: info.CameraError, VideoError: info.VideoError,
-		MicError: info.MicError, EndReason: info.EndReason}
+		MicError: info.MicError, EndReason: info.EndReason, HandRaised: info.HandRaised}
 	if info.Group != nil {
 		c.Group = b.callGroup(info)
 		if info.Group.JID != "" {
