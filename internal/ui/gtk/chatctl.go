@@ -93,7 +93,8 @@ type chatController struct {
 	rowIdx       map[string]int // msgID -> index in rows (non-album message rows)
 	msgIdx       map[string]int // msgID -> index in msgs
 	hasAlbums    bool           // true when any published row groups multiple messages
-	rowsValid    bool           // true when rows matches msgs
+	rowsValid    bool           // true when rows matches msgs and unread (see unreadChanged)
+	rowsBuilt    time.Time      // when rows was last built in full: its day labels are of that day
 	unreadKey    string         // key of inserted unread separator row, or ""
 	unreadIdx    int            // index of inserted unread separator row in rows
 	loaded       bool           // first page arrived (ok or error)
@@ -510,6 +511,7 @@ func (k *chatController) liveWhileDetached(m model.Message) {
 		return
 	}
 	k.markUnread(m.ID)
+	k.unreadChanged()
 	if k.typing.Stop(m.SenderID) {
 		k.typingChanged()
 	}
@@ -897,6 +899,11 @@ func (k *chatController) markUnread(id string) {
 	k.unread[id] = struct{}{}
 }
 
+// unreadChanged makes the next publish a full one: unread changed other than
+// by the message being appended, so the unread separator may have to move,
+// go or count anew. Nothing is redrawn until then.
+func (k *chatController) unreadChanged() { k.rowsValid = false }
+
 // markVisible acknowledges the unread incoming messages among ids (those on
 // screen) while the window is focused: they go out in one MarkRead call
 // readDelay after the first of them was seen.
@@ -909,6 +916,7 @@ func (k *chatController) markVisible(ids []string, focused bool) {
 			continue
 		}
 		delete(k.unread, id)
+		k.unreadChanged()
 		if k.pendingRead == nil {
 			k.pendingRead = make(map[string]struct{})
 		}
@@ -980,6 +988,7 @@ func (k *chatController) readFailed(ids []string, retry bool) {
 			delete(k.acked, id)
 			k.markUnread(id)
 		}
+		k.unreadChanged()
 		return
 	}
 	// Still acked meanwhile, so scrolling does not queue them twice.
@@ -1404,8 +1413,11 @@ func (k *chatController) invalidateRows() {
 	k.unreadIdx = -1
 }
 
+// canPatchIncremental reports whether the published rows can be changed in
+// place. On a new day they cannot: every day separator needs its new label.
 func (k *chatController) canPatchIncremental() bool {
-	return k.loaded && k.rowsValid && len(k.rows) > 0 && !(len(k.uploads) > 0 && !k.hasNewer)
+	return k.loaded && k.rowsValid && len(k.rows) > 0 && !(len(k.uploads) > 0 && !k.hasNewer) &&
+		view.SameDay(k.rowsBuilt, k.now())
 }
 
 func (k *chatController) hasMsg(id string) bool {
@@ -1429,6 +1441,7 @@ func (k *chatController) messageFast(id string) (model.Message, bool) {
 func (k *chatController) setCachedRows(rows []view.Row, unreadKey string, unreadIdx int) {
 	k.rows = rows
 	k.rowsValid = true
+	k.rowsBuilt = k.now()
 	k.unreadKey = unreadKey
 	k.unreadIdx = unreadIdx
 	k.hasAlbums = false
@@ -1504,11 +1517,7 @@ func (k *chatController) tryPublishAppend(m model.Message, upd rowUpdate) bool {
 	d := timelineDiff{pos: len(k.rows)}
 	sameDay := view.SameDay(prev.At, m.At)
 	if !sameDay {
-		sep := view.Row{
-			Kind:  view.RowSeparator,
-			Key:   "d_" + m.At.Format("2006-01-02"),
-			Label: view.DaySeparatorLabel(m.At, k.now()),
-		}
+		sep := view.DaySeparator(m.At, k.now())
 		k.rows = append(k.rows, sep)
 		d.added = append(d.added, sep.Key)
 	}
@@ -1681,6 +1690,9 @@ func (k *chatController) tryPublishDeleted(ids []string) bool {
 		if _, ok := k.msgIdx[id]; !ok {
 			return false
 		}
+		if _, isSys := extensions.systemRowFor(k.rows[k.rowIdx[id]].Msg); isSys {
+			return false // revoked, it joins the sender groups next to it
+		}
 	}
 	var d timelineDiff
 	for _, id := range ids {
@@ -1795,10 +1807,9 @@ func breakSystemGroups(rows []view.Row, reg *extensionRegistry) []view.Row {
 // the keys outside the splice whose content changed (to rebind in place).
 type timelineDiff struct {
 	pos, removed int
-	removedKeys  []string // optional: keys removed from old[pos:pos+removed]
 	added        []string
 	changed      []string
-	changedIdx   []int // indices in cur corresponding to changed (when populated)
+	changedIdx   []int // the index in the new timeline of each key in changed
 }
 
 // diffTimeline compares two timelines by key: common prefix and suffix stay,

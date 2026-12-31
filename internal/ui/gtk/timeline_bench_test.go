@@ -43,7 +43,7 @@ func BenchmarkTimelineAppend(b *testing.B) {
 			k.msgs = initial
 			k.publish(updReset)
 
-			// Measure single incoming message append (controller + surface diff/byKey).
+			// One incoming message: the controller's work, without the widgets.
 			nextAt := initial[len(initial)-1].At.Add(time.Second)
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
