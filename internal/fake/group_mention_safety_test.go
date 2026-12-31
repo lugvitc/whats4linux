@@ -52,7 +52,7 @@ func TestFakeSendGroupMentionNotPhoneMention(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range m2.Entities {
-		if e.Type == textfmt.Mention && e.Data != lid+"@g.us" {
+		if e.Type == textfmt.Mention {
 			t.Fatalf("group token became mention %+v", e)
 		}
 	}

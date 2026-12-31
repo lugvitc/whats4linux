@@ -758,7 +758,7 @@ const groupMentionSuffix = "@g.us"
 
 // groupMentionEnd returns the end offset of a standalone "@<digits>@g.us"
 // token in text starting at at (which must point at '@'), or 0 when none
-// starts there. The start and end boundaries match textfmt's mention rule:
+// starts there. The boundaries match textfmt's group-mention token rule:
 // the "@" does not follow a letter or digit, and the token is not followed
 // by a letter, digit or underscore.
 func groupMentionEnd(text string, at int) int {

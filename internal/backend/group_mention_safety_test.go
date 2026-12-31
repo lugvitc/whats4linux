@@ -29,6 +29,11 @@ func TestMentionJIDsGroupTokens(t *testing.T) {
 			t.Errorf("mentionJIDs(%q) = %v, want %v", in, got, want)
 		}
 	}
+	// A partial suffix ("@g", not "@g.us") is not a group token; the existing
+	// bare-mention boundary rule still recognises "@123".
+	if got, want := mentionJIDs("see @123@g"), []string{"123@s.whatsapp.net"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("partial suffix: %v, want %v", got, want)
+	}
 }
 
 func TestResolveMentionsGroupTokens(t *testing.T) {
@@ -55,8 +60,9 @@ func TestMentionSendSkipsGroupToken(t *testing.T) {
 	if want := []string{"4242@lid"}; !reflect.DeepEqual(ids, want) {
 		t.Fatalf("mixed mentions = %v, want %v", ids, want)
 	}
-	ids, _ = f.send(t, rosterGroup, Outgoing{Text: "hi @4242", Mentions: []string{"4242@s.whatsapp.net"}})
-	if want := []string{"4242@lid"}; !reflect.DeepEqual(ids, want) {
+	// A group token must not add a derived mention alongside an explicit one.
+	ids, _ = f.send(t, rosterGroup, Outgoing{Text: "hi @4242@g.us", Mentions: []string{"999@s.whatsapp.net"}})
+	if want := []string{"999@s.whatsapp.net"}; !reflect.DeepEqual(ids, want) {
 		t.Fatalf("explicit mention = %v, want %v", ids, want)
 	}
 }
@@ -94,10 +100,12 @@ func TestPreviewTextGroupMentions(t *testing.T) {
 			t.Errorf("%s: previewText = %q, want %q", c.name, got, c.want)
 		}
 	}
-	// A token straddling the preview cap is not cut before its suffix is removed.
-	long := strings.Repeat("é", 118) + " @123@g.us"
-	got := previewText(model.Message{Kind: model.KindText, Text: long})
-	if strings.Contains(got, "@g.us") || !strings.HasSuffix(got, "…") {
-		t.Fatalf("long preview = %q", got)
+	// The suffix is stripped before the cap is applied: 111 runes + the raw
+	// token exceeds previewRunes, but the stripped preview fits without an
+	// ellipsis. Truncating first would cut inside the suffix.
+	long := strings.Repeat("é", 111) + " @123@g.us"
+	if got, want := previewText(model.Message{Kind: model.KindText, Text: long}),
+		strings.Repeat("é", 111)+" @123"; got != want {
+		t.Fatalf("straddling token preview = %q, want %q", got, want)
 	}
 }
