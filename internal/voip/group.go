@@ -80,6 +80,7 @@ type Person struct {
 	VideoError bool   `json:"video_error"`
 	// VideoWaits: it is on, but so many others' are shown that this one is not.
 	VideoWaits bool `json:"video_waits"`
+	Muted      bool `json:"muted"` // their microphone is off, as far as we were told
 }
 
 // groupCall is the current group call (guarded by Manager.mu).

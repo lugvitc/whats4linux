@@ -37,6 +37,10 @@ type Info struct {
 	// EndedAt is when the call was over, by the server's clock; zero when it did
 	// not say.
 	EndedAt time.Time `json:"ended_at"`
+	// Quality says how well the others are received: QualityWeak and the
+	// constants beside it.
+	Quality   string `json:"quality"`
+	PeerMuted bool   `json:"peer_muted"` // in a call between two; else Person.Muted
 	// Group is set in a group call only. There VideoActive says that at least
 	// one camera is on, and VideoError nothing: see Person.
 	Group *Group `json:"group"`
@@ -88,6 +92,7 @@ type Manager struct {
 	endReason  string
 	endedAt    time.Time // Info.EndedAt
 	elsewhere  bool      // another device of ours took or declined the current call
+	status     callStatus
 	// missed records that the current call was not answered.
 	missed func(reason string)
 	// micMu and speakerMu serialise the rewires of each device: two picks
@@ -567,6 +572,7 @@ func (m *Manager) clearLocked() *callMedia {
 	m.micFailed = false
 	m.endReason = ""
 	m.endedAt, m.elsewhere = time.Time{}, false
+	m.status.clear()
 	m.missed = nil
 	m.player = nil
 	m.mic = nil
@@ -719,6 +725,7 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 	// The library reports the people it knows of right here, before this
 	// returns: waiting for started would be waiting for ourselves.
 	call.OnGroupState(func(st meowcaller.GroupCallState) { m.onGroupState(call, st) })
+	watchMutesFn(call, func(who types.JID, muted bool) { m.onMuted(call, who, muted) })
 	call.OnEnd(func(reason string) {
 		log.Printf("voip: call %s ended: %s", call.ID(), reason)
 		m.noteEndReason(call, reason)
@@ -742,6 +749,7 @@ func (m *Manager) mediaFlows(call *meowcaller.Call) {
 	m.mu.Lock()
 	if m.call == call {
 		m.mediaReady = true
+		m.watchQualityLocked(call)
 		m.wakeLocked()
 	}
 	m.mu.Unlock()
@@ -995,7 +1003,7 @@ func (m *Manager) infoLocked(call *meowcaller.Call) Info {
 	if group != nil {
 		active = len(m.group.video)+len(m.group.more) > 0
 	}
-	return Info{
+	info := Info{
 		ID:          call.ID(),
 		Peer:        peer,
 		ChatJID:     m.chatJID,
@@ -1014,6 +1022,8 @@ func (m *Manager) infoLocked(call *meowcaller.Call) Info {
 		EndedAt:     m.endedAt,
 		Group:       group,
 	}
+	m.addStatusLocked(&info)
+	return info
 }
 
 func phaseName(p meowcaller.CallPhase) string {
