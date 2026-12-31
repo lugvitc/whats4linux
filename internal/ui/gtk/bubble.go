@@ -762,12 +762,15 @@ func (w *timelineRow) bindSystem(m *model.Message, f SystemRowFactory) {
 
 // release drops everything the row holds for its bound message (list item
 // unbound or torn down, chat switched, logout): parts are unbound, an
-// open message menu closes and a system pill is removed.
+// open message menu closes, a system pill is removed and cached sender
+// avatars are forgotten so a later bind reloads their current pictures.
 func (w *timelineRow) release() {
 	w.swipe.reset()
 	w.msg = nil
 	w.menu.close()
 	w.parts.unbindAll(w.bubble)
+	w.avatar.invalidate()
+	w.annAvatar.invalidate()
 	if w.system != nil {
 		if old := w.system.FirstChild(); old != nil {
 			w.system.Remove(old)

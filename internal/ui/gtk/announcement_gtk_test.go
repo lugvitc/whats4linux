@@ -2114,3 +2114,234 @@ func TestAnnouncementAvatarRecycledRowGTK(t *testing.T) {
 		t.Fatal("stale picture from the recycled JID applied")
 	}
 }
+
+// TestSenderAvatarRefreshHiddenAndReleasedGTK: EventPictureUpdate reaches
+// sender avatars cached by hidden rows (announcement header off or regular
+// group gutter hidden) and recycled rows after release, so rebinding the
+// same JID shows the new picture or the silhouette, never the old picture.
+func TestSenderAvatarRefreshHiddenAndReleasedGTK(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	const (
+		senderJID = "919800050501@s.whatsapp.net"
+		otherJID  = "919800050502@s.whatsapp.net"
+	)
+	pic1 := writePNG(t, 16, 16, func(int, int) color.Color { return color.RGBA{200, 40, 40, 255} })
+	pic2 := writePNG(t, 16, 16, func(int, int) color.Color { return color.RGBA{40, 120, 200, 255} })
+	newRow := func(t *testing.T, b *annAvatarBackend, q postQueue, chat model.Chat) *timelineRow {
+		t.Helper()
+		c := &Context{
+			Ctx: context.Background(), Backend: b, Now: func() time.Time { return extT0 },
+			Dark: func() bool { return false }, Post: q.post,
+		}
+		w := newTimelineRow(c)
+		w.chat = func() model.Chat { return chat }
+		return w
+	}
+	newView := func(chat model.Chat, w *timelineRow, bound bool) *ChatView {
+		v := &ChatView{
+			ctl:   &chatController{chat: chat, isOpen: true},
+			bound: map[string]*timelineRow{}, items: map[uintptr]*timelineRow{1: w},
+		}
+		if bound {
+			v.bound["m"] = w
+		}
+		return v
+	}
+	waitShown := func(t *testing.T, b *annAvatarBackend, q postQueue, jid string, n int) {
+		t.Helper()
+		b.waitAvatarCalls(t, jid, n)
+		b.waitAvatarDone(t, jid, n)
+		q.runOne(t)
+	}
+	annMsg := func(id, jid string, fromMe bool) model.Message {
+		return model.Message{
+			ID: id, ChatID: annChat.ID, SenderID: jid, SenderName: "Sender", FromMe: fromMe,
+			At: extT0.Add(time.Minute), Kind: model.KindText, Text: "post", Status: model.StatusRead,
+		}
+	}
+
+	t.Run("hidden announcement row", func(t *testing.T) {
+		b := newAnnAvatarBackend()
+		q := make(postQueue, 8)
+		w := newRow(t, b, q, annChat)
+		b.setAvatar(senderJID, pic1, nil)
+		w.bind(msgRow(annMsg("1", senderJID, false)), true)
+		waitShown(t, b, q, senderJID, 1)
+		if w.annAvatar == nil || w.annAvatar.image == nil || w.annAvatar.icon.Visible() {
+			t.Fatal("initial announcement picture not shown")
+		}
+
+		// Recycle the bound row's header to our own (hidden) announcement;
+		// its avatar stays cached while hidden.
+		w.bind(msgRow(annMsg("2", "", true)), true)
+		if w.annHeader.Visible() || w.annAvatar == nil || w.annAvatar.id != senderJID ||
+			w.annAvatar.image == nil || !w.annAvatar.root.Visible() {
+			t.Fatalf("hidden announcement avatar state lost: id=%q image=%v",
+				w.annAvatar.id, w.annAvatar.image != nil)
+		}
+		v := newView(annChat, w, true)
+		b.setAvatar(senderJID, "", nil) // the picture was removed
+		v.pictureChanged(senderJID)
+		b.waitAvatarCalls(t, senderJID, 2)
+		b.waitAvatarDone(t, senderJID, 2)
+		q.runOne(t)
+		if w.annAvatar.image != nil || !w.annAvatar.icon.Visible() {
+			t.Fatal("hidden announcement avatar not refreshed")
+		}
+
+		// Rebinding the same JID shows the refreshed (empty) picture, not
+		// the old one.
+		w.bind(msgRow(annMsg("3", senderJID, false)), true)
+		if !w.annHeader.Visible() || w.annAvatar.image != nil || !w.annAvatar.icon.Visible() {
+			t.Fatal("rebound announcement row kept the old picture")
+		}
+		if got := b.avatarCallCount(senderJID); got != 2 {
+			t.Fatalf("same-JID rebind looked up avatar again: %d", got)
+		}
+	})
+
+	t.Run("released announcement row", func(t *testing.T) {
+		b := newAnnAvatarBackend()
+		q := make(postQueue, 8)
+		w := newRow(t, b, q, annChat)
+		b.setAvatar(senderJID, pic1, nil)
+		w.bind(msgRow(annMsg("1", senderJID, false)), true)
+		waitShown(t, b, q, senderJID, 1)
+		if w.annAvatar == nil || w.annAvatar.image == nil || w.annAvatar.icon.Visible() {
+			t.Fatal("initial announcement picture not shown")
+		}
+
+		w.release()
+		if w.annAvatar.id != "" || w.annAvatar.image != nil || !w.annAvatar.icon.Visible() {
+			t.Fatal("released announcement row kept stale avatar state")
+		}
+		v := newView(annChat, w, false) // unbound but still pooled by the list
+		b.setAvatar(senderJID, "", nil) // the picture was removed
+		v.pictureChanged(senderJID)
+		w.bind(msgRow(annMsg("2", senderJID, false)), true)
+		b.waitAvatarCalls(t, senderJID, 2)
+		b.waitAvatarDone(t, senderJID, 2)
+		if w.annAvatar.id != senderJID || w.annAvatar.image != nil || !w.annAvatar.icon.Visible() ||
+			!w.annAvatar.root.Visible() {
+			t.Fatal("released announcement row showed a stale picture after rebind")
+		}
+		if got := b.avatarCallCount(senderJID); got != 2 {
+			t.Fatalf("released announcement row lookups = %d, want 2", got)
+		}
+	})
+
+	t.Run("released regular group row", func(t *testing.T) {
+		b := newAnnAvatarBackend()
+		q := make(postQueue, 8)
+		w := newRow(t, b, q, groupChat)
+		b.setAvatar(senderJID, pic1, nil)
+		grpMsg := model.Message{
+			ID: "1", ChatID: groupChat.ID, SenderID: senderJID, SenderName: "Sender",
+			At: extT0.Add(time.Minute), Kind: model.KindText, Text: "hi", Status: model.StatusRead,
+		}
+		w.bind(msgRow(grpMsg), true)
+		waitShown(t, b, q, senderJID, 1)
+		if w.avatar == nil || w.avatar.image == nil || w.avatar.icon.Visible() {
+			t.Fatal("initial group picture not shown")
+		}
+
+		w.release()
+		if w.avatar.id != "" || w.avatar.image != nil || !w.avatar.icon.Visible() {
+			t.Fatal("released group row kept stale avatar state")
+		}
+		v := newView(groupChat, w, false)
+		b.setAvatar(senderJID, "", nil) // picture removed while released
+		v.pictureChanged(senderJID)
+		grpMsg.ID = "2"
+		w.bind(msgRow(grpMsg), true)
+		b.waitAvatarCalls(t, senderJID, 2)
+		b.waitAvatarDone(t, senderJID, 2)
+		if w.avatar.id != senderJID || w.avatar.image != nil || !w.avatar.icon.Visible() ||
+			!w.avatar.root.Visible() {
+			t.Fatal("released group row showed a stale picture after rebind")
+		}
+		if got := b.avatarCallCount(senderJID); got != 2 {
+			t.Fatalf("released group row lookups = %d, want 2", got)
+		}
+	})
+
+	t.Run("hidden regular group row", func(t *testing.T) {
+		b := newAnnAvatarBackend()
+		q := make(postQueue, 8)
+		w := newRow(t, b, q, groupChat)
+		b.setAvatar(senderJID, pic1, nil)
+		grpMsg := model.Message{
+			ID: "1", ChatID: groupChat.ID, SenderID: senderJID, SenderName: "Sender",
+			At: extT0.Add(time.Minute), Kind: model.KindText, Text: "hi", Status: model.StatusRead,
+		}
+		r := msgRow(grpMsg)
+		r.FirstInGroup = true
+		w.bind(r, true)
+		waitShown(t, b, q, senderJID, 1)
+		if w.avatar == nil || w.avatar.image == nil || w.avatar.icon.Visible() {
+			t.Fatal("initial group picture not shown")
+		}
+
+		// The next bubble of the run hides the group gutter avatar.
+		r = msgRow(grpMsg)
+		r.Key, r.Msg.ID, r.FirstInGroup = "m_2", "2", false
+		w.bind(r, true)
+		if w.avatar.root.Visible() || w.avatar.id != senderJID || w.avatar.image == nil {
+			t.Fatal("hidden group avatar state lost")
+		}
+		v := newView(groupChat, w, true)
+		b.setAvatar(senderJID, "", nil)
+		v.pictureChanged(senderJID)
+		b.waitAvatarCalls(t, senderJID, 2)
+		b.waitAvatarDone(t, senderJID, 2)
+		q.runOne(t)
+		if got := b.avatarCallCount(senderJID); got != 2 {
+			t.Fatalf("hidden group avatar lookups = %d, want 2", got)
+		}
+		r = msgRow(grpMsg)
+		r.Key, r.Msg.ID, r.FirstInGroup = "m_3", "3", true
+		w.bind(r, true)
+		if !w.avatar.root.Visible() || w.avatar.image != nil || !w.avatar.icon.Visible() {
+			t.Fatal("re-shown group avatar kept the removed picture")
+		}
+		if got := b.avatarCallCount(senderJID); got != 2 {
+			t.Fatalf("same-JID re-show looked up avatar again: %d", got)
+		}
+	})
+
+	t.Run("recycled to another sender", func(t *testing.T) {
+		b := newAnnAvatarBackend()
+		q := make(postQueue, 8)
+		w := newRow(t, b, q, annChat)
+		b.setAvatar(senderJID, pic1, nil)
+		b.setAvatar(otherJID, pic2, nil)
+		w.bind(msgRow(annMsg("1", senderJID, false)), true)
+		waitShown(t, b, q, senderJID, 1)
+
+		w.release()
+		w.bind(msgRow(annMsg("2", otherJID, false)), true)
+		waitShown(t, b, q, otherJID, 1)
+		if w.annAvatar.id != otherJID || w.annAvatar.image == nil || w.annAvatar.icon.Visible() {
+			t.Fatal("recycled row did not show the new sender's picture")
+		}
+		shown := w.annAvatar.image
+
+		// An update for the previous sender must not touch the recycled row.
+		v := newView(annChat, w, true)
+		b.setAvatar(senderJID, "", nil)
+		v.pictureChanged(senderJID)
+		select {
+		case <-q:
+			t.Fatal("picture update for the previous sender posted a change")
+		case <-time.After(50 * time.Millisecond):
+		}
+		if got := b.avatarCallCount(senderJID); got != 1 {
+			t.Fatalf("previous sender lookups = %d, want 1", got)
+		}
+		if w.annAvatar.id != otherJID || w.annAvatar.image != shown ||
+			w.annAvatar.image.Paintable() == nil || w.annAvatar.icon.Visible() {
+			t.Fatal("picture update for the previous sender changed the recycled row")
+		}
+	})
+}

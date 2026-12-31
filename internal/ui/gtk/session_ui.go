@@ -139,24 +139,33 @@ func (v *ChatView) followChannel(ev model.Event) {
 }
 
 // pictureChanged reloads the open chat's header avatar when its picture
-// changed (EventPictureUpdate), along with the bound rows' sender avatars
-// showing jid (regular group gutter and announcement header). Main thread.
+// changed (EventPictureUpdate), along with every row avatar caching jid
+// (regular group gutter and announcement header), whether visible or
+// hidden. Main thread.
 func (v *ChatView) pictureChanged(jid string) {
 	if jid == "" {
 		return
 	}
-	if jid == v.ChatID() {
+	if jid == v.ChatID() && v.avatar != nil {
 		v.avatar.Reload()
 	}
-	for _, w := range v.bound {
-		if w == nil || w.msg == nil || w.msg.SenderID != jid {
-			continue
+	seen := make(map[*timelineRow]bool, len(v.bound))
+	refresh := func(w *timelineRow) {
+		if w == nil || seen[w] {
+			return
 		}
+		seen[w] = true
 		if w.avatar != nil && w.avatar.id == jid {
 			w.avatar.Reload()
 		}
-		if w.annHeader != nil && w.annHeader.Visible() && w.annAvatar != nil && w.annAvatar.id == jid {
+		if w.annAvatar != nil && w.annAvatar.id == jid {
 			w.annAvatar.Reload()
 		}
+	}
+	for _, w := range v.bound {
+		refresh(w)
+	}
+	for _, w := range v.items {
+		refresh(w)
 	}
 }

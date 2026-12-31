@@ -94,6 +94,18 @@ func (a *senderAvatar) Reload() {
 	a.load(true)
 }
 
+// invalidate forgets the cached contact and picture so a later set loads
+// the current picture again, even for the same JID; loads in flight are
+// discarded. Released rows use it so they retain no stale state.
+func (a *senderAvatar) invalidate() {
+	if a == nil {
+		return
+	}
+	a.id = ""
+	a.gen++
+	a.showIcon()
+}
+
 func (a *senderAvatar) showIcon() {
 	if a.image != nil {
 		a.root.Remove(a.image)
