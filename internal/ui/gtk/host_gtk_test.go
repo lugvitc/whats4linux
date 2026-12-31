@@ -822,13 +822,26 @@ func TestSidebarMenuItems(t *testing.T) {
 	runUISteps(t, newExtBackend(), Options{}, steps(
 		stepLoaded,
 		uiStep{"menu", func(u *ui) bool {
-			m := gio.BaseMenuModel(u.sidebar.headerMenu.MenuModel())
-			var labels []string
-			for i := 0; i < m.NItems(); i++ {
-				labels = append(labels, m.ItemAttributeValue(i, "label", nil).String())
+			pop := u.sidebar.headerMenu.Popover()
+			if pop == nil {
+				failf("header menu popover is nil")
 			}
-			if want := []string{"Settings", menuLogout, "About"}; !slices.Equal(labels, want) {
-				failf("labels %v", labels)
+			var labels []string
+			for w := pop.Child().(*gtk.Box).FirstChild(); w != nil; w = gtk.BaseWidget(w).NextSibling() {
+				if btn, ok := w.(*gtk.Button); ok {
+					if row, ok := btn.Child().(*gtk.Box); ok {
+						for cw := row.FirstChild(); cw != nil; cw = gtk.BaseWidget(cw).NextSibling() {
+							if lbl, ok := cw.(*gtk.Label); ok {
+								labels = append(labels, lbl.Text())
+							}
+						}
+					}
+				}
+			}
+			for _, want := range []string{"Settings", menuLogout, "About"} {
+				if !slices.Contains(labels, want) {
+					failf("labels %v missing %q", labels, want)
+				}
 			}
 			root := gtk.BaseWidget(u.sidebar.Root)
 			root.ActivateAction(sidebarExtGroup+"."+sidebarExtRun, glib.NewVariantString("about"))
