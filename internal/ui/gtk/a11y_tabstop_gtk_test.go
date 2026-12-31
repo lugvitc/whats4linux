@@ -12,7 +12,62 @@ import (
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
+	"github.com/lugvitc/whats4linux/internal/fake"
 )
+
+func TestWindowTabKeepsFocus(t *testing.T) {
+	withCacheDir(t)
+	runUISteps(t, m4Fake(t, 20*time.Millisecond), Options{SelectChat: fake.GroupChatID}, steps(
+		stepLoaded,
+		uiStep{"message field", func(u *ui) bool {
+			k := u.chatView.input
+			if !u.chatView.Loaded() || k.chat.ID != fake.GroupChatID || !k.members.loaded {
+				return false
+			}
+			k.focus()
+			k.setText("hello ")
+			for _, key := range []uint{gdk.KEY_Tab, gdk.KEY_ISO_Left_Tab, gdk.KEY_KP_Tab} {
+				for _, mods := range []gdk.ModifierType{0, gdk.ShiftMask, gdk.ControlMask, gdk.ControlMask | gdk.ShiftMask} {
+					if !u.handleTab(key, 0, mods) || !k.view.IsFocus() || k.text() != "hello " {
+						failf("Tab %#x with %v moved focus or changed the draft", key, mods)
+					}
+				}
+			}
+			if u.handleTab(gdk.KEY_Tab, 0, gdk.AltMask) || u.handleTab(gdk.KEY_a, 0, 0) {
+				failf("unrelated key intercepted")
+			}
+			k.buf.InsertAtCursor("@me")
+			return true
+		}},
+		uiStep{"mention", func(u *ui) bool {
+			k := u.chatView.input
+			if !k.popup.visible() {
+				return false
+			}
+			if !u.handleTab(gdk.KEY_Tab, 0, 0) || k.displayText() != "hello @Meera Aunty " || !k.view.IsFocus() {
+				failf("Tab did not pick the mention: %q", k.displayText())
+			}
+			return true
+		}},
+		uiStep{"search and indentation", func(u *ui) bool {
+			u.sidebar.search.GrabFocus()
+			f := u.window.Focus()
+			if f == nil || !u.handleTab(gdk.KEY_ISO_Left_Tab, 0, gdk.ShiftMask) || !sameObject(f, u.window.Focus()) {
+				failf("Shift+Tab moved focus from search")
+			}
+			editor := gtk.NewTextView()
+			editor.SetAcceptsTab(true)
+			u.surface.AddOverlay(editor)
+			editor.GrabFocus()
+			if u.handleTab(gdk.KEY_Tab, 0, 0) || !u.handleTab(gdk.KEY_Tab, 0, gdk.ControlMask) {
+				failf("expected only indentation to reach the editor")
+			}
+			u.surface.RemoveOverlay(editor)
+			return true
+		}},
+	)...)
+}
 
 // pressTab is a Tab (shift: Shift+Tab) key press on win: the tab stops'
 // capture handler, else the window's own move-focus (its Tab binding).
@@ -211,10 +266,10 @@ func TestSingleTabStopAlone(t *testing.T) {
 	focusTo(t, win2, bs[2])
 	tabTo(t, win2, false, nil)
 	tabTo(t, win2, false, bs[2])
-	// The window's key controller (what a real Tab reaches).
-	windowTabStops[nativeOf(win2)].keys.Emit("key-pressed", uint(gdk.KEY_Tab), uint(0), gdk.ModifierType(0))
-	if win2.Focus() != nil {
-		t.Fatalf("key-pressed: focus on %s", focusName(win2))
+	// Exercise the standalone window's handler directly. gotk4's generic
+	// Emit does not initialize the boolean result of key-pressed.
+	if !windowTabStops[nativeOf(win2)].key(win2, gdk.KEY_Tab, 0) || win2.Focus() != nil {
+		t.Fatalf("standalone focus move: focus on %s", focusName(win2))
 	}
 }
 

@@ -98,6 +98,8 @@ needed (`default`, `empty`, `huge`, `login`, `login-timeout`, `offline`,
 - Be mindful of memory allocations in hot paths
 
 ### **UI (GTK)**
+- Use `appName` (**Whats4Linux**) for the desktop app. Reserve **WhatsApp**
+  for references to the service, its protocol or the phone app.
 - Keep widgets small; put testable logic in `internal/view` or GTK-free
   helpers
 - Recycle rows (`GtkListView`) for long lists; avoid rebuilding widgets

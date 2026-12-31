@@ -1,0 +1,17 @@
+#!/usr/bin/make -f
+
+export PATH := /usr/lib/go-1.26/bin:$(PATH)
+export BUILD_VERSION ?= $(DEB_VERSION_UPSTREAM)
+
+include /usr/share/dpkg/pkg-info.mk
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	bash scripts/build-linux-native.sh debian
+
+override_dh_auto_test:
+
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym

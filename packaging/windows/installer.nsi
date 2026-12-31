@@ -257,7 +257,7 @@ Section "Uninstall"
 
   IfSilent keep_data
   MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 \
-    "Also delete your WhatsApp session and message history?$\r$\n$\r$\nThis permanently removes:$\r$\n  $APPDATA\${APP_DATA_NAME} (session, messages, settings)$\r$\n  $LOCALAPPDATA\${APP_DATA_NAME} (media and thumbnail cache)$\r$\n$\r$\nChoose No to keep them for a future reinstall." \
+    "Also delete your local ${PRODUCT_NAME} session and message history?$\r$\n$\r$\nThis permanently removes:$\r$\n  $APPDATA\${APP_DATA_NAME} (session, messages, settings)$\r$\n  $LOCALAPPDATA\${APP_DATA_NAME} (media and thumbnail cache)$\r$\n$\r$\nChoose No to keep them for a future reinstall." \
     IDNO keep_data
 
   DetailPrint "Removing account data: $APPDATA\${APP_DATA_NAME}"

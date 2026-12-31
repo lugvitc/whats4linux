@@ -1,0 +1,5 @@
+[general]
+go_mod_dir = "systray"
+
+[archive]
+tidy = false

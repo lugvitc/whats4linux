@@ -143,6 +143,51 @@ func (s *Store) ClearUnread(chatJID string) error {
 	})
 }
 
+// ChatKey holds the fields used by the LID and community caches.
+type ChatKey struct {
+	ID       string
+	IsParent bool
+}
+
+// ChatKeys includes archived chats and communities with no messages.
+func (s *Store) ChatKeys() ([]ChatKey, error) {
+	rows, err := s.db.Query("SELECT jid, is_parent FROM chats")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ChatKey
+	for rows.Next() {
+		var c ChatKey
+		if err := rows.Scan(&c.ID, &c.IsParent); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// UnnamedGroups returns only groups whose names still need to be fetched.
+// As with ChatKeys, this runs on connection and needs no message previews.
+func (s *Store) UnnamedGroups() ([]string, error) {
+	rows, err := s.db.Query(`SELECT jid FROM chats
+		WHERE kind IN (?, ?) AND COALESCE(name, '') = ''
+		ORDER BY archived, pinned_at DESC, last_activity DESC, jid`, model.ChatGroup, model.ChatCommunity)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // Chats returns every chat (archived included), pinned first (newest pin
 // first), then by last activity; archived chats sort last. Last* fields come
 // from the message named by last_message_id, or when that is a Hidden row
@@ -168,10 +213,11 @@ func (s *Store) Chat(jid string) (model.Chat, error) {
 // queryer is what queryChats reads through (*sql.DB, *sql.Conn).
 type queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // queryChats reads the chat rows and their last messages' entities in one
-// deferred read transaction on one connection, so both SELECTs see the same
+// deferred read transaction on one connection, so all SELECTs see the same
 // WAL snapshot: a message stored between them cannot pair one message's text
 // with another's entities. (db.Begin is not used: the DSN's
 // _txlock=immediate would make it take the write lock.)
@@ -283,9 +329,20 @@ func scanChats(ctx context.Context, q queryer, where string, args []any) ([]mode
 	return out, rows.Err()
 }
 
-// loadLastEntities fills LastEntities of chats (the rows queryChats returned
-// for the same where clause) in one query, from the preview shown
-// (previewChats).
+func lastEntitiesSQL(where string, byChat bool) string {
+	join := "JOIN"
+	if byChat {
+		// SQLite preserves the order of a CROSS JOIN. Start with chats so
+		// each preview looks up just its (chat_jid, message_id) range.
+		join = "CROSS JOIN"
+	}
+	return `SELECT e.chat_jid, e.type, e.offset, e.length, COALESCE(e.data, '')
+		FROM ` + previewChats(where) + `
+		` + join + ` message_entities e ON e.chat_jid = c.jid AND e.message_id = c.last_id
+		ORDER BY e.chat_jid, e.idx`
+}
+
+// loadLastEntities reads formatting for the previews in this snapshot.
 func loadLastEntities(ctx context.Context, q queryer, where string, args []any, chats []model.Chat) error {
 	if len(chats) == 0 {
 		return nil
@@ -294,10 +351,17 @@ func loadLastEntities(ctx context.Context, q queryer, where string, args []any, 
 	for i, c := range chats {
 		pos[c.ID] = i
 	}
-	rows, err := q.QueryContext(ctx, `SELECT e.chat_jid, e.type, e.offset, e.length, COALESCE(e.data, '')
-		FROM `+previewChats(where)+`
-		JOIN message_entities e ON e.chat_jid = c.jid AND e.message_id = c.last_id
-		ORDER BY e.chat_jid, e.idx`, args...)
+	var byChat bool
+	if where == "" {
+		// With sparse formatting the planner can cheaply start from the entities.
+		// The crossover is around four entities per chat. Bound the probe by
+		// the chat count even when there are millions of historical entities.
+		const probe = `SELECT EXISTS(SELECT 1 FROM message_entities LIMIT 1 OFFSET ?)`
+		if err := q.QueryRowContext(ctx, probe, 4*len(chats)).Scan(&byChat); err != nil {
+			return err
+		}
+	}
+	rows, err := q.QueryContext(ctx, lastEntitiesSQL(where, byChat), args...)
 	if err != nil {
 		return err
 	}

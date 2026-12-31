@@ -416,7 +416,7 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	isPoll := content != nil && content.BubbleClass == "poll"
 	bareSticker := w.bubble.HasCSSClass("sticker") && !w.bubble.HasCSSClass("quoted")
 	w.showTail(r.FirstInGroup && !announcement && !bareSticker, m.FromMe)
-	extra += w.layoutPoll(isPoll, m.FromMe)
+	extra += w.layoutPoll(isPoll || content != nil && content.BubbleClass == "event", m.FromMe)
 	setRowExtra(w.row, extra)
 	voice := w.placeFooter(content, showText)
 	if groupIn {
@@ -530,6 +530,9 @@ func (w *timelineRow) placeFooter(content *BubblePartSpec, showText bool) (hasAv
 		part := w.parts.slots[SlotContent].parts[content.ID]
 		if poll, ok := part.(*pollPart); ok {
 			parent = poll.meta
+		}
+		if event, ok := part.(*eventPart); ok {
+			parent = event.meta
 		}
 		if photo, ok := part.(*mediaPart); ok && photo.kind == model.KindImage {
 			parent = photo.photoFooter()

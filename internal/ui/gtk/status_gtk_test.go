@@ -430,18 +430,17 @@ func TestStatusViewerModal(t *testing.T) {
 					failf("Tab %d escaped to %T", i, f)
 				}
 			}
-			// With the focus outside, Tab moves it in and other keys stop
-			// at the window controller.
+			// With the focus outside, keys stop at the window controller.
 			win.SetFocus(nil)
 			if !v.windowKey(gdk.KEY_a, 0) || !v.windowKey(gdk.KEY_Return, 0) {
 				failf("keys leak beneath")
 			}
-			if !v.windowKey(gdk.KEY_Tab, 0) || !focusIn(win, v.root) {
-				failf("Tab did not move the focus in")
+			if !v.windowKey(gdk.KEY_Tab, 0) || win.Focus() != nil {
+				failf("Tab moved the focus into the viewer")
 			}
-			// Inside: Tab and Enter go on to GTK; Ctrl+key does nothing.
-			if v.windowKey(gdk.KEY_Tab, 0) || v.windowKey(gdk.KEY_Return, 0) {
-				failf("Tab/Enter inside swallowed")
+			v.root.GrabFocus()
+			if !v.windowKey(gdk.KEY_Tab, 0) || v.windowKey(gdk.KEY_Return, 0) {
+				failf("expected only Enter to reach GTK")
 			}
 			if !v.windowKey(gdk.KEY_Right, gdk.ControlMask) || v.p.Index() != 0 {
 				failf("Ctrl+→ acted")

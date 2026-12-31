@@ -18,12 +18,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/fake"
 )
 
-// Helpers that walk the keyboard focus around the real UI with Tab, as a
-// keyboard user does, for the focus tests (traps, tab stops, rings).
-
-// realTabKeys reports whether the walks send real key events through
-// Hyprland (W4L_REAL_KEYS=1 on a Hyprland session with hyprctl) instead
-// of asking GTK for the move a Tab key makes.
+// realTabKeys reports whether Hyprland input tests are enabled.
 func realTabKeys() bool {
 	if os.Getenv("W4L_REAL_KEYS") != "1" || os.Getenv("HYPRLAND_INSTANCE_SIGNATURE") == "" {
 		return false
@@ -60,36 +55,12 @@ func tabSwallower(win *gtk.Window) *gtk.TextView {
 	return nil
 }
 
-// tabKey is one Tab (back: Shift+Tab) on u's window. Without real keys
-// it does what GTK does for the key: a text view that accepts tabs gets
-// a tab character, else the focus moves (the tab stops' handler, else
-// the focus move of the popover holding the focus, else the window's).
+// Walk the GTK focus chain programmatically. Physical Tab keys are
+// consumed by the window and tested separately by tabsKeepFocus.
 func tabKey(t *testing.T, u *ui, back bool) {
 	win := &u.window.Window
-	if realTabKeys() {
-		mods := ""
-		if back {
-			mods = "SHIFT"
-		}
-		hyprKeyMods(t.Context(), u.app.ApplicationID(), mods, "Tab")
-		return
-	}
 	if v := tabSwallower(win); v != nil {
 		v.Buffer().InsertAtCursor("\t") // Shift+Tab types one too
-		return
-	}
-	moveFocusKey(u, back)
-}
-
-// ctrlTabKey is Ctrl+Tab (back: Ctrl+Shift+Tab): the key that moves the
-// focus on from a text view that keeps Tab.
-func ctrlTabKey(t *testing.T, u *ui, back bool) {
-	if realTabKeys() {
-		mods := "CTRL"
-		if back {
-			mods = "CTRL SHIFT"
-		}
-		hyprKeyMods(t.Context(), u.app.ApplicationID(), mods, "Tab")
 		return
 	}
 	moveFocusKey(u, back)
@@ -137,7 +108,6 @@ type focusWalk struct {
 	from    uintptr
 	seen    uintptr // the focus at the last poll
 	settled bool    // it was the same at two polls
-	sentAt  time.Time
 }
 
 // step is the walk as a UI step.
@@ -154,9 +124,6 @@ func (w *focusWalk) advance(t *testing.T, u *ui) bool {
 	}
 	if w.pending {
 		cur := nativeOf(win.Focus())
-		if realTabKeys() && cur == w.from && time.Since(w.sentAt) < 1500*time.Millisecond {
-			return false // the key has not arrived yet
-		}
 		// The app may move the focus on once the key is handled (a tab
 		// stop returns to its row, a heading passes the focus on): read
 		// it when it has stayed put from one poll to the next.
@@ -170,9 +137,9 @@ func (w *focusWalk) advance(t *testing.T, u *ui) bool {
 			if !w.ctrl && tabSwallower(win) != nil {
 				w.swallowed = append(w.swallowed, len(w.stops)-1)
 				w.settled = false
-				ctrlTabKey(t, u, w.back)
+				moveFocusKey(u, w.back)
 				win.SetFocusVisible(true)
-				w.pending, w.ctrl, w.sentAt = true, true, time.Now()
+				w.pending, w.ctrl = true, true
 				return false
 			}
 			w.stuck = stopName(gtk.BaseWidget(win.Focus()))
@@ -201,7 +168,7 @@ func (w *focusWalk) advance(t *testing.T, u *ui) bool {
 	w.from, w.settled, w.ctrl = nativeOf(win.Focus()), false, false
 	tabKey(t, u, w.back)
 	win.SetFocusVisible(true) // as a key press does
-	w.pending, w.sentAt = true, time.Now()
+	w.pending = true
 	return false
 }
 
