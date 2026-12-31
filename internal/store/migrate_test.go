@@ -438,7 +438,8 @@ func TestMigrateV3DropsOrphanReceipts(t *testing.T) {
 // or is interrupted, the database stays as it was and the next start repeats
 // the upgrade.
 func TestUpgradeCallVideoFromEveryVersion(t *testing.T) {
-	for from := 1; from < schemaVersion; from++ {
+	const callVideoVersion = 16
+	for from := 1; from < callVideoVersion; from++ {
 		path := filepath.Join(t.TempDir(), "data.db")
 		raw := openRaw(t, path)
 		if _, err := raw.Exec(v1Fixture(t)); err != nil {
@@ -480,7 +481,7 @@ func TestUpgradeCallVideoFromEveryVersion(t *testing.T) {
 		if _, err := raw.Exec(`ALTER TABLE call_history ADD COLUMN video TEXT`); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Open(path); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("migrate to version %d", schemaVersion)) {
+		if _, err := Open(path); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("migrate to version %d", callVideoVersion)) {
 			t.Fatalf("version %d with a stray column: %v", from, err)
 		}
 		if v := userVersion(t, raw); v != from {

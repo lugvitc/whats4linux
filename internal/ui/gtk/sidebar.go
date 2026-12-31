@@ -393,7 +393,7 @@ func (s *Sidebar) updateArchived() {
 }
 
 func (s *Sidebar) newHeader() gtk.Widgetter {
-	s.title = gtk.NewLabel(i18n.T("WhatsApp"))
+	s.title = gtk.NewLabel(appName)
 	s.title.AddCSSClass("sidebar-title")
 	s.title.SetXAlign(0)
 	s.title.SetHExpand(true)

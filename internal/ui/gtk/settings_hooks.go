@@ -68,6 +68,11 @@ func settingsRegisterExtensions() {
 		}
 	})
 
+	registerScreenshotAction("profile", func(h *Host, done func(error)) {
+		p := openSettings(h)
+		p.editProfile()
+		p.whenProfile(func() { done(nil) })
+	})
 	registerScreenshotAction("settings", func(h *Host, done func(error)) {
 		p := openSettings(h)
 		p.whenProfile(func() { done(nil) })

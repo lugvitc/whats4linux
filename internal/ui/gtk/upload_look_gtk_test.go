@@ -150,7 +150,8 @@ func (c lookCase) send(u *ui) bool {
 			b.files[i].item.Att.Kind = model.KindSticker
 		}
 		if i < len(c.captions) {
-			b.files[i].caption = c.captions[i]
+			b.selectFile(i)
+			b.input.setText(c.captions[i])
 		}
 	}
 	b.sendAll()

@@ -16,8 +16,9 @@ import (
 const attachmentBatchPageID = "attachment.batch"
 
 type batchFile struct {
-	item    stagedItem
-	caption string
+	item      stagedItem
+	caption   string
+	fromDraft bool
 }
 
 type attachmentBatchSlot struct{ cur *attachmentBatch }
@@ -37,7 +38,9 @@ type attachmentBatch struct {
 	root     *gtk.Box
 	preview  *gtk.Box
 	strip    *gtk.Box
-	caption  *gtk.Entry
+	input    *composer
+	caption  *gtk.Box
+	draft    string // restored on discard or if its file isn't sent with a caption
 	sticker  *gtk.CheckButton
 	send     *gtk.Button
 	sendWrap *gtk.Overlay
@@ -51,7 +54,7 @@ func openAttachmentBatch(c *attachCtl, chatID string, items []stagedItem) {
 	if c == nil || c.h == nil || len(items) == 0 {
 		return
 	}
-	if !c.accepts(chatID) {
+	if c.h.chat == nil || !c.accepts(chatID) {
 		for _, it := range items {
 			c.dropItem(it)
 		}
@@ -59,33 +62,65 @@ func openAttachmentBatch(c *attachCtl, chatID string, items []stagedItem) {
 	}
 	slot := attachmentBatchOf(c.h)
 	if b := slot.cur; b != nil && !b.closed && b.chatID == chatID {
-		for _, it := range items {
-			b.files = append(b.files, batchFile{item: it})
-		}
-		b.selected = len(b.files) - len(items)
-		b.render()
+		b.addFiles(items)
 		return
 	}
-	b := &attachmentBatch{ctl: c, chatID: chatID}
+	k := c.h.chat.input
+	b := &attachmentBatch{ctl: c, chatID: chatID, input: k, draft: k.text()}
 	if st := c.states[chatID]; st != nil && !st.Sending() {
 		if it, ok := st.Staged(); ok {
-			b.files = append(b.files, batchFile{item: it})
+			items = append([]stagedItem{it}, items...)
 			st.Remove() // ownership of a pasted temp file moves to the batch
 			delete(c.states, chatID)
 			delete(c.suggestDoc, chatID)
 			c.changed()
 		}
 	}
-	for _, it := range items {
-		b.files = append(b.files, batchFile{item: it})
-	}
-	b.selected = len(b.files) - len(items)
 	b.build()
+	b.addFiles(items)
 	slot.cur = b
-	if c.h.chat != nil {
-		c.h.chat.showAttachmentBatch(b.root)
+	c.h.chat.showAttachmentBatch(b.root)
+	if b.caption.Visible() {
+		k.focus()
+		k.updateMentions()
 	}
-	b.caption.GrabFocus()
+}
+
+func (b *attachmentBatch) addFiles(items []stagedItem) {
+	if len(b.files) > 0 {
+		b.saveCaption()
+	}
+	seed := b.draft != ""
+	for _, f := range b.files {
+		if f.fromDraft {
+			seed = false
+			break
+		}
+	}
+	b.selected = len(b.files)
+	for _, it := range items {
+		f := batchFile{item: it}
+		// Seed just one caption, even if the user pastes more files later.
+		if seed && !captionless(it.Att.Kind) {
+			b.selected = len(b.files)
+			f.caption, f.fromDraft = b.draft, true
+			seed = false
+		}
+		b.files = append(b.files, f)
+	}
+	b.render()
+}
+
+// Read the outgoing markup after any mention pick has finished applying its
+// tag. A buffer changed callback would capture the visible name too early.
+func (b *attachmentBatch) saveCaption() {
+	b.files[b.selected].caption = b.input.text()
+}
+
+func (b *attachmentBatch) selectFile(index int) {
+	b.saveCaption()
+	b.selected = index
+	b.render()
 }
 
 func (b *attachmentBatch) build() {
@@ -150,16 +185,10 @@ func (b *attachmentBatch) build() {
 	b.preview.SetHExpand(true)
 	b.preview.SetVExpand(true)
 	b.root.Append(b.preview)
-	b.caption = gtk.NewEntry()
+	b.caption = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	b.caption.AddCSSClass("composer-pill")
 	b.caption.AddCSSClass("attach-batch-caption")
-	b.caption.SetPlaceholderText(i18n.T("Add a caption"))
-	b.caption.SetHAlign(gtk.AlignCenter)
-	b.caption.SetWidthChars(50)
-	b.caption.ConnectChanged(func() {
-		if !b.closed && b.selected < len(b.files) {
-			b.files[b.selected].caption = b.caption.Text()
-		}
-	})
+	b.input.borrowForBatch(b)
 	b.root.Append(b.caption)
 	footer := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	footer.AddCSSClass("attach-batch-footer")
@@ -172,8 +201,7 @@ func (b *attachmentBatch) build() {
 	b.strip.SetHAlign(gtk.AlignCenter)
 	stripScroll.SetChild(b.strip)
 	footer.Append(stripScroll)
-	b.send = b.ctl.h.chat.input.borrowSend(b.sendAll)
-	b.send.SetTooltipText(i18n.T("Send attachments"))
+	b.send = b.input.send
 	sendWrap := gtk.NewOverlay()
 	sendWrap.AddCSSClass("attach-batch-send-wrap")
 	sendWrap.SetChild(b.send)
@@ -185,22 +213,23 @@ func (b *attachmentBatch) build() {
 	sendWrap.AddOverlay(b.count)
 	footer.Append(sendWrap)
 	b.root.Append(footer)
-	b.render()
 }
 
 func (b *attachmentBatch) key(keyval uint, state gdk.ModifierType) bool {
 	if b.closed || b.asking {
 		return false
 	}
-	switch keyval {
-	case gdk.KEY_Escape:
+	if b.input.preedit {
+		return false
+	}
+	// Window capture runs before the text view. Let the picker handle
+	// Enter, Tab, navigation and Escape before sending or discarding.
+	if b.input.key(keyval, state) {
+		return true
+	}
+	if keyval == gdk.KEY_Escape {
 		b.askDiscard()
 		return true
-	case gdk.KEY_Return, gdk.KEY_KP_Enter:
-		if state&(gdk.ControlMask|gdk.ShiftMask|gdk.AltMask|gdk.SuperMask) == 0 {
-			b.sendAll()
-			return true
-		}
 	}
 	return false
 }
@@ -253,7 +282,9 @@ func (b *attachmentBatch) render() {
 	}
 	b.sticker.SetVisible(canToggleSticker(it.Att.Mime) && (it.Att.Kind == model.KindImage || it.Att.Kind == model.KindSticker))
 	b.sticker.SetActive(it.Att.Kind == model.KindSticker)
-	b.caption.SetText(b.files[b.selected].caption)
+	if caption := b.files[b.selected].caption; caption != b.input.text() {
+		b.input.setText(caption)
+	}
 	b.caption.SetVisible(!captionless(it.Att.Kind))
 	b.send.SetSensitive(true)
 	b.count.SetText(fmt.Sprintf("%d", len(b.files)))
@@ -267,7 +298,7 @@ func (b *attachmentBatch) render() {
 			button.AddCSSClass("selected")
 		}
 		button.SetTooltipText(file.item.Name)
-		button.ConnectClicked(func() { b.selected = index; b.render() })
+		button.ConnectClicked(func() { b.selectFile(index) })
 		if pictureKind(file.item.Att.Kind) {
 			pic := gtk.NewPicture()
 			pic.SetSizeRequest(52, 52)
@@ -317,6 +348,7 @@ func (b *attachmentBatch) removeAt(index int) {
 	if index < 0 || index >= len(b.files) {
 		return
 	}
+	b.saveCaption()
 	b.ctl.dropItem(b.files[index].item)
 	b.files = append(b.files[:index], b.files[index+1:]...)
 	if len(b.files) == 0 {
@@ -330,9 +362,10 @@ func (b *attachmentBatch) removeAt(index int) {
 }
 
 func (b *attachmentBatch) sendAll() {
-	if b.closed || len(b.files) == 0 {
+	if b.closed || b.asking || len(b.files) == 0 || b.input.locked || b.input.held {
 		return
 	}
+	b.saveCaption()
 	for _, f := range b.files {
 		if captionTooLong(f.item.Att.Kind, f.caption) {
 			b.ctl.deps.toast(i18n.T("The caption is too long"))
@@ -344,6 +377,12 @@ func (b *attachmentBatch) sendAll() {
 		return
 	}
 	opts := v.sendOptionsOf(b.chatID)
+	for _, f := range b.files {
+		if f.fromDraft && !captionless(f.item.Att.Kind) {
+			b.draft = ""
+			break
+		}
+	}
 	files := b.files
 	b.files = nil // transfer ownership, including pasted temp files
 	b.close()
@@ -366,7 +405,7 @@ func (b *attachmentBatch) closedByHost() {
 	}
 	if b.sendWrap != nil {
 		b.sendWrap.SetChild(nil)
-		b.ctl.h.chat.input.returnSend()
+		b.input.returnFromBatch()
 		b.sendWrap = nil
 	}
 	if b.ctl.h.chat != nil {

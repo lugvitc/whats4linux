@@ -311,7 +311,7 @@ func (p *chatInfoPanel) emailGroupLink() {
 	p.withGroupLink(func(link string) {
 		// Only the body contains group-provided text. Leave the recipient
 		// empty and let the user review and send in their own mail client.
-		body := i18n.Tf("Join %s on WhatsApp", p.displayName()) + "\r\n" + link
+		body := i18n.Tf("Join the group %s", p.displayName()) + "\r\n" + link
 		uri := "mailto:?body=" + strings.ReplaceAll(url.QueryEscape(body), "+", "%20")
 		launcher := gtk.NewURILauncher(uri)
 		launcher.Launch(p.ctx, nil, func(res gio.AsyncResulter) {

@@ -41,7 +41,7 @@ func (s *Store) GalleryMessages(chatJID string, kinds []model.MessageKind, links
 		q += clause
 		args = append(args, cargs...)
 	}
-	q += ` ORDER BY m.ts DESC, m.seq DESC, m.id DESC LIMIT ?`
+	q += ` ORDER BY m.ts DESC, COALESCE(m.seq, 0) DESC, m.id DESC LIMIT ?`
 	args = append(args, limit)
 
 	rows, err := s.db.Query(q, args...)
@@ -121,7 +121,7 @@ func (s *Store) GlobalGalleryMessages(kinds []model.MessageKind, links bool, lim
 			args = append(args, ts, ts, before.ID)
 		}
 	}
-	q += ` ORDER BY m.ts DESC, m.seq DESC, m.id DESC LIMIT ?`
+	q += ` ORDER BY m.ts DESC, COALESCE(m.seq, 0) DESC, m.id DESC LIMIT ?`
 	args = append(args, limit)
 
 	rows, err := s.db.Query(q, args...)

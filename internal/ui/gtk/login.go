@@ -41,7 +41,7 @@ const (
 var loginInstructions = []string{
 	"Open WhatsApp on your phone",
 	"Tap <b>Menu</b> or <b>Settings</b>",
-	"Select <b>Linked Devices</b>",
+	"Select <b>Linked devices</b> and tap <b>Link a device</b>",
 	"Point your phone at this screen",
 }
 
@@ -107,7 +107,7 @@ func (l *LoginView) buildLeft() gtk.Widgetter {
 	logo.SetHAlign(gtk.AlignCenter)
 	logo.SetVAlign(gtk.AlignCenter)
 	head.Append(logo)
-	title := gtk.NewLabel("Log in to WhatsApp")
+	title := gtk.NewLabel("Link " + appName)
 	title.AddCSSClass("login-title")
 	title.SetXAlign(0)
 	head.Append(title)
@@ -203,7 +203,7 @@ func (l *LoginView) buildRight() gtk.Widgetter {
 	qrBox.Append(l.stack)
 	right.Append(qrBox)
 
-	caption := gtk.NewLabel("Scan this QR code with the WhatsApp app")
+	caption := gtk.NewLabel("Scan this QR code with your phone")
 	l.caption = caption
 	caption.AddCSSClass("login-caption")
 	caption.SetJustify(gtk.JustifyCenter)

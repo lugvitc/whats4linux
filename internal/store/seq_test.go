@@ -247,6 +247,9 @@ func planOf(t *testing.T, s *Store, q string, args ...any) string {
 		}
 		plan += d + "\n"
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return plan
 }
 

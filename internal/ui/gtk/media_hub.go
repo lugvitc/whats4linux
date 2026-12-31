@@ -455,7 +455,6 @@ func (t *mediaHubTab) loadChatNames() {
 	if t.loadedChatNm || t.h == nil {
 		return
 	}
-	t.loadedChatNm = true
 	b, c := t.h.Backend(), t.h.Context()
 	go func() {
 		chats, err := b.ListChats(ctxOf(c))
@@ -466,7 +465,8 @@ func (t *mediaHubTab) loadChatNames() {
 		for _, ch := range chats {
 			names[ch.ID] = forwardChatName(ch)
 		}
-		glibv2.IdleAdd(func() {
+		c.Post(func() {
+			t.loadedChatNm = true
 			for k, v := range names {
 				t.chatNames[k] = v
 			}
@@ -1239,7 +1239,7 @@ func (t *mediaHubTab) bulkDelete() {
 					deleted = append(deleted, mediaMsgKey(chatID, id))
 				}
 			}
-			glibv2.IdleAdd(func() {
+			c.Post(func() {
 				if len(deleted) > 0 {
 					delSet := make(map[string]bool, len(deleted))
 					for _, key := range deleted {

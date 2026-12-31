@@ -48,6 +48,40 @@ func TestSwipeReplyBar(t *testing.T) {
 	)...)
 }
 
+// Unlike a quick swipe that finishes in one frame, a held drag gives GTK
+// time to allocate the arrow. Its minimum includes the icon and CSS padding.
+func TestSwipeReplyArrowFollowsZoom(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	registerMessageAction(MessageAction{ID: "reply", Label: "Reply", Activate: func(MessageActionCtx) {}})
+	w := newTimelineRow(testRowContext())
+	defer w.teardown()
+	useAppCSS(t, w.root)
+	w.bind(msgRow(model.Message{ID: "1", ChatID: "chat", Kind: model.KindText, Text: "hello"}), false)
+	win := showInWindow(t, w.root)
+	defer win.Destroy()
+	log := captureGLibLog(t)
+	for _, scale := range []int{110, 150, 80, 100} {
+		setTestUIScale(scale)
+		mark := log.mark()
+		s := w.swipe
+		s.begin(-1, -1)
+		if !s.move(48, 0) {
+			t.Fatal("swipe did not start")
+		}
+		pumpFrames(t, win, 2)
+		_, want := s.arrow.PreferredSize()
+		width, height := s.arrow.AllocatedWidth(), s.arrow.AllocatedHeight()
+		if !s.arrow.Mapped() || width != want.Width() || height != want.Height() {
+			t.Errorf("at %d%% arrow got %dx%d, want %dx%d", scale, width, height, want.Width(), want.Height())
+		}
+		if n := log.since(mark, "Trying to measure GtkDrawingArea"); n != 0 {
+			t.Errorf("at %d%% got %d drawing area size warnings", scale, n)
+		}
+		s.finish()
+	}
+}
+
 func TestSwipeReplyGuards(t *testing.T) {
 	testUI(t)
 	isolateExtensions(t)

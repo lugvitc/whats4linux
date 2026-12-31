@@ -1,7 +1,7 @@
 == sidebar
 GtkBox .sidebar.vertical
   GtkBox .horizontal.sidebar-header
-    GtkLabel .sidebar-title "WhatsApp"
+    GtkLabel .sidebar-title "Whats4Linux"
     GtkButton .header-button
       GtkDrawingArea
     GtkMenuButton .header-button.popup

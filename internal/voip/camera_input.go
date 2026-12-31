@@ -164,3 +164,14 @@ func cameraProblem(stderr string, input []string) string {
 	}
 	return last
 }
+
+// CapturePhoto opens the default camera for one frame only. Nothing is
+// written to disk. The profile editor previews the picture before saving.
+func CapturePhoto(ctx context.Context) ([]byte, error) {
+	args, err := cameraInput(ctx)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, "-frames:v", "1", "-an", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "2", "pipe:1")
+	return misc.FFmpegCommand(ctx, args...).Output()
+}

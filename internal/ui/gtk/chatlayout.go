@@ -215,9 +215,10 @@ package gtkui
 // 	}
 // 	GtkWidget *arrow = gtk_widget_get_next_sibling(child);
 // 	if (arrow && gtk_widget_should_layout(arrow)) {
-// 		int size = 32;
+// 		GtkRequisition req;
+// 		gtk_widget_get_preferred_size(arrow, NULL, &req);
 // 		int center = x + dx / 2 + (dx < 0 ? shown : 0);
-// 		GtkAllocation icon = { center - size/2, (height-size)/2, size, size };
+// 		GtkAllocation icon = { center - req.width/2, (height-req.height)/2, req.width, req.height };
 // 		gtk_widget_size_allocate(arrow, &icon, -1);
 // 	}
 // }

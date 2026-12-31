@@ -73,6 +73,7 @@ func newCustomCSSEditor(sc *settingsCtx) *customCSSEditor {
 	scroll.SetChild(e.view)
 	e.placeholder = gtk.NewLabel(i18n.T(customCSSPlaceholder))
 	e.placeholder.AddCSSClass("customcss-placeholder")
+	e.placeholder.SetWrap(true)
 	e.placeholder.SetHAlign(gtk.AlignStart)
 	e.placeholder.SetVAlign(gtk.AlignStart)
 	e.placeholder.SetCanTarget(false)
@@ -97,6 +98,11 @@ func newCustomCSSEditor(sc *settingsCtx) *customCSSEditor {
 
 	btns := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	e.save = gtk.NewButtonWithLabel(i18n.T(customCSSSave))
+	// At large text scales the action row can be wider than the settings pane.
+	if label, ok := e.save.Child().(*gtk.Label); ok {
+		label.SetWrap(true)
+		label.SetJustify(gtk.JustifyCenter)
+	}
 	e.save.AddCSSClass("customcss-save")
 	e.save.ConnectClicked(e.Save)
 	e.revert = gtk.NewButtonWithLabel(i18n.T(customCSSRevert))

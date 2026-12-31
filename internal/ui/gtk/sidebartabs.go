@@ -192,7 +192,7 @@ func (s *Sidebar) showTab(id string, pill *gtk.Button) {
 	s.updateNumberAction()
 	title := next.button.TooltipText()
 	if id == tabChats {
-		title = i18n.T("WhatsApp")
+		title = appName
 	}
 	s.title.SetText(title)
 	s.newChat.SetVisible(id == tabChats)
