@@ -7,6 +7,8 @@ package gtkui
 import (
 	"testing"
 
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -34,6 +36,30 @@ func TestCallNewsUnderADialog(t *testing.T) {
 		}),
 		uiStep{"he gave up", func(u *ui) bool { return callCtlOf(u.c.host()).call.Second == nil }},
 		second("b2", callTestBob), rings("b2"), toast(""),
+	)...)
+}
+
+// The scrim of the dialog does not dim the toast.
+func TestToastOverADialog(t *testing.T) {
+	b, _, _ := linkTestSetup(t)
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		camDo("twice", func(u *ui) {
+			for range 2 {
+				d := openNewCallLink(u.c.host())
+				above := false
+				for w := d.modal.scrim.NextSibling(); w != nil; w = gtk.BaseWidget(w).NextSibling() {
+					above = above || pollSameWidget(w, u.toastBox)
+				}
+				if !above {
+					failf("the toast is under the dialog")
+				}
+				d.modal.close()
+				if !pollSameWidget(u.toastBox.Parent(), u.surface) || !u.toastBox.CanFocus() {
+					failf("the toast is not as before")
+				}
+			}
+		}),
 	)...)
 }
 

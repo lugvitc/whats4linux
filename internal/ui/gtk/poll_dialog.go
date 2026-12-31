@@ -127,6 +127,9 @@ func pollShowModal(h *Host, class string, card gtk.Widgetter, onClose func()) *p
 		w.SetCanFocus(false)
 	}
 	ov.AddOverlay(m.scrim)
+	if h.u != nil && h.u.toastBox != nil && pollSameWidget(ov, h.u.surface) {
+		h.u.toastBox.InsertAfter(ov, m.scrim) // what it says is news to who is in the dialog
+	}
 	st.modal = m
 	return m
 }
