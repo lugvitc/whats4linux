@@ -279,6 +279,16 @@ func TestLinkRefusals(t *testing.T) {
 			t.Errorf("code %s left something behind", code)
 		}
 	}
+	for _, code := range []string{"0", "207"} { // no refusals
+		s := linkTestInstall(t)
+		m, _, _ := linkTestManager(t)
+		s.answer = func(what string) (*waBinary.Node, error) {
+			return &waBinary.Node{Tag: "ack", Attrs: waBinary.Attrs{"error": code}, Content: []waBinary.Node{{Tag: what}}}, nil
+		}
+		if _, err := m.Link(t.Context(), linkTestToken, false); err != nil {
+			t.Errorf("code %s: %v", code, err)
+		}
+	}
 	s := linkTestInstall(t)
 	m, _, _ := linkTestManager(t)
 	s.answer = func(what string) (*waBinary.Node, error) { return &waBinary.Node{Tag: "ack"}, nil }
@@ -449,7 +459,10 @@ func TestJoinLinkFails(t *testing.T) {
 	for name, c := range map[string]struct{ err, want error }{
 		"refused": {boom, ErrLinkRefused},
 		"offline": {whatsmeow.ErrNotConnected, whatsmeow.ErrNotConnected},
-		"over":    {errors.New("meowcaller: call ended before link join completed"), ErrLinkOver},
+		"over":    {fmt.Errorf("replay: %w", meowcaller.ErrCallLinkJoinEnded), ErrLinkOver},
+		"unknown": {&meowcaller.CallLinkRefusedError{Request: "link_join", Code: "404"}, ErrLinkUnknown},
+		"full":    {fmt.Errorf("join: %w", &meowcaller.CallLinkRefusedError{Request: "link_join", Code: "428"}), ErrLinkFull},
+		"version": {&meowcaller.CallLinkRefusedError{Request: "link_join", Code: "427"}, ErrLinkRefused},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := linkTestInstall(t)

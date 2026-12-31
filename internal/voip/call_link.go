@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"slices"
-	"strings"
 	"time"
 
 	meowcaller "github.com/purpshell/meowcaller"
@@ -150,7 +149,9 @@ func (m *Manager) ask(ctx context.Context, what string, build func(id string) (w
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
-	if code := ack.AttrGetter().OptionalString("error"); code != "" {
+	switch code := ack.AttrGetter().OptionalString("error"); code {
+	case "", "0", "207": // not a refusal, as in the library
+	default:
 		log.Printf("voip: WhatsApp refused %s (%s)", what, code)
 		return nil, fmt.Errorf("%w (%s %s)", linkRefusal(code), what, code)
 	}
@@ -285,12 +286,16 @@ func (m *Manager) dialLink(ctx context.Context, token string, video bool) (*meow
 		return call, nil
 	case wait.Err() != nil, errors.Is(err, whatsmeow.ErrNotConnected):
 		return nil, fmt.Errorf("link_join: %w", err)
-	case strings.Contains(err.Error(), "call ended before link join completed"): // the library has no error value for it
+	case errors.Is(err, meowcaller.ErrCallLinkJoinEnded):
 		log.Print("voip: the call ended while we joined it by its link")
 		return nil, fmt.Errorf("%w: %w", ErrLinkOver, err)
 	}
 	log.Printf("voip: joining by link failed: %v", err)
-	return nil, fmt.Errorf("%w: %w", ErrLinkRefused, err)
+	why := ErrLinkRefused
+	if refused := (*meowcaller.CallLinkRefusedError)(nil); errors.As(err, &refused) {
+		why = linkRefusal(refused.Code)
+	}
+	return nil, fmt.Errorf("%w: %w", why, err)
 }
 
 // letIn opens the microphone and the speaker of a call that we joined by its
