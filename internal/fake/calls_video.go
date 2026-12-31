@@ -125,6 +125,10 @@ func (b *Backend) SetCallCamera(on bool) error {
 		b.mu.Unlock()
 		return errCallOver
 	}
+	if behind, err := b.cameraBehindScreenLocked(on); behind {
+		b.mu.Unlock()
+		return err
+	}
 	if !on {
 		defer b.mu.Unlock()
 		if b.closeCameraLocked(errCameraOff) {

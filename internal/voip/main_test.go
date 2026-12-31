@@ -20,6 +20,7 @@ func TestMain(m *testing.M) {
 	openMicFn = func(string) (meowcaller.AudioSource, error) { return nil, errRealDevice }
 	openSpeakerFn = func(string) (meowcaller.AudioSink, error) { return nil, errRealDevice }
 	v4l2System = v4l2Dirs{class: "/nonexistent", dev: "/nonexistent", caps: func(string) (v4l2Caps, error) { return 0, errRealDevice }}
+	chooseScreenFn = func(context.Context, bool) (screenSource, error) { return nil, errRealDevice }
 	_ = os.Setenv("W4L_CAMERA_DEVICE", "/nonexistent")
 	os.Exit(m.Run())
 }

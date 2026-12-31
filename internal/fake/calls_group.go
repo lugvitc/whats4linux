@@ -232,7 +232,7 @@ func (b *Backend) setPersonLocked(i int, change func(*model.CallPerson)) {
 	was := p.Video
 	change(p)
 	if p.State != model.CallPersonJoined {
-		p.Video, p.HandRaised = false, false
+		p.Video, p.HandRaised, p.Sharing = false, false, false
 	}
 	p.VideoError = p.Video && b.noDecoder
 	p.VideoWaits = p.Video && (p.VideoWaits || !was)

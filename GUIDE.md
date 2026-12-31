@@ -357,6 +357,24 @@ Video needs FFmpeg on `PATH`. Without it, or if the camera cannot be used, the
 card says so and the call goes on. On Linux, `W4L_CAMERA_DEVICE=/dev/video2`
 picks another camera.
 
+### Sharing your screen
+
+Press **Share screen** in the card of a connected call. On Linux your desktop
+asks what to show, a window or a whole screen; if it has no such dialog, and on
+Windows, Whats4Linux asks before it shows the whole screen. In a voice call the
+other person is asked to switch to video first. A group voice call has no
+pictures, so nothing can be shared there.
+
+The others see your screen in place of your camera, up to 1280×720. All the
+while the card says **Others in the call can see your screen**, also above
+Settings and other full pages. **Stop sharing your screen**, your desktop's own
+control or hanging up ends it, and your camera is on again if it was before.
+
+On Wayland this needs the desktop portal and the PipeWire plugin for GStreamer
+(`gst-plugin-pipewire` on Arch Linux, `gstreamer1.0-pipewire` and
+`gstreamer1.0-tools` on Debian and Ubuntu, `pipewire-gstreamer` on Fedora). The
+AppImage uses the ones that are installed on your computer.
+
 ### Voice chats
 
 Press **Voice chat** in the header of a group to start one. Nobody's phone

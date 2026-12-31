@@ -175,6 +175,7 @@ func (b *Backend) callFrom(info voip.Info) model.Call {
 	if info.Second != nil {
 		c.Second = b.secondCall(*info.Second)
 	}
+	c.Sharing, c.PeerSharing = info.Sharing, info.PeerSharing
 	if info.Group != nil {
 		c.Group = b.callGroup(info)
 		if info.Group.JID != "" {

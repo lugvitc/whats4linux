@@ -7,6 +7,7 @@ package gtkui
 
 import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -70,6 +71,7 @@ func newCallExtras(h *Host) *callExtras {
 		l.AddCSSClass("call-extra-line")
 		l.SetXAlign(0)
 		l.SetWrap(true)
+		l.SetWrapMode(pango.WrapWordChar) // a long name must not widen the sidebar
 		l.SetVisible(false)
 		x.labels = append(x.labels, l)
 		x.lines.Append(l)

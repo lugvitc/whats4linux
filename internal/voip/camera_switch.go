@@ -34,8 +34,8 @@ func (m *Manager) SetCameraDevice(id string) {
 		return
 	}
 	m.camera = nil
-	next := m.wantCameraLocked(old.call) // it waits for old to close its device
-	next.asked, next.before = old.asked, old.released
+	next := m.wantCameraLocked(old.call) // it waits for old, the last one, to close its device
+	next.asked = old.asked
 	if m.cameraLive == old {
 		m.cameraLive = next // the user's camera stays on, as far as they see
 	}

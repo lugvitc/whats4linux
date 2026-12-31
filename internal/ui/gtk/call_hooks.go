@@ -224,6 +224,9 @@ type callCtl struct {
 
 	missed   map[string]callMissedNote // by chat: the shown notifications about missed calls (call_missed.go)
 	missedID string                    // the last missed call
+
+	screen     callScreen      // our shared screen (call_screen.go)
+	screenPill *callCameraPill // says so over a page that covers the card
 }
 
 var callCtls = map[*Host]*callCtl{}
@@ -257,6 +260,7 @@ func (ctl *callCtl) apply(c model.Call) {
 	}
 	ctl.call = c
 	ctl.cam = ctl.cam.track(c)
+	ctl.followScreen(c)
 	if ctl.pendID == c.ID && !callInProgress(c) {
 		ctl.clearPending() // ended before the picks were used
 	}
@@ -386,6 +390,7 @@ func (ctl *callCtl) reset() {
 	ctl.clearPending()
 	ctl.cam = callCamera{}
 	ctl.voice.open, ctl.voice.asking = nil, ""
+	ctl.resetScreen()
 	ctl.call = model.Call{State: model.CallStateIdle}
 	ctl.shown = ctl.call
 	ctl.pausedFor, ctl.activeID, ctl.ringOver, ctl.reasonFor = "", "", "", ""

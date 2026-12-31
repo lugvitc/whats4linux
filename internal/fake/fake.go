@@ -95,6 +95,8 @@ type Backend struct {
 	editErr    error                    // FailEdits: EditMessage fails after its update
 	starredAt  map[msgKey]time.Time     // when each starred message was starred
 	search     searchState              // message search switches and sender aliases (search.go)
+
+	screenState // shared screens in the current call (calls_screen.go)
 }
 
 var _ model.Backend = (*Backend)(nil)

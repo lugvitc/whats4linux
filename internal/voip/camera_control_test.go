@@ -978,3 +978,42 @@ func TestNotificationsInOrder(t *testing.T) {
 	}
 	m.endCall(call)
 }
+
+// Whoever turns the camera off is not kept waiting by a later "on", but only as
+// long as the device takes to close.
+func TestCameraOffDoesNotWaitForTheNextRun(t *testing.T) {
+	s := voipTestInstall(t)
+	m, _ := cameraTestConnected(t, s, true)
+	first := s.camera(t, 0)
+	first.hold = make(chan struct{})
+	offs := []<-chan error{setCamera(m, false)}
+	<-first.closing
+	var ons []<-chan error
+	for range 20 {
+		m.mu.Lock()
+		last := m.camera
+		m.mu.Unlock()
+		ons = append(ons, setCamera(m, true))
+		voipTestWait(t, "another run", func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.camera != last })
+		offs = append(offs, setCamera(m, false))
+		voipTestWait(t, "stopped", func() bool { m.mu.Lock(); defer m.mu.Unlock(); return !m.cameraWantedLocked() })
+	}
+	on := setCamera(m, true)
+	time.Sleep(20 * time.Millisecond)
+	for _, off := range offs {
+		if len(off) != 0 {
+			t.Fatal("off returned while the device is open")
+		}
+	}
+	close(first.hold)
+	voipTestWait(t, "camera open", func() bool { n, _ := s.opens(); return n == 2 })
+	s.camera(t, 1).push("me")
+	wantResult(t, "on", on, nil)
+	for _, off := range offs {
+		wantResult(t, "off", off, nil)
+	}
+	for _, on := range ons {
+		wantResult(t, "on, called off", on, ErrCameraOff)
+	}
+	wantCamera(t, m, true, false)
+}
