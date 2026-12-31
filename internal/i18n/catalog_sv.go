@@ -36,6 +36,7 @@ func init() {
 		"%s and %d other contact\u0000%s and %d other contacts": "%s och %d annan kontakt\u0000%s och %d andra kontakter",
 		"%s followers":                                          "%s följare",
 		"%s invites you to the voice chat":                      "%s bjuder in dig till röstchatten",
+		"%s is on hold":                                         "%s har parkerat samtalet",
 		"%s joined the call":                                    "%s gick med i samtalet",
 		"%s left the call":                                      "%s lämnade samtalet",
 		"%s member\u0000%s members":                             "%s medlem\u0000%s medlemmar",

@@ -49,6 +49,18 @@ func (b *Backend) SimulatePersonMuted(id string, muted bool) {
 	b.setCallLocked(b.call.State)
 }
 
+// SimulateOnHold has the other side of the active call between two put it on
+// hold, or take it up again.
+func (b *Backend) SimulateOnHold(held bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || b.call.State != model.CallStateActive || b.call.Group != nil {
+		return
+	}
+	b.call.PeerOnHold = held
+	b.setCallLocked(b.call.State)
+}
+
 // SimulateSpeaking has ids speak from now on, whenever they are in the call and
 // not muted; without any it is quiet.
 func (b *Backend) SimulateSpeaking(ids ...string) {

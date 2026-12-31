@@ -54,6 +54,10 @@ func statusShots() []statusShot {
 		{name: "5-long-name-muted", call: two(func(c *model.Call) {
 			c.PeerMuted, c.Name, c.PeerJID, c.ChatJID = true, long, "4917055@s.whatsapp.net", "4917055@s.whatsapp.net"
 		})},
+		{name: "5b-on-hold", call: two(func(c *model.Call) { c.PeerOnHold = true })},
+		{name: "5c-on-hold-long", call: two(func(c *model.Call) {
+			c.PeerOnHold, c.Name, c.PeerJID, c.ChatJID = true, long, "4917055@s.whatsapp.net", "4917055@s.whatsapp.net"
+		})},
 		{name: "6-group-list", call: group(false, model.CallQualitySilent), speaking: []string{"Ana", "Dov"}, list: true},
 		{name: "7-group-tiles", call: group(true, ""), speaking: []string{"Ana"}},
 		{name: "8-group-tiles-list", call: group(true, model.CallQualityWeak), speaking: []string{"Ana", "Dov"}, list: true},

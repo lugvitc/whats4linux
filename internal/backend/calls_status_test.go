@@ -9,8 +9,8 @@ import (
 
 func TestCallStatusReachesTheUI(t *testing.T) {
 	b := groupCallBackend(t)
-	c := b.callFrom(voip.Info{ID: "s", Peer: dm, ChatJID: dm, State: model.CallStateActive, Quality: voip.QualityWeak, PeerMuted: true})
-	if c.Quality != model.CallQualityWeak || !c.PeerMuted {
+	c := b.callFrom(voip.Info{ID: "s", Peer: dm, ChatJID: dm, State: model.CallStateActive, Quality: voip.QualityWeak, PeerMuted: true, PeerOnHold: true})
+	if c.Quality != model.CallQualityWeak || !c.PeerMuted || !c.PeerOnHold {
 		t.Errorf("%+v", c)
 	}
 	c = b.callFrom(voip.Info{ID: "g", Peer: dm, ChatJID: group, State: model.CallStateActive, Group: &voip.Group{JID: group, People: []voip.Person{

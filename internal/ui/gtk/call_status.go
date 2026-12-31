@@ -18,6 +18,12 @@ const callVoicePoll = 200 * time.Millisecond
 
 func registerCallStatus() {
 	registerCallLine(CallLine{ID: "quality", Order: 10, Text: func(_ *Host, c model.Call) (string, bool) { return callQualityText(c), true }})
+	registerCallLine(CallLine{ID: "hold", Order: 11, Text: func(h *Host, c model.Call) (string, bool) {
+		if !c.PeerOnHold || c.State != model.CallStateActive {
+			return "", false
+		}
+		return i18n.Tf("%s is on hold", callDisplayName(c, callChatName(h, c))), false
+	}})
 }
 
 // callQualityText says what is wrong with what we receive, "" for nothing.

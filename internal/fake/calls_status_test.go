@@ -45,8 +45,9 @@ func TestSimulateCallStatus(t *testing.T) {
 	b := newMB(t, "m6")
 	b.SimulateCallQuality(model.CallQualityWeak) // no call
 	b.SimulatePersonMuted(AliceChatID, true)
+	b.SimulateOnHold(true)
 	b.SimulateSpeaking(AliceChatID, "nobody")
-	if c := b.CurrentCall(); c.Quality != "" || c.PeerMuted || b.CallSpeaking() != nil {
+	if c := b.CurrentCall(); c.Quality != "" || c.PeerMuted || c.PeerOnHold || b.CallSpeaking() != nil {
 		t.Fatalf("%+v speaks %v", c, b.CallSpeaking())
 	}
 	b.SimulateIncomingCall(AliceChatID)
@@ -60,6 +61,10 @@ func TestSimulateCallStatus(t *testing.T) {
 	if got := b.CallSpeaking(); !slices.Equal(got, []string{AliceChatID}) {
 		t.Errorf("speaks %v", got)
 	}
+	b.SimulateOnHold(true)
+	callUntil(t, b, func(c model.Call) bool { return c.PeerOnHold })
+	b.SimulateOnHold(false)
+	callUntil(t, b, func(c model.Call) bool { return !c.PeerOnHold })
 	b.SimulatePersonMuted("nobody", true)
 	b.SimulatePersonMuted(AliceChatID, true)
 	b.SimulateCallQuality(model.CallQualityWeak)

@@ -41,6 +41,8 @@ type Info struct {
 	// constants beside it.
 	Quality   string `json:"quality"`
 	PeerMuted bool   `json:"peer_muted"` // in a call between two; else Person.Muted
+	// PeerOnHold: in a call between two, they put it on hold.
+	PeerOnHold bool `json:"peer_on_hold"`
 	// Group is set in a group call only. There VideoActive says that at least
 	// one camera is on, and VideoError nothing: see Person.
 	Group *Group `json:"group"`
@@ -725,7 +727,8 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 	// The library reports the people it knows of right here, before this
 	// returns: waiting for started would be waiting for ourselves.
 	call.OnGroupState(func(st meowcaller.GroupCallState) { m.onGroupState(call, st) })
-	watchMutesFn(call, func(who types.JID, muted bool) { m.onMuted(call, who, muted) })
+	watchMutesFn(call, func(who types.JID, muted bool) { m.onFlag(call, &m.status.mutes, who, muted) })
+	watchHoldsFn(call, func(who types.JID, held bool) { m.onFlag(call, &m.status.holds, who, held) })
 	call.OnEnd(func(reason string) {
 		log.Printf("voip: call %s ended: %s", call.ID(), reason)
 		m.noteEndReason(call, reason)

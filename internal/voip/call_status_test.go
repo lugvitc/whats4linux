@@ -170,6 +170,7 @@ type statusTestSeams struct {
 	stats  meowcaller.MediaStats
 	levels map[types.JID]float32
 	mute   func(types.JID, bool)
+	hold   func(types.JID, bool)
 }
 
 func (s *statusTestSeams) set(f func()) { s.mu.Lock(); defer s.mu.Unlock(); f() }
@@ -178,11 +179,12 @@ func statusTestInstall(t *testing.T) *statusTestSeams {
 	t.Helper()
 	groupTestInstall(t)
 	s := &statusTestSeams{}
-	pStats, pLevels, pMute := callStatsFn, callLevelsFn, watchMutesFn
-	t.Cleanup(func() { callStatsFn, callLevelsFn, watchMutesFn = pStats, pLevels, pMute })
+	pStats, pLevels, pMute, pHold := callStatsFn, callLevelsFn, watchMutesFn, watchHoldsFn
+	t.Cleanup(func() { callStatsFn, callLevelsFn, watchMutesFn, watchHoldsFn = pStats, pLevels, pMute, pHold })
 	callStatsFn = func(*meowcaller.Call) meowcaller.MediaStats { s.mu.Lock(); defer s.mu.Unlock(); return s.stats }
 	callLevelsFn = func(*meowcaller.Call) map[types.JID]float32 { s.mu.Lock(); defer s.mu.Unlock(); return s.levels }
 	watchMutesFn = func(_ *meowcaller.Call, fn func(types.JID, bool)) { s.set(func() { s.mute = fn }) }
+	watchHoldsFn = func(_ *meowcaller.Call, fn func(types.JID, bool)) { s.set(func() { s.hold = fn }) }
 	return s
 }
 
@@ -253,6 +255,52 @@ func TestPeopleMuted(t *testing.T) {
 	m.onGroupState(m.call, groupTestState(2, groupTestAna, "connected", groupTestCem, "connected"))
 	if got := muted(); !slices.Equal(got, []string{groupTestCem}) {
 		t.Errorf("after joining %q", got)
+	}
+}
+
+// Nobody is to be heard from a phone that holds the call.
+func TestOnHold(t *testing.T) {
+	s := statusTestInstall(t)
+	m, states := groupTestManager(), &missedTestStates{}
+	m.SetOnChange(states.add)
+	expect := func(name string, want hearing) {
+		t.Helper()
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if got := m.hearingLocked(); got != want {
+			t.Errorf("%s: %d, want %d", name, got, want)
+		}
+	}
+	ana, ben := statusTestJID(groupTestAna), statusTestJID(groupTestBen)
+	call := missedTestCall(missedTestID)
+	if err := m.adopt(call, "outgoing", groupTestAna); err != nil {
+		t.Fatal(err)
+	}
+	s.hold(ana, true)
+	expect("on hold, not told of the microphone", hearNobody)
+	s.mute(ana, false)
+	expect("on hold", hearNobody)
+	if !states.last().PeerOnHold || states.last().PeerMuted {
+		t.Errorf("%+v", states.last())
+	}
+	s.hold(ana, false)
+	expect("taken up again", hearSomebody)
+	if states.last().PeerOnHold {
+		t.Errorf("%+v", states.last())
+	}
+	missedTestEnd(call, "")
+
+	statusTestGroup(groupTestAna, "connected", groupTestBen, "connected")
+	if err := m.adopt(missedTestCall("group"), "incoming", groupTestJID); err != nil {
+		t.Fatal(err)
+	}
+	s.mute(ana, false)
+	s.mute(ben, true)
+	expect("group", hearSomebody)
+	s.hold(ana, true)
+	expect("group, the only one to hear holds", hearNobody)
+	if m.Info().PeerOnHold {
+		t.Error("a group has no other side")
 	}
 }
 

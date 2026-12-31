@@ -125,6 +125,17 @@ func TestCallVoices(t *testing.T) {
 			return true
 		}},
 		want("and unmute", true, "c1!"),
+		emit(with(call, func(c *model.Call) { c.PeerOnHold = true })),
+		uiStep{"on hold", func(*ui) bool {
+			if !slices.Contains(*said, "Alice is on hold") {
+				return false
+			}
+			i := slices.IndexFunc(extensions.callLines, func(l CallLine) bool { return l.ID == "hold" })
+			if l := o.extras.labels[i]; !l.Visible() || l.HasCSSClass("warn") {
+				failf("visible %v, warns %v", l.Visible(), l.HasCSSClass("warn"))
+			}
+			return true
+		}},
 		uiStep{"covered", func(*ui) bool {
 			o.root.SetVisible(false) // unmapped, like under a page
 			if s.every(callVoicePoll) != 0 || o.voices.stopPoll != nil || o.voices.card.ring.HasCSSClass("speaking") {

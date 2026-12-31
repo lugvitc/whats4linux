@@ -58,12 +58,14 @@ var (
 	callStatsFn  = func(c *meowcaller.Call) meowcaller.MediaStats { return c.MediaStats() }
 	callLevelsFn = func(c *meowcaller.Call) map[types.JID]float32 { return c.AudioLevels() }
 	watchMutesFn = func(c *meowcaller.Call, fn func(who types.JID, muted bool)) { c.OnParticipantMute(fn) }
+	watchHoldsFn = func(c *meowcaller.Call, fn func(who types.JID, held bool)) { c.OnHold(fn) }
 )
 
 // callStatus is the current call's (guarded by Manager.mu).
 type callStatus struct {
 	quality string
-	mutes   map[string]bool      // whose microphone we were told about, by Person.JID
+	mutes   personFlags          // whose microphone we were told about
+	holds   personFlags          // who put the call on hold, or took it up again
 	spoke   map[string]time.Time // when they were last heard speaking
 	stop    chan struct{}        // ends the quality watch (nil: it does not run)
 }
@@ -76,28 +78,32 @@ func (s *callStatus) clear() {
 	*s = callStatus{}
 }
 
-// peer says whether the other side of a call between two is muted, and whether
-// we were told.
-func (s *callStatus) peer() (muted, told bool) {
-	for _, m := range s.mutes {
-		muted, told = muted || m, true
+// personFlags is what people in the call told us of themselves, by Person.JID.
+type personFlags map[string]bool
+
+// peer is the flag of the other side in a call between two, and whether we were
+// told.
+func (f personFlags) peer() (on, told bool) {
+	for _, x := range f {
+		on, told = on || x, true
 	}
-	return muted, told
+	return on, told
 }
 
-// onMuted: somebody in the call muted or unmuted themselves.
-func (m *Manager) onMuted(call *meowcaller.Call, who types.JID, muted bool) {
+// onFlag: somebody in the call told us that flags, one of m.status, is on or
+// off for them.
+func (m *Manager) onFlag(call *meowcaller.Call, flags *personFlags, who types.JID, on bool) {
 	id := who.ToNonAD().String()
 	m.mu.Lock()
 	if m.call != call {
 		m.mu.Unlock()
 		return
 	}
-	news := m.status.mutes[id] != muted
-	if m.status.mutes == nil {
-		m.status.mutes = map[string]bool{}
+	news := (*flags)[id] != on
+	if *flags == nil {
+		*flags = personFlags{}
 	}
-	m.status.mutes[id] = muted
+	(*flags)[id] = on
 	m.mu.Unlock()
 	if news {
 		m.notify()
@@ -108,7 +114,8 @@ func (m *Manager) onMuted(call *meowcaller.Call, who types.JID, muted bool) {
 func (m *Manager) addStatusLocked(info *Info) {
 	info.Quality = m.status.quality
 	if info.Group == nil {
-		info.PeerMuted, _ = m.status.peer()
+		info.PeerMuted, _ = m.status.mutes.peer()
+		info.PeerOnHold, _ = m.status.holds.peer()
 		return
 	}
 	for i := range info.Group.People {
@@ -121,29 +128,31 @@ func (m *Manager) addStatusLocked(info *Info) {
 type hearing int
 
 const (
-	hearNobody  hearing = iota // all are muted, or nobody is there
+	hearNobody  hearing = iota // all are muted or hold the call, or nobody is there
 	hearPerhaps                // we were not told that they are muted
 	hearSomebody
 )
 
 func (m *Manager) hearingLocked() hearing {
-	of := func(muted, told bool) hearing {
+	of := func(held, muted, told bool) hearing {
 		switch {
+		case held || muted:
+			return hearNobody
 		case !told:
 			return hearPerhaps
-		case muted:
-			return hearNobody
 		}
 		return hearSomebody
 	}
 	if m.group == nil {
-		return of(m.status.peer())
+		held, _ := m.status.holds.peer()
+		muted, told := m.status.mutes.peer()
+		return of(held, muted, told)
 	}
 	all := hearNobody
 	for _, p := range m.group.people {
 		if p.State == PersonJoined {
 			muted, told := m.status.mutes[p.JID]
-			all = max(all, of(muted, told))
+			all = max(all, of(m.status.holds[p.JID], muted, told))
 		}
 	}
 	return all
@@ -277,7 +286,7 @@ func (m *Manager) speakingAt(now time.Time) []string {
 	}
 	m.status.hear(now, levels)
 	if m.group == nil {
-		if muted, _ := m.status.peer(); muted || len(m.status.spoke) == 0 {
+		if muted, _ := m.status.mutes.peer(); muted || len(m.status.spoke) == 0 {
 			return nil
 		}
 		return []string{cmp.Or(m.peer, call.Peer().String())}
