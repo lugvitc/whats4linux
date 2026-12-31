@@ -19,6 +19,11 @@ var mu sync.Mutex
 // received before the menu exists aren't lost.
 var notifStateCh = make(chan bool, 8)
 
+// windowVisibleCh carries the main window's state pushed by the app. The
+// window also changes without the tray (its close button, a second start), so
+// the menu follows these reports and never its own clicks.
+var windowVisibleCh = make(chan bool, 8)
+
 func connectSocket() error {
 	c, err := net.Dial("unix", socket.HelperPath())
 	if err != nil {
@@ -39,14 +44,12 @@ func readCommands() error {
 				fmt.Println("Received shutdown command from Whats4Linux, exiting systray.")
 				systray.Quit()
 				os.Exit(0)
-			case "notifications_state:on":
-				pushNotifState(true)
-			case "notifications_state:off":
-				pushNotifState(false)
 			case "":
 				// ignore empty keep-alive lines
 			default:
-				fmt.Println("Unknown command from Whats4Linux:", msg)
+				if !handleState(msg) {
+					fmt.Println("Unknown command from Whats4Linux:", msg)
+				}
 			}
 		}
 		if err := scanner.Err(); err != nil {
@@ -58,22 +61,46 @@ func readCommands() error {
 		if err := connectSocket(); err != nil {
 			return err
 		}
-		// Re-sync the checkbox after reconnecting.
-		sendCommand("get_notifications_state")
+		askStates()
 	}
 }
 
-// pushNotifState queues a state for the checkbox without ever blocking the
-// socket read loop: if the buffer is full (menu not ready yet), the oldest
-// state is dropped so the latest always wins.
-func pushNotifState(enabled bool) {
+// askStates asks the app for the states the menu shows, so it is right from
+// the start and after reconnecting.
+func askStates() {
+	sendCommand("get_notifications_state")
+	sendCommand(socket.CmdGetWindowState)
+}
+
+// handleState queues a state pushed by the app for the menu; it reports
+// whether msg was one.
+func handleState(msg string) bool {
+	if visible, ok := socket.ParseWindowState(msg); ok {
+		pushLatest(windowVisibleCh, visible)
+		return true
+	}
+	switch msg {
+	case "notifications_state:on":
+		pushLatest(notifStateCh, true)
+	case "notifications_state:off":
+		pushLatest(notifStateCh, false)
+	default:
+		return false
+	}
+	return true
+}
+
+// pushLatest queues a state for the menu without ever blocking the socket
+// read loop: if the buffer is full (menu not ready yet), the oldest state is
+// dropped so the latest always wins.
+func pushLatest(ch chan bool, state bool) {
 	for {
 		select {
-		case notifStateCh <- enabled:
+		case ch <- state:
 			return
 		default:
 			select {
-			case <-notifStateCh:
+			case <-ch:
 			default:
 			}
 		}
@@ -98,19 +125,17 @@ func main() {
 			os.Exit(0)
 			return
 		}
-		// Ask for the current notification switch so the checkbox starts in
-		// the right state.
-		sendCommand("get_notifications_state")
+		askStates()
 		if err := readCommands(); err != nil {
 			fmt.Println("Error reading commands from Whats4Linux:", err)
 			os.Exit(0)
 			return
 		}
 	}()
+	setName("Whats4Linux")
 	systray.Run(func() {
 		systray.SetTemplateIcon(icon, icon)
-		systray.SetTitle("Whats4Linux")
-		systray.SetTooltip("Whats4Linux")
+		systray.SetTooltip("Whats4Linux") // not drawn on Linux: setName
 		mQuitOrig := systray.AddMenuItem("Quit", "Quit the whole app")
 		go func() {
 			<-mQuitOrig.ClickedCh
@@ -126,17 +151,24 @@ func main() {
 		go func() {
 			for {
 				<-mHide.ClickedCh
-				mShow.Show()
-				mHide.Hide()
 				sendCommand("hide")
 			}
 		}()
 		go func() {
 			for {
 				<-mShow.ClickedCh
-				mHide.Show()
-				mShow.Hide()
 				sendCommand("show")
+			}
+		}()
+		go func() {
+			for visible := range windowVisibleCh {
+				if visible {
+					mHide.Show()
+					mShow.Hide()
+				} else {
+					mShow.Show()
+					mHide.Hide()
+				}
 			}
 		}()
 		// Checkbox mirroring the app's global notification switch. The app is
