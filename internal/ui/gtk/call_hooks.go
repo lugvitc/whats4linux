@@ -9,6 +9,7 @@ package gtkui
 import (
 	"errors"
 	"log"
+	"reflect"
 	"strings"
 	"time"
 
@@ -66,6 +67,12 @@ func registerCallExtensions() {
 	registerEventHandler(model.EventCall, "call-notify", func(h *Host, ev model.Event) {
 		if ctl := callCtls[h]; ctl != nil && ev.Call != nil {
 			ctl.updateNotification(*ev.Call)
+		}
+	})
+	// It also stands for events that were too many, an EventCall among them.
+	registerEventHandler(model.EventChatListRefresh, "call-state", func(h *Host, _ model.Event) {
+		if ctl := callCtls[h]; ctl != nil {
+			ctl.catchUp()
 		}
 	})
 	registerMissedCalls()
@@ -728,19 +735,24 @@ func callStartup(h *Host) {
 	if app := callApp(h); app != nil {
 		app.ConnectShutdown(ctl.shutdown)
 	}
-	cs := callService(h)
-	if cs == nil {
+	ctl.catchUp()
+}
+
+// catchUp asks for the current call and has everything follow it as if an
+// EventCall had come. Main thread.
+func (ctl *callCtl) catchUp() {
+	cs := callService(ctl.h)
+	if cs == nil || ctl.down {
 		return
 	}
 	seq, gen := ctl.seq, ctl.gen
 	go func() {
 		c := cs.CurrentCall()
-		hostPost(h)(func() {
-			if ctl.seq != seq || ctl.gen != gen {
-				return // an event already brought newer state
+		hostPost(ctl.h)(func() {
+			if ctl.down || ctl.seq != seq || ctl.gen != gen || reflect.DeepEqual(c, ctl.call) {
+				return // an event already brought newer state, or nothing is new
 			}
-			ctl.apply(c)
-			ctl.updateNotification(c)
+			ctl.h.u.handle(model.Event{Type: model.EventCall, Call: &c})
 		})
 	}()
 }

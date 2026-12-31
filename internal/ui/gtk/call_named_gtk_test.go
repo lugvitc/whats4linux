@@ -216,3 +216,70 @@ func TestCallOffOnlyThatCall(t *testing.T) {
 		}),
 	)...)
 }
+
+// So many events come at once that those of a call are lost. A refresh follows
+// them, and the card shows what is.
+func TestCallAfterLostEvents(t *testing.T) {
+	a, s, _ := addTestSetup(t)
+	b := &namedTestBackend{a}
+	refresh := func(u *ui) { b.events <- model.Event{Type: model.EventChatListRefresh} }
+	ctl := func(u *ui) *callCtl { return callCtlOf(u.c.host()) }
+	first := addTestCall(callTestRinging("first", callTestAlice))
+	next := callTestRinging("next", callTestBob)
+	var seq uint64
+	gate := make(chan struct{})
+	setGate := func(g chan struct{}) {
+		b.cmu.Lock()
+		b.curGate = g
+		b.cmu.Unlock()
+	}
+	runUISteps(t, b, Options{}, slices.Concat([]uiStep{stepLoaded}, addTestOpen(a, first), []uiStep{
+		camDo("it ends, and nobody says so", func(u *ui) {
+			b.becomes(model.Call{State: model.CallStateIdle})
+			refresh(u)
+		}),
+		uiStep{"the card is gone", func(u *ui) bool { return !callTestOverlay(u).root.Visible() }},
+		camDo("and what belonged to it", func(u *ui) {
+			if groupTestDialog(u) != nil {
+				failf("people can still be added")
+			}
+		}),
+		camDo("the next one rings, and nobody says so", func(u *ui) {
+			b.becomes(next)
+			refresh(u)
+		}),
+		uiStep{"it rings here", func(u *ui) bool {
+			return callTestOverlay(u).name.Text() == "Bob" && slices.Equal(callTestButtons(callTestOverlay(u)), []string{"Answer", "Reject"})
+		}},
+		camDo("as any other", func(u *ui) {
+			if !s.ringing || len(s.notes) != 1 || s.notes[0].CallID != "next" {
+				failf("ringing %v, notes %+v", s.ringing, s.notes)
+			}
+			seq = ctl(u).seq
+			refresh(u)
+		}),
+		uiStep{"nothing is new", func(u *ui) bool { return len(b.events) == 0 }},
+		camDo("a slow answer", func(u *ui) {
+			if ctl(u).seq != seq {
+				failf("the same state was applied again")
+			}
+			setGate(gate)
+			refresh(u)
+		}),
+		uiStep{"asked", func(u *ui) bool { return len(b.events) == 0 }},
+		camDo("an event is faster", func(u *ui) { b.emit(callTestWith(next, model.CallStateActive)) }),
+		uiStep{"answered", func(u *ui) bool { return ctl(u).call.State == model.CallStateActive }},
+		camDo("the answer is old", func(u *ui) {
+			b.becomes(next)
+			setGate(nil)
+			close(gate)
+		}),
+		uiStep{"settled", func(u *ui) bool { return true }},
+		uiStep{"the event counts", func(u *ui) bool {
+			if ctl(u).call.State != model.CallStateActive {
+				failf("%+v", ctl(u).call)
+			}
+			return true
+		}},
+	})...)
+}
