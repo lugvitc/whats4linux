@@ -205,6 +205,9 @@ type callCtl struct {
 	pausedFor string            // the call that paused media playback
 	activeID  string
 	activeAt  time.Time // when activeID became active (UI clock)
+
+	screen     callScreen      // our shared screen (call_screen.go)
+	screenPill *callCameraPill // says so over a page that covers the card
 }
 
 var callCtls = map[*Host]*callCtl{}
@@ -234,6 +237,7 @@ func (ctl *callCtl) apply(c model.Call) {
 	}
 	ctl.call = c
 	ctl.cam = ctl.cam.track(c)
+	ctl.followScreen(c)
 	if ctl.pendID == c.ID && !callInProgress(c) {
 		ctl.clearPending() // ended before the picks were used
 	}
@@ -353,6 +357,7 @@ func (ctl *callCtl) reset() {
 	ctl.busy, ctl.busyID, ctl.muteBusy, ctl.muteID, ctl.placing, ctl.handled = false, "", false, "", false, ""
 	ctl.clearPending()
 	ctl.cam = callCamera{}
+	ctl.resetScreen()
 	ctl.call = model.Call{State: model.CallStateIdle}
 	ctl.shown = ctl.call
 	ctl.pausedFor, ctl.activeID, ctl.ringOver, ctl.reasonFor = "", "", "", ""

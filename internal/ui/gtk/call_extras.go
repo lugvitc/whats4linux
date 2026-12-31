@@ -7,6 +7,7 @@ package gtkui
 
 import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -70,6 +71,7 @@ func newCallExtras(h *Host) *callExtras {
 		l.AddCSSClass("call-extra-line")
 		l.SetXAlign(0)
 		l.SetWrap(true)
+		l.SetWrapMode(pango.WrapWordChar) // a long name must not widen the sidebar
 		l.SetVisible(false)
 		x.labels = append(x.labels, l)
 		x.lines.Append(l)
@@ -124,11 +126,11 @@ func (x *callExtras) apply(c model.Call) []string {
 				on = visible && a.On != nil && a.On(x.h, c)
 			})
 		}
-		label := a.Label
+		label := i18n.T(a.Label)
 		if on && a.OnLabel != "" {
-			label = a.OnLabel
+			label = i18n.T(a.OnLabel)
 		}
-		if label = i18n.T(label); b.TooltipText() != label {
+		if b.TooltipText() != label {
 			b.SetTooltipText(label)
 			setAccessibleLabel(b, label)
 		}

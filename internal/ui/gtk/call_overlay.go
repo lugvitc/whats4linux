@@ -158,7 +158,7 @@ func (o *callOverlay) build() {
 	o.root.Append(lines)
 	o.extras = newCallExtras(o.h)
 	o.root.Append(o.extras.lines)
-	o.root.Append(o.extras.actions)
+	o.root.Append(newCallGiveWay(o.extras.actions))
 
 	// Two halves side by side, one under the other in a card too narrow for
 	// that (150 % text in a small window).
@@ -287,7 +287,8 @@ func (o *callOverlay) apply(c model.Call) {
 	o.mute.btn.SetSensitive(toggles && sensitive)
 	view := o.ctl.cameraView()
 	o.camera.btn.SetVisible(toggles && (c.Group == nil || c.Video)) // WhatsApp has no video in a group voice call
-	o.camera.btn.SetSensitive(sensitive || view.wanted())           // off works at any time
+	// Off works at any time; while the screen is shared it has the camera's place.
+	o.camera.btn.SetSensitive((sensitive || view.wanted()) && !c.Sharing)
 	o.camera.set(view.wanted(), view.button())
 	setClass(&o.camera.btn.Widget, "on", view.wanted())
 	news := o.cameraLine.set(view)
@@ -340,6 +341,7 @@ func (o *callOverlay) apply(c model.Call) {
 	for _, s := range o.extras.apply(c) {
 		callA11yAnnounce(o.root, s)
 	}
+	o.keepScreenButton()
 	if o.open && (c.InputID != o.devices.sel[0] || c.OutputID != o.devices.sel[1]) {
 		o.devices.sel = [2]string{c.InputID, c.OutputID}
 		o.devices.load()
@@ -373,6 +375,7 @@ func (o *callOverlay) setDevicesOpen(open bool) {
 		o.chevron.GrabFocus() // a device row is about to slide away
 	}
 	o.open = open
+	o.keepScreenButton()
 	if open {
 		o.people.setOpen(false)
 	}

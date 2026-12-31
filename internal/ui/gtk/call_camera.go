@@ -143,7 +143,7 @@ func (v callCameraView) button() string {
 // cameraView is what the card says about our camera now (cameraNone
 // without a backend that has one).
 func (ctl *callCtl) cameraView() callCameraView {
-	if ctl.cam.id != ctl.shown.ID || callVideoService(ctl.h) == nil {
+	if ctl.cam.id != ctl.shown.ID || callVideoService(ctl.h) == nil || ctl.shown.Sharing { // the screen has its place
 		return cameraNone
 	}
 	return ctl.cam.view(ctl.shown)
@@ -151,7 +151,7 @@ func (ctl *callCtl) cameraView() callCameraView {
 
 // toggleCamera is a click on the camera button.
 func (ctl *callCtl) toggleCamera() {
-	if ctl.down || !callMuteVisible(ctl.call) || ctl.cam.id != ctl.call.ID {
+	if ctl.down || !callMuteVisible(ctl.call) || ctl.cam.id != ctl.call.ID || ctl.call.Sharing {
 		return
 	}
 	now := callNow()
@@ -194,6 +194,7 @@ func (ctl *callCtl) cameraOn() {
 			case err == nil:
 				// The event that says so may still be on its way, or it broke since.
 				ctl.cam.auto = !ctl.call.CameraOn && !ctl.call.CameraError
+			case ctl.sharesScreen(ctl.call): // the screen took its place
 			case errors.Is(err, model.ErrUnsupported):
 				ctl.h.Toast(i18n.T("Calls aren't available"))
 			case isOffline(err):
@@ -370,18 +371,23 @@ type callCameraPill struct {
 }
 
 func newCallCameraPill(run func()) *callCameraPill {
+	return newCallPill(iconCamera, i18n.T("Turn off"), cameraLive.button(), run)
+}
+
+// newCallPill is such a note with one button: its text, and what it does.
+func newCallPill(icon iconDef, button, does string, run func()) *callCameraPill {
 	p := &callCameraPill{root: gtk.NewBox(gtk.OrientationHorizontal, 10), text: gtk.NewLabel("")}
 	p.root.AddCSSClass("call-camera-pill")
 	p.root.SetHAlign(gtk.AlignStart)
 	p.root.SetVAlign(gtk.AlignEnd)
 	p.root.SetVisible(false)
-	p.root.Append(newIcon(iconCamera, 16, "call-camera-icon"))
+	p.root.Append(newIcon(icon, 16, "call-camera-icon"))
 	p.root.Append(p.text)
-	off := gtk.NewButtonWithLabel(i18n.T("Turn off"))
+	off := gtk.NewButtonWithLabel(button)
 	off.AddCSSClass("call-button")
 	off.AddCSSClass("call-toggle")
-	off.SetTooltipText(cameraLive.button())
-	setAccessibleLabel(off, cameraLive.button())
+	off.SetTooltipText(does)
+	setAccessibleLabel(off, does)
 	off.ConnectClicked(run)
 	p.root.Append(off)
 	return p
@@ -390,6 +396,7 @@ func newCallCameraPill(run func()) *callCameraPill {
 // updatePill shows the pill while the camera is, or may be, open and a
 // full page covers the card.
 func (ctl *callCtl) updatePill() {
+	ctl.updateScreenPill()
 	if ctl.pill == nil {
 		return
 	}
@@ -410,6 +417,7 @@ func (ctl *callCtl) followCover() {
 	}
 	ctl.pill = newCallCameraPill(ctl.cameraOff)
 	ctl.h.u.surface.AddOverlay(ctl.pill.root)
+	ctl.addScreenPill()
 	for _, src := range coverSources(ctl.h) {
 		ctl.cover = append(ctl.cover, notifyHandle{src.obj, src.obj.NotifyProperty(src.prop, func() {
 			if ctl.overlay != nil {
@@ -425,5 +433,5 @@ func (ctl *callCtl) dropCover() {
 	for _, c := range ctl.cover {
 		c.obj.HandlerDisconnect(c.h)
 	}
-	ctl.cover, ctl.pill = nil, nil
+	ctl.cover, ctl.pill, ctl.screenPill = nil, nil, nil
 }
