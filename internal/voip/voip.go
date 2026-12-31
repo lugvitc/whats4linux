@@ -34,6 +34,9 @@ type Info struct {
 	// EndReason says why a call that we placed is over, if there is more to
 	// say than that: EndRefused and the constants beside it.
 	EndReason string `json:"end_reason"`
+	// EndedAt is when the call was over, by the server's clock; zero when it did
+	// not say.
+	EndedAt time.Time `json:"ended_at"`
 	// Group is set in a group call only. There VideoActive says that at least
 	// one camera is on, and VideoError nothing: see Person.
 	Group *Group `json:"group"`
@@ -83,6 +86,8 @@ type Manager struct {
 	answering  bool // the current call is being answered, or was
 	micFailed  bool // Info.MicError
 	endReason  string
+	endedAt    time.Time // Info.EndedAt
+	elsewhere  bool      // another device of ours took or declined the current call
 	// missed records that the current call was not answered.
 	missed func(reason string)
 	// micMu and speakerMu serialise the rewires of each device: two picks
@@ -561,6 +566,7 @@ func (m *Manager) clearLocked() *callMedia {
 	m.answering = false
 	m.micFailed = false
 	m.endReason = ""
+	m.endedAt, m.elsewhere = time.Time{}, false
 	m.missed = nil
 	m.player = nil
 	m.mic = nil
@@ -719,6 +725,7 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 		state := "ended"
 		if direction == "incoming" && !answered.Load() {
 			state = "missed"
+			m.noteMissed(call, reason)
 		}
 		endedAt := time.Now().Unix()
 		if why := m.ownEndReason(call); why != "" {
@@ -1004,6 +1011,7 @@ func (m *Manager) infoLocked(call *meowcaller.Call) Info {
 		VideoError:  m.videoFailed,
 		MicError:    m.micFailed,
 		EndReason:   m.endReason,
+		EndedAt:     m.endedAt,
 		Group:       group,
 	}
 }

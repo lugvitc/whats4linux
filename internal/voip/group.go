@@ -393,6 +393,7 @@ func (m *Manager) stopRinging(call *meowcaller.Call, reason string) bool {
 		return false
 	}
 	missed := m.missed
+	m.queueMissedLocked(call, reason)
 	old := m.clearLocked()
 	m.mu.Unlock()
 	old.close()
@@ -511,6 +512,7 @@ func (m *Manager) addHeardLocked(c *heardCall) {
 
 // onCallEvent sees whatsmeow's call events before the library does.
 func (m *Manager) onCallEvent(ev any) {
+	m.onCallOver(ev)
 	switch ev := ev.(type) {
 	case *events.CallOffer:
 		m.noteOffer(ev)
