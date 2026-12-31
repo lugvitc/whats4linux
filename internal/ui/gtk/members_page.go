@@ -85,8 +85,8 @@ func buildMembersPage(h *Host, avatars *Context, ms []model.Member, selfJID stri
 				p.editor.toggle(p.shown[i])
 			case p.owner != nil:
 				for key, index := range p.rowItems {
-					if index == i && p.rows[key].menu != nil {
-						p.rows[key].menu.Popup()
+					if r := p.rows[key]; index == i && r != nil && r.menu != nil && r.menu.Visible() && r.menu.Mapped() && r.menu.Native() != nil {
+						r.menu.Popup()
 						break
 					}
 				}
