@@ -439,10 +439,21 @@ func (m *Manager) Leave() error {
 	}
 	m.mu.Unlock()
 	m.dropWaiting()
-	if call == nil || m.stopRinging(call, "left") {
+	if call == nil || m.leaveRinging(call) {
 		return nil
 	}
 	return hangupFn(call)
+}
+
+// leaveRinging leaves call to the user's phone if it rings. It reports false when
+// call is to be hung up: we placed or answered it, and it is not over.
+func (m *Manager) leaveRinging(call *meowcaller.Call) bool {
+	if m.stopRinging(call, "left") {
+		return true
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.call != call
 }
 
 // Notice is a group call that cannot be answered on this device, because

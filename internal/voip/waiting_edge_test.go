@@ -3,6 +3,7 @@ package voip
 import (
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -391,4 +392,105 @@ func TestCallsRingOnlySoLong(t *testing.T) {
 		}
 		soon(w, "")
 	})
+}
+
+// endHook is a History that says when a call is about to be over in it.
+type endHook struct {
+	History
+	onEnd func()
+}
+
+func (h endHook) CallEnded(id, state, reason string, connectedAt, endedAt int64) {
+	h.onEnd()
+	h.History.CallEnded(id, state, reason, connectedAt, endedAt)
+}
+
+// The user answers B, so that A, which only rings, is to wait, and quits: A may
+// move while Leave looks at those who wait. It is not hung up for that.
+func TestLeaveAsTheFirstCallIsSetAside(t *testing.T) {
+	w := newWaitingTest(t)
+	a := w.ring("A")
+	w.ring("B")
+	w.ring("C")
+	w.Manager.mu.Lock()
+	b := w.takeWaitingLocked(0)
+	w.Manager.mu.Unlock()
+	asked := false
+	w.SetHistory(endHook{w, func() {
+		if asked {
+			return
+		}
+		asked = true
+		if !w.setAside(a) {
+			t.Error("to be hung up")
+		}
+	}})
+	if err := w.Leave(); err != nil {
+		t.Error(err)
+	}
+	w.finishTaking(b, w.ringWaiting(b))
+	w.wantCalls("", "")
+	w.want("ops", w.did(), nil)
+	w.wantOneEnd("A", "B", "C")
+}
+
+// wantOneEnd: each of those calls is over in the history, once.
+func (w *waitingTest) wantOneEnd(ids ...string) {
+	w.t.Helper()
+	for _, id := range ids {
+		ends := func() (n int) {
+			for _, s := range w.history() {
+				if strings.HasPrefix(s, "end "+id+" ") {
+					n++
+				}
+			}
+			return n
+		}
+		voipTestWait(w.t, "the history to have the end of "+id, func() bool { return ends() > 0 })
+		if n := ends(); n != 1 {
+			w.t.Errorf("%s ends %d times: %q", id, n, w.history())
+		}
+	}
+}
+
+// Whatever happens as the user quits: no call is left, no device stays open,
+// nobody who rings hears of it, and the history has every end once.
+func TestLeaveRace(t *testing.T) {
+	for i := range 80 {
+		t.Run("", func(t *testing.T) {
+			w := newWaitingTest(t)
+			talks := i%2 == 0
+			var a *meowcaller.Call
+			if talks {
+				a = w.talk("A")
+			} else {
+				w.ring("A")
+			}
+			w.ring("B")
+			c := w.ring("C")
+			var wg sync.WaitGroup
+			for _, f := range []func(){
+				func() { _ = w.Leave() },
+				func() { _ = w.AnswerSecond("B") },
+				func() {
+					if talks {
+						waitingTestEnd(a, "remote hangup")
+					}
+				},
+				func() { waitingTestEnd(c, "remote hangup") },
+			} {
+				wg.Add(1)
+				go func() { defer wg.Done(); f() }()
+			}
+			wg.Wait()
+			w.wantCalls("", "")
+			w.wantOneEnd("A", "B", "C")
+			for _, op := range w.did() {
+				if strings.HasPrefix(op, "reject") || !talks && op == "hangup A" {
+					t.Errorf("ops: %q", w.did())
+				}
+			}
+			voipTestWait(t, "every device to be closed", func() bool { return len(w.seams.open(true))+len(w.seams.open(false)) == 0 })
+		})
+	}
 }

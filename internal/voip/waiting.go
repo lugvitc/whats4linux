@@ -167,7 +167,7 @@ func (m *Manager) waitingEnded(w *waitingCall, reason string) {
 // ringNext makes the first call that waits the current one, if there is none.
 func (m *Manager) ringNext() {
 	m.mu.Lock()
-	if m.call != nil || m.taking != nil || len(m.waiting) == 0 {
+	if m.call != nil || m.taking != nil || m.left || len(m.waiting) == 0 {
 		m.mu.Unlock()
 		return
 	}
@@ -267,7 +267,7 @@ func (m *Manager) AnswerSecond(id string) error {
 	}
 	m.mu.Lock()
 	i := m.waitingIndexLocked(id)
-	if i < 0 || m.taking != nil {
+	if i < 0 || m.taking != nil || m.left {
 		m.mu.Unlock()
 		return ErrNoActiveCall
 	}
@@ -293,12 +293,12 @@ func (m *Manager) AnswerSecond(id string) error {
 
 // setAside ends the ringing of call here without a word to the caller, whom the
 // user can still answer on the phone. It reports false when call does more than
-// ring.
+// ring, and so has to be hung up.
 func (m *Manager) setAside(call *meowcaller.Call) bool {
 	m.mu.Lock()
-	if m.group != nil {
+	if m.group != nil || m.left { // only a call between two waits, and none after Leave
 		m.mu.Unlock()
-		return m.stopRinging(call, "left") // only a call between two waits
+		return m.leaveRinging(call)
 	}
 	if !m.ringsLocked(call) {
 		m.mu.Unlock()

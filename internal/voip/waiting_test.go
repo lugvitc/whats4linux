@@ -528,9 +528,5 @@ func waitingRace(t *testing.T) {
 	}
 	wg.Wait()
 	voipTestWait(t, "everything to be over", func() bool { i := w.Info(); return i.State == "idle" && i.Second == nil })
-	for _, id := range []string{"A", "B"} {
-		voipTestWait(t, "the history to have the end of "+id, func() bool {
-			return slices.ContainsFunc(w.history(), func(s string) bool { return strings.HasPrefix(s, "end "+id+" ") })
-		})
-	}
+	w.wantOneEnd("A", "B")
 }
