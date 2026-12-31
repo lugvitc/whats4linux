@@ -34,6 +34,10 @@ type Info struct {
 	// EndReason says why a call that we placed is over, if there is more to
 	// say than that: EndRefused and the constants beside it.
 	EndReason string `json:"end_reason"`
+	// Sharing: our video shows our screen. PeerSharing: theirs does; in a
+	// group call Person.Sharing says it.
+	Sharing     bool `json:"sharing"`
+	PeerSharing bool `json:"peer_sharing"`
 	// Group is set in a group call only. There VideoActive says that at least
 	// one camera is on, and VideoError nothing: see Person.
 	Group *Group `json:"group"`
@@ -125,9 +129,17 @@ type Manager struct {
 	cameraLive   *cameraRun
 	cameraFailed bool
 	cameraChosen bool          // SetCamera was used in this call
-	cameraDev    sync.Mutex    // held while the camera device is open
+	cameraLast   chan struct{} // released of the latest run, of any call
 	wireMu       sync.Mutex    // orders what the other side is told about our video
 	changed      chan struct{} // see await
+
+	// Shared screens (screen_control.go): ours, how many times the others were
+	// told about it, and who else shares theirs. cameraAfter: the camera comes
+	// on again when our screen goes.
+	screen       *screenShare
+	cameraAfter  bool
+	shareChanges uint32
+	peerShares   map[types.JID]bool
 
 	// Mute states the peer was not told yet, and whether sendMutes runs.
 	muteQueue   []muteState
@@ -512,6 +524,7 @@ type callMedia struct {
 	speaker meowcaller.AudioSink
 	video   *videoReceiver
 	camera  *cameraRun
+	screen  *screenShare
 	group   *groupCall
 }
 
@@ -540,6 +553,7 @@ func (c *callMedia) close() {
 	if c.camera != nil {
 		<-c.camera.released // clearLocked stopped it
 	}
+	c.screen.wait()
 }
 
 // clearLocked detaches the current call's state and media. The caller
@@ -553,6 +567,7 @@ func (m *Manager) clearLocked() *callMedia {
 		video:   m.videoSink,
 		camera:  m.camera,
 		group:   m.group,
+		screen:  m.clearScreenLocked(),
 	}
 	m.call = nil
 	m.group = nil
@@ -713,6 +728,7 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 	// The library reports the people it knows of right here, before this
 	// returns: waiting for started would be waiting for ourselves.
 	call.OnGroupState(func(st meowcaller.GroupCallState) { m.onGroupState(call, st) })
+	call.OnScreenShare(func(st meowcaller.ScreenShareState) { m.onScreenShare(call, st) })
 	call.OnEnd(func(reason string) {
 		log.Printf("voip: call %s ended: %s", call.ID(), reason)
 		m.noteEndReason(call, reason)
@@ -987,7 +1003,9 @@ func (m *Manager) infoLocked(call *meowcaller.Call) Info {
 	active := m.videoActive
 	if group != nil {
 		active = len(m.group.video)+len(m.group.more) > 0
+		m.markSharesLocked(group.People)
 	}
+	camera, screen := m.liveLocked()
 	return Info{
 		ID:          call.ID(),
 		Peer:        peer,
@@ -999,11 +1017,13 @@ func (m *Manager) infoLocked(call *meowcaller.Call) Info {
 		Video:       m.video,
 		VideoActive: active,
 		Muted:       m.muted,
-		CameraOn:    m.cameraLive != nil,
+		CameraOn:    camera,
 		CameraError: m.cameraFailed,
 		VideoError:  m.videoFailed,
 		MicError:    m.micFailed,
 		EndReason:   m.endReason,
+		Sharing:     screen,
+		PeerSharing: group == nil && len(m.peerShares) > 0,
 		Group:       group,
 	}
 }

@@ -80,6 +80,7 @@ type Person struct {
 	VideoError bool   `json:"video_error"`
 	// VideoWaits: it is on, but so many others' are shown that this one is not.
 	VideoWaits bool `json:"video_waits"`
+	Sharing    bool `json:"sharing"` // their video shows their screen
 }
 
 // groupCall is the current group call (guarded by Manager.mu).
@@ -312,6 +313,7 @@ func (m *Manager) onGroupState(call *meowcaller.Call, st meowcaller.GroupCallSta
 		g.stopAloneLocked() // from here on it may take long
 	}
 	gone := m.group.dropAbsentLocked()
+	m.forgetSharesLocked(m.group.people)
 	m.watchAloneLocked(call)
 	m.mu.Unlock()
 	if single != nil {

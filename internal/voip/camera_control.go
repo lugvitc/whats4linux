@@ -61,6 +61,10 @@ type cameraRun struct {
 	stop context.CancelCauseFunc
 	// asked: our request for video waits for the other side (Manager.mu).
 	asked bool
+	share *screenShare // its pictures show the screen (screen_control.go)
+	// before is the released of the run before this one, which was stopped but
+	// may still be closing the device; nil for the first one.
+	before <-chan struct{}
 
 	settled   chan struct{} // closed once the outcome is known
 	err       error         // the outcome, nil when the camera is on
@@ -97,6 +101,10 @@ func (m *Manager) SetCamera(on bool) error {
 	}
 	m.cameraChosen = true
 	m.cameraFailed = false
+	if behind, err := m.cameraBehindScreenLocked(on); behind {
+		m.mu.Unlock()
+		return err
+	}
 	if on {
 		run := m.wantCameraLocked(call)
 		m.mu.Unlock()
@@ -122,9 +130,14 @@ func (m *Manager) wantCameraLocked(call *meowcaller.Call) *cameraRun {
 	if m.cameraWantedLocked() {
 		return m.camera
 	}
-	run := &cameraRun{call: call, settled: make(chan struct{}), released: make(chan struct{})}
+	return m.startRunLocked(call, nil)
+}
+
+// startRunLocked starts the next cameraRun; the latest one must be stopped.
+func (m *Manager) startRunLocked(call *meowcaller.Call, share *screenShare) *cameraRun {
+	run := &cameraRun{call: call, share: share, before: m.cameraLast, settled: make(chan struct{}), released: make(chan struct{})}
 	run.ctx, run.stop = context.WithCancelCause(context.Background())
-	m.camera = run
+	m.camera, m.cameraLast = run, run.released
 	m.cameraFailed = false
 	go m.runCamera(run)
 	return run
@@ -154,7 +167,7 @@ func (m *Manager) runCamera(run *cameraRun) {
 	} else {
 		run.stop(err)
 		// The other side not wanting video is no fault of the camera.
-		m.cameraFailed = current && !errors.Is(err, ErrVideoDeclined) && !errors.Is(err, errAskForVideo)
+		m.cameraFailed = current && run.share == nil && !errors.Is(err, ErrVideoDeclined) && !errors.Is(err, errAskForVideo)
 	}
 	run.asked = false
 	if m.cameraLive == run {
@@ -162,12 +175,17 @@ func (m *Manager) runCamera(run *cameraRun) {
 	}
 	m.mu.Unlock()
 	run.settle(err)
+	if run.before != nil {
+		<-run.before
+	}
 	close(run.released)
 	if !stopped {
-		log.Printf("voip: our camera is off: %v", err)
+		log.Printf("voip: our %s is off: %v", run.what(), err)
 	}
 	if current {
-		m.tellCameraOff(run.call)
+		if run.share == nil { // else runScreen sees to it
+			m.tellCameraOff(run.call)
+		}
 		m.notifyAsync()
 	}
 }
@@ -184,9 +202,9 @@ func (m *Manager) cameraSession(run *cameraRun) error {
 	if err := m.askForVideo(run); err != nil {
 		return err
 	}
-	// A run that was just stopped may still be closing the device.
-	m.cameraDev.Lock()
-	defer m.cameraDev.Unlock()
+	if run.before != nil {
+		<-run.before
+	}
 	if err := run.ctx.Err(); err != nil {
 		return err
 	}
@@ -194,7 +212,7 @@ func (m *Manager) cameraSession(run *cameraRun) error {
 	defer cancel(nil)
 	starting := time.AfterFunc(cameraStartTimeout, func() { cancel(errNoPicture) })
 	defer starting.Stop()
-	cam, err := openCameraFn(ctx)
+	cam, err := run.open(ctx)
 	if err != nil {
 		return err
 	}
@@ -221,9 +239,9 @@ func (m *Manager) cameraSession(run *cameraRun) error {
 			if ctx.Err() != nil {
 				return context.Cause(ctx)
 			}
-			if err := sendVideoFn(call, au, cameraFrameDur); err != nil && !logged {
+			if err := sendVideoFn(call, au, run.frameDur()); err != nil && !logged {
 				logged = true
-				log.Printf("voip: send camera video: %v", err)
+				log.Printf("voip: send %s video: %v", run.what(), err)
 			}
 		}
 	}
@@ -263,10 +281,13 @@ func (m *Manager) cameraWorks(ctx context.Context, run *cameraRun) error {
 		m.mu.Lock()
 		unanswered := run.asked // both sides asked at once: ours is still held back
 		m.mu.Unlock()
-		if callSendingFn(run.call) && !unanswered {
-			return nil
+		if !callSendingFn(run.call) || unanswered {
+			if err := enableVideoFn(run.call); err != nil {
+				return err
+			}
 		}
-		return enableVideoFn(run.call)
+		m.tellShare(run)
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("announce our video: %w", err)
@@ -280,7 +301,7 @@ func (m *Manager) cameraWorks(ctx context.Context, run *cameraRun) error {
 	m.cameraLive = run
 	m.mu.Unlock()
 	run.settle(nil)
-	log.Printf("voip: our camera is on")
+	log.Printf("voip: our %s is on", run.what())
 	m.notifyAsync()
 	return nil
 }
