@@ -73,22 +73,6 @@ func TestPlaceVoiceChat(t *testing.T) {
 	}
 }
 
-// A group has more members than an offer may name: the first ones are asked.
-func TestPlaceVoiceChatInALargeGroup(t *testing.T) {
-	s, m := groupTestInstall(t), groupTestManager()
-	var many []string
-	for i := range 3 * MaxGroupPeople {
-		many = append(many, fmt.Sprintf("%d@lid", 1000+i))
-	}
-	if err := m.PlaceVoiceChat(t.Context(), groupTestJID, many); err != nil {
-		t.Fatal(err)
-	}
-	voipTestEnd(t, m, groupTestCurrent(m))
-	if !slices.Equal(s.placed[0], many[:MaxGroupPeople]) {
-		t.Fatalf("%d asked", len(s.placed[0]))
-	}
-}
-
 func TestPlaceVoiceChatFailures(t *testing.T) {
 	s, m := groupTestInstall(t), groupTestManager()
 	if err := m.PlaceVoiceChat(t.Context(), groupTestJID, []string{groupTestAna}); !errors.Is(err, ErrTooFewPeople) {

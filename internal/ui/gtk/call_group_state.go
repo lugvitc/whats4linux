@@ -231,14 +231,18 @@ func callPeopleNews(was, now *model.CallGroup) []string {
 }
 
 // callNoticeText is the notification about a call that rings on the phone only,
-// or about somebody's voice chat.
-func callNoticeText(n model.CallNotice) (title, body string) {
+// or about somebody's voice chat, which we may be able to join here.
+func callNoticeText(n model.CallNotice, join bool) (title, body string) {
 	caller := n.Caller
 	if caller == n.Name {
 		caller = ""
 	}
 	if n.VoiceChat {
-		return i18n.T("Voice chat started"), joinNonEmpty(" · ", n.Name, caller, i18n.T("Join on your phone"))
+		where := i18n.T("Join on your phone")
+		if join {
+			where = ""
+		}
+		return i18n.T("Voice chat started"), joinNonEmpty(" · ", n.Name, caller, where)
 	}
 	return callIncomingTitle(model.Call{Group: &model.CallGroup{}, Video: n.Video}), joinNonEmpty(" · ", n.Name, caller, i18n.T("Answer on your phone"))
 }

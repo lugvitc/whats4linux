@@ -19,7 +19,9 @@ type groupState struct {
 	refuse      string          // SimulateVoiceChatRefusal
 	seqs        map[string]int  // CallPerson.ID -> pictures made, while the camera is on
 	notices     int
-	pictures    int // SetCallPictures; 0: groupCallPictures
+	pictures    int                      // SetCallPictures; 0: groupCallPictures
+	open        map[string]openVoiceChat // call ID -> voice chats of others
+	joinRefused bool                     // SimulateVoiceChatJoinRefused
 }
 
 // Everybody picks up one after the other, except those who decline; in a video
@@ -203,6 +205,11 @@ func (b *Backend) incomingGroupCall(group, caller string, video, voiceChat bool)
 	if b.closed || b.callBusyLocked() {
 		return
 	}
+	if voiceChat {
+		b.voiceChatOfLocked(group, caller)
+		b.setCallLocked(model.CallStateRinging)
+		return
+	}
 	who := []string{caller}
 	for _, m := range b.members[group] {
 		if m.JID != selfJID && m.JID != caller {
@@ -210,9 +217,6 @@ func (b *Backend) incomingGroupCall(group, caller string, video, voiceChat bool)
 		}
 	}
 	b.newGroupCallLocked(group, caller, model.CallIncoming, video, who)
-	if voiceChat {
-		b.voiceChatLocked()
-	}
 	b.setPersonLocked(0, func(p *model.CallPerson) { p.State = model.CallPersonJoined })
 	b.setCallLocked(model.CallStateRinging)
 }
@@ -378,7 +382,7 @@ func (b *Backend) SimulateCallNotice(group, caller string, video, over bool) {
 }
 
 // SimulateVoiceChat announces a voice chat that caller started in a group, or
-// (over) that the last one announced is over.
+// (over) that the last one announced is over. JoinVoiceChat joins it.
 func (b *Backend) SimulateVoiceChat(group, caller string, over bool) {
 	b.callNotice(model.CallNotice{VoiceChat: true, Over: over}, group, caller)
 }
@@ -393,4 +397,7 @@ func (b *Backend) callNotice(n model.CallNotice, group, caller string) {
 	n.ChatJID, n.Name, n.Group = group, b.chats[group].Name, true
 	n.Caller, n.At = b.callPersonNameLocked(caller), b.opts.Now()
 	b.emitLocked(model.Event{Type: model.EventCallNotice, CallNotice: &n})
+	if n.VoiceChat {
+		b.noteVoiceChatLocked(n, caller)
+	}
 }

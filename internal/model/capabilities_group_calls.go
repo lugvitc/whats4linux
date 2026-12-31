@@ -84,9 +84,12 @@ type CallNotice struct {
 	Video   bool
 	At      time.Time
 	Over    bool // a call that was announced before is over
-	// VoiceChat: nothing rings. The phone can join, and we can once somebody
-	// in it invites us (a ringing Call with the same ID).
+	// VoiceChat: nothing rings. The phone can join, and we can with
+	// VoiceChatJoinService, or once somebody in it invites us (a ringing Call
+	// with the same ID).
 	VoiceChat bool
+	// Late: a voice chat that began a while ago, when we were not connected.
+	Late bool
 }
 
 // CallGroupService is the optional group half of the call capability. A group

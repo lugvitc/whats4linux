@@ -509,3 +509,58 @@ window.call-window button.call-button {
 window.call-window button.call-button.call-hangup {
   padding: 4px 20px;
 }
+
+/* ---------- others' voice chats: the bar in the chat, the Join button ---------- */
+
+.voice-bar {
+  padding: 6px 16px;
+  border-bottom: 1px solid @divider;
+  background-color: @light_secondary;
+}
+
+.dark .voice-bar {
+  border-bottom-color: @divider_dark;
+  background-color: @dark_secondary;
+}
+
+.voice-bar-icon {
+  color: @action;
+}
+
+.dark .voice-bar-icon {
+  color: var(--accent);
+}
+
+.voice-bar-text {
+  font-size: 14px;
+  color: @primary;
+}
+
+.dark .voice-bar-text {
+  color: @dark_text;
+}
+
+button.voice-join {
+  min-height: 0;
+  padding: 4px 14px;
+  border: none;
+  border-radius: 9999px;
+  background-color: var(--accent);
+  background-image: none;
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--on-accent);
+}
+
+button.voice-join:hover {
+  background-color: var(--accent-hover);
+}
+
+.dark button.voice-join:hover {
+  background-color: #1da851;
+}
+
+button.voice-join:disabled {
+  opacity: 0.6;
+}

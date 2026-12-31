@@ -16,6 +16,10 @@ var _ model.CallGroupService = (*Backend)(nil)
 // callNoticeMaxAge is about as long as a phone rings.
 const callNoticeMaxAge = time.Minute
 
+// voiceChatNoticeMaxAge is how old the news of a voice chat may be when we
+// connect: after this time WhatsApp ends one that nobody joined.
+const voiceChatNoticeMaxAge = time.Hour
+
 // PlaceGroupCall calls members of a group in one call. See
 // model.CallGroupService; errors otherwise match PlaceCall. Performs network
 // and audio I/O; never call it on the GTK main thread.
@@ -78,7 +82,13 @@ func (b *Backend) StartVoiceChat(ctx context.Context, group string) error {
 	if err != nil {
 		return err
 	}
-	return groupCallError(placeVoiceChat(v, ctx, g.String(), others(members, b.selfJIDs())))
+	who := others(members, b.selfJIDs())
+	if len(who) > voip.MaxGroupPeople {
+		if who, err = b.wholeGroup(ctx, g.String()); err != nil {
+			return err
+		}
+	}
+	return groupCallError(placeVoiceChat(v, ctx, g.String(), who))
 }
 
 // placeVoiceChat is a variable for the tests.
@@ -155,12 +165,14 @@ func (b *Backend) callGroup(info voip.Info) *model.CallGroup {
 // emitCallNotice publishes a group call that cannot be answered here. It
 // writes no row into the chat: the phone, which rings, knows how the call goes
 // and sends its own (callLogNotice). News of calls from before we connected is
-// dropped: their ringing is over.
+// dropped: their ringing is over. A voice chat may still go on.
 func (b *Backend) emitCallNotice(n voip.Notice) {
-	if !n.Over && b.serverNow().Sub(n.At) > callNoticeMaxAge {
+	age := b.serverNow().Sub(n.At)
+	late := !n.Over && age > callNoticeMaxAge
+	if late && (!n.VoiceChat || age > voiceChatNoticeMaxAge) {
 		return
 	}
-	out := model.CallNotice{CallID: n.CallID, Video: n.Video, VoiceChat: n.VoiceChat, At: n.At, Over: n.Over}
+	out := model.CallNotice{CallID: n.CallID, Video: n.Video, VoiceChat: n.VoiceChat, At: n.At, Over: n.Over, Late: late}
 	out.ChatJID, out.Caller = b.callPerson(n.Caller, "")
 	out.Name = out.Caller
 	if n.GroupJID != "" {
