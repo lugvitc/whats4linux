@@ -95,6 +95,9 @@ type Manager struct {
 	endedAt    time.Time // Info.EndedAt
 	elsewhere  bool      // another device of ours took or declined the current call
 	status     callStatus
+	// Whatever became of calls that were not answered here (unanswered.go).
+	taken       takenCall
+	missedEntry *missedEntry
 	// missed records that the current call was not answered.
 	missed func(reason string)
 	// micMu and speakerMu serialise the rewires of each device: two picks
@@ -651,9 +654,7 @@ func (m *Manager) adopt(call *meowcaller.Call, direction, chatJID string) error 
 	m.video = video
 	m.videoBase = video
 	m.videoActive = video && !group // there the pictures say it
-	m.missed = func(reason string) {
-		m.finish(call, started, func(h History) { h.CallEnded(call.ID(), "missed", reason, 0, time.Now().Unix()) })
-	}
+	m.missed = func(reason string) { m.finishUnanswered(call, started, reason) }
 	if group {
 		m.limitRingLocked(call)
 	}
@@ -732,17 +733,17 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 	call.OnEnd(func(reason string) {
 		log.Printf("voip: call %s ended: %s", call.ID(), reason)
 		m.noteEndReason(call, reason)
-		state := "ended"
 		if direction == "incoming" && !answered.Load() {
-			state = "missed"
 			m.noteMissed(call, reason)
+			m.finishUnanswered(call, started, reason)
+			return
 		}
 		endedAt := time.Now().Unix()
 		if why := m.ownEndReason(call); why != "" {
 			reason = why
 		}
 		m.finish(call, started, func(hist History) {
-			hist.CallEnded(call.ID(), state, reason, connectedAt.Load(), endedAt)
+			hist.CallEnded(call.ID(), "ended", reason, connectedAt.Load(), endedAt)
 		})
 	})
 }

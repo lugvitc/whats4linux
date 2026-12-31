@@ -33,7 +33,7 @@ func recentCalls(history []model.CallRecord) []recentCall {
 		status := "Incoming"
 		if c.Direction == model.CallOutgoing {
 			status = "Outgoing"
-		} else if c.State == "missed" || c.Reason == "missed" || c.Reason == "timeout" || c.Reason == "no_answer" {
+		} else if callMissed(c) {
 			status = "Missed"
 		}
 		at := c.StartedAt.Local()
@@ -47,6 +47,13 @@ func recentCalls(history []model.CallRecord) []recentCall {
 		rows = append(rows, recentCall{jid, status, c.Video, at, []string{c.ID}})
 	}
 	return rows
+}
+
+func callMissed(c model.CallRecord) bool {
+	if strings.HasSuffix(c.Reason, "elsewhere") {
+		return false // taken or declined on the phone; older versions have that as missed
+	}
+	return c.State == "missed" || c.Reason == "missed" || c.Reason == "timeout" || c.Reason == "no_answer"
 }
 
 func callStamp(at, now time.Time) string {
