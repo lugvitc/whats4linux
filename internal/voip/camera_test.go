@@ -202,7 +202,7 @@ func TestCameraEncoderInCall(t *testing.T) {
 		return cam, nil
 	}
 	m, call := cameraTestCall(t, s, "incoming", false)
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	m.mediaFlows(call)

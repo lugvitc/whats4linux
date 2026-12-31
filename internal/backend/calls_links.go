@@ -112,14 +112,14 @@ func (b *Backend) JoinCallLink(ctx context.Context, url string) error {
 	})
 }
 
-// AdmitToCall lets somebody who waits into the call, or declines them, and waits
-// until WhatsApp has confirmed it. An error matching model.ErrNotFound: they do
+// AdmitToCall lets somebody who waits into the call callID, or declines them, and
+// waits until WhatsApp has confirmed it. An error matching model.ErrNotFound: they do
 // not wait any more; model.ErrCallUnclear: it may have been done or not. See
 // model.CallLinkService. Performs network I/O; never call it on the GTK main
 // thread.
-func (b *Backend) AdmitToCall(ctx context.Context, personID string, admit bool) error {
+func (b *Backend) AdmitToCall(ctx context.Context, callID, personID string, admit bool) error {
 	return b.linkOp(ctx, func(ctx context.Context, v *voip.Manager) error {
-		return admitToCall(v, ctx, personID, admit)
+		return admitToCall(v, ctx, callID, personID, admit)
 	})
 }
 

@@ -162,24 +162,39 @@ func (b *Backend) simulateIncomingCall(peerJID string, video bool) {
 	b.setCallLocked(model.CallStateRinging)
 }
 
-// ringingLocked checks for a connection (netLocked: closed, not logged
-// in or offline) and a ringing incoming call. Caller holds b.mu.
-func (b *Backend) ringingLocked() error {
-	if err := b.netLocked(); err != nil {
-		return err
-	}
-	if b.call.Direction != model.CallIncoming || b.call.State != model.CallStateRinging {
-		return fmt.Errorf("fake: no incoming call is ringing: %w", model.ErrNotAllowed)
-	}
-	return nil
+// namedLocked reports whether id is the call in progress, or "" and there is
+// one. Caller holds b.mu.
+func (b *Backend) namedLocked(id string) bool {
+	return b.callBusyLocked() && (id == "" || id == b.call.ID)
 }
 
-// AnswerCall accepts the ringing incoming call: connecting, then active.
-func (b *Backend) AnswerCall() error {
+// ringingLocked checks for a connection (netLocked: closed, not logged in or
+// offline) and that the incoming call id rings or, then second is true, waits
+// beside the current one. Caller holds b.mu.
+func (b *Backend) ringingLocked(id string) (second bool, err error) {
+	if err := b.netLocked(); err != nil {
+		return false, err
+	}
+	if s := b.call.Second; s != nil && s.ID == id {
+		return true, nil
+	}
+	if !b.namedLocked(id) || b.call.Direction != model.CallIncoming || b.call.State != model.CallStateRinging {
+		return false, fmt.Errorf("fake: that call does not ring: %w", model.ErrNotAllowed)
+	}
+	return false, nil
+}
+
+// AnswerCall accepts the call id, which rings or waits: connecting, then active.
+// For one that waits the current call is ended.
+func (b *Backend) AnswerCall(id string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if err := b.ringingLocked(); err != nil {
+	second, err := b.ringingLocked(id)
+	if err != nil {
 		return err
+	}
+	if second {
+		b.setCallLocked(model.CallStateEnded) // rings the second one
 	}
 	if b.call.Video {
 		b.wantCameraLocked() // opens once the call is active
@@ -189,27 +204,36 @@ func (b *Backend) AnswerCall() error {
 	return nil
 }
 
-// RejectCall declines the ringing incoming call: ended, then idle.
-func (b *Backend) RejectCall() error {
+// RejectCall declines the call id, which rings or waits: ended, then idle.
+func (b *Backend) RejectCall(id string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if err := b.ringingLocked(); err != nil {
+	second, err := b.ringingLocked(id)
+	if err != nil {
 		return err
+	}
+	if second {
+		b.call.Second = nil
+		b.setCallLocked(b.call.State)
+		return nil
 	}
 	b.setCallLocked(model.CallStateEnded)
 	b.walkCallLocked(b.call.ID, model.CallStateIdle)
 	return nil
 }
 
-// HangUp ends the current call: ended, then idle (no-op without one).
-func (b *Backend) HangUp() error {
+// HangUp ends the call id: ended, then idle ("" without one: no-op).
+func (b *Backend) HangUp(id string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
 		return ErrClosed
 	}
-	if !b.callBusyLocked() {
-		return nil
+	if !b.namedLocked(id) {
+		if id == "" {
+			return nil
+		}
+		return errCallOver
 	}
 	b.setCallLocked(model.CallStateEnded)
 	b.walkCallLocked(b.call.ID, model.CallStateIdle)
@@ -223,15 +247,15 @@ func (b *Backend) CurrentCall() model.Call {
 	return b.call
 }
 
-// SetCallMuted mutes or unmutes the active call's microphone (EventCall).
-func (b *Backend) SetCallMuted(muted bool) error {
+// SetCallMuted mutes or unmutes the microphone of the call id (EventCall).
+func (b *Backend) SetCallMuted(id string, muted bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
 		return ErrClosed
 	}
-	if !b.callBusyLocked() {
-		return fmt.Errorf("fake: no active call: %w", model.ErrNotAllowed)
+	if !b.namedLocked(id) {
+		return errCallOver
 	}
 	if b.call.Muted == muted {
 		return nil

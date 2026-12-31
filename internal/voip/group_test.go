@@ -170,7 +170,7 @@ func TestGroupCallRings(t *testing.T) {
 	if got := h.started(); len(got) != 1 || got[0].chat != groupTestJID || got[0].direction != "incoming" {
 		t.Fatalf("history %+v", got)
 	}
-	if err := m.Answer(); err != nil || s.answers != 1 {
+	if err := m.Answer(""); err != nil || s.answers != 1 {
 		t.Fatalf("answer: %v, %d", err, s.answers)
 	}
 }
@@ -464,7 +464,7 @@ func TestRingingGroupCallIsNotTimed(t *testing.T) {
 	if s.hangups() != 0 {
 		t.Fatal("hung up a call that still rings")
 	}
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	voipTestWait(t, "the empty call to end", func() bool { return s.hangups() == 1 })
@@ -551,7 +551,7 @@ func TestOfferOfTheCurrentCallIsRepeated(t *testing.T) {
 			}
 		}
 		if !answered {
-			if err := m.Answer(); err != nil {
+			if err := m.Answer(""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -663,7 +663,7 @@ func TestLeave(t *testing.T) {
 
 	m = manager()
 	s.ring(t, m, groupTestAna, "connected")
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Leave(); err != nil || s.hangups() != 1 {
@@ -728,7 +728,7 @@ func TestGroupCallRingsOnlySoLong(t *testing.T) {
 		}
 		return nil
 	}
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	if m.stopRinging(call, "timeout") || m.call != call {
@@ -743,7 +743,7 @@ func TestGroupCallRingsOnlySoLong(t *testing.T) {
 	// An answer that failed leaves it ringing.
 	call = s.ring(t, m, groupTestAna, "connected")
 	answerFn = func(*meowcaller.Call) error { return errors.New("offline") }
-	if err := m.Answer(); err == nil {
+	if err := m.Answer(""); err == nil {
 		t.Fatal("no error")
 	}
 	if !m.stopRinging(call, "timeout") {
@@ -815,11 +815,11 @@ func TestCameraInAGroupVoiceCall(t *testing.T) {
 	s := groupTestInstall(t)
 	m := groupTestManager()
 	call := s.ring(t, m, groupTestAna, "connected")
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	m.mediaFlows(call)
-	if err := m.SetCamera(true); !errors.Is(err, ErrGroupVoice) {
+	if err := m.SetCamera("", true); !errors.Is(err, ErrGroupVoice) {
 		t.Fatal(err)
 	}
 	if n, _ := s.opens(); n != 0 || len(s.told()) != 0 || m.Info().CameraError {

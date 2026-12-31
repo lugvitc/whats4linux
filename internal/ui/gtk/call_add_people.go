@@ -21,11 +21,11 @@ import (
 
 // callAdder and callRinger are the parts of model.CallPeopleService used here.
 type callAdder interface {
-	AddToCall(ctx context.Context, jids []string) error
+	AddToCall(ctx context.Context, callID string, jids []string) error
 }
 
 type callRinger interface {
-	RingAgain(ctx context.Context, personID string) error
+	RingAgain(ctx context.Context, callID, personID string) error
 }
 
 func registerCallPeople() {
@@ -191,12 +191,13 @@ func (d *groupCallDialog) addPicked() {
 		return
 	}
 	who, names := d.chosen()
+	call := d.add.call.ID
 	ctx, cancel := context.WithTimeout(callCtx(d.h), groupCallTimeout)
 	d.cancel = cancel
 	d.errLabel.SetVisible(false)
 	d.render()
 	go func() {
-		err := a.AddToCall(ctx, who)
+		err := a.AddToCall(ctx, call, who)
 		cancel()
 		hostPost(d.h)(func() { d.added(names, err) })
 	}()
@@ -277,7 +278,7 @@ func (b *callRingButton) ring() {
 	go func() {
 		ctx, cancel := context.WithTimeout(callCtx(b.h), groupCallTimeout)
 		defer cancel()
-		err := r.RingAgain(ctx, id)
+		err := r.RingAgain(ctx, call, id)
 		hostPost(b.h)(func() {
 			if b.ringing == id { // else the row has moved on to somebody else
 				b.ringing = ""

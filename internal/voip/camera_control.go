@@ -86,20 +86,20 @@ func (r *cameraRun) settle(err error) {
 	close(r.settled)
 }
 
-// SetCamera turns the local camera on or off in the current call.
+// SetCamera turns the local camera on or off in the call id.
 //
 // Turning it on returns when the outcome is known: nil once our video goes
 // out, else why it does not. In a voice call the other side is asked first
 // and the device stays closed until they accept. Before the call connects it
 // waits for that. Turning it off never waits for a running "on": it ends it,
 // and when it returns the device is closed and stays so.
-func (m *Manager) SetCamera(on bool) error {
+func (m *Manager) SetCamera(id string, on bool) error {
 	if m == nil {
 		return errors.New("voip is not ready")
 	}
 	m.mu.Lock()
-	call := m.call
-	if call == nil || callEndedFn(call) || m.tooSoonLocked() {
+	call := m.namedLocked(id)
+	if call == nil {
 		m.mu.Unlock()
 		return ErrNoActiveCall
 	}

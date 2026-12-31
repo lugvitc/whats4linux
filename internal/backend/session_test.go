@@ -988,7 +988,7 @@ func TestOperationsRefusedOnEndedSession(t *testing.T) {
 	if p := b.CachedImagePath("x"); p != "" {
 		t.Fatalf("CachedImagePath on an ended session: %q", p)
 	}
-	if err := b.AnswerCall(); !errors.Is(err, ErrNotReady) {
+	if err := b.AnswerCall(""); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("AnswerCall on an ended session: %v", err)
 	}
 	cctx, cancel := context.WithCancel(ctx)
@@ -1346,10 +1346,10 @@ func TestEveryOperationRefusesEndedSession(t *testing.T) {
 		"SetTyping":            b.SetTyping(ctx, dm, true),
 		"PlaceCall":            b.PlaceCall(ctx, dm),
 		"PlaceVideoCall":       b.PlaceVideoCall(ctx, dm),
-		"SetCallMuted":         b.SetCallMuted(true),
-		"SetCallCamera":        b.SetCallCamera(true),
-		"AnswerCall":           b.AnswerCall(),
-		"RejectCall":           b.RejectCall(),
+		"SetCallMuted":         b.SetCallMuted("", true),
+		"SetCallCamera":        b.SetCallCamera("", true),
+		"AnswerCall":           b.AnswerCall(""),
+		"RejectCall":           b.RejectCall(""),
 		"AudioDevices":         errOf(b.AudioDevices()),
 		"SetAudioInput":        b.SetAudioInput("x"),
 		"SetAudioOutput":       b.SetAudioOutput("x"),

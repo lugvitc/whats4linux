@@ -11,12 +11,13 @@ import (
 
 var _ model.CallGestureService = (*Backend)(nil)
 
-// callActiveLocked checks for a connection and an active call. Caller holds b.mu.
-func (b *Backend) callActiveLocked() error {
+// callActiveLocked checks for a connection and that the call id is active.
+// Caller holds b.mu.
+func (b *Backend) callActiveLocked(id string) error {
 	if err := b.netLocked(); err != nil {
 		return err
 	}
-	if b.call.State != model.CallStateActive {
+	if !b.namedLocked(id) || b.call.State != model.CallStateActive {
 		return fmt.Errorf("fake: no active call: %w", model.ErrNotAllowed)
 	}
 	return nil
@@ -26,7 +27,7 @@ func (b *Backend) callActiveLocked() error {
 // the other, a StatusStep apart, except those who decline. A call between two
 // becomes a group call without a group. Unreachable people are left out
 // (SimulateUnreachable).
-func (b *Backend) AddToCall(ctx context.Context, jids []string) error {
+func (b *Backend) AddToCall(ctx context.Context, callID string, jids []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -40,7 +41,7 @@ func (b *Backend) AddToCall(ctx context.Context, jids []string) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if err := b.callActiveLocked(); err != nil {
+	if err := b.callActiveLocked(callID); err != nil {
 		return err
 	}
 	people := []model.CallPerson{{ID: b.call.PeerJID, JID: b.call.PeerJID, Name: b.callPersonNameLocked(b.call.PeerJID), State: model.CallPersonJoined, Video: b.call.VideoActive, VideoError: b.call.VideoError}}
@@ -141,13 +142,13 @@ func (b *Backend) pickUpLocked(people []string, does func(i int) string) {
 
 // RingAgain rings somebody who is not in the group call; this time they pick
 // up, a StatusStep later, unless they are unreachable.
-func (b *Backend) RingAgain(ctx context.Context, personID string) error {
+func (b *Backend) RingAgain(ctx context.Context, callID, personID string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if err := b.callActiveLocked(); err != nil {
+	if err := b.callActiveLocked(callID); err != nil {
 		return err
 	}
 	i := -1
@@ -171,10 +172,10 @@ func (b *Backend) RingAgain(ctx context.Context, personID string) error {
 }
 
 // SendCallReaction sends an emoji to the others; see CallReactionsSent.
-func (b *Backend) SendCallReaction(emoji string) error {
+func (b *Backend) SendCallReaction(callID, emoji string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if err := b.callActiveLocked(); err != nil {
+	if err := b.callActiveLocked(callID); err != nil {
 		return err
 	}
 	if emoji == "" {
@@ -192,10 +193,10 @@ func (b *Backend) CallReactionsSent() []string {
 }
 
 // RaiseCallHand raises or lowers our hand (EventCall).
-func (b *Backend) RaiseCallHand(raised bool) error {
+func (b *Backend) RaiseCallHand(callID string, raised bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if err := b.callActiveLocked(); err != nil {
+	if err := b.callActiveLocked(callID); err != nil {
 		return err
 	}
 	if b.call.HandRaised != raised {

@@ -110,7 +110,7 @@ func sendCallReaction(h *Host, emoji string) {
 	if ctl.overlay != nil {
 		ctl.overlay.floats.react("", i18n.T("You"), emoji)
 	}
-	callGesture(ctl, i18n.T("Couldn't send reaction"), func() error { return gs.SendCallReaction(emoji) }, nil)
+	callGesture(ctl, ctl.call.ID, i18n.T("Couldn't send reaction"), func(id string) error { return gs.SendCallReaction(id, emoji) }, nil)
 }
 
 // raiseCallHand raises our hand, or lowers it; the button follows with the next
@@ -125,15 +125,15 @@ func raiseCallHand(h *Host, c model.Call) {
 	if c.HandRaised {
 		failed = i18n.T("Couldn't lower your hand")
 	}
-	callGesture(ctl, failed, func() error { return gs.RaiseCallHand(!c.HandRaised) }, func() { st.raising = false })
+	callGesture(ctl, c.ID, failed, func(id string) error { return gs.RaiseCallHand(id, !c.HandRaised) }, func() { st.raising = false })
 }
 
-// callGesture runs do off the main thread and then done on it. An error becomes
-// the toast failed while the same call goes on.
-func callGesture(ctl *callCtl, failed string, do func() error, done func()) {
-	gen, id := ctl.gen, ctl.call.ID
+// callGesture runs do for the call id off the main thread and then done on it. An
+// error becomes the toast failed while that call goes on.
+func callGesture(ctl *callCtl, id, failed string, do func(id string) error, done func()) {
+	gen := ctl.gen
 	go func() {
-		err := do()
+		err := do(id)
 		hostPost(ctl.h)(func() {
 			if done != nil {
 				done()

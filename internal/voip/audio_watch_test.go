@@ -180,7 +180,7 @@ func soundTest(t *testing.T, f func(t *testing.T, s *soundTestServer, m *Manager
 // answer answers and lets the devices run for a while.
 func (s *soundTestServer) answer(t *testing.T, m *Manager) {
 	t.Helper()
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(3 * time.Second)
@@ -216,7 +216,7 @@ func TestHeadsetIsUnplugged(t *testing.T) {
 				soundTest(t, func(t *testing.T, s *soundTestServer, m *Manager, call *meowcaller.Call) {
 					s.answer(t, m)
 					soundTestWant(t, m, "before", "-usb", false, false, "-usb", false, false)
-					if err := m.SetMuted(muted); err != nil {
+					if err := m.SetMuted("", muted); err != nil {
 						t.Fatal(err)
 					}
 					s.forget()
@@ -293,7 +293,7 @@ func TestNoDeviceIsLeft(t *testing.T) {
 		if s.inUse(t, true) != nil || s.inUse(t, false) != nil {
 			t.Error("still open")
 		}
-		if err := m.SetMuted(true); err != nil {
+		if err := m.SetMuted("", true); err != nil {
 			t.Fatal(err)
 		}
 		s.set(s.missing, "mic", false)
@@ -355,7 +355,7 @@ func TestDeviceNeverRuns(t *testing.T) {
 		s.set(s.mute, "spk-usb", true)
 		s.set(s.mute, "mic", true)
 		s.set(s.mute, "spk", true)
-		if err := m.Answer(); err != nil {
+		if err := m.Answer(""); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(3 * time.Second)
@@ -567,7 +567,7 @@ func TestEndWhileDevicesTakeOver(t *testing.T) {
 func TestSlowAndSimpleDevices(t *testing.T) {
 	soundTest(t, func(t *testing.T, s *soundTestServer, m *Manager, call *meowcaller.Call) {
 		s.onOpen = func(string) { time.Sleep(6 * time.Second) }
-		if err := m.Answer(); err != nil {
+		if err := m.Answer(""); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(20 * time.Second)

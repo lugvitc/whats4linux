@@ -1,6 +1,8 @@
 package fake
 
 import (
+	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -62,13 +64,13 @@ func TestSecondCallRingsNext(t *testing.T) {
 	callUntil(t, b, inState(model.CallStateActive))
 	b.SimulateSecondCall(who[1], false)
 	id := callUntil(t, b, secondIs(who[1])).Second.ID
-	if err := b.HangUp(); err != nil {
+	if err := b.HangUp(""); err != nil {
 		t.Fatal(err)
 	}
 	if c := callUntil(t, b, inState(model.CallStateRinging)); c.ID != id || c.PeerJID != who[1] || c.Second != nil {
 		t.Fatalf("%+v", c)
 	}
-	if err := b.AnswerCall(); err != nil {
+	if err := b.AnswerCall(""); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, inState(model.CallStateActive))
@@ -86,7 +88,7 @@ func TestSecondCallThatRingsByNow(t *testing.T) {
 		callUntil(t, b, inState(model.CallStateActive))
 		b.SimulateSecondCall(who[1], false)
 		id := b.CurrentCall().Second.ID
-		if err := b.HangUp(); err != nil {
+		if err := b.HangUp(""); err != nil {
 			t.Fatal(err)
 		}
 		callUntil(t, b, func(c model.Call) bool { return c.ID == id && c.State == model.CallStateRinging })
@@ -103,4 +105,53 @@ func TestSecondCallThatRingsByNow(t *testing.T) {
 	callUntil(t, b, inState(model.CallStateActive))
 	wantErr(t, b.AnswerSecondCall(id), model.ErrNotAllowed) // it does not ring any more
 	wantErr(t, b.RejectSecondCall(id), model.ErrNotAllowed)
+}
+
+// The user sees one call and clicks, and meanwhile another one took its place:
+// nothing happens to that one.
+func TestControlsNameTheirCall(t *testing.T) {
+	b := newMB(t, "m6")
+	who := groupCallMembers(t, b, GroupChatID)
+	if err := b.PlaceCall(bg, who[0]); err != nil {
+		t.Fatal(err)
+	}
+	old := callUntil(t, b, inState(model.CallStateActive)).ID
+	b.SimulateSecondCall(who[1], false)
+	next := b.CurrentCall().Second.ID
+	if err := b.HangUp(next); !errors.Is(err, model.ErrNotAllowed) { // it only waits
+		t.Fatal(err)
+	}
+	if err := b.HangUp(old); err != nil {
+		t.Fatal(err)
+	}
+	callUntil(t, b, func(c model.Call) bool { return c.ID == next && c.State == model.CallStateRinging })
+	try := func() {
+		t.Helper()
+		before := b.CurrentCall()
+		for name, err := range map[string]error{
+			"answer": b.AnswerCall(old), "reject": b.RejectCall(old), "answer second": b.AnswerSecondCall(old), "reject second": b.RejectSecondCall(old),
+			"hang up": b.HangUp(old), "mute": b.SetCallMuted(old, true), "camera on": b.SetCallCamera(old, true), "camera off": b.SetCallCamera(old, false),
+			"screen on": b.SetCallScreen(old, true), "screen off": b.SetCallScreen(old, false), "whole screen": b.ShareWholeScreen(old),
+			"react": b.SendCallReaction(old, "👍"), "hand": b.RaiseCallHand(old, true), "pictures": b.SetCallPictures(old, 9),
+			"add": b.AddToCall(bg, old, who[2:3]), "ring again": b.RingAgain(bg, old, who[2]), "let in": b.AdmitToCall(bg, old, who[2], true),
+		} {
+			if !errors.Is(err, model.ErrNotAllowed) {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		if now := b.CurrentCall(); !reflect.DeepEqual(now, before) || len(b.CallReactionsSent()) != 0 {
+			t.Errorf("the next call is %+v, was %+v", now, before)
+		}
+	}
+	try()
+	if err := b.AnswerCall(next); err != nil {
+		t.Fatal(err)
+	}
+	callUntil(t, b, inState(model.CallStateActive))
+	try()
+	if err := b.HangUp(next); err != nil {
+		t.Fatal(err)
+	}
+	callUntil(t, b, inState(model.CallStateIdle))
+	wantErr(t, b.HangUp(next), model.ErrNotAllowed) // over already
 }

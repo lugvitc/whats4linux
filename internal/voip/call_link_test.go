@@ -296,7 +296,7 @@ func TestLinkRefusals(t *testing.T) {
 	if _, err := none.Link(t.Context(), linkTestToken, false); err == nil {
 		t.Error("asked without a manager")
 	}
-	if none.JoinLink(t.Context(), linkTestToken, false) == nil || none.Admit(t.Context(), groupTestAna, true) == nil {
+	if none.JoinLink(t.Context(), linkTestToken, false) == nil || none.Admit(t.Context(), "", groupTestAna, true) == nil {
 		t.Error("joined without a manager")
 	}
 }
@@ -590,7 +590,7 @@ func TestWaitToBeLetIn(t *testing.T) {
 	if err := m.SetInput("mic-2"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.SetMuted(true); err != nil {
+	if err := m.SetMuted("", true); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(20 * time.Millisecond)
@@ -645,7 +645,7 @@ func TestHangUpWhileWaiting(t *testing.T) {
 	m, _, _ := linkTestManager(t)
 	call := linkTestWait(t, s, m)
 	hangupFn = func(c *meowcaller.Call) error { linkTestOver(c, "hangup"); return nil }
-	if err := m.Hangup(); err != nil {
+	if err := m.Hangup(""); err != nil {
 		t.Fatal(err)
 	}
 	if i := m.Info(); i.State != "idle" || i.Link != nil || m.link != nil {
@@ -725,20 +725,20 @@ func TestPeopleAskToBeLetIn(t *testing.T) {
 		last := all[len(all)-1].Link
 		return last != nil && slices.Equal(last.Waiting, want)
 	})
-	if err := m.Admit(t.Context(), groupTestBen, true); err != nil {
+	if err := m.Admit(t.Context(), "", groupTestBen, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := linkTestWaiting(m); !slices.Equal(got, []string{groupTestCem}) {
 		t.Fatalf("%v", got)
 	}
-	if err := m.Admit(t.Context(), groupTestCem, false); err != nil {
+	if err := m.Admit(t.Context(), "", groupTestCem, false); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{groupTestBen + " true", groupTestCem + " false"}; !slices.Equal(s.admitted, want) {
 		t.Fatalf("%v, want %v", s.admitted, want)
 	}
 	linkTestAsk(call, linkTestRoom())
-	if err := m.Admit(t.Context(), groupTestBen, true); !errors.Is(err, ErrNotWaiting) {
+	if err := m.Admit(t.Context(), "", groupTestBen, true); !errors.Is(err, ErrNotWaiting) {
 		t.Fatal(err)
 	}
 	// Whoever was declined can ask again, and is listed again if WhatsApp says so.
@@ -747,7 +747,7 @@ func TestPeopleAskToBeLetIn(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 	s.admitErr = whatsmeow.ErrNotConnected
-	if err := m.Admit(t.Context(), groupTestCem, true); !errors.Is(err, whatsmeow.ErrNotConnected) {
+	if err := m.Admit(t.Context(), "", groupTestCem, true); !errors.Is(err, whatsmeow.ErrNotConnected) {
 		t.Fatal(err)
 	}
 	if got := linkTestWaiting(m); !slices.Equal(got, []string{groupTestCem}) {
@@ -782,12 +782,12 @@ func TestAdmissionTakesAWhile(t *testing.T) {
 			}[name]
 			s.onAdmit = func() { close(asked); <-answer }
 			done := make(chan error)
-			go func() { done <- m.Admit(t.Context(), groupTestBen, true) }()
+			go func() { done <- m.Admit(t.Context(), "", groupTestBen, true) }()
 			<-asked
 			if got := linkTestWaiting(m); !slices.Equal(got, []string{groupTestBen, groupTestCem}) {
 				t.Errorf("not confirmed yet: %v", got)
 			}
-			if err := m.Admit(t.Context(), groupTestBen, false); !errors.Is(err, ErrAdmitBusy) {
+			if err := m.Admit(t.Context(), "", groupTestBen, false); !errors.Is(err, ErrAdmitBusy) {
 				t.Errorf("a second answer: %v", err)
 			}
 			close(answer)
@@ -806,7 +806,7 @@ func TestAdmissionTakesAWhile(t *testing.T) {
 			}
 			// The user may try again.
 			s.admitErr, s.onAdmit = nil, nil
-			if err := m.Admit(t.Context(), c.left[0], true); err != nil {
+			if err := m.Admit(t.Context(), "", c.left[0], true); err != nil {
 				t.Error(err)
 			}
 		})
@@ -822,7 +822,7 @@ func TestCallEndsWhileSomebodyIsLetIn(t *testing.T) {
 	call := groupTestCurrent(m)
 	m.onWaitingRoom(call, linkTestRoom(groupTestBen))
 	s.onAdmit = func() { linkTestOver(call, "ended") }
-	if err := m.Admit(t.Context(), groupTestBen, true); err != nil {
+	if err := m.Admit(t.Context(), "", groupTestBen, true); err != nil {
 		t.Fatal(err)
 	}
 	if i := m.Info(); i.State != "idle" || i.Link != nil {
@@ -833,7 +833,7 @@ func TestCallEndsWhileSomebodyIsLetIn(t *testing.T) {
 func TestAdmitWithoutACall(t *testing.T) {
 	s := linkTestInstall(t)
 	m, _, _ := linkTestManager(t)
-	if err := m.Admit(t.Context(), groupTestBen, true); !errors.Is(err, ErrNoActiveCall) {
+	if err := m.Admit(t.Context(), "", groupTestBen, true); !errors.Is(err, ErrNoActiveCall) {
 		t.Fatal(err)
 	}
 	call := linkTestWait(t, s, m)
@@ -841,14 +841,14 @@ func TestAdmitWithoutACall(t *testing.T) {
 	if got := linkTestWaiting(m); len(got) != 0 {
 		t.Fatalf("%v", got)
 	}
-	if err := m.Admit(t.Context(), groupTestBen, true); !errors.Is(err, ErrNoActiveCall) || len(s.admitted) != 0 {
+	if err := m.Admit(t.Context(), "", groupTestBen, true); !errors.Is(err, ErrNoActiveCall) || len(s.admitted) != 0 {
 		t.Fatal(err)
 	}
 	m.endCall(call)
 	// A call of another kind has nobody who waits.
 	call = s.ring(t, m, groupTestAna, "connected")
 	m.onWaitingRoom(call, linkTestRoom(groupTestBen))
-	if err := m.Admit(t.Context(), groupTestBen, true); !errors.Is(err, ErrNoActiveCall) || m.Info().Link != nil {
+	if err := m.Admit(t.Context(), "", groupTestBen, true); !errors.Is(err, ErrNoActiveCall) || m.Info().Link != nil {
 		t.Fatal(err)
 	}
 }

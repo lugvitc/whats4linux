@@ -457,21 +457,18 @@ func (ctl *callCtl) act(b callButton) {
 		}
 		id = s.ID
 	}
+	if id == "" {
+		return // no call is shown, and nobody means one that they do not see
+	}
 	ctl.busy, ctl.busyID, ctl.busySecond = true, id, second
 	ctl.updateRing()
 	ctl.updateNotification(ctl.call) // answered from the overlay: no notification
 	ctl.render()
 	op, ws := cs.HangUp, callWaitingService(ctl.h)
-	// The backend holds back what comes too soon after a call stopped waiting,
-	// unless told by its ID that this one is meant.
-	waited := id == ctl.secondID && ws != nil
 	var setIn, setOut *string // picks made while it rang: used from the start
 	switch b {
 	case callAnswer:
 		op = cs.AnswerCall
-		if waited {
-			op = func() error { return ws.AnswerSecondCall(id) }
-		}
 		if v, ok := ctl.pending(true, id); ok {
 			setIn = &v
 		}
@@ -480,13 +477,10 @@ func (ctl *callCtl) act(b callButton) {
 		}
 	case callReject:
 		op = cs.RejectCall
-		if waited {
-			op = func() error { return ws.RejectSecondCall(id) }
-		}
 	case callAnswerSecond:
-		op = func() error { return ws.AnswerSecondCall(id) }
+		op = ws.AnswerSecondCall
 	case callRejectSecond:
-		op = func() error { return ws.RejectSecondCall(id) }
+		op = ws.RejectSecondCall
 	}
 	go func() {
 		// The picks go first: while the call rings they are only stored,
@@ -498,7 +492,7 @@ func (ctl *callCtl) act(b callButton) {
 		if setOut != nil {
 			devErr = errors.Join(devErr, cs.SetAudioOutput(*setOut))
 		}
-		err := op()
+		err := op(id) // another call may be the current one by now
 		hostPost(ctl.h)(func() {
 			if gen != ctl.gen {
 				return
@@ -507,6 +501,7 @@ func (ctl *callCtl) act(b callButton) {
 				ctl.busy, ctl.busyID, ctl.busySecond = false, "", false
 			}
 			switch {
+			case b == callHangUp && errors.Is(err, model.ErrNotAllowed): // over already, as they wished
 			case err != nil:
 				log.Printf("call: %v", err)
 				s, waits := callSecond(ctl.call)
@@ -539,6 +534,25 @@ func (ctl *callCtl) act(b callButton) {
 	}()
 }
 
+// callOff hangs up the call that a dialog began which was closed as the answer
+// came. The answer does not name the call: mine tells it from another one that is
+// the current one by now. Main thread.
+func callOff(h *Host, mine func(model.Call) bool) {
+	cs := callService(h)
+	if cs == nil {
+		return
+	}
+	go func() {
+		c := cs.CurrentCall()
+		if !callInProgress(c) || !mine(c) {
+			return
+		}
+		if err := cs.HangUp(c.ID); err != nil {
+			log.Printf("call: call off: %v", err)
+		}
+	}()
+}
+
 // toggleMute mutes or unmutes the current call's microphone off the main
 // thread; the backend's EventCall carries the new Muted state.
 func (ctl *callCtl) toggleMute() {
@@ -555,7 +569,7 @@ func (ctl *callCtl) toggleMute() {
 	ctl.muteBusy, ctl.muteID = true, id
 	ctl.render()
 	go func() {
-		err := vs.SetCallMuted(want)
+		err := vs.SetCallMuted(id, want)
 		hostPost(ctl.h)(func() {
 			if gen != ctl.gen {
 				return

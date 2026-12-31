@@ -46,7 +46,7 @@ func TestCameraDeviceForLaterCalls(t *testing.T) {
 
 	m2, call := cameraTestCall(t, s, "incoming", true)
 	m2.SetCameraDevice("two") // it rings
-	if err := m2.Answer(); err != nil {
+	if err := m2.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := s.opens(); n != 0 {
@@ -195,7 +195,7 @@ func TestSwitchCameraRace(t *testing.T) {
 		return cam, nil
 	}
 	m, call := cameraTestCall(t, s, "incoming", true)
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	m.mediaFlows(call)
@@ -210,13 +210,13 @@ func TestSwitchCameraRace(t *testing.T) {
 	}
 	wg.Go(func() {
 		for i := range 20 {
-			if err := m.SetCamera(i%2 == 0); err != nil && !errors.Is(err, ErrCameraOff) && !errors.Is(err, ErrNoActiveCall) {
+			if err := m.SetCamera("", i%2 == 0); err != nil && !errors.Is(err, ErrCameraOff) && !errors.Is(err, ErrNoActiveCall) {
 				t.Errorf("camera: %v", err)
 			}
 		}
 	})
 	wg.Wait()
-	if err := m.SetCamera(true); err != nil {
+	if err := m.SetCamera("", true); err != nil {
 		t.Fatal(err)
 	}
 	wantCamera(t, m, true, false)

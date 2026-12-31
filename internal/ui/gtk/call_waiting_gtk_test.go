@@ -17,8 +17,8 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-func (b *callTestBackend) AnswerSecondCall(id string) error { return b.op("answer second " + id) }
-func (b *callTestBackend) RejectSecondCall(id string) error { return b.op("reject second " + id) }
+func (b *callTestBackend) AnswerSecondCall(id string) error { return b.on(id, "answer second "+id) }
+func (b *callTestBackend) RejectSecondCall(id string) error { return b.on(id, "reject second "+id) }
 
 var _ model.CallWaitingService = (*callTestBackend)(nil)
 
@@ -226,7 +226,7 @@ func TestCallWaitingRingsNext(t *testing.T) {
 			o.answer.Emit("clicked")
 			return true
 		}},
-		uiStep{"answered", func(u *ui) bool { return b.count("answer second b") == 1 }},
+		uiStep{"answered", func(u *ui) bool { return b.count("answer") == 1 }},
 	)...)
 }
 
@@ -285,7 +285,6 @@ func TestCallWaitingNotificationAsItRings(t *testing.T) {
 	registerCallExtensions()
 	s := callTestInstall(t)
 	b := newCallTestBackend()
-	b.setErr("answer", errors.New("the call has only just begun to ring here"))
 	a := callTestWith(callTestRinging("a", callTestAlice), model.CallStateActive)
 	runUISteps(t, b, Options{}, steps(
 		stepLoaded,
@@ -311,7 +310,7 @@ func TestCallWaitingNotificationAsItRings(t *testing.T) {
 			if callCtlOf(u.c.host()).busy {
 				return false
 			}
-			if got := b.opList(); !slices.Equal(got, []string{"in:mic", "answer second b"}) {
+			if got := b.opList(); !slices.Equal(got, []string{"in:mic", "answer"}) {
 				failf("ran %v", got)
 			}
 			return true

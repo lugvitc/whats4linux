@@ -100,20 +100,20 @@ func (s *screenShare) settle(err error) {
 	}
 }
 
-// SetScreen starts or stops sharing the screen in the current call.
+// SetScreen starts or stops sharing the screen in the call id.
 //
 // Starting asks the user what to show and returns once the picture goes out,
 // or why it does not: the errors of screencast.Choose, which also explains
 // agreed, and those of SetCamera, as a voice call has to become a video call
 // first. Stopping never waits for a running start: it ends it, and when it
 // returns nothing is filmed. Then the camera is on again if it was before.
-func (m *Manager) SetScreen(on, agreed bool) error {
+func (m *Manager) SetScreen(id string, on, agreed bool) error {
 	if m == nil {
 		return errors.New("voip is not ready")
 	}
 	m.mu.Lock()
-	call, s := m.call, m.screen
-	if call == nil || callEndedFn(call) {
+	call, s := m.namedLocked(id), m.screen
+	if call == nil {
 		m.mu.Unlock()
 		return ErrNoActiveCall
 	}

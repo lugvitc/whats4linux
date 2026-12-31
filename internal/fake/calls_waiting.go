@@ -36,57 +36,17 @@ func (b *Backend) SimulateSecondCallGone() {
 		Direction: model.CallIncoming, State: model.CallStateEnded, Video: s.Video, EndReason: model.CallEndMissed}})
 }
 
-// secondLocked checks for a connection and that second caller. Caller holds b.mu.
-func (b *Backend) secondLocked(id string) error {
-	if err := b.netLocked(); err != nil {
-		return err
-	}
-	if b.call.Second == nil || b.call.Second.ID != id {
-		return fmt.Errorf("fake: nobody else calls: %w", model.ErrNotAllowed)
-	}
-	return nil
-}
-
-// movedUp reports whether the call that waited is the current one by now, and
-// rings.
-func (b *Backend) movedUp(id string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return id != "" && b.call.ID == id && b.call.State == model.CallStateRinging
-}
-
 // AnswerSecondCall ends the current call and answers the second one.
-func (b *Backend) AnswerSecondCall(id string) error {
-	if b.movedUp(id) {
-		return b.AnswerCall()
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if err := b.secondLocked(id); err != nil {
-		return err
-	}
-	b.setCallLocked(model.CallStateEnded) // rings the second one
-	if b.call.Video {
-		b.wantCameraLocked()
-	}
-	b.setCallLocked(model.CallStateConnecting)
-	b.walkCallLocked(b.call.ID, model.CallStateActive)
-	return nil
-}
+func (b *Backend) AnswerSecondCall(id string) error { return b.withSecond(id, b.AnswerCall) }
 
 // RejectSecondCall declines the second call.
-func (b *Backend) RejectSecondCall(id string) error {
-	if b.movedUp(id) {
-		return b.RejectCall()
+func (b *Backend) RejectSecondCall(id string) error { return b.withSecond(id, b.RejectCall) }
+
+func (b *Backend) withSecond(id string, do func(string) error) error {
+	if id == "" { // the current call elsewhere, never the second one
+		return fmt.Errorf("fake: no second call: %w", model.ErrNotAllowed)
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if err := b.secondLocked(id); err != nil {
-		return err
-	}
-	b.call.Second = nil
-	b.setCallLocked(b.call.State)
-	return nil
+	return do(id)
 }
 
 // ringSecondLocked lets the second caller ring now that the current call is

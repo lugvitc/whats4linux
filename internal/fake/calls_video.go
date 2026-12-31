@@ -16,7 +16,7 @@ import (
 
 // Outcomes of a camera that did not open.
 var (
-	errCallOver       = fmt.Errorf("fake: no call to send video in: %w", model.ErrNotAllowed)
+	errCallOver       = fmt.Errorf("fake: no such call any more: %w", model.ErrNotAllowed)
 	errSwitchDeclined = fmt.Errorf("fake: the peer declined the switch to video: %w", model.ErrNotAllowed)
 	errCameraOff      = errors.New("fake: the camera was turned off meanwhile")
 	errNoCamera       = errors.New("fake: no camera")
@@ -111,17 +111,17 @@ func (b *Backend) showPeerVideoLocked() {
 	}
 }
 
-// SetCallCamera turns our camera on or off in the current call (EventCall).
+// SetCallCamera turns our camera on or off in the call id (EventCall).
 // On returns once the camera is on (nil) or is known not to be: the peer
 // declined or the call ended (model.ErrNotAllowed), it was turned off
 // meanwhile, or it does not work (Call.CameraError). Off returns at once.
-func (b *Backend) SetCallCamera(on bool) error {
+func (b *Backend) SetCallCamera(id string, on bool) error {
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
 		return ErrClosed
 	}
-	if !b.callBusyLocked() {
+	if !b.namedLocked(id) {
 		b.mu.Unlock()
 		return errCallOver
 	}

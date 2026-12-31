@@ -27,13 +27,16 @@ func callPeopleTestInstall(t *testing.T) (*Backend, *callPeopleTestSeams) {
 	pa, pr, ps, ph, pi := addToCall, ringAgain, sendReaction, raiseCallHand, callInfo
 	t.Cleanup(func() { addToCall, ringAgain, sendReaction, raiseCallHand, callInfo = pa, pr, ps, ph, pi })
 	s := &callPeopleTestSeams{}
-	addToCall = func(_ *voip.Manager, _ context.Context, jids []string) error {
+	addToCall = func(_ *voip.Manager, _ context.Context, _ string, jids []string) error {
 		s.added = append(s.added, jids)
 		return s.err
 	}
-	ringAgain = func(_ *voip.Manager, _ context.Context, id string) error { s.rung = append(s.rung, id); return s.err }
-	sendReaction = func(_ *voip.Manager, e string) error { s.sent = append(s.sent, e); return s.err }
-	raiseCallHand = func(_ *voip.Manager, on bool) error { s.raised = append(s.raised, on); return s.err }
+	ringAgain = func(_ *voip.Manager, _ context.Context, _, id string) error {
+		s.rung = append(s.rung, id)
+		return s.err
+	}
+	sendReaction = func(_ *voip.Manager, _, e string) error { s.sent = append(s.sent, e); return s.err }
+	raiseCallHand = func(_ *voip.Manager, _ string, on bool) error { s.raised = append(s.raised, on); return s.err }
 	callInfo = func(*voip.Manager) voip.Info { return s.info }
 	b, _, _ := newGroupFake(t)
 	b.cur().voip = &voip.Manager{}
@@ -43,10 +46,10 @@ func callPeopleTestInstall(t *testing.T) (*Backend, *callPeopleTestSeams) {
 // each runs what needs a call.
 func callPeopleTestEach(b *Backend) map[string]func() error {
 	return map[string]func() error{
-		"AddToCall":        func() error { return b.AddToCall(context.Background(), []string{dm}) },
-		"RingAgain":        func() error { return b.RingAgain(context.Background(), "901@lid") },
-		"SendCallReaction": func() error { return b.SendCallReaction("👍") },
-		"RaiseCallHand":    func() error { return b.RaiseCallHand(true) },
+		"AddToCall":        func() error { return b.AddToCall(context.Background(), "", []string{dm}) },
+		"RingAgain":        func() error { return b.RingAgain(context.Background(), "", "901@lid") },
+		"SendCallReaction": func() error { return b.SendCallReaction("", "👍") },
+		"RaiseCallHand":    func() error { return b.RaiseCallHand("", true) },
 	}
 }
 
@@ -66,7 +69,7 @@ func TestCallPeople(t *testing.T) {
 		many[i] = dm
 	}
 	for name, jids := range map[string][]string{"nobody": nil, "too many": many, "a group": {group}, "rubbish": {dm, "x"}, "no user": {"@lid"}} {
-		if err := b.AddToCall(t.Context(), jids); !errors.Is(err, model.ErrInvalid) {
+		if err := b.AddToCall(t.Context(), "", jids); !errors.Is(err, model.ErrInvalid) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -97,10 +100,10 @@ func TestCallPeopleErrors(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := b.AddToCall(ctx, []string{dm}); !errors.Is(err, context.Canceled) {
+	if err := b.AddToCall(ctx, "", []string{dm}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if err := b.RingAgain(ctx, "901@lid"); !errors.Is(err, context.Canceled) {
+	if err := b.RingAgain(ctx, "", "901@lid"); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }

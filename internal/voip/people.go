@@ -44,24 +44,25 @@ type askedPerson struct {
 	stop *time.Timer
 }
 
-// running returns the current call if people can be brought into it.
-func (m *Manager) running() (*meowcaller.Call, error) {
+// running returns the call id if we take part in it.
+func (m *Manager) running(id string) (*meowcaller.Call, error) {
 	if m == nil {
 		return nil, ErrNoActiveCall
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.call == nil || m.media != m.call || !callActiveFn(m.call) {
+	call := m.namedLocked(id)
+	if call == nil || m.media != call || !callActiveFn(call) {
 		return nil, ErrNoActiveCall
 	}
-	return m.call, nil
+	return call, nil
 }
 
-// AddPeople rings members and takes them into the running call. Who is in it or
-// rings already is skipped, who cannot be reached left out. It fails with
+// AddPeople rings members and takes them into the running call id. Who is in it
+// or rings already is skipped, who cannot be reached left out. It fails with
 // ErrTooFewPeople if nobody can be reached.
-func (m *Manager) AddPeople(ctx context.Context, members []string) error {
-	call, err := m.running()
+func (m *Manager) AddPeople(ctx context.Context, id string, members []string) error {
+	call, err := m.running(id)
 	if err != nil {
 		return err
 	}
@@ -75,9 +76,9 @@ func (m *Manager) AddPeople(ctx context.Context, members []string) error {
 	return m.bring(ctx, call, targets)
 }
 
-// RingAgain rings a person of the group call (Person.JID) who is not in it.
-func (m *Manager) RingAgain(ctx context.Context, person string) error {
-	call, err := m.running()
+// RingAgain rings a person of the group call id (Person.JID) who is not in it.
+func (m *Manager) RingAgain(ctx context.Context, id, person string) error {
+	call, err := m.running(id)
 	if err != nil {
 		return err
 	}

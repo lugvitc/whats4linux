@@ -93,13 +93,13 @@ func (b *Backend) SetCallCameraDevice(id string) error {
 }
 
 // SetCallPictures chooses how many people's pictures a group call shows.
-func (b *Backend) SetCallPictures(n int) error {
+func (b *Backend) SetCallPictures(callID string, n int) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
 		return ErrClosed
 	}
-	if !b.callBusyLocked() {
+	if !b.namedLocked(callID) {
 		return errCallOver
 	}
 	b.group.pictures = min(max(n, 1), model.MaxCallPictures)

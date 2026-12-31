@@ -23,7 +23,7 @@ type CallWholeScreenService interface {
 	// CanShareScreen: SetCallScreen may work on this system. Only reads
 	// memory.
 	CanShareScreen() bool
-	// ShareWholeScreen is SetCallScreen(true) after the user agreed, in our own
-	// dialog, that the others see the whole screen.
-	ShareWholeScreen() error
+	// ShareWholeScreen is SetCallScreen(callID, true) after the user agreed, in
+	// our own dialog, that the others see the whole screen.
+	ShareWholeScreen(callID string) error
 }

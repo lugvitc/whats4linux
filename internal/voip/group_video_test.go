@@ -360,7 +360,7 @@ func TestEndedGroupCallIsQuiet(t *testing.T) {
 	groupTestDecoder(t)
 	s, m, call := groupTestVideoCall(t, groupTestAna, "receipt")
 	personQuiet, groupAloneAfter = 30*time.Millisecond, 10*time.Millisecond
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	m.onPersonVideo(call, groupTestUnit(groupTestAna, keyUnit))
@@ -458,7 +458,7 @@ func TestGroupIsToldThatOurCameraIsOff(t *testing.T) {
 			}
 		}
 		call := s.ring(t, m, groupTestAna, "connected")
-		if err := m.Answer(); err != nil {
+		if err := m.Answer(""); err != nil {
 			t.Fatal(err)
 		}
 		believe()

@@ -157,20 +157,20 @@ func TestSendReaction(t *testing.T) {
 		sent = append(sent, emoji)
 		return fail
 	}
-	if err := m.SendReaction("👍"); err != nil || !slices.Equal(sent, []string{"👍"}) {
+	if err := m.SendReaction("", "👍"); err != nil || !slices.Equal(sent, []string{"👍"}) {
 		t.Fatalf("%v, sent %v", err, sent)
 	}
 	for _, bad := range []string{"", "hello", strings.Repeat("🙏", 40)} {
-		if err := m.SendReaction(bad); !errors.Is(err, ErrNoEmoji) {
+		if err := m.SendReaction("", bad); !errors.Is(err, ErrNoEmoji) {
 			t.Errorf("%q: %v", bad, err)
 		}
 	}
 	fail = errors.New("boom")
-	if err := m.SendReaction("👍"); !errors.Is(err, fail) {
+	if err := m.SendReaction("", "👍"); !errors.Is(err, fail) {
 		t.Fatal(err)
 	}
 	m.endCall(call)
-	if err := m.SendReaction("👍"); !errors.Is(err, ErrNoActiveCall) || len(sent) != 2 {
+	if err := m.SendReaction("", "👍"); !errors.Is(err, ErrNoActiveCall) || len(sent) != 2 {
 		t.Fatalf("after the end: %v", err)
 	}
 }
@@ -202,15 +202,15 @@ func TestRaiseHand(t *testing.T) {
 			seen = append(seen, i.HandRaised)
 		}
 	})
-	if err := m.RaiseHand(true); err != nil || !m.Info().HandRaised {
+	if err := m.RaiseHand("", true); err != nil || !m.Info().HandRaised {
 		t.Fatalf("%v, %+v", err, m.Info())
 	}
 	fail = errors.New("boom")
-	if err := m.RaiseHand(false); !errors.Is(err, fail) || !m.Info().HandRaised {
+	if err := m.RaiseHand("", false); !errors.Is(err, fail) || !m.Info().HandRaised {
 		t.Fatalf("%v, %+v", err, m.Info())
 	}
 	fail = nil
-	if err := m.RaiseHand(false); err != nil || m.Info().HandRaised {
+	if err := m.RaiseHand("", false); err != nil || m.Info().HandRaised {
 		t.Fatalf("%v, %+v", err, m.Info())
 	}
 	heard := func() bool { mu.Lock(); defer mu.Unlock(); return slices.Equal(seen, []bool{true, false}) }
@@ -218,11 +218,11 @@ func TestRaiseHand(t *testing.T) {
 	if !slices.Equal(sent, []bool{true, false}) {
 		t.Fatalf("sent %v", sent)
 	}
-	if err := m.RaiseHand(true); err != nil {
+	if err := m.RaiseHand("", true); err != nil {
 		t.Fatal(err)
 	}
 	m.endCall(call)
-	if err := m.RaiseHand(false); !errors.Is(err, ErrNoActiveCall) {
+	if err := m.RaiseHand("", false); !errors.Is(err, ErrNoActiveCall) {
 		t.Fatal(err)
 	}
 	// It does not stay up in the next call.
@@ -239,7 +239,7 @@ func TestRaiseHandAsTheCallEnds(t *testing.T) {
 	prev := raiseHandFn
 	t.Cleanup(func() { raiseHandFn = prev })
 	raiseHandFn = func(*meowcaller.Call, bool) error { m.endCall(call); return nil }
-	if err := m.RaiseHand(true); !errors.Is(err, ErrNoActiveCall) || m.Info().HandRaised {
+	if err := m.RaiseHand("", true); !errors.Is(err, ErrNoActiveCall) || m.Info().HandRaised {
 		t.Fatalf("%v, %+v", err, m.Info())
 	}
 }
@@ -313,8 +313,8 @@ func TestGesturesRace(t *testing.T) {
 			for i := range 100 {
 				m.onReaction(call, meowcaller.CallReaction{Emoji: "👍", Sender: gestureTestJID(groupTestAna)})
 				m.onHand(call, meowcaller.HandRaiseState{Participant: gestureTestJID(groupTestAna), Raised: i%2 == 0})
-				_ = m.SendReaction("🙏")
-				_ = m.RaiseHand(i%2 == 0)
+				_ = m.SendReaction("", "🙏")
+				_ = m.RaiseHand("", i%2 == 0)
 				_ = m.Info()
 			}
 		})

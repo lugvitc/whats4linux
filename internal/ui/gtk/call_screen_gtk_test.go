@@ -22,9 +22,11 @@ type screenTestBackend struct {
 	cannot bool
 }
 
-func (b *screenTestBackend) SetCallScreen(on bool) error { return b.op(fmt.Sprintf("screen:%v", on)) }
-func (b *screenTestBackend) ShareWholeScreen() error     { return b.op("screen:whole") }
-func (b *screenTestBackend) CanShareScreen() bool        { return !b.cannot }
+func (b *screenTestBackend) SetCallScreen(id string, on bool) error {
+	return b.on(id, fmt.Sprintf("screen:%v", on))
+}
+func (b *screenTestBackend) ShareWholeScreen(id string) error { return b.on(id, "screen:whole") }
+func (b *screenTestBackend) CanShareScreen() bool             { return !b.cannot }
 
 func (b *screenTestBackend) screenOps() []string {
 	return slices.DeleteFunc(b.opList(), func(op string) bool { return !strings.HasPrefix(op, "screen:") })

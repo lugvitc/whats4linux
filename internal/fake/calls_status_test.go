@@ -32,7 +32,7 @@ func TestSimulateMissedCall(t *testing.T) {
 	}
 	// Not once it was answered.
 	b.SimulateIncomingCall(AliceChatID)
-	if err := b.AnswerCall(); err != nil {
+	if err := b.AnswerCall(""); err != nil {
 		t.Fatal(err)
 	}
 	b.SimulateMissedCall()
@@ -54,7 +54,7 @@ func TestSimulateCallStatus(t *testing.T) {
 	if b.CallSpeaking() != nil {
 		t.Error("speaks while it rings")
 	}
-	if err := b.AnswerCall(); err != nil {
+	if err := b.AnswerCall(""); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, func(c model.Call) bool { return c.State == model.CallStateActive })

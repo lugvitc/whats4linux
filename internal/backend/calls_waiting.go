@@ -1,7 +1,6 @@
 package backend
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -9,13 +8,6 @@ import (
 )
 
 var _ model.CallWaitingService = (*Backend)(nil)
-
-// Seams (the tests replace them).
-var (
-	answerSecond = (*voip.Manager).AnswerSecond
-	rejectSecond = (*voip.Manager).RejectSecond
-	secondOnline = (*Backend).callOnline
-)
 
 // secondCall is who calls beside the current call, for the UI.
 func (b *Backend) secondCall(s voip.Second) *model.SecondCall {
@@ -32,30 +24,18 @@ func (b *Backend) emitMissedCall(info voip.Info) {
 	}
 }
 
-// AnswerSecondCall ends the current call and answers Call.Second. Offline
-// errors match model.ErrOffline; without such a call model.ErrNotAllowed.
+// AnswerSecondCall ends the current call and answers Call.Second. Errors match
+// AnswerCall.
 // Performs network and audio I/O; never call it on the GTK main thread.
-func (b *Backend) AnswerSecondCall(id string) error { return b.withSecond(id, answerSecond) }
+func (b *Backend) AnswerSecondCall(id string) error { return b.withSecond(id, b.AnswerCall) }
 
-// RejectSecondCall declines Call.Second. Errors match AnswerSecondCall.
-func (b *Backend) RejectSecondCall(id string) error { return b.withSecond(id, rejectSecond) }
+// RejectSecondCall declines Call.Second. Errors match AnswerCall.
+// Performs network I/O; never call it on the GTK main thread.
+func (b *Backend) RejectSecondCall(id string) error { return b.withSecond(id, b.RejectCall) }
 
-func (b *Backend) withSecond(id string, do func(*voip.Manager, string) error) error {
-	done, opErr := b.op0()
-	if opErr != nil {
-		return opErr
-	}
-	defer done()
-	v := b.vp()
-	if v == nil {
-		return ErrNotReady
-	}
-	if err := secondOnline(b); err != nil {
-		return err
-	}
-	err := do(v, id)
-	if errors.Is(err, voip.ErrNoActiveCall) {
+func (b *Backend) withSecond(id string, do func(string) error) error {
+	if id == "" { // the current call elsewhere, never the second one
 		return fmt.Errorf("no second call: %w", model.ErrNotAllowed)
 	}
-	return markOffline(err)
+	return do(id)
 }

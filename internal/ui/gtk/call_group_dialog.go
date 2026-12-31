@@ -550,12 +550,8 @@ func (d *groupCallDialog) placed(err error) {
 	}
 	switch {
 	case d.closed: // called off
-		if cs := callService(d.h); err == nil && cs != nil && d.gen == callCtlOf(d.h).gen {
-			go func() { // the phones ring already
-				if err := cs.HangUp(); err != nil {
-					log.Printf("call: call off a group call: %v", err)
-				}
-			}()
+		if err == nil && d.gen == callCtlOf(d.h).gen { // the phones ring already
+			callOff(d.h, func(c model.Call) bool { return c.Direction == model.CallOutgoing && callChatOf(c) == d.chat.ID })
 		}
 	case err != nil:
 		d.fail(callPlaceError(err))

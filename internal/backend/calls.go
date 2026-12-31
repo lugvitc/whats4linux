@@ -267,10 +267,29 @@ func (b *Backend) placeCall(ctx context.Context, target string, video bool) erro
 	return markOffline(place(ctx, target))
 }
 
-// AnswerCall accepts the ringing incoming call. Offline errors match
-// model.ErrOffline as for PlaceCall.
+// Seams (the tests replace them).
+var (
+	answerCall    = (*voip.Manager).Answer
+	rejectCall    = (*voip.Manager).Reject
+	hangUpCall    = (*voip.Manager).Hangup
+	setMuted      = (*voip.Manager).SetMuted
+	setCamera     = (*voip.Manager).SetCamera
+	setScreen     = (*voip.Manager).SetScreen
+	setPictures   = (*voip.Manager).SetPictures
+	ringingOnline = (*Backend).callOnline
+)
+
+// AnswerCall accepts the call id, which rings or waits. Offline errors match
+// model.ErrOffline as for PlaceCall; without such a call model.ErrNotAllowed.
 // Performs network and audio I/O; never call it on the GTK main thread.
-func (b *Backend) AnswerCall() error {
+func (b *Backend) AnswerCall(id string) error { return b.withRinging(id, answerCall) }
+
+// RejectCall declines the call id, which rings or waits. Errors match
+// AnswerCall.
+// Performs network I/O; never call it on the GTK main thread.
+func (b *Backend) RejectCall(id string) error { return b.withRinging(id, rejectCall) }
+
+func (b *Backend) withRinging(id string, do func(*voip.Manager, string) error) error {
 	done, opErr := b.op0()
 	if opErr != nil {
 		return opErr
@@ -280,48 +299,38 @@ func (b *Backend) AnswerCall() error {
 	if v == nil {
 		return ErrNotReady
 	}
-	if err := b.callOnline(); err != nil {
+	if err := ringingOnline(b); err != nil {
 		return err
 	}
-	return markOffline(v.Answer())
+	return noCallError(markOffline(do(v, id)))
 }
 
-// RejectCall declines the ringing incoming call. Offline errors match
-// model.ErrOffline as for PlaceCall.
-// Performs network I/O; never call it on the GTK main thread.
-func (b *Backend) RejectCall() error {
-	done, opErr := b.op0()
-	if opErr != nil {
-		return opErr
+// noCallError is err for the UI: the call it named is over, or there is none.
+func noCallError(err error) error {
+	if errors.Is(err, voip.ErrNoActiveCall) {
+		return fmt.Errorf("no such call any more: %w", model.ErrNotAllowed)
 	}
-	defer done()
-	v := b.vp()
-	if v == nil {
-		return ErrNotReady
-	}
-	if err := b.callOnline(); err != nil {
-		return err
-	}
-	return markOffline(v.Reject())
+	return err
 }
 
 // leaveCall ends the current call of an account that goes away. (A variable for
 // the tests.)
 var leaveCall = (*voip.Manager).Leave
 
-// HangUp ends the current call (no-op without one).
+// HangUp ends the call id. With "" that is the current one, if there is one;
+// else an error matches model.ErrNotAllowed when the call is over.
 // Performs network and audio I/O; never call it on the GTK main thread.
-func (b *Backend) HangUp() error {
+func (b *Backend) HangUp(id string) error {
 	v := b.vp()
 	if v == nil {
 		return nil
 	}
-	return v.Hangup()
+	return noCallError(hangUpCall(v, id))
 }
 
-// SetCallMuted mutes or unmutes the local microphone of the current call.
+// SetCallMuted mutes or unmutes the local microphone of the call id.
 // Performs audio I/O; never call it on the GTK main thread.
-func (b *Backend) SetCallMuted(muted bool) error {
+func (b *Backend) SetCallMuted(id string, muted bool) error {
 	done, opErr := b.op0()
 	if opErr != nil {
 		return opErr
@@ -331,21 +340,17 @@ func (b *Backend) SetCallMuted(muted bool) error {
 	if v == nil {
 		return ErrNotReady
 	}
-	err := v.SetMuted(muted)
-	if errors.Is(err, voip.ErrNoActiveCall) {
-		return fmt.Errorf("no active call: %w", model.ErrNotAllowed)
-	}
-	return err
+	return noCallError(setMuted(v, id, muted))
 }
 
-// SetCallCamera starts or stops sending the local camera in the current
-// call. Turning it on returns once it is on or cannot be: an error matching
+// SetCallCamera starts or stops sending the local camera in the call id.
+// Turning it on returns once it is on or cannot be: an error matching
 // model.ErrNotAllowed means that there is no call, or that the other side did
 // not accept to turn a voice call into a video call; one matching
 // model.ErrUnsupported that this is a group voice call, which stays one. That
 // can take a while; turning it off ends such a wait and never waits itself.
 // Performs device I/O; never call it on the GTK main thread.
-func (b *Backend) SetCallCamera(on bool) error {
+func (b *Backend) SetCallCamera(id string, on bool) error {
 	done, opErr := b.op0()
 	if opErr != nil {
 		return opErr
@@ -355,19 +360,17 @@ func (b *Backend) SetCallCamera(on bool) error {
 	if v == nil {
 		return ErrNotReady
 	}
-	return cameraError(v.SetCamera(on))
+	return cameraError(setCamera(v, id, on))
 }
 
 func cameraError(err error) error {
 	switch {
-	case errors.Is(err, voip.ErrNoActiveCall):
-		return fmt.Errorf("no active call: %w", model.ErrNotAllowed)
 	case errors.Is(err, voip.ErrVideoDeclined):
 		return fmt.Errorf("video not accepted: %w", model.ErrNotAllowed)
 	case errors.Is(err, voip.ErrGroupVoice):
 		return fmt.Errorf("video in a group voice call: %w", model.ErrUnsupported)
 	}
-	return err
+	return noCallError(err)
 }
 
 // CallVideo returns the latest decoded inbound video frame and its

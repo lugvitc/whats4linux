@@ -73,7 +73,7 @@ func TestCallSoundLinesOnTheCard(t *testing.T) {
 				uiStep{"ringing", func(u *ui) bool { return b.CurrentCall().State == model.CallStateRinging }},
 				do("unplugged while it rings", func() { b.SimulateDeviceLost(true, true) }),
 				shows("not said yet", "", false),
-				do("answer", func() { _ = b.AnswerCall() }),
+				do("answer", func() { _ = b.AnswerCall("") }),
 				shows("headset", "Your headset went away. Using the system's default.", false), save("1-headset"),
 				do("only the speaker", func() { b.SimulateDeviceLost(false, true) }),
 				shows("speaker", "Your speaker went away. Using the system's default.", false), save("2-speaker"),
@@ -81,7 +81,7 @@ func TestCallSoundLinesOnTheCard(t *testing.T) {
 				shows("nothing works", "No speaker works: you can't hear the others", true), save("3-none"),
 				do("pick one", func() { _ = b.SetAudioOutput("") }),
 				shows("works", "", false),
-				do("hang up", func() { _ = b.HangUp() }),
+				do("hang up", func() { _ = b.HangUp("") }),
 				uiStep{"over", func(u *ui) bool { return b.CurrentCall().State == model.CallStateIdle }},
 				sbStepScale(100))...)
 		}
