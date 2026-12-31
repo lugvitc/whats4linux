@@ -746,7 +746,7 @@ func (m *Manager) adoptCall(r *callRecord, chatJID string, waited *waitingCall) 
 	m.videoBase = video
 	m.videoActive = video && m.group == nil // there the pictures say it
 	if waited != nil {
-		m.ringAgainLocked()
+		m.ringAgainLocked(waited)
 	} else if !r.answered {
 		m.limitRingLocked(call)
 	}

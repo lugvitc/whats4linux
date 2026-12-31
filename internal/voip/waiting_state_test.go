@@ -5,8 +5,89 @@ import (
 	"time"
 
 	meowcaller "github.com/purpshell/meowcaller"
+	"github.com/purpshell/meowcaller/signaling"
 	"go.mau.fi/whatsmeow/types/events"
 )
+
+// What the user chose while a call rang is still chosen when it rings again
+// after another one.
+func TestSetAsideKeepsWhatTheUserChose(t *testing.T) {
+	w := newWaitingTest(t)
+	w.seams.video = true
+	w.ring("A")
+	if err := w.SetMuted(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetCamera(false); err != nil {
+		t.Fatal(err)
+	}
+	b := w.ring("B")
+	if err := w.AnswerSecond("B"); err != nil {
+		t.Fatal(err)
+	}
+	if i := w.Info(); i.ID != "B" || i.Muted {
+		t.Errorf("B is %+v, want nobody to be muted", i)
+	}
+	waitingTestEnd(b, "remote hangup")
+	if i := w.Info(); i.ID != "A" || !i.Muted {
+		t.Errorf("A rings again as %+v, want it to be muted", i)
+	}
+	if err := w.AnswerSecond("A"); err != nil {
+		t.Fatal(err)
+	}
+	w.Manager.mu.Lock()
+	if !w.muted || w.cameraWantedLocked() {
+		t.Errorf("answered with muted %v, camera %v", w.muted, w.cameraWantedLocked())
+	}
+	w.Manager.mu.Unlock()
+	voipTestWait(t, "a muted microphone", func() bool { m := w.seams.open(true); return len(m) == 1 && m[0].isMuted() })
+	voipTestWait(t, "A to be told", func() bool {
+		w.seams.mu.Lock()
+		defer w.seams.mu.Unlock()
+		return len(w.seams.mutes) == 1 && w.seams.mutes[0].muted && w.seams.mutes[0].call.ID() == "A"
+	})
+}
+
+// So does what the caller did about their video, before and while they waited.
+func TestSetAsideKeepsTheCallersVideo(t *testing.T) {
+	off := meowcaller.VideoState{Raw: signaling.VideoStateStopped}
+	on := meowcaller.VideoState{Raw: signaling.VideoStateEnabled, Active: true}
+	for name, tc := range map[string]struct {
+		before, during *meowcaller.VideoState
+		want           bool
+	}{
+		"nothing":           {nil, nil, true},
+		"off before":        {&off, nil, false},
+		"off while waiting": {nil, &off, false},
+		"and on again":      {&off, &on, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWaitingTest(t)
+			w.seams.video = true
+			a := w.ring("A")
+			if tc.before != nil {
+				waitingTestVideo(a, *tc.before)
+			}
+			b := w.ring("B")
+			if err := w.AnswerSecond("B"); err != nil {
+				t.Fatal(err)
+			}
+			if tc.during != nil {
+				waitingTestVideo(a, *tc.during)
+			}
+			waitingTestEnd(b, "remote hangup")
+			if i := w.Info(); i.ID != "A" || !i.Video || i.VideoActive != tc.want {
+				t.Errorf("A rings again with video %v, active %v, want it %v", i.Video, i.VideoActive, tc.want)
+			}
+			if err := w.AnswerSecond("A"); err != nil {
+				t.Fatal(err)
+			}
+			if i := w.Info(); i.VideoActive != tc.want {
+				t.Errorf("answered with active %v, want %v", i.VideoActive, tc.want)
+			}
+		})
+	}
+}
 
 // The phone takes a call that waits here: the history says so, and how, whether
 // the news comes before the end or after.
