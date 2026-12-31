@@ -19,6 +19,7 @@ type groupState struct {
 	refuse      string          // SimulateVoiceChatRefusal
 	seqs        map[string]int  // CallPerson.ID -> pictures made, while the camera is on
 	notices     int
+	speaking    []string // SimulateSpeaking
 }
 
 // Everybody picks up one after the other, except those who decline; in a video
