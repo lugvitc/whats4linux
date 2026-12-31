@@ -15,6 +15,13 @@ type offlineSentinel struct{ msg string }
 func (e *offlineSentinel) Error() string        { return e.msg }
 func (e *offlineSentinel) Is(target error) bool { return target == model.ErrOffline }
 
+// closedSentinel is ErrClosed: a pointer sentinel that also matches
+// model.ErrClosed, while keeping `err == ErrClosed` working.
+type closedSentinel struct{ msg string }
+
+func (e *closedSentinel) Error() string        { return e.msg }
+func (e *closedSentinel) Is(target error) bool { return target == model.ErrClosed }
+
 // ErrNotLoggedIn is returned by Reconnect and the M6 network services
 // before a login completed (QR scenarios, after Logout). It matches
 // errors.Is(err, model.ErrOffline).

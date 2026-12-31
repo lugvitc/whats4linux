@@ -3,6 +3,7 @@ package fake
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -17,6 +18,10 @@ var _ model.GroupNamer = (*Backend)(nil)
 // community/announcement/linked group (including unjoined linked groups);
 // "" when unknown. Invalid JIDs return model.ErrInvalid.
 func (b *Backend) GroupName(ctx context.Context, jid string) (string, error) {
+	canonical, ok := canonicalGroupJID(jid)
+	if !ok {
+		return "", fmt.Errorf("fake: %q is not a group JID: %w", jid, model.ErrInvalid)
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -25,16 +30,54 @@ func (b *Backend) GroupName(ctx context.Context, jid string) (string, error) {
 	if b.closed {
 		return "", ErrClosed
 	}
-	if !groupJID(jid) {
-		return "", fmt.Errorf("fake: %q is not a group JID: %w", jid, model.ErrInvalid)
-	}
-	return cleanGroupName(b.groupNameLocked(jid), jid), nil
+	return cleanGroupName(b.groupNameLocked(canonical), canonical), nil
 }
 
-// groupJID reports whether jid is a group JID.
+// canonicalGroupJID parses a group JID strictly enough for fixture lookup:
+// valid UTF-8, exactly one '@', lowercase "g.us" server, a non-blank user
+// part without whitespace, control/format characters or dots, and an
+// optional numeric :device suffix (stripped). Invalid returns false.
+func canonicalGroupJID(jid string) (string, bool) {
+	if !utf8.ValidString(jid) || strings.Count(jid, "@") != 1 {
+		return "", false
+	}
+	user, server, _ := strings.Cut(jid, "@")
+	if server != "g.us" || user == "" {
+		return "", false
+	}
+	if i := strings.IndexByte(user, ':'); i >= 0 {
+		dev := user[i+1:]
+		if dev == "" || strings.IndexByte(dev, ':') >= 0 {
+			return "", false
+		}
+		for _, r := range dev {
+			if r < '0' || r > '9' {
+				return "", false
+			}
+		}
+		if _, err := strconv.ParseUint(dev, 10, 16); err != nil {
+			return "", false
+		}
+		user = user[:i]
+	}
+	if user == "" {
+		return "", false
+	}
+	for _, r := range user {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '.' {
+			return "", false
+		}
+	}
+	if blankFixtureName(user) {
+		return "", false
+	}
+	return user + "@g.us", true
+}
+
+// groupJID reports whether jid is a valid group JID.
 func groupJID(jid string) bool {
-	user, server, ok := strings.Cut(jid, "@")
-	return ok && user != "" && !strings.ContainsAny(user, "@ \t\n") && server == "g.us"
+	_, ok := canonicalGroupJID(jid)
+	return ok
 }
 
 // groupNameLocked resolves a validated group JID without locks or checks.

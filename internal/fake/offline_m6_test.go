@@ -31,6 +31,16 @@ func TestFakeOfflineSentinels(t *testing.T) {
 	if errors.Is(ErrNotLoggedIn, ErrNotConnected) {
 		t.Fatal("distinct sentinels")
 	}
+	if ErrClosed.Error() != "fake: backend closed" {
+		t.Fatalf("ErrClosed text = %q", ErrClosed.Error())
+	}
+	var closedErr error = ErrClosed
+	if closedErr != ErrClosed || !errors.Is(closedErr, model.ErrClosed) || errors.Is(closedErr, model.ErrOffline) {
+		t.Fatalf("ErrClosed must be comparable and match model.ErrClosed, not offline: %v", closedErr)
+	}
+	if errors.Is(ErrClosed, ErrNotLoggedIn) || errors.Is(ErrClosed, ErrNotConnected) {
+		t.Fatal("ErrClosed must stay distinct from offline sentinels")
+	}
 }
 
 // m6fixServices runs every M6 service that needs a connection.

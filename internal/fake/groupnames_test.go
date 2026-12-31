@@ -103,6 +103,9 @@ func TestFakeGroupNameUnknownAndInvalid(t *testing.T) {
 		"", "garbage", AliceChatID, "111@lid", "1@newsletter", "status@broadcast",
 		"@g.us", "a@b@g.us", "user@G.US", "a b@g.us", "a\tb@g.us", "a\nb@g.us",
 		"120363025550050001@s.whatsapp.net",
+		"a:2:3@g.us", "a:@g.us", ":2@g.us", "a:+2@g.us", "a:65536@g.us", "a:2.0@g.us",
+		"a.b@g.us", ".a@g.us", "a\u200b@g.us", "a\x00@g.us", "\xff@g.us",
+		"a@G.US ", "a @g.us", "a@g.us@x", "\ufe0f@g.us",
 	} {
 		if _, err := b.GroupName(bg, bad); !errors.Is(err, model.ErrInvalid) {
 			t.Errorf("GroupName(%q) error = %v, want ErrInvalid", bad, err)
@@ -119,9 +122,49 @@ func TestFakeGroupNameContextAndClosed(t *testing.T) {
 	if _, err := b.GroupName(cancelled(), GroupChatID); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled GroupName error = %v", err)
 	}
+	// Invalid input wins over cancellation.
+	if _, err := b.GroupName(cancelled(), "bad jid"); !errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("cancelled invalid GroupName error = %v, want ErrInvalid", err)
+	}
 	_ = b.Close()
-	if _, err := b.GroupName(bg, GroupChatID); !errors.Is(err, ErrClosed) {
-		t.Fatalf("closed GroupName error = %v", err)
+	// Closed wins over cancellation for a valid JID (ctx is checked first).
+	if _, err := b.GroupName(cancelled(), GroupChatID); !errors.Is(err, context.Canceled) {
+		t.Fatalf("closed+cancelled GroupName error = %v", err)
+	}
+	if _, err := b.GroupName(bg, "bad jid"); !errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("closed invalid GroupName error = %v, want ErrInvalid", err)
+	}
+	_, err := b.GroupName(bg, GroupChatID)
+	if err != ErrClosed || !errors.Is(err, ErrClosed) || !errors.Is(err, model.ErrClosed) || errors.Is(err, model.ErrOffline) {
+		t.Fatalf("closed GroupName error = %v, want ErrClosed/model.ErrClosed", err)
+	}
+}
+
+func TestFakeGroupNameDeviceAndMalformedJIDs(t *testing.T) {
+	b := newMB(t, "default")
+	canonical := strings.TrimSuffix(GroupChatID, "@g.us")
+	for _, dev := range []string{":0", ":2", ":65535"} {
+		got, err := b.GroupName(bg, canonical+dev+"@g.us")
+		if err != nil || got != "Family \U0001F46A\U0001F3E1" {
+			t.Fatalf("GroupName(%s%s@g.us) = %q, %v", canonical, dev, got, err)
+		}
+	}
+	if got, err := b.GroupName(bg, "abc:2@g.us"); err != nil || got != "" {
+		t.Fatalf("GroupName(abc:2@g.us) = %q, %v", got, err)
+	}
+	for _, bad := range []string{
+		canonical + ":65536@g.us", canonical + ":2:3@g.us", canonical + ":@g.us",
+		canonical + ":2.0@g.us", canonical + ":x@g.us",
+	} {
+		if _, err := b.GroupName(bg, bad); !errors.Is(err, model.ErrInvalid) {
+			t.Errorf("GroupName(%q) error = %v, want ErrInvalid", bad, err)
+		}
+	}
+	// Device parsing is numeric only and ASCII digits only.
+	for _, bad := range []string{"a:\uff12@g.us", "a:²@g.us", "a: 2@g.us"} {
+		if _, err := b.GroupName(bg, bad); !errors.Is(err, model.ErrInvalid) {
+			t.Errorf("GroupName(%q) error = %v, want ErrInvalid", bad, err)
+		}
 	}
 }
 

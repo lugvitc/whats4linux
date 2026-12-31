@@ -352,7 +352,7 @@ func TestControllerNames(t *testing.T) {
 	if n, ok := h.k.nameOf(dadJID); !ok || n != "Dad" {
 		t.Fatalf("dad %q %v", n, ok)
 	}
-	// Unknown: looked up in the background, once.
+	// Unknown: looked up in the background; definitive results are remembered.
 	if _, ok := h.k.nameOf(unclJID); ok {
 		t.Fatal("uncle known before lookup")
 	}
@@ -431,12 +431,18 @@ func TestControllerNameCachesBounded(t *testing.T) {
 	if len(h3.k.looked) > maxNames {
 		t.Fatalf("looked %d", len(h3.k.looked))
 	}
+	h3.pump(maxNames + 5) // drain every definitive-miss callback so lookups exit
+	h3.noPending()
 }
 
 func TestIsRealName(t *testing.T) {
 	for name, want := range map[string]bool{
 		"Dad": true, "Dadi 🙏": true, "अनन्या": true, "R2-D2": true,
-		"": false, "   ": false, "+91 98000 00002": false, "+1 (415) 555-0123": false, "12345": false,
+		"Family\u200b": true,
+		"":             false, "   ": false, "\u200b": false, "\u3164": false, "\u2800": false,
+		"\ufe0f": false, "\u115f\u1160\uffa0": false, "\x00\x01": false,
+		"Fam\xffily":      false,
+		"+91 98000 00002": false, "+1 (415) 555-0123": false, "12345": false,
 	} {
 		if got := isRealName(name); got != want {
 			t.Errorf("isRealName(%q) = %v", name, got)

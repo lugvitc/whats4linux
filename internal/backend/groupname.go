@@ -73,7 +73,9 @@ type groupCommunityFlight struct {
 
 type groupCommunityResult struct {
 	details CommunityDetails
-	err     error
+	live    bool
+	cause   error // why a non-live answer fell back (offline/network)
+	err     error // hard failure (cancellation, closed session, store error)
 }
 
 func newGroupNameCache() *groupNameCache {
@@ -179,17 +181,19 @@ func (c *groupNameCache) putCommunity(id string, d CommunityDetails, at time.Tim
 // getCommunity returns cached CommunityDetails for id or fetches them once.
 // Concurrent resolutions of different group JIDs share one community fetch;
 // a waiter whose leader was cancelled while its own context is live retries.
-// Fetches are bounded per session by communitySem and respect ctx while
-// waiting for a slot, the flight and the fetch itself.
-func (c *groupNameCache) getCommunity(ctx context.Context, id string, now func() time.Time, fetch func(context.Context) (CommunityDetails, error), put func(id string, details CommunityDetails)) (CommunityDetails, error) {
+// Only genuine live answers are cached; non-live fallbacks are returned with
+// live=false and their cause, never cached. Fetches are bounded per session
+// by communitySem and respect ctx while waiting for a slot, the flight and
+// the fetch itself.
+func (c *groupNameCache) getCommunity(ctx context.Context, id string, now func() time.Time, fetch func(context.Context) groupCommunityResult, put func(id string, details CommunityDetails)) groupCommunityResult {
 	for {
 		if err := ctx.Err(); err != nil {
-			return CommunityDetails{}, err
+			return groupCommunityResult{err: err}
 		}
 		c.mu.Lock()
 		if d, ok := c.communityLocked(id, now()); ok {
 			c.mu.Unlock()
-			return d, nil
+			return groupCommunityResult{details: d, live: true}
 		}
 		if f := c.communityFlights[id]; f != nil {
 			c.mu.Unlock()
@@ -198,25 +202,29 @@ func (c *groupNameCache) getCommunity(ctx context.Context, id string, now func()
 				if isCtxErr(f.res.err) && ctx.Err() == nil {
 					continue
 				}
-				return f.res.details, f.res.err
+				return f.res
 			case <-ctx.Done():
-				return CommunityDetails{}, ctx.Err()
+				return groupCommunityResult{err: ctx.Err()}
 			}
 		}
 		f := &groupCommunityFlight{done: make(chan struct{})}
 		c.communityFlights[id] = f
 		c.mu.Unlock()
-		res := c.leadCommunity(ctx, id, f, fetch, put)
-		return res.details, res.err
+		return c.leadCommunity(ctx, id, f, fetch, put)
 	}
 }
 
 // leadCommunity performs one CommunityDetails fetch for a flight. It takes
-// a concurrency slot with ctx, stores a successful answer before releasing
-// waiters, and always releases both the flight and its slot.
-func (c *groupNameCache) leadCommunity(ctx context.Context, id string, f *groupCommunityFlight, fetch func(context.Context) (CommunityDetails, error), put func(id string, details CommunityDetails)) (res groupCommunityResult) {
+// a concurrency slot with ctx, caches only a genuine live answer before
+// releasing waiters, and always releases both the flight and its slot. If
+// its own context ends, waiters with a live context see a cancellation
+// error and retry.
+func (c *groupNameCache) leadCommunity(ctx context.Context, id string, f *groupCommunityFlight, fetch func(context.Context) groupCommunityResult, put func(id string, details CommunityDetails)) (res groupCommunityResult) {
 	res = groupCommunityResult{err: context.Canceled} // if fetch panics, waiters retry
 	defer func() {
+		if err := ctx.Err(); err != nil {
+			res = groupCommunityResult{err: err}
+		}
 		c.mu.Lock()
 		f.res = res
 		delete(c.communityFlights, id)
@@ -226,22 +234,18 @@ func (c *groupNameCache) leadCommunity(ctx context.Context, id string, f *groupC
 	select {
 	case c.communitySem <- struct{}{}:
 	case <-ctx.Done():
-		res.err = ctx.Err()
-		return res
+		return groupCommunityResult{err: ctx.Err()}
 	}
 	defer func() { <-c.communitySem }()
 	if err := ctx.Err(); err != nil {
-		res.err = err
-		return res
+		return groupCommunityResult{err: err}
 	}
-	d, err := fetch(ctx)
-	if err != nil {
-		res.err = err
-		return res
+	res = fetch(ctx)
+	if err := ctx.Err(); err != nil {
+		return groupCommunityResult{err: err}
 	}
-	res.details, res.err = d, nil
-	if ctx.Err() == nil {
-		put(id, d)
+	if res.err == nil && res.live {
+		put(id, res.details)
 	}
 	return res
 }
@@ -250,12 +254,18 @@ func (c *groupNameCache) leadCommunity(ctx context.Context, id string, f *groupC
 // group linked to a known community that we have not joined, or "" when
 // none is known. It first uses stored metadata without network, then
 // GroupDetails, then a bounded scan of known communities' cached/coalesced
-// community details. Results and definitive misses are cached per session
-// for a short time and concurrent lookups share one request. Errors:
-// model.ErrInvalid unless jid is a group JID, context errors, ErrClosed,
-// session-ended and store errors; transient group/community lookup failures
-// are reported as ("", nil) and are not cached. Performs disk and network
-// I/O; never call it on the GTK main thread.
+// live community details. Results and definitive misses are cached per
+// session for a short time and concurrent lookups share one request. Only
+// genuine live community responses are cached; stored/offline/network
+// fallbacks may supply a name but are never cached.
+// Errors: model.ErrInvalid unless jid is a group JID, context errors,
+// ErrClosed, session-ended and store errors. Wrapped model.ErrNotFound is a
+// definitive miss (it may still resolve through a linked community);
+// model.ErrInvalid is surfaced. Offline-only failures return ("", nil)
+// without caching so a later online lookup retries. Non-offline transient
+// failures (network, rate limit, provider deadline) return their error
+// without caching a miss. Performs disk and network I/O; never call it on
+// the GTK main thread.
 func (b *Backend) GroupName(ctx context.Context, jid string) (string, error) {
 	j, err := parseGroupJID(jid)
 	if err != nil {
@@ -307,6 +317,21 @@ func (b *Backend) resolveGroupName(ctx context.Context, cache *groupNameCache, s
 		return groupNameResult{err: err}
 	}
 	definitive := true
+	var transientErr, offlineErr error
+	recordCause := func(err error) {
+		if err == nil {
+			return
+		}
+		if errors.Is(err, model.ErrOffline) || b.offline(err) {
+			if offlineErr == nil {
+				offlineErr = err
+			}
+			return
+		}
+		if transientErr == nil {
+			transientErr = err
+		}
+	}
 	info, err := b.GroupDetails(ctx, id)
 	switch {
 	case err == nil:
@@ -319,6 +344,7 @@ func (b *Backend) resolveGroupName(ctx context.Context, cache *groupNameCache, s
 		return groupNameResult{err: groupNameFatal(ctx, err)}
 	default:
 		definitive = false // transient failure: try the community fallback, don't cache a miss
+		recordCause(err)
 	}
 	if err := ctx.Err(); err != nil {
 		return groupNameResult{err: err}
@@ -334,33 +360,47 @@ func (b *Backend) resolveGroupName(ctx context.Context, cache *groupNameCache, s
 		if err := ctx.Err(); err != nil {
 			return groupNameResult{err: err}
 		}
-		d, err := cache.getCommunity(ctx, cid, b.clock, func(ctx context.Context) (CommunityDetails, error) {
-			return b.CommunityDetails(ctx, cid)
+		res := cache.getCommunity(ctx, cid, b.clock, func(ctx context.Context) groupCommunityResult {
+			d, live, cause, err := b.communityDetails(ctx, cid)
+			return groupCommunityResult{details: d, live: live, cause: cause, err: err}
 		}, func(cid string, d CommunityDetails) {
 			if b.cur() == s { // never keep an account's community after logout
 				cache.putCommunity(cid, d, b.clock())
 			}
 		})
-		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return groupNameResult{err: ctxErr}
-			}
-			// CommunityDetails folds network failures into stored fallback;
-			// errors here are store or session errors.
-			return groupNameResult{err: err}
-		}
 		if err := ctx.Err(); err != nil {
 			return groupNameResult{err: err}
 		}
-		if name := communityGroupName(d, id); name != "" {
-			return groupNameResult{name: name, cacheable: true}
+		if res.err != nil {
+			// Community fetch hard failures (store/session errors) surface.
+			return groupNameResult{err: res.err}
 		}
+		if name := communityGroupName(res.details, id); name != "" {
+			// Live community details are cacheable; a stored/offline fallback
+			// name may be returned but never cached.
+			return groupNameResult{name: name, cacheable: res.live}
+		}
+		if !res.live {
+			definitive = false
+			recordCause(res.cause)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return groupNameResult{err: err}
+	}
+	if transientErr != nil {
+		return groupNameResult{err: transientErr}
+	}
+	if offlineErr != nil {
+		return groupNameResult{cacheable: false}
 	}
 	return groupNameResult{cacheable: definitive}
 }
 
 // groupNameFatal reports errors GroupName must surface rather than treat
-// as a transient miss.
+// as a transient miss: cancellation of the caller's context, closed or
+// ended sessions, and invalid input. A provider-side context cancellation
+// or deadline while the caller's context is live is transient, not fatal.
 func groupNameFatal(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
@@ -368,7 +408,9 @@ func groupNameFatal(ctx context.Context, err error) error {
 	if ctx != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if isCtxErr(err) || errors.Is(err, ErrClosed) || errors.Is(err, errSessionEnded) || errors.Is(err, model.ErrInvalid) {
+	if errors.Is(err, ErrClosed) || errors.Is(err, model.ErrClosed) ||
+		errors.Is(err, errSessionEnded) || errors.Is(err, model.ErrSessionEnded) ||
+		errors.Is(err, model.ErrInvalid) {
 		return err
 	}
 	return nil

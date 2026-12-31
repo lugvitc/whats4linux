@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/backend"
+	"github.com/lugvitc/whats4linux/internal/fake"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
@@ -115,6 +117,10 @@ func TestGroupJIDAndMentionNameValidation(t *testing.T) {
 	for jid, want := range map[string]bool{
 		"123@g.us":                   true,
 		"123@G.US":                   true,
+		"123@G.uS":                   true,
+		"abc@g.us":                   true,
+		"123:0@g.us":                 true,
+		"123:65535@g.us":             true,
 		"123@s.whatsapp.net":         false,
 		"123@lid":                    false,
 		"status@broadcast":           false,
@@ -123,6 +129,26 @@ func TestGroupJIDAndMentionNameValidation(t *testing.T) {
 		"":                           false,
 		"garbage":                    false,
 		"person@g.us.s.whatsapp.net": false,
+		"123@example.com":            false,
+		"123@G.US ":                  false,
+		"@g.us":                      false,
+		":2@g.us":                    false,
+		"123:@g.us":                  false,
+		"123:65536@g.us":             false,
+		"123:2:3@g.us":               false,
+		"123:x@g.us":                 false,
+		"123:2.0@g.us":               false,
+		"123: 2@g.us":                false,
+		"123@b@g.us":                 false,
+		"123@g.us@x":                 false,
+		"123.b@g.us":                 false,
+		"123 b@g.us":                 false,
+		"123\tb@g.us":                false,
+		"123\x00b@g.us":              false,
+		"123\u200bb@g.us":            false,
+		"\u3164@g.us":                false,
+		"\ufe0f@g.us":                false,
+		"123\xff@g.us":               false,
 	} {
 		if got := isGroupJID(jid); got != want {
 			t.Errorf("isGroupJID(%q) = %v, want %v", jid, got, want)
@@ -142,6 +168,14 @@ func TestGroupJIDAndMentionNameValidation(t *testing.T) {
 		{"clean direct name", direct, "Alice", true},
 		{"empty", group, "", false},
 		{"blank", group, "   ", false},
+		{"invisible hangul filler", group, "\u3164", false},
+		{"invisible zero width", group, "\u200b", false},
+		{"invisible variation selector", group, "\ufe0f", false},
+		{"invisible braille blank", group, "\u2800", false},
+		{"invisible hangul fillers", direct, "\u115f\u1160\uffa0", false},
+		{"invisible with spaces", group, " \u200b\u3164 ", false},
+		{"control only", group, "\x00\x01", false},
+		{"name with invisible suffix", group, "Family\u200b", true},
 		{"phone number", group, "+91 (98000) 00001", false},
 		{"digits", direct, "12345", false},
 		{"invalid utf8", group, "Fam\xffily", false},
@@ -215,7 +249,23 @@ func TestResolveMentionNameChain(t *testing.T) {
 		}
 	})
 
-	t.Run("every result invalid", func(t *testing.T) {
+	t.Run("every result invalid is definitive missing", func(t *testing.T) {
+		b := &mentionBackend{}
+		b.setGroupName(func(context.Context, string) (string, error) { return "120363025550050100", nil })
+		b.setGroupDetails(func(context.Context, string) (model.GroupInfo, error) {
+			return model.GroupInfo{Name: "Name@g.us"}, nil
+		})
+		b.setContactName(func(context.Context, string) (string, error) { return "12345", nil })
+		name, outcome := resolveMentionName(context.Background(), group, true, b, b, b)
+		if outcome != mentionNameMissing || name != "" {
+			t.Fatalf("resolved %q %v, want definitive missing", name, outcome)
+		}
+		if got := len(b.callList()); got != 3 {
+			t.Fatalf("calls %v", b.callList())
+		}
+	})
+
+	t.Run("invalid results do not hide a generic error", func(t *testing.T) {
 		b := &mentionBackend{}
 		b.setGroupName(func(context.Context, string) (string, error) { return "120363025550050100", nil })
 		b.setGroupDetails(func(context.Context, string) (model.GroupInfo, error) {
@@ -231,7 +281,7 @@ func TestResolveMentionNameChain(t *testing.T) {
 		}
 	})
 
-	t.Run("group namer context error stops chain", func(t *testing.T) {
+	t.Run("provider context cancellation stops chain as transient", func(t *testing.T) {
 		b := &mentionBackend{}
 		b.setGroupName(func(context.Context, string) (string, error) { return "", context.Canceled })
 		b.setGroupDetails(func(context.Context, string) (model.GroupInfo, error) {
@@ -239,8 +289,8 @@ func TestResolveMentionNameChain(t *testing.T) {
 		})
 		b.setContactName(func(context.Context, string) (string, error) { return "Alice", nil })
 		name, outcome := resolveMentionName(context.Background(), group, true, b, b, b)
-		if outcome != mentionNameCanceled || name != "" {
-			t.Fatalf("resolved %q %v, want canceled", name, outcome)
+		if outcome != mentionNameTransient || name != "" {
+			t.Fatalf("resolved %q %v, want transient", name, outcome)
 		}
 		if got := b.callList(); !slices.Equal(got, []string{"group " + group}) {
 			t.Fatalf("calls %v", got)
@@ -261,6 +311,113 @@ func TestResolveMentionNameChain(t *testing.T) {
 		want := []string{"group " + group, "details " + group}
 		if got := b.callList(); !slices.Equal(got, want) {
 			t.Fatalf("calls %v, want %v", got, want)
+		}
+	})
+
+	t.Run("permanent errors continue the chain", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			err  error
+		}{
+			{"not found", fmt.Errorf("group info: %w", model.ErrNotFound)},
+			{"invalid", fmt.Errorf("group info: %w", model.ErrInvalid)},
+			{"unsupported", fmt.Errorf("group info: %w", model.ErrUnsupported)},
+			{"not allowed", fmt.Errorf("group info: %w", model.ErrNotAllowed)},
+			{"expired", fmt.Errorf("group info: %w", model.ErrExpired)},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				b := &mentionBackend{}
+				b.setGroupName(func(context.Context, string) (string, error) { return "", tc.err })
+				b.setGroupDetails(func(context.Context, string) (model.GroupInfo, error) {
+					return model.GroupInfo{Name: "Details"}, nil
+				})
+				b.setContactName(func(context.Context, string) (string, error) { return "Alice", nil })
+				name, outcome := resolveMentionName(context.Background(), group, true, b, b, b)
+				if outcome != mentionNameFound || name != "Details" {
+					t.Fatalf("resolved %q %v", name, outcome)
+				}
+				want := []string{"group " + group, "details " + group}
+				if got := b.callList(); !slices.Equal(got, want) {
+					t.Fatalf("calls %v, want %v", got, want)
+				}
+			})
+		}
+	})
+
+	t.Run("permanent errors only are a definitive miss", func(t *testing.T) {
+		b := &mentionBackend{}
+		b.setGroupName(func(context.Context, string) (string, error) {
+			return "", fmt.Errorf("group: %w", model.ErrNotFound)
+		})
+		b.setGroupDetails(func(context.Context, string) (model.GroupInfo, error) {
+			return model.GroupInfo{}, fmt.Errorf("details: %w", model.ErrInvalid)
+		})
+		b.setContactName(func(context.Context, string) (string, error) {
+			return "", fmt.Errorf("contact: %w", model.ErrUnsupported)
+		})
+		name, outcome := resolveMentionName(context.Background(), group, true, b, b, b)
+		if outcome != mentionNameMissing || name != "" {
+			t.Fatalf("resolved %q %v, want definitive missing", name, outcome)
+		}
+		if got := len(b.callList()); got != 3 {
+			t.Fatalf("calls %v", b.callList())
+		}
+	})
+
+	t.Run("closed or ended sessions stop the chain as canceled", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			err  error
+		}{
+			{"model closed", fmt.Errorf("group lookup: %w", model.ErrClosed)},
+			{"model session ended", fmt.Errorf("group lookup: %w", model.ErrSessionEnded)},
+			{"restart needed", fmt.Errorf("group lookup: %w", model.ErrRestartNeeded)},
+			{"backend closed", backend.ErrClosed},
+			{"fake closed", fake.ErrClosed},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				b := &mentionBackend{}
+				b.setGroupName(func(context.Context, string) (string, error) { return "", tc.err })
+				b.setGroupDetails(func(context.Context, string) (model.GroupInfo, error) {
+					return model.GroupInfo{Name: "Details"}, nil
+				})
+				b.setContactName(func(context.Context, string) (string, error) { return "Alice", nil })
+				name, outcome := resolveMentionName(context.Background(), group, true, b, b, b)
+				if outcome != mentionNameCanceled || name != "" {
+					t.Fatalf("resolved %q %v, want canceled", name, outcome)
+				}
+				if got := b.callList(); !slices.Equal(got, []string{"group " + group}) {
+					t.Fatalf("calls %v", got)
+				}
+			})
+		}
+	})
+
+	t.Run("offline errors remain transient and continue the chain", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			err  error
+		}{
+			{"model offline", model.ErrOffline},
+			{"backend not ready", backend.ErrNotReady},
+			{"fake not connected", fake.ErrNotConnected},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				b := &mentionBackend{}
+				b.setGroupName(func(context.Context, string) (string, error) { return "", tc.err })
+				b.setGroupDetails(func(context.Context, string) (model.GroupInfo, error) {
+					return model.GroupInfo{Name: "Details"}, nil
+				})
+				b.setContactName(func(context.Context, string) (string, error) { return "Alice", nil })
+				name, outcome := resolveMentionName(context.Background(), group, true, b, b, b)
+				if outcome != mentionNameFound || name != "Details" {
+					t.Fatalf("resolved %q %v", name, outcome)
+				}
+				want := []string{"group " + group, "details " + group}
+				if got := b.callList(); !slices.Equal(got, want) {
+					t.Fatalf("calls %v, want %v", got, want)
+				}
+			})
 		}
 	})
 
@@ -295,6 +452,35 @@ func TestResolveMentionNameChain(t *testing.T) {
 		}
 		if got := len(b.callList()); got != 3 {
 			t.Fatalf("calls %v", b.callList())
+		}
+	})
+
+	t.Run("real backend and fake sentinels classify directly", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			err  error
+			want mentionNameOutcome
+		}{
+			{"backend closed", backend.ErrClosed, mentionNameCanceled},
+			{"fake closed", fake.ErrClosed, mentionNameCanceled},
+			{"backend not ready", backend.ErrNotReady, mentionNameTransient},
+			{"model offline", model.ErrOffline, mentionNameTransient},
+			{"fake not logged in", fake.ErrNotLoggedIn, mentionNameTransient},
+			{"fake not connected", fake.ErrNotConnected, mentionNameTransient},
+			{"rate limited", errors.New("rate limited"), mentionNameTransient},
+			{"generic network", errors.New("dial tcp: connection refused"), mentionNameTransient},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				b := &mentionBackend{}
+				b.setContactName(func(context.Context, string) (string, error) { return "", tc.err })
+				name, outcome := resolveMentionName(context.Background(), direct, false, b, b, b)
+				if outcome != tc.want || name != "" {
+					t.Fatalf("resolved %q %v, want outcome %v", name, outcome, tc.want)
+				}
+				if got := b.callList(); !slices.Equal(got, []string{"contact " + direct}) {
+					t.Fatalf("calls %v", got)
+				}
+			})
 		}
 	})
 

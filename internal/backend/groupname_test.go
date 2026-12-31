@@ -259,6 +259,119 @@ func TestGroupNameCommunityFallbackLazy(t *testing.T) {
 	}
 }
 
+func TestCommunityDetailsLiveAndFallbackContract(t *testing.T) {
+	const parent = "p-1@g.us"
+	const ann = "a-1@g.us"
+
+	t.Run("live", func(t *testing.T) {
+		b, g, _ := newGroupFake(t)
+		g.groupInfo = func(_ context.Context, j types.JID) (*types.GroupInfo, error) {
+			gi := groupInfo(j.String(), "Live Community", types.EmptyJID, true, false)
+			gi.GroupTopic = types.GroupTopic{Topic: "About"}
+			return gi, nil
+		}
+		g.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+			return []*types.GroupLinkTarget{{
+				JID:               jid(ann),
+				GroupName:         types.GroupName{Name: "Live Community"},
+				GroupIsDefaultSub: types.GroupIsDefaultSub{IsDefaultSubGroup: true},
+			}}, nil
+		}
+		d, live, cause, err := b.communityDetails(context.Background(), parent)
+		if err != nil || !live || cause != nil {
+			t.Fatalf("live=%v cause=%v err=%v, want live answer", live, cause, err)
+		}
+		if d.Name != "Live Community" || d.Topic != "About" {
+			t.Fatalf("details = %+v", d)
+		}
+		if d.Announcement == nil || d.Announcement.JID != ann || d.Announcement.Name != announcementsGroupLabel {
+			t.Fatalf("announcement = %+v", d.Announcement)
+		}
+	})
+
+	t.Run("offline fallback is not live", func(t *testing.T) {
+		b, g, _ := newGroupFake(t)
+		b.storeGroup(parent, "Stored Community", types.EmptyJID, true, false)
+		b.storeGroup(ann, "", jid(parent), false, true)
+		g.setConnected(false)
+		offline := whatsmeow.ErrNotConnected
+		g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) { return nil, offline }
+		g.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) { return nil, offline }
+		d, live, cause, err := b.communityDetails(context.Background(), parent)
+		if err != nil || live || !errors.Is(cause, offline) {
+			t.Fatalf("live=%v cause=%v err=%v, want stored fallback with offline cause", live, cause, err)
+		}
+		if d.Name != "Stored Community" {
+			t.Fatalf("fallback details = %+v", d)
+		}
+		if d.Announcement == nil || d.Announcement.Name != announcementsGroupLabel {
+			t.Fatalf("fallback announcement = %+v", d.Announcement)
+		}
+		pub, err := b.CommunityDetails(context.Background(), parent)
+		if err != nil || pub.Name != "Stored Community" {
+			t.Fatalf("public fallback = %+v, %v", pub, err)
+		}
+	})
+
+	t.Run("cancellation is a hard error", func(t *testing.T) {
+		b, g, _ := newGroupFake(t)
+		b.storeGroup(parent, "Stored Community", types.EmptyJID, true, false)
+		started := make(chan struct{})
+		g.subGroups = func(c context.Context, _ types.JID) ([]*types.GroupLinkTarget, error) {
+			close(started)
+			<-c.Done()
+			return nil, c.Err()
+		}
+		type result struct {
+			d     CommunityDetails
+			live  bool
+			cause error
+			err   error
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan result, 1)
+		go func() {
+			d, live, cause, err := b.communityDetails(ctx, parent)
+			done <- result{d, live, cause, err}
+		}()
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("community fetch did not start")
+		}
+		cancel()
+		select {
+		case r := <-done:
+			if r.live || r.cause != nil || !errors.Is(r.err, context.Canceled) {
+				t.Fatalf("live=%v cause=%v err=%v, want hard cancellation", r.live, r.cause, r.err)
+			}
+			if r.d.Name != "" {
+				t.Fatalf("cancelled details = %+v", r.d)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("cancelled community fetch did not return")
+		}
+	})
+
+	t.Run("closed and ended sessions are hard errors", func(t *testing.T) {
+		b, _, _ := newGroupFake(t)
+		b.storeGroup(parent, "Stored Community", types.EmptyJID, true, false)
+		_ = b.Close()
+		_, live, cause, err := b.communityDetails(context.Background(), parent)
+		if live || cause != nil || !errors.Is(err, ErrClosed) || !errors.Is(err, model.ErrClosed) {
+			t.Fatalf("closed: live=%v cause=%v err=%v", live, cause, err)
+		}
+
+		b2, _, _ := newGroupFake(t)
+		b2.storeGroup(parent, "Stored Community", types.EmptyJID, true, false)
+		b2.cur().end()
+		_, live, cause, err = b2.communityDetails(context.Background(), parent)
+		if live || cause != nil || !errors.Is(err, errSessionEnded) || !errors.Is(err, model.ErrSessionEnded) {
+			t.Fatalf("ended session: live=%v cause=%v err=%v", live, cause, err)
+		}
+	})
+}
+
 func TestGroupNameCommunityCandidates(t *testing.T) {
 	b, _, _ := newGroupFake(t)
 	b.storeGroup("p-2@g.us", "Two", types.EmptyJID, true, false)
@@ -464,7 +577,7 @@ func TestGroupNameCommunityConcurrencyBound(t *testing.T) {
 	t.Cleanup(releaseAll)
 	var active, maxActive atomic.Int32
 	started := make(chan struct{}, total)
-	fetch := func(ctx context.Context) (CommunityDetails, error) {
+	fetch := func(ctx context.Context) groupCommunityResult {
 		n := active.Add(1)
 		for {
 			m := maxActive.Load()
@@ -477,10 +590,10 @@ func TestGroupNameCommunityConcurrencyBound(t *testing.T) {
 		case <-release:
 		case <-ctx.Done():
 			active.Add(-1)
-			return CommunityDetails{}, ctx.Err()
+			return groupCommunityResult{err: ctx.Err()}
 		}
 		active.Add(-1)
-		return CommunityDetails{}, nil
+		return groupCommunityResult{live: true}
 	}
 	now := func() time.Time { return t0 }
 	put := func(string, CommunityDetails) {}
@@ -488,8 +601,8 @@ func TestGroupNameCommunityConcurrencyBound(t *testing.T) {
 	for i := range total {
 		id := fmt.Sprintf("p-%d@g.us", i)
 		go func() {
-			_, err := c.getCommunity(context.Background(), id, now, fetch, put)
-			results <- err
+			res := c.getCommunity(context.Background(), id, now, fetch, put)
+			results <- res.err
 		}()
 	}
 	for range groupNameCommunityConcurrency {
@@ -573,14 +686,14 @@ func TestGroupNameCommunityCancellation(t *testing.T) {
 		t.Cleanup(releaseAll)
 		started := make(chan struct{}, groupNameCommunityConcurrency)
 		var fetches atomic.Int32
-		fetch := func(ctx context.Context) (CommunityDetails, error) {
+		fetch := func(ctx context.Context) groupCommunityResult {
 			fetches.Add(1)
 			started <- struct{}{}
 			select {
 			case <-release:
-				return CommunityDetails{}, nil
+				return groupCommunityResult{live: true}
 			case <-ctx.Done():
-				return CommunityDetails{}, ctx.Err()
+				return groupCommunityResult{err: ctx.Err()}
 			}
 		}
 		now := func() time.Time { return t0 }
@@ -591,7 +704,7 @@ func TestGroupNameCommunityCancellation(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, _ = c.getCommunity(context.Background(), id, now, fetch, put)
+				_ = c.getCommunity(context.Background(), id, now, fetch, put)
 			}()
 		}
 		for range groupNameCommunityConcurrency {
@@ -604,8 +717,8 @@ func TestGroupNameCommunityCancellation(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() {
-			_, err := c.getCommunity(ctx, "wait@g.us", now, fetch, put)
-			done <- err
+			res := c.getCommunity(ctx, "wait@g.us", now, fetch, put)
+			done <- res.err
 		}()
 		time.Sleep(20 * time.Millisecond) // let it wait for a slot
 		cancel()
@@ -632,22 +745,22 @@ func TestGroupNameCommunityCancellation(t *testing.T) {
 		t.Cleanup(releaseAll)
 		started := make(chan struct{}, 1)
 		var fetches atomic.Int32
-		fetch := func(ctx context.Context) (CommunityDetails, error) {
+		fetch := func(ctx context.Context) groupCommunityResult {
 			fetches.Add(1)
 			started <- struct{}{}
 			select {
 			case <-release:
-				return CommunityDetails{}, nil
+				return groupCommunityResult{live: true}
 			case <-ctx.Done():
-				return CommunityDetails{}, ctx.Err()
+				return groupCommunityResult{err: ctx.Err()}
 			}
 		}
 		now := func() time.Time { return t0 }
 		put := func(string, CommunityDetails) {}
 		leader := make(chan error, 1)
 		go func() {
-			_, err := c.getCommunity(context.Background(), "shared@g.us", now, fetch, put)
-			leader <- err
+			res := c.getCommunity(context.Background(), "shared@g.us", now, fetch, put)
+			leader <- res.err
 		}()
 		select {
 		case <-started:
@@ -657,8 +770,8 @@ func TestGroupNameCommunityCancellation(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		waiter := make(chan error, 1)
 		go func() {
-			_, err := c.getCommunity(ctx, "shared@g.us", now, fetch, put)
-			waiter <- err
+			res := c.getCommunity(ctx, "shared@g.us", now, fetch, put)
+			waiter <- res.err
 		}()
 		time.Sleep(20 * time.Millisecond)
 		cancel()
@@ -742,16 +855,17 @@ func TestGroupNameCommunityNoMatchNegativeCache(t *testing.T) {
 func TestGroupNameTransientErrorsNotCached(t *testing.T) {
 	t.Run("group details error", func(t *testing.T) {
 		b, g, _ := newGroupFake(t)
+		rate := errors.New("rate limited")
 		var calls atomic.Int32
 		g.groupInfo = func(_ context.Context, j types.JID) (*types.GroupInfo, error) {
 			if calls.Add(1) == 1 {
-				return nil, errors.New("rate limited")
+				return nil, rate
 			}
 			return &types.GroupInfo{JID: j, GroupName: types.GroupName{Name: "Recovered"}}, nil
 		}
 		got, err := b.GroupName(context.Background(), group)
-		if err != nil || got != "" {
-			t.Fatalf("transient GroupName = %q, %v", got, err)
+		if got != "" || !errors.Is(err, rate) {
+			t.Fatalf("transient GroupName = %q, %v (want empty, rate error)", got, err)
 		}
 		got, err = b.GroupName(context.Background(), group)
 		if err != nil || got != "Recovered" {
@@ -784,31 +898,33 @@ func TestGroupNameTransientErrorsNotCached(t *testing.T) {
 	t.Run("community no match", func(t *testing.T) {
 		b, g, clk := newGroupFake(t)
 		b.storeGroup("p-1@g.us", "Club", types.EmptyJID, true, false)
+		rate := errors.New("rate limited")
 		var groupInfos atomic.Int32
 		g.groupInfo = func(_ context.Context, j types.JID) (*types.GroupInfo, error) {
 			if j.String() == "missing@g.us" {
 				groupInfos.Add(1)
 			}
-			return nil, errors.New("rate limited")
+			return nil, rate
 		}
 		g.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
 			return []*types.GroupLinkTarget{{JID: jid("else@g.us"), GroupName: types.GroupName{Name: "Else"}}}, nil
 		}
-		if got, err := b.GroupName(context.Background(), "missing@g.us"); err != nil || got != "" {
-			t.Fatalf("first GroupName = %q, %v", got, err)
-		}
-		if got, err := b.GroupName(context.Background(), "missing@g.us"); err != nil || got != "" {
-			t.Fatalf("second GroupName = %q, %v", got, err)
+		for i := range 2 {
+			got, err := b.GroupName(context.Background(), "missing@g.us")
+			if got != "" || !errors.Is(err, rate) {
+				t.Fatalf("call %d GroupName = %q, %v (want empty, rate error)", i, got, err)
+			}
 		}
 		if groupInfos.Load() != 2 {
 			t.Fatalf("GetGroupInfo(missing) calls = %d, want 2 (transient miss not cached)", groupInfos.Load())
 		}
 		if g.count("GetSubGroups") != 1 {
-			t.Fatalf("GetSubGroups calls = %d, want 1 (community details cached)", g.count("GetSubGroups"))
+			t.Fatalf("GetSubGroups calls = %d, want 1 (live community details cached)", g.count("GetSubGroups"))
 		}
 		clk.add(groupNameCommunityTTL)
-		if got, err := b.GroupName(context.Background(), "missing@g.us"); err != nil || got != "" {
-			t.Fatalf("after TTL GroupName = %q, %v", got, err)
+		got, err := b.GroupName(context.Background(), "missing@g.us")
+		if got != "" || !errors.Is(err, rate) {
+			t.Fatalf("after TTL GroupName = %q, %v (want empty, rate error)", got, err)
 		}
 		if groupInfos.Load() != 3 {
 			t.Fatalf("GetGroupInfo(missing) calls = %d, want 3", groupInfos.Load())
@@ -816,7 +932,256 @@ func TestGroupNameTransientErrorsNotCached(t *testing.T) {
 		if g.count("GetSubGroups") != 2 {
 			t.Fatalf("after TTL GetSubGroups calls = %d, want 2", g.count("GetSubGroups"))
 		}
+		// Once GroupDetails is definitive again, the live community scan
+		// allows a normal negative cache.
+		g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+			return nil, whatsmeow.ErrGroupNotFound
+		}
+		for i := range 2 {
+			if got, err := b.GroupName(context.Background(), "missing@g.us"); err != nil || got != "" {
+				t.Fatalf("definitive miss %d GroupName = %q, %v", i, got, err)
+			}
+		}
+		if groupInfos.Load() != 3 {
+			t.Fatalf("GetGroupInfo(missing) calls = %d, want 3 (negative cached)", groupInfos.Load())
+		}
+		if g.count("GetSubGroups") != 2 {
+			t.Fatalf("GetSubGroups calls = %d, want 2 (live community reused)", g.count("GetSubGroups"))
+		}
 	})
+
+	t.Run("provider deadline and cancel are transient", func(t *testing.T) {
+		for _, cause := range []error{context.DeadlineExceeded, context.Canceled} {
+			t.Run(cause.Error(), func(t *testing.T) {
+				b, g, _ := newGroupFake(t)
+				g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+					return nil, cause
+				}
+				for i := range 2 {
+					got, err := b.GroupName(context.Background(), group)
+					if got != "" || !errors.Is(err, cause) {
+						t.Fatalf("call %d GroupName = %q, %v (want empty, %v)", i, got, err, cause)
+					}
+				}
+				if n := g.count("GetGroupInfo"); n != 2 {
+					t.Fatalf("GetGroupInfo calls = %d, want 2 (provider context error not cached)", n)
+				}
+			})
+		}
+	})
+}
+
+func TestGroupNameWrappedDefinitiveErrors(t *testing.T) {
+	t.Run("wrapped not found is a negative-cached definitive miss", func(t *testing.T) {
+		b, g, _ := newGroupFake(t)
+		g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+			return nil, fmt.Errorf("detail: %w", model.ErrNotFound)
+		}
+		for i := range 2 {
+			got, err := b.GroupName(context.Background(), group)
+			if err != nil || got != "" {
+				t.Fatalf("call %d GroupName = %q, %v", i, got, err)
+			}
+		}
+		if n := g.count("GetGroupInfo"); n != 1 {
+			t.Fatalf("GetGroupInfo calls = %d, want 1 (negative cached)", n)
+		}
+	})
+
+	t.Run("wrapped invalid surfaces without caching", func(t *testing.T) {
+		b, g, _ := newGroupFake(t)
+		g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+			return nil, fmt.Errorf("detail: %w", model.ErrInvalid)
+		}
+		for i := range 2 {
+			got, err := b.GroupName(context.Background(), group)
+			if got != "" || !errors.Is(err, model.ErrInvalid) {
+				t.Fatalf("call %d GroupName = %q, %v (want wrapped ErrInvalid)", i, got, err)
+			}
+		}
+		if n := g.count("GetGroupInfo"); n != 2 {
+			t.Fatalf("GetGroupInfo calls = %d, want 2 (errors not cached)", n)
+		}
+	})
+}
+
+func TestGroupNameFallbackNotCached(t *testing.T) {
+	const parent = "p-1@g.us"
+	const target = "a-1@g.us"
+
+	t.Run("offline fallback then online within TTL", func(t *testing.T) {
+		b, g, _ := newGroupFake(t)
+		b.storeGroup(parent, "Club", types.EmptyJID, true, false)
+		b.storeGroup(target, "", jid(parent), false, true)
+		g.setConnected(false)
+		g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+			return nil, whatsmeow.ErrNotConnected
+		}
+		g.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+			return nil, whatsmeow.ErrNotConnected
+		}
+		got, err := b.GroupName(context.Background(), target)
+		if err != nil || got != "Announcements" {
+			t.Fatalf("offline GroupName = %q, %v, want stored fallback Announcements", got, err)
+		}
+		if n := g.count("GetSubGroups"); n != 1 {
+			t.Fatalf("offline GetSubGroups calls = %d, want 1", n)
+		}
+		// Back online within the community TTL: the fallback was not cached.
+		g.setConnected(true)
+		g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+			return nil, whatsmeow.ErrGroupNotFound
+		}
+		g.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+			return []*types.GroupLinkTarget{{
+				JID:               jid(target),
+				GroupName:         types.GroupName{Name: "Live News"},
+				GroupIsDefaultSub: types.GroupIsDefaultSub{IsDefaultSubGroup: true},
+			}}, nil
+		}
+		got, err = b.GroupName(context.Background(), target)
+		if err != nil || got != "Live News" {
+			t.Fatalf("online GroupName = %q, %v, want Live News", got, err)
+		}
+		if n := g.count("GetSubGroups"); n != 2 {
+			t.Fatalf("online GetSubGroups calls = %d, want 2", n)
+		}
+		// The genuine live answer is cached now.
+		if got, err := b.GroupName(context.Background(), target); err != nil || got != "Live News" {
+			t.Fatalf("cached online GroupName = %q, %v", got, err)
+		}
+		if n := g.count("GetSubGroups"); n != 2 {
+			t.Fatalf("cached GetSubGroups calls = %d, want 2", n)
+		}
+	})
+
+	t.Run("network fallback then live within TTL", func(t *testing.T) {
+		b, g, _ := newGroupFake(t)
+		b.storeGroup(parent, "Club", types.EmptyJID, true, false)
+		b.storeGroup(target, "", jid(parent), false, true)
+		g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+			return nil, whatsmeow.ErrGroupNotFound
+		}
+		g.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+			return nil, errors.New("rate limited")
+		}
+		got, err := b.GroupName(context.Background(), target)
+		if err != nil || got != "Announcements" {
+			t.Fatalf("fallback GroupName = %q, %v, want stored fallback Announcements", got, err)
+		}
+		if n := g.count("GetSubGroups"); n != 1 {
+			t.Fatalf("GetSubGroups calls = %d, want 1", n)
+		}
+		g.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+			return []*types.GroupLinkTarget{{
+				JID:               jid(target),
+				GroupName:         types.GroupName{Name: "Live News"},
+				GroupIsDefaultSub: types.GroupIsDefaultSub{IsDefaultSubGroup: true},
+			}}, nil
+		}
+		got, err = b.GroupName(context.Background(), target)
+		if err != nil || got != "Live News" {
+			t.Fatalf("live GroupName = %q, %v, want Live News", got, err)
+		}
+		if n := g.count("GetSubGroups"); n != 2 {
+			t.Fatalf("live GetSubGroups calls = %d, want 2", n)
+		}
+	})
+
+	t.Run("offline with community no name retries online", func(t *testing.T) {
+		b, g, _ := newGroupFake(t)
+		b.storeGroup(parent, "Club", types.EmptyJID, true, false)
+		g.setConnected(false)
+		g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+			return nil, whatsmeow.ErrNotConnected
+		}
+		g.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+			return nil, whatsmeow.ErrNotConnected
+		}
+		got, err := b.GroupName(context.Background(), "missing@g.us")
+		if err != nil || got != "" {
+			t.Fatalf("offline GroupName = %q, %v", got, err)
+		}
+		if n := g.count("GetSubGroups"); n != 1 {
+			t.Fatalf("offline GetSubGroups calls = %d, want 1", n)
+		}
+		g.setConnected(true)
+		g.groupInfo = groupWith("Back Online")
+		got, err = b.GroupName(context.Background(), "missing@g.us")
+		if err != nil || got != "Back Online" {
+			t.Fatalf("online GroupName = %q, %v", got, err)
+		}
+	})
+}
+
+func TestGroupNameCommunityCanceledLeaderWaiterRetries(t *testing.T) {
+	const (
+		parent = "p-1@g.us"
+		t1     = "c-1@g.us"
+		t2     = "c-2@g.us"
+	)
+	b, g, _ := newGroupFake(t)
+	b.storeGroup(parent, "Club", types.EmptyJID, true, false)
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+		return nil, whatsmeow.ErrGroupNotFound
+	}
+	started := make(chan struct{})
+	var subCalls atomic.Int32
+	g.subGroups = func(c context.Context, j types.JID) ([]*types.GroupLinkTarget, error) {
+		if j.String() != parent {
+			return nil, nil
+		}
+		if subCalls.Add(1) == 1 {
+			close(started)
+			<-c.Done()
+			return nil, c.Err()
+		}
+		return []*types.GroupLinkTarget{
+			{JID: jid(t1), GroupName: types.GroupName{Name: "Recovered One"}},
+			{JID: jid(t2), GroupName: types.GroupName{Name: "Recovered Two"}},
+		}, nil
+	}
+	lctx, cancel := context.WithCancel(context.Background())
+	leader := make(chan error, 1)
+	go func() {
+		_, err := b.GroupName(lctx, t1)
+		leader <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("community fetch did not start")
+	}
+	type result struct {
+		name string
+		err  error
+	}
+	waiter := make(chan result, 1)
+	go func() {
+		name, err := b.GroupName(context.Background(), t2)
+		waiter <- result{name, err}
+	}()
+	time.Sleep(30 * time.Millisecond) // let the live waiter join the community flight
+	cancel()
+	select {
+	case err := <-leader:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("leader error = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("leader timed out")
+	}
+	select {
+	case r := <-waiter:
+		if r.err != nil || r.name != "Recovered Two" {
+			t.Fatalf("waiter GroupName = %q, %v, want Recovered Two", r.name, r.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("waiter timed out")
+	}
+	if n := subCalls.Load(); n != 2 {
+		t.Fatalf("GetSubGroups calls = %d, want 2 (canceled leader retried for live waiter)", n)
+	}
 }
 
 func TestGroupNameInvalidJID(t *testing.T) {
@@ -833,8 +1198,8 @@ func TestGroupNameInvalidJID(t *testing.T) {
 		t.Fatal("network used for invalid JIDs")
 	}
 	_ = b.Close()
-	if _, err := b.GroupName(context.Background(), group); !errors.Is(err, ErrClosed) {
-		t.Fatalf("closed: %v", err)
+	if _, err := b.GroupName(context.Background(), group); !errors.Is(err, ErrClosed) || !errors.Is(err, model.ErrClosed) || errors.Is(err, model.ErrOffline) {
+		t.Fatalf("closed: %v (want ErrClosed/model.ErrClosed, not offline)", err)
 	}
 	if _, err := b.GroupName(context.Background(), dm); !errors.Is(err, model.ErrInvalid) {
 		t.Fatalf("closed invalid: %v", err)
@@ -881,8 +1246,10 @@ func TestGroupNameContextClosedAndStoreErrors(t *testing.T) {
 
 	b3, _, _ := newGroupFake(t)
 	b3.cur().end()
-	if _, err := b3.GroupName(ctx, group); !errors.Is(err, errSessionEnded) {
-		t.Fatalf("ended session: %v", err)
+	if _, err := b3.GroupName(ctx, group); !errors.Is(err, errSessionEnded) || !errors.Is(err, ErrNotReady) ||
+		!errors.Is(err, model.ErrOffline) || !errors.Is(err, model.ErrSessionEnded) ||
+		errors.Is(err, ErrClosed) || errors.Is(err, model.ErrClosed) {
+		t.Fatalf("ended session: %v (want ErrNotReady/ErrOffline/ErrSessionEnded, not closed)", err)
 	}
 
 	b4, _, _ := newGroupFake(t)

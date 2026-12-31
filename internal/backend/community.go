@@ -2,13 +2,14 @@ package backend
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/store"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -150,49 +151,106 @@ func (b *Backend) Communities(ctx context.Context) ([]CommunitySummary, error) {
 // an event said we left.
 // Performs network and disk I/O; never call it on the GTK main thread.
 func (b *Backend) CommunityDetails(ctx context.Context, communityJID string) (CommunityDetails, error) {
+	d, _, _, err := b.communityDetails(ctx, communityJID)
+	if err != nil {
+		return CommunityDetails{}, err
+	}
+	return d, nil
+}
+
+// communityDetails implements CommunityDetails and reports whether the
+// answer came from a genuine live WhatsApp response. live is true only
+// after the linked-groups query succeeded with a live context; offline,
+// stored or failed-network fallbacks return live=false with cause set to
+// the failure that prevented the live path. A cancelled context or a
+// closed/ended session is a hard error (err != nil), never a fallback.
+// Caller must not hold b.mu.
+func (b *Backend) communityDetails(ctx context.Context, communityJID string) (d CommunityDetails, live bool, cause error, err error) {
+	jid, err := parseGroupJID(communityJID)
+	if err != nil {
+		return CommunityDetails{}, false, nil, err
+	}
 	ctx, done, opErr := b.op(ctx)
 	if opErr != nil {
-		return CommunityDetails{}, opErr
+		return CommunityDetails{}, false, nil, opErr
 	}
 	defer done()
-	jid, err := parseJID(communityJID)
-	if err != nil || jid.Server != types.GroupServer {
-		return CommunityDetails{}, fmt.Errorf("backend: %q is not a community JID", communityJID)
+	d = CommunityDetails{JID: jid.String(), Name: defaultCommunityName}
+	c, err := b.st().Chat(d.JID)
+	switch {
+	case err == nil:
+		if c.Name != "" {
+			d.Name = c.Name
+		}
+	case errors.Is(err, store.ErrNotFound):
+	default:
+		return CommunityDetails{}, false, nil, err
 	}
-	d := CommunityDetails{JID: jid.String(), Name: defaultCommunityName}
-	if c, err := b.st().Chat(d.JID); err == nil && c.Name != "" {
-		d.Name = c.Name
+	if err := ctx.Err(); err != nil {
+		return CommunityDetails{}, false, nil, err
+	}
+	fallback := func(cause error) (CommunityDetails, bool, error, error) {
+		if err := ctx.Err(); err != nil {
+			return CommunityDetails{}, false, nil, err
+		}
+		if err := b.addStoredGroups(&d); err != nil {
+			return CommunityDetails{}, false, nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return CommunityDetails{}, false, nil, err
+		}
+		return d, false, cause, nil
 	}
 	client, cerr := b.loggedIn()
-	if cerr == nil {
-		if info, err := client.GetGroupInfo(ctx, jid); err == nil && info != nil {
-			if info.Name != "" {
-				d.Name = validUTF8(info.Name)
-			}
-			d.Topic, d.CreatedAt = validUTF8(info.Topic), info.GroupCreated
+	if cerr != nil {
+		if errors.Is(cerr, ErrClosed) || errors.Is(cerr, model.ErrClosed) ||
+			errors.Is(cerr, errSessionEnded) || errors.Is(cerr, model.ErrSessionEnded) {
+			return CommunityDetails{}, false, nil, cerr
 		}
-		counts := communityCountsOf(b.cur())
-		snap := counts.begin(d.JID)
-		if subs, err := communitySubgroups(ctx, client, jid); err == nil {
-			joined := b.joinedLookup(d.JID)
-			set := joinedOf(b.cur())
-			for _, g := range subs {
-				g.IsJoined = joined(g.JID, g.IsAnnouncement)
-				g.Pending = g.Pending || set.pendingRequest(g.JID)
-				if g.Pending {
-					// A stored chat (including the announcements fallback) isn't
-					// evidence of membership while approval is pending.
-					g.IsJoined, _ = set.recorded(g.JID)
-					g.Pending = !g.IsJoined
-				}
-				d.add(labelCommunityGroup(g, d.Name))
-			}
-			counts.setSince(d.JID, len(d.Groups), snap) // not over a count read after a link change
-			d.MemberCount = b.cachedMemberCount(ctx, client, d.JID, d.Announcement)
-			return d, nil
-		}
+		return fallback(cerr)
 	}
-	return d, b.addStoredGroups(&d)
+	if err := ctx.Err(); err != nil {
+		return CommunityDetails{}, false, nil, err
+	}
+	if info, ierr := client.GetGroupInfo(ctx, jid); ierr == nil && info != nil {
+		if err := ctx.Err(); err != nil {
+			return CommunityDetails{}, false, nil, err
+		}
+		if info.Name != "" {
+			d.Name = validUTF8(info.Name)
+		}
+		d.Topic, d.CreatedAt = validUTF8(info.Topic), info.GroupCreated
+	} else if err := ctx.Err(); err != nil {
+		return CommunityDetails{}, false, nil, err
+	}
+	counts := communityCountsOf(b.cur())
+	snap := counts.begin(d.JID)
+	subs, suberr := communitySubgroups(ctx, client, jid)
+	if err := ctx.Err(); err != nil {
+		return CommunityDetails{}, false, nil, err
+	}
+	if suberr != nil {
+		return fallback(suberr)
+	}
+	joined := b.joinedLookup(d.JID)
+	set := joinedOf(b.cur())
+	for _, g := range subs {
+		g.IsJoined = joined(g.JID, g.IsAnnouncement)
+		g.Pending = g.Pending || set.pendingRequest(g.JID)
+		if g.Pending {
+			// A stored chat (including the announcements fallback) isn't
+			// evidence of membership while approval is pending.
+			g.IsJoined, _ = set.recorded(g.JID)
+			g.Pending = !g.IsJoined
+		}
+		d.add(labelCommunityGroup(g, d.Name))
+	}
+	counts.setSince(d.JID, len(d.Groups), snap) // not over a count read after a link change
+	d.MemberCount = b.cachedMemberCount(ctx, client, d.JID, d.Announcement)
+	if err := ctx.Err(); err != nil {
+		return CommunityDetails{}, false, nil, err
+	}
+	return d, true, nil, nil
 }
 
 // communityMemberCount is a community's member count: the size of its

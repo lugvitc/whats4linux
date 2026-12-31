@@ -592,8 +592,8 @@ func (s *Sidebar) ownMentionName(jid string) string {
 
 // mentionName resolves a mentioned JID for the chat-list previews: the
 // name of its chat (including a group), else the open chat view's names
-// (contacts, senders; an unknown JID is looked up once and namesChanged
-// follows).
+// (contacts, senders; an unknown JID is looked up in the background and
+// namesChanged follows).
 func (s *Sidebar) mentionName(jid string) (string, bool) {
 	if name := s.ownMentionName(jid); name != "" {
 		return name, true

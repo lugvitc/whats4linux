@@ -29,8 +29,9 @@ const (
 	defaultQREvery = 20 * time.Second
 )
 
-// ErrClosed is returned by operations on a closed Backend.
-var ErrClosed = errors.New("fake: backend closed")
+// ErrClosed is returned by operations on a closed Backend. It matches
+// errors.Is(err, model.ErrClosed).
+var ErrClosed error = &closedSentinel{msg: "fake: backend closed"}
 
 // Options configures a Backend. The zero value is a usable default scenario.
 type Options struct {

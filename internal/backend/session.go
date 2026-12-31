@@ -3,19 +3,30 @@ package backend
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/store"
 	"github.com/lugvitc/whats4linux/internal/voip"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	waLog "go.mau.fi/whatsmeow/util/log"
 )
 
+// sessionEndedSentinel is returned by operations started after Logout
+// began tearing down their session. It is offline (ErrNotReady) and
+// non-retryable (model.ErrSessionEnded), and keeps its own sentinel
+// identity for errors.Is.
+type sessionEndedSentinel struct{}
+
+func (*sessionEndedSentinel) Error() string { return "backend: not ready: session ended (logged out)" }
+func (*sessionEndedSentinel) Unwrap() []error {
+	return []error{ErrNotReady, model.ErrSessionEnded}
+}
+
 // errSessionEnded is returned by operations started after Logout began
 // tearing down their session.
-var errSessionEnded = fmt.Errorf("%w: session ended (logged out)", ErrNotReady)
+var errSessionEnded error = &sessionEndedSentinel{}
 
 // session is one account: its data store, whatsmeow session database,
 // client and calls. Logout ends it and opens a fresh one.

@@ -35,8 +35,9 @@ type Options struct {
 // errors.Is(err, model.ErrOffline) (errors_offline.go).
 var ErrNotReady error = &offlineSentinel{msg: "backend: not ready"}
 
-// ErrClosed is returned by operations on a closed Backend.
-var ErrClosed = errors.New("backend: closed")
+// ErrClosed is returned by operations on a closed Backend. It matches
+// errors.Is(err, model.ErrClosed).
+var ErrClosed error = &closedSentinel{msg: "backend: closed"}
 
 // contactSource is the part of whatsmeow's contact store used for names.
 type contactSource interface {

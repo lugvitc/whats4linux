@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -705,19 +706,95 @@ func (k *chatController) learnNames(msgs []model.Message) {
 	}
 }
 
+// blankDisplayName reports whether s renders empty: only whitespace,
+// control/format characters, variation selectors or invisible filler
+// letters (matching the backend/fake blank-name rules).
+func blankDisplayName(s string) bool {
+	for _, r := range s {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) ||
+			unicode.Is(unicode.Variation_Selector, r) {
+			continue
+		}
+		switch r {
+		case '\u115F', '\u1160', '\u3164', '\uFFA0', '\u2800':
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // isRealName reports whether name is more than a formatted phone number
-// (the backend's fallback for unknown senders).
+// (the backend's fallback for unknown senders) or an invisible placeholder.
 func isRealName(name string) bool {
+	if !utf8.ValidString(name) {
+		return false
+	}
 	name = strings.TrimSpace(name)
-	if name == "" {
+	if name == "" || blankDisplayName(name) {
 		return false
 	}
 	return strings.Trim(name, "+0123456789 -()") != ""
 }
 
-// isGroupJID reports whether jid is a group chat JID.
+// isGroupJID reports whether jid is a well-formed group chat JID: valid
+// UTF-8, exactly one '@', an ASCII case-insensitive "g.us" server, and a
+// clean non-blank user part with an optional numeric :device suffix.
 func isGroupJID(jid string) bool {
-	return strings.HasSuffix(strings.ToLower(jid), "@g.us")
+	if !utf8.ValidString(jid) || strings.Count(jid, "@") != 1 {
+		return false
+	}
+	user, server, _ := strings.Cut(jid, "@")
+	if !asciiEqualFold(server, "g.us") || user == "" {
+		return false
+	}
+	if i := strings.IndexByte(user, ':'); i >= 0 {
+		dev := user[i+1:]
+		if dev == "" {
+			return false
+		}
+		devNum := 0
+		for k := 0; k < len(dev); k++ {
+			c := dev[k]
+			if c < '0' || c > '9' {
+				return false
+			}
+			devNum = devNum*10 + int(c-'0')
+			if devNum > 65535 {
+				return false
+			}
+		}
+		user = user[:i]
+	}
+	if user == "" {
+		return false
+	}
+	for _, r := range user {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '.' || r == ':' {
+			return false
+		}
+	}
+	return !blankDisplayName(user)
+}
+
+// asciiEqualFold reports whether a and b match ignoring ASCII letter case.
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		ca, cb := a[i], b[i]
+		if 'A' <= ca && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if 'A' <= cb && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
 }
 
 // validMentionName reports whether name is a clean display name for jid:
@@ -752,8 +829,9 @@ func validMentionName(jid, name string) bool {
 
 // nameOf resolves jid for mentions and the typing line: our profile, a contact name, a
 // group chat already known to the sidebar, a sender name seen in messages,
-// or the open chat's name. Unknown JIDs are looked up once in the
-// background; namesChanged follows a hit.
+// or the open chat's name. Unknown JIDs are looked up in the background;
+// definitive results are remembered, transient failures retry with bounded
+// backoff, and namesChanged follows a hit.
 func (k *chatController) nameOf(jid string) (string, bool) {
 	if jid == "" {
 		return "", false
@@ -879,7 +957,8 @@ func (k *chatController) lookupDone(jid, name string, outcome mentionNameOutcome
 		delete(k.looked, jid)
 		k.retryNameLookup(jid)
 	case mentionNameCanceled:
-		// The context ended (logout/shutdown): no retry.
+		// The caller's context ended (logout/shutdown) or the session
+		// closed/ended: no retry.
 	}
 }
 
@@ -955,21 +1034,29 @@ func nameRetryDelay(failures int) time.Duration {
 type mentionNameOutcome uint8
 
 const (
-	// mentionNameMissing is a definitive answer: every available backend
-	// succeeded without returning a usable display name.
+	// mentionNameMissing is a definitive answer: every provider returned a
+	// definitive result without a usable display name, or failed permanently.
 	mentionNameMissing mentionNameOutcome = iota
 	// mentionNameFound is a usable display name.
 	mentionNameFound
-	// mentionNameTransient is a non-context failure (or provider timeout)
-	// that may succeed later.
+	// mentionNameTransient is a temporary failure (offline, network, rate
+	// limit, or a provider timeout while our context is live) that may
+	// succeed later.
 	mentionNameTransient
-	// mentionNameCanceled means the lookup context ended.
+	// mentionNameCanceled means the caller's context ended or the session
+	// closed/ended; retrying will not help.
 	mentionNameCanceled
 )
 
-// resolveMentionName resolves one mentioned JID off the main thread,
-// stopping the fallback chain when the context is cancelled or a provider
-// times out. A timeout while our context is live is retryable.
+// resolveMentionName resolves one mentioned JID off the main thread.
+// Caller-context cancellation and closed/ended sessions stop the chain as
+// canceled (no retry). A provider-side timeout or cancellation while our
+// context is live stops the chain as transient (retry later). Permanent
+// errors (model.ErrNotFound, ErrInvalid, ErrUnsupported, ErrNotAllowed,
+// ErrExpired) are definitive for that provider: the chain continues and,
+// if nothing is found, the outcome is a definitive miss. Offline and
+// generic network/rate-limit failures are transient and let later
+// providers try.
 func resolveMentionName(ctx context.Context, jid string, group bool, gn model.GroupNamer, gs model.GroupService, cn model.ContactNamer) (string, mentionNameOutcome) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -982,14 +1069,29 @@ func resolveMentionName(ctx context.Context, jid string, group bool, gn model.Gr
 		return name, validMentionName(jid, name)
 	}
 	transient := false
-	// contextStop classifies a provider error that must stop the chain. A
-	// provider deadline while our own context is live is retryable.
-	contextStop := func(err error) (mentionNameOutcome, bool) {
-		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+	classify := func(err error) (outcome mentionNameOutcome, stop bool) {
+		if ctx.Err() != nil {
 			return mentionNameCanceled, true
 		}
-		if isCtxErr(ctx, err) {
+		switch {
+		case errors.Is(err, model.ErrClosed), errors.Is(err, model.ErrSessionEnded), errors.Is(err, model.ErrRestartNeeded):
+			return mentionNameCanceled, true
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 			return mentionNameTransient, true
+		case errors.Is(err, model.ErrNotFound), errors.Is(err, model.ErrInvalid),
+			errors.Is(err, model.ErrUnsupported), errors.Is(err, model.ErrNotAllowed), errors.Is(err, model.ErrExpired):
+			return mentionNameMissing, false
+		default:
+			return mentionNameTransient, false
+		}
+	}
+	handleErr := func(err error) (mentionNameOutcome, bool) {
+		outcome, stop := classify(err)
+		if stop {
+			return outcome, true
+		}
+		if outcome == mentionNameTransient {
+			transient = true
 		}
 		return mentionNameMissing, false
 	}
@@ -1000,10 +1102,8 @@ func resolveMentionName(ctx context.Context, jid string, group bool, gn model.Gr
 				if name, ok := valid(raw); ok {
 					return name, mentionNameFound
 				}
-			} else if outcome, stop := contextStop(err); stop {
+			} else if outcome, stop := handleErr(err); stop {
 				return "", outcome
-			} else {
-				transient = true
 			}
 			if ctx.Err() != nil {
 				return "", mentionNameCanceled
@@ -1015,10 +1115,8 @@ func resolveMentionName(ctx context.Context, jid string, group bool, gn model.Gr
 				if name, ok := valid(info.Name); ok {
 					return name, mentionNameFound
 				}
-			} else if outcome, stop := contextStop(err); stop {
+			} else if outcome, stop := handleErr(err); stop {
 				return "", outcome
-			} else {
-				transient = true
 			}
 			if ctx.Err() != nil {
 				return "", mentionNameCanceled
@@ -1030,10 +1128,8 @@ func resolveMentionName(ctx context.Context, jid string, group bool, gn model.Gr
 				if name, ok := valid(raw); ok {
 					return name, mentionNameFound
 				}
-			} else if outcome, stop := contextStop(err); stop {
+			} else if outcome, stop := handleErr(err); stop {
 				return "", outcome
-			} else {
-				transient = true
 			}
 		}
 	} else if cn != nil {
@@ -1042,10 +1138,8 @@ func resolveMentionName(ctx context.Context, jid string, group bool, gn model.Gr
 			if name, ok := valid(raw); ok {
 				return name, mentionNameFound
 			}
-		} else if outcome, stop := contextStop(err); stop {
+		} else if outcome, stop := handleErr(err); stop {
 			return "", outcome
-		} else {
-			transient = true
 		}
 	}
 	if ctx.Err() != nil {
@@ -1055,13 +1149,6 @@ func resolveMentionName(ctx context.Context, jid string, group bool, gn model.Gr
 		return "", mentionNameTransient
 	}
 	return "", mentionNameMissing
-}
-
-func isCtxErr(ctx context.Context, err error) bool {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	return ctx != nil && ctx.Err() != nil
 }
 
 func (k *chatController) gotName(jid, name string) {

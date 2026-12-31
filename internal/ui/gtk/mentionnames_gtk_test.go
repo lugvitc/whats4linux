@@ -157,7 +157,7 @@ func mentionBubble(u *ui, key string) string {
 
 // A group mention resolves asynchronously to both the chat-list preview and
 // the open bubble. While GroupName blocks, the main loop stays responsive
-// and keeps showing the fallback; the name is looked up once.
+// and keeps showing the fallback; concurrent renders share one lookup.
 func TestGroupMentionNameAsyncPreviewAndBubble(t *testing.T) {
 	isolateExtensions(t)
 	const (
