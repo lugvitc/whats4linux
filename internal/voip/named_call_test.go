@@ -163,8 +163,8 @@ func TestControlsWhileTheCallChanges(t *testing.T) {
 			voipTestWait(t, "B to ring", func() bool { return w.Info().ID == "B" })
 			w.Manager.mu.Lock()
 			defer w.Manager.mu.Unlock()
-			if w.muted || w.cameraChosen || w.pictures != 0 || w.answering {
-				t.Errorf("muted %v, camera chosen %v, %d pictures, answering %v", w.muted, w.cameraChosen, w.pictures, w.answering)
+			if w.muted || w.cameraChosen || w.pictures != 0 || w.answeredLocked() {
+				t.Errorf("muted %v, camera chosen %v, %d pictures, answering %v", w.muted, w.cameraChosen, w.pictures, w.answeredLocked())
 			}
 			if ops := w.did(); slices.ContainsFunc(ops, func(op string) bool { return strings.HasSuffix(op, " B") }) {
 				t.Errorf("ops: %q", ops)

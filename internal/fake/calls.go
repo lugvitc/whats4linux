@@ -38,14 +38,15 @@ func (b *Backend) setCallLocked(st string) {
 		b.screenOverLocked()
 	}
 	b.call.CameraStarting = b.camera != nil
-	next := b.call.Second
-	if st == model.CallStateEnded {
-		b.call.Second = nil
+	b.call.Second = nil
+	if len(b.callers) > 0 && b.callBusyLocked() {
+		s := b.callers[0].SecondCall
+		b.call.Second = &s
 	}
 	cp := b.call
 	b.emitLocked(model.Event{Type: model.EventCall, Call: &cp})
-	if st == model.CallStateEnded && next != nil {
-		b.ringSecondLocked(next)
+	if st == model.CallStateEnded && len(b.callers) > 0 {
+		b.ringNextLocked()
 	}
 }
 
@@ -73,8 +74,10 @@ func (b *Backend) walkCallLocked(id string, states ...string) {
 				ok = b.call.ID == id && !b.closed && b.call.State == model.CallStateEnded
 			}
 			if ok {
-				if g := b.call.Group; g != nil {
+				if b.call.Group != nil {
+					g := *b.call.Group // others have the old one
 					g.Open = g.VoiceChat
+					b.call.Group = &g
 				}
 				b.setCallLocked(st)
 			}
@@ -170,33 +173,33 @@ func (b *Backend) namedLocked(id string) bool {
 }
 
 // ringingLocked checks for a connection (netLocked: closed, not logged in or
-// offline) and that the incoming call id rings or, then second is true, waits
-// beside the current one. Caller holds b.mu.
-func (b *Backend) ringingLocked(id string) (second bool, err error) {
+// offline) and that the call id rings, or waits: then it returns the index of
+// who calls, else -1. Caller holds b.mu.
+func (b *Backend) ringingLocked(id string) (waits int, err error) {
 	if err := b.netLocked(); err != nil {
-		return false, err
+		return -1, err
 	}
-	if s := b.call.Second; s != nil && s.ID == id {
-		return true, nil
+	if i := slices.IndexFunc(b.callers, func(c caller) bool { return c.ID == id }); i >= 0 {
+		return i, nil
 	}
 	if !b.namedLocked(id) || b.call.Direction != model.CallIncoming || b.call.State != model.CallStateRinging {
-		return false, fmt.Errorf("fake: that call does not ring: %w", model.ErrNotAllowed)
+		return -1, fmt.Errorf("fake: that call does not ring: %w", model.ErrNotAllowed)
 	}
-	return false, nil
+	return -1, nil
 }
 
 // AnswerCall accepts the call id, which rings or waits: connecting, then active.
-// For one that waits the current call is ended.
+// For one that waits the current call ends, unless it is a call between two that
+// only rings: then it waits in turn.
 func (b *Backend) AnswerCall(id string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	second, err := b.ringingLocked(id)
+	waits, err := b.ringingLocked(id)
 	if err != nil {
 		return err
 	}
-	if second {
-		b.leaveVoiceChatLocked()
-		b.setCallLocked(model.CallStateEnded) // rings the second one
+	if waits >= 0 {
+		b.takePlaceLocked(waits)
 	}
 	if b.call.Video {
 		b.wantCameraLocked() // opens once the call is active
@@ -210,12 +213,12 @@ func (b *Backend) AnswerCall(id string) error {
 func (b *Backend) RejectCall(id string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	second, err := b.ringingLocked(id)
+	waits, err := b.ringingLocked(id)
 	if err != nil {
 		return err
 	}
-	if second {
-		b.call.Second = nil
+	if waits >= 0 {
+		b.takeCallerLocked(waits)
 		b.setCallLocked(b.call.State)
 		return nil
 	}

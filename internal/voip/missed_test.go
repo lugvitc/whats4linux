@@ -131,7 +131,7 @@ func TestMissedCall(t *testing.T) {
 		"refused by the server":      {end: func(_ *Manager, c *meowcaller.Call) { missedTestEnd(c, "server:500") }},
 		"while it is answered": {end: func(m *Manager, c *meowcaller.Call) {
 			m.mu.Lock()
-			m.answering = true
+			m.record.answered = true
 			m.mu.Unlock()
 			missedTestEnd(c, "")
 		}},

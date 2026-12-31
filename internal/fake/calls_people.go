@@ -105,7 +105,9 @@ func (b *Backend) peopleLocked(people []model.CallPerson) {
 		if people[0].Video {
 			b.group.seqs[people[0].ID] = 1
 		}
-		b.call.VideoError = false // from here on everybody has their own
+		// From here on everybody has their own; nobody holds a group call.
+		people[0].Muted, people[0].Sharing = b.call.PeerMuted, b.call.PeerSharing
+		b.call.VideoError, b.call.PeerMuted, b.call.PeerSharing, b.call.PeerOnHold = false, false, false, false
 	}
 	g.People = people
 	b.call.Group = &g

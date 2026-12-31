@@ -24,7 +24,8 @@ func (b *Backend) emitMissedCall(info voip.Info) {
 	}
 }
 
-// AnswerSecondCall ends the current call and answers Call.Second. Errors match
+// AnswerSecondCall answers Call.Second. The current call ends, unless it is a
+// call between two that only rings: that one is Call.Second then. Errors match
 // AnswerCall.
 // Performs network and audio I/O; never call it on the GTK main thread.
 func (b *Backend) AnswerSecondCall(id string) error { return b.withSecond(id, b.AnswerCall) }

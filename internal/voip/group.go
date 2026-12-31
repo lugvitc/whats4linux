@@ -384,16 +384,7 @@ func (m *Manager) watchAloneLocked(call *meowcaller.Call) {
 func (m *Manager) limitRingLocked(call *meowcaller.Call) {
 	var t *time.Timer
 	t = time.AfterFunc(groupRingMax, func() {
-		m.mu.Lock()
-		i := slices.IndexFunc(m.waiting, func(w *waitingCall) bool { return w.call == call })
-		var w *waitingCall
-		if i >= 0 {
-			w = m.waiting[i]
-		}
-		m.mu.Unlock()
-		if w != nil {
-			m.waitingEnded(w, "timeout")
-		} else if m.stopRinging(call, "timeout") {
+		if m.stopRinging(call, "timeout") {
 			log.Printf("voip: call %s rang for too long", call.ID())
 		}
 		m.mu.Lock()
@@ -413,30 +404,36 @@ func (m *Manager) unansweredLocked(call *meowcaller.Call) bool {
 
 // ringsLocked reports whether call is the current one and only rings.
 func (m *Manager) ringsLocked(call *meowcaller.Call) bool {
-	return m.call == call && m.direction == "incoming" && m.media != call && !m.answering
+	return m.call == call && m.direction == "incoming" && m.media != call && !m.answeredLocked()
 }
 
-// stopRinging forgets call if it rings, without a word to the server: a linked
-// device that rejects or ends the call ends the ringing on the user's phone too.
-// It reports whether call rang.
+// stopRinging forgets call if it rings, or waits, without a word to the server: a
+// linked device that rejects or ends the call ends the ringing on the user's
+// phone too. It reports whether call rang.
 func (m *Manager) stopRinging(call *meowcaller.Call, reason string) bool {
 	m.mu.Lock()
-	if !m.ringsLocked(call) {
+	r := m.recordOfLocked(call)
+	if r == nil || !m.ringsLocked(call) && m.waitsLocked(r) < 0 {
 		m.mu.Unlock()
 		return false
 	}
-	missed := m.missed
-	m.queueMissedLocked(call, reason)
-	old := m.clearLocked()
+	e := m.overLocked(r, reason)
 	m.mu.Unlock()
-	old.close()
-	missed(reason)
+	m.conclude(e)
 	return true
 }
 
+// leaveMax is how long Leave waits for WhatsApp to be told. (A variable for the
+// tests.)
+var leaveMax = 3 * time.Second
+
+var errStuck = errors.New("voip: the connection is stuck")
+
 // Leave ends the current call because the app quits or the account is logged
 // out, and tells the user of nothing any more. Whoever rings, or waits, is left
-// to the user's phone. There are no calls here after that.
+// to the user's phone. There are no calls here after that. When it returns,
+// nothing is open and the history is complete; it does not wait long for the
+// network.
 func (m *Manager) Leave() error {
 	if m == nil {
 		return nil
@@ -444,8 +441,8 @@ func (m *Manager) Leave() error {
 	m.mu.Lock()
 	m.left = true
 	m.onNotice, m.onMissed = nil, nil
-	call := m.call
-	if w := m.taking; w != nil && call != w.call { // its turn does not come any more
+	call, record := m.call, m.record
+	if w := m.taking; w != nil && call != w.call && !w.record.over { // its turn does not come any more
 		m.waiting = append(slices.Clone(m.waiting), w)
 	}
 	m.mu.Unlock()
@@ -453,13 +450,21 @@ func (m *Manager) Leave() error {
 	if call == nil || m.leaveRinging(call) {
 		return nil
 	}
-	return hangupFn(call)
+	m.callOver(record, endHangup) // before anything that can take time
+	told := make(chan error, 1)
+	go func() { told <- hangupFn(call) }()
+	select {
+	case err := <-told:
+		return err
+	case <-time.After(leaveMax):
+		return errStuck
+	}
 }
 
 // leaveRinging leaves call to the user's phone if it rings. It reports false when
 // call is to be hung up: we placed or answered it, and it is not over.
 func (m *Manager) leaveRinging(call *meowcaller.Call) bool {
-	if m.stopRinging(call, "left") {
+	if m.stopRinging(call, endLeft) {
 		return true
 	}
 	m.mu.Lock()

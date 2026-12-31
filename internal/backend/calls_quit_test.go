@@ -36,3 +36,30 @@ func TestCallThatEndsAsTheAppQuits(t *testing.T) {
 	}
 	h.CallEnded("late", "ended", "hangup", 0, t0.Unix()) // the stores are closed: only logged
 }
+
+// Logging out waits for WhatsApp to unlink this device, for a while. The call is
+// over before that: nobody listens any more, and the others can still be told.
+func TestCallEndsBeforeTheAccountIsUnlinked(t *testing.T) {
+	prev := leaveCall
+	t.Cleanup(func() { leaveCall = prev })
+	b, fk := newPairedFake(t)
+	b.newSession = func() (*session, error) { return b.openTestSession(newFakeWA()) }
+	m := &voip.Manager{}
+	b.cur().voip = m
+	left := 0
+	leaveCall = func(v *voip.Manager) error {
+		if left++; v != m {
+			t.Error("left another account's call")
+		}
+		if n := fk.count("Logout"); left == 1 && n != 0 {
+			t.Error("left after the account was unlinked")
+		}
+		return nil
+	}
+	if err := b.Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if left == 0 || fk.count("Logout") != 1 {
+		t.Errorf("left %d times, unlinked %d times", left, fk.count("Logout"))
+	}
+}

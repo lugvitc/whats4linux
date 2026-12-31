@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -25,7 +24,8 @@ type callHistory struct {
 	active sync.Map // call ID -> started chat row; callbacks may arrive on different goroutines
 	voice  sync.Map // the IDs of voice chats, until they end
 
-	last atomic.Pointer[model.Message] // the started row of the call that ended last (takeRow)
+	endedMu sync.Mutex
+	ended   []model.Message // the started rows of the calls that ended last (takeRow)
 }
 
 const voiceChatTitle = "Voice chat"

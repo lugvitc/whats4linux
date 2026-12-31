@@ -49,12 +49,14 @@ func TestOutgoingCallNeedsASpeaker(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("still calling")
 	}
-	if why := m.ownEndReason(call); why != EndNoSpeaker { // for the history
-		t.Fatalf("%q", why)
+	h := &endHistory{}
+	m.SetHistory(h)
+	m.callOver(m.record, "hangup")
+	if got := h.ends(); !slices.Equal(got, []string{"ended " + EndNoSpeaker}) {
+		t.Fatalf("history %q", got)
 	}
-	m.endCall(call)
-	if m.ownEndReason(call) != "" {
-		t.Fatal("kept after the call")
+	if why := m.Info().EndReason; why != "" {
+		t.Fatalf("kept %q after the call", why)
 	}
 	if open := s.open(true); len(open) != 0 {
 		t.Fatal("microphone left open")
@@ -230,8 +232,6 @@ func TestHistoryOrder(t *testing.T) {
 		m.mu.Lock()
 		m.media = call
 		m.mu.Unlock()
-		started := make(chan struct{})
-		close(started)
 		var wg sync.WaitGroup
 		wg.Add(2)
 		go func() {
@@ -245,7 +245,7 @@ func TestHistoryOrder(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			time.Sleep(3 * time.Millisecond)
-			m.finish(call, started, func(hist History) { hist.CallEnded("", "", "", 0, 0) })
+			missedTestEnd(call, "")
 		}()
 		wg.Wait()
 		time.Sleep(3 * time.Millisecond)

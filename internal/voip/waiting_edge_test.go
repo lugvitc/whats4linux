@@ -204,10 +204,29 @@ func TestCallEndsAsItIsSetAside(t *testing.T) {
 	}
 	listener("remote hangup")
 	w.wantCalls("B", "")
-	w.want("history", w.history()[2:], []string{"end A missed ended"})
+	w.want("history", w.history()[2:], []string{"end A missed remote hangup"})
 	if n := len(w.missedIDs()) + len(w.states.missed()); n != 1 {
 		t.Errorf("told %d times", n)
 	}
+}
+
+// The call has rung here for as long as it may when the user takes another one.
+// It is not hung up: that would end the ringing on the phone.
+func TestCallStopsRingingAsItIsSetAside(t *testing.T) {
+	w := newWaitingTest(t)
+	a := w.ring("A")
+	if !w.stopRinging(a, "timeout") {
+		t.Fatal("does not ring")
+	}
+	if !w.setAside(a) {
+		t.Error("to be hung up although it is not ours any more")
+	}
+	b := w.talk("B")
+	waitingTestEnd(b, "remote hangup")
+	if !w.setAside(b) {
+		t.Error("to be hung up although it is over")
+	}
+	w.want("ops", w.did(), nil)
 }
 
 // Quitting or logging out in the middle of answering somebody who waits: that

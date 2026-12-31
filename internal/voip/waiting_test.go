@@ -70,6 +70,10 @@ func newWaitingTest(t *testing.T) *waitingTest {
 			buf := make([]byte, 1<<20)
 			return !strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*Manager).startAudio.func")
 		})
+		for _, busy := range []*sync.Mutex{&w.micMu, &w.speakerMu} {
+			busy.Lock()
+			busy.Unlock() //nolint:staticcheck // barrier
+		}
 		rejectFn = pReject
 	})
 	answerFn = func(c *meowcaller.Call) error {
@@ -382,9 +386,10 @@ func TestAnswerSecondThatIsOver(t *testing.T) {
 		t.Errorf("answered a call that is over: %v", err)
 	}
 	w.want("ops", w.did(), nil)
-	w.wantCalls("A", "B")
+	w.wantCalls("A", "") // B can only be lost
 	(*missedTestField[func(string)](b, "onEnd"))("remote hangup")
 	w.wantCalls("A", "")
+	w.want("missed", w.missedIDs(), []string{"B"})
 }
 
 func TestAnswerSecondFails(t *testing.T) {

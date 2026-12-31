@@ -35,8 +35,6 @@ var (
 	// rungMeanwhileFor is how long after the library a call that rings may
 	// reach us.
 	rungMeanwhileFor = 3 * time.Second
-	// unheardEnd is how long the library may take to report an end.
-	unheardEnd = time.Second
 )
 
 // JoinVoiceChat joins the running voice chat id of the WhatsApp group, whether
@@ -78,43 +76,30 @@ func (m *Manager) enterVoiceChat(ctx context.Context, call *meowcaller.Call, gro
 	if err := ctx.Err(); err != nil { // called off meanwhile
 		return err
 	}
-	m.mu.Lock()
-	m.joined = call
-	m.mu.Unlock()
 	direction := "incoming"
 	if m.isSelf(call.Peer()) { // we started it, and left it since
 		direction = "outgoing"
 	}
-	if err := m.adopt(call, direction, group); err != nil {
+	r := m.follow(call, direction)
+	m.mu.Lock()
+	r.answered, r.joined = true, true
+	c := m.heardLocked(r.id)
+	news := c != nil && !c.engaged
+	if news {
+		c.engaged = true // no more
+	}
+	m.mu.Unlock()
+	if err := m.adoptCall(r, group, nil); err != nil {
+		if news {
+			m.mu.Lock()
+			c.engaged = false
+			m.mu.Unlock()
+		}
 		return err
 	}
 	m.startAudio(call, false)
 	m.notify()
-	if callEndedFn(call) {
-		time.AfterFunc(unheardEnd, func() { m.endUnheard(call) })
-	}
 	return nil
-}
-
-// hasJoined tells whether call is a voice chat that we asked to be let into, so
-// that nobody can say that we missed it.
-func (m *Manager) hasJoined(call *meowcaller.Call) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.joined == call
-}
-
-// endUnheard forgets a call that ended before we listened for its end.
-func (m *Manager) endUnheard(call *meowcaller.Call) {
-	m.mu.Lock()
-	over := m.call != call
-	m.mu.Unlock()
-	if over {
-		return
-	}
-	started := make(chan struct{})
-	close(started)
-	m.finish(call, started, func(h History) { h.CallEnded(call.ID(), "ended", "", 0, time.Now().Unix()) })
 }
 
 // answerVoiceChat answers the voice chat id if it rings here. ours tells whether
@@ -126,7 +111,7 @@ func (m *Manager) answerVoiceChat(id string) (ours bool, err error) {
 		m.mu.Unlock()
 		return false, nil
 	}
-	answered := m.media == call || m.answering
+	answered := m.media == call || m.answeredLocked()
 	m.mu.Unlock()
 	if answered {
 		return true, nil

@@ -3,6 +3,7 @@ package fake
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -196,5 +197,47 @@ func TestCallGestures(t *testing.T) {
 	b.SimulateCallReaction("", "👍")
 	if r := next(); *r != (model.CallReaction{CallID: c.ID, Name: c.Name, Emoji: "👍"}) {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// Whatever the other side told us of themselves is theirs in the group, too.
+func TestAddToCallKeepsWhatWeKnowOfThem(t *testing.T) {
+	b := newMB(t, "m6")
+	who := groupCallMembers(t, b, GroupChatID)
+	if err := b.PlaceCall(bg, who[0]); err != nil {
+		t.Fatal(err)
+	}
+	callUntil(t, b, inState(model.CallStateActive))
+	b.SimulatePersonMuted(who[0], true)
+	b.SimulateScreenShare("", true)
+	b.SimulateOnHold(true)
+	if err := b.AddToCall(bg, "", []string{who[1]}); err != nil {
+		t.Fatal(err)
+	}
+	c := b.CurrentCall()
+	if c.PeerMuted || c.PeerSharing || c.PeerOnHold {
+		t.Errorf("still as in a call between two: %+v", c)
+	}
+	if p := c.Group.People[0]; p.JID != who[0] || !p.Muted || !p.Sharing {
+		t.Errorf("%+v", p)
+	}
+	if p := c.Group.People[1]; p.JID != who[1] || p.Muted || p.Sharing {
+		t.Errorf("%+v", p)
+	}
+}
+
+// Whoever got a call from us keeps it as it was.
+func TestGroupsInEventsStayAsTheyWere(t *testing.T) {
+	b := newTB(t, Options{Scenario: "m6", StatusStep: 50 * time.Millisecond})
+	if err := b.StartVoiceChat(bg, GroupChatID); err != nil {
+		t.Fatal(err)
+	}
+	before := b.CurrentCall()
+	if before.Group.Open {
+		t.Fatalf("open from the beginning: %+v", before.Group)
+	}
+	callUntil(t, b, func(c model.Call) bool { return c.Group.Open })
+	if before.Group.Open {
+		t.Error("the group that was handed out before has changed")
 	}
 }

@@ -97,25 +97,18 @@ func TestCallTakenElsewhereIsNotMissed(t *testing.T) {
 }
 
 func TestUnansweredEnd(t *testing.T) {
-	for _, tc := range []struct {
-		reason    string
-		elsewhere bool
-		state     string
-		why       string
-	}{
-		{"", false, "missed", ""},
-		{"timeout", false, "missed", "timeout"},
-		{"rejected", false, "ended", EndRejected}, // here
-		{"rejected", true, "ended", EndRejected},
-		{"left", false, "missed", "left"},
-		{"accepted_elsewhere", false, "ended", EndAcceptedElsewhere},
-		{"rejected_elsewhere", false, "ended", EndRejectedElsewhere},
-		{"rejected_elsewhere", true, "ended", EndRejectedElsewhere},
-		{"timeout", true, "ended", EndElsewhere},
-		{"", true, "ended", EndElsewhere},
+	for reason, want := range map[string]string{
+		"":                   "missed",
+		"timeout":            "missed",
+		"remote hangup":      "missed",
+		endLeft:              "missed",
+		EndRejected:          "ended",
+		endHangup:            "ended",
+		EndAcceptedElsewhere: "ended",
+		EndRejectedElsewhere: "ended",
 	} {
-		if state, why := unansweredEnd(tc.reason, tc.elsewhere); state != tc.state || why != tc.why {
-			t.Errorf("%q, %v: %q %q", tc.reason, tc.elsewhere, state, why)
+		if state, why := unansweredEnd(reason); state != want || why != reason {
+			t.Errorf("%q: %q %q, want it %s", reason, state, why, want)
 		}
 	}
 }
@@ -188,8 +181,8 @@ func TestTakenElsewhereWithoutHistory(t *testing.T) {
 	m, call := unansweredTestCall(t, nil)
 	missedTestEnd(call, "")
 	m.onCallEvent(&events.CallAccept{BasicCallMeta: missedTestMeta(missedTestID, groupTestMe, missedTestAt)})
-	if m.missedEntry != nil || m.taken != (takenCall{missedTestID, EndAcceptedElsewhere}) {
-		t.Fatalf("%+v, %+v", m.missedEntry, m.taken)
+	if m.taken != (takenCall{missedTestID, EndAcceptedElsewhere}) {
+		t.Fatalf("%+v", m.taken)
 	}
 }
 

@@ -89,6 +89,7 @@ type Backend struct {
 
 	x          extras                   // capability state seeded by the fixtures
 	call       model.Call               // current (or last) call
+	callers    []caller                 // who waits beside it (calls_waiting.go)
 	nextCall   int                      // call ID counter
 	videoState                          // both cameras of the current call (calls_video.go)
 	group      groupState               // the current group call (calls_group.go)

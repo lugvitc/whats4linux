@@ -25,7 +25,12 @@ func ownVoiceChat(t *testing.T, m *Manager, who ...string) *meowcaller.Call {
 
 // leave ends call as hanging up does.
 func leave(m *Manager, call *meowcaller.Call) {
-	m.finish(call, closedChannel(), func(h History) { h.CallEnded("", "ended", "hangup", 1, 2) })
+	m.mu.Lock()
+	r := m.recordOfLocked(call)
+	m.mu.Unlock()
+	if r != nil {
+		m.callOver(r, endHangup)
+	}
 }
 
 func voiceChatOver() *events.CallTerminate {

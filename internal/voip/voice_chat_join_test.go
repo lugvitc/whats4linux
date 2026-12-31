@@ -110,7 +110,7 @@ func TestJoinVoiceChat(t *testing.T) {
 		t.Fatalf("%d answers, %d hangups, %v", s.answers, s.hangups(), s.told.all())
 	}
 	// We leave, it goes on: it can be joined again.
-	s.m.finish(s.call, closedChannel(), func(h History) { h.CallEnded("", "ended", "hangup", 1, 2) })
+	missedTestEnd(s.call, "hangup")
 	if err := s.m.JoinVoiceChat(t.Context(), groupTestJID, ""); err != nil || s.asked != 2 {
 		t.Fatalf("%v, asked %d times", err, s.asked)
 	}
@@ -130,12 +130,6 @@ func endLibraryCall(c *meowcaller.Call, reason string) {
 	end := *callField[func(string)](c, "onEnd")
 	mu.Unlock()
 	end(reason)
-}
-
-func closedChannel() <-chan struct{} {
-	c := make(chan struct{})
-	close(c)
-	return c
 }
 
 func TestJoinVoiceChatThatIsNone(t *testing.T) {
@@ -414,4 +408,83 @@ func TestJoinVoiceChatRaces(t *testing.T) {
 	if c := groupTestCurrent(s.m); c != nil {
 		voipTestEnd(t, s.m, c)
 	}
+}
+
+// Nobody rings us in a voice chat that we joined, from its first moment: to
+// quit is to hang up, or the others would see us in it for a while.
+func TestLeaveAJoinedVoiceChatAtOnce(t *testing.T) {
+	s := joinTestInstall(t)
+	var once sync.Once
+	s.m.SetOnChange(func(i Info) {
+		if i.Group != nil {
+			once.Do(func() {
+				done := make(chan struct{})
+				go func() { defer close(done); _ = s.m.Leave() }()
+				<-done
+			})
+		}
+	})
+	_ = s.m.JoinVoiceChat(t.Context(), groupTestJID, "")
+	if s.hangups() != 1 || groupTestCurrent(s.m) != nil {
+		t.Errorf("%d hangups, in a call %v", s.hangups(), groupTestCurrent(s.m) != nil)
+	}
+	if got := s.h.ends(); !slices.Equal(got, []string{"ended hangup"}) {
+		t.Errorf("history %q", got)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if mics, speakers := s.opened(); len(mics)+len(speakers) != 0 {
+		t.Errorf("opened %q and %q after quitting", mics, speakers)
+	}
+}
+
+// Somebody rings us from the voice chat while we join it. That is news no more
+// once we are in it.
+func TestJoinedVoiceChatIsNotAnnounced(t *testing.T) {
+	s := joinTestInstall(t)
+	noticeDelay = 30 * time.Millisecond
+	s.join = func(context.Context) (*meowcaller.Call, error) {
+		ring := voiceChatOffer("", true)
+		ring.Timestamp = time.Now().Add(2 * groupRingMax)
+		s.m.onCallEvent(ring)
+		wave := voiceChatOffer("", false)
+		wave.Timestamp = ring.Timestamp
+		s.m.onCallEvent(wave)
+		return s.call, nil
+	}
+	if err := s.m.JoinVoiceChat(t.Context(), groupTestJID, ""); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * noticeDelay)
+	if got := s.told.all(); len(got) != 1 {
+		t.Errorf("told of it %d times: %+v", len(got), got)
+	}
+	// We leave: it can be news again, and can be joined again.
+	waitingTestTell(s.call, "hangup")
+	s.m.onCallEvent(voiceChatOffer("", false))
+	if err := s.m.JoinVoiceChat(t.Context(), groupTestJID, ""); err != nil || s.asked != 2 {
+		t.Errorf("%v, asked %d times", err, s.asked)
+	}
+}
+
+// Not let in after all, as another call began meanwhile: then it is announced.
+func TestVoiceChatNotJoinedIsAnnounced(t *testing.T) {
+	s := joinTestInstall(t)
+	noticeDelay = 30 * time.Millisecond
+	other := &meowcaller.Call{}
+	*callField[string](other, "id") = "other"
+	s.join = func(context.Context) (*meowcaller.Call, error) {
+		if err := s.m.adopt(other, "incoming", groupTestAna); err != nil {
+			t.Error(err)
+		}
+		voipTestEnd(t, s.m, other)
+		ring := voiceChatOffer("", true)
+		ring.Timestamp = time.Now().Add(2 * groupRingMax)
+		s.m.onCallEvent(ring)
+		s.m.engage(meowcaller.IncomingOffer{CallID: "", Group: true})
+		return s.call, nil
+	}
+	if err := s.m.JoinVoiceChat(t.Context(), groupTestJID, ""); err == nil {
+		t.Fatal("joined during a call")
+	}
+	voipTestWait(t, "a notice", func() bool { return len(s.told.all()) == 2 })
 }
