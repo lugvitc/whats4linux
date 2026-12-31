@@ -184,6 +184,18 @@ func newDocumentPart(h *Host) BubblePart {
 func (p *documentPart) Root() gtk.Widgetter { return p.root }
 
 // Bind shows b.Msg; false without Media (placeholder text).
+func (p *documentPart) sameBinding(prev, next BubbleBinding) bool {
+	return prev.Host == next.Host &&
+		prev.Chat.ID == next.Chat.ID &&
+		prev.Msg.ID == next.Msg.ID &&
+		prev.Msg.ChatID == next.Msg.ChatID &&
+		prev.Msg.Kind == next.Msg.Kind &&
+		prev.Msg.Deleted == next.Msg.Deleted &&
+		prev.Msg.FileName == next.Msg.FileName &&
+		prev.Msg.Text == next.Msg.Text &&
+		prev.Msg.Media != nil && prev.Msg.Media == next.Msg.Media
+}
+
 func (p *documentPart) Bind(b BubbleBinding) bool {
 	p.Unbind()
 	md := b.Msg.Media

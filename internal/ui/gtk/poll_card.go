@@ -82,11 +82,19 @@ type pollPart struct {
 	meta                   *gtk.Box
 	viewBtn                *gtk.Button
 
-	bound     bool
-	chat      model.Chat
-	msg       model.Message
-	shown     []int // selection on screen
-	cancelEnd func()
+	bound         bool
+	chat          model.Chat
+	msg           model.Message
+	shown         []int // selection on screen
+	cancelEnd     func()
+	rendered      bool
+	lastPoll      model.Poll
+	lastTally     view.PollTally
+	lastSending   bool
+	lastEnded     bool
+	lastEndStatus string
+	lastErr       string
+	lastResults   bool
 }
 
 // pollOptionRow is one option button of a card.
@@ -189,6 +197,16 @@ func newPollPart(h *Host) BubblePart {
 
 func (p *pollPart) Root() gtk.Widgetter { return p.root }
 
+func (p *pollPart) sameBinding(prev, next BubbleBinding) bool {
+	return prev.Host == next.Host &&
+		prev.Chat.ID == next.Chat.ID &&
+		prev.Msg.ID == next.Msg.ID &&
+		prev.Msg.ChatID == next.Msg.ChatID &&
+		prev.Msg.Kind == next.Msg.Kind &&
+		prev.Msg.Deleted == next.Msg.Deleted &&
+		prev.Msg.Poll != nil && prev.Msg.Poll == next.Msg.Poll
+}
+
 // Bind shows b.Msg's poll; false when it has none (the placeholder text
 // shows). Rebinding the same message keeps its vote in flight.
 func (p *pollPart) Bind(b BubbleBinding) bool {
@@ -215,6 +233,8 @@ func (p *pollPart) Unbind() {
 		delete(pollStateOf(p.h).parts, p)
 	}
 	p.bound, p.chat, p.msg, p.shown = false, model.Chat{}, model.Message{}, nil
+	p.rendered, p.lastPoll, p.lastTally = false, model.Poll{}, view.PollTally{}
+	p.lastSending, p.lastEnded, p.lastEndStatus, p.lastErr, p.lastResults = false, false, "", "", false
 }
 
 func (p *pollPart) key() string { return pollKey(p.msg.ChatID, p.msg.ID) }
@@ -243,8 +263,35 @@ func (p *pollPart) render() {
 	poll := *p.msg.Poll
 	st := pollStateOf(p.h)
 	sel, sending := p.selection(st)
-	p.shown = sel
 	tally := view.TallyPoll(poll)
+	now := time.Now()
+	ended := !poll.EndTime.IsZero() && !poll.EndTime.After(now)
+	var endStatus string
+	if !poll.EndTime.IsZero() {
+		endStatus = pollEndStatus(poll.EndTime, now)
+	}
+	msg := st.errs[p.key()]
+	results := pollHasResults(p.h, p.msg)
+	if p.rendered &&
+		pollMetaSame(p.lastPoll, poll) &&
+		slices.Equal(p.shown, sel) &&
+		pollTallyEqual(p.lastTally, tally) &&
+		p.lastSending == sending &&
+		p.lastEnded == ended &&
+		p.lastEndStatus == endStatus &&
+		p.lastErr == msg &&
+		p.lastResults == results {
+		return
+	}
+	p.rendered = true
+	p.lastPoll = poll
+	p.lastTally = tally
+	p.lastSending = sending
+	p.lastEnded = ended
+	p.lastEndStatus = endStatus
+	p.lastErr = msg
+	p.lastResults = results
+	p.shown = slices.Clone(sel)
 	multi := poll.SelectableCount != 1
 
 	p.question.SetText(poll.Question)
@@ -259,12 +306,10 @@ func (p *pollPart) render() {
 		p.cancelEnd()
 		p.cancelEnd = nil
 	}
-	now := time.Now()
-	ended := !poll.EndTime.IsZero() && !poll.EndTime.After(now)
 	p.endRow.SetVisible(!poll.EndTime.IsZero())
 	setClass(&p.endRow.Widget, "ended", ended)
 	if !poll.EndTime.IsZero() {
-		p.endLabel.SetText(pollEndStatus(poll.EndTime, now))
+		p.endLabel.SetText(endStatus)
 		if remaining := poll.EndTime.Sub(now); remaining > 0 {
 			wait := min(remaining, 24*time.Hour)
 			if remaining > time.Hour {
@@ -288,17 +333,40 @@ func (p *pollPart) render() {
 	more := len(poll.Options) - shown
 	p.moreOpts.SetText(fmt.Sprintf(i18n.N("%d more option", "%d more options", more), more))
 	p.moreOpts.SetVisible(more > 0)
-	msg := st.errs[p.key()]
 	p.errLabel.SetText(msg)
 	p.errLabel.SetVisible(msg != "")
 	// The "View votes" message action's rule (pollHasResults).
-	results := pollHasResults(p.h, p.msg)
 	p.viewBtn.SetSensitive(results)
 	if results {
 		p.viewBtn.SetTooltipText("")
 	} else {
 		p.viewBtn.SetTooltipText(i18n.T("No votes yet"))
 	}
+}
+
+func pollMetaSame(a, b model.Poll) bool {
+	return a.Question == b.Question &&
+		a.SelectableCount == b.SelectableCount &&
+		a.HideVoterNames == b.HideVoterNames &&
+		a.EndTime.Equal(b.EndTime) &&
+		slices.Equal(a.Options, b.Options)
+}
+
+func pollTallyEqual(a, b view.PollTally) bool {
+	if a.Total != b.Total || !slices.Equal(a.Counts, b.Counts) || !slices.Equal(a.Percent, b.Percent) || len(a.Voters) != len(b.Voters) {
+		return false
+	}
+	for i := range a.Voters {
+		if len(a.Voters[i]) != len(b.Voters[i]) {
+			return false
+		}
+		for j := range a.Voters[i] {
+			if a.Voters[i][j].VoterID != b.Voters[i][j].VoterID || a.Voters[i][j].FromMe != b.Voters[i][j].FromMe {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func pollEndStatus(end, now time.Time) string {

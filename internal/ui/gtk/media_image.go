@@ -170,6 +170,18 @@ func (p *mediaPart) media() *model.Media {
 
 // Bind shows b.Msg; a message without Media falls back to the placeholder
 // text (false).
+func (p *mediaPart) sameBinding(prev, next BubbleBinding) bool {
+	return prev.Host == next.Host &&
+		prev.Chat.ID == next.Chat.ID &&
+		prev.Msg.ID == next.Msg.ID &&
+		prev.Msg.ChatID == next.Msg.ChatID &&
+		prev.Msg.Kind == next.Msg.Kind &&
+		prev.Msg.Deleted == next.Msg.Deleted &&
+		prev.Msg.ViewOnce == next.Msg.ViewOnce &&
+		prev.tileW == next.tileW && prev.tileH == next.tileH &&
+		prev.Msg.Media != nil && prev.Msg.Media == next.Msg.Media
+}
+
 func (p *mediaPart) Bind(b BubbleBinding) bool {
 	p.Unbind()
 	if p.meta != nil {

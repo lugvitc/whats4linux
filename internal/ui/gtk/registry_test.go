@@ -705,8 +705,11 @@ func TestControllerUpdateMessage(t *testing.T) {
 	if !ok || got.Reactions != rs {
 		t.Fatalf("message %+v %v", got, ok)
 	}
-	if !slices.Equal(h.s.rebinds, []string{"m_a0001"}) {
-		t.Fatalf("rebinds %v", h.s.rebinds)
+	if got := h.s.last(t); got.upd != updInPlace || rowByID(t, got.rows, "a0001").Reactions != rs {
+		t.Fatalf("publish %+v", got)
+	}
+	if len(h.s.rebinds) != 0 {
+		t.Fatalf("duplicate rebinds %v", h.s.rebinds)
 	}
 	if h.k.updateMessage(chatA.ID, "nope", func(m model.Message) model.Message { return m }) ||
 		h.k.updateMessage(chatB.ID, "a0001", func(m model.Message) model.Message { return m }) {

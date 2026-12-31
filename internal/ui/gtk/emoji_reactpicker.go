@@ -503,6 +503,18 @@ func newQuickReactPart(h *Host) BubblePart {
 
 func (q *quickReactPart) Root() gtk.Widgetter { return q.btn }
 
+func (q *quickReactPart) sameBinding(prev, next BubbleBinding) bool {
+	return prev.Host == next.Host &&
+		prev.Chat.ID == next.Chat.ID &&
+		prev.Chat.Kind == next.Chat.Kind &&
+		prev.Msg.ID == next.Msg.ID &&
+		prev.Msg.ChatID == next.Msg.ChatID &&
+		prev.Msg.FromMe == next.Msg.FromMe &&
+		prev.Msg.Status == next.Msg.Status &&
+		prev.Msg.Deleted == next.Msg.Deleted &&
+		prev.Msg.Kind == next.Msg.Kind
+}
+
 // Bind keeps the button's room beside a message of ours that is not sent
 // yet: the bubble must not get narrower the moment it is.
 func (q *quickReactPart) Bind(b BubbleBinding) bool {

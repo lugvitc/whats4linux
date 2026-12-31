@@ -113,6 +113,13 @@ func (p *contactCardPart) Root() gtk.Widgetter { return p.root }
 
 // Bind shows b.Msg's contact card; false when it has none (the message
 // text shows instead).
+func (p *contactCardPart) sameBinding(prev, next BubbleBinding) bool {
+	return prev.Host == next.Host &&
+		prev.Msg.Kind == next.Msg.Kind &&
+		prev.Msg.Deleted == next.Msg.Deleted &&
+		prev.Msg.Contact != nil && prev.Msg.Contact == next.Msg.Contact
+}
+
 func (p *contactCardPart) Bind(b BubbleBinding) bool {
 	card := b.Msg.Contact
 	if card == nil || len(card.Contacts) == 0 {

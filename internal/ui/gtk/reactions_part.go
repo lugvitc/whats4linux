@@ -197,6 +197,18 @@ func newReactionsPart(h *Host) BubblePart {
 
 func (p *reactionsPart) Root() gtk.Widgetter { return p.btn }
 
+func (p *reactionsPart) sameBinding(prev, next BubbleBinding) bool {
+	return prev.Host == next.Host &&
+		prev.Chat.ID == next.Chat.ID &&
+		prev.Chat.Kind == next.Chat.Kind &&
+		prev.Msg.ID == next.Msg.ID &&
+		prev.Msg.ChatID == next.Msg.ChatID &&
+		prev.Msg.FromMe == next.Msg.FromMe &&
+		prev.Msg.Deleted == next.Msg.Deleted &&
+		prev.Msg.Kind == next.Msg.Kind &&
+		prev.Msg.Reactions != nil && prev.Msg.Reactions == next.Msg.Reactions
+}
+
 // Bind shows m's reactions; false (hidden) when there are none.
 func (p *reactionsPart) Bind(b BubbleBinding) bool {
 	groups := pillGroups(b.Msg.Reactions)

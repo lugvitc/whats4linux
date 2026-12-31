@@ -110,6 +110,16 @@ func businessCardLabel(class string) *gtk.Label {
 
 func (p *businessCardPart) Root() gtk.Widgetter { return p.root }
 
+func (p *businessCardPart) sameBinding(prev, next BubbleBinding) bool {
+	return prev.Host == next.Host &&
+		prev.Chat.ID == next.Chat.ID &&
+		prev.Msg.ID == next.Msg.ID &&
+		prev.Msg.ChatID == next.Msg.ChatID &&
+		prev.Msg.Kind == next.Msg.Kind &&
+		prev.Msg.Deleted == next.Msg.Deleted &&
+		prev.Msg.Card != nil && prev.Msg.Card == next.Msg.Card
+}
+
 // Bind shows b.Msg's card: false (hidden) without one or for a deleted
 // message.
 func (p *businessCardPart) Bind(b BubbleBinding) bool {

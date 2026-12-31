@@ -10,6 +10,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
@@ -697,6 +698,83 @@ func senderAttrs(id string, dark bool) *pango.AttrList {
 	list := pango.NewAttrList()
 	list.Insert(pango.NewAttrForeground(rgb16(view.SenderTextColor(id, dark))))
 	return list
+}
+
+// rebindNames refreshes only the elements that show contact names
+// (system pill, sender/announcement headers, mention text, and parts
+// registered with UsesNames). Media, poll, reaction and other parts keep
+// their binding.
+func (w *timelineRow) rebindNames(r view.Row, isGroup bool) {
+	if r.Kind == view.RowSeparator || r.Msg == nil {
+		return
+	}
+	if f, ok := extensions.systemRowFor(r.Msg); ok {
+		w.bindSystem(r.Msg, f)
+		return
+	}
+	m := r.Msg
+	announcement := isGroup && w.boundChat().IsDefaultSub
+	if announcement && !m.FromMe {
+		w.showAnnouncementHeader(true, m)
+	}
+	if isGroup && !m.FromMe && !announcement && r.FirstInGroup {
+		name := senderName(w.profileName(m.SenderID))
+		if key := name + "\x00" + m.SenderID; key != w.senderShown || w.senderDark != w.dark() {
+			w.senderShown, w.senderDark = key, w.dark()
+			w.sender.SetText(name)
+			w.sender.SetAttributes(senderAttrs(m.SenderID, w.senderDark))
+		}
+	}
+	if w.parts != nil {
+		w.parts.rebindNames(BubbleBinding{Album: r.Album, Host: w.c.host(), Chat: w.boundChat(), Msg: *m, First: r.FirstInGroup, Dark: w.dark(), Names: w.c.host().namesGen()})
+	}
+	if hasMentions(*m, r.Album) {
+		var content *BubblePartSpec
+		if w.parts != nil {
+			content = w.parts.content
+		}
+		var text string
+		var spans []view.AttrSpan
+		var phLen int
+		showText := true
+		if content == nil {
+			text, spans, phLen = view.BubbleRichWithNames(*m, w.names)
+		} else {
+			switch content.Caption {
+			case CaptionHidden:
+				showText = false
+			default:
+				if len(r.Album) > 0 {
+					text, spans = view.AlbumCaptions(r.Album, w.names)
+				} else {
+					text, spans = view.CaptionRichWithNames(*m, w.names)
+				}
+				showText = text != ""
+			}
+		}
+		if showText {
+			w.spans = spans
+			setRichText(w.text, text, spans, textStyle{
+				dark: w.dark(), phLen: phLen, noHyphens: true,
+			})
+		}
+	}
+}
+
+func hasMentions(m model.Message, album []model.Message) bool {
+	for _, e := range m.Entities {
+		if e.Type == textfmt.Mention {
+			return true
+		}
+	}
+	for _, a := range album {
+		for _, e := range a.Entities {
+			if e.Type == textfmt.Mention {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // bindSystem shows m as a centred notice pill rendered by f (system rows,

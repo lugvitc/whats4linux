@@ -190,6 +190,19 @@ func (p *eventPart) editable() bool {
 	_, ok := p.h.Backend().(model.EventEditor)
 	return ok && p.ev.FromMe && !p.ev.Canceled && !p.ev.PrimaryOnly() && !p.ev.Ended(time.Now())
 }
+func (p *eventPart) sameBinding(prev, next BubbleBinding) bool {
+	return prev.Host == next.Host &&
+		prev.Chat.ID == next.Chat.ID &&
+		prev.Chat.Name == next.Chat.Name &&
+		prev.Msg.ID == next.Msg.ID &&
+		prev.Msg.ChatID == next.Msg.ChatID &&
+		prev.Msg.FromMe == next.Msg.FromMe &&
+		prev.Msg.Status == next.Msg.Status &&
+		prev.Msg.Kind == next.Msg.Kind &&
+		prev.Msg.Deleted == next.Msg.Deleted &&
+		prev.Msg.Event != nil && prev.Msg.Event == next.Msg.Event
+}
+
 func (p *eventPart) Bind(b BubbleBinding) bool {
 	m := b.Msg
 	if m.Event == nil || m.Deleted {

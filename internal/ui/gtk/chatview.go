@@ -976,7 +976,13 @@ func (v *ChatView) setTypingAvatars(ids []string) {
 	}
 }
 
-func (v *ChatView) namesChanged() { v.restyle() }
+func (v *ChatView) namesChanged() {
+	for key, w := range v.bound {
+		if r, ok := v.byKey[key]; ok {
+			w.rebindNames(r, v.isGroup)
+		}
+	}
+}
 
 // setDetached records that the timeline is a window not reaching the
 // newest message: the view stops following the bottom and the

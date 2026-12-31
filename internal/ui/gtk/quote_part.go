@@ -31,9 +31,10 @@ type quoteView struct {
 	media   *mediaIcon
 	thumb   *gtk.Picture
 
-	color     string // accent shown now ("#RRGGBB")
-	thumbPath string // thumbnail shown or loading; "" = none
-	cancel    func() // pending thumbnail load
+	color      string // accent shown now ("#RRGGBB")
+	attrsColor string // foreground color applied to v.name attributes now
+	thumbPath  string // thumbnail shown or loading; "" = none
+	cancel     func() // pending thumbnail load
 }
 
 func newQuoteView(h *Host) *quoteView {
@@ -93,14 +94,20 @@ func (v *quoteView) show(q model.Quote, dark bool) {
 	if v.h != nil {
 		name = v.h.Name
 	}
-	if c := quoteAccent(q, dark); c != v.color {
+	c := quoteAccent(q, dark)
+	if c != v.color {
 		v.color = c
 		v.accent.QueueDraw()
 	}
-	v.name.SetText(replyLabel(q, name))
-	attrs := pango.NewAttrList()
-	attrs.Insert(pango.NewAttrForeground(rgb16(v.color)))
-	v.name.SetAttributes(attrs)
+	if label := replyLabel(q, name); v.name.Text() != label {
+		v.name.SetText(label)
+	}
+	if c != v.attrsColor {
+		v.attrsColor = c
+		attrs := pango.NewAttrList()
+		attrs.Insert(pango.NewAttrForeground(rgb16(c)))
+		v.name.SetAttributes(attrs)
+	}
 	text, spans := quotePreview(quoteSnippetRich(q, name))
 	text = v.media.snippet(q.Kind, q.Text, text)
 	setRichText(v.snippet, text, spans, textStyle{dark: dark, noHyphens: true})
@@ -165,6 +172,17 @@ func newQuotePart(h *Host) BubblePart {
 }
 
 func (p *quotePart) Root() gtk.Widgetter { return p.root }
+
+func (p *quotePart) sameBinding(prev, next BubbleBinding) bool {
+	return prev.Host == next.Host &&
+		prev.Chat.ID == next.Chat.ID &&
+		prev.Msg.ChatID == next.Msg.ChatID &&
+		prev.Msg.Kind == next.Msg.Kind &&
+		prev.Msg.Deleted == next.Msg.Deleted &&
+		prev.Dark == next.Dark &&
+		prev.Names == next.Names &&
+		prev.Msg.Quote != nil && prev.Msg.Quote == next.Msg.Quote
+}
 
 // Bind shows m.Quote; a message without one hides the part.
 func (p *quotePart) Bind(b BubbleBinding) bool {
