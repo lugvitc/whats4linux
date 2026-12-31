@@ -421,32 +421,49 @@ func showAppLockScreen(h *Host) {
 	outer.SetVExpand(true)
 	outer.AddCSSClass("app-lock-screen")
 
-	card := gtk.NewBox(gtk.OrientationVertical, 12)
+	card := gtk.NewBox(gtk.OrientationVertical, 14)
 	card.SetHAlign(gtk.AlignCenter)
 	card.SetVAlign(gtk.AlignCenter)
-	card.SetSizeRequest(320, -1)
+	card.AddCSSClass("app-lock-card")
+
+	emblem := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	emblem.AddCSSClass("app-lock-emblem")
+	emblem.SetHAlign(gtk.AlignCenter)
+	emblem.SetVAlign(gtk.AlignCenter)
+	emblem.Append(newIcon(iconSettingsLock, 32, ""))
+	card.Append(emblem)
 
 	title := gtk.NewLabel(i18n.T("Whats4Linux is locked"))
-	title.AddCSSClass("title-3")
+	title.AddCSSClass("app-lock-heading")
 	card.Append(title)
 
-	sub := gtk.NewLabel(i18n.T("Enter your passcode to unlock"))
-	sub.AddCSSClass("dim-label")
+	sub := gtk.NewLabel(i18n.T("Enter your passcode to continue to your chats"))
+	sub.AddCSSClass("app-lock-subtitle")
+	sub.SetWrap(true)
+	sub.SetJustify(gtk.JustifyCenter)
 	card.Append(sub)
 
 	entry := gtk.NewPasswordEntry()
 	entry.SetShowPeekIcon(true)
+	entry.SetObjectProperty("placeholder-text", i18n.T("Passcode"))
+	entry.AddCSSClass("app-lock-entry")
 	card.Append(entry)
 
 	errLbl := gtk.NewLabel("")
-	errLbl.AddCSSClass("error")
+	errLbl.AddCSSClass("app-lock-err")
 	errLbl.SetVisible(false)
 	errLbl.SetWrap(true)
+	errLbl.SetJustify(gtk.JustifyCenter)
 	card.Append(errLbl)
 
 	unlockBtn := gtk.NewButtonWithLabel(i18n.T("Unlock"))
-	unlockBtn.AddCSSClass("suggested-action")
+	unlockBtn.AddCSSClass("app-lock-primary")
+	unlockBtn.SetCursorFromName("pointer")
 	card.Append(unlockBtn)
+
+	hint := gtk.NewLabel(i18n.T("Press Enter to unlock"))
+	hint.AddCSSClass("app-lock-hint")
+	card.Append(hint)
 
 	tryUnlock := func() {
 		ok, wait := cfg.verifyAttempt(entry.Text(), time.Now())
@@ -503,30 +520,52 @@ func newSettingsAppLock(sc *settingsCtx) gtk.Widgetter {
 		}
 
 		if cfg.Hash == "" {
-			sec := gtk.NewBox(gtk.OrientationVertical, 12)
-			sec.AddCSSClass("settings-section")
-			desc := gtk.NewLabel(i18n.T("Protect Whats4Linux with a passcode. Once enabled, you can lock immediately with Ctrl+Shift+L or configure automatic locking below."))
-			desc.SetWrap(true)
-			desc.SetXAlign(0)
-			desc.AddCSSClass("settings-hint")
-			sec.Append(desc)
+			hero := gtk.NewBox(gtk.OrientationVertical, 14)
+			hero.AddCSSClass("app-lock-settings-card")
+
+			head := gtk.NewBox(gtk.OrientationHorizontal, 14)
+			emblem := gtk.NewBox(gtk.OrientationHorizontal, 0)
+			emblem.AddCSSClass("app-lock-emblem")
+			emblem.AddCSSClass("small")
+			emblem.SetVAlign(gtk.AlignCenter)
+			emblem.SetHAlign(gtk.AlignCenter)
+			emblem.Append(newIcon(iconSettingsLock, 20, ""))
+			head.Append(emblem)
+
+			meta := gtk.NewBox(gtk.OrientationVertical, 2)
+			meta.SetHExpand(true)
+			meta.SetVAlign(gtk.AlignCenter)
+			st := gtk.NewLabel(i18n.T("App lock is off"))
+			st.AddCSSClass("app-lock-row-title")
+			st.SetXAlign(0)
+			meta.Append(st)
+			sd := gtk.NewLabel(i18n.T("Set a passcode to lock your chats on demand (Ctrl+Shift+L) or automatically."))
+			sd.AddCSSClass("app-lock-row-desc")
+			sd.SetWrap(true)
+			sd.SetXAlign(0)
+			meta.Append(sd)
+			head.Append(meta)
+			hero.Append(head)
 
 			entry := gtk.NewPasswordEntry()
 			entry.SetShowPeekIcon(true)
 			entry.SetObjectProperty("placeholder-text", i18n.T("New passcode (at least 4 characters)"))
-			sec.Append(entry)
+			entry.AddCSSClass("app-lock-entry")
+			hero.Append(entry)
 
 			errLbl := gtk.NewLabel("")
-			errLbl.AddCSSClass("error")
+			errLbl.AddCSSClass("app-lock-err")
 			errLbl.SetVisible(false)
 			errLbl.SetWrap(true)
 			errLbl.SetXAlign(0)
-			sec.Append(errLbl)
+			hero.Append(errLbl)
 
 			enableBtn := gtk.NewButtonWithLabel(i18n.T("Enable app lock"))
-			enableBtn.AddCSSClass("suggested-action")
+			enableBtn.AddCSSClass("app-lock-primary")
 			enableBtn.SetHAlign(gtk.AlignStart)
-			enableBtn.ConnectClicked(func() {
+			enableBtn.SetCursorFromName("pointer")
+
+			tryEnable := func() {
 				pin := entry.Text()
 				if len(pin) < appLockMinPINLen {
 					errLbl.SetText(i18n.T("Passcode must be at least 4 characters"))
@@ -549,47 +588,82 @@ func newSettingsAppLock(sc *settingsCtx) gtk.Widgetter {
 				}
 				h.Toast(i18n.T("App lock enabled"))
 				rebuild()
-			})
-			sec.Append(enableBtn)
-			col.Append(sec)
+			}
+			enableBtn.ConnectClicked(tryEnable)
+			entry.ConnectActivate(tryEnable)
+			hero.Append(enableBtn)
+			col.Append(hero)
 			return
 		}
 
-		// Enabled state: quick lock button + auto-lock rules + disable.
-		actions := gtk.NewBox(gtk.OrientationVertical, 10)
-		actions.AddCSSClass("settings-section")
+		// Enabled status hero card.
+		hero := gtk.NewBox(gtk.OrientationHorizontal, 14)
+		hero.AddCSSClass("app-lock-settings-card")
 
-		lockRow := gtk.NewBox(gtk.OrientationHorizontal, 12)
-		lockLbl := gtk.NewLabel(i18n.T("App lock is enabled (Ctrl+Shift+L to lock now)"))
-		lockLbl.SetXAlign(0)
-		lockLbl.SetHExpand(true)
-		lockLbl.SetWrap(true)
-		lockRow.Append(lockLbl)
+		emblem := gtk.NewBox(gtk.OrientationHorizontal, 0)
+		emblem.AddCSSClass("app-lock-emblem")
+		emblem.AddCSSClass("small")
+		emblem.SetVAlign(gtk.AlignCenter)
+		emblem.SetHAlign(gtk.AlignCenter)
+		emblem.Append(newIcon(iconSettingsLock, 20, ""))
+		hero.Append(emblem)
+
+		meta := gtk.NewBox(gtk.OrientationVertical, 2)
+		meta.SetHExpand(true)
+		meta.SetVAlign(gtk.AlignCenter)
+		st := gtk.NewLabel(i18n.T("App lock is on"))
+		st.AddCSSClass("app-lock-row-title")
+		st.SetXAlign(0)
+		meta.Append(st)
+		sd := gtk.NewLabel(i18n.T("Press Ctrl+Shift+L anytime to lock immediately"))
+		sd.AddCSSClass("app-lock-row-desc")
+		sd.SetWrap(true)
+		sd.SetXAlign(0)
+		meta.Append(sd)
+		hero.Append(meta)
 
 		lockNowBtn := gtk.NewButtonWithLabel(i18n.T("Lock now"))
-		lockNowBtn.AddCSSClass("suggested-action")
+		lockNowBtn.AddCSSClass("app-lock-primary")
+		lockNowBtn.SetVAlign(gtk.AlignCenter)
+		lockNowBtn.SetCursorFromName("pointer")
 		lockNowBtn.ConnectClicked(func() {
 			showAppLockScreen(h)
 		})
-		lockRow.Append(lockNowBtn)
-		actions.Append(lockRow)
-		col.Append(actions)
+		hero.Append(lockNowBtn)
+		col.Append(hero)
 
-		// Auto-lock options section.
-		rules := gtk.NewBox(gtk.OrientationVertical, 10)
-		rules.AddCSSClass("settings-section")
+		// Auto-lock rules card.
+		autoLbl := gtk.NewLabel(i18n.T("AUTO-LOCK"))
+		autoLbl.AddCSSClass("app-lock-section-label")
+		autoLbl.SetXAlign(0)
+		col.Append(autoLbl)
 
-		rulesHeading := gtk.NewLabel(i18n.T("Auto-lock"))
-		rulesHeading.AddCSSClass("settings-group-title")
-		rulesHeading.SetXAlign(0)
-		rules.Append(rulesHeading)
+		rules := gtk.NewBox(gtk.OrientationVertical, 0)
+		rules.AddCSSClass("app-lock-settings-card")
 
-		// Inactivity dropdown.
-		timeoutRow := gtk.NewBox(gtk.OrientationHorizontal, 12)
-		timeoutLbl := gtk.NewLabel(i18n.T("Lock after inactivity"))
-		timeoutLbl.SetXAlign(0)
-		timeoutLbl.SetHExpand(true)
-		timeoutRow.Append(timeoutLbl)
+		makeRow := func(title, desc string, ctrl gtk.Widgetter) *gtk.Box {
+			r := gtk.NewBox(gtk.OrientationHorizontal, 14)
+			txt := gtk.NewBox(gtk.OrientationVertical, 2)
+			txt.SetHExpand(true)
+			txt.SetVAlign(gtk.AlignCenter)
+			tl := gtk.NewLabel(title)
+			tl.AddCSSClass("app-lock-row-title")
+			tl.SetXAlign(0)
+			txt.Append(tl)
+			dl := gtk.NewLabel(desc)
+			dl.AddCSSClass("app-lock-row-desc")
+			dl.SetXAlign(0)
+			dl.SetWrap(true)
+			txt.Append(dl)
+			r.Append(txt)
+			r.Append(ctrl)
+			return r
+		}
+		sep := func() *gtk.Box {
+			d := gtk.NewBox(gtk.OrientationHorizontal, 0)
+			d.AddCSSClass("app-lock-divider")
+			return d
+		}
 
 		labels := make([]string, len(appLockTimeoutChoices))
 		for i, m := range appLockTimeoutChoices {
@@ -597,6 +671,7 @@ func newSettingsAppLock(sc *settingsCtx) gtk.Widgetter {
 		}
 		dd := gtk.NewDropDownFromStrings(labels)
 		dd.SetSelected(uint(appLockTimeoutIndex(cfg.AutoLockMinutes)))
+		dd.SetVAlign(gtk.AlignCenter)
 		dd.Connect("notify::selected", func() {
 			idx := int(dd.Selected())
 			if idx < 0 || idx >= len(appLockTimeoutChoices) {
@@ -609,16 +684,12 @@ func newSettingsAppLock(sc *settingsCtx) gtk.Widgetter {
 				touchAppLockActivity()
 			}
 		})
-		timeoutRow.Append(dd)
-		rules.Append(timeoutRow)
-
-		// Lock on minimize / hide toggle.
-		hideRow := gtk.NewBox(gtk.OrientationHorizontal, 12)
-		hideLbl := gtk.NewLabel(i18n.T("Lock when minimized or hidden to tray"))
-		hideLbl.SetXAlign(0)
-		hideLbl.SetHExpand(true)
-		hideLbl.SetWrap(true)
-		hideRow.Append(hideLbl)
+		rules.Append(makeRow(
+			i18n.T("Lock after inactivity"),
+			i18n.T("Automatically lock when you stop using Whats4Linux"),
+			dd,
+		))
+		rules.Append(sep())
 
 		hideSw := gtk.NewSwitch()
 		hideSw.SetActive(cfg.LockOnHide)
@@ -630,16 +701,12 @@ func newSettingsAppLock(sc *settingsCtx) gtk.Widgetter {
 			}
 			return false
 		})
-		hideRow.Append(hideSw)
-		rules.Append(hideRow)
-
-		// Lock on system screen lock toggle.
-		screenRow := gtk.NewBox(gtk.OrientationHorizontal, 12)
-		screenLbl := gtk.NewLabel(i18n.T("Lock when system screen locks"))
-		screenLbl.SetXAlign(0)
-		screenLbl.SetHExpand(true)
-		screenLbl.SetWrap(true)
-		screenRow.Append(screenLbl)
+		rules.Append(makeRow(
+			i18n.T("Lock when minimized or hidden"),
+			i18n.T("Lock immediately when minimized or closed to the system tray"),
+			hideSw,
+		))
+		rules.Append(sep())
 
 		screenSw := gtk.NewSwitch()
 		screenSw.SetActive(cfg.LockOnScreenLock)
@@ -651,36 +718,47 @@ func newSettingsAppLock(sc *settingsCtx) gtk.Widgetter {
 			}
 			return false
 		})
-		screenRow.Append(screenSw)
-		rules.Append(screenRow)
-
+		rules.Append(makeRow(
+			i18n.T("Lock with system screen"),
+			i18n.T("Lock automatically whenever your desktop session locks"),
+			screenSw,
+		))
 		col.Append(rules)
 
-		// Disable section (protected by shared verifyAttempt backoff).
-		dis := gtk.NewBox(gtk.OrientationVertical, 10)
-		dis.AddCSSClass("settings-section")
+		// Disable section card (protected by shared verifyAttempt backoff).
+		secLbl := gtk.NewLabel(i18n.T("PASSCODE"))
+		secLbl.AddCSSClass("app-lock-section-label")
+		secLbl.SetXAlign(0)
+		col.Append(secLbl)
 
-		disLbl := gtk.NewLabel(i18n.T("Disable app lock"))
-		disLbl.AddCSSClass("settings-group-title")
-		disLbl.SetXAlign(0)
-		dis.Append(disLbl)
+		dis := gtk.NewBox(gtk.OrientationVertical, 10)
+		dis.AddCSSClass("app-lock-settings-card")
+
+		disDesc := gtk.NewLabel(i18n.T("Enter your current passcode to turn off app lock."))
+		disDesc.AddCSSClass("app-lock-row-desc")
+		disDesc.SetXAlign(0)
+		disDesc.SetWrap(true)
+		dis.Append(disDesc)
 
 		entry := gtk.NewPasswordEntry()
 		entry.SetShowPeekIcon(true)
 		entry.SetObjectProperty("placeholder-text", i18n.T("Current passcode"))
+		entry.AddCSSClass("app-lock-entry")
 		dis.Append(entry)
 
 		errLbl := gtk.NewLabel("")
-		errLbl.AddCSSClass("error")
+		errLbl.AddCSSClass("app-lock-err")
 		errLbl.SetVisible(false)
 		errLbl.SetWrap(true)
 		errLbl.SetXAlign(0)
 		dis.Append(errLbl)
 
 		disableBtn := gtk.NewButtonWithLabel(i18n.T("Disable app lock"))
-		disableBtn.AddCSSClass("destructive-action")
+		disableBtn.AddCSSClass("app-lock-danger")
 		disableBtn.SetHAlign(gtk.AlignStart)
-		disableBtn.ConnectClicked(func() {
+		disableBtn.SetCursorFromName("pointer")
+
+		tryDisable := func() {
 			ok, wait := cfg.verifyAttempt(entry.Text(), time.Now())
 			if !ok {
 				_ = saveAppLockConfigAt(path, cfg)
@@ -701,7 +779,9 @@ func newSettingsAppLock(sc *settingsCtx) gtk.Widgetter {
 			}
 			h.Toast(i18n.T("App lock disabled"))
 			rebuild()
-		})
+		}
+		disableBtn.ConnectClicked(tryDisable)
+		entry.ConnectActivate(tryDisable)
 		dis.Append(disableBtn)
 		col.Append(dis)
 	}

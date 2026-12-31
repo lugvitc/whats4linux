@@ -1,0 +1,211 @@
+/* App lock screen and Settings → App lock page.
+ * Styled to match the native Whats4Linux light and dark palette. */
+
+/* Full-window lock screen */
+.app-lock-screen {
+	background-color: @panel;
+	padding: 32px;
+}
+
+.dark .app-lock-screen {
+	background-color: @dark_bg;
+}
+
+.app-lock-card {
+	background-color: @sheet;
+	border: 1px solid @divider;
+	border-radius: 20px;
+	padding: 36px 32px 28px;
+	min-width: 360px;
+	box-shadow: 0 10px 30px alpha(#000000, 0.08);
+}
+
+.dark .app-lock-card {
+	background-color: @sheet_dark;
+	border-color: @divider_dark;
+	box-shadow: 0 12px 36px alpha(#000000, 0.35);
+}
+
+.app-lock-emblem {
+	min-width: 68px;
+	min-height: 68px;
+	border-radius: 999px;
+	background-color: alpha(@action, 0.14);
+	color: @action;
+	margin-bottom: 6px;
+}
+
+.dark .app-lock-emblem {
+	background-color: alpha(@accent, 0.16);
+	color: @accent;
+}
+
+.app-lock-emblem.small {
+	min-width: 44px;
+	min-height: 44px;
+	margin-bottom: 0;
+}
+
+.app-lock-heading {
+	font-size: 20px;
+	font-weight: 700;
+	color: @primary;
+}
+
+.dark .app-lock-heading {
+	color: @dark_text;
+}
+
+.app-lock-subtitle {
+	font-size: 13px;
+	color: @secondary;
+}
+
+.dark .app-lock-subtitle {
+	color: @dark_muted;
+}
+
+.app-lock-entry {
+	min-height: 44px;
+	border-radius: 12px;
+	padding: 0 12px;
+	font-size: 14px;
+	background-color: @panel;
+	border: 1px solid @divider;
+	color: @primary;
+}
+
+.dark .app-lock-entry {
+	background-color: @dark_bg;
+	border-color: @divider_dark;
+	color: @dark_text;
+}
+
+.app-lock-entry:focus-within {
+	border-color: @action;
+	box-shadow: 0 0 0 2px alpha(@action, 0.22);
+}
+
+.dark .app-lock-entry:focus-within {
+	border-color: @accent;
+	box-shadow: 0 0 0 2px alpha(@accent, 0.25);
+}
+
+button.app-lock-primary {
+	min-height: 44px;
+	border-radius: 12px;
+	padding: 0 20px;
+	font-size: 14px;
+	font-weight: 600;
+	background-color: @action;
+	color: #ffffff;
+	border: none;
+}
+
+.dark button.app-lock-primary {
+	background-color: @accent;
+	color: @on_accent;
+}
+
+button.app-lock-primary:hover {
+	opacity: 0.92;
+}
+
+button.app-lock-danger {
+	min-height: 40px;
+	border-radius: 12px;
+	padding: 0 18px;
+	font-size: 13px;
+	font-weight: 600;
+	background-color: transparent;
+	border: 1px solid @destructive;
+	color: @destructive;
+}
+
+.dark button.app-lock-danger {
+	border-color: @destructive_dark;
+	color: @destructive_dark;
+}
+
+button.app-lock-danger:hover {
+	background-color: alpha(@destructive, 0.1);
+}
+
+.dark button.app-lock-danger:hover {
+	background-color: alpha(@destructive_dark, 0.14);
+}
+
+.app-lock-err {
+	font-size: 12px;
+	font-weight: 500;
+	color: @destructive;
+}
+
+.dark .app-lock-err {
+	color: @destructive_dark;
+}
+
+.app-lock-hint {
+	font-size: 11px;
+	color: @secondary;
+	margin-top: 2px;
+}
+
+.dark .app-lock-hint {
+	color: @dark_muted;
+}
+
+/* Settings → App lock cards */
+.app-lock-settings-card {
+	background-color: @sheet;
+	border: 1px solid @divider;
+	border-radius: 14px;
+	padding: 14px 16px;
+	margin-bottom: 12px;
+}
+
+.dark .app-lock-settings-card {
+	background-color: @sheet_dark;
+	border-color: @divider_dark;
+}
+
+.app-lock-section-label {
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.04em;
+	color: @secondary;
+	margin: 6px 4px 6px;
+}
+
+.dark .app-lock-section-label {
+	color: @dark_muted;
+}
+
+.app-lock-row-title {
+	font-size: 14px;
+	font-weight: 500;
+	color: @primary;
+}
+
+.dark .app-lock-row-title {
+	color: @dark_text;
+}
+
+.app-lock-row-desc {
+	font-size: 12px;
+	color: @secondary;
+}
+
+.dark .app-lock-row-desc {
+	color: @dark_muted;
+}
+
+.app-lock-divider {
+	background-color: @divider;
+	min-height: 1px;
+	margin: 10px 0;
+}
+
+.dark .app-lock-divider {
+	background-color: @divider_dark;
+}
