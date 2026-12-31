@@ -50,6 +50,8 @@ type Info struct {
 	PeerMuted bool   `json:"peer_muted"` // in a call between two; else Person.Muted
 	// PeerOnHold: in a call between two, they put it on hold.
 	PeerOnHold bool `json:"peer_on_hold"`
+	// HandRaised is our own hand in a group call.
+	HandRaised bool `json:"hand_raised"`
 	// Group is set in a group call only. There VideoActive says that at least
 	// one camera is on, and VideoError nothing: see Person.
 	Group *Group `json:"group"`
@@ -162,6 +164,9 @@ type Manager struct {
 	onNotice func(Notice)
 	noticeMu sync.Mutex       // serializes the calls of onNotice; taken before mu
 	joined   *meowcaller.Call // the voice chat we asked to be let into (voice_chat_join.go)
+
+	asked    []*askedPerson // rung from within the current call (people.go)
+	gestures gestures       // reactions and raised hands (gestures.go)
 
 	// Our own camera (camera_control.go). camera is the latest run of the
 	// current call, cameraLive the one whose pictures go out.
@@ -603,6 +608,8 @@ func (m *Manager) clearLocked() *callMedia {
 	m.call = nil
 	m.group = nil
 	m.pictures = 0
+	m.clearPeopleLocked()
+	m.gestures.clearLocked()
 	m.media = nil
 	m.mediaReady = false
 	m.answering = false
@@ -786,6 +793,7 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 	watchMutesFn(call, func(who types.JID, muted bool) { m.onFlag(call, &m.status.mutes, who, muted) })
 	watchAcceptFn(call, func() { m.onAccepted(call) })
 	watchHoldsFn(call, func(who types.JID, held bool) { m.onFlag(call, &m.status.holds, who, held) })
+	m.watchGestures(call)
 	call.OnEnd(func(reason string) {
 		log.Printf("voip: call %s ended: %s", call.ID(), reason)
 		m.noteEndReason(call, reason)
@@ -1080,6 +1088,7 @@ func (m *Manager) infoLocked(call *meowcaller.Call) Info {
 		MicError:    m.micFailed,
 		EndReason:   m.endReason,
 		EndedAt:     m.endedAt,
+		HandRaised:  m.gestures.raised,
 		Group:       group,
 		Second:      m.secondLocked(),
 	})

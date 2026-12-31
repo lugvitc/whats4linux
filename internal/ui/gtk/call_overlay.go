@@ -72,6 +72,8 @@ type callOverlay struct {
 	hasFrame  bool       // the picture shows a frame of the peer's camera
 	late      func()     // cancels the wait for the first frame (nil: none)
 	tooLate   bool       // it ran out
+
+	floats *callFloats // reactions above the card (call_floats.go)
 }
 
 // newCallOverlay builds the overlay (hidden until a call shows) and
@@ -81,7 +83,8 @@ func newCallOverlay(h *Host) gtk.Widgetter {
 	o.build()
 	o.ctl.overlay = o
 	o.apply(o.ctl.shown)
-	return o.root
+	o.floats = newCallFloats(o.root)
+	return o.floats.root
 }
 
 func (o *callOverlay) build() {

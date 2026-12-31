@@ -89,6 +89,8 @@ func registerCallExtensions() {
 	registerCallWindow()
 	registerScreenshotAction("call-devices", callShotDevices)
 	registerScreenshotAction("call-active", callShotActive)
+	registerCallPeople()
+	registerCallGestures()
 }
 
 // callHeaderVisible: the header's call buttons are for direct chats with

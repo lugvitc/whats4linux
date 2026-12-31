@@ -81,6 +81,7 @@ type Person struct {
 	// VideoWaits: it is on, but so many others' are shown that this one is not.
 	VideoWaits bool `json:"video_waits"`
 	Muted      bool `json:"muted"` // their microphone is off, as far as we were told
+	HandRaised bool `json:"hand_raised"`
 }
 
 // groupCall is the current group call (guarded by Manager.mu).
@@ -97,7 +98,8 @@ type groupCall struct {
 	seq   uint64                  // numbers the pictures of all people
 	sweep *time.Timer
 
-	places uint64 // how many were given away in this call
+	places uint64                            // how many were given away in this call
+	server []meowcaller.GroupCallParticipant // its latest list (people.go)
 }
 
 // close stops everything that belongs to an ended group call.
@@ -154,7 +156,7 @@ func (m *Manager) peopleFrom(st meowcaller.GroupCallState, voiceChat bool) []Per
 
 // newGroupCall is the group part of a call that is a group call from the start.
 func (m *Manager) newGroupCall(st meowcaller.GroupCallState, jid string, voiceChat bool) *groupCall {
-	return &groupCall{jid: jid, voiceChat: voiceChat, people: m.peopleFrom(st, voiceChat), video: map[string]*personVideo{}, more: map[string]waitingVideo{}}
+	return &groupCall{jid: jid, voiceChat: voiceChat, people: m.peopleFrom(st, voiceChat), server: slices.Clone(st.Participants), video: map[string]*personVideo{}, more: map[string]waitingVideo{}}
 }
 
 // infoLocked is what the listener sees of the group call.
@@ -296,20 +298,20 @@ func (m *Manager) onGroupState(call *meowcaller.Call, st meowcaller.GroupCallSta
 		return
 	}
 	var single *videoReceiver
+	before := slices.Clone(m.inCallLocked(call))
 	if m.group == nil {
 		jid, voiceChat := "", false
 		if c := m.heardLocked(call.ID()); c != nil { // it rang before anybody in it was known
 			jid, voiceChat = c.group, c.VoiceChat
 		}
-		m.group = m.newGroupCall(st, jid, voiceChat)
+		m.group = m.newGroupCall(meowcaller.GroupCallState{}, jid, voiceChat)
 		m.limitRingLocked(call)
 		// It would show everybody's pictures in turn.
 		single, m.videoSink = m.videoSink, nil
 		m.videoActive, m.videoFailed = false, false
 		log.Printf("voip: call %s is a group call now", call.ID())
-	} else {
-		m.group.people = m.peopleFrom(st, m.group.voiceChat)
 	}
+	m.peopleSaidLocked(call, st, before)
 	if g := m.group; g.voiceChat && !g.answered && fromServer(st) {
 		g.answered = true
 		g.stopAloneLocked() // from here on it may take long

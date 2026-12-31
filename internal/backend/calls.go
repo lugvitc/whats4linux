@@ -171,7 +171,7 @@ func (b *Backend) callFrom(info voip.Info) model.Call {
 		Video: info.Video, VideoActive: info.VideoActive, Muted: info.Muted,
 		CameraOn: info.CameraOn, CameraError: info.CameraError, VideoError: info.VideoError,
 		MicError: info.MicError, SpeakerError: info.SpeakerError, InputLost: info.InputLost, OutputLost: info.OutputLost,
-		EndReason: b.callEndReason(info), Quality: info.Quality, PeerMuted: info.PeerMuted, PeerOnHold: info.PeerOnHold}
+		EndReason: b.callEndReason(info), Quality: info.Quality, PeerMuted: info.PeerMuted, PeerOnHold: info.PeerOnHold, HandRaised: info.HandRaised}
 	if info.Second != nil {
 		c.Second = b.secondCall(*info.Second)
 	}

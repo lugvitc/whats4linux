@@ -23,6 +23,7 @@ type groupState struct {
 	open        map[string]openVoiceChat // call ID -> voice chats of others
 	joinRefused bool                     // SimulateVoiceChatJoinRefused
 	speaking    []string                 // SimulateSpeaking
+	reactions   []string                 // SendCallReaction
 }
 
 // Everybody picks up one after the other, except those who decline; in a video
@@ -231,7 +232,7 @@ func (b *Backend) setPersonLocked(i int, change func(*model.CallPerson)) {
 	was := p.Video
 	change(p)
 	if p.State != model.CallPersonJoined {
-		p.Video = false
+		p.Video, p.HandRaised = false, false
 	}
 	p.VideoError = p.Video && b.noDecoder
 	p.VideoWaits = p.Video && (p.VideoWaits || !was)
@@ -273,8 +274,8 @@ func groupCallPlaces(people []model.CallPerson, n int) {
 // peopleJoinLocked lets the people of a call that just became active pick up.
 // Caller holds b.mu.
 func (b *Backend) peopleJoinLocked() {
-	id := b.call.ID
-	b.setPersonLocked(0, b.joins(0)) // the caller, else the first to pick up
+	id, n := b.call.ID, len(b.call.Group.People) // those added later: pickUpLocked
+	b.setPersonLocked(0, b.joins(0))             // the caller, else the first to pick up
 	b.wg.Add(1)
 	go func() {
 		defer b.wg.Done()
@@ -285,7 +286,7 @@ func (b *Backend) peopleJoinLocked() {
 			case <-time.After(b.opts.StatusStep):
 			}
 			b.mu.Lock()
-			if b.closed || b.call.ID != id || b.call.State != model.CallStateActive || i >= len(b.call.Group.People) {
+			if b.closed || b.call.ID != id || b.call.State != model.CallStateActive || i >= n {
 				b.mu.Unlock()
 				return
 			}
