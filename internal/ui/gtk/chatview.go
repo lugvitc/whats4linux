@@ -109,6 +109,10 @@ type ChatView struct {
 	ticked  bool   // a pin frame ran since the stall watch was armed
 	stall   func() // stops the pin's stall watch; nil when none runs
 
+	// visibleIdle coalesces per-frame reportVisible calls during a scroll
+	// burst into one idle (issue #171); 0 when none is queued.
+	visibleIdle coreglib.SourceHandle
+
 	highlight     string // row key highlighted by JumpToMessage
 	highlightStop func()
 	revealTick    uint // centres the revealed row while row heights are measured
@@ -687,6 +691,10 @@ func (v *ChatView) Close() {
 	v.ctl.close()
 	v.stopPin()
 	v.stopReveal()
+	if v.visibleIdle != 0 {
+		coreglib.SourceRemove(v.visibleIdle)
+		v.visibleIdle = 0
+	}
 	v.resetUserScroll()
 	v.settled = false
 	v.SetHistoryProgress(0)
@@ -1195,6 +1203,20 @@ func (v *ChatView) unwatchFocus() {
 	}
 }
 
+// scheduleVisibleReport coalesces reportVisible calls emitted on every
+// adjustment value-changed during a scroll burst. At most one idle is
+// queued; GTK runs it once the high-priority scroll/frame work settles, so
+// the per-row ComputeBounds scan happens once per burst (issue #171).
+func (v *ChatView) scheduleVisibleReport() {
+	if v.visibleIdle != 0 {
+		return
+	}
+	v.visibleIdle = coreglib.IdleAdd(func() {
+		v.visibleIdle = 0
+		v.reportVisible()
+	})
+}
+
 // reportVisible passes the messages on screen to the controller, which
 // sends read receipts for unread incoming ones while the window is focused.
 func (v *ChatView) reportVisible() {
@@ -1378,7 +1400,7 @@ func (v *ChatView) scrolled() {
 	}
 	v.maybeLoadOlder()
 	v.maybeLoadNewer()
-	v.reportVisible()
+	v.scheduleVisibleReport() // coalesce the per-frame bounds scan
 	v.updateLatest()
 }
 
