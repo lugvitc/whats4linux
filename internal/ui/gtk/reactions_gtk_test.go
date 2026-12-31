@@ -363,12 +363,18 @@ func TestReactionDetailsFitsPeople(t *testing.T) {
 				failf("not opened")
 				return true
 			}
-			// Its own window, at the height the popover would get.
+			// Its own window, at its natural height as in the popover. The
+			// viewport keeps it when a tiling desktop makes the window short.
 			d.pop.SetChild(nil)
 			d.root.SetVAlign(gtk.AlignStart)
+			view := gtk.NewViewport(nil, nil)
+			view.SetVScrollPolicy(gtk.ScrollNatural)
+			view.SetChild(d.root)
+			outer := gtk.NewScrolledWindow()
+			outer.SetChild(view)
 			win = gtk.NewWindow()
 			win.SetDefaultSize(detailsWidth+40, 900)
-			win.SetChild(d.root)
+			win.SetChild(outer)
 			win.Present()
 			return true
 		}}
