@@ -29,7 +29,7 @@ func init() { registerCallScreen() }
 func registerCallScreen() {
 	registerCallAction(CallAction{
 		ID: callScreenID, Order: 40, Icon: iconScreen, Label: "Share screen", OnLabel: "Stop sharing your screen",
-		Visible:  func(h *Host, c model.Call) bool { return callCanShare(h, c) },
+		Visible:  func(h *Host, c model.Call) bool { return c.Sharing || callCanShare(h, c) },
 		On:       func(h *Host, c model.Call) bool { return callCtlOf(h).sharesScreen(c) },
 		Activate: func(h *Host, _ model.Call, _ *gtk.Button) { callCtlOf(h).toggleScreen() },
 	})
@@ -93,39 +93,37 @@ func (ctl *callCtl) resetScreen() {
 	}
 }
 
-// sharesScreen reports whether our screen is shared in c or about to be: the button
-// then stops it.
+// sharesScreen reports whether our screen is shared in c or about to be: the
+// button then stops it.
 func (ctl *callCtl) sharesScreen(c model.Call) bool {
 	return c.Sharing || ctl.screen.run != 0 && ctl.screen.id == c.ID
 }
 
 // toggleScreen is a click on the button.
 func (ctl *callCtl) toggleScreen() {
-	if ctl.down || ctl.busy || !callCanShare(ctl.h, ctl.call) {
-		return
-	}
 	now := callNow()
 	if d := now.Sub(ctl.screen.clicked); d >= 0 && d < callDoubleClick {
 		return
 	}
 	ctl.screen.clicked = now
-	if ctl.sharesScreen(ctl.call) {
+	switch {
+	case ctl.sharesScreen(ctl.call): // stopping works at any time
 		ctl.stopScreen()
-	} else {
-		ctl.startScreen(callScreenService(ctl.h).SetCallScreen)
+	case !ctl.down && !ctl.busy && callCanShare(ctl.h, ctl.call):
+		ctl.startScreen(func() error { return callScreenService(ctl.h).SetCallScreen(true) })
 	}
 }
 
 // startScreen shares our screen with share, which returns once the others see
 // it: that takes as long as the user looks for what to show.
-func (ctl *callCtl) startScreen(share func(on bool) error) {
+func (ctl *callCtl) startScreen(share func() error) {
 	s := &ctl.screen
 	s.runs++
 	s.run, s.done, s.stopped = s.runs, false, false
 	id, gen, run := s.id, ctl.gen, s.run
 	ctl.render()
 	go func() {
-		err := share(true)
+		err := share()
 		hostPost(ctl.h)(func() {
 			if gen != ctl.gen || s.id != id || s.run != run {
 				return // another call, or stopped meanwhile
@@ -179,7 +177,7 @@ func (ctl *callCtl) askForScreen() {
 	}, func(yes, _ bool) {
 		ctl.screen.ask = nil
 		if yes && !ctl.down && ctl.screen.id == id && callCanShare(ctl.h, ctl.call) {
-			ctl.startScreen(func(bool) error { return ws.ShareWholeScreen() })
+			ctl.startScreen(ws.ShareWholeScreen)
 		}
 	})
 	ctl.screen.ask = hubOf(ctl.h).confirm

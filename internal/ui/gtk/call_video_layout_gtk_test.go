@@ -187,7 +187,9 @@ func TestCallVideoShape(t *testing.T) {
 					if h == 0 || math.Abs(float64(w)/float64(h)*float64(f[1])/float64(f[0])-1) > 0.02 {
 						failf("%s: shown at %dx%d", name, w, h)
 					}
-					if w > room || h > limit || w < room-1 && h < limit-1 {
+					// 150 % in a window 1080 px high leaves the picture less than the
+					// most, by a part of the row of actions.
+					if w > room || h > limit || w < room-1 && h < limit-1-o.extras.actions.Height() {
 						failf("%s: shown at %dx%d in a card %d wide, limit %d", name, w, h, room, limit)
 					}
 					if o.videoBox.Height() > h+1 {

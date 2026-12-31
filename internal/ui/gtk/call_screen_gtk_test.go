@@ -144,6 +144,8 @@ func TestCallScreenOffered(t *testing.T) {
 		stepLoaded,
 		camDo("connecting", func(u *ui) { b.emit(camCall(model.CallStateConnecting, nil)) }),
 		screenWait("not yet", "-"),
+		camDo("it can always be stopped", func(u *ui) { b.emit(camCall(model.CallStateConnecting, sharing)) }),
+		screenWait("offered while it is on", screenShared),
 		camDo("group voice call", func(u *ui) { b.emit(screenCall(group(false))) }),
 		screenWait("no pictures in it", "-"),
 		camDo("click all the same", click),
@@ -299,9 +301,9 @@ func TestCallScreenLateResults(t *testing.T) {
 					case "hanging up":
 						want = screenIdle
 						ctl.busy = true
-						click(u) // too late for both
+						click(u) // stops it
+						click(u) // too late to start another
 						ctl.busy = false
-						click(u)
 					}
 				}),
 				uiStep{"settled", func(u *ui) bool { return screenCard(u) == want }},
@@ -310,6 +312,9 @@ func TestCallScreenLateResults(t *testing.T) {
 				camDo("ignored", func(u *ui) {
 					if got := callTestToast(u); got != "" || screenCard(u) != want {
 						failf("toast %q, card %q", got, screenCard(u))
+					}
+					if n := b.count("screen:true"); n != 1 {
+						failf("asked to share %d times", n)
 					}
 				}),
 			)...)
