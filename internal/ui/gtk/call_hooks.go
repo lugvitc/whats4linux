@@ -288,6 +288,7 @@ func (ctl *callCtl) apply(c model.Call) {
 		ctl.cancelHold()
 		ctl.shown = c
 	}
+	ctl.forgetEnded(c)
 	if callInProgress(c) && ctl.pausedFor != c.ID {
 		ctl.pausedFor = c.ID
 		pauseActivePlayback() // a call silences voice notes and videos
@@ -302,6 +303,23 @@ func (ctl *callCtl) apply(c model.Call) {
 	ctl.updateRing()
 	ctl.render()
 }
+
+// forgetEnded drops what belongs to a call that is over: a voice chat can ring
+// here or be joined again, and has the same ID then.
+func (ctl *callCtl) forgetEnded(c model.Call) {
+	if callInProgress(c) {
+		ctl.reasonFor = ""
+		return
+	}
+	for _, id := range []*string{&ctl.handled, &ctl.ringOver, &ctl.activeID, &ctl.pausedFor} {
+		if *id == c.ID {
+			*id = ""
+		}
+	}
+}
+
+// goesOn reports whether id is the current call, and not over.
+func (ctl *callCtl) goesOn(id string) bool { return ctl.call.ID == id && callInProgress(ctl.call) }
 
 // endHold hides the held ended call.
 func (ctl *callCtl) endHold() {
@@ -518,7 +536,9 @@ func (ctl *callCtl) act(b callButton) {
 			case second:
 				ctl.handled = id
 			case b == callAnswer:
-				ctl.handled = id
+				if ctl.goesOn(id) {
+					ctl.handled = id
+				}
 				ctl.dropSent(id, setIn, setOut)
 				if devErr != nil {
 					log.Printf("call: audio device: %v", devErr)
@@ -528,7 +548,9 @@ func (ctl *callCtl) act(b callButton) {
 					o.devices.load() // show what the backend uses now
 				}
 			case b == callReject:
-				ctl.handled = id
+				if ctl.goesOn(id) { // else its end was faster
+					ctl.handled = id
+				}
 				ctl.clearPending()
 			}
 			ctl.maybeApplyPending()
