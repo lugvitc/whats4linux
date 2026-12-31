@@ -16,6 +16,9 @@ const (
 	Reply       Kind = "reply"       // send Text to the chat
 	AcceptCall  Kind = "call-answer" // answer CallID
 	DeclineCall Kind = "call-reject" // decline CallID
+
+	CallBack      Kind = "call-back"       // call the chat
+	CallBackVideo Kind = "call-back-video" // the same with video
 )
 
 // Action is one activation of a toast.
@@ -41,6 +44,7 @@ type Options struct {
 	CallID     string // ringing call: Answer and Decline instead of Open and Reply
 	Join       bool   // that call is a voice chat: Join instead of Answer
 	Reply      bool   // message: offer the reply input
+	CallBack   Kind   // missed call: offer CallBack or CallBackVideo, "" for neither
 }
 
 // Toaster shows toasts. Its methods may be called from any goroutine and,
@@ -92,6 +96,8 @@ func parseActivation(args, replyText string) (Action, bool) {
 	case Reply:
 		a.Text = strings.TrimSpace(replyText)
 		return a, a.ChatID != "" && a.Text != ""
+	case CallBack, CallBackVideo:
+		return a, a.ChatID != ""
 	case AcceptCall, DeclineCall:
 		return a, a.CallID != ""
 	}

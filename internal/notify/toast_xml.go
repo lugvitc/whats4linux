@@ -104,6 +104,13 @@ func toastXML(o Options) string {
 			b.WriteString(actionXML(i18n.T("Reply"), replyInputID, action(Reply)))
 		}
 		b.WriteString(actionXML(i18n.T("Open"), "", action(Open)))
+		if o.CallBack != "" {
+			label := i18n.T("Call back")
+			if o.CallBack == CallBackVideo {
+				label = i18n.T("Call back with video") // turns the camera on
+			}
+			b.WriteString(actionXML(label, "", action(o.CallBack)))
+		}
 	}
 	b.WriteString(`</actions></toast>`)
 	return b.String()
