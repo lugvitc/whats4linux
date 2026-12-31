@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/color"
 	"runtime"
 	"strconv"
 	"strings"
@@ -1723,5 +1724,393 @@ func TestAnnouncementGroupStaleSession(t *testing.T) {
 	s2.applyGroup(g2, model.GroupInfo{})
 	if len(g2.info.Members) != 1 {
 		t.Fatal("result applied to a closed state")
+	}
+}
+
+// annAvatarBackend is an announcement test backend whose AvatarPath answers
+// can be changed per JID and optionally gated.
+type annAvatarBackend struct {
+	*extBackend
+
+	amu   sync.Mutex
+	paths map[string]string
+	errs  map[string]error
+	gates map[string]chan struct{}
+	calls map[string]int
+	done  map[string]int
+}
+
+func newAnnAvatarBackend() *annAvatarBackend {
+	return &annAvatarBackend{
+		extBackend: newExtBackend(),
+		paths:      map[string]string{},
+		errs:       map[string]error{},
+		gates:      map[string]chan struct{}{},
+		calls:      map[string]int{},
+		done:       map[string]int{},
+	}
+}
+
+func (b *annAvatarBackend) setAvatar(jid, path string, err error) {
+	b.amu.Lock()
+	defer b.amu.Unlock()
+	b.paths[jid] = path
+	if err != nil {
+		b.errs[jid] = err
+	} else {
+		delete(b.errs, jid)
+	}
+}
+
+func (b *annAvatarBackend) setAvatarGate(jid string, gate chan struct{}) {
+	b.amu.Lock()
+	defer b.amu.Unlock()
+	if gate == nil {
+		delete(b.gates, jid)
+	} else {
+		b.gates[jid] = gate
+	}
+}
+
+func (b *annAvatarBackend) AvatarPath(ctx context.Context, jid string) (path string, err error) {
+	b.amu.Lock()
+	b.calls[jid]++
+	gate := b.gates[jid]
+	b.amu.Unlock()
+	defer func() {
+		b.amu.Lock()
+		b.done[jid]++
+		b.amu.Unlock()
+	}()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	b.amu.Lock()
+	defer b.amu.Unlock()
+	return b.paths[jid], b.errs[jid]
+}
+
+func (b *annAvatarBackend) avatarCallCount(jid string) int {
+	b.amu.Lock()
+	defer b.amu.Unlock()
+	return b.calls[jid]
+}
+
+func (b *annAvatarBackend) avatarDoneCount(jid string) int {
+	b.amu.Lock()
+	defer b.amu.Unlock()
+	return b.done[jid]
+}
+
+func (b *annAvatarBackend) waitAvatarCalls(t *testing.T, jid string, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for b.avatarCallCount(jid) < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %d avatar lookups of %s (got %d)", n, jid, b.avatarCallCount(jid))
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func (b *annAvatarBackend) waitAvatarDone(t *testing.T, jid string, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for b.avatarDoneCount(jid) < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %d avatar lookups of %s to finish (got %d)", n, jid, b.avatarDoneCount(jid))
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// senderAvatar.Reload keeps the shown picture until the new outcome, a
+// removed picture falls back to the silhouette, an error keeps the picture,
+// and a load for a recycled JID is discarded.
+func TestSenderAvatarReloadGTK(t *testing.T) {
+	testUI(t)
+	const (
+		xJID = "x@s.whatsapp.net"
+		yJID = "y@s.whatsapp.net"
+	)
+	pic1 := writePNG(t, 16, 16, func(int, int) color.Color { return color.RGBA{200, 40, 40, 255} })
+	pic2 := writePNG(t, 16, 16, func(int, int) color.Color { return color.RGBA{40, 120, 200, 255} })
+	b := newAnnAvatarBackend()
+	q := make(postQueue, 16)
+	c := &Context{
+		Ctx: context.Background(), Backend: b, Now: func() time.Time { return extT0 },
+		Dark: func() bool { return false }, Post: q.post,
+	}
+	a := newSenderAvatar(c)
+	b.setAvatar(xJID, pic1, nil)
+	a.set(xJID)
+	q.runOne(t)
+	b.waitAvatarDone(t, xJID, 1)
+	if a.image == nil || a.icon.Visible() || a.image.Paintable() == nil {
+		t.Fatal("initial picture not shown")
+	}
+	shown := a.image
+
+	// A reload keeps the picture until the new one arrives and replaces it
+	// in place.
+	b.setAvatar(xJID, pic2, nil)
+	a.Reload()
+	if a.image != shown || a.icon.Visible() {
+		t.Fatal("reload flashed the silhouette")
+	}
+	q.runOne(t)
+	if a.image != shown || a.icon.Visible() || a.image.Paintable() == nil {
+		t.Fatal("reloaded picture not shown in place")
+	}
+	b.waitAvatarDone(t, xJID, 2)
+
+	// A failed lookup keeps the shown picture.
+	b.setAvatar(xJID, "", errors.New("offline"))
+	a.Reload()
+	b.waitAvatarDone(t, xJID, 3)
+	select {
+	case <-q:
+		t.Fatal("a failed lookup posted a change")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if a.image != shown || a.icon.Visible() {
+		t.Fatal("failed lookup dropped the picture")
+	}
+
+	// A removed picture falls back to the silhouette after the outcome.
+	b.setAvatar(xJID, "", nil)
+	a.Reload()
+	if a.image == nil {
+		t.Fatal("cleared before the outcome")
+	}
+	q.runOne(t)
+	if a.image != nil || !a.icon.Visible() {
+		t.Fatal("removed picture still shown")
+	}
+	b.waitAvatarDone(t, xJID, 4)
+
+	// A load still in flight for the old JID is dropped after recycling;
+	// no stale picture appears for the new JID.
+	gate := make(chan struct{})
+	b.setAvatarGate(xJID, gate)
+	b.setAvatar(xJID, pic1, nil)
+	a.Reload()
+	b.waitAvatarCalls(t, xJID, 5)
+	a.set(yJID)
+	if a.id != yJID || a.image != nil || !a.icon.Visible() {
+		t.Fatal("recycled avatar kept the old picture")
+	}
+	close(gate)
+	q.runOne(t) // x's picture arrives late and must be discarded
+	if a.id != yJID || a.image != nil || !a.icon.Visible() {
+		t.Fatal("stale picture from the recycled JID applied")
+	}
+}
+
+// TestAnnouncementAvatarRefreshGTK: a sender without an AvatarPath shows
+// the silhouette, an EventPictureUpdate after the picture becomes available
+// reloads the announcement header avatar and the regular group sender
+// avatar, and a removed picture falls back to the silhouette while errors
+// keep the shown image.
+func TestAnnouncementAvatarRefreshGTK(t *testing.T) {
+	isolateExtensions(t)
+	const (
+		adminJID = "919800050401@s.whatsapp.net"
+		grpJID   = "919800050402@s.whatsapp.net"
+		otherJID = "919800050403@s.whatsapp.net"
+	)
+	pic := writePNG(t, 16, 16, func(int, int) color.Color { return color.RGBA{40, 120, 220, 255} })
+	b := newAnnAvatarBackend()
+	addAnnouncementFixture(b.extBackend, adminJID, "post1")
+	b.msgs["grp@g.us"] = []model.Message{{
+		ID: "g1", ChatID: "grp@g.us", SenderID: grpJID, SenderName: "Group Sender",
+		At: extT0.Add(time.Minute), Kind: model.KindText, Text: "hi", Status: model.StatusRead,
+	}}
+
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen(annChat.ID),
+		uiStep{"announcement avatar shows silhouette without picture", func(u *ui) bool {
+			w := u.chatView.bound["m_post1"]
+			if w == nil || w.annHeader == nil || !w.annHeader.Visible() || w.annAvatar == nil {
+				return false
+			}
+			if b.avatarCallCount(adminJID) < 1 {
+				return false
+			}
+			if w.annAvatar.id != adminJID || w.annAvatar.image != nil || !w.annAvatar.icon.Visible() ||
+				!w.annAvatar.root.Visible() {
+				failf("announcement avatar not a silhouette before the picture: id=%q image=%v icon=%v",
+					w.annAvatar.id, w.annAvatar.image != nil, w.annAvatar.icon.Visible())
+				return true
+			}
+			return true
+		}},
+		uiStep{"announcement picture becomes available", func(u *ui) bool {
+			b.setAvatar(adminJID, pic, nil)
+			u.handle(model.Event{Type: model.EventPictureUpdate, JID: adminJID})
+			return true
+		}},
+		uiStep{"announcement avatar reloaded with image", func(u *ui) bool {
+			w := u.chatView.bound["m_post1"]
+			if w == nil || w.annAvatar == nil {
+				return false
+			}
+			if w.annAvatar.image == nil {
+				return false
+			}
+			if w.annAvatar.icon.Visible() || w.annAvatar.image.Paintable() == nil {
+				failf("announcement avatar image not shown")
+				return true
+			}
+			if got := b.avatarCallCount(adminJID); got != 2 {
+				failf("announcement picture update looked up avatar %d times, want 2", got)
+				return true
+			}
+			return true
+		}},
+		uiStep{"unrelated picture update", func(u *ui) bool {
+			u.handle(model.Event{Type: model.EventPictureUpdate, JID: otherJID})
+			return true
+		}},
+		uiStep{"unrelated picture update ignored", func(u *ui) bool {
+			if got := b.avatarCallCount(adminJID); got != 2 || b.avatarCallCount(otherJID) != 0 {
+				failf("unrelated picture update reloaded announcement avatar: admin=%d other=%d",
+					got, b.avatarCallCount(otherJID))
+				return true
+			}
+			w := u.chatView.bound["m_post1"]
+			if w == nil || w.annAvatar == nil || w.annAvatar.image == nil || w.annAvatar.icon.Visible() {
+				failf("unrelated picture update changed announcement avatar")
+				return true
+			}
+			return true
+		}},
+		uiStep{"avatar lookup starts failing", func(u *ui) bool {
+			b.setAvatar(adminJID, "", errors.New("offline"))
+			u.handle(model.Event{Type: model.EventPictureUpdate, JID: adminJID})
+			return true
+		}},
+		uiStep{"failed picture update keeps image", func(u *ui) bool {
+			w := u.chatView.bound["m_post1"]
+			if w == nil || w.annAvatar == nil {
+				return false
+			}
+			if b.avatarDoneCount(adminJID) < 3 {
+				return false
+			}
+			if w.annAvatar.image == nil || w.annAvatar.icon.Visible() {
+				failf("failed avatar lookup dropped the shown image")
+				return true
+			}
+			return true
+		}},
+		uiStep{"announcement picture removed", func(u *ui) bool {
+			b.setAvatar(adminJID, "", nil)
+			u.handle(model.Event{Type: model.EventPictureUpdate, JID: adminJID})
+			return true
+		}},
+		uiStep{"announcement avatar back to silhouette", func(u *ui) bool {
+			w := u.chatView.bound["m_post1"]
+			if w == nil || w.annAvatar == nil {
+				return false
+			}
+			if b.avatarDoneCount(adminJID) < 4 {
+				return false
+			}
+			if w.annAvatar.image != nil || !w.annAvatar.icon.Visible() {
+				failf("removed picture did not fall back to the silhouette")
+				return true
+			}
+			return true
+		}},
+		stepOpen("grp@g.us"),
+		uiStep{"group sender avatar shows silhouette without picture", func(u *ui) bool {
+			w := u.chatView.bound["m_g1"]
+			if w == nil || w.avatar == nil {
+				return false
+			}
+			if b.avatarCallCount(grpJID) < 1 {
+				return false
+			}
+			if w.avatar.id != grpJID || w.avatar.image != nil || !w.avatar.icon.Visible() {
+				failf("group sender avatar not a silhouette before the picture")
+				return true
+			}
+			return true
+		}},
+		uiStep{"group picture becomes available", func(u *ui) bool {
+			b.setAvatar(grpJID, pic, nil)
+			u.handle(model.Event{Type: model.EventPictureUpdate, JID: grpJID})
+			return true
+		}},
+		uiStep{"group sender avatar reloaded with image", func(u *ui) bool {
+			w := u.chatView.bound["m_g1"]
+			if w == nil || w.avatar == nil {
+				return false
+			}
+			if w.avatar.image == nil {
+				return false
+			}
+			if w.avatar.icon.Visible() || w.avatar.image.Paintable() == nil {
+				failf("group sender avatar image not shown")
+				return true
+			}
+			if got := b.avatarCallCount(grpJID); got != 2 {
+				failf("group picture update looked up avatar %d times, want 2", got)
+				return true
+			}
+			return true
+		}},
+	)...)
+}
+
+// TestAnnouncementAvatarRecycledRowGTK: a bound announcement row recycled to
+// another sender drops the old sender's pending load; the late picture from
+// the old JID never appears on the new sender.
+func TestAnnouncementAvatarRecycledRowGTK(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	const (
+		oldJID = "old@s.whatsapp.net"
+		newJID = "new@s.whatsapp.net"
+	)
+	pic := writePNG(t, 16, 16, func(int, int) color.Color { return color.RGBA{20, 160, 80, 255} })
+	gate := make(chan struct{})
+	b := newAnnAvatarBackend()
+	b.setAvatar(oldJID, pic, nil)
+	b.setAvatarGate(oldJID, gate)
+	q := make(postQueue, 16)
+	c := &Context{
+		Ctx: context.Background(), Backend: b, Now: func() time.Time { return extT0 },
+		Dark: func() bool { return false }, Post: q.post,
+	}
+	w := newTimelineRow(c)
+	w.chat = func() model.Chat { return annChat }
+	bind := func(id, jid, name string) {
+		m := model.Message{
+			ID: id, ChatID: annChat.ID, SenderID: jid, SenderName: name,
+			Kind: model.KindText, Text: "post",
+		}
+		w.bind(msgRow(m), true)
+	}
+	bind("1", oldJID, "Old Sender")
+	if w.annAvatar == nil || w.annAvatar.id != oldJID || w.annAvatar.image != nil || !w.annAvatar.icon.Visible() {
+		t.Fatal("old sender avatar not a silhouette before the picture")
+	}
+	b.waitAvatarCalls(t, oldJID, 1)
+
+	bind("2", newJID, "New Sender")
+	if w.annAvatar.id != newJID || w.annAvatar.image != nil || !w.annAvatar.icon.Visible() {
+		t.Fatal("recycled row kept the old sender state")
+	}
+	close(gate)
+	q.runOne(t) // the old sender's picture arrives late and must be discarded
+	if w.annAvatar.id != newJID || w.annAvatar.image != nil || !w.annAvatar.icon.Visible() {
+		t.Fatal("stale picture from the recycled JID applied")
 	}
 }

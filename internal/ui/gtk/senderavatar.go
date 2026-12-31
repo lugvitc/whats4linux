@@ -67,7 +67,7 @@ func (a *senderAvatar) applyScale(percent int) {
 func (a *senderAvatar) scaleChanged() {
 	if a.id != "" && a.px != 0 && avatarPx(a.size, widgetScale(a.root)) != a.px {
 		a.gen++
-		a.load()
+		a.load(true)
 	}
 }
 
@@ -78,29 +78,58 @@ func (a *senderAvatar) set(jid string) {
 	}
 	a.id = jid
 	a.gen++
+	a.showIcon()
+
+	a.load(false)
+}
+
+// Reload fetches the avatar of the same contact again (it changed): the
+// shown picture stays until the outcome, a removed picture falls back to
+// the silhouette (an error keeps it), and stale loads are discarded.
+func (a *senderAvatar) Reload() {
+	if a == nil {
+		return
+	}
+	a.gen++
+	a.load(true)
+}
+
+func (a *senderAvatar) showIcon() {
 	if a.image != nil {
 		a.root.Remove(a.image)
 		a.image = nil
 	}
 	a.icon.SetVisible(true)
-
-	a.load()
 }
 
 // load resolves and decodes a.id's picture off the main thread and shows
-// it (replacing the shown one).
-func (a *senderAvatar) load() {
+// it (replacing the shown one). reload: the shown picture is replaced only
+// by the outcome (a new picture, or the silhouette when none exists any
+// more).
+func (a *senderAvatar) load(reload bool) {
 	c, gen, jid := a.c, a.gen, a.id
 	if c == nil || c.Backend == nil || c.Post == nil || jid == "" {
 		return
 	}
 	px := avatarPx(a.size, widgetScale(a.root))
 	a.px = px
+	fallback := func() {
+		if reload {
+			c.Post(func() {
+				if gen == a.gen {
+					a.showIcon()
+				}
+			})
+		}
+	}
 	go func() {
 		path, err := c.Backend.AvatarPath(c.Ctx, jid)
 		if err != nil || path == "" {
 			if err != nil && c.Ctx.Err() == nil {
 				log.Printf("sender avatar %s: %v", jid, err)
+			}
+			if err == nil {
+				fallback() // the picture was removed
 			}
 			return
 		}

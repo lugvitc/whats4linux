@@ -139,9 +139,24 @@ func (v *ChatView) followChannel(ev model.Event) {
 }
 
 // pictureChanged reloads the open chat's header avatar when its picture
-// changed (EventPictureUpdate). Main thread.
+// changed (EventPictureUpdate), along with the bound rows' sender avatars
+// showing jid (regular group gutter and announcement header). Main thread.
 func (v *ChatView) pictureChanged(jid string) {
-	if jid != "" && jid == v.ChatID() {
+	if jid == "" {
+		return
+	}
+	if jid == v.ChatID() {
 		v.avatar.Reload()
+	}
+	for _, w := range v.bound {
+		if w == nil || w.msg == nil || w.msg.SenderID != jid {
+			continue
+		}
+		if w.avatar != nil && w.avatar.id == jid {
+			w.avatar.Reload()
+		}
+		if w.annHeader != nil && w.annHeader.Visible() && w.annAvatar != nil && w.annAvatar.id == jid {
+			w.annAvatar.Reload()
+		}
 	}
 }
