@@ -209,7 +209,7 @@ func (m *Manager) recordOfLocked(call *meowcaller.Call) *callRecord {
 	if m.call == call {
 		return m.record
 	}
-	if m.taking != nil && m.taking.call == call {
+	if m.taking != nil && m.taking.call == call && !m.taking.record.over { // else Leave dropped it
 		return m.taking.record
 	}
 	for _, w := range m.waiting {
