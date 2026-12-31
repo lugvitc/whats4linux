@@ -35,9 +35,10 @@ type callPeople struct {
 	rows     []*callPersonRow
 	avatars  *Context
 
-	group  *model.CallGroup // shown (nil: none)
-	open   bool
-	opened func() // the list opens: the card makes room for it
+	group    *model.CallGroup // shown (nil: none)
+	speaking []string         // CallPerson.IDs (call_status.go)
+	open     bool
+	opened   func() // the list opens: the card makes room for it
 }
 
 func newCallPeople(h *Host) *callPeople {
@@ -157,6 +158,7 @@ func (p *callPeople) fill() {
 	for i, r := range p.rows {
 		r.bind(people[i])
 	}
+	p.markSpeaking(p.speaking)
 }
 
 // showTiles has a tile for each of ids, in this order.
@@ -179,6 +181,7 @@ func (p *callPeople) showTiles(ids []string) {
 		}
 		p.tiles[i].bind(person)
 	}
+	p.markSpeaking(p.speaking)
 	p.tileBox.SetVisible(len(ids) > 0)
 }
 
@@ -203,6 +206,7 @@ type callTile struct {
 	pic    *gtk.Picture
 	avatar *Avatar
 	name   *gtk.Label
+	voice  *callVoice
 	seq    uint64
 	broken bool // their pictures cannot be shown
 }
@@ -224,6 +228,7 @@ func newCallTile(h *Host, id string) *callTile {
 	t.name.SetHAlign(gtk.AlignStart)
 	t.name.SetVAlign(gtk.AlignEnd)
 	t.root.AddOverlay(t.name)
+	t.voice = newTileVoice(t.root)
 	return t
 }
 
@@ -234,6 +239,7 @@ func (t *callTile) bind(p model.CallPerson) {
 		t.name.SetText(name)
 		setAccessibleLabel(t.pic, i18n.Tf("Video of %s", name))
 	}
+	t.voice.bind(p)
 	t.broken = p.VideoError
 	tip := ""
 	if t.broken {
@@ -249,6 +255,7 @@ type callPersonRow struct {
 	root        *gtk.Box
 	avatar      *Avatar
 	name, state *gtk.Label
+	voice       *callVoice
 	jid         string
 	jobs        *avatarJobs
 }
@@ -263,6 +270,8 @@ func newCallPersonRow(avatars *Context) *callPersonRow {
 	r.name.SetHExpand(true)
 	r.name.SetEllipsize(pango.EllipsizeEnd)
 	r.root.Append(r.name)
+	r.voice = newCallVoice(r.avatar.Root)
+	r.root.Append(r.voice.icon)
 	r.state = gtk.NewLabel("")
 	r.state.AddCSSClass("call-person-state")
 	r.root.Append(r.state)
@@ -278,6 +287,7 @@ func (r *callPersonRow) bind(p model.CallPerson) {
 		r.avatar.Update(p.JID, name)
 		r.name.SetText(name)
 	}
+	r.voice.bind(p)
 	r.state.SetText(callPersonState(p))
 	setClass(&r.root.Widget, "away", p.State != model.CallPersonJoined)
 }

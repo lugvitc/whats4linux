@@ -69,6 +69,7 @@ func registerCallExtensions() {
 		}
 	})
 	registerMissedCalls()
+	registerCallStatus()
 	registerEventHandler(model.EventCallNotice, "call-notice", func(h *Host, ev model.Event) {
 		if ctl := callCtls[h]; ctl != nil && ev.CallNotice != nil {
 			ctl.notice(*ev.CallNotice)

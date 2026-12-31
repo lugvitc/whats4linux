@@ -57,6 +57,7 @@ type callOverlay struct {
 	cameraLine *callCameraLine
 	micLine    *callMicLine
 	people     *callPeople
+	voices     *callVoices
 	extras     *callExtras
 	left       *gtk.Box // Answer, Mute, camera
 
@@ -135,7 +136,8 @@ func (o *callOverlay) build() {
 	o.duration.SetVisible(false)
 	statusRow.Append(o.status)
 	statusRow.Append(o.duration)
-	text.Append(o.name)
+	o.voices = newCallVoices(o)
+	text.Append(o.voices.nameRow(o.name))
 	text.Append(statusRow)
 	row.Append(text)
 	o.chevron = gtk.NewButton()
@@ -193,10 +195,12 @@ func (o *callOverlay) build() {
 	o.root.ConnectMap(func() {
 		o.updateTimer()
 		o.updateVideoTimer()
+		o.voices.update()
 	})
 	o.root.ConnectUnmap(func() {
 		o.stopTimer()
 		o.stopVideoTimer()
+		o.voices.stop()
 	})
 	setAccessibleLabel(o.root, i18n.T("Call"))
 }
@@ -228,6 +232,7 @@ func (o *callOverlay) apply(c model.Call) {
 		o.root.SetVisible(false)
 		o.stopTimer()
 		o.stopVideoTimer()
+		o.voices.apply()
 		if hadFocus && !o.ctl.down {
 			o.h.ComposerFocus() // focus must not vanish with the card
 		}
@@ -345,6 +350,7 @@ func (o *callOverlay) apply(c model.Call) {
 		o.devices.load()
 	}
 	o.updateTimer()
+	o.voices.apply()
 }
 
 // callChatName is the chat list's (or the contact cache's) name of c's
