@@ -30,7 +30,8 @@ type SecondCall struct {
 // next one may have moved up meanwhile. Errors match ErrNotAllowed when that
 // call is over.
 type CallWaitingService interface {
-	// AnswerSecondCall ends the current call and answers the other one.
+	// AnswerSecondCall answers the other call. The current one ends, unless it
+	// is a call between two that only rings: that one rings on as Call.Second.
 	AnswerSecondCall(id string) error
 	RejectSecondCall(id string) error
 }

@@ -104,3 +104,102 @@ func TestSecondCallThatRingsByNow(t *testing.T) {
 	wantErr(t, b.AnswerSecondCall(id), model.ErrNotAllowed) // it does not ring any more
 	wantErr(t, b.RejectSecondCall(id), model.ErrNotAllowed)
 }
+
+// The current call only rings: it is not ended when the user takes the other
+// one, but rings on beside it, as it was.
+func TestAnswerSecondCallWhileTheFirstRings(t *testing.T) {
+	b := newMB(t, "m6")
+	who := groupCallMembers(t, b, GroupChatID)
+	b.SimulateIncomingVideoCall(who[0])
+	first := b.CurrentCall()
+	if err := b.SetCallMuted(true); err != nil {
+		t.Fatal(err)
+	}
+	b.SimulateSecondCall(who[1], false)
+	second := b.CurrentCall().Second.ID
+	drainCalls(b)
+	if err := b.AnswerSecondCall(second); err != nil {
+		t.Fatal(err)
+	}
+	c := waitFor(t, b, func(ev model.Event) bool {
+		if ev.Type == model.EventCallMissed || ev.Type == model.EventCall && (ev.Call.ID == first.ID || ev.Call.State == model.CallStateEnded) {
+			t.Fatalf("%v %+v", ev.Type, ev.Call)
+		}
+		return ev.Type == model.EventCall && ev.Call.State == model.CallStateActive
+	}).Call
+	if c.ID != second || c.Muted || c.Second == nil || c.Second.ID != first.ID || c.Second.PeerJID != who[0] || c.Second.Name != first.Name || !c.Second.Video {
+		t.Fatalf("%+v %+v", c, c.Second)
+	}
+	if err := b.HangUp(); err != nil {
+		t.Fatal(err)
+	}
+	if again := callUntil(t, b, inState(model.CallStateRinging)); again.ID != first.ID || !again.Video || !again.Muted || again.Second != nil {
+		t.Fatalf("rings again as %+v", again)
+	}
+	if err := b.AnswerCall(); err != nil {
+		t.Fatal(err)
+	}
+	callUntil(t, b, inState(model.CallStateActive))
+}
+
+// Only a call between two can wait: a ringing group call ends here.
+func TestAnswerSecondCallWhileAGroupRings(t *testing.T) {
+	b := newMB(t, "m6")
+	who := groupCallMembers(t, b, GroupChatID)
+	b.SimulateIncomingGroupCall(GroupChatID, who[0], false)
+	b.SimulateSecondCall(who[1], false)
+	if err := b.AnswerSecondCall(b.CurrentCall().Second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if c := callUntil(t, b, inState(model.CallStateActive)); c.PeerJID != who[1] || c.Second != nil {
+		t.Fatalf("%+v %+v", c, c.Second)
+	}
+}
+
+// Everybody who calls meanwhile waits for their turn. None is forgotten.
+func TestSeveralCallersWait(t *testing.T) {
+	b := newMB(t, "m6")
+	who := groupCallMembers(t, b, GroupChatID)
+	if err := b.PlaceCall(bg, who[0]); err != nil {
+		t.Fatal(err)
+	}
+	callUntil(t, b, inState(model.CallStateActive))
+	for _, w := range who[1:4] {
+		b.SimulateSecondCall(w, false)
+	}
+	if s := b.CurrentCall().Second; s.PeerJID != who[1] {
+		t.Fatalf("%+v waits first", s)
+	}
+	b.SimulateSecondCallGone()
+	if ev := waitFor(t, b, isType(model.EventCallMissed)); ev.Call.PeerJID != who[1] {
+		t.Fatalf("missed %+v", ev.Call)
+	}
+	c := b.CurrentCall()
+	if c.Second == nil || c.Second.PeerJID != who[2] {
+		t.Fatalf("%+v waits next", c.Second)
+	}
+	if err := b.AnswerSecondCall(c.Second.ID); err != nil {
+		t.Fatal(err)
+	}
+	c = callUntil(t, b, func(c model.Call) bool { return c.PeerJID == who[2] && c.State == model.CallStateActive })
+	if c.Second == nil || c.Second.PeerJID != who[3] {
+		t.Fatalf("%+v waits last", c.Second)
+	}
+	if err := b.RejectSecondCall(c.Second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.HangUp(); err != nil {
+		t.Fatal(err)
+	}
+	callUntil(t, b, inState(model.CallStateIdle))
+}
+
+func drainCalls(b *Backend) {
+	for {
+		select {
+		case <-b.Events():
+		default:
+			return
+		}
+	}
+}

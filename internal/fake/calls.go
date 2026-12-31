@@ -37,14 +37,15 @@ func (b *Backend) setCallLocked(st string) {
 		b.closeCameraLocked(errCallOver)
 		b.screenOverLocked()
 	}
-	next := b.call.Second
-	if st == model.CallStateEnded {
-		b.call.Second = nil
+	b.call.Second = nil
+	if len(b.callers) > 0 && b.callBusyLocked() {
+		s := b.callers[0].SecondCall
+		b.call.Second = &s
 	}
 	cp := b.call
 	b.emitLocked(model.Event{Type: model.EventCall, Call: &cp})
-	if st == model.CallStateEnded && next != nil {
-		b.ringSecondLocked(next)
+	if st == model.CallStateEnded && len(b.callers) > 0 {
+		b.ringNextLocked()
 	}
 }
 
@@ -72,8 +73,10 @@ func (b *Backend) walkCallLocked(id string, states ...string) {
 				ok = b.call.ID == id && !b.closed && b.call.State == model.CallStateEnded
 			}
 			if ok {
-				if g := b.call.Group; g != nil {
+				if b.call.Group != nil {
+					g := *b.call.Group // others have the old one
 					g.Open = g.VoiceChat
+					b.call.Group = &g
 				}
 				b.setCallLocked(st)
 			}
