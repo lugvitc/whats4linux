@@ -67,6 +67,19 @@ func TestChatListSetSortsPinnedFirst(t *testing.T) {
 	}
 }
 
+func TestChatListArchivedUnreadChatCount(t *testing.T) {
+	l := newChatList()
+	l.set([]model.Chat{
+		{ID: "archive-a", Archived: true, Unread: 2},
+		{ID: "archive-b", Archived: true, Unread: 3},
+		{ID: "archive-read", Archived: true},
+		{ID: "main", Unread: 5},
+	})
+	if got := l.archivedUnreadChatCount(); got != 2 {
+		t.Fatalf("archived unread chat count = %d, want 2", got)
+	}
+}
+
 func TestChatListInitialDiffAddsAll(t *testing.T) {
 	l := newChatList()
 	l.set(testChats())

@@ -386,7 +386,9 @@ func (s *Sidebar) updateArchived() {
 			s.archive.syncRows()
 		}
 	}
-	s.archivedCount.SetText(strconv.Itoa(n))
+	unread := s.list.archivedUnreadChatCount()
+	s.archivedCount.SetText(strconv.Itoa(unread))
+	s.archivedCount.SetVisible(unread > 0)
 	// The entry stays in the inbox under the archive drawer (hiding it
 	// would shift the covered rows up while the drawer slides).
 	s.archivedEntry.SetVisible(n > 0)
