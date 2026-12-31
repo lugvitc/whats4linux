@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -57,8 +58,8 @@ func TestCallTakenElsewhereHistory(t *testing.T) {
 	}
 }
 
-// The news can come after the call was written down as missed. Only the last
-// call can be corrected.
+// The news can come after the call was written down as missed, and after others
+// have ended.
 func TestCorrectMissedCall(t *testing.T) {
 	b := groupCallBackend(t)
 	h := callHistory{b: b, s: b.st(), log: b.log}
@@ -91,8 +92,32 @@ func TestCorrectMissedCall(t *testing.T) {
 	end("b", "missed", "timeout", "Missed voice chat\nNot joined")
 	end("b", "ended", voip.EndAcceptedElsewhere, "Voice chat\nJoined on another device")
 
-	h.CallEnded("a", "missed", "timeout", 0, t0.Unix()+20)
-	if got := unansweredTestRow(t, b, "a"); got != "Video call\nDeclined" {
-		t.Errorf("a call before the last one: %q", got)
+	for i, id := range []string{"c", "d", "e"} { // rang at the same time
+		h.CallStarted(id, dm, dm, model.CallIncoming, model.CallStateRinging, t0.Add(time.Duration(i+2)*time.Minute).Unix(), id == "d")
+	}
+	end("c", "missed", "timeout", "Missed voice call\nClick to call back")
+	end("d", "missed", "timeout", "Missed video call\nClick to call back")
+	end("e", "missed", "timeout", "Missed voice call\nClick to call back")
+	end("d", "ended", voip.EndAcceptedElsewhere, "Video call\nAnswered on another device")
+	end("c", "ended", voip.EndRejectedElsewhere, "Voice call\nDeclined")
+}
+
+// Not for ever: only calls that ended lately are remembered.
+func TestCallRowsAreForgotten(t *testing.T) {
+	b := groupCallBackend(t)
+	h := callHistory{b: b, s: b.st(), log: b.log}
+	for i := range maxEnded + 1 {
+		id := fmt.Sprint(i)
+		h.CallStarted(id, dm, dm, model.CallIncoming, model.CallStateRinging, t0.Unix(), false)
+		h.CallEnded(id, "missed", "timeout", 0, t0.Unix()+20)
+	}
+	if _, ok := h.takeRow("0"); ok || len(h.ended) != maxEnded {
+		t.Errorf("kept %v, %d rows", ok, len(h.ended))
+	}
+	if m, ok := h.takeRow("1"); !ok || m.ID != "call-log:1" {
+		t.Errorf("forgot the oldest that counts: %+v", m)
+	}
+	if _, ok := h.takeRow("never"); ok {
+		t.Error("a row for a call that never was")
 	}
 }
