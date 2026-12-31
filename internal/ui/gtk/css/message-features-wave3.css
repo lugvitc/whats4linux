@@ -4,11 +4,11 @@
 .forward-hint {
   margin-top: 8px;
   font-size: 12px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .forward-hint {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .forward-footer {
@@ -17,11 +17,11 @@
 
 .forward-summary {
   font-size: 13px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .forward-summary {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 /* ---------- stars ---------- */
@@ -32,11 +32,11 @@
 }
 
 .starred-page {
-  background-color: @panel;
+  background-color: var(--panel);
 }
 
 .dark .starred-page {
-  background-color: @dark_bg;
+  background-color: var(--dark_bg);
 }
 
 /* The page's header is the side panels' (.side-panel-header, its
@@ -58,12 +58,12 @@
 .starred-time,
 .starred-icon {
   font-size: 12px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .starred-time,
 .dark .starred-icon {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .starred-snippet {
@@ -72,21 +72,21 @@
 
 /* Timeline multi-selection and recipient picker */
 .message-selection {
-  background: @panel;
+  background: var(--panel);
   padding: 10px 16px;
-  border-top: 1px solid @divider;
+  border-top: 1px solid var(--divider);
 }
-.dark .message-selection { background: #242525; color: @dark_text; border-color: #333535; }
+.dark .message-selection { background: #242525; color: var(--dark_text); border-color: #333535; }
 .message-selection .message-count { font-size: 14px; }
 .message-selection button:disabled { opacity: .4; }
-.message-selectable:hover { background: alpha(@secondary, .1); }
-.message-selectable.message-checked { background: alpha(var(--accent), .14); }
+.message-selectable:hover { background: color-mix(in srgb, var(--secondary) 10%, transparent); }
+.message-selectable.message-checked { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .message-check { margin: 0 4px 0 20px; padding: 2px; }
 .message-check check, .forward-dialog .forward-check check {
   min-width: 14px;
   min-height: 14px;
   border-radius: 4px;
-  border: 2px solid alpha(currentColor,.52);
+  border: 2px solid color-mix(in srgb, currentColor 52%, transparent);
   background: transparent;
   box-shadow: none;
 }
@@ -97,19 +97,19 @@
   color: var(--on-accent);
 }
 .contact-share.forward-dialog { padding: 8px 16px 12px; border-radius: 18px; }
-.dark .contact-share.forward-dialog { background: @panel_dark; }
+.dark .contact-share.forward-dialog { background: var(--panel_dark); }
 .forward-dialog .dialog-header { margin: 0 0 8px -6px; font-size: 16px; font-weight: 400; }
 .forward-dialog .dialog-search { margin: 0 4px; }
-.dark .forward-dialog .dialog-search { background: @sheet_dark; }
+.dark .forward-dialog .dialog-search { background: var(--sheet_dark); }
 .forward-dialog .dialog-search:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
 .forward-dialog .contact-share-body { margin-top: 6px; }
 .forward-dialog .contact-share-row { padding: 12px 8px; }
 .forward-dialog .forward-check { margin: 0 10px 0 0; }
-.forward-section { margin: 18px 8px 12px; font-size: 14px; color: @secondary; }
-.dark .forward-section { color: @secondary_dark; }
+.forward-section { margin: 18px 8px 12px; font-size: 14px; color: var(--secondary); }
+.dark .forward-section { color: var(--secondary_dark); }
 .forward-dialog .forward-footer { padding: 10px 4px 0; margin-top: 4px; }
-.forward-dialog .forward-summary { font-size: 14px; color: @primary; }
-.dark .forward-dialog .forward-summary { color: @dark_text; }
+.forward-dialog .forward-summary { font-size: 14px; color: var(--primary); }
+.dark .forward-dialog .forward-summary { color: var(--dark_text); }
 .forward-dialog button.forward-send {
   padding: 0;
   min-height: 46px;
@@ -128,5 +128,5 @@ button.forward-status {
   padding: 12px 8px 8px 54px;
   font-weight: normal;
 }
-button.forward-status:hover { background: alpha(currentColor,.05); }
+button.forward-status:hover { background: color-mix(in srgb, currentColor 5%, transparent); }
 .forward-status-icon { border-radius: 50%; padding: 11px; background: var(--accent); color: var(--on-accent); }

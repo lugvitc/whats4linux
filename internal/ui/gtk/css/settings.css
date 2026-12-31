@@ -1,10 +1,10 @@
 ﻿/* Settings shares the navigation, search pill and header buttons with Chats. */
-.settings-page, .settings-content { background-color: @canvas; color: @primary; }
-.dark .settings-page, .dark .settings-content { background-color: @canvas_dark; color: @dark_text; }
-.settings-sidebar { background-color: @panel; }
-.dark .settings-sidebar { background-color: @panel_dark; }
-.settings-separator { min-width: 1px; background-color: @divider; }
-.dark .settings-separator { background-color: @divider_dark; }
+.settings-page, .settings-content { background-color: var(--canvas); color: var(--primary); }
+.dark .settings-page, .dark .settings-content { background-color: var(--canvas_dark); color: var(--dark_text); }
+.settings-sidebar { background-color: var(--panel); }
+.dark .settings-sidebar { background-color: var(--panel_dark); }
+.settings-separator { min-width: 1px; background-color: var(--divider); }
+.dark .settings-separator { background-color: var(--divider_dark); }
 .settings-header { padding: 0 20px 8px; }
 .settings-top { min-height: 64px; }
 .settings-back { margin-left: -8px; }
@@ -14,18 +14,18 @@
 .settings-link-title, .settings-shortcut-label, .settings-paragraph, .settings-version { color: #000000; }
 .dark .settings-title, .dark .settings-empty-title, .dark .settings-screen-title, .dark .settings-heading,
 .dark .settings-profile-name, .dark .settings-item-label, .dark .settings-row-title, .dark .settings-dropdown-title,
-.dark .settings-link-title, .dark .settings-shortcut-label, .dark .settings-paragraph, .dark .settings-version { color: @dark_text; }
+.dark .settings-link-title, .dark .settings-shortcut-label, .dark .settings-paragraph, .dark .settings-version { color: var(--dark_text); }
 button.settings-nested-back { margin-bottom: 12px; }
 .settings-profile { padding: 10px 14px; }
 .settings-profile-name, .settings-item-label { font-size: 16px; font-weight: 500; }
 .settings-profile-phone, .settings-item-desc, .settings-no-results,
 .settings-item-icon, .settings-link-icon, .settings-row-desc {
   font-size: 14px;
-  color: @secondary;
+  color: var(--secondary);
 }
 .dark .settings-profile-phone, .dark .settings-item-desc, .dark .settings-no-results,
 .dark .settings-item-icon, .dark .settings-link-icon, .dark .settings-row-desc {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 list.settings-list { background: none; }
 button.settings-profile-edit {
@@ -44,14 +44,14 @@ list.settings-list > row.settings-item-row {
   background: none;
   color: inherit;
 }
-button.settings-profile-edit:hover, list.settings-list > row.settings-item-row:hover { background-color: @hover; }
-.dark button.settings-profile-edit:hover, .dark list.settings-list > row.settings-item-row:hover { background-color: @sheet_dark; }
+button.settings-profile-edit:hover, list.settings-list > row.settings-item-row:hover { background-color: var(--hover); }
+.dark button.settings-profile-edit:hover, .dark list.settings-list > row.settings-item-row:hover { background-color: var(--sheet_dark); }
 button.settings-profile-edit.selected, list.settings-list > row.settings-item-row:selected { background-color: #ebebeb; }
-.dark button.settings-profile-edit.selected, .dark list.settings-list > row.settings-item-row:selected { background-color: @dark_tertiary; }
-row.settings-item-row:selected .settings-item-icon { color: @action; }
+.dark button.settings-profile-edit.selected, .dark list.settings-list > row.settings-item-row:selected { background-color: var(--dark_tertiary); }
+row.settings-item-row:selected .settings-item-icon { color: var(--action); }
 .dark row.settings-item-row:selected .settings-item-icon { color: var(--accent); }
-row.settings-item-row.danger .settings-item-icon, row.settings-item-row.danger .settings-item-label { color: @destructive; }
-.dark row.settings-item-row.danger .settings-item-icon, .dark row.settings-item-row.danger .settings-item-label { color: @destructive_dark; }
+row.settings-item-row.danger .settings-item-icon, row.settings-item-row.danger .settings-item-label { color: var(--destructive); }
+.dark row.settings-item-row.danger .settings-item-icon, .dark row.settings-item-row.danger .settings-item-label { color: var(--destructive_dark); }
 .settings-no-results { padding: 24px 16px; }
 .settings-empty-icon { color: var(--accent); }
 .settings-empty-title, .settings-screen-title { font-size: 22px; font-weight: 500; }
@@ -60,23 +60,23 @@ row.settings-item-row.danger .settings-item-icon, row.settings-item-row.danger .
 .settings-body {
   padding: 18px 20px;
   border-radius: 20px;
-  background-color: @panel;
+  background-color: var(--panel);
 }
-.dark .settings-body { background-color: @panel_dark; }
+.dark .settings-body { background-color: var(--panel_dark); }
 
 .settings-toggle { padding: 6px 0; }
 .settings-row-title, .settings-dropdown-title, .settings-link-title,
 .settings-shortcut-label { font-size: 16px; font-weight: 500; }
 .settings-paragraph { font-size: 15px; }
 .settings-paragraph.settings-row-desc { font-size: 14px; }
-.settings-paragraph.settings-row-desc { color: @secondary; }
-.dark .settings-paragraph.settings-row-desc { color: @secondary_dark; }
+.settings-paragraph.settings-row-desc { color: var(--secondary); }
+.dark .settings-paragraph.settings-row-desc { color: var(--secondary_dark); }
 .settings-heading { font-size: 18px; font-weight: 600; }
 .settings-version { margin-top: 12px; font-weight: 500; }
 .settings-link { padding: 12px; border-radius: 12px; }
 .settings-link.static { padding: 8px 0; }
 .settings-link.static .settings-link-title { font-size: 14px; font-weight: 400; }
-.settings-link.static .settings-link-icon { color: @action; }
+.settings-link.static .settings-link-icon { color: var(--action); }
 .dark .settings-link.static .settings-link-icon { color: var(--accent); }
 button.settings-link, button.settings-learn-more {
   border: none;
@@ -84,9 +84,9 @@ button.settings-link, button.settings-learn-more {
   box-shadow: none;
   color: inherit;
 }
-button.settings-link:hover { background-color: @hover; }
-.dark button.settings-link:hover { background-color: @sheet_dark; }
-button.settings-learn-more { color: @action; padding: 0; }
+button.settings-link:hover { background-color: var(--hover); }
+.dark button.settings-link:hover { background-color: var(--sheet_dark); }
+button.settings-learn-more { color: var(--action); padding: 0; }
 .dark button.settings-learn-more { color: var(--accent); }
 button.settings-learn-more:hover { text-decoration: underline; }
 
@@ -119,18 +119,18 @@ dropdown.settings-dropdown-button > button {
   border: 1px solid transparent;
   border-radius: 12px;
   box-shadow: none;
-  background: @light_secondary;
-  color: @primary;
+  background: var(--light_secondary);
+  color: var(--primary);
 }
 dropdown.settings-dropdown-button > button:hover { background: #e6eaea; }
-.dark dropdown.settings-dropdown-button > button { background: #2e2f2f; color: @dark_text; }
+.dark dropdown.settings-dropdown-button > button { background: #2e2f2f; color: var(--dark_text); }
 .dark dropdown.settings-dropdown-button > button:hover { background: #393b3b; }
 dropdown.settings-dropdown-button > popover > contents {
   border-radius: 16px;
-  background: @panel;
+  background: var(--panel);
   padding: 6px;
 }
-.dark dropdown.settings-dropdown-button > popover > contents { background: @sheet_dark; }
+.dark dropdown.settings-dropdown-button > popover > contents { background: var(--sheet_dark); }
 /* The theme resets a popover's font to the desktop's and sets this margin.
  * Set here, both follow the UI scale, and the text is the button's size. */
 dropdown.settings-dropdown-button > popover listview { background: none; margin: 8px; font-size: 14px; }
@@ -138,11 +138,11 @@ dropdown.settings-dropdown-button > popover listview > row {
   padding: 10px 12px;
   border-radius: 10px;
   background: none;
-  color: @primary;
+  color: var(--primary);
 }
-.dark dropdown.settings-dropdown-button > popover listview > row { color: @dark_text; }
-dropdown.settings-dropdown-button > popover listview > row:hover { background: @hover; }
-.dark dropdown.settings-dropdown-button > popover listview > row:hover { background: @hover_dark; }
+.dark dropdown.settings-dropdown-button > popover listview > row { color: var(--dark_text); }
+dropdown.settings-dropdown-button > popover listview > row:hover { background: var(--hover); }
+.dark dropdown.settings-dropdown-button > popover listview > row:hover { background: var(--hover_dark); }
 .shortcut-key {
   padding: 4px 9px;
   font-size: 13px;
@@ -163,35 +163,35 @@ button.customcss-save, button.customcss-revert, button.advanced-reload, button.a
   border-radius: 999px;
   font-size: 14px;
   font-weight: 500;
-  background: @light_secondary;
-  color: @primary;
+  background: var(--light_secondary);
+  color: var(--primary);
   box-shadow: none;
 }
 .dark button.settings-cancel, .dark button.themesel-reset, .dark button.customcss-revert, .dark button.advanced-reconnect {
-  background: @dark_tertiary;
-  color: @dark_text;
+  background: var(--dark_tertiary);
+  color: var(--dark_text);
 }
 button.settings-cancel:hover, button.themesel-reset:hover, button.customcss-revert:hover, button.advanced-reconnect:hover { background: #e6eaea; }
 .dark button.settings-cancel:hover, .dark button.themesel-reset:hover, .dark button.customcss-revert:hover,
-.dark button.advanced-reconnect:hover { background: @hover_dark; }
+.dark button.advanced-reconnect:hover { background: var(--hover_dark); }
 button.settings-save, button.themesel-save, button.customcss-save, button.advanced-reload { background: var(--accent); color: var(--on-accent); }
 button.settings-save:hover, button.themesel-save:hover, button.customcss-save:hover, button.advanced-reload:hover { background: var(--accent-hover); }
-button.settings-logout-button { background: @destructive; color: white; }
+button.settings-logout-button { background: var(--destructive); color: white; }
 button.settings-logout-button:hover { background: #ae2136; }
 button.settings-save:disabled, button.settings-cancel:disabled, button.themesel-save:disabled, button.customcss-save:disabled, button.customcss-revert:disabled,
 button.advanced-reload:disabled, button.advanced-reconnect:disabled { opacity: 0.5; }
 
 /* Appearance preview and CSS editor. */
-.themesel { padding: 16px; border-radius: 16px; background-color: @canvas; }
-.dark .themesel { background-color: @sheet_dark; }
+.themesel { padding: 16px; border-radius: 16px; background-color: var(--canvas); }
+.dark .themesel { background-color: var(--sheet_dark); }
 /* The columns sit side by side or, in a narrow screen, one under the other
  * (settings_layout.go): the lines between them are widgets the layout places. */
-.themesel > .reflow-divider { min-width: 1px; min-height: 1px; background-color: @divider; }
-.dark .themesel > .reflow-divider { background-color: @divider_dark; }
+.themesel > .reflow-divider { min-width: 1px; min-height: 1px; background-color: var(--divider); }
+.dark .themesel > .reflow-divider { background-color: var(--divider_dark); }
 .themesel-heading, .themesel-label, .themesel-live { font-size: 12px; font-weight: 600; }
 .themesel-title { font-size: 16px; font-weight: 500; }
-.themesel-hint, .themesel-live, .customcss-status, .customcss-size { color: @secondary; font-size: 13px; }
-.dark .themesel-hint, .dark .themesel-live, .dark .customcss-status, .dark .customcss-size { color: @secondary_dark; }
+.themesel-hint, .themesel-live, .customcss-status, .customcss-size { color: var(--secondary); font-size: 13px; }
+.dark .themesel-hint, .dark .themesel-live, .dark .customcss-status, .dark .customcss-size { color: var(--secondary_dark); }
 /* The hex fields and the swatches beside them look like the drop-down of
  * the same card: flat, 40 px high, 12 px corners. */
 entry.profile-input, entry.themesel-entry {
@@ -201,15 +201,15 @@ entry.profile-input, entry.themesel-entry {
   border-radius: 12px;
   outline: none;
   box-shadow: none;
-  background: @light_secondary;
-  color: @primary;
+  background: var(--light_secondary);
+  color: var(--primary);
   caret-color: var(--accent);
   font-size: 14px;
 }
 entry.themesel-entry { font-family: monospace; }
-.dark entry.profile-input, .dark entry.themesel-entry { background: #2e2f2f; color: @dark_text; }
+.dark entry.profile-input, .dark entry.themesel-entry { background: #2e2f2f; color: var(--dark_text); }
 entry.profile-input:focus-within, entry.themesel-entry:focus-within { box-shadow: inset 0 0 0 1px var(--accent); }
-entry.profile-input > text > selection, entry.themesel-entry > text > selection { background-color: alpha(var(--accent), 0.3); color: inherit; }
+entry.profile-input > text > selection, entry.themesel-entry > text > selection { background-color: color-mix(in srgb, var(--accent) 30%, transparent); color: inherit; }
 colorbutton.themesel-color > button {
   min-width: 42px;
   min-height: 40px;
@@ -223,18 +223,18 @@ colorbutton.themesel-color > button {
 colorbutton.themesel-color > button > colorswatch,
 colorbutton.themesel-color > button > colorswatch > overlay { border-radius: 12px; }
 colorbutton.themesel-color > button > colorswatch { box-shadow: none; }
-colorbutton.themesel-color > button > colorswatch > overlay { border: 1px solid @divider; box-shadow: none; }
-.dark colorbutton.themesel-color > button > colorswatch > overlay { border-color: @divider_dark; }
+colorbutton.themesel-color > button > colorswatch > overlay { border: 1px solid var(--divider); box-shadow: none; }
+.dark colorbutton.themesel-color > button > colorswatch > overlay { border-color: var(--divider_dark); }
 colorbutton.themesel-color > button:hover > colorswatch > overlay,
 window:not(.quiet-focus) colorbutton.themesel-color > button:focus-visible > colorswatch > overlay { border-color: var(--accent); }
-entry.themesel-entry.error, .themesel-warning, .customcss-status.error, .customcss-size.error { color: @destructive; }
-.dark entry.themesel-entry.error, .dark .themesel-warning, .dark .customcss-status.error, .dark .customcss-size.error { color: @destructive_dark; }
+entry.themesel-entry.error, .themesel-warning, .customcss-status.error, .customcss-size.error { color: var(--destructive); }
+.dark entry.themesel-entry.error, .dark .themesel-warning, .dark .customcss-status.error, .dark .customcss-size.error { color: var(--destructive_dark); }
 .themesel-warning { font-size: 13px; }
-.themesel-preview { padding: 12px; border-radius: 12px; background-color: @panel; }
-.dark .themesel-preview { background-color: @panel_dark; }
+.themesel-preview { padding: 12px; border-radius: 12px; background-color: var(--panel); }
+.dark .themesel-preview { background-color: var(--panel_dark); }
 .themesel-bubble { padding: 8px 12px; border-radius: 8px; }
-.customcss-scroll { border: 1px solid @divider; border-radius: 12px; background-color: @canvas; }
-.dark .customcss-scroll { border-color: @divider_dark; background-color: @sheet_dark; }
+.customcss-scroll { border: 1px solid var(--divider); border-radius: 12px; background-color: var(--canvas); }
+.dark .customcss-scroll { border-color: var(--divider_dark); background-color: var(--sheet_dark); }
 textview.customcss-text, textview.customcss-text > text {
   background: transparent;
   color: inherit;
@@ -242,8 +242,8 @@ textview.customcss-text, textview.customcss-text > text {
   caret-color: var(--accent);
 }
 .customcss-placeholder { margin: 12px; font-family: monospace; font-size: 14px; opacity: 0.65; }
-.advanced-section { padding-top: 20px; border-top: 1px solid @divider; }
-.dark .advanced-section { border-top-color: @divider_dark; }
+.advanced-section { padding-top: 20px; border-top: 1px solid var(--divider); }
+.dark .advanced-section { border-top-color: var(--divider_dark); }
 
 /* The row a settings search result opened (settings_search.go reveal). */
 .settings-search-hit {
@@ -256,7 +256,7 @@ textview.customcss-text, textview.customcss-text > text {
 button.settings-link.settings-detail { padding: 6px 0; }
 .settings-detail .settings-link-icon { margin: 0 11px; }
 button.account-photo {
-  background: alpha(var(--accent), .14);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
   box-shadow: none;
   border: none;
@@ -264,8 +264,8 @@ button.account-photo {
   padding: 0;
   margin: 4px 0;
 }
-button.account-photo:hover { background: alpha(var(--accent), .22); }
-.profile-camera { color: @action; }
+button.account-photo:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.profile-camera { color: var(--action); }
 .dark .profile-camera { color: var(--accent); }
 .privacy-choice { padding: 10px 0; font-size: 15px; }
 .privacy-choice radio { margin-right: 10px; }
@@ -273,23 +273,23 @@ button.account-photo:hover { background: alpha(var(--accent), .22); }
 
 scrolledwindow.profile-edit-scroll {
   margin: 6px 16px 0 16px;
-  border: 1px solid @divider;
+  border: 1px solid var(--divider);
   border-radius: 8px;
-  background-color: @panel;
+  background-color: var(--panel);
 }
 .dark scrolledwindow.profile-edit-scroll {
-  border-color: @divider_dark;
-  background-color: @dark_tertiary;
+  border-color: var(--divider_dark);
+  background-color: var(--dark_tertiary);
 }
 textview.profile-edit-text, textview.profile-edit-text > text {
   background: transparent;
-  color: @primary;
-  caret-color: @action;
+  color: var(--primary);
+  caret-color: var(--action);
   font-size: 15px;
 }
 .dark textview.profile-edit-text, .dark textview.profile-edit-text > text {
-  color: @dark_text;
-  caret-color: @accent;
+  color: var(--dark_text);
+  caret-color: var(--accent_dark);
 }
 .profile-actions {
   padding: 14px 16px 20px;
@@ -299,25 +299,25 @@ button.profile-save {
 }
 .profile-status {
   font-size: 13px;
-  color: @secondary;
+  color: var(--secondary);
 }
-.dark .profile-status { color: @secondary_dark; }
+.dark .profile-status { color: var(--secondary_dark); }
 
 /* Business information in Settings → Edit profile. */
 .profile-business {
   margin: 4px -16px 0;
-  border-top: 1px solid @divider;
+  border-top: 1px solid var(--divider);
 }
-.dark .profile-business { border-color: @divider_dark; }
+.dark .profile-business { border-color: var(--divider_dark); }
 .profile-business-head {
   padding: 14px 16px 6px;
 }
 .profile-business-title {
   font-size: 16px;
   font-weight: 600;
-  color: @primary;
+  color: var(--primary);
 }
-.dark .profile-business-title { color: @dark_text; }
+.dark .profile-business-title { color: var(--dark_text); }
 .profile-business-badge {
   font-size: 12px;
   font-weight: 500;
@@ -337,12 +337,12 @@ button.profile-save {
 .profile-cover-image {
   margin: 8px 16px 4px;
   border-radius: 12px;
-  border: 1px solid @divider;
-  background-color: @light_secondary;
+  border: 1px solid var(--divider);
+  background-color: var(--light_secondary);
 }
 .dark .profile-cover-image {
-  border-color: @divider_dark;
-  background-color: @dark_tertiary;
+  border-color: var(--divider_dark);
+  background-color: var(--dark_tertiary);
 }
 .profile-hours-head {
   margin: 0 16px;
@@ -365,10 +365,10 @@ entry.profile-hours-tz {
 .profile-hours-day {
   font-size: 14px;
   font-weight: 500;
-  color: @primary;
+  color: var(--primary);
 }
 .dark .profile-hours-day {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 dropdown.profile-hours-mode > button {
   min-height: 34px;
@@ -385,10 +385,10 @@ entry.profile-hours-time {
   font-variant-numeric: tabular-nums;
 }
 entry.profile-hours-time.error {
-  border-color: @destructive;
-  color: @destructive;
+  border-color: var(--destructive);
+  color: var(--destructive);
 }
 .dark entry.profile-hours-time.error {
-  border-color: @destructive_dark;
-  color: @destructive_dark;
+  border-color: var(--destructive_dark);
+  color: var(--destructive_dark);
 }

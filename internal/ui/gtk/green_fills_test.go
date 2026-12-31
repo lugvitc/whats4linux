@@ -41,9 +41,9 @@ func themedRules(file, src string) []themedRule {
 }
 
 // Greens that a rule for both themes, or for the light one, must not name:
-// they belong to the dark theme (@accent, its hover and pressed shades and
+// they belong to the dark theme (--accent_dark, its hover and pressed shades and
 // the dark text on it) or are left over from WhatsApp's old teal.
-var darkThemeGreens = regexp.MustCompile(`(?i)@(accent|on_accent|badge_text)\b|#(21c063|28d571|35d578|38d579|1daa57|1da851|1aaa58|1ca858|071c13|071711|00a884|008f6f|008069|006f5b|005a49)\b`)
+var darkThemeGreens = regexp.MustCompile(`(?i)var\(--(accent_dark|on_accent|badge_text)\)|#(21c063|28d571|35d578|38d579|1daa57|1da851|1aaa58|1ca858|071c13|071711|00a884|008f6f|008069|006f5b|005a49)\b`)
 
 // TestCSSLightThemeGreens: controls filled in green used the dark theme's
 // bright green with near-black on it in the light theme too, where
@@ -101,11 +101,11 @@ func TestAccentVariables(t *testing.T) {
 	}
 	for theme, want := range map[string]map[string]string{
 		":root": {
-			"--accent": "@accent_light", "--accent-hover": "#1a9957", "--accent-active": "#178a4e", "--on-accent": "#ffffff",
-			"--audio": "@accent_light", "--audio-hover": "#1a9957",
+			"--accent": "var(--accent_light)", "--accent-hover": "#1a9957", "--accent-active": "#178a4e", "--on-accent": "#ffffff",
+			"--audio": "var(--accent_light)", "--audio-hover": "#1a9957",
 		},
 		".dark": {
-			"--accent": "@accent", "--accent-hover": "#28d571", "--accent-active": "#1aaa58", "--on-accent": "@on_accent",
+			"--accent": "var(--accent_dark)", "--accent-hover": "#28d571", "--accent-active": "#1aaa58", "--on-accent": "var(--on_accent)",
 			"--audio": "#00a884", "--audio-hover": "#008f6f",
 		},
 	} {
@@ -132,16 +132,15 @@ func readCSS(t *testing.T, name string) string {
 func TestThemedRules(t *testing.T) {
 	rules := themedRules("x.css", `
 		/* a { color: red; } */
-		@define-color accent #21c063;
-		a,  b   c { color: @accent; background : none; }
+		a,  b   c { color: var(--accent_dark); background : none; }
 		@keyframes k { from { opacity: 0; } 50% { opacity: 1; } to { opacity: 0; } }
 		.dark a, .dark b c { color: white }
-		.dark { --accent: @accent; }
+		.dark { --accent: var(--accent_dark); }
 		empty { }`)
 	if len(rules) != 4 {
 		t.Fatalf("%d rules: %+v", len(rules), rules)
 	}
-	if a := rules[0]; !slices.Equal(a.sels, []string{"a", "b c"}) || a.decl["color"] != "@accent" || a.decl["background"] != "none" || a.darkOnly() {
+	if a := rules[0]; !slices.Equal(a.sels, []string{"a", "b c"}) || a.decl["color"] != "var(--accent_dark)" || a.decl["background"] != "none" || a.darkOnly() {
 		t.Errorf("first rule %+v", a)
 	}
 	if !rules[1].darkOnly() || rules[1].decl["color"] != "white" || !rules[2].darkOnly() {
@@ -153,7 +152,7 @@ func TestThemedRules(t *testing.T) {
 }
 
 // darkPalette matches the colours of the dark theme's surfaces.
-var darkPalette = regexp.MustCompile(`@(dark_bg|dark_secondary|dark_tertiary|\w+_dark)\b`)
+var darkPalette = regexp.MustCompile(`var\(--(dark_bg|dark_secondary|dark_tertiary|\w+_dark)\)`)
 
 // TestCSSLightThemeHasNoDarkSurfaces: no rule that applies in the light
 // theme takes a colour of the dark palette. The microphone picker of the
@@ -165,12 +164,12 @@ func TestCSSLightThemeHasNoDarkSurfaces(t *testing.T) {
 	}
 	for _, f := range files {
 		for _, r := range themedRules(f, readCSS(t, f)) {
-			if r.darkOnly() {
+			if r.darkOnly() || f == "css/base.css" && slices.Contains(r.sels, ":root") {
 				continue
 			}
 			for prop, v := range r.decl {
 				// As a fill the dark theme's text colour is only a light grey.
-				if darkPalette.MatchString(v) || prop == "color" && v == "@dark_text" {
+				if darkPalette.MatchString(v) || prop == "color" && v == "var(--dark_text)" {
 					t.Errorf("%s: %s: %s: %s applies in the light theme", f, strings.Join(r.sels, ", "), prop, v)
 				}
 			}

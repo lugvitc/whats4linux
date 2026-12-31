@@ -141,14 +141,14 @@ func TestEmbeddedCSSBuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tok := range []string{
-		"@define-color accent #21c063;", "@define-color accent_light #1daa61;", "@define-color muted #8696a0;",
-		"@define-color panel_dark #161717;", "@define-color canvas_dark #1d1e1e;",
-		"@define-color sheet_dark #242525;", "@define-color dark_tertiary #2e2f2f;",
-		"@define-color light_secondary #f0f2f5;", "@define-color dark_bg @panel_dark;",
-		"@define-color dark_secondary @canvas_dark;", "@define-color sent_bg #d9fdd3;",
-		"@define-color sent_bg_dark #144d37;", "@define-color recv_bg #ffffff;",
-		"@define-color recv_bg_dark #242626;", "@define-color wallpaper #efeae2;",
-		"@define-color wallpaper_dark #161717;", "@define-color badge_text #0a1014;",
+		"--accent_dark: #21c063;", "--accent_light: #1daa61;", "--muted: #8696a0;",
+		"--panel_dark: #161717;", "--canvas_dark: #1d1e1e;",
+		"--sheet_dark: #242525;", "--dark_tertiary: #2e2f2f;",
+		"--light_secondary: #f0f2f5;", "--dark_bg: var(--panel_dark);",
+		"--dark_secondary: var(--canvas_dark);", "--sent_bg: #d9fdd3;",
+		"--sent_bg_dark: #144d37;", "--recv_bg: #ffffff;",
+		"--recv_bg_dark: #242626;", "--wallpaper: #efeae2;",
+		"--wallpaper_dark: #161717;", "--badge_text: #0a1014;",
 	} {
 		if !strings.Contains(got, tok) {
 			t.Errorf("base.css missing %q", tok)

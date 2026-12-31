@@ -135,8 +135,9 @@ func (p *suggestPopup) move(delta int) {
 	p.list.SelectRow(row)
 	// Keyboard focus stays in the composer, so GTK won't reveal the
 	// selection automatically when it wraps past either end.
-	a := row.Allocation()
-	p.scroll.VAdjustment().ClampPage(float64(a.Y()), float64(a.Y()+a.Height()))
+	if b, ok := row.ComputeBounds(p.list); ok {
+		p.scroll.VAdjustment().ClampPage(float64(b.Y()), float64(b.Y()+b.Height()))
+	}
 }
 
 func (p *suggestPopup) pick(i int) {

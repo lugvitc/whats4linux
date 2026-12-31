@@ -16,7 +16,7 @@
 }
 .dark .calls-banner { background-color: #10342a; }
 .calls-banner button.flat { padding: 0 6px; color: inherit; }
-.calls-accent { color: @action; }
+.calls-accent { color: var(--action); }
 .dark .calls-accent { color: var(--accent); }
 .calls-turn-on { font-weight: bold; }
 .calls-heading { margin: 23px 16px 12px; font-size: 16px; font-weight: 600; }
@@ -24,8 +24,8 @@
 .calls-name { font-size: 16px; }
 /* A row that is switched off ("Add favourite" without a call log) reads
    as secondary text: .chat-name would keep it the colour of a name. */
-.calls-name:disabled { color: @secondary; }
-.dark .calls-name:disabled { color: @secondary_dark; }
+.calls-name:disabled { color: var(--secondary); }
+.dark .calls-name:disabled { color: var(--secondary_dark); }
 /* The Chats row: 48 px avatar column 12 px in, 72 px high (.chat-row). */
 .calls-row { padding: 12px 12px; min-height: 48px; }
 
@@ -40,7 +40,7 @@
   background-color: #ffffff;
   min-width: 304px;
 }
-.dark .calls-card { background-color: @canvas_dark; }
+.dark .calls-card { background-color: var(--canvas_dark); }
 .calls-title { font-size: 22px; margin: 25px 0 9px; }
 .calls-card .calls-muted { line-height: 1.2; }
 .calls-action { min-width: 88px; }
@@ -56,7 +56,7 @@ button.calls-action-button, button.calls-green, .calls-plus, button.calls-digit 
   padding: 0;
 }
 .dark button.calls-action-button, .dark button.calls-digit { background: #343535; color: #fafafa; }
-button.calls-action-button { min-width: 60px; min-height: 48px; background: @panel; }
+button.calls-action-button { min-width: 60px; min-height: 48px; background: var(--panel); }
 button.calls-action-button:hover, button.calls-digit:hover { background: #d3d6d6; }
 .dark button.calls-action-button:not(.calls-green):hover, .dark button.calls-digit:hover { background: #464747; }
 button.calls-green, .dark button.calls-green, .calls-plus, .dark .calls-plus { background: var(--accent); color: var(--on-accent); }

@@ -17,11 +17,11 @@ button.gallery-tile {
   border: none;
   border-radius: 8px;
   box-shadow: none;
-  background-color: @divider;
+  background-color: var(--divider);
 }
 
 .dark button.gallery-tile {
-  background-color: @dark_tertiary;
+  background-color: var(--dark_tertiary);
 }
 
 button.gallery-tile:hover,
@@ -30,11 +30,11 @@ window:not(.quiet-focus) button.gallery-tile:focus-visible {
 }
 
 .gallery-tile-icon {
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .gallery-tile-icon {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .gallery-badge {
@@ -59,7 +59,7 @@ button.gallery-retry {
   min-height: 0;
   padding: 4px 14px;
   border-radius: 999px;
-  color: @action;
+  color: var(--action);
 }
 
 .dark button.gallery-retry {
@@ -69,11 +69,11 @@ button.gallery-retry {
 /* page */
 
 .gallery-page {
-  background-color: @panel;
+  background-color: var(--panel);
 }
 
 .dark .gallery-page {
-  background-color: @panel_dark;
+  background-color: var(--panel_dark);
 }
 
 .gallery-tabs {
@@ -89,11 +89,11 @@ button.gallery-retry {
   padding: 12px 0 8px 0;
   font-size: 13px;
   font-weight: 600;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .gallery-month {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 flowbox.gallery-grid > flowboxchild {
@@ -121,29 +121,29 @@ button.gallery-row {
 
 button.gallery-row:hover,
 button.gallery-row:focus-visible {
-  background-color: @hover;
+  background-color: var(--hover);
 }
 
 .dark button.gallery-row:hover,
 .dark button.gallery-row:focus-visible {
-  background-color: @dark_tertiary;
+  background-color: var(--dark_tertiary);
 }
 
 .gallery-row-lead {
   border-radius: 8px;
-  background-color: @divider;
+  background-color: var(--divider);
 }
 
 .dark .gallery-row-lead {
-  background-color: @dark_tertiary;
+  background-color: var(--dark_tertiary);
 }
 
 .gallery-row-icon {
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .gallery-row-icon {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .gallery-doc-badge {
@@ -174,29 +174,29 @@ button.gallery-row:focus-visible {
 
 .gallery-row-title {
   font-size: 15px;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .gallery-row-title {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .gallery-row-subtitle {
   font-size: 13px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .gallery-row-subtitle {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .gallery-row-body {
   font-size: 13px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .gallery-row-body {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 /* The grid fits its tiles to the list's width (galleryGridFit): rows add

@@ -10,9 +10,9 @@ button.pin-banner {
   min-width: 0;
   padding: 8px 16px;
   border: none;
-  border-bottom: 1px solid @divider;
+  border-bottom: 1px solid var(--divider);
   border-radius: 0;
-  background-color: @light_secondary;
+  background-color: var(--light_secondary);
   background-image: none;
   box-shadow: none;
   font-size: 14px;
@@ -25,15 +25,15 @@ button.pin-banner:hover {
 
 .dark button.pin-banner {
   border-bottom-color: rgba(255, 255, 255, 0.05);
-  background-color: @dark_bg;
+  background-color: var(--dark_bg);
 }
 
 .dark button.pin-banner:hover {
-  background-color: @dark_secondary;
+  background-color: var(--dark_secondary);
 }
 
 .pin-banner-icon {
-  color: @action;
+  color: var(--action);
 }
 
 .dark .pin-banner-icon {
@@ -41,20 +41,20 @@ button.pin-banner:hover {
 }
 
 .pin-banner-text {
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .pin-banner-text {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .pin-banner-count {
   font-size: 12px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .pin-banner-count {
-  color: @muted;
+  color: var(--muted);
 }
 
 /* ---------- "X pinned a message" notice (clickable pill) ---------- */
@@ -68,7 +68,7 @@ button.system-pill.pin-notice {
   background-color: rgba(255, 255, 255, 0.8);
   background-image: none;
   box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px -1px rgba(0, 0, 0, 0.1);
-  color: @secondary;
+  color: var(--secondary);
   font-size: 12px;
   font-weight: normal;
 }
@@ -79,7 +79,7 @@ button.system-pill.pin-notice:hover {
 
 .dark button.system-pill.pin-notice {
   background-color: rgba(255, 255, 255, 0.1);
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .dark button.system-pill.pin-notice:hover {

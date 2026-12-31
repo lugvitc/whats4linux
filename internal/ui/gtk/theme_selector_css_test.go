@@ -11,15 +11,15 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-// advTestDefineColors parses the @define-color values of an embedded CSS
-// file.
+// advTestDefineColors parses the :root color custom property values of an
+// embedded CSS file.
 func advTestDefineColors(t *testing.T, file string) map[string]string {
 	t.Helper()
 	data, err := cssFS.ReadFile("css/" + file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	re := regexp.MustCompile(`@define-color\s+([A-Za-z0-9_]+)\s+(#[0-9a-fA-F]+)\s*;`)
+	re := regexp.MustCompile(`--([A-Za-z0-9_]+)\s*:\s*(#[0-9a-fA-F]+)\s*;`)
 	out := map[string]string{}
 	for _, m := range re.FindAllStringSubmatch(string(data), -1) {
 		out[m[1]] = strings.ToLower(m[2])
@@ -84,9 +84,9 @@ func TestThemeSelDefaultsMatchCSS(t *testing.T) {
 	// The toggle and keycap defaults equal the T6 settings.css values.
 	data, _ := cssFS.ReadFile("css/settings.css")
 	css := string(data)
-	for scope, token := range map[string]string{"toggle bg": "accent_light", "toggle dark bg": "accent"} {
+	for scope, token := range map[string]string{"toggle bg": "accent_light", "toggle dark bg": "accent_dark"} {
 		if defs[token] == "" || d["Button"][scope] != defs[token] {
-			t.Errorf("%s = %q, base.css @%s = %q", scope, d["Button"][scope], token, defs[token])
+			t.Errorf("%s = %q, base.css --%s = %q", scope, d["Button"][scope], token, defs[token])
 		}
 	}
 	for _, v := range []string{d["Button"]["toggle closed"], d["Keyboard Shortcut"]["shortcut border"], d["Keyboard Shortcut"]["shortcut dark bg"], d["DropDown"]["dropdown dark bg"]} {

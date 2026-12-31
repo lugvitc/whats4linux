@@ -16,12 +16,12 @@ button.composer-emoji {
 
 button.composer-emoji:hover .composer-icon,
 button.composer-emoji:focus-visible .composer-icon {
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark button.composer-emoji:hover .composer-icon,
 .dark button.composer-emoji:focus-visible .composer-icon {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 /* ---------- popovers carrying the tray / reaction bar ---------- */
@@ -37,8 +37,8 @@ popover.reaction-popover > contents {
 /* The emoji-only reaction picker and the composer picker share a surface. */
 .emoji-tray,
 .picker-shell {
-  background-color: @recv_bg;
-  color: @primary;
+  background-color: var(--recv_bg);
+  color: var(--primary);
   border: 1px solid rgba(11, 20, 26, 0.10);
   border-radius: 18px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
@@ -49,8 +49,8 @@ popover.emoji-popover.motion-again > contents { animation: menu-open-again 160ms
 
 .dark .emoji-tray,
 .dark .picker-shell {
-  background-color: @recv_bg_dark;
-  color: @dark_text;
+  background-color: var(--recv_bg_dark);
+  color: var(--dark_text);
   border-color: rgba(255, 255, 255, 0.08);
 }
 
@@ -69,32 +69,32 @@ entry.emoji-search {
   padding: 0 14px;
   border: none;
   border-radius: 999px;
-  background: @light_secondary;
+  background: var(--light_secondary);
   box-shadow: none;
-  color: @primary;
+  color: var(--primary);
   caret-color: var(--accent);
   font-size: 14px;
 }
 
 .dark entry.emoji-search {
-  background: @hover_dark;
-  color: @dark_text;
+  background: var(--hover_dark);
+  color: var(--dark_text);
 }
 
 entry.emoji-search:focus-within {
-  box-shadow: inset 0 0 0 1px alpha(var(--accent), 0.75);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 75%, transparent);
   outline: none;
 }
 
 entry.emoji-search > text > placeholder,
 entry.emoji-search > image {
-  color: @secondary;
+  color: var(--secondary);
   opacity: 1;
 }
 
 .dark entry.emoji-search > text > placeholder,
 .dark entry.emoji-search > image {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 button.emoji-tone {
@@ -109,7 +109,7 @@ button.emoji-tone {
 
 button.emoji-tone:hover,
 button.emoji-tone:focus-visible {
-  background-color: alpha(currentColor, 0.09);
+  background-color: color-mix(in srgb, currentColor 9%, transparent);
 }
 
 button.emoji-tone.selected {
@@ -145,7 +145,7 @@ listview.emoji-grid > row {
 /* rows are drawn: the colour paints the label text and the hover /
  * cursor discs, the font is the label's */
 .emoji-row {
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .emoji-row {
@@ -161,14 +161,14 @@ listview.emoji-grid > row {
 label.emoji-empty,
 label.sticker-status,
 .sticker-pages {
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .emoji-row.emoji-label-row,
 .dark label.emoji-empty,
 .dark label.sticker-status,
 .dark .sticker-pages {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .emoji-row:focus-visible {
@@ -185,7 +185,7 @@ label.emoji-row-glyphs {
 
 .emoji-nav {
   padding: 0 12px 6px;
-  border-bottom: 1px solid alpha(currentColor, 0.09);
+  border-bottom: 1px solid color-mix(in srgb, currentColor 9%, transparent);
 }
 
 button.emoji-nav-tab,
@@ -196,14 +196,14 @@ button.picker-tab {
   background: none;
   border: none;
   box-shadow: none;
-  color: @secondary;
+  color: var(--secondary);
   border-radius: 999px;
   transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
 .dark button.emoji-nav-tab,
 .dark button.picker-tab {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 button.emoji-nav-tab {
@@ -212,7 +212,7 @@ button.emoji-nav-tab {
 
 button.emoji-nav-tab:hover,
 button.picker-tab:hover {
-  background-color: alpha(currentColor, 0.08);
+  background-color: color-mix(in srgb, currentColor 8%, transparent);
 }
 
 button.emoji-nav-tab:focus-visible,
@@ -225,14 +225,14 @@ button.emoji-tone:focus-visible {
 
 button.emoji-nav-tab.active,
 button.picker-tab.active {
-  color: @action;
-  background-color: alpha(var(--accent), 0.14);
+  color: var(--action);
+  background-color: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 .dark button.emoji-nav-tab.active,
 .dark button.picker-tab.active {
   color: var(--accent);
-  background-color: alpha(var(--accent), 0.15);
+  background-color: color-mix(in srgb, var(--accent) 15%, transparent);
 }
 
 /* ---------- reaction picker (.wa-reaction-picker) ---------- */
@@ -246,7 +246,7 @@ button.picker-tab.active {
 }
 
 .dark .reaction-bar {
-  background-color: alpha(@recv_bg_dark, 0.97);
+  background-color: color-mix(in srgb, var(--recv_bg_dark) 97%, transparent);
 }
 
 button.reaction-quick,
@@ -298,13 +298,13 @@ popover.reaction-popover.motion-again .reaction-bar > button:nth-child(7) { anim
 button.reaction-quick:hover,
 button.reaction-quick:focus-visible,
 button.reaction-quick.selected {
-  background-color: @dark_text;
+  background-color: var(--dark_text);
 }
 
 .dark button.reaction-quick:hover,
 .dark button.reaction-quick:focus-visible,
 .dark button.reaction-quick.selected {
-  background-color: @dark_tertiary;
+  background-color: var(--dark_tertiary);
 }
 
 button.reaction-quick:focus-visible,
@@ -315,12 +315,12 @@ button.reaction-more:focus-visible {
 
 button.reaction-more {
   background-color: #f0f2f5;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark button.reaction-more {
-  background-color: @dark_tertiary;
-  color: @dark_text;
+  background-color: var(--dark_tertiary);
+  color: var(--dark_text);
 }
 
 /* ---------- hover quick-react button beside the bubble ---------- */
@@ -338,7 +338,7 @@ button.quick-react {
   border: none;
   border-radius: 9999px;
   background: #ffffff;
-  color: @secondary;
+  color: var(--secondary);
   box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px -1px rgba(0, 0, 0, 0.1);
 }
 
@@ -346,25 +346,25 @@ button.quick-react {
   background: #242525;
   color: #afb2b4;
 }
-button.quick-react:hover { color: @primary; }
+button.quick-react:hover { color: var(--primary); }
 .dark button.quick-react:hover { color: white; }
 
 /* Composer picker and sticker library */
 .picker-tabs {
   padding: 8px 12px;
-  border-top: 1px solid @divider;
+  border-top: 1px solid var(--divider);
 }
 
-.dark .picker-tabs { border-color: @divider_dark; }
+.dark .picker-tabs { border-color: var(--divider_dark); }
 button.folder-chip.picker-mode { padding: 0 18px; min-height: 34px; border-radius: 18px; }
 
 .sticker-tools {
   padding: 12px 14px 10px;
   margin-bottom: 6px;
-  border-bottom: 1px solid @divider;
+  border-bottom: 1px solid var(--divider);
 }
 
-.dark .sticker-tools { border-color: @divider_dark; }
+.dark .sticker-tools { border-color: var(--divider_dark); }
 .picker-shell.compact .sticker-tools { padding: 10px 8px; }
 .picker-shell.compact button.folder-chip { padding: 0 7px; font-size: 13px; }
 
@@ -377,7 +377,7 @@ button.folder-chip.picker-mode { padding: 0 18px; min-height: 34px; border-radiu
 
 .sticker-tools > button.sticker-add:hover { background-color: var(--accent-hover); }
 .sticker-tools > button.sticker-add:focus-visible { outline-color: var(--on-accent); outline-offset: -4px; }
-.sticker-empty { color: @action; margin: 0 18px; }
+.sticker-empty { color: var(--action); margin: 0 18px; }
 .dark .sticker-empty { color: var(--accent); }
 label.sticker-status { font-size: 14px; }
 
@@ -390,11 +390,11 @@ label.sticker-status { font-size: 14px; }
 .sticker-pages button.picker-tab {
   min-width: 30px;
   min-height: 30px;
-  background-color: @hover;
+  background-color: var(--hover);
 }
 
-.dark .sticker-pages button.picker-tab { background-color: @hover_dark; }
-.sticker-pages button.picker-tab:hover { background-color: alpha(var(--accent), 0.2); }
+.dark .sticker-pages button.picker-tab { background-color: var(--hover_dark); }
+.sticker-pages button.picker-tab:hover { background-color: color-mix(in srgb, var(--accent) 20%, transparent); }
 .sticker-pages button:disabled { opacity: 0.4; }
 button.picker-tab.sticker-tile { border-radius: 12px; }
 .sticker-preview { margin: 4px; }
@@ -402,25 +402,25 @@ button.picker-tab.sticker-tile { border-radius: 12px; }
 button.picker-tab.sticker-unavailable:disabled,
 button.picker-tab.sticker-unavailable:disabled > image {
   opacity: 1;
-  color: @secondary;
+  color: var(--secondary);
   -gtk-icon-filter: none;
   -gtk-icon-size: 22px;
 }
 
-.dark button.picker-tab.sticker-unavailable:disabled > image { color: @secondary_dark; }
+.dark button.picker-tab.sticker-unavailable:disabled > image { color: var(--secondary_dark); }
 
 button.picker-tab.sticker-star {
   min-height: 24px;
   min-width: 24px;
   margin: 2px;
   border-radius: 50%;
-  background-color: alpha(@recv_bg, 0.95);
+  background-color: color-mix(in srgb, var(--recv_bg) 95%, transparent);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
   opacity: 0;
 }
 
 .dark button.picker-tab.sticker-star {
-  background-color: alpha(@dark_tertiary, 0.95);
+  background-color: color-mix(in srgb, var(--dark_tertiary) 95%, transparent);
 }
 
 .sticker-cell:hover button.sticker-star,

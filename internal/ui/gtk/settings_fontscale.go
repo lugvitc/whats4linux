@@ -258,7 +258,7 @@ func scalePxTo(value string, percent int, round pxRounding) (string, bool) {
 type cssRule struct{ selector, body string }
 
 // cssRules splits comment-free CSS into its top-level style rules;
-// statements ("@define-color …;") and at-rule blocks are skipped.
+// at-rule statements and at-rule blocks are skipped.
 func cssRules(css string) []cssRule {
 	var out []cssRule
 	start := 0

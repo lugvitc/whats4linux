@@ -10,11 +10,11 @@
 
 .contact-share-empty {
   font-size: 14px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .contact-share-empty {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 listview.contact-share-list,
@@ -28,7 +28,7 @@ listview.contact-share-list > row {
 }
 
 listview.contact-share-list > row:hover {
-  background-color: @hover;
+  background-color: var(--hover);
 }
 
 .dark listview.contact-share-list > row:hover {
@@ -51,20 +51,20 @@ listview.contact-share-list:disabled {
 
 .contact-share-name {
   font-size: 16px;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .contact-share-name {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .contact-share-phone {
   font-size: 13px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .contact-share-phone {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 /* ---------- card ---------- */
@@ -106,7 +106,7 @@ button.contact-card-copy {
   background: none;
   background-image: none;
   box-shadow: none;
-  color: @action;
+  color: var(--action);
 }
 
 .dark button.contact-card-copy {

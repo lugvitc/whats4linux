@@ -7,7 +7,7 @@
 .chat-header {
   min-height: 40px;
   padding: 12px 16px 12px 12px;
-  background-color: @light_secondary;
+  background-color: var(--light_secondary);
   border-bottom: 1px solid #d1d5db;
 }
 
@@ -32,7 +32,7 @@
 }
 
 .dark .chat-subtitle {
-  color: @muted;
+  color: var(--muted);
 }
 
 .header-icon {
@@ -63,7 +63,7 @@
 }
 
 .dark .history-sync {
-  background-color: @dark_secondary;
+  background-color: var(--dark_secondary);
   border-bottom-color: rgba(255, 255, 255, 0.05);
 }
 
@@ -73,7 +73,7 @@
 }
 
 .dark .history-sync-label {
-  color: @muted;
+  color: var(--muted);
 }
 
 .history-sync-bar trough {
@@ -95,24 +95,24 @@
 /* ---------- wallpaper (style.css .chat-wallpaper + ::after) ---------- */
 
 .chat-wallpaper {
-  background-color: @wallpaper;
+  background-color: var(--wallpaper);
 }
 
 .dark .chat-wallpaper {
-  background-color: @wallpaper_dark;
+  background-color: var(--wallpaper_dark);
 }
 
 /* The generated tiles already include the wallpaper color and 7.5% tint.
  * Keep this layer opaque so Cairo can paint it directly while scrolling. */
 .chat-wallpaper-tile {
-  background-color: @wallpaper;
+  background-color: var(--wallpaper);
   background-image: url("@ASSETS@/bg-chat-tile.png");
   background-size: 550px 999px;
   background-repeat: repeat;
 }
 
 .dark .chat-wallpaper-tile {
-  background-color: @wallpaper_dark;
+  background-color: var(--wallpaper_dark);
   background-image: url("@ASSETS@/bg-chat-tile-dark.png");
 }
 
@@ -197,7 +197,7 @@ listview.message-list > row:selected {
 }
 
 .date-pill {
-  background-color: @recv_bg;
+  background-color: var(--recv_bg);
   color: #54656f;
   font-size: 12px;
   font-weight: 500;
@@ -240,19 +240,19 @@ listview.message-list > row:selected {
 }
 
 .bubble.out {
-  background-color: @sent_bg;
+  background-color: var(--sent_bg);
 }
 
 .dark .bubble.out {
-  background-color: @sent_bg_dark;
+  background-color: var(--sent_bg_dark);
 }
 
 .bubble.in {
-  background-color: @recv_bg;
+  background-color: var(--recv_bg);
 }
 
 .dark .bubble.in {
-  background-color: @recv_bg_dark;
+  background-color: var(--recv_bg_dark);
 }
 
 /* Only the first message in a sender run joins the tail. */
@@ -260,17 +260,17 @@ listview.message-list > row:selected {
 .bubble.out.tailed { border-top-right-radius: 0; }
 
 .bubble.in ~ .bubble-tail {
-  color: @recv_bg;
+  color: var(--recv_bg);
   transform: translateX(-8px);
 }
 
 .bubble.out ~ .bubble-tail {
-  color: @sent_bg;
+  color: var(--sent_bg);
   transform: translateX(8px) scaleX(-1);
 }
 
-.dark .bubble.in ~ .bubble-tail { color: @recv_bg_dark; }
-.dark .bubble.out ~ .bubble-tail { color: @sent_bg_dark; }
+.dark .bubble.in ~ .bubble-tail { color: var(--recv_bg_dark); }
+.dark .bubble.out ~ .bubble-tail { color: var(--sent_bg_dark); }
 
 .bubble-sender {
   font-size: 12px;
@@ -342,8 +342,8 @@ listview.message-list > row:selected {
 }
 
 /* Delivery ticks: gray for sent/delivered, blue once read. */
-.chat-call-icon { color: @secondary; }
-.dark .chat-call-icon { color: @secondary_dark; }
+.chat-call-icon { color: var(--secondary); }
+.dark .chat-call-icon { color: var(--secondary_dark); }
 .chat-call-icon.missed { color: #f15b6c; }
 .msg-ticks {
   color: #667781;
@@ -404,20 +404,20 @@ button.composer-action:hover { background-color: rgba(0,0,0,0.07); }
 .voice-recording-bar { min-height: 48px; }
 .voice-recording-bar menubutton.voice-source { margin: 4px 0; }
 .voice-recording-bar menubutton.voice-source > button {
-  border: 1px solid @divider;
+  border: 1px solid var(--divider);
   border-radius: 9999px;
   padding: 0 7px;
   min-height: 28px;
   font-size: 12px;
-  color: @primary;
-  background: @panel;
+  color: var(--primary);
+  background: var(--panel);
   box-shadow: none;
 }
-.dark .voice-recording-bar menubutton.voice-source > button { border-color: @divider_dark; color: @dark_text; background: @sheet_dark; }
-.voice-recording-bar menubutton.voice-source > button:hover { background: @hover; }
-.dark .voice-recording-bar menubutton.voice-source > button:hover { background: @hover_dark; }
-.voice-recording-bar button.voice-recording-mic { color: @destructive; }
-.dark .voice-recording-bar button.voice-recording-mic { color: @destructive_dark; }
+.dark .voice-recording-bar menubutton.voice-source > button { border-color: var(--divider_dark); color: var(--dark_text); background: var(--sheet_dark); }
+.voice-recording-bar menubutton.voice-source > button:hover { background: var(--hover); }
+.dark .voice-recording-bar menubutton.voice-source > button:hover { background: var(--hover_dark); }
+.voice-recording-bar button.voice-recording-mic { color: var(--destructive); }
+.dark .voice-recording-bar button.voice-recording-mic { color: var(--destructive_dark); }
 popover.voice-source-popover > contents { padding: 6px; }
 .voice-source-panel { min-width: 250px; }
 /* A row of the app's menus (message-features-menu.css); a line of text
@@ -429,20 +429,20 @@ popover.voice-source-popover > contents { padding: 6px; }
   border-radius: 10px;
   font-size: 14px;
   font-weight: normal;
-  color: @primary;
+  color: var(--primary);
   background: transparent;
   box-shadow: none;
 }
-.dark .voice-source-popover button.voice-source-row { color: @dark_text; }
+.dark .voice-source-popover button.voice-source-row { color: var(--dark_text); }
 .voice-source-list > label { padding: 10px 15px; font-size: 14px; }
-.voice-source-popover button.voice-source-row:hover { background: @hover; }
-.dark .voice-source-popover button.voice-source-row:hover { background: @hover_dark; }
-.voice-source-popover button.voice-source-row.active { background: @hover; color: @action; }
-.dark .voice-source-popover button.voice-source-row.active { background: @hover_dark; color: var(--accent); }
-.voice-source-icon { color: @secondary; }
-.dark .voice-source-icon { color: @secondary_dark; }
+.voice-source-popover button.voice-source-row:hover { background: var(--hover); }
+.dark .voice-source-popover button.voice-source-row:hover { background: var(--hover_dark); }
+.voice-source-popover button.voice-source-row.active { background: var(--hover); color: var(--action); }
+.dark .voice-source-popover button.voice-source-row.active { background: var(--hover_dark); color: var(--accent); }
+.voice-source-icon { color: var(--secondary); }
+.dark .voice-source-icon { color: var(--secondary_dark); }
 .voice-source-row.active .voice-source-icon,
-.voice-source-check { color: @action; }
+.voice-source-check { color: var(--action); }
 .dark .voice-source-row.active .voice-source-icon,
 .dark .voice-source-check { color: var(--accent); }
 
@@ -510,7 +510,7 @@ button.send-button:disabled {
 }
 
 .dark button.send-button:disabled {
-  background-color: @recv_bg_dark;
+  background-color: var(--recv_bg_dark);
   color: #909b99;
 }
 
@@ -524,15 +524,15 @@ popover.mention-popup > contents {
   padding: 5px;
   border-radius: 16px;
   border: 1px solid rgba(11, 20, 26, 0.10);
-  background: @recv_bg;
+  background: var(--recv_bg);
   color: #111b21;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
 }
 
 .dark popover.mention-popup > contents {
-  background: @recv_bg_dark;
+  background: var(--recv_bg_dark);
   border-color: rgba(255, 255, 255, 0.08);
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 list.mention-list {
@@ -550,11 +550,11 @@ list.mention-list > row {
 }
 
 list.mention-list > row:hover {
-  background-color: alpha(currentColor, 0.07);
+  background-color: color-mix(in srgb, currentColor 7%, transparent);
 }
 
 list.mention-list > row:selected {
-  background-color: alpha(var(--accent), 0.12);
+  background-color: color-mix(in srgb, var(--accent) 12%, transparent);
   color: inherit;
 }
 
@@ -565,7 +565,7 @@ list.mention-list > row:selected {
 }
 
 .dark .mention-name {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .mention-number {
@@ -603,50 +603,50 @@ button.return-latest {
   border: none;
   background: #ffffff;
   color: #54656f;
-  box-shadow: 0 1px 3px alpha(black, 0.25);
+  box-shadow: 0 1px 3px color-mix(in srgb, black 25%, transparent);
   transition: background-color 120ms ease-out, box-shadow 120ms ease-out, transform 120ms ease-out;
 }
 
 button.return-latest:hover {
-  background: @light_secondary;
-  box-shadow: 0 2px 6px alpha(black, 0.3);
+  background: var(--light_secondary);
+  box-shadow: 0 2px 6px color-mix(in srgb, black 30%, transparent);
 }
 
 button.return-latest:active { transform: scale(0.96); }
 
 .dark button.return-latest {
-  background: @dark_tertiary;
-  color: @dark_text;
+  background: var(--dark_tertiary);
+  color: var(--dark_text);
 }
 
 .dark button.return-latest:hover {
-  background: shade(@dark_tertiary, 1.2);
-  box-shadow: 0 2px 6px alpha(black, 0.45);
+  background: color-mix(in srgb, var(--dark_tertiary) 95%, white 5%);
+  box-shadow: 0 2px 6px color-mix(in srgb, black 45%, transparent);
 }
 
 .typing-bubble { margin: 5px 12px 8px; }
 .typing-stack > * {
   border-radius: 50%;
-  box-shadow: 0 0 0 1.5px @wallpaper;
+  box-shadow: 0 0 0 1.5px var(--wallpaper);
 }
-.dark .typing-stack > * { box-shadow: 0 0 0 1.5px @wallpaper_dark; }
+.dark .typing-stack > * { box-shadow: 0 0 0 1.5px var(--wallpaper_dark); }
 .typing-stack > label {
-  background-color: @recv_bg;
-  color: @secondary;
+  background-color: var(--recv_bg);
+  color: var(--secondary);
   font-size: 11px;
   font-weight: 600;
 }
 .dark .typing-stack > label {
-  background-color: @recv_bg_dark;
-  color: @dark_text;
+  background-color: var(--recv_bg_dark);
+  color: var(--dark_text);
 }
 .typing-dots {
-  background-color: @recv_bg;
+  background-color: var(--recv_bg);
   border-radius: 2px 9px 9px 9px;
   padding: 13px 9px;
   box-shadow: 0 1px 1px rgba(0,0,0,0.12);
 }
-.dark .typing-dots { background-color: @recv_bg_dark; }
+.dark .typing-dots { background-color: var(--recv_bg_dark); }
 
 revealer.floating .typing-dots {
   box-shadow: 0 2px 5px rgba(0,0,0,0.32), 0 0 1px rgba(0,0,0,0.18);

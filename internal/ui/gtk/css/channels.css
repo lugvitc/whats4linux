@@ -4,8 +4,8 @@
 .sidebar-header.channel-header.finding .sidebar-title { font-size: 16px; }
 .channel-header.finding .sidebar-title { margin-left: 2px; }
 .channel-welcome {
-  background: @panel;
-  color: @primary;
+  background: var(--panel);
+  color: var(--primary);
   padding: 18px;
 }
 .dark .channel-welcome { background: #161717; color: #fafafa; }
@@ -13,7 +13,7 @@
 .dark .channel-hero-icon { color: #444545; }
 .channel-hero-title { font-size: 32px; font-weight: 400; margin-bottom: 12px; }
 .channel-hero-copy {
-  color: @secondary;
+  color: var(--secondary);
   font-size: 16px;
   line-height: 1.2;
 }
@@ -45,7 +45,7 @@ button.channel-menu-item {
 .channel-suggestion:hover, button.channel-menu-item:hover { background: rgba(0,0,0,0.05); }
 .dark .channel-suggestion:hover, .dark button.channel-menu-item:hover { background: rgba(255,255,255,0.06); }
 .channel-suggest-title {
-  color: @secondary;
+  color: var(--secondary);
   font-size: 14px;
   font-weight: 500;
   margin: 20px 20px 10px;
@@ -65,7 +65,7 @@ button.channel-follow {
 .dark button.channel-follow { color: #d9fdd3; background: #103529; }
 button.channel-follow:hover { background: #bff1bf; }
 .dark button.channel-follow:hover { background: #17513e; }
-button.channel-follow.following { background: transparent; border: 1px solid alpha(currentColor, 0.22); }
+button.channel-follow.following { background: transparent; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); }
 button.channel-explore { margin: 16px 0 32px; }
 .channel-verified { color: #009de2; }
 .channel-section {
@@ -79,17 +79,17 @@ button.channel-link {
   min-height: 32px;
   font-size: 14px;
   font-weight: 500;
-  color: @action;
+  color: var(--action);
   padding: 0 10px;
   border-radius: 18px;
 }
 .dark button.channel-link { color: var(--accent); }
-button.channel-link:hover { background: alpha(var(--accent),0.08); }
-.channel-filters { padding: 0 16px 8px; border-bottom: 1px solid alpha(currentColor,0.09); }
+button.channel-link:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.channel-filters { padding: 0 16px 8px; border-bottom: 1px solid color-mix(in srgb, currentColor 9%, transparent); }
 .channel-spinner { min-width: 34px; min-height: 34px; margin: 32px; color: var(--accent); }
 .channel-dialog {
-  background: @panel;
-  color: @primary;
+  background: var(--panel);
+  color: var(--primary);
   border-radius: 18px;
   box-shadow: 0 8px 32px rgba(0,0,0,0.25);
   padding: 20px;
@@ -98,14 +98,14 @@ button.channel-link:hover { background: alpha(var(--accent),0.08); }
 .channel-dialog.channel-create { padding: 22px 30px; }
 .dark .channel-dialog.channel-create { background: #1e1f1f; }
 .channel-dialog-title { font-size: 20px; font-weight: 500; }
-.channel-intro-icon { color: @action; margin-left: 6px; }
+.channel-intro-icon { color: var(--action); margin-left: 6px; }
 .dark .channel-intro-icon { color: #00a884; }
 .channel-illustration { color: #25d366; }
 .channel-wave { color: #116f48; }
 .dark .channel-wave { color: #dbffdb; }
 .channel-regions { background: transparent; }
 .channel-regions > row { padding: 0; border-radius: 12px; }
-.channel-regions > row.current { background-color: alpha(currentColor,0.1); }
+.channel-regions > row.current { background-color: color-mix(in srgb, currentColor 10%, transparent); }
 .channel-country { min-height: 72px; padding: 0 22px; }
 checkbutton.region-radio radio { border-radius: 99px; border: 2px solid #787c7e; background: transparent; }
 checkbutton.region-radio radio:checked { border-color: var(--accent); color: var(--accent); }
@@ -113,7 +113,7 @@ checkbutton.region-radio radio:checked { border-color: var(--accent); color: var
 .channel-create button.tab-action { min-height: 40px; min-width: 104px; padding: 0 10px; }
 .channel-create .chat-preview { line-height: 1.2; }
 .channel-create > box:last-child { margin-top: 12px; }
-.channel-suggestion.selected { background: alpha(currentColor,0.1); }
+.channel-suggestion.selected { background: color-mix(in srgb, currentColor 10%, transparent); }
 button.channel-header-follow {
   padding: 0 16px;
   min-width: 58px;
@@ -128,33 +128,33 @@ button.channel-header-follow {
 }
 button.channel-header-follow:hover { background: #25d366; }
 .channel-privacy {
-  background: @panel;
+  background: var(--panel);
   padding: 8px 12px 8px 44px;
-  color: @secondary;
+  color: var(--secondary);
   font-size: 14px;
 }
 .dark .channel-privacy { background: #1e1f1f; color: #aaa; }
 
 /* Channel owners */
 .channel-advisory {
-  background: @panel;
-  color: @primary;
+  background: var(--panel);
+  color: var(--primary);
   font-size: 14px;
   padding: 10px 16px;
-  border-top: 1px solid @divider;
+  border-top: 1px solid var(--divider);
 }
 .dark .channel-advisory {
-  background: @panel_dark;
-  color: @dark_text;
-  border-top-color: @divider_dark;
+  background: var(--panel_dark);
+  color: var(--dark_text);
+  border-top-color: var(--divider_dark);
 }
 .channel-advisory-label { line-height: 1.18; }
 .channel-advisory-label link { color: var(--accent); font-weight: 500; text-decoration-line: none; }
 .channel-start { padding: 16px 12px; }
 .channel-start .date-pill { font-size: 12px; }
 .channel-created, button.channel-public, .channel-growth {
-  background: @panel;
-  color: @secondary;
+  background: var(--panel);
+  color: var(--secondary);
   font-size: 12px;
   border-radius: 8px;
   padding: 7px 12px;
@@ -172,14 +172,14 @@ button.channel-public { font-weight: 600; }
   font-size: 14px;
   line-height: 1.2;
 }
-.channel-grow-title { color: @primary; font-weight: 500; margin: 2px 0; }
-.dark .channel-grow-title { color: @dark_text; }
+.channel-grow-title { color: var(--primary); font-weight: 500; margin: 2px 0; }
+.dark .channel-grow-title { color: var(--dark_text); }
 .channel-grow-copy { margin-bottom: 8px; }
 button.channel-camera {
   background: #252441;
   color: #ab95ff;
   border-radius: 999px;
-  border: 1px solid alpha(currentColor, .12);
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
   padding: 0;
   box-shadow: none;
 }
@@ -192,21 +192,21 @@ button.channel-pill {
   font-size: 14px;
   font-weight: 500;
   background: transparent;
-  color: @action;
-  border: 1px solid @divider;
+  color: var(--action);
+  border: 1px solid var(--divider);
   border-radius: 22px;
   min-height: 38px;
   padding: 0 21px;
   box-shadow: none;
 }
 .dark button.channel-pill { color: var(--accent); border-color: #393a3a; }
-button.channel-pill:hover { background: alpha(var(--accent), .12); }
+button.channel-pill:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .channel-link-panel { padding: 16px 18px; }
-.channel-link-card { padding: 10px; background: @hover; border-radius: 12px; }
-.dark .channel-link-card { background: @sheet_dark; }
+.channel-link-card { padding: 10px; background: var(--hover); border-radius: 12px; }
+.dark .channel-link-card { background: var(--sheet_dark); }
 .channel-link-copy { margin: 20px 12px; font-size: 14px; }
-.channel-setting-label { margin-bottom: 16px; font-size: 16px; color: @secondary; }
-.dark .channel-setting-label { color: @secondary_dark; }
+.channel-setting-label { margin-bottom: 16px; font-size: 16px; color: var(--secondary); }
+.dark .channel-setting-label { color: var(--secondary_dark); }
 button.channel-setting {
   background: transparent;
   min-height: 72px;
@@ -218,11 +218,11 @@ button.channel-setting {
   font-size: 14px;
   font-weight: 400;
 }
-button.channel-setting:hover { background: alpha(currentColor, .07); }
+button.channel-setting:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
 
 /* Channel info */
 .channel-profile { padding: 32px 20px 12px; }
-.dark .channel-profile { background: @panel_dark; }
+.dark .channel-profile { background: var(--panel_dark); }
 .channel-profile .info-name { font-size: 24px; font-weight: 400; }
 .channel-profile .info-subtitle, .channel-profile .info-muted { font-size: 16px; }
 .channel-shortcuts { margin: 24px 0 32px; }
@@ -233,16 +233,16 @@ button.channel-shortcut {
   border: none;
   border-radius: 24px;
   box-shadow: none;
-  color: @primary;
-  background: @hover;
+  color: var(--primary);
+  background: var(--hover);
 }
-.dark button.channel-shortcut { background: #2e2e2e; color: @dark_text; }
+.dark button.channel-shortcut { background: #2e2e2e; color: var(--dark_text); }
 button.channel-shortcut:hover { filter: brightness(1.2); }
 .channel-shortcut-label { font-size: 12px; }
-.channel-empty-description { color: @action; }
+.channel-empty-description { color: var(--action); }
 .dark .channel-empty-description { color: var(--accent); }
 .channel-insight {
-  border: 1px solid @divider;
+  border: 1px solid var(--divider);
   border-radius: 16px;
   padding: 16px;
 }

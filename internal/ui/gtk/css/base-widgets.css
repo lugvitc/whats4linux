@@ -9,7 +9,7 @@ check,
 radio {
   min-width: 16px;
   min-height: 16px;
-  border: 2px solid @muted;
+  border: 2px solid var(--muted);
   background: none;
   box-shadow: none;
 }
