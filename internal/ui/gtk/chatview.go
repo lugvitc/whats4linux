@@ -793,6 +793,9 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 	switch upd {
 	case updReset:
 		v.stopReveal()
+		// A visible report queued for the previous chat must not fire
+		// against this chat's (just-cleared) rows.
+		v.stopVisibleReport()
 		v.resetUserScroll()
 		v.settled = false
 		v.pagingHeld = false
