@@ -31,16 +31,16 @@ func wantAnswer(t *testing.T, what string, done <-chan error, want error) {
 func TestFakeScreenTakesTheCamerasPlace(t *testing.T) {
 	b := activeCall(t, 5*time.Millisecond, true, nil)
 	callUntil(t, b, func(c model.Call) bool { return c.CameraOn })
-	if err := b.SetCallScreen(true); err != nil {
+	if err := b.SetCallScreen("", true); err != nil {
 		t.Fatal(err)
 	}
 	if c := callUntil(t, b, shares); c.CameraOn || c.CameraError {
 		t.Errorf("shared: %+v", c)
 	}
-	if err := b.SetCallScreen(true); err != nil { // already
+	if err := b.SetCallScreen("", true); err != nil { // already
 		t.Error(err)
 	}
-	if err := b.SetCallCamera(true); err != errScreenShared {
+	if err := b.SetCallCamera("", true); err != errScreenShared {
 		t.Errorf("camera: %v", err)
 	}
 	b.SimulateScreenEnded()
@@ -49,13 +49,13 @@ func TestFakeScreenTakesTheCamerasPlace(t *testing.T) {
 	}
 	b.SimulateScreenEnded() // nothing to end
 
-	if err := b.ShareWholeScreen(); err != nil {
+	if err := b.ShareWholeScreen(""); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SetCallCamera(false); err != nil {
+	if err := b.SetCallCamera("", false); err != nil {
 		t.Error(err)
 	}
-	if err := b.SetCallScreen(false); err != nil {
+	if err := b.SetCallScreen("", false); err != nil {
 		t.Error(err)
 	}
 	if c := b.CurrentCall(); c.Sharing || c.CameraOn {
@@ -68,28 +68,28 @@ func TestFakeScreenTakesTheCamerasPlace(t *testing.T) {
 
 func TestFakeScreenErrors(t *testing.T) {
 	b := newTB(t, Options{Scenario: "m6", StatusStep: 5 * time.Millisecond})
-	if err := b.SetCallScreen(true); !errors.Is(err, model.ErrNotAllowed) || errors.Is(err, model.ErrScreenCancelled) {
+	if err := b.SetCallScreen("", true); !errors.Is(err, model.ErrNotAllowed) || errors.Is(err, model.ErrScreenCancelled) {
 		t.Errorf("without a call: %v", err)
 	}
 	b = activeCall(t, 5*time.Millisecond, false, func(b *Backend) { b.SimulateScreenRefused(true); b.SimulateSwitchDeclined(true) })
-	if err := b.SetCallScreen(true); !errors.Is(err, model.ErrScreenCancelled) {
+	if err := b.SetCallScreen("", true); !errors.Is(err, model.ErrScreenCancelled) {
 		t.Errorf("nothing picked: %v", err)
 	}
 	b.SimulateScreenRefused(false)
-	if err := b.SetCallScreen(true); err != errSwitchDeclined {
+	if err := b.SetCallScreen("", true); err != errSwitchDeclined {
 		t.Errorf("the peer wants no video: %v", err)
 	}
 	b.SimulateSwitchDeclined(false)
 	b.SimulateScreenError(model.ErrScreenPlugin)
-	if err := b.SetCallScreen(true); err != model.ErrScreenPlugin {
+	if err := b.SetCallScreen("", true); err != model.ErrScreenPlugin {
 		t.Errorf("no plugin: %v", err)
 	}
 	b.SimulateScreenError(nil)
 	b.SimulateNoScreenDialog(true)
-	if err := b.SetCallScreen(true); err != model.ErrAskForScreen {
+	if err := b.SetCallScreen("", true); err != model.ErrAskForScreen {
 		t.Errorf("no dialog: %v", err)
 	}
-	if err := b.ShareWholeScreen(); err != nil {
+	if err := b.ShareWholeScreen(""); err != nil {
 		t.Errorf("agreed: %v", err)
 	}
 	if c := b.CurrentCall(); !c.Sharing || !c.Video {
@@ -98,7 +98,7 @@ func TestFakeScreenErrors(t *testing.T) {
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SetCallScreen(false); err != ErrClosed {
+	if err := b.SetCallScreen("", false); err != ErrClosed {
 		t.Errorf("closed: %v", err)
 	}
 	b.SimulateScreenShare("", true)
@@ -126,24 +126,24 @@ func TestFakeScreenCalledOff(t *testing.T) {
 		return b
 	}
 	b := slow(false)
-	first := later(func() error { return b.SetCallScreen(true) })
+	first := later(func() error { return b.SetCallScreen("", true) })
 	dialogOpen(b)
-	second := later(func() error { return b.SetCallScreen(true) })
+	second := later(func() error { return b.SetCallScreen("", true) })
 	time.Sleep(10 * time.Millisecond)
-	if err := b.SetCallScreen(false); err != nil {
+	if err := b.SetCallScreen("", false); err != nil {
 		t.Fatal(err)
 	}
 	wantAnswer(t, "stopped", first, model.ErrScreenCancelled)
 	wantAnswer(t, "stopped", second, model.ErrScreenCancelled)
-	first = later(func() error { return b.SetCallScreen(true) })
+	first = later(func() error { return b.SetCallScreen("", true) })
 	dialogOpen(b)
-	if err := b.HangUp(); err != nil {
+	if err := b.HangUp(""); err != nil {
 		t.Fatal(err)
 	}
 	wantAnswer(t, "the call ended", first, errCallOver)
 
 	b = slow(false)
-	first = later(func() error { return b.SetCallScreen(true) })
+	first = later(func() error { return b.SetCallScreen("", true) })
 	dialogOpen(b)
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
@@ -153,9 +153,9 @@ func TestFakeScreenCalledOff(t *testing.T) {
 
 func TestFakeScreenPickedTooLate(t *testing.T) {
 	b := activeCall(t, 40*time.Millisecond, false, nil)
-	first := later(func() error { return b.SetCallScreen(true) })
+	first := later(func() error { return b.SetCallScreen("", true) })
 	dialogOpen(b)
-	_ = b.SetCallScreen(false)
+	_ = b.SetCallScreen("", false)
 	<-first
 	time.Sleep(80 * time.Millisecond)
 	if b.CurrentCall().Sharing {
@@ -172,10 +172,10 @@ func TestFakeOthersShare(t *testing.T) {
 	b.SimulateScreenShare("", false)
 	callUntil(t, b, func(c model.Call) bool { return !c.PeerSharing })
 	b.SimulateScreenShare("", true)
-	if err := b.SetCallScreen(true); err != nil {
+	if err := b.SetCallScreen("", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.HangUp(); err != nil {
+	if err := b.HangUp(""); err != nil {
 		t.Fatal(err)
 	}
 	if c := callUntil(t, b, inState(model.CallStateEnded)); c.PeerSharing || c.Sharing {
@@ -200,7 +200,7 @@ func TestFakeScreensInAGroupCall(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := callUntil(t, b, inState(model.CallStateActive))
-		if err := b.SetCallScreen(true); video != (err == nil) || !video && !errors.Is(err, model.ErrUnsupported) {
+		if err := b.SetCallScreen("", true); video != (err == nil) || !video && !errors.Is(err, model.ErrUnsupported) {
 			t.Fatalf("video %v: %v", video, err)
 		}
 		id := c.Group.People[0].ID

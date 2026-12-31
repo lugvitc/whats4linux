@@ -133,7 +133,7 @@ func (s *screenTestSeams) set(fn func()) { s.mu.Lock(); fn(); s.mu.Unlock() }
 
 func setScreen(m *Manager, on bool) <-chan error {
 	done := make(chan error, 1)
-	go func() { done <- m.SetScreen(on, false) }()
+	go func() { done <- m.SetScreen("", on, false) }()
 	return done
 }
 
@@ -186,10 +186,10 @@ func TestShareReplacesCamera(t *testing.T) {
 	s.voipTestSeams.mu.Unlock()
 	s.wantWire(t, "share 1")
 
-	if err := m.SetScreen(true, false); err != nil || s.questions() != 1 {
+	if err := m.SetScreen("", true, false); err != nil || s.questions() != 1 {
 		t.Errorf("sharing what is shared: %v, %d questions", err, s.questions())
 	}
-	if err := m.SetScreen(false, false); err != nil {
+	if err := m.SetScreen("", false, false); err != nil {
 		t.Fatal(err)
 	}
 	if !src.cam.isClosed() {
@@ -203,7 +203,7 @@ func TestShareReplacesCamera(t *testing.T) {
 
 	// The numbers go on in the same call.
 	screenTestShared(t, s, m)
-	if err := m.SetScreen(false, false); err != nil {
+	if err := m.SetScreen("", false, false); err != nil {
 		t.Fatal(err)
 	}
 	s.wantWire(t, "share 1", "unshare 2", "share 3", "unshare 4")
@@ -212,13 +212,13 @@ func TestShareReplacesCamera(t *testing.T) {
 func TestShareWithTheCameraOff(t *testing.T) {
 	s := screenTestInstall(t)
 	m, _ := cameraTestConnected(t, s.voipTestSeams, true)
-	if err := m.SetCamera(false); err != nil {
+	if err := m.SetCamera("", false); err != nil {
 		t.Fatal(err)
 	}
 	s.wantWire(t, "disable")
 	screenTestShared(t, s, m)
 	s.wantWire(t, "disable", "enable", "share 1")
-	if err := m.SetScreen(false, false); err != nil {
+	if err := m.SetScreen("", false, false); err != nil {
 		t.Fatal(err)
 	}
 	s.wantWire(t, "disable", "enable", "share 1", "unshare 2", "disable")
@@ -226,7 +226,7 @@ func TestShareWithTheCameraOff(t *testing.T) {
 		t.Errorf("%d devices were opened", n)
 	}
 	wantShown(t, m, false, false)
-	if err := m.SetScreen(false, false); err != nil { // nothing to stop
+	if err := m.SetScreen("", false, false); err != nil { // nothing to stop
 		t.Error(err)
 	}
 }
@@ -265,7 +265,7 @@ func TestShareDeclined(t *testing.T) {
 	// Once agreed, that is passed on.
 	s.set(func() { s.pick = nil })
 	done := make(chan error, 1)
-	go func() { done <- m.SetScreen(true, true) }()
+	go func() { done <- m.SetScreen("", true, true) }()
 	s.screen(t, 0).cam.push("screen")
 	wantResult(t, "agreed", done, nil)
 	if s.set(func() {}); !slices.Equal(s.asked, []bool{false, false, false, true}) {
@@ -279,7 +279,7 @@ func TestShareStoppedWhileChoosing(t *testing.T) {
 	s.set(func() { s.pick = func(ctx context.Context, _ bool) error { <-ctx.Done(); return context.Cause(ctx) } })
 	done := setScreen(m, true)
 	voipTestWait(t, "the dialog", func() bool { return s.questions() == 1 })
-	if err := m.SetScreen(false, false); err != nil {
+	if err := m.SetScreen("", false, false); err != nil {
 		t.Fatal(err)
 	}
 	wantResult(t, "stopped", done, ErrShareStopped)
@@ -296,7 +296,7 @@ func TestSharePickedTooLate(t *testing.T) {
 	s.set(func() { s.pick = func(ctx context.Context, _ bool) error { <-ctx.Done(); return nil } })
 	done := setScreen(m, true)
 	voipTestWait(t, "the dialog", func() bool { return s.questions() == 1 })
-	if err := m.SetScreen(false, false); err != nil {
+	if err := m.SetScreen("", false, false); err != nil {
 		t.Fatal(err)
 	}
 	wantResult(t, "stopped", done, ErrShareStopped)
@@ -308,22 +308,22 @@ func TestSharePickedTooLate(t *testing.T) {
 
 func TestShareNeedsAConnectedCall(t *testing.T) {
 	s := screenTestInstall(t)
-	if err := (*Manager)(nil).SetScreen(true, false); err == nil {
+	if err := (*Manager)(nil).SetScreen("", true, false); err == nil {
 		t.Error("without a manager")
 	}
 	for _, on := range []bool{true, false} {
-		if err := (&Manager{}).SetScreen(on, false); err != ErrNoActiveCall {
+		if err := (&Manager{}).SetScreen("", on, false); err != ErrNoActiveCall {
 			t.Errorf("without a call: %v", err)
 		}
 	}
 	m, _ := cameraTestCall(t, s.voipTestSeams, "incoming", true)
-	if err := m.SetScreen(true, false); err != ErrNoActiveCall {
+	if err := m.SetScreen("", true, false); err != ErrNoActiveCall {
 		t.Errorf("while it rings: %v", err)
 	}
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.SetScreen(true, false); err != ErrNoActiveCall {
+	if err := m.SetScreen("", true, false); err != ErrNoActiveCall {
 		t.Errorf("before it is connected: %v", err)
 	}
 	if s.questions() != 0 {
@@ -340,7 +340,7 @@ func TestShareInAVoiceCall(t *testing.T) {
 	if n, _ := s.opens(); n != 0 {
 		t.Error("filmed before the other side agreed")
 	}
-	if err := m.SetCamera(true); err != ErrScreenShared {
+	if err := m.SetCamera("", true); err != ErrScreenShared {
 		t.Errorf("camera meanwhile: %v", err)
 	}
 	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateUpgradeAccept})
@@ -350,7 +350,7 @@ func TestShareInAVoiceCall(t *testing.T) {
 	if !m.Info().Video {
 		t.Error("still a voice call")
 	}
-	if err := m.SetScreen(false, false); err != nil {
+	if err := m.SetScreen("", false, false); err != nil {
 		t.Fatal(err)
 	}
 	s.wantWire(t, "start", "share 1", "unshare 2", "disable")
@@ -394,11 +394,11 @@ func TestShareInAGroupCall(t *testing.T) {
 	g := groupTestInstall(t)
 	m := groupTestManager()
 	call := g.ring(t, m, "1@lid", "connected", "2@lid", "connected")
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	m.mediaFlows(call)
-	if err := m.SetScreen(true, false); err != ErrGroupVoice {
+	if err := m.SetScreen("", true, false); err != ErrGroupVoice {
 		t.Errorf("group voice call: %v", err)
 	}
 }
@@ -408,7 +408,7 @@ func TestShareInAGroupVideoCall(t *testing.T) {
 	m, call := cameraTestConnected(t, s.voipTestSeams, true)
 	m.onGroupState(call, groupTestState(1, "1@lid", "connected", "2@lid", "connected"))
 	screenTestShared(t, s, m)
-	if err := m.SetScreen(false, false); err != nil {
+	if err := m.SetScreen("", false, false); err != nil {
 		t.Fatal(err)
 	}
 	s.wantWire(t, "share 1", "unshare 2")
@@ -432,7 +432,7 @@ func TestShareEndsByItself(t *testing.T) {
 			voipTestWait(t, "the camera opens again", func() bool { n, _ := s.opens(); return n == 3 })
 			s.camera(t, 2).push("me")
 			wantShown(t, m, true, false)
-			if err := m.SetScreen(false, false); err != nil {
+			if err := m.SetScreen("", false, false); err != nil {
 				t.Error(err)
 			}
 		})
@@ -465,10 +465,10 @@ func TestShareWithoutPictures(t *testing.T) {
 		m.video = true
 		m.mu.Unlock()
 		start := time.Now()
-		if err := m.SetScreen(true, false); err != errNoPicture || time.Since(start) != cameraStartTimeout {
+		if err := m.SetScreen("", true, false); err != errNoPicture || time.Since(start) != cameraStartTimeout {
 			t.Fatalf("%v after %v", err, time.Since(start))
 		}
-		m.SetScreen(false, false)
+		m.SetScreen("", false, false)
 	})
 }
 
@@ -478,7 +478,7 @@ func TestShareCannotBeAnnounced(t *testing.T) {
 	m, _ := cameraTestConnected(t, s.voipTestSeams, true)
 	s.set(func() { s.tellErr = errors.New("offline") })
 	screenTestShared(t, s, m)
-	if err := m.SetScreen(false, false); err != nil {
+	if err := m.SetScreen("", false, false); err != nil {
 		t.Fatal(err)
 	}
 	s.wantWire(t, "share 1", "unshare 2")
@@ -505,14 +505,14 @@ func TestCameraWhileSharing(t *testing.T) {
 	s := screenTestInstall(t)
 	m, _ := cameraTestConnected(t, s.voipTestSeams, true)
 	screenTestShared(t, s, m)
-	if err := m.SetCamera(true); err != ErrScreenShared {
+	if err := m.SetCamera("", true); err != ErrScreenShared {
 		t.Errorf("on: %v", err)
 	}
-	if err := m.SetCamera(false); err != nil {
+	if err := m.SetCamera("", false); err != nil {
 		t.Errorf("off: %v", err)
 	}
 	wantShown(t, m, false, true) // that is no reason to stop sharing
-	if err := m.SetScreen(false, false); err != nil {
+	if err := m.SetScreen("", false, false); err != nil {
 		t.Fatal(err)
 	}
 	s.wantWire(t, "share 1", "unshare 2", "disable")
@@ -538,7 +538,7 @@ func TestShareWhileTheCameraStarts(t *testing.T) {
 	voipTestWait(t, "camera open", func() bool { n, _ := s.opens(); return n == 1 })
 	screenTestShared(t, s, m)
 	wantResult(t, "camera", on, ErrCameraOff)
-	if err := m.SetScreen(false, false); err != nil {
+	if err := m.SetScreen("", false, false); err != nil {
 		t.Fatal(err)
 	}
 	voipTestWait(t, "the camera opens again", func() bool { n, _ := s.opens(); return n == 3 })
@@ -595,11 +595,11 @@ func TestShareRace(t *testing.T) {
 			for n := range 15 {
 				switch (i + n) % 5 {
 				case 0:
-					_ = m.SetScreen(true, false)
+					_ = m.SetScreen("", true, false)
 				case 1:
-					_ = m.SetScreen(false, false)
+					_ = m.SetScreen("", false, false)
 				case 2:
-					_ = m.SetCamera(n%2 == 0)
+					_ = m.SetCamera("", n%2 == 0)
 				case 3:
 					s.mu.Lock()
 					if n := len(s.sources); n > 0 {
@@ -619,7 +619,7 @@ func TestShareRace(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if err := m.SetScreen(false, false); err != nil {
+	if err := m.SetScreen("", false, false); err != nil {
 		t.Error(err)
 	}
 	m.endCall(call)

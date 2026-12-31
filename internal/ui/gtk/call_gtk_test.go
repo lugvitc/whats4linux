@@ -46,6 +46,21 @@ type callTestBackend struct {
 	answer  bool          // AnswerCall moves the call to active
 	frame   model.VideoFrame
 	seq     uint64
+	named   []string // ops that are done to a call, with its ID
+}
+
+// callTestNameless are the ops that did not say which call they mean.
+var callTestNameless atomic.Pointer[string]
+
+// on is op for what is done to the call id.
+func (b *callTestBackend) on(id, name string) error {
+	if id == "" {
+		callTestNameless.Store(&name)
+	}
+	b.cmu.Lock()
+	b.named = append(b.named, name+" @"+id)
+	b.cmu.Unlock()
+	return b.op(name)
 }
 
 func newCallTestBackend() *callTestBackend {
@@ -121,12 +136,12 @@ func (b *callTestBackend) PlaceCall(_ context.Context, target string) error {
 func (b *callTestBackend) PlaceVideoCall(_ context.Context, target string) error {
 	return b.op("video:" + target)
 }
-func (b *callTestBackend) SetCallMuted(muted bool) error {
+func (b *callTestBackend) SetCallMuted(id string, muted bool) error {
 	name := "mute:false"
 	if muted {
 		name = "mute:true"
 	}
-	err := b.op(name)
+	err := b.on(id, name)
 	if err == nil {
 		b.cmu.Lock()
 		b.cur.Muted = muted
@@ -136,12 +151,12 @@ func (b *callTestBackend) SetCallMuted(muted bool) error {
 	}
 	return err
 }
-func (b *callTestBackend) SetCallCamera(on bool) error {
+func (b *callTestBackend) SetCallCamera(id string, on bool) error {
 	name := "camera:false"
 	if on {
 		name = "camera:true"
 	}
-	err := b.op(name)
+	err := b.on(id, name)
 	if err == nil {
 		b.cmu.Lock()
 		b.cur.CameraOn, b.cur.CameraError = on, false
@@ -162,8 +177,8 @@ func (b *callTestBackend) setFrame(f model.VideoFrame) {
 	b.seq++
 	b.cmu.Unlock()
 }
-func (b *callTestBackend) AnswerCall() error {
-	err := b.op("answer")
+func (b *callTestBackend) AnswerCall(id string) error {
+	err := b.on(id, "answer")
 	b.cmu.Lock()
 	auto, c := b.answer, b.cur
 	b.cmu.Unlock()
@@ -173,8 +188,8 @@ func (b *callTestBackend) AnswerCall() error {
 	}
 	return err
 }
-func (b *callTestBackend) RejectCall() error { return b.op("reject") }
-func (b *callTestBackend) HangUp() error     { return b.op("hangup") }
+func (b *callTestBackend) RejectCall(id string) error { return b.on(id, "reject") }
+func (b *callTestBackend) HangUp(id string) error     { return b.on(id, "hangup") }
 func (b *callTestBackend) CurrentCall() model.Call {
 	b.cmu.Lock()
 	g := b.curGate
@@ -262,7 +277,11 @@ func callTestInstall(t *testing.T) *callTestSeams {
 	s := &callTestSeams{now: time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)}
 	pNow, pRing, pAfter, pEvery := callNow, callRingLoop, callAfter, callEvery
 	pSend, pWithdraw, pActive := callSendNotification, callWithdraw, callWindowActive
+	callTestNameless.Store(nil)
 	t.Cleanup(func() {
+		if op := callTestNameless.Load(); op != nil {
+			t.Errorf("%s does not say which call it means", *op)
+		}
 		callNow, callRingLoop, callAfter, callEvery = pNow, pRing, pAfter, pEvery
 		callSendNotification, callWithdraw, callWindowActive = pSend, pWithdraw, pActive
 	})

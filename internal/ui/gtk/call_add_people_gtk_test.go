@@ -35,11 +35,11 @@ func (b *addTestBackend) SendContactCard(context.Context, string, model.Contact)
 	return model.Message{}, model.ErrUnsupported
 }
 
-func (b *addTestBackend) AddToCall(ctx context.Context, jids []string) error {
+func (b *addTestBackend) AddToCall(ctx context.Context, call string, jids []string) error {
 	b.cmu.Lock()
 	b.added = jids
 	b.cmu.Unlock()
-	return errors.Join(b.op("add"), ctx.Err())
+	return errors.Join(b.on(call, "add"), ctx.Err())
 }
 
 func (b *addTestBackend) addedTo() []string {
@@ -48,9 +48,15 @@ func (b *addTestBackend) addedTo() []string {
 	return b.added
 }
 
-func (b *addTestBackend) RingAgain(_ context.Context, id string) error { return b.op("ring:" + id) }
-func (b *addTestBackend) SendCallReaction(emoji string) error          { return b.op("react:" + emoji) }
-func (b *addTestBackend) RaiseCallHand(up bool) error                  { return b.op(fmt.Sprintf("hand:%v", up)) }
+func (b *addTestBackend) RingAgain(_ context.Context, call, id string) error {
+	return b.on(call, "ring:"+id)
+}
+func (b *addTestBackend) SendCallReaction(call, emoji string) error {
+	return b.on(call, "react:"+emoji)
+}
+func (b *addTestBackend) RaiseCallHand(call string, up bool) error {
+	return b.on(call, fmt.Sprintf("hand:%v", up))
+}
 
 func addTestSetup(t *testing.T) (*addTestBackend, *callTestSeams, *[]string) {
 	g, s, said := groupTestSetup(t, 0)

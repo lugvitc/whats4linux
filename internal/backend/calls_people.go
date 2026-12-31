@@ -25,10 +25,10 @@ var (
 	callInfo      = (*voip.Manager).Info
 )
 
-// AddToCall rings people and takes them into the current call. See
+// AddToCall rings people and takes them into the call callID. See
 // model.CallPeopleService. Performs network I/O; never call it on the GTK main
 // thread.
-func (b *Backend) AddToCall(ctx context.Context, jids []string) error {
+func (b *Backend) AddToCall(ctx context.Context, callID string, jids []string) error {
 	ctx, done, err := b.op(ctx)
 	if err != nil {
 		return err
@@ -46,13 +46,13 @@ func (b *Backend) AddToCall(ctx context.Context, jids []string) error {
 	if err != nil {
 		return err
 	}
-	return callPeopleError(addToCall(v, ctx, jids))
+	return callPeopleError(addToCall(v, ctx, callID, jids))
 }
 
 // RingAgain rings a person of the group call who is not in it. See
 // model.CallPeopleService; an ID the call does not have matches ErrInvalid.
 // Performs network I/O; never call it on the GTK main thread.
-func (b *Backend) RingAgain(ctx context.Context, personID string) error {
+func (b *Backend) RingAgain(ctx context.Context, callID, personID string) error {
 	ctx, done, err := b.op(ctx)
 	if err != nil {
 		return err
@@ -62,19 +62,19 @@ func (b *Backend) RingAgain(ctx context.Context, personID string) error {
 	if err != nil {
 		return err
 	}
-	return callPeopleError(ringAgain(v, ctx, personID))
+	return callPeopleError(ringAgain(v, ctx, callID, personID))
 }
 
 // SendCallReaction shows an emoji to the others in the call. Performs network
 // I/O; never call it on the GTK main thread.
-func (b *Backend) SendCallReaction(emoji string) error {
-	return b.callGesture(func(v *voip.Manager) error { return sendReaction(v, emoji) })
+func (b *Backend) SendCallReaction(callID, emoji string) error {
+	return b.callGesture(func(v *voip.Manager) error { return sendReaction(v, callID, emoji) })
 }
 
 // RaiseCallHand raises or lowers our hand in a group call. Performs network
 // I/O; never call it on the GTK main thread.
-func (b *Backend) RaiseCallHand(raised bool) error {
-	return b.callGesture(func(v *voip.Manager) error { return raiseCallHand(v, raised) })
+func (b *Backend) RaiseCallHand(callID string, raised bool) error {
+	return b.callGesture(func(v *voip.Manager) error { return raiseCallHand(v, callID, raised) })
 }
 
 func (b *Backend) callGesture(do func(*voip.Manager) error) error {
@@ -102,7 +102,7 @@ func (b *Backend) callManager() (*voip.Manager, error) {
 func callPeopleError(err error) error {
 	switch {
 	case errors.Is(err, voip.ErrNoActiveCall):
-		return fmt.Errorf("no active call: %w", model.ErrNotAllowed)
+		return noCallError(err)
 	case errors.Is(err, voip.ErrNoPerson):
 		return fmt.Errorf("not in the list of the call: %w", model.ErrInvalid)
 	case errors.Is(err, voip.ErrNoEmoji):

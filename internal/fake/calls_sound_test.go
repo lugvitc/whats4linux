@@ -54,7 +54,7 @@ func TestSimulateDeviceLost(t *testing.T) {
 	want("it works again", "", "", true, false, false)
 
 	// The next call begins with what was chosen.
-	if err := b.RejectCall(); err != nil {
+	if err := b.RejectCall(""); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, func(c model.Call) bool { return c.State == model.CallStateIdle })

@@ -45,7 +45,7 @@ func TestFakeCameras(t *testing.T) {
 	if err := b.SetCallCameraDevice(""); !errors.Is(err, ErrClosed) {
 		t.Fatal(err)
 	}
-	if err := b.SetCallPictures(9); !errors.Is(err, ErrClosed) {
+	if err := b.SetCallPictures("", 9); !errors.Is(err, ErrClosed) {
 		t.Fatal(err)
 	}
 }
@@ -83,7 +83,7 @@ func TestFakeCameraSwitch(t *testing.T) {
 // SetCallPictures gives places to those who wait or takes the last ones away.
 func TestFakeCallPictures(t *testing.T) {
 	b := newMB(t, "m6")
-	if err := b.SetCallPictures(9); !errors.Is(err, model.ErrNotAllowed) {
+	if err := b.SetCallPictures("", 9); !errors.Is(err, model.ErrNotAllowed) {
 		t.Fatalf("without a call: %v", err)
 	}
 	b.SimulateGroupVideoCall(12)
@@ -102,7 +102,7 @@ func TestFakeCallPictures(t *testing.T) {
 	first := c.Group.People[0].ID
 	_, seq := b.CallPersonVideo(first)
 	for ask, want := range map[int]int{9: 9, 100: 9, 4: 4, 0: 1} {
-		if err := b.SetCallPictures(ask); err != nil {
+		if err := b.SetCallPictures("", ask); err != nil {
 			t.Fatal(err)
 		}
 		if c := callUntil(t, b, func(model.Call) bool { return true }); shown(c) != want || c.Group.People[0].VideoWaits {
@@ -112,17 +112,17 @@ func TestFakeCallPictures(t *testing.T) {
 	if _, s := b.CallPersonVideo(first); s != seq {
 		t.Fatal("the picture of who stayed began again")
 	}
-	if err := b.HangUp(); err != nil {
+	if err := b.HangUp(""); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, inState(model.CallStateIdle))
 
 	// The next call begins with the card's number; a call between two has none.
 	b.SimulateIncomingCall(M6CallPeerID)
-	if err := b.SetCallPictures(9); err != nil {
+	if err := b.SetCallPictures("", 9); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.RejectCall(); err != nil {
+	if err := b.RejectCall(""); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, inState(model.CallStateIdle))

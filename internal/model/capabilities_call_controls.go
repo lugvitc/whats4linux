@@ -8,8 +8,8 @@ import (
 // The optional halves of the call capability beyond placing and ending calls.
 // Each is an interface of its own: the UI offers what the backend implements.
 // Unless a method says otherwise it does network or device I/O, so never call
-// it on the GTK main thread; without a call its error matches ErrNotAllowed,
-// offline ErrOffline.
+// it on the GTK main thread; its error matches ErrOffline offline, and
+// ErrNotAllowed when the call callID is over (see CallService).
 
 // Call.Quality values.
 const (
@@ -47,10 +47,10 @@ type CallReaction struct {
 type CallPeopleService interface {
 	// AddToCall rings jids and takes them into the call; a call between two
 	// becomes a group call. ErrTooFewReachable when none of them can be rung.
-	AddToCall(ctx context.Context, jids []string) error
+	AddToCall(ctx context.Context, callID string, jids []string) error
 	// RingAgain rings a person of the group call (CallPerson.ID) who is not in
 	// it.
-	RingAgain(ctx context.Context, personID string) error
+	RingAgain(ctx context.Context, callID, personID string) error
 	// CallSpeaking lists who speaks right now: CallPerson.IDs, or in a call
 	// between two Call.PeerJID. Only reads memory, so it may be called on the
 	// GTK main thread, some times a second.
@@ -59,8 +59,8 @@ type CallPeopleService interface {
 
 // CallGestureService sends what others see beside our picture.
 type CallGestureService interface {
-	SendCallReaction(emoji string) error
-	RaiseCallHand(raised bool) error
+	SendCallReaction(callID, emoji string) error
+	RaiseCallHand(callID string, raised bool) error
 }
 
 // CallScreenService shares our screen in the current call.
@@ -68,7 +68,7 @@ type CallScreenService interface {
 	// SetCallScreen starts or stops sharing. The system asks the user what to
 	// share; it returns once that is answered (ErrNotAllowed: they said no) and
 	// the picture goes out, or cannot (ErrUnsupported: not on this system).
-	SetCallScreen(on bool) error
+	SetCallScreen(callID string, on bool) error
 }
 
 // Camera is a camera of this computer.
@@ -107,5 +107,5 @@ type CallLinkService interface {
 	CallLinkInfo(ctx context.Context, url string) (CallLinkInfo, error)
 	JoinCallLink(ctx context.Context, url string) error
 	// AdmitToCall lets somebody in Call.Waiting (CallPerson.ID) in, or not.
-	AdmitToCall(ctx context.Context, personID string, admit bool) error
+	AdmitToCall(ctx context.Context, callID, personID string, admit bool) error
 }

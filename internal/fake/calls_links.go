@@ -216,8 +216,8 @@ func (b *Backend) SimulateSilence() {
 
 // AdmitToCall lets somebody of SimulateWaiting in, which takes a StatusStep: they
 // are in the call then.
-func (b *Backend) AdmitToCall(ctx context.Context, personID string, admit bool) error {
-	if err := b.admit(ctx, personID, nil); err != nil {
+func (b *Backend) AdmitToCall(ctx context.Context, callID, personID string, admit bool) error {
+	if err := b.admit(ctx, callID, personID, nil); err != nil {
 		return err
 	}
 	select {
@@ -227,11 +227,11 @@ func (b *Backend) AdmitToCall(ctx context.Context, personID string, admit bool) 
 		return fmt.Errorf("fake: %w: %w", model.ErrCallUnclear, ctx.Err())
 	case <-time.After(b.opts.StatusStep):
 	}
-	return b.admit(ctx, personID, &admit)
+	return b.admit(ctx, callID, personID, &admit)
 }
 
 // admit checks that somebody can be let in, and answers them unless in is nil.
-func (b *Backend) admit(ctx context.Context, personID string, in *bool) error {
+func (b *Backend) admit(ctx context.Context, callID, personID string, in *bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -240,8 +240,8 @@ func (b *Backend) admit(ctx context.Context, personID string, in *bool) error {
 	if err := b.netLocked(); err != nil {
 		return err
 	}
-	if !b.callBusyLocked() {
-		return fmt.Errorf("fake: no active call: %w", model.ErrNotAllowed)
+	if !b.namedLocked(callID) {
+		return errCallOver
 	}
 	i := slices.IndexFunc(b.call.Waiting, func(p model.CallPerson) bool { return p.ID == personID })
 	switch {

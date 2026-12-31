@@ -26,19 +26,19 @@ func TestPlaceVideoCallOfflineAndGroupGuard(t *testing.T) {
 	if f, seq := b.CallVideo(); seq != 0 || f.Data != nil {
 		t.Fatalf("video without session: %+v %d", f, seq)
 	}
-	if err := b.SetCallMuted(true); !errors.Is(err, ErrNotReady) {
+	if err := b.SetCallMuted("", true); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("mute without session: %v", err)
 	}
-	if err := b.SetCallCamera(true); !errors.Is(err, ErrNotReady) {
+	if err := b.SetCallCamera("", true); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("camera without session: %v", err)
 	}
 	// With a call manager but no live call, mute matches model.ErrNotAllowed.
 	b.cur().voip = &voip.Manager{}
-	if err := b.SetCallMuted(true); !errors.Is(err, model.ErrNotAllowed) {
+	if err := b.SetCallMuted("", true); !errors.Is(err, model.ErrNotAllowed) {
 		t.Fatalf("mute without call: %v", err)
 	}
 	for _, on := range []bool{true, false} {
-		if err := b.SetCallCamera(on); !errors.Is(err, model.ErrNotAllowed) {
+		if err := b.SetCallCamera("", on); !errors.Is(err, model.ErrNotAllowed) {
 			t.Fatalf("camera %v without call: %v", on, err)
 		}
 	}

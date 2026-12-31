@@ -54,7 +54,7 @@ func TestListCameras(t *testing.T) {
 	if err := b.SetCallCameraDevice(""); !errors.Is(err, ErrClosed) {
 		t.Fatal(err)
 	}
-	if err := b.SetCallPictures(9); !errors.Is(err, ErrClosed) {
+	if err := b.SetCallPictures("", 9); !errors.Is(err, ErrClosed) {
 		t.Fatal(err)
 	}
 }
@@ -174,11 +174,11 @@ func TestSetCallCameraDeviceConcurrently(t *testing.T) {
 
 func TestSetCallPictures(t *testing.T) {
 	b, _ := newTestBackend(t)
-	if err := b.SetCallPictures(9); !errors.Is(err, model.ErrNotAllowed) {
+	if err := b.SetCallPictures("", 9); !errors.Is(err, model.ErrNotAllowed) {
 		t.Fatalf("without a call: %v", err)
 	}
 	b.cur().voip = nil
-	if err := b.SetCallPictures(9); !errors.Is(err, ErrNotReady) {
+	if err := b.SetCallPictures("", 9); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("without a call manager: %v", err)
 	}
 	if model.MaxCallPictures != voip.MaxPictures {

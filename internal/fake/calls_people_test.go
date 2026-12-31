@@ -33,7 +33,7 @@ func TestAddToCallBetweenTwo(t *testing.T) {
 	for _, video := range []bool{false, true} {
 		b, before := peopleCall(t, false, video)
 		who := groupCallMembers(t, b, GroupChatID)[:2]
-		if err := b.AddToCall(t.Context(), append([]string{AliceChatID}, who...)); err != nil {
+		if err := b.AddToCall(t.Context(), "", append([]string{AliceChatID}, who...)); err != nil {
 			t.Fatal(err)
 		}
 		c := callUntil(t, b, func(c model.Call) bool { return c.Group != nil })
@@ -58,12 +58,12 @@ func TestAddToIncomingCall(t *testing.T) {
 	b := newMB(t, "m6")
 	b.SimulateIncomingCall(AliceChatID)
 	who := groupCallMembers(t, b, GroupChatID)
-	wantErr(t, b.AddToCall(t.Context(), who[:1]), model.ErrNotAllowed) // rings
-	if err := b.AnswerCall(); err != nil {
+	wantErr(t, b.AddToCall(t.Context(), "", who[:1]), model.ErrNotAllowed) // rings
+	if err := b.AnswerCall(""); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, inState(model.CallStateActive))
-	if err := b.AddToCall(t.Context(), who[:1]); err != nil {
+	if err := b.AddToCall(t.Context(), "", who[:1]); err != nil {
 		t.Fatal(err)
 	}
 	if c := b.CurrentCall(); c.Group == nil || c.Group.Caller == "" {
@@ -78,7 +78,7 @@ func TestAddToGroupCall(t *testing.T) {
 	b.SimulatePersonState(in[1].ID, model.CallPersonLeft)
 	b.SimulateUnreachable(all[4])
 	// One is in it, one has left, two are new, one cannot be reached.
-	if err := b.AddToCall(t.Context(), []string{in[0].ID, in[1].ID, all[3], all[4], all[5]}); err != nil {
+	if err := b.AddToCall(t.Context(), "", []string{in[0].ID, in[1].ID, all[3], all[4], all[5]}); err != nil {
 		t.Fatal(err)
 	}
 	c = callUntil(t, b, func(c model.Call) bool { return len(c.Group.People) == 5 })
@@ -91,20 +91,20 @@ func TestAddToGroupCall(t *testing.T) {
 		t.Fatalf("%v", groupCallStates(c))
 	}
 	// Everybody is in it: nothing happens.
-	if err := b.AddToCall(t.Context(), []string{in[0].ID}); err != nil {
+	if err := b.AddToCall(t.Context(), "", []string{in[0].ID}); err != nil {
 		t.Fatal(err)
 	}
 	// Ringing again works, also for somebody who declined.
-	if err := b.RingAgain(t.Context(), all[5]); err != nil {
+	if err := b.RingAgain(t.Context(), "", all[5]); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, func(c model.Call) bool { return c.Group.Joined() == 5 })
-	if err := b.RingAgain(t.Context(), all[5]); err != nil {
+	if err := b.RingAgain(t.Context(), "", all[5]); err != nil {
 		t.Fatal(err)
 	}
 	b.SimulateUnreachable(all[5])
 	b.SimulatePersonState(all[5], model.CallPersonLeft)
-	if err := b.RingAgain(t.Context(), all[5]); err != nil {
+	if err := b.RingAgain(t.Context(), "", all[5]); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, func(c model.Call) bool { return c.Group.People[4].State == model.CallPersonRinging })
@@ -114,46 +114,46 @@ func TestAddToGroupCall(t *testing.T) {
 func TestAddToCallRefusals(t *testing.T) {
 	b := newMB(t, "m6")
 	who := groupCallMembers(t, b, GroupChatID)
-	wantErr(t, b.AddToCall(t.Context(), who[:1]), model.ErrNotAllowed)
-	wantErr(t, b.RingAgain(t.Context(), who[0]), model.ErrNotAllowed)
-	wantErr(t, b.SendCallReaction("👍"), model.ErrNotAllowed)
-	wantErr(t, b.RaiseCallHand(true), model.ErrNotAllowed)
+	wantErr(t, b.AddToCall(t.Context(), "", who[:1]), model.ErrNotAllowed)
+	wantErr(t, b.RingAgain(t.Context(), "", who[0]), model.ErrNotAllowed)
+	wantErr(t, b.SendCallReaction("", "👍"), model.ErrNotAllowed)
+	wantErr(t, b.RaiseCallHand("", true), model.ErrNotAllowed)
 	b, _ = peopleCall(t, false, false)
 	many := make([]string, model.MaxGroupCall+1)
 	for i := range many {
 		many[i] = direct(i + 100)
 	}
 	for name, jids := range map[string][]string{"nobody": nil, "too many": many, "no room": many[:model.MaxGroupCall], "a group": {GroupChatID}, "ourselves": {selfJID}} {
-		if err := b.AddToCall(t.Context(), jids); err == nil {
+		if err := b.AddToCall(t.Context(), "", jids); err == nil {
 			t.Errorf("%s: no error", name)
 		} else {
 			wantErr(t, err, model.ErrInvalid)
 		}
 	}
 	b.SimulateUnreachable(who[0])
-	wantErr(t, b.AddToCall(t.Context(), who[:1]), model.ErrTooFewReachable)
-	wantErr(t, b.RingAgain(t.Context(), AliceChatID), model.ErrInvalid) // a call between two
+	wantErr(t, b.AddToCall(t.Context(), "", who[:1]), model.ErrTooFewReachable)
+	wantErr(t, b.RingAgain(t.Context(), "", AliceChatID), model.ErrInvalid) // a call between two
 	if b.CurrentCall().Group != nil {
 		t.Fatal("a group call without anybody added")
 	}
-	if b.AddToCall(cancelled(), who[1:2]) == nil || b.RingAgain(cancelled(), who[1]) == nil {
+	if b.AddToCall(cancelled(), "", who[1:2]) == nil || b.RingAgain(cancelled(), "", who[1]) == nil {
 		t.Fatal("cancelled")
 	}
-	wantErr(t, b.SendCallReaction(""), model.ErrInvalid)
+	wantErr(t, b.SendCallReaction("", ""), model.ErrInvalid)
 	off := newMB(t, "offline")
-	wantErr(t, off.AddToCall(t.Context(), who[:1]), model.ErrOffline)
-	wantErr(t, off.RingAgain(t.Context(), who[0]), model.ErrOffline)
-	wantErr(t, off.SendCallReaction("👍"), model.ErrOffline)
-	wantErr(t, off.RaiseCallHand(true), model.ErrOffline)
+	wantErr(t, off.AddToCall(t.Context(), "", who[:1]), model.ErrOffline)
+	wantErr(t, off.RingAgain(t.Context(), "", who[0]), model.ErrOffline)
+	wantErr(t, off.SendCallReaction("", "👍"), model.ErrOffline)
+	wantErr(t, off.RaiseCallHand("", true), model.ErrOffline)
 }
 
 // The call ends while people still ring.
 func TestAddToCallThatEnds(t *testing.T) {
 	b, _ := peopleCall(t, false, false)
-	if err := b.AddToCall(t.Context(), groupCallMembers(t, b, GroupChatID)[:3]); err != nil {
+	if err := b.AddToCall(t.Context(), "", groupCallMembers(t, b, GroupChatID)[:3]); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.HangUp(); err != nil {
+	if err := b.HangUp(""); err != nil {
 		t.Fatal(err)
 	}
 	c := callUntil(t, b, inState(model.CallStateIdle))
@@ -179,14 +179,14 @@ func TestCallGestures(t *testing.T) {
 	b.SimulatePersonState(id, model.CallPersonLeft)
 	callUntil(t, b, func(c model.Call) bool { return !c.Group.People[0].HandRaised })
 	for _, up := range []bool{true, true, false} {
-		if err := b.RaiseCallHand(up); err != nil || b.CurrentCall().HandRaised != up {
+		if err := b.RaiseCallHand("", up); err != nil || b.CurrentCall().HandRaised != up {
 			t.Fatal(err, up)
 		}
 	}
-	if err := b.SendCallReaction("👍"); err != nil || !slices.Equal(b.CallReactionsSent(), []string{"👍"}) {
+	if err := b.SendCallReaction("", "👍"); err != nil || !slices.Equal(b.CallReactionsSent(), []string{"👍"}) {
 		t.Fatal(err, b.CallReactionsSent())
 	}
-	if err := b.HangUp(); err != nil {
+	if err := b.HangUp(""); err != nil {
 		t.Fatal(err)
 	}
 	b.SimulateCallReaction(id, "👍")

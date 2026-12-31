@@ -53,7 +53,7 @@ func newCallLinkBackend(t *testing.T) (*Backend, *callLinkSeams) {
 		s.note("join "+token, video)
 		return s.err
 	}
-	admitToCall = func(_ *voip.Manager, _ context.Context, person string, admit bool) error {
+	admitToCall = func(_ *voip.Manager, _ context.Context, _, person string, admit bool) error {
 		s.note(map[bool]string{true: "admit ", false: "decline "}[admit]+person, false)
 		return s.err
 	}
@@ -80,7 +80,7 @@ func TestCallLinks(t *testing.T) {
 		t.Fatalf("%+v, %v", info, err)
 	}
 	if err := errors.Join(b.JoinCallLink(t.Context(), testVoiceLink), b.JoinCallLink(t.Context(), testVideoLink),
-		b.AdmitToCall(t.Context(), "901@lid", true), b.AdmitToCall(t.Context(), "902@lid", false)); err != nil {
+		b.AdmitToCall(t.Context(), "", "901@lid", true), b.AdmitToCall(t.Context(), "", "902@lid", false)); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"look at " + testCallToken + " video", "look at " + testCallToken,
@@ -138,7 +138,7 @@ func TestCallLinkErrors(t *testing.T) {
 		_, create := b.CreateCallLink(t.Context(), false)
 		_, look := b.CallLinkInfo(t.Context(), testVoiceLink)
 		for what, err := range map[string]error{"create": create, "look": look,
-			"join": b.JoinCallLink(t.Context(), testVoiceLink), "admit": b.AdmitToCall(t.Context(), "901@lid", true)} {
+			"join": b.JoinCallLink(t.Context(), testVoiceLink), "admit": b.AdmitToCall(t.Context(), "", "901@lid", true)} {
 			if !errors.Is(err, want) || !errors.Is(err, in) {
 				t.Errorf("%s, %v: %v, want %v", what, in, err, want)
 			}
@@ -156,7 +156,7 @@ func TestCallLinksWithoutAConnection(t *testing.T) {
 		m6fixOffline(t, "CreateCallLink "+what, create)
 		m6fixOffline(t, "CallLinkInfo "+what, look)
 		m6fixOffline(t, "JoinCallLink "+what, b.JoinCallLink(ctx, testVoiceLink))
-		m6fixOffline(t, "AdmitToCall "+what, b.AdmitToCall(ctx, "901@lid", true))
+		m6fixOffline(t, "AdmitToCall "+what, b.AdmitToCall(ctx, "", "901@lid", true))
 	}
 	all("without a call manager")
 	b.cur().voip = &voip.Manager{}

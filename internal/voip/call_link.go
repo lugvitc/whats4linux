@@ -364,18 +364,18 @@ func (m *Manager) waitingFrom(st meowcaller.WaitingRoomState) []Person {
 	return out
 }
 
-// Admit lets somebody who waits (Person.JID) into the call, or declines them. It
-// waits for WhatsApp to confirm it: until then, and if it does not, they stay on
-// the list. Nothing is sent a second time.
-func (m *Manager) Admit(ctx context.Context, person string, admit bool) error {
+// Admit lets somebody who waits (Person.JID) into the call id, or declines them.
+// It waits for WhatsApp to confirm it: until then, and if it does not, they stay
+// on the list. Nothing is sent a second time.
+func (m *Manager) Admit(ctx context.Context, id, person string, admit bool) error {
 	if m == nil {
 		return errors.New("voip is not ready")
 	}
 	m.mu.Lock()
-	call, l := m.call, m.link
+	call, l := m.namedLocked(id), m.link
 	var err error
 	switch {
-	case call == nil || l == nil || !l.in || callEndedFn(call):
+	case call == nil || l == nil || !l.in:
 		err = ErrNoActiveCall
 	case !l.asksLocked(person):
 		err = ErrNotWaiting

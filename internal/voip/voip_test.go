@@ -334,7 +334,7 @@ func TestAnswerOpensPickedDevices(t *testing.T) {
 	m, call, _ := voipTestRinging(t)
 	_ = m.SetInput("mic-2")
 	_ = m.SetOutput("spk-2")
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	voipTestWait(t, "audio", func() bool {
@@ -376,7 +376,7 @@ func TestAnswerFailureOpensNothing(t *testing.T) {
 	s := voipTestInstall(t)
 	s.answerErr = errors.New("offer expired")
 	m, _, _ := voipTestRinging(t)
-	if err := m.Answer(); err == nil {
+	if err := m.Answer(""); err == nil {
 		t.Fatal("answer error swallowed")
 	}
 	time.Sleep(50 * time.Millisecond)
@@ -465,7 +465,7 @@ func TestPickWithoutCall(t *testing.T) {
 	if nilM.SetInput("x") == nil || nilM.SetOutput("x") == nil {
 		t.Fatal("nil manager accepted a pick")
 	}
-	if nilM.Reject() == nil || nilM.Answer() == nil {
+	if nilM.Reject("") == nil || nilM.Answer("") == nil {
 		t.Fatal("nil manager answered")
 	}
 }
@@ -489,7 +489,7 @@ func TestIdleClearsMedia(t *testing.T) {
 func voipTestAnswered(t *testing.T, s *voipTestSeams) (*Manager, *meowcaller.Call) {
 	t.Helper()
 	m, call, _ := voipTestRinging(t)
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	voipTestWait(t, "audio", func() bool {
@@ -524,7 +524,7 @@ func TestPicksBeforeAnswerOpenOnce(t *testing.T) {
 	_ = m.SetInput("mic-a")
 	_ = m.SetOutput("spk-a")
 	_ = m.SetInput("mic-b") // changed mind
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	voipTestWait(t, "audio", func() bool {

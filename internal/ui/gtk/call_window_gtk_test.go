@@ -23,7 +23,9 @@ import (
 // windowTestBackend is the scripted backend that can make more pictures.
 type windowTestBackend struct{ *groupTestBackend }
 
-func (b windowTestBackend) SetCallPictures(n int) error { return b.op(fmt.Sprintf("pictures:%d", n)) }
+func (b windowTestBackend) SetCallPictures(id string, n int) error {
+	return b.on(id, fmt.Sprintf("pictures:%d", n))
+}
 
 func windowTestSetup(t *testing.T) (windowTestBackend, *callTestSeams) {
 	b, s, _ := groupTestSetup(t, 0)

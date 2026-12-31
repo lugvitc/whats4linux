@@ -78,18 +78,20 @@ func (b *Backend) SimulateScreenEnded() {
 func (b *Backend) CanShareScreen() bool { return true }
 
 // SetCallScreen implements model.CallScreenService.
-func (b *Backend) SetCallScreen(on bool) error { return b.setCallScreen(on, false) }
+func (b *Backend) SetCallScreen(callID string, on bool) error {
+	return b.setCallScreen(callID, on, false)
+}
 
 // ShareWholeScreen implements model.CallWholeScreenService.
-func (b *Backend) ShareWholeScreen() error { return b.setCallScreen(true, true) }
+func (b *Backend) ShareWholeScreen(callID string) error { return b.setCallScreen(callID, true, true) }
 
-func (b *Backend) setCallScreen(on, agreed bool) error {
+func (b *Backend) setCallScreen(callID string, on, agreed bool) error {
 	b.mu.Lock()
 	switch {
 	case b.closed:
 		b.mu.Unlock()
 		return ErrClosed
-	case b.call.State != model.CallStateActive:
+	case !b.namedLocked(callID) || b.call.State != model.CallStateActive:
 		b.mu.Unlock()
 		return errCallOver
 	case !on:

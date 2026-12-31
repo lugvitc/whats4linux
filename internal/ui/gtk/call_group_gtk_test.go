@@ -259,6 +259,7 @@ func TestGroupCallDialogClosedTooLate(t *testing.T) {
 		uiStep{"self", func(u *ui) bool { return u.c.host().SelfJID() != "" }},
 		groupTestOpen(headerVideoCall),
 		camDo("closed just after the phones rang", func(u *ui) {
+			b.becomes(model.Call{ID: "group", ChatJID: groupTestID, Direction: model.CallOutgoing, State: model.CallStateCalling, Group: &model.CallGroup{JID: groupTestID}})
 			d := groupTestDialog(u)
 			d.close()
 			d.placed(nil)

@@ -279,13 +279,7 @@ func (d *callLinkDialog) joined(err error, camera bool) {
 	}
 	switch {
 	case d.closed && err == nil: // called off too late
-		if cs := callService(d.h); cs != nil {
-			go func() {
-				if err := cs.HangUp(); err != nil {
-					log.Printf("call: call off joining by a link: %v", err)
-				}
-			}()
-		}
+		callOff(d.h, callByLink)
 	case d.closed:
 	case err != nil:
 		d.fail(callLinkProblem(err, i18n.T("Couldn't join the call")))

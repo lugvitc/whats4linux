@@ -224,7 +224,7 @@ func (g *callGuests) answer(r *callGuestRow, admit bool) {
 	ctl, id := g.o.ctl, g.callID
 	go func() {
 		ctx, cancel := context.WithTimeout(callCtx(g.o.h), callLinkTimeout)
-		err := ls.AdmitToCall(ctx, r.id, admit)
+		err := ls.AdmitToCall(ctx, id, r.id, admit)
 		cancel()
 		hostPost(g.o.h)(func() {
 			r.setDoing("")

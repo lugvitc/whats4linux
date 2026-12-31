@@ -2,7 +2,6 @@ package backend
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -98,7 +97,7 @@ func (b *Backend) useSavedCamera(v *voip.Manager) {
 
 // SetCallPictures chooses how many people's pictures the current group call
 // shows. See model.CallPicturesService.
-func (b *Backend) SetCallPictures(n int) error {
+func (b *Backend) SetCallPictures(callID string, n int) error {
 	done, opErr := b.op0()
 	if opErr != nil {
 		return opErr
@@ -108,9 +107,5 @@ func (b *Backend) SetCallPictures(n int) error {
 	if v == nil {
 		return ErrNotReady
 	}
-	err := v.SetPictures(n)
-	if errors.Is(err, voip.ErrNoActiveCall) {
-		return fmt.Errorf("no active call: %w", model.ErrNotAllowed)
-	}
-	return err
+	return noCallError(setPictures(v, callID, n))
 }

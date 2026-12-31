@@ -51,7 +51,7 @@ func (p *picturesCall) shown() (out []int) {
 
 func (p *picturesCall) set(t *testing.T, n int) {
 	t.Helper()
-	if err := p.SetPictures(n); err != nil {
+	if err := p.SetPictures("", n); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -131,17 +131,17 @@ func TestSetPicturesTakesFromTheBroken(t *testing.T) {
 // not for the next one.
 func TestSetPicturesIsForOneCall(t *testing.T) {
 	var none *Manager
-	if none.SetPictures(9) == nil {
+	if none.SetPictures("", 9) == nil {
 		t.Fatal("no manager")
 	}
 	groupTestInstall(t)
 	m := groupTestManager()
-	if err := m.SetPictures(9); !errors.Is(err, ErrNoActiveCall) {
+	if err := m.SetPictures("", 9); !errors.Is(err, ErrNoActiveCall) {
 		t.Fatalf("no call: %v", err)
 	}
 	one := &meowcaller.Call{}
 	m.onIncoming(one)
-	if err := m.SetPictures(9); err != nil {
+	if err := m.SetPictures("", 9); err != nil {
 		t.Fatalf("a call between two: %v", err)
 	}
 	m.mu.Lock()
@@ -183,7 +183,7 @@ func TestSetPicturesRace(t *testing.T) {
 	for _, n := range []int{1, 4, 9} {
 		wg.Go(func() {
 			for range 50 {
-				_ = p.SetPictures(n)
+				_ = p.SetPictures("", n)
 			}
 		})
 		wg.Go(func() {
@@ -206,7 +206,7 @@ func TestSetPicturesRace(t *testing.T) {
 	if _, running := p.d.counts(); running != 0 {
 		t.Fatalf("%d decoders left running", running)
 	}
-	if err := p.SetPictures(9); !errors.Is(err, ErrNoActiveCall) {
+	if err := p.SetPictures("", 9); !errors.Is(err, ErrNoActiveCall) {
 		t.Fatalf("after the call: %v", err)
 	}
 }

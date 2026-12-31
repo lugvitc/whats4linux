@@ -127,7 +127,7 @@ func (m *Manager) answerVoiceChat(id string) (ours bool, err error) {
 	if answered {
 		return true, nil
 	}
-	return true, m.Answer()
+	return true, m.Answer(id)
 }
 
 // answerRungMeanwhile answers the voice chat that began to ring while we asked

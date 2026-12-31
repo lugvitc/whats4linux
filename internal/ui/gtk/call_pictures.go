@@ -37,7 +37,7 @@ func (ctl *callCtl) syncPictures() {
 	}
 	ctl.pics = callPictures{id: c.ID, n: want, busy: true}
 	go func() {
-		err := ps.SetCallPictures(want)
+		err := ps.SetCallPictures(c.ID, want)
 		hostPost(ctl.h)(func() {
 			if err != nil {
 				log.Printf("call: pictures: %v", err)

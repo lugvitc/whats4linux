@@ -85,6 +85,8 @@ type muteableSource interface {
 // ErrNoActiveCall is returned when a call control needs a live call.
 var ErrNoActiveCall = errors.New("voip: no active call")
 
+var errAnswered = errors.New("voip: the call was already answered")
+
 // errLeft: no call begins after Leave.
 var errLeft = errors.New("voip: closed")
 
@@ -129,8 +131,6 @@ type Manager struct {
 	taking   *waitingCall
 	onMissed func(Info)
 	left     bool // Leave was called
-	// ringsSince is when the current call stopped waiting, zero if it never did.
-	ringsSince time.Time
 	// micMu and speakerMu serialise the rewires of each device: two picks
 	// racing would otherwise both install a device and leak one of them.
 	micMu, speakerMu sync.Mutex
@@ -324,11 +324,43 @@ func (m *Manager) start(ctx context.Context, chat string, video bool, dial func(
 	return nil
 }
 
-func (m *Manager) Answer() error {
-	call, err := m.unanswered()
-	if err != nil {
+// namedLocked returns the current call if id is its ID, or "": nil means that
+// the call is over which the user saw when they clicked. Whatever is done to a
+// call begins with this, under the lock that also takes the call: another one
+// may have become the current one since.
+func (m *Manager) namedLocked(id string) *meowcaller.Call {
+	if m.call == nil || callEndedFn(m.call) || id != "" && m.call.ID() != id {
+		return nil
+	}
+	return m.call
+}
+
+// Answer answers the call id. If it waits it takes the place of the current one,
+// which is ended or, if it only rings, waits in turn.
+func (m *Manager) Answer(id string) error {
+	if m == nil {
+		return errors.New("voip is not ready")
+	}
+	m.mu.Lock()
+	call := m.namedLocked(id)
+	if call != nil {
+		m.mu.Unlock()
+		return m.answerCurrent(call)
+	}
+	i := m.waitingIndexLocked(id)
+	if i < 0 || m.taking != nil || m.left || callEndedFn(m.waiting[i].call) { // nothing is ended for it
+		m.mu.Unlock()
+		return ErrNoActiveCall
+	}
+	w, before := m.takeWaitingLocked(i), m.call
+	m.mu.Unlock()
+	if err := m.takePlace(w, before); err != nil {
 		return err
 	}
+	return m.answerCurrent(w.call)
+}
+
+func (m *Manager) answerCurrent(call *meowcaller.Call) error {
 	if err := m.answer(call); err != nil {
 		return err
 	}
@@ -344,7 +376,11 @@ func (m *Manager) answer(call *meowcaller.Call) error {
 	m.mu.Lock()
 	if m.call != call {
 		m.mu.Unlock()
-		return errors.New("no active call")
+		return ErrNoActiveCall
+	}
+	if m.media == call || m.answering {
+		m.mu.Unlock()
+		return errAnswered
 	}
 	m.answering = true
 	m.mu.Unlock()
@@ -359,10 +395,27 @@ func (m *Manager) answer(call *meowcaller.Call) error {
 	return err
 }
 
-func (m *Manager) Reject() error {
-	call, err := m.unanswered()
-	if err != nil {
-		return err
+// Reject declines the call id, also if it waits.
+func (m *Manager) Reject(id string) error {
+	if m == nil {
+		return errors.New("voip is not ready")
+	}
+	m.mu.Lock()
+	call := m.namedLocked(id)
+	if call == nil {
+		w := m.waitingLocked(id)
+		if w == nil {
+			m.mu.Unlock()
+			return ErrNoActiveCall
+		}
+		w.over = EndRejected // its turn may come meanwhile, when nobody listens
+		m.mu.Unlock()
+		return m.rejectWaiting(w)
+	}
+	answered := m.media == call
+	m.mu.Unlock()
+	if answered {
+		return errAnswered
 	}
 	if err := rejectFn(call); err != nil {
 		return err
@@ -371,20 +424,21 @@ func (m *Manager) Reject() error {
 	return nil
 }
 
-func (m *Manager) Hangup() error {
+// Hangup ends the call id. Without any call "" is no error.
+func (m *Manager) Hangup(id string) error {
 	if m == nil {
 		return nil
 	}
 	m.mu.Lock()
-	call := m.call
-	if m.tooSoonLocked() {
-		call = nil // the one the user means is over
-	}
+	call := m.namedLocked(id)
 	m.mu.Unlock()
-	if call == nil {
+	switch {
+	case call != nil:
+		return hangupFn(call)
+	case id == "":
 		return nil
 	}
-	return hangupFn(call)
+	return ErrNoActiveCall
 }
 
 // muteState is what the peer of call is to be told about our microphone.
@@ -428,19 +482,19 @@ func (m *Manager) sendMutes() {
 	}
 }
 
-// SetMuted mutes or unmutes the local microphone for the current call.
+// SetMuted mutes or unmutes the local microphone for the call id.
 // While muted the player sends silence and keeps the relay alive; captured
 // audio is discarded at the source so nothing stale is sent after unmute.
 // The peer is told in the background; in a call that still rings, once it is
 // answered (startAudio).
-func (m *Manager) SetMuted(muted bool) error {
+func (m *Manager) SetMuted(id string, muted bool) error {
 	if m == nil {
 		return errors.New("voip is not ready")
 	}
 	m.audioMu.Lock()
 	m.mu.Lock()
-	call := m.call
-	if call == nil || callEndedFn(call) || m.tooSoonLocked() {
+	call := m.namedLocked(id)
+	if call == nil {
 		m.mu.Unlock()
 		m.audioMu.Unlock()
 		return ErrNoActiveCall
@@ -648,7 +702,6 @@ func (m *Manager) clearLocked() *callMedia {
 	m.connect.clear()
 	m.missed = nil
 	m.record = nil
-	m.ringsSince = time.Time{}
 	m.player = nil
 	m.mic = nil
 	m.speaker = nil
@@ -726,7 +779,7 @@ func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, wa
 	group = group || m.link != nil // also while the library knows nobody in it
 	record := newCallRecord()
 	if waited != nil {
-		record, m.endedAt, m.elsewhere, m.ringsSince = waited.record, waited.endedAt, waited.elsewhere, time.Now()
+		record, m.endedAt, m.elsewhere = waited.record, waited.endedAt, waited.elsewhere
 		m.earlyVideo = waited.earlyVideo
 	}
 	m.record = record
@@ -785,25 +838,6 @@ func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, wa
 	close(record.started)
 	m.notify()
 	return nil
-}
-
-// unanswered returns the current call if it was not placed or answered here.
-func (m *Manager) unanswered() (*meowcaller.Call, error) {
-	if m == nil {
-		return nil, errors.New("voip is not ready")
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.call == nil {
-		return nil, errors.New("no active call")
-	}
-	if m.media == m.call {
-		return nil, errors.New("voip: the call was already answered")
-	}
-	if m.tooSoonLocked() {
-		return nil, errors.New("voip: the call has only just begun to ring here")
-	}
-	return m.call, nil
 }
 
 func (m *Manager) watch(call *meowcaller.Call, direction string, record *callRecord) {

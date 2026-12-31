@@ -110,20 +110,20 @@ func (ctl *callCtl) toggleScreen() {
 	case ctl.sharesScreen(ctl.call): // stopping works at any time
 		ctl.stopScreen()
 	case !ctl.down && !ctl.busy && callCanShare(ctl.h, ctl.call):
-		ctl.startScreen(func() error { return callScreenService(ctl.h).SetCallScreen(true) })
+		ctl.startScreen(func(id string) error { return callScreenService(ctl.h).SetCallScreen(id, true) })
 	}
 }
 
 // startScreen shares our screen with share, which returns once the others see
 // it: that takes as long as the user looks for what to show.
-func (ctl *callCtl) startScreen(share func() error) {
+func (ctl *callCtl) startScreen(share func(id string) error) {
 	s := &ctl.screen
 	s.runs++
 	s.run, s.done, s.stopped = s.runs, false, false
 	id, gen, run := s.id, ctl.gen, s.run
 	ctl.render()
 	go func() {
-		err := share()
+		err := share(id)
 		hostPost(ctl.h)(func() {
 			if gen != ctl.gen || s.id != id || s.run != run {
 				return // another call, or stopped meanwhile
@@ -196,7 +196,7 @@ func (ctl *callCtl) stopScreen() {
 	id, gen := s.id, ctl.gen
 	ctl.render()
 	go func() {
-		err := ss.SetCallScreen(false)
+		err := ss.SetCallScreen(id, false)
 		hostPost(ctl.h)(func() {
 			if err == nil || gen != ctl.gen || s.id != id || !callInProgress(ctl.call) {
 				return

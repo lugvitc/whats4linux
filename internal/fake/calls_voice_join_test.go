@@ -31,7 +31,7 @@ func TestJoinVoiceChat(t *testing.T) {
 		t.Fatalf("%v, %+v", err, b.CurrentCall())
 	}
 	// It runs on without us, and we may come back.
-	if err := b.HangUp(); err != nil {
+	if err := b.HangUp(""); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, inState(model.CallStateIdle))

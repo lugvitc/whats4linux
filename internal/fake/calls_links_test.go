@@ -104,7 +104,7 @@ func TestDemoWaitingRoom(t *testing.T) {
 		c.Waiting[1] != (model.CallPerson{ID: CallLinkGuest, Name: "Elin", Guest: true}) {
 		t.Fatalf("%+v", c.Waiting)
 	}
-	if err := b.HangUp(); err != nil {
+	if err := b.HangUp(""); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, inState(model.CallStateIdle))
@@ -128,7 +128,7 @@ func TestDemoWaitingRoom(t *testing.T) {
 	if c := b.CurrentCall(); len(c.Waiting) != 0 {
 		t.Fatalf("%+v", c)
 	}
-	if err := b.HangUp(); err != nil {
+	if err := b.HangUp(""); err != nil {
 		t.Fatal(err)
 	}
 	if c := callUntil(t, b, inState(model.CallStateIdle)); c.EndReason != "" {
@@ -138,7 +138,7 @@ func TestDemoWaitingRoom(t *testing.T) {
 
 func TestDemoAdmission(t *testing.T) {
 	b := newMB(t, "m6")
-	if err := b.AdmitToCall(t.Context(), direct(5), true); !errors.Is(err, model.ErrNotAllowed) {
+	if err := b.AdmitToCall(t.Context(), "", direct(5), true); !errors.Is(err, model.ErrNotAllowed) {
 		t.Fatal(err)
 	}
 	if err := b.JoinCallLink(t.Context(), CallLinkVoice); err != nil {
@@ -151,32 +151,32 @@ func TestDemoAdmission(t *testing.T) {
 		t.Fatal("somebody without a name or number")
 	}
 	b.SimulateSilence()
-	if err := b.AdmitToCall(t.Context(), direct(5), true); !errors.Is(err, model.ErrCallUnclear) {
+	if err := b.AdmitToCall(t.Context(), "", direct(5), true); !errors.Is(err, model.ErrCallUnclear) {
 		t.Fatal(err)
 	}
 	short, cancel := context.WithTimeout(t.Context(), b.opts.StatusStep/10)
 	defer cancel()
-	if err := b.AdmitToCall(short, direct(5), true); !errors.Is(err, model.ErrCallUnclear) {
+	if err := b.AdmitToCall(short, "", direct(5), true); !errors.Is(err, model.ErrCallUnclear) {
 		t.Fatal(err)
 	}
 	if c := b.CurrentCall(); len(c.Waiting) != 3 {
 		t.Fatalf("%+v", c.Waiting)
 	}
-	if err := b.AdmitToCall(t.Context(), direct(5), true); err != nil {
+	if err := b.AdmitToCall(t.Context(), "", direct(5), true); err != nil {
 		t.Fatal(err)
 	}
 	c = callUntil(t, b, func(c model.Call) bool { return len(c.Waiting) == 2 })
 	if last := c.Group.People[len(c.Group.People)-1]; last.ID != direct(5) || last.State != model.CallPersonJoined {
 		t.Fatalf("%+v", c.Group)
 	}
-	if err := b.AdmitToCall(t.Context(), direct(6), false); err != nil {
+	if err := b.AdmitToCall(t.Context(), "", direct(6), false); err != nil {
 		t.Fatal(err)
 	}
 	c = callUntil(t, b, func(c model.Call) bool { return len(c.Waiting) == 1 })
 	if c.Group.Joined() != 4 {
 		t.Fatalf("%+v", c.Group)
 	}
-	if err := b.AdmitToCall(t.Context(), direct(6), true); !errors.Is(err, model.ErrNotFound) {
+	if err := b.AdmitToCall(t.Context(), "", direct(6), true); !errors.Is(err, model.ErrNotFound) {
 		t.Fatal(err)
 	}
 	b.SimulateWaiting()
@@ -188,7 +188,7 @@ func TestDemoAdmissionIsCutShort(t *testing.T) {
 		do   func(*Backend)
 		want error
 	}{
-		"hung up": {func(b *Backend) { _ = b.HangUp() }, model.ErrNotAllowed},
+		"hung up": {func(b *Backend) { _ = b.HangUp("") }, model.ErrNotAllowed},
 		"closed":  {func(b *Backend) { _ = b.Close() }, ErrClosed},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -199,7 +199,7 @@ func TestDemoAdmissionIsCutShort(t *testing.T) {
 			callUntil(t, b, inState(model.CallStateActive))
 			b.SimulateWaiting(CallLinkGuest)
 			done := make(chan error)
-			go func() { done <- b.AdmitToCall(t.Context(), CallLinkGuest, true) }()
+			go func() { done <- b.AdmitToCall(t.Context(), "", CallLinkGuest, true) }()
 			time.Sleep(10 * time.Millisecond)
 			c.do(b)
 			if err := <-done; !errors.Is(err, c.want) {
@@ -217,7 +217,7 @@ func TestDemoCallLinksRefuse(t *testing.T) {
 		}
 		_, create := b.CreateCallLink(ctx, false)
 		_, look := b.CallLinkInfo(ctx, CallLinkVoice)
-		return []error{create, look, b.JoinCallLink(ctx, CallLinkVoice), b.AdmitToCall(ctx, direct(1), true)}
+		return []error{create, look, b.JoinCallLink(ctx, CallLinkVoice), b.AdmitToCall(ctx, "", direct(1), true)}
 	}
 	for _, err := range all(newMB(t, "m6"), true) {
 		if err == nil || errors.Is(err, model.ErrOffline) {

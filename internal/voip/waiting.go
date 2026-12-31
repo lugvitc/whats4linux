@@ -2,7 +2,6 @@ package voip
 
 import (
 	"cmp"
-	"errors"
 	"log"
 	"slices"
 	"sync/atomic"
@@ -22,8 +21,6 @@ type Second struct {
 	Peer  string `json:"peer"`
 	Video bool   `json:"video"`
 }
-
-var errCallOver = errors.New("voip: the call is over")
 
 // callRecord is what the history has of a call. A call keeps it when it begins
 // or stops to wait.
@@ -211,7 +208,7 @@ func (w *waitingCall) overLocked() string { return cmp.Or(w.over, "ended") }
 // ringWaiting makes w the current call, which rings.
 func (m *Manager) ringWaiting(w *waitingCall) error {
 	if callEndedFn(w.call) {
-		return errCallOver
+		return ErrNoActiveCall
 	}
 	if err := m.adoptWaiting(w); err != nil {
 		return err
@@ -234,62 +231,16 @@ func (m *Manager) ringWaiting(w *waitingCall) error {
 // for the tests.)
 var ringAgain = time.Second
 
-// ringSettle is how long nothing can be done to a call that waited as to the
-// current one: what the user clicked just then was meant for the call before.
-const ringSettle = 500 * time.Millisecond
-
-// tooSoonLocked reports whether the current call took the place of another one
-// under the user's hands.
-func (m *Manager) tooSoonLocked() bool {
-	return !m.answering && !m.ringsSince.IsZero() && time.Since(m.ringsSince) < ringSettle
-}
-
-// secondIsCurrent reports whether the call with that ID waited and is the
-// current one by now, ringing.
-func (m *Manager) secondIsCurrent(id string) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.call == nil || m.call.ID() != id || m.ringsSince.IsZero() {
-		return false
-	}
-	m.ringsSince = time.Time{}.Add(1) // it is meant, however soon
-	return true
-}
-
-// AnswerSecond answers the call with that ID, which waits. The current one is
-// ended first; if it only rings, it waits in turn. Like Answer it does network
-// and device I/O.
-func (m *Manager) AnswerSecond(id string) error {
-	if m == nil {
-		return errors.New("voip is not ready")
-	}
-	if m.secondIsCurrent(id) {
-		return m.Answer()
-	}
-	m.mu.Lock()
-	i := m.waitingIndexLocked(id)
-	if i < 0 || m.taking != nil || m.left {
-		m.mu.Unlock()
-		return ErrNoActiveCall
-	}
-	if callEndedFn(m.waiting[i].call) {
-		m.mu.Unlock()
-		return errCallOver // nothing is ended for it
-	}
-	w := m.takeWaitingLocked(i)
-	current := m.call
-	m.mu.Unlock()
-	if current != nil && !m.setAside(current) {
-		if err := hangupFn(current); err != nil {
-			log.Printf("voip: ending call %s for another: %v", current.ID(), err) // over all the same
+// takePlace ends the call before, if there is one, and makes w ring in its place.
+func (m *Manager) takePlace(w *waitingCall, before *meowcaller.Call) error {
+	if before != nil && !m.setAside(before) {
+		if err := hangupFn(before); err != nil {
+			log.Printf("voip: ending call %s for another: %v", before.ID(), err) // over all the same
 		}
 	}
 	err := m.ringWaiting(w)
 	m.finishTaking(w, err)
-	if err != nil {
-		return err
-	}
-	return m.AnswerSecond(id) // the current one now
+	return err
 }
 
 // setAside ends the ringing of call here without a word to the caller, whom the
@@ -314,33 +265,17 @@ func (m *Manager) setAside(call *meowcaller.Call) bool {
 	return true
 }
 
-// RejectSecond declines the call with that ID, which waits.
-func (m *Manager) RejectSecond(id string) error {
-	if m == nil {
-		return errors.New("voip is not ready")
-	}
-	if m.secondIsCurrent(id) {
-		return m.Reject()
-	}
-	m.mu.Lock()
-	i := m.waitingIndexLocked(id)
-	if i < 0 {
-		m.mu.Unlock()
-		return ErrNoActiveCall
-	}
-	w := m.waiting[i]
-	call := w.call
-	w.over = "rejected" // its turn may come meanwhile, when nobody listens
-	m.mu.Unlock()
-	if err := rejectFn(call); err != nil {
-		if !callEndedFn(call) {
+// rejectWaiting declines w, as w.over says already.
+func (m *Manager) rejectWaiting(w *waitingCall) error {
+	if err := rejectFn(w.call); err != nil {
+		if !callEndedFn(w.call) {
 			m.mu.Lock()
 			w.over = ""
 			m.mu.Unlock()
 		}
 		return err
 	}
-	log.Printf("voip: rejected waiting call %s", call.ID())
+	log.Printf("voip: rejected waiting call %s", w.call.ID())
 	return nil
 }
 

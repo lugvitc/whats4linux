@@ -12,7 +12,7 @@ import (
 
 func TestCallScreenWithoutACall(t *testing.T) {
 	b, _ := newFakeBackend(t, newFakeWA())
-	for _, op := range []func() error{func() error { return b.SetCallScreen(true) }, func() error { return b.SetCallScreen(false) }, b.ShareWholeScreen} {
+	for _, op := range []func() error{func() error { return b.SetCallScreen("", true) }, func() error { return b.SetCallScreen("", false) }, func() error { return b.ShareWholeScreen("") }} {
 		b.cur().voip = nil
 		if err := op(); !errors.Is(err, ErrNotReady) {
 			t.Errorf("without a session: %v", err)
@@ -26,7 +26,7 @@ func TestCallScreenWithoutACall(t *testing.T) {
 		t.Error("says otherwise than the system")
 	}
 	b.cur().end()
-	if b.SetCallScreen(true) == nil || b.ShareWholeScreen() == nil {
+	if b.SetCallScreen("", true) == nil || b.ShareWholeScreen("") == nil {
 		t.Error("shares after the session ended")
 	}
 }

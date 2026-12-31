@@ -138,22 +138,22 @@ func (m *Manager) tellReactions() {
 	}
 }
 
-// SendReaction shows an emoji to the others in the call. It takes about half a
-// second: the library sends it several times over, packets get lost.
-func (m *Manager) SendReaction(emoji string) error {
+// SendReaction shows an emoji to the others in the call id. It takes about half
+// a second: the library sends it several times over, packets get lost.
+func (m *Manager) SendReaction(id, emoji string) error {
 	if !isEmoji(emoji) {
 		return ErrNoEmoji
 	}
-	call, err := m.running()
+	call, err := m.running(id)
 	if err != nil {
 		return err
 	}
 	return reactFn(call, emoji)
 }
 
-// RaiseHand raises or lowers our hand in a group call.
-func (m *Manager) RaiseHand(raised bool) error {
-	call, err := m.running()
+// RaiseHand raises or lowers our hand in the group call id.
+func (m *Manager) RaiseHand(id string, raised bool) error {
+	call, err := m.running(id)
 	if err != nil {
 		return err
 	}

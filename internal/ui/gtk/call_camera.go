@@ -184,7 +184,7 @@ func (ctl *callCtl) cameraOn() {
 	ctl.call.CameraError, ctl.shown.CameraError = false, false // of the last try
 	ctl.render()
 	go func() {
-		err := vs.SetCallCamera(true)
+		err := vs.SetCallCamera(id, true)
 		hostPost(ctl.h)(func() {
 			if gen != ctl.gen || ctl.cam.id != id || ctl.cam.run != run {
 				return // another call, or turned off meanwhile
@@ -226,7 +226,7 @@ func (ctl *callCtl) cameraOff() {
 	id, gen := ctl.call.ID, ctl.gen
 	ctl.render()
 	go func() {
-		err := vs.SetCallCamera(false)
+		err := vs.SetCallCamera(id, false)
 		hostPost(ctl.h)(func() {
 			if gen != ctl.gen || ctl.cam.id != id || !ctl.cam.stopping {
 				return

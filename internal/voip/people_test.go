@@ -80,7 +80,7 @@ func (s *peopleTestSeams) between(t *testing.T) (*Manager, *meowcaller.Call) {
 		t.Fatal(err)
 	}
 	voipTestEnd(t, m, call)
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	return m, call
@@ -91,7 +91,7 @@ func (s *peopleTestSeams) among(t *testing.T, who ...string) (*Manager, *meowcal
 	t.Helper()
 	m := groupTestManager()
 	call := s.ring(t, m, who...)
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	m.onGroupState(call, groupTestState(1, append([]string{groupTestMe, "connected"}, who...)...))
@@ -128,7 +128,7 @@ func TestAddToACallBetweenTwo(t *testing.T) {
 		t.Fatal(err)
 	}
 	voipTestEnd(t, m, call)
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	voipTestWait(t, "the sound", func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.mic != nil && m.speaker != nil })
@@ -138,7 +138,7 @@ func TestAddToACallBetweenTwo(t *testing.T) {
 	voipTestWait(t, "its picture", func() bool { return m.Info().CameraOn })
 	before := m.Info()
 
-	if err := m.AddPeople(t.Context(), []string{groupTestBen, groupTestAna, groupTestMe}); err != nil {
+	if err := m.AddPeople(t.Context(), "", []string{groupTestBen, groupTestAna, groupTestMe}); err != nil {
 		t.Fatal(err)
 	}
 	if added, rung := s.asked(); !slices.Equal(added, []string{groupTestBen}) || rung != nil {
@@ -180,7 +180,7 @@ func TestPartialAnswerKeepsWhoWeTalkTo(t *testing.T) {
 			s := peopleTestInstall(t)
 			groupAloneAfter = 20 * time.Millisecond
 			m, call := s.between(t)
-			if err := m.AddPeople(t.Context(), []string{groupTestBen}); err != nil {
+			if err := m.AddPeople(t.Context(), "", []string{groupTestBen}); err != nil {
 				t.Fatal(err)
 			}
 			m.onGroupState(call, st)
@@ -206,7 +206,7 @@ func TestPartialAnswerKeepsWhoWeTalkTo(t *testing.T) {
 func TestPartialAnswerInAGroupCall(t *testing.T) {
 	s := peopleTestInstall(t)
 	m, call := s.among(t, groupTestAna, "connected", groupTestBen, "terminated")
-	if err := m.AddPeople(t.Context(), []string{groupTestCem}); err != nil {
+	if err := m.AddPeople(t.Context(), "", []string{groupTestCem}); err != nil {
 		t.Fatal(err)
 	}
 	peopleTestWant(t, m, groupTestAna+"=joined", groupTestBen+"=left", groupTestCem+"=ringing")
@@ -228,7 +228,7 @@ func TestPartialAnswerKnowsThePeerByNumber(t *testing.T) {
 	m.onGroupState(call, st)
 	peopleTestWant(t, m, groupTestAna+"=joined", groupTestBen+"=ringing")
 	// Not named at all: they are in it all the same.
-	if err := m.AddPeople(t.Context(), []string{groupTestCem}); err != nil {
+	if err := m.AddPeople(t.Context(), "", []string{groupTestCem}); err != nil {
 		t.Fatal(err)
 	}
 	_ = s
@@ -254,7 +254,7 @@ func TestAddPeopleInAGroupCall(t *testing.T) {
 	var seen [][]string
 	m.SetOnChange(func(i Info) { mu.Lock(); seen = append(seen, groupTestStates(i.Group)); mu.Unlock() })
 	// Ana is in it and Cem rings already; Ben is on the list, Dan is not.
-	if err := m.AddPeople(t.Context(), []string{groupTestAna, groupTestBen, groupTestCem, peopleTestDan, peopleTestDan}); err != nil {
+	if err := m.AddPeople(t.Context(), "", []string{groupTestAna, groupTestBen, groupTestCem, peopleTestDan, peopleTestDan}); err != nil {
 		t.Fatal(err)
 	}
 	if added, rung := s.asked(); !slices.Equal(added, []string{peopleTestDan}) || !slices.Equal(rung, []string{groupTestBen}) {
@@ -276,7 +276,7 @@ func TestAddPeopleInAGroupCall(t *testing.T) {
 		t.Fatal("the call ended")
 	}
 	// Everybody who can be asked is in it or rings: nothing to do, no error.
-	if err := m.AddPeople(t.Context(), []string{groupTestAna, groupTestBen}); err != nil {
+	if err := m.AddPeople(t.Context(), "", []string{groupTestAna, groupTestBen}); err != nil {
 		t.Fatal(err)
 	}
 	if added, rung := s.asked(); len(added) != 1 || len(rung) != 1 {
@@ -288,32 +288,32 @@ func TestAddPeopleFailures(t *testing.T) {
 	boom := errors.New("boom")
 	s := peopleTestInstall(t)
 	var none *Manager
-	if err := none.AddPeople(t.Context(), []string{groupTestAna}); !errors.Is(err, ErrNoActiveCall) {
+	if err := none.AddPeople(t.Context(), "", []string{groupTestAna}); !errors.Is(err, ErrNoActiveCall) {
 		t.Fatalf("no manager: %v", err)
 	}
-	if err := groupTestManager().AddPeople(t.Context(), []string{groupTestAna}); !errors.Is(err, ErrNoActiveCall) {
+	if err := groupTestManager().AddPeople(t.Context(), "", []string{groupTestAna}); !errors.Is(err, ErrNoActiveCall) {
 		t.Fatalf("no call: %v", err)
 	}
 	m, call := s.between(t)
 	s.pmu.Lock()
 	s.quiet = true
 	s.pmu.Unlock()
-	if err := m.AddPeople(t.Context(), []string{groupTestBen}); !errors.Is(err, ErrNoActiveCall) {
+	if err := m.AddPeople(t.Context(), "", []string{groupTestBen}); !errors.Is(err, ErrNoActiveCall) {
 		t.Fatalf("not connected: %v", err)
 	}
 	s.pmu.Lock()
 	s.quiet = false
 	s.pmu.Unlock()
 
-	if err := m.AddPeople(t.Context(), nil); !errors.Is(err, ErrTooFewPeople) {
+	if err := m.AddPeople(t.Context(), "", nil); !errors.Is(err, ErrTooFewPeople) {
 		t.Fatalf("nobody: %v", err)
 	}
 	s.reach = func([]string) ([]string, error) { return nil, nil }
-	if err := m.AddPeople(t.Context(), []string{groupTestBen}); !errors.Is(err, ErrTooFewPeople) {
+	if err := m.AddPeople(t.Context(), "", []string{groupTestBen}); !errors.Is(err, ErrTooFewPeople) {
 		t.Fatalf("nobody reachable: %v", err)
 	}
 	s.reach = func([]string) ([]string, error) { return nil, boom }
-	if err := m.AddPeople(t.Context(), []string{groupTestBen}); !errors.Is(err, boom) {
+	if err := m.AddPeople(t.Context(), "", []string{groupTestBen}); !errors.Is(err, boom) {
 		t.Fatalf("lookup: %v", err)
 	}
 	s.reach = nil
@@ -321,7 +321,7 @@ func TestAddPeopleFailures(t *testing.T) {
 	for i := range many {
 		many[i] = fmt.Sprintf("2000000000000%02d@lid", i)
 	}
-	if err := m.AddPeople(t.Context(), many); !errors.Is(err, ErrTooManyPeople) {
+	if err := m.AddPeople(t.Context(), "", many); !errors.Is(err, ErrTooManyPeople) {
 		t.Fatalf("one too many: %v", err)
 	}
 	if added, _ := s.asked(); added != nil {
@@ -334,20 +334,20 @@ func TestAddPeopleFailures(t *testing.T) {
 		}
 		return nil
 	}
-	if err := m.AddPeople(t.Context(), []string{groupTestBen}); !errors.Is(err, boom) {
+	if err := m.AddPeople(t.Context(), "", []string{groupTestBen}); !errors.Is(err, boom) {
 		t.Fatalf("refused: %v", err)
 	}
-	if err := m.AddPeople(t.Context(), []string{groupTestBen, groupTestCem}); err != nil {
+	if err := m.AddPeople(t.Context(), "", []string{groupTestBen, groupTestCem}); err != nil {
 		t.Fatalf("partly refused: %v", err)
 	}
 	m.onGroupState(call, groupTestState(1, groupTestMe, "connected", groupTestAna, "connected"))
 	peopleTestWant(t, m, groupTestAna+"=joined", groupTestCem+"=ringing")
 	s.askErr = nil
 	// Room for the last one.
-	if err := m.AddPeople(t.Context(), many[:MaxGroupPeople-2]); err != nil {
+	if err := m.AddPeople(t.Context(), "", many[:MaxGroupPeople-2]); err != nil {
 		t.Fatalf("a full call: %v", err)
 	}
-	if err := m.AddPeople(t.Context(), many[MaxGroupPeople-2:]); !errors.Is(err, ErrTooManyPeople) {
+	if err := m.AddPeople(t.Context(), "", many[MaxGroupPeople-2:]); !errors.Is(err, ErrTooManyPeople) {
 		t.Fatalf("an overfull call: %v", err)
 	}
 }
@@ -358,13 +358,13 @@ func TestAddPeopleWhenTheCallEnds(t *testing.T) {
 	s := peopleTestInstall(t)
 	m, call := s.between(t)
 	s.reach = func(all []string) ([]string, error) { m.endCall(call); return all, nil }
-	if err := m.AddPeople(t.Context(), []string{groupTestBen}); !errors.Is(err, ErrNoActiveCall) {
+	if err := m.AddPeople(t.Context(), "", []string{groupTestBen}); !errors.Is(err, ErrNoActiveCall) {
 		t.Fatalf("after the lookup: %v", err)
 	}
 	s.reach = nil
 	m, call = s.between(t)
 	s.onAsk = func(string) { m.endCall(call) }
-	if err := m.AddPeople(t.Context(), []string{groupTestBen, groupTestCem}); err != nil {
+	if err := m.AddPeople(t.Context(), "", []string{groupTestBen, groupTestCem}); err != nil {
 		t.Fatalf("after the first: %v", err)
 	}
 	if added, _ := s.asked(); !slices.Equal(added, []string{groupTestBen}) {
@@ -377,7 +377,7 @@ func TestAddPeopleWhenTheCallEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	m, _ = s.between(t)
-	if err := m.AddPeople(ctx, []string{groupTestBen}); !errors.Is(err, context.Canceled) {
+	if err := m.AddPeople(ctx, "", []string{groupTestBen}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("called off: %v", err)
 	}
 }
@@ -389,7 +389,7 @@ func TestAddPeopleTwice(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
-			if err := m.AddPeople(context.Background(), []string{groupTestBen, groupTestCem}); err != nil {
+			if err := m.AddPeople(context.Background(), "", []string{groupTestBen, groupTestCem}); err != nil {
 				t.Error(err)
 			}
 		})
@@ -403,7 +403,7 @@ func TestAddPeopleTwice(t *testing.T) {
 func TestRingAgain(t *testing.T) {
 	s := peopleTestInstall(t)
 	m, call := s.among(t, groupTestAna, "connected", groupTestBen, "timedout", groupTestCem, "ringing")
-	if err := m.RingAgain(t.Context(), groupTestBen); err != nil {
+	if err := m.RingAgain(t.Context(), "", groupTestBen); err != nil {
 		t.Fatal(err)
 	}
 	if _, rung := s.asked(); !slices.Equal(rung, []string{groupTestBen}) {
@@ -419,13 +419,13 @@ func TestRingAgain(t *testing.T) {
 	m.onGroupState(call, groupTestState(4, groupTestMe, "connected", groupTestAna, "connected", groupTestBen, "timedout", groupTestCem, "connected"))
 	peopleTestWant(t, m, groupTestAna+"=joined", groupTestBen+"=left", groupTestCem+"=joined")
 	// Once more, and they pick up.
-	if err := m.RingAgain(t.Context(), groupTestBen); err != nil {
+	if err := m.RingAgain(t.Context(), "", groupTestBen); err != nil {
 		t.Fatal(err)
 	}
 	m.onGroupState(call, groupTestState(5, groupTestMe, "connected", groupTestAna, "connected", groupTestBen, "connected", groupTestCem, "connected"))
 	peopleTestWant(t, m, groupTestAna+"=joined", groupTestBen+"=joined", groupTestCem+"=joined")
 	// Who is in it does not ring.
-	if err := m.RingAgain(t.Context(), groupTestBen); err != nil {
+	if err := m.RingAgain(t.Context(), "", groupTestBen); err != nil {
 		t.Fatal(err)
 	}
 	if _, rung := s.asked(); len(rung) != 2 || len(m.asked) != 0 {
@@ -433,7 +433,7 @@ func TestRingAgain(t *testing.T) {
 	}
 	// They decline: another word than before.
 	m.onGroupState(call, groupTestState(6, groupTestMe, "connected", groupTestAna, "connected", groupTestBen, "timedout"))
-	if err := m.RingAgain(t.Context(), groupTestBen); err != nil {
+	if err := m.RingAgain(t.Context(), "", groupTestBen); err != nil {
 		t.Fatal(err)
 	}
 	m.onGroupState(call, groupTestState(7, groupTestMe, "connected", groupTestAna, "connected", groupTestBen, "rejected"))
@@ -442,23 +442,23 @@ func TestRingAgain(t *testing.T) {
 
 func TestRingAgainFailures(t *testing.T) {
 	s := peopleTestInstall(t)
-	if err := groupTestManager().RingAgain(t.Context(), groupTestBen); !errors.Is(err, ErrNoActiveCall) {
+	if err := groupTestManager().RingAgain(t.Context(), "", groupTestBen); !errors.Is(err, ErrNoActiveCall) {
 		t.Fatalf("no call: %v", err)
 	}
 	m, _ := s.between(t)
-	if err := m.RingAgain(t.Context(), groupTestAna); !errors.Is(err, ErrNoPerson) {
+	if err := m.RingAgain(t.Context(), "", groupTestAna); !errors.Is(err, ErrNoPerson) {
 		t.Fatalf("a call between two: %v", err)
 	}
 	m.endCall(m.call)
 	m, _ = s.among(t, groupTestAna, "connected", groupTestBen, "timedout")
 	for _, id := range []string{groupTestCem, "", "rubbish"} {
-		if err := m.RingAgain(t.Context(), id); !errors.Is(err, ErrNoPerson) {
+		if err := m.RingAgain(t.Context(), "", id); !errors.Is(err, ErrNoPerson) {
 			t.Fatalf("%q: %v", id, err)
 		}
 	}
 	boom := errors.New("boom")
 	s.askErr = func(string) error { return boom }
-	if err := m.RingAgain(t.Context(), groupTestBen); !errors.Is(err, boom) {
+	if err := m.RingAgain(t.Context(), "", groupTestBen); !errors.Is(err, boom) {
 		t.Fatalf("refused: %v", err)
 	}
 	peopleTestWant(t, m, groupTestAna+"=joined", groupTestBen+"=left")
@@ -470,7 +470,7 @@ func TestRingAgainGivesUp(t *testing.T) {
 	s := peopleTestInstall(t)
 	askedMax = 30 * time.Millisecond
 	m, call := s.among(t, groupTestAna, "connected", groupTestBen, "timedout")
-	if err := m.AddPeople(t.Context(), []string{groupTestBen, groupTestCem, peopleTestDan}); err != nil {
+	if err := m.AddPeople(t.Context(), "", []string{groupTestBen, groupTestCem, peopleTestDan}); err != nil {
 		t.Fatal(err)
 	}
 	// Cem rings as far as the server says, and it never says more. Dan it does
@@ -492,7 +492,7 @@ func TestAskedPeopleEndWithTheCall(t *testing.T) {
 	s := peopleTestInstall(t)
 	askedMax = 20 * time.Millisecond
 	m, call := s.among(t, groupTestAna, "connected", groupTestBen, "timedout")
-	if err := m.RingAgain(t.Context(), groupTestBen); err != nil {
+	if err := m.RingAgain(t.Context(), "", groupTestBen); err != nil {
 		t.Fatal(err)
 	}
 	a := m.asked[0]
@@ -515,7 +515,7 @@ func TestAddToAVoiceChat(t *testing.T) {
 	all := groupTestState(1, groupTestMe, "connected", groupTestAna, "connected", groupTestBen, "invited", groupTestCem, "invited")
 	m.onGroupState(call, all)
 	peopleTestWant(t, m, groupTestAna+"=joined", groupTestBen+"=left", groupTestCem+"=left")
-	if err := m.AddPeople(t.Context(), []string{groupTestBen, peopleTestDan}); err != nil {
+	if err := m.AddPeople(t.Context(), "", []string{groupTestBen, peopleTestDan}); err != nil {
 		t.Fatal(err)
 	}
 	if added, rung := s.asked(); !slices.Equal(added, []string{peopleTestDan}) || !slices.Equal(rung, []string{groupTestBen}) {
@@ -539,7 +539,7 @@ func TestRingAgainKeepsAnEmptyCall(t *testing.T) {
 	if old == nil {
 		t.Fatal("an empty call is not timed")
 	}
-	if err := m.RingAgain(t.Context(), groupTestBen); err != nil {
+	if err := m.RingAgain(t.Context(), "", groupTestBen); err != nil {
 		t.Fatal(err)
 	}
 	m.mu.Lock()
@@ -575,8 +575,8 @@ func TestPeopleRace(t *testing.T) {
 	for i := range 4 {
 		wg.Go(func() {
 			for j := range 50 {
-				_ = m.RingAgain(context.Background(), groupTestBen)
-				_ = m.AddPeople(context.Background(), []string{groupTestCem, peopleTestDan})
+				_ = m.RingAgain(context.Background(), "", groupTestBen)
+				_ = m.AddPeople(context.Background(), "", []string{groupTestCem, peopleTestDan})
 				m.onGroupState(call, groupTestState(uint32(i*j), groupTestMe, "connected", groupTestAna, "connected", groupTestBen, "ringing"))
 				_ = m.Info()
 			}

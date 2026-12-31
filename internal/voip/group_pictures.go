@@ -9,16 +9,16 @@ import (
 // MaxPictures is the most people whose pictures can be decoded at once.
 const MaxPictures = 9
 
-// SetPictures chooses how many people's pictures are decoded in the current
-// call, 1 to MaxPictures. New places go to the people who wait for one; taken
-// away are the places of those whose pictures cannot be shown, then the newest.
-// It is for this call only.
-func (m *Manager) SetPictures(n int) error {
+// SetPictures chooses how many people's pictures are decoded in the call id, 1
+// to MaxPictures. New places go to the people who wait for one; taken away are
+// the places of those whose pictures cannot be shown, then the newest. It is
+// for this call only.
+func (m *Manager) SetPictures(id string, n int) error {
 	if m == nil {
 		return errors.New("voip is not ready")
 	}
 	m.mu.Lock()
-	if m.call == nil || callEndedFn(m.call) {
+	if m.namedLocked(id) == nil {
 		m.mu.Unlock()
 		return ErrNoActiveCall
 	}

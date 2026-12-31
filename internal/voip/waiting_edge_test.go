@@ -29,7 +29,7 @@ func TestNextCallerRingsWhenOneGivesUp(t *testing.T) {
 		b := w.ring("B")
 		w.ring("C")
 		w.onHangup = func() { waitingTestEnd(b, "remote hangup") }
-		if err := w.AnswerSecond("B"); err == nil {
+		if err := w.Answer("B"); err == nil {
 			t.Error("answered a call that is over")
 		}
 		w.wantCalls("C", "")
@@ -53,7 +53,7 @@ func TestNextCallerRingsWhenOneGivesUp(t *testing.T) {
 		w.camera = cam
 		w.Manager.mu.Unlock()
 		answered := make(chan error, 1)
-		go func() { answered <- w.AnswerSecond("B") }()
+		go func() { answered <- w.Answer("B") }()
 		voipTestWait(t, "A to be set aside", func() bool { return w.Info().State == "idle" })
 		waitingTestEnd(b, "remote hangup")
 		close(cam.released)
@@ -89,19 +89,19 @@ func TestVideoStateWhileWaiting(t *testing.T) {
 				if s := w.Info().Second; s == nil || s.Video {
 					t.Errorf("shown as %+v, want a voice call", s)
 				}
-				err = w.AnswerSecond("B")
+				err = w.Answer("B")
 			case "rings first":
 				waitingTestEnd(w.call, "remote hangup")
 				if i := w.Info(); i.ID != "B" || i.Video {
 					t.Errorf("rings as %+v, want a voice call", i)
 				}
-				err = w.AnswerSecond("B")
+				err = w.Answer("B")
 			default:
 				w.ring("C")
-				if err = w.AnswerSecond("C"); err != nil {
+				if err = w.Answer("C"); err != nil {
 					t.Fatal(err)
 				}
-				err = w.AnswerSecond("B")
+				err = w.Answer("B")
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -128,39 +128,6 @@ func waitingTestVideo(call *meowcaller.Call, st meowcaller.VideoState) {
 	}
 }
 
-// The current call ends as the user mutes it or turns the camera on: neither is
-// meant for the one that rings in its place.
-func TestMuteAndCameraOfTheCallBefore(t *testing.T) {
-	w := newWaitingTest(t)
-	a := w.talk("A")
-	w.ring("B")
-	waitingTestEnd(a, "remote hangup")
-	if err := w.SetMuted(true); !errors.Is(err, ErrNoActiveCall) {
-		t.Errorf("mute: %v", err)
-	}
-	for _, on := range []bool{true, false} {
-		done := make(chan error, 1)
-		go func() { done <- w.SetCamera(on) }()
-		select {
-		case err := <-done:
-			if !errors.Is(err, ErrNoActiveCall) {
-				t.Errorf("camera %v: %v", on, err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("camera %v: waits for the next call", on)
-		}
-	}
-	w.Manager.mu.Lock()
-	if w.muted || w.camera != nil || w.cameraChosen {
-		t.Errorf("muted %v, camera %v, chosen %v", w.muted, w.camera, w.cameraChosen)
-	}
-	w.ringsSince = w.ringsSince.Add(-ringSettle)
-	w.Manager.mu.Unlock()
-	if err := w.SetMuted(true); err != nil || !w.Info().Muted { // now it is meant
-		t.Errorf("mute: %v, %+v", err, w.Info())
-	}
-}
-
 // Ending the current call takes a moment. Nobody who calls just then, and no
 // call of our own, takes the place of the one that the user answers.
 func TestCallsWhileAnotherIsAnswered(t *testing.T) {
@@ -184,7 +151,7 @@ func TestCallsWhileAnotherIsAnswered(t *testing.T) {
 		}
 		return err
 	}
-	if err := w.AnswerSecond("B"); err != nil {
+	if err := w.Answer("B"); err != nil {
 		t.Errorf("answer: %v", err)
 	}
 	w.wantCalls("B", "D")
@@ -204,7 +171,7 @@ func TestDeclinedAsItsTurnComes(t *testing.T) {
 		waitingTestTell(c, "rejected")
 		return nil
 	}
-	if err := w.RejectSecond("B"); err != nil {
+	if err := w.Reject("B"); err != nil {
 		t.Error(err)
 	}
 	w.wantCalls("", "")
@@ -232,7 +199,7 @@ func TestCallEndsAsItIsSetAside(t *testing.T) {
 	w.ring("B")
 	listener := *missedTestField[func(string)](a, "onEnd")
 	waitingTestOver(a)
-	if err := w.AnswerSecond("B"); err != nil {
+	if err := w.Answer("B"); err != nil {
 		t.Fatal(err)
 	}
 	listener("remote hangup")
@@ -258,7 +225,7 @@ func TestLeaveWhileASecondCallIsAnswered(t *testing.T) {
 		// The stores may be closed as soon as Leave is done.
 		w.wantHistory(3, "end A ended hangup", "end B missed left", "end C missed left")
 	}
-	if err := w.AnswerSecond("B"); err == nil {
+	if err := w.Answer("B"); err == nil {
 		t.Error("answered after quitting")
 	}
 	w.wantCalls("", "")
@@ -387,7 +354,7 @@ func TestCallsRingOnlySoLong(t *testing.T) {
 			}
 			return answer(c)
 		}
-		if err := w.AnswerSecond("B"); err == nil {
+		if err := w.Answer("B"); err == nil {
 			t.Error("no error")
 		}
 		soon(w, "")
@@ -471,7 +438,7 @@ func TestLeaveRace(t *testing.T) {
 			var wg sync.WaitGroup
 			for _, f := range []func(){
 				func() { _ = w.Leave() },
-				func() { _ = w.AnswerSecond("B") },
+				func() { _ = w.Answer("B") },
 				func() {
 					if talks {
 						waitingTestEnd(a, "remote hangup")

@@ -58,8 +58,8 @@ func (b *linkTestBackend) JoinCallLink(ctx context.Context, url string) error {
 	return err
 }
 
-func (b *linkTestBackend) AdmitToCall(_ context.Context, id string, admit bool) error {
-	return b.op(fmt.Sprintf("link:admit:%s:%v", id, admit))
+func (b *linkTestBackend) AdmitToCall(_ context.Context, call, id string, admit bool) error {
+	return b.on(call, fmt.Sprintf("link:admit:%s:%v", id, admit))
 }
 
 func (b *linkTestBackend) heard(url string) {
@@ -366,6 +366,7 @@ func TestCallLinkDialogClosed(t *testing.T) {
 			gate = make(chan struct{})
 			b.setErr("link:join", err)
 			b.setGate("link:join", gate)
+			b.becomes(linkTestCall(model.CallStateActive, nil))
 			d.join.Emit("clicked")
 			d.modal.close()
 			close(gate)
