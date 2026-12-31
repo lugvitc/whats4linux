@@ -320,7 +320,7 @@ func (m *Manager) Hangup() error {
 	}
 	m.mu.Lock()
 	call := m.call
-	if m.tooSoonLocked() && !m.answering {
+	if m.tooSoonLocked() {
 		call = nil // the one the user means is over
 	}
 	m.mu.Unlock()
@@ -383,7 +383,7 @@ func (m *Manager) SetMuted(muted bool) error {
 	m.audioMu.Lock()
 	m.mu.Lock()
 	call := m.call
-	if call == nil || callEndedFn(call) {
+	if call == nil || callEndedFn(call) || m.tooSoonLocked() {
 		m.mu.Unlock()
 		m.audioMu.Unlock()
 		return ErrNoActiveCall

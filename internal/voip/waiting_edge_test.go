@@ -1,8 +1,10 @@
 package voip
 
 import (
+	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	meowcaller "github.com/purpshell/meowcaller"
 	"github.com/purpshell/meowcaller/signaling"
@@ -121,5 +123,38 @@ func waitingTestVideo(call *meowcaller.Call, st meowcaller.VideoState) {
 	mu.Unlock()
 	if fn != nil {
 		fn(st)
+	}
+}
+
+// The current call ends as the user mutes it or turns the camera on: neither is
+// meant for the one that rings in its place.
+func TestMuteAndCameraOfTheCallBefore(t *testing.T) {
+	w := newWaitingTest(t)
+	a := w.talk("A")
+	w.ring("B")
+	waitingTestEnd(a, "remote hangup")
+	if err := w.SetMuted(true); !errors.Is(err, ErrNoActiveCall) {
+		t.Errorf("mute: %v", err)
+	}
+	for _, on := range []bool{true, false} {
+		done := make(chan error, 1)
+		go func() { done <- w.SetCamera(on) }()
+		select {
+		case err := <-done:
+			if !errors.Is(err, ErrNoActiveCall) {
+				t.Errorf("camera %v: %v", on, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("camera %v: waits for the next call", on)
+		}
+	}
+	w.Manager.mu.Lock()
+	if w.muted || w.camera != nil || w.cameraChosen {
+		t.Errorf("muted %v, camera %v, chosen %v", w.muted, w.camera, w.cameraChosen)
+	}
+	w.ringsSince = w.ringsSince.Add(-ringSettle)
+	w.Manager.mu.Unlock()
+	if err := w.SetMuted(true); err != nil || !w.Info().Muted { // now it is meant
+		t.Errorf("mute: %v, %+v", err, w.Info())
 	}
 }

@@ -196,14 +196,14 @@ func (m *Manager) ringWaiting(w *waitingCall) error {
 	return nil
 }
 
-// ringSettle is how long a call that waited cannot be answered or declined as
-// the current one: what the user clicked just then was meant for the call before.
+// ringSettle is how long nothing can be done to a call that waited as to the
+// current one: what the user clicked just then was meant for the call before.
 const ringSettle = 500 * time.Millisecond
 
 // tooSoonLocked reports whether the current call took the place of another one
 // under the user's hands.
 func (m *Manager) tooSoonLocked() bool {
-	return !m.ringsSince.IsZero() && time.Since(m.ringsSince) < ringSettle
+	return !m.answering && !m.ringsSince.IsZero() && time.Since(m.ringsSince) < ringSettle
 }
 
 // secondIsCurrent reports whether the call with that ID waited and is the
