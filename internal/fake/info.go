@@ -12,10 +12,11 @@ import (
 )
 
 var (
-	_ model.GroupService       = (*Backend)(nil)
-	_ model.ContactInfoService = (*Backend)(nil)
-	_ model.Blocker            = (*Backend)(nil)
-	_ model.MediaGallery       = (*Backend)(nil)
+	_ model.GroupService           = (*Backend)(nil)
+	_ model.ContactInfoService     = (*Backend)(nil)
+	_ model.BusinessProfileService = (*Backend)(nil)
+	_ model.Blocker                = (*Backend)(nil)
+	_ model.MediaGallery           = (*Backend)(nil)
 )
 
 // GroupDetails returns a group's (or community parent's) metadata and
@@ -127,6 +128,9 @@ func (b *Backend) ContactDetails(ctx context.Context, jid string) (model.Contact
 	defer b.mu.Unlock()
 	if b.closed {
 		return model.ContactInfo{}, ErrClosed
+	}
+	if jid == selfJID {
+		b.expireAboutLocked()
 	}
 	ci, ok := b.x.contacts[jid]
 	if !ok {

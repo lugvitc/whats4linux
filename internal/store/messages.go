@@ -85,11 +85,13 @@ func statusAdvances(col string) string {
 	return fmt.Sprintf(statusAdvancesSQL, model.StatusFailed, col, model.StatusPending, model.StatusUnconfirmed, model.StatusSent, model.StatusPlayed)
 }
 
+const markInterruptedSQL = "UPDATE messages SET status=? WHERE " + pendingSendWhere
+
 // MarkInterruptedSends gives messages left pending by a previous process an
 // honest state before any new send can start.
 func (s *Store) MarkInterruptedSends() error {
 	return s.write(func(tx *sql.Tx) error {
-		_, err := tx.Exec("UPDATE messages SET status=? WHERE from_me=1 AND status=?", model.StatusUnconfirmed, model.StatusPending)
+		_, err := tx.Exec(markInterruptedSQL, model.StatusUnconfirmed)
 		return err
 	})
 }
@@ -143,6 +145,31 @@ func (s *Store) SaveMessageSeqWithMedia(m model.Message, media Media) (int64, er
 	return s.saveMessageSeq(m, &media)
 }
 
+// Read inside the write transaction. A conflict that keeps the old sequence
+// never consumes a new one, and a rollback also rolls back the counter.
+const nextMessageSeq = "(SELECT value + 1 FROM message_sequence WHERE id = 1)"
+
+var saveMessageSQL = `INSERT INTO messages
+	(chat_jid, id, sender_jid, ts, from_me, kind, text, reply_to_id, reply_to_sender,
+	 edited, forwarded, deleted, status, reply_to_kind, reply_to_text, seq, view_once, reply_selection)
+	VALUES (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?1, ?14, ?15, ` + nextMessageSeq + `, ?16, NULLIF(?17, ''))
+	ON CONFLICT (chat_jid, id) DO UPDATE SET
+	  sender_jid = excluded.sender_jid, ts = excluded.ts, from_me = excluded.from_me,
+	  kind = excluded.kind, text = excluded.text, reply_to_id = excluded.reply_to_id,
+	  reply_to_sender = excluded.reply_to_sender, edited = excluded.edited,
+	  forwarded = excluded.forwarded, deleted = excluded.deleted, view_once = excluded.view_once,
+	  reply_selection = CASE WHEN excluded.reply_to_id IS NULL THEN NULL
+	    WHEN messages.reply_to_id = excluded.reply_to_id THEN COALESCE(excluded.reply_selection, messages.reply_selection)
+	    ELSE excluded.reply_selection END,
+	  reply_to_kind = CASE WHEN excluded.reply_to_id IS NULL THEN NULL
+	    ELSE COALESCE(excluded.reply_to_kind, messages.reply_to_kind) END,
+	  reply_to_text = CASE WHEN excluded.reply_to_id IS NULL THEN NULL
+	    WHEN excluded.reply_to_kind IS NULL THEN messages.reply_to_text
+	    ELSE excluded.reply_to_text END,
+	  status = CASE WHEN ` + statusAdvances("messages.status") + ` THEN ?1 ELSE messages.status END,
+	  seq = COALESCE(messages.seq, excluded.seq)
+	WHERE messages.deleted = 0 RETURNING seq`
+
 func (s *Store) saveMessageSeq(m model.Message, media *Media) (int64, error) {
 	if err := validKey(m.ChatID, m.ID); err != nil {
 		return 0, err
@@ -164,48 +191,25 @@ func (s *Store) saveMessageSeq(m model.Message, media *Media) (int64, error) {
 	if m.HasReplySnippet() {
 		replyKind, replyText = int(m.ReplyToKind), cutUTF8(m.ReplyToText, model.MaxReplyText)
 	}
-	q := `INSERT INTO messages
-		(chat_jid, id, sender_jid, ts, from_me, kind, text, reply_to_id, reply_to_sender,
-		 edited, forwarded, deleted, status, reply_to_kind, reply_to_text, seq, view_once, reply_selection)
-		VALUES (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?1, ?14, ?15, ?16, ?17, NULLIF(?18, ''))
-		ON CONFLICT (chat_jid, id) DO UPDATE SET
-		  sender_jid = excluded.sender_jid, ts = excluded.ts, from_me = excluded.from_me,
-		  kind = excluded.kind, text = excluded.text, reply_to_id = excluded.reply_to_id,
-		  reply_to_sender = excluded.reply_to_sender, edited = excluded.edited,
-		  forwarded = excluded.forwarded, deleted = excluded.deleted, view_once = excluded.view_once,
-		  reply_selection = CASE WHEN excluded.reply_to_id IS NULL THEN NULL
-		    WHEN messages.reply_to_id = excluded.reply_to_id THEN COALESCE(excluded.reply_selection, messages.reply_selection)
-		    ELSE excluded.reply_selection END,
-		  reply_to_kind = CASE WHEN excluded.reply_to_id IS NULL THEN NULL
-		    ELSE COALESCE(excluded.reply_to_kind, messages.reply_to_kind) END,
-		  reply_to_text = CASE WHEN excluded.reply_to_id IS NULL THEN NULL
-		    WHEN excluded.reply_to_kind IS NULL THEN messages.reply_to_text
-		    ELSE excluded.reply_to_text END,
-		  status = CASE WHEN ` + statusAdvances("messages.status") + ` THEN ?1 ELSE messages.status END,
-		  seq = COALESCE(messages.seq, excluded.seq)
-		WHERE messages.deleted = 0`
 	var seq int64
 	err := s.write(func(tx *sql.Tx) error {
-		next := s.lastSeq + 1
-		res, err := tx.Exec(q, int(m.Status), m.ChatID, m.ID, m.SenderID, m.At.Unix(), boolInt(m.FromMe),
+		err := tx.Stmt(s.saveMessage).QueryRow(int(m.Status), m.ChatID, m.ID, m.SenderID, m.At.Unix(), boolInt(m.FromMe),
 			int(m.Kind), text, replyID, replySender, boolInt(m.Edited), forwardedValue(m), boolInt(m.Deleted),
-			replyKind, replyText, next, boolInt(m.ViewOnce), m.ReplySelection)
+			replyKind, replyText, boolInt(m.ViewOnce), m.ReplySelection).Scan(&seq)
+		if errors.Is(err, sql.ErrNoRows) {
+			// A revoked message is excluded by the UPSERT's WHERE clause.
+			return tx.QueryRow(`SELECT COALESCE(seq, 0) FROM messages WHERE chat_jid = ? AND id = ?`, m.ChatID, m.ID).Scan(&seq)
+		}
 		if err != nil {
 			return err
 		}
-		var stored sql.NullInt64
-		if err := tx.QueryRow(`SELECT seq FROM messages WHERE chat_jid = ? AND id = ?`, m.ChatID, m.ID).Scan(&stored); err != nil {
-			return err
-		}
-		seq = stored.Int64 // NULL only for a deleted row stored without one
-		if seq == next {
-			s.lastSeq = next // a rolled-back transaction leaves a harmless gap
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return nil // already deleted: keep it that way
-		}
 		if err := replaceEntities(tx, m.ChatID, m.ID, text, ents); err != nil {
 			return err
+		}
+		if m.Kind == model.KindEvent && !m.Deleted && m.Event != nil {
+			ev := *m.Event
+			ev.ChatID, ev.ID, ev.HostJID = m.ChatID, m.ID, m.SenderID
+			return saveEventTx(tx, ev)
 		}
 		if media != nil {
 			return saveMediaTx(tx, m.ChatID, m.ID, *media)
@@ -314,6 +318,11 @@ func (s *Store) SetStatus(chatJID string, ids []string, st model.MessageStatus) 
 	return err
 }
 
+func advanceStatusSQL(n int) string {
+	return `UPDATE messages SET status = ?1 WHERE chat_jid = ?2 AND id IN (` +
+		placeholders(n) + `) AND ` + statusAdvances("status") + ` RETURNING id`
+}
+
 // AdvanceStatus is SetStatus that also returns the IDs whose status
 // actually changed (in no particular order), so callers only announce real
 // progress.
@@ -326,14 +335,18 @@ func (s *Store) AdvanceStatus(chatJID string, ids []string, st model.MessageStat
 		changed = changed[:0]
 		for start := 0; start < len(ids); start += statusChunk {
 			chunk := ids[start:min(start+statusChunk, len(ids))]
-			args := make([]any, 0, len(chunk)+2)
-			args = append(args, int(st), chatJID)
-			for _, id := range chunk {
-				args = append(args, id)
+			var rows *sql.Rows
+			var err error
+			if len(chunk) == 1 {
+				rows, err = tx.Stmt(s.advanceOne).Query(int(st), chatJID, chunk[0])
+			} else {
+				args := make([]any, 0, len(chunk)+2)
+				args = append(args, int(st), chatJID)
+				for _, id := range chunk {
+					args = append(args, id)
+				}
+				rows, err = tx.Query(advanceStatusSQL(len(chunk)), args...)
 			}
-			q := `UPDATE messages SET status = ?1 WHERE chat_jid = ?2 AND id IN (` +
-				placeholders(len(chunk)) + `) AND ` + statusAdvances("status") + ` RETURNING id`
-			rows, err := tx.Query(q, args...)
 			if err != nil {
 				return err
 			}

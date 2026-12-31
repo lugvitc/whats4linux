@@ -1,4 +1,4 @@
-/* Settings shares the navigation, search pill and header buttons with Chats. */
+﻿/* Settings shares the navigation, search pill and header buttons with Chats. */
 .settings-page, .settings-content { background-color: @canvas; color: @primary; }
 .dark .settings-page, .dark .settings-content { background-color: @canvas_dark; color: @dark_text; }
 .settings-sidebar { background-color: @panel; }
@@ -226,7 +226,7 @@ colorbutton.themesel-color > button > colorswatch { box-shadow: none; }
 colorbutton.themesel-color > button > colorswatch > overlay { border: 1px solid @divider; box-shadow: none; }
 .dark colorbutton.themesel-color > button > colorswatch > overlay { border-color: @divider_dark; }
 colorbutton.themesel-color > button:hover > colorswatch > overlay,
-colorbutton.themesel-color > button:focus-visible > colorswatch > overlay { border-color: var(--accent); }
+window:not(.quiet-focus) colorbutton.themesel-color > button:focus-visible > colorswatch > overlay { border-color: var(--accent); }
 entry.themesel-entry.error, .themesel-warning, .customcss-status.error, .customcss-size.error { color: @destructive; }
 .dark entry.themesel-entry.error, .dark .themesel-warning, .dark .customcss-status.error, .dark .customcss-size.error { color: @destructive_dark; }
 .themesel-warning { font-size: 13px; }
@@ -270,3 +270,125 @@ button.account-photo:hover { background: alpha(var(--accent), .22); }
 .privacy-choice { padding: 10px 0; font-size: 15px; }
 .privacy-choice radio { margin-right: 10px; }
 .privacy-choice radio:checked { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+scrolledwindow.profile-edit-scroll {
+  margin: 6px 16px 0 16px;
+  border: 1px solid @divider;
+  border-radius: 8px;
+  background-color: @panel;
+}
+.dark scrolledwindow.profile-edit-scroll {
+  border-color: @divider_dark;
+  background-color: @dark_tertiary;
+}
+textview.profile-edit-text, textview.profile-edit-text > text {
+  background: transparent;
+  color: @primary;
+  caret-color: @action;
+  font-size: 15px;
+}
+.dark textview.profile-edit-text, .dark textview.profile-edit-text > text {
+  color: @dark_text;
+  caret-color: @accent;
+}
+.profile-actions {
+  padding: 14px 16px 20px;
+}
+button.profile-save {
+  min-width: 96px;
+}
+.profile-status {
+  font-size: 13px;
+  color: @secondary;
+}
+.dark .profile-status { color: @secondary_dark; }
+
+/* Business information in Settings → Edit profile. */
+.profile-business {
+  margin: 4px -16px 0;
+  border-top: 1px solid @divider;
+}
+.dark .profile-business { border-color: @divider_dark; }
+.profile-business-head {
+  padding: 14px 16px 6px;
+}
+.profile-business-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: @primary;
+}
+.dark .profile-business-title { color: @dark_text; }
+.profile-business-badge {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  background-color: #dcfce7;
+  color: #166534;
+}
+.dark .profile-business-badge {
+  background-color: rgba(20, 83, 45, 0.3);
+  color: #c8ecc5;
+}
+.profile-business-hint {
+  margin-top: 2px;
+  font-size: 12px;
+}
+.profile-cover-image {
+  margin: 8px 16px 4px;
+  border-radius: 12px;
+  border: 1px solid @divider;
+  background-color: @light_secondary;
+}
+.dark .profile-cover-image {
+  border-color: @divider_dark;
+  background-color: @dark_tertiary;
+}
+.profile-hours-head {
+  margin: 0 16px;
+}
+entry.profile-hours-tz {
+  font-size: 14px;
+  min-height: 34px;
+  margin: 6px 16px 4px;
+  border-radius: 10px;
+}
+.profile-hours-hint {
+  margin: 2px 16px 0;
+}
+.profile-hours-list {
+  margin: 8px 16px 4px;
+}
+.profile-hours-row {
+  min-height: 36px;
+}
+.profile-hours-day {
+  font-size: 14px;
+  font-weight: 500;
+  color: @primary;
+}
+.dark .profile-hours-day {
+  color: @dark_text;
+}
+dropdown.profile-hours-mode > button {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+entry.profile-hours-time {
+  min-height: 34px;
+  min-width: 72px;
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+entry.profile-hours-time.error {
+  border-color: @destructive;
+  color: @destructive;
+}
+.dark entry.profile-hours-time.error {
+  border-color: @destructive_dark;
+  color: @destructive_dark;
+}

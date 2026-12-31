@@ -33,7 +33,7 @@ func capabilityCalls(b *Backend) map[string]func(context.Context) error {
 		},
 		"FileName": func(c context.Context) error { return e1(b.MediaFileName(c, M3DirectID, M3MsgLink)) },
 		"SendMedia": func(c context.Context) error {
-			return e1(b.SendMedia(c, M3DirectID, model.Attachment{Kind: model.KindDocument, Path: "/etc/hostname"}, model.SendOptions{}))
+			return e1(b.SendMedia(c, M3DirectID, model.Attachment{Kind: model.KindDocument, Path: "scenarios_m_test.go"}, model.SendOptions{}))
 		},
 		"Group":     func(c context.Context) error { return e1(b.GroupDetails(c, M3GroupID)) },
 		"Leave":     func(c context.Context) error { return b.LeaveGroup(c, M3GroupID) },

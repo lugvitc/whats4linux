@@ -9,7 +9,7 @@ import (
 )
 
 // Aux data attached to a Message through pointers (Message.Quote, Media,
-// Poll, Contact, LinkPreview, Reactions, Card). A value reached through such a
+// Poll, Event, Contact, LinkPreview, Reactions, Card). A value reached through such a
 // pointer is never mutated once attached: a change attaches a new pointer,
 // and the UI uses pointer identity (Message.AuxSame) to decide what to
 // rebind. Slices inside these values are shared and must not be modified.
@@ -150,7 +150,7 @@ type SharedContact struct {
 // Two nil pointers are the same; equal values behind distinct pointers are
 // not. The UI rebinds a row's aux parts only when this is false.
 func (m Message) AuxSame(o Message) bool {
-	return m.Quote == o.Quote && m.Media == o.Media && m.Poll == o.Poll &&
+	return m.Quote == o.Quote && m.Media == o.Media && m.Poll == o.Poll && m.Event == o.Event &&
 		m.Contact == o.Contact && m.LinkPreview == o.LinkPreview && m.Reactions == o.Reactions &&
 		m.Card == o.Card
 }

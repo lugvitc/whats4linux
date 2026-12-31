@@ -33,10 +33,13 @@
  * the composer, the window's minimum size and short popover lists are
  * built on that. */
 .main-window scrollbar,
+.main-window scrollbar > range,
+.main-window scrollbar > range > trough,
 .main-window scrolledwindow > junction {
   background: none;
   border: none;
   box-shadow: none;
+  outline: none;
   transition: none;
 }
 

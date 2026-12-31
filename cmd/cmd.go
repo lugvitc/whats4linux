@@ -50,7 +50,7 @@ func GetApp(bArgs BuildArgs) *cli.App {
 	return &cli.App{
 		Name:                   APP_NAME,
 		HelpName:               APP_NAME,
-		Usage:                  "An unofficial WhatsApp client.",
+		Usage:                  "Send messages and make calls from your desktop.",
 		Version:                fmt.Sprintf("%s-%s", bArgs.Version, bArgs.BuildType),
 		UsageText:              "whats4linux <command> [arguments...]",
 		Description:            DESCRIPTION,

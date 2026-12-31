@@ -1,0 +1,94 @@
+name: Update packaging
+
+on:
+  schedule:
+    - cron: '37 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: update-packaging
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  update:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: DeterminateSystems/determinate-nix-action@v3
+
+      - name: Refresh Nixpkgs
+        run: nix flake update nixpkgs
+
+      - uses: nix-community/cache-nix-action@v7
+        continue-on-error: true
+        with:
+          primary-key: nix-packaging-${{ runner.arch }}-${{ hashFiles('flake.lock', 'package.nix', 'go.sum', 'systray/go.sum') }}
+          restore-prefixes-first-match: nix-packaging-${{ runner.arch }}-
+          paths: ~/go/pkg/mod/cache/download
+
+      - name: Refresh Go dependency hashes
+        run: |
+          source_dir=$(mktemp -d)
+          trap 'rm -rf "$source_dir"' EXIT
+          # Vendor exactly the files buildGoModule sees, including local replacements.
+          src=$(nix eval --raw .#default.src)
+          cp -R "$src/." "$source_dir/"
+          chmod -R u+w "$source_dir"
+          nix --option flake-registry "" shell --inputs-from . nixpkgs#go_latest --command bash -e -c '
+            export GOTOOLCHAIN=local
+            cd "$1"
+            go mod vendor
+            cd systray
+            go mod vendor
+          ' _ "$source_dir"
+
+          app_hash=$(nix hash path "$source_dir/vendor")
+          tray_hash=$(nix hash path "$source_dir/systray/vendor")
+          sed -i -e "s|^  appVendorHash = .*|  appVendorHash = \"$app_hash\";|" \
+            -e "s|^  trayVendorHash = .*|  trayVendorHash = \"$tray_hash\";|" package.nix
+
+      - name: Refresh Arch package version
+        run: |
+          # Reuse pkgver() against the same upstream branch makepkg uses.
+          source ./PKGBUILD
+          source_dir=$(mktemp -d)
+          trap 'rm -rf "$source_dir"' EXIT
+          git clone --quiet --shared . "$source_dir/whats4linux"
+          git -C "$source_dir/whats4linux" fetch --quiet "${url}.git" master
+          version=$(srcdir="$source_dir" pkgver FETCH_HEAD)
+          [[ "$version" =~ ^r[0-9]+\.[0-9a-f]{7,}$ ]]
+          if [[ "$version" != "$pkgver" ]]; then
+            sed -i -e "s/^pkgver=.*/pkgver=$version/" -e 's/^pkgrel=.*/pkgrel=1/' PKGBUILD
+          fi
+          bash -n PKGBUILD
+
+      - name: Verify Nix package
+        run: |
+          if ! git diff --quiet -- flake.lock package.nix; then
+            nix flake check --all-systems --no-build --no-write-lock-file
+            nix flake check --print-build-logs --no-write-lock-file
+          fi
+
+      - name: Commit and push packaging updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add flake.lock package.nix PKGBUILD
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'chore(packaging): refresh Nix and Arch metadata'
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"

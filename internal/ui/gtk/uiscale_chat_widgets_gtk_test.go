@@ -64,10 +64,11 @@ func scaledWidgetsOf(u *ui) scaledWidgets {
 			return
 		}
 		switch {
-		case w.HasCSSClass("doc-card"):
-			// The card with its padding, as its size request counts.
+		case w.HasCSSClass("doc-details"):
+			// The details set the minimum height. The card also contains
+			// an optional preview and controls the width of both.
 			_, h := w.SizeRequest()
-			b, _ := w.ComputeBounds(u.surface)
+			b, _ := gtk.BaseWidget(w.Parent()).ComputeBounds(u.surface)
 			s.docs = append(s.docs, [2]int{int(b.Width()), h})
 		case w.HasCSSClass("doc-name"):
 			if l, ok := w.Cast().(*gtk.Label); ok {

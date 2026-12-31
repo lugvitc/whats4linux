@@ -277,7 +277,7 @@ func (t *statusTab) showPrivacy() {
 	for t.privacy.FirstChild() != nil {
 		t.privacy.Remove(t.privacy.FirstChild())
 	}
-	t.privacy.Append(callsLabel(i18n.T("Who can see my statuses on WhatsApp"), "status-time"))
+	t.privacy.Append(callsLabel(i18n.T("Who can see my status updates"), "status-time"))
 	line := callsLabel(i18n.T("Loading…"), "status-name")
 	t.privacy.Append(line)
 	t.privacy.Append(callsLabel(i18n.T("Change who can see your updates in WhatsApp on your phone under Settings → Privacy → Status."), "status-time"))

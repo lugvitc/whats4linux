@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/lugvitc/whats4linux/internal/desktop"
 	"github.com/lugvitc/whats4linux/internal/fileopen"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
@@ -18,7 +19,7 @@ import (
 
 // desktopID is the application ID (== gtkui.AppID and the packaged
 // net.lugvitc.whats4linux.desktop).
-const desktopID = "net.lugvitc.whats4linux"
+const desktopID = desktop.AppID
 
 // autostartMarker marks the autostart entry as ours: only a file carrying
 // it is reported enabled or removed.
@@ -231,7 +232,7 @@ func autostartExists(p string) bool {
 // GOTMPDIR puts it) would be gone after a reboot: model.ErrUnsupported.
 func autostartExec(getenv func(string) string, exe func() (string, error), exists func(string) bool) (string, error) {
 	if ai := getenv("APPIMAGE"); ai != "" && filepath.IsAbs(ai) && utf8.ValidString(ai) && exists(ai) {
-		return quoteExecArg(filepath.Clean(ai)), nil
+		return desktop.ExecCommand(filepath.Clean(ai)), nil
 	}
 	if exists("/.flatpak-info") || getenv("FLATPAK_ID") != "" {
 		return "flatpak run " + desktopID, nil
@@ -249,78 +250,10 @@ func autostartExec(getenv func(string) string, exe func() (string, error), exist
 	if !utf8.ValidString(p) {
 		return "", fmt.Errorf("autostart: program path %q is not valid UTF-8: %w", p, model.ErrUnsupported)
 	}
-	if autostartTemporary(p, getenv) {
+	if desktop.TemporaryExecutable(p, getenv) {
 		return "", fmt.Errorf("autostart: %s is a temporary build (go run?); start a built or installed copy: %w", p, model.ErrUnsupported)
 	}
-	return quoteExecArg(p), nil
-}
-
-// autostartTemporary reports whether p lies in the temp dir or is a
-// `go run` binary.
-func autostartTemporary(p string, getenv func(string) string) bool {
-	if autostartGoRun(p) {
-		return true
-	}
-	tmp := getenv("TMPDIR")
-	if !filepath.IsAbs(tmp) {
-		tmp = "/tmp"
-	}
-	tmps := []string{filepath.Clean(tmp)}
-	if r, err := filepath.EvalSymlinks(tmp); err == nil {
-		tmps = append(tmps, r)
-	}
-	for _, t := range tmps {
-		if rel, err := filepath.Rel(t, p); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
-			return true
-		}
-	}
-	return false
-}
-
-// autostartGoRun reports whether p has the layout `go run` builds into:
-// a "go-build<digits>" work directory (under GOTMPDIR or the temp dir),
-// then the binary as <…>/exe/<name>. A directory merely named
-// "go-build…" (go-build-tools, go-builder, the build cache "go-build")
-// does not count.
-func autostartGoRun(p string) bool {
-	els := strings.Split(filepath.ToSlash(p), "/")
-	n := len(els)
-	if n < 3 || els[n-2] != "exe" || els[n-1] == "" {
-		return false
-	}
-	for _, el := range els[:n-2] {
-		if digits, ok := strings.CutPrefix(el, "go-build"); ok && digits != "" && strings.Trim(digits, "0123456789") == "" {
-			return true
-		}
-	}
-	return false
-}
-
-// execReserved are the characters that force quoting in an Exec argument
-// (Desktop Entry spec, "The Exec key").
-const execReserved = " \t\n\"'\\><~|&;$*?#()`"
-
-// quoteExecArg encodes one Exec argument: quoted when it has reserved
-// characters (inside quotes " ` $ \ are backslash-escaped), then every %
-// doubled (field codes), then string-escaped for the key file (\ → \\,
-// newline/tab/CR → \n \t \r).
-func quoteExecArg(s string) string {
-	if s == "" {
-		s = `""`
-	} else if strings.ContainsAny(s, execReserved) {
-		var q strings.Builder
-		q.WriteByte('"')
-		for i := 0; i < len(s); i++ { // bytes: the escaped characters are ASCII
-			if strings.IndexByte("\"`$\\", s[i]) >= 0 {
-				q.WriteByte('\\')
-			}
-			q.WriteByte(s[i])
-		}
-		q.WriteByte('"')
-		s = q.String()
-	}
-	s = strings.ReplaceAll(s, "%", "%%")
-	return strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\t", `\t`, "\r", `\r`).Replace(s)
+	return desktop.ExecCommand(p), nil
 }
 
 // desktopEntry is our autostart entry for exec.

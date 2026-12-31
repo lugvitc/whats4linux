@@ -262,9 +262,7 @@ func (c *attachCtl) Stage(chatID string, it stagedItem) bool {
 	}
 	if c.h != nil {
 		if b := attachmentBatchOf(c.h).cur; b != nil && !b.closed && b.chatID == chatID {
-			b.files = append(b.files, batchFile{item: it})
-			b.selected = len(b.files) - 1
-			b.render()
+			b.addFiles([]stagedItem{it})
 			return true
 		}
 		if c.h.u != nil {

@@ -257,10 +257,6 @@ func TestConvertMoreSpecialMessages(t *testing.T) {
 			[]string{"📞 Requested your phone number"}},
 		{"request location", &waE2E.Message{RequestLocationMessage: &waE2E.RequestLocationMessage{}},
 			[]string{"📍 Requested your location"}},
-		{"event invite", &waE2E.Message{EventInviteMessage: &waE2E.EventInviteMessage{
-			EventTitle: proto.String("Hack night"), StartTime: proto.Int64(convAt.Unix()), LocationName: proto.String("Lab 3"),
-			Caption: proto.String("come"), IsCanceled: proto.Bool(true),
-		}}, []string{"📅 Hack night (canceled)", "📍 Lab 3", "come"}},
 		{"poll results", &waE2E.Message{PollResultSnapshotMessage: &waE2E.PollResultSnapshotMessage{
 			Name: proto.String("Best distro?"), PollVotes: []*waE2E.PollResultSnapshotMessage_PollVote{
 				{OptionName: proto.String("Arch"), OptionVoteCount: proto.Int64(7)},
