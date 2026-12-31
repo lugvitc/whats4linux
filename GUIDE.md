@@ -217,10 +217,17 @@ The `m6` scenarios support `poll-dialog`, `poll-votes`, `contact-share`, `call-d
 
 ## Linux desktop integration
 
-The application ID is `net.lugvitc.whats4linux`. The AppImage ships
-`net.lugvitc.whats4linux.desktop` and the icon `net.lugvitc.whats4linux`
-(`packaging/AppImage/AppDir`). Installing that desktop file lets the desktop
-match the window to it (Wayland app ID).
+Plasma and other Wayland desktops match the window to
+`net.lugvitc.whats4linux.desktop`. The AppImage and standalone Linux builds
+install a launcher under `$XDG_DATA_HOME/applications` and an icon under
+`$XDG_DATA_HOME/icons/hicolor/512x512/apps` on first launch. If
+`XDG_DATA_HOME` is unset or relative, both use `~/.local/share`.
+
+Moving the executable updates the launcher the next time you open the app.
+Custom launchers, edited icons and desktop caches are left alone. Native
+packages provide their own launcher. Temporary builds, fake sessions and
+screenshots skip installation. Set `WHATS4LINUX_NO_DESKTOP_INTEGRATION=1`
+to disable automatic installation and updates.
 
 ### Notifications
 

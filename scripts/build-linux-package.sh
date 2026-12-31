@@ -10,7 +10,7 @@ pkg_version=$(linux_package_version "$format" "$BUILD_VERSION" "$BUILD_TYPE")
 export GOTOOLCHAIN=local
 tar -xf whats4linux.tar.gz
 
-# Use the same public contact for all three upstream packages.
+# Use Debian's primary contact for makepkg, which expects one mailbox.
 maintainer=$(sed -n 's/^Maintainer: //p' whats4linux/debian/control)
 : "${maintainer:?Missing Maintainer in debian/control}"
 
@@ -56,7 +56,8 @@ CHANGELOG
       printf '%%global w4l_commit %s\n' "$GITHUB_SHA"
       cat "$spec"
     } > rpm/whats4linux.spec
-    rpmbuild -ba --define "_topdir /work/rpm" --define "packager $maintainer" rpm/whats4linux.spec
+    uploaders=$(sed -n 's/^Uploaders: //p' whats4linux/debian/control)
+    rpmbuild -ba --define "_topdir /work/rpm" --define "packager $maintainer${uploaders:+, $uploaders}" rpm/whats4linux.spec
     install -m644 rpm/RPMS/x86_64/whats4linux-"$pkg_version"*.x86_64.rpm "/work/$artifact"
     install -m644 rpm/SRPMS/whats4linux-"$pkg_version"*.src.rpm /work/Whats4Linux-Fedora.src.rpm
     if [[ $BUILD_TYPE != nightly && $BUILD_VERSION != *-* ]]; then

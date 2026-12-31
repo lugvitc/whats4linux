@@ -31,6 +31,7 @@ let
       ./main.go
       ./main_darwin.go
       ./main_windows.go
+      ./build/appicon.png
       ./cmd
       ./internal
       ./shared
@@ -126,11 +127,15 @@ buildGoLatestModule {
     description = "Desktop messaging and calling client built with GTK 4";
     license = lib.licenses.agpl3Plus;
     maintainers = [
-      lib.maintainers.zstg
       {
         name = "Veer Pratap Singh";
         email = "veerpratapsinghkkr@outlook.com";
       }
+      {
+        name = "Archit Arora";
+        email = "arora.archit19@gmail.com";
+      }
+      lib.maintainers.zstg
     ];
     platforms = lib.platforms.linux;
     mainProgram = "whats4linux";
