@@ -157,9 +157,7 @@ func (m *Manager) finishTaking(w *waitingCall, err error) {
 		m.waitingEnded(w, "ended") // while nobody listened
 	}
 	m.notify()
-	if err == nil {
-		m.ringNext() // w may be over again
-	}
+	m.ringNext() // w may be over by now, and whoever waits behind it has nobody else to ring them
 }
 
 // ringWaiting makes w the current call, which rings.
