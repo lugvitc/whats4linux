@@ -812,3 +812,916 @@ func TestAnnouncementIdentityStaleSession(t *testing.T) {
 		t.Fatal("result applied to a closed state")
 	}
 }
+
+const wantCommunityAdmin = "Community admin"
+
+func TestAnnouncementAdminRoleRules(t *testing.T) {
+	const (
+		adminJID = "919800050401@s.whatsapp.net"
+		superJID = "919800050409@s.whatsapp.net"
+		lidJID   = "123456789@lid"
+		memberID = "919800050402@s.whatsapp.net"
+	)
+	info := model.GroupInfo{
+		JID: annChat.ID, IsDefaultSub: true, Announce: true,
+		Members: []model.Member{
+			{JID: adminJID, IsAdmin: true},
+			{JID: superJID, IsSuperAdmin: true},
+			{JID: lidJID, IsAdmin: true},
+			{JID: memberID},
+		},
+	}
+	loaded := &announcementGroup{chatID: annChat.ID, info: info, loaded: true}
+	pending := &announcementGroup{chatID: annChat.ID, info: info}
+	msg := func(sender string, fromMe bool) *model.Message {
+		return &model.Message{SenderID: sender, FromMe: fromMe}
+	}
+	cases := []struct {
+		name string
+		chat model.Chat
+		m    *model.Message
+		g    *announcementGroup
+		want string
+	}{
+		{"admin", annChat, msg(adminJID, false), loaded, wantCommunityAdmin},
+		{"superadmin", annChat, msg(superJID, false), loaded, wantCommunityAdmin},
+		{"lid admin", annChat, msg(lidJID, false), loaded, wantCommunityAdmin},
+		{"device suffix admin", annChat, msg("919800050401:7@s.whatsapp.net", false), loaded, wantCommunityAdmin},
+		{"non-admin member", annChat, msg(memberID, false), loaded, ""},
+		{"unknown sender", annChat, msg("919800050499@s.whatsapp.net", false), loaded, ""},
+		{"other domain does not match", annChat, msg("919800050401@lid", false), loaded, ""},
+		{"empty sender", annChat, msg("", false), loaded, ""},
+		{"pending roster", annChat, msg(adminJID, false), pending, ""},
+		{"missing roster", annChat, msg(adminJID, false), nil, ""},
+		{"from me", annChat, msg(adminJID, true), loaded, ""},
+		{"nil message", annChat, nil, loaded, ""},
+		{"ordinary group", func() model.Chat { c := annChat; c.IsDefaultSub = false; return c }(), msg(adminJID, false), loaded, ""},
+		{"direct chat", func() model.Chat { c := annChat; c.Kind = model.ChatDirect; return c }(), msg(adminJID, false), loaded, ""},
+		{"community parent", func() model.Chat { c := annChat; c.Kind = model.ChatCommunity; return c }(), msg(adminJID, false), loaded, ""},
+		{"newsletter", func() model.Chat { c := annChat; c.Kind = model.ChatNewsletter; return c }(), msg(adminJID, false), loaded, ""},
+		{
+			"announce flag never promotes",
+			annChat,
+			msg(memberID, false),
+			&announcementGroup{chatID: annChat.ID, loaded: true, info: model.GroupInfo{
+				JID: annChat.ID, Announce: true, Members: []model.Member{{JID: memberID}},
+			}},
+			"",
+		},
+	}
+	for _, c := range cases {
+		if got := announcementRoleLabel(c.chat, c.m, c.g); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+
+	if !announcementChatUpdateRelevant(&model.Chat{ID: "x@g.us", Name: "X", Kind: model.ChatGroup}) {
+		t.Error("group EventChatUpdate not relevant")
+	}
+	if !announcementChatUpdateRelevant(&model.Chat{ID: "x@g.us", IsDefaultSub: true}) {
+		t.Error("default-sub EventChatUpdate not relevant")
+	}
+	if !announcementChatUpdateRelevant(&model.Chat{ID: "x@g.us", ParentJID: "par@g.us"}) {
+		t.Error("parent EventChatUpdate not relevant")
+	}
+	for _, c := range []*model.Chat{
+		nil,
+		{ID: "x@g.us", Name: "Partial"},
+		{ID: "x@s.whatsapp.net", Name: "Direct", Kind: model.ChatDirect},
+	} {
+		if announcementChatUpdateRelevant(c) {
+			t.Errorf("partial/direct EventChatUpdate treated as relevant: %+v", c)
+		}
+	}
+
+	jidCases := map[string]string{
+		"":                                "",
+		"not-a-jid":                       "",
+		"+123@s.whatsapp.net":             "+123@s.whatsapp.net",
+		" 123:4@s.whatsapp.net ":          "123@s.whatsapp.net",
+		"123@LID":                         "123@lid",
+		":4@s.whatsapp.net":               "",
+		"123@":                            "",
+		"123:4@S.WHATSAPP.NET":            "123@s.whatsapp.net",
+		"919800050401@s.whatsapp.net:1:2": "919800050401@s.whatsapp.net:1:2",
+		"919800050401:2:3@s.whatsapp.net": "919800050401@s.whatsapp.net",
+	}
+	for in, want := range jidCases {
+		if got := announcementJID(in); got != want {
+			t.Errorf("announcementJID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// annRoleBackend is an announcement test backend with a gated, call-
+// accounting GroupService (in addition to ContactIdentity).
+type annRoleBackend struct {
+	*annIdentityBackend
+
+	rmu      sync.Mutex
+	rinfo    map[string]model.GroupInfo
+	rerr     map[string]error
+	rgates   map[string]chan struct{}
+	rcalls   map[string]int
+	rcallers map[string][]uint64
+	rctxs    map[string]context.Context
+	rdone    map[string]int
+}
+
+func newAnnRoleBackend() *annRoleBackend {
+	return &annRoleBackend{
+		annIdentityBackend: newAnnIdentityBackend(),
+		rinfo:              map[string]model.GroupInfo{},
+		rerr:               map[string]error{},
+		rgates:             map[string]chan struct{}{},
+		rcalls:             map[string]int{},
+		rcallers:           map[string][]uint64{},
+		rctxs:              map[string]context.Context{},
+		rdone:              map[string]int{},
+	}
+}
+
+func (b *annRoleBackend) setGroupInfo(chatID string, info model.GroupInfo, err error) {
+	b.rmu.Lock()
+	defer b.rmu.Unlock()
+	b.rinfo[chatID] = info
+	if err != nil {
+		b.rerr[chatID] = err
+	} else {
+		delete(b.rerr, chatID)
+	}
+}
+
+func (b *annRoleBackend) setGroupGate(chatID string, gate chan struct{}) {
+	b.rmu.Lock()
+	defer b.rmu.Unlock()
+	b.rgates[chatID] = gate
+}
+
+func (b *annRoleBackend) GroupDetails(ctx context.Context, id string) (model.GroupInfo, error) {
+	gid := testGoroutineID()
+	b.rmu.Lock()
+	b.rcalls[id]++
+	b.rcallers[id] = append(b.rcallers[id], gid)
+	b.rctxs[id] = ctx
+	gate := b.rgates[id]
+	b.rmu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	b.rmu.Lock()
+	defer b.rmu.Unlock()
+	b.rdone[id]++
+	return b.rinfo[id], b.rerr[id]
+}
+
+func (b *annRoleBackend) groupCallCount(id string) int {
+	b.rmu.Lock()
+	defer b.rmu.Unlock()
+	return b.rcalls[id]
+}
+
+func (b *annRoleBackend) groupCallersOf(id string) []uint64 {
+	b.rmu.Lock()
+	defer b.rmu.Unlock()
+	return append([]uint64(nil), b.rcallers[id]...)
+}
+
+func (b *annRoleBackend) groupContextOf(id string) context.Context {
+	b.rmu.Lock()
+	defer b.rmu.Unlock()
+	return b.rctxs[id]
+}
+
+func (b *annRoleBackend) groupDoneCount(id string) int {
+	b.rmu.Lock()
+	defer b.rmu.Unlock()
+	return b.rdone[id]
+}
+
+// TestAnnouncementAdminRoleAsyncGTK: the admin role line loads the group
+// roster asynchronously per announcement chat, is cached per session,
+// refreshes bound rows, and is invalidated/canceled on group/chat updates
+// and logout.
+func TestAnnouncementAdminRoleAsyncGTK(t *testing.T) {
+	isolateExtensions(t)
+	registerAnnouncementMeta()
+
+	const (
+		adminJID   = "919800050401@s.whatsapp.net"
+		deviceJID  = "919800050401:7@s.whatsapp.net"
+		superJID   = "919800050409@s.whatsapp.net"
+		lidJID     = "123456789@lid"
+		memberJID  = "919800050402@s.whatsapp.net"
+		unknownJID = "919800050499@s.whatsapp.net"
+		meJID      = "me@s.whatsapp.net"
+		otherChat  = "ordinary@g.us"
+	)
+	info1 := model.GroupInfo{
+		JID: annChat.ID, SelfIsMember: true, Announce: true, IsDefaultSub: true,
+		Members: []model.Member{
+			{JID: adminJID, Name: "Meera Nambiar", IsAdmin: true, IsSuperAdmin: true},
+			{JID: superJID, Name: "Super Only", IsSuperAdmin: true},
+			{JID: lidJID, Name: "LID Admin", IsAdmin: true},
+			{JID: memberJID, Name: "Joseph D'Souza"},
+		},
+	}
+	info2 := model.GroupInfo{
+		JID: annChat.ID, SelfIsMember: true, Announce: true, IsDefaultSub: true,
+		Members: []model.Member{
+			{JID: adminJID, Name: "Meera Nambiar"},
+			{JID: superJID, Name: "Super Only", IsAdmin: true, IsSuperAdmin: true},
+			{JID: lidJID, Name: "LID Former Admin"},
+			{JID: memberJID, Name: "Joseph D'Souza", IsAdmin: true},
+		},
+	}
+
+	gate1, gate2, gate3, gate4, gate5 := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	b := newAnnRoleBackend()
+	b.setGroupInfo(annChat.ID, info1, nil)
+	b.setGroupGate(annChat.ID, gate1)
+	b.setGroupInfo(otherChat, info1, nil)
+	b.chats = append(b.chats, model.Chat{
+		ID: otherChat, Name: "Ordinary Group", Kind: model.ChatGroup,
+		LastAt: extT0.Add(30 * time.Minute),
+	})
+	b.msgs[otherChat] = []model.Message{{
+		ID: "other1", ChatID: otherChat, SenderID: adminJID, SenderName: "Meera Nambiar",
+		At: extT0.Add(30 * time.Minute), Kind: model.KindText, Text: "hello", Status: model.StatusRead,
+	}}
+
+	type msgSpec struct {
+		id, jid, sender string
+		fromMe          bool
+	}
+	specs := []msgSpec{
+		{"admin1", adminJID, "Meera Nambiar", false},
+		{"admin2", adminJID, "Meera Nambiar", false},
+		{"device", deviceJID, "Meera Nambiar", false},
+		{"super", superJID, "Super Only", false},
+		{"lid", lidJID, "LID Admin", false},
+		{"member", memberJID, "Joseph D'Souza", false},
+		{"unknown", unknownJID, "Mystery Sender", false},
+		{"me", meJID, "", true},
+	}
+	for i, sp := range specs {
+		b.addAnnMsg(model.Message{
+			ID: sp.id, ChatID: annChat.ID, SenderID: sp.jid, SenderName: sp.sender,
+			FromMe: sp.fromMe, At: extT0.Add(time.Duration(i) * time.Second),
+			Kind: model.KindText, Text: "post " + sp.id, Status: model.StatusRead,
+		})
+	}
+
+	checkRole := func(u *ui, id string, want bool) bool {
+		w := u.chatView.bound["m_"+id]
+		if w == nil {
+			return false
+		}
+		visible := w.annRole != nil && w.annRole.Visible()
+		text := ""
+		if w.annRole != nil {
+			text = w.annRole.Text()
+		}
+		if want {
+			return visible && text == wantCommunityAdmin
+		}
+		return !visible && text == ""
+	}
+	rolesMatch := func(u *ui, want map[string]bool) bool {
+		for id, r := range want {
+			if !checkRole(u, id, r) {
+				return false
+			}
+		}
+		return true
+	}
+	allFalse := map[string]bool{
+		"admin1": false, "admin2": false, "device": false, "super": false,
+		"lid": false, "member": false, "unknown": false,
+	}
+	pendingFalse := map[string]bool{
+		"admin1": false, "super": false, "lid": false, "member": false,
+	}
+	afterInfo1 := map[string]bool{
+		"admin1": true, "admin2": true, "device": true, "super": true,
+		"lid": true, "member": false, "unknown": false,
+	}
+	afterInfo2 := map[string]bool{
+		"admin1": false, "admin2": false, "device": false, "super": true,
+		"lid": false, "member": true, "unknown": false,
+	}
+	received := []string{"admin1", "admin2", "device", "super", "lid", "member", "unknown"}
+
+	var (
+		mainGID      uint64
+		firstState   *announcementMetaState
+		firstGroup   *announcementGroup
+		g3, g4, g5   *announcementGroup
+		call3Ctx     context.Context
+		partialSent  bool
+		partialTicks int
+		started2     bool
+		started3     bool
+		started4     bool
+		staleTicks   int
+		started5     bool
+		lateTicks    int
+		released     [5]bool
+		openedOther  bool
+	)
+	checkCallers := func(label string) bool {
+		for _, gid := range b.groupCallersOf(annChat.ID) {
+			if gid == mainGID {
+				failf("%s roster lookup ran on the GTK thread", label)
+				return false
+			}
+		}
+		return true
+	}
+	stateOf := func(u *ui) *announcementMetaState {
+		s, _ := u.c.host().ext[announcementMetaExtKey].(*announcementMetaState)
+		return s
+	}
+	closeGate := func(i int, ch chan struct{}) {
+		if !released[i] {
+			close(ch)
+			released[i] = true
+		}
+	}
+
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		stepOpen(annChat.ID),
+		uiStep{"pending roster", func(u *ui) bool {
+			for _, id := range append(append([]string(nil), received...), "me") {
+				if u.chatView.bound["m_"+id] == nil {
+					return false
+				}
+			}
+			if got := b.groupCallCount(annChat.ID); got < 1 {
+				return false
+			}
+			if got := b.groupCallCount(annChat.ID); got != 1 {
+				failf("initial roster lookup count = %d, want 1", got)
+				return true
+			}
+			mainGID = testGoroutineID()
+			if !checkCallers("initial") {
+				return true
+			}
+			s := stateOf(u)
+			if s == nil {
+				failf("no announcement metadata state")
+				return true
+			}
+			firstState = s
+			firstGroup = s.groups[annChat.ID]
+			if firstGroup == nil || !firstGroup.pending || firstGroup.loaded || firstGroup.cancel == nil {
+				failf("roster cache entry = %+v, want pending", firstGroup)
+				return true
+			}
+			if len(s.groups) != 1 {
+				failf("looked up %d chats before roster result: %+v", len(s.groups), s.groups)
+				return true
+			}
+			if !rolesMatch(u, pendingFalse) {
+				failf("role shown while roster lookup is pending")
+				return true
+			}
+			w := u.chatView.bound["m_me"]
+			if w.annHeader != nil && w.annHeader.Visible() {
+				failf("FromMe announcement had a header")
+			}
+			return true
+		}},
+		uiStep{"release initial roster", func(u *ui) bool {
+			closeGate(0, gate1)
+			return true
+		}},
+		uiStep{"roles applied", func(u *ui) bool {
+			if !rolesMatch(u, afterInfo1) {
+				return false
+			}
+			for _, id := range []string{"admin1", "admin2", "device", "super", "lid"} {
+				w := u.chatView.bound["m_"+id]
+				if w.annRole == nil || !w.annRole.Visible() || w.annRole.Text() != wantCommunityAdmin ||
+					w.annRole.UseMarkup() || w.annRole.Ellipsize() == 0 || !w.annRole.HasCSSClass("announcement-role") {
+					failf("%s role label not shown/plain/ellipsized: %+v", id, w.annRole)
+					return true
+				}
+				if !strings.Contains(w.annShown, "\x00"+wantCommunityAdmin+"\x00") {
+					failf("%s header key lacks role: %q", id, w.annShown)
+					return true
+				}
+			}
+			for _, id := range []string{"member", "unknown"} {
+				w := u.chatView.bound["m_"+id]
+				if w.annRole != nil && (w.annRole.Visible() || w.annRole.Text() != "") {
+					failf("%s non-admin got a role", id)
+					return true
+				}
+				if strings.Contains(w.annShown, wantCommunityAdmin) {
+					failf("%s header key kept a role: %q", id, w.annShown)
+					return true
+				}
+			}
+			w := u.chatView.bound["m_me"]
+			if w.annHeader != nil && w.annHeader.Visible() {
+				failf("FromMe announcement had a header")
+				return true
+			}
+			s := stateOf(u)
+			g := s.groups[annChat.ID]
+			if g != firstGroup || !g.loaded || g.pending {
+				failf("roster entry after result = %+v", g)
+				return true
+			}
+			if got := b.groupCallCount(annChat.ID); got != 1 {
+				failf("roster lookup repeated after result: %d", got)
+				return true
+			}
+			return true
+		}},
+		uiStep{"partial chat update and unrelated group update ignored", func(u *ui) bool {
+			if !partialSent {
+				h := u.c.host()
+				dispatchEvent(extensions, h, model.Event{Type: model.EventChatUpdate,
+					Chat: &model.Chat{ID: annChat.ID, Name: "Announcements"}})
+				dispatchEvent(extensions, h, model.Event{Type: model.EventChatUpdate,
+					ChatID: annChat.ID, Chat: &model.Chat{ID: annChat.ID, Name: "Announcements"}})
+				dispatchEvent(extensions, h, model.Event{Type: model.EventGroupUpdate, ChatID: "unrelated@g.us"})
+				partialSent = true
+			}
+			if partialTicks++; partialTicks < 6 {
+				return false
+			}
+			if got := b.groupCallCount(annChat.ID); got != 1 {
+				failf("partial/unrelated event invalidated roster: %d calls", got)
+				return true
+			}
+			if s := stateOf(u); s != firstState || s.groups[annChat.ID] != firstGroup {
+				failf("partial/unrelated event replaced roster state")
+				return true
+			}
+			if !rolesMatch(u, afterInfo1) {
+				failf("partial/unrelated event changed roles")
+				return true
+			}
+			if !checkCallers("initial") {
+				return true
+			}
+			return true
+		}},
+		uiStep{"group update invalidates roster", func(u *ui) bool {
+			if !started2 {
+				b.setGroupInfo(annChat.ID, info2, nil)
+				b.setGroupGate(annChat.ID, gate2)
+				dispatchEvent(extensions, u.c.host(), model.Event{Type: model.EventGroupUpdate, ChatID: annChat.ID})
+				started2 = true
+			}
+			if got := b.groupCallCount(annChat.ID); got < 2 {
+				return false
+			}
+			if got := b.groupCallCount(annChat.ID); got != 2 {
+				failf("group update roster lookup count = %d, want 2", got)
+				return true
+			}
+			if !checkCallers("reloaded") {
+				return true
+			}
+			s := stateOf(u)
+			g := s.groups[annChat.ID]
+			if g == nil || g == firstGroup || !g.pending || g.loaded {
+				failf("group update did not start a fresh pending roster: %+v", g)
+				return true
+			}
+			if s != firstState {
+				failf("group update replaced session state")
+				return true
+			}
+			if !rolesMatch(u, allFalse) {
+				failf("roles not cleared while reloaded roster is pending")
+				return true
+			}
+			return true
+		}},
+		uiStep{"release reloaded roster", func(u *ui) bool {
+			closeGate(1, gate2)
+			return true
+		}},
+		uiStep{"reloaded roles applied", func(u *ui) bool {
+			if !rolesMatch(u, afterInfo2) {
+				return false
+			}
+			s := stateOf(u)
+			g := s.groups[annChat.ID]
+			if g == nil || g == firstGroup || !g.loaded || g.pending {
+				failf("reloaded roster cache entry = %+v", g)
+				return true
+			}
+			if got := b.groupCallCount(annChat.ID); got != 2 {
+				failf("roster lookup count after reload = %d", got)
+				return true
+			}
+			w := u.chatView.bound["m_admin1"]
+			if w.annRole != nil && (w.annRole.Visible() || w.annRole.Text() != "") {
+				failf("demoted admin kept a role")
+				return true
+			}
+			if strings.Contains(w.annShown, wantCommunityAdmin) {
+				failf("demoted admin key kept a role: %q", w.annShown)
+				return true
+			}
+			return true
+		}},
+		uiStep{"open ordinary group", func(u *ui) bool {
+			if !openedOther {
+				u.sidebar.Select(otherChat)
+				openedOther = true
+			}
+			return u.chatView.ChatID() == otherChat && u.chatView.Loaded()
+		}},
+		uiStep{"ordinary group does not query roster", func(u *ui) bool {
+			w := u.chatView.bound["m_other1"]
+			if w == nil {
+				return false
+			}
+			if got := b.groupCallCount(otherChat); got != 0 {
+				failf("ordinary group queried GroupDetails %d times", got)
+				return true
+			}
+			if w.row.HasCSSClass("announcement") || (w.annRole != nil && w.annRole.Visible()) {
+				failf("ordinary group row got announcement role")
+				return true
+			}
+			if s := stateOf(u); s != firstState || len(s.groups) != 1 {
+				failf("ordinary group changed roster cache: %+v", s.groups)
+				return true
+			}
+			return true
+		}},
+		stepOpen(annChat.ID),
+		uiStep{"reopen uses cached roster", func(u *ui) bool {
+			if !rolesMatch(u, afterInfo2) {
+				return false
+			}
+			s := stateOf(u)
+			if s != firstState || s.groups[annChat.ID] == nil || !s.groups[annChat.ID].loaded {
+				failf("reopen lost cached roster")
+				return true
+			}
+			if got := b.groupCallCount(annChat.ID); got != 2 {
+				failf("reopen re-queried roster: %d calls", got)
+				return true
+			}
+			return true
+		}},
+		uiStep{"start pending roster before stale result", func(u *ui) bool {
+			if !started3 {
+				b.setGroupInfo(annChat.ID, info1, nil)
+				b.setGroupGate(annChat.ID, gate3)
+				dispatchEvent(extensions, u.c.host(), model.Event{Type: model.EventGroupUpdate, ChatID: annChat.ID})
+				started3 = true
+			}
+			if got := b.groupCallCount(annChat.ID); got < 3 {
+				return false
+			}
+			if got := b.groupCallCount(annChat.ID); got != 3 {
+				failf("pending roster lookup count = %d, want 3", got)
+				return true
+			}
+			s := stateOf(u)
+			g3 = s.groups[annChat.ID]
+			if g3 == nil || !g3.pending || g3.loaded {
+				failf("roster not pending: %+v", g3)
+				return true
+			}
+			call3Ctx = b.groupContextOf(annChat.ID)
+			if call3Ctx == nil || call3Ctx.Err() != nil {
+				return false
+			}
+			if !rolesMatch(u, allFalse) {
+				failf("roles not cleared for pending roster")
+				return true
+			}
+			return true
+		}},
+		uiStep{"relevant chat update cancels pending roster", func(u *ui) bool {
+			if !started4 {
+				b.setGroupInfo(annChat.ID, info1, nil)
+				b.setGroupGate(annChat.ID, gate4)
+				dispatchEvent(extensions, u.c.host(), model.Event{Type: model.EventChatUpdate, Chat: &model.Chat{
+					ID: annChat.ID, Name: "Announcements", Kind: model.ChatGroup,
+					IsDefaultSub: true, ParentJID: "par@g.us",
+				}})
+				started4 = true
+			}
+			if got := b.groupCallCount(annChat.ID); got < 4 {
+				return false
+			}
+			if got := b.groupCallCount(annChat.ID); got != 4 {
+				failf("chat update roster lookup count = %d, want 4", got)
+				return true
+			}
+			if !checkCallers("chat update") {
+				return true
+			}
+			s := stateOf(u)
+			g4 = s.groups[annChat.ID]
+			if g4 == nil || g4 == g3 || !g4.pending || g4.loaded {
+				failf("chat update did not replace pending roster: %+v", g4)
+				return true
+			}
+			if call3Ctx == nil || call3Ctx.Err() == nil {
+				failf("chat update did not cancel old roster lookup")
+				return true
+			}
+			ctx4 := b.groupContextOf(annChat.ID)
+			if ctx4 == nil || ctx4.Err() != nil {
+				failf("new roster lookup context not live")
+				return true
+			}
+			if !rolesMatch(u, allFalse) {
+				failf("roles shown while roster pending")
+				return true
+			}
+			return true
+		}},
+		uiStep{"release stale roster", func(u *ui) bool {
+			closeGate(2, gate3)
+			return true
+		}},
+		uiStep{"stale roster ignored", func(u *ui) bool {
+			if b.groupDoneCount(annChat.ID) < 3 {
+				return false
+			}
+			if staleTicks++; staleTicks < 6 {
+				return false
+			}
+			s := stateOf(u)
+			if s.groups[annChat.ID] != g4 || !g4.pending || g4.loaded {
+				failf("stale roster result changed cache: %+v", s.groups[annChat.ID])
+				return true
+			}
+			if !rolesMatch(u, allFalse) {
+				failf("stale roster result applied roles")
+				return true
+			}
+			if got := b.groupCallCount(annChat.ID); got != 4 {
+				failf("stale result restarted roster lookup: %d", got)
+				return true
+			}
+			return true
+		}},
+		uiStep{"release final roster", func(u *ui) bool {
+			closeGate(3, gate4)
+			return true
+		}},
+		uiStep{"chat update roster applied", func(u *ui) bool {
+			if !rolesMatch(u, afterInfo1) {
+				return false
+			}
+			s := stateOf(u)
+			g := s.groups[annChat.ID]
+			if g != g4 || !g.loaded || g.pending {
+				failf("final roster not applied: %+v", g)
+				return true
+			}
+			if got := b.groupCallCount(annChat.ID); got != 4 {
+				failf("roster lookup count after chat update = %d", got)
+				return true
+			}
+			return true
+		}},
+		uiStep{"start pending roster before logout", func(u *ui) bool {
+			if !started5 {
+				b.setGroupInfo(annChat.ID, info1, nil)
+				b.setGroupGate(annChat.ID, gate5)
+				dispatchEvent(extensions, u.c.host(), model.Event{Type: model.EventGroupUpdate, ChatID: annChat.ID})
+				started5 = true
+			}
+			if got := b.groupCallCount(annChat.ID); got < 5 {
+				return false
+			}
+			if got := b.groupCallCount(annChat.ID); got != 5 {
+				failf("pre-logout roster lookup count = %d, want 5", got)
+				return true
+			}
+			s := stateOf(u)
+			g5 = s.groups[annChat.ID]
+			if g5 == nil || g5 == g4 || !g5.pending || g5.loaded {
+				failf("pre-logout roster not pending: %+v", g5)
+				return true
+			}
+			ctx := b.groupContextOf(annChat.ID)
+			if ctx == nil || ctx.Err() != nil {
+				return false
+			}
+			if !rolesMatch(u, allFalse) {
+				failf("roles not cleared before logout")
+				return true
+			}
+			return true
+		}},
+		uiStep{"logout cancels roster and clears metadata", func(u *ui) bool {
+			h := u.c.host()
+			ctx := b.groupContextOf(annChat.ID)
+			if ctx == nil || ctx.Err() != nil {
+				failf("roster lookup not live before logout")
+				return true
+			}
+			dispatchEvent(extensions, h, model.Event{Type: model.EventLoggedOut})
+			if _, ok := h.ext[announcementMetaExtKey]; ok {
+				failf("announcement metadata survived logout")
+				return true
+			}
+			if ctx.Err() == nil {
+				failf("pending roster lookup not canceled at logout")
+				return true
+			}
+			if !rolesMatch(u, allFalse) {
+				failf("roles survived logout")
+				return true
+			}
+			return true
+		}},
+		uiStep{"late roster ignored", func(u *ui) bool {
+			closeGate(4, gate5)
+			if b.groupDoneCount(annChat.ID) < 5 {
+				return false
+			}
+			if lateTicks++; lateTicks < 6 {
+				return false
+			}
+			if _, ok := u.c.host().ext[announcementMetaExtKey]; ok {
+				failf("late roster recreated metadata state")
+				return true
+			}
+			if !rolesMatch(u, allFalse) {
+				failf("late roster result applied roles after logout")
+				return true
+			}
+			if got := b.groupCallCount(annChat.ID); got != 5 {
+				failf("late roster lookup count = %d", got)
+				return true
+			}
+			return true
+		}},
+	)...)
+}
+
+type announcementOnlyIdentityBackend struct{ *extBackend }
+
+func (b *announcementOnlyIdentityBackend) ContactIdentity(context.Context, string) (model.ContactIdentity, error) {
+	return model.ContactIdentity{}, nil
+}
+
+func addAnnouncementFixture(b *extBackend, sender, msgID string) {
+	chat := annChat
+	chat.LastAt = extT0.Add(time.Hour)
+	b.chats = append(b.chats, chat)
+	b.msgs[annChat.ID] = append(b.msgs[annChat.ID], model.Message{
+		ID: msgID, ChatID: annChat.ID, SenderID: sender, SenderName: "Meera Nambiar",
+		At: extT0.Add(time.Minute), Kind: model.KindText, Text: "post", Status: model.StatusRead,
+	})
+}
+
+// TestAnnouncementAdminRoleUnavailableGTK: failed, empty and unsupported
+// roster lookups show no role line and are cached (no retry on reopen).
+func TestAnnouncementAdminRoleUnavailableGTK(t *testing.T) {
+	const adminJID = "919800050401@s.whatsapp.net"
+	cases := []struct {
+		name string
+		info model.GroupInfo
+		err  error
+	}{
+		{"offline error", model.GroupInfo{}, errors.New("offline")},
+		{"empty roster", model.GroupInfo{JID: annChat.ID, IsDefaultSub: true}, nil},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			isolateExtensions(t)
+			registerAnnouncementMeta()
+			b := newAnnRoleBackend()
+			b.setGroupInfo(annChat.ID, tc.info, tc.err)
+			b.addAnnMsg(model.Message{
+				ID: "post1", ChatID: annChat.ID, SenderID: adminJID, SenderName: "Meera Nambiar",
+				At: extT0.Add(time.Minute), Kind: model.KindText, Text: "post", Status: model.StatusRead,
+			})
+			var ticks int
+			runUISteps(t, b, Options{}, steps(
+				stepLoaded,
+				stepOpen(annChat.ID),
+				uiStep{"no role after failed roster", func(u *ui) bool {
+					w := u.chatView.bound["m_post1"]
+					if w == nil || b.groupCallCount(annChat.ID) < 1 || b.groupDoneCount(annChat.ID) < 1 {
+						return false
+					}
+					s, _ := u.c.host().ext[announcementMetaExtKey].(*announcementMetaState)
+					if s == nil {
+						failf("no announcement metadata state")
+						return true
+					}
+					g := s.groups[annChat.ID]
+					if g == nil || g.pending || !g.loaded {
+						return false
+					}
+					if w.annRole != nil && (w.annRole.Visible() || w.annRole.Text() != "") {
+						failf("role shown for %s", tc.name)
+						return true
+					}
+					if strings.Contains(w.annShown, wantCommunityAdmin) {
+						failf("role in header key for %s: %q", tc.name, w.annShown)
+						return true
+					}
+					return true
+				}},
+				uiStep{"cached after failure", func(u *ui) bool {
+					if ticks++; ticks < 5 {
+						return false
+					}
+					if got := b.groupCallCount(annChat.ID); got != 1 {
+						failf("failed roster re-queried %d times", got)
+						return true
+					}
+					return true
+				}},
+			)...)
+		})
+	}
+
+	t.Run("unsupported backend", func(t *testing.T) {
+		isolateExtensions(t)
+		registerAnnouncementMeta()
+		b := &announcementOnlyIdentityBackend{extBackend: newExtBackend()}
+		addAnnouncementFixture(b.extBackend, adminJID, "post1")
+		runUISteps(t, b, Options{}, steps(
+			stepLoaded,
+			stepOpen(annChat.ID),
+			uiStep{"no group service", func(u *ui) bool {
+				w := u.chatView.bound["m_post1"]
+				if w == nil {
+					return false
+				}
+				s, _ := u.c.host().ext[announcementMetaExtKey].(*announcementMetaState)
+				if s == nil {
+					failf("no announcement metadata state")
+					return true
+				}
+				g := s.groups[annChat.ID]
+				if g == nil || g.pending || !g.loaded {
+					failf("unsupported roster not cached: %+v", g)
+					return true
+				}
+				if w.annRole != nil && (w.annRole.Visible() || w.annRole.Text() != "") {
+					failf("role shown without group service")
+					return true
+				}
+				return true
+			}},
+		)...)
+	})
+}
+
+func TestAnnouncementGroupStaleSession(t *testing.T) {
+	h := &Host{chat: &ChatView{ctl: &chatController{}}}
+	s := announcementMetaFor(h)
+	if s == nil {
+		t.Fatal("no metadata state")
+	}
+	g := &announcementGroup{chatID: annChat.ID}
+	s.groups[annChat.ID] = g
+	h.chat.ctl.session.Add(1)
+	s.applyGroup(g, model.GroupInfo{Members: []model.Member{{JID: "a@s.whatsapp.net", IsAdmin: true}}})
+	if g.loaded || len(g.info.Members) != 0 {
+		t.Fatal("result from an older session was applied")
+	}
+	s2 := announcementMetaFor(h)
+	if s2 == s || !s.closed || s2 == nil {
+		t.Fatal("stale state not replaced and closed")
+	}
+	s2.applyGroup(g, model.GroupInfo{Members: []model.Member{{JID: "b@s.whatsapp.net", IsAdmin: true}}})
+	if g.loaded || len(g.info.Members) != 0 {
+		t.Fatal("result for a replaced entry was applied")
+	}
+	child, cancel := context.WithCancel(s2.ctx)
+	defer cancel()
+	g2 := &announcementGroup{chatID: annChat.ID, cancel: cancel}
+	s2.groups[annChat.ID] = g2
+	s2.applyGroup(g2, model.GroupInfo{Members: []model.Member{{JID: "c@s.whatsapp.net", IsAdmin: true}}})
+	if !g2.loaded || len(g2.info.Members) != 1 {
+		t.Fatal("current entry result not applied")
+	}
+	closeAnnouncementMeta(h)
+	if _, ok := h.ext[announcementMetaExtKey]; ok {
+		t.Fatal("state survived close")
+	}
+	if s2.ctx.Err() == nil || child.Err() == nil {
+		t.Fatal("close did not cancel group lookups/context")
+	}
+	s2.applyGroup(g2, model.GroupInfo{})
+	if len(g2.info.Members) != 1 {
+		t.Fatal("result applied to a closed state")
+	}
+}

@@ -26,6 +26,27 @@ func registerAnnouncementMeta() {
 	registerEventHandler(model.EventLoggedOut, announcementMetaEvent, func(h *Host, _ model.Event) {
 		closeAnnouncementMeta(h)
 	})
+	registerEventHandler(model.EventGroupUpdate, announcementMetaEvent, func(h *Host, ev model.Event) {
+		id := ev.ChatID
+		if id == "" && ev.Group != nil {
+			id = ev.Group.JID
+		}
+		if id != "" {
+			invalidateAnnouncementGroup(h, id)
+		}
+	})
+	registerEventHandler(model.EventChatUpdate, announcementMetaEvent, func(h *Host, ev model.Event) {
+		if ev.Chat == nil || !announcementChatUpdateRelevant(ev.Chat) {
+			return
+		}
+		id := ev.Chat.ID
+		if id == "" {
+			id = ev.ChatID
+		}
+		if id != "" {
+			invalidateAnnouncementGroup(h, id)
+		}
+	})
 }
 
 // announcementMetaState is one login session's cached announcement
@@ -38,6 +59,7 @@ type announcementMetaState struct {
 	closed  bool
 
 	identities map[string]*announcementIdentity
+	groups     map[string]*announcementGroup
 }
 
 // announcementIdentity is the cached result or in-flight lookup of one
@@ -48,6 +70,16 @@ type announcementIdentity struct {
 	loaded   bool
 	pending  bool
 	cancel   context.CancelFunc
+}
+
+// announcementGroup is the cached roster or in-flight lookup of one
+// announcement chat (to recognise community admins).
+type announcementGroup struct {
+	chatID  string
+	info    model.GroupInfo
+	loaded  bool
+	pending bool
+	cancel  context.CancelFunc
 }
 
 // announcementSession is the chat view's login-session generation.
@@ -76,6 +108,7 @@ func announcementMetaFor(h *Host) *announcementMetaState {
 	s := &announcementMetaState{
 		host: h, session: session, ctx: ctx, cancel: cancel,
 		identities: map[string]*announcementIdentity{},
+		groups:     map[string]*announcementGroup{},
 	}
 	if h.ext == nil {
 		h.ext = map[string]any{}
@@ -92,6 +125,11 @@ func (s *announcementMetaState) close() {
 	for _, e := range s.identities {
 		if e.cancel != nil {
 			e.cancel()
+		}
+	}
+	for _, g := range s.groups {
+		if g.cancel != nil {
+			g.cancel()
 		}
 	}
 	if s.cancel != nil {
@@ -173,6 +211,97 @@ func (s *announcementMetaState) applyIdentity(e *announcementIdentity, id model.
 	refreshAnnouncementRows(s.host)
 }
 
+// announcementGroup returns chatID's cached roster (empty while the first
+// lookup runs) and starts that lookup when needed. Only announcement
+// chats in an open ChatView query the backend.
+func (s *announcementMetaState) announcementGroup(h *Host, chatID string) *announcementGroup {
+	if s == nil || chatID == "" {
+		return nil
+	}
+	if g, ok := s.groups[chatID]; ok {
+		return g
+	}
+	g := &announcementGroup{chatID: chatID, pending: true}
+	s.groups[chatID] = g
+	svc, ok := h.Backend().(model.GroupService)
+	if !ok {
+		g.pending, g.loaded = false, true
+		return g
+	}
+	s.startGroup(h, svc, g)
+	return g
+}
+
+func (s *announcementMetaState) startGroup(h *Host, svc model.GroupService, g *announcementGroup) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	g.cancel = cancel
+	chatID := g.chatID
+	post := hostPost(h)
+	go func() {
+		defer cancel()
+		info, err := svc.GroupDetails(ctx, chatID)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("announcement group %s: %v", chatID, err)
+			}
+			info = model.GroupInfo{}
+		}
+		post(func() { s.applyGroup(g, info) })
+	}()
+}
+
+func (s *announcementMetaState) applyGroup(g *announcementGroup, info model.GroupInfo) {
+	if s == nil || s.closed || s.host == nil || announcementSession(s.host) != s.session {
+		return
+	}
+	if cur, _ := s.host.ext[announcementMetaExtKey].(*announcementMetaState); cur != s {
+		return
+	}
+	if cur := s.groups[g.chatID]; cur != g {
+		return
+	}
+	g.pending = false
+	g.loaded = true
+	g.info = info
+	refreshAnnouncementRows(s.host)
+}
+
+// invalidateAnnouncementGroup drops chatID's cached roster and cancels its
+// lookup; bound announcement rows ask again. Main thread.
+func invalidateAnnouncementGroup(h *Host, chatID string) {
+	if h == nil || h.chat == nil || h.chat.ctl == nil || chatID == "" {
+		return
+	}
+	s, ok := h.ext[announcementMetaExtKey].(*announcementMetaState)
+	if !ok || s == nil {
+		return
+	}
+	if s.closed || s.host != h || s.session != announcementSession(h) {
+		s.close()
+		delete(h.ext, announcementMetaExtKey)
+		return
+	}
+	g := s.groups[chatID]
+	if g == nil {
+		return
+	}
+	if g.cancel != nil {
+		g.cancel()
+	}
+	delete(s.groups, chatID)
+	refreshAnnouncementRows(h)
+}
+
+// announcementChatUpdateRelevant reports whether an EventChatUpdate
+// carries group metadata that may change a cached roster (a partial chat
+// summary with only its ID and name is not relevant).
+func announcementChatUpdateRelevant(c *model.Chat) bool {
+	if c == nil {
+		return false
+	}
+	return c.Kind != model.ChatDirect || c.IsDefaultSub || c.ParentJID != ""
+}
+
 // refreshAnnouncementRows re-renders the sender header of every bound
 // announcement row (after a lookup result).
 func refreshAnnouncementRows(h *Host) {
@@ -250,8 +379,75 @@ func announcementTilde(name string) string {
 	return "~ " + name
 }
 
-// announcementRole is the second header line (the community admin role,
-// when known). Phase 2 always has no role metadata.
-func (w *timelineRow) announcementRole(*model.Message) string {
-	return ""
+// announcementRole is the second header line: the community admin role
+// when the open chat is a community's announcement group, m is received
+// and its sender is a known admin in the cached roster.
+func (w *timelineRow) announcementRole(m *model.Message) string {
+	if m == nil || m.FromMe || w == nil || w.c == nil {
+		return ""
+	}
+	chat := w.boundChat()
+	if chat.Kind != model.ChatGroup || !chat.IsDefaultSub || chat.ID == "" {
+		return ""
+	}
+	h := w.c.host()
+	if h == nil || h.chat == nil {
+		return ""
+	}
+	s := announcementMetaFor(h)
+	if s == nil {
+		return ""
+	}
+	g := s.announcementGroup(h, chat.ID)
+	return announcementRoleLabel(chat, m, g)
+}
+
+// announcementRoleLabel formats the role line from cached metadata.
+func announcementRoleLabel(chat model.Chat, m *model.Message, g *announcementGroup) string {
+	if chat.Kind != model.ChatGroup || !chat.IsDefaultSub || m == nil || m.FromMe {
+		return ""
+	}
+	if g == nil || !g.loaded || !announcementMemberIsAdmin(g.info, m.SenderID) {
+		return ""
+	}
+	return i18n.T("Community admin")
+}
+
+// announcementMemberIsAdmin reports whether sender is a known admin in
+// info's Members (never inferred from announce/send permissions).
+func announcementMemberIsAdmin(info model.GroupInfo, sender string) bool {
+	sender = announcementJID(sender)
+	if sender == "" {
+		return false
+	}
+	for _, member := range info.Members {
+		if !member.IsAdmin && !member.IsSuperAdmin {
+			continue
+		}
+		if announcementJID(member.JID) == sender {
+			return true
+		}
+	}
+	return false
+}
+
+// announcementJID normalises a user JID for conservative comparison: the
+// device suffix is dropped and the domain is case-folded. Other forms
+// (phone-number and LID addresses) stay distinct.
+func announcementJID(jid string) string {
+	jid = strings.TrimSpace(jid)
+	if jid == "" {
+		return ""
+	}
+	user, domain, ok := strings.Cut(jid, "@")
+	if !ok {
+		return ""
+	}
+	if i := strings.IndexByte(user, ':'); i >= 0 {
+		user = user[:i]
+	}
+	if user == "" || domain == "" {
+		return ""
+	}
+	return user + "@" + strings.ToLower(domain)
 }
