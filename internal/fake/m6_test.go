@@ -1,6 +1,7 @@
 package fake
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -228,7 +229,7 @@ func TestM6CallScenario(t *testing.T) {
 	if c.State != model.CallStateRinging || c.Direction != model.CallIncoming || c.PeerJID != M6CallPeerID || c.Name == "" || c.OutputID != M6OutputID {
 		t.Fatalf("call %+v", c)
 	}
-	if b.CurrentCall() != *c {
+	if !reflect.DeepEqual(b.CurrentCall(), *c) {
 		t.Fatal("current call")
 	}
 }
