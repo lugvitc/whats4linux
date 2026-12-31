@@ -269,6 +269,26 @@ func appLockTimeoutIndex(minutes int) int {
 // appLockRestore holds the original main-window child while locked.
 var appLockRestore gtk.Widgetter
 
+// isAppLocked reports whether the in-window lock screen is currently active.
+func isAppLocked() bool { return appLockRestore != nil }
+
+func newAppLockEmblem(iconSize int, small bool) *gtk.Box {
+	emblem := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	emblem.AddCSSClass("app-lock-emblem")
+	if small {
+		emblem.AddCSSClass("small")
+	}
+	emblem.SetHAlign(gtk.AlignCenter)
+	emblem.SetVAlign(gtk.AlignCenter)
+	ic := newIcon(iconSettingsLock, iconSize, "")
+	ic.SetHAlign(gtk.AlignCenter)
+	ic.SetVAlign(gtk.AlignCenter)
+	ic.SetHExpand(true)
+	ic.SetVExpand(true)
+	emblem.Append(ic)
+	return emblem
+}
+
 // appLockLastActivity stores the unix timestamp (nanos) of the last user input.
 var appLockLastActivity atomic.Int64
 
@@ -426,11 +446,7 @@ func showAppLockScreen(h *Host) {
 	card.SetVAlign(gtk.AlignCenter)
 	card.AddCSSClass("app-lock-card")
 
-	emblem := gtk.NewBox(gtk.OrientationHorizontal, 0)
-	emblem.AddCSSClass("app-lock-emblem")
-	emblem.SetHAlign(gtk.AlignCenter)
-	emblem.SetVAlign(gtk.AlignCenter)
-	emblem.Append(newIcon(iconSettingsLock, 32, ""))
+	emblem := newAppLockEmblem(32, false)
 	card.Append(emblem)
 
 	title := gtk.NewLabel(i18n.T("Whats4Linux is locked"))
@@ -524,12 +540,7 @@ func newSettingsAppLock(sc *settingsCtx) gtk.Widgetter {
 			hero.AddCSSClass("app-lock-settings-card")
 
 			head := gtk.NewBox(gtk.OrientationHorizontal, 14)
-			emblem := gtk.NewBox(gtk.OrientationHorizontal, 0)
-			emblem.AddCSSClass("app-lock-emblem")
-			emblem.AddCSSClass("small")
-			emblem.SetVAlign(gtk.AlignCenter)
-			emblem.SetHAlign(gtk.AlignCenter)
-			emblem.Append(newIcon(iconSettingsLock, 20, ""))
+			emblem := newAppLockEmblem(20, true)
 			head.Append(emblem)
 
 			meta := gtk.NewBox(gtk.OrientationVertical, 2)
@@ -600,12 +611,7 @@ func newSettingsAppLock(sc *settingsCtx) gtk.Widgetter {
 		hero := gtk.NewBox(gtk.OrientationHorizontal, 14)
 		hero.AddCSSClass("app-lock-settings-card")
 
-		emblem := gtk.NewBox(gtk.OrientationHorizontal, 0)
-		emblem.AddCSSClass("app-lock-emblem")
-		emblem.AddCSSClass("small")
-		emblem.SetVAlign(gtk.AlignCenter)
-		emblem.SetHAlign(gtk.AlignCenter)
-		emblem.Append(newIcon(iconSettingsLock, 20, ""))
+		emblem := newAppLockEmblem(20, true)
 		hero.Append(emblem)
 
 		meta := gtk.NewBox(gtk.OrientationVertical, 2)

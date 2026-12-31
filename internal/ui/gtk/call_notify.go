@@ -111,6 +111,9 @@ func callSend(h *Host, app *gtk.Application, n callNotice) {
 		h.u.sendCallToast(n)
 		return
 	}
+	if isAppLocked() {
+		return
+	}
 	callSendNotification(app, n)
 }
 

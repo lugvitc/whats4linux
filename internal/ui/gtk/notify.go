@@ -215,6 +215,9 @@ func (u *ui) sendNotification(n model.Notification, avatar string, epoch int) {
 	if avatar != "" {
 		gn.SetIcon(gio.NewFileIcon(gio.NewFileForPath(avatar)))
 	}
+	if isAppLocked() {
+		return
+	}
 	notifyPrefSend(u.app, notificationID(n.ChatID), gn)
 	u.recordNotified(n.ChatID, n.MessageID)
 }
