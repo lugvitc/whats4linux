@@ -410,6 +410,12 @@ func TestCallWindowIdle(t *testing.T) {
 		stepLoaded,
 		camDo("active", func(u *ui) { b.emit(windowTestCall("a")) }),
 		windowTestOpen(), runs("runs", true),
+		camDo("tells when it is minimised", func(u *ui) {
+			s := gdk.BaseSurface(windowTestOf(u).win.Surface())
+			if state, ok := s.ObjectProperty("state").(gdk.ToplevelState); !ok || state.Has(gdk.ToplevelStateMinimized) {
+				failf("state %v, known %v", state, ok)
+			}
+		}),
 		camDo("hidden", func(u *ui) { windowTestOf(u).win.SetVisible(false) }), runs("rests", false),
 		camDo("news", func(u *ui) { b.emit(windowTestCall("a", "b")) }),
 		uiStep{"taken", func(u *ui) bool { return len(windowTestOf(u).tiles) == 2 }}, runs("still rests", false),
@@ -565,5 +571,42 @@ func TestCallActionsGiveWay(t *testing.T) {
 			b.emit(c)
 		}),
 		low(true), pin(760), low(false), pin(498), low(true),
+	)...)
+}
+
+// With the demo's cameras: nine of twelve people while the window is open, and
+// four on the card again after.
+func TestCallWindowDemo(t *testing.T) {
+	b := newCallSheetBackend(t).Backend
+	pictures := func() (n int) {
+		for _, p := range b.CurrentCall().Group.People {
+			if p.Video && !p.VideoWaits {
+				n++
+			}
+		}
+		return n
+	}
+	runUISteps(t, b, Options{}, steps(
+		patient(stepLoaded, 3),
+		camDo("a crowd", func(u *ui) { b.SimulateGroupVideoCall(12) }),
+		uiStep{"four on the card", func(u *ui) bool { return len(callTestOverlay(u).people.tiles) == 4 }},
+		windowTestOpen(),
+		uiStep{"nine pictures", func(u *ui) bool {
+			return strings.Count(windowTestSays(u), "[") == 9 && strings.HasSuffix(windowTestSays(u), "] +3") && pictures() == 9
+		}},
+		camDo("shut", func(u *ui) { windowTestOf(u).win.Close() }),
+		uiStep{"four again", func(u *ui) bool {
+			tiles := callTestOverlay(u).people.tiles
+			return pictures() == 4 && len(tiles) == 4 && !slices.ContainsFunc(tiles, func(t *callTile) bool { return !t.pic.Visible() })
+		}},
+		camDo("open again", func(u *ui) { callCtlOf(u.c.host()).openWindow(callCtlOf(u.c.host()).shown) }),
+		uiStep{"hang up", func(u *ui) bool {
+			if windowTestOf(u) == nil || !windowTestOf(u).seen() {
+				return false
+			}
+			windowTestOf(u).hangUp.Emit("clicked")
+			return true
+		}},
+		uiStep{"over", func(u *ui) bool { return windowTestOf(u) == nil && !callInProgress(b.CurrentCall()) }},
 	)...)
 }

@@ -226,9 +226,6 @@ func (w *callWindow) setFullscreen(on bool) {
 
 // close takes the window down for good.
 func (w *callWindow) close() {
-	if w.closed {
-		return
-	}
 	w.closed = true
 	w.run()
 	if w.surface != nil {

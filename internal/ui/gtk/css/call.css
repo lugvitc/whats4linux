@@ -471,7 +471,7 @@ button.call-device.active .call-device-check {
   padding: 8px;
 }
 
-.call-window-name {
+.dark .call-window-name {
   font-size: 13px;
   color: @dark_text;
 }
@@ -486,13 +486,13 @@ button.call-device.active .call-device-check {
   font-weight: 500;
 }
 
-.call-window-status {
+.dark .call-window-status {
   margin-top: 6px;
   font-size: 13px;
   color: @dark_text;
 }
 
-.call-window-own {
+.dark .call-window-own {
   font-size: 12px;
   color: @secondary_dark;
 }
