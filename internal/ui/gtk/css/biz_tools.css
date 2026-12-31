@@ -457,3 +457,298 @@ button.biz-btn-link:hover {
 .dark .biz-empty-icon {
   color: @secondary_dark;
 }
+
+/* ---------- composer / preview / menus (used by biz_broadcasts.go and biz_advertise.go) ---------- */
+
+.biz-list-row {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background-color: @light_secondary;
+  border: 1px solid @divider;
+}
+
+.dark .biz-list-row {
+  background-color: @dark_tertiary;
+  border-color: @divider_dark;
+}
+
+.biz-text-input {
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid @divider;
+  background-color: @panel;
+  color: @primary;
+}
+
+.dark .biz-text-input {
+  border-color: @divider_dark;
+  background-color: @panel_dark;
+  color: @dark_text;
+}
+
+.biz-text-scroll {
+  border-radius: 10px;
+}
+
+.biz-col-left {
+  min-width: 0;
+}
+
+.biz-col-right {
+  min-width: 240px;
+}
+
+.biz-scale {
+  margin: 8px 4px;
+}
+
+.biz-radio,
+.biz-check {
+  font-size: 14px;
+  color: @primary;
+}
+
+.dark .biz-radio,
+.dark .biz-check {
+  color: @dark_text;
+}
+
+.biz-field-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: @primary;
+}
+
+.dark .biz-field-label {
+  color: @dark_text;
+}
+
+.biz-preview-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: @primary;
+}
+
+.dark .biz-preview-title {
+  color: @dark_text;
+}
+
+.biz-preview-body {
+  font-size: 13px;
+  color: @primary;
+}
+
+.dark .biz-preview-body {
+  color: @dark_text;
+}
+
+.biz-preview-cta {
+  min-height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background-color: @action;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dark .biz-preview-cta {
+  background-color: @accent;
+  color: @on_accent;
+}
+
+.biz-preview-media-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background-color: @panel;
+  border: 1px solid @divider;
+  color: @secondary;
+  font-size: 12px;
+}
+
+.dark .biz-preview-media-pill {
+  background-color: @panel_dark;
+  border-color: @divider_dark;
+  color: @secondary_dark;
+}
+
+.biz-summary-row {
+  padding: 4px 0;
+}
+
+.biz-summary-key {
+  font-size: 13px;
+  color: @secondary;
+}
+
+.dark .biz-summary-key {
+  color: @secondary_dark;
+}
+
+.biz-summary-val {
+  font-size: 13px;
+  font-weight: 500;
+  color: @primary;
+}
+
+.dark .biz-summary-val {
+  color: @dark_text;
+}
+
+.biz-summary-total .biz-summary-val {
+  font-weight: 700;
+}
+
+.biz-audience-result {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background-color: @light_secondary;
+  border: 1px solid @divider;
+}
+
+.dark .biz-audience-result {
+  background-color: @dark_tertiary;
+  border-color: @divider_dark;
+}
+
+.biz-menu-list {
+  padding: 6px;
+}
+
+button.biz-menu-item {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: @primary;
+  font-size: 14px;
+}
+
+.dark button.biz-menu-item {
+  color: @dark_text;
+}
+
+button.biz-menu-item:hover {
+  background-color: @hover;
+}
+
+.dark button.biz-menu-item:hover {
+  background-color: @hover_dark;
+}
+
+button.biz-menu-item:focus-visible {
+  outline: 2px solid @action;
+  outline-offset: -2px;
+}
+
+.dark button.biz-menu-item:focus-visible {
+  outline-color: @accent;
+}
+
+button.biz-icon-btn {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 999px;
+  border: none;
+  background: none;
+  color: @primary;
+}
+
+.dark button.biz-icon-btn {
+  color: @dark_text;
+}
+
+button.biz-icon-btn:hover {
+  background-color: @hover;
+}
+
+.dark button.biz-icon-btn:hover {
+  background-color: @hover_dark;
+}
+
+button.biz-icon-btn:focus-visible {
+  outline: 2px solid @action;
+  outline-offset: 2px;
+}
+
+.dark button.biz-icon-btn:focus-visible {
+  outline-color: @accent;
+}
+
+/* .biz-qr-url-row: spacing comes from the parent Box's 8px argument. */
+
+.biz-hero-svg {
+  color: @action;
+}
+
+.dark .biz-hero-svg {
+  color: @accent;
+}
+
+.biz-qr-image {
+  border-radius: 8px;
+  background-color: #ffffff;
+}
+
+.biz-ad-preview {
+  padding: 14px;
+}
+
+.biz-ad-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: @primary;
+}
+
+.dark .biz-ad-name {
+  color: @dark_text;
+}
+
+.biz-ad-wa-badge {
+  background-color: #25d366;
+  color: #ffffff;
+}
+
+.biz-ad-cta-row {
+  padding-top: 8px;
+  border-top: 1px solid @divider;
+}
+
+.dark .biz-ad-cta-row {
+  border-top-color: @divider_dark;
+}
+
+.biz-empty-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: @primary;
+}
+
+.dark .biz-empty-title {
+  color: @dark_text;
+}
+
+.biz-empty-subtitle {
+  font-size: 13px;
+  color: @secondary;
+}
+
+.dark .biz-empty-subtitle {
+  color: @secondary_dark;
+}
+
+.biz-budget-value {
+  font-size: 15px;
+  font-weight: 600;
+  color: @primary;
+}
+
+.dark .biz-budget-value {
+  color: @dark_text;
+}
+
+.biz-page-body {
+  padding: 24px 28px;
+}

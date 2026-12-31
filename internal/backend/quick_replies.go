@@ -30,6 +30,13 @@ func (b *Backend) quickRepliesState() *quickReplyState {
 	})
 }
 
+// quickReplyKeyOf canonicalises a shortcut for storage: trimmed, leading
+// slash removed, lower-cased. WhatsApp quick-reply lookups are
+// case-insensitive, so "/Hi" and "/hi" must not become two entries.
+func quickReplyKeyOf(shortcut string) string {
+	return strings.ToLower(strings.TrimSpace(strings.TrimPrefix(shortcut, "/")))
+}
+
 func (b *Backend) quickReplyAction(ev *events.AppState) {
 	if ev == nil || ev.SyncActionValue == nil {
 		return
@@ -38,7 +45,7 @@ func (b *Backend) quickReplyAction(ev *events.AppState) {
 	if qr == nil {
 		return
 	}
-	sc := strings.TrimSpace(strings.TrimPrefix(qr.GetShortcut(), "/"))
+	sc := quickReplyKeyOf(qr.GetShortcut())
 	if sc == "" {
 		return
 	}
@@ -48,7 +55,7 @@ func (b *Backend) quickReplyAction(ev *events.AppState) {
 		delete(st.items, sc)
 	} else {
 		st.items[sc] = model.QuickReply{
-			Shortcut: sc,
+			Shortcut: strings.TrimSpace(strings.TrimPrefix(qr.GetShortcut(), "/")),
 			Message:  qr.GetMessage(),
 			Keywords: slices.Clone(qr.GetKeywords()),
 			Count:    qr.GetCount(),
@@ -84,6 +91,12 @@ func (b *Backend) SaveQuickReply(ctx context.Context, qr model.QuickReply) error
 	if qr.Shortcut == "" || qr.Message == "" {
 		return model.ErrInvalid
 	}
+	if strings.ContainsAny(qr.Shortcut, "/ \t\n\r") {
+		return model.ErrInvalid // a shortcut is a single token
+	}
+	qr.Keywords = slices.Compact(slices.DeleteFunc(slices.Clone(qr.Keywords), func(k string) bool {
+		return strings.TrimSpace(k) == ""
+	}))
 	ctx, done, opErr := b.op(ctx)
 	if opErr != nil {
 		return opErr
@@ -115,8 +128,10 @@ func (b *Backend) SaveQuickReply(ctx context.Context, qr model.QuickReply) error
 		return markOffline(err)
 	}
 	st := b.quickRepliesState()
+	stored := qr
+	stored.Keywords = slices.Clone(qr.Keywords)
 	st.mu.Lock()
-	st.items[qr.Shortcut] = qr
+	st.items[quickReplyKeyOf(qr.Shortcut)] = stored
 	st.mu.Unlock()
 	b.publish(model.Event{Type: model.EventChatFolders})
 	return nil
@@ -129,6 +144,7 @@ func (b *Backend) DeleteQuickReply(ctx context.Context, shortcut string) error {
 	if sc == "" {
 		return model.ErrInvalid
 	}
+	key := quickReplyKeyOf(sc)
 	ctx, done, opErr := b.op(ctx)
 	if opErr != nil {
 		return opErr
@@ -158,7 +174,7 @@ func (b *Backend) DeleteQuickReply(ctx context.Context, shortcut string) error {
 	}
 	st := b.quickRepliesState()
 	st.mu.Lock()
-	delete(st.items, sc)
+	delete(st.items, key)
 	st.mu.Unlock()
 	b.publish(model.Event{Type: model.EventChatFolders})
 	return nil

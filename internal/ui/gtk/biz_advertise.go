@@ -173,6 +173,9 @@ func newBizAdvertisePage(h *Host) gtk.Widgetter {
 		store.Append(f.Object)
 		d.SetFilters(store)
 		d.SetDefaultFilter(f)
+		if h == nil {
+			return
+		}
 		d.Open(context.Background(), h.Window(), func(res gio.AsyncResulter) {
 			file, err := d.OpenFinish(res)
 			if err != nil || file == nil {
@@ -415,7 +418,9 @@ func newBizAdvertisePage(h *Host) gtk.Widgetter {
 	createBtn := gtk.NewButtonWithLabel(i18n.T("Create ad"))
 	createBtn.AddCSSClass("biz-btn-primary")
 	createBtn.ConnectClicked(func() {
-		h.Toast(i18n.T("Ad creation and billing run via Meta Ads Manager or WhatsApp Business on your phone."))
+		if h != nil {
+			h.Toast(i18n.T("Ad creation and billing run via Meta Ads Manager or WhatsApp Business on your phone."))
+		}
 	})
 	footer.Append(createBtn)
 	root.Append(footer)

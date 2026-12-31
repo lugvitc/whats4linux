@@ -38,6 +38,31 @@ func (b *Backend) folders() *chatFolders {
 	return sessionValue(b.cur(), folderKey{}, func() *chatFolders { return &chatFolders{labels: map[string]*chatLabel{}} })
 }
 
+// hasFolderName reports whether a custom list with name already exists,
+// comparing case-insensitively.
+func (s *chatFolders) hasFolderName(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.labels {
+		if l.kind == waSyncAction.LabelEditAction_CUSTOM && strings.EqualFold(l.name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasFolderNameExcept is hasFolderName, ignoring the list with id.
+func (s *chatFolders) hasFolderNameExcept(id, name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, l := range s.labels {
+		if k != id && l.kind == waSyncAction.LabelEditAction_CUSTOM && strings.EqualFold(l.name, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // Regular contains list definitions and associations. The existing regular_high
 // sync delivers FavoritesAction. Fetch the former just once per linked session.
 func (b *Backend) loadChatFolders() {
@@ -166,7 +191,10 @@ func (b *Backend) ChatFolders() model.ChatFolders {
 		if n, ok := s.order[id]; ok {
 			return n
 		}
-		return s.labels[id].order
+		if l := s.labels[id]; l != nil {
+			return l.order
+		}
+		return 0
 	}
 	for id, l := range s.labels {
 		switch l.kind {
@@ -199,11 +227,15 @@ func (b *Backend) ChatFolders() model.ChatFolders {
 }
 
 // CreateChatFolder creates a new WhatsApp custom list (label) and syncs it
-// over app state (WAPatchRegular).
+// over app state (WAPatchRegular). A duplicate name (trimmed, case-folded)
+// is rejected so two lists cannot look identical in the UI.
 func (b *Backend) CreateChatFolder(ctx context.Context, name string) (model.ChatFolder, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return model.ChatFolder{}, fmt.Errorf("%w: list name is required", model.ErrInvalid)
+	}
+	if b.folders().hasFolderName(name) {
+		return model.ChatFolder{}, fmt.Errorf("%w: a list named %q already exists", model.ErrInvalid, name)
 	}
 	ctx, done, opErr := b.op(ctx)
 	if opErr != nil {
@@ -222,6 +254,14 @@ func (b *Backend) CreateChatFolder(ctx context.Context, name string) (model.Chat
 		if n, err := strconv.Atoi(id); err == nil && n >= nextID {
 			nextID = n + 1
 		}
+	}
+	// nextID is already max+1, but skip any id already present so a
+	// non-numeric id can never cause a collision with a live label.
+	for {
+		if _, taken := s.labels[strconv.Itoa(nextID)]; !taken {
+			break
+		}
+		nextID++
 	}
 	id := strconv.Itoa(nextID)
 	s.mu.Unlock()
@@ -249,6 +289,25 @@ func (b *Backend) RenameChatFolder(ctx context.Context, id, name string) error {
 	if id == "" || name == "" {
 		return fmt.Errorf("%w: list id and name are required", model.ErrInvalid)
 	}
+	s := b.folders()
+	s.mu.Lock()
+	l := s.labels[id]
+	if l == nil {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: no list with id %q", model.ErrNotFound, id)
+	}
+	if l.kind != waSyncAction.LabelEditAction_CUSTOM {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: list %q is not a custom list", model.ErrInvalid, id)
+	}
+	if strings.EqualFold(l.name, name) {
+		s.mu.Unlock()
+		return nil // no-op rename
+	}
+	s.mu.Unlock()
+	if b.folders().hasFolderNameExcept(id, name) {
+		return fmt.Errorf("%w: a list named %q already exists", model.ErrInvalid, name)
+	}
 	ctx, done, opErr := b.op(ctx)
 	if opErr != nil {
 		return opErr
@@ -262,7 +321,7 @@ func (b *Backend) RenameChatFolder(ctx context.Context, id, name string) error {
 	if err := client.SendAppState(ctx, appstate.BuildLabelEdit(id, name, 0, false)); err != nil {
 		return markOffline(err)
 	}
-	s := b.folders()
+	s = b.folders()
 	s.mu.Lock()
 	if l := s.labels[id]; l != nil {
 		l.name = name
@@ -278,6 +337,19 @@ func (b *Backend) DeleteChatFolder(ctx context.Context, id string) error {
 	if id == "" {
 		return fmt.Errorf("%w: list id is required", model.ErrInvalid)
 	}
+	s := b.folders()
+	s.mu.Lock()
+	l := s.labels[id]
+	if l == nil {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: no list with id %q", model.ErrNotFound, id)
+	}
+	if l.kind != waSyncAction.LabelEditAction_CUSTOM {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: list %q is not a custom list", model.ErrInvalid, id)
+	}
+	oldName := l.name
+	s.mu.Unlock()
 	ctx, done, opErr := b.op(ctx)
 	if opErr != nil {
 		return opErr
@@ -287,14 +359,6 @@ func (b *Backend) DeleteChatFolder(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-
-	s := b.folders()
-	s.mu.Lock()
-	var oldName string
-	if l := s.labels[id]; l != nil {
-		oldName = l.name
-	}
-	s.mu.Unlock()
 
 	if err := client.SendAppState(ctx, appstate.BuildLabelEdit(id, oldName, 0, true)); err != nil {
 		return markOffline(err)

@@ -280,9 +280,12 @@ func (t *bizToolsTab) Hidden() {
 	t.h.CloseContent(bizToolsTabID)
 	if s := t.h.sidebar; s != nil {
 		s.header.SetVisible(true)
+		s.searchBar.SetVisible(true)
 	}
 }
 
+// Filter ignores the search query: the Tools drawer lists a fixed set of
+// entries, so there is nothing to narrow. (statusTab does the same.)
 func (t *bizToolsTab) Filter(_ string) {}
 
 // showBizPage displays the right-pane sub-page corresponding to pageID.

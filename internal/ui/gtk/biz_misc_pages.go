@@ -6,9 +6,12 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -233,7 +236,7 @@ func loadBizQuickReplies() []bizQuickReply {
 	if err != nil {
 		return nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := readCappedFile(path, bizAudienceMaxBytes)
 	if err != nil {
 		return nil
 	}
@@ -256,8 +259,31 @@ func saveBizQuickReplies(items []bizQuickReply) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o600)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
+
+// bizAsyncCall runs f off the GTK main thread with a timeout, then posts
+// done to the main loop. A nil host or a missing Post callback runs done
+// synchronously (the same fallback runInfoCall uses), so a page built
+// without a full UI still behaves. Callers must not touch GTK from f.
+func bizAsyncCall(h *Host, f func(ctx context.Context) error, done func(err error)) {
+	if h == nil || h.Context() == nil || h.Context().Post == nil {
+		done(f(ctxOf(h.Context())))
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(ctxOf(h.Context()), bizAsyncTimeout)
+		defer cancel()
+		err := f(ctx)
+		h.Context().Post(func() { done(err) })
+	}()
+}
+
+const bizAsyncTimeout = 30 * time.Second
 
 // newBizQuickRepliesPage is backed by model.QuickReplyService (WhatsApp
 // appstate WAPatchRegular) when available, falling back to local JSON storage.
@@ -323,6 +349,7 @@ func newBizQuickRepliesPage(h *Host) gtk.Widgetter {
 		}
 	})
 	addActions.Append(shortcutsBtn)
+	msgEntry.ConnectActivate(func() { saveBtn.Emit("clicked") })
 	addCard.Append(addActions)
 	col.Append(addCard)
 
@@ -339,6 +366,7 @@ func newBizQuickRepliesPage(h *Host) gtk.Widgetter {
 	var render func()
 	render = func() {
 		for c := listBody.FirstChild(); c != nil; c = listBody.FirstChild() {
+			releaseGoHandlers(c)
 			listBody.Remove(c)
 		}
 		if len(items) == 0 {
@@ -385,15 +413,12 @@ func newBizQuickRepliesPage(h *Host) gtk.Widgetter {
 			delBtn.SetVAlign(gtk.AlignCenter)
 			delBtn.SetCursorFromName("pointer")
 			delBtn.ConnectClicked(func() {
-				if qrSvc != nil {
-					ctx := h.Context().Ctx
-					if ctx == nil {
-						ctx = context.Background()
-					}
-					scName := it.Shortcut
-					go func() {
-						err := qrSvc.DeleteQuickReply(ctx, scName)
-						h.Context().Post(func() {
+				scName := it.Shortcut
+				confirmDelete := func() {
+					if qrSvc != nil {
+						bizAsyncCall(h, func(ctx context.Context) error {
+							return qrSvc.DeleteQuickReply(ctx, scName)
+						}, func(err error) {
 							if err != nil {
 								h.Toast(i18n.Tf("Couldn't delete /%s: %v", scName, err))
 								return
@@ -402,12 +427,27 @@ func newBizQuickRepliesPage(h *Host) gtk.Widgetter {
 							render()
 							h.Toast(i18n.Tf("Deleted /%s", scName))
 						})
-					}()
-					return
+						return
+					}
+					items = append(items[:idx], items[idx+1:]...)
+					_ = saveBizQuickReplies(items)
+					render()
 				}
-				items = append(items[:idx], items[idx+1:]...)
-				_ = saveBizQuickReplies(items)
-				render()
+				if h != nil && h.u != nil {
+					showConfirm(h, confirmSpec{
+						Title:       i18n.Tf("Delete /%s?", scName),
+						Body:        i18n.T("This removes the quick reply everywhere it is synced."),
+						Confirm:     i18n.T("Delete"),
+						Danger:      true,
+						SafeDefault: true,
+					}, func(ok, _ bool) {
+						if ok {
+							confirmDelete()
+						}
+					})
+				} else {
+					confirmDelete()
+				}
 			})
 			row.Append(delBtn)
 
@@ -426,25 +466,20 @@ func newBizQuickRepliesPage(h *Host) gtk.Widgetter {
 		}
 		if qrSvc != nil {
 			saveBtn.SetSensitive(false)
-			ctx := h.Context().Ctx
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			go func() {
-				err := qrSvc.SaveQuickReply(ctx, model.QuickReply{Shortcut: sc, Message: msg})
-				h.Context().Post(func() {
-					saveBtn.SetSensitive(true)
-					if err != nil {
-						h.Toast(i18n.Tf("Couldn't save /%s: %v", sc, err))
-						return
-					}
-					shortcutEntry.SetText("")
-					msgEntry.SetText("")
-					loadItems()
-					render()
-					h.Toast(i18n.Tf("Saved /%s", sc))
-				})
-			}()
+			bizAsyncCall(h, func(ctx context.Context) error {
+				return qrSvc.SaveQuickReply(ctx, model.QuickReply{Shortcut: sc, Message: msg})
+			}, func(err error) {
+				saveBtn.SetSensitive(true)
+				if err != nil {
+					h.Toast(i18n.Tf("Couldn't save /%s: %v", sc, err))
+					return
+				}
+				shortcutEntry.SetText("")
+				msgEntry.SetText("")
+				loadItems()
+				render()
+				h.Toast(i18n.Tf("Saved /%s", sc))
+			})
 			return
 		}
 		items = append(items, bizQuickReply{Shortcut: sc, Message: msg})
@@ -517,26 +552,23 @@ func newBizListsPage(h *Host) gtk.Widgetter {
 				return
 			}
 			createBtn.SetSensitive(false)
-			ctx := h.Context().Ctx
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			go func() {
+			bizAsyncCall(h, func(ctx context.Context) error {
 				_, err := editor.CreateChatFolder(ctx, name)
-				h.Context().Post(func() {
-					createBtn.SetSensitive(true)
-					if err != nil {
-						h.Toast(i18n.Tf("Couldn't create list: %v", err))
-						return
-					}
-					nameEntry.SetText("")
-					if renderLists != nil {
-						renderLists()
-					}
-					h.Toast(i18n.Tf("Created list “%s”", name))
-				})
-			}()
+				return err
+			}, func(err error) {
+				createBtn.SetSensitive(true)
+				if err != nil {
+					h.Toast(i18n.Tf("Couldn't create list: %v", err))
+					return
+				}
+				nameEntry.SetText("")
+				if renderLists != nil {
+					renderLists()
+				}
+				h.Toast(i18n.Tf("Created list “%s”", name))
+			})
 		})
+		nameEntry.ConnectActivate(func() { createBtn.Emit("clicked") })
 
 		listCard := gtk.NewBox(gtk.OrientationVertical, 10)
 		listCard.AddCSSClass("biz-card")
@@ -550,6 +582,7 @@ func newBizListsPage(h *Host) gtk.Widgetter {
 
 		renderLists = func() {
 			for c := listBody.FirstChild(); c != nil; c = listBody.FirstChild() {
+				releaseGoHandlers(c)
 				listBody.Remove(c)
 			}
 			var custom []model.ChatFolder
@@ -599,6 +632,7 @@ func newBizListsPage(h *Host) gtk.Widgetter {
 					reEntry.SetText(folder.Name)
 					box.Append(reEntry)
 					saveBtn := gtk.NewButtonWithLabel(i18n.T("Save"))
+					reEntry.ConnectActivate(func() { saveBtn.Emit("clicked") })
 					saveBtn.AddCSSClass("biz-btn-primary")
 					saveBtn.ConnectClicked(func() {
 						newName := strings.TrimSpace(reEntry.Text())
@@ -606,20 +640,15 @@ func newBizListsPage(h *Host) gtk.Widgetter {
 							return
 						}
 						pop.Popdown()
-						ctx := h.Context().Ctx
-						if ctx == nil {
-							ctx = context.Background()
-						}
-						go func() {
-							err := editor.RenameChatFolder(ctx, folder.ID, newName)
-							h.Context().Post(func() {
-								if err != nil {
-									h.Toast(i18n.Tf("Couldn't rename list: %v", err))
-									return
-								}
-								renderLists()
-							})
-						}()
+						bizAsyncCall(h, func(ctx context.Context) error {
+							return editor.RenameChatFolder(ctx, folder.ID, newName)
+						}, func(err error) {
+							if err != nil {
+								h.Toast(i18n.Tf("Couldn't rename list: %v", err))
+								return
+							}
+							renderLists()
+						})
 					})
 					box.Append(saveBtn)
 					pop.SetChild(box)
@@ -631,13 +660,10 @@ func newBizListsPage(h *Host) gtk.Widgetter {
 				delBtn.AddCSSClass("biz-btn-secondary")
 				delBtn.SetCursorFromName("pointer")
 				delBtn.ConnectClicked(func() {
-					ctx := h.Context().Ctx
-					if ctx == nil {
-						ctx = context.Background()
-					}
-					go func() {
-						err := editor.DeleteChatFolder(ctx, folder.ID)
-						h.Context().Post(func() {
+					doDelete := func() {
+						bizAsyncCall(h, func(ctx context.Context) error {
+							return editor.DeleteChatFolder(ctx, folder.ID)
+						}, func(err error) {
 							if err != nil {
 								h.Toast(i18n.Tf("Couldn't delete list: %v", err))
 								return
@@ -645,7 +671,22 @@ func newBizListsPage(h *Host) gtk.Widgetter {
 							renderLists()
 							h.Toast(i18n.Tf("Deleted list “%s”", folder.Name))
 						})
-					}()
+					}
+					if h != nil && h.u != nil {
+						showConfirm(h, confirmSpec{
+							Title:       i18n.Tf("Delete list “%s”?", folder.Name),
+							Body:        i18n.T("Chats in this list will no longer be grouped. This cannot be undone."),
+							Confirm:     i18n.T("Delete"),
+							Danger:      true,
+							SafeDefault: true,
+						}, func(ok, _ bool) {
+							if ok {
+								doDelete()
+							}
+						})
+					} else {
+						doDelete()
+					}
 				})
 				row.Append(delBtn)
 
@@ -662,7 +703,7 @@ func newBizListsPage(h *Host) gtk.Widgetter {
 		i18n.T("Go to Chats"),
 		func() {
 			if h != nil {
-				h.ShowTab("chats")
+				h.ShowTab(tabChats)
 			}
 		},
 	))
@@ -733,23 +774,27 @@ func newBizAudiencePage(h *Host) gtk.Widgetter {
 			if path == "" {
 				return
 			}
-			count, samples, err := parseBroadcastAudience(path)
-			if err != nil {
-				resultTitle.SetText(i18n.T("Couldn't read contact file"))
-				resultDetail.SetText(err.Error())
-				resultBox.SetVisible(true)
-				return
-			}
-			name := filepath.Base(path)
-			resultTitle.SetText(i18n.Tf("%s — %d contacts found", name, count))
-			if len(samples) > 0 {
-				resultDetail.SetText(i18n.Tf("Preview: %s", strings.Join(samples, ", ")))
-			} else if count == 0 {
-				resultDetail.SetText(i18n.T("No contact entries were detected in this file."))
-			} else {
-				resultDetail.SetText(i18n.T("Contacts parsed locally. Create your broadcast on WhatsApp Business to send."))
-			}
-			resultBox.SetVisible(true)
+			go func() {
+				count, samples, err := parseBroadcastAudience(path)
+				h.Context().Post(func() {
+					if err != nil {
+						resultTitle.SetText(i18n.T("Couldn't read contact file"))
+						resultDetail.SetText(i18n.T("The contact file could not be read."))
+						resultBox.SetVisible(true)
+						return
+					}
+					name := filepath.Base(path)
+					resultTitle.SetText(i18n.Tf("%s — %d contacts found", name, count))
+					if len(samples) > 0 {
+						resultDetail.SetText(i18n.Tf("Preview: %s", strings.Join(samples, ", ")))
+					} else if count == 0 {
+						resultDetail.SetText(i18n.T("No contact entries were detected in this file."))
+					} else {
+						resultDetail.SetText(i18n.T("Contacts parsed locally. Create your broadcast on WhatsApp Business to send."))
+					}
+					resultBox.SetVisible(true)
+				})
+			}()
 		})
 	})
 
@@ -799,10 +844,32 @@ func chooseBizAudienceFile(h *Host, cb func(path string)) {
 	})
 }
 
+// bizAudienceMaxBytes caps the contact file read so a huge local file
+// cannot exhaust memory on the parsing goroutine.
+const bizAudienceMaxBytes = 32 << 20
+
+// readCappedFile reads at most limit bytes; a file larger than that is
+// an error rather than an unbounded allocation.
+func readCappedFile(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New("contact file is too large")
+	}
+	return data, nil
+}
+
 // parseBroadcastAudience reads a CSV or VCF file locally and returns the
 // number of contacts detected plus a small list of sample labels/numbers.
 func parseBroadcastAudience(path string) (int, []string, error) {
-	data, err := os.ReadFile(path)
+	data, err := readCappedFile(path, bizAudienceMaxBytes)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -811,6 +878,7 @@ func parseBroadcastAudience(path string) (int, []string, error) {
 		count := 0
 		var samples []string
 		sc := bufio.NewScanner(bytes.NewReader(data))
+		sc.Buffer(make([]byte, 64<<10), 1<<20)
 		for sc.Scan() {
 			line := strings.TrimSpace(sc.Text())
 			upper := strings.ToUpper(line)
@@ -828,6 +896,7 @@ func parseBroadcastAudience(path string) (int, []string, error) {
 
 	r := csv.NewReader(bytes.NewReader(data))
 	r.FieldsPerRecord = -1
+	r.LazyQuotes = true
 	rows, err := r.ReadAll()
 	if err != nil {
 		return 0, nil, err

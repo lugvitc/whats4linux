@@ -3,7 +3,6 @@ package gtkui
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -331,6 +330,9 @@ func buildBizBroadcastsComposer(h *Host, onBack func()) (gtk.Widgetter, func()) 
 		store.Append(f.Object)
 		d.SetFilters(store)
 		d.SetDefaultFilter(f)
+		if h == nil {
+			return
+		}
 		d.Open(context.Background(), h.Window(), func(res gio.AsyncResulter) {
 			file, err := d.OpenFinish(res)
 			if err != nil || file == nil {
@@ -377,6 +379,9 @@ func buildBizBroadcastsComposer(h *Host, onBack func()) (gtk.Widgetter, func()) 
 		d := gtk.NewFileDialog()
 		d.SetModal(true)
 		d.SetTitle(i18n.T("Import broadcast audience"))
+		if h == nil {
+			return
+		}
 		d.Open(context.Background(), h.Window(), func(res gio.AsyncResulter) {
 			file, err := d.OpenFinish(res)
 			if err != nil || file == nil {
@@ -386,13 +391,17 @@ func buildBizBroadcastsComposer(h *Host, onBack func()) (gtk.Widgetter, func()) 
 			if p == "" {
 				return
 			}
-			count := countBizAudienceFile(p)
-			if count > bizBroadcastMaxRecipients {
-				count = bizBroadcastMaxRecipients
-			}
-			audienceLabelText = filepath.Base(p)
-			recipientCount = count
-			updateAll()
+			go func() {
+				count := countBizAudienceFile(p)
+				if count > bizBroadcastMaxRecipients {
+					count = bizBroadcastMaxRecipients
+				}
+				h.Context().Post(func() {
+					audienceLabelText = filepath.Base(p)
+					recipientCount = count
+					updateAll()
+				})
+			}()
 		})
 	})
 	audPopBox.Append(uploadAudBtn)
@@ -552,7 +561,9 @@ func buildBizBroadcastsComposer(h *Host, onBack func()) (gtk.Widgetter, func()) 
 	sendBtn.AddCSSClass("biz-btn-primary")
 	sendBtn.SetSensitive(false)
 	sendBtn.ConnectClicked(func() {
-		h.Toast(i18n.T("Broadcast sending and billing run on WhatsApp Business on your primary phone."))
+		if h != nil {
+			h.Toast(i18n.T("Broadcast sending and billing run on WhatsApp Business on your primary phone."))
+		}
 	})
 	footer.Append(sendBtn)
 	page.Append(footer)
@@ -603,8 +614,10 @@ func appendBizSummaryRow(parent *gtk.Box, label, value string, bold bool) *gtk.L
 	return v
 }
 
+// countBizAudienceFile counts recipients in a CSV/VCF file, reading at
+// most bizAudienceMaxBytes so a huge local file cannot exhaust memory.
 func countBizAudienceFile(path string) int {
-	data, err := os.ReadFile(path)
+	data, err := readCappedFile(path, bizAudienceMaxBytes)
 	if err != nil {
 		return 0
 	}
