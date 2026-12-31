@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,6 +37,105 @@ func TestLoadSettingsFile(t *testing.T) {
 	bad.load(dir)
 	if bad.Debug || bad.LogLevel != "" {
 		t.Fatalf("invalid file applied %+v", bad)
+	}
+}
+
+func TestLoadSettingsFileHardening(t *testing.T) {
+	for _, k := range []string{"DEBUG", "LOG_LEVEL"} {
+		t.Setenv(k, "")
+		if err := os.Unsetenv(k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secret := filepath.Join(t.TempDir(), "secret.json")
+	if err := os.WriteFile(secret, []byte(`{"debug":true,"log_level":"ERROR"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Symlink is refused -> defaults.
+	symDir := t.TempDir()
+	if err := os.Symlink(secret, filepath.Join(symDir, "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	var symCfg _settings
+	symCfg.load(symDir)
+	if symCfg.Debug || symCfg.LogLevel != "" {
+		t.Fatalf("symlink followed: %+v", symCfg)
+	}
+
+	// Oversized file is refused -> defaults.
+	bigDir := t.TempDir()
+	big := append([]byte(`{"debug":true,"pad":"`), bytes.Repeat([]byte("a"), maxSettingsFile)...)
+	big = append(big, '"', '}')
+	if err := os.WriteFile(filepath.Join(bigDir, "settings.json"), big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var bigCfg _settings
+	bigCfg.load(bigDir)
+	if bigCfg.Debug || bigCfg.LogLevel != "" {
+		t.Fatalf("oversized file loaded: %+v", bigCfg)
+	}
+
+	// Non-regular file (directory) is refused -> defaults.
+	nonRegDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(nonRegDir, "settings.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var dirCfg _settings
+	dirCfg.load(nonRegDir)
+	if dirCfg.Debug || dirCfg.LogLevel != "" {
+		t.Fatalf("directory loaded: %+v", dirCfg)
+	}
+
+	// Unreadable file is refused -> defaults (skip as root).
+	if os.Geteuid() != 0 {
+		unrDir := t.TempDir()
+		p := filepath.Join(unrDir, "settings.json")
+		if err := os.WriteFile(p, []byte(`{"debug":true}`), 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(p, 0o600) })
+		var unrCfg _settings
+		unrCfg.load(unrDir)
+		if unrCfg.Debug || unrCfg.LogLevel != "" {
+			t.Fatalf("unreadable file loaded: %+v", unrCfg)
+		}
+	}
+}
+
+func TestLegacyCustomCSSHardening(t *testing.T) {
+	dir := withConfigDir(t)
+	target := filepath.Join(t.TempDir(), "target.css")
+	if err := os.WriteFile(target, []byte("secret{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "custom.css")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := GetCustomCSS(); got != "" {
+		t.Fatalf("GetCustomCSS followed symlink: %q", got)
+	}
+	if err := SetCustomCSS("evil{}"); !errors.Is(err, ErrSymlink) {
+		t.Fatalf("SetCustomCSS on symlink: %v, want ErrSymlink", err)
+	}
+	if raw, _ := os.ReadFile(target); string(raw) != "secret{}" {
+		t.Fatalf("symlink target modified: %q", raw)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+
+	// Oversized file refused by GetCustomCSS and oversized payload by SetCustomCSS.
+	oversized := bytes.Repeat([]byte("a"), MaxCustomCSSFile+1)
+	if err := os.WriteFile(link, oversized, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := GetCustomCSS(); got != "" {
+		t.Fatalf("GetCustomCSS returned oversized content (len %d)", len(got))
+	}
+	if err := SetCustomCSS(string(oversized)); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("SetCustomCSS oversized: %v, want ErrTooLarge", err)
 	}
 }
 
