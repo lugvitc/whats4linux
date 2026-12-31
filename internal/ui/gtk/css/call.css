@@ -586,7 +586,7 @@ button.voice-join:disabled {
 }
 
 .call-voice.speaking {
-  outline-color: #21c063;
+  outline-color: var(--accent);
 }
 
 .call-muted {
