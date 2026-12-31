@@ -138,3 +138,28 @@ func TestVoiceChatHistory(t *testing.T) {
 		t.Errorf("an ordinary call: %q", got)
 	}
 }
+
+// A voice chat goes on after its announcement: who connects later can still
+// join it.
+func TestLateVoiceChatNotice(t *testing.T) {
+	b := groupCallBackend(t)
+	for _, c := range []struct {
+		age        time.Duration
+		over       bool
+		sent, late bool
+	}{
+		{callNoticeMaxAge, false, true, false},
+		{2 * callNoticeMaxAge, false, true, true},
+		{voiceChatNoticeMaxAge, false, true, true},
+		{voiceChatNoticeMaxAge + time.Second, false, false, false},
+		{voiceChatNoticeMaxAge + time.Second, true, true, false},
+	} {
+		b.now = func() time.Time { return t0.Add(c.age) }
+		drain(b)
+		b.emitCallNotice(voip.Notice{CallID: "v", GroupJID: group, Caller: dm, At: t0, VoiceChat: true, Over: c.over})
+		evs := ofType(drain(b), model.EventCallNotice)
+		if len(evs) == 1 != c.sent || c.sent && evs[0].CallNotice.Late != c.late {
+			t.Errorf("%+v: %+v", c, evs)
+		}
+	}
+}
