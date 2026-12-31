@@ -147,6 +147,7 @@ func TestCallReactionsFloat(t *testing.T) {
 }
 
 func TestCallReactionsBetweenTwo(t *testing.T) {
+	testUI(t) // before the settings: there may be no display
 	b, s, _, _ := reactionSetup(t)
 	settings := gtk.SettingsGetDefault()
 	prev := animationsEnabled()
