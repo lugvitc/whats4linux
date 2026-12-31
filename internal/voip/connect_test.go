@@ -3,6 +3,7 @@ package voip
 import (
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -122,6 +123,59 @@ func TestCallThatNeverConnects(t *testing.T) {
 		l.hold(statusTestJID(groupTestAna), false)
 		l.endsAfter(t, connectMax)
 	})
+}
+
+// One side gives up first, here because the library cannot reach the relay.
+func TestCallThatFailsToConnect(t *testing.T) {
+	const talked = " after talking"
+	for _, tc := range []struct {
+		name  string
+		begin func(t *testing.T, l *connectTestLine)
+		end   string // the library's word
+		want  string // in the history
+	}{
+		{"our relay", func(t *testing.T, l *connectTestLine) { l.begin(t, "incoming", groupTestAna); l.answer() }, "media_lost", " ended " + EndNoConnection},
+		{"our relay before they pick up", func(t *testing.T, l *connectTestLine) { l.begin(t, "outgoing", groupTestAna); l.answer() }, "media_lost", " ended " + EndNoConnection},
+		{"our relay in a group", func(t *testing.T, l *connectTestLine) {
+			statusTestGroup(groupTestAna, "connected", groupTestBen, "receipt")
+			l.begin(t, "outgoing", groupTestJID)
+			l.answer()
+		}, "media_lost", " ended " + EndNoConnection},
+		{"theirs, when they called", func(t *testing.T, l *connectTestLine) { l.begin(t, "incoming", groupTestAna); l.answer() }, "", " ended " + EndNoConnection},
+		{"theirs, when we did", func(t *testing.T, l *connectTestLine) {
+			l.begin(t, "outgoing", groupTestAna)
+			l.answer()
+			l.accept()
+		}, "remote hangup", " ended " + EndNoConnection},
+
+		{"we hang up", func(t *testing.T, l *connectTestLine) { l.begin(t, "incoming", groupTestAna); l.answer() }, endHangup, " ended " + endHangup},
+		{"they do not pick up", func(t *testing.T, l *connectTestLine) { l.begin(t, "outgoing", groupTestAna); l.answer() }, "timeout", " ended timeout"},
+		{"they decline", func(t *testing.T, l *connectTestLine) { l.begin(t, "outgoing", groupTestAna); l.answer() }, EndRejected, " ended " + EndRejected},
+		{"nobody answered here", func(t *testing.T, l *connectTestLine) { l.begin(t, "incoming", groupTestAna) }, "media_lost", " missed media_lost"},
+		{"our phone answered", func(t *testing.T, l *connectTestLine) { l.begin(t, "incoming", groupTestAna); l.answer() }, EndAcceptedElsewhere, " ended " + EndAcceptedElsewhere},
+		{"they were quiet", func(t *testing.T, l *connectTestLine) {
+			l.begin(t, "incoming", groupTestAna)
+			l.answer()
+			l.set(func() { l.stats.LastRelay = time.Now() })
+		}, "", " ended "},
+		{"lost later", func(t *testing.T, l *connectTestLine) {
+			l.begin(t, "incoming", groupTestAna)
+			l.answer()
+			l.mediaFlows(l.call)
+		}, "media_lost", " ended" + talked + " media_lost"},
+	} {
+		connectTest(t, tc.name, func(t *testing.T, l *connectTestLine) {
+			tc.begin(t, l)
+			missedTestEnd(l.call, tc.end)
+			if got := l.hist.list(); !slices.Equal(got, []string{missedTestID + tc.want}) {
+				t.Errorf("history %q", got)
+			}
+			failed := strings.HasSuffix(tc.want, EndNoConnection)
+			if told := slices.ContainsFunc(l.states.all(), func(i Info) bool { return i.EndReason == EndNoConnection }); told != failed {
+				t.Errorf("told why: %v", told)
+			}
+		})
+	}
 }
 
 // From the first byte on, the library sees to it that a dead call ends.

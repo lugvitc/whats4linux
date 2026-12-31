@@ -221,6 +221,7 @@ func (m *Manager) overLocked(r *callRecord, reason string) *callEnd {
 func (m *Manager) endCurrentLocked(why, reason string, missed bool) string {
 	m.noteEndReasonLocked(reason)
 	m.noteLinkEndLocked(reason)
+	m.noteNoConnectionLocked(reason)
 	if m.record.answered {
 		why = ownEndReason(m.endReason, why)
 	}

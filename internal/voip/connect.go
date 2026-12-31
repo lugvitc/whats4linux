@@ -88,6 +88,27 @@ func (m *Manager) watchConnectLocked(call *meowcaller.Call) {
 	}()
 }
 
+// endMediaLost is the library's word for a call whose relay it cannot reach, or
+// lost.
+const endMediaLost = "media_lost"
+
+// noteNoConnectionLocked keeps for the user that the current call ends because
+// it did not connect: here, or on the other side, which gave up first.
+func (m *Manager) noteNoConnectionLocked(reason string) {
+	switch {
+	case m.endReason != "" || m.media != m.call || m.mediaReady: // media: we took or placed it
+		return
+	case reason == endMediaLost:
+	case reason == endHangup || reason == EndRejected || takenElsewhere(reason):
+		return
+	case m.group != nil || !m.connectingLocked():
+		return
+	}
+	if callStatsFn(m.call).LastRelay.IsZero() {
+		m.endReason = EndNoConnection
+	}
+}
+
 // giveUpConnecting hangs up unless the wait that stop ends is over by now.
 func (m *Manager) giveUpConnecting(call *meowcaller.Call, stop chan struct{}) {
 	m.mu.Lock()
