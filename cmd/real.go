@@ -14,6 +14,7 @@ import (
 
 	waLog "go.mau.fi/whatsmeow/util/log"
 
+	"github.com/lugvitc/whats4linux/internal/accounts"
 	"github.com/lugvitc/whats4linux/internal/backend"
 	"github.com/lugvitc/whats4linux/internal/desktop"
 	"github.com/lugvitc/whats4linux/internal/fileopen"
@@ -50,6 +51,30 @@ var (
 // The backend is opened only by the primary instance (a second launch just
 // presents the running window), after the one-time legacy data cleanup.
 func runReal(cfg gtkConfig, dirs dataDirs, log waLog.Logger) int {
+	baseConfigDir := dirs.config
+	acctID := accounts.NormalizeID(cfg.opts.AccountID)
+	acct := accounts.Account{ID: acctID, Name: acctID, Color: accounts.DefaultColor}
+	if acctID == accounts.DefaultID {
+		acct.Name = accounts.DefaultName
+	}
+	if reg, err := accounts.Load(baseConfigDir); err != nil {
+		log.Warnf("accounts: load %s: %v", baseConfigDir, err)
+	} else {
+		if found, ok := reg.Find(acctID); ok {
+			acct = found
+		} else if acctID != accounts.DefaultID {
+			acct = reg.Upsert(accounts.Account{ID: acctID, Name: acctID, Color: accounts.DefaultColor})
+			if err := accounts.Save(baseConfigDir, reg); err != nil {
+				log.Warnf("accounts: save %s: %v", baseConfigDir, err)
+			}
+		}
+	}
+	cfg.opts.BaseConfigDir = baseConfigDir
+	cfg.opts.AccountID = acct.ID
+	cfg.opts.AccountName = acct.Name
+	cfg.opts.AccountColor = acct.Color
+	dirs.config, dirs.cache = accounts.Dirs(dirs.config, dirs.cache, acct.ID)
+
 	cfg.opts.Unique = true
 	// GApplication normally delegates to the session bus. Desktop ports
 	// without D-Bus must still keep two processes out of one account.

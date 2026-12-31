@@ -46,6 +46,14 @@ static LRESULT CALLBACK w4l_tray_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
  return 0;
 }
 
+static void w4l_tray_update(W4LTray *t, HICON icon, const WCHAR *tip) {
+ if(!t || !t->icon.hWnd) return;
+ if(icon) t->icon.hIcon = icon;
+ if(tip) lstrcpynW(t->icon.szTip, tip, sizeof(t->icon.szTip)/sizeof(t->icon.szTip[0]));
+ t->icon.uFlags = NIF_ICON | NIF_TIP;
+ Shell_NotifyIconW(NIM_MODIFY, &t->icon);
+}
+
 static void w4l_tray_free(W4LTray *t) {
  if(t->icon.hWnd) {
   SetWindowLongPtrW(t->icon.hWnd,GWLP_USERDATA,0);
@@ -139,7 +147,11 @@ func windowsTray(u *ui) func() {
 		u.app.AddAction(action)
 	}
 	u.trayRunning = true
+	updateNativeTray = func(icon uintptr, tip string) {
+		C.w4l_tray_update(tray, (C.HICON)(unsafe.Pointer(icon)), label(tip))
+	}
 	return func() {
+		updateNativeTray = nil
 		C.w4l_tray_free(tray)
 		for name := range commands {
 			u.app.RemoveAction(name)
