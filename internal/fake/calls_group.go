@@ -22,6 +22,7 @@ type groupState struct {
 	pictures    int                      // SetCallPictures; 0: groupCallPictures
 	open        map[string]openVoiceChat // call ID -> voice chats of others
 	joinRefused bool                     // SimulateVoiceChatJoinRefused
+	speaking    []string                 // SimulateSpeaking
 }
 
 // Everybody picks up one after the other, except those who decline; in a video

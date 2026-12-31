@@ -414,6 +414,7 @@ func (ctl *callCtl) followCover() {
 		ctl.cover = append(ctl.cover, notifyHandle{src.obj, src.obj.NotifyProperty(src.prop, func() {
 			if ctl.overlay != nil {
 				ctl.overlay.updateVideoTimer()
+				ctl.overlay.voices.update()
 				ctl.updatePill()
 			}
 		})})

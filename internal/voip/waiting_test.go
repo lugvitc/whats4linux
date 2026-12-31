@@ -61,12 +61,6 @@ func (s *voipTestSeams) speakersNow() []*voipTestDev {
 	return slices.Clone(s.speakers)
 }
 
-func (s *missedTestStates) all() []Info {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.list)
-}
-
 func newWaitingTest(t *testing.T) *waitingTest {
 	w := &waitingTest{Manager: &Manager{}, t: t, seams: voipTestInstall(t)}
 	pReject := rejectFn
@@ -227,7 +221,7 @@ func TestSecondCallerGivesUp(t *testing.T) {
 	waitingTestEnd(c, "accepted_elsewhere")
 	w.wantCalls("A", "")
 	w.want("missed", w.missedIDs(), []string{"B"})
-	w.wantHistory(3, "end B missed remote hangup", "end C missed accepted_elsewhere")
+	w.wantHistory(3, "end B missed remote hangup", "end C ended accepted_elsewhere")
 	if w.Info().State != "connecting" || len(w.states.missed()) != 0 {
 		t.Errorf("the current call is told to be over: %+v", w.states.missed())
 	}
@@ -467,7 +461,7 @@ func TestWaitingCallRingsNext(t *testing.T) {
 	}
 	w.wantCalls("", "")
 	w.want("ops", w.did(), []string{"reject B"})
-	w.wantHistory(3, "end A ended remote hangup", "end C missed remote hangup", "end B missed rejected")
+	w.wantHistory(3, "end A ended remote hangup", "end C missed remote hangup", "end B ended rejected")
 }
 
 // Its offer may come again: the library would forget the call that waits.

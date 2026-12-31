@@ -206,7 +206,7 @@ func TestVideoCallOpensCameraOnceConnected(t *testing.T) {
 				m.startCallCamera(call)
 				m.startAudio(call, true)
 			}
-			time.Sleep(time.Minute)
+			time.Sleep(30 * time.Second) // less than connectMax
 			synctest.Wait()
 			if n, _ := s.opens(); n != 0 {
 				t.Fatal("camera open before the call connected")

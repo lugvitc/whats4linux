@@ -107,7 +107,8 @@ func (m *Manager) waitingEnded(w *waitingCall, reason string) {
 	m.mu.Unlock()
 	log.Printf("voip: waiting call %s ended: %s", w.call.ID(), reason)
 	if hist != nil {
-		end := func() { hist.CallEnded(w.call.ID(), "missed", reason, 0, time.Now().Unix()) }
+		state, why := unansweredEnd(reason, w.elsewhere)
+		end := func() { hist.CallEnded(w.call.ID(), state, why, 0, time.Now().Unix()) }
 		select {
 		case <-w.started:
 			end()

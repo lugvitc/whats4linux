@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -23,6 +24,8 @@ type callHistory struct {
 	b      *Backend
 	active sync.Map // call ID -> started chat row; callbacks may arrive on different goroutines
 	voice  sync.Map // the IDs of voice chats, until they end
+
+	last atomic.Pointer[model.Message] // the started row of the call that ended last (takeRow)
 }
 
 const voiceChatTitle = "Voice chat"
@@ -87,18 +90,23 @@ func (h *callHistory) SetCallVideo(id string, video bool) {
 }
 
 func (h *callHistory) CallEnded(id, state, reason string, connectedAt, endedAt int64) {
-	_, voiceChat := h.voice.LoadAndDelete(id)
+	h.voice.Delete(id)
 	if err := h.s.CallEnded(id, state, reason, time.Unix(endedAt, 0)); err != nil {
 		h.log.Warnf("call history end %s: %v", id, err)
 		return
 	}
-	if v, ok := h.active.LoadAndDelete(id); ok && h.b != nil && h.b.st() == h.s {
-		m := v.(model.Message)
+	if m, ok := h.takeRow(id); ok && h.b != nil && h.b.st() == h.s {
 		title, _, _ := strings.Cut(m.Text, "\n")
+		voiceChat := title == voiceChatTitle
+		elsewhere := endedElsewhere(reason, voiceChat)
 		switch {
+		case connectedAt <= 0 && elsewhere != "":
+			m.Text = title + "\n" + elsewhere
+		case connectedAt <= 0 && reason == voip.EndRejected && !m.FromMe: // here
+			m.Text = title + "\nDeclined"
 		case voiceChat && state == "missed":
 			m.Text = "Missed voice chat\nNot joined" // there may be nothing to call back
-		case voiceChat && callNeverBegan(reason):
+		case voiceChat && callNeverBegan(reason), reason == voip.EndNoConnection:
 			m.Text = title + "\nFailed"
 		case voiceChat && connectedAt <= 0:
 			m.Text = title + "\nNobody joined"
@@ -163,7 +171,7 @@ func (b *Backend) callFrom(info voip.Info) model.Call {
 		Video: info.Video, VideoActive: info.VideoActive, Muted: info.Muted,
 		CameraOn: info.CameraOn, CameraError: info.CameraError, VideoError: info.VideoError,
 		MicError: info.MicError, SpeakerError: info.SpeakerError, InputLost: info.InputLost, OutputLost: info.OutputLost,
-		EndReason: b.callEndReason(info)}
+		EndReason: b.callEndReason(info), Quality: info.Quality, PeerMuted: info.PeerMuted, PeerOnHold: info.PeerOnHold}
 	if info.Second != nil {
 		c.Second = b.secondCall(*info.Second)
 	}

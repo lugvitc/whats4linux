@@ -341,6 +341,7 @@ type Call struct {
 
 	Quality      string       // CallQuality...: how well we receive the others
 	PeerMuted    bool         // in a call between two; else CallPerson.Muted
+	PeerOnHold   bool         // in a call between two: they put it on hold
 	SpeakerError bool         // no speaker could be opened: we hear nobody
 	InputLost    bool         // the chosen microphone went away, the system's default is used
 	OutputLost   bool         // the same for the speaker or headset

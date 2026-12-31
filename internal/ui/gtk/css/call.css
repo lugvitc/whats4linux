@@ -575,3 +575,32 @@ button.voice-join:hover {
 button.voice-join:disabled {
   opacity: 0.6;
 }
+
+/* ---------- who is muted, who speaks (call_status.go) ---------- */
+
+/* The ring is an outline: it lies over the picture and needs no room. */
+.call-voice {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  transition: outline-color 150ms ease-out;
+}
+
+.call-voice.speaking {
+  outline-color: #21c063;
+}
+
+.call-muted {
+  color: @secondary;
+}
+
+.dark .call-muted {
+  color: @secondary_dark;
+}
+
+.call-muted.call-tile-muted {
+  margin: 4px;
+  padding: 3px;
+  border-radius: 9999px;
+  background-color: rgba(0, 0, 0, 0.55);
+  color: #ffffff;
+}

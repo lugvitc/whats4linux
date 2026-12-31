@@ -98,7 +98,7 @@ func (m *Manager) noteEndReason(call *meowcaller.Call, reason string) {
 func (m *Manager) ownEndReason(call *meowcaller.Call) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.call == call && (m.endReason == EndNoReply || m.endReason == EndNoSpeaker) {
+	if m.call == call && (m.endReason == EndNoReply || m.endReason == EndNoSpeaker || m.endReason == EndNoConnection) {
 		return m.endReason
 	}
 	return ""

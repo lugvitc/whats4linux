@@ -86,6 +86,8 @@ func callEndReason(reason string) string {
 		return i18n.T("WhatsApp didn't answer. Check your connection and try again.")
 	case model.CallEndNoSpeaker:
 		return i18n.T("Couldn't open a speaker for the call")
+	case model.CallEndNoConnection:
+		return i18n.T("Couldn't connect the call")
 	}
 	return ""
 }

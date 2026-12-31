@@ -175,6 +175,7 @@ func TestCallEndReasonToast(t *testing.T) {
 		model.CallEndGroupTooLarge: "This group is too large to start a voice chat from here. Start it on your phone, or call some members with the camera button.",
 		model.CallEndRefused:       "WhatsApp refused the call",
 		model.CallEndNoSpeaker:     "Couldn't open a speaker for the call",
+		model.CallEndNoConnection:  "Couldn't connect the call",
 		model.CallEndNoReply:       "WhatsApp didn't answer. Check your connection and try again.",
 	} {
 		st = append(st,

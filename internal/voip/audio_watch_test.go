@@ -144,6 +144,11 @@ func soundTest(t *testing.T, f func(t *testing.T, s *soundTestServer, m *Manager
 			return d, nil
 		}
 		hangupFn = func(*meowcaller.Call) error { t.Error("hung up"); return nil }
+		stats := callStatsFn
+		defer func() { callStatsFn = stats }()
+		callStatsFn = func(*meowcaller.Call) meowcaller.MediaStats { // connected
+			return meowcaller.MediaStats{LastRelay: time.Now()}
+		}
 		m, call, _ := voipTestRinging(t)
 		m.SetOnChange(func(i Info) {
 			s.mu.Lock()

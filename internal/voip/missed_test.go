@@ -44,12 +44,26 @@ func missedTestEnd(call *meowcaller.Call, reason string) {
 	(*missedTestField[func(string)](call, "onEnd"))(reason)
 }
 
+// missedTestListens: somebody waits for the end of call.
+func missedTestListens(call *meowcaller.Call) bool {
+	mu := missedTestField[sync.Mutex](call, "mu")
+	mu.Lock()
+	defer mu.Unlock()
+	return *missedTestField[func(string)](call, "onEnd") != nil
+}
+
 type missedTestStates struct {
 	mu   sync.Mutex
 	list []Info
 }
 
 func (s *missedTestStates) add(i Info) { s.mu.Lock(); s.list = append(s.list, i); s.mu.Unlock() }
+func (s *missedTestStates) count() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.list) }
+func (s *missedTestStates) all() []Info {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.list)
+}
 func (s *missedTestStates) missed() []Info {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -229,7 +243,7 @@ func TestStoppedRingingIsNotMissed(t *testing.T) {
 	if got := states.missed(); len(got) != 0 {
 		t.Fatalf("%+v", got)
 	}
-	if !slices.Equal(hist.ended, []string{"missed", "missed"}) || states.last() != (Info{State: "idle"}) {
+	if !slices.Equal(hist.ended, []string{"missed", "ended"}) || states.last() != (Info{State: "idle"}) {
 		t.Fatalf("history %q, last %+v", hist.ended, states.last())
 	}
 }

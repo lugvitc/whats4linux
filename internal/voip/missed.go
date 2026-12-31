@@ -17,16 +17,17 @@ const EndMissed = "missed"
 
 // takenElsewhere: another device of our account answered or declined the call.
 func takenElsewhere(reason string) bool {
-	return reason == "accepted_elsewhere" || reason == "rejected_elsewhere"
+	return reason == EndAcceptedElsewhere || reason == EndRejectedElsewhere
 }
 
 // endedHere: we declined or left the call.
 func endedHere(reason string) bool {
-	return reason == "rejected" || reason == "hangup" || reason == "left"
+	return reason == EndRejected || reason == "hangup" || reason == "left"
 }
 
 // onCallOver notes how the current call ends, before the library ends it.
 func (m *Manager) onCallOver(ev any) {
+	m.noteTaken(ev)
 	switch ev := ev.(type) {
 	case *events.CallTerminate:
 		m.noteOver(ev.CallID, ev.Timestamp, takenElsewhere(ev.Reason))
