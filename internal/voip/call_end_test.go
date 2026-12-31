@@ -126,6 +126,34 @@ func TestCallEndsAsItBegins(t *testing.T) {
 				t.Errorf("history %q, want the library's reason", h)
 			}
 		})
+		// The library tells whatever is new to whoever registers a listener just
+		// then, before that returns.
+		t.Run(way+", as we begin to listen", func(t *testing.T) {
+			if way == "it waits" {
+				t.Skip("nothing more is listened to until it rings")
+			}
+			w := newCallEndTest(t)
+			var x *meowcaller.Call
+			w.place = func() *meowcaller.Call { x = missedTestCall("X"); return x }
+			mutes := watchMutesFn
+			t.Cleanup(func() { watchMutesFn = mutes })
+			watchMutesFn = func(c *meowcaller.Call, _ func(types.JID, bool)) {
+				if c == x {
+					waitingTestEnd(c, "remote hangup")
+				}
+			}
+			begun := make(chan error, 1)
+			go func() { begun <- begin(w) }()
+			select {
+			case err := <-begun:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("hangs")
+			}
+			w.wantOver(way)
+		})
 		t.Run(way+", while it is written down", func(t *testing.T) {
 			w := newCallEndTest(t)
 			var x *meowcaller.Call

@@ -810,8 +810,8 @@ func (m *Manager) adoptCall(r *callRecord, chatJID string, waited *waitingCall) 
 		call.ReceiveVideo(sink)
 	}
 	call.OnParticipantVideoFrame(func(f meowcaller.ParticipantVideoFrame) { m.onPersonVideo(call, f) })
-	m.watch(r)
 	if waited != nil {
+		m.watch(r)
 		m.notify()
 		return nil
 	}
@@ -822,13 +822,15 @@ func (m *Manager) adoptCall(r *callRecord, chatJID string, waited *waitingCall) 
 		hist.CallStarted(call.ID(), peer, chatJID, direction, phaseName(call.State()), time.Now().Unix(), video)
 	}
 	close(r.started)
+	m.watch(r)
 	m.notify()
 	m.settle(r)
 	return nil
 }
 
 // watch listens to what only matters of the current call. The rest is up to
-// follow.
+// follow. The library may tell of anything while a listener is registered, even
+// of the end: whatever callOver waits for has to be done before.
 func (m *Manager) watch(r *callRecord) {
 	call := r.call
 	call.OnReady(func() {
