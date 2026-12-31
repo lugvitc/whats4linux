@@ -436,7 +436,7 @@ func TestNoPrivateTimeLayouts(t *testing.T) {
 		`view/time.go: clock: "15:04"`:   "view.Clock itself",
 		`view/time.go: Date: "2/1/2006"`: "view.Date itself",
 
-		`view/rows.go: BuildRows: "2006-01-02"`: "the key of a day-separator row, never shown",
+		`view/rows.go: DaySeparator: "2006-01-02"`: "the key of a day-separator row, never shown",
 
 		// The end-time editor of the poll dialog: an hour field, a minute
 		// field and an AM/PM button to type into, not a time that is shown.
