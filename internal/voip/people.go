@@ -99,7 +99,7 @@ func (m *Manager) bring(ctx context.Context, call *meowcaller.Call, jids []strin
 	m.notify()
 	failed := 0
 	for _, a := range asked {
-		if e := m.ask(ctx, call, a); e != nil {
+		if e := m.ringOne(ctx, call, a); e != nil {
 			err = e
 			failed++
 		}
@@ -160,8 +160,8 @@ func (m *Manager) expect(call *meowcaller.Call, jids []string) ([]*askedPerson, 
 	return fresh, nil
 }
 
-// ask rings one person.
-func (m *Manager) ask(ctx context.Context, call *meowcaller.Call, a *askedPerson) error {
+// ringOne rings one person.
+func (m *Manager) ringOne(ctx context.Context, call *meowcaller.Call, a *askedPerson) error {
 	m.mu.Lock()
 	if m.call != call {
 		m.mu.Unlock()

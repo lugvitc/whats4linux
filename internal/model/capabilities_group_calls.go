@@ -45,6 +45,9 @@ type CallGroup struct {
 	VoiceChat bool
 	// Open: WhatsApp has the voice chat, others can join it.
 	Open bool
+	// Link: we joined by a call link. Such a call has no chat; Call.Name and
+	// Call.PeerJID are whoever made the link, "" when that is us or not known.
+	Link bool
 }
 
 // CallPerson is somebody else in a group call.
@@ -59,6 +62,9 @@ type CallPerson struct {
 	Muted      bool // their microphone is off, as far as we were told
 	HandRaised bool
 	Sharing    bool // they share their screen
+	// Guest: they joined by a link, without an account. JID is "" then, and
+	// Name whatever they typed.
+	Guest bool
 }
 
 // Joined counts the people who are in the call.

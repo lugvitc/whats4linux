@@ -165,6 +165,7 @@ Choose a scenario with `--fake`. Add `--screenshot` to save a PNG and
 | `m6`, `m6-call`, `m6-video-call` | Polls, contact cards, settings and a test call. The other two start with an incoming voice or video call. |
 | `m6-group-call`, `m6-group-video-call` | The same with an incoming group call |
 | `m6-voice-chat` | The same with an invitation to a voice chat |
+| `m6-call-links` | `m6` with a chat full of call links: some work, some are declined, expired or full |
 
 ### Refresh the README screenshots
 

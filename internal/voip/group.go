@@ -83,6 +83,10 @@ type Person struct {
 	Muted      bool `json:"muted"` // their microphone is off, as far as we were told
 	HandRaised bool `json:"hand_raised"`
 	Sharing    bool `json:"sharing"` // their video shows their screen
+	// Guest: they joined by a link, without an account.
+	Guest bool `json:"guest"`
+	// Name is what they call themselves, as WhatsApp sent it: anything at all.
+	Name string `json:"name"`
 }
 
 // groupCall is the current group call (guarded by Manager.mu).
@@ -143,7 +147,7 @@ func (m *Manager) peopleFrom(st meowcaller.GroupCallState, voiceChat bool) []Per
 		if m.isSelf(p.JID) || m.isSelf(p.PN) {
 			continue
 		}
-		person := Person{JID: p.JID.ToNonAD().String(), State: personState(p.State)}
+		person := Person{JID: p.JID.ToNonAD().String(), State: personState(p.State), Guest: p.Guest, Name: p.Name}
 		if person.State == PersonRinging && (voiceChat || p.Error != 0) {
 			person.State = PersonLeft // may join, but is not rung; or could not be
 		}
@@ -355,7 +359,7 @@ func (m *Manager) watchAloneLocked(call *meowcaller.Call) {
 		return
 	}
 	limit := groupAloneAfter
-	if g.voiceChat && g.answered {
+	if g.voiceChat && g.answered || m.link != nil { // nobody was called: others come when they like
 		limit = voiceChatAloneAfter
 	}
 	var timer *time.Timer

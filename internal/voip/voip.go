@@ -61,6 +61,8 @@ type Info struct {
 	Group *Group `json:"group"`
 	// Second is somebody who calls while this call goes on.
 	Second *Second `json:"second"`
+	// Link is set in a call that we joined by its link (call_link.go).
+	Link *LinkCall `json:"link"`
 }
 
 type History interface {
@@ -171,6 +173,11 @@ type Manager struct {
 
 	asked    []*askedPerson // rung from within the current call (people.go)
 	gestures gestures       // reactions and raised hands (gestures.go)
+
+	// link is set while the current call is one that we joined by its link
+	// (call_link.go), joining until such a call is the current one.
+	link, joining *linkCall
+	linkMu        sync.Mutex // one JoinLink at a time; taken before mu
 
 	// Our own camera (camera_control.go). camera is the latest run of the
 	// current call, cameraLive the one whose pictures go out.
@@ -625,6 +632,7 @@ func (m *Manager) clearLocked() *callMedia {
 	m.pictures = 0
 	m.clearPeopleLocked()
 	m.gestures.clearLocked()
+	m.link = nil
 	m.media = nil
 	m.mediaReady = false
 	m.answering = false
@@ -694,6 +702,8 @@ func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, wa
 		return errors.New("already in a call")
 	}
 	old := m.clearLocked()
+	m.link = m.takeLinkLocked(call)
+	group = group || m.link != nil // also while the library knows nobody in it
 	started := make(chan struct{}) // closed once the history has the call
 	if waited != nil {
 		started, m.endedAt, m.elsewhere, m.ringsSince = waited.started, waited.endedAt, waited.elsewhere, time.Now()
@@ -712,6 +722,9 @@ func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, wa
 		m.group.answered = direction == "incoming"
 		if direction == "outgoing" {
 			peer = chatJID // the library names one of the people we call
+		}
+		if m.link != nil {
+			peer = linkPeer(call.ID())
 		}
 	} else {
 		sink = newVideoReceiver(func(f VideoFrame) { m.setFrame(call, f) }, func() { m.videoTrouble(call) })
@@ -791,6 +804,7 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 			answered.Store(true)
 		}
 		log.Printf("voip: call %s state %s", call.ID(), phaseName(phase))
+		m.letIn(call)
 		m.notify()
 	})
 	call.OnReady(func() {
@@ -813,6 +827,7 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 	call.OnEnd(func(reason string) {
 		log.Printf("voip: call %s ended: %s", call.ID(), reason)
 		m.noteEndReason(call, reason)
+		m.noteLinkEnd(call, reason)
 		if direction == "incoming" && !answered.Load() && !m.hasJoined(call) {
 			m.noteMissed(call, reason)
 			m.finishUnanswered(call, started, reason)
@@ -1110,6 +1125,7 @@ func (m *Manager) infoLocked(call *meowcaller.Call) Info {
 		Sharing:     screen,
 		PeerSharing: group == nil && len(m.peerShares) > 0,
 		Group:       group,
+		Link:        m.link.infoLocked(),
 		Second:      m.secondLocked(),
 	})
 	m.addStatusLocked(&info)

@@ -43,7 +43,8 @@ type Options struct {
 	// fixtures_m*.go); "m6-call" and "m6-video-call" (m6 with an incoming
 	// voice or video call ringing at start), "m6-group-call" and
 	// "m6-group-video-call" (the same with a call of the family group),
-	// "m6-voice-chat" (an invitation to its voice chat);
+	// "m6-voice-chat" (an invitation to its voice chat), "m6-call-links" (m6
+	// plus a chat with call links);
 	// "business" (default fixtures plus business cards, fixtures_business.go).
 	Scenario      string
 	Seed          int64            // fixture and simulation seed
@@ -91,6 +92,7 @@ type Backend struct {
 	nextCall   int                      // call ID counter
 	videoState                          // both cameras of the current call (calls_video.go)
 	group      groupState               // the current group call (calls_group.go)
+	links      linkState                // calls_links.go
 	inflight   map[msgKey]chan struct{} // running media downloads; closed when done
 	editErr    error                    // FailEdits: EditMessage fails after its update
 	starredAt  map[msgKey]time.Time     // when each starred message was starred

@@ -91,6 +91,7 @@ func registerCallExtensions() {
 	registerScreenshotAction("call-active", callShotActive)
 	registerCallPeople()
 	registerCallGestures()
+	registerCallLinkExtensions()
 }
 
 // callHeaderVisible: the header's call buttons are for direct chats with
@@ -227,6 +228,9 @@ type callCtl struct {
 
 	screen     callScreen      // our shared screen (call_screen.go)
 	screenPill *callCameraPill // says so over a page that covers the card
+
+	camWish bool          // our camera goes on in the call of a link being joined (call_links.go)
+	guests  callGuestNews // who waits to be let in (call_guests.go)
 }
 
 var callCtls = map[*Host]*callCtl{}
@@ -369,6 +373,7 @@ func (ctl *callCtl) stopRing() {
 func (ctl *callCtl) reconsider() {
 	if callWindowActive(ctl.h) || !ctl.h.Prefs().CallNotifications {
 		ctl.dropNotices()
+		ctl.takeGuestNotice()
 	}
 	ctl.reconsiderMissed()
 	ctl.updateRing()
@@ -385,6 +390,8 @@ func (ctl *callCtl) reset() {
 	ctl.withdrawNotification()
 	ctl.dropNotices()
 	ctl.resetMissed()
+	ctl.dropGuestNews()
+	ctl.camWish = false
 	ctl.busy, ctl.busyID, ctl.muteBusy, ctl.muteID, ctl.placing, ctl.handled = false, "", false, "", false, ""
 	ctl.busySecond, ctl.secondID = false, ""
 	ctl.clearPending()

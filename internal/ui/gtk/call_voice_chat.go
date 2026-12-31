@@ -84,6 +84,8 @@ func callEndReason(reason string) string {
 		return voiceJoinRefused()
 	case model.CallEndNoReply:
 		return i18n.T("WhatsApp didn't answer. Check your connection and try again.")
+	case model.CallEndNotLetIn:
+		return i18n.T("You weren't let into the call")
 	case model.CallEndNoSpeaker:
 		return i18n.T("Couldn't open a speaker for the call")
 	case model.CallEndNoConnection:

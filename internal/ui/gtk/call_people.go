@@ -88,7 +88,7 @@ func newCallPeople(h *Host) *callPeople {
 
 // show shows c's people, or nothing in a call between two or one that is over.
 func (p *callPeople) show(c model.Call) {
-	if c.Group == nil || !callInProgress(c) {
+	if c.Group == nil || !callInProgress(c) || callPeopleUnknown(c) {
 		p.hide()
 		return
 	}
@@ -242,6 +242,7 @@ func (t *callTile) bind(p model.CallPerson) {
 	if name != t.name.Text() || t.broken != p.VideoError {
 		t.avatar.Update(p.JID, name)
 		t.name.SetText(name)
+		t.name.SetEllipsize(callNameCut(p))
 		setAccessibleLabel(t.pic, i18n.Tf("Video of %s", name))
 	}
 	t.voice.bind(p)
@@ -296,6 +297,7 @@ func (r *callPersonRow) bind(p model.CallPerson) {
 		r.jobs.add(p.JID)
 		r.avatar.Update(p.JID, name)
 		r.name.SetText(name)
+		r.name.SetEllipsize(callNameCut(p))
 	}
 	r.voice.bind(p)
 	r.state.SetText(callPersonState(p))
