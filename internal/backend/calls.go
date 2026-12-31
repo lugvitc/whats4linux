@@ -104,7 +104,7 @@ func (h *callHistory) CallEnded(id, state, reason string, connectedAt, endedAt i
 			m.Text = title + "\n" + elsewhere
 		case voiceChat && state == "missed":
 			m.Text = "Missed voice chat\nNot joined" // there may be nothing to call back
-		case voiceChat && callNeverBegan(reason):
+		case voiceChat && callNeverBegan(reason), reason == voip.EndNoConnection:
 			m.Text = title + "\nFailed"
 		case voiceChat && connectedAt <= 0:
 			m.Text = title + "\nNobody joined"

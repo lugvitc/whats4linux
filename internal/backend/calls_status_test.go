@@ -27,6 +27,7 @@ func TestCallStatusNames(t *testing.T) {
 		voip.QualityReconnecting: model.CallQualityReconnecting,
 		voip.QualitySilent:       model.CallQualitySilent,
 		voip.EndMissed:           model.CallEndMissed,
+		voip.EndNoConnection:     model.CallEndNoConnection,
 	} {
 		if got != want {
 			t.Errorf("%q, want %q", got, want)

@@ -31,8 +31,8 @@ type Info struct {
 	VideoError  bool   `json:"video_error"`
 	// MicError: no microphone could be opened, so nobody hears us.
 	MicError bool `json:"mic_error"`
-	// EndReason says why a call that we placed is over, if there is more to
-	// say than that: EndRefused and the constants beside it.
+	// EndReason says why the call is over, if there is more to say than that:
+	// EndRefused and the constants beside it, EndMissed, EndNoConnection.
 	EndReason string `json:"end_reason"`
 	// EndedAt is when the call was over, by the server's clock; zero when it did
 	// not say.
@@ -95,6 +95,7 @@ type Manager struct {
 	endedAt    time.Time // Info.EndedAt
 	elsewhere  bool      // another device of ours took or declined the current call
 	status     callStatus
+	connect    connectWatch
 	// Whatever became of calls that were not answered here (unanswered.go).
 	taken       takenCall
 	missedEntry *missedEntry
@@ -578,6 +579,7 @@ func (m *Manager) clearLocked() *callMedia {
 	m.endReason = ""
 	m.endedAt, m.elsewhere = time.Time{}, false
 	m.status.clear()
+	m.connect.clear()
 	m.missed = nil
 	m.player = nil
 	m.mic = nil
@@ -729,6 +731,7 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 	// returns: waiting for started would be waiting for ourselves.
 	call.OnGroupState(func(st meowcaller.GroupCallState) { m.onGroupState(call, st) })
 	watchMutesFn(call, func(who types.JID, muted bool) { m.onFlag(call, &m.status.mutes, who, muted) })
+	watchAcceptFn(call, func() { m.onAccepted(call) })
 	watchHoldsFn(call, func(who types.JID, held bool) { m.onFlag(call, &m.status.holds, who, held) })
 	call.OnEnd(func(reason string) {
 		log.Printf("voip: call %s ended: %s", call.ID(), reason)
@@ -753,6 +756,7 @@ func (m *Manager) mediaFlows(call *meowcaller.Call) {
 	m.mu.Lock()
 	if m.call == call {
 		m.mediaReady = true
+		m.connect.clear()
 		m.watchQualityLocked(call)
 		m.wakeLocked()
 	}
@@ -1066,6 +1070,7 @@ func (m *Manager) startAudio(call *meowcaller.Call, needSpeaker bool) {
 		m.tellMutedLocked(call, true)
 	}
 	m.watchAloneLocked(call)
+	m.watchConnectLocked(call)
 	early := m.earlyVideo
 	m.earlyVideo = nil
 	m.wakeLocked()

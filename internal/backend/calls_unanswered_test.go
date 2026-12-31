@@ -36,6 +36,8 @@ func TestCallTakenElsewhereHistory(t *testing.T) {
 		"voice chat":       {voiceChat: true, state: "ended", reason: voip.EndAcceptedElsewhere, want: "Voice chat\nJoined on another device"},
 		"voice chat, no":   {voiceChat: true, state: "ended", reason: voip.EndRejectedElsewhere, want: "Voice chat\nDeclined"},
 		"talked here too":  {state: "ended", reason: voip.EndAcceptedElsewhere, connected: t0.Unix() + 5, want: "Voice call\n15 seconds"},
+		"never connected":  {state: "ended", reason: voip.EndNoConnection, want: "Voice call\nFailed"},
+		"voice chat, dead": {voiceChat: true, state: "ended", reason: voip.EndNoConnection, want: "Voice chat\nFailed"},
 		"nobody":           {state: "missed", reason: "timeout", want: "Missed voice call\nClick to call back"},
 	} {
 		if tc.voiceChat {

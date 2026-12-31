@@ -29,6 +29,7 @@ const (
 	CallEndGroupTooLarge = "group_too_large" // WhatsApp lets only phones start a voice chat in such a group
 	CallEndNoSpeaker     = "no_speaker"      // no speaker could be opened
 	CallEndNoReply       = "no_reply"        // WhatsApp said nothing to our voice chat
+	CallEndNoConnection  = "no_connection"   // both sides took the call, but it never connected
 	CallEndMissed        = "missed"          // a call to us that nobody took or declined, here or on another device
 )
 

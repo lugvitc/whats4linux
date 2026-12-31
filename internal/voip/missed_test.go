@@ -59,6 +59,11 @@ type missedTestStates struct {
 
 func (s *missedTestStates) add(i Info) { s.mu.Lock(); s.list = append(s.list, i); s.mu.Unlock() }
 func (s *missedTestStates) count() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.list) }
+func (s *missedTestStates) all() []Info {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.list)
+}
 func (s *missedTestStates) missed() []Info {
 	s.mu.Lock()
 	defer s.mu.Unlock()

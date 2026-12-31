@@ -307,6 +307,7 @@ func init() {
 		"Couldn't answer the call":                                               "Kunde inte svara på samtalet",
 		"Couldn't block %s. Try again.":                                          "Kunde inte blockera %s. Försök igen.",
 		"Couldn't change disappearing messages. Try again.":                      "Det gick inte att ändra meddelanden som försvinner. Försök igen.",
+		"Couldn't connect the call":                                              "Det gick inte att ansluta samtalet",
 		"Couldn't decline the call":                                              "Det gick inte att avvisa samtalet",
 		"Couldn't delete message":                                                "Det gick inte att radera meddelandet",
 		"Couldn't delete this status.":                                           "Det gick inte att ta bort denna status.",
