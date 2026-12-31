@@ -14,6 +14,7 @@
   shared-mime-info,
   gst_all_1,
   ffmpeg,
+  pipewire,
   dbus,
   writableTmpDirAsHomeHook,
   version ? "0.0.1",
@@ -81,6 +82,7 @@ buildGoLatestModule {
     gst_all_1.gst-plugins-good
     gst_all_1.gst-plugins-bad
     gst_all_1.gst-libav
+    pipewire # its GStreamer plugin films the screen for calls
   ];
   nativeCheckInputs = [
     writableTmpDirAsHomeHook
@@ -107,7 +109,7 @@ buildGoLatestModule {
 
   preFixup = ''
     gappsWrapperArgs+=(
-      --prefix PATH : "${lib.makeBinPath [ ffmpeg ]}"
+      --prefix PATH : "${lib.makeBinPath [ ffmpeg gst_all_1.gstreamer ]}"
       --prefix XDG_DATA_DIRS : "${shared-mime-info}/share"
     )
   '';
