@@ -249,11 +249,7 @@ func callTheirScreens(c model.Call, chatName string) string {
 // keepScreenButton: the row of small buttons gives way in a low window, but not
 // while it has the one that stops sharing, unless the user looks at the devices.
 func (o *callOverlay) keepScreenButton() {
-	height := -1
-	if o.call.Sharing && !o.open {
-		_, height, _, _ = o.extras.actions.Measure(gtk.OrientationVertical, -1)
-	}
-	gtk.BaseWidget(o.extras.actions.Parent()).SetSizeRequest(-1, height)
+	setGivesWay(o.actions, !o.call.Sharing || o.open)
 }
 
 // addScreenPill installs the note that stands in for the card while a page

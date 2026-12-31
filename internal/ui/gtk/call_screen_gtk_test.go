@@ -480,7 +480,7 @@ func TestCallScreenButtonInALowWindow(t *testing.T) {
 	all = append(all, uiStep{"on screen again", seen}, camDo("not shared", func(u *ui) {
 		call.Sharing = false
 		callSheetShow(u, b, callSheetState{call: call}, "low80", 9)
-		if _, h := gtk.BaseWidget(callTestOverlay(u).extras.actions.Parent()).SizeRequest(); h != -1 {
+		if h, _, _, _ := callTestOverlay(u).actions.Measure(gtk.OrientationVertical, -1); h != 0 {
 			failf("the row keeps %d px", h)
 		}
 	}))

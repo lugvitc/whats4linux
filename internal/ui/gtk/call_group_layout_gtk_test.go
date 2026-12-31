@@ -124,7 +124,11 @@ func TestGroupCallCardFits(t *testing.T) {
 					w := minOf(u.sidebar.Root, gtk.OrientationHorizontal, -1)
 					h := minOf(u.sidebar.Root, gtk.OrientationVertical, w)
 					if limit := map[int]int{100: 300, 80: 300, 150: 393}[pc]; w > limit || pc <= 100 && h > 498 {
-						t.Errorf("%s: minimum %dx%d:\n  %s", name, w, h, strings.Join(minChain(o.root, gtk.OrientationVertical), "\n  "))
+						way := gtk.OrientationVertical
+						if w > limit {
+							way = gtk.OrientationHorizontal
+						}
+						t.Errorf("%s: minimum %dx%d:\n  %s", name, w, h, strings.Join(minChain(o.root, way), "\n  "))
 					}
 					if pc > 100 {
 						return // needs a higher window, as every call card does

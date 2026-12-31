@@ -61,6 +61,7 @@ type callOverlay struct {
 	voices     *callVoices
 	guests     *callGuests
 	extras     *callExtras
+	actions    *gtk.Box // around those of extras
 	left       *gtk.Box // Answer, Mute, camera
 
 	call      model.Call // shown
@@ -170,7 +171,8 @@ func (o *callOverlay) build() {
 	o.root.Append(lines)
 	o.extras = newCallExtras(o.h)
 	o.root.Append(o.extras.lines)
-	o.root.Append(newWholeOrNothing(o.extras.actions))
+	o.actions = newWholeOrNothing(o.extras.actions)
+	o.root.Append(o.actions)
 
 	// Two halves side by side, one under the other in a card too narrow for
 	// that (150 % text in a small window).

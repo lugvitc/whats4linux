@@ -64,7 +64,7 @@ type callExtras struct {
 }
 
 func newCallExtras(h *Host) *callExtras {
-	x := &callExtras{h: h, lines: gtk.NewBox(gtk.OrientationVertical, 2), actions: gtk.NewBox(gtk.OrientationHorizontal, 6)}
+	x := &callExtras{h: h, lines: gtk.NewBox(gtk.OrientationVertical, 2), actions: newWrapRow(6)}
 	x.lines.AddCSSClass("call-extra-lines")
 	for range extensions.callLines {
 		l := gtk.NewLabel("")
@@ -77,7 +77,6 @@ func newCallExtras(h *Host) *callExtras {
 		x.lines.Append(l)
 	}
 	x.actions.AddCSSClass("call-actions")
-	x.actions.SetHAlign(gtk.AlignCenter)
 	for _, a := range extensions.callActions {
 		b := gtk.NewButton()
 		b.AddCSSClass("call-action")
