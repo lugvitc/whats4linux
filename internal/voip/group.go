@@ -411,7 +411,9 @@ func (m *Manager) Leave() error {
 	m.mu.Lock()
 	m.onNotice = nil
 	call := m.call
+	m.onMissed = nil
 	m.mu.Unlock()
+	m.dropWaiting()
 	if call == nil || m.stopRinging(call, "left") {
 		return nil
 	}
@@ -627,6 +629,9 @@ func (m *Manager) engage(o meowcaller.IncomingOffer) bool {
 		// The offer of the call we have, once more. The library would put a new
 		// call in its place, and ours would never end.
 		return false
+	}
+	if m.waitingLocked(o.CallID) != nil {
+		return false // likewise
 	}
 	c := m.heardLocked(o.CallID)
 	if c != nil && c.wave {

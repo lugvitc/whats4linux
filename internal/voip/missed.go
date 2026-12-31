@@ -20,6 +20,11 @@ func takenElsewhere(reason string) bool {
 	return reason == "accepted_elsewhere" || reason == "rejected_elsewhere"
 }
 
+// endedHere: we declined or left the call.
+func endedHere(reason string) bool {
+	return reason == "rejected" || reason == "hangup" || reason == "left"
+}
+
 // onCallOver notes how the current call ends, before the library ends it.
 func (m *Manager) onCallOver(ev any) {
 	switch ev := ev.(type) {
@@ -47,6 +52,10 @@ func (m *Manager) noteElsewhere(meta types.BasicCallMeta) {
 func (m *Manager) noteOver(id string, at time.Time, elsewhere bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if w := m.waitingLocked(id); w != nil {
+		w.endedAt, w.elsewhere = at, w.elsewhere || elsewhere
+		return
+	}
 	if m.call == nil || m.call.ID() != id {
 		return
 	}
@@ -60,8 +69,7 @@ func (m *Manager) noteMissedLocked(call *meowcaller.Call, reason string) bool {
 	if m.call != call || m.direction != "incoming" || m.answering || m.elsewhere || m.endReason != "" || takenElsewhere(reason) {
 		return false
 	}
-	switch reason {
-	case "rejected", "hangup", "left": // by us
+	if endedHere(reason) {
 		return false
 	}
 	m.endReason = EndMissed

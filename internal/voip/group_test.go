@@ -476,8 +476,7 @@ func TestRingingGroupCallIsNotTimed(t *testing.T) {
 }
 
 // A group call that comes in during a call is left alone: rejecting it would
-// end the ringing on the user's phone. A second call between two is refused as
-// before.
+// end the ringing on the user's phone. A second call between two waits.
 func TestGroupCallDuringACall(t *testing.T) {
 	s := groupTestInstall(t)
 	noticeDelay = time.Millisecond
@@ -509,8 +508,8 @@ func TestGroupCallDuringACall(t *testing.T) {
 		t.Fatalf("rejected %d", s.rejected)
 	}
 	m.onIncoming(&meowcaller.Call{})
-	if s.rejected != 1 {
-		t.Fatalf("second call: rejected %d", s.rejected)
+	if s.rejected != 0 || m.call != one || m.Info().Second == nil {
+		t.Fatalf("second call: rejected %d, %+v", s.rejected, m.Info())
 	}
 }
 
