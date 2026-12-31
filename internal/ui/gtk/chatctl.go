@@ -1,6 +1,7 @@
 package gtkui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -694,9 +696,45 @@ func isRealName(name string) bool {
 	return strings.Trim(name, "+0123456789 -()") != ""
 }
 
+// isGroupJID reports whether jid is a group chat JID.
+func isGroupJID(jid string) bool {
+	return strings.HasSuffix(strings.ToLower(jid), "@g.us")
+}
+
+// validMentionName reports whether name is a clean display name for jid:
+// more than a phone number and never a raw JID, server suffix, or a group
+// JID's numeric user part.
+func validMentionName(jid, name string) bool {
+	if !utf8.ValidString(name) {
+		return false
+	}
+	name = strings.TrimSpace(name)
+	if !isRealName(name) || strings.EqualFold(name, strings.TrimSpace(jid)) {
+		return false
+	}
+	lower := strings.ToLower(name)
+	for _, suffix := range []string{"@g.us", "@s.whatsapp.net", "@lid", "@newsletter", "@broadcast"} {
+		if strings.HasSuffix(lower, suffix) {
+			return false
+		}
+	}
+	if isGroupJID(jid) {
+		if user, _, ok := strings.Cut(strings.TrimSpace(jid), "@"); ok && user != "" {
+			if strings.EqualFold(name, user) {
+				return false
+			}
+			if base, _, ok := strings.Cut(user, ":"); ok && base != "" && strings.EqualFold(name, base) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // nameOf resolves jid for mentions and the typing line: our profile, a contact name, a
-// sender name seen in messages, or the direct chat's name. Unknown JIDs are
-// looked up once in the background; namesChanged follows a hit.
+// group chat already known to the sidebar, a sender name seen in messages,
+// or the open chat's name. Unknown JIDs are looked up once in the
+// background; namesChanged follows a hit.
 func (k *chatController) nameOf(jid string) (string, bool) {
 	if jid == "" {
 		return "", false
@@ -709,12 +747,19 @@ func (k *chatController) nameOf(jid string) (string, bool) {
 	if n := k.contactNames[jid]; n != "" {
 		return n, true
 	}
+	if isGroupJID(jid) {
+		if h := k.c.host(); h != nil && h.sidebar != nil {
+			if chat, ok := h.sidebar.list.chat(jid); ok && validMentionName(jid, chat.Name) {
+				return strings.TrimSpace(chat.Name), true
+			}
+		}
+	}
 	k.lookup(jid)
 	if n := k.senderNames[jid]; n != "" {
 		return n, true
 	}
-	if k.isOpen && jid == k.chat.ID && isRealName(k.chat.Name) {
-		return k.chat.Name, true
+	if k.isOpen && jid == k.chat.ID && validMentionName(jid, k.chat.Name) {
+		return strings.TrimSpace(k.chat.Name), true
 	}
 	return "", false
 }
@@ -747,10 +792,27 @@ func (k *chatController) typingName(chatID, jid string) string {
 	return ""
 }
 
-// lookup starts one background contact lookup per JID.
+// lookup starts one background name lookup per JID. Group JIDs try the
+// group namer, then group details, then the contact namer.
 func (k *chatController) lookup(jid string) {
-	cn, ok := k.c.Backend.(model.ContactNamer)
-	if !ok || k.looked[jid] {
+	group := isGroupJID(jid)
+	var gn model.GroupNamer
+	var gs model.GroupService
+	var cn model.ContactNamer
+	if group {
+		gn, _ = k.c.Backend.(model.GroupNamer)
+		gs, _ = k.c.Backend.(model.GroupService)
+		cn, _ = k.c.Backend.(model.ContactNamer)
+		if gn == nil && gs == nil && cn == nil {
+			return
+		}
+	} else {
+		cn, _ = k.c.Backend.(model.ContactNamer)
+		if cn == nil {
+			return
+		}
+	}
+	if k.looked[jid] {
 		return
 	}
 	if k.looked == nil || len(k.looked) >= maxNames {
@@ -758,17 +820,89 @@ func (k *chatController) lookup(jid string) {
 	}
 	k.looked[jid] = true
 	c, sess := k.c, k.session.Load()
+	ctx := c.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	go func() {
-		name, err := cn.ContactName(c.Ctx, jid)
-		if err != nil || !isRealName(name) {
+		name, ok := resolveMentionName(ctx, jid, group, gn, gs, cn)
+		if !ok {
 			return
 		}
 		c.Post(func() {
 			if sess == k.session.Load() { // else the account changed
-				k.gotName(jid, strings.TrimSpace(name))
+				k.gotName(jid, name)
 			}
 		})
 	}()
+}
+
+// resolveMentionName resolves one mentioned JID off the main thread,
+// stopping the fallback chain when the context is cancelled.
+func resolveMentionName(ctx context.Context, jid string, group bool, gn model.GroupNamer, gs model.GroupService, cn model.ContactNamer) (string, bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return "", false
+	}
+	valid := func(raw string) (string, bool) {
+		name := strings.TrimSpace(raw)
+		return name, validMentionName(jid, name)
+	}
+	if group {
+		if gn != nil {
+			raw, err := gn.GroupName(ctx, jid)
+			if err == nil {
+				if name, ok := valid(raw); ok {
+					return name, true
+				}
+			} else if isCtxErr(ctx, err) {
+				return "", false
+			}
+			if ctx.Err() != nil {
+				return "", false
+			}
+		}
+		if gs != nil {
+			info, err := gs.GroupDetails(ctx, jid)
+			if err == nil {
+				if name, ok := valid(info.Name); ok {
+					return name, true
+				}
+			} else if isCtxErr(ctx, err) {
+				return "", false
+			}
+			if ctx.Err() != nil {
+				return "", false
+			}
+		}
+		if cn != nil {
+			raw, err := cn.ContactName(ctx, jid)
+			if err == nil {
+				if name, ok := valid(raw); ok {
+					return name, true
+				}
+			}
+		}
+		return "", false
+	}
+	if cn != nil {
+		raw, err := cn.ContactName(ctx, jid)
+		if err == nil {
+			if name, ok := valid(raw); ok {
+				return name, true
+			}
+		}
+	}
+	return "", false
+}
+
+func isCtxErr(ctx context.Context, err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	return ctx != nil && ctx.Err() != nil
 }
 
 func (k *chatController) gotName(jid, name string) {
