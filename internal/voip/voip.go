@@ -73,6 +73,7 @@ type Manager struct {
 	peer      string // "": the library's call says it
 	inputID   string
 	outputID  string
+	cameraID  string // see SetCameraDevice
 	onChange  func(Info)
 	history   History
 	// media is the call whose audio was started (answered or placed).
