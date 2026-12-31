@@ -26,6 +26,7 @@ var (
 	iconMenuMarkRead   = iconDef{24, "M3 9 .94 5.53A1 1 0 0 1 1.79 4h17.54C20.81 4 22 5.2 22 6.67v10.66c0 1.48-1.2 2.67-2.67 2.67H5.67A2.67 2.67 0 0 1 3 17.33V9Zm2-.55L3.53 6h15.8c.37 0 .67.3.67.67v10.66c0 .37-.3.67-.67.67H5.67a.67.67 0 0 1-.67-.67V8.45ZM7 10a1 1 0 0 1 1-1h9a1 1 0 1 1 0 2H8a1 1 0 0 1-1-1Zm0 4a1 1 0 0 1 1-1h6a1 1 0 1 1 0 2H8a1 1 0 0 1-1-1Z"}
 	iconMenuAppLock    = iconDef{24, "M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2Zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2Zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2Z"}
 	iconMenuLogout     = iconDef{24, "M5 21q-.825 0-1.413-.588T3 19V5q0-.825.588-1.413T5 3h7v2H5v14h7v2H5Zm11-4-1.375-1.45 2.55-2.55H9v-2h8.175l-2.55-2.55L16 7l5 5-5 5Z"}
+	iconMenuSettings   = iconDef{24, "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58ZM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2Z"}
 )
 
 type headerOverflowItem struct {
@@ -45,8 +46,11 @@ func (s *Sidebar) newHeaderMenuPopover() *gtk.Popover {
 	list := gtk.NewBox(gtk.OrientationVertical, 0)
 
 	items := []headerOverflowItem{
-		{label: i18n.T("New group"), icon: iconMenuNewGroup, run: func(s *Sidebar) { openNewGroupDialog(s.c.host(), s) }},
-		{label: i18n.T("Starred messages"), icon: iconMenuStarred, run: func(s *Sidebar) { openStarredPage(s.c.host()) }},
+		{label: i18n.T("New group"), icon: iconMenuNewGroup, run: func(s *Sidebar) {
+			s.ShowTab(tabChats)
+			s.openCompose()
+			s.compose.newGroup()
+		}},
 		{label: i18n.T("Select chats"), icon: iconMenuSelect, run: func(s *Sidebar) { s.setSelectMode(true) }},
 		{label: i18n.T("Mark all as read"), icon: iconMenuMarkRead, run: func(s *Sidebar) { s.markAllRead() }},
 	}
@@ -55,8 +59,16 @@ func (s *Sidebar) newHeaderMenuPopover() *gtk.Popover {
 			continue
 		}
 		extCopy := ext
+		var ic iconDef
+		switch extCopy.ID {
+		case starredMenuID:
+			ic = iconMenuStarred
+		case settingsMenuID:
+			ic = iconMenuSettings
+		}
 		items = append(items, headerOverflowItem{
 			label: i18n.T(extCopy.Label),
+			icon:  ic,
 			run: func(s *Sidebar) {
 				if extCopy.Activate != nil {
 					extCopy.Activate(s.c.host())

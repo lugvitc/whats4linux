@@ -13,6 +13,7 @@ popover.header-chat-menu button.msg-action {
 	background-color: @panel;
 	border-bottom: 1px solid @divider;
 	padding: 8px 12px;
+	margin-bottom: 8px;
 }
 
 .dark .select-chats-bar {
