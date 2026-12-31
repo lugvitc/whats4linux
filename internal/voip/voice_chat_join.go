@@ -79,8 +79,18 @@ func (m *Manager) enterVoiceChat(ctx context.Context, call *meowcaller.Call, gro
 	r := m.follow(call, "incoming")
 	m.mu.Lock()
 	r.answered, r.joined = true, true
+	c := m.heardLocked(r.id)
+	news := c != nil && !c.engaged
+	if news {
+		c.engaged = true // no more
+	}
 	m.mu.Unlock()
 	if err := m.adoptCall(r, group, nil); err != nil {
+		if news {
+			m.mu.Lock()
+			c.engaged = false
+			m.mu.Unlock()
+		}
 		return err
 	}
 	m.startAudio(call, false)
