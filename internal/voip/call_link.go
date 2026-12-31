@@ -247,12 +247,6 @@ func (m *Manager) JoinLink(ctx context.Context, token string, video bool) error 
 	log.Printf("voip: joined call %s by its link (video %v, approval %v)", call.ID(), link.Video, link.Approval)
 	call.OnWaitingRoomState(func(st meowcaller.WaitingRoomState) { m.onWaitingRoom(call, st) })
 	m.letIn(call)
-	if callEndedFn(call) { // perhaps before we could hear of it
-		over := make(chan struct{})
-		close(over)
-		m.noteLinkEnd(call, "")
-		m.finish(call, over, func(h History) { h.CallEnded(call.ID(), "ended", "", 0, time.Now().Unix()) })
-	}
 	return nil
 }
 
@@ -314,19 +308,15 @@ func (m *Manager) letIn(call *meowcaller.Call) {
 	m.notify()
 }
 
-// noteLinkEnd keeps why the wait to be let in is over, unless we gave it up.
-func (m *Manager) noteLinkEnd(call *meowcaller.Call, reason string) {
-	m.mu.Lock()
-	waited := m.call == call && m.link != nil && !m.link.in && reason != "hangup" && m.endReason == ""
-	if waited {
-		m.endReason = EndNotLetIn
-		if reason == "waiting_room_heartbeat_failed" { // the library lost the connection
-			m.endReason = EndNoReply
-		}
+// noteLinkEndLocked keeps why the wait to be let into the current call is over,
+// unless we gave it up.
+func (m *Manager) noteLinkEndLocked(reason string) {
+	if m.link == nil || m.link.in || reason == endHangup || m.endReason != "" {
+		return
 	}
-	m.mu.Unlock()
-	if waited {
-		m.notify()
+	m.endReason = EndNotLetIn
+	if reason == "waiting_room_heartbeat_failed" { // the library lost the connection
+		m.endReason = EndNoReply
 	}
 }
 

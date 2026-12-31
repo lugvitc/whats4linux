@@ -275,13 +275,35 @@ func voipTestEnd(t *testing.T, m *Manager, call *meowcaller.Call) {
 	})
 }
 
+// endCall forgets call if it is the current one, whose end nobody writes down.
+func (m *Manager) endCall(call *meowcaller.Call) {
+	m.mu.Lock()
+	var old *callMedia
+	if m.call == call {
+		old = m.clearLocked()
+	}
+	m.mu.Unlock()
+	old.close()
+}
+
+// noteEndReason is what callOver does first to the current call.
+func (m *Manager) noteEndReason(call *meowcaller.Call, reason string) {
+	m.mu.Lock()
+	if m.call == call {
+		m.noteEndReasonLocked(reason)
+	}
+	m.mu.Unlock()
+	m.notify()
+}
+
 // voipTestRinging is a Manager with an incoming call ringing (a zero
 // meowcaller.Call: only its identity and accessors are used).
 func voipTestRinging(t *testing.T) (*Manager, *meowcaller.Call, *[]Info) {
 	t.Helper()
 	m := &Manager{}
 	call := &meowcaller.Call{}
-	m.call, m.direction = call, "incoming"
+	m.call, m.direction, m.record = call, "incoming", newCallRecord(call, "incoming")
+	close(m.record.started)
 	voipTestEnd(t, m, call)
 	var mu sync.Mutex
 	infos := &[]Info{}

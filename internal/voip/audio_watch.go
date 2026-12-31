@@ -326,6 +326,12 @@ func stillFailed(failed bool, dev any) bool {
 	return failed && ok
 }
 
+// hasAudioLocked reports whether the microphone and the speaker belong to call:
+// from when it was answered or placed until it is over.
+func (m *Manager) hasAudioLocked(call *meowcaller.Call) bool {
+	return m.call == call && m.media == call && !callEndedFn(call)
+}
+
 // switchMic opens the microphone for call. dead is the one that it replaces for
 // any other reason than switchChosen. Without a new one a dead one is taken away,
 // any other goes on. changed says that there is news for the user.
@@ -333,7 +339,7 @@ func (m *Manager) switchMic(call *meowcaller.Call, why deviceSwitch, dead meowca
 	m.micMu.Lock()
 	defer m.micMu.Unlock()
 	m.mu.Lock()
-	if m.call != call || m.media != call { // never open it before the call is answered
+	if !m.hasAudioLocked(call) {
 		m.mu.Unlock()
 		return false, nil
 	}
@@ -365,7 +371,7 @@ func (m *Manager) switchMic(call *meowcaller.Call, why deviceSwitch, dead meowca
 	m.audioMu.Lock()
 	defer m.audioMu.Unlock()
 	m.mu.Lock()
-	if m.call != call || m.media != call {
+	if !m.hasAudioLocked(call) {
 		m.mu.Unlock()
 		_ = mic.Close()
 		return false, nil
@@ -390,7 +396,7 @@ func (m *Manager) switchMic(call *meowcaller.Call, why deviceSwitch, dead meowca
 		player.Pause()
 	}
 	m.mu.Lock()
-	if m.call != call || m.media != call {
+	if !m.hasAudioLocked(call) {
 		m.mu.Unlock()
 		player.Stop()
 		_ = mic.Close()
@@ -407,7 +413,7 @@ func (m *Manager) switchSpeaker(call *meowcaller.Call, why deviceSwitch, dead me
 	m.speakerMu.Lock()
 	defer m.speakerMu.Unlock()
 	m.mu.Lock()
-	if m.call != call || m.media != call { // never open it before the call is answered
+	if !m.hasAudioLocked(call) {
 		m.mu.Unlock()
 		return false, nil
 	}
@@ -435,7 +441,7 @@ func (m *Manager) switchSpeaker(call *meowcaller.Call, why deviceSwitch, dead me
 		return changed, fmt.Errorf("open speaker: %w", err)
 	}
 	m.mu.Lock()
-	if m.call != call || m.media != call {
+	if !m.hasAudioLocked(call) {
 		m.mu.Unlock()
 		_ = speaker.Close()
 		return false, nil

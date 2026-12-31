@@ -16,8 +16,6 @@ func endedElsewhere(reason string, voiceChat bool) string {
 		return "Answered on another device"
 	case reason == voip.EndRejectedElsewhere:
 		return "Declined"
-	case reason == voip.EndElsewhere:
-		return "On another device"
 	}
 	return ""
 }

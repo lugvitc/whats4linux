@@ -1,108 +1,118 @@
 package voip
 
 import (
+	"slices"
 	"time"
 
-	meowcaller "github.com/purpshell/meowcaller"
 	"go.mau.fi/whatsmeow/types/events"
 )
 
 // How calls to us that nobody answered here go into the history. One that the
-// user declined, or took on another device, was not missed. The news of that can
-// come before the end of the call and after it.
+// user declined, or took on another device, was not missed. The library only says
+// that a call is over; whatsmeow's events, which we see first, tell what our
+// other devices did. They can come before the end of the call and after it.
 
 // What another device of ours did with a call: the reason that the history has
-// for its end. The first two are the server's words.
+// for its end, in the server's words.
 const (
 	EndAcceptedElsewhere = "accepted_elsewhere"
 	EndRejectedElsewhere = "rejected_elsewhere"
-	EndElsewhere         = "elsewhere" // we do not know which
 )
 
-// EndRejected is the reason of a call that was declined, here if it was one to
-// us (the library's word).
-const EndRejected = "rejected"
+const (
+	// EndRejected is the reason of a call that was declined, here if it was one
+	// to us (the library's word).
+	EndRejected = "rejected"
+	endHangup   = "hangup" // we ended it: likewise
+	endLeft     = "left"   // we left it to the user's phone, see Leave
+)
+
+// takenElsewhere: another device of our account answered or declined the call.
+func takenElsewhere(reason string) bool {
+	return reason == EndAcceptedElsewhere || reason == EndRejectedElsewhere
+}
 
 // unansweredEnd is the state and the reason that the history gets for a call to
-// us that was not answered here and ended for reason. elsewhere: another device
-// of ours dealt with it, though the reason may not say so.
-func unansweredEnd(reason string, elsewhere bool) (state, why string) {
-	switch {
-	case takenElsewhere(reason) || reason == EndRejected:
+// us that was not answered here and ended for reason.
+func unansweredEnd(reason string) (state, why string) {
+	if takenElsewhere(reason) || reason == EndRejected || reason == endHangup {
 		return "ended", reason
-	case elsewhere:
-		return "ended", EndElsewhere
 	}
 	return "missed", reason
 }
 
-// takenCall is the last call that another device of ours dealt with.
+// takenCall is the last call that another device of ours dealt with. The news of
+// it can come before the call does.
 type takenCall struct{ id, how string }
 
-// missedEntry is the last call that the history has as missed.
-type missedEntry struct {
-	id      string
-	correct func(how string) // it was not
-}
-
-// noteTaken remembers what another device of ours did with a call.
-func (m *Manager) noteTaken(ev any) {
-	var id, how string
-	again := false // it rings anew: a voice chat can do so under the same ID
+// onCallOver notes what whatsmeow's event says of the end of a call, before the
+// library ends it.
+func (m *Manager) onCallOver(ev any) {
 	switch ev := ev.(type) {
 	case *events.CallTerminate:
-		id, how = ev.CallID, ev.Reason
+		m.noteOver(ev.CallID, ev.Timestamp, ev.Reason)
 	case *events.CallOffer:
 		if ev.Data == nil {
 			return
 		}
 		attrs := ev.Data.AttrGetter()
-		id, how = ev.CallID, attrs.OptionalString("terminate_reason")
-		again = how == "" && attrs.OptionalString("is_call_ended") != "1"
-	case *events.CallAccept:
+		reason := attrs.OptionalString("terminate_reason")
+		if takenElsewhere(reason) { // the end of a call can look like an offer
+			m.noteOver(ev.CallID, ev.Timestamp, reason)
+		} else if reason == "" && attrs.OptionalString("is_call_ended") != "1" {
+			m.ringsAnew(ev.CallID)
+		}
+	case *events.CallAccept: // on another device, and the end that follows need not say so
 		if m.isSelf(ev.From) {
-			id, how = ev.CallID, EndAcceptedElsewhere
+			m.noteOver(ev.CallID, ev.Timestamp, EndAcceptedElsewhere)
 		}
 	case *events.CallReject:
 		if m.isSelf(ev.From) {
-			id, how = ev.CallID, EndRejectedElsewhere
+			m.noteOver(ev.CallID, ev.Timestamp, EndRejectedElsewhere)
 		}
-	}
-	if !again && !takenElsewhere(how) {
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	entry := m.missedEntry
-	if entry != nil && entry.id == id {
-		m.missedEntry = nil
-	}
-	if !again {
-		m.taken = takenCall{id, how}
-		if entry != nil && entry.id == id {
-			go entry.correct(how)
-		}
-	} else if m.taken.id == id {
-		m.taken = takenCall{}
 	}
 }
 
-// finishUnanswered is finish for a call to us that was not answered here.
-func (m *Manager) finishUnanswered(call *meowcaller.Call, record *callRecord, reason string) {
-	id, endedAt, written := call.ID(), time.Now().Unix(), make(chan struct{})
-	defer close(written)
+func (m *Manager) noteOver(id string, at time.Time, reason string) {
 	m.mu.Lock()
-	if m.taken.id == id && !takenElsewhere(reason) {
-		reason = m.taken.how
+	defer m.mu.Unlock()
+	taken := takenElsewhere(reason)
+	if taken {
+		m.taken = takenCall{id, reason}
 	}
-	state, why := unansweredEnd(reason, m.call == call && m.elsewhere)
-	if hist := m.history; hist != nil && state == "missed" {
-		m.missedEntry = &missedEntry{id: id, correct: func(how string) {
-			<-written
-			state, why := unansweredEnd(how, true)
-			hist.CallEnded(id, state, why, 0, endedAt)
-		}}
+	r := m.recordLocked(id)
+	if r == nil {
+		return
 	}
-	m.mu.Unlock()
-	m.finish(call, record.started, func(h History) { record.end(h, id, state, why, 0, endedAt) })
+	if !r.over {
+		r.endedAt = at
+	}
+	if taken {
+		r.elsewhere = reason
+		m.correctLocked(r)
+	}
+}
+
+// ringsAnew: a voice chat can ring again under the same ID. What became of it
+// before says nothing of now.
+func (m *Manager) ringsAnew(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.taken.id == id {
+		m.taken = takenCall{}
+	}
+	m.records = slices.DeleteFunc(m.records, func(r *callRecord) bool { return r.id == id && r.over })
+}
+
+// correctLocked: the history has r as missed, and it was not.
+func (m *Manager) correctLocked(r *callRecord) {
+	if !r.missed {
+		return
+	}
+	r.missed = false
+	state, why := unansweredEnd(r.elsewhere)
+	go func() {
+		<-r.written
+		r.hist.CallEnded(r.id, state, why, 0, r.at)
+	}()
 }

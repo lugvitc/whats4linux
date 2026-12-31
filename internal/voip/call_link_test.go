@@ -546,9 +546,13 @@ func TestJoinLinkOfACallThatEnds(t *testing.T) {
 	s := linkTestInstall(t)
 	m, h, _ := linkTestManager(t)
 	s.phase = meowcaller.CallPhaseEnded
+	prev := unheardEnd
+	defer func() { unheardEnd = prev }()
+	unheardEnd = 5 * time.Millisecond
 	if err := m.JoinLink(t.Context(), linkTestToken, false); err != nil {
 		t.Fatal(err)
 	}
+	voipTestWait(t, "the end", func() bool { return len(h.ends()) > 0 })
 	time.Sleep(20 * time.Millisecond)
 	if mics, spk := s.opened(); len(mics)+len(spk) != 0 {
 		t.Fatalf("opened %v %v", mics, spk)

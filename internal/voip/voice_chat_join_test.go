@@ -110,7 +110,7 @@ func TestJoinVoiceChat(t *testing.T) {
 		t.Fatalf("%d answers, %d hangups, %v", s.answers, s.hangups(), s.told.all())
 	}
 	// We leave, it goes on: it can be joined again.
-	s.m.finish(s.call, closedChannel(), func(h History) { h.CallEnded("", "ended", "hangup", 1, 2) })
+	missedTestEnd(s.call, "hangup")
 	if err := s.m.JoinVoiceChat(t.Context(), groupTestJID, ""); err != nil || s.asked != 2 {
 		t.Fatalf("%v, asked %d times", err, s.asked)
 	}
@@ -130,12 +130,6 @@ func endLibraryCall(c *meowcaller.Call, reason string) {
 	end := *callField[func(string)](c, "onEnd")
 	mu.Unlock()
 	end(reason)
-}
-
-func closedChannel() <-chan struct{} {
-	c := make(chan struct{})
-	close(c)
-	return c
 }
 
 func TestJoinVoiceChatThatIsNone(t *testing.T) {
@@ -413,5 +407,32 @@ func TestJoinVoiceChatRaces(t *testing.T) {
 	wg.Wait()
 	if c := groupTestCurrent(s.m); c != nil {
 		voipTestEnd(t, s.m, c)
+	}
+}
+
+// Nobody rings us in a voice chat that we joined, from its first moment: to
+// quit is to hang up, or the others would see us in it for a while.
+func TestLeaveAJoinedVoiceChatAtOnce(t *testing.T) {
+	s := joinTestInstall(t)
+	var once sync.Once
+	s.m.SetOnChange(func(i Info) {
+		if i.Group != nil {
+			once.Do(func() {
+				done := make(chan struct{})
+				go func() { defer close(done); _ = s.m.Leave() }()
+				<-done
+			})
+		}
+	})
+	_ = s.m.JoinVoiceChat(t.Context(), groupTestJID, "")
+	if s.hangups() != 1 || groupTestCurrent(s.m) != nil {
+		t.Errorf("%d hangups, in a call %v", s.hangups(), groupTestCurrent(s.m) != nil)
+	}
+	if got := s.h.ends(); !slices.Equal(got, []string{"ended hangup"}) {
+		t.Errorf("history %q", got)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if mics, speakers := s.opened(); len(mics)+len(speakers) != 0 {
+		t.Errorf("opened %q and %q after quitting", mics, speakers)
 	}
 }

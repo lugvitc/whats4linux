@@ -237,7 +237,7 @@ func TestCallEndsAsItIsSetAside(t *testing.T) {
 	}
 	listener("remote hangup")
 	w.wantCalls("B", "")
-	w.want("history", w.history()[2:], []string{"end A missed ended"})
+	w.want("history", w.history()[2:], []string{"end A missed remote hangup"})
 	if n := len(w.missedIDs()) + len(w.states.missed()); n != 1 {
 		t.Errorf("told %d times", n)
 	}
