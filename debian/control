@@ -2,6 +2,7 @@ Source: whats4linux
 Section: net
 Priority: optional
 Maintainer: Veer Pratap Singh <veerpratapsinghkkr@outlook.com>
+Uploaders: Archit Arora <arora.archit19@gmail.com>
 Build-Depends: debhelper-compat (= 13),
                golang-1.26-go (>= 1.26.5),
                pkgconf,
