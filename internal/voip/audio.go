@@ -31,8 +31,29 @@ type AudioDevices struct {
 	OutputID string        `json:"output_id"`
 }
 
+// callAudioName is what sound servers (and their mixers) call the app's
+// call audio. They remember mute and volume per application name, so with
+// the app's own name a video muted in a chat also silenced the next call.
+const callAudioName = "Whats4Linux calls"
+
+// callAudioConfig names the call audio; unpin once the context is open
+// (miniaudio copies the name).
+func callAudioConfig() (cfg malgo.ContextConfig, unpin func()) {
+	name := append([]byte(callAudioName), 0)
+	pinner := &runtime.Pinner{}
+	pinner.Pin(&name[0])
+	cfg.Pulse.PApplicationName = &name[0]
+	return cfg, pinner.Unpin
+}
+
+func openCallAudio() (*malgo.AllocatedContext, error) {
+	cfg, unpin := callAudioConfig()
+	defer unpin()
+	return malgo.InitContext(nil, cfg, nil)
+}
+
 func ListAudioDevices() (AudioDevices, error) {
-	ctx, err := malgo.InitContext(nil, malgo.ContextConfig{}, nil)
+	ctx, err := openCallAudio()
 	if err != nil {
 		return AudioDevices{}, err
 	}
@@ -87,7 +108,7 @@ func lookupDeviceID(ctx *malgo.AllocatedContext, kind malgo.DeviceType, id strin
 }
 
 func openMic(deviceID string) (meowcaller.AudioSource, error) {
-	ctx, err := malgo.InitContext(nil, malgo.ContextConfig{}, nil)
+	ctx, err := openCallAudio()
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +306,7 @@ func (m *micSource) Close() error {
 }
 
 func openSpeaker(deviceID string) (meowcaller.AudioSink, error) {
-	ctx, err := malgo.InitContext(nil, malgo.ContextConfig{}, nil)
+	ctx, err := openCallAudio()
 	if err != nil {
 		return nil, err
 	}
