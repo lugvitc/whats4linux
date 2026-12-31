@@ -31,8 +31,10 @@ const MaxCustomCSSFile = 4 << 20 // bytes
 // symbolic link: the stylesheet is never read or written through one.
 var ErrSymlink = errors.New("settings: refusing to follow a symlink")
 
-// ErrTooLarge is returned for a custom stylesheet over MaxCustomCSSFile.
-var ErrTooLarge = errors.New("settings: custom CSS file too large")
+// ErrTooLarge is returned when a settings or custom.css file exceeds the
+// limit for its kind (MaxCustomCSSFile for custom.css, maxAppSettingsFile
+// and maxSettingsFile for the JSON configs).
+var ErrTooLarge = errors.New("settings: file too large")
 
 // showPreviews caches the preview switch for the notify path (atomic, like
 // notificationsEnabled).
