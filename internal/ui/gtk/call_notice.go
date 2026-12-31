@@ -9,19 +9,25 @@ import "github.com/lugvitc/whats4linux/internal/model"
 // notice shows n, or takes its notification back when that call is over. Main
 // thread.
 func (ctl *callCtl) notice(n model.CallNotice) {
+	ctl.noteVoiceChat(n)
 	if n.Over {
 		ctl.dropNotice(n.CallID)
 		return
 	}
-	if ctl.down || n.CallID == "" || ctl.notices[n.CallID] != nil || n.CallID == ctl.call.ID || soundsMuted(ctl.h) {
+	if ctl.down || n.Late || n.CallID == "" || ctl.notices[n.CallID] != nil || n.CallID == ctl.call.ID || soundsMuted(ctl.h) {
 		return
 	}
 	if n.VoiceChat && callChatMuted(ctl.h, n.ChatJID) {
 		return
 	}
-	title, body := callNoticeText(n)
+	join := ctl.voiceChatGroup(n.CallID) != ""
+	title, body := callNoticeText(n, join)
 	if callWindowActive(ctl.h) {
-		ctl.h.Toast(title + " · " + body)
+		if text := title + " · " + body; join {
+			ctl.joinNotice(text, n.CallID)
+		} else {
+			ctl.h.Toast(text)
+		}
 		return
 	}
 	app := callApp(ctl.h)
@@ -36,7 +42,11 @@ func (ctl *callCtl) notice(n model.CallNotice) {
 		ctl.notices = map[string]func(){}
 	}
 	ctl.notices[n.CallID] = callAfter(stays, func() { ctl.dropNotice(n.CallID) })
-	callSend(ctl.h, app, callNotice{ID: callNotificationID(n.CallID), Title: title, Body: body, ChatJID: n.ChatJID, Quiet: n.VoiceChat})
+	out := callNotice{ID: callNotificationID(n.CallID), Title: title, Body: body, ChatJID: n.ChatJID, Quiet: n.VoiceChat}
+	if join {
+		out.CallID, out.Join = n.CallID, true
+	}
+	callSend(ctl.h, app, out)
 }
 
 // callChatMuted reports whether the user muted chat jid.

@@ -54,7 +54,11 @@ var (
 			gn.SetPriority(gio.NotificationPriorityHigh)
 		}
 		gn.SetDefaultActionAndTarget("app."+actionOpenChat, glib.NewVariantString(n.ChatJID))
-		if n.CallID != "" { // it can be answered here
+		switch {
+		case n.CallID == "": // it cannot be answered here
+		case n.Quiet:
+			gn.AddButtonWithTarget(n.answer(), "app."+actionCallJoin, glib.NewVariantString(n.CallID))
+		default:
 			gn.AddButtonWithTarget(n.answer(), "app."+actionCallAnswer, glib.NewVariantString(n.CallID))
 			gn.AddButtonWithTarget(i18n.T("Decline"), "app."+actionCallReject, glib.NewVariantString(n.CallID))
 		}
@@ -155,6 +159,7 @@ func installCallActions(h *Host) {
 		return
 	}
 	ctl := callCtlOf(h)
+	ctl.installCallJoin(app)
 	for _, a := range []struct {
 		name string
 		b    callButton

@@ -334,6 +334,7 @@ type ui struct {
 	toastBox   *gtk.Revealer
 	toastRise  func() // replays the toast's rise (css/base.css)
 	toastTimer coreglib.SourceHandle
+	toastBtn   *actionToast      // toast_action.go; nil until the first
 	focus      latest            // SetWindowFocused calls
 	visible    latest            // SetWindowVisible calls
 	notified   map[string]string // chat ID -> message ID of the notification shown
@@ -572,6 +573,7 @@ func (u *ui) toast(text string) {
 	if u.toastLabel == nil {
 		return
 	}
+	u.toastBtn.hide()
 	u.toastLabel.SetText(text)
 	u.toastRise()
 	u.toastBox.SetRevealChild(true)

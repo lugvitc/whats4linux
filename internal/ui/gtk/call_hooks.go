@@ -81,6 +81,7 @@ func registerCallExtensions() {
 			ctl.reset()
 		}
 	})
+	registerChatBanner(ChatBannerSpec{ID: "voice-chat", Order: 5, New: newVoiceChatBar})
 	registerStartup("call-state", callStartup)
 	registerScreenshotAction("call-devices", callShotDevices)
 	registerScreenshotAction("call-active", callShotActive)
@@ -201,6 +202,7 @@ type callCtl struct {
 	heldID    string
 	notified  string            // the call with a shown notification
 	notices   map[string]func() // calls elsewhere with a shown notification; cancels its end (call_notice.go)
+	voice     callVoiceJoin     // others' voice chats (call_voice_join.go)
 	reasonFor string            // the call whose end was explained (sayEndReason)
 	pausedFor string            // the call that paused media playback
 	activeID  string
@@ -292,6 +294,7 @@ func (ctl *callCtl) render() {
 		ctl.overlay.apply(ctl.shown)
 		ctl.updatePill()
 	}
+	ctl.renderVoice()
 }
 
 // updateRing starts or stops the ringtone for the current call.
@@ -314,9 +317,9 @@ func (ctl *callCtl) updateRing() {
 }
 
 // quiet reports whether call id must neither ring nor notify: the user
-// is answering or rejecting it, or did.
+// is answering, rejecting or joining it, or did.
 func (ctl *callCtl) quiet(id string) bool {
-	return ctl.busy && ctl.busyID == id || ctl.handled == id && id != ""
+	return ctl.busy && ctl.busyID == id || (ctl.handled == id || ctl.voice.asking == id) && id != ""
 }
 
 func (ctl *callCtl) stopRing() {
@@ -353,6 +356,7 @@ func (ctl *callCtl) reset() {
 	ctl.busy, ctl.busyID, ctl.muteBusy, ctl.muteID, ctl.placing, ctl.handled = false, "", false, "", false, ""
 	ctl.clearPending()
 	ctl.cam = callCamera{}
+	ctl.voice.open, ctl.voice.asking = nil, ""
 	ctl.call = model.Call{State: model.CallStateIdle}
 	ctl.shown = ctl.call
 	ctl.pausedFor, ctl.activeID, ctl.ringOver, ctl.reasonFor = "", "", "", ""

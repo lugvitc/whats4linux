@@ -78,7 +78,7 @@ func (u *ui) sendToast(n model.Notification, avatar string, reply bool, epoch in
 func (u *ui) sendCallToast(n callNotice) {
 	title, body := notifyPrefText(n.Title, n.Body, false)
 	u.toasts.Show(notify.Options{
-		ID: n.ID, Session: u.toastSession, Title: title, Body: body, ChatID: n.ChatJID, CallID: n.CallID, Join: n.Join,
+		ID: n.ID, Session: u.toastSession, Title: title, Body: body, ChatID: n.ChatJID, CallID: n.CallID, Join: n.Join, Quiet: n.Quiet,
 	})
 }
 
@@ -97,6 +97,8 @@ func (u *ui) toastAction(a notify.Action) {
 		u.sendToastReply(a)
 	case notify.AcceptCall:
 		callCtlOf(u.c.host()).fromNotification(callAnswer, a.CallID)
+	case notify.JoinCall:
+		callCtlOf(u.c.host()).joinFromNotification(a.CallID)
 	case notify.DeclineCall:
 		callCtlOf(u.c.host()).fromNotification(callReject, a.CallID)
 	}
