@@ -16,8 +16,15 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-// attrListCache caches Pango attribute lists keyed by a string of spans+style.
-var attrListCache = make(map[string]*pango.AttrList)
+// attrListCacheMax bounds retained Pango attribute lists. Each entry wraps
+// native memory; the cache only avoids rebuilding a list when the same
+// message row is rebound (scrolling/theme/receipts), so a small LRU working
+// set is enough and prevents unbounded growth over a long session.
+const attrListCacheMax = 256
+
+// attrListCache caches Pango attribute lists keyed by the full span+style.
+// It reuses the package's main-thread-only lru (entry-count bound; cost 0).
+var attrListCache = newLRU[string, *pango.AttrList](attrListCacheMax, 0)
 
 // Links have the same green in plain messages, previews and media captions.
 const (
@@ -115,7 +122,7 @@ func attrSpecs(spans []view.AttrSpan, st textStyle) []attrSpec {
 // newAttrList builds the Pango attribute list for spans.
 func newAttrList(spans []view.AttrSpan, st textStyle) *pango.AttrList {
 	key := spanStyleKey(spans, st)
-	if cached, ok := attrListCache[key]; ok {
+	if cached, ok := attrListCache.Get(key); ok {
 		return cached
 	}
 	list := pango.NewAttrList()
@@ -145,17 +152,22 @@ func newAttrList(spans []view.AttrSpan, st textStyle) *pango.AttrList {
 		}
 		list.Insert(attr)
 	}
-	attrListCache[key] = list
+	attrListCache.Add(key, list, 0)
 	return list
 }
 
-// spanStyleKey returns a string key for the given spans and textStyle.
+// spanStyleKey returns a string key covering every field that attrSpecs
+// reads, so two spans that produce different attributes never share a cache
+// entry. In particular Link/Mention/Quote change color/underline/alpha and
+// must be part of the key (an earlier key omitted them and could return a
+// link's attributes for a plain span).
 func spanStyleKey(spans []view.AttrSpan, st textStyle) string {
 	var b strings.Builder
 	for _, s := range spans {
-		b.WriteString(fmt.Sprintf("%d-%d-%v-%v-%v-%v-", s.Start, s.End, s.Bold, s.Italic, s.Strike, s.Mono))
+		fmt.Fprintf(&b, "%d,%d,%t,%t,%t,%t,%q,%q,%t;",
+			s.Start, s.End, s.Bold, s.Italic, s.Strike, s.Mono, s.Link, s.Mention, s.Quote)
 	}
-	b.WriteString(fmt.Sprintf("%t-%t-%d", st.dark, st.noHyphens, st.phLen))
+	fmt.Fprintf(&b, "|%t,%t,%d", st.dark, st.noHyphens, st.phLen)
 	return b.String()
 }
 

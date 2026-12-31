@@ -6,39 +6,49 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
-func TestNewAttrListCache(t *testing.T) {
-	spans := []view.AttrSpan{
-		{Start: 0, End: 2, Bold: true, Italic: true, Strike: true, Mono: true},
-		{Start: 3, End: 5, Link: "https://x.io"},
-		{Start: 6, End: 8, Mention: "1@s.whatsapp.net"},
-		{Start: 9, End: 10, Quote: true},
-	}
-	st := textStyle{phLen: 4, noHyphens: true}
+func TestSpanStyleKeyCoversAllAttributes(t *testing.T) {
+	base := []view.AttrSpan{{Start: 0, End: 4}}
+	st := textStyle{}
+	k0 := spanStyleKey(base, st)
 
-	// First call builds a new list.
-	l1 := newAttrList(spans, st)
-	if l1 == nil {
-		t.Fatal("newAttrList returned nil for spans with style")
+	cases := []struct {
+		name  string
+		spans []view.AttrSpan
+		style textStyle
+	}{
+		{"bold", []view.AttrSpan{{Start: 0, End: 4, Bold: true}}, st},
+		{"italic", []view.AttrSpan{{Start: 0, End: 4, Italic: true}}, st},
+		{"strike", []view.AttrSpan{{Start: 0, End: 4, Strike: true}}, st},
+		{"mono", []view.AttrSpan{{Start: 0, End: 4, Mono: true}}, st},
+		{"link", []view.AttrSpan{{Start: 0, End: 4, Link: "https://x.io"}}, st},
+		{"mention", []view.AttrSpan{{Start: 0, End: 4, Mention: "1@s.whatsapp.net"}}, st},
+		{"quote", []view.AttrSpan{{Start: 0, End: 4, Quote: true}}, st},
+		{"dark", base, textStyle{dark: true}},
+		{"nohyphens", base, textStyle{noHyphens: true}},
+		{"phlen", base, textStyle{phLen: 3}},
 	}
-	if len(attrListCache) != 1 {
-		t.Fatalf("attrListCache has %d entries, want 1", len(attrListCache))
+	for _, c := range cases {
+		if k := spanStyleKey(c.spans, c.style); k == k0 {
+			t.Errorf("spanStyleKey did not change for %s", c.name)
+		}
 	}
+}
 
-	// Second call with identical input returns the cached list (same pointer).
-	l2 := newAttrList(spans, st)
-	if l2 != l1 {
-		t.Fatal("newAttrList returned a different list for identical input; cache miss")
-	}
+// TestNewAttrListCacheFieldCollision is the regression for the key omitting
+// Link/Mention/Quote: a plain span and a link span with identical offsets
+// must not share a cached attribute list.
+func TestNewAttrListCacheFieldCollision(t *testing.T) {
+	plain := []view.AttrSpan{{Start: 0, End: 4}}
+	linked := []view.AttrSpan{{Start: 0, End: 4, Link: "https://x.io"}}
+	st := textStyle{}
 
-	// A different style must not hit the cache.
-	l3 := newAttrList(spans, textStyle{dark: true})
-	if l3 == l1 {
-		t.Fatal("newAttrList returned cached list for different style")
+	a := newAttrList(plain, st)
+	b := newAttrList(plain, st)
+	if a != b {
+		t.Fatal("identical spans did not hit the cache")
 	}
-
-	// Different spans must not hit the cache.
-	l4 := newAttrList(spans[:1], st)
-	if l4 == l1 {
-		t.Fatal("newAttrList returned cached list for different spans")
+	linkList := newAttrList(linked, st)
+	if linkList == a {
+		t.Fatal("link span reused the plain span's attribute list (key collision)")
 	}
 }
