@@ -49,11 +49,13 @@ const callSettle = 700 * time.Millisecond
 
 // click is a click on one of the card's buttons.
 func (ctl *callCtl) click(b callButton) {
-	id := ctl.call.ID
+	since := ctl.freshAt
 	if b == callAnswerSecond || b == callRejectSecond {
-		id = ctl.secondID
+		since = ctl.secondAt
+	} else if b == callHangUp || ctl.call.ID != ctl.freshID {
+		since = time.Time{}
 	}
-	if b != callHangUp && id == ctl.freshID && callNow().Sub(ctl.freshAt) < callSettle {
+	if callNow().Sub(since) < callSettle {
 		return
 	}
 	ctl.act(b)
@@ -65,7 +67,7 @@ func (ctl *callCtl) noteFresh(c model.Call) {
 		ctl.freshID, ctl.freshAt = c.ID, callNow()
 	}
 	if s, ok := callSecond(c); ok && s.ID != ctl.secondID {
-		ctl.secondID, ctl.freshID, ctl.freshAt = s.ID, s.ID, callNow()
+		ctl.secondID, ctl.secondAt = s.ID, callNow()
 		if ctl.overlay != nil && pageCovers(ctl.h, ctl.overlay.root) {
 			ctl.h.Toast(i18n.Tf("%s is calling", callDisplayName(s, callChatName(ctl.h, s))))
 		}

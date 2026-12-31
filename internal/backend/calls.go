@@ -129,7 +129,10 @@ func callNeverBegan(reason string) bool {
 func (h *callHistory) saveLocalCall(m model.Message, started bool) bool {
 	b := h.b
 	done, err := b.op0()
-	if err != nil {
+	// Quitting ends the call, when no operation begins any more but the stores
+	// are still open: without this its row would ring, or go on, for ever.
+	quitting := errors.Is(err, ErrClosed) && !started
+	if err != nil && !quitting {
 		return false
 	}
 	defer done()

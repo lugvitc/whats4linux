@@ -73,3 +73,34 @@ func TestSecondCallRingsNext(t *testing.T) {
 	}
 	callUntil(t, b, inState(model.CallStateActive))
 }
+
+// The second caller has moved up by the time that the user's click arrives.
+func TestSecondCallThatRingsByNow(t *testing.T) {
+	b := newMB(t, "m6")
+	who := groupCallMembers(t, b, GroupChatID)
+	next := func() string {
+		t.Helper()
+		if err := b.PlaceCall(bg, who[0]); err != nil {
+			t.Fatal(err)
+		}
+		callUntil(t, b, inState(model.CallStateActive))
+		b.SimulateSecondCall(who[1], false)
+		id := b.CurrentCall().Second.ID
+		if err := b.HangUp(); err != nil {
+			t.Fatal(err)
+		}
+		callUntil(t, b, func(c model.Call) bool { return c.ID == id && c.State == model.CallStateRinging })
+		return id
+	}
+	if err := b.RejectSecondCall(next()); err != nil {
+		t.Fatal(err)
+	}
+	callUntil(t, b, inState(model.CallStateIdle))
+	id := next()
+	if err := b.AnswerSecondCall(id); err != nil {
+		t.Fatal(err)
+	}
+	callUntil(t, b, inState(model.CallStateActive))
+	wantErr(t, b.AnswerSecondCall(id), model.ErrNotAllowed) // it does not ring any more
+	wantErr(t, b.RejectSecondCall(id), model.ErrNotAllowed)
+}

@@ -392,7 +392,7 @@ func TestSecondCallerGivesUpWhileAnswering(t *testing.T) {
 		t.Error("answered a call that is over")
 	}
 	voipTestWait(t, "both calls to be over", func() bool { return w.Info().State == "idle" })
-	w.wantHistory(2, "end A ended hangup", "end B missed ended")
+	w.wantHistory(2, "end A ended hangup", "end B missed remote hangup")
 	w.want("missed", w.missedIDs(), []string{"B"}) // with its way to call back
 }
 
@@ -522,9 +522,5 @@ func waitingRace(t *testing.T) {
 	}
 	wg.Wait()
 	voipTestWait(t, "everything to be over", func() bool { i := w.Info(); return i.State == "idle" && i.Second == nil })
-	for _, id := range []string{"A", "B"} {
-		voipTestWait(t, "the history to have the end of "+id, func() bool {
-			return slices.ContainsFunc(w.history(), func(s string) bool { return strings.HasPrefix(s, "end "+id+" ") })
-		})
-	}
+	w.wantOneEnd("A", "B")
 }

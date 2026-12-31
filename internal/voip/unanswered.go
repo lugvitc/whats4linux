@@ -88,7 +88,7 @@ func (m *Manager) noteTaken(ev any) {
 }
 
 // finishUnanswered is finish for a call to us that was not answered here.
-func (m *Manager) finishUnanswered(call *meowcaller.Call, started <-chan struct{}, reason string) {
+func (m *Manager) finishUnanswered(call *meowcaller.Call, record *callRecord, reason string) {
 	id, endedAt, written := call.ID(), time.Now().Unix(), make(chan struct{})
 	defer close(written)
 	m.mu.Lock()
@@ -104,5 +104,5 @@ func (m *Manager) finishUnanswered(call *meowcaller.Call, started <-chan struct{
 		}}
 	}
 	m.mu.Unlock()
-	m.finish(call, started, func(h History) { h.CallEnded(id, state, why, 0, endedAt) })
+	m.finish(call, record.started, func(h History) { record.end(h, id, state, why, 0, endedAt) })
 }

@@ -226,7 +226,96 @@ func TestCallWaitingRingsNext(t *testing.T) {
 			o.answer.Emit("clicked")
 			return true
 		}},
-		uiStep{"answered", func(u *ui) bool { return b.count("answer") == 1 }},
+		uiStep{"answered", func(u *ui) bool { return b.count("answer second b") == 1 }},
+	)...)
+}
+
+// The current call ends while two others wait: the buttons for both are new, so
+// that none of them takes a click that was meant for what was there before.
+func TestCallWaitingBothButtonsAreNew(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	s := callTestInstall(t)
+	s.active = true
+	b := newCallTestBackend()
+	a := callTestWith(callTestRinging("a", callTestAlice), model.CallStateActive)
+	next := waitingTestWith(callTestRinging("b", callTestBob), waitingTestSecond("c", callTestAlice, false))
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"two calls", func(u *ui) bool { b.emit(waitingTestWith(a, waitingTestSecond("b", callTestBob, false))); return true }},
+		uiStep{"the first ends", func(u *ui) bool {
+			if !callTestOverlay(u).waiting.root.Visible() {
+				return false
+			}
+			s.now = s.now.Add(callSettle)
+			b.emit(next)
+			return true
+		}},
+		uiStep{"one rings, one waits", func(u *ui) bool {
+			o := callTestOverlay(u)
+			if o.name.Text() != "Bob" || !o.waiting.root.Visible() {
+				return false
+			}
+			for _, btn := range []*gtk.Button{o.reject, o.answer, o.waiting.reject, o.waiting.answer} {
+				btn.Emit("clicked")
+			}
+			if len(b.opList()) != 0 {
+				failf("ran %v", b.opList())
+			}
+			s.now = s.now.Add(callSettle)
+			o.reject.Emit("clicked")
+			return true
+		}},
+		uiStep{"declined", func(u *ui) bool { return len(b.opList()) == 1 && !callCtlOf(u.c.host()).busy }},
+		uiStep{"after a logout nothing is new", func(u *ui) bool {
+			ctl := callCtlOf(u.c.host())
+			ctl.reset()
+			if ctl.freshID != "" || ctl.secondID != "" || !ctl.freshAt.IsZero() || !ctl.secondAt.IsZero() {
+				failf("fresh %q since %v, second %q since %v", ctl.freshID, ctl.freshAt, ctl.secondID, ctl.secondAt)
+			}
+			return true
+		}},
+	)...)
+}
+
+// The buttons of a notification are about one call: they work at once, also if
+// it has only just stopped waiting.
+func TestCallWaitingNotificationAsItRings(t *testing.T) {
+	isolateExtensions(t)
+	registerCallExtensions()
+	s := callTestInstall(t)
+	b := newCallTestBackend()
+	b.setErr("answer", errors.New("the call has only just begun to ring here"))
+	a := callTestWith(callTestRinging("a", callTestAlice), model.CallStateActive)
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"two calls", func(u *ui) bool { b.emit(waitingTestWith(a, waitingTestSecond("b", callTestBob, false))); return true }},
+		uiStep{"the first ends", func(u *ui) bool {
+			if len(s.notes) == 0 {
+				return false
+			}
+			b.emit(callTestRinging("b", callTestBob))
+			return true
+		}},
+		uiStep{"answer there", func(u *ui) bool {
+			ctl := callCtlOf(u.c.host())
+			if ctl.call.ID != "b" {
+				return false
+			}
+			mic := "mic"
+			ctl.pendID, ctl.pendIn = "b", &mic // picked while it rings
+			ctl.fromNotification(callAnswer, "b")
+			return true
+		}},
+		uiStep{"answered", func(u *ui) bool {
+			if callCtlOf(u.c.host()).busy {
+				return false
+			}
+			if got := b.opList(); !slices.Equal(got, []string{"in:mic", "answer second b"}) {
+				failf("ran %v", got)
+			}
+			return true
+		}},
 	)...)
 }
 

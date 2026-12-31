@@ -85,6 +85,9 @@ type muteableSource interface {
 // ErrNoActiveCall is returned when a call control needs a live call.
 var ErrNoActiveCall = errors.New("voip: no active call")
 
+// errLeft: no call begins after Leave.
+var errLeft = errors.New("voip: closed")
+
 type Manager struct {
 	client    *meowcaller.Client
 	wa        *whatsmeow.Client
@@ -118,13 +121,14 @@ type Manager struct {
 	taken       takenCall
 	missedEntry *missedEntry
 	// missed records that the current call was not answered.
-	missed  func(reason string)
-	started chan struct{} // closed once the history has the current call
+	missed func(reason string)
+	record *callRecord // of the current call
 	// Calls that ring while another one goes on (waiting.go): the first one is
 	// Info.Second. taking is on its way from there to being the current call.
 	waiting  []*waitingCall
 	taking   *waitingCall
 	onMissed func(Info)
+	left     bool // Leave was called
 	// ringsSince is when the current call stopped waiting, zero if it never did.
 	ringsSince time.Time
 	// micMu and speakerMu serialise the rewires of each device: two picks
@@ -373,7 +377,7 @@ func (m *Manager) Hangup() error {
 	}
 	m.mu.Lock()
 	call := m.call
-	if m.tooSoonLocked() && !m.answering {
+	if m.tooSoonLocked() {
 		call = nil // the one the user means is over
 	}
 	m.mu.Unlock()
@@ -436,7 +440,7 @@ func (m *Manager) SetMuted(muted bool) error {
 	m.audioMu.Lock()
 	m.mu.Lock()
 	call := m.call
-	if call == nil || callEndedFn(call) {
+	if call == nil || callEndedFn(call) || m.tooSoonLocked() {
 		m.mu.Unlock()
 		m.audioMu.Unlock()
 		return ErrNoActiveCall
@@ -643,7 +647,7 @@ func (m *Manager) clearLocked() *callMedia {
 	m.status.clear()
 	m.connect.clear()
 	m.missed = nil
-	m.started = nil
+	m.record = nil
 	m.ringsSince = time.Time{}
 	m.player = nil
 	m.mic = nil
@@ -672,9 +676,18 @@ func (m *Manager) clearLocked() *callMedia {
 	return old
 }
 
+// busyLocked: there is a call, or one of those who wait is about to be it.
+func (m *Manager) busyLocked() bool {
+	return m.taking != nil || m.call != nil && !callEndedFn(m.call)
+}
+
 func (m *Manager) ensureIdle() error {
 	m.mu.Lock()
-	if m.call != nil && !callEndedFn(m.call) {
+	if m.left {
+		m.mu.Unlock()
+		return errLeft
+	}
+	if m.busyLocked() {
 		m.mu.Unlock()
 		return errors.New("already in a call")
 	}
@@ -695,20 +708,28 @@ func (m *Manager) adoptWaiting(w *waitingCall) error {
 
 func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, waited *waitingCall) error {
 	video := callIsVideoFn(call)
+	if waited != nil {
+		video = waited.video // the library's word changes with what the caller does
+	}
 	st, group := callGroupStateFn(call)
 	m.mu.Lock()
-	if m.call != nil && !callEndedFn(m.call) {
+	if m.left {
+		m.mu.Unlock()
+		return errLeft
+	}
+	if m.taking != waited || m.call != nil && !callEndedFn(m.call) {
 		m.mu.Unlock()
 		return errors.New("already in a call")
 	}
 	old := m.clearLocked()
 	m.link = m.takeLinkLocked(call)
 	group = group || m.link != nil // also while the library knows nobody in it
-	started := make(chan struct{}) // closed once the history has the call
+	record := newCallRecord()
 	if waited != nil {
-		started, m.endedAt, m.elsewhere, m.ringsSince = waited.started, waited.endedAt, waited.elsewhere, time.Now()
+		record, m.endedAt, m.elsewhere, m.ringsSince = waited.record, waited.endedAt, waited.elsewhere, time.Now()
+		m.earlyVideo = waited.earlyVideo
 	}
-	m.started = started
+	m.record = record
 	peer := call.Peer().String()
 	var sink *videoReceiver
 	heard := m.heardLocked(call.ID())
@@ -737,8 +758,8 @@ func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, wa
 	m.video = video
 	m.videoBase = video
 	m.videoActive = video && m.group == nil // there the pictures say it
-	m.missed = func(reason string) { m.finishUnanswered(call, started, reason) }
-	if m.group != nil {
+	m.missed = func(reason string) { m.finishUnanswered(call, record, reason) }
+	if direction == "incoming" && waited == nil {
 		m.limitRingLocked(call)
 	}
 	hist := m.history
@@ -750,7 +771,7 @@ func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, wa
 	call.OnParticipantVideoFrame(func(f meowcaller.ParticipantVideoFrame) { m.onPersonVideo(call, f) })
 	// Install callbacks before doing disk I/O, but serialize the history
 	// writes if the remote side hangs up while CallStarted is running.
-	m.watch(call, direction, started)
+	m.watch(call, direction, record)
 	if waited != nil {
 		m.notify()
 		return nil
@@ -761,7 +782,7 @@ func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, wa
 		}
 		hist.CallStarted(call.ID(), peer, chatJID, direction, phaseName(call.State()), time.Now().Unix(), video)
 	}
-	close(started)
+	close(record.started)
 	m.notify()
 	return nil
 }
@@ -785,7 +806,7 @@ func (m *Manager) unanswered() (*meowcaller.Call, error) {
 	return m.call, nil
 }
 
-func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan struct{}) {
+func (m *Manager) watch(call *meowcaller.Call, direction string, record *callRecord) {
 	// The peer can hang up both before and after an answer. The final reason
 	// alone cannot distinguish those calls.
 	var answered atomic.Bool
@@ -813,7 +834,7 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 		m.mediaFlows(call)
 	})
 	call.OnVideoState(func(st meowcaller.VideoState) {
-		<-started // history/CallStarted must exist before an upgrade is persisted
+		<-record.started // history/CallStarted must exist before an upgrade is persisted
 		m.onVideoState(call, st)
 	})
 	// The library reports the people it knows of right here, before this
@@ -830,15 +851,15 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 		m.noteLinkEnd(call, reason)
 		if direction == "incoming" && !answered.Load() && !m.hasJoined(call) {
 			m.noteMissed(call, reason)
-			m.finishUnanswered(call, started, reason)
+			m.finishUnanswered(call, record, reason)
 			return
 		}
 		endedAt := time.Now().Unix()
 		if why := m.ownEndReason(call); why != "" {
 			reason = why
 		}
-		m.finish(call, started, func(hist History) {
-			hist.CallEnded(call.ID(), "ended", reason, connectedAt.Load(), endedAt)
+		m.finish(call, record.started, func(hist History) {
+			record.end(hist, call.ID(), "ended", reason, connectedAt.Load(), endedAt)
 		})
 	})
 }

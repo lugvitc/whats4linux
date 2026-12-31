@@ -265,11 +265,17 @@ func TestJoinVoiceChatThatRings(t *testing.T) {
 // It begins to ring while we ask: the library has that call and says so.
 func TestJoinVoiceChatThatBeginsToRing(t *testing.T) {
 	s := joinTestInstall(t)
+	rung := make(chan struct{})
 	s.join = func(context.Context) (*meowcaller.Call, error) {
-		time.AfterFunc(30*time.Millisecond, func() { s.m.onIncoming(s.call) })
+		time.AfterFunc(30*time.Millisecond, func() {
+			defer close(rung)
+			s.m.onIncoming(s.call)
+		})
 		return nil, meowcaller.ErrVoiceChatJoined
 	}
-	if err := s.m.JoinVoiceChat(t.Context(), groupTestJID, ""); err != nil || s.answers != 1 {
+	err := s.m.JoinVoiceChat(t.Context(), groupTestJID, "")
+	<-rung
+	if err != nil || s.answers != 1 {
 		t.Fatalf("%v, %d answers", err, s.answers)
 	}
 	s.m.endCall(s.call)

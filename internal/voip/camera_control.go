@@ -99,7 +99,7 @@ func (m *Manager) SetCamera(on bool) error {
 	}
 	m.mu.Lock()
 	call := m.call
-	if call == nil || callEndedFn(call) {
+	if call == nil || callEndedFn(call) || m.tooSoonLocked() {
 		m.mu.Unlock()
 		return ErrNoActiveCall
 	}

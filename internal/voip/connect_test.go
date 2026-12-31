@@ -90,7 +90,7 @@ const connectTestLong = 10 * time.Minute
 func TestCallThatNeverConnects(t *testing.T) {
 	connectTest(t, "we answered", func(t *testing.T, l *connectTestLine) {
 		l.begin(t, "incoming", groupTestAna)
-		l.goesOn(t, connectTestLong) // rings
+		l.goesOn(t, groupRingMax-time.Second) // rings
 		l.answer()
 		l.endsAfter(t, connectMax)
 	})

@@ -47,8 +47,8 @@ var (
 	// noticeDelay is how long an announced group call may take to ring here
 	// before the user is told that it cannot be answered here.
 	noticeDelay = 3 * time.Second
-	// groupRingMax is how long a group call rings if nobody tells us that it
-	// is over. No phone rings longer.
+	// groupRingMax is how long a call rings or waits, also one between two, if
+	// nobody tells us that it is over. No phone rings longer.
 	groupRingMax = 90 * time.Second
 
 	placeGroupFn = func(ctx context.Context, c *meowcaller.Client, targets []string, opts meowcaller.GroupCallOptions) (*meowcaller.Call, error) {
@@ -96,7 +96,6 @@ type groupCall struct {
 	answered  bool     // the server has said who is in it
 	people    []Person // without the video part
 	alone     *time.Timer
-	ring      *time.Timer
 
 	video map[string]*personVideo // whose pictures are decoded, by Person.JID
 	more  map[string]waitingVideo // cameras beyond placesLocked
@@ -112,7 +111,7 @@ func (g *groupCall) close() {
 	if g == nil {
 		return
 	}
-	for _, t := range []*time.Timer{g.alone, g.ring, g.sweep} {
+	for _, t := range []*time.Timer{g.alone, g.sweep} {
 		if t != nil {
 			t.Stop()
 		}
@@ -310,7 +309,6 @@ func (m *Manager) onGroupState(call *meowcaller.Call, st meowcaller.GroupCallSta
 			jid, voiceChat = c.group, c.VoiceChat
 		}
 		m.group = m.newGroupCall(meowcaller.GroupCallState{}, jid, voiceChat)
-		m.limitRingLocked(call)
 		// It would show everybody's pictures in turn.
 		single, m.videoSink = m.videoSink, nil
 		m.videoActive, m.videoFailed = false, false
@@ -381,25 +379,49 @@ func (m *Manager) watchAloneLocked(call *meowcaller.Call) {
 	g.alone = timer
 }
 
-// limitRingLocked stops the ringing of an incoming group call after
-// groupRingMax.
+// limitRingLocked drops call, which begins to ring or to wait, if it still does
+// after groupRingMax.
 func (m *Manager) limitRingLocked(call *meowcaller.Call) {
-	if m.direction != "incoming" {
-		return
-	}
-	m.group.ring = time.AfterFunc(groupRingMax, func() {
-		if m.stopRinging(call, "timeout") {
+	var t *time.Timer
+	t = time.AfterFunc(groupRingMax, func() {
+		m.mu.Lock()
+		i := slices.IndexFunc(m.waiting, func(w *waitingCall) bool { return w.call == call })
+		var w *waitingCall
+		if i >= 0 {
+			w = m.waiting[i]
+		}
+		m.mu.Unlock()
+		if w != nil {
+			m.waitingEnded(w, "timeout")
+		} else if m.stopRinging(call, "timeout") {
 			log.Printf("voip: call %s rang for too long", call.ID())
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.unansweredLocked(call) { // it is just being answered, which may fail
+			t.Reset(ringAgain)
 		}
 	})
 }
 
-// stopRinging forgets call if it is a group call that rings, without a word to
-// the server: a linked device that rejects or ends the call ends the ringing on
-// the user's phone too. It reports whether call was one.
+// unansweredLocked reports whether call is here, but nobody has taken it yet.
+func (m *Manager) unansweredLocked(call *meowcaller.Call) bool {
+	return m.call == call && m.direction == "incoming" && m.media != call ||
+		m.taking != nil && m.taking.call == call ||
+		slices.ContainsFunc(m.waiting, func(w *waitingCall) bool { return w.call == call })
+}
+
+// ringsLocked reports whether call is the current one and only rings.
+func (m *Manager) ringsLocked(call *meowcaller.Call) bool {
+	return m.call == call && m.direction == "incoming" && m.media != call && !m.answering
+}
+
+// stopRinging forgets call if it rings, without a word to the server: a linked
+// device that rejects or ends the call ends the ringing on the user's phone too.
+// It reports whether call rang.
 func (m *Manager) stopRinging(call *meowcaller.Call, reason string) bool {
 	m.mu.Lock()
-	if m.call != call || m.group == nil || m.direction != "incoming" || m.media == call || m.answering {
+	if !m.ringsLocked(call) {
 		m.mu.Unlock()
 		return false
 	}
@@ -413,22 +435,36 @@ func (m *Manager) stopRinging(call *meowcaller.Call, reason string) bool {
 }
 
 // Leave ends the current call because the app quits or the account is logged
-// out, and tells the user of nothing any more. A group call that only rings is
-// left to the user's phone.
+// out, and tells the user of nothing any more. Whoever rings, or waits, is left
+// to the user's phone. There are no calls here after that.
 func (m *Manager) Leave() error {
 	if m == nil {
 		return nil
 	}
 	m.mu.Lock()
-	m.onNotice = nil
+	m.left = true
+	m.onNotice, m.onMissed = nil, nil
 	call := m.call
-	m.onMissed = nil
+	if w := m.taking; w != nil && call != w.call { // its turn does not come any more
+		m.waiting = append(slices.Clone(m.waiting), w)
+	}
 	m.mu.Unlock()
 	m.dropWaiting()
-	if call == nil || m.stopRinging(call, "left") {
+	if call == nil || m.leaveRinging(call) {
 		return nil
 	}
 	return hangupFn(call)
+}
+
+// leaveRinging leaves call to the user's phone if it rings. It reports false when
+// call is to be hung up: we placed or answered it, and it is not over.
+func (m *Manager) leaveRinging(call *meowcaller.Call) bool {
+	if m.stopRinging(call, "left") {
+		return true
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.call != call
 }
 
 // Notice is a group call that cannot be answered on this device, because
@@ -635,8 +671,11 @@ func (m *Manager) noticeLocked(c *heardCall) {
 func (m *Manager) engage(o meowcaller.IncomingOffer) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	busy := m.call != nil && !callEndedFn(m.call)
-	if busy && m.call.ID() == o.CallID {
+	if m.left {
+		return false
+	}
+	busy := m.busyLocked()
+	if m.call != nil && !callEndedFn(m.call) && m.call.ID() == o.CallID {
 		// The offer of the call we have, once more. The library would put a new
 		// call in its place, and ours would never end.
 		return false
