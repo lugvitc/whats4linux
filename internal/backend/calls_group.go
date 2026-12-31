@@ -82,7 +82,13 @@ func (b *Backend) StartVoiceChat(ctx context.Context, group string) error {
 	if err != nil {
 		return err
 	}
-	return groupCallError(placeVoiceChat(v, ctx, g.String(), others(members, b.selfJIDs())))
+	who := others(members, b.selfJIDs())
+	if len(who) > voip.MaxGroupPeople {
+		if who, err = b.wholeGroup(ctx, g.String()); err != nil {
+			return err
+		}
+	}
+	return groupCallError(placeVoiceChat(v, ctx, g.String(), who))
 }
 
 // placeVoiceChat is a variable for the tests.
