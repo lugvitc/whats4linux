@@ -156,6 +156,9 @@ func (b *Backend) Logout(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if v := b.vp(); v != nil {
+		_ = leaveCall(v) // while the other side can still be told, and before waiting for anybody
+	}
 	uctx, cancel := context.WithTimeout(ctx, unlinkTimeout)
 	err = client.Logout(uctx)
 	cancel()
@@ -207,6 +210,9 @@ func (b *Backend) resetSession() error {
 	// 1. End the session: new operations, its events and a supervisor
 	//    start are refused from here on; blocked operations are cancelled.
 	old.end()
+	if old.voip != nil { // nobody listens while the rest takes its time
+		_ = leaveCall(old.voip)
+	}
 	b.stopPrivacySync()
 	b.forgetAccountPrivacy() // the next account's receipts fail closed
 	b.lifecycleMu.Lock()
@@ -224,9 +230,6 @@ func (b *Backend) resetSession() error {
 	b.stopSupervisor()
 	if loginCancel != nil {
 		loginCancel()
-	}
-	if old.voip != nil {
-		_ = leaveCall(old.voip)
 	}
 	if old.wa != nil {
 		old.wa.Disconnect()
