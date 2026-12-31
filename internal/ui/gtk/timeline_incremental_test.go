@@ -368,3 +368,43 @@ func TestIncrementalTimelineRandomChanges(t *testing.T) {
 		t.Fatal("no change took a fast path")
 	}
 }
+
+// An event restored from the phone (Legacy no more) joins the sender's run.
+func TestRestoredEventJoinsItsGroup(t *testing.T) {
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
+	ev := patchMessage("ev", false, now.Add(time.Minute))
+	ev.Kind, ev.Event = model.KindEvent, &model.CalendarEvent{Title: "Dinner", Legacy: true}
+	k, s := patchController(&now, patchMessage("a", false, now), ev, patchMessage("b", false, now.Add(2*time.Minute)))
+	if r := s.last(t).rows[2]; !r.FirstInGroup || !r.LastInGroup {
+		t.Fatalf("a legacy event is its own group: %+v", r)
+	}
+	ev.Event = &model.CalendarEvent{Title: "Dinner"}
+	k.apply(model.Event{Type: model.EventMessageUpdate, Message: &ev})
+	if r := s.last(t).rows[2]; r.FirstInGroup || r.LastInGroup {
+		t.Errorf("the restored event is still its own group: %+v", r)
+	}
+	assertShown(t, k, s, now, "[Today] a ev b")
+}
+
+// A repeated update must not rebind the row: that closes its open menu and
+// drops the text selected in it.
+func TestUnchangedUpdateDoesNotRebind(t *testing.T) {
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
+	k, s := patchController(&now, patchMessage("a", false, now))
+	star := patchMessage("a", false, now)
+	star.Starred = true
+	for i, want := range []int{1, 0} {
+		k.apply(model.Event{Type: model.EventMessageUpdate, Message: &star})
+		if d := s.diffs[len(s.diffs)-1]; len(d.changed) != want || d.removed != 0 || len(d.added) != 0 {
+			t.Errorf("update %d: diff %+v, want %d changed rows", i+1, d, want)
+		}
+	}
+	star.Seq = 7 // not drawn, but the row looked up by key has to know it
+	k.apply(model.Event{Type: model.EventMessageUpdate, Message: &star})
+	if d := s.diffs[len(s.diffs)-1]; len(d.changed) != 0 || !slices.Equal(d.changedIdx, []int{1}) {
+		t.Errorf("diff of an undrawn change %+v", d)
+	}
+	if k.msgs[0].Seq != 7 || s.last(t).rows[1].Msg.Seq != 7 {
+		t.Error("an undrawn change was lost")
+	}
+}

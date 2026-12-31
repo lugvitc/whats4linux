@@ -1660,18 +1660,22 @@ func (k *chatController) tryPublishMessageUpdate(old, m model.Message) bool {
 	msgCopy := updated
 	newRow := oldRow
 	newRow.Msg = &msgCopy
-	if view.IsAlbumItem(oldRow) != view.IsAlbumItem(newRow) {
+	if view.IsAlbumItem(oldRow) != view.IsAlbumItem(newRow) || ownGroup(old) != ownGroup(updated) {
 		return false
 	}
 	k.msgs[mi] = updated
 	k.rows[ri] = newRow
-	d := timelineDiff{
-		changed:    []string{newRow.Key},
-		changedIdx: []int{ri},
+	d := timelineDiff{changedIdx: []int{ri}}
+	if !timelineRowEqual(oldRow, newRow) {
+		// A rebind closes the row's menu and drops its text selection.
+		d.changed = []string{newRow.Key}
 	}
 	k.commitDiff(d, updInPlace)
 	return true
 }
+
+// ownGroup reports whether m never joins a sender group (view.SameGroup).
+func ownGroup(m model.Message) bool { return m.Event != nil && m.Event.PrimaryOnly() }
 
 func (k *chatController) tryPublishDeleted(ids []string) bool {
 	if !k.canPatchIncremental() || len(ids) > 8 {
@@ -1809,7 +1813,7 @@ type timelineDiff struct {
 	pos, removed int
 	added        []string
 	changed      []string
-	changedIdx   []int // the index in the new timeline of each key in changed
+	changedIdx   []int // where the changed rows are now, and rows changed in ways that are not drawn
 }
 
 // diffTimeline compares two timelines by key: common prefix and suffix stay,
