@@ -128,6 +128,7 @@ func (g *callGuests) keep(people []model.CallPerson) {
 		g.leaveFocus(r)
 		jobsOf(g.avatars).remove(r.jid)
 		g.list.Remove(r.root)
+		releaseGoHandlers(r.root)
 		return true
 	})
 }
