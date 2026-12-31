@@ -119,7 +119,9 @@ func attrSpecs(spans []view.AttrSpan, st textStyle) []attrSpec {
 	return out
 }
 
-// newAttrList builds the Pango attribute list for spans.
+// newAttrList builds (or reuses from attrListCache) the Pango attribute list
+// for spans. The returned list is shared and must be treated as immutable and
+// used only on the GTK main thread.
 func newAttrList(spans []view.AttrSpan, st textStyle) *pango.AttrList {
 	key := spanStyleKey(spans, st)
 	if cached, ok := attrListCache.Get(key); ok {
@@ -158,14 +160,13 @@ func newAttrList(spans []view.AttrSpan, st textStyle) *pango.AttrList {
 
 // spanStyleKey returns a string key covering every field that attrSpecs
 // reads, so two spans that produce different attributes never share a cache
-// entry. In particular Link/Mention/Quote change color/underline/alpha and
-// must be part of the key (an earlier key omitted them and could return a
-// link's attributes for a plain span).
+// entry. In particular Link/Mention presence and Quote change
+// color/underline/alpha and must be part of the key.
 func spanStyleKey(spans []view.AttrSpan, st textStyle) string {
 	var b strings.Builder
 	for _, s := range spans {
-		fmt.Fprintf(&b, "%d,%d,%t,%t,%t,%t,%q,%q,%t;",
-			s.Start, s.End, s.Bold, s.Italic, s.Strike, s.Mono, s.Link, s.Mention, s.Quote)
+		fmt.Fprintf(&b, "%d,%d,%t,%t,%t,%t,%t,%t,%t;",
+			s.Start, s.End, s.Bold, s.Italic, s.Strike, s.Mono, s.Link != "", s.Mention != "", s.Quote)
 	}
 	fmt.Fprintf(&b, "|%t,%t,%d", st.dark, st.noHyphens, st.phLen)
 	return b.String()

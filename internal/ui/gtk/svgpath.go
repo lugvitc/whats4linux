@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"sync"
 )
 
 // pathOp is one absolute drawing command produced by parseSVGPath:
@@ -24,26 +25,37 @@ func parseSVGPath(d string) ([]pathOp, error) {
 		return nil, fmt.Errorf("svg path too long (%d bytes)", len(d))
 	}
 	// Cache parsed paths: icon path data is reused across widgets.
-	if cached, ok := svgPathCache[d]; ok {
+	svgPathMu.Lock()
+	if cached, ok := svgPathCache.Get(d); ok {
+		svgPathMu.Unlock()
 		// Return a copy so callers cannot mutate the cached slice.
 		ops := make([]pathOp, len(cached))
 		copy(ops, cached)
 		return ops, nil
 	}
+	svgPathMu.Unlock()
 	p := &pathParser{s: d}
 	if err := p.run(); err != nil {
 		return nil, err
 	}
-	// Store the parsed ops in the cache.
-	svgPathCache[d] = p.ops
+	// Store a copy in the bounded cache.
+	svgPathMu.Lock()
+	svgPathCache.Add(d, p.ops, 0)
+	svgPathMu.Unlock()
 	// Return a copy so callers cannot mutate the cached slice.
 	ops := make([]pathOp, len(p.ops))
 	copy(ops, p.ops)
 	return ops, nil
 }
 
-// svgPathCache caches parsed SVG path data.
-var svgPathCache = map[string][]pathOp{}
+// svgPathCacheMax bounds retained parsed SVG paths.
+const svgPathCacheMax = 256
+
+// svgPathCache caches parsed SVG path data with thread-safe LRU eviction.
+var (
+	svgPathMu    sync.Mutex
+	svgPathCache = newLRU[string, []pathOp](svgPathCacheMax, 0)
+)
 
 type pathParser struct {
 	s   string
