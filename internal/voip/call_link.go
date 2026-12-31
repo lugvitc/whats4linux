@@ -348,7 +348,7 @@ func (m *Manager) waitingFrom(st meowcaller.WaitingRoomState) []Person {
 		if u.JID.IsEmpty() || m.isSelf(u.JID) || m.isSelf(u.PN) {
 			continue
 		}
-		p := Person{JID: u.JID.ToNonAD().String()}
+		p := Person{JID: u.JID.ToNonAD().String(), Guest: u.Guest, Name: u.Name}
 		if !u.PN.IsEmpty() {
 			p.Phone = u.PN.ToNonAD().String()
 		}
@@ -391,8 +391,22 @@ func (m *Manager) Admit(ctx context.Context, person string, admit bool) error {
 	}
 	m.mu.Unlock()
 	if err != nil {
-		return err
+		return admitProblem(err)
 	}
 	m.notify()
 	return nil
+}
+
+// admitProblem is what an error of the library says about an admission.
+func admitProblem(err error) error {
+	var refused *meowcaller.WaitingRoomControlError
+	switch {
+	case errors.As(err, &refused):
+		log.Printf("voip: WhatsApp refused an admission (%d)", refused.Code)
+		return fmt.Errorf("%w: %w", ErrAdmitRefused, err)
+	case errors.Is(err, meowcaller.ErrWaitingRoomControlUnknown):
+		log.Print("voip: WhatsApp did not confirm an admission")
+		return fmt.Errorf("%w: %w", ErrAdmitUnclear, err)
+	}
+	return err
 }

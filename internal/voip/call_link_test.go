@@ -660,6 +660,22 @@ func TestHangUpWhileWaiting(t *testing.T) {
 	}
 }
 
+func TestGuestInACall(t *testing.T) {
+	linkTestInstall(t)
+	m, _, _ := linkTestManager(t)
+	if err := m.JoinLink(t.Context(), linkTestToken, false); err != nil {
+		t.Fatal(err)
+	}
+	call := groupTestCurrent(m)
+	voipTestEnd(t, m, call)
+	st := groupTestState(1, groupTestMe, "connected", groupTestBen, "connected")
+	st.Participants[1].Guest, st.Participants[1].Name = true, "Ben"
+	m.onGroupState(call, st)
+	if got := m.Info().Group.People; len(got) != 1 || got[0] != (Person{JID: groupTestBen, State: PersonJoined, Guest: true, Name: "Ben"}) {
+		t.Fatalf("%+v", got)
+	}
+}
+
 // Nobody is called by a link: the others come when they like, so we wait for
 // them as long as in a voice chat.
 func TestAloneInALinkCall(t *testing.T) {
@@ -698,11 +714,12 @@ func TestPeopleAskToBeLetIn(t *testing.T) {
 	voipTestEnd(t, m, call)
 	st := linkTestRoom(groupTestBen, groupTestCem, groupTestMe)
 	st.Users[0].PN = types.NewJID("15550102", types.DefaultUserServer)
+	st.Users[1].Guest, st.Users[1].Name = true, "Cem"
 	st.Users = append(st.Users, meowcaller.WaitingRoomUser{State: "waiting_room_joined"}, // nobody
 		meowcaller.WaitingRoomUser{JID: types.NewADJID("100000000000002", types.LIDDomain, 3), State: "waiting_room_joined"}, // Ben's other device
 		meowcaller.WaitingRoomUser{JID: types.NewJID("77", types.HiddenUserServer), State: "waiting_room_something"})
 	linkTestAsk(call, st)
-	want := []Person{{JID: groupTestBen, Phone: "15550102@s.whatsapp.net"}, {JID: groupTestCem}}
+	want := []Person{{JID: groupTestBen, Phone: "15550102@s.whatsapp.net"}, {JID: groupTestCem, Guest: true, Name: "Cem"}}
 	voipTestWait(t, "the app is told who waits", func() bool {
 		all := infos()
 		last := all[len(all)-1].Link
@@ -746,7 +763,8 @@ func TestAdmissionTakesAWhile(t *testing.T) {
 		left []string
 	}{
 		"confirmed": {nil, []string{groupTestCem}},
-		"unclear":   {errors.New("outcome unknown"), []string{groupTestBen, groupTestCem}},
+		"unclear":   {ErrAdmitUnclear, []string{groupTestBen, groupTestCem}},
+		"refused":   {ErrAdmitRefused, []string{groupTestBen, groupTestCem}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := linkTestInstall(t)
@@ -758,7 +776,11 @@ func TestAdmissionTakesAWhile(t *testing.T) {
 			voipTestEnd(t, m, call)
 			m.onWaitingRoom(call, linkTestRoom(groupTestBen, groupTestCem))
 			asked, answer := make(chan struct{}), make(chan struct{})
-			s.admitErr, s.onAdmit = c.err, func() { close(asked); <-answer }
+			s.admitErr = map[string]error{ // what the library says
+				"unclear": fmt.Errorf("%w: %w", meowcaller.ErrWaitingRoomControlUnknown, context.DeadlineExceeded),
+				"refused": &meowcaller.WaitingRoomControlError{Code: 403},
+			}[name]
+			s.onAdmit = func() { close(asked); <-answer }
 			done := make(chan error)
 			go func() { done <- m.Admit(t.Context(), groupTestBen, true) }()
 			<-asked

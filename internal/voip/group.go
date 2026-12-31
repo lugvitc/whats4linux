@@ -141,7 +141,7 @@ func (m *Manager) peopleFrom(st meowcaller.GroupCallState, voiceChat bool) []Per
 		if m.isSelf(p.JID) || m.isSelf(p.PN) {
 			continue
 		}
-		person := Person{JID: p.JID.ToNonAD().String(), State: personState(p.State)}
+		person := Person{JID: p.JID.ToNonAD().String(), State: personState(p.State), Guest: p.Guest, Name: p.Name}
 		if person.State == PersonRinging && (voiceChat || p.Error != 0) {
 			person.State = PersonLeft // may join, but is not rung; or could not be
 		}
