@@ -140,6 +140,8 @@ const (
 	callAnswer callButton = iota
 	callReject
 	callHangUp
+	callAnswerSecond // Call.Second (call_waiting.go)
+	callRejectSecond
 )
 
 // callButtons lists the overlay's buttons: Answer and Reject while an

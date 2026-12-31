@@ -1,0 +1,81 @@
+package gtkui
+
+// giveway.go: a part of the window that gives way to another one when there is
+// no room for both. The chat list does so beside a call card: what one needs in
+// a call matters more than the last chats that a very low window shows. It
+// keeps its place as long as the card has all it cannot do without.
+
+// #cgo pkg-config: gtk4
+// #include <stdint.h>
+// #include <gtk/gtk.h>
+//
+// #define W4L_GIVES_KEY "w4l-gives"
+//
+// static GtkSizeRequestMode w4l_giveway_mode(GtkWidget *w) {
+// 	GtkWidget *c = gtk_widget_get_first_child(w);
+// 	return c ? gtk_widget_get_request_mode(c) : GTK_SIZE_REQUEST_CONSTANT_SIZE;
+// }
+//
+// static void w4l_giveway_measure(GtkWidget *w, GtkOrientation o, int for_size,
+// 		int *min, int *nat, int *min_base, int *nat_base) {
+// 	GtkWidget *c = gtk_widget_get_first_child(w);
+// 	*min = *nat = 0;
+// 	if (!c || !gtk_widget_should_layout(c)) return;
+// 	if (o == GTK_ORIENTATION_HORIZONTAL && for_size >= 0) { /* a height it may not have */
+// 		int need = 0;
+// 		gtk_widget_measure(c, GTK_ORIENTATION_VERTICAL, -1, &need, NULL, NULL, NULL);
+// 		for_size = MAX(for_size, need);
+// 	}
+// 	gtk_widget_measure(c, o, for_size, min, nat, NULL, NULL);
+// 	if (o == GTK_ORIENTATION_VERTICAL && g_object_get_data(G_OBJECT(w), W4L_GIVES_KEY)) *min = 0;
+// }
+//
+// /* The child never gets less than it needs: what does not fit is cut off. */
+// static void w4l_giveway_allocate(GtkWidget *w, int width, int height, int baseline) {
+// 	GtkWidget *c = gtk_widget_get_first_child(w);
+// 	int need = 0;
+// 	if (!c || !gtk_widget_should_layout(c)) return;
+// 	gtk_widget_measure(c, GTK_ORIENTATION_VERTICAL, width, &need, NULL, NULL, NULL);
+// 	GtkAllocation a = { 0, 0, width, MAX(height, need) };
+// 	gtk_widget_size_allocate(c, &a, -1);
+// }
+//
+// static void w4l_giveway_set_layout(uintptr_t p) {
+// 	gtk_widget_set_layout_manager(GTK_WIDGET((gpointer)p),
+// 		gtk_custom_layout_new(w4l_giveway_mode, w4l_giveway_measure, w4l_giveway_allocate));
+// }
+//
+// static void w4l_giveway_set(uintptr_t p, gboolean on) {
+// 	GtkWidget *w = GTK_WIDGET((gpointer)p);
+// 	if ((g_object_get_data(G_OBJECT(w), W4L_GIVES_KEY) != NULL) == !!on) return;
+// 	g_object_set_data(G_OBJECT(w), W4L_GIVES_KEY, on ? GINT_TO_POINTER(1) : NULL);
+// 	gtk_widget_queue_resize(w);
+// }
+import "C"
+
+import (
+	"runtime"
+
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+)
+
+// newGiveWay wraps child, which gives way once setGivesWay says so.
+func newGiveWay(child gtk.Widgetter) *gtk.Box {
+	b := gtk.NewBox(gtk.OrientationVertical, 0)
+	b.SetOverflow(gtk.OverflowHidden)
+	b.SetVExpand(true)
+	C.w4l_giveway_set_layout(chatWidgetPtr(b))
+	b.Append(child)
+	return b
+}
+
+// setGivesWay lets b, made by newGiveWay, get as low as nothing, or no lower
+// than its child needs.
+func setGivesWay(b *gtk.Box, on bool) {
+	v := C.gboolean(0)
+	if on {
+		v = 1
+	}
+	C.w4l_giveway_set(chatWidgetPtr(b), v)
+	runtime.KeepAlive(b)
+}

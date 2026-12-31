@@ -57,6 +57,7 @@ type callOverlay struct {
 	cameraLine *callCameraLine
 	micLine    *callMicLine
 	people     *callPeople
+	waiting    *callWaitingBox
 	extras     *callExtras
 	left       *gtk.Box // Answer, Mute, camera
 
@@ -86,6 +87,9 @@ func (o *callOverlay) build() {
 	o.root = callNewGroupBox()
 	o.root.AddCSSClass("call-overlay")
 	o.root.SetVisible(false)
+
+	o.waiting = newCallWaitingBox(o.ctl)
+	o.root.Append(o.waiting.root)
 
 	o.devices = newCallDevicePanel(o)
 	o.revealer = gtk.NewRevealer()
@@ -176,7 +180,7 @@ func (o *callOverlay) build() {
 		btn.AddCSSClass("call-button")
 		btn.AddCSSClass(class)
 		btn.SetHExpand(true)
-		btn.ConnectClicked(func() { o.ctl.act(b) })
+		btn.ConnectClicked(func() { o.ctl.click(b) })
 		in.Append(btn)
 		return btn
 	}
@@ -225,6 +229,7 @@ func (o *callOverlay) apply(c model.Call) {
 		o.cameraLine.set(cameraNone)
 		o.micLine.set(false, false)
 		o.extras.apply(c)
+		o.waiting.apply(c, false)
 		o.root.SetVisible(false)
 		o.stopTimer()
 		o.stopVideoTimer()
@@ -268,7 +273,7 @@ func (o *callOverlay) apply(c model.Call) {
 		o.hangUp.SetLabel(i18n.T("Hang up"))
 	}
 	sensitive := !o.ctl.busy
-	btns := []*gtk.Button{o.hangUp, o.mute.btn, o.camera.btn, o.answer, o.reject}
+	btns := []*gtk.Button{o.hangUp, o.mute.btn, o.camera.btn, o.answer, o.reject, o.waiting.reject, o.waiting.answer}
 	var focused *gtk.Button
 	for _, w := range btns {
 		if o.hasFocus(&w.Widget) {
@@ -298,13 +303,24 @@ func (o *callOverlay) apply(c model.Call) {
 	}
 	setAccessibleDescription(o.answer, asks)
 	o.left.SetVisible(toggles || has(callAnswer))
+	if o.ctl.busySecond && callRinging(c) && c.ID == o.ctl.busyID {
+		// It is being answered already: no choice for that moment.
+		o.answer.SetVisible(false)
+		o.reject.SetVisible(false)
+		o.left.SetVisible(false)
+	}
+	second := o.waiting.apply(c, o.ctl.busy)
 	if focused != nil && !(focused.Visible() && focused.Sensitive()) {
 		// The focused button went away (Answer became Hang up) or is
 		// locked: keep the focus in the card, but never on the camera
 		// button: the next key press must not turn the camera on.
+		// Nor on one that does something to another call than the user thinks.
 		target := &o.chevron.Widget
 		for _, w := range btns {
-			if w != o.camera.btn && w.Visible() && w.Sensitive() {
+			if focused == o.waiting.answer || focused == o.waiting.reject || c.ID != prev.ID {
+				break
+			}
+			if w != o.camera.btn && w != o.waiting.answer && w != o.waiting.reject && w.Visible() && w.Sensitive() {
 				target = &w.Widget
 				break
 			}
@@ -333,6 +349,9 @@ func (o *callOverlay) apply(c model.Call) {
 	}
 	if news && view != cameraNone {
 		callA11yAnnounce(o.root, view.text())
+	}
+	if second != "" {
+		callA11yAnnounce(o.root, second)
 	}
 	if micNews {
 		callA11yAnnounce(o.root, o.micLine.root.TooltipText())

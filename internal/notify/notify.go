@@ -43,6 +43,7 @@ type Options struct {
 	MessageID  string
 	CallID     string // ringing call: Answer and Decline instead of Open and Reply
 	Join       bool   // that call is a voice chat: Join instead of Answer
+	Take       string // the label instead of Answer, "" for that
 	Reply      bool   // message: offer the reply input
 	CallBack   Kind   // missed call: offer CallBack or CallBackVideo, "" for neither
 }

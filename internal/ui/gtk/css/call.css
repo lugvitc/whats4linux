@@ -18,6 +18,17 @@
   color: @dark_text;
 }
 
+/* Somebody else calls during the call. */
+.call-waiting {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid @divider;
+}
+
+.dark .call-waiting {
+  border-bottom-color: rgba(255, 255, 255, 0.1);
+}
+
 /* The other side's picture, or why there is none. */
 .call-video {
   margin-bottom: 10px;

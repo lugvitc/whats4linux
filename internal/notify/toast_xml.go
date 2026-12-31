@@ -95,6 +95,8 @@ func toastXML(o Options) string {
 		take := i18n.T("Answer")
 		if o.Join {
 			take = i18n.T("Join")
+		} else if o.Take != "" {
+			take = o.Take
 		}
 		b.WriteString(actionXML(take, "", action(AcceptCall)))
 		b.WriteString(actionXML(i18n.T("Decline"), "", action(DeclineCall)))
