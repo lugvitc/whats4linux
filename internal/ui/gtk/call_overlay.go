@@ -57,6 +57,7 @@ type callOverlay struct {
 	cameraLine *callCameraLine
 	micLine    *callMicLine
 	people     *callPeople
+	extras     *callExtras
 	left       *gtk.Box // Answer, Mute, camera
 
 	call      model.Call // shown
@@ -155,6 +156,9 @@ func (o *callOverlay) build() {
 	lines.Append(o.cameraLine.root)
 	lines.Append(o.micLine.root)
 	o.root.Append(lines)
+	o.extras = newCallExtras(o.h)
+	o.root.Append(o.extras.lines)
+	o.root.Append(o.extras.actions)
 
 	// Two halves side by side, one under the other in a card too narrow for
 	// that (150 % text in a small window).
@@ -220,6 +224,7 @@ func (o *callOverlay) apply(c model.Call) {
 		o.camera.btn.SetVisible(false)
 		o.cameraLine.set(cameraNone)
 		o.micLine.set(false, false)
+		o.extras.apply(c)
 		o.root.SetVisible(false)
 		o.stopTimer()
 		o.stopVideoTimer()
@@ -331,6 +336,9 @@ func (o *callOverlay) apply(c model.Call) {
 	}
 	if micNews {
 		callA11yAnnounce(o.root, o.micLine.root.TooltipText())
+	}
+	for _, s := range o.extras.apply(c) {
+		callA11yAnnounce(o.root, s)
 	}
 	if o.open && (c.InputID != o.devices.sel[0] || c.OutputID != o.devices.sel[1]) {
 		o.devices.sel = [2]string{c.InputID, c.OutputID}

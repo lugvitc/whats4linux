@@ -54,6 +54,9 @@ type CallPerson struct {
 	Video      bool // their camera is on
 	VideoError bool // their video cannot be shown here
 	VideoWaits bool // it is on, but as many others' are shown as can be: CallPersonVideo has none
+	Muted      bool // their microphone is off, as far as we were told
+	HandRaised bool
+	Sharing    bool // they share their screen
 }
 
 // Joined counts the people who are in the call.

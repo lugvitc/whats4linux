@@ -139,6 +139,64 @@ button.call-people.open .call-chevron-icon {
   opacity: 0.7;
 }
 
+/* ---------- what features add (call_extras.go) ---------- */
+
+.call-extra-lines {
+  margin-top: 8px;
+}
+
+.call-extra-line {
+  font-size: 12px;
+  color: @secondary;
+}
+
+.dark .call-extra-line {
+  color: @secondary_dark;
+}
+
+.call-extra-line.warn {
+  color: #b3541e;
+}
+
+.dark .call-extra-line.warn {
+  color: #ffb02e;
+}
+
+.call-actions {
+  margin-top: 10px;
+}
+
+button.call-action {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 9999px;
+  border: none;
+  background: none;
+  background-color: rgba(11, 20, 26, 0.06);
+  box-shadow: none;
+  color: @primary;
+}
+
+button.call-action:hover {
+  background-color: rgba(11, 20, 26, 0.12);
+}
+
+.dark button.call-action {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: @dark_text;
+}
+
+.dark button.call-action:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+button.call-action.on,
+.dark button.call-action.on {
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+
 /* ---------- our camera ---------- */
 
 .call-camera-line {

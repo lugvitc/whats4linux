@@ -271,6 +271,7 @@ const (
 	EventChatFolders     // a fresh in-memory ChatFolders snapshot is available
 	EventCallNotice      // CallNotice: a group call that cannot be answered here began or ended
 	EventPresence        // ChatID, Online, At (zero if last seen is private)
+	EventCallReaction    // CallReaction: somebody in the current call sent an emoji
 )
 
 // Event is an asynchronous notification from the backend.
@@ -294,7 +295,9 @@ type Event struct {
 	Emoji      string
 	Call       *Call
 	CallNotice *CallNotice
-	Enabled    bool
+	// CallReaction is set on EventCallReaction.
+	CallReaction *CallReaction
+	Enabled      bool
 	// Error explains an EventStatus LoginError for the user ("" = a
 	// generic connection failure).
 	Error string
@@ -334,6 +337,17 @@ type Call struct {
 	VideoError  bool   // the peer sends video that we cannot show (no FFmpeg, decoder failed)
 	MicError    bool   // no microphone could be opened: nobody hears us
 	EndReason   string // CallEnd...: why a call of ours is over, if there is more to say than that
+
+	Quality      string       // CallQuality...: how well we receive the others
+	PeerMuted    bool         // in a call between two; else CallPerson.Muted
+	SpeakerError bool         // no speaker could be opened: we hear nobody
+	InputLost    bool         // the chosen microphone went away, the system's default is used
+	OutputLost   bool         // the same for the speaker or headset
+	HandRaised   bool         // our hand
+	Sharing      bool         // we share our screen
+	PeerSharing  bool         // in a call between two; else CallPerson.Sharing
+	Waiting      []CallPerson // people who ask to be let in by us (a call link's waiting room)
+	Second       *SecondCall  // rings while this call goes on
 	// Group is set in a group call only. There Name is the group's name, or
 	// the caller's when the call belongs to no group, and VideoActive says
 	// that somebody's camera is on.
