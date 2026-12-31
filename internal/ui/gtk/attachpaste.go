@@ -158,21 +158,61 @@ func fileListFiles(fl *gdk.FileList) []*gio.File {
 	return fl.Files()
 }
 
-// attachStageTexture downloads tex's pixels (refusing > maxPastePixels) and stages
-// them as a PNG in chatID (encoding and writing off the main thread).
+// maxGLPastePixels caps non-memory textures (e.g. GL/DMABuf) whose download
+// may need to run on the main/render thread.
+const maxGLPastePixels = 4096 * 4096
+
+// isMemoryTexture reports whether tex is backed by CPU memory and safe to
+// download on a worker goroutine without a GL context.
+func isMemoryTexture(tex gdk.Texturer) bool {
+	if _, ok := tex.(*gdk.MemoryTexture); ok {
+		return true
+	}
+	return gdk.BaseTexture(tex).Type().Name() == "GdkMemoryTexture"
+}
+
+// attachStageTexture downloads tex's pixels (refusing > maxPastePixels, or
+// > maxGLPastePixels for non-memory textures) and stages them as a PNG in
+// chatID. Memory textures are downloaded off the main thread; non-memory
+// textures (such as GL textures) stay on the main thread for render-thread
+// safety.
 func attachStageTexture(h *Host, chatID string, tex gdk.Texturer) {
 	c := attachCtlOf(h)
-	if c == nil || tex == nil {
+	if c == nil || tex == nil || !c.CanStage(chatID) {
 		return
 	}
 	t := gdk.BaseTexture(tex)
 	w, ht := t.Width(), t.Height()
-	if w <= 0 || ht <= 0 || int64(w)*int64(ht) > maxPastePixels {
+	pixels := int64(w) * int64(ht)
+	if w <= 0 || ht <= 0 || pixels > maxPastePixels {
+		h.Toast(attachErrorText(errAttachTooLarge))
+		return
+	}
+	mem := isMemoryTexture(tex)
+	if !mem && pixels > maxGLPastePixels {
 		h.Toast(attachErrorText(errAttachTooLarge))
 		return
 	}
 	dl := gdk.NewTextureDownloader(tex)
 	dl.SetFormat(gdk.MemoryR8G8B8A8Premultiplied)
+	// A controller built without post/run (tests, bare Host) has no
+	// main-thread poster or worker starter: stay on the calling thread
+	// instead of dereferencing a nil func.
+	if mem && c.deps.post != nil && c.deps.run != nil {
+		post, run := c.deps.post, c.deps.run
+		keep := tex // keep the C texture alive until the worker downloads it
+		run(func() {
+			_ = keep
+			stride, bytes := dl.DownloadBytes()
+			if bytes == nil {
+				post(func() { h.Toast(i18n.T("The pasted picture can't be read")) })
+				return
+			}
+			pix := bytes.Data()
+			post(func() { c.StagePixels(chatID, w, ht, int(stride), pix) })
+		})
+		return
+	}
 	stride, bytes := dl.DownloadBytes()
 	if bytes == nil {
 		h.Toast(i18n.T("The pasted picture can't be read"))

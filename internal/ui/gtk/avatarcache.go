@@ -25,9 +25,10 @@ type avatarKey struct {
 }
 
 // avatarEntry is a decoded avatar. img is set before the entry is
-// published; tex is created from it on the main thread (texture), which
-// then drops img's pixels (the texture holds a C copy). The cache counts
-// the picture's bytes either way.
+// published (with its pixels already copied into C memory by the worker);
+// tex is created from it on the main thread (texture) without copying,
+// then drops the reference to img's bytes. The cache counts the picture's
+// bytes either way.
 type avatarEntry struct {
 	img decodedImage
 	tex gdk.Texturer
@@ -39,6 +40,7 @@ func (e *avatarEntry) texture() gdk.Texturer {
 	if e.tex == nil {
 		if e.tex = memoryTexture(e.img); e.tex != nil {
 			e.img.Pix = nil
+			e.img.bytes = nil
 		}
 	}
 	return e.tex
@@ -101,13 +103,15 @@ func (c *avatarCache) get(path string, px int) (*avatarEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	cost := img.Bytes()
+	img.prepareBytes()
 	e := &avatarEntry{img: img}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if old, ok := c.lru.Get(k); ok {
 		return old, nil
 	}
-	c.lru.Add(k, e, img.Bytes())
+	c.lru.Add(k, e, cost)
 	return e, nil
 }
 

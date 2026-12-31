@@ -426,9 +426,16 @@ func combineUIScale(percent, system int) int {
 	return (percent*system + 50) / 100
 }
 
+// fontScaleBuilding is the set of percents a worker is already computing:
+// applyFontScale must not spawn a second worker for a percent already in
+// flight (a rapid zoom burst otherwise piles up unbounded goroutines).
+// Main thread only.
+var fontScaleBuilding = map[int]bool{}
+
 // applyFontScale installs the UI-scale layer for percent (the Font size
 // setting, multiplied by the platform scale GDK did not apply) as the lowest
-// user layer. Main thread.
+// user layer. Uncached sheets are computed off the main thread and installed
+// when ready. Main thread.
 func applyFontScale(h *Host, percent int) {
 	percent = combineUIScale(percent, systemUIScalePercent(h))
 	uiScalePercent = percent
@@ -436,11 +443,61 @@ func applyFontScale(h *Host, percent int) {
 	if h != nil && h.u != nil && h.u.chatRelayout != nil {
 		h.u.chatRelayout()
 	}
-	css := fontScaleSheet(percent)
-	if css == "" {
-		css = fontScaleIdle
+	if percent == 100 || percent <= 0 {
+		if err := h.SetCSSLayerAt(fontScaleLayer, fontScaleIdle, fontScaleRank); err != nil {
+			log.Printf("font scale %d%%: %v", percent, err)
+		}
+		return
 	}
-	if err := h.SetCSSLayerAt(fontScaleLayer, css, fontScaleRank); err != nil {
-		log.Printf("font scale %d%%: %v", percent, err)
+	if css, ok := fontScaleCache[percent]; ok {
+		if css == "" {
+			css = fontScaleIdle
+		}
+		if err := h.SetCSSLayerAt(fontScaleLayer, css, fontScaleRank); err != nil {
+			log.Printf("font scale %d%%: %v", percent, err)
+		}
+		return
 	}
+	if h != nil && h.u != nil && h.u.css != nil {
+		if _, exists := h.u.css.layers[fontScaleLayer]; !exists {
+			if err := h.SetCSSLayerAt(fontScaleLayer, fontScaleIdle, fontScaleRank); err != nil {
+				log.Printf("font scale %d%%: %v", percent, err)
+			}
+		}
+	}
+	if fontScaleBuilding[percent] {
+		// A worker for this percent is already running; its result
+		// installs itself if this percent is still current when it
+		// lands, and caches the sheet either way.
+		return
+	}
+	fontScaleBuilding[percent] = true
+	post := hostPost(h)
+	go func() {
+		app, err := embeddedCSS("")
+		if err != nil {
+			log.Printf("font scale: %v", err)
+			post(func() { delete(fontScaleBuilding, percent) })
+			return
+		}
+		css := fontScaleCSS(app, percent)
+		post(func() {
+			delete(fontScaleBuilding, percent)
+			fontScaleCache[percent] = css
+			// Install by current scale, not by generation: a result for
+			// a superseded percent must not win, but one for the
+			// percent the user returned to must install even when a
+			// later applyFontScale bumped the generation.
+			if percent != uiScalePercent {
+				return
+			}
+			layer := css
+			if layer == "" {
+				layer = fontScaleIdle
+			}
+			if err := h.SetCSSLayerAt(fontScaleLayer, layer, fontScaleRank); err != nil {
+				log.Printf("font scale %d%%: %v", percent, err)
+			}
+		})
+	}()
 }
