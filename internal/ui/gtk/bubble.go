@@ -76,11 +76,13 @@ type timelineRow struct {
 	first       bool                  // bound message starts a sender run
 
 	// Announcement header (community announcement group): avatar + sender
-	// name atop every received bubble; built on first need.
+	// name and role atop every received bubble; built on first need.
 	annHeader *gtk.Box
 	annAvatar *senderAvatar
+	annText   *gtk.Box
 	annName   *gtk.Label
-	annShown  string // "name\x00id" the header shows
+	annRole   *gtk.Label
+	annShown  string // "name\x00role\x00phone\x00id" the header shows
 	annDark   bool
 }
 
@@ -652,11 +654,20 @@ func (w *timelineRow) showSenderAvatar(first bool, id string) {
 }
 
 // showAnnouncementHeader shows (on) or hides the announcement header with
-// m's sender: avatar and name (plain text, the sender's color).
+// m's sender: avatar and a vertical column with the sender name (plain
+// text, the sender's color) and its role line (hidden when none).
 func (w *timelineRow) showAnnouncementHeader(on bool, m *model.Message) {
 	if !on {
 		if w.annHeader != nil {
 			w.annHeader.SetVisible(false)
+		}
+		w.annShown = ""
+		if w.annName != nil {
+			w.annName.SetText("")
+		}
+		if w.annRole != nil {
+			w.annRole.SetText("")
+			w.annRole.SetVisible(false)
 		}
 		return
 	}
@@ -668,20 +679,35 @@ func (w *timelineRow) showAnnouncementHeader(on bool, m *model.Message) {
 		w.annName.SetXAlign(0)
 		w.annName.SetHExpand(true)
 		w.annName.SetEllipsize(pango.EllipsizeEnd)
+		w.annRole = gtk.NewLabel("")
+		w.annRole.AddCSSClass("announcement-role")
+		w.annRole.SetXAlign(0)
+		w.annRole.SetHExpand(true)
+		w.annRole.SetEllipsize(pango.EllipsizeEnd)
+		w.annRole.SetVisible(false)
+		w.annText = gtk.NewBox(gtk.OrientationVertical, 0)
+		w.annText.SetHExpand(true)
+		w.annText.SetVAlign(gtk.AlignCenter)
+		w.annText.Append(w.annName)
+		w.annText.Append(w.annRole)
 		w.annHeader = gtk.NewBox(gtk.OrientationHorizontal, 8)
 		w.annHeader.AddCSSClass("announcement-header")
 		w.annHeader.Append(w.annAvatar.root)
-		w.annHeader.Append(w.annName)
+		w.annHeader.Append(w.annText)
 		w.senderProfile(w.annHeader)
 		w.bubble.Prepend(w.annHeader)
 	}
 	w.annHeader.SetVisible(true)
 	w.annAvatar.set(m.SenderID)
-	name := senderName(w.profileName(m.SenderID))
-	if key := name + "\x00" + m.SenderID; key != w.annShown || w.annDark != w.dark() {
+	name, phone := announcementIdentityLabel(w.announcementIdentity(m.SenderID), w.profileName(m.SenderID))
+	role := w.announcementRole(m)
+	key := name + "\x00" + role + "\x00" + phone + "\x00" + m.SenderID
+	if key != w.annShown || w.annDark != w.dark() {
 		w.annShown, w.annDark = key, w.dark()
 		w.annName.SetText(name)
 		w.annName.SetAttributes(senderAttrs(m.SenderID, w.annDark))
+		w.annRole.SetText(role)
+		w.annRole.SetVisible(role != "")
 	}
 }
 

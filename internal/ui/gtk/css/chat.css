@@ -296,6 +296,15 @@ listview.message-list > row:selected {
   font-weight: 600;
 }
 
+.announcement-role {
+  font-size: 11px;
+  color: #6b7280;
+}
+
+.dark .announcement-role {
+  color: @muted;
+}
+
 /* MessageItem.tsx SenderAvatar: a silhouette on gray-300, white on gray-600
  * in the dark theme. On gray-300 it is gray-600 (white was 1.5:1). */
 .sender-avatar {
