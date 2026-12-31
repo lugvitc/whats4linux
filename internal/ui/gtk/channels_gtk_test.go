@@ -89,22 +89,16 @@ func TestChannelsTab(t *testing.T) {
 		}},
 		uiStep{"search", func(u *ui) bool {
 			tab := chanTab(u)
-			if tab.query != "WEATHER" {
-				return false
-			}
 			if got := channelNames(tab); !slices.Equal(got, []string{"City Weather Alerts ⛅"}) {
-				failf("search %q", got)
+				return false
 			}
 			u.sidebar.search.SetText("nothing here")
 			return true
 		}},
 		uiStep{"no match", func(u *ui) bool {
 			tab := chanTab(u)
-			if tab.query != "nothing here" {
-				return false
-			}
 			if tab.state != tabStateEmpty || !hasLabel(tab.root, "No channels match your search.") || tab.refresh.Visible() {
-				failf("no-match state %q", tab.state)
+				return false
 			}
 			u.sidebar.search.SetText("")
 			return true
@@ -349,7 +343,7 @@ func TestChannelsPicturesAndMute(t *testing.T) {
 		}},
 		uiStep{"search", func(u *ui) bool {
 			tab := chanTab(u)
-			if tab.query != "weather" {
+			if len(tab.shownCs) != 1 {
 				return false
 			}
 			jobs := jobsOf(tab.avatars)
@@ -366,11 +360,8 @@ func TestChannelsPicturesAndMute(t *testing.T) {
 		}},
 		uiStep{"search cleared", func(u *ui) bool {
 			tab := chanTab(u)
-			if tab.query != "" {
-				return false
-			}
 			if !jobsOf(tab.avatars).wanted(id) {
-				failf("job not restored")
+				return false
 			}
 			oldAvatars = tab.avatars
 			u.sidebar.ShowTab(tabChats)

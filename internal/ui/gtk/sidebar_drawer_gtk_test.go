@@ -124,9 +124,9 @@ func TestSidebarArchiveDrawerSearch(t *testing.T) {
 	defer shownSidebar(t, s, 4)()
 
 	s.search.SetText("zzz")
-	if s.inbox.body.VisibleChildName() != sidebarEmpty {
-		t.Fatal("inbox no-match not shown")
-	}
+	pumpUntil(t, "inbox no-match", func() bool {
+		return s.inbox.body.VisibleChildName() == sidebarEmpty
+	})
 	s.ShowArchived(true)
 	wantDrawer(t, s, "empty archive", sidebarArchive, gtk.StackTransitionTypeOverRight, motionPage)
 	if s.archive.body.VisibleChildName() != sidebarEmpty || s.archive.empty.Text() != emptyNoMatches || !s.archive.empty.IsAncestor(s.archive.root) {
@@ -137,9 +137,9 @@ func TestSidebarArchiveDrawerSearch(t *testing.T) {
 	}
 	// Typing in the archive switches its body without moving the drawer.
 	s.search.SetText("Chat 5")
-	if s.archive.body.VisibleChildName() != sidebarArchive || s.ids.NItems() != 1 {
-		t.Fatal("archive search result not shown")
-	}
+	pumpUntil(t, "archive search result", func() bool {
+		return s.archive.body.VisibleChildName() == sidebarArchive && s.ids.NItems() == 1
+	})
 	wantDrawer(t, s, "search in archive", sidebarArchive, gtk.StackTransitionTypeOverRight, motionPage)
 	s.ShowArchived(false)
 	wantDrawer(t, s, "back with search", sidebarList, gtk.StackTransitionTypeUnderLeft, motionExit(motionPage))
@@ -148,9 +148,9 @@ func TestSidebarArchiveDrawerSearch(t *testing.T) {
 		t.Fatal("inbox search not applied on return")
 	}
 	s.search.SetText("")
-	if s.inbox.body.VisibleChildName() != sidebarList || s.ids.NItems() != 4 {
-		t.Fatal("inbox not restored after search")
-	}
+	pumpUntil(t, "inbox restored after search", func() bool {
+		return s.inbox.body.VisibleChildName() == sidebarList && s.ids.NItems() == 4
+	})
 }
 
 // Unarchiving the last archived chat closes the drawer the same way as

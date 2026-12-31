@@ -359,10 +359,13 @@ func TestSidebarArchivedView(t *testing.T) {
 
 	// Search with no match in the archive shows the no-match text.
 	s.search.SetText("zzz")
-	if s.body.VisibleChildName() != sidebarEmpty || s.empty.Text() != emptyNoMatches {
-		t.Fatalf("archived no-match = %q", s.empty.Text())
-	}
+	pumpUntil(t, "archived no-match", func() bool {
+		return s.body.VisibleChildName() == sidebarEmpty && s.empty.Text() == emptyNoMatches
+	})
 	s.search.SetText("")
+	pumpUntil(t, "archived search cleared", func() bool {
+		return s.body.VisibleChildName() == sidebarArchive
+	})
 
 	// Unarchiving the last chat leaves the archived view (React).
 	s.menu.chatID = "a@s.whatsapp.net"

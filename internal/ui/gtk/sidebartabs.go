@@ -295,10 +295,11 @@ func (s *Sidebar) searchChanged() {
 	s.updateNumberAction()
 	for _, t := range s.tabs {
 		if t.spec.ID == s.curTab && t.tab != nil {
+			s.searchDebounce.cancel()
 			t.tab.Filter(text)
 			return
 		}
 	}
 	s.list.setQuery(text)
-	s.refresh()
+	s.scheduleFilter()
 }

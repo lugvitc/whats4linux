@@ -140,20 +140,32 @@ func TestContactShareSearch(t *testing.T) {
 		uiStep{"loaded", func(u *ui) bool { return d.stack.VisibleChildName() == "list" }},
 		uiStep{"search", func(u *ui) bool {
 			d.search.SetText("CAFÉ")
+			return true
+		}},
+		uiStep{"café", func(u *ui) bool {
 			if len(d.shown) != 1 || d.shown[0].FullName != "Café Aroma ☕" || d.keys.NItems() != 1 {
-				failf("café: %d", len(d.shown))
+				return false
 			}
 			d.search.SetText("98000 60203")
+			return true
+		}},
+		uiStep{"digits", func(u *ui) bool {
 			if len(d.shown) != 1 || d.shown[0].FullName != "Dad \U0001F468" {
-				failf("digits: %+v", d.shown)
+				return false
 			}
 			d.search.SetText("no such person")
+			return true
+		}},
+		uiStep{"no match", func(u *ui) bool {
 			if d.stack.VisibleChildName() != "empty" || d.empty.Text() != "No contacts found" {
-				failf("no match %q", d.empty.Text())
+				return false
 			}
 			d.search.SetText("")
+			return true
+		}},
+		uiStep{"cleared", func(u *ui) bool {
 			if len(d.shown) != fake.M6ShareableCount {
-				failf("cleared %d", len(d.shown))
+				return false
 			}
 			d.close()
 			return true
@@ -175,8 +187,14 @@ func TestContactShareSend(t *testing.T) {
 			return true
 		}},
 		uiStep{"loaded", func(u *ui) bool { return d.stack.VisibleChildName() == "list" }},
-		uiStep{"send fails", func(u *ui) bool {
+		uiStep{"filter aarohi", func(u *ui) bool {
 			d.search.SetText("aarohi")
+			return true
+		}},
+		uiStep{"send fails", func(u *ui) bool {
+			if len(d.shown) != 1 || d.shown[0].FullName != "Aarohi Desai" {
+				return false
+			}
 			d.list.Emit("activate", uint(0))
 			d.share(0) // double click: ignored while sending
 			if !d.sending || d.list.Sensitive() {

@@ -99,9 +99,10 @@ type channelsTab struct {
 	shown   bool
 	loaded  bool
 	loading bool
-	gen     int
-	cancel  context.CancelFunc
-	timer   glib.SourceHandle
+	gen            int
+	cancel         context.CancelFunc
+	timer          glib.SourceHandle
+	searchDebounce searchDebouncer[[]model.Chat]
 }
 
 func newChannelsTab(h *Host) SidebarTab {
@@ -161,6 +162,7 @@ func (t *channelsTab) Hidden() {
 	t.browse.hide()
 	t.stopLoad()
 	t.stopTimer()
+	t.searchDebounce.cancel()
 	if t.avStop != nil {
 		t.avStop()
 		t.avStop = nil
@@ -177,15 +179,35 @@ func (t *channelsTab) dropRows() {
 	t.list.RemoveAll()
 }
 
-// Filter filters the list live.
+// Filter filters the list after a debounce off the main thread.
 func (t *channelsTab) Filter(term string) {
 	if t.browse.finding {
+		t.searchDebounce.cancel()
 		t.browse.search(term)
 		return
 	}
 	t.query = term
-	t.render()
 	t.browse.suggest.SetVisible(strings.TrimSpace(term) == "")
+	if !t.loaded || !t.shown {
+		t.searchDebounce.cancel()
+		return
+	}
+	t.searchDebounce.schedule(
+		func() func() []model.Chat {
+			if !t.loaded || !t.shown {
+				return nil
+			}
+			all := slices.Clone(t.all)
+			query := t.query
+			return func() []model.Chat { return channelRows(all, query) }
+		},
+		func(rows []model.Chat) {
+			if !t.loaded || !t.shown {
+				return
+			}
+			t.renderRows(rows)
+		},
+	)
 }
 
 func (t *channelsTab) setState(s string) {
@@ -269,10 +291,15 @@ func (t *channelsTab) scheduleReload() {
 // render binds the rows to the channels matching the query (a hidden
 // tab only keeps the data; Shown renders it).
 func (t *channelsTab) render() {
+	t.searchDebounce.cancel()
 	if !t.loaded || !t.shown {
 		return
 	}
-	t.shownCs = channelRows(t.all, t.query)
+	t.renderRows(channelRows(t.all, t.query))
+}
+
+func (t *channelsTab) renderRows(rows []model.Chat) {
+	t.shownCs = rows
 	t.unread.sync(t.all)
 	if len(t.shownCs) == 0 {
 		searching := strings.TrimSpace(t.query) != ""
@@ -415,6 +442,7 @@ func (t *channelsTab) muted(chatID string, on bool) {
 func (t *channelsTab) reset() {
 	t.stopLoad()
 	t.stopTimer()
+	t.searchDebounce.cancel()
 	t.all, t.shownCs, t.loaded = nil, nil, false
 	t.browse.reset()
 	t.unread.reset()

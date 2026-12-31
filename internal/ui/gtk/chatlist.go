@@ -1,6 +1,7 @@
 package gtkui
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -333,12 +334,15 @@ func (l *chatList) endOp(id string, f chatField, seq int, failed bool) bool {
 // search in the main list also finds archived chats, listed after the
 // other matches and tagged (archivedTag).
 func (l *chatList) visible() []string {
-	filtered := view.FilterChats(l.chats, l.query)
+	return visibleChatIDs(view.FilterChats(l.chats, l.query), l.query, l.archived, l.filter, l.folders)
+}
+
+func visibleChatIDs(filtered []model.Chat, query string, archived bool, filter string, folders model.ChatFolders) []string {
 	ids := make([]string, 0, len(filtered))
 	seen := make(map[string]struct{}, len(filtered))
-	add := func(archived bool) {
+	add := func(arch bool) {
 		for _, c := range filtered {
-			if c.Archived != archived || (!l.archived && !l.inFolder(c)) {
+			if c.Archived != arch || (!archived && !chatInFolder(c, filter, folders)) {
 				continue
 			}
 			if _, dup := seen[c.ID]; dup {
@@ -348,11 +352,23 @@ func (l *chatList) visible() []string {
 			ids = append(ids, c.ID)
 		}
 	}
-	add(l.archived)
-	if !l.archived && l.query != "" {
+	add(archived)
+	if !archived && query != "" {
 		add(true)
 	}
 	return ids
+}
+
+func cloneChatFolders(f model.ChatFolders) model.ChatFolders {
+	out := model.ChatFolders{Favorites: maps.Clone(f.Favorites)}
+	if len(f.Custom) > 0 {
+		out.Custom = make([]model.ChatFolder, len(f.Custom))
+		for i, cf := range f.Custom {
+			cf.Chats = maps.Clone(cf.Chats)
+			out.Custom[i] = cf
+		}
+	}
+	return out
 }
 
 // archivedTag reports whether c's row is tagged "Archived": an archived
@@ -436,7 +452,13 @@ func keptRows(old, next []string) (keepOld, keepNext []bool) {
 // records the new state as shown. Unchanged rows at both ends are kept;
 // everything between the first and last changed row is replaced.
 func (l *chatList) diff() listSplice {
-	next := l.visible()
+	return l.diffWith(l.visible())
+}
+
+// diffWith computes the splice turning the shown IDs into next and records
+// the new state as shown. Unchanged rows at both ends are kept; everything
+// between the first and last changed row is replaced.
+func (l *chatList) diffWith(next []string) listSplice {
 	old := l.shown
 	pre := 0
 	for pre < len(old) && pre < len(next) && old[pre] == next[pre] && !l.dirty(next[pre]) {
@@ -482,7 +504,11 @@ const (
 )
 
 func (l *chatList) inFolder(c model.Chat) bool {
-	switch l.filter {
+	return chatInFolder(c, l.filter, l.folders)
+}
+
+func chatInFolder(c model.Chat, filter string, folders model.ChatFolders) bool {
+	switch filter {
 	case folderAll:
 		return true
 	case folderUnread:
@@ -490,10 +516,10 @@ func (l *chatList) inFolder(c model.Chat) bool {
 	case folderGroups:
 		return c.Kind == model.ChatGroup
 	case folderFavorites:
-		return l.folders.Favorites[c.ID]
+		return folders.Favorites[c.ID]
 	}
-	for _, f := range l.folders.Custom {
-		if l.filter == "list:"+f.ID {
+	for _, f := range folders.Custom {
+		if filter == "list:"+f.ID {
 			return f.Chats[c.ID]
 		}
 	}

@@ -339,21 +339,24 @@ func TestMembersPageSearch(t *testing.T) {
 		}},
 		uiStep{"filtered by number", func(u *ui) bool {
 			page.entry.SetText("+91 98000 50001")
-			page.filter()
+			return true
+		}},
+		uiStep{"number match", func(u *ui) bool {
 			if len(page.shown) != 1 || page.shown[0].Name != "Rajesh Kumar" {
-				failf("number search %v", page.shown)
+				return false
 			}
 			page.entry.SetText("zzz")
-			page.filter()
+			return true
+		}},
+		uiStep{"no match", func(u *ui) bool {
 			if len(page.shown) != 0 || !page.empty.Visible() {
-				failf("no match not shown")
+				return false
 			}
 			page.entry.SetText("")
-			page.filter()
-			if len(page.shown) != 14 || page.empty.Visible() {
-				failf("reset %d", len(page.shown))
-			}
 			return true
+		}},
+		uiStep{"reset", func(u *ui) bool {
+			return len(page.shown) == 14 && !page.empty.Visible()
 		}},
 		uiStep{"rows bound", func(u *ui) bool { return page.boundRows() > 0 }},
 	)...)

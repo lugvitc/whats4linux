@@ -31,8 +31,9 @@ type membersPage struct {
 	all      []model.Member
 	shown    []model.Member
 	self     string
-	rows     map[uintptr]*memberRow
-	rowItems map[uintptr]int // bound row → index into shown
+	rows           map[uintptr]*memberRow
+	rowItems       map[uintptr]int // bound row → index into shown
+	searchDebounce searchDebouncer[[]model.Member]
 }
 
 // newMembersPage builds the members page for ms (sorted by the caller);
@@ -106,6 +107,7 @@ func buildMembersPage(h *Host, avatars *Context, ms []model.Member, selfJID stri
 
 	p.root = gtk.NewBox(gtk.OrientationVertical, 0)
 	p.root.AddCSSClass("members-page")
+	p.root.ConnectDestroy(p.searchDebounce.cancel)
 	p.root.Append(dialogSearch(p.entry))
 	p.root.Append(p.empty)
 	p.root.Append(scroll)
@@ -126,7 +128,7 @@ func (p *membersPage) setMembers(ms []model.Member, self string) {
 		}
 		return view.CompareNames(view.MemberTitle(a, self), view.MemberTitle(b, self))
 	})
-	p.filter()
+	p.filterNow()
 }
 
 // The directory groups numbers and the current user under the # heading.
@@ -142,7 +144,23 @@ func memberLetter(m model.Member, self string) string {
 }
 
 func (p *membersPage) filter() {
-	p.shown = view.FilterMembers(p.all, p.entry.Text())
+	p.searchDebounce.schedule(
+		func() func() []model.Member {
+			all := slices.Clone(p.all)
+			query := p.entry.Text()
+			return func() []model.Member { return view.FilterMembers(all, query) }
+		},
+		p.applyShown,
+	)
+}
+
+func (p *membersPage) filterNow() {
+	p.searchDebounce.cancel()
+	p.applyShown(view.FilterMembers(p.all, p.entry.Text()))
+}
+
+func (p *membersPage) applyShown(shown []model.Member) {
+	p.shown = shown
 	ids := make([]string, len(p.shown))
 	for i := range ids {
 		ids[i] = strconv.Itoa(i)
@@ -226,6 +244,7 @@ func (p *membersPage) pictureChanged(jid string) {
 
 // release forgets every row's avatar job (page popped).
 func (p *membersPage) release() {
+	p.searchDebounce.cancel()
 	for _, r := range p.rows {
 		r.release()
 	}

@@ -201,8 +201,13 @@ func TestSidebarFilters(t *testing.T) {
 	items[3].option.Emit("clicked")
 	check("group")
 	s.search.SetText("alice")
-	check()
+	pumpUntil(t, "search filters out non-matching folder chat", func() bool {
+		return len(s.list.shown) == 0
+	})
 	s.search.SetText("")
+	pumpUntil(t, "search cleared restores folder chat", func() bool {
+		return slices.Equal(s.list.shown, []string{"group"})
+	})
 	s.ShowArchived(true)
 	check("archive")
 	// The chips stay in the inbox page, which the archive drawer covers.

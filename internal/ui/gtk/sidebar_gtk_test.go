@@ -156,17 +156,17 @@ func TestSidebarWidget(t *testing.T) {
 
 	// Live search.
 	s.search.SetText("car")
-	if n := s.ids.NItems(); n != 1 || s.ids.String(0) != "c@s.whatsapp.net" {
-		t.Fatalf("search rows = %d", n)
-	}
+	pumpUntil(t, "search rows", func() bool {
+		return s.ids.NItems() == 1 && s.ids.String(0) == "c@s.whatsapp.net"
+	})
 	s.search.SetText("zzz")
-	if s.body.VisibleChildName() != sidebarEmpty || s.empty.Text() != emptyNoMatches {
-		t.Fatalf("no-match body = %q %q", s.body.VisibleChildName(), s.empty.Text())
-	}
+	pumpUntil(t, "no-match body", func() bool {
+		return s.body.VisibleChildName() == sidebarEmpty && s.empty.Text() == emptyNoMatches
+	})
 	s.search.SetText("")
-	if n := s.ids.NItems(); n != 5 {
-		t.Fatalf("rows after clearing search = %d", n)
-	}
+	pumpUntil(t, "rows after clearing search", func() bool {
+		return s.ids.NItems() == 5
+	})
 
 	// Selecting an unread chat clears it, marks it read and notifies.
 	var opened []model.Chat
