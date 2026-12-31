@@ -19,6 +19,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/lugvitc/whats4linux/internal/desktop"
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/notify"
@@ -33,7 +34,7 @@ var startNativeTray func(*ui) func()
 var setNativeTitleBarTheme func(*gtk.ApplicationWindow, bool)
 
 // AppID is the GApplication identifier (single instance per session).
-const AppID = "net.lugvitc.whats4linux"
+const AppID = desktop.AppID
 
 // appName is the product name used by the window, sidebar and notifications.
 const appName = "Whats4Linux"
@@ -401,6 +402,9 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	u.window = gtk.NewApplicationWindow(app)
 	noTooltipUnderOpeningPopovers() // popover_tooltip.go
 	u.window.SetTitle(appName)
+	if linuxDesktop {
+		u.window.SetIconName(AppID)
+	}
 	u.window.AddCSSClass("main-window")
 	if opts.Screenshot == "" { // screenshots are exactly Width×Height
 		u.window.SetDefaultSize(fitToMonitors(opts.Width, opts.Height, displayMonitors()))
