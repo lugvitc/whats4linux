@@ -68,6 +68,7 @@ func registerCallExtensions() {
 			ctl.updateNotification(*ev.Call)
 		}
 	})
+	registerMissedCalls()
 	registerEventHandler(model.EventCallNotice, "call-notice", func(h *Host, ev model.Event) {
 		if ctl := callCtls[h]; ctl != nil && ev.CallNotice != nil {
 			ctl.notice(*ev.CallNotice)
@@ -205,6 +206,9 @@ type callCtl struct {
 	pausedFor string            // the call that paused media playback
 	activeID  string
 	activeAt  time.Time // when activeID became active (UI clock)
+
+	missed   map[string]callMissedNote // by chat: the shown notifications about missed calls (call_missed.go)
+	missedID string                    // the last missed call
 }
 
 var callCtls = map[*Host]*callCtl{}
@@ -337,6 +341,7 @@ func (ctl *callCtl) reconsider() {
 	if callWindowActive(ctl.h) || !ctl.h.Prefs().CallNotifications {
 		ctl.dropNotices()
 	}
+	ctl.reconsiderMissed()
 	ctl.updateRing()
 	ctl.updateNotification(ctl.call)
 }
@@ -350,6 +355,7 @@ func (ctl *callCtl) reset() {
 	ctl.cancelHold()
 	ctl.withdrawNotification()
 	ctl.dropNotices()
+	ctl.resetMissed()
 	ctl.busy, ctl.busyID, ctl.muteBusy, ctl.muteID, ctl.placing, ctl.handled = false, "", false, "", false, ""
 	ctl.clearPending()
 	ctl.cam = callCamera{}
@@ -629,6 +635,7 @@ func callActionError(b callButton, err error) string {
 func callStartup(h *Host) {
 	ctl := callCtlOf(h)
 	installCallActions(h)
+	installMissedActions(h)
 	h.OnPrefsChanged(func(model.Settings) { ctl.reconsider() })
 	if w := h.Window(); w != nil {
 		w.NotifyProperty("is-active", ctl.reconsider)

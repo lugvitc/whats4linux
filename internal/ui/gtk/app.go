@@ -596,6 +596,7 @@ func (u *ui) build() {
 	u.sidebar.OnSelect = func(chat model.Chat) {
 		chat.Unread = u.sidebar.selectedUnread // the chat view acknowledges these
 		u.withdrawNotification(chat.ID)
+		callsSeen(u.c.host(), chat.ID)
 		if chat.ID != u.chatView.ChatID() {
 			u.panel.closeNow() // panels belong to the chat they were opened for
 		}

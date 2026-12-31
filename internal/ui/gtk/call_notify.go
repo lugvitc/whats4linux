@@ -33,6 +33,9 @@ type callNotice struct {
 	CallID, ChatJID string
 	Join            bool // a voice chat: one joins it
 	Quiet           bool // nothing rings
+
+	Missed   bool   // it is over (call_missed.go)
+	CallBack string // the action that calls ChatJID back, "" for none
 }
 
 // answer is the label of the button that takes the call.
@@ -49,7 +52,9 @@ var (
 		title, body := notifyPrefText(n.Title, n.Body, notifyPrefMarkup()) // the caller's name is theirs
 		gn := gio.NewNotification(title)
 		gn.SetBody(body)
-		if !n.Quiet {
+		if n.Missed {
+			gn.SetCategory(callMissedCat)
+		} else if !n.Quiet {
 			gn.SetCategory(callNotifyCat)
 			gn.SetPriority(gio.NotificationPriorityHigh)
 		}
@@ -57,6 +62,9 @@ var (
 		if n.CallID != "" { // it can be answered here
 			gn.AddButtonWithTarget(n.answer(), "app."+actionCallAnswer, glib.NewVariantString(n.CallID))
 			gn.AddButtonWithTarget(i18n.T("Decline"), "app."+actionCallReject, glib.NewVariantString(n.CallID))
+		}
+		if n.CallBack != "" {
+			gn.AddButtonWithTarget(n.callBackLabel(), "app."+n.CallBack, glib.NewVariantString(n.ChatJID))
 		}
 		app.SendNotification(n.ID, gn)
 	}
