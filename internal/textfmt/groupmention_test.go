@@ -128,3 +128,41 @@ func TestGroupMentionWithAll(t *testing.T) {
 		t.Fatalf("unflagged @all: %q %+v", text, ents)
 	}
 }
+
+func TestHasMentionAllWithGroupMentions(t *testing.T) {
+	for _, in := range []string{
+		"@all and " + groupTok,
+		"Hi @all! " + groupTok,
+		"*@all* " + groupTok,
+		"@all @123@g.us",
+	} {
+		if !HasMentionAll(in) {
+			t.Errorf("missed @all in %q", in)
+		}
+	}
+	for _, in := range []string{
+		groupTok,
+		"@allison " + groupTok,
+		"`@all` " + groupTok,
+		"```@all``` " + groupTok,
+		"https://x.io/@all " + groupTok,
+		"foo@all " + groupTok,
+		"@all_name " + groupTok,
+	} {
+		if HasMentionAll(in) {
+			t.Errorf("false @all in %q with group mention", in)
+		}
+	}
+}
+
+func TestParseBareMentionTrailingUnderscore(t *testing.T) {
+	text, ents := Parse("@1234_", []string{"1234@lid"})
+	want := []Entity{ent(Mention, 0, len("@1234"), "1234@lid")}
+	if text != "@1234_" || !reflect.DeepEqual(ents, want) {
+		t.Fatalf("Parse(@1234_) = %q %+v, want %+v", text, ents, want)
+	}
+	// The group branch keeps rejecting a trailing underscore.
+	if _, ents := Parse("@1234@g.us_", nil); len(ents) != 0 {
+		t.Fatalf("malformed group token parsed: %+v", ents)
+	}
+}

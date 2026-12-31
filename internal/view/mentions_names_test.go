@@ -1,6 +1,7 @@
 package view
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -376,4 +377,241 @@ func TestBubbleRichWithNames(t *testing.T) {
 	if got, _, _ := BubbleRichWithNames(m, names); got != deletedText {
 		t.Fatalf("deleted %q", got)
 	}
+}
+
+func TestLegacyShortGroupMentionEntity(t *testing.T) {
+	const group = "123@g.us"
+	text := "@123@g.us hi"
+	ents := []model.Entity{
+		ent(textfmt.Mention, 0, len("@123"), group),
+		ent(textfmt.Italic, len("@123@g.us "), len("hi")),
+	}
+	names := mnNames(map[string]string{group: "Group Name"})
+
+	got, spans := RichTextWithNames(text, ents, names)
+	if got != "@Group Name hi" || strings.Contains(got, "@g.us") {
+		t.Fatalf("resolved %q", got)
+	}
+	spansEqual(t, spans, []AttrSpan{
+		{Start: 0, End: len("@Group Name"), Mention: group},
+		{Start: len("@Group Name "), End: len("@Group Name hi"), Italic: true},
+	})
+
+	for _, tc := range []struct {
+		name string
+		nf   NameFunc
+		want string
+	}{
+		{"nil names", nil, "@123 hi"},
+		{"unknown name", mnNames(nil), "@123 hi"},
+	} {
+		got, spans = RichTextWithNames(text, ents, tc.nf)
+		if got != tc.want || strings.Contains(got, "@g.us") {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+		spansEqual(t, spans, []AttrSpan{
+			{Start: 0, End: len("@123"), Mention: group},
+			{Start: len("@123 "), End: len("@123 hi"), Italic: true},
+		})
+	}
+}
+
+func TestLegacyShortGroupMentionGuards(t *testing.T) {
+	const group = "123@g.us"
+	names := mnNames(map[string]string{group: "Group", "123@s.whatsapp.net": "User"})
+	for _, tc := range []struct {
+		name     string
+		text     string
+		ents     []model.Entity
+		want     string
+		wantMent string
+		wantMLen int
+	}{
+		{
+			name: "malformed suffix letter", text: "@123@g.usx hi",
+			ents: []model.Entity{ent(textfmt.Mention, 0, 4, group)},
+			want: "@Group@g.usx hi", wantMent: group, wantMLen: len("@Group"),
+		},
+		{
+			name: "malformed suffix underscore", text: "@123@g.us_ hi",
+			ents: []model.Entity{ent(textfmt.Mention, 0, 4, group)},
+			want: "@Group@g.us_ hi", wantMent: group, wantMLen: len("@Group"),
+		},
+		{
+			name: "entity digits mismatch", text: "@456@g.us hi",
+			ents: []model.Entity{ent(textfmt.Mention, 0, 4, group)},
+			want: "@Group@g.us hi", wantMent: group, wantMLen: len("@Group"),
+		},
+		{
+			name: "not a group JID", text: "@123@g.us hi",
+			ents: []model.Entity{ent(textfmt.Mention, 0, 4, "123@s.whatsapp.net")},
+			want: "@User@g.us hi", wantMent: "123@s.whatsapp.net", wantMLen: len("@User"),
+		},
+		{
+			name: "already full token", text: "@123@g.us hi",
+			ents: []model.Entity{ent(textfmt.Mention, 0, len("@123@g.us"), group)},
+			want: "@Group hi", wantMent: group, wantMLen: len("@Group"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, spans := RichTextWithNames(tc.text, tc.ents, names)
+			if got != tc.want {
+				t.Fatalf("text %q, want %q", got, tc.want)
+			}
+			spansEqual(t, spans, []AttrSpan{{Start: 0, End: tc.wantMLen, Mention: tc.wantMent}})
+		})
+	}
+}
+
+func TestGroupMentionSynthesisWithoutEntity(t *testing.T) {
+	const group = "123@g.us"
+	text := "hi @123@g.us and @456 now"
+	ents := []model.Entity{
+		ent(textfmt.Bold, 0, len("hi")),
+		ent(textfmt.Italic, strings.Index(text, "now"), len("now")),
+	}
+	names := mnNames(map[string]string{group: "Group"})
+	m := model.Message{Kind: model.KindText, Text: text, Entities: ents}
+	want := "hi @Group and @456 now"
+	wantSpans := []AttrSpan{
+		{Start: 0, End: len("hi"), Bold: true},
+		{Start: len("hi "), End: len("hi @Group"), Mention: group},
+		{Start: len("hi @Group and @456 "), End: len(want), Italic: true},
+	}
+
+	got, spans, ph := BubbleRichWithNames(m, names)
+	if got != want || ph != 0 || strings.Contains(got, "@g.us") {
+		t.Fatalf("bubble %q ph=%d", got, ph)
+	}
+	spansEqual(t, spans, wantSpans)
+	if direct, directSpans := RichTextWithNames(text, ents, names); direct != want || !reflect.DeepEqual(directSpans, wantSpans) {
+		t.Fatalf("direct %q %+v", direct, directSpans)
+	}
+	m.Kind = model.KindImage
+	if capText, capSpans := CaptionRichWithNames(m, names); capText != want || !reflect.DeepEqual(capSpans, wantSpans) {
+		t.Fatalf("caption %q %+v", capText, capSpans)
+	}
+	m.Kind = model.KindText
+
+	c := model.Chat{Kind: model.ChatGroup, LastSender: "Kavya", LastMessage: text, LastEntities: ents}
+	if pv, _ := PreviewRichWithNames(c, names); pv != "Kavya: "+want || strings.Contains(pv, "@g.us") {
+		t.Fatalf("preview %q", pv)
+	}
+
+	// Without a resolver (or for an unknown group) the digits remain, but the
+	// suffix is still consumed and following entities move with it.
+	for _, nf := range []NameFunc{nil, mnNames(nil)} {
+		got, spans, _ = BubbleRichWithNames(model.Message{Kind: model.KindText, Text: text, Entities: ents}, nf)
+		if wantRaw := "hi @123 and @456 now"; got != wantRaw || strings.Contains(got, "@g.us") {
+			t.Fatalf("fallback %q, want %q", got, wantRaw)
+		}
+		spansEqual(t, spans, []AttrSpan{
+			{Start: 0, End: len("hi"), Bold: true},
+			{Start: len("hi "), End: len("hi @123"), Mention: group},
+			{Start: len("hi @123 and @456 "), End: len("hi @123 and @456 now"), Italic: true},
+		})
+	}
+
+	// The synthesized entity is visible to the message entity builder, and a
+	// legacy short entity is left to the expansion path instead of duplicating.
+	filled := messageEntities(m)
+	mentions := 0
+	for _, e := range filled {
+		if e.Type == textfmt.Mention {
+			mentions++
+			if e.Offset != len("hi ") || e.Length != len("@123@g.us") || e.Data != group {
+				t.Fatalf("synthesized entity %+v", e)
+			}
+		}
+	}
+	if mentions != 1 {
+		t.Fatalf("synthesized mentions = %d, entities %+v", mentions, filled)
+	}
+	short := messageEntities(model.Message{Kind: model.KindText, Text: "@123@g.us hi",
+		Entities: []model.Entity{ent(textfmt.Mention, 0, 4, group)}})
+	mentions = 0
+	for _, e := range short {
+		if e.Type == textfmt.Mention {
+			mentions++
+			if e.Offset != 0 || e.Length != 4 {
+				t.Fatalf("short legacy entity changed: %+v", e)
+			}
+		}
+	}
+	if mentions != 1 {
+		t.Fatalf("short legacy mention duplicated: %+v", short)
+	}
+}
+
+func TestGroupMentionSynthesisRespectsFormatting(t *testing.T) {
+	const group = "123@g.us"
+	names := mnNames(map[string]string{group: "Group"})
+	token := "@123@g.us"
+
+	for _, typ := range []textfmt.EntityType{textfmt.Code, textfmt.Pre} {
+		text := "a " + token + " b"
+		ents := []model.Entity{ent(typ, 2, len(token))}
+		got, spans := RichTextWithNames(text, ents, names)
+		if got != text {
+			t.Errorf("type %d changed text: %q", typ, got)
+		}
+		spansEqual(t, spans, []AttrSpan{{Start: 2, End: 2 + len(token), Mono: true}})
+	}
+
+	link := "https://x.io/" + token
+	text := link + " ok"
+	ents := []model.Entity{ent(textfmt.URL, 0, len(link), link)}
+	got, spans := RichTextWithNames(text, ents, names)
+	if got != text {
+		t.Errorf("existing URL changed text: %q", got)
+	}
+	spansEqual(t, spans, []AttrSpan{{Start: 0, End: len(link), Link: link}})
+
+	m := model.Message{Kind: model.KindText, Text: "see " + link + " ok"}
+	got, spans, _ = BubbleRichWithNames(m, names)
+	if got != m.Text {
+		t.Fatalf("discovered URL changed text: %q", got)
+	}
+	spansEqual(t, spans, []AttrSpan{{Start: len("see "), End: len("see ") + len(link), Link: link}})
+
+	c := model.Chat{LastMessage: m.Text}
+	if pv, _ := PreviewRichWithNames(c, names); pv != m.Text {
+		t.Errorf("preview transformed URL token: %q", pv)
+	}
+
+	// Formatting around a missing mention is kept and combines with it.
+	text = token + " hi"
+	got, spans = RichTextWithNames(text, []model.Entity{ent(textfmt.Bold, 0, len(token))}, names)
+	if got != "@Group hi" {
+		t.Fatalf("bold mention %q", got)
+	}
+	spansEqual(t, spans, []AttrSpan{{Start: 0, End: len("@Group"), Bold: true, Mention: group}})
+}
+
+func TestGroupMentionSynthesisBoundaries(t *testing.T) {
+	const group = "123@g.us"
+	names := mnNames(map[string]string{group: "Group"})
+	for _, text := range []string{
+		"x@123@g.us",
+		"1@123@g.us",
+		"@123@g.usx",
+		"@123@g.us2",
+		"@123@g.us_",
+		"@x@g.us",
+		"@123:5@g.us",
+	} {
+		got, spans := RichTextWithNames(text, nil, names)
+		if got != text || len(spans) != 0 {
+			t.Errorf("%q: got %q spans %+v", text, got, spans)
+		}
+	}
+	text := "@1@g.us and @2@g.us"
+	got, spans := RichTextWithNames(text, nil, mnNames(map[string]string{"1@g.us": "One", "2@g.us": "Two"}))
+	if got != "@One and @Two" {
+		t.Fatalf("multiple tokens %q", got)
+	}
+	spansEqual(t, spans, []AttrSpan{
+		{Start: 0, End: len("@One"), Mention: "1@g.us"},
+		{Start: len("@One and "), End: len("@One and @Two"), Mention: "2@g.us"},
+	})
 }

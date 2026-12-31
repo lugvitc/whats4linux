@@ -90,9 +90,10 @@ func HasMentionAll(markup string) bool {
 	if !strings.Contains(markup, "@all") {
 		return false
 	}
-	_, entities := ParseWithAll(markup, nil, true)
+	text, entities := ParseWithAll(markup, nil, true)
 	for _, e := range entities {
-		if e.Type == Mention {
+		if e.Type == Mention && e.Data == "" && e.Offset+e.Length <= len(text) &&
+			text[e.Offset:e.Offset+e.Length] == "@all" {
 			return true
 		}
 	}
@@ -449,11 +450,13 @@ func (p *parser) mention(i, hi int) (int, string) {
 	// A group mention is the full "@<digits>@g.us" token, suffix included.
 	// It is recognized even without mentions metadata (the raw text still
 	// formats) and wins over a bare mention with the same digits.
-	if end := j + len("@g.us"); end <= hi && strings.HasPrefix(p.src[j:end], "@g.us") && tokenEnd(p.src, end, hi) {
+	if end := j + len("@g.us"); end <= hi && strings.HasPrefix(p.src[j:end], "@g.us") && groupTokenEnd(p.src, end, hi) {
 		return end, p.src[i+1:j] + "@g.us"
 	}
-	if !tokenEnd(p.src, j, hi) {
-		return 0, ""
+	if j < len(p.src) {
+		if next, _ := utf8.DecodeRuneInString(p.src[j:]); unicode.IsLetter(next) || unicode.IsDigit(next) {
+			return 0, ""
+		}
 	}
 	jid, ok := p.mentions[p.src[i+1:j]]
 	if !ok {
@@ -462,10 +465,10 @@ func (p *parser) mention(i, hi int) (int, string) {
 	return j, jid
 }
 
-// tokenEnd reports whether a mention token may end at end before hi: the
-// next rune must not continue the word (letter, digit or underscore), unless
-// end is the span boundary (the closing markup marker follows).
-func tokenEnd(src string, end, hi int) bool {
+// groupTokenEnd reports whether a group mention token may end at end before
+// hi: the next rune must not continue the word (letter, digit or underscore),
+// unless end is the span boundary (the closing markup marker follows).
+func groupTokenEnd(src string, end, hi int) bool {
 	if end >= hi || end >= len(src) {
 		return true
 	}
