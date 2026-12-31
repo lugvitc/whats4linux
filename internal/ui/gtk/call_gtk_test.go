@@ -533,6 +533,11 @@ func TestRingStopsOnStateChange(t *testing.T) {
 			// Answering silences at once; the answer fails: ringing resumes.
 			b.setErr("answer", errors.New("boom"))
 			callTestOverlay(u).answer.Emit("clicked")
+			if !s.ringing || ctl.busy {
+				failf("a click right after c2 took the place of c1 was not ignored")
+			}
+			s.now = s.now.Add(callSettle)
+			callTestOverlay(u).answer.Emit("clicked")
 			if s.ringing || !ctl.busy || callTestOverlay(u).answer.Sensitive() {
 				failf("answer did not silence or lock: ringing %v busy %v", s.ringing, ctl.busy)
 			}
@@ -574,6 +579,7 @@ func TestRingStopsOnStateChange(t *testing.T) {
 				return false
 			}
 			b.setErr("answer", nil)
+			s.now = s.now.Add(callSettle)
 			callTestOverlay(u).answer.Emit("clicked")
 			return true
 		}},
