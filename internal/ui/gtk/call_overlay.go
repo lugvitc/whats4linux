@@ -214,7 +214,7 @@ func (o *callOverlay) build() {
 	o.root.ConnectUnmap(func() {
 		o.stopTimer()
 		o.stopVideoTimer()
-		o.voices.stop()
+		o.voices.update()
 	})
 	setAccessibleLabel(o.root, i18n.T("Call"))
 }
