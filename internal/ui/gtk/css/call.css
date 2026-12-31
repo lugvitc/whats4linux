@@ -463,3 +463,49 @@ button.call-device.active {
 button.call-device.active .call-device-check {
   opacity: 1;
 }
+
+/* ---------- the window of a video call (call_window.go) ---------- */
+
+/* It is dark in both themes, like the tiles: the window has .dark. */
+.call-window-content {
+  padding: 8px;
+}
+
+.call-window-name {
+  font-size: 13px;
+  color: @dark_text;
+}
+
+.call-window-more {
+  margin: 4px;
+  padding: 2px 10px;
+  border-radius: 9999px;
+  background-color: rgba(0, 0, 0, 0.7);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.call-window-status {
+  margin-top: 6px;
+  font-size: 13px;
+  color: @dark_text;
+}
+
+.call-window-own {
+  font-size: 12px;
+  color: @secondary_dark;
+}
+
+.call-window-buttons {
+  margin: 8px 0 4px 0;
+}
+
+window.call-window button.call-button {
+  min-width: 40px;
+  min-height: 32px;
+}
+
+window.call-window button.call-button.call-hangup {
+  padding: 4px 20px;
+}

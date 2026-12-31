@@ -158,7 +158,7 @@ func (o *callOverlay) build() {
 	o.root.Append(lines)
 	o.extras = newCallExtras(o.h)
 	o.root.Append(o.extras.lines)
-	o.root.Append(o.extras.actions)
+	o.root.Append(newCallGiveWay(o.extras.actions))
 
 	// Two halves side by side, one under the other in a card too narrow for
 	// that (150 % text in a small window).
@@ -435,7 +435,7 @@ func (o *callOverlay) stopTimer() {
 // there is none.
 func (o *callOverlay) updateVideoView(c model.Call) {
 	o.people.show(c)
-	if !callHasVideo(c) || callVideoService(o.h) == nil || c.Group != nil {
+	if !callHasVideo(c) || callVideoService(o.h) == nil || c.Group != nil || callInWindow(o.h, c) {
 		o.videoBox.SetVisible(false)
 		o.updateVideoTimer() // a group call has pictures of its own
 		o.stopVideoWait()
@@ -459,6 +459,9 @@ func (o *callOverlay) updateVideoView(c model.Call) {
 // keeps the wait for the first one.
 func (o *callOverlay) updateVideoHint() {
 	c := o.call
+	if callInWindow(o.h, c) {
+		return // the window says it
+	}
 	waiting := c.VideoActive && !c.VideoError && !o.hasFrame && c.State == model.CallStateActive
 	switch {
 	case !waiting:
@@ -496,7 +499,7 @@ func (o *callOverlay) stopVideoWait() {
 // other camera is on, and the card can be seen.
 func (o *callOverlay) videoWanted() bool {
 	c := o.call
-	return callVideoService(o.h) != nil && callHasVideo(c) && c.VideoActive && o.root.Mapped() &&
+	return callVideoService(o.h) != nil && callHasVideo(c) && c.VideoActive && o.root.Mapped() && !callInWindow(o.h, c) &&
 		!pageCovers(o.h, o.root) && !windowSuspended(o.h)
 }
 

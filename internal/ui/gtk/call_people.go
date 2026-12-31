@@ -98,7 +98,7 @@ func (p *callPeople) show(c model.Call) {
 	p.root.SetVisible(true)
 	p.fill()
 	var ids []string
-	if callHasVideo(c) && callGroupService(p.h) != nil {
+	if callHasVideo(c) && callGroupService(p.h) != nil && !callInWindow(p.h, c) {
 		prev := make([]string, len(p.tiles))
 		for i, t := range p.tiles {
 			prev[i] = t.id
@@ -173,7 +173,7 @@ func (p *callPeople) showTiles(ids []string) {
 	for i, id := range ids {
 		person := p.group.People[slices.IndexFunc(p.group.People, func(c model.CallPerson) bool { return c.ID == id })]
 		if i == len(p.tiles) { // those that stay come first (callTileIDs)
-			t := newCallTile(p.h, id)
+			t := newCallTile(p.h, id, callTileAvatar)
 			p.tiles = append(p.tiles, t)
 			p.tileBox.Append(t.root)
 		}
@@ -207,11 +207,11 @@ type callTile struct {
 	broken bool // their pictures cannot be shown
 }
 
-func newCallTile(h *Host, id string) *callTile {
+func newCallTile(h *Host, id string, avatar int) *callTile {
 	t := &callTile{id: id, root: gtk.NewOverlay(), pic: gtk.NewPicture(), name: gtk.NewLabel("")}
 	t.root.AddCSSClass("call-tile")
 	t.root.SetOverflow(gtk.OverflowHidden) // round corners
-	t.avatar = NewAvatar(h.Context(), "", "", callTileAvatar)
+	t.avatar = NewAvatar(h.Context(), "", "", avatar)
 	face := gtk.BaseWidget(t.avatar.Root)
 	face.SetHAlign(gtk.AlignCenter)
 	face.SetVAlign(gtk.AlignCenter)
