@@ -32,6 +32,14 @@ const (
 	readRetry = 5 * time.Second
 	// maxNames bounds the remembered display names (cleared when full).
 	maxNames = 4096
+	// nameRetryBase and nameRetryMax bound retries of display-name lookups
+	// that failed transiently: failure delays double from base up to max.
+	nameRetryBase = time.Second
+	nameRetryMax  = 30 * time.Second
+	// nameAutoRetries bounds automatic timer retries after a transient
+	// lookup failure. After they are spent, a later render may try again
+	// once the backoff has elapsed, without polling on every render.
+	nameAutoRetries = 3
 	// maxJumpPages bounds the older pages JumpToMessage loads.
 	maxJumpPages = 20
 	// jumpPagesBeforeWindow is how many older pages a jump loads before it
@@ -112,9 +120,10 @@ type chatController struct {
 	// sender names seen in messages. Kept across chats.
 	contactNames map[string]string
 	senderNames  map[string]string
-	looked       map[string]bool // contact lookups started
-	namesGen     uint64          // bumped when looked-up names arrived (BubbleBinding.Names)
-	namesPosted  bool            // a coalesced names restyle is queued (gotName)
+	looked       map[string]bool       // contact lookups started/settled
+	nameRetries  map[string]*nameRetry // retry state for transient lookup failures
+	namesGen     uint64                // bumped when looked-up names arrived (BubbleBinding.Names)
+	namesPosted  bool                  // a coalesced names restyle is queued (gotName)
 
 	// Read receipts: incoming messages not yet acknowledged, those seen and
 	// waiting for the batch, those already sent, and the batch and retry
@@ -161,6 +170,15 @@ type selfID struct {
 	jid     string
 }
 
+// nameRetry is the backoff state of a JID whose name lookup failed
+// transiently. Main thread only.
+type nameRetry struct {
+	failures int       // transient failures in this burst
+	next     time.Time // earliest render-driven retry; zero when due
+	autoLeft int       // automatic timer retries left in this burst
+	stop     func()    // pending retry timer
+}
+
 func newChatController(c *Context, s chatSurface) *chatController {
 	return &chatController{c: c, s: s}
 }
@@ -183,6 +201,7 @@ func (k *chatController) close() {
 	k.typing.Reset(false)
 	k.typingChanged()
 	k.contactNames, k.senderNames, k.looked = nil, nil, nil
+	k.dropNameRetries()
 	k.selfJID.Store(nil)
 	k.selfAsked.Store(false)
 	k.s.setRows(nil, updInPlace)
@@ -793,7 +812,9 @@ func (k *chatController) typingName(chatID, jid string) string {
 }
 
 // lookup starts one background name lookup per JID. Group JIDs try the
-// group namer, then group details, then the contact namer.
+// group namer, then group details, then the contact namer. Definitive
+// outcomes are remembered; transient failures are retried with bounded
+// backoff instead of leaving the fallback name for the whole session.
 func (k *chatController) lookup(jid string) {
 	group := isGroupJID(jid)
 	var gn model.GroupNamer
@@ -812,90 +833,228 @@ func (k *chatController) lookup(jid string) {
 			return
 		}
 	}
-	if k.looked[jid] {
+	c := k.c
+	ctx := c.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil || k.looked[jid] {
 		return
+	}
+	if r := k.nameRetries[jid]; r != nil {
+		if !r.next.IsZero() && k.now().Before(r.next) {
+			return // backoff: a render alone does not retry yet
+		}
+		if r.stop != nil {
+			r.stop()
+			r.stop = nil
+		}
+		r.next = time.Time{}
 	}
 	if k.looked == nil || len(k.looked) >= maxNames {
 		k.looked = make(map[string]bool)
 	}
 	k.looked[jid] = true
-	c, sess := k.c, k.session.Load()
-	ctx := c.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	sess := k.session.Load()
 	go func() {
-		name, ok := resolveMentionName(ctx, jid, group, gn, gs, cn)
-		if !ok {
-			return
-		}
+		name, outcome := resolveMentionName(ctx, jid, group, gn, gs, cn)
 		c.Post(func() {
 			if sess == k.session.Load() { // else the account changed
-				k.gotName(jid, name)
+				k.lookupDone(jid, name, outcome)
 			}
 		})
 	}()
 }
 
+// lookupDone applies one completed name lookup on the main thread.
+func (k *chatController) lookupDone(jid, name string, outcome mentionNameOutcome) {
+	switch outcome {
+	case mentionNameFound:
+		k.dropNameRetry(jid)
+		k.gotName(jid, name)
+	case mentionNameMissing:
+		k.dropNameRetry(jid)
+		// looked stays set: the backends definitively know no display name.
+	case mentionNameTransient:
+		delete(k.looked, jid)
+		k.retryNameLookup(jid)
+	case mentionNameCanceled:
+		// The context ended (logout/shutdown): no retry.
+	}
+}
+
+// dropNameRetry forgets a JID's retry state and cancels its timer.
+func (k *chatController) dropNameRetry(jid string) {
+	r := k.nameRetries[jid]
+	if r == nil {
+		return
+	}
+	if r.stop != nil {
+		r.stop()
+	}
+	delete(k.nameRetries, jid)
+}
+
+// dropNameRetries cancels every pending retry timer and forgets retry state.
+func (k *chatController) dropNameRetries() {
+	for _, r := range k.nameRetries {
+		if r.stop != nil {
+			r.stop()
+		}
+	}
+	k.nameRetries = nil
+}
+
+// retryNameLookup schedules a transiently failed lookup after a doubling
+// backoff. Automatic timer retries are bounded; after that a later render
+// may trigger the next attempt once the capped backoff has elapsed.
+func (k *chatController) retryNameLookup(jid string) {
+	if k.nameRetries == nil || len(k.nameRetries) >= maxNames {
+		k.dropNameRetries()
+		k.nameRetries = make(map[string]*nameRetry)
+	}
+	r := k.nameRetries[jid]
+	if r == nil {
+		r = &nameRetry{autoLeft: nameAutoRetries}
+		k.nameRetries[jid] = r
+	}
+	if r.stop != nil {
+		r.stop()
+		r.stop = nil
+	}
+	r.failures++
+	delay := nameRetryDelay(r.failures)
+	r.next = k.now().Add(delay)
+	if r.autoLeft > 0 {
+		r.autoLeft--
+		r.stop = k.schedule(delay, func() {
+			if k.nameRetries[jid] != r {
+				return
+			}
+			r.stop = nil
+			r.next = time.Time{} // timer fired: due regardless of test clock
+			k.lookup(jid)
+		})
+	}
+}
+
+// nameRetryDelay returns the backoff after failures transient failures.
+func nameRetryDelay(failures int) time.Duration {
+	d := nameRetryBase
+	for i := 1; i < failures && d < nameRetryMax; i++ {
+		d *= 2
+	}
+	if d > nameRetryMax {
+		d = nameRetryMax
+	}
+	return d
+}
+
+// mentionNameOutcome classifies one completed lookup so the controller can
+// remember definitive outcomes and retry transient failures only.
+type mentionNameOutcome uint8
+
+const (
+	// mentionNameMissing is a definitive answer: every available backend
+	// succeeded without returning a usable display name.
+	mentionNameMissing mentionNameOutcome = iota
+	// mentionNameFound is a usable display name.
+	mentionNameFound
+	// mentionNameTransient is a non-context failure (or provider timeout)
+	// that may succeed later.
+	mentionNameTransient
+	// mentionNameCanceled means the lookup context ended.
+	mentionNameCanceled
+)
+
 // resolveMentionName resolves one mentioned JID off the main thread,
-// stopping the fallback chain when the context is cancelled.
-func resolveMentionName(ctx context.Context, jid string, group bool, gn model.GroupNamer, gs model.GroupService, cn model.ContactNamer) (string, bool) {
+// stopping the fallback chain when the context is cancelled or a provider
+// times out. A timeout while our context is live is retryable.
+func resolveMentionName(ctx context.Context, jid string, group bool, gn model.GroupNamer, gs model.GroupService, cn model.ContactNamer) (string, mentionNameOutcome) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if ctx.Err() != nil {
-		return "", false
+		return "", mentionNameCanceled
 	}
 	valid := func(raw string) (string, bool) {
 		name := strings.TrimSpace(raw)
 		return name, validMentionName(jid, name)
+	}
+	transient := false
+	// contextStop classifies a provider error that must stop the chain. A
+	// provider deadline while our own context is live is retryable.
+	contextStop := func(err error) (mentionNameOutcome, bool) {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			return mentionNameCanceled, true
+		}
+		if isCtxErr(ctx, err) {
+			return mentionNameTransient, true
+		}
+		return mentionNameMissing, false
 	}
 	if group {
 		if gn != nil {
 			raw, err := gn.GroupName(ctx, jid)
 			if err == nil {
 				if name, ok := valid(raw); ok {
-					return name, true
+					return name, mentionNameFound
 				}
-			} else if isCtxErr(ctx, err) {
-				return "", false
+			} else if outcome, stop := contextStop(err); stop {
+				return "", outcome
+			} else {
+				transient = true
 			}
 			if ctx.Err() != nil {
-				return "", false
+				return "", mentionNameCanceled
 			}
 		}
 		if gs != nil {
 			info, err := gs.GroupDetails(ctx, jid)
 			if err == nil {
 				if name, ok := valid(info.Name); ok {
-					return name, true
+					return name, mentionNameFound
 				}
-			} else if isCtxErr(ctx, err) {
-				return "", false
+			} else if outcome, stop := contextStop(err); stop {
+				return "", outcome
+			} else {
+				transient = true
 			}
 			if ctx.Err() != nil {
-				return "", false
+				return "", mentionNameCanceled
 			}
 		}
 		if cn != nil {
 			raw, err := cn.ContactName(ctx, jid)
 			if err == nil {
 				if name, ok := valid(raw); ok {
-					return name, true
+					return name, mentionNameFound
 				}
+			} else if outcome, stop := contextStop(err); stop {
+				return "", outcome
+			} else {
+				transient = true
 			}
 		}
-		return "", false
-	}
-	if cn != nil {
+	} else if cn != nil {
 		raw, err := cn.ContactName(ctx, jid)
 		if err == nil {
 			if name, ok := valid(raw); ok {
-				return name, true
+				return name, mentionNameFound
 			}
+		} else if outcome, stop := contextStop(err); stop {
+			return "", outcome
+		} else {
+			transient = true
 		}
 	}
-	return "", false
+	if ctx.Err() != nil {
+		return "", mentionNameCanceled
+	}
+	if transient {
+		return "", mentionNameTransient
+	}
+	return "", mentionNameMissing
 }
 
 func isCtxErr(ctx context.Context, err error) bool {

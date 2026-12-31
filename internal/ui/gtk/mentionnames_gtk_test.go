@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -351,6 +352,114 @@ func TestLocalGroupMentionNameImmediateGTK(t *testing.T) {
 			}
 			if cs := b.callsFor(local); len(cs) != 0 {
 				failf("local group lookup calls after open = %v", mentionCallOps(cs))
+			}
+			return true
+		}},
+	)...)
+}
+
+// A transient GroupName failure is not permanently marked as looked: the
+// fallback stays visible, extra renders during the backoff do not start
+// duplicate lookups, and the scheduled retry applies the resolved name to
+// both the preview and the open bubble.
+func TestGroupMentionNameRetriesAfterTransientFailure(t *testing.T) {
+	isolateExtensions(t)
+	const (
+		group   = "grp@g.us"
+		target  = "120363025550051111@g.us"
+		mention = "@120363025550051111 hello"
+	)
+	b := newMentionGTKBackend()
+	var groupCalls atomic.Int32
+	b.setGroupName(func(_ context.Context, jid string) (string, error) {
+		if jid != target {
+			return "", nil
+		}
+		if groupCalls.Add(1) == 1 {
+			return "", errors.New("temporary group lookup failure")
+		}
+		return "Retry Group", nil
+	})
+	b.mmu.Lock()
+	b.groupDetailsFn = func(_ context.Context, jid string) (model.GroupInfo, error) {
+		if jid == target {
+			return model.GroupInfo{JID: jid}, nil // clean unknown: transient only from GroupName
+		}
+		return model.GroupInfo{JID: jid, Name: "Details Group", SelfIsMember: true}, nil
+	}
+	b.mmu.Unlock()
+	ents := []model.Entity{{Type: textfmt.Mention, Offset: 0, Length: len("@120363025550051111"), Data: target}}
+	for i := range b.chats {
+		if b.chats[i].ID == group {
+			b.chats[i].LastMessage, b.chats[i].LastSender, b.chats[i].LastEntities = mention, "Kavya", ents
+		}
+	}
+	b.msgs[group] = []model.Message{{
+		ID: "mention-retry", ChatID: group, SenderID: "alice@s.whatsapp.net", SenderName: "Alice",
+		Kind: model.KindText, Text: mention, Entities: ents, At: extT0, Status: model.StatusRead,
+	}}
+
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"first lookup fails transiently", func(u *ui) bool {
+			if b.countCall("group", target) < 1 {
+				return false
+			}
+			if b.countCall("details", target) < 1 {
+				return false
+			}
+			if b.countCall("contact", target) < 1 {
+				return false
+			}
+			if got := mentionPreview(u, group); got != "Kavya: @120363025550051111 hello" {
+				if got == "" {
+					return false
+				}
+				failf("preview after transient failure = %q", got)
+				return true
+			}
+			// Renders during the backoff reuse the pending retry rather than
+			// launching duplicate lookups.
+			for range 5 {
+				u.sidebar.namesChanged()
+			}
+			if n := b.countCall("group", target); n != 1 {
+				failf("group lookups during backoff = %d, want 1", n)
+				return true
+			}
+			return true
+		}},
+		uiStep{"scheduled retry resolves preview", func(u *ui) bool {
+			if got := mentionPreview(u, group); got != "Kavya: @Retry Group hello" {
+				return false
+			}
+			if n := b.countCall("group", target); n != 2 {
+				failf("group lookups after retry = %d, want 2", n)
+				return true
+			}
+			if n := b.countCall("details", target); n != 1 {
+				failf("details lookups after retry = %d, want 1", n)
+				return true
+			}
+			if n := b.countCall("contact", target); n != 1 {
+				failf("contact lookups after retry = %d, want 1", n)
+				return true
+			}
+			return true
+		}},
+		uiStep{"select " + group, func(u *ui) bool { u.sidebar.Select(group); return true }},
+		uiStep{"bubble bound", func(u *ui) bool { return u.chatView.bound["m_mention-retry"] != nil }},
+		uiStep{"bubble uses retried name without another lookup", func(u *ui) bool {
+			if got := mentionBubble(u, "m_mention-retry"); got != "@Retry Group hello" {
+				if got == "" {
+					return false
+				}
+				failf("bubble after retry = %q", got)
+				return true
+			}
+			if n := b.countCall("group", target); n != 2 {
+				failf("group lookups after opening = %d, want 2", n)
+				return true
 			}
 			return true
 		}},

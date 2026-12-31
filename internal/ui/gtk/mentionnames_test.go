@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -171,9 +172,9 @@ func TestResolveMentionNameChain(t *testing.T) {
 			return model.GroupInfo{Name: "Details"}, nil
 		})
 		b.setContactName(func(context.Context, string) (string, error) { return "Alice", nil })
-		name, ok := resolveMentionName(context.Background(), group, true, b, b, b)
-		if !ok || name != "Family" {
-			t.Fatalf("resolved %q %v", name, ok)
+		name, outcome := resolveMentionName(context.Background(), group, true, b, b, b)
+		if outcome != mentionNameFound || name != "Family" {
+			t.Fatalf("resolved %q %v", name, outcome)
 		}
 		if got := b.callList(); !slices.Equal(got, []string{"group " + group}) {
 			t.Fatalf("calls %v", got)
@@ -187,9 +188,9 @@ func TestResolveMentionNameChain(t *testing.T) {
 			return model.GroupInfo{Name: "Details"}, nil
 		})
 		b.setContactName(func(context.Context, string) (string, error) { return "Alice", nil })
-		name, ok := resolveMentionName(context.Background(), group, true, b, b, b)
-		if !ok || name != "Details" {
-			t.Fatalf("resolved %q %v", name, ok)
+		name, outcome := resolveMentionName(context.Background(), group, true, b, b, b)
+		if outcome != mentionNameFound || name != "Details" {
+			t.Fatalf("resolved %q %v", name, outcome)
 		}
 		want := []string{"group " + group, "details " + group}
 		if got := b.callList(); !slices.Equal(got, want) {
@@ -204,9 +205,9 @@ func TestResolveMentionNameChain(t *testing.T) {
 			return model.GroupInfo{Name: "12345"}, nil
 		})
 		b.setContactName(func(context.Context, string) (string, error) { return "Fallback Group", nil })
-		name, ok := resolveMentionName(context.Background(), group, true, b, b, b)
-		if !ok || name != "Fallback Group" {
-			t.Fatalf("resolved %q %v", name, ok)
+		name, outcome := resolveMentionName(context.Background(), group, true, b, b, b)
+		if outcome != mentionNameFound || name != "Fallback Group" {
+			t.Fatalf("resolved %q %v", name, outcome)
 		}
 		want := []string{"group " + group, "details " + group, "contact " + group}
 		if got := b.callList(); !slices.Equal(got, want) {
@@ -221,9 +222,9 @@ func TestResolveMentionNameChain(t *testing.T) {
 			return model.GroupInfo{}, errors.New("not found")
 		})
 		b.setContactName(func(context.Context, string) (string, error) { return "Name@g.us", nil })
-		name, ok := resolveMentionName(context.Background(), group, true, b, b, b)
-		if ok || name != "" {
-			t.Fatalf("resolved %q %v", name, ok)
+		name, outcome := resolveMentionName(context.Background(), group, true, b, b, b)
+		if outcome != mentionNameTransient || name != "" {
+			t.Fatalf("resolved %q %v, want transient", name, outcome)
 		}
 		if got := len(b.callList()); got != 3 {
 			t.Fatalf("calls %v", b.callList())
@@ -237,9 +238,9 @@ func TestResolveMentionNameChain(t *testing.T) {
 			return model.GroupInfo{Name: "Details"}, nil
 		})
 		b.setContactName(func(context.Context, string) (string, error) { return "Alice", nil })
-		name, ok := resolveMentionName(context.Background(), group, true, b, b, b)
-		if ok || name != "" {
-			t.Fatalf("resolved %q %v", name, ok)
+		name, outcome := resolveMentionName(context.Background(), group, true, b, b, b)
+		if outcome != mentionNameCanceled || name != "" {
+			t.Fatalf("resolved %q %v, want canceled", name, outcome)
 		}
 		if got := b.callList(); !slices.Equal(got, []string{"group " + group}) {
 			t.Fatalf("calls %v", got)
@@ -253,9 +254,9 @@ func TestResolveMentionNameChain(t *testing.T) {
 			return model.GroupInfo{}, fmt.Errorf("lookup: %w", context.DeadlineExceeded)
 		})
 		b.setContactName(func(context.Context, string) (string, error) { return "Alice", nil })
-		name, ok := resolveMentionName(context.Background(), group, true, b, b, b)
-		if ok || name != "" {
-			t.Fatalf("resolved %q %v", name, ok)
+		name, outcome := resolveMentionName(context.Background(), group, true, b, b, b)
+		if outcome != mentionNameTransient || name != "" {
+			t.Fatalf("resolved %q %v, want transient", name, outcome)
 		}
 		want := []string{"group " + group, "details " + group}
 		if got := b.callList(); !slices.Equal(got, want) {
@@ -272,12 +273,28 @@ func TestResolveMentionNameChain(t *testing.T) {
 			return model.GroupInfo{Name: "Family"}, nil
 		})
 		b.setContactName(func(context.Context, string) (string, error) { return "Family", nil })
-		name, ok := resolveMentionName(ctx, group, true, b, b, b)
-		if ok || name != "" {
-			t.Fatalf("resolved %q %v", name, ok)
+		name, outcome := resolveMentionName(ctx, group, true, b, b, b)
+		if outcome != mentionNameCanceled || name != "" {
+			t.Fatalf("resolved %q %v, want canceled", name, outcome)
 		}
 		if got := b.callList(); len(got) != 0 {
 			t.Fatalf("calls %v", got)
+		}
+	})
+
+	t.Run("clean unknown is definitive missing", func(t *testing.T) {
+		b := &mentionBackend{}
+		b.setGroupName(func(context.Context, string) (string, error) { return "", nil })
+		b.setGroupDetails(func(context.Context, string) (model.GroupInfo, error) {
+			return model.GroupInfo{}, nil
+		})
+		b.setContactName(func(context.Context, string) (string, error) { return "", nil })
+		name, outcome := resolveMentionName(context.Background(), group, true, b, b, b)
+		if outcome != mentionNameMissing || name != "" {
+			t.Fatalf("resolved %q %v, want definitive missing", name, outcome)
+		}
+		if got := len(b.callList()); got != 3 {
+			t.Fatalf("calls %v", b.callList())
 		}
 	})
 
@@ -288,14 +305,195 @@ func TestResolveMentionNameChain(t *testing.T) {
 			return model.GroupInfo{Name: "Group Details"}, nil
 		})
 		b.setContactName(func(context.Context, string) (string, error) { return "Alice", nil })
-		name, ok := resolveMentionName(context.Background(), direct, false, b, b, b)
-		if !ok || name != "Alice" {
-			t.Fatalf("resolved %q %v", name, ok)
+		name, outcome := resolveMentionName(context.Background(), direct, false, b, b, b)
+		if outcome != mentionNameFound || name != "Alice" {
+			t.Fatalf("resolved %q %v", name, outcome)
 		}
 		if got := b.callList(); !slices.Equal(got, []string{"contact " + direct}) {
 			t.Fatalf("calls %v", got)
 		}
 	})
+}
+
+func TestControllerNameLookupTransientRetries(t *testing.T) {
+	const jid = "919800000010@s.whatsapp.net"
+	b := &mentionBackend{}
+	var calls atomic.Int32
+	b.setContactName(func(context.Context, string) (string, error) {
+		if calls.Add(1) == 1 {
+			return "", errors.New("offline")
+		}
+		return "Alice", nil
+	})
+	h, _, ft := newMentionTimerHarness(t, b)
+
+	if name, ok := h.k.nameOf(jid); ok || name != "" {
+		t.Fatalf("resolved before lookup: %q %v", name, ok)
+	}
+	h.pump(1) // transient failure outcome
+	if h.k.looked[jid] {
+		t.Fatal("transient failure left the lookup permanently marked")
+	}
+	r := h.k.nameRetries[jid]
+	if r == nil || r.failures != 1 {
+		t.Fatalf("retry state = %+v", r)
+	}
+	if live := ft.live(); len(live) != 1 || live[0].d != nameRetryBase {
+		t.Fatalf("timers = %+v, want one %v retry", live, nameRetryBase)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("lookups after failure = %d, want 1", got)
+	}
+	// Renders during the backoff do not start another lookup.
+	h.k.nameOf(jid)
+	h.k.nameOf(jid)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("lookups during backoff = %d, want 1", got)
+	}
+	// The scheduled retry succeeds and applies the resolved name.
+	ft.fire()
+	h.pump(1) // found outcome
+	h.pump(1) // restyle
+	if name, ok := h.k.nameOf(jid); !ok || name != "Alice" {
+		t.Fatalf("resolved after retry = %q %v", name, ok)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("lookups after retry = %d, want 2", got)
+	}
+	if h.s.renames != 1 {
+		t.Fatalf("restyles = %d, want 1", h.s.renames)
+	}
+	if len(h.k.nameRetries) != 0 || len(ft.live()) != 0 {
+		t.Fatalf("retry state/timer left after success: %d %d", len(h.k.nameRetries), len(ft.live()))
+	}
+}
+
+func TestControllerNameLookupRenderAfterBackoffRetries(t *testing.T) {
+	const jid = "919800000011@s.whatsapp.net"
+	b := &mentionBackend{}
+	var calls atomic.Int32
+	b.setContactName(func(context.Context, string) (string, error) {
+		if calls.Add(1) == 1 {
+			return "", errors.New("offline")
+		}
+		return "Bob", nil
+	})
+	h, _, ft := newMentionTimerHarness(t, b)
+
+	h.k.nameOf(jid)
+	h.pump(1) // transient failure outcome
+	// A later render after the backoff deadline retries and cancels the
+	// pending timer instead of waiting for it or spawning another lookup.
+	h.now = h.now.Add(nameRetryBase)
+	h.k.nameOf(jid)
+	if live := ft.live(); len(live) != 0 {
+		t.Fatalf("timer still armed after render retry: %+v", live)
+	}
+	h.pump(1) // found outcome
+	h.pump(1) // restyle
+	if name, ok := h.k.nameOf(jid); !ok || name != "Bob" {
+		t.Fatalf("resolved = %q %v", name, ok)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("lookups = %d, want 2", got)
+	}
+}
+
+func TestControllerNameLookupDefinitiveMissNoRetry(t *testing.T) {
+	const jid = "919800000012@s.whatsapp.net"
+	b := &mentionBackend{}
+	h, _, ft := newMentionTimerHarness(t, b)
+
+	h.k.nameOf(jid)
+	h.pump(1) // definitive missing outcome
+	if !h.k.looked[jid] {
+		t.Fatal("definitive miss was not remembered")
+	}
+	if len(h.k.nameRetries) != 0 || len(ft.live()) != 0 {
+		t.Fatalf("definitive miss scheduled retries: %d %d", len(h.k.nameRetries), len(ft.live()))
+	}
+	before := len(b.callList())
+	h.k.nameOf(jid)
+	if got := len(b.callList()); got != before {
+		t.Fatalf("lookups after definitive miss = %d, want %d", got, before)
+	}
+}
+
+func TestControllerNameLookupRetriesBounded(t *testing.T) {
+	const jid = "919800000013@s.whatsapp.net"
+	b := &mentionBackend{}
+	b.setContactName(func(context.Context, string) (string, error) {
+		return "", errors.New("offline")
+	})
+	h, _, ft := newMentionTimerHarness(t, b)
+
+	h.k.nameOf(jid)
+	h.pump(1) // initial transient failure
+	for i := range nameAutoRetries {
+		live := ft.live()
+		if len(live) != 1 {
+			t.Fatalf("retry %d timers = %d, want 1", i+1, len(live))
+		}
+		if want := nameRetryDelay(i + 1); live[0].d != want {
+			t.Fatalf("retry %d delay = %v, want %v", i+1, live[0].d, want)
+		}
+		ft.fire()
+		h.pump(1) // transient failure outcome
+	}
+	wantCalls := 1 + nameAutoRetries
+	if got := len(b.callList()); got != wantCalls {
+		t.Fatalf("lookups after automatic retries = %d, want %d", got, wantCalls)
+	}
+	if len(ft.live()) != 0 {
+		t.Fatalf("automatic retries not bounded: %d timers", len(ft.live()))
+	}
+	for range 3 {
+		h.k.nameOf(jid)
+	}
+	if got := len(b.callList()); got != wantCalls {
+		t.Fatalf("lookups during final backoff = %d, want %d", got, wantCalls)
+	}
+	// After the capped backoff a later render may try once more, without
+	// restarting automatic timer retries.
+	h.now = h.now.Add(nameRetryMax)
+	h.k.nameOf(jid)
+	h.pump(1) // transient failure outcome
+	if got := len(b.callList()); got != wantCalls+1 {
+		t.Fatalf("lookups after cooldown render = %d, want %d", got, wantCalls+1)
+	}
+	if len(ft.live()) != 0 {
+		t.Fatalf("cooldown retry armed automatic timers: %d", len(ft.live()))
+	}
+}
+
+func TestControllerNameRetryStoppedOnClose(t *testing.T) {
+	const jid = "919800000014@s.whatsapp.net"
+	b := &mentionBackend{}
+	b.setContactName(func(context.Context, string) (string, error) {
+		return "", errors.New("offline")
+	})
+	h, _, ft := newMentionTimerHarness(t, b)
+
+	h.k.nameOf(jid)
+	h.pump(1) // transient failure outcome
+	if len(ft.live()) != 1 {
+		t.Fatalf("timers = %d, want 1", len(ft.live()))
+	}
+	h.k.close()
+	if len(ft.live()) != 0 {
+		t.Fatalf("timers after close = %d, want 0", len(ft.live()))
+	}
+	if h.k.looked != nil || h.k.nameRetries != nil {
+		t.Fatal("lookup state kept after close")
+	}
+}
+
+func newMentionTimerHarness(t *testing.T, b *mentionBackend) (*harness, *Sidebar, *fakeTimers) {
+	t.Helper()
+	h, s := newMentionHarness(t, b)
+	ft := &fakeTimers{}
+	h.k.after = ft.after
+	return h, s, ft
 }
 
 func TestControllerGroupMentionLookupAsyncAndDedup(t *testing.T) {
