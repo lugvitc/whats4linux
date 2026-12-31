@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	meowcaller "github.com/purpshell/meowcaller"
 	"go.mau.fi/whatsmeow/types"
@@ -63,7 +64,8 @@ func (s *voipTestSeams) speakersNow() []*voipTestDev {
 
 func newWaitingTest(t *testing.T) *waitingTest {
 	w := &waitingTest{Manager: &Manager{}, t: t, seams: voipTestInstall(t)}
-	pReject := rejectFn
+	pReject, pStats := rejectFn, callStatsFn
+	callStatsFn = func(*meowcaller.Call) meowcaller.MediaStats { return meowcaller.MediaStats{LastRelay: time.Now()} }
 	t.Cleanup(func() {
 		// Whoever still opens devices would find the real ones.
 		voipTestWait(t, "nobody to open devices any more", func() bool {
@@ -74,7 +76,7 @@ func newWaitingTest(t *testing.T) *waitingTest {
 			busy.Lock()
 			busy.Unlock() //nolint:staticcheck // barrier
 		}
-		rejectFn = pReject
+		rejectFn, callStatsFn = pReject, pStats
 	})
 	answerFn = func(c *meowcaller.Call) error {
 		w.add(&w.ops, "answer "+c.ID())
@@ -462,6 +464,45 @@ func TestOfferOfAWaitingCallIsRepeated(t *testing.T) {
 	}
 	if !w.engage(meowcaller.IncomingOffer{CallID: "D"}) {
 		t.Error("refused another call")
+	}
+}
+
+// The offer of a call that is over comes once more: nobody is there any more, and
+// what became of the call must stay in the history.
+func TestOfferOfACallThatIsOverIsRepeated(t *testing.T) {
+	for name, end := range map[string]func(w *waitingTest, a *meowcaller.Call) error{
+		"answered": func(w *waitingTest, _ *meowcaller.Call) error { return errors.Join(w.Answer("A"), w.Hangup("A")) },
+		"declined": func(w *waitingTest, _ *meowcaller.Call) error { return w.Reject("A") },
+		"missed":   func(_ *waitingTest, a *meowcaller.Call) error { waitingTestEnd(a, "timeout"); return nil },
+		"rang for too long": func(w *waitingTest, a *meowcaller.Call) error {
+			if !w.stopRinging(a, "timeout") {
+				return errors.New("it did not ring")
+			}
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWaitingTest(t)
+			a := w.ring("A")
+			if err := end(w, a); err != nil {
+				t.Fatal(err)
+			}
+			again := voiceChatOffer("A", false)
+			again.Data.Content = nil
+			delete(again.Data.Attrs, "lightweight")
+			w.onCallEvent(again)
+			if w.engage(meowcaller.IncomingOffer{CallID: "A"}) {
+				t.Error("it rings again")
+			}
+			if !w.engage(meowcaller.IncomingOffer{CallID: "B"}) {
+				t.Error("refused another call")
+			}
+			// We may be asked into it once it has become a group call.
+			w.onCallEvent(groupTestOffer("A", groupTestAna, groupTestJID, false))
+			if !w.engage(meowcaller.IncomingOffer{CallID: "A", Group: true}) {
+				t.Error("refused to be asked into a group call")
+			}
+		})
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/types/events"
 )
 
@@ -59,7 +60,7 @@ func (m *Manager) onCallOver(ev any) {
 		reason := attrs.OptionalString("terminate_reason")
 		if takenElsewhere(reason) { // the end of a call can look like an offer
 			m.noteOver(ev.CallID, ev.Timestamp, reason)
-		} else if reason == "" && attrs.OptionalString("is_call_ended") != "1" {
+		} else if reason == "" && attrs.OptionalString("is_call_ended") != "1" && groupOffer(ev.Data) {
 			m.ringsAnew(ev.CallID)
 		}
 	case *events.CallAccept: // on another device, and the end that follows need not say so
@@ -71,6 +72,12 @@ func (m *Manager) onCallOver(ev any) {
 			m.noteOver(ev.CallID, ev.Timestamp, EndRejectedElsewhere)
 		}
 	}
+}
+
+func groupOffer(offer *waBinary.Node) bool {
+	_, group := offer.GetOptionalChildByTag("group_info")
+	voiceChat, _ := voiceChatMarks(offer) // the announcement of one may list nobody
+	return group || voiceChat
 }
 
 func (m *Manager) noteOver(id string, at time.Time, reason string) {
@@ -93,8 +100,8 @@ func (m *Manager) noteOver(id string, at time.Time, reason string) {
 	}
 }
 
-// ringsAnew: a voice chat can ring again under the same ID. What became of it
-// before says nothing of now.
+// ringsAnew: a group call, or a voice chat, can ring again under the same ID.
+// What became of it before says nothing of now.
 func (m *Manager) ringsAnew(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -694,7 +694,10 @@ func (m *Manager) engage(o meowcaller.IncomingOffer) bool {
 		return false
 	}
 	if !o.Group {
-		return true
+		// One between two rings once: this is its offer once more, and what became
+		// of it is in the history already.
+		r := m.recordLocked(o.CallID)
+		return r == nil || !r.over && !callEndedFn(r.call)
 	}
 	if c != nil && c.ended {
 		return false
