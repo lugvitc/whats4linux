@@ -157,15 +157,22 @@ func (m *Manager) canShareLocked(call *meowcaller.Call) error {
 }
 
 // runScreen does all the work of s, after what is left of the share before it.
+// That can take as long as the network does: nobody who stops s waits for it.
 func (m *Manager) runScreen(s *screenShare, agreed bool, before <-chan struct{}) {
 	if before != nil {
-		<-before
+		select {
+		case <-before:
+		case <-s.ctx.Done():
+		}
 	}
 	err := m.shareScreen(s, agreed)
 	s.stop(err)
 	s.settle(err)
 	close(s.released)
 	log.Printf("voip: our screen is not shared: %v", err)
+	if before != nil {
+		<-before // the others hear of each in its order
+	}
 
 	m.mu.Lock()
 	told := s.announced && m.call == s.call
