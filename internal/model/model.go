@@ -272,6 +272,7 @@ const (
 	EventCallNotice      // CallNotice: a group call that cannot be answered here began or ended
 	EventPresence        // ChatID, Online, At (zero if last seen is private)
 	EventCallReaction    // CallReaction: somebody in the current call sent an emoji
+	EventCallMissed      // Call: a call that waited beside the current one (Call.Second) was missed
 )
 
 // Event is an asynchronous notification from the backend.
