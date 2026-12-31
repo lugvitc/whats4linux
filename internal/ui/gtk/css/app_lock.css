@@ -111,6 +111,31 @@ button.app-lock-primary:hover {
 	opacity: 0.92;
 }
 
+button.app-lock-secondary {
+	background: #f0f2f2;
+	color: @primary;
+	border: none;
+	box-shadow: none;
+	border-radius: 999px;
+	padding: 8px 16px;
+	min-height: 36px;
+	font-size: 14px;
+	font-weight: 500;
+}
+
+button.app-lock-secondary:hover {
+	background: #e6eaea;
+}
+
+.dark button.app-lock-secondary {
+	background: #2e2f2f;
+	color: @dark_text;
+}
+
+.dark button.app-lock-secondary:hover {
+	background: #393b3b;
+}
+
 button.app-lock-danger {
 	min-height: 40px;
 	border-radius: 12px;

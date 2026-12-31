@@ -644,6 +644,7 @@ func newSettingsAppLock(sc *settingsCtx) gtk.Widgetter {
 
 		// Enabled: plain native Settings rows matching General / Privacy / Notifications.
 		lockNowBtn := gtk.NewButtonWithLabel(i18n.T("Lock now"))
+		lockNowBtn.AddCSSClass("app-lock-secondary")
 		lockNowBtn.SetVAlign(gtk.AlignCenter)
 		lockNowBtn.SetCursorFromName("pointer")
 		lockNowBtn.ConnectClicked(func() {
@@ -661,6 +662,7 @@ func newSettingsAppLock(sc *settingsCtx) gtk.Widgetter {
 			labels[i] = appLockTimeoutLabel(m)
 		}
 		dd := gtk.NewDropDownFromStrings(labels)
+		dd.AddCSSClass("settings-dropdown-button")
 		dd.SetSelected(uint(appLockTimeoutIndex(cfg.AutoLockMinutes)))
 		dd.SetVAlign(gtk.AlignCenter)
 		dd.Connect("notify::selected", func() {
@@ -682,6 +684,7 @@ func newSettingsAppLock(sc *settingsCtx) gtk.Widgetter {
 		))
 
 		hideSw := gtk.NewSwitch()
+		hideSw.AddCSSClass("settings-switch")
 		hideSw.SetActive(cfg.LockOnHide)
 		hideSw.SetVAlign(gtk.AlignCenter)
 		hideSw.ConnectStateSet(func(state bool) bool {
@@ -698,6 +701,7 @@ func newSettingsAppLock(sc *settingsCtx) gtk.Widgetter {
 		))
 
 		screenSw := gtk.NewSwitch()
+		screenSw.AddCSSClass("settings-switch")
 		screenSw.SetActive(cfg.LockOnScreenLock)
 		screenSw.SetVAlign(gtk.AlignCenter)
 		screenSw.ConnectStateSet(func(state bool) bool {
