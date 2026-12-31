@@ -107,7 +107,7 @@ func TestKindsAppendOnly(t *testing.T) {
 		EventCall, EventNotificationsToggled, EventNotify,
 		EventMessageRemoved, EventReceipt, EventMediaProgress, EventGroupUpdate, EventBlockChanged,
 		EventStatusUpdate, EventSettingsChanged, EventStatusViewed, EventChatFolders, EventCallNotice,
-		EventPresence, EventCallReaction}
+		EventPresence, EventCallReaction, EventCallMissed}
 	for i, e := range events {
 		if int(e) != i {
 			t.Errorf("event type %d has value %d", i, e)

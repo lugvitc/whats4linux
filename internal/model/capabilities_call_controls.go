@@ -26,11 +26,13 @@ type SecondCall struct {
 	Video                bool
 }
 
-// CallWaitingService handles the caller in Call.Second.
+// CallWaitingService handles the caller in Call.Second, whose ID it takes: the
+// next one may have moved up meanwhile. Errors match ErrNotAllowed when that
+// call is over.
 type CallWaitingService interface {
 	// AnswerSecondCall ends the current call and answers the other one.
-	AnswerSecondCall() error
-	RejectSecondCall() error
+	AnswerSecondCall(id string) error
+	RejectSecondCall(id string) error
 }
 
 // CallReaction is an emoji that somebody in the call sent (EventCallReaction).

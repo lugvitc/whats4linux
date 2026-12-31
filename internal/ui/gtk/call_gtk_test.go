@@ -251,6 +251,7 @@ type callTestSeams struct {
 	rings     int
 	stops     int
 	ringing   bool
+	kind      soundKind // of the last ring
 	notes     []callNotice
 	withdrawn []string
 	active    bool // the window counts as focused
@@ -267,9 +268,10 @@ func callTestInstall(t *testing.T) *callTestSeams {
 	})
 	callNow = func() time.Time { return s.now }
 	callRingLoop = func(_ *Host, k soundKind) func() {
-		if k != soundRing {
+		if k != soundRing && k != soundWaiting {
 			failf("ring kind %d", k)
 		}
+		s.kind = k
 		s.rings++
 		s.ringing = true
 		return func() { s.stops++; s.ringing = false }
@@ -1576,7 +1578,8 @@ func TestCallOverlayFocusAndAnnounce(t *testing.T) {
 func TestCallDevicesWhileRinging(t *testing.T) {
 	isolateExtensions(t)
 	registerCallExtensions()
-	callTestInstall(t)
+	s := callTestInstall(t)
+	callNow = func() time.Time { s.now = s.now.Add(callSettle); return s.now } // nobody clicks at once
 	b := newCallTestBackend()
 	b.answer = true
 	c1 := callTestRinging("c1", callTestAlice)
@@ -1835,7 +1838,8 @@ func TestCallOwnChatAndPrune(t *testing.T) {
 func TestCallPendingAppliedOnce(t *testing.T) {
 	isolateExtensions(t)
 	registerCallExtensions()
-	callTestInstall(t)
+	s := callTestInstall(t)
+	callNow = func() time.Time { s.now = s.now.Add(callSettle); return s.now } // nobody clicks at once
 	b := newCallTestBackend()
 	var o *callOverlay
 	var ctl *callCtl

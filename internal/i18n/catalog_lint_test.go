@@ -26,7 +26,7 @@ var (
 // translates when it renders them), so i18n.T(x.Label) is fine.
 var msgidFields = map[string]bool{
 	"Label": true, "Title": true, "Tooltip": true, "SearchPlaceholder": true,
-	"Description": true, "Placeholder": true, "Detail": true,
+	"Description": true, "Placeholder": true, "Detail": true, "OnLabel": true,
 }
 
 // dynamicMsgids are reviewed call sites that pass a msgid computed at run

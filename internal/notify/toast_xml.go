@@ -98,6 +98,8 @@ func toastXML(o Options) string {
 		take := i18n.T("Answer")
 		if o.Join {
 			take = i18n.T("Join")
+		} else if o.Take != "" {
+			take = o.Take
 		}
 		b.WriteString(actionXML(take, "", action(AcceptCall)))
 		b.WriteString(actionXML(i18n.T("Decline"), "", action(DeclineCall)))
@@ -107,6 +109,13 @@ func toastXML(o Options) string {
 			b.WriteString(actionXML(i18n.T("Reply"), replyInputID, action(Reply)))
 		}
 		b.WriteString(actionXML(i18n.T("Open"), "", action(Open)))
+		if o.CallBack != "" {
+			label := i18n.T("Call back")
+			if o.CallBack == CallBackVideo {
+				label = i18n.T("Call back with video") // turns the camera on
+			}
+			b.WriteString(actionXML(label, "", action(o.CallBack)))
+		}
 	}
 	b.WriteString(`</actions></toast>`)
 	return b.String()

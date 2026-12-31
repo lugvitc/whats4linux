@@ -149,6 +149,7 @@ func (t *callsTab) Shown() {
 	t.setMode(callsHome)
 	t.picker.Shown()
 	t.loadLog()
+	callsSeen(t.h, "")
 }
 
 func (t *callsTab) Hidden() {

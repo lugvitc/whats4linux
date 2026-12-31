@@ -31,14 +31,21 @@ func callNotificationID(id string) string { return callNotifyPrefix + id }
 type callNotice struct {
 	ID, Title, Body string
 	CallID, ChatJID string
-	Join            bool // a voice chat: one joins it
-	Quiet           bool // nothing rings
+	Join            bool   // a voice chat: one joins it
+	Ends            string // it waits beside the current call: the label of the button that answers it
+	Quiet           bool   // nothing rings
+
+	Missed   bool   // it is over (call_missed.go)
+	CallBack string // the action that calls ChatJID back, "" for none
 }
 
 // answer is the label of the button that takes the call.
 func (n callNotice) answer() string {
-	if n.Join {
+	switch {
+	case n.Join:
 		return i18n.T("Join")
+	case n.Ends != "":
+		return n.Ends
 	}
 	return i18n.T("Answer")
 }
@@ -49,7 +56,9 @@ var (
 		title, body := notifyPrefText(n.Title, n.Body, notifyPrefMarkup()) // the caller's name is theirs
 		gn := gio.NewNotification(title)
 		gn.SetBody(body)
-		if !n.Quiet {
+		if n.Missed {
+			gn.SetCategory(callMissedCat)
+		} else if !n.Quiet {
 			gn.SetCategory(callNotifyCat)
 			gn.SetPriority(gio.NotificationPriorityHigh)
 		}
@@ -61,6 +70,9 @@ var (
 		default:
 			gn.AddButtonWithTarget(n.answer(), "app."+actionCallAnswer, glib.NewVariantString(n.CallID))
 			gn.AddButtonWithTarget(i18n.T("Decline"), "app."+actionCallReject, glib.NewVariantString(n.CallID))
+		}
+		if n.CallBack != "" {
+			gn.AddButtonWithTarget(n.callBackLabel(), "app."+n.CallBack, glib.NewVariantString(n.ChatJID))
 		}
 		app.SendNotification(n.ID, gn)
 	}
@@ -82,8 +94,9 @@ var callWindowActive = func(h *Host) bool {
 	return w != nil && w.Visible() && w.IsActive()
 }
 
-// callNotify shows the incoming call notification for c. Main thread.
-func callNotify(h *Host, c model.Call) {
+// callNotify shows the incoming call notification for c; ends is the label of
+// its Answer button if it waits beside another call. Main thread.
+func callNotify(h *Host, c model.Call, ends string) {
 	app := callApp(h)
 	if app == nil || soundsMuted(h) {
 		return
@@ -106,6 +119,7 @@ func callNotify(h *Host, c model.Call) {
 		CallID:  c.ID,
 		ChatJID: chat,
 		Join:    callVoiceChat(c),
+		Ends:    ends,
 	}
 	callSend(h, app, n)
 }
@@ -126,17 +140,22 @@ func callTakeBack(h *Host, app *gtk.Application, id string) {
 	callWithdraw(app, id)
 }
 
-// updateNotification shows the notification when c rings and deserves
-// one, and withdraws a shown one once its call stops ringing.
+// updateNotification shows the notification when c, or a call that waits beside
+// it, rings and deserves one, and withdraws a shown one once its call stops
+// ringing.
 func (ctl *callCtl) updateNotification(c model.Call) {
+	ends := ""
+	if s, ok := callSecond(c); ok && !callRinging(c) {
+		c, ends = s, callTakesOver(c)
+	}
 	want := !ctl.down && c.ID != "" && !ctl.quiet(c.ID) && !soundsMuted(ctl.h) &&
 		callShouldNotify(c, ctl.h.Prefs(), callWindowActive(ctl.h))
 	if ctl.notified != "" && (ctl.notified != c.ID || !want) {
 		ctl.withdrawNotification() // stopped ringing, answered, prefs off, window in front
 	}
-	if ctl.notified == "" && want && callApp(ctl.h) != nil {
-		callNotify(ctl.h, c)
-		ctl.notified = c.ID
+	if (ctl.notified == "" || ctl.notifiedEnds != ends) && want && callApp(ctl.h) != nil {
+		callNotify(ctl.h, c, ends) // replaces the one with the other label
+		ctl.notified, ctl.notifiedEnds = c.ID, ends
 	}
 }
 
@@ -179,7 +198,11 @@ func installCallActions(h *Host) {
 // that call no longer rings (the notification is withdrawn). Answering
 // brings the window up so the call can be hung up.
 func (ctl *callCtl) fromNotification(b callButton, id string) {
-	if id == "" || ctl.call.ID != id || !callRinging(ctl.call) {
+	s, waits := callSecond(ctl.call)
+	if waits = waits && s.ID == id; waits {
+		b = map[callButton]callButton{callAnswer: callAnswerSecond, callReject: callRejectSecond}[b]
+	}
+	if id == "" || !waits && (ctl.call.ID != id || !callRinging(ctl.call)) {
 		if ctl.notified == id {
 			ctl.withdrawNotification()
 		}
@@ -187,7 +210,7 @@ func (ctl *callCtl) fromNotification(b callButton, id string) {
 	}
 	ctl.withdrawNotification()
 	ctl.act(b) // first: presenting the window must not notify again
-	if b == callAnswer {
+	if b == callAnswer || b == callAnswerSecond {
 		if ctl.h.Window() != nil {
 			ctl.h.u.windowCommand(model.WindowShow)
 		}

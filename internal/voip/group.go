@@ -395,6 +395,7 @@ func (m *Manager) stopRinging(call *meowcaller.Call, reason string) bool {
 		return false
 	}
 	missed := m.missed
+	m.queueMissedLocked(call, reason)
 	old := m.clearLocked()
 	m.mu.Unlock()
 	old.close()
@@ -412,7 +413,9 @@ func (m *Manager) Leave() error {
 	m.mu.Lock()
 	m.onNotice = nil
 	call := m.call
+	m.onMissed = nil
 	m.mu.Unlock()
+	m.dropWaiting()
 	if call == nil || m.stopRinging(call, "left") {
 		return nil
 	}
@@ -513,6 +516,7 @@ func (m *Manager) addHeardLocked(c *heardCall) {
 
 // onCallEvent sees whatsmeow's call events before the library does.
 func (m *Manager) onCallEvent(ev any) {
+	m.onCallOver(ev)
 	switch ev := ev.(type) {
 	case *events.CallOffer:
 		m.noteOffer(ev)
@@ -627,6 +631,9 @@ func (m *Manager) engage(o meowcaller.IncomingOffer) bool {
 		// The offer of the call we have, once more. The library would put a new
 		// call in its place, and ours would never end.
 		return false
+	}
+	if m.waitingLocked(o.CallID) != nil {
+		return false // likewise
 	}
 	c := m.heardLocked(o.CallID)
 	if c != nil && c.wave {

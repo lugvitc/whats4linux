@@ -272,6 +272,7 @@ const (
 	EventCallNotice      // CallNotice: a group call that cannot be answered here began or ended
 	EventPresence        // ChatID, Online, At (zero if last seen is private)
 	EventCallReaction    // CallReaction: somebody in the current call sent an emoji
+	EventCallMissed      // Call: a call that waited beside the current one (Call.Second) was missed
 )
 
 // Event is an asynchronous notification from the backend.
@@ -336,7 +337,7 @@ type Call struct {
 	CameraError bool   // our camera was asked for but could not be used
 	VideoError  bool   // the peer sends video that we cannot show (no FFmpeg, decoder failed)
 	MicError    bool   // no microphone could be opened: nobody hears us
-	EndReason   string // CallEnd...: why a call of ours is over, if there is more to say than that
+	EndReason   string // CallEnd...: why the call is over, if there is more to say than that
 
 	Quality      string       // CallQuality...: how well we receive the others
 	PeerMuted    bool         // in a call between two; else CallPerson.Muted

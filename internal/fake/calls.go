@@ -36,8 +36,15 @@ func (b *Backend) setCallLocked(st string) {
 		b.call.VideoActive, b.call.VideoError = false, false
 		b.closeCameraLocked(errCallOver)
 	}
+	next := b.call.Second
+	if st == model.CallStateEnded {
+		b.call.Second = nil
+	}
 	cp := b.call
 	b.emitLocked(model.Event{Type: model.EventCall, Call: &cp})
+	if st == model.CallStateEnded && next != nil {
+		b.ringSecondLocked(next)
+	}
 }
 
 // walkCallLocked moves call id through states, one per StatusStep, while

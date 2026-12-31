@@ -161,6 +161,10 @@ func TestToastXMLCallButtons(t *testing.T) {
 			t.Errorf("%v: %+v", join, d.Actions)
 		}
 	}
+	d := parseToast(t, Options{Session: "s", Title: "t", Body: "b", ChatID: "1@g.us", CallID: "c1", Take: "End call & answer"})
+	if len(d.Actions) != 2 || d.Actions[0].Content != "End call & answer" {
+		t.Errorf("%+v", d.Actions)
+	}
 }
 
 // A voice chat that nobody rings us into can only be joined.
