@@ -595,6 +595,11 @@ func TestVideoStateWithoutOrientationKeepsLearnedRotation(t *testing.T) {
 	if got := sink.orient.Load(); got != 3 {
 		t.Fatalf("upgrade stanza reset orientation to %d", got)
 	}
+	voipTestWait(t, "their video to be accepted", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return !m.videoAccepting
+	})
 	m.endCall(call)
 }
 
@@ -657,7 +662,7 @@ func TestVideoUpgradePersistsToHistory(t *testing.T) {
 		return len(v) == 1 && v[0]
 	})
 	// Further state updates do not log the upgrade again.
-	m.onVideoState(call, meowcaller.VideoState{Upgrade: true, Active: true})
+	m.onVideoState(call, meowcaller.VideoState{Active: true})
 	if got := h.videoStates(); len(got) != 1 || !got[0] {
 		t.Fatalf("duplicate upgrades %v", got)
 	}

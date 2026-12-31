@@ -912,7 +912,8 @@ func (m *Manager) onVideoState(call *meowcaller.Call, st meowcaller.VideoState) 
 			m.camera.stop(ErrVideoDeclined)
 		}
 	} else {
-		if st.Upgrade && !m.videoAccepting && !m.video {
+		// They ask again if they turned the camera off before we said yes.
+		if st.Upgrade && !m.videoAccepting && (!m.video || !m.videoActive) {
 			m.videoUpgradeGen++
 			acceptGen = m.videoUpgradeGen
 			m.videoAccepting = true

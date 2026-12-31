@@ -480,6 +480,39 @@ func TestBothSidesAskForVideo(t *testing.T) {
 	})
 }
 
+// The peer turns the camera on, off before we said yes, and on again: they ask
+// again, although the call is a video call for us by now.
+func TestPeerAsksForVideoAgain(t *testing.T) {
+	prev := acceptVideoFn
+	t.Cleanup(func() { acceptVideoFn = prev })
+	synctest.Test(t, func(t *testing.T) {
+		s := voipTestInstall(t)
+		var accepted atomic.Int32
+		acceptVideoFn = func(*meowcaller.Call) error { accepted.Add(1); return nil }
+		m, call := cameraTestConnected(t, s, false)
+		ask := meowcaller.VideoState{Raw: signaling.VideoStateUpgradeRequestV2, Upgrade: true}
+		for n := int32(1); n <= 3; n++ {
+			m.onVideoState(call, ask)
+			synctest.Wait()
+			if got := accepted.Load(); got != n {
+				t.Fatalf("accepted %d of %d", got, n)
+			}
+			m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateStopped})
+		}
+		m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateEnabled, Active: true})
+		m.onVideoState(call, ask) // their pictures come already
+		synctest.Wait()
+		if got := accepted.Load(); got != 3 {
+			t.Fatalf("accepted %d times", got)
+		}
+		if i := m.Info(); !i.Video || !i.VideoActive || i.CameraOn {
+			t.Fatalf("%+v", i)
+		}
+		m.endCall(call)
+		synctest.Wait()
+	})
+}
+
 // While the peer's request is being accepted, ours waits for the result.
 func TestCameraOnWhileAcceptingUpgrade(t *testing.T) {
 	for _, fails := range []bool{false, true} {
