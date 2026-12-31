@@ -176,7 +176,7 @@ list.status-list > row:focus-visible {
   min-height: 48px;
   padding: 12px 12px;
   border-radius: 12px;
-  transition: background-color 150ms ease-out;
+  transition: background-color 120ms ease-out;
 }
 
 /* bg-gray-200 */
@@ -423,12 +423,13 @@ button.sidebar-tab, menubutton.new-chat > button {
   background: none;
   color: #59666c;
   box-shadow: none;
-  transition: background-color 150ms ease-out, color 150ms ease-out;
+  transition: background-color 120ms ease-out, color 120ms ease-out, transform 120ms ease-out;
 }
 
 .dark button.sidebar-tab { color: #a5a7a7; }
 button.sidebar-tab:hover { background-color: rgba(0,0,0,0.06); }
 .dark button.sidebar-tab:hover { background-color: rgba(255,255,255,0.07); }
+button.sidebar-tab:active { transform: scale(0.95); }
 button.sidebar-tab.active { color: #131919; background-color: #e5e7e7; }
 .dark button.sidebar-tab.active { color: #fafafa; background-color: #383939; }
 .rail-badge {
