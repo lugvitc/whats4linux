@@ -15,6 +15,25 @@ import (
 // The group preview and searchable directory share the same avatar size.
 const memberAvatarSize = 48
 
+// sameMemberJIDs reports whether a and b list the same member JIDs
+// (multiset equality: duplicates count).
+func sameMemberJIDs(a, b []model.Member) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	counts := make(map[string]int, len(a))
+	for _, m := range a {
+		counts[m.JID]++
+	}
+	for _, m := range b {
+		counts[m.JID]--
+		if counts[m.JID] < 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // maxAvatarWorkers bounds concurrent avatar loads of one panel.
 const maxAvatarWorkers = 4
 
@@ -283,7 +302,10 @@ func (s *membersSection) Refresh() {
 		s.add.SetVisible(s.p.canManage(model.AddMembers))
 		s.invite.SetVisible(s.p.canManage(model.RestrictEditing))
 	}
-	if s.p.sortedMembers != nil && len(s.p.sortedMembers) == len(g.Members) {
+	// Reuse the off-main-thread sort only when it is a permutation of
+	// this group's members: a length-only match could reuse a stale
+	// order after a membership change that bypassed applyGroup.
+	if s.p.sortedMembers != nil && len(s.p.sortedMembers) == len(g.Members) && sameMemberJIDs(s.p.sortedMembers, g.Members) {
 		s.sorted = s.p.sortedMembers
 	} else {
 		s.sorted = view.SortMembers(g.Members, self)

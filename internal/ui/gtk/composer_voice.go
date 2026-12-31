@@ -34,22 +34,22 @@ func composerAction(icon iconDef, label string, clicked func()) *gtk.Button {
 }
 
 type voiceRecording struct {
-	chat         string
-	bar          *gtk.Box
-	cancel       context.CancelFunc
-	finish       chan struct{}
-	stopTimer    func()
-	finishing    bool
-	paused       atomic.Bool
+	chat           string
+	bar            *gtk.Box
+	cancel         context.CancelFunc
+	finish         chan struct{}
+	stopTimer      func()
+	finishing      bool
+	paused         atomic.Bool
 	previewPath    string
 	previewMu      sync.Mutex
 	preview        *mediaStream
 	previewLoading bool
-	level        atomic.Uint32
-	samples      atomic.Uint64
-	switchDevice chan string
-	selected     func(string, error)
-	deviceNames  map[string]string
+	level          atomic.Uint32
+	samples        atomic.Uint64
+	switchDevice   chan string
+	selected       func(string, error)
+	deviceNames    map[string]string
 }
 
 // voiceMenuOpening sets the recording-source menu's revealer to slide
@@ -425,6 +425,15 @@ func (k *composer) startRecording() {
 			post(func() {
 				r.previewLoading = false
 				if k.recorder != r || !r.paused.Load() || r.preview != nil {
+					return
+				}
+				// The recording may have been cancelled (or sent) while
+				// updateVoiceWAV ran: the preview file is then deleted
+				// and a stream on it would play nothing / error.
+				r.previewMu.Lock()
+				stillThere := r.previewPath == path
+				r.previewMu.Unlock()
+				if !stillThere {
 					return
 				}
 				if err != nil {

@@ -195,9 +195,14 @@ func attachStageTexture(h *Host, chatID string, tex gdk.Texturer) {
 	}
 	dl := gdk.NewTextureDownloader(tex)
 	dl.SetFormat(gdk.MemoryR8G8B8A8Premultiplied)
-	if mem {
+	// A controller built without post/run (tests, bare Host) has no
+	// main-thread poster or worker starter: stay on the calling thread
+	// instead of dereferencing a nil func.
+	if mem && c.deps.post != nil && c.deps.run != nil {
 		post, run := c.deps.post, c.deps.run
+		keep := tex // keep the C texture alive until the worker downloads it
 		run(func() {
+			_ = keep
 			stride, bytes := dl.DownloadBytes()
 			if bytes == nil {
 				post(func() { h.Toast(i18n.T("The pasted picture can't be read")) })
