@@ -56,7 +56,7 @@ func settingsNotificationsRows(*Host) []settingsRow {
 			}
 			gn := gio.NewNotification(i18n.T("Whats4Linux"))
 			gn.SetBody(i18n.T("Desktop notifications are working."))
-			w.Application().SendNotification("whats4linux-test-notification", gn)
+			notifyPrefSend(w.Application(), "whats4linux-test-notification", gn)
 			sc.Host.Toast(i18n.T("Test notification sent"))
 		}),
 	}
