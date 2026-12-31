@@ -34,6 +34,8 @@ type Info struct {
 	// EndReason says why a call that we placed is over, if there is more to
 	// say than that: EndRefused and the constants beside it.
 	EndReason string `json:"end_reason"`
+	// HandRaised is our own hand in a group call.
+	HandRaised bool `json:"hand_raised"`
 	// Group is set in a group call only. There VideoActive says that at least
 	// one camera is on, and VideoError nothing: see Person.
 	Group *Group `json:"group"`
@@ -118,6 +120,9 @@ type Manager struct {
 	heard    []*heardCall
 	onNotice func(Notice)
 	noticeMu sync.Mutex // serializes the calls of onNotice; taken before mu
+
+	asked    []*askedPerson // rung from within the current call (people.go)
+	gestures gestures       // reactions and raised hands (gestures.go)
 
 	// Our own camera (camera_control.go). camera is the latest run of the
 	// current call, cameraLive the one whose pictures go out.
@@ -556,6 +561,8 @@ func (m *Manager) clearLocked() *callMedia {
 	}
 	m.call = nil
 	m.group = nil
+	m.clearPeopleLocked()
+	m.gestures.clearLocked()
 	m.media = nil
 	m.mediaReady = false
 	m.answering = false
@@ -713,6 +720,7 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 	// The library reports the people it knows of right here, before this
 	// returns: waiting for started would be waiting for ourselves.
 	call.OnGroupState(func(st meowcaller.GroupCallState) { m.onGroupState(call, st) })
+	m.watchGestures(call)
 	call.OnEnd(func(reason string) {
 		log.Printf("voip: call %s ended: %s", call.ID(), reason)
 		m.noteEndReason(call, reason)
@@ -1004,6 +1012,7 @@ func (m *Manager) infoLocked(call *meowcaller.Call) Info {
 		VideoError:  m.videoFailed,
 		MicError:    m.micFailed,
 		EndReason:   m.endReason,
+		HandRaised:  m.gestures.raised,
 		Group:       group,
 	}
 }
