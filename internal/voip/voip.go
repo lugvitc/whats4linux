@@ -3,7 +3,6 @@ package voip
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"sync"
 	"sync/atomic"
@@ -13,6 +12,8 @@ import (
 	"github.com/purpshell/meowcaller/signaling"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
+
+	"github.com/lugvitc/whats4linux/internal/voip/echo"
 )
 
 type Info struct {
@@ -31,6 +32,12 @@ type Info struct {
 	VideoError  bool   `json:"video_error"`
 	// MicError: no microphone could be opened, so nobody hears us.
 	MicError bool `json:"mic_error"`
+	// SpeakerError: no speaker works, so we hear nobody.
+	SpeakerError bool `json:"speaker_error"`
+	// InputLost and OutputLost: the chosen device went away, and the system's
+	// default is used instead (InputID or OutputID is "").
+	InputLost  bool `json:"input_lost"`
+	OutputLost bool `json:"output_lost"`
 	// EndReason says why a call that we placed is over, if there is more to
 	// say than that: EndRefused and the constants beside it.
 	EndReason string `json:"end_reason"`
@@ -94,6 +101,14 @@ type Manager struct {
 	// that produced them, and bg tracks background device rewires.
 	histMu sync.Mutex
 	bg     sync.WaitGroup
+
+	// The devices of media, see audio_watch.go. inputID and outputID stay what
+	// the user chose.
+	speakerFailed bool
+	inputLost     bool
+	outputLost    bool
+	audioOver     chan struct{} // closed when media ends
+	echo          *echo.Canceller
 
 	// video is the current call's inbound video sink; videoActive tracks
 	// whether the peer is sending video; frame is the latest decoded frame.
@@ -427,8 +442,7 @@ func (m *Manager) Devices() (AudioDevices, error) {
 	}
 	if m != nil {
 		m.mu.Lock()
-		devs.InputID = m.inputID
-		devs.OutputID = m.outputID
+		devs.InputID, devs.OutputID = m.shownDevicesLocked()
 		m.mu.Unlock()
 	}
 	return devs, nil
@@ -560,6 +574,7 @@ func (m *Manager) clearLocked() *callMedia {
 	m.mediaReady = false
 	m.answering = false
 	m.micFailed = false
+	m.clearAudioLocked()
 	m.endReason = ""
 	m.missed = nil
 	m.player = nil
@@ -988,14 +1003,12 @@ func (m *Manager) infoLocked(call *meowcaller.Call) Info {
 	if group != nil {
 		active = len(m.group.video)+len(m.group.more) > 0
 	}
-	return Info{
+	return m.audioInfoLocked(Info{
 		ID:          call.ID(),
 		Peer:        peer,
 		ChatJID:     m.chatJID,
 		Direction:   m.direction,
 		State:       phaseName(call.State()),
-		InputID:     m.inputID,
-		OutputID:    m.outputID,
 		Video:       m.video,
 		VideoActive: active,
 		Muted:       m.muted,
@@ -1005,7 +1018,7 @@ func (m *Manager) infoLocked(call *meowcaller.Call) Info {
 		MicError:    m.micFailed,
 		EndReason:   m.endReason,
 		Group:       group,
-	}
+	})
 }
 
 func phaseName(p meowcaller.CallPhase) string {
@@ -1043,6 +1056,7 @@ func (m *Manager) startAudio(call *meowcaller.Call, needSpeaker bool) {
 	if m.muted { // while it rang; the library announces only outgoing calls
 		m.tellMutedLocked(call, true)
 	}
+	m.watchDevicesLocked(call)
 	m.watchAloneLocked(call)
 	early := m.earlyVideo
 	m.earlyVideo = nil
@@ -1080,116 +1094,20 @@ func (m *Manager) rewireSpeakerLogged(call *meowcaller.Call) {
 	}
 }
 
-// stillCurrent reports whether call is the current call and its audio
-// was started.
-func (m *Manager) stillCurrent(call *meowcaller.Call) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.call == call && m.media == call
-}
-
+// rewireMic opens the microphone that the user chose for call.
 func (m *Manager) rewireMic(call *meowcaller.Call) error {
-	m.micMu.Lock()
-	defer m.micMu.Unlock()
-	if !m.stillCurrent(call) {
-		return nil // never open the microphone before the call is answered
+	changed, err := m.switchMic(call, switchChosen, nil)
+	if changed {
+		m.notify()
 	}
-	m.mu.Lock()
-	id := m.inputID
-	m.mu.Unlock()
-
-	mic, err := openMicFn(id)
-	if err != nil {
-		m.mu.Lock()
-		silent := m.call == call && m.mic == nil // else the one before goes on
-		m.micFailed = m.micFailed || silent
-		m.mu.Unlock()
-		if silent {
-			m.notify()
-		}
-		return fmt.Errorf("open microphone: %w", err)
-	}
-	// Serialise the player swap with SetMuted so the muted flag and the
-	// player state cannot disagree, and the new player is paused before
-	// the engine can see it.
-	m.audioMu.Lock()
-	m.mu.Lock()
-	if m.call != call || m.media != call {
-		m.mu.Unlock()
-		m.audioMu.Unlock()
-		_ = mic.Close()
-		return nil
-	}
-	oldMic, oldPlayer := m.mic, m.player
-	muted := m.muted
-	m.mic, m.player = nil, nil
-	m.mu.Unlock()
-	if oldPlayer != nil {
-		oldPlayer.Stop()
-	}
-	if oldMic != nil {
-		_ = oldMic.Close()
-	}
-	if ms, ok := mic.(muteableSource); ok {
-		ms.SetMuted(muted)
-	}
-	player := meowcaller.NewPlayer()
-	if muted {
-		player.Play(mic)
-		player.Pause()
-	} else {
-		player.Play(mic)
-	}
-	m.mu.Lock()
-	if m.call != call || m.media != call {
-		m.mu.Unlock()
-		m.audioMu.Unlock()
-		player.Stop()
-		_ = mic.Close()
-		return nil
-	}
-	m.mic, m.player, m.micFailed = mic, player, false
-	call.Subscribe(player) // Subscribe after Pause: a muted mic never plays
-	m.mu.Unlock()
-	m.audioMu.Unlock()
-	m.notify()
-	return nil
+	return err
 }
 
+// rewireSpeaker opens the speaker that the user chose for call.
 func (m *Manager) rewireSpeaker(call *meowcaller.Call) error {
-	m.speakerMu.Lock()
-	defer m.speakerMu.Unlock()
-	if !m.stillCurrent(call) {
-		return nil // never open the speaker before the call is answered
+	changed, err := m.switchSpeaker(call, switchChosen, nil)
+	if changed {
+		m.notify()
 	}
-	m.mu.Lock()
-	id := m.outputID
-	m.mu.Unlock()
-
-	speaker, err := openSpeakerFn(id)
-	if err != nil {
-		return fmt.Errorf("open speaker: %w", err)
-	}
-	m.mu.Lock()
-	if m.call != call || m.media != call {
-		m.mu.Unlock()
-		_ = speaker.Close()
-		return nil
-	}
-	old := m.speaker
-	m.speaker = speaker
-	m.mu.Unlock()
-	call.Receive(speaker)
-	if old != nil {
-		_ = old.Close()
-	}
-	m.mu.Lock()
-	ended := m.speaker != speaker // the call ended meanwhile (endCall took it)
-	m.mu.Unlock()
-	if ended {
-		call.Receive(nil)
-		return nil
-	}
-	m.notify()
-	return nil
+	return err
 }
