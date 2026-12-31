@@ -1302,7 +1302,7 @@ func (v *ChatView) keepBottom() bool {
 	switch {
 	case g.upper == prev.upper && g.page == prev.page:
 		v.stick = !v.detached && v.followAt(g) // a detached window has no bottom to follow
-	case v.stick && g.upper-(g.value+g.page) > 0.5:
+	case v.stick && !v.userScroll.settling && v.userScroll.carryTick == 0 && !v.userScroll.fingers && !v.userScroll.dragging && g.upper-(g.value+g.page) > 0.5:
 		if g.page != prev.page {
 			// Keep GTK's row anchor at the end during a viewport resize.
 			v.scrollEnd()

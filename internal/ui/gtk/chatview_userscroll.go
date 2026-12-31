@@ -44,6 +44,10 @@ const (
 	carryFriction = 4.0
 	// carryMin: below this speed (px/s) a carried fling has ended.
 	carryMin = 10.0
+	// olderSettleCooldown: keep olderSettling active briefly after upper
+	// first changes so GtkListView finishes measuring newly prepended rows
+	// before another loadOlder fires.
+	olderSettleCooldown = 180 * time.Millisecond
 )
 
 // userScroll is the state of the user's scrolling.
@@ -71,9 +75,10 @@ type userScroll struct {
 	loadAt  time.Time
 
 	// settling: a page of older history was added above and the list has
-	// not laid it out yet: the adjustment still has the old, small value.
+	// not finished laying it out yet.
 	settling      bool
 	settlingUpper float64
+	settlingUntil time.Time
 }
 
 // scrollMove is one change of the adjustment's value.
@@ -101,6 +106,9 @@ func (v *ChatView) userScrollBy(dy float64) {
 	case dy < 0:
 		u.leaving, u.leftAt = true, u.inputAt
 		v.stick = false
+		if v.pinning > 0 {
+			v.stopPin()
+		}
 	case dy > 0:
 		u.leaving = false
 	}
@@ -185,7 +193,7 @@ func coastVelocity(m []scrollMove, now time.Time) float64 {
 // write its own position over it, is ended: its fling goes on as a carry.
 func (v *ChatView) holdPlace() {
 	u := &v.userScroll
-	u.settling, u.settlingUpper = true, v.adj.Upper()
+	u.settling, u.settlingUpper, u.settlingUntil = true, v.adj.Upper(), time.Time{}
 	if u.fingers || u.carryTick != 0 {
 		return // GTK follows the fingers from wherever the value is; a carry adds to it
 	}
@@ -226,15 +234,23 @@ func (v *ChatView) edgeFling() float64 {
 	return left
 }
 
-// olderSettling reports whether a prepended page is not laid out yet (the
-// adjustment's upper is unchanged): paging on the stale value would load
-// the next page at once.
+// olderSettling reports whether a prepended page is still settling: wait for
+// upper to change AND for a short cooldown so GtkListView finishes measuring
+// newly prepended rows before paging fires again.
 func (v *ChatView) olderSettling() bool {
 	u := &v.userScroll
-	if u.settling && v.adj.Upper() != u.settlingUpper {
-		u.settling = false
+	if !u.settling {
+		return false
 	}
-	return u.settling
+	if u.settlingUntil.IsZero() && v.adj.Upper() != u.settlingUpper {
+		u.settlingUntil = time.Now().Add(olderSettleCooldown)
+	}
+	if !u.settlingUntil.IsZero() && time.Now().After(u.settlingUntil) {
+		u.settling = false
+		u.settlingUntil = time.Time{}
+		return false
+	}
+	return true
 }
 
 // carry continues a fling of vel px/s with GTK's own friction, adding each
